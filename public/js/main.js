@@ -1,7 +1,8 @@
 // Battlefold client entry point.
 import { Renderer, MAT, BOX_STRIDE } from './renderer.js';
 import { Effects } from './particles.js';
-import { BoxWriter, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle } from './models.js';
+import { loadMeshes } from './meshes.js';
+import { ShapeWriter, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle } from './models.js';
 import { Audio } from './audio.js';
 import { Input } from './input.js';
 import { Net } from './net.js';
@@ -39,7 +40,9 @@ const G = {
   time: 0, deathCam: 0, killer: -1, inGame: false, scoreHeld: false, frame: 0,
   frameTimes: [], netTextT: 0, indoor: false, indoorT: 0,
 };
-const dyn = new BoxWriter(8000), vm = new BoxWriter(96);
+const dyn = new ShapeWriter([8000, 4000, 4000, 4000, 4000], 512), vm = new ShapeWriter([256, 160, 160, 160, 160], 8);
+// Blender-authored meshes; models fall back to primitives if they fail to load
+const MESHES = await loadMeshes().catch((e) => { console.error('mesh load failed, using primitive models', e); return {}; });
 const VM_PARTS = new Float32Array(64 * 16);
 let vmPartCount = 0;
 const flagUniform = new Float32Array(20);
@@ -52,6 +55,10 @@ const settings = {
   quality: localStorage.getItem('bf.quality') || (input.isTouch ? 'low' : 'high'),
   fov: Number(localStorage.getItem('bf.fov') || 78),
   volume: Number(localStorage.getItem('bf.vol') ?? 0.8),
+  fpsCap: Number(localStorage.getItem('bf.fpsCap') ?? 60),
+  resMode: localStorage.getItem('bf.resMode') || 'auto',
+  botSkill: Number(localStorage.getItem('bf.botSkill') ?? 50),
+  botSkillDirty: false,
 };
 $('#name').value = settings.name;
 $('#quality').value = settings.quality;
@@ -59,9 +66,31 @@ $('#sens').value = input.sens;
 $('#fov').value = settings.fov;
 $('#vol').value = settings.volume;
 $('#invert').checked = input.invertY;
-for (const id of ['quality', 'sens', 'fov', 'vol', 'invert']) $('#' + id).addEventListener('change', applySettings);
+$('#fpsCap').value = String(settings.fpsCap);
+$('#resMode').value = settings.resMode;
+$('#botSkill').value = settings.botSkill;
+const BOT_SKILL_NAMES = [[15, 'Recruit'], [35, 'Rookie'], [60, 'Regular'], [85, 'Veteran'], [101, 'Elite']];
+function botSkillName(v) { return BOT_SKILL_NAMES.find(([max]) => v < max)[1]; }
+function showBotSkill(v, locked = false) { $('#botSkillLabel').textContent = `${botSkillName(v)} · ${v}%${locked ? ' (locked by server)' : ''}`; }
+showBotSkill(settings.botSkill);
+for (const id of ['quality', 'sens', 'fov', 'vol', 'invert', 'fpsCap', 'resMode']) $('#' + id).addEventListener('change', applySettings);
+$('#botSkill').addEventListener('input', () => showBotSkill(Number($('#botSkill').value)));
+$('#botSkill').addEventListener('change', () => {
+  settings.botSkill = Number($('#botSkill').value);
+  localStorage.setItem('bf.botSkill', settings.botSkill);
+  if (net.state === 'open') net.sendBotSkill(settings.botSkill); else settings.botSkillDirty = true;
+});
+// the settings panel lives in the menu, and moves into the pause overlay while in game
+const settingsEl = $('#settings');
+function placeSettings(inPause) {
+  const host = inPause ? $('#pauseSettings') : $('#menu .panel');
+  if (settingsEl.parentElement !== host) { if (inPause) host.appendChild(settingsEl); else host.insertBefore(settingsEl, $('#install')); }
+}
 function applySettings() {
   settings.quality = $('#quality').value; settings.fov = Number($('#fov').value); settings.volume = Number($('#vol').value);
+  settings.fpsCap = Number($('#fpsCap').value); settings.resMode = $('#resMode').value;
+  localStorage.setItem('bf.fpsCap', settings.fpsCap); localStorage.setItem('bf.resMode', settings.resMode);
+  dynRes.reset();
   input.sens = Number($('#sens').value); input.invertY = $('#invert').checked;
   localStorage.setItem('bf.quality', settings.quality); localStorage.setItem('bf.fov', settings.fov); localStorage.setItem('bf.vol', settings.volume);
   localStorage.setItem('bf.sens', input.sens); localStorage.setItem('bf.invert', input.invertY ? '1' : '0');
@@ -97,6 +126,10 @@ const net = new Net({
     if (!G.inGame) { G.flags.forEach((f) => { f.owner = -1; f.cap = 0; }); fx.clearDebris(); fx.free.push(...fx.p.splice(0)); }
     G.inGame = true;
     G.deathCam = 0;
+    if (settings.botSkillDirty && !w.botSkillLocked) { net.sendBotSkill(settings.botSkill); settings.botSkillDirty = false; }
+    else { settings.botSkill = Math.round(w.botSkill * 100); $('#botSkill').value = settings.botSkill; }
+    $('#botSkill').disabled = w.botSkillLocked;
+    showBotSkill(settings.botSkill, w.botSkillLocked);
     if (!G.pred.alive) hud.showDeploy(true);
     $('#menu').hidden = true;
     hud.show(true);
@@ -124,6 +157,62 @@ const net = new Net({
 
 function depotPads() {
   for (const sp of map.vehicleSpawns) renderer.splat(sp.x, sp.z, sp.type === VT.HELI ? 5.5 : 4.5, sp.type === VT.HELI ? 5.5 : 4.5, 0, 0, 0, 0.55);
+  battleScars();
+}
+
+// ---------------- battlefield dressing (client-side visuals only, seeded so every client agrees) ----------------
+function seededRng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+let smokeSpots = [];
+function battleScars() {
+  const rnd = seededRng((G.seed || 1) * 7919 + 13), F = map.flags;
+  const onLand = (x, z) => Math.abs(x) < 190 && Math.abs(z) < 190 && map.heightAt(x, z) > 0.4;
+  // old shell craters, thickest along the lines between objectives
+  for (let i = 0; i < 110; i++) {
+    const a = F[Math.floor(rnd() * F.length)], b = F[Math.floor(rnd() * F.length)], t = rnd();
+    const x = a.x + (b.x - a.x) * t + (rnd() - 0.5) * 50, z = a.z + (b.z - a.z) * t + (rnd() - 0.5) * 50;
+    if (!onLand(x, z)) continue;
+    const r = 1.2 + rnd() * 2.6;
+    renderer.splat(x, z, r * 1.35, r * 1.35, 0, 0, 0.55 + rnd() * 0.3, 0);
+    renderer.splat(x, z, r, r, 0, 0, 0, 0.8);
+  }
+  // tank & truck ruts criss-crossing the fields
+  for (let i = 0; i < 26; i++) {
+    let x = (rnd() - 0.5) * 340, z = (rnd() - 0.5) * 340, h = rnd() * Math.PI * 2;
+    const steps = 12 + Math.floor(rnd() * 22), w = rnd() < 0.5 ? 1.45 : 0.98;
+    for (let k = 0; k < steps; k++) {
+      h += (rnd() - 0.5) * 0.25;
+      const dx = -Math.sin(h), dz = -Math.cos(h), rx = Math.cos(h), rz = -Math.sin(h);
+      x += dx * 3; z += dz * 3;
+      if (!onLand(x, z)) break;
+      for (const sd of [-1, 1]) renderer.splat(x + rx * w * sd, z + rz * w * sd, w > 1 ? 0.3 : 0.16, 1.7, Math.PI - h, 0.5, 0, 0);
+    }
+  }
+  // fires burning out of sight: smoke columns over the battlefield
+  smokeSpots = [];
+  for (let tries = 0; smokeSpots.length < 5 && tries < 200; tries++) {
+    const x = (rnd() - 0.5) * 360, z = (rnd() - 0.5) * 360;
+    if (!onLand(x, z) || F.some((f) => Math.hypot(f.x - x, f.z - z) < 40)) continue;
+    smokeSpots.push({ x, z, y: map.heightAt(x, z), k: 0.6 + rnd() * 0.6 });
+  }
+}
+function battleAmbience(eye, dt) {
+  for (const s of smokeSpots) {
+    const d = Math.hypot(s.x - eye[0], s.z - eye[2]);
+    if (d > 520) continue;
+    if (Math.random() < dt * 2.2 * s.k) {
+      const g = 0.05 + Math.random() * 0.05;
+      fx.spawn({ x: s.x + (Math.random() - 0.5) * 3, y: s.y + 1, z: s.z + (Math.random() - 0.5) * 3, vx: (Math.random() - 0.5) * 0.6, vy: 2.5 + Math.random() * 2, vz: (Math.random() - 0.5) * 0.6,
+        type: 0, s0: 2.5 * s.k, s1: (12 + Math.random() * 8) * s.k, life: 16 + Math.random() * 8, c0: [g, g * 0.95, g * 0.9], c1: [g * 3, g * 2.8, g * 2.6], a: 0.55, drag: 0.15, fadeIn: 0.08 });
+    }
+    if (d < 260 && Math.random() < dt * 4) fx.wreckFire(s.x, s.y + 0.3, s.z, 1.2);
+  }
+  // drifting ash and dust motes around the player
+  if (Math.random() < dt * 9) {
+    const a = Math.random() * Math.PI * 2, r = 2 + Math.random() * 14;
+    const x = eye[0] + Math.cos(a) * r, z = eye[2] + Math.sin(a) * r, w = renderer.E.wind;
+    fx.spawn({ x, y: eye[1] + (Math.random() - 0.3) * 4, z, vx: w[0] * w[2] * 0.3, vy: -0.15 - Math.random() * 0.2, vz: w[1] * w[2] * 0.3,
+      type: 1, s0: 0.025, s1: 0.02, life: 5 + Math.random() * 4, c0: [0.5, 0.47, 0.42], a: 0.5, drag: 0.1, fadeIn: 0.2 });
+  }
 }
 function resetWorldState() {
   resetMap(map);
@@ -141,7 +230,7 @@ function initWorld(seed) {
   map = createMap(seed);
   G.visAlive = new Uint8Array(map.boxes.length).fill(1);
   G.flags = map.flags.map(() => ({ owner: -1, cap: 0 }));
-  try { renderer = new Renderer(canvas, map, settings.quality); }
+  try { renderer = new Renderer(canvas, map, settings.quality, MESHES); }
   catch (e) { $('#menuMsg').textContent = 'Graphics init failed: ' + e.message; throw e; }
   fx = new Effects(map);
   depotPads();
@@ -319,6 +408,13 @@ function onEvents(r) {
         const a = G.roster.get(att);
         G.events.push({ tick, type, vid });
         if (a) hud.chat(null, 0, `${a.name} destroyed a ${['tank', 'jeep', 'helicopter'][G.vehicles.get(vid)?.type ?? 0]}`);
+        break;
+      }
+      case E.BOTSKILL: {
+        const v = r.u8(), by = r.u8();
+        settings.botSkill = v; $('#botSkill').value = v; showBotSkill(v);
+        const who = by === G.myId ? 'You' : G.roster.get(by)?.name || 'Server';
+        hud.chat(null, -1, `${who} set bot difficulty to ${botSkillName(v)} (${v}%)`);
         break;
       }
       case E.LIGHTNING: { const x = r.pos(), z = r.pos(), seed = r.u8(); onLightning(x, z, seed); break; }
@@ -584,7 +680,10 @@ function vehicleCamera(rv, yaw, pitch) {
 let lastFrame = performance.now();
 function frame(now) {
   requestAnimationFrame(frame);
-  const dt = Math.min(0.1, (now - lastFrame) / 1000);
+  const raw = now - lastFrame;
+  // frame-rate cap: skip display refreshes that arrive before the next frame is due
+  if (settings.fpsCap > 0 && raw < 1000 / settings.fpsCap - 1.5) return;
+  const dt = Math.min(0.1, raw / 1000);
   lastFrame = now;
   if (!map) return;
   G.frame++;
@@ -680,6 +779,7 @@ function frame(now) {
   }
   audio.setWeather(G.env.windSpeed, G.env.rain, G.indoor || (inVeh && inVeh.type !== VT.JEEP));
   weatherEffects(eye, dt);
+  battleAmbience(eye, dt);
 
   // ---- dynamic instances ----
   dyn.reset();
@@ -694,6 +794,9 @@ function frame(now) {
     const dead = p.alive ? 0 : Math.min(1, (G.time - (p.deadAt || G.time - 1)) / 0.45);
     writeSoldier(dyn, { ...p, dead });
   }
+  // dev hook: BF.debugSoldiers / BF.debugVehicles render posed models (used for model work)
+  if (window.BF?.debugSoldiers) for (const d of window.BF.debugSoldiers) writeSoldier(dyn, d);
+  if (window.BF?.debugVehicles) for (const d of window.BF.debugVehicles) writeVehicle(dyn, d);
   if (inVeh) writeRider({ id: G.myId, veh: s.veh, seat: s.seat, team: G.team, alive: 1 }, input.yaw, input.pitch);
   const lights = [];
   writeVehicles(dt, night, lights);
@@ -703,7 +806,7 @@ function frame(now) {
 
   // ---- viewmodel ----
   vm.reset(); vmPartCount = 0;
-  if (G.alive && !inVeh) {
+  if (G.alive && !inVeh && !window.BF?.camOverride) {
     const W = WEAPONS[s.weapon];
     const reloadP = s.reload > 0 ? 1 - s.reload / W.reload : -1;
     G.vmGun = writeViewModel(vm, {
@@ -741,7 +844,7 @@ function frame(now) {
   renderer.render({
     time: G.time, dt, env: G.env, lightning: G.lightning, indoor: G.indoor,
     cam: { pos: eye, yaw, pitch, roll, fov, vmFov: 1.12 - G.adsT * 0.25 },
-    dyn: { data: dyn.data, count: dyn.n }, vm: { data: vm.data, count: vm.n },
+    dyn, vm,
     vmParts: { data: VM_PARTS, count: vmPartCount },
     parts: { data: fx.data, count: fx.count },
     lights: allLights, flags: flagUniform, benders,
@@ -770,7 +873,7 @@ function frame(now) {
   if (!hud.el.deploy.hidden) hud.drawDeploy({ ...G, map, others });
   hud.roundEnd(G.phase === 1 ? G.winner : -1, G.team, G.phaseTimer);
   const wantPause = !input.isTouch && !input.locked && G.alive && document.activeElement !== hud.el.chatInput;
-  if (pauseEl.hidden === wantPause) pauseEl.hidden = !wantPause;
+  if (pauseEl.hidden === wantPause) { pauseEl.hidden = !wantPause; placeSettings(wantPause); }
   audio.pruneEngines(G.frame);
   adaptResolution(dt);
   input.endFrame();
@@ -826,7 +929,7 @@ function renderMenu(dt) {
   map.flags.forEach((f, i) => { flagUniform.set([f.x, f.z, G.flags[i].owner, G.flags[i].cap], i * 4); });
   renderer.render({
     time: G.time, dt, env: G.env, cam: { pos: eye, yaw, pitch, roll: 0, fov: 1.0 },
-    dyn: { data: dyn.data, count: dyn.n }, vm: { data: vm.data, count: 0 }, vmParts: { data: VM_PARTS, count: 0 },
+    dyn, vm: { buckets: [] }, vmParts: { data: VM_PARTS, count: 0 },
     parts: { data: fx.data, count: fx.count }, lights: fx.lights.slice(-12), flags: flagUniform, benders,
     post: { damage: 0, aberration: 0, flash: 0, health: 1, underwater: false },
   });
@@ -1112,16 +1215,40 @@ function estimateSpreadPx(s, fov) {
 }
 
 function avgFrame() { const f = G.frameTimes; return f.length ? f.reduce((a, b) => a + b) / f.length : 1 / 60; }
-let scaleTimer = 0;
-function adaptResolution(dt) {
-  G.frameTimes.push(dt); if (G.frameTimes.length > 60) G.frameTimes.shift();
-  scaleTimer += dt;
-  if (scaleTimer < 2) return;
-  scaleTimer = 0;
-  const a = avgFrame();
-  if (a > 1 / 40 && renderer.dynScale > 0.6) renderer.dynScale = Math.max(0.6, renderer.dynScale - 0.1);
-  else if (a < 1 / 70 && renderer.dynScale < 1) renderer.dynScale = Math.min(1, renderer.dynScale + 0.05);
-}
+
+// Dynamic resolution: steer the render scale so frames arrive at the target rate
+// (the frame-rate cap, or the display refresh when uncapped / when the display is slower).
+const dynRes = {
+  vsync: 1000 / 60, timer: 0, goodChecks: 0, lockUntil: 0, lastUp: -1e9,
+  // display refresh interval, probed with empty frames before the render loop starts
+  probe(done) {
+    const t = []; let last = performance.now();
+    const step = (now) => { t.push(now - last); last = now; if (t.length < 16) requestAnimationFrame(step); else { t.sort((a, b) => a - b); this.vsync = clamp(t[8], 4, 34); done(); } };
+    requestAnimationFrame(step);
+  },
+  reset() { this.goodChecks = 0; this.lockUntil = 0; this.timer = 0; G.frameTimes.length = 0; if (renderer) renderer.dynScale = settings.resMode === 'auto' ? 1 : Number(settings.resMode); },
+  update(dt) {
+    G.frameTimes.push(dt); if (G.frameTimes.length > 45) G.frameTimes.shift();
+    if (settings.resMode !== 'auto') { const s = Number(settings.resMode); if (renderer.dynScale !== s) renderer.dynScale = s; return; }
+    this.timer += dt;
+    if (this.timer < 0.75 || G.frameTimes.length < 30) return;
+    this.timer = 0;
+    const goal = Math.max(settings.fpsCap > 0 ? 1 / settings.fpsCap : 0, this.vsync / 1000);
+    const a = avgFrame(), now = performance.now();
+    if (a > goal * 1.12 && renderer.dynScale > 0.5) {
+      renderer.dynScale = Math.max(0.5, renderer.dynScale - (a > goal * 1.5 ? 0.12 : 0.06));
+      // dropped right after scaling up: that step was too far, hold off for a while
+      if (now - this.lastUp < 3000) this.lockUntil = now + 20000;
+      this.goodChecks = 0; G.frameTimes.length = 0;
+    } else if (a < goal * 1.04) {
+      if (++this.goodChecks >= 4 && renderer.dynScale < 1 && now > this.lockUntil) {
+        renderer.dynScale = Math.min(1, renderer.dynScale + 0.05);
+        this.lastUp = now; this.goodChecks = 0; G.frameTimes.length = 0;
+      }
+    } else this.goodChecks = 0;
+  },
+};
+function adaptResolution(dt) { dynRes.update(dt); }
 
 // ---------------- UI ----------------
 function handleUiKeys() {
@@ -1192,6 +1319,6 @@ $('#install').addEventListener('click', async () => { if (!installEvt) return; i
 
 addEventListener('resize', () => renderer?.resize());
 try { initWorld(1337); G.flags[0].owner = 0; G.flags[1].owner = 0; G.flags[3].owner = 1; G.flags[4].owner = 1; G.flags[2].cap = 0.4; } catch (e) { console.error(e); }
-requestAnimationFrame(frame);
+dynRes.probe(() => { lastFrame = performance.now(); requestAnimationFrame(frame); });
 
 window.BF = { G, net, input, get renderer() { return renderer; }, get map() { return map; }, get fx() { return fx; } };

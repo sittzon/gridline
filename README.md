@@ -23,6 +23,8 @@ npm test                              # integration, prediction-determinism and 
 | `DAY_MINUTES` | 24 | Real-time minutes per full day/night cycle (`0` freezes time) |
 | `START_HOUR` | 15.5 | Time of day when the server boots |
 | `WEATHER` | dynamic | `dynamic` (fronts roll through), `clear`, `overcast`, `rain` or `storm` |
+| `BOT_DIFFICULTY` | 50 | Starting bot skill, 0–100 (reaction time, aim error, awareness). Players can change it from Settings |
+| `LOCK_BOT_DIFFICULTY` | – | `1` = ignore difficulty changes from players |
 
 For TLS, put the container behind any reverse proxy (Caddy, Traefik, nginx) with WebSocket upgrade enabled on `/ws`. Service workers and installing the PWA require HTTPS, except on localhost.
 
@@ -92,9 +94,16 @@ public/   PWA client
 - **Ground effects map** (a 1024² splat texture): tank treads and tyres leave ruts that turn to mud in the rain, and explosions leave scorch marks and churned earth. Grass doesn't grow on any of these, and a helicopter's downwash flattens it.
 - **Craters** deform the terrain heightmap for real. They are deterministic on server and clients and change collision, so you can take cover in them. Late joiners receive the crater list. Building foundations are protected.
 
+### Models
+- Soldiers, weapons and vehicles are built from parts authored in Blender by a script, `tools/blender/build_models.py`. Blender is only needed when you change the models; the generated `public/models/models.bin` and `models.json` are committed.
+- The script models every part in game coordinates, bevels and smooths it, and bakes per-vertex ambient occlusion. To rebuild:
+  `blender -b --factory-startup --python tools/blender/build_models.py -- public/models [--preview <dir>]`
+- At runtime the parts are drawn as instanced shapes on the same joint hierarchy as before (`public/js/models.js`), with 2-bone IK putting the hands on the weapon. If the mesh file fails to load, the models fall back to built-in primitives.
+
 ### Foliage
 - There are about 1,500 trees in three species — pine, broadleaf and birch — plus 2,200 bushes.
-- Foliage is drawn with leaf cards whose leaf and needle textures are generated in the shader.
+- Foliage is drawn with leaf cards. The leaf and needle masks are generated procedurally on the GPU once at startup and baked into a mipmapped atlas.
+- Distant trees and the shadow pass use a low-card LOD mesh.
 - Edges are smoothed with alpha-to-coverage, sunlight shows through backlit leaves, and leaves cast dappled shadows.
 - Wind moves foliage in layers: the whole tree bends, gusts sway it, and individual leaves flutter.
 - Trees are culled each frame against the camera view and the shadow map's area. Explosions and tanks fell trees with an animation.

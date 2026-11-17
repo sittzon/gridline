@@ -44,10 +44,12 @@ class Player {
 }
 
 export class Game {
-  constructor({ seed = 1337, maxPlayers = MAX_PLAYERS, bots = 12, log = console.log, dayMinutes = 24, startHour = 15.5, weather = 'dynamic' } = {}) {
+  constructor({ seed = 1337, maxPlayers = MAX_PLAYERS, bots = 12, log = console.log, dayMinutes = 24, startHour = 15.5, weather = 'dynamic', botDifficulty = 0.5, lockBotDifficulty = false } = {}) {
     this.seed = seed;
     this.maxPlayers = Math.min(maxPlayers, MAX_PLAYERS);
     this.botTarget = Math.min(bots, this.maxPlayers);
+    this.botDifficulty = Math.max(0, Math.min(1, botDifficulty));
+    this.lockBotDifficulty = lockBotDifficulty;
     this.log = log;
     this.map = createMap(seed);
     this.env = new Environment({ dayMinutes, startHour, weather });
@@ -208,6 +210,7 @@ export class Game {
     for (const [x, z, r, d] of craters) w.pos(x).pos(z).u8(Math.round(r * 20)).u8(Math.round(d * 100));
     w.u16(this.destroyed.length);
     for (const id of this.destroyed) w.u16(id);
+    w.u8(Math.round(this.botDifficulty * 100)).u8(this.lockBotDifficulty ? 1 : 0);
     ws.send(w.bytes());
     this.sendRoster(p);
     return p;
@@ -255,8 +258,22 @@ export class Game {
         }
         break;
       }
+      case C.BOTSKILL: {
+        const v = Math.min(100, r.u8());
+        if (!this.lockBotDifficulty && p.chatBudget-- > 0) this.setBotDifficulty(v / 100, p);
+        break;
+      }
       default: throw new Error('unknown message');
     }
+  }
+
+  setBotDifficulty(d, by = null) {
+    d = Math.max(0, Math.min(1, Math.round(d * 100) / 100));
+    if (d === this.botDifficulty) return;
+    this.botDifficulty = d;
+    for (const p of this.players.values()) p.bot?.updateSkill();
+    this.evAll().u8(E.BOTSKILL).u8(Math.round(d * 100)).u8(by ? by.id : 255);
+    this.log(`[bots] difficulty ${Math.round(d * 100)}%${by ? ` (set by ${by.name})` : ''}`);
   }
 
   // ---------------- events ----------------

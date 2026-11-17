@@ -27,6 +27,8 @@ const game = new Game({
   dayMinutes: Number(env.DAY_MINUTES ?? 24),
   startHour: Number(env.START_HOUR ?? 15.5),
   weather: env.WEATHER || 'dynamic',
+  botDifficulty: Number(env.BOT_DIFFICULTY ?? 50) / 100,
+  lockBotDifficulty: env.LOCK_BOT_DIFFICULTY === '1',
   log,
 });
 
@@ -34,9 +36,9 @@ const game = new Game({
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.svg': 'image/svg+xml',
-  '.ico': 'image/x-icon', '.txt': 'text/plain; charset=utf-8', '.woff2': 'font/woff2',
+  '.ico': 'image/x-icon', '.txt': 'text/plain; charset=utf-8', '.woff2': 'font/woff2', '.bin': 'application/octet-stream',
 };
-const COMPRESSIBLE = new Set(['.html', '.js', '.css', '.json', '.webmanifest', '.svg', '.txt']);
+const COMPRESSIBLE = new Set(['.html', '.js', '.css', '.json', '.webmanifest', '.svg', '.txt', '.bin']);
 const mounts = [['/shared/', join(ROOT, 'shared')], ['/', join(ROOT, 'public')]];
 const cache = new Map();
 

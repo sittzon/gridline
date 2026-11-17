@@ -29,3 +29,14 @@ test('bots play: kills, captures, destruction', () => {
   assert.ok(kills > 5, 'bots should get kills');
   assert.ok(owned >= 2, 'bots should capture flags');
 });
+
+test('bot difficulty scales bot skill and is broadcast', () => {
+  const g = new Game({ bots: 8, log: () => {}, botDifficulty: 0.9 });
+  const bots = [...g.players.values()].filter((p) => p.bot);
+  const avg = () => bots.reduce((a, p) => a + p.bot.skill, 0) / bots.length;
+  const hi = avg();
+  g.setBotDifficulty(0.1);
+  assert.ok(avg() < hi - 0.5, `skill should drop (${hi} -> ${avg()})`);
+  assert.ok(g.evCount > 0, 'difficulty change is sent to clients');
+  for (let i = 0; i < 60 * 20; i++) g.update();
+});

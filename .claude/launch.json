@@ -1,0 +1,6 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    { "name": "battlefold", "runtimeExecutable": "npm", "runtimeArgs": ["start"], "env": { "DEV": "1" }, "port": 8080 }
+  ]
+}

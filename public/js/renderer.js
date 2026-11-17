@@ -7,14 +7,20 @@ import { MAP_SIZE, MAP_RES, KIND } from '/shared/map.js';
 
 export const BOX_STRIDE = 20;
 export const PART_STRIDE = 16;
-export const MAT = { PLASTER: 0, ROOF: 1, WOOD: 2, SANDBAG: 3, CLOTH: 4, METAL: 5, SKIN: 6, EMISSIVE: 7, CONCRETE: 8, ARMOR: 9, GLASS: 10, WRECK: 11 };
+export const MAT = { PLASTER: 0, ROOF: 1, WOOD: 2, SANDBAG: 3, CLOTH: 4, METAL: 5, SKIN: 6, EMISSIVE: 7, CONCRETE: 8, ARMOR: 9, GLASS: 10, WRECK: 11, CAMO: 12, RUBBER: 13, GEAR: 14 };
+// Instanced primitive shapes. All fit the unit cube centred on the origin; round shapes run along local Z.
+// Instance matrices may carry a taper in M[3] / M[7] (x / y cross-section scale lost toward the +Z end).
+export const SHAPE = { BOX: 0, CYL: 1, SPH: 2, CAP: 3, DOME: 4 };
+export const SHAPE_COUNT = 5;
+// Blender-authored meshes (public/models) get shape ids after the primitives: MESH.helmet etc.
+export const MESH = {};
 const TREE_STRIDE = 8;
 const FX_SIZE = 1024;
 
 export const QUALITY = {
-  low: { scale: 0.7, msaa: 0, shadow: 1024, grass: 0, maxDpr: 1, bloomLevels: 4, rain: 1500, treeDist: 220, bushDist: 60 },
-  medium: { scale: 0.85, msaa: 2, shadow: 2048, grass: 120, maxDpr: 1.5, bloomLevels: 5, rain: 3000, treeDist: 320, bushDist: 100 },
-  high: { scale: 1.0, msaa: 4, shadow: 2048, grass: 190, maxDpr: 2, bloomLevels: 6, rain: 6000, treeDist: 420, bushDist: 150 },
+  low: { scale: 0.7, msaa: 0, shadow: 1024, grass: 0, maxDpr: 1, bloomLevels: 4, rain: 1500, treeDist: 220, bushDist: 60, lodDist: 30 },
+  medium: { scale: 0.85, msaa: 2, shadow: 2048, grass: 120, maxDpr: 1.5, bloomLevels: 5, rain: 3000, treeDist: 320, bushDist: 100, lodDist: 45 },
+  high: { scale: 1.0, msaa: 4, shadow: 2048, grass: 190, maxDpr: 2, bloomLevels: 6, rain: 6000, treeDist: 420, bushDist: 150, lodDist: 65 },
 };
 
 function compile(gl, type, src) {
@@ -70,6 +76,44 @@ function cubeGeometry() {
   return { verts: new Float32Array(v), idx: new Uint16Array(idx) };
 }
 
+// round primitives: vertex = pos3 normal3
+function lathe(profile, seg) {
+  // profile: [[r, z, nr, nz], ...] revolved around Z
+  const v = [], idx = [];
+  const rows = profile.length;
+  for (const [r, z, nr, nz] of profile) for (let i = 0; i <= seg; i++) {
+    const a = (i / seg) * Math.PI * 2, c = Math.cos(a), s = Math.sin(a);
+    v.push(c * r, s * r, z, c * nr, s * nr, nz);
+  }
+  for (let j = 0; j < rows - 1; j++) for (let i = 0; i < seg; i++) {
+    const a = j * (seg + 1) + i, b = a + seg + 1;
+    idx.push(a, b, a + 1, a + 1, b, b + 1);
+  }
+  return { verts: new Float32Array(v), idx: new Uint16Array(idx) };
+}
+function cylGeometry(seg = 12) {
+  return lathe([[0, -0.5, 0, -1], [0.5, -0.5, 0, -1], [0.5, -0.5, 1, 0], [0.5, 0.5, 1, 0], [0.5, 0.5, 0, 1], [0, 0.5, 0, 1]], seg);
+}
+function sphereGeometry(seg = 14, rings = 9) {
+  const p = [];
+  for (let j = 0; j <= rings; j++) { const t = -Math.PI / 2 + (j / rings) * Math.PI; p.push([Math.cos(t) * 0.5, Math.sin(t) * 0.5, Math.cos(t), Math.sin(t)]); }
+  return lathe(p, seg);
+}
+function capsuleGeometry(seg = 10, rings = 4) {
+  // straight middle from z=-0.25..0.25, squashed hemispheres to +-0.5
+  const p = [];
+  for (let j = 0; j <= rings; j++) { const t = -Math.PI / 2 + (j / rings) * (Math.PI / 2); p.push([Math.cos(t) * 0.5, -0.25 + Math.sin(t) * 0.25, Math.cos(t), Math.sin(t) * 0.5]); }
+  for (let j = 0; j <= rings; j++) { const t = (j / rings) * (Math.PI / 2); p.push([Math.cos(t) * 0.5, 0.25 + Math.sin(t) * 0.25, Math.cos(t), Math.sin(t) * 0.5]); }
+  return lathe(p, seg);
+}
+function domeGeometry(seg = 14, rings = 6) {
+  // hemisphere bulging toward +Z with a flat base at z=-0.5 (base radius 0.5, height 1)
+  const p = [[0, -0.5, 0, -1], [0.5, -0.5, 0, -1]];
+  for (let j = 0; j <= rings; j++) { const t = (j / rings) * (Math.PI / 2); p.push([Math.cos(t) * 0.5, -0.5 + Math.sin(t), Math.cos(t), Math.sin(t) * 0.5]); }
+  return lathe(p, seg);
+}
+const SHAPE_GEOS = [cubeGeometry, () => cylGeometry(), () => sphereGeometry(), () => capsuleGeometry(), () => domeGeometry()];
+
 // ---------------- foliage geometry (reference trees in metres) ----------------
 // vertex: pos3 normal3 uv2 part ao  (10 floats)
 const FOLIAGE_REF = [
@@ -78,7 +122,7 @@ const FOLIAGE_REF = [
   { h: 9.5, r: 1.8 }, // birch
   { h: 1.5, r: 1.0 }, // bush
 ];
-function foliageGeometry(type, seed = 1) {
+function foliageGeometry(type, seed = 1, lod = 0) {
   let s = seed * 9301 + 49297;
   const rnd = () => { s = (s * 9301 + 49297) % 233280; return s / 233280; };
   const out = [];
@@ -120,44 +164,45 @@ function foliageGeometry(type, seed = 1) {
     }
   };
   const canopy = (C, R, clumps, perClump, size, part) => {
+    if (lod) { perClump = Math.max(2, Math.round(perClump * 0.3)); size *= 1.75; }
     for (let i = 0; i < clumps; i++) {
       const a = (i / clumps) * Math.PI * 2 + rnd() * 0.6;
       const el = (rnd() - 0.35) * 1.3;
       const cc = [C[0] + Math.cos(a) * Math.cos(el) * R[0] * 0.65, C[1] + Math.sin(el) * R[1] * 0.6, C[2] + Math.sin(a) * Math.cos(el) * R[2] * 0.65];
       if (i === clumps - 1) { cc[0] = C[0]; cc[1] = C[1] + R[1] * 0.45; cc[2] = C[2]; }
       clumpCards(cc, Math.max(R[0], R[2]) * 0.45, perClump, size, part, C, R);
-      if (part === 1 && type !== 3) cylinder([C[0] * 0.2, C[1] - R[1] * 0.9, C[2] * 0.2], [cc[0] * 0.85, cc[1] - 0.2, cc[2] * 0.85], 0.1, 0.04, type === 2 ? 3 : 0, 4);
+      if (part === 1 && type !== 3 && !lod) cylinder([C[0] * 0.2, C[1] - R[1] * 0.9, C[2] * 0.2], [cc[0] * 0.85, cc[1] - 0.2, cc[2] * 0.85], 0.1, 0.04, type === 2 ? 3 : 0, 4);
     }
   };
   if (type === 0) {
-    cylinder([0, -0.3, 0], [0, 11, 0], 0.32, 0.04, 0, 7);
-    const layers = 8;
+    cylinder([0, -0.3, 0], [0, 11, 0], 0.32, 0.04, 0, lod ? 4 : 7);
+    const layers = lod ? 5 : 8;
     for (let l = 0; l < layers; l++) {
       const t = l / (layers - 1);
       const y = 2.4 + t * 8.0;
       const R = lerp(3.1, 0.55, t) * (0.9 + rnd() * 0.2);
-      const n = Math.round(lerp(9, 6, t));
+      const n = Math.round(lerp(9, 6, t) * (lod ? 0.6 : 1));
       for (let k = 0; k < n; k++) {
         const a = (k / n) * Math.PI * 2 + l * 0.7 + rnd() * 0.4;
         const dir = [Math.cos(a), 0, Math.sin(a)];
         const droop = 0.22 + rnd() * 0.12;
         const along = [dir[0] * R * 0.5, -R * droop * 0.5, dir[2] * R * 0.5];
         const c = [dir[0] * R * 0.5, y - R * droop * 0.5, dir[2] * R * 0.5];
-        const w = R * 0.4 + 0.38;
+        const w = (R * 0.4 + 0.38) * (lod ? 1.45 : 1);
         const side = [-dir[2] * w, 0.1 * w, dir[0] * w];
         const ao = clamp(0.35 + t * 0.5 + 0.15, 0, 1);
         // uv.y runs along the branch (trunk -> tip); a second, tilted spray gives the branch volume
         card(c, side, along, 2, [0, y - 1.2, 0], ao, 0.6);
-        card([c[0], c[1] + 0.12, c[2]], [-dir[2] * w * 0.45, w * 0.55, dir[0] * w * 0.45], along, 2, [0, y - 1.2, 0], ao, 0.6);
+        if (!lod) card([c[0], c[1] + 0.12, c[2]], [-dir[2] * w * 0.45, w * 0.55, dir[0] * w * 0.45], along, 2, [0, y - 1.2, 0], ao, 0.6);
       }
     }
     card([0, 10.4, 0], [0.5, 0, 0], [0, 0.9, 0], 2, [0, 9, 0], 1, 0.5);
     card([0, 10.4, 0], [0, 0, 0.5], [0, 0.9, 0], 2, [0, 9, 0], 1, 0.5);
   } else if (type === 1) {
-    cylinder([0, -0.3, 0], [0, 6.2, 0], 0.32, 0.17, 0, 7);
+    cylinder([0, -0.3, 0], [0, 6.2, 0], 0.32, 0.17, 0, lod ? 4 : 7);
     canopy([0, 6.9, 0], [3.0, 2.3, 3.0], 11, 8, 1.3, 1);
   } else if (type === 2) {
-    cylinder([0, -0.3, 0], [0, 8.6, 0], 0.17, 0.05, 3, 6);
+    cylinder([0, -0.3, 0], [0, 8.6, 0], 0.17, 0.05, 3, lod ? 4 : 6);
     canopy([0, 6.6, 0], [1.75, 2.6, 1.75], 9, 7, 1.0, 1);
   } else {
     canopy([0, 0.75, 0], [1.0, 0.55, 1.0], 6, 6, 0.75, 1);
@@ -200,12 +245,13 @@ export function computeEnv(env, lightning = 0) {
   sunColor = scalev(sunColor, smoothstep(-0.03, 0.06, sy));
   if (!sunUp) sunColor = scalev([0.16, 0.2, 0.32], smoothstep(-0.03, -0.18, sy));
   sunColor = scalev(sunColor, 1 - overcast * 0.78);
-  let zen = mixv([0.12, 0.29, 0.62], [0.2, 0.22, 0.42], golden);
-  let hor = mixv([0.58, 0.68, 0.80], [0.98, 0.56, 0.3], golden);
+  // war-torn atmosphere: dusty, desaturated sky and a brownish-grey haze at the horizon
+  let zen = mixv([0.2, 0.28, 0.4], [0.22, 0.22, 0.34], golden);
+  let hor = mixv([0.6, 0.6, 0.57], [0.9, 0.55, 0.32], golden);
   zen = mixv(zen, [0.004, 0.007, 0.018], night); hor = mixv(hor, [0.02, 0.03, 0.055], night);
   const grey = scalev([0.46, 0.49, 0.53], lerp(0.04, 1, day) * (1 - rain * 0.35));
   zen = mixv(zen, scalev(grey, 0.85), overcast); hor = mixv(hor, grey, overcast);
-  let ambSky = mixv([0.34, 0.42, 0.55], [0.035, 0.05, 0.09], night);
+  let ambSky = mixv([0.3, 0.33, 0.37], [0.035, 0.05, 0.09], night);
   let ambGnd = mixv([0.24, 0.21, 0.16], [0.02, 0.022, 0.03], night);
   ambSky = mixv(ambSky, scalev([0.42, 0.45, 0.5], lerp(0.08, 1, day)), overcast * 0.5);
   ambGnd = mixv(ambGnd, scalev([0.24, 0.23, 0.21], lerp(0.08, 1, day)), overcast * 0.4);
@@ -215,15 +261,16 @@ export function computeEnv(env, lightning = 0) {
   return {
     light, sun, moon, sunColor, zen, hor, ambSky, ambGnd, glow, night, day,
     flashAmb: [flash * 0.8, flash * 0.85, flash],
-    fog: 0.0019 + rain * 0.0065 + overcast * 0.0008 + night * 0.0005,
-    exposure: lerp(2.7, 0.82, day) * (1 + overcast * 0.12 * day),
+    fog: 0.0026 + rain * 0.0065 + overcast * 0.001 + night * 0.0005,
+    exposure: lerp(2.7, 0.7, day) * (1 + overcast * 0.12 * day),
     cloud, wet: env.wet, rain,
     wind: [Math.cos(wd), Math.sin(wd), env.windSpeed, 0],
   };
 }
 
 export class Renderer {
-  constructor(canvas, map, qualityName = 'high') {
+  constructor(canvas, map, qualityName = 'high', meshes = {}) {
+    this.meshes = meshes;
     this.canvas = canvas;
     const gl = canvas.getContext('webgl2', { antialias: false, depth: true, stencil: false, alpha: false, powerPreference: 'high-performance', preserveDrawingBuffer: false });
     if (!gl) throw new Error('WebGL2 is not supported on this device');
@@ -234,10 +281,10 @@ export class Renderer {
     this.maxSamples = gl.getParameter(gl.MAX_SAMPLES) || 0;
     this.E = computeEnv({ time: 15.5, cloud: 0.3, rain: 0, wet: 0, windDir: 0.5, windSpeed: 4 });
     this.leafColors = [
-      [[0.06, 0.12, 0.06], [0.11, 0.17, 0.07]], // pine needles
-      [[0.11, 0.19, 0.05], [0.25, 0.30, 0.08]], // broadleaf
-      [[0.18, 0.26, 0.07], [0.34, 0.36, 0.1]],  // birch
-      [[0.09, 0.15, 0.05], [0.2, 0.25, 0.08]],  // bush
+      [[0.06, 0.1, 0.06], [0.11, 0.14, 0.08]],  // pine needles
+      [[0.11, 0.15, 0.06], [0.25, 0.25, 0.1]],  // broadleaf
+      [[0.17, 0.2, 0.08], [0.32, 0.3, 0.13]],   // birch
+      [[0.1, 0.13, 0.06], [0.2, 0.21, 0.1]],    // bush
     ];
     this.teamCols = new Float32Array([0.8, 0.8, 0.8, 0.25, 0.6, 1.0, 1.0, 0.45, 0.15]);
     this.view = mat4.create(); this.proj = mat4.create(); this.viewProj = mat4.create(); this.invViewProj = mat4.create();
@@ -268,6 +315,7 @@ export class Renderer {
       comp: new Program(gl, SH.FS_TRI_VS, SH.COMPOSITE_FS),
     };
     this.buildGeometry();
+    this.bakeLeafAtlas();
     this.createGroundFx();
     this.setQuality(qualityName);
   }
@@ -312,21 +360,27 @@ export class Renderer {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
 
-    const cube = cubeGeometry();
-    const cubeVB = buf(cube.verts), cubeIB = buf(cube.idx, gl.ELEMENT_ARRAY_BUFFER);
-    const mkBoxVAO = (capacity) => {
+    const shapeBufs = SHAPE_GEOS.map((g) => { const geo = g(); return { vb: buf(geo.verts), ib: buf(geo.idx, gl.ELEMENT_ARRAY_BUFFER), count: geo.idx.length, stride: 24 }; });
+    for (const [name, m] of Object.entries(this.meshes)) {
+      MESH[name] = shapeBufs.length;
+      shapeBufs.push({ vb: buf(m.verts), ib: buf(m.idx, gl.ELEMENT_ARRAY_BUFFER), count: m.idx.length, stride: 28 });
+    }
+    gl.vertexAttrib1f(7, 1.0); // primitives have no baked AO
+    const mkBoxVAO = (capacity, shape = 0) => {
+      const sb = shapeBufs[shape];
       const vao = mkVAO();
-      gl.bindBuffer(gl.ARRAY_BUFFER, cubeVB); attr(0, 3, 24, 0); attr(1, 3, 24, 12);
-      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, cubeIB);
+      gl.bindBuffer(gl.ARRAY_BUFFER, sb.vb); attr(0, 3, sb.stride, 0); attr(1, 3, sb.stride, 12);
+      if (sb.stride === 28) attr(7, 1, 28, 24); else gl.disableVertexAttribArray(7);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, sb.ib);
       const ib = buf(new Float32Array(capacity * BOX_STRIDE).byteLength, gl.ARRAY_BUFFER, gl.DYNAMIC_DRAW);
       for (let i = 0; i < 4; i++) attr(2 + i, 4, BOX_STRIDE * 4, i * 16, 1);
       attr(6, 4, BOX_STRIDE * 4, 64, 1);
       gl.bindVertexArray(null);
-      return { vao, ib, capacity, count: 0 };
+      return { vao, ib, capacity, count: 0, shape, idxCount: sb.count };
     };
-    this.staticBoxes = mkBoxVAO(map.boxes.length + 128);
-    this.dynBoxes = mkBoxVAO(8000);
-    this.vmBoxes = mkBoxVAO(128);
+    this.staticBoxes = mkBoxVAO(map.boxes.length + 512);
+    this.dynShapes = shapeBufs.map((_, k) => mkBoxVAO(k === 0 ? 8000 : k < SHAPE_COUNT ? 4000 : 512, k));
+    this.vmShapes = shapeBufs.map((_, k) => mkBoxVAO(k === 0 ? 256 : k < SHAPE_COUNT ? 160 : 8, k));
 
     // Foliage: 4 types, per-frame culled instance buffers
     const lists = [[], [], [], []];
@@ -339,16 +393,20 @@ export class Renderer {
       t.sxz = t.sy * clamp(t.r / R.r / t.sy, 0.75, 1.3);
       t.fall = 0; t.fallTarget = 0; t.fallDir = 0;
     }
+    // each type has a near mesh and a low-card LOD mesh (distant trees and the shadow pass)
     this.foliage = [0, 1, 2, 3].map((type) => {
-      const geo = foliageGeometry(type, 7 + type);
-      const vao = mkVAO();
-      buf(geo); attr(0, 3, 40, 0); attr(1, 3, 40, 12); attr(2, 2, 40, 24); attr(3, 2, 40, 32);
-      const cap = lists[type].length;
-      const data = new Float32Array(Math.max(1, cap) * TREE_STRIDE);
-      const ib = buf(data.byteLength, gl.ARRAY_BUFFER, gl.DYNAMIC_DRAW);
-      attr(4, 4, TREE_STRIDE * 4, 0, 1); attr(5, 4, TREE_STRIDE * 4, 16, 1);
-      gl.bindVertexArray(null);
-      return { type, vao, ib, data, list: lists[type], verts: geo.length / 10, count: 0 };
+      const cap = Math.max(1, lists[type].length);
+      const meshes = [0, 1].map((lod) => {
+        const geo = foliageGeometry(type, 7 + type, lod);
+        const vao = mkVAO();
+        buf(geo); attr(0, 3, 40, 0); attr(1, 3, 40, 12); attr(2, 2, 40, 24); attr(3, 2, 40, 32);
+        const data = new Float32Array(cap * TREE_STRIDE);
+        const ib = buf(data.byteLength, gl.ARRAY_BUFFER, gl.DYNAMIC_DRAW);
+        attr(4, 4, TREE_STRIDE * 4, 0, 1); attr(5, 4, TREE_STRIDE * 4, 16, 1);
+        gl.bindVertexArray(null);
+        return { vao, ib, data, verts: geo.length / 10, count: 0 };
+      });
+      return { type, list: lists[type], meshes };
     });
     this.falling = new Set();
 
@@ -416,6 +474,30 @@ export class Renderer {
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, j0, N, j1 - j0 + 1, gl.RED, gl.FLOAT, this.map.heights, j0 * N);
   }
 
+  // Procedural leaf/needle masks are expensive per pixel; bake them once into a mipmapped atlas.
+  bakeLeafAtlas() {
+    const gl = this.gl, W = 1024, H = 512;
+    const prog = new Program(gl, SH.FS_TRI_VS, SH.LEAFGEN_FS);
+    this.leafTex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, this.leafTex);
+    gl.texStorage2D(gl.TEXTURE_2D, Math.floor(Math.log2(W)) + 1, gl.RGBA8, W, H);
+    const fbo = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.leafTex, 0);
+    gl.viewport(0, 0, W, H);
+    gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
+    prog.use();
+    gl.bindVertexArray(this.fsTri); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.bindVertexArray(null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.deleteFramebuffer(fbo); gl.deleteProgram(prog.p);
+    gl.bindTexture(gl.TEXTURE_2D, this.leafTex);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  }
+
   // ---------------- ground FX (tracks / scorch / churn) ----------------
   createGroundFx() {
     const gl = this.gl;
@@ -481,8 +563,8 @@ export class Renderer {
       mat4.compose(m, (b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2, 0, 0, 0, sx, sy, sz);
       data.set(m, n * BOX_STRIDE);
       const o = n * BOX_STRIDE + 16;
-      if (b.kind === KIND.WALL) { const c = b.color || [0.75, 0.72, 0.66]; data[o] = c[0]; data[o + 1] = c[1]; data[o + 2] = c[2]; data[o + 3] = MAT.PLASTER; }
-      else if (b.kind === KIND.ROOF) { data[o] = 0.5; data[o + 1] = 0.22; data[o + 2] = 0.15; data[o + 3] = MAT.ROOF; }
+      if (b.kind === KIND.WALL) { const c = b.color || [0.75, 0.72, 0.66]; const l = (c[0] + c[1] + c[2]) / 3; data[o] = (c[0] * 0.6 + l * 0.4) * 0.8; data[o + 1] = (c[1] * 0.6 + l * 0.4) * 0.78; data[o + 2] = (c[2] * 0.6 + l * 0.4) * 0.74; data[o + 3] = MAT.PLASTER; }
+      else if (b.kind === KIND.ROOF) { data[o] = 0.38; data[o + 1] = 0.2; data[o + 2] = 0.15; data[o + 3] = MAT.ROOF; }
       else if (b.kind === KIND.CRATE) { data[o] = 0.5; data[o + 1] = 0.36; data[o + 2] = 0.2; data[o + 3] = MAT.WOOD; }
       else { data[o] = 0.56; data[o + 1] = 0.5; data[o + 2] = 0.35; data[o + 3] = MAT.SANDBAG; }
       n++;
@@ -609,10 +691,12 @@ export class Renderer {
   drawBoxes(p, target) {
     if (!target.count) return;
     const gl = this.gl;
+    p.f('uRound', target.shape ? 1 : 0);
     gl.bindVertexArray(target.vao);
-    gl.drawElementsInstanced(gl.TRIANGLES, 36, gl.UNSIGNED_SHORT, 0, target.count);
-    this.stats.draws++; this.stats.tris += 12 * target.count;
+    gl.drawElementsInstanced(gl.TRIANGLES, target.idxCount, gl.UNSIGNED_SHORT, 0, target.count);
+    this.stats.draws++; this.stats.tris += (target.idxCount / 3) * target.count;
   }
+  drawShapes(p, list) { for (const t of list) this.drawBoxes(p, t); }
 
   // frustum planes from viewProj (Gribb-Hartmann), normalized
   extractPlanes(m) {
@@ -628,41 +712,48 @@ export class Renderer {
     return true;
   }
 
-  // fill foliage instance buffers; mode 'main' (frustum+distance) or 'shadow' (around shadow centre)
+  // fill foliage instance buffers; mode 'main' (frustum+distance, near/far LOD) or 'shadow' (LOD mesh around shadow centre)
   cullFoliage(mode, cx, cz, R) {
     const gl = this.gl, cam = this.camPos;
+    const lodDist = this.q.lodDist;
     for (const f of this.foliage) {
-      const D = f.data;
-      let n = 0;
+      const [near, far] = f.meshes;
+      let nn = 0, nf = 0;
       const maxD = f.type === 3 ? (mode === 'shadow' ? 45 : this.q.bushDist) : this.q.treeDist;
+      const lodD = f.type === 3 ? lodDist * 0.5 : lodDist;
       for (const t of f.list) {
         const hh = t.h * 0.55;
+        let toNear = false;
         if (mode === 'main') {
           const d = Math.hypot(t.x - cam[0], t.z - cam[2]);
           if (d > maxD) continue;
           if (!this.sphereVisible(t.x, t.y + hh, t.z, t.h * 0.6 + t.r)) continue;
+          toNear = d < lodD || t.fall > 0;
         } else {
           if (Math.abs(t.x - cx) > R + t.h || Math.abs(t.z - cz) > R + t.h) continue;
           if (f.type === 3 && Math.hypot(t.x - cam[0], t.z - cam[2]) > maxD) continue;
         }
-        const o = n * TREE_STRIDE;
+        const m = toNear ? near : far;
+        const D = m.data, o = (toNear ? nn++ : nf++) * TREE_STRIDE;
         D[o] = t.x; D[o + 1] = t.y - 0.2; D[o + 2] = t.z; D[o + 3] = t.seed;
         D[o + 4] = t.sy; D[o + 5] = t.sxz; D[o + 6] = t.fall; D[o + 7] = t.fallDir;
-        n++;
       }
-      f.count = n;
-      if (n) { gl.bindBuffer(gl.ARRAY_BUFFER, f.ib); gl.bufferSubData(gl.ARRAY_BUFFER, 0, D, 0, n * TREE_STRIDE); }
+      near.count = nn; far.count = nf;
+      for (const m of f.meshes) if (m.count) { gl.bindBuffer(gl.ARRAY_BUFFER, m.ib); gl.bufferSubData(gl.ARRAY_BUFFER, 0, m.data, 0, m.count * TREE_STRIDE); }
     }
   }
   drawFoliage(p) {
     const gl = this.gl;
+    gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, this.leafTex); p.i('uLeafTex', 3);
     for (const f of this.foliage) {
-      if (!f.count) continue;
       const lc = this.leafColors[f.type];
       p.v3('uLeafColor', lc[0]).v3('uLeafColor2', lc[1]);
-      gl.bindVertexArray(f.vao);
-      gl.drawArraysInstanced(gl.TRIANGLES, 0, f.verts, f.count);
-      this.stats.draws++; this.stats.tris += (f.verts / 3) * f.count;
+      for (const m of f.meshes) {
+        if (!m.count) continue;
+        gl.bindVertexArray(m.vao);
+        gl.drawArraysInstanced(gl.TRIANGLES, 0, m.verts, m.count);
+        this.stats.draws++; this.stats.tris += (m.verts / 3) * m.count;
+      }
     }
   }
 
@@ -717,8 +808,9 @@ export class Renderer {
       if (L.dir) this.lightDir.set([L.dir[0], L.dir[1], L.dir[2], L.cos], i * 4); else this.lightDir[i * 4 + 3] = -2;
     }
 
-    this.uploadInstances(this.dynBoxes, f.dyn.data, f.dyn.count);
-    this.uploadInstances(this.vmBoxes, f.vm.data, f.vm.count);
+    // f.dyn / f.vm: { buckets: [{ data, n }] } per SHAPE
+    this.dynShapes.forEach((t, k) => { const b = f.dyn.buckets[k]; if (b) this.uploadInstances(t, b.data, b.n); else t.count = 0; });
+    this.vmShapes.forEach((t, k) => { const b = f.vm.buckets[k]; if (b) this.uploadInstances(t, b.data, b.n); else t.count = 0; });
     this.flushSplats();
     if (f.benders) this.benders.set(f.benders);
 
@@ -734,7 +826,7 @@ export class Renderer {
     gl.bindVertexArray(this.terrain.vao); gl.drawElements(gl.TRIANGLES, this.terrain.count, gl.UNSIGNED_INT, 0);
     P.boxD.use().m4('uViewProj', this.lightVP);
     this.drawBoxes(P.boxD, this.staticBoxes);
-    this.drawBoxes(P.boxD, this.dynBoxes);
+    this.drawShapes(P.boxD, this.dynShapes);
     gl.disable(gl.CULL_FACE);
     this.cullFoliage('shadow', cx, cz, R * 1.1);
     P.treeD.use().m4('uViewProj', this.lightVP).f('uTime', this.time).v4('uWind', E.wind).f('uWet', E.wet);
@@ -759,7 +851,7 @@ export class Renderer {
 
     P.box.use(); this.setCommon(P.box, this.viewProj);
     this.drawBoxes(P.box, this.staticBoxes);
-    this.drawBoxes(P.box, this.dynBoxes);
+    this.drawShapes(P.box, this.dynShapes);
 
     gl.disable(gl.CULL_FACE);
     this.cullFoliage('main');
@@ -818,13 +910,13 @@ export class Renderer {
     gl.disable(gl.BLEND);
     gl.depthMask(true);
 
-    if (this.vmBoxes.count) {
+    if (this.vmShapes.some((t) => t.count)) {
       gl.clear(gl.DEPTH_BUFFER_BIT);
       mat4.perspective(this.vmProj, cam.vmFov || 0.95, aspect, 0.01, 10);
       mat4.multiply(this.vmViewProj, this.vmProj, this.view);
       gl.enable(gl.CULL_FACE);
       P.box.use(); this.setCommon(P.box, this.vmViewProj);
-      this.drawBoxes(P.box, this.vmBoxes);
+      this.drawShapes(P.box, this.vmShapes);
       if (f.vmParts && f.vmParts.count) {
         gl.disable(gl.CULL_FACE);
         gl.bindBuffer(gl.ARRAY_BUFFER, this.parts.ib);

@@ -15,12 +15,19 @@ export class BotBrain {
     this.strafe = 1; this.nextStrafe = 0;
     this.lastPos = [0, 0]; this.stuckCheck = 0; this.detourUntil = 0; this.detourYaw = 0; this.reverseUntil = 0;
     this.burst = 0; this.pauseUntil = 0;
-    this.skill = 0.55 + Math.random() * 0.4;
+    this.personal = Math.random() - 0.5; // per-bot talent around the server-wide difficulty
+    this.updateSkill();
     this.crouchShoot = Math.random() < 0.4;
     this.nextNade = 0;
     this.weapon = 0;
     this.wantVeh = null;
     this.lastUse = false;
+  }
+
+  // skill 0..1 drives reaction time, aim error, turn speed, awareness and fire discipline
+  updateSkill() {
+    this.skill = clamp(this.g.botDifficulty + this.personal * 0.3, 0, 1);
+    this.ads = this.skill > 0.25 || Math.random() < 0.5;
   }
 
   onSpawn() {
@@ -75,29 +82,31 @@ export class BotBrain {
   scan() {
     const g = this.g, p = this.p;
     const [ex, ey, ez] = this.eye();
-    let best = null, bestVeh = null, bestD = 95;
+    const sk = this.skill;
+    const range = 50 + sk * 50, fov = 0.75 + sk * 0.45;
+    let best = null, bestVeh = null, bestD = range;
     for (const o of g.players.values()) {
       if (!o.alive || o.team === p.team || o.s.veh >= 0) continue;
       const dx = o.s.x - ex, dz = o.s.z - ez;
       const d = Math.hypot(dx, dz);
       if (d > bestD) continue;
       const ang = Math.abs(wrapAngle(Math.atan2(-dx, -dz) - this.yaw));
-      const loud = g.tick - o.lastFireTick < TICK_RATE && d < 60;
-      if (ang > 1.1 && d > 12 && !loud) continue;
+      const loud = g.tick - o.lastFireTick < TICK_RATE && d < 30 + sk * 40;
+      if (ang > fov && d > 6 + sk * 8 && !loud) continue;
       if (!g.map.visible(ex, ey, ez, o.s.x, o.s.y + 1.3, o.s.z)) continue;
       best = o; bestD = d;
     }
     for (const v of g.vehicles) {
       if (!v.alive || v.hidden || v.team === p.team || !v.occ.some((o) => o >= 0)) continue;
       const d = Math.hypot(v.x - ex, v.z - ez);
-      if (d > Math.min(bestD + 15, 130)) continue;
+      if (d > Math.min(bestD + 15, 80 + sk * 50)) continue;
       if (!g.map.visible(ex, ey, ez, v.x, v.y + VDEF[v.type].cy + 0.8, v.z)) continue;
       bestVeh = v; best = null; bestD = d;
     }
     const newTarget = bestVeh || best;
     if (newTarget && newTarget !== (this.targetVeh || this.target)) {
-      this.reactUntil = g.tick + Math.round(TICK_RATE * (0.45 - this.skill * 0.25 + Math.random() * 0.2));
-      this.aimErr = 0.09 * (1.3 - this.skill);
+      this.reactUntil = g.tick + Math.round(TICK_RATE * (0.95 - sk * 0.72 + Math.random() * (0.35 - sk * 0.15)));
+      this.aimErr = 0.05 + (1 - sk) * 0.22;
     }
     this.target = bestVeh ? null : best;
     this.targetVeh = bestVeh;
@@ -110,7 +119,8 @@ export class BotBrain {
     const wantPitch = Math.atan2(ty - ey, dist) + dist * ballistic + Math.cos(this.g.tick * 0.05 + this.p.id) * this.aimErr * 0.6;
     this.yaw += clamp(wrapAngle(wantYaw - this.yaw), -turnRate, turnRate);
     this.pitch += clamp(wantPitch - this.pitch, -turnRate, turnRate);
-    this.aimErr = Math.max(0.006 + (1 - this.skill) * 0.01, this.aimErr * 0.985);
+    // error settles over time; poor shooters settle slower and never get as steady
+    this.aimErr = Math.max(0.005 + (1 - this.skill) ** 1.5 * 0.045, this.aimErr * (0.996 - this.skill * 0.012));
     return { dist, err: Math.abs(wrapAngle(wantYaw - this.yaw)), wantYaw };
   }
 
@@ -128,7 +138,7 @@ export class BotBrain {
     if (g.tick % 10 === p.id % 10) this.scan();
     if (!this.goal || g.tick > this.nextGoalTick || (this.goalFlag >= 0 && g.flags[this.goalFlag].owner === p.team && !g.contested(this.goalFlag) && Math.random() < 0.01)) this.pickGoal();
     if (s.veh >= 0) return this.thinkVehicle();
-    const turnRate = (3 + this.skill * 4) / TICK_RATE;
+    const turnRate = (1.8 + this.skill * 5.2) / TICK_RATE;
 
     // walking to a vehicle we want
     if (this.wantVeh) {
@@ -159,13 +169,13 @@ export class BotBrain {
       if (g.tick > this.nextStrafe) { this.strafe = Math.random() < 0.5 ? -1 : 1; this.nextStrafe = g.tick + TICK_RATE * (0.6 + Math.random()); }
       mx = this.strafe * (dist < 50 ? 0.9 : 0.4);
       mz = dist > 40 ? 0.6 : dist < 8 ? -0.5 : 0;
-      if (dist > 25) buttons |= BTN.ADS;
+      if (dist > 25 && this.ads) buttons |= BTN.ADS;
       if (this.crouchShoot && dist > 30) { buttons |= BTN.CROUCH; mx = 0; }
       if (g.tick > this.reactUntil && a.err < 0.06 && g.tick > this.pauseUntil) {
         buttons |= BTN.FIRE;
-        if (++this.burst > 5 + Math.random() * 8) { this.burst = 0; this.pauseUntil = g.tick + Math.round(TICK_RATE * (0.2 + Math.random() * 0.3)); }
+        if (++this.burst > 3 + this.skill * 6 + Math.random() * 6) { this.burst = 0; this.pauseUntil = g.tick + Math.round(TICK_RATE * (0.2 + Math.random() * 0.3) * (1.8 - this.skill)); }
       }
-      if (g.tick > this.nextNade && dist > 12 && dist < 28 && s.grenades > 0 && Math.random() < 0.004) {
+      if (g.tick > this.nextNade && dist > 12 && dist < 28 && s.grenades > 0 && Math.random() < 0.0015 + this.skill * 0.003) {
         buttons |= BTN.GRENADE; this.nextNade = g.tick + TICK_RATE * 8;
       }
       if (s.weapon !== 0) buttons &= ~BTN.FIRE;
@@ -202,7 +212,7 @@ export class BotBrain {
     let buttons = 0, mx = 0, mz = 0;
     if (v.hp < D.hp * 0.12 || !D.ground) return this.push(this.use(true), 0, 0); // bail out
     this.use(false);
-    const turnRate = 3 / TICK_RATE;
+    const turnRate = (1.5 + this.skill * 2) / TICK_RATE;
     const t = this.targetVeh || this.target;
     const hasGun = D.seats[s.seat].w >= 0;
     // aim (turret / mounted gun)

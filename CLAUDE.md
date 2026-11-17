@@ -6,7 +6,8 @@ Battlefold is a browser multiplayer shooter in the style of Battlefield, deliver
 - `npm start` runs the server on :8080. `DEV=1 npm start` serves files from disk with no cache, so you can edit and reload.
 - `npm test` runs node:test: server integration, infantry and tank prediction determinism, and a bot soak test.
 - `docker compose up -d --build` builds and runs the container.
-- Server env vars: `PORT BOTS MAX_PLAYERS SEED MAX_CONN_PER_IP TRUST_PROXY ALLOWED_ORIGINS DAY_MINUTES START_HOUR WEATHER`.
+- Server env vars: `PORT BOTS MAX_PLAYERS SEED MAX_CONN_PER_IP TRUST_PROXY ALLOWED_ORIGINS DAY_MINUTES START_HOUR WEATHER BOT_DIFFICULTY LOCK_BOT_DIFFICULTY`.
+- Models: `blender -b --factory-startup --python tools/blender/build_models.py -- public/models [--preview dir]` regenerates `public/models/models.{bin,json}` (commit the output; Blender is a dev-time tool only).
 
 ## Layout
 - `shared/` runs **identically on server and client**:
@@ -23,7 +24,7 @@ Battlefold is a browser multiplayer shooter in the style of Battlefield, deliver
 - `public/js/`:
   - `main.js`: prediction and reconciliation, interpolation, event timeline, cameras.
   - `renderer.js` and `shaders.js`: WebGL2 pipeline.
-  - `particles.js`, `models.js` (soldiers and vehicles built from boxes), `audio.js` (procedural WebAudio), `hud.js`, `input.js`, `net.js`.
+  - `particles.js`, `models.js` (soldiers, weapons and vehicles: Blender meshes + primitives on a joint hierarchy, arm IK), `meshes.js` (mesh loader), `audio.js` (procedural WebAudio), `hud.js`, `input.js`, `net.js`.
 
 ## Invariants (don't break these)
 - **Determinism:** anything that affects movement or physics must live in `shared/` and use the same inputs on both sides.
@@ -34,7 +35,8 @@ Battlefold is a browser multiplayer shooter in the style of Battlefield, deliver
 - **Protocol:** when you change the wire format, bump `PROTOCOL_VERSION` and update both writer and reader. Old clients get kicked with a "reload" message.
 - **Visual timing:** world events (shots, explosions, destruction visuals) play on the interpolated timeline (`processEvents`). Personal events (hits, damage) play immediately.
 - **Tests:** after changing sim or netcode, run `npm test`. The prediction tests assert sub-centimetre agreement between client and server.
-- **Performance:** foliage is culled on the CPU every frame (`cullFoliage`). Keep the low quality preset light enough for phones.
+- **Performance:** foliage is culled on the CPU every frame (`cullFoliage`), with a low-card LOD beyond `lodDist` and for shadows. The frame-rate cap and auto render resolution live in `main.js` (`dynRes`). Keep the low quality preset light enough for phones.
+- **Dev hooks:** `BF.camOverride`, `BF.debugSoldiers`, `BF.debugVehicles` (console) pose a camera and models for inspection.
 
 ## Ideas on the roadmap
 Soldier classes (medic revive, support, engineer repair), prone, 3D spotting, delta-compressed snapshots and interest management, terrain LOD for bigger maps, map rotation, persistent stats, and a WebTransport/UDP path.

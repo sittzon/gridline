@@ -74,6 +74,8 @@ vec3 fog(vec3 col, vec3 wp){
   float hf = exp(-max(wp.y, 0.0) * 0.025);
   float f = 1.0 - exp(-d * uFogDensity * (0.6 + 0.8 * hf));
   vec3 fc = skyColor(normalize(vec3(dv.x, max(dv.y, 0.0) * 0.4, dv.z)));
+  float fl = dot(fc, vec3(0.3, 0.55, 0.15));
+  fc = mix(fc, vec3(fl) * vec3(1.0, 0.94, 0.82) * 0.82, 0.5);   // smoke & dust haze
   return mix(col, fc, clamp(f, 0.0, 1.0));
 }
 // wet surfaces: darker albedo, sharper/stronger highlights
@@ -115,15 +117,16 @@ void main(){
   float h0 = vnoise(p * 1.3), hx = vnoise((p + vec2(e, 0)) * 1.3), hz = vnoise((p + vec2(0, e)) * 1.3);
   vec3 n = normalize(vNormal + vec3(h0 - hx, 0.0, h0 - hz) * 0.9 + vec3(gx, 0.0, gz) * 3.0);
   float n1 = fbm2(p * 0.05), n2 = vnoise(p * 0.7), n3 = vnoise(p * 3.1);
-  vec3 grass = mix(vec3(0.10, 0.19, 0.045), vec3(0.22, 0.29, 0.07), n1) * (0.8 + 0.35 * n2);
-  grass = mix(grass, vec3(0.38, 0.34, 0.16), smoothstep(0.55, 0.8, fbm2(p * 0.013 + 3.0)) * 0.8);
+  vec3 grass = mix(vec3(0.11, 0.15, 0.055), vec3(0.23, 0.24, 0.1), n1) * (0.8 + 0.35 * n2);
+  grass = mix(grass, vec3(0.36, 0.31, 0.18), smoothstep(0.5, 0.78, fbm2(p * 0.013 + 3.0)) * 0.85);   // dry, trampled grass
   grass = mix(grass, vec3(0.08, 0.12, 0.05), smoothstep(0.45, 0.7, fbm2(p * 0.011 + 99.0)) * 0.5); // forest floor
   vec3 dirt = vec3(0.31, 0.24, 0.16) * (0.78 + 0.4 * n3);
   vec3 rock = vec3(0.39, 0.38, 0.36) * (0.65 + 0.5 * vnoise(p * 0.35 + wp.y * 0.4));
-  vec3 sand = vec3(0.60, 0.54, 0.40) * (0.9 + 0.15 * n3);
+  vec3 sand = vec3(0.42, 0.38, 0.3) * (0.9 + 0.15 * n3);
   float slope = 1.0 - vNormal.y;
   vec3 col = grass;
   float dirtAmt = smoothstep(0.10, 0.22, slope + (n2 - 0.5) * 0.12);
+  dirtAmt = max(dirtAmt, smoothstep(0.56, 0.74, fbm2(p * 0.021 + 40.0)) * 0.75);                    // worn earth between positions
   col = mix(col, dirt, dirtAmt);
   col = mix(col, rock, smoothstep(0.28, 0.42, slope + (n3 - 0.5) * 0.05));
   col = mix(sand, col, smoothstep(0.35, 1.3, wp.y + n2 * 0.6));
@@ -179,25 +182,38 @@ layout(location=0) in vec3 aPos;
 layout(location=1) in vec3 aNormal;
 layout(location=2) in vec4 iM0; layout(location=3) in vec4 iM1; layout(location=4) in vec4 iM2; layout(location=5) in vec4 iM3;
 layout(location=6) in vec4 iColor;
+layout(location=7) in float aAO;   // baked per-vertex ambient occlusion (Blender meshes; 1 for primitives)
 uniform mat4 uViewProj;
-out vec3 vWorld; out vec3 vNormal; out vec3 vLocal; out vec4 vColor; out vec3 vScale;
+out vec3 vWorld; out vec3 vNormal; out vec3 vLocal; out vec4 vColor; out vec3 vScale; out float vAO;
 void main(){
-  mat4 M = mat4(iM0, iM1, iM2, iM3);
-  vec4 wp = M * vec4(aPos, 1.0);
+  mat4 M = mat4(vec4(iM0.xyz, 0.0), vec4(iM1.xyz, 0.0), vec4(iM2.xyz, 0.0), iM3);
+  vec3 p = aPos, nn = aNormal;
+  vec2 tp = vec2(iM0.w, iM1.w);  // taper toward +Z
+  if (tp.x != 0.0 || tp.y != 0.0) {
+    vec2 sc = max(1.0 - tp * (aPos.z + 0.5), vec2(0.02));
+    p.xy *= sc;
+    nn = vec3(aNormal.x / sc.x, aNormal.y / sc.y, aNormal.z + aNormal.x * aPos.x * tp.x / sc.x + aNormal.y * aPos.y * tp.y / sc.y);
+  }
+  vec4 wp = M * vec4(p, 1.0);
   vWorld = wp.xyz;
-  vNormal = normalize(mat3(M) * aNormal);
-  vLocal = aPos + 0.5;
   vScale = vec3(length(iM0.xyz), length(iM1.xyz), length(iM2.xyz));
+  vec3 wn = mat3(M) * (nn / max(vScale * vScale, vec3(1e-8)));  // inverse-transpose for scaled shapes
+  vNormal = dot(wn, wn) > 1e-24 ? normalize(wn) : vec3(0.0, 1.0, 0.0);
+  vLocal = aPos + 0.5;
+  vAO = aAO;
   vColor = iColor;
   gl_Position = uViewProj * wp;
 }`;
 
 export const BOX_FS = /* glsl */ `
 ${COMMON}
-in vec3 vWorld; in vec3 vNormal; in vec3 vLocal; in vec4 vColor; in vec3 vScale;
+in vec3 vWorld; in vec3 vNormal; in vec3 vLocal; in vec4 vColor; in vec3 vScale; in float vAO;
+uniform float uRound; // 1 for round primitives (no box edge wear)
 out vec4 outColor;
+// stable per-part pattern coordinates (stick to moving soldiers/vehicles)
+vec3 partCoord(){ return vLocal * vScale + vColor.rgb * 37.0; }
 void main(){
-  vec3 n = normalize(vNormal);
+  vec3 n = dot(vNormal, vNormal) > 1e-12 ? normalize(vNormal) : vec3(0.0, 1.0, 0.0);
   vec3 wp = vWorld;
   int mat = int(vColor.a + 0.5);
   vec3 alb = vColor.rgb;
@@ -208,7 +224,7 @@ void main(){
   vec2 luv = an.x > 0.5 ? ls.zy : an.y > 0.5 ? ls.xz : ls.xy;
   vec2 lsz = an.x > 0.5 ? vScale.zy : an.y > 0.5 ? vScale.xz : vScale.xy;
   vec2 ed = min(luv, lsz - luv);
-  float edge = 1.0 - smoothstep(0.0, 0.06, min(ed.x, ed.y));
+  float edge = uRound > 0.5 ? 0.0 : 1.0 - smoothstep(0.0, 0.06, min(ed.x, ed.y));
   if (mat == 0) { // plaster wall
     float g = vnoise(fuv * 3.0) * 0.6 + vnoise(fuv * 14.0) * 0.4;
     alb *= 0.82 + 0.28 * g;
@@ -221,6 +237,17 @@ void main(){
     alb = mix(alb, brick, chip);
     // rain streaks running down walls
     alb *= 1.0 - uWet * 0.25 * smoothstep(0.4, 0.9, vnoise(vec2(fuv.x * 9.0, fuv.y * 0.4)));
+    // grime: rising damp and splashed mud near the ground, soot and run-off streaks
+    alb *= 0.78 + 0.22 * vnoise(vec2(fuv.x * 0.5, wp.y * 0.9) + 21.0);      // blotchy weathering
+    alb = mix(alb, vec3(0.06, 0.055, 0.05), smoothstep(0.62, 0.95, vnoise(vec2(fuv.x * 2.2, fuv.y * 0.35) + 13.0)) * 0.55);
+    alb *= 0.85 + 0.15 * smoothstep(0.3, 0.7, vnoise(vec2(fuv.x * 12.0, fuv.y * 0.25)));
+    // bullet & shrapnel pock marks
+    vec2 pg = fuv * 5.0; vec2 pid = floor(pg); vec2 pr = hash22(pid);
+    float pd = length(fract(pg) - 0.25 - pr * 0.5);
+    float pock = step(0.86, hash12(pid + 3.7)) * (1.0 - smoothstep(0.035, 0.06, pd));
+    float rim = step(0.86, hash12(pid + 3.7)) * smoothstep(0.035, 0.06, pd) * (1.0 - smoothstep(0.06, 0.12, pd));
+    alb = mix(alb, vec3(0.12, 0.1, 0.09), pock);
+    alb = mix(alb, alb * 1.25 + 0.05, rim * 0.6);
     ao = 1.0 - edge * 0.25;
   } else if (mat == 1) {
     float row = fract(fuv.y * 2.5);
@@ -239,41 +266,76 @@ void main(){
     vec2 f = fract(b) - 0.5;
     float bump = 1.0 - dot(f * vec2(1.0, 1.6), f * vec2(1.0, 1.6)) * 1.6;
     alb = vec3(0.56, 0.50, 0.35) * (0.6 + 0.45 * clamp(bump, 0.0, 1.0)) * (0.9 + 0.2 * vnoise(fuv * 9.0));
-  } else if (mat == 4) {
-    alb *= 0.85 + 0.25 * vnoise(wp.xy * 9.0 + wp.z * 7.0);
-    spec = 0.02;
-  } else if (mat == 5) {
-    spec = 0.45; gloss = 64.0;
-    alb *= 0.9 + 0.2 * vnoise(luv * 20.0);
-    alb += edge * 0.06;
-  } else if (mat == 6) {
-    spec = 0.15;
+  } else if (mat == 4) { // plain fabric: weave, folds, grime
+    vec3 q = partCoord();
+    alb *= 0.82 + 0.22 * vnoise(q.xy * 11.0 + q.z * 5.0) + 0.08 * vnoise(q.zy * 40.0);
+    alb = mix(alb, vec3(0.16, 0.13, 0.09), smoothstep(0.55, 0.85, vnoise(q.xz * 3.0 + 7.0)) * 0.45);
+    spec = 0.02; gloss = 8.0;
+  } else if (mat == 5) { // gun metal / steel: matte, worn bright edges, pitting
+    vec3 q = partCoord();
+    spec = 0.3; gloss = 42.0;
+    alb *= 0.8 + 0.3 * vnoise(q.xy * 25.0 + q.z * 13.0);
+    alb += edge * 0.05 * vec3(0.9, 0.85, 0.75);
+  } else if (mat == 6) { // skin: uneven tone, sweat sheen, dirt smudges
+    vec3 q = partCoord();
+    alb *= 0.88 + 0.18 * vnoise(q.xy * 18.0 + q.z * 9.0);
+    alb = mix(alb, vec3(0.2, 0.15, 0.1), smoothstep(0.6, 0.9, vnoise(q.zy * 6.0 + 3.0)) * 0.5);
+    spec = 0.12; gloss = 22.0;
   } else if (mat == 7) {
     outColor = vec4(fog(alb * 3.0, wp), 1.0); return;
   } else if (mat == 8) {
     alb *= 0.8 + 0.3 * vnoise(fuv * 6.0);
-  } else if (mat == 9) { // vehicle armour: camo, panel lines, dirt
-    float camo = smoothstep(0.45, 0.55, fbm2(fuv * 0.55));
-    alb *= mix(1.0, 0.72, camo);
+  } else if (mat == 9) { // vehicle armour: faded camo, chipped paint, rust streaks, mud, dust
+    vec3 q = partCoord();
+    vec2 cu = luv + q.z * 0.37;
+    float camo = smoothstep(0.47, 0.53, fbm2(cu * 0.5));
+    alb *= mix(1.0, 0.68, camo);
+    alb *= 0.86 + 0.2 * vnoise(cu * 6.0);                                   // faded, uneven paint
     vec2 pl = fract(luv * 0.9);
-    float panel = step(0.97, max(pl.x, pl.y));
-    alb *= 1.0 - panel * 0.25;
-    float dirt = smoothstep(1.2, 0.0, wp.y - (wp.y - ls.y)) * 0.0 + smoothstep(0.7, 0.0, ls.y) * 0.5;
-    alb = mix(alb, vec3(0.20, 0.16, 0.11), dirt * (0.5 + 0.5 * uWet));
-    spec = 0.18; gloss = 36.0;
-    alb += edge * 0.04;
+    alb *= 1.0 - step(0.975, max(pl.x, pl.y)) * 0.3;                       // panel seams
+    float chip = smoothstep(0.7, 0.76, vnoise(cu * 9.0 + 3.0)) * (0.35 + edge);
+    alb = mix(alb, vec3(0.07, 0.065, 0.06), clamp(chip, 0.0, 1.0));           // bare steel
+    float streak = smoothstep(0.55, 0.9, vnoise(vec2(cu.x * 14.0, cu.y * 0.6))) * (an.y < 0.5 ? 1.0 : 0.0);
+    alb = mix(alb, vec3(0.2, 0.11, 0.05), streak * 0.4);                    // rust / oil run-off
+    float mud = smoothstep(0.9, 0.0, ls.y + (vnoise(cu * 2.5) - 0.5) * 0.6) * (an.y < 0.5 ? 1.0 : 0.4);
+    alb = mix(alb, mix(vec3(0.21, 0.17, 0.12), vec3(0.11, 0.085, 0.06), uWet), mud * 0.8);
+    if (n.y > 0.6) alb = mix(alb, vec3(0.42, 0.38, 0.31), (0.25 + 0.3 * vnoise(cu * 3.0)) * (1.0 - uWet)); // dust on top
+    spec = 0.1 + chip * 0.25; gloss = 26.0;
+    alb += edge * 0.03;
   } else if (mat == 10) { // glass / canopy
     vec3 v = normalize(uCamPos - wp);
     float fr = 0.1 + 0.9 * pow(1.0 - max(dot(n, v), 0.0), 3.0);
     vec3 refl = skyColor(reflect(-v, n));
     vec3 c = mix(vec3(0.02, 0.03, 0.04), refl, fr * 0.8) + uSunColor * pow(max(dot(n, normalize(v + uSunDir)), 0.0), 200.0) * 2.0;
     outColor = vec4(fog(c, wp), 1.0); return;
+  } else if (mat == 12) { // camouflage fabric (uniforms): two-tone disruptive blotches, weave, mud
+    vec3 q = partCoord() * 6.0;
+    float n1 = vnoise(q.xy + q.z * 0.7), n2 = vnoise(q.zy * 1.3 + 5.0 + q.x * 0.5), n3 = vnoise(q.xz * 1.7 + 11.0);
+    alb = mix(alb, alb * vec3(1.08, 1.2, 0.86), smoothstep(0.5, 0.56, n1));
+    alb = mix(alb, alb * vec3(0.55, 0.5, 0.42), smoothstep(0.6, 0.66, n2));
+    alb = mix(alb, alb * vec3(1.35, 1.25, 1.05), smoothstep(0.7, 0.75, n3) * 0.6);
+    alb *= 0.86 + 0.18 * vnoise(q.xy * 7.0);
+    alb = mix(alb, vec3(0.17, 0.13, 0.09), smoothstep(0.62, 0.9, vnoise(q.zx * 0.4 + 2.0)) * 0.55);
+    spec = 0.02; gloss = 8.0;
+  } else if (mat == 13) { // rubber / tyres / tracks
+    vec3 q = partCoord();
+    alb *= 0.75 + 0.35 * vnoise(q.xy * 14.0 + q.z * 9.0);
+    alb = mix(alb, mix(vec3(0.2, 0.16, 0.11), vec3(0.1, 0.08, 0.055), uWet), smoothstep(0.35, 0.8, vnoise(q.zy * 3.0)) * 0.7);
+    spec = 0.06; gloss = 12.0;
+  } else if (mat == 14) { // load-bearing gear: nylon webbing with MOLLE rows
+    vec3 q = partCoord();
+    float row = step(0.72, fract(q.y * 38.0));
+    alb *= (0.85 + 0.2 * vnoise(q.xz * 30.0 + q.y * 9.0)) * (1.0 - row * 0.22);
+    alb = mix(alb, vec3(0.15, 0.12, 0.08), smoothstep(0.6, 0.9, vnoise(q.xy * 4.0)) * 0.35);
+    spec = 0.04; gloss = 10.0;
   } else if (mat == 11) { // charred wreck
     alb = vec3(0.05, 0.045, 0.04) * (0.6 + 0.8 * vnoise(fuv * 3.0));
     float ember = smoothstep(0.82, 0.9, vnoise(fuv * 2.0 + uTime * 0.2));
     outColor = vec4(fog(shade(alb, n, wp, 0.02, 8.0, 1.0) + vec3(2.5, 0.6, 0.1) * ember * 0.6, wp), 1.0); return;
   }
-  if (an.y > 0.5 && n.y > 0.0 || mat == 0 || mat == 9) wetten(alb, spec, gloss, uWet * wetK * 0.8);
+  if (an.y > 0.5 && n.y > 0.0 || mat == 0 || mat == 9 || mat == 12 || mat == 4) wetten(alb, spec, gloss, uWet * wetK * 0.8);
+  // baked occlusion: full on ambient, partial cavity darkening on everything
+  ao *= vAO; alb *= 0.6 + 0.4 * vAO; spec *= vAO;
   vec3 col = shade(alb, n, wp, spec, gloss, ao);
   outColor = vec4(fog(col, wp), 1.0);
 }`;
@@ -325,50 +387,16 @@ in vec3 vWorld; in vec3 vNormal; in vec2 vUV; in float vPart; in float vSeed; in
 uniform vec3 uLeafColor;
 uniform vec3 uLeafColor2;
 out vec4 outColor;
-// procedural leaf mask: overlapping rotated ellipse leaves inside an irregular blob silhouette
-float leafMask(vec2 uv, out float tint){
-  vec2 c = uv - 0.5;
-  float edge = (vnoise(uv * 4.0 + vSeed * 9.0) - 0.5) * 0.3 + (vnoise(uv * 11.0 - vSeed * 3.0) - 0.5) * 0.12;
-  float card = 1.0 - smoothstep(0.34, 0.48, length(c) + edge);
-  vec2 g = uv * 7.0;
-  vec2 id = floor(g);
-  float best = 0.0; tint = 0.0;
-  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
-    vec2 cid = id + vec2(x, y);
-    for (int k = 0; k < 2; k++) {
-      vec2 r = hash22(cid * 1.7 + vSeed * 13.0 + float(k) * 5.3);
-      vec2 q = g - cid - r;
-      float a = r.x * 6.2831 + float(k) * 1.3;
-      q = mat2(cos(a), -sin(a), sin(a), cos(a)) * q;
-      float d = (q.x * q.x) / 0.36 + (q.y * q.y) / 0.11;
-      float leaf = 1.0 - smoothstep(0.24, 0.3, d);
-      if (leaf > best) { best = leaf; tint = r.y; }
-    }
-  }
-  return best * card;
-}
-// conifer branch: dense needle tufts on a tapering, ragged spray (uv.y runs trunk -> tip)
-float needleMask(vec2 uv, out float tint){
-  float y = uv.y, x = uv.x - 0.5;
-  float hw = 0.46 * (1.0 - y * 0.55) * smoothstep(0.0, 0.12, y);
-  hw += (vnoise(vec2(y * 9.0, vSeed * 7.0)) - 0.5) * 0.14;
-  float card = 1.0 - smoothstep(hw - 0.06, hw, abs(x));
-  card *= smoothstep(1.0, 0.86, y);
-  vec2 g = vec2(uv.x * 8.0, uv.y * 12.0);
-  vec2 id = floor(g);
-  float best = 0.0; tint = 0.0;
-  for (int yy = -1; yy <= 1; yy++) for (int xx = -1; xx <= 1; xx++) {
-    vec2 cid = id + vec2(xx, yy);
-    vec2 r = hash22(cid + vSeed * 17.0);
-    vec2 q = g - cid - r;
-    float a = (r.x - 0.5) * 1.4 + sign(x) * 0.5;
-    q = mat2(cos(a), -sin(a), sin(a), cos(a)) * q;
-    float d = (q.x * q.x) / 0.075 + (q.y * q.y) / 0.7;
-    float n = 1.0 - smoothstep(0.55, 0.8, d);
-    if (n > best) { best = n; tint = r.y; }
-  }
-  float twig = 1.0 - smoothstep(0.012, 0.03, abs(x));
-  return max(best, twig) * card;
+uniform sampler2D uLeafTex; // baked atlas: 4 leaf variants (row 0) + 4 needle variants (row 1); r = mask, g = tint
+float foliageMask(vec2 uv, float row, out float tint){
+  float variant = floor(fract(vSeed * 7.31) * 4.0);
+  vec2 tuv = (vec2(variant, row) + clamp(uv, 0.004, 0.996)) / vec2(4.0, 2.0);
+  vec2 m = texture(uLeafTex, tuv).rg;
+  tint = m.g;
+  // keep coverage when the mask is minified (mip averaging would otherwise thin distant canopies)
+  vec2 px = tuv * vec2(1024.0, 512.0);
+  float lod = max(0.0, 0.5 * log2(max(dot(dFdx(px), dFdx(px)), dot(dFdy(px), dFdy(px)))));
+  return m.r * (1.0 + lod * 0.28);
 }
 void main(){
   vec3 n = normalize(gl_FrontFacing ? vNormal : vNormal);
@@ -380,7 +408,7 @@ void main(){
     float mark = smoothstep(0.62, 0.72, vnoise(vec2(vUV.x * 4.0, vUV.y * 26.0)));
     alb = mix(vec3(0.82, 0.80, 0.74), vec3(0.06, 0.05, 0.05), mark);
   } else {
-    alpha = vPart < 1.5 ? leafMask(vUV, tint) : needleMask(vUV, tint);
+    alpha = foliageMask(vUV, vPart < 1.5 ? 0.0 : 1.0, tint);
 #ifdef SHADOW
     if (alpha < 0.5) discard;
     outColor = vec4(1); return;
@@ -395,12 +423,16 @@ void main(){
   float spec = 0.03, gloss = 10.0;
   wetten(alb, spec, gloss, uWet * 0.6);
   float ao = vPart > 0.5 ? mix(0.45, 1.0, vAO) : 1.0;
-  vec3 col = shade(alb, n, vWorld, spec, gloss, ao);
+  // foliage: one shadow lookup shared by direct light and translucency
+  float sh = shadowAt(vWorld, n);
+  float ndl = max(dot(n, uSunDir), 0.0);
+  vec3 amb = (mix(uAmbGnd, uAmbSky, n.y * 0.5 + 0.5) + uFlashAmb) * ao;
+  vec3 col = alb * (amb + uSunColor * ndl * sh) + pointLights(alb, n, vWorld);
   if (vPart > 0.5 && vPart < 2.5) {
     // translucency: light shining through leaves toward the viewer
     vec3 v = normalize(uCamPos - vWorld);
     float back = pow(max(dot(-v, uSunDir), 0.0), 4.0) * 0.8 + max(dot(-n, uSunDir), 0.0) * 0.25;
-    col += alb * vec3(1.1, 1.25, 0.6) * uSunColor * back * vAO * shadowAt(vWorld, n);
+    col += alb * vec3(1.1, 1.25, 0.6) * uSunColor * back * vAO * sh;
   }
   outColor = vec4(fog(col, vWorld), clamp((alpha - 0.35) / 0.3, 0.0, 1.0));
 }`;
@@ -456,7 +488,7 @@ void main(){
   p.y *= 1.0 - min(0.6, length(bend) * 0.5 * aPos.y);
   vWorld = vec3(pos.x + p.x, h + p.y - 0.03, pos.y + p.z);
   vH = aPos.y; vShade = r2;
-  vFlower = r3 > 0.965 && aPos.y > 0.9 ? r1 : -1.0;
+  vFlower = r3 > 0.993 && aPos.y > 0.9 ? r1 : -1.0;
   gl_Position = scale < 0.01 ? vec4(2.0, 2.0, 2.0, 1.0) : uViewProj * vec4(vWorld, 1.0);
 }`;
 
@@ -465,8 +497,8 @@ ${COMMON}
 in vec3 vWorld; in float vH; in float vShade; in float vFlower;
 out vec4 outColor;
 void main(){
-  vec3 base = mix(vec3(0.04, 0.08, 0.02), vec3(0.14, 0.21, 0.055), vH);
-  base = mix(base, vec3(0.30, 0.28, 0.12), vShade * 0.4 * vH);
+  vec3 base = mix(vec3(0.05, 0.07, 0.03), vec3(0.17, 0.19, 0.08), vH);
+  base = mix(base, vec3(0.34, 0.3, 0.16), vShade * 0.55 * vH);
   base *= 0.8 + 0.4 * vShade;
   if (vFlower >= 0.0) base = vFlower < 0.33 ? vec3(0.85, 0.82, 0.7) : vFlower < 0.66 ? vec3(0.85, 0.7, 0.12) : vec3(0.45, 0.25, 0.65);
   float sh = shadowAt(vWorld, vec3(0, 1, 0));
@@ -714,6 +746,66 @@ void main(){
   o = vec4(vVal * m, 1.0);
 }`;
 
+// ---------------- Leaf atlas generator (runs once at startup) ----------------
+export const LEAFGEN_FS = /* glsl */ `
+${NOISE}
+in vec2 vUV;
+out vec4 o;
+float uSeedV;
+// procedural leaf mask: overlapping rotated ellipse leaves inside an irregular blob silhouette
+float leafMask(vec2 uv, out float tint){
+  vec2 c = uv - 0.5;
+  float edge = (vnoise(uv * 4.0 + uSeedV * 9.0) - 0.5) * 0.3 + (vnoise(uv * 11.0 - uSeedV * 3.0) - 0.5) * 0.12;
+  float card = 1.0 - smoothstep(0.34, 0.48, length(c) + edge);
+  vec2 g = uv * 7.0;
+  vec2 id = floor(g);
+  float best = 0.0; tint = 0.0;
+  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+    vec2 cid = id + vec2(x, y);
+    for (int k = 0; k < 2; k++) {
+      vec2 r = hash22(cid * 1.7 + uSeedV * 13.0 + float(k) * 5.3);
+      vec2 q = g - cid - r;
+      float a = r.x * 6.2831 + float(k) * 1.3;
+      q = mat2(cos(a), -sin(a), sin(a), cos(a)) * q;
+      float d = (q.x * q.x) / 0.36 + (q.y * q.y) / 0.11;
+      float leaf = 1.0 - smoothstep(0.24, 0.3, d);
+      if (leaf > best) { best = leaf; tint = r.y; }
+    }
+  }
+  return best * card;
+}
+// conifer branch: dense needle tufts on a tapering, ragged spray (uv.y runs trunk -> tip)
+float needleMask(vec2 uv, out float tint){
+  float y = uv.y, x = uv.x - 0.5;
+  float hw = 0.46 * (1.0 - y * 0.55) * smoothstep(0.0, 0.12, y);
+  hw += (vnoise(vec2(y * 9.0, uSeedV * 7.0)) - 0.5) * 0.14;
+  float card = 1.0 - smoothstep(hw - 0.06, hw, abs(x));
+  card *= smoothstep(1.0, 0.86, y);
+  vec2 g = vec2(uv.x * 8.0, uv.y * 12.0);
+  vec2 id = floor(g);
+  float best = 0.0; tint = 0.0;
+  for (int yy = -1; yy <= 1; yy++) for (int xx = -1; xx <= 1; xx++) {
+    vec2 cid = id + vec2(xx, yy);
+    vec2 r = hash22(cid + uSeedV * 17.0);
+    vec2 q = g - cid - r;
+    float a = (r.x - 0.5) * 1.4 + sign(x) * 0.5;
+    q = mat2(cos(a), -sin(a), sin(a), cos(a)) * q;
+    float d = (q.x * q.x) / 0.075 + (q.y * q.y) / 0.7;
+    float n = 1.0 - smoothstep(0.55, 0.8, d);
+    if (n > best) { best = n; tint = r.y; }
+  }
+  float twig = 1.0 - smoothstep(0.012, 0.03, abs(x));
+  return max(best, twig) * card;
+}
+void main(){
+  vec2 g = vUV * vec2(4.0, 2.0);
+  vec2 tile = floor(g); vec2 uv = fract(g);
+  uSeedV = 0.13 + tile.x * 0.21;
+  float tint = 0.0;
+  float m = tile.y < 0.5 ? leafMask(uv, tint) : needleMask(uv, tint);
+  o = vec4(m, tint, 0.0, 1.0);
+}`;
+
 export const DEPTH_FS = /* glsl */ `out vec4 o; void main(){ o = vec4(1); }`;
 
 // ---------------- Post processing ----------------
@@ -736,6 +828,8 @@ void main(){
   vec3 j = s(vec2(-1, 1)), k = s(vec2(1, 1)), l = s(vec2(-1, -1)), m = s(vec2(1, -1));
   vec3 col = e * 0.125 + (a + c + g + i) * 0.03125 + (b + d + f + h) * 0.0625 + (j + k + l + m) * 0.125;
   if (uPrefilter > 0.5) {
+    // a single NaN/Inf pixel would otherwise smear across every bloom level and black out the frame
+    if (any(isnan(col)) || any(isinf(col))) col = vec3(0.0);
     float br = max(col.r, max(col.g, col.b));
     float knee = uThreshold * 0.5;
     float soft = clamp(br - uThreshold + knee, 0.0, 2.0 * knee); soft = soft * soft / (4.0 * knee + 1e-4);
@@ -781,6 +875,8 @@ uniform float uNight;
 out vec4 o;
 vec3 aces(vec3 x){ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
 float h(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * .1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
+float vn(vec2 p){ vec2 i = floor(p), f = fract(p); vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(h(i), h(i + vec2(1, 0)), u.x), mix(h(i + vec2(0, 1)), h(i + vec2(1, 1)), u.x), u.y); }
 void main(){
   vec2 uv = vUV;
   if (uUnderwater > 0.5) uv += vec2(sin(uv.y * 30.0 + uTime * 3.0), cos(uv.x * 25.0 + uTime * 2.0)) * 0.003;
@@ -802,19 +898,29 @@ void main(){
   c *= uExposure;
   c += vec3(1.0, 0.9, 0.8) * uFlash;
   if (uUnderwater > 0.5) c = mix(c, vec3(0.05, 0.22, 0.26) * uExposure, 0.6);
+  // lens dirt lit up by bright sources (bloom)
+  vec3 bl = texture(uBloom, uv).rgb * uExposure;
+  float dirt = smoothstep(0.55, 0.85, vn(uv * vec2(5.0, 3.2))) * 0.6 + smoothstep(0.7, 0.95, vn(uv * 17.0 + 3.0)) * 0.5;
+  c += bl * dirt * uBloomStrength * 3.0;
   c = aces(c);
   float l0 = dot(c, vec3(0.2126, 0.7152, 0.0722));
-  c = max(mix(vec3(l0), c, 1.18 - uNight * 0.45), 0.0);   // night vision: rods see little colour
+  // gritty war grade: drained colour, teal-grey shadows, dusty warm highlights, filmic contrast
+  c = max(mix(vec3(l0), c, 0.74 - uNight * 0.38), 0.0);
+  c *= mix(vec3(0.9, 0.98, 1.04), vec3(1.03, 1.0, 0.92), smoothstep(0.04, 0.55, l0));
   c = mix(c, c * vec3(0.85, 0.95, 1.2), uNight * 0.6);       // blue-shifted night grade
-  c = c * c * (3.0 - 2.0 * c) * 0.25 + c * 0.75;
+  c = c * c * (3.0 - 2.0 * c) * 0.5 + c * 0.5;
+  c = c * 0.97 + vec3(0.006, 0.0055, 0.005);                  // slightly lifted blacks
   float lum = dot(c, vec3(0.299, 0.587, 0.114));
   float lowH = 1.0 - smoothstep(0.15, 0.6, uHealth);
   c = mix(c, vec3(lum), lowH * 0.65);
   float r = length(dc);
-  c *= mix(1.0, smoothstep(0.85, 0.2, r), 0.42 + uNight * 0.2);
+  c *= mix(1.0, smoothstep(0.9, 0.15, r), 0.55 + uNight * 0.2);
   float dmg = max(uDamage, lowH * (0.35 + 0.15 * sin(uTime * 6.0)));
   c = mix(c, vec3(0.45, 0.02, 0.0), dmg * smoothstep(0.25, 0.8, r));
   c = pow(c, vec3(1.0 / 2.2));
-  c += (h(uv * 1000.0 + fract(uTime) * 100.0) - 0.5) * (0.035 + uNight * 0.03);
+  // film grain: coarse + fine, strongest in the mid-tones
+  float gl = dot(c, vec3(0.33));
+  float grain = (h(floor(gl_FragCoord.xy / 1.5) + fract(uTime * 7.0) * 113.0) - 0.5) * 0.7 + (h(gl_FragCoord.xy + fract(uTime) * 100.0) - 0.5) * 0.5;
+  c += grain * (0.045 + uNight * 0.03) * (0.4 + 0.6 * gl * (1.0 - gl) * 4.0);
   o = vec4(c, 1.0);
 }`;

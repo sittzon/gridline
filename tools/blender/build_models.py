@@ -1,0 +1,731 @@
+# Battlefold model builder — run with Blender (dev-time only; the game itself has no dependencies):
+#
+#   blender -b --factory-startup --python tools/blender/build_models.py -- public/models [--preview screenshots/models]
+#
+# Every mesh is authored procedurally in GAME coordinates (+X right, +Y up, -Z forward, metres) so it
+# plugs straight into the joint hierarchy in public/js/models.js. Blender does the heavy lifting:
+# bevels, subdivision, solidify, smoothing/split normals and per-vertex ambient-occlusion baking.
+# Output: models.bin (interleaved f32 pos3 normal3 ao1 + u16 indices) and models.json (offsets).
+import bpy, bmesh, math, json, struct, os, sys, random
+from mathutils import Vector, Matrix
+from mathutils.bvhtree import BVHTree
+
+argv = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
+OUT = argv[0] if argv else 'public/models'
+PREVIEW = argv[argv.index('--preview') + 1] if '--preview' in argv else None
+random.seed(7)
+
+bpy.ops.wm.read_factory_settings(use_empty=True)
+SCENE = bpy.context.scene
+COL = bpy.data.collections.new('build')
+SCENE.collection.children.link(COL)
+
+# ---------------------------------------------------------------- toolkit
+def obj_from_bm(bm, name='part'):
+    me = bpy.data.meshes.new(name)
+    bm.normal_update()
+    bm.to_mesh(me)
+    bm.free()
+    ob = bpy.data.objects.new(name, me)
+    COL.objects.link(ob)
+    return ob
+
+def modifier(ob, kind, **kw):
+    m = ob.modifiers.new(kind.lower(), kind)
+    for k, v in kw.items():
+        setattr(m, k, v)
+    return ob
+
+def apply(ob):
+    if not ob.modifiers:
+        return ob
+    dg = bpy.context.evaluated_depsgraph_get()
+    me = bpy.data.meshes.new_from_object(ob.evaluated_get(dg))
+    ob.modifiers.clear()
+    ob.data = me
+    return ob
+
+def smooth(ob, sharp_deg=None):
+    """organic: sharp_deg None -> fully smooth; hard surface: split edges sharper than sharp_deg"""
+    me = ob.data
+    me.shade_smooth()
+    if sharp_deg is not None:
+        me.set_sharp_from_angle(angle=math.radians(sharp_deg))
+    ob['sharp'] = -1 if sharp_deg is None else sharp_deg
+    return ob
+
+def xform(bm, fn):
+    for v in bm.verts:
+        v.co = Vector(fn(*v.co))
+
+def box(c, s, bevel=0.0, seg=2, rot=None, fn=None, sharp=35, name='box'):
+    """box centred at c with full size s; fn(x,y,z) deforms unit-cube coords (-0.5..0.5) before scaling"""
+    bm = bmesh.new()
+    bmesh.ops.create_cube(bm, size=1.0)
+    if fn:
+        xform(bm, fn)
+    xform(bm, lambda x, y, z: (x * s[0], y * s[1], z * s[2]))
+    if rot:
+        bmesh.ops.rotate(bm, verts=bm.verts, matrix=rot)
+    bmesh.ops.translate(bm, verts=bm.verts, vec=Vector(c))
+    ob = obj_from_bm(bm, name)
+    if bevel > 0:
+        modifier(ob, 'BEVEL', width=bevel, segments=seg, limit_method='ANGLE', angle_limit=math.radians(30))
+        apply(ob)
+    return smooth(ob, sharp)
+
+def rot_x(a): return Matrix.Rotation(a, 3, 'X')
+def rot_y(a): return Matrix.Rotation(a, 3, 'Y')
+def rot_z(a): return Matrix.Rotation(a, 3, 'Z')
+
+def ring(center, a, b, n=2.0, N=16, axis='y', phase=0.0, wobble=None):
+    """superellipse ring perpendicular to axis; n=2 ellipse, larger n -> rounded rectangle"""
+    cx, cy, cz = center
+    pts = []
+    for i in range(N):
+        t = 2 * math.pi * i / N + phase
+        c, s = math.cos(t), math.sin(t)
+        u = a * math.copysign(abs(c) ** (2 / n), c)
+        w = b * math.copysign(abs(s) ** (2 / n), s)
+        if wobble:
+            k = wobble(t)
+            u *= k; w *= k
+        if axis == 'y':
+            pts.append((cx + u, cy, cz + w))
+        elif axis == 'z':
+            pts.append((cx + u, cy + w, cz))
+        else:
+            pts.append((cx, cy + u, cz + w))
+    return pts
+
+def loft(rings, cap0=True, cap1=True, sharp=None, name='loft', closed=True):
+    bm = bmesh.new()
+    vs = [[bm.verts.new(p) for p in r] for r in rings]
+    N = len(rings[0])
+    for a, b in zip(vs, vs[1:]):
+        for i in range(N if closed else N - 1):
+            j = (i + 1) % N
+            try:
+                bm.faces.new((a[i], a[j], b[j], b[i]))
+            except ValueError:
+                pass
+    def fan(r, rev):
+        c = bm.verts.new(sum((v.co for v in r), Vector()) / len(r))
+        for i in range(N):
+            j = (i + 1) % N
+            f = (r[i], c, r[j]) if rev else (r[j], c, r[i])
+            try:
+                bm.faces.new(f)
+            except ValueError:
+                pass
+    if cap0:
+        fan(vs[0], False)
+    if cap1:
+        fan(vs[-1], True)
+    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-6)
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    ob = obj_from_bm(bm, name)
+    return smooth(ob, sharp)
+
+def poly_loft(stations, sharp=40, name='ploft'):
+    """stations: list of (z, [(x, y), ...]) polygons (same vertex count) lofted along Z"""
+    return loft([[(x, y, z) for x, y in pts] for z, pts in stations], sharp=sharp, name=name)
+
+def frame_along(t):
+    t = t.normalized()
+    ref = Vector((0, 1, 0)) if abs(t.y) < 0.9 else Vector((1, 0, 0))
+    u = t.cross(ref).normalized()
+    v = u.cross(t).normalized()
+    return u, v
+
+def tube(path, radii, N=8, cap=True, sharp=None, name='tube', flat=1.0):
+    """tube along a polyline; radii per point (or scalar); flat squashes the v axis"""
+    path = [Vector(p) for p in path]
+    if not isinstance(radii, (list, tuple)):
+        radii = [radii] * len(path)
+    rings = []
+    for i, p in enumerate(path):
+        a = path[min(i + 1, len(path) - 1)] - path[max(i - 1, 0)]
+        u, v = frame_along(a)
+        r = radii[i]
+        rings.append([tuple(p + (u * math.cos(2 * math.pi * k / N) + v * math.sin(2 * math.pi * k / N) * flat) * r) for k in range(N)])
+    return loft(rings, cap, cap, sharp=sharp, name=name)
+
+def cyl(p0, p1, r0, r1=None, N=16, sharp=40, bevel=0.0, name='cyl'):
+    ob = tube([p0, p1], [r0, r1 if r1 is not None else r0], N=N, sharp=sharp, name=name)
+    if bevel > 0:
+        modifier(ob, 'BEVEL', width=bevel, segments=2, limit_method='ANGLE', angle_limit=math.radians(40))
+        apply(ob); smooth(ob, sharp)
+    return ob
+
+def uvsphere(c, r, seg=16, rings=10, fn=None, name='sph'):
+    bm = bmesh.new()
+    bmesh.ops.create_uvsphere(bm, u_segments=seg, v_segments=rings, radius=1.0)
+    # Blender's uv sphere poles are on Z; rotate so poles sit on Y (game up)
+    bmesh.ops.rotate(bm, verts=bm.verts, matrix=rot_x(-math.pi / 2))
+    if fn:
+        xform(bm, fn)
+    xform(bm, lambda x, y, z: (c[0] + x * r[0], c[1] + y * r[1], c[2] + z * r[2]))
+    return smooth(obj_from_bm(bm, name))
+
+def subsurf(ob, levels=1):
+    modifier(ob, 'SUBSURF', levels=levels, render_levels=levels)
+    apply(ob)
+    return smooth(ob, None if ob.get('sharp', -1) == -1 else ob['sharp'])
+
+def solidify(ob, t, offset=-1):
+    modifier(ob, 'SOLIDIFY', thickness=t, offset=offset)
+    apply(ob)
+    return smooth(ob, None if ob.get('sharp', -1) == -1 else ob['sharp'])
+
+def displace_noise(ob, amp, scale, seed=0):
+    rnd = random.Random(seed)
+    ph = [rnd.random() * 10 for _ in range(6)]
+    me = ob.data
+    me.calc_normals_split() if hasattr(me, 'calc_normals_split') else None
+    for v in me.vertices:
+        p = v.co
+        n = (math.sin(p.x * scale + ph[0]) * math.sin(p.y * scale * 1.3 + ph[1]) + math.sin(p.z * scale * 0.9 + ph[2]) * math.sin(p.x * scale * 1.7 + ph[3]) * 0.6
+             + math.sin(p.y * scale * 2.3 + ph[4]) * 0.3)
+        v.co = p + v.normal * amp * n
+    me.update()
+    return ob
+
+def mirror_x(ob):
+    modifier(ob, 'MIRROR', use_axis=(True, False, False), use_clip=False, use_mirror_merge=True)
+    apply(ob)
+    return smooth(ob, None if ob.get('sharp', -1) == -1 else ob['sharp'])
+
+# ---------------------------------------------------------------- export
+MESHES = {}  # name -> list of objects
+
+def part(name, *obs):
+    MESHES.setdefault(name, []).extend(obs)
+
+def extract(ob):
+    me = ob.data
+    me.calc_loop_triangles()
+    cn = me.corner_normals
+    verts, idx, keymap = [], [], {}
+    for tri in me.loop_triangles:
+        for li in tri.loops:
+            vi = me.loops[li].vertex_index
+            p = me.vertices[vi].co
+            n = cn[li].vector
+            key = (round(p.x, 5), round(p.y, 5), round(p.z, 5), round(n.x, 3), round(n.y, 3), round(n.z, 3))
+            k = keymap.get(key)
+            if k is None:
+                k = len(verts)
+                keymap[key] = k
+                verts.append([p.x, p.y, p.z, n.x, n.y, n.z, 1.0])
+            idx.append(k)
+    return verts, idx
+
+# fixed cosine-weighted hemisphere sample set
+AO_DIRS = []
+for i in range(28):
+    u1 = (i + 0.5) / 28
+    u2 = (i * 0.618034) % 1.0
+    r = math.sqrt(u1)
+    th = 2 * math.pi * u2
+    AO_DIRS.append((r * math.cos(th), r * math.sin(th), math.sqrt(max(0.0, 1 - u1))))
+
+def bake_ao(verts, idx, dist, strength):
+    bvh = BVHTree.FromPolygons([Vector(v[:3]) for v in verts], [idx[i:i + 3] for i in range(0, len(idx), 3)], epsilon=0.0)
+    for v in verts:
+        p, n = Vector(v[:3]), Vector(v[3:6]).normalized()
+        t = n.orthogonal().normalized()
+        b = n.cross(t)
+        hits = 0
+        for dx, dy, dz in AO_DIRS:
+            d = (t * dx + b * dy + n * dz).normalized()
+            loc, _, _, _ = bvh.ray_cast(p + n * 0.0015, d, dist)
+            if loc is not None:
+                hits += 1
+        v[6] = max(0.25, 1.0 - strength * hits / len(AO_DIRS))
+
+def export():
+    os.makedirs(OUT, exist_ok=True)
+    blob = bytearray()
+    manifest = {}
+    total_tris = 0
+    for name, obs in MESHES.items():
+        verts, idx = [], []
+        for ob in obs:
+            v, i = extract(ob)
+            base = len(verts)
+            verts += v
+            idx += [k + base for k in i]
+        ao = AO.get(name)
+        if ao:
+            bake_ao(verts, idx, *ao)
+        if len(verts) > 65535:
+            raise RuntimeError(f'{name}: too many vertices ({len(verts)})')
+        lo = [min(v[k] for v in verts) for k in range(3)]
+        hi = [max(v[k] for v in verts) for k in range(3)]
+        vo = len(blob)
+        for v in verts:
+            blob += struct.pack('<7f', *v)
+        io = len(blob)
+        blob += struct.pack(f'<{len(idx)}H', *idx)
+        while len(blob) % 4:
+            blob += b'\0'
+        manifest[name] = {'vo': vo, 'vc': len(verts), 'io': io, 'ic': len(idx), 'min': [round(x, 4) for x in lo], 'max': [round(x, 4) for x in hi]}
+        total_tris += len(idx) // 3
+        print(f'  {name:14s} {len(verts):6d} verts {len(idx) // 3:6d} tris')
+    with open(os.path.join(OUT, 'models.bin'), 'wb') as f:
+        f.write(blob)
+    with open(os.path.join(OUT, 'models.json'), 'w') as f:
+        json.dump({'format': 'pos3 normal3 ao1 f32 + u16 indices', 'meshes': manifest}, f, separators=(',', ':'))
+    print(f'wrote {len(manifest)} meshes, {total_tris} tris, {len(blob) / 1024:.0f} KiB -> {OUT}')
+
+AO = {}  # name -> (ray distance, strength)
+
+# ================================================================= SOLDIER
+# All soldier parts live in the joint spaces used by writeSoldier() in public/js/models.js.
+
+def build_head():
+    # head joint at the top of the neck; skull centred ~0.115 above it
+    def skull(x, y, z):
+        u, v, w = x, y, z  # unit sphere coords (y up, -z = face)
+        front = max(0.0, -w)
+        if v < -0.2:  # jaw narrows, chin juts slightly forward
+            k = min(1.0, (-0.2 - v) / 0.8)
+            u *= 1 - 0.28 * k
+            w = w * (1 - 0.18 * k) - 0.06 * k * front
+        if w > 0 and v > -0.3:
+            w *= 1.08  # occiput
+        w -= 0.26 * math.exp(-((u / 0.14) ** 2 + ((v + 0.04) / 0.2) ** 2)) * (front ** 3)   # nose bridge & tip
+        w -= 0.1 * math.exp(-((u / 0.25) ** 2 + ((v + 0.2) / 0.06) ** 2)) * (front ** 3)   # nostrils / base
+        w += 0.04 * math.exp(-((u / 0.3) ** 2 + ((v + 0.42) / 0.035) ** 2)) * front      # mouth line
+        w -= 0.05 * math.exp(-((u / 0.3) ** 2 + ((v + 0.68) / 0.12) ** 2)) * front      # chin
+        w -= 0.07 * math.exp(-((v - 0.3) / 0.09) ** 2) * front ** 2                         # brow ridge
+        w += 0.1 * math.exp(-(((abs(u) - 0.38) / 0.17) ** 2 + ((v - 0.15) / 0.12) ** 2)) * front  # eye sockets
+        u *= 1 + 0.06 * math.exp(-((v - 0.0) / 0.2) ** 2) * front                           # cheekbones
+        return u, v, w
+    head = uvsphere((0, 0.115, -0.003), (0.079, 0.113, 0.098), seg=40, rings=28, fn=skull, name='head')
+    ears = [uvsphere((sx * 0.078, 0.11, 0.008), (0.012, 0.029, 0.02), seg=10, rings=6, name='ear') for sx in (-1, 1)]
+    neck = cyl((0, -0.07, 0.01), (0, 0.06, 0.008), 0.052, 0.05, N=16, sharp=None)
+    part('head', head, neck, *ears)
+    AO['head'] = (0.05, 0.7)
+
+def build_scarf():
+    # shemagh wrapped round the neck and up over the jaw (head joint space)
+    rings = []
+    for y, a, b in [(-0.075, 0.066, 0.07), (-0.02, 0.07, 0.075), (0.02, 0.079, 0.088), (0.055, 0.086, 0.1), (0.078, 0.084, 0.1)]:
+        rings.append(ring((0, y, -0.002), a, b, 2.2, 22, 'y', wobble=lambda t, y=y: 1 + 0.035 * math.sin(t * 7 + y * 60)))
+    ob = loft(rings, False, False)
+    solidify(ob, 0.008, 1)
+    knot = uvsphere((0.0, -0.035, 0.08), (0.035, 0.028, 0.025), 10, 6)
+    part('scarf', ob, knot)
+    AO['scarf'] = (0.04, 0.6)
+
+def build_helmet():
+    # high-cut ballistic helmet over the skull (head joint space)
+    def cut_y(x, z):
+        th = math.atan2(x, -z)  # 0 = front
+        return 0.112 + 0.07 * max(math.cos(th), 0) ** 0.7 + 0.055 * math.exp(-((abs(th) - 1.65) / 0.42) ** 2) - 0.012 * max(-math.cos(th), 0)
+    bm = bmesh.new()
+    bmesh.ops.create_uvsphere(bm, u_segments=32, v_segments=20, radius=1.0)
+    bmesh.ops.rotate(bm, verts=bm.verts, matrix=rot_x(-math.pi / 2))
+    xform(bm, lambda x, y, z: (x * 0.126, 0.128 + y * 0.142, 0.004 + z * 0.142 * (1.04 if z > 0 else 1.0)))
+    bmesh.ops.delete(bm, geom=[v for v in bm.verts if v.co.y < cut_y(v.co.x, v.co.z)], context='VERTS')
+    shell = obj_from_bm(bm, 'helmet')
+    smooth(shell)
+    solidify(shell, 0.011, 1)
+    modifier(shell, 'BEVEL', width=0.003, segments=2, limit_method='ANGLE', angle_limit=math.radians(50)); apply(shell); smooth(shell)
+    bits = []
+    for sx in (-1, 1):  # ARC rails
+        bits.append(box((sx * 0.128, 0.19, 0.0), (0.012, 0.022, 0.13), 0.003, rot=rot_y(0) @ rot_z(sx * 0.18)))
+    bits.append(box((0, 0.245, -0.128), (0.05, 0.035, 0.025), 0.004, rot=rot_x(0.35)))     # NVG shroud
+    bits.append(box((0, 0.27, 0.06), (0.08, 0.008, 0.06), 0.002, rot=rot_x(-0.5)))         # velcro patch
+    bits.append(box((0, 0.2, 0.135), (0.06, 0.03, 0.012), 0.003, rot=rot_x(-0.25)))       # counterweight pouch
+    part('helmet', shell, *bits)
+    AO['helmet'] = (0.04, 0.6)
+
+def build_torso():
+    # hip joint space: crotch at -0.08, neck base at 0.6
+    prof = [(-0.09, 0.11, 0.085, 0.01), (-0.05, 0.15, 0.105, 0.005), (0.02, 0.172, 0.115, 0.0), (0.09, 0.174, 0.113, 0.0),
+            (0.17, 0.156, 0.104, -0.006), (0.25, 0.163, 0.11, -0.012), (0.33, 0.183, 0.12, -0.016), (0.41, 0.196, 0.118, -0.01),
+            (0.47, 0.2, 0.108, 0.0), (0.52, 0.168, 0.09, 0.006), (0.565, 0.105, 0.07, 0.01), (0.6, 0.06, 0.055, 0.01)]
+    rings = [ring((0, y, z), a, b, 2.5, 22, 'y') for y, a, b, z in prof]
+    ob = loft(rings)
+    subsurf(ob, 1)
+    displace_noise(ob, 0.003, 60, 1)
+    part('torso', ob)
+    AO['torso'] = (0.08, 0.6)
+
+def build_vest():
+    obs = []
+    def plate(z, front):
+        return box((0, 0.36, z), (0.29, 0.31, 0.045), 0.012, 3,
+                   fn=lambda x, y, zz: (x, y, zz + (0.035 * (x / 0.5) ** 2) * (1 if front else -1)))
+    obs += [plate(-0.135, True), plate(0.128, False)]
+    # cummerbund wrapping the ribs
+    cb = loft([ring((0, y, 0), 0.2, 0.135, 2.6, 22, 'y') for y in (0.22, 0.29, 0.36)], False, False)
+    obs.append(solidify(cb, 0.012, 1))
+    for sx in (-1, 1):  # shoulder straps over the trapezius
+        obs.append(tube([(sx * 0.1, 0.49, -0.15), (sx * 0.105, 0.535, -0.06), (sx * 0.105, 0.54, 0.05), (sx * 0.1, 0.5, 0.14)], 0.032, 6, flat=0.35, sharp=None))
+    for i in (-1, 0, 1):  # rifle mag pouches with flaps
+        obs.append(box((i * 0.083, 0.28, -0.175), (0.072, 0.115, 0.05), 0.008, 2))
+        obs.append(box((i * 0.083, 0.335, -0.18), (0.076, 0.02, 0.056), 0.006, 2))
+    obs.append(box((-0.075, 0.43, -0.168), (0.1, 0.08, 0.03), 0.008))                   # admin pouch
+    obs.append(box((0.2, 0.33, 0.03), (0.055, 0.16, 0.095), 0.01))                      # radio pouch
+    obs.append(box((0, 0.5, 0.165), (0.1, 0.03, 0.02), 0.006))                          # drag handle
+    # belt + pouches
+    belt = loft([ring((0, y, 0.0), 0.18, 0.124, 2.4, 22, 'y') for y in (0.08, 0.13)], False, False)
+    obs.append(solidify(belt, 0.014, 1))
+    obs.append(box((0, 0.105, -0.13), (0.06, 0.04, 0.02), 0.004))                       # buckle
+    obs.append(box((0.165, 0.05, 0.06), (0.05, 0.11, 0.11), 0.012))                     # dump pouch
+    obs.append(box((-0.15, 0.06, 0.09), (0.05, 0.1, 0.08), 0.012))                      # IFAK
+    obs.append(box((-0.19, 0.08, -0.02), (0.04, 0.12, 0.06), 0.008))                    # holster-ish pouch
+    # assault pack
+    obs.append(box((0, 0.34, 0.195), (0.25, 0.3, 0.1), 0.03, 3, fn=lambda x, y, z: (x * (1 - 0.1 * (y + 0.5)), y, z * (1 - 0.15 * (y + 0.5)))))
+    obs.append(box((0, 0.48, 0.2), (0.22, 0.04, 0.11), 0.015, 2))                        # lid
+    obs.append(box((0, 0.27, 0.25), (0.17, 0.13, 0.03), 0.012, 2))                       # front pocket
+    for sx in (-1, 1):
+        obs.append(box((sx * 0.08, 0.34, 0.247), (0.025, 0.28, 0.008), 0.002))          # compression straps
+    for o in obs:
+        if o.get('sharp', -1) != -1:
+            smooth(o, 45)
+    part('vest', *obs)
+    AO['vest'] = (0.07, 0.75)
+
+def limb(name, prof, back=None, N=14, folds=0.025):
+    """unit limb along Z: t=0 (proximal) at z=+0.5, t=1 (distal) at z=-0.5, radius <= 0.5.
+    prof: [(t, r)], back: (t0, t1, amount) bulge toward -y (calf) or +y."""
+    rings = []
+    for t, r in prof:
+        cy = 0.0
+        if back:
+            t0, t1, amt = back
+            if t0 < t < t1:
+                cy = amt * math.sin(math.pi * (t - t0) / (t1 - t0))
+        rings.append(ring((0, cy, 0.5 - t), r, r * 0.96, 2.0, N, 'z', wobble=lambda a, t=t: 1 + folds * math.sin(a * 5 + t * 17)))
+    ob = loft(rings)
+    part(name, ob)
+    AO[name] = (0.08, 0.35)
+
+def build_limbs():
+    limb('thigh', [(0, 0.2), (0.03, 0.4), (0.1, 0.49), (0.3, 0.47), (0.55, 0.42), (0.78, 0.35), (0.93, 0.32), (0.98, 0.25), (1, 0.12)], (0.05, 0.6, 0.03))
+    limb('shin', [(0, 0.18), (0.03, 0.38), (0.1, 0.46), (0.25, 0.49), (0.45, 0.43), (0.7, 0.33), (0.9, 0.3), (0.97, 0.24), (1, 0.12)], (0.05, 0.6, -0.05))
+    limb('uarm', [(0, 0.25), (0.04, 0.44), (0.14, 0.5), (0.4, 0.45), (0.7, 0.42), (0.9, 0.4), (0.97, 0.3), (1, 0.14)], (0.1, 0.6, 0.03))
+    limb('farm', [(0, 0.22), (0.04, 0.42), (0.18, 0.5), (0.45, 0.43), (0.75, 0.36), (0.86, 0.4), (0.92, 0.38), (0.98, 0.3), (1, 0.12)], (0.05, 0.5, 0.03))
+
+def build_boot():
+    # shin joint space; ground at y = -0.5
+    st = [(0.08, 0.025, 0.02, -0.47), (0.068, 0.046, 0.045, -0.463), (0.03, 0.053, 0.05, -0.458), (-0.04, 0.054, 0.046, -0.463),
+          (-0.11, 0.051, 0.035, -0.472), (-0.165, 0.044, 0.026, -0.479), (-0.195, 0.03, 0.017, -0.484), (-0.205, 0.012, 0.008, -0.487)]
+    foot = loft([ring((0, yc, z), a, b, 3.0, 16, 'z') for z, a, b, yc in st])
+    shaft = loft([ring((0, y, 0.008), 0.052, 0.058, 2.6, 16, 'y') for y in (-0.475, -0.42, -0.36, -0.315)], True, True)
+    sole = box((0, -0.497, -0.062), (0.112, 0.022, 0.3), 0.008, 2)
+    heel = box((0, -0.49, 0.045), (0.1, 0.03, 0.08), 0.006, 2)
+    laces = box((0, -0.43, -0.045), (0.05, 0.02, 0.1), 0.006, 2, rot=rot_x(-0.5))
+    part('boot', foot, shaft, sole, heel, laces)
+    AO['boot'] = (0.04, 0.6)
+
+def finger_arc(axis_c, r, a0, a1, y, thick, segs=6, plane='xz'):
+    pts = []
+    for i in range(segs + 1):
+        a = a0 + (a1 - a0) * i / segs
+        if plane == 'xz':  # wrapping round a vertical (Y) grip
+            pts.append((axis_c[0] + math.cos(a) * r, y, axis_c[2] + math.sin(a) * r))
+        else:              # wrapping round a Z-axis handguard
+            pts.append((axis_c[0] + math.cos(a) * r, axis_c[1] + math.sin(a) * r, y))
+    rad = [thick * (1 - 0.25 * i / segs) for i in range(segs + 1)]
+    return tube(pts, rad, 7, True, None)
+
+def build_hands():
+    # right hand round a pistol grip: grip axis = local Y through the origin, palm on +x/+z side
+    obs = [box((0.016, -0.005, 0.026), (0.034, 0.085, 0.05), 0.014, 3, sharp=None)]         # palm
+    obs.append(box((0.03, 0.0, 0.03), (0.022, 0.09, 0.06), 0.01, 2, sharp=None))            # back of hand
+    for i in range(4):
+        y = 0.022 - i * 0.019
+        obs.append(finger_arc((0, 0, 0), 0.029, 0.25, math.pi + 0.35, y, 0.0105 - i * 0.0008))
+    obs.append(tube([(-0.012, 0.042, 0.028), (-0.025, 0.05, 0.005), (-0.026, 0.05, -0.022)], [0.011, 0.01, 0.009], 7, True, None))  # thumb
+    obs.append(cyl((0.022, 0.03, 0.045), (0.035, 0.06, 0.08), 0.03, 0.033, 12, None))       # wrist / cuff
+    part('hand_grip', *obs)
+    AO['hand_grip'] = (0.03, 0.6)
+    # left hand under a handguard: handguard axis = local Z, palm under/left
+    obs = [box((-0.012, -0.034, 0.0), (0.045, 0.03, 0.09), 0.013, 3, sharp=None)]
+    for i in range(4):
+        z = -0.03 + i * 0.019
+        obs.append(finger_arc((0, 0, 0), 0.04, -math.pi * 0.62, 0.42, z, 0.0105 - i * 0.0007, plane='xy'))
+    obs.append(tube([(-0.03, -0.02, 0.035), (-0.04, 0.005, 0.0), (-0.036, 0.02, -0.035)], [0.012, 0.011, 0.009], 7, True, None))
+    obs.append(cyl((-0.02, -0.045, 0.04), (-0.04, -0.075, 0.09), 0.032, 0.035, 12, None))
+    part('hand_fore', *obs)
+    AO['hand_fore'] = (0.03, 0.6)
+
+# ---------------------------------------------------------------- weapons (gun space: bore along -Z at y = 0.012)
+def build_rifle():
+    m = []
+    m.append(box((0, 0.026, -0.03), (0.05, 0.048, 0.25), 0.004))                          # upper receiver
+    m.append(box((0, -0.016, 0.005), (0.046, 0.054, 0.2), 0.004))                         # lower receiver
+    m.append(box((0, -0.058, -0.065), (0.032, 0.046, 0.075), 0.003))                      # magwell
+    m.append(tube([(0, -0.045, 0.06), (0, -0.058, 0.04), (0, -0.058, -0.01), (0, -0.045, -0.02)], 0.004, 6))  # trigger guard
+    m.append(cyl((0, 0.004, 0.07), (0, 0.004, 0.2), 0.0145, None, 14))                    # buffer tube
+    m.append(box((0, 0.053, -0.03), (0.022, 0.007, 0.25), 0.001))                         # top rail
+    for i in range(22):
+        m.append(box((0, 0.0585, 0.085 - i * 0.0105), (0.022, 0.004, 0.005)))             # rail teeth
+    m.append(cyl((0, 0.012, -0.42), (0, 0.012, -0.585), 0.0095, None, 14))                # barrel
+    m.append(box((0, 0.03, -0.45), (0.028, 0.026, 0.024), 0.003))                         # gas block
+    m.append(cyl((0, 0.012, -0.578), (0, 0.012, -0.635), 0.0145, 0.0135, 14, bevel=0.002))  # flash hider
+    m.append(box((0, 0.04, 0.095), (0.05, 0.012, 0.02), 0.003))                           # charging handle
+    m.append(cyl((0.024, 0.032, 0.03), (0.034, 0.032, 0.03), 0.008, None, 10))            # forward assist
+    m.append(box((0.026, 0.026, -0.03), (0.003, 0.022, 0.06), 0.001))                     # dust cover
+    # holographic sight: open window so the reticle shows through
+    m.append(box((0, 0.064, -0.03), (0.034, 0.016, 0.075), 0.004))                        # base / battery
+    m.append(box((0, 0.105, -0.03), (0.046, 0.007, 0.07), 0.003))                         # hood
+    for sx in (-1, 1):
+        m.append(box((sx * 0.0205, 0.084, -0.03), (0.006, 0.042, 0.07), 0.002))
+    m.append(box((0.026, 0.07, -0.02), (0.008, 0.012, 0.02), 0.002))                      # buttons
+    m.append(cyl((0.033, 0.026, -0.36), (0.033, 0.026, -0.41), 0.0105, None, 14, bevel=0.002))  # weapon light
+    part('rifle', *m)
+    AO['rifle'] = (0.03, 0.65)
+    p = []
+    stock = poly_loft([(0.17, [(-0.018, -0.005), (0.018, -0.005), (0.02, 0.03), (-0.02, 0.03)]),
+                       (0.2, [(-0.021, -0.06), (0.021, -0.06), (0.022, 0.03), (-0.022, 0.03)]),
+                       (0.32, [(-0.022, -0.075), (0.022, -0.075), (0.022, 0.03), (-0.022, 0.03)]),
+                       (0.335, [(-0.022, -0.078), (0.022, -0.078), (0.022, 0.031), (-0.022, 0.031)])], 40)
+    p.append(stock)
+    p.append(box((0, -0.024, 0.338), (0.046, 0.114, 0.012), 0.004))                       # butt pad
+    p.append(box((0, 0.042, 0.25), (0.03, 0.022, 0.12), 0.008))                           # cheek riser
+    grip = box((0, -0.035, 0.0), (0.03, 0.085, 0.042), 0.01, 3, rot=rot_x(-0.32),
+               fn=lambda x, y, z: (x, y, z + 0.08 * (y + 0.5) * 0))
+    grip.data.transform(Matrix.Translation((0, -0.06, 0.07)))
+    p.append(grip)
+    hg = poly_loft([(z, [(-0.029, -0.015), (-0.02, -0.03), (0.02, -0.03), (0.029, -0.015), (0.029, 0.04), (0.022, 0.05), (-0.022, 0.05), (-0.029, 0.04)])
+                    for z in (-0.14, -0.43)], 30)
+    p.append(hg)
+    for i in range(4):  # M-LOK style slots read as darker bars via AO
+        for sx in (-1, 1):
+            p.append(box((sx * 0.0295, 0.012, -0.2 - i * 0.06), (0.003, 0.012, 0.035), 0.001))
+    p.append(box((0, -0.032, -0.33), (0.026, 0.022, 0.03), 0.006))                        # hand stop
+    part('rifle_poly', *p)
+    AO['rifle_poly'] = (0.03, 0.6)
+    # curved polymer magazine in its own joint space (top at y=0)
+    path = [(0, 0.01, 0.0), (0, -0.05, -0.006), (0, -0.11, -0.018), (0, -0.165, -0.036)]
+    mag = loft([ring(c, 0.013, 0.032, 4.0, 12, 'y') for c in path], True, True, sharp=40)
+    base = box((0, -0.175, -0.04), (0.03, 0.016, 0.07), 0.004, rot=rot_x(0.3))
+    ribs = [box((sx * 0.0135, -0.08, -0.012), (0.002, 0.08, 0.004)) for sx in (-1, 1)]
+    part('mag', mag, base, *ribs)
+    AO['mag'] = (0.02, 0.5)
+
+def build_launcher():
+    t = []
+    t.append(cyl((0, 0, 0.5), (0, 0, -0.5), 0.058, None, 20))
+    t.append(cyl((0, 0, -0.47), (0, 0, -0.54), 0.064, 0.068, 20, bevel=0.003))            # muzzle bell
+    t.append(cyl((0, 0, 0.45), (0, 0, 0.56), 0.062, 0.078, 20))                           # venturi flare
+    t.append(cyl((0, 0, -0.15), (0, 0, -0.1), 0.063, None, 20))                           # band
+    t.append(box((0, -0.095, -0.05), (0.03, 0.09, 0.045), 0.008, rot=rot_x(-0.2)))         # trigger grip
+    t.append(box((0, -0.085, -0.25), (0.026, 0.07, 0.035), 0.008))                         # fore grip
+    t.append(box((-0.075, 0.045, -0.12), (0.04, 0.065, 0.12), 0.008))                     # sight unit
+    t.append(box((0, -0.065, 0.2), (0.07, 0.03, 0.18), 0.012))                             # shoulder pad
+    part('launcher', *t)
+    AO['launcher'] = (0.05, 0.6)
+
+# ================================================================= VEHICLES (vehicle root space)
+def build_tank():
+    # ---- hull: lofted stations along Z ----
+    def hull_poly(yb, yt, ys, inset=0.0):
+        ys = min(max(ys, yb + 0.01), yt - 0.02)
+        w0, w1 = 1.15 - inset, 1.84 - inset
+        return [(-w0, yb), (w0, yb), (w0, ys), (w1, ys), (w1, yt - 0.06), (w1 - 0.16, yt), (-w1 + 0.16, yt), (-w1, yt - 0.06), (-w1, ys), (-w0, ys)]
+    st = [(-3.42, hull_poly(0.92, 0.98, 1.12, 0.12)), (-3.3, hull_poly(0.78, 1.06, 1.12, 0.02)), (-2.92, hull_poly(0.44, 1.24, 1.12)),
+          (-2.3, hull_poly(0.42, 1.46, 1.12)), (2.85, hull_poly(0.42, 1.46, 1.12)), (3.12, hull_poly(0.62, 1.42, 1.12)), (3.2, hull_poly(0.7, 1.36, 1.12, 0.04))]
+    hull = poly_loft(st, 35, 'hull')
+    modifier(hull, 'BEVEL', width=0.025, segments=2, limit_method='ANGLE', angle_limit=math.radians(25)); apply(hull); smooth(hull, 35)
+    obs = [hull]
+    # engine deck: raised louvre block + grilles
+    obs.append(box((0, 1.5, 1.85), (1.9, 0.08, 2.0), 0.02))
+    for i in range(9):
+        obs.append(box((0, 1.55, 1.0 + i * 0.21), (1.75, 0.03, 0.06), 0.008, rot=rot_x(0.5)))
+    obs.append(box((0, 1.5, 0.35), (1.2, 0.05, 0.6), 0.015))                                # turret ring guard
+    # side skirts in sections with bolt strips
+    for sx in (-1, 1):
+        for k in range(7):
+            z = -2.75 + k * 0.85
+            obs.append(box((sx * 1.86, 0.84, z), (0.07, 0.6, 0.82), 0.012, fn=lambda x, y, zz: (x, y, zz + (0.12 * (y + 0.5) if k == 0 else 0))))
+            obs.append(box((sx * 1.9, 1.05, z), (0.02, 0.05, 0.78), 0.005))
+        obs.append(box((sx * 1.55, 1.58, 2.5), (0.42, 0.22, 0.8), 0.02))                   # stowage bin
+        obs.append(box((sx * 1.55, 1.58, -0.9), (0.42, 0.2, 1.1), 0.02))
+        # headlight cluster with guard
+        obs.append(box((sx * 1.25, 1.28, -3.2), (0.32, 0.18, 0.12), 0.015))
+        obs.append(tube([(sx * 1.05, 1.18, -3.18), (sx * 1.05, 1.42, -3.32), (sx * 1.45, 1.42, -3.32), (sx * 1.45, 1.18, -3.18)], 0.018, 6))
+        # tow hooks
+        obs.append(tube([(sx * 0.75, 0.86, -3.4), (sx * 0.75, 0.8, -3.52), (sx * 0.75, 0.72, -3.42)], 0.04, 8))
+        obs.append(tube([(sx * 0.9, 0.86, 3.22), (sx * 0.9, 0.8, 3.34), (sx * 0.9, 0.72, 3.24)], 0.04, 8))
+        # exhaust grille on rear
+        obs.append(box((sx * 0.72, 1.15, 3.2), (0.65, 0.3, 0.06), 0.01))
+        # mud flaps
+        obs.append(box((sx * 1.5, 0.75, 3.2), (0.6, 0.45, 0.03), 0.005))
+    # driver hatch & periscopes
+    obs.append(cyl((-0.5, 1.46, -1.9), (-0.5, 1.56, -1.9), 0.38, 0.36, 24, 40, 0.01))
+    for i in range(3):
+        obs.append(box((-0.5 + (i - 1) * 0.2, 1.53, -2.3 - abs(i - 1) * 0.03), (0.16, 0.1, 0.1), 0.01))
+    # glacis spare track
+    for i in range(5):
+        obs.append(box((-0.6 + i * 0.3, 1.08, -2.95), (0.26, 0.05, 0.4), 0.01, rot=rot_x(0.62)))
+    part('tank_hull', *obs)
+    AO['tank_hull'] = (0.5, 0.75)
+
+    # ---- turret (turret joint space; ring at y=0) ----
+    def tpoly(w, yt, yb=0.02):
+        return [(-w, yb), (w, yb), (w + 0.1, 0.42 * yt / 0.76), (w - 0.06, yt), (-w + 0.06, yt), (-w - 0.1, 0.42 * yt / 0.76)]
+    body = poly_loft([(-1.35, tpoly(1.15, 0.74)), (1.3, tpoly(1.2, 0.76)), (1.55, tpoly(1.12, 0.74, 0.08)), (2.4, tpoly(1.02, 0.7, 0.12)), (2.5, tpoly(0.95, 0.64, 0.16))], 35, 'turret')
+    modifier(body, 'BEVEL', width=0.03, segments=2, limit_method='ANGLE', angle_limit=math.radians(25)); apply(body); smooth(body, 35)
+    tob = [body]
+    for sx in (-1, 1):  # spaced-armour wedges either side of the gun
+        wedge = poly_loft([(-1.3, [(sx * 0.42, 0.06), (sx * 1.28, 0.06), (sx * 1.28, 0.72), (sx * 0.42, 0.72)]),
+                           (-2.25, [(sx * 0.82, 0.12), (sx * 0.86, 0.12), (sx * 0.86, 0.6), (sx * 0.82, 0.6)])], 30, 'wedge')
+        modifier(wedge, 'BEVEL', width=0.02, segments=1, limit_method='ANGLE', angle_limit=math.radians(25)); apply(wedge); smooth(wedge, 30)
+        tob.append(wedge)
+        for i in range(4):  # smoke dischargers
+            tob.append(cyl((sx * (1.18 - i * 0.1), 0.66, 0.5), (sx * (1.32 - i * 0.1), 0.86, 0.32), 0.045, None, 10))
+        tob.append(tube([(sx * 1.2, 0.78, 0.0), (sx * 1.25, 0.86, 0.1), (sx * 1.25, 0.86, 1.1), (sx * 1.2, 0.78, 1.2)], 0.02, 6))  # grab rail
+    # basket frame on the bustle
+    tob.append(tube([(-1.0, 0.72, 1.7), (-1.05, 1.0, 1.75), (-1.05, 1.0, 2.75), (1.05, 1.0, 2.75), (1.05, 1.0, 1.75), (1.0, 0.72, 1.7)], 0.02, 6))
+    tob.append(box((0, 0.68, 2.25), (2.0, 0.03, 0.95), 0.01))
+    # commander's cupola + independent sight
+    tob.append(cyl((0.62, 0.74, 0.7), (0.62, 0.92, 0.7), 0.36, 0.33, 24, 40, 0.012))
+    for i in range(6):
+        a = i / 6 * math.tau
+        tob.append(box((0.62 + math.cos(a) * 0.33, 0.86, 0.7 + math.sin(a) * 0.33), (0.08, 0.06, 0.05), 0.008, rot=rot_y(-a)))
+    tob.append(cyl((0.62, 0.92, 0.7), (0.62, 0.98, 0.7), 0.3, 0.28, 24, 40, 0.01))
+    tob.append(cyl((-0.15, 0.74, 0.95), (-0.15, 1.05, 0.95), 0.1, None, 12))
+    tob.append(box((-0.15, 1.12, 0.95), (0.3, 0.2, 0.28), 0.03))                          # PERI head
+    tob.append(box((-0.62, 0.8, -0.2), (0.36, 0.2, 0.5), 0.03))                            # gunner sight box
+    tob.append(box((-0.62, 0.86, -0.46), (0.3, 0.12, 0.03), 0.008))                        # sight doors
+    tob.append(cyl((-0.4, 0.74, 0.9), (-0.4, 0.8, 0.9), 0.32, None, 20, 40, 0.01))         # loader hatch
+    for sx in (-1, 1):
+        tob.append(cyl((sx * 1.0, 0.74, 1.4 + (0.2 if sx < 0 else 0)), (sx * 1.0, 0.84, 1.4 + (0.2 if sx < 0 else 0)), 0.05, None, 10))  # antenna bases
+    part('tank_turret', *tob)
+    AO['tank_turret'] = (0.45, 0.75)
+
+    # ---- mantlet & barrel (gun joint space) ----
+    mant = box((0, 0, 0.05), (0.95, 0.6, 0.5), 0.04, 3, fn=lambda x, y, z: (x * (1 - 0.15 * (0.5 - z)), y * (1 - 0.12 * (0.5 - z)), z))
+    part('tank_mantlet', mant, box((0.32, 0.18, -0.18), (0.18, 0.14, 0.2), 0.02))
+    AO['tank_mantlet'] = (0.2, 0.5)
+    b = []
+    b.append(cyl((0, 0, -0.1), (0, 0, -4.7), 0.12, 0.085, 24))
+    b.append(cyl((0, 0, -1.4), (0, 0, -2.3), 0.155, None, 24, bevel=0.03))                 # fume extractor
+    b.append(cyl((0, 0, -2.6), (0, 0, -3.9), 0.115, 0.105, 24, bevel=0.01))                # thermal sleeve
+    for z in (-2.6, -3.25, -3.9):
+        b.append(cyl((0, 0, z + 0.03), (0, 0, z - 0.03), 0.122, None, 24))
+    b.append(cyl((0, 0, -4.62), (0, 0, -4.8), 0.105, 0.1, 24, bevel=0.01))
+    b.append(box((0, 0.13, -4.65), (0.05, 0.08, 0.08), 0.01))                               # muzzle reference
+    part('tank_barrel', *b)
+    AO['tank_barrel'] = (0.15, 0.4)
+
+def build_wheels():
+    # generic dished hub (unit: diameter 1, width 1, axle along Z)
+    h = [cyl((0, 0, -0.5), (0, 0, 0.5), 0.5, None, 24, 40, 0.03)]
+    h.append(cyl((0, 0, 0.5), (0, 0, 0.56), 0.18, 0.15, 16, 40))                           # hub cap
+    for i in range(8):
+        a = i / 8 * math.tau
+        h.append(cyl((math.cos(a) * 0.27, math.sin(a) * 0.27, 0.49), (math.cos(a) * 0.27, math.sin(a) * 0.27, 0.56), 0.04, None, 8))  # bolts
+    for i in range(5):
+        a = i / 5 * math.tau
+        h.append(box((math.cos(a) * 0.36, math.sin(a) * 0.36, 0.5), (0.14, 0.1, 0.04), 0.01, rot=rot_z(a)))
+    part('hub', *h)
+    AO['hub'] = (0.15, 0.6)
+    # off-road tyre with tread blocks (unit diameter / width, axle along Z)
+    t = [loft([ring((0, 0, z), r, r, 2.0, 32, 'z') for z, r in ((-0.5, 0.33), (-0.47, 0.44), (-0.4, 0.47), (0.4, 0.47), (0.47, 0.44), (0.5, 0.33))], True, True, sharp=None)]
+    for i in range(24):
+        a = i / 24 * math.tau
+        for sz in (-1, 1):
+            z = sz * 0.22 + (0.06 if i % 2 else -0.06) * sz
+            t.append(box((math.cos(a) * 0.47, math.sin(a) * 0.47, z), (0.06, 0.1, 0.3), 0.01, rot=rot_z(a)))
+    part('tyre', *t)
+    AO['tyre'] = (0.1, 0.5)
+
+def build_jeep():
+    def prof(yb, yt, w, top_w):
+        return [(-w, yb), (w, yb), (w, yt - 0.08), (top_w, yt), (-top_w, yt), (-w, yt - 0.08)]
+    body = poly_loft([(-2.25, prof(0.68, 1.02, 0.86, 0.78)), (-2.1, prof(0.62, 1.2, 0.92, 0.84)), (-0.8, prof(0.62, 1.32, 0.95, 0.88)),
+                      (-0.7, prof(0.62, 1.38, 0.97, 0.92)), (1.95, prof(0.62, 1.38, 0.97, 0.92)), (2.08, prof(0.7, 1.3, 0.94, 0.9))], 35, 'jeep')
+    modifier(body, 'BEVEL', width=0.03, segments=2, limit_method='ANGLE', angle_limit=math.radians(25)); apply(body); smooth(body, 35)
+    o = [body]
+    o.append(box((0, 1.39, -1.45), (1.6, 0.04, 1.2), 0.02))                                 # hood panel
+    o.append(box((0, 1.44, -1.6), (0.5, 0.05, 0.5), 0.02))                                  # hood scoop
+    for sx in (-1, 1):
+        o.append(box((sx * 1.0, 1.0, -1.38), (0.3, 0.1, 1.15), 0.03, fn=lambda x, y, z: (x, y + 0.12 * (abs(z) * 2) ** 2, z)))  # front flare
+        o.append(box((sx * 1.0, 1.05, 1.35), (0.3, 0.1, 1.15), 0.03, fn=lambda x, y, z: (x, y + 0.12 * (abs(z) * 2) ** 2, z)))
+        o.append(box((sx * 0.985, 1.12, -0.25), (0.05, 0.42, 1.15), 0.02))                 # door
+        o.append(box((sx * 1.01, 1.18, -0.05), (0.03, 0.04, 0.16), 0.008))                 # door handle
+        o.append(box((sx * 0.98, 0.72, 0.0), (0.12, 0.08, 1.4), 0.02))                     # rock slider
+        o.append(cyl((sx * 0.62, 1.12, -2.24), (sx * 0.62, 1.12, -2.3), 0.1, None, 16, 40))  # headlight bezel
+    for i in range(7):
+        o.append(box((-0.48 + i * 0.16, 1.0, -2.26), (0.07, 0.34, 0.04), 0.008))           # grille slots
+    o.append(box((0, 0.66, -2.35), (1.9, 0.16, 0.16), 0.02))                                # front bumper
+    o.append(box((0, 0.7, 2.15), (1.8, 0.14, 0.12), 0.02))                                  # rear bumper
+    o.append(box((0, 0.98, 2.1), (1.4, 0.4, 0.05), 0.01))                                   # tailgate
+    part('jeep_body', *o)
+    AO['jeep_body'] = (0.35, 0.7)
+
+def build_heli():
+    # fuselage lofted nose -> cabin -> tail boom
+    st = [(-3.65, 0.08, 0.06, 1.35), (-3.5, 0.32, 0.3, 1.35), (-3.1, 0.6, 0.55, 1.45), (-2.4, 0.82, 0.75, 1.6), (-1.6, 0.9, 0.85, 1.65),
+          (0.6, 0.9, 0.88, 1.68), (1.4, 0.75, 0.75, 1.85), (2.0, 0.45, 0.48, 2.05), (3.0, 0.33, 0.33, 2.1), (5.0, 0.24, 0.24, 2.12), (6.5, 0.17, 0.18, 2.15)]
+    fus = loft([ring((0, y, z), a, b, 2.6, 24, 'z') for z, a, b, y in st])
+    subsurf(fus, 1)
+    o = [fus]
+    o.append(loft([ring((0, 2.45, z), a, b, 2.4, 18, 'z') for z, a, b in ((-1.0, 0.3, 0.2), (-0.7, 0.6, 0.38), (1.2, 0.62, 0.4), (1.7, 0.4, 0.28))]))  # engine nacelle
+    fin = poly_loft([(5.7, [(-0.06, 2.0), (0.06, 2.0), (0.06, 2.4), (-0.06, 2.4)]), (6.6, [(-0.05, 2.1), (0.05, 2.1), (0.04, 3.9), (-0.04, 3.9)])], 30)
+    o.append(fin)
+    o.append(box((0, 2.15, 5.75), (2.1, 0.07, 0.5), 0.02, fn=lambda x, y, z: (x, y, z + 0.25 * abs(x))))   # stabiliser
+    for sx in (-1, 1):
+        o.append(box((sx * 1.2, 1.3, -0.5), (1.0, 0.1, 0.75), 0.03, fn=lambda x, y, z: (x, y, z * (1 - 0.3 * (x * sx + 0.5)))))  # stub wing
+        o.append(cyl((sx * 1.55, 1.08, 0.15), (sx * 1.55, 1.08, -1.15), 0.2, None, 16, 40, 0.02))          # rocket pod
+        o.append(cyl((sx * 1.55, 1.08, -1.15), (sx * 1.55, 1.08, -1.2), 0.17, 0.12, 16, 40))
+        o.append(box((sx * 0.9, 1.62, 0.25), (0.04, 1.0, 1.25), 0.01))                                       # sliding door
+        o.append(cyl((sx * 0.5, 2.5, 1.5), (sx * 0.62, 2.55, 1.9), 0.17, 0.15, 14, 40))                       # exhausts
+    o.append(cyl((0, 2.75, 0.2), (0, 3.3, 0.2), 0.12, 0.1, 14, 40))                                         # mast
+    o.append(uvsphere((0, 3.28, 0.2), (0.26, 0.11, 0.26), 14, 8))                                           # hub
+    o.append(uvsphere((0, 0.8, -3.2), (0.22, 0.2, 0.22), 14, 8))                                            # chin turret ball
+    part('heli_body', *o)
+    AO['heli_body'] = (0.5, 0.7)
+    canopy = uvsphere((0, 1.95, -2.4), (0.8, 0.62, 1.15), 20, 12, fn=lambda x, y, z: (x, max(y, -0.15), z))
+    part('heli_glass', canopy)
+    blade = poly_loft([(z, [(-0.18 * k, -0.02 * k), (0.18 * k, 0.0), (0.16 * k, 0.025 * k), (-0.16 * k, 0.02 * k)]) for z, k in ((-0.25, 1.0), (-2.5, 0.95), (-5.6, 0.75), (-5.75, 0.4))], 40, 'blade')
+    part('heli_blade', blade)
+
+# ---------------------------------------------------------------- build everything
+build_head(); build_scarf(); build_helmet(); build_torso(); build_vest(); build_limbs(); build_boot(); build_hands()
+build_rifle(); build_launcher()
+build_tank(); build_wheels(); build_jeep(); build_heli()
+export()
+
+# ---------------------------------------------------------------- optional preview renders (workbench)
+if PREVIEW:
+    os.makedirs(PREVIEW, exist_ok=True)
+    SCENE.render.engine = 'BLENDER_WORKBENCH'
+    SCENE.display.shading.light = 'STUDIO'
+    SCENE.display.shading.show_cavity = True
+    SCENE.display.shading.color_type = 'SINGLE'
+    SCENE.render.resolution_x = SCENE.render.resolution_y = 512
+    cam = bpy.data.objects.new('cam', bpy.data.cameras.new('cam'))
+    SCENE.collection.objects.link(cam)
+    SCENE.camera = cam
+    for o in COL.objects:
+        o.hide_render = True
+    for name, obs in MESHES.items():
+        for o in COL.objects:
+            o.hide_render = o not in obs
+        pts = [o.matrix_world @ Vector(c) for o in obs for c in o.bound_box]
+        lo = Vector((min(p.x for p in pts), min(p.y for p in pts), min(p.z for p in pts)))
+        hi = Vector((max(p.x for p in pts), max(p.y for p in pts), max(p.z for p in pts)))
+        c, r = (lo + hi) / 2, (hi - lo).length / 2
+        # game coords are Y-up: view from front-left-above in that frame
+        d = Vector((-0.75, 0.45, -1.0)).normalized()
+        cam.location = c + d * r * 2.6
+        f = (c - cam.location).normalized()
+        rt = f.cross(Vector((0, 1, 0))).normalized()
+        up = rt.cross(f)
+        m = Matrix((rt, up, -f)).transposed().to_4x4()
+        m.translation = cam.location
+        cam.matrix_world = m
+        cam.data.clip_end = r * 10
+        SCENE.render.filepath = os.path.join(PREVIEW, name + '.png')
+        bpy.ops.render.render(write_still=True)
+    print('previews ->', PREVIEW)

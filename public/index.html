@@ -63,6 +63,7 @@
       <h2>PAUSED</h2>
       <button id="resume" class="primary">Click to resume</button>
       <button id="leave" class="ghost">Leave battle</button>
+      <div id="pauseSettings"></div>
       <p class="hint">WASD move · Shift sprint · Space jump · C/Ctrl crouch · LMB fire · RMB aim · R reload · G grenade · 1/2/Q weapons · E enter/exit vehicle · F switch seat · Heli: Space up, Ctrl down · Tab scores · Enter chat</p>
     </div>
   </div>
@@ -76,11 +77,18 @@
       <label>Callsign<input id="name" maxlength="16" autocomplete="nickname" spellcheck="false"></label>
       <button id="play" class="primary">DEPLOY</button>
       <div id="menuMsg"></div>
-      <details>
+      <details id="settings">
         <summary>Settings</summary>
         <label>Graphics
           <select id="quality"><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select>
         </label>
+        <label>Frame rate limit
+          <select id="fpsCap"><option value="30">30 fps</option><option value="60">60 fps</option><option value="120">120 fps</option><option value="144">144 fps</option><option value="0">Unlimited (display rate)</option></select>
+        </label>
+        <label>Render resolution
+          <select id="resMode"><option value="auto">Auto (hold frame rate)</option><option value="1">100%</option><option value="0.85">85%</option><option value="0.7">70%</option><option value="0.5">50%</option></select>
+        </label>
+        <label>Bot difficulty <span class="val" id="botSkillLabel"></span><input id="botSkill" type="range" min="0" max="100" step="5"></label>
         <label>Mouse sensitivity <input id="sens" type="range" min="0.2" max="3" step="0.05"></label>
         <label>Field of view <input id="fov" type="range" min="60" max="100" step="1"></label>
         <label>Volume <input id="vol" type="range" min="0" max="1" step="0.05"></label>

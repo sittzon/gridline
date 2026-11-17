@@ -34,14 +34,14 @@ button { font-family: inherit; cursor: pointer; }
 #menu .brand .logo b { font-weight: 800; color: var(--accent); display: block; }
 #menu .brand .tag { margin-top: 18px; color: var(--dim); letter-spacing: .32em; font-size: 13px; }
 #menu .panel { width: min(360px, 90vw); display: flex; flex-direction: column; gap: 14px; }
-#menu label { display: flex; flex-direction: column; gap: 6px; font-size: 12px; letter-spacing: .14em; color: var(--dim); text-transform: uppercase; }
-#menu label.row { flex-direction: row; align-items: center; }
-#menu input[type=text], #menu input:not([type]), #menu select { background: rgba(0, 0, 0, .35); color: var(--fg); border: 1px solid var(--line); padding: 11px 12px; font: inherit; font-size: 18px; letter-spacing: .04em; border-radius: 2px; outline: none; }
-#menu input:focus, #menu select:focus { border-color: var(--accent); }
-#menu input[type=range] { accent-color: var(--accent); }
-#menu details { border-top: 1px solid var(--line); padding-top: 10px; }
-#menu details > * + * { margin-top: 12px; }
-#menu summary { cursor: pointer; letter-spacing: .14em; font-size: 12px; color: var(--dim); text-transform: uppercase; }
+#menu label, #settings label { display: flex; flex-direction: column; gap: 6px; font-size: 12px; letter-spacing: .14em; color: var(--dim); text-transform: uppercase; }
+#menu label.row, #settings label.row { flex-direction: row; align-items: center; }
+#menu input[type=text], #menu input:not([type]), #settings select { background: rgba(0, 0, 0, .35); color: var(--fg); border: 1px solid var(--line); padding: 11px 12px; font: inherit; font-size: 18px; letter-spacing: .04em; border-radius: 2px; outline: none; }
+#menu input:focus, #settings select:focus { border-color: var(--accent); }
+#settings input[type=range] { accent-color: var(--accent); }
+#settings { text-align: left; border-top: 1px solid var(--line); padding-top: 10px; }
+#settings > * + * { margin-top: 12px; }
+#settings summary { cursor: pointer; letter-spacing: .14em; font-size: 12px; color: var(--dim); text-transform: uppercase; }
 #menuMsg { min-height: 1.2em; font-size: 13px; color: var(--accent); }
 #serverInfo { font-size: 12px; color: var(--dim); letter-spacing: .08em; }
 @media (max-width: 720px) { #menu { flex-direction: column; justify-content: center; } #menu .brand { text-align: center; } }
@@ -168,3 +168,6 @@ body:has(#menu:not([hidden])) #touch, body:has(#deploy:not([hidden])) #touch { d
 #prompt:empty { display: none; }
 #touch .b-use { right: calc(364px + var(--safe-r)); bottom: calc(26px + var(--safe-b)); width: 48px; height: 48px; }
 @media (pointer: coarse) { #vehHud { top: 140px; bottom: auto; width: 200px; } }
+#settings .val { color: var(--fg); letter-spacing: .08em; }
+#settings select { font-size: 15px; padding: 8px 10px; }
+#pause #settings { max-height: 50vh; overflow: auto; }

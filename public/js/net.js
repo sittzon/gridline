@@ -90,6 +90,7 @@ export class Net {
   }
   sendSpawn(point) { this.send(new Writer(4).u8(C.SPAWN).u8(point).bytes()); }
   sendChat(text) { this.send(new Writer(130).u8(C.CHAT).str(text).bytes()); }
+  sendBotSkill(pct) { this.send(new Writer(4).u8(C.BOTSKILL).u8(pct).bytes()); }
   sendTeam(team) { this.send(new Writer(4).u8(C.TEAM).u8(team).bytes()); }
 
   ping() {
@@ -112,6 +113,7 @@ export class Net {
           for (let i = 0; i < nc; i++) craters.push([r.pos(), r.pos(), r.u8() / 20, r.u8() / 100]);
           const n = r.u16(); const destroyed = [];
           for (let i = 0; i < n; i++) destroyed.push(r.u16());
+          const botSkill = r.u8() / 100, botSkillLocked = r.u8() === 1;
           this.token = token; sessionStorage.setItem('bf.token', token);
           this.state = 'open';
           const resumed = this.attempt > 0;
@@ -124,7 +126,7 @@ export class Net {
           let quick = 0;
           const qt = setInterval(() => { this.ping(); if (++quick >= 4) clearInterval(qt); }, 150);
           this.pingTimer = setInterval(() => this.ping(), 1000);
-          this.h.welcome({ id, token, seed, tick, team, destroyed, resumed, lastSeq, env, craters });
+          this.h.welcome({ id, token, seed, tick, team, destroyed, resumed, lastSeq, env, craters, botSkill, botSkillLocked });
           this.h.status?.('open');
           break;
         }
