@@ -1,0 +1,189 @@
+// Unified input: keyboard + mouse (pointer lock), touch (virtual sticks/buttons), gamepad.
+import { BTN } from '/shared/constants.js';
+import { clamp } from '/shared/math.js';
+
+export class Input {
+  constructor(canvas, touchRoot) {
+    this.canvas = canvas;
+    this.keys = new Set();
+    this.mouse = { l: false, r: false };
+    this.yaw = 0; this.pitch = 0;
+    this.lookDX = 0; this.lookDY = 0; // for weapon sway
+    this.sens = Number(localStorage.getItem('bf.sens') || 1);
+    this.invertY = localStorage.getItem('bf.invert') === '1';
+    this.weapon = 0;
+    this.crouchToggle = false;
+    this.locked = false;
+    this.enabled = false;
+    this.adsAmount = 0;
+    this.pressed = new Set(); // edge-triggered actions consumed by game
+    this.isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
+    this.touch = { move: null, look: null, mx: 0, mz: 0, fire: false, ads: false, jump: false, crouch: false, sprint: false };
+    this.gp = { mx: 0, mz: 0, buttons: 0 };
+
+    addEventListener('keydown', (e) => {
+      if (e.target instanceof HTMLInputElement) return;
+      if (['Tab', 'Space', 'ArrowUp', 'ArrowDown'].includes(e.code)) e.preventDefault();
+      if (!this.keys.has(e.code)) this.pressed.add(e.code);
+      this.keys.add(e.code);
+      if (e.code === 'Digit1') this.weapon = 0;
+      if (e.code === 'Digit2') this.weapon = 1;
+      if (e.code === 'KeyQ') this.weapon ^= 1;
+      if (e.code === 'KeyC' && !this.inVehicle) this.crouchToggle = !this.crouchToggle;
+    });
+    addEventListener('keyup', (e) => this.keys.delete(e.code));
+    addEventListener('blur', () => { this.keys.clear(); this.mouse.l = this.mouse.r = false; });
+    canvas.addEventListener('mousedown', (e) => {
+      if (!this.locked && !this.isTouch) { this.requestLock(); return; }
+      if (e.button === 0) this.mouse.l = true;
+      if (e.button === 2) this.mouse.r = true;
+    });
+    addEventListener('mouseup', (e) => { if (e.button === 0) this.mouse.l = false; if (e.button === 2) this.mouse.r = false; });
+    canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+    addEventListener('wheel', (e) => { if (this.locked) this.weapon ^= 1; }, { passive: true });
+    addEventListener('mousemove', (e) => {
+      if (!this.locked || !this.enabled) return;
+      const s = 0.0022 * this.sens * (1 - this.adsAmount * 0.45);
+      this.addLook(e.movementX * s, e.movementY * s);
+    });
+    document.addEventListener('pointerlockchange', () => {
+      this.locked = document.pointerLockElement === canvas;
+      if (!this.locked) { this.mouse.l = this.mouse.r = false; }
+      this.onLockChange?.(this.locked);
+    });
+    if (this.isTouch) this.setupTouch(touchRoot);
+  }
+
+  requestLock() {
+    if (this.isTouch) return;
+    try { const p = this.canvas.requestPointerLock({ unadjustedMovement: true }); if (p?.catch) p.catch(() => this.canvas.requestPointerLock()); }
+    catch { this.canvas.requestPointerLock(); }
+  }
+
+  addLook(dx, dy) {
+    this.yaw -= dx;
+    this.pitch -= dy * (this.invertY ? -1 : 1);
+    this.pitch = clamp(this.pitch, -1.45, 1.45);
+    this.lookDX += dx; this.lookDY += dy;
+  }
+
+  setupTouch(root) {
+    root.classList.add('on');
+    const stick = root.querySelector('.stick'), knob = root.querySelector('.knob');
+    const btn = (sel, key) => {
+      const el = root.querySelector(sel);
+      if (!el) return;
+      el.addEventListener('touchstart', (e) => { e.preventDefault(); this.touch[key] = true; el.classList.add('down'); if (key === 'weapon') this.weapon ^= 1; if (key === 'crouch' && !this.inVehicle) this.crouchToggle = !this.crouchToggle; if (key === 'reload') this.pressed.add('KeyR'); if (key === 'grenade') this.pressed.add('KeyG'); if (key === 'ads') this.touch.adsToggle = !this.touch.adsToggle; this._trackFireLook(e, key); }, { passive: false });
+      const up = (e) => { e.preventDefault(); this.touch[key] = false; el.classList.remove('down'); };
+      el.addEventListener('touchend', up); el.addEventListener('touchcancel', up);
+    };
+    btn('.b-fire', 'fire'); btn('.b-ads', 'ads'); btn('.b-jump', 'jump'); btn('.b-crouch', 'crouch');
+    btn('.b-reload', 'reload'); btn('.b-nade', 'grenade'); btn('.b-weapon', 'weapon'); btn('.b-use', 'use');
+    const area = this.canvas;
+    const onStart = (e) => {
+      for (const t of e.changedTouches) {
+        if (t.clientX < innerWidth * 0.42 && !this.touch.move) {
+          this.touch.move = { id: t.identifier, x0: t.clientX, y0: t.clientY };
+          stick.style.left = t.clientX + 'px'; stick.style.top = t.clientY + 'px'; stick.classList.add('on');
+        } else if (!this.touch.look) this.touch.look = { id: t.identifier, x: t.clientX, y: t.clientY };
+      }
+    };
+    const onMove = (e) => {
+      for (const t of e.changedTouches) {
+        const m = this.touch.move, l = this.touch.look;
+        if (m && t.identifier === m.id) {
+          const dx = t.clientX - m.x0, dy = t.clientY - m.y0, R = 55;
+          const len = Math.hypot(dx, dy), k = len > R ? R / len : 1;
+          knob.style.transform = `translate(${dx * k}px, ${dy * k}px)`;
+          this.touch.mx = clamp(dx / R, -1, 1); this.touch.mz = clamp(-dy / R, -1, 1);
+          this.touch.sprint = -dy > R * 1.25;
+        } else if (l && t.identifier === l.id) {
+          const s = 0.0055 * this.sens * (1 - this.adsAmount * 0.5);
+          this.addLook((t.clientX - l.x) * s, (t.clientY - l.y) * s);
+          l.x = t.clientX; l.y = t.clientY;
+        }
+      }
+      e.preventDefault();
+    };
+    const onEnd = (e) => {
+      for (const t of e.changedTouches) {
+        if (this.touch.move && t.identifier === this.touch.move.id) { this.touch.move = null; this.touch.mx = this.touch.mz = 0; this.touch.sprint = false; knob.style.transform = ''; stick.classList.remove('on'); }
+        if (this.touch.look && t.identifier === this.touch.look.id) this.touch.look = null;
+      }
+    };
+    area.addEventListener('touchstart', onStart, { passive: true });
+    addEventListener('touchmove', onMove, { passive: false });
+    addEventListener('touchend', onEnd); addEventListener('touchcancel', onEnd);
+  }
+  // the fire button doubles as a look pad
+  _trackFireLook(e, key) {
+    if (key !== 'fire' || this.touch.look) return;
+    const t = e.changedTouches[0];
+    this.touch.look = { id: t.identifier, x: t.clientX, y: t.clientY };
+  }
+
+  pollGamepad(dt) {
+    const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+    const g = [...pads].find((p) => p && p.connected);
+    this.gp.buttons = 0; this.gp.mx = this.gp.mz = 0;
+    if (!g) return;
+    const dz = (v) => (Math.abs(v) < 0.15 ? 0 : (v - Math.sign(v) * 0.15) / 0.85);
+    this.gp.mx = dz(g.axes[0] || 0); this.gp.mz = -dz(g.axes[1] || 0);
+    const lx = dz(g.axes[2] || 0), ly = dz(g.axes[3] || 0);
+    const s = 3.2 * this.sens * (1 - this.adsAmount * 0.5) * dt;
+    if (lx || ly) this.addLook(lx * Math.abs(lx) * s, ly * Math.abs(ly) * s);
+    const b = (i) => g.buttons[i]?.pressed;
+    if (b(7)) this.gp.buttons |= BTN.FIRE;
+    if (b(6)) this.gp.buttons |= BTN.ADS;
+    if (b(0)) this.gp.buttons |= BTN.JUMP;
+    if (b(1)) this.gp.buttons |= BTN.CROUCH;
+    if (b(2)) this.gp.buttons |= BTN.RELOAD;
+    if (b(10)) this.gp.buttons |= BTN.SPRINT;
+    if (b(5)) this.gp.buttons |= BTN.GRENADE;
+    if (b(12) || b(4)) this.gp.buttons |= BTN.USE;
+    if (b(13)) this.gp.buttons |= BTN.SEAT;
+    if (b(3) && !this._gpY) this.weapon ^= 1;
+    this._gpY = b(3);
+  }
+
+  // Sample a movement/buttons frame
+  sample() {
+    const k = this.keys;
+    let mx = 0, mz = 0, buttons = 0;
+    if (this.enabled) {
+      if (k.has('KeyW') || k.has('ArrowUp')) mz += 1;
+      if (k.has('KeyS') || k.has('ArrowDown')) mz -= 1;
+      if (k.has('KeyD') || k.has('ArrowRight')) mx += 1;
+      if (k.has('KeyA') || k.has('ArrowLeft')) mx -= 1;
+      if (k.has('Space')) buttons |= BTN.JUMP;
+      if (k.has('ShiftLeft') || k.has('ShiftRight')) buttons |= BTN.SPRINT;
+      if (k.has('ControlLeft') || this.crouchToggle) buttons |= BTN.CROUCH;
+      if (this.mouse.l && this.locked) buttons |= BTN.FIRE;
+      if (this.mouse.r && this.locked) buttons |= BTN.ADS;
+      if (k.has('KeyR')) buttons |= BTN.RELOAD;
+      if (k.has('KeyG')) buttons |= BTN.GRENADE;
+      if (k.has('KeyE')) buttons |= BTN.USE;
+      if (k.has('KeyF')) buttons |= BTN.SEAT;
+      if (this.inVehicle) { buttons &= ~BTN.CROUCH; if (k.has('ControlLeft') || k.has('KeyC')) buttons |= BTN.CROUCH; }
+      // touch
+      const t = this.touch;
+      if (t.move) { mx = t.mx; mz = t.mz; if (t.sprint) buttons |= BTN.SPRINT; }
+      if (t.fire) buttons |= BTN.FIRE;
+      if (t.adsToggle) buttons |= BTN.ADS;
+      if (t.jump) buttons |= BTN.JUMP;
+      if (t.reload) buttons |= BTN.RELOAD;
+      if (t.grenade) buttons |= BTN.GRENADE;
+      if (t.use) buttons |= BTN.USE;
+      if (this.inVehicle && t.crouch) buttons |= BTN.CROUCH;
+      // gamepad
+      if (this.gp.mx || this.gp.mz) { mx = this.gp.mx; mz = this.gp.mz; }
+      buttons |= this.gp.buttons;
+      if (buttons & BTN.CROUCH) this.crouchToggle = this.crouchToggle && !(buttons & BTN.JUMP);
+    }
+    const l = Math.hypot(mx, mz);
+    if (l > 1) { mx /= l; mz /= l; }
+    return { mx, mz, buttons };
+  }
+  consume(code) { const had = this.pressed.has(code); this.pressed.delete(code); return had; }
+  endFrame() { this.pressed.clear(); }
+}

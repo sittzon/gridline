@@ -1,0 +1,107 @@
+// Integration tests: boots the real server and talks to it with Node's built-in WebSocket client.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { C, S, Writer, Reader, writeInput, readSelf } from '../shared/protocol.js';
+import { PROTOCOL_VERSION } from '../shared/constants.js';
+import { createPlayerState } from '../shared/sim.js';
+
+const PORT = 18000 + Math.floor(Math.random() * 1000);
+let proc;
+
+before(async () => {
+  proc = spawn(process.execPath, ['server/index.js'], { env: { ...process.env, PORT: String(PORT), BOTS: '6' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  await new Promise((res, rej) => {
+    proc.stdout.on('data', (d) => { if (String(d).includes('listening')) res(); });
+    proc.on('exit', (c) => rej(new Error('server exited ' + c)));
+  });
+});
+after(() => proc.kill('SIGTERM'));
+
+function connect(token = '', name = 'Tester') {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws`);
+    ws.binaryType = 'arraybuffer';
+    const msgs = [];
+    const waiters = [];
+    ws.onmessage = (e) => {
+      const r = new Reader(e.data); const type = r.u8();
+      const m = { type, r };
+      const i = waiters.findIndex((w) => w.type === type);
+      if (i >= 0) waiters.splice(i, 1)[0].res(m); else msgs.push(m);
+    };
+    ws.next = (type, ms = 3000) => {
+      const i = msgs.findIndex((m) => m.type === type);
+      if (i >= 0) return Promise.resolve(msgs.splice(i, 1)[0]);
+      return new Promise((res, rej) => { waiters.push({ type, res }); setTimeout(() => rej(new Error('timeout waiting ' + type)), ms); });
+    };
+    ws.onopen = () => {
+      const w = new Writer(); w.u8(C.HELLO).u16(PROTOCOL_VERSION).str(token).str(name);
+      ws.send(w.bytes());
+      resolve(ws);
+    };
+    ws.onerror = reject;
+  });
+}
+
+test('static files and health endpoint', async () => {
+  const h = await (await fetch(`http://127.0.0.1:${PORT}/healthz`)).json();
+  assert.equal(h.ok, true);
+  const r = await fetch(`http://127.0.0.1:${PORT}/`);
+  assert.equal(r.status, 200);
+  const sh = await fetch(`http://127.0.0.1:${PORT}/shared/sim.js`);
+  assert.equal(sh.status, 200);
+  const bad = await fetch(`http://127.0.0.1:${PORT}/../server/index.js`);
+  assert.equal(bad.status, 404);
+});
+
+test('handshake, inputs acked, snapshot self-state, ping', async () => {
+  const ws = await connect();
+  const wm = await ws.next(S.WELCOME);
+  const id = wm.r.u8(); const token = wm.r.str(); const seed = wm.r.u32();
+  assert.ok(token.length > 8); assert.equal(seed, 1337);
+  // request spawn at HQ, then send inputs
+  ws.send(new Writer().u8(C.SPAWN).u8(255).bytes());
+  await new Promise((r) => setTimeout(r, 400));
+  const w = new Writer(); w.u8(C.INPUT).u8(5);
+  for (let i = 1; i <= 5; i++) writeInput(w, { seq: i, buttons: 0, yaw: 0, pitch: 0, mx: 0, mz: 1, weapon: 0, renderTick: 0 });
+  ws.send(w.bytes());
+  let ack = 0, self = createPlayerState();
+  for (let k = 0; k < 10 && ack < 5; k++) {
+    const sm = await ws.next(S.SNAPSHOT);
+    sm.r.u32(); ack = sm.r.u32(); assert.equal(sm.r.u8(), id);
+    readSelf(sm.r, self);
+  }
+  assert.equal(ack, 5);
+  assert.equal(self.alive, 1);
+  ws.send(new Writer().u8(C.PING).f64(123.5).u16(0).bytes());
+  const pong = await ws.next(S.PONG);
+  assert.equal(pong.r.f64(), 123.5);
+  assert.ok(pong.r.f64() > 0);
+
+  // session resume with token keeps the same id
+  ws.close();
+  await new Promise((r) => setTimeout(r, 200));
+  const ws2 = await connect(token);
+  const wm2 = await ws2.next(S.WELCOME);
+  assert.equal(wm2.r.u8(), id);
+  ws2.close();
+});
+
+test('malformed message closes connection', async () => {
+  const ws = await connect();
+  await ws.next(S.WELCOME);
+  const closed = new Promise((r) => { ws.onclose = (e) => r(e.code); });
+  ws.send(new Uint8Array([C.INPUT, 200]));
+  assert.equal(await closed, 4002);
+});
+
+test('version mismatch is rejected with KICK', async () => {
+  const ws = await new Promise((resolve) => {
+    const s = new WebSocket(`ws://127.0.0.1:${PORT}/ws`); s.binaryType = 'arraybuffer';
+    s.onopen = () => { s.send(new Writer().u8(C.HELLO).u16(999).str('').str('x').bytes()); resolve(s); };
+  });
+  const msg = await new Promise((r) => { ws.onmessage = (e) => r(new Reader(e.data)); });
+  assert.equal(msg.u8(), S.KICK);
+  assert.match(msg.str(), /out of date/);
+});

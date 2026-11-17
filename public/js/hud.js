@@ -1,0 +1,391 @@
+// HUD: DOM widgets + 2D canvas overlays (flag markers, name tags, damage arcs, minimap, deploy map).
+import { MAP_SIZE, MAP_RES, WATER_LEVEL } from '/shared/map.js';
+import { FLAG, WEAPONS, TEAM_NAMES, KW_NAMES } from '/shared/constants.js';
+import { VDEF } from '/shared/vehicles.js';
+
+const $ = (s) => document.querySelector(s);
+export const TEAM_CSS = ['#4aa3ff', '#ff7a2e'];
+const NEUTRAL = '#d8d8d8';
+const ownerCss = (o) => (o < 0 ? NEUTRAL : TEAM_CSS[o]);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+export class Hud {
+  constructor() {
+    this.el = {
+      hud: $('#hud'), t0: $('#tickets .t0 .num'), t1: $('#tickets .t1 .num'), b0: $('#tickets .t0 .bar i'), b1: $('#tickets .t1 .bar i'),
+      flagrow: $('#flagrow'), killfeed: $('#killfeed'), cross: $('#crosshair'), hit: $('#hitmarker'),
+      cap: $('#capture'), capLabel: $('#capture .label'), capBar: $('#capture .bar i'),
+      hp: $('#health .bar i'), hpNum: $('#health span'), mag: $('#ammo .mag'), res: $('#ammo .res'), wname: $('#ammo .wname'), nades: $('#ammo .nades'),
+      notice: $('#notice'), chatLog: $('#chat .log'), chatInput: $('#chatInput'), net: $('#netinfo'), reload: $('#reloadHint'),
+      deploy: $('#deploy'), deployMap: $('#deployMap'), deployInfo: $('#deploy .info'), deployBtn: $('#deployBtn'),
+      score: $('#scoreboard'), conn: $('#conn'), round: $('#roundEnd'), mini: $('#minimap'), overlay: $('#overlay'),
+      teamTag: $('#teamTag'), veh: $('#vehHud'), vehName: $('#vehHud .vname'), vehHp: $('#vehHud .hp i'), vehW: $('#vehHud .wname'),
+      vehAmmo: $('#vehHud .ammo'), vehBar: $('#vehHud .wbar i'), vehSeats: $('#vehHud .seats'), prompt: $('#prompt'), health: $('#health'), ammo: $('#ammo'),
+    };
+    this.cache = {};
+    this.flagEls = [];
+    this.damageArcs = [];
+    this.hitT = 0;
+    this.noticeT = 0;
+    this.overlayCtx = this.el.overlay.getContext('2d');
+    this.miniCtx = this.el.mini.getContext('2d');
+    this.deployCtx = this.el.deployMap.getContext('2d');
+    this.selectedSpawn = 255;
+  }
+
+  set(key, el, value, prop = 'textContent') {
+    if (this.cache[key] === value) return;
+    this.cache[key] = value;
+    if (prop === 'width') el.style.width = value; else el[prop] = value;
+  }
+
+  buildMapImage(map) {
+    const N = MAP_RES + 1, S = 512;
+    const c = document.createElement('canvas'); c.width = c.height = S;
+    const g = c.getContext('2d');
+    const img = g.createImageData(S, S);
+    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+      const wx = (x / S - 0.5) * MAP_SIZE, wz = (y / S - 0.5) * MAP_SIZE;
+      const h = map.heightAt(wx, wz);
+      const n = map.normalAt(wx, wz);
+      const shade = 0.55 + 0.45 * Math.max(0, n[0] * -0.5 + n[1] * 0.7 + n[2] * -0.5);
+      let r, gg, b;
+      if (h < WATER_LEVEL) { r = 40; gg = 80; b = 92; }
+      else if (n[1] < 0.75) { r = 110; gg = 105; b = 98; }
+      else { const t = Math.min(1, h / 30); r = 70 + t * 50; gg = 92 + t * 30; b = 52 + t * 30; }
+      const o = (y * S + x) * 4;
+      img.data[o] = r * shade; img.data[o + 1] = gg * shade; img.data[o + 2] = b * shade; img.data[o + 3] = 255;
+    }
+    g.putImageData(img, 0, 0);
+    // trees
+    g.fillStyle = 'rgba(25,45,20,0.55)';
+    for (const t of map.trees) { g.beginPath(); g.arc((t.x / MAP_SIZE + 0.5) * S, (t.z / MAP_SIZE + 0.5) * S, 1.6, 0, 7); g.fill(); }
+    // buildings
+    g.fillStyle = 'rgba(30,28,26,0.9)';
+    for (const b of map.buildings) g.fillRect((b.x0 / MAP_SIZE + 0.5) * S, (b.z0 / MAP_SIZE + 0.5) * S, ((b.x1 - b.x0) / MAP_SIZE) * S, ((b.z1 - b.z0) / MAP_SIZE) * S);
+    this.mapImg = c;
+    void N;
+  }
+
+  initFlags(map) {
+    this.el.flagrow.innerHTML = '';
+    this.flagEls = map.flags.map((f) => {
+      const d = document.createElement('div'); d.className = 'flag'; d.textContent = f.name;
+      this.el.flagrow.appendChild(d); return d;
+    });
+  }
+
+  show(on) { this.el.hud.hidden = !on; }
+
+  update(g) {
+    const e = this.el;
+    // tickets
+    this.set('t0', e.t0, String(g.tickets[0])); this.set('t1', e.t1, String(g.tickets[1]));
+    this.set('b0', e.b0, `${(g.tickets[0] / g.startTickets) * 100}%`, 'width');
+    this.set('b1', e.b1, `${(g.tickets[1] / g.startTickets) * 100}%`, 'width');
+    g.flags.forEach((f, i) => {
+      const el = this.flagEls[i];
+      if (!el) return;
+      const k = `f${i}`, v = `${f.owner}|${Math.round(f.cap * 20)}`;
+      if (this.cache[k] !== v) {
+        this.cache[k] = v;
+        el.style.borderColor = ownerCss(f.owner);
+        el.style.color = ownerCss(f.owner);
+        const pc = Math.abs(f.cap) * 100, col = f.cap > 0 ? TEAM_CSS[1] : TEAM_CSS[0];
+        el.style.background = `linear-gradient(to top, ${col}55 ${pc}%, transparent ${pc}%)`;
+      }
+    });
+    // health & ammo
+    const hp = Math.max(0, g.health);
+    this.set('hp', e.hp, `${hp}%`, 'width');
+    this.set('hpn', e.hpNum, String(hp));
+    e.hp.style.background = hp < 35 ? '#ff4a3a' : '#e8eef2';
+    const s = g.self, W = WEAPONS[s.weapon];
+    this.set('mag', e.mag, String(s.mag[s.weapon]));
+    this.set('res', e.res, `/ ${s.reserve[s.weapon]}`);
+    this.set('wn', e.wname, W.name);
+    this.set('nd', e.nades, '● '.repeat(s.grenades).trim() || '—');
+    const lowAmmo = s.mag[s.weapon] <= Math.ceil(W.mag * 0.2) && s.reload <= 0;
+    this.set('rl', e.reload, s.reload > 0 ? 'RELOADING' : lowAmmo ? (s.reserve[s.weapon] > 0 ? 'RELOAD [R]' : 'NO AMMO') : '');
+    // crosshair spread
+    const spread = Math.max(6, g.spreadPx);
+    if (Math.abs((this.cache.spread || 0) - spread) > 0.5) {
+      this.cache.spread = spread;
+      e.cross.style.setProperty('--gap', `${spread}px`);
+    }
+    e.cross.style.opacity = g.ads > 0.5 ? (s.weapon === 0 ? 0 : 0.5) : 1;
+    // hitmarker
+    if (this.hitT > 0) { this.hitT -= g.dt; e.hit.style.opacity = Math.min(1, this.hitT * 5); } else e.hit.style.opacity = 0;
+    if (this.noticeT > 0) { this.noticeT -= g.dt; if (this.noticeT <= 0) e.notice.classList.remove('on'); }
+    // capture
+    if (g.capture) {
+      e.cap.hidden = false;
+      const c = g.capture;
+      const mine = c.cap * (g.team === 1 ? 1 : -1);
+      this.set('capl', e.capLabel, c.owner === g.team ? `DEFENDING ${c.name}` : c.contested ? `CONTESTED ${c.name}` : `CAPTURING ${c.name}`);
+      e.capBar.style.width = `${Math.abs(c.cap) * 100}%`;
+      e.capBar.style.background = mine >= 0 ? TEAM_CSS[g.team] : TEAM_CSS[1 - g.team];
+    } else e.cap.hidden = true;
+    // vehicle panel
+    const V = g.vehicle;
+    e.veh.hidden = !V;
+    e.health.hidden = !!V; e.ammo.hidden = !!V;
+    if (V) {
+      this.set('vn', e.vehName, V.name);
+      this.set('vhp', e.vehHp, `${Math.round(V.hp * 100)}%`, 'width');
+      e.vehHp.style.background = V.hp < 0.3 ? '#ff4a3a' : '#e8eef2';
+      this.set('vw', e.vehW, V.weapon);
+      this.set('va', e.vehAmmo, V.ammo);
+      e.vehBar.style.width = `${Math.round(V.bar * 100)}%`; e.vehBar.style.background = V.barCol;
+      this.set('vs', e.vehSeats, V.seats.map((q) => (q === 2 ? '◆' : q ? '●' : '○')).join(' '));
+    }
+    this.set('pr', e.prompt, g.prompt || '');
+    if (this.vhitT > 0) this.vhitT -= g.dt;
+    // net info
+    this.set('net', e.net, g.netText);
+  }
+  vehicleHit(dmg) { this.vhitT = 0.4; this.notice(`-${dmg}`, '#f2c14e', 0.5); }
+
+  hitmarker(head, kill) {
+    this.hitT = kill ? 0.45 : 0.22;
+    this.el.hit.className = kill ? 'kill' : head ? 'head' : '';
+  }
+  notice(text, color = '#fff', time = 2.5) {
+    const n = this.el.notice;
+    n.textContent = text; n.style.color = color;
+    n.classList.remove('on'); void n.offsetWidth; n.classList.add('on');
+    this.noticeT = time;
+  }
+  killfeed(killer, victim, weapon, head, myId) {
+    const d = document.createElement('div');
+    const wname = KW_NAMES[weapon] || '?';
+    const k = killer ? `<b style="color:${TEAM_CSS[killer.team]}">${esc(killer.name)}</b>` : '';
+    d.innerHTML = `${k} <span class="w">[${wname}${head ? ' ✸' : ''}]</span> <b style="color:${TEAM_CSS[victim.team]}">${esc(victim.name)}</b>`;
+    if ((killer && killer.id === myId) || victim.id === myId) d.classList.add('me');
+    this.el.killfeed.prepend(d);
+    while (this.el.killfeed.children.length > 6) this.el.killfeed.lastChild.remove();
+    setTimeout(() => d.classList.add('fade'), 6000);
+    setTimeout(() => d.remove(), 7000);
+  }
+  chat(name, team, text) {
+    const d = document.createElement('div');
+    d.innerHTML = name ? `<b style="color:${TEAM_CSS[team] || '#fff'}">${esc(name)}:</b> ${esc(text)}` : `<i>${esc(text)}</i>`;
+    this.el.chatLog.appendChild(d);
+    while (this.el.chatLog.children.length > 7) this.el.chatLog.firstChild.remove();
+    setTimeout(() => d.classList.add('fade'), 9000);
+  }
+  damageFrom(angle) { this.damageArcs.push({ a: angle, t: 1.2 }); }
+
+  // ------- overlay canvas: markers / tags / damage arcs -------
+  drawOverlay(g, renderer) {
+    const cv = this.el.overlay, ctx = this.overlayCtx;
+    const dpr = Math.min(devicePixelRatio || 1, 2);
+    const W = cv.clientWidth, H = cv.clientHeight;
+    if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    if (!g.alive) return;
+    const pt = { x: 0, y: 0, d: 0 };
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    // flags
+    g.map.flags.forEach((f, i) => {
+      const st = g.flags[i];
+      if (!renderer.project(f.x, f.y + 9, f.z, pt)) return;
+      const dist = Math.hypot(f.x - g.pos[0], f.z - g.pos[2]);
+      const r = 13;
+      ctx.globalAlpha = dist < FLAG.radius ? 0.35 : 0.9;
+      ctx.lineWidth = 2.5; ctx.strokeStyle = ownerCss(st.owner); ctx.fillStyle = 'rgba(0,0,0,0.45)';
+      ctx.beginPath(); ctx.arc(pt.x, pt.y, r, 0, 7); ctx.fill(); ctx.stroke();
+      if (st.cap !== 0 && Math.abs(st.cap) < 1) {
+        ctx.strokeStyle = st.cap > 0 ? TEAM_CSS[1] : TEAM_CSS[0];
+        ctx.beginPath(); ctx.arc(pt.x, pt.y, r + 4, -Math.PI / 2, -Math.PI / 2 + Math.abs(st.cap) * Math.PI * 2); ctx.stroke();
+      }
+      ctx.fillStyle = ownerCss(st.owner); ctx.font = '700 13px system-ui, sans-serif';
+      ctx.fillText(f.name, pt.x, pt.y + 1);
+      ctx.font = '600 10px system-ui, sans-serif'; ctx.fillStyle = 'rgba(255,255,255,0.8)';
+      ctx.fillText(`${Math.round(dist)}m`, pt.x, pt.y + r + 10);
+    });
+    ctx.globalAlpha = 1;
+    // teammate tags & spotted enemies
+    for (const p of g.others) {
+      if (!p.alive || p.veh >= 0) continue;
+      const dist = Math.hypot(p.x - g.pos[0], p.z - g.pos[2]);
+      if (p.team === g.team) {
+        if (dist > 70 || !renderer.project(p.x, p.y + 2.15, p.z, pt)) continue;
+        ctx.globalAlpha = Math.max(0.25, 1 - dist / 70);
+        ctx.fillStyle = TEAM_CSS[g.team]; ctx.font = '600 11px system-ui, sans-serif';
+        ctx.fillText(p.name, pt.x, pt.y - 9);
+        ctx.beginPath(); ctx.moveTo(pt.x - 5, pt.y - 2); ctx.lineTo(pt.x + 5, pt.y - 2); ctx.lineTo(pt.x, pt.y + 4); ctx.fill();
+      } else if (p.spotted > 0 && dist < 150) {
+        if (!renderer.project(p.x, p.y + 2.2, p.z, pt)) continue;
+        ctx.globalAlpha = Math.min(1, p.spotted);
+        ctx.fillStyle = '#ff3b30';
+        ctx.beginPath(); ctx.moveTo(pt.x - 6, pt.y - 4); ctx.lineTo(pt.x + 6, pt.y - 4); ctx.lineTo(pt.x, pt.y + 5); ctx.fill();
+      }
+    }
+    ctx.globalAlpha = 1;
+    // vehicles: friendly labels, spotted enemies
+    for (const v of g.vehiclesList || []) {
+      if (!v.alive || v.id === g.pred.veh) continue;
+      const dist = Math.hypot(v.x - g.pos[0], v.z - g.pos[2]);
+      if (dist < 6 || dist > 220) continue;
+      const friendly = v.team === g.team;
+      if (!friendly && !(v.spotted > 0)) continue;
+      if (!renderer.project(v.x, v.y + VDEF[v.type].half[1] * 2 + 1.6, v.z, pt)) continue;
+      ctx.globalAlpha = friendly ? Math.max(0.3, 1 - dist / 220) : Math.min(1, v.spotted);
+      ctx.strokeStyle = friendly ? TEAM_CSS[g.team] : '#ff3b30'; ctx.lineWidth = 2;
+      ctx.strokeRect(pt.x - 7, pt.y - 5, 14, 10);
+      if (friendly && dist < 80) { ctx.fillStyle = TEAM_CSS[g.team]; ctx.font = '600 10px system-ui'; ctx.fillText(['TANK', 'JEEP', 'HELI'][v.type], pt.x, pt.y - 12); }
+    }
+    ctx.globalAlpha = 1;
+    if (g.aimMarker && renderer.project(g.aimMarker[0], g.aimMarker[1], g.aimMarker[2], pt)) {
+      ctx.strokeStyle = '#f2c14e'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(pt.x, pt.y, 9, 0, 7); ctx.moveTo(pt.x - 15, pt.y); ctx.lineTo(pt.x - 9, pt.y); ctx.moveTo(pt.x + 9, pt.y); ctx.lineTo(pt.x + 15, pt.y); ctx.stroke();
+    }
+    // grenade warnings
+    for (const pr of g.grenades) {
+      const d = Math.hypot(pr.x - g.pos[0], pr.y - g.pos[1], pr.z - g.pos[2]);
+      if (d > 9 || !renderer.project(pr.x, pr.y + 0.4, pr.z, pt)) continue;
+      ctx.fillStyle = '#ffcc00'; ctx.font = '800 16px system-ui, sans-serif';
+      ctx.fillText('⚠', pt.x, pt.y);
+    }
+    // damage direction arcs
+    const cx = W / 2, cy = H / 2;
+    for (let i = this.damageArcs.length - 1; i >= 0; i--) {
+      const a = this.damageArcs[i];
+      a.t -= g.dt;
+      if (a.t <= 0) { this.damageArcs.splice(i, 1); continue; }
+      const ang = a.a - g.yaw;
+      ctx.strokeStyle = `rgba(255,40,30,${Math.min(1, a.t) * 0.85})`; ctx.lineWidth = 6;
+      ctx.beginPath(); ctx.arc(cx, cy, 90, -Math.PI / 2 - ang - 0.32, -Math.PI / 2 - ang + 0.32); ctx.stroke();
+    }
+  }
+
+  drawMinimap(g) {
+    const cv = this.el.mini, ctx = this.miniCtx, S = cv.width;
+    if (!this.mapImg) return;
+    const range = 170; // meters visible
+    const scale = S / range;
+    ctx.save();
+    ctx.clearRect(0, 0, S, S);
+    ctx.beginPath(); ctx.arc(S / 2, S / 2, S / 2 - 1, 0, 7); ctx.clip();
+    ctx.translate(S / 2, S / 2);
+    ctx.rotate(g.yaw); // heading-up
+    ctx.scale(scale, scale);
+    ctx.translate(-g.pos[0], -g.pos[2]);
+    ctx.globalAlpha = 0.9;
+    ctx.drawImage(this.mapImg, -MAP_SIZE / 2, -MAP_SIZE / 2, MAP_SIZE, MAP_SIZE);
+    ctx.globalAlpha = 1;
+    g.map.flags.forEach((f, i) => {
+      const o = g.flags[i].owner;
+      ctx.fillStyle = ownerCss(o) + '55'; ctx.strokeStyle = ownerCss(o); ctx.lineWidth = 1.5 / scale;
+      ctx.beginPath(); ctx.arc(f.x, f.z, FLAG.radius, 0, 7); ctx.fill(); ctx.stroke();
+    });
+    for (const v of g.vehiclesList || []) {
+      if (!v.alive || (v.team !== g.team && !(v.spotted > 0))) continue;
+      ctx.save(); ctx.translate(v.x, v.z); ctx.rotate(-v.yaw);
+      ctx.fillStyle = v.team === g.team ? TEAM_CSS[g.team] : '#ff3b30';
+      const sz = (v.type === 0 ? 5 : 4) / scale * 2;
+      ctx.fillRect(-sz / 2, -sz * 0.7, sz, sz * 1.4);
+      ctx.restore();
+    }
+    for (const p of g.others) {
+      if (!p.alive || p.veh >= 0) continue;
+      if (p.team !== g.team && !(p.spotted > 0)) continue;
+      ctx.fillStyle = p.team === g.team ? TEAM_CSS[g.team] : '#ff3b30';
+      ctx.beginPath(); ctx.arc(p.x, p.z, 2.6 / scale * 2, 0, 7); ctx.fill();
+    }
+    ctx.restore();
+    // flag letters (unrotated text)
+    ctx.save();
+    ctx.font = '700 11px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    g.map.flags.forEach((f, i) => {
+      const dx = f.x - g.pos[0], dz = f.z - g.pos[2];
+      const c = Math.cos(g.yaw), s = Math.sin(g.yaw);
+      const rx = (dx * c - dz * s) * scale, ry = (dx * s + dz * c) * scale;
+      const r = Math.hypot(rx, ry), m = S / 2 - 10;
+      const k = r > m ? m / r : 1;
+      ctx.fillStyle = ownerCss(g.flags[i].owner);
+      ctx.fillText(f.name, S / 2 + rx * k, S / 2 + ry * k);
+    });
+    // self arrow
+    ctx.fillStyle = '#fff';
+    ctx.beginPath(); ctx.moveTo(S / 2, S / 2 - 7); ctx.lineTo(S / 2 + 5, S / 2 + 5); ctx.lineTo(S / 2, S / 2 + 2); ctx.lineTo(S / 2 - 5, S / 2 + 5); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.35)'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(S / 2, S / 2, S / 2 - 1, 0, 7); ctx.stroke();
+    ctx.restore();
+  }
+
+  // ------- deploy screen -------
+  showDeploy(on) { this.el.deploy.hidden = !on; }
+  drawDeploy(g) {
+    const cv = this.el.deployMap, ctx = this.deployCtx, S = cv.width;
+    if (!this.mapImg) return;
+    ctx.clearRect(0, 0, S, S);
+    ctx.drawImage(this.mapImg, 0, 0, S, S);
+    const toS = (x) => (x / MAP_SIZE + 0.5) * S;
+    const pts = this.spawnOptions(g);
+    if (!pts.some((p) => p.id === this.selectedSpawn)) this.selectedSpawn = 255;
+    g.map.flags.forEach((f, i) => {
+      const o = g.flags[i].owner;
+      ctx.fillStyle = ownerCss(o) + '44'; ctx.strokeStyle = ownerCss(o); ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(toS(f.x), toS(f.z), (FLAG.radius / MAP_SIZE) * S * 1.6, 0, 7); ctx.fill(); ctx.stroke();
+    });
+    g.map.hqs.forEach((h, t) => {
+      ctx.fillStyle = TEAM_CSS[t]; ctx.fillRect(toS(h.x) - 9, toS(h.z) - 9, 18, 18);
+    });
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = '800 15px system-ui';
+    g.map.flags.forEach((f, i) => { ctx.fillStyle = '#fff'; ctx.fillText(f.name, toS(f.x), toS(f.z)); });
+    ctx.font = '700 9px system-ui'; ctx.fillStyle = '#000';
+    g.map.hqs.forEach((h) => ctx.fillText('HQ', toS(h.x), toS(h.z)));
+    for (const p of pts) {
+      const sel = p.id === this.selectedSpawn;
+      ctx.strokeStyle = sel ? '#fff' : TEAM_CSS[g.team]; ctx.lineWidth = sel ? 4 : 2;
+      ctx.setLineDash(sel ? [] : [4, 4]);
+      ctx.beginPath(); ctx.arc(toS(p.x), toS(p.z), 22, 0, 7); ctx.stroke();
+    }
+    ctx.setLineDash([]);
+    for (const p of g.others) {
+      if (!p.alive || p.team !== g.team) continue;
+      ctx.fillStyle = TEAM_CSS[g.team];
+      ctx.beginPath(); ctx.arc(toS(p.x), toS(p.z), 3, 0, 7); ctx.fill();
+    }
+    const t = Math.max(0, g.respawn);
+    this.set('dinfo', this.el.deployInfo, g.deployRequested ? (t > 0.05 ? `Deploying in ${t.toFixed(1)}s` : 'Deploying…') : t > 0 ? `Respawn available in ${t.toFixed(1)}s` : 'Select a spawn point and deploy');
+    this.set('dteam', this.el.teamTag, `${TEAM_NAMES[g.team]}`);
+    this.el.teamTag.style.color = TEAM_CSS[g.team];
+  }
+  spawnOptions(g) {
+    const pts = [{ id: 255, x: g.map.hqs[g.team].x, z: g.map.hqs[g.team].z }];
+    g.map.flags.forEach((f, i) => { if (g.flags[i].owner === g.team) pts.push({ id: i, x: f.x, z: f.z }); });
+    return pts;
+  }
+  pickSpawnAt(g, clientX, clientY) {
+    const cv = this.el.deployMap, r = cv.getBoundingClientRect();
+    const x = ((clientX - r.left) / r.width - 0.5) * MAP_SIZE, z = ((clientY - r.top) / r.height - 0.5) * MAP_SIZE;
+    let best = null, bd = 40;
+    for (const p of this.spawnOptions(g)) { const d = Math.hypot(p.x - x, p.z - z); if (d < bd) { bd = d; best = p; } }
+    if (best) this.selectedSpawn = best.id;
+  }
+
+  // ------- scoreboard -------
+  showScore(on, g) {
+    this.el.score.hidden = !on;
+    if (!on) return;
+    const cols = [0, 1].map((t) => {
+      const ps = [...g.roster.values()].filter((p) => p.team === t).sort((a, b) => b.score - a.score);
+      const rows = ps.map((p) => `<tr class="${p.id === g.myId ? 'me' : ''}"><td>${esc(p.name)}${p.bot ? ' <small>BOT</small>' : ''}</td><td>${p.score}</td><td>${p.kills}</td><td>${p.deaths}</td><td>${p.bot ? '—' : p.ping}</td></tr>`).join('');
+      return `<div class="col"><h3 style="color:${TEAM_CSS[t]}">${TEAM_NAMES[t]} <span>${g.tickets[t]}</span></h3><table><tr><th>Name</th><th>Score</th><th>K</th><th>D</th><th>Ping</th></tr>${rows}</table></div>`;
+    });
+    this.el.score.innerHTML = cols.join('');
+  }
+
+  setConn(text) { this.el.conn.hidden = !text; if (text) this.el.conn.textContent = text; }
+  roundEnd(winner, myTeam, timer) {
+    if (winner < 0) { this.el.round.hidden = true; return; }
+    this.el.round.hidden = false;
+    const win = winner === myTeam;
+    this.set('round', this.el.round, `${win ? 'VICTORY' : 'DEFEAT'}\n${TEAM_NAMES[winner]} wins — next round in ${Math.ceil(timer)}s`);
+    this.el.round.className = win ? 'win' : 'lose';
+  }
+}

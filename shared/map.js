@@ -1,0 +1,421 @@
+// Deterministic procedural battlefield. Server and client both call createMap(seed)
+// and get bit-identical terrain + destructible structures.
+import { fbm, mulberry32, smoothstep, lerp, clamp, rayAABB } from './math.js';
+import { FLAG } from './constants.js';
+
+export const MAP_SIZE = 400;
+export const MAP_RES = 160;
+export const CELL = MAP_SIZE / MAP_RES;
+export const HALF = MAP_SIZE / 2;
+export const WATER_LEVEL = 0;
+export const PLAY_BOUND = 188;
+
+export const KIND = { WALL: 0, ROOF: 1, CRATE: 2, SANDBAG: 3, TRUNK: 5 };
+
+const HASH_CELL = 4;
+const HASH_DIM = Math.ceil(MAP_SIZE / HASH_CELL);
+
+export function createMap(seed = 1337) {
+  const rng = mulberry32(seed);
+  const N = MAP_RES + 1;
+  const heights = new Float32Array(N * N);
+
+  const riverX = (z) => 32 + 14 * Math.sin(z * 0.018) + 6 * Math.sin(z * 0.047 + 1.3);
+  const rawHeight = (x, z) => {
+    let h = (fbm(x * 0.0075 + 13.1, z * 0.0075 - 7.7, seed, 5) - 0.42) * 34 + 5;
+    h += (fbm(x * 0.035, z * 0.035, seed + 7, 3) - 0.5) * 3.5;
+    const rd = Math.abs(x - riverX(z));
+    h = lerp(h, -1.1, smoothstep(20, 7, rd));
+    if (h < -1.4) h = -1.4 + (h + 1.4) * 0.1;
+    const e = Math.max(Math.abs(x), Math.abs(z)) / HALF;
+    h += smoothstep(0.86, 1.0, e) * 42 * (0.6 + 0.4 * fbm(x * 0.02, z * 0.02, seed + 3, 3));
+    return h;
+  };
+
+  const flags = [
+    { id: 0, name: 'A', x: -100, z: -48 },
+    { id: 1, name: 'B', x: -58, z: 66 },
+    { id: 2, name: 'C', x: -6, z: -2 },
+    { id: 3, name: 'D', x: 72, z: -62 },
+    { id: 4, name: 'E', x: 104, z: 58 },
+  ];
+  const hqs = [{ x: -150, z: 0 }, { x: 150, z: 0 }];
+
+  const sites = [];
+  for (const f of flags) { f.y = Math.max(rawHeight(f.x, f.z), 2.2); f.radius = FLAG.radius; sites.push({ x: f.x, z: f.z, y: f.y, inner: 29, outer: 42 }); }
+  for (const h of hqs) { h.y = Math.max(rawHeight(h.x, h.z), 3); sites.push({ x: h.x, z: h.z, y: h.y, inner: 20, outer: 32 }); }
+
+  const finalHeight = (x, z) => {
+    let h = rawHeight(x, z);
+    for (const s of sites) {
+      const d = Math.hypot(x - s.x, z - s.z);
+      if (d < s.outer) h = lerp(h, s.y, smoothstep(s.outer, s.inner, d));
+    }
+    return h;
+  };
+
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+    heights[j * N + i] = finalHeight(-HALF + i * CELL, -HALF + j * CELL);
+  }
+
+  const heightAt = (x, z) => {
+    const gx = clamp((x + HALF) / CELL, 0, MAP_RES - 1e-4), gz = clamp((z + HALF) / CELL, 0, MAP_RES - 1e-4);
+    const i = Math.floor(gx), j = Math.floor(gz);
+    const fx = gx - i, fz = gz - j;
+    const h00 = heights[j * N + i], h10 = heights[j * N + i + 1];
+    const h01 = heights[(j + 1) * N + i], h11 = heights[(j + 1) * N + i + 1];
+    if (fx + fz <= 1) return h00 + (h10 - h00) * fx + (h01 - h00) * fz;
+    return h11 + (h01 - h11) * (1 - fx) + (h10 - h11) * (1 - fz);
+  };
+  const normalAt = (x, z, out = [0, 1, 0]) => {
+    const e = CELL * 0.5;
+    const dx = heightAt(x + e, z) - heightAt(x - e, z);
+    const dz = heightAt(x, z + e) - heightAt(x, z - e);
+    const l = Math.hypot(dx, 2 * e, dz);
+    out[0] = -dx / l; out[1] = (2 * e) / l; out[2] = -dz / l;
+    return out;
+  };
+
+  // ---------- Structures ----------
+  const boxes = [];
+  const buildings = [];
+  const addBox = (minx, miny, minz, maxx, maxy, maxz, kind, hp, building = -1, color = null) => {
+    const id = boxes.length;
+    boxes.push({ id, min: [minx, miny, minz], max: [maxx, maxy, maxz], kind, hp, maxHp: hp, destructible: hp > 0, building, color });
+    return id;
+  };
+
+  const rects = []; // occupied footprints for placement checks
+  const overlaps = (x0, z0, x1, z1, m) => rects.some((r) => x0 - m < r[2] && x1 + m > r[0] && z0 - m < r[3] && z1 + m > r[1]);
+
+  const wallTints = [[0.78, 0.74, 0.66], [0.70, 0.66, 0.60], [0.82, 0.78, 0.70], [0.66, 0.62, 0.57], [0.74, 0.70, 0.62]];
+
+  function makeBuilding(x0, z0, w, d, y0) {
+    const bIdx = buildings.length;
+    const b = { id: bIdx, topIds: [], roofIds: [], wallIds: [], collapsed: false, x0, z0, x1: x0 + w, z1: z0 + d, y0 };
+    buildings.push(b);
+    const x1 = x0 + w, z1 = z0 + d, t = 0.4;
+    const rows = [[0, 1.0], [1.0, 2.2], [2.2, 3.2]];
+    const tint = wallTints[Math.floor(rng() * wallTints.length)];
+    const walls = [
+      { axis: 'x', a0: x0, a1: x1, c0: z0, c1: z0 + t },
+      { axis: 'x', a0: x0, a1: x1, c0: z1 - t, c1: z1 },
+      { axis: 'z', a0: z0 + t, a1: z1 - t, c0: x0, c1: x0 + t },
+      { axis: 'z', a0: z0 + t, a1: z1 - t, c0: x1 - t, c1: x1 },
+    ];
+    const doorWall = Math.floor(rng() * 4);
+    const doorWall2 = rng() < 0.5 ? (doorWall ^ 1) : -1;
+    walls.forEach((wl, wi) => {
+      const len = wl.a1 - wl.a0;
+      const n = Math.max(2, Math.round(len / 2));
+      const cw = len / n;
+      const door = (wi === doorWall || wi === doorWall2) ? 1 + Math.floor(rng() * (n - 2)) : -1;
+      for (let c = 0; c < n; c++) {
+        const isCorner = c === 0 || c === n - 1;
+        const win = !isCorner && c !== door && rng() < 0.4;
+        for (let r = 0; r < 3; r++) {
+          if (c === door && r < 2) continue;
+          if (win && r === 1) continue;
+          const a = wl.a0 + c * cw, a2 = a + cw;
+          const id = wl.axis === 'x'
+            ? addBox(a, y0 + rows[r][0], wl.c0, a2, y0 + rows[r][1], wl.c1, KIND.WALL, 100, bIdx, tint)
+            : addBox(wl.c0, y0 + rows[r][0], a, wl.c1, y0 + rows[r][1], a2, KIND.WALL, 100, bIdx, tint);
+          b.wallIds.push(id);
+          if (r === 2) b.topIds.push(id);
+        }
+      }
+    });
+    const nx = Math.max(1, Math.round(w / 2)), nz = Math.max(1, Math.round(d / 2));
+    for (let i = 0; i < nx; i++) for (let k = 0; k < nz; k++) {
+      const ax = x0 + (w * i) / nx, bx = x0 + (w * (i + 1)) / nx;
+      const az = z0 + (d * k) / nz, bz = z0 + (d * (k + 1)) / nz;
+      b.roofIds.push(addBox(ax, y0 + 3.2, az, bx, y0 + 3.45, bz, KIND.ROOF, 140, bIdx));
+    }
+    rects.push([x0, z0, x1, z1]);
+  }
+
+  // Buildings + cover around each flag
+  for (const f of flags) {
+    let placed = 0, tries = 0;
+    const want = 3 + Math.floor(rng() * 2);
+    while (placed < want && tries++ < 200) {
+      const ang = rng() * Math.PI * 2, dist = 12 + rng() * 11;
+      let w = 6 + 2 * Math.floor(rng() * 3), d = 6 + 2 * Math.floor(rng() * 2);
+      if (rng() < 0.5) { const t = w; w = d; d = t; }
+      const cx = f.x + Math.cos(ang) * dist, cz = f.z + Math.sin(ang) * dist;
+      const x0 = Math.round(cx - w / 2), z0 = Math.round(cz - d / 2);
+      const corners = [[x0, z0], [x0 + w, z0], [x0, z0 + d], [x0 + w, z0 + d]];
+      if (corners.some(([x, z]) => Math.hypot(x - f.x, z - f.z) > 27)) continue;
+      // keep capture centre open
+      const nx = clamp(f.x, x0, x0 + w), nz = clamp(f.z, z0, z0 + d);
+      if (Math.hypot(nx - f.x, nz - f.z) < 7) continue;
+      if (overlaps(x0, z0, x0 + w, z0 + d, 3)) continue;
+      makeBuilding(x0, z0, w, d, f.y);
+      placed++;
+    }
+    // sandbag arcs
+    for (let s = 0; s < 3; s++) {
+      const ang = rng() * Math.PI * 2, dist = 7 + rng() * 4;
+      const cx = f.x + Math.cos(ang) * dist, cz = f.z + Math.sin(ang) * dist;
+      const along = Math.abs(Math.cos(ang)) > Math.abs(Math.sin(ang)) ? 'z' : 'x';
+      const L = 3.5 + rng() * 2;
+      const r = along === 'x' ? [cx - L / 2, cz - 0.35, cx + L / 2, cz + 0.35] : [cx - 0.35, cz - L / 2, cx + 0.35, cz + L / 2];
+      if (overlaps(r[0], r[1], r[2], r[3], 1)) continue;
+      addBox(r[0], f.y, r[1], r[2], f.y + 0.95, r[3], KIND.SANDBAG, 220);
+      rects.push(r);
+    }
+    // crates
+    for (let c = 0; c < 7; c++) {
+      const ang = rng() * Math.PI * 2, dist = 5 + rng() * 20;
+      const s = 1.05 + rng() * 0.3;
+      const cx = f.x + Math.cos(ang) * dist, cz = f.z + Math.sin(ang) * dist;
+      if (overlaps(cx - s / 2, cz - s / 2, cx + s / 2, cz + s / 2, 0.8)) continue;
+      addBox(cx - s / 2, f.y, cz - s / 2, cx + s / 2, f.y + s, cz + s / 2, KIND.CRATE, 60);
+      if (rng() < 0.35) addBox(cx - s / 2 + 0.1, f.y + s, cz - s / 2 + 0.1, cx + s / 2 - 0.1, f.y + 2 * s - 0.2, cz + s / 2 - 0.1, KIND.CRATE, 60);
+      rects.push([cx - s / 2, cz - s / 2, cx + s / 2, cz + s / 2]);
+    }
+  }
+  // HQ cover
+  for (const h of hqs) {
+    for (let s = 0; s < 4; s++) {
+      const ang = (s / 4) * Math.PI * 2 + 0.4, dist = 12;
+      const cx = h.x + Math.cos(ang) * dist, cz = h.z + Math.sin(ang) * dist;
+      addBox(cx - 2, h.y, cz - 0.35, cx + 2, h.y + 1.0, cz + 0.35, KIND.SANDBAG, 0);
+    }
+  }
+
+  // Lamp posts in each town (lit at night)
+  const lamps = [];
+  for (const f of flags) {
+    for (let k = 0; k < 3; k++) {
+      const a = (k / 3) * Math.PI * 2 + rng() * 0.8, d = 8.5 + rng() * 3;
+      const x = f.x + Math.cos(a) * d, z = f.z + Math.sin(a) * d;
+      if (overlaps(x - 0.3, z - 0.3, x + 0.3, z + 0.3, 0.6)) continue;
+      lamps.push({ x, y: f.y, z, boxId: addBox(x - 0.07, f.y, z - 0.07, x + 0.07, f.y + 4.2, z + 0.07, KIND.TRUNK, 0) });
+      rects.push([x - 0.3, z - 0.3, x + 0.3, z + 0.3]);
+    }
+  }
+
+  // Vehicle depots at each HQ: tank, 2 jeeps, helicopter (local offsets mirrored per team)
+  const vehicleSpawns = [];
+  const depot = [[12, 15, 0], [13, -14, 1], [6, -19, 1], [-8, 17, 2]];
+  hqs.forEach((h, team) => {
+    const sgn = team === 0 ? 1 : -1;
+    for (const [ox, oz, type] of depot) {
+      const x = h.x + ox * sgn, z = h.z + oz;
+      vehicleSpawns.push({ team, type, x, z, yaw: team === 0 ? -Math.PI / 2 : Math.PI / 2 });
+      rects.push([x - 4, z - 4, x + 4, z + 4]);
+    }
+  });
+
+  // Trees (collision trunk + render data). Types: 0 pine, 1 broadleaf, 2 birch
+  const trees = [];
+  let ttries = 0;
+  while (trees.length < 1500 && ttries++ < 26000) {
+    const x = (rng() * 2 - 1) * (PLAY_BOUND + 10), z = (rng() * 2 - 1) * (PLAY_BOUND + 10);
+    const y = heightAt(x, z);
+    if (y < 0.7) continue;
+    if (sites.some((s) => Math.hypot(x - s.x, z - s.z) < s.inner + 4)) continue;
+    if (overlaps(x - 1, z - 1, x + 1, z + 1, 1)) continue;
+    // clustering: dense forests + sparse meadow trees
+    const forest = fbm(x * 0.011, z * 0.011, seed + 99, 3);
+    if (forest < 0.42 && rng() > 0.06) continue;
+    const highland = smoothstep(8, 22, y);
+    const r0 = rng();
+    const type = r0 < 0.35 + highland * 0.45 ? 0 : r0 < 0.82 ? 1 : 2;
+    const hgt = type === 0 ? 8 + rng() * 9 : type === 1 ? 6.5 + rng() * 5.5 : 7 + rng() * 5;
+    const tr = { x, y, z, h: hgt, r: type === 0 ? 2.0 + rng() * 1.1 : type === 1 ? 2.8 + rng() * 1.6 : 1.7 + rng() * 0.8, type, seed: rng() };
+    tr.boxId = addBox(x - 0.25, y - 0.5, z - 0.25, x + 0.25, y + hgt * 0.75, z + 0.25, KIND.TRUNK, 0);
+    trees.push(tr);
+  }
+  // Bushes & undergrowth (visual only, provide concealment)
+  const bushes = [];
+  let btries = 0;
+  while (bushes.length < 2200 && btries++ < 20000) {
+    const x = (rng() * 2 - 1) * (PLAY_BOUND + 6), z = (rng() * 2 - 1) * (PLAY_BOUND + 6);
+    const y = heightAt(x, z);
+    if (y < 0.5) continue;
+    if (sites.some((s) => Math.hypot(x - s.x, z - s.z) < s.inner - 4)) continue;
+    if (overlaps(x - 0.8, z - 0.8, x + 0.8, z + 0.8, 0.3)) continue;
+    const forest = fbm(x * 0.011, z * 0.011, seed + 99, 3);
+    if (forest < 0.38 && rng() > 0.25) continue;
+    bushes.push({ x, y, z, h: 0.7 + rng() * 1.1, r: 0.8 + rng() * 1.0, type: 3, seed: rng() });
+  }
+
+  // ---------- Spatial hash ----------
+  const grid = new Array(HASH_DIM * HASH_DIM);
+  for (let i = 0; i < grid.length; i++) grid[i] = [];
+  const cellOf = (v) => clamp(Math.floor((v + HALF) / HASH_CELL), 0, HASH_DIM - 1);
+  for (const b of boxes) {
+    for (let gz = cellOf(b.min[2]); gz <= cellOf(b.max[2]); gz++)
+      for (let gx = cellOf(b.min[0]); gx <= cellOf(b.max[0]); gx++) grid[gz * HASH_DIM + gx].push(b.id);
+  }
+  const alive = new Uint8Array(boxes.length).fill(1);
+  const stamp = new Uint32Array(boxes.length);
+  let stampId = 1;
+
+  function queryBoxes(minx, miny, minz, maxx, maxy, maxz, out) {
+    out.length = 0;
+    stampId++;
+    const gx0 = cellOf(minx), gx1 = cellOf(maxx), gz0 = cellOf(minz), gz1 = cellOf(maxz);
+    for (let gz = gz0; gz <= gz1; gz++) for (let gx = gx0; gx <= gx1; gx++) {
+      const cell = grid[gz * HASH_DIM + gx];
+      for (let k = 0; k < cell.length; k++) {
+        const id = cell[k];
+        if (stamp[id] === stampId || !alive[id]) continue;
+        stamp[id] = stampId;
+        const b = boxes[id];
+        if (b.min[0] < maxx && b.max[0] > minx && b.min[1] < maxy && b.max[1] > miny && b.min[2] < maxz && b.max[2] > minz) out.push(b);
+      }
+    }
+    return out;
+  }
+
+  const tmpN = [0, 0, 0];
+  // Raycast against boxes + terrain. Returns {t, kind:'box'|'terrain'|null, box, n}
+  function raycast(ox, oy, oz, dx, dy, dz, maxT, ignoreTrunks = false) {
+    const res = { t: maxT, kind: null, box: null, n: [0, 1, 0] };
+    // --- boxes via 2D DDA ---
+    stampId++;
+    let gx = cellOf(ox), gz = cellOf(oz);
+    const stepX = dx > 0 ? 1 : -1, stepZ = dz > 0 ? 1 : -1;
+    const nextBX = (gx + (dx > 0 ? 1 : 0)) * HASH_CELL - HALF, nextBZ = (gz + (dz > 0 ? 1 : 0)) * HASH_CELL - HALF;
+    let tMaxX = Math.abs(dx) < 1e-9 ? Infinity : (nextBX - ox) / dx;
+    let tMaxZ = Math.abs(dz) < 1e-9 ? Infinity : (nextBZ - oz) / dz;
+    const tDX = Math.abs(dx) < 1e-9 ? Infinity : HASH_CELL / Math.abs(dx);
+    const tDZ = Math.abs(dz) < 1e-9 ? Infinity : HASH_CELL / Math.abs(dz);
+    let tCell = 0;
+    for (let it = 0; it < 400; it++) {
+      const cell = grid[gz * HASH_DIM + gx];
+      for (let k = 0; k < cell.length; k++) {
+        const id = cell[k];
+        if (stamp[id] === stampId || !alive[id]) continue;
+        stamp[id] = stampId;
+        const b = boxes[id];
+        if (ignoreTrunks && b.kind === KIND.TRUNK) continue;
+        const t = rayAABB(ox, oy, oz, dx, dy, dz, b.min[0], b.min[1], b.min[2], b.max[0], b.max[1], b.max[2], res.t, tmpN);
+        if (t >= 0 && t < res.t) { res.t = t; res.kind = 'box'; res.box = b; res.n[0] = tmpN[0]; res.n[1] = tmpN[1]; res.n[2] = tmpN[2]; }
+      }
+      tCell = Math.min(tMaxX, tMaxZ);
+      if (tCell > res.t) break;
+      if (tMaxX < tMaxZ) { gx += stepX; tMaxX += tDX; } else { gz += stepZ; tMaxZ += tDZ; }
+      if (gx < 0 || gz < 0 || gx >= HASH_DIM || gz >= HASH_DIM) break;
+    }
+    // --- terrain march ---
+    const step = 0.8;
+    let prevT = 0;
+    for (let t = step; t <= res.t + step; t += step) {
+      const tt = Math.min(t, res.t);
+      const x = ox + dx * tt, y = oy + dy * tt, z = oz + dz * tt;
+      if (y < heightAt(x, z)) {
+        let a = prevT, b = tt;
+        for (let i = 0; i < 10; i++) {
+          const m = (a + b) * 0.5;
+          if (oy + dy * m < heightAt(ox + dx * m, oz + dz * m)) b = m; else a = m;
+        }
+        if (b < res.t || res.kind === null) {
+          res.t = b; res.kind = 'terrain'; res.box = null;
+          normalAt(ox + dx * b, oz + dz * b, res.n);
+        }
+        break;
+      }
+      prevT = tt;
+      if (tt >= res.t) break;
+    }
+    return res;
+  }
+
+  // Line of sight helper
+  function visible(ax, ay, az, bx, by, bz) {
+    const dx = bx - ax, dy = by - ay, dz = bz - az;
+    const L = Math.hypot(dx, dy, dz);
+    if (L < 1e-4) return true;
+    const r = raycast(ax, ay, az, dx / L, dy / L, dz / L, L);
+    return r.kind === null;
+  }
+
+  return {
+    seed, size: MAP_SIZE, res: MAP_RES, cell: CELL, heights, origHeights: heights.slice(), heightAt, normalAt,
+    boxes, buildings, flags, hqs, trees, bushes, lamps, vehicleSpawns, alive, queryBoxes, raycast, visible, craters: [],
+  };
+}
+
+// Apply destruction to boxes; returns list of destroyed ids (incl. collapsed roofs).
+export function damageBoxesInRadius(map, x, y, z, radius, dmg, out = []) {
+  const near = map.queryBoxes(x - radius, y - radius, z - radius, x + radius, y + radius, z + radius, []);
+  const touched = new Set();
+  for (const b of near) {
+    if (!b.destructible) continue;
+    const cx = clamp(x, b.min[0], b.max[0]), cy = clamp(y, b.min[1], b.max[1]), cz = clamp(z, b.min[2], b.max[2]);
+    const d = Math.hypot(cx - x, cy - y, cz - z);
+    if (d > radius) continue;
+    b.hp -= dmg * (1 - (d / radius) * 0.7);
+    if (b.hp <= 0) { destroyBox(map, b.id, out); if (b.building >= 0) touched.add(b.building); }
+  }
+  for (const bi of touched) checkCollapse(map, bi, out);
+  return out;
+}
+
+export function damageBox(map, id, dmg, out = []) {
+  const b = map.boxes[id];
+  if (!b || !b.destructible || !map.alive[id]) return out;
+  b.hp -= dmg;
+  if (b.hp <= 0) { destroyBox(map, id, out); if (b.building >= 0) checkCollapse(map, b.building, out); }
+  return out;
+}
+
+export function destroyBox(map, id, out) {
+  if (!map.alive[id]) return;
+  map.alive[id] = 0;
+  map.boxes[id].hp = 0;
+  out.push(id);
+  // anything stacked directly on top of a destroyed wall block falls too (wall rows)
+  const b = map.boxes[id];
+  if (b.kind === 0) {
+    const above = map.queryBoxes(b.min[0] + 0.05, b.max[1] - 0.01, b.min[2] + 0.05, b.max[0] - 0.05, b.max[1] + 0.05, b.max[2] - 0.05, []);
+    for (const a of above) if (a.kind === 0 && a.building === b.building && Math.abs(a.min[1] - b.max[1]) < 0.02) destroyBox(map, a.id, out);
+  }
+}
+
+function checkCollapse(map, bi, out) {
+  const b = map.buildings[bi];
+  if (b.collapsed) return;
+  const remaining = b.topIds.filter((id) => map.alive[id]).length;
+  if (remaining < b.topIds.length * 0.45) {
+    b.collapsed = true;
+    for (const id of b.roofIds) destroyBox(map, id, out);
+  }
+}
+
+// Deform terrain with an explosion crater. Deterministic: server and clients apply the same
+// craters in the same order. Returns the modified grid rectangle [i0, j0, i1, j1] or null.
+export function deformCrater(map, x, z, radius, depth) {
+  const N = MAP_RES + 1, H = map.heights;
+  const i0 = Math.max(0, Math.floor((x - radius + HALF) / CELL)), i1 = Math.min(MAP_RES, Math.ceil((x + radius + HALF) / CELL));
+  const j0 = Math.max(0, Math.floor((z - radius + HALF) / CELL)), j1 = Math.min(MAP_RES, Math.ceil((z + radius + HALF) / CELL));
+  let changed = false;
+  for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+    const vx = -HALF + i * CELL, vz = -HALF + j * CELL;
+    const d = Math.hypot(vx - x, vz - z) / radius;
+    if (d >= 1.25) continue;
+    // keep building foundations intact
+    if (map.buildings.some((b) => vx > b.x0 - 1.5 && vx < b.x1 + 1.5 && vz > b.z0 - 1.5 && vz < b.z1 + 1.5)) continue;
+    const k = j * N + i;
+    let dh;
+    if (d < 1) { const t = 1 - d * d; dh = -depth * t * t; }
+    else dh = depth * 0.18 * Math.sin(((d - 1) / 0.25) * Math.PI); // raised rim
+    const nh = Math.max(map.origHeights[k] - depth * 2.2, Math.max(-2.4, H[k] + dh));
+    if (nh !== H[k]) { H[k] = nh; changed = true; }
+  }
+  map.craters.push([x, z, radius, depth]);
+  return changed ? [i0, j0, i1, j1] : null;
+}
+
+// Reset destruction state (new round)
+export function resetMap(map) {
+  map.heights.set(map.origHeights);
+  map.craters.length = 0;
+  map.alive.fill(1);
+  for (const b of map.boxes) b.hp = b.maxHp;
+  for (const b of map.buildings) b.collapsed = false;
+}

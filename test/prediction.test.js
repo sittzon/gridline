@@ -1,0 +1,70 @@
+// Verifies client-side prediction matches the authoritative server simulation exactly,
+// using the real server, the real wire format and the shared sim code.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { C, S, Writer, Reader, writeInput, readSelf, quantizeInput } from '../shared/protocol.js';
+import { PROTOCOL_VERSION, DT, BTN } from '../shared/constants.js';
+import { createPlayerState, copyPlayerState, stepPlayer } from '../shared/sim.js';
+import { createMap } from '../shared/map.js';
+
+const PORT = 19000 + Math.floor(Math.random() * 1000);
+let proc;
+before(async () => {
+  proc = spawn(process.execPath, ['server/index.js'], { env: { ...process.env, PORT: String(PORT), BOTS: '0' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  await new Promise((res) => proc.stdout.on('data', (d) => { if (String(d).includes('listening')) res(); }));
+});
+after(() => proc.kill('SIGTERM'));
+
+test('prediction + reconciliation converges to server state', async () => {
+  const map = createMap(1337);
+  const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws`);
+  ws.binaryType = 'arraybuffer';
+  const snaps = [];
+  let resolveSnap;
+  ws.onmessage = (e) => {
+    const r = new Reader(e.data); const t = r.u8();
+    if (t === S.SNAPSHOT) { const tick = r.u32(), ack = r.u32(); r.u8(); const s = createPlayerState(); readSelf(r, s); snaps.push({ tick, ack, s }); resolveSnap?.(); }
+  };
+  await new Promise((r) => (ws.onopen = r));
+  ws.send(new Writer().u8(C.HELLO).u16(PROTOCOL_VERSION).str('').str('pred').bytes());
+  ws.send(new Writer().u8(C.SPAWN).u8(255).bytes());
+  const waitAlive = async () => { for (;;) { await new Promise((r) => (resolveSnap = r)); const l = snaps[snaps.length - 1]; if (l.s.alive) return l; } };
+  const spawnSnap = await waitAlive();
+
+  // predict locally from the authoritative spawn state
+  const pred = createPlayerState(); copyPlayerState(pred, spawnSnap.s);
+  const pending = [];
+  let seq = spawnSnap.ack;
+  let maxErr = 0;
+  for (let i = 0; i < 240; i++) {
+    const inp = quantizeInput({
+      seq: ++seq, buttons: (i % 50 === 10 ? BTN.JUMP : 0) | (i > 120 ? BTN.SPRINT : 0) | (i > 200 ? BTN.FIRE : 0),
+      yaw: -Math.PI / 2 + Math.sin(i * 0.03) * 0.8, pitch: 0.05, mx: i % 90 < 45 ? 0.3 : -0.3, mz: 1, weapon: 0, renderTick: 0,
+    });
+    stepPlayer(pred, inp, map, DT);
+    pending.push(inp);
+    const w = new Writer(); w.u8(C.INPUT).u8(1); writeInput(w, inp); ws.send(w.bytes());
+    if (i % 4 === 3) await new Promise((r) => setTimeout(r, 66));
+    // reconcile on each new snapshot
+    while (snaps.length) {
+      const sn = snaps.shift();
+      if (!sn.s.alive) continue;
+      while (pending.length && pending[0].seq <= sn.ack) pending.shift();
+      const re = createPlayerState(); copyPlayerState(re, sn.s);
+      for (const p of pending) stepPlayer(re, p, map, DT);
+      maxErr = Math.max(maxErr, Math.hypot(re.x - pred.x, re.y - pred.y, re.z - pred.z));
+      copyPlayerState(pred, re);
+    }
+  }
+  // wait for final ack
+  for (let k = 0; k < 40 && (!snaps.length || snaps[snaps.length - 1].ack < seq); k++) await new Promise((r) => setTimeout(r, 50));
+  const last = snaps[snaps.length - 1];
+  assert.equal(last.ack, seq);
+  const err = Math.hypot(last.s.x - pred.x, last.s.y - pred.y, last.s.z - pred.z);
+  console.log({ maxReconcileErr: maxErr, finalErr: err, moved: Math.hypot(pred.x - spawnSnap.s.x, pred.z - spawnSnap.s.z), ammo: last.s.mag[0], predAmmo: pred.mag[0] });
+  assert.ok(maxErr < 0.01, `prediction drifted ${maxErr}`);
+  assert.ok(err < 0.01, `final error ${err}`);
+  assert.equal(last.s.mag[0], pred.mag[0]);
+  ws.close();
+});

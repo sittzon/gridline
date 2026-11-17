@@ -1,0 +1,1197 @@
+// Battlefold client entry point.
+import { Renderer, MAT, BOX_STRIDE } from './renderer.js';
+import { Effects } from './particles.js';
+import { BoxWriter, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle } from './models.js';
+import { Audio } from './audio.js';
+import { Input } from './input.js';
+import { Net } from './net.js';
+import { Hud, TEAM_CSS } from './hud.js';
+import { createMap, resetMap, deformCrater, WATER_LEVEL, KIND } from '/shared/map.js';
+import { createPlayerState, copyPlayerState, stepPlayer, shotDirection, shotSeed, rayPlayer, eyeHeight } from '/shared/sim.js';
+import { readSelf, readEnv, quantizeInput, E, HIT } from '/shared/protocol.js';
+import { DT, TICK_RATE, WEAPONS, START_TICKETS, FLAG, PROJ, SNAPSHOT_EVERY, PLAYER, BOOM, KW_NAMES } from '/shared/constants.js';
+import {
+  VT, VW, VDEF, copyVehicle, readVehFull, stepVehicle, stepSeat, newVehEvent, seatWorld, seatMuzzle, seatAim, shotSpread,
+  groundTilt, rayVehicle, toWorld,
+} from '/shared/vehicles.js';
+import { lerp, lerpAngle, clamp, mat4, wrapAngle } from '/shared/math.js';
+
+const $ = (s) => document.querySelector(s);
+const canvas = $('#gl');
+const hud = new Hud();
+const audio = new Audio();
+const input = new Input(canvas, $('#touch'));
+let renderer = null, fx = null, map = null;
+
+const G = {
+  myId: -1, team: 0, seed: 0,
+  pred: createPlayerState(), prev: createPlayerState(), server: createPlayerState(),
+  serverVeh: { w: [] }, predVeh: null, prevVeh: null, vehVisOff: [0, 0, 0],
+  health: 100, respawn: 0, alive: false, deployRequested: false,
+  pending: [], outbox: [], seq: 0, acc: 0,
+  visOff: [0, 0, 0],
+  flags: [], tickets: [START_TICKETS, START_TICKETS], phase: 0, winner: -1, phaseTimer: 0,
+  env: { time: 15.5, windDir: 0.6, windSpeed: 4, rain: 0, cloud: 0.3, wet: 0 },
+  roster: new Map(), remote: new Map(), vehicles: new Map(), events: [], projs: [],
+  visAlive: null, staticDirty: true, lampsOn: false,
+  shake: 0, flash: 0, damageFx: 0, aberr: 0, lightning: 0, flickers: [],
+  recoil: 0, recoilV: 0, swayX: 0, swayY: 0, bob: 0, bobAmt: 0, adsT: 0, crouchT: 0, lastStepDist: 0,
+  time: 0, deathCam: 0, killer: -1, inGame: false, scoreHeld: false, frame: 0,
+  frameTimes: [], netTextT: 0, indoor: false, indoorT: 0,
+};
+const dyn = new BoxWriter(8000), vm = new BoxWriter(96);
+const VM_PARTS = new Float32Array(64 * 16);
+let vmPartCount = 0;
+const flagUniform = new Float32Array(20);
+const benders = new Float32Array(16);
+let extraStatic = [];
+
+// ---------------- settings ----------------
+const settings = {
+  name: localStorage.getItem('bf.name') || `Recruit${Math.floor(Math.random() * 900 + 100)}`,
+  quality: localStorage.getItem('bf.quality') || (input.isTouch ? 'low' : 'high'),
+  fov: Number(localStorage.getItem('bf.fov') || 78),
+  volume: Number(localStorage.getItem('bf.vol') ?? 0.8),
+};
+$('#name').value = settings.name;
+$('#quality').value = settings.quality;
+$('#sens').value = input.sens;
+$('#fov').value = settings.fov;
+$('#vol').value = settings.volume;
+$('#invert').checked = input.invertY;
+for (const id of ['quality', 'sens', 'fov', 'vol', 'invert']) $('#' + id).addEventListener('change', applySettings);
+function applySettings() {
+  settings.quality = $('#quality').value; settings.fov = Number($('#fov').value); settings.volume = Number($('#vol').value);
+  input.sens = Number($('#sens').value); input.invertY = $('#invert').checked;
+  localStorage.setItem('bf.quality', settings.quality); localStorage.setItem('bf.fov', settings.fov); localStorage.setItem('bf.vol', settings.volume);
+  localStorage.setItem('bf.sens', input.sens); localStorage.setItem('bf.invert', input.invertY ? '1' : '0');
+  audio.setVolume(settings.volume);
+  if (renderer && renderer.qualityName !== settings.quality) renderer.setQuality(settings.quality);
+}
+
+const envPhys = () => ({ wet: G.env.wet });
+
+// ---------------- networking ----------------
+const net = new Net({
+  status(state, attempt) {
+    if (state === 'open') hud.setConn('');
+    else if (state === 'reconnecting') hud.setConn(`Connection lost — reconnecting${attempt > 1 ? ` (attempt ${attempt})` : ''}…`);
+    else if (state === 'connecting') hud.setConn('Connecting…');
+  },
+  welcome(w) {
+    if (!map || G.seed !== w.seed) initWorld(w.seed);
+    G.myId = w.id; G.team = w.team;
+    Object.assign(G.env, w.env);
+    resetWorldState();
+    for (const [x, z, r, d] of w.craters) {
+      deformCrater(map, x, z, r, d);
+      renderer.splat(x, z, r * 1.25, r * 1.25, 0, 0, 0.85, 0); renderer.splat(x, z, r, r, 0, 0, 0, 0.9);
+    }
+    renderer.updateTerrain(null);
+    for (const id of w.destroyed) { map.alive[id] = 0; G.visAlive[id] = 0; if (map.boxes[id].kind === KIND.TRUNK) renderer.fellTree(id, (id * 2.399) % 6.283, true); }
+    G.staticDirty = true;
+    G.pending.length = 0; G.outbox.length = 0;
+    G.seq = Math.max(G.seq, w.lastSeq);
+    G.events.length = 0;
+    G.predVeh = null;
+    if (!G.inGame) { G.flags.forEach((f) => { f.owner = -1; f.cap = 0; }); fx.clearDebris(); fx.free.push(...fx.p.splice(0)); }
+    G.inGame = true;
+    G.deathCam = 0;
+    if (!G.pred.alive) hud.showDeploy(true);
+    $('#menu').hidden = true;
+    hud.show(true);
+    if (!w.resumed) hud.notice(`Joined ${G.team === 0 ? 'NORTH' : 'SOUTH'}`, TEAM_CSS[G.team]);
+  },
+  snapshot: onSnapshot,
+  events: onEvents,
+  roster(r) {
+    const n = r.u8();
+    const seen = new Set();
+    for (let i = 0; i < n; i++) {
+      const p = { id: r.u8(), team: r.u8(), name: r.str(), kills: r.u16(), deaths: r.u16(), score: r.i16(), ping: r.u16(), bot: r.u8() };
+      seen.add(p.id); G.roster.set(p.id, p);
+      if (p.id === G.myId) G.team = p.team;
+    }
+    for (const id of G.roster.keys()) if (!seen.has(id)) G.roster.delete(id);
+    if (G.scoreHeld) hud.showScore(true, G);
+  },
+  disconnected() { G.pending.length = 0; },
+  kicked(reason, retry) {
+    hud.setConn(reason);
+    if (!retry) { $('#menu').hidden = false; $('#menuMsg').textContent = reason; hud.show(false); G.inGame = false; document.exitPointerLock?.(); }
+  },
+});
+
+function depotPads() {
+  for (const sp of map.vehicleSpawns) renderer.splat(sp.x, sp.z, sp.type === VT.HELI ? 5.5 : 4.5, sp.type === VT.HELI ? 5.5 : 4.5, 0, 0, 0, 0.55);
+}
+function resetWorldState() {
+  resetMap(map);
+  G.visAlive.fill(1);
+  renderer.clearGroundFx();
+  depotPads();
+  renderer.resetTrees();
+  renderer.updateTerrain(null);
+  fx.clearDebris();
+  G.staticDirty = true;
+}
+
+function initWorld(seed) {
+  G.seed = seed;
+  map = createMap(seed);
+  G.visAlive = new Uint8Array(map.boxes.length).fill(1);
+  G.flags = map.flags.map(() => ({ owner: -1, cap: 0 }));
+  try { renderer = new Renderer(canvas, map, settings.quality); }
+  catch (e) { $('#menuMsg').textContent = 'Graphics init failed: ' + e.message; throw e; }
+  fx = new Effects(map);
+  depotPads();
+  hud.buildMapImage(map);
+  hud.initFlags(map);
+}
+
+// static decor: flag poles/bases and town lamp posts (lamps glow at night)
+function buildExtraStatic() {
+  const m = mat4.create();
+  extraStatic = [];
+  const add = (x, y, z, sx, sy, sz, col, mat) => { const a = new Float32Array(BOX_STRIDE); mat4.compose(m, x, y, z, 0, 0, 0, sx, sy, sz); a.set(m); a.set([...col, mat], 16); extraStatic.push(a); };
+  for (const f of map.flags) {
+    add(f.x, f.y + 4, f.z, 0.12, 8, 0.12, [0.6, 0.6, 0.62], MAT.METAL);
+    add(f.x, f.y + 0.15, f.z, 1.6, 0.3, 1.6, [0.5, 0.5, 0.48], MAT.CONCRETE);
+  }
+  for (const l of map.lamps) {
+    if (!map.alive[l.boxId]) continue;
+    add(l.x, l.y + 2.1, l.z, 0.14, 4.2, 0.14, [0.12, 0.12, 0.12], MAT.METAL);
+    add(l.x, l.y + 4.15, l.z + 0.35, 0.1, 0.1, 0.8, [0.12, 0.12, 0.12], MAT.METAL);
+    add(l.x, l.y + 4.05, l.z + 0.7, 0.3, 0.12, 0.3, G.lampsOn ? [3.2, 2.3, 1.3] : [0.35, 0.33, 0.3], G.lampsOn ? MAT.EMISSIVE : MAT.METAL);
+  }
+}
+
+// ---------------- snapshots & reconciliation ----------------
+function onSnapshot(r) {
+  const tick = r.u32(), ack = r.u32(); r.u8();
+  const s = G.server;
+  const info = readSelf(r, s);
+  if (s.veh >= 0) readVehFull(r, G.serverVeh);
+  G.health = info.health; G.respawn = info.respawn;
+  G.tickets[0] = r.u16(); G.tickets[1] = r.u16();
+  G.phase = r.u8(); G.winner = r.i8(); G.phaseTimer = r.u16() / 10;
+  readEnv(r, G.env);
+  const nf = r.u8();
+  for (let i = 0; i < nf; i++) { const o = r.i8(), c = r.i8() / 127; if (G.flags[i]) { G.flags[i].owner = o; G.flags[i].cap = c; } }
+  const players = new Map();
+  const np = r.u8();
+  for (let i = 0; i < np; i++) {
+    const id = r.u8(), bits = r.u8();
+    const p = {
+      id, alive: bits & 1, team: (bits >> 1) & 1, crouch: (bits >> 2) & 1, ads: (bits >> 3) & 1, firing: (bits >> 4) & 1, reload: (bits >> 5) & 1, sprint: (bits >> 6) & 1,
+      x: r.pos(), y: r.pos(), z: r.pos(), yaw: (r.u16() / 65535) * Math.PI * 2 - Math.PI, pitch: r.i16() / 20000, health: r.u8(), weapon: r.u8(),
+    };
+    const veh = r.u8(); p.veh = veh === 255 ? -1 : veh; p.seat = r.u8();
+    players.set(id, p);
+  }
+  const vehicles = new Map();
+  const nv = r.u8();
+  for (let i = 0; i < nv; i++) {
+    const id = r.u8(), b = r.u8();
+    const v = {
+      id, type: b & 3, team: (b >> 2) & 1, alive: (b >> 3) & 1, burning: (b >> 4) & 1, onGround: (b >> 5) & 1, alt: (b >> 6) & 1,
+      x: r.pos(), y: r.pos(), z: r.pos(), yaw: (r.u16() / 65535) * Math.PI * 2 - Math.PI, pitch: r.i8() / 100, roll: r.i8() / 100,
+      turret: (r.u16() / 65535) * Math.PI * 2 - Math.PI, gun: r.i16() / 10000, hp: r.u8() / 255, occ: r.u8(), throttle: r.i8() / 127,
+      vx: r.i16() / 64, vy: r.i16() / 64, vz: r.i16() / 64,
+    };
+    vehicles.set(id, v);
+  }
+  const projs = new Map();
+  const npr = r.u8();
+  for (let i = 0; i < npr; i++) {
+    const id = r.u16(), type = r.u8();
+    projs.set(id, { id, type, x: r.pos(), y: r.pos(), z: r.pos(), vx: r.i16() / 32, vy: r.i16() / 32, vz: r.i16() / 32 });
+  }
+  net.pushSnapshot({ tick, players, vehicles, projs });
+  reconcile(ack);
+}
+
+function replayInput(inp) {
+  const p = G.pred;
+  stepPlayer(p, inp, map, DT);
+  if (p.veh >= 0 && G.predVeh) {
+    if (p.seat === 0) stepVehicle(G.predVeh, inp, map, DT, envPhys());
+    else stepSeat(G.predVeh, p.seat, inp, DT, newVehEvent());
+  }
+}
+
+function reconcile(ack) {
+  const s = G.server, p = G.pred;
+  while (G.pending.length && G.pending[0].seq <= ack) G.pending.shift();
+  if (!s.alive) {
+    if (p.alive) onSelfDeath();
+    copyPlayerState(p, s); copyPlayerState(G.prev, s);
+    G.alive = false; G.predVeh = null;
+    return;
+  }
+  if (!p.alive) {
+    copyPlayerState(p, s); copyPlayerState(G.prev, s);
+    input.yaw = G.team === 0 ? -Math.PI / 2 : Math.PI / 2; input.pitch = 0;
+    G.visOff = [0, 0, 0];
+    G.alive = true; G.deployRequested = false; G.deathCam = 0;
+    hud.showDeploy(false);
+    G.predVeh = null;
+    for (const inp of G.pending) replayInput(inp);
+    copyPlayerState(G.prev, p);
+    return;
+  }
+  const wasVeh = p.veh;
+  const ox = p.x, oy = p.y, oz = p.z;
+  copyPlayerState(p, s);
+  if (s.veh >= 0) {
+    const fresh = !G.predVeh || wasVeh !== s.veh;
+    const old = G.predVeh ? [G.predVeh.x, G.predVeh.y, G.predVeh.z] : null;
+    if (fresh) { G.predVeh = copyVehicle({}, G.serverVeh); G.prevVeh = copyVehicle({}, G.serverVeh); G.vehVisOff = [0, 0, 0]; input.inVehicle = true; }
+    else copyVehicle(G.predVeh, G.serverVeh);
+    for (const inp of G.pending) replayInput(inp);
+    if (!fresh && s.seat === 0 && old) {
+      const ex = old[0] - G.predVeh.x, ey = old[1] - G.predVeh.y, ez = old[2] - G.predVeh.z, e = Math.hypot(ex, ey, ez);
+      if (e > 5) G.vehVisOff = [0, 0, 0]; else if (e > 1e-4) { G.vehVisOff[0] += ex; G.vehVisOff[1] += ey; G.vehVisOff[2] += ez; }
+    }
+    if (fresh) copyVehicle(G.prevVeh, G.predVeh);
+  } else {
+    G.predVeh = null; input.inVehicle = false;
+    for (const inp of G.pending) replayInput(inp);
+    if (wasVeh >= 0) { G.visOff = [0, 0, 0]; copyPlayerState(G.prev, p); }
+    else {
+      const ex = ox - p.x, ey = oy - p.y, ez = oz - p.z, e = Math.hypot(ex, ey, ez);
+      if (e > 4) G.visOff = [0, 0, 0]; else if (e > 1e-4) { G.visOff[0] += ex; G.visOff[1] += ey; G.visOff[2] += ez; }
+    }
+  }
+  G.alive = true;
+}
+
+function onSelfDeath() {
+  G.deathCam = 0.0001;
+  G.alive = false;
+  input.inVehicle = false;
+  document.exitPointerLock?.();
+  setTimeout(() => { if (!G.pred.alive && G.inGame) hud.showDeploy(true); }, 1600);
+}
+
+// ---------------- events ----------------
+function onEvents(r) {
+  const tick = r.u32(), n = r.u16();
+  for (let i = 0; i < n; i++) {
+    const type = r.u8();
+    switch (type) {
+      case E.SHOT: G.events.push({ tick, type, id: r.u8(), w: r.u8(), x: r.pos(), y: r.pos(), z: r.pos(), kind: r.u8(), nx: r.i8() / 127, ny: r.i8() / 127, nz: r.i8() / 127 }); break;
+      case E.VFIRE: G.events.push({ tick, type, veh: r.u8(), seat: r.u8(), w: r.u8(), x: r.pos(), y: r.pos(), z: r.pos(), kind: r.u8(), nx: r.i8() / 127, ny: r.i8() / 127, nz: r.i8() / 127 }); break;
+      case E.KILL: {
+        const k = r.u8(), v = r.u8(), w = r.u8(), head = r.u8();
+        const killer = G.roster.get(k), victim = G.roster.get(v);
+        if (victim) hud.killfeed(killer && k !== v ? killer : null, victim, w, head, G.myId);
+        if (k === G.myId && v !== G.myId) hud.notice(`${head ? 'HEADSHOT' : 'ENEMY KILLED'}  ${victim ? victim.name : ''}  +${head ? 150 : 100}`, '#fff', 2);
+        if (v === G.myId) { G.killer = k; hud.notice(killer && k !== v ? `KILLED BY ${killer.name} · ${KW_NAMES[w] || ''}` : 'YOU DIED', '#ff5a4a', 3); }
+        G.events.push({ tick, type, k, v });
+        break;
+      }
+      case E.HIT: { r.u8(); r.u8(); const f = r.u8(); hud.hitmarker(f & 1, f & 2); audio.hit(f & 1, f & 2); break; }
+      case E.VHIT: { r.u8(); const dmg = r.u16(), dead = r.u8(); hud.hitmarker(false, dead); hud.vehicleHit(dmg); audio.hit(false, dead); if (dead) hud.notice('VEHICLE DESTROYED  +300', '#f2c14e', 2.5); break; }
+      case E.DAMAGE: {
+        const a = r.u8(), dmg = r.u8(), x = r.pos(), z = r.pos();
+        G.damageFx = Math.min(1, G.damageFx + dmg / 50);
+        G.shake = Math.min(1.2, G.shake + dmg / 120);
+        if (a !== G.myId) hud.damageFrom(Math.atan2(-(x - G.pred.x), -(z - G.pred.z)));
+        audio.hurt();
+        break;
+      }
+      case E.EXPLODE: {
+        const e = { tick, type, t: r.u8(), x: r.pos(), y: r.pos(), z: r.pos(), cr: r.u8() / 20, cd: r.u8() / 100 };
+        // terrain deformation is physics: apply immediately, in server order
+        if (e.cr > 0 && map) e.rect = deformCrater(map, e.x, e.z, e.cr, e.cd);
+        G.events.push(e);
+        break;
+      }
+      case E.DESTROY: {
+        const cnt = r.u16(), ids = [];
+        for (let j = 0; j < cnt; j++) { const id = r.u16(); ids.push(id); if (map) map.alive[id] = 0; }
+        G.events.push({ tick, type, ids });
+        break;
+      }
+      case E.VDESTROY: {
+        const vid = r.u8(), att = r.u8();
+        const a = G.roster.get(att);
+        G.events.push({ tick, type, vid });
+        if (a) hud.chat(null, 0, `${a.name} destroyed a ${['tank', 'jeep', 'helicopter'][G.vehicles.get(vid)?.type ?? 0]}`);
+        break;
+      }
+      case E.LIGHTNING: { const x = r.pos(), z = r.pos(), seed = r.u8(); onLightning(x, z, seed); break; }
+      case E.FLAG: {
+        const fi = r.u8(), owner = r.i8();
+        const f = map?.flags[fi];
+        if (f) {
+          if (owner === G.team) { hud.notice(`FLAG ${f.name} CAPTURED`, TEAM_CSS[G.team]); audio.flagTone(true); }
+          else if (owner >= 0) { hud.notice(`FLAG ${f.name} LOST`, TEAM_CSS[owner]); audio.flagTone(false); }
+          else hud.notice(`FLAG ${f.name} NEUTRALIZED`, '#ddd', 1.6);
+        }
+        break;
+      }
+      case E.ROUND: { const ph = r.u8(), win = r.i8(); if (ph === 1) { G.winner = win; audio.flagTone(win === G.team); } break; }
+      case E.CHAT: { const id = r.u8(), text = r.str(); const p = G.roster.get(id); hud.chat(id === 255 ? null : p?.name || '?', p?.team, text); break; }
+      case E.THROW: G.events.push({ tick, type, id: r.u8(), what: r.u8() }); break;
+      case E.RESET: {
+        if (map) resetWorldState();
+        G.events = G.events.filter((e) => e.type !== E.DESTROY && e.type !== E.EXPLODE);
+        break;
+      }
+      default: console.warn('unknown event', type); return;
+    }
+  }
+}
+
+function onLightning(x, z, seed) {
+  const g = map ? map.heightAt(x, z) : 0;
+  fx.lightningBolt(x, z, g, seed);
+  G.flickers.push([0, 1], [0.07, 0.3], [0.12, 0.9], [0.25, 0.5]);
+  G.flickerT = 0;
+  const eye = camEye();
+  audio.thunder(Math.hypot(x - eye[0], z - eye[2]));
+}
+
+// play world events when the interpolated timeline reaches them (in sync with remote bodies)
+function processEvents(renderTick) {
+  const stale = net.serverTick() - TICK_RATE;
+  while (G.events.length && (G.events[0].tick - SNAPSHOT_EVERY <= renderTick || G.events[0].tick < stale || G.events.length > 400)) {
+    const e = G.events.shift();
+    if (e.type === E.SHOT) {
+      if (e.id === G.myId) continue;
+      const rp = G.remote.get(e.id);
+      const m = [0, 0, 0];
+      if (rp) soldierMuzzle(rp, m); else { m[0] = e.x; m[1] = e.y; m[2] = e.z; }
+      fx.muzzle(m[0], m[1], m[2], ...dirTo(m, e), e.w === 1);
+      if (e.w === 0) {
+        fx.tracer(m[0], m[1], m[2], e.x, e.y, e.z, 0.8);
+        if (e.kind) fx.impact(e.x, e.y, e.z, e.nx, e.ny, e.nz, e.kind, null);
+        audio.shot(m, 0, false);
+        if (e.kind) audio.impact([e.x, e.y, e.z], e.kind);
+        const eye = camEye();
+        if (distToSegment(eye, m, [e.x, e.y, e.z]) < 2.5) audio.whiz(eye);
+      } else audio.shot(m, 1, false);
+      if (rp) rp.spotted = 2.5;
+    } else if (e.type === E.VFIRE) {
+      if (e.veh === G.pred.veh && e.seat === G.pred.seat) continue; // predicted locally
+      const rv = G.vehicles.get(e.veh);
+      if (!rv) continue;
+      rv.spotted = 3;
+      const W = VW[e.w];
+      if (W.kind === 'hitscan') {
+        const base = seatWorld(rv, e.seat, [0, 0, 0]); base[1] += 0.25;
+        const d = dirTo(base, e);
+        const m = [base[0] + d[0] * 1.1, base[1] + d[1] * 1.1, base[2] + d[2] * 1.1];
+        fx.muzzle(m[0], m[1], m[2], d[0], d[1], d[2], false);
+        fx.tracer(m[0], m[1], m[2], e.x, e.y, e.z, 1.2);
+        if (e.kind) fx.impact(e.x, e.y, e.z, e.nx, e.ny, e.nz, e.kind, null);
+        audio.mg(m, false);
+        const eye = camEye();
+        if (distToSegment(eye, m, [e.x, e.y, e.z]) < 3) audio.whiz(eye);
+      } else {
+        const d = seatAim(rv, e.seat, 0, 0, [0, 0, 0]);
+        if (W.proj === PROJ.SHELL) { fx.cannonBlast(e.x, e.y, e.z, d[0], d[1], d[2]); audio.cannon([e.x, e.y, e.z], false); rv.recoil = 1; }
+        else { fx.muzzle(e.x, e.y, e.z, d[0], d[1], d[2], true); audio.shot([e.x, e.y, e.z], 1, false); }
+      }
+    } else if (e.type === E.EXPLODE) {
+      const water = map.heightAt(e.x, e.z) < WATER_LEVEL && e.y < 0.6;
+      if (water) fx.splashExplosion(e.x, e.z);
+      else {
+        fx.explosion(e.x, e.y, e.z, e.t !== BOOM.GRENADE);
+        if (e.t === BOOM.VEHICLE) { fx.explosion(e.x, e.y + 1, e.z, true); fx.light(e.x, e.y + 2, e.z, 40, 1, 0.5, 0.2, 60, 0.8); }
+      }
+      if (e.rect) renderer.updateTerrain(e.rect);
+      if (e.cr > 0) { renderer.splat(e.x, e.z, e.cr * 1.3, e.cr * 1.3, Math.random() * 6, 0, 0.9, 0); renderer.splat(e.x, e.z, e.cr * 0.9, e.cr * 0.9, 0, 0, 0, 1); }
+      else if (!water && e.y - map.heightAt(e.x, e.z) < 2) renderer.splat(e.x, e.z, 1.6, 1.6, 0, 0, 0.6, 0);
+      if (e.t === BOOM.VEHICLE) audio.vehicleExplosion([e.x, e.y, e.z]); else audio.explosion([e.x, e.y, e.z], e.t !== BOOM.GRENADE);
+      const eye = camEye();
+      const d = Math.hypot(e.x - eye[0], e.y - eye[1], e.z - eye[2]);
+      G.shake = Math.min(1.6, G.shake + Math.max(0, 1.4 - d / 30));
+      G.aberr = Math.min(1, G.aberr + Math.max(0, 1 - d / 25));
+      if (d < 12) G.flash = Math.max(G.flash, (1 - d / 12) * 0.6);
+      G.lastBlast = [e.x, e.z];
+    } else if (e.type === E.DESTROY) {
+      let cx = 0, cy = 0, cz = 0, n = 0;
+      for (const id of e.ids) {
+        if (!G.visAlive[id]) continue;
+        G.visAlive[id] = 0;
+        const b = map.boxes[id];
+        const bx = (b.min[0] + b.max[0]) / 2, bz = (b.min[2] + b.max[2]) / 2;
+        if (b.kind === KIND.TRUNK) {
+          // pushed over by a vehicle, or blown away from the last blast
+          let dir = (id * 2.399) % 6.283;
+          let best = 8;
+          for (const v of G.vehicles.values()) { const d = Math.hypot(v.x - bx, v.z - bz); if (d < best) { best = d; dir = v.yaw + Math.PI; } }
+          if (best >= 8 && G.lastBlast) dir = Math.atan2(bx - G.lastBlast[0], bz - G.lastBlast[1]);
+          if (!renderer.fellTree(id, dir)) G.staticDirty = true; // lamp post
+          fx.impact(bx, b.min[1] + 0.5, bz, 0, 1, 0, 2, [0.3, 0.22, 0.14]);
+          continue;
+        }
+        fx.destroyBlock(b);
+        cx += bx; cy += b.min[1]; cz += bz; n++;
+      }
+      if (n) audio.crumble([cx / n, cy / n, cz / n]);
+      G.staticDirty = true;
+    } else if (e.type === E.VDESTROY) {
+      const rv = G.vehicles.get(e.vid);
+      if (rv) rv.destroyedAt = G.time;
+    } else if (e.type === E.THROW) {
+      const rp = G.remote.get(e.id);
+      if (rp && e.id !== G.myId) audio.throwSound([rp.x, rp.y + 1.5, rp.z]);
+    } else if (e.type === E.KILL) {
+      const rp = G.remote.get(e.v);
+      if (rp) rp.deadAt = G.time;
+    }
+  }
+}
+const dirTo = (a, e) => { const dx = e.x - a[0], dy = e.y - a[1], dz = e.z - a[2], l = Math.hypot(dx, dy, dz) || 1; return [dx / l, dy / l, dz / l]; };
+function distToSegment(p, a, b) {
+  const abx = b[0] - a[0], aby = b[1] - a[1], abz = b[2] - a[2];
+  const t = clamp(((p[0] - a[0]) * abx + (p[1] - a[1]) * aby + (p[2] - a[2]) * abz) / (abx * abx + aby * aby + abz * abz || 1), 0, 1);
+  return Math.hypot(a[0] + abx * t - p[0], a[1] + aby * t - p[1], a[2] + abz * t - p[2]);
+}
+
+// ---------------- local simulation tick ----------------
+function clientTick(renderTick) {
+  const smp = input.sample();
+  const chatting = document.activeElement === hud.el.chatInput;
+  const buttons = G.phase !== 0 || chatting ? 0 : smp.buttons;
+  const inp = quantizeInput({ seq: ++G.seq, buttons, yaw: input.yaw, pitch: input.pitch, mx: chatting ? 0 : smp.mx, mz: chatting ? 0 : smp.mz, weapon: input.weapon, renderTick });
+  copyPlayerState(G.prev, G.pred);
+  const ev = stepPlayer(G.pred, inp, map, DT);
+  let vev = null;
+  if (G.pred.veh >= 0 && G.predVeh) {
+    if (G.pred.seat === 0) { copyVehicle(G.prevVeh, G.predVeh); vev = stepVehicle(G.predVeh, inp, map, DT, envPhys()); }
+    else vev = stepSeat(G.predVeh, G.pred.seat, inp, DT, newVehEvent());
+  }
+  G.pending.push(inp);
+  if (G.pending.length > 180) G.pending.shift();
+  G.outbox.push(inp);
+  if (!G.pred.alive) return;
+  if (vev) { if (vev.fired >= 0) onLocalVehicleFire(vev, inp); }
+  else onLocalEvents(ev, inp);
+}
+
+function onLocalVehicleFire(ev, inp) {
+  const W = VW[ev.fired];
+  const rv = myVehicleRender();
+  if (!rv) return;
+  const src = G.pred.seat === 0 ? G.predVeh : rv;
+  const m = seatMuzzle(src, ev.seat, inp.yaw, inp.pitch, [0, 0, 0]);
+  const d = seatAim(src, ev.seat, inp.yaw, inp.pitch, [0, 0, 0]);
+  G.shake = Math.min(1.2, G.shake + W.shake);
+  if (W.kind !== 'hitscan') {
+    if (W.proj === PROJ.SHELL) { fx.cannonBlast(m[0], m[1], m[2], d[0], d[1], d[2]); audio.cannon(null, true); rv.recoil = 1; G.recoilV += 1.5; }
+    else { fx.muzzle(m[0], m[1], m[2], d[0], d[1], d[2], true); audio.shot(null, 1, true); }
+    return;
+  }
+  shotSpread(d, W.spread, shotSeed(G.myId, inp.seq));
+  const hit = traceLocal(m, d, W.range, G.pred.veh);
+  fx.muzzle(m[0], m[1], m[2], d[0], d[1], d[2], false);
+  fx.tracer(m[0], m[1], m[2], hit.x, hit.y, hit.z, 1.2);
+  if (hit.kind) fx.impact(hit.x, hit.y, hit.z, hit.n[0], hit.n[1], hit.n[2], hit.kind, hit.color);
+  audio.mg(null, true);
+}
+
+// predicted hitscan against world + interpolated enemies & vehicles (what the server lag-compensates)
+function traceLocal(o, d, range, ignoreVeh = -1) {
+  const hit = map.raycast(o[0], o[1], o[2], d[0], d[1], d[2], range);
+  let best = hit.t, kind = hit.kind === 'box' ? HIT.BOX : hit.kind === 'terrain' ? HIT.TERRAIN : HIT.NONE, n = hit.n, color = hit.box?.color;
+  for (const p of G.remote.values()) {
+    if (!p.alive || p.team === G.team || p.id === G.myId || (p.veh >= 0 && !p.exposed)) continue;
+    const h = rayPlayer(o[0], o[1], o[2], d[0], d[1], d[2], best, p.x, p.y, p.z, p.crouch);
+    if (h && h.t < best) { best = h.t; kind = HIT.PLAYER; n = [-d[0], -d[1], -d[2]]; }
+  }
+  for (const v of G.vehicles.values()) {
+    if (!v.alive || v.id === ignoreVeh) continue;
+    const h = rayVehicle(o[0], o[1], o[2], d[0], d[1], d[2], best, v.x, v.y, v.z, v.yaw, v.type);
+    if (h && h.t < best) { best = h.t; kind = HIT.BOX; n = [-d[0], -d[1], -d[2]]; color = [0.3, 0.3, 0.28]; }
+  }
+  const x = o[0] + d[0] * best, y = o[1] + d[1] * best, z = o[2] + d[2] * best;
+  if (kind === HIT.TERRAIN && y < 0.05 && map.heightAt(x, z) < 0) kind = HIT.WATER;
+  return { x, y, z, kind, n, color, t: best };
+}
+
+function onLocalEvents(ev, inp) {
+  const s = G.pred;
+  if (ev.fired >= 0) {
+    const W = WEAPONS[ev.fired];
+    const eye = [s.x, s.y + eyeHeight(s), s.z];
+    const dir = shotDirection(s.yaw, s.pitch, ev.spread, shotSeed(G.myId, inp.seq));
+    const mz = vmMuzzle(G.vmGun || mat4.create(), ev.fired, [0, 0, 0]);
+    G.vmFlashT = 0.05; G.vmFlashBig = ev.fired === 1;
+    audio.shot(null, ev.fired, true);
+    G.recoilV += W.recoil * 28;
+    const kick = W.recoil * (0.75 + Math.random() * 0.5) * (s.ads ? 0.6 : 1);
+    input.pitch = clamp(input.pitch + kick, -1.45, 1.45);
+    input.yaw += (Math.random() - 0.5) * W.recoil * 0.6;
+    G.shake = Math.min(1, G.shake + (ev.fired === 1 ? 0.35 : 0.04));
+    if (W.kind === 'hitscan') {
+      const hit = traceLocal(eye, dir, W.range);
+      if (Math.random() < 0.6) fx.tracer(mz[0], mz[1], mz[2], hit.x, hit.y, hit.z, 0.6);
+      if (hit.kind) fx.impact(hit.x, hit.y, hit.z, hit.n[0], hit.n[1], hit.n[2], hit.kind, hit.color);
+      if (hit.kind && hit.t < 40) audio.impact([hit.x, hit.y, hit.z], hit.kind);
+      const rx = Math.cos(s.yaw), rz = -Math.sin(s.yaw);
+      fx.shell(mz[0] - dir[0] * 0.35 + rx * 0.05, mz[1] - 0.02, mz[2] - dir[2] * 0.35 + rz * 0.05, rx, rz, s.vx, s.vz);
+    }
+  }
+  if (ev.threw) audio.throwSound(null);
+  if (ev.reloaded) audio.click(2200, 0.3);
+  if (s.reload > 0 && s.reload > WEAPONS[s.weapon].reload - DT * 0.5) audio.reload();
+  if (ev.jumped) audio.step(null, true, false);
+  if (ev.landed > 4) { audio.step(null, true, false); G.recoilV -= 0.4; G.shake += Math.min(0.4, ev.landed / 30); }
+}
+
+// ---------------- camera helpers ----------------
+G.eyeH = PLAYER.eye;
+function camEye() {
+  if (G.camEye) return G.camEye;
+  const p = G.pred;
+  return [p.x, p.y + G.eyeH, p.z];
+}
+function infantryEye() {
+  const a = clamp(G.acc / DT, 0, 1);
+  const p = G.prev, q = G.pred;
+  return [lerp(p.x, q.x, a) + G.visOff[0], lerp(p.y, q.y, a) + G.visOff[1] + G.eyeH, lerp(p.z, q.z, a) + G.visOff[2]];
+}
+function myVehicleRender() { return G.pred.veh >= 0 ? G.vehicles.get(G.pred.veh) : null; }
+
+function vehicleCamera(rv, yaw, pitch) {
+  const S = VDEF[rv.type].seats[G.pred.seat];
+  const cp = Math.cos(pitch), d = [-Math.sin(yaw) * cp, Math.sin(pitch), -Math.cos(yaw) * cp];
+  let eye;
+  if (S.cam === 'turret') {
+    const pv = toWorld(rv.x, rv.y, rv.z, rv.turret, 0, 2.0, 0.2, [0, 0, 0]);
+    eye = [pv[0] - d[0] * 8.5, pv[1] + 1.7 - d[1] * 8.5, pv[2] - d[2] * 8.5];
+  } else if (S.cam === 'gun') {
+    const m = seatMuzzle(rv, G.pred.seat, yaw, pitch, [0, 0, 0]);
+    eye = [m[0] - d[0] * 3.4, m[1] - d[1] * 3.4, m[2] - d[2] * 3.4];
+  } else if (S.cam === 'chin') {
+    const m = seatMuzzle(rv, G.pred.seat, yaw, pitch, [0, 0, 0]);
+    eye = [m[0] - d[0] * 0.9, m[1] - d[1] * 0.9 + 0.1, m[2] - d[2] * 0.9];
+  } else if (S.cam === 'heli') {
+    eye = [rv.x - d[0] * 13, rv.y + 3.2 - d[1] * 13, rv.z - d[2] * 13];
+  } else {
+    eye = [rv.x - d[0] * 7.5, rv.y + 2.6 - d[1] * 7.5, rv.z - d[2] * 7.5];
+  }
+  eye[1] = Math.max(eye[1], map.heightAt(eye[0], eye[2]) + 0.5);
+  return eye;
+}
+
+// ---------------- frame ----------------
+let lastFrame = performance.now();
+function frame(now) {
+  requestAnimationFrame(frame);
+  const dt = Math.min(0.1, (now - lastFrame) / 1000);
+  lastFrame = now;
+  if (!map) return;
+  G.frame++;
+  if (!G.inGame) { renderMenu(dt); return; }
+  G.time += dt;
+  input.adsAmount = G.adsT;
+  input.pollGamepad(dt);
+  handleUiKeys();
+
+  const renderTick = net.serverTick() - net.interpDelay();
+  if (net.state === 'open') {
+    G.acc += dt;
+    if (G.acc > 0.25) G.acc = 0.25;
+    while (G.acc >= DT) { G.acc -= DT; clientTick(renderTick); }
+    if (G.outbox.length) { net.sendInputs(G.outbox); G.outbox.length = 0; }
+  }
+  const k = Math.exp(-dt * 12);
+  for (let i = 0; i < 3; i++) { G.visOff[i] *= k; G.vehVisOff[i] *= Math.exp(-dt * 8); }
+
+  updateRemote(renderTick, dt);
+  updateVehiclesRender(renderTick, dt);
+  processEvents(renderTick);
+  updateLightning(dt);
+  const night = renderer.E.night;
+  const lampsOn = night > 0.35 || G.env.cloud > 0.9 && G.env.rain > 0.5;
+  if (lampsOn !== G.lampsOn) { G.lampsOn = lampsOn; G.staticDirty = true; }
+  if (G.staticDirty) { buildExtraStatic(); renderer.updateStatic(G.visAlive, extraStatic); G.staticDirty = false; }
+
+  const s = G.pred;
+  const inVeh = s.veh >= 0 && G.alive && myVehicleRender();
+  G.adsT += ((s.ads && s.alive && !inVeh ? 1 : 0) - G.adsT) * Math.min(1, dt * 14);
+  G.crouchT += ((s.crouch ? 1 : 0) - G.crouchT) * Math.min(1, dt * 12);
+  G.eyeH = lerp(PLAYER.eye, PLAYER.crouchEye, G.crouchT);
+  const hs = Math.hypot(s.vx, s.vz);
+  G.bobAmt += ((s.onGround && hs > 0.5 && !inVeh ? Math.min(1.6, hs / PLAYER.walk) : 0) - G.bobAmt) * Math.min(1, dt * 8);
+  G.bob += dt * hs * 1.9;
+  if (s.onGround && G.alive && !inVeh) {
+    G.lastStepDist += hs * dt;
+    if (G.lastStepDist > (s.sprint ? 2.6 : 2.0)) {
+      G.lastStepDist = 0; audio.step(null, true, s.crouch || G.env.wet > 0.4);
+      if (G.env.wet > 0.4 && s.sprint) fx.wheelSpray(s.x, s.y, s.z, s.vx * 0.3, s.vz * 0.3, G.env.wet, false);
+    }
+  }
+  G.recoilV += (-G.recoil * 160 - G.recoilV * 18) * dt;
+  G.recoil += G.recoilV * dt;
+  const sx = clamp(input.lookDX * 1.5, -0.04, 0.04), sy = clamp(input.lookDY * 1.5, -0.04, 0.04);
+  input.lookDX = 0; input.lookDY = 0;
+  G.swayX += (sx - G.swayX) * Math.min(1, dt * 10); G.swayY += (sy - G.swayY) * Math.min(1, dt * 10);
+  G.shake = Math.max(0, G.shake - dt * 2.2);
+  G.flash = Math.max(0, G.flash - dt * 2.5);
+  G.damageFx = Math.max(0, G.damageFx - dt * 1.4);
+  G.aberr = Math.max(0, G.aberr - dt * 1.5);
+
+  // ---- camera ----
+  let eye = infantryEye();
+  let yaw = input.yaw, pitch = input.pitch, roll = 0;
+  if (!G.alive && !G.deathCam) {
+    const c = map.hqs[G.team];
+    const t = G.time * 0.05;
+    eye = [c.x * 0.6 + Math.cos(t) * 30, 45, c.z + Math.sin(t) * 30];
+    yaw = G.team === 0 ? -Math.PI / 2 : Math.PI / 2; pitch = -0.35;
+  } else if (!G.alive) {
+    G.deathCam += dt;
+    const t = Math.min(1, G.deathCam * 1.5);
+    eye = [s.x, s.y + lerp(PLAYER.eye, 0.35, t), s.z];
+    roll = t * 0.6;
+    const killer = G.remote.get(G.killer);
+    if (killer && G.killer !== G.myId) {
+      const ky = Math.atan2(-(killer.x - s.x), -(killer.z - s.z));
+      yaw = lerpAngle(input.yaw, ky, Math.min(1, G.deathCam * 2));
+      pitch = lerp(input.pitch, Math.atan2(killer.y + 1.2 - eye[1], Math.hypot(killer.x - s.x, killer.z - s.z)), Math.min(1, G.deathCam * 2));
+    }
+  } else if (inVeh) {
+    eye = vehicleCamera(inVeh, yaw, pitch);
+  }
+  const shk = G.shake * G.shake;
+  yaw += (Math.sin(G.time * 37) * 0.012 + Math.sin(G.time * 23) * 0.008) * shk;
+  pitch += (Math.cos(G.time * 31) * 0.012) * shk + (inVeh ? 0 : G.recoil * 0.02);
+  roll += Math.sin(G.time * 29) * 0.01 * shk;
+  if (G.alive && !inVeh) eye[1] += -Math.abs(Math.cos(G.bob)) * 0.03 * G.bobAmt * (1 - G.adsT);
+  const fovBase = (settings.fov * Math.PI) / 180;
+  let fov = lerp(fovBase, s.weapon === 0 ? fovBase * 0.62 : fovBase * 0.8, G.adsT) * (s.sprint ? 1.06 : 1);
+  if (inVeh && VDEF[inVeh.type].seats[s.seat].cam === 'chin') fov = fovBase * 0.85;
+  if (window.BF?.camOverride) ({ pos: eye, yaw, pitch } = { ...window.BF.camOverride });
+  G.camEye = eye;
+  audio.setListener(eye[0], eye[1], eye[2], yaw);
+
+  // indoor (under a roof) check for rain
+  if ((G.indoorT -= dt) <= 0) {
+    G.indoorT = 0.25;
+    const up = map.raycast(eye[0], eye[1] + 0.1, eye[2], 0, 1, 0, 12, true);
+    G.indoor = up.kind === 'box' && !inVeh;
+  }
+  audio.setWeather(G.env.windSpeed, G.env.rain, G.indoor || (inVeh && inVeh.type !== VT.JEEP));
+  weatherEffects(eye, dt);
+
+  // ---- dynamic instances ----
+  dyn.reset();
+  const others = [];
+  for (const p of G.remote.values()) {
+    if (p.id === G.myId) continue;
+    const ro = G.roster.get(p.id);
+    p.name = ro ? ro.name : '';
+    others.push(p);
+    if (p.spotted > 0) p.spotted -= dt;
+    if (p.veh >= 0) { writeRider(p, p.yaw, p.pitch); continue; }
+    const dead = p.alive ? 0 : Math.min(1, (G.time - (p.deadAt || G.time - 1)) / 0.45);
+    writeSoldier(dyn, { ...p, dead });
+  }
+  if (inVeh) writeRider({ id: G.myId, veh: s.veh, seat: s.seat, team: G.team, alive: 1 }, input.yaw, input.pitch);
+  const lights = [];
+  writeVehicles(dt, night, lights);
+  writeProjectiles(dt);
+  writeFlags();
+  dyn.n = fx.writeDebris(dyn.data, dyn.n, dyn.cap);
+
+  // ---- viewmodel ----
+  vm.reset(); vmPartCount = 0;
+  if (G.alive && !inVeh) {
+    const W = WEAPONS[s.weapon];
+    const reloadP = s.reload > 0 ? 1 - s.reload / W.reload : -1;
+    G.vmGun = writeViewModel(vm, {
+      camPos: eye, yaw, pitch, weapon: s.weapon, ads: G.adsT, bob: G.bob, bobAmt: G.bobAmt, sway: [G.swayX, G.swayY],
+      recoil: G.recoil, reload: reloadP, switchT: s.switchT > 0 ? Math.sin((s.switchT / 0.45) * Math.PI) : 0, sprint: s.sprint ? 1 : 0, team: G.team,
+      hasRocket: s.mag[1] > 0,
+    });
+    if (G.vmFlashT > 0) {
+      G.vmFlashT -= dt;
+      const m = vmMuzzle(G.vmGun, s.weapon, [0, 0, 0]);
+      const big = G.vmFlashBig ? 1.7 : 1;
+      const put = (type, size, r, g2, b, a, add) => { VM_PARTS.set([m[0], m[1], m[2], size, r, g2, b, a, 0, 0, 0, 0, type, Math.random() * 6, Math.random(), add], vmPartCount * 16); vmPartCount++; };
+      put(2, 0.07 * big, 10, 6.5, 2.5, 1, 1);
+      put(1, 0.16 * big, 4, 2.2, 0.7, 0.9, 1);
+      fx.light(m[0], m[1], m[2], 8 * big, 1, 0.65, 0.3, 6, 0.05);
+    }
+  }
+
+  fx.update(dt, renderer.E.wind);
+  map.flags.forEach((f, i) => { flagUniform.set([f.x, f.z, G.flags[i].owner, G.flags[i].cap], i * 4); });
+
+  // ---- lights: dynamic first, then nearest lamps / headlights / flashlight ----
+  if (G.alive && !inVeh && night > 0.45) {
+    const cp = Math.cos(pitch), d = [-Math.sin(yaw) * cp, Math.sin(pitch), -Math.cos(yaw) * cp];
+    // weapon light: origin just past the muzzle so it lights the world, not the viewmodel
+    lights.push({ x: eye[0] + d[0] * 0.9 + Math.cos(yaw) * 0.15, y: eye[1] + d[1] * 0.9 - 0.15, z: eye[2] + d[2] * 0.9 - Math.sin(yaw) * 0.15, r: 32, cr: 1, cg: 0.95, cb: 0.85, i: 2.0 * night, dir: d, cos: 0.9, keep: true });
+  }
+  if (G.lampsOn) for (const l of map.lamps) if (map.alive[l.boxId]) lights.push({ x: l.x, y: l.y + 3.9, z: l.z + 0.7, r: 17, cr: 1, cg: 0.72, cb: 0.42, i: 2.6 });
+  const dynLights = fx.lights.slice(-7);
+  const rest = lights.filter((L) => !L.keep).sort((a, b) => Math.hypot(a.x - eye[0], a.z - eye[2]) - Math.hypot(b.x - eye[0], b.z - eye[2]));
+  const allLights = [...lights.filter((L) => L.keep), ...dynLights, ...rest].slice(0, 12);
+
+  const underwater = eye[1] < WATER_LEVEL - 0.05 && map.heightAt(eye[0], eye[2]) < WATER_LEVEL;
+  const outside = !G.indoor && (!inVeh || inVeh.type === VT.JEEP);
+  renderer.render({
+    time: G.time, dt, env: G.env, lightning: G.lightning, indoor: G.indoor,
+    cam: { pos: eye, yaw, pitch, roll, fov, vmFov: 1.12 - G.adsT * 0.25 },
+    dyn: { data: dyn.data, count: dyn.n }, vm: { data: vm.data, count: vm.n },
+    vmParts: { data: VM_PARTS, count: vmPartCount },
+    parts: { data: fx.data, count: fx.count },
+    lights: allLights, flags: flagUniform, benders,
+    post: {
+      damage: G.damageFx * 0.8, aberration: G.aberr * 0.06 + G.damageFx * 0.02, flash: G.flash, underwater,
+      health: G.alive ? G.health / 100 : G.deathCam ? 0 : 1, rainLens: outside && pitch > -0.3 ? G.env.rain : 0,
+    },
+  });
+
+  // ---- HUD ----
+  const capture = currentCapture(s);
+  const spreadPx = inVeh ? 6 : estimateSpreadPx(s, fov);
+  G.netTextT -= dt;
+  if (G.netTextT <= 0) {
+    G.netTextT = 0.5;
+    const hh = Math.floor(G.env.time), mm = Math.floor((G.env.time % 1) * 60);
+    const wx = G.env.rain > 0.75 ? '⛈' : G.env.rain > 0.1 ? '🌧' : G.env.cloud > 0.7 ? '☁' : night > 0.5 ? '☾' : '☀';
+    G.netText = `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')} ${wx} ${Math.round(G.env.windSpeed)} m/s · ${Math.round(net.rtt)} ms · ${Math.round(1 / avgFrame())} fps${renderer.dynScale < 1 ? ` · ${Math.round(renderer.dynScale * 100)}%` : ''}`;
+  }
+  hud.update({ ...G, self: s, dt, spreadPx, ads: G.adsT, capture, startTickets: START_TICKETS, netText: G.netText || '', vehicle: inVeh ? vehicleHudInfo(inVeh) : null, prompt: promptText(s, inVeh) });
+  const grenades = [];
+  for (const pr of G.projs) if (pr.type === PROJ.GRENADE) grenades.push(pr);
+  const vehList = [...G.vehicles.values()];
+  hud.drawOverlay({ ...G, map, pos: eye, yaw, others, grenades, dt, vehiclesList: vehList, aimMarker: inVeh ? aimMarker(inVeh) : null }, renderer);
+  hud.drawMinimap({ ...G, map, pos: eye, yaw, others, vehiclesList: vehList });
+  if (!hud.el.deploy.hidden) hud.drawDeploy({ ...G, map, others });
+  hud.roundEnd(G.phase === 1 ? G.winner : -1, G.team, G.phaseTimer);
+  const wantPause = !input.isTouch && !input.locked && G.alive && document.activeElement !== hud.el.chatInput;
+  if (pauseEl.hidden === wantPause) pauseEl.hidden = !wantPause;
+  audio.pruneEngines(G.frame);
+  adaptResolution(dt);
+  input.endFrame();
+}
+
+function updateLightning(dt) {
+  if (!G.flickers.length) { G.lightning = Math.max(0, G.lightning - dt * 6); return; }
+  G.flickerT += dt;
+  while (G.flickers.length && G.flickers[0][0] <= G.flickerT) G.lightning = Math.max(G.lightning, G.flickers.shift()[1]);
+  G.lightning = Math.max(0, G.lightning - dt * 6);
+}
+
+function weatherEffects(eye, dt) {
+  const rain = G.env.rain;
+  if (rain > 0.05 && !G.indoor) {
+    const n = Math.min(12, rain * 220 * dt);
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2, r = 1.5 + Math.random() * 12;
+      const x = eye[0] + Math.cos(a) * r, z = eye[2] + Math.sin(a) * r;
+      const g = map.heightAt(x, z);
+      if (g < 0) continue;
+      fx.rainSplash(x, Math.max(g, 0), z);
+    }
+  }
+  // blowing dust & leaves in strong wind
+  const w = G.env.windSpeed;
+  if (w > 9 && G.env.wet < 0.3 && Math.random() < (w - 9) * dt * 2) {
+    const wx = Math.cos(G.env.windDir), wz = Math.sin(G.env.windDir);
+    const x = eye[0] - wx * 15 + (Math.random() - 0.5) * 30, z = eye[2] - wz * 15 + (Math.random() - 0.5) * 30;
+    fx.spawn({ x, y: map.heightAt(x, z) + 0.3, z, vx: wx * w, vy: 0.5, vz: wz * w, type: 0, s0: 1, s1: 4, life: 3, c0: [0.5, 0.45, 0.35], a: 0.12, drag: 0.2 });
+  }
+}
+
+// cinematic flyover behind the main menu
+function renderMenu(dt) {
+  G.time += dt;
+  G.env.time = (15.5 + G.time * 0.02) % 24;
+  const t = G.time * 0.035;
+  const c = map.flags[2];
+  const eye = [c.x + Math.cos(t) * 75, c.y + 26 + Math.sin(t * 0.7) * 6, c.z + Math.sin(t) * 75];
+  const dx = c.x - eye[0], dz = c.z - eye[2];
+  const yaw = Math.atan2(-dx, -dz), pitch = Math.atan2(c.y + 4 - eye[1], Math.hypot(dx, dz));
+  if (G.staticDirty) { buildExtraStatic(); renderer.updateStatic(G.visAlive, extraStatic); G.staticDirty = false; }
+  dyn.reset(); writeFlags();
+  if (Math.random() < dt * 0.5) {
+    const f = map.flags[Math.floor(Math.random() * map.flags.length)];
+    const x = f.x + (Math.random() - 0.5) * 50, z = f.z + (Math.random() - 0.5) * 50;
+    fx.explosion(x, map.heightAt(x, z), z, true);
+    renderer.splat(x, z, 4, 4, 0, 0, 0.8, 0.6);
+  }
+  fx.update(dt, renderer.E.wind);
+  dyn.n = fx.writeDebris(dyn.data, dyn.n, dyn.cap);
+  map.flags.forEach((f, i) => { flagUniform.set([f.x, f.z, G.flags[i].owner, G.flags[i].cap], i * 4); });
+  renderer.render({
+    time: G.time, dt, env: G.env, cam: { pos: eye, yaw, pitch, roll: 0, fov: 1.0 },
+    dyn: { data: dyn.data, count: dyn.n }, vm: { data: vm.data, count: 0 }, vmParts: { data: VM_PARTS, count: 0 },
+    parts: { data: fx.data, count: fx.count }, lights: fx.lights.slice(-12), flags: flagUniform, benders,
+    post: { damage: 0, aberration: 0, flash: 0, health: 1, underwater: false },
+  });
+}
+
+function updateRemote(renderTick, dt) {
+  const smp = net.sample(renderTick);
+  if (!smp) return;
+  const [a, b, t] = smp;
+  const seen = new Set();
+  for (const [id, pa] of a.players) {
+    const pb = b.players.get(id) || pa;
+    seen.add(id);
+    let r = G.remote.get(id);
+    if (!r) { r = { id, walk: Math.random() * 6, speed: 0, spotted: 0, deadAt: 0, x: pa.x, y: pa.y, z: pa.z, alive: pa.alive }; G.remote.set(id, r); }
+    const teleport = Math.hypot(pb.x - pa.x, pb.z - pa.z) > 8 || pa.alive !== pb.alive || pa.veh !== pb.veh;
+    const tt = teleport ? (t < 0.5 ? 0 : 1) : t;
+    const nx = lerp(pa.x, pb.x, tt), ny = lerp(pa.y, pb.y, tt), nz = lerp(pa.z, pb.z, tt);
+    const sp = dt > 0 ? Math.hypot(nx - r.x, nz - r.z) / dt : 0;
+    r.speed += ((sp > 20 ? 0 : sp) - r.speed) * Math.min(1, dt * 10);
+    r.walk += dt * r.speed * 1.9;
+    const wasAlive = r.alive;
+    r.x = nx; r.y = ny; r.z = nz;
+    r.yaw = lerpAngle(pa.yaw, pb.yaw, tt); r.pitch = lerp(pa.pitch, pb.pitch, tt);
+    const src = tt < 0.5 ? pa : pb;
+    r.alive = src.alive; r.team = src.team; r.crouch = src.crouch; r.weapon = src.weapon; r.reload = src.reload; r.health = src.health;
+    r.veh = src.veh; r.seat = src.seat;
+    if (wasAlive && !r.alive && !r.deadAt) r.deadAt = G.time;
+    if (r.alive) r.deadAt = 0;
+    if (src.firing && id !== G.myId) r.spotted = Math.max(r.spotted, 1.5);
+    if (r.alive && r.speed > 2 && id !== G.myId && r.veh < 0) {
+      r.stepAcc = (r.stepAcc || 0) + r.speed * dt;
+      if (r.stepAcc > 2.2) { r.stepAcc = 0; audio.step([r.x, r.y, r.z], false, r.crouch || G.env.wet > 0.4); }
+    }
+  }
+  for (const id of G.remote.keys()) if (!seen.has(id)) G.remote.delete(id);
+  G.projs = [];
+  for (const [id, pa] of a.projs) {
+    const pb = b.projs.get(id);
+    const p = pb ? { type: pa.type, x: lerp(pa.x, pb.x, t), y: lerp(pa.y, pb.y, t), z: lerp(pa.z, pb.z, t), vx: pb.vx, vy: pb.vy, vz: pb.vz }
+      : { type: pa.type, x: pa.x + pa.vx * (renderTick - a.tick) * DT, y: pa.y + pa.vy * (renderTick - a.tick) * DT, z: pa.z + pa.vz * (renderTick - a.tick) * DT, vx: pa.vx, vy: pa.vy, vz: pa.vz };
+    p.id = id;
+    G.projs.push(p);
+  }
+  G.snapA = a; G.snapB = b; G.snapT = t;
+}
+
+function updateVehiclesRender(renderTick, dt) {
+  const a = G.snapA, b = G.snapB, t = G.snapT;
+  if (!a) return;
+  const seen = new Set();
+  for (const [id, va] of a.vehicles) {
+    const vb = b.vehicles.get(id) || va;
+    seen.add(id);
+    let rv = G.vehicles.get(id);
+    if (!rv || rv.type !== va.type) { rv = { id, wheel: 0, rotor: 0, rotorSpeed: 0, recoil: 0, spotted: 0, lastSplat: null, steer: 0 }; G.vehicles.set(id, rv); }
+    const jump = Math.hypot(vb.x - va.x, vb.z - va.z) > 25 || va.alive !== vb.alive;
+    const tt = jump ? (t < 0.5 ? 0 : 1) : t;
+    const prevYaw = rv.yaw ?? va.yaw;
+    rv.x = lerp(va.x, vb.x, tt); rv.y = lerp(va.y, vb.y, tt); rv.z = lerp(va.z, vb.z, tt);
+    rv.yaw = lerpAngle(va.yaw, vb.yaw, tt); rv.turret = lerpAngle(va.turret, vb.turret, tt); rv.gun = lerp(va.gun, vb.gun, tt);
+    rv.vx = lerp(va.vx, vb.vx, tt); rv.vy = lerp(va.vy, vb.vy, tt); rv.vz = lerp(va.vz, vb.vz, tt);
+    rv.pitchS = lerp(va.pitch, vb.pitch, tt); rv.rollS = lerp(va.roll, vb.roll, tt);
+    const src = tt < 0.5 ? va : vb;
+    Object.assign(rv, { type: src.type, team: src.team, alive: src.alive, burning: src.burning, onGround: src.onGround, hp: src.hp, occ: src.occ, throttle: src.throttle });
+    // own vehicle as driver: render the predicted state (no interpolation delay)
+    if (G.pred.veh === id && G.pred.seat === 0 && G.predVeh && G.alive) {
+      const al = clamp(G.acc / DT, 0, 1), P = G.prevVeh, Q = G.predVeh, o = G.vehVisOff;
+      rv.x = lerp(P.x, Q.x, al) + o[0]; rv.y = lerp(P.y, Q.y, al) + o[1]; rv.z = lerp(P.z, Q.z, al) + o[2];
+      rv.yaw = lerpAngle(P.yaw, Q.yaw, al); rv.turret = lerpAngle(P.turret, Q.turret, al); rv.gun = lerp(P.gun, Q.gun, al);
+      rv.vx = Q.vx; rv.vy = Q.vy; rv.vz = Q.vz; rv.pitchS = lerp(P.pitch, Q.pitch, al); rv.rollS = lerp(P.roll, Q.roll, al);
+      rv.onGround = Q.onGround; rv.throttle = Q.throttle;
+    }
+    rv.steer += (clamp(wrapAngle(rv.yaw - prevYaw) / Math.max(dt, 1e-3) * 0.5, -0.5, 0.5) - rv.steer) * Math.min(1, dt * 8);
+    if (rv.type === VT.HELI) { rv.pitch = rv.pitchS; rv.roll = rv.rollS; }
+    else { const tl = groundTilt(map, rv, [0, 0]); rv.pitch = tl[0]; rv.roll = tl[1]; }
+    const fwdSpeed = -Math.sin(rv.yaw) * rv.vx - Math.cos(rv.yaw) * rv.vz;
+    rv.speed = Math.hypot(rv.vx, rv.vz);
+    rv.wheel += fwdSpeed * dt / (rv.type === VT.TANK ? 0.3 : 0.42) * -1;
+    const spinTarget = rv.alive && (rv.throttle > 0 || !rv.onGround || (rv.occ & 1)) ? 30 : 0;
+    rv.rotorSpeed += (spinTarget - rv.rotorSpeed) * Math.min(1, dt * 0.6);
+    rv.rotor += rv.rotorSpeed * dt;
+    rv.recoil = Math.max(0, rv.recoil - dt * 2.5);
+    if (rv.spotted > 0) rv.spotted -= dt;
+    rv.occupied = rv.occ !== 0;
+  }
+  for (const id of G.vehicles.keys()) if (!seen.has(id)) G.vehicles.delete(id);
+  // riders' exposure for local hit prediction
+  for (const p of G.remote.values()) {
+    if (p.veh < 0) { p.exposed = false; continue; }
+    const rv = G.vehicles.get(p.veh);
+    p.exposed = rv ? VDEF[rv.type].seats[p.seat]?.exposed : false;
+  }
+}
+
+// soldiers sitting in or standing at exposed seats
+const riderPos = [0, 0, 0];
+function writeRider(p, yaw, pitch) {
+  const rv = G.vehicles.get(p.veh);
+  if (!rv || !rv.alive) return;
+  const S = VDEF[rv.type].seats[p.seat];
+  if (!S || !S.exposed) return;
+  seatWorld(rv, p.seat, riderPos);
+  const standing = S.cam === 'gun';
+  writeSoldier(dyn, {
+    x: riderPos[0], y: riderPos[1] - (standing ? 1.5 : 0.95), z: riderPos[2], yaw: standing ? yaw : rv.yaw, pitch: standing ? pitch : 0,
+    crouch: 0, team: p.team ?? rv.team, walk: 0, speed: 0, dead: 0, weapon: 0, reload: 0, seated: !standing,
+  });
+}
+
+const tmpM = mat4.create();
+function writeVehicles(dt, night, lights) {
+  benders.fill(0);
+  let nb = 0;
+  const eye = G.camEye || [0, 0, 0];
+  for (const rv of G.vehicles.values()) {
+    const D = VDEF[rv.type];
+    // gunner aim for the mounted MG
+    const gunSeat = rv.type === VT.HELI ? 1 : 1;
+    let gunner = null;
+    if (G.pred.veh === rv.id && G.pred.seat === gunSeat) gunner = { yaw: input.yaw, pitch: input.pitch };
+    else for (const p of G.remote.values()) if (p.veh === rv.id && p.seat === gunSeat) { gunner = p; break; }
+    rv.mgYaw = gunner ? gunner.yaw : (rv.type === VT.TANK ? rv.turret : rv.yaw);
+    rv.mgPitch = gunner ? gunner.pitch : (rv.type === VT.HELI ? -0.2 : 0);
+    rv.lights = night > 0.4 && (rv.occ & 1);
+    writeVehicle(dyn, rv);
+    const dist = Math.hypot(rv.x - eye[0], rv.z - eye[2]);
+    if (!rv.alive) { if (dist < 180) fx.wreckFire(rv.x, rv.y + 1.2, rv.z, 1); continue; }
+    if (rv.burning && dist < 180) fx.wreckFire(rv.x, rv.y + (rv.type === VT.HELI ? 2.6 : 1.5), rv.z + 0.0, 0.6);
+    // engine audio
+    if (dist < 160 && (rv.occ || rv.rotorSpeed > 2)) audio.engine(rv.id, rv.type, [rv.x, rv.y + 1, rv.z], rv.type === VT.HELI ? (rv.rotorSpeed > 10 ? 1 : 0) : rv.throttle, rv.speed, G.frame);
+    // headlights / searchlight
+    if (rv.lights) {
+      const fx_ = -Math.sin(rv.yaw), fz = -Math.cos(rv.yaw);
+      const p = toWorld(rv.x, rv.y, rv.z, rv.yaw, 0, rv.type === VT.HELI ? 0.8 : 1.15, rv.type === VT.TANK ? 3.4 : rv.type === VT.JEEP ? 2.3 : 3.6, [0, 0, 0]);
+      const dir = rv.type === VT.HELI ? [fx_ * 0.6, -0.8, fz * 0.6] : [fx_, -0.12, fz];
+      const l = Math.hypot(...dir);
+      lights.push({ x: p[0], y: p[1], z: p[2], r: rv.type === VT.HELI ? 70 : 45, cr: 1, cg: 0.93, cb: 0.8, i: 5, dir: dir.map((c) => c / l), cos: rv.type === VT.HELI ? 0.9 : 0.8 });
+    }
+    // ground interaction: tracks, spray, exhaust, downwash
+    if (D.ground && rv.onGround) {
+      const fx2 = -Math.sin(rv.yaw), fz2 = -Math.cos(rv.yaw), rx = Math.cos(rv.yaw), rz = -Math.sin(rv.yaw);
+      const halfW = rv.type === VT.TANK ? 1.45 : 0.98;
+      if (!rv.lastSplat) rv.lastSplat = [rv.x, rv.z];
+      const moved = Math.hypot(rv.x - rv.lastSplat[0], rv.z - rv.lastSplat[1]);
+      if (moved > 0.4 && moved < 6) {
+        const mx = (rv.x + rv.lastSplat[0]) / 2, mz = (rv.z + rv.lastSplat[1]) / 2;
+        const onBox = map.queryBoxes(rv.x - 0.5, rv.y - 0.3, rv.z - 0.5, rv.x + 0.5, rv.y + 0.2, rv.z + 0.5, []).length;
+        if (!onBox && map.heightAt(rv.x, rv.z) > -0.3) {
+          const ang = Math.PI - rv.yaw, depth = rv.type === VT.TANK ? 0.85 : 0.55 + G.env.wet * 0.2;
+          for (const sd of [-1, 1]) renderer.splat(mx + rx * halfW * sd, mz + rz * halfW * sd, rv.type === VT.TANK ? 0.32 : 0.16, moved / 2 + 0.15, ang, depth, 0, 0);
+        }
+        rv.lastSplat = [rv.x, rv.z];
+      } else if (moved >= 6) rv.lastSplat = [rv.x, rv.z];
+      if (rv.speed > 3 && dist < 120 && Math.random() < dt * (rv.speed * 1.2)) {
+        const sd = Math.random() < 0.5 ? -1 : 1, back = rv.type === VT.TANK ? 3 : 1.4;
+        fx.wheelSpray(rv.x + rx * halfW * sd - fx2 * back, rv.y, rv.z + rz * halfW * sd - fz2 * back, rv.vx, rv.vz, G.env.wet, rv.type === VT.TANK);
+      }
+      if (rv.type === VT.TANK && (rv.occ & 1) && dist < 100 && Math.random() < dt * (3 + Math.abs(rv.throttle) * 8)) {
+        const p = toWorld(rv.x, rv.y, rv.z, rv.yaw, (Math.random() < 0.5 ? -0.9 : 0.9), 1.8, -2.8, [0, 0, 0]);
+        fx.exhaust(p[0], p[1], p[2], 0.5 + Math.abs(rv.throttle));
+      }
+    } else if (rv.type === VT.HELI && rv.rotorSpeed > 10) {
+      const g = Math.max(0, map.heightAt(rv.x, rv.z));
+      const alt = rv.y - g;
+      if (alt < 20 && nb < 4) {
+        const k = 1 - alt / 20;
+        benders.set([rv.x, rv.z, 12, k * 1.6], nb * 4); nb++;
+        if (dist < 140 && Math.random() < dt * 25 * k) fx.downwash(rv.x, g, rv.z, k);
+      }
+    }
+  }
+}
+
+function writeProjectiles(dt) {
+  for (const p of G.projs) {
+    const sp = Math.hypot(p.vx, p.vy, p.vz);
+    const yaw = Math.atan2(-p.vx, -p.vz), pitch = sp > 0.1 ? Math.asin(clamp(p.vy / sp, -1, 1)) : 0;
+    if (p.type === PROJ.ROCKET || p.type === PROJ.HROCKET) {
+      const s = p.type === PROJ.HROCKET ? 0.75 : 1;
+      mat4.compose(tmpM, p.x, p.y, p.z, yaw, pitch, 0, s, s, s);
+      dyn.box(tmpM, 0, 0, 0, 0.09, 0.09, 0.7, [0.25, 0.28, 0.2], MAT.METAL);
+      dyn.box(tmpM, 0, 0, -0.38, 0.06, 0.06, 0.12, [0.15, 0.15, 0.15], MAT.METAL);
+      dyn.box(tmpM, 0, 0, 0.36, 0.22, 0.02, 0.1, [0.2, 0.2, 0.2], MAT.METAL);
+      dyn.box(tmpM, 0, 0, 0.36, 0.02, 0.22, 0.1, [0.2, 0.2, 0.2], MAT.METAL);
+      if (Math.random() < dt * 90) fx.rocketTrail(p.x - p.vx * 0.006, p.y - p.vy * 0.006, p.z - p.vz * 0.006, p.vx, p.vy, p.vz);
+      fx.light(p.x, p.y, p.z, 10, 1, 0.55, 0.25, 4, 0.03);
+    } else if (p.type === PROJ.SHELL) {
+      mat4.compose(tmpM, p.x, p.y, p.z, yaw, pitch, 0, 1, 1, 1);
+      dyn.box(tmpM, 0, 0, 0, 0.12, 0.12, 0.5, [6, 4, 1.5], MAT.EMISSIVE);
+      fx.shellTrail(p.x, p.y, p.z);
+    } else {
+      mat4.compose(tmpM, p.x, p.y, p.z, G.time * 8 + p.id, G.time * 11, 0, 1, 1, 1);
+      dyn.box(tmpM, 0, 0, 0, 0.11, 0.14, 0.11, [0.22, 0.26, 0.18], MAT.METAL);
+      dyn.box(tmpM, 0, 0.09, 0, 0.04, 0.05, 0.04, [0.5, 0.5, 0.5], MAT.METAL);
+      if (Math.sin(G.time * 18) > 0.6) fx.light(p.x, p.y + 0.2, p.z, 2.5, 1, 0.1, 0.05, 2, 0.02);
+    }
+  }
+}
+
+// flags stream downwind; taut in strong wind, lazily waving in calm air
+function writeFlags() {
+  const wd = G.env.windDir, ws = G.env.windSpeed;
+  const wx = Math.cos(wd), wz = Math.sin(wd), yaw = Math.atan2(-wz, wx);
+  const amp = 0.28 - Math.min(0.2, ws * 0.012), droop = Math.max(0, 0.5 - ws * 0.06);
+  map.flags.forEach((f, i) => {
+    const st = G.flags[i];
+    const col = st.owner === 0 ? [0.15, 0.42, 0.95] : st.owner === 1 ? [0.95, 0.38, 0.1] : [0.85, 0.85, 0.85];
+    const hgt = st.owner >= 0 ? 4 + Math.abs(st.cap) * 3.4 : 4 + (1 - Math.abs(st.cap)) * 3.4;
+    for (let s = 0; s < 4; s++) {
+      const along = 0.27 + s * 0.42;
+      const wave = Math.sin(G.time * (3 + ws * 0.5) - s * 0.9) * amp * s;
+      mat4.compose(tmpM, f.x + wx * along - wz * wave, f.y + hgt - droop * s * 0.25, f.z + wz * along + wx * wave, yaw + wave * 0.6, 0, -droop * 0.3, 0.43, 1.1, 0.03);
+      dyn.raw(tmpM, col, MAT.CLOTH);
+    }
+  });
+}
+
+function currentCapture(s) {
+  if (!G.alive) return null;
+  for (let i = 0; i < map.flags.length; i++) {
+    const f = map.flags[i];
+    if (Math.hypot(s.x - f.x, s.z - f.z) < FLAG.radius) {
+      let enemies = 0;
+      for (const p of G.remote.values()) if (p.alive && p.team !== G.team && Math.hypot(p.x - f.x, p.z - f.z) < FLAG.radius) enemies++;
+      return { name: f.name, owner: G.flags[i].owner, cap: G.flags[i].cap, contested: enemies > 0 };
+    }
+  }
+  return null;
+}
+
+function vehicleHudInfo(rv) {
+  const D = VDEF[rv.type], seat = G.pred.seat, S = D.seats[seat];
+  const st = G.predVeh ? G.predVeh.w[seat] : null;
+  let weapon = 'PASSENGER', ammo = '', bar = 0, barCol = '#e8eef2';
+  if (S.w >= 0 && st) {
+    const W = VW[S.w];
+    weapon = W.name;
+    if (W.heat) { bar = st.heat; ammo = st.lock > 0 ? 'OVERHEATED' : '∞'; barCol = st.lock > 0 || st.heat > 0.8 ? '#ff4a3a' : '#f2c14e'; }
+    else if (W.mag) { ammo = st.reload > 0 ? `RELOAD ${st.reload.toFixed(1)}s` : `${st.mag} / ${W.mag}`; bar = st.reload > 0 ? 1 - st.reload / W.reload : st.mag / W.mag; }
+    else { ammo = st.cd > 0.05 ? `LOADING ${st.cd.toFixed(1)}s` : 'READY'; bar = 1 - Math.max(0, st.cd) / W.interval; barCol = st.cd > 0.05 ? '#e8eef2' : '#7dd87d'; }
+  }
+  const seats = D.seats.map((_, i) => (i === seat ? 2 : (rv.occ >> i) & 1 ? 1 : 0));
+  return { name: D.name, hp: rv.hp, weapon, ammo, bar, barCol, seats };
+}
+
+function aimMarker(rv) {
+  const seat = G.pred.seat;
+  const src = seat === 0 && G.predVeh ? { ...G.predVeh, ...{ x: rv.x, y: rv.y, z: rv.z } } : rv;
+  if (rv.type === VT.TANK && seat === 0) {
+    const m = seatMuzzle(src, 0, 0, 0, [0, 0, 0]), d = seatAim(src, 0, 0, 0, [0, 0, 0]);
+    const h = map.raycast(m[0], m[1], m[2], d[0], d[1], d[2], 300);
+    return [m[0] + d[0] * h.t, m[1] + d[1] * h.t, m[2] + d[2] * h.t];
+  }
+  if (rv.type === VT.HELI && seat === 0) {
+    const m = seatMuzzle(src, 0, 0, 0, [0, 0, 0]), d = seatAim(src, 0, 0, 0, [0, 0, 0]);
+    return [m[0] + d[0] * 150, m[1] + d[1] * 150, m[2] + d[2] * 150];
+  }
+  return null;
+}
+
+function promptText(s, inVeh) {
+  if (!G.alive) return '';
+  if (inVeh) return VDEF[inVeh.type].seats.length > 1 ? '[E] EXIT · [F] SWITCH SEAT' : '[E] EXIT';
+  for (const rv of G.vehicles.values()) {
+    if (!rv.alive) continue;
+    const D = VDEF[rv.type];
+    if (Math.hypot(rv.x - s.x, rv.z - s.z) > D.enterR || Math.abs(rv.y - s.y) > 4) continue;
+    if (rv.occ && rv.team !== G.team) continue;
+    let free = false;
+    for (let i = 0; i < D.seats.length; i++) if (!((rv.occ >> i) & 1)) free = true;
+    if (free) return `[E] ENTER ${D.name}`;
+  }
+  return '';
+}
+
+function estimateSpreadPx(s, fov) {
+  const W = WEAPONS[s.weapon];
+  const hs = Math.hypot(s.vx, s.vz) / PLAYER.walk;
+  let sp = (s.ads ? W.spreadAds : W.spreadHip) + Math.min(1, hs) * W.spreadMove * (s.ads ? 0.4 : 1) + s.bloom + (s.onGround ? 0 : 0.04);
+  if (s.crouch) sp *= 0.75;
+  return (sp / Math.tan(fov / 2)) * (canvas.clientHeight / 2);
+}
+
+function avgFrame() { const f = G.frameTimes; return f.length ? f.reduce((a, b) => a + b) / f.length : 1 / 60; }
+let scaleTimer = 0;
+function adaptResolution(dt) {
+  G.frameTimes.push(dt); if (G.frameTimes.length > 60) G.frameTimes.shift();
+  scaleTimer += dt;
+  if (scaleTimer < 2) return;
+  scaleTimer = 0;
+  const a = avgFrame();
+  if (a > 1 / 40 && renderer.dynScale > 0.6) renderer.dynScale = Math.max(0.6, renderer.dynScale - 0.1);
+  else if (a < 1 / 70 && renderer.dynScale < 1) renderer.dynScale = Math.min(1, renderer.dynScale + 0.05);
+}
+
+// ---------------- UI ----------------
+function handleUiKeys() {
+  const chat = hud.el.chatInput;
+  if (input.consume('Tab') || input.keys.has('Tab')) { G.scoreHeld = true; hud.showScore(true, G); }
+  else if (G.scoreHeld) { G.scoreHeld = false; hud.showScore(false, G); }
+  if (input.consume('Enter') && document.activeElement !== chat) {
+    chat.hidden = false; chat.focus(); document.exitPointerLock?.();
+  }
+  if (input.consume('KeyM') && !G.alive) hud.showDeploy(true);
+}
+hud.el.chatInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    const v = e.target.value.trim(); if (v) net.sendChat(v);
+    e.target.value = ''; e.target.blur(); e.target.hidden = true; input.requestLock();
+  } else if (e.key === 'Escape') { e.target.value = ''; e.target.blur(); e.target.hidden = true; }
+  e.stopPropagation();
+});
+
+hud.el.deployMap.addEventListener('pointerdown', (e) => hud.pickSpawnAt({ ...G, map }, e.clientX, e.clientY));
+hud.el.deployBtn.addEventListener('click', () => {
+  audio.init();
+  net.sendSpawn(hud.selectedSpawn);
+  G.deployRequested = true;
+  input.requestLock();
+});
+$('#teamSwitch').addEventListener('click', () => net.sendTeam(1 - G.team));
+
+input.onLockChange = (locked) => { input.enabled = locked || input.isTouch; };
+const pauseEl = $('#pause');
+$('#resume').addEventListener('click', () => input.requestLock());
+$('#leave').addEventListener('click', () => location.reload());
+if (input.isTouch) input.enabled = true;
+
+$('#play').addEventListener('click', start);
+$('#name').addEventListener('keydown', (e) => { if (e.key === 'Enter') start(); });
+async function start() {
+  const name = $('#name').value.trim().slice(0, 16) || settings.name;
+  localStorage.setItem('bf.name', name);
+  audio.init(); audio.setVolume(settings.volume);
+  applySettings();
+  $('#play').disabled = true;
+  $('#menuMsg').textContent = 'Connecting…';
+  if (input.isTouch) {
+    try { await document.documentElement.requestFullscreen?.(); await screen.orientation?.lock?.('landscape'); } catch { /* optional */ }
+  }
+  net.connect(name);
+  setTimeout(() => { $('#play').disabled = false; }, 2000);
+}
+
+fetch('/api/status').then((r) => r.json()).then((s) => {
+  $('#serverInfo').textContent = `${s.humans} online · ${s.players} soldiers · ${s.vehicles} vehicles in battle`;
+  if (typeof s.time === 'number') { G.env.time = s.time; G.env.rain = s.rain || 0; G.env.cloud = s.rain > 0 ? 0.95 : 0.3; G.env.wet = s.rain || 0; }
+}).catch(() => { $('#serverInfo').textContent = 'Server offline — will retry when you press Deploy'; });
+
+if ('serviceWorker' in navigator) {
+  const hadController = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register('/sw.js').then((reg) => setInterval(() => reg.update().catch(() => {}), 5 * 60 * 1000)).catch(() => {});
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController) return;
+    if (!G.inGame) location.reload();
+    else hud.notice('UPDATE READY — RELOAD AFTER THIS ROUND', '#f2c14e', 6);
+  });
+}
+let installEvt = null;
+addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvt = e; $('#install').hidden = false; });
+$('#install').addEventListener('click', async () => { if (!installEvt) return; installEvt.prompt(); installEvt = null; $('#install').hidden = true; });
+
+addEventListener('resize', () => renderer?.resize());
+try { initWorld(1337); G.flags[0].owner = 0; G.flags[1].owner = 0; G.flags[3].owner = 1; G.flags[4].owner = 1; G.flags[2].cap = 0.4; } catch (e) { console.error(e); }
+requestAnimationFrame(frame);
+
+window.BF = { G, net, input, get renderer() { return renderer; }, get map() { return map; }, get fx() { return fx; } };

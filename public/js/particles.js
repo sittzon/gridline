@@ -1,0 +1,307 @@
+// CPU particle + rigid debris simulation with effect recipes (muzzle flashes, tracers,
+// impacts, explosions, destruction). Output: packed instance arrays for the renderer.
+import { PART_STRIDE, BOX_STRIDE, MAT } from './renderer.js';
+import { mat4 } from '/shared/math.js';
+
+const P_TYPE = { SMOKE: 0, GLOW: 1, STAR: 2, STREAK: 3 };
+const rnd = (a, b) => a + Math.random() * (b - a);
+
+export class Effects {
+  constructor(map, max = 5000, maxDebris = 700) {
+    this.map = map;
+    this.max = max;
+    this.p = [];
+    this.free = [];
+    for (let i = 0; i < max; i++) this.free.push(this._blank());
+    this.data = new Float32Array(max * PART_STRIDE);
+    this.vmData = new Float32Array(64 * PART_STRIDE);
+    this.vmCount = 0;
+    this.count = 0;
+    this.debris = [];
+    this.maxDebris = maxDebris;
+    this.lights = [];
+    this.craters = new Float32Array(24 * 4);
+    this.craterIdx = 0;
+    this.m = mat4.create();
+  }
+  _blank() { return { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, life: 0, max: 1, s0: 1, s1: 1, c0: [1, 1, 1], c1: [1, 1, 1], a0: 1, type: 0, add: 0, rot: 0, rv: 0, drag: 0, grav: 0, seed: 0, stretch: 0, fadeIn: 0 }; }
+
+  spawn(o) {
+    let q = this.free.pop();
+    if (!q) { q = this.p.shift(); if (!q) return null; }
+    q.x = o.x; q.y = o.y; q.z = o.z;
+    q.vx = o.vx || 0; q.vy = o.vy || 0; q.vz = o.vz || 0;
+    q.life = 0; q.max = o.life || 1;
+    q.s0 = o.s0 ?? 1; q.s1 = o.s1 ?? q.s0;
+    q.c0 = o.c0 || [1, 1, 1]; q.c1 = o.c1 || q.c0;
+    q.a0 = o.a ?? 1; q.type = o.type || 0; q.add = o.add ? 1 : 0;
+    q.rot = o.rot ?? Math.random() * 6.28; q.rv = o.rv ?? rnd(-1, 1);
+    q.drag = o.drag || 0; q.grav = o.grav || 0; q.seed = Math.random(); q.stretch = o.stretch || 0; q.fadeIn = o.fadeIn || 0;
+    q.ground = o.ground || false;
+    this.p.push(q);
+    return q;
+  }
+
+  light(x, y, z, r, cr, cg, cb, intensity, life) {
+    this.lights.push({ x, y, z, r, cr, cg, cb, i: intensity, i0: intensity, life, max: life });
+    if (this.lights.length > 24) this.lights.shift();
+  }
+
+  crater(x, z, radius) {
+    const i = this.craterIdx++ % 24;
+    this.craters.set([x, z, radius, 1], i * 4);
+  }
+  clearCraters() { this.craters.fill(0); }
+
+  // ---------------- recipes ----------------
+  muzzle(x, y, z, dx, dy, dz, big = false) {
+    const s = big ? 1.8 : 1;
+    this.spawn({ x: x + dx * 0.05, y: y + dy * 0.05, z: z + dz * 0.05, type: P_TYPE.STAR, add: 1, s0: 0.22 * s, s1: 0.3 * s, life: 0.045, c0: [9, 6, 2.5], c1: [4, 1.6, 0.4] });
+    this.spawn({ x, y, z, type: P_TYPE.GLOW, add: 1, s0: 0.45 * s, s1: 0.2, life: 0.06, c0: [3, 1.8, 0.6] });
+    this.spawn({ x: x + dx * 0.12, y: y + dy * 0.12, z: z + dz * 0.12, vx: dx * 22, vy: dy * 22, vz: dz * 22, type: P_TYPE.STREAK, add: 1, s0: 0.05, life: 0.03, stretch: 0.35, c0: [8, 4, 1.2] });
+    for (let i = 0; i < 2; i++) {
+      this.spawn({ x, y, z, vx: dx * rnd(1, 3) + rnd(-0.3, 0.3), vy: dy * 2 + rnd(0.2, 0.6), vz: dz * rnd(1, 3) + rnd(-0.3, 0.3), type: P_TYPE.SMOKE,
+        s0: 0.08, s1: 0.5, life: rnd(0.6, 1.1), c0: [0.55, 0.55, 0.55], a: 0.16, drag: 2.5 });
+    }
+    this.light(x + dx * 0.3, y + dy * 0.3, z + dz * 0.3, 7 * s, 1, 0.68, 0.32, 5, 0.06);
+  }
+
+  tracer(x0, y0, z0, x1, y1, z1, bright = 1) {
+    const dx = x1 - x0, dy = y1 - y0, dz = z1 - z0, L = Math.hypot(dx, dy, dz);
+    if (L < 2) return;
+    const sp = 520, ux = dx / L, uy = dy / L, uz = dz / L;
+    const off = Math.min(1.5, L * 0.2);
+    this.spawn({ x: x0 + ux * off, y: y0 + uy * off, z: z0 + uz * off, vx: ux * sp, vy: uy * sp, vz: uz * sp, type: P_TYPE.STREAK, add: 1,
+      s0: 0.035, life: Math.max(0.01, (L - off) / sp), stretch: Math.min(5, L * 0.25), c0: [7 * bright, 4.5 * bright, 1.6 * bright] });
+  }
+
+  impact(x, y, z, nx, ny, nz, kind, color) {
+    if (kind === 3) { // flesh
+      for (let i = 0; i < 6; i++) this.spawn({ x, y, z, vx: nx * rnd(0.5, 2) + rnd(-1, 1), vy: rnd(-0.5, 1.2), vz: nz * rnd(0.5, 2) + rnd(-1, 1), type: P_TYPE.SMOKE, s0: 0.08, s1: 0.35, life: rnd(0.25, 0.45), c0: [0.35, 0.02, 0.02], a: 0.75, drag: 4, grav: -3 });
+      return;
+    }
+    if (kind === 4) { // water
+      for (let i = 0; i < 10; i++) this.spawn({ x, y: 0.02, z, vx: rnd(-1, 1), vy: rnd(2, 5), vz: rnd(-1, 1), type: P_TYPE.SMOKE, s0: 0.06, s1: 0.12, life: rnd(0.4, 0.8), c0: [0.8, 0.88, 0.9], a: 0.7, grav: -14 });
+      this.spawn({ x, y: 0.05, z, type: P_TYPE.SMOKE, s0: 0.2, s1: 1.0, life: 0.6, c0: [0.85, 0.9, 0.92], a: 0.4 });
+      return;
+    }
+    const dust = kind === 2 ? (color || [0.72, 0.68, 0.62]) : [0.42, 0.35, 0.25];
+    for (let i = 0; i < 3; i++) {
+      this.spawn({ x, y, z, vx: nx * rnd(0.6, 2.2) + rnd(-0.4, 0.4), vy: ny * rnd(0.6, 2.2) + rnd(0, 0.6), vz: nz * rnd(0.6, 2.2) + rnd(-0.4, 0.4),
+        type: P_TYPE.SMOKE, s0: 0.1, s1: rnd(0.5, 0.9), life: rnd(0.8, 1.6), c0: dust, a: 0.55, drag: 3, grav: 0.2 });
+    }
+    const sparks = kind === 2 ? 4 : 2;
+    for (let i = 0; i < sparks; i++) {
+      const v = rnd(4, 10);
+      this.spawn({ x, y, z, vx: (nx + rnd(-0.6, 0.6)) * v, vy: (ny + rnd(-0.3, 0.8)) * v, vz: (nz + rnd(-0.6, 0.6)) * v, type: P_TYPE.STREAK, add: 1, s0: 0.012, life: rnd(0.08, 0.2), stretch: 0.12, c0: [6, 3.5, 1.2], grav: -9 });
+    }
+    for (let i = 0; i < 3; i++) {
+      const s = rnd(0.02, 0.06);
+      this.chunk(x + nx * 0.05, y + ny * 0.05, z + nz * 0.05, (nx + rnd(-0.5, 0.5)) * rnd(1.5, 4), rnd(1, 4), (nz + rnd(-0.5, 0.5)) * rnd(1.5, 4), s, s, s, kind === 2 ? (color || [0.7, 0.66, 0.6]) : [0.3, 0.24, 0.16], MAT.CONCRETE, rnd(1, 2));
+    }
+  }
+
+  explosion(x, y, z, big = true) {
+    const k = big ? 1 : 0.8;
+    this.light(x, y + 1, z, 30 * k, 1, 0.55, 0.22, 40, 0.5);
+    this.spawn({ x, y: y + 0.5, z, type: P_TYPE.GLOW, add: 1, s0: 9 * k, s1: 4, life: 0.14, c0: [12, 9, 6] });
+    for (let i = 0; i < 18; i++) {
+      const a = Math.random() * Math.PI * 2, e = rnd(0.1, 1.2), v = rnd(3, 9) * k;
+      this.spawn({ x, y: y + 0.4, z, vx: Math.cos(a) * Math.cos(e) * v, vy: Math.sin(e) * v + 1, vz: Math.sin(a) * Math.cos(e) * v, type: P_TYPE.GLOW, add: 1,
+        s0: rnd(1.0, 1.8) * k, s1: rnd(2.5, 4) * k, life: rnd(0.35, 0.8), c0: [14, 6.5, 2], c1: [1.2, 0.3, 0.05], drag: 3.5, grav: 2 });
+    }
+    for (let i = 0; i < 22; i++) {
+      const a = Math.random() * Math.PI * 2, v = rnd(0.5, 4);
+      const g = rnd(0.07, 0.16);
+      this.spawn({ x: x + rnd(-1, 1), y: y + rnd(0.3, 1.8), z: z + rnd(-1, 1), vx: Math.cos(a) * v, vy: rnd(1.5, 4.5), vz: Math.sin(a) * v, type: P_TYPE.SMOKE,
+        s0: rnd(1.2, 2.2) * k, s1: rnd(5, 9) * k, life: rnd(3.5, 7.5), c0: [g, g * 0.95, g * 0.9], c1: [g * 2.4, g * 2.3, g * 2.2], a: 0.85, drag: 1.2, grav: 0.6, fadeIn: 0.05 });
+    }
+    for (let i = 0; i < 40; i++) {
+      const a = Math.random() * Math.PI * 2, e = rnd(0.15, 1.4), v = rnd(10, 30);
+      this.spawn({ x, y: y + 0.4, z, vx: Math.cos(a) * Math.cos(e) * v, vy: Math.sin(e) * v, vz: Math.sin(a) * Math.cos(e) * v, type: P_TYPE.STREAK, add: 1,
+        s0: 0.03, life: rnd(0.3, 1.1), stretch: 0.5, c0: [10, 5, 1.5], c1: [2, 0.5, 0.1], grav: -12, drag: 0.6 });
+    }
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2, v = rnd(9, 14);
+      this.spawn({ x, y: y + 0.2, z, vx: Math.cos(a) * v, vy: 0.3, vz: Math.sin(a) * v, type: P_TYPE.SMOKE, s0: 0.8, s1: 3, life: rnd(1.2, 2.2), c0: [0.42, 0.36, 0.27], a: 0.55, drag: 2.8 });
+    }
+    for (let i = 0; i < 14; i++) {
+      const s = rnd(0.06, 0.18);
+      this.chunk(x, y + 0.3, z, rnd(-7, 7), rnd(5, 14), rnd(-7, 7), s, s * rnd(0.5, 1), s, [0.22, 0.18, 0.13], MAT.CONCRETE, rnd(2, 4));
+    }
+    const g = this.map.heightAt(x, z);
+    if (y - g < 1.5) this.crater(x, z, big ? 4.2 : 3.2);
+  }
+
+  splashExplosion(x, z) {
+    for (let i = 0; i < 40; i++) this.spawn({ x: x + rnd(-1, 1), y: 0.1, z: z + rnd(-1, 1), vx: rnd(-3, 3), vy: rnd(6, 16), vz: rnd(-3, 3), type: P_TYPE.SMOKE, s0: 0.3, s1: 1.2, life: rnd(0.9, 1.8), c0: [0.85, 0.9, 0.95], a: 0.65, grav: -15, drag: 0.4 });
+    this.light(x, 1, z, 20, 1, 0.6, 0.3, 15, 0.3);
+  }
+
+  destroyBlock(b) {
+    const cx = (b.min[0] + b.max[0]) / 2, cy = (b.min[1] + b.max[1]) / 2, cz = (b.min[2] + b.max[2]) / 2;
+    const sx = b.max[0] - b.min[0], sy = b.max[1] - b.min[1], sz = b.max[2] - b.min[2];
+    const col = b.kind === 1 ? [0.5, 0.22, 0.15] : b.kind === 2 ? [0.5, 0.36, 0.2] : b.kind === 3 ? [0.56, 0.5, 0.35] : (b.color || [0.75, 0.72, 0.66]);
+    const mat = b.kind === 2 ? MAT.WOOD : b.kind === 3 ? MAT.SANDBAG : b.kind === 1 ? MAT.ROOF : MAT.PLASTER;
+    const n = Math.min(10, 3 + Math.round(sx * sy * sz * 4));
+    for (let i = 0; i < n; i++) {
+      const fx = rnd(0.15, 0.45), fy = rnd(0.15, 0.45), fz = rnd(0.15, 0.45);
+      this.chunk(cx + rnd(-sx, sx) * 0.35, cy + rnd(-sy, sy) * 0.35, cz + rnd(-sz, sz) * 0.35, rnd(-3, 3), rnd(0, 4), rnd(-3, 3),
+        Math.max(0.08, sx * fx), Math.max(0.08, sy * fy), Math.max(0.08, sz * fz), col, mat, rnd(6, 10));
+    }
+    const dc = [col[0] * 0.9, col[1] * 0.88, col[2] * 0.85];
+    for (let i = 0; i < 5; i++) {
+      this.spawn({ x: cx + rnd(-sx, sx) * 0.5, y: cy + rnd(-sy, sy) * 0.4, z: cz + rnd(-sz, sz) * 0.5, vx: rnd(-1, 1), vy: rnd(0.2, 1.2), vz: rnd(-1, 1), type: P_TYPE.SMOKE,
+        s0: 0.8, s1: rnd(2.5, 4), life: rnd(2, 4), c0: dc, a: 0.6, drag: 1.5 });
+    }
+  }
+
+  rocketTrail(x, y, z, vx, vy, vz) {
+    const sp = Math.hypot(vx, vy, vz) || 1;
+    this.spawn({ x, y, z, vx: -vx / sp * 2 + rnd(-0.3, 0.3), vy: -vy / sp * 2 + rnd(-0.3, 0.3), vz: -vz / sp * 2 + rnd(-0.3, 0.3), type: P_TYPE.SMOKE, s0: 0.25, s1: 1.4, life: rnd(1.2, 2.2), c0: [0.6, 0.6, 0.6], a: 0.5, drag: 1.5 });
+    this.spawn({ x, y, z, type: P_TYPE.GLOW, add: 1, s0: 0.45, s1: 0.1, life: 0.05, c0: [10, 5, 1.5] });
+  }
+
+  shell(x, y, z, rx, rz, vx, vz) {
+    this.chunk(x, y, z, rx * rnd(1.5, 2.5) + vx, rnd(1.5, 2.5), rz * rnd(1.5, 2.5) + vz, 0.012, 0.012, 0.035, [0.75, 0.55, 0.2], MAT.METAL, 1.4);
+  }
+
+  chunk(x, y, z, vx, vy, vz, sx, sy, sz, color, mat, life) {
+    if (this.debris.length >= this.maxDebris) this.debris.shift();
+    this.debris.push({ x, y, z, vx, vy, vz, sx, sy, sz, color, mat, life, max: life, yaw: Math.random() * 6, pitch: Math.random() * 6, roll: 0, wy: rnd(-8, 8), wp: rnd(-8, 8), rest: false });
+  }
+
+  clearDebris() { this.debris.length = 0; }
+
+  // ---------------- weather & vehicle recipes ----------------
+  rainSplash(x, y, z) {
+    this.spawn({ x, y: y + 0.03, z, vx: rnd(-0.4, 0.4), vy: rnd(0.6, 1.4), vz: rnd(-0.4, 0.4), type: P_TYPE.SMOKE, s0: 0.03, s1: 0.09, life: rnd(0.15, 0.3), c0: [0.7, 0.75, 0.8], a: 0.5, grav: -9 });
+  }
+  wheelSpray(x, y, z, vx, vz, wet, heavy) {
+    if (wet > 0.35) {
+      this.spawn({ x, y: y + 0.15, z, vx: -vx * 0.15 + rnd(-1, 1), vy: rnd(1.5, 3.5), vz: -vz * 0.15 + rnd(-1, 1), type: P_TYPE.SMOKE, s0: 0.06, s1: 0.12, life: rnd(0.4, 0.8), c0: [0.12, 0.09, 0.06], a: 0.9, grav: -12 });
+      if (Math.random() < 0.3) { const s = rnd(0.04, 0.08); this.chunk(x, y + 0.2, z, -vx * 0.1 + rnd(-1.5, 1.5), rnd(2, 4), -vz * 0.1 + rnd(-1.5, 1.5), s, s * 0.6, s, [0.1, 0.075, 0.05], MAT.CONCRETE, 1.5); }
+    } else {
+      this.spawn({ x, y: y + 0.2, z, vx: -vx * 0.1 + rnd(-0.5, 0.5), vy: rnd(0.3, 1.2), vz: -vz * 0.1 + rnd(-0.5, 0.5), type: P_TYPE.SMOKE, s0: heavy ? 0.8 : 0.5, s1: heavy ? 3.5 : 2.2, life: rnd(1.2, 2.4), c0: [0.48, 0.42, 0.32], a: 0.32, drag: 1.2 });
+    }
+  }
+  exhaust(x, y, z, k) {
+    this.spawn({ x, y, z, vx: rnd(-0.3, 0.3), vy: rnd(1, 2), vz: rnd(-0.3, 0.3), type: P_TYPE.SMOKE, s0: 0.25, s1: 1.4, life: rnd(1, 2), c0: [0.12, 0.12, 0.12], a: 0.3 * k, drag: 1 });
+  }
+  downwash(x, y, z, strength) {
+    const a = Math.random() * Math.PI * 2, r = rnd(2, 6);
+    this.spawn({ x: x + Math.cos(a) * r, y: y + 0.3, z: z + Math.sin(a) * r, vx: Math.cos(a) * 9 * strength, vy: rnd(0.2, 1), vz: Math.sin(a) * 9 * strength, type: P_TYPE.SMOKE, s0: 0.6, s1: 2.5, life: rnd(0.8, 1.6), c0: [0.5, 0.45, 0.35], a: 0.35 * strength, drag: 1.8 });
+  }
+  cannonBlast(x, y, z, dx, dy, dz) {
+    this.light(x + dx, y + dy, z + dz, 25, 1, 0.6, 0.3, 30, 0.12);
+    this.spawn({ x: x + dx * 0.5, y: y + dy * 0.5, z: z + dz * 0.5, type: P_TYPE.STAR, add: 1, s0: 1.4, s1: 2.2, life: 0.08, c0: [14, 9, 4] });
+    this.spawn({ x: x + dx * 1.5, y: y + dy * 1.5, z: z + dz * 1.5, type: P_TYPE.GLOW, add: 1, s0: 2.5, s1: 1, life: 0.1, c0: [8, 4, 1.5] });
+    for (let i = 0; i < 14; i++) {
+      const a = Math.random() * Math.PI * 2, v = rnd(2, 6);
+      this.spawn({ x: x + dx * 0.4, y: y + dy * 0.4, z: z + dz * 0.4, vx: dx * rnd(4, 14) + Math.cos(a) * v, vy: dy * 6 + Math.sin(a) * v * 0.5, vz: dz * rnd(4, 14) + Math.sin(a) * v,
+        type: P_TYPE.SMOKE, s0: 0.6, s1: rnd(2.5, 4), life: rnd(1.5, 3), c0: [0.4, 0.38, 0.35], a: 0.55, drag: 2.5 });
+    }
+  }
+  wreckFire(x, y, z, intensity = 1) {
+    if (Math.random() < 0.5 * intensity) this.spawn({ x: x + rnd(-0.8, 0.8), y: y + rnd(0, 0.5), z: z + rnd(-0.8, 0.8), vx: rnd(-0.3, 0.3), vy: rnd(1.5, 3), vz: rnd(-0.3, 0.3), type: P_TYPE.GLOW, add: 1, s0: rnd(0.5, 1.0), s1: 0.1, life: rnd(0.4, 0.8), c0: [9, 3.5, 0.8], c1: [1.5, 0.3, 0.05] });
+    if (Math.random() < 0.35 * intensity) this.spawn({ x: x + rnd(-0.5, 0.5), y: y + 0.8, z: z + rnd(-0.5, 0.5), vx: rnd(-0.3, 0.3), vy: rnd(1.8, 3.2), vz: rnd(-0.3, 0.3), type: P_TYPE.SMOKE, s0: 0.8, s1: rnd(4, 7), life: rnd(4, 7), c0: [0.05, 0.05, 0.05], c1: [0.14, 0.14, 0.14], a: 0.7, drag: 0.6, fadeIn: 0.1 });
+  }
+  lightningBolt(x, z, groundY, seed) {
+    let px = x + (seed % 7 - 3) * 6, py = 160, pz = z + ((seed >> 3) % 7 - 3) * 6;
+    const segs = 22;
+    for (let i = 0; i < segs; i++) {
+      const ny = py - (py - groundY) / (segs - i);
+      const nx = px + rnd(-6, 6) * (1 - i / segs) + (x - px) * 0.15, nz = pz + rnd(-6, 6) * (1 - i / segs) + (z - pz) * 0.15;
+      const cx = (px + nx) / 2, cy = (py + ny) / 2, cz = (pz + nz) / 2;
+      const len = Math.hypot(nx - px, ny - py, nz - pz);
+      this.spawn({ x: cx, y: cy, z: cz, vx: (nx - px) * 1e-3, vy: (ny - py) * 1e-3, vz: (nz - pz) * 1e-3, type: P_TYPE.STREAK, add: 1, s0: 0.35, life: 0.22, stretch: len * 0.55, c0: [30, 32, 45] });
+      if (Math.random() < 0.25 && i < segs - 4) {
+        const bx = nx + rnd(-10, 10), by = ny - rnd(5, 15), bz = nz + rnd(-10, 10);
+        this.spawn({ x: (nx + bx) / 2, y: (ny + by) / 2, z: (nz + bz) / 2, vx: (bx - nx) * 1e-3, vy: (by - ny) * 1e-3, vz: (bz - nz) * 1e-3, type: P_TYPE.STREAK, add: 1, s0: 0.15, life: 0.18, stretch: Math.hypot(bx - nx, by - ny, bz - nz) * 0.55, c0: [15, 16, 25] });
+      }
+      px = nx; py = ny; pz = nz;
+    }
+    this.light(x, groundY + 20, z, 140, 0.8, 0.85, 1.0, 25, 0.35);
+  }
+  shellTrail(x, y, z) {
+    this.spawn({ x, y, z, type: P_TYPE.GLOW, add: 1, s0: 0.35, s1: 0.1, life: 0.06, c0: [12, 8, 4] });
+  }
+
+  // ---------------- update ----------------
+  update(dt, wind = null) {
+    const map = this.map;
+    const wx = wind ? wind[0] * wind[2] : 0, wz = wind ? wind[1] * wind[2] : 0;
+    const wk = 1 - Math.exp(-dt * 0.6);
+    for (let i = this.p.length - 1; i >= 0; i--) {
+      const q = this.p[i];
+      q.life += dt;
+      if (q.life >= q.max) { this.p.splice(i, 1); this.free.push(q); continue; }
+      const dr = Math.exp(-q.drag * dt);
+      q.vx *= dr; q.vy *= dr; q.vz *= dr;
+      if (q.type === P_TYPE.SMOKE && !q.add) { q.vx += (wx - q.vx) * wk * 0.7; q.vz += (wz - q.vz) * wk * 0.7; }
+      q.vy += q.grav * dt;
+      q.x += q.vx * dt; q.y += q.vy * dt; q.z += q.vz * dt;
+      q.rot += q.rv * dt;
+      if (q.grav < -1 && q.type === P_TYPE.STREAK) { const g = map.heightAt(q.x, q.z); if (q.y < g) { q.y = g; q.vy *= -0.3; q.vx *= 0.5; q.vz *= 0.5; } }
+    }
+    for (let i = this.debris.length - 1; i >= 0; i--) {
+      const d = this.debris[i];
+      d.life -= dt;
+      if (d.life <= 0) { this.debris.splice(i, 1); continue; }
+      if (d.rest) continue;
+      d.vy -= 18 * dt;
+      d.x += d.vx * dt; d.y += d.vy * dt; d.z += d.vz * dt;
+      d.yaw += d.wy * dt; d.pitch += d.wp * dt;
+      let floor = map.heightAt(d.x, d.z);
+      const hits = map.queryBoxes(d.x - 0.02, d.y - 0.02, d.z - 0.02, d.x + 0.02, d.y + 0.02, d.z + 0.02, this._tmp || (this._tmp = []));
+      for (const b of hits) if (b.kind !== 5) floor = Math.max(floor, b.max[1]);
+      const hh = Math.min(d.sx, d.sy, d.sz) * 0.5;
+      if (d.y - hh < floor) {
+        d.y = floor + hh;
+        if (Math.abs(d.vy) < 1.2) { d.vy = 0; d.vx *= 0.6; d.vz *= 0.6; d.wy *= 0.5; d.wp *= 0.5; if (Math.hypot(d.vx, d.vz) < 0.2) { d.rest = true; d.pitch = Math.round(d.pitch / (Math.PI / 2)) * (Math.PI / 2); } }
+        else { d.vy = -d.vy * 0.3; d.vx *= 0.65; d.vz *= 0.65; }
+      }
+    }
+    for (let i = this.lights.length - 1; i >= 0; i--) {
+      const L = this.lights[i];
+      L.life -= dt;
+      if (L.life <= 0) { this.lights.splice(i, 1); continue; }
+      L.i = L.i0 * (L.life / L.max);
+    }
+    // craters slowly fade
+    for (let i = 0; i < 24; i++) if (this.craters[i * 4 + 3] > 0.25) this.craters[i * 4 + 3] -= dt * 0.004;
+
+    // pack
+    const D = this.data;
+    let n = 0;
+    for (const q of this.p) {
+      const t = q.life / q.max;
+      const o = n * PART_STRIDE;
+      D[o] = q.x; D[o + 1] = q.y; D[o + 2] = q.z;
+      D[o + 3] = q.s0 + (q.s1 - q.s0) * (q.type === P_TYPE.SMOKE ? 1 - (1 - t) * (1 - t) : t);
+      D[o + 4] = q.c0[0] + (q.c1[0] - q.c0[0]) * t; D[o + 5] = q.c0[1] + (q.c1[1] - q.c0[1]) * t; D[o + 6] = q.c0[2] + (q.c1[2] - q.c0[2]) * t;
+      let a = q.a0 * (1 - t);
+      if (q.type === P_TYPE.SMOKE) a = q.a0 * Math.min(1, t / Math.max(0.02, q.fadeIn || 0.08)) * (1 - t) * (1 - t * 0.3);
+      D[o + 7] = a;
+      D[o + 8] = q.vx; D[o + 9] = q.vy; D[o + 10] = q.vz; D[o + 11] = q.stretch;
+      D[o + 12] = q.type; D[o + 13] = q.rot; D[o + 14] = q.seed; D[o + 15] = q.add;
+      n++;
+    }
+    this.count = n;
+  }
+
+  // Debris instances written into dyn box array; returns new count
+  writeDebris(arr, n, cap) {
+    const m = this.m;
+    for (const d of this.debris) {
+      if (n >= cap) break;
+      const s = d.life < 1 ? d.life : 1;
+      mat4.compose(m, d.x, d.y - (1 - s) * 0.1, d.z, d.yaw, d.pitch, d.roll, d.sx, d.sy, d.sz);
+      const o = n * BOX_STRIDE;
+      arr.set(m, o);
+      arr[o + 16] = d.color[0]; arr[o + 17] = d.color[1]; arr[o + 18] = d.color[2]; arr[o + 19] = d.mat;
+      n++;
+    }
+    return n;
+  }
+}

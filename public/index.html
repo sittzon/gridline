@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <meta name="theme-color" content="#0d1114">
+  <meta name="description" content="Battlefold — large-scale combined-arms conquest in your browser.">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>Battlefold</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/icons/icon-192.png">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <canvas id="gl"></canvas>
+  <canvas id="overlay"></canvas>
+
+  <div id="hud" hidden>
+    <div id="tickets">
+      <div class="t t0"><span class="num">250</span><div class="bar"><i></i></div></div>
+      <div id="flagrow"></div>
+      <div class="t t1"><div class="bar"><i></i></div><span class="num">250</span></div>
+    </div>
+    <canvas id="minimap" width="180" height="180"></canvas>
+    <div id="killfeed"></div>
+    <div id="crosshair"><i class="l"></i><i class="r"></i><i class="t"></i><i class="b"></i><i class="dot"></i></div>
+    <div id="hitmarker"><i></i><i></i><i></i><i></i></div>
+    <div id="capture" hidden><div class="label"></div><div class="bar"><i></i></div></div>
+    <div id="reloadHint"></div>
+    <div id="notice"></div>
+    <div id="health"><span>100</span><div class="bar"><i></i></div></div>
+    <div id="ammo"><div class="wname"></div><div class="count"><span class="mag">30</span><span class="res">/ 180</span></div><div class="nades"></div></div>
+    <div id="vehHud" hidden>
+      <div class="vname"></div>
+      <div class="hp"><i></i></div>
+      <div class="wrow"><span class="wname"></span><span class="ammo"></span></div>
+      <div class="wbar"><i></i></div>
+      <div class="seats"></div>
+    </div>
+    <div id="prompt"></div>
+    <div id="chat"><div class="log"></div><input id="chatInput" maxlength="120" autocomplete="off" hidden placeholder="Say something…"></div>
+    <div id="netinfo"></div>
+  </div>
+
+  <div id="deploy" hidden>
+    <div class="panel">
+      <header><h2>DEPLOY</h2><span id="teamTag"></span><button id="teamSwitch" class="ghost">Switch team</button></header>
+      <canvas id="deployMap" width="560" height="560"></canvas>
+      <div class="info"></div>
+      <button id="deployBtn" class="primary">DEPLOY</button>
+      <p class="hint">Click a ringed point on the map to choose where you spawn: HQ or a flag your team holds.</p>
+    </div>
+  </div>
+
+  <div id="scoreboard" hidden></div>
+  <div id="roundEnd" hidden></div>
+  <div id="conn" hidden></div>
+  <div id="pause" hidden>
+    <div class="panel small">
+      <h2>PAUSED</h2>
+      <button id="resume" class="primary">Click to resume</button>
+      <button id="leave" class="ghost">Leave battle</button>
+      <p class="hint">WASD move · Shift sprint · Space jump · C/Ctrl crouch · LMB fire · RMB aim · R reload · G grenade · 1/2/Q weapons · E enter/exit vehicle · F switch seat · Heli: Space up, Ctrl down · Tab scores · Enter chat</p>
+    </div>
+  </div>
+
+  <div id="menu">
+    <div class="brand">
+      <div class="logo"><span>BATTLE</span><b>FOLD</b></div>
+      <div class="tag">CONQUEST · VEHICLES · DESTRUCTION · LIVE WEATHER</div>
+    </div>
+    <div class="panel">
+      <label>Callsign<input id="name" maxlength="16" autocomplete="nickname" spellcheck="false"></label>
+      <button id="play" class="primary">DEPLOY</button>
+      <div id="menuMsg"></div>
+      <details>
+        <summary>Settings</summary>
+        <label>Graphics
+          <select id="quality"><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select>
+        </label>
+        <label>Mouse sensitivity <input id="sens" type="range" min="0.2" max="3" step="0.05"></label>
+        <label>Field of view <input id="fov" type="range" min="60" max="100" step="1"></label>
+        <label>Volume <input id="vol" type="range" min="0" max="1" step="0.05"></label>
+        <label class="row"><input id="invert" type="checkbox"> Invert Y</label>
+      </details>
+      <button id="install" class="ghost" hidden>Install app</button>
+      <div id="serverInfo"></div>
+    </div>
+  </div>
+
+  <div id="touch">
+    <div class="stick"><div class="knob"></div></div>
+    <button class="b-fire">FIRE</button>
+    <button class="b-ads">AIM</button>
+    <button class="b-jump">JUMP</button>
+    <button class="b-crouch">CRCH</button>
+    <button class="b-reload">R</button>
+    <button class="b-nade">G</button>
+    <button class="b-weapon">⇄</button>
+    <button class="b-use">E</button>
+  </div>
+
+  <noscript>Battlefold needs JavaScript and WebGL 2.</noscript>
+  <script type="module" src="/js/main.js"></script>
+</body>
+</html>

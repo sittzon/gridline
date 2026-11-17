@@ -1,0 +1,241 @@
+// Server-side AI soldiers. Bots produce the exact same input structures as human clients,
+// so they go through the same authoritative simulation path (infantry and vehicles).
+import { BTN, TICK_RATE, FLAG, WEAPONS } from '../shared/constants.js';
+import { eyeHeight } from '../shared/sim.js';
+import { VT, VDEF, seatWorld } from '../shared/vehicles.js';
+import { wrapAngle, clamp } from '../shared/math.js';
+
+export class BotBrain {
+  constructor(game, player) {
+    this.g = game; this.p = player;
+    this.seq = 0;
+    this.yaw = 0; this.pitch = 0;
+    this.target = null; this.targetVeh = null; this.reactUntil = 0; this.aimErr = 0.1;
+    this.goal = null; this.goalFlag = -1; this.nextGoalTick = 0;
+    this.strafe = 1; this.nextStrafe = 0;
+    this.lastPos = [0, 0]; this.stuckCheck = 0; this.detourUntil = 0; this.detourYaw = 0; this.reverseUntil = 0;
+    this.burst = 0; this.pauseUntil = 0;
+    this.skill = 0.55 + Math.random() * 0.4;
+    this.crouchShoot = Math.random() < 0.4;
+    this.nextNade = 0;
+    this.weapon = 0;
+    this.wantVeh = null;
+    this.lastUse = false;
+  }
+
+  onSpawn() {
+    this.yaw = this.p.s.yaw; this.pitch = 0; this.target = null; this.targetVeh = null; this.nextGoalTick = 0; this.weapon = 0;
+    this.wantVeh = null;
+    // grab a free ground vehicle at the depot
+    if (Math.random() < 0.55) {
+      const g = this.g, s = this.p.s;
+      for (const v of g.vehicles) {
+        if (!v.alive || v.hidden || v.type === VT.HELI || v.occ[0] >= 0) continue;
+        if (v.team !== this.p.team && v.occ.some((o) => o >= 0)) continue;
+        if (v.claim >= 0 && v.claim !== this.p.id && g.tick < v.claimUntil) continue;
+        if (Math.hypot(v.x - s.x, v.z - s.z) > 40) continue;
+        v.claim = this.p.id; v.claimUntil = g.tick + TICK_RATE * 15;
+        this.wantVeh = v; break;
+      }
+    }
+  }
+
+  pickGoal() {
+    const g = this.g, p = this.p, flags = g.map.flags;
+    let best = -1, bestScore = -Infinity;
+    flags.forEach((f, i) => {
+      const st = g.flags[i];
+      const d = Math.hypot(f.x - p.s.x, f.z - p.s.z);
+      let score = -d * 0.02 + Math.random() * 1.5;
+      if (st.owner !== p.team) score += 3;
+      if (st.owner === p.team && g.contested(i)) score += 4;
+      if (st.owner === -1) score += 1;
+      if (score > bestScore) { bestScore = score; best = i; }
+    });
+    this.goalFlag = best;
+    const f = flags[best];
+    const a = Math.random() * Math.PI * 2, r = Math.random() * (FLAG.radius - 4);
+    this.goal = [f.x + Math.cos(a) * r, f.z + Math.sin(a) * r];
+    this.nextGoalTick = g.tick + TICK_RATE * (6 + Math.random() * 6);
+  }
+
+  chooseSpawn() {
+    const pts = this.g.spawnPoints(this.p.team);
+    const flagPts = pts.filter((q) => q.id !== 255);
+    const pick = flagPts.length && Math.random() < 0.65 ? flagPts[Math.floor(Math.random() * flagPts.length)] : pts[0];
+    this.p.spawnChoice = pick.id;
+  }
+
+  eye() {
+    const s = this.p.s;
+    if (s.veh >= 0) { const e = seatWorld(this.g.vehicles[s.veh], s.seat, [0, 0, 0]); return e; }
+    return [s.x, s.y + eyeHeight(s), s.z];
+  }
+
+  scan() {
+    const g = this.g, p = this.p;
+    const [ex, ey, ez] = this.eye();
+    let best = null, bestVeh = null, bestD = 95;
+    for (const o of g.players.values()) {
+      if (!o.alive || o.team === p.team || o.s.veh >= 0) continue;
+      const dx = o.s.x - ex, dz = o.s.z - ez;
+      const d = Math.hypot(dx, dz);
+      if (d > bestD) continue;
+      const ang = Math.abs(wrapAngle(Math.atan2(-dx, -dz) - this.yaw));
+      const loud = g.tick - o.lastFireTick < TICK_RATE && d < 60;
+      if (ang > 1.1 && d > 12 && !loud) continue;
+      if (!g.map.visible(ex, ey, ez, o.s.x, o.s.y + 1.3, o.s.z)) continue;
+      best = o; bestD = d;
+    }
+    for (const v of g.vehicles) {
+      if (!v.alive || v.hidden || v.team === p.team || !v.occ.some((o) => o >= 0)) continue;
+      const d = Math.hypot(v.x - ex, v.z - ez);
+      if (d > Math.min(bestD + 15, 130)) continue;
+      if (!g.map.visible(ex, ey, ez, v.x, v.y + VDEF[v.type].cy + 0.8, v.z)) continue;
+      bestVeh = v; best = null; bestD = d;
+    }
+    const newTarget = bestVeh || best;
+    if (newTarget && newTarget !== (this.targetVeh || this.target)) {
+      this.reactUntil = g.tick + Math.round(TICK_RATE * (0.45 - this.skill * 0.25 + Math.random() * 0.2));
+      this.aimErr = 0.09 * (1.3 - this.skill);
+    }
+    this.target = bestVeh ? null : best;
+    this.targetVeh = bestVeh;
+  }
+
+  aimAt(tx, ty, tz, turnRate, ballistic = 0) {
+    const [ex, ey, ez] = this.eye();
+    const dx = tx - ex, dz = tz - ez, dist = Math.hypot(dx, dz);
+    const wantYaw = Math.atan2(-dx, -dz) + Math.sin(this.g.tick * 0.07 + this.p.id) * this.aimErr;
+    const wantPitch = Math.atan2(ty - ey, dist) + dist * ballistic + Math.cos(this.g.tick * 0.05 + this.p.id) * this.aimErr * 0.6;
+    this.yaw += clamp(wrapAngle(wantYaw - this.yaw), -turnRate, turnRate);
+    this.pitch += clamp(wantPitch - this.pitch, -turnRate, turnRate);
+    this.aimErr = Math.max(0.006 + (1 - this.skill) * 0.01, this.aimErr * 0.985);
+    return { dist, err: Math.abs(wrapAngle(wantYaw - this.yaw)), wantYaw };
+  }
+
+  push(buttons, mx, mz) {
+    this.yaw = wrapAngle(this.yaw);
+    this.p.inputs.push({ seq: ++this.seq, buttons, yaw: this.yaw, pitch: clamp(this.pitch, -1.4, 1.4), mx, mz, weapon: this.weapon, renderTick: this.g.tick });
+  }
+
+  // press USE on a rising edge only
+  use(want) { const press = want && !this.lastUse; this.lastUse = want; return press ? BTN.USE : 0; }
+
+  think() {
+    const g = this.g, p = this.p, s = p.s;
+    if (!p.alive) { if (p.spawnChoice < 0 || g.tick % 30 === 0) this.chooseSpawn(); return; }
+    if (g.tick % 10 === p.id % 10) this.scan();
+    if (!this.goal || g.tick > this.nextGoalTick || (this.goalFlag >= 0 && g.flags[this.goalFlag].owner === p.team && !g.contested(this.goalFlag) && Math.random() < 0.01)) this.pickGoal();
+    if (s.veh >= 0) return this.thinkVehicle();
+    const turnRate = (3 + this.skill * 4) / TICK_RATE;
+
+    // walking to a vehicle we want
+    if (this.wantVeh) {
+      const v = this.wantVeh;
+      if (!v.alive || v.occ[0] >= 0 || g.tick > v.claimUntil + TICK_RATE * 10 || this.target || this.targetVeh) this.wantVeh = null;
+      else {
+        const dx = v.x - s.x, dz = v.z - s.z, d = Math.hypot(dx, dz);
+        this.yaw += clamp(wrapAngle(Math.atan2(-dx, -dz) - this.yaw), -turnRate, turnRate);
+        const b = d < VDEF[v.type].enterR - 0.8 ? this.use(true) : this.use(false);
+        return this.push(b | (d > 10 ? BTN.SPRINT : 0), 0, d > 1 ? 1 : 0);
+      }
+    }
+
+    let buttons = 0, mx = 0, mz = 0;
+    const t = this.target, tv = this.targetVeh;
+    if (tv && tv.alive) {
+      const D = VDEF[tv.type];
+      const a = this.aimAt(tv.x, tv.y + D.cy, tv.z, turnRate, 0.0006);
+      this.weapon = a.dist < 110 && (s.mag[1] > 0 || s.reserve[1] > 0) ? 1 : 0;
+      if (s.weapon === this.weapon && g.tick > this.reactUntil && a.err < 0.04 && (this.weapon === 0 || g.tick % 20 === 0)) buttons |= BTN.FIRE;
+      if (this.weapon === 1 && s.mag[1] === 0) buttons |= BTN.RELOAD;
+      mx = this.strafe * 0.6;
+      if (g.tick > this.nextStrafe) { this.strafe = -this.strafe; this.nextStrafe = g.tick + TICK_RATE * (0.8 + Math.random()); }
+    } else if (t && t.alive) {
+      this.weapon = 0;
+      const a = this.aimAt(t.s.x, t.s.y + (t.s.crouch ? 0.9 : 1.25), t.s.z, turnRate);
+      const dist = a.dist;
+      if (g.tick > this.nextStrafe) { this.strafe = Math.random() < 0.5 ? -1 : 1; this.nextStrafe = g.tick + TICK_RATE * (0.6 + Math.random()); }
+      mx = this.strafe * (dist < 50 ? 0.9 : 0.4);
+      mz = dist > 40 ? 0.6 : dist < 8 ? -0.5 : 0;
+      if (dist > 25) buttons |= BTN.ADS;
+      if (this.crouchShoot && dist > 30) { buttons |= BTN.CROUCH; mx = 0; }
+      if (g.tick > this.reactUntil && a.err < 0.06 && g.tick > this.pauseUntil) {
+        buttons |= BTN.FIRE;
+        if (++this.burst > 5 + Math.random() * 8) { this.burst = 0; this.pauseUntil = g.tick + Math.round(TICK_RATE * (0.2 + Math.random() * 0.3)); }
+      }
+      if (g.tick > this.nextNade && dist > 12 && dist < 28 && s.grenades > 0 && Math.random() < 0.004) {
+        buttons |= BTN.GRENADE; this.nextNade = g.tick + TICK_RATE * 8;
+      }
+      if (s.weapon !== 0) buttons &= ~BTN.FIRE;
+    } else {
+      this.weapon = 0;
+      const [gx, gz] = this.goal;
+      const dx = gx - s.x, dz = gz - s.z, dist = Math.hypot(dx, dz);
+      let wantYaw = Math.atan2(-dx, -dz);
+      if (g.tick < this.detourUntil) wantYaw = this.detourYaw;
+      this.yaw += clamp(wrapAngle(wantYaw - this.yaw), -turnRate, turnRate);
+      this.pitch += clamp(-this.pitch, -turnRate, turnRate);
+      if (dist > 2.5) { mz = 1; if (dist > 18) buttons |= BTN.SPRINT; }
+      else if (Math.random() < 0.01) this.pickGoal();
+      if (s.mag[0] < WEAPONS[0].mag * 0.4 && s.reserve[0] > 0) buttons |= BTN.RELOAD;
+      if (g.tick > this.stuckCheck) {
+        const moved = Math.hypot(s.x - this.lastPos[0], s.z - this.lastPos[1]);
+        if (mz > 0 && moved < 1.0) {
+          this.detourUntil = g.tick + TICK_RATE * (0.8 + Math.random());
+          this.detourYaw = this.yaw + (Math.random() < 0.5 ? 1 : -1) * (1.0 + Math.random() * 1.2);
+          buttons |= BTN.JUMP;
+        }
+        this.lastPos[0] = s.x; this.lastPos[1] = s.z;
+        this.stuckCheck = g.tick + TICK_RATE;
+      }
+      if (g.tick < this.detourUntil && Math.random() < 0.05) buttons |= BTN.JUMP;
+    }
+    buttons |= this.use(false);
+    this.push(buttons, mx, mz);
+  }
+
+  thinkVehicle() {
+    const g = this.g, p = this.p, s = p.s, v = g.vehicles[s.veh];
+    const D = VDEF[v.type];
+    let buttons = 0, mx = 0, mz = 0;
+    if (v.hp < D.hp * 0.12 || !D.ground) return this.push(this.use(true), 0, 0); // bail out
+    this.use(false);
+    const turnRate = 3 / TICK_RATE;
+    const t = this.targetVeh || this.target;
+    const hasGun = D.seats[s.seat].w >= 0;
+    // aim (turret / mounted gun)
+    if (t && hasGun) {
+      const tx = this.targetVeh ? t.x : t.s.x, ty = this.targetVeh ? t.y + VDEF[t.type].cy : t.s.y + 1.1, tz = this.targetVeh ? t.z : t.s.z;
+      const ballistic = v.type === VT.TANK && s.seat === 0 ? 0.00022 : 0;
+      const a = this.aimAt(tx, ty, tz, turnRate * 2, ballistic);
+      const aligned = v.type === VT.TANK && s.seat === 0 ? Math.abs(wrapAngle(v.turret - a.wantYaw)) < 0.05 : a.err < 0.06;
+      if (aligned && g.tick > this.reactUntil && a.dist < 160 && g.tick > this.pauseUntil) {
+        buttons |= BTN.FIRE;
+        if (++this.burst > 20) { this.burst = 0; this.pauseUntil = g.tick + TICK_RATE; }
+      }
+    } else if (s.seat === 0) {
+      this.yaw += clamp(wrapAngle(v.yaw - this.yaw), -turnRate, turnRate);
+      this.pitch += clamp(0.02 - this.pitch, -turnRate, turnRate);
+    }
+    if (s.seat !== 0) return this.push(buttons, 0, 0);
+    // drive toward the objective, park on it
+    const [gx, gz] = this.goal;
+    const dx = gx - v.x, dz = gz - v.z, dist = Math.hypot(dx, dz);
+    const diff = wrapAngle(Math.atan2(-dx, -dz) - v.yaw);
+    if (g.tick < this.reverseUntil) { mz = -1; mx = this.strafe; }
+    else if (dist > 9) {
+      mx = -clamp(diff * 2.2, -1, 1);
+      mz = Math.abs(diff) < 1.1 ? 1 : 0.3;
+      if (t && v.type === VT.TANK && dist < 60) mz *= 0.4;
+    }
+    if (g.tick > this.stuckCheck) {
+      const moved = Math.hypot(v.x - this.lastPos[0], v.z - this.lastPos[1]);
+      if (mz > 0 && moved < 1.5) { this.reverseUntil = g.tick + TICK_RATE * 1.6; this.strafe = Math.random() < 0.5 ? -1 : 1; }
+      this.lastPos[0] = v.x; this.lastPos[1] = v.z;
+      this.stuckCheck = g.tick + TICK_RATE * 1.5;
+    }
+    this.push(buttons, mx, mz);
+  }
+}

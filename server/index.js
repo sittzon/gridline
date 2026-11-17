@@ -1,0 +1,192 @@
+// Battlefold server entry: static PWA hosting + WebSocket game endpoint + fixed-rate game loop.
+import http from 'node:http';
+import { readFileSync, readdirSync, statSync, existsSync } from 'node:fs';
+import { join, extname, dirname, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { gzipSync, brotliCompressSync, constants as zc } from 'node:zlib';
+import { createHash } from 'node:crypto';
+import { acceptUpgrade } from './ws.js';
+import { Game } from './game.js';
+import { TICK_RATE } from '../shared/constants.js';
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const env = process.env;
+const PORT = Number(env.PORT || 8080);
+const HOST = env.HOST || '0.0.0.0';
+const DEV = env.DEV === '1';
+const MAX_CONN_PER_IP = Number(env.MAX_CONN_PER_IP || 6);
+const ALLOWED_ORIGINS = (env.ALLOWED_ORIGINS || '').split(',').map((s) => s.trim()).filter(Boolean);
+const TRUST_PROXY = env.TRUST_PROXY === '1';
+
+const log = (...a) => console.log(new Date().toISOString(), ...a);
+
+const game = new Game({
+  seed: Number(env.SEED || 1337),
+  maxPlayers: Number(env.MAX_PLAYERS || 32),
+  bots: Number(env.BOTS ?? 16),
+  dayMinutes: Number(env.DAY_MINUTES ?? 24),
+  startHour: Number(env.START_HOUR ?? 15.5),
+  weather: env.WEATHER || 'dynamic',
+  log,
+});
+
+// ---------------- static files ----------------
+const MIME = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon', '.txt': 'text/plain; charset=utf-8', '.woff2': 'font/woff2',
+};
+const COMPRESSIBLE = new Set(['.html', '.js', '.css', '.json', '.webmanifest', '.svg', '.txt']);
+const mounts = [['/shared/', join(ROOT, 'shared')], ['/', join(ROOT, 'public')]];
+const cache = new Map();
+
+function loadFile(abs) {
+  const body = readFileSync(abs);
+  const ext = extname(abs);
+  const entry = { body, type: MIME[ext] || 'application/octet-stream', etag: `"${createHash('sha1').update(body).digest('base64url').slice(0, 16)}"` };
+  if (COMPRESSIBLE.has(ext) && body.length > 512) {
+    entry.gz = gzipSync(body, { level: 9 });
+    entry.br = brotliCompressSync(body, { params: { [zc.BROTLI_PARAM_QUALITY]: 11 } });
+  }
+  return entry;
+}
+function walk(dir, base, out) {
+  for (const f of readdirSync(dir)) {
+    const p = join(dir, f);
+    if (statSync(p).isDirectory()) walk(p, base + f + '/', out);
+    else out.set(base + f, p);
+  }
+}
+const files = new Map();
+for (const [prefix, dir] of mounts) if (existsSync(dir)) walk(dir, prefix, files);
+if (!DEV) for (const [url, abs] of files) cache.set(url, loadFile(abs));
+log(`[http] ${files.size} static files${DEV ? ' (dev mode, uncached)' : ' preloaded'}`);
+
+// Service worker is generated per build: version = hash of all assets, so clients update atomically.
+function buildServiceWorker() {
+  const assets = [...files.keys()].filter((u) => u !== '/sw.js').sort();
+  const h = createHash('sha1');
+  for (const u of assets) h.update(u + (DEV ? statSync(files.get(u)).mtimeMs : cache.get(u).etag));
+  const version = h.digest('hex').slice(0, 12);
+  const src = readFileSync(join(ROOT, 'public', 'sw.js'), 'utf8')
+    .replace('__VERSION__', version).replace('__ASSETS__', JSON.stringify(['/', ...assets]));
+  const body = Buffer.from(src);
+  return { body, type: MIME['.js'], etag: `"${version}"`, gz: gzipSync(body), br: brotliCompressSync(body) };
+}
+let swEntry = DEV ? null : buildServiceWorker();
+
+function resolveStatic(pathname) {
+  if (pathname === '/sw.js') return DEV ? buildServiceWorker() : swEntry;
+  if (pathname.endsWith('/')) pathname += 'index.html';
+  if (!DEV) return cache.get(pathname) || null;
+  for (const [prefix, dir] of mounts) {
+    if (!pathname.startsWith(prefix)) continue;
+    const abs = resolve(dir, '.' + pathname.slice(prefix.length - 1));
+    if (!abs.startsWith(dir + sep) && abs !== dir) return null;
+    if (existsSync(abs) && statSync(abs).isFile()) return loadFile(abs);
+  }
+  return null;
+}
+
+const SECURITY_HEADERS = {
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'no-referrer',
+  'Cross-Origin-Opener-Policy': 'same-origin',
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+  'Content-Security-Policy': "default-src 'self'; connect-src 'self' ws: wss:; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; worker-src 'self'; manifest-src 'self'",
+};
+
+const server = http.createServer((req, res) => {
+  const url = new URL(req.url, 'http://x');
+  if (url.pathname === '/healthz') {
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    return res.end(JSON.stringify({ ok: true, ...game.info() }));
+  }
+  if (url.pathname === '/api/status') {
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...SECURITY_HEADERS });
+    return res.end(JSON.stringify(game.info()));
+  }
+  if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405); return res.end(); }
+  const f = resolveStatic(decodeURIComponent(url.pathname));
+  if (!f) { res.writeHead(404, { 'Content-Type': 'text/plain', ...SECURITY_HEADERS }); return res.end('Not found'); }
+  const headers = {
+    'Content-Type': f.type, ETag: f.etag, Vary: 'Accept-Encoding',
+    'Cache-Control': 'no-cache', // always revalidate; the service worker provides offline caching
+    ...SECURITY_HEADERS,
+  };
+  if (url.pathname === '/sw.js') headers['Service-Worker-Allowed'] = '/';
+  if (req.headers['if-none-match'] === f.etag) { res.writeHead(304, headers); return res.end(); }
+  const ae = req.headers['accept-encoding'] || '';
+  let body = f.body;
+  if (f.br && /\bbr\b/.test(ae)) { body = f.br; headers['Content-Encoding'] = 'br'; }
+  else if (f.gz && /\bgzip\b/.test(ae)) { body = f.gz; headers['Content-Encoding'] = 'gzip'; }
+  headers['Content-Length'] = body.length;
+  res.writeHead(200, headers);
+  res.end(req.method === 'HEAD' ? undefined : body);
+});
+
+// ---------------- websocket ----------------
+const perIp = new Map();
+server.on('upgrade', (req, socket, head) => {
+  const url = new URL(req.url, 'http://x');
+  const ip = (TRUST_PROXY && req.headers['x-forwarded-for']?.split(',')[0].trim()) || socket.remoteAddress || '?';
+  if (url.pathname !== '/ws') { socket.end('HTTP/1.1 404 Not Found\r\n\r\n'); return; }
+  if (ALLOWED_ORIGINS.length && !ALLOWED_ORIGINS.includes(req.headers.origin)) { socket.end('HTTP/1.1 403 Forbidden\r\n\r\n'); return; }
+  if ((perIp.get(ip) || 0) >= MAX_CONN_PER_IP) { socket.end('HTTP/1.1 429 Too Many Requests\r\n\r\n'); return; }
+  const ws = acceptUpgrade(req, socket, head, { maxPayload: 16 * 1024 });
+  if (!ws) return;
+  perIp.set(ip, (perIp.get(ip) || 0) + 1);
+  ws.on('close', () => { const n = (perIp.get(ip) || 1) - 1; if (n <= 0) perIp.delete(ip); else perIp.set(ip, n); });
+  conns.add(ws);
+  ws.on('close', () => conns.delete(ws));
+  game.handleConnection(ws, ip);
+});
+const conns = new Set();
+
+// Liveness: protocol-level pings are answered by the browser's network stack even when the
+// page's main thread is stalled or the tab is throttled in the background, so only truly
+// dead TCP connections get reaped.
+setInterval(() => {
+  const now = Date.now();
+  for (const ws of conns) {
+    const idle = now - ws.lastSeen;
+    if (idle > 25000) ws.terminate();
+    else if (idle > 4000) ws.ping();
+  }
+}, 2000).unref();
+
+// ---------------- fixed-step game loop ----------------
+const TICK_MS = 1000 / TICK_RATE;
+let next = performance.now();
+let tickCost = 0, ticks = 0;
+function loop() {
+  const now = performance.now();
+  let n = 0;
+  while (now >= next && n < 5) {
+    const t0 = performance.now();
+    try { game.update(); } catch (e) { log('[game] tick error', e); }
+    tickCost += performance.now() - t0; ticks++;
+    next += TICK_MS; n++;
+  }
+  if (now - next > 250) { log(`[game] loop fell behind by ${(now - next).toFixed(0)}ms, resyncing`); next = now; }
+  const wait = Math.max(0, next - performance.now());
+  setTimeout(loop, wait > 2 ? wait - 1 : 0);
+}
+loop();
+
+setInterval(() => {
+  const i = game.info();
+  log(`[stats] players=${i.players} humans=${i.humans} tick=${i.tick} time=${i.time}h rain=${i.rain} vehicles=${i.vehicles} avgTick=${(tickCost / Math.max(1, ticks)).toFixed(2)}ms out=${(game.stats.bytesOut / 1024 / 60).toFixed(1)}KB/s tickets=${i.tickets.join('/')}`);
+  tickCost = 0; ticks = 0; game.stats.bytesOut = 0;
+}, 60000).unref();
+
+server.listen(PORT, HOST, () => log(`[http] Battlefold listening on http://${HOST}:${PORT}`));
+
+function shutdown(sig) {
+  log(`[sys] ${sig} received, shutting down`);
+  for (const p of game.players.values()) if (p.conn) game.sendKick(p.conn, 'Server restarting — reconnecting shortly');
+  server.close();
+  setTimeout(() => process.exit(0), 300).unref();
+}
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT'));

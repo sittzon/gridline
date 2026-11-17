@@ -1,0 +1,337 @@
+// Deterministic vehicle simulation shared by server (authority) and client (driver prediction).
+// Local frame: x = right, y = up, z = forward. World: right = (cos yaw, 0, -sin yaw), fwd = (-sin yaw, 0, -cos yaw).
+import { BTN, PROJ, KW, BOOM } from './constants.js';
+import { clamp, wrapAngle, dirFromAngles, mulberry32 } from './math.js';
+import { PLAY_BOUND, WATER_LEVEL, KIND } from './map.js';
+
+export const VT = { TANK: 0, JEEP: 1, HELI: 2 };
+
+// Vehicle weapons (ids index into VW)
+export const VW = [
+  { name: 'CANNON', kind: 'shell', interval: 3.4, speed: 165, gravity: -9.8, radius: 6, dmg: 125, vehDmg: 360, blockDmg: 320, blockRadius: 4.8, crater: [4.2, 1.1], kw: KW.CANNON, proj: PROJ.SHELL, boom: BOOM.SHELL, shake: 0.5 },
+  { name: 'MG', kind: 'hitscan', interval: 60 / 720, dmg: 17, vehDmg: 6, blockDmg: 9, spread: 0.011, heat: 0.028, cool: 0.38, lock: 2.2, range: 400, kw: KW.MG, shake: 0.03 },
+  { name: 'ROCKETS', kind: 'rocket', interval: 0.17, mag: 14, reload: 6, speed: 120, gravity: -2, radius: 4.2, dmg: 75, vehDmg: 170, blockDmg: 170, blockRadius: 3.2, crater: [2.8, 0.6], kw: KW.HROCKETS, proj: PROJ.HROCKET, boom: BOOM.HROCKET, shake: 0.08 },
+];
+
+export const VDEF = [
+  {
+    name: 'MBT-4 TANK', hp: 1000, tracked: true, ground: true, len: 6.4, circles: [-2.05, 0, 2.05], radius: 1.85,
+    maxSpeed: 11, reverse: 5, accel: 4.5, brake: 9, turn: 0.85, grip: 14, mudLoss: 0.15, crush: 2,
+    half: [1.75, 1.15, 3.3], cy: 1.15, enterR: 5.2, respawn: 45,
+    seats: [
+      { w: 0, pos: [0, 2.0, 0.2], exposed: false, cam: 'turret' },
+      { w: 1, pos: [-0.62, 2.45, -0.35], exposed: true, cam: 'gun', onTurret: true },
+    ],
+  },
+  {
+    name: 'LRV JEEP', hp: 380, tracked: false, ground: true, len: 4.2, circles: [-1.0, 1.0], radius: 1.12,
+    maxSpeed: 24, reverse: 8, accel: 9, brake: 16, turn: 1.7, grip: 7, mudLoss: 0.3, crush: 1,
+    half: [1.0, 0.85, 2.2], cy: 0.95, enterR: 3.8, respawn: 20,
+    seats: [
+      { w: -1, pos: [-0.45, 1.05, -0.15], exposed: true, cam: 'orbit' },
+      { w: 1, pos: [0, 1.75, -0.95], exposed: true, cam: 'gun' },
+      { w: -1, pos: [0.45, 1.05, -0.15], exposed: true, cam: 'orbit' },
+      { w: -1, pos: [0.5, 1.15, -1.25], exposed: true, cam: 'orbit' },
+    ],
+  },
+  {
+    name: 'AH-9 HELICOPTER', hp: 650, ground: false, radius: 2.5, maxSpeed: 40, turn: 1.25,
+    half: [1.3, 1.25, 4.4], cy: 1.5, enterR: 5.5, respawn: 50,
+    seats: [
+      { w: 2, pos: [0, 1.75, 1.1], exposed: false, cam: 'heli' },
+      { w: 1, pos: [0, 1.25, 2.3], exposed: false, cam: 'chin' },
+      { w: -1, pos: [-0.55, 1.5, -0.5], exposed: false, cam: 'orbit' },
+      { w: -1, pos: [0.55, 1.5, -0.5], exposed: false, cam: 'orbit' },
+    ],
+  },
+];
+
+export function createVehicle(id, type, team, x, y, z, yaw) {
+  const v = {
+    id, type, team, x, y, z, vx: 0, vy: 0, vz: 0, yaw, pitch: 0, roll: 0, turret: yaw, gun: 0,
+    hp: VDEF[type].hp, onGround: 1, alive: 1, throttle: 0, w: [],
+  };
+  for (let i = 0; i < 4; i++) v.w.push({ cd: 0, heat: 0, lock: 0, mag: VW[2].mag, reload: 0, alt: 0 });
+  return v;
+}
+
+const VF = ['x', 'y', 'z', 'vx', 'vy', 'vz', 'yaw', 'pitch', 'roll', 'turret', 'gun', 'hp', 'onGround', 'alive', 'throttle', 'team', 'type', 'id'];
+const WF = ['cd', 'heat', 'lock', 'mag', 'reload', 'alt'];
+export function copyVehicle(dst, src) {
+  for (const f of VF) dst[f] = src[f];
+  if (!dst.w) dst.w = [];
+  for (let i = 0; i < 4; i++) { dst.w[i] = dst.w[i] || {}; for (const f of WF) dst.w[i][f] = src.w[i][f]; }
+  return dst;
+}
+
+// Full state for the occupant's own vehicle (prediction/reconciliation)
+export function writeVehFull(w, v) {
+  w.u8(v.id).u8(v.type).u8(v.team);
+  for (const f of ['x', 'y', 'z', 'vx', 'vy', 'vz', 'yaw', 'pitch', 'roll', 'turret', 'gun', 'hp', 'throttle']) w.f32(v[f]);
+  w.u8(v.onGround | (v.alive << 1));
+  for (let i = 0; i < 4; i++) { const s = v.w[i]; w.f32(s.cd).f32(s.heat).f32(s.lock).u8(s.mag).f32(s.reload).u8(s.alt); }
+}
+export function readVehFull(r, v) {
+  v.id = r.u8(); v.type = r.u8(); v.team = r.u8();
+  for (const f of ['x', 'y', 'z', 'vx', 'vy', 'vz', 'yaw', 'pitch', 'roll', 'turret', 'gun', 'hp', 'throttle']) v[f] = r.f32();
+  const b = r.u8(); v.onGround = b & 1; v.alive = (b >> 1) & 1;
+  if (!v.w) v.w = [];
+  for (let i = 0; i < 4; i++) { const s = v.w[i] || (v.w[i] = {}); s.cd = r.f32(); s.heat = r.f32(); s.lock = r.f32(); s.mag = r.u8(); s.reload = r.f32(); s.alt = r.u8(); }
+  return v;
+}
+
+// ---------- local -> world helpers ----------
+export function toWorld(x, y, z, yaw, lx, ly, lz, out = [0, 0, 0]) {
+  const c = Math.cos(yaw), s = Math.sin(yaw);
+  out[0] = x + c * lx - s * lz;
+  out[1] = y + ly;
+  out[2] = z - s * lx - c * lz;
+  return out;
+}
+
+export function seatWorld(v, seat, out = [0, 0, 0]) {
+  const S = VDEF[v.type].seats[seat];
+  const yaw = S.onTurret ? v.turret : v.yaw;
+  return toWorld(v.x, v.y, v.z, yaw, S.pos[0], S.pos[1], S.pos[2], out);
+}
+
+// Aim direction for a seat's weapon
+export function seatAim(v, seat, yaw, pitch, out = [0, 0, 0]) {
+  if (v.type === VT.TANK && seat === 0) return dirFromAngles(v.turret, v.gun, out);
+  if (v.type === VT.HELI && seat === 0) return dirFromAngles(v.yaw, -v.pitch * 0.7 - 0.06, out);
+  return dirFromAngles(yaw, pitch, out);
+}
+
+// Muzzle position (world) for a seat's weapon
+export function seatMuzzle(v, seat, yaw, pitch, out = [0, 0, 0]) {
+  const d = seatAim(v, seat, yaw, pitch, [0, 0, 0]);
+  if (v.type === VT.TANK && seat === 0) {
+    toWorld(v.x, v.y, v.z, v.turret, 0, 2.0, 0.2, out);
+    out[0] += d[0] * 5.9; out[1] += d[1] * 5.9; out[2] += d[2] * 5.9;
+    return out;
+  }
+  if (v.type === VT.HELI && seat === 0) {
+    const side = v.w[0].alt ? 1.35 : -1.35;
+    return toWorld(v.x, v.y, v.z, v.yaw, side, 1.0 - v.pitch * 0.5, 0.6, out);
+  }
+  if (v.type === VT.HELI && seat === 1) {
+    toWorld(v.x, v.y, v.z, v.yaw, 0, 0.75 - v.pitch * 3.4, 3.5, out);
+    out[0] += d[0] * 0.6; out[1] += d[1] * 0.6; out[2] += d[2] * 0.6;
+    return out;
+  }
+  seatWorld(v, seat, out);
+  out[1] += 0.25;
+  out[0] += d[0] * 1.1; out[1] += d[1] * 1.1; out[2] += d[2] * 1.1;
+  return out;
+}
+
+export function shotSpread(dir, spread, seed, out = dir) {
+  if (!spread) return out;
+  const rng = mulberry32(seed);
+  const a = rng() * Math.PI * 2, r = Math.sqrt(rng()) * spread;
+  // perturb with two orthogonal vectors
+  const ux = -dir[2], uz = dir[0], ul = Math.hypot(ux, uz) || 1;
+  const px = ux / ul, pz = uz / ul;
+  const qx = dir[1] * pz, qy = dir[2] * px - dir[0] * pz, qz = -dir[1] * px;
+  out[0] = dir[0] + (px * Math.cos(a) + qx * Math.sin(a)) * r;
+  out[1] = dir[1] + qy * Math.sin(a) * r;
+  out[2] = dir[2] + (pz * Math.cos(a) + qz * Math.sin(a)) * r;
+  const l = Math.hypot(out[0], out[1], out[2]);
+  out[0] /= l; out[1] /= l; out[2] /= l;
+  return out;
+}
+
+// Visual hull tilt for ground vehicles from terrain under the chassis
+export function groundTilt(map, v, out = [0, 0]) {
+  const D = VDEF[v.type];
+  if (!D.ground) { out[0] = v.pitch; out[1] = v.roll; return out; }
+  const L = D.len * 0.45, W = D.half[0] * 0.9;
+  const fx = -Math.sin(v.yaw), fz = -Math.cos(v.yaw), rx = Math.cos(v.yaw), rz = -Math.sin(v.yaw);
+  const hf = map.heightAt(v.x + fx * L, v.z + fz * L), hb = map.heightAt(v.x - fx * L, v.z - fz * L);
+  const hr = map.heightAt(v.x + rx * W, v.z + rz * W), hl = map.heightAt(v.x - rx * W, v.z - rz * W);
+  out[0] = v.onGround ? Math.atan2(hf - hb, 2 * L) : clamp(v.vy * 0.03, -0.4, 0.4);
+  out[1] = v.onGround ? Math.atan2(hr - hl, 2 * W) : 0; // positive = right side raised (matches mat4.compose roll)
+  return out;
+}
+
+// Ray vs oriented vehicle hull. Returns {t, rear} or null.
+export function rayVehicle(ox, oy, oz, dx, dy, dz, maxT, vx, vy, vz, yaw, type) {
+  const D = VDEF[type];
+  const c = Math.cos(yaw), s = Math.sin(yaw);
+  const rx = ox - vx, ry = oy - (vy + D.cy), rz = oz - vz;
+  // local: x = dot(rel, right), z = dot(rel, fwd)
+  const lo = [rx * c - rz * s, ry, -rx * s - rz * c];
+  const ld = [dx * c - dz * s, dy, -dx * s - dz * c];
+  let tmin = 0, tmax = maxT;
+  for (let i = 0; i < 3; i++) {
+    const h = D.half[i];
+    if (Math.abs(ld[i]) < 1e-9) { if (lo[i] < -h || lo[i] > h) return null; continue; }
+    let t1 = (-h - lo[i]) / ld[i], t2 = (h - lo[i]) / ld[i];
+    if (t1 > t2) { const t = t1; t1 = t2; t2 = t; }
+    if (t1 > tmin) tmin = t1;
+    if (t2 < tmax) tmax = t2;
+    if (tmin > tmax) return null;
+  }
+  const hz = lo[2] + ld[2] * tmin;
+  return { t: tmin, rear: hz < -D.half[2] * 0.55 };
+}
+
+// distance from a point to the vehicle hull (approx, for explosions)
+export function distToVehicle(v, x, y, z) {
+  const D = VDEF[v.type];
+  const c = Math.cos(v.yaw), s = Math.sin(v.yaw);
+  const rx = x - v.x, ry = y - (v.y + D.cy), rz = z - v.z;
+  const l = [rx * c - rz * s, ry, -rx * s - rz * c];
+  let d2 = 0;
+  for (let i = 0; i < 3; i++) { const e = Math.max(0, Math.abs(l[i]) - D.half[i]); d2 += e * e; }
+  return Math.sqrt(d2);
+}
+
+// ---------- simulation ----------
+const tmp = [];
+const NEUTRAL = { buttons: 0, mx: 0, mz: 0, yaw: 0, pitch: 0 };
+
+function crushable(D, b) {
+  if (D.crush >= 2) return b.destructible || b.kind === KIND.TRUNK;
+  if (D.crush >= 1) return b.kind === KIND.CRATE;
+  return false;
+}
+
+function moveGround(v, map, dt, D, ev, speed) {
+  v.x += v.vx * dt; v.z += v.vz * dt;
+  const fx = -Math.sin(v.yaw), fz = -Math.cos(v.yaw);
+  const r = D.radius;
+  for (const oz of D.circles) {
+    const cx = v.x + fx * oz, cz = v.z + fz * oz;
+    const hits = map.queryBoxes(cx - r, v.y + 0.35, cz - r, cx + r, v.y + 2.2, cz + r, tmp).slice();
+    for (const b of hits) {
+      const px = clamp(cx, b.min[0], b.max[0]), pz = clamp(cz, b.min[2], b.max[2]);
+      let dx = cx - px, dz = cz - pz;
+      let d = Math.hypot(dx, dz);
+      if (d >= r) continue;
+      if (crushable(D, b) && Math.abs(speed) > 1.0) { if (!ev.crush.includes(b.id)) ev.crush.push(b.id); continue; }
+      if (d < 1e-6) { dx = cx - (b.min[0] + b.max[0]) / 2; dz = cz - (b.min[2] + b.max[2]) / 2; d = Math.hypot(dx, dz) || 1; }
+      const nx = dx / d, nz = dz / d;
+      const push = r - Math.min(d, r);
+      v.x += nx * push; v.z += nz * push;
+      const vn = v.vx * nx + v.vz * nz;
+      if (vn < 0) { v.vx -= vn * nx; v.vz -= vn * nz; ev.impact = Math.max(ev.impact, -vn); }
+    }
+  }
+  v.x = clamp(v.x, -PLAY_BOUND, PLAY_BOUND); v.z = clamp(v.z, -PLAY_BOUND, PLAY_BOUND);
+}
+
+function stepGround(v, inp, map, dt, env, ev, driven) {
+  const D = VDEF[v.type];
+  let fx = -Math.sin(v.yaw), fz = -Math.cos(v.yaw), rx = Math.cos(v.yaw), rz = -Math.sin(v.yaw);
+  let f = v.vx * fx + v.vz * fz, l = v.vx * rx + v.vz * rz;
+  const thr = driven ? clamp(inp.mz, -1, 1) : 0, steer = driven ? clamp(-inp.mx, -1, 1) : 0;
+  const boost = driven && (inp.buttons & BTN.SPRINT) && thr > 0 ? 1.18 : 1;
+  const inWater = v.y < WATER_LEVEL - 0.5;
+  const vmax = D.maxSpeed * boost * (inWater ? 0.45 : 1) * (1 - env.wet * D.mudLoss);
+  const target = thr >= 0 ? thr * vmax : thr * D.reverse;
+  if (v.onGround) {
+    if (thr !== 0) {
+      const a = (Math.abs(f) > 0.5 && Math.sign(target) !== Math.sign(f) ? D.brake : D.accel) * dt;
+      f += clamp(target - f, -a, a);
+    } else f *= Math.exp(-dt * 1.3);
+    const L = D.len * 0.5;
+    const hf = map.heightAt(v.x + fx * L, v.z + fz * L), hb = map.heightAt(v.x - fx * L, v.z - fz * L);
+    f -= ((hf - hb) / (2 * L)) * 9.8 * 0.5 * dt;
+    l *= Math.exp(-dt * D.grip * (1 - env.wet * 0.45));
+    const steerScale = D.tracked ? 1 : clamp(Math.abs(f) / 4, 0, 1) * (f < -0.2 ? -1 : 1);
+    v.yaw = wrapAngle(v.yaw + steer * D.turn * steerScale * dt);
+    fx = -Math.sin(v.yaw); fz = -Math.cos(v.yaw); rx = Math.cos(v.yaw); rz = -Math.sin(v.yaw);
+    v.vx = fx * f + rx * l; v.vz = fz * f + rz * l;
+  }
+  v.throttle = thr;
+  v.vy += -18 * dt;
+  moveGround(v, map, dt, D, ev, f);
+  v.y += v.vy * dt;
+  const g = map.heightAt(v.x, v.z);
+  if (v.y <= g) { if (v.vy < -9) ev.impact = Math.max(ev.impact, -v.vy * 0.6); v.y = g; v.vy = 0; v.onGround = 1; }
+  else if (v.onGround && v.vy <= 0 && v.y - g < 0.35) { v.y = g; v.vy = 0; }
+  else v.onGround = 0;
+}
+
+function stepHeli(v, inp, map, dt, ev, driven) {
+  const D = VDEF[VT.HELI];
+  let tvx = 0, tvz = 0, tvy = 0, tp = 0, tr = 0;
+  if (driven) {
+    v.yaw = wrapAngle(v.yaw + clamp(wrapAngle(inp.yaw - v.yaw), -D.turn * dt, D.turn * dt));
+    const fx = -Math.sin(v.yaw), fz = -Math.cos(v.yaw), rx = Math.cos(v.yaw), rz = -Math.sin(v.yaw);
+    const sp = inp.buttons & BTN.SPRINT ? D.maxSpeed * 1.25 : D.maxSpeed;
+    const mz = clamp(inp.mz, -1, 1), mx = clamp(inp.mx, -1, 1);
+    tvx = fx * mz * sp + rx * mx * 15; tvz = fz * mz * sp + rz * mx * 15;
+    tvy = (inp.buttons & BTN.JUMP ? 8 : 0) - (inp.buttons & BTN.CROUCH ? 8 : 0);
+    tp = -mz * 0.26; tr = -mx * 0.3;
+    if (v.onGround && tvy <= 0) { tvx = 0; tvz = 0; tp = 0; tr = 0; }
+  }
+  const k = 1 - Math.exp(-dt * 0.85);
+  v.vx += (tvx - v.vx) * k; v.vz += (tvz - v.vz) * k;
+  if (driven) v.vy += (tvy - v.vy) * (1 - Math.exp(-dt * 2.2));
+  else { v.vy -= 9.8 * dt; tr = Math.sin(v.y) * 0.2; }
+  v.pitch += (tp - v.pitch) * (1 - Math.exp(-dt * 3));
+  v.roll += (tr - v.roll) * (1 - Math.exp(-dt * 3));
+  v.throttle = driven ? 1 : 0;
+  v.x += v.vx * dt; v.y += v.vy * dt; v.z += v.vz * dt;
+  if (v.y > 140) { v.y = 140; if (v.vy > 0) v.vy = 0; }
+  // hull sphere vs structures
+  const r = D.radius, cy = v.y + D.cy;
+  const hits = map.queryBoxes(v.x - r, cy - r, v.z - r, v.x + r, cy + r, v.z + r, tmp).slice();
+  for (const b of hits) {
+    const px = clamp(v.x, b.min[0], b.max[0]), py = clamp(cy, b.min[1], b.max[1]), pz = clamp(v.z, b.min[2], b.max[2]);
+    let dx = v.x - px, dy = cy - py, dz = v.z - pz;
+    const d = Math.hypot(dx, dy, dz);
+    if (d >= r || d < 1e-6) continue;
+    dx /= d; dy /= d; dz /= d;
+    v.x += dx * (r - d); v.y += dy * (r - d); v.z += dz * (r - d);
+    const vn = v.vx * dx + v.vy * dy + v.vz * dz;
+    if (vn < 0) { v.vx -= vn * dx; v.vy -= vn * dy; v.vz -= vn * dz; ev.impact = Math.max(ev.impact, -vn); }
+  }
+  const g = map.heightAt(v.x, v.z);
+  if (v.y <= g) {
+    ev.impact = Math.max(ev.impact, -v.vy + Math.abs(v.pitch) * 20);
+    v.y = g; if (v.vy < 0) v.vy = 0; v.vx *= 0.9; v.vz *= 0.9; v.onGround = 1;
+  } else v.onGround = v.y - g < 0.05 ? 1 : 0;
+  v.x = clamp(v.x, -PLAY_BOUND, PLAY_BOUND); v.z = clamp(v.z, -PLAY_BOUND, PLAY_BOUND);
+}
+
+// Seat weapon state machine (aiming, cooldown, heat, magazines)
+export function stepSeat(v, seat, inp, dt, ev) {
+  const S = VDEF[v.type].seats[seat];
+  const st = v.w[seat];
+  if (st.cd > 0) st.cd -= dt;
+  if (!S || S.w < 0) return ev;
+  const W = VW[S.w];
+  if (v.type === VT.TANK && seat === 0) {
+    v.turret = wrapAngle(v.turret + clamp(wrapAngle(inp.yaw - v.turret), -1.05 * dt, 1.05 * dt));
+    v.gun += clamp(clamp(inp.pitch, -0.14, 0.32) - v.gun, -0.7 * dt, 0.7 * dt);
+  }
+  if (W.heat) { if (st.lock > 0) st.lock -= dt; else st.heat = Math.max(0, st.heat - W.cool * dt); }
+  if (W.mag && st.reload > 0) { st.reload -= dt; if (st.reload <= 0) { st.reload = 0; st.mag = W.mag; } }
+  const fire = (inp.buttons & BTN.FIRE) !== 0;
+  if (fire && st.cd <= 0 && !(st.lock > 0) && !(W.mag && st.reload > 0)) {
+    st.cd += W.interval;
+    if (st.cd < 0) st.cd = W.interval * 0.5;
+    if (W.heat) { st.heat += W.heat; if (st.heat >= 1) { st.heat = 1; st.lock = W.lock; } }
+    if (W.mag) { st.mag--; if (st.mag <= 0) st.reload = W.reload; }
+    st.alt ^= 1;
+    ev.fired = S.w; ev.seat = seat;
+  }
+  if (!fire && st.cd < 0) st.cd = 0;
+  return ev;
+}
+
+export function newVehEvent() { return { fired: -1, seat: 0, crush: [], impact: 0 }; }
+
+// Driver step: physics + driver weapon. env = { wet }
+export function stepVehicle(v, inp, map, dt, env, ev = newVehEvent()) {
+  if (!v.alive) return ev;
+  const driven = inp !== null;
+  const i = inp || NEUTRAL;
+  if (VDEF[v.type].ground) stepGround(v, i, map, dt, env, ev, driven);
+  else stepHeli(v, i, map, dt, ev, driven);
+  if (driven) stepSeat(v, 0, i, dt, ev);
+  return ev;
+}

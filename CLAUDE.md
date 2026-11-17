@@ -1,0 +1,40 @@
+# Battlefold — notes for Claude
+
+Battlefold is a browser multiplayer shooter in the style of Battlefield, delivered as a PWA. It has a Node server with authority over the game state, a hand-written WebGL2 client, and **zero npm dependencies**. Keep it that way unless asked: no bundler and no frameworks. The client loads plain ES modules straight from `/public/js` and `/shared`.
+
+## Commands
+- `npm start` runs the server on :8080. `DEV=1 npm start` serves files from disk with no cache, so you can edit and reload.
+- `npm test` runs node:test: server integration, infantry and tank prediction determinism, and a bot soak test.
+- `docker compose up -d --build` builds and runs the container.
+- Server env vars: `PORT BOTS MAX_PLAYERS SEED MAX_CONN_PER_IP TRUST_PROXY ALLOWED_ORIGINS DAY_MINUTES START_HOUR WEATHER`.
+
+## Layout
+- `shared/` runs **identically on server and client**:
+  - `map.js`: seeded terrain, buildings made of destructible blocks, trees and bushes, lamps, vehicle depots, spatial hash, raycasts, `deformCrater`.
+  - `sim.js`: infantry movement and weapons.
+  - `vehicles.js`: tank, jeep and helicopter physics, seats and weapons.
+  - `protocol.js`: the binary wire format (`PROTOCOL_VERSION` lives in `constants.js`).
+- `server/`:
+  - `ws.js`: RFC 6455.
+  - `game.js`: authoritative 60 Hz sim; 20 Hz snapshots plus a stream of events.
+  - `bots.js`: bots that send the same input packets a player would.
+  - `environment.js`: time of day, wind, weather and lightning.
+  - `index.js`: static hosting (brotli/gzip, generates the service worker) and the game loop.
+- `public/js/`:
+  - `main.js`: prediction and reconciliation, interpolation, event timeline, cameras.
+  - `renderer.js` and `shaders.js`: WebGL2 pipeline.
+  - `particles.js`, `models.js` (soldiers and vehicles built from boxes), `audio.js` (procedural WebAudio), `hud.js`, `input.js`, `net.js`.
+
+## Invariants (don't break these)
+- **Determinism:** anything that affects movement or physics must live in `shared/` and use the same inputs on both sides.
+  - Quantize inputs with `quantizeInput` before predicting.
+  - Physics wetness must be the quantized value that is broadcast.
+  - Crater positions are quantized to wire precision (1/64 m) before deforming.
+  - Clients apply craters and destruction in server event order, as soon as they arrive.
+- **Protocol:** when you change the wire format, bump `PROTOCOL_VERSION` and update both writer and reader. Old clients get kicked with a "reload" message.
+- **Visual timing:** world events (shots, explosions, destruction visuals) play on the interpolated timeline (`processEvents`). Personal events (hits, damage) play immediately.
+- **Tests:** after changing sim or netcode, run `npm test`. The prediction tests assert sub-centimetre agreement between client and server.
+- **Performance:** foliage is culled on the CPU every frame (`cullFoliage`). Keep the low quality preset light enough for phones.
+
+## Ideas on the roadmap
+Soldier classes (medic revive, support, engineer repair), prone, 3D spotting, delta-compressed snapshots and interest management, terrain LOD for bigger maps, map rotation, persistent stats, and a WebTransport/UDP path.

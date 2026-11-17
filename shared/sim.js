@@ -1,0 +1,222 @@
+// Shared player simulation (movement + weapon state machine).
+// The server runs this authoritatively; the client runs the exact same code for prediction
+// and replays un-acknowledged inputs after each snapshot (reconciliation).
+import { PLAYER, BTN, WEAPONS, GRENADE, SWITCH_TIME } from './constants.js';
+import { PLAY_BOUND, WATER_LEVEL } from './map.js';
+import { clamp, mulberry32, dirFromAngles } from './math.js';
+
+export function createPlayerState() {
+  return {
+    x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, yaw: 0, pitch: 0,
+    onGround: 0, crouch: 0, ads: 0, sprint: 0,
+    weapon: 0, mag: [WEAPONS[0].mag, WEAPONS[1].mag], reserve: [WEAPONS[0].reserve, WEAPONS[1].reserve],
+    cooldown: 0, reload: 0, switchT: 0, bloom: 0, grenades: GRENADE.count, nadeCd: 0,
+    trigHeld: 0, gHeld: 0, alive: 0, veh: -1, seat: 0,
+  };
+}
+
+export function resetLoadout(s) {
+  s.weapon = 0; s.mag[0] = WEAPONS[0].mag; s.mag[1] = WEAPONS[1].mag;
+  s.reserve[0] = WEAPONS[0].reserve; s.reserve[1] = WEAPONS[1].reserve;
+  s.cooldown = 0; s.reload = 0; s.switchT = 0; s.bloom = 0; s.grenades = GRENADE.count; s.nadeCd = 0;
+  s.vx = s.vy = s.vz = 0; s.crouch = 0; s.ads = 0; s.veh = -1; s.seat = 0;
+}
+
+const FIELDS = ['x', 'y', 'z', 'vx', 'vy', 'vz', 'yaw', 'pitch', 'onGround', 'crouch', 'ads', 'sprint', 'weapon', 'cooldown',
+  'reload', 'switchT', 'bloom', 'grenades', 'nadeCd', 'trigHeld', 'gHeld', 'alive', 'veh', 'seat'];
+export function copyPlayerState(dst, src) {
+  for (const f of FIELDS) dst[f] = src[f];
+  dst.mag[0] = src.mag[0]; dst.mag[1] = src.mag[1];
+  dst.reserve[0] = src.reserve[0]; dst.reserve[1] = src.reserve[1];
+  return dst;
+}
+
+export const playerHeight = (s) => (s.crouch ? PLAYER.crouchHeight : PLAYER.height);
+export const eyeHeight = (s) => (s.crouch ? PLAYER.crouchEye : PLAYER.eye);
+
+const tmp = [];
+const EPS = 1e-4;
+
+function blocked(map, x, y, z, h) {
+  const r = PLAYER.radius;
+  return map.queryBoxes(x - r, y, z - r, x + r, y + h, z + r, tmp).length > 0;
+}
+
+function moveAxis(s, map, axis, delta, h, allowStep) {
+  if (delta === 0) return;
+  const r = PLAYER.radius;
+  if (axis === 0) s.x += delta; else s.z += delta;
+  const found = map.queryBoxes(s.x - r, s.y + EPS, s.z - r, s.x + r, s.y + h, s.z + r, tmp);
+  if (!found.length) return;
+  const hits = found.slice();
+  // Try step-up over low obstacles (crates, rubble, stairs)
+  if (allowStep) {
+    let top = -Infinity;
+    for (const b of hits) top = Math.max(top, b.max[1]);
+    if (top - s.y <= PLAYER.stepHeight && !blocked(map, s.x, top + EPS, s.z, h)) { s.y = top; return; }
+  }
+  for (const b of hits) {
+    if (axis === 0) {
+      if (delta > 0) s.x = Math.min(s.x, b.min[0] - r - EPS); else s.x = Math.max(s.x, b.max[0] + r + EPS);
+    } else {
+      if (delta > 0) s.z = Math.min(s.z, b.min[2] - r - EPS); else s.z = Math.max(s.z, b.max[2] + r + EPS);
+    }
+  }
+  if (axis === 0) s.vx = 0; else s.vz = 0;
+}
+
+export function stepPlayer(s, inp, map, dt) {
+  const ev = { fired: -1, spread: 0, threw: false, reloaded: false, jumped: false, landed: 0 };
+  if (!s.alive) return ev;
+  const b = inp.buttons;
+  s.yaw = inp.yaw;
+  s.pitch = clamp(inp.pitch, -1.45, 1.45);
+  if (s.veh >= 0) { s.trigHeld = (b & BTN.FIRE) ? 1 : 0; s.gHeld = (b & BTN.GRENADE) ? 1 : 0; s.vx = s.vy = s.vz = 0; return ev; }
+
+  // --- stance ---
+  const wantCrouch = (b & BTN.CROUCH) !== 0;
+  if (wantCrouch) s.crouch = 1;
+  else if (s.crouch && !blocked(map, s.x, s.y + EPS, s.z, PLAYER.height)) s.crouch = 0;
+  const mx = clamp(inp.mx, -1, 1), mz = clamp(inp.mz, -1, 1);
+  s.ads = (b & BTN.ADS) && !s.switchT ? 1 : 0;
+  s.sprint = (b & BTN.SPRINT) && mz > 0.3 && !s.crouch && !s.ads && !(b & BTN.FIRE) && s.reload <= 0 ? 1 : 0;
+
+  // --- horizontal movement ---
+  let speed = s.crouch ? PLAYER.crouchSpeed : s.ads ? PLAYER.adsSpeed : s.sprint ? PLAYER.sprint : PLAYER.walk;
+  const inWater = s.y < WATER_LEVEL - 0.35;
+  if (inWater) speed *= 0.55;
+  const sy = Math.sin(s.yaw), cy = Math.cos(s.yaw);
+  // forward = (-sy, -cy), right = (cy, -sy)
+  let wx = -sy * mz + cy * mx, wz = -cy * mz - sy * mx;
+  const wl = Math.hypot(wx, wz);
+  if (wl > 1) { wx /= wl; wz /= wl; }
+  const tx = wx * speed, tz = wz * speed;
+  const acc = (s.onGround ? PLAYER.groundAccel : PLAYER.airAccel) * dt;
+  let ddx = tx - s.vx, ddz = tz - s.vz;
+  const dl = Math.hypot(ddx, ddz);
+  if (dl > acc) { ddx *= acc / dl; ddz *= acc / dl; }
+  s.vx += ddx; s.vz += ddz;
+
+  if ((b & BTN.JUMP) && s.onGround && !s.crouch) { s.vy = PLAYER.jump * (inWater ? 0.6 : 1); s.onGround = 0; ev.jumped = true; }
+  s.vy += PLAYER.gravity * dt;
+  if (s.vy < -40) s.vy = -40;
+
+  const h = playerHeight(s);
+  const wasGround = s.onGround;
+  // grounded step-ups, plus mantling onto low cover at the top of a jump
+  const canStep = wasGround || s.vy < 2.5;
+  moveAxis(s, map, 0, s.vx * dt, h, canStep);
+  moveAxis(s, map, 2, s.vz * dt, h, canStep);
+  s.x = clamp(s.x, -PLAY_BOUND, PLAY_BOUND);
+  s.z = clamp(s.z, -PLAY_BOUND, PLAY_BOUND);
+
+  // --- vertical ---
+  const prevVy = s.vy;
+  s.onGround = 0;
+  s.y += s.vy * dt;
+  const r = PLAYER.radius;
+  const hits = map.queryBoxes(s.x - r, s.y, s.z - r, s.x + r, s.y + h, s.z + r, tmp);
+  for (const bx of hits) {
+    if (s.vy <= 0 && bx.max[1] - s.y <= 0.6) { s.y = bx.max[1]; s.vy = 0; s.onGround = 1; }
+    else if (s.vy > 0) { s.y = Math.min(s.y, bx.min[1] - h - EPS); s.vy = 0; }
+  }
+  const g = map.heightAt(s.x, s.z);
+  if (s.y <= g) { s.y = g; if (s.vy < 0) s.vy = 0; s.onGround = 1; }
+  else if (wasGround && s.vy <= 0 && s.y - g < 0.4 && !s.onGround) {
+    // stick to ground walking downhill, unless standing on something
+    if (!map.queryBoxes(s.x - r, s.y - 0.45, s.z - r, s.x + r, s.y, s.z + r, tmp).length) { s.y = g; s.vy = 0; s.onGround = 1; }
+  }
+  if (!s.onGround && s.vy <= 0 && map.queryBoxes(s.x - r, s.y - 0.02, s.z - r, s.x + r, s.y, s.z + r, tmp).length) s.onGround = 1;
+  if (s.onGround && !wasGround) ev.landed = -prevVy;
+
+  // --- weapons ---
+  const W = WEAPONS[s.weapon];
+  if (s.cooldown > 0) s.cooldown -= dt;
+  s.bloom = Math.max(0, s.bloom - W.bloomDecay * dt);
+  if (inp.weapon !== s.weapon && (inp.weapon === 0 || inp.weapon === 1) && s.switchT <= 0) {
+    s.weapon = inp.weapon; s.switchT = SWITCH_TIME; s.reload = 0;
+  }
+  if (s.switchT > 0) { s.switchT -= dt; if (s.switchT < 0) s.switchT = 0; }
+  const Wc = WEAPONS[s.weapon];
+  const wi = s.weapon;
+  if (s.reload > 0) {
+    s.reload -= dt;
+    if (s.reload <= 0) {
+      s.reload = 0;
+      const take = Math.min(Wc.mag - s.mag[wi], s.reserve[wi]);
+      s.mag[wi] += take; s.reserve[wi] -= take; ev.reloaded = true;
+    }
+  }
+  if ((b & BTN.RELOAD) && s.reload <= 0 && s.switchT <= 0 && s.mag[wi] < Wc.mag && s.reserve[wi] > 0) s.reload = Wc.reload;
+
+  const fire = (b & BTN.FIRE) !== 0;
+  if (fire && s.switchT <= 0 && s.reload <= 0 && s.cooldown <= 0) {
+    if (s.mag[wi] > 0) {
+      if (Wc.auto || !s.trigHeld) {
+        s.mag[wi]--;
+        s.cooldown += Wc.interval;
+        if (s.cooldown < 0) s.cooldown = Wc.interval * 0.5;
+        const hs = Math.hypot(s.vx, s.vz) / PLAYER.walk;
+        ev.spread = (s.ads ? Wc.spreadAds : Wc.spreadHip) + Math.min(1, hs) * Wc.spreadMove * (s.ads ? 0.4 : 1) + s.bloom + (s.onGround ? 0 : 0.04);
+        if (s.crouch) ev.spread *= 0.75;
+        s.bloom = Math.min(Wc.bloomMax, s.bloom + Wc.bloom);
+        ev.fired = wi;
+      }
+    } else if (s.reserve[wi] > 0 && !s.trigHeld) s.reload = Wc.reload;
+  }
+  if (s.cooldown < 0 && !fire) s.cooldown = 0;
+  s.trigHeld = fire ? 1 : 0;
+
+  if (s.nadeCd > 0) s.nadeCd -= dt;
+  const gr = (b & BTN.GRENADE) !== 0;
+  if (gr && !s.gHeld && s.nadeCd <= 0 && s.grenades > 0 && s.switchT <= 0) {
+    s.grenades--; s.nadeCd = GRENADE.cooldown; ev.threw = true;
+  }
+  s.gHeld = gr ? 1 : 0;
+  return ev;
+}
+
+// Deterministic spread: same seed on client & server => same bullet direction.
+export function shotSeed(playerId, seq) {
+  return (Math.imul(seq, 2654435761) ^ Math.imul(playerId + 1, 40503)) >>> 0;
+}
+export function shotDirection(yaw, pitch, spread, seed, out = [0, 0, 0]) {
+  const rng = mulberry32(seed);
+  const a = rng() * Math.PI * 2;
+  const r = Math.sqrt(rng()) * spread;
+  return dirFromAngles(yaw + Math.cos(a) * r, pitch + Math.sin(a) * r, out);
+}
+
+// Hitboxes for a player at position (x,y,z) with stance; returns test against ray.
+// Returns {t, head} or null.
+export function rayPlayer(ox, oy, oz, dx, dy, dz, maxT, px, py, pz, crouch) {
+  const h = crouch ? PLAYER.crouchHeight : PLAYER.height;
+  const headY = py + (crouch ? PLAYER.crouchEye : PLAYER.eye);
+  const r = 0.3;
+  // head box
+  const tHead = rayBox(ox, oy, oz, dx, dy, dz, px - 0.15, headY - 0.14, pz - 0.15, px + 0.15, headY + 0.18, pz + 0.15, maxT);
+  const tBody = rayBox(ox, oy, oz, dx, dy, dz, px - r, py, pz - r, px + r, headY - 0.14, pz + r, maxT);
+  if (tHead >= 0 && (tBody < 0 || tHead <= tBody)) return { t: tHead, head: true };
+  if (tBody >= 0) return { t: tBody, head: false };
+  void h;
+  return null;
+}
+function rayBox(ox, oy, oz, dx, dy, dz, x0, y0, z0, x1, y1, z1, maxT) {
+  let tmin = 0, tmax = maxT;
+  const o = [ox, oy, oz], d = [dx, dy, dz], mn = [x0, y0, z0], mx = [x1, y1, z1];
+  for (let i = 0; i < 3; i++) {
+    if (Math.abs(d[i]) < 1e-9) { if (o[i] < mn[i] || o[i] > mx[i]) return -1; continue; }
+    let t1 = (mn[i] - o[i]) / d[i], t2 = (mx[i] - o[i]) / d[i];
+    if (t1 > t2) { const t = t1; t1 = t2; t2 = t; }
+    if (t1 > tmin) tmin = t1;
+    if (t2 < tmax) tmax = t2;
+    if (tmin > tmax) return -1;
+  }
+  return tmin;
+}
+
+export function weaponDamage(W, dist, head) {
+  const t = clamp((dist - W.nearRange) / (W.farRange - W.nearRange), 0, 1);
+  const d = W.dmgNear + (W.dmgFar - W.dmgNear) * t;
+  return Math.round(head ? d * W.headMul : d);
+}

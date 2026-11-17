@@ -1,0 +1,73 @@
+// Game-wide constants shared by client and server.
+export const PROTOCOL_VERSION = 4;
+export const TICK_RATE = 60;
+export const DT = 1 / TICK_RATE;
+export const SNAPSHOT_EVERY = 3; // ticks between snapshots -> 20 Hz
+export const MAX_PLAYERS = 32;
+export const LAG_COMP_MAX_TICKS = 18; // 300 ms rewind cap
+export const HISTORY_TICKS = 64;
+
+export const TEAM_NAMES = ['NORTH', 'SOUTH'];
+export const START_TICKETS = 250;
+export const RESPAWN_TIME = 5;
+export const ROUND_END_TIME = 15;
+
+export const PLAYER = {
+  radius: 0.34,
+  height: 1.8,
+  crouchHeight: 1.25,
+  eye: 1.62,
+  crouchEye: 1.1,
+  walk: 5.0,
+  sprint: 7.4,
+  crouchSpeed: 2.6,
+  adsSpeed: 3.0,
+  jump: 5.6,
+  gravity: -19,
+  groundAccel: 70,
+  airAccel: 12,
+  stepHeight: 0.55,
+  maxHealth: 100,
+  regenDelay: 6,
+  regenRate: 18,
+};
+
+// Input button bits
+export const BTN = {
+  JUMP: 1, SPRINT: 2, CROUCH: 4, FIRE: 8, ADS: 16, RELOAD: 32, GRENADE: 64, USE: 128, SEAT: 256,
+};
+
+export const WEAPON = { RIFLE: 0, LAUNCHER: 1 };
+
+export const WEAPONS = [
+  {
+    name: 'AR-7 Rifle', kind: 'hitscan', interval: 60 / 650, mag: 30, reserve: 180, reload: 2.1,
+    dmgNear: 25, dmgFar: 17, nearRange: 22, farRange: 70, range: 350, headMul: 2.0,
+    spreadHip: 0.03, spreadAds: 0.0035, spreadMove: 0.035, bloom: 0.007, bloomMax: 0.05, bloomDecay: 0.12,
+    recoil: 0.012, auto: true, blockDmg: 6,
+  },
+  {
+    name: 'RL-2 Launcher', kind: 'projectile', interval: 0.8, mag: 1, reserve: 4, reload: 2.8,
+    speed: 75, gravity: -3, radius: 6.5, dmg: 120, blockDmg: 260, blockRadius: 4.2, vehDmg: 280, crater: [3.2, 0.8],
+    spreadHip: 0.01, spreadAds: 0.002, spreadMove: 0.02, bloom: 0, bloomMax: 0, bloomDecay: 1,
+    recoil: 0.06, auto: false,
+  },
+];
+
+export const GRENADE = {
+  count: 2, cooldown: 1.0, speed: 17, fuse: 3.0, radius: 7.5, dmg: 125, blockDmg: 170, blockRadius: 3.6, vehDmg: 150, crater: [2.5, 0.45],
+  restitution: 0.35, gravity: -18,
+};
+
+export const PROJ = { ROCKET: 1, GRENADE: 2, SHELL: 3, HROCKET: 4 };
+// explosion visual classes
+export const BOOM = { ROCKET: 1, GRENADE: 2, SHELL: 3, VEHICLE: 4, HROCKET: 5 };
+// kill-feed weapon ids (0..1 infantry slots, 2 grenade, 3 world)
+export const KW = { RIFLE: 0, LAUNCHER: 1, GRENADE: 2, WORLD: 3, CANNON: 4, ROADKILL: 5, MG: 6, HROCKETS: 7, WRECK: 8 };
+export const KW_NAMES = ['AR-7', 'RL-2', 'GRENADE', '✝', 'CANNON', 'ROADKILL', 'MG', 'ROCKETS', 'WRECK'];
+export const SWITCH_TIME = 0.45;
+
+export const FLAG = { radius: 12, rate: 0.12, maxMul: 3 };
+
+// Environment defaults (server may override via env vars)
+export const ENV = { dayMinutes: 24, startHour: 15.5 };
