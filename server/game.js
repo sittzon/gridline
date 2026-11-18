@@ -4,7 +4,7 @@ import {
   TICK_RATE, DT, SNAPSHOT_EVERY, MAX_PLAYERS, LAG_COMP_MAX_TICKS, HISTORY_TICKS, START_TICKETS,
   RESPAWN_TIME, ROUND_END_TIME, PLAYER, WEAPONS, GRENADE, PROJ, FLAG, PROTOCOL_VERSION, BTN, BOOM, KW, CLASS, ABILITY, SQUAD_SPAWN,
 } from '../shared/constants.js';
-import { createMap, damageBoxesInRadius, damageBox, destroyBox, settleStructures, resetMap, deformCrater, KIND } from '../shared/map.js';
+import { createMap, damageBoxesInRadius, damageBox, destroyBox, settleStructures, resetMap, deformCrater, KIND, PLAY_BOUND } from '../shared/map.js';
 import {
   createPlayerState, resetLoadout, stepPlayer, shotDirection, shotSeed, rayPlayer, weaponDamage, eyeHeight, playerHeight, stanceOf,
 } from '../shared/sim.js';
@@ -460,6 +460,7 @@ export class Game {
     for (const v of this.vehicles) {
       const D = VDEF[v.type];
       if (!v.alive) {
+        if (!v.hidden) this.stepWreck(v);
         if (!v.hidden && this.tick >= v.wreckUntil) v.hidden = 1;
         if (this.tick >= v.respawnTick) this.vehicles[v.id] = this.makeVehicle(v.id, v.spawn);
         continue;
@@ -558,7 +559,7 @@ export class Game {
   }
 
   destroyVehicle(v, attacker) {
-    v.alive = 0; v.hp = 0;
+    v.alive = 0; v.hp = 0; v.wreckLanded = false; v.crashBy = attacker ? attacker.id : -1;
     v.wreckUntil = this.tick + 12 * TICK_RATE;
     v.respawnTick = this.tick + VDEF[v.type].respawn * TICK_RATE;
     this.evAll().u8(E.VDESTROY).u8(v.id).u8(attacker ? attacker.id : 255);
@@ -569,6 +570,26 @@ export class Game {
     }
     if (attacker && attacker.team !== v.team) attacker.score += 300;
     this.explode(v.x, v.y + 1.2, v.z, BOOM.VEHICLE, 8, 95, 220, 4, attacker ? attacker.id : -1, KW.WRECK, [3.6, 0.7], 120, v.id);
+  }
+
+  // a wreck keeps its momentum and falls until it lands (a helicopter shot down mid-air spins in and blows up on impact)
+  stepWreck(v) {
+    const g = this.map.groundAt(v.x, v.z, v.y + 0.5);
+    if (v.y <= g + 0.02 && v.vy <= 0) { v.y = g; v.vy = 0; v.vx = 0; v.vz = 0; v.wreckLanded = true; return; }   // resting (re-settles if a crater opens under it)
+    const heli = v.type === VT.HELI;
+    v.vy -= (heli ? 13 : 18) * DT;
+    const drag = 1 - DT * (heli ? 0.4 : 0.8);
+    v.vx *= drag; v.vz *= drag;
+    v.x = clamp(v.x + v.vx * DT, -PLAY_BOUND, PLAY_BOUND); v.z = clamp(v.z + v.vz * DT, -PLAY_BOUND, PLAY_BOUND);
+    v.y += v.vy * DT;
+    if (heli) { v.yaw = wrapAngle(v.yaw + DT * 2.6); v.roll += (0.5 - v.roll) * DT * 1.5; v.pitch += (-0.3 - v.pitch) * DT; }
+    const g2 = this.map.groundAt(v.x, v.z, v.y + 0.5);
+    if (v.y <= g2) {
+      const impact = v.wreckLanded ? 0 : -v.vy;
+      v.y = g2; v.vy = 0; v.vx = 0; v.vz = 0; v.wreckLanded = true; v.pitch = 0; v.roll = heli ? 0.35 : 0;
+      if (heli && impact > 6) this.explode(v.x, v.y + 1.0, v.z, BOOM.VEHICLE, 7, 90, 200, 3.5, v.crashBy, KW.WRECK, [3.2, 0.6], 110, v.id);   // crash
+      v.wreckUntil = Math.max(v.wreckUntil, this.tick + 8 * TICK_RATE);   // stays visible a while after it comes down
+    }
   }
 
   vehicleFire(p, v, seat, wid, inp) {

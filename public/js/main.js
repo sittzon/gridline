@@ -820,7 +820,8 @@ function processEvents(renderTick) {
       const rv = G.vehicles.get(e.vid);
       if (rv) {
         rv.destroyedAt = G.time;
-        addPlume(rv.x, rv.y + (rv.type === VT.HELI ? 0.8 : 1.2), rv.z, 70 + Math.random() * 40, rv.type === VT.JEEP ? 0.8 : 1.1);
+        if (rv.type === VT.HELI) rv.plumeOnLanding = true;   // shot down: it burns where it comes down, not where it was hit
+        else addPlume(rv.x, rv.y + 1.2, rv.z, 70 + Math.random() * 40, rv.type === VT.JEEP ? 0.8 : 1.1);
       }
     } else if (e.type === E.THROW) {
       const rp = G.remote.get(e.id);
@@ -1580,6 +1581,11 @@ function writeVehicles(dt, night, lights) {
     rv.lights = night > 0.4 && (rv.occ & 1);
     writeVehicle(dyn, rv);
     const dist = Math.hypot(rv.x - eye[0], rv.z - eye[2]);
+    if (!rv.alive && rv.plumeOnLanding) {   // a downed helicopter: fire and smoke trail while it falls, then a plume where it lands
+      const g = map.groundAt(rv.x, rv.z, rv.y + 0.5);
+      if (rv.y - g > 0.4) { if (dist < 300) { fx.fire(rv.x, rv.y + 1.2, rv.z, 0.7, dt, dist < 120); fx.damageSmoke(rv.x, rv.y + 1.6, rv.z, 1); } }
+      else { rv.plumeOnLanding = false; addPlume(rv.x, rv.y + 0.8, rv.z, 70 + Math.random() * 40, 1.1); }
+    }
     if (!rv.alive) continue;   // wreck fires are timed plumes (see battleAmbience)
     { const hpK = rv.hp !== undefined ? 1 - rv.hp : 0;   // hp arrives as 0..1; damaged but not burning: dark smoke from the engine
       if (!rv.burning && hpK > 0.45 && dist < 160 && Math.random() < dt * (2 + hpK * 6)) {

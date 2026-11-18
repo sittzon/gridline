@@ -316,3 +316,19 @@ test('parked vehicles stay put, even on a slope', async () => {
   for (let i = 0; i < 60 * 10; i++) game.update();
   assert.ok(Math.hypot(j.x - spot[0], j.z - spot[1]) < 0.05, 'jeep holds on a slope');
 });
+
+test('a helicopter destroyed in the air falls, crashes and stays on the ground', async () => {
+  const { VT, VDEF } = await import('../shared/vehicles.js');
+  const game = new Game({ bots: 0, log: () => {} });
+  const h = game.vehicles.find((v) => v.type === VT.HELI);
+  h.y += 40; h.vx = 12; h.onGround = 0;
+  const x0 = h.x;
+  game.damageVehicle(h, VDEF[VT.HELI].hp * 2, null, 0, true);
+  assert.ok(!h.alive);
+  let crashed = false;
+  for (let i = 0; i < 60 * 6; i++) { const n = game.map.craters.length; game.update(); if (game.map.craters.length > n) crashed = true; }
+  const g = game.map.groundAt(h.x, h.z, h.y + 0.5);
+  assert.ok(Math.abs(h.y - g) < 0.05, `wreck rests on the ground (y ${h.y.toFixed(2)}, ground ${g.toFixed(2)})`);
+  assert.ok(h.x > x0 + 3, 'it keeps some of its momentum as it falls');
+  assert.ok(crashed, 'it blows up on impact (crater)');
+});
