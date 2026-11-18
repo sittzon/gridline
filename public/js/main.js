@@ -532,6 +532,9 @@ function buildExtraStatic() {
       put(0, b.max[1] - 0.15, w, 0.3, (seg + 0.04) / Math.cos(pitch), [0.34, 0.26, 0.18], MAT.TIMBER);   // deck planks
       put(0, b.max[1] - 0.42, w * 0.7, 0.24, seg + 0.04, [0.24, 0.18, 0.12], MAT.TIMBER);                 // stringer beams below
       for (const sd of [-1, 1]) {
+        // each side's rail is drawn while its collider stands (which side is which depends on the heading)
+        const rid = b.rails && b.rails.find((r) => { const rb = map.boxes[r], mx = (rb.min[0] + rb.max[0]) / 2 - c[0], mz = (rb.min[2] + rb.max[2]) / 2 - c[1]; return (mx * rx + mz * rz) * sd > 0; });
+        if (rid !== undefined && !G.visAlive[rid]) continue;
         put(sd * (w / 2 - 0.08), b.max[1] + 0.85, 0.09, 0.09, (seg + 0.04) / Math.cos(pitch), [0.3, 0.22, 0.15], MAT.TIMBER);   // handrail
         if (k % 2 === 0) put(sd * (w / 2 - 0.08), b.max[1] + 0.45, 0.1, 0.9, 0.1, [0.28, 0.2, 0.14], MAT.TIMBER, 0);   // post
       }

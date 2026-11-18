@@ -177,6 +177,14 @@ export function createMap(seed = 1337) {
         const id = addBox(x0, top - BRIDGE_DECK, z0, x1, top, z1, KIND.BRIDGE, 240);
         boxes[id].u = [um, vm]; boxes[id].alongX = alongX; boxes[id].k = k;
         bridge.deck.push(id);
+        // railings: solid 1 m barriers along both edges of the section (they rest on it and fall with it)
+        const rt = 0.12 + Math.abs(slope * step) * 0.5, reach = (ROAD_HALF + 0.25) * Math.hypot(1, slope);
+        for (const sd of [-1, 1]) {
+          const e = vm + sd * reach, r0 = sd < 0 ? e - 0.04 : e - rt + 0.04, r1 = r0 + rt;
+          const [rx0, rx1, rz0, rz1] = alongX ? [Math.min(u0, u1), Math.max(u0, u1), r0, r1] : [r0, r1, Math.min(u0, u1), Math.max(u0, u1)];
+          const rid = addBox(rx0, top, rz0, rx1, top + 1.0, rz1, KIND.BRIDGE, 80);
+          boxes[rid].rail = true; (boxes[id].rails || (boxes[id].rails = [])).push(rid);   // [left, right] of the heading
+        }
         const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, g = heightAt(cx, cz);
         if (k % 3 === 1 && g + 0.15 < top - BRIDGE_DECK) {   // pier down to the riverbed under every third section that isn't on the bank
           const pid = addBox(cx - 0.4, g - 0.6, cz - 0.4, cx + 0.4, top - BRIDGE_DECK, cz + 0.4, KIND.BRIDGE, 420);
@@ -717,7 +725,7 @@ export function createMap(seed = 1337) {
     let g = heightAt(x, z);
     if (!bridges.length || y < g - 0.5) return g;
     for (const b of queryBoxes(x - 0.02, y - 3, z - 0.02, x + 0.02, y + 0.9, z + 0.02, gTmp)) {
-      if (b.kind === KIND.BRIDGE && !b.pier && b.max[1] > g && b.max[1] <= y + 0.9) g = b.max[1];
+      if (b.kind === KIND.BRIDGE && !b.pier && !b.rail && b.max[1] > g && b.max[1] <= y + 0.9) g = b.max[1];
     }
     return g;
   }

@@ -334,3 +334,20 @@ test('a helicopter destroyed in the air falls, crashes and stays on the ground',
   assert.ok(h.x > x0 + 3, 'it keeps some of its momentum as it falls');
   assert.ok(crashed, 'it blows up on impact (crater)');
 });
+
+test('bridge railings stop a soldier walking off the side', async () => {
+  const { createPlayerState, stepPlayer } = await import('../shared/sim.js');
+  const m = createMap(1337);
+  const br = m.bridges.reduce((a, b) => (b.deck.length > a.deck.length ? b : a));
+  const d = m.boxes[br.deck[Math.floor(br.deck.length / 2)]];
+  assert.ok(d.rails && d.rails.length === 2, 'each deck section has two railings');
+  const cx = (d.min[0] + d.max[0]) / 2, cz = (d.min[2] + d.max[2]) / 2;
+  const dx = br.b[0] - br.a[0], dz = br.b[1] - br.a[1], l = Math.hypot(dx, dz);
+  for (const side of [-1, 1]) {
+    const s = createPlayerState(); s.alive = 1; s.x = cx; s.z = cz; s.y = d.max[1];
+    const nx = (-dz / l) * side, nz = (dx / l) * side;   // walk straight at the edge
+    const yaw = Math.atan2(-nx, -nz);
+    for (let i = 0; i < 180; i++) stepPlayer(s, { buttons: 0, weapon: 0, yaw, pitch: 0, mx: 0, mz: 1 }, m, 1 / 60);
+    assert.ok(s.y > d.max[1] - 0.3, `stays on the deck walking ${side < 0 ? 'left' : 'right'} (y ${s.y.toFixed(2)} vs deck ${d.max[1].toFixed(2)})`);
+  }
+});
