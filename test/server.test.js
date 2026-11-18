@@ -18,7 +18,7 @@ before(async () => {
 });
 after(() => proc.kill('SIGTERM'));
 
-function connect(token = '', name = 'Tester') {
+function connect(token = '', name = 'Tester', flags = 0) {
   return new Promise((resolve, reject) => {
     const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws`);
     ws.binaryType = 'arraybuffer';
@@ -36,7 +36,7 @@ function connect(token = '', name = 'Tester') {
       return new Promise((res, rej) => { waiters.push({ type, res }); setTimeout(() => rej(new Error('timeout waiting ' + type)), ms); });
     };
     ws.onopen = () => {
-      const w = new Writer(); w.u8(C.HELLO).u16(PROTOCOL_VERSION).str(token).str(name);
+      const w = new Writer(); w.u8(C.HELLO).u16(PROTOCOL_VERSION).str(token).str(name).u8(flags);
       ws.send(w.bytes());
       resolve(ws);
     };
@@ -86,6 +86,24 @@ test('handshake, inputs acked, snapshot self-state, ping', async () => {
   const wm2 = await ws2.next(S.WELCOME);
   assert.equal(wm2.r.u8(), id);
   ws2.close();
+});
+
+test('title-screen viewer gets snapshots but takes no slot and cannot act', async () => {
+  const before = await (await fetch(`http://127.0.0.1:${PORT}/api/status`)).json();
+  const ws = await connect('', '', 1);
+  const wm = await ws.next(S.WELCOME);
+  assert.equal(wm.r.u8(), 255);
+  ws.send(new Writer().u8(C.SPAWN).u8(255).bytes());   // ignored
+  await new Promise((r) => setTimeout(r, 400));
+  const sm = await ws.next(S.SNAPSHOT);
+  sm.r.u32(); sm.r.u32(); assert.equal(sm.r.u8(), 255);
+  const self = createPlayerState(); readSelf(sm.r, self);
+  assert.equal(self.alive, 0);
+  const now = await (await fetch(`http://127.0.0.1:${PORT}/api/status`)).json();
+  assert.equal(now.players, before.players); assert.equal(now.humans, before.humans);
+  ws.send(new Writer().u8(C.PING).f64(7).u16(0).bytes());
+  assert.equal((await ws.next(S.PONG)).r.f64(), 7);
+  ws.close();
 });
 
 test('malformed message closes connection', async () => {

@@ -18,6 +18,7 @@ import { BotBrain } from './bots.js';
 import { Environment } from './environment.js';
 import { randomBytes } from 'node:crypto';
 
+const MAX_SPECTATORS = 32;   // title-screen viewers watching the battle
 const NEUTRAL_INPUT = { seq: 0, buttons: 0, yaw: 0, pitch: 0, mx: 0, mz: 0, weapon: 0, renderTick: 0 };
 const BOT_NAMES = ['Viper', 'Rook', 'Atlas', 'Kestrel', 'Nomad', 'Grim', 'Hex', 'Echo', 'Talon', 'Mako', 'Brick', 'Saber',
   'Jinx', 'Onyx', 'Raven', 'Dune', 'Flint', 'Ghost', 'Bishop', 'Cobra', 'Sparrow', 'Tank', 'Vega', 'Wolf', 'Zulu', 'Rex',
@@ -64,6 +65,7 @@ export class Game {
     this.tick = 0;
     this.lastTickTime = performance.now();
     this.players = new Map();
+    this.spectators = new Set();   // title-screen viewers: snapshots and world events only, not in the battle
     this.projectiles = [];
     this.projId = 1;
     this.flags = this.map.flags.map(() => ({ owner: -1, cap: 0 }));
@@ -156,13 +158,14 @@ export class Game {
         const type = r.u8();
         if (!player) {
           if (type !== C.HELLO) return ws.close(4001, 'expected hello');
-          const ver = r.u16(), token = r.str(), rawName = r.str();
+          const ver = r.u16(), token = r.str(), rawName = r.str(), flags = r.left ? r.u8() : 0;
           if (ver !== PROTOCOL_VERSION) { this.sendKick(ws, 'Client out of date — reload the page'); return; }
-          player = this.attach(ws, token, rawName, ip);
+          player = flags & 1 ? this.attachSpectator(ws, ip) : this.attach(ws, token, rawName, ip);
           clearTimeout(helloTimer);
           return;
         }
         if (--player.msgBudget < 0) { this.log(`[net] rate limit kick ${player.name} (${ip})`); return ws.close(4008, 'rate limit'); }
+        if (player.spectator) { if (type === C.PING) this.onMessage(player, type, r); return; }   // a viewer can only ping
         this.onMessage(player, type, r);
       } catch (e) {
         this.log(`[net] bad message from ${player ? player.name : ip}: ${e.message}`);
@@ -171,6 +174,7 @@ export class Game {
     });
     ws.on('close', () => {
       clearTimeout(helloTimer);
+      if (player?.spectator) { this.spectators.delete(player); return; }
       if (player && player.conn === ws) {
         player.conn = null;
         player.disconnectedAt = Date.now();
@@ -208,6 +212,17 @@ export class Game {
     p.conn = ws;
     p.disconnectedAt = 0;
     p.inputs.length = 0;
+    this.sendWelcome(p);
+    return p;
+  }
+
+  // A title-screen viewer: gets the welcome (map, craters, wreckage), snapshots and world events like a dead
+  // player would, but has no team, no slot and no say. Id 255 is never a player's.
+  attachSpectator(ws, ip) {
+    if (this.spectators.size >= MAX_SPECTATORS) { this.sendKick(ws, 'Too many viewers'); return null; }
+    const p = new Player(255, '', 0, '');
+    p.spectator = true; p.conn = ws; p.respawnTick = this.tick;
+    this.spectators.add(p);
     this.sendWelcome(p);
     return p;
   }
@@ -301,6 +316,7 @@ export class Game {
     const strike = this.env.update(DT);
     if (strike) this.evAll().u8(E.LIGHTNING).pos(strike.x).pos(strike.z).u8(strike.seed);
 
+    if (this.tick % TICK_RATE === 0) for (const v of this.spectators) v.msgBudget = 200;
     for (const p of this.players.values()) {
       if (!p.bot && !p.conn && p.disconnectedAt && now - p.disconnectedAt > 30000) {
         this.log(`[net] ${p.name} timed out`);
@@ -1032,7 +1048,7 @@ export class Game {
     this.vehicles = this.map.vehicleSpawns.map((sp, i) => this.makeVehicle(i, sp));
     this.evAll().u8(E.RESET);
     this.evAll().u8(E.ROUND).u8(0).i8(-1);
-    if (newMap) for (const p of this.players.values()) if (!p.bot && p.conn && p.conn.open !== false) { try { this.sendWelcome(p); } catch { /* socket gone */ } }   // clients reload onto the new map
+    if (newMap) for (const p of [...this.players.values(), ...this.spectators]) if (!p.bot && p.conn && p.conn.open !== false) { try { this.sendWelcome(p); } catch { /* socket gone */ } }   // clients reload onto the new map
     this.log(`[game] new round${newMap ? ` on map ${this.seed}` : ''}`);
   }
 
@@ -1074,7 +1090,7 @@ export class Game {
 
     const global = this.ev.bytes();
     const w = new Writer(1024);
-    for (const p of this.players.values()) {
+    for (const p of [...this.players.values(), ...this.spectators]) {
       const ws = p.conn;
       if (!ws || !ws.open) { p.ev.reset(); p.evCount = 0; continue; }
       if (ws.bufferedAmount > 4 * 1024 * 1024) { ws.terminate(); continue; }
@@ -1115,7 +1131,7 @@ export class Game {
     return {
       seed: this.seed, players: this.players.size, humans: this.humans(), tick: this.tick, tickets: this.tickets,
       flags: this.flags.map((f) => f.owner), uptime: Math.round(process.uptime()), version: PROTOCOL_VERSION,
-      time: Math.round(e.time * 10) / 10, rain: Math.round(e.rain * 100) / 100, wind: Math.round(e.windSpeed * 10) / 10,
+      time: Math.round(e.time * 10) / 10, rain: Math.round(e.rain * 100) / 100, cloud: Math.round(e.cloud * 100) / 100, wind: Math.round(e.windSpeed * 10) / 10,
       vehicles: this.vehicles.filter((v) => v.alive).length,
     };
   }

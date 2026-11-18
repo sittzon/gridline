@@ -168,6 +168,7 @@ const net = new Net({
   },
   welcome(w) {
     if (map && G.seed !== w.seed) {   // map rotation: the server moved on to a new battlefield; reload onto it and rejoin
+      if (w.spectate) { try { sessionStorage.setItem('bf.seed', String(w.seed)); } catch { /* fine */ } location.reload(); return; }
       try { sessionStorage.setItem('bf.autojoin', '1'); sessionStorage.setItem('bf.seed', String(w.seed)); } catch { /* storage blocked: the player rejoins by hand */ }
       $('#menuMsg').textContent = 'Loading the next battlefield…';
       location.reload();
@@ -190,8 +191,10 @@ const net = new Net({
     G.predVeh = null;
     if (!G.inGame) { G.flags.forEach((f) => { f.owner = -1; f.cap = 0; }); fx.clearDebris(); fx.free.push(...fx.p.splice(0)); }
     clearDecals();
-    G.inGame = true;
     G.deathCam = 0;
+    if (w.spectate) { G.spectating = true; G.spec = null; return; }   // title screen: watch, stay on the menu
+    G.spectating = false;
+    G.inGame = true;
     if (settings.botSkillDirty && !w.botSkillLocked) { net.sendBotSkill(settings.botSkill); settings.botSkillDirty = false; }
     else { settings.botSkill = Math.round(w.botSkill * 100); $('#botSkill').value = settings.botSkill; }
     $('#botSkill').disabled = w.botSkillLocked;
@@ -216,6 +219,7 @@ const net = new Net({
   },
   disconnected() { G.pending.length = 0; },
   kicked(reason, retry) {
+    if (!G.inGame && net.spectate) { G.spectating = false; return; }   // the title screen just goes back to its own scenery
     hud.setConn(reason);
     if (!retry) { $('#menu').hidden = false; $('#menuMsg').textContent = reason; hud.show(false); G.inGame = false; document.exitPointerLock?.(); }
   },
@@ -733,6 +737,9 @@ function reconcile(ack) {
     G.visOff = [0, 0, 0];
     G.alive = true; G.deployRequested = false; G.deathCam = 0; G.spawnT = G.revived ? SPAWN_DUR : 0;   // starts the drop from the overview (not after a revive)
     G.revived = false;
+    // a fresh soldier stands up, hip-firing: no crouch/prone toggle or aim latch carried over from the last life
+    input.crouchToggle = input.proneToggle = input.adsLatch = false; input.mouse.r = false;
+    G.adsT = 0; G.adsV = 0;
     onSpawned();
     if (!input.locked && document.activeElement !== hud.el.chatInput) input.requestLock();   // back in the fight: grab the mouse (the Deploy click still counts as a user gesture)
     hud.showDeploy(false);
@@ -769,6 +776,7 @@ function reconcile(ack) {
   G.alive = true;
 }
 
+const DEATH_EXTRA = 0.7;   // s: how much longer the first-person collapse takes (the whole death cam shifts by this)
 function onSelfDeath() {
   G.deathCam = 0.0001;
   const ds = G.pred;
@@ -785,7 +793,7 @@ function onSelfDeath() {
   input.adsLatch = false;
   // the mouse stays captured through the death cam and the deploy screen (the game's pointer works the deploy map),
   // so respawning needs no new capture: Safari would show its "pointer is hidden" banner for each one
-  setTimeout(() => { if (!G.pred.alive && G.inGame) hud.showDeploy(true); }, G.killer >= 0 && G.killer !== G.myId ? 4000 : 2400);   // as the death cam reaches the overview
+  setTimeout(() => { if (!G.pred.alive && G.inGame) hud.showDeploy(true); }, (G.killer >= 0 && G.killer !== G.myId ? 4000 : 2400) + DEATH_EXTRA * 1000);   // as the death cam reaches the overview
 }
 
 // ---------------- events ----------------
@@ -1032,12 +1040,14 @@ function clientTick(renderTick) {
   // tank MG gunner: the view stops where the gun stops depressing (it can't fire into its own hull)
   if (G.pred.veh >= 0 && G.pred.seat === 1 && G.predVeh && G.predVeh.type === VT.TANK) input.pitch = Math.max(input.pitch, TANK_MG_MIN_PITCH);
   const smp = input.sample();
-  const chatting = document.activeElement === hud.el.chatInput;
-  const buttons = G.phase !== 0 || chatting ? 0 : smp.buttons;
+  // typing, or still climbing into a vehicle (the enter animation): no driving, flying or firing until it's done.
+  // Zeroing the sent input keeps prediction exact; the server just sees a driver who isn't pressing anything yet.
+  const frozen = document.activeElement === hud.el.chatInput || (G.camTrans?.kind === 'enter' && G.pred.veh >= 0);
+  const buttons = G.phase !== 0 || frozen ? 0 : smp.buttons;
   // dry gun: pulling the trigger with nothing left in it (or in reserve) draws the knife
   { const s0 = G.pred, w0 = input.weapon;
     if ((buttons & BTN.FIRE) && w0 !== 2 && s0.veh < 0 && s0.weapon === w0 && s0.switchT <= 0 && s0.reload <= 0 && s0.mag[w0] === 0 && s0.reserve[w0] === 0) input.weapon = 2; }
-  const inp = quantizeInput({ seq: ++G.seq, buttons, yaw: input.yaw, pitch: input.pitch, mx: chatting ? 0 : smp.mx, mz: chatting ? 0 : smp.mz, weapon: input.weapon, renderTick });
+  const inp = quantizeInput({ seq: ++G.seq, buttons, yaw: input.yaw, pitch: input.pitch, mx: frozen ? 0 : smp.mx, mz: frozen ? 0 : smp.mz, weapon: input.weapon, renderTick });
   copyPlayerState(G.prev, G.pred);
   const ev = stepPlayer(G.pred, inp, map, DT);
   let vev = null;
@@ -1238,11 +1248,12 @@ function frame(now) {
   lastFrame = now;
   if (!map) return;
   G.frame++;
-  if (!G.inGame) { renderMenu(dt); return; }
+  const spectating = !G.inGame && G.spectating && net.state !== 'idle' && (net.snaps.length > 1 || !!G.snapA);   // title screen watching the live battle (keeps rolling while Deploy reconnects)
+  if (!G.inGame && !spectating) { renderMenu(dt); return; }
   G.time += dt;
   input.adsAmount = G.adsT;
   input.pollGamepad(dt);
-  handleUiKeys();
+  if (!spectating) handleUiKeys();
   const perfT0 = performance.now();
 
   const renderTick = net.serverTick() - net.interpDelay();
@@ -1250,7 +1261,7 @@ function frame(now) {
     G.acc += dt;
     if (G.acc > 0.25) G.acc = 0.25;
     while (G.acc >= DT) { G.acc -= DT; clientTick(renderTick); }
-    if (G.outbox.length) { net.sendInputs(G.outbox); G.outbox.length = 0; }
+    if (G.outbox.length) { if (!spectating) net.sendInputs(G.outbox); G.outbox.length = 0; }
   }
   const k = Math.exp(-dt * 12);
   for (let i = 0; i < 3; i++) { G.visOff[i] *= k; G.vehVisOff[i] *= Math.exp(-dt * 8); }
@@ -1324,7 +1335,9 @@ function frame(now) {
     // death cam: hit jolt -> knocked back -> collapse sideways with a bounce -> find the killer and zoom in on them
     // -> pull out and up to the battlefield overview the deploy screen is drawn over
     G.deathCam += dt;
-    const T = G.deathCam, D = G.death || (G.death = { x: s.x, y: s.y, z: s.z, yaw: input.yaw, pitch: input.pitch, yaw0: input.yaw, side: 1 });
+    // the collapse (hit -> on the ground, 0.68 s of script time) plays out over 0.68 + DEATH_EXTRA s; everything after
+    // it runs at normal speed, just later
+    const FALL = 0.68, T = G.deathCam < FALL + DEATH_EXTRA ? G.deathCam * FALL / (FALL + DEATH_EXTRA) : G.deathCam - DEATH_EXTRA, D = G.death || (G.death = { x: s.x, y: s.y, z: s.z, yaw: input.yaw, pitch: input.pitch, yaw0: input.yaw, side: 1 });
     const sm = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
     const killer = G.killer !== G.myId ? G.remote.get(G.killer) : null;
     let ax = Math.sin(D.yaw0), az = Math.cos(D.yaw0);                  // knocked back away from the killer (else backwards)
@@ -1374,6 +1387,7 @@ function frame(now) {
     const S = inVeh.susp;
     if (S && inVeh.type === VT.JEEP) { eye = [eye[0], eye[1] + S.h * 0.7, eye[2]]; pitch += S.p * 0.35; roll += S.r * 0.4; }
   }
+  if (spectating) { const c = spectateCam(dt); eye = c.pos; yaw = c.yaw; pitch = c.pitch; roll = 0; deathFov = c.fov; G.overhead = 0; }
   // ---- deploy: dive from the battlefield overview down to the spawn point and into the soldier's eyes ----
   // One eased progress value drives everything (zero speed at both ends). Altitude falls along a log curve, so the
   // apparent speed stays even from 500 m down to head height, and the camera closes in on the spawn point in step
@@ -1493,7 +1507,7 @@ function frame(now) {
   if (window.BF?.debugVehicles) for (const d of window.BF.debugVehicles) writeVehicle(dyn, d);
   if (inVeh) writeRider({ id: G.myId, veh: s.veh, seat: s.seat, team: G.team, alive: 1 }, input.yaw, input.pitch);
   // own body, once the death cam pulls away from it
-  if (!G.alive && G.deathCam > 1.8 && G.death && !G.death.inVeh) {
+  if (!G.alive && G.deathCam > 1.8 + DEATH_EXTRA && G.death && !G.death.inVeh) {
     const D = G.death;
     drawSoldier({ id: G.myId, x: D.x, y: D.body ? D.body.y : D.y, z: D.z, yaw: D.kyaw ?? D.yaw0, pitch: 0, crouch: 0, team: G.team, walk: 0, speed: 0, dead: 1, weapon: s.weapon || 0, reload: 0, alive: 0, cls: settings.cls }, 'self');
   }
@@ -1584,6 +1598,7 @@ function frame(now) {
   });
   perfOverlay(dt, perfT1 - perfT0, performance.now() - perfT1);
   watchBrowserCap(dt, performance.now() - perfT0);
+  if (spectating) { titleLine(dt); adaptResolution(dt); input.endFrame(); return; }   // title screen: no HUD
 
   // ---- HUD ----
   const capture = currentCapture(s);
@@ -1649,7 +1664,7 @@ function weatherEffects(eye, dt) {
 // cinematic flyover behind the main menu
 function renderMenu(dt) {
   G.time += dt;
-  G.env.time = (15.5 + G.time * 0.02) % 24;
+  G.env.time = ((G.menuHour ?? 15.5) + G.time * 0.0005) % 24;   // the server's hour (from /api/status), drifting slowly
   const t = G.time * 0.035;
   const c = map.flags[2];
   const eye = [c.x + Math.cos(t) * 75, c.y + 26 + Math.sin(t * 0.7) * 6, c.z + Math.sin(t) * 75];
@@ -2217,6 +2232,52 @@ function perfOverlay(dt, simMs, submitMs) {
 // Near top-down camera framing the whole battlefield inside the screen area the deploy panel leaves free
 // (panel on the right in landscape, along the bottom in portrait). hud.drawDeploy projects its markers over it.
 const OVERHEAD_FOV = 0.7, OVERHEAD_PITCH = -1.48, SPAWN_DUR = 1.4;
+// ---- title screen: a slow orbiting camera on whoever is in the thick of it; cuts to a new subject every ~10 s ----
+function spectateCam(dt) {
+  const S = G.spec || (G.spec = { id: null, kind: 'p', t: 99, ang: Math.random() * 6.28, fx: 0, fy: 0, fz: 0, dir: 1 });
+  S.t += dt;
+  const subject = () => S.kind === 'v' ? G.vehicles.get(S.id) : G.remote.get(S.id);
+  let sub = S.id !== null ? subject() : null;
+  if (!sub || !sub.alive || S.t > 11 || (S.kind === 'p' && sub.veh >= 0)) {
+    // pick: soldiers that have been shooting rank first, then crewed vehicles, then anyone alive
+    const cands = [];
+    for (const r of G.remote.values()) if (r.alive && r.veh < 0 && r.id !== S.id) cands.push({ id: r.id, kind: 'p', w: 1 + (r.spotted > 0.3 ? 4 : 0) + Math.random() });
+    for (const v of G.vehicles.values()) if (v.alive && v.occ && v.id !== S.id) cands.push({ id: v.id, kind: 'v', w: 2.5 + Math.random() });
+    cands.sort((a, b) => b.w - a.w);
+    const pick = cands[0];
+    if (pick) {
+      S.id = pick.id; S.kind = pick.kind; S.t = 0; S.ang = Math.random() * 6.28; S.dir = Math.random() < 0.5 ? -1 : 1;
+      sub = subject(); S.fx = sub.x; S.fy = sub.y; S.fz = sub.z;
+    }
+  }
+  if (!sub) { const oc = overheadCam(); return oc; }
+  const k = 1 - Math.exp(-dt * 3);
+  S.fx += (sub.x - S.fx) * k; S.fy += (sub.y - S.fy) * k; S.fz += (sub.z - S.fz) * k;
+  S.ang += dt * 0.07 * S.dir;
+  const veh = S.kind === 'v', rad = veh ? 20 : 11, up = veh ? 7 : 3.2, look = veh ? 1.5 : 1.1;
+  const tgt = [S.fx, S.fy + look, S.fz];
+  // swing the orbit until the subject is in plain view (walls, trees and hills in the way)
+  let pos = null;
+  for (let i = 0; i < 6 && !pos; i++) {
+    const a = S.ang + i * 1.05, x = S.fx + Math.sin(a) * rad, z = S.fz + Math.cos(a) * rad;
+    const y = Math.max(S.fy + up, map.heightAt(x, z) + 2);
+    const dx = tgt[0] - x, dy = tgt[1] - y, dz = tgt[2] - z, l = Math.hypot(dx, dy, dz);
+    if (!map.raycast(x, y, z, dx / l, dy / l, dz / l, l - 1.5)) { pos = [x, y, z]; if (i) S.ang = a; }
+  }
+  if (!pos) { const a = S.ang, x = S.fx + Math.sin(a) * rad, z = S.fz + Math.cos(a) * rad; pos = [x, Math.max(S.fy + up * 3, map.heightAt(x, z) + 6), z]; }
+  const dx = tgt[0] - pos[0], dz = tgt[2] - pos[2];
+  return { pos, yaw: Math.atan2(-dx, -dz), pitch: Math.atan2(tgt[1] - pos[1], Math.hypot(dx, dz)), fov: 0.95 };
+}
+// the title line follows the live weather while the battle is on screen
+function titleLine(dt) {
+  G.titleT = (G.titleT || 0) - dt;
+  if (G.titleT > 0) return;
+  G.titleT = 1;
+  const e = G.env, hh = `${String(Math.floor(e.time)).padStart(2, '0')}:${String(Math.floor((e.time % 1) * 60)).padStart(2, '0')}`;
+  $('#mapLine').textContent = `SHEET ${sheetLabel(G.seed)} · ${hh} · ${skyWord(e.rain, e.cloud)} · WIND ${Math.round(e.windSpeed)} M/S`;
+}
+function skyWord(rain, cloud) { return rain > 0.75 ? 'STORM' : rain > 0.3 ? 'RAIN' : rain > 0.05 ? 'DRIZZLE' : cloud > 0.7 ? 'OVERCAST' : cloud > 0.4 ? 'CLOUDY' : 'CLEAR'; }
+
 function overheadCam() {
   const W = Math.max(1, innerWidth), H = Math.max(1, innerHeight), land = W >= H;
   const top = 64;                                                      // keep the ticket bar clear
@@ -2236,7 +2297,7 @@ function handleUiKeys() {
   else if (G.scoreHeld) { G.scoreHeld = false; hud.showScore(false, G); }
   if (!hud.el.deploy.hidden) input.consume('Enter');   // on the deploy screen Enter deploys; it must not also open chat
   if (input.consume('Enter') && document.activeElement !== chat && hud.el.deploy.hidden) {   // on the deploy screen Enter deploys (keydown handler below)
-    chat.hidden = false; chat.focus(); document.exitPointerLock?.();
+    chat.hidden = false; chat.focus();   // the mouse stays captured: releasing it would bring back Safari's pointer banner on the re-lock
   }
   if (input.consume('KeyM') && !G.alive) hud.showDeploy(true);
   // Esc only frees the mouse (the browser owns that key while captured); P, or Esc again once free, opens the menu
@@ -2249,7 +2310,7 @@ function handleUiKeys() {
 hud.el.chatInput.addEventListener('keydown', (e) => {
   if (e.key === 'Enter') {
     const v = e.target.value.trim(); if (v) net.sendChat(v);
-    e.target.value = ''; e.target.blur(); e.target.hidden = true; input.requestLock();
+    e.target.value = ''; e.target.blur(); e.target.hidden = true; if (!input.locked) input.requestLock();
   } else if (e.key === 'Escape') { e.target.value = ''; e.target.blur(); e.target.hidden = true; }
   e.stopPropagation();
 });
@@ -2296,9 +2357,17 @@ addEventListener('keydown', (e) => {
   if (!G.inGame || hud.el.deploy.hidden || G.deployRequested || e.target instanceof HTMLInputElement) return;
   e.preventDefault();
   hud.el.deployBtn.click();
+  // swallow the press here: on a fast connection the spawn (which hides this screen) can land before the next frame,
+  // and the frame would then read this Enter as "open chat"
+  input.pressed.delete(e.code);
 });
 
-input.onLockChange = (locked) => { input.enabled = locked || input.isTouch; };
+input.onLockChange = (locked) => {
+  input.enabled = locked || input.isTouch;
+  // Esc while typing: the browser eats the key to free the mouse, so close an empty chat line here instead
+  const chat = hud.el.chatInput;
+  if (!locked && document.activeElement === chat && !chat.value.trim()) { chat.value = ''; chat.blur(); chat.hidden = true; }
+};
 const pauseEl = $('#pause'), unlockHint = $('#unlockHint');
 // controls sheet: generated from the bindings table next to the input code, so it never goes stale
 $('#controlsSheet').innerHTML = CONTROLS.map(([grp, rows]) => `<div class="sect">${grp}</div>` + rows.map(([what, keys]) => `<div class="row"><span>${what}</span><span class="keys">${keys.map((k) => `<kbd>${k}</kbd>`).join('')}</span></div>`).join('')).join('');
@@ -2415,14 +2484,29 @@ function menuWorld(seed) {
   if (map) return;
   try { initWorld(seed); G.flags[0].owner = 0; G.flags[1].owner = 0; G.flags[3].owner = 1; G.flags[4].owner = 1; G.flags[2].cap = 0.4; } catch (e) { console.error(e); }
   drawContours();
-  if (autojoin) { autojoin = false; start(); }   // came back from a map change: straight back into the fight
+  if (autojoin) { autojoin = false; start(); return; }   // came back from a map change: straight back into the fight
+  startSpectating();
 }
+// the title screen watches the live battle over a viewer connection (no slot, no team); Deploy swaps it for a real join
+function startSpectating() {
+  if (G.inGame || G.spectating || !map || document.hidden) return;
+  G.spectating = true;
+  net.connect('', true);
+}
+document.addEventListener('visibilitychange', () => {   // a background tab doesn't keep a viewer socket open
+  if (G.inGame) return;
+  if (document.hidden && G.spectating) { G.spectating = false; net.close(); }
+  else if (!document.hidden && net.state === 'idle') startSpectating();
+});
 if (savedSeed) menuWorld(savedSeed);
 fetch('/api/status').then((r) => r.json()).then((s) => {
   $('#serverInfo').textContent = `${s.humans} online · ${s.players} soldiers · ${s.vehicles} vehicles in battle`;
   const hh = typeof s.time === 'number' ? `${String(Math.floor(s.time)).padStart(2, '0')}:${String(Math.floor((s.time % 1) * 60)).padStart(2, '0')}` : '--:--';
-  $('#mapLine').textContent = `SHEET ${sheetLabel(s.seed || 1337)} · ${hh} · ${s.rain > 0.1 ? 'RAIN' : 'CLEAR'}`;
-  if (typeof s.time === 'number') { G.env.time = s.time; G.env.rain = s.rain || 0; G.env.cloud = s.rain > 0 ? 0.95 : 0.3; G.env.wet = s.rain || 0; }
+  const rain = s.rain || 0, cloud = typeof s.cloud === 'number' ? s.cloud : rain > 0 ? 0.95 : 0.3;
+  const sky = skyWord(rain, cloud);
+  const wind = typeof s.wind === 'number' ? ` · WIND ${Math.round(s.wind)} M/S` : '';
+  $('#mapLine').textContent = `SHEET ${sheetLabel(s.seed || 1337)} · ${hh} · ${sky}${wind}`;
+  if (typeof s.time === 'number') { G.menuHour = s.time; G.env.time = s.time; G.env.rain = rain; G.env.cloud = cloud; G.env.wet = rain; }
   menuWorld(s.seed || 1337);
 }).catch(() => { $('#serverInfo').textContent = 'Server offline — will retry when you press Deploy'; menuWorld(1337); });
 
@@ -2442,4 +2526,4 @@ $('#install').addEventListener('click', async () => { if (!installEvt) return; i
 addEventListener('resize', () => renderer?.resize());
 dynRes.probe(() => { lastFrame = performance.now(); requestAnimationFrame(frame); });
 
-window.BF = { G, net, input, hud, birds, chars: { CHARS, charRigs, charState, charFrame }, get renderer() { return renderer; }, get map() { return map; }, get fx() { return fx; }, previewDeath(killer = -1) { G.killer = killer; onSelfDeath(); G.deathPreview = 4.5; } };   // previewDeath: play the death cam locally
+window.BF = { G, net, input, hud, birds, chars: { CHARS, charRigs, charState, charFrame }, get renderer() { return renderer; }, get map() { return map; }, get fx() { return fx; }, previewDeath(killer = -1) { G.killer = killer; onSelfDeath(); G.deathPreview = 4.5 + DEATH_EXTRA; } };   // previewDeath: play the death cam locally

@@ -295,6 +295,7 @@ export function createMap(seed = 1337) {
           }
         }
       }
+      if (door >= 0) (b.doorSpans || (b.doorSpans = [])).push([wi, wl.a0 + door * cw, wl.a0 + (door + 1) * cw]);
       for (let c = 0; c < n; c++) {
         if (win[c]) (b.winSpans || (b.winSpans = [])).push([wi, wl.a0 + c * cw, wl.a0 + (c + 1) * cw, 1]);
         if (win2[c]) (b.winSpans || (b.winSpans = [])).push([wi, wl.a0 + c * cw, wl.a0 + (c + 1) * cw, 4]);
@@ -591,16 +592,35 @@ export function createMap(seed = 1337) {
     if (b.cond === 2) {
       for (let k = 0; k < 2; k++) prop('rubble', ix0 + 0.8 + prng() * (ix1 - ix0 - 1.6), gy, iz0 + 0.8 + prng() * (iz1 - iz0 - 1.6), prng() * 6.28, 0.8 + prng() * 0.5);
     }
+    // a bed goes into a corner of wall w, its long side 0.15 m off the neighbouring wall; corners whose neighbouring
+    // wall has a door within the bed's reach are skipped. pick (0..1) chooses which corner is tried first.
+    const BED_HALF = 0.475, BED_REACH = 1.02 + 1.05, BED_MARGIN = 0.15;
+    const bedCorners = (w, depth, pick, doors = true) => {
+      const len = w < 2 ? ix1 - ix0 : iz1 - iz0, k = len / 2 - BED_HALF - BED_MARGIN, out = [];
+      for (const sgn of pick < 0.5 ? [-1, 1] : [1, -1]) {
+        const adj = w < 2 ? (sgn < 0 ? 2 : 3) : (sgn < 0 ? 0 : 1);
+        const r0 = w === 0 ? iz0 : w === 1 ? iz1 - BED_REACH : w === 2 ? ix0 : ix1 - BED_REACH, r1 = r0 + BED_REACH;
+        if (doors && (b.doorSpans || []).some(([dw, a0, a1]) => dw === adj && a1 > r0 - 0.1 && a0 < r1 + 0.1)) continue;
+        out.push(wallSpot(w, sgn * k, depth));
+      }
+      return out;
+    };
     // against the walls first (a bed's head to the wall, so it reaches ~2 m into the room; a shelf stands flat to it)
-    let pushX = 0, pushZ = 0;
+    let bedRect = null;   // [x0, z0, x1, z1] of the ground-floor bed
+    const nearBed = (x, z, hx, hz, m) => bedRect && x + hx > bedRect[0] - m && x - hx < bedRect[2] + m && z + hz > bedRect[1] - m && z - hz < bedRect[3] + m;
     for (const w of solid.slice(0, 2)) {
       if (w === b.stairWall) continue;
-      const isBed = prng() < 0.5 && pushX === 0 && pushZ === 0;   // one bed per room
+      const r0 = prng(), r1 = prng();   // fixed draws either way, so the rest of the map's stream doesn't depend on the outcome
+      // one bed per room, in a corner clear of the doors and stairs; a wall with no such corner gets a shelf instead
+      const bedSpot = r0 < 0.5 && !bedRect ? bedCorners(w, 1.02, r1).find(([x, z]) => !inStair(x, z, 1.1)) : null;
+      const isBed = !!bedSpot;
       // a shelf never stands in front of a window: try spots along the wall until one is clear of every opening
       // (a bed's low headboard can sit under a window sill)
       let spot = null;
-      for (const off of [(prng() - 0.5) * 1.2, 0, -1.4, 1.4, -0.7, 0.7, -2.1, 2.1]) {
-        const cand = wallSpot(w, off, isBed ? 1.02 : 0.2), a = w < 2 ? cand[0] : cand[1];
+      const cands = isBed ? [bedSpot] : [(r1 - 0.5) * 1.2, 0, -1.4, 1.4, -0.7, 0.7, -2.1, 2.1].map((off) => wallSpot(w, off, 0.2));
+      for (const cand of cands) {
+        const a = w < 2 ? cand[0] : cand[1];
+        if (!isBed && nearBed(cand[0], cand[1], 0.6, 0.6, 0.1)) continue;
         if (!isBed && (b.winSpans || []).some(([ww, a0, a1, row]) => ww === w && row === 1 && a + 0.56 > a0 && a - 0.56 < a1)) continue;
         if ((w < 2 ? Math.abs(cand[0] - cx) : Math.abs(cand[1] - cz)) > (w < 2 ? (ix1 - ix0) : (iz1 - iz0)) / 2 - 0.55) continue;   // stays inside the room
         spot = cand; break;
@@ -609,11 +629,22 @@ export function createMap(seed = 1337) {
       const [x, z, yaw] = spot;
       if (inStair(x, z, isBed ? 1.1 : 0.5)) continue;
       prop(isBed ? 'bed' : 'shelf', x, gy, z, yaw, 1);
-      if (isBed) { pushX += w === 2 ? 1 : w === 3 ? -1 : 0; pushZ += w === 0 ? 1 : w === 1 ? -1 : 0; }   // keep the table clear of it
+      if (isBed) {
+        const hx = w < 2 ? BED_HALF : 1.0, hz = w < 2 ? 1.0 : BED_HALF;
+        bedRect = [x - hx, z - hz, x + hx, z + hz];
+      }
     }
     // then the table in the free part of the room, chairs tucked in along its long sides and facing it
-    const tx = cx + pushX * 0.9, tz = cz + pushZ * 0.9;
-    if (!inStair(tx, tz, 1.1)) {
+    // (slid away from the bed if they'd touch)
+    let tx = cx, tz = cz;
+    if (nearBed(tx, tz, 0.9, 0.9, 0.2)) {
+      const bx = (bedRect[0] + bedRect[2]) / 2, bz = (bedRect[1] + bedRect[3]) / 2;
+      for (const [dx, dz] of [[Math.sign(cx - bx), 0], [0, Math.sign(cz - bz)], [Math.sign(cx - bx), Math.sign(cz - bz)]]) {
+        const nx = cx + dx * 0.9, nz = cz + dz * 0.9;
+        if (!nearBed(nx, nz, 0.9, 0.9, 0.2)) { tx = nx; tz = nz; break; }
+      }
+    }
+    if (!inStair(tx, tz, 1.1) && !nearBed(tx, tz, 0.9, 0.9, 0.05)) {
       const ty = prng() < 0.5 ? 0 : Math.PI / 2, sy = Math.sin(ty), cy = Math.cos(ty);
       prop('table', tx, gy, tz, ty, 1);
       for (const side of [1, -1]) {
@@ -627,9 +658,8 @@ export function createMap(seed = 1337) {
       const under = (x, z) => b.slabIds.find((id) => { const s2 = boxes[id]; return x > s2.min[0] && x < s2.max[0] && z > s2.min[2] && z < s2.max[2]; });
       for (const w of solid) {
         if (w === b.stairWall) continue;
-        const [x, z, yaw] = wallSpot(w, 0, 1.0);
-        const sid = under(x, z);
-        if (sid !== undefined && !inStair(x, z, 1.2)) { prop('bed', x, yU, z, yaw, 1, null, 0, sid); break; }
+        const spot = bedCorners(w, 1.02, 0, false).find(([x, z]) => under(x, z) !== undefined && !inStair(x, z, 1.2));
+        if (spot) { const [x, z, yaw] = spot; prop('bed', x, yU, z, yaw, 1, null, 0, under(x, z)); break; }
       }
       const sid = under(cx, cz);
       if (sid !== undefined && !inStair(cx, cz, 1.2)) prop('chair', cx, yU, cz, prng() * 6.28, 1, null, 0, sid);

@@ -17,7 +17,7 @@ Gridline is a browser multiplayer shooter in the style of Battlefield, delivered
   - `protocol.js`: the binary wire format (`PROTOCOL_VERSION` lives in `constants.js`).
 - `server/`:
   - `ws.js`: RFC 6455.
-  - `game.js`: authoritative 60 Hz sim; 20 Hz snapshots plus a stream of events.
+  - `game.js`: authoritative 60 Hz sim; 20 Hz snapshots plus a stream of events. The title screen connects as a viewer (HELLO flags bit 0: id 255, no slot, ping only) and watches the live battle (`spectateCam` in `main.js`); Deploy swaps it for a real join.
   - `bots.js`: bots that send the same input packets a player would.
   - `environment.js`: time of day, wind, weather and lightning.
   - `index.js`: static hosting (brotli/gzip, generates the service worker) and the game loop.

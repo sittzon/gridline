@@ -31,9 +31,18 @@ export class Net {
     return `${proto}//${location.host}/ws`;
   }
 
-  connect(name) {
-    this.name = name;
+  // spectate: watch the battle from the title screen (snapshots and world events, no slot); a later connect() without
+  // it swaps the socket for a real join
+  connect(name, spectate = false) {
+    this.name = name; this.spectate = spectate;
+    this.attempt = 0;
     this.connectNow();
+  }
+
+  close() {
+    clearTimeout(this.retryTimer); clearInterval(this.pingTimer);
+    if (this.ws) { this.ws.onclose = null; try { this.ws.close(); } catch { /* ignore */ } this.ws = null; }
+    this.state = 'idle'; this.snaps.length = 0;
   }
 
   connectNow() {
@@ -48,7 +57,7 @@ export class Net {
     const openTimeout = setTimeout(() => { if (ws.readyState !== 1) ws.close(); }, 6000);
     ws.onopen = () => {
       clearTimeout(openTimeout);
-      const w = new Writer(64); w.u8(C.HELLO).u16(PROTOCOL_VERSION).str(this.token).str(this.name);
+      const w = new Writer(64); w.u8(C.HELLO).u16(PROTOCOL_VERSION).str(this.spectate ? '' : this.token).str(this.name).u8(this.spectate ? 1 : 0);
       ws.send(w.bytes());
     };
     ws.onmessage = (e) => this.onMessage(e.data);
@@ -114,7 +123,7 @@ export class Net {
           const n = r.u16(); const destroyed = [];
           for (let i = 0; i < n; i++) destroyed.push(r.u16());
           const botSkill = r.u8() / 100, botSkillLocked = r.u8() === 1;
-          this.token = token; sessionStorage.setItem('bf.token', token);
+          if (!this.spectate) { this.token = token; sessionStorage.setItem('bf.token', token); }
           this.state = 'open';
           const resumed = this.attempt > 0;
           this.attempt = 0;
@@ -126,7 +135,7 @@ export class Net {
           let quick = 0;
           const qt = setInterval(() => { this.ping(); if (++quick >= 4) clearInterval(qt); }, 150);
           this.pingTimer = setInterval(() => this.ping(), 1000);
-          this.h.welcome({ id, token, seed, tick, team, destroyed, resumed, lastSeq, env, craters, botSkill, botSkillLocked });
+          this.h.welcome({ id, token, seed, tick, team, destroyed, resumed, lastSeq, env, craters, botSkill, botSkillLocked, spectate: this.spectate });
           this.h.status?.('open');
           break;
         }
