@@ -1,4 +1,4 @@
-# Battlefold character builder: realistic rigged soldiers for the three classes (rifleman, medic, engineer).
+# Gridline character builder: realistic rigged soldiers for the three classes (rifleman, medic, engineer).
 # Dev-time only; the game ships the baked output and has no dependencies.
 #
 #   blender -b --python tools/blender/build_characters.py -- public/models [--preview dir] [--only rifleman,medic] [--quick]

@@ -1,4 +1,4 @@
-# Battlefold
+# Gridline
 
 A browser-based conquest shooter for up to 32 players, inspired by Battlefield. It installs as a PWA and is hosted as a single Docker container. **It has no npm dependencies:** the server, the WebSocket implementation, the renderer and the audio are all written from scratch.
 

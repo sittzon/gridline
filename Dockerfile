@@ -1,4 +1,4 @@
-# Battlefold — zero-dependency Node server + static PWA
+# Gridline — zero-dependency Node server + static PWA
 FROM node:22-alpine
 
 ENV NODE_ENV=production \

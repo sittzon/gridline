@@ -1,13 +1,13 @@
-// Battlefold client entry point.
+// Gridline client entry point.
 import { Renderer, MAT, BOX_STRIDE, SHAPE, DECAL_MAX } from './renderer.js';
 import { Effects } from './particles.js';
 import { loadMeshes } from './meshes.js';
 import { ShapeWriter, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon } from './models.js';
 import { loadCharacters, Rig, animate, armIK, writePalette, bonePos } from './characters.js';
 import { Audio } from './audio.js';
-import { Input } from './input.js';
+import { Input, CONTROLS } from './input.js';
 import { Net } from './net.js';
-import { Hud, TEAM_CSS } from './hud.js';
+import { Hud, TEAM_CSS, gridRef } from './hud.js';
 import { createMap, resetMap, deformCrater, WATER_LEVEL, KIND, MAP_SIZE, ROAD_HALF, BRIDGE_HALF } from '/shared/map.js';
 import { createPlayerState, copyPlayerState, stepPlayer, shotDirection, shotSeed, rayPlayer, eyeHeight } from '/shared/sim.js';
 import { readSelf, readEnv, quantizeInput, E, HIT } from '/shared/protocol.js';
@@ -131,6 +131,7 @@ const settingsEl = $('#settings');
 function placeSettings(inPause) {
   const host = inPause ? $('#pauseSettings') : $('#menu .panel');
   if (settingsEl.parentElement !== host) { if (inPause) host.appendChild(settingsEl); else host.insertBefore(settingsEl, $('#install')); }
+  if (inPause) settingsEl.open = true;
 }
 function applySettings() {
   settings.quality = $('#quality').value; settings.fov = Number($('#fov').value); settings.volume = Number($('#vol').value);
@@ -188,7 +189,7 @@ const net = new Net({
     if (!G.pred.alive) hud.showDeploy(true);
     $('#menu').hidden = true;
     hud.show(true);
-    if (!w.resumed) hud.notice(`Joined ${G.team === 0 ? 'NORTH' : 'SOUTH'}`, TEAM_CSS[G.team]);
+    if (!w.resumed) hud.notice(`JOINED ${G.team === 0 ? 'NORTH' : 'SOUTH'}`, TEAM_CSS[G.team], 2.5, 1);
   },
   snapshot: onSnapshot,
   events: onEvents,
@@ -721,6 +722,7 @@ function reconcile(ack) {
     G.visOff = [0, 0, 0];
     G.alive = true; G.deployRequested = false; G.deathCam = 0; G.spawnT = G.revived ? SPAWN_DUR : 0;   // starts the drop from the overview (not after a revive)
     G.revived = false;
+    onSpawned();
     if (!input.locked && document.activeElement !== hud.el.chatInput) input.requestLock();   // back in the fight: grab the mouse (the Deploy click still counts as a user gesture)
     hud.showDeploy(false);
     G.predVeh = null;
@@ -734,7 +736,8 @@ function reconcile(ack) {
   if (s.veh >= 0) {
     const fresh = !G.predVeh || wasVeh !== s.veh;
     const old = G.predVeh ? [G.predVeh.x, G.predVeh.y, G.predVeh.z] : null;
-    if (fresh) { G.predVeh = copyVehicle({}, G.serverVeh); G.prevVeh = copyVehicle({}, G.serverVeh); G.vehVisOff = [0, 0, 0]; input.inVehicle = true; }
+    if (fresh) { G.predVeh = copyVehicle({}, G.serverVeh); G.prevVeh = copyVehicle({}, G.serverVeh); G.vehVisOff = [0, 0, 0]; input.inVehicle = true; if (wasVeh < 0) hintUsed('enter'); G.lastSeat = s.seat; }
+    else if (s.seat !== G.lastSeat) { hintUsed('seat'); G.lastSeat = s.seat; }
     else copyVehicle(G.predVeh, G.serverVeh);
     for (const inp of G.pending) replayInput(inp);
     if (!fresh && s.seat === 0 && old) {
@@ -745,7 +748,7 @@ function reconcile(ack) {
   } else {
     G.predVeh = null; input.inVehicle = false;
     for (const inp of G.pending) replayInput(inp);
-    if (wasVeh >= 0) { G.visOff = [0, 0, 0]; copyPlayerState(G.prev, p); }
+    if (wasVeh >= 0) { G.visOff = [0, 0, 0]; copyPlayerState(G.prev, p); hintUsed('exit'); }
     else {
       const ex = ox - p.x, ey = oy - p.y, ez = oz - p.z, e = Math.hypot(ex, ey, ez);
       if (e > 4) G.visOff = [0, 0, 0]; else if (e > 1e-4) { G.visOff[0] += ex; G.visOff[1] += ey; G.visOff[2] += ez; }
@@ -781,12 +784,16 @@ function onEvents(r) {
         const killer = G.roster.get(k), victim = G.roster.get(v);
         if (victim) hud.killfeed(killer && k !== v ? killer : null, victim, w, head, G.myId);
         if (k === G.myId && v !== G.myId) killConfirmed(victim, head);
-        if (v === G.myId) { G.streak = 0; G.killer = k; hud.notice(killer && k !== v ? `KILLED BY ${killer.name} · ${KW_NAMES[w] || ''}` : 'YOU DIED', '#ff5a4a', 3); }
+        if (v === G.myId) {
+          G.streak = 0; G.killer = k;
+          const kr = G.remote.get(k), me = G.pred;
+          hud.deathCard(killer && k !== v ? { name: killer.name, team: killer.team, weapon: KW_NAMES[w] || '', head, dist: kr ? Math.hypot(kr.x - me.x, kr.y - me.y, kr.z - me.z) : null } : { self: true });
+        }
         G.events.push({ tick, type, k, v });
         break;
       }
       case E.HIT: { r.u8(); r.u8(); const f = r.u8(); hud.hitmarker(f & 1, f & 2); audio.hit(f & 1, f & 2); break; }
-      case E.VHIT: { r.u8(); const dmg = r.u16(), dead = r.u8(); hud.hitmarker(false, dead); hud.vehicleHit(dmg); audio.hit(false, dead); if (dead) hud.notice('VEHICLE DESTROYED  +300', '#f2c14e', 2.5); break; }
+      case E.VHIT: { r.u8(); const dmg = r.u16(), dead = r.u8(); hud.hitmarker(false, dead); hud.vehicleHit(dmg); audio.hit(false, dead); if (dead) hud.notice('VEHICLE DESTROYED  +300', '#f2c14e', 2.5, 2); break; }
       case E.DAMAGE: {
         const a = r.u8(), dmg = r.u8(), x = r.pos(), z = r.pos();
         G.damageFx = Math.min(1, G.damageFx + dmg / 50);
@@ -825,8 +832,8 @@ function onEvents(r) {
       case E.LIGHTNING: { const x = r.pos(), z = r.pos(), seed = r.u8(); onLightning(x, z, seed); break; }
       case E.REVIVE: {
         const m = r.u8(), v = r.u8(), medic = G.roster.get(m), vic = G.roster.get(v);
-        if (v === G.myId) { G.revived = true; hud.notice(`REVIVED BY ${medic ? medic.name : 'A MEDIC'}`, '#7dd87d', 2.5); }
-        if (m === G.myId) { hud.notice(`REVIVED ${vic ? vic.name : 'TEAMMATE'}  +50`, '#7dd87d', 2); audio.flagTone(true); }
+        if (v === G.myId) { G.revived = true; hud.deathCard(null); hud.notice(`REVIVED BY ${medic ? medic.name : 'A MEDIC'}`, '#8fd28a', 2.5, 2); }
+        if (m === G.myId) { hintUsed('revive'); hud.notice(`REVIVED ${vic ? vic.name : 'TEAMMATE'}  +50`, '#8fd28a', 2, 2); audio.flagTone(true); }
         const rp = G.remote.get(v); if (rp) rp.deadAt = 0;
         break;
       }
@@ -834,9 +841,9 @@ function onEvents(r) {
         const fi = r.u8(), owner = r.i8();
         const f = map?.flags[fi];
         if (f) {
-          if (owner === G.team) { hud.notice(`FLAG ${f.name} CAPTURED`, TEAM_CSS[G.team]); audio.flagTone(true); }
-          else if (owner >= 0) { hud.notice(`FLAG ${f.name} LOST`, TEAM_CSS[owner]); audio.flagTone(false); }
-          else hud.notice(`FLAG ${f.name} NEUTRALIZED`, '#ddd', 1.6);
+          if (owner === G.team) { hud.notice(`FLAG ${f.name} CAPTURED`, TEAM_CSS[G.team], 2.5, 3); audio.flagTone(true); }
+          else if (owner >= 0) { hud.notice(`FLAG ${f.name} LOST`, TEAM_CSS[owner], 2.5, 3); audio.flagTone(false); }
+          else hud.notice(`FLAG ${f.name} NEUTRALIZED`, '#ddd', 1.6, 3);
         }
         break;
       }
@@ -1125,7 +1132,7 @@ function traceLocal(o, d, range, ignoreVeh = -1) {
 
 function onLocalEvents(ev, inp) {
   const s = G.pred;
-  if (ev.resupplied) { hud.notice('AMMO RESUPPLIED', '#cfe3a0', 1.6); audio.click(1500, 0.35); setTimeout(() => audio.click(2400, 0.3), 120); }
+  if (ev.resupplied) { hud.notice('AMMO RESUPPLIED', '#cfe3a0', 1.6, 1); audio.click(1500, 0.35); setTimeout(() => audio.click(2400, 0.3), 120); }
   if (ev.fired === 2) {   // knife
     G.stabT = 1;
     const eye = [s.x, s.y + eyeHeight(s), s.z];
@@ -1556,7 +1563,7 @@ function frame(now) {
     hud.drawDeploy({ ...G, map, others }, renderer);
     if (document.pointerLockElement && !G.deployRequested) document.exitPointerLock?.(); // a capture that completed late (e.g. clicked while dying)
   }
-  hud.roundEnd(G.phase === 1 ? G.winner : -1, G.team, G.phaseTimer);
+  hud.roundEnd(G.phase === 1 ? G.winner : -1, G.team, G.phaseTimer, G.roster, `SHEET ${G.seed}`);
   if (input.locked || !G.alive) G.menuOpen = false;
   if (G.deadCls !== !G.alive) { G.deadCls = !G.alive; document.body.classList.toggle('dead', !G.alive); }   // hides the aiming HUD for the death cam & deploy view
   const freeMouse = !input.isTouch && !input.locked && G.alive && document.activeElement !== hud.el.chatInput;
@@ -1934,24 +1941,51 @@ function aimMarker(rv) {
   return null;
 }
 
+// ---- prompts & hints ----
+// A hint "retires" once the player has used it a few times: it stays as a compact key + verb, dimmed.
+const hintCount = (id) => { try { return Number(localStorage.getItem('gl.hint.' + id)) || 0; } catch { return 99; } };
+function hintUsed(id) { try { localStorage.setItem('gl.hint.' + id, String(hintCount(id) + 1)); } catch { /* no storage */ } }
+const act = (key, text, id) => ({ key, text, known: id ? hintCount(id) >= 3 : false });
+
 function promptText(s, inVeh) {
-  if (!G.alive) return '';
-  if (inVeh) return (inVeh.type === VT.JEEP && G.pred.seat === 0 ? '[SPACE] HANDBRAKE · ' : '') + (VDEF[inVeh.type].seats.length > 1 ? '[E] EXIT · [F] SWITCH SEAT' : '[E] EXIT');
+  if (!G.alive) return [];
+  if (inVeh) {
+    const D = VDEF[inVeh.type], out = [];
+    if (inVeh.type === VT.JEEP && G.pred.seat === 0) {
+      if (input.keys.has('Space') && !G.brakeHeld) hintUsed('brake');
+      G.brakeHeld = input.keys.has('Space');
+      out.push(act('Space', 'Handbrake', 'brake'));
+    }
+    if (D.seats.length > 1) out.push(act('F', 'Switch seat', 'seat'));
+    out.push(act('E', 'Exit', 'exit'));
+    return out.every((a) => a.known) ? [] : out;   // all learned: the vehicle panel says enough
+  }
   if (settings.cls === CLASS.MEDIC) for (const rp of G.remote.values()) {   // a fallen teammate within reach
     if (rp.alive || rp.team !== G.team || !rp.deadAt || G.time - rp.deadAt > ABILITY.reviveWindow - 0.5) continue;
-    if (Math.hypot(rp.x - s.x, rp.z - s.z) < ABILITY.reviveRange && Math.abs(rp.y - s.y) < 1.6) return `[E] REVIVE ${(G.roster.get(rp.id) || {}).name || 'TEAMMATE'}`;
+    if (Math.hypot(rp.x - s.x, rp.z - s.z) < ABILITY.reviveRange && Math.abs(rp.y - s.y) < 1.6) return [act('E', `Revive ${(G.roster.get(rp.id) || {}).name || 'teammate'}`, 'revive')];
   }
-  for (const a of map.ammo) if (Math.abs(a.y - s.y) < 2 && Math.hypot(a.x - s.x, a.z - s.z) < AMMO_CRATE.radius + 1.5) return 'AMMO CRATE · STAND CLOSE TO RESUPPLY';
   for (const rv of G.vehicles.values()) {
     if (!rv.alive) continue;
     const D = VDEF[rv.type];
     if (Math.hypot(rv.x - s.x, rv.z - s.z) > D.enterR || Math.abs(rv.y - s.y) > 4) continue;
     if (rv.occ && rv.team !== G.team) continue;
-    let free = false;
-    for (let i = 0; i < D.seats.length; i++) if (!((rv.occ >> i) & 1)) free = true;
-    if (free) return `[E] ENTER ${D.name}`;
+    let seat = -1;
+    for (let i = 0; i < D.seats.length; i++) if (!((rv.occ >> i) & 1)) { seat = i; break; }
+    if (seat >= 0) return [act('E', `Enter ${D.name.toLowerCase()} · ${seat === 0 ? 'driver' : seat === 1 ? 'gunner' : 'passenger'}`, 'enter')];
   }
-  return '';
+  const W = WEAPONS[s.weapon];
+  const full = W.kind === 'melee' || (s.mag[s.weapon] >= W.mag && s.reserve[s.weapon] >= W.reserve);
+  for (const a of map.ammo) if (Math.abs(a.y - s.y) < 2 && Math.hypot(a.x - s.x, a.z - s.z) < AMMO_CRATE.radius + 0.5 && !full) return [{ info: 'Ammo crate · resupplying' }];
+  return [];
+}
+
+// coach line at the first few spawns: the less obvious keys, plus what the chosen class does
+function onSpawned() {
+  hud.deathCard(null);
+  let n = 0; try { n = Number(localStorage.getItem('gl.coach')) || 0; localStorage.setItem('gl.coach', String(n + 1)); } catch { n = 99; }
+  if (n >= 3 || input.isTouch) return;
+  const items = [[['Z'], 'Prone'], [['C'], 'Crouch'], [['G'], 'Grenade'], [['Q'], 'Swap weapon'], [['P'], 'Menu & controls']];
+  hud.coach(items, 7);
 }
 
 function estimateSpreadPx(s, fov) {
@@ -2045,6 +2079,7 @@ function handleUiKeys() {
   if (input.consume('KeyF') && G.alive && G.pred.veh < 0 && document.activeElement !== chat) G.flashToggle = true;
   if (input.consume('Tab') || input.keys.has('Tab')) { G.scoreHeld = true; hud.showScore(true, G); }
   else if (G.scoreHeld) { G.scoreHeld = false; hud.showScore(false, G); }
+  if (!hud.el.deploy.hidden) input.consume('Enter');   // on the deploy screen Enter deploys; it must not also open chat
   if (input.consume('Enter') && document.activeElement !== chat && hud.el.deploy.hidden) {   // on the deploy screen Enter deploys (keydown handler below)
     chat.hidden = false; chat.focus(); document.exitPointerLock?.();
   }
@@ -2073,9 +2108,15 @@ hud.el.deployBtn.addEventListener('click', () => {
 });
 $('#teamSwitch').addEventListener('click', () => net.sendTeam(1 - G.team));
 // class picker on the deploy screen (remembered between sessions)
+const CLASS_ROLE = [
+  '<b>RIFLEMAN</b> · rifle, launcher, grenades. Squadmates near you are kept supplied with ammo.',
+  '<b>MEDIC</b> · heals teammates near you; <kbd>E</kbd> beside a fallen teammate revives them.',
+  '<b>ENGINEER</b> · repairs friendly vehicles near you; first to the tanks and the bridges.',
+];
 function pickClass(c) {
   settings.cls = c; try { localStorage.setItem('bf.class', String(c)); } catch { /* no storage */ }
   for (const b of document.querySelectorAll('#classPick button')) b.classList.toggle('on', Number(b.dataset.cls) === c);
+  hud.setClassRole(CLASS_ROLE[c] || '');
 }
 for (const b of document.querySelectorAll('#classPick button')) b.addEventListener('click', () => pickClass(Number(b.dataset.cls)));
 pickClass(Number((() => { try { return localStorage.getItem('bf.class'); } catch { return 0; } })()) || 0);
@@ -2103,6 +2144,12 @@ addEventListener('keydown', (e) => {
 
 input.onLockChange = (locked) => { input.enabled = locked || input.isTouch; };
 const pauseEl = $('#pause'), unlockHint = $('#unlockHint');
+// controls sheet: generated from the bindings table next to the input code, so it never goes stale
+$('#controlsSheet').innerHTML = CONTROLS.map(([grp, rows]) => `<div class="sect">${grp}</div>` + rows.map(([what, keys]) => `<div class="row"><span>${what}</span><span class="keys">${keys.map((k) => `<kbd>${k}</kbd>`).join('')}</span></div>`).join('')).join('');
+for (const b of document.querySelectorAll('#pause .tabs button')) b.addEventListener('click', () => {
+  for (const x of document.querySelectorAll('#pause .tabs button')) x.classList.toggle('on', x === b);
+  for (const t of document.querySelectorAll('#pause .tab')) t.hidden = t.dataset.tab !== b.dataset.tab;
+});
 $('#resume').addEventListener('click', () => input.requestLock());
 input.lockBlocked = () => G.inGame && !G.deployRequested && (!G.alive || !hud.el.deploy.hidden);
 $('#leave').addEventListener('click', () => location.reload());
@@ -2117,8 +2164,8 @@ async function start() {
   applySettings();
   $('#play').disabled = true;
   $('#menuMsg').textContent = 'Connecting…';
-  if (input.isTouch) {
-    try { await document.documentElement.requestFullscreen?.(); await screen.orientation?.lock?.('landscape'); } catch { /* optional */ }
+  if (input.isTouch) {   // best effort, and never in the way of connecting (some browsers leave the promise pending)
+    try { document.documentElement.requestFullscreen?.()?.then(() => screen.orientation?.lock?.('landscape')).catch(() => {}); } catch { /* optional */ }
   }
   net.connect(name);
   setTimeout(() => { $('#play').disabled = false; }, 2000);
@@ -2127,14 +2174,53 @@ async function start() {
 // the menu backdrop is the battlefield currently in play (map rotation), so joining never has to rebuild the world
 let savedSeed = null, autojoin = false;
 try { savedSeed = Number(sessionStorage.getItem('bf.seed')) || null; autojoin = sessionStorage.getItem('bf.autojoin') === '1'; sessionStorage.removeItem('bf.autojoin'); sessionStorage.removeItem('bf.seed'); } catch { /* no storage */ }
+// title backdrop: the battlefield's own contour lines (from the seed's terrain) over the live view, with a grid
+function drawContours() {
+  const cv = $('#contours');
+  if (!map || !cv || $('#menu').hidden) return;
+  const dpr = Math.min(2, devicePixelRatio || 1), W = innerWidth, H = innerHeight;
+  cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+  const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+  const N = 140, side = Math.max(W, H) * 1.05, ox = W * 0.02, oy = (H - side) / 2, cell = side / N;
+  const h = new Float32Array((N + 1) * (N + 1));
+  for (let j = 0; j <= N; j++) for (let i = 0; i <= N; i++) h[j * (N + 1) + i] = map.heightAt((i / N - 0.5) * MAP_SIZE, (j / N - 0.5) * MAP_SIZE);
+  // marching squares, one level at a time; every fifth level is an index contour
+  const fade = g.createLinearGradient(0, 0, W, 0); fade.addColorStop(0, 'rgba(233,236,228,1)'); fade.addColorStop(0.75, 'rgba(233,236,228,0.15)'); fade.addColorStop(1, 'rgba(233,236,228,0)');
+  for (let L = 1, k = 0; L < 60; L += 2.5, k++) {
+    g.beginPath();
+    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+      const a = h[j * (N + 1) + i], b = h[j * (N + 1) + i + 1], c = h[(j + 1) * (N + 1) + i + 1], d = h[(j + 1) * (N + 1) + i];
+      const pts = [];
+      const e = (p, q, x0, y0, x1, y1) => { if ((p < L) !== (q < L)) { const t = (L - p) / (q - p); pts.push([x0 + (x1 - x0) * t, y0 + (y1 - y0) * t]); } };
+      e(a, b, i, j, i + 1, j); e(b, c, i + 1, j, i + 1, j + 1); e(c, d, i + 1, j + 1, i, j + 1); e(d, a, i, j + 1, i, j);
+      for (let m = 0; m + 1 < pts.length; m += 2) { g.moveTo(ox + pts[m][0] * cell, oy + pts[m][1] * cell); g.lineTo(ox + pts[m + 1][0] * cell, oy + pts[m + 1][1] * cell); }
+    }
+    g.strokeStyle = fade; g.globalAlpha = k % 5 === 0 ? 0.24 : 0.1; g.lineWidth = k % 5 === 0 ? 1.2 : 0.8; g.stroke();
+  }
+  // 100 m grid with references
+  g.globalAlpha = 0.12; g.strokeStyle = fade; g.lineWidth = 1; g.beginPath();
+  for (let v = 0; v <= MAP_SIZE; v += 100) { const p = (v / MAP_SIZE) * side; g.moveTo(ox + p, oy); g.lineTo(ox + p, oy + side); g.moveTo(ox, oy + p); g.lineTo(ox + side, oy + p); }
+  g.stroke();
+  g.globalAlpha = 0.35; g.fillStyle = 'rgba(233,236,228,1)'; g.font = '10px ui-monospace, Menlo, monospace';
+  for (let v = 50; v < MAP_SIZE; v += 100) {
+    const p = (v / MAP_SIZE) * side, wx = v - MAP_SIZE / 2;
+    if (ox + p < W * 0.6) g.fillText(gridRef(wx, 0).slice(0, 2), ox + p - 6, Math.max(14, oy + 14));
+    if (oy + p > 0 && oy + p < H) g.fillText(gridRef(0, MAP_SIZE / 2 - v).slice(2), ox + 6, oy + p + 3);
+  }
+  g.globalAlpha = 1;
+}
+addEventListener('resize', () => drawContours());
 function menuWorld(seed) {
   if (map) return;
   try { initWorld(seed); G.flags[0].owner = 0; G.flags[1].owner = 0; G.flags[3].owner = 1; G.flags[4].owner = 1; G.flags[2].cap = 0.4; } catch (e) { console.error(e); }
+  drawContours();
   if (autojoin) { autojoin = false; start(); }   // came back from a map change: straight back into the fight
 }
 if (savedSeed) menuWorld(savedSeed);
 fetch('/api/status').then((r) => r.json()).then((s) => {
   $('#serverInfo').textContent = `${s.humans} online · ${s.players} soldiers · ${s.vehicles} vehicles in battle`;
+  const hh = typeof s.time === 'number' ? `${String(Math.floor(s.time)).padStart(2, '0')}:${String(Math.floor((s.time % 1) * 60)).padStart(2, '0')}` : '--:--';
+  $('#mapLine').textContent = `SHEET ${s.seed || 1337} · ${hh} · ${s.rain > 0.1 ? 'RAIN' : 'CLEAR'}`;
   if (typeof s.time === 'number') { G.env.time = s.time; G.env.rain = s.rain || 0; G.env.cloud = s.rain > 0 ? 0.95 : 0.3; G.env.wet = s.rain || 0; }
   menuWorld(s.seed || 1337);
 }).catch(() => { $('#serverInfo').textContent = 'Server offline — will retry when you press Deploy'; menuWorld(1337); });
@@ -2145,7 +2231,7 @@ if ('serviceWorker' in navigator) {
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (!hadController) return;
     if (!G.inGame) location.reload();
-    else hud.notice('UPDATE READY — RELOAD AFTER THIS ROUND', '#f2c14e', 6);
+    else hud.notice('UPDATE READY — RELOAD AFTER THIS ROUND', '#f2c14e', 6, 3);
   });
 }
 let installEvt = null;

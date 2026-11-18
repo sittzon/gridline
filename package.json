@@ -1,7 +1,7 @@
 {
-  "name": "battlefold",
+  "name": "gridline",
   "version": "0.1.0",
-  "description": "Battlefold — browser-based combined-arms multiplayer shooter (PWA, zero dependencies)",
+  "description": "Gridline — browser-based combined-arms multiplayer shooter (PWA, zero dependencies)",
   "type": "module",
   "private": true,
   "license": "MIT",

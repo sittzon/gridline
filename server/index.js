@@ -1,4 +1,4 @@
-// Battlefold server entry: static PWA hosting + WebSocket game endpoint + fixed-rate game loop.
+// Gridline server entry: static PWA hosting + WebSocket game endpoint + fixed-rate game loop.
 import http from 'node:http';
 import { readFileSync, readdirSync, statSync, existsSync } from 'node:fs';
 import { join, extname, dirname, resolve, sep } from 'node:path';
@@ -186,7 +186,7 @@ setInterval(() => {
   tickCost = 0; ticks = 0; game.stats.bytesOut = 0;
 }, 60000).unref();
 
-server.listen(PORT, HOST, () => log(`[http] Battlefold listening on http://${HOST}:${PORT}`));
+server.listen(PORT, HOST, () => log(`[http] Gridline listening on http://${HOST}:${PORT}`));
 
 function shutdown(sig) {
   log(`[sys] ${sig} received, shutting down`);

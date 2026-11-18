@@ -3,12 +3,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
-  <meta name="theme-color" content="#0d1114">
-  <meta name="description" content="Battlefold — large-scale combined-arms conquest in your browser.">
+  <meta name="theme-color" content="#0b0f0d">
+  <meta name="description" content="Gridline — large-scale combined-arms conquest in your browser.">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <title>Battlefold</title>
+  <title>Gridline</title>
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="/icons/icon-192.png">
@@ -29,7 +29,9 @@
     <div id="crosshair"><i class="l"></i><i class="r"></i><i class="t"></i><i class="b"></i><i class="dot"></i></div>
     <div id="hitmarker"><i></i><i></i><i></i><i></i></div>
     <div id="capture" hidden><div class="label"></div><div class="bar"><i></i></div></div>
+    <div id="prompt" aria-live="polite"></div>
     <div id="reloadHint"></div>
+    <div id="coach" hidden></div>
     <div id="notice"></div>
     <div id="killBanner"><div class="main"></div><div class="sub"></div></div>
     <div id="health"><span>100</span><div class="bar"><i></i></div></div>
@@ -41,52 +43,59 @@
       <div class="wbar"><i></i></div>
       <div class="seats"></div>
     </div>
-    <div id="prompt"></div>
     <div id="chat"><div class="log"></div><input id="chatInput" maxlength="120" autocomplete="off" hidden placeholder="Say something…"></div>
     <div id="netinfo"></div>
   </div>
 
   <div id="deploy" hidden>
     <canvas id="deployMap"></canvas>
-    <div class="panel">
+    <div class="panel reg">
       <header><h2>DEPLOY</h2><span id="teamTag"></span><button id="teamSwitch" class="ghost">Switch team</button></header>
+      <div class="sect">Class</div>
       <div id="classPick">
-        <button data-cls="0" title="Hands out ammo and grenades to squadmates nearby">RIFLEMAN<small>resupplies squad</small></button>
-        <button data-cls="1" title="Heals teammates nearby; press E beside a fallen teammate to revive them">MEDIC<small>heals · revives</small></button>
-        <button data-cls="2" title="Repairs friendly vehicles nearby">ENGINEER<small>repairs vehicles</small></button>
+        <button data-cls="0">RIFLEMAN</button>
+        <button data-cls="1">MEDIC</button>
+        <button data-cls="2">ENGINEER</button>
       </div>
+      <p id="classRole"></p>
+      <div class="sect">Spawn point</div>
+      <div id="spawnList" role="listbox"></div>
       <div class="info"></div>
-      <button id="deployBtn" class="primary">DEPLOY</button>
-      <p class="hint">Click a ringed point on the battlefield to spawn: HQ, a flag your team holds, or a squadmate.</p>
+      <button id="deployBtn" class="primary">DEPLOY <kbd>Enter</kbd></button>
     </div>
   </div>
 
+  <div id="deathCard" hidden><div class="by"></div><div class="who"></div><div class="how"></div></div>
   <div id="scoreboard" hidden></div>
   <div id="roundEnd" hidden></div>
   <div id="conn" hidden></div>
   <div id="unlockHint" hidden>Click to resume · <b>P</b> menu</div>
   <div id="pause" hidden>
-    <div class="panel small">
+    <div class="panel reg small">
       <h2>PAUSED</h2>
-      <button id="resume" class="primary">Click to resume</button>
+      <button id="resume" class="primary">RESUME</button>
+      <nav class="tabs"><button data-tab="controls" class="on">Controls</button><button data-tab="settings">Settings</button></nav>
+      <div id="controlsSheet" class="tab" data-tab="controls"></div>
+      <div id="pauseSettings" class="tab" data-tab="settings" hidden></div>
       <button id="leave" class="ghost">Leave battle</button>
-      <div id="pauseSettings"></div>
-      <p class="hint">WASD move · Shift sprint · Space jump · C/Ctrl crouch · LMB fire · RMB aim · R reload · G grenade · 1/2/Q weapons · E enter/exit vehicle · F flashlight / switch seat · 3 knife · Jeep: Space handbrake · Heli: Space up, Ctrl down · Tab scores · Enter chat · Esc free mouse · P menu</p>
     </div>
   </div>
 
   <div id="menu">
+    <canvas id="contours"></canvas>
     <div class="brand">
-      <div class="logo"><span>BATTLE</span><b>FOLD</b></div>
-      <div class="tag">CONQUEST · VEHICLES · DESTRUCTION · LIVE WEATHER</div>
+      <div class="logo"><span>GRID</span><b>LINE</b></div>
+      <div class="tag">COMBINED-ARMS CONQUEST</div>
+      <div id="mapLine"></div>
     </div>
-    <div class="panel">
+    <div class="panel reg">
       <label>Callsign<input id="name" maxlength="16" autocomplete="nickname" spellcheck="false"></label>
       <button id="play" class="primary">DEPLOY</button>
       <div id="menuMsg"></div>
       <details id="settings">
         <summary>Settings</summary>
-        <label>Graphics
+        <div class="sect">Graphics</div>
+        <label>Quality
           <select id="quality"><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select>
         </label>
         <label>Frame rate limit
@@ -95,12 +104,14 @@
         <label>Render resolution
           <select id="resMode"><option value="auto">Auto (hold frame rate)</option><option value="1">100%</option><option value="0.85">85%</option><option value="0.7">70%</option><option value="0.5">50%</option></select>
         </label>
-        <label>Bot difficulty <span class="val" id="botSkillLabel"></span><input id="botSkill" type="range" min="0" max="100" step="5"></label>
-        <label>Mouse sensitivity <input id="sens" type="range" min="0.2" max="3" step="0.05"></label>
         <label>Field of view <input id="fov" type="range" min="60" max="100" step="1"></label>
-        <label>Volume <input id="vol" type="range" min="0" max="1" step="0.05"></label>
+        <div class="sect">Controls</div>
+        <label>Mouse sensitivity <input id="sens" type="range" min="0.2" max="3" step="0.05"></label>
         <label class="row"><input id="invert" type="checkbox"> Invert Y</label>
         <label class="row"><input id="toggleAim" type="checkbox"> Toggle aim (click / tap AIM to aim, again to stop)</label>
+        <div class="sect">Audio &amp; game</div>
+        <label>Volume <input id="vol" type="range" min="0" max="1" step="0.05"></label>
+        <label>Bot difficulty <span class="val" id="botSkillLabel"></span><input id="botSkill" type="range" min="0" max="100" step="5"></label>
       </details>
       <button id="install" class="ghost" hidden>Install app</button>
       <div id="serverInfo"></div>
@@ -119,7 +130,7 @@
     <button class="b-use">E</button>
   </div>
 
-  <noscript>Battlefold needs JavaScript and WebGL 2.</noscript>
+  <noscript>Gridline needs JavaScript and WebGL 2.</noscript>
   <script type="module" src="/js/main.js"></script>
 </body>
 </html>

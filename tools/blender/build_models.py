@@ -1,4 +1,4 @@
-# Battlefold model builder — run with Blender (dev-time only; the game itself has no dependencies):
+# Gridline model builder — run with Blender (dev-time only; the game itself has no dependencies):
 #
 #   blender -b --factory-startup --python tools/blender/build_models.py -- public/models [--preview screenshots/models]
 #

@@ -1,8 +1,8 @@
-// Battlefold service worker. VERSION and ASSETS are injected by the server at request time,
+// Gridline service worker. VERSION and ASSETS are injected by the server at request time,
 // so every deploy produces a new worker and a fresh, consistent cache.
 const VERSION = '__VERSION__';
 const ASSETS = __ASSETS__;
-const CACHE = `battlefold-${VERSION}`;
+const CACHE = `gridline-${VERSION}`;
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting()));

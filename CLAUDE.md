@@ -1,6 +1,6 @@
-# Battlefold — notes for Claude
+# Gridline — notes for Claude
 
-Battlefold is a browser multiplayer shooter in the style of Battlefield, delivered as a PWA. It has a Node server with authority over the game state, a hand-written WebGL2 client, and **zero npm dependencies**. Keep it that way unless asked: no bundler and no frameworks. The client loads plain ES modules straight from `/public/js` and `/shared`.
+Gridline is a browser multiplayer shooter in the style of Battlefield, delivered as a PWA. It has a Node server with authority over the game state, a hand-written WebGL2 client, and **zero npm dependencies**. Keep it that way unless asked: no bundler and no frameworks. The client loads plain ES modules straight from `/public/js` and `/shared`.
 
 ## Commands
 - `npm start` runs the server on :8080. `DEV=1 npm start` serves files from disk with no cache, so you can edit and reload.
@@ -37,6 +37,7 @@ Battlefold is a browser multiplayer shooter in the style of Battlefield, deliver
 - **Visual timing:** world events (shots, explosions, destruction visuals) play on the interpolated timeline (`processEvents`). Personal events (hits, damage) play immediately.
 - **Tests:** after changing sim or netcode, run `npm test`. The prediction tests assert sub-centimetre agreement between client and server.
 - **Performance:** foliage is culled on the CPU every frame (`cullFoliage`), with a low-card LOD beyond `lodDist` and for shadows. The frame-rate cap and auto render resolution live in `main.js` (`dynRes`). Keep the low quality preset light enough for phones.
+- **UI (field-map identity):** colour tokens, the `.reg` registration-mark panels and `kbd` key caps live in `style.css`; yellow is for what you can act on, red only for danger. The HUD shows only what is actionable: `promptText` in `main.js` returns `[{ key, text, known }]` (hints retire after 3 uses, `gl.hint.*` in localStorage), notices have priorities (3 objective > 2 personal > 1 team), vitals fade when idle. The pause menu's controls sheet is generated from `CONTROLS` in `input.js`: update it with the bindings. Positions are shown as 4-digit grid references (`gridRef` in `hud.js`). No backdrop blur or web fonts (phones). Storage keys stay `bf.*` and the console hook stays `BF` for compatibility.
 - **Dev hooks:** `BF.camOverride`, `BF.debugSoldiers`, `BF.debugVehicles` (console) pose a camera and models for inspection; `BF.previewDeath(killerId)` plays the death cam.
 
 ## Ideas on the roadmap

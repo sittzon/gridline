@@ -2,6 +2,19 @@
 import { BTN } from '/shared/constants.js';
 import { clamp } from '/shared/math.js';
 
+// The controls sheet in the pause menu is generated from this table: keep it next to the bindings below.
+export const CONTROLS = [
+  ['On foot', [
+    ['Move', ['W', 'A', 'S', 'D']], ['Sprint', ['Shift']], ['Jump', ['Space']], ['Crouch', ['C', 'Ctrl']], ['Prone', ['Z']],
+    ['Fire', ['LMB']], ['Aim down sights', ['RMB']], ['Reload', ['R']], ['Grenade', ['G']],
+    ['Rifle · launcher · knife', ['1', '2', '3']], ['Swap rifle / launcher', ['Q']], ['Enter vehicle · revive', ['E']], ['Flashlight', ['F']],
+  ]],
+  ['In a vehicle', [['Exit', ['E']], ['Switch seat', ['F']], ['Handbrake (jeep)', ['Space']], ['Climb · descend (helicopter)', ['Space', 'Ctrl']]]],
+  ['Battle', [['Scoreboard', ['Tab']], ['Chat', ['Enter']], ['Free the mouse', ['Esc']], ['This menu', ['P']], ['Performance overlay', ['F3']]]],
+];
+// touch equivalents for prompt key caps
+export const TOUCH_LABEL = { E: 'USE', R: 'R', G: 'G', Space: 'JUMP', F: 'USE' };
+
 export class Input {
   constructor(canvas, touchRoot) {
     this.canvas = canvas;

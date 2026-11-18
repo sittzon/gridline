@@ -1,8 +1,8 @@
 services:
-  battlefold:
+  gridline:
     build: .
-    image: battlefold:latest
-    container_name: battlefold
+    image: gridline:latest
+    container_name: gridline
     restart: unless-stopped
     ports:
       - "8080:8080"
@@ -15,7 +15,7 @@ services:
       WEATHER: dynamic      # dynamic | clear | overcast | rain | storm
       MAX_CONN_PER_IP: 6
       # TRUST_PROXY: "1"    # set when behind a reverse proxy (uses X-Forwarded-For)
-      # ALLOWED_ORIGINS: "https://battlefold.example.com"
+      # ALLOWED_ORIGINS: "https://gridline.example.com"
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]

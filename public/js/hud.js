@@ -8,6 +8,14 @@ export const TEAM_CSS = ['#4aa3ff', '#ff7a2e'];
 const NEUTRAL = '#d8d8d8';
 const ownerCss = (o) => (o < 0 ? NEUTRAL : TEAM_CSS[o]);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// map grid reference: 10 m squares, easting + northing (2 digits each), like a field map ("4417")
+export function gridRef(x, z) {
+  const e = Math.floor((x + MAP_SIZE / 2) / 10), n = Math.floor((MAP_SIZE / 2 - z) / 10);
+  return String(((e % 100) + 100) % 100).padStart(2, '0') + String(((n % 100) + 100) % 100).padStart(2, '0');
+}
+const kbd = (k) => `<kbd>${esc(k)}</kbd>`;
+// one notice at a time: a higher-priority message never gets stepped on by a lower one
+// (0 chatter, 1 team news, 2 personal, 3 objective)
 
 export class Hud {
   constructor() {
@@ -31,6 +39,11 @@ export class Hud {
     this.miniCtx = this.el.mini.getContext('2d');
     this.deployCtx = this.el.deployMap.getContext('2d');
     this.selectedSpawn = 255;
+    this.noticeQ = [];
+    this.noticePrio = -1;
+    this.vitals = { hp: { v: -1, t: -99 }, ammo: { v: '', t: -99 } };
+    this.flagPrev = [];
+    this.coachEl = $('#coach');
   }
 
   set(key, el, value, prop = 'textContent') {
@@ -94,12 +107,21 @@ export class Hud {
         const pc = Math.abs(f.cap) * 100, col = f.cap > 0 ? TEAM_CSS[1] : TEAM_CSS[0];
         el.style.background = `linear-gradient(to top, ${col}55 ${pc}%, transparent ${pc}%)`;
       }
+      // being taken right now: the capture value is moving
+      const prev = this.flagPrev[i] ?? f.cap, hot = Math.abs(f.cap - prev) > 1e-4 && Math.abs(f.cap) < 1;
+      this.flagPrev[i] = f.cap;
+      if (hot !== el._hot) { el._hot = hot; el.classList.toggle('hot', hot); }
+      const here = !!g.capture && g.capture.name === el.textContent;
+      if (here !== el._here) { el._here = here; el.classList.toggle('here', here); }
     });
-    // health & ammo
-    const hp = Math.max(0, g.health);
+    // health & ammo: full-strength while something changes (or is low), faded back otherwise
+    const hp = Math.max(0, g.health), now = g.time || 0;
     this.set('hp', e.hp, `${hp}%`, 'width');
     this.set('hpn', e.hpNum, String(hp));
-    e.hp.style.background = hp < 35 ? '#ff4a3a' : '#e8eef2';
+    e.hp.style.background = hp < 35 ? 'var(--danger)' : 'var(--fg)';
+    if (hp !== this.vitals.hp.v) { this.vitals.hp.v = hp; this.vitals.hp.t = now; }
+    const hpIdle = hp >= 100 && now - this.vitals.hp.t > 3;
+    e.health.classList.toggle('idle', hpIdle); e.health.classList.toggle('low', hp < 35);
     const s = g.self, W = WEAPONS[s.weapon];
     const melee = W.kind === 'melee';
     this.set('mag', e.mag, melee ? '—' : String(s.mag[s.weapon]));
@@ -107,7 +129,11 @@ export class Hud {
     this.set('wn', e.wname, W.name);
     this.set('nd', e.nades, '● '.repeat(s.grenades).trim() || '—');
     const lowAmmo = !melee && s.mag[s.weapon] <= Math.ceil(W.mag * 0.2) && s.reload <= 0;
-    this.set('rl', e.reload, s.reload > 0 ? 'RELOADING' : lowAmmo ? (s.reserve[s.weapon] > 0 ? 'RELOAD [R]' : 'NO AMMO · [3] KNIFE · FIND AN AMMO CRATE') : '');
+    const ammoKey = `${s.weapon}|${s.mag[s.weapon]}|${s.reserve[s.weapon]}|${s.grenades}|${s.reload > 0}`;
+    if (ammoKey !== this.vitals.ammo.v) { this.vitals.ammo.v = ammoKey; this.vitals.ammo.t = now; }
+    const ammoIdle = !lowAmmo && now - this.vitals.ammo.t > 4;
+    e.ammo.classList.toggle('idle', ammoIdle); e.ammo.classList.toggle('low', lowAmmo);
+    this.set('rl', e.reload, s.reload > 0 ? 'RELOADING' : lowAmmo ? (s.reserve[s.weapon] > 0 ? `${kbd('R')} RELOAD` : `NO AMMO · ${kbd('3')} KNIFE · FIND AN AMMO CRATE`) : '', 'innerHTML');
     // crosshair spread
     const spread = Math.max(6, g.spreadPx);
     if (Math.abs((this.cache.spread || 0) - spread) > 0.5) {
@@ -117,7 +143,10 @@ export class Hud {
     e.cross.style.opacity = g.ads > 0.5 ? (s.weapon === 0 ? 0 : 0.5) : 1;
     // hitmarker
     if (this.hitT > 0) { this.hitT -= g.dt; e.hit.style.opacity = Math.min(1, this.hitT * 5); } else e.hit.style.opacity = 0;
-    if (this.noticeT > 0) { this.noticeT -= g.dt; if (this.noticeT <= 0) e.notice.classList.remove('on'); }
+    if (this.noticeT > 0) {
+      this.noticeT -= g.dt;
+      if (this.noticeT <= 0) { e.notice.classList.remove('on'); this.noticePrio = -1; if (this.noticeQ.length) { this.noticeQ.sort((a, b) => b[3] - a[3]); this.notice(...this.noticeQ.shift()); } }
+    }
     // capture
     if (g.capture) {
       e.cap.hidden = false;
@@ -138,9 +167,15 @@ export class Hud {
       this.set('vw', e.vehW, V.weapon);
       this.set('va', e.vehAmmo, V.ammo);
       e.vehBar.style.width = `${Math.round(V.bar * 100)}%`; e.vehBar.style.background = V.barCol;
-      this.set('vs', e.vehSeats, V.seats.map((q) => (q === 2 ? '◆' : q ? '●' : '○')).join(' '));
+      this.set('vs', e.vehSeats, V.seats.map((q, i) => `<span class="${q === 2 ? 'me' : q ? 'taken' : ''}">${i === 0 ? 'DRIVE' : i === 1 ? 'GUN' : 'SEAT ' + (i + 1)}</span>`).join(''), 'innerHTML');
     }
-    this.set('pr', e.prompt, g.prompt || '');
+    // the prompt line: [{ key, text, known }] actions available right now, or { info } for a status note
+    const pr = g.prompt || [];
+    const prKey = pr.map((a) => `${a.key}|${a.text}|${a.known ? 1 : 0}|${a.info || ''}`).join(';');
+    if (this.cache.pr !== prKey) {
+      this.cache.pr = prKey;
+      e.prompt.innerHTML = pr.map((a) => (a.info ? `<span class="info">${esc(a.info)}</span>` : `<span class="a${a.known ? ' known' : ''}">${kbd(a.key)}${esc(a.text)}</span>`)).join('');
+    }
     if (this.vhitT > 0) this.vhitT -= g.dt;
     // net info
     this.set('net', e.net, g.netText);
@@ -151,12 +186,35 @@ export class Hud {
     this.hitT = kill ? 0.45 : 0.22;
     this.el.hit.className = kill ? 'kill' : head ? 'head' : '';
   }
-  notice(text, color = '#fff', time = 2.5) {
+  notice(text, color = '#fff', time = 2.5, prio = 2) {
+    if (this.noticeT > 0.35 && prio < this.noticePrio) {        // something more important is up: wait in line
+      if (this.noticeQ.length < 4) this.noticeQ.push([text, color, time, prio]);
+      return;
+    }
     const n = this.el.notice;
     n.textContent = text; n.style.color = color;
     n.classList.remove('on'); void n.offsetWidth; n.classList.add('on');
-    this.noticeT = time;
+    this.noticeT = time; this.noticePrio = prio;
   }
+  // coach line: a few key hints shown at spawn until the player has used them
+  coach(items, secs = 6) {
+    const el = this.coachEl;
+    if (!items.length) { el.hidden = true; return; }
+    el.innerHTML = items.map(([k, t]) => `<span>${k.map(kbd).join(' ')} ${esc(t)}</span>`).join('');
+    el.hidden = false; el.classList.remove('off');
+    clearTimeout(this._coachT); this._coachT = setTimeout(() => el.classList.add('off'), secs * 1000);
+  }
+  // killer card under the death cam: who, with what, from how far
+  deathCard(info) {
+    const el = $('#deathCard');
+    if (!info) { el.hidden = true; return; }
+    el.querySelector('.by').textContent = info.self ? 'YOU DIED' : 'KILLED BY';
+    const who = el.querySelector('.who');
+    who.textContent = info.self ? '' : info.name; who.style.color = TEAM_CSS[info.team] || '#fff';
+    el.querySelector('.how').textContent = info.self ? 'Select a spawn point to redeploy' : [info.weapon, info.dist != null ? `${Math.round(info.dist)} m` : '', info.head ? 'HEADSHOT' : ''].filter(Boolean).join('  ·  ');
+    el.hidden = false;
+  }
+  setClassRole(html) { $('#classRole').innerHTML = html; }
   killfeed(killer, victim, weapon, head, myId) {
     const d = document.createElement('div');
     const wname = KW_NAMES[weapon] || '?';
@@ -164,7 +222,7 @@ export class Hud {
     d.innerHTML = `${k} <span class="w">[${wname}${head ? ' ✸' : ''}]</span> <b style="color:${TEAM_CSS[victim.team]}">${esc(victim.name)}</b>`;
     if ((killer && killer.id === myId) || victim.id === myId) d.classList.add('me');
     this.el.killfeed.prepend(d);
-    while (this.el.killfeed.children.length > 6) this.el.killfeed.lastChild.remove();
+    while (this.el.killfeed.children.length > 4) this.el.killfeed.lastChild.remove();
     setTimeout(() => d.classList.add('fade'), 6000);
     setTimeout(() => d.remove(), 7000);
   }
@@ -250,6 +308,28 @@ export class Hud {
       ctx.fillStyle = '#ffcc00'; ctx.font = '800 16px system-ui, sans-serif';
       ctx.fillText('⚠', pt.x, pt.y);
     }
+    // objective arrow: the nearest flag worth fighting for, pinned to the screen edge when it is out of view
+    let obj = null, od = Infinity;
+    g.map.flags.forEach((f, i) => {
+      const st = g.flags[i];
+      if (st.owner === g.team && Math.abs(st.cap) < 0.02) return;
+      const d = Math.hypot(f.x - g.pos[0], f.z - g.pos[2]);
+      if (d > FLAG.radius && d < od) { od = d; obj = { f, st }; }
+    });
+    if (obj && !(renderer.project(obj.f.x, obj.f.y + 9, obj.f.z, pt) && pt.x > 40 && pt.x < W - 40 && pt.y > 60 && pt.y < H - 60)) {
+      const dx = obj.f.x - g.pos[0], dz = obj.f.z - g.pos[2], cy_ = Math.cos(g.yaw), sy_ = Math.sin(g.yaw);
+      const rel = Math.atan2(dx * cy_ - dz * sy_, -dx * sy_ - dz * cy_);   // 0 = straight ahead, + = to the right
+      const ex = Math.sin(rel), ey = -Math.cos(rel);
+      const k = Math.min((W / 2 - 46) / Math.max(1e-3, Math.abs(ex)), (H / 2 - 70) / Math.max(1e-3, Math.abs(ey)));
+      const ax = W / 2 + ex * k, ay = H / 2 + ey * k;
+      ctx.save(); ctx.translate(ax, ay); ctx.rotate(rel);
+      ctx.fillStyle = ownerCss(obj.st.owner); ctx.globalAlpha = 0.9;
+      ctx.beginPath(); ctx.moveTo(0, -11); ctx.lineTo(8, 4); ctx.lineTo(0, 0); ctx.lineTo(-8, 4); ctx.closePath(); ctx.fill();
+      ctx.restore();
+      ctx.font = '700 12px system-ui, sans-serif'; ctx.fillStyle = '#fff'; ctx.globalAlpha = 0.9;
+      ctx.fillText(`${obj.f.name} ${Math.round(od)}m`, ax - ex * 26, ay - ey * 22);
+      ctx.globalAlpha = 1;
+    }
     // damage direction arcs
     const cx = W / 2, cy = H / 2;
     for (let i = this.damageArcs.length - 1; i >= 0; i--) {
@@ -277,6 +357,13 @@ export class Hud {
     ctx.globalAlpha = 0.9;
     ctx.drawImage(this.mapImg, -MAP_SIZE / 2, -MAP_SIZE / 2, MAP_SIZE, MAP_SIZE);
     ctx.globalAlpha = 1;
+    // 50 m grid, like the map sheet it is
+    ctx.strokeStyle = 'rgba(233,236,228,0.13)'; ctx.lineWidth = 1 / scale;
+    ctx.beginPath();
+    const x0 = Math.floor((g.pos[0] - range) / 50) * 50, z0 = Math.floor((g.pos[2] - range) / 50) * 50;
+    for (let x = x0; x <= g.pos[0] + range; x += 50) { ctx.moveTo(x, g.pos[2] - range); ctx.lineTo(x, g.pos[2] + range); }
+    for (let z = z0; z <= g.pos[2] + range; z += 50) { ctx.moveTo(g.pos[0] - range, z); ctx.lineTo(g.pos[0] + range, z); }
+    ctx.stroke();
     g.map.flags.forEach((f, i) => {
       const o = g.flags[i].owner;
       ctx.fillStyle = ownerCss(o) + '55'; ctx.strokeStyle = ownerCss(o); ctx.lineWidth = 1.5 / scale;
@@ -312,14 +399,16 @@ export class Hud {
     // self arrow
     ctx.fillStyle = '#fff';
     ctx.beginPath(); ctx.moveTo(S / 2, S / 2 - 7); ctx.lineTo(S / 2 + 5, S / 2 + 5); ctx.lineTo(S / 2, S / 2 + 2); ctx.lineTo(S / 2 - 5, S / 2 + 5); ctx.fill();
-    ctx.strokeStyle = 'rgba(255,255,255,0.35)'; ctx.lineWidth = 2;
+    ctx.strokeStyle = 'rgba(233,236,228,0.22)'; ctx.lineWidth = 1;
     ctx.beginPath(); ctx.arc(S / 2, S / 2, S / 2 - 1, 0, 7); ctx.stroke();
+    ctx.fillStyle = 'rgba(233,236,228,0.55)'; ctx.font = '600 9px system-ui';
+    ctx.fillText(gridRef(g.pos[0], g.pos[2]), S / 2, S - 9);
     ctx.restore();
   }
 
   // ------- deploy screen -------
   // release the mouse so the spawn map can be clicked (the deploy button re-captures it)
-  showDeploy(on) { this.el.deploy.hidden = !on; if (on && document.pointerLockElement) document.exitPointerLock?.(); }
+  showDeploy(on) { this.el.deploy.hidden = !on; if (on) $('#deathCard').hidden = true; if (on && document.pointerLockElement) document.exitPointerLock?.(); }
   // markers projected over the live overhead view of the battlefield (main.js frames it with overheadCam)
   drawDeploy(g, renderer) {
     const cv = this.el.deployMap, ctx = this.deployCtx;
@@ -337,8 +426,24 @@ export class Hud {
       ctx.closePath(); ctx.fill('evenodd');
       ctx.strokeStyle = 'rgba(255,255,255,.25)'; ctx.lineWidth = 1; ctx.beginPath(); corners.forEach((c, i) => (i ? ctx.lineTo(c.x, c.y) : ctx.moveTo(c.x, c.y))); ctx.closePath(); ctx.stroke();
     }
+    // 100 m grid with references along the edges: the deploy view is a map sheet
+    if (corners.every(Boolean)) {
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.strokeStyle = 'rgba(233,236,228,0.09)'; ctx.lineWidth = 1; ctx.font = '600 10px ui-monospace, Menlo, monospace'; ctx.fillStyle = 'rgba(233,236,228,0.4)';
+      for (let v = -hm; v <= hm + 0.1; v += 100) {
+        const a = P(v, 4, -hm), b = P(v, 4, hm), c2 = P(-hm, 4, v), d2 = P(hm, 4, v);
+        if (a && b) { ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke(); }
+        if (c2 && d2) { ctx.beginPath(); ctx.moveTo(c2.x, c2.y); ctx.lineTo(d2.x, d2.y); ctx.stroke(); }
+        if (v + 50 < hm) {
+          const lt = P(v + 50, 4, -hm), ll = P(-hm, 4, v + 50);
+          if (lt) ctx.fillText(gridRef(v + 50, 0).slice(0, 2), lt.x, lt.y - 9);
+          if (ll) ctx.fillText(gridRef(0, v + 50).slice(2), ll.x - 14, ll.y);
+        }
+      }
+    }
     const pts = this.spawnOptions(g);
     if (!pts.some((p) => p.id === this.selectedSpawn)) this.selectedSpawn = this.nearestSpawn(g, g.deathPos);
+    this.spawnListDom(g, pts);
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     // capture zones
     g.map.flags.forEach((f, i) => {
@@ -370,16 +475,30 @@ export class Hud {
       const c = P(p.x, y, p.z); if (!c) continue;
       this.deployPts.push({ id: p.id, x: c.x, y: c.y });
       const sel = p.id === this.selectedSpawn, rad = p.mate ? 11 : Math.max(24, FLAG.radius * pxPerM * 1.35);
-      if (p.mate) { ctx.font = '700 11px system-ui'; ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,.7)'; ctx.strokeText(p.mate, c.x, c.y - 19); ctx.fillStyle = '#fff'; ctx.fillText(p.mate, c.x, c.y - 19); }
+      if (p.mate && sel) { ctx.font = '700 11px system-ui'; ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,.7)'; ctx.strokeText(p.mate, c.x, c.y - 19); ctx.fillStyle = '#fff'; ctx.fillText(p.mate, c.x, c.y - 19); }
       ctx.strokeStyle = sel ? '#fff' : TEAM_CSS[g.team]; ctx.lineWidth = sel ? 3 + pulse * 2 : 2;
       ctx.setLineDash(sel ? [] : [6, 5]);
       ctx.beginPath(); ctx.arc(c.x, c.y, rad + (sel ? pulse * 4 : 0), 0, 7); ctx.stroke();
     }
     ctx.setLineDash([]);
     const t = Math.max(0, g.respawn);
-    this.set('dinfo', this.el.deployInfo, g.deployRequested ? (t > 0.05 ? `Deploying in ${t.toFixed(1)}s` : 'Deploying…') : t > 0 ? `Respawn available in ${t.toFixed(1)}s` : 'Select a spawn point and deploy');
+    this.set('dinfo', this.el.deployInfo, g.deployRequested ? (t > 0.05 ? `Deploying in ${t.toFixed(1)} s` : 'Deploying…') : t > 0 ? `Ready in ${t.toFixed(1)} s` : 'Ready');
     this.set('dteam', this.el.teamTag, `${TEAM_NAMES[g.team]}`);
     this.el.teamTag.style.color = TEAM_CSS[g.team];
+  }
+  // the spawn choices as a list beside the map (the map stays clickable too)
+  spawnListDom(g, pts) {
+    const key = pts.map((p) => `${p.id}:${p.mate || ''}`).join(',') + '|' + this.selectedSpawn + '|' + g.team;
+    if (this.cache.spawnList === key) return;
+    this.cache.spawnList = key;
+    const el = $('#spawnList');
+    el.innerHTML = pts.map((p) => {
+      const isHq = p.id === 255, f = !isHq && !p.mate ? g.map.flags[p.id] : null;
+      const sym = isHq ? 'HQ' : f ? f.name : '';
+      const label = isHq ? 'Headquarters' : f ? `Flag ${f.name}` : `On ${p.mate}`;
+      return `<button data-id="${p.id}" class="${p.id === this.selectedSpawn ? 'on' : ''}" style="color:${TEAM_CSS[g.team]}"><span class="sym${p.mate ? ' mate' : ''}">${esc(sym)}</span><span style="color:var(--fg)">${esc(label)}</span><span class="ref">${gridRef(p.x, p.z)}</span></button>`;
+    }).join('');
+    for (const b of el.querySelectorAll('button')) b.onclick = () => { this.selectedSpawn = Number(b.dataset.id); this.cache.spawnList = ''; };
   }
   // spawn point (HQ or a held flag) closest to pos; HQ when there is no position
   nearestSpawn(g, pos) {
@@ -417,11 +536,18 @@ export class Hud {
   }
 
   setConn(text) { this.el.conn.hidden = !text; if (text) this.el.conn.textContent = text; }
-  roundEnd(winner, myTeam, timer) {
-    if (winner < 0) { this.el.round.hidden = true; return; }
+  roundEnd(winner, myTeam, timer, roster, mapName) {
+    if (winner < 0) { this.el.round.hidden = true; this.cache.round = ''; return; }
     this.el.round.hidden = false;
     const win = winner === myTeam;
-    this.set('round', this.el.round, `${win ? 'VICTORY' : 'DEFEAT'}\n${TEAM_NAMES[winner]} wins — next round in ${Math.ceil(timer)}s`);
-    this.el.round.className = win ? 'win' : 'lose';
+    const ps = [...(roster ? roster.values() : [])];
+    const best = (f) => ps.reduce((a, p) => (!a || f(p) > f(a) ? p : a), null);
+    const mvp = best((p) => p.score), frag = best((p) => p.kills), kd = best((p) => (p.kills + 1) / (p.deaths + 1));
+    const card = (t, p, v) => `<div><small>${t}</small><b style="color:${p ? TEAM_CSS[p.team] : '#fff'}">${esc(p ? p.name : '—')}</b><span>${v}</span></div>`;
+    const html = `<div class="res">${win ? 'VICTORY' : 'DEFEAT'}</div><div class="sub">${TEAM_NAMES[winner]} HOLDS ${esc(mapName || 'THE FIELD')}</div>`
+      + `<div class="hl">${card('MVP', mvp, mvp ? `${mvp.score} pts` : '')}${card('TOP FRAGGER', frag, frag ? `${frag.kills} kills` : '')}${card('BEST K/D', kd, kd ? `${kd.kills}/${kd.deaths}` : '')}</div>`
+      + `<div class="next">NEXT BATTLEFIELD IN ${Math.ceil(timer)} S</div>`;
+    this.set('round', this.el.round, html, 'innerHTML');
+    this.el.round.className = `panel reg ${win ? 'win' : 'lose'}`;
   }
 }

@@ -2,7 +2,7 @@
   "version": "0.0.1",
   "configurations": [
     {
-      "name": "battlefold",
+      "name": "gridline",
       "runtimeExecutable": "npm",
       "runtimeArgs": [
         "start"
@@ -13,7 +13,7 @@
       "port": 8080
     },
     {
-      "name": "battlefold-noon",
+      "name": "gridline-noon",
       "runtimeExecutable": "npm",
       "runtimeArgs": [
         "start"
