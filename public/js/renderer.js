@@ -16,7 +16,9 @@ export const SHAPE_COUNT = 5;
 export const MESH = {};
 const TREE_STRIDE = 8;
 const FX_SIZE = 1024;
-const GRASS_TILE = 16;   // grass culling granularity (cells per tile side)
+const GRASS_TILE = 16;
+const ZERO24 = new Float32Array(24), ZERO12 = new Float32Array(12);
+export const DECAL_MAX = 512;   // bullet holes & scorch marks kept at once (oldest recycled)   // grass culling granularity (cells per tile side)
 
 export const QUALITY = {
   low: { scale: 0.7, msaa: 0, shadow: 1024, shadowEvery: 2, bags: 0, grass: 0, grassNear: 0, maxDpr: 1, bloomLevels: 4, rain: 1500, treeDist: 220, bushDist: 60, lodDist: 30 },
@@ -367,6 +369,7 @@ export class Renderer {
       rain: new Program(gl, SH.RAIN_VS, SH.RAIN_FS),
       part: new Program(gl, SH.PART_VS, SH.PART_FS),
       splat: new Program(gl, SH.SPLAT_VS, SH.SPLAT_FS),
+      decal: new Program(gl, SH.DECAL_VS, SH.DECAL_FS),
       down: new Program(gl, SH.FS_TRI_VS, SH.DOWN_FS),
       up: new Program(gl, SH.FS_TRI_VS, SH.UP_FS),
       comp: new Program(gl, SH.FS_TRI_VS, SH.COMPOSITE_FS),
@@ -510,6 +513,12 @@ export class Renderer {
 
     this.rainVAO = mkVAO();
     buf(quad); attr(0, 2, 8, 0);
+    gl.bindVertexArray(null);
+
+    this.decals = { vao: mkVAO(), capacity: DECAL_MAX, count: 0 };
+    buf(quad); attr(0, 2, 8, 0);
+    this.decals.ib = buf(new Float32Array(DECAL_MAX * 12).byteLength, gl.ARRAY_BUFFER, gl.DYNAMIC_DRAW);
+    for (let i = 0; i < 3; i++) attr(1 + i, 4, 48, i * 16, 1);
     gl.bindVertexArray(null);
 
     this.splatVAO = mkVAO();
@@ -921,6 +930,15 @@ export class Renderer {
     }
   }
 
+  // decal instances: Float32Array of count * 12 (pos.xyz, size, normal.xyz, kind, seed, fade, 0, 0)
+  setDecals(data, count) {
+    const gl = this.gl;
+    this.decals.count = Math.min(count, this.decals.capacity);
+    if (!this.decals.count) return;
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.decals.ib);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, data, 0, this.decals.count * 12);
+  }
+
   sphereVisible(x, y, z, r) {
     const P = this.planes;
     for (let i = 0; i < 6; i++) if (P[i * 4] * x + P[i * 4 + 1] * y + P[i * 4 + 2] * z + P[i * 4 + 3] < -r) return false;
@@ -1104,6 +1122,17 @@ export class Renderer {
     gl.disable(gl.CULL_FACE);
     P.flag.use(); this.setCommon(P.flag, this.viewProj);
     this.drawFlagCloths(P.flag, f.cloths);
+    // decals on structures (multiplicative, no depth writes)
+    if (this.decals.count) {
+      gl.disable(gl.CULL_FACE);
+      gl.depthMask(false); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(-2, -4);
+      gl.enable(gl.BLEND); gl.blendFunc(gl.DST_COLOR, gl.ZERO);
+      this.programs.decal.use().m4('uViewProj', this.viewProj).v3('uCamPos', this.camPos);
+      gl.bindVertexArray(this.decals.vao);
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, this.decals.count);
+      this.stats.draws++;
+      gl.disable(gl.BLEND); gl.disable(gl.POLYGON_OFFSET_FILL); gl.depthMask(true);
+    }
     this.gpu.mark('foliage');
     this.cullFoliage('main');
     if (this.samples > 1) gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE);
@@ -1238,7 +1267,9 @@ export class Renderer {
     P.comp.i('uScene', 0).i('uBloom', 1).f('uBloomStrength', this.bloom.length ? (this.hdr ? 0.11 : 0.25) : 0)
       .f('uExposure', this.hdr ? E.exposure : Math.min(1.6, E.exposure * 1.2)).f('uDamage', post.damage).f('uAberration', post.aberration).f('uTime', this.time)
       .f('uHealth', post.health).f('uFlash', post.flash).f('uUnderwater', post.underwater ? 1 : 0)
-      .f('uRainLens', post.rainLens || 0).f('uNight', E.night).f('uFade', post.fade || 0).f('uUnderDepth', post.underDepth || 0);
+      .f('uRainLens', post.rainLens || 0).f('uNight', E.night).f('uFade', post.fade || 0).f('uUnderDepth', post.underDepth || 0)
+      .f('uSuppress', post.suppress || 0).f('uAspect', this.canvas.width / this.canvas.height);
+    gl.uniform4fv(P.comp.u('uHeat[0]'), post.heat || ZERO24); gl.uniform4fv(P.comp.u('uShock[0]'), post.shocks || ZERO12);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.bindVertexArray(null);
     this.gpu.mark(null);

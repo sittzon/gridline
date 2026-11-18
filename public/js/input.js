@@ -66,8 +66,10 @@ export class Input {
 
   requestLock() {
     if (this.isTouch) return;
-    try { const p = this.canvas.requestPointerLock({ unadjustedMovement: true }); if (p?.catch) p.catch(() => this.canvas.requestPointerLock()); }
-    catch { this.canvas.requestPointerLock(); }
+    // the browser may refuse (no recent gesture, unsupported option): retry plainly, and swallow a second refusal
+    const plain = () => { try { this.canvas.requestPointerLock()?.catch?.(() => {}); } catch { /* not allowed now */ } };
+    try { const p = this.canvas.requestPointerLock({ unadjustedMovement: true }); if (p?.catch) p.catch(plain); }
+    catch { plain(); }
   }
 
   addLook(dx, dy) {

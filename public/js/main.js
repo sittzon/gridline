@@ -1,5 +1,5 @@
 // Battlefold client entry point.
-import { Renderer, MAT, BOX_STRIDE, SHAPE } from './renderer.js';
+import { Renderer, MAT, BOX_STRIDE, SHAPE, DECAL_MAX } from './renderer.js';
 import { Effects } from './particles.js';
 import { loadMeshes } from './meshes.js';
 import { ShapeWriter, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle } from './models.js';
@@ -37,7 +37,7 @@ const G = {
   visAlive: null, staticDirty: true, lampsOn: false,
   shake: 0, flash: 0, damageFx: 0, aberr: 0, lightning: 0, flickers: [],
   recoil: 0, recoilV: 0, swayX: 0, swayY: 0, bob: 0, bobAmt: 0, adsT: 0, crouchT: 0, lastStepDist: 0,
-  time: 0, deathCam: 0, spawnT: 99, killer: -1, inGame: false, scoreHeld: false, frame: 0, menuOpen: false,
+  time: 0, deathCam: 0, spawnT: 99, killer: -1, suppress: 0, shocks: [], heat: [], inGame: false, scoreHeld: false, frame: 0, menuOpen: false,
   frameTimes: [], netTextT: 0, indoor: false, indoorT: 0,
 };
 const dyn = new ShapeWriter([8000, 4000, 4000, 4000, 4000], 512), vm = new ShapeWriter([256, 160, 160, 160, 160], 8);
@@ -127,6 +127,7 @@ const net = new Net({
     G.events.length = 0;
     G.predVeh = null;
     if (!G.inGame) { G.flags.forEach((f) => { f.owner = -1; f.cap = 0; }); fx.clearDebris(); fx.free.push(...fx.p.splice(0)); }
+    clearDecals();
     G.inGame = true;
     G.deathCam = 0;
     if (settings.botSkillDirty && !w.botSkillLocked) { net.sendBotSkill(settings.botSkill); settings.botSkillDirty = false; }
@@ -223,6 +224,98 @@ function battleAmbience(eye, dt) {
     if (d < 260 && fire > 0) fx.fire(s.x, s.y + 0.3, s.z, s.k * fire, dt, d < 90);
   }
 }
+// ---- screen-space heat shimmer & shockwaves for the composite pass ----
+const heatU = new Float32Array(24), shockU = new Float32Array(12), projTmp = { x: 0, y: 0, d: 0 };
+function screenFx(eye, fov, dt) {
+  heatU.fill(0); shockU.fill(0);
+  const W = renderer.canvas.clientWidth || 1, H = renderer.canvas.clientHeight || 1, tf = 2 * Math.tan(fov / 2);
+  const toScreen = (x, y, z) => renderer.project(x, y, z, projTmp) ? [projTmp.x / W, 1 - projTmp.y / H, projTmp.d] : null;
+  // heat sources: burning plumes, burning vehicles, fresh blasts, running tank engines; nearest few win
+  const src = [];
+  for (const p of plumes) { const age = G.time - p.t0; const fire = age < 3 ? age / 3 : 1 - clamp((age - p.dur * 0.6) / (p.dur * 0.4), 0, 1); if (fire > 0.05) src.push([p.x, p.y + 2.5, p.z, 3.5 * p.k, fire]); }
+  for (const rv of G.vehicles.values()) {
+    if (rv.burning && rv.alive) src.push([rv.x, rv.y + 2.6, rv.z, 2.5, 0.8]);
+    else if (rv.alive && rv.type === VT.TANK && (rv.occ & 1)) { const p = toWorld(rv.x, rv.y, rv.z, rv.yaw, 0, 2.2, -2.6, [0, 0, 0]); src.push([p[0], p[1], p[2], 1.6, 0.45]); }
+  }
+  for (let i = G.heat.length - 1; i >= 0; i--) { const h = G.heat[i]; h.t += dt; if (h.t > h.life) { G.heat.splice(i, 1); continue; } src.push([h.x, h.y, h.z, h.r, 1 - h.t / h.life]); }
+  let n = 0;
+  src.map((q) => [q, Math.hypot(q[0] - eye[0], q[1] - eye[1], q[2] - eye[2])]).filter(([, d]) => d < 140).sort((a, b) => a[1] - b[1]).slice(0, 6).forEach(([q, d]) => {
+    const p = toScreen(q[0], q[1], q[2]); if (!p) return;
+    heatU.set([p[0], p[1], q[3] / (d * tf), q[4] * Math.min(1, 25 / Math.max(d, 1))], n++ * 4);
+  });
+  // shockwaves expand at ~340 m/s for a third of a second
+  let m = 0;
+  for (let i = G.shocks.length - 1; i >= 0; i--) {
+    const sh = G.shocks[i]; sh.t += dt;
+    if (sh.t > 0.35) { G.shocks.splice(i, 1); continue; }
+    if (m >= 3) continue;
+    const p = toScreen(sh.x, sh.y, sh.z); if (!p) continue;
+    const d = Math.max(3, p[2]);
+    shockU.set([p[0], p[1], (sh.t * 90) / (d * tf), sh.k * (1 - sh.t / 0.35) * Math.min(1, 40 / d)], m++ * 4);
+  }
+  G.suppress = Math.max(0, G.suppress - dt * 0.55);
+}
+
+// ---- ambient life: bird flocks circling the treetops (scatter at gunfire), leaves drifting from broadleaf trees ----
+const birds = { flocks: [], m: mat4.create(), w: mat4.create() };
+function initBirds() {
+  const rnd = seededRng((map.seed ^ 0x51ed) >>> 0);
+  birds.flocks = [];
+  for (let i = 0; i < 3; i++) {
+    const cx = (rnd() - 0.5) * 300, cz = (rnd() - 0.5) * 300;
+    const f = { cx, cz, hx: cx, hz: cz, alt: 22 + rnd() * 12, r: 14 + rnd() * 10, dir: rnd() < 0.5 ? -1 : 1, fleeT: 0, vx: 0, vz: 0, vy: 0, oy: 0, birds: [] };
+    for (let k = 0; k < 7 + Math.floor(rnd() * 5); k++) f.birds.push({ a: rnd() * 6.283, dr: (rnd() - 0.5) * 6, dy: (rnd() - 0.5) * 4, ph: rnd() * 6.283, sp: 0.85 + rnd() * 0.3 });
+    birds.flocks.push(f);
+  }
+}
+function scareBirds(x, z, r = 70) {
+  for (const f of birds.flocks) {
+    const d = Math.hypot(f.cx - x, f.cz - z);
+    if (d > r || f.fleeT > 0) continue;
+    const l = d || 1; f.fleeT = 9 + Math.random() * 6;
+    f.vx = ((f.cx - x) / l) * 14; f.vz = ((f.cz - z) / l) * 14; f.vy = 4;
+  }
+}
+const BIRD_COL = [0.05, 0.05, 0.055];
+function updateBirds(dt, eye) {
+  if (!birds.flocks.length) initBirds();
+  for (const f of birds.flocks) {
+    if (f.fleeT > 0) { f.fleeT -= dt; f.cx += f.vx * dt; f.cz += f.vz * dt; f.oy += f.vy * dt; f.vy *= 1 - dt * 0.3; }
+    else { f.cx += (f.hx - f.cx) * dt * 0.05; f.cz += (f.hz - f.cz) * dt * 0.05; f.oy *= 1 - dt * 0.1; }   // drift home, settle lower
+    if (Math.hypot(f.cx - eye[0], f.cz - eye[2]) > 260) continue;
+    const g = Math.max(map.heightAt(f.cx, f.cz), 0) + f.alt + f.oy, flee = f.fleeT > 0;
+    for (const b of f.birds) {
+      b.a += dt * f.dir * (flee ? 1.6 : 0.55) * b.sp;
+      const r = f.r + b.dr, x = f.cx + Math.cos(b.a) * r, z = f.cz + Math.sin(b.a) * r, y = g + b.dy + Math.sin(G.time * 0.7 + b.ph) * 1.2;
+      const yaw = Math.atan2(Math.sin(b.a) * f.dir, Math.cos(b.a) * f.dir) ;   // tangent to the circle
+      mat4.compose(birds.m, x, y, z, yaw, 0, f.dir * -0.25, 1, 1, 1);
+      dyn.box(birds.m, 0, 0, 0, 0.09, 0.07, 0.3, BIRD_COL, MAT.CLOTH);
+      const flap = Math.sin(G.time * (flee ? 16 : 9) * b.sp + b.ph) * (flee ? 0.9 : 0.6);
+      for (const sd of [-1, 1]) {
+        mat4.compose(birds.w, x, y, z, yaw, 0, f.dir * -0.25 + sd * flap, 1, 1, 1);
+        dyn.box(birds.w, sd * 0.2, 0, 0.02, 0.34, 0.015, 0.13, BIRD_COL, MAT.CLOTH);
+      }
+    }
+  }
+}
+let leafAcc = 0;
+function driftLeaves(dt, eye) {
+  if ((leafAcc += dt * (2 + G.env.windSpeed * 0.25)) < 1) return;
+  leafAcc -= 1;
+  for (const f of renderer.foliage) {
+    if (f.type !== 1 && f.type !== 2) continue;   // broadleaf & birch shed leaves
+    for (let tries = 0; tries < 6; tries++) {
+      const t = f.list[Math.floor(Math.random() * f.list.length)];
+      if (!t || t.fall || Math.hypot(t.x - eye[0], t.z - eye[2]) > 28) continue;
+      const a = Math.random() * 6.283, rr = Math.random() * (t.r || 2);
+      const wx = Math.cos(G.env.windDir) * G.env.windSpeed * 0.12, wz = Math.sin(G.env.windDir) * G.env.windSpeed * 0.12;
+      const c = f.type === 2 ? [0.62, 0.55, 0.2] : [0.32 + Math.random() * 0.2, 0.3, 0.1];
+      fx.spawn({ x: t.x + Math.cos(a) * rr, y: t.y + t.h * (0.55 + Math.random() * 0.3), z: t.z + Math.sin(a) * rr, vx: wx, vy: -0.6, vz: wz, type: 0, s0: 0.05, s1: 0.05, life: 6 + Math.random() * 4, c0: c, a: 0.95, drag: 1.8, grav: -1.2, rv: (Math.random() - 0.5) * 8 });   // flutters down at ~0.7 m/s
+      return;
+    }
+  }
+}
+
 function resetWorldState() {
   resetMap(map);
   G.visAlive.fill(1);
@@ -491,13 +584,19 @@ function processEvents(renderTick) {
         continue;
       }
       fx.muzzle(m[0], m[1], m[2], ...dirTo(m, e), e.w === 1);
+      scareBirds(m[0], m[2], e.w === 1 ? 110 : 60);
       if (e.w === 0) {
-        fx.tracer(m[0], m[1], m[2], e.x, e.y, e.z, 0.8);
+        if (rp) rp.shotN = (rp.shotN || 0) + 1;
+        if (!rp || rp.shotN % 4 === 1) fx.tracer(m[0], m[1], m[2], e.x, e.y, e.z, 1.1);   // every 4th round is a tracer
         if (e.kind) fx.impact(e.x, e.y, e.z, e.nx, e.ny, e.nz, e.kind, null);
+        if (e.kind === HIT.BOX) addHitDecal(e.x, e.y, e.z, e.nx, e.ny, e.nz);
         audio.shot(m, 0, false);
         if (e.kind) audio.impact([e.x, e.y, e.z], e.kind);
         const eye = camEye();
-        if (distToSegment(eye, m, [e.x, e.y, e.z]) < 2.5) audio.whiz(eye);
+        if (rp && Math.hypot(m[0] - eye[0], m[2] - eye[2]) < 25) fx.shell(m[0], m[1] - 0.05, m[2], Math.cos(rp.yaw), -Math.sin(rp.yaw), 0, 0);   // casings
+        const miss = distToSegment(eye, m, [e.x, e.y, e.z]);
+        if (miss < 2.5) audio.whiz(eye);
+        if (miss < 4 && rp && rp.team !== G.team && G.alive) G.suppress = Math.min(1, G.suppress + 0.22 * (1 - miss / 4) + 0.06);
       } else audio.shot(m, 1, false);
       if (rp) rp.spotted = 2.5;
     } else if (e.type === E.VFIRE) {
@@ -511,11 +610,15 @@ function processEvents(renderTick) {
         const d = dirTo(base, e);
         const m = [base[0] + d[0] * 1.1, base[1] + d[1] * 1.1, base[2] + d[2] * 1.1];
         fx.muzzle(m[0], m[1], m[2], d[0], d[1], d[2], false);
-        fx.tracer(m[0], m[1], m[2], e.x, e.y, e.z, 1.2);
+        rv.shotN = (rv.shotN || 0) + 1; scareBirds(m[0], m[2], 80);
+        if (rv.shotN % 3 === 1) fx.tracer(m[0], m[1], m[2], e.x, e.y, e.z, 1.3);   // MG belts: every 3rd round
         if (e.kind) fx.impact(e.x, e.y, e.z, e.nx, e.ny, e.nz, e.kind, null);
+        if (e.kind === HIT.BOX) addHitDecal(e.x, e.y, e.z, e.nx, e.ny, e.nz);
         audio.mg(m, false);
         const eye = camEye();
-        if (distToSegment(eye, m, [e.x, e.y, e.z]) < 3) audio.whiz(eye);
+        const miss = distToSegment(eye, m, [e.x, e.y, e.z]);
+        if (miss < 3) audio.whiz(eye);
+        if (miss < 5 && rv.team !== G.team && G.alive) G.suppress = Math.min(1, G.suppress + 0.18 * (1 - miss / 5) + 0.05);
       } else {
         const d = seatAim(rv, e.seat, 0, 0, [0, 0, 0]);
         if (W.proj === PROJ.SHELL) { fx.cannonBlast(e.x, e.y, e.z, d[0], d[1], d[2]); audio.cannon([e.x, e.y, e.z], false); rv.recoil = 1; }
@@ -526,6 +629,7 @@ function processEvents(renderTick) {
       if (water) fx.splashExplosion(e.x, e.z);
       else {
         fx.explosion(e.x, e.y, e.z, e.t !== BOOM.GRENADE);
+        if (e.y - map.heightAt(e.x, e.z) < 2.5) fx.blastRing(e.x, map.heightAt(e.x, e.z), e.z, e.t === BOOM.GRENADE ? 0.7 : 1);
         if (e.t === BOOM.VEHICLE) { fx.explosion(e.x, e.y + 1, e.z, true); fx.light(e.x, e.y + 2, e.z, 40, 1, 0.5, 0.2, 60, 0.8); }
       }
       if (e.rect) renderer.updateTerrain(e.rect);
@@ -538,6 +642,13 @@ function processEvents(renderTick) {
       G.aberr = Math.min(1, G.aberr + Math.max(0, 1 - d / 25));
       if (d < 12) G.flash = Math.max(G.flash, (1 - d / 12) * 0.6);
       G.lastBlast = [e.x, e.z];
+      scareBirds(e.x, e.z, 150);
+      if (!water) {
+        scorchAround(e.x, e.y, e.z, e.t === BOOM.GRENADE ? 2.4 : e.t === BOOM.VEHICLE ? 4.5 : 3.6);
+        if (G.alive && d < 30) G.suppress = Math.min(1, G.suppress + (1 - d / 30) * 0.7);
+        if (d < 160) G.shocks.push({ x: e.x, y: e.y + 1, z: e.z, t: 0, k: e.t === BOOM.GRENADE ? 0.6 : 1 });
+        G.heat.push({ x: e.x, y: e.y + 1.5, z: e.z, r: 4, t: 0, life: 2.2 });
+      }
     } else if (e.type === E.DESTROY) {
       let cx = 0, cy = 0, cz = 0, n = 0;
       for (const id of e.ids) {
@@ -645,10 +756,48 @@ function onLocalVehicleFire(ev, inp) {
   shotSpread(d, W.spread, shotSeed(G.myId, inp.seq));
   const hit = traceLocal(m, d, W.range, G.pred.veh);
   fx.muzzle(m[0], m[1], m[2], d[0], d[1], d[2], false);
-  fx.tracer(m[0], m[1], m[2], hit.x, hit.y, hit.z, 1.2);
+  G.vShotN = (G.vShotN || 0) + 1;
+  if (G.vShotN % 3 === 1) fx.tracer(m[0], m[1], m[2], hit.x, hit.y, hit.z, 1.2);   // MG belts: every 3rd round
   if (hit.kind) fx.impact(hit.x, hit.y, hit.z, hit.n[0], hit.n[1], hit.n[2], hit.kind, hit.color);
+  if (hit.kind === HIT.BOX) addHitDecal(hit.x, hit.y, hit.z, hit.n[0], hit.n[1], hit.n[2]);
   audio.mg(null, true);
 }
+
+// ---------------- decals: bullet holes & scorch on structures (client-side, ring buffer) ----------------
+const decals = { data: new Float32Array(DECAL_MAX * 12), box: new Int32Array(DECAL_MAX).fill(-1), n: 0, next: 0, dirty: false };
+const DECAL_SKIP = new Set([KIND.TRUNK, KIND.POLE, KIND.SANDBAG]);   // colliders drawn as something else (trees, poles, bags)
+function addDecal(x, y, z, nx, ny, nz, size, kind, boxId) {
+  const i = decals.next, o = i * 12;
+  decals.data.set([x, y, z, size, nx, ny, nz, kind, Math.random(), 1, 0, 0], o);
+  decals.box[i] = boxId;
+  decals.next = (i + 1) % DECAL_MAX; decals.n = Math.min(DECAL_MAX, decals.n + 1); decals.dirty = true;
+}
+// structure under a surface point (the hit point backed into the surface along its normal)
+function boxUnder(x, y, z, nx, ny, nz) {
+  const r = map.raycast(x + nx * 0.06, y + ny * 0.06, z + nz * 0.06, -nx, -ny, -nz, 0.25);
+  return r.kind === 'box' && r.box && !DECAL_SKIP.has(r.box.kind) ? r.box : null;
+}
+function addHitDecal(x, y, z, nx, ny, nz) {
+  const b = boxUnder(x, y, z, nx, ny, nz);
+  if (b) addDecal(x, y, z, nx, ny, nz, 0.07 + Math.random() * 0.03, 0, b.id);
+}
+// soot on walls around a blast: rays fanned out horizontally and down
+function scorchAround(x, y, z, R) {
+  for (let i = 0; i < 10; i++) {
+    const a = (i / 10) * Math.PI * 2 + Math.random() * 0.3, dy = i % 3 === 0 ? -0.5 : 0.05;
+    const l = Math.hypot(1, dy), dx = Math.cos(a) / l, dz = Math.sin(a) / l;
+    const r = map.raycast(x, y + 0.3, z, dx, dy / l, dz, R * 1.2);
+    if (r.kind !== 'box' || !r.box || DECAL_SKIP.has(r.box.kind)) continue;
+    const px = x + dx * r.t, py = y + 0.3 + (dy / l) * r.t, pz = z + dz * r.t;
+    addDecal(px, py, pz, r.n[0], r.n[1], r.n[2], R * (0.35 + 0.25 * (1 - r.t / (R * 1.2))), 1, r.box.id);
+  }
+}
+// decals on blocks that are gone fade out; upload when anything changed
+function syncDecals() {
+  if (G.staticDirty) for (let i = 0; i < decals.n; i++) if (decals.box[i] >= 0 && !G.visAlive[decals.box[i]] && decals.data[i * 12 + 9] > 0) { decals.data[i * 12 + 9] = 0; decals.dirty = true; }
+  if (decals.dirty) { renderer.setDecals(decals.data, decals.n); decals.dirty = false; }
+}
+function clearDecals() { decals.n = 0; decals.next = 0; decals.box.fill(-1); decals.dirty = true; }
 
 // predicted hitscan against world + interpolated enemies & vehicles (what the server lag-compensates)
 function traceLocal(o, d, range, ignoreVeh = -1) {
@@ -693,10 +842,13 @@ function onLocalEvents(ev, inp) {
     input.pitch = clamp(input.pitch + kick, -1.45, 1.45);
     input.yaw += (Math.random() - 0.5) * W.recoil * 0.6;
     G.shake = Math.min(1, G.shake + (ev.fired === 1 ? 0.35 : 0.04));
+    scareBirds(s.x, s.z, 60);
     if (W.kind === 'hitscan') {
       const hit = traceLocal(eye, dir, W.range);
-      if (Math.random() < 0.6) fx.tracer(mz[0], mz[1], mz[2], hit.x, hit.y, hit.z, 0.6);
+      G.shotN = (G.shotN || 0) + 1;
+      if (G.shotN % 4 === 1) fx.tracer(mz[0], mz[1], mz[2], hit.x, hit.y, hit.z, 0.7);   // every 4th round is a tracer
       if (hit.kind) fx.impact(hit.x, hit.y, hit.z, hit.n[0], hit.n[1], hit.n[2], hit.kind, hit.color);
+      if (hit.kind === HIT.BOX) addHitDecal(hit.x, hit.y, hit.z, hit.n[0], hit.n[1], hit.n[2]);
       if (hit.kind && hit.t < 40) audio.impact([hit.x, hit.y, hit.z], hit.kind);
       const rx = Math.cos(s.yaw), rz = -Math.sin(s.yaw);
       fx.shell(mz[0] - dir[0] * 0.35 + rx * 0.05, mz[1] - 0.02, mz[2] - dir[2] * 0.35 + rz * 0.05, rx, rz, s.vx, s.vz);
@@ -781,6 +933,7 @@ function frame(now) {
   const night = renderer.E.night;
   const lampsOn = night > 0.35 || G.env.cloud > 0.9 && G.env.rain > 0.5;
   if (lampsOn !== G.lampsOn) { G.lampsOn = lampsOn; G.staticDirty = true; }
+  syncDecals();
   if (G.staticDirty) { buildExtraStatic(); renderer.updateStatic(G.visAlive, extraStatic); G.staticDirty = false; }
 
   const s = G.pred;
@@ -995,6 +1148,8 @@ function frame(now) {
   writeVehicles(dt, night, lights);
   writeProjectiles(dt);
   writeFlags();
+  updateBirds(dt, eye);
+  driftLeaves(dt, eye);
   dyn.n = fx.writeDebris(dyn.data, dyn.n, dyn.cap);
 
   // ---- viewmodel ----
@@ -1051,6 +1206,7 @@ function frame(now) {
       type: 1, s0: 0.02 + Math.random() * 0.03, s1: 0.03, life: 2.5, c0: [0.6, 0.75, 0.7], a: 0.5, drag: 0.4 });
   }
   const outside = !G.indoor && (!inVeh || inVeh.type === VT.JEEP);
+  screenFx(eye, fov, dt);
   const perfT1 = performance.now();
   renderer.render({
     time: G.time, dt, env: G.env, lightning: G.lightning, indoor: G.indoor, overhead: G.overhead || 0,
@@ -1063,6 +1219,7 @@ function frame(now) {
     post: {
       underDepth: underwater ? WATER_LEVEL - eye[1] : 0, fade: camFade, damage: G.damageFx * 0.8, aberration: G.aberr * 0.06 + G.damageFx * 0.02, flash: G.flash, underwater,
       health: G.alive ? G.health / 100 : G.deathCam ? Math.min(1, (G.overhead || 0) * 2.5) : 1, rainLens: outside && pitch > -0.3 ? G.env.rain : 0,
+      suppress: G.alive ? G.suppress : 0, heat: heatU, shocks: shockU,
     },
   });
   perfOverlay(dt, perfT1 - perfT0, performance.now() - perfT1);
@@ -1280,6 +1437,11 @@ function writeVehicles(dt, night, lights) {
     writeVehicle(dyn, rv);
     const dist = Math.hypot(rv.x - eye[0], rv.z - eye[2]);
     if (!rv.alive) continue;   // wreck fires are timed plumes (see battleAmbience)
+    { const hpK = rv.hp !== undefined ? 1 - rv.hp : 0;   // hp arrives as 0..1; damaged but not burning: dark smoke from the engine
+      if (!rv.burning && hpK > 0.45 && dist < 160 && Math.random() < dt * (2 + hpK * 6)) {
+        const p = toWorld(rv.x, rv.y, rv.z, rv.yaw, 0, rv.type === VT.HELI ? 2.2 : 1.6, rv.type === VT.TANK ? -2.2 : rv.type === VT.JEEP ? 1.4 : -1.5, [0, 0, 0]);
+        fx.damageSmoke(p[0], p[1], p[2], hpK);
+      } }
     if (rv.burning && dist < 180) fx.fire(rv.x, rv.y + (rv.type === VT.HELI ? 2.6 : 1.5), rv.z, 0.45, dt, dist < 60);   // badly damaged, still running
     // engine audio
     if (dist < 160 && (rv.occ || rv.rotorSpeed > 2)) audio.engine(rv.id, rv.type, [rv.x, rv.y + 1, rv.z], rv.type === VT.HELI ? (rv.rotorSpeed > 10 ? 1 : 0) : rv.throttle, rv.speed, G.frame, rv.rotorSpeed);
@@ -1329,6 +1491,14 @@ function writeVehicles(dt, night, lights) {
       if (rv.type === VT.TANK && (rv.occ & 1) && dist < 100 && Math.random() < dt * (3 + Math.abs(rv.throttle) * 8)) {
         const p = toWorld(rv.x, rv.y, rv.z, rv.yaw, (Math.random() < 0.5 ? -0.9 : 0.9), 1.8, -2.8, [0, 0, 0]);
         fx.exhaust(p[0], p[1], p[2], 0.5 + Math.abs(rv.throttle));
+      }
+      if (rv.type === VT.JEEP && (rv.occ & 1) && dist < 70 && Math.random() < dt * (1.5 + Math.abs(rv.throttle) * 5)) {   // tailpipe puffs
+        const p = toWorld(rv.x, rv.y, rv.z, rv.yaw, 0.55, 0.45, -2.15, [0, 0, 0]);
+        fx.exhaust(p[0], p[1], p[2], 0.3 + Math.abs(rv.throttle) * 0.5);
+      }
+      if (rv.type === VT.JEEP && rv.slip > 0.2 && G.env.wet < 0.5 && dist < 120 && Math.random() < dt * 30 * rv.slip) {   // handbrake slides kick up dust
+        const sd = Math.random() < 0.5 ? -1 : 1;
+        fx.skidDust(rv.x + rx * 0.95 * sd - fx2 * 1.3, rv.y, rv.z + rz * 0.95 * sd - fz2 * 1.3, rv.vx || 0, rv.vz || 0, rv.slip);
       }
     } else if (rv.type === VT.HELI && rv.rotorSpeed > 10) {
       const g = Math.max(0, map.heightAt(rv.x, rv.z));
@@ -1624,4 +1794,4 @@ addEventListener('resize', () => renderer?.resize());
 try { initWorld(1337); G.flags[0].owner = 0; G.flags[1].owner = 0; G.flags[3].owner = 1; G.flags[4].owner = 1; G.flags[2].cap = 0.4; } catch (e) { console.error(e); }
 dynRes.probe(() => { lastFrame = performance.now(); requestAnimationFrame(frame); });
 
-window.BF = { G, net, input, hud, get renderer() { return renderer; }, get map() { return map; }, get fx() { return fx; }, previewDeath(killer = -1) { G.killer = killer; onSelfDeath(); G.deathPreview = 4.5; } };   // previewDeath: play the death cam locally
+window.BF = { G, net, input, hud, birds, get renderer() { return renderer; }, get map() { return map; }, get fx() { return fx; }, previewDeath(killer = -1) { G.killer = killer; onSelfDeath(); G.deathPreview = 4.5; } };   // previewDeath: play the death cam locally

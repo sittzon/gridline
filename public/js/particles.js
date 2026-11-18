@@ -199,6 +199,23 @@ export class Effects {
       this.spawn({ x, y: y + 0.2, z, vx: -vx * 0.1 + rnd(-0.5, 0.5), vy: rnd(0.3, 1.2), vz: -vz * 0.1 + rnd(-0.5, 0.5), type: P_TYPE.SMOKE, s0: heavy ? 0.8 : 0.5, s1: heavy ? 3.5 : 2.2, life: rnd(1.2, 2.4), c0: [0.48, 0.42, 0.32], a: 0.32, drag: 1.2 });
     }
   }
+  // ground-hugging dust ring pushed out by a blast wave
+  blastRing(x, y, z, k = 1) {
+    const n = Math.round(18 * k);
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2 + rnd(-0.1, 0.1), v = rnd(9, 14) * k;
+      this.spawn({ x: x + Math.cos(a) * 0.8, y: y + 0.25, z: z + Math.sin(a) * 0.8, vx: Math.cos(a) * v, vy: rnd(0.2, 0.8), vz: Math.sin(a) * v, type: P_TYPE.SMOKE,
+        s0: 0.6 * k, s1: rnd(2.5, 3.8) * k, life: rnd(0.9, 1.5), c0: [0.5, 0.44, 0.34], a: 0.45, drag: 3.2 });
+    }
+  }
+  // sideways-sliding tyres throw a fan of dust
+  skidDust(x, y, z, vx, vz, k) {
+    this.spawn({ x, y: y + 0.15, z, vx: vx * 0.25 + rnd(-0.8, 0.8), vy: rnd(0.4, 1.4), vz: vz * 0.25 + rnd(-0.8, 0.8), type: P_TYPE.SMOKE, s0: 0.5, s1: 2.6 + k, life: rnd(1.2, 2.2), c0: [0.5, 0.44, 0.34], a: 0.4 * k, drag: 1.4 });
+  }
+  // a hurt engine: oily dark smoke, thicker as damage grows
+  damageSmoke(x, y, z, k) {
+    this.spawn({ x, y, z, vx: rnd(-0.3, 0.3), vy: rnd(1.4, 2.6), vz: rnd(-0.3, 0.3), type: P_TYPE.SMOKE, s0: 0.4, s1: 2.2 + k * 2, life: rnd(1.8, 3.2), c0: [0.06, 0.055, 0.05], c1: [0.2, 0.19, 0.18], a: 0.35 + k * 0.3, drag: 0.8 });
+  }
   exhaust(x, y, z, k) {
     this.spawn({ x, y, z, vx: rnd(-0.3, 0.3), vy: rnd(1, 2), vz: rnd(-0.3, 0.3), type: P_TYPE.SMOKE, s0: 0.25, s1: 1.4, life: rnd(1, 2), c0: [0.12, 0.12, 0.12], a: 0.3 * k, drag: 1 });
   }

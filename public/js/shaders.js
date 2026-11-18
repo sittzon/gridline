@@ -1372,6 +1372,10 @@ uniform float uRainLens;
 uniform float uNight;
 uniform float uFade;   // 0..1 fade to black (vehicle enter/exit)
 uniform float uUnderDepth; // camera depth below the surface (m)
+uniform float uSuppress;   // 0..1 under fire: tunnel vision, drained colour, soft edges
+uniform vec4 uHeat[6];     // heat shimmer: screen uv.xy, radius (in screen heights), strength
+uniform vec4 uShock[3];    // blast shockwaves: screen uv.xy, ring radius (screen heights), strength
+uniform float uAspect;
 out vec4 o;
 vec3 aces(vec3 x){ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
 float h(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * .1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
@@ -1379,6 +1383,22 @@ float vn(vec2 p){ vec2 i = floor(p), f = fract(p); vec2 u = f * f * (3.0 - 2.0 *
   return mix(mix(h(i), h(i + vec2(1, 0)), u.x), mix(h(i + vec2(0, 1)), h(i + vec2(1, 1)), u.x), u.y); }
 void main(){
   vec2 uv = vUV;
+  // heat shimmer above fires & fresh blasts: rising, noisy refraction
+  for (int i = 0; i < 6; i++) {
+    vec4 hs = uHeat[i];
+    if (hs.w <= 0.0) continue;
+    vec2 d = (uv - hs.xy) * vec2(uAspect, 1.0);
+    float k = hs.w * (1.0 - smoothstep(0.0, hs.z, length(d * vec2(1.0, 0.7)))) * smoothstep(-hs.z * 0.6, hs.z * 0.2, d.y);
+    if (k > 0.0) uv += (vec2(vn(uv * 60.0 + vec2(0.0, -uTime * 3.0)), vn(uv * 55.0 + vec2(7.0, -uTime * 2.6))) - 0.5) * 0.012 * k;
+  }
+  // shockwave rings: a thin refractive band pushing outward
+  for (int i = 0; i < 3; i++) {
+    vec4 sw = uShock[i];
+    if (sw.w <= 0.0) continue;
+    vec2 d = (uv - sw.xy) * vec2(uAspect, 1.0); float l = length(d);
+    float band = smoothstep(0.035, 0.0, abs(l - sw.z));
+    uv -= (d / max(l, 1e-4)) / vec2(uAspect, 1.0) * band * 0.02 * sw.w;
+  }
   if (uUnderwater > 0.5) uv += vec2(sin(uv.y * 22.0 + uTime * 2.1) + sin(uv.y * 47.0 - uTime * 3.3) * 0.4, cos(uv.x * 19.0 + uTime * 1.7) + cos(uv.x * 41.0 + uTime * 2.9) * 0.4) * 0.0035;
   // raindrops on the lens
   if (uRainLens > 0.01) {
@@ -1423,6 +1443,12 @@ void main(){
   c = mix(c, vec3(lum), lowH * 0.65);
   float r = length(dc);
   c *= mix(1.0, smoothstep(0.9, 0.15, r), 0.55 + uNight * 0.2);
+  // suppression: tunnel vision and drained colour while rounds snap past
+  if (uSuppress > 0.01) {
+    float edgeK = smoothstep(0.2, 0.75, r) * uSuppress;
+    c = mix(c, vec3(dot(c, vec3(0.3, 0.55, 0.15))), uSuppress * 0.55);
+    c *= 1.0 - edgeK * 0.75;
+  }
   float dmg = max(uDamage, lowH * (0.35 + 0.15 * sin(uTime * 6.0)));
   c = mix(c, vec3(0.45, 0.02, 0.0), dmg * smoothstep(0.25, 0.8, r));
   c = pow(c, vec3(1.0 / 2.2));
@@ -1432,4 +1458,50 @@ void main(){
   c += grain * (0.045 + uNight * 0.03) * (0.4 + 0.6 * gl * (1.0 - gl) * 4.0);
   c *= 1.0 - clamp(uFade, 0.0, 1.0);
   o = vec4(c, 1.0);
+}`;
+
+// ---------------- Decals: bullet holes & scorch on structures ----------------
+// Oriented quads drawn after the opaque pass with multiplicative blending (dst * src): they only darken (or faintly
+// lighten) the lit surface below, so they sit correctly in any light. Instance: pos.xyz+size, normal.xyz+kind, seed.
+export const DECAL_VS = /* glsl */ `
+layout(location=0) in vec2 aCorner;
+layout(location=1) in vec4 iPos;
+layout(location=2) in vec4 iNrm;
+layout(location=3) in vec4 iMisc;   // seed, age fade
+uniform mat4 uViewProj;
+out vec2 vUV; out float vKind; out vec2 vMisc; out vec3 vWorld;
+void main(){
+  vec3 n = normalize(iNrm.xyz);
+  vec3 t = normalize(cross(n, abs(n.y) > 0.9 ? vec3(1, 0, 0) : vec3(0, 1, 0)));
+  vec3 b = cross(n, t);
+  float a = iMisc.x * 6.2831; vec2 q = mat2(cos(a), -sin(a), sin(a), cos(a)) * aCorner;
+  vec3 wp = iPos.xyz + n * 0.012 + (t * q.x + b * q.y) * iPos.w;
+  vUV = aCorner; vKind = iNrm.w; vMisc = iMisc.xy; vWorld = wp;
+  gl_Position = uViewProj * vec4(wp, 1.0);
+}`;
+export const DECAL_FS = /* glsl */ `
+in vec2 vUV; in float vKind; in vec2 vMisc; in vec3 vWorld;
+uniform vec3 uCamPos;
+out vec4 o;
+${NOISE}
+void main(){
+  float r = length(vUV), seed = vMisc.x;
+  float ang = atan(vUV.y, vUV.x);
+  vec3 m;
+  if (vKind < 0.5) {   // bullet hole: dark punched core, crumbled light rim, a few radial cracks
+    float edge = 0.2 + 0.05 * vnoise(vec2(ang * 3.0, seed * 40.0));
+    float core = 1.0 - smoothstep(edge - 0.04, edge, r);
+    float rim = smoothstep(edge - 0.02, edge + 0.04, r) * (1.0 - smoothstep(0.38, 0.62, r + vnoise(vUV * 7.0 + seed * 9.0) * 0.18));
+    float crack = (1.0 - smoothstep(0.0, 0.05, abs(fract(ang / 6.2831 * 5.0 + seed) - 0.5) * 2.0 * r)) * smoothstep(0.25, 0.3, r) * (1.0 - smoothstep(0.55, 0.95, r)) * step(0.5, hash12(vec2(floor(ang / 6.2831 * 5.0 + seed), seed * 7.0)));
+    m = mix(vec3(1.0), vec3(1.16, 1.13, 1.08), rim * 0.8);
+    m *= mix(1.0, 0.55, crack * 0.6);
+    m = mix(m, vec3(0.08, 0.07, 0.065), core);
+  } else {             // scorch: soot burn fading out raggedly
+    float n = vnoise(vUV * 3.0 + seed * 13.0) * 0.5 + vnoise(vUV * 9.0 + seed * 3.0) * 0.25;
+    float k = 1.0 - smoothstep(0.35, 1.0, r + (n - 0.35) * 0.6);
+    m = mix(vec3(1.0), vec3(0.12, 0.11, 0.1), k * 0.9);
+  }
+  float fade = vMisc.y * (1.0 - smoothstep(60.0, 110.0, distance(uCamPos, vWorld)));
+  if (r > 1.0) discard;
+  o = vec4(mix(vec3(1.0), m, fade), 1.0);
 }`;
