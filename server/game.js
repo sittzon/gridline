@@ -6,7 +6,7 @@ import {
 } from '../shared/constants.js';
 import { createMap, damageBoxesInRadius, damageBox, destroyBox, settleStructures, resetMap, deformCrater, KIND } from '../shared/map.js';
 import {
-  createPlayerState, resetLoadout, stepPlayer, shotDirection, shotSeed, rayPlayer, weaponDamage, eyeHeight, playerHeight,
+  createPlayerState, resetLoadout, stepPlayer, shotDirection, shotSeed, rayPlayer, weaponDamage, eyeHeight, playerHeight, stanceOf,
 } from '../shared/sim.js';
 import {
   VT, VW, VDEF, createVehicle, stepVehicle, stepSeat, newVehEvent, seatWorld, seatMuzzle, seatAim, shotSpread,
@@ -225,7 +225,7 @@ export class Game {
           const inp = readInput(r);
           if (!Number.isFinite(inp.yaw) || !Number.isFinite(inp.pitch) || !Number.isFinite(inp.renderTick)) throw new Error('nan');
           if (inp.seq <= p.lastQueuedSeq) continue;
-          inp.buttons &= 0x1ff;
+          inp.buttons &= 0x3ff;
           inp.yaw = wrapAngle(inp.yaw);
           p.lastQueuedSeq = inp.seq;
           p.inputs.push(inp);
@@ -326,7 +326,7 @@ export class Game {
     for (const p of this.players.values()) {
       const h = (this.tick % HISTORY_TICKS) * 6;
       p.hist[h] = this.tick; p.hist[h + 1] = p.s.x; p.hist[h + 2] = p.s.y; p.hist[h + 3] = p.s.z;
-      p.hist[h + 4] = p.s.crouch; p.hist[h + 5] = p.s.alive;
+      p.hist[h + 4] = stanceOf(p.s); p.hist[h + 5] = p.s.alive;
     }
 
     this.updateProjectiles();
@@ -385,7 +385,7 @@ export class Game {
     const seat = best.occ.findIndex((o, i) => o < 0 && i < D.seats.length);
     best.occ[seat] = p.id;
     if (!best.occ.some((o, i) => o >= 0 && i !== seat)) best.team = p.team;
-    s.veh = best.id; s.seat = seat; s.crouch = 0; s.ads = 0; s.reload = 0;
+    s.veh = best.id; s.seat = seat; s.crouch = 0; s.prone = 0; s.ads = 0; s.reload = 0;
     if (seat === 0) best.stepTick = this.tick;
     this.syncOccupant(p, best);
     return true;
@@ -570,6 +570,17 @@ export class Game {
     this.evAll().u8(E.VFIRE).u8(v.id).u8(seat).u8(wid).pos(res.x).pos(res.y).pos(res.z).u8(res.kind).i8(res.n[0] * 127).i8(res.n[1] * 127).i8(res.n[2] * 127);
   }
 
+  // bullets cracking past an enemy bot (within ~2.5 m of the shot line) count as being fired upon
+  nearMisses(p, ax, ay, az, bx, by, bz) {
+    const dx = bx - ax, dy = by - ay, dz = bz - az, L2 = dx * dx + dy * dy + dz * dz || 1;
+    for (const q of this.players.values()) {
+      if (!q.bot || q.team === p.team || !q.alive || q.s.veh >= 0) continue;
+      const qx = q.s.x, qy = q.s.y + 1.2, qz = q.s.z;
+      const t = Math.max(0, Math.min(1, ((qx - ax) * dx + (qy - ay) * dy + (qz - az) * dz) / L2));
+      if (Math.hypot(ax + dx * t - qx, ay + dy * t - qy, az + dz * t - qz) < 2.5) q.bot.underFire(p);
+    }
+  }
+
   // Shared hitscan trace: world, then lag-compensated players and vehicles
   traceShot(p, o, dir, range, rt, ignoreVeh = -1) {
     const world = this.map.raycast(o[0], o[1], o[2], dir[0], dir[1], dir[2], range);
@@ -601,7 +612,7 @@ export class Game {
     const a = (((t0 % HISTORY_TICKS) + HISTORY_TICKS) % HISTORY_TICKS) * 6;
     const b = (((t0 + 1) % HISTORY_TICKS) + HISTORY_TICKS) % HISTORY_TICKS * 6;
     const H = p.hist;
-    if (H[a] !== t0) return { x: p.s.x, y: p.s.y, z: p.s.z, crouch: p.s.crouch, alive: p.s.alive };
+    if (H[a] !== t0) return { x: p.s.x, y: p.s.y, z: p.s.z, crouch: stanceOf(p.s), alive: p.s.alive };
     if (H[b] !== t0 + 1) return { x: H[a + 1], y: H[a + 2], z: H[a + 3], crouch: H[a + 4], alive: H[a + 5] };
     return {
       x: H[a + 1] + (H[b + 1] - H[a + 1]) * f, y: H[a + 2] + (H[b + 2] - H[a + 2]) * f, z: H[a + 3] + (H[b + 3] - H[a + 3]) * f,
@@ -615,6 +626,18 @@ export class Game {
     p.lastFireTick = this.tick;
     const ex = s.x, ey = s.y + eyeHeight(s), ez = s.z;
     const dir = shotDirection(s.yaw, s.pitch, spread, shotSeed(p.id, inp.seq));
+    if (W.kind === 'melee') {
+      const rt = p.bot ? this.tick : clamp(inp.renderTick, this.tick - LAG_COMP_MAX_TICKS, this.tick);
+      const res = this.traceShot(p, [ex, ey, ez], dir, W.range, rt);
+      if (res.victim) {
+        // from behind (attacker roughly along the victim's facing) the stab is lethal
+        const vs = res.victim.s, fx = -Math.sin(vs.yaw), fz = -Math.cos(vs.yaw);
+        const back = (dir[0] * fx + dir[2] * fz) / (Math.hypot(dir[0], dir[2]) || 1) > 0.45;
+        this.damage(res.victim, back ? W.backstab : W.dmg, p, KW.KNIFE, false);
+      }
+      this.evAll().u8(E.SHOT).u8(p.id).u8(wi).pos(res.x).pos(res.y).pos(res.z).u8(res.t <= W.range ? res.kind : HIT.NONE).i8(res.n[0] * 127).i8(res.n[1] * 127).i8(res.n[2] * 127);
+      return;
+    }
     if (W.kind === 'projectile') {
       this.projectiles.push({
         id: this.projId++ & 0xffff, type: PROJ.ROCKET, owner: p.id, team: p.team, veh: -1, born: this.tick,
@@ -627,6 +650,7 @@ export class Game {
     }
     const rt = p.bot ? this.tick : clamp(inp.renderTick, this.tick - LAG_COMP_MAX_TICKS, this.tick);
     const res = this.traceShot(p, [ex, ey, ez], dir, W.range, rt);
+    this.nearMisses(p, ex, ey, ez, res.x, res.y, res.z);
     if (res.victim) this.damage(res.victim, weaponDamage(W, res.t, res.head), p, wi, res.head);
     else if (res.vehicle) this.damageVehicle(res.vehicle, RIFLE_VS_VEH[res.vehicle.type], p, wi);
     else if (res.box && res.box.destructible) { const out = damageBox(this.map, res.box.id, W.blockDmg); if (out.length) this.onDestroyed(out); }
@@ -660,7 +684,7 @@ export class Game {
         let t = hit.kind ? hit.t : Infinity, hv = null, rear = false;
         for (const o of this.players.values()) {
           if (!o.alive || o.id === pr.owner || o.s.veh >= 0) continue;
-          const r = rayPlayer(pr.x, pr.y, pr.z, dx, dy, dz, Math.min(L, t), o.s.x, o.s.y, o.s.z, o.s.crouch);
+          const r = rayPlayer(pr.x, pr.y, pr.z, dx, dy, dz, Math.min(L, t), o.s.x, o.s.y, o.s.z, stanceOf(o.s));
           if (r && r.t < t) t = r.t;
         }
         for (const v of this.vehicles) {
@@ -751,6 +775,7 @@ export class Game {
   damage(victim, amount, attacker, weapon, head) {
     if (!victim.alive || this.phase !== 0) return;
     if (attacker && attacker !== victim && attacker.team === victim.team) return;
+    if (victim.bot && attacker && attacker !== victim) victim.bot.underFire(attacker);
     amount = Math.max(1, Math.round(amount));
     victim.health -= amount;
     victim.lastDamageTick = this.tick;
@@ -895,7 +920,7 @@ export class Game {
       c.pos(s.x).pos(s.y).pos(s.z);
       c.u16(((wrapAngle(s.yaw) + Math.PI) / (Math.PI * 2)) * 65535).i16(s.pitch * 20000);
       c.u8(Math.ceil(Math.max(0, p.health))).u8(s.weapon);
-      c.u8(s.veh < 0 ? 255 : s.veh).u8(s.seat);
+      c.u8(s.veh < 0 ? 255 : s.veh).u8(s.seat).u8(s.prone);
     }
     const vis = this.vehicles.filter((v) => !v.hidden);
     c.u8(vis.length);

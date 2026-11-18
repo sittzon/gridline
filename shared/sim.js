@@ -1,14 +1,14 @@
 // Shared player simulation (movement + weapon state machine).
 // The server runs this authoritatively; the client runs the exact same code for prediction
 // and replays un-acknowledged inputs after each snapshot (reconciliation).
-import { PLAYER, BTN, WEAPONS, GRENADE, SWITCH_TIME } from './constants.js';
+import { PLAYER, BTN, WEAPONS, GRENADE, SWITCH_TIME, AMMO_CRATE } from './constants.js';
 import { PLAY_BOUND, WATER_LEVEL } from './map.js';
 import { clamp, mulberry32, dirFromAngles } from './math.js';
 
 export function createPlayerState() {
   return {
     x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, yaw: 0, pitch: 0,
-    onGround: 0, crouch: 0, ads: 0, sprint: 0,
+    onGround: 0, crouch: 0, prone: 0, ads: 0, sprint: 0,
     weapon: 0, mag: [WEAPONS[0].mag, WEAPONS[1].mag], reserve: [WEAPONS[0].reserve, WEAPONS[1].reserve],
     cooldown: 0, reload: 0, switchT: 0, bloom: 0, grenades: GRENADE.count, nadeCd: 0,
     trigHeld: 0, gHeld: 0, alive: 0, veh: -1, seat: 0,
@@ -19,10 +19,10 @@ export function resetLoadout(s) {
   s.weapon = 0; s.mag[0] = WEAPONS[0].mag; s.mag[1] = WEAPONS[1].mag;
   s.reserve[0] = WEAPONS[0].reserve; s.reserve[1] = WEAPONS[1].reserve;
   s.cooldown = 0; s.reload = 0; s.switchT = 0; s.bloom = 0; s.grenades = GRENADE.count; s.nadeCd = 0;
-  s.vx = s.vy = s.vz = 0; s.crouch = 0; s.ads = 0; s.veh = -1; s.seat = 0;
+  s.vx = s.vy = s.vz = 0; s.crouch = 0; s.prone = 0; s.ads = 0; s.veh = -1; s.seat = 0;
 }
 
-const FIELDS = ['x', 'y', 'z', 'vx', 'vy', 'vz', 'yaw', 'pitch', 'onGround', 'crouch', 'ads', 'sprint', 'weapon', 'cooldown',
+const FIELDS = ['x', 'y', 'z', 'vx', 'vy', 'vz', 'yaw', 'pitch', 'onGround', 'crouch', 'prone', 'ads', 'sprint', 'weapon', 'cooldown',
   'reload', 'switchT', 'bloom', 'grenades', 'nadeCd', 'trigHeld', 'gHeld', 'alive', 'veh', 'seat'];
 export function copyPlayerState(dst, src) {
   for (const f of FIELDS) dst[f] = src[f];
@@ -31,8 +31,10 @@ export function copyPlayerState(dst, src) {
   return dst;
 }
 
-export const playerHeight = (s) => (s.crouch ? PLAYER.crouchHeight : PLAYER.height);
-export const eyeHeight = (s) => (s.crouch ? PLAYER.crouchEye : PLAYER.eye);
+export const playerHeight = (s) => (s.prone ? PLAYER.proneHeight : s.crouch ? PLAYER.crouchHeight : PLAYER.height);
+export const eyeHeight = (s) => (s.prone ? PLAYER.proneEye : s.crouch ? PLAYER.crouchEye : PLAYER.eye);
+// 0 standing, 1 crouched, 2 prone (hitboxes & lag-compensation history)
+export const stanceOf = (s) => (s.prone ? 2 : s.crouch ? 1 : 0);
 
 const tmp = [];
 const EPS = 1e-4;
@@ -74,15 +76,24 @@ export function stepPlayer(s, inp, map, dt) {
   if (s.veh >= 0) { s.trigHeld = (b & BTN.FIRE) ? 1 : 0; s.gHeld = (b & BTN.GRENADE) ? 1 : 0; s.vx = s.vy = s.vz = 0; return ev; }
 
   // --- stance ---
-  const wantCrouch = (b & BTN.CROUCH) !== 0;
-  if (wantCrouch) s.crouch = 1;
-  else if (s.crouch && !blocked(map, s.x, s.y + EPS, s.z, PLAYER.height)) s.crouch = 0;
+  const wantCrouch = (b & BTN.CROUCH) !== 0, wantProne = (b & BTN.PRONE) !== 0;
+  const deep = s.y < WATER_LEVEL - 0.25;
+  if (wantProne && s.onGround && !deep) { s.prone = 1; s.crouch = 0; }
+  else if (s.prone && (!wantProne || deep)) {
+    // get up only where there's room: to a crouch if that's all that fits
+    if (!blocked(map, s.x, s.y + EPS, s.z, wantCrouch ? PLAYER.crouchHeight : PLAYER.height)) s.prone = 0;
+    else if (!blocked(map, s.x, s.y + EPS, s.z, PLAYER.crouchHeight)) { s.prone = 0; s.crouch = 1; }
+  }
+  if (!s.prone) {
+    if (wantCrouch) s.crouch = 1;
+    else if (s.crouch && !blocked(map, s.x, s.y + EPS, s.z, PLAYER.height)) s.crouch = 0;
+  }
   const mx = clamp(inp.mx, -1, 1), mz = clamp(inp.mz, -1, 1);
-  s.ads = (b & BTN.ADS) && !s.switchT ? 1 : 0;
-  s.sprint = (b & BTN.SPRINT) && mz > 0.3 && !s.crouch && !s.ads && !(b & BTN.FIRE) && s.reload <= 0 ? 1 : 0;
+  s.ads = (b & BTN.ADS) && !s.switchT && WEAPONS[s.weapon].kind !== 'melee' ? 1 : 0;
+  s.sprint = (b & BTN.SPRINT) && mz > 0.3 && !s.crouch && !s.prone && !s.ads && !(b & BTN.FIRE) && s.reload <= 0 ? 1 : 0;
 
   // --- horizontal movement ---
-  let speed = s.crouch ? PLAYER.crouchSpeed : s.ads ? PLAYER.adsSpeed : s.sprint ? PLAYER.sprint : PLAYER.walk;
+  let speed = s.prone ? PLAYER.proneSpeed : s.crouch ? PLAYER.crouchSpeed : s.ads ? PLAYER.adsSpeed : s.sprint ? PLAYER.sprint : PLAYER.walk;
   const inWater = s.y < WATER_LEVEL - 0.35;
   if (inWater) speed *= 0.55;
   const sy = Math.sin(s.yaw), cy = Math.cos(s.yaw);
@@ -97,7 +108,7 @@ export function stepPlayer(s, inp, map, dt) {
   if (dl > acc) { ddx *= acc / dl; ddz *= acc / dl; }
   s.vx += ddx; s.vz += ddz;
 
-  if ((b & BTN.JUMP) && s.onGround && !s.crouch) { s.vy = PLAYER.jump * (inWater ? 0.6 : 1); s.onGround = 0; ev.jumped = true; }
+  if ((b & BTN.JUMP) && s.onGround && !s.crouch && !s.prone) { s.vy = PLAYER.jump * (inWater ? 0.6 : 1); s.onGround = 0; ev.jumped = true; }
   s.vy += PLAYER.gravity * dt;
   if (s.vy < -40) s.vy = -40;
 
@@ -133,7 +144,7 @@ export function stepPlayer(s, inp, map, dt) {
   const W = WEAPONS[s.weapon];
   if (s.cooldown > 0) s.cooldown -= dt;
   s.bloom = Math.max(0, s.bloom - W.bloomDecay * dt);
-  if (inp.weapon !== s.weapon && (inp.weapon === 0 || inp.weapon === 1) && s.switchT <= 0) {
+  if (inp.weapon !== s.weapon && inp.weapon >= 0 && inp.weapon < WEAPONS.length && s.switchT <= 0) {
     s.weapon = inp.weapon; s.switchT = SWITCH_TIME; s.reload = 0;
   }
   if (s.switchT > 0) { s.switchT -= dt; if (s.switchT < 0) s.switchT = 0; }
@@ -150,7 +161,10 @@ export function stepPlayer(s, inp, map, dt) {
   if ((b & BTN.RELOAD) && s.reload <= 0 && s.switchT <= 0 && s.mag[wi] < Wc.mag && s.reserve[wi] > 0) s.reload = Wc.reload;
 
   const fire = (b & BTN.FIRE) !== 0;
-  if (fire && s.switchT <= 0 && s.reload <= 0 && s.cooldown <= 0) {
+  if (Wc.kind === 'melee') {
+    // knife: one stab per click, no ammo
+    if (fire && !s.trigHeld && s.switchT <= 0 && s.cooldown <= 0) { s.cooldown = Wc.interval; ev.fired = wi; ev.spread = 0; }
+  } else if (fire && s.switchT <= 0 && s.reload <= 0 && s.cooldown <= 0) {
     if (s.mag[wi] > 0) {
       if (Wc.auto || !s.trigHeld) {
         s.mag[wi]--;
@@ -159,6 +173,7 @@ export function stepPlayer(s, inp, map, dt) {
         const hs = Math.hypot(s.vx, s.vz) / PLAYER.walk;
         ev.spread = (s.ads ? Wc.spreadAds : Wc.spreadHip) + Math.min(1, hs) * Wc.spreadMove * (s.ads ? 0.4 : 1) + s.bloom + (s.onGround ? 0 : 0.04);
         if (s.crouch) ev.spread *= 0.75;
+        if (s.prone) ev.spread *= 0.5;
         s.bloom = Math.min(Wc.bloomMax, s.bloom + Wc.bloom);
         ev.fired = wi;
       }
@@ -166,6 +181,15 @@ export function stepPlayer(s, inp, map, dt) {
   }
   if (s.cooldown < 0 && !fire) s.cooldown = 0;
   s.trigHeld = fire ? 1 : 0;
+
+  // ammo crates: standing beside one tops up reserves and grenades
+  if (map.ammo) for (const a of map.ammo) {
+    if (Math.abs(a.y - s.y) < 2 && Math.hypot(a.x - s.x, a.z - s.z) < AMMO_CRATE.radius) {
+      if (s.reserve[0] < WEAPONS[0].reserve || s.reserve[1] < WEAPONS[1].reserve || s.grenades < GRENADE.count) ev.resupplied = true;
+      s.reserve[0] = WEAPONS[0].reserve; s.reserve[1] = WEAPONS[1].reserve; s.grenades = GRENADE.count;
+      break;
+    }
+  }
 
   if (s.nadeCd > 0) s.nadeCd -= dt;
   const gr = (b & BTN.GRENADE) !== 0;
@@ -190,6 +214,14 @@ export function shotDirection(yaw, pitch, spread, seed, out = [0, 0, 0]) {
 // Hitboxes for a player at position (x,y,z) with stance; returns test against ray.
 // Returns {t, head} or null.
 export function rayPlayer(ox, oy, oz, dx, dy, dz, maxT, px, py, pz, crouch) {
+  // crouch: stance code (0 standing, 1 crouched, 2 prone); booleans still work for 0/1
+  if (crouch === 2) {   // lying flat: a low, wide body box and a small head box
+    const tHead = rayBox(ox, oy, oz, dx, dy, dz, px - 0.15, py + 0.18, pz - 0.15, px + 0.15, py + 0.5, pz + 0.15, maxT);
+    const tBody = rayBox(ox, oy, oz, dx, dy, dz, px - 0.6, py, pz - 0.6, px + 0.6, py + 0.35, pz + 0.6, maxT);
+    if (tHead >= 0 && (tBody < 0 || tHead <= tBody)) return { t: tHead, head: true };
+    if (tBody >= 0) return { t: tBody, head: false };
+    return null;
+  }
   const h = crouch ? PLAYER.crouchHeight : PLAYER.height;
   const headY = py + (crouch ? PLAYER.crouchEye : PLAYER.eye);
   const r = 0.3;

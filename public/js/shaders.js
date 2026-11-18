@@ -25,6 +25,8 @@ uniform vec4 uLightCol[12];
 uniform vec4 uLightDir[12]; // spot direction + cos cutoff (w < -1.5 => point light)
 uniform int uNumLights;
 uniform float uFogDensity;
+uniform float uUnder;      // 1 when the camera is below the water surface
+const float WATER_Y = 0.0;
 ${NOISE}
 vec3 skyColor(vec3 d){
   float y = max(d.y, 0.0);
@@ -59,18 +61,37 @@ vec3 pointLights(vec3 albedo, vec3 n, vec3 wp){
   }
   return albedo * acc;
 }
+// sunlight focused by the moving water surface onto whatever is below it
+float caustics(vec3 wp){
+  vec2 p = wp.xz * 0.9 + uWind.xy * uTime * 0.15; float t = uTime * 0.7;
+  float a = vnoise(p + vec2(t, t * 0.6)), b = vnoise(p * 1.6 - vec2(t * 0.5, -t * 0.8));
+  float c = vnoise(p * 2.7 + vec2(-t * 0.9, t * 0.4));
+  return pow(max(0.0, 1.0 - abs(a - b) * 3.2), 5.0) + pow(max(0.0, 1.0 - abs(b - c) * 3.5), 6.0) * 0.6;
+}
 vec3 shade(vec3 albedo, vec3 n, vec3 wp, float spec, float gloss, float ao){
   float sh = shadowAt(wp, n);
   float ndl = max(dot(n, uSunDir), 0.0);
   vec3 amb = (mix(uAmbGnd, uAmbSky, n.y * 0.5 + 0.5) + uFlashAmb) * ao;
+  if (wp.y < WATER_Y + 0.02) {   // submerged: light fades with depth and is focused into caustics
+    float d = max(0.0, WATER_Y - wp.y);
+    float k = exp(-d * 0.45);
+    sh *= k * (0.45 + 1.8 * caustics(wp) * exp(-d * 0.25));
+    amb *= mix(vec3(0.35, 0.6, 0.55), vec3(0.8, 0.95, 0.9), k);
+  }
   vec3 col = albedo * (amb + uSunColor * ndl * sh);
   vec3 v = normalize(uCamPos - wp); vec3 h = normalize(v + uSunDir);
   col += uSunColor * pow(max(dot(n, h), 0.0), gloss) * spec * sh * ndl;
   col += pointLights(albedo, n, wp);
   return col;
 }
+vec3 underFogColor(){ return vec3(0.03, 0.09, 0.08) * (uAmbSky * 1.4 + uSunColor * 0.18 + uFlashAmb); }
 vec3 fog(vec3 col, vec3 wp){
   vec3 dv = wp - uCamPos; float d = length(dv);
+  if (uUnder > 0.5) {            // murky river water: light is absorbed within a few metres
+    float f = 1.0 - exp(-d * 0.11);
+    vec3 absorb = exp(-vec3(0.45, 0.16, 0.2) * d);   // reds die first
+    return mix(col * absorb, underFogColor(), clamp(f, 0.0, 1.0));
+  }
   float hf = exp(-max(wp.y, 0.0) * 0.025);
   float f = 1.0 - exp(-d * uFogDensity * (0.6 + 0.8 * hf));
   vec3 fc = skyColor(normalize(vec3(dv.x, max(dv.y, 0.0) * 0.4, dv.z)));
@@ -495,6 +516,7 @@ void main(){
   float fade = 1.0 - smoothstep(range * 0.32, range * 0.5, dist);
   float scale = (0.45 + r3 * 0.65) * fade * step(r3 * 0.6 + 0.2, dens + 0.3) * (0.7 + meadow * 0.5);
   if (uNear > 0.5) scale *= 0.85 + 0.3 * vnoise(pos * 1.7);
+  scale *= 1.0 - smoothstep(0.45, 0.65, max(max(gfx.r, gfx.g), gfx.b));   // bare ground on churned earth, ruts, craters, crate pads
   float ang = r1 * 6.2831;
   float c = cos(ang), s = sin(ang);
   vec3 p = aPos;
@@ -576,43 +598,89 @@ uniform sampler2D uHeight;
 uniform float uMapSize;
 uniform float uHeightRes;
 out vec4 outColor;
-float waves(vec2 p){
-  vec2 w = uWind.xy * uTime * (0.2 + uWind.z * 0.05);
-  return vnoise(p * 0.35 + w + vec2(uTime * 0.35, uTime * 0.2)) * 0.5 + vnoise(p * 0.9 - vec2(uTime * 0.5, -uTime * 0.3) + w * 2.0) * 0.3
-       + vnoise(p * 2.3 + vec2(uTime * 0.9, uTime * 0.6)) * 0.2;
+// sum of wind-aligned travelling waves (analytic slopes) + fine noise chop
+vec2 waveSlope(vec2 p){
+  vec2 wd = normalize(uWind.xy + vec2(1e-4));
+  float ws = uWind.z;
+  vec2 g = vec2(0.0);
+  for (int i = 0; i < 6; i++) {
+    float fi = float(i);
+    float ang = (fi - 2.5) * 0.32 + sin(fi * 7.1) * 0.15;
+    vec2 d = vec2(wd.x * cos(ang) - wd.y * sin(ang), wd.x * sin(ang) + wd.y * cos(ang));
+    float L = 7.0 * pow(0.62, fi);                       // wavelength 7 m down to ~0.6 m
+    float k = 6.2831853 / L, w = sqrt(9.8 * k);
+    float steep = (0.035 + ws * 0.006) * (1.0 - fi * 0.08);
+    float ph = dot(d, p) * k - w * uTime + fi * 1.7;
+    g += d * steep * cos(ph);
+  }
+  float e = 0.08;
+  vec2 q = p * 2.2 + wd * uTime * 0.6;
+  float n0 = vnoise(q), nx = vnoise(q + vec2(e, 0.0)), nz = vnoise(q + vec2(0.0, e));
+  g += vec2(nx - n0, nz - n0) / e * (0.015 + ws * 0.002);
+  return g;
 }
 void main(){
   vec2 p = vWorld.xz;
-  float e = 0.1;
-  float w0 = waves(p), wx = waves(p + vec2(e, 0)), wz = waves(p + vec2(0, e));
-  float amp = 1.4 + uWind.z * 0.08;
-  vec3 n = normalize(vec3((w0 - wx) * amp, 1.0, (w0 - wz) * amp));
+  vec2 g = waveSlope(p);
   // raindrop ripples
   if (uRain > 0.01) {
-    vec2 g = p * 3.0; vec2 id = floor(g);
+    vec2 rg = p * 3.0; vec2 id = floor(rg);
     vec2 r = hash22(id);
     float t = fract(uTime * 1.3 + r.x);
-    float d = length(fract(g) - 0.5 - (r - 0.5) * 0.4);
-    float ring = sin((d - t * 0.5) * 60.0) * smoothstep(0.5, 0.0, d) * (1.0 - t) * step(r.y, uRain);
-    n = normalize(n + vec3(ring * 0.15, 0.0, ring * 0.15));
+    vec2 dd = fract(rg) - 0.5 - (r - 0.5) * 0.4;
+    float d = length(dd);
+    float ring = cos((d - t * 0.5) * 60.0) * smoothstep(0.5, 0.0, d) * (1.0 - t) * step(r.y, uRain);
+    g += dd / max(d, 1e-3) * ring * 0.12;
   }
+  vec3 n = normalize(vec3(-g.x, 1.0, -g.y));
   vec3 v = normalize(uCamPos - vWorld);
-  float fres = 0.04 + 0.96 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
-  vec3 refl = skyColor(reflect(-v, n));
-  vec2 uv = ((p + uMapSize * 0.5) / uMapSize * uHeightRes + 0.5) / (uHeightRes + 1.0);
-  float ground = texture(uHeight, clamp(uv, 0.0, 1.0)).r;
-  float depth = max(0.0, vWorld.y - ground);
-  vec3 deep = vec3(0.03, 0.12, 0.14), shallow = vec3(0.16, 0.30, 0.26);
-  shallow = mix(shallow, vec3(0.22, 0.18, 0.10), uRain * 0.6); // muddy runoff
-  vec3 body = mix(shallow, deep, smoothstep(0.0, 2.0, depth)) * (uAmbSky * 1.5 + uSunColor * 0.2);
   float sh = shadowAt(vWorld, vec3(0, 1, 0));
+  vec2 huv = ((p + uMapSize * 0.5) / uMapSize * uHeightRes + 0.5) / (uHeightRes + 1.0);
+  float ground = texture(uHeight, clamp(huv, 0.0, 1.0)).r;
+  float depth = max(0.0, vWorld.y - ground);
+
+  if (uCamPos.y < vWorld.y) {
+    // ---- seen from below: Snell's window straight up, total internal reflection beyond ~49 degrees ----
+    vec3 nb = -n;
+    vec3 rd = refract(-v, nb, 1.33);
+    vec3 col;
+    if (dot(rd, rd) > 0.0) {
+      vec3 sky = skyColor(normalize(rd)) * 1.3 + uSunColor * pow(max(dot(normalize(rd), uSunDir), 0.0), 120.0) * 3.0 * sh;
+      float edge = smoothstep(0.0, 0.25, -v.y - 0.66);
+      col = mix(underFogColor() * 1.6, sky * vec3(0.7, 0.9, 0.85), edge);
+    } else col = underFogColor() * 0.9;    // mirror of the murky depths
+    outColor = vec4(fog(col, vWorld), 1.0);
+    return;
+  }
+
+  // ---- seen from above ----
+  float fres = 0.02 + 0.98 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
+  vec3 rdir = reflect(-v, n);
+  vec3 refl = skyColor(rdir);
+  // banks and trees darken low reflections (cheap stand-in for reflected scenery)
+  refl = mix(refl, (uAmbGnd + uAmbSky * 0.3) * 0.8, smoothstep(0.22, 0.0, rdir.y) * 0.7);
+  // murky river body: absorbs with depth, brown-green silt
+  float murk = 1.0 - exp(-depth * 0.75);
+  vec3 shallow = mix(vec3(0.16, 0.17, 0.11), vec3(0.2, 0.16, 0.1), uRain * 0.6);
+  vec3 deep = vec3(0.015, 0.05, 0.045);
+  vec3 body = mix(shallow, deep, murk) * (uAmbSky * 1.4 + uSunColor * 0.25 * sh + uFlashAmb);
+  // light scattering up through the face of waves toward the viewer
+  float sss = pow(max(dot(-v, uSunDir) * 0.5 + 0.5, 0.0), 4.0) * max(g.x * uWind.x + g.y * uWind.y, 0.0) * 6.0;
+  body += vec3(0.05, 0.12, 0.09) * uSunColor * sss * sh;
   vec3 col = mix(body, refl, fres);
+  // sun glint with sparkle
   vec3 h = normalize(v + uSunDir);
-  col += uSunColor * pow(max(dot(n, h), 0.0), 220.0) * 3.0 * sh;
-  col += pointLights(vec3(0.6), n, vWorld) * 0.4;
-  float foam = smoothstep(0.35, 0.0, depth) * smoothstep(0.35, 0.65, vnoise(p * 3.0 + uTime * 0.6));
-  col = mix(col, (uAmbSky + uSunColor * sh * 0.3) * 1.6, foam * 0.6);
-  float alpha = clamp(smoothstep(0.0, 0.6, depth) * 0.75 + fres * 0.3 + foam * 0.5, 0.0, 0.95);
+  float nh = max(dot(n, h), 0.0);
+  float sparkle = step(0.985, hash12(floor(p * 18.0) + floor(uTime * 12.0)));
+  col += uSunColor * (pow(nh, 700.0) * 6.0 + pow(nh, 90.0) * 0.25 + pow(nh, 300.0) * sparkle * 4.0) * sh;
+  col += pointLights(vec3(0.5), n, vWorld) * 0.35;
+  // shoreline & crest foam, dirty and broken up
+  float fn = vnoise(p * 2.4 + vec2(uTime * 0.3, -uTime * 0.2)) * 0.6 + vnoise(p * 7.0 - uTime * 0.5) * 0.4;
+  float shore = smoothstep(0.45, 0.0, depth) * smoothstep(0.42, 0.68, fn + 0.25 * sin(depth * 18.0 - uTime * 2.0));
+  float crest = smoothstep(0.08, 0.16, length(g)) * smoothstep(0.55, 0.75, fn) * smoothstep(6.0, 12.0, uWind.z);
+  float foam = max(shore, crest);
+  col = mix(col, vec3(0.62, 0.6, 0.53) * (uAmbSky * 1.5 + uSunColor * sh * 0.45), foam * 0.75);
+  float alpha = clamp(1.0 - exp(-depth * 1.6) + fres * 0.5 + foam * 0.6, 0.0, 0.97);
   outColor = vec4(fog(col, vWorld), alpha);
 }`;
 
@@ -1049,6 +1117,7 @@ uniform float uUnderwater;
 uniform float uRainLens;
 uniform float uNight;
 uniform float uFade;   // 0..1 fade to black (vehicle enter/exit)
+uniform float uUnderDepth; // camera depth below the surface (m)
 out vec4 o;
 vec3 aces(vec3 x){ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
 float h(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * .1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
@@ -1056,7 +1125,7 @@ float vn(vec2 p){ vec2 i = floor(p), f = fract(p); vec2 u = f * f * (3.0 - 2.0 *
   return mix(mix(h(i), h(i + vec2(1, 0)), u.x), mix(h(i + vec2(0, 1)), h(i + vec2(1, 1)), u.x), u.y); }
 void main(){
   vec2 uv = vUV;
-  if (uUnderwater > 0.5) uv += vec2(sin(uv.y * 30.0 + uTime * 3.0), cos(uv.x * 25.0 + uTime * 2.0)) * 0.003;
+  if (uUnderwater > 0.5) uv += vec2(sin(uv.y * 22.0 + uTime * 2.1) + sin(uv.y * 47.0 - uTime * 3.3) * 0.4, cos(uv.x * 19.0 + uTime * 1.7) + cos(uv.x * 41.0 + uTime * 2.9) * 0.4) * 0.0035;
   // raindrops on the lens
   if (uRainLens > 0.01) {
     vec2 g = uv * vec2(18.0, 10.0); vec2 id = floor(g);
@@ -1075,7 +1144,14 @@ void main(){
   c += max(texture(uBloom, uv).rgb, vec3(0.0)) * uBloomStrength;
   c *= uExposure;
   c += vec3(1.0, 0.9, 0.8) * uFlash;
-  if (uUnderwater > 0.5) c = mix(c, vec3(0.05, 0.22, 0.26) * uExposure, 0.6);
+  if (uUnderwater > 0.5) {
+    // soft focus, light shafts from the surface, darker with depth
+    vec3 soft = (texture(uScene, uv + vec2(0.003, 0.0)).rgb + texture(uScene, uv - vec2(0.003, 0.0)).rgb + texture(uScene, uv + vec2(0.0, 0.003)).rgb + texture(uScene, uv - vec2(0.0, 0.003)).rgb) * 0.25 * uExposure;
+    c = mix(c, soft, 0.6);
+    float shafts = vn(vec2(uv.x * 9.0 + (uv.y - 1.0) * 2.5 + uTime * 0.15, uTime * 0.25)) * vn(vec2(uv.x * 23.0 + uv.y * 4.0 - uTime * 0.2, 3.0));
+    c += vec3(0.25, 0.45, 0.38) * pow(shafts, 2.0) * smoothstep(0.2, 1.0, uv.y) * exp(-uUnderDepth * 0.35) * 0.6 * uExposure;
+    c *= mix(0.55, 1.0, exp(-uUnderDepth * 0.25));
+  }
   // lens dirt lit up by bright sources (bloom)
   vec3 bl = texture(uBloom, uv).rgb * uExposure;
   float dirt = smoothstep(0.55, 0.85, vn(uv * vec2(5.0, 3.2))) * 0.6 + smoothstep(0.7, 0.95, vn(uv * 17.0 + 3.0)) * 0.5;

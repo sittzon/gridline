@@ -1,6 +1,7 @@
 // Server-side AI soldiers. Bots produce the exact same input structures as human clients,
 // so they go through the same authoritative simulation path (infantry and vehicles).
 import { BTN, TICK_RATE, FLAG, WEAPONS } from '../shared/constants.js';
+import { KIND } from '../shared/map.js';
 import { eyeHeight } from '../shared/sim.js';
 import { VT, VDEF, seatWorld } from '../shared/vehicles.js';
 import { wrapAngle, clamp } from '../shared/math.js';
@@ -22,6 +23,7 @@ export class BotBrain {
     this.weapon = 0;
     this.wantVeh = null;
     this.lastUse = false;
+    this.suppressedUntil = 0; this.holdFireUntil = 0; this.cover = null; this.threat = null;
   }
 
   // skill 0..1 drives reaction time, aim error, turn speed, awareness and fire discipline
@@ -60,6 +62,12 @@ export class BotBrain {
       if (score > bestScore) { bestScore = score; best = i; }
     });
     this.goalFlag = best;
+    // low on ammo: detour to the nearest ammo crate first
+    if (p.s.reserve[0] < WEAPONS[0].mag * 2 && g.map.ammo.length) {
+      let crate = null, cd = Infinity;
+      for (const a of g.map.ammo) { const d = Math.hypot(a.x - p.s.x, a.z - p.s.z); if (d < cd) { cd = d; crate = a; } }
+      if (crate && cd < 120) { this.goal = [crate.x + 1.2, crate.z + 1.2]; this.nextGoalTick = g.tick + TICK_RATE * 12; return; }
+    }
     const f = flags[best];
     const a = Math.random() * Math.PI * 2, r = Math.random() * (FLAG.radius - 4);
     this.goal = [f.x + Math.cos(a) * r, f.z + Math.sin(a) * r];
@@ -132,12 +140,70 @@ export class BotBrain {
   // press USE on a rising edge only
   use(want) { const press = want && !this.lastUse; this.lastUse = want; return press ? BTN.USE : 0; }
 
+  // ---- under fire: break off, run for cover on the far side from the shooter, then pop back out ----
+  underFire(attacker) {
+    const g = this.g, s = this.p.s;
+    if (!this.p.alive || s.veh >= 0 || !attacker) return;
+    const fresh = g.tick > this.suppressedUntil;
+    this.threat = [attacker.s.x, attacker.s.y + 1.4, attacker.s.z];
+    this.suppressedUntil = Math.max(this.suppressedUntil, g.tick + Math.round(TICK_RATE * (1.4 + Math.random() * 1.4) * (1.15 - this.skill * 0.35)));
+    this.holdFireUntil = this.suppressedUntil - Math.round(TICK_RATE * 0.3 * this.skill);
+    if (fresh || !this.cover) this.cover = this.findCover();
+  }
+  findCover() {
+    const g = this.g, s = this.p.s, map = g.map, T = this.threat;
+    let best = null, bestScore = Infinity;
+    const R = 14, tmp = [];
+    for (const b of map.queryBoxes(s.x - R, s.y - 2, s.z - R, s.x + R, s.y + 3, s.z + R, [])) {
+      if (b.kind === KIND.ROOF || b.max[1] - Math.max(b.min[1], map.heightAt((b.min[0] + b.max[0]) / 2, (b.min[2] + b.max[2]) / 2)) < 0.85) continue;
+      const cx = (b.min[0] + b.max[0]) / 2, cz = (b.min[2] + b.max[2]) / 2;
+      let dx = cx - T[0], dz = cz - T[2]; const dl = Math.hypot(dx, dz) || 1; dx /= dl; dz /= dl;
+      const r = Math.max(b.max[0] - b.min[0], b.max[2] - b.min[2]) * 0.5 + 0.75;
+      const x = cx + dx * r, z = cz + dz * r, y = map.heightAt(x, z);
+      if (map.queryBoxes(x - 0.35, y + 0.1, z - 0.35, x + 0.35, y + 1.2, z + 0.35, tmp).length) continue;   // spot must be free
+      if (map.visible(T[0], T[1], T[2], x, y + 0.9, z)) continue;                                            // and hidden when crouched
+      const d = Math.hypot(x - s.x, z - s.z);
+      const toward = Math.hypot(x - T[0], z - T[2]) < Math.hypot(s.x - T[0], s.z - T[2]) - 4 ? 6 : 0;    // don't charge the shooter
+      if (d + toward < bestScore) { bestScore = d + toward; best = [x, z]; }
+    }
+    return best;
+  }
+  thinkSuppressed() {
+    const g = this.g, s = this.p.s;
+    const turnRate = (2.5 + this.skill * 5) / TICK_RATE;
+    let buttons = 0, mx = 0, mz = 0;
+    const T = this.threat;
+    if (this.cover) {
+      const dx = this.cover[0] - s.x, dz = this.cover[1] - s.z, d = Math.hypot(dx, dz);
+      if (d > 0.7) {
+        this.yaw += clamp(wrapAngle(Math.atan2(-dx, -dz) - this.yaw), -turnRate * 2, turnRate * 2);
+        mz = 1; if (d > 3) buttons |= BTN.SPRINT;
+        if (g.tick > this.stuckCheck) {   // can't get there: give up on this spot
+          if (Math.hypot(s.x - this.lastPos[0], s.z - this.lastPos[1]) < 0.4) this.cover = null;
+          this.lastPos[0] = s.x; this.lastPos[1] = s.z; this.stuckCheck = g.tick + TICK_RATE;
+        }
+      } else {
+        buttons |= BTN.CROUCH;   // in cover: crouch and watch the threat
+        this.yaw += clamp(wrapAngle(Math.atan2(-(T[0] - s.x), -(T[2] - s.z)) - this.yaw), -turnRate, turnRate);
+      }
+    } else {
+      // nothing to hide behind: get low and sidestep
+      buttons |= this.skill > 0.45 ? BTN.PRONE : BTN.CROUCH;
+      if (g.tick > this.nextStrafe) { this.strafe = Math.random() < 0.5 ? -1 : 1; this.nextStrafe = g.tick + TICK_RATE * (0.6 + Math.random() * 0.6); }
+      if (!(buttons & BTN.PRONE)) mx = this.strafe * 0.8;
+    }
+    this.pitch += clamp(-this.pitch, -turnRate, turnRate);
+    this.push(buttons | this.use(false), mx, mz);
+  }
+
   think() {
     const g = this.g, p = this.p, s = p.s;
     if (!p.alive) { if (p.spawnChoice < 0 || g.tick % 30 === 0) this.chooseSpawn(); return; }
     if (g.tick % 10 === p.id % 10) this.scan();
     if (!this.goal || g.tick > this.nextGoalTick || (this.goalFlag >= 0 && g.flags[this.goalFlag].owner === p.team && !g.contested(this.goalFlag) && Math.random() < 0.01)) this.pickGoal();
     if (s.veh >= 0) return this.thinkVehicle();
+    if (g.tick < this.suppressedUntil) return this.thinkSuppressed();
+    if (g.tick < this.holdFireUntil + TICK_RATE) this.reactUntil = Math.max(this.reactUntil, this.holdFireUntil);  // re-acquire after breaking off
     const turnRate = (1.8 + this.skill * 5.2) / TICK_RATE;
 
     // walking to a vehicle we want
@@ -175,10 +241,16 @@ export class BotBrain {
         buttons |= BTN.FIRE;
         if (++this.burst > 3 + this.skill * 6 + Math.random() * 6) { this.burst = 0; this.pauseUntil = g.tick + Math.round(TICK_RATE * (0.2 + Math.random() * 0.3) * (1.8 - this.skill)); }
       }
+      // up close, or with an empty rifle: knife
+      if (dist < 2.3 || (s.mag[0] === 0 && s.reserve[0] === 0)) {
+        this.weapon = 2; mz = dist > 1.6 ? 1 : 0; mx *= 0.3;
+        buttons &= ~BTN.ADS;
+        if (a.err < 0.25 && dist < 2.1 && g.tick % 8 < 4) buttons |= BTN.FIRE; else buttons &= ~BTN.FIRE;
+      }
       if (g.tick > this.nextNade && dist > 12 && dist < 28 && s.grenades > 0 && Math.random() < 0.0015 + this.skill * 0.003) {
         buttons |= BTN.GRENADE; this.nextNade = g.tick + TICK_RATE * 8;
       }
-      if (s.weapon !== 0) buttons &= ~BTN.FIRE;
+      if (s.weapon !== this.weapon) buttons &= ~BTN.FIRE;
     } else {
       this.weapon = 0;
       const [gx, gz] = this.goal;

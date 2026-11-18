@@ -69,3 +69,75 @@ test('structural support: unsupported blocks collapse', async () => {
   damageBox(m2, g2, 1e6, []);
   if (above !== undefined) assert.equal(m2.alive[above], 1, 'one-block hole is bridged');
 });
+
+test('knife: one stab per click, no ammo, lethal from behind; ammo crates resupply', async () => {
+  const { createPlayerState, stepPlayer } = await import('../shared/sim.js');
+  const { WEAPONS, GRENADE, BTN, KW } = await import('../shared/constants.js');
+  const m = createMap(1337);
+  const s = createPlayerState(); s.alive = 1;
+  const far = m.flags[0]; s.x = far.x + 40; s.z = far.z + 40; s.y = m.heightAt(s.x, s.z);
+  const inp = (buttons, weapon) => ({ buttons, weapon, yaw: 0, pitch: 0, mx: 0, mz: 0 });
+  for (let i = 0; i < 40; i++) stepPlayer(s, inp(0, 2), m, 1 / 60);   // switch to knife
+  assert.equal(s.weapon, 2);
+  const mag = s.mag[0];
+  let stabs = 0;
+  for (let i = 0; i < 120; i++) if (stepPlayer(s, inp(BTN.FIRE, 2), m, 1 / 60).fired === 2) stabs++;
+  assert.equal(stabs, 1, 'holding fire stabs once');
+  for (let i = 0; i < 240; i++) if (stepPlayer(s, inp(i % 45 > 5 && i % 45 < 20 ? BTN.FIRE : 0, 2), m, 1 / 60).fired === 2) stabs++;
+  assert.ok(stabs >= 5, `clicking stabs repeatedly (${stabs})`);
+  assert.equal(s.mag[0], mag, 'knife uses no ammo');
+  // resupply at a crate
+  s.reserve[0] = 0; s.reserve[1] = 0; s.grenades = 0;
+  const c = m.ammo[0]; s.x = c.x + 1.3; s.z = c.z; s.y = c.y;
+  const ev = stepPlayer(s, inp(0, 2), m, 1 / 60);
+  assert.equal(s.reserve[0], WEAPONS[0].reserve); assert.equal(s.reserve[1], WEAPONS[1].reserve); assert.equal(s.grenades, GRENADE.count);
+  assert.ok(ev.resupplied);
+  // server: a stab in the back kills
+  const g = new Game({ bots: 0, log: () => {} });
+  const a = g.addPlayer('a', null), b = g.addPlayer('b', null);
+  assert.notEqual(a.team, b.team);
+  const spot = m.flags[0];
+  for (const [p, dx] of [[a, 0], [b, -1.2]]) { p.s.alive = 1; p.alive; p.health = 100; p.s.x = spot.x + 40 + dx; p.s.z = spot.z + 40; p.s.y = g.map.heightAt(p.s.x, p.s.z); }
+  // a stands behind b; both face -x
+  for (let i = 0; i < 3; i++) g.update();   // record lag-compensation history at the new positions
+  for (const p of [a, b]) p.s.yaw = Math.PI / 2;
+  a.s.pitch = -0.25;
+  let killedWith = -1; const k0 = g.kill.bind(g); g.kill = (v, kp, w, ...r) => { killedWith = w; return k0(v, kp, w, ...r); };
+  g.fire(a, { seq: 1, renderTick: g.tick }, 2, 0);
+  assert.equal(killedWith, KW.KNIFE, 'backstab is lethal');
+});
+
+test('prone: stance, speed and getting up', async () => {
+  const { createPlayerState, stepPlayer, eyeHeight } = await import('../shared/sim.js');
+  const { BTN, PLAYER } = await import('../shared/constants.js');
+  const m = createMap(1337);
+  const s = createPlayerState(); s.alive = 1;
+  const f = m.flags[0]; s.x = f.x + 40; s.z = f.z + 40; s.y = m.heightAt(s.x, s.z);
+  const run = (buttons, n, mz = 0) => { for (let i = 0; i < n; i++) stepPlayer(s, { buttons, weapon: 0, yaw: 0, pitch: 0, mx: 0, mz }, m, 1 / 60); };
+  run(0, 10);
+  run(BTN.PRONE, 5);
+  assert.equal(s.prone, 1); assert.equal(eyeHeight(s), PLAYER.proneEye);
+  run(BTN.PRONE | BTN.SPRINT, 60, 1);
+  assert.ok(Math.hypot(s.vx, s.vz) <= PLAYER.proneSpeed + 1e-6, 'crawling is slow');
+  assert.equal(s.sprint, 0);
+  run(BTN.PRONE | BTN.JUMP, 5); assert.equal(s.vy <= 0, true, 'no jumping while prone');
+  run(0, 5); assert.equal(s.prone, 0, 'stands up when released');
+});
+
+test('bots under fire hold fire and head for cover', () => {
+  const g = new Game({ bots: 0, log: () => {} });
+  const bot = g.addPlayer('bot', null, true), enemy = g.addPlayer('enemy', null);
+  assert.notEqual(bot.team, enemy.team);
+  const f = g.map.flags[2];   // a town, so there is cover around
+  bot.s.alive = 1; bot.s.x = f.x + 6; bot.s.z = f.z + 6; bot.s.y = g.map.heightAt(bot.s.x, bot.s.z);
+  enemy.s.alive = 1; enemy.s.x = bot.s.x + 25; enemy.s.z = bot.s.z; enemy.s.y = g.map.heightAt(enemy.s.x, enemy.s.z);
+  g.tick = 100;
+  // a shot cracks past the bot
+  g.nearMisses(enemy, enemy.s.x, enemy.s.y + 1.6, enemy.s.z, bot.s.x - 3, bot.s.y + 1.3, bot.s.z + 0.8);
+  assert.ok(bot.bot.suppressedUntil > g.tick, 'near miss suppresses the bot');
+  let fired = false;
+  const until = bot.bot.holdFireUntil;
+  while (g.tick < until - 1) { bot.bot.think(); const inp = bot.inputs[bot.inputs.length - 1]; if (inp && inp.buttons & 8) fired = true; g.tick++; }
+  assert.equal(fired, false, 'holds fire while suppressed');
+  if (bot.bot.cover) assert.ok(!g.map.visible(enemy.s.x, enemy.s.y + 1.4, enemy.s.z, bot.bot.cover[0], g.map.heightAt(bot.bot.cover[0], bot.bot.cover[1]) + 0.9, bot.bot.cover[1]), 'chosen cover hides the bot from the shooter');
+});

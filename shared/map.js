@@ -10,7 +10,7 @@ export const HALF = MAP_SIZE / 2;
 export const WATER_LEVEL = 0;
 export const PLAY_BOUND = 188;
 
-export const KIND = { WALL: 0, ROOF: 1, CRATE: 2, SANDBAG: 3, TRUNK: 5 };
+export const KIND = { WALL: 0, ROOF: 1, CRATE: 2, SANDBAG: 3, TRUNK: 5, AMMO: 6 };
 
 const HASH_CELL = 4;
 const HASH_DIM = Math.ceil(MAP_SIZE / HASH_CELL);
@@ -196,6 +196,24 @@ export function createMap(seed = 1337) {
     }
   }
 
+  // Ammo crates: two at every flag, two at each HQ (own RNG so the rest of the layout is unchanged).
+  // Indestructible, low cover; standing next to one resupplies (see stepPlayer).
+  const ammo = [];
+  const arng = mulberry32((seed ^ 0x5bd1e995) >>> 0);
+  const placeAmmo = (cx, cz, y, dMin, dMax) => {
+    for (let tries = 0; tries < 40; tries++) {
+      const a = arng() * Math.PI * 2, d = dMin + arng() * (dMax - dMin);
+      const x = cx + Math.cos(a) * d, z = cz + Math.sin(a) * d;
+      const along = arng() < 0.5, hx = along ? 0.5 : 0.3, hz = along ? 0.3 : 0.5;
+      if (overlaps(x - hx, z - hz, x + hx, z + hz, 1.2)) continue;
+      ammo.push({ x, y, z, boxId: addBox(x - hx, y, z - hz, x + hx, y + 0.55, z + hz, KIND.AMMO, 0) });
+      rects.push([x - hx, z - hz, x + hx, z + hz]);
+      return;
+    }
+  };
+  for (const f of flags) for (let k = 0; k < 2; k++) placeAmmo(f.x, f.z, f.y, 5, 11);
+  for (const h of hqs) for (let k = 0; k < 2; k++) placeAmmo(h.x, h.z, h.y, 5, 10);
+
   // Vehicle depots at each HQ: tank, 2 jeeps, helicopter (local offsets mirrored per team)
   const vehicleSpawns = [];
   const depot = [[12, 15, 0], [13, -14, 1], [6, -19, 1], [-8, 17, 2]];
@@ -336,7 +354,7 @@ export function createMap(seed = 1337) {
 
   return {
     seed, size: MAP_SIZE, res: MAP_RES, cell: CELL, heights, origHeights: heights.slice(), heightAt, normalAt,
-    boxes, buildings, flags, hqs, trees, bushes, lamps, vehicleSpawns, alive, queryBoxes, raycast, visible, craters: [],
+    boxes, buildings, flags, hqs, trees, bushes, lamps, ammo, vehicleSpawns, alive, queryBoxes, raycast, visible, craters: [],
   };
 }
 

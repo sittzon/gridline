@@ -10,7 +10,7 @@ import { Hud, TEAM_CSS } from './hud.js';
 import { createMap, resetMap, deformCrater, WATER_LEVEL, KIND } from '/shared/map.js';
 import { createPlayerState, copyPlayerState, stepPlayer, shotDirection, shotSeed, rayPlayer, eyeHeight } from '/shared/sim.js';
 import { readSelf, readEnv, quantizeInput, E, HIT } from '/shared/protocol.js';
-import { DT, TICK_RATE, WEAPONS, START_TICKETS, FLAG, PROJ, SNAPSHOT_EVERY, PLAYER, BOOM, KW_NAMES } from '/shared/constants.js';
+import { DT, TICK_RATE, WEAPONS, START_TICKETS, FLAG, PROJ, SNAPSHOT_EVERY, PLAYER, BOOM, KW_NAMES, BTN, AMMO_CRATE } from '/shared/constants.js';
 import {
   VT, VW, VDEF, copyVehicle, readVehFull, stepVehicle, stepSeat, newVehEvent, seatWorld, seatMuzzle, seatAim, shotSpread,
   groundTilt, rayVehicle, toWorld,
@@ -160,6 +160,7 @@ const net = new Net({
 
 function depotPads() {
   for (const sp of map.vehicleSpawns) renderer.splat(sp.x, sp.z, sp.type === VT.HELI ? 5.5 : 4.5, sp.type === VT.HELI ? 5.5 : 4.5, 0, 0, 0, 0.55);
+  for (const c of map.ammo) renderer.splat(c.x, c.z, 3.2, 3.2, 0, 0, 0, 0.75);   // trampled ground around ammo crates (keeps grass off them)
   battleScars();
 }
 
@@ -239,6 +240,18 @@ function buildExtraStatic() {
   const m = mat4.create();
   extraStatic = [];
   const add = (x, y, z, sx, sy, sz, col, mat) => { const a = new Float32Array(BOX_STRIDE); mat4.compose(m, x, y, z, 0, 0, 0, sx, sy, sz); a.set(m); a.set([...col, mat], 16); extraStatic.push(a); };
+  // ammo crates: lid seam, latches, carry handles, stencil band, and a small case stacked on top
+  for (const a of map.ammo) {
+    const b = map.boxes[a.boxId], sx = b.max[0] - b.min[0], sz = b.max[2] - b.min[2], top = b.max[1];
+    const long = sx > sz;
+    add(a.x, top - 0.12, a.z, sx + 0.012, 0.02, sz + 0.012, [0.12, 0.13, 0.09], MAT.METAL);
+    add(a.x, top - 0.3, a.z, long ? 0.2 : sx + 0.01, 0.07, long ? sz + 0.01 : 0.2, [0.75, 0.62, 0.15], MAT.CLOTH);
+    for (const sd of [-1, 1]) {
+      add(a.x + (long ? sd * sx * 0.32 : 0), top - 0.1, a.z + (long ? 0 : sd * sz * 0.32), long ? 0.06 : sx + 0.03, 0.06, long ? sz + 0.03 : 0.06, [0.1, 0.1, 0.09], MAT.METAL);
+      add(a.x + (long ? sd * (sx / 2 + 0.02) : 0), top - 0.2, a.z + (long ? 0 : sd * (sz / 2 + 0.02)), long ? 0.03 : 0.18, 0.03, long ? 0.18 : 0.03, [0.1, 0.1, 0.09], MAT.METAL);
+    }
+    add(a.x + (long ? 0.15 : 0.02), top + 0.13, a.z + (long ? 0.02 : 0.15), long ? 0.45 : 0.3, 0.26, long ? 0.3 : 0.45, [0.22, 0.25, 0.16], MAT.ARMOR);
+  }
   for (const l of map.lamps) {
     if (!map.alive[l.boxId]) continue;
     add(l.x, l.y + 2.1, l.z, 0.14, 4.2, 0.14, [0.12, 0.12, 0.12], MAT.METAL);
@@ -267,7 +280,7 @@ function onSnapshot(r) {
       id, alive: bits & 1, team: (bits >> 1) & 1, crouch: (bits >> 2) & 1, ads: (bits >> 3) & 1, firing: (bits >> 4) & 1, reload: (bits >> 5) & 1, sprint: (bits >> 6) & 1,
       x: r.pos(), y: r.pos(), z: r.pos(), yaw: (r.u16() / 65535) * Math.PI * 2 - Math.PI, pitch: r.i16() / 20000, health: r.u8(), weapon: r.u8(),
     };
-    const veh = r.u8(); p.veh = veh === 255 ? -1 : veh; p.seat = r.u8();
+    const veh = r.u8(); p.veh = veh === 255 ? -1 : veh; p.seat = r.u8(); p.prone = r.u8();
     players.set(id, p);
   }
   const vehicles = new Map();
@@ -453,6 +466,12 @@ function processEvents(renderTick) {
       const rp = G.remote.get(e.id);
       const m = [0, 0, 0];
       if (rp) soldierMuzzle(rp, m); else { m[0] = e.x; m[1] = e.y; m[2] = e.z; }
+      if (e.w === 2) {   // knife stab
+        if (rp) rp.stabT = 1;
+        audio.knife([e.x, e.y, e.z], e.kind);
+        if (e.kind) fx.impact(e.x, e.y, e.z, e.nx, e.ny, e.nz, e.kind, null);
+        continue;
+      }
       fx.muzzle(m[0], m[1], m[2], ...dirTo(m, e), e.w === 1);
       if (e.w === 0) {
         fx.tracer(m[0], m[1], m[2], e.x, e.y, e.z, 0.8);
@@ -548,6 +567,9 @@ function clientTick(renderTick) {
   const smp = input.sample();
   const chatting = document.activeElement === hud.el.chatInput;
   const buttons = G.phase !== 0 || chatting ? 0 : smp.buttons;
+  // dry gun: pulling the trigger with nothing left in it (or in reserve) draws the knife
+  { const s0 = G.pred, w0 = input.weapon;
+    if ((buttons & BTN.FIRE) && w0 !== 2 && s0.veh < 0 && s0.weapon === w0 && s0.switchT <= 0 && s0.reload <= 0 && s0.mag[w0] === 0 && s0.reserve[w0] === 0) input.weapon = 2; }
   const inp = quantizeInput({ seq: ++G.seq, buttons, yaw: input.yaw, pitch: input.pitch, mx: chatting ? 0 : smp.mx, mz: chatting ? 0 : smp.mz, weapon: input.weapon, renderTick });
   copyPlayerState(G.prev, G.pred);
   const ev = stepPlayer(G.pred, inp, map, DT);
@@ -604,7 +626,7 @@ function traceLocal(o, d, range, ignoreVeh = -1) {
   let best = hit.t, kind = hit.kind === 'box' ? HIT.BOX : hit.kind === 'terrain' ? HIT.TERRAIN : HIT.NONE, n = hit.n, color = hit.box?.color;
   for (const p of G.remote.values()) {
     if (!p.alive || p.team === G.team || p.id === G.myId || (p.veh >= 0 && !p.exposed)) continue;
-    const h = rayPlayer(o[0], o[1], o[2], d[0], d[1], d[2], best, p.x, p.y, p.z, p.crouch);
+    const h = rayPlayer(o[0], o[1], o[2], d[0], d[1], d[2], best, p.x, p.y, p.z, p.prone ? 2 : p.crouch);
     if (h && h.t < best) { best = h.t; kind = HIT.PLAYER; n = [-d[0], -d[1], -d[2]]; }
   }
   for (const v of G.vehicles.values()) {
@@ -619,6 +641,16 @@ function traceLocal(o, d, range, ignoreVeh = -1) {
 
 function onLocalEvents(ev, inp) {
   const s = G.pred;
+  if (ev.resupplied) { hud.notice('AMMO RESUPPLIED', '#cfe3a0', 1.6); audio.click(1500, 0.35); setTimeout(() => audio.click(2400, 0.3), 120); }
+  if (ev.fired === 2) {   // knife
+    G.stabT = 1;
+    const eye = [s.x, s.y + eyeHeight(s), s.z];
+    const dir = shotDirection(s.yaw, s.pitch, 0, 0);
+    const hit = traceLocal(eye, dir, WEAPONS[2].range);
+    audio.knife(null, hit.kind && hit.t <= WEAPONS[2].range ? hit.kind : 0);
+    if (hit.kind && hit.t <= WEAPONS[2].range) { fx.impact(hit.x, hit.y, hit.z, hit.n[0], hit.n[1], hit.n[2], hit.kind, hit.color); G.shake = Math.min(1, G.shake + 0.08); }
+    return;
+  }
   if (ev.fired >= 0) {
     const W = WEAPONS[ev.fired];
     const eye = [s.x, s.y + eyeHeight(s), s.z];
@@ -723,11 +755,18 @@ function frame(now) {
   const inVeh = s.veh >= 0 && G.alive && myVehicleRender();
   G.adsT += ((s.ads && s.alive && !inVeh ? 1 : 0) - G.adsT) * Math.min(1, dt * 14);
   G.crouchT += ((s.crouch ? 1 : 0) - G.crouchT) * Math.min(1, dt * 12);
-  G.eyeH = lerp(PLAYER.eye, PLAYER.crouchEye, G.crouchT);
+  G.proneT = (G.proneT || 0) + ((s.prone ? 1 : 0) - (G.proneT || 0)) * Math.min(1, dt * 6);   // getting down/up takes ~0.4 s
+  G.eyeH = lerp(lerp(PLAYER.eye, PLAYER.crouchEye, G.crouchT), PLAYER.proneEye, G.proneT);
   const hs = Math.hypot(s.vx, s.vz);
   G.bobAmt += ((s.onGround && hs > 0.5 && !inVeh ? Math.min(1.6, hs / PLAYER.walk) : 0) - G.bobAmt) * Math.min(1, dt * 8);
   G.bob += dt * hs * 1.9;
-  G.sprintT = (G.sprintT || 0) + ((s.sprint && hs > 3 ? 1 : 0) - (G.sprintT || 0)) * Math.min(1, dt * 5);
+  const sprinting = !!(s.sprint && hs > 3 && G.alive);   // boolean: compared with the previous state below
+  G.sprintT = (G.sprintT || 0) + ((sprinting ? 1 : 0) - (G.sprintT || 0)) * Math.min(1, dt * 5);
+  // tiny head nudge on walk<->run: lean in and dip when pushing off, settle back up when easing off
+  if (!Number.isFinite(G.sprintKick) || !Number.isFinite(G.sprintKickV)) { G.sprintKick = 0; G.sprintKickV = 0; }
+  if (sprinting !== !!G.wasSprinting) { G.sprintKickV += sprinting ? -0.22 : 0.16; G.wasSprinting = sprinting; }
+  G.sprintKickV += (-G.sprintKick * 90 - G.sprintKickV * 13) * dt;
+  G.sprintKick += G.sprintKickV * dt;
   if (s.onGround && G.alive && !inVeh) {
     G.lastStepDist += hs * dt;
     if (G.lastStepDist > (s.sprint ? 2.6 : 2.0)) {
@@ -735,6 +774,7 @@ function frame(now) {
       if (G.env.wet > 0.4 && s.sprint) fx.wheelSpray(s.x, s.y, s.z, s.vx * 0.3, s.vz * 0.3, G.env.wet, false);
     }
   }
+  G.stabT = Math.max(0, (G.stabT || 0) - dt / 0.38);
   G.recoilV += (-G.recoil * 160 - G.recoilV * 18) * dt;
   G.recoil += G.recoilV * dt;
   const sx = clamp(input.lookDX * 1.5, -0.04, 0.04), sy = clamp(input.lookDY * 1.5, -0.04, 0.04);
@@ -778,10 +818,11 @@ function frame(now) {
     const lat = side * 0.02 * k;
     eye[0] += Math.cos(yaw) * lat; eye[2] -= Math.sin(yaw) * lat;
     roll += side * 0.009 * k;
+    pitch += G.sprintKick; eye[1] += G.sprintKick * 0.6;
     yaw += Math.sin(G.bob + 0.6) * 0.004 * k;
   }
   const fovBase = (settings.fov * Math.PI) / 180;
-  let fov = lerp(fovBase, s.weapon === 0 ? fovBase * 0.62 : fovBase * 0.8, G.adsT) * (s.sprint ? 1.06 : 1);
+  let fov = lerp(fovBase, s.weapon === 0 ? fovBase * 0.62 : fovBase * 0.8, G.adsT) * (1 + 0.06 * G.sprintT);
   if (inVeh && VDEF[inVeh.type].seats[s.seat].cam === 'chin') fov = fovBase * 0.85;
   // ---- entering / leaving a vehicle: the camera climbs in or out, then fades through black (~1 s, local only) ----
   const camVeh = G.alive ? s.veh : -1;
@@ -846,6 +887,7 @@ function frame(now) {
     p.name = ro ? ro.name : '';
     others.push(p);
     if (p.spotted > 0) p.spotted -= dt;
+    if (p.stabT > 0) p.stabT = Math.max(0, p.stabT - dt / 0.38);
     if (p.veh >= 0) { writeRider(p, p.yaw, p.pitch); continue; }
     const dead = p.alive ? 0 : Math.min(1, (G.time - (p.deadAt || G.time - 1)) / 0.45);
     writeSoldier(dyn, { ...p, dead });
@@ -867,7 +909,7 @@ function frame(now) {
     const reloadP = s.reload > 0 ? 1 - s.reload / W.reload : -1;
     G.vmGun = writeViewModel(vm, {
       camPos: eye, yaw, pitch, weapon: s.weapon, ads: G.adsT, bob: G.bob, bobAmt: G.bobAmt, sway: [G.swayX, G.swayY],
-      recoil: G.recoil, reload: reloadP, switchT: s.switchT > 0 ? Math.sin((s.switchT / 0.45) * Math.PI) : 0, sprint: s.sprint ? 1 : 0, team: G.team,
+      stab: G.stabT || 0, recoil: G.recoil, reload: reloadP, switchT: s.switchT > 0 ? Math.sin((s.switchT / 0.45) * Math.PI) : 0, sprint: G.sprintT, team: G.team,
       hasRocket: s.mag[1] > 0,
     });
     if (G.vmFlashT > 0) {
@@ -891,10 +933,15 @@ function frame(now) {
   map.flags.forEach((f, i) => { flagUniform.set([f.x, f.z, G.flags[i].owner, G.flags[i].cap], i * 4); });
 
   // ---- lights: dynamic first, then nearest lamps / headlights / flashlight ----
-  if (G.alive && !inVeh && night > 0.45) {
+  // flashlight: automatic at dusk/dawn; F toggles it any time (the manual choice lasts until the next dusk or dawn)
+  const autoLight = night > 0.45;
+  if (autoLight !== G.flashAuto) { G.flashAuto = autoLight; G.flashUser = null; }
+  if (G.flashToggle) { G.flashToggle = false; G.flashUser = !(G.flashUser ?? autoLight); audio.click(G.flashUser ? 2600 : 1900, 0.25); }
+  const flashlightOn = G.flashUser ?? autoLight;
+  if (G.alive && !inVeh && flashlightOn) {
     const cp = Math.cos(pitch), d = [-Math.sin(yaw) * cp, Math.sin(pitch), -Math.cos(yaw) * cp];
     // weapon light: origin just past the muzzle so it lights the world, not the viewmodel
-    lights.push({ x: eye[0] + d[0] * 0.9 + Math.cos(yaw) * 0.15, y: eye[1] + d[1] * 0.9 - 0.15, z: eye[2] + d[2] * 0.9 - Math.sin(yaw) * 0.15, r: 32, cr: 1, cg: 0.95, cb: 0.85, i: 2.0 * night, dir: d, cos: 0.9, keep: true });
+    lights.push({ x: eye[0] + d[0] * 0.9 + Math.cos(yaw) * 0.15, y: eye[1] + d[1] * 0.9 - 0.15, z: eye[2] + d[2] * 0.9 - Math.sin(yaw) * 0.15, r: 32, cr: 1, cg: 0.95, cb: 0.85, i: 2.0 * Math.max(night, 0.6), dir: d, cos: 0.9, keep: true });
   }
   if (G.lampsOn) for (const l of map.lamps) if (map.alive[l.boxId]) lights.push({ x: l.x, y: l.y + 3.9, z: l.z + 0.7, r: 17, cr: 1, cg: 0.72, cb: 0.42, i: 2.6 });
   const dynLights = fx.lights.slice(-7);
@@ -902,6 +949,12 @@ function frame(now) {
   const allLights = [...lights.filter((L) => L.keep), ...dynLights, ...rest].slice(0, 12);
 
   const underwater = eye[1] < WATER_LEVEL - 0.05 && map.heightAt(eye[0], eye[2]) < WATER_LEVEL;
+  audio.setUnderwater(underwater);
+  if (underwater && Math.random() < dt * 6) {   // a few bubbles drifting up past the camera
+    const a = Math.random() * Math.PI * 2, r = 0.6 + Math.random() * 2.5;
+    fx.spawn({ x: eye[0] + Math.cos(a) * r, y: eye[1] - 0.5 - Math.random(), z: eye[2] + Math.sin(a) * r, vx: 0, vy: 0.9 + Math.random() * 0.6, vz: 0,
+      type: 1, s0: 0.02 + Math.random() * 0.03, s1: 0.03, life: 2.5, c0: [0.6, 0.75, 0.7], a: 0.5, drag: 0.4 });
+  }
   const outside = !G.indoor && (!inVeh || inVeh.type === VT.JEEP);
   renderer.render({
     time: G.time, dt, env: G.env, lightning: G.lightning, indoor: G.indoor,
@@ -911,7 +964,7 @@ function frame(now) {
     parts: { data: fx.data, count: fx.count },
     lights: allLights, flags: flagUniform, benders, cloths: flagCloths,
     post: {
-      fade: camFade, damage: G.damageFx * 0.8, aberration: G.aberr * 0.06 + G.damageFx * 0.02, flash: G.flash, underwater,
+      underDepth: underwater ? WATER_LEVEL - eye[1] : 0, fade: camFade, damage: G.damageFx * 0.8, aberration: G.aberr * 0.06 + G.damageFx * 0.02, flash: G.flash, underwater,
       health: G.alive ? G.health / 100 : G.deathCam ? 0 : 1, rainLens: outside && pitch > -0.3 ? G.env.rain : 0,
     },
   });
@@ -1020,7 +1073,7 @@ function updateRemote(renderTick, dt) {
     r.x = nx; r.y = ny; r.z = nz;
     r.yaw = lerpAngle(pa.yaw, pb.yaw, tt); r.pitch = lerp(pa.pitch, pb.pitch, tt);
     const src = tt < 0.5 ? pa : pb;
-    r.alive = src.alive; r.team = src.team; r.crouch = src.crouch; r.weapon = src.weapon; r.reload = src.reload; r.health = src.health;
+    r.alive = src.alive; r.team = src.team; r.crouch = src.crouch; r.prone = src.prone; r.weapon = src.weapon; r.reload = src.reload; r.health = src.health;
     r.veh = src.veh; r.seat = src.seat;
     if (wasAlive && !r.alive && !r.deadAt) r.deadAt = G.time;
     if (r.alive) r.deadAt = 0;
@@ -1152,7 +1205,7 @@ function writeVehicles(dt, night, lights) {
       if (moved > 0.4 && moved < 6) {
         const mx = (rv.x + rv.lastSplat[0]) / 2, mz = (rv.z + rv.lastSplat[1]) / 2;
         const onBox = map.queryBoxes(rv.x - 0.5, rv.y - 0.3, rv.z - 0.5, rv.x + 0.5, rv.y + 0.2, rv.z + 0.5, []).length;
-        if (!onBox && map.heightAt(rv.x, rv.z) > -0.3) {
+        if (!onBox && rv.type === VT.TANK && map.heightAt(rv.x, rv.z) > -0.3) {   // only tank tracks leave ruts
           const ang = Math.PI - rv.yaw, depth = rv.type === VT.TANK ? 0.85 : 0.55 + G.env.wet * 0.2;
           for (const sd of [-1, 1]) renderer.splat(mx + rx * halfW * sd, mz + rz * halfW * sd, rv.type === VT.TANK ? 0.32 : 0.16, moved / 2 + 0.15, ang, depth, 0, 0);
         }
@@ -1276,6 +1329,7 @@ function aimMarker(rv) {
 function promptText(s, inVeh) {
   if (!G.alive) return '';
   if (inVeh) return VDEF[inVeh.type].seats.length > 1 ? '[E] EXIT · [F] SWITCH SEAT' : '[E] EXIT';
+  for (const a of map.ammo) if (Math.abs(a.y - s.y) < 2 && Math.hypot(a.x - s.x, a.z - s.z) < AMMO_CRATE.radius + 1.5) return 'AMMO CRATE · STAND CLOSE TO RESUPPLY';
   for (const rv of G.vehicles.values()) {
     if (!rv.alive) continue;
     const D = VDEF[rv.type];
@@ -1335,6 +1389,8 @@ function adaptResolution(dt) { dynRes.update(dt); }
 // ---------------- UI ----------------
 function handleUiKeys() {
   const chat = hud.el.chatInput;
+  // F on foot toggles the flashlight (in a vehicle F switches seat)
+  if (input.consume('KeyF') && G.alive && G.pred.veh < 0 && document.activeElement !== chat) G.flashToggle = true;
   if (input.consume('Tab') || input.keys.has('Tab')) { G.scoreHeld = true; hud.showScore(true, G); }
   else if (G.scoreHeld) { G.scoreHeld = false; hud.showScore(false, G); }
   if (input.consume('Enter') && document.activeElement !== chat) {

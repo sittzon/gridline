@@ -15,7 +15,7 @@ export const VW = [
 
 export const VDEF = [
   {
-    name: 'MBT-4 TANK', hp: 1000, tracked: true, ground: true, len: 6.4, circles: [-2.05, 0, 2.05], radius: 1.85,
+    name: 'MBT-4 TANK', hp: 1300, tracked: true, ground: true, len: 6.4, circles: [-2.05, 0, 2.05], radius: 1.85,
     maxSpeed: 11, reverse: 5, accel: 4.5, brake: 9, turn: 0.85, grip: 14, mudLoss: 0.15, crush: 2,
     half: [1.75, 1.15, 3.3], cy: 1.15, enterR: 5.2, respawn: 45,
     seats: [

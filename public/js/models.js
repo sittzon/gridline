@@ -238,7 +238,7 @@ export function writeSoldier(w, p) {
 export function soldierMuzzle(p, out) {
   const cp = Math.cos(p.pitch), dx = -Math.sin(p.yaw) * cp, dy = Math.sin(p.pitch), dz = -Math.cos(p.yaw) * cp;
   const rx = Math.cos(p.yaw), rz = -Math.sin(p.yaw);
-  const sh = p.y + 0.94 - p.crouch * 0.34 + 0.5;
+  const sh = p.prone ? p.y + 0.42 : p.y + 0.94 - p.crouch * 0.34 + 0.5;
   out[0] = p.x + dx * 0.88 + rx * 0.1; out[1] = sh - 0.06 + dy * 0.88; out[2] = p.z + dz * 0.88 + rz * 0.1;
   return out;
 }
@@ -580,6 +580,18 @@ function meshArm(w, side, wristW, t) {
   w.box(chest, side * 0.205, 0.0, 0.01, 0.13, 0.13, 0.14, t.cloth, MAT.CAMO, SPH); // deltoid
 }
 
+// combat knife in hand space: handle along the grip axis (local Y), blade out past the thumb (+Y)
+const knifeM = mat4.create();
+const BLADE = [0.42, 0.42, 0.4], HANDLE = [0.07, 0.07, 0.065];
+function knife(w, hand) {
+  joint(knifeM, hand, 0, 0, 0, 0, -HALF_PI, 0);          // local Z -> hand +Y
+  w.box(knifeM, 0, 0, -0.005, 0.026, 0.032, 0.12, HANDLE, MAT.RUBBER, CYL);
+  w.box(knifeM, 0, 0, -0.07, 0.03, 0.036, 0.012, HANDLE, MAT.METAL, CYL);    // pommel
+  w.box(knifeM, 0, 0, 0.062, 0.014, 0.07, 0.01, BLADE, MAT.METAL);           // guard
+  w.box(knifeM, 0, 0.004, 0.15, 0.005, 0.032, 0.17, BLADE, MAT.METAL, BOX, 0.3, 0.92); // blade tapering to the point
+  w.box(knifeM, 0, 0.018, 0.12, 0.006, 0.004, 0.1, [0.2, 0.2, 0.19], MAT.METAL);    // spine
+}
+
 function rifleMesh(w, G, magDrop) {
   w.box(G, 0, 0, 0, 1, 1, 1, GUN, MAT.METAL, MESH.rifle);
   w.box(G, 0, 0, 0, 1, 1, 1, GUN2, MAT.METAL, MESH.rifle_poly);
@@ -591,8 +603,13 @@ function rifleMesh(w, G, magDrop) {
 function writeSoldierMesh(w, p) {
   const t = TEAM[p.team] || TEAM[0];
   const die = p.dead || 0;
-  mat4.compose(root, p.x, p.y, p.z, p.yaw, -die * 1.5, die * 0.25, 1, 1, 1);
-  const crouch = p.crouch;
+  const prone = p.prone && !die ? 1 : 0;
+  if (prone) {
+    // lying face down along the facing direction: hips over the player position, legs trailing behind
+    const fx = -Math.sin(p.yaw), fz = -Math.cos(p.yaw);
+    mat4.compose(root, p.x - fx * 0.85, p.y + 0.14, p.z - fz * 0.85, p.yaw, -Math.PI / 2 + 0.06, 0, 1, 1, 1);
+  } else mat4.compose(root, p.x, p.y, p.z, p.yaw, -die * 1.5, die * 0.25, 1, 1, 1);
+  const crouch = prone ? 0 : p.crouch;
   const hipY = p.seated ? 0.55 : 0.94 - crouch * 0.34 - die * 0.1;
   const k = Math.min(1, p.speed / 5);
   const ph = p.walk;
@@ -602,8 +619,9 @@ function writeSoldierMesh(w, p) {
     let tA = sw * side, kA = Math.max(0, Math.sin(ph + (side > 0 ? 0 : Math.PI) - 0.6)) * 0.9 * k;
     if (crouch) { tA = side < 0 ? 1.25 : 0.25; kA = side < 0 ? 2.0 : 1.75; }
     if (p.seated) { tA = 1.45; kA = 1.4; }
+    if (prone) { tA = -0.05 + Math.sin(ph * 0.6 + side) * 0.25 * k; kA = 0.15 + Math.max(0, Math.sin(ph * 0.6 + side)) * 0.6 * k; }   // crawl
     tA -= die * 0.2;
-    joint(thigh, root, side * 0.1, hipY, 0, 0, tA, 0);
+    joint(thigh, root, side * (prone ? 0.13 : 0.1), hipY, 0, 0, tA, 0);
     mlimb(w, thigh, 0, 0.03, 0, 0, -0.44, 0, 0.105, 0.06, t.cloth, MAT.CAMO, MESH.thigh);
     w.box(thigh, side * 0.085, -0.2, -0.005, 0.035, 0.13, 0.11, t.cloth, MAT.CAMO);   // cargo pocket
     w.box(thigh, 0, -0.44, -0.062, 0.11, 0.12, 0.07, t.vest, MAT.GEAR, SPH);          // knee pad
@@ -611,13 +629,13 @@ function writeSoldierMesh(w, p) {
     mlimb(w, shin, 0, 0.02, 0, 0, -0.38, 0, 0.068, 0.04, t.cloth, MAT.CAMO, MESH.shin);
     w.box(shin, 0, 0, 0, 1, 1, 1, BOOT, MAT.CLOTH, MESH.boot);
   }
-  const lean = crouch * 0.25 + run * 0.18 + p.pitch * 0.15;
+  const lean = prone ? 0 : crouch * 0.25 + run * 0.18 + p.pitch * 0.15;
   joint(hip, root, 0, hipY, 0, 0, -lean + Math.sin(ph * 2) * 0.03 * k, 0);
   w.box(hip, 0, 0, 0, 1, 1, 1, t.cloth, MAT.CAMO, MESH.torso);
   w.box(hip, 0, 0, 0, 1, 1, 1, t.vest, MAT.GEAR, MESH.vest);
   w.box(hip, 0.21, 0.5, 0.07, 0.01, 0.26, 0.01, GUN, MAT.METAL, BOX, 0.6, 0.6);      // radio whip
   w.box(hip, -0.215, 0.45, 0, 0.035, 0.05, 0.11, t.band, MAT.CLOTH);                // team tape
-  joint(head, hip, 0, 0.6, 0, 0, p.pitch * 0.6 + lean * 0.6, 0);
+  joint(head, hip, 0, 0.6, 0, 0, prone ? 1.25 + p.pitch * 0.5 : p.pitch * 0.6 + lean * 0.6, 0);
   w.box(head, 0, 0, 0, 1, 1, 1, SKIN, MAT.SKIN, MESH.head);
   w.box(head, 0, 0, 0, 1, 1, 1, t.scarf, MAT.CLOTH, MESH.scarf);
   w.box(head, 0, 0, 0, 1, 1, 1, t.helmet, MAT.CAMO, MESH.helmet);
@@ -627,9 +645,15 @@ function writeSoldierMesh(w, p) {
   joint(chest, hip, 0, 0.5, 0, 0, lean, 0);
   const reloadDip = p.reload ? 0.5 : 0;
   const sprintDown = run ? 0.7 : 0;
-  mat4.compose(aimLocal, 0, 0, 0, sprintDown * 0.5, p.pitch - reloadDip - sprintDown, 0, 1, 1, 1);
+  mat4.compose(aimLocal, 0, 0, 0, sprintDown * 0.5, p.pitch - reloadDip - sprintDown + (prone ? Math.PI / 2 - 0.06 : 0), 0, 1, 1, 1);
   mulInto(aim, chest, aimLocal);
-  if (p.weapon === 1) {
+  if (p.weapon === 2) {
+    // knife held low and forward in the right hand, left fist up as a guard; stabT thrusts it
+    const st = p.stabT || 0, thrust = Math.sin(Math.min(1, (1 - st) * 1.6) * Math.PI) * (st > 0 ? 1 : 0);
+    joint(gripM, aim, 0.16 - thrust * 0.06, -0.14 + thrust * 0.05, -0.32 - thrust * 0.28, 0, -HALF_PI + 0.35, 0);
+    knife(w, gripM);
+    joint(foreM, aim, -0.1, -0.08, -0.3, 0, 0, 0);
+  } else if (p.weapon === 1) {
     joint(gunM, aim, 0.13, 0.1, -0.15, 0, 0, 0);
     w.box(gunM, 0, 0, 0, 1, 1, 1, TUBE, MAT.METAL, MESH.launcher);
     joint(gripM, gunM, 0, -0.1, -0.05, 0, -0.2, 0);
@@ -664,7 +688,16 @@ function writeViewModelMesh(w, v) {
   joint(vmGun, vmRoot, ox, oy, oz, yaw, pitch, roll);
   const G = vmGun;
   let rElbow, lElbow;
-  if (v.weapon === 1) {
+  if (v.weapon === 2) {
+    // knife: right hand only, held low right; a stab drives it forward and toward the centre
+    const st = v.stab || 0, thrust = Math.sin(Math.min(1, (1 - st) * 1.6) * Math.PI) * (st > 0 ? 1 : 0);
+    joint(gripM, vmRoot, 0.15 - thrust * 0.1 + bx, -0.2 + thrust * 0.07 + by, -0.36 - thrust * 0.3, 0.25 - thrust * 0.2 + yaw * 0.5, -HALF_PI + 0.55 + thrust * 0.25 + pitch * 0.5, -0.3 + roll * 0.5);
+    knife(w, gripM);
+    w.box(gripM, 0, 0, 0, 1, 1, 1, GLOVE, MAT.CLOTH, MESH.hand_grip);
+    pt(gripM, 0.03, 0.05, 0.06, wH); pt(vmRoot, 0.28, -0.42, 0.05, wE);
+    mlimb(w, ID, wH[0], wH[1], wH[2], wE[0], wE[1], wE[2], 0.05, 0.04, t.cloth, MAT.CAMO, MESH.farm);
+    return gripM;
+  } else if (v.weapon === 1) {
     w.box(G, 0, 0, -0.05, 0.86, 0.86, 0.86, TUBE, MAT.METAL, MESH.launcher);
     if (v.hasRocket) {
       w.box(G, 0, 0, -0.54, 0.07, 0.07, 0.08, [0.25, 0.28, 0.2], MAT.METAL, CYL);

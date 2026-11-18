@@ -13,7 +13,9 @@ export class Audio {
     this.master = ctx.createGain(); this.master.gain.value = this.volume;
     const comp = ctx.createDynamicsCompressor();
     comp.threshold.value = -16; comp.knee.value = 12; comp.ratio.value = 5; comp.attack.value = 0.003; comp.release.value = 0.25;
-    this.master.connect(comp).connect(ctx.destination);
+    // underwater muffling: everything passes a low-pass that closes when the listener is submerged
+    this.uw = ctx.createBiquadFilter(); this.uw.type = 'lowpass'; this.uw.frequency.value = 20000; this.uw.Q.value = 0.5;
+    this.master.connect(this.uw).connect(comp).connect(ctx.destination);
     // noise
     const len = ctx.sampleRate * 2;
     this.noise = ctx.createBuffer(1, len, ctx.sampleRate);
@@ -33,6 +35,20 @@ export class Audio {
     this.revGain = ctx.createGain(); this.revGain.gain.value = 0.35;
     this.reverb.connect(this.revGain).connect(this.master);
     this.startAmbience();
+  }
+  setUnderwater(on) {
+    if (!this.uw || this.isUnder === on) return;
+    this.isUnder = on;
+    const t = this.ctx.currentTime;
+    this.uw.frequency.cancelScheduledValues(t);
+    this.uw.frequency.setTargetAtTime(on ? 420 : 20000, t, on ? 0.04 : 0.12);
+    if (on) this.splash(null);
+  }
+  splash(pos) {
+    const c = this._chain(pos, 0.5, 60);
+    if (!c) return;
+    this._noise(c.out, c.when, 0.5, { type: 'lowpass', freq: 1400, sweepTo: 300, gain: 0.8, attack: 0.01, decay: 0.5 });
+    this._noise(c.out, c.when + 0.05, 0.9, { type: 'bandpass', freq: 600, q: 2, gain: 0.25, decay: 0.9, buffer: this.brown });
   }
   setVolume(v) { this.volume = v; if (this.master) this.master.gain.value = v; }
 
@@ -111,6 +127,15 @@ export class Audio {
     this._noise(c.out, c.when, 0.045, { type: 'highpass', freq: 4000, gain: local ? 0.7 : 0.4, decay: 0.045 });
     this._tone(c.out, c.when, 0.09, 150 * r, 45, local ? 0.9 : 0.6);
     if (local) this._noise(c.out, c.when + 0.02, 0.35, { type: 'lowpass', freq: 600, gain: 0.25, decay: 0.35, buffer: this.brown });
+  }
+
+  // knife swing (whoosh), plus a thud / scrape if it connected
+  knife(pos, hitKind = 0) {
+    const c = this._chain(pos, pos ? 0.5 : 0.35, 30);
+    if (!c) return;
+    this._noise(c.out, c.when, 0.16, { type: 'bandpass', freq: 900, q: 1.4, gain: 0.8, attack: 0.05, decay: 0.16, sweepTo: 2600 });
+    if (hitKind === 3) this._noise(c.out, c.when + 0.08, 0.12, { type: 'lowpass', freq: 500, gain: 0.9, decay: 0.12, buffer: this.brown });
+    else if (hitKind) this._noise(c.out, c.when + 0.08, 0.06, { freq: 3200, q: 2, gain: 0.5, decay: 0.06 });
   }
 
   explosion(pos, big = true) {

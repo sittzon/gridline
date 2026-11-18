@@ -101,12 +101,13 @@ export class Hud {
     this.set('hpn', e.hpNum, String(hp));
     e.hp.style.background = hp < 35 ? '#ff4a3a' : '#e8eef2';
     const s = g.self, W = WEAPONS[s.weapon];
-    this.set('mag', e.mag, String(s.mag[s.weapon]));
-    this.set('res', e.res, `/ ${s.reserve[s.weapon]}`);
+    const melee = W.kind === 'melee';
+    this.set('mag', e.mag, melee ? '—' : String(s.mag[s.weapon]));
+    this.set('res', e.res, melee ? '' : `/ ${s.reserve[s.weapon]}`);
     this.set('wn', e.wname, W.name);
     this.set('nd', e.nades, '● '.repeat(s.grenades).trim() || '—');
-    const lowAmmo = s.mag[s.weapon] <= Math.ceil(W.mag * 0.2) && s.reload <= 0;
-    this.set('rl', e.reload, s.reload > 0 ? 'RELOADING' : lowAmmo ? (s.reserve[s.weapon] > 0 ? 'RELOAD [R]' : 'NO AMMO') : '');
+    const lowAmmo = !melee && s.mag[s.weapon] <= Math.ceil(W.mag * 0.2) && s.reload <= 0;
+    this.set('rl', e.reload, s.reload > 0 ? 'RELOADING' : lowAmmo ? (s.reserve[s.weapon] > 0 ? 'RELOAD [R]' : 'NO AMMO · [3] KNIFE · FIND AN AMMO CRATE') : '');
     // crosshair spread
     const spread = Math.max(6, g.spreadPx);
     if (Math.abs((this.cache.spread || 0) - spread) > 0.5) {

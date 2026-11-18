@@ -13,6 +13,7 @@ export class Input {
     this.invertY = localStorage.getItem('bf.invert') === '1';
     this.weapon = 0;
     this.crouchToggle = false;
+    this.proneToggle = false;
     this.locked = false;
     this.enabled = false;
     this.adsAmount = 0;
@@ -32,8 +33,10 @@ export class Input {
       this.keys.add(e.code);
       if (e.code === 'Digit1') this.weapon = 0;
       if (e.code === 'Digit2') this.weapon = 1;
-      if (e.code === 'KeyQ') this.weapon ^= 1;
-      if (e.code === 'KeyC' && !this.inVehicle) this.crouchToggle = !this.crouchToggle;
+      if (e.code === 'Digit3' || e.code === 'KeyV') this.weapon = 2;
+      if (e.code === 'KeyQ') this.weapon = this.weapon === 0 ? 1 : 0;
+      if (e.code === 'KeyC' && !this.inVehicle) { this.crouchToggle = !this.crouchToggle; this.proneToggle = false; }
+      if (e.code === 'KeyZ' && !this.inVehicle) { this.proneToggle = !this.proneToggle; this.crouchToggle = false; }
     });
     addEventListener('keyup', (e) => this.keys.delete(e.code));
     addEventListener('blur', () => { this.keys.clear(); this.mouse.l = this.mouse.r = false; });
@@ -45,7 +48,7 @@ export class Input {
     });
     addEventListener('mouseup', (e) => { if (e.button === 0) this.mouse.l = false; if (e.button === 2) this.mouse.r = false; });
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
-    addEventListener('wheel', (e) => { if (this.locked) this.weapon ^= 1; }, { passive: true });
+    addEventListener('wheel', (e) => { if (this.locked) this.weapon = (this.weapon + (e.deltaY < 0 ? 2 : 1)) % 3; }, { passive: true });
     addEventListener('mousemove', (e) => {
       if (!this.locked || !this.enabled) return;
       const s = 0.0022 * this.sens * (1 - this.adsAmount * 0.45);
@@ -78,7 +81,7 @@ export class Input {
     const btn = (sel, key) => {
       const el = root.querySelector(sel);
       if (!el) return;
-      el.addEventListener('touchstart', (e) => { e.preventDefault(); this.touch[key] = true; el.classList.add('down'); if (key === 'weapon') this.weapon ^= 1; if (key === 'crouch' && !this.inVehicle) this.crouchToggle = !this.crouchToggle; if (key === 'reload') this.pressed.add('KeyR'); if (key === 'grenade') this.pressed.add('KeyG'); if (key === 'ads' && this.toggleAim) this.adsLatch = !this.adsLatch; this._trackFireLook(e, key); }, { passive: false });
+      el.addEventListener('touchstart', (e) => { e.preventDefault(); this.touch[key] = true; el.classList.add('down'); if (key === 'weapon') this.weapon = (this.weapon + 1) % 3; if (key === 'crouch' && !this.inVehicle) this.crouchToggle = !this.crouchToggle; if (key === 'reload') this.pressed.add('KeyR'); if (key === 'grenade') this.pressed.add('KeyG'); if (key === 'ads' && this.toggleAim) this.adsLatch = !this.adsLatch; this._trackFireLook(e, key); }, { passive: false });
       const up = (e) => { e.preventDefault(); this.touch[key] = false; el.classList.remove('down'); };
       el.addEventListener('touchend', up); el.addEventListener('touchcancel', up);
     };
@@ -148,7 +151,7 @@ export class Input {
     if (b(5)) this.gp.buttons |= BTN.GRENADE;
     if (b(12) || b(4)) this.gp.buttons |= BTN.USE;
     if (b(13)) this.gp.buttons |= BTN.SEAT;
-    if (b(3) && !this._gpY) this.weapon ^= 1;
+    if (b(3) && !this._gpY) this.weapon = (this.weapon + 1) % 3;
     this._gpY = b(3);
   }
 
@@ -164,13 +167,14 @@ export class Input {
       if (k.has('Space')) buttons |= BTN.JUMP;
       if (k.has('ShiftLeft') || k.has('ShiftRight')) buttons |= BTN.SPRINT;
       if (k.has('ControlLeft') || this.crouchToggle) buttons |= BTN.CROUCH;
+      if (this.proneToggle) buttons |= BTN.PRONE;
       if (this.mouse.l && this.locked) buttons |= BTN.FIRE;
       if (this.toggleAim ? this.adsLatch : this.mouse.r && this.locked) buttons |= BTN.ADS;
       if (k.has('KeyR')) buttons |= BTN.RELOAD;
       if (k.has('KeyG')) buttons |= BTN.GRENADE;
       if (k.has('KeyE')) buttons |= BTN.USE;
       if (k.has('KeyF')) buttons |= BTN.SEAT;
-      if (this.inVehicle) { buttons &= ~BTN.CROUCH; if (k.has('ControlLeft') || k.has('KeyC')) buttons |= BTN.CROUCH; }
+      if (this.inVehicle) { buttons &= ~BTN.PRONE; this.proneToggle = false; buttons &= ~BTN.CROUCH; if (k.has('ControlLeft') || k.has('KeyC')) buttons |= BTN.CROUCH; }
       // touch
       const t = this.touch;
       if (t.move) { mx = t.mx; mz = t.mz; if (t.sprint) buttons |= BTN.SPRINT; }
@@ -185,6 +189,7 @@ export class Input {
       if (this.gp.mx || this.gp.mz) { mx = this.gp.mx; mz = this.gp.mz; }
       buttons |= this.gp.buttons;
       if (buttons & BTN.CROUCH) this.crouchToggle = this.crouchToggle && !(buttons & BTN.JUMP);
+      if (buttons & BTN.JUMP) { if (this.proneToggle) buttons &= ~BTN.JUMP; this.proneToggle = false; }   // jump gets you up from prone
     }
     if (this.adsBtn) this.adsBtn.classList.toggle('latched', this.toggleAim && this.adsLatch);
     const l = Math.hypot(mx, mz);

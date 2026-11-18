@@ -618,6 +618,7 @@ export class Renderer {
       if (b.kind === KIND.WALL) { const c = b.color || [0.75, 0.72, 0.66]; const l = (c[0] + c[1] + c[2]) / 3; data[o] = (c[0] * 0.6 + l * 0.4) * 0.8; data[o + 1] = (c[1] * 0.6 + l * 0.4) * 0.78; data[o + 2] = (c[2] * 0.6 + l * 0.4) * 0.74; data[o + 3] = MAT.PLASTER; }
       else if (b.kind === KIND.ROOF) { data[o] = 0.38; data[o + 1] = 0.2; data[o + 2] = 0.15; data[o + 3] = MAT.ROOF; }
       else if (b.kind === KIND.CRATE) { data[o] = 0.5; data[o + 1] = 0.36; data[o + 2] = 0.2; data[o + 3] = MAT.WOOD; }
+      else if (b.kind === KIND.AMMO) { data[o] = 0.2; data[o + 1] = 0.23; data[o + 2] = 0.15; data[o + 3] = MAT.ARMOR; }
       else { data[o] = 0.56; data[o + 1] = 0.5; data[o + 2] = 0.35; data[o + 3] = MAT.SANDBAG; }
       n++;
     }
@@ -723,7 +724,7 @@ export class Renderer {
     p.m4('uViewProj', viewProj).v3('uSunDir', E.light).v3('uCelestial', E.sun).v3('uSunColor', E.sunColor).v3('uCamPos', this.camPos)
       .v3('uSkyZen', E.zen).v3('uSkyHor', E.hor).v3('uSunGlow', E.glow).v3('uAmbSky', E.ambSky).v3('uAmbGnd', E.ambGnd).v3('uFlashAmb', E.flashAmb)
       .f('uNight', E.night).f('uCloud', E.cloud).f('uWet', E.wet).f('uRain', E.rain).v4('uWind', E.wind)
-      .f('uTime', this.time).m4('uShadowMat', this.shadowMat).f('uShadowTexel', 1 / this.shadowSize).f('uFogDensity', E.fog)
+      .f('uTime', this.time).m4('uShadowMat', this.shadowMat).f('uShadowTexel', 1 / this.shadowSize).f('uFogDensity', E.fog).f('uUnder', this.under || 0)
       .i('uNumLights', this.numLights);
     if (this.numLights) {
       gl.uniform4fv(p.u('uLightPos[0]'), this.lightPos); gl.uniform4fv(p.u('uLightCol[0]'), this.lightCol); gl.uniform4fv(p.u('uLightDir[0]'), this.lightDir);
@@ -825,6 +826,7 @@ export class Renderer {
     const gl = this.gl, P = this.programs;
     this.resize();
     this.time = f.time;
+    this.under = f.post && f.post.underwater ? 1 : 0;
     this.E = computeEnv(f.env, f.lightning || 0);
     const E = this.E;
     this.stats.draws = 0; this.stats.tris = 0;
@@ -1060,7 +1062,7 @@ export class Renderer {
     P.comp.i('uScene', 0).i('uBloom', 1).f('uBloomStrength', this.bloom.length ? (this.hdr ? 0.11 : 0.25) : 0)
       .f('uExposure', this.hdr ? E.exposure : Math.min(1.6, E.exposure * 1.2)).f('uDamage', post.damage).f('uAberration', post.aberration).f('uTime', this.time)
       .f('uHealth', post.health).f('uFlash', post.flash).f('uUnderwater', post.underwater ? 1 : 0)
-      .f('uRainLens', post.rainLens || 0).f('uNight', E.night).f('uFade', post.fade || 0);
+      .f('uRainLens', post.rainLens || 0).f('uNight', E.night).f('uFade', post.fade || 0).f('uUnderDepth', post.underDepth || 0);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.bindVertexArray(null);
   }

@@ -1,5 +1,5 @@
 // Game-wide constants shared by client and server.
-export const PROTOCOL_VERSION = 6;
+export const PROTOCOL_VERSION = 8;
 export const TICK_RATE = 60;
 export const DT = 1 / TICK_RATE;
 export const SNAPSHOT_EVERY = 3; // ticks between snapshots -> 20 Hz
@@ -21,6 +21,9 @@ export const PLAYER = {
   walk: 5.0,
   sprint: 7.4,
   crouchSpeed: 2.6,
+  proneHeight: 0.6,
+  proneEye: 0.38,
+  proneSpeed: 1.15,
   adsSpeed: 3.0,
   jump: 5.6,
   gravity: -19,
@@ -34,10 +37,10 @@ export const PLAYER = {
 
 // Input button bits
 export const BTN = {
-  JUMP: 1, SPRINT: 2, CROUCH: 4, FIRE: 8, ADS: 16, RELOAD: 32, GRENADE: 64, USE: 128, SEAT: 256,
+  JUMP: 1, SPRINT: 2, CROUCH: 4, FIRE: 8, ADS: 16, RELOAD: 32, GRENADE: 64, USE: 128, SEAT: 256, PRONE: 512,
 };
 
-export const WEAPON = { RIFLE: 0, LAUNCHER: 1 };
+export const WEAPON = { RIFLE: 0, LAUNCHER: 1, KNIFE: 2 };
 
 export const WEAPONS = [
   {
@@ -52,7 +55,14 @@ export const WEAPONS = [
     spreadHip: 0.01, spreadAds: 0.002, spreadMove: 0.02, bloom: 0, bloomMax: 0, bloomDecay: 1,
     recoil: 0.06, auto: false,
   },
+  {
+    // always available; no ammo. A stab from behind is lethal.
+    name: 'KNIFE', kind: 'melee', interval: 0.6, mag: 0, reserve: 0, reload: 0, range: 2.1, dmg: 55, backstab: 120,
+    spreadHip: 0, spreadAds: 0, spreadMove: 0, bloom: 0, bloomMax: 0, bloomDecay: 1, recoil: 0, auto: false, blockDmg: 0,
+  },
 ];
+// resupply: standing next to an ammo crate tops up reserve ammo and grenades
+export const AMMO_CRATE = { radius: 2.4 };
 
 export const GRENADE = {
   count: 2, cooldown: 1.0, speed: 17, fuse: 3.0, radius: 7.5, dmg: 125, blockDmg: 170, blockRadius: 3.6, vehDmg: 150, crater: [2.5, 0.45],
@@ -63,8 +73,8 @@ export const PROJ = { ROCKET: 1, GRENADE: 2, SHELL: 3, HROCKET: 4 };
 // explosion visual classes
 export const BOOM = { ROCKET: 1, GRENADE: 2, SHELL: 3, VEHICLE: 4, HROCKET: 5 };
 // kill-feed weapon ids (0..1 infantry slots, 2 grenade, 3 world)
-export const KW = { RIFLE: 0, LAUNCHER: 1, GRENADE: 2, WORLD: 3, CANNON: 4, ROADKILL: 5, MG: 6, HROCKETS: 7, WRECK: 8 };
-export const KW_NAMES = ['AR-7', 'RL-2', 'GRENADE', '✝', 'CANNON', 'ROADKILL', 'MG', 'ROCKETS', 'WRECK'];
+export const KW = { RIFLE: 0, LAUNCHER: 1, GRENADE: 2, WORLD: 3, CANNON: 4, ROADKILL: 5, MG: 6, HROCKETS: 7, WRECK: 8, KNIFE: 9 };
+export const KW_NAMES = ['AR-7', 'RL-2', 'GRENADE', '✝', 'CANNON', 'ROADKILL', 'MG', 'ROCKETS', 'WRECK', 'KNIFE'];
 export const SWITCH_TIME = 0.45;
 
 export const FLAG = { radius: 12, rate: 0.12, maxMul: 3 };
