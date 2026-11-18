@@ -1,6 +1,6 @@
 // HUD: DOM widgets + 2D canvas overlays (flag markers, name tags, damage arcs, minimap, deploy map).
 import { MAP_SIZE, MAP_RES, WATER_LEVEL } from '/shared/map.js';
-import { FLAG, WEAPONS, TEAM_NAMES, KW_NAMES } from '/shared/constants.js';
+import { FLAG, WEAPONS, TEAM_NAMES, KW_NAMES, SQUAD_SPAWN } from '/shared/constants.js';
 import { VDEF } from '/shared/vehicles.js';
 
 const $ = (s) => document.querySelector(s);
@@ -366,10 +366,11 @@ export class Hud {
     this.deployPts = [];
     const pulse = 0.5 + 0.5 * Math.sin(performance.now() / 220);
     for (const p of pts) {
-      const y = p.id === 255 ? g.map.hqs[g.team].y : g.map.flags[p.id].y;
+      const y = p.y !== undefined ? p.y : p.id === 255 ? g.map.hqs[g.team].y : g.map.flags[p.id].y;
       const c = P(p.x, y, p.z); if (!c) continue;
       this.deployPts.push({ id: p.id, x: c.x, y: c.y });
-      const sel = p.id === this.selectedSpawn, rad = Math.max(24, FLAG.radius * pxPerM * 1.35);
+      const sel = p.id === this.selectedSpawn, rad = p.mate ? 11 : Math.max(24, FLAG.radius * pxPerM * 1.35);
+      if (p.mate) { ctx.font = '700 11px system-ui'; ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,.7)'; ctx.strokeText(p.mate, c.x, c.y - 19); ctx.fillStyle = '#fff'; ctx.fillText(p.mate, c.x, c.y - 19); }
       ctx.strokeStyle = sel ? '#fff' : TEAM_CSS[g.team]; ctx.lineWidth = sel ? 3 + pulse * 2 : 2;
       ctx.setLineDash(sel ? [] : [6, 5]);
       ctx.beginPath(); ctx.arc(c.x, c.y, rad + (sel ? pulse * 4 : 0), 0, 7); ctx.stroke();
@@ -383,12 +384,17 @@ export class Hud {
   // spawn point (HQ or a held flag) closest to pos; HQ when there is no position
   nearestSpawn(g, pos) {
     let best = 255, bd = Infinity;
-    if (pos) for (const p of this.spawnOptions(g)) { const d = Math.hypot(p.x - pos[0], p.z - pos[1]); if (d < bd) { bd = d; best = p.id; } }
+    if (pos) for (const p of this.spawnOptions(g)) { if (p.mate) continue; const d = Math.hypot(p.x - pos[0], p.z - pos[1]); if (d < bd) { bd = d; best = p.id; } }
     return best;
   }
   spawnOptions(g) {
     const pts = [{ id: 255, x: g.map.hqs[g.team].x, z: g.map.hqs[g.team].z }];
     g.map.flags.forEach((f, i) => { if (g.flags[i].owner === g.team) pts.push({ id: i, x: f.x, z: f.z }); });
+    // squad spawn: any teammate on foot (the server refuses one who is under fire and drops you at HQ instead)
+    for (const o of g.others || []) {
+      if (!o.alive || o.team !== g.team || o.veh >= 0 || o.id === g.myId) continue;
+      pts.push({ id: SQUAD_SPAWN + o.id, x: o.x, y: o.y, z: o.z, mate: o.name || 'squadmate' });
+    }
     return pts;
   }
   pickSpawnAt(g, clientX, clientY) {

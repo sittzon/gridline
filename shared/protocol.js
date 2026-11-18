@@ -3,7 +3,7 @@ export const C = { HELLO: 1, INPUT: 2, PING: 3, SPAWN: 4, CHAT: 6, TEAM: 7, BOTS
 export const S = { WELCOME: 1, SNAPSHOT: 2, EVENTS: 3, PONG: 4, ROSTER: 5, KICK: 6 };
 export const E = {
   SHOT: 1, KILL: 2, HIT: 3, DAMAGE: 4, EXPLODE: 5, DESTROY: 6, FLAG: 7, ROUND: 8, CHAT: 10, THROW: 12, RESET: 13,
-  VFIRE: 14, VDESTROY: 15, LIGHTNING: 16, VHIT: 17, BOTSKILL: 18, // DESTROY ids: bit 15 = fell (lost support)
+  VFIRE: 14, VDESTROY: 15, LIGHTNING: 16, VHIT: 17, BOTSKILL: 18, REVIVE: 19, // DESTROY ids: bit 15 = fell (lost support)
 };
 export const HIT = { NONE: 0, TERRAIN: 1, BOX: 2, PLAYER: 3, WATER: 4 };
 export const POS_Q = 64; // position quantization (1/64 m)

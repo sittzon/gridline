@@ -1,5 +1,5 @@
 // Game-wide constants shared by client and server.
-export const PROTOCOL_VERSION = 13; // 13: roads, props, foxholes change the map
+export const PROTOCOL_VERSION = 14; // 14: classes (spawn + roster), squad spawn, revive event
 export const TICK_RATE = 60;
 export const DT = 1 / TICK_RATE;
 export const SNAPSHOT_EVERY = 3; // ticks between snapshots -> 20 Hz
@@ -41,6 +41,13 @@ export const BTN = {
 };
 
 export const WEAPON = { RIFLE: 0, LAUNCHER: 1, KNIFE: 2 };
+
+// Soldier classes (server-side abilities): rifleman tops up nearby squadmates' ammo, medic heals and revives,
+// engineer repairs nearby friendly vehicles. SQUAD_SPAWN: spawn ids >= this are "on teammate (id - SQUAD_SPAWN)".
+export const CLASS = { RIFLEMAN: 0, MEDIC: 1, ENGINEER: 2 };
+export const CLASS_NAMES = ['RIFLEMAN', 'MEDIC', 'ENGINEER'];
+export const ABILITY = { radius: 6, heal: 6, selfHeal: 2, repair: 0.03, reviveWindow: 10, reviveRange: 2.6, reviveHealth: 45, ammoEvery: 1.5, squadSafe: 4 };
+export const SQUAD_SPAWN = 100;
 
 export const WEAPONS = [
   {

@@ -171,6 +171,14 @@ export class Audio {
     this._tone(c.out, c.when, 0.05, head ? 2600 : 1800, head ? 2400 : 1600, 0.5, 'triangle');
     if (kill) this._tone(c.out, c.when + 0.07, 0.12, 900, 700, 0.5, 'triangle');
   }
+  // kill confirmed: a short rising sting, one note higher per multi-kill step, brighter for headshots
+  killSting(multi = 1, head = false) {
+    const c = this._chain(null, 0.28);
+    if (!c) return;
+    const base = 520 * Math.pow(1.19, Math.min(4, multi) - 1);
+    this._tone(c.out, c.when + 0.02, 0.08, base, base, 0.45, 'square');
+    this._tone(c.out, c.when + 0.1, 0.16, base * 1.5, base * (head ? 1.62 : 1.5), 0.4, 'triangle');
+  }
   hurt() {
     const c = this._chain(null, 0.5);
     if (!c) return;

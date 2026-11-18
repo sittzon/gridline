@@ -31,6 +31,7 @@
     <div id="capture" hidden><div class="label"></div><div class="bar"><i></i></div></div>
     <div id="reloadHint"></div>
     <div id="notice"></div>
+    <div id="killBanner"><div class="main"></div><div class="sub"></div></div>
     <div id="health"><span>100</span><div class="bar"><i></i></div></div>
     <div id="ammo"><div class="wname"></div><div class="count"><span class="mag">30</span><span class="res">/ 180</span></div><div class="nades"></div></div>
     <div id="vehHud" hidden>
@@ -49,9 +50,14 @@
     <canvas id="deployMap"></canvas>
     <div class="panel">
       <header><h2>DEPLOY</h2><span id="teamTag"></span><button id="teamSwitch" class="ghost">Switch team</button></header>
+      <div id="classPick">
+        <button data-cls="0" title="Hands out ammo and grenades to squadmates nearby">RIFLEMAN<small>resupplies squad</small></button>
+        <button data-cls="1" title="Heals teammates nearby; press E beside a fallen teammate to revive them">MEDIC<small>heals · revives</small></button>
+        <button data-cls="2" title="Repairs friendly vehicles nearby">ENGINEER<small>repairs vehicles</small></button>
+      </div>
       <div class="info"></div>
       <button id="deployBtn" class="primary">DEPLOY</button>
-      <p class="hint">Click a ringed point on the battlefield to choose where you spawn: HQ or a flag your team holds.</p>
+      <p class="hint">Click a ringed point on the battlefield to spawn: HQ, a flag your team holds, or a squadmate.</p>
     </div>
   </div>
 

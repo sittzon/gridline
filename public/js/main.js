@@ -10,7 +10,7 @@ import { Hud, TEAM_CSS } from './hud.js';
 import { createMap, resetMap, deformCrater, WATER_LEVEL, KIND, MAP_SIZE } from '/shared/map.js';
 import { createPlayerState, copyPlayerState, stepPlayer, shotDirection, shotSeed, rayPlayer, eyeHeight } from '/shared/sim.js';
 import { readSelf, readEnv, quantizeInput, E, HIT } from '/shared/protocol.js';
-import { DT, TICK_RATE, WEAPONS, START_TICKETS, FLAG, PROJ, SNAPSHOT_EVERY, PLAYER, BOOM, KW_NAMES, BTN, AMMO_CRATE } from '/shared/constants.js';
+import { DT, TICK_RATE, WEAPONS, START_TICKETS, FLAG, PROJ, SNAPSHOT_EVERY, PLAYER, BOOM, KW_NAMES, BTN, AMMO_CRATE, CLASS, CLASS_NAMES, ABILITY } from '/shared/constants.js';
 import {
   VT, VW, VDEF, copyVehicle, readVehFull, stepVehicle, stepSeat, newVehEvent, seatWorld, seatMuzzle, seatAim, shotSpread, TANK_MG_MIN_PITCH,
   groundTilt, rayVehicle, toWorld,
@@ -37,7 +37,7 @@ const G = {
   visAlive: null, staticDirty: true, lampsOn: false,
   shake: 0, flash: 0, damageFx: 0, aberr: 0, lightning: 0, flickers: [],
   recoil: 0, recoilV: 0, swayX: 0, swayY: 0, bob: 0, bobAmt: 0, adsT: 0, crouchT: 0, lastStepDist: 0,
-  time: 0, deathCam: 0, spawnT: 99, killer: -1, suppress: 0, shocks: [], heat: [], inGame: false, scoreHeld: false, frame: 0, menuOpen: false,
+  time: 0, deathCam: 0, spawnT: 99, killer: -1, streak: 0, lastKillT: -99, multi: 0, revived: false, suppress: 0, shocks: [], heat: [], inGame: false, scoreHeld: false, frame: 0, menuOpen: false,
   frameTimes: [], netTextT: 0, indoor: false, indoorT: 0,
 };
 const dyn = new ShapeWriter([8000, 4000, 4000, 4000, 4000], 512), vm = new ShapeWriter([256, 160, 160, 160, 160], 8);
@@ -151,7 +151,7 @@ const net = new Net({
     const n = r.u8();
     const seen = new Set();
     for (let i = 0; i < n; i++) {
-      const p = { id: r.u8(), team: r.u8(), name: r.str(), kills: r.u16(), deaths: r.u16(), score: r.i16(), ping: r.u16(), bot: r.u8() };
+      const p = { id: r.u8(), team: r.u8(), name: r.str(), kills: r.u16(), deaths: r.u16(), score: r.i16(), ping: r.u16(), bot: r.u8(), cls: r.u8() };
       seen.add(p.id); G.roster.set(p.id, p);
       if (p.id === G.myId) G.team = p.team;
     }
@@ -460,7 +460,8 @@ function reconcile(ack) {
     copyPlayerState(p, s); copyPlayerState(G.prev, s);
     input.yaw = G.team === 0 ? -Math.PI / 2 : Math.PI / 2; input.pitch = 0;
     G.visOff = [0, 0, 0];
-    G.alive = true; G.deployRequested = false; G.deathCam = 0; G.spawnT = 0;   // starts the drop from the overview
+    G.alive = true; G.deployRequested = false; G.deathCam = 0; G.spawnT = G.revived ? SPAWN_DUR : 0;   // starts the drop from the overview (not after a revive)
+    G.revived = false;
     if (!input.locked && document.activeElement !== hud.el.chatInput) input.requestLock();   // back in the fight: grab the mouse (the Deploy click still counts as a user gesture)
     hud.showDeploy(false);
     G.predVeh = null;
@@ -520,8 +521,8 @@ function onEvents(r) {
         const k = r.u8(), v = r.u8(), w = r.u8(), head = r.u8();
         const killer = G.roster.get(k), victim = G.roster.get(v);
         if (victim) hud.killfeed(killer && k !== v ? killer : null, victim, w, head, G.myId);
-        if (k === G.myId && v !== G.myId) hud.notice(`${head ? 'HEADSHOT · ' : ''}KILLED ${victim ? victim.name : 'ENEMY'}  +${head ? 150 : 100}`, '#fff', 2);
-        if (v === G.myId) { G.killer = k; hud.notice(killer && k !== v ? `KILLED BY ${killer.name} · ${KW_NAMES[w] || ''}` : 'YOU DIED', '#ff5a4a', 3); }
+        if (k === G.myId && v !== G.myId) killConfirmed(victim, head);
+        if (v === G.myId) { G.streak = 0; G.killer = k; hud.notice(killer && k !== v ? `KILLED BY ${killer.name} · ${KW_NAMES[w] || ''}` : 'YOU DIED', '#ff5a4a', 3); }
         G.events.push({ tick, type, k, v });
         break;
       }
@@ -563,6 +564,13 @@ function onEvents(r) {
         break;
       }
       case E.LIGHTNING: { const x = r.pos(), z = r.pos(), seed = r.u8(); onLightning(x, z, seed); break; }
+      case E.REVIVE: {
+        const m = r.u8(), v = r.u8(), medic = G.roster.get(m), vic = G.roster.get(v);
+        if (v === G.myId) { G.revived = true; hud.notice(`REVIVED BY ${medic ? medic.name : 'A MEDIC'}`, '#7dd87d', 2.5); }
+        if (m === G.myId) { hud.notice(`REVIVED ${vic ? vic.name : 'TEAMMATE'}  +50`, '#7dd87d', 2); audio.flagTone(true); }
+        const rp = G.remote.get(v); if (rp) rp.deadAt = 0;
+        break;
+      }
       case E.FLAG: {
         const fi = r.u8(), owner = r.i8();
         const f = map?.flags[fi];
@@ -1177,6 +1185,7 @@ function frame(now) {
   writeProjectiles(dt);
   writeFlags();
   updateBirds(dt, eye);
+  updateBanner(dt);
   driftLeaves(dt, eye);
   dyn.n = fx.writeDebris(dyn.data, dyn.n, dyn.cap);
 
@@ -1639,6 +1648,10 @@ function aimMarker(rv) {
 function promptText(s, inVeh) {
   if (!G.alive) return '';
   if (inVeh) return (inVeh.type === VT.JEEP && G.pred.seat === 0 ? '[SPACE] HANDBRAKE · ' : '') + (VDEF[inVeh.type].seats.length > 1 ? '[E] EXIT · [F] SWITCH SEAT' : '[E] EXIT');
+  if (settings.cls === CLASS.MEDIC) for (const rp of G.remote.values()) {   // a fallen teammate within reach
+    if (rp.alive || rp.team !== G.team || !rp.deadAt || G.time - rp.deadAt > ABILITY.reviveWindow - 0.5) continue;
+    if (Math.hypot(rp.x - s.x, rp.z - s.z) < ABILITY.reviveRange && Math.abs(rp.y - s.y) < 1.6) return `[E] REVIVE ${(G.roster.get(rp.id) || {}).name || 'TEAMMATE'}`;
+  }
   for (const a of map.ammo) if (Math.abs(a.y - s.y) < 2 && Math.hypot(a.x - s.x, a.z - s.z) < AMMO_CRATE.radius + 1.5) return 'AMMO CRATE · STAND CLOSE TO RESUPPLY';
   for (const rv of G.vehicles.values()) {
     if (!rv.alive) continue;
@@ -1764,11 +1777,32 @@ hud.el.chatInput.addEventListener('keydown', (e) => {
 hud.el.deployMap.addEventListener('pointerdown', (e) => hud.pickSpawnAt({ ...G, map }, e.clientX, e.clientY));
 hud.el.deployBtn.addEventListener('click', () => {
   audio.init();
-  net.sendSpawn(hud.selectedSpawn);
+  net.sendSpawn(hud.selectedSpawn, settings.cls);
   G.deployRequested = true;
   input.requestLock();
 });
 $('#teamSwitch').addEventListener('click', () => net.sendTeam(1 - G.team));
+// class picker on the deploy screen (remembered between sessions)
+function pickClass(c) {
+  settings.cls = c; try { localStorage.setItem('bf.class', String(c)); } catch { /* no storage */ }
+  for (const b of document.querySelectorAll('#classPick button')) b.classList.toggle('on', Number(b.dataset.cls) === c);
+}
+for (const b of document.querySelectorAll('#classPick button')) b.addEventListener('click', () => pickClass(Number(b.dataset.cls)));
+pickClass(Number((() => { try { return localStorage.getItem('bf.class'); } catch { return 0; } })()) || 0);
+// kill confirmation: banner with multi-kill and streak, plus a rising two-note sting
+const MULTI = ['', '', 'DOUBLE KILL', 'TRIPLE KILL', 'MULTI KILL'];
+let bannerT = 0;
+function killConfirmed(victim, head) {
+  G.multi = G.time - G.lastKillT < 4 ? G.multi + 1 : 1;
+  G.lastKillT = G.time; G.streak++;
+  const el = $('#killBanner');
+  el.querySelector('.main').textContent = `${head ? 'HEADSHOT · ' : ''}${victim ? victim.name : 'ENEMY'} KILLED  +${head ? 150 : 100}`;
+  const sub = [G.multi >= 2 ? MULTI[Math.min(4, G.multi)] : '', G.streak >= 3 ? `${G.streak} KILL STREAK` : ''].filter(Boolean).join(' · ');
+  el.querySelector('.sub').textContent = sub;
+  el.style.opacity = 1; bannerT = 2.2;
+  audio.killSting(G.multi, head);
+}
+function updateBanner(dt) { if (bannerT > 0 && (bannerT -= dt) <= 0) $('#killBanner').style.opacity = 0; }
 // Enter on the deploy screen = Deploy (handled in the key event itself, so it still counts as a gesture for pointer lock)
 addEventListener('keydown', (e) => {
   if (e.code !== 'Enter' && e.code !== 'NumpadEnter') return;

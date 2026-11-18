@@ -2,7 +2,7 @@
 // compensation, projectiles, destruction, terrain deformation, environment, snapshots & events.
 import {
   TICK_RATE, DT, SNAPSHOT_EVERY, MAX_PLAYERS, LAG_COMP_MAX_TICKS, HISTORY_TICKS, START_TICKETS,
-  RESPAWN_TIME, ROUND_END_TIME, PLAYER, WEAPONS, GRENADE, PROJ, FLAG, PROTOCOL_VERSION, BTN, BOOM, KW,
+  RESPAWN_TIME, ROUND_END_TIME, PLAYER, WEAPONS, GRENADE, PROJ, FLAG, PROTOCOL_VERSION, BTN, BOOM, KW, CLASS, ABILITY, SQUAD_SPAWN,
 } from '../shared/constants.js';
 import { createMap, damageBoxesInRadius, damageBox, destroyBox, settleStructures, resetMap, deformCrater, KIND } from '../shared/map.js';
 import {
@@ -31,6 +31,7 @@ class Player {
     this.conn = null; this.bot = null;
     this.s = createPlayerState();
     this.health = 0; this.lastDamageTick = -9999; this.respawnTick = 0; this.spawnChoice = -1;
+    this.cls = CLASS.RIFLEMAN; this.deathTick = -9999; this.deathPos = null; this.healAcc = 0;
     this.inputs = []; this.lastSeq = 0; this.lastQueuedSeq = 0; this.tokens = 4; this.idleTicks = 0;
     this.lastInput = { ...NEUTRAL_INPUT };
     this.prevButtons = 0;
@@ -104,7 +105,7 @@ export class Game {
     const team = c[0] <= c[1] ? 0 : 1;
     const p = new Player(id, name, team, token);
     p.respawnTick = this.tick;
-    if (bot) p.bot = new BotBrain(this, p);
+    if (bot) { p.bot = new BotBrain(this, p); p.cls = id % 3; }   // bots spread over the classes
     this.players.set(id, p);
     return p;
   }
@@ -252,7 +253,7 @@ export class Game {
         p.conn?.send(w.bytes());
         break;
       }
-      case C.SPAWN: p.spawnChoice = r.u8(); break;
+      case C.SPAWN: { p.spawnChoice = r.u8(); const c = r.left ? r.u8() : p.cls; if (c <= CLASS.ENGINEER) p.cls = c; this.rosterDirty = true; break; }   // class byte optional
       case C.CHAT: {
         const msg = r.str().replace(/[\u0000-\u001f]/g, '').trim().slice(0, 120);
         if (msg && p.chatBudget-- > 0) this.chat(p.id, msg);
@@ -333,6 +334,7 @@ export class Game {
     }
 
     this.updateVehicles();
+    this.updateAbilities();
 
     for (const p of this.players.values()) {
       const h = (this.tick % HISTORY_TICKS) * 6;
@@ -354,7 +356,7 @@ export class Game {
     const s = p.s;
     const edge = synthetic ? 0 : inp.buttons & ~p.prevButtons;
     if (!synthetic) p.prevButtons = inp.buttons;
-    if (s.alive && (edge & BTN.USE)) { if (s.veh >= 0) this.leaveVehicle(p, true); else this.tryEnter(p); }
+    if (s.alive && (edge & BTN.USE)) { if (s.veh >= 0) this.leaveVehicle(p, true); else if (!this.tryRevive(p)) this.tryEnter(p); }
     if (s.alive && (edge & BTN.SEAT) && s.veh >= 0) this.switchSeat(p);
 
     if (s.veh >= 0) {
@@ -821,11 +823,66 @@ export class Game {
     victim.spawnChoice = victim.bot ? victim.spawnChoice : -1;
     victim.respawnTick = this.tick + (silent ? 1 : RESPAWN_TIME * TICK_RATE);
     if (silent) return;
+    victim.deathTick = this.tick; victim.deathPos = [victim.s.x, victim.s.y, victim.s.z];
     victim.deaths++;
     if (this.phase === 0) this.tickets[victim.team] = Math.max(0, this.tickets[victim.team] - 1);
     if (attacker && attacker !== victim) { attacker.kills++; attacker.score += 100 + (head ? 50 : 0); }
     this.evAll().u8(E.KILL).u8(attacker ? attacker.id : 255).u8(victim.id).u8(weapon).u8(head ? 1 : 0);
     this.checkRoundEnd();
+  }
+
+  // medic revive: USE next to a teammate who fell in the last few seconds brings them back where they lay
+  tryRevive(p) {
+    if (p.cls !== CLASS.MEDIC || !p.alive || this.phase !== 0) return false;
+    let best = null, bd = ABILITY.reviveRange;
+    for (const q of this.players.values()) {
+      if (q === p || q.team !== p.team || q.alive || !q.deathPos || this.tick - q.deathTick > ABILITY.reviveWindow * TICK_RATE) continue;
+      const d = Math.hypot(q.deathPos[0] - p.s.x, q.deathPos[2] - p.s.z);
+      if (d < bd && Math.abs(q.deathPos[1] - p.s.y) < 1.6) { bd = d; best = q; }
+    }
+    if (!best) return false;
+    const s = best.s;
+    resetLoadout(s);
+    s.x = best.deathPos[0]; s.y = best.deathPos[1]; s.z = best.deathPos[2]; s.pitch = 0; s.alive = 1; s.onGround = 1; s.veh = -1;
+    best.health = ABILITY.reviveHealth; best.lastDamageTick = this.tick; best.inputs.length = 0; best.safeFall = false;
+    best.spawnChoice = -1; best.deathPos = null; best.deaths = Math.max(0, best.deaths - 1);
+    this.tickets[best.team]++;                      // a revive refunds the ticket the death cost
+    p.score += 50;
+    if (best.bot) best.bot.onSpawn();
+    this.evAll().u8(E.REVIVE).u8(p.id).u8(best.id);
+    this.rosterDirty = true;
+    return true;
+  }
+
+  // class auras, ten times a second: medics heal, engineers repair vehicles, riflemen hand out ammo
+  updateAbilities() {
+    if (this.tick % 6 !== 0) return;
+    const dt = 6 * DT, R = ABILITY.radius;
+    for (const p of this.players.values()) {
+      if (!p.alive || p.s.veh >= 0) continue;
+      if (p.cls === CLASS.MEDIC) {
+        for (const q of this.players.values()) {
+          if (!q.alive || q.team !== p.team || q.health >= PLAYER.maxHealth || Math.hypot(q.s.x - p.s.x, q.s.z - p.s.z) > R) continue;
+          q.health = Math.min(PLAYER.maxHealth, q.health + (q === p ? ABILITY.selfHeal : ABILITY.heal) * dt);
+        }
+      } else if (p.cls === CLASS.ENGINEER) {
+        for (const v of this.vehicles) {
+          const D = VDEF[v.type];
+          if (!v.alive || v.team !== p.team || v.hp >= D.hp || distToVehicle(v, p.s.x, p.s.y + 1, p.s.z) > R) continue;
+          v.hp = Math.min(D.hp, v.hp + D.hp * ABILITY.repair * dt);
+        }
+      } else if (p.cls === CLASS.RIFLEMAN) {
+        if ((p.healAcc += dt) < ABILITY.ammoEvery) continue;
+        p.healAcc = 0;
+        for (const q of this.players.values()) {
+          if (!q.alive || q.team !== p.team || q.s.veh >= 0 || Math.hypot(q.s.x - p.s.x, q.s.z - p.s.z) > R) continue;
+          const s = q.s;
+          s.reserve[0] = Math.min(WEAPONS[0].reserve, s.reserve[0] + 10);
+          if (Math.random() < 0.15) s.reserve[1] = Math.min(WEAPONS[1].reserve, s.reserve[1] + 1);
+          if (Math.random() < 0.1) s.grenades = Math.min(GRENADE.count, s.grenades + 1);
+        }
+      }
+    }
   }
 
   spawnPoints(team) {
@@ -841,7 +898,31 @@ export class Game {
     return false;
   }
 
+  // a squadmate you can spawn on: alive, on foot, same team, not hit in the last few seconds
+  squadAnchor(p, choice) {
+    if (choice < SQUAD_SPAWN) return null;
+    const m = this.players.get(choice - SQUAD_SPAWN);
+    if (!m || m === p || m.team !== p.team || !m.alive || m.s.veh >= 0 || this.tick - m.lastDamageTick < ABILITY.squadSafe * TICK_RATE) return null;
+    return m;
+  }
+
   spawn(p, choice) {
+    const mate = this.squadAnchor(p, choice);
+    if (mate) {   // drop in just behind the squadmate, facing the same way
+      const s = p.s, ms = mate.s;
+      resetLoadout(s);
+      let x = ms.x, z = ms.z;
+      for (const [bx, sx] of [[1.6, 0], [1.4, 1], [1.4, -1], [0.4, 1.4], [0.4, -1.4]]) {
+        const fx = -Math.sin(ms.yaw), fz = -Math.cos(ms.yaw), rx = Math.cos(ms.yaw), rz = -Math.sin(ms.yaw);
+        const tx = ms.x - fx * bx + rx * sx, tz = ms.z - fz * bx + rz * sx, ty = this.map.heightAt(tx, tz);
+        if (!this.map.queryBoxes(tx - 0.4, Math.max(ty, ms.y) + 0.05, tz - 0.4, tx + 0.4, Math.max(ty, ms.y) + 1.9, tz + 0.4, []).length) { x = tx; z = tz; break; }
+      }
+      s.x = x; s.z = z; s.y = Math.max(this.map.heightAt(x, z), ms.y - 0.5);
+      s.yaw = ms.yaw; s.pitch = 0; s.alive = 1; s.onGround = 1;
+      p.health = PLAYER.maxHealth; p.lastDamageTick = -9999; p.inputs.length = 0; p.safeFall = false;
+      if (p.bot) p.bot.onSpawn();
+      return;
+    }
     const pts = this.spawnPoints(p.team);
     const pt = pts.find((q) => q.id === choice) || pts[0];
     const s = p.s;
@@ -1003,7 +1084,7 @@ export class Game {
     const w = new Writer(64 * this.players.size + 8);
     w.u8(S.ROSTER).u8(this.players.size);
     for (const p of this.players.values()) {
-      w.u8(p.id).u8(p.team).str(p.name).u16(p.kills).u16(p.deaths).i16(p.score).u16(p.bot ? 0 : p.ping).u8(p.bot ? 1 : 0);
+      w.u8(p.id).u8(p.team).str(p.name).u16(p.kills).u16(p.deaths).i16(p.score).u16(p.bot ? 0 : p.ping).u8(p.bot ? 1 : 0).u8(p.cls);
     }
     target.conn.send(w.bytes());
   }

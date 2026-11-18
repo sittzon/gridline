@@ -230,3 +230,44 @@ test('map rotation: a new round moves to the next seed with a fresh, fully suppo
   for (let i = 0; i < 120; i++) game.update();   // keeps running on the new map
   assert.equal(game.info().seed, game.seed);
 });
+
+test('classes: medic heals and revives, engineer repairs, squad spawn lands next to a teammate', async () => {
+  const { CLASS, BTN, SQUAD_SPAWN, PLAYER, TICK_RATE } = await import('../shared/constants.js');
+  const { VDEF } = await import('../shared/vehicles.js');
+  const game = new Game({ bots: 0, log: () => {} });
+  const medic = game.addPlayer('medic', 't1'), mate = game.addPlayer('mate', 't2');
+  mate.team = medic.team; medic.cls = CLASS.MEDIC;
+  game.spawn(medic, 255); game.spawn(mate, 255);
+  for (const p of [medic, mate]) { p.s.x = 0; p.s.z = 0; p.s.y = game.map.heightAt(0, 0); }
+  mate.s.x = 1.2;
+  // heal aura
+  mate.health = 40;
+  for (let i = 0; i < TICK_RATE * 2; i++) game.updateAbilities(), game.tick++;
+  assert.ok(mate.health > 45, `medic heals nearby teammates (${mate.health.toFixed(1)})`);
+  // revive: the teammate falls; the medic presses USE beside the body
+  const tickets = game.tickets[mate.team];
+  game.kill(mate, null, 0, false);
+  assert.ok(!mate.alive);
+  game.processInput(medic, { seq: 1, buttons: BTN.USE, yaw: 0, pitch: 0, mx: 0, mz: 0, weapon: 0, renderTick: game.tick });
+  assert.ok(mate.alive, 'revived');
+  assert.ok(Math.hypot(mate.s.x - 1.2, mate.s.z) < 0.01, 'revived where they fell');
+  assert.equal(game.tickets[mate.team], tickets, 'revive refunds the ticket');
+  // too late: no revive after the window
+  game.kill(mate, null, 0, false);
+  game.tick += 11 * TICK_RATE;
+  game.processInput(medic, { seq: 2, buttons: 0, yaw: 0, pitch: 0, mx: 0, mz: 0, weapon: 0, renderTick: game.tick });
+  game.processInput(medic, { seq: 3, buttons: BTN.USE, yaw: 0, pitch: 0, mx: 0, mz: 0, weapon: 0, renderTick: game.tick });
+  assert.ok(!mate.alive, 'bodies older than the revive window stay down');
+  // squad spawn next to the medic
+  game.spawn(mate, SQUAD_SPAWN + medic.id);
+  assert.ok(mate.alive && Math.hypot(mate.s.x - medic.s.x, mate.s.z - medic.s.z) < 2.5, 'spawned beside the squadmate');
+  // engineer repairs a damaged friendly vehicle nearby
+  const eng = game.addPlayer('eng', 't3'); eng.cls = CLASS.ENGINEER; game.spawn(eng, 255);
+  const v = game.vehicles.find((x) => x.team === eng.team);
+  v.hp = VDEF[v.type].hp * 0.5;
+  eng.s.x = v.x + 3; eng.s.z = v.z; eng.s.y = v.y;
+  const before = v.hp;
+  for (let i = 0; i < TICK_RATE * 2; i++) game.updateAbilities(), game.tick++;
+  assert.ok(v.hp > before, 'engineer repairs nearby vehicles');
+  assert.ok(PLAYER.maxHealth > 0);
+});
