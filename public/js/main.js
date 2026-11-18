@@ -42,6 +42,14 @@ const G = {
   frameTimes: [], netTextT: 0, indoor: false, indoorT: 0,
 };
 const dyn = new ShapeWriter([8000, 4000, 4000, 4000, 4000], 512), vm = new ShapeWriter([256, 160, 160, 160, 160], 8);
+// objects outside the view frustum are written here instead: drawn into the shadow map only (their shadows can still
+// fall into view), never in the main pass. Beyond the shadow range they are skipped altogether.
+const dynShadow = new ShapeWriter([2000, 1000, 1000, 1000, 1000], 256);
+function writerFor(x, y, z, r) {
+  if (!renderer || !renderer.planes || renderer.sphereVisible(x, y, z, r + 1.5)) return dyn;   // +1.5 m: the frustum is last frame's
+  const e = G.camEye || [x, y, z];
+  return Math.hypot(x - e[0], z - e[2]) < 90 ? dynShadow : null;
+}
 // Blender-authored meshes; models fall back to primitives if they fail to load
 const MESHES = await loadMeshes().catch((e) => { console.error('mesh load failed, using primitive models', e); return {}; });
 const CHARS = await loadCharacters().catch((e) => { console.warn('character load failed, using primitive soldiers', e); return null; });
@@ -61,7 +69,7 @@ function drawSoldier(p, key) {
   const dead = p.dead || 0;
   animate(rig, {
     x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch || 0, speed: p.speed || 0, vx: p.vx || 0, vz: p.vz || 0, vy: p.vy || 0,
-    crouch: p.crouch, prone: p.prone, ads: p.ads, sprint: p.sprint || (p.speed || 0) > 6.6, dead, seated: p.seated, airborne: ((p.vy || 0) > 2.6 || (p.vy || 0) < -3.2) && !p.seated,
+    crouch: p.crouch, prone: p.prone, ads: p.ads && !p.reload, sprint: p.sprint || (p.speed || 0) > 6.6, dead, seated: p.seated, airborne: ((p.vy || 0) > 2.6 || (p.vy || 0) < -3.2) && !p.seated,
   }, st, G.frameDt || 0.016);
   if (dead < 0.5) {
     // weapon on an aim frame between the shoulders; arms reach it by IK
@@ -71,7 +79,8 @@ function drawSoldier(p, key) {
     const reloadDip = p.reload ? 0.5 : 0;
     mat4.compose(aimM, (L[0] + R[0]) / 2, (L[1] + R[1]) / 2 + 0.035, (L[2] + R[2]) / 2, p.yaw + st.runT * 0.45, (p.pitch || 0) - reloadDip - st.runT * 0.75, 0, 1, 1, 1);
     const ce = G.camEye || [p.x, p.y, p.z];
-    const hw = writeHeldWeapon(dyn, aimM, { ...p, far: Math.hypot(p.x - ce[0], p.y - ce[1], p.z - ce[2]) > 30 });
+    const ww = writerFor(p.x, p.y + 1, p.z, 1.2);
+    const hw = writeHeldWeapon(ww || dynShadow, aimM, { ...p, far: !ww || ww === dynShadow || Math.hypot(p.x - ce[0], p.y - ce[1], p.z - ce[2]) > 30 });
     armIK(rig, hw.grip, hw.fore, hw.wristR, hw.wristL);
   }
   if (window.BF?.charCheck) {   // dev: flag skeletons with a bone far from the soldier (stretched skin)
@@ -1251,7 +1260,20 @@ function frame(now) {
 
   const s = G.pred;
   const inVeh = s.veh >= 0 && G.alive && myVehicleRender();
-  G.adsT += ((s.ads && s.alive && !inVeh ? 1 : 0) - G.adsT) * Math.min(1, dt * 14);
+  // aiming down sights: a reload takes the weapon off the shoulder, so the view eases out of ADS for the reload and
+  // back in once it's done (if aim is still held). Those two moves run on a critically damped spring (smooth start
+  // and settle); ordinary aim in/out stays snappy. Visual only: the sim's ADS state (spread, speed) is untouched.
+  const reloading = s.reload > 0 && s.alive;
+  const adsWant = s.ads && s.alive && !inVeh && !reloading ? 1 : 0;
+  if (reloading) G.adsReloadT = 0.45; else if (G.adsReloadT > 0) G.adsReloadT -= dt;
+  if (G.adsReloadT > 0) {
+    const k = reloading ? 110 : 80, c = 2 * Math.sqrt(k);
+    G.adsV = (G.adsV || 0) + (k * (adsWant - G.adsT) - c * (G.adsV || 0)) * dt;
+    G.adsT = clamp(G.adsT + G.adsV * dt, 0, 1);
+  } else {
+    G.adsV = 0;
+    G.adsT += (adsWant - G.adsT) * Math.min(1, dt * 14);
+  }
   G.crouchT += ((s.crouch ? 1 : 0) - G.crouchT) * Math.min(1, dt * 12);
   G.proneT = (G.proneT || 0) + ((s.prone ? 1 : 0) - (G.proneT || 0)) * Math.min(1, dt * 6);   // getting down/up takes ~0.4 s
   G.eyeH = lerp(lerp(PLAYER.eye, PLAYER.crouchEye, G.crouchT), PLAYER.proneEye, G.proneT);
@@ -1435,7 +1457,7 @@ function frame(now) {
   battleAmbience(eye, dt);
 
   // ---- dynamic instances ----
-  dyn.reset();
+  dyn.reset(); dynShadow.reset();
   charFrame.list.length = 0; charFrame.rows = 0; G.frameDt = dt;
   const others = [];
   for (const p of G.remote.values()) {
@@ -1531,7 +1553,7 @@ function frame(now) {
     time: G.time, dt, env: G.env, lightning: G.lightning, indoor: G.indoor, overhead: G.overhead || 0,
     grassCenter: inVeh ? [inVeh.x, inVeh.z] : null,   // dense grass around the vehicle, not the chase camera
     cam: { pos: eye, yaw, pitch, roll, fov, vmFov: 1.12 - G.adsT * 0.25 },
-    dyn, vm, chars: charFrame,
+    dyn, dynShadow, vm, chars: charFrame,
     vmParts: { data: VM_PARTS, count: vmPartCount },
     parts: { data: fx.data, count: fx.count },
     lights: allLights, flags: flagUniform, benders, cloths: flagCloths,
@@ -1551,7 +1573,7 @@ function frame(now) {
     G.netTextT = 0.5;
     const hh = Math.floor(G.env.time), mm = Math.floor((G.env.time % 1) * 60);
     const wx = G.env.rain > 0.75 ? '⛈' : G.env.rain > 0.1 ? '🌧' : G.env.cloud > 0.7 ? '☁' : night > 0.5 ? '☾' : '☀';
-    G.netText = `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')} ${wx} ${Math.round(G.env.windSpeed)} m/s · ${Math.round(net.rtt)} ms · ${Math.round(1 / avgFrame())} fps${renderer.dynScale < 1 ? ` · ${Math.round(renderer.dynScale * 100)}%` : ''}`;
+    G.netText = `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')} ${wx}  ·  wind ${Math.round(G.env.windSpeed)} m/s  ·  ping ${Math.round(net.rtt)} ms  ·  ${Math.round(1 / avgFrame())} fps${renderer.dynScale < 1 ? `  ·  res ${Math.round(renderer.dynScale * 100)}%` : ''}`;
   }
   hud.update({ ...G, self: s, dt, spreadPx, ads: G.adsT, capture, startTickets: START_TICKETS, netText: G.netText || '', vehicle: inVeh ? vehicleHudInfo(inVeh) : null, prompt: promptText(s, inVeh) });
   const grenades = [];
@@ -1759,7 +1781,8 @@ function writeVehicles(dt, night, lights) {
     rv.mgPitch = gunner ? (rv.type === VT.TANK ? Math.max(gunner.pitch, TANK_MG_MIN_PITCH) : gunner.pitch) : (rv.type === VT.HELI ? -0.2 : 0);
     rv.lights = night > 0.4 && (rv.occ & 1);
     rv.far = Math.hypot(rv.x - eye[0], rv.y - eye[1], rv.z - eye[2]) > 40;
-    writeVehicle(dyn, rv);
+    const vw = writerFor(rv.x, rv.y + 1.5, rv.z, rv.type === VT.HELI ? 8 : 4.5);
+    if (vw) writeVehicle(vw, rv);
     const dist = Math.hypot(rv.x - eye[0], rv.z - eye[2]);
     if (!rv.alive && rv.plumeOnLanding) {   // a downed helicopter: fire and smoke trail while it falls, then a plume where it lands
       const g = map.groundAt(rv.x, rv.z, rv.y + 0.5);
@@ -1825,6 +1848,25 @@ function writeVehicles(dt, night, lights) {
       if (rv.type === VT.JEEP && (rv.occ & 1) && dist < 70 && Math.random() < dt * (1.5 + Math.abs(rv.throttle) * 5)) {   // tailpipe puffs
         const p = toWorld(rv.x, rv.y, rv.z, rv.yaw, 0.55, 0.45, -2.15, [0, 0, 0]);
         fx.exhaust(p[0], p[1], p[2], 0.3 + Math.abs(rv.throttle) * 0.5);
+      }
+      // tyre marks: locked or sliding rear wheels leave dark scuffed streaks (sliding jeeps, and our own on the handbrake)
+      if (rv.type === VT.JEEP) {
+        const braking = G.pred.veh === rv.id && G.pred.seat === 0 && input.keys.has('Space') && rv.speed > 2;
+        const k = Math.max(rv.slip || 0, braking ? 0.6 : 0);
+        rv.skidW = rv.skidW || [null, null];
+        [-1, 1].forEach((sd, w) => {
+          const px = rv.x + rx * 0.9 * sd - fx2 * 1.25, pz = rv.z + rz * 0.9 * sd - fz2 * 1.25;
+          const last = rv.skidW[w];
+          if (k < 0.12 || dist > 160) { rv.skidW[w] = null; return; }
+          if (!last) { rv.skidW[w] = [px, pz]; return; }
+          const dx = px - last[0], dz = pz - last[1], L = Math.hypot(dx, dz);
+          if (L < 0.3) return;
+          if (L < 4 && map.heightAt(px, pz) > WATER_LEVEL - 0.1 && !map.queryBoxes(px - 0.2, rv.y - 0.4, pz - 0.2, px + 0.2, rv.y + 0.2, pz + 0.2, []).length) {
+            const ang = Math.PI - Math.atan2(-dx, -dz), a = Math.min(1, 0.35 + k * 0.6);
+            renderer.splat((px + last[0]) / 2, (pz + last[1]) / 2, 0.21, L / 2 + 0.08, ang, 0.7 * a, 0, 0);   // rut channel: darkened, grass flattened (the ground-fx texel is ~0.4 m)
+          }
+          rv.skidW[w] = [px, pz];
+        });
       }
       if (rv.type === VT.JEEP && rv.slip > 0.2 && G.env.wet < 0.5 && dist < 120 && Math.random() < dt * 30 * rv.slip) {   // handbrake slides kick up dust
         const sd = Math.random() < 0.5 ? -1 : 1;

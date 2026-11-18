@@ -17,6 +17,7 @@ export const MESH = {};
 const TREE_STRIDE = 8;
 const FX_SIZE = 1024;
 const GRASS_TILE = 16;
+const TERRAIN_CHUNK = 16;   // terrain cells per culling chunk side (40 m)
 // how each prop mesh is shaded: colour (or a few variants picked per instance), material, extra meshes drawn with it
 const PROP_LOOK = {
   barrel: { cols: [[0.22, 0.27, 0.16], [0.36, 0.13, 0.08], [0.13, 0.2, 0.3], [0.3, 0.28, 0.24]], mat: 5 },
@@ -507,14 +508,23 @@ export class Renderer {
     const N = MAP_RES + 1;
     this.terrainVerts = new Float32Array(N * N * 6);
     this.writeTerrainVerts(0, 0, MAP_RES, MAP_RES);
+    // indices grouped in square chunks (row-major), so the main pass can draw just the chunks in the view frustum;
+    // neighbouring visible chunks of a row are contiguous and go out as one draw
+    const CH = TERRAIN_CHUNK, NC = Math.ceil(MAP_RES / CH);
     const ti = new Uint32Array(MAP_RES * MAP_RES * 6);
     let o = 0;
-    for (let j = 0; j < MAP_RES; j++) for (let i = 0; i < MAP_RES; i++) {
-      const v00 = j * N + i, v10 = v00 + 1, v01 = v00 + N, v11 = v01 + 1;
-      ti[o++] = v00; ti[o++] = v01; ti[o++] = v10;
-      ti[o++] = v11; ti[o++] = v10; ti[o++] = v01;
+    const chunks = [];
+    for (let cj = 0; cj < NC; cj++) for (let ci = 0; ci < NC; ci++) {
+      const off = o;
+      for (let j = cj * CH; j < Math.min(MAP_RES, (cj + 1) * CH); j++) for (let i = ci * CH; i < Math.min(MAP_RES, (ci + 1) * CH); i++) {
+        const v00 = j * N + i, v10 = v00 + 1, v01 = v00 + N, v11 = v01 + 1;
+        ti[o++] = v00; ti[o++] = v01; ti[o++] = v10;
+        ti[o++] = v11; ti[o++] = v10; ti[o++] = v01;
+      }
+      chunks.push({ ci, cj, off, count: o - off, x: 0, y: 0, z: 0, r: 0 });
     }
-    this.terrain = { vao: mkVAO(), count: ti.length };
+    this.terrain = { vao: mkVAO(), count: ti.length, chunks, NC };
+    this.terrainBounds(0, 0, NC - 1, NC - 1);
     this.terrain.vb = buf(this.terrainVerts, gl.ARRAY_BUFFER, gl.DYNAMIC_DRAW); attr(0, 3, 24, 0); attr(1, 3, 24, 12);
     buf(ti, gl.ELEMENT_ARRAY_BUFFER);
     gl.bindVertexArray(null);
@@ -548,6 +558,7 @@ export class Renderer {
     };
     this.staticBoxes = mkBoxVAO(map.boxes.length + 512);
     this.dynShapes = shapeBufs.map((_, k) => mkBoxVAO(k === 0 ? 8000 : k < SHAPE_COUNT ? 4000 : 512, k));
+    this.dynShadowShapes = shapeBufs.map((_, k) => mkBoxVAO(k === 0 ? 2000 : k < SHAPE_COUNT ? 1000 : 256, k));   // outside the view, shadow pass only
     this.vmShapes = shapeBufs.map((_, k) => mkBoxVAO(k === 0 ? 256 : k < SHAPE_COUNT ? 160 : 8, k));
     { const g = pillowGeometry(); shapeBufs.push({ vb: buf(g.verts), ib: buf(g.idx, gl.ELEMENT_ARRAY_BUFFER), count: g.idx.length, stride: 24 }); }
     this.staticBags = mkBoxVAO(4000, shapeBufs.length - 1);   // sandbag walls as individual bags (rebuilt in updateStatic)
@@ -660,11 +671,38 @@ export class Renderer {
   }
 
   // Upload a deformed terrain region (grid rect) to the GPU
+  // bounding spheres of terrain chunks (refreshed where craters reshape the ground)
+  terrainBounds(c0, r0, c1, r1) {
+    const CH = TERRAIN_CHUNK, N = MAP_RES + 1, H = this.map.heights, T = this.terrain;
+    for (let cj = r0; cj <= r1; cj++) for (let ci = c0; ci <= c1; ci++) {
+      const c = T.chunks[cj * T.NC + ci]; if (!c) continue;
+      const i0 = ci * CH, j0 = cj * CH, i1 = Math.min(MAP_RES, i0 + CH), j1 = Math.min(MAP_RES, j0 + CH);
+      let lo = Infinity, hi = -Infinity;
+      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { const h = H[j * N + i]; if (h < lo) lo = h; if (h > hi) hi = h; }
+      const hx = ((i1 - i0) * MAP_SIZE) / MAP_RES / 2, hz = ((j1 - j0) * MAP_SIZE) / MAP_RES / 2;
+      c.x = -MAP_SIZE / 2 + ((i0 + i1) / 2) * (MAP_SIZE / MAP_RES); c.z = -MAP_SIZE / 2 + ((j0 + j1) / 2) * (MAP_SIZE / MAP_RES);
+      c.y = (lo + hi) / 2; c.r = Math.hypot(hx, hz, (hi - lo) / 2) + 0.5;
+    }
+  }
+
+  drawTerrainChunks() {
+    const gl = this.gl, T = this.terrain;
+    let run = -1, end = 0;
+    const flush = () => { if (run >= 0) { gl.drawElements(gl.TRIANGLES, end - run, gl.UNSIGNED_INT, run * 4); this.stats.draws++; this.stats.tris += (end - run) / 3; run = -1; } };
+    for (const c of T.chunks) {
+      if (!this.sphereVisible(c.x, c.y, c.z, c.r)) { flush(); continue; }
+      if (run >= 0 && c.off === end) end = c.off + c.count;
+      else { flush(); run = c.off; end = c.off + c.count; }
+    }
+    flush();
+  }
+
   updateTerrain(rect) {
     this.shadowStaticDirty = true;
     const gl = this.gl, N = MAP_RES + 1;
     const i0 = Math.max(0, (rect ? rect[0] : 0) - 1), j0 = Math.max(0, (rect ? rect[1] : 0) - 1);
     const i1 = Math.min(MAP_RES, (rect ? rect[2] : MAP_RES) + 1), j1 = Math.min(MAP_RES, (rect ? rect[3] : MAP_RES) + 1);
+    this.terrainBounds(Math.floor(i0 / TERRAIN_CHUNK), Math.floor(j0 / TERRAIN_CHUNK), Math.min(this.terrain.NC - 1, Math.floor(i1 / TERRAIN_CHUNK)), Math.min(this.terrain.NC - 1, Math.floor(j1 / TERRAIN_CHUNK)));
     this.writeTerrainVerts(i0, j0, i1, j1);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.terrain.vb);
     for (let j = j0; j <= j1; j++) {
@@ -883,11 +921,11 @@ export class Renderer {
     this.shadowStaticDirty = true;
   }
 
-  // Per-frame culling of the static instance lists (bags, props): kept when in the view frustum within a draw
-  // distance, or close to the camera whatever the direction (their shadows can fall into view). Bags switch to a
-  // low-poly pillow beyond BAG_NEAR. Both passes draw the same culled lists.
+  // Per-frame culling of the static instance lists (bags, props) for the main pass: kept only inside the view
+  // frustum and draw distance. Bags switch to a low-poly pillow beyond BAG_NEAR. Shadows come from the cached static
+  // shadow map, which draws the full lists.
   cullStatic() {
-    const cp = this.camPos, S = BOX_STRIDE, AROUND = 32;
+    const cp = this.camPos, S = BOX_STRIDE, AROUND = 1.5;   // only what the view frustum sees (the cached shadow map has its own full lists)
     const moved = !this.cullAt || Math.hypot(cp[0] - this.cullAt[0], cp[1] - this.cullAt[1], cp[2] - this.cullAt[2]) > 0.75 ||
       Math.abs(this.view[2] - this.cullAt[3]) + Math.abs(this.view[6] - this.cullAt[4]) + Math.abs(this.view[10] - this.cullAt[5]) > 0.03;
     if (!moved && !this.staticDirtyCull) return;
@@ -1161,7 +1199,7 @@ export class Renderer {
           const mx = bx + (tx * T + T * 0.5) * spacing, mz = bz + (z0 + h * 0.5) * spacing, dc = Math.hypot(mx - cx, mz - cz);
           let vis = false;
           if (dc - half * 1.42 < reach) {
-            if (dc < half * 3) vis = true;   // tiles around the viewer are always drawn (no edge cases right under the camera)
+            if (dc < half * 1.45) vis = true;   // the tile under the viewer is always drawn (no edge case right under the camera)
             else {
               // conservative bound: the tile's real height range (centre + corners) plus blade height, so tiles on
               // slopes never pop in and out at the screen edges
@@ -1325,6 +1363,7 @@ export class Renderer {
 
     // f.dyn / f.vm: { buckets: [{ data, n }] } per SHAPE
     this.dynShapes.forEach((t, k) => { const b = f.dyn.buckets[k]; if (b) this.uploadInstances(t, b.data, b.n); else t.count = 0; });
+    this.dynShadowShapes.forEach((t, k) => { const b = f.dynShadow && f.dynShadow.buckets[k]; if (b) this.uploadInstances(t, b.data, b.n); else t.count = 0; });
     this.vmShapes.forEach((t, k) => { const b = f.vm.buckets[k]; if (b) this.uploadInstances(t, b.data, b.n); else t.count = 0; });
     this.flushSplats();
     if (f.benders) this.benders.set(f.benders);
@@ -1359,6 +1398,7 @@ export class Renderer {
     this.pmark('shadowDyn');
     P.boxD.use().m4('uViewProj', this.lightVP);
     this.drawShapes(P.boxD, this.dynShapes);
+    this.drawShapes(P.boxD, this.dynShadowShapes);
     this.drawCharacters(f.chars, true);
     gl.disable(gl.CULL_FACE);
     P.flagD.use().m4('uViewProj', this.lightVP);
@@ -1393,8 +1433,7 @@ export class Renderer {
     P.terrain.i('uGroundFx', 2).f('uMapSize', MAP_SIZE);
     gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, this.detailTex); P.terrain.i('uDetail', 4);
     gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, this.roadTex); P.terrain.i('uRoad', 5);
-    gl.bindVertexArray(this.terrain.vao); gl.drawElements(gl.TRIANGLES, this.terrain.count, gl.UNSIGNED_INT, 0);
-    this.stats.draws++; this.stats.tris += this.terrain.count / 3;
+    gl.bindVertexArray(this.terrain.vao); this.drawTerrainChunks();
 
     this.pmark('static');
     P.box.use(); this.setCommon(P.box, this.viewProj);

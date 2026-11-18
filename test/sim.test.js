@@ -320,6 +320,30 @@ test('a destroyed bridge pier brings down the deck sections it carries, railings
   }
 });
 
+test('tanks and jeeps drive across a bridge without breaking it', async () => {
+  const { createVehicle, stepVehicle, VT, newVehEvent } = await import('../shared/vehicles.js');
+  const { BTN } = await import('../shared/constants.js');
+  const m = createMap(1337);
+  const br = m.bridges.reduce((a, b) => (b.deck.length > a.deck.length ? b : a));
+  const [ax, az] = br.a, [bx, bz] = br.b, L = Math.hypot(bx - ax, bz - az), dx = (bx - ax) / L, dz = (bz - az) / L;
+  const sx = ax - dx * 6, sz = az - dz * 6;                 // start on the road before the bank, facing across
+  const yaw = Math.atan2(-dx, -dz);
+  for (const type of [VT.TANK, VT.JEEP]) {
+    const v = createVehicle(0, type, 0, sx, m.groundAt(sx, sz, 50), sz, yaw);
+    const crushed = [];
+    for (let i = 0; i < 60 * 25; i++) {
+      const ev = stepVehicle(v, { buttons: 0, mx: 0, mz: 1, yaw, pitch: 0 }, m, 1 / 60, { wet: 0 }, newVehEvent());
+      for (const id of ev.crush) if (m.boxes[id].kind === 11) crushed.push(id);
+      if ((v.x - ax) * dx + (v.z - az) * dz > L + 4) break;
+    }
+    const s = (v.x - ax) * dx + (v.z - az) * dz;
+    assert.deepEqual(crushed, [], `the ${type === VT.TANK ? 'tank' : 'jeep'} crushed no bridge part`);
+    assert.ok(s > L + 2, `the ${type === VT.TANK ? 'tank' : 'jeep'} made it across (${s.toFixed(1)} of ${L.toFixed(1)} m)`);
+  }
+  for (const id of br.deck) assert.equal(m.alive[id], 1, 'every deck section still stands');
+  void BTN;
+});
+
 test('parked vehicles stay put, even on a slope', async () => {
   const { VT } = await import('../shared/vehicles.js');
   const game = new Game({ bots: 0, log: () => {} });

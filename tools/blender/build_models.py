@@ -794,8 +794,9 @@ def build_props():
     part('hay', hb, *tw)
     AO['hay'] = (0.2, 0.4)
 
-    # village well: stone ring, two posts, crossbar with winch drum, little roof
-    rings = [ring((0, y, 0), r, r, 2.0, 22, 'y') for y, r in ((0.0, 0.95), (0.82, 0.95), (0.86, 0.9), (0.86, 0.7), (0.1, 0.7))]
+    # village well: stone ring, two posts, crossbar with winch drum, little roof. Like the flag plinths, the outer
+    # wall runs 1.5 m into the ground, so the ring meets the terrain on a slope and after nearby craters
+    rings = [ring((0, y, 0), r, r, 2.0, 22, 'y') for y, r in ((-1.5, 0.95), (0.82, 0.95), (0.86, 0.9), (0.86, 0.7), (0.1, 0.7))]
     wl = loft(rings, False, False, sharp=50, name='wellring')
     displace_noise(wl, 0.02, 7.0, 5)
     wp = [box((sx * 0.85, 1.25, 0), (0.12, 1.0, 0.12), 0.01) for sx in (-1, 1)]

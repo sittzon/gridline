@@ -198,6 +198,7 @@ const tmp = [];
 const NEUTRAL = { buttons: 0, mx: 0, mz: 0, yaw: 0, pitch: 0 };
 
 function crushable(D, b) {
+  if (b.kind === KIND.BRIDGE) return false;   // decks are driven on, piers and railings hold: only explosives take a bridge down
   if (D.crush >= 2) return b.destructible || b.kind === KIND.TRUNK;
   if (D.crush >= 1) return b.kind === KIND.CRATE;
   return false;
@@ -212,6 +213,8 @@ function moveGround(v, map, dt, D, ev, speed) {
     const cx = v.x + fx * oz, cz = v.z + fz * oz;
     const hits = map.queryBoxes(cx - r, v.y + 0.35, cz - r, cx + r, v.y + 2.2, cz + r, tmp).slice();
     for (const b of hits) {
+      // a bridge deck edge within reach is a ramp, not a wall: the ground sampling (groundAt) lifts the hull onto it
+      if (b.kind === KIND.BRIDGE && !b.rail && !b.pier && b.max[1] <= v.y + 0.9) continue;
       const px = clamp(cx, b.min[0], b.max[0]), pz = clamp(cz, b.min[2], b.max[2]);
       let dx = cx - px, dz = cz - pz;
       let d = Math.hypot(dx, dz);
