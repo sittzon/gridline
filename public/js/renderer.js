@@ -752,7 +752,12 @@ export class Renderer {
     for (const p of this.map.props || []) {
       if ((p.boxId >= 0 && !visible[p.boxId]) || (p.support >= 0 && !visible[p.support])) continue;
       const look = PROP_LOOK[p.t]; if (!look) continue;
-      if (p.tilt) {   // toppling forward about the front bottom edge (local z = -pv), e.g. a shelf that lost its wall
+      if (p.fallYaw !== undefined) {   // knocked over in some direction (signs hit by vehicles): tilt about the base along fallYaw
+        const A = this.propA || (this.propA = mat4.create()), B = this.propB || (this.propB = mat4.create());
+        mat4.compose(A, p.x, p.y, p.z, p.fallYaw, p.tilt || 0, 0, 1, 1, 1);
+        mat4.compose(B, 0, 0, 0, p.yaw - p.fallYaw, 0, 0, p.s, p.s, p.s);
+        mat4.multiply(m, A, B);
+      } else if (p.tilt) {   // toppling forward about the front bottom edge (local z = -pv), e.g. a shelf that lost its wall
         const pv = p.pivot || 0.18, oy = -pv * Math.sin(p.tilt), oz = -pv + pv * Math.cos(p.tilt);
         mat4.compose(m, p.x + Math.sin(p.yaw) * oz, p.y + oy, p.z + Math.cos(p.yaw) * oz, p.yaw, p.tilt, 0, p.s, p.s, p.s);
       } else mat4.compose(m, p.x, p.y, p.z, p.yaw, 0, 0, p.s, p.s, p.s);

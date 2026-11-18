@@ -405,6 +405,36 @@ function updateToppling(dt) {
   renderer.refreshProps();
 }
 
+// ---- vehicles flatten signposts: a sign hit by a moving vehicle falls over in the direction it was struck ----
+let signs = null;
+const signsFalling = new Set();
+function knockSigns(dt) {
+  if (!signs) signs = map.props.filter((p) => p.t === 'sign');
+  for (const rv of G.vehicles.values()) {
+    if (!rv.alive || (rv.speed || 0) < 1.5 || VDEF[rv.type].ground !== true) continue;
+    const D = VDEF[rv.type], fx = -Math.sin(rv.yaw), fz = -Math.cos(rv.yaw);
+    for (const sg of signs) {
+      if (sg.fallYaw !== undefined || Math.abs(sg.x - rv.x) > 6 || Math.abs(sg.z - rv.z) > 6) continue;
+      if (!D.circles.some((oz) => Math.hypot(sg.x - (rv.x + fx * oz), sg.z - (rv.z + fz * oz)) < D.radius + 0.2)) continue;
+      const vx = rv.vx ?? fx * rv.speed, vz = rv.vz ?? fz * rv.speed;
+      sg.fallYaw = Math.atan2(-vx, -vz); sg.tilt = -0.01; sg.fallV = 1.5 + Math.min(4, rv.speed * 0.25);
+      signsFalling.add(sg);
+      fx_impactSign(sg);
+    }
+  }
+  if (!signsFalling.size) return;
+  for (const sg of signsFalling) {
+    sg.fallV += dt * 9 * Math.cos(sg.tilt);   // gravity pulls harder the further it leans
+    sg.tilt -= sg.fallV * dt;
+    if (sg.tilt <= -Math.PI / 2 + 0.06) { sg.tilt = -Math.PI / 2 + 0.06; signsFalling.delete(sg); fx.impact(sg.x - Math.sin(sg.fallYaw) * 1.6, sg.y + 0.1, sg.z - Math.cos(sg.fallYaw) * 1.6, 0, 1, 0, 2, [0.4, 0.35, 0.28]); }
+  }
+  renderer.refreshProps();
+}
+function fx_impactSign(sg) {   // splinters where the post snaps
+  fx.impact(sg.x, sg.y + 0.4, sg.z, 0, 1, 0, 2, [0.34, 0.27, 0.18]);
+  audio.impact([sg.x, sg.y + 0.5, sg.z], 2);
+}
+
 let leafAcc = 0;
 function driftLeaves(dt, eye) {
   if ((leafAcc += dt * (2 + G.env.windSpeed * 0.25)) < 1) return;
@@ -1290,6 +1320,7 @@ function frame(now) {
   writeProjectiles(dt);
   writeFlags();
   updateBirds(dt, eye);
+  knockSigns(dt);
   updateToppling(dt);
   drawWires(dt, eye);
   nudgeFurniture(dt, eye);
