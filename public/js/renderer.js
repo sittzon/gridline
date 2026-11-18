@@ -906,7 +906,7 @@ export class Renderer {
     const gl = this.gl, T = GRASS_TILE, tiles = Math.ceil(n / T);
     const cx = gc[0], cz = gc[gc.length === 2 ? 1 : 2];
     const bx = Math.floor(cx / spacing) * spacing - n * 0.5 * spacing, bz = Math.floor(cz / spacing) * spacing - n * 0.5 * spacing;
-    const reach = n * spacing * 0.5, half = T * spacing * 0.5, rad = half * 1.42 + 1.5;
+    const reach = n * spacing * 0.5, half = T * spacing * 0.5;
     const loc = p.u('uRect');
     gl.bindVertexArray(layer.vao);
     for (let tz = 0; tz < tiles; tz++) {
@@ -915,8 +915,19 @@ export class Renderer {
       for (let tx = 0; tx <= tiles; tx++) {
         let vis = false;
         if (tx < tiles) {
-          const mx = bx + (tx * T + T * 0.5) * spacing, mz = bz + (z0 + h * 0.5) * spacing;
-          if (Math.hypot(mx - cx, mz - cz) - half * 1.42 < reach) vis = this.sphereVisible(mx, this.map.heightAt(mx, mz) + 0.5, mz, rad);
+          const mx = bx + (tx * T + T * 0.5) * spacing, mz = bz + (z0 + h * 0.5) * spacing, dc = Math.hypot(mx - cx, mz - cz);
+          if (dc - half * 1.42 < reach) {
+            if (dc < half * 3) vis = true;   // tiles around the viewer are always drawn (no edge cases right under the camera)
+            else {
+              // conservative bound: the tile's real height range (centre + corners) plus blade height, so tiles on
+              // slopes never pop in and out at the screen edges
+              const hm = this.map.heightAt(mx, mz);
+              let lo = hm, hi = hm;
+              for (const [ox, oz] of [[-half, -half], [half, -half], [-half, half], [half, half]]) { const y = this.map.heightAt(mx + ox, mz + oz); if (y < lo) lo = y; if (y > hi) hi = y; }
+              const vy = (hi - lo) * 0.5 + 0.7;
+              vis = this.sphereVisible(mx, (lo + hi) * 0.5 + 0.5, mz, Math.hypot(half * 1.42, vy) + 0.5);
+            }
+          }
         }
         if (vis && run0 < 0) run0 = tx;
         if (!vis && run0 >= 0) {
