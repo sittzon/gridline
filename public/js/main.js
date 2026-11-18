@@ -378,17 +378,21 @@ function drawWires(dt, eye) {
   }
 }
 
-// ---- shelves need a wall behind them: with the wall shot away they tip forward onto their face ----
+// ---- shelves stand against a wall: when that wall is shot away, the shelf tips over backwards through the gap
+// (books facing up). Only a wall the shelf really had on the intact map counts (ruins may lack one from the start).
 let shelvesChecked = false;
 const toppling = new Set();
+const wallBehind = (p) => {
+  const bx = p.x + Math.sin(p.yaw) * 0.42, bz = p.z + Math.cos(p.yaw) * 0.42;   // just behind its back panel
+  return map.queryBoxes(bx - 0.18, p.y + 0.4, bz - 0.18, bx + 0.18, p.y + 1.7, bz + 0.18, []).some((b) => b.kind === KIND.WALL);
+};
+function markShelfWalls() { for (const p of map.props) if (p.t === 'shelf') p.hadWall = wallBehind(p); }   // on the pristine map
 function checkShelves(initial) {
   for (const p of map.props) {
-    if (p.t !== 'shelf' || p.tilt || toppling.has(p)) continue;
-    const bx = p.x + Math.sin(p.yaw) * 0.42, bz = p.z + Math.cos(p.yaw) * 0.42;   // just behind its back panel
-    const wall = map.queryBoxes(bx - 0.18, p.y + 0.4, bz - 0.18, bx + 0.18, p.y + 1.7, bz + 0.18, []).some((b) => b.kind === KIND.WALL);
-    if (wall) continue;
-    if (initial) p.tilt = -Math.PI / 2;   // already lying there when the round starts
-    else { p.fallV = 0.3; p.tilt = -0.001; toppling.add(p); }
+    if (p.t !== 'shelf' || !p.hadWall || p.tilt || toppling.has(p) || wallBehind(p)) continue;
+    p.pivot = -0.18;   // tip about the back bottom edge
+    if (initial) p.tilt = Math.PI / 2;   // its wall was already gone when we joined
+    else { p.fallV = 0.3; p.tilt = 0.001; toppling.add(p); }
   }
 }
 function updateToppling(dt) {
@@ -396,10 +400,10 @@ function updateToppling(dt) {
   if (!toppling.size) return;
   for (const p of toppling) {
     p.fallV += dt * (2 + 9 * Math.abs(Math.sin(p.tilt)));   // slow start, then it goes
-    p.tilt -= p.fallV * dt;
-    if (p.tilt <= -Math.PI / 2) {
-      p.tilt = -Math.PI / 2; toppling.delete(p);
-      audio.crumble([p.x, p.y, p.z]); fx.impact(p.x - Math.sin(p.yaw) * 1.5, p.y + 0.1, p.z - Math.cos(p.yaw) * 1.5, 0, 1, 0, 2, [0.45, 0.4, 0.33]);
+    p.tilt += p.fallV * dt;
+    if (p.tilt >= Math.PI / 2) {
+      p.tilt = Math.PI / 2; toppling.delete(p);
+      audio.crumble([p.x, p.y, p.z]); fx.impact(p.x + Math.sin(p.yaw) * 1.5, p.y + 0.1, p.z + Math.cos(p.yaw) * 1.5, 0, 1, 0, 2, [0.45, 0.4, 0.33]);
     }
   }
   renderer.refreshProps();
@@ -474,6 +478,7 @@ function initWorld(seed) {
   fx = new Effects(map);
   depotPads();
   hud.buildMapImage(map);
+  markShelfWalls();
   hud.initFlags(map);
 }
 
