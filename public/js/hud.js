@@ -171,6 +171,7 @@ export class Hud {
     }
     // the prompt line: [{ key, text, known }] actions available right now, or { info } for a status note
     const pr = g.prompt || [];
+    if (!!V !== e.prompt._veh) { e.prompt._veh = !!V; e.prompt.classList.toggle('veh', !!V); }   // driving: out of the line of sight, down by the bottom edge
     const prKey = pr.map((a) => `${a.key}|${a.text}|${a.known ? 1 : 0}|${a.info || ''}`).join(';');
     if (this.cache.pr !== prKey) {
       this.cache.pr = prKey;

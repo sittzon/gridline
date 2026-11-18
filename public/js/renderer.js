@@ -375,7 +375,7 @@ export class Renderer {
     this.planes = new Float32Array(24);
     this.stats = { draws: 0, tris: 0 };
     this.gpu = new GpuTimer(gl);
-    this.passStats = {};
+    this.passStats = {}; this.syncMs = {};
     this.splats = new Float32Array(4096 * 8); this.splatCount = 0;
     this.benders = new Float32Array(16);
 
@@ -410,6 +410,17 @@ export class Renderer {
 
   // pass marker: GPU timer + triangle/draw counts per pass (perf overlay)
   pmark(name) {
+    if (this.syncProbe) {   // dev: drain the GPU at every pass boundary (1x1 readback) so the time between marks is that pass
+      const gl = this.gl;
+      if (!this._probeFbo) { this._probeTex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, this._probeTex); gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, 1, 1); this._probeFbo = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, this._probeFbo); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this._probeTex, 0); this._probeBuf = new Uint8Array(8); }
+      const prev = gl.getParameter(gl.FRAMEBUFFER_BINDING);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this._probeFbo);
+      gl.readPixels(0, 0, 1, 1, gl.RGBA, this._probeType || gl.UNSIGNED_BYTE, this._probeBuf);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, prev);
+      const now = performance.now();
+      if (this._pm && this._pmT) { const k = this._pm.name; this.syncMs[k] = (this.syncMs[k] || 0) * 0.9 + (now - this._pmT) * 0.1; }
+      this._pmT = now;
+    }
     const st = this.stats, cur = this._pm;
     if (cur) { const b = (this.passStats[cur.name] ||= { tris: 0, draws: 0 }); b.tris = st.tris - cur.tris; b.draws = st.draws - cur.draws; }
     this._pm = name ? { name, tris: st.tris, draws: st.draws } : null;

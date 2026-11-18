@@ -149,7 +149,7 @@ function applySettings() {
   dynRes.reset();
   input.sens = Number($('#sens').value); input.invertY = $('#invert').checked;
   if (input.toggleAim !== $('#toggleAim').checked) { input.toggleAim = $('#toggleAim').checked; input.adsLatch = false; }
-  localStorage.setItem('bf.toggleAim', input.toggleAim ? '1' : '0');
+  localStorage.setItem('gl.toggleAim', input.toggleAim ? '1' : '0');
   localStorage.setItem('bf.quality', settings.quality); localStorage.setItem('bf.fov', settings.fov); localStorage.setItem('bf.vol', settings.volume);
   localStorage.setItem('bf.sens', input.sens); localStorage.setItem('bf.invert', input.invertY ? '1' : '0');
   audio.setVolume(settings.volume);
@@ -772,7 +772,11 @@ function onSelfDeath() {
   G.deathPos = [ds.x, ds.z];
   hud.selectedSpawn = hud.nearestSpawn({ ...G, map }, G.deathPos);   // default: the closest base to where you fell
   G.death = { x: ds.x, y: ds.y, z: ds.z, yaw: input.yaw, pitch: input.pitch, yaw0: input.yaw, side: Math.random() < 0.5 ? -1 : 1 };
-  G.shake = Math.min(1, G.shake + 0.6); G.aberr = Math.min(1, G.aberr + 0.8); G.damageFx = 1;
+  // killed in a vehicle: no fall, jolt or roll; the kill cam starts from the vehicle view
+  if (ds.veh >= 0 && G.camEye) Object.assign(G.death, { inVeh: true, eye: G.camEye.slice(), cyaw: G.camYawPrev ?? input.yaw, cpitch: G.camPitchPrev ?? input.pitch });
+  if (G.death.inVeh) { G.death.yaw = G.death.cyaw; G.death.pitch = G.death.cpitch; }
+  if (!G.death.inVeh) G.shake = Math.min(1, G.shake + 0.6);
+  G.aberr = Math.min(1, G.aberr + 0.8); G.damageFx = 1;
   G.alive = false;
   input.inVehicle = false;
   input.adsLatch = false;
@@ -1327,9 +1331,10 @@ function frame(now) {
     let h = lerp(PLAYER.eye, 0.3, f * f);
     if (land > 0) h += Math.abs(Math.sin(land * 15)) * 0.08 * Math.exp(-land * 7);
     const push = 0.45 * (1 - Math.exp(-T * 9)) + 0.85 * f * f;
-    const ground = [D.x + ax * push, D.y + h, D.z + az * push];
+    const bodyY = fallingBody(D, dt);   // killed in mid-air: the view goes down with the body
+    const ground = D.inVeh ? D.eye : [D.x + ax * push, bodyY + h, D.z + az * push];   // in a vehicle: no fall, start from the vehicle view
     // head: snaps back on the hit, then turns to find the killer
-    const kick = 0.3 * Math.sin(Math.min(1, T / 0.18) * Math.PI) * Math.exp(-T * 2.6);
+    const kick = D.inVeh ? 0 : 0.3 * Math.sin(Math.min(1, T / 0.18) * Math.PI) * Math.exp(-T * 2.6);
     let ty = D.yaw0, tp = -0.15;
     if (killer) { ty = Math.atan2(-(killer.x - ground[0]), -(killer.z - ground[2])); tp = Math.atan2(killer.y + 1.3 - ground[1], Math.hypot(killer.x - ground[0], killer.z - ground[2])); }
     const follow = 1 - Math.exp(-dt * 4 * sm(0.2, 0.8, T));
@@ -1350,16 +1355,20 @@ function frame(now) {
       const lk = sm(0.0, 0.3, fly);
       cyaw = lerpAngle(cyaw, ly, lk); cpitch = lerp(cpitch, lp, lk);
     }
+    if (D.inVeh && !killer) { cyaw = D.cyaw; cpitch = D.cpitch; }   // vehicle death with no killer: hold the view, then rise
     const t0 = killer ? 3.05 : 1.2, r = sm(t0, t0 + 1.3, T);   // hold on the killer ~1.3 s before rising
     const oc = overheadCam();
     const rh = r * r * (1.6 - 0.6 * r);                                 // tilt down first, then climb away
     eye = [lerp(cam[0], oc.pos[0], r), lerp(cam[1], oc.pos[1], rh), lerp(cam[2], oc.pos[2], r)];
-    yaw = lerpAngle(cyaw, oc.yaw, sm(0.1, 0.8, r)); pitch = lerp(cpitch, oc.pitch, sm(0.0, 0.45, r)); roll = gRoll * (1 - Math.max(sm(0, 0.4, fly), sm(0, 0.4, r)));
+    yaw = lerpAngle(cyaw, oc.yaw, sm(0.1, 0.8, r)); pitch = lerp(cpitch, oc.pitch, sm(0.0, 0.45, r)); roll = D.inVeh ? 0 : gRoll * (1 - Math.max(sm(0, 0.4, fly), sm(0, 0.4, r)));
     const baseFov = (settings.fov * Math.PI) / 180;
     deathFov = lerp(lerp(baseFov, baseFov * 0.75, fly), oc.fov, sm(0, 0.5, r));
     G.overhead = r;
   } else if (inVeh) {
     eye = vehicleCamera(inVeh, yaw, pitch);
+    // ride the jeep's springs a little: the body's heave and pitch reach the camera (softened)
+    const S = inVeh.susp;
+    if (S && inVeh.type === VT.JEEP) { eye = [eye[0], eye[1] + S.h * 0.7, eye[2]]; pitch += S.p * 0.35; roll += S.r * 0.4; }
   }
   // ---- deploy: dive from the battlefield overview down to the spawn point and into the soldier's eyes ----
   // One eased progress value drives everything (zero speed at both ends). Altitude falls along a log curve, so the
@@ -1469,16 +1478,20 @@ function frame(now) {
     if (p.stabT > 0) p.stabT = Math.max(0, p.stabT - dt / 0.38);
     if (p.veh >= 0) { writeRider(p, p.yaw, p.pitch); continue; }
     const dead = p.alive ? 0 : Math.min(1, (G.time - (p.deadAt || G.time - 1)) / 0.45);
-    drawSoldier({ ...p, dead, cls: ro ? ro.cls : 0, far: Math.hypot(p.x - eye[0], p.z - eye[2]) > 55 }, p.id);
+    // the server keeps a dead player where they died: a body killed mid-air (jumping, falling, bailing out of a
+    // helicopter) drops to whatever is below it here, client-side
+    let by = p.y;
+    if (!p.alive) { by = fallingBody(p, dt); } else p.body = null;
+    drawSoldier({ ...p, y: by, dead, cls: ro ? ro.cls : 0, far: Math.hypot(p.x - eye[0], p.z - eye[2]) > 55 }, p.id);
   }
   // dev hook: BF.debugSoldiers / BF.debugVehicles render posed models (used for model work)
   if (window.BF?.debugSoldiers) window.BF.debugSoldiers.forEach((d, i) => drawSoldier(d, 'dbg' + i));
   if (window.BF?.debugVehicles) for (const d of window.BF.debugVehicles) writeVehicle(dyn, d);
   if (inVeh) writeRider({ id: G.myId, veh: s.veh, seat: s.seat, team: G.team, alive: 1 }, input.yaw, input.pitch);
   // own body, once the death cam pulls away from it
-  if (!G.alive && G.deathCam > 1.8 && G.death) {
+  if (!G.alive && G.deathCam > 1.8 && G.death && !G.death.inVeh) {
     const D = G.death;
-    drawSoldier({ id: G.myId, x: D.x, y: D.y, z: D.z, yaw: D.kyaw ?? D.yaw0, pitch: 0, crouch: 0, team: G.team, walk: 0, speed: 0, dead: 1, weapon: s.weapon || 0, reload: 0, alive: 0, cls: settings.cls }, 'self');
+    drawSoldier({ id: G.myId, x: D.x, y: D.body ? D.body.y : D.y, z: D.z, yaw: D.kyaw ?? D.yaw0, pitch: 0, crouch: 0, team: G.team, walk: 0, speed: 0, dead: 1, weapon: s.weapon || 0, reload: 0, alive: 0, cls: settings.cls }, 'self');
   }
   const lights = [];
   writeVehicles(dt, night, lights);
@@ -1564,6 +1577,7 @@ function frame(now) {
     },
   });
   perfOverlay(dt, perfT1 - perfT0, performance.now() - perfT1);
+  watchBrowserCap(dt, performance.now() - perfT0);
 
   // ---- HUD ----
   const capture = currentCapture(s);
@@ -1586,7 +1600,7 @@ function frame(now) {
     if (document.pointerLockElement && !G.deployRequested) document.exitPointerLock?.(); // a capture that completed late (e.g. clicked while dying)
   }
   hud.roundEnd(G.phase === 1 ? G.winner : -1, G.team, G.phaseTimer, G.roster, `SHEET ${G.seed}`);
-  if (input.locked || !G.alive) G.menuOpen = false;
+  if ((input.locked && performance.now() - (G.menuAt || 0) > 500) || !G.alive) G.menuOpen = false;   // P frees the mouse a moment later: don't close the menu it just opened
   if (G.deadCls !== !G.alive) { G.deadCls = !G.alive; document.body.classList.toggle('dead', !G.alive); }   // hides the aiming HUD for the death cam & deploy view
   const freeMouse = !input.isTouch && !input.locked && G.alive && document.activeElement !== hud.el.chatInput;
   const wantPause = freeMouse && G.menuOpen;
@@ -1731,7 +1745,12 @@ function updateVehiclesRender(renderTick, dt) {
     else { const tl = groundTilt(map, rv, [0, 0]); rv.pitch = tl[0]; rv.roll = tl[1]; }
     const fwdSpeed = -Math.sin(rv.yaw) * rv.vx - Math.cos(rv.yaw) * rv.vz;
     rv.speed = Math.hypot(rv.vx, rv.vz);
-    rv.wheel += fwdSpeed * dt / (rv.type === VT.TANK ? 0.3 : 0.42) * -1;
+    if (rv.type !== VT.HELI) updateSuspension(rv, fwdSpeed, dt);
+    const spin = fwdSpeed * dt / (rv.type === VT.TANK ? 0.3 : 0.42) * -1;
+    rv.wheel += spin;
+    // jeep handbrake locks the rear wheels dead (our own Space as driver; other jeeps when they slide hard)
+    rv.hb = rv.type === VT.JEEP && ((G.pred.veh === id && G.pred.seat === 0 && input.keys.has('Space')) || (rv.slip || 0) > 0.35);
+    rv.wheelRear = (rv.wheelRear ?? rv.wheel) + (rv.hb ? 0 : spin);
     const spinTarget = rv.alive && (rv.throttle > 0 || !rv.onGround || (rv.occ & 1)) ? 30 : 0;
     rv.rotorSpeed += (spinTarget - rv.rotorSpeed) * Math.min(1, dt * 0.6);
     rv.rotor += rv.rotorSpeed * dt;
@@ -1746,6 +1765,53 @@ function updateVehiclesRender(renderTick, dt) {
     const rv = G.vehicles.get(p.veh);
     p.exposed = rv ? VDEF[rv.type].seats[p.seat]?.exposed : false;
   }
+}
+
+// Visual suspension for ground vehicles: spring-damper pitch, roll and heave of the body, driven by acceleration
+// (squat / dive), cornering (body roll to the outside), bumps and landings (changes in vertical speed) and, for the
+// jeep, small knocks from rough ground that grow with speed. The jeep is soft and lightly damped (it bounces and
+// settles over a couple of cycles); the tank is stiff and well damped. Client-only: physics and netcode untouched.
+function updateSuspension(rv, fwdSpeed, dt) {
+  if (!dt) return;
+  const jeep = rv.type === VT.JEEP;
+  const S = rv.susp || (rv.susp = { p: 0, pv: 0, r: 0, rv: 0, h: 0, hv: 0, f: fwdSpeed, yaw: rv.yaw, y: rv.y, vy: 0 });
+  if (!rv.alive) { S.p = S.r = S.h = S.pv = S.rv = S.hv = 0; return; }
+  const w = jeep ? 8 : 13, z = jeep ? 0.24 : 0.7, K = w * w, C = 2 * z * w;
+  const aF = clamp((fwdSpeed - S.f) / dt, -40, 40); S.f = fwdSpeed;
+  const yawRate = wrapAngle(rv.yaw - S.yaw) / dt; S.yaw = rv.yaw;
+  const aL = clamp(fwdSpeed * yawRate, -40, 40);                       // yawRate > 0 = turning left
+  const vy = (rv.y - S.y) / dt; S.y = rv.y;
+  const vyS = S.vy + (vy - S.vy) * Math.min(1, dt * 14);                // smoothed: interpolation steps aren't bumps
+  const jolt = vyS - S.vy; S.vy = vyS;
+  if (rv.onGround) {
+    S.hv -= clamp(jolt, -5, 5) * (jeep ? 0.55 : 0.2);
+    S.pv -= clamp(jolt, -5, 5) * (jeep ? 0.05 : 0.015) * Math.sign(fwdSpeed || 1);   // the front meets the bump first
+    if (jeep && Math.abs(fwdSpeed) > 2.5 && Math.random() < dt * Math.abs(fwdSpeed) * 0.6) {   // rough ground
+      const q = Math.min(1, Math.abs(fwdSpeed) / 16);
+      S.hv += (Math.random() - 0.5) * 0.7 * q; S.pv += (Math.random() - 0.5) * 0.5 * q; S.rv += (Math.random() - 0.5) * 0.45 * q;
+    }
+  }
+  const pT = clamp(aF * (jeep ? 0.0065 : 0.0025), -0.09, 0.09);       // + nose up when accelerating
+  const rT = clamp(-aL * (jeep ? 0.0075 : 0.0025), -0.08, 0.08);      // lean to the outside of the turn
+  const n = Math.ceil(dt / 0.02), h = dt / n;                           // substeps keep the stiff spring stable
+  for (let i = 0; i < n; i++) {
+    S.pv += (K * (pT - S.p) - C * S.pv) * h; S.p += S.pv * h;
+    S.rv += (K * (rT - S.r) - C * S.rv) * h; S.r += S.rv * h;
+    S.hv += (K * (0 - S.h) - C * S.hv) * h; S.h += S.hv * h;
+  }
+  S.p = clamp(S.p, -0.12, 0.12); S.r = clamp(S.r, -0.1, 0.1); S.h = clamp(S.h, -0.14, 0.12);
+}
+
+// a dead body falls under gravity until it lands on a floor, a deck or the ground below where it died
+function fallingBody(o, dt) {
+  let B = o.body;
+  if (!B || B.x !== o.x || B.z !== o.z) {
+    const hit = map.raycast(o.x, o.y + 0.3, o.z, 0, -1, 0, 400, true);
+    B = o.body = { x: o.x, z: o.z, y: o.y, vy: 0, floor: o.y + 0.3 - hit.t };
+  }
+  if (B.y > B.floor) { B.vy -= 19 * dt; B.y = Math.max(B.floor, B.y + B.vy * dt); }
+  else B.y = B.floor;
+  return B.y;
 }
 
 // soldiers sitting in or standing at exposed seats
@@ -2074,6 +2140,23 @@ const dynRes = {
 };
 function adaptResolution(dt) { dynRes.update(dt); }
 
+// Browsers throttle pages to 30 fps in power-saving modes (Chrome's Energy Saver on battery, macOS Low Power Mode).
+// That shows as frames arriving at a steady ~33 ms while our own frame work takes a fraction of it: say so once,
+// rather than leaving the player to blame the graphics settings (lowering them can't help).
+const capWatch = { n: 0, hits: 0, work: 0, shown: false };
+function watchBrowserCap(dt, workMs) {
+  if (capWatch.shown || !G.inGame || settings.fpsCap === 30) return;
+  capWatch.n++; capWatch.work = capWatch.work * 0.95 + workMs * 0.05;
+  if (Math.abs(dt * 1000 - 33.33) < 1.2) capWatch.hits++;
+  if (capWatch.n < 240) return;
+  const steady = capWatch.hits / capWatch.n > 0.85, light = capWatch.work < 12;
+  capWatch.n = 0; capWatch.hits = 0;
+  if (steady && light) {
+    capWatch.shown = true;
+    hud.notice('FRAME RATE CAPPED AT 30 BY THE BROWSER · POWER SAVING / BATTERY MODE', '#f2c14e', 6, 1);
+  }
+}
+
 // ---- dev performance overlay (F3): frame/CPU/GPU timings per pass, draw calls, triangles, instance counts ----
 const perf = { on: false, el: null, acc: 0, frames: [], sim: 0, sub: 0 };
 function perfOverlay(dt, simMs, submitMs) {
@@ -2095,6 +2178,8 @@ function perfOverlay(dt, simMs, submitMs) {
     `${(1000 / avg).toFixed(0)} fps   avg ${avg.toFixed(1)} ms   p99 ${p99.toFixed(1)} ms   res ${Math.round(renderer.dynScale * 100)}%  ${renderer.qualityName}`,
     `CPU  game+build ${perf.sim.toFixed(2)} ms   render submit ${perf.sub.toFixed(2)} ms`,
     g.ext ? `GPU  ${gms.map(([k, v]) => `${k} ${v.toFixed(2)}`).join('  ')}   = ${gms.reduce((a, [, v]) => a + v, 0).toFixed(2)} ms${gms.reduce((a, [, v]) => a + v, 0) > avg * 1.2 ? '  (unreliable here: exceeds frame time)' : ''}` : 'GPU  timer queries unavailable in this browser',
+    renderer.syncProbe ? `GPU (synced) ${Object.entries(renderer.syncMs).map(([k, v]) => `${k} ${v.toFixed(2)}`).join('  ')}   = ${Object.values(renderer.syncMs).reduce((a, b) => a + b, 0).toFixed(2)} ms` : 'GPU (synced): BF.renderer.syncProbe = true',
+    capWatch.shown ? 'browser caps frames at 30 fps (power saving)' : '',
     `draws ${st.draws}   tris ${(st.tris / 1e6).toFixed(2)} M`,
     `tris/pass  ${Object.entries(renderer.passStats).filter(([, v]) => v.tris > 500).map(([k, v]) => `${k} ${(v.tris / 1e3).toFixed(0)}k`).join('  ')}   soldiers ${charFrame.rows}`,
     `static ${renderer.staticBoxes.count}  bags ${renderer.staticBags.count}  dyn ${dynN}  foliage ${trees}  particles ${fx.count}  lights ${renderer.numLights}`,
@@ -2130,7 +2215,7 @@ function handleUiKeys() {
   const escMenu = input.consume('Escape') && !input.locked && performance.now() - input.unlockedAt > 250;
   if ((input.consume('KeyP') || escMenu) && document.activeElement !== chat && G.alive && !input.isTouch) {
     if (G.menuOpen) { G.menuOpen = false; input.requestLock(); }
-    else { G.menuOpen = true; document.exitPointerLock?.(); }
+    else { G.menuOpen = true; G.menuAt = performance.now(); document.exitPointerLock?.(); }
   }
 }
 hud.el.chatInput.addEventListener('keydown', (e) => {

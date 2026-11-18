@@ -317,6 +317,7 @@ export function vmMuzzle(gunMat, weapon, out) {
 
 // ---------------- Vehicles ----------------
 const vRoot = mat4.create(), vTur = mat4.create(), vGun = mat4.create(), vPart = mat4.create(), vMg = mat4.create(), vSub = mat4.create();
+const vBody = mat4.create(), vSusp = mat4.create();
 const DARK = [0.07, 0.07, 0.065], TRACK = [0.1, 0.095, 0.085], RUBBER = [0.07, 0.07, 0.065], STEEL = [0.2, 0.2, 0.19], GLASSC = [0.1, 0.12, 0.14];
 const CAN = [0.18, 0.2, 0.14], ROPE = [0.3, 0.26, 0.18], CANVAS = [0.28, 0.26, 0.19];
 const LAMP = [3.5, 3.2, 2.6], TAIL = [3, 0.3, 0.2];
@@ -328,7 +329,16 @@ export function writeVehicle(w, v) {
   const paint = dead ? DARK : TEAM_PAINT[v.team] || TEAM_PAINT[0];
   const A = dead ? MAT.WRECK : MAT.ARMOR;
   const band = TEAM[v.team]?.band || TEAM[0].band;
-  mat4.compose(vRoot, v.x, v.y, v.z, v.yaw, v.pitch, v.roll, 1, 1, 1);
+  // suspension (client-side, visual): the tank rides it as a whole (stiff, small); the jeep's body sits on its springs
+  // while the wheels stay on the ground
+  const S = v.susp, tank = v.type === 0;
+  mat4.compose(vRoot, v.x, v.y + (tank && S ? S.h : 0), v.z, v.yaw, v.pitch + (tank && S ? S.p : 0), v.roll + (tank && S ? S.r : 0), 1, 1, 1);
+  if (v.type === 1 && S && !v.far) {
+    mat4.compose(vSusp, 0, 0.6 + S.h, 0, 0, S.p, S.r, 1, 1, 1);   // pivot about the axle line
+    mulInto(vBody, vRoot, vSusp);
+    mat4.compose(vSusp, 0, -0.6, 0, 0, 0, 0, 1, 1, 1);
+    mulInto(vBody, vBody, vSusp);
+  } else vBody.set(vRoot);
   if (MESH.tank_hull !== undefined) {
     if (v.type === 0) writeTankMesh(w, v, paint, A, band, dead);
     else if (v.type === 1) writeJeepMesh(w, v, paint, A, band, dead);
@@ -829,7 +839,7 @@ function writeTankMesh(w, v, paint, A, band, dead) {
 }
 
 function writeJeepMesh(w, v, paint, A, band, dead) {
-  const R = vRoot;
+  const R = vBody;   // everything but the wheels rides the springs
   const tyre = dead ? DARK : RUBBER, tyreM = dead ? A : MAT.RUBBER, metal = dead ? A : MAT.METAL;
   w.box(R, 0, 0.62, 0, 1.5, 0.22, 4.0, DARK, metal);                                 // ladder frame
   w.box(R, 0, 0, 0, 1, 1, 1, paint, A, MESH.jeep_body);
@@ -861,7 +871,7 @@ function writeJeepMesh(w, v, paint, A, band, dead) {
   if (!dead && v.lights) for (const sx of [-0.62, 0.62]) { joint(vSub, R, sx, 1.12, -2.3, 0, 0, 0); w.box(vSub, 0, 0, 0, 0.17, 0.17, 0.04, LAMP, MAT.EMISSIVE, CYL); }
   if (!dead) { w.box(R, -0.75, 1.0, 2.13, 0.15, 0.1, 0.03, TAIL, MAT.EMISSIVE); w.box(R, 0.75, 1.0, 2.13, 0.15, 0.1, 0.03, TAIL, MAT.EMISSIVE); }
   for (const [sx, sz] of [[-1, -1.38], [1, -1.38], [-1, 1.35], [1, 1.35]]) {
-    meshWheel(w, R, sx * 0.98, 0.43, sz, sz < 0 ? (v.steer || 0) : 0, v.wheel, 0.86, 0.34, tyre, tyreM, dead ? DARK : [0.22, 0.23, 0.18], metal, true);
+    meshWheel(w, vRoot, sx * 0.98, 0.43, sz, sz < 0 ? (v.steer || 0) : 0, sz > 0 ? (v.wheelRear ?? v.wheel) : v.wheel, 0.86, 0.34, tyre, tyreM, dead ? DARK : [0.22, 0.23, 0.18], metal, true);   // rear axle locks on the handbrake
   }
   seg(w, R, 0, 1.35, 0.95, 0, 2.05, 0.95, 0.05, 0.05, DARK, metal, CYL);
   joint(vMg, R, 0, 2.08, 0.95, (v.mgYaw ?? v.yaw) - v.yaw, v.mgPitch || 0, 0);

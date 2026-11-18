@@ -34,8 +34,9 @@ export class Input {
     this.isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
     this.touch = { move: null, look: null, mx: 0, mz: 0, fire: false, ads: false, jump: false, crouch: false, sprint: false };
     // aim mode: hold (default on desktop) or toggle (default on touch); the latch holds the toggled state
-    const ta = localStorage.getItem('bf.toggleAim');
-    this.toggleAim = ta === null ? this.isTouch : ta === '1';
+    // aim toggle is the default everywhere (new key: earlier builds saved "off" for every desktop player)
+    let ta = null; try { ta = localStorage.getItem('gl.toggleAim'); } catch { /* no storage */ }
+    this.toggleAim = ta === null ? true : ta === '1';
     this.adsLatch = false;
     this.unlockedAt = 0;
     this.gp = { mx: 0, mz: 0, buttons: 0 };
