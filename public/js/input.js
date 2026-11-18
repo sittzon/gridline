@@ -19,6 +19,10 @@ export class Input {
     this.pressed = new Set(); // edge-triggered actions consumed by game
     this.isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
     this.touch = { move: null, look: null, mx: 0, mz: 0, fire: false, ads: false, jump: false, crouch: false, sprint: false };
+    // aim mode: hold (default on desktop) or toggle (default on touch); the latch holds the toggled state
+    const ta = localStorage.getItem('bf.toggleAim');
+    this.toggleAim = ta === null ? this.isTouch : ta === '1';
+    this.adsLatch = false;
     this.gp = { mx: 0, mz: 0, buttons: 0 };
 
     addEventListener('keydown', (e) => {
@@ -37,7 +41,7 @@ export class Input {
       // lockBlocked (set by main): no capture while dead / on the deploy map, so the spawn map stays clickable
       if (!this.locked && !this.isTouch) { if (!this.lockBlocked?.()) this.requestLock(); return; }
       if (e.button === 0) this.mouse.l = true;
-      if (e.button === 2) this.mouse.r = true;
+      if (e.button === 2) { this.mouse.r = true; if (this.toggleAim) this.adsLatch = !this.adsLatch; }
     });
     addEventListener('mouseup', (e) => { if (e.button === 0) this.mouse.l = false; if (e.button === 2) this.mouse.r = false; });
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -49,7 +53,7 @@ export class Input {
     });
     document.addEventListener('pointerlockchange', () => {
       this.locked = document.pointerLockElement === canvas;
-      if (!this.locked) { this.mouse.l = this.mouse.r = false; }
+      if (!this.locked) { this.mouse.l = this.mouse.r = false; if (!this.isTouch) this.adsLatch = false; }
       this.onLockChange?.(this.locked);
     });
     if (this.isTouch) this.setupTouch(touchRoot);
@@ -74,10 +78,11 @@ export class Input {
     const btn = (sel, key) => {
       const el = root.querySelector(sel);
       if (!el) return;
-      el.addEventListener('touchstart', (e) => { e.preventDefault(); this.touch[key] = true; el.classList.add('down'); if (key === 'weapon') this.weapon ^= 1; if (key === 'crouch' && !this.inVehicle) this.crouchToggle = !this.crouchToggle; if (key === 'reload') this.pressed.add('KeyR'); if (key === 'grenade') this.pressed.add('KeyG'); if (key === 'ads') this.touch.adsToggle = !this.touch.adsToggle; this._trackFireLook(e, key); }, { passive: false });
+      el.addEventListener('touchstart', (e) => { e.preventDefault(); this.touch[key] = true; el.classList.add('down'); if (key === 'weapon') this.weapon ^= 1; if (key === 'crouch' && !this.inVehicle) this.crouchToggle = !this.crouchToggle; if (key === 'reload') this.pressed.add('KeyR'); if (key === 'grenade') this.pressed.add('KeyG'); if (key === 'ads' && this.toggleAim) this.adsLatch = !this.adsLatch; this._trackFireLook(e, key); }, { passive: false });
       const up = (e) => { e.preventDefault(); this.touch[key] = false; el.classList.remove('down'); };
       el.addEventListener('touchend', up); el.addEventListener('touchcancel', up);
     };
+    this.adsBtn = root.querySelector('.b-ads');
     btn('.b-fire', 'fire'); btn('.b-ads', 'ads'); btn('.b-jump', 'jump'); btn('.b-crouch', 'crouch');
     btn('.b-reload', 'reload'); btn('.b-nade', 'grenade'); btn('.b-weapon', 'weapon'); btn('.b-use', 'use');
     const area = this.canvas;
@@ -160,7 +165,7 @@ export class Input {
       if (k.has('ShiftLeft') || k.has('ShiftRight')) buttons |= BTN.SPRINT;
       if (k.has('ControlLeft') || this.crouchToggle) buttons |= BTN.CROUCH;
       if (this.mouse.l && this.locked) buttons |= BTN.FIRE;
-      if (this.mouse.r && this.locked) buttons |= BTN.ADS;
+      if (this.toggleAim ? this.adsLatch : this.mouse.r && this.locked) buttons |= BTN.ADS;
       if (k.has('KeyR')) buttons |= BTN.RELOAD;
       if (k.has('KeyG')) buttons |= BTN.GRENADE;
       if (k.has('KeyE')) buttons |= BTN.USE;
@@ -170,7 +175,7 @@ export class Input {
       const t = this.touch;
       if (t.move) { mx = t.mx; mz = t.mz; if (t.sprint) buttons |= BTN.SPRINT; }
       if (t.fire) buttons |= BTN.FIRE;
-      if (t.adsToggle) buttons |= BTN.ADS;
+      if (!this.toggleAim && t.ads) buttons |= BTN.ADS;
       if (t.jump) buttons |= BTN.JUMP;
       if (t.reload) buttons |= BTN.RELOAD;
       if (t.grenade) buttons |= BTN.GRENADE;
@@ -181,6 +186,7 @@ export class Input {
       buttons |= this.gp.buttons;
       if (buttons & BTN.CROUCH) this.crouchToggle = this.crouchToggle && !(buttons & BTN.JUMP);
     }
+    if (this.adsBtn) this.adsBtn.classList.toggle('latched', this.toggleAim && this.adsLatch);
     const l = Math.hypot(mx, mz);
     if (l > 1) { mx /= l; mz /= l; }
     return { mx, mz, buttons };

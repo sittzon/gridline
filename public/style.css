@@ -136,6 +136,7 @@ body:has(#menu:not([hidden])) #touch, body:has(#deploy:not([hidden])) #touch { d
 #touch .knob { position: absolute; left: 35px; top: 35px; width: 50px; height: 50px; border-radius: 50%; background: rgba(255, 255, 255, .35); }
 #touch button { position: fixed; width: 62px; height: 62px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, .3); background: rgba(0, 0, 0, .25); color: #fff; font-size: 12px; font-weight: 700; letter-spacing: .05em; touch-action: none; }
 #touch button.down { background: rgba(242, 193, 78, .45); }
+#touch button.latched { background: rgba(242, 193, 78, .3); border-color: rgba(242, 193, 78, .9); }
 #touch .b-fire { right: calc(40px + var(--safe-r)); bottom: calc(110px + var(--safe-b)); width: 86px; height: 86px; font-size: 14px; }
 #touch .b-ads { right: calc(140px + var(--safe-r)); bottom: calc(150px + var(--safe-b)); }
 #touch .b-jump { right: calc(40px + var(--safe-r)); bottom: calc(24px + var(--safe-b)); }

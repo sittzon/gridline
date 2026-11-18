@@ -1048,6 +1048,7 @@ uniform float uFlash;
 uniform float uUnderwater;
 uniform float uRainLens;
 uniform float uNight;
+uniform float uFade;   // 0..1 fade to black (vehicle enter/exit)
 out vec4 o;
 vec3 aces(vec3 x){ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
 float h(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * .1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
@@ -1099,5 +1100,6 @@ void main(){
   float gl = dot(c, vec3(0.33));
   float grain = (h(floor(gl_FragCoord.xy / 1.5) + fract(uTime * 7.0) * 113.0) - 0.5) * 0.7 + (h(gl_FragCoord.xy + fract(uTime) * 100.0) - 0.5) * 0.5;
   c += grain * (0.045 + uNight * 0.03) * (0.4 + 0.6 * gl * (1.0 - gl) * 4.0);
+  c *= 1.0 - clamp(uFade, 0.0, 1.0);
   o = vec4(c, 1.0);
 }`;

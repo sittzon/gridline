@@ -66,6 +66,7 @@ $('#sens').value = input.sens;
 $('#fov').value = settings.fov;
 $('#vol').value = settings.volume;
 $('#invert').checked = input.invertY;
+$('#toggleAim').checked = input.toggleAim;
 $('#fpsCap').value = String(settings.fpsCap);
 $('#resMode').value = settings.resMode;
 $('#botSkill').value = settings.botSkill;
@@ -73,7 +74,7 @@ const BOT_SKILL_NAMES = [[15, 'Recruit'], [35, 'Rookie'], [60, 'Regular'], [85, 
 function botSkillName(v) { return BOT_SKILL_NAMES.find(([max]) => v < max)[1]; }
 function showBotSkill(v, locked = false) { $('#botSkillLabel').textContent = `${botSkillName(v)} · ${v}%${locked ? ' (locked by server)' : ''}`; }
 showBotSkill(settings.botSkill);
-for (const id of ['quality', 'sens', 'fov', 'vol', 'invert', 'fpsCap', 'resMode']) $('#' + id).addEventListener('change', applySettings);
+for (const id of ['quality', 'sens', 'fov', 'vol', 'invert', 'toggleAim', 'fpsCap', 'resMode']) $('#' + id).addEventListener('change', applySettings);
 $('#botSkill').addEventListener('input', () => showBotSkill(Number($('#botSkill').value)));
 $('#botSkill').addEventListener('change', () => {
   settings.botSkill = Number($('#botSkill').value);
@@ -92,6 +93,8 @@ function applySettings() {
   localStorage.setItem('bf.fpsCap', settings.fpsCap); localStorage.setItem('bf.resMode', settings.resMode);
   dynRes.reset();
   input.sens = Number($('#sens').value); input.invertY = $('#invert').checked;
+  if (input.toggleAim !== $('#toggleAim').checked) { input.toggleAim = $('#toggleAim').checked; input.adsLatch = false; }
+  localStorage.setItem('bf.toggleAim', input.toggleAim ? '1' : '0');
   localStorage.setItem('bf.quality', settings.quality); localStorage.setItem('bf.fov', settings.fov); localStorage.setItem('bf.vol', settings.volume);
   localStorage.setItem('bf.sens', input.sens); localStorage.setItem('bf.invert', input.invertY ? '1' : '0');
   audio.setVolume(settings.volume);
@@ -348,6 +351,7 @@ function onSelfDeath() {
   G.deathCam = 0.0001;
   G.alive = false;
   input.inVehicle = false;
+  input.adsLatch = false;
   document.exitPointerLock?.();
   setTimeout(() => { if (!G.pred.alive && G.inGame) hud.showDeploy(true); }, 1600);
 }
@@ -779,6 +783,46 @@ function frame(now) {
   const fovBase = (settings.fov * Math.PI) / 180;
   let fov = lerp(fovBase, s.weapon === 0 ? fovBase * 0.62 : fovBase * 0.8, G.adsT) * (s.sprint ? 1.06 : 1);
   if (inVeh && VDEF[inVeh.type].seats[s.seat].cam === 'chin') fov = fovBase * 0.85;
+  // ---- entering / leaving a vehicle: the camera climbs in or out, then fades through black (~1 s, local only) ----
+  const camVeh = G.alive ? s.veh : -1;
+  if (G.camVehPrev === undefined) { G.camVehPrev = camVeh; G.camSeatPrev = s.seat; }
+  if (G.alive && G.camWasAlive) {
+    if (camVeh !== G.camVehPrev) {
+      if (camVeh >= 0) input.adsLatch = false;
+      if (camVeh >= 0 && G.camVehPrev < 0) G.camTrans = { kind: 'enter', t: 0, from: (G.camEye || eye).slice(), fromYaw: G.camYawPrev ?? yaw, fromPitch: G.camPitchPrev ?? pitch, veh: camVeh, seat: s.seat };
+      else if (camVeh < 0 && G.camVehPrev >= 0) G.camTrans = { kind: 'exit', t: 0, veh: G.camVehPrev, seat: G.camSeatPrev, from: (G.camEye || eye).slice(), fromYaw: G.camYawPrev ?? yaw, fromPitch: G.camPitchPrev ?? pitch };
+      else G.camTrans = { kind: 'fade', t: 0.5 };
+    } else if (camVeh >= 0 && s.seat !== G.camSeatPrev) G.camTrans = { kind: 'fade', t: 0.5 };   // seat switch: quick fade
+  }
+  G.camVehPrev = camVeh; G.camSeatPrev = s.seat; G.camWasAlive = G.alive;
+  let camFade = 0;
+  const CT = G.camTrans;
+  if (CT) {
+    CT.t += dt;
+    const DUR = 1.0, MOVE = 0.55, BLACK = 0.75;
+    if (CT.t >= DUR || !G.alive) G.camTrans = null;
+    else {
+      const OUT = 0.25; // exit: fade the vehicle view out first, then climb out while fading in
+      if (CT.kind === 'exit') camFade = CT.t < OUT ? CT.t / OUT : Math.max(0, 1 - (CT.t - OUT) / 0.25);
+      else camFade = CT.t < MOVE ? 0 : CT.t < BLACK ? (CT.t - MOVE) / (BLACK - MOVE) : 1 - (CT.t - BLACK) / (DUR - BLACK);
+      const rv = CT.kind === 'enter' && CT.t < BLACK || CT.kind === 'exit' ? G.vehicles.get(CT.veh) : null;
+      if (CT.kind === 'exit' && CT.t < OUT) { eye = CT.from.slice(); yaw = CT.fromYaw; pitch = CT.fromPitch; }  // hold the vehicle view
+      else if (rv) {
+        const seat = seatWorld(rv, CT.seat, [0, 0, 0]); seat[1] += 0.15;
+        const p = CT.kind === 'exit' ? Math.min(1, (CT.t - OUT) / (DUR - OUT)) : Math.min(1, CT.t / BLACK), e = p * p * (3 - 2 * p);
+        const enter = CT.kind === 'enter';
+        const a = enter ? CT.from : seat, b = enter ? seat : eye.slice();
+        const ya = enter ? CT.fromYaw : rv.yaw, yb = enter ? rv.yaw : input.yaw;
+        yaw = lerpAngle(ya, yb, e);
+        pitch = lerp(enter ? CT.fromPitch : -0.15, enter ? -0.2 : input.pitch, e);
+        // body sway while climbing: weight shifts side to side, a step-bob and a little roll, lifted over the sill
+        const sway = Math.sin(e * Math.PI * 3) * 0.07 * (1 - e * 0.4);
+        eye = [lerp(a[0], b[0], e) + Math.cos(yaw) * sway, lerp(a[1], b[1], e) + Math.sin(Math.PI * e) * (enter ? 0.25 : 0.35) - Math.abs(Math.sin(e * Math.PI * 4)) * 0.04, lerp(a[2], b[2], e) - Math.sin(yaw) * sway];
+        roll = Math.sin(e * Math.PI * 3) * 0.07;
+      }
+    }
+  }
+  if (!G.camTrans || G.camTrans.kind === 'fade') { G.camYawPrev = yaw; G.camPitchPrev = pitch; }
   if (window.BF?.camOverride) ({ pos: eye, yaw, pitch } = { ...window.BF.camOverride });
   G.camEye = eye;
   audio.setListener(eye[0], eye[1], eye[2], yaw);
@@ -818,7 +862,7 @@ function frame(now) {
 
   // ---- viewmodel ----
   vm.reset(); vmPartCount = 0;
-  if (G.alive && !inVeh && !window.BF?.camOverride) {
+  if (G.alive && !inVeh && !window.BF?.camOverride && !G.camTrans) {
     const W = WEAPONS[s.weapon];
     const reloadP = s.reload > 0 ? 1 - s.reload / W.reload : -1;
     G.vmGun = writeViewModel(vm, {
@@ -867,7 +911,7 @@ function frame(now) {
     parts: { data: fx.data, count: fx.count },
     lights: allLights, flags: flagUniform, benders, cloths: flagCloths,
     post: {
-      damage: G.damageFx * 0.8, aberration: G.aberr * 0.06 + G.damageFx * 0.02, flash: G.flash, underwater,
+      fade: camFade, damage: G.damageFx * 0.8, aberration: G.aberr * 0.06 + G.damageFx * 0.02, flash: G.flash, underwater,
       health: G.alive ? G.health / 100 : G.deathCam ? 0 : 1, rainLens: outside && pitch > -0.3 ? G.env.rain : 0,
     },
   });
