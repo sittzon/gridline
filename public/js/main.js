@@ -1,5 +1,5 @@
 // Battlefold client entry point.
-import { Renderer, MAT, BOX_STRIDE } from './renderer.js';
+import { Renderer, MAT, BOX_STRIDE, SHAPE } from './renderer.js';
 import { Effects } from './particles.js';
 import { loadMeshes } from './meshes.js';
 import { ShapeWriter, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle } from './models.js';
@@ -57,7 +57,7 @@ const settings = {
   volume: Number(localStorage.getItem('bf.vol') ?? 0.8),
   fpsCap: Number(localStorage.getItem('bf.fpsCap') ?? 60),
   resMode: localStorage.getItem('bf.resMode') || 'auto',
-  botSkill: Number(localStorage.getItem('bf.botSkill') ?? 50),
+  botSkill: Number(localStorage.getItem('bf.botSkill') ?? 25),
   botSkillDirty: false,
 };
 $('#name').value = settings.name;
@@ -236,10 +236,6 @@ function buildExtraStatic() {
   const m = mat4.create();
   extraStatic = [];
   const add = (x, y, z, sx, sy, sz, col, mat) => { const a = new Float32Array(BOX_STRIDE); mat4.compose(m, x, y, z, 0, 0, 0, sx, sy, sz); a.set(m); a.set([...col, mat], 16); extraStatic.push(a); };
-  for (const f of map.flags) {
-    add(f.x, f.y + 4, f.z, 0.12, 8, 0.12, [0.6, 0.6, 0.62], MAT.METAL);
-    add(f.x, f.y + 0.15, f.z, 1.6, 0.3, 1.6, [0.5, 0.5, 0.48], MAT.CONCRETE);
-  }
   for (const l of map.lamps) {
     if (!map.alive[l.boxId]) continue;
     add(l.x, l.y + 2.1, l.z, 0.14, 4.2, 0.14, [0.12, 0.12, 0.12], MAT.METAL);
@@ -774,7 +770,7 @@ function frame(now) {
   if (G.alive && !inVeh) {
     eye[1] += -Math.abs(Math.cos(G.bob)) * 0.03 * G.bobAmt * (1 - G.adsT);
     // local-only head sway: the weight shifts from foot to foot (one cycle per two steps), stronger when sprinting
-    const k = G.bobAmt * (1 + G.sprintT * 1.4) * (1 - G.adsT * 0.85), side = Math.sin(G.bob);
+    const k = G.bobAmt * (1 + G.sprintT * 1.0) * (1 - G.adsT * 0.85), side = Math.sin(G.bob);
     const lat = side * 0.02 * k;
     eye[0] += Math.cos(yaw) * lat; eye[2] -= Math.sin(yaw) * lat;
     roll += side * 0.009 * k;
@@ -869,7 +865,7 @@ function frame(now) {
     dyn, vm,
     vmParts: { data: VM_PARTS, count: vmPartCount },
     parts: { data: fx.data, count: fx.count },
-    lights: allLights, flags: flagUniform, benders,
+    lights: allLights, flags: flagUniform, benders, cloths: flagCloths,
     post: {
       damage: G.damageFx * 0.8, aberration: G.aberr * 0.06 + G.damageFx * 0.02, flash: G.flash, underwater,
       health: G.alive ? G.health / 100 : G.deathCam ? 0 : 1, rainLens: outside && pitch > -0.3 ? G.env.rain : 0,
@@ -892,7 +888,10 @@ function frame(now) {
   const vehList = [...G.vehicles.values()];
   hud.drawOverlay({ ...G, map, pos: eye, yaw, others, grenades, dt, vehiclesList: vehList, aimMarker: inVeh ? aimMarker(inVeh) : null }, renderer);
   hud.drawMinimap({ ...G, map, pos: eye, yaw, others, vehiclesList: vehList });
-  if (!hud.el.deploy.hidden) hud.drawDeploy({ ...G, map, others });
+  if (!hud.el.deploy.hidden) {
+    hud.drawDeploy({ ...G, map, others });
+    if (document.pointerLockElement && !G.deployRequested) document.exitPointerLock?.(); // a capture that completed late (e.g. clicked while dying)
+  }
   hud.roundEnd(G.phase === 1 ? G.winner : -1, G.team, G.phaseTimer);
   const wantPause = !input.isTouch && !input.locked && G.alive && document.activeElement !== hud.el.chatInput;
   if (pauseEl.hidden === wantPause) { pauseEl.hidden = !wantPause; placeSettings(wantPause); }
@@ -952,7 +951,7 @@ function renderMenu(dt) {
   renderer.render({
     time: G.time, dt, env: G.env, cam: { pos: eye, yaw, pitch, roll: 0, fov: 1.0 },
     dyn, vm: { buckets: [] }, vmParts: { data: VM_PARTS, count: 0 },
-    parts: { data: fx.data, count: fx.count }, lights: fx.lights.slice(-12), flags: flagUniform, benders,
+    parts: { data: fx.data, count: fx.count }, lights: fx.lights.slice(-12), flags: flagUniform, benders, cloths: flagCloths,
     post: { damage: 0, aberration: 0, flash: 0, health: 1, underwater: false },
   });
 }
@@ -1085,11 +1084,20 @@ function writeVehicles(dt, night, lights) {
     if (dist < 160 && (rv.occ || rv.rotorSpeed > 2)) audio.engine(rv.id, rv.type, [rv.x, rv.y + 1, rv.z], rv.type === VT.HELI ? (rv.rotorSpeed > 10 ? 1 : 0) : rv.throttle, rv.speed, G.frame, rv.rotorSpeed);
     // headlights / searchlight
     if (rv.lights) {
-      const fx_ = -Math.sin(rv.yaw), fz = -Math.cos(rv.yaw);
-      const p = toWorld(rv.x, rv.y, rv.z, rv.yaw, 0, rv.type === VT.HELI ? 0.8 : 1.15, rv.type === VT.TANK ? 3.4 : rv.type === VT.JEEP ? 2.3 : 3.6, [0, 0, 0]);
-      const dir = rv.type === VT.HELI ? [fx_ * 0.6, -0.8, fz * 0.6] : [fx_, -0.12, fz];
-      const l = Math.hypot(...dir);
-      lights.push({ x: p[0], y: p[1], z: p[2], r: rv.type === VT.HELI ? 70 : 45, cr: 1, cg: 0.93, cb: 0.8, i: 5, dir: dir.map((c) => c / l), cos: rv.type === VT.HELI ? 0.9 : 0.8 });
+      const fx_ = -Math.sin(rv.yaw), fz = -Math.cos(rv.yaw), rx = Math.cos(rv.yaw), rz = -Math.sin(rv.yaw);
+      if (rv.type === VT.HELI) {
+        const p = toWorld(rv.x, rv.y, rv.z, rv.yaw, 0, 0.8, 3.6, [0, 0, 0]);
+        const dir = [fx_ * 0.6, -0.8, fz * 0.6], l = Math.hypot(...dir);
+        lights.push({ x: p[0], y: p[1], z: p[2], r: 70, cr: 1, cg: 0.93, cb: 0.8, i: 5, dir: dir.map((c) => c / l), cos: 0.9 });
+      } else {
+        // one cone per headlamp (positions match the vehicle models), toed out slightly
+        const [side, up, fwd] = rv.type === VT.TANK ? [1.25, 1.28, 3.3] : [0.62, 1.12, 2.32];
+        for (const sd of [-1, 1]) {
+          const p = toWorld(rv.x, rv.y, rv.z, rv.yaw, side * sd, up, fwd, [0, 0, 0]);
+          const dir = [fx_ + rx * sd * 0.08, -0.12, fz + rz * sd * 0.08], l = Math.hypot(...dir);
+          lights.push({ x: p[0], y: p[1], z: p[2], r: 45, cr: 1, cg: 0.93, cb: 0.8, i: 3.2, dir: dir.map((c) => c / l), cos: 0.84 });
+        }
+      }
     }
     // ground interaction: tracks, spray, exhaust, downwash
     if (D.ground && rv.onGround) {
@@ -1153,20 +1161,28 @@ function writeProjectiles(dt) {
 }
 
 // flags stream downwind; taut in strong wind, lazily waving in calm air
+// capture-point flags: steel pole, plinth and halyard as instances; the cloth is drawn by the renderer
+const flagCloths = [];
+const FLAG_COL = [[0.2, 0.3, 0.48], [0.58, 0.27, 0.12], [0.7, 0.68, 0.62]];
 function writeFlags() {
   const wd = G.env.windDir, ws = G.env.windSpeed;
-  const wx = Math.cos(wd), wz = Math.sin(wd), yaw = Math.atan2(-wz, wx);
-  const amp = 0.28 - Math.min(0.2, ws * 0.012), droop = Math.max(0, 0.5 - ws * 0.06);
+  const wx = Math.cos(wd), wz = Math.sin(wd);
+  flagCloths.length = 0;
   map.flags.forEach((f, i) => {
     const st = G.flags[i];
-    const col = st.owner === 0 ? [0.15, 0.42, 0.95] : st.owner === 1 ? [0.95, 0.38, 0.1] : [0.85, 0.85, 0.85];
     const hgt = st.owner >= 0 ? 4 + Math.abs(st.cap) * 3.4 : 4 + (1 - Math.abs(st.cap)) * 3.4;
-    for (let s = 0; s < 4; s++) {
-      const along = 0.27 + s * 0.42;
-      const wave = Math.sin(G.time * (3 + ws * 0.5) - s * 0.9) * amp * s;
-      mat4.compose(tmpM, f.x + wx * along - wz * wave, f.y + hgt - droop * s * 0.25, f.z + wz * along + wx * wave, yaw + wave * 0.6, 0, -droop * 0.3, 0.43, 1.1, 0.03);
-      dyn.raw(tmpM, col, MAT.CLOTH);
-    }
+    const top = f.y + hgt + 0.55;
+    // plinth & pole
+    mat4.compose(tmpM, f.x, f.y + 0.12, f.z, 0, -Math.PI / 2, 0, 1, 1, 1);
+    dyn.box(tmpM, 0, 0, 0, 1.7, 1.7, 0.3, [0.42, 0.41, 0.38], MAT.CONCRETE, SHAPE.CYL);
+    dyn.box(tmpM, 0, 0, 0.25, 0.9, 0.9, 0.25, [0.38, 0.37, 0.35], MAT.CONCRETE, SHAPE.CYL);
+    dyn.box(tmpM, 0, 0, 4.35, 0.13, 0.13, 8.2, [0.5, 0.5, 0.5], MAT.METAL, SHAPE.CYL, 0.35, 0.35);
+    dyn.box(tmpM, 0, 0, 8.5, 0.2, 0.2, 0.2, [0.55, 0.47, 0.25], MAT.METAL, SHAPE.SPH);           // finial
+    dyn.box(tmpM, 0.09, 0, 1.3, 0.04, 0.12, 0.04, [0.2, 0.2, 0.2], MAT.METAL);                     // cleat
+    // halyard: from the cleat up the pole, past the flag to the top
+    mat4.compose(tmpM, f.x + 0.07, f.y + 4.4, f.z, 0, 0, 0, 1, 1, 1);
+    dyn.box(tmpM, 0, 0, 0, 0.012, 8.1, 0.012, [0.75, 0.72, 0.65], MAT.CLOTH);
+    flagCloths.push({ x: f.x + wx * 0.07, y: top, z: f.z + wz * 0.07, dir: [wx, wz], wind: ws, col: FLAG_COL[st.owner >= 0 ? st.owner : 2], emblem: st.owner >= 0 ? st.owner + 1 : 0, phase: i * 1.7 });
   });
 }
 
@@ -1302,6 +1318,7 @@ $('#teamSwitch').addEventListener('click', () => net.sendTeam(1 - G.team));
 input.onLockChange = (locked) => { input.enabled = locked || input.isTouch; };
 const pauseEl = $('#pause');
 $('#resume').addEventListener('click', () => input.requestLock());
+input.lockBlocked = () => G.inGame && !G.deployRequested && (!G.alive || !hud.el.deploy.hidden);
 $('#leave').addEventListener('click', () => location.reload());
 if (input.isTouch) input.enabled = true;
 

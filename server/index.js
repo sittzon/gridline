@@ -27,7 +27,7 @@ const game = new Game({
   dayMinutes: Number(env.DAY_MINUTES ?? 24),
   startHour: Number(env.START_HOUR ?? 15.5),
   weather: env.WEATHER || 'dynamic',
-  botDifficulty: Number(env.BOT_DIFFICULTY ?? 50) / 100,
+  botDifficulty: Number(env.BOT_DIFFICULTY ?? 25) / 100,
   lockBotDifficulty: env.LOCK_BOT_DIFFICULTY === '1',
   log,
 });

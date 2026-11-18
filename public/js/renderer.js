@@ -210,7 +210,7 @@ function foliageGeometry(type, seed = 1, lod = 0) {
   return new Float32Array(out);
 }
 
-// grass clump: curved, tapering blades. vertex = pos3 + (u across blade -1..1, t along blade 0..1, side dir xz)
+// grass clump: curved, tapering blades. vertex = pos3 + (u across blade -1..1, t along blade 0..1, side dir xz) + half-width
 function grassGeometry({ blades = 4, spread = 0.09, wMin = 0.03, wMax = 0.05, segs = 2, hMin = 0.75, hMax = 1.0, lean = [0.04, 0.12], seed = 3 } = {}) {
   let s = seed * 9301 + 49297;
   const rnd = () => { s = (s * 9301 + 49297) % 233280; return s / 233280; };
@@ -223,9 +223,9 @@ function grassGeometry({ blades = 4, spread = 0.09, wMin = 0.03, wMax = 0.05, se
     const h = hMin + rnd() * (hMax - hMin), w = wMin + rnd() * (wMax - wMin);
     const row = (t) => {
       const cx = ox + lx * ln * t * t * h, cz = oz + lz * ln * t * t * h, hw = w * (1 - t * 0.8);
-      return [[cx - sx * hw, t * h, cz - sz * hw, -1, t, sx, sz], [cx + sx * hw, t * h, cz + sz * hw, 1, t, sx, sz]];
+      return [[cx - sx * hw, t * h, cz - sz * hw, -1, t, sx, sz, hw], [cx + sx * hw, t * h, cz + sz * hw, 1, t, sx, sz, hw]];
     };
-    const tip = [ox + lx * ln * h, h, oz + lz * ln * h, 0, 1, sx, sz];
+    const tip = [ox + lx * ln * h, h, oz + lz * ln * h, 0, 1, sx, sz, 0];
     for (let k = 0; k < segs; k++) {
       const [a0, a1] = row(k / segs);
       if (k === segs - 1) { v.push(...a0, ...a1, ...tip); continue; }
@@ -325,6 +325,8 @@ export class Renderer {
       down: new Program(gl, SH.FS_TRI_VS, SH.DOWN_FS),
       up: new Program(gl, SH.FS_TRI_VS, SH.UP_FS),
       comp: new Program(gl, SH.FS_TRI_VS, SH.COMPOSITE_FS),
+      flag: new Program(gl, SH.FLAG_VS, SH.FLAG_FS),
+      flagD: new Program(gl, SH.FLAG_VS, SH.FLAG_FS, SHADOW),
     };
     this.buildGeometry();
     this.bakeLeafAtlas();
@@ -424,7 +426,7 @@ export class Renderer {
     this.falling = new Set();
 
     // far field: sparse 4-blade tufts every 0.5 m; near field: dense clumps of thin strands every 0.17 m
-    const mkGrass = (geo) => { const o = { vao: mkVAO(), verts: geo.length / 7 }; buf(geo); attr(0, 3, 28, 0); attr(1, 4, 28, 12); gl.bindVertexArray(null); return o; };
+    const mkGrass = (geo) => { const o = { vao: mkVAO(), verts: geo.length / 8 }; buf(geo); attr(0, 3, 32, 0); attr(1, 4, 32, 12); attr(2, 1, 32, 28); gl.bindVertexArray(null); return o; };
     this.grass = mkGrass(grassGeometry({ blades: 4, spread: 0.1, wMin: 0.035, wMax: 0.05, segs: 2 }));
     this.grassNear = mkGrass(grassGeometry({ blades: 14, spread: 0.11, wMin: 0.007, wMax: 0.016, segs: 3, hMin: 0.45, hMax: 1.05, lean: [0.05, 0.3], seed: 11 }));
 
@@ -437,6 +439,16 @@ export class Renderer {
     this.water = { vao: mkVAO(), count: wv.length / 3 };
     buf(new Float32Array(wv)); attr(0, 3, 12, 0);
     gl.bindVertexArray(null);
+
+    // flag cloth: 28 x 14 grid of (u, v)
+    { const NU = 28, NV = 14, fv = [];
+      for (let j = 0; j < NV; j++) for (let i = 0; i < NU; i++) {
+        const u0 = i / NU, u1 = (i + 1) / NU, v0 = j / NV, v1 = (j + 1) / NV;
+        fv.push(u0, v0, u0, v1, u1, v0, u1, v0, u0, v1, u1, v1);
+      }
+      this.flagCloth = { vao: mkVAO(), count: fv.length / 2 };
+      buf(new Float32Array(fv)); attr(0, 2, 8, 0);
+      gl.bindVertexArray(null); }
 
     this.fsTri = mkVAO();
     buf(new Float32Array([-1, -1, 3, -1, -1, 3])); attr(0, 2, 8, 0);
@@ -737,6 +749,18 @@ export class Renderer {
     this.stats.draws++; this.stats.tris += (target.idxCount / 3) * target.count;
   }
   drawShapes(p, list) { for (const t of list) this.drawBoxes(p, t); }
+  // f.cloths: [{ x, y, z (top of flag at pole), dir: [x, z], wind, col, emblem, phase }]
+  drawFlagCloths(p, cloths) {
+    if (!cloths || !cloths.length) return;
+    const gl = this.gl;
+    gl.bindVertexArray(this.flagCloth.vao);
+    p.v2('uSize', 1.9, 1.15).f('uTime', this.time);
+    for (const c of cloths) {
+      p.v3('uAnchor', [c.x, c.y, c.z]).v2('uDir', c.dir[0], c.dir[1]).f('uFlagWind', c.wind).f('uPhase', c.phase).v3('uFlagCol', c.col).i('uEmblem', c.emblem);
+      gl.drawArrays(gl.TRIANGLES, 0, this.flagCloth.count);
+      this.stats.draws++;
+    }
+  }
 
   // frustum planes from viewProj (Gribb-Hartmann), normalized
   extractPlanes(m) {
@@ -875,6 +899,8 @@ export class Renderer {
     this.drawBoxes(P.boxD, this.staticBoxes);
     this.drawShapes(P.boxD, this.dynShapes);
     gl.disable(gl.CULL_FACE);
+    P.flagD.use().m4('uViewProj', this.lightVP);
+    this.drawFlagCloths(P.flagD, f.cloths);
     this.cullFoliage('shadow', cx, cz, R * 1.1);
     P.treeD.use().m4('uViewProj', this.lightVP).f('uTime', this.time).v4('uWind', E.wind).f('uWet', E.wet);
     this.drawFoliage(P.treeD);
@@ -902,6 +928,8 @@ export class Renderer {
     this.drawShapes(P.box, this.dynShapes);
 
     gl.disable(gl.CULL_FACE);
+    P.flag.use(); this.setCommon(P.flag, this.viewProj);
+    this.drawFlagCloths(P.flag, f.cloths);
     this.cullFoliage('main');
     if (this.samples > 1) gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE);
     P.tree.use(); this.setCommon(P.tree, this.viewProj);
@@ -913,6 +941,10 @@ export class Renderer {
       P.grass.use(); this.setCommon(P.grass, this.viewProj);
       gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.heightTex);
       gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, this.fxTex);
+      // anti-aliasing: blades thinner than ~1 px are widened and fade by coverage (alpha-to-coverage under MSAA)
+      const aa = this.samples > 1;
+      P.grass.f('uPxScale', 2 * Math.tan(cam.fov / 2) / this.h).f('uAAWiden', aa ? 1 : 0);
+      if (aa) gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE);
       P.grass.i('uHeight', 1).i('uGroundFx', 2).f('uMapSize', MAP_SIZE).f('uHeightRes', MAP_RES).i('uGridN', n).f('uSpacing', 0.5).f('uNear', 0);
       gl.uniform4fv(P.grass.u('uFlags[0]'), f.flags);
       gl.uniform4fv(P.grass.u('uBenders[0]'), this.benders);
@@ -926,6 +958,7 @@ export class Renderer {
         gl.drawArraysInstanced(gl.TRIANGLES, 0, this.grassNear.verts, nn * nn);
         this.stats.draws++; this.stats.tris += (this.grassNear.verts / 3) * nn * nn;
       }
+      gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
     }
 
     P.sky.use(); this.setCommon(P.sky, this.viewProj); P.sky.m4('uInvViewProj', this.invViewProj).v3('uMoonDir', E.moon);

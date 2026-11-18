@@ -317,7 +317,8 @@ export class Hud {
   }
 
   // ------- deploy screen -------
-  showDeploy(on) { this.el.deploy.hidden = !on; }
+  // release the mouse so the spawn map can be clicked (the deploy button re-captures it)
+  showDeploy(on) { this.el.deploy.hidden = !on; if (on && document.pointerLockElement) document.exitPointerLock?.(); }
   drawDeploy(g) {
     const cv = this.el.deployMap, ctx = this.deployCtx, S = cv.width;
     if (!this.mapImg) return;

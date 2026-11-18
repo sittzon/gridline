@@ -458,6 +458,9 @@ void main(){
 export const GRASS_VS = /* glsl */ `
 layout(location=0) in vec3 aPos;
 layout(location=1) in vec4 aBlade;  // u across blade, t along blade, width direction xz
+layout(location=2) in float aHW;    // blade half-width at this vertex (m)
+uniform float uPxScale;  // world size of one pixel per metre of distance
+uniform float uAAWiden;  // 1 = widen sub-pixel blades and output coverage as alpha
 uniform mat4 uViewProj;
 uniform vec3 uCamPos;
 uniform float uTime;
@@ -472,7 +475,7 @@ uniform vec4 uFlags[5];
 uniform vec4 uWind;
 uniform vec4 uBenders[4]; // x, z, radius, strength (helicopter downwash, vehicles)
 // centroid: with MSAA, sub-pixel blades would otherwise extrapolate these far outside the triangle
-centroid out vec3 vWorld; centroid out float vH; out float vShade; out float vFlower; centroid out vec3 vN; out vec3 vSide; centroid out float vU; out float vDry;
+centroid out vec3 vWorld; centroid out float vH; out float vShade; out float vFlower; centroid out vec3 vN; out vec3 vSide; centroid out float vU; out float vDry; centroid out float vCov;
 ${NOISE}
 void main(){
   int id = gl_InstanceID;
@@ -496,7 +499,15 @@ void main(){
   float c = cos(ang), s = sin(ang);
   vec3 p = aPos;
   p.xz = mat2(c, -s, s, c) * p.xz;
-  p *= vec3(1.0, 0.8 * (0.6 + r2 * 0.8), 1.0) * vec3(uNear > 0.5 ? 1.0 : scale, scale, uNear > 0.5 ? 1.0 : scale);
+  float sxz = uNear > 0.5 ? 1.0 : scale;
+  p *= vec3(1.0, 0.8 * (0.6 + r2 * 0.8), 1.0) * vec3(sxz, scale, sxz);
+  // keep every blade at least ~1.1 px wide; the extra width is faded out via alpha-to-coverage
+  float hwW = aHW * sxz;
+  float px = distance(vec3(pos.x, h + p.y, pos.y), uCamPos) * uPxScale;
+  float widen = uAAWiden > 0.5 && hwW > 0.0 ? clamp(0.55 * px / hwW, 1.0, 6.0) : 1.0;
+  vec2 sideR = mat2(c, -s, s, c) * aBlade.zw;
+  p.xz += sideR * aBlade.x * hwW * (widen - 1.0);
+  vCov = 1.0 / widen;
   // wind bends blades downwind with rolling gust waves
   float t = aBlade.y;
   float wave = sin(dot(pos, uWind.xy) * 0.25 - uTime * (1.5 + uWind.z * 0.2)) * 0.5 + 0.5;
@@ -523,7 +534,7 @@ void main(){
 
 export const GRASS_FS = /* glsl */ `
 ${COMMON}
-centroid in vec3 vWorld; centroid in float vH; in float vShade; in float vFlower; centroid in vec3 vN; in vec3 vSide; centroid in float vU; in float vDry;
+centroid in vec3 vWorld; centroid in float vH; in float vShade; in float vFlower; centroid in vec3 vN; in vec3 vSide; centroid in float vU; in float vDry; centroid in float vCov;
 out vec4 outColor;
 void main(){
   float vHc = clamp(vH, 0.0, 1.0), vUc = clamp(vU, -1.0, 1.0);
@@ -548,7 +559,7 @@ void main(){
   // light through the blades when backlit
   col += min(base * uSunColor * pow(max(dot(-v, uSunDir), 0.0), 6.0) * vHc * sh * 0.5, vec3(0.35));
   col = min(col, vec3(0.75));   // thin blades flicker in/out of sunlight: never let one spike into bloom
-  outColor = vec4(fog(col, vWorld), 1.0);
+  outColor = vec4(fog(col, vWorld), clamp(vCov, 0.0, 1.0));
 }`;
 
 // ---------------- Water ----------------
@@ -891,6 +902,79 @@ void main(){
   vec2 g = vec2(h0 - hx, h0 - hz) * 22.0;
   vec3 n = normalize(vec3(g.x, 1.0, g.y));
   o = vec4(n.x * 0.5 + 0.5, n.z * 0.5 + 0.5, clamp(tone, 0., 1.), sm);
+}`;
+
+// ---------------- Capture-point flags: wind-driven cloth ----------------
+export const FLAG_VS = /* glsl */ `
+layout(location=0) in vec2 aUV;   // u along the flag (0 at the pole), v down (0 = top edge)
+uniform mat4 uViewProj;
+uniform vec3 uAnchor;  // top of the flag at the pole
+uniform vec2 uDir;     // downwind direction (xz)
+uniform vec2 uSize;    // length, height
+uniform float uFlagWind;   // m/s
+uniform float uPhase;
+uniform float uTime;
+out vec3 vWorld; out vec3 vNormal; out vec2 vUV;
+vec3 flagPos(vec2 uv){
+  float u = uv.x, v = uv.y;
+  float w = clamp((uFlagWind - 1.0) / 10.0, 0.0, 1.0);             // 0 = limp, 1 = flying
+  float t = uTime * (2.2 + uFlagWind * 0.5) + uPhase;
+  float wave = sin(u * 6.5 - t + v * 1.4) * 0.17 + sin(u * 13.0 - t * 1.8 + v * 2.6) * 0.05 + sin(u * 23.0 - t * 3.1) * 0.015 * w;
+  vec3 p = vec3(u * uSize.x * mix(0.7, 1.0, w), -v * uSize.y, wave * u * uSize.x * (0.45 + 0.35 * w));
+  // with little wind the free end droops and the flag hangs against the pole
+  p.y -= u * u * uSize.x * (1.0 - w) * 0.85;
+  p.x -= u * u * uSize.x * (1.0 - w) * 0.25;
+  return p;
+}
+void main(){
+  vec3 p = flagPos(aUV);
+  vec3 pu = flagPos(aUV + vec2(0.01, 0.0)), pv = flagPos(aUV + vec2(0.0, 0.01));
+  vec3 n = normalize(cross(pu - p, pv - p));
+  vec3 side = vec3(-uDir.y, 0.0, uDir.x);
+  vec3 dir = vec3(uDir.x, 0.0, uDir.y);
+  vWorld = uAnchor + dir * p.x + vec3(0.0, p.y, 0.0) + side * p.z;
+  vNormal = dir * n.x + vec3(0.0, n.y, 0.0) + side * n.z;
+  vUV = aUV;
+  gl_Position = uViewProj * vec4(vWorld, 1.0);
+}`;
+
+export const FLAG_FS = /* glsl */ `
+${COMMON}
+in vec3 vWorld; in vec3 vNormal; in vec2 vUV;
+uniform vec3 uFlagCol;
+uniform int uEmblem;   // 0 neutral, 1 north, 2 south
+uniform float uPhase;
+out vec4 outColor;
+void main(){
+  vec2 uv = vUV;
+  // frayed free end and a few bullet holes
+  float fray = 0.86 + 0.12 * vnoise(vec2(uv.y * 18.0, uPhase * 3.0)) - 0.04 * vnoise(vec2(uv.y * 60.0, uPhase));
+  if (uv.x > fray) discard;
+  vec2 hc = uv * vec2(9.0, 6.0); vec2 hid = floor(hc);
+  if (hash12(hid + uPhase * 7.0) > 0.93 && length(fract(hc) - 0.5 - (hash22(hid) - 0.5) * 0.4) < 0.12) discard;
+#ifdef SHADOW
+  outColor = vec4(1); return;
+#endif
+  vec3 alb = uFlagCol;
+  if (uEmblem == 1) {             // NORTH: dark lower band, pale diamond near the hoist
+    alb = mix(alb, alb * 0.45, step(0.68, uv.y));
+    vec2 d = abs(uv - vec2(0.3, 0.4)) * vec2(1.0, 1.6);
+    alb = mix(alb, vec3(0.78, 0.76, 0.7), step(d.x + d.y, 0.16));
+  } else if (uEmblem == 2) {      // SOUTH: hoist stripe and a dark disc
+    alb = mix(alb, vec3(0.75, 0.7, 0.6), step(uv.x, 0.12));
+    alb = mix(alb, alb * 0.35, step(length((uv - vec2(0.48, 0.5)) * vec2(1.6, 1.0)), 0.2));
+  } else {                        // neutral: off-white with a grey diagonal
+    alb = mix(alb, alb * 0.6, step(abs(uv.x * 0.6 - uv.y + 0.2), 0.08));
+  }
+  // weave, fading and grime toward the free end and lower edge
+  alb *= 0.88 + 0.12 * vnoise(uv * vec2(120.0, 80.0)) + 0.08 * vnoise(uv * 7.0 + uPhase);
+  alb = mix(alb, vec3(0.2, 0.17, 0.12), clamp(smoothstep(0.4, 1.0, uv.x) * 0.35 + smoothstep(0.5, 1.0, uv.y) * 0.25, 0.0, 0.6) * (0.6 + 0.4 * vnoise(uv * 5.0)));
+  vec3 n = normalize(gl_FrontFacing ? vNormal : -vNormal);
+  vec3 col = shade(alb, n, vWorld, 0.03, 8.0, 1.0);
+  // light through the cloth when backlit
+  vec3 v = normalize(uCamPos - vWorld);
+  col += alb * uSunColor * max(dot(-n, uSunDir), 0.0) * 0.35 * shadowAt(vWorld, n) * step(0.0, dot(n, v));
+  outColor = vec4(fog(col, vWorld), 1.0);
 }`;
 
 export const DEPTH_FS = /* glsl */ `out vec4 o; void main(){ o = vec4(1); }`;

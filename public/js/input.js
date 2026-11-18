@@ -34,7 +34,8 @@ export class Input {
     addEventListener('keyup', (e) => this.keys.delete(e.code));
     addEventListener('blur', () => { this.keys.clear(); this.mouse.l = this.mouse.r = false; });
     canvas.addEventListener('mousedown', (e) => {
-      if (!this.locked && !this.isTouch) { this.requestLock(); return; }
+      // lockBlocked (set by main): no capture while dead / on the deploy map, so the spawn map stays clickable
+      if (!this.locked && !this.isTouch) { if (!this.lockBlocked?.()) this.requestLock(); return; }
       if (e.button === 0) this.mouse.l = true;
       if (e.button === 2) this.mouse.r = true;
     });

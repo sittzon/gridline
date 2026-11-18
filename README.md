@@ -23,7 +23,7 @@ npm test                              # integration, prediction-determinism and 
 | `DAY_MINUTES` | 24 | Real-time minutes per full day/night cycle (`0` freezes time) |
 | `START_HOUR` | 15.5 | Time of day when the server boots |
 | `WEATHER` | dynamic | `dynamic` (fronts roll through), `clear`, `overcast`, `rain` or `storm` |
-| `BOT_DIFFICULTY` | 50 | Starting bot skill, 0–100 (reaction time, aim error, awareness). Players can change it from Settings |
+| `BOT_DIFFICULTY` | 25 | Starting bot skill, 0–100 (reaction time, aim error, awareness). Players can change it from Settings |
 | `LOCK_BOT_DIFFICULTY` | – | `1` = ignore difficulty changes from players |
 
 For TLS, put the container behind any reverse proxy (Caddy, Traefik, nginx) with WebSocket upgrade enabled on `/ws`. Service workers and installing the PWA require HTTPS, except on localhost.

@@ -44,7 +44,7 @@ class Player {
 }
 
 export class Game {
-  constructor({ seed = 1337, maxPlayers = MAX_PLAYERS, bots = 12, log = console.log, dayMinutes = 24, startHour = 15.5, weather = 'dynamic', botDifficulty = 0.5, lockBotDifficulty = false } = {}) {
+  constructor({ seed = 1337, maxPlayers = MAX_PLAYERS, bots = 12, log = console.log, dayMinutes = 24, startHour = 15.5, weather = 'dynamic', botDifficulty = 0.25, lockBotDifficulty = false } = {}) {
     this.seed = seed;
     this.maxPlayers = Math.min(maxPlayers, MAX_PLAYERS);
     this.botTarget = Math.min(bots, this.maxPlayers);
