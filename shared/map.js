@@ -90,6 +90,33 @@ export function createMap(seed = 1337) {
 
   const wallTints = [[0.78, 0.74, 0.66], [0.70, 0.66, 0.60], [0.82, 0.78, 0.70], [0.66, 0.62, 0.57], [0.74, 0.70, 0.62]];
 
+  // A curved sandbag wall: an arc of length L, radius R, its middle at (px, pz) bulging out along angle ang, with a
+  // gentle wobble. Collision is a chain of short boxes along the arc (ends step down); the renderer lays the bags
+  // along the true curve (bagWallPoint).
+  const bagWalls = [];
+  function bagWall(px, pz, y, ang, R, L, hp, seed, force = false) {
+    const w = { ox: px - Math.cos(ang) * R, oz: pz - Math.sin(ang) * R, y, R, a0: ang - L / (2 * R), L, wob: 0.08 + seed * 0.1, ph: seed * 40, segs: [] };
+    const pts = [];
+    for (let k = 0; k <= 8; k++) { const p = bagWallPoint(w, (k / 8) * L, 0); pts.push(p); }
+    const xs = pts.map((p) => p[0]), zs = pts.map((p) => p[1]);
+    const bb = [Math.min(...xs) - 0.4, Math.min(...zs) - 0.4, Math.max(...xs) + 0.4, Math.max(...zs) + 0.4];
+    if (!force && overlaps(bb[0], bb[1], bb[2], bb[3], 1)) return;
+    const n = Math.max(3, Math.round(L / 0.8)), sl = L / n;
+    for (let k = 0; k < n; k++) {
+      const courses = k === 0 || k === n - 1 ? 3 : k === 1 || k === n - 2 ? 4 : 5;
+      let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+      for (const t of [0, 0.5, 1]) for (const off of [-0.3, 0.3]) {
+        const [x, z] = bagWallPoint(w, (k + t) * sl, off);
+        x0 = Math.min(x0, x); z0 = Math.min(z0, z); x1 = Math.max(x1, x); z1 = Math.max(z1, z);
+      }
+      const id = addBox(x0, y, z0, x1, y + courses * 0.19, z1, KIND.SANDBAG, hp ? Math.round(hp * 1.6) : 0);
+      boxes[id].bagWall = bagWalls.length;
+      w.segs.push({ id, s0: k * sl, s1: (k + 1) * sl, courses });
+    }
+    bagWalls.push(w);
+    rects.push(bb);
+  }
+
   function makeBuilding(x0, z0, w, d, y0) {
     const bIdx = buildings.length;
     // per-building variety from its own stream, so the shared rng sequence (and the rest of the map) is unchanged
@@ -220,16 +247,10 @@ export function createMap(seed = 1337) {
       makeBuilding(x0, z0, w, d, f.y);
       placed++;
     }
-    // sandbag arcs
+    // sandbag arcs, curving round the flag
     for (let s = 0; s < 3; s++) {
-      const ang = rng() * Math.PI * 2, dist = 7 + rng() * 4;
-      const cx = f.x + Math.cos(ang) * dist, cz = f.z + Math.sin(ang) * dist;
-      const along = Math.abs(Math.cos(ang)) > Math.abs(Math.sin(ang)) ? 'z' : 'x';
-      const L = 3.5 + rng() * 2;
-      const r = along === 'x' ? [cx - L / 2, cz - 0.35, cx + L / 2, cz + 0.35] : [cx - 0.35, cz - L / 2, cx + 0.35, cz + L / 2];
-      if (overlaps(r[0], r[1], r[2], r[3], 1)) continue;
-      addBox(r[0], f.y, r[1], r[2], f.y + 0.95, r[3], KIND.SANDBAG, 220);
-      rects.push(r);
+      const ang = rng() * Math.PI * 2, dist = 7 + rng() * 4, L = 3.5 + rng() * 3, R = 3.5 + rng() * 6;
+      bagWall(f.x + Math.cos(ang) * dist, f.z + Math.sin(ang) * dist, f.y, ang, R, L, 70, rng());
     }
     // crates
     for (let c = 0; c < 7; c++) {
@@ -246,8 +267,7 @@ export function createMap(seed = 1337) {
   for (const h of hqs) {
     for (let s = 0; s < 4; s++) {
       const ang = (s / 4) * Math.PI * 2 + 0.4, dist = 12;
-      const cx = h.x + Math.cos(ang) * dist, cz = h.z + Math.sin(ang) * dist;
-      addBox(cx - 2, h.y, cz - 0.35, cx + 2, h.y + 1.0, cz + 0.35, KIND.SANDBAG, 0);
+      bagWall(h.x + Math.cos(ang) * dist, h.z + Math.sin(ang) * dist, h.y, ang, 9, 4.5, 0, (s + 1) * 0.173, true);
     }
   }
 
@@ -421,7 +441,7 @@ export function createMap(seed = 1337) {
 
   return {
     seed, size: MAP_SIZE, res: MAP_RES, cell: CELL, heights, origHeights: heights.slice(), heightAt, normalAt,
-    boxes, buildings, flags, hqs, trees, bushes, lamps, ammo, vehicleSpawns, alive, queryBoxes, raycast, visible, craters: [],
+    boxes, buildings, flags, hqs, trees, bushes, lamps, ammo, bagWalls, vehicleSpawns, alive, queryBoxes, raycast, visible, craters: [],
   };
 }
 
@@ -455,6 +475,12 @@ export function destroyBox(map, id, out) {
   map.alive[id] = 0;
   map.boxes[id].hp = 0;
   out.push(id);
+}
+
+// Point on a curved sandbag wall at arc length s, offset `off` metres outward: [x, z, tangentX, tangentZ]
+export function bagWallPoint(w, s, off) {
+  const th = w.a0 + s / w.R, r = w.R + w.wob * Math.sin(th * 7 + w.ph) + off;
+  return [w.ox + Math.cos(th) * r, w.oz + Math.sin(th) * r, -Math.sin(th), Math.cos(th)];
 }
 
 // ---------- Structural support ----------

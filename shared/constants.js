@@ -1,5 +1,5 @@
 // Game-wide constants shared by client and server.
-export const PROTOCOL_VERSION = 10; // 10: building variants (storeys, slabs, stairs, ruins)
+export const PROTOCOL_VERSION = 11; // 11: curved sandbag walls change map box ids
 export const TICK_RATE = 60;
 export const DT = 1 / TICK_RATE;
 export const SNAPSHOT_EVERY = 3; // ticks between snapshots -> 20 Hz

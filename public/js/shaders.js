@@ -125,6 +125,50 @@ uniform vec4 uFlags[5];
 uniform vec3 uTeamCol[3];
 uniform sampler2D uGroundFx;  // r: ruts/mud, g: scorch, b: churned earth
 uniform sampler2D uDetail;    // baked ground detail: rg normal, b tone, a stones
+uniform vec4 uPads[8];        // vehicle depots: x, z, yaw, type (0 tank, 1 jeep: asphalt bay; 2 helicopter: helipad)
+uniform int uPadCount;
+// Depot pad decal at p: returns paint/surface colour in rgb and coverage in a
+vec4 depotPad(vec2 p, float n3, float tone){
+  vec4 best = vec4(0.0);
+  for (int i = 0; i < 8; i++) {
+    if (i >= uPadCount) break;
+    vec4 P = uPads[i];
+    vec2 d = p - P.xy;
+    if (dot(d, d) > 49.0) continue;
+    float cy = cos(P.z), sy = sin(P.z);
+    vec2 q = vec2(d.x * cy - d.y * sy, -(d.x * sy + d.y * cy));      // x: vehicle right, y: vehicle forward
+    float edgeN = (vnoise(p * 1.7 + float(i) * 3.1) - 0.5) * 0.35;  // crumbling edge
+    vec3 c; float cover;
+    if (P.w > 1.5) {   // helipad: weathered concrete disc, yellow ring, white H
+      float r = length(q);
+      cover = smoothstep(5.05, 4.85, r + edgeN * 0.5);
+      c = vec3(0.36, 0.35, 0.33) * (0.8 + 0.25 * vnoise(p * 9.0) + 0.1 * tone);
+      vec2 sl = abs(fract(q / 2.4) - 0.5);                              // slab joints
+      c *= 1.0 - smoothstep(0.47, 0.5, max(sl.x, sl.y)) * 0.35 * step(r, 4.6);
+      float ring = smoothstep(0.16, 0.1, abs(r - 4.3));
+      vec2 a = abs(q);
+      float H = max(step(a.x, 1.3) * step(0.85, a.x) * step(a.y, 1.7), step(a.x, 1.3) * step(a.y, 0.2));
+      float wear = smoothstep(0.25, 0.6, vnoise(p * 3.3 + 7.0));
+      c = mix(c, vec3(0.75, 0.56, 0.08), ring * (0.75 + 0.25 * wear));
+      c = mix(c, vec3(0.8, 0.79, 0.74), H * (0.7 + 0.3 * wear));
+    } else {           // asphalt bay sized to the vehicle, painted border and a nose marker
+      vec2 hs = P.w < 0.5 ? vec2(3.0, 4.7) : vec2(2.1, 3.3);
+      vec2 k = abs(q) - hs + 0.6;
+      float sd = length(max(k, 0.0)) + min(max(k.x, k.y), 0.0) - 0.6;
+      cover = smoothstep(0.12, -0.12, sd + edgeN);
+      c = vec3(0.065, 0.065, 0.07) * (0.8 + 0.5 * vnoise(p * 23.0) + 0.25 * vnoise(p * 2.1));      // asphalt & aggregate
+      c = mix(c, vec3(0.16, 0.155, 0.15), smoothstep(0.62, 0.8, vnoise(p * 0.9 + float(i))) * 0.6);   // sun-bleached patches
+      c *= 1.0 - (1.0 - smoothstep(0.0, 0.02, abs(vnoise(p * 1.4 + 2.0) - 0.5))) * 0.5;          // cracks
+      float line = smoothstep(0.07, 0.035, abs(sd + 0.38));
+      float nose = step(abs(q.x), 0.12) * step(hs.y - 1.6, q.y) * step(q.y, hs.y - 0.6);
+      float wear = smoothstep(0.2, 0.65, vnoise(p * 2.7 + 3.0));
+      c = mix(c, vec3(0.66, 0.64, 0.58), max(line, nose) * (0.4 + 0.5 * wear));
+      c = mix(c, vec3(0.04, 0.035, 0.03), smoothstep(0.55, 0.85, vnoise(p * 0.7 + 11.0)) * 0.5);  // oil stains
+    }
+    if (cover > best.a) best = vec4(c, cover);
+  }
+  return best;
+}
 uniform float uMapSize;
 out vec4 outColor;
 void main(){
@@ -189,13 +233,17 @@ void main(){
   float churn = max(gfx.r, gfx.b);
   vec3 mud = mix(vec3(0.20, 0.15, 0.10), vec3(0.11, 0.08, 0.055), uWet) * (0.85 + 0.3 * n3);
   col = mix(col, mud, churn * 0.9);
+  // vehicle depot pads (asphalt bays, helipads): flat, sealed surfaces
+  vec4 pad = depotPad(p, n3, tone);
+  col = mix(col, pad.rgb, pad.a);
+  n = normalize(mix(n, normalize(vNormal + vec3(dn.x, 0.0, dn.y) * 0.08), pad.a));
   // scorch
   col = mix(col, vec3(0.045, 0.04, 0.035) * (0.7 + 0.6 * n3), gfx.g * 0.9);
   // weather: wetness + puddles in flat, muddy, low spots
   float spec = 0.04 + stoneAmt * 0.08 * dk, gloss = 16.0 + stoneAmt * 20.0 * dk;
-  float porous = max(max(dirtAmt, town), churn);
+  float porous = max(max(dirtAmt, town), churn) * (1.0 - pad.a * 0.8);
   wetten(col, spec, gloss, uWet * (0.55 + 0.45 * porous));
-  float puddle = smoothstep(0.62, 0.72, vnoise(p * 0.22) * 0.7 + churn * 0.5 + town * 0.2) * smoothstep(0.06, 0.0, slope) * smoothstep(0.35, 0.8, uWet);
+  float puddle = smoothstep(0.62, 0.72, vnoise(p * 0.22) * 0.7 + churn * 0.5 * (1.0 - pad.a) + town * 0.2) * smoothstep(0.06, 0.0, slope) * smoothstep(0.35, 0.8, uWet);
   if (puddle > 0.0) {
     vec3 v = normalize(uCamPos - wp);
     vec2 rip = vec2(vnoise(p * 6.0 + uTime * 3.0), vnoise(p * 6.0 - uTime * 2.7)) - 0.5;
@@ -396,6 +444,30 @@ void main(){
     n = bump(n, an, h0, h0, smoothstep(0.0, 0.08, fract(pv + 0.05)) * smoothstep(1.0, 0.92, fract(pv + 0.05)) + frame * 0.6, 0.05, 0.03);
     spec = 0.03; gloss = 10.0;
   } else if (mat == 3) { // sandbags: stacked, bulging burlap bags with seams, dirt and wear
+    if (uRound > 0.5) { // individual bag mesh (renderer.writeBags): vInfo = course + random
+      vec3 q = vLocal - 0.5;
+      float course = floor(vInfo), h = fract(vInfo) / 0.9;
+      alb = h < 0.7 ? mix(vec3(0.47, 0.41, 0.29), vec3(0.4, 0.36, 0.26), h / 0.7) : mix(vec3(0.31, 0.32, 0.22), vec3(0.27, 0.28, 0.19), (h - 0.7) / 0.3);  // khaki & olive
+      vec3 tp = wp * 1.0;
+      vec2 wv = an.x > 0.5 ? tp.zy : an.y > 0.5 ? tp.xz : tp.xy;
+      float weave = sin(wv.x * 380.0) * sin(wv.y * 380.0);
+      alb *= 0.86 + 0.16 * vnoise(wv * 45.0 + h * 7.0) + 0.06 * weave;                    // burlap weave & fibre
+      float ends = smoothstep(0.32, 0.47, abs(q.x));                                        // gathered, tied-off ends
+      float crimp = sin(atan(q.z, q.y) * 14.0 + h * 6.0) * ends;
+      alb *= 1.0 - ends * 0.3 + crimp * 0.06;
+      float wr = vnoise(vec2(q.x * 9.0 + h * 5.0, q.y * 5.0 + q.z * 7.0));                  // slack wrinkles
+      alb *= 0.9 + 0.16 * wr;
+      alb *= mix(1.0, 0.72, smoothstep(0.05, -0.45, q.y));                                  // underside in its own shadow
+      alb = mix(alb, vec3(0.23, 0.18, 0.12), smoothstep(0.55, 0.85, vnoise(wv * 2.5 + h * 9.0)) * 0.5);   // soil stains
+      float low = smoothstep(2.5, 0.0, course + q.y + 0.5);                                 // bottom courses: splashed mud
+      alb = mix(alb, vec3(0.16, 0.12, 0.085), low * (0.45 + 0.3 * vnoise(wv * 6.0)));
+      if (h > 0.93) alb = mix(alb, vec3(0.3, 0.26, 0.2), 0.45 * smoothstep(0.25, 0.0, length(q.xy - vec2(0.1, 0.15))));   // torn, spilling sand
+      // soft normal detail: wrinkles and crimp folds
+      vec3 dn = vec3(vnoise(q.xy * 11.0 + h) - 0.5, vnoise(q.yz * 11.0 + 3.0) - 0.5, vnoise(q.zx * 11.0 + 7.0) - 0.5);
+      n = normalize(n + dn * 0.35 + vec3(0.0, crimp * 0.12, 0.0) + vec3(weave * 0.03));
+      ao = mix(0.55, 1.0, smoothstep(-0.5, 0.2, q.y)) * (1.0 - ends * 0.2);
+      spec = 0.012; gloss = 5.0; wetK = 0.25;
+    } else {
     vec2 bsz = an.y > 0.5 ? vec2(0.62, 0.36) : vec2(0.62, 0.19);
     vec2 b = fuv / bsz;
     float course = floor(b.y);
@@ -420,7 +492,8 @@ void main(){
     if (hash12(bid + 2.3) > 0.94) alb = mix(alb, vec3(0.3, 0.26, 0.2), 0.5 * smoothstep(0.3, 0.0, length(f - vec2(0.15, 0.1))));  // torn, spilling
     n = bump(n, an, pillow + weave * 0.015, hu, hv, e * bsz.x, 0.14);
     ao = 0.6 + 0.4 * pillow;
-    spec = 0.02; gloss = 8.0; wetK = 1.4;
+    spec = 0.02; gloss = 8.0; wetK = 0.25;
+    }
   } else if (mat == 4) { // plain fabric: weave, folds, grime
     vec3 q = partCoord();
     alb *= 0.82 + 0.22 * vnoise(q.xy * 11.0 + q.z * 5.0) + 0.08 * vnoise(q.zy * 40.0);
@@ -550,6 +623,7 @@ void main(){
     outColor = vec4(fog(shade(alb, n, wp, 0.02, 8.0, 1.0) + vec3(2.5, 0.6, 0.1) * ember * 0.6, wp), 1.0); return;
   }
   if (an.y > 0.5 && n.y > 0.0 || mat == 0 || mat == 9 || mat == 12 || mat == 4) wetten(alb, spec, gloss, uWet * wetK * 0.8);
+  if (mat == 3) { spec = min(spec, 0.05); gloss = min(gloss, 10.0); }   // burlap soaks up rain: darker, never shiny
   // baked occlusion: full on ambient, partial cavity darkening on everything
   ao *= vAO; alb *= 0.6 + 0.4 * vAO; spec *= vAO;
   vec3 col = shade(alb, n, wp, spec, gloss, ao);
@@ -670,6 +744,7 @@ uniform float uHeightRes;
 uniform int uGridN;
 uniform float uSpacing;
 uniform float uNear;      // 1 = dense near-field layer
+uniform vec2 uGrassCenter; // grid centre: the camera on foot, the vehicle when riding
 uniform vec4 uFlags[5];
 uniform vec4 uWind;
 uniform vec4 uBenders[4]; // x, z, radius, strength (helicopter downwash, vehicles)
@@ -679,7 +754,7 @@ ${NOISE}
 void main(){
   int id = gl_InstanceID;
   int gx = id % uGridN, gz = id / uGridN;
-  vec2 base = floor(uCamPos.xz / uSpacing) * uSpacing;
+  vec2 base = floor(uGrassCenter / uSpacing) * uSpacing;
   vec2 cell = base + (vec2(gx, gz) - float(uGridN) * 0.5) * uSpacing;
   float r1 = hash12(cell + uNear * 71.3), r2 = hash12(cell + 17.3), r3 = hash12(cell + 41.7);
   vec2 pos = cell + vec2(r1, r2) * uSpacing;
@@ -689,7 +764,7 @@ void main(){
   float meadow = smoothstep(0.30, 0.55, vnoise(pos * 0.07)) * 0.85 + 0.15;
   float dens = meadow * smoothstep(0.6, 1.2, h) * (1.0 - max(max(gfx.r, gfx.g), gfx.b));
   for (int i = 0; i < 5; i++) dens *= smoothstep(24.0, 31.0, distance(pos, uFlags[i].xy));
-  float dist = distance(pos, uCamPos.xz);
+  float dist = distance(pos, uGrassCenter);
   float range = float(uGridN) * uSpacing;
   float fade = 1.0 - smoothstep(range * 0.32, range * 0.5, dist);
   float scale = (0.45 + r3 * 0.65) * fade * step(r3 * 0.6 + 0.2, dens + 0.3) * (0.7 + meadow * 0.5);

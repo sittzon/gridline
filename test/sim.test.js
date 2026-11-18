@@ -165,3 +165,53 @@ test('buildings: varied condition, two storeys with walkable stairs, all blocks 
   assert.ok(tried >= 4, 'maps should have two-storey buildings');
   assert.equal(climbed, tried, 'every staircase leads up to the first floor');
 });
+
+test('vehicle MG overheats under sustained fire and fully cools afterwards', async () => {
+  const { createVehicle, stepSeat, newVehEvent, VT } = await import('../shared/vehicles.js');
+  const { BTN } = await import('../shared/constants.js');
+  const v = createVehicle(0, VT.TANK, 0, 0, 0, 0, 0), st = v.w[1];
+  const run = (buttons, n) => { let shots = 0; for (let i = 0; i < n; i++) if (stepSeat(v, 1, { buttons, yaw: 0, pitch: 0 }, 1 / 60, newVehEvent()).fired >= 0) shots++; return shots; };
+  run(BTN.FIRE, 60 * 4);
+  assert.ok(st.lock > 0, 'holding the trigger overheats the MG');
+  assert.equal(run(BTN.FIRE, 30), 0, 'no fire while overheated');
+  run(0, 60 * 2);
+  assert.ok(st.lock === 0 && st.heat === 0, 'heat resets fully after the lockout');
+  assert.ok(run(BTN.FIRE, 60) > 10, 'fires again once cooled');
+  run(0, 60 * 2);
+  assert.equal(st.heat, 0, 'releasing the trigger cools the barrel');
+});
+
+test('jeep handbrake (Space): locks the rear, slides sideways, holds still when stopped', async () => {
+  const { createVehicle, stepVehicle, VT } = await import('../shared/vehicles.js');
+  const { BTN } = await import('../shared/constants.js');
+  const map = createMap(1337), env = { wet: 0 };
+  const drive = (sp, n, buttons, mz, mx) => { const v = createVehicle(0, VT.JEEP, 0, sp.x, map.heightAt(sp.x, sp.z), sp.z, sp.yaw); for (let t = 0; t < n; t++) stepVehicle(v, { buttons, mz, mx, yaw: 0, pitch: 0 }, map, 1 / 60, env); return v; };
+  let sp = null;   // an open stretch where the jeep reaches top speed
+  for (let i = 0; i < 400 && !sp; i++) { const c = { x: -150 + (i * 37.1) % 300, z: -150 + (i * 91.7) % 300, yaw: i * 0.7 }; const v = drive(c, 180, 0, 1, 0); if (Math.hypot(v.vx, v.vz) > 17) sp = c; }
+  assert.ok(sp, 'found open ground');
+  const v = drive(sp, 180, 0, 1, 0);
+  for (let t = 0; t < 36; t++) stepVehicle(v, { buttons: BTN.JUMP, mz: 0, mx: 1, yaw: 0, pitch: 0 }, map, 1 / 60, env);
+  const fx = -Math.sin(v.yaw), fz = -Math.cos(v.yaw), s = Math.hypot(v.vx, v.vz);
+  const slip = Math.acos((v.vx * fx + v.vz * fz) / s);
+  assert.ok(slip > 0.6, `handbrake turn slides (slip ${(slip * 57.3).toFixed(0)} deg)`);
+  assert.ok(s > 9, 'keeps sliding rather than stopping dead');
+  const w = drive(sp, 60, BTN.JUMP, 1, 0);
+  assert.ok(Math.hypot(w.vx, w.vz) < 0.2, 'handbrake overrides the throttle');
+});
+
+test('vehicles collide hull-to-hull: jeeps crossing at an angle are pushed apart', async () => {
+  const { VT, VDEF } = await import('../shared/vehicles.js');
+  const game = new Game({ bots: 0, log: () => {} });
+  const [a, b] = game.vehicles.filter((v) => v.type === VT.JEEP);
+  const f = game.map.flags[0], x = f.x + 45, z = f.z + 45, y = game.map.heightAt(x, z);
+  Object.assign(a, { x, y, z, yaw: 0, vx: 0, vz: 0 });
+  Object.assign(b, { x: x + 1.6, y, z: z - 1.6, yaw: 1.2, vx: 0, vz: 0 });   // front ends overlapping, centres ~2.3 m apart
+  for (let i = 0; i < 30; i++) game.update();
+  const D = VDEF[VT.JEEP];
+  let minGap = Infinity;
+  for (const ca of D.circles) for (const cb of D.circles) {
+    const ax = a.x - Math.sin(a.yaw) * ca, az = a.z - Math.cos(a.yaw) * ca, bx = b.x - Math.sin(b.yaw) * cb, bz = b.z - Math.cos(b.yaw) * cb;
+    minGap = Math.min(minGap, Math.hypot(ax - bx, az - bz) - 2 * D.radius);
+  }
+  assert.ok(minGap > -0.05, `hulls still overlap by ${(-minGap).toFixed(2)} m`);
+});

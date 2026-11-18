@@ -43,6 +43,8 @@ class Player {
   get alive() { return this.s.alive === 1; }
 }
 
+const VMASS = [VT.TANK, VT.JEEP, VT.HELI].reduce((m, t) => { m[t] = t === VT.TANK ? 6 : t === VT.JEEP ? 1 : 2; return m; }, []);   // relative mass for shoving
+
 export class Game {
   constructor({ seed = 1337, maxPlayers = MAX_PLAYERS, bots = 12, log = console.log, dayMinutes = 24, startHour = 15.5, weather = 'dynamic', botDifficulty = 0.25, lockBotDifficulty = false } = {}) {
     this.seed = seed;
@@ -483,15 +485,29 @@ export class Game {
           }
         }
       }
-      // vehicle vs vehicle separation
+      // vehicle vs vehicle: the same chain of hull circles used against walls (jeep 2, tank 3), so long hulls can't
+      // overlap end-on; heavier vehicles shove lighter ones, and speed into the other hull is cancelled
       for (const o of this.vehicles) {
         if (o === v || !o.alive || o.id < v.id) continue;
-        if (!VDEF[o.type].ground && !o.onGround) continue;
+        const OD = VDEF[o.type];
+        if (!OD.ground && !o.onGround) continue;
         if (!D.ground && !v.onGround) continue;
-        const dx = o.x - v.x, dz = o.z - v.z, d = Math.hypot(dx, dz) || 1, R = (D.radius + VDEF[o.type].radius) * 1.15;
-        if (d >= R || Math.abs(o.y - v.y) > 3) continue;
-        const k = (R - d) / d * 0.5;
-        v.x -= dx * k; v.z -= dz * k; o.x += dx * k; o.z += dz * k;
+        if (Math.abs(o.y - v.y) > 3 || Math.hypot(o.x - v.x, o.z - v.z) > (D.len || 9) + (OD.len || 9)) continue;
+        const ca = D.circles || [0], cb = OD.circles || [0], ra = D.radius, rb = OD.radius;
+        const ma = VMASS[v.type], mb = VMASS[o.type], wa = mb / (ma + mb), wb = ma / (ma + mb);
+        for (const a of ca) for (const b of cb) {
+          const ax = v.x - Math.sin(v.yaw) * a, az = v.z - Math.cos(v.yaw) * a;
+          const bx = o.x - Math.sin(o.yaw) * b, bz = o.z - Math.cos(o.yaw) * b;
+          let dx = bx - ax, dz = bz - az; const d = Math.hypot(dx, dz), R = ra + rb;
+          if (d >= R) continue;
+          if (d < 1e-4) { dx = 1; dz = 0; } else { dx /= d; dz /= d; }
+          const pen = R - d;
+          v.x -= dx * pen * wa; v.z -= dz * pen * wa; o.x += dx * pen * wb; o.z += dz * pen * wb;
+          const rel = (o.vx - v.vx) * dx + (o.vz - v.vz) * dz;           // closing speed along the contact normal
+          if (rel < 0) {
+            v.vx += dx * rel * wa; v.vz += dz * rel * wa; o.vx -= dx * rel * wb; o.vz -= dz * rel * wb;
+          }
+        }
       }
       // burning wreck-in-progress & slow self repair
       if (v.hp < D.hp * 0.25) this.damageVehicle(v, D.hp * 0.03 * DT, this.players.get(v.lastAttacker) || null, KW.WRECK, true);

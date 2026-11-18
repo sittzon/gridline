@@ -340,6 +340,28 @@ export class Audio {
 
   // Continuous engine voices. Call every frame for audible vehicles; stale voices fade out.
   // type 0 tank, 1 jeep, 2 heli; throttle -1..1; speed m/s; rotor = rotor angular speed (heli)
+  // tyres sliding over dirt (jeep handbrake turns): one positional voice for the loudest slide nearby; level 0..1
+  skid(pos, level) {
+    if (!this.ctx || this.ctx.state !== 'running' || !this.master) return;
+    const ctx = this.ctx, t = ctx.currentTime;
+    if (!this.skidNode) {
+      const src = ctx.createBufferSource(); src.buffer = this.noise; src.loop = true;
+      const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 900; bp.Q.value = 0.9;
+      const gr = ctx.createBufferSource(); gr.buffer = this.brown; gr.loop = true;               // gravel crunch underneath
+      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 500;
+      const g = ctx.createGain(); g.gain.value = 0;
+      const pan = ctx.createPanner(); pan.panningModel = 'HRTF'; pan.distanceModel = 'inverse'; pan.refDistance = 6; pan.rolloffFactor = 1.2;
+      src.connect(bp).connect(g); gr.connect(lp).connect(g); g.connect(pan).connect(this.master);
+      src.start(); gr.start();
+      this.skidNode = { g, bp, pan };
+    }
+    const k = this.skidNode, p = k.pan;
+    if (p.positionX) { p.positionX.setTargetAtTime(pos[0], t, 0.05); p.positionY.setTargetAtTime(pos[1], t, 0.05); p.positionZ.setTargetAtTime(pos[2], t, 0.05); }
+    else p.setPosition(pos[0], pos[1], pos[2]);
+    k.g.gain.setTargetAtTime(level * 0.55, t, level > 0.05 ? 0.06 : 0.18);
+    k.bp.frequency.setTargetAtTime(700 + level * 600, t, 0.1);
+  }
+
   engine(id, type, pos, throttle, speed, frame, rotor = 0) {
     if (!this.ctx || this.ctx.state !== 'running' || !this.engines) return;
     const ctx = this.ctx, t = ctx.currentTime;

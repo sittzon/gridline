@@ -7,7 +7,7 @@ import { Audio } from './audio.js';
 import { Input } from './input.js';
 import { Net } from './net.js';
 import { Hud, TEAM_CSS } from './hud.js';
-import { createMap, resetMap, deformCrater, WATER_LEVEL, KIND } from '/shared/map.js';
+import { createMap, resetMap, deformCrater, WATER_LEVEL, KIND, MAP_SIZE } from '/shared/map.js';
 import { createPlayerState, copyPlayerState, stepPlayer, shotDirection, shotSeed, rayPlayer, eyeHeight } from '/shared/sim.js';
 import { readSelf, readEnv, quantizeInput, E, HIT } from '/shared/protocol.js';
 import { DT, TICK_RATE, WEAPONS, START_TICKETS, FLAG, PROJ, SNAPSHOT_EVERY, PLAYER, BOOM, KW_NAMES, BTN, AMMO_CRATE } from '/shared/constants.js';
@@ -37,7 +37,7 @@ const G = {
   visAlive: null, staticDirty: true, lampsOn: false,
   shake: 0, flash: 0, damageFx: 0, aberr: 0, lightning: 0, flickers: [],
   recoil: 0, recoilV: 0, swayX: 0, swayY: 0, bob: 0, bobAmt: 0, adsT: 0, crouchT: 0, lastStepDist: 0,
-  time: 0, deathCam: 0, killer: -1, inGame: false, scoreHeld: false, frame: 0, menuOpen: false,
+  time: 0, deathCam: 0, spawnT: 99, killer: -1, inGame: false, scoreHeld: false, frame: 0, menuOpen: false,
   frameTimes: [], netTextT: 0, indoor: false, indoorT: 0,
 };
 const dyn = new ShapeWriter([8000, 4000, 4000, 4000, 4000], 512), vm = new ShapeWriter([256, 160, 160, 160, 160], 8);
@@ -98,7 +98,7 @@ function applySettings() {
   localStorage.setItem('bf.quality', settings.quality); localStorage.setItem('bf.fov', settings.fov); localStorage.setItem('bf.vol', settings.volume);
   localStorage.setItem('bf.sens', input.sens); localStorage.setItem('bf.invert', input.invertY ? '1' : '0');
   audio.setVolume(settings.volume);
-  if (renderer && renderer.qualityName !== settings.quality) renderer.setQuality(settings.quality);
+  if (renderer && renderer.qualityName !== settings.quality) { renderer.setQuality(settings.quality); G.staticDirty = true; }   // static rebuild: sandbags are bags or boxes per preset
 }
 
 const envPhys = () => ({ wet: G.env.wet });
@@ -159,7 +159,7 @@ const net = new Net({
 });
 
 function depotPads() {
-  for (const sp of map.vehicleSpawns) renderer.splat(sp.x, sp.z, sp.type === VT.HELI ? 5.5 : 4.5, sp.type === VT.HELI ? 5.5 : 4.5, 0, 0, 0, 0.55);
+  for (const sp of map.vehicleSpawns) renderer.splat(sp.x, sp.z, sp.type === VT.HELI ? 5.8 : sp.type === VT.TANK ? 5.5 : 4.1, sp.type === VT.HELI ? 5.8 : sp.type === VT.TANK ? 3.8 : 2.9, 0, 0, 0, 0.8);   // depots face along x   // no grass on the pads (drawn by the terrain shader)
   for (const c of map.ammo) renderer.splat(c.x, c.z, 3.2, 3.2, 0, 0, 0, 0.75);
   // no grass growing up through building floors (rectangular rut-channel splat covers the footprint)
   for (const b of map.buildings) if (b.floorId !== undefined) renderer.splat((b.x0 + b.x1) / 2, (b.z0 + b.z1) / 2, (b.x1 - b.x0) * 0.62, (b.z1 - b.z0) * 0.62, 0, 0.85, 0, 0);   // trampled ground around ammo crates (keeps grass off them)
@@ -339,7 +339,8 @@ function reconcile(ack) {
     copyPlayerState(p, s); copyPlayerState(G.prev, s);
     input.yaw = G.team === 0 ? -Math.PI / 2 : Math.PI / 2; input.pitch = 0;
     G.visOff = [0, 0, 0];
-    G.alive = true; G.deployRequested = false; G.deathCam = 0;
+    G.alive = true; G.deployRequested = false; G.deathCam = 0; G.spawnT = 0;   // starts the drop from the overview
+    if (!input.locked && document.activeElement !== hud.el.chatInput) input.requestLock();   // back in the fight: grab the mouse (the Deploy click still counts as a user gesture)
     hud.showDeploy(false);
     G.predVeh = null;
     for (const inp of G.pending) replayInput(inp);
@@ -381,7 +382,7 @@ function onSelfDeath() {
   input.inVehicle = false;
   input.adsLatch = false;
   document.exitPointerLock?.();
-  setTimeout(() => { if (!G.pred.alive && G.inGame) hud.showDeploy(true); }, 3600);   // after the death cam has played out
+  setTimeout(() => { if (!G.pred.alive && G.inGame) hud.showDeploy(true); }, G.killer >= 0 && G.killer !== G.myId ? 3300 : 2400);   // as the death cam reaches the overview
 }
 
 // ---------------- events ----------------
@@ -814,13 +815,12 @@ function frame(now) {
   let eye = infantryEye();
   let yaw = input.yaw, pitch = input.pitch, roll = 0;
   if (G.deathPreview > 0) { G.deathPreview -= dt; G.alive = G.deathPreview <= 0; if (G.alive) G.deathCam = 0; }   // dev hook BF.previewDeath
+  let deathFov = 0; G.overhead = 0;
   if (!G.alive && !G.deathCam) {
-    const c = map.hqs[G.team];
-    const t = G.time * 0.05;
-    eye = [c.x * 0.6 + Math.cos(t) * 30, 45, c.z + Math.sin(t) * 30];
-    yaw = G.team === 0 ? -Math.PI / 2 : Math.PI / 2; pitch = -0.35;
+    const oc = overheadCam(); eye = oc.pos; yaw = oc.yaw; pitch = oc.pitch; deathFov = oc.fov; G.overhead = 1;
   } else if (!G.alive) {
-    // death cam: hit jolt -> knocked back -> collapse sideways with a bounce -> look at the killer -> crane up over the body
+    // death cam: hit jolt -> knocked back -> collapse sideways with a bounce -> find the killer and zoom in on them
+    // -> pull out and up to the battlefield overview the deploy screen is drawn over
     G.deathCam += dt;
     const T = G.deathCam, D = G.death || (G.death = { x: s.x, y: s.y, z: s.z, yaw: input.yaw, pitch: input.pitch, yaw0: input.yaw, side: 1 });
     const sm = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
@@ -829,28 +829,65 @@ function frame(now) {
     if (killer) { const dx = D.x - killer.x, dz = D.z - killer.z, l = Math.hypot(dx, dz); if (l > 0.5) { ax = dx / l; az = dz / l; } }
     D.kyaw = Math.atan2(ax, az);                                       // facing the killer
     // fall: gravity-eased drop to the ground, a little bounce on impact
-    const f = clamp((T - 0.1) / 0.85, 0, 1), land = T - 0.95;
+    const f = clamp((T - 0.06) / 0.62, 0, 1), land = T - 0.68;
     let h = lerp(PLAYER.eye, 0.3, f * f);
-    if (land > 0) h += Math.abs(Math.sin(land * 13)) * 0.09 * Math.exp(-land * 6);
-    const push = 0.45 * (1 - Math.exp(-T * 7)) + 0.85 * f * f;
+    if (land > 0) h += Math.abs(Math.sin(land * 15)) * 0.08 * Math.exp(-land * 7);
+    const push = 0.45 * (1 - Math.exp(-T * 9)) + 0.85 * f * f;
     const ground = [D.x + ax * push, D.y + h, D.z + az * push];
-    // head: snaps back on the hit, then slowly turns to find the killer
-    const kick = 0.3 * Math.sin(Math.min(1, T / 0.22) * Math.PI) * Math.exp(-T * 2);
+    // head: snaps back on the hit, then turns to find the killer
+    const kick = 0.3 * Math.sin(Math.min(1, T / 0.18) * Math.PI) * Math.exp(-T * 2.6);
     let ty = D.yaw0, tp = -0.15;
-    if (killer) { ty = Math.atan2(-(killer.x - ground[0]), -(killer.z - ground[2])); tp = Math.atan2(killer.y + 1.2 - ground[1], Math.hypot(killer.x - ground[0], killer.z - ground[2])); }
-    const follow = 1 - Math.exp(-dt * 2.4 * sm(0.3, 1.2, T));
+    if (killer) { ty = Math.atan2(-(killer.x - ground[0]), -(killer.z - ground[2])); tp = Math.atan2(killer.y + 1.3 - ground[1], Math.hypot(killer.x - ground[0], killer.z - ground[2])); }
+    const follow = 1 - Math.exp(-dt * 4 * sm(0.2, 0.8, T));
     D.yaw = lerpAngle(D.yaw, ty, follow); D.pitch = lerp(D.pitch, tp, follow);
-    let gRoll = D.side * 1.2 * sm(0.1, 1.0, T) + (land > 0 ? Math.sin(land * 13) * 0.05 * Math.exp(-land * 6) * D.side : 0);
-    // crane: lift off the body, drift back and look down at it
-    const r = sm(2.2, 3.6, T), orbit = D.kyaw + D.side * (0.45 + 0.3 * r);   // behind the body, off to the side it fell
-    const bodyX = D.x + ax * 0.9, bodyZ = D.z + az * 0.9;
-    const crane = [bodyX + Math.sin(orbit) * 4.5, D.y + 6.2, bodyZ + Math.cos(orbit) * 4.5];
-    const cy = Math.atan2(-(bodyX - crane[0]), -(bodyZ - crane[2])), cp = Math.atan2(D.y + 0.2 - crane[1], Math.hypot(bodyX - crane[0], bodyZ - crane[2]));
-    eye = [lerp(ground[0], crane[0], r), lerp(ground[1], crane[1], r), lerp(ground[2], crane[2], r)];
-    yaw = lerpAngle(D.yaw, cy, r); pitch = lerp(D.pitch + kick, cp, r); roll = gRoll * (1 - r);
-    G.deathFade = sm(3.0, 3.6, T) * 0.55;
+    const gRoll = D.side * 1.2 * sm(0.08, 0.72, T) + (land > 0 ? Math.sin(land * 15) * 0.05 * Math.exp(-land * 7) * D.side : 0);
+    // kill cam: lift out of the grass and glide in an arc to just in front of the killer, hold on them,
+    // then rise to the battlefield overview
+    const fly = killer ? sm(0.85, 1.75, T) : 0;
+    let cam = ground, cyaw = D.yaw, cpitch = D.pitch + kick;
+    if (killer) {
+      const kd = Math.max(1, Math.hypot(killer.x - ground[0], killer.z - ground[2]));
+      const ux = (ground[0] - killer.x) / kd, uz = (ground[2] - killer.z) / kd, stand = Math.min(8, kd * 0.5);
+      const K = [killer.x + ux * stand, killer.y + 3.4, killer.z + uz * stand];     // above the cover they shoot from
+      const arc = Math.sin(fly * Math.PI) * Math.min(14, 2 + kd * 0.12);
+      cam = [lerp(ground[0], K[0], fly), lerp(ground[1], K[1], fly) + arc, lerp(ground[2], K[2], fly)];
+      const ly = Math.atan2(-(killer.x - cam[0]), -(killer.z - cam[2]));
+      const lp = Math.atan2(killer.y + 1.2 - cam[1], Math.max(0.5, Math.hypot(killer.x - cam[0], killer.z - cam[2])));
+      const lk = sm(0.0, 0.3, fly);
+      cyaw = lerpAngle(cyaw, ly, lk); cpitch = lerp(cpitch, lp, lk);
+    }
+    const t0 = killer ? 2.35 : 1.2, r = sm(t0, t0 + 1.3, T);
+    const oc = overheadCam();
+    const rh = r * r * (1.6 - 0.6 * r);                                 // tilt down first, then climb away
+    eye = [lerp(cam[0], oc.pos[0], r), lerp(cam[1], oc.pos[1], rh), lerp(cam[2], oc.pos[2], r)];
+    yaw = lerpAngle(cyaw, oc.yaw, sm(0.1, 0.8, r)); pitch = lerp(cpitch, oc.pitch, sm(0.0, 0.45, r)); roll = gRoll * (1 - Math.max(sm(0, 0.4, fly), sm(0, 0.4, r)));
+    const baseFov = (settings.fov * Math.PI) / 180;
+    deathFov = lerp(lerp(baseFov, baseFov * 0.75, fly), oc.fov, sm(0, 0.5, r));
+    G.overhead = r;
   } else if (inVeh) {
     eye = vehicleCamera(inVeh, yaw, pitch);
+  }
+  // ---- deploy: dive from the battlefield overview down to the spawn point and into the soldier's eyes ----
+  // One eased progress value drives everything (zero speed at both ends). Altitude falls along a log curve, so the
+  // apparent speed stays even from 500 m down to head height, and the camera closes in on the spawn point in step
+  // with its altitude (the point stays put on screen, like zooming straight at it). Near the ground it levels out from
+  // a little behind the soldier into their view.
+  let spawnK = 1;
+  if (G.alive && G.spawnT < SPAWN_DUR) {
+    G.spawnT += dt;
+    const sm = (a, b, x) => { const u = clamp((x - a) / (b - a), 0, 1); return u * u * u * (u * (u * 6 - 15) + 10); };
+    const u = sm(0, 1, G.spawnT / SPAWN_DUR), oc = overheadCam();
+    const a0 = oc.pos[1] - eye[1], K = 2;                             // start altitude above the eye, log offset
+    const alt = Math.pow(a0 + K, 1 - u) * Math.pow(K, u) - K;        // a0 -> 0
+    const f = alt / a0;                                                 // 1 -> 0
+    const wp = sm(0.5, 1, u), wy = sm(0.3, 0.95, u);
+    const back = Math.min(alt, 6) * 0.7 * wp;                            // swoop in from behind the soldier
+    const bx = Math.sin(yaw) * back, bz = Math.cos(yaw) * back;
+    eye = [eye[0] + (oc.pos[0] - eye[0]) * f + bx, eye[1] + alt, eye[2] + (oc.pos[2] - eye[2]) * f + bz];
+    G.overhead = clamp(alt / 400, 0, 1);
+    yaw = lerpAngle(oc.yaw, yaw, wy); pitch = lerp(oc.pitch, pitch, wp); roll = 0;
+    spawnK = wp;
+    if (G.spawnT >= SPAWN_DUR) G.shake = Math.min(1, G.shake + 0.15);  // settle onto the boots
   }
   const shk = G.shake * G.shake;
   yaw += (Math.sin(G.time * 37) * 0.012 + Math.sin(G.time * 23) * 0.008) * shk;
@@ -869,6 +906,8 @@ function frame(now) {
   const fovBase = (settings.fov * Math.PI) / 180;
   let fov = lerp(fovBase, s.weapon === 0 ? fovBase * 0.62 : fovBase * 0.8, G.adsT) * (1 + 0.06 * G.sprintT);
   if (inVeh && VDEF[inVeh.type].seats[s.seat].cam === 'chin') fov = fovBase * 0.85;
+  if (deathFov) fov = deathFov;
+  if (spawnK < 1) fov = lerp(OVERHEAD_FOV, fov, spawnK);
   // ---- entering / leaving a vehicle: the camera climbs in or out, then fades through black (~1 s, local only) ----
   const camVeh = G.alive ? s.veh : -1;
   if (G.camVehPrev === undefined) { G.camVehPrev = camVeh; G.camSeatPrev = s.seat; }
@@ -954,7 +993,7 @@ function frame(now) {
 
   // ---- viewmodel ----
   vm.reset(); vmPartCount = 0;
-  if (G.alive && !inVeh && !window.BF?.camOverride && !G.camTrans) {
+  if (G.alive && !inVeh && !window.BF?.camOverride && !G.camTrans && G.spawnT >= SPAWN_DUR * 0.9) {
     const W = WEAPONS[s.weapon];
     const reloadP = s.reload > 0 ? 1 - s.reload / W.reload : -1;
     G.vmGun = writeViewModel(vm, {
@@ -1007,15 +1046,16 @@ function frame(now) {
   }
   const outside = !G.indoor && (!inVeh || inVeh.type === VT.JEEP);
   renderer.render({
-    time: G.time, dt, env: G.env, lightning: G.lightning, indoor: G.indoor,
+    time: G.time, dt, env: G.env, lightning: G.lightning, indoor: G.indoor, overhead: G.overhead || 0,
+    grassCenter: inVeh ? [inVeh.x, inVeh.z] : null,   // dense grass around the vehicle, not the chase camera
     cam: { pos: eye, yaw, pitch, roll, fov, vmFov: 1.12 - G.adsT * 0.25 },
     dyn, vm,
     vmParts: { data: VM_PARTS, count: vmPartCount },
     parts: { data: fx.data, count: fx.count },
     lights: allLights, flags: flagUniform, benders, cloths: flagCloths,
     post: {
-      underDepth: underwater ? WATER_LEVEL - eye[1] : 0, fade: Math.max(camFade, !G.alive && G.deathCam ? G.deathFade || 0 : 0), damage: G.damageFx * 0.8, aberration: G.aberr * 0.06 + G.damageFx * 0.02, flash: G.flash, underwater,
-      health: G.alive ? G.health / 100 : G.deathCam ? 0 : 1, rainLens: outside && pitch > -0.3 ? G.env.rain : 0,
+      underDepth: underwater ? WATER_LEVEL - eye[1] : 0, fade: camFade, damage: G.damageFx * 0.8, aberration: G.aberr * 0.06 + G.damageFx * 0.02, flash: G.flash, underwater,
+      health: G.alive ? G.health / 100 : G.deathCam ? Math.min(1, (G.overhead || 0) * 2.5) : 1, rainLens: outside && pitch > -0.3 ? G.env.rain : 0,
     },
   });
 
@@ -1036,11 +1076,12 @@ function frame(now) {
   hud.drawOverlay({ ...G, map, pos: eye, yaw, others, grenades, dt, vehiclesList: vehList, aimMarker: inVeh ? aimMarker(inVeh) : null }, renderer);
   hud.drawMinimap({ ...G, map, pos: eye, yaw, others, vehiclesList: vehList });
   if (!hud.el.deploy.hidden) {
-    hud.drawDeploy({ ...G, map, others });
+    hud.drawDeploy({ ...G, map, others }, renderer);
     if (document.pointerLockElement && !G.deployRequested) document.exitPointerLock?.(); // a capture that completed late (e.g. clicked while dying)
   }
   hud.roundEnd(G.phase === 1 ? G.winner : -1, G.team, G.phaseTimer);
   if (input.locked || !G.alive) G.menuOpen = false;
+  if (G.deadCls !== !G.alive) { G.deadCls = !G.alive; document.body.classList.toggle('dead', !G.alive); }   // hides the aiming HUD for the death cam & deploy view
   const freeMouse = !input.isTouch && !input.locked && G.alive && document.activeElement !== hud.el.chatInput;
   const wantPause = freeMouse && G.menuOpen;
   if (pauseEl.hidden === wantPause) { pauseEl.hidden = !wantPause; placeSettings(wantPause); }
@@ -1214,6 +1255,7 @@ function writeRider(p, yaw, pitch) {
 
 const tmpM = mat4.create();
 function writeVehicles(dt, night, lights) {
+  const skidBest = { k: 0, pos: null, level: 0 };
   benders.fill(0);
   let nb = 0;
   const eye = G.camEye || [0, 0, 0];
@@ -1233,6 +1275,13 @@ function writeVehicles(dt, night, lights) {
     if (rv.burning && dist < 180) fx.fire(rv.x, rv.y + (rv.type === VT.HELI ? 2.6 : 1.5), rv.z, 0.45, dt, dist < 60);   // badly damaged, still running
     // engine audio
     if (dist < 160 && (rv.occ || rv.rotorSpeed > 2)) audio.engine(rv.id, rv.type, [rv.x, rv.y + 1, rv.z], rv.type === VT.HELI ? (rv.rotorSpeed > 10 ? 1 : 0) : rv.throttle, rv.speed, G.frame, rv.rotorSpeed);
+    // sideways slide (from the rendered motion) drives the tyre-skid voice
+    if (rv.type === VT.JEEP && dt > 0) {
+      const lat = rv.skidPrev ? Math.abs(((rv.x - rv.skidPrev[0]) * Math.cos(rv.yaw) - (rv.z - rv.skidPrev[1]) * Math.sin(rv.yaw)) / dt) : 0;
+      rv.skidPrev = [rv.x, rv.z];
+      rv.slip = lerp(rv.slip || 0, clamp((lat - 2.5) / 7, 0, 1), 1 - Math.exp(-dt * 10));
+      if (rv.onGround !== 0 && rv.slip * 100 / (10 + dist) > skidBest.k) { skidBest.k = rv.slip * 100 / (10 + dist); skidBest.pos = [rv.x, rv.y + 0.4, rv.z]; skidBest.level = rv.slip; }
+    }
     // headlights / searchlight
     if (rv.lights) {
       const fx_ = -Math.sin(rv.yaw), fz = -Math.cos(rv.yaw), rx = Math.cos(rv.yaw), rz = -Math.sin(rv.yaw);
@@ -1283,6 +1332,7 @@ function writeVehicles(dt, night, lights) {
       }
     }
   }
+  audio.skid(skidBest.pos || [0, 0, 0], skidBest.pos ? skidBest.level : 0);
 }
 
 function writeProjectiles(dt) {
@@ -1323,13 +1373,13 @@ function writeFlags() {
     const st = G.flags[i];
     const hgt = st.owner >= 0 ? 4 + Math.abs(st.cap) * 3.4 : 4 + (1 - Math.abs(st.cap)) * 3.4;
     const top = f.y + hgt + 0.55;
-    // plinth & pole
-    mat4.compose(tmpM, f.x, f.y + 0.12, f.z, 0, -Math.PI / 2, 0, 1, 1, 1);
-    dyn.box(tmpM, 0, 0, 0, 1.7, 1.7, 0.3, [0.42, 0.41, 0.38], MAT.CONCRETE, SHAPE.CYL);
-    dyn.box(tmpM, 0, 0, 0.25, 0.9, 0.9, 0.25, [0.38, 0.37, 0.35], MAT.CONCRETE, SHAPE.CYL);
-    dyn.box(tmpM, 0, 0, 4.35, 0.13, 0.13, 8.2, [0.5, 0.5, 0.5], MAT.METAL, SHAPE.CYL, 0.35, 0.35);
-    dyn.box(tmpM, 0, 0, 8.5, 0.2, 0.2, 0.2, [0.55, 0.47, 0.25], MAT.METAL, SHAPE.SPH);           // finial
-    dyn.box(tmpM, 0.09, 0, 1.3, 0.04, 0.12, 0.04, [0.2, 0.2, 0.2], MAT.METAL);                     // cleat
+    // plinth & pole: the concrete footing runs ~3 m into the ground, so craters at the flag expose it instead of leaving it floating
+    mat4.compose(tmpM, f.x, f.y, f.z, 0, -Math.PI / 2, 0, 1, 1, 1);
+    dyn.box(tmpM, 0, 0, -1.35, 1.7, 1.7, 3.3, [0.42, 0.41, 0.38], MAT.CONCRETE, SHAPE.CYL);
+    dyn.box(tmpM, 0, 0, 0.37, 0.9, 0.9, 0.25, [0.38, 0.37, 0.35], MAT.CONCRETE, SHAPE.CYL);
+    dyn.box(tmpM, 0, 0, 4.47, 0.13, 0.13, 8.2, [0.5, 0.5, 0.5], MAT.METAL, SHAPE.CYL, 0.35, 0.35);
+    dyn.box(tmpM, 0, 0, 8.62, 0.2, 0.2, 0.2, [0.55, 0.47, 0.25], MAT.METAL, SHAPE.SPH);          // finial
+    dyn.box(tmpM, 0.09, 0, 1.42, 0.04, 0.12, 0.04, [0.2, 0.2, 0.2], MAT.METAL);                    // cleat
     // halyard: from the cleat up the pole, past the flag to the top
     mat4.compose(tmpM, f.x + 0.07, f.y + 4.4, f.z, 0, 0, 0, 1, 1, 1);
     dyn.box(tmpM, 0, 0, 0, 0.012, 8.1, 0.012, [0.75, 0.72, 0.65], MAT.CLOTH);
@@ -1382,7 +1432,7 @@ function aimMarker(rv) {
 
 function promptText(s, inVeh) {
   if (!G.alive) return '';
-  if (inVeh) return VDEF[inVeh.type].seats.length > 1 ? '[E] EXIT · [F] SWITCH SEAT' : '[E] EXIT';
+  if (inVeh) return (inVeh.type === VT.JEEP && G.pred.seat === 0 ? '[SPACE] HANDBRAKE · ' : '') + (VDEF[inVeh.type].seats.length > 1 ? '[E] EXIT · [F] SWITCH SEAT' : '[E] EXIT');
   for (const a of map.ammo) if (Math.abs(a.y - s.y) < 2 && Math.hypot(a.x - s.x, a.z - s.z) < AMMO_CRATE.radius + 1.5) return 'AMMO CRATE · STAND CLOSE TO RESUPPLY';
   for (const rv of G.vehicles.values()) {
     if (!rv.alive) continue;
@@ -1439,6 +1489,19 @@ const dynRes = {
   },
 };
 function adaptResolution(dt) { dynRes.update(dt); }
+
+// Near top-down camera framing the whole battlefield inside the screen area the deploy panel leaves free
+// (panel on the right in landscape, along the bottom in portrait). hud.drawDeploy projects its markers over it.
+const OVERHEAD_FOV = 0.7, OVERHEAD_PITCH = -1.48, SPAWN_DUR = 1.4;
+function overheadCam() {
+  const W = Math.max(1, innerWidth), H = Math.max(1, innerHeight), land = W >= H;
+  const top = 64;                                                      // keep the ticket bar clear
+  const aw = land ? W - Math.min(360, W * 0.4) : W, ah = (land ? H : H - Math.min(300, H * 0.42)) - top;
+  const k = Math.min(aw, ah) / (MAP_SIZE * 1.04);                     // pixels per metre on the ground
+  const h = H / (2 * Math.tan(OVERHEAD_FOV / 2) * k);
+  const dx = aw / 2 - W / 2, dy = top + ah / 2 - H / 2;
+  return { pos: [-dx / k, h + 6, -dy / k + h / Math.tan(-OVERHEAD_PITCH)], yaw: 0, pitch: OVERHEAD_PITCH, fov: OVERHEAD_FOV };
+}
 
 // ---------------- UI ----------------
 function handleUiKeys() {

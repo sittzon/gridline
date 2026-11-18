@@ -320,38 +320,61 @@ export class Hud {
   // ------- deploy screen -------
   // release the mouse so the spawn map can be clicked (the deploy button re-captures it)
   showDeploy(on) { this.el.deploy.hidden = !on; if (on && document.pointerLockElement) document.exitPointerLock?.(); }
-  drawDeploy(g) {
-    const cv = this.el.deployMap, ctx = this.deployCtx, S = cv.width;
-    if (!this.mapImg) return;
-    ctx.clearRect(0, 0, S, S);
-    ctx.drawImage(this.mapImg, 0, 0, S, S);
-    const toS = (x) => (x / MAP_SIZE + 0.5) * S;
+  // markers projected over the live overhead view of the battlefield (main.js frames it with overheadCam)
+  drawDeploy(g, renderer) {
+    const cv = this.el.deployMap, ctx = this.deployCtx;
+    const dpr = Math.min(2, devicePixelRatio || 1), W = cv.clientWidth, H = cv.clientHeight;
+    if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    const o = { x: 0, y: 0, d: 0 }, P = (x, y, z) => { const r = renderer.project(x, y, z, o); return r ? { x: r.x, y: r.y } : null; };
+    const pxPerM = (() => { const a = P(0, 5, 0), b = P(10, 5, 0); return a && b ? Math.hypot(b.x - a.x, b.y - a.y) / 10 : 1; })();
+    // darken everything beyond the battlefield edge
+    const hm = MAP_SIZE / 2, corners = [[-hm, -hm], [hm, -hm], [hm, hm], [-hm, hm]].map(([x, z]) => P(x, 4, z));
+    if (corners.every(Boolean)) {
+      ctx.fillStyle = 'rgba(6, 8, 10, .82)'; ctx.beginPath(); ctx.rect(0, 0, W, H);
+      ctx.moveTo(corners[0].x, corners[0].y); for (let i = 3; i >= 0; i--) ctx.lineTo(corners[i].x, corners[i].y);
+      ctx.closePath(); ctx.fill('evenodd');
+      ctx.strokeStyle = 'rgba(255,255,255,.25)'; ctx.lineWidth = 1; ctx.beginPath(); corners.forEach((c, i) => (i ? ctx.lineTo(c.x, c.y) : ctx.moveTo(c.x, c.y))); ctx.closePath(); ctx.stroke();
+    }
     const pts = this.spawnOptions(g);
     if (!pts.some((p) => p.id === this.selectedSpawn)) this.selectedSpawn = 255;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    // capture zones
     g.map.flags.forEach((f, i) => {
-      const o = g.flags[i].owner;
-      ctx.fillStyle = ownerCss(o) + '44'; ctx.strokeStyle = ownerCss(o); ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.arc(toS(f.x), toS(f.z), (FLAG.radius / MAP_SIZE) * S * 1.6, 0, 7); ctx.fill(); ctx.stroke();
+      const c = P(f.x, f.y, f.z); if (!c) return;
+      const own = g.flags[i].owner, rad = FLAG.radius * pxPerM;
+      ctx.fillStyle = ownerCss(own) + '30'; ctx.strokeStyle = ownerCss(own); ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(c.x, c.y, rad, 0, 7); ctx.fill(); ctx.stroke();
+      ctx.font = '800 16px system-ui'; ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(0,0,0,.7)';
+      ctx.strokeText(f.name, c.x, c.y); ctx.fillStyle = '#fff'; ctx.fillText(f.name, c.x, c.y);
     });
-    g.map.hqs.forEach((h, t) => {
-      ctx.fillStyle = TEAM_CSS[t]; ctx.fillRect(toS(h.x) - 9, toS(h.z) - 9, 18, 18);
+    g.map.hqs.forEach((hq, t) => {
+      const c = P(hq.x, hq.y, hq.z); if (!c) return;
+      ctx.fillStyle = TEAM_CSS[t]; ctx.strokeStyle = 'rgba(0,0,0,.6)'; ctx.lineWidth = 2;
+      ctx.fillRect(c.x - 11, c.y - 11, 22, 22); ctx.strokeRect(c.x - 11, c.y - 11, 22, 22);
+      ctx.font = '800 10px system-ui'; ctx.fillStyle = '#000'; ctx.fillText('HQ', c.x, c.y + 0.5);
     });
-    ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = '800 15px system-ui';
-    g.map.flags.forEach((f, i) => { ctx.fillStyle = '#fff'; ctx.fillText(f.name, toS(f.x), toS(f.z)); });
-    ctx.font = '700 9px system-ui'; ctx.fillStyle = '#000';
-    g.map.hqs.forEach((h) => ctx.fillText('HQ', toS(h.x), toS(h.z)));
-    for (const p of pts) {
-      const sel = p.id === this.selectedSpawn;
-      ctx.strokeStyle = sel ? '#fff' : TEAM_CSS[g.team]; ctx.lineWidth = sel ? 4 : 2;
-      ctx.setLineDash(sel ? [] : [4, 4]);
-      ctx.beginPath(); ctx.arc(toS(p.x), toS(p.z), 22, 0, 7); ctx.stroke();
-    }
-    ctx.setLineDash([]);
+    // teammates
     for (const p of g.others) {
       if (!p.alive || p.team !== g.team) continue;
-      ctx.fillStyle = TEAM_CSS[g.team];
-      ctx.beginPath(); ctx.arc(toS(p.x), toS(p.z), 3, 0, 7); ctx.fill();
+      const c = P(p.x, p.y, p.z); if (!c) continue;
+      ctx.fillStyle = TEAM_CSS[g.team]; ctx.strokeStyle = 'rgba(0,0,0,.7)'; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.arc(c.x, c.y, 3.5, 0, 7); ctx.fill(); ctx.stroke();
     }
+    // spawn choices (pulsing ring on the selected one)
+    this.deployPts = [];
+    const pulse = 0.5 + 0.5 * Math.sin(performance.now() / 220);
+    for (const p of pts) {
+      const y = p.id === 255 ? g.map.hqs[g.team].y : g.map.flags[p.id].y;
+      const c = P(p.x, y, p.z); if (!c) continue;
+      this.deployPts.push({ id: p.id, x: c.x, y: c.y });
+      const sel = p.id === this.selectedSpawn, rad = Math.max(24, FLAG.radius * pxPerM * 1.35);
+      ctx.strokeStyle = sel ? '#fff' : TEAM_CSS[g.team]; ctx.lineWidth = sel ? 3 + pulse * 2 : 2;
+      ctx.setLineDash(sel ? [] : [6, 5]);
+      ctx.beginPath(); ctx.arc(c.x, c.y, rad + (sel ? pulse * 4 : 0), 0, 7); ctx.stroke();
+    }
+    ctx.setLineDash([]);
     const t = Math.max(0, g.respawn);
     this.set('dinfo', this.el.deployInfo, g.deployRequested ? (t > 0.05 ? `Deploying in ${t.toFixed(1)}s` : 'Deploying…') : t > 0 ? `Respawn available in ${t.toFixed(1)}s` : 'Select a spawn point and deploy');
     this.set('dteam', this.el.teamTag, `${TEAM_NAMES[g.team]}`);
@@ -363,10 +386,9 @@ export class Hud {
     return pts;
   }
   pickSpawnAt(g, clientX, clientY) {
-    const cv = this.el.deployMap, r = cv.getBoundingClientRect();
-    const x = ((clientX - r.left) / r.width - 0.5) * MAP_SIZE, z = ((clientY - r.top) / r.height - 0.5) * MAP_SIZE;
-    let best = null, bd = 40;
-    for (const p of this.spawnOptions(g)) { const d = Math.hypot(p.x - x, p.z - z); if (d < bd) { bd = d; best = p; } }
+    const r = this.el.deployMap.getBoundingClientRect(), x = clientX - r.left, y = clientY - r.top;
+    let best = null, bd = 60;
+    for (const p of this.deployPts || []) { const d = Math.hypot(p.x - x, p.y - y); if (d < bd) { bd = d; best = p; } }
     if (best) this.selectedSpawn = best.id;
   }
 

@@ -243,19 +243,24 @@ function stepGround(v, inp, map, dt, env, ev, driven) {
   const inWater = v.y < WATER_LEVEL - 0.5;
   const vmax = D.maxSpeed * boost * (inWater ? 0.45 : 1) * (1 - env.wet * D.mudLoss);
   const target = thr >= 0 ? thr * vmax : thr * D.reverse;
+  // handbrake (Space, wheeled vehicles): rear wheels lock - no drive, hard drag, little side grip, and the body
+  // swings round without dragging its momentum along, so the jeep slides and the tail steps out
+  const hb = driven && !D.tracked && (inp.buttons & BTN.JUMP) !== 0;
   if (v.onGround) {
-    if (thr !== 0) {
+    if (hb) { const a = D.brake * 0.3 * dt; f -= clamp(f, -a, a); }
+    else if (thr !== 0) {
       const a = (Math.abs(f) > 0.5 && Math.sign(target) !== Math.sign(f) ? D.brake : D.accel) * dt;
       f += clamp(target - f, -a, a);
     } else f *= Math.exp(-dt * 1.3);
     const L = D.len * 0.5;
-    const hf = map.heightAt(v.x + fx * L, v.z + fz * L), hb = map.heightAt(v.x - fx * L, v.z - fz * L);
-    f -= ((hf - hb) / (2 * L)) * 9.8 * 0.5 * dt;
-    l *= Math.exp(-dt * D.grip * (1 - env.wet * 0.45));
-    const steerScale = D.tracked ? 1 : clamp(Math.abs(f) / 4, 0, 1) * (f < -0.2 ? -1 : 1);
+    const hf = map.heightAt(v.x + fx * L, v.z + fz * L), hb2 = map.heightAt(v.x - fx * L, v.z - fz * L);
+    if (!(hb && Math.abs(f) < 1)) f -= ((hf - hb2) / (2 * L)) * 9.8 * 0.5 * dt;   // a locked, near-still jeep holds on slopes
+    l *= Math.exp(-dt * D.grip * (1 - env.wet * 0.45) * (hb ? 0.12 : 1));
+    const steerScale = D.tracked ? 1 : clamp(Math.abs(f) / 4, 0, 1) * (f < -0.2 ? -1 : 1) * (hb ? 1.4 : 1);
     v.yaw = wrapAngle(v.yaw + steer * D.turn * steerScale * dt);
+    if (hb) { v.vx = fx * f + rx * l; v.vz = fz * f + rz * l; }       // world velocity keeps its heading: the slide
     fx = -Math.sin(v.yaw); fz = -Math.cos(v.yaw); rx = Math.cos(v.yaw); rz = -Math.sin(v.yaw);
-    v.vx = fx * f + rx * l; v.vz = fz * f + rz * l;
+    if (!hb) { v.vx = fx * f + rx * l; v.vz = fz * f + rz * l; }
   }
   v.throttle = thr;
   v.vy += -18 * dt;
@@ -321,9 +326,14 @@ export function stepSeat(v, seat, inp, dt, ev) {
     v.turret = wrapAngle(v.turret + clamp(wrapAngle(inp.yaw - v.turret), -1.05 * dt, 1.05 * dt));
     v.gun += clamp(clamp(inp.pitch, -0.14, 0.32) - v.gun, -0.7 * dt, 0.7 * dt);
   }
-  if (W.heat) { if (st.lock > 0) st.lock -= dt; else st.heat = Math.max(0, st.heat - W.cool * dt); }
-  if (W.mag && st.reload > 0) { st.reload -= dt; if (st.reload <= 0) { st.reload = 0; st.mag = W.mag; } }
   const fire = (inp.buttons & BTN.FIRE) !== 0;
+  // heat: builds while the trigger is held (~3 s of fire overheats), bleeds off when released;
+  // overheating locks the gun while the barrel cools all the way back down
+  if (W.heat) {
+    if (st.lock > 0) { st.lock = Math.max(0, st.lock - dt); st.heat = st.lock / W.lock; }
+    else if (!fire) st.heat = Math.max(0, st.heat - W.cool * dt);
+  }
+  if (W.mag && st.reload > 0) { st.reload -= dt; if (st.reload <= 0) { st.reload = 0; st.mag = W.mag; } }
   if (fire && st.cd <= 0 && !(st.lock > 0) && !(W.mag && st.reload > 0)) {
     st.cd += W.interval;
     if (st.cd < 0) st.cd = W.interval * 0.5;

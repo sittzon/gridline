@@ -3,7 +3,7 @@
 // rain, deformable terrain with a ground-effects splat map (tracks, scorch, churned mud).
 import * as SH from './shaders.js';
 import { mat4, clamp, lerp, smoothstep } from '/shared/math.js';
-import { MAP_SIZE, MAP_RES, KIND } from '/shared/map.js';
+import { MAP_SIZE, MAP_RES, KIND, bagWallPoint } from '/shared/map.js';
 
 export const BOX_STRIDE = 20;
 export const PART_STRIDE = 16;
@@ -18,7 +18,7 @@ const TREE_STRIDE = 8;
 const FX_SIZE = 1024;
 
 export const QUALITY = {
-  low: { scale: 0.7, msaa: 0, shadow: 1024, grass: 0, grassNear: 0, maxDpr: 1, bloomLevels: 4, rain: 1500, treeDist: 220, bushDist: 60, lodDist: 30 },
+  low: { scale: 0.7, msaa: 0, shadow: 1024, bags: 0, grass: 0, grassNear: 0, maxDpr: 1, bloomLevels: 4, rain: 1500, treeDist: 220, bushDist: 60, lodDist: 30 },
   medium: { scale: 0.85, msaa: 2, shadow: 2048, grass: 120, grassNear: 80, maxDpr: 1.5, bloomLevels: 5, rain: 3000, treeDist: 320, bushDist: 100, lodDist: 45 },
   high: { scale: 1.0, msaa: 4, shadow: 2048, grass: 190, grassNear: 120, maxDpr: 2, bloomLevels: 6, rain: 6000, treeDist: 420, bushDist: 150, lodDist: 65 },
 };
@@ -87,7 +87,7 @@ function lathe(profile, seg) {
   }
   for (let j = 0; j < rows - 1; j++) for (let i = 0; i < seg; i++) {
     const a = j * (seg + 1) + i, b = a + seg + 1;
-    idx.push(a, b, a + 1, a + 1, b, b + 1);
+    idx.push(a, a + 1, b, a + 1, b + 1, b);   // counter-clockwise seen from outside (front faces survive back-face culling)
   }
   return { verts: new Float32Array(v), idx: new Uint16Array(idx) };
 }
@@ -111,6 +111,26 @@ function domeGeometry(seg = 14, rings = 6) {
   const p = [[0, -0.5, 0, -1], [0.5, -0.5, 0, -1]];
   for (let j = 0; j <= rings; j++) { const t = (j / rings) * (Math.PI / 2); p.push([Math.cos(t) * 0.5, -0.5 + Math.sin(t), Math.cos(t), Math.sin(t) * 0.5]); }
   return lathe(p, seg);
+}
+// rounded-box "pillow" (superellipsoid) for individual sandbags: flat-ish faces, soft rounded edges, in a unit cube
+function pillowGeometry(seg = 12, rings = 8, e = 0.5) {
+  const verts = [], idx = [];
+  const sp = (c, k) => Math.sign(c) * Math.pow(Math.abs(c), k);
+  for (let j = 0; j <= rings; j++) {
+    const v = -Math.PI / 2 + (j / rings) * Math.PI;
+    for (let i = 0; i <= seg; i++) {
+      const u = (i / seg) * Math.PI * 2;
+      const x = 0.5 * sp(Math.cos(v), e) * sp(Math.cos(u), e), y = 0.5 * sp(Math.sin(v), e), z = 0.5 * sp(Math.cos(v), e) * sp(Math.sin(u), e);
+      const k = 2 / e - 1, g = (c) => Math.sign(c) * Math.pow(Math.abs(2 * c), k);   // gradient of |2x|^(2/e) + ...
+      let nx = g(x), ny = g(y), nz = g(z); const l = Math.hypot(nx, ny, nz) || 1;
+      verts.push(x, y, z, nx / l, ny / l, nz / l);
+    }
+  }
+  for (let j = 0; j < rings; j++) for (let i = 0; i < seg; i++) {
+    const a = j * (seg + 1) + i, b = a + seg + 1;
+    idx.push(a, b, a + 1, a + 1, b, b + 1);
+  }
+  return { verts: new Float32Array(verts), idx: new Uint16Array(idx) };
 }
 const SHAPE_GEOS = [cubeGeometry, () => cylGeometry(), () => sphereGeometry(), () => capsuleGeometry(), () => domeGeometry()];
 
@@ -396,6 +416,8 @@ export class Renderer {
     this.staticBoxes = mkBoxVAO(map.boxes.length + 512);
     this.dynShapes = shapeBufs.map((_, k) => mkBoxVAO(k === 0 ? 8000 : k < SHAPE_COUNT ? 4000 : 512, k));
     this.vmShapes = shapeBufs.map((_, k) => mkBoxVAO(k === 0 ? 256 : k < SHAPE_COUNT ? 160 : 8, k));
+    { const g = pillowGeometry(); shapeBufs.push({ vb: buf(g.verts), ib: buf(g.idx, gl.ELEMENT_ARRAY_BUFFER), count: g.idx.length, stride: 24 }); }
+    this.staticBags = mkBoxVAO(4000, shapeBufs.length - 1);   // sandbag walls as individual bags (rebuilt in updateStatic)
 
     // Foliage: 4 types, per-frame culled instance buffers
     const lists = [[], [], [], []];
@@ -609,8 +631,11 @@ export class Renderer {
     const data = new Float32Array((map.boxes.length + extra.length) * BOX_STRIDE);
     let n = 0;
     const m = mat4.create();
+    const bags = this.bagData || (this.bagData = new Float32Array(this.staticBags.capacity * BOX_STRIDE));
+    let nb = 0;
     for (const b of map.boxes) {
       if (b.kind === KIND.TRUNK || !visible[b.id]) continue;
+      if (b.kind === KIND.SANDBAG && this.q.bags !== 0) { nb = this.writeBags(b, bags, nb, m); continue; }   // low preset: plain boxes
       const sx = b.max[0] - b.min[0], sy = b.max[1] - b.min[1], sz = b.max[2] - b.min[2];
       mat4.compose(m, (b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2, 0, 0, 0, sx, sy, sz);
       data.set(m, n * BOX_STRIDE);
@@ -629,9 +654,73 @@ export class Renderer {
     }
     for (const e of extra) { if (n >= this.staticBoxes.capacity) break; data.set(e, n * BOX_STRIDE); n++; }
     const gl = this.gl;
+    this.uploadInstances(this.staticBags, bags, nb);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.staticBoxes.ib);
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, data, 0, n * BOX_STRIDE);
     this.staticBoxes.count = n;
+  }
+
+  // A sandbag wall box becomes courses of individual bags: laid lengthwise along the wall, two rows deep, every course
+  // offset half a bag, each bag a little different in size, sag and angle. vInfo = course + per-bag random (0..0.9).
+  writeBags(b, out, n, m) {
+    if (b.bagWall !== undefined) return this.writeCurvedBags(b, out, n, m);
+    const sx = b.max[0] - b.min[0], sy = b.max[1] - b.min[1], sz = b.max[2] - b.min[2];
+    const alongX = sx >= sz, L = alongX ? sx : sz, D = alongX ? sz : sx;
+    const courses = Math.max(1, Math.round(sy / 0.19)), ch = sy / courses, rows = Math.max(1, Math.round(D / 0.36)), rw = D / rows;
+    const cap = this.staticBags.capacity;
+    for (let c = 0; c < courses; c++) {
+      const nb = Math.max(1, Math.round(L / 0.6)), bl = L / nb, off = c % 2 ? 0.5 : 0;
+      for (let r = 0; r < rows; r++) for (let i = -1; i < nb; i++) {
+        let a0 = (i + off) * bl, a1 = a0 + bl;
+        a0 = Math.max(0, a0); a1 = Math.min(L, a1);
+        if (a1 - a0 < bl * 0.3 || n >= cap) continue;
+        const h = Math.abs(Math.sin((b.id * 131.7 + c * 17.3 + r * 7.1 + i * 3.7) * 12.9898)) % 1;
+        const h2 = Math.abs(Math.sin(h * 78.233 + 1.3)) % 1;
+        const la = (a0 + a1) / 2, ld = (r + 0.5) * rw + (h2 - 0.5) * 0.04, y = b.min[1] + (c + 0.5) * ch - (h - 0.5) * 0.015;
+        const x = alongX ? b.min[0] + la : b.min[0] + ld, z = alongX ? b.min[2] + ld : b.min[2] + la;
+        const len = (a1 - a0) * (1.06 + h * 0.06), wid = rw * (1.08 + h2 * 0.06), hgt = ch * (1.25 + h * 0.12);
+        mat4.compose(m, x, y, z, (alongX ? 0 : Math.PI / 2) + (h - 0.5) * 0.12, 0, (h2 - 0.5) * 0.08, len, hgt, wid);
+        out.set(m, n * BOX_STRIDE);
+        out[n * BOX_STRIDE + 11] = c + h * 0.9;
+        const o = n * BOX_STRIDE + 16;
+        out[o] = 0.5; out[o + 1] = 0.44; out[o + 2] = 0.31; out[o + 3] = MAT.SANDBAG;
+        n++;
+      }
+    }
+    return n;
+  }
+
+  // Bags for one segment (collision box) of a curved wall: laid along the true arc, turned to follow it, two rows
+  // deep, courses offset half a bag; the bags of a course belong to the segment their centre falls in.
+  writeCurvedBags(b, out, n, m) {
+    const w = this.map.bagWalls[b.bagWall], seg = w.segs.find((g) => g.id === b.id);
+    if (!seg) return n;
+    const cap = this.staticBags.capacity, bl = 0.6, ch = 0.19, rw = 0.35;
+    for (let c = 0; c < seg.courses; c++) {
+      const off = c % 2 ? 0.5 : 0;
+      const i0 = Math.floor(seg.s0 / bl - off) - 1, i1 = Math.ceil(seg.s1 / bl - off) + 1;
+      for (let i = i0; i <= i1; i++) {
+        let a0 = (i + off) * bl, a1 = a0 + bl;
+        const mid = (a0 + a1) / 2;
+        if (mid < seg.s0 || mid >= seg.s1) continue;
+        a0 = Math.max(0, a0); a1 = Math.min(w.L, a1);
+        if (a1 - a0 < bl * 0.3) continue;
+        for (let r = 0; r < 2 && n < cap; r++) {
+          const h = Math.abs(Math.sin((b.id * 131.7 + c * 17.3 + r * 7.1 + i * 3.7) * 12.9898)) % 1;
+          const h2 = Math.abs(Math.sin(h * 78.233 + 1.3)) % 1;
+          const [x, z, tx, tz] = bagWallPoint(w, (a0 + a1) / 2, (r - 0.5) * rw + (h2 - 0.5) * 0.04);
+          const y = w.y + (c + 0.5) * ch - (h - 0.5) * 0.015;
+          const len = (a1 - a0) * (1.08 + h * 0.06) * (1 + (r - 0.5) * rw / w.R), wid = rw * (1.08 + h2 * 0.06), hgt = ch * (1.25 + h * 0.12);
+          mat4.compose(m, x, y, z, Math.atan2(-tz, tx) + (h - 0.5) * 0.12, 0, (h2 - 0.5) * 0.08, len, hgt, wid);
+          out.set(m, n * BOX_STRIDE);
+          out[n * BOX_STRIDE + 11] = c + h * 0.9;
+          const o = n * BOX_STRIDE + 16;
+          out[o] = 0.5; out[o + 1] = 0.44; out[o + 2] = 0.31; out[o + 3] = MAT.SANDBAG;
+          n++;
+        }
+      }
+    }
+    return n;
   }
 
   // ---------------- render targets ----------------
@@ -729,7 +818,7 @@ export class Renderer {
     p.m4('uViewProj', viewProj).v3('uSunDir', E.light).v3('uCelestial', E.sun).v3('uSunColor', E.sunColor).v3('uCamPos', this.camPos)
       .v3('uSkyZen', E.zen).v3('uSkyHor', E.hor).v3('uSunGlow', E.glow).v3('uAmbSky', E.ambSky).v3('uAmbGnd', E.ambGnd).v3('uFlashAmb', E.flashAmb)
       .f('uNight', E.night).f('uCloud', E.cloud).f('uWet', E.wet).f('uRain', E.rain).v4('uWind', E.wind)
-      .f('uTime', this.time).m4('uShadowMat', this.shadowMat).f('uShadowTexel', 1 / this.shadowSize).f('uFogDensity', E.fog).f('uUnder', this.under || 0)
+      .f('uTime', this.time).m4('uShadowMat', this.shadowMat).f('uShadowTexel', 1 / this.shadowSize).f('uFogDensity', E.fog * (1 - Math.min(1, (this.overhead || 0) * 3) * 0.96)).f('uUnder', this.under || 0)
       .i('uNumLights', this.numLights);
     if (this.numLights) {
       gl.uniform4fv(p.u('uLightPos[0]'), this.lightPos); gl.uniform4fv(p.u('uLightCol[0]'), this.lightCol); gl.uniform4fv(p.u('uLightDir[0]'), this.lightDir);
@@ -789,7 +878,7 @@ export class Renderer {
     for (const f of this.foliage) {
       const [near, far] = f.meshes;
       let nn = 0, nf = 0;
-      const maxD = f.type === 3 ? (mode === 'shadow' ? 45 : this.q.bushDist) : this.q.treeDist;
+      const maxD = (f.type === 3 ? (mode === 'shadow' ? 45 : this.q.bushDist) : this.q.treeDist) * (1 + this.overhead * 1.5);
       const lodD = f.type === 3 ? lodDist * 0.5 : lodDist;
       for (const t of f.list) {
         const hh = t.h * 0.55;
@@ -842,7 +931,8 @@ export class Renderer {
     const at = [cam.pos[0] + fwd[0], cam.pos[1] + fwd[1], cam.pos[2] + fwd[2]];
     const up = [Math.sin(cam.roll || 0) * Math.cos(cam.yaw), Math.cos(cam.roll || 0), -Math.sin(cam.roll || 0) * Math.sin(cam.yaw)];
     mat4.lookAt(this.view, cam.pos, at, up);
-    mat4.perspective(this.proj, cam.fov, aspect, 0.06, 1500);
+    const ov = this.overhead = f.overhead || 0;   // 0..1: high battlefield overview (death cam / deploy screen)
+    mat4.perspective(this.proj, cam.fov, aspect, 0.06 + ov * 25, 1500);
     mat4.multiply(this.viewProj, this.proj, this.view);
     mat4.invert(this.invViewProj, this.viewProj);
     this.extractPlanes(this.viewProj);
@@ -863,9 +953,9 @@ export class Renderer {
     }
 
     // shadow camera
-    const R = 72, D = E.light;
+    const R = 72 + this.overhead * 170, D = E.light;
     mat4.lookAt(this.lightView, [D[0] * 320, D[1] * 320, D[2] * 320], [0, 0, 0], [0, 1, 0]);
-    const cx = cam.pos[0] + fwd[0] * 35, cz = cam.pos[2] + fwd[2] * 35, cy = cam.pos[1];
+    const cx = cam.pos[0] + fwd[0] * 35, cz = cam.pos[2] + fwd[2] * 35, cy = lerp(cam.pos[1], 4, this.overhead);
     const lv = this.lightView;
     let lx = lv[0] * cx + lv[4] * cy + lv[8] * cz + lv[12], ly = lv[1] * cx + lv[5] * cy + lv[9] * cz + lv[13];
     const texel = (2 * R) / this.shadowSize;
@@ -904,6 +994,7 @@ export class Renderer {
     gl.bindVertexArray(this.terrain.vao); gl.drawElements(gl.TRIANGLES, this.terrain.count, gl.UNSIGNED_INT, 0);
     P.boxD.use().m4('uViewProj', this.lightVP);
     this.drawBoxes(P.boxD, this.staticBoxes);
+    this.drawBoxes(P.boxD, this.staticBags);
     this.drawShapes(P.boxD, this.dynShapes);
     gl.disable(gl.CULL_FACE);
     P.flagD.use().m4('uViewProj', this.lightVP);
@@ -923,6 +1014,12 @@ export class Renderer {
 
     P.terrain.use(); this.setCommon(P.terrain, this.viewProj);
     gl.uniform4fv(P.terrain.u('uFlags[0]'), f.flags);
+    if (!this.padData) {   // vehicle depots: (x, z, yaw, type) - asphalt bays, helipads (terrain decals)
+      this.padData = new Float32Array(32);
+      (this.map.vehicleSpawns || []).slice(0, 8).forEach((sp, i) => this.padData.set([sp.x, sp.z, sp.yaw, sp.type], i * 4));
+      this.padCount = Math.min(8, (this.map.vehicleSpawns || []).length);
+    }
+    gl.uniform4fv(P.terrain.u('uPads[0]'), this.padData); P.terrain.i('uPadCount', this.padCount);
     gl.uniform3fv(P.terrain.u('uTeamCol[0]'), this.teamCols);
     gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, this.fxTex);
     P.terrain.i('uGroundFx', 2).f('uMapSize', MAP_SIZE);
@@ -932,6 +1029,7 @@ export class Renderer {
 
     P.box.use(); this.setCommon(P.box, this.viewProj);
     this.drawBoxes(P.box, this.staticBoxes);
+    this.drawBoxes(P.box, this.staticBags);
     this.drawShapes(P.box, this.dynShapes);
 
     gl.disable(gl.CULL_FACE);
@@ -953,6 +1051,7 @@ export class Renderer {
       P.grass.f('uPxScale', 2 * Math.tan(cam.fov / 2) / this.h).f('uAAWiden', aa ? 1 : 0);
       if (aa) gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE);
       P.grass.i('uHeight', 1).i('uGroundFx', 2).f('uMapSize', MAP_SIZE).f('uHeightRes', MAP_RES).i('uGridN', n).f('uSpacing', 0.5).f('uNear', 0);
+      const gc = f.grassCenter || cam.pos; P.grass.v2('uGrassCenter', gc[0], gc[gc.length === 2 ? 1 : 2]);
       gl.uniform4fv(P.grass.u('uFlags[0]'), f.flags);
       gl.uniform4fv(P.grass.u('uBenders[0]'), this.benders);
       gl.bindVertexArray(this.grass.vao);
