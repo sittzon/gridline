@@ -742,6 +742,7 @@ uniform sampler2D uGroundFx;
 uniform float uMapSize;
 uniform float uHeightRes;
 uniform int uGridN;
+uniform ivec4 uRect;      // visible block of grid cells drawn by this call: x0, z0, width, height
 uniform float uSpacing;
 uniform float uNear;      // 1 = dense near-field layer
 uniform vec2 uGrassCenter; // grid centre: the camera on foot, the vehicle when riding
@@ -753,7 +754,7 @@ centroid out vec3 vWorld; centroid out float vH; out float vShade; out float vFl
 ${NOISE}
 void main(){
   int id = gl_InstanceID;
-  int gx = id % uGridN, gz = id / uGridN;
+  int gx = uRect.x + id % uRect.z, gz = uRect.y + id / uRect.z;
   vec2 base = floor(uGrassCenter / uSpacing) * uSpacing;
   vec2 cell = base + (vec2(gx, gz) - float(uGridN) * 0.5) * uSpacing;
   float r1 = hash12(cell + uNear * 71.3), r2 = hash12(cell + 17.3), r3 = hash12(cell + 41.7);

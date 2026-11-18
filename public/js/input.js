@@ -29,7 +29,7 @@ export class Input {
 
     addEventListener('keydown', (e) => {
       if (e.target instanceof HTMLInputElement) return;
-      if (['Tab', 'Space', 'ArrowUp', 'ArrowDown'].includes(e.code)) e.preventDefault();
+      if (['Tab', 'Space', 'ArrowUp', 'ArrowDown', 'F3'].includes(e.code)) e.preventDefault();
       if (!this.keys.has(e.code)) this.pressed.add(e.code);
       this.keys.add(e.code);
       if (e.code === 'Digit1') this.weapon = 0;

@@ -762,6 +762,7 @@ function frame(now) {
   input.adsAmount = G.adsT;
   input.pollGamepad(dt);
   handleUiKeys();
+  const perfT0 = performance.now();
 
   const renderTick = net.serverTick() - net.interpDelay();
   if (net.state === 'open') {
@@ -979,7 +980,7 @@ function frame(now) {
     if (p.stabT > 0) p.stabT = Math.max(0, p.stabT - dt / 0.38);
     if (p.veh >= 0) { writeRider(p, p.yaw, p.pitch); continue; }
     const dead = p.alive ? 0 : Math.min(1, (G.time - (p.deadAt || G.time - 1)) / 0.45);
-    writeSoldier(dyn, { ...p, dead });
+    writeSoldier(dyn, { ...p, dead, far: Math.hypot(p.x - eye[0], p.z - eye[2]) > 55 });   // LOD: drop small parts far away
   }
   // dev hook: BF.debugSoldiers / BF.debugVehicles render posed models (used for model work)
   if (window.BF?.debugSoldiers) for (const d of window.BF.debugSoldiers) writeSoldier(dyn, d);
@@ -1050,6 +1051,7 @@ function frame(now) {
       type: 1, s0: 0.02 + Math.random() * 0.03, s1: 0.03, life: 2.5, c0: [0.6, 0.75, 0.7], a: 0.5, drag: 0.4 });
   }
   const outside = !G.indoor && (!inVeh || inVeh.type === VT.JEEP);
+  const perfT1 = performance.now();
   renderer.render({
     time: G.time, dt, env: G.env, lightning: G.lightning, indoor: G.indoor, overhead: G.overhead || 0,
     grassCenter: inVeh ? [inVeh.x, inVeh.z] : null,   // dense grass around the vehicle, not the chase camera
@@ -1063,6 +1065,7 @@ function frame(now) {
       health: G.alive ? G.health / 100 : G.deathCam ? Math.min(1, (G.overhead || 0) * 2.5) : 1, rainLens: outside && pitch > -0.3 ? G.env.rain : 0,
     },
   });
+  perfOverlay(dt, perfT1 - perfT0, performance.now() - perfT1);
 
   // ---- HUD ----
   const capture = currentCapture(s);
@@ -1494,6 +1497,32 @@ const dynRes = {
   },
 };
 function adaptResolution(dt) { dynRes.update(dt); }
+
+// ---- dev performance overlay (F3): frame/CPU/GPU timings per pass, draw calls, triangles, instance counts ----
+const perf = { on: false, el: null, acc: 0, frames: [], sim: 0, sub: 0 };
+function perfOverlay(dt, simMs, submitMs) {
+  if (input.consume('F3')) {
+    perf.on = !perf.on; renderer.gpu.on = perf.on;
+    if (!perf.el) { perf.el = document.createElement('pre'); perf.el.id = 'perf'; document.body.appendChild(perf.el); }
+    perf.el.hidden = !perf.on;
+  }
+  if (!perf.on) return;
+  perf.frames.push(dt * 1000); if (perf.frames.length > 120) perf.frames.shift();
+  perf.sim = perf.sim * 0.9 + simMs * 0.1; perf.sub = perf.sub * 0.9 + submitMs * 0.1;
+  if ((perf.acc += dt) < 0.25) return;
+  perf.acc = 0;
+  const fr = perf.frames.slice().sort((a, b) => a - b), avg = fr.reduce((a, b) => a + b, 0) / fr.length, p99 = fr[Math.floor(fr.length * 0.99)] || 0;
+  const g = renderer.gpu, st = renderer.stats, gms = Object.entries(g.ms);
+  const dynN = dyn.buckets.reduce((a, b) => a + b.n, 0);
+  const trees = renderer.foliage.reduce((a, f) => a + f.meshes[0].count + f.meshes[1].count, 0);
+  perf.el.textContent = [
+    `${(1000 / avg).toFixed(0)} fps   avg ${avg.toFixed(1)} ms   p99 ${p99.toFixed(1)} ms   res ${Math.round(renderer.dynScale * 100)}%  ${renderer.qualityName}`,
+    `CPU  game+build ${perf.sim.toFixed(2)} ms   render submit ${perf.sub.toFixed(2)} ms`,
+    g.ext ? `GPU  ${gms.map(([k, v]) => `${k} ${v.toFixed(2)}`).join('  ')}   = ${gms.reduce((a, [, v]) => a + v, 0).toFixed(2)} ms${gms.reduce((a, [, v]) => a + v, 0) > avg * 1.2 ? '  (unreliable here: exceeds frame time)' : ''}` : 'GPU  timer queries unavailable in this browser',
+    `draws ${st.draws}   tris ${(st.tris / 1e6).toFixed(2)} M`,
+    `static ${renderer.staticBoxes.count}  bags ${renderer.staticBags.count}  dyn ${dynN}  foliage ${trees}  particles ${fx.count}  lights ${renderer.numLights}`,
+  ].join('\n');
+}
 
 // Near top-down camera framing the whole battlefield inside the screen area the deploy panel leaves free
 // (panel on the right in landscape, along the bottom in portrait). hud.drawDeploy projects its markers over it.

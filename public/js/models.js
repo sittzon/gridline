@@ -600,8 +600,9 @@ function rifleMesh(w, G, magDrop) {
   joint(gripM, tmp, 0, -0.035, 0, 0, 0, 0);               // pistol grip axis (right hand)
 }
 
+// p.far (set by the caller beyond ~55 m): skip the small parts nobody can see at that range
 function writeSoldierMesh(w, p) {
-  const t = TEAM[p.team] || TEAM[0];
+  const t = TEAM[p.team] || TEAM[0], far = !!p.far;
   const die = p.dead || 0;
   const prone = p.prone && !die ? 1 : 0;
   if (prone) {
@@ -623,8 +624,10 @@ function writeSoldierMesh(w, p) {
     tA -= die * 0.2;
     joint(thigh, root, side * (prone ? 0.13 : 0.1), hipY, 0, 0, tA, 0);
     mlimb(w, thigh, 0, 0.03, 0, 0, -0.44, 0, 0.105, 0.06, t.cloth, MAT.CAMO, MESH.thigh);
-    w.box(thigh, side * 0.085, -0.2, -0.005, 0.035, 0.13, 0.11, t.cloth, MAT.CAMO);   // cargo pocket
-    w.box(thigh, 0, -0.44, -0.062, 0.11, 0.12, 0.07, t.vest, MAT.GEAR, SPH);          // knee pad
+    if (!far) {
+      w.box(thigh, side * 0.085, -0.2, -0.005, 0.035, 0.13, 0.11, t.cloth, MAT.CAMO);   // cargo pocket
+      w.box(thigh, 0, -0.44, -0.062, 0.11, 0.12, 0.07, t.vest, MAT.GEAR, SPH);          // knee pad
+    }
     joint(shin, thigh, 0, -0.44, 0, 0, -kA, 0);
     mlimb(w, shin, 0, 0.02, 0, 0, -0.38, 0, 0.068, 0.04, t.cloth, MAT.CAMO, MESH.shin);
     w.box(shin, 0, 0, 0, 1, 1, 1, BOOT, MAT.CLOTH, MESH.boot);
@@ -633,14 +636,16 @@ function writeSoldierMesh(w, p) {
   joint(hip, root, 0, hipY, 0, 0, -lean + Math.sin(ph * 2) * 0.03 * k, 0);
   w.box(hip, 0, 0, 0, 1, 1, 1, t.cloth, MAT.CAMO, MESH.torso);
   w.box(hip, 0, 0, 0, 1, 1, 1, t.vest, MAT.GEAR, MESH.vest);
-  w.box(hip, 0.21, 0.5, 0.07, 0.01, 0.26, 0.01, GUN, MAT.METAL, BOX, 0.6, 0.6);      // radio whip
+  if (!far) w.box(hip, 0.21, 0.5, 0.07, 0.01, 0.26, 0.01, GUN, MAT.METAL, BOX, 0.6, 0.6);      // radio whip
   w.box(hip, -0.215, 0.45, 0, 0.035, 0.05, 0.11, t.band, MAT.CLOTH);                // team tape
   joint(head, hip, 0, 0.6, 0, 0, prone ? 1.25 + p.pitch * 0.5 : p.pitch * 0.6 + lean * 0.6, 0);
   w.box(head, 0, 0, 0, 1, 1, 1, SKIN, MAT.SKIN, MESH.head);
   w.box(head, 0, 0, 0, 1, 1, 1, t.scarf, MAT.CLOTH, MESH.scarf);
   w.box(head, 0, 0, 0, 1, 1, 1, t.helmet, MAT.CAMO, MESH.helmet);
-  w.box(head, 0, 0.138, -0.094, 0.15, 0.032, 0.02, OPTIC, MAT.METAL);               // ballistic glasses
-  for (const sx of [-1, 1]) w.box(head, sx * 0.088, 0.11, 0.005, 0.04, 0.075, 0.07, t.vest, MAT.GEAR, SPH); // ear pro
+  if (!far) {
+    w.box(head, 0, 0.138, -0.094, 0.15, 0.032, 0.02, OPTIC, MAT.METAL);               // ballistic glasses
+    for (const sx of [-1, 1]) w.box(head, sx * 0.088, 0.11, 0.005, 0.04, 0.075, 0.07, t.vest, MAT.GEAR, SPH); // ear pro
+  }
   // weapon on the aim chain, arms by IK to the grips
   joint(chest, hip, 0, 0.5, 0, 0, lean, 0);
   const reloadDip = p.reload ? 0.5 : 0;

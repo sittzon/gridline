@@ -179,3 +179,4 @@ body:has(#menu:not([hidden])) #touch, body:has(#deploy:not([hidden])) #touch { d
 #unlockHint { position: fixed; left: 50%; top: 58%; transform: translateX(-50%); padding: 8px 16px; background: rgba(5, 7, 9, .6); border: 1px solid var(--line); color: #e8e4da; font-size: 13px; letter-spacing: .08em; white-space: nowrap; pointer-events: none; }
 #unlockHint b { color: var(--accent, #e8c15a); }
 body.dead #crosshair, body.dead #minimap, body.dead #health, body.dead #ammo, body.dead #overlay, body.dead #reloadHint, body.dead #prompt, body.dead #hitmarker, body.dead #vehHud { visibility: hidden; }
+#perf { position: fixed; left: 8px; top: 200px; margin: 0; padding: 6px 8px; background: rgba(0, 0, 0, .62); color: #cfe8c8; font: 11px/1.45 ui-monospace, Menlo, monospace; pointer-events: none; z-index: 50; white-space: pre; }
