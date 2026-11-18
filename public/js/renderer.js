@@ -7,7 +7,7 @@ import { MAP_SIZE, MAP_RES, KIND, bagWallPoint } from '/shared/map.js';
 
 export const BOX_STRIDE = 20;
 export const PART_STRIDE = 16;
-export const MAT = { PLASTER: 0, ROOF: 1, WOOD: 2, SANDBAG: 3, CLOTH: 4, METAL: 5, SKIN: 6, EMISSIVE: 7, CONCRETE: 8, ARMOR: 9, GLASS: 10, WRECK: 11, CAMO: 12, RUBBER: 13, GEAR: 14, AMMO: 15, FLOOR: 16, ROCK: 17, TIMBER: 18 };
+export const MAT = { PLASTER: 0, ROOF: 1, WOOD: 2, SANDBAG: 3, CLOTH: 4, METAL: 5, SKIN: 6, EMISSIVE: 7, CONCRETE: 8, ARMOR: 9, GLASS: 10, WRECK: 11, CAMO: 12, RUBBER: 13, GEAR: 14, AMMO: 15, FLOOR: 16, ROCK: 17, TIMBER: 18, BURNT: 19, WATER: 20, STONE: 21, BOOKS: 22 };
 // Instanced primitive shapes. All fit the unit cube centred on the origin; round shapes run along local Z.
 // Instance matrices may carry a taper in M[3] / M[7] (x / y cross-section scale lost toward the +Z end).
 export const SHAPE = { BOX: 0, CYL: 1, SPH: 2, CAP: 3, DOME: 4 };
@@ -20,13 +20,13 @@ const GRASS_TILE = 16;
 // how each prop mesh is shaded: colour (or a few variants picked per instance), material, extra meshes drawn with it
 const PROP_LOOK = {
   barrel: { cols: [[0.22, 0.27, 0.16], [0.36, 0.13, 0.08], [0.13, 0.2, 0.3], [0.3, 0.28, 0.24]], mat: 5 },
-  car_wreck: { cols: [[0.09, 0.06, 0.045], [0.13, 0.08, 0.05], [0.07, 0.065, 0.06]], mat: 5 },   // burnt, rusted shells
+  car_wreck: { cols: [[0.32, 0.3, 0.27], [0.28, 0.16, 0.12], [0.2, 0.26, 0.3]], mat: 19 },   // original paint, mostly burnt off
   hedgehog: { cols: [[0.26, 0.15, 0.09]], mat: 5 },
   container: { cols: [[0.42, 0.13, 0.08], [0.12, 0.24, 0.34], [0.2, 0.3, 0.18], [0.45, 0.34, 0.15]], mat: 5 },
   hay: { cols: [[0.6, 0.49, 0.25]], mat: 4 },
-  well: { cols: [[0.5, 0.48, 0.44]], mat: 8 },
+  well: { cols: [[0.46, 0.43, 0.38]], mat: 21, with: [['well_wood', [0.3, 0.22, 0.14], 18], ['well_water', [0.03, 0.045, 0.045], 20]] },
   rock_a: { cols: [[0.42, 0.41, 0.38]], mat: 17 }, rock_b: { cols: [[0.4, 0.38, 0.35]], mat: 17 }, rock_c: { cols: [[0.44, 0.42, 0.39]], mat: 17 },
-  table: { cols: [[0.36, 0.25, 0.15]], mat: 18 }, chair: { cols: [[0.33, 0.23, 0.14]], mat: 18 }, shelf: { cols: [[0.3, 0.21, 0.13]], mat: 18 },
+  table: { cols: [[0.36, 0.25, 0.15]], mat: 18 }, chair: { cols: [[0.33, 0.23, 0.14]], mat: 18 }, shelf: { cols: [[0.3, 0.21, 0.13]], mat: 18, with: [['books', [1, 1, 1], 22]] },
   bed: { cols: [[0.34, 0.24, 0.15]], mat: 18, with: [['mattress', [0.55, 0.52, 0.45], 4]] },
   fence: { cols: [[0.36, 0.3, 0.22]], mat: 18 }, sign: { cols: [[0.34, 0.27, 0.18]], mat: 18 }, tpole: { cols: [[0.24, 0.18, 0.12]], mat: 18 },
   wire: { cols: [[0.22, 0.22, 0.22]], mat: 5 },
@@ -716,7 +716,7 @@ export class Renderer {
     const bags = this.bagData || (this.bagData = new Float32Array(this.staticBags.capacity * BOX_STRIDE));
     let nb = 0;
     for (const b of map.boxes) {
-      if (b.kind === KIND.TRUNK || b.kind === KIND.POLE || b.kind === KIND.PROP || !visible[b.id]) continue;   // trees, lamps, poles, props: drawn elsewhere
+      if (b.kind === KIND.TRUNK || b.kind === KIND.POLE || b.kind === KIND.PROP || (b.kind === KIND.BRIDGE && !b.pier) || !visible[b.id]) continue;   // trees, lamps, poles, props, bridge decks: drawn elsewhere
       if (b.kind === KIND.SANDBAG && this.q.bags !== 0) { nb = this.writeBags(b, bags, nb, m); continue; }   // low preset: plain boxes
       const sx = b.max[0] - b.min[0], sy = b.max[1] - b.min[1], sz = b.max[2] - b.min[2];
       mat4.compose(m, (b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2, 0, 0, 0, sx, sy, sz);
@@ -728,6 +728,7 @@ export class Renderer {
       if (b.kind === KIND.WALL) { const c = b.color || [0.75, 0.72, 0.66]; const l = (c[0] + c[1] + c[2]) / 3; data[o] = (c[0] * 0.6 + l * 0.4) * 0.8; data[o + 1] = (c[1] * 0.6 + l * 0.4) * 0.78; data[o + 2] = (c[2] * 0.6 + l * 0.4) * 0.74; data[o + 3] = MAT.PLASTER; }
       else if (b.kind === KIND.ROOF) { data[o] = 0.38; data[o + 1] = 0.2; data[o + 2] = 0.15; data[o + 3] = MAT.ROOF; }
       else if (b.kind === KIND.CRATE) { data[o] = 0.5; data[o + 1] = 0.36; data[o + 2] = 0.2; data[o + 3] = MAT.WOOD; }
+      else if (b.kind === KIND.BRIDGE) { data[o] = 0.3; data[o + 1] = 0.22; data[o + 2] = 0.15; data[o + 3] = MAT.TIMBER; }   // pier
       else if (b.kind === KIND.AMMO) { data[o] = 0.21; data[o + 1] = 0.24; data[o + 2] = 0.15; data[o + 3] = MAT.AMMO; }
       else if (b.kind === KIND.SLAB || (b.kind === KIND.FLOOR && b.min[1] > bld?.y0)) { data[o] = 0.34; data[o + 1] = 0.25; data[o + 2] = 0.16; data[o + 3] = MAT.FLOOR; data[n * BOX_STRIDE + 11] = 2; }   // upper floor & stairs: timber
       else if (b.kind === KIND.FLOOR) { const tiles = (b.building * 7919 % 3) === 0; data[o] = tiles ? 0.42 : 0.36; data[o + 1] = tiles ? 0.4 : 0.27; data[o + 2] = tiles ? 0.36 : 0.18; data[o + 3] = MAT.FLOOR; data[n * BOX_STRIDE + 11] = tiles ? 1 : 0; }
@@ -737,12 +738,26 @@ export class Renderer {
     for (const e of extra) { if (n >= this.staticBoxes.capacity) break; data.set(e, n * BOX_STRIDE); n++; }
     const gl = this.gl;
     this.uploadInstances(this.staticBags, bags, nb);
+    this.writeProps(visible);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.staticBoxes.ib);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, data, 0, n * BOX_STRIDE);
+    this.staticBoxes.count = n;
+  }
+
+  // world props -> per-mesh instance lists (also called on its own when furniture gets nudged)
+  writeProps(visible) {
+    const m = this.propM || (this.propM = mat4.create());
+    this.propVis = visible;
     for (const set of Object.values(this.propSets)) set.n = 0;
-    for (const p of map.props || []) {
+    for (const p of this.map.props || []) {
       if ((p.boxId >= 0 && !visible[p.boxId]) || (p.support >= 0 && !visible[p.support])) continue;
       const look = PROP_LOOK[p.t]; if (!look) continue;
-      mat4.compose(m, p.x, p.y, p.z, p.yaw, 0, 0, p.s, p.s, p.s);
-      const h = Math.abs(Math.sin(p.x * 12.9898 + p.z * 78.233)) * 43758.5453 % 1;
+      if (p.tilt) {   // toppling forward about the front bottom edge (local z = -pv), e.g. a shelf that lost its wall
+        const pv = p.pivot || 0.18, oy = -pv * Math.sin(p.tilt), oz = -pv + pv * Math.cos(p.tilt);
+        mat4.compose(m, p.x + Math.sin(p.yaw) * oz, p.y + oy, p.z + Math.cos(p.yaw) * oz, p.yaw, p.tilt, 0, p.s, p.s, p.s);
+      } else mat4.compose(m, p.x, p.y, p.z, p.yaw, 0, 0, p.s, p.s, p.s);
+      if (p.h === undefined) p.h = Math.abs(Math.sin(p.x * 12.9898 + p.z * 78.233)) * 43758.5453 % 1;   // fixed per prop, even if it is moved
+      const h = p.h;
       const write = (name, col, mat) => {
         const set = this.propSets[name]; if (!set || set.n >= set.capacity) return;
         const o = set.n * BOX_STRIDE; set.data.set(m, o);
@@ -753,10 +768,8 @@ export class Renderer {
       for (const [name, col, mat] of look.with || []) write(name, col, mat);
     }
     for (const set of Object.values(this.propSets)) this.uploadInstances(set, set.data, set.n);
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.staticBoxes.ib);
-    gl.bufferSubData(gl.ARRAY_BUFFER, 0, data, 0, n * BOX_STRIDE);
-    this.staticBoxes.count = n;
   }
+  refreshProps() { if (this.propVis) this.writeProps(this.propVis); }
 
   // A sandbag wall box becomes courses of individual bags: laid lengthwise along the wall, two rows deep, every course
   // offset half a bag, each bag a little different in size, sag and angle. vInfo = course + per-bag random (0..0.9).

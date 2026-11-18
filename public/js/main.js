@@ -7,7 +7,7 @@ import { Audio } from './audio.js';
 import { Input } from './input.js';
 import { Net } from './net.js';
 import { Hud, TEAM_CSS } from './hud.js';
-import { createMap, resetMap, deformCrater, WATER_LEVEL, KIND, MAP_SIZE } from '/shared/map.js';
+import { createMap, resetMap, deformCrater, WATER_LEVEL, KIND, MAP_SIZE, ROAD_HALF } from '/shared/map.js';
 import { createPlayerState, copyPlayerState, stepPlayer, shotDirection, shotSeed, rayPlayer, eyeHeight } from '/shared/sim.js';
 import { readSelf, readEnv, quantizeInput, E, HIT } from '/shared/protocol.js';
 import { DT, TICK_RATE, WEAPONS, START_TICKETS, FLAG, PROJ, SNAPSHOT_EVERY, PLAYER, BOOM, KW_NAMES, BTN, AMMO_CRATE, CLASS, CLASS_NAMES, ABILITY } from '/shared/constants.js';
@@ -304,6 +304,107 @@ function updateBirds(dt, eye) {
     }
   }
 }
+// ---- furniture gets bumped: soldiers walking into a chair, table or bed shove it a little (client-side, visual) ----
+const FURN = { chair: [0.22, 0.22, 1.0], table: [0.65, 0.38, 0.45], bed: [0.48, 1.0, 0.15] };   // half extents x/z, how easily it moves
+let furniture = null;
+function nudgeFurniture(dt, eye) {
+  if (!furniture) furniture = map.props.filter((p) => FURN[p.t]);
+  const movers = [];
+  if (G.alive && G.pred.veh < 0) movers.push(G.pred);
+  for (const p of G.remote.values()) if (p.alive && p.veh < 0 && Math.hypot(p.x - eye[0], p.z - eye[2]) < 25) movers.push(p);
+  let moved = false;
+  for (const f of furniture) {
+    const [hx, hz, give] = FURN[f.t];
+    for (const s of movers) {
+      if (Math.abs(s.y - f.y) > 1.2 || Math.abs(s.x - f.x) > 2.5 || Math.abs(s.z - f.z) > 2.5) continue;
+      // soldier circle vs the piece's footprint, in the piece's frame
+      const c = Math.cos(f.yaw), sn = Math.sin(f.yaw), dx = s.x - f.x, dz = s.z - f.z;
+      const lx = dx * c - dz * sn, lz = dx * sn + dz * c;
+      const qx = clamp(lx, -hx, hx), qz = clamp(lz, -hz, hz), ex = lx - qx, ez = lz - qz, d = Math.hypot(ex, ez), R = PLAYER.radius;
+      if (d >= R || d < 1e-5) continue;
+      const pen = Math.min(0.05, (R - d) * give), nx = -ex / d, nz = -ez / d;   // push away from the soldier
+      const wx = nx * c + nz * sn, wz = -nx * sn + nz * c;
+      const tx = f.x + wx * pen, tz = f.z + wz * pen;
+      const ext = Math.max(hx, hz) * 0.7;
+      if (map.queryBoxes(tx - ext, f.y + 0.3, tz - ext, tx + ext, f.y + 1.0, tz + ext, []).some((b) => b.kind === KIND.WALL || b.kind === KIND.PROP)) continue;   // never through walls
+      f.x = tx; f.z = tz;
+      f.yaw += (qx * nz - qz * nx) * pen * 0.6 / Math.max(hx, hz);            // off-centre bumps turn it a little
+      moved = true;
+    }
+  }
+  if (moved) renderer.refreshProps();
+}
+
+// ---- telephone wires: sagging spans that sway in the wind, whip under a helicopter's downwash and swing from blasts ----
+const wireKicks = [];   // { x, z, t, k } recent explosions
+let wireSpans = null;
+const wireM = mat4.create(), WIRE_COL = [0.05, 0.05, 0.05];
+function drawWires(dt, eye) {
+  if (!wireSpans) {
+    wireSpans = [];
+    for (const line of map.poleLines || []) for (let i = 0; i + 1 < line.length; i++) {
+      const pa = map.props.find((p) => p.t === 'tpole' && Math.abs(p.x - line[i][0]) < 0.01 && Math.abs(p.z - line[i][2]) < 0.01);
+      const pb = map.props.find((p) => p.t === 'tpole' && Math.abs(p.x - line[i + 1][0]) < 0.01 && Math.abs(p.z - line[i + 1][2]) < 0.01);
+      wireSpans.push({ a: line[i], b: line[i + 1], pa, pb, ph: Math.random() * 6.28, kick: 0 });
+    }
+  }
+  for (let i = wireKicks.length - 1; i >= 0; i--) if ((wireKicks[i].t += dt) > 0.2) wireKicks.splice(i, 1);
+  const wind = (G.env.windSpeed || 0) * (0.5 + G.env.rain * 0.8);
+  for (const sp of wireSpans) {
+    if ((sp.pa && !G.visAlive[sp.pa.boxId]) || (sp.pb && !G.visAlive[sp.pb.boxId])) continue;   // a felled pole drops its spans
+    const mx = (sp.a[0] + sp.b[0]) / 2, mz = (sp.a[2] + sp.b[2]) / 2;
+    if (Math.hypot(mx - eye[0], mz - eye[2]) > 170) continue;
+    for (const k of wireKicks) { const d = Math.hypot(k.x - mx, k.z - mz); if (d < 45) sp.kick = Math.max(sp.kick, k.k * (1 - d / 45)); }
+    let heli = 0;
+    for (const v of G.vehicles.values()) if (v.type === VT.HELI && v.rotorSpeed > 10) { const d = Math.hypot(v.x - mx, v.z - mz), alt = v.y - sp.a[1]; if (d < 30 && alt < 25) heli = Math.max(heli, (1 - d / 30) * (1 - Math.max(0, alt) / 25)); }
+    sp.kick *= Math.exp(-dt * 0.9);
+    const amp = 0.012 * wind + heli * 0.6 + sp.kick * 0.9;
+    const span = Math.hypot(sp.b[0] - sp.a[0], sp.b[2] - sp.a[2]), sag = span * 0.035;
+    const nx = -(sp.b[2] - sp.a[2]) / span, nz = (sp.b[0] - sp.a[0]) / span;   // sideways, across the line
+    for (const side of [-0.55, 0.55]) {
+      const p0 = [sp.a[0] + Math.cos(sp.a[3]) * side, sp.a[1] + 0.17, sp.a[2] - Math.sin(sp.a[3]) * side];
+      const p1 = [sp.b[0] + Math.cos(sp.b[3]) * side, sp.b[1] + 0.17, sp.b[2] - Math.sin(sp.b[3]) * side];
+      const swing = Math.sin(G.time * (1.2 + heli * 6) + sp.ph + side) * amp + Math.sin(G.time * 3.1 + sp.ph * 2) * amp * 0.25;
+      let prev = p0;
+      for (let k = 1; k <= 8; k++) {
+        const t = k / 8, shape = 4 * t * (1 - t);
+        const cur = [p0[0] + (p1[0] - p0[0]) * t + nx * swing * shape, p0[1] + (p1[1] - p0[1]) * t - (sag + Math.abs(swing) * 0.3) * shape, p0[2] + (p1[2] - p0[2]) * t + nz * swing * shape];
+        const dx = cur[0] - prev[0], dy = cur[1] - prev[1], dz = cur[2] - prev[2], L = Math.hypot(dx, dy, dz);
+        mat4.compose(wireM, (cur[0] + prev[0]) / 2, (cur[1] + prev[1]) / 2, (cur[2] + prev[2]) / 2, Math.atan2(-dx, -dz), Math.atan2(dy, Math.hypot(dx, dz)), 0, 1, 1, 1);
+        dyn.box(wireM, 0, 0, 0, 0.018, 0.018, L, WIRE_COL, MAT.METAL);
+        prev = cur;
+      }
+    }
+  }
+}
+
+// ---- shelves need a wall behind them: with the wall shot away they tip forward onto their face ----
+let shelvesChecked = false;
+const toppling = new Set();
+function checkShelves(initial) {
+  for (const p of map.props) {
+    if (p.t !== 'shelf' || p.tilt || toppling.has(p)) continue;
+    const bx = p.x + Math.sin(p.yaw) * 0.42, bz = p.z + Math.cos(p.yaw) * 0.42;   // just behind its back panel
+    const wall = map.queryBoxes(bx - 0.18, p.y + 0.4, bz - 0.18, bx + 0.18, p.y + 1.7, bz + 0.18, []).some((b) => b.kind === KIND.WALL);
+    if (wall) continue;
+    if (initial) p.tilt = -Math.PI / 2;   // already lying there when the round starts
+    else { p.fallV = 0.3; p.tilt = -0.001; toppling.add(p); }
+  }
+}
+function updateToppling(dt) {
+  if (!shelvesChecked && G.inGame) { checkShelves(true); shelvesChecked = true; renderer.refreshProps(); }
+  if (!toppling.size) return;
+  for (const p of toppling) {
+    p.fallV += dt * (2 + 9 * Math.abs(Math.sin(p.tilt)));   // slow start, then it goes
+    p.tilt -= p.fallV * dt;
+    if (p.tilt <= -Math.PI / 2) {
+      p.tilt = -Math.PI / 2; toppling.delete(p);
+      audio.crumble([p.x, p.y, p.z]); fx.impact(p.x - Math.sin(p.yaw) * 1.5, p.y + 0.1, p.z - Math.cos(p.yaw) * 1.5, 0, 1, 0, 2, [0.45, 0.4, 0.33]);
+    }
+  }
+  renderer.refreshProps();
+}
+
 let leafAcc = 0;
 function driftLeaves(dt, eye) {
   if ((leafAcc += dt * (2 + G.env.windSpeed * 0.25)) < 1) return;
@@ -351,28 +452,27 @@ function buildExtraStatic() {
   const m = mat4.create();
   extraStatic = [];
   const add = (x, y, z, sx, sy, sz, col, mat) => { const a = new Float32Array(BOX_STRIDE); mat4.compose(m, x, y, z, 0, 0, 0, sx, sy, sz); a.set(m); a.set([...col, mat], 16); extraStatic.push(a); };
-  // telephone lines: two sagging wires between neighbouring poles (a pole that's been knocked down drops its spans)
-  const WIRE = [0.05, 0.05, 0.05];
-  for (const line of map.poleLines || []) {
-    for (let i = 0; i + 1 < line.length; i++) {
-      const [ax, ay, az, ayaw] = line[i], [bx, by, bz, byaw] = line[i + 1];
-      const pa = map.props.find((p) => p.t === 'tpole' && Math.abs(p.x - ax) < 0.01 && Math.abs(p.z - az) < 0.01), pb = map.props.find((p) => p.t === 'tpole' && Math.abs(p.x - bx) < 0.01 && Math.abs(p.z - bz) < 0.01);
-      if ((pa && !G.visAlive[pa.boxId]) || (pb && !G.visAlive[pb.boxId])) continue;
-      for (const side of [-0.55, 0.55]) {
-        const p0 = [ax + Math.cos(ayaw) * side, ay + 0.17, az - Math.sin(ayaw) * side], p1 = [bx + Math.cos(byaw) * side, by + 0.17, bz - Math.sin(byaw) * side];
-        const span = Math.hypot(p1[0] - p0[0], p1[2] - p0[2]), sag = span * 0.035, N = 8;
-        let prev = p0;
-        for (let k = 1; k <= N; k++) {
-          const t = k / N, cur = [p0[0] + (p1[0] - p0[0]) * t, p0[1] + (p1[1] - p0[1]) * t - sag * 4 * t * (1 - t), p0[2] + (p1[2] - p0[2]) * t];
-          const dx = cur[0] - prev[0], dy = cur[1] - prev[1], dz = cur[2] - prev[2], L = Math.hypot(dx, dy, dz);
-          const a2 = new Float32Array(BOX_STRIDE);
-          mat4.compose(m, (cur[0] + prev[0]) / 2, (cur[1] + prev[1]) / 2, (cur[2] + prev[2]) / 2, Math.atan2(-dx, -dz), Math.atan2(dy, Math.hypot(dx, dz)), 0, 0.018, 0.018, L);
-          a2.set(m); a2.set([...WIRE, MAT.METAL], 16); extraStatic.push(a2);
-          prev = cur;
-        }
+  // bridges: each deck section (an axis-aligned collider) is drawn as a plank slab turned to the bridge's heading,
+  // with handrails and posts; a destroyed section takes its slab and rail with it
+  for (const br of map.bridges || []) {
+    const dx = br.b[0] - br.a[0], dz = br.b[1] - br.a[1], yaw = Math.atan2(-dx, -dz), L = Math.hypot(dx, dz);
+    const rx = Math.cos(yaw), rz = -Math.sin(yaw), w = 2 * (ROAD_HALF + 0.2);
+    const seg = L / br.deck.length;
+    br.deck.forEach((id, k) => {
+      if (!G.visAlive[id]) return;
+      const b = map.boxes[id], c = b.alongX ? [b.u[0], b.u[1]] : [b.u[1], b.u[0]];
+      const t0 = br.tops[Math.max(0, k - 1)], t1 = br.tops[Math.min(br.tops.length - 1, k + 1)];
+      const pitch = Math.atan2(t1 - t0, seg * (Math.min(br.tops.length - 1, k + 1) - Math.max(0, k - 1)));   // follow the arch
+      const put = (ox, y, sx, sy, sz, col, mat, p = pitch) => { const a2 = new Float32Array(BOX_STRIDE); mat4.compose(m, c[0] + rx * ox, y, c[1] + rz * ox, yaw, p, 0, sx, sy, sz); a2.set(m); a2.set([...col, mat], 16); extraStatic.push(a2); };
+      put(0, b.max[1] - 0.15, w, 0.3, (seg + 0.04) / Math.cos(pitch), [0.34, 0.26, 0.18], MAT.TIMBER);   // deck planks
+      put(0, b.max[1] - 0.42, w * 0.7, 0.24, seg + 0.04, [0.24, 0.18, 0.12], MAT.TIMBER);                 // stringer beams below
+      for (const sd of [-1, 1]) {
+        put(sd * (w / 2 - 0.08), b.max[1] + 0.85, 0.09, 0.09, (seg + 0.04) / Math.cos(pitch), [0.3, 0.22, 0.15], MAT.TIMBER);   // handrail
+        if (k % 2 === 0) put(sd * (w / 2 - 0.08), b.max[1] + 0.45, 0.1, 0.9, 0.1, [0.28, 0.2, 0.14], MAT.TIMBER, 0);   // post
       }
-    }
+    });
   }
+  // (telephone wires are drawn per frame so they can sway: see drawWires)
   // ammo crates: lid seam, latches, carry handles, stencil band, and a small case stacked on top
   for (const a of map.ammo) {
     const b = map.boxes[a.boxId], sx = b.max[0] - b.min[0], sz = b.max[2] - b.min[2], top = b.max[1];
@@ -679,6 +779,7 @@ function processEvents(renderTick) {
       if (d < 12) G.flash = Math.max(G.flash, (1 - d / 12) * 0.6);
       G.lastBlast = [e.x, e.z];
       scareBirds(e.x, e.z, 150);
+      wireKicks.push({ x: e.x, z: e.z, t: 0, k: e.t === BOOM.GRENADE ? 0.6 : 1 });
       if (!water) {
         scorchAround(e.x, e.y, e.z, e.t === BOOM.GRENADE ? 2.4 : e.t === BOOM.VEHICLE ? 4.5 : 3.6);
         if (G.alive && d < 30) G.suppress = Math.min(1, G.suppress + (1 - d / 30) * 0.7);
@@ -801,7 +902,9 @@ function onLocalVehicleFire(ev, inp) {
 
 // ---------------- decals: bullet holes & scorch on structures (client-side, ring buffer) ----------------
 const decals = { data: new Float32Array(DECAL_MAX * 12), box: new Int32Array(DECAL_MAX).fill(-1), n: 0, next: 0, dirty: false };
-const DECAL_SKIP = new Set([KIND.TRUNK, KIND.POLE, KIND.SANDBAG]);   // colliders drawn as something else (trees, poles, bags)
+// colliders whose box isn't what's drawn (trees, poles, bags, prop meshes, bridge decks): a decal on one would float in
+// the air beside the visible object
+const DECAL_SKIP = new Set([KIND.TRUNK, KIND.POLE, KIND.SANDBAG, KIND.PROP, KIND.BRIDGE]);
 function addDecal(x, y, z, nx, ny, nz, size, kind, boxId) {
   const i = decals.next, o = i * 12;
   decals.data.set([x, y, z, size, nx, ny, nz, kind, Math.random(), 1, 0, 0], o);
@@ -969,6 +1072,7 @@ function frame(now) {
   const night = renderer.E.night;
   const lampsOn = night > 0.35 || G.env.cloud > 0.9 && G.env.rain > 0.5;
   if (lampsOn !== G.lampsOn) { G.lampsOn = lampsOn; G.staticDirty = true; }
+  if (G.staticDirty && shelvesChecked) checkShelves(false);
   syncDecals();
   if (G.staticDirty) { buildExtraStatic(); renderer.updateStatic(G.visAlive, extraStatic); G.staticDirty = false; }
 
@@ -1185,6 +1289,9 @@ function frame(now) {
   writeProjectiles(dt);
   writeFlags();
   updateBirds(dt, eye);
+  updateToppling(dt);
+  drawWires(dt, eye);
+  nudgeFurniture(dt, eye);
   updateBanner(dt);
   driftLeaves(dt, eye);
   dyn.n = fx.writeDebris(dyn.data, dyn.n, dyn.cap);

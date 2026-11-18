@@ -271,3 +271,48 @@ test('classes: medic heals and revives, engineer repairs, squad spawn lands next
   assert.ok(v.hp > before, 'engineer repairs nearby vehicles');
   assert.ok(PLAYER.maxHealth > 0);
 });
+
+test('bridges: roads cross water on supported decks vehicles can drive on; destroyed piers drop the span', async () => {
+  const { BRIDGE_CLEAR, damageBox, supportCosts } = await import('../shared/map.js');
+  const { createVehicle, stepVehicle, VT } = await import('../shared/vehicles.js');
+  const m = createMap(1337);
+  assert.ok(m.bridges.length > 0, 'roads over the river get bridges');
+  for (const r of m.roads) for (let i = 0; i < r.pts.length; i++) {
+    const [x, z] = r.pts[i];
+    if (m.heightAt(x, z) < 0.2) assert.ok(m.groundAt(x, z, 3.2) >= 0.8, `road point over water at ${x.toFixed(0)},${z.toFixed(0)} has a deck`);
+  }
+  const br = m.bridges.find((b) => b.piers.length > 0);
+  // a jeep set on the deck rests on it instead of sinking to the riverbed
+  const d = m.boxes[br.deck[Math.floor(br.deck.length / 2)]], cx = (d.min[0] + d.max[0]) / 2, cz = (d.min[2] + d.max[2]) / 2;
+  const top = d.max[1];
+  assert.ok(Math.max(...br.tops) >= BRIDGE_CLEAR - 0.35, 'the span arches well clear of the water');
+  for (let k = 1; k < br.tops.length; k++) assert.ok(Math.abs(br.tops[k] - br.tops[k - 1]) <= 0.31, 'deck steps are climbable');
+  const v = createVehicle(0, VT.JEEP, 0, cx, top, cz, 0);
+  for (let i = 0; i < 60; i++) stepVehicle(v, null, m, 1 / 60, { wet: 0 });
+  assert.ok(Math.abs(v.y - top) < 0.05, `jeep stays on the deck (y ${v.y.toFixed(2)})`);
+  // blow the piers: the unsupported middle falls, and the jeep goes into the river
+  const out = [];
+  for (const pid of br.piers) damageBox(m, pid, 1e6, out);
+  assert.ok(out.fell && out.fell.size > 0, 'deck sections fall without their piers');
+  const cost = supportCosts(m);
+  for (const id of br.deck) if (m.alive[id]) assert.notEqual(cost[id], 255);
+  for (let i = 0; i < 120; i++) stepVehicle(v, null, m, 1 / 60, { wet: 0 });
+  if (!m.alive[d.id]) assert.ok(v.y < top - 0.5, 'jeep drops when its deck section is gone');
+});
+
+test('parked vehicles stay put, even on a slope', async () => {
+  const { VT } = await import('../shared/vehicles.js');
+  const game = new Game({ bots: 0, log: () => {} });
+  const start = game.vehicles.map((v) => [v.x, v.z]);
+  for (let i = 0; i < 60 * 20; i++) game.update();
+  game.vehicles.forEach((v, i) => assert.ok(Math.hypot(v.x - start[i][0], v.z - start[i][1]) < 0.01, `vehicle ${i} crept`));
+  const j = game.vehicles.find((v) => v.type === VT.JEEP);
+  let spot = null;
+  for (let x = -150; x < 150 && !spot; x += 3) for (let z = -150; z < 150 && !spot; z += 3) {
+    const sl = Math.abs(game.map.heightAt(x + 2, z) - game.map.heightAt(x - 2, z)) / 4;
+    if (sl > 0.12 && sl < 0.25 && game.map.heightAt(x, z) > 1 && !game.map.queryBoxes(x - 3, 0, z - 3, x + 3, 50, z + 3, []).length) spot = [x, z];
+  }
+  Object.assign(j, { x: spot[0], z: spot[1], y: game.map.heightAt(spot[0], spot[1]), yaw: Math.PI / 2, vx: 0, vz: 0, vy: 0 });
+  for (let i = 0; i < 60 * 10; i++) game.update();
+  assert.ok(Math.hypot(j.x - spot[0], j.z - spot[1]) < 0.05, 'jeep holds on a slope');
+});

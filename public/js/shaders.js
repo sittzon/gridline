@@ -237,6 +237,7 @@ void main(){
   // dirt roads: packed earth & gravel, two wheel ruts, a grassy crown, ragged verges
   float rd = (1.0 - texture(uRoad, guv).r) * 4.0;
   float road = 1.0 - smoothstep(1.55, 2.25, rd + (vnoise(p * 1.1) - 0.5) * 0.5);
+  road *= smoothstep(-0.1, 0.35, wp.y);   // no track painted on the riverbed under a bridge
   float rut = (1.0 - smoothstep(0.12, 0.36, abs(rd - 0.88))) * road;
   if (road > 0.0) {
     vec3 earth = vec3(0.37, 0.32, 0.25) * (0.82 + 0.3 * n3 + 0.12 * tone);
@@ -593,6 +594,50 @@ void main(){
     alb = mix(alb, vec3(0.18, 0.14, 0.1), smoothstep(0.2, 0.0, ls.y) * 0.6);              // mud at the base
     if (an.y < 0.5) n = bump(n, an, rib, rib, smoothstep(0.35, 0.5, abs(fract((u.y + 0.01) / 0.11) - 0.5)), 0.01, 0.02);
     spec = 0.18 + chip * 0.2; gloss = 34.0;
+  } else if (mat == 22) { // books: each spine its own cloth/leather colour, gilt bands, worn edges, dusty tops
+    vec3 q = vLocal - 0.5;                                   // mesh space: x along the shelf, y up
+    float row = floor((q.y - 0.06) / 0.455);
+    float bookId = floor((q.x + 0.5) / 0.042) + row * 31.0;
+    float h = hash12(vec2(bookId, 3.1)), h2 = hash12(vec2(bookId, 8.7));
+    vec3 pal = h < 0.2 ? vec3(0.32, 0.05, 0.04) : h < 0.38 ? vec3(0.08, 0.16, 0.1) : h < 0.54 ? vec3(0.07, 0.1, 0.22) : h < 0.7 ? vec3(0.3, 0.2, 0.1) : h < 0.84 ? vec3(0.62, 0.57, 0.45) : vec3(0.06, 0.055, 0.05);
+    alb = pal * (0.75 + 0.45 * h2) * (0.9 + 0.15 * vnoise(vec2(q.x * 80.0, q.y * 20.0)));
+    float ry = fract((q.y - 0.06) / 0.455) * 0.455;           // height within the shelf row
+    float band = step(0.55, h2) * (smoothstep(0.012, 0.0, abs(ry - 0.03)) + smoothstep(0.01, 0.0, abs(ry - 0.15)));
+    alb = mix(alb, vec3(0.62, 0.48, 0.18), band * 0.8);        // gilt lines on the spine
+    if (n.y > 0.5) alb = mix(alb * 0.8, vec3(0.5, 0.47, 0.42), 0.45);   // page edges & dust on top
+    alb *= 0.85 + 0.15 * smoothstep(0.0, 0.01, abs(fract((q.x + 0.5) / 0.042) - 0.5) - 0.44);
+    spec = 0.05 + band * 0.25; gloss = 18.0;
+  } else if (mat == 21) { // fieldstone masonry: irregular courses of stones in dark mortar, moss creeping up from the base
+    vec2 su = an.y > 0.5 ? wp.xz : (abs(n.x) > abs(n.z) ? wp.zy : wp.xy);
+    float row = floor(su.y / 0.17);
+    vec2 g = vec2(su.x / (0.26 + 0.08 * hash12(vec2(row, 2.0))) + hash12(vec2(row, 7.0)) * 3.0, su.y / 0.17);
+    vec2 sid = floor(g), sf = fract(g);
+    float h = hash12(sid);
+    float edge = min(min(sf.x, 1.0 - sf.x) * 1.6, min(sf.y, 1.0 - sf.y));
+    float mortar = 1.0 - smoothstep(0.04, 0.11, edge + (vnoise(su * 23.0) - 0.5) * 0.05);
+    vec3 stone = alb * mix(vec3(0.82, 0.8, 0.76), vec3(1.15, 1.07, 0.96), h) * (0.8 + 0.3 * vnoise(su * 9.0 + h * 5.0));
+    alb = mix(stone, vec3(0.13, 0.12, 0.11), mortar);
+    alb = mix(alb, vec3(0.16, 0.2, 0.08), smoothstep(0.35, 0.0, (vLocal.y - 0.5) * vScale.y) * smoothstep(0.4, 0.7, vnoise(su * 3.0)) * 0.6);   // moss low down (mesh y = height above its base)
+    n = normalize(n + (vec3(vnoise(su * 11.0 + 1.0), 0.0, vnoise(su * 11.0 + 5.0)) - 0.5) * 0.35 * (1.0 - mortar));   // lumpy stone faces
+    ao = 0.65 + 0.35 * (1.0 - mortar);
+    spec = 0.04; gloss = 12.0;
+  } else if (mat == 20) { // still water: dark, glossy, gently rippling
+    vec2 q = wp.xz * 9.0;
+    vec3 rip = vec3(vnoise(q + uTime * 0.6) - 0.5, 0.0, vnoise(q * 1.3 - uTime * 0.5) - 0.5);
+    n = normalize(vec3(0.0, 1.0, 0.0) + rip * (0.12 + uRain * 0.25));
+    spec = 0.9; gloss = 140.0; wetK = 0.0;
+  } else if (mat == 19) { // burnt-out car: patches of blistered original paint, soot, orange-brown rust, bare grey steel
+    float n1 = vnoise(wp.xz * 2.3 + wp.y * 1.7), n2 = vnoise(wp.xy * 7.0 + wp.z * 3.0), n3 = fbm2(wp.xz * 0.9 + wp.y);
+    vec3 rust = mix(vec3(0.22, 0.09, 0.04), vec3(0.42, 0.2, 0.08), n2);
+    vec3 soot = vec3(0.04, 0.035, 0.03) * (0.7 + 0.6 * n2);
+    vec3 steel = vec3(0.3, 0.29, 0.28) * (0.8 + 0.3 * n2);
+    float paint = smoothstep(0.62, 0.7, n3 + (wp.y - 0.6) * 0.25);                  // a little paint left low on the panels
+    vec3 c = mix(soot, rust, smoothstep(0.35, 0.65, n1));
+    c = mix(c, steel, smoothstep(0.78, 0.86, n2) * 0.6);
+    c = mix(c, alb * (0.75 + 0.3 * n2), paint);
+    alb = c;
+    n = normalize(n + (vec3(vnoise(wp.xy * 14.0), vnoise(wp.yz * 14.0), vnoise(wp.zx * 14.0)) - 0.5) * 0.25);   // pitted, blistered
+    spec = 0.06 + steel.x * 0.1; gloss = 14.0;
   } else if (mat == 17) { // rock: mottled stone, strata, cracks, lichen & moss on the upward faces
     float n1 = fbm2(wp.xz * 0.9 + wp.y * 0.6), n2 = vnoise(wp.xy * 3.1 + wp.z * 1.7);
     alb *= 0.72 + 0.4 * n1 + 0.15 * n2;

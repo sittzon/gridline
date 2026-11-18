@@ -702,20 +702,66 @@ def build_props():
     part('barrel', *t)
     AO['barrel'] = (0.12, 0.5)
 
-    # burnt-out sedan shell (front = -Z): lofted body and cabin, bare rims sunk into the dirt
-    body = poly_loft([(z, [(x * k, y) for x, y in ((-0.86, 0.26), (0.86, 0.26), (0.88, 0.78), (0.8, 0.98), (-0.8, 0.98), (-0.88, 0.78))])
-                      for z, k in ((-2.15, 0.82), (-2.05, 0.97), (-1.2, 1.0), (1.4, 1.0), (2.05, 0.96), (2.15, 0.8))], 35, 'body')
-    cab = poly_loft([(z, [(x, y) for x, y in pts]) for z, pts in (
-        (-0.75, ((-0.8, 0.97), (0.8, 0.97), (0.7, 1.02), (-0.7, 1.02))),
-        (-0.15, ((-0.8, 0.97), (0.8, 0.97), (0.6, 1.4), (-0.6, 1.4))),
-        (0.95, ((-0.8, 0.97), (0.8, 0.97), (0.6, 1.36), (-0.6, 1.36))),
-        (1.45, ((-0.8, 0.97), (0.8, 0.97), (0.72, 1.04), (-0.72, 1.04))))], 35, 'cab')
-    w = []
+    # burnt-out sedan (front = -Z): lofted body with real wheel arches and an open, gutted cabin, crushed roof on
+    # pillars, seat frames, steering wheel, bumpers, bare rims sunk into the dirt
+    def cut(ob, cutter):
+        modifier(ob, 'BOOLEAN', operation='DIFFERENCE', object=cutter, solver='EXACT')
+        apply(ob)
+        COL.objects.unlink(cutter)
+        return ob
+    def prof(k_top, k_w):
+        # half-profile (x, y), bottom to top, mirrored: rocker, side bulge, shoulder/belt line
+        pts = [(0.78, 0.28), (0.86, 0.36), (0.9, 0.58), (0.88, 0.8), (0.84, 0.92), (0.7, k_top)]
+        side = [(x * k_w, y) for x, y in pts]
+        return [(-x, y) for x, y in reversed(side)] + side
+    stations = [(-2.3, 0.74, 0.86), (-2.22, 0.86, 0.95), (-2.0, 0.9, 0.98), (-1.0, 0.95, 1.0), (1.2, 0.97, 1.0), (2.0, 0.99, 0.98), (2.22, 0.96, 0.95), (2.3, 0.84, 0.88)]
+    body = loft([[(x, y, z) for x, y in prof(top, w)] for z, top, w in stations], True, True, sharp=32, name='body')
+    for zc in (-1.38, 1.36):   # wheel arches
+        arch = cyl((-1.2, 0.3, zc), (1.2, 0.3, zc), 0.44, None, 28)
+        cut(body, arch)
+    tub = box((0, 0.98, 0.45), (1.48, 0.42, 2.1))   # gutted cabin opening
+    cut(body, tub)
+    modifier(body, 'BEVEL', width=0.015, segments=1, limit_method='ANGLE', angle_limit=math.radians(35)); apply(body); smooth(body, 32)
+    parts = [body]
+    # roof: slightly caved in, on A/B/C pillars
+    roof = box((0, 1.4, 0.45), (1.3, 0.05, 1.5), 0.02, fn=lambda x, y, z: (x, y - 0.6 * (0.25 - x * x) * (0.25 - z * z) * 2.2, z))
+    parts.append(roof)
     for sx in (-1, 1):
-        for sz in (-1, 1):
-            w.append(cyl((sx * 0.7, 0.24, sz * 1.32), (sx * 0.86, 0.24, sz * 1.32), 0.24, None, 14, 40))
-    part('car_wreck', body, cab, *w)
-    AO['car_wreck'] = (0.5, 0.6)
+        parts.append(tube([(sx * 0.74, 0.96, -0.62), (sx * 0.64, 1.39, -0.26)], 0.04, N=6))         # A pillar
+        parts.append(tube([(sx * 0.76, 0.96, 0.45), (sx * 0.65, 1.39, 0.45)], 0.045, N=6))          # B pillar
+        parts.append(tube([(sx * 0.64, 1.39, 1.18), (sx * 0.78, 0.97, 1.55)], 0.05, N=6))           # C pillar
+        parts.append(tube([(sx * 0.65, 1.395, -0.26), (sx * 0.64, 1.395, 1.18)], 0.03, N=6))         # roof rail
+    # bumpers, light holes, grille bars
+    for zc, d in ((-2.33, -1), (2.33, 1)):
+        parts.append(box((0, 0.42, zc), (1.7, 0.16, 0.12), 0.03))
+    for sx in (-1, 1):
+        parts.append(box((sx * 0.6, 0.72, -2.29), (0.26, 0.12, 0.04), 0.01))                        # dead headlights
+        parts.append(box((sx * 0.62, 0.78, 2.31), (0.24, 0.1, 0.04), 0.01))                         # tail lights
+    for i in range(4):
+        parts.append(box((0, 0.6 + i * 0.045, -2.31), (0.7, 0.015, 0.03)))
+    # interior: seat frames with springs, dash, steering wheel
+    for zs in (-0.05, 0.95):
+        for sx in ((-0.36, 0.36) if zs < 0.5 else (0,)):
+            w = 0.5 if zs < 0.5 else 1.3
+            parts.append(box((sx, 0.62, zs), (w, 0.05, 0.5), 0.01))
+            parts.append(box((sx, 0.95, zs + 0.27), (w, 0.6, 0.05), 0.01, rot=rot_x(-0.2)))
+            for k in range(4):
+                parts.append(tube([(sx - w / 2 + 0.06, 0.66, zs - 0.2 + k * 0.13), (sx + w / 2 - 0.06, 0.66, zs - 0.2 + k * 0.13)], 0.008, N=4, cap=False))
+    parts.append(box((0, 0.9, -0.55), (1.45, 0.16, 0.3), 0.02))
+    wheel_ring = [(-0.36 + 0.17 * math.cos(a), 1.02 + 0.17 * math.sin(a) * 0.85, -0.4 + 0.17 * math.sin(a) * 0.5) for a in [i / 16 * math.tau for i in range(17)]]
+    parts.append(tube(wheel_ring, 0.015, N=5, cap=False))
+    parts.append(tube([(-0.36, 1.02, -0.4), (-0.36, 0.92, -0.52)], 0.02, N=5))
+    # bare steel rims (tyres burnt away), sitting low
+    for sx in (-1, 1):
+        for zc in (-1.38, 1.36):
+            rim = [cyl((sx * 0.66, 0.26, zc), (sx * 0.86, 0.26, zc), 0.27, None, 20, 40, 0.01)]
+            rim.append(cyl((sx * 0.86, 0.26, zc), (sx * 0.9, 0.26, zc), 0.12, 0.09, 12))
+            for k in range(5):
+                a = k / 5 * math.tau
+                rim.append(cyl((sx * 0.865, 0.26 + 0.18 * math.sin(a), zc + 0.18 * math.cos(a)), (sx * 0.875, 0.26 + 0.18 * math.sin(a), zc + 0.18 * math.cos(a)), 0.035, None, 6))
+            parts.extend(rim)
+    part('car_wreck', *parts)
+    AO['car_wreck'] = (0.5, 0.7)
 
     # Czech hedgehog: three steel beams through a common centre, each tipped 35 deg, standing on three legs
     hb = []
@@ -757,9 +803,11 @@ def build_props():
     wp.append(cyl((-0.4, 1.6, 0), (0.4, 1.6, 0), 0.12, None, 12))
     for sz in (-1, 1):
         wp.append(box((0, 1.98, sz * 0.32), (2.0, 0.04, 0.72), 0.01, rot=rot_x(-sz * 0.55)))
-    wp.append(cyl((0, 0.12, 0), (0, 0.14, 0), 0.69, None, 22))                                # dark water
-    part('well', wl, *wp)
+    part('well', wl)                                                                          # fieldstone ring
     AO['well'] = (0.5, 0.6)
+    part('well_wood', *wp)                                                                    # timber frame, winch, roof
+    AO['well_wood'] = (0.3, 0.5)
+    part('well_water', cyl((0, 0.6, 0), (0, 0.62, 0), 0.7, None, 22))                         # water standing high in the shaft
 
     # boulders: noisy, flattened icospheres (three shapes)
     for name, sq, seed in (('rock_a', (1.0, 0.7, 0.85), 11), ('rock_b', (0.8, 0.9, 1.1), 23), ('rock_c', (1.2, 0.55, 0.9), 37)):
@@ -802,15 +850,19 @@ def build_props():
     for y in (0.04, 0.5, 0.95, 1.4, 1.88):
         sh.append(box((0, y, 0), (0.96, 0.03, 0.34)))
     rnd = random.Random(5)
+    bk = []
     for y in (0.06, 0.52, 0.97, 1.42):
-        x = -0.44
-        while x < 0.4:
-            w, h = 0.03 + rnd.random() * 0.04, 0.18 + rnd.random() * 0.14
-            if rnd.random() < 0.8:
-                sh.append(box((x + w / 2, y + h / 2, 0.02), (w, h, 0.22 + rnd.random() * 0.06), rot=rot_z((rnd.random() - 0.5) * 0.15)))
-            x += w + 0.004
+        # books on a 4.2 cm pitch (the book shader colours each pitch slot as one book)
+        for k in range(1, 22):
+            if rnd.random() < 0.18:
+                continue
+            w, h = 0.034 + rnd.random() * 0.004, 0.18 + rnd.random() * 0.14
+            x = -0.5 + 0.003 + 0.042 * k
+            bk.append(box((x + w / 2, y + h / 2, 0.02), (w, h, 0.22 + rnd.random() * 0.06), rot=rot_z((rnd.random() - 0.5) * 0.06)))
     part('shelf', *sh)
     AO['shelf'] = (0.25, 0.6)
+    part('books', *bk)                                                                         # own mesh: own material
+    AO['books'] = (0.15, 0.6)
 
     # concertina wire: a stretched helix along X with steel pickets
     pts = []

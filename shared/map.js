@@ -10,7 +10,9 @@ export const HALF = MAP_SIZE / 2;
 export const WATER_LEVEL = 0;
 export const PLAY_BOUND = 188;
 
-export const KIND = { WALL: 0, ROOF: 1, CRATE: 2, SANDBAG: 3, TRUNK: 5, AMMO: 6, FLOOR: 7, SLAB: 8, POLE: 9, PROP: 10 };
+export const KIND = { WALL: 0, ROOF: 1, CRATE: 2, SANDBAG: 3, TRUNK: 5, AMMO: 6, FLOOR: 7, SLAB: 8, POLE: 9, PROP: 10, BRIDGE: 11 };
+export const BRIDGE_CLEAR = 2.3;   // bridge decks arch to at least this height above the water mid-span
+export const BRIDGE_DECK = 0.5;    // deck section thickness (thick enough that stepped neighbours still overlap)
 export const ROAD_HALF = 1.9;   // dirt road half width (m)
 
 const HASH_CELL = 4;
@@ -89,6 +91,7 @@ export function createMap(seed = 1337) {
   const rects = []; // occupied footprints for placement checks
   const overlaps = (x0, z0, x1, z1, m) => rects.some((r) => x0 - m < r[2] && x1 + m > r[0] && z0 - m < r[3] && z1 + m > r[1]);
 
+  const bridges = [];   // filled while the roads are laid out
   // ---------- Dirt roads ----------
   // Curved tracks linking the HQs and flags (drawn by the terrain shader); buildings, trees and props keep off them.
   const prng = mulberry32((seed ^ 0x2f6e2b1) >>> 0);   // stream for roads, props & dressing
@@ -124,8 +127,59 @@ export function createMap(seed = 1337) {
         for (let k = 0; k < n; k++) { const t = k / n; pts.push([cr(c0[0], c1[0], c2[0], c3[0], t), cr(c0[1], c1[1], c2[1], c3[1], t)]); }
       }
       pts.push([q.x, q.z]);
+      buildBridges(pts);
       roads.push({ from: a, to: b, pts });
       for (const pt of pts) { const k = rgKey(pt[0], pt[1]); (roadGrid.get(k) || roadGrid.set(k, []).get(k)).push(pt); }
+    }
+  }
+
+  // ---------- Bridges ----------
+  // Where a road dips into the river it is straightened into a timber bridge: deck sections (destructible blocks
+  // sliced along the bridge's main axis so neighbours share faces and can hold each other up) on piers standing on
+  // the riverbed. Vehicles drive on the decks (groundAt); knock out piers or sections and the spans drop.
+  function buildBridges(pts) {
+    const wet = (q) => heightAt(q[0], q[1]) < 0.5;
+    for (let i = 0; i < pts.length; i++) {
+      if (!wet(pts[i])) continue;
+      let i0 = i, i1 = i;
+      while (i1 + 1 < pts.length && wet(pts[i1 + 1])) i1++;
+      // run out onto the banks, to firm ground a little above the water
+      while (i0 > 0 && heightAt(pts[i0][0], pts[i0][1]) < 1.0 && i - i0 < 14) i0--;
+      while (i1 + 1 < pts.length && heightAt(pts[i1][0], pts[i1][1]) < 1.0 && i1 - i < 40) i1++;
+      i = i1;
+      const A = pts[i0], B = pts[i1], dx = B[0] - A[0], dz = B[1] - A[1], L = Math.hypot(dx, dz);
+      if (L < 4) continue;
+      for (let k = i0 + 1; k < i1; k++) { const t = (k - i0) / (i1 - i0); pts[k] = [A[0] + dx * t, A[1] + dz * t]; }   // straight span
+      const alongX = Math.abs(dx) >= Math.abs(dz);
+      const ua = alongX ? A[0] : A[1], ub = alongX ? B[0] : B[1], va = alongX ? A[1] : A[0], vb = alongX ? B[1] : B[0];
+      const slope = (vb - va) / (ub - ua), half = (ROAD_HALF + 0.25) * Math.hypot(1, slope);
+      const n = Math.max(2, Math.ceil(Math.abs(ub - ua) / 1.5)), step = (ub - ua) / n;
+      // deck line: bank to bank, arched so the middle clears the water by >= BRIDGE_CLEAR, with every step between
+      // neighbouring sections small enough to walk/drive up (<= 0.3 m)
+      const hA = heightAt(A[0], A[1]) + 0.05, hB = heightAt(B[0], B[1]) + 0.05;
+      const arch = Math.max(0, BRIDGE_CLEAR - (hA + hB) / 2);
+      const tops = [];
+      for (let k = 0; k < n; k++) { const t = (k + 0.5) / n; tops.push(hA + (hB - hA) * t + arch * Math.sin(Math.PI * t)); }
+      for (let pass = 0; pass < 8; pass++) for (let k = 1; k < n; k++) {   // cap the step between sections
+        const d = tops[k] - tops[k - 1];
+        if (Math.abs(d) > 0.3) { const mid = (tops[k] + tops[k - 1]) / 2; tops[k] = mid + Math.sign(d) * 0.15; tops[k - 1] = mid - Math.sign(d) * 0.15; }
+      }
+      const bridge = { a: A, b: B, deck: [], piers: [], tops };
+      for (let k = 0; k < n; k++) {
+        const u0 = ua + step * k, u1 = u0 + step, um = (u0 + u1) / 2, vm = va + slope * (um - ua);
+        const vlo = vm - half - Math.abs(slope * step) / 2, vhi = vm + half + Math.abs(slope * step) / 2;
+        const [x0, x1, z0, z1] = alongX ? [Math.min(u0, u1), Math.max(u0, u1), vlo, vhi] : [vlo, vhi, Math.min(u0, u1), Math.max(u0, u1)];
+        const top = tops[k];
+        const id = addBox(x0, top - BRIDGE_DECK, z0, x1, top, z1, KIND.BRIDGE, 240);
+        boxes[id].u = [um, vm]; boxes[id].alongX = alongX; boxes[id].k = k;
+        bridge.deck.push(id);
+        const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, g = heightAt(cx, cz);
+        if (k % 3 === 1 && g + 0.15 < top - BRIDGE_DECK) {   // pier down to the riverbed under every third section that isn't on the bank
+          const pid = addBox(cx - 0.4, g - 0.6, cz - 0.4, cx + 0.4, top - BRIDGE_DECK, cz + 0.4, KIND.BRIDGE, 420);
+          boxes[pid].pier = true; bridge.piers.push(pid);
+        }
+      }
+      bridges.push(bridge);
     }
   }
 
@@ -492,15 +546,25 @@ export function createMap(seed = 1337) {
     if (b.cond === 2) {
       for (let k = 0; k < 2; k++) prop('rubble', ix0 + 0.8 + prng() * (ix1 - ix0 - 1.6), gy, iz0 + 0.8 + prng() * (iz1 - iz0 - 1.6), prng() * 6.28, 0.8 + prng() * 0.5);
     }
-    if (!inStair(cx, cz, 1.0)) {
-      prop('table', cx, gy, cz, (prng() < 0.5 ? 0 : Math.PI / 2), 1);
-      if (prng() < 0.8) prop('chair', cx + 0.85, gy, cz + (prng() - 0.5) * 0.4, -Math.PI / 2 + (prng() - 0.5) * 0.6, 1);
-      if (prng() < 0.6) prop('chair', cx - 0.85, gy, cz + (prng() - 0.5) * 0.4, Math.PI / 2 + (prng() - 0.5) * 0.6, 1);
-    }
+    // against the walls first (a bed's head to the wall, so it reaches ~2 m into the room; a shelf stands flat to it)
+    let pushX = 0, pushZ = 0;
     for (const w of solid.slice(0, 2)) {
       if (w === b.stairWall) continue;
-      const [x, z, yaw] = wallSpot(w, (prng() - 0.5) * 1.5, 0.22);
-      if (!inStair(x, z, 0.5)) prop(prng() < 0.5 ? 'shelf' : 'bed', x, gy, z, yaw, 1);
+      const isBed = prng() < 0.5 && pushX === 0 && pushZ === 0, [x, z, yaw] = wallSpot(w, (prng() - 0.5) * 1.2, isBed ? 1.02 : 0.2);   // one bed per room
+      if (inStair(x, z, isBed ? 1.1 : 0.5)) continue;
+      prop(isBed ? 'bed' : 'shelf', x, gy, z, yaw, 1);
+      if (isBed) { pushX += w === 2 ? 1 : w === 3 ? -1 : 0; pushZ += w === 0 ? 1 : w === 1 ? -1 : 0; }   // keep the table clear of it
+    }
+    // then the table in the free part of the room, chairs tucked in along its long sides and facing it
+    const tx = cx + pushX * 0.9, tz = cz + pushZ * 0.9;
+    if (!inStair(tx, tz, 1.1)) {
+      const ty = prng() < 0.5 ? 0 : Math.PI / 2, sy = Math.sin(ty), cy = Math.cos(ty);
+      prop('table', tx, gy, tz, ty, 1);
+      for (const side of [1, -1]) {
+        if (prng() > 0.75) continue;
+        const along = (prng() - 0.5) * 0.5, d = 0.6;   // local (along, side * d) rotated by the table's yaw
+        prop('chair', tx + cy * along + sy * side * d, gy, tz - sy * along + cy * side * d, ty + (side > 0 ? 0 : Math.PI) + (prng() - 0.5) * 0.12, 1);
+      }
     }
     if (b.storeys === 2) {
       const yU = b.y0 + 3.45;
@@ -642,9 +706,20 @@ export function createMap(seed = 1337) {
     return r.kind === null;
   }
 
+  // ground under (x, z) for something at height y: terrain, or the top of an intact bridge deck it is on/above
+  const gTmp = [];
+  function groundAt(x, z, y) {
+    let g = heightAt(x, z);
+    if (!bridges.length || y < g - 0.5) return g;
+    for (const b of queryBoxes(x - 0.02, y - 3, z - 0.02, x + 0.02, y + 0.9, z + 0.02, gTmp)) {
+      if (b.kind === KIND.BRIDGE && !b.pier && b.max[1] > g && b.max[1] <= y + 0.9) g = b.max[1];
+    }
+    return g;
+  }
+
   return {
     seed, size: MAP_SIZE, res: MAP_RES, cell: CELL, heights, origHeights: heights.slice(), heightAt, normalAt,
-    boxes, buildings, flags, hqs, trees, bushes, lamps, ammo, bagWalls, vehicleSpawns, roads, props, poleLines, alive, queryBoxes, raycast, visible, craters: [],
+    boxes, buildings, flags, hqs, trees, bushes, lamps, ammo, bagWalls, vehicleSpawns, roads, props, poleLines, bridges, groundAt, alive, queryBoxes, raycast, visible, craters: [],
   };
 }
 
@@ -691,8 +766,8 @@ export function bagWallPoint(w, s, off) {
 // A block may also hang sideways off supported neighbours, but only for a short span (lintels over
 // doors/windows, roof tiles between walls). Anything left unsupported collapses: it is destroyed and
 // flagged in out.fell so clients can show it falling. Server-side; clients just apply DESTROY events.
-const STRUCT = new Set([KIND.WALL, KIND.ROOF, KIND.CRATE, KIND.SANDBAG, KIND.SLAB]);
-const SPAN = { [KIND.WALL]: 2, [KIND.ROOF]: 2, [KIND.CRATE]: 0, [KIND.SANDBAG]: 0, [KIND.SLAB]: 3 };
+const STRUCT = new Set([KIND.WALL, KIND.ROOF, KIND.CRATE, KIND.SANDBAG, KIND.SLAB, KIND.BRIDGE]);
+const SPAN = { [KIND.WALL]: 2, [KIND.ROOF]: 2, [KIND.CRATE]: 0, [KIND.SANDBAG]: 0, [KIND.SLAB]: 3, [KIND.BRIDGE]: 2 };
 function buildSupport(map) {
   const n = map.boxes.length, eps = 0.03, tmp = [];
   const S = { grounded: new Uint8Array(n), above: [], side: [], span: new Uint8Array(n), ids: [] };
@@ -711,6 +786,7 @@ function buildSupport(map) {
     }
     const bld = b.building >= 0 ? map.buildings[b.building] : null;
     if (b.kind === KIND.ROOF || b.kind === KIND.SLAB) S.grounded[b.id] = 0;
+    else if (b.kind === KIND.BRIDGE) S.grounded[b.id] = b.min[1] <= map.heightAt((b.min[0] + b.max[0]) / 2, (b.min[2] + b.max[2]) / 2) + 0.15 ? 1 : 0;   // piers on the riverbed, deck ends on the banks
     else if (bld) S.grounded[b.id] = b.min[1] <= bld.y0 + 0.01 ? 1 : 0;
     else S.grounded[b.id] = below ? 0 : 1;
     if (!b.destructible) S.grounded[b.id] = 1; // indestructible cover never falls

@@ -152,8 +152,9 @@ export function groundTilt(map, v, out = [0, 0]) {
   if (!D.ground) { out[0] = v.pitch; out[1] = v.roll; return out; }
   const L = D.len * 0.45, W = D.half[0] * 0.9;
   const fx = -Math.sin(v.yaw), fz = -Math.cos(v.yaw), rx = Math.cos(v.yaw), rz = -Math.sin(v.yaw);
-  const hf = map.heightAt(v.x + fx * L, v.z + fz * L), hb = map.heightAt(v.x - fx * L, v.z - fz * L);
-  const hr = map.heightAt(v.x + rx * W, v.z + rz * W), hl = map.heightAt(v.x - rx * W, v.z - rz * W);
+  const gy = v.y + 0.5;   // bridge decks count as ground (groundAt)
+  const hf = map.groundAt(v.x + fx * L, v.z + fz * L, gy), hb = map.groundAt(v.x - fx * L, v.z - fz * L, gy);
+  const hr = map.groundAt(v.x + rx * W, v.z + rz * W, gy), hl = map.groundAt(v.x - rx * W, v.z - rz * W, gy);
   out[0] = v.onGround ? Math.atan2(hf - hb, 2 * L) : clamp(v.vy * 0.03, -0.4, 0.4);
   out[1] = v.onGround ? Math.atan2(hr - hl, 2 * W) : 0; // positive = right side raised (matches mat4.compose roll)
   return out;
@@ -256,9 +257,15 @@ function stepGround(v, inp, map, dt, env, ev, driven) {
       f += clamp(target - f, -a, a);
     } else f *= Math.exp(-dt * 1.3);
     const L = D.len * 0.5;
-    const hf = map.heightAt(v.x + fx * L, v.z + fz * L), hb2 = map.heightAt(v.x - fx * L, v.z - fz * L);
-    if (!(hb && Math.abs(f) < 1)) f -= ((hf - hb2) / (2 * L)) * 9.8 * 0.5 * dt;   // a locked, near-still jeep holds on slopes
+    const hf = map.groundAt(v.x + fx * L, v.z + fz * L, v.y + 0.5), hb2 = map.groundAt(v.x - fx * L, v.z - fz * L, v.y + 0.5);
+    // parking brake: a slow vehicle with no throttle (parked, or the driver let go) holds on anything but a steep
+    // slope instead of creeping downhill forever; the handbrake does the same
+    const slopeAcc = ((hf - hb2) / (2 * L)) * 9.8 * 0.5;
+    const holding = (hb || thr === 0) && Math.abs(f) < 1.2 && Math.abs(slopeAcc) < 3.5;
+    if (holding) { const a = D.brake * 0.5 * dt; f -= clamp(f, -a, a); }
+    else f -= slopeAcc * dt;
     l *= Math.exp(-dt * D.grip * (1 - env.wet * 0.45) * (hb ? 0.12 : 1));
+    if (holding && Math.abs(l) < 0.4) l = 0;   // no sideways creep while parked
     const steerScale = D.tracked ? 1 : clamp(Math.abs(f) / 4, 0, 1) * (f < -0.2 ? -1 : 1) * (hb ? 1.4 : 1);
     v.yaw = wrapAngle(v.yaw + steer * D.turn * steerScale * dt);
     if (hb) { v.vx = fx * f + rx * l; v.vz = fz * f + rz * l; }       // world velocity keeps its heading: the slide
@@ -269,7 +276,7 @@ function stepGround(v, inp, map, dt, env, ev, driven) {
   v.vy += -18 * dt;
   moveGround(v, map, dt, D, ev, f);
   v.y += v.vy * dt;
-  const g = map.heightAt(v.x, v.z);
+  const g = map.groundAt(v.x, v.z, v.y + 0.5);
   if (v.y <= g) { if (v.vy < -9) ev.impact = Math.max(ev.impact, -v.vy * 0.6); v.y = g; v.vy = 0; v.onGround = 1; }
   else if (v.onGround && v.vy <= 0 && v.y - g < 0.35) { v.y = g; v.vy = 0; }
   else v.onGround = 0;
@@ -310,7 +317,7 @@ function stepHeli(v, inp, map, dt, ev, driven) {
     const vn = v.vx * dx + v.vy * dy + v.vz * dz;
     if (vn < 0) { v.vx -= vn * dx; v.vy -= vn * dy; v.vz -= vn * dz; ev.impact = Math.max(ev.impact, -vn); }
   }
-  const g = map.heightAt(v.x, v.z);
+  const g = map.groundAt(v.x, v.z, v.y + 0.5);
   if (v.y <= g) {
     ev.impact = Math.max(ev.impact, -v.vy + Math.abs(v.pitch) * 20);
     v.y = g; if (v.vy < 0) v.vy = 0; v.vx *= 0.9; v.vz *= 0.9; v.onGround = 1;
