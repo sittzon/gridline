@@ -49,8 +49,10 @@ function loadFile(abs) {
   const ext = extname(abs);
   const entry = { body, type: MIME[ext] || 'application/octet-stream', etag: `"${createHash('sha1').update(body).digest('base64url').slice(0, 16)}"` };
   if (COMPRESSIBLE.has(ext) && body.length > 512) {
-    entry.gz = gzipSync(body, { level: 9 });
-    entry.br = brotliCompressSync(body, { params: { [zc.BROTLI_PARAM_QUALITY]: 11 } });
+    // dev mode recompresses on every request and the game loop shares this thread: max-quality brotli on the
+    // 1.7 MB model blob would stall it ~4 s, so dev uses fast settings (production compresses once at startup)
+    entry.gz = gzipSync(body, { level: DEV ? 5 : 9 });
+    entry.br = brotliCompressSync(body, { params: { [zc.BROTLI_PARAM_QUALITY]: DEV ? 5 : 11 } });
   }
   return entry;
 }

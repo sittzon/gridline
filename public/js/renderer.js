@@ -1272,7 +1272,7 @@ export class Renderer {
       const drops = Math.round(this.q.rain * Math.min(1, E.rain * 1.3));
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
       P.rain.use().m4('uViewProj', this.viewProj).v3('uCamPos', this.camPos).f('uTime', this.time).v4('uWind', E.wind)
-        .f('uMapSize', MAP_SIZE).f('uHeightRes', MAP_RES).f('uIndoor', f.indoor ? 1 : 0);
+        .f('uMapSize', MAP_SIZE).f('uHeightRes', MAP_RES).f('uIndoor', f.indoor ? 1 : 0).f('uPxScale', 2 * Math.tan(cam.fov / 2) / this.h);
       const rc = [E.ambSky[0] * 1.6 + E.sunColor[0] * 0.15 + E.flashAmb[0], E.ambSky[1] * 1.6 + E.sunColor[1] * 0.15 + E.flashAmb[1], E.ambSky[2] * 1.7 + E.sunColor[2] * 0.15 + E.flashAmb[2]];
       P.rain.v3('uRainColor', rc);
       gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.heightTex); P.rain.i('uHeight', 1);

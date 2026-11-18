@@ -1029,6 +1029,7 @@ uniform vec4 uWind;
 uniform sampler2D uHeight;
 uniform float uMapSize, uHeightRes;
 uniform float uIndoor;
+uniform float uPxScale;   // world size of one pixel per metre of distance (render resolution aware)
 out float vAlpha; out vec2 vUV;
 ${NOISE}
 void main(){
@@ -1048,10 +1049,15 @@ void main(){
   float ground = texture(uHeight, uv).r;
   float hide = step(p.y, ground) + uIndoor * step(length(p.xz - uCamPos.xz), 9.0);
   vec3 dir = normalize(fall);
-  vec3 side = normalize(cross(dir, normalize(uCamPos - p)));
-  vec3 wp = p + side * aCorner.x * 0.008 + dir * aCorner.y * 0.45;
-  float dist = length(p - uCamPos);
-  vAlpha = (1.0 - hide) * smoothstep(19.0, 6.0, dist) * smoothstep(0.3, 1.5, dist);
+  vec3 toCam = uCamPos - p;
+  float dist = length(toCam);
+  vec3 sd = cross(dir, toCam / max(dist, 1e-3));
+  vec3 side = dot(sd, sd) > 1e-6 ? normalize(sd) : vec3(1.0, 0.0, 0.0);   // drop straight along the view: any side works
+  // keep every streak at least ~0.8 px wide and fade it by the same factor: no sub-pixel slivers that alias into
+  // stripes at reduced render resolution
+  float hw = max(0.008, 0.4 * uPxScale * dist);
+  vec3 wp = p + side * aCorner.x * hw + dir * aCorner.y * 0.45;
+  vAlpha = (1.0 - hide) * smoothstep(19.0, 6.0, dist) * smoothstep(0.3, 1.5, dist) * (0.008 / hw);
   vUV = aCorner;
   gl_Position = uViewProj * vec4(wp, 1.0);
 }`;
@@ -1061,8 +1067,8 @@ in float vAlpha; in vec2 vUV;
 uniform vec3 uRainColor;
 out vec4 o;
 void main(){
-  float a = vAlpha * (1.0 - abs(vUV.x)) * smoothstep(1.0, 0.2, abs(vUV.y));
-  o = vec4(uRainColor * a * 1.6, a * 0.08);
+  float a = clamp(vAlpha, 0.0, 1.0) * (1.0 - abs(vUV.x)) * smoothstep(1.0, 0.2, abs(vUV.y));
+  o = vec4(max(uRainColor, vec3(0.0)) * a * 1.6, 0.0);   // purely additive: a drop never darkens what's behind it
 }`;
 
 // ---------------- Particles (premultiplied; alpha & additive in one pass) ----------------
