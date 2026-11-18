@@ -8,7 +8,7 @@ import { Audio } from './audio.js';
 import { Input } from './input.js';
 import { Net } from './net.js';
 import { Hud, TEAM_CSS } from './hud.js';
-import { createMap, resetMap, deformCrater, WATER_LEVEL, KIND, MAP_SIZE, ROAD_HALF } from '/shared/map.js';
+import { createMap, resetMap, deformCrater, WATER_LEVEL, KIND, MAP_SIZE, ROAD_HALF, BRIDGE_HALF } from '/shared/map.js';
 import { createPlayerState, copyPlayerState, stepPlayer, shotDirection, shotSeed, rayPlayer, eyeHeight } from '/shared/sim.js';
 import { readSelf, readEnv, quantizeInput, E, HIT } from '/shared/protocol.js';
 import { DT, TICK_RATE, WEAPONS, START_TICKETS, FLAG, PROJ, SNAPSHOT_EVERY, PLAYER, BOOM, KW_NAMES, BTN, AMMO_CRATE, CLASS, CLASS_NAMES, ABILITY } from '/shared/constants.js';
@@ -568,7 +568,7 @@ function buildExtraStatic() {
   // with handrails and posts; a destroyed section takes its slab and rail with it
   for (const br of map.bridges || []) {
     const dx = br.b[0] - br.a[0], dz = br.b[1] - br.a[1], yaw = Math.atan2(-dx, -dz), L = Math.hypot(dx, dz);
-    const rx = Math.cos(yaw), rz = -Math.sin(yaw), w = 2 * (ROAD_HALF + 0.2);
+    const rx = Math.cos(yaw), rz = -Math.sin(yaw), w = 2 * (BRIDGE_HALF - 0.05);
     const seg = L / br.deck.length;
     br.deck.forEach((id, k) => {
       if (!G.visAlive[id]) return;

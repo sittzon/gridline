@@ -376,6 +376,7 @@ def build_human(cls):
     set_material(parts['eyebrows'], card_material(cls + '_brows', mhmat('eyebrows', c['brows']), c['hair_tint']))
     set_material(parts['eyelashes'], card_material(cls + '_lashes', mhmat('eyelashes', c['lashes']), (0.03, 0.025, 0.02)))
     set_material(parts['hair'], card_material(cls + '_hair', mhmat('hair', c['hair']), c['hair_tint']))
+    for o in (h, parts['eyes'], parts['eyebrows'], parts['eyelashes'], parts['hair']): o['keep_uv'] = True
     return h, rig, parts
 
 # ---------------------------------------------------------------- skeleton helpers
@@ -1041,7 +1042,7 @@ def build_class(cls):
 # ---------------------------------------------------------------- 4a. join, atlas UVs
 def ensure_atlas_uv(ob):
     me = ob.data
-    has = 'UVMap' in me.uv_layers and any(abs(d.uv.x) + abs(d.uv.y) > 1e-6 for d in list(me.uv_layers['UVMap'].data)[:200])
+    has = ob.get('keep_uv') and 'UVMap' in me.uv_layers   # MakeHuman parts keep their layout; everything built here is re-projected
     at = me.uv_layers.new(name='atlas')
     if has:
         src = me.uv_layers['UVMap'].data
@@ -1077,8 +1078,32 @@ def join_character(cls, objs, rig):
     ob.data.uv_layers.active = ob.data.uv_layers['atlas']
     return ob
 
+def fix_degenerate_uvs(ob):
+    """faces whose atlas UVs have (almost) no area - solidify rims, hems, collapsed copies - would be blown up to
+    huge islands by average_islands_scale and wreck the packing: give them a fresh projection"""
+    me = ob.data
+    bm = bmesh.new(); bm.from_mesh(me)
+    uvl = bm.loops.layers.uv['atlas']
+    bad = 0
+    for f in bm.faces:
+        uv = [l[uvl].uv for l in f.loops]
+        a = 0.0
+        for i in range(1, len(uv) - 1):
+            a += abs((uv[i].x - uv[0].x) * (uv[i + 1].y - uv[0].y) - (uv[i + 1].x - uv[0].x) * (uv[i].y - uv[0].y)) * 0.5
+        sel = f.calc_area() > 1e-8 and a < 1e-9 * max(1e-6, f.calc_area()) * 1e4
+        f.select = sel; bad += sel
+    bm.to_mesh(me); bm.free()
+    if bad:
+        select_only(ob); bpy.ops.object.mode_set(mode='EDIT')
+        me.uv_layers.active = me.uv_layers['atlas']
+        bpy.ops.mesh.select_mode(type='FACE')
+        bpy.ops.uv.smart_project(angle_limit=math.radians(60), island_margin=0.01)
+        bpy.ops.object.mode_set(mode='OBJECT')
+    print('UVFIX', ob.name, bad)
+
 def pack_atlas(ob):
     me = ob.data
+    fix_degenerate_uvs(ob)
     bm = bmesh.new(); bm.from_mesh(me)
     uvl = bm.loops.layers.uv['atlas']
     mats = me.materials

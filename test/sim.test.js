@@ -302,6 +302,24 @@ test('bridges: roads cross water on supported decks vehicles can drive on; destr
   if (!m.alive[d.id]) assert.ok(v.y < top - 0.5, 'jeep drops when its deck section is gone');
 });
 
+test('a destroyed bridge pier brings down the deck sections it carries, railings included', async () => {
+  const { damageBox, BRIDGE_HALF, ROAD_HALF } = await import('../shared/map.js');
+  const m = createMap(1337);
+  const br = m.bridges.find((b) => b.piers.length > 0);
+  const d0 = m.boxes[br.deck[0]];
+  const across = d0.alongX ? d0.max[2] - d0.min[2] : d0.max[0] - d0.min[0];
+  assert.ok(across >= 2 * BRIDGE_HALF - 0.01 && BRIDGE_HALF > ROAD_HALF + 1, `deck is wider than the road (${across.toFixed(2)} m)`);
+  const pid = br.piers[0], carried = m.boxes[pid].carries;
+  assert.equal(carried.length, 3, 'a pier carries three sections');
+  const out = [];
+  damageBox(m, pid, 1e6, out);
+  for (const id of carried) {
+    assert.equal(m.alive[id], 0, `section ${m.boxes[id].k} above the pier is gone`);
+    assert.ok(out.fell.has(id), 'and is sent as falling');
+    for (const r of m.boxes[id].rails) assert.equal(m.alive[r], 0, 'its railings go with it');
+  }
+});
+
 test('parked vehicles stay put, even on a slope', async () => {
   const { VT } = await import('../shared/vehicles.js');
   const game = new Game({ bots: 0, log: () => {} });

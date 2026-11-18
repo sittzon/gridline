@@ -14,6 +14,7 @@ export const KIND = { WALL: 0, ROOF: 1, CRATE: 2, SANDBAG: 3, TRUNK: 5, AMMO: 6,
 export const BRIDGE_CLEAR = 2.3;   // bridge decks arch to at least this height above the water mid-span
 export const BRIDGE_DECK = 0.5;    // deck section thickness (thick enough that stepped neighbours still overlap)
 export const ROAD_HALF = 1.9;   // dirt road half width (m)
+export const BRIDGE_HALF = ROAD_HALF + 1.3;   // bridge deck half width: two lanes plus a walkway each side
 
 const HASH_CELL = 4;
 const HASH_DIM = Math.ceil(MAP_SIZE / HASH_CELL);
@@ -154,7 +155,7 @@ export function createMap(seed = 1337) {
       for (let k = i0 + 1; k < i1; k++) { const t = (k - i0) / (i1 - i0); pts[k] = [A[0] + dx * t, A[1] + dz * t]; }   // straight span
       const alongX = Math.abs(dx) >= Math.abs(dz);
       const ua = alongX ? A[0] : A[1], ub = alongX ? B[0] : B[1], va = alongX ? A[1] : A[0], vb = alongX ? B[1] : B[0];
-      const slope = (vb - va) / (ub - ua), half = (ROAD_HALF + 0.25) * Math.hypot(1, slope);
+      const slope = (vb - va) / (ub - ua), half = BRIDGE_HALF * Math.hypot(1, slope);
       // deck line: bank to bank, arched so the middle clears the water by >= BRIDGE_CLEAR, with every step between
       // neighbouring sections small enough to walk/drive up: enough (shorter) sections that a climbing span rises
       // <= 0.25 m per section
@@ -178,7 +179,7 @@ export function createMap(seed = 1337) {
         boxes[id].u = [um, vm]; boxes[id].alongX = alongX; boxes[id].k = k;
         bridge.deck.push(id);
         // railings: solid 1 m barriers along both edges of the section (they rest on it and fall with it)
-        const rt = 0.12 + Math.abs(slope * step) * 0.5, reach = (ROAD_HALF + 0.25) * Math.hypot(1, slope);
+        const rt = 0.12 + Math.abs(slope * step) * 0.5, reach = BRIDGE_HALF * Math.hypot(1, slope);
         for (const sd of [-1, 1]) {
           const e = vm + sd * reach, r0 = sd < 0 ? e - 0.04 : e - rt + 0.04, r1 = r0 + rt;
           const [rx0, rx1, rz0, rz1] = alongX ? [Math.min(u0, u1), Math.max(u0, u1), r0, r1] : [r0, r1, Math.min(u0, u1), Math.max(u0, u1)];
@@ -187,10 +188,13 @@ export function createMap(seed = 1337) {
         }
         const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, g = heightAt(cx, cz);
         if (k % 3 === 1 && g + 0.15 < top - BRIDGE_DECK) {   // pier down to the riverbed under every third section that isn't on the bank
-          const pid = addBox(cx - 0.4, g - 0.6, cz - 0.4, cx + 0.4, top - BRIDGE_DECK, cz + 0.4, KIND.BRIDGE, 420);
-          boxes[pid].pier = true; bridge.piers.push(pid);
+          const ha = 0.45, hc = 1.1;   // pier: a slab across the deck (half along, half across)
+          const pid = addBox(cx - (alongX ? ha : hc), g - 0.6, cz - (alongX ? hc : ha), cx + (alongX ? ha : hc), top - BRIDGE_DECK, cz + (alongX ? hc : ha), KIND.BRIDGE, 420);
+          boxes[pid].pier = true; boxes[pid].k = k; bridge.piers.push(pid);
         }
       }
+      // each pier carries the section it stands under and its two neighbours: lose the pier and they come down
+      for (const pid of bridge.piers) { const k = boxes[pid].k; boxes[pid].carries = bridge.deck.slice(Math.max(0, k - 1), k + 2); }
       bridges.push(bridge);
     }
     return spans;
@@ -860,6 +864,18 @@ export function supportCosts(map) {
   return cost;
 }
 export function settleStructures(map, out) {
+  // a destroyed bridge pier takes the deck sections it carried (and their railings) down with it
+  for (const br of map.bridges || []) for (const pid of br.piers) {
+    if (map.alive[pid]) continue;
+    for (const id of map.boxes[pid].carries || []) {
+      if (!map.alive[id]) continue;
+      for (const r of [id, ...(map.boxes[id].rails || [])]) {
+        if (!map.alive[r]) continue;
+        destroyBox(map, r, out);
+        (out.fell || (out.fell = new Set())).add(r);
+      }
+    }
+  }
   const S = map.support || (map.support = buildSupport(map));
   const cost = supportCosts(map);
   for (const id of S.ids) {
