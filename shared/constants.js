@@ -1,5 +1,5 @@
 // Game-wide constants shared by client and server.
-export const PROTOCOL_VERSION = 15; // 15: bridges add map boxes
+export const PROTOCOL_VERSION = 16; // 16: rim-to-rim bridges change map boxes
 export const TICK_RATE = 60;
 export const DT = 1 / TICK_RATE;
 export const SNAPSHOT_EVERY = 3; // ticks between snapshots -> 20 Hz

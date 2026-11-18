@@ -279,7 +279,9 @@ test('bridges: roads cross water on supported decks vehicles can drive on; destr
   assert.ok(m.bridges.length > 0, 'roads over the river get bridges');
   for (const r of m.roads) for (let i = 0; i < r.pts.length; i++) {
     const [x, z] = r.pts[i];
-    if (m.heightAt(x, z) < 0.2) assert.ok(m.groundAt(x, z, 3.2) >= 0.8, `road point over water at ${x.toFixed(0)},${z.toFixed(0)} has a deck`);
+    if (m.heightAt(x, z) >= 0.2) continue;
+    const deck = m.bridges.some((b) => b.deck.some((id) => { const d = m.boxes[id]; return x >= d.min[0] - 0.01 && x <= d.max[0] + 0.01 && z >= d.min[2] - 0.01 && z <= d.max[2] + 0.01; }));
+    assert.ok(deck, `road point over water at ${x.toFixed(0)},${z.toFixed(0)} has a deck over it`);
   }
   const br = m.bridges.find((b) => b.piers.length > 0);
   // a jeep set on the deck rests on it instead of sinking to the riverbed

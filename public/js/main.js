@@ -412,11 +412,25 @@ function updateToppling(dt) {
 // ---- vehicles flatten signposts: a sign hit by a moving vehicle falls over in the direction it was struck ----
 let signs = null;
 const signsFalling = new Set();
+let fences = null;
 function knockSigns(dt) {
-  if (!signs) signs = map.props.filter((p) => p.t === 'sign');
+  if (!signs) { signs = map.props.filter((p) => p.t === 'sign'); fences = map.props.filter((p) => p.t === 'fence'); }
+  let smashed = false;
   for (const rv of G.vehicles.values()) {
     if (!rv.alive || (rv.speed || 0) < 1.5 || VDEF[rv.type].ground !== true) continue;
     const D = VDEF[rv.type], fx = -Math.sin(rv.yaw), fz = -Math.cos(rv.yaw);
+    // fences: a vehicle hull touching the 3 m section (thin along local x, long along local z) smashes it to planks
+    for (const fe of fences) {
+      if (fe.broken || Math.abs(fe.x - rv.x) > 6 || Math.abs(fe.z - rv.z) > 6) continue;
+      const c = Math.cos(fe.yaw), sn = Math.sin(fe.yaw);
+      const hit = D.circles.some((oz) => {
+        const dx = rv.x + fx * oz - fe.x, dz = rv.z + fz * oz - fe.z, lx = dx * c - dz * sn, lz = dx * sn + dz * c;
+        return Math.hypot(lx - clamp(lx, -0.1, 0.1), lz - clamp(lz, -1.55, 1.55)) < D.radius;
+      });
+      if (!hit) continue;
+      fe.broken = true; smashed = true;
+      smashFence(fe, rv.vx ?? fx * rv.speed, rv.vz ?? fz * rv.speed);
+    }
     for (const sg of signs) {
       if (sg.fallYaw !== undefined || Math.abs(sg.x - rv.x) > 6 || Math.abs(sg.z - rv.z) > 6) continue;
       if (!D.circles.some((oz) => Math.hypot(sg.x - (rv.x + fx * oz), sg.z - (rv.z + fz * oz)) < D.radius + 0.2)) continue;
@@ -426,6 +440,7 @@ function knockSigns(dt) {
       fx_impactSign(sg);
     }
   }
+  if (smashed) renderer.refreshProps();
   if (!signsFalling.size) return;
   for (const sg of signsFalling) {
     sg.fallV += dt * 9 * Math.cos(sg.tilt);   // gravity pulls harder the further it leans
@@ -433,6 +448,21 @@ function knockSigns(dt) {
     if (sg.tilt <= -Math.PI / 2 + 0.06) { sg.tilt = -Math.PI / 2 + 0.06; signsFalling.delete(sg); fx.impact(sg.x - Math.sin(sg.fallYaw) * 1.6, sg.y + 0.1, sg.z - Math.cos(sg.fallYaw) * 1.6, 0, 1, 0, 2, [0.4, 0.35, 0.28]); }
   }
   renderer.refreshProps();
+}
+// a smashed fence section: rails and posts fly off as planks in the direction the vehicle was going
+function smashFence(fe, vx, vz) {
+  const ax = Math.sin(fe.yaw), az = Math.cos(fe.yaw);   // the section runs along its local z
+  const sp = Math.hypot(vx, vz) || 1, k = Math.min(1.4, sp / 8);
+  const wood = [0.36, 0.3, 0.22];
+  const plank = (t, y, len, thick, tall) => {
+    const px = fe.x + ax * t, pz = fe.z + az * t;
+    fx.chunk(px, fe.y + y, pz, vx * (0.5 + Math.random() * 0.5) * k + (Math.random() - 0.5) * 2, 2 + Math.random() * 3 * k, vz * (0.5 + Math.random() * 0.5) * k + (Math.random() - 0.5) * 2,
+      tall ? thick : len, tall ? len : thick, thick, wood, MAT.TIMBER, 5 + Math.random() * 3);
+  };
+  for (const t of [-0.75, 0.75]) { plank(t, 0.95, 1.5, 0.08, false); plank(t, 0.5, 1.5, 0.08, false); }   // rails, snapped in two
+  for (const t of [-1.5, 1.5]) plank(t, 0.6, 1.2, 0.12, true);                                         // posts
+  fx.impact(fe.x, fe.y + 0.6, fe.z, vx / sp, 0.4, vz / sp, 2, wood);
+  audio.impact([fe.x, fe.y + 0.6, fe.z], 2);
 }
 function fx_impactSign(sg) {   // splinters where the post snaps
   fx.impact(sg.x, sg.y + 0.4, sg.z, 0, 1, 0, 2, [0.34, 0.27, 0.18]);

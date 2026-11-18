@@ -621,11 +621,29 @@ void main(){
     n = normalize(n + (vec3(vnoise(su * 11.0 + 1.0), 0.0, vnoise(su * 11.0 + 5.0)) - 0.5) * 0.35 * (1.0 - mortar));   // lumpy stone faces
     ao = 0.65 + 0.35 * (1.0 - mortar);
     spec = 0.04; gloss = 12.0;
-  } else if (mat == 20) { // still water: dark, glossy, gently rippling
-    vec2 q = wp.xz * 9.0;
-    vec3 rip = vec3(vnoise(q + uTime * 0.6) - 0.5, 0.0, vnoise(q * 1.3 - uTime * 0.5) - 0.5);
-    n = normalize(vec3(0.0, 1.0, 0.0) + rip * (0.12 + uRain * 0.25));
-    spec = 0.9; gloss = 140.0; wetK = 0.0;
+  } else if (mat == 20) { // standing water (the river shader's look): fresnel sky reflection over a dark, deep body,
+    // a breath of wind on the surface and rain rings; the well shaft hides all but the sky straight above
+    vec2 p = wp.xz;
+    float e = 0.05;
+    vec2 q = p * 6.0 + uTime * vec2(0.25, 0.18);
+    float n0 = vnoise(q), nx = vnoise(q + vec2(e, 0.0)), nz = vnoise(q + vec2(0.0, e));
+    vec2 g = vec2(nx - n0, nz - n0) / e * (0.004 + uWind.z * 0.0006);
+    if (uRain > 0.01) {
+      vec2 rg = p * 5.0; vec2 id = floor(rg); vec2 r = hash22(id);
+      float t = fract(uTime * 1.3 + r.x);
+      vec2 dd = fract(rg) - 0.5 - (r - 0.5) * 0.4; float d = length(dd);
+      g += dd / max(d, 1e-3) * cos((d - t * 0.5) * 60.0) * smoothstep(0.5, 0.0, d) * (1.0 - t) * step(r.y, uRain) * 0.1;
+    }
+    vec3 wn = normalize(vec3(-g.x, 1.0, -g.y));
+    vec3 v = normalize(uCamPos - wp);
+    float sh = shadowAt(wp, vec3(0.0, 1.0, 0.0));
+    float fres = 0.22 + 0.78 * pow(1.0 - max(dot(wn, v), 0.0), 5.0);   // still water mirrors even when seen from above
+    vec3 rdir = reflect(-v, wn);
+    vec3 refl = mix((uAmbGnd + uAmbSky * 0.3) * 0.35, skyColor(rdir), smoothstep(0.75, 0.95, rdir.y));   // shaft walls in the reflection
+    vec3 body = vec3(0.035, 0.085, 0.075) * (uAmbSky * 1.4 + uSunColor * 0.2 * sh + uFlashAmb);
+    vec3 col = mix(body, refl, fres);
+    col += uSunColor * pow(max(dot(rdir, uSunDir), 0.0), 300.0) * 6.0 * sh;                              // sun glint
+    outColor = vec4(fog(col, wp), 1.0); return;
   } else if (mat == 19) { // burnt-out car: patches of blistered original paint, soot, orange-brown rust, bare grey steel
     float n1 = vnoise(wp.xz * 2.3 + wp.y * 1.7), n2 = vnoise(wp.xy * 7.0 + wp.z * 3.0), n3 = fbm2(wp.xz * 0.9 + wp.y);
     vec3 rust = mix(vec3(0.22, 0.09, 0.04), vec3(0.42, 0.2, 0.08), n2);

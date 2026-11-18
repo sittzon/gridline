@@ -127,8 +127,8 @@ export function createMap(seed = 1337) {
         for (let k = 0; k < n; k++) { const t = k / n; pts.push([cr(c0[0], c1[0], c2[0], c3[0], t), cr(c0[1], c1[1], c2[1], c3[1], t)]); }
       }
       pts.push([q.x, q.z]);
-      buildBridges(pts);
-      roads.push({ from: a, to: b, pts });
+      const spans = buildBridges(pts);
+      roads.push({ from: a, to: b, pts, spans });   // spans: [i0, i1] point ranges carried by a bridge (no track painted below)
       for (const pt of pts) { const k = rgKey(pt[0], pt[1]); (roadGrid.get(k) || roadGrid.set(k, []).get(k)).push(pt); }
     }
   }
@@ -138,14 +138,16 @@ export function createMap(seed = 1337) {
   // sliced along the bridge's main axis so neighbours share faces and can hold each other up) on piers standing on
   // the riverbed. Vehicles drive on the decks (groundAt); knock out piers or sections and the spans drop.
   function buildBridges(pts) {
-    const wet = (q) => heightAt(q[0], q[1]) < 0.5;
+    const wet = (q) => heightAt(q[0], q[1]) < 0.5, spans = [];
     for (let i = 0; i < pts.length; i++) {
       if (!wet(pts[i])) continue;
       let i0 = i, i1 = i;
       while (i1 + 1 < pts.length && wet(pts[i1 + 1])) i1++;
-      // run out onto the banks, to firm ground a little above the water
-      while (i0 > 0 && heightAt(pts[i0][0], pts[i0][1]) < 1.0 && i - i0 < 14) i0--;
-      while (i1 + 1 < pts.length && heightAt(pts[i1][0], pts[i1][1]) < 1.0 && i1 - i < 40) i1++;
+      // run out to the rim on each side: keep going while the ground still climbs, so a river in a ravine is
+      // spanned top to top and the road never dips down to the water
+      const hAt = (k) => heightAt(pts[k][0], pts[k][1]);
+      while (i0 > 0 && i - i0 < 30 && (hAt(i0) < 1.0 || hAt(i0 - 1) > hAt(i0) + 0.3)) i0--;   // steeper than ~15%: still the ravine wall
+      while (i1 + 1 < pts.length && i1 - i < 50 && (hAt(i1) < 1.0 || hAt(i1 + 1) > hAt(i1) + 0.3)) i1++;
       i = i1;
       const A = pts[i0], B = pts[i1], dx = B[0] - A[0], dz = B[1] - A[1], L = Math.hypot(dx, dz);
       if (L < 4) continue;
@@ -153,18 +155,20 @@ export function createMap(seed = 1337) {
       const alongX = Math.abs(dx) >= Math.abs(dz);
       const ua = alongX ? A[0] : A[1], ub = alongX ? B[0] : B[1], va = alongX ? A[1] : A[0], vb = alongX ? B[1] : B[0];
       const slope = (vb - va) / (ub - ua), half = (ROAD_HALF + 0.25) * Math.hypot(1, slope);
-      const n = Math.max(2, Math.ceil(Math.abs(ub - ua) / 1.5)), step = (ub - ua) / n;
       // deck line: bank to bank, arched so the middle clears the water by >= BRIDGE_CLEAR, with every step between
-      // neighbouring sections small enough to walk/drive up (<= 0.3 m)
+      // neighbouring sections small enough to walk/drive up: enough (shorter) sections that a climbing span rises
+      // <= 0.25 m per section
       const hA = heightAt(A[0], A[1]) + 0.05, hB = heightAt(B[0], B[1]) + 0.05;
+      const n = Math.max(2, Math.ceil(Math.abs(ub - ua) / 1.5), Math.ceil(Math.abs(hB - hA) / 0.25)), step = (ub - ua) / n;
       const arch = Math.max(0, BRIDGE_CLEAR - (hA + hB) / 2);
       const tops = [];
       for (let k = 0; k < n; k++) { const t = (k + 0.5) / n; tops.push(hA + (hB - hA) * t + arch * Math.sin(Math.PI * t)); }
-      for (let pass = 0; pass < 8; pass++) for (let k = 1; k < n; k++) {   // cap the step between sections
+      for (let pass = 0; pass < 30; pass++) for (let k = 1; k < n; k++) {   // cap the step between sections
         const d = tops[k] - tops[k - 1];
         if (Math.abs(d) > 0.3) { const mid = (tops[k] + tops[k - 1]) / 2; tops[k] = mid + Math.sign(d) * 0.15; tops[k - 1] = mid - Math.sign(d) * 0.15; }
       }
       const bridge = { a: A, b: B, deck: [], piers: [], tops };
+      spans.push([i0, i1]);
       for (let k = 0; k < n; k++) {
         const u0 = ua + step * k, u1 = u0 + step, um = (u0 + u1) / 2, vm = va + slope * (um - ua);
         const vlo = vm - half - Math.abs(slope * step) / 2, vhi = vm + half + Math.abs(slope * step) / 2;
@@ -181,6 +185,7 @@ export function createMap(seed = 1337) {
       }
       bridges.push(bridge);
     }
+    return spans;
   }
 
   const wallTints = [[0.78, 0.74, 0.66], [0.70, 0.66, 0.60], [0.82, 0.78, 0.70], [0.66, 0.62, 0.57], [0.74, 0.70, 0.62]];

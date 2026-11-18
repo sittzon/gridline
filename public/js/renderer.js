@@ -633,6 +633,7 @@ export class Renderer {
     const gl = this.gl, S = FX_SIZE, px = MAP_SIZE / S, v = new Uint8Array(S * S);
     for (const r of this.map.roads || []) {
       for (let i = 0; i + 1 < r.pts.length; i++) {
+        if ((r.spans || []).some(([a0, a1]) => i >= a0 && i < a1)) continue;   // carried by a bridge: nothing painted on the ground below
         const [ax, az] = r.pts[i], [bx, bz] = r.pts[i + 1], dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz || 1;
         const i0 = Math.max(0, Math.floor((Math.min(ax, bx) - 4 + MAP_SIZE / 2) / px)), i1 = Math.min(S - 1, Math.ceil((Math.max(ax, bx) + 4 + MAP_SIZE / 2) / px));
         const j0 = Math.max(0, Math.floor((Math.min(az, bz) - 4 + MAP_SIZE / 2) / px)), j1 = Math.min(S - 1, Math.ceil((Math.max(az, bz) + 4 + MAP_SIZE / 2) / px));
@@ -750,7 +751,7 @@ export class Renderer {
     this.propVis = visible;
     for (const set of Object.values(this.propSets)) set.n = 0;
     for (const p of this.map.props || []) {
-      if ((p.boxId >= 0 && !visible[p.boxId]) || (p.support >= 0 && !visible[p.support])) continue;
+      if (p.broken || (p.boxId >= 0 && !visible[p.boxId]) || (p.support >= 0 && !visible[p.support])) continue;   // broken: smashed into debris
       const look = PROP_LOOK[p.t]; if (!look) continue;
       if (p.fallYaw !== undefined) {   // knocked over in some direction (signs hit by vehicles): tilt about the base along fallYaw
         const A = this.propA || (this.propA = mat4.create()), B = this.propB || (this.propB = mat4.create());
