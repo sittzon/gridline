@@ -24,6 +24,7 @@ export class Input {
     const ta = localStorage.getItem('bf.toggleAim');
     this.toggleAim = ta === null ? this.isTouch : ta === '1';
     this.adsLatch = false;
+    this.unlockedAt = 0;
     this.gp = { mx: 0, mz: 0, buttons: 0 };
 
     addEventListener('keydown', (e) => {
@@ -56,6 +57,7 @@ export class Input {
     });
     document.addEventListener('pointerlockchange', () => {
       this.locked = document.pointerLockElement === canvas;
+      if (!this.locked) this.unlockedAt = performance.now();
       if (!this.locked) { this.mouse.l = this.mouse.r = false; if (!this.isTouch) this.adsLatch = false; }
       this.onLockChange?.(this.locked);
     });

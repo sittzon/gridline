@@ -141,3 +141,27 @@ test('bots under fire hold fire and head for cover', () => {
   assert.equal(fired, false, 'holds fire while suppressed');
   if (bot.bot.cover) assert.ok(!g.map.visible(enemy.s.x, enemy.s.y + 1.4, enemy.s.z, bot.bot.cover[0], g.map.heightAt(bot.bot.cover[0], bot.bot.cover[1]) + 0.9, bot.bot.cover[1]), 'chosen cover hides the bot from the shooter');
 });
+
+test('buildings: varied condition, two storeys with walkable stairs, all blocks supported', async () => {
+  const { createPlayerState, stepPlayer } = await import('../shared/sim.js');
+  const { supportCosts } = await import('../shared/map.js');
+  let climbed = 0, tried = 0;
+  for (const seed of [1337, 42, 7, 99]) {
+    const m = createMap(seed);
+    const cost = supportCosts(m);
+    for (const id of m.support.ids) assert.notEqual(cost[id], 255, `seed ${seed}: block ${id} unsupported in the intact map`);
+    for (const b of m.buildings.filter((b) => b.storeys === 2).slice(0, 2)) {
+      const s0 = m.boxes[b.stairIds[0]], s1 = m.boxes[b.stairIds[1]];
+      const c0 = [(s0.min[0] + s0.max[0]) / 2, (s0.min[2] + s0.max[2]) / 2], c1 = [(s1.min[0] + s1.max[0]) / 2, (s1.min[2] + s1.max[2]) / 2];
+      const dx = Math.sign(c1[0] - c0[0]), dz = Math.sign(c1[1] - c0[1]);
+      const s = createPlayerState(); s.alive = 1;
+      s.x = c0[0] - dx * 0.75; s.z = c0[1] - dz * 0.75; s.y = b.y0 + 0.05;
+      const yaw = Math.atan2(-dx, -dz);
+      for (let i = 0; i < 300; i++) stepPlayer(s, { buttons: 0, weapon: 0, yaw, pitch: 0, mx: 0, mz: 1 }, m, 1 / 60);
+      tried++;
+      if (s.y > b.y0 + 3.4) climbed++;
+    }
+  }
+  assert.ok(tried >= 4, 'maps should have two-storey buildings');
+  assert.equal(climbed, tried, 'every staircase leads up to the first floor');
+});

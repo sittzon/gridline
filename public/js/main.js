@@ -37,7 +37,7 @@ const G = {
   visAlive: null, staticDirty: true, lampsOn: false,
   shake: 0, flash: 0, damageFx: 0, aberr: 0, lightning: 0, flickers: [],
   recoil: 0, recoilV: 0, swayX: 0, swayY: 0, bob: 0, bobAmt: 0, adsT: 0, crouchT: 0, lastStepDist: 0,
-  time: 0, deathCam: 0, killer: -1, inGame: false, scoreHeld: false, frame: 0,
+  time: 0, deathCam: 0, killer: -1, inGame: false, scoreHeld: false, frame: 0, menuOpen: false,
   frameTimes: [], netTextT: 0, indoor: false, indoorT: 0,
 };
 const dyn = new ShapeWriter([8000, 4000, 4000, 4000, 4000], 512), vm = new ShapeWriter([256, 160, 160, 160, 160], 8);
@@ -160,13 +160,17 @@ const net = new Net({
 
 function depotPads() {
   for (const sp of map.vehicleSpawns) renderer.splat(sp.x, sp.z, sp.type === VT.HELI ? 5.5 : 4.5, sp.type === VT.HELI ? 5.5 : 4.5, 0, 0, 0, 0.55);
-  for (const c of map.ammo) renderer.splat(c.x, c.z, 3.2, 3.2, 0, 0, 0, 0.75);   // trampled ground around ammo crates (keeps grass off them)
+  for (const c of map.ammo) renderer.splat(c.x, c.z, 3.2, 3.2, 0, 0, 0, 0.75);
+  // no grass growing up through building floors (rectangular rut-channel splat covers the footprint)
+  for (const b of map.buildings) if (b.floorId !== undefined) renderer.splat((b.x0 + b.x1) / 2, (b.z0 + b.z1) / 2, (b.x1 - b.x0) * 0.62, (b.z1 - b.z0) * 0.62, 0, 0.85, 0, 0);   // trampled ground around ammo crates (keeps grass off them)
   battleScars();
 }
 
 // ---------------- battlefield dressing (client-side visuals only, seeded so every client agrees) ----------------
 function seededRng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
-let smokeSpots = [];
+// timed fire & smoke plumes: { x, y, z, t0, dur, k } — wrecks, collapsed buildings, a few already burning at round start
+let plumes = [];
+function addPlume(x, y, z, dur, k) { plumes.push({ x, y, z, t0: G.time, dur, k }); if (plumes.length > 24) plumes.shift(); }
 function battleScars() {
   const rnd = seededRng((G.seed || 1) * 7919 + 13), F = map.flags;
   const onLand = (x, z) => Math.abs(x) < 190 && Math.abs(z) < 190 && map.heightAt(x, z) > 0.4;
@@ -192,23 +196,31 @@ function battleScars() {
     }
   }
   // fires burning out of sight: smoke columns over the battlefield
-  smokeSpots = [];
-  for (let tries = 0; smokeSpots.length < 5 && tries < 200; tries++) {
+  plumes = [];
+  for (let tries = 0, made = 0; made < 3 && tries < 200; tries++) {
     const x = (rnd() - 0.5) * 360, z = (rnd() - 0.5) * 360;
     if (!onLand(x, z) || F.some((f) => Math.hypot(f.x - x, f.z - z) < 40)) continue;
-    smokeSpots.push({ x, z, y: map.heightAt(x, z), k: 0.6 + rnd() * 0.6 });
+    // already burning when the round starts; each burns out at its own time
+    const dur = 40 + rnd() * 80;
+    plumes.push({ x, z, y: map.heightAt(x, z), t0: G.time - rnd() * dur * 0.5, dur, k: 0.7 + rnd() * 0.5 });
+    made++;
   }
 }
 function battleAmbience(eye, dt) {
-  for (const s of smokeSpots) {
+  for (let i = plumes.length - 1; i >= 0; i--) {
+    const s = plumes[i], age = G.time - s.t0;
+    // fire ramps up over ~3 s, burns, dies down over the last 40% of its life; smoke lingers ~20 s after
+    const fire = age < 3 ? age / 3 : 1 - clamp((age - s.dur * 0.6) / (s.dur * 0.4), 0, 1);
+    const smoke = age < s.dur ? 1 : 1 - clamp((age - s.dur) / 20, 0, 1);
+    if (smoke <= 0) { plumes.splice(i, 1); continue; }
     const d = Math.hypot(s.x - eye[0], s.z - eye[2]);
     if (d > 520) continue;
-    if (Math.random() < dt * 2.2 * s.k) {
+    if (Math.random() < dt * 2.2 * s.k * (0.35 + 0.65 * smoke)) {
       const g = 0.05 + Math.random() * 0.05;
       fx.spawn({ x: s.x + (Math.random() - 0.5) * 3, y: s.y + 1, z: s.z + (Math.random() - 0.5) * 3, vx: (Math.random() - 0.5) * 0.6, vy: 2.5 + Math.random() * 2, vz: (Math.random() - 0.5) * 0.6,
-        type: 0, s0: 2.5 * s.k, s1: (12 + Math.random() * 8) * s.k, life: 16 + Math.random() * 8, c0: [g, g * 0.95, g * 0.9], c1: [g * 3, g * 2.8, g * 2.6], a: 0.55, drag: 0.15, fadeIn: 0.08 });
+        type: 0, s0: 2.5 * s.k, s1: (12 + Math.random() * 8) * s.k * (0.5 + 0.5 * smoke), life: 16 + Math.random() * 8, c0: [g, g * 0.95, g * 0.9], c1: [g * 3, g * 2.8, g * 2.6], a: 0.55 * smoke, drag: 0.15, fadeIn: 0.08 });
     }
-    if (d < 260 && Math.random() < dt * 4) fx.wreckFire(s.x, s.y + 0.3, s.z, 1.2);
+    if (d < 260 && fire > 0) fx.fire(s.x, s.y + 0.3, s.z, s.k * fire, dt, d < 90);
   }
 }
 function resetWorldState() {
@@ -250,7 +262,7 @@ function buildExtraStatic() {
       add(a.x + (long ? sd * sx * 0.32 : 0), top - 0.1, a.z + (long ? 0 : sd * sz * 0.32), long ? 0.06 : sx + 0.03, 0.06, long ? sz + 0.03 : 0.06, [0.1, 0.1, 0.09], MAT.METAL);
       add(a.x + (long ? sd * (sx / 2 + 0.02) : 0), top - 0.2, a.z + (long ? 0 : sd * (sz / 2 + 0.02)), long ? 0.03 : 0.18, 0.03, long ? 0.18 : 0.03, [0.1, 0.1, 0.09], MAT.METAL);
     }
-    add(a.x + (long ? 0.15 : 0.02), top + 0.13, a.z + (long ? 0.02 : 0.15), long ? 0.45 : 0.3, 0.26, long ? 0.3 : 0.45, [0.22, 0.25, 0.16], MAT.ARMOR);
+    add(a.x + (long ? 0.15 : 0.02), top + 0.13, a.z + (long ? 0.02 : 0.15), long ? 0.45 : 0.3, 0.26, long ? 0.3 : 0.45, [0.22, 0.25, 0.16], MAT.AMMO);
   }
   for (const l of map.lamps) {
     if (!map.alive[l.boxId]) continue;
@@ -362,11 +374,14 @@ function reconcile(ack) {
 
 function onSelfDeath() {
   G.deathCam = 0.0001;
+  const ds = G.pred;
+  G.death = { x: ds.x, y: ds.y, z: ds.z, yaw: input.yaw, pitch: input.pitch, yaw0: input.yaw, side: Math.random() < 0.5 ? -1 : 1 };
+  G.shake = Math.min(1, G.shake + 0.6); G.aberr = Math.min(1, G.aberr + 0.8); G.damageFx = 1;
   G.alive = false;
   input.inVehicle = false;
   input.adsLatch = false;
   document.exitPointerLock?.();
-  setTimeout(() => { if (!G.pred.alive && G.inGame) hud.showDeploy(true); }, 1600);
+  setTimeout(() => { if (!G.pred.alive && G.inGame) hud.showDeploy(true); }, 3600);   // after the death cam has played out
 }
 
 // ---------------- events ----------------
@@ -381,7 +396,7 @@ function onEvents(r) {
         const k = r.u8(), v = r.u8(), w = r.u8(), head = r.u8();
         const killer = G.roster.get(k), victim = G.roster.get(v);
         if (victim) hud.killfeed(killer && k !== v ? killer : null, victim, w, head, G.myId);
-        if (k === G.myId && v !== G.myId) hud.notice(`${head ? 'HEADSHOT' : 'ENEMY KILLED'}  ${victim ? victim.name : ''}  +${head ? 150 : 100}`, '#fff', 2);
+        if (k === G.myId && v !== G.myId) hud.notice(`${head ? 'HEADSHOT · ' : ''}KILLED ${victim ? victim.name : 'ENEMY'}  +${head ? 150 : 100}`, '#fff', 2);
         if (v === G.myId) { G.killer = k; hud.notice(killer && k !== v ? `KILLED BY ${killer.name} · ${KW_NAMES[w] || ''}` : 'YOU DIED', '#ff5a4a', 3); }
         G.events.push({ tick, type, k, v });
         break;
@@ -542,10 +557,20 @@ function processEvents(renderTick) {
         cx += bx; cy += b.min[1]; cz += bz; n++;
       }
       if (n) audio.crumble([cx / n, cy / n, cz / n]);
+      // a big collapse sometimes leaves the ruin burning
+      if (e.fell && e.fell.size >= 6 && Math.random() < 0.5) {
+        let fx_ = 0, fz = 0, fy = Infinity;
+        for (const id of e.fell) { const b = map.boxes[id]; fx_ += (b.min[0] + b.max[0]) / 2; fz += (b.min[2] + b.max[2]) / 2; fy = Math.min(fy, b.min[1]); }
+        fx_ /= e.fell.size; fz /= e.fell.size;
+        addPlume(fx_, Math.max(map.heightAt(fx_, fz), fy - 3.5) + 0.2, fz, 40 + Math.random() * 40, 0.75);
+      }
       G.staticDirty = true;
     } else if (e.type === E.VDESTROY) {
       const rv = G.vehicles.get(e.vid);
-      if (rv) rv.destroyedAt = G.time;
+      if (rv) {
+        rv.destroyedAt = G.time;
+        addPlume(rv.x, rv.y + (rv.type === VT.HELI ? 0.8 : 1.2), rv.z, 70 + Math.random() * 40, rv.type === VT.JEEP ? 0.8 : 1.1);
+      }
     } else if (e.type === E.THROW) {
       const rp = G.remote.get(e.id);
       if (rp && e.id !== G.myId) audio.throwSound([rp.x, rp.y + 1.5, rp.z]);
@@ -788,22 +813,42 @@ function frame(now) {
   // ---- camera ----
   let eye = infantryEye();
   let yaw = input.yaw, pitch = input.pitch, roll = 0;
+  if (G.deathPreview > 0) { G.deathPreview -= dt; G.alive = G.deathPreview <= 0; if (G.alive) G.deathCam = 0; }   // dev hook BF.previewDeath
   if (!G.alive && !G.deathCam) {
     const c = map.hqs[G.team];
     const t = G.time * 0.05;
     eye = [c.x * 0.6 + Math.cos(t) * 30, 45, c.z + Math.sin(t) * 30];
     yaw = G.team === 0 ? -Math.PI / 2 : Math.PI / 2; pitch = -0.35;
   } else if (!G.alive) {
+    // death cam: hit jolt -> knocked back -> collapse sideways with a bounce -> look at the killer -> crane up over the body
     G.deathCam += dt;
-    const t = Math.min(1, G.deathCam * 1.5);
-    eye = [s.x, s.y + lerp(PLAYER.eye, 0.35, t), s.z];
-    roll = t * 0.6;
-    const killer = G.remote.get(G.killer);
-    if (killer && G.killer !== G.myId) {
-      const ky = Math.atan2(-(killer.x - s.x), -(killer.z - s.z));
-      yaw = lerpAngle(input.yaw, ky, Math.min(1, G.deathCam * 2));
-      pitch = lerp(input.pitch, Math.atan2(killer.y + 1.2 - eye[1], Math.hypot(killer.x - s.x, killer.z - s.z)), Math.min(1, G.deathCam * 2));
-    }
+    const T = G.deathCam, D = G.death || (G.death = { x: s.x, y: s.y, z: s.z, yaw: input.yaw, pitch: input.pitch, yaw0: input.yaw, side: 1 });
+    const sm = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+    const killer = G.killer !== G.myId ? G.remote.get(G.killer) : null;
+    let ax = Math.sin(D.yaw0), az = Math.cos(D.yaw0);                  // knocked back away from the killer (else backwards)
+    if (killer) { const dx = D.x - killer.x, dz = D.z - killer.z, l = Math.hypot(dx, dz); if (l > 0.5) { ax = dx / l; az = dz / l; } }
+    D.kyaw = Math.atan2(ax, az);                                       // facing the killer
+    // fall: gravity-eased drop to the ground, a little bounce on impact
+    const f = clamp((T - 0.1) / 0.85, 0, 1), land = T - 0.95;
+    let h = lerp(PLAYER.eye, 0.3, f * f);
+    if (land > 0) h += Math.abs(Math.sin(land * 13)) * 0.09 * Math.exp(-land * 6);
+    const push = 0.45 * (1 - Math.exp(-T * 7)) + 0.85 * f * f;
+    const ground = [D.x + ax * push, D.y + h, D.z + az * push];
+    // head: snaps back on the hit, then slowly turns to find the killer
+    const kick = 0.3 * Math.sin(Math.min(1, T / 0.22) * Math.PI) * Math.exp(-T * 2);
+    let ty = D.yaw0, tp = -0.15;
+    if (killer) { ty = Math.atan2(-(killer.x - ground[0]), -(killer.z - ground[2])); tp = Math.atan2(killer.y + 1.2 - ground[1], Math.hypot(killer.x - ground[0], killer.z - ground[2])); }
+    const follow = 1 - Math.exp(-dt * 2.4 * sm(0.3, 1.2, T));
+    D.yaw = lerpAngle(D.yaw, ty, follow); D.pitch = lerp(D.pitch, tp, follow);
+    let gRoll = D.side * 1.2 * sm(0.1, 1.0, T) + (land > 0 ? Math.sin(land * 13) * 0.05 * Math.exp(-land * 6) * D.side : 0);
+    // crane: lift off the body, drift back and look down at it
+    const r = sm(2.2, 3.6, T), orbit = D.kyaw + D.side * (0.45 + 0.3 * r);   // behind the body, off to the side it fell
+    const bodyX = D.x + ax * 0.9, bodyZ = D.z + az * 0.9;
+    const crane = [bodyX + Math.sin(orbit) * 4.5, D.y + 6.2, bodyZ + Math.cos(orbit) * 4.5];
+    const cy = Math.atan2(-(bodyX - crane[0]), -(bodyZ - crane[2])), cp = Math.atan2(D.y + 0.2 - crane[1], Math.hypot(bodyX - crane[0], bodyZ - crane[2]));
+    eye = [lerp(ground[0], crane[0], r), lerp(ground[1], crane[1], r), lerp(ground[2], crane[2], r)];
+    yaw = lerpAngle(D.yaw, cy, r); pitch = lerp(D.pitch + kick, cp, r); roll = gRoll * (1 - r);
+    G.deathFade = sm(3.0, 3.6, T) * 0.55;
   } else if (inVeh) {
     eye = vehicleCamera(inVeh, yaw, pitch);
   }
@@ -896,6 +941,11 @@ function frame(now) {
   if (window.BF?.debugSoldiers) for (const d of window.BF.debugSoldiers) writeSoldier(dyn, d);
   if (window.BF?.debugVehicles) for (const d of window.BF.debugVehicles) writeVehicle(dyn, d);
   if (inVeh) writeRider({ id: G.myId, veh: s.veh, seat: s.seat, team: G.team, alive: 1 }, input.yaw, input.pitch);
+  // own body, once the death cam pulls away from it
+  if (!G.alive && G.deathCam > 1.8 && G.death) {
+    const D = G.death;
+    writeSoldier(dyn, { id: G.myId, x: D.x, y: D.y, z: D.z, yaw: D.kyaw ?? D.yaw0, pitch: 0, crouch: 0, team: G.team, walk: 0, speed: 0, dead: 1, weapon: s.weapon || 0, reload: 0, alive: 0 });
+  }
   const lights = [];
   writeVehicles(dt, night, lights);
   writeProjectiles(dt);
@@ -964,7 +1014,7 @@ function frame(now) {
     parts: { data: fx.data, count: fx.count },
     lights: allLights, flags: flagUniform, benders, cloths: flagCloths,
     post: {
-      underDepth: underwater ? WATER_LEVEL - eye[1] : 0, fade: camFade, damage: G.damageFx * 0.8, aberration: G.aberr * 0.06 + G.damageFx * 0.02, flash: G.flash, underwater,
+      underDepth: underwater ? WATER_LEVEL - eye[1] : 0, fade: Math.max(camFade, !G.alive && G.deathCam ? G.deathFade || 0 : 0), damage: G.damageFx * 0.8, aberration: G.aberr * 0.06 + G.damageFx * 0.02, flash: G.flash, underwater,
       health: G.alive ? G.health / 100 : G.deathCam ? 0 : 1, rainLens: outside && pitch > -0.3 ? G.env.rain : 0,
     },
   });
@@ -990,8 +1040,12 @@ function frame(now) {
     if (document.pointerLockElement && !G.deployRequested) document.exitPointerLock?.(); // a capture that completed late (e.g. clicked while dying)
   }
   hud.roundEnd(G.phase === 1 ? G.winner : -1, G.team, G.phaseTimer);
-  const wantPause = !input.isTouch && !input.locked && G.alive && document.activeElement !== hud.el.chatInput;
+  if (input.locked || !G.alive) G.menuOpen = false;
+  const freeMouse = !input.isTouch && !input.locked && G.alive && document.activeElement !== hud.el.chatInput;
+  const wantPause = freeMouse && G.menuOpen;
   if (pauseEl.hidden === wantPause) { pauseEl.hidden = !wantPause; placeSettings(wantPause); }
+  const wantHint = freeMouse && !G.menuOpen && hud.el.deploy.hidden;
+  if (unlockHint.hidden === wantHint) unlockHint.hidden = !wantHint;
   audio.pruneEngines(G.frame);
   adaptResolution(dt);
   input.endFrame();
@@ -1175,8 +1229,8 @@ function writeVehicles(dt, night, lights) {
     rv.lights = night > 0.4 && (rv.occ & 1);
     writeVehicle(dyn, rv);
     const dist = Math.hypot(rv.x - eye[0], rv.z - eye[2]);
-    if (!rv.alive) { if (dist < 180) fx.wreckFire(rv.x, rv.y + 1.2, rv.z, 1); continue; }
-    if (rv.burning && dist < 180) fx.wreckFire(rv.x, rv.y + (rv.type === VT.HELI ? 2.6 : 1.5), rv.z + 0.0, 0.6);
+    if (!rv.alive) continue;   // wreck fires are timed plumes (see battleAmbience)
+    if (rv.burning && dist < 180) fx.fire(rv.x, rv.y + (rv.type === VT.HELI ? 2.6 : 1.5), rv.z, 0.45, dt, dist < 60);   // badly damaged, still running
     // engine audio
     if (dist < 160 && (rv.occ || rv.rotorSpeed > 2)) audio.engine(rv.id, rv.type, [rv.x, rv.y + 1, rv.z], rv.type === VT.HELI ? (rv.rotorSpeed > 10 ? 1 : 0) : rv.throttle, rv.speed, G.frame, rv.rotorSpeed);
     // headlights / searchlight
@@ -1397,6 +1451,12 @@ function handleUiKeys() {
     chat.hidden = false; chat.focus(); document.exitPointerLock?.();
   }
   if (input.consume('KeyM') && !G.alive) hud.showDeploy(true);
+  // Esc only frees the mouse (the browser owns that key while captured); P, or Esc again once free, opens the menu
+  const escMenu = input.consume('Escape') && !input.locked && performance.now() - input.unlockedAt > 250;
+  if ((input.consume('KeyP') || escMenu) && document.activeElement !== chat && G.alive && !input.isTouch) {
+    if (G.menuOpen) { G.menuOpen = false; input.requestLock(); }
+    else { G.menuOpen = true; document.exitPointerLock?.(); }
+  }
 }
 hud.el.chatInput.addEventListener('keydown', (e) => {
   if (e.key === 'Enter') {
@@ -1416,7 +1476,7 @@ hud.el.deployBtn.addEventListener('click', () => {
 $('#teamSwitch').addEventListener('click', () => net.sendTeam(1 - G.team));
 
 input.onLockChange = (locked) => { input.enabled = locked || input.isTouch; };
-const pauseEl = $('#pause');
+const pauseEl = $('#pause'), unlockHint = $('#unlockHint');
 $('#resume').addEventListener('click', () => input.requestLock());
 input.lockBlocked = () => G.inGame && !G.deployRequested && (!G.alive || !hud.el.deploy.hidden);
 $('#leave').addEventListener('click', () => location.reload());
@@ -1460,4 +1520,4 @@ addEventListener('resize', () => renderer?.resize());
 try { initWorld(1337); G.flags[0].owner = 0; G.flags[1].owner = 0; G.flags[3].owner = 1; G.flags[4].owner = 1; G.flags[2].cap = 0.4; } catch (e) { console.error(e); }
 dynRes.probe(() => { lastFrame = performance.now(); requestAnimationFrame(frame); });
 
-window.BF = { G, net, input, get renderer() { return renderer; }, get map() { return map; }, get fx() { return fx; } };
+window.BF = { G, net, input, get renderer() { return renderer; }, get map() { return map; }, get fx() { return fx; }, previewDeath(killer = -1) { G.killer = killer; onSelfDeath(); G.deathPreview = 4.5; } };   // previewDeath: play the death cam locally

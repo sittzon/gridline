@@ -172,3 +172,5 @@ body:has(#menu:not([hidden])) #touch, body:has(#deploy:not([hidden])) #touch { d
 #settings .val { color: var(--fg); letter-spacing: .08em; }
 #settings select { font-size: 15px; padding: 8px 10px; }
 #pause #settings { max-height: 50vh; overflow: auto; }
+#unlockHint { position: fixed; left: 50%; top: 58%; transform: translateX(-50%); padding: 8px 16px; background: rgba(5, 7, 9, .6); border: 1px solid var(--line); color: #e8e4da; font-size: 13px; letter-spacing: .08em; white-space: nowrap; pointer-events: none; }
+#unlockHint b { color: var(--accent, #e8c15a); }

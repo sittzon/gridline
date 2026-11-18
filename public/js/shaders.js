@@ -222,8 +222,9 @@ layout(location=2) in vec4 iM0; layout(location=3) in vec4 iM1; layout(location=
 layout(location=6) in vec4 iColor;
 layout(location=7) in float aAO;   // baked per-vertex ambient occlusion (Blender meshes; 1 for primitives)
 uniform mat4 uViewProj;
-out vec3 vWorld; out vec3 vNormal; out vec3 vLocal; out vec4 vColor; out vec3 vScale; out float vAO;
+out vec3 vWorld; out vec3 vNormal; out vec3 vLocal; out vec4 vColor; out vec3 vScale; out float vAO; out float vInfo;
 void main(){
+  vInfo = iM2.w;   // static walls: (condition+1)*1000 + building floor height; roofs: condition; floors: style
   mat4 M = mat4(vec4(iM0.xyz, 0.0), vec4(iM1.xyz, 0.0), vec4(iM2.xyz, 0.0), iM3);
   vec3 p = aPos, nn = aNormal;
   vec2 tp = vec2(iM0.w, iM1.w);  // taper toward +Z
@@ -245,11 +246,50 @@ void main(){
 
 export const BOX_FS = /* glsl */ `
 ${COMMON}
-in vec3 vWorld; in vec3 vNormal; in vec3 vLocal; in vec4 vColor; in vec3 vScale; in float vAO;
+in vec3 vWorld; in vec3 vNormal; in vec3 vLocal; in vec4 vColor; in vec3 vScale; in float vAO; in float vInfo;
 uniform float uRound; // 1 for round primitives (no box edge wear)
 out vec4 outColor;
 // stable per-part pattern coordinates (stick to moving soldiers/vehicles)
 vec3 partCoord(){ return vLocal * vScale + vColor.rgb * 37.0; }
+// ---- masonry & structure helpers (world-space, so patterns run continuously across wall blocks) ----
+// running-bond brick: x = mortar mask, y = brick id hash, zw = position inside the brick (0..1)
+vec4 brickCell(vec2 uv){
+  vec2 b = uv / vec2(0.3, 0.1);
+  b.x += floor(b.y) * 0.5;
+  vec2 id = floor(b), f = fract(b);
+  vec2 m = smoothstep(vec2(0.0), vec2(0.06, 0.16), f) * smoothstep(vec2(0.0), vec2(0.06, 0.16), 1.0 - f);
+  return vec4(1.0 - m.x * m.y, hash12(id), f);
+}
+// wall relief: plaster skin with chipped patches exposing recessed brick and mortar
+float wallHeight(vec2 uv, float chipMask){
+  vec4 bc = brickCell(uv);
+  float plaster = 0.35 + 0.07 * vnoise(uv * 6.0) + 0.025 * vnoise(uv * 15.0);
+  float brick = -0.1 * bc.x + 0.02 * vnoise(uv * 40.0);
+  return mix(plaster, brick, chipMask);
+}
+float chipsAt(vec2 uv, float extra){
+  return smoothstep(0.6, 0.66, fbm2(uv * 0.9 + 7.3) + extra);
+}
+// stencilled pseudo-lettering: a row of n 3x5 glyphs of height h starting at org (uv in metres)
+float stencil(vec2 uv, vec2 org, float h, float n, float seed){
+  vec2 p = (uv - org) / vec2(h * 0.7, h);
+  if (p.y < 0.0 || p.y > 1.0 || p.x < 0.0 || p.x > n) return 0.0;
+  float gi = floor(p.x);
+  if (hash12(vec2(gi, seed)) > 0.82) return 0.0;                      // word gaps
+  vec2 c = floor(fract(p) * vec2(4.0, 5.0));
+  if (c.x > 2.5) return 0.0;                                           // spacing column
+  return step(0.42, hash12(vec2(gi * 7.0 + c.x, c.y + seed * 3.1)));
+}
+// face tangent frame for an axis-aligned box face (matches fuv)
+void faceFrame(vec3 an, out vec3 T, out vec3 B){
+  if (an.x > 0.5) { T = vec3(0, 0, 1); B = vec3(0, 1, 0); }
+  else if (an.y > 0.5) { T = vec3(1, 0, 0); B = vec3(0, 0, 1); }
+  else { T = vec3(1, 0, 0); B = vec3(0, 1, 0); }
+}
+vec3 bump(vec3 n, vec3 an, float h0, float hu, float hv, float e, float k){
+  vec3 T, B; faceFrame(an, T, B);
+  return normalize(n - (T * (hu - h0) + B * (hv - h0)) / e * k);
+}
 void main(){
   vec3 n = dot(vNormal, vNormal) > 1e-12 ? normalize(vNormal) : vec3(0.0, 1.0, 0.0);
   vec3 wp = vWorld;
@@ -263,47 +303,124 @@ void main(){
   vec2 lsz = an.x > 0.5 ? vScale.zy : an.y > 0.5 ? vScale.xz : vScale.xy;
   vec2 ed = min(luv, lsz - luv);
   float edge = uRound > 0.5 ? 0.0 : 1.0 - smoothstep(0.0, 0.06, min(ed.x, ed.y));
-  if (mat == 0) { // plaster wall
-    float g = vnoise(fuv * 3.0) * 0.6 + vnoise(fuv * 14.0) * 0.4;
-    alb *= 0.82 + 0.28 * g;
-    float stain = smoothstep(0.55, 0.85, vnoise(fuv * 0.6 + 4.0));
-    alb = mix(alb, alb * vec3(0.72, 0.66, 0.58), stain * 0.6);
-    float chip = smoothstep(0.72, 0.78, vnoise(fuv * 1.7 + 9.0));
-    vec2 bu = fuv * vec2(4.0, 8.0); bu.x += floor(bu.y) * 0.5;
-    float mortar = step(0.9, fract(bu.x)) + step(0.85, fract(bu.y));
-    vec3 brick = mix(vec3(0.48, 0.24, 0.16), vec3(0.62, 0.58, 0.52), clamp(mortar, 0.0, 1.0));
-    alb = mix(alb, brick, chip);
-    // rain streaks running down walls
-    alb *= 1.0 - uWet * 0.25 * smoothstep(0.4, 0.9, vnoise(vec2(fuv.x * 9.0, fuv.y * 0.4)));
-    // grime: rising damp and splashed mud near the ground, soot and run-off streaks
-    alb *= 0.78 + 0.22 * vnoise(vec2(fuv.x * 0.5, wp.y * 0.9) + 21.0);      // blotchy weathering
-    alb = mix(alb, vec3(0.06, 0.055, 0.05), smoothstep(0.62, 0.95, vnoise(vec2(fuv.x * 2.2, fuv.y * 0.35) + 13.0)) * 0.55);
-    alb *= 0.85 + 0.15 * smoothstep(0.3, 0.7, vnoise(vec2(fuv.x * 12.0, fuv.y * 0.25)));
-    // bullet & shrapnel pock marks
+  if (mat == 0) { // plaster over brick: chips, base band, run-off, soot, bullet pocks, relief
+    float cnd = vInfo > 500.0 ? floor((vInfo + 300.0) / 1000.0) - 1.0 : 1.0;   // 0 kept-up, 1 weathered, 2 ruin
+    float hf = vInfo > 500.0 ? wp.y - (vInfo - (cnd + 1.0) * 1000.0) : 1.5;     // height above the building floor
+    float nice = 1.0 - step(0.5, cnd), ruin = step(1.5, cnd);
+    float extra = smoothstep(0.6, 0.0, hf) * 0.18 * (1.0 - nice * 0.7) - nice * 0.16 + ruin * (0.1 + smoothstep(1.5, 4.0, hf) * 0.08);   // block edges are internal seams: no edge wear on walls
+    float chip = chipsAt(fuv, extra);
+    float e = 0.01;
+    float h0 = wallHeight(fuv, chip);
+    float hu = wallHeight(fuv + vec2(e, 0.0), chipsAt(fuv + vec2(e, 0.0), extra));
+    float hv = wallHeight(fuv + vec2(0.0, e), chipsAt(fuv + vec2(0.0, e), extra));
+    vec4 bc = brickCell(fuv);
+    // plaster: tinted, mottled, sun-faded higher up
+    vec3 plaster = mix(alb, vec3(0.62, 0.57, 0.48), 0.45) * (0.86 + 0.2 * vnoise(fuv * 3.0) + 0.05 * vnoise(fuv * 11.0));   // warm lime render
+    plaster = mix(plaster, plaster * vec3(0.78, 0.72, 0.64), smoothstep(0.5, 0.85, vnoise(fuv * 0.55 + 4.0)) * 0.55);
+    vec3 brick = mix(vec3(0.42, 0.2, 0.13), vec3(0.56, 0.3, 0.19), bc.y) * (0.8 + 0.3 * vnoise(fuv * 25.0));
+    brick = mix(brick, vec3(0.5, 0.48, 0.44) * (0.85 + 0.2 * vnoise(fuv * 60.0)), bc.x);     // mortar
+    plaster = mix(plaster, mix(alb, vec3(0.86, 0.8, 0.68), 0.35) * (0.94 + 0.08 * vnoise(fuv * 3.0)), nice * 0.75);   // kept-up houses: fresh limewash
+    plaster *= 1.0 - ruin * 0.12;
+    alb = mix(plaster, brick, chip);
+    alb *= mix(1.0, 0.7, smoothstep(0.02, 0.0, abs(chip - 0.5) - 0.45));                       // shadowed plaster lip at chip edges
+    // dark painted base band with splashed mud
+    float band = 1.0 - smoothstep(0.42, 0.46, hf);
+    alb = mix(alb, mix(mix(vec3(0.17, 0.16, 0.14), vec3(0.3, 0.2, 0.15), nice), alb * 0.6, chip), band * 0.85);   // nice: oxblood painted plinth
+    alb = mix(alb, vec3(0.14, 0.11, 0.08), smoothstep(0.9, 0.0, hf + (vnoise(fuv * 6.0) - 0.5) * 0.5) * 0.6 * (1.0 - nice * 0.6));
+    float floorLine = smoothstep(0.08, 0.0, abs(hf - 3.33)) * step(3.0, hf) * 0.35;                    // string course between storeys
+    alb *= 1.0 - floorLine * (1.0 - chip);
+    // run-off streaks from above, rain-darkened when wet
+    float streak = smoothstep(0.5, 0.95, vnoise(vec2(fuv.x * 7.0, fuv.y * 0.35)));
+    alb *= 1.0 - streak * (0.18 + uWet * 0.25) * (1.0 - nice * 0.6);
+    alb *= 0.82 + 0.18 * vnoise(vec2(fuv.x * 0.5, wp.y * 0.9) + 21.0);
+    alb = mix(alb, vec3(0.06, 0.055, 0.05), smoothstep(0.64 - ruin * 0.14, 0.95, vnoise(vec2(fuv.x * 2.2, fuv.y * 0.35) + 13.0)) * (0.5 - nice * 0.35 + ruin * 0.2));   // soot (ruins: fire-blackened)
+    // bullet & shrapnel pock marks (with a little crater relief)
     vec2 pg = fuv * 5.0; vec2 pid = floor(pg); vec2 pr = hash22(pid);
     float pd = length(fract(pg) - 0.25 - pr * 0.5);
-    float pock = step(0.86, hash12(pid + 3.7)) * (1.0 - smoothstep(0.035, 0.06, pd));
-    float rim = step(0.86, hash12(pid + 3.7)) * smoothstep(0.035, 0.06, pd) * (1.0 - smoothstep(0.06, 0.12, pd));
+    float hit = step(0.86 + nice * 0.11 - ruin * 0.06, hash12(pid + 3.7));
+    float pock = hit * (1.0 - smoothstep(0.035, 0.06, pd));
+    float rim = hit * smoothstep(0.035, 0.06, pd) * (1.0 - smoothstep(0.06, 0.12, pd));
     alb = mix(alb, vec3(0.12, 0.1, 0.09), pock);
-    alb = mix(alb, alb * 1.25 + 0.05, rim * 0.6);
-    ao = 1.0 - edge * 0.25;
-  } else if (mat == 1) {
-    float row = fract(fuv.y * 2.5);
-    float tile = fract(fuv.x * 3.0 + floor(fuv.y * 2.5) * 0.5);
-    alb = vec3(0.50, 0.21, 0.14) * (0.75 + 0.35 * vnoise(fuv * 5.0)) * (0.8 + 0.2 * smoothstep(0.0, 0.2, row)) * (0.9 + 0.1 * step(0.08, tile));
-    if (an.y < 0.5) alb = vec3(0.35, 0.33, 0.30);
-    spec = 0.12;
-  } else if (mat == 2) {
-    float plank = fract(luv.y / max(lsz.y, 0.01) * 4.0);
-    float grain = vnoise(vec2(luv.x * 1.5, luv.y * 30.0)) * 0.3;
-    alb = vec3(0.50, 0.36, 0.20) * (0.78 + grain) * (0.85 + 0.15 * smoothstep(0.0, 0.1, plank));
+    alb = mix(alb, alb * 1.2 + 0.04, rim * 0.5);
+    n = bump(n, an, h0, hu, hv, e, 0.045);
+    ao = mix(1.0, 0.7, chip * bc.x) * (1.0 - pock * 0.5);
+    spec = 0.03 + chip * 0.02; gloss = 14.0;
+  } else if (mat == 1) { // clay pantiles on top, weathered timber fascia on the sides
+    if (an.y > 0.5) {
+      vec2 tu = fuv * vec2(4.6, 3.4);
+      vec2 tid = floor(vec2(tu.x + floor(tu.y) * 0.5, tu.y));
+      vec2 tf = fract(vec2(tu.x + floor(tu.y) * 0.5, tu.y));
+      float th = hash12(tid);
+      float curve = sin(tf.x * 3.14159);                                  // rounded tile
+      float lap = smoothstep(0.0, 0.85, tf.y);                            // each course laps over the next
+      float h0 = curve * 0.5 + lap * 0.5;
+      float hu = sin(fract(tf.x + 0.04) * 3.14159) * 0.5 + lap * 0.5;
+      float hv = curve * 0.5 + smoothstep(0.0, 0.85, fract(tf.y + 0.04)) * 0.5;
+      alb = mix(vec3(0.34, 0.15, 0.1), vec3(0.47, 0.22, 0.14), th) * (0.7 + 0.3 * vnoise(fuv * 8.0)) * (0.85 + 0.25 * hash12(tid + 9.0));
+      alb *= 0.65 + 0.35 * curve;
+      alb *= mix(0.55, 1.0, smoothstep(0.0, 0.12, tf.y));                // shadow under the lap
+      float rNice = 1.0 - step(0.5, vInfo);
+      alb *= 1.0 + rNice * 0.12;
+      alb = mix(alb, vec3(0.18, 0.2, 0.11), smoothstep(0.5, 0.8, fbm2(fuv * 0.8 + 2.0)) * (0.6 - rNice * 0.4));    // moss & lichen
+      alb = mix(alb, vec3(0.08, 0.07, 0.06), smoothstep(0.55, 0.9, vnoise(fuv * 1.5 + 9.0)) * (0.55 - rNice * 0.35)); // soot, grime
+      alb = mix(alb, alb * 0.6, smoothstep(0.4, 0.9, vnoise(vec2(fuv.x * 6.0, fuv.y * 0.8))) * 0.4);    // run-off streaks down the slope
+      if (hash12(tid + 5.1) > 0.97 + rNice * 0.025) alb *= 0.35;           // cracked / missing tile
+      n = bump(n, an, h0, hu, hv, 0.04, 0.08);
+      spec = 0.08 + uWet * 0.3; gloss = 20.0;
+    } else {
+      float plank = fract(fuv.y * 6.0);
+      alb = vec3(0.24, 0.2, 0.15) * (0.75 + 0.3 * vnoise(vec2(fuv.x * 2.0, fuv.y * 40.0))) * mix(0.7, 1.0, smoothstep(0.0, 0.15, plank));
+      spec = 0.02;
+    }
+  } else if (mat == 2) { // crates: planks with grain, frame battens, nail heads, worn edges
+    float pv = luv.y / max(lsz.y, 0.01) * 4.0;
+    float plank = fract(pv), pid = floor(pv);
+    float grain = vnoise(vec2(luv.x * 1.5 + pid * 7.0, luv.y * 30.0)) * 0.3 + vnoise(vec2(luv.x * 0.4, luv.y * 90.0 + pid)) * 0.1;
+    alb = vec3(0.47, 0.34, 0.19) * (0.72 + grain) * (0.85 + 0.25 * hash12(vec2(pid, floor(wp.x + wp.z))));
+    alb *= 0.75 + 0.25 * smoothstep(0.0, 0.08, plank) * smoothstep(1.0, 0.92, plank);   // plank gaps
     float frame = 1.0 - smoothstep(0.08, 0.12, min(ed.x, ed.y));
-    alb = mix(alb, vec3(0.36, 0.25, 0.13), frame);
-  } else if (mat == 3) {
-    vec2 b = fuv * vec2(2.4, 3.4); b.x += floor(b.y) * 0.5;
-    vec2 f = fract(b) - 0.5;
-    float bump = 1.0 - dot(f * vec2(1.0, 1.6), f * vec2(1.0, 1.6)) * 1.6;
-    alb = vec3(0.56, 0.50, 0.35) * (0.6 + 0.45 * clamp(bump, 0.0, 1.0)) * (0.9 + 0.2 * vnoise(fuv * 9.0));
+    alb = mix(alb, vec3(0.32, 0.22, 0.12) * (0.8 + grain), frame);
+    vec2 nl = vec2(fract(luv.x / max(lsz.x, 0.01) * 2.0 + 0.25), plank);
+    float nail = (1.0 - smoothstep(0.015, 0.03, length((nl - vec2(0.5)) * vec2(lsz.x * 2.0, 0.25)))) * (1.0 - frame);
+    alb = mix(alb, vec3(0.12, 0.11, 0.1), nail);
+    alb = mix(alb, vec3(0.2, 0.17, 0.12), smoothstep(0.6, 0.9, vnoise(luv * 2.0 + 3.0)) * 0.35);  // grime
+    // steel corner brackets and spray-stencilled markings on the sides
+    float corner = step(min(ed.x, ed.y), 0.09) * step(max(ed.x, ed.y), 0.16);
+    alb = mix(alb, vec3(0.13, 0.13, 0.12) * (0.8 + 0.4 * vnoise(luv * 30.0)), corner);
+    if (an.y < 0.5) {
+      float seed = floor(wp.x * 3.0 + wp.z * 5.0);
+      float txt = max(stencil(luv, vec2(lsz.x * 0.18, lsz.y * 0.55), 0.07, 6.0, seed), stencil(luv, vec2(lsz.x * 0.18, lsz.y * 0.38), 0.05, 8.0, seed + 1.0));
+      alb = mix(alb, vec3(0.05, 0.05, 0.045), txt * (0.75 + 0.25 * vnoise(luv * 40.0)) * (1.0 - corner));
+    }
+    float h0 = smoothstep(0.0, 0.08, plank) * smoothstep(1.0, 0.92, plank) + frame * 0.6;
+    n = bump(n, an, h0, h0, smoothstep(0.0, 0.08, fract(pv + 0.05)) * smoothstep(1.0, 0.92, fract(pv + 0.05)) + frame * 0.6, 0.05, 0.03);
+    spec = 0.03; gloss = 10.0;
+  } else if (mat == 3) { // sandbags: stacked, bulging burlap bags with seams, dirt and wear
+    vec2 bsz = an.y > 0.5 ? vec2(0.62, 0.36) : vec2(0.62, 0.19);
+    vec2 b = fuv / bsz;
+    float course = floor(b.y);
+    b.x += course * 0.5 + (hash12(vec2(course, 3.3)) - 0.5) * 0.3;     // uneven stacking
+    vec2 bid = floor(b), f = fract(b) - 0.5;
+    float r2 = dot(f * vec2(1.7, 2.0), f * vec2(1.7, 2.0));
+    float pillow = sqrt(max(0.0, 1.0 - r2));                              // bag bulge
+    float e = 0.03;
+    vec2 fu = fract(b + vec2(e, 0.0)) - 0.5, fv = fract(b + vec2(0.0, e)) - 0.5;
+    float hu = sqrt(max(0.0, 1.0 - dot(fu * vec2(1.7, 2.0), fu * vec2(1.7, 2.0))));
+    float hv = sqrt(max(0.0, 1.0 - dot(fv * vec2(1.7, 2.0), fv * vec2(1.7, 2.0))));
+    float h = hash12(bid);
+    alb = h < 0.7 ? mix(vec3(0.5, 0.44, 0.31), vec3(0.42, 0.38, 0.27), h / 0.7) : mix(vec3(0.33, 0.34, 0.24), vec3(0.28, 0.3, 0.2), (h - 0.7) / 0.3);  // khaki & olive bags
+    float weave = sin(fuv.x * 420.0) * sin(fuv.y * 420.0);
+    alb *= 0.82 + 0.2 * vnoise(fuv * 60.0) + 0.07 * weave;               // burlap weave
+    alb *= 0.45 + 0.6 * pillow;                                            // crevices between bags
+    alb = mix(alb, alb * 0.55, smoothstep(0.42, 0.48, abs(f.x)) * 0.6);   // tied-off ends / seams
+    alb = mix(alb, vec3(0.24, 0.19, 0.13), smoothstep(0.5, 0.85, vnoise(fuv * 3.0 + h * 9.0)) * 0.5);   // mud & soil stains
+    float low = an.y < 0.5 ? smoothstep(0.55, 0.0, ls.y) : 0.0;          // lower courses: splashed mud, damp
+    alb = mix(alb, vec3(0.17, 0.13, 0.09), low * (0.55 + 0.25 * vnoise(fuv * 7.0)));
+    alb *= 1.0 - low * uWet * 0.3;
+    if (hash12(bid + 2.3) > 0.94) alb = mix(alb, vec3(0.3, 0.26, 0.2), 0.5 * smoothstep(0.3, 0.0, length(f - vec2(0.15, 0.1))));  // torn, spilling
+    n = bump(n, an, pillow + weave * 0.015, hu, hv, e * bsz.x, 0.14);
+    ao = 0.6 + 0.4 * pillow;
+    spec = 0.02; gloss = 8.0; wetK = 1.4;
   } else if (mat == 4) { // plain fabric: weave, folds, grime
     vec3 q = partCoord();
     alb *= 0.82 + 0.22 * vnoise(q.xy * 11.0 + q.z * 5.0) + 0.08 * vnoise(q.zy * 40.0);
@@ -321,8 +438,15 @@ void main(){
     spec = 0.12; gloss = 22.0;
   } else if (mat == 7) {
     outColor = vec4(fog(alb * 3.0, wp), 1.0); return;
-  } else if (mat == 8) {
-    alb *= 0.8 + 0.3 * vnoise(fuv * 6.0);
+  } else if (mat == 8) { // cast concrete: pores, form-board lines, cracks, water stains
+    alb *= 0.8 + 0.25 * vnoise(fuv * 6.0) + 0.06 * vnoise(fuv * 45.0);
+    alb *= 1.0 - 0.12 * step(0.96, fract(fuv.y * 3.3));                                 // formwork seams
+    float crack = 1.0 - smoothstep(0.0, 0.02, abs(fbm2(fuv * 1.4 + 5.0) - 0.5));
+    alb = mix(alb, alb * 0.45, crack * 0.8);
+    alb = mix(alb, alb * vec3(0.8, 0.78, 0.72), smoothstep(0.5, 0.9, vnoise(vec2(fuv.x * 4.0, fuv.y * 0.6))) * 0.5);
+    float pore = step(0.93, hash12(floor(fuv * 70.0)));
+    alb *= 1.0 - pore * 0.35;
+    spec = 0.03; gloss = 12.0;
   } else if (mat == 9) { // vehicle armour: faded camo, chipped paint, rust streaks, mud, dust
     vec3 q = partCoord();
     vec2 cu = luv + q.z * 0.37;
@@ -366,6 +490,60 @@ void main(){
     alb *= (0.85 + 0.2 * vnoise(q.xz * 30.0 + q.y * 9.0)) * (1.0 - row * 0.22);
     alb = mix(alb, vec3(0.15, 0.12, 0.08), smoothstep(0.6, 0.9, vnoise(q.xy * 4.0)) * 0.35);
     spec = 0.04; gloss = 10.0;
+  } else if (mat == 15) { // ammo case: olive drab pressed steel, ribs, chipped paint, stencils, dust
+    vec2 u = luv;
+    float rib = an.y < 0.5 ? smoothstep(0.35, 0.5, abs(fract(u.y / 0.11) - 0.5)) : 0.0;
+    alb *= 0.88 + 0.16 * vnoise(u * 7.0) + 0.04 * vnoise(u * 40.0);
+    alb *= 1.0 - rib * 0.12;
+    float scratch = smoothstep(0.75, 0.95, vnoise(vec2(u.x * 60.0, u.y * 3.0) + floor(wp.y * 3.0)));
+    float chip = clamp(smoothstep(0.66, 0.72, vnoise(u * 11.0 + 5.0)) * (0.3 + edge * 1.5) + scratch * 0.4, 0.0, 1.0);
+    alb = mix(alb, vec3(0.32, 0.31, 0.29) * (0.7 + 0.4 * vnoise(u * 50.0)), chip);
+    if (an.y < 0.5 && lsz.x > 0.7) {   // yellow stencilled lot markings on the long sides
+      float seed = floor(wp.x * 2.0 + wp.z * 3.0);
+      float txt = max(stencil(u, vec2(0.1, lsz.y * 0.55), 0.06, 9.0, seed), stencil(u, vec2(0.1, lsz.y * 0.36), 0.045, 12.0, seed + 2.0));
+      alb = mix(alb, vec3(0.74, 0.62, 0.2), txt * (1.0 - chip) * (0.75 + 0.25 * vnoise(u * 30.0)));
+    }
+    if (n.y > 0.6) alb = mix(alb, vec3(0.4, 0.37, 0.3), 0.25 + 0.25 * vnoise(u * 4.0));   // dust on the lid
+    alb = mix(alb, vec3(0.18, 0.14, 0.1), smoothstep(0.2, 0.0, ls.y) * 0.6);              // mud at the base
+    if (an.y < 0.5) n = bump(n, an, rib, rib, smoothstep(0.35, 0.5, abs(fract((u.y + 0.01) / 0.11) - 0.5)), 0.01, 0.02);
+    spec = 0.18 + chip * 0.2; gloss = 34.0;
+  } else if (mat == 16) { // floors: worn timber boards or cracked concrete tiles, dust & debris
+    if (vInfo > 1.5 && an.y < 0.5) {                     // stair risers & slab edges: planks with grain
+      float pv = fuv.y / 0.14; float pr = fract(pv);
+      alb *= (0.7 + 0.3 * hash12(vec2(floor(pv), floor(fuv.x * 0.8)))) * (0.85 + 0.25 * vnoise(vec2(fuv.x * 20.0, pv * 3.0)));
+      alb *= mix(0.5, 1.0, smoothstep(0.0, 0.12, pr));
+      spec = 0.04; gloss = 12.0;
+    } else if (vInfo > 1.5 && n.y < -0.5) {              // ceiling: joists and boards seen from below
+      float j = smoothstep(0.08, 0.0, abs(fract(fuv.x / 0.6) - 0.5) - 0.42);
+      alb *= (0.55 + 0.2 * vnoise(fuv * vec2(1.0, 18.0))) * mix(1.0, 0.6, j);
+      spec = 0.02;
+    } else if (n.y > 0.5) {
+      vec2 u = wp.xz;
+      if (vInfo > 0.5) {
+        vec2 t = u / 0.33; vec2 tid = floor(t), tf = fract(t);
+        float grout = 1.0 - smoothstep(0.0, 0.04, min(min(tf.x, tf.y), min(1.0 - tf.x, 1.0 - tf.y)));
+        alb *= 0.8 + 0.3 * hash12(tid) + 0.1 * vnoise(u * 9.0);
+        alb = mix(alb, alb * 0.45, grout);
+        alb = mix(alb, alb * 0.5, (1.0 - smoothstep(0.0, 0.015, abs(vnoise(u * 2.5 + tid) - 0.5))) * step(0.7, hash12(tid + 1.7)));   // cracks
+        n = bump(n, an, 1.0 - grout, 1.0 - grout, 1.0 - grout, 0.02, 0.0);
+        spec = 0.06; gloss = 20.0;
+      } else {
+        float bw = 0.14; float row = floor(u.y / bw);
+        float bx = u.x + hash12(vec2(row, 1.0)) * 3.0; float seg = floor(bx / 1.2);
+        float gap = 1.0 - smoothstep(0.0, 0.06, min(fract(u.y / bw), 1.0 - fract(u.y / bw)));
+        float joint = 1.0 - smoothstep(0.0, 0.01, min(fract(bx / 1.2), 1.0 - fract(bx / 1.2)) * 1.2);
+        float grain = vnoise(vec2(bx * 2.0, u.y * 60.0 + row * 13.0));
+        alb *= (0.72 + 0.35 * hash12(vec2(row, seg))) * (0.85 + 0.25 * grain);
+        alb = mix(alb, vec3(0.06, 0.05, 0.04), max(gap, joint) * 0.8);
+        float worn = smoothstep(0.6, 0.2, abs(vnoise(u * 0.4) - 0.5) * 2.0);   // scuffed paths
+        alb = mix(alb, alb * 1.25 + 0.03, worn * 0.3);
+        spec = 0.05; gloss = 14.0;
+      }
+      alb = mix(alb, vec3(0.32, 0.29, 0.24), smoothstep(0.55, 0.85, vnoise(u * 1.3 + 4.0)) * 0.45);   // plaster dust
+      float debris = step(0.92, hash12(floor(u * 18.0))) * smoothstep(0.4, 0.8, vnoise(u * 0.8 + 9.0));
+      alb = mix(alb, vec3(0.45, 0.42, 0.37), debris);
+      ao = mix(0.65, 1.0, smoothstep(0.0, 0.5, min(ed.x, ed.y)));    // darker along the walls
+    } else { alb *= 0.35; }
   } else if (mat == 11) { // charred wreck
     alb = vec3(0.05, 0.045, 0.04) * (0.6 + 0.8 * vnoise(fuv * 3.0));
     float ember = smoothstep(0.82, 0.9, vnoise(fuv * 2.0 + uTime * 0.2));

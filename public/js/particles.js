@@ -216,10 +216,33 @@ export class Effects {
         type: P_TYPE.SMOKE, s0: 0.6, s1: rnd(2.5, 4), life: rnd(1.5, 3), c0: [0.4, 0.38, 0.35], a: 0.55, drag: 2.5 });
     }
   }
-  wreckFire(x, y, z, intensity = 1) {
-    if (Math.random() < 0.5 * intensity) this.spawn({ x: x + rnd(-0.8, 0.8), y: y + rnd(0, 0.5), z: z + rnd(-0.8, 0.8), vx: rnd(-0.3, 0.3), vy: rnd(1.5, 3), vz: rnd(-0.3, 0.3), type: P_TYPE.GLOW, add: 1, s0: rnd(0.5, 1.0), s1: 0.1, life: rnd(0.4, 0.8), c0: [9, 3.5, 0.8], c1: [1.5, 0.3, 0.05] });
-    if (Math.random() < 0.35 * intensity) this.spawn({ x: x + rnd(-0.5, 0.5), y: y + 0.8, z: z + rnd(-0.5, 0.5), vx: rnd(-0.3, 0.3), vy: rnd(1.8, 3.2), vz: rnd(-0.3, 0.3), type: P_TYPE.SMOKE, s0: 0.8, s1: rnd(4, 7), life: rnd(4, 7), c0: [0.05, 0.05, 0.05], c1: [0.14, 0.14, 0.14], a: 0.7, drag: 0.6, fadeIn: 0.1 });
+  // Fire: layered additive flame tongues (shrinking as they rise, yellow -> orange -> deep red),
+  // a hot core at the base, drifting embers and a flickering firelight. Call every frame; k = size/intensity.
+  fire(x, y, z, k, dt, light = true) {
+    if (k <= 0.02) return;
+    const spread = 0.25 + 0.5 * k;
+    let n = 18 * k * dt + Math.random();
+    for (; n >= 1; n--) {   // flame tongues: narrow, fast-rising, shrinking, yellow -> orange -> deep red
+      const r = Math.sqrt(Math.random()) * spread, a = Math.random() * Math.PI * 2;
+      this.spawn({ x: x + Math.cos(a) * r, y: y + Math.random() * 0.2, z: z + Math.sin(a) * r, vx: rnd(-0.15, 0.15), vy: rnd(0.9, 1.6) * (0.75 + 0.4 * k), vz: rnd(-0.15, 0.15),
+        type: P_TYPE.SMOKE, add: 1, s0: rnd(0.16, 0.26) * (0.7 + 0.4 * k), s1: 0.03, stretch: rnd(0.16, 0.28) * (0.7 + 0.4 * k), life: rnd(0.35, 0.6),
+        c0: [2.6, 0.95, 0.16], c1: [0.55, 0.06, 0.01], a: 0.85, drag: 0.6, grav: 1.4, fadeIn: 0.1 });
+    }
+    let c = 8 * k * dt + Math.random();
+    for (; c >= 1; c--) {   // hot core at the base
+      this.spawn({ x: x + rnd(-0.2, 0.2) * k, y: y + 0.05, z: z + rnd(-0.2, 0.2) * k, vy: rnd(0.8, 1.4), type: P_TYPE.SMOKE, add: 1,
+        s0: rnd(0.25, 0.4) * (0.7 + 0.3 * k), s1: 0.12, life: rnd(0.25, 0.4), c0: [3.6, 1.9, 0.5], c1: [1.2, 0.3, 0.05], a: 0.75, drag: 1, fadeIn: 0.1 });
+    }
+    if (Math.random() < 5 * k * dt) {   // embers riding the heat
+      this.spawn({ x: x + rnd(-0.5, 0.5) * k, y: y + 0.6, z: z + rnd(-0.5, 0.5) * k, vx: rnd(-0.7, 0.7), vy: rnd(2.5, 5), vz: rnd(-0.7, 0.7), type: P_TYPE.STREAK, add: 1,
+        s0: 0.01, stretch: 0.025, life: rnd(1, 2.2), c0: [4, 1.5, 0.3], c1: [0.8, 0.1, 0.01], a: 0.9, grav: 0.4, drag: 0.4 });
+    }
+    if (light && Math.random() < dt * 20) {
+      const f = 0.75 + 0.25 * Math.sin(performance.now() * 0.02 + x) + rnd(-0.15, 0.15);
+      this.light(x, y + 1.2, z, 9 + 5 * k, 1, 0.5, 0.16, (1.6 + 1.4 * k) * f, 0.08);
+    }
   }
+  wreckFire(x, y, z, intensity = 1) { this.fire(x, y, z, intensity * 0.6, 1 / 60, false); }
   lightningBolt(x, z, groundY, seed) {
     let px = x + (seed % 7 - 3) * 6, py = 160, pz = z + ((seed >> 3) % 7 - 3) * 6;
     const segs = 22;

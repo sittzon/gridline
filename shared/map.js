@@ -10,7 +10,7 @@ export const HALF = MAP_SIZE / 2;
 export const WATER_LEVEL = 0;
 export const PLAY_BOUND = 188;
 
-export const KIND = { WALL: 0, ROOF: 1, CRATE: 2, SANDBAG: 3, TRUNK: 5, AMMO: 6 };
+export const KIND = { WALL: 0, ROOF: 1, CRATE: 2, SANDBAG: 3, TRUNK: 5, AMMO: 6, FLOOR: 7, SLAB: 8 };
 
 const HASH_CELL = 4;
 const HASH_DIM = Math.ceil(MAP_SIZE / HASH_CELL);
@@ -92,10 +92,17 @@ export function createMap(seed = 1337) {
 
   function makeBuilding(x0, z0, w, d, y0) {
     const bIdx = buildings.length;
-    const b = { id: bIdx, topIds: [], roofIds: [], wallIds: [], collapsed: false, x0, z0, x1: x0 + w, z1: z0 + d, y0 };
+    // per-building variety from its own stream, so the shared rng sequence (and the rest of the map) is unchanged
+    const br = mulberry32(((seed * 2654435761) ^ ((bIdx + 1) * 0x9e3779b1)) >>> 0);
+    const cr = br();
+    const cond = cr < 0.3 ? 0 : cr < 0.75 ? 1 : 2;     // 0 nice, 1 weathered, 2 ruin
+    const storeys = br() < 0.35 ? 2 : 1;
+    const b = { id: bIdx, topIds: [], roofIds: [], wallIds: [], slabIds: [], stairIds: [], collapsed: false, x0, z0, x1: x0 + w, z1: z0 + d, y0, cond, storeys };
     buildings.push(b);
     const x1 = x0 + w, z1 = z0 + d, t = 0.4;
     const rows = [[0, 1.0], [1.0, 2.2], [2.2, 3.2]];
+    if (storeys === 2) rows.push([3.2, 4.2], [4.2, 5.4], [5.4, 6.4]);
+    const R = rows.length, H = rows[R - 1][1];
     const tint = wallTints[Math.floor(rng() * wallTints.length)];
     const walls = [
       { axis: 'x', a0: x0, a1: x1, c0: z0, c1: z0 + t },
@@ -110,26 +117,86 @@ export function createMap(seed = 1337) {
       const n = Math.max(2, Math.round(len / 2));
       const cw = len / n;
       const door = (wi === doorWall || wi === doorWall2) ? 1 + Math.floor(rng() * (n - 2)) : -1;
+      const win = [], win2 = [];
       for (let c = 0; c < n; c++) {
         const isCorner = c === 0 || c === n - 1;
-        const win = !isCorner && c !== door && rng() < 0.4;
-        for (let r = 0; r < 3; r++) {
+        win.push(!isCorner && c !== door && rng() < 0.4);
+        win2.push(storeys === 2 && !isCorner && br() < 0.5);
+      }
+      // ruins: knock runs of top courses off, then make sure every lintel still has a solid column beside it
+      // (a lintel that lost its neighbours comes down with everything above it), so the intact map is all supported
+      const height = new Array(n).fill(R);
+      const missing = (c, r) => (c === door && r < 2) || (win[c] && r === 1) || (win2[c] && r === 4);
+      if (cond === 2) {
+        const runs = 2 + Math.floor(br() * 2);
+        for (let k = 0; k < runs; k++) {
+          const ca = Math.floor(br() * n), cb = Math.min(n - 1, ca + Math.floor(br() * 3));
+          const drop = 1 + Math.floor(br() * (storeys === 2 ? 4 : 2));
+          for (let c = ca; c <= cb; c++) height[c] = Math.max(storeys === 2 ? 4 : 1, Math.min(height[c], R - drop - (c === ca || c === cb ? 0 : Math.floor(br() * 2))));
+        }
+        const solid = (c, r) => c >= 0 && c < n && height[c] > r && ![...Array(r + 1).keys()].some((rr) => missing(c, rr));
+        for (let changed = true; changed;) {
+          changed = false;
+          for (let c = 0; c < n; c++) for (let r = 1; r < height[c]; r++) {
+            if (missing(c, r) || !missing(c, r - 1) || solid(c - 1, r) || solid(c + 1, r)) continue;
+            height[c] = r - 1; while (height[c] > 0 && missing(c, height[c] - 1)) height[c]--;
+            changed = true; break;
+          }
+        }
+      }
+      for (let c = 0; c < n; c++) {
+        for (let r = 0; r < height[c]; r++) {
           if (c === door && r < 2) continue;
-          if (win && r === 1) continue;
+          if (win[c] && r === 1) continue;
+          if (win2[c] && r === 4) continue;
           const a = wl.a0 + c * cw, a2 = a + cw;
           const id = wl.axis === 'x'
             ? addBox(a, y0 + rows[r][0], wl.c0, a2, y0 + rows[r][1], wl.c1, KIND.WALL, 100, bIdx, tint)
             : addBox(wl.c0, y0 + rows[r][0], a, wl.c1, y0 + rows[r][1], a2, KIND.WALL, 100, bIdx, tint);
           b.wallIds.push(id);
-          if (r === 2) b.topIds.push(id);
+          if (r === R - 1) b.topIds.push(id);
         }
       }
     });
-    const nx = Math.max(1, Math.round(w / 2)), nz = Math.max(1, Math.round(d / 2));
-    for (let i = 0; i < nx; i++) for (let k = 0; k < nz; k++) {
-      const ax = x0 + (w * i) / nx, bx = x0 + (w * (i + 1)) / nx;
-      const az = z0 + (d * k) / nz, bz = z0 + (d * (k + 1)) / nz;
-      b.roofIds.push(addBox(ax, y0 + 3.2, az, bx, y0 + 3.45, bz, KIND.ROOF, 140, bIdx));
+    if (cond !== 2) {
+      const nx = Math.max(1, Math.round(w / 2)), nz = Math.max(1, Math.round(d / 2));
+      for (let i = 0; i < nx; i++) for (let k = 0; k < nz; k++) {
+        const ax = x0 + (w * i) / nx, bx = x0 + (w * (i + 1)) / nx;
+        const az = z0 + (d * k) / nz, bz = z0 + (d * (k + 1)) / nz;
+        b.roofIds.push(addBox(ax, y0 + H, az, bx, y0 + H + 0.25, bz, KIND.ROOF, 140, bIdx));
+      }
+    }
+    // most buildings get a ground floor (indestructible; boards or tiles chosen by the renderer)
+    if (storeys === 2 || ((bIdx + 1) * 2654435761 >>> 0) % 100 < 85) b.floorId = addBox(x0 + t, y0 - 0.3, z0 + t, x1 - t, y0 + 0.05, z1 - t, KIND.FLOOR, 0, bIdx);
+    if (storeys === 2) {
+      // staircase against a wall without a door, climbing into a hole in the upper floor
+      const cands = [0, 1, 2, 3].filter((i) => i !== doorWall && i !== doorWall2);
+      const sw = cands[Math.floor(br() * cands.length)];
+      const along = sw < 2 ? 'x' : 'z';                       // stairs run along this world axis
+      const u0 = (along === 'x' ? x0 : z0) + t, u1 = (along === 'x' ? x1 : z1) - t;
+      const vIn = sw === 0 ? z0 + t : sw === 1 ? z1 - t : sw === 2 ? x0 + t : x1 - t;   // inner face of the stair wall
+      const vs = sw === 0 || sw === 2 ? 1 : -1, sWid = 1.1;
+      const v0 = Math.min(vIn, vIn + vs * sWid), v1 = Math.max(vIn, vIn + vs * sWid);
+      const up = br() < 0.5 ? 1 : -1;                         // climb direction along the wall
+      const steps = 7, rise = 3.4 / (steps + 1), run = 0.45;
+      const s0 = up > 0 ? u0 + 0.9 : u1 - 0.9;            // room to walk onto the first step
+      const box = (ua, ub, ya, yb, va, vb, kind, hp) => along === 'x'
+        ? addBox(Math.min(ua, ub), ya, Math.min(va, vb), Math.max(ua, ub), yb, Math.max(va, vb), kind, hp, bIdx)
+        : addBox(Math.min(va, vb), ya, Math.min(ua, ub), Math.max(va, vb), yb, Math.max(ua, ub), kind, hp, bIdx);
+      for (let k = 0; k < steps; k++) b.stairIds.push(box(s0 + up * k * run, s0 + up * (k + 1) * run, y0 + 0.05, y0 + 0.05 + rise * (k + 1), v0, v1, KIND.FLOOR, 0));
+      const hA = s0 + up * (2 * run - 0.3), hB = s0 + up * steps * run;   // hole above the upper steps
+      const h0 = Math.min(hA, hB), h1 = Math.max(hA, hB);
+      // upper floor slab: tiles hanging between the walls, leaving the stair hole open
+      const ys = y0 + 3.2, ye = y0 + 3.45;
+      const strip = (ua, ub, va, vb) => {
+        const nu = Math.max(1, Math.round((ub - ua) / 2.3)), nv = Math.max(1, Math.round((vb - va) / 2.3));
+        for (let i = 0; i < nu; i++) for (let k = 0; k < nv; k++)
+          b.slabIds.push(box(ua + ((ub - ua) * i) / nu, ua + ((ub - ua) * (i + 1)) / nu, ys, ye, va + ((vb - va) * k) / nv, va + ((vb - va) * (k + 1)) / nv, KIND.SLAB, 160));
+      };
+      const vFar = sw === 0 ? z1 - t : sw === 1 ? z0 + t : sw === 2 ? x1 - t : x0 + t;
+      strip(u0, u1, Math.min(vs > 0 ? v1 : v0, vFar), Math.max(vs > 0 ? v1 : v0, vFar));
+      if (h0 - u0 > 0.3) strip(u0, h0, v0, v1);
+      if (u1 - h1 > 0.3) strip(h1, u1, v0, v1);
     }
     rects.push([x0, z0, x1, z1]);
   }
@@ -395,8 +462,8 @@ export function destroyBox(map, id, out) {
 // A block may also hang sideways off supported neighbours, but only for a short span (lintels over
 // doors/windows, roof tiles between walls). Anything left unsupported collapses: it is destroyed and
 // flagged in out.fell so clients can show it falling. Server-side; clients just apply DESTROY events.
-const STRUCT = new Set([KIND.WALL, KIND.ROOF, KIND.CRATE, KIND.SANDBAG]);
-const SPAN = { [KIND.WALL]: 2, [KIND.ROOF]: 2, [KIND.CRATE]: 0, [KIND.SANDBAG]: 0 };
+const STRUCT = new Set([KIND.WALL, KIND.ROOF, KIND.CRATE, KIND.SANDBAG, KIND.SLAB]);
+const SPAN = { [KIND.WALL]: 2, [KIND.ROOF]: 2, [KIND.CRATE]: 0, [KIND.SANDBAG]: 0, [KIND.SLAB]: 3 };
 function buildSupport(map) {
   const n = map.boxes.length, eps = 0.03, tmp = [];
   const S = { grounded: new Uint8Array(n), above: [], side: [], span: new Uint8Array(n), ids: [] };
@@ -414,7 +481,7 @@ function buildSupport(map) {
       else if (oy > 0.1 && ((Math.abs(ox) < eps && oz > 0.05) || (Math.abs(oz) < eps && ox > 0.05))) S.side[b.id].push(o.id); // touching faces
     }
     const bld = b.building >= 0 ? map.buildings[b.building] : null;
-    if (b.kind === KIND.ROOF) S.grounded[b.id] = 0;
+    if (b.kind === KIND.ROOF || b.kind === KIND.SLAB) S.grounded[b.id] = 0;
     else if (bld) S.grounded[b.id] = b.min[1] <= bld.y0 + 0.01 ? 1 : 0;
     else S.grounded[b.id] = below ? 0 : 1;
     if (!b.destructible) S.grounded[b.id] = 1; // indestructible cover never falls

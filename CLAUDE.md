@@ -37,7 +37,7 @@ Battlefold is a browser multiplayer shooter in the style of Battlefield, deliver
 - **Visual timing:** world events (shots, explosions, destruction visuals) play on the interpolated timeline (`processEvents`). Personal events (hits, damage) play immediately.
 - **Tests:** after changing sim or netcode, run `npm test`. The prediction tests assert sub-centimetre agreement between client and server.
 - **Performance:** foliage is culled on the CPU every frame (`cullFoliage`), with a low-card LOD beyond `lodDist` and for shadows. The frame-rate cap and auto render resolution live in `main.js` (`dynRes`). Keep the low quality preset light enough for phones.
-- **Dev hooks:** `BF.camOverride`, `BF.debugSoldiers`, `BF.debugVehicles` (console) pose a camera and models for inspection.
+- **Dev hooks:** `BF.camOverride`, `BF.debugSoldiers`, `BF.debugVehicles` (console) pose a camera and models for inspection; `BF.previewDeath(killerId)` plays the death cam.
 
 ## Ideas on the roadmap
 Soldier classes (medic revive, support, engineer repair), prone, 3D spotting, delta-compressed snapshots and interest management, terrain LOD for bigger maps, map rotation, persistent stats, and a WebTransport/UDP path.
