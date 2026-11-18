@@ -103,11 +103,20 @@ in vec3 vWorld; in vec3 vNormal;
 uniform vec4 uFlags[5];
 uniform vec3 uTeamCol[3];
 uniform sampler2D uGroundFx;  // r: ruts/mud, g: scorch, b: churned earth
+uniform sampler2D uDetail;    // baked ground detail: rg normal, b tone, a stones
 uniform float uMapSize;
 out vec4 outColor;
 void main(){
   vec3 wp = vWorld;
   vec2 p = wp.xz;
+  // ground detail at two scales (non-integer ratio hides tiling), fading out with distance
+  float camD = distance(uCamPos, wp);
+  float dk = 1.0 - smoothstep(35.0, 140.0, camD);
+  vec4 d1 = texture(uDetail, p * 0.29);
+  vec4 d2 = texture(uDetail, p * 0.83 + vec2(0.37, 0.71));
+  vec2 dn = ((d1.rg - 0.5) * 0.6 + (d2.rg - 0.5) * 0.55) * 2.0;
+  float tone = mix(0.5, d1.b * 0.55 + d2.b * 0.45, dk);
+  float stoneM = max(d1.a, d2.a * 0.8) * dk;
   vec2 guv = (p + uMapSize * 0.5) / uMapSize;
   float gt = 1.0 / 1024.0;
   vec4 gfx = texture(uGroundFx, guv);
@@ -115,7 +124,7 @@ void main(){
   float gz = texture(uGroundFx, guv + vec2(0, gt)).r - texture(uGroundFx, guv - vec2(0, gt)).r;
   float e = 0.15;
   float h0 = vnoise(p * 1.3), hx = vnoise((p + vec2(e, 0)) * 1.3), hz = vnoise((p + vec2(0, e)) * 1.3);
-  vec3 n = normalize(vNormal + vec3(h0 - hx, 0.0, h0 - hz) * 0.9 + vec3(gx, 0.0, gz) * 3.0);
+  vec3 n = normalize(vNormal + vec3(h0 - hx, 0.0, h0 - hz) * 0.9 + vec3(gx, 0.0, gz) * 3.0 + vec3(dn.x, 0.0, dn.y) * 0.9 * dk);
   float n1 = fbm2(p * 0.05), n2 = vnoise(p * 0.7), n3 = vnoise(p * 3.1);
   vec3 grass = mix(vec3(0.11, 0.15, 0.055), vec3(0.23, 0.24, 0.1), n1) * (0.8 + 0.35 * n2);
   grass = mix(grass, vec3(0.36, 0.31, 0.18), smoothstep(0.5, 0.78, fbm2(p * 0.013 + 3.0)) * 0.85);   // dry, trampled grass
@@ -131,6 +140,13 @@ void main(){
   col = mix(col, rock, smoothstep(0.28, 0.42, slope + (n3 - 0.5) * 0.05));
   col = mix(sand, col, smoothstep(0.35, 1.3, wp.y + n2 * 0.6));
   col *= mix(0.55, 1.0, smoothstep(-0.6, 0.25, wp.y));
+  // detail: bare soil and grit, dead-grass litter on meadows, stones and pebbles where the ground is worn
+  float bare = max(dirtAmt, 1.0 - smoothstep(0.35, 1.3, wp.y + n2 * 0.6));
+  col *= 0.72 + 0.56 * tone;
+  col = mix(col, vec3(0.3, 0.25, 0.16) * (0.65 + 0.7 * tone), smoothstep(0.58, 0.8, tone) * (1.0 - bare) * 0.55 * dk);   // straw litter
+  col = mix(col, col * vec3(0.62, 0.52, 0.42), smoothstep(0.42, 0.22, tone) * (1.0 - bare) * 0.6 * dk);                 // soil showing through
+  vec3 stoneCol = vec3(0.4, 0.38, 0.35) * (0.7 + 0.6 * tone);
+  float stoneAmt = stoneM * (0.25 + 0.75 * bare);
   vec3 emis = vec3(0);
   float town = 0.0;
   for (int i = 0; i < 5; i++){
@@ -147,6 +163,7 @@ void main(){
     vec3 capc = f.w > 0.0 ? uTeamCol[2] : uTeamCol[1];
     emis += capc * inner * step(ang, abs(f.w)) * 1.2;
   }
+  col = mix(col, stoneCol, stoneAmt);
   // churned earth & tyre/tread ruts become mud
   float churn = max(gfx.r, gfx.b);
   vec3 mud = mix(vec3(0.20, 0.15, 0.10), vec3(0.11, 0.08, 0.055), uWet) * (0.85 + 0.3 * n3);
@@ -154,7 +171,7 @@ void main(){
   // scorch
   col = mix(col, vec3(0.045, 0.04, 0.035) * (0.7 + 0.6 * n3), gfx.g * 0.9);
   // weather: wetness + puddles in flat, muddy, low spots
-  float spec = 0.04, gloss = 16.0;
+  float spec = 0.04 + stoneAmt * 0.12, gloss = 16.0 + stoneAmt * 30.0;
   float porous = max(max(dirtAmt, town), churn);
   wetten(col, spec, gloss, uWet * (0.55 + 0.45 * porous));
   float puddle = smoothstep(0.62, 0.72, vnoise(p * 0.22) * 0.7 + churn * 0.5 + town * 0.2) * smoothstep(0.06, 0.0, slope) * smoothstep(0.35, 0.8, uWet);
@@ -440,6 +457,7 @@ void main(){
 // ---------------- Grass (procedural instanced field around camera) ----------------
 export const GRASS_VS = /* glsl */ `
 layout(location=0) in vec3 aPos;
+layout(location=1) in vec4 aBlade;  // u across blade, t along blade, width direction xz
 uniform mat4 uViewProj;
 uniform vec3 uCamPos;
 uniform float uTime;
@@ -449,17 +467,18 @@ uniform float uMapSize;
 uniform float uHeightRes;
 uniform int uGridN;
 uniform float uSpacing;
+uniform float uNear;      // 1 = dense near-field layer
 uniform vec4 uFlags[5];
 uniform vec4 uWind;
 uniform vec4 uBenders[4]; // x, z, radius, strength (helicopter downwash, vehicles)
-out vec3 vWorld; out float vH; out float vShade; out float vFlower;
+out vec3 vWorld; out float vH; out float vShade; out float vFlower; out vec3 vN; out vec3 vSide; out float vU; out float vDry;
 ${NOISE}
 void main(){
   int id = gl_InstanceID;
   int gx = id % uGridN, gz = id / uGridN;
   vec2 base = floor(uCamPos.xz / uSpacing) * uSpacing;
   vec2 cell = base + (vec2(gx, gz) - float(uGridN) * 0.5) * uSpacing;
-  float r1 = hash12(cell), r2 = hash12(cell + 17.3), r3 = hash12(cell + 41.7);
+  float r1 = hash12(cell + uNear * 71.3), r2 = hash12(cell + 17.3), r3 = hash12(cell + 41.7);
   vec2 pos = cell + vec2(r1, r2) * uSpacing;
   vec2 uv = ((pos + uMapSize * 0.5) / uMapSize * uHeightRes + 0.5) / (uHeightRes + 1.0);
   float h = texture(uHeight, uv).r;
@@ -468,47 +487,63 @@ void main(){
   float dens = meadow * smoothstep(0.6, 1.2, h) * (1.0 - max(max(gfx.r, gfx.g), gfx.b));
   for (int i = 0; i < 5; i++) dens *= smoothstep(24.0, 31.0, distance(pos, uFlags[i].xy));
   float dist = distance(pos, uCamPos.xz);
-  float fade = 1.0 - smoothstep(float(uGridN) * uSpacing * 0.32, float(uGridN) * uSpacing * 0.5, dist);
+  float range = float(uGridN) * uSpacing;
+  float fade = 1.0 - smoothstep(range * 0.32, range * 0.5, dist);
   float scale = (0.45 + r3 * 0.65) * fade * step(r3 * 0.6 + 0.2, dens + 0.3) * (0.7 + meadow * 0.5);
+  if (uNear > 0.5) scale *= 0.85 + 0.3 * vnoise(pos * 1.7);
   float ang = r1 * 6.2831;
   float c = cos(ang), s = sin(ang);
   vec3 p = aPos;
   p.xz = mat2(c, -s, s, c) * p.xz;
-  p *= vec3(0.9, 0.8 * (0.6 + r2 * 0.8), 0.9) * scale;
+  p *= vec3(1.0, 0.8 * (0.6 + r2 * 0.8), 1.0) * vec3(uNear > 0.5 ? 1.0 : scale, scale, uNear > 0.5 ? 1.0 : scale);
   // wind bends blades downwind with rolling gust waves
+  float t = aBlade.y;
   float wave = sin(dot(pos, uWind.xy) * 0.25 - uTime * (1.5 + uWind.z * 0.2)) * 0.5 + 0.5;
-  float bendAmt = (0.08 + uWind.z * 0.035) * (0.4 + wave * 0.8) + sin(uTime * 2.3 + r1 * 20.0) * 0.06;
+  float bendAmt = (0.08 + uWind.z * 0.035) * (0.4 + wave * 0.8) + sin(uTime * 2.3 + r1 * 20.0 + aPos.x * 30.0) * 0.06;
   vec2 bend = uWind.xy * bendAmt;
   for (int i = 0; i < 4; i++) {
     vec2 d = pos - uBenders[i].xy; float l = length(d);
     float k = uBenders[i].w * smoothstep(uBenders[i].z, 0.0, l);
     bend += (d / max(l, 0.01)) * k * (0.6 + 0.4 * sin(uTime * 25.0 + l));
   }
-  p.xz += bend * aPos.y * aPos.y * scale;
-  p.y *= 1.0 - min(0.6, length(bend) * 0.5 * aPos.y);
+  float hh = p.y;
+  p.xz += bend * t * t * hh;
+  p.y *= 1.0 - min(0.6, length(bend) * 0.5 * t);
   vWorld = vec3(pos.x + p.x, h + p.y - 0.03, pos.y + p.z);
-  vH = aPos.y; vShade = r2;
-  vFlower = r3 > 0.993 && aPos.y > 0.9 ? r1 : -1.0;
+  vec2 side = mat2(c, -s, s, c) * aBlade.zw;
+  vSide = vec3(side.x, 0.0, side.y);
+  vN = normalize(vec3(-side.y, 0.0, side.x) + vec3(bend.x, 0.45, bend.y) * (0.4 + t));
+  vU = aBlade.x;
+  vH = t; vShade = r2;
+  vDry = hash12(cell + aPos.xz * 97.0);
+  vFlower = uNear < 0.5 && r3 > 0.993 && t > 0.9 ? r1 : -1.0;
   gl_Position = scale < 0.01 ? vec4(2.0, 2.0, 2.0, 1.0) : uViewProj * vec4(vWorld, 1.0);
 }`;
 
 export const GRASS_FS = /* glsl */ `
 ${COMMON}
-in vec3 vWorld; in float vH; in float vShade; in float vFlower;
+in vec3 vWorld; in float vH; in float vShade; in float vFlower; in vec3 vN; in vec3 vSide; in float vU; in float vDry;
 out vec4 outColor;
 void main(){
   vec3 base = mix(vec3(0.05, 0.07, 0.03), vec3(0.17, 0.19, 0.08), vH);
   base = mix(base, vec3(0.34, 0.3, 0.16), vShade * 0.55 * vH);
+  base = mix(base, vec3(0.38, 0.32, 0.18) * (0.7 + 0.4 * vH), step(0.82, vDry) * 0.85);   // dead, straw-coloured blades
   base *= 0.8 + 0.4 * vShade;
+  base *= 0.9 + 0.2 * (1.0 - abs(vU)) ;                                                    // lighter midrib
   if (vFlower >= 0.0) base = vFlower < 0.33 ? vec3(0.85, 0.82, 0.7) : vFlower < 0.66 ? vec3(0.85, 0.7, 0.12) : vec3(0.45, 0.25, 0.65);
+  // two-sided, rounded blade normal
+  vec3 n = normalize(gl_FrontFacing ? vN : -vN);
+  n = normalize(n + vSide * vU * 0.55);
   float sh = shadowAt(vWorld, vec3(0, 1, 0));
-  vec3 amb = (uAmbSky + uFlashAmb) * (0.45 + 0.55 * vH);
-  vec3 col = base * (amb + uSunColor * (0.45 + 0.4 * vH) * sh);
-  col += pointLights(base, vec3(0, 1, 0), vWorld);
-  col *= 1.0 - uWet * 0.25;
-  // backlit glow on blade tips
+  float ndl = max(dot(n, uSunDir), 0.0);
+  vec3 amb = (mix(uAmbGnd, uAmbSky, n.y * 0.5 + 0.5) + uFlashAmb) * (0.35 + 0.65 * vH);
+  vec3 col = base * (amb + uSunColor * (0.25 + 0.6 * ndl) * (0.45 + 0.55 * vH) * sh);
+  col += pointLights(base, n, vWorld);
   vec3 v = normalize(uCamPos - vWorld);
-  col += base * uSunColor * pow(max(dot(-v, uSunDir), 0.0), 6.0) * vH * sh * 0.6;
+  col += uSunColor * pow(max(dot(n, normalize(v + uSunDir)), 0.0), 28.0) * 0.12 * sh * vH;  // waxy sheen
+  col *= 1.0 - uWet * 0.25;
+  // light through the blades when backlit
+  col += base * uSunColor * pow(max(dot(-v, uSunDir), 0.0), 6.0) * vH * sh * 0.7;
   outColor = vec4(fog(col, vWorld), 1.0);
 }`;
 
@@ -804,6 +839,54 @@ void main(){
   float tint = 0.0;
   float m = tile.y < 0.5 ? leafMask(uv, tint) : needleMask(uv, tint);
   o = vec4(m, tint, 0.0, 1.0);
+}`;
+
+// ---------------- Ground detail generator (runs once): tileable soil, grit, stones, cracks ----------------
+// output: rg = surface normal xz (0.5 = flat), b = albedo tone, a = stone mask
+export const GROUNDGEN_FS = /* glsl */ `
+${NOISE}
+in vec2 vUV;
+out vec4 o;
+float hp(vec2 p, float P){ return hash12(mod(p, P)); }
+float pn(vec2 p, float P){ vec2 i = floor(p), f = fract(p); vec2 u = f * f * (3. - 2. * f);
+  return mix(mix(hp(i, P), hp(i + vec2(1, 0), P), u.x), mix(hp(i + vec2(0, 1), P), hp(i + vec2(1, 1), P), u.x), u.y); }
+float pfbm(vec2 p, float P){ float s = 0., a = .5; for (int i = 0; i < 5; i++){ s += a * pn(p, P); p *= 2.; P *= 2.; a *= .5; } return s / .97; }
+// periodic scattered rounded stones; returns height bump, writes mask
+float stones(vec2 p, float P, float density, out float mask){
+  vec2 i = floor(p), f = fract(p); float best = 0.; mask = 0.;
+  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+    vec2 c = i + vec2(x, y), cm = mod(c, P);
+    vec2 r = hash22(cm + 3.1);
+    if (hash12(cm + 9.7) > density) continue;
+    float rad = 0.18 + 0.28 * r.x;
+    vec2 d = (f - vec2(x, y) - (0.25 + 0.5 * r)) / rad;
+    float a = r.y * 6.28; d = mat2(cos(a), -sin(a), sin(a), cos(a)) * d * vec2(1.0, 1.3);
+    float q = 1. - dot(d, d);
+    if (q > best) { best = q; }
+  }
+  mask = smoothstep(0.0, 0.15, best);
+  return sqrt(max(best, 0.));
+}
+float heightAt(vec2 uv, out float stoneMask, out float tone){
+  float sm1, sm2;
+  float clods = pfbm(uv * 8., 8.);
+  float grit = pn(uv * 96., 96.) * 0.5 + pn(uv * 192., 192.) * 0.5;
+  float big = stones(uv * 9., 9., 0.35, sm1);
+  float small = stones(uv * 30., 30., 0.5, sm2);
+  float crack = 1. - smoothstep(0.0, 0.035, abs(pfbm(uv * 5. + 3.7, 5.) - 0.5));
+  stoneMask = max(sm1, sm2 * 0.85);
+  tone = 0.5 + (clods - 0.5) * 0.8 + (grit - 0.5) * 0.25 - crack * 0.35;
+  tone = mix(tone, 0.62 + (pn(uv * 60., 60.) - 0.5) * 0.4, stoneMask);
+  return clods * 0.35 + grit * 0.08 + big * 0.55 + small * 0.25 - crack * 0.12;
+}
+void main(){
+  float sm, tone, s2, t2;
+  float e = 1.0 / 512.0;
+  float h0 = heightAt(vUV, sm, tone);
+  float hx = heightAt(vUV + vec2(e, 0.), s2, t2), hz = heightAt(vUV + vec2(0., e), s2, t2);
+  vec2 g = vec2(h0 - hx, h0 - hz) * 22.0;
+  vec3 n = normalize(vec3(g.x, 1.0, g.y));
+  o = vec4(n.x * 0.5 + 0.5, n.z * 0.5 + 0.5, clamp(tone, 0., 1.), sm);
 }`;
 
 export const DEPTH_FS = /* glsl */ `out vec4 o; void main(){ o = vec4(1); }`;

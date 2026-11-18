@@ -25,7 +25,7 @@ export const VDEF = [
   },
   {
     name: 'LRV JEEP', hp: 380, tracked: false, ground: true, len: 4.2, circles: [-1.0, 1.0], radius: 1.12,
-    maxSpeed: 24, reverse: 8, accel: 9, brake: 16, turn: 1.7, grip: 7, mudLoss: 0.3, crush: 1,
+    maxSpeed: 20, reverse: 7, accel: 8, brake: 16, turn: 1.7, grip: 7, mudLoss: 0.3, crush: 1,
     half: [1.0, 0.85, 2.2], cy: 0.95, enterR: 3.8, respawn: 20,
     seats: [
       { w: -1, pos: [-0.45, 1.05, -0.15], exposed: true, cam: 'orbit' },
@@ -59,6 +59,8 @@ const VF = ['x', 'y', 'z', 'vx', 'vy', 'vz', 'yaw', 'pitch', 'roll', 'turret', '
 const WF = ['cd', 'heat', 'lock', 'mag', 'reload', 'alt'];
 export function copyVehicle(dst, src) {
   for (const f of VF) dst[f] = src[f];
+  // boxes this vehicle has already run over (so each is crushed once, even before the server's DESTROY arrives)
+  dst.crushed = src.crushed && src.crushed.size ? new Set(src.crushed) : null;
   if (!dst.w) dst.w = [];
   for (let i = 0; i < 4; i++) { dst.w[i] = dst.w[i] || {}; for (const f of WF) dst.w[i][f] = src.w[i][f]; }
   return dst;
@@ -198,6 +200,7 @@ function crushable(D, b) {
 }
 
 function moveGround(v, map, dt, D, ev, speed) {
+  if (v.crushed && v.crushed.size > 24) for (const id of v.crushed) if (!map.alive[id]) v.crushed.delete(id);
   v.x += v.vx * dt; v.z += v.vz * dt;
   const fx = -Math.sin(v.yaw), fz = -Math.cos(v.yaw);
   const r = D.radius;
@@ -209,7 +212,17 @@ function moveGround(v, map, dt, D, ev, speed) {
       let dx = cx - px, dz = cz - pz;
       let d = Math.hypot(dx, dz);
       if (d >= r) continue;
-      if (crushable(D, b) && Math.abs(speed) > 1.0) { if (!ev.crush.includes(b.id)) ev.crush.push(b.id); continue; }
+      if (crushable(D, b) && Math.abs(speed) > 1.0) {
+        if (!(v.crushed && v.crushed.has(b.id))) {
+          (v.crushed || (v.crushed = new Set())).add(b.id);
+          ev.crush.push(b.id);
+          // running something over costs speed and bumps the hull up
+          const keep = b.kind === KIND.TRUNK ? 0.72 : b.kind === KIND.CRATE ? 0.88 : 0.62;
+          v.vx *= keep; v.vz *= keep;
+          v.vy = Math.max(v.vy, b.kind === KIND.TRUNK ? 1.6 : 0.8);
+        }
+        continue;
+      }
       if (d < 1e-6) { dx = cx - (b.min[0] + b.max[0]) / 2; dz = cz - (b.min[2] + b.max[2]) / 2; d = Math.hypot(dx, dz) || 1; }
       const nx = dx / d, nz = dz / d;
       const push = r - Math.min(d, r);

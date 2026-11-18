@@ -8,6 +8,7 @@ const rnd = (a, b) => a + Math.random() * (b - a);
 
 export class Effects {
   constructor(map, max = 5000, maxDebris = 700) {
+    this.landed = []; // falling blocks that hit the ground this frame (main.js plays sound/shake)
     this.map = map;
     this.max = max;
     this.p = [];
@@ -138,6 +139,19 @@ export class Effects {
     this.light(x, 1, z, 20, 1, 0.6, 0.3, 15, 0.3);
   }
 
+  // A block that lost its support: falls intact (tipping a little), then shatters where it lands.
+  fallBlock(b, blast) {
+    const cx = (b.min[0] + b.max[0]) / 2, cy = (b.min[1] + b.max[1]) / 2, cz = (b.min[2] + b.max[2]) / 2;
+    const sx = b.max[0] - b.min[0], sy = b.max[1] - b.min[1], sz = b.max[2] - b.min[2];
+    const col = b.kind === 1 ? [0.38, 0.2, 0.15] : b.kind === 2 ? [0.5, 0.36, 0.2] : b.kind === 3 ? [0.56, 0.5, 0.35] : (b.color || [0.75, 0.72, 0.66]);
+    const mat = b.kind === 2 ? MAT.WOOD : b.kind === 3 ? MAT.SANDBAG : b.kind === 1 ? MAT.ROOF : MAT.PLASTER;
+    let px = 0, pz = 0;
+    if (blast) { const dx = cx - blast[0], dz = cz - blast[1], l = Math.hypot(dx, dz) || 1; if (l < 20) { px = dx / l * (1.2 - l / 20); pz = dz / l * (1.2 - l / 20); } }
+    if (this.debris.length >= this.maxDebris) this.debris.shift();
+    this.debris.push({ x: cx, y: cy, z: cz, vx: px + rnd(-0.3, 0.3), vy: rnd(-0.5, 0), vz: pz + rnd(-0.3, 0.3), sx, sy, sz, color: col, mat, life: 30, max: 30,
+      yaw: 0, pitch: 0, roll: 0, wy: rnd(-0.4, 0.4), wp: rnd(-1.4, 1.4), wr: rnd(-1.4, 1.4), rest: false, falling: true, kind: b.kind });
+  }
+
   destroyBlock(b) {
     const cx = (b.min[0] + b.max[0]) / 2, cy = (b.min[1] + b.max[1]) / 2, cz = (b.min[2] + b.max[2]) / 2;
     const sx = b.max[0] - b.min[0], sy = b.max[1] - b.min[1], sz = b.max[2] - b.min[2];
@@ -248,6 +262,25 @@ export class Effects {
       const d = this.debris[i];
       d.life -= dt;
       if (d.life <= 0) { this.debris.splice(i, 1); continue; }
+      if (d.falling) {
+        d.vy -= 9.81 * dt;
+        d.x += d.vx * dt; d.y += d.vy * dt; d.z += d.vz * dt;
+        d.yaw += d.wy * dt; d.pitch += d.wp * dt; d.roll += d.wr * dt;
+        // land on terrain or on anything still standing beneath the block's footprint
+        const hx = d.sx * 0.45, hz = d.sz * 0.45, bottom = d.y - d.sy * 0.5;
+        let floor = Math.max(map.heightAt(d.x - hx, d.z - hz), map.heightAt(d.x + hx, d.z + hz), map.heightAt(d.x, d.z));
+        const hits = map.queryBoxes(d.x - hx, bottom - 0.3, d.z - hz, d.x + hx, d.y, d.z + hz, this._tmp || (this._tmp = []));
+        for (const b of hits) if (b.kind !== 5 && map.alive[b.id] && b.max[1] <= bottom + 0.35) floor = Math.max(floor, b.max[1]);
+        if (bottom <= floor) {
+          const hb = { min: [d.x - d.sx / 2, floor, d.z - d.sz / 2], max: [d.x + d.sx / 2, floor + d.sy, d.z + d.sz / 2], kind: d.kind, color: d.color };
+          this.destroyBlock(hb);
+          for (let k = 0; k < 6; k++) this.spawn({ x: d.x + rnd(-1, 1) * d.sx * 0.6, y: floor + 0.2, z: d.z + rnd(-1, 1) * d.sz * 0.6, vx: rnd(-2.5, 2.5), vy: rnd(0.3, 1.2), vz: rnd(-2.5, 2.5),
+            type: P_TYPE.SMOKE, s0: 0.6, s1: rnd(2.5, 4.5), life: rnd(2.5, 4.5), c0: [0.42, 0.38, 0.32], a: 0.5, drag: 1.8 });
+          this.landed.push({ x: d.x, y: floor, z: d.z, k: Math.min(1, -d.vy / 8) });
+          this.debris.splice(i, 1);
+        }
+        continue;
+      }
       if (d.rest) continue;
       d.vy -= 18 * dt;
       d.x += d.vx * dt; d.y += d.vy * dt; d.z += d.vz * dt;

@@ -42,6 +42,8 @@ test('tank driver prediction stays in lockstep with the server (100 ms latency)'
     if (pred.veh >= 0 && predVeh) { if (pred.seat === 0) stepVehicle(predVeh, inp, map, DT, env); else stepSeat(predVeh, pred.seat, inp, DT, newVehEvent()); }
   };
   const inbox = [];
+  // destruction reaches the client with the same latency as events (the real client applies DESTROY on arrival)
+  const destroyQ = []; let destroyedSeen = 0;
   for (let t = 0; t < 60 * 20; t++) {
     // client input
     const phase = t < 30 ? 'enter' : 'drive';
@@ -54,6 +56,8 @@ test('tank driver prediction stays in lockstep with the server (100 ms latency)'
     while (toServer.length && toServer[0][0] <= t) sendNow(toServer.shift()[1]);
     game.update();
     for (const b of ws.out.splice(0)) inbox.push([t + LAT, b]);
+    if (game.destroyed.length > destroyedSeen) { destroyQ.push([t + LAT, game.destroyed.slice(destroyedSeen)]); destroyedSeen = game.destroyed.length; }
+    while (destroyQ.length && destroyQ[0][0] <= t) for (const id of destroyQ.shift()[1]) map.alive[id] = 0;
     // client receives
     while (inbox.length && inbox[0][0] <= t) {
       const r = new Reader(inbox.shift()[1]);
@@ -86,7 +90,7 @@ test('tank driver prediction stays in lockstep with the server (100 ms latency)'
     }
   }
   const moved = Math.hypot(tank.x - tank.spawn.x, tank.z - tank.spawn.z);
-  console.log({ inTank, snapsInTank, maxErr, moved: Math.round(moved), turret: tank.turret.toFixed(3), craters: game.map.craters.length });
+  console.log({ inTank, snapsInTank, maxErr, moved: Math.round(moved), turret: tank.turret.toFixed(3), craters: game.map.craters.length, destroyed: game.destroyed.length });
   assert.ok(inTank, 'player should have entered the tank');
   assert.ok(moved > 60, 'tank should have driven');
   assert.ok(maxErr < 0.02, `vehicle prediction drifted by ${maxErr}`);

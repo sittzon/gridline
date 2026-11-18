@@ -18,9 +18,9 @@ const TREE_STRIDE = 8;
 const FX_SIZE = 1024;
 
 export const QUALITY = {
-  low: { scale: 0.7, msaa: 0, shadow: 1024, grass: 0, maxDpr: 1, bloomLevels: 4, rain: 1500, treeDist: 220, bushDist: 60, lodDist: 30 },
-  medium: { scale: 0.85, msaa: 2, shadow: 2048, grass: 120, maxDpr: 1.5, bloomLevels: 5, rain: 3000, treeDist: 320, bushDist: 100, lodDist: 45 },
-  high: { scale: 1.0, msaa: 4, shadow: 2048, grass: 190, maxDpr: 2, bloomLevels: 6, rain: 6000, treeDist: 420, bushDist: 150, lodDist: 65 },
+  low: { scale: 0.7, msaa: 0, shadow: 1024, grass: 0, grassNear: 0, maxDpr: 1, bloomLevels: 4, rain: 1500, treeDist: 220, bushDist: 60, lodDist: 30 },
+  medium: { scale: 0.85, msaa: 2, shadow: 2048, grass: 120, grassNear: 80, maxDpr: 1.5, bloomLevels: 5, rain: 3000, treeDist: 320, bushDist: 100, lodDist: 45 },
+  high: { scale: 1.0, msaa: 4, shadow: 2048, grass: 190, grassNear: 120, maxDpr: 2, bloomLevels: 6, rain: 6000, treeDist: 420, bushDist: 150, lodDist: 65 },
 };
 
 function compile(gl, type, src) {
@@ -210,16 +210,28 @@ function foliageGeometry(type, seed = 1, lod = 0) {
   return new Float32Array(out);
 }
 
-function grassGeometry() {
+// grass clump: curved, tapering blades. vertex = pos3 + (u across blade -1..1, t along blade 0..1, side dir xz)
+function grassGeometry({ blades = 4, spread = 0.09, wMin = 0.03, wMax = 0.05, segs = 2, hMin = 0.75, hMax = 1.0, lean = [0.04, 0.12], seed = 3 } = {}) {
+  let s = seed * 9301 + 49297;
+  const rnd = () => { s = (s * 9301 + 49297) % 233280; return s / 233280; };
   const v = [];
-  const w = 0.045;
-  for (let b = 0; b < 4; b++) {
-    const a = (b / 4) * Math.PI + 0.3, c = Math.cos(a), s = Math.sin(a);
-    const ox = ((b * 5) % 3 - 1) * 0.07, oz = ((b * 7) % 3 - 1) * 0.06;
-    const lean = 0.04 + (b % 2) * 0.05;
-    const P = (x, y, z) => [ox + x * c - z * s, y, oz + x * s + z * c];
-    const pts = [P(-w, 0, 0), P(w, 0, 0), P(-w * 0.6, 0.5, lean * 0.4), P(w * 0.6, 0.5, lean * 0.4), P(0, 1, lean)];
-    for (const t of [[0, 1, 2], [1, 3, 2], [2, 3, 4]]) for (const i of t) v.push(...pts[i]);
+  for (let b = 0; b < blades; b++) {
+    const r = Math.sqrt(rnd()) * spread, oa = rnd() * Math.PI * 2;
+    const ox = Math.cos(oa) * r, oz = Math.sin(oa) * r;
+    const a = rnd() * Math.PI, sx = Math.cos(a), sz = Math.sin(a);          // width direction
+    const lx = -sz, lz = sx, ln = (lean[0] + rnd() * (lean[1] - lean[0])) * (rnd() < 0.5 ? -1 : 1);
+    const h = hMin + rnd() * (hMax - hMin), w = wMin + rnd() * (wMax - wMin);
+    const row = (t) => {
+      const cx = ox + lx * ln * t * t * h, cz = oz + lz * ln * t * t * h, hw = w * (1 - t * 0.8);
+      return [[cx - sx * hw, t * h, cz - sz * hw, -1, t, sx, sz], [cx + sx * hw, t * h, cz + sz * hw, 1, t, sx, sz]];
+    };
+    const tip = [ox + lx * ln * h, h, oz + lz * ln * h, 0, 1, sx, sz];
+    for (let k = 0; k < segs; k++) {
+      const [a0, a1] = row(k / segs);
+      if (k === segs - 1) { v.push(...a0, ...a1, ...tip); continue; }
+      const [b0, b1] = row((k + 1) / segs);
+      v.push(...a0, ...a1, ...b0, ...a1, ...b1, ...b0);
+    }
   }
   return new Float32Array(v);
 }
@@ -316,6 +328,7 @@ export class Renderer {
     };
     this.buildGeometry();
     this.bakeLeafAtlas();
+    this.bakeGroundDetail();
     this.createGroundFx();
     this.setQuality(qualityName);
   }
@@ -410,10 +423,10 @@ export class Renderer {
     });
     this.falling = new Set();
 
-    const g = grassGeometry();
-    this.grass = { vao: mkVAO(), verts: g.length / 3 };
-    buf(g); attr(0, 3, 12, 0);
-    gl.bindVertexArray(null);
+    // far field: sparse 4-blade tufts every 0.5 m; near field: dense clumps of thin strands every 0.17 m
+    const mkGrass = (geo) => { const o = { vao: mkVAO(), verts: geo.length / 7 }; buf(geo); attr(0, 3, 28, 0); attr(1, 4, 28, 12); gl.bindVertexArray(null); return o; };
+    this.grass = mkGrass(grassGeometry({ blades: 4, spread: 0.1, wMin: 0.035, wMax: 0.05, segs: 2 }));
+    this.grassNear = mkGrass(grassGeometry({ blades: 14, spread: 0.11, wMin: 0.007, wMax: 0.016, segs: 3, hMin: 0.45, hMax: 1.05, lean: [0.05, 0.3], seed: 11 }));
 
     const W = 700, wv = [];
     const S = 8, step = (2 * W) / S;
@@ -498,6 +511,32 @@ export class Renderer {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   }
 
+  // Tileable ground detail (normal, tone, stones), baked once; mipmapped + anisotropic for grazing views.
+  bakeGroundDetail() {
+    const gl = this.gl, S = 512;
+    const prog = new Program(gl, SH.FS_TRI_VS, SH.GROUNDGEN_FS);
+    this.detailTex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, this.detailTex);
+    gl.texStorage2D(gl.TEXTURE_2D, Math.floor(Math.log2(S)) + 1, gl.RGBA8, S, S);
+    const fbo = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.detailTex, 0);
+    gl.viewport(0, 0, S, S);
+    gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
+    prog.use();
+    gl.bindVertexArray(this.fsTri); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.bindVertexArray(null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.deleteFramebuffer(fbo); gl.deleteProgram(prog.p);
+    gl.bindTexture(gl.TEXTURE_2D, this.detailTex);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+    const aniso = gl.getExtension('EXT_texture_filter_anisotropic');
+    if (aniso) gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(8, gl.getParameter(aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
+  }
+
   // ---------------- ground FX (tracks / scorch / churn) ----------------
   createGroundFx() {
     const gl = this.gl;
@@ -543,10 +582,11 @@ export class Renderer {
   }
 
   // ---------------- foliage state ----------------
-  fellTree(boxId, dir, instant = false) {
+  // push: initial angular speed (rad/s) from whatever knocked it over
+  fellTree(boxId, dir, instant = false, push = 1.2) {
     const t = this.treeByBox.get(boxId);
     if (!t || t.fallTarget) return false;
-    t.fallTarget = 1.48 + (t.seed - 0.5) * 0.1; t.fallDir = dir;
+    t.fallTarget = 1.48 + (t.seed - 0.5) * 0.1; t.fallDir = dir; t.fallV = push; t.bounced = false;
     if (instant) t.fall = t.fallTarget; else this.falling.add(t);
     return true;
   }
@@ -779,9 +819,16 @@ export class Renderer {
     this.camUp = new Float32Array([this.view[1], this.view[5], this.view[9]]);
 
     // animate felled trees
+    // toppling rod about its base: angular accel = 3g/(2L) * sin(angle); a small bounce on impact
     for (const t of this.falling) {
-      t.fall = Math.min(t.fallTarget, t.fall + (0.15 + t.fall * 1.6) * (f.dt || 0.016));
-      if (t.fall >= t.fallTarget) this.falling.delete(t);
+      const dt = f.dt || 0.016;
+      t.fallV += (14.7 / Math.max(3, t.h)) * Math.sin(Math.max(0.05, t.fall)) * dt;
+      t.fall += t.fallV * dt;
+      if (t.fall >= t.fallTarget) {
+        t.fall = t.fallTarget;
+        if (!t.bounced && t.fallV > 0.8) { t.fallV = -t.fallV * 0.18; t.bounced = true; }
+        else { t.fallV = 0; this.falling.delete(t); }
+      }
     }
 
     // shadow camera
@@ -846,6 +893,7 @@ export class Renderer {
     gl.uniform3fv(P.terrain.u('uTeamCol[0]'), this.teamCols);
     gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, this.fxTex);
     P.terrain.i('uGroundFx', 2).f('uMapSize', MAP_SIZE);
+    gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, this.detailTex); P.terrain.i('uDetail', 4);
     gl.bindVertexArray(this.terrain.vao); gl.drawElements(gl.TRIANGLES, this.terrain.count, gl.UNSIGNED_INT, 0);
     this.stats.draws++; this.stats.tris += this.terrain.count / 3;
 
@@ -865,12 +913,19 @@ export class Renderer {
       P.grass.use(); this.setCommon(P.grass, this.viewProj);
       gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.heightTex);
       gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, this.fxTex);
-      P.grass.i('uHeight', 1).i('uGroundFx', 2).f('uMapSize', MAP_SIZE).f('uHeightRes', MAP_RES).i('uGridN', n).f('uSpacing', 0.5);
+      P.grass.i('uHeight', 1).i('uGroundFx', 2).f('uMapSize', MAP_SIZE).f('uHeightRes', MAP_RES).i('uGridN', n).f('uSpacing', 0.5).f('uNear', 0);
       gl.uniform4fv(P.grass.u('uFlags[0]'), f.flags);
       gl.uniform4fv(P.grass.u('uBenders[0]'), this.benders);
       gl.bindVertexArray(this.grass.vao);
       gl.drawArraysInstanced(gl.TRIANGLES, 0, this.grass.verts, n * n);
       this.stats.draws++; this.stats.tris += (this.grass.verts / 3) * n * n;
+      const nn = this.q.grassNear;
+      if (nn > 0) {
+        P.grass.i('uGridN', nn).f('uSpacing', 0.17).f('uNear', 1);
+        gl.bindVertexArray(this.grassNear.vao);
+        gl.drawArraysInstanced(gl.TRIANGLES, 0, this.grassNear.verts, nn * nn);
+        this.stats.draws++; this.stats.tris += (this.grassNear.verts / 3) * nn * nn;
+      }
     }
 
     P.sky.use(); this.setCommon(P.sky, this.viewProj); P.sky.m4('uInvViewProj', this.invViewProj).v3('uMoonDir', E.moon);

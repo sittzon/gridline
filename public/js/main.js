@@ -208,10 +208,10 @@ function battleAmbience(eye, dt) {
   }
   // drifting ash and dust motes around the player
   if (Math.random() < dt * 9) {
-    const a = Math.random() * Math.PI * 2, r = 2 + Math.random() * 14;
+    const a = Math.random() * Math.PI * 2, r = 4 + Math.random() * 14;
     const x = eye[0] + Math.cos(a) * r, z = eye[2] + Math.sin(a) * r, w = renderer.E.wind;
     fx.spawn({ x, y: eye[1] + (Math.random() - 0.3) * 4, z, vx: w[0] * w[2] * 0.3, vy: -0.15 - Math.random() * 0.2, vz: w[1] * w[2] * 0.3,
-      type: 1, s0: 0.025, s1: 0.02, life: 5 + Math.random() * 4, c0: [0.5, 0.47, 0.42], a: 0.5, drag: 0.1, fadeIn: 0.2 });
+      type: 1, s0: 0.018, s1: 0.014, life: 5 + Math.random() * 4, c0: [0.22, 0.21, 0.19], a: 0.35, drag: 0.1, fadeIn: 0.2 });
   }
 }
 function resetWorldState() {
@@ -398,9 +398,9 @@ function onEvents(r) {
         break;
       }
       case E.DESTROY: {
-        const cnt = r.u16(), ids = [];
-        for (let j = 0; j < cnt; j++) { const id = r.u16(); ids.push(id); if (map) map.alive[id] = 0; }
-        G.events.push({ tick, type, ids });
+        const cnt = r.u16(), ids = [], fell = new Set();
+        for (let j = 0; j < cnt; j++) { const raw = r.u16(), id = raw & 0x7fff; ids.push(id); if (raw & 0x8000) fell.add(id); if (map) map.alive[id] = 0; }
+        G.events.push({ tick, type, ids, fell });
         break;
       }
       case E.VDESTROY: {
@@ -521,10 +521,11 @@ function processEvents(renderTick) {
           let best = 8;
           for (const v of G.vehicles.values()) { const d = Math.hypot(v.x - bx, v.z - bz); if (d < best) { best = d; dir = v.yaw + Math.PI; } }
           if (best >= 8 && G.lastBlast) dir = Math.atan2(bx - G.lastBlast[0], bz - G.lastBlast[1]);
-          if (!renderer.fellTree(id, dir)) G.staticDirty = true; // lamp post
+          if (!renderer.fellTree(id, dir, false, best < 8 ? 1.1 : 1.6)) G.staticDirty = true; // lamp post
           fx.impact(bx, b.min[1] + 0.5, bz, 0, 1, 0, 2, [0.3, 0.22, 0.14]);
           continue;
         }
+        if (e.fell && e.fell.has(id)) { fx.fallBlock(b, G.lastBlast); continue; } // lost support: drops intact, breaks on landing
         fx.destroyBlock(b);
         cx += bx; cy += b.min[1]; cz += bz; n++;
       }
@@ -566,8 +567,21 @@ function clientTick(renderTick) {
   if (G.pending.length > 180) G.pending.shift();
   G.outbox.push(inp);
   if (!G.pred.alive) return;
-  if (vev) { if (vev.fired >= 0) onLocalVehicleFire(vev, inp); }
+  if (vev) { if (vev.fired >= 0) onLocalVehicleFire(vev, inp); if (vev.crush.length) onLocalCrush(vev.crush, G.predVeh); }
   else onLocalEvents(ev, inp);
+}
+
+// The driver sees what they run over react immediately; the server's DESTROY then finds it already gone.
+function onLocalCrush(ids, v) {
+  for (const id of ids) {
+    if (!G.visAlive[id]) continue;
+    const b = map.boxes[id];
+    G.visAlive[id] = 0;
+    if (b.kind === KIND.TRUNK) {
+      if (!renderer.fellTree(id, v.yaw + Math.PI, false, 1.1)) G.staticDirty = true;
+      fx.impact((b.min[0] + b.max[0]) / 2, b.min[1] + 0.5, (b.min[2] + b.max[2]) / 2, 0, 1, 0, 2, [0.3, 0.22, 0.14]);
+    } else { fx.destroyBlock(b); audio.crumble([(b.min[0] + b.max[0]) / 2, b.min[1], (b.min[2] + b.max[2]) / 2]); G.staticDirty = true; }
+  }
 }
 
 function onLocalVehicleFire(ev, inp) {
@@ -720,6 +734,7 @@ function frame(now) {
   const hs = Math.hypot(s.vx, s.vz);
   G.bobAmt += ((s.onGround && hs > 0.5 && !inVeh ? Math.min(1.6, hs / PLAYER.walk) : 0) - G.bobAmt) * Math.min(1, dt * 8);
   G.bob += dt * hs * 1.9;
+  G.sprintT = (G.sprintT || 0) + ((s.sprint && hs > 3 ? 1 : 0) - (G.sprintT || 0)) * Math.min(1, dt * 5);
   if (s.onGround && G.alive && !inVeh) {
     G.lastStepDist += hs * dt;
     if (G.lastStepDist > (s.sprint ? 2.6 : 2.0)) {
@@ -763,7 +778,15 @@ function frame(now) {
   yaw += (Math.sin(G.time * 37) * 0.012 + Math.sin(G.time * 23) * 0.008) * shk;
   pitch += (Math.cos(G.time * 31) * 0.012) * shk + (inVeh ? 0 : G.recoil * 0.02);
   roll += Math.sin(G.time * 29) * 0.01 * shk;
-  if (G.alive && !inVeh) eye[1] += -Math.abs(Math.cos(G.bob)) * 0.03 * G.bobAmt * (1 - G.adsT);
+  if (G.alive && !inVeh) {
+    eye[1] += -Math.abs(Math.cos(G.bob)) * 0.03 * G.bobAmt * (1 - G.adsT);
+    // local-only head sway: the weight shifts from foot to foot (one cycle per two steps), stronger when sprinting
+    const k = G.bobAmt * (1 + G.sprintT * 1.4) * (1 - G.adsT * 0.85), side = Math.sin(G.bob);
+    const lat = side * 0.02 * k;
+    eye[0] += Math.cos(yaw) * lat; eye[2] -= Math.sin(yaw) * lat;
+    roll += side * 0.009 * k;
+    yaw += Math.sin(G.bob + 0.6) * 0.004 * k;
+  }
   const fovBase = (settings.fov * Math.PI) / 180;
   let fov = lerp(fovBase, s.weapon === 0 ? fovBase * 0.62 : fovBase * 0.8, G.adsT) * (s.sprint ? 1.06 : 1);
   if (inVeh && VDEF[inVeh.type].seats[s.seat].cam === 'chin') fov = fovBase * 0.85;
@@ -826,6 +849,12 @@ function frame(now) {
   }
 
   fx.update(dt, renderer.E.wind);
+  // falling building blocks that hit the ground
+  for (const l of fx.landed.splice(0)) {
+    audio.crumble([l.x, l.y, l.z]);
+    const d = Math.hypot(l.x - eye[0], l.y - eye[1], l.z - eye[2]);
+    G.shake = Math.min(1.6, G.shake + Math.max(0, 0.6 - d / 25) * l.k);
+  }
   map.flags.forEach((f, i) => { flagUniform.set([f.x, f.z, G.flags[i].owner, G.flags[i].cap], i * 4); });
 
   // ---- lights: dynamic first, then nearest lamps / headlights / flashlight ----
@@ -1060,7 +1089,7 @@ function writeVehicles(dt, night, lights) {
     if (!rv.alive) { if (dist < 180) fx.wreckFire(rv.x, rv.y + 1.2, rv.z, 1); continue; }
     if (rv.burning && dist < 180) fx.wreckFire(rv.x, rv.y + (rv.type === VT.HELI ? 2.6 : 1.5), rv.z + 0.0, 0.6);
     // engine audio
-    if (dist < 160 && (rv.occ || rv.rotorSpeed > 2)) audio.engine(rv.id, rv.type, [rv.x, rv.y + 1, rv.z], rv.type === VT.HELI ? (rv.rotorSpeed > 10 ? 1 : 0) : rv.throttle, rv.speed, G.frame);
+    if (dist < 160 && (rv.occ || rv.rotorSpeed > 2)) audio.engine(rv.id, rv.type, [rv.x, rv.y + 1, rv.z], rv.type === VT.HELI ? (rv.rotorSpeed > 10 ? 1 : 0) : rv.throttle, rv.speed, G.frame, rv.rotorSpeed);
     // headlights / searchlight
     if (rv.lights) {
       const fx_ = -Math.sin(rv.yaw), fz = -Math.cos(rv.yaw);

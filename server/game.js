@@ -4,7 +4,7 @@ import {
   TICK_RATE, DT, SNAPSHOT_EVERY, MAX_PLAYERS, LAG_COMP_MAX_TICKS, HISTORY_TICKS, START_TICKETS,
   RESPAWN_TIME, ROUND_END_TIME, PLAYER, WEAPONS, GRENADE, PROJ, FLAG, PROTOCOL_VERSION, BTN, BOOM, KW,
 } from '../shared/constants.js';
-import { createMap, damageBoxesInRadius, damageBox, destroyBox, resetMap, deformCrater, KIND } from '../shared/map.js';
+import { createMap, damageBoxesInRadius, damageBox, destroyBox, settleStructures, resetMap, deformCrater, KIND } from '../shared/map.js';
 import {
   createPlayerState, resetLoadout, stepPlayer, shotDirection, shotSeed, rayPlayer, weaponDamage, eyeHeight, playerHeight,
 } from '../shared/sim.js';
@@ -434,7 +434,7 @@ export class Game {
         if (!this.map.alive[id]) continue;
         if (b.destructible) damageBox(this.map, id, 99999, out); else destroyBox(this.map, id, out);
       }
-      if (out.length) this.onDestroyed(out);
+      if (out.length) { settleStructures(this.map, out); this.onDestroyed(out); }
     }
     if (ev.impact > (VDEF[v.type].ground ? 15 : 9)) {
       const dmg = (ev.impact - (VDEF[v.type].ground ? 15 : 9)) * (VDEF[v.type].ground ? 18 : 45);
@@ -741,10 +741,11 @@ export class Game {
     if (out.length) this.onDestroyed(out);
   }
 
+  // ids may carry ids.fell (blocks that lost structural support): sent with bit 15 set so clients animate the fall
   onDestroyed(ids) {
     for (const id of ids) this.destroyed.push(id);
     const w = this.evAll().u8(E.DESTROY).u16(ids.length);
-    for (const id of ids) w.u16(id);
+    for (const id of ids) w.u16(id | (ids.fell && ids.fell.has(id) ? 0x8000 : 0));
   }
 
   damage(victim, amount, attacker, weapon, head) {

@@ -32,6 +32,7 @@ Battlefold is a browser multiplayer shooter in the style of Battlefield, deliver
   - Physics wetness must be the quantized value that is broadcast.
   - Crater positions are quantized to wire precision (1/64 m) before deforming.
   - Clients apply craters and destruction in server event order, as soon as they arrive.
+  - Structural support (`settleStructures` in `map.js`) runs on the server only. Blocks that lose support are sent in `DESTROY` with bit 15 set, and clients just animate the fall.
 - **Protocol:** when you change the wire format, bump `PROTOCOL_VERSION` and update both writer and reader. Old clients get kicked with a "reload" message.
 - **Visual timing:** world events (shots, explosions, destruction visuals) play on the interpolated timeline (`processEvents`). Personal events (hits, damage) play immediately.
 - **Tests:** after changing sim or netcode, run `npm test`. The prediction tests assert sub-centimetre agreement between client and server.

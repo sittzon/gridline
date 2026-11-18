@@ -353,6 +353,7 @@ export function damageBoxesInRadius(map, x, y, z, radius, dmg, out = []) {
     if (b.hp <= 0) { destroyBox(map, b.id, out); if (b.building >= 0) touched.add(b.building); }
   }
   for (const bi of touched) checkCollapse(map, bi, out);
+  if (out.length) settleStructures(map, out);
   return out;
 }
 
@@ -360,7 +361,7 @@ export function damageBox(map, id, dmg, out = []) {
   const b = map.boxes[id];
   if (!b || !b.destructible || !map.alive[id]) return out;
   b.hp -= dmg;
-  if (b.hp <= 0) { destroyBox(map, id, out); if (b.building >= 0) checkCollapse(map, b.building, out); }
+  if (b.hp <= 0) { destroyBox(map, id, out); if (b.building >= 0) checkCollapse(map, b.building, out); settleStructures(map, out); }
   return out;
 }
 
@@ -369,12 +370,61 @@ export function destroyBox(map, id, out) {
   map.alive[id] = 0;
   map.boxes[id].hp = 0;
   out.push(id);
-  // anything stacked directly on top of a destroyed wall block falls too (wall rows)
-  const b = map.boxes[id];
-  if (b.kind === 0) {
-    const above = map.queryBoxes(b.min[0] + 0.05, b.max[1] - 0.01, b.min[2] + 0.05, b.max[0] - 0.05, b.max[1] + 0.05, b.max[2] - 0.05, []);
-    for (const a of above) if (a.kind === 0 && a.building === b.building && Math.abs(a.min[1] - b.max[1]) < 0.02) destroyBox(map, a.id, out);
+}
+
+// ---------- Structural support ----------
+// Blocks stand on the ground (wall foundations, crates, sandbags) or rest on supported blocks below.
+// A block may also hang sideways off supported neighbours, but only for a short span (lintels over
+// doors/windows, roof tiles between walls). Anything left unsupported collapses: it is destroyed and
+// flagged in out.fell so clients can show it falling. Server-side; clients just apply DESTROY events.
+const STRUCT = new Set([KIND.WALL, KIND.ROOF, KIND.CRATE, KIND.SANDBAG]);
+const SPAN = { [KIND.WALL]: 2, [KIND.ROOF]: 2, [KIND.CRATE]: 0, [KIND.SANDBAG]: 0 };
+function buildSupport(map) {
+  const n = map.boxes.length, eps = 0.03, tmp = [];
+  const S = { grounded: new Uint8Array(n), above: [], side: [], span: new Uint8Array(n), ids: [] };
+  for (let i = 0; i < n; i++) { S.above.push([]); S.side.push([]); }
+  const ov = (a0, a1, b0, b1) => Math.min(a1, b1) - Math.max(a0, b0);
+  for (const b of map.boxes) {
+    if (!STRUCT.has(b.kind)) continue;
+    S.ids.push(b.id);
+    S.span[b.id] = SPAN[b.kind];
+    let below = false;
+    for (const o of map.queryBoxes(b.min[0] - eps, b.min[1] - eps, b.min[2] - eps, b.max[0] + eps, b.max[1] + eps, b.max[2] + eps, tmp)) {
+      if (o.id === b.id || !STRUCT.has(o.kind)) continue;
+      const ox = ov(b.min[0], b.max[0], o.min[0], o.max[0]), oz = ov(b.min[2], b.max[2], o.min[2], o.max[2]), oy = ov(b.min[1], b.max[1], o.min[1], o.max[1]);
+      if (Math.abs(o.max[1] - b.min[1]) < eps && ox > 0.05 && oz > 0.05) { S.above[o.id].push(b.id); below = true; }      // b rests on o
+      else if (oy > 0.1 && ((Math.abs(ox) < eps && oz > 0.05) || (Math.abs(oz) < eps && ox > 0.05))) S.side[b.id].push(o.id); // touching faces
+    }
+    const bld = b.building >= 0 ? map.buildings[b.building] : null;
+    if (b.kind === KIND.ROOF) S.grounded[b.id] = 0;
+    else if (bld) S.grounded[b.id] = b.min[1] <= bld.y0 + 0.01 ? 1 : 0;
+    else S.grounded[b.id] = below ? 0 : 1;
+    if (!b.destructible) S.grounded[b.id] = 1; // indestructible cover never falls
   }
+  return S;
+}
+export function supportCosts(map) {
+  const S = map.support || (map.support = buildSupport(map));
+  const cost = new Uint8Array(map.boxes.length).fill(255), alive = map.alive;
+  // 0-1 BFS: resting on a supported block costs 0, hanging off a neighbour costs 1
+  const dq = new Int32Array(map.boxes.length * 4); let head = map.boxes.length * 2, tail = head;
+  for (const id of S.ids) if (alive[id] && S.grounded[id]) { cost[id] = 0; dq[tail++] = id; }
+  while (head < tail) {
+    const id = dq[head++], c = cost[id];
+    for (const a of S.above[id]) if (alive[a] && cost[a] > 0) { cost[a] = 0; dq[--head] = a; }
+    for (const s of S.side[id]) { const nc = c + 1; if (alive[s] && nc <= S.span[s] && nc < cost[s]) { cost[s] = nc; dq[tail++] = s; } }
+  }
+  return cost;
+}
+export function settleStructures(map, out) {
+  const S = map.support || (map.support = buildSupport(map));
+  const cost = supportCosts(map);
+  for (const id of S.ids) {
+    if (!map.alive[id] || cost[id] !== 255) continue;
+    destroyBox(map, id, out);
+    (out.fell || (out.fell = new Set())).add(id);
+  }
+  return out;
 }
 
 function checkCollapse(map, bi, out) {
