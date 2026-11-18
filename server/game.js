@@ -560,8 +560,8 @@ export class Game {
 
   destroyVehicle(v, attacker) {
     v.alive = 0; v.hp = 0; v.wreckLanded = false; v.crashBy = attacker ? attacker.id : -1;
-    v.wreckUntil = this.tick + 12 * TICK_RATE;
     v.respawnTick = this.tick + VDEF[v.type].respawn * TICK_RATE;
+    v.wreckUntil = v.respawnTick;   // the burnt-out wreck stays until the vehicle respawns (its fire burns in it)
     this.evAll().u8(E.VDESTROY).u8(v.id).u8(attacker ? attacker.id : 255);
     for (let i = 0; i < 4; i++) {
       const p = v.occ[i] >= 0 && this.players.get(v.occ[i]);

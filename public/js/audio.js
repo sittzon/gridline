@@ -171,6 +171,13 @@ export class Audio {
     this._tone(c.out, c.when, 0.05, head ? 2600 : 1800, head ? 2400 : 1600, 0.5, 'triangle');
     if (kill) this._tone(c.out, c.when + 0.07, 0.12, 900, 700, 0.5, 'triangle');
   }
+  // breaking glass: a bright crack and a shower of high tinkles
+  glass(pos) {
+    const c = this._chain(pos, 0.55);
+    if (!c) return;
+    this._tone(c.out, c.when, 0.05, 3200, 1800, 0.5, 'square');
+    for (let i = 0; i < 6; i++) { const f = 2600 + Math.random() * 3200; this._tone(c.out, c.when + 0.03 + Math.random() * 0.35, 0.04 + Math.random() * 0.05, f, f * 0.96, 0.18, 'triangle'); }
+  }
   // kill confirmed: a short rising sting, one note higher per multi-kill step, brighter for headshots
   killSting(multi = 1, head = false) {
     const c = this._chain(null, 0.28);

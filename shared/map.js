@@ -10,7 +10,7 @@ export const HALF = MAP_SIZE / 2;
 export const WATER_LEVEL = 0;
 export const PLAY_BOUND = 188;
 
-export const KIND = { WALL: 0, ROOF: 1, CRATE: 2, SANDBAG: 3, TRUNK: 5, AMMO: 6, FLOOR: 7, SLAB: 8, POLE: 9, PROP: 10, BRIDGE: 11 };
+export const KIND = { WALL: 0, ROOF: 1, CRATE: 2, SANDBAG: 3, TRUNK: 5, AMMO: 6, FLOOR: 7, SLAB: 8, POLE: 9, PROP: 10, BRIDGE: 11, GLASS: 12, FENCE: 13 };   // FENCE: vehicle-only colliders (not in the spatial hash)
 export const BRIDGE_CLEAR = 2.3;   // bridge decks arch to at least this height above the water mid-span
 export const BRIDGE_DECK = 0.5;    // deck section thickness (thick enough that stepped neighbours still overlap)
 export const ROAD_HALF = 1.9;   // dirt road half width (m)
@@ -248,6 +248,10 @@ export function createMap(seed = 1337) {
     const doorWall = Math.floor(rng() * 4);
     const doorWall2 = rng() < 0.5 ? (doorWall ^ 1) : -1;
     b.doorWalls = [doorWall, doorWall2]; b.t = t;
+    // two-storey houses: the staircase runs along a wall without a door, and that wall gets no ground-floor windows
+    // (the stairs would cover them)
+    let stairWall = -1;
+    if (storeys === 2) { const cands = [0, 1, 2, 3].filter((i) => i !== doorWall && i !== doorWall2); stairWall = cands[Math.floor(br() * cands.length)]; }
     walls.forEach((wl, wi) => {
       const len = wl.a1 - wl.a0;
       const n = Math.max(2, Math.round(len / 2));
@@ -256,8 +260,15 @@ export function createMap(seed = 1337) {
       const win = [], win2 = [];
       for (let c = 0; c < n; c++) {
         const isCorner = c === 0 || c === n - 1;
-        win.push(!isCorner && c !== door && rng() < 0.4);
+        win.push(!isCorner && c !== door && rng() < 0.4 && wi !== stairWall);
         win2.push(storeys === 2 && !isCorner && br() < 0.5);
+      }
+      // every storey gets daylight: a wall long enough for a middle column has at least one window on each floor
+      if (n >= 3) {
+        const mids = [];
+        for (let c = 1; c < n - 1; c++) mids.push(c);
+        if (!win.some(Boolean) && wi !== stairWall) { const free = mids.filter((c) => c !== door); if (free.length) win[free[Math.floor(br() * free.length)]] = true; }
+        if (storeys === 2 && !win2.some(Boolean)) win2[mids[Math.floor(br() * mids.length)]] = true;
       }
       // ruins: knock runs of top courses off, then make sure every lintel still has a solid column beside it
       // (a lintel that lost its neighbours comes down with everything above it), so the intact map is all supported
@@ -281,6 +292,9 @@ export function createMap(seed = 1337) {
         }
       }
       for (let c = 0; c < n; c++) {
+        if (win[c]) (b.winSpans || (b.winSpans = [])).push([wi, wl.a0 + c * cw, wl.a0 + (c + 1) * cw, 1]);
+        if (win2[c]) (b.winSpans || (b.winSpans = [])).push([wi, wl.a0 + c * cw, wl.a0 + (c + 1) * cw, 4]);
+        const colIds = [];
         for (let r = 0; r < height[c]; r++) {
           if (c === door && r < 2) continue;
           if (win[c] && r === 1) continue;
@@ -289,8 +303,19 @@ export function createMap(seed = 1337) {
           const id = wl.axis === 'x'
             ? addBox(a, y0 + rows[r][0], wl.c0, a2, y0 + rows[r][1], wl.c1, KIND.WALL, 100, bIdx, tint)
             : addBox(wl.c0, y0 + rows[r][0], a, wl.c1, y0 + rows[r][1], a2, KIND.WALL, 100, bIdx, tint);
-          b.wallIds.push(id);
+          b.wallIds.push(id); colIds[r] = id;
           if (r === R - 1) b.topIds.push(id);
+        }
+        // kept-up houses have glazed windows: a thin pane in the middle of the wall, resting on the sill block below;
+        // any bullet shatters it
+        if (cond === 0) for (const [has, r] of [[win[c], 1], [win2[c], 4]]) {
+          if (!has || r >= height[c]) continue;
+          const a = wl.a0 + c * cw, a2 = a + cw, cm = (wl.c0 + wl.c1) / 2;
+          const gid = wl.axis === 'x'
+            ? addBox(a, y0 + rows[r][0], cm - 0.04, a2, y0 + rows[r][1], cm + 0.04, KIND.GLASS, 4, bIdx)
+            : addBox(cm - 0.04, y0 + rows[r][0], a, cm + 0.04, y0 + rows[r][1], a2, KIND.GLASS, 4, bIdx);
+          boxes[gid].frameAxis = wl.axis; boxes[gid].sillId = colIds[r - 1] ?? -1;   // the frame stands while the wall under it does
+          b.glassIds = b.glassIds || []; b.glassIds.push(gid);
         }
       }
     });
@@ -306,8 +331,7 @@ export function createMap(seed = 1337) {
     if (storeys === 2 || ((bIdx + 1) * 2654435761 >>> 0) % 100 < 85) b.floorId = addBox(x0 + t, y0 - 0.3, z0 + t, x1 - t, y0 + 0.05, z1 - t, KIND.FLOOR, 0, bIdx);
     if (storeys === 2) {
       // staircase against a wall without a door, climbing into a hole in the upper floor
-      const cands = [0, 1, 2, 3].filter((i) => i !== doorWall && i !== doorWall2);
-      const sw = cands[Math.floor(br() * cands.length)];
+      const sw = stairWall;
       const along = sw < 2 ? 'x' : 'z';                       // stairs run along this world axis
       const u0 = (along === 'x' ? x0 : z0) + t, u1 = (along === 'x' ? x1 : z1) - t;
       const vIn = sw === 0 ? z0 + t : sw === 1 ? z1 - t : sw === 2 ? x0 + t : x1 - t;   // inner face of the stair wall
@@ -321,7 +345,8 @@ export function createMap(seed = 1337) {
         : addBox(Math.min(va, vb), ya, Math.min(ua, ub), Math.max(va, vb), yb, Math.max(ua, ub), kind, hp, bIdx);
       { const ua = s0, ub = s0 + up * steps * run;   // stair footprint, kept clear of furniture
         b.stairRect = along === 'x' ? [Math.min(ua, ub), v0, Math.max(ua, ub), v1] : [v0, Math.min(ua, ub), v1, Math.max(ua, ub)]; b.stairWall = sw; }
-      for (let k = 0; k < steps; k++) b.stairIds.push(box(s0 + up * k * run, s0 + up * (k + 1) * run, y0 + 0.05, y0 + 0.05 + rise * (k + 1), v0, v1, KIND.FLOOR, 0));
+      for (let k = 0; k < steps; k++) { const sid = box(s0 + up * k * run, s0 + up * (k + 1) * run, y0 + 0.05, y0 + 0.05 + rise * (k + 1), v0, v1, KIND.FLOOR, 60); boxes[sid].stair = true; b.stairIds.push(sid); }   // wooden steps: blown out one by one
+      b.stair = { along, up, s0, run, rise, steps, vWall: vIn, vOpen: vIn + vs * sWid, y: y0 + 0.05 };   // for the client's drawn staircase
       const hA = s0 + up * (2 * run - 0.3), hB = s0 + up * steps * run;   // hole above the upper steps
       const h0 = Math.min(hA, hB), h1 = Math.max(hA, hB);
       // upper floor slab: tiles hanging between the walls, leaving the stair hole open
@@ -433,7 +458,7 @@ export function createMap(seed = 1337) {
 
   // ---------- Props & dressing (Blender meshes drawn by the client; collision boxes where they matter) ----------
   // props: { t: mesh name, x, y, z, yaw, s: scale, boxId (-1 = visual only), support: box that must survive (upper floors) }
-  const props = [], poleLines = [];
+  const props = [], poleLines = [], vehOnly = [];
   const prop = (t, x, y, z, yaw, s = 1, box = null, hp = 0, support = -1) => {
     const p = { t, x, y, z, yaw, s, boxId: -1, support };
     if (box) p.boxId = addBox(x - box[0], y + (box[3] || 0), z - box[1], x + box[0], y + box[2], z + box[1], KIND.PROP, hp);
@@ -522,7 +547,10 @@ export function createMap(seed = 1337) {
         const tx = q2[0] - q[0], tz = q2[1] - q[1], tl = Math.hypot(tx, tz) || 1;
         const x = q[0] + (tz / tl) * 3.6 * side, z = q[1] - (tx / tl) * 3.6 * side, y = heightAt(x, z);
         if (y < 0.4 || sites.some((st) => Math.hypot(x - st.x, z - st.z) < st.inner) || overlaps(x - 1.5, z - 1.5, x + 1.5, z + 1.5, 0)) continue;
-        prop('fence', x, y, z, Math.atan2(tx, tz) + (prng() - 0.5) * 0.15, 1);
+        const fyaw = Math.atan2(tx, tz) + (prng() - 0.5) * 0.15, fp = prop('fence', x, y, z, fyaw, 1);
+        const fhx = Math.abs(Math.sin(fyaw)) * 1.5 + Math.abs(Math.cos(fyaw)) * 0.1, fhz = Math.abs(Math.cos(fyaw)) * 1.5 + Math.abs(Math.sin(fyaw)) * 0.1;
+        fp.boxId = addBox(x - fhx, y, z - fhz, x + fhx, y + 1.2, z + fhz, KIND.FENCE, 30);   // only vehicles feel it: they smash through, losing speed
+        vehOnly.push(fp.boxId);
       }
     }
     for (const end of [r.pts[0], r.pts[r.pts.length - 1]]) {   // signpost just outside each town on this road
@@ -563,7 +591,18 @@ export function createMap(seed = 1337) {
     let pushX = 0, pushZ = 0;
     for (const w of solid.slice(0, 2)) {
       if (w === b.stairWall) continue;
-      const isBed = prng() < 0.5 && pushX === 0 && pushZ === 0, [x, z, yaw] = wallSpot(w, (prng() - 0.5) * 1.2, isBed ? 1.02 : 0.2);   // one bed per room
+      const isBed = prng() < 0.5 && pushX === 0 && pushZ === 0;   // one bed per room
+      // a shelf never stands in front of a window: try spots along the wall until one is clear of every opening
+      // (a bed's low headboard can sit under a window sill)
+      let spot = null;
+      for (const off of [(prng() - 0.5) * 1.2, 0, -1.4, 1.4, -0.7, 0.7, -2.1, 2.1]) {
+        const cand = wallSpot(w, off, isBed ? 1.02 : 0.2), a = w < 2 ? cand[0] : cand[1];
+        if (!isBed && (b.winSpans || []).some(([ww, a0, a1, row]) => ww === w && row === 1 && a + 0.56 > a0 && a - 0.56 < a1)) continue;
+        if ((w < 2 ? Math.abs(cand[0] - cx) : Math.abs(cand[1] - cz)) > (w < 2 ? (ix1 - ix0) : (iz1 - iz0)) / 2 - 0.55) continue;   // stays inside the room
+        spot = cand; break;
+      }
+      if (!spot) continue;
+      const [x, z, yaw] = spot;
       if (inStair(x, z, isBed ? 1.1 : 0.5)) continue;
       prop(isBed ? 'bed' : 'shelf', x, gy, z, yaw, 1);
       if (isBed) { pushX += w === 2 ? 1 : w === 3 ? -1 : 0; pushZ += w === 0 ? 1 : w === 1 ? -1 : 0; }   // keep the table clear of it
@@ -632,6 +671,7 @@ export function createMap(seed = 1337) {
   for (let i = 0; i < grid.length; i++) grid[i] = [];
   const cellOf = (v) => clamp(Math.floor((v + HALF) / HASH_CELL), 0, HASH_DIM - 1);
   for (const b of boxes) {
+    if (b.kind === KIND.FENCE) continue;   // vehicle-only: soldiers, bullets and everything else never see these
     for (let gz = cellOf(b.min[2]); gz <= cellOf(b.max[2]); gz++)
       for (let gx = cellOf(b.min[0]); gx <= cellOf(b.max[0]); gx++) grid[gz * HASH_DIM + gx].push(b.id);
   }
@@ -732,7 +772,7 @@ export function createMap(seed = 1337) {
 
   return {
     seed, size: MAP_SIZE, res: MAP_RES, cell: CELL, heights, origHeights: heights.slice(), heightAt, normalAt,
-    boxes, buildings, flags, hqs, trees, bushes, lamps, ammo, bagWalls, vehicleSpawns, roads, props, poleLines, bridges, groundAt, alive, queryBoxes, raycast, visible, craters: [],
+    boxes, buildings, flags, hqs, trees, bushes, lamps, ammo, bagWalls, vehicleSpawns, roads, props, poleLines, bridges, groundAt, vehOnly, alive, queryBoxes, raycast, visible, craters: [],
   };
 }
 
@@ -779,8 +819,8 @@ export function bagWallPoint(w, s, off) {
 // A block may also hang sideways off supported neighbours, but only for a short span (lintels over
 // doors/windows, roof tiles between walls). Anything left unsupported collapses: it is destroyed and
 // flagged in out.fell so clients can show it falling. Server-side; clients just apply DESTROY events.
-const STRUCT = new Set([KIND.WALL, KIND.ROOF, KIND.CRATE, KIND.SANDBAG, KIND.SLAB, KIND.BRIDGE]);
-const SPAN = { [KIND.WALL]: 2, [KIND.ROOF]: 2, [KIND.CRATE]: 0, [KIND.SANDBAG]: 0, [KIND.SLAB]: 3, [KIND.BRIDGE]: 2 };
+const STRUCT = new Set([KIND.WALL, KIND.ROOF, KIND.CRATE, KIND.SANDBAG, KIND.SLAB, KIND.BRIDGE, KIND.GLASS]);
+const SPAN = { [KIND.WALL]: 2, [KIND.ROOF]: 2, [KIND.CRATE]: 0, [KIND.SANDBAG]: 0, [KIND.SLAB]: 3, [KIND.BRIDGE]: 2, [KIND.GLASS]: 1 };
 function buildSupport(map) {
   const n = map.boxes.length, eps = 0.03, tmp = [];
   const S = { grounded: new Uint8Array(n), above: [], side: [], span: new Uint8Array(n), ids: [] };

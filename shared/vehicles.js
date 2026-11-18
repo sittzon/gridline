@@ -235,6 +235,25 @@ function moveGround(v, map, dt, D, ev, speed) {
       if (vn < 0) { v.vx -= vn * nx; v.vz -= vn * nz; ev.impact = Math.max(ev.impact, -vn); }
     }
   }
+  // fences (vehicle-only colliders): driving through one smashes it and costs a little speed
+  if (map.vehOnly && map.vehOnly.length && Math.abs(speed) > 1.0) {
+    for (const id of map.vehOnly) {
+      if (!map.alive[id] || (v.crushed && v.crushed.has(id))) continue;
+      const b = map.boxes[id];
+      if (b.min[0] > v.x + 5 || b.max[0] < v.x - 5 || b.min[2] > v.z + 5 || b.max[2] < v.z - 5 || v.y + 1 < b.min[1] || v.y > b.max[1]) continue;
+      let hit = false;
+      for (const oz of D.circles) {
+        const cx = v.x + fx * oz, cz = v.z + fz * oz;
+        if (Math.hypot(cx - clamp(cx, b.min[0], b.max[0]), cz - clamp(cz, b.min[2], b.max[2])) < r * 0.85) { hit = true; break; }
+      }
+      if (!hit) continue;
+      (v.crushed || (v.crushed = new Set())).add(id);
+      ev.crush.push(id);
+      const keep = D.tracked ? 0.93 : 0.8;
+      v.vx *= keep; v.vz *= keep;
+      v.vy = Math.max(v.vy, D.tracked ? 0.3 : 0.6);
+    }
+  }
   v.x = clamp(v.x, -PLAY_BOUND, PLAY_BOUND); v.z = clamp(v.z, -PLAY_BOUND, PLAY_BOUND);
 }
 

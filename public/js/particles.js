@@ -199,6 +199,17 @@ export class Effects {
       this.spawn({ x, y: y + 0.2, z, vx: -vx * 0.1 + rnd(-0.5, 0.5), vy: rnd(0.3, 1.2), vz: -vz * 0.1 + rnd(-0.5, 0.5), type: P_TYPE.SMOKE, s0: heavy ? 0.8 : 0.5, s1: heavy ? 3.5 : 2.2, life: rnd(1.2, 2.4), c0: [0.48, 0.42, 0.32], a: 0.32, drag: 1.2 });
     }
   }
+  // a window pane bursting: glinting shards tumbling out and a puff of glitter
+  glassShatter(b) {
+    const cx = (b.min[0] + b.max[0]) / 2, cy = (b.min[1] + b.max[1]) / 2, cz = (b.min[2] + b.max[2]) / 2;
+    const sx = b.max[0] - b.min[0], sy = b.max[1] - b.min[1], sz = b.max[2] - b.min[2];
+    for (let i = 0; i < 16; i++) {
+      const x = cx + (Math.random() - 0.5) * sx, y = cy + (Math.random() - 0.5) * sy, z = cz + (Math.random() - 0.5) * sz;
+      const s = rnd(0.03, 0.09);
+      this.chunk(x, y, z, rnd(-1.5, 1.5) * (sz > sx ? 1 : 0.3), rnd(-0.5, 1.2), rnd(-1.5, 1.5) * (sx > sz ? 1 : 0.3), s, s * rnd(0.6, 1.2), 0.008, [0.6, 0.7, 0.68], MAT.METAL, rnd(1.5, 3));
+    }
+    for (let i = 0; i < 10; i++) this.spawn({ x: cx + (Math.random() - 0.5) * sx, y: cy + (Math.random() - 0.5) * sy, z: cz + (Math.random() - 0.5) * sz, vx: rnd(-0.8, 0.8), vy: rnd(-1.5, 0.3), vz: rnd(-0.8, 0.8), type: P_TYPE.STAR, add: 1, s0: 0.05, s1: 0.02, life: rnd(0.2, 0.5), c0: [2, 2.2, 2.2], grav: -6 });
+  }
   // ground-hugging dust ring pushed out by a blast wave
   blastRing(x, y, z, k = 1) {
     const n = Math.round(18 * k);
@@ -219,9 +230,17 @@ export class Effects {
   exhaust(x, y, z, k) {
     this.spawn({ x, y, z, vx: rnd(-0.3, 0.3), vy: rnd(1, 2), vz: rnd(-0.3, 0.3), type: P_TYPE.SMOKE, s0: 0.25, s1: 1.4, life: rnd(1, 2), c0: [0.12, 0.12, 0.12], a: 0.3 * k, drag: 1 });
   }
-  downwash(x, y, z, strength) {
-    const a = Math.random() * Math.PI * 2, r = rnd(2, 6);
-    this.spawn({ x: x + Math.cos(a) * r, y: y + 0.3, z: z + Math.sin(a) * r, vx: Math.cos(a) * 9 * strength, vy: rnd(0.2, 1), vz: Math.sin(a) * 9 * strength, type: P_TYPE.SMOKE, s0: 0.6, s1: 2.5, life: rnd(0.8, 1.6), c0: [0.5, 0.45, 0.35], a: 0.35 * strength, drag: 1.8 });
+  // rotor downwash hitting the ground: a dust ring blasting outward (spray over water), grit and leaves flung
+  // out when the helicopter is low
+  downwash(x, y, z, strength, water = false, wet = 0) {
+    const a = Math.random() * Math.PI * 2, r = rnd(1.5, 5.5), sp = rnd(7, 13) * strength;
+    const c = water ? [0.75, 0.8, 0.82] : wet > 0.5 ? [0.32, 0.28, 0.22] : [0.52, 0.46, 0.36];
+    this.spawn({ x: x + Math.cos(a) * r, y: y + 0.25, z: z + Math.sin(a) * r, vx: Math.cos(a) * sp, vy: rnd(0.3, 1.6) * (water ? 1.6 : 1), vz: Math.sin(a) * sp, type: P_TYPE.SMOKE,
+      s0: 0.6 + strength * 0.6, s1: rnd(2.5, 4.5) * (0.6 + strength * 0.6), life: rnd(1.0, 2.2), c0: c, a: (water ? 0.3 : 0.42) * (0.4 + strength * 0.6), drag: 1.5 });
+    if (!water && strength > 0.55 && Math.random() < 0.35 * strength) {   // grit, dry grass and leaves
+      const g = rnd(0.02, 0.06), col = Math.random() < 0.5 ? [0.3, 0.27, 0.15] : [0.36, 0.3, 0.2];
+      this.chunk(x + Math.cos(a) * r, y + 0.1, z + Math.sin(a) * r, Math.cos(a) * sp * 0.9, rnd(1.5, 4), Math.sin(a) * sp * 0.9, g, g * 0.3, g, col, MAT.CLOTH, rnd(1, 2));
+    }
   }
   cannonBlast(x, y, z, dx, dy, dz) {
     this.light(x + dx, y + dy, z + dz, 25, 1, 0.6, 0.3, 30, 0.12);

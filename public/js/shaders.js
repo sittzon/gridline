@@ -594,6 +594,22 @@ void main(){
     alb = mix(alb, vec3(0.18, 0.14, 0.1), smoothstep(0.2, 0.0, ls.y) * 0.6);              // mud at the base
     if (an.y < 0.5) n = bump(n, an, rib, rib, smoothstep(0.35, 0.5, abs(fract((u.y + 0.01) / 0.11) - 0.5)), 0.01, 0.02);
     spec = 0.18 + chip * 0.2; gloss = 34.0;
+  } else if (mat == 23) { // window glass (blended pass, premultiplied): sky reflection rising toward grazing angles,
+    // a faint green-grey tint, grime gathered toward the corners and lower edge, rain streaks
+    vec3 q = vLocal - 0.5;                                   // -0.5..0.5 over the pane
+    vec2 pu = vec2(abs(n.x) > abs(n.z) ? q.z : q.x, q.y);
+    vec3 v = normalize(uCamPos - wp);
+    vec3 gn = normalize(n + (vec3(vnoise(wp.xy * 3.0), 0.0, vnoise(wp.zy * 3.0)) - 0.5) * 0.04);   // old, slightly wavy panes
+    float fres = 0.06 + 0.94 * pow(1.0 - abs(dot(gn, v)), 5.0);
+    vec3 rdir = reflect(-v, gn * sign(dot(gn, v)));
+    vec3 refl = skyColor(rdir) * (0.55 + 0.45 * shadowAt(wp, gn));
+    float edge = max(abs(pu.x), abs(pu.y)) * 2.0;
+    float grime = smoothstep(0.55, 1.0, edge) * 0.5 + smoothstep(0.1, -0.5, pu.y) * 0.25 + smoothstep(0.6, 0.85, vnoise(vec2(pu.x * 30.0, pu.y * 3.0) + wp.xz)) * 0.15 * (0.4 + uWet);
+    vec3 dirt = vec3(0.24, 0.22, 0.19) * (uAmbSky * 1.3 + uSunColor * 0.25);
+    float a = clamp(0.12 + fres * 0.75 + grime * 0.5, 0.0, 0.92);
+    vec3 col = refl * fres + vec3(0.03, 0.045, 0.04) * (uAmbSky + uSunColor * 0.2) + dirt * grime;
+    col += uSunColor * pow(max(dot(rdir, uSunDir), 0.0), 400.0) * 8.0 * shadowAt(wp, gn);   // glint
+    outColor = vec4(fog(col, wp) * a, a); return;
   } else if (mat == 22) { // books: each spine its own cloth/leather colour, gilt bands, worn edges, dusty tops
     vec3 q = vLocal - 0.5;                                   // mesh space: x along the shelf, y up
     float row = floor((q.y - 0.06) / 0.455);
@@ -644,18 +660,107 @@ void main(){
     vec3 col = mix(body, refl, fres);
     col += uSunColor * pow(max(dot(rdir, uSunDir), 0.0), 300.0) * 6.0 * sh;                              // sun glint
     outColor = vec4(fog(col, wp), 1.0); return;
-  } else if (mat == 19) { // burnt-out car: patches of blistered original paint, soot, orange-brown rust, bare grey steel
-    float n1 = vnoise(wp.xz * 2.3 + wp.y * 1.7), n2 = vnoise(wp.xy * 7.0 + wp.z * 3.0), n3 = fbm2(wp.xz * 0.9 + wp.y);
-    vec3 rust = mix(vec3(0.22, 0.09, 0.04), vec3(0.42, 0.2, 0.08), n2);
-    vec3 soot = vec3(0.04, 0.035, 0.03) * (0.7 + 0.6 * n2);
-    vec3 steel = vec3(0.3, 0.29, 0.28) * (0.8 + 0.3 * n2);
-    float paint = smoothstep(0.62, 0.7, n3 + (wp.y - 0.6) * 0.25);                  // a little paint left low on the panels
-    vec3 c = mix(soot, rust, smoothstep(0.35, 0.65, n1));
-    c = mix(c, steel, smoothstep(0.78, 0.86, n2) * 0.6);
-    c = mix(c, alb * (0.75 + 0.3 * n2), paint);
+  } else if (mat == 19) { // burnt-out car: fire-blackened steel, grey-white ash on the upper panels, blotchy orange
+    // rust with drip streaks, a band of blistered original paint low on the doors, flaking edges, mud splashed up
+    vec2 su = an.y > 0.5 ? wp.xz : (abs(n.x) > abs(n.z) ? wp.zy : wp.xy);    // surface coords for this face
+    float h = (vLocal.y - 0.5) * vScale.y;                                     // height above the wreck's base
+    float big = fbm2(su * 0.9 + 3.0), mid = vnoise(su * 4.5), fine = vnoise(su * 23.0);
+    float streak = vnoise(vec2(su.x * 9.0, su.y * 0.8 + 2.0));                // vertical drips / run-off
+    vec3 soot = vec3(0.035, 0.032, 0.03) * (0.7 + 0.6 * fine);
+    vec3 ash = vec3(0.36, 0.34, 0.31) * (0.75 + 0.35 * mid);
+    vec3 rust = mix(vec3(0.2, 0.075, 0.03), vec3(0.46, 0.21, 0.08), mid) * (0.75 + 0.4 * fine);
+    vec3 steel = vec3(0.32, 0.31, 0.3) * (0.8 + 0.3 * fine);
+    // start from soot, burn through to rust in blotches, ash settled on the up-facing panels
+    float rustK = smoothstep(0.42, 0.62, big + (mid - 0.5) * 0.35) * (1.0 - 0.45 * smoothstep(0.4, 0.9, n.y));   // tops stay more blackened
+    vec3 c = mix(soot, rust, rustK);
+    c = mix(c, ash * (0.8 + 0.3 * fine), smoothstep(0.35, 0.8, n.y) * smoothstep(0.45, 0.75, fbm2(su * 0.55 + 11.0)) * 0.5);   // broad, soft drifts of ash on top
+    c = mix(c, soot * 0.7, smoothstep(0.55, 0.85, streak) * smoothstep(0.4, 1.2, h) * 0.8);               // soot streaks from the cabin fire
+    c = mix(c, rust * 0.8, smoothstep(0.6, 0.9, streak) * (1.0 - smoothstep(0.2, 0.9, h)) * rustK);        // rust running down the sills
+    // what's left of the paint: a ragged band low on the body, blistered and chipped at its edges
+    float paint = smoothstep(0.66, 0.74, fbm2(su * 1.6 + 9.0) + (0.55 - h) * 0.5) * step(n.y, 0.6);
+    float chips = step(0.78, vnoise(su * 18.0));
+    c = mix(c, alb * (0.55 + 0.35 * mid), paint * (1.0 - chips));
+    float bare = smoothstep(0.86, 0.93, vnoise(su * 14.0 + 5.0)) * (0.5 + 0.5 * rustK);
+    c = mix(c, steel, bare * 0.45);                                                                          // small flecks of bare metal where flakes fell off
+    c = mix(c, vec3(0.2, 0.15, 0.1) * (0.8 + 0.3 * mid), smoothstep(0.45, 0.0, h) * 0.75);                   // mud splashed up from the ground
     alb = c;
-    n = normalize(n + (vec3(vnoise(wp.xy * 14.0), vnoise(wp.yz * 14.0), vnoise(wp.zx * 14.0)) - 0.5) * 0.25);   // pitted, blistered
-    spec = 0.06 + steel.x * 0.1; gloss = 14.0;
+    // pitted, blistered surface: rust is rough, paint blisters, bare steel smoother
+    vec3 dn = vec3(vnoise(su * 31.0) - 0.5, vnoise(su * 31.0 + 7.0) - 0.5, vnoise(su * 9.0 + 3.0) - 0.5);
+    n = normalize(n + dn * (0.12 + rustK * 0.25 + paint * 0.1));
+    spec = mix(0.02, 0.18, bare) + paint * 0.05; gloss = mix(8.0, 30.0, paint);
+    ao = 0.75 + 0.25 * smoothstep(0.0, 0.5, h);
+  } else if (mat == 24) { // shipping container: trapezoid-corrugated steel, faded semi-gloss paint, rust bleeding from the frame,
+    // drips down the panels, scraped bare metal, stencilled ID codes, mud low down. q = mesh space (m): x along, y up, z across
+    vec3 q = vLocal - 0.5;
+    float seed = vInfo * 91.7;
+    vec3 dqx = dFdx(q), dqy = dFdy(q), dwx = dFdx(wp), dwy = dFdy(wp);
+    vec3 ln = cross(dqx, dqy);
+    ln = dot(ln, ln) > 1e-20 ? normalize(ln) * sign(dot(cross(dwx, dwy), n) + 1e-9) : vec3(0.0, 1.0, 0.0);
+    vec3 aln = abs(ln);
+    bool top = aln.y > 0.6, end = !top && aln.x > aln.z;
+    vec2 su = top ? q.xz : end ? vec2(q.z * sign(ln.x), q.y) : vec2(q.x * -sign(ln.z), q.y);   // face coords, reading left to right from outside
+    float frame = top ? 0.0 : max(max(step(2.47, q.y), step(q.y, 0.15)), end ? step(1.1, abs(q.z)) : step(2.88, abs(q.x)));
+    float bars = step(3.035, q.x);                                            // locking bars on the doors
+    // corrugation: plateaus at the ribs, sloped flanks, flat valleys (pitch 0.3 m on the sides, 0.25 on the ends, shallow on the roof)
+    float pitch = top ? 0.25 : end ? 0.25 : 0.3, depth = top ? 0.012 : 0.035;
+    float cu = (top ? q.x : end ? q.z : q.x + 2.85) / pitch;
+    float d0 = abs(fract(cu + 0.5) - 0.5), e = 0.02;
+    float hc = 1.0 - smoothstep(0.1, 0.34, d0);
+    float slope = ((1.0 - smoothstep(0.1, 0.34, abs(fract(cu + e + 0.5) - 0.5))) - (1.0 - smoothstep(0.1, 0.34, abs(fract(cu - e + 0.5) - 0.5)))) / (2.0 * e * pitch) * depth;
+    float panel = (1.0 - frame) * (1.0 - bars);
+    // world direction of increasing cu, solved from the screen-space derivatives
+    float cdx = top ? dqx.x : end ? dqx.z : dqx.x, cdy = top ? dqy.x : end ? dqy.z : dqy.x;
+    vec2 odx = top ? dqx.xz : end ? vec2(dqx.z, dqx.y) : dqx.xy, ody = top ? dqy.xz : end ? vec2(dqy.z, dqy.y) : dqy.xy;
+    float other_dx = odx.y, other_dy = ody.y;
+    float det = cdx * other_dy - cdy * other_dx;
+    vec3 T = abs(det) > 1e-12 ? (dwx * other_dy - dwy * other_dx) / det : vec3(0.0);
+    float tl = length(T);
+    float camD = distance(uCamPos, wp);
+    float fadeB = (1.0 - smoothstep(30.0, 70.0, camD)) * panel;
+    if (tl > 1e-6) { T /= tl; n = normalize(n - T * slope * 0.5 * fadeB); }
+    // paint: per-container colour, sun-bleached and chalky higher up, mottled
+    float big = fbm2(su * 0.7 + seed), mid = vnoise(su * 4.0 + seed), fine = vnoise(su * 27.0);
+    vec3 paint = alb * (0.85 + 0.2 * mid + 0.06 * fine);
+    paint = mix(paint, paint * 1.15 + vec3(0.04), smoothstep(0.6, 2.6, q.y) * (0.2 + 0.3 * big) * (top ? 1.5 : 1.0));
+    paint *= 1.0 - (1.0 - hc) * 0.1 * panel;                                    // grime collects in the valleys
+    paint *= 0.78 + 0.3 * big;                                                  // patchy repaints and fading
+    float grime = top ? 0.0 : smoothstep(0.45, 0.85, vnoise(vec2(su.x * 3.5 + seed, su.y * 0.3))) * (0.4 + 0.6 * smoothstep(0.4, 2.4, q.y));
+    paint = mix(paint, paint * 0.55 + vec3(0.03, 0.025, 0.02), grime * 0.55);   // dirty run-off streaks down from the roof
+    // rust: patches seeded at the frame, corner castings, bottom rail and roof, plus drips running down from the top rail
+    float edgeK = frame * 0.35 + smoothstep(0.35, 0.0, q.y) * 0.25 + (top ? 0.18 : 0.0) + bars * 0.3;
+    float rustK = smoothstep(0.66, 0.8, big + (mid - 0.5) * 0.4 + edgeK);
+    float col = vnoise(vec2(su.x * 3.3 + seed * 2.0, 0.5));                      // which columns drip
+    float dripLen = 0.4 + 1.6 * vnoise(vec2(su.x * 5.0 + seed, 7.0));
+    float drip = top ? 0.0 : smoothstep(0.55, 0.75, col) * smoothstep(2.5 - dripLen, 2.45, q.y) * (0.5 + 0.5 * vnoise(vec2(su.x * 22.0, su.y * 1.5 + seed)));
+    drip *= mix(1.0, 1.6, 1.0 - hc);                                            // runs follow the valleys
+    vec3 rust = mix(vec3(0.2, 0.07, 0.03), vec3(0.5, 0.24, 0.09), vnoise(su * 7.0 + 3.0)) * (0.75 + 0.4 * fine);
+    // scrapes: thin near-horizontal gouges down to bare steel, mostly low on the sides where forklifts and other boxes rub
+    float scr = top ? 0.0 : smoothstep(0.985, 1.0, vnoise(vec2(su.x * 1.3 + seed, su.y * 55.0))) * smoothstep(0.55, 0.7, vnoise(su * 0.9 + seed + 4.0)) * (1.0 - smoothstep(0.8, 2.2, q.y));
+    vec3 steel = vec3(0.38, 0.38, 0.37) * (0.8 + 0.3 * fine);
+    vec3 c = paint;
+    // stencilled markings: owner code + serial at the top corner of each side and on the doors, a big faded logo on some
+    float mark = 0.0;
+    if (!top && panel > 0.5) {
+      mark = end ? stencil(su, vec2(-0.85, 2.12), 0.13, 11.0, seed) + stencil(su, vec2(-0.85, 1.9), 0.09, 8.0, seed + 1.0)
+                 : stencil(su, vec2(0.9, 2.12), 0.15, 11.0, seed) + stencil(su, vec2(0.9, 1.9), 0.1, 6.0, seed + 2.0);
+      if (!end && fract(seed * 0.37) > 0.45) mark = max(mark, 0.55 * stencil(su, vec2(-2.3, 0.75), 0.6, 6.0, seed + 5.0));
+      mark = min(mark, 1.0) * (1.0 - step(0.7, vnoise(su * 30.0 + seed)) * 0.8) * (0.75 + 0.25 * big);   // flaking letters
+    }
+    c = mix(c, vec3(0.78, 0.77, 0.72) * (0.85 + 0.15 * mid), mark);
+    c = mix(c, rust, max(rustK, min(drip, 1.0) * 0.85));
+    c = mix(c, steel, scr * 0.8);
+    c = mix(c, steel * (0.6 + 0.4 * mid), bars * (1.0 - rustK) * 0.7);      // galvanised bars
+    c = mix(c, vec3(0.19, 0.15, 0.1) * (0.8 + 0.3 * mid), smoothstep(0.55, 0.0, q.y) * smoothstep(0.35, 0.65, vnoise(su * 2.5 + seed)) * 0.8);   // mud splash
+    if (top) c = mix(c, vec3(0.1, 0.09, 0.07), smoothstep(0.5, 0.8, fbm2(su * 1.1 + seed + 9.0)) * 0.55);   // standing-water stains and leaf grime on the roof
+    if (ln.y < -0.6) c *= 0.4;                                                 // underside
+    alb = c;
+    // dents: broad low-frequency waviness in the panels, pitted rust
+    vec3 dn = vec3(vnoise(su * 1.3 + seed) - 0.5, vnoise(su * 1.3 + seed + 4.0) - 0.5, 0.0);
+    n = normalize(n + (dn.x * cross(n, vec3(0.0, 1.0, 0.0)) + dn.y * vec3(0.0, 0.3, 0.0)) * 0.03 * fadeB);
+    n = normalize(n + (vec3(vnoise(su * 37.0), vnoise(su * 37.0 + 5.0), vnoise(su * 37.0 + 9.0)) - 0.5) * rustK * 0.3);
+    float paintK = (1.0 - rustK) * (1.0 - scr);
+    spec = mix(0.02, 0.12, paintK) + scr * 0.25; gloss = mix(6.0, 26.0, paintK) + scr * 30.0;
+    ao = mix(0.82, 1.0, hc * panel + (1.0 - panel)) * (0.7 + 0.3 * smoothstep(0.0, 0.4, q.y));
   } else if (mat == 17) { // rock: mottled stone, strata, cracks, lichen & moss on the upward faces
     float n1 = fbm2(wp.xz * 0.9 + wp.y * 0.6), n2 = vnoise(wp.xy * 3.1 + wp.z * 1.7);
     alb *= 0.72 + 0.4 * n1 + 0.15 * n2;

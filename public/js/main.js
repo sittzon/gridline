@@ -177,7 +177,8 @@ function depotPads() {
 function seededRng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 // timed fire & smoke plumes: { x, y, z, t0, dur, k } — wrecks, collapsed buildings, a few already burning at round start
 let plumes = [];
-function addPlume(x, y, z, dur, k) { plumes.push({ x, y, z, t0: G.time, dur, k }); if (plumes.length > 24) plumes.shift(); }
+// veh: the wreck it burns in - when the wreck is cleared away (or the vehicle respawns) the fire goes out
+function addPlume(x, y, z, dur, k, veh = -1) { plumes.push({ x, y, z, t0: G.time, dur, k, veh }); if (plumes.length > 24) plumes.shift(); }
 function battleScars() {
   const rnd = seededRng((G.seed || 1) * 7919 + 13), F = map.flags;
   const onLand = (x, z) => Math.abs(x) < 190 && Math.abs(z) < 190 && map.heightAt(x, z) > 0.4;
@@ -202,20 +203,28 @@ function battleScars() {
       for (const sd of [-1, 1]) renderer.splat(x + rx * w * sd, z + rz * w * sd, w > 1 ? 0.3 : 0.16, 1.7, Math.PI - h, 0.5, 0, 0);
     }
   }
-  // fires burning out of sight: smoke columns over the battlefield
+  // fires already burning when the round starts, always in something: a burnt-out car, a rubble heap or a ruin;
+  // each burns out at its own time
   plumes = [];
-  for (let tries = 0, made = 0; made < 3 && tries < 200; tries++) {
-    const x = (rnd() - 0.5) * 360, z = (rnd() - 0.5) * 360;
-    if (!onLand(x, z) || F.some((f) => Math.hypot(f.x - x, f.z - z) < 40)) continue;
-    // already burning when the round starts; each burns out at its own time
+  const fuel = [];
+  for (const p of map.props) if (p.t === 'car_wreck' || p.t === 'rubble') fuel.push([p.x, p.y + (p.t === 'car_wreck' ? 0.7 : 0.3), p.z, p.t === 'car_wreck' ? 0.8 : 0.6]);
+  for (const b of map.buildings) if (b.cond === 2) fuel.push([(b.x0 + b.x1) / 2, b.y0 + 0.2, (b.z0 + b.z1) / 2, 0.75]);
+  for (let tries = 0, made = 0; made < 3 && fuel.length && tries < 60; tries++) {
+    const [x, y, z, k] = fuel.splice(Math.floor(rnd() * fuel.length), 1)[0];
+    if (!onLand(x, z)) continue;
     const dur = 40 + rnd() * 80;
-    plumes.push({ x, z, y: map.heightAt(x, z), t0: G.time - rnd() * dur * 0.5, dur, k: 0.7 + rnd() * 0.5 });
+    plumes.push({ x, z, y, t0: G.time - rnd() * dur * 0.5, dur, k: k + rnd() * 0.3 });
     made++;
   }
 }
 function battleAmbience(eye, dt) {
   for (let i = plumes.length - 1; i >= 0; i--) {
-    const s = plumes[i], age = G.time - s.t0;
+    const s = plumes[i];
+    if (s.veh >= 0) {   // burning wreck gone: no fire left to burn (smoke clears over the usual ~20 s)
+      const rv = G.vehicles.get(s.veh);
+      if (!rv || rv.alive || Math.hypot(rv.x - s.x, rv.z - s.z) > 4) { s.dur = Math.min(s.dur, G.time - s.t0); s.veh = -1; }
+    }
+    const age = G.time - s.t0;
     // fire ramps up over ~3 s, burns, dies down over the last 40% of its life; smoke lingers ~20 s after
     const fire = age < 3 ? age / 3 : 1 - clamp((age - s.dur * 0.6) / (s.dur * 0.4), 0, 1);
     const smoke = age < s.dur ? 1 : 1 - clamp((age - s.dur) / 20, 0, 1);
@@ -412,25 +421,11 @@ function updateToppling(dt) {
 // ---- vehicles flatten signposts: a sign hit by a moving vehicle falls over in the direction it was struck ----
 let signs = null;
 const signsFalling = new Set();
-let fences = null;
 function knockSigns(dt) {
-  if (!signs) { signs = map.props.filter((p) => p.t === 'sign'); fences = map.props.filter((p) => p.t === 'fence'); }
-  let smashed = false;
+  if (!signs) signs = map.props.filter((p) => p.t === 'sign');
   for (const rv of G.vehicles.values()) {
     if (!rv.alive || (rv.speed || 0) < 1.5 || VDEF[rv.type].ground !== true) continue;
     const D = VDEF[rv.type], fx = -Math.sin(rv.yaw), fz = -Math.cos(rv.yaw);
-    // fences: a vehicle hull touching the 3 m section (thin along local x, long along local z) smashes it to planks
-    for (const fe of fences) {
-      if (fe.broken || Math.abs(fe.x - rv.x) > 6 || Math.abs(fe.z - rv.z) > 6) continue;
-      const c = Math.cos(fe.yaw), sn = Math.sin(fe.yaw);
-      const hit = D.circles.some((oz) => {
-        const dx = rv.x + fx * oz - fe.x, dz = rv.z + fz * oz - fe.z, lx = dx * c - dz * sn, lz = dx * sn + dz * c;
-        return Math.hypot(lx - clamp(lx, -0.1, 0.1), lz - clamp(lz, -1.55, 1.55)) < D.radius;
-      });
-      if (!hit) continue;
-      fe.broken = true; smashed = true;
-      smashFence(fe, rv.vx ?? fx * rv.speed, rv.vz ?? fz * rv.speed);
-    }
     for (const sg of signs) {
       if (sg.fallYaw !== undefined || Math.abs(sg.x - rv.x) > 6 || Math.abs(sg.z - rv.z) > 6) continue;
       if (!D.circles.some((oz) => Math.hypot(sg.x - (rv.x + fx * oz), sg.z - (rv.z + fz * oz)) < D.radius + 0.2)) continue;
@@ -440,7 +435,6 @@ function knockSigns(dt) {
       fx_impactSign(sg);
     }
   }
-  if (smashed) renderer.refreshProps();
   if (!signsFalling.size) return;
   for (const sg of signsFalling) {
     sg.fallV += dt * 9 * Math.cos(sg.tilt);   // gravity pulls harder the further it leans
@@ -448,6 +442,14 @@ function knockSigns(dt) {
     if (sg.tilt <= -Math.PI / 2 + 0.06) { sg.tilt = -Math.PI / 2 + 0.06; signsFalling.delete(sg); fx.impact(sg.x - Math.sin(sg.fallYaw) * 1.6, sg.y + 0.1, sg.z - Math.cos(sg.fallYaw) * 1.6, 0, 1, 0, 2, [0.4, 0.35, 0.28]); }
   }
   renderer.refreshProps();
+}
+// fence destroyed (by a vehicle driving through): the nearest moving vehicle sets which way the planks fly
+function fenceSmashed(b, v = null) {
+  const fe = map.props.find((p) => p.t === 'fence' && p.boxId === b.id);
+  if (!fe) return;
+  if (!v) { let bd = 9; for (const rv of G.vehicles.values()) { const d = Math.hypot(rv.x - fe.x, rv.z - fe.z); if (d < bd) { bd = d; v = rv; } } }
+  const vx = v ? (v.vx || -Math.sin(v.yaw) * 6) : 0, vz = v ? (v.vz || -Math.cos(v.yaw) * 6) : 0;
+  smashFence(fe, vx, vz);   // the prop itself disappears with its box (visibility), and comes back when the round resets
 }
 // a smashed fence section: rails and posts fly off as planks in the direction the vehicle was going
 function smashFence(fe, vx, vz) {
@@ -541,6 +543,50 @@ function buildExtraStatic() {
     });
   }
   // (telephone wires are drawn per frame so they can sway: see drawWires)
+  // staircases: the step colliders are solid blocks; what's drawn is a joinery staircase over them - oak treads with
+  // a nosing, recessed painted risers, a panelled side under the flight, a sloped stringer, handrail on balusters
+  // and a newel post
+  for (const b of map.buildings) {
+    const st = b.stair; if (!st) continue;
+    const W = (u, v) => (st.along === 'x' ? [u, v] : [v, u]);
+    const box3 = (u0, u1, y0, y1, v0, v1, col, mat) => { const [xa, za] = W(Math.min(u0, u1), Math.min(v0, v1)), [xb, zb] = W(Math.max(u0, u1), Math.max(v0, v1)); add((xa + xb) / 2, (y0 + y1) / 2, (za + zb) / 2, xb - xa, y1 - y0, zb - za, col, mat); };
+    const vo = st.vOpen, vw = st.vWall, inward = Math.sign(vo - vw), oak = [0.38, 0.26, 0.15], paint = [0.78, 0.75, 0.68], dark = [0.3, 0.21, 0.13];
+    const uAt = (k) => st.s0 + st.up * k * st.run, topAt = (k) => st.y + st.rise * (k + 1);
+    // each step is its own destructible collider: a blown-out step takes its tread, riser, side panel, stringer and
+    // handrail piece and baluster with it; neighbours get an end board so the flight never shows a hollow inside
+    const alive = (k) => k >= 0 && k < st.steps && (!b.stairIds || G.visAlive[b.stairIds[k]]);
+    const pitch = Math.atan2(st.rise, st.run), seg = Math.hypot(st.run, st.rise) + 0.02;
+    const [dx, dz] = W(st.up, 0), yaw = Math.atan2(-dx, -dz);
+    const sloped = (k, v, yOff, sy, sz, col) => {   // a piece of the line through the nosings, over step k
+      const um = uAt(k) + st.up * st.run / 2, [x, z] = W(um, v), a2 = new Float32Array(BOX_STRIDE);
+      mat4.compose(m, x, st.y + st.rise + (k + 0.5) * st.rise + yOff, z, yaw, pitch, 0, sz, sy, seg);
+      a2.set(m); a2.set([...col, MAT.TIMBER], 16); extraStatic.push(a2);
+    };
+    for (let k = 0; k < st.steps; k++) {
+      if (!alive(k)) continue;
+      box3(uAt(k) - st.up * 0.035, uAt(k + 1), topAt(k) - 0.05, topAt(k) + 0.005, vw + inward * 0.02, vo, oak, MAT.TIMBER);              // tread with nosing
+      box3(uAt(k) + st.up * 0.015, uAt(k) + st.up * 0.04, alive(k - 1) ? topAt(k - 1) : st.y, topAt(k) - 0.05, vw + inward * 0.03, vo - inward * 0.02, paint, MAT.TIMBER);   // riser
+      if (k < st.steps - 1 && !alive(k + 1)) box3(uAt(k + 1) - st.up * 0.03, uAt(k + 1), st.y, topAt(k) - 0.05, vw + inward * 0.03, vo - inward * 0.02, dark, MAT.TIMBER);   // exposed back board
+      box3(uAt(k), uAt(k + 1), st.y, topAt(k) - 0.05, vo - inward * 0.035, vo + inward * 0.005, paint, MAT.TIMBER);   // panelled side
+      box3(uAt(k) + st.up * 0.06, uAt(k + 1) - st.up * 0.06, st.y + 0.12, topAt(k) - 0.16, vo + inward * 0.004, vo + inward * 0.018, [0.68, 0.65, 0.58], MAT.TIMBER);   // raised panel
+      sloped(k, vo + inward * 0.01, -0.02, 0.26, 0.05, dark);   // stringer
+      sloped(k, vo - inward * 0.05, 0.9, 0.07, 0.09, oak);      // handrail
+      const u = uAt(k) + st.up * st.run * 0.5, yt = st.y + st.rise + (k + 0.5) * st.rise + 0.86;   // baluster
+      box3(u - 0.02, u + 0.02, topAt(k), yt, vo - inward * 0.07, vo - inward * 0.03, paint, MAT.TIMBER);
+    }
+    if (alive(0)) box3(uAt(0) - st.up * 0.12, uAt(0) - st.up * 0.02, st.y, st.y + st.rise + 1.05, vo - inward * 0.11, vo + inward * 0.0, dark, MAT.TIMBER);   // newel post
+  }
+  // window frames in glazed (kept-up) houses: casing all round plus a cross bar; they stay when the pane is shot out
+  for (const b of map.boxes) {
+    if (b.kind !== KIND.GLASS || (b.sillId >= 0 && !G.visAlive[b.sillId])) continue;
+    const cx = (b.min[0] + b.max[0]) / 2, cy = (b.min[1] + b.max[1]) / 2, cz = (b.min[2] + b.max[2]) / 2;
+    const along = b.frameAxis === 'x', L = along ? b.max[0] - b.min[0] : b.max[2] - b.min[2], H = b.max[1] - b.min[1], T = 0.07, D = 0.16;
+    const col = [0.82, 0.8, 0.74];
+    const bar = (ox, oy, lx, ly) => add(cx + (along ? ox : 0), cy + oy, cz + (along ? 0 : ox), along ? lx : D, ly, along ? D : lx, col, MAT.TIMBER);
+    bar(0, H / 2 - T / 2, L, T); bar(0, -H / 2 + T / 2, L, T);          // head & sill
+    bar(-L / 2 + T / 2, 0, T, H); bar(L / 2 - T / 2, 0, T, H);          // jambs
+    bar(0, 0, T * 0.8, H); bar(0, H * 0.08, L, T * 0.8);                // mullion & transom
+  }
   // ammo crates: lid seam, latches, carry handles, stencil band, and a small case stacked on top
   for (const a of map.ammo) {
     const b = map.boxes[a.boxId], sx = b.max[0] - b.min[0], sz = b.max[2] - b.min[2], top = b.max[1];
@@ -871,6 +917,8 @@ function processEvents(renderTick) {
           fx.impact(bx, b.min[1] + 0.5, bz, 0, 1, 0, 2, [0.3, 0.22, 0.14]);
           continue;
         }
+        if (b.kind === KIND.GLASS) { fx.glassShatter(b); audio.glass([bx, (b.min[1] + b.max[1]) / 2, bz]); continue; }   // a pane bursts
+        if (b.kind === KIND.FENCE) { fenceSmashed(b); G.staticDirty = true; continue; }                                 // driven through
         if (e.fell && e.fell.has(id)) { fx.fallBlock(b, G.lastBlast); continue; } // lost support: drops intact, breaks on landing
         fx.destroyBlock(b);
         cx += bx; cy += b.min[1]; cz += bz; n++;
@@ -881,7 +929,10 @@ function processEvents(renderTick) {
         let fx_ = 0, fz = 0, fy = Infinity;
         for (const id of e.fell) { const b = map.boxes[id]; fx_ += (b.min[0] + b.max[0]) / 2; fz += (b.min[2] + b.max[2]) / 2; fy = Math.min(fy, b.min[1]); }
         fx_ /= e.fell.size; fz /= e.fell.size;
-        addPlume(fx_, Math.max(map.heightAt(fx_, fz), fy - 3.5) + 0.2, fz, 40 + Math.random() * 40, 0.75);
+        const gy = Math.max(map.heightAt(fx_, fz), fy - 3.5);
+        map.props.push({ t: 'rubble', x: fx_, y: gy, z: fz, yaw: Math.random() * 6.28, s: 1.2 + Math.random() * 0.4, boxId: -1, support: -1 });   // what's burning
+        renderer.refreshProps();
+        addPlume(fx_, gy + 0.3, fz, 40 + Math.random() * 40, 0.75);
       }
       G.staticDirty = true;
     } else if (e.type === E.VDESTROY) {
@@ -889,7 +940,7 @@ function processEvents(renderTick) {
       if (rv) {
         rv.destroyedAt = G.time;
         if (rv.type === VT.HELI) rv.plumeOnLanding = true;   // shot down: it burns where it comes down, not where it was hit
-        else addPlume(rv.x, rv.y + 1.2, rv.z, 70 + Math.random() * 40, rv.type === VT.JEEP ? 0.8 : 1.1);
+        else addPlume(rv.x, rv.y + 1.2, rv.z, 70 + Math.random() * 40, rv.type === VT.JEEP ? 0.8 : 1.1, e.vid);
       }
     } else if (e.type === E.THROW) {
       const rp = G.remote.get(e.id);
@@ -939,6 +990,7 @@ function onLocalCrush(ids, v) {
     if (!G.visAlive[id]) continue;
     const b = map.boxes[id];
     G.visAlive[id] = 0;
+    if (b.kind === KIND.FENCE) { fenceSmashed(b, v); G.staticDirty = true; continue; }
     if (b.kind === KIND.TRUNK) {
       if (!renderer.fellTree(id, v.yaw + Math.PI, false, 1.1)) G.staticDirty = true;
       fx.impact((b.min[0] + b.max[0]) / 2, b.min[1] + 0.5, (b.min[2] + b.max[2]) / 2, 0, 1, 0, 2, [0.3, 0.22, 0.14]);
@@ -973,7 +1025,7 @@ function onLocalVehicleFire(ev, inp) {
 const decals = { data: new Float32Array(DECAL_MAX * 12), box: new Int32Array(DECAL_MAX).fill(-1), n: 0, next: 0, dirty: false };
 // colliders whose box isn't what's drawn (trees, poles, bags, prop meshes, bridge decks): a decal on one would float in
 // the air beside the visible object
-const DECAL_SKIP = new Set([KIND.TRUNK, KIND.POLE, KIND.SANDBAG, KIND.PROP, KIND.BRIDGE]);
+const DECAL_SKIP = new Set([KIND.TRUNK, KIND.POLE, KIND.SANDBAG, KIND.PROP, KIND.BRIDGE, KIND.GLASS]);
 function addDecal(x, y, z, nx, ny, nz, size, kind, boxId) {
   const i = decals.next, o = i * 12;
   decals.data.set([x, y, z, size, nx, ny, nz, kind, Math.random(), 1, 0, 0], o);
@@ -1653,7 +1705,7 @@ function writeVehicles(dt, night, lights) {
     if (!rv.alive && rv.plumeOnLanding) {   // a downed helicopter: fire and smoke trail while it falls, then a plume where it lands
       const g = map.groundAt(rv.x, rv.z, rv.y + 0.5);
       if (rv.y - g > 0.4) { if (dist < 300) { fx.fire(rv.x, rv.y + 1.2, rv.z, 0.7, dt, dist < 120); fx.damageSmoke(rv.x, rv.y + 1.6, rv.z, 1); } }
-      else { rv.plumeOnLanding = false; addPlume(rv.x, rv.y + 0.8, rv.z, 70 + Math.random() * 40, 1.1); }
+      else { rv.plumeOnLanding = false; addPlume(rv.x, rv.y + 0.8, rv.z, 70 + Math.random() * 40, 1.1, rv.id); }
     }
     if (!rv.alive) continue;   // wreck fires are timed plumes (see battleAmbience)
     { const hpK = rv.hp !== undefined ? 1 - rv.hp : 0;   // hp arrives as 0..1; damaged but not burning: dark smoke from the engine
@@ -1725,7 +1777,10 @@ function writeVehicles(dt, night, lights) {
       if (alt < 20 && nb < 4) {
         const k = 1 - alt / 20;
         benders.set([rv.x, rv.z, 12, k * 1.6], nb * 4); nb++;
-        if (dist < 140 && Math.random() < dt * 25 * k) fx.downwash(rv.x, g, rv.z, k);
+        if (dist < 160) {   // much more of it the lower it hovers: ~10 puffs/s at 20 m up to ~120/s skimming the ground
+          const water = map.heightAt(rv.x, rv.z) < WATER_LEVEL;
+          for (let n = dt * (10 + 110 * k * k); n > 0; n--) if (n >= 1 || Math.random() < n) fx.downwash(rv.x, g, rv.z, k, water, G.env.wet);
+        }
       }
     }
   }

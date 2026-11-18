@@ -351,3 +351,24 @@ test('bridge railings stop a soldier walking off the side', async () => {
     assert.ok(s.y > d.max[1] - 0.3, `stays on the deck walking ${side < 0 ? 'left' : 'right'} (y ${s.y.toFixed(2)} vs deck ${d.max[1].toFixed(2)})`);
   }
 });
+
+test('driving through a fence smashes it and slows the vehicle; soldiers and bullets ignore fences', async () => {
+  const { createVehicle, stepVehicle, VT } = await import('../shared/vehicles.js');
+  const { KIND } = await import('../shared/map.js');
+  const m = createMap(1337);
+  const fid = m.vehOnly[0], b = m.boxes[fid];
+  assert.equal(b.kind, KIND.FENCE);
+  const cx = (b.min[0] + b.max[0]) / 2, cz = (b.min[2] + b.max[2]) / 2;
+  assert.equal(m.queryBoxes(cx - 0.2, b.min[1], cz - 0.2, cx + 0.2, b.max[1], cz + 0.2, []).some((o) => o.id === fid), false, 'not in the spatial hash');
+  // a jeep driving straight at it from 8 m out at speed
+  const v = createVehicle(0, VT.JEEP, 0, cx + 8, m.heightAt(cx + 8, cz), cz, Math.PI / 2);
+  v.vx = -15; v.vz = 0;
+  let crushed = false, before = 0, after = 0;
+  for (let i = 0; i < 90 && !crushed; i++) {
+    before = Math.hypot(v.vx, v.vz);
+    const ev = stepVehicle(v, { buttons: 0, mx: 0, mz: 1, yaw: 0, pitch: 0 }, m, 1 / 60, { wet: 0 });
+    if (ev.crush.includes(fid)) { crushed = true; after = Math.hypot(v.vx, v.vz); }
+  }
+  assert.ok(crushed, 'the jeep smashes the fence');
+  assert.ok(after < before * 0.9, `and loses speed doing it (${before.toFixed(1)} -> ${after.toFixed(1)} m/s)`);
+});

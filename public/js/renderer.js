@@ -7,7 +7,7 @@ import { MAP_SIZE, MAP_RES, KIND, bagWallPoint } from '/shared/map.js';
 
 export const BOX_STRIDE = 20;
 export const PART_STRIDE = 16;
-export const MAT = { PLASTER: 0, ROOF: 1, WOOD: 2, SANDBAG: 3, CLOTH: 4, METAL: 5, SKIN: 6, EMISSIVE: 7, CONCRETE: 8, ARMOR: 9, GLASS: 10, WRECK: 11, CAMO: 12, RUBBER: 13, GEAR: 14, AMMO: 15, FLOOR: 16, ROCK: 17, TIMBER: 18, BURNT: 19, WATER: 20, STONE: 21, BOOKS: 22 };
+export const MAT = { PLASTER: 0, ROOF: 1, WOOD: 2, SANDBAG: 3, CLOTH: 4, METAL: 5, SKIN: 6, EMISSIVE: 7, CONCRETE: 8, ARMOR: 9, GLASS: 10, WRECK: 11, CAMO: 12, RUBBER: 13, GEAR: 14, AMMO: 15, FLOOR: 16, ROCK: 17, TIMBER: 18, BURNT: 19, WATER: 20, STONE: 21, BOOKS: 22, WINDOW: 23, CONTAINER: 24 };
 // Instanced primitive shapes. All fit the unit cube centred on the origin; round shapes run along local Z.
 // Instance matrices may carry a taper in M[3] / M[7] (x / y cross-section scale lost toward the +Z end).
 export const SHAPE = { BOX: 0, CYL: 1, SPH: 2, CAP: 3, DOME: 4 };
@@ -20,9 +20,9 @@ const GRASS_TILE = 16;
 // how each prop mesh is shaded: colour (or a few variants picked per instance), material, extra meshes drawn with it
 const PROP_LOOK = {
   barrel: { cols: [[0.22, 0.27, 0.16], [0.36, 0.13, 0.08], [0.13, 0.2, 0.3], [0.3, 0.28, 0.24]], mat: 5 },
-  car_wreck: { cols: [[0.32, 0.3, 0.27], [0.28, 0.16, 0.12], [0.2, 0.26, 0.3]], mat: 19 },   // original paint, mostly burnt off
+  car_wreck: { cols: [[0.42, 0.4, 0.36], [0.4, 0.14, 0.1], [0.18, 0.28, 0.36], [0.26, 0.32, 0.2]], mat: 19 },   // original paint colour (only a ragged band survives)
   hedgehog: { cols: [[0.26, 0.15, 0.09]], mat: 5 },
-  container: { cols: [[0.42, 0.13, 0.08], [0.12, 0.24, 0.34], [0.2, 0.3, 0.18], [0.45, 0.34, 0.15]], mat: 5 },
+  container: { cols: [[0.42, 0.13, 0.08], [0.1, 0.24, 0.36], [0.17, 0.29, 0.19], [0.44, 0.33, 0.11], [0.46, 0.19, 0.07], [0.4, 0.4, 0.38]], mat: 24 },   // oxide red, blue, green, mustard, orange, grey
   hay: { cols: [[0.6, 0.49, 0.25]], mat: 4 },
   well: { cols: [[0.46, 0.43, 0.38]], mat: 21, with: [['well_wood', [0.3, 0.22, 0.14], 18], ['well_water', [0.03, 0.045, 0.045], 20]] },
   rock_a: { cols: [[0.42, 0.41, 0.38]], mat: 17 }, rock_b: { cols: [[0.4, 0.38, 0.35]], mat: 17 }, rock_c: { cols: [[0.44, 0.42, 0.39]], mat: 17 },
@@ -462,11 +462,12 @@ export class Renderer {
     this.vmShapes = shapeBufs.map((_, k) => mkBoxVAO(k === 0 ? 256 : k < SHAPE_COUNT ? 160 : 8, k));
     { const g = pillowGeometry(); shapeBufs.push({ vb: buf(g.verts), ib: buf(g.idx, gl.ELEMENT_ARRAY_BUFFER), count: g.idx.length, stride: 24 }); }
     this.staticBags = mkBoxVAO(4000, shapeBufs.length - 1);   // sandbag walls as individual bags (rebuilt in updateStatic)
+    this.glassSet = mkBoxVAO(Math.max(8, map.boxes.filter((b) => b.kind === KIND.GLASS).length + 4));   // window panes: blended pass
     // world props: one static instance list per mesh (rebuilt in updateStatic, so destroyed props disappear)
     this.propSets = {};
     const propCount = {};
     for (const p of this.map.props || []) for (const name of [p.t, ...((PROP_LOOK[p.t] && PROP_LOOK[p.t].with) || []).map((w) => w[0])]) propCount[name] = (propCount[name] || 0) + 1;
-    for (const [name, n] of Object.entries(propCount)) if (MESH[name] !== undefined) this.propSets[name] = { ...mkBoxVAO(n + 4, MESH[name]), data: new Float32Array((n + 4) * BOX_STRIDE) };
+    for (const [name, n] of Object.entries(propCount)) if (MESH[name] !== undefined) this.propSets[name] = { ...mkBoxVAO(n + 24, MESH[name]), data: new Float32Array((n + 24) * BOX_STRIDE) };   // headroom: collapses add rubble
 
     // Foliage: 4 types, per-frame culled instance buffers
     const lists = [[], [], [], []];
@@ -716,8 +717,11 @@ export class Renderer {
     const m = mat4.create();
     const bags = this.bagData || (this.bagData = new Float32Array(this.staticBags.capacity * BOX_STRIDE));
     let nb = 0;
+    const glass = this.glassData || (this.glassData = new Float32Array(this.glassSet.capacity * BOX_STRIDE));
+    let ng = 0;
     for (const b of map.boxes) {
-      if (b.kind === KIND.TRUNK || b.kind === KIND.POLE || b.kind === KIND.PROP || (b.kind === KIND.BRIDGE && !b.pier) || !visible[b.id]) continue;   // trees, lamps, poles, props, bridge decks: drawn elsewhere
+      if (b.kind === KIND.GLASS) { if (visible[b.id] && ng < this.glassSet.capacity) { mat4.compose(m, (b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2, 0, 0, 0, b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]); glass.set(m, ng * BOX_STRIDE); glass.set([0.55, 0.62, 0.6, MAT.WINDOW], ng * BOX_STRIDE + 16); ng++; } continue; }
+      if (b.stair || b.kind === KIND.TRUNK || b.kind === KIND.POLE || b.kind === KIND.PROP || b.kind === KIND.FENCE || (b.kind === KIND.BRIDGE && !b.pier) || !visible[b.id]) continue;   // trees, lamps, poles, props, bridge decks: drawn elsewhere
       if (b.kind === KIND.SANDBAG && this.q.bags !== 0) { nb = this.writeBags(b, bags, nb, m); continue; }   // low preset: plain boxes
       const sx = b.max[0] - b.min[0], sy = b.max[1] - b.min[1], sz = b.max[2] - b.min[2];
       mat4.compose(m, (b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2, 0, 0, 0, sx, sy, sz);
@@ -739,6 +743,7 @@ export class Renderer {
     for (const e of extra) { if (n >= this.staticBoxes.capacity) break; data.set(e, n * BOX_STRIDE); n++; }
     const gl = this.gl;
     this.uploadInstances(this.staticBags, bags, nb);
+    this.uploadInstances(this.glassSet, glass, ng);
     this.writeProps(visible);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.staticBoxes.ib);
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, data, 0, n * BOX_STRIDE);
@@ -768,6 +773,7 @@ export class Renderer {
         const set = this.propSets[name]; if (!set || set.n >= set.capacity) return;
         const o = set.n * BOX_STRIDE; set.data.set(m, o);
         const k = 0.85 + h * 0.3;
+        if (mat === 24) set.data[o + 11] = h;   // per-instance seed for the container's markings (vInfo)
         set.data[o + 16] = col[0] * k; set.data[o + 17] = col[1] * k; set.data[o + 18] = col[2] * k; set.data[o + 19] = mat; set.n++;
       };
       write(p.t, look.cols[Math.floor(h * look.cols.length)], look.mat);
@@ -1273,6 +1279,13 @@ export class Renderer {
     P.water.i('uHeight', 1).f('uMapSize', MAP_SIZE).f('uHeightRes', MAP_RES);
     gl.bindVertexArray(this.water.vao); gl.drawArrays(gl.TRIANGLES, 0, this.water.count);
 
+    // window glass: see-through, premultiplied blend, no depth writes
+    if (this.glassSet.count) {
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.disable(gl.CULL_FACE);
+      P.box.use(); this.setCommon(P.box, this.viewProj);
+      this.drawBoxes(P.box, this.glassSet);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    }
     this.gpu.mark('particles');
     if (f.parts.count) {
       const pc = Math.min(f.parts.count, this.parts.capacity);
