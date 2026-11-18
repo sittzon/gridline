@@ -409,7 +409,7 @@ export class Hud {
 
   // ------- deploy screen -------
   // release the mouse so the spawn map can be clicked (the deploy button re-captures it)
-  showDeploy(on) { this.el.deploy.hidden = !on; if (on) $('#deathCard').hidden = true; if (on && document.pointerLockElement) document.exitPointerLock?.(); }
+  showDeploy(on) { this.el.deploy.hidden = !on; if (on) $('#deathCard').hidden = true; }   // the mouse stays captured: main.js shows the game's pointer
   // markers projected over the live overhead view of the battlefield (main.js frames it with overheadCam)
   drawDeploy(g, renderer) {
     const cv = this.el.deployMap, ctx = this.deployCtx;

@@ -667,33 +667,77 @@ def dome(name, body, dom, lm, off, cut_front, cut_side, cut_back, thick, mat, fl
     ob['dome'] = (cx, cy, eq, rx, ry, rz)
     return set_material(ob, mat)
 
-def make_boots(cls, body, dom, LM):
-    """each boot: convex hull around foot + ankle (no toes), voxel remeshed, inflated, flat sole with a heel lip"""
+def make_boots(cls, body, dom, LM, M):
+    """combat boots: the foot's own convex shape (toes smoothed away) welded to a lofted shaft round the ankle and
+    calf, voxel-remeshed into one clean shell, plus a separate rubber sole with a raised heel. Returns [boots, soles]."""
     me = bpy.data.meshes.new(cls + '_boots'); bm = bmesh.new()
+    soles = bpy.data.meshes.new(cls + '_soles'); sbm = bmesh.new()
+    co = [v.co for v in body.data.vertices]
     for side in ('l', 'r'):
-        pts = [v.co.copy() for v, (bn, t) in zip(body.data.vertices, dom)
-               if bn in (f'foot_{side}', f'ball_{side}') or (bn == f'calf_{side}' and v.co.z < LM['boot'] + 0.03)]
+        foot = [co[i].copy() for i, (bn, t) in enumerate(dom) if bn in (f'foot_{side}', f'ball_{side}')]
         sub = bmesh.new()
-        for p in pts: sub.verts.new(p)
+        for p in foot: sub.verts.new(p)
         bmesh.ops.convex_hull(sub, input=sub.verts)
-        sub.verts.ensure_lookup_table()
+        # shaft: rings around the lower leg from the ankle to the boot top, a little looser toward the top
+        calf = [co[i] for i, (bn, t) in enumerate(dom) if bn == f'calf_{side}']
+        ank = min(p.z for p in foot) + 0.06
+        z0, z1, S = ank, LM['boot'] + 0.02, 18
+        rings = []
+        for k in range(6):
+            z = z0 + (z1 - z0) * k / 5
+            pts = [p for p in calf if abs(p.z - z) < 0.02] or [p for p in foot if abs(p.z - z) < 0.03] or [p for p in calf if abs(p.z - z) < 0.06]
+            if not pts: continue
+            cx = sum(p.x for p in pts) / len(pts); cy = sum(p.y for p in pts) / len(pts)
+            r = [0.0] * S
+            for p in pts:
+                a_ = math.atan2(p.y - cy, p.x - cx); i_ = int(((a_ + math.pi) / (2 * math.pi)) * S) % S
+                r[i_] = max(r[i_], math.hypot(p.x - cx, p.y - cy))
+            for _ in range(3): r = [max(r[i], (r[i - 1] + r[(i + 1) % S]) * 0.5) for i in range(S)]
+            rings.append([sub.verts.new((cx + math.cos(-math.pi + (i + 0.5) * 2 * math.pi / S) * (r[i] + 0.012 + 0.008 * k / 5),
+                                         cy + math.sin(-math.pi + (i + 0.5) * 2 * math.pi / S) * (r[i] + 0.012 + 0.008 * k / 5), z)) for i in range(S)])
+        for k in range(len(rings) - 1):
+            for i in range(S): sub.faces.new((rings[k][i], rings[k][(i + 1) % S], rings[k + 1][(i + 1) % S], rings[k + 1][i]))
+        if len(rings) >= 2:   # closed ends: the voxel remesher needs a solid
+            sub.faces.new(list(reversed(rings[0]))); sub.faces.new(rings[-1])
         tmp = bpy.data.meshes.new('tmp'); sub.to_mesh(tmp); sub.free()
         bm.from_mesh(tmp); bpy.data.meshes.remove(tmp)
+        # sole: the foot's footprint, grown a little, 2.5 cm thick, with a 1 cm higher heel block at the back
+        fx = [p.x for p in foot]; fy = [p.y for p in foot]
+        x0, x1, ya, yb = min(fx) - 0.008, max(fx) + 0.008, min(fy) - 0.012, max(fy) + 0.01
+        cxs = (x0 + x1) / 2
+        outline = []
+        for i in range(20):   # rounded toe and heel: a stadium shape along y
+            u = i / 19
+            yy = ya + (yb - ya) * u
+            w = (x1 - x0) / 2 * (0.78 + 0.22 * math.sin(math.pi * min(1.0, u * 1.25)))   # narrower at the heel
+            outline.append((cxs - w, yy)); outline.insert(0, (cxs + w, yy))
+        top = 0.025
+        vb = [sbm.verts.new((x, y, 0.0)) for x, y in outline]
+        vt = [sbm.verts.new((x, y, top + (0.012 if y > ya + (yb - ya) * 0.72 else 0.0))) for x, y in outline]
+        n = len(outline)
+        sbm.faces.new(vt); sbm.faces.new(list(reversed(vb)))
+        for i in range(n): sbm.faces.new((vb[i], vb[(i + 1) % n], vt[(i + 1) % n], vt[i]))
     bm.to_mesh(me); bm.free()
+    sbm.to_mesh(soles); sbm.free()
     ob = bpy.data.objects.new(cls + '_boots', me); link(ob)
-    r = ob.modifiers.new('remesh', 'REMESH'); r.mode = 'VOXEL'; r.voxel_size = 0.007
-    d = ob.modifiers.new('disp', 'DISPLACE'); d.strength = 0.012; d.mid_level = 0.0
-    sm = ob.modifiers.new('smooth', 'SMOOTH'); sm.iterations = 4; sm.factor = 0.6
+    r = ob.modifiers.new('remesh', 'REMESH'); r.mode = 'VOXEL'; r.voxel_size = 0.006
+    sm = ob.modifiers.new('smooth', 'SMOOTH'); sm.iterations = 6; sm.factor = 0.7
+    d = ob.modifiers.new('disp', 'DISPLACE'); d.strength = 0.006; d.mid_level = 0.0
     apply_mods(ob, keep_armature=False)
     bm = bmesh.new(); bm.from_mesh(ob.data)
-    for v in bm.verts:
-        if v.co.z < 0.02: v.co.z = 0.0 if v.co.z < 0.012 else v.co.z
+    for v in bm.verts:   # flatten the underside onto the sole (the foot's hull lifts at the toes)
+        if v.co.z < 0.06: v.co.z = 0.02 + (v.co.z - 0.0) * 0.3 if v.co.z > 0.02 else 0.02
     bm.to_mesh(ob.data); bm.free()
-    dc = ob.modifiers.new('dec', 'DECIMATE'); dc.ratio = 0.45
+    dc = ob.modifiers.new('dec', 'DECIMATE'); dc.ratio = 0.5
     apply_mods(ob, keep_armature=False)
     ob.data.shade_smooth()
-    ob.parent = body.parent
-    return ob
+    so = bpy.data.objects.new(cls + '_soles', soles); link(so)
+    bv = so.modifiers.new('bevel', 'BEVEL'); bv.width = 0.004; bv.segments = 2
+    apply_mods(so, keep_armature=False)
+    so.data.shade_smooth()
+    for o in (ob, so): o.parent = body.parent
+    set_material(ob, M['boot']); set_material(so, M['black'])
+    return [ob, so]
 
 def loft(name, body, dom, bones, z0, z1, K, S, offset, smooth=3):
     """tube lofted around the body between two heights: per ring, the outline of the chosen bones' vertices
@@ -804,7 +848,7 @@ def build_kit(cls, body, rig, region, dom):
     M = {
         'fabric': proc_material(cls + '_fabric', 'fabric', None, 0.85, 'fabric'),
         'webbing': proc_material(cls + '_webbing', 'webbing', None, 0.75, 'webbing'),
-        'boot': proc_material(cls + '_boot', 'matte', (0.06, 0.05, 0.04), 0.65, 'leather', 1.0),
+        'boot': proc_material(cls + '_boot', 'matte', (0.05, 0.04, 0.032), 0.6, 'leather', 0.55),
         'glove': proc_material(cls + '_glove', 'matte', (0.06, 0.058, 0.055) if kit['gloves'] == 'tactical' else (0.28, 0.2, 0.12), 0.7, 'leather'),
         'black': proc_material(cls + '_black', 'matte', (0.03, 0.03, 0.03), 0.5, 'plain'),
         'white': proc_material(cls + '_white', 'matte', (0.72, 0.7, 0.64), 0.8, 'fabric', 1.0),
@@ -824,11 +868,10 @@ def build_kit(cls, body, rig, region, dom):
     GM = garment_masks(cls, dom, [v.co for v in body.data.vertices], LM)
     top = shell(body, GM['shirt'], cls + '_shirt', 0.016 if kit.get('coat') else 0.011, loose=0.012 if kit.get('coat') else 0.006, smooth_iters=8 if kit.get('coat') else 6)
     pants = shell(body, GM['pants'], cls + '_pants', 0.013, loose=0.009, smooth_iters=6)
-    boots = make_boots(cls, body, dom, LM)
+    boots, soles = make_boots(cls, body, dom, LM, M)
     for o in (top, pants): set_material(o, M['fabric'])
     pants_bottom = None
-    set_material(boots, M['boot'])
-    parts += [top, pants, boots]
+    parts += [top, pants, boots, soles]
     if kit['gloves'] != 'none':
         gl = shell(body, GM['glove'], cls + '_gloves', 0.004 if kit['gloves'] == 'tactical' else 0.008, smooth_iters=1, smooth_fac=0.3)
         parts.append(set_material(gl, M['glove']))
@@ -1302,7 +1345,7 @@ FPS = 30
 def cyc(t, a, b, ph=0.0): return a + (b - a) * (0.5 - 0.5 * math.cos(2 * math.pi * (t + ph)))
 def s(t, ph=0.0): return math.sin(2 * math.pi * (t + ph))
 
-def gait(t, swing, knee, lift, bob, lean, twist, arm=0.0, spread=3.0):
+def gait(t, swing, knee, lift, bob, lean, twist, arm=0.0, spread=-6.0):
     """one locomotion cycle sample (t 0..1): legs in antiphase"""
     P = {}
     for side, ph in (('l', 0.0), ('r', 0.5)):
@@ -1311,7 +1354,7 @@ def gait(t, swing, knee, lift, bob, lean, twist, arm=0.0, spread=3.0):
         if th > 0: th *= 0.55                                           # legs reach forward more than they trail
         kn = knee * max(0.0, math.sin(2 * math.pi * (u - 0.55))) ** 1.2 + lift * max(0.0, math.sin(2 * math.pi * (u - 0.6))) + 6
         ft = -0.45 * th - 0.35 * kn * (1 if u > 0.5 else 0.3) + 8
-        sp = (-spread if side == 'l' else spread)
+        sp = (-spread if side == 'l' else spread)   # negative spread brings the feet in under the body (the base mesh stands in an A-pose)
         P[f'thigh_{side}'] = (th - 4, sp, 0); P[f'calf_{side}'] = (kn, 0, 0); P[f'foot_{side}'] = (ft * 0.45, 0, 0)
         P[f'ball_{side}'] = (-max(0.0, -th) * 0.3, 0, 0)
     P['pelvis'] = (lean * 0.3, 0, twist * s(t))
@@ -1321,14 +1364,14 @@ def gait(t, swing, knee, lift, bob, lean, twist, arm=0.0, spread=3.0):
     return P
 
 def stand(breath=0.0, crouch=0.0):
-    P = {'thigh_l': (-2, -4, 0), 'thigh_r': (3, 3, 0), 'calf_l': (5, 0, 0), 'calf_r': (4, 0, 0), 'foot_l': (-3, 0, 0), 'foot_r': (-4, 0, 0),
+    P = {'thigh_l': (-2, 3.5, 0), 'thigh_r': (3, -3.5, 0), 'calf_l': (5, 0, 0), 'calf_r': (4, 0, 0), 'foot_l': (-3, 0, 0), 'foot_r': (-4, 0, 0),
          'spine_02': (2 + breath, 0, 0), 'spine_03': (1 + breath * 0.6, 0, 0), 'pelvis@': (0, 0, -0.012 * breath)}
     return P
 
 def crouch_pose(t=None, walk=False):
     """low tactical crouch: weight on the balls of the feet, left foot forward; walk: a ducking stride"""
     if walk:
-        P = gait(t, 30, 70, 12, 0.03, 22, 6, spread=6)
+        P = gait(t, 30, 70, 12, 0.03, 22, 6, spread=-2)
         for side in ('l', 'r'):
             th, sp, _ = P[f'thigh_{side}']; P[f'thigh_{side}'] = (th - 62, sp, 0)
             kn, _, _ = P[f'calf_{side}']; P[f'calf_{side}'] = (kn * 0.6 + 82, 0, 0)

@@ -746,6 +746,10 @@ function writeViewModelMesh(w, v) {
     const st = v.stab || 0, thrust = Math.sin(Math.min(1, (1 - st) * 1.6) * Math.PI) * (st > 0 ? 1 : 0);
     joint(gripM, vmRoot, 0.15 - thrust * 0.1 + bx, -0.2 + thrust * 0.07 + by, -0.36 - thrust * 0.3, 0.25 - thrust * 0.2 + yaw * 0.5, -HALF_PI + 0.55 + thrust * 0.25 + pitch * 0.5, -0.3 + roll * 0.5);
     knife(w, gripM);
+    if (v.skinArms) {   // the left hand stays down out of view
+      v.hands = { grip: gripM, fore: null, wristR: pt(gripM, 0.03, 0.05, 0.06, [0, 0, 0]), wristL: null };
+      return gripM;
+    }
     w.box(gripM, 0, 0, 0, 1, 1, 1, GLOVE, MAT.CLOTH, MESH.hand_grip);
     pt(gripM, 0.03, 0.05, 0.06, wH); pt(vmRoot, 0.28, -0.42, 0.05, wE);
     mlimb(w, ID, wH[0], wH[1], wH[2], wE[0], wE[1], wE[2], 0.05, 0.04, t.cloth, MAT.CAMO, MESH.farm);
@@ -765,6 +769,10 @@ function writeViewModelMesh(w, v) {
     const lh = v.reload >= 0 ? Math.max(0, 1 - Math.abs(v.reload - 0.5) * 2) : 0;
     joint(foreM, G, 0, 0.01 - lh * 0.13, -0.3 + lh * 0.22, 0, lh * 0.5, 0);
     rElbow = [0.085, -0.21, 0.4]; lElbow = [-0.1, -0.42, -0.02 + lh * 0.1];
+  }
+  if (v.skinArms) {   // the character's own arms reach these grips (main.js poses them by IK)
+    v.hands = { grip: gripM, fore: foreM, wristR: pt(gripM, 0.03, 0.05, 0.06, [0, 0, 0]), wristL: pt(foreM, -0.03, -0.06, 0.065, [0, 0, 0]) };
+    return vmGun;
   }
   w.box(gripM, 0, 0, 0, 1, 1, 1, GLOVE, MAT.CLOTH, MESH.hand_grip);
   w.box(foreM, 0, 0, 0, 1, 1, 1, GLOVE, MAT.CLOTH, MESH.hand_fore);

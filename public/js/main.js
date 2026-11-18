@@ -17,6 +17,7 @@ import {
   groundTilt, rayVehicle, toWorld,
 } from '/shared/vehicles.js';
 import { lerp, lerpAngle, clamp, mat4, wrapAngle } from '/shared/math.js';
+import { sheetLabel, mapName } from '/shared/names.js';
 
 const $ = (s) => document.querySelector(s);
 const canvas = $('#gl');
@@ -59,7 +60,7 @@ const charFrame = { list: [], rows: 0, palette: CHARS ? new Float32Array(64 * CH
 const charState = new Map(), charRigs = {};
 const aimM = mat4.create();
 function drawSoldier(p, key) {
-  if (!CHARS || charFrame.rows >= 64 || window.BF?.primitiveSoldiers) return writeSoldier(dyn, p);
+  if (!CHARS || charFrame.rows >= 63 || window.BF?.primitiveSoldiers) return writeSoldier(dyn, p);   // row 63: first-person arms
   const cname = (CLASS_NAMES[p.cls ?? 0] || 'RIFLEMAN').toLowerCase();
   const def = CHARS.classes[cname] || CHARS.classes.rifleman || Object.values(CHARS.classes)[0];
   const rig = charRigs[def.name] || (charRigs[def.name] = new Rig(def, CHARS));
@@ -557,6 +558,7 @@ function resetWorldState() {
 
 function initWorld(seed) {
   G.seed = seed;
+  $('#sheetName').textContent = `SHEET ${sheetLabel(seed)}`;
   map = createMap(seed);
   G.visAlive = new Uint8Array(map.boxes.length).fill(1);
   G.flags = map.flags.map(() => ({ owner: -1, cap: 0 }));
@@ -734,6 +736,7 @@ function reconcile(ack) {
     onSpawned();
     if (!input.locked && document.activeElement !== hud.el.chatInput) input.requestLock();   // back in the fight: grab the mouse (the Deploy click still counts as a user gesture)
     hud.showDeploy(false);
+    if (input.cursor && !G.menuOpen) input.stopCursor();
     G.predVeh = null;
     for (const inp of G.pending) replayInput(inp);
     copyPlayerState(G.prev, p);
@@ -780,7 +783,8 @@ function onSelfDeath() {
   G.alive = false;
   input.inVehicle = false;
   input.adsLatch = false;
-  document.exitPointerLock?.();
+  // the mouse stays captured through the death cam and the deploy screen (the game's pointer works the deploy map),
+  // so respawning needs no new capture: Safari would show its "pointer is hidden" banner for each one
   setTimeout(() => { if (!G.pred.alive && G.inGame) hud.showDeploy(true); }, G.killer >= 0 && G.killer !== G.myId ? 4000 : 2400);   // as the death cam reaches the overview
 }
 
@@ -1467,7 +1471,7 @@ function frame(now) {
 
   // ---- dynamic instances ----
   dyn.reset(); dynShadow.reset();
-  charFrame.list.length = 0; charFrame.rows = 0; G.frameDt = dt;
+  charFrame.list.length = 0; charFrame.rows = 0; charFrame.vm = null; G.frameDt = dt;
   const others = [];
   for (const p of G.remote.values()) {
     if (p.id === G.myId) continue;
@@ -1511,11 +1515,13 @@ function frame(now) {
   if (G.alive && !inVeh && !window.BF?.camOverride && !G.camTrans && G.spawnT >= SPAWN_DUR * 0.9) {
     const W = WEAPONS[s.weapon];
     const reloadP = s.reload > 0 ? 1 - s.reload / W.reload : -1;
-    G.vmGun = writeViewModel(vm, {
+    const vmIn = {
       camPos: eye, yaw, pitch, weapon: s.weapon, ads: G.adsT, bob: G.bob, bobAmt: G.bobAmt, sway: [G.swayX, G.swayY],
       stab: G.stabT || 0, recoil: G.recoil, reload: reloadP, switchT: s.switchT > 0 ? Math.sin((s.switchT / 0.45) * Math.PI) : 0, sprint: G.sprintT, team: G.team,
-      hasRocket: s.mag[1] > 0,
-    });
+      hasRocket: s.mag[1] > 0, skinArms: !!CHARS && !window.BF?.primitiveSoldiers,
+    };
+    G.vmGun = writeViewModel(vm, vmIn);
+    if (vmIn.hands) firstPersonArms(vmIn.hands, eye, yaw, pitch);
     if (G.vmFlashT > 0) {
       G.vmFlashT -= dt;
       const m = vmMuzzle(G.vmGun, s.weapon, [0, 0, 0]);
@@ -1597,13 +1603,13 @@ function frame(now) {
   hud.drawMinimap({ ...G, map, pos: eye, yaw, others, vehiclesList: vehList });
   if (!hud.el.deploy.hidden) {
     hud.drawDeploy({ ...G, map, others }, renderer);
-    if (document.pointerLockElement && !G.deployRequested) document.exitPointerLock?.(); // a capture that completed late (e.g. clicked while dying)
+    if (input.locked && !input.cursor && !G.deployRequested) input.startCursor(innerWidth / 2, innerHeight / 2);   // captured: the game's pointer works the map
   }
-  hud.roundEnd(G.phase === 1 ? G.winner : -1, G.team, G.phaseTimer, G.roster, `SHEET ${G.seed}`);
-  if ((input.locked && performance.now() - (G.menuAt || 0) > 500) || !G.alive) G.menuOpen = false;   // P frees the mouse a moment later: don't close the menu it just opened
+  hud.roundEnd(G.phase === 1 ? G.winner : -1, G.team, G.phaseTimer, G.roster, mapName(G.seed).toUpperCase());
+  if ((input.locked && !input.cursor && performance.now() - (G.menuAt || 0) > 500) || !G.alive) { if (G.menuOpen) closeMenu(true); }   // re-captured (clicked back in) or died
   if (G.deadCls !== !G.alive) { G.deadCls = !G.alive; document.body.classList.toggle('dead', !G.alive); }   // hides the aiming HUD for the death cam & deploy view
   const freeMouse = !input.isTouch && !input.locked && G.alive && document.activeElement !== hud.el.chatInput;
-  const wantPause = freeMouse && G.menuOpen;
+  const wantPause = G.menuOpen && G.alive && !input.isTouch && document.activeElement !== hud.el.chatInput && (!input.locked || !!input.cursor);
   if (pauseEl.hidden === wantPause) { pauseEl.hidden = !wantPause; placeSettings(wantPause); }
   const wantHint = freeMouse && !G.menuOpen && hud.el.deploy.hidden;
   if (unlockHint.hidden === wantHint) unlockHint.hidden = !wantHint;
@@ -1800,6 +1806,28 @@ function updateSuspension(rv, fwdSpeed, dt) {
     S.hv += (K * (0 - S.h) - C * S.hv) * h; S.h += S.hv * h;
   }
   S.p = clamp(S.p, -0.12, 0.12); S.r = clamp(S.r, -0.1, 0.1); S.h = clamp(S.h, -0.14, 0.12);
+}
+
+// First-person arms: the player's class character, its root fixed to the camera (shoulders just below and behind
+// the eye, turning and pitching with the view), arms reaching the view-model grips by the same IK as third person.
+// Only the arm triangles are drawn (renderer view-model pass), from bone-palette row 63.
+const fpRoot = mat4.create(), fpOff = mat4.create(), fpState = {};
+function firstPersonArms(h, eye, yaw, pitch) {
+  const cname = (CLASS_NAMES[settings.cls ?? 0] || 'RIFLEMAN').toLowerCase();
+  const def = CHARS.classes[cname] || CHARS.classes.rifleman;
+  if (!def) return;
+  const key = 'fp_' + def.name, rig = charRigs[key] || (charRigs[key] = new Rig(def, CHARS));
+  const sh = rig.shoulderRest, K = 1.2;                     // first-person arms are drawn 20 % up (the view model sits far forward)
+  rig.ikScale = K;
+  mat4.compose(fpRoot, eye[0], eye[1], eye[2], yaw, pitch, 0, 1, 1, 1);
+  mat4.compose(fpOff, -sh[0] * K, -0.32 - sh[1] * K, -0.1 - sh[2] * K, 0, 0, 0, K, K, K);   // shoulders low and a little ahead: elbows and upper arms drop out of view
+  mat4.multiply(fpRoot, fpRoot, fpOff);
+  animate(rig, { root: fpRoot, x: eye[0], y: eye[1], z: eye[2], yaw, pitch: 0, speed: 0 }, fpState, G.frameDt || 0.016);
+  // knife: no left-hand grip, so the left arm hangs down out of view
+  const wl = h.wristL || [fpRoot[12] - fpRoot[0] * 0.25 - fpRoot[4] * 0.6, fpRoot[13] - fpRoot[1] * 0.25 - fpRoot[5] * 0.6, fpRoot[14] - fpRoot[2] * 0.25 - fpRoot[6] * 0.6];
+  armIK(rig, h.grip.slice(), h.fore ? h.fore.slice() : fpRoot.slice(), h.wristR, wl);
+  writePalette(rig, charFrame.palette, 63 * CHARS.nb * 12);
+  charFrame.vm = { cls: def.name, row: 63, team: G.team };
 }
 
 // a dead body falls under gravity until it lands on a floor, a deck or the ground below where it died
@@ -2214,8 +2242,8 @@ function handleUiKeys() {
   // Esc only frees the mouse (the browser owns that key while captured); P, or Esc again once free, opens the menu
   const escMenu = input.consume('Escape') && !input.locked && performance.now() - input.unlockedAt > 250;
   if ((input.consume('KeyP') || escMenu) && document.activeElement !== chat && G.alive && !input.isTouch) {
-    if (G.menuOpen) { G.menuOpen = false; input.requestLock(); }
-    else { G.menuOpen = true; G.menuAt = performance.now(); document.exitPointerLock?.(); }
+    if (G.menuOpen) closeMenu();
+    else openMenu();
   }
 }
 hud.el.chatInput.addEventListener('keydown', (e) => {
@@ -2231,7 +2259,8 @@ hud.el.deployBtn.addEventListener('click', () => {
   audio.init();
   net.sendSpawn(hud.selectedSpawn, settings.cls);
   G.deployRequested = true;
-  input.requestLock();
+  if (input.cursor && !G.menuOpen) input.stopCursor();   // still captured: straight back to the fight, no new lock request
+  else if (!input.locked) input.requestLock();
 });
 $('#teamSwitch').addEventListener('click', () => net.sendTeam(1 - G.team));
 // class picker on the deploy screen (remembered between sessions)
@@ -2277,7 +2306,52 @@ for (const b of document.querySelectorAll('#pause .tabs button')) b.addEventList
   for (const x of document.querySelectorAll('#pause .tabs button')) x.classList.toggle('on', x === b);
   for (const t of document.querySelectorAll('#pause .tab')) t.hidden = t.dataset.tab !== b.dataset.tab;
 });
-$('#resume').addEventListener('click', () => input.requestLock());
+$('#resume').addEventListener('click', () => closeMenu());
+// The pause menu keeps the mouse captured when it can: P opens it with the game's own pointer, so going back to the
+// fight needs no new pointer-lock request (Safari shows a "pointer is hidden" banner on every request). Only Esc,
+// which the browser owns, hands the real pointer back.
+function openMenu() {
+  G.menuOpen = true; G.menuAt = performance.now();
+  if (input.locked) input.startCursor(innerWidth / 2, innerHeight * 0.42);
+  else document.exitPointerLock?.();
+}
+function closeMenu(silent = false) {
+  G.menuOpen = false;
+  if (input.cursor) input.stopCursor();
+  else if (!silent && !input.locked) input.requestLock();
+}
+// ---- the game's pointer: moves with the captured mouse, clicks / drags / scrolls whatever is under it ----
+const vcur = document.createElement('div'); vcur.id = 'vcursor'; vcur.hidden = true; document.body.appendChild(vcur);
+let vHover = null, vDrag = null;
+const scrollableAt = (el) => { for (let e = el; e && e !== document.body; e = e.parentElement) { const st = getComputedStyle(e); if (/(auto|scroll)/.test(st.overflowY) && e.scrollHeight > e.clientHeight) return e; } return null; };
+const setRange = (el, x) => {
+  const r = el.getBoundingClientRect(), t = clamp((x - r.left) / Math.max(1, r.width), 0, 1);
+  const min = Number(el.min || 0), max = Number(el.max || 100), step = Number(el.step || 1);
+  const v = Math.round((min + (max - min) * t) / step) * step;
+  if (String(v) !== el.value) { el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); }
+};
+input.onCursor = (kind, x, y, arg) => {
+  if (kind === 'start') { vcur.hidden = false; vcur.style.transform = `translate(${x}px, ${y}px)`; return; }
+  if (kind === 'stop') { vcur.hidden = true; if (vHover) vHover.classList.remove('vhover'); vHover = null; vDrag = null; return; }
+  vcur.style.transform = `translate(${x}px, ${y}px)`;
+  const el = document.elementFromPoint(x, y);
+  if (kind === 'move') {
+    if (vDrag) { setRange(vDrag, x); return; }
+    const h = el && el.closest('button, summary, select, label, input');
+    if (h !== vHover) { if (vHover) vHover.classList.remove('vhover'); vHover = h; if (h) h.classList.add('vhover'); }
+  } else if (kind === 'down' && arg === 0 && el) {
+    if (el instanceof HTMLCanvasElement) { el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: x, clientY: y, button: 0 })); return; }   // deploy map
+    if (el instanceof HTMLInputElement && el.type === 'range') { vDrag = el; setRange(el, x); return; }
+    const sel = el.closest('select');
+    if (sel) { sel.selectedIndex = (sel.selectedIndex + 1) % sel.options.length; sel.dispatchEvent(new Event('change', { bubbles: true })); return; }
+    const target = el.closest('button, summary, label, input, a') || el;
+    target.click();
+  } else if (kind === 'up' && vDrag) {
+    vDrag.dispatchEvent(new Event('change', { bubbles: true })); vDrag = null;
+  } else if (kind === 'wheel') {
+    const sc = scrollableAt(el); if (sc) sc.scrollTop += arg;
+  }
+};
 input.lockBlocked = () => G.inGame && !G.deployRequested && (!G.alive || !hud.el.deploy.hidden);
 $('#leave').addEventListener('click', () => location.reload());
 if (input.isTouch) input.enabled = true;
@@ -2347,7 +2421,7 @@ if (savedSeed) menuWorld(savedSeed);
 fetch('/api/status').then((r) => r.json()).then((s) => {
   $('#serverInfo').textContent = `${s.humans} online · ${s.players} soldiers · ${s.vehicles} vehicles in battle`;
   const hh = typeof s.time === 'number' ? `${String(Math.floor(s.time)).padStart(2, '0')}:${String(Math.floor((s.time % 1) * 60)).padStart(2, '0')}` : '--:--';
-  $('#mapLine').textContent = `SHEET ${s.seed || 1337} · ${hh} · ${s.rain > 0.1 ? 'RAIN' : 'CLEAR'}`;
+  $('#mapLine').textContent = `SHEET ${sheetLabel(s.seed || 1337)} · ${hh} · ${s.rain > 0.1 ? 'RAIN' : 'CLEAR'}`;
   if (typeof s.time === 'number') { G.env.time = s.time; G.env.rain = s.rain || 0; G.env.cloud = s.rain > 0 ? 0.95 : 0.3; G.env.wet = s.rain || 0; }
   menuWorld(s.seed || 1337);
 }).catch(() => { $('#serverInfo').textContent = 'Server offline — will retry when you press Deploy'; menuWorld(1337); });

@@ -445,9 +445,9 @@ export class Renderer {
     };
     const classes = {};
     for (const [name, c] of Object.entries(data.classes)) {
-      const lods = c.lods.map((l) => {
+      const mkLod = (l, vbShared = null) => {
         const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
-        const vb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vb); gl.bufferData(gl.ARRAY_BUFFER, l.verts, gl.STATIC_DRAW);
+        const vb = vbShared || gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vb); if (!vbShared) gl.bufferData(gl.ARRAY_BUFFER, l.verts, gl.STATIC_DRAW);
         const S = 32;
         gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, S, 0);
         gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.BYTE, true, S, 12);
@@ -457,9 +457,11 @@ export class Renderer {
         gl.enableVertexAttribArray(5); gl.vertexAttribPointer(5, 4, gl.UNSIGNED_BYTE, true, S, 28);
         const ib = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, l.idx, gl.STATIC_DRAW);
         gl.bindVertexArray(null);
-        return { vao, count: l.count, type: l.u32 ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT };
-      });
-      classes[name] = { lods, albedo: tex(c.albedo, true), normal: tex(c.normal, false) };
+        return { vao, vb, count: l.count, type: l.u32 ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT };
+      };
+      const lods = c.lods.map((l) => mkLod(l));
+      const arms = c.arms && c.arms.count ? mkLod(c.arms, lods[0].vb) : null;   // first-person arms share LOD0's vertices
+      classes[name] = { lods, arms, albedo: tex(c.albedo, true), normal: tex(c.normal, false) };
     }
     this.chars = { classes, nb: data.nb, rows: 64 };
     this.boneTex = gl.createTexture();
@@ -494,10 +496,10 @@ export class Renderer {
   }
 
   uploadBones(fc) {
-    if (!this.chars || !fc || !fc.rows) return;
+    if (!this.chars || !fc || (!fc.rows && !fc.vm)) return;
     const gl = this.gl;
     gl.bindTexture(gl.TEXTURE_2D, this.boneTex);
-    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, this.chars.nb * 3, Math.min(64, fc.rows), gl.RGBA, gl.FLOAT, fc.palette);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, this.chars.nb * 3, fc.vm ? 64 : Math.min(64, fc.rows), gl.RGBA, gl.FLOAT, fc.palette);   // row 63: first-person arms
   }
 
   setQuality(name) {
@@ -1550,13 +1552,26 @@ export class Renderer {
     gl.depthMask(true);
 
     this.pmark('viewmodel');
-    if (this.vmShapes.some((t) => t.count)) {
+    if (this.vmShapes.some((t) => t.count) || (f.chars && f.chars.vm)) {
       gl.clear(gl.DEPTH_BUFFER_BIT);
       mat4.perspective(this.vmProj, cam.vmFov || 0.95, aspect, 0.01, 10);
       mat4.multiply(this.vmViewProj, this.vmProj, this.view);
       gl.enable(gl.CULL_FACE);
       P.box.use(); this.setCommon(P.box, this.vmViewProj);
       this.drawShapes(P.box, this.vmShapes);
+      const fv = f.chars && f.chars.vm, C = fv && this.chars && this.chars.classes[fv.cls];
+      if (C && C.arms) {   // the player's own sleeves and hands, skinned and posed onto the weapon
+        const PS = this.programs.skin; PS.use(); this.setCommon(PS, this.vmViewProj);
+        gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D, this.boneTex); PS.i('uBones', 6);
+        gl.activeTexture(gl.TEXTURE7); gl.bindTexture(gl.TEXTURE_2D, C.albedo); PS.i('uAlbedo', 7);
+        gl.activeTexture(gl.TEXTURE8); gl.bindTexture(gl.TEXTURE_2D, C.normal); PS.i('uNormalMap', 8);
+        const T = TEAM_KIT[fv.team] || TEAM_KIT[0];
+        PS.i('uRow', fv.row).v3('uCloth', T.cloth).v3('uGear', T.gear).v3('uBand', T.band);
+        gl.disable(gl.CULL_FACE);
+        gl.bindVertexArray(C.arms.vao); gl.drawElements(gl.TRIANGLES, C.arms.count, C.arms.type, 0);
+        this.stats.draws++; this.stats.tris += C.arms.count / 3;
+        gl.enable(gl.CULL_FACE);
+      }
       if (f.vmParts && f.vmParts.count) {
         gl.disable(gl.CULL_FACE);
         gl.bindBuffer(gl.ARRAY_BUFFER, this.parts.ib);

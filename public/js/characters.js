@@ -26,6 +26,15 @@ export async function loadCharacters(base = '/models/') {
       bones: c.bones.map((b) => ({ name: b.name, parent: b.parent, local: new Float32Array(b.local), invBind: new Float32Array(b.invBind) })),
       lods: c.lods.map((l) => ({ verts: new Uint8Array(bin, l.vo, l.vc * 32), idx: l.u32 ? new Uint32Array(bin, l.io, l.ic) : new Uint16Array(bin, l.io, l.ic), count: l.ic, u32: l.u32 })),
     };
+    // first-person arms: the LOD0 triangles that hang off the arm bones (sleeves, gloves or hands, cuffs)
+    const armBone = c.bones.map((b) => /^(upperarm|lowerarm|hand|index|middle|ring|pinky|thumb)_/.test(b.name));   // whole arms: no open sleeve ends in view
+    const L0 = classes[name].lods[0], V = L0.verts, dominant = (i) => { const o = i * 32; let best = 0; for (let k = 1; k < 4; k++) if (V[o + 28 + k] > V[o + 28 + best]) best = k; return V[o + 24 + best]; };
+    const keep = [];
+    for (let t = 0; t < L0.count; t += 3) {
+      const a = L0.idx[t], b = L0.idx[t + 1], d = L0.idx[t + 2];
+      if (armBone[dominant(a)] && armBone[dominant(b)] && armBone[dominant(d)]) keep.push(a, b, d);
+    }
+    classes[name].arms = { idx: L0.u32 ? new Uint32Array(keep) : new Uint16Array(keep), count: keep.length, u32: L0.u32 };
   }
   return { boneNames: manifest.boneNames, nb, clips, classes };
 }
@@ -90,6 +99,8 @@ export class Rig {
     const L = (a, b) => len(sub(pos(restW[this.index[b]]), pos(restW[this.index[a]])));
     this.armLen = { l: [L('upperarm_l', 'lowerarm_l'), L('lowerarm_l', 'hand_l')], r: [L('upperarm_r', 'lowerarm_r'), L('lowerarm_r', 'hand_r')] };
     this.restW = restW;
+    const sl = pos(restW[this.index.upperarm_l]), sr = pos(restW[this.index.upperarm_r]);
+    this.shoulderRest = [(sl[0] + sr[0]) / 2, (sl[1] + sr[1]) / 2, (sl[2] + sr[2]) / 2];
     // which way each arm bone's local X points relative to the elbow's natural bend plane (forearm swinging forward):
     // the IK keeps that relation, so the arm never twists into a candy wrapper
     this.bendSign = {};
@@ -210,7 +221,8 @@ export function animate(rig, p, st, dt, aimOut) {
   // --- forward kinematics
   const root = rig.tmp;
   const backOff = st.proneT * 0.62 * (1 - dead);           // lying down the body extends forward from the hips: keep the head over the player
-  mat4.compose(root, p.x - fx * backOff, p.y, p.z - fz * backOff, p.yaw, 0, 0, 1, 1, 1);
+  if (p.root) root.set(p.root);   // first-person arms: a root fixed to the camera
+  else mat4.compose(root, p.x - fx * backOff, p.y, p.z - fz * backOff, p.yaw, 0, 0, 1, 1, 1);
   const bones = rig.def.bones;
   const T = rig.tmp2, Rm = rig.R;
   for (let i = 0; i < nb; i++) {
@@ -305,7 +317,7 @@ export function armIK(rig, gripR, gripL, wristR, wristL) {
     const left = norm(col(chest, 0)), up = norm(col(chest, 1)), fwdC = norm(col(chest, 2));
     const out = side === 'r' ? -1 : 1;                       // chest X points to the character's left
     const P = [left[0] * out * 0.9 - up[0] - fwdC[0] * 0.3, left[1] * out * 0.9 - up[1] - fwdC[1] * 0.3, left[2] * out * 0.9 - up[2] - fwdC[2] * 0.3];
-    const [a, b] = rig.armLen[side];
+    const ks = rig.ikScale || 1, [a0, b0] = rig.armLen[side], a = a0 * ks, b = b0 * ks;   // ikScale: a rig drawn scaled (first-person arms)
     let d = sub(wrist0, S); const L = len(d);
     const reach = Math.min(L, a + b - 0.002);
     d = [d[0] / (L || 1), d[1] / (L || 1), d[2] / (L || 1)];

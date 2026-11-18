@@ -56,27 +56,47 @@ export class Input {
     addEventListener('keyup', (e) => this.keys.delete(e.code));
     addEventListener('blur', () => { this.keys.clear(); this.mouse.l = this.mouse.r = false; });
     canvas.addEventListener('mousedown', (e) => {
+      if (this.cursor && this.locked) { this.onCursor?.('down', this.cursor.x, this.cursor.y, e.button); return; }
       // lockBlocked (set by main): no capture while dead / on the deploy map, so the spawn map stays clickable
       if (!this.locked && !this.isTouch) { if (!this.lockBlocked?.()) this.requestLock(); return; }
       if (e.button === 0) this.mouse.l = true;
       if (e.button === 2) { this.mouse.r = true; if (this.toggleAim) this.adsLatch = !this.adsLatch; }
     });
-    addEventListener('mouseup', (e) => { if (e.button === 0) this.mouse.l = false; if (e.button === 2) this.mouse.r = false; });
+    addEventListener('mouseup', (e) => {
+      if (this.cursor && this.locked) this.onCursor?.('up', this.cursor.x, this.cursor.y, e.button);
+      if (e.button === 0) this.mouse.l = false; if (e.button === 2) this.mouse.r = false;
+    });
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
-    addEventListener('wheel', (e) => { if (this.locked) this.weapon = (this.weapon + (e.deltaY < 0 ? 2 : 1)) % 3; }, { passive: true });
+    addEventListener('wheel', (e) => {
+      if (this.cursor && this.locked) { this.onCursor?.('wheel', this.cursor.x, this.cursor.y, e.deltaY); return; }
+      if (this.locked) this.weapon = (this.weapon + (e.deltaY < 0 ? 2 : 1)) % 3;
+    }, { passive: true });
     addEventListener('mousemove', (e) => {
+      // menu cursor: while a menu is open the mouse stays captured and moves the game's own pointer instead of the view
+      // (re-capturing would make Safari show its "pointer is hidden" banner every time)
+      if (this.cursor && this.locked) {
+        this.cursor.x = clamp(this.cursor.x + e.movementX, 0, innerWidth - 1);
+        this.cursor.y = clamp(this.cursor.y + e.movementY, 0, innerHeight - 1);
+        this.onCursor?.('move', this.cursor.x, this.cursor.y, 0);
+        return;
+      }
       if (!this.locked || !this.enabled) return;
       const s = 0.0022 * this.sens * (1 - this.adsAmount * 0.45);
       this.addLook(e.movementX * s, e.movementY * s);
     });
     document.addEventListener('pointerlockchange', () => {
       this.locked = document.pointerLockElement === canvas;
+      if (!this.locked && this.cursor) this.stopCursor();   // Esc: the browser takes the mouse back; the real pointer takes over
       if (!this.locked) this.unlockedAt = performance.now();
       if (!this.locked) { this.mouse.l = this.mouse.r = false; if (!this.isTouch) this.adsLatch = false; }
       this.onLockChange?.(this.locked);
     });
     if (this.isTouch) this.setupTouch(touchRoot);
   }
+
+  // game-drawn pointer for menus opened while the mouse is captured
+  startCursor(x, y) { this.cursor = { x, y }; this.mouse.l = this.mouse.r = false; this.onCursor?.('start', x, y, 0); }
+  stopCursor() { if (!this.cursor) return; this.cursor = null; this.onCursor?.('stop', 0, 0, 0); }
 
   requestLock() {
     if (this.isTouch) return;
@@ -177,7 +197,7 @@ export class Input {
   sample() {
     const k = this.keys;
     let mx = 0, mz = 0, buttons = 0;
-    if (this.enabled) {
+    if (this.enabled && !this.cursor) {   // a menu with the game's pointer open: the soldier stands still
       if (k.has('KeyW') || k.has('ArrowUp')) mz += 1;
       if (k.has('KeyS') || k.has('ArrowDown')) mz -= 1;
       if (k.has('KeyD') || k.has('ArrowRight')) mx += 1;
