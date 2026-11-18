@@ -18,6 +18,8 @@ const GUN = [0.04, 0.04, 0.042], GUN2 = [0.13, 0.13, 0.12], FDE = [0.33, 0.28, 0
 const TUBE = [0.2, 0.22, 0.16];
 
 const A = mat4.create(), T = mat4.create();
+// distance LOD for the current writer call: far vehicles get plain wheels, far soldiers a plain rifle
+let FAR = false;
 function mulInto(out, a, b) {
   const a00 = a[0], a01 = a[1], a02 = a[2], a03 = a[3], a10 = a[4], a11 = a[5], a12 = a[6], a13 = a[7];
   const a20 = a[8], a21 = a[9], a22 = a[10], a23 = a[11], a30 = a[12], a31 = a[13], a32 = a[14], a33 = a[15];
@@ -139,6 +141,7 @@ function writeRifle(w, G, magDrop = 0, detail = 1) {
 
 // p: {x,y,z,yaw,pitch,crouch,team,walk,speed,dead(0..1),weapon,reload,fire,seated}
 export function writeSoldier(w, p) {
+  FAR = false;
   if (MESH.torso !== undefined) return writeSoldierMesh(w, p);
   const t = TEAM[p.team] || TEAM[0];
   const die = p.dead || 0;
@@ -246,6 +249,7 @@ export function soldierMuzzle(p, out) {
 // -------- First-person viewmodel --------
 const vmRoot = mat4.create(), vmGun = mat4.create();
 export function writeViewModel(w, v) {
+  FAR = false;
   if (MESH.rifle !== undefined) return writeViewModelMesh(w, v);
   // v: {camPos, yaw, pitch, weapon, ads(0..1), bob, bobAmt, sway[2], recoil, reload(0..1 progress or -1), switchT(0..1), sprint(0..1), team}
   const t = TEAM[v.team] || TEAM[0];
@@ -319,6 +323,7 @@ const LAMP = [3.5, 3.2, 2.6], TAIL = [3, 0.3, 0.2];
 
 // v: {x,y,z,yaw,pitch,roll,turret,gun,team,type,alive,wheel,rotor,recoil,mgYaw,mgPitch,lights,steer}
 export function writeVehicle(w, v) {
+  FAR = !!v.far;
   const dead = !v.alive;
   const paint = dead ? DARK : TEAM_PAINT[v.team] || TEAM_PAINT[0];
   const A = dead ? MAT.WRECK : MAT.ARMOR;
@@ -593,6 +598,14 @@ function knife(w, hand) {
 }
 
 function rifleMesh(w, G, magDrop) {
+  if (FAR) {   // distant: receiver + barrel + mag as three boxes
+    w.box(G, 0, 0.0, -0.1, 0.05, 0.09, 0.62, GUN, MAT.METAL);
+    w.box(G, 0, 0.02, -0.52, 0.025, 0.025, 0.26, GUN, MAT.METAL);
+    if (magDrop < 0.95) w.box(G, 0, -0.1, -0.06, 0.03, 0.14, 0.06, FDE, MAT.METAL);
+    joint(tmp, G, 0, -0.06, 0.07, 0, -0.32, 0);
+    joint(gripM, tmp, 0, -0.035, 0, 0, 0, 0);
+    return;
+  }
   w.box(G, 0, 0, 0, 1, 1, 1, GUN, MAT.METAL, MESH.rifle);
   w.box(G, 0, 0, 0, 1, 1, 1, GUN2, MAT.METAL, MESH.rifle_poly);
   if (magDrop < 0.95) { joint(magM, G, 0, -0.08 - magDrop * 0.25, -0.068, 0, 0.2, 0); w.box(magM, 0, 0, 0, 1, 1, 1, FDE, MAT.METAL, MESH.mag); }
@@ -674,6 +687,31 @@ function writeSoldierMesh(w, p) {
   meshArm(w, -1, pt(foreM, -0.03, -0.06, 0.065, wO), t);
 }
 
+// held weapon for the skinned soldiers: written on an aim frame (origin between the shoulders, yaw/pitch of the
+// aim); returns the grip frames and wrist targets the arm IK reaches for
+const hwR = [0, 0, 0], hwL = [0, 0, 0];
+export function writeHeldWeapon(w, aimM, p) {
+  FAR = !!p.far;
+  if (p.weapon === 2) {
+    const st = p.stabT || 0, thrust = Math.sin(Math.min(1, (1 - st) * 1.6) * Math.PI) * (st > 0 ? 1 : 0);
+    joint(gripM, aimM, 0.16 - thrust * 0.06, -0.14 + thrust * 0.05, -0.32 - thrust * 0.28, 0, -HALF_PI + 0.35, 0);
+    knife(w, gripM);
+    joint(foreM, aimM, -0.1, -0.08, -0.3, 0, 0, 0);
+  } else if (p.weapon === 1) {
+    joint(gunM, aimM, 0.13, 0.1, -0.15, 0, 0, 0);
+    w.box(gunM, 0, 0, 0, 1, 1, 1, TUBE, MAT.METAL, MESH.launcher);
+    joint(gripM, gunM, 0, -0.1, -0.05, 0, -0.2, 0);
+    joint(foreM, gunM, 0, -0.07, -0.26, 0, 0, 0);
+  } else {
+    joint(gunM, aimM, 0.1, -0.075, -0.24, 0, 0, 0);
+    rifleMesh(w, gunM, p.reload ? 0.5 : 0);
+    joint(foreM, gunM, 0, 0.012, -0.3, 0, 0, 0);
+  }
+  pt(gripM, 0.03, 0.05, 0.06, hwR);
+  pt(foreM, -0.03, -0.06, 0.065, hwL);
+  return { grip: gripM, fore: foreM, wristR: hwR, wristL: hwL, gun: gunM };
+}
+
 function writeViewModelMesh(w, v) {
   const t = TEAM[v.team] || TEAM[0];
   mat4.compose(vmRoot, v.camPos[0], v.camPos[1], v.camPos[2], v.yaw, v.pitch, 0, 1, 1, 1);
@@ -733,9 +771,9 @@ function writeViewModelMesh(w, v) {
 // road wheel / tyre with a Blender hub
 function meshWheel(w, parent, x, y, z, steer, spin, dia, width, tyre, tyreMat, hub, hubMat, tread) {
   joint(vSub, parent, x, y, z, HALF_PI + steer, 0, spin);
-  if (tread) w.box(vSub, 0, 0, 0, dia, dia, width, tyre, tyreMat, MESH.tyre);
+  if (tread && !FAR) w.box(vSub, 0, 0, 0, dia, dia, width, tyre, tyreMat, MESH.tyre);
   else w.box(vSub, 0, 0, 0, dia, dia, width, tyre, tyreMat, CYL);
-  w.box(vSub, 0, 0, 0, dia * 0.6, dia * 0.6, width * 0.98, hub, hubMat, MESH.hub);
+  w.box(vSub, 0, 0, 0, dia * 0.6, dia * 0.6, width * (FAR ? 1.02 : 0.98), hub, hubMat, FAR ? CYL : MESH.hub);
 }
 
 function writeTankMesh(w, v, paint, A, band, dead) {

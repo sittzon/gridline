@@ -1713,3 +1713,95 @@ void main(){
   if (r > 1.0) discard;
   o = vec4(mix(vec3(1.0), m, fade), 1.0);
 }`;
+
+// ---------------- Skinned soldiers (Blender/MPFB characters) ----------------
+// vertex: pos f32x3 | normal i8x4 (w = material id) | tangent i8x4 (w = bitangent sign) | uv u16x2 | joints u8x4 | weights u8x4
+// bones: RGBA32F texture, one row per soldier, three texels (rows of world * invBind) per bone
+export const SKIN_VS = /* glsl */ `
+layout(location=0) in vec3 aPos;
+layout(location=1) in vec4 aNrm;
+layout(location=2) in vec4 aTan;
+layout(location=3) in vec2 aUV;
+layout(location=4) in uvec4 aJ;
+layout(location=5) in vec4 aW;
+uniform mat4 uViewProj;
+uniform highp sampler2D uBones;
+uniform int uRow;
+out vec3 vWorld; out vec3 vN; out vec4 vT; out vec2 vUV; out vec3 vRest; flat out int vMat;
+void main(){
+  vec4 r0 = vec4(0), r1 = vec4(0), r2 = vec4(0);
+  for (int k = 0; k < 4; k++) {
+    float w = aW[k];
+    if (w <= 0.0) continue;
+    int j = int(aJ[k]) * 3;
+    r0 += w * texelFetch(uBones, ivec2(j, uRow), 0);
+    r1 += w * texelFetch(uBones, ivec2(j + 1, uRow), 0);
+    r2 += w * texelFetch(uBones, ivec2(j + 2, uRow), 0);
+  }
+  vec4 p = vec4(aPos, 1.0);
+  vec3 wp = vec3(dot(r0, p), dot(r1, p), dot(r2, p));
+  mat3 R = mat3(r0.xyz, r1.xyz, r2.xyz);          // rows -> transpose gives the linear part
+  vN = normalize(vec3(dot(r0.xyz, aNrm.xyz), dot(r1.xyz, aNrm.xyz), dot(r2.xyz, aNrm.xyz)));
+  vT = vec4(normalize(vec3(dot(r0.xyz, aTan.xyz), dot(r1.xyz, aTan.xyz), dot(r2.xyz, aTan.xyz))), aTan.w);
+  vUV = aUV; vRest = aPos; vMat = int(aNrm.w * 127.0 + 0.5);
+  vWorld = wp;
+  gl_Position = uViewProj * vec4(wp, 1.0);
+}`;
+
+export const SKIN_FS = /* glsl */ `
+${COMMON}
+in vec3 vWorld; in vec3 vN; in vec4 vT; in vec2 vUV; in vec3 vRest; flat in int vMat;
+uniform sampler2D uAlbedo, uNormalMap;
+uniform vec3 uCloth, uGear, uBand;   // team kit colours
+uniform float uHit;                  // brief flash when hit (unused: 0)
+out vec4 outColor;
+void main(){
+  vec4 A = texture(uAlbedo, vUV);
+  if (A.a < 0.5) discard;
+  vec3 wp = vWorld;
+  vec3 n = normalize(vN);
+  if (!gl_FrontFacing) n = -n;
+  vec3 t = normalize(vT.xyz - n * dot(vT.xyz, n));
+  vec3 b = cross(n, t) * (vT.w < 0.0 ? -1.0 : 1.0);
+  vec3 tn = texture(uNormalMap, vUV).xyz * 2.0 - 1.0;
+  n = normalize(t * tn.x + b * tn.y + n * tn.z);
+  vec3 alb = A.rgb;
+  int mat = vMat;
+  float spec = 0.04, gloss = 10.0, wetK = 1.0;
+  // team tint: the baked cloth is neutral grey with coloured dirt; only the grey takes the team camo
+  float sat = max(alb.r, max(alb.g, alb.b)) - min(alb.r, min(alb.g, alb.b));
+  float grey = 1.0 - smoothstep(0.035, 0.12, sat);
+  float lum = dot(alb, vec3(0.3, 0.55, 0.15));
+  if (mat == 1) {            // camo fabric: disruptive blotches in the team palette, pattern stuck to the cloth
+    vec3 q = vRest * 5.5;
+    float n1 = vnoise(q.xy + q.z * 0.7), n2 = vnoise(q.zy * 1.3 + 5.0 + q.x * 0.5), n3 = vnoise(q.xz * 1.7 + 11.0);
+    vec3 c = uCloth;
+    c = mix(c, c * vec3(1.1, 1.22, 0.86), smoothstep(0.5, 0.56, n1));
+    c = mix(c, c * vec3(0.55, 0.5, 0.42), smoothstep(0.6, 0.66, n2));
+    c = mix(c, c * vec3(1.3, 1.22, 1.05), smoothstep(0.7, 0.75, n3) * 0.6);
+    alb = mix(alb, c * lum * 2.1, grey);
+    spec = 0.025; gloss = 7.0;
+  } else if (mat == 2) {     // webbing / nylon kit
+    alb = mix(alb, uGear * lum * 2.1, grey);
+    spec = 0.05; gloss = 14.0;
+  } else if (mat == 7) {     // team tape
+    alb = mix(alb, uBand * (0.6 + lum), grey);
+    spec = 0.05; gloss = 10.0;
+  } else if (mat == 0) {     // skin: oily highlight, a touch of subsurface warmth
+    spec = 0.16; gloss = 26.0; wetK = 0.5;
+  } else if (mat == 3) { spec = 0.08; gloss = 18.0; }                 // leather, rubber, patches
+  else if (mat == 4) { spec = 0.45; gloss = 48.0; wetK = 0.3; }        // metal
+  else if (mat == 5) { spec = 1.2; gloss = 220.0; wetK = 0.0; }        // eyes
+  else if (mat == 6) { spec = 0.12; gloss = 30.0; }                    // hair
+  else if (mat == 8) { spec = 0.9; gloss = 120.0; wetK = 0.2; }        // lenses, plastic
+  if (mat != 5) wetten(alb, spec, gloss, uWet * wetK * 0.7);
+  vec3 col = shade(alb, n, wp, spec, gloss, 1.0);
+  if (mat == 0) col += alb * vec3(0.32, 0.1, 0.06) * max(0.0, dot(-n, uSunDir)) * uSunColor * 0.35 * shadowAt(wp, n);   // light through ears & thin skin
+  outColor = vec4(fog(col, wp), 1.0);
+}`;
+
+export const SKIN_DEPTH_FS = /* glsl */ `
+in vec3 vWorld; in vec3 vN; in vec4 vT; in vec2 vUV; in vec3 vRest; flat in int vMat;
+uniform sampler2D uAlbedo;
+out vec4 o;
+void main(){ if (texture(uAlbedo, vUV).a < 0.5) discard; o = vec4(1); }`;

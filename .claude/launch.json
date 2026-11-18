@@ -1,6 +1,30 @@
 {
   "version": "0.0.1",
   "configurations": [
-    { "name": "battlefold", "runtimeExecutable": "npm", "runtimeArgs": ["start"], "env": { "DEV": "1" }, "port": 8080 }
+    {
+      "name": "battlefold",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "start"
+      ],
+      "env": {
+        "DEV": "1"
+      },
+      "port": 8080
+    },
+    {
+      "name": "battlefold-noon",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "start"
+      ],
+      "env": {
+        "DEV": "1",
+        "START_HOUR": "12",
+        "DAY_MINUTES": "600",
+        "WEATHER": "clear"
+      },
+      "port": 8080
+    }
   ]
 }

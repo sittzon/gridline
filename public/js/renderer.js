@@ -33,6 +33,13 @@ const PROP_LOOK = {
   rubble: { cols: [[0.55, 0.52, 0.47]], mat: 8 },
 };
 const ZERO24 = new Float32Array(24), ZERO12 = new Float32Array(12);
+// prop draw distances (m): small furniture inside houses fades first, landmarks last
+const PROP_DIST = { table: 70, chair: 60, bed: 70, mattress: 70, shelf: 70, books: 55, sign: 140, fence: 160, barrel: 160, hay: 200, hedgehog: 180, tpole: 320, wire: 260, well: 200, well_wood: 200, well_water: 120, rubble: 220, car_wreck: 300, container: 320, rock_a: 260, rock_b: 260, rock_c: 260 };
+// team kit colours for the skinned soldiers (base tones; the shader breaks the cloth into camo)
+const TEAM_KIT = [
+  { cloth: new Float32Array([0.2, 0.23, 0.16]), gear: new Float32Array([0.17, 0.19, 0.13]), band: new Float32Array([0.18, 0.3, 0.45]) },
+  { cloth: new Float32Array([0.43, 0.36, 0.25]), gear: new Float32Array([0.36, 0.3, 0.2]), band: new Float32Array([0.5, 0.26, 0.12]) },
+];
 export const DECAL_MAX = 512;   // bullet holes & scorch marks kept at once (oldest recycled)   // grass culling granularity (cells per tile side)
 
 export const QUALITY = {
@@ -367,6 +374,7 @@ export class Renderer {
     this.planes = new Float32Array(24);
     this.stats = { draws: 0, tris: 0 };
     this.gpu = new GpuTimer(gl);
+    this.passStats = {};
     this.splats = new Float32Array(4096 * 8); this.splatCount = 0;
     this.benders = new Float32Array(16);
 
@@ -397,6 +405,87 @@ export class Renderer {
     this.createGroundFx();
     this.createRoadTex();
     this.setQuality(qualityName);
+  }
+
+  // pass marker: GPU timer + triangle/draw counts per pass (perf overlay)
+  pmark(name) {
+    const st = this.stats, cur = this._pm;
+    if (cur) { const b = (this.passStats[cur.name] ||= { tris: 0, draws: 0 }); b.tris = st.tris - cur.tris; b.draws = st.draws - cur.draws; }
+    this._pm = name ? { name, tris: st.tris, draws: st.draws } : null;
+    this.gpu.mark(name);
+  }
+
+  // ---- skinned soldiers ----
+  initCharacters(data) {
+    const gl = this.gl;
+    this.programs.skin = new Program(gl, SH.SKIN_VS, SH.SKIN_FS);
+    this.programs.skinD = new Program(gl, SH.SKIN_VS, SH.SKIN_DEPTH_FS);
+    const aniso = gl.getExtension('EXT_texture_filter_anisotropic');
+    const tex = (img, srgb) => {
+      const t = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.texImage2D(gl.TEXTURE_2D, 0, srgb ? gl.SRGB8_ALPHA8 : gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, img);
+      gl.generateMipmap(gl.TEXTURE_2D);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      if (aniso) gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, 4);
+      return t;
+    };
+    const classes = {};
+    for (const [name, c] of Object.entries(data.classes)) {
+      const lods = c.lods.map((l) => {
+        const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
+        const vb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vb); gl.bufferData(gl.ARRAY_BUFFER, l.verts, gl.STATIC_DRAW);
+        const S = 32;
+        gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, S, 0);
+        gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.BYTE, true, S, 12);
+        gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 4, gl.BYTE, true, S, 16);
+        gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 2, gl.UNSIGNED_SHORT, true, S, 20);
+        gl.enableVertexAttribArray(4); gl.vertexAttribIPointer(4, 4, gl.UNSIGNED_BYTE, S, 24);
+        gl.enableVertexAttribArray(5); gl.vertexAttribPointer(5, 4, gl.UNSIGNED_BYTE, true, S, 28);
+        const ib = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, l.idx, gl.STATIC_DRAW);
+        gl.bindVertexArray(null);
+        return { vao, count: l.count, type: l.u32 ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT };
+      });
+      classes[name] = { lods, albedo: tex(c.albedo, true), normal: tex(c.normal, false) };
+    }
+    this.chars = { classes, nb: data.nb, rows: 64 };
+    this.boneTex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, this.boneTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, data.nb * 3, 64, 0, gl.RGBA, gl.FLOAT, null);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  }
+
+  drawCharacters(fc, depth) {
+    if (!this.chars || !fc || !fc.list.length) return;
+    const gl = this.gl, P = depth ? this.programs.skinD : this.programs.skin;
+    P.use();
+    if (depth) P.m4('uViewProj', this.lightVP); else this.setCommon(P, this.viewProj);
+    gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D, this.boneTex); P.i('uBones', 6);
+    P.i('uAlbedo', 7); P.i('uNormalMap', 8);
+    gl.disable(gl.CULL_FACE);
+    for (const c of fc.list) {
+      if (!depth && !this.sphereVisible(c.x, c.y + 0.9, c.z, 1.4)) continue;
+      const C = this.chars.classes[c.cls]; if (!C) continue;
+      const L = C.lods[Math.min(c.lod + (depth ? 1 : 0), C.lods.length - 1)];   // shadows from the next LOD down
+      gl.activeTexture(gl.TEXTURE7); gl.bindTexture(gl.TEXTURE_2D, C.albedo);
+      if (!depth) { gl.activeTexture(gl.TEXTURE8); gl.bindTexture(gl.TEXTURE_2D, C.normal); }
+      const T = TEAM_KIT[c.team] || TEAM_KIT[0];
+      P.i('uRow', c.row);
+      if (!depth) P.v3('uCloth', T.cloth).v3('uGear', T.gear).v3('uBand', T.band);
+      gl.bindVertexArray(L.vao);
+      gl.drawElements(gl.TRIANGLES, L.count, L.type, 0);
+      this.stats.draws++; this.stats.tris += L.count / 3;
+    }
+    gl.enable(gl.CULL_FACE);
+  }
+
+  uploadBones(fc) {
+    if (!this.chars || !fc || !fc.rows) return;
+    const gl = this.gl;
+    gl.bindTexture(gl.TEXTURE_2D, this.boneTex);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, this.chars.nb * 3, Math.min(64, fc.rows), gl.RGBA, gl.FLOAT, fc.palette);
   }
 
   setQuality(name) {
@@ -462,12 +551,17 @@ export class Renderer {
     this.vmShapes = shapeBufs.map((_, k) => mkBoxVAO(k === 0 ? 256 : k < SHAPE_COUNT ? 160 : 8, k));
     { const g = pillowGeometry(); shapeBufs.push({ vb: buf(g.verts), ib: buf(g.idx, gl.ELEMENT_ARRAY_BUFFER), count: g.idx.length, stride: 24 }); }
     this.staticBags = mkBoxVAO(4000, shapeBufs.length - 1);   // sandbag walls as individual bags (rebuilt in updateStatic)
+    { const g = pillowGeometry(6, 4); shapeBufs.push({ vb: buf(g.verts), ib: buf(g.idx, gl.ELEMENT_ARRAY_BUFFER), count: g.idx.length, stride: 24 }); }
+    this.staticBagsLo = mkBoxVAO(4000, shapeBufs.length - 1);   // distant bags: 48-triangle pillows
+    this.staticBagsAll = mkBoxVAO(4000, shapeBufs.length - 1);  // every bag (low poly) for the cached static shadow map
+    this.meshRadius = {};
+    for (const [name, m] of Object.entries(this.meshes)) this.meshRadius[name] = Math.hypot(...m.max.map((v, i) => Math.max(Math.abs(v), Math.abs(m.min[i]))));
     this.glassSet = mkBoxVAO(Math.max(8, map.boxes.filter((b) => b.kind === KIND.GLASS).length + 4));   // window panes: blended pass
     // world props: one static instance list per mesh (rebuilt in updateStatic, so destroyed props disappear)
     this.propSets = {};
     const propCount = {};
     for (const p of this.map.props || []) for (const name of [p.t, ...((PROP_LOOK[p.t] && PROP_LOOK[p.t].with) || []).map((w) => w[0])]) propCount[name] = (propCount[name] || 0) + 1;
-    for (const [name, n] of Object.entries(propCount)) if (MESH[name] !== undefined) this.propSets[name] = { ...mkBoxVAO(n + 24, MESH[name]), data: new Float32Array((n + 24) * BOX_STRIDE) };   // headroom: collapses add rubble
+    for (const [name, n] of Object.entries(propCount)) if (MESH[name] !== undefined) this.propSets[name] = { ...mkBoxVAO(n + 24, MESH[name]), all: mkBoxVAO(n + 24, MESH[name]), data: new Float32Array((n + 24) * BOX_STRIDE) };   // headroom: collapses add rubble
 
     // Foliage: 4 types, per-frame culled instance buffers
     const lists = [[], [], [], []];
@@ -501,6 +595,9 @@ export class Renderer {
     const mkGrass = (geo) => { const o = { vao: mkVAO(), verts: geo.length / 8 }; buf(geo); attr(0, 3, 32, 0); attr(1, 4, 32, 12); attr(2, 1, 32, 28); gl.bindVertexArray(null); return o; };
     this.grass = mkGrass(grassGeometry({ blades: 4, spread: 0.1, wMin: 0.035, wMax: 0.05, segs: 2 }));
     this.grassNear = mkGrass(grassGeometry({ blades: 14, spread: 0.11, wMin: 0.007, wMax: 0.016, segs: 3, hMin: 0.45, hMax: 1.05, lean: [0.05, 0.3], seed: 11 }));
+    // sparser stand-ins for the outer tiles of each layer: fewer, wider blades with fewer segments (same coverage)
+    this.grassLo = mkGrass(grassGeometry({ blades: 2, spread: 0.1, wMin: 0.06, wMax: 0.085, segs: 1 }));
+    this.grassNearLo = mkGrass(grassGeometry({ blades: 6, spread: 0.11, wMin: 0.014, wMax: 0.03, segs: 2, hMin: 0.45, hMax: 1.05, lean: [0.05, 0.3], seed: 11 }));
 
     const W = 700, wv = [];
     const S = 8, step = (2 * W) / S;
@@ -564,6 +661,7 @@ export class Renderer {
 
   // Upload a deformed terrain region (grid rect) to the GPU
   updateTerrain(rect) {
+    this.shadowStaticDirty = true;
     const gl = this.gl, N = MAP_RES + 1;
     const i0 = Math.max(0, (rect ? rect[0] : 0) - 1), j0 = Math.max(0, (rect ? rect[1] : 0) - 1);
     const i1 = Math.min(MAP_RES, (rect ? rect[2] : MAP_RES) + 1), j1 = Math.min(MAP_RES, (rect ? rect[3] : MAP_RES) + 1);
@@ -742,7 +840,8 @@ export class Renderer {
     }
     for (const e of extra) { if (n >= this.staticBoxes.capacity) break; data.set(e, n * BOX_STRIDE); n++; }
     const gl = this.gl;
-    this.uploadInstances(this.staticBags, bags, nb);
+    this.bagCount = nb; this.staticDirtyCull = true;   // uploaded per frame by cullStatic
+    this.uploadInstances(this.staticBagsAll, bags, nb); this.shadowStaticDirty = true;
     this.uploadInstances(this.glassSet, glass, ng);
     this.writeProps(visible);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.staticBoxes.ib);
@@ -779,7 +878,51 @@ export class Renderer {
       write(p.t, look.cols[Math.floor(h * look.cols.length)], look.mat);
       for (const [name, col, mat] of look.with || []) write(name, col, mat);
     }
-    for (const set of Object.values(this.propSets)) this.uploadInstances(set, set.data, set.n);
+    this.staticDirtyCull = true;   // uploaded per frame by cullStatic
+    for (const set of Object.values(this.propSets)) this.uploadInstances(set.all, set.data, set.n);
+    this.shadowStaticDirty = true;
+  }
+
+  // Per-frame culling of the static instance lists (bags, props): kept when in the view frustum within a draw
+  // distance, or close to the camera whatever the direction (their shadows can fall into view). Bags switch to a
+  // low-poly pillow beyond BAG_NEAR. Both passes draw the same culled lists.
+  cullStatic() {
+    const cp = this.camPos, S = BOX_STRIDE, AROUND = 32;
+    const moved = !this.cullAt || Math.hypot(cp[0] - this.cullAt[0], cp[1] - this.cullAt[1], cp[2] - this.cullAt[2]) > 0.75 ||
+      Math.abs(this.view[2] - this.cullAt[3]) + Math.abs(this.view[6] - this.cullAt[4]) + Math.abs(this.view[10] - this.cullAt[5]) > 0.03;
+    if (!moved && !this.staticDirtyCull) return;
+    this.cullAt = [cp[0], cp[1], cp[2], this.view[2], this.view[6], this.view[10]];
+    this.staticDirtyCull = false;
+    const BAG_NEAR = this.qualityName === 'low' ? 0 : this.qualityName === 'medium' ? 28 : 40;
+    const src = this.bagData, n = this.bagCount || 0;
+    const hi = this.bagHi || (this.bagHi = new Float32Array(this.staticBags.capacity * S));
+    const lo = this.bagLo || (this.bagLo = new Float32Array(this.staticBagsLo.capacity * S));
+    let nh = 0, nl = 0;
+    for (let i = 0; i < n; i++) {
+      const o = i * S, x = src[o + 12], y = src[o + 13], z = src[o + 14];
+      const d = Math.hypot(x - cp[0], y - cp[1], z - cp[2]);
+      if (d > 320) continue;
+      const inView = this.sphereVisible(x, y, z, 0.6);
+      if (!inView && d > AROUND) continue;
+      if (inView && d < BAG_NEAR) { hi.set(src.subarray(o, o + S), nh * S); nh++; }
+      else { lo.set(src.subarray(o, o + S), nl * S); nl++; }
+    }
+    this.uploadInstances(this.staticBags, hi, nh);
+    this.uploadInstances(this.staticBagsLo, lo, nl);
+    for (const [name, set] of Object.entries(this.propSets)) {
+      const maxD = PROP_DIST[name] || 220, r0 = (this.meshRadius[name] || 1) * 1.05;
+      const out = set.cull || (set.cull = new Float32Array(set.data.length));
+      let k = 0;
+      for (let i = 0; i < set.n; i++) {
+        const o = i * S, x = set.data[o + 12], y = set.data[o + 13], z = set.data[o + 14];
+        const sc = Math.hypot(set.data[o], set.data[o + 1], set.data[o + 2]);
+        const d = Math.hypot(x - cp[0], y - cp[1], z - cp[2]);
+        if (d > maxD + r0 * sc) continue;
+        if (d > AROUND && !this.sphereVisible(x, y, z, r0 * sc)) continue;
+        out.set(set.data.subarray(o, o + S), k * S); k++;
+      }
+      this.uploadInstances(set, out, k);
+    }
   }
   refreshProps() { if (this.propVis) this.writeProps(this.propVis); }
 
@@ -864,6 +1007,17 @@ export class Renderer {
     this.shadowFbo = gl.createFramebuffer();
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.shadowFbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, this.shadowTex, 0);
+    // cached static casters (blitted into shadowTex each frame before the moving casters are drawn)
+    if (this.shadowStaticTex) { gl.deleteTexture(this.shadowStaticTex); gl.deleteFramebuffer(this.shadowStaticFbo); }
+    this.shadowStaticTex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, this.shadowStaticTex);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.DEPTH_COMPONENT24, size, size);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    this.shadowStaticFbo = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.shadowStaticFbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, this.shadowStaticTex, 0);
+    this.shadowStaticDirty = true;
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
 
@@ -991,40 +1145,45 @@ export class Renderer {
   }
   // Grass grid (n x n cells around the centre) in tiles of GRASS_TILE cells: tiles outside the view frustum or beyond
   // the fade radius are skipped, and each row's visible run of tiles goes out as one instanced draw (uRect).
-  drawGrassLayer(p, layer, n, spacing, gc) {
+  drawGrassLayer(p, layer, n, spacing, gc, lo = null, loDist = 1e9) {
     const gl = this.gl, T = GRASS_TILE, tiles = Math.ceil(n / T);
     const cx = gc[0], cz = gc[gc.length === 2 ? 1 : 2];
     const bx = Math.floor(cx / spacing) * spacing - n * 0.5 * spacing, bz = Math.floor(cz / spacing) * spacing - n * 0.5 * spacing;
     const reach = n * spacing * 0.5, half = T * spacing * 0.5;
     const loc = p.u('uRect');
-    gl.bindVertexArray(layer.vao);
+    // tiles are drawn in horizontal runs of the same geometry: the full layer near the centre, the sparse one beyond loDist
     for (let tz = 0; tz < tiles; tz++) {
-      let run0 = -1;
+      let run0 = -1, runK = 0;
       const z0 = tz * T, h = Math.min(T, n - z0);
       for (let tx = 0; tx <= tiles; tx++) {
-        let vis = false;
+        let k = 0;
         if (tx < tiles) {
           const mx = bx + (tx * T + T * 0.5) * spacing, mz = bz + (z0 + h * 0.5) * spacing, dc = Math.hypot(mx - cx, mz - cz);
+          let vis = false;
           if (dc - half * 1.42 < reach) {
             if (dc < half * 3) vis = true;   // tiles around the viewer are always drawn (no edge cases right under the camera)
             else {
               // conservative bound: the tile's real height range (centre + corners) plus blade height, so tiles on
               // slopes never pop in and out at the screen edges
               const hm = this.map.heightAt(mx, mz);
-              let lo = hm, hi = hm;
-              for (const [ox, oz] of [[-half, -half], [half, -half], [-half, half], [half, half]]) { const y = this.map.heightAt(mx + ox, mz + oz); if (y < lo) lo = y; if (y > hi) hi = y; }
-              const vy = (hi - lo) * 0.5 + 0.7;
-              vis = this.sphereVisible(mx, (lo + hi) * 0.5 + 0.5, mz, Math.hypot(half * 1.42, vy) + 0.5);
+              let lo_ = hm, hi = hm;
+              for (const [ox, oz] of [[-half, -half], [half, -half], [-half, half], [half, half]]) { const y = this.map.heightAt(mx + ox, mz + oz); if (y < lo_) lo_ = y; if (y > hi) hi = y; }
+              const vy = (hi - lo_) * 0.5 + 0.7;
+              vis = this.sphereVisible(mx, (lo_ + hi) * 0.5 + 0.5, mz, Math.hypot(half * 1.42, vy) + 0.5);
             }
           }
+          if (vis) k = lo && dc - half > loDist ? 2 : 1;
         }
-        if (vis && run0 < 0) run0 = tx;
-        if (!vis && run0 >= 0) {
-          const x0 = run0 * T, w = Math.min(tx * T, n) - x0;
-          gl.uniform4i(loc, x0, z0, w, h);
-          gl.drawArraysInstanced(gl.TRIANGLES, 0, layer.verts, w * h);
-          this.stats.draws++; this.stats.tris += (layer.verts / 3) * w * h;
-          run0 = -1;
+        if (k !== runK) {
+          if (runK) {
+            const L = runK === 2 ? lo : layer;
+            const x0 = run0 * T, w = Math.min(tx * T, n) - x0;
+            gl.bindVertexArray(L.vao);
+            gl.uniform4i(loc, x0, z0, w, h);
+            gl.drawArraysInstanced(gl.TRIANGLES, 0, L.verts, w * h);
+            this.stats.draws++; this.stats.tris += (L.verts / 3) * w * h;
+          }
+          run0 = tx; runK = k;
         }
       }
     }
@@ -1111,6 +1270,7 @@ export class Renderer {
     mat4.multiply(this.viewProj, this.proj, this.view);
     mat4.invert(this.invViewProj, this.viewProj);
     this.extractPlanes(this.viewProj);
+    this.cullStatic();
     this.camRight = new Float32Array([this.view[0], this.view[4], this.view[8]]);
     this.camUp = new Float32Array([this.view[1], this.view[5], this.view[9]]);
 
@@ -1131,13 +1291,20 @@ export class Renderer {
     this.frameNo = (this.frameNo || 0) + 1;
     const doShadow = (this.q.shadowEvery || 1) < 2 || this.frameNo % 2 === 0 || !this.shadowC;
     if (doShadow) {
-    const R = 72 + this.overhead * 170, D = E.light;
+    const R = 72 + this.overhead * 170;
+    // the shadow camera only moves in coarse steps (sun direction quantised, centre snapped to 64 texels), so the
+    // static casters can be rendered once into a cached depth map and reused until it moves or the world changes
+    const L0 = this.shadowLight;
+    if (!L0 || Math.abs(L0[0] - E.light[0]) + Math.abs(L0[1] - E.light[1]) + Math.abs(L0[2] - E.light[2]) > 0.002) this.shadowLight = [E.light[0], E.light[1], E.light[2]];
+    const D = this.shadowLight;
     mat4.lookAt(this.lightView, [D[0] * 320, D[1] * 320, D[2] * 320], [0, 0, 0], [0, 1, 0]);
     const cx = cam.pos[0] + fwd[0] * 35, cz = cam.pos[2] + fwd[2] * 35, cy = lerp(cam.pos[1], 4, this.overhead);
     const lv = this.lightView;
     let lx = lv[0] * cx + lv[4] * cy + lv[8] * cz + lv[12], ly = lv[1] * cx + lv[5] * cy + lv[9] * cz + lv[13];
-    const texel = (2 * R) / this.shadowSize;
-    lx = Math.round(lx / texel) * texel; ly = Math.round(ly / texel) * texel;
+    const texel = (2 * R) / this.shadowSize, snap = this.overhead > 0 ? texel : texel * 64;
+    lx = Math.round(lx / snap) * snap; ly = Math.round(ly / snap) * snap;
+    const key = `${lx.toFixed(3)},${ly.toFixed(3)},${R.toFixed(2)},${D.join(',')}`;
+    if (key !== this.shadowKey) { this.shadowKey = key; this.shadowStaticDirty = true; }
     mat4.ortho(this.lightProj, lx - R, lx + R, ly - R, ly + R, 1, 700);
     mat4.multiply(this.lightVP, this.lightProj, this.lightView);
     const bias = new Float32Array([0.5, 0, 0, 0, 0, 0.5, 0, 0, 0, 0, 0.5, 0, 0.5, 0.5, 0.5, 1]);
@@ -1161,27 +1328,42 @@ export class Renderer {
     this.vmShapes.forEach((t, k) => { const b = f.vm.buckets[k]; if (b) this.uploadInstances(t, b.data, b.n); else t.count = 0; });
     this.flushSplats();
     if (f.benders) this.benders.set(f.benders);
+    this.uploadBones(f.chars);
 
     // ---- shadow pass ----
-    this.gpu.mark('shadow');
+    this.pmark('shadow');
     if (doShadow) {
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.shadowFbo);
-    gl.viewport(0, 0, this.shadowSize, this.shadowSize);
+    const SS = this.shadowSize;
+    gl.viewport(0, 0, SS, SS);
     gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true);
-    gl.clear(gl.DEPTH_BUFFER_BIT);
     gl.colorMask(false, false, false, false);
     gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK);
     gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(2.0, 4.0);
-    P.terrainD.use().m4('uViewProj', this.lightVP);
-    gl.bindVertexArray(this.terrain.vao); gl.drawElements(gl.TRIANGLES, this.terrain.count, gl.UNSIGNED_INT, 0);
+    if (this.shadowStaticDirty) {   // terrain, buildings, bags, props: only when the shadow camera moved or the world changed
+      this.shadowStaticDirty = false;
+      this.stats.shadowStatic = (this.stats.shadowStatic || 0) + 1;
+      this.pmark('shadowStatic');
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.shadowStaticFbo);
+      gl.clear(gl.DEPTH_BUFFER_BIT);
+      P.terrainD.use().m4('uViewProj', this.lightVP);
+      gl.bindVertexArray(this.terrain.vao); gl.drawElements(gl.TRIANGLES, this.terrain.count, gl.UNSIGNED_INT, 0);
+      P.boxD.use().m4('uViewProj', this.lightVP);
+      this.drawBoxes(P.boxD, this.staticBoxes);
+      this.drawBoxes(P.boxD, this.staticBagsAll);
+      for (const set of Object.values(this.propSets)) this.drawBoxes(P.boxD, set.all);
+    }
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.shadowStaticFbo);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.shadowFbo);
+    gl.blitFramebuffer(0, 0, SS, SS, 0, 0, SS, SS, gl.DEPTH_BUFFER_BIT, gl.NEAREST);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.shadowFbo);
+    this.pmark('shadowDyn');
     P.boxD.use().m4('uViewProj', this.lightVP);
-    this.drawBoxes(P.boxD, this.staticBoxes);
-    this.drawBoxes(P.boxD, this.staticBags);
-    for (const set of Object.values(this.propSets)) this.drawBoxes(P.boxD, set);
     this.drawShapes(P.boxD, this.dynShapes);
+    this.drawCharacters(f.chars, true);
     gl.disable(gl.CULL_FACE);
     P.flagD.use().m4('uViewProj', this.lightVP);
     this.drawFlagCloths(P.flagD, f.cloths);
+    this.pmark('shadowFoliage');
     this.cullFoliage('shadow', this.shadowC[0], this.shadowC[1], this.shadowC[2] * 1.1);
     P.treeD.use().m4('uViewProj', this.lightVP).f('uTime', this.time).v4('uWind', E.wind).f('uWet', E.wet);
     this.drawFoliage(P.treeD);
@@ -1191,7 +1373,7 @@ export class Renderer {
     gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true);
 
     // ---- main pass ----
-    this.gpu.mark('terrain');
+    this.pmark('terrain');
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.samples > 1 ? this.msFbo : this.sceneFbo);
     gl.viewport(0, 0, this.w, this.h);
     gl.clearColor(0.5, 0.6, 0.7, 1);
@@ -1214,13 +1396,15 @@ export class Renderer {
     gl.bindVertexArray(this.terrain.vao); gl.drawElements(gl.TRIANGLES, this.terrain.count, gl.UNSIGNED_INT, 0);
     this.stats.draws++; this.stats.tris += this.terrain.count / 3;
 
-    this.gpu.mark('static');
+    this.pmark('static');
     P.box.use(); this.setCommon(P.box, this.viewProj);
     this.drawBoxes(P.box, this.staticBoxes);
     this.drawBoxes(P.box, this.staticBags);
+    this.drawBoxes(P.box, this.staticBagsLo);
     for (const set of Object.values(this.propSets)) this.drawBoxes(P.box, set);
-    this.gpu.mark('dynamic');
+    this.pmark('dynamic');
     this.drawShapes(P.box, this.dynShapes);
+    this.drawCharacters(f.chars, false);
 
     gl.disable(gl.CULL_FACE);
     P.flag.use(); this.setCommon(P.flag, this.viewProj);
@@ -1236,14 +1420,14 @@ export class Renderer {
       this.stats.draws++;
       gl.disable(gl.BLEND); gl.disable(gl.POLYGON_OFFSET_FILL); gl.depthMask(true);
     }
-    this.gpu.mark('foliage');
+    this.pmark('foliage');
     this.cullFoliage('main');
     if (this.samples > 1) gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE);
     P.tree.use(); this.setCommon(P.tree, this.viewProj);
     this.drawFoliage(P.tree);
     gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
 
-    this.gpu.mark('grass');
+    this.pmark('grass');
     if (this.q.grass > 0) {
       const n = this.q.grass;
       P.grass.use(); this.setCommon(P.grass, this.viewProj);
@@ -1258,21 +1442,22 @@ export class Renderer {
       const gc = f.grassCenter || cam.pos; P.grass.v2('uGrassCenter', gc[0], gc[gc.length === 2 ? 1 : 2]);
       gl.uniform4fv(P.grass.u('uFlags[0]'), f.flags);
       gl.uniform4fv(P.grass.u('uBenders[0]'), this.benders);
-      this.drawGrassLayer(P.grass, this.grass, n, 0.5, gc);
+      this.drawGrassLayer(P.grass, this.grass, n, 0.5, gc, this.grassLo, 30);
       const nn = this.q.grassNear;
       if (nn > 0) {
         P.grass.i('uGridN', nn).f('uSpacing', 0.17).f('uNear', 1);
-        this.drawGrassLayer(P.grass, this.grassNear, nn, 0.17, gc);
+        this.pmark('grassNear');
+        this.drawGrassLayer(P.grass, this.grassNear, nn, 0.17, gc, this.grassNearLo, 5.5);
       }
       gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
     }
 
-    this.gpu.mark('sky');
+    this.pmark('sky');
     P.sky.use(); this.setCommon(P.sky, this.viewProj); P.sky.m4('uInvViewProj', this.invViewProj).v3('uMoonDir', E.moon);
     gl.depthMask(false);
     gl.bindVertexArray(this.fsTri); gl.drawArrays(gl.TRIANGLES, 0, 3);
 
-    this.gpu.mark('water');
+    this.pmark('water');
     gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
     P.water.use(); this.setCommon(P.water, this.viewProj);
     gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.heightTex);
@@ -1286,7 +1471,7 @@ export class Renderer {
       this.drawBoxes(P.box, this.glassSet);
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
     }
-    this.gpu.mark('particles');
+    this.pmark('particles');
     if (f.parts.count) {
       const pc = Math.min(f.parts.count, this.parts.capacity);
       gl.bindBuffer(gl.ARRAY_BUFFER, this.parts.ib);
@@ -1314,7 +1499,7 @@ export class Renderer {
     gl.disable(gl.BLEND);
     gl.depthMask(true);
 
-    this.gpu.mark('viewmodel');
+    this.pmark('viewmodel');
     if (this.vmShapes.some((t) => t.count)) {
       gl.clear(gl.DEPTH_BUFFER_BIT);
       mat4.perspective(this.vmProj, cam.vmFov || 0.95, aspect, 0.01, 10);
@@ -1344,7 +1529,7 @@ export class Renderer {
     }
 
     // ---- bloom ----
-    this.gpu.mark('post');
+    this.pmark('post');
     gl.bindVertexArray(this.fsTri);
     P.down.use();
     let src = this.sceneTex, sw = this.w, shh = this.h;
@@ -1383,7 +1568,7 @@ export class Renderer {
     gl.uniform4fv(P.comp.u('uHeat[0]'), post.heat || ZERO24); gl.uniform4fv(P.comp.u('uShock[0]'), post.shocks || ZERO12);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.bindVertexArray(null);
-    this.gpu.mark(null);
+    this.pmark(null);
   }
 
   project(x, y, z, out) {

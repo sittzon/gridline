@@ -2,7 +2,8 @@
 import { Renderer, MAT, BOX_STRIDE, SHAPE, DECAL_MAX } from './renderer.js';
 import { Effects } from './particles.js';
 import { loadMeshes } from './meshes.js';
-import { ShapeWriter, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle } from './models.js';
+import { ShapeWriter, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon } from './models.js';
+import { loadCharacters, Rig, animate, armIK, writePalette, bonePos } from './characters.js';
 import { Audio } from './audio.js';
 import { Input } from './input.js';
 import { Net } from './net.js';
@@ -43,6 +44,50 @@ const G = {
 const dyn = new ShapeWriter([8000, 4000, 4000, 4000, 4000], 512), vm = new ShapeWriter([256, 160, 160, 160, 160], 8);
 // Blender-authored meshes; models fall back to primitives if they fail to load
 const MESHES = await loadMeshes().catch((e) => { console.error('mesh load failed, using primitive models', e); return {}; });
+const CHARS = await loadCharacters().catch((e) => { console.warn('character load failed, using primitive soldiers', e); return null; });
+
+// ---- skinned soldiers: per-frame list of instances + bone palette, per-soldier animation state ----
+const charFrame = { list: [], rows: 0, palette: CHARS ? new Float32Array(64 * CHARS.nb * 12) : null };
+const charState = new Map(), charRigs = {};
+const aimM = mat4.create();
+function drawSoldier(p, key) {
+  if (!CHARS || charFrame.rows >= 64 || window.BF?.primitiveSoldiers) return writeSoldier(dyn, p);
+  const cname = (CLASS_NAMES[p.cls ?? 0] || 'RIFLEMAN').toLowerCase();
+  const def = CHARS.classes[cname] || CHARS.classes.rifleman || Object.values(CHARS.classes)[0];
+  const rig = charRigs[def.name] || (charRigs[def.name] = new Rig(def, CHARS));
+  let st = charState.get(key);
+  if (!st) { st = {}; charState.set(key, st); }
+  st.seen = G.time;
+  const dead = p.dead || 0;
+  animate(rig, {
+    x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch || 0, speed: p.speed || 0, vx: p.vx || 0, vz: p.vz || 0, vy: p.vy || 0,
+    crouch: p.crouch, prone: p.prone, ads: p.ads, sprint: p.sprint || (p.speed || 0) > 6.6, dead, seated: p.seated, airborne: ((p.vy || 0) > 2.6 || (p.vy || 0) < -3.2) && !p.seated,
+  }, st, G.frameDt || 0.016);
+  if (dead < 0.5) {
+    // weapon on an aim frame between the shoulders; arms reach it by IK
+    const L = bonePos(rig, 'upperarm_l'), R = bonePos(rig, 'upperarm_r');
+    const run = (p.sprint || (p.speed || 0) > 6.6) && !p.ads ? 1 : 0;
+    st.runT = (st.runT || 0) + (run - (st.runT || 0)) * Math.min(1, (G.frameDt || 0.016) * 8);
+    const reloadDip = p.reload ? 0.5 : 0;
+    mat4.compose(aimM, (L[0] + R[0]) / 2, (L[1] + R[1]) / 2 + 0.035, (L[2] + R[2]) / 2, p.yaw + st.runT * 0.45, (p.pitch || 0) - reloadDip - st.runT * 0.75, 0, 1, 1, 1);
+    const ce = G.camEye || [p.x, p.y, p.z];
+    const hw = writeHeldWeapon(dyn, aimM, { ...p, far: Math.hypot(p.x - ce[0], p.y - ce[1], p.z - ce[2]) > 30 });
+    armIK(rig, hw.grip, hw.fore, hw.wristR, hw.wristL);
+  }
+  if (window.BF?.charCheck) {   // dev: flag skeletons with a bone far from the soldier (stretched skin)
+    let far = 0;
+    for (const W of rig.world) far = Math.max(far, Math.hypot(W[12] - p.x, W[13] - p.y, W[14] - p.z));
+    if (far > 2.6) (window.BF.charWarn ||= []).push({ key, far: +far.toFixed(2), speed: p.speed, crouch: p.crouch, prone: p.prone, dead, seated: p.seated, vy: p.vy });
+  }
+  writePalette(rig, charFrame.palette, charFrame.rows * CHARS.nb * 12);
+  const eye = G.camEye || [p.x, p.y, p.z];
+  const d = Math.hypot(p.x - eye[0], p.y - eye[1], p.z - eye[2]);
+  let lod = d < 13 ? 0 : d < 42 ? 1 : 2;
+  if (settings.quality === 'low') lod = Math.max(1, lod);
+  if (window.BF?.forceLod != null) lod = window.BF.forceLod;
+  charFrame.list.push({ cls: def.name, lod, row: charFrame.rows, team: p.team || 0, x: p.x, y: p.y, z: p.z });
+  charFrame.rows++;
+}
 const VM_PARTS = new Float32Array(64 * 16);
 let vmPartCount = 0;
 const flagUniform = new Float32Array(20);
@@ -505,7 +550,7 @@ function initWorld(seed) {
   map = createMap(seed);
   G.visAlive = new Uint8Array(map.boxes.length).fill(1);
   G.flags = map.flags.map(() => ({ owner: -1, cap: 0 }));
-  try { renderer = new Renderer(canvas, map, settings.quality, MESHES); }
+  try { renderer = new Renderer(canvas, map, settings.quality, MESHES); if (CHARS) renderer.initCharacters(CHARS); }
   catch (e) { $('#menuMsg').textContent = 'Graphics init failed: ' + e.message; throw e; }
   fx = new Effects(map);
   depotPads();
@@ -1384,6 +1429,7 @@ function frame(now) {
 
   // ---- dynamic instances ----
   dyn.reset();
+  charFrame.list.length = 0; charFrame.rows = 0; G.frameDt = dt;
   const others = [];
   for (const p of G.remote.values()) {
     if (p.id === G.myId) continue;
@@ -1394,16 +1440,16 @@ function frame(now) {
     if (p.stabT > 0) p.stabT = Math.max(0, p.stabT - dt / 0.38);
     if (p.veh >= 0) { writeRider(p, p.yaw, p.pitch); continue; }
     const dead = p.alive ? 0 : Math.min(1, (G.time - (p.deadAt || G.time - 1)) / 0.45);
-    writeSoldier(dyn, { ...p, dead, far: Math.hypot(p.x - eye[0], p.z - eye[2]) > 55 });   // LOD: drop small parts far away
+    drawSoldier({ ...p, dead, cls: ro ? ro.cls : 0, far: Math.hypot(p.x - eye[0], p.z - eye[2]) > 55 }, p.id);
   }
   // dev hook: BF.debugSoldiers / BF.debugVehicles render posed models (used for model work)
-  if (window.BF?.debugSoldiers) for (const d of window.BF.debugSoldiers) writeSoldier(dyn, d);
+  if (window.BF?.debugSoldiers) window.BF.debugSoldiers.forEach((d, i) => drawSoldier(d, 'dbg' + i));
   if (window.BF?.debugVehicles) for (const d of window.BF.debugVehicles) writeVehicle(dyn, d);
   if (inVeh) writeRider({ id: G.myId, veh: s.veh, seat: s.seat, team: G.team, alive: 1 }, input.yaw, input.pitch);
   // own body, once the death cam pulls away from it
   if (!G.alive && G.deathCam > 1.8 && G.death) {
     const D = G.death;
-    writeSoldier(dyn, { id: G.myId, x: D.x, y: D.y, z: D.z, yaw: D.kyaw ?? D.yaw0, pitch: 0, crouch: 0, team: G.team, walk: 0, speed: 0, dead: 1, weapon: s.weapon || 0, reload: 0, alive: 0 });
+    drawSoldier({ id: G.myId, x: D.x, y: D.y, z: D.z, yaw: D.kyaw ?? D.yaw0, pitch: 0, crouch: 0, team: G.team, walk: 0, speed: 0, dead: 1, weapon: s.weapon || 0, reload: 0, alive: 0, cls: settings.cls }, 'self');
   }
   const lights = [];
   writeVehicles(dt, night, lights);
@@ -1478,7 +1524,7 @@ function frame(now) {
     time: G.time, dt, env: G.env, lightning: G.lightning, indoor: G.indoor, overhead: G.overhead || 0,
     grassCenter: inVeh ? [inVeh.x, inVeh.z] : null,   // dense grass around the vehicle, not the chase camera
     cam: { pos: eye, yaw, pitch, roll, fov, vmFov: 1.12 - G.adsT * 0.25 },
-    dyn, vm,
+    dyn, vm, chars: charFrame,
     vmParts: { data: VM_PARTS, count: vmPartCount },
     parts: { data: fx.data, count: fx.count },
     lights: allLights, flags: flagUniform, benders, cloths: flagCloths,
@@ -1596,10 +1642,14 @@ function updateRemote(renderTick, dt) {
     r.speed += ((sp > 20 ? 0 : sp) - r.speed) * Math.min(1, dt * 10);
     r.walk += dt * r.speed * 1.9;
     const wasAlive = r.alive;
+    if (dt > 0 && !teleport) {
+      const kv = Math.min(1, dt * 10);
+      r.vx = lerp(r.vx || 0, (nx - r.x) / dt, kv); r.vz = lerp(r.vz || 0, (nz - r.z) / dt, kv); r.vy = lerp(r.vy || 0, (ny - r.y) / dt, kv);
+    } else { r.vx = r.vz = r.vy = 0; }
     r.x = nx; r.y = ny; r.z = nz;
     r.yaw = lerpAngle(pa.yaw, pb.yaw, tt); r.pitch = lerp(pa.pitch, pb.pitch, tt);
     const src = tt < 0.5 ? pa : pb;
-    r.alive = src.alive; r.team = src.team; r.crouch = src.crouch; r.prone = src.prone; r.weapon = src.weapon; r.reload = src.reload; r.health = src.health;
+    r.alive = src.alive; r.team = src.team; r.crouch = src.crouch; r.prone = src.prone; r.weapon = src.weapon; r.reload = src.reload; r.health = src.health; r.ads = src.ads; r.sprint = src.sprint;
     r.veh = src.veh; r.seat = src.seat;
     if (wasAlive && !r.alive && !r.deadAt) r.deadAt = G.time;
     if (r.alive) r.deadAt = 0;
@@ -1678,10 +1728,11 @@ function writeRider(p, yaw, pitch) {
   if (!S || !S.exposed) return;
   seatWorld(rv, p.seat, riderPos);
   const standing = S.cam === 'gun';
-  writeSoldier(dyn, {
+  const ro = G.roster.get(p.id);
+  drawSoldier({
     x: riderPos[0], y: riderPos[1] - (standing ? 1.5 : 0.95), z: riderPos[2], yaw: standing ? yaw : rv.yaw, pitch: standing ? pitch : 0,
-    crouch: 0, team: p.team ?? rv.team, walk: 0, speed: 0, dead: 0, weapon: 0, reload: 0, seated: !standing,
-  });
+    crouch: 0, team: p.team ?? rv.team, walk: 0, speed: 0, dead: 0, weapon: 0, reload: 0, seated: !standing, cls: ro ? ro.cls : 0,
+  }, 'rider' + p.id);
 }
 
 const tmpM = mat4.create();
@@ -1700,6 +1751,7 @@ function writeVehicles(dt, night, lights) {
     rv.mgYaw = gunner ? gunner.yaw : (rv.type === VT.TANK ? rv.turret : rv.yaw);
     rv.mgPitch = gunner ? (rv.type === VT.TANK ? Math.max(gunner.pitch, TANK_MG_MIN_PITCH) : gunner.pitch) : (rv.type === VT.HELI ? -0.2 : 0);
     rv.lights = night > 0.4 && (rv.occ & 1);
+    rv.far = Math.hypot(rv.x - eye[0], rv.y - eye[1], rv.z - eye[2]) > 40;
     writeVehicle(dyn, rv);
     const dist = Math.hypot(rv.x - eye[0], rv.z - eye[2]);
     if (!rv.alive && rv.plumeOnLanding) {   // a downed helicopter: fire and smoke trail while it falls, then a plume where it lands
@@ -1968,6 +2020,7 @@ function perfOverlay(dt, simMs, submitMs) {
     `CPU  game+build ${perf.sim.toFixed(2)} ms   render submit ${perf.sub.toFixed(2)} ms`,
     g.ext ? `GPU  ${gms.map(([k, v]) => `${k} ${v.toFixed(2)}`).join('  ')}   = ${gms.reduce((a, [, v]) => a + v, 0).toFixed(2)} ms${gms.reduce((a, [, v]) => a + v, 0) > avg * 1.2 ? '  (unreliable here: exceeds frame time)' : ''}` : 'GPU  timer queries unavailable in this browser',
     `draws ${st.draws}   tris ${(st.tris / 1e6).toFixed(2)} M`,
+    `tris/pass  ${Object.entries(renderer.passStats).filter(([, v]) => v.tris > 500).map(([k, v]) => `${k} ${(v.tris / 1e3).toFixed(0)}k`).join('  ')}   soldiers ${charFrame.rows}`,
     `static ${renderer.staticBoxes.count}  bags ${renderer.staticBags.count}  dyn ${dynN}  foliage ${trees}  particles ${fx.count}  lights ${renderer.numLights}`,
   ].join('\n');
 }
@@ -2102,4 +2155,4 @@ $('#install').addEventListener('click', async () => { if (!installEvt) return; i
 addEventListener('resize', () => renderer?.resize());
 dynRes.probe(() => { lastFrame = performance.now(); requestAnimationFrame(frame); });
 
-window.BF = { G, net, input, hud, birds, get renderer() { return renderer; }, get map() { return map; }, get fx() { return fx; }, previewDeath(killer = -1) { G.killer = killer; onSelfDeath(); G.deathPreview = 4.5; } };   // previewDeath: play the death cam locally
+window.BF = { G, net, input, hud, birds, chars: { CHARS, charRigs, charState, charFrame }, get renderer() { return renderer; }, get map() { return map; }, get fx() { return fx; }, previewDeath(killer = -1) { G.killer = killer; onSelfDeath(); G.deathPreview = 4.5; } };   // previewDeath: play the death cam locally

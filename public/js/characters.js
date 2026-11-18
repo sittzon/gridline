@@ -1,0 +1,356 @@
+// Skinned soldiers (tools/blender/build_characters.py -> public/models/characters.*): loading, animation blending,
+// arm IK onto the held weapon, and the per-instance bone palette the renderer skins with.
+//
+// Animation per soldier, every frame:
+//   1. locomotion: idle / walk / run / sprint sampled at one shared gait phase (stride-matched to ground speed),
+//      crouch & crouch-walk, prone & crawl, cross-faded by smoothed stance weights; jump while airborne; death; seated
+//   2. hips turn toward the direction of travel (backpedal plays the gait in reverse), the spine counter-turns
+//   3. aim: pitch spread over the spine and neck; an aim stance blends in while aiming down sights
+//   4. both arms reach the weapon by 2-bone IK (hands match the grip orientation), fingers take the grip clip
+import { mat4 } from '/shared/math.js';
+
+export async function loadCharacters(base = '/models/') {
+  const [manifest, bin] = await Promise.all([
+    fetch(base + 'characters.json').then((r) => { if (!r.ok) throw new Error('characters.json ' + r.status); return r.json(); }),
+    fetch(base + 'characters.bin').then((r) => { if (!r.ok) throw new Error('characters.bin ' + r.status); return r.arrayBuffer(); }),
+  ]);
+  const nb = manifest.boneNames.length;
+  const clips = {};
+  for (const [name, c] of Object.entries(manifest.clips)) clips[name] = { ...c, data: new Float32Array(bin, c.off, c.frames * nb * 7) };
+  const loadImg = (src) => new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = base + src; });
+  const classes = {};
+  for (const [name, c] of Object.entries(manifest.classes)) {
+    const [albedo, normal] = await Promise.all([loadImg(c.albedo), loadImg(c.normal)]);
+    classes[name] = {
+      name, scale: c.scale, albedo, normal,
+      bones: c.bones.map((b) => ({ name: b.name, parent: b.parent, local: new Float32Array(b.local), invBind: new Float32Array(b.invBind) })),
+      lods: c.lods.map((l) => ({ verts: new Uint8Array(bin, l.vo, l.vc * 32), idx: l.u32 ? new Uint32Array(bin, l.io, l.ic) : new Uint16Array(bin, l.io, l.ic), count: l.ic, u32: l.u32 })),
+    };
+  }
+  return { boneNames: manifest.boneNames, nb, clips, classes };
+}
+
+// ---------------------------------------------------------------- small math (column-major 4x4, quats [x,y,z,w])
+const M = () => new Float32Array(16);
+function mul(out, a, b) { return mat4.multiply(out, a, b); }
+function fromRT(out, q, t) {
+  const [x, y, z, w] = q, x2 = x + x, y2 = y + y, z2 = z + z;
+  const xx = x * x2, xy = x * y2, xz = x * z2, yy = y * y2, yz = y * z2, zz = z * z2, wx = w * x2, wy = w * y2, wz = w * z2;
+  out[0] = 1 - (yy + zz); out[1] = xy + wz; out[2] = xz - wy; out[3] = 0;
+  out[4] = xy - wz; out[5] = 1 - (xx + zz); out[6] = yz + wx; out[7] = 0;
+  out[8] = xz + wy; out[9] = yz - wx; out[10] = 1 - (xx + yy); out[11] = 0;
+  out[12] = t[0]; out[13] = t[1]; out[14] = t[2]; out[15] = 1;
+  return out;
+}
+const v3 = (x = 0, y = 0, z = 0) => [x, y, z];
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const len = (a) => Math.hypot(a[0], a[1], a[2]);
+const norm = (a) => { const l = len(a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const col = (m, i) => [m[i * 4], m[i * 4 + 1], m[i * 4 + 2]];
+const pos = (m) => [m[12], m[13], m[14]];
+const xf = (m, x, y, z) => [m[0] * x + m[4] * y + m[8] * z + m[12], m[1] * x + m[5] * y + m[9] * z + m[13], m[2] * x + m[6] * y + m[10] * z + m[14]];
+// rotation (3x3 in a 4x4) taking unit vector a onto unit vector b
+function rotBetween(a, b, out) {
+  const c = dot(a, b);
+  let ax = cross(a, b), s = len(ax);
+  if (s < 1e-6) { mat4.identity(out); if (c < 0) { out[0] = -1; out[5] = -1; } return out; }
+  ax = [ax[0] / s, ax[1] / s, ax[2] / s];
+  const t = 1 - c, [x, y, z] = ax;
+  out[0] = t * x * x + c; out[1] = t * x * y + s * z; out[2] = t * x * z - s * y; out[3] = 0;
+  out[4] = t * x * y - s * z; out[5] = t * y * y + c; out[6] = t * y * z + s * x; out[7] = 0;
+  out[8] = t * x * z + s * y; out[9] = t * y * z - s * x; out[10] = t * z * z + c; out[11] = 0;
+  out[12] = out[13] = out[14] = 0; out[15] = 1;
+  return out;
+}
+// 2-bone IK: shoulder S, wrist target H, segment lengths a, b, pole direction P -> elbow position
+function solveElbow(S, H, a, b, P) {
+  let d = sub(H, S); let L = len(d);
+  const Lc = Math.min(Math.max(L, Math.abs(a - b) + 1e-3), a + b - 1e-4);
+  d = [d[0] / (L || 1), d[1] / (L || 1), d[2] / (L || 1)];
+  const x = (a * a - b * b + Lc * Lc) / (2 * Lc), h = Math.sqrt(Math.max(0, a * a - x * x));
+  let p = sub(P, [d[0] * dot(P, d), d[1] * dot(P, d), d[2] * dot(P, d)]); p = norm(p);
+  return [S[0] + d[0] * x + p[0] * h, S[1] + d[1] * x + p[1] * h, S[2] + d[2] * x + p[2] * h];
+}
+
+// ---------------------------------------------------------------- per-class rig
+export class Rig {
+  constructor(def, data) {
+    this.def = def; this.data = data;
+    const nb = this.nb = def.bones.length;
+    this.parent = def.bones.map((b) => b.parent);
+    this.index = Object.fromEntries(def.bones.map((b, i) => [b.name, i]));
+    this.world = Array.from({ length: nb }, M);
+    this.loc = new Float32Array(nb * 3); this.rot = new Float32Array(nb * 4);
+    this.tmp = M(); this.tmp2 = M(); this.R = M();
+    // rest-pose lengths for IK (world-space, includes the class scale)
+    const restW = Array.from({ length: nb }, M);
+    def.bones.forEach((b, i) => { if (b.parent < 0) restW[i].set(b.local); else mul(restW[i], restW[b.parent], b.local); });
+    const L = (a, b) => len(sub(pos(restW[this.index[b]]), pos(restW[this.index[a]])));
+    this.armLen = { l: [L('upperarm_l', 'lowerarm_l'), L('lowerarm_l', 'hand_l')], r: [L('upperarm_r', 'lowerarm_r'), L('lowerarm_r', 'hand_r')] };
+    this.restW = restW;
+    // which way each arm bone's local X points relative to the elbow's natural bend plane (forearm swinging forward):
+    // the IK keeps that relation, so the arm never twists into a candy wrapper
+    this.bendSign = {};
+    for (const side of ['l', 'r']) {
+      const S = pos(restW[this.index['upperarm_' + side]]), E = pos(restW[this.index['lowerarm_' + side]]);
+      const n = norm(cross(norm(sub(E, S)), [0, 0, -1]));
+      this.bendSign['upperarm_' + side] = Math.sign(dot(n, norm(col(restW[this.index['upperarm_' + side]], 0)))) || 1;
+      this.bendSign['lowerarm_' + side] = Math.sign(dot(n, norm(col(restW[this.index['lowerarm_' + side]], 0)))) || 1;
+    }
+  }
+}
+
+// ---------------------------------------------------------------- clip sampling & blending
+function sampleInto(rig, clip, u, w, mask) {
+  if (w <= 1e-4) return;
+  const nb = rig.nb, fr = clip.frames, d = clip.data;
+  let f = u * (clip.loop ? fr : fr - 1);
+  if (clip.loop) f = ((f % fr) + fr) % fr; else f = Math.max(0, Math.min(fr - 1, f));
+  const f0 = Math.floor(f), f1 = clip.loop ? (f0 + 1) % fr : Math.min(fr - 1, f0 + 1), t = f - f0;
+  const L = rig.loc, R = rig.rot;
+  for (let i = 0; i < nb; i++) {
+    if (mask && !mask[i]) continue;
+    const a = (f0 * nb + i) * 7, b = (f1 * nb + i) * 7;
+    L[i * 3] += w * (d[a] + (d[b] - d[a]) * t);
+    L[i * 3 + 1] += w * (d[a + 1] + (d[b + 1] - d[a + 1]) * t);
+    L[i * 3 + 2] += w * (d[a + 2] + (d[b + 2] - d[a + 2]) * t);
+    // file quats are (w, x, y, z); accumulate as (x, y, z, w) on the hemisphere of identity
+    let qw = d[a + 3], qx = d[a + 4], qy = d[a + 5], qz = d[a + 6];
+    let pw = d[b + 3], px = d[b + 4], py = d[b + 5], pz = d[b + 6];
+    if (qw * pw + qx * px + qy * py + qz * pz < 0) { pw = -pw; px = -px; py = -py; pz = -pz; }
+    qw += (pw - qw) * t; qx += (px - qx) * t; qy += (py - qy) * t; qz += (pz - qz) * t;
+    if (qw < 0) { qw = -qw; qx = -qx; qy = -qy; qz = -qz; }
+    R[i * 4] += w * qx; R[i * 4 + 1] += w * qy; R[i * 4 + 2] += w * qz; R[i * 4 + 3] += w * qw;
+  }
+}
+
+const smooth = (cur, target, rate, dt) => cur + (target - cur) * Math.min(1, dt * rate);
+const tri = (v, a, b, c) => (v <= a || v >= c ? 0 : v < b ? (v - a) / (b - a) : (c - v) / (c - b));
+
+// grip correction frames, in the weapon's space (+X right, +Y up, -Z forward): hand bone Y = wrist -> knuckles,
+// hand bone Z = palm normal
+const GRIP_R = { y: norm([-0.15, -0.55, -0.82]), z: norm([-1, 0.1, 0]) };
+const GRIP_L = { y: norm([0.45, 0.15, -0.88]), z: norm([0.25, 1, 0.05]) };
+
+// p: { x, y, z, yaw, pitch, speed, vx, vz, vy, crouch, prone, ads, sprint, dead (0..1), seated, airborne }
+// st: persistent per-soldier state. dt in seconds. Returns world bone matrices in rig.world.
+export function animate(rig, p, st, dt, aimOut) {
+  const C = rig.data.clips, nb = rig.nb, I = rig.index;
+  // --- smoothed state
+  st.crouchT = smooth(st.crouchT ?? 0, p.crouch && !p.prone ? 1 : 0, 7, dt);
+  st.proneT = smooth(st.proneT ?? 0, p.prone ? 1 : 0, 4, dt);
+  st.airT = smooth(st.airT ?? 0, p.airborne ? 1 : 0, p.airborne ? 10 : 7, dt);
+  st.aimT = smooth(st.aimT ?? 0, p.ads && !p.sprint ? 1 : 0, 8, dt);
+  st.sitT = smooth(st.sitT ?? 0, p.seated ? 1 : 0, 10, dt);
+  const v = p.speed || 0;
+  st.v = smooth(st.v ?? 0, v, 8, dt);
+  // travel direction relative to facing: hips turn toward it, backpedal reverses the gait
+  const fx = -Math.sin(p.yaw), fz = -Math.cos(p.yaw), rx = Math.cos(p.yaw), rz = -Math.sin(p.yaw);
+  let rel = 0, back = 1;
+  if (v > 0.4 && (p.vx || p.vz)) {
+    const vf = (p.vx * fx + p.vz * fz), vr = (p.vx * rx + p.vz * rz);
+    rel = Math.atan2(vr, vf);
+    if (Math.abs(rel) > 1.95) { back = -1; rel = rel > 0 ? rel - Math.PI : rel + Math.PI; }
+    rel = Math.max(-1.1, Math.min(1.1, rel));
+  }
+  st.hips = smooth(st.hips ?? 0, -rel * 0.75, 6, dt);
+  // gait phase: one cycle covers a stride that grows with speed
+  const sv = st.v, stand = (1 - st.crouchT) * (1 - st.proneT), cr = st.crouchT * (1 - st.proneT), pr = st.proneT;
+  const wWalk = sv <= 1.6 ? 1 : tri(sv, 0, 1.6, 5.0);
+  const wRun = tri(sv, 1.6, 5.0, 7.4), wSpr = sv >= 7.4 ? 1 : tri(sv, 5.0, 7.4, 99);
+  const strideT = (C.walk.frames / C.walk.fps) * wWalk + (C.run.frames / C.run.fps) * wRun + (C.sprint.frames / C.sprint.fps) * wSpr;
+  const wsum = Math.max(1e-3, wWalk + wRun + wSpr);
+  const natural = (C.walk.speed * wWalk + C.run.speed * wRun + C.sprint.speed * wSpr) / wsum;
+  const cycle = strideT / wsum;
+  const rate = sv > 0.05 ? (sv / Math.max(0.5, natural)) / cycle : 0;
+  const crRate = sv / C.crouch_walk.speed / (C.crouch_walk.frames / C.crouch_walk.fps);
+  const pnRate = sv / C.crawl.speed / (C.crawl.frames / C.crawl.fps);
+  const pace = stand * rate + cr * crRate + pr * pnRate;
+  st.phase = ((st.phase ?? Math.random()) + back * pace * dt + 10) % 1;
+  st.idle = ((st.idle ?? Math.random()) + dt / 2) % 1;
+  // --- blend
+  rig.loc.fill(0); rig.rot.fill(0);
+  const ph = st.phase, k = Math.min(1, sv / 0.6);
+  const dead = p.dead || 0, alive = 1 - dead, ground = (1 - st.airT) * alive * (1 - st.sitT);
+  sampleInto(rig, C.idle, st.idle, ground * stand * (1 - k) * (1 - st.aimT), null);
+  sampleInto(rig, C.aim, st.idle, ground * stand * (1 - k) * st.aimT, null);
+  sampleInto(rig, C.walk, ph, ground * stand * k * wWalk / wsum, null);
+  sampleInto(rig, C.run, ph, ground * stand * k * wRun / wsum, null);
+  sampleInto(rig, C.sprint, ph, ground * stand * k * wSpr / wsum, null);
+  const kc = Math.min(1, sv / 0.5);
+  sampleInto(rig, C.crouch, st.idle, ground * cr * (1 - kc), null);
+  sampleInto(rig, C.crouch_walk, ph, ground * cr * kc, null);
+  const kp = Math.min(1, sv / 0.3);
+  sampleInto(rig, C.prone, st.idle, ground * pr * (1 - kp), null);
+  sampleInto(rig, C.crawl, ph, ground * pr * kp, null);
+  sampleInto(rig, C.jump, Math.max(0, Math.min(1, 0.45 - (p.vy || 0) * 0.07)), st.airT * alive * (1 - st.sitT), null);
+  sampleInto(rig, C.sit, 0, st.sitT * alive, null);
+  sampleInto(rig, C.death, Math.min(1, dead * 1.2), dead, null);
+  // fingers: grip pose on top of everything (weights there are zero in every other clip)
+  if (!rig.fingerMask) rig.fingerMask = rig.def.bones.map((b) => /^(index|middle|ring|pinky|thumb)/.test(b.name));
+  for (let i = 0; i < nb; i++) if (rig.fingerMask[i]) { rig.loc[i * 3] = rig.loc[i * 3 + 1] = rig.loc[i * 3 + 2] = 0; rig.rot.fill(0, i * 4, i * 4 + 4); }
+  sampleInto(rig, C.grip, 0, 1, rig.fingerMask);
+  // normalise quats (bones no clip touched stay at identity)
+  for (let i = 0; i < nb; i++) {
+    const o = i * 4, l = Math.hypot(rig.rot[o], rig.rot[o + 1], rig.rot[o + 2], rig.rot[o + 3]);
+    if (l < 1e-6) { rig.rot[o] = rig.rot[o + 1] = rig.rot[o + 2] = 0; rig.rot[o + 3] = 1; }
+    else for (let j = 0; j < 4; j++) rig.rot[o + j] /= l;
+  }
+  // --- procedural layers on the local pose: hips toward travel, spine counter-twist + aim pitch
+  const twist = (i, ax, ay, az, ang) => {   // pre-multiply bone i's local rotation by a rotation about a bone-parent axis
+    if (i === undefined || Math.abs(ang) < 1e-5) return;
+    const s = Math.sin(ang / 2), c = Math.cos(ang / 2), o = i * 4;
+    const qx = ax * s, qy = ay * s, qz = az * s, qw = c;
+    const x = rig.rot[o], y = rig.rot[o + 1], z = rig.rot[o + 2], w = rig.rot[o + 3];
+    rig.rot[o] = qw * x + qx * w + qy * z - qz * y; rig.rot[o + 1] = qw * y - qx * z + qy * w + qz * x;
+    rig.rot[o + 2] = qw * z + qx * y - qy * x + qz * w; rig.rot[o + 3] = qw * w - qx * x - qy * y - qz * z;
+  };
+  // --- forward kinematics
+  const root = rig.tmp;
+  const backOff = st.proneT * 0.62 * (1 - dead);           // lying down the body extends forward from the hips: keep the head over the player
+  mat4.compose(root, p.x - fx * backOff, p.y, p.z - fz * backOff, p.yaw, 0, 0, 1, 1, 1);
+  const bones = rig.def.bones;
+  const T = rig.tmp2, Rm = rig.R;
+  for (let i = 0; i < nb; i++) {
+    const q = [rig.rot[i * 4], rig.rot[i * 4 + 1], rig.rot[i * 4 + 2], rig.rot[i * 4 + 3]];
+    fromRT(Rm, q, [rig.loc[i * 3], rig.loc[i * 3 + 1], rig.loc[i * 3 + 2]]);
+    mul(T, bones[i].local, Rm);
+    if (bones[i].parent < 0) mul(rig.world[i], root, T); else mul(rig.world[i], rig.world[bones[i].parent], T);
+    // hips toward the direction of travel; the spine turns back so the shoulders keep facing the aim
+    if (i === I.pelvis) preRotateWorld(rig, i, 0, 1, 0, st.hips * alive * (1 - st.proneT) * (1 - st.sitT));
+    if (i === I.spine_01) preRotateWorld(rig, i, 0, 1, 0, -st.hips * 0.35 * alive * (1 - st.proneT) * (1 - st.sitT));
+    if (i === I.spine_02) preRotateWorld(rig, i, 0, 1, 0, -st.hips * 0.35 * alive * (1 - st.proneT) * (1 - st.sitT));
+    if (i === I.spine_03) preRotateWorld(rig, i, 0, 1, 0, -st.hips * 0.3 * alive * (1 - st.proneT) * (1 - st.sitT));
+    // aim pitch: spread over the chest, neck and head (about the soldier's right axis)
+    const pitch = (p.pitch || 0) * alive;
+    const share = i === I.spine_02 ? 0.22 : i === I.spine_03 ? 0.28 : i === I.neck_01 ? 0.2 : i === I.head ? 0.3 : 0;
+    if (share) preRotateWorld(rig, i, rx, 0, rz, pitch * share * (1 - st.proneT * 0.5));
+  }
+  return rig.world;
+}
+
+// rotate bone i's world matrix about a world axis through its own origin (children are computed after, so they follow)
+const _r = M(), _w = M();
+function preRotateWorld(rig, i, ax, ay, az, ang) {
+  if (Math.abs(ang) < 1e-5) return;
+  const W = rig.world[i];
+  const l = Math.hypot(ax, ay, az); ax /= l; ay /= l; az /= l;
+  const s = Math.sin(ang), c = Math.cos(ang), t = 1 - c;
+  _r[0] = t * ax * ax + c; _r[1] = t * ax * ay + s * az; _r[2] = t * ax * az - s * ay; _r[3] = 0;
+  _r[4] = t * ax * ay - s * az; _r[5] = t * ay * ay + c; _r[6] = t * ay * az + s * ax; _r[7] = 0;
+  _r[8] = t * ax * az + s * ay; _r[9] = t * ay * az - s * ax; _r[10] = t * az * az + c; _r[11] = 0;
+  _r[12] = _r[13] = _r[14] = 0; _r[15] = 1;
+  const px = W[12], py = W[13], pz = W[14];
+  W[12] = W[13] = W[14] = 0;
+  mul(_w, _r, W); W.set(_w);
+  W[12] = px; W[13] = py; W[14] = pz;
+}
+
+// re-run FK for the descendants of bone i after its world matrix changed
+function refreshChildren(rig, from) {
+  const bones = rig.def.bones, T = rig.tmp2, Rm = rig.R;
+  for (let i = from + 1; i < rig.nb; i++) {
+    let a = bones[i].parent, under = false;
+    while (a >= 0) { if (a === from) { under = true; break; } a = bones[a].parent; }
+    if (!under) continue;
+    const q = [rig.rot[i * 4], rig.rot[i * 4 + 1], rig.rot[i * 4 + 2], rig.rot[i * 4 + 3]];
+    fromRT(Rm, q, [rig.loc[i * 3], rig.loc[i * 3 + 1], rig.loc[i * 3 + 2]]);
+    mul(T, bones[i].local, Rm);
+    mul(rig.world[i], rig.world[bones[i].parent], T);
+  }
+}
+
+// point a bone (its local +Y = towards its child) at a world target, keeping its origin
+function aimBone(rig, i, target) {
+  const W = rig.world[i];
+  const cur = norm(col(W, 1)), want = norm(sub(target, pos(W)));
+  rotBetween(cur, want, _r);
+  const px = W[12], py = W[13], pz = W[14];
+  W[12] = W[13] = W[14] = 0; mul(_w, _r, W); W.set(_w); W[12] = px; W[13] = py; W[14] = pz;
+}
+
+// set a bone's world orientation from Y (bone direction) and Z axes, keeping origin and scale
+function orientBone(rig, i, y, z) {
+  const W = rig.world[i];
+  const s = len(col(W, 1));
+  const Y = norm(y), X = norm(cross(Y, z)), Z = cross(X, Y);
+  W[0] = X[0] * s; W[1] = X[1] * s; W[2] = X[2] * s;
+  W[4] = Y[0] * s; W[5] = Y[1] * s; W[6] = Y[2] * s;
+  W[8] = Z[0] * s; W[9] = Z[1] * s; W[10] = Z[2] * s;
+}
+
+// set a bone's world orientation from its Y (bone direction) and an X hint, keeping origin and scale
+function orientXY(rig, i, y, xh) {
+  const W = rig.world[i], sc = len(col(W, 1));
+  const Y = norm(y);
+  const X = norm(sub(xh, [Y[0] * dot(xh, Y), Y[1] * dot(xh, Y), Y[2] * dot(xh, Y)]));
+  const Z = cross(X, Y);
+  W[0] = X[0] * sc; W[1] = X[1] * sc; W[2] = X[2] * sc;
+  W[4] = Y[0] * sc; W[5] = Y[1] * sc; W[6] = Y[2] * sc;
+  W[8] = Z[0] * sc; W[9] = Z[1] * sc; W[10] = Z[2] * sc;
+}
+
+// both arms onto the weapon: wrist targets & grip frames are world matrices (gun space: +X right, +Y up, -Z fwd).
+// Upper arm and forearm keep the elbow hinge in the bend plane; the forearm takes half the wrist's roll so the
+// skin twists along the forearm instead of pinching at the wrist; unreachable targets are clamped (no stretching).
+export function armIK(rig, gripR, gripL, wristR, wristL) {
+  const I = rig.index;
+  for (const [side, grip, wrist0, G] of [['r', gripR, wristR, GRIP_R], ['l', gripL, wristL, GRIP_L]]) {
+    if (!grip) continue;
+    const ua = I['upperarm_' + side], la = I['lowerarm_' + side], ha = I['hand_' + side];
+    const S = pos(rig.world[ua]);
+    const chest = rig.world[I.spine_03];
+    const left = norm(col(chest, 0)), up = norm(col(chest, 1)), fwdC = norm(col(chest, 2));
+    const out = side === 'r' ? -1 : 1;                       // chest X points to the character's left
+    const P = [left[0] * out * 0.9 - up[0] - fwdC[0] * 0.3, left[1] * out * 0.9 - up[1] - fwdC[1] * 0.3, left[2] * out * 0.9 - up[2] - fwdC[2] * 0.3];
+    const [a, b] = rig.armLen[side];
+    let d = sub(wrist0, S); const L = len(d);
+    const reach = Math.min(L, a + b - 0.002);
+    d = [d[0] / (L || 1), d[1] / (L || 1), d[2] / (L || 1)];
+    const wrist = [S[0] + d[0] * reach, S[1] + d[1] * reach, S[2] + d[2] * reach];
+    const E = solveElbow(S, wrist, a, b, P);
+    const u = norm(sub(E, S)), f = norm(sub(wrist, E));
+    let n = cross(u, f);
+    if (len(n) < 1e-3) n = cross(u, P);
+    n = norm(n);
+    const su = rig.bendSign['upperarm_' + side], sl = rig.bendSign['lowerarm_' + side];
+    orientXY(rig, ua, u, [n[0] * su, n[1] * su, n[2] * su]);
+    refreshChildren(rig, ua);
+    const LW = rig.world[la]; LW[12] = E[0]; LW[13] = E[1]; LW[14] = E[2];
+    // hand frame from the grip
+    const gy = [grip[0] * G.y[0] + grip[4] * G.y[1] + grip[8] * G.y[2], grip[1] * G.y[0] + grip[5] * G.y[1] + grip[9] * G.y[2], grip[2] * G.y[0] + grip[6] * G.y[1] + grip[10] * G.y[2]];
+    const gz = [grip[0] * G.z[0] + grip[4] * G.z[1] + grip[8] * G.z[2], grip[1] * G.z[0] + grip[5] * G.z[1] + grip[9] * G.z[2], grip[2] * G.z[0] + grip[6] * G.z[1] + grip[10] * G.z[2]];
+    const hx = norm(cross(norm(gy), norm(gz)));
+    // forearm: hinge axis, rolled halfway toward the hand's roll about the forearm
+    const x0 = [n[0] * sl, n[1] * sl, n[2] * sl];
+    const hxp = norm(sub(hx, [f[0] * dot(hx, f), f[1] * dot(hx, f), f[2] * dot(hx, f)]));
+    const roll = Math.atan2(dot(cross(x0, hxp), f), dot(x0, hxp)) * 0.5;
+    const c = Math.cos(roll), sn = Math.sin(roll), k = cross(f, x0);
+    const xr = [x0[0] * c + k[0] * sn, x0[1] * c + k[1] * sn, x0[2] * c + k[2] * sn];
+    orientXY(rig, la, f, xr);
+    refreshChildren(rig, la);
+    const H = rig.world[ha];
+    H[12] = wrist[0]; H[13] = wrist[1]; H[14] = wrist[2];
+    orientBone(rig, ha, gy, gz);
+    refreshChildren(rig, ha);
+  }
+}
+
+// world position of a bone (e.g. for the weapon anchor)
+export function bonePos(rig, name) { return pos(rig.world[rig.index[name]]); }
+export function boneMat(rig, name) { return rig.world[rig.index[name]]; }
+
+// skinning palette: per bone the top 3 rows of world * invBind (12 floats) into out at offset
+export function writePalette(rig, out, off) {
+  const bones = rig.def.bones, m = _w;
+  for (let i = 0; i < rig.nb; i++) {
+    mul(m, rig.world[i], bones[i].invBind);
+    const o = off + i * 12;
+    out[o] = m[0]; out[o + 1] = m[4]; out[o + 2] = m[8]; out[o + 3] = m[12];
+    out[o + 4] = m[1]; out[o + 5] = m[5]; out[o + 6] = m[9]; out[o + 7] = m[13];
+    out[o + 8] = m[2]; out[o + 9] = m[6]; out[o + 10] = m[10]; out[o + 11] = m[14];
+  }
+}
+export { xf };
