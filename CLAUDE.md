@@ -6,12 +6,12 @@ Battlefold is a browser multiplayer shooter in the style of Battlefield, deliver
 - `npm start` runs the server on :8080. `DEV=1 npm start` serves files from disk with no cache, so you can edit and reload.
 - `npm test` runs node:test: server integration, infantry and tank prediction determinism, and a bot soak test.
 - `docker compose up -d --build` builds and runs the container.
-- Server env vars: `PORT BOTS MAX_PLAYERS SEED MAX_CONN_PER_IP TRUST_PROXY ALLOWED_ORIGINS DAY_MINUTES START_HOUR WEATHER BOT_DIFFICULTY LOCK_BOT_DIFFICULTY`.
+- Server env vars: `PORT BOTS MAX_PLAYERS SEED SEEDS MAP_ROTATION MAX_CONN_PER_IP TRUST_PROXY ALLOWED_ORIGINS DAY_MINUTES START_HOUR WEATHER BOT_DIFFICULTY LOCK_BOT_DIFFICULTY`. Map rotation is on by default (`MAP_ROTATION=0` disables it): each new round moves to the next of `SEEDS` (comma list), and clients reload onto the new map.
 - Models: `blender -b --factory-startup --python tools/blender/build_models.py -- public/models [--preview dir]` regenerates `public/models/models.{bin,json}` (commit the output; Blender is a dev-time tool only).
 
 ## Layout
 - `shared/` runs **identically on server and client**:
-  - `map.js`: seeded terrain, buildings made of destructible blocks, trees and bushes, lamps, vehicle depots, spatial hash, raycasts, `deformCrater`.
+  - `map.js`: seeded terrain, dirt roads, buildings made of destructible blocks (with furniture), props (`map.props`: Blender meshes with optional `KIND.PROP` collision boxes), foxholes, trees and bushes, lamps, vehicle depots, spatial hash, raycasts, `deformCrater`.
   - `sim.js`: infantry movement and weapons.
   - `vehicles.js`: tank, jeep and helicopter physics, seats and weapons.
   - `protocol.js`: the binary wire format (`PROTOCOL_VERSION` lives in `constants.js`).

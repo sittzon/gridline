@@ -690,10 +690,178 @@ def build_heli():
     blade = poly_loft([(z, [(-0.18 * k, -0.02 * k), (0.18 * k, 0.0), (0.16 * k, 0.025 * k), (-0.16 * k, 0.02 * k)]) for z, k in ((-0.25, 1.0), (-2.5, 0.95), (-5.6, 0.75), (-5.75, 0.4))], 40, 'blade')
     part('heli_blade', blade)
 
+# ================================================================= PROPS (world dressing; origin at the base centre, +Y up)
+def build_props():
+    # oil drum: rolled rings, rim lips, recessed lid
+    t = [cyl((0, 0.02, 0), (0, 0.86, 0), 0.29, None, 20, 40)]
+    for y in (0.29, 0.59):
+        t.append(cyl((0, y - 0.018, 0), (0, y + 0.018, 0), 0.302, None, 20, 40))
+    for y0, y1 in ((0.0, 0.03), (0.85, 0.88)):
+        t.append(cyl((0, y0, 0), (0, y1, 0), 0.296, 0.296, 20, 40))
+    t.append(cyl((0.12, 0.87, 0.05), (0.12, 0.89, 0.05), 0.03, None, 8))                       # bung
+    part('barrel', *t)
+    AO['barrel'] = (0.12, 0.5)
+
+    # burnt-out sedan shell (front = -Z): lofted body and cabin, bare rims sunk into the dirt
+    body = poly_loft([(z, [(x * k, y) for x, y in ((-0.86, 0.26), (0.86, 0.26), (0.88, 0.78), (0.8, 0.98), (-0.8, 0.98), (-0.88, 0.78))])
+                      for z, k in ((-2.15, 0.82), (-2.05, 0.97), (-1.2, 1.0), (1.4, 1.0), (2.05, 0.96), (2.15, 0.8))], 35, 'body')
+    cab = poly_loft([(z, [(x, y) for x, y in pts]) for z, pts in (
+        (-0.75, ((-0.8, 0.97), (0.8, 0.97), (0.7, 1.02), (-0.7, 1.02))),
+        (-0.15, ((-0.8, 0.97), (0.8, 0.97), (0.6, 1.4), (-0.6, 1.4))),
+        (0.95, ((-0.8, 0.97), (0.8, 0.97), (0.6, 1.36), (-0.6, 1.36))),
+        (1.45, ((-0.8, 0.97), (0.8, 0.97), (0.72, 1.04), (-0.72, 1.04))))], 35, 'cab')
+    w = []
+    for sx in (-1, 1):
+        for sz in (-1, 1):
+            w.append(cyl((sx * 0.7, 0.24, sz * 1.32), (sx * 0.86, 0.24, sz * 1.32), 0.24, None, 14, 40))
+    part('car_wreck', body, cab, *w)
+    AO['car_wreck'] = (0.5, 0.6)
+
+    # Czech hedgehog: three steel beams through a common centre, each tipped 35 deg, standing on three legs
+    hb = []
+    for i in range(3):
+        a = i / 3 * math.tau
+        hb.append(box((0, 0.72, 0), (0.13, 0.13, 2.0), 0.01, rot=rot_y(a) @ rot_x(math.radians(35))))
+    part('hedgehog', *hb)
+    AO['hedgehog'] = (0.3, 0.6)
+
+    # 20 ft shipping container: corrugated sides, corner castings, door bars at +X
+    c = [box((0, 1.295, 0), (6.06, 2.59, 2.44), 0.02)]
+    for i in range(20):
+        x = -2.85 + i * 0.3
+        for sz in (-1, 1):
+            c.append(box((x, 1.295, sz * 1.225), (0.07, 2.38, 0.05)))
+        c.append(box((x, 2.6, 0), (0.07, 0.04, 2.3)))
+    for sx in (-1, 1):
+        for sz in (-1, 1):
+            for y in (0.09, 2.5):
+                c.append(box((sx * 2.96, y, sz * 1.14), (0.17, 0.18, 0.18), 0.01))
+    for z in (-0.85, -0.35, 0.35, 0.85):
+        c.append(cyl((3.06, 0.1, z), (3.06, 2.5, z), 0.025, None, 8))
+    part('container', *c)
+    AO['container'] = (0.4, 0.5)
+
+    # round hay bale lying on its side (axis X), wrapped in twine
+    hb = cyl((-0.6, 0.7, 0), (0.6, 0.7, 0), 0.7, None, 24, 40, 0.08)
+    displace_noise(hb, 0.02, 9.0, 3)
+    tw = [cyl((x - 0.008, 0.7, 0), (x + 0.008, 0.7, 0), 0.705, None, 24) for x in (-0.3, 0.0, 0.3)]
+    part('hay', hb, *tw)
+    AO['hay'] = (0.2, 0.4)
+
+    # village well: stone ring, two posts, crossbar with winch drum, little roof
+    rings = [ring((0, y, 0), r, r, 2.0, 22, 'y') for y, r in ((0.0, 0.95), (0.82, 0.95), (0.86, 0.9), (0.86, 0.7), (0.1, 0.7))]
+    wl = loft(rings, False, False, sharp=50, name='wellring')
+    displace_noise(wl, 0.02, 7.0, 5)
+    wp = [box((sx * 0.85, 1.25, 0), (0.12, 1.0, 0.12), 0.01) for sx in (-1, 1)]
+    wp.append(cyl((-0.85, 1.6, 0), (0.85, 1.6, 0), 0.07, None, 10))
+    wp.append(cyl((-0.4, 1.6, 0), (0.4, 1.6, 0), 0.12, None, 12))
+    for sz in (-1, 1):
+        wp.append(box((0, 1.98, sz * 0.32), (2.0, 0.04, 0.72), 0.01, rot=rot_x(-sz * 0.55)))
+    wp.append(cyl((0, 0.12, 0), (0, 0.14, 0), 0.69, None, 22))                                # dark water
+    part('well', wl, *wp)
+    AO['well'] = (0.5, 0.6)
+
+    # boulders: noisy, flattened icospheres (three shapes)
+    for name, sq, seed in (('rock_a', (1.0, 0.7, 0.85), 11), ('rock_b', (0.8, 0.9, 1.1), 23), ('rock_c', (1.2, 0.55, 0.9), 37)):
+        bm = bmesh.new()
+        bmesh.ops.create_icosphere(bm, subdivisions=4, radius=0.62)
+        xform(bm, lambda x, y, z, sq=sq: (x * sq[0], y * sq[1] + 0.32, z * sq[2]))
+        ob = obj_from_bm(bm, name)
+        displace_noise(ob, 0.09, 3.1, seed)
+        displace_noise(ob, 0.03, 9.0, seed + 1)
+        smooth(ob, 55)
+        part(name, ob)
+        AO[name] = (0.4, 0.5)
+
+    # furniture (front = -Z, back against the wall at +Z)
+    tb = [box((0, 0.745, 0), (1.3, 0.05, 0.75), 0.01)]
+    for sx in (-1, 1):
+        for sz in (-1, 1):
+            tb.append(box((sx * 0.58, 0.36, sz * 0.31), (0.06, 0.72, 0.06), 0.005))
+    tb.append(box((0, 0.65, -0.33), (1.15, 0.08, 0.025)))
+    part('table', *tb)
+    AO['table'] = (0.3, 0.6)
+    ch = [box((0, 0.45, 0), (0.44, 0.04, 0.42), 0.008), box((0, 0.75, 0.2), (0.42, 0.42, 0.035), 0.008)]
+    for sx in (-1, 1):
+        for sz in (-1, 1):
+            ch.append(box((sx * 0.19, 0.22, sz * 0.18), (0.04, 0.45, 0.04)))
+    part('chair', *ch)
+    AO['chair'] = (0.2, 0.6)
+    bd = [box((0, 0.2, 0), (0.95, 0.12, 2.0), 0.01), box((0, 0.5, 0.98), (0.95, 0.75, 0.06), 0.01), box((0, 0.32, -0.98), (0.95, 0.35, 0.05), 0.01)]
+    for sx in (-1, 1):
+        for sz in (-1, 1):
+            bd.append(box((sx * 0.44, 0.12, sz * 0.94), (0.06, 0.24, 0.06)))
+    part('bed', *bd)
+    AO['bed'] = (0.3, 0.5)
+    mt = box((0, 0.35, -0.02), (0.88, 0.17, 1.88), 0.05, 3)
+    pil = box((0, 0.47, 0.72), (0.6, 0.1, 0.32), 0.04, 3)
+    part('mattress', mt, pil)
+    AO['mattress'] = (0.2, 0.5)
+    sh = [box((sx * 0.49, 0.95, 0), (0.03, 1.9, 0.35)) for sx in (-1, 1)]
+    sh.append(box((0, 0.95, 0.165), (1.0, 1.9, 0.02)))
+    for y in (0.04, 0.5, 0.95, 1.4, 1.88):
+        sh.append(box((0, y, 0), (0.96, 0.03, 0.34)))
+    rnd = random.Random(5)
+    for y in (0.06, 0.52, 0.97, 1.42):
+        x = -0.44
+        while x < 0.4:
+            w, h = 0.03 + rnd.random() * 0.04, 0.18 + rnd.random() * 0.14
+            if rnd.random() < 0.8:
+                sh.append(box((x + w / 2, y + h / 2, 0.02), (w, h, 0.22 + rnd.random() * 0.06), rot=rot_z((rnd.random() - 0.5) * 0.15)))
+            x += w + 0.004
+    part('shelf', *sh)
+    AO['shelf'] = (0.25, 0.6)
+
+    # concertina wire: a stretched helix along X with steel pickets
+    pts = []
+    for i in range(22 * 14 + 1):
+        a = i / 14 * math.tau
+        pts.append((-2.0 + i / (22 * 14) * 4.0, 0.45 + math.sin(a) * 0.45, math.cos(a) * 0.45))
+    wr = [tube(pts, 0.012, N=4, cap=False, name='coil')]
+    for x in (-1.8, 0.0, 1.8):
+        wr.append(box((x, 0.55, 0), (0.04, 1.1, 0.04)))
+    part('wire', *wr)
+
+    # timber fence section along Z (3 m), one rail slipped
+    fn = [box((0, 0.6, sz * 1.5), (0.12, 1.2, 0.12), 0.01) for sz in (-1, 1)]
+    fn.append(box((0.07, 0.95, 0), (0.05, 0.11, 3.1), 0.005))
+    fn.append(box((0.07, 0.5, 0.05), (0.05, 0.11, 3.0), 0.005, rot=rot_x(0.12)))
+    part('fence', *fn)
+    AO['fence'] = (0.2, 0.5)
+
+    # telephone pole: tapered post, crossarm across the road line (X), insulators on top
+    tp = [cyl((0, 0, 0), (0, 7.2, 0), 0.13, 0.1, 12, 40), box((0, 6.9, 0), (1.4, 0.1, 0.1), 0.01)]
+    for x in (-0.55, 0.55):
+        tp.append(cyl((x, 6.95, 0), (x, 7.08, 0), 0.035, 0.025, 8))
+    tp.append(box((0.07, 6.75, 0.0), (0.03, 0.4, 0.03), rot=rot_z(0.6)))
+    part('tpole', *tp)
+    AO['tpole'] = (0.2, 0.5)
+
+    # signpost with an arrow-ended board (facing -Z)
+    sg = [box((0, 1.0, 0), (0.08, 2.0, 0.08), 0.005)]
+    sg.append(poly_loft([(z, [(-0.5, 1.62), (0.38, 1.62), (0.5, 1.77), (0.38, 1.92), (-0.5, 1.92)]) for z in (-0.06, -0.025)], 30, 'board'))
+    part('sign', *sg)
+    AO['sign'] = (0.1, 0.5)
+
+    # rubble heap: bricks, plaster chunks, a broken beam
+    rnd = random.Random(9)
+    rb = []
+    for i in range(34):
+        a, r = rnd.random() * math.tau, 0.75 * math.sqrt(rnd.random())
+        surf = 0.32 * math.sqrt(max(0.0, 1 - (r / 0.85) ** 2)) - 0.05          # sit on the mound, not inside it
+        size = (0.22, 0.07, 0.1) if rnd.random() < 0.6 else (0.15 + rnd.random() * 0.2, 0.06 + rnd.random() * 0.08, 0.12 + rnd.random() * 0.2)
+        rb.append(box((math.cos(a) * r, surf + size[1] * 0.3, math.sin(a) * r), size, 0.01, rot=rot_y(rnd.random() * 6) @ rot_x((rnd.random() - 0.5) * 0.8)))
+    hump = uvsphere((0, -0.05, 0), (0.85, 0.32, 0.8), 14, 8)
+    displace_noise(hump, 0.05, 6.0, 2)
+    rb.append(box((0.1, 0.25, 0), (0.14, 0.12, 1.6), 0.01, rot=rot_y(0.7) @ rot_x(0.25)))
+    part('rubble', hump, *rb)
+    AO['rubble'] = (0.25, 0.6)
+
 # ---------------------------------------------------------------- build everything
 build_head(); build_scarf(); build_helmet(); build_torso(); build_vest(); build_limbs(); build_boot(); build_hands()
 build_rifle(); build_launcher()
 build_tank(); build_wheels(); build_jeep(); build_heli()
+build_props()
 export()
 
 # ---------------------------------------------------------------- optional preview renders (workbench)

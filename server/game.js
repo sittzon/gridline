@@ -46,8 +46,12 @@ class Player {
 const VMASS = [VT.TANK, VT.JEEP, VT.HELI].reduce((m, t) => { m[t] = t === VT.TANK ? 6 : t === VT.JEEP ? 1 : 2; return m; }, []);   // relative mass for shoving
 
 export class Game {
-  constructor({ seed = 1337, maxPlayers = MAX_PLAYERS, bots = 12, log = console.log, dayMinutes = 24, startHour = 15.5, weather = 'dynamic', botDifficulty = 0.25, lockBotDifficulty = false } = {}) {
+  constructor({ seed = 1337, seeds = null, mapRotation = false, maxPlayers = MAX_PLAYERS, bots = 12, log = console.log, dayMinutes = 24, startHour = 15.5, weather = 'dynamic', botDifficulty = 0.25, lockBotDifficulty = false } = {}) {
     this.seed = seed;
+    // map rotation: a new seed (new terrain, towns, roads, props) every round
+    this.seeds = seeds && seeds.length ? seeds : [seed, seed + 4211, seed + 9173, seed + 15017];
+    this.seedIdx = Math.max(0, this.seeds.indexOf(seed));
+    this.mapRotation = mapRotation;
     this.maxPlayers = Math.min(maxPlayers, MAX_PLAYERS);
     this.botTarget = Math.min(bots, this.maxPlayers);
     this.botDifficulty = Math.max(0, Math.min(1, botDifficulty));
@@ -203,6 +207,12 @@ export class Game {
     p.conn = ws;
     p.disconnectedAt = 0;
     p.inputs.length = 0;
+    this.sendWelcome(p);
+    return p;
+  }
+
+  sendWelcome(p) {
+    const ws = p.conn;
     const craters = this.map.craters;
     const w = new Writer(512 + this.destroyed.length * 2 + craters.length * 6);
     w.u8(S.WELCOME).u8(p.id).str(p.token).u32(this.seed).u32(this.tick).u8(p.team).u8(TICK_RATE);
@@ -215,7 +225,6 @@ export class Game {
     w.u8(Math.round(this.botDifficulty * 100)).u8(this.lockBotDifficulty ? 1 : 0);
     ws.send(w.bytes());
     this.sendRoster(p);
-    return p;
   }
 
   onMessage(p, type, r) {
@@ -903,7 +912,12 @@ export class Game {
   }
 
   resetRound() {
-    resetMap(this.map);
+    const newMap = this.mapRotation && this.seeds.length > 1;
+    if (newMap) {
+      this.seedIdx = (this.seedIdx + 1) % this.seeds.length;
+      this.seed = this.seeds[this.seedIdx];
+      this.map = createMap(this.seed);
+    } else resetMap(this.map);
     this.destroyed.length = 0;
     this.projectiles.length = 0;
     this.flags.forEach((f) => { f.owner = -1; f.cap = 0; });
@@ -916,7 +930,8 @@ export class Game {
     this.vehicles = this.map.vehicleSpawns.map((sp, i) => this.makeVehicle(i, sp));
     this.evAll().u8(E.RESET);
     this.evAll().u8(E.ROUND).u8(0).i8(-1);
-    this.log('[game] new round');
+    if (newMap) for (const p of this.players.values()) if (!p.bot && p.conn && p.conn.open !== false) { try { this.sendWelcome(p); } catch { /* socket gone */ } }   // clients reload onto the new map
+    this.log(`[game] new round${newMap ? ` on map ${this.seed}` : ''}`);
   }
 
   // ---------------- network output ----------------
@@ -996,7 +1011,7 @@ export class Game {
   info() {
     const e = this.env.state;
     return {
-      players: this.players.size, humans: this.humans(), tick: this.tick, tickets: this.tickets,
+      seed: this.seed, players: this.players.size, humans: this.humans(), tick: this.tick, tickets: this.tickets,
       flags: this.flags.map((f) => f.owner), uptime: Math.round(process.uptime()), version: PROTOCOL_VERSION,
       time: Math.round(e.time * 10) / 10, rain: Math.round(e.rain * 100) / 100, wind: Math.round(e.windSpeed * 10) / 10,
       vehicles: this.vehicles.filter((v) => v.alive).length,

@@ -10,7 +10,8 @@ export const HALF = MAP_SIZE / 2;
 export const WATER_LEVEL = 0;
 export const PLAY_BOUND = 188;
 
-export const KIND = { WALL: 0, ROOF: 1, CRATE: 2, SANDBAG: 3, TRUNK: 5, AMMO: 6, FLOOR: 7, SLAB: 8, POLE: 9 };
+export const KIND = { WALL: 0, ROOF: 1, CRATE: 2, SANDBAG: 3, TRUNK: 5, AMMO: 6, FLOOR: 7, SLAB: 8, POLE: 9, PROP: 10 };
+export const ROAD_HALF = 1.9;   // dirt road half width (m)
 
 const HASH_CELL = 4;
 const HASH_DIM = Math.ceil(MAP_SIZE / HASH_CELL);
@@ -88,6 +89,46 @@ export function createMap(seed = 1337) {
   const rects = []; // occupied footprints for placement checks
   const overlaps = (x0, z0, x1, z1, m) => rects.some((r) => x0 - m < r[2] && x1 + m > r[0] && z0 - m < r[3] && z1 + m > r[1]);
 
+  // ---------- Dirt roads ----------
+  // Curved tracks linking the HQs and flags (drawn by the terrain shader); buildings, trees and props keep off them.
+  const prng = mulberry32((seed ^ 0x2f6e2b1) >>> 0);   // stream for roads, props & dressing
+  const roads = [];
+  const roadGrid = new Map();   // 8 m cells -> sample points, for fast distance queries
+  const rgKey = (x, z) => (Math.floor(x / 8) + 64) * 256 + Math.floor(z / 8) + 64;
+  const roadDist = (x, z) => {
+    let best = Infinity;
+    const cx = Math.floor(x / 8), cz = Math.floor(z / 8);
+    for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+      const cell = roadGrid.get((cx + dx + 64) * 256 + cz + dz + 64);
+      if (cell) for (const q of cell) { const d = Math.hypot(q[0] - x, q[1] - z); if (d < best) best = d; }
+    }
+    return best;
+  };
+  const nearRoad = (x, z, m) => roadDist(x, z) < ROAD_HALF + m;
+  const rectNearRoad = (x0, z0, x1, z1, m) => {
+    for (let x = x0; x <= x1 + 0.01; x += Math.max(1, (x1 - x0) / 4)) for (let z = z0; z <= z1 + 0.01; z += Math.max(1, (z1 - z0) / 4)) if (nearRoad(x, z, m)) return true;
+    return false;
+  };
+  {
+    const P = { A: flags[0], B: flags[1], C: flags[2], D: flags[3], E: flags[4], H0: hqs[0], H1: hqs[1] };
+    for (const [a, b] of [['H0', 'A'], ['H0', 'B'], ['A', 'C'], ['B', 'C'], ['C', 'D'], ['C', 'E'], ['D', 'H1'], ['E', 'H1'], ['A', 'B'], ['D', 'E']]) {
+      const p = P[a], q = P[b], L = Math.hypot(q.x - p.x, q.z - p.z), nx = -(q.z - p.z) / L, nz = (q.x - p.x) / L;
+      const ctrl = [[p.x, p.z]];
+      for (const t of [0.33, 0.66]) { const o = (prng() - 0.5) * L * 0.28; ctrl.push([p.x + (q.x - p.x) * t + nx * o, p.z + (q.z - p.z) * t + nz * o]); }
+      ctrl.push([q.x, q.z]);
+      const pts = [];
+      const cr = (a0, a1, a2, a3, t) => 0.5 * (2 * a1 + (-a0 + a2) * t + (2 * a0 - 5 * a1 + 4 * a2 - a3) * t * t + (-a0 + 3 * a1 - 3 * a2 + a3) * t * t * t);
+      for (let i = 0; i < 3; i++) {
+        const c0 = ctrl[Math.max(0, i - 1)], c1 = ctrl[i], c2 = ctrl[i + 1], c3 = ctrl[Math.min(3, i + 2)];
+        const segL = Math.hypot(c2[0] - c1[0], c2[1] - c1[1]), n = Math.max(2, Math.ceil(segL / 2));
+        for (let k = 0; k < n; k++) { const t = k / n; pts.push([cr(c0[0], c1[0], c2[0], c3[0], t), cr(c0[1], c1[1], c2[1], c3[1], t)]); }
+      }
+      pts.push([q.x, q.z]);
+      roads.push({ from: a, to: b, pts });
+      for (const pt of pts) { const k = rgKey(pt[0], pt[1]); (roadGrid.get(k) || roadGrid.set(k, []).get(k)).push(pt); }
+    }
+  }
+
   const wallTints = [[0.78, 0.74, 0.66], [0.70, 0.66, 0.60], [0.82, 0.78, 0.70], [0.66, 0.62, 0.57], [0.74, 0.70, 0.62]];
 
   // A curved sandbag wall: an arc of length L, radius R, its middle at (px, pz) bulging out along angle ang, with a
@@ -139,6 +180,7 @@ export function createMap(seed = 1337) {
     ];
     const doorWall = Math.floor(rng() * 4);
     const doorWall2 = rng() < 0.5 ? (doorWall ^ 1) : -1;
+    b.doorWalls = [doorWall, doorWall2]; b.t = t;
     walls.forEach((wl, wi) => {
       const len = wl.a1 - wl.a0;
       const n = Math.max(2, Math.round(len / 2));
@@ -210,6 +252,8 @@ export function createMap(seed = 1337) {
       const box = (ua, ub, ya, yb, va, vb, kind, hp) => along === 'x'
         ? addBox(Math.min(ua, ub), ya, Math.min(va, vb), Math.max(ua, ub), yb, Math.max(va, vb), kind, hp, bIdx)
         : addBox(Math.min(va, vb), ya, Math.min(ua, ub), Math.max(va, vb), yb, Math.max(ua, ub), kind, hp, bIdx);
+      { const ua = s0, ub = s0 + up * steps * run;   // stair footprint, kept clear of furniture
+        b.stairRect = along === 'x' ? [Math.min(ua, ub), v0, Math.max(ua, ub), v1] : [v0, Math.min(ua, ub), v1, Math.max(ua, ub)]; b.stairWall = sw; }
       for (let k = 0; k < steps; k++) b.stairIds.push(box(s0 + up * k * run, s0 + up * (k + 1) * run, y0 + 0.05, y0 + 0.05 + rise * (k + 1), v0, v1, KIND.FLOOR, 0));
       const hA = s0 + up * (2 * run - 0.3), hB = s0 + up * steps * run;   // hole above the upper steps
       const h0 = Math.min(hA, hB), h1 = Math.max(hA, hB);
@@ -244,6 +288,7 @@ export function createMap(seed = 1337) {
       const nx = clamp(f.x, x0, x0 + w), nz = clamp(f.z, z0, z0 + d);
       if (Math.hypot(nx - f.x, nz - f.z) < 7) continue;
       if (overlaps(x0, z0, x0 + w, z0 + d, 3)) continue;
+      if (rectNearRoad(x0, z0, x0 + w, z0 + d, 1.2)) continue;   // a street runs through every town
       makeBuilding(x0, z0, w, d, f.y);
       placed++;
     }
@@ -319,6 +364,158 @@ export function createMap(seed = 1337) {
     }
   });
 
+  // ---------- Props & dressing (Blender meshes drawn by the client; collision boxes where they matter) ----------
+  // props: { t: mesh name, x, y, z, yaw, s: scale, boxId (-1 = visual only), support: box that must survive (upper floors) }
+  const props = [], poleLines = [];
+  const prop = (t, x, y, z, yaw, s = 1, box = null, hp = 0, support = -1) => {
+    const p = { t, x, y, z, yaw, s, boxId: -1, support };
+    if (box) p.boxId = addBox(x - box[0], y + (box[3] || 0), z - box[1], x + box[0], y + box[2], z + box[1], KIND.PROP, hp);
+    props.push(p); return p;
+  };
+  const free = (x, z, r, m = 0.6) => !overlaps(x - r, z - r, x + r, z + r, m) && !nearRoad(x, z, r + 0.4);
+  const claim = (x, z, rx, rz = rx) => rects.push([x - rx, z - rz, x + rx, z + rz]);
+  const ringPick = (cx, cz, r0, r1, rad, fn, tries = 30) => {
+    for (let k = 0; k < tries; k++) {
+      const a = prng() * Math.PI * 2, d = r0 + prng() * (r1 - r0), x = cx + Math.cos(a) * d, z = cz + Math.sin(a) * d;
+      if (heightAt(x, z) < 0.6 || !free(x, z, rad)) continue;
+      return fn(x, z, a);
+    }
+    return null;
+  };
+  // carve a shallow pit into the terrain grid (foxholes); before trees/bushes so they see the final ground
+  const dig = (x, z, r, depth) => {
+    const i0 = Math.max(0, Math.floor((x - r + HALF) / CELL)), i1 = Math.min(MAP_RES, Math.ceil((x + r + HALF) / CELL));
+    const j0 = Math.max(0, Math.floor((z - r + HALF) / CELL)), j1 = Math.min(MAP_RES, Math.ceil((z + r + HALF) / CELL));
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+      const d = Math.hypot(-HALF + i * CELL - x, -HALF + j * CELL - z) / r;
+      if (d < 1) heights[j * N + i] -= depth * (1 - d * d);
+    }
+  };
+  for (const f of flags) {
+    // a well near the square, barrel stacks and a burnt-out car in the streets, maybe a shipping container
+    ringPick(f.x, f.z, 8.5, 11.5, 1.1, (x, z) => { prop('well', x, f.y, z, prng() * 6.28, 1, [0.95, 0.95, 0.85]); claim(x, z, 1.1); });
+    for (let c = 0; c < 2; c++) ringPick(f.x, f.z, 12, 26, 1.0, (x, z) => {
+      const n = 2 + Math.floor(prng() * 3);
+      for (let k = 0; k < n; k++) {
+        const bx = x + (k % 2) * 0.66 - 0.33, bz = z + Math.floor(k / 2) * 0.66 - 0.33;
+        prop('barrel', bx, f.y, bz, prng() * 6.28, 1, [0.3, 0.3, 0.9], 40);
+      }
+      claim(x, z, 1.0);
+    });
+    { // wreck parked along the street through town
+      const cand = [];
+      for (const r of roads) for (const q of r.pts) { const d = Math.hypot(q[0] - f.x, q[1] - f.z); if (d > 13 && d < 26) cand.push([q, r]); }
+      for (let k = 0; k < 8 && cand.length; k++) {
+        const [q, r] = cand[Math.floor(prng() * cand.length)], i = r.pts.indexOf(q), q2 = r.pts[Math.min(r.pts.length - 1, i + 1)], q1 = r.pts[Math.max(0, i - 1)];
+        const tx = q2[0] - q1[0], tz = q2[1] - q1[1], tl = Math.hypot(tx, tz) || 1, side = prng() < 0.5 ? -1 : 1;
+        const x = q[0] - (tz / tl) * 3.6 * side, z = q[1] + (tx / tl) * 3.6 * side;
+        if (overlaps(x - 2.4, z - 2.4, x + 2.4, z + 2.4, 0.3)) continue;
+        const along = Math.abs(tx) > Math.abs(tz), yaw = (along ? Math.PI / 2 : 0) + (prng() < 0.5 ? 0 : Math.PI) + (prng() - 0.5) * 0.24;
+        prop('car_wreck', x, heightAt(x, z), z, yaw, 1, along ? [2.25, 1.0, 1.45] : [1.0, 2.25, 1.45]);
+        claim(x, z, along ? 2.3 : 1.1, along ? 1.1 : 2.3);
+        break;
+      }
+    }
+    if (prng() < 0.65) ringPick(f.x, f.z, 16, 27, 3.4, (x, z) => {
+      const along = prng() < 0.5, hx = along ? 3.05 : 1.22, hz = along ? 1.22 : 3.05;
+      if (overlaps(x - hx, z - hz, x + hx, z + hz, 0.8)) return;
+      prop('container', x, f.y, z, (along ? 0 : Math.PI / 2) + (prng() < 0.5 ? 0 : Math.PI), 1, [hx, hz, 2.59]);
+      claim(x, z, hx, hz);
+    });
+    // outer defences: tank traps, wire, foxholes with a sandbag lip facing out
+    for (let k = 0; k < 4; k++) ringPick(f.x, f.z, 30, 39, 1.0, (x, z) => { prop('hedgehog', x, heightAt(x, z) - 0.05, z, prng() * 6.28, 0.9 + prng() * 0.2, [0.65, 0.65, 1.3]); claim(x, z, 0.9); });
+    for (let k = 0; k < 2; k++) ringPick(f.x, f.z, 33, 40, 2.2, (x, z, a) => { prop('wire', x, heightAt(x, z), z, -a, 1); claim(x, z, 2.2, 2.2); });
+    for (let k = 0; k < 3; k++) ringPick(f.x, f.z, 31, 40, 3.2, (x, z, a) => {
+      dig(x, z, 3.4, 1.0);
+      const px = x + Math.cos(a) * 2.6, pz = z + Math.sin(a) * 2.6;
+      bagWall(px, pz, heightAt(px, pz) - 0.15, a, 2.6, 3.6, 70, prng(), true);
+      claim(x, z, 3.0);
+    });
+  }
+  // along the roads: telephone poles with sagging lines, fence runs and hay bales in the fields, signposts by town
+  for (const r of roads) {
+    const line = [];
+    const side = prng() < 0.5 ? -1 : 1;
+    for (let i = 4; i < r.pts.length - 4; i += 15) {
+      const q = r.pts[i], q2 = r.pts[i + 1], tx = q2[0] - q[0], tz = q2[1] - q[1], tl = Math.hypot(tx, tz) || 1;
+      const x = q[0] - (tz / tl) * 3.4 * side, z = q[1] + (tx / tl) * 3.4 * side, y = heightAt(x, z);
+      if (y < 0.4 || sites.some((st) => Math.hypot(x - st.x, z - st.z) < st.inner - 2) || overlaps(x - 0.3, z - 0.3, x + 0.3, z + 0.3, 0.3)) { if (line.length > 1) poleLines.push(line.splice(0)); else line.length = 0; continue; }
+      const p = prop('tpole', x, y, z, Math.atan2(tx, tz), 1);
+      p.boxId = addBox(x - 0.13, y, z - 0.13, x + 0.13, y + 7.2, z + 0.13, KIND.POLE, 0);
+      line.push([x, y + 6.9, z, Math.atan2(tx, tz)]);
+      claim(x, z, 0.4);
+    }
+    if (line.length > 1) poleLines.push(line);
+    // a fence run on the other verge
+    if (prng() < 0.8) {
+      const i0 = 10 + Math.floor(prng() * Math.max(1, r.pts.length - 30));
+      for (let k = 0; k < 5 + Math.floor(prng() * 4); k++) {
+        const i = i0 + k * 1.5 | 0, q = r.pts[i], q2 = r.pts[Math.min(r.pts.length - 1, i + 1)];
+        if (!q || !q2) break;
+        const tx = q2[0] - q[0], tz = q2[1] - q[1], tl = Math.hypot(tx, tz) || 1;
+        const x = q[0] + (tz / tl) * 3.6 * side, z = q[1] - (tx / tl) * 3.6 * side, y = heightAt(x, z);
+        if (y < 0.4 || sites.some((st) => Math.hypot(x - st.x, z - st.z) < st.inner) || overlaps(x - 1.5, z - 1.5, x + 1.5, z + 1.5, 0)) continue;
+        prop('fence', x, y, z, Math.atan2(tx, tz) + (prng() - 0.5) * 0.15, 1);
+      }
+    }
+    for (const end of [r.pts[0], r.pts[r.pts.length - 1]]) {   // signpost just outside each town on this road
+      const idx = end === r.pts[0] ? Math.min(r.pts.length - 1, 17) : Math.max(0, r.pts.length - 18), q = r.pts[idx], q2 = r.pts[Math.min(r.pts.length - 1, idx + 1)];
+      const tx = q2[0] - q[0], tz = q2[1] - q[1], tl = Math.hypot(tx, tz) || 1;
+      const x = q[0] + (tz / tl) * 2.9 * side, z = q[1] - (tx / tl) * 2.9 * side;
+      if (!overlaps(x - 0.3, z - 0.3, x + 0.3, z + 0.3, 0.2)) prop('sign', x, heightAt(x, z), z, Math.atan2(tx, tz) + (end === r.pts[0] ? 0 : Math.PI), 1);
+    }
+  }
+  for (let k = 0, tries = 0; k < 14 && tries < 1500; tries++) {   // hay bales in open meadows beside the roads
+    const r = roads[Math.floor(prng() * roads.length)], q = r.pts[Math.floor(prng() * r.pts.length)];
+    const x = q[0] + (prng() - 0.5) * 30, z = q[1] + (prng() - 0.5) * 30, y = heightAt(x, z);
+    if (y < 1 || fbm(x * 0.011, z * 0.011, seed + 99, 3) > 0.47 || sites.some((st) => Math.hypot(x - st.x, z - st.z) < st.inner + 6) || !free(x, z, 0.9)) continue;
+    const yaw = prng() * 6.28;
+    prop('hay', x, y - 0.05, z, yaw, 0.9 + prng() * 0.2, [0.7, 0.7, 1.35], 60);
+    claim(x, z, 0.9); k++;
+  }
+  for (let k = 0, tries = 0; k < 80 && tries < 3000; tries++) {   // boulders in the forests and on the high ground
+    const x = (prng() * 2 - 1) * PLAY_BOUND, z = (prng() * 2 - 1) * PLAY_BOUND, y = heightAt(x, z);
+    if (y < 1.2 || (fbm(x * 0.011, z * 0.011, seed + 99, 3) < 0.45 && y < 12) || sites.some((st) => Math.hypot(x - st.x, z - st.z) < st.outer)) continue;
+    const sc = 0.7 + prng() * 1.6;
+    if (!free(x, z, sc * 0.8)) continue;
+    prop('rock_' + 'abc'[Math.floor(prng() * 3)], x, y - 0.25 * sc, z, prng() * 6.28, sc, [0.75 * sc, 0.75 * sc, 1.0 * sc]);
+    claim(x, z, sc * 0.9); k++;
+  }
+  // furniture & rubble inside buildings (visual only; upper-floor pieces need their floor tile)
+  for (const b of buildings) {
+    const t = b.t, ix0 = b.x0 + t, iz0 = b.z0 + t, ix1 = b.x1 - t, iz1 = b.z1 - t, cx = (ix0 + ix1) / 2, cz = (iz0 + iz1) / 2;
+    const gy = b.y0 + (b.floorId !== undefined ? 0.05 : 0);
+    const inStair = (x, z, m) => b.stairRect && x > b.stairRect[0] - m && x < b.stairRect[2] + m && z > b.stairRect[1] - m && z < b.stairRect[3] + m;
+    // against a wall without a door: wall index 0 z0 side, 1 z1, 2 x0, 3 x1 (yaw faces into the room)
+    const wallSpot = (wi, off, depth) => wi === 0 ? [cx + off, iz0 + depth, Math.PI] : wi === 1 ? [cx + off, iz1 - depth, 0] : wi === 2 ? [ix0 + depth, cz + off, -Math.PI / 2] : [ix1 - depth, cz + off, Math.PI / 2];
+    const solid = [0, 1, 2, 3].filter((w) => !b.doorWalls.includes(w));
+    if (b.cond === 2) {
+      for (let k = 0; k < 2; k++) prop('rubble', ix0 + 0.8 + prng() * (ix1 - ix0 - 1.6), gy, iz0 + 0.8 + prng() * (iz1 - iz0 - 1.6), prng() * 6.28, 0.8 + prng() * 0.5);
+    }
+    if (!inStair(cx, cz, 1.0)) {
+      prop('table', cx, gy, cz, (prng() < 0.5 ? 0 : Math.PI / 2), 1);
+      if (prng() < 0.8) prop('chair', cx + 0.85, gy, cz + (prng() - 0.5) * 0.4, -Math.PI / 2 + (prng() - 0.5) * 0.6, 1);
+      if (prng() < 0.6) prop('chair', cx - 0.85, gy, cz + (prng() - 0.5) * 0.4, Math.PI / 2 + (prng() - 0.5) * 0.6, 1);
+    }
+    for (const w of solid.slice(0, 2)) {
+      if (w === b.stairWall) continue;
+      const [x, z, yaw] = wallSpot(w, (prng() - 0.5) * 1.5, 0.22);
+      if (!inStair(x, z, 0.5)) prop(prng() < 0.5 ? 'shelf' : 'bed', x, gy, z, yaw, 1);
+    }
+    if (b.storeys === 2) {
+      const yU = b.y0 + 3.45;
+      const under = (x, z) => b.slabIds.find((id) => { const s2 = boxes[id]; return x > s2.min[0] && x < s2.max[0] && z > s2.min[2] && z < s2.max[2]; });
+      for (const w of solid) {
+        if (w === b.stairWall) continue;
+        const [x, z, yaw] = wallSpot(w, 0, 1.0);
+        const sid = under(x, z);
+        if (sid !== undefined && !inStair(x, z, 1.2)) { prop('bed', x, yU, z, yaw, 1, null, 0, sid); break; }
+      }
+      const sid = under(cx, cz);
+      if (sid !== undefined && !inStair(cx, cz, 1.2)) prop('chair', cx, yU, cz, prng() * 6.28, 1, null, 0, sid);
+    }
+  }
+
   // Trees (collision trunk + render data). Types: 0 pine, 1 broadleaf, 2 birch
   const trees = [];
   let ttries = 0;
@@ -327,7 +524,7 @@ export function createMap(seed = 1337) {
     const y = heightAt(x, z);
     if (y < 0.7) continue;
     if (sites.some((s) => Math.hypot(x - s.x, z - s.z) < s.inner + 4)) continue;
-    if (overlaps(x - 1, z - 1, x + 1, z + 1, 1)) continue;
+    if (overlaps(x - 1, z - 1, x + 1, z + 1, 1) || nearRoad(x, z, 2.5)) continue;
     // clustering: dense forests + sparse meadow trees
     const forest = fbm(x * 0.011, z * 0.011, seed + 99, 3);
     if (forest < 0.42 && rng() > 0.06) continue;
@@ -347,7 +544,7 @@ export function createMap(seed = 1337) {
     const y = heightAt(x, z);
     if (y < 0.5) continue;
     if (sites.some((s) => Math.hypot(x - s.x, z - s.z) < s.inner - 4)) continue;
-    if (overlaps(x - 0.8, z - 0.8, x + 0.8, z + 0.8, 0.3)) continue;
+    if (overlaps(x - 0.8, z - 0.8, x + 0.8, z + 0.8, 0.3) || nearRoad(x, z, 0.8)) continue;
     const forest = fbm(x * 0.011, z * 0.011, seed + 99, 3);
     if (forest < 0.38 && rng() > 0.25) continue;
     bushes.push({ x, y, z, h: 0.7 + rng() * 1.1, r: 0.8 + rng() * 1.0, type: 3, seed: rng() });
@@ -447,7 +644,7 @@ export function createMap(seed = 1337) {
 
   return {
     seed, size: MAP_SIZE, res: MAP_RES, cell: CELL, heights, origHeights: heights.slice(), heightAt, normalAt,
-    boxes, buildings, flags, hqs, trees, bushes, lamps, ammo, bagWalls, vehicleSpawns, alive, queryBoxes, raycast, visible, craters: [],
+    boxes, buildings, flags, hqs, trees, bushes, lamps, ammo, bagWalls, vehicleSpawns, roads, props, poleLines, alive, queryBoxes, raycast, visible, craters: [],
   };
 }
 

@@ -63,7 +63,7 @@ test('structural support: unsupported blocks collapse', async () => {
     assert.ok(o2.fell.has(top.id));
   }
   // a single hole in a wall leaves the blocks above bridging it (masonry spans up to two blocks)
-  const m2 = createMap(1337), b2 = m2.buildings[1];
+  const m2 = createMap(1337), b2 = m2.buildings.find((b) => b.cond !== 2 && b.storeys === 1);   // an intact single-storey house (ruins have weak spans)
   const g2 = b2.wallIds.find((id) => m2.boxes[id].min[1] <= b2.y0 + 0.01 && !b2.topIds.includes(id));
   const above = b2.wallIds.find((id) => Math.abs(m2.boxes[id].min[1] - m2.boxes[g2].max[1]) < 0.02 && Math.abs(m2.boxes[id].min[0] - m2.boxes[g2].min[0]) < 0.01 && Math.abs(m2.boxes[id].min[2] - m2.boxes[g2].min[2]) < 0.01);
   damageBox(m2, g2, 1e6, []);
@@ -214,4 +214,19 @@ test('vehicles collide hull-to-hull: jeeps crossing at an angle are pushed apart
     minGap = Math.min(minGap, Math.hypot(ax - bx, az - bz) - 2 * D.radius);
   }
   assert.ok(minGap > -0.05, `hulls still overlap by ${(-minGap).toFixed(2)} m`);
+});
+
+test('map rotation: a new round moves to the next seed with a fresh, fully supported map', async () => {
+  const { supportCosts } = await import('../shared/map.js');
+  const game = new Game({ bots: 4, log: () => {}, seed: 1337, mapRotation: true });
+  const first = game.seed;
+  game.resetRound();
+  assert.notEqual(game.seed, first, 'seed rotated');
+  assert.equal(game.map.seed, game.seed);
+  assert.equal(game.vehicles.length, game.map.vehicleSpawns.length, 'vehicles respawned at the new depots');
+  assert.ok(game.map.roads.length > 0 && game.map.props.length > 100, 'new map has roads and props');
+  const cost = supportCosts(game.map);
+  for (const id of game.map.support.ids) assert.notEqual(cost[id], 255);
+  for (let i = 0; i < 120; i++) game.update();   // keeps running on the new map
+  assert.equal(game.info().seed, game.seed);
 });

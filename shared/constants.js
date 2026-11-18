@@ -1,5 +1,5 @@
 // Game-wide constants shared by client and server.
-export const PROTOCOL_VERSION = 12; // 12: solid flagpoles add map boxes
+export const PROTOCOL_VERSION = 13; // 13: roads, props, foxholes change the map
 export const TICK_RATE = 60;
 export const DT = 1 / TICK_RATE;
 export const SNAPSHOT_EVERY = 3; // ticks between snapshots -> 20 Hz

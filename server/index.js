@@ -22,6 +22,8 @@ const log = (...a) => console.log(new Date().toISOString(), ...a);
 
 const game = new Game({
   seed: Number(env.SEED || 1337),
+  seeds: env.SEEDS ? env.SEEDS.split(',').map(Number).filter(Number.isFinite) : null,
+  mapRotation: env.MAP_ROTATION !== '0',
   maxPlayers: Number(env.MAX_PLAYERS || 32),
   bots: Number(env.BOTS ?? 16),
   dayMinutes: Number(env.DAY_MINUTES ?? 24),

@@ -7,7 +7,7 @@ import { MAP_SIZE, MAP_RES, KIND, bagWallPoint } from '/shared/map.js';
 
 export const BOX_STRIDE = 20;
 export const PART_STRIDE = 16;
-export const MAT = { PLASTER: 0, ROOF: 1, WOOD: 2, SANDBAG: 3, CLOTH: 4, METAL: 5, SKIN: 6, EMISSIVE: 7, CONCRETE: 8, ARMOR: 9, GLASS: 10, WRECK: 11, CAMO: 12, RUBBER: 13, GEAR: 14, AMMO: 15, FLOOR: 16 };
+export const MAT = { PLASTER: 0, ROOF: 1, WOOD: 2, SANDBAG: 3, CLOTH: 4, METAL: 5, SKIN: 6, EMISSIVE: 7, CONCRETE: 8, ARMOR: 9, GLASS: 10, WRECK: 11, CAMO: 12, RUBBER: 13, GEAR: 14, AMMO: 15, FLOOR: 16, ROCK: 17, TIMBER: 18 };
 // Instanced primitive shapes. All fit the unit cube centred on the origin; round shapes run along local Z.
 // Instance matrices may carry a taper in M[3] / M[7] (x / y cross-section scale lost toward the +Z end).
 export const SHAPE = { BOX: 0, CYL: 1, SPH: 2, CAP: 3, DOME: 4 };
@@ -17,6 +17,21 @@ export const MESH = {};
 const TREE_STRIDE = 8;
 const FX_SIZE = 1024;
 const GRASS_TILE = 16;
+// how each prop mesh is shaded: colour (or a few variants picked per instance), material, extra meshes drawn with it
+const PROP_LOOK = {
+  barrel: { cols: [[0.22, 0.27, 0.16], [0.36, 0.13, 0.08], [0.13, 0.2, 0.3], [0.3, 0.28, 0.24]], mat: 5 },
+  car_wreck: { cols: [[0.09, 0.06, 0.045], [0.13, 0.08, 0.05], [0.07, 0.065, 0.06]], mat: 5 },   // burnt, rusted shells
+  hedgehog: { cols: [[0.26, 0.15, 0.09]], mat: 5 },
+  container: { cols: [[0.42, 0.13, 0.08], [0.12, 0.24, 0.34], [0.2, 0.3, 0.18], [0.45, 0.34, 0.15]], mat: 5 },
+  hay: { cols: [[0.6, 0.49, 0.25]], mat: 4 },
+  well: { cols: [[0.5, 0.48, 0.44]], mat: 8 },
+  rock_a: { cols: [[0.42, 0.41, 0.38]], mat: 17 }, rock_b: { cols: [[0.4, 0.38, 0.35]], mat: 17 }, rock_c: { cols: [[0.44, 0.42, 0.39]], mat: 17 },
+  table: { cols: [[0.36, 0.25, 0.15]], mat: 18 }, chair: { cols: [[0.33, 0.23, 0.14]], mat: 18 }, shelf: { cols: [[0.3, 0.21, 0.13]], mat: 18 },
+  bed: { cols: [[0.34, 0.24, 0.15]], mat: 18, with: [['mattress', [0.55, 0.52, 0.45], 4]] },
+  fence: { cols: [[0.36, 0.3, 0.22]], mat: 18 }, sign: { cols: [[0.34, 0.27, 0.18]], mat: 18 }, tpole: { cols: [[0.24, 0.18, 0.12]], mat: 18 },
+  wire: { cols: [[0.22, 0.22, 0.22]], mat: 5 },
+  rubble: { cols: [[0.55, 0.52, 0.47]], mat: 8 },
+};
 const ZERO24 = new Float32Array(24), ZERO12 = new Float32Array(12);
 export const DECAL_MAX = 512;   // bullet holes & scorch marks kept at once (oldest recycled)   // grass culling granularity (cells per tile side)
 
@@ -380,6 +395,7 @@ export class Renderer {
     this.bakeLeafAtlas();
     this.bakeGroundDetail();
     this.createGroundFx();
+    this.createRoadTex();
     this.setQuality(qualityName);
   }
 
@@ -446,6 +462,11 @@ export class Renderer {
     this.vmShapes = shapeBufs.map((_, k) => mkBoxVAO(k === 0 ? 256 : k < SHAPE_COUNT ? 160 : 8, k));
     { const g = pillowGeometry(); shapeBufs.push({ vb: buf(g.verts), ib: buf(g.idx, gl.ELEMENT_ARRAY_BUFFER), count: g.idx.length, stride: 24 }); }
     this.staticBags = mkBoxVAO(4000, shapeBufs.length - 1);   // sandbag walls as individual bags (rebuilt in updateStatic)
+    // world props: one static instance list per mesh (rebuilt in updateStatic, so destroyed props disappear)
+    this.propSets = {};
+    const propCount = {};
+    for (const p of this.map.props || []) for (const name of [p.t, ...((PROP_LOOK[p.t] && PROP_LOOK[p.t].with) || []).map((w) => w[0])]) propCount[name] = (propCount[name] || 0) + 1;
+    for (const [name, n] of Object.entries(propCount)) if (MESH[name] !== undefined) this.propSets[name] = { ...mkBoxVAO(n + 4, MESH[name]), data: new Float32Array((n + 4) * BOX_STRIDE) };
 
     // Foliage: 4 types, per-frame culled instance buffers
     const lists = [[], [], [], []];
@@ -606,6 +627,33 @@ export class Renderer {
   }
 
   // ---------------- ground FX (tracks / scorch / churn) ----------------
+  // Dirt roads as a distance field: R8 texel = 1 - (distance to the road centre line) / 4 m, linear-filtered so
+  // the terrain shader can draw ruts at a fixed distance from the centre on both sides
+  createRoadTex() {
+    const gl = this.gl, S = FX_SIZE, px = MAP_SIZE / S, v = new Uint8Array(S * S);
+    for (const r of this.map.roads || []) {
+      for (let i = 0; i + 1 < r.pts.length; i++) {
+        const [ax, az] = r.pts[i], [bx, bz] = r.pts[i + 1], dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz || 1;
+        const i0 = Math.max(0, Math.floor((Math.min(ax, bx) - 4 + MAP_SIZE / 2) / px)), i1 = Math.min(S - 1, Math.ceil((Math.max(ax, bx) + 4 + MAP_SIZE / 2) / px));
+        const j0 = Math.max(0, Math.floor((Math.min(az, bz) - 4 + MAP_SIZE / 2) / px)), j1 = Math.min(S - 1, Math.ceil((Math.max(az, bz) + 4 + MAP_SIZE / 2) / px));
+        for (let j = j0; j <= j1; j++) for (let ii = i0; ii <= i1; ii++) {
+          const x = (ii + 0.5) * px - MAP_SIZE / 2, z = (j + 0.5) * px - MAP_SIZE / 2;
+          const t = clamp(((x - ax) * dx + (z - az) * dz) / l2, 0, 1), d = Math.hypot(x - ax - dx * t, z - az - dz * t);
+          const val = Math.round(255 * Math.max(0, 1 - d / 4));
+          if (val > v[j * S + ii]) v[j * S + ii] = val;
+        }
+      }
+    }
+    this.roadTex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, this.roadTex);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, S, S, 0, gl.RED, gl.UNSIGNED_BYTE, v);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  }
+
   createGroundFx() {
     const gl = this.gl;
     this.fxTex = gl.createTexture();
@@ -668,7 +716,7 @@ export class Renderer {
     const bags = this.bagData || (this.bagData = new Float32Array(this.staticBags.capacity * BOX_STRIDE));
     let nb = 0;
     for (const b of map.boxes) {
-      if (b.kind === KIND.TRUNK || b.kind === KIND.POLE || !visible[b.id]) continue;   // trees, lamps, flagpoles: drawn elsewhere
+      if (b.kind === KIND.TRUNK || b.kind === KIND.POLE || b.kind === KIND.PROP || !visible[b.id]) continue;   // trees, lamps, poles, props: drawn elsewhere
       if (b.kind === KIND.SANDBAG && this.q.bags !== 0) { nb = this.writeBags(b, bags, nb, m); continue; }   // low preset: plain boxes
       const sx = b.max[0] - b.min[0], sy = b.max[1] - b.min[1], sz = b.max[2] - b.min[2];
       mat4.compose(m, (b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2, 0, 0, 0, sx, sy, sz);
@@ -689,6 +737,22 @@ export class Renderer {
     for (const e of extra) { if (n >= this.staticBoxes.capacity) break; data.set(e, n * BOX_STRIDE); n++; }
     const gl = this.gl;
     this.uploadInstances(this.staticBags, bags, nb);
+    for (const set of Object.values(this.propSets)) set.n = 0;
+    for (const p of map.props || []) {
+      if ((p.boxId >= 0 && !visible[p.boxId]) || (p.support >= 0 && !visible[p.support])) continue;
+      const look = PROP_LOOK[p.t]; if (!look) continue;
+      mat4.compose(m, p.x, p.y, p.z, p.yaw, 0, 0, p.s, p.s, p.s);
+      const h = Math.abs(Math.sin(p.x * 12.9898 + p.z * 78.233)) * 43758.5453 % 1;
+      const write = (name, col, mat) => {
+        const set = this.propSets[name]; if (!set || set.n >= set.capacity) return;
+        const o = set.n * BOX_STRIDE; set.data.set(m, o);
+        const k = 0.85 + h * 0.3;
+        set.data[o + 16] = col[0] * k; set.data[o + 17] = col[1] * k; set.data[o + 18] = col[2] * k; set.data[o + 19] = mat; set.n++;
+      };
+      write(p.t, look.cols[Math.floor(h * look.cols.length)], look.mat);
+      for (const [name, col, mat] of look.with || []) write(name, col, mat);
+    }
+    for (const set of Object.values(this.propSets)) this.uploadInstances(set, set.data, set.n);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.staticBoxes.ib);
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, data, 0, n * BOX_STRIDE);
     this.staticBoxes.count = n;
@@ -1088,6 +1152,7 @@ export class Renderer {
     P.boxD.use().m4('uViewProj', this.lightVP);
     this.drawBoxes(P.boxD, this.staticBoxes);
     this.drawBoxes(P.boxD, this.staticBags);
+    for (const set of Object.values(this.propSets)) this.drawBoxes(P.boxD, set);
     this.drawShapes(P.boxD, this.dynShapes);
     gl.disable(gl.CULL_FACE);
     P.flagD.use().m4('uViewProj', this.lightVP);
@@ -1120,6 +1185,7 @@ export class Renderer {
     gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, this.fxTex);
     P.terrain.i('uGroundFx', 2).f('uMapSize', MAP_SIZE);
     gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, this.detailTex); P.terrain.i('uDetail', 4);
+    gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, this.roadTex); P.terrain.i('uRoad', 5);
     gl.bindVertexArray(this.terrain.vao); gl.drawElements(gl.TRIANGLES, this.terrain.count, gl.UNSIGNED_INT, 0);
     this.stats.draws++; this.stats.tris += this.terrain.count / 3;
 
@@ -1127,6 +1193,7 @@ export class Renderer {
     P.box.use(); this.setCommon(P.box, this.viewProj);
     this.drawBoxes(P.box, this.staticBoxes);
     this.drawBoxes(P.box, this.staticBags);
+    for (const set of Object.values(this.propSets)) this.drawBoxes(P.box, set);
     this.gpu.mark('dynamic');
     this.drawShapes(P.box, this.dynShapes);
 
@@ -1157,6 +1224,7 @@ export class Renderer {
       P.grass.use(); this.setCommon(P.grass, this.viewProj);
       gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.heightTex);
       gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, this.fxTex);
+      gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, this.roadTex); P.grass.i('uRoad', 5);
       // anti-aliasing: blades thinner than ~1 px are widened and fade by coverage (alpha-to-coverage under MSAA)
       const aa = this.samples > 1;
       P.grass.f('uPxScale', 2 * Math.tan(cam.fov / 2) / this.h).f('uAAWiden', aa ? 1 : 0);

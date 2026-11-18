@@ -124,6 +124,7 @@ in vec3 vWorld; in vec3 vNormal;
 uniform vec4 uFlags[5];
 uniform vec3 uTeamCol[3];
 uniform sampler2D uGroundFx;  // r: ruts/mud, g: scorch, b: churned earth
+uniform sampler2D uRoad;      // dirt roads: 1 - distance to centre line / 4 m
 uniform sampler2D uDetail;    // baked ground detail: rg normal, b tone, a stones
 uniform vec4 uPads[8];        // vehicle depots: x, z, yaw, type (0 tank, 1 jeep: asphalt bay; 2 helicopter: helipad)
 uniform int uPadCount;
@@ -233,6 +234,18 @@ void main(){
   float churn = max(gfx.r, gfx.b);
   vec3 mud = mix(vec3(0.20, 0.15, 0.10), vec3(0.11, 0.08, 0.055), uWet) * (0.85 + 0.3 * n3);
   col = mix(col, mud, churn * 0.9);
+  // dirt roads: packed earth & gravel, two wheel ruts, a grassy crown, ragged verges
+  float rd = (1.0 - texture(uRoad, guv).r) * 4.0;
+  float road = 1.0 - smoothstep(1.55, 2.25, rd + (vnoise(p * 1.1) - 0.5) * 0.5);
+  float rut = (1.0 - smoothstep(0.12, 0.36, abs(rd - 0.88))) * road;
+  if (road > 0.0) {
+    vec3 earth = vec3(0.37, 0.32, 0.25) * (0.82 + 0.3 * n3 + 0.12 * tone);
+    earth = mix(earth, vec3(0.45, 0.43, 0.39), smoothstep(0.6, 0.9, vnoise(p * 7.0)) * 0.5 * dk);    // gravel
+    earth = mix(earth, earth * vec3(0.62, 0.55, 0.48), rut * 0.8);                                     // compacted, darker ruts
+    earth = mix(earth, grass * 1.05, (1.0 - smoothstep(0.18, 0.42, rd)) * 0.55);                      // crown between the ruts
+    col = mix(col, earth, road);
+    n = normalize(mix(n, normalize(vNormal + vec3(dn.x, 0.0, dn.y) * 0.25), road * 0.7));
+  }
   // vehicle depot pads (asphalt bays, helipads): flat, sealed surfaces
   vec4 pad = depotPad(p, n3, tone);
   col = mix(col, pad.rgb, pad.a);
@@ -243,7 +256,7 @@ void main(){
   float spec = 0.04 + stoneAmt * 0.08 * dk, gloss = 16.0 + stoneAmt * 20.0 * dk;
   float porous = max(max(dirtAmt, town), churn) * (1.0 - pad.a * 0.8);
   wetten(col, spec, gloss, uWet * (0.55 + 0.45 * porous));
-  float puddle = smoothstep(0.62, 0.72, vnoise(p * 0.22) * 0.7 + churn * 0.5 * (1.0 - pad.a) + town * 0.2) * smoothstep(0.06, 0.0, slope) * smoothstep(0.35, 0.8, uWet);
+  float puddle = smoothstep(0.62, 0.72, vnoise(p * 0.22) * 0.7 + churn * 0.5 * (1.0 - pad.a) + town * 0.2 + rut * 0.35 * vnoise(p * 0.9)) * smoothstep(0.08, 0.0, slope) * smoothstep(0.35, 0.8, uWet);
   if (puddle > 0.0) {
     vec3 v = normalize(uCamPos - wp);
     vec2 rip = vec2(vnoise(p * 6.0 + uTime * 3.0), vnoise(p * 6.0 - uTime * 2.7)) - 0.5;
@@ -580,6 +593,24 @@ void main(){
     alb = mix(alb, vec3(0.18, 0.14, 0.1), smoothstep(0.2, 0.0, ls.y) * 0.6);              // mud at the base
     if (an.y < 0.5) n = bump(n, an, rib, rib, smoothstep(0.35, 0.5, abs(fract((u.y + 0.01) / 0.11) - 0.5)), 0.01, 0.02);
     spec = 0.18 + chip * 0.2; gloss = 34.0;
+  } else if (mat == 17) { // rock: mottled stone, strata, cracks, lichen & moss on the upward faces
+    float n1 = fbm2(wp.xz * 0.9 + wp.y * 0.6), n2 = vnoise(wp.xy * 3.1 + wp.z * 1.7);
+    alb *= 0.72 + 0.4 * n1 + 0.15 * n2;
+    alb *= 1.0 - 0.18 * smoothstep(0.45, 0.55, fract(wp.y * 1.7 + n1 * 0.8));                      // strata bands
+    alb = mix(alb, alb * 0.45, (1.0 - smoothstep(0.0, 0.03, abs(vnoise(wp.xz * 1.3 + wp.y) - 0.5))) * 0.7);   // cracks
+    float up = smoothstep(0.35, 0.85, n.y);
+    alb = mix(alb, vec3(0.2, 0.24, 0.1) * (0.8 + 0.4 * n2), up * smoothstep(0.45, 0.7, vnoise(wp.xz * 1.9 + 3.0)) * 0.75);   // moss
+    alb = mix(alb, vec3(0.55, 0.55, 0.42), smoothstep(0.72, 0.8, vnoise(wp.xz * 4.0 + wp.y * 3.0)) * 0.35);              // pale lichen
+    spec = 0.04; gloss = 10.0;
+  } else if (mat == 18) { // timber: grain along the piece's longest local axis, knots, scuffed edges, grime
+    vec3 q = vLocal * vScale;
+    float ax = vScale.x >= vScale.y && vScale.x >= vScale.z ? q.x : vScale.y >= vScale.z ? q.y : q.z;
+    vec2 g = vec2(ax * 1.5, dot(wp, vec3(17.0, 23.0, 29.0)) * 0.05);
+    float grain = vnoise(vec2(g.x * 2.0, g.y * 18.0)) * 0.25 + vnoise(vec2(g.x * 0.5, g.y * 50.0)) * 0.12;
+    alb *= 0.78 + grain + 0.15 * vnoise(wp.xz * 2.0 + wp.y);
+    alb = mix(alb, alb * 0.55, smoothstep(0.82, 0.9, vnoise(vec2(g.x * 6.0, g.y * 6.0))));          // knots
+    alb = mix(alb, vec3(0.1, 0.085, 0.07), smoothstep(0.6, 0.9, vnoise(wp.xz * 1.1 + 5.0)) * 0.35);   // grime
+    spec = 0.05; gloss = 14.0;
   } else if (mat == 16) { // floors: worn timber boards or cracked concrete tiles, dust & debris
     if (vInfo > 1.5 && an.y < 0.5) {                     // stair risers & slab edges: planks with grain
       float pv = fuv.y / 0.14; float pr = fract(pv);
@@ -746,6 +777,7 @@ uniform ivec4 uRect;      // visible block of grid cells drawn by this call: x0,
 uniform float uSpacing;
 uniform float uNear;      // 1 = dense near-field layer
 uniform vec2 uGrassCenter; // grid centre: the camera on foot, the vehicle when riding
+uniform sampler2D uRoad;
 uniform vec4 uFlags[5];
 uniform vec4 uWind;
 uniform vec4 uBenders[4]; // x, z, radius, strength (helicopter downwash, vehicles)
@@ -771,6 +803,8 @@ void main(){
   float scale = (0.45 + r3 * 0.65) * fade * step(r3 * 0.6 + 0.2, dens + 0.3) * (0.7 + meadow * 0.5);
   if (uNear > 0.5) scale *= 0.85 + 0.3 * vnoise(pos * 1.7);
   scale *= 1.0 - smoothstep(0.45, 0.65, max(max(gfx.r, gfx.g), gfx.b));   // bare ground on churned earth, ruts, craters, crate pads
+  { float rd = (1.0 - texture(uRoad, (pos + uMapSize * 0.5) / uMapSize).r) * 4.0;   // roads: bare tracks, short grass on the crown
+    scale *= max(smoothstep(1.4, 2.3, rd), (1.0 - smoothstep(0.2, 0.42, rd)) * 0.45); }
   float ang = r1 * 6.2831;
   float c = cos(ang), s = sin(ang);
   vec3 p = aPos;

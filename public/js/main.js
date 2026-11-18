@@ -111,7 +111,13 @@ const net = new Net({
     else if (state === 'connecting') hud.setConn('Connecting…');
   },
   welcome(w) {
-    if (!map || G.seed !== w.seed) initWorld(w.seed);
+    if (map && G.seed !== w.seed) {   // map rotation: the server moved on to a new battlefield; reload onto it and rejoin
+      try { sessionStorage.setItem('bf.autojoin', '1'); sessionStorage.setItem('bf.seed', String(w.seed)); } catch { /* storage blocked: the player rejoins by hand */ }
+      $('#menuMsg').textContent = 'Loading the next battlefield…';
+      location.reload();
+      return;
+    }
+    if (!map) initWorld(w.seed);
     G.myId = w.id; G.team = w.team;
     Object.assign(G.env, w.env);
     resetWorldState();
@@ -345,6 +351,28 @@ function buildExtraStatic() {
   const m = mat4.create();
   extraStatic = [];
   const add = (x, y, z, sx, sy, sz, col, mat) => { const a = new Float32Array(BOX_STRIDE); mat4.compose(m, x, y, z, 0, 0, 0, sx, sy, sz); a.set(m); a.set([...col, mat], 16); extraStatic.push(a); };
+  // telephone lines: two sagging wires between neighbouring poles (a pole that's been knocked down drops its spans)
+  const WIRE = [0.05, 0.05, 0.05];
+  for (const line of map.poleLines || []) {
+    for (let i = 0; i + 1 < line.length; i++) {
+      const [ax, ay, az, ayaw] = line[i], [bx, by, bz, byaw] = line[i + 1];
+      const pa = map.props.find((p) => p.t === 'tpole' && Math.abs(p.x - ax) < 0.01 && Math.abs(p.z - az) < 0.01), pb = map.props.find((p) => p.t === 'tpole' && Math.abs(p.x - bx) < 0.01 && Math.abs(p.z - bz) < 0.01);
+      if ((pa && !G.visAlive[pa.boxId]) || (pb && !G.visAlive[pb.boxId])) continue;
+      for (const side of [-0.55, 0.55]) {
+        const p0 = [ax + Math.cos(ayaw) * side, ay + 0.17, az - Math.sin(ayaw) * side], p1 = [bx + Math.cos(byaw) * side, by + 0.17, bz - Math.sin(byaw) * side];
+        const span = Math.hypot(p1[0] - p0[0], p1[2] - p0[2]), sag = span * 0.035, N = 8;
+        let prev = p0;
+        for (let k = 1; k <= N; k++) {
+          const t = k / N, cur = [p0[0] + (p1[0] - p0[0]) * t, p0[1] + (p1[1] - p0[1]) * t - sag * 4 * t * (1 - t), p0[2] + (p1[2] - p0[2]) * t];
+          const dx = cur[0] - prev[0], dy = cur[1] - prev[1], dz = cur[2] - prev[2], L = Math.hypot(dx, dy, dz);
+          const a2 = new Float32Array(BOX_STRIDE);
+          mat4.compose(m, (cur[0] + prev[0]) / 2, (cur[1] + prev[1]) / 2, (cur[2] + prev[2]) / 2, Math.atan2(-dx, -dz), Math.atan2(dy, Math.hypot(dx, dz)), 0, 0.018, 0.018, L);
+          a2.set(m); a2.set([...WIRE, MAT.METAL], 16); extraStatic.push(a2);
+          prev = cur;
+        }
+      }
+    }
+  }
   // ammo crates: lid seam, latches, carry handles, stencil band, and a small case stacked on top
   for (const a of map.ammo) {
     const b = map.boxes[a.boxId], sx = b.max[0] - b.min[0], sz = b.max[2] - b.min[2], top = b.max[1];
@@ -1772,10 +1800,20 @@ async function start() {
   setTimeout(() => { $('#play').disabled = false; }, 2000);
 }
 
+// the menu backdrop is the battlefield currently in play (map rotation), so joining never has to rebuild the world
+let savedSeed = null, autojoin = false;
+try { savedSeed = Number(sessionStorage.getItem('bf.seed')) || null; autojoin = sessionStorage.getItem('bf.autojoin') === '1'; sessionStorage.removeItem('bf.autojoin'); sessionStorage.removeItem('bf.seed'); } catch { /* no storage */ }
+function menuWorld(seed) {
+  if (map) return;
+  try { initWorld(seed); G.flags[0].owner = 0; G.flags[1].owner = 0; G.flags[3].owner = 1; G.flags[4].owner = 1; G.flags[2].cap = 0.4; } catch (e) { console.error(e); }
+  if (autojoin) { autojoin = false; start(); }   // came back from a map change: straight back into the fight
+}
+if (savedSeed) menuWorld(savedSeed);
 fetch('/api/status').then((r) => r.json()).then((s) => {
   $('#serverInfo').textContent = `${s.humans} online · ${s.players} soldiers · ${s.vehicles} vehicles in battle`;
   if (typeof s.time === 'number') { G.env.time = s.time; G.env.rain = s.rain || 0; G.env.cloud = s.rain > 0 ? 0.95 : 0.3; G.env.wet = s.rain || 0; }
-}).catch(() => { $('#serverInfo').textContent = 'Server offline — will retry when you press Deploy'; });
+  menuWorld(s.seed || 1337);
+}).catch(() => { $('#serverInfo').textContent = 'Server offline — will retry when you press Deploy'; menuWorld(1337); });
 
 if ('serviceWorker' in navigator) {
   const hadController = !!navigator.serviceWorker.controller;
@@ -1791,7 +1829,6 @@ addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvt 
 $('#install').addEventListener('click', async () => { if (!installEvt) return; installEvt.prompt(); installEvt = null; $('#install').hidden = true; });
 
 addEventListener('resize', () => renderer?.resize());
-try { initWorld(1337); G.flags[0].owner = 0; G.flags[1].owner = 0; G.flags[3].owner = 1; G.flags[4].owner = 1; G.flags[2].cap = 0.4; } catch (e) { console.error(e); }
 dynRes.probe(() => { lastFrame = performance.now(); requestAnimationFrame(frame); });
 
 window.BF = { G, net, input, hud, birds, get renderer() { return renderer; }, get map() { return map; }, get fx() { return fx; }, previewDeath(killer = -1) { G.killer = killer; onSelfDeath(); G.deathPreview = 4.5; } };   // previewDeath: play the death cam locally
