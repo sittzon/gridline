@@ -634,7 +634,7 @@ export class Renderer {
     const bags = this.bagData || (this.bagData = new Float32Array(this.staticBags.capacity * BOX_STRIDE));
     let nb = 0;
     for (const b of map.boxes) {
-      if (b.kind === KIND.TRUNK || !visible[b.id]) continue;
+      if (b.kind === KIND.TRUNK || b.kind === KIND.POLE || !visible[b.id]) continue;   // trees, lamps, flagpoles: drawn elsewhere
       if (b.kind === KIND.SANDBAG && this.q.bags !== 0) { nb = this.writeBags(b, bags, nb, m); continue; }   // low preset: plain boxes
       const sx = b.max[0] - b.min[0], sy = b.max[1] - b.min[1], sz = b.max[2] - b.min[2];
       mat4.compose(m, (b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2, 0, 0, 0, sx, sy, sz);

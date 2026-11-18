@@ -97,9 +97,12 @@ export function seatWorld(v, seat, out = [0, 0, 0]) {
   return toWorld(v.x, v.y, v.z, yaw, S.pos[0], S.pos[1], S.pos[2], out);
 }
 
+// The tank's roof MG can't depress far enough to fire into its own hull (~6 deg below level: ground ~20 m out)
+export const TANK_MG_MIN_PITCH = -0.1;
 // Aim direction for a seat's weapon
 export function seatAim(v, seat, yaw, pitch, out = [0, 0, 0]) {
   if (v.type === VT.TANK && seat === 0) return dirFromAngles(v.turret, v.gun, out);
+  if (v.type === VT.TANK && seat === 1) return dirFromAngles(yaw, Math.max(pitch, TANK_MG_MIN_PITCH), out);
   if (v.type === VT.HELI && seat === 0) return dirFromAngles(v.yaw, -v.pitch * 0.7 - 0.06, out);
   return dirFromAngles(yaw, pitch, out);
 }

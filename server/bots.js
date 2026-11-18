@@ -69,7 +69,7 @@ export class BotBrain {
       if (crate && cd < 120) { this.goal = [crate.x + 1.2, crate.z + 1.2]; this.nextGoalTick = g.tick + TICK_RATE * 12; return; }
     }
     const f = flags[best];
-    const a = Math.random() * Math.PI * 2, r = Math.random() * (FLAG.radius - 4);
+    const a = Math.random() * Math.PI * 2, r = 2.5 + Math.random() * (FLAG.radius - 6.5);   // not into the (solid) flagpole base
     this.goal = [f.x + Math.cos(a) * r, f.z + Math.sin(a) * r];
     this.nextGoalTick = g.tick + TICK_RATE * (6 + Math.random() * 6);
   }

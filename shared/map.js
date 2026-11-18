@@ -10,7 +10,7 @@ export const HALF = MAP_SIZE / 2;
 export const WATER_LEVEL = 0;
 export const PLAY_BOUND = 188;
 
-export const KIND = { WALL: 0, ROOF: 1, CRATE: 2, SANDBAG: 3, TRUNK: 5, AMMO: 6, FLOOR: 7, SLAB: 8 };
+export const KIND = { WALL: 0, ROOF: 1, CRATE: 2, SANDBAG: 3, TRUNK: 5, AMMO: 6, FLOOR: 7, SLAB: 8, POLE: 9 };
 
 const HASH_CELL = 4;
 const HASH_DIM = Math.ceil(MAP_SIZE / HASH_CELL);
@@ -281,6 +281,12 @@ export function createMap(seed = 1337) {
       lamps.push({ x, y: f.y, z, boxId: addBox(x - 0.07, f.y, z - 0.07, x + 0.07, f.y + 4.2, z + 0.07, KIND.TRUNK, 0) });
       rects.push([x - 0.3, z - 0.3, x + 0.3, z + 0.3]);
     }
+  }
+  // flagpoles are solid (drawn by the client): concrete plinth (its footing runs 3 m down, so craters can't undercut
+  // it) you can step onto, and the pole itself
+  for (const f of flags) {
+    f.baseId = addBox(f.x - 0.72, f.y - 3, f.z - 0.72, f.x + 0.72, f.y + 0.5, f.z + 0.72, KIND.POLE, 0);
+    f.poleId = addBox(f.x - 0.08, f.y + 0.5, f.z - 0.08, f.x + 0.08, f.y + 8.6, f.z + 0.08, KIND.POLE, 0);
   }
 
   // Ammo crates: two at every flag, two at each HQ (own RNG so the rest of the layout is unchanged).

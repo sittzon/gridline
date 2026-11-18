@@ -1,5 +1,5 @@
 // Game-wide constants shared by client and server.
-export const PROTOCOL_VERSION = 11; // 11: curved sandbag walls change map box ids
+export const PROTOCOL_VERSION = 12; // 12: solid flagpoles add map boxes
 export const TICK_RATE = 60;
 export const DT = 1 / TICK_RATE;
 export const SNAPSHOT_EVERY = 3; // ticks between snapshots -> 20 Hz
@@ -50,7 +50,7 @@ export const WEAPONS = [
     recoil: 0.012, auto: true, blockDmg: 6,
   },
   {
-    name: 'RL-2 Launcher', kind: 'projectile', interval: 0.8, mag: 1, reserve: 4, reload: 2.8,
+    name: 'RL-2 Launcher', kind: 'projectile', interval: 0.8, mag: 1, reserve: 1, reload: 2.8,   // 2 rockets carried; ammo crates restock
     speed: 75, gravity: -3, radius: 6.5, dmg: 120, blockDmg: 260, blockRadius: 4.2, vehDmg: 280, crater: [3.2, 0.8],
     spreadHip: 0.01, spreadAds: 0.002, spreadMove: 0.02, bloom: 0, bloomMax: 0, bloomDecay: 1,
     recoil: 0.06, auto: false,

@@ -12,7 +12,7 @@ import { createPlayerState, copyPlayerState, stepPlayer, shotDirection, shotSeed
 import { readSelf, readEnv, quantizeInput, E, HIT } from '/shared/protocol.js';
 import { DT, TICK_RATE, WEAPONS, START_TICKETS, FLAG, PROJ, SNAPSHOT_EVERY, PLAYER, BOOM, KW_NAMES, BTN, AMMO_CRATE } from '/shared/constants.js';
 import {
-  VT, VW, VDEF, copyVehicle, readVehFull, stepVehicle, stepSeat, newVehEvent, seatWorld, seatMuzzle, seatAim, shotSpread,
+  VT, VW, VDEF, copyVehicle, readVehFull, stepVehicle, stepSeat, newVehEvent, seatWorld, seatMuzzle, seatAim, shotSpread, TANK_MG_MIN_PITCH,
   groundTilt, rayVehicle, toWorld,
 } from '/shared/vehicles.js';
 import { lerp, lerpAngle, clamp, mat4, wrapAngle } from '/shared/math.js';
@@ -376,13 +376,15 @@ function reconcile(ack) {
 function onSelfDeath() {
   G.deathCam = 0.0001;
   const ds = G.pred;
+  G.deathPos = [ds.x, ds.z];
+  hud.selectedSpawn = hud.nearestSpawn({ ...G, map }, G.deathPos);   // default: the closest base to where you fell
   G.death = { x: ds.x, y: ds.y, z: ds.z, yaw: input.yaw, pitch: input.pitch, yaw0: input.yaw, side: Math.random() < 0.5 ? -1 : 1 };
   G.shake = Math.min(1, G.shake + 0.6); G.aberr = Math.min(1, G.aberr + 0.8); G.damageFx = 1;
   G.alive = false;
   input.inVehicle = false;
   input.adsLatch = false;
   document.exitPointerLock?.();
-  setTimeout(() => { if (!G.pred.alive && G.inGame) hud.showDeploy(true); }, G.killer >= 0 && G.killer !== G.myId ? 3300 : 2400);   // as the death cam reaches the overview
+  setTimeout(() => { if (!G.pred.alive && G.inGame) hud.showDeploy(true); }, G.killer >= 0 && G.killer !== G.myId ? 4000 : 2400);   // as the death cam reaches the overview
 }
 
 // ---------------- events ----------------
@@ -590,6 +592,8 @@ function distToSegment(p, a, b) {
 
 // ---------------- local simulation tick ----------------
 function clientTick(renderTick) {
+  // tank MG gunner: the view stops where the gun stops depressing (it can't fire into its own hull)
+  if (G.pred.veh >= 0 && G.pred.seat === 1 && G.predVeh && G.predVeh.type === VT.TANK) input.pitch = Math.max(input.pitch, TANK_MG_MIN_PITCH);
   const smp = input.sample();
   const chatting = document.activeElement === hud.el.chatInput;
   const buttons = G.phase !== 0 || chatting ? 0 : smp.buttons;
@@ -728,7 +732,8 @@ function vehicleCamera(rv, yaw, pitch) {
     eye = [pv[0] - d[0] * 8.5, pv[1] + 1.7 - d[1] * 8.5, pv[2] - d[2] * 8.5];
   } else if (S.cam === 'gun') {
     const m = seatMuzzle(rv, G.pred.seat, yaw, pitch, [0, 0, 0]);
-    eye = [m[0] - d[0] * 3.4, m[1] - d[1] * 3.4, m[2] - d[2] * 3.4];
+    const lift = rv.type === VT.TANK ? 0.85 : 0;   // tank MG: sit higher so the turret roof doesn't fill the view
+    eye = [m[0] - d[0] * 3.4, m[1] - d[1] * 3.4 + lift, m[2] - d[2] * 3.4];
   } else if (S.cam === 'chin') {
     const m = seatMuzzle(rv, G.pred.seat, yaw, pitch, [0, 0, 0]);
     eye = [m[0] - d[0] * 0.9, m[1] - d[1] * 0.9 + 0.1, m[2] - d[2] * 0.9];
@@ -856,7 +861,7 @@ function frame(now) {
       const lk = sm(0.0, 0.3, fly);
       cyaw = lerpAngle(cyaw, ly, lk); cpitch = lerp(cpitch, lp, lk);
     }
-    const t0 = killer ? 2.35 : 1.2, r = sm(t0, t0 + 1.3, T);
+    const t0 = killer ? 3.05 : 1.2, r = sm(t0, t0 + 1.3, T);   // hold on the killer ~1.3 s before rising
     const oc = overheadCam();
     const rh = r * r * (1.6 - 0.6 * r);                                 // tilt down first, then climb away
     eye = [lerp(cam[0], oc.pos[0], r), lerp(cam[1], oc.pos[1], rh), lerp(cam[2], oc.pos[2], r)];
@@ -1267,7 +1272,7 @@ function writeVehicles(dt, night, lights) {
     if (G.pred.veh === rv.id && G.pred.seat === gunSeat) gunner = { yaw: input.yaw, pitch: input.pitch };
     else for (const p of G.remote.values()) if (p.veh === rv.id && p.seat === gunSeat) { gunner = p; break; }
     rv.mgYaw = gunner ? gunner.yaw : (rv.type === VT.TANK ? rv.turret : rv.yaw);
-    rv.mgPitch = gunner ? gunner.pitch : (rv.type === VT.HELI ? -0.2 : 0);
+    rv.mgPitch = gunner ? (rv.type === VT.TANK ? Math.max(gunner.pitch, TANK_MG_MIN_PITCH) : gunner.pitch) : (rv.type === VT.HELI ? -0.2 : 0);
     rv.lights = night > 0.4 && (rv.occ & 1);
     writeVehicle(dyn, rv);
     const dist = Math.hypot(rv.x - eye[0], rv.z - eye[2]);
@@ -1510,7 +1515,7 @@ function handleUiKeys() {
   if (input.consume('KeyF') && G.alive && G.pred.veh < 0 && document.activeElement !== chat) G.flashToggle = true;
   if (input.consume('Tab') || input.keys.has('Tab')) { G.scoreHeld = true; hud.showScore(true, G); }
   else if (G.scoreHeld) { G.scoreHeld = false; hud.showScore(false, G); }
-  if (input.consume('Enter') && document.activeElement !== chat) {
+  if (input.consume('Enter') && document.activeElement !== chat && hud.el.deploy.hidden) {   // on the deploy screen Enter deploys (keydown handler below)
     chat.hidden = false; chat.focus(); document.exitPointerLock?.();
   }
   if (input.consume('KeyM') && !G.alive) hud.showDeploy(true);
@@ -1537,6 +1542,13 @@ hud.el.deployBtn.addEventListener('click', () => {
   input.requestLock();
 });
 $('#teamSwitch').addEventListener('click', () => net.sendTeam(1 - G.team));
+// Enter on the deploy screen = Deploy (handled in the key event itself, so it still counts as a gesture for pointer lock)
+addEventListener('keydown', (e) => {
+  if (e.code !== 'Enter' && e.code !== 'NumpadEnter') return;
+  if (!G.inGame || hud.el.deploy.hidden || G.deployRequested || e.target instanceof HTMLInputElement) return;
+  e.preventDefault();
+  hud.el.deployBtn.click();
+});
 
 input.onLockChange = (locked) => { input.enabled = locked || input.isTouch; };
 const pauseEl = $('#pause'), unlockHint = $('#unlockHint');
@@ -1583,4 +1595,4 @@ addEventListener('resize', () => renderer?.resize());
 try { initWorld(1337); G.flags[0].owner = 0; G.flags[1].owner = 0; G.flags[3].owner = 1; G.flags[4].owner = 1; G.flags[2].cap = 0.4; } catch (e) { console.error(e); }
 dynRes.probe(() => { lastFrame = performance.now(); requestAnimationFrame(frame); });
 
-window.BF = { G, net, input, get renderer() { return renderer; }, get map() { return map; }, get fx() { return fx; }, previewDeath(killer = -1) { G.killer = killer; onSelfDeath(); G.deathPreview = 4.5; } };   // previewDeath: play the death cam locally
+window.BF = { G, net, input, hud, get renderer() { return renderer; }, get map() { return map; }, get fx() { return fx; }, previewDeath(killer = -1) { G.killer = killer; onSelfDeath(); G.deathPreview = 4.5; } };   // previewDeath: play the death cam locally

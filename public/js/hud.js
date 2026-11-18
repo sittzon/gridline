@@ -338,7 +338,7 @@ export class Hud {
       ctx.strokeStyle = 'rgba(255,255,255,.25)'; ctx.lineWidth = 1; ctx.beginPath(); corners.forEach((c, i) => (i ? ctx.lineTo(c.x, c.y) : ctx.moveTo(c.x, c.y))); ctx.closePath(); ctx.stroke();
     }
     const pts = this.spawnOptions(g);
-    if (!pts.some((p) => p.id === this.selectedSpawn)) this.selectedSpawn = 255;
+    if (!pts.some((p) => p.id === this.selectedSpawn)) this.selectedSpawn = this.nearestSpawn(g, g.deathPos);
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     // capture zones
     g.map.flags.forEach((f, i) => {
@@ -379,6 +379,12 @@ export class Hud {
     this.set('dinfo', this.el.deployInfo, g.deployRequested ? (t > 0.05 ? `Deploying in ${t.toFixed(1)}s` : 'Deploying…') : t > 0 ? `Respawn available in ${t.toFixed(1)}s` : 'Select a spawn point and deploy');
     this.set('dteam', this.el.teamTag, `${TEAM_NAMES[g.team]}`);
     this.el.teamTag.style.color = TEAM_CSS[g.team];
+  }
+  // spawn point (HQ or a held flag) closest to pos; HQ when there is no position
+  nearestSpawn(g, pos) {
+    let best = 255, bd = Infinity;
+    if (pos) for (const p of this.spawnOptions(g)) { const d = Math.hypot(p.x - pos[0], p.z - pos[1]); if (d < bd) { bd = d; best = p.id; } }
+    return best;
   }
   spawnOptions(g) {
     const pts = [{ id: 255, x: g.map.hqs[g.team].x, z: g.map.hqs[g.team].z }];
