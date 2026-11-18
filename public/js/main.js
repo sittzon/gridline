@@ -238,6 +238,18 @@ function seededRng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F
 // timed fire & smoke plumes: { x, y, z, t0, dur, k } — wrecks, collapsed buildings, a few already burning at round start
 let plumes = [];
 // veh: the wreck it burns in - when the wreck is cleared away (or the vehicle respawns) the fire goes out
+// Burnt hulks that outlive their server wreck: the server frees the vehicle slot when the vehicle respawns at its
+// depot (jeep 20 s, tank 45 s, heli 50 s), but the wreck's fire burns 70-110 s. The client keeps a copy of the hulk
+// where it died, still burning, until its fire and smoke are done. Visual only (no collision once the real one is gone).
+let hulks = [];
+function leaveHulk(rv) {
+  const pl = plumes.find((p) => p.veh === rv.id);
+  if (!pl) return;
+  pl.veh = -1;   // the fire carries on in the hulk
+  if (map.vehicleSpawns.some((sp) => Math.hypot(sp.x - rv.x, sp.z - rv.z) < 7)) return;   // died on its pad: the new one needs the room
+  hulks.push({ v: { ...rv, id: -1, alive: 0, burning: 0, occ: 0, occupied: false, lights: false, rotorSpeed: 0, susp: rv.susp ? { ...rv.susp } : null }, until: pl.t0 + pl.dur + 20 });
+  if (hulks.length > 8) hulks.shift();
+}
 function addPlume(x, y, z, dur, k, veh = -1) { plumes.push({ x, y, z, t0: G.time, dur, k, veh }); if (plumes.length > 24) plumes.shift(); }
 function battleScars() {
   const rnd = seededRng((G.seed || 1) * 7919 + 13), F = map.flags;
@@ -265,7 +277,7 @@ function battleScars() {
   }
   // fires already burning when the round starts, always in something: a burnt-out car, a rubble heap or a ruin;
   // each burns out at its own time
-  plumes = [];
+  plumes = []; hulks = [];
   const fuel = [];
   for (const p of map.props) if (p.t === 'car_wreck' || p.t === 'rubble') fuel.push([p.x, p.y + (p.t === 'car_wreck' ? 0.7 : 0.3), p.z, p.t === 'car_wreck' ? 0.8 : 0.6]);
   for (const b of map.buildings) if (b.cond === 2) fuel.push([(b.x0 + b.x1) / 2, b.y0 + 0.2, (b.z0 + b.z1) / 2, 0.75]);
@@ -1593,7 +1605,7 @@ function frame(now) {
     post: {
       underDepth: underwater ? WATER_LEVEL - eye[1] : 0, fade: camFade, damage: G.damageFx * 0.8, aberration: G.aberr * 0.06 + G.damageFx * 0.02, flash: G.flash, underwater,
       health: G.alive ? G.health / 100 : G.deathCam ? Math.min(1, (G.overhead || 0) * 2.5) : 1, rainLens: outside && pitch > -0.3 ? G.env.rain : 0,
-      suppress: G.alive ? G.suppress : 0, heat: heatU, shocks: shockU,
+      suppress: G.alive ? G.suppress : 0, heat: heatU, shocks: shockU, mini: spectating ? 1 : 0,
     },
   });
   perfOverlay(dt, perfT1 - perfT0, performance.now() - perfT1);
@@ -1746,6 +1758,8 @@ function updateVehiclesRender(renderTick, dt) {
     if (!rv || rv.type !== va.type) { rv = { id, wheel: 0, rotor: 0, rotorSpeed: 0, recoil: 0, spotted: 0, lastSplat: null, steer: 0 }; G.vehicles.set(id, rv); }
     const jump = Math.hypot(vb.x - va.x, vb.z - va.z) > 25 || va.alive !== vb.alive;
     const tt = jump ? (t < 0.5 ? 0 : 1) : t;
+    // respawned in the same snapshot its wreck went: leave the hulk (rv still holds last frame's wreck pose)
+    if (rv.alive === 0 && (tt < 0.5 ? va : vb).alive && rv.x !== undefined) leaveHulk(rv);
     const prevYaw = rv.yaw ?? va.yaw;
     rv.x = lerp(va.x, vb.x, tt); rv.y = lerp(va.y, vb.y, tt); rv.z = lerp(va.z, vb.z, tt);
     rv.yaw = lerpAngle(va.yaw, vb.yaw, tt); rv.turret = lerpAngle(va.turret, vb.turret, tt); rv.gun = lerp(va.gun, vb.gun, tt);
@@ -1779,7 +1793,7 @@ function updateVehiclesRender(renderTick, dt) {
     if (rv.spotted > 0) rv.spotted -= dt;
     rv.occupied = rv.occ !== 0;
   }
-  for (const id of G.vehicles.keys()) if (!seen.has(id)) G.vehicles.delete(id);
+  for (const [id, rv] of G.vehicles) if (!seen.has(id)) { if (!rv.alive) leaveHulk(rv); G.vehicles.delete(id); }   // wreck hidden ahead of the respawn
   // riders' exposure for local hit prediction
   for (const p of G.remote.values()) {
     if (p.veh < 0) { p.exposed = false; continue; }
@@ -1879,6 +1893,13 @@ function writeVehicles(dt, night, lights) {
   benders.fill(0);
   let nb = 0;
   const eye = G.camEye || [0, 0, 0];
+  for (let i = hulks.length - 1; i >= 0; i--) {   // burnt hulks left behind by respawned vehicles
+    const h = hulks[i];
+    if (G.time > h.until) { hulks.splice(i, 1); continue; }
+    h.v.far = Math.hypot(h.v.x - eye[0], h.v.y - eye[1], h.v.z - eye[2]) > 40;
+    const vw = writerFor(h.v.x, h.v.y + 1.5, h.v.z, h.v.type === VT.HELI ? 8 : 4.5);
+    if (vw) writeVehicle(vw, h.v);
+  }
   for (const rv of G.vehicles.values()) {
     const D = VDEF[rv.type];
     // gunner aim for the mounted MG
@@ -2254,17 +2275,17 @@ function spectateCam(dt) {
   const k = 1 - Math.exp(-dt * 3);
   S.fx += (sub.x - S.fx) * k; S.fy += (sub.y - S.fy) * k; S.fz += (sub.z - S.fz) * k;
   S.ang += dt * 0.07 * S.dir;
-  const veh = S.kind === 'v', rad = veh ? 20 : 11, up = veh ? 7 : 3.2, look = veh ? 1.5 : 1.1;
+  const veh = S.kind === 'v', rad = veh ? 38 : 24, up = veh ? 19 : 12, look = veh ? 1.5 : 1.1;   // pulled back and looking down: reads like a model table
   const tgt = [S.fx, S.fy + look, S.fz];
   // swing the orbit until the subject is in plain view (walls, trees and hills in the way)
   let pos = null;
   for (let i = 0; i < 6 && !pos; i++) {
     const a = S.ang + i * 1.05, x = S.fx + Math.sin(a) * rad, z = S.fz + Math.cos(a) * rad;
-    const y = Math.max(S.fy + up, map.heightAt(x, z) + 2);
+    const y = Math.max(S.fy + up, map.heightAt(x, z) + 4.5);   // well clear of the grass on a slope
     const dx = tgt[0] - x, dy = tgt[1] - y, dz = tgt[2] - z, l = Math.hypot(dx, dy, dz);
     if (!map.raycast(x, y, z, dx / l, dy / l, dz / l, l - 1.5)) { pos = [x, y, z]; if (i) S.ang = a; }
   }
-  if (!pos) { const a = S.ang, x = S.fx + Math.sin(a) * rad, z = S.fz + Math.cos(a) * rad; pos = [x, Math.max(S.fy + up * 3, map.heightAt(x, z) + 6), z]; }
+  if (!pos) { const a = S.ang, x = S.fx + Math.sin(a) * rad, z = S.fz + Math.cos(a) * rad; pos = [x, Math.max(S.fy + up * 2, map.heightAt(x, z) + 6), z]; }
   const dx = tgt[0] - pos[0], dz = tgt[2] - pos[2];
   return { pos, yaw: Math.atan2(-dx, -dz), pitch: Math.atan2(tgt[1] - pos[1], Math.hypot(dx, dz)), fov: 0.95 };
 }

@@ -1584,6 +1584,7 @@ uniform float uSuppress;   // 0..1 under fire: tunnel vision, drained colour, so
 uniform vec4 uHeat[6];     // heat shimmer: screen uv.xy, radius (in screen heights), strength
 uniform vec4 uShock[3];    // blast shockwaves: screen uv.xy, ring radius (screen heights), strength
 uniform float uAspect;
+uniform float uMini;       // 0..1 tilt-shift "miniature": sharp band across the middle, blurred top and bottom, toy colours
 out vec4 o;
 vec3 aces(vec3 x){ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
 float h(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * .1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
@@ -1623,6 +1624,18 @@ void main(){
   c.g = texture(uScene, uv).g;
   c.b = texture(uScene, uv + dc * ab).b;
   c = max(c, vec3(0.0));                 // never feed negative colour to the tone curve
+  if (uMini > 0.0) {
+    // shallow depth of field faked in screen space: blur grows away from a band a little below the centre
+    float k = smoothstep(0.07, 0.36, abs(uv.y - 0.55)) * uMini;
+    if (k > 0.002) {
+      vec3 acc = c; float rr = k * 0.024;
+      for (int i = 0; i < 16; i++) {
+        float fi = float(i), a = fi * 2.39996, d = sqrt((fi + 0.5) / 16.0) * rr;
+        acc += max(texture(uScene, uv + vec2(cos(a) / uAspect, sin(a)) * d).rgb, vec3(0.0));
+      }
+      c = acc / 17.0;
+    }
+  }
   c += max(texture(uBloom, uv).rgb, vec3(0.0)) * uBloomStrength;
   c *= uExposure;
   c += vec3(1.0, 0.9, 0.8) * uFlash;
@@ -1647,6 +1660,11 @@ void main(){
   c = c * c * (3.0 - 2.0 * c) * 0.5 + c * 0.5;
   c = c * 0.97 + vec3(0.006, 0.0055, 0.005);                  // slightly lifted blacks
   float lum = dot(c, vec3(0.299, 0.587, 0.114));
+  if (uMini > 0.0) {   // toy-model colours: saturated, punchy, a touch brighter
+    c = max(mix(vec3(lum), c, 1.0 + 1.2 * uMini), 0.0);
+    c = max((c - 0.05 * uMini) / (1.0 - 0.05 * uMini), 0.0);          // deeper blacks: cuts the haze
+    c = mix(c, c * c * (3.0 - 2.0 * c), 0.6 * uMini) * (1.0 + 0.08 * uMini);
+  }
   float lowH = 1.0 - smoothstep(0.15, 0.6, uHealth);
   c = mix(c, vec3(lum), lowH * 0.65);
   float r = length(dc);
