@@ -1001,7 +1001,7 @@ export class Renderer {
       gl.bindFramebuffer(gl.FRAMEBUFFER, b.fbo);
       gl.viewport(0, 0, b.w, b.h);
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, src);
-      P.down.i('uTex', 0).v2('uTexel', 1 / sw, 1 / shh).f('uPrefilter', i === 0 ? 1 : 0).f('uThreshold', (this.hdr ? 1.1 : 0.75) / Math.max(1, E.exposure * 0.9));
+      P.down.i('uTex', 0).v2('uTexel', 1 / sw, 1 / shh).f('uPrefilter', i === 0 ? 1 : 0).f('uThreshold', (this.hdr ? 2.4 : 0.85) / Math.max(0.35, E.exposure)); // only emitters/sky/fire bloom, never lit surfaces
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       src = b.tex; sw = b.w; shh = b.h;
     });

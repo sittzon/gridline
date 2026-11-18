@@ -171,7 +171,7 @@ void main(){
   // scorch
   col = mix(col, vec3(0.045, 0.04, 0.035) * (0.7 + 0.6 * n3), gfx.g * 0.9);
   // weather: wetness + puddles in flat, muddy, low spots
-  float spec = 0.04 + stoneAmt * 0.12, gloss = 16.0 + stoneAmt * 30.0;
+  float spec = 0.04 + stoneAmt * 0.08 * dk, gloss = 16.0 + stoneAmt * 20.0 * dk;
   float porous = max(max(dirtAmt, town), churn);
   wetten(col, spec, gloss, uWet * (0.55 + 0.45 * porous));
   float puddle = smoothstep(0.62, 0.72, vnoise(p * 0.22) * 0.7 + churn * 0.5 + town * 0.2) * smoothstep(0.06, 0.0, slope) * smoothstep(0.35, 0.8, uWet);
@@ -369,7 +369,7 @@ layout(location=5) in vec4 iScale;   // uniform scale, xz scale, fall angle, fal
 uniform mat4 uViewProj;
 uniform float uTime;
 uniform vec4 uWind;
-out vec3 vWorld; out vec3 vNormal; out vec2 vUV; out float vPart; out float vSeed; out float vAO;
+centroid out vec3 vWorld; centroid out vec3 vNormal; centroid out vec2 vUV; out float vPart; out float vSeed; centroid out float vAO;
 void main(){
   vec3 p = aPos * vec3(iScale.y, iScale.x, iScale.y);
   vec3 n = aNormal;
@@ -400,7 +400,7 @@ void main(){
 
 export const TREE_FS = /* glsl */ `
 ${COMMON}
-in vec3 vWorld; in vec3 vNormal; in vec2 vUV; in float vPart; in float vSeed; in float vAO;
+centroid in vec3 vWorld; centroid in vec3 vNormal; centroid in vec2 vUV; in float vPart; in float vSeed; centroid in float vAO;
 uniform vec3 uLeafColor;
 uniform vec3 uLeafColor2;
 out vec4 outColor;
@@ -471,7 +471,8 @@ uniform float uNear;      // 1 = dense near-field layer
 uniform vec4 uFlags[5];
 uniform vec4 uWind;
 uniform vec4 uBenders[4]; // x, z, radius, strength (helicopter downwash, vehicles)
-out vec3 vWorld; out float vH; out float vShade; out float vFlower; out vec3 vN; out vec3 vSide; out float vU; out float vDry;
+// centroid: with MSAA, sub-pixel blades would otherwise extrapolate these far outside the triangle
+centroid out vec3 vWorld; centroid out float vH; out float vShade; out float vFlower; centroid out vec3 vN; out vec3 vSide; centroid out float vU; out float vDry;
 ${NOISE}
 void main(){
   int id = gl_InstanceID;
@@ -516,34 +517,37 @@ void main(){
   vU = aBlade.x;
   vH = t; vShade = r2;
   vDry = hash12(cell + aPos.xz * 97.0);
-  vFlower = uNear < 0.5 && r3 > 0.993 && t > 0.9 ? r1 : -1.0;
+  vFlower = -1.0; // no flower tips: they alias into bright specks at distance
   gl_Position = scale < 0.01 ? vec4(2.0, 2.0, 2.0, 1.0) : uViewProj * vec4(vWorld, 1.0);
 }`;
 
 export const GRASS_FS = /* glsl */ `
 ${COMMON}
-in vec3 vWorld; in float vH; in float vShade; in float vFlower; in vec3 vN; in vec3 vSide; in float vU; in float vDry;
+centroid in vec3 vWorld; centroid in float vH; in float vShade; in float vFlower; centroid in vec3 vN; in vec3 vSide; centroid in float vU; in float vDry;
 out vec4 outColor;
 void main(){
-  vec3 base = mix(vec3(0.05, 0.07, 0.03), vec3(0.17, 0.19, 0.08), vH);
-  base = mix(base, vec3(0.34, 0.3, 0.16), vShade * 0.55 * vH);
-  base = mix(base, vec3(0.38, 0.32, 0.18) * (0.7 + 0.4 * vH), step(0.82, vDry) * 0.85);   // dead, straw-coloured blades
+  float vHc = clamp(vH, 0.0, 1.0), vUc = clamp(vU, -1.0, 1.0);
+  vec3 base = mix(vec3(0.05, 0.07, 0.03), vec3(0.17, 0.19, 0.08), vHc);
+  base = mix(base, vec3(0.34, 0.3, 0.16), vShade * 0.55 * vHc);
+  base = mix(base, vec3(0.38, 0.32, 0.18) * (0.7 + 0.4 * vHc), step(0.82, vDry) * 0.85);   // dead, straw-coloured blades
   base *= 0.8 + 0.4 * vShade;
-  base *= 0.9 + 0.2 * (1.0 - abs(vU)) ;                                                    // lighter midrib
-  if (vFlower >= 0.0) base = vFlower < 0.33 ? vec3(0.85, 0.82, 0.7) : vFlower < 0.66 ? vec3(0.85, 0.7, 0.12) : vec3(0.45, 0.25, 0.65);
+  base *= 0.9 + 0.2 * (1.0 - abs(vUc)) ;                                                    // lighter midrib
   // two-sided, rounded blade normal
-  vec3 n = normalize(gl_FrontFacing ? vN : -vN);
-  n = normalize(n + vSide * vU * 0.55);
+  vec3 n = dot(vN, vN) > 1e-6 ? normalize(gl_FrontFacing ? vN : -vN) : vec3(0.0, 1.0, 0.0);
+  float camD = distance(uCamPos, vWorld);
+  float near = 1.0 - smoothstep(4.0, 18.0, camD);          // view-dependent terms only where blades are several pixels wide
+  n = normalize(n + vSide * vUc * 0.3 * near);
   float sh = shadowAt(vWorld, vec3(0, 1, 0));
   float ndl = max(dot(n, uSunDir), 0.0);
-  vec3 amb = (mix(uAmbGnd, uAmbSky, n.y * 0.5 + 0.5) + uFlashAmb) * (0.35 + 0.65 * vH);
-  vec3 col = base * (amb + uSunColor * (0.25 + 0.6 * ndl) * (0.45 + 0.55 * vH) * sh);
+  vec3 amb = (mix(uAmbGnd, uAmbSky, n.y * 0.5 + 0.5) + uFlashAmb) * (0.35 + 0.65 * vHc);
+  vec3 col = base * (amb + uSunColor * (0.25 + 0.6 * ndl) * (0.45 + 0.55 * vHc) * sh);
   col += pointLights(base, n, vWorld);
   vec3 v = normalize(uCamPos - vWorld);
-  col += uSunColor * pow(max(dot(n, normalize(v + uSunDir)), 0.0), 28.0) * 0.12 * sh * vH;  // waxy sheen
+  col += uSunColor * pow(max(dot(n, normalize(v + uSunDir)), 0.0), 8.0) * 0.04 * sh * vHc * near;  // soft waxy sheen
   col *= 1.0 - uWet * 0.25;
   // light through the blades when backlit
-  col += base * uSunColor * pow(max(dot(-v, uSunDir), 0.0), 6.0) * vH * sh * 0.7;
+  col += min(base * uSunColor * pow(max(dot(-v, uSunDir), 0.0), 6.0) * vHc * sh * 0.5, vec3(0.35));
+  col = min(col, vec3(0.75));   // thin blades flicker in/out of sunlight: never let one spike into bloom
   outColor = vec4(fog(col, vWorld), 1.0);
 }`;
 
@@ -911,6 +915,11 @@ void main(){
   vec3 j = s(vec2(-1, 1)), k = s(vec2(1, 1)), l = s(vec2(-1, -1)), m = s(vec2(1, -1));
   vec3 col = e * 0.125 + (a + c + g + i) * 0.03125 + (b + d + f + h) * 0.0625 + (j + k + l + m) * 0.125;
   if (uPrefilter > 0.5) {
+    // Karis average: weight each 4-tap group by 1/(1+luma) so lone bright pixels can't bloom into blobs
+    #define KW(x) (1.0 / (1.0 + dot(x, vec3(0.2126, 0.7152, 0.0722))))
+    vec3 g0 = (j + k + l + m) * 0.25, g1 = (a + b + d + e) * 0.25, g2 = (b + c + e + f) * 0.25, g3 = (d + e + g + h) * 0.25, g4 = (e + f + h + i) * 0.25;
+    float w0 = KW(g0) * 0.5, w1 = KW(g1) * 0.125, w2 = KW(g2) * 0.125, w3 = KW(g3) * 0.125, w4 = KW(g4) * 0.125;
+    col = (g0 * w0 + g1 * w1 + g2 * w2 + g3 * w3 + g4 * w4) / (w0 + w1 + w2 + w3 + w4);
     // a single NaN/Inf pixel would otherwise smear across every bloom level and black out the frame
     if (any(isnan(col)) || any(isinf(col))) col = vec3(0.0);
     float br = max(col.r, max(col.g, col.b));
@@ -977,7 +986,8 @@ void main(){
   c.r = texture(uScene, uv - dc * ab).r;
   c.g = texture(uScene, uv).g;
   c.b = texture(uScene, uv + dc * ab).b;
-  c += texture(uBloom, uv).rgb * uBloomStrength;
+  c = max(c, vec3(0.0));                 // never feed negative colour to the tone curve
+  c += max(texture(uBloom, uv).rgb, vec3(0.0)) * uBloomStrength;
   c *= uExposure;
   c += vec3(1.0, 0.9, 0.8) * uFlash;
   if (uUnderwater > 0.5) c = mix(c, vec3(0.05, 0.22, 0.26) * uExposure, 0.6);

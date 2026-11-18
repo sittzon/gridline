@@ -206,13 +206,6 @@ function battleAmbience(eye, dt) {
     }
     if (d < 260 && Math.random() < dt * 4) fx.wreckFire(s.x, s.y + 0.3, s.z, 1.2);
   }
-  // drifting ash and dust motes around the player
-  if (Math.random() < dt * 9) {
-    const a = Math.random() * Math.PI * 2, r = 4 + Math.random() * 14;
-    const x = eye[0] + Math.cos(a) * r, z = eye[2] + Math.sin(a) * r, w = renderer.E.wind;
-    fx.spawn({ x, y: eye[1] + (Math.random() - 0.3) * 4, z, vx: w[0] * w[2] * 0.3, vy: -0.15 - Math.random() * 0.2, vz: w[1] * w[2] * 0.3,
-      type: 1, s0: 0.018, s1: 0.014, life: 5 + Math.random() * 4, c0: [0.22, 0.21, 0.19], a: 0.35, drag: 0.1, fadeIn: 0.2 });
-  }
 }
 function resetWorldState() {
   resetMap(map);
