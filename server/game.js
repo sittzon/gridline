@@ -4,9 +4,9 @@ import {
   TICK_RATE, DT, SNAPSHOT_EVERY, MAX_PLAYERS, LAG_COMP_MAX_TICKS, HISTORY_TICKS, START_TICKETS,
   RESPAWN_TIME, ROUND_END_TIME, PLAYER, WEAPONS, GRENADE, PROJ, FLAG, PROTOCOL_VERSION, BTN, BOOM, KW, CLASS, ABILITY, SQUAD_SPAWN, SQUAD_SIZE, SQUAD_NAMES, CALLOUT, SURFACE,
 } from '../shared/constants.js';
-import { createMap, damageBoxesInRadius, damageBox, destroyBox, settleStructures, resetMap, deformCrater, KIND, PLAY_BOUND, impactSurface, TOWER, towerFallDir, toppleTower, landTower } from '../shared/map.js';
+import { createMap, damageBoxesInRadius, damageBox, destroyBox, settleStructures, resetMap, deformCrater, KIND, PLAY_BOUND, impactSurface, TOWER, towerFallDir, toppleTower, landTower, doorAt, doorUsable, setDoor, TOWER_TICKETS } from '../shared/map.js';
 import {
-  createPlayerState, resetLoadout, stepPlayer, shotDirection, shotSeed, rayPlayer, weaponDamage, eyeHeight, playerHeight, stanceOf,
+  createPlayerState, resetLoadout, stepPlayer, shotDirection, shotSeed, rayPlayer, weaponDamage, eyeHeight, playerHeight, stanceOf, inWire, WIRE,
 } from '../shared/sim.js';
 import {
   VT, VW, VDEF, createVehicle, stepVehicle, stepSeat, newVehEvent, seatWorld, seatMuzzle, seatAim, shotSpread,
@@ -281,6 +281,9 @@ export class Game {
     w.u8(this.map.towers.length);
     for (const t of this.map.towers) w.i8(t.dir).u8(t.landed ? 1 : 0);
     w.u8(Math.round(this.botDifficulty * 100)).u8(this.lockBotDifficulty ? 1 : 0);
+    const open = this.map.doors.filter((d) => d.open);
+    w.ensure(2 + open.length * 2); w.u16(open.length);
+    for (const d of open) w.u16(d.id);
     ws.send(w.bytes());
     this.sendRoster(p);
     this.sendSquadMarks(p);
@@ -442,6 +445,12 @@ export class Game {
         }
       } else p.idleTicks = 0;
 
+      // barbed wire cuts whoever pushes through it (more the faster they go); applied in 3 hp bites
+      if (p.alive && p.s.veh < 0 && this.phase === 0 && inWire(p.s, this.map)) {
+        const sp = Math.hypot(p.s.vx, p.s.vz);
+        p.wireCut = (p.wireCut || 0) + WIRE.dps * Math.min(1, 0.25 + sp / 1.75) * DT;
+        if (p.wireCut >= 3) { p.wireCut -= 3; this.damage(p, 3, null, KW.WORLD, false); }
+      } else p.wireCut = 0;
       const running = p.s.sprint && Math.hypot(p.s.vx, p.s.vz) > PLAYER.walk * 1.05;   // no catching your breath at a run
       if (p.alive && !running && p.health < PLAYER.maxHealth && this.tick - p.lastDamageTick > PLAYER.regenDelay * TICK_RATE) {
         p.health = Math.min(PLAYER.maxHealth, p.health + PLAYER.regenRate * DT);
@@ -451,6 +460,7 @@ export class Game {
 
     this.updateVehicles();
     this.updateAbilities();
+    if (this.tick % 6 === 0) this.botDoors();
 
     for (const p of this.players.values()) {
       const h = (this.tick % HISTORY_TICKS) * 6;
@@ -472,7 +482,7 @@ export class Game {
     const s = p.s;
     const edge = synthetic ? 0 : inp.buttons & ~p.prevButtons;
     if (!synthetic) p.prevButtons = inp.buttons;
-    if (s.alive && (edge & BTN.USE)) { if (s.veh >= 0) this.leaveVehicle(p, true); else if (!this.tryRevive(p)) this.tryEnter(p); }
+    if (s.alive && (edge & BTN.USE)) { if (s.veh >= 0) this.leaveVehicle(p, true); else if (!this.tryRevive(p) && !this.tryEnter(p)) this.tryDoor(p); }
     if (s.alive && (edge & BTN.SEAT) && s.veh >= 0) this.switchSeat(p);
 
     if (s.veh >= 0) {
@@ -975,7 +985,17 @@ export class Game {
       t.landTick = this.tick + Math.round(TOWER.fall * TICK_RATE);
       t.by = this.blastOwner ?? -1;
       this.evAll().u8(E.TOPPLE).u8(ti).u8(dir).u8(0);
-      this.log(`[game] mast ${ti} toppling (dir ${dir})`);
+      this.log(`[game] mast ${ti} (team ${t.team}) toppling (dir ${dir})`);
+      // the mast's team loses tickets, the other side gains some (never above the starting count) and whoever
+      // brought it down scores
+      if (this.phase === 0) {
+        const own = t.team, foe = 1 - own;
+        this.tickets[own] = Math.max(0, this.tickets[own] - TOWER_TICKETS.lost);
+        this.tickets[foe] = Math.min(START_TICKETS, this.tickets[foe] + TOWER_TICKETS.gained);
+        const by = this.players.get(t.by);
+        if (by && by.team === foe) by.score += TOWER_TICKETS.score;
+        this.checkRoundEnd();
+      }
     });
   }
 
@@ -1039,6 +1059,38 @@ export class Game {
   }
 
   // medic revive: USE next to a teammate who fell in the last few seconds brings them back where they lay
+  // Doors: USE swings the door the soldier is at and facing (doorAt in map.js picks it, same as the client's prompt).
+  // A door won't shut on anyone standing in its opening.
+  tryDoor(p) {
+    const d = doorAt(this.map, p.s);
+    if (!d) return false;
+    if (d.open) {
+      const b = this.map.boxes[d.boxId];
+      for (const q of this.players.values()) {
+        if (!q.alive || q.s.veh >= 0) continue;
+        const r = PLAYER.radius;
+        if (q.s.x + r > b.min[0] && q.s.x - r < b.max[0] && q.s.z + r > b.min[2] && q.s.z - r < b.max[2] && q.s.y < b.max[1] && q.s.y + PLAYER.height > b.min[1]) return true;
+      }
+    }
+    this.swingDoor(d, !d.open);
+    return true;
+  }
+  swingDoor(d, open) {
+    setDoor(this.map, d, open);
+    this.evAll().u8(E.DOOR).u16(d.id).u8(open ? 1 : 0);
+  }
+  // bots don't use the key: a shut door opens for a bot that walks up to it
+  botDoors() {
+    for (const p of this.players.values()) {
+      if (!p.bot || !p.alive || p.s.veh >= 0) continue;
+      for (const d of this.map.doors) {
+        if (d.open || !this.map.alive[d.boxId]) continue;
+        const cx = d.axis === 'x' ? (d.a0 + d.a1) / 2 : d.c, cz = d.axis === 'x' ? d.c : (d.a0 + d.a1) / 2;
+        if (Math.abs(p.s.x - cx) < 1.3 && Math.abs(p.s.z - cz) < 1.3 && Math.abs(p.s.y - d.y) < 1.5 && doorUsable(this.map, d)) this.swingDoor(d, true);
+      }
+    }
+  }
+
   tryRevive(p) {
     if (p.cls !== CLASS.MEDIC || !p.alive || this.phase !== 0) return false;
     let best = null, bd = ABILITY.reviveRange;

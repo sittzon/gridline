@@ -5,6 +5,17 @@ import { VDEF } from '/shared/vehicles.js';
 
 const $ = (s) => document.querySelector(s);
 export const TEAM_CSS = ['#4aa3ff', '#ff7a2e'];
+// a lattice mast glyph: tapering legs, two cross braces and a dot for the beacon
+function mastIcon(ctx, x, y, h, col) {
+  ctx.save();
+  ctx.strokeStyle = 'rgba(0,0,0,.65)'; ctx.lineWidth = 3.5; ctx.lineJoin = 'round';
+  const path = () => { ctx.beginPath(); ctx.moveTo(x - h * 0.45, y + h * 0.55); ctx.lineTo(x, y - h * 0.65); ctx.lineTo(x + h * 0.45, y + h * 0.55);
+    ctx.moveTo(x - h * 0.3, y + h * 0.15); ctx.lineTo(x + h * 0.3, y + h * 0.15); ctx.moveTo(x - h * 0.16, y - h * 0.22); ctx.lineTo(x + h * 0.16, y - h * 0.22); };
+  path(); ctx.stroke();
+  ctx.strokeStyle = col; ctx.lineWidth = 1.6; path(); ctx.stroke();
+  ctx.fillStyle = col; ctx.beginPath(); ctx.arc(x, y - h * 0.75, h * 0.14, 0, 7); ctx.fill();
+  ctx.restore();
+}
 const SQUAD_COLOR = '#b6db85';
 const markColor = (kind) => kind === CALLOUT.DANGER ? '#ff9271' : SQUAD_COLOR;
 const NEUTRAL = '#d8d8d8';
@@ -434,6 +445,11 @@ export class Hud {
       ctx.fillStyle = ownerCss(g.flags[i].owner);
       ctx.fillText(f.name, S / 2 + rx * k, S / 2 + ry * k);
     });
+    for (const t of g.map.towers || []) {   // radio masts in their team's colour (grey once down)
+      const dx = t.x - g.pos[0], dz = t.z - g.pos[2], c = Math.cos(g.yaw), s = Math.sin(g.yaw);
+      const rx = (dx * c - dz * s) * scale, ry = (dx * s + dz * c) * scale, r = Math.hypot(rx, ry), m = S / 2 - 10, k = r > m ? m / r : 1;
+      mastIcon(ctx, S / 2 + rx * k, S / 2 + ry * k, 6, t.dir >= 0 ? '#777' : TEAM_CSS[t.team]);
+    }
     for (const mark of g.marks.values()) {
       const dx = mark.x - g.pos[0], dz = mark.z - g.pos[2], c = Math.cos(g.yaw), s = Math.sin(g.yaw);
       const k = Math.min(scale, (S / 2 - 9) / (Math.hypot(dx, dz) || 1));
@@ -502,6 +518,14 @@ export class Hud {
         ctx.strokeText(f.title, c.x, c.y + rad + 9); ctx.fillText(f.title, c.x, c.y + rad + 9);
       }
     });
+    for (const t of g.map.towers || []) {
+      const c = P(t.x, t.y, t.z); if (!c) continue;
+      const down = t.dir >= 0, col = down ? '#888' : TEAM_CSS[t.team];
+      mastIcon(ctx, c.x, c.y, 11, col);
+      ctx.font = '700 10px system-ui'; ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,.7)';
+      const label = down ? 'MAST DOWN' : t.team === g.team ? 'OUR MAST · GUARD' : 'ENEMY MAST';
+      ctx.strokeText(label, c.x, c.y + 18); ctx.fillStyle = col; ctx.fillText(label, c.x, c.y + 18);
+    }
     g.map.hqs.forEach((hq, t) => {
       const c = P(hq.x, hq.y, hq.z); if (!c) return;
       ctx.fillStyle = TEAM_CSS[t]; ctx.strokeStyle = 'rgba(0,0,0,.6)'; ctx.lineWidth = 2;

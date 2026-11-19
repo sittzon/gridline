@@ -93,6 +93,22 @@ function fencePush(s, map, h, px, pz) {
   }
 }
 
+// Barbed wire (map.wires: { x, y, z, ux, uz } centre and run direction of a 4 m coil): no collider, but a soldier on
+// foot inside one wades through at WIRE.slow of their speed (and the server cuts them for WIRE.dps while moving).
+// Vehicles roll straight over it.
+export const WIRE = { half: 2.0, thick: 0.46, height: 1.1, slow: 0.35, dps: 12 };
+export function inWire(s, map) {
+  const ws = map.wires;
+  if (!ws) return false;
+  const R = PLAYER.radius * 0.6;
+  for (const w of ws) {
+    const rx = s.x - w.x, rz = s.z - w.z;
+    if (Math.abs(rx) > 3 || Math.abs(rz) > 3 || s.y > w.y + WIRE.height || s.y + 0.5 < w.y) continue;
+    if (Math.abs(rx * w.ux + rz * w.uz) < WIRE.half + R && Math.abs(rx * w.uz - rz * w.ux) < WIRE.thick + R) return true;
+  }
+  return false;
+}
+
 export function stepPlayer(s, inp, map, dt) {
   const ev = { fired: -1, spread: 0, threw: false, reloaded: false, jumped: false, landed: 0 };
   if (!s.alive) return ev;
@@ -125,6 +141,8 @@ export function stepPlayer(s, inp, map, dt) {
   let speed = s.prone ? PLAYER.proneSpeed : s.crouch ? PLAYER.crouchSpeed : s.ads ? PLAYER.adsSpeed : s.sprint ? PLAYER.sprint : PLAYER.walk;
   const inWater = s.y < WATER_LEVEL - 0.35;
   if (inWater) speed *= 0.55;
+  const wired = s.onGround && inWire(s, map);
+  if (wired) speed *= WIRE.slow;
   const sy = Math.sin(s.yaw), cy = Math.cos(s.yaw);
   // forward = (-sy, -cy), right = (cy, -sy)
   let wx = -sy * mz + cy * mx, wz = -cy * mz - sy * mx;
@@ -137,7 +155,7 @@ export function stepPlayer(s, inp, map, dt) {
   if (dl > acc) { ddx *= acc / dl; ddz *= acc / dl; }
   s.vx += ddx; s.vz += ddz;
 
-  if ((b & BTN.JUMP) && s.onGround && !s.crouch && !s.prone) { s.vy = PLAYER.jump * (inWater ? 0.6 : 1); s.onGround = 0; ev.jumped = true; }
+  if ((b & BTN.JUMP) && s.onGround && !s.crouch && !s.prone) { s.vy = PLAYER.jump * (inWater ? 0.6 : wired ? 0.45 : 1); s.onGround = 0; ev.jumped = true; }
   s.vy += PLAYER.gravity * dt;
   if (s.vy < -40) s.vy = -40;
 

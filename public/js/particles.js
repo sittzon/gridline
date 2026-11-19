@@ -4,7 +4,7 @@ import { SURFACE } from '/shared/constants.js';
 import { PART_STRIDE, BOX_STRIDE, MAT } from './renderer.js';
 import { mat4 } from '/shared/math.js';
 
-const P_TYPE = { SMOKE: 0, GLOW: 1, STAR: 2, STREAK: 3 };
+const P_TYPE = { SMOKE: 0, GLOW: 1, STAR: 2, STREAK: 3, FLAKE: 4 };   // FLAKE: a tumbling scrap (leaf, paper, grit) carried by the wind
 const rnd = (a, b) => a + Math.random() * (b - a);
 
 export class Effects {
@@ -378,14 +378,69 @@ export class Effects {
   }
 
   // ---------------- update ----------------
+  // Storm debris: leaves, scraps of paper and grit swept along by the wind (k = 0..1 storm strength). Spawned upwind
+  // of the viewer so it streams across the view; heavy rain adds sheets of spray blowing low over the ground.
+  windDebris(dt, eye, wind, k, rain) {
+    if (k <= 0) return;
+    const ws = wind[2], dx = wind[0], dz = wind[1];
+    let n = k * 55 * dt; this._wdAcc = (this._wdAcc || 0) + n - Math.floor(n); n = Math.floor(n);
+    if (this._wdAcc >= 1) { n++; this._wdAcc -= 1; }
+    for (let i = 0; i < n; i++) {
+      const along = rnd(-28, 16), across = rnd(-20, 20);
+      const x = eye[0] + dx * along - dz * across, z = eye[2] + dz * along + dx * across;
+      const g = this.map.heightAt(x, z);
+      if (g < -0.2) continue;
+      const r = Math.random(), lo = Math.random() < 0.6;
+      const y = Math.max(g, 0) + (lo ? rnd(0.05, 1.5) : rnd(1.5, 9));
+      const v = ws * rnd(0.6, 1.05);
+      let o;
+      if (r < 0.5) {        // leaves: green, olive and dead brown
+        const c = Math.random() < 0.5 ? [rnd(0.16, 0.26), rnd(0.2, 0.28), 0.07] : [rnd(0.32, 0.45), rnd(0.24, 0.3), rnd(0.1, 0.14)];
+        o = { s0: rnd(0.05, 0.09), c0: c, grav: -1.6, life: rnd(4, 7) };
+      } else if (r < 0.57) { // paper and cloth scraps
+        const t = rnd(0.62, 0.8);
+        o = { s0: rnd(0.09, 0.17), c0: [t, t * 0.97, t * 0.88], grav: -1.1, life: rnd(4, 8) };
+      } else {              // grit and twigs: small, dark, quick to fall
+        const t = rnd(0.16, 0.3);
+        o = { s0: rnd(0.025, 0.05), c0: [t, t * 0.85, t * 0.65], grav: -4, life: rnd(2, 4) };
+      }
+      this.spawn({ x, y, z, vx: dx * v, vy: rnd(-0.5, 1.5), vz: dz * v, type: P_TYPE.FLAKE, a: 1, rv: rnd(-14, 14), ...o, s1: o.s0 });
+    }
+    if (rain > 0.3 && Math.random() < k * rain * dt * 5) {   // wind-driven spray sheets
+      const along = rnd(-35, -10), across = rnd(-20, 20);
+      const x = eye[0] + dx * along - dz * across, z = eye[2] + dz * along + dx * across;
+      const g = Math.max(this.map.heightAt(x, z), 0);
+      this.spawn({ x, y: g + rnd(0.5, 2.5), z, vx: dx * ws * 1.05, vy: 0.2, vz: dz * ws * 1.05, type: P_TYPE.SMOKE, s0: rnd(2, 3.5), s1: rnd(7, 11), life: rnd(2.5, 3.5),
+        c0: [0.62, 0.65, 0.68], a: 0.07 * rain, fadeIn: 0.35 });
+    }
+  }
+
   update(dt, wind = null) {
     const map = this.map;
     const wx = wind ? wind[0] * wind[2] : 0, wz = wind ? wind[1] * wind[2] : 0;
-    const wk = 1 - Math.exp(-dt * 0.6);
+    const wk = 1 - Math.exp(-dt * 0.6), fk = 1 - Math.exp(-dt * 2.2);
+    const T = (this.t = (this.t || 0) + dt), ws = wind ? wind[2] : 0;
     for (let i = this.p.length - 1; i >= 0; i--) {
       const q = this.p[i];
       q.life += dt;
       if (q.life >= q.max) { this.p.splice(i, 1); this.free.push(q); continue; }
+      if (q.type === P_TYPE.FLAKE) {
+        // carried by a gusty, swirling wind; settles, skids along the ground and gets picked up again
+        const ph = q.seed * 6.283;
+        const gust = 0.75 + 0.35 * Math.sin(T * 0.9 + q.x * 0.05 + ph) * Math.sin(T * 0.37 + q.z * 0.04);
+        const tx = wx * gust + Math.sin(q.z * 0.35 + T * 1.7 + ph) * ws * 0.28;
+        const tz = wz * gust + Math.cos(q.x * 0.31 - T * 1.3 + ph) * ws * 0.28;
+        const ty = Math.sin(q.x * 0.2 + q.z * 0.23 + T * 2.1 + ph) * ws * 0.14;
+        q.vx += (tx - q.vx) * fk; q.vz += (tz - q.vz) * fk; q.vy += (ty - q.vy) * fk * 0.5 + q.grav * dt;
+        q.x += q.vx * dt; q.y += q.vy * dt; q.z += q.vz * dt;
+        q.rot += q.rv * dt;
+        const g = Math.max(map.heightAt(q.x, q.z), 0) + 0.02;
+        if (q.y < g) {
+          q.y = g; q.vy = Math.abs(q.vy) * 0.15; q.vx *= 0.9; q.vz *= 0.9; q.rv *= 0.9;
+          if (Math.random() < dt * ws * 0.12) { q.vy = rnd(1.5, 4.5); q.rv = rnd(-16, 16); }
+        }
+        continue;
+      }
       const dr = Math.exp(-q.drag * dt);
       q.vx *= dr; q.vy *= dr; q.vz *= dr;
       if (q.type === P_TYPE.SMOKE && !q.add) { q.vx += (wx - q.vx) * wk * 0.7; q.vz += (wz - q.vz) * wk * 0.7; }
@@ -450,7 +505,8 @@ export class Effects {
       D[o + 3] = q.s0 + (q.s1 - q.s0) * (q.type === P_TYPE.SMOKE ? 1 - (1 - t) * (1 - t) : t);
       D[o + 4] = q.c0[0] + (q.c1[0] - q.c0[0]) * t; D[o + 5] = q.c0[1] + (q.c1[1] - q.c0[1]) * t; D[o + 6] = q.c0[2] + (q.c1[2] - q.c0[2]) * t;
       let a = q.a0 * (1 - t);
-      if (q.type === P_TYPE.SMOKE) a = q.a0 * Math.min(1, t / Math.max(0.02, q.fadeIn || 0.08)) * (1 - t) * (1 - t * 0.3);
+      if (q.type === P_TYPE.FLAKE) a = q.a0 * Math.min(1, (1 - t) * 5, t * 12);
+      else if (q.type === P_TYPE.SMOKE) a = q.a0 * Math.min(1, t / Math.max(0.02, q.fadeIn || 0.08)) * (1 - t) * (1 - t * 0.3);
       D[o + 7] = a;
       D[o + 8] = q.vx; D[o + 9] = q.vy; D[o + 10] = q.vz; D[o + 11] = q.stretch;
       D[o + 12] = q.type; D[o + 13] = q.rot; D[o + 14] = q.seed; D[o + 15] = q.add;

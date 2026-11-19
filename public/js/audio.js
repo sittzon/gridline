@@ -213,6 +213,20 @@ export class Audio {
     else if (kind === 4) this._noise(c.out, c.when, 0.25, { type: 'lowpass', freq: 1500, gain: 0.5, decay: 0.25 });
     else this._noise(c.out, c.when, 0.07, { type: 'lowpass', freq: 900, gain: 0.6, decay: 0.07 });
   }
+  // a door: latch click, a short hinge creak, and on shutting a wooden thud into the frame
+  door(pos, open) {
+    const c = this._chain(pos, 0.5, 45);
+    if (!c) return;
+    this._metal(c.out, c.when, [2400, 3700], 0.035, 0.35);                                                   // latch
+    const f = 520 + Math.random() * 160, t = c.when + (open ? 0.03 : 0);
+    this._noise(c.out, t, 0.32, { freq: f, q: 9, gain: 0.5, attack: 0.04, decay: 0.32, sweepTo: f * (open ? 1.35 : 0.8) });   // creak
+    if (!open) {
+      const th = c.when + 0.34;
+      this._noise(c.out, th, 0.12, { type: 'lowpass', freq: 900, sweepTo: 250, gain: 1.4 });
+      this._tone(c.out, th, 0.09, 140, 90, 0.5, 'triangle');
+      this._metal(c.out, th + 0.005, [1900, 2850], 0.05, 0.3);
+    }
+  }
   crumble(pos) {
     const c = this._chain(pos, 1.0, 250);
     if (!c) return;

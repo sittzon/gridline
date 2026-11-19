@@ -559,7 +559,7 @@ test('driving through a fence smashes it and slows the vehicle; bullets pass, so
 
 test('radio mast: two fundaments lost to explosives topple it; it lands as fixed cover and resets with the round', async () => {
   const { BOOM, KW, TICK_RATE } = await import('../shared/constants.js');
-  const { TOWER, damageBox } = await import('../shared/map.js');
+  const { TOWER, TOWER_TICKETS, damageBox } = await import('../shared/map.js');
   const g = new Game({ level: 'kiln-crossing', bots: 0, log: () => {} });
   const t = g.map.towers[0];
   assert.ok(t, 'Kiln Crossing has its mast');
@@ -567,10 +567,16 @@ test('radio mast: two fundaments lost to explosives topple it; it lands as fixed
   const foot = (k) => g.map.boxes[t.feet[k]];
   assert.equal(damageBox(g.map, t.feet[0], 1e6).length, 0, 'bullets and blows do nothing to a fundament');
   const rocket = (k) => { const b = foot(k); g.explode((b.min[0] + b.max[0]) / 2, b.max[1] - 0.3, (b.min[2] + b.max[2]) / 2, BOOM.ROCKET, 6.5, 120, 260, 4.2, -1, KW.LAUNCHER, [3.2, 0.8], 280); };
+  assert.ok(t.team === 0 || t.team === 1, 'the mast belongs to a team');
+  const own = t.team, foe = 1 - own;
+  g.tickets[foe] = 200;
+  const before = [...g.tickets];
   rocket(0);
   assert.equal(t.dir, -1, 'one fundament down: still standing');
   rocket(3);
   assert.ok(t.dir >= 0, 'two fundaments down: it falls');
+  assert.equal(g.tickets[own], before[own] - TOWER_TICKETS.lost, 'its team loses tickets');
+  assert.equal(g.tickets[foe], before[foe] + TOWER_TICKETS.gained, 'the other team gains');
   assert.ok(t.parts.every((id) => !g.map.alive[id]) && !t.landed);
   for (let i = 0; i < TOWER.fall * TICK_RATE + 2; i++) g.update();
   assert.ok(t.landed && t.fallen[t.dir].every((id) => g.map.alive[id]), 'landed: the fallen mast collides');
@@ -636,4 +642,80 @@ test('delta snapshots rebuild exactly and cut snapshot bandwidth', async () => {
   const before = full;
   for (let i = 0; i < 3; i++) g.update();
   assert.ok(full > before, 'full snapshot after confirming tick 0');
+});
+
+test('barbed wire: soldiers wade through slowly and get cut; vehicles roll over it', async () => {
+  const { createPlayerState, stepPlayer, inWire, WIRE } = await import('../shared/sim.js');
+  const { createVehicle, stepVehicle, VT } = await import('../shared/vehicles.js');
+  const m = createMap(1337);
+  assert.ok(m.wires.length >= m.flags.length * 3, `wire around every flag (${m.wires.length} coils)`);
+  const flatAt = (w) => [3, -3].every((k) => Math.abs(m.heightAt(w.x + w.uz * k, w.z - w.ux * k) - w.y) < 0.25);
+  const w = m.wires.find(flatAt);
+  assert.ok(w, 'a coil on level ground');
+  const nx = w.uz, nz = -w.ux;   // across the coil
+  // walk straight across from 3 m out: slowed inside, but through
+  const s = createPlayerState(); s.alive = 1; s.x = w.x + nx * 3; s.z = w.z + nz * 3; s.y = m.heightAt(s.x, s.z); s.onGround = 1;
+  const yaw = Math.atan2(nx, nz);
+  let inside = 0, vIn = 0, vOut = 0;
+  for (let i = 0; i < 240; i++) {
+    stepPlayer(s, { buttons: 0, mx: 0, mz: 1, yaw, pitch: 0, weapon: 0 }, m, 1 / 60);
+    const v = Math.hypot(s.vx, s.vz);
+    if (inWire(s, m)) { inside++; if (inside > 10) vIn = Math.max(vIn, v); } else if (i < 20) vOut = Math.max(vOut, v);
+  }
+  assert.ok(inside > 20, 'spent a while in the wire');
+  assert.ok(vIn < vOut * WIRE.slow + 0.3, `slowed in the wire (${vIn.toFixed(2)} vs ${vOut.toFixed(2)} m/s)`);
+  assert.ok((s.x - w.x) * nx + (s.z - w.z) * nz < -1, 'and out the other side');
+  // the server cuts a soldier standing in it
+  const g = new Game({ seed: 1337, bots: 0, log: () => {} });
+  const p = g.addPlayer('p', 'tok'); g.spawn(p, 255);
+  const gw = g.map.wires.find((q) => q.x === w.x && q.z === w.z);
+  p.s.x = gw.x; p.s.z = gw.z; p.s.y = g.map.heightAt(gw.x, gw.z); p.s.onGround = 1;
+  const hp = p.health;
+  for (let i = 0; i < 150; i++) { p.s.x = gw.x; p.s.z = gw.z; g.update(); }
+  assert.ok(p.health < hp - 2 && p.alive, `cut, not killed (${hp} -> ${p.health})`);
+  // a jeep has no collider to hit
+  const v = createVehicle(0, VT.JEEP, 0, w.x + nx * 8, m.heightAt(w.x + nx * 8, w.z + nz * 8) + 0.5, w.z + nz * 8, Math.atan2(nx, nz));
+  for (let i = 0; i < 120; i++) stepVehicle(v, { buttons: 0, mx: 0, mz: 1, yaw: 0, pitch: 0 }, m, 1 / 60, { wet: 0 });
+  assert.ok((v.x - w.x) * nx + (v.z - w.z) * nz < -2, 'the jeep drives over the wire');
+});
+
+test('doors: shut ones block, USE swings them, bots open them, ruins have none', async () => {
+  const { BTN } = await import('../shared/constants.js');
+  const { doorAt } = await import('../shared/map.js');
+  const g = new Game({ seed: 1337, bots: 0, log: () => {} });
+  const m = g.map;
+  assert.ok(m.doors.length > 4, `houses have doors (${m.doors.length})`);
+  assert.ok(m.doors.every((d) => (m.buildings[d.building].cond ?? 1) !== 2), 'no doors on ruins');
+  const d = m.doors.find((q) => !q.open);
+  const p = g.addPlayer('p', 'tok'); g.spawn(p, 255);
+  // stand outside the door, facing it
+  const mid = (d.a0 + d.a1) / 2, ox = d.axis === 'x' ? 0 : -d.inward, oz = d.axis === 'x' ? -d.inward : 0;
+  const cx = d.axis === 'x' ? mid : d.c, cz = d.axis === 'x' ? d.c : mid;
+  const place = () => { p.s.x = cx + ox * 1.2; p.s.z = cz + oz * 1.2; p.s.y = d.y; p.s.vx = p.s.vz = 0; p.s.onGround = 1; };
+  const yaw = Math.atan2(ox, oz);   // forward = -(ox, oz): toward the door
+  place(); p.s.yaw = yaw;
+  assert.equal(doorAt(m, p.s), d, 'the door in front is the one USE works');
+  let seq = 0;
+  const walk = (ticks, buttons = 0) => { for (let i = 0; i < ticks; i++) { p.inputs.push({ seq: ++seq, buttons, mx: 0, mz: 1, yaw, pitch: 0, weapon: 0, renderTick: g.tick }); g.update(); } };
+  const inside = () => (p.s.x - cx) * -ox + (p.s.z - cz) * -oz;   // > 0: past the door, into the house
+  walk(90);
+  assert.ok(inside() < 0, 'a shut door stops you');
+  place();
+  p.inputs.push({ seq: ++seq, buttons: BTN.USE, mx: 0, mz: 0, yaw, pitch: 0, weapon: 0, renderTick: g.tick }); g.update();
+  assert.ok(d.open && !m.alive[d.boxId], 'USE opens it');
+  walk(90);
+  assert.ok(inside() > 0.5, 'and you walk through');
+  // can't shut it on someone standing in the doorway
+  p.s.x = cx; p.s.z = cz; p.s.yaw = yaw;
+  g.tryDoor(p);
+  assert.ok(d.open, 'stays open while someone is in the way');
+  place(); p.s.yaw = yaw; g.tryDoor(p);
+  assert.ok(!d.open && m.alive[d.boxId], 'shuts once clear');
+  // a bot walking up to it opens it
+  const bot = g.addPlayer('bot', null, true); g.spawn(bot, 255);
+  bot.s.x = cx + ox * 0.9; bot.s.z = cz + oz * 0.9; bot.s.y = d.y;
+  g.botDoors();
+  assert.ok(d.open, 'bots get doors opened for them');
+  g.restartRound();
+  assert.ok(m.doors.every((q) => !q.open), 'a new round starts with every door shut');
 });

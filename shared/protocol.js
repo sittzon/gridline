@@ -3,7 +3,7 @@ export const C = { HELLO: 1, INPUT: 2, PING: 3, SPAWN: 4, CHAT: 6, TEAM: 7, BOTS
 export const S = { WELCOME: 1, SNAPSHOT: 2, EVENTS: 3, PONG: 4, ROSTER: 5, KICK: 6, CALLOUT: 7, DELTA: 8 };
 export const E = {
   SHOT: 1, KILL: 2, HIT: 3, DAMAGE: 4, EXPLODE: 5, DESTROY: 6, FLAG: 7, ROUND: 8, CHAT: 10, THROW: 12, RESET: 13,
-  VFIRE: 14, VDESTROY: 15, LIGHTNING: 16, VHIT: 17, BOTSKILL: 18, REVIVE: 19, TOPPLE: 20, // DESTROY ids: bit 15 = fell (lost support)
+  VFIRE: 14, VDESTROY: 15, LIGHTNING: 16, VHIT: 17, BOTSKILL: 18, REVIVE: 19, TOPPLE: 20, DOOR: 21, // DESTROY ids: bit 15 = fell (lost support); DOOR: u16 door, u8 open
 };
 export const HIT = { NONE: 0, TERRAIN: 1, BOX: 2, PLAYER: 3, WATER: 4 };
 export const POS_Q = 64; // position quantization (1/64 m)
@@ -117,7 +117,8 @@ export function readWelcome(r) {
   const destroyed = Array.from({ length: r.u16() }, () => r.u16());
   const towers = Array.from({ length: r.u8() }, () => ({ dir: r.i8(), landed: r.u8() === 1 }));
   const botSkill = r.u8() / 100, botSkillLocked = r.u8() === 1;
-  return { id, token, seed, level, round, tick, team, lastSeq, env, craters, destroyed, towers, botSkill, botSkillLocked };
+  const openDoors = Array.from({ length: r.u16() }, () => r.u16());
+  return { id, token, seed, level, round, tick, team, lastSeq, env, craters, destroyed, towers, botSkill, botSkillLocked, openDoors };
 }
 
 export function readRosterEntry(r) {

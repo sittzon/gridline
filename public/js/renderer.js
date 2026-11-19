@@ -69,9 +69,9 @@ export function renderSize(cw, ch, scale, cls = deviceClass()) {
 }
 
 export const QUALITY = {
-  low: { scale: 0.7, msaa: 0, shadow: 1024, shadowEvery: 2, bags: 0, grass: 0, grassNear: 0, maxDpr: 1, bloomLevels: 4, rain: 1500, treeDist: 220, bushDist: 60, lodDist: 30 },
-  medium: { scale: 0.85, msaa: 2, shadow: 2048, grass: 120, grassNear: 80, maxDpr: 1.5, bloomLevels: 5, rain: 3000, treeDist: 320, bushDist: 100, lodDist: 45 },
-  high: { scale: 1.0, msaa: 4, shadow: 2048, grass: 190, grassNear: 120, maxDpr: 2, bloomLevels: 6, rain: 6000, treeDist: 420, bushDist: 150, lodDist: 65 },
+  low: { scale: 0.7, msaa: 0, shadow: 1024, shadowEvery: 2, bags: 0, grass: 0, grassNear: 0, maxDpr: 1, bloomLevels: 4, rays: 20, rain: 1500, treeDist: 220, bushDist: 60, lodDist: 30 },
+  medium: { scale: 0.85, msaa: 2, shadow: 2048, grass: 120, grassNear: 80, maxDpr: 1.5, bloomLevels: 5, rays: 32, rain: 3000, treeDist: 320, bushDist: 100, lodDist: 45 },
+  high: { scale: 1.0, msaa: 4, shadow: 2048, grass: 190, grassNear: 120, maxDpr: 2, bloomLevels: 6, rays: 44, rain: 6000, treeDist: 420, bushDist: 150, lodDist: 65 },
 };
 
 function compile(gl, type, src) {
@@ -422,7 +422,6 @@ export class Renderer {
       [[0.17, 0.2, 0.08], [0.32, 0.3, 0.13]],   // birch
       [[0.1, 0.13, 0.06], [0.2, 0.21, 0.1]],    // bush
     ];
-    this.teamCols = new Float32Array([0.8, 0.8, 0.8, 0.25, 0.6, 1.0, 1.0, 0.45, 0.15]);
     this.view = mat4.create(); this.proj = mat4.create(); this.viewProj = mat4.create(); this.invViewProj = mat4.create();
     this.lightView = mat4.create(); this.lightProj = mat4.create(); this.lightVP = mat4.create(); this.shadowMat = mat4.create();
     this.vmProj = mat4.create(); this.vmViewProj = mat4.create();
@@ -452,6 +451,7 @@ export class Renderer {
       down: new Program(gl, SH.FS_TRI_VS, SH.DOWN_FS),
       up: new Program(gl, SH.FS_TRI_VS, SH.UP_FS),
       comp: new Program(gl, SH.FS_TRI_VS, SH.COMPOSITE_FS),
+      rays: new Program(gl, SH.FS_TRI_VS, SH.RAYS_FS),
       flag: new Program(gl, SH.FLAG_VS, SH.FLAG_FS),
       flagD: new Program(gl, SH.FLAG_VS, SH.FLAG_FS, SHADOW),
     };
@@ -561,7 +561,19 @@ export class Renderer {
     this.qualityName = QUALITY[name] ? name : 'high';
     this.q = { ...QUALITY[this.qualityName] };
     this.dynScale = 1;
+    this.nightShadow = false; this.viewPreset = null;
     this.createShadowMap(this.q.shadow);
+    this.resize(true);
+  }
+  // The deploy screen's overview of the battlefield is drawn one preset lighter (high -> medium, otherwise low): from
+  // that height grass, MSAA and full resolution cost a lot and show little. Sandbag style stays the player's
+  // (switching it would mean rebuilding the static world).
+  usePresetFor(overview) {
+    const view = overview ? (this.qualityName === 'high' ? 'medium' : 'low') : null;
+    if (view === this.viewPreset) return;
+    this.viewPreset = view;
+    this.q = { ...QUALITY[view || this.qualityName], bags: QUALITY[this.qualityName].bags };
+    this.createShadowMap(this.nightShadow ? Math.max(512, this.q.shadow >> 1) : this.q.shadow);
     this.resize(true);
   }
 
@@ -622,7 +634,8 @@ export class Renderer {
     };
     this.shapeBufs = shapeBufs;
     this.makeBoxSet = mkBoxVAO;
-    this.staticBoxes = mkBoxVAO(map.boxes.length + 512);
+    this.staticBoxes = mkBoxVAO(map.boxes.length + 512);       // every static box (the cached shadow map)
+    this.staticBoxesView = mkBoxVAO(map.boxes.length + 512);   // the ones in 32 m cells the view frustum sees (main pass)
     this.dynShapes = shapeBufs.map((_, k) => mkBoxVAO(k === 0 ? 8000 : 4000, k));
     this.dynShadowShapes = shapeBufs.map((_, k) => mkBoxVAO(k === 0 ? 2000 : 1000, k));
     this.vmShapes = shapeBufs.map((_, k) => mkBoxVAO(k === 0 ? 256 : 160, k));
@@ -672,8 +685,8 @@ export class Renderer {
     buf(new Float32Array(wv)); attr(0, 3, 12, 0);
     gl.bindVertexArray(null);
 
-    // flag cloth: 28 x 14 grid of (u, v)
-    { const NU = 28, NV = 14, fv = [];
+    // flag cloth: 44 x 22 grid of (u, v)
+    { const NU = 44, NV = 22, fv = [];
       for (let j = 0; j < NV; j++) for (let i = 0; i < NU; i++) {
         const u0 = i / NU, u1 = (i + 1) / NU, v0 = j / NV, v1 = (j + 1) / NV;
         fv.push(u0, v0, u0, v1, u1, v0, u1, v0, u0, v1, u1, v1);
@@ -1003,7 +1016,7 @@ export class Renderer {
     let ng = 0;
     for (const b of map.boxes) {
       if (b.kind === KIND.GLASS) { if (visible[b.id] && ng < this.glassSet.capacity) { mat4.compose(m, (b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2, 0, 0, 0, b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]); glass.set(m, ng * BOX_STRIDE); glass.set([0.55, 0.62, 0.6, MAT.WINDOW], ng * BOX_STRIDE + 16); ng++; } continue; }
-      if (b.ghost || b.stair || b.kind === KIND.TRUNK || (b.kind === KIND.POLE && !b.prop) || (b.prop && this.propSets[b.prop]) || b.kind === KIND.BRIDGE || !visible[b.id]) continue;   // trees, lamps, poles, props, bridges (decks, rails, trestle piers): drawn elsewhere
+      if (b.ghost || b.stair || b.kind === KIND.DOOR || b.kind === KIND.TRUNK || (b.kind === KIND.POLE && !b.prop) || (b.prop && this.propSets[b.prop]) || b.kind === KIND.BRIDGE || !visible[b.id]) continue;   // trees, lamps, poles, props, bridges (decks, rails, trestle piers): drawn elsewhere
       if (b.kind === KIND.SANDBAG && this.q.bags !== 0) { nb = this.writeBags(b, bags, nb, m); continue; }   // low preset: plain boxes
       const sx = b.max[0] - b.min[0], sy = b.max[1] - b.min[1], sz = b.max[2] - b.min[2];
       mat4.compose(m, (b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2, 0, 0, 0, sx, sy, sz);
@@ -1029,7 +1042,27 @@ export class Renderer {
       n++;
     }
     this.reserveInstances(this.staticBoxes, n + extra.length);
+    this.reserveInstances(this.staticBoxesView, n + extra.length);
     for (const e of extra) { data.set(e, n * BOX_STRIDE); n++; }
+    // sort into 32 m cells so the frustum test (cullStatic) is per cell and each visible cell is one contiguous copy
+    { const CELL = 32, S = BOX_STRIDE, key = new Int32Array(n), order = new Uint32Array(n);
+      for (let i = 0; i < n; i++) { order[i] = i; key[i] = Math.floor(data[i * S + 14] / CELL) * 4096 + Math.floor(data[i * S + 12] / CELL); }
+      order.sort((a, b) => key[a] - key[b]);
+      const sorted = new Float32Array(n * S), chunks = [];
+      let c = null;
+      for (let j = 0; j < n; j++) {
+        const i = order[j], o = i * S;
+        sorted.set(data.subarray(o, o + S), j * S);
+        const x = data[o + 12], y = data[o + 13], z = data[o + 14];
+        const r = 0.5 * Math.hypot(Math.hypot(data[o], data[o + 1], data[o + 2]), Math.hypot(data[o + 4], data[o + 5], data[o + 6]), Math.hypot(data[o + 8], data[o + 9], data[o + 10]));
+        if (!c || c.key !== key[i]) { c = { key: key[i], off: j, n: 0, min: [x - r, y - r, z - r], max: [x + r, y + r, z + r] }; chunks.push(c); }
+        c.n++;
+        c.min[0] = Math.min(c.min[0], x - r); c.min[1] = Math.min(c.min[1], y - r); c.min[2] = Math.min(c.min[2], z - r);
+        c.max[0] = Math.max(c.max[0], x + r); c.max[1] = Math.max(c.max[1], y + r); c.max[2] = Math.max(c.max[2], z + r);
+      }
+      for (const k of chunks) { k.c = [(k.min[0] + k.max[0]) / 2, (k.min[1] + k.max[1]) / 2, (k.min[2] + k.max[2]) / 2]; k.r = Math.hypot(k.max[0] - k.min[0], k.max[1] - k.min[1], k.max[2] - k.min[2]) / 2; }
+      this.staticSorted = sorted; this.staticChunks = chunks; this.staticView = new Float32Array(n * S);
+      data.set(sorted.subarray(0, n * S)); }
     const gl = this.gl;
     this.bagCount = nb; this.staticDirtyCull = true;   // uploaded per frame by cullStatic
     this.uploadInstances(this.staticBagsAll, bags, nb); this.shadowStaticDirty = true;
@@ -1100,6 +1133,17 @@ export class Renderer {
     }
     this.uploadInstances(this.staticBags, hi, nh);
     this.uploadInstances(this.staticBagsLo, lo, nl);
+    if (this.staticChunks) {   // buildings and other static boxes: whole 32 m cells, runs of visible cells copied at once
+      const src2 = this.staticSorted, dst = this.staticView;
+      let k = 0, run = -1, end = 0;
+      const flush = () => { if (run >= 0) { dst.set(src2.subarray(run * S, end * S), k * S); k += end - run; run = -1; } };
+      for (const c of this.staticChunks) {
+        if (!this.sphereVisible(c.c[0], c.c[1], c.c[2], c.r)) { flush(); continue; }
+        if (run >= 0 && c.off === end) end = c.off + c.n; else { flush(); run = c.off; end = c.off + c.n; }
+      }
+      flush();
+      this.uploadInstances(this.staticBoxesView, dst, k);
+    }
     for (const [name, set] of Object.entries(this.propSets)) {
       const maxD = PROP_DIST[name] || 220, r0 = (this.meshRadius[name] || 1) * 1.05;
       const out = set.cull || (set.cull = new Float32Array(set.data.length));
@@ -1238,6 +1282,7 @@ export class Renderer {
     for (const k of ['msColor', 'msDepth', 'depthRb']) if (this[k]) { gl.deleteRenderbuffer(this[k]); this[k] = null; }
     for (const k of ['sceneFbo', 'msFbo']) if (this[k]) { gl.deleteFramebuffer(this[k]); this[k] = null; }
     if (this.bloom) for (const b of this.bloom) { gl.deleteTexture(b.tex); gl.deleteFramebuffer(b.fbo); }
+    if (this.rays) { gl.deleteTexture(this.rays.tex); gl.deleteFramebuffer(this.rays.fbo); this.rays = null; }
 
     this.sceneTex = this.colorTex(w, h);
     this.sceneFbo = gl.createFramebuffer();
@@ -1280,6 +1325,12 @@ export class Renderer {
       this.bloom.push({ tex, fbo, w: bw, h: bh });
       bw >>= 1; bh >>= 1;
     }
+    {   // light shafts at a quarter of the render resolution per side
+      const rw = Math.max(4, w >> 2), rh = Math.max(4, h >> 2), tex = this.colorTex(rw, rh), fbo = gl.createFramebuffer();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+      this.rays = { tex, fbo, w: rw, h: rh };
+    }
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
 
@@ -1316,14 +1367,16 @@ export class Renderer {
   }
   drawShapes(p, list) { for (const t of list) this.drawBoxes(p, t); }
   drawShapesLow(p, list, low) { for (let k = 0; k < list.length; k++) { const l = low[k]; if (l) { l.count = list[k].count; this.drawBoxes(p, l); } else this.drawBoxes(p, list[k]); } }
-  // f.cloths: [{ x, y, z (top of flag at pole), dir: [x, z], wind, col, emblem, phase }]
+  // f.cloths: [{ x, y, z (top of flag at pole), dir: [x, z], wind, col, emblem, letter, pulse, phase }]
   drawFlagCloths(p, cloths) {
     if (!cloths || !cloths.length) return;
     const gl = this.gl;
     gl.bindVertexArray(this.flagCloth.vao);
-    p.v2('uSize', 1.9, 1.15).f('uTime', this.time);
+    p.f('uTime', this.time);
     for (const c of cloths) {
-      p.v3('uAnchor', [c.x, c.y, c.z]).v2('uDir', c.dir[0], c.dir[1]).f('uFlagWind', c.wind).f('uPhase', c.phase).v3('uFlagCol', c.col).i('uEmblem', c.emblem);
+      const sz = c.size || [2.6, 1.6];
+      p.v2('uSize', sz[0], sz[1]).v3('uAnchor', [c.x, c.y, c.z]).v2('uDir', c.dir[0], c.dir[1]).f('uFlagWind', c.wind).f('uPhase', c.phase).v3('uFlagCol', c.col).i('uEmblem', c.emblem)
+        .i('uLetter', c.letter ?? -1).f('uPulse', c.pulse || 0);
       gl.drawArrays(gl.TRIANGLES, 0, this.flagCloth.count);
       this.stats.draws++;
     }
@@ -1445,6 +1498,7 @@ export class Renderer {
 
   render(f) {
     const gl = this.gl, P = this.programs;
+    this.usePresetFor((f.overhead || 0) > 0.98);
     this.resize();
     this.time = f.time;
     this.under = f.post && f.post.underwater ? 1 : 0;
@@ -1481,9 +1535,16 @@ export class Renderer {
       }
     }
 
-    // shadow camera (presets with shadowEvery 2 re-render the shadow map every other frame and reuse it between)
+    // At night only the moon casts shadows, dim and soft: half the shadow-map resolution, re-rendered every other
+    // frame. Switches with some hysteresis so dusk doesn't flip it back and forth.
+    const nightMode = this.nightShadow ? E.night > 0.7 : E.night > 0.9;
+    if (nightMode !== !!this.nightShadow) {
+      this.nightShadow = nightMode;
+      this.createShadowMap(nightMode ? Math.max(512, this.q.shadow >> 1) : this.q.shadow);
+    }
+    // shadow camera (presets with shadowEvery 2, and night, re-render the shadow map every other frame and reuse it between)
     this.frameNo = (this.frameNo || 0) + 1;
-    const doShadow = (this.q.shadowEvery || 1) < 2 || this.frameNo % 2 === 0 || !this.shadowC;
+    const doShadow = (this.nightShadow ? 2 : this.q.shadowEvery || 1) < 2 || this.frameNo % 2 === 0 || !this.shadowC;
     if (doShadow) {
     const R = 72 + this.overhead * 170;
     // the shadow camera only moves in coarse steps (sun direction quantised, centre snapped to 64 texels), so the
@@ -1585,7 +1646,6 @@ export class Renderer {
       this.padCount = Math.min(8, (this.map.vehicleSpawns || []).length);
     }
     gl.uniform4fv(P.terrain.u('uPads[0]'), this.padData); P.terrain.i('uPadCount', this.padCount);
-    gl.uniform3fv(P.terrain.u('uTeamCol[0]'), this.teamCols);
     gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, this.fxTex);
     P.terrain.i('uGroundFx', 2).f('uMapSize', MAP_SIZE);
     gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, this.detailTex); P.terrain.i('uDetail', 4);
@@ -1594,7 +1654,7 @@ export class Renderer {
 
     this.pmark('static');
     P.box.use(); this.setCommon(P.box, this.viewProj);
-    this.drawBoxes(P.box, this.staticBoxes);
+    this.drawBoxes(P.box, this.staticBoxesView);
     this.drawBoxes(P.box, this.staticBags);
     this.drawBoxes(P.box, this.staticBagsLo);
     for (const set of Object.values(this.propSets)) this.drawBoxes(P.box, set);
@@ -1655,7 +1715,8 @@ export class Renderer {
     gl.bindVertexArray(this.fsTri); gl.drawArrays(gl.TRIANGLES, 0, 3);
 
     this.pmark('water');
-    gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    // alpha keeps meaning "solid" for the light-shaft mask: dst.a = src.a + dst.a * (1 - src.a)
+    gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     P.water.use(); this.setCommon(P.water, this.viewProj);
     gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.heightTex);
     P.water.i('uHeight', 1).f('uMapSize', MAP_SIZE).f('uHeightRes', MAP_RES);
@@ -1666,7 +1727,7 @@ export class Renderer {
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.disable(gl.CULL_FACE);
       P.box.use(); this.setCommon(P.box, this.viewProj);
       this.drawBoxes(P.box, this.glassSet);
-      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     }
     this.pmark('particles');
     if (f.parts.count) {
@@ -1763,6 +1824,37 @@ export class Renderer {
     }
     gl.disable(gl.BLEND);
 
+    // ---- light shafts & sun flare ----
+    // the sun's screen position: rays fade as it leaves the screen, and need it in front of the camera
+    const S = E.sun, sw4 = this.viewProj;
+    const sx = this.camPos[0] + S[0] * 1000, sy = this.camPos[1] + S[1] * 1000, sz = this.camPos[2] + S[2] * 1000;
+    const scx = sw4[0] * sx + sw4[4] * sy + sw4[8] * sz + sw4[12], scy = sw4[1] * sx + sw4[5] * sy + sw4[9] * sz + sw4[13];
+    const scw = sw4[3] * sx + sw4[7] * sy + sw4[11] * sz + sw4[15];
+    let rayK = 0, flareK = 0, su = 0.5, sv = 0.5;
+    if (scw > 0 && !this.under && this.q.rays) {
+      su = scx / scw * 0.5 + 0.5; sv = scy / scw * 0.5 + 0.5;
+      const off = Math.max(Math.abs(su - 0.5), Math.abs(sv - 0.5));
+      const sunUp = smoothstep(-0.02, 0.08, S[1]) * (1 - smoothstep(0.75, 1, E.cloud));
+      const facing = smoothstep(0.0, 0.5, scw / Math.hypot(scx, scy, scw));
+      rayK = sunUp * facing * (1 - smoothstep(0.75, 1.25, off)) * (1 - (this.overhead || 0));
+      flareK = sunUp * (1 - smoothstep(0.42, 0.52, off)) * (1 - (this.overhead || 0));
+    }
+    if (rayK > 0.01) {
+      this.pmark('rays');
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.rays.fbo);
+      gl.viewport(0, 0, this.rays.w, this.rays.h);
+      P.rays.use();
+      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.sceneTex);
+      P.rays.i('uScene', 0).v2('uSun', su, sv).f('uAspect', this.w / this.h).i('uSamples', this.q.rays);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    }
+    // warm, long shafts at a low sun; thicker in hazy, dusty air
+    const rk = rayK * 0.32 * (1 + smoothstep(0.003, 0.01, E.fog) * 0.6) * (1 + smoothstep(0.35, 0.05, S[1]) * 0.5);
+    const rayCol = [E.sunColor[0] * rk, E.sunColor[1] * rk, E.sunColor[2] * rk];
+    const fk = flareK * (this.hdr ? 1 : 0.6) * (1 - E.night);
+    const upscale = this.w / Math.max(1, this.canvas.clientWidth * (window.devicePixelRatio || 1));
+    const sharpen = clamp(0.35 + (1 - upscale) * 1.4, 0.35, 0.9);
+
     // ---- composite ----
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, this.canvas.width, this.canvas.height);
@@ -1775,6 +1867,8 @@ export class Renderer {
       .f('uHealth', post.health).f('uFlash', post.flash).f('uUnderwater', post.underwater ? 1 : 0)
       .f('uRainLens', post.rainLens || 0).f('uNight', E.night).f('uFade', post.fade || 0).f('uUnderDepth', post.underDepth || 0)
       .f('uSuppress', post.suppress || 0).f('uAspect', this.canvas.width / this.canvas.height).f('uMini', post.mini || 0);
+    gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, this.rays.tex);
+    P.comp.i('uRays', 2).v3('uRayCol', rayK > 0.01 ? rayCol : [0, 0, 0]).v4('uSunFlare', [su, sv, fk, 0]).v2('uTexel', 1 / this.w, 1 / this.h).f('uSharpen', sharpen);
     gl.uniform4fv(P.comp.u('uHeat[0]'), post.heat || ZERO24); gl.uniform4fv(P.comp.u('uShock[0]'), post.shocks || ZERO12);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.bindVertexArray(null);

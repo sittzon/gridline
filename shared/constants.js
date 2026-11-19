@@ -1,5 +1,5 @@
 // Game-wide constants shared by client and server.
-export const PROTOCOL_VERSION = 33; // 33: delta snapshots (S.DELTA, C.ACK)
+export const PROTOCOL_VERSION = 35; // 35: doors (E.DOOR, open doors in WELCOME), door jambs in the map
 export const TICK_RATE = 60;
 export const DT = 1 / TICK_RATE;
 export const SNAPSHOT_EVERY = 3; // ticks between snapshots -> 20 Hz

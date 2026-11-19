@@ -8,7 +8,7 @@ import { Audio } from './audio.js';
 import { Input, CONTROLS } from './input.js';
 import { Net } from './net.js';
 import { Hud, TEAM_CSS, gridRef, setKeyLabel, kbd } from './hud.js';
-import { createMap, resetMap, deformCrater, WATER_LEVEL, KIND, MAP_SIZE, PLAY_BOUND, impactSurface, ROAD_HALF, BRIDGE_HALF, TOWER, TOWER_FEET, TOWER_BREAKS, towerHalf, towerDirVec, towerLay, toppleTower, landTower } from '/shared/map.js';
+import { createMap, resetMap, deformCrater, doorAt, setDoor, DOOR_W, DOOR_H, WATER_LEVEL, KIND, MAP_SIZE, PLAY_BOUND, impactSurface, ROAD_HALF, BRIDGE_HALF, TOWER, TOWER_FEET, TOWER_BREAKS, towerHalf, towerDirVec, towerLay, toppleTower, landTower, TOWER_TICKETS } from '/shared/map.js';
 import { createPlayerState, copyPlayerState, stepPlayer, shotDirection, shotSeed, rayPlayer, eyeHeight } from '/shared/sim.js';
 import { readSelf, readEnv, readRosterEntry, quantizeInput, E, HIT } from '/shared/protocol.js';
 import { DT, TICK_RATE, WEAPONS, START_TICKETS, FLAG, PROJ, SNAPSHOT_EVERY, PLAYER, BOOM, KW_NAMES, BTN, AMMO_CRATE, CLASS, CLASS_NAMES, ABILITY, GRENADE, CALLOUT, CALLOUT_LABELS, RIFLE_HANDLING, SURFACE } from '/shared/constants.js';
@@ -16,7 +16,7 @@ import {
   VT, VW, VDEF, copyVehicle, readVehFull, stepVehicle, stepSeat, newVehEvent, seatWorld, seatMuzzle, seatAim, shotSpread, TANK_MG_MIN_PITCH,
   groundTilt, rayVehicle, distToVehicle, toWorld,
 } from '/shared/vehicles.js';
-import { lerp, lerpAngle, clamp, mat4, wrapAngle, dirFromAngles } from '/shared/math.js';
+import { lerp, lerpAngle, clamp, mat4, wrapAngle, dirFromAngles, smoothstep } from '/shared/math.js';
 import { levelLabel } from '/shared/levels.js';
 
 const $ = (s) => document.querySelector(s);
@@ -225,6 +225,7 @@ const net = new Net({
     }
     if (w.craters.length) renderer.updateTerrain(null);
     for (const id of w.destroyed) { map.alive[id] = 0; G.visAlive[id] = 0; if (map.boxes[id].kind === KIND.TRUNK) renderer.fellTree(id, (id * 2.399) % 6.283, true); }
+    for (const di of w.openDoors || []) { const d = map.doors[di]; if (d) { setDoor(map, d, true); d.ang = 1; } }
     w.towers.forEach(({ dir, landed }, i) => {   // masts already down (or coming down) when we arrive
       const t = map.towers[i]; if (!t || dir < 0) return;
       toppleTower(map, t, dir); if (landed) landTower(map, t);
@@ -285,8 +286,13 @@ const net = new Net({
 function depotPads() {
   for (const sp of map.vehicleSpawns) renderer.splat(sp.x, sp.z, sp.type === VT.HELI ? 5.8 : sp.type === VT.TANK ? 5.5 : 4.1, sp.type === VT.HELI ? 5.8 : sp.type === VT.TANK ? 3.8 : 2.9, 0, 0, 0, 0.8);   // depots face along x   // no grass on the pads (drawn by the terrain shader)
   for (const c of map.ammo) renderer.splat(c.x, c.z, 3.2, 3.2, 0, 0, 0, 0.75);
+  for (const w of map.wires || []) renderer.splat(w.x, w.z, 2.9, 1.8, Math.atan2(w.uz, w.ux), 0, 0, 0.8);   // trampled strip: wire you can see before you walk into it
   // no grass growing up through building floors (rectangular rut-channel splat covers the footprint)
-  for (const b of map.buildings) if (b.floorId !== undefined) renderer.splat((b.x0 + b.x1) / 2, (b.z0 + b.z1) / 2, (b.x1 - b.x0) * 0.62, (b.z1 - b.z0) * 0.62, 0, 0.85, 0, 0);   // trampled ground around ammo crates (keeps grass off them)
+  for (const b of map.buildings) if (b.floorId !== undefined) renderer.splat((b.x0 + b.x1) / 2, (b.z0 + b.z1) / 2, (b.x1 - b.x0) * 0.62, (b.z1 - b.z0) * 0.62, 0, 0.85, 0, 0);
+  for (const b of map.buildings) if (b.thresholdId !== undefined) {   // the doorway joining a house and its annex
+    const t = map.boxes[b.thresholdId];
+    renderer.splat((t.min[0] + t.max[0]) / 2, (t.min[2] + t.max[2]) / 2, 2.2, 2.2, 0, 0.85, 0, 0);
+  }
   battleScars();
 }
 
@@ -721,6 +727,7 @@ function resetWorldState() {
   resetMap(map);
   G.visAlive.set(map.alive);   // fallen-mast colliders stay hidden
   for (const t of map.towers) t.anim = null;
+  for (const d of map.doors) d.ang = 0;
   renderer.clearGroundFx();
   depotPads();
   renderer.resetTrees();
@@ -902,17 +909,30 @@ function buildExtraStatic() {
       }
       const pt = (u) => { const ang = Math.PI * u, x = -Math.cos(ang) * (L / 2 - T / 2), y = spring + Math.sin(ang) * (ra - T / 2); return [cx + (along ? x : 0), cy + y, cz + (along ? 0 : x)]; };
       for (let i = 0; i < 10; i++) { const a2 = new Float32Array(BOX_STRIDE); beamMatrix(pt(i / 10), pt((i + 1) / 10), 0.11, 0.11); a2.set(segM); a2[3] = a2[7] = 0; a2.set([...col, MAT.TIMBER], 16); extraStatic.push(a2); }
-      // a dressed stone surround on both faces of the wall, following the arch down to the springing
+      // a moulded surround in the house's own render on both faces of the wall, following the arch down to the
+      // springing: a shade lighter than the wall, like a painted architrave (not a brick arch on a plaster house)
       const nrm = along ? [0, 0, 1] : [1, 0, 0], arc = (u, sd) => { const ang = Math.PI * u, x = -Math.cos(ang) * (L / 2 + 0.05), y = spring + Math.sin(ang) * (ra + 0.05);
         return [cx + (along ? x : 0) + nrm[0] * sd * 0.215, cy + y, cz + (along ? 0 : x) + nrm[2] * sd * 0.215]; };
-      for (const sd of [-1, 1]) for (let i = 0; i < 14; i++) {
-        const a2 = new Float32Array(BOX_STRIDE); beamMatrix(arc(i / 14, sd), arc((i + 1) / 14, sd), 0.05, 0.16, nrm); a2.set(segM); a2[3] = a2[7] = 0;
-        a2.set([0.74, 0.71, 0.64, MAT.STONE], 16); extraStatic.push(a2);
+      for (const sd of [-1, 1]) for (let i = 0; i < 28; i++) {
+        const a2 = new Float32Array(BOX_STRIDE); beamMatrix(arc(i / 28, sd), arc((i + 1) / 28, sd), 0.05, 0.16, nrm); a2.set(segM); a2[3] = a2[7] = 0;
+        a2[11] = 1000 + (bld?.y0 ?? 0); a2.set([Math.min(1, wallCol[0] * 1.18), Math.min(1, wallCol[1] * 1.18), Math.min(1, wallCol[2] * 1.18), MAT.PLASTER], 16); extraStatic.push(a2);
       }
       const jh = spring + H / 2;                                                          // jambs up to the springing
       bar(-L / 2 + T / 2, -H / 2 + jh / 2, T, jh); bar(L / 2 - T / 2, -H / 2 + jh / 2, T, jh);
     }
     bar(0, 0, T * 0.8, H); bar(0, Math.min(H * 0.08, spring - 0.05), L, T * 0.8);       // mullion & transom
+  }
+  // door casings: a timber frame round each doorway on both faces, standing while the jambs do
+  for (const d of map.doors) {
+    if (!d.jambs.every((id) => G.visAlive[id])) continue;
+    const ax = d.axis === 'x', m0 = (d.a0 + d.a1) / 2, top = d.y - 0.05 + DOOR_H, col = [0.78, 0.75, 0.68];
+    const put = (u, v, y, lu, lv, ly) => add(ax ? u : v, y, ax ? v : u, ax ? lu : lv, ly, ax ? lv : lu, col, MAT.TIMBER);
+    for (const sd of [-1, 1]) {
+      const v = d.c + sd * 0.215;
+      put(m0, v, top + 0.05, DOOR_W + 0.24, 0.03, 0.1);                                  // head
+      for (const e of [d.a0 - 0.05, d.a1 + 0.05]) put(e, v, d.y - 0.05 + DOOR_H / 2, 0.1, 0.03, DOOR_H);   // sides
+    }
+    put(m0, d.c, d.y - 0.02, DOOR_W, 0.44, 0.06);                                        // threshold
   }
   // ammo crates: lid seam, latches, carry handles, stencil band, and a small case stacked on top
   for (const a of map.ammo) {
@@ -1156,6 +1176,11 @@ function onEvents(r) {
         G.events.push({ tick, type, ids, fell });
         break;
       }
+      case E.DOOR: {   // collision follows at once, and the leaf starts to swing
+        const di = r.u16(), open = r.u8() === 1, d = map?.doors[di];
+        if (d) { setDoor(map, d, open); audio.door(doorMid(d), open); }
+        break;
+      }
       case E.TOPPLE: {   // collision follows at once; the fall itself plays on the interpolated timeline
         const ti = r.u8(), dir = r.u8(), phase = r.u8(), t = map?.towers[ti];
         if (t) { if (phase === 0) toppleTower(map, t, dir); else landTower(map, t); }
@@ -1276,10 +1301,17 @@ function processEvents(renderTick) {
       }
     } else if (e.type === E.TOPPLE) {
       const t = map.towers[e.ti]; if (!t) continue;
-      if (e.phase === 0) { t.anim = { dir: e.dir, t0: G.time }; audio.mastSnap([t.x, t.y + 2, t.z]); }
+      if (e.phase === 0) {
+        t.anim = { dir: e.dir, t0: G.time }; audio.mastSnap([t.x, t.y + 2, t.z]);
+        if (G.inGame) {
+          if (t.team === G.team) { hud.notice(`OUR MAST IS DOWN  −${TOWER_TICKETS.lost} TICKETS`, '#ff5a4a', 4, 3); audio.flagTone(false); }
+          else { hud.notice(`ENEMY MAST DOWN  +${TOWER_TICKETS.gained} TICKETS`, TEAM_CSS[G.team], 4, 3); audio.flagTone(true); }
+        }
+      }
       else mastLanded(t);
     } else if (e.type === E.EXPLODE) {
       const water = map.heightAt(e.x, e.z) < WATER_LEVEL && e.y < 0.6;
+      for (const t of map.towers) if (t.dir < 0 && t.team === G.team && Math.hypot(e.x - t.x, e.z - t.z) < TOWER.half + 9) mastAlert({ tower: map.towers.indexOf(t), foot: 0 }, false);
       if (water) fx.splashExplosion(e.x, e.z);
       else {
         fx.explosion(e.x, e.y, e.z, e.t !== BOOM.GRENADE);
@@ -1305,6 +1337,7 @@ function processEvents(renderTick) {
         G.heat.push({ x: e.x, y: e.y + 1.5, z: e.z, r: 4, t: 0, life: 2.2 });
       }
     } else if (e.type === E.DESTROY) {
+      for (const id of e.ids) mastAlert(map.boxes[id], true);
       let cx = 0, cy = 0, cz = 0, n = 0;
       for (const id of e.ids) {
         if (!G.visAlive[id]) continue;
@@ -1459,7 +1492,7 @@ function onLocalVehicleFire(ev, inp) {
 const decals = { data: new Float32Array(DECAL_MAX * 12), box: new Int32Array(DECAL_MAX).fill(-1), n: 0, next: 0, dirty: false };
 // colliders whose box isn't what's drawn (trees, poles, bags, prop meshes, bridge decks): a decal on one would float in
 // the air beside the visible object
-const DECAL_SKIP = new Set([KIND.TRUNK, KIND.POLE, KIND.SANDBAG, KIND.PROP, KIND.BRIDGE, KIND.GLASS]);
+const DECAL_SKIP = new Set([KIND.TRUNK, KIND.POLE, KIND.SANDBAG, KIND.PROP, KIND.BRIDGE, KIND.GLASS, KIND.DOOR]);
 function addDecal(x, y, z, nx, ny, nz, size, kind, boxId) {
   const i = decals.next, o = i * 12;
   decals.data.set([x, y, z, size, nx, ny, nz, kind, Math.random(), 1, 0, 0], o);
@@ -1894,6 +1927,7 @@ function frame(now) {
   writeVehicles(dt, night, lights);
   writeProjectiles(dt);
   writeFlags();
+  writeDoors(dt, eye);
   writeTowers(eye);
   updateBirds(dt, eye);
   knockSigns(dt);
@@ -1953,9 +1987,18 @@ function frame(now) {
     const at = lampHead(l), L = LAMP_LIGHT[l.kind];
     lights.push({ x: at[0], y: at[1] - 0.15, z: at[2], r: L[0], cr: 1, cg: L[2], cb: L[3], i: L[1] });
   }
-  const dynLights = fx.lights.slice(-7);
-  const rest = lights.filter((L) => !L.keep).sort((a, b) => Math.hypot(a.x - eye[0], a.z - eye[2]) - Math.hypot(b.x - eye[0], b.z - eye[2]));
-  const allLights = [...lights.filter((L) => L.keep), ...dynLights, ...rest].slice(0, 12);
+  // 12 light slots: kept lights (the flashlight), up to 4 short-lived ones (muzzle flashes, blasts) and a fixed budget
+  // of the nearest lamps. The lamp budget never shrinks when a gun fires, and lamps fade out as they near the edge
+  // of it (the distance of the first lamp left out), so no light pops on and off as you move or shoot.
+  const kept = lights.filter((L) => L.keep), dynLights = fx.lights.slice(-4);
+  const lampBudget = 12 - kept.length - 4;
+  const rest = lights.filter((L) => !L.keep);
+  for (const L of rest) L.d = Math.hypot(L.x - eye[0], L.z - eye[2]);
+  rest.sort((a, b) => a.d - b.d);
+  const cut = rest.length > lampBudget ? rest[lampBudget].d : Infinity;
+  const lampsLit = rest.slice(0, lampBudget);
+  for (const L of lampsLit) L.i *= smoothstep(0, 8, cut - L.d);
+  const allLights = [...kept, ...dynLights, ...lampsLit.filter((L) => L.i > 0.002)].slice(0, 12);
 
   const underwater = eye[1] < WATER_LEVEL - 0.05 && map.heightAt(eye[0], eye[2]) < WATER_LEVEL;
   audio.setUnderwater(underwater);
@@ -2053,6 +2096,8 @@ function weatherEffects(eye, dt) {
     const x = eye[0] - wx * 15 + (Math.random() - 0.5) * 30, z = eye[2] - wz * 15 + (Math.random() - 0.5) * 30;
     fx.spawn({ x, y: map.heightAt(x, z) + 0.3, z, vx: wx * w, vy: 0.5, vz: wz * w, type: 0, s0: 1, s1: 4, life: 3, c0: [0.5, 0.45, 0.35], a: 0.12, drag: 0.2 });
   }
+  // storms: leaves, scraps and grit tumbling past on the wind (fewer on the low preset)
+  fx.windDebris(dt, eye, renderer.E.wind, clamp((w - 7.5) / 4.5, 0, 1) * Math.min(1, renderer.q.rain / 3000), G.env.rain);
 }
 
 // cinematic flyover behind the main menu
@@ -2444,35 +2489,86 @@ function writeProjectiles(dt) {
   }
 }
 
+// ---- doors: painted plank leaves that swing ~95 degrees into the house on their hinge (eased, ~0.45 s) ----
+const DOOR_COLS = [[0.17, 0.25, 0.18], [0.36, 0.14, 0.1], [0.3, 0.21, 0.13], [0.22, 0.27, 0.31], [0.42, 0.36, 0.26]];
+const doorM = mat4.create();
+function doorMid(d) { const m = (d.a0 + d.a1) / 2; return d.axis === 'x' ? [m, d.y + 1, d.c] : [d.c, d.y + 1, m]; }
+function doorFrameUp(d) { return G.visAlive[d.boxId] && d.jambs.every((id) => G.visAlive[id]); }
+function writeDoors(dt, eye) {
+  for (const d of map.doors) {
+    const want = d.open ? 1 : 0;
+    d.ang = d.ang ?? want;
+    if (d.ang !== want) d.ang = want > d.ang ? Math.min(1, d.ang + dt / 0.45) : Math.max(0, d.ang - dt / 0.45);
+    if (!doorFrameUp(d)) continue;
+    const [mx, my, mz] = doorMid(d);
+    if (Math.hypot(mx - eye[0], mz - eye[2]) > 110) continue;
+    const out = writerFor(mx, my, mz, 1.3); if (!out) continue;
+    const dx = d.axis === 'x' ? 1 : 0, dz = d.axis === 'x' ? 0 : 1, y0 = Math.atan2(-dz, dx);
+    if (d.sgn === undefined) {   // which way round the hinge is into the house
+      const nx = d.axis === 'x' ? 0 : d.inward, nz = d.axis === 'x' ? d.inward : 0;
+      d.sgn = (-Math.sin(y0) * nx - Math.cos(y0) * nz) >= 0 ? 1 : -1;
+    }
+    const e = d.ang * d.ang * (3 - 2 * d.ang), yaw = y0 + d.sgn * e * 1.66;
+    const hx = d.axis === 'x' ? d.a0 + 0.02 : d.c, hz = d.axis === 'x' ? d.c : d.a0 + 0.02;
+    mat4.compose(doorM, hx, d.y, hz, yaw, 0, 0, 1, 1, 1);
+    const W = DOOR_W - 0.05, H = DOOR_H - 0.12, col = DOOR_COLS[d.id % DOOR_COLS.length];
+    const dark = [col[0] * 0.72, col[1] * 0.72, col[2] * 0.72];
+    out.box(doorM, W / 2, H / 2, 0, W, H, 0.055, col, MAT.TIMBER);                                      // planked leaf
+    for (const sd of [-1, 1]) {
+      for (const [py, ph] of [[H * 0.27, H * 0.36], [H * 0.72, H * 0.38]]) out.box(doorM, W / 2, py, sd * 0.031, W * 0.68, ph, 0.012, dark, MAT.TIMBER);   // panels
+      out.box(doorM, W - 0.1, H * 0.47, sd * 0.045, 0.025, 0.025, 0.04, [0.6, 0.52, 0.3], MAT.METAL);   // knob
+    }
+    for (const hy of [0.25, H - 0.25]) out.box(doorM, 0.012, hy, 0, 0.03, 0.12, 0.07, [0.1, 0.1, 0.1], MAT.METAL);   // hinges
+  }
+}
+
 // flags stream downwind; taut in strong wind, lazily waving in calm air
 // capture-point flags: steel pole, plinth and halyard as instances; the cloth is drawn by the renderer
 const flagCloths = [];
-const FLAG_COL = [[0.2, 0.3, 0.48], [0.58, 0.27, 0.12], [0.7, 0.68, 0.62]];
+const FLAG_COL = [[0.13, 0.27, 0.56], [0.72, 0.27, 0.07], [0.74, 0.72, 0.66]];
+const BEACON_COL = [[0.25, 0.55, 1.0], [1.0, 0.42, 0.12], [0.9, 0.88, 0.8]];
+const flagWatch = [];   // per flag: last capture value and when it last moved (a moving value = contested)
 function writeFlags() {
   const wd = G.env.windDir, ws = G.env.windSpeed;
   const wx = Math.cos(wd), wz = Math.sin(wd);
   flagCloths.length = 0;
   map.flags.forEach((f, i) => {
     const st = G.flags[i];
-    const hgt = st.owner >= 0 ? 4 + Math.abs(st.cap) * 3.4 : 4 + (1 - Math.abs(st.cap)) * 3.4;
+    const w = flagWatch[i] || (flagWatch[i] = { cap: st.cap, t: -99 });
+    if (Math.abs(st.cap - w.cap) > 1e-3) { w.cap = st.cap; w.t = G.time; }
+    const contested = clamp(1 - (G.time - w.t - 0.6) / 1.2, 0, 1);   // eases out ~2 s after the bar stops moving
+    const pulse = contested * (0.55 + 0.45 * Math.sin(G.time * 7));
+    // The flag on the pole is whoever the capture bar leans to (cap < 0 north, > 0 south), at a height that follows
+    // the bar: an attacker hauls the holder's flag down to the bottom, then their own runs up from there. Untouched
+    // points fly the plain flag half way down.
+    const side = st.cap < -0.004 ? 0 : st.cap > 0.004 ? 1 : -1;
+    const hgt = side < 0 ? 4.6 : 4 + Math.abs(st.cap) * 3.4;
     const top = f.y + hgt + 0.55;
     // plinth & pole: the concrete footing runs ~3 m into the ground, so craters at the flag expose it instead of leaving it floating
     mat4.compose(tmpM, f.x, f.y, f.z, 0, -Math.PI / 2, 0, 1, 1, 1);
     dyn.box(tmpM, 0, 0, -1.35, 1.7, 1.7, 3.3, [0.42, 0.41, 0.38], MAT.CONCRETE, SHAPE.CYL);
     dyn.box(tmpM, 0, 0, 0.37, 0.9, 0.9, 0.25, [0.38, 0.37, 0.35], MAT.CONCRETE, SHAPE.CYL);
     dyn.box(tmpM, 0, 0, 4.47, 0.13, 0.13, 8.2, [0.5, 0.5, 0.5], MAT.METAL, SHAPE.CYL, 0.35, 0.35);
-    dyn.box(tmpM, 0, 0, 8.62, 0.2, 0.2, 0.2, [0.55, 0.47, 0.25], MAT.METAL, SHAPE.SPH);          // finial
     dyn.box(tmpM, 0.09, 0, 1.42, 0.04, 0.12, 0.04, [0.2, 0.2, 0.2], MAT.METAL);                    // cleat
+    // beacon at the masthead in the holder's colour: a steady glow, flashing while the point is contested
+    const bc = BEACON_COL[st.owner >= 0 ? st.owner : 2], bk = (st.owner >= 0 ? 0.75 : 0.35) + pulse * 2.2;
+    dyn.box(tmpM, 0, 0, 8.6, 0.24, 0.24, 0.22, [bc[0] * bk, bc[1] * bk, bc[2] * bk], MAT.EMISSIVE, SHAPE.CYL);
+    dyn.box(tmpM, 0, 0, 8.75, 0.3, 0.3, 0.06, [0.25, 0.25, 0.24], MAT.METAL, SHAPE.CYL);           // lamp cap
+    dyn.box(tmpM, 0, 0, 8.47, 0.28, 0.28, 0.05, [0.25, 0.25, 0.24], MAT.METAL, SHAPE.CYL);         // lamp base
+    // a coloured collar at head height marks the holder up close
+    dyn.box(tmpM, 0, 0, 1.9, 0.17, 0.17, 0.35, FLAG_COL[st.owner >= 0 ? st.owner : 2], MAT.METAL, SHAPE.CYL);
     // halyard: from the cleat up the pole, past the flag to the top
     mat4.compose(tmpM, f.x + 0.07, f.y + 4.4, f.z, 0, 0, 0, 1, 1, 1);
     dyn.box(tmpM, 0, 0, 0, 0.012, 8.1, 0.012, [0.75, 0.72, 0.65], MAT.CLOTH);
-    flagCloths.push({ x: f.x + wx * 0.07, y: top, z: f.z + wz * 0.07, dir: [wx, wz], wind: ws, col: FLAG_COL[st.owner >= 0 ? st.owner : 2], emblem: st.owner >= 0 ? st.owner + 1 : 0, phase: i * 1.7 });
+    flagCloths.push({ x: f.x + wx * 0.07, y: top, z: f.z + wz * 0.07, dir: [wx, wz], wind: ws, col: FLAG_COL[side >= 0 ? side : 2], emblem: side + 1,
+      letter: 'ABCDEF'.indexOf(f.name), pulse, phase: i * 1.7 });
   });
 }
 
 // Radio masts: the lattice is drawn every frame as thin instanced beams (it moves when it falls). Points are given in
 // the mast's own frame - a toward its fall direction, p across it, y up the mast - and placed by the current pose:
 // standing, rotating about its base while it falls, or lying draped over the ground profile it landed on.
+const MAST_TEAM = [[0.15, 0.27, 0.52], [0.66, 0.26, 0.07]];
 const MAST_RED = [0.6, 0.15, 0.1], MAST_WHITE = [0.8, 0.8, 0.76], segM = new Float32Array(16), mastA = [0, 0, 0], mastB = [0, 0, 0], mastL = [0, 0, 0, 0, 0];
 function beam(p0, p1, th, col, mat = MAT.METAL) { beamMatrix(p0, p1, th, th); dyn.raw(segM, col, mat); }
 // segM = a unit box stretched from p0 to p1 with a thx x thz cross-section (beams, braces, lattice members)
@@ -2488,6 +2584,7 @@ function beamMatrix(p0, p1, thx, thz, face = null) {   // face: the direction th
 }
 function writeTowers(eye) {
   for (const t of map.towers) {
+    const mc = MAST_TEAM[t.team] || MAST_RED;   // banded in its team's colour: whose mast it is shows from across the map
     const an = t.anim, dir = an ? an.dir : 0, [dx, dz] = towerDirVec(dir);
     const age = an ? G.time - an.t0 : 0, lying = !!an && age >= TOWER.fall;
     let place;
@@ -2511,7 +2608,7 @@ function writeTowers(eye) {
       if (an && G.time >= (an.nextCreak ?? 0)) {   // groaning steel, bolts and bracing shaken loose on the way over
         an.nextCreak = G.time + 0.5 + Math.random() * (1.4 - k);
         audio.mastGroan(place(0, 18, 0, mastA).slice(), k);
-        for (let n = 0; n < 2 + Math.round(k * 4); n++) { const y = 4 + Math.random() * (TOWER.height - 4); fx.mastShed(...at(Math.floor(Math.random() * 4), y, mastB), Math.floor(y / 5) % 2 ? MAST_WHITE : MAST_RED); }
+        for (let n = 0; n < 2 + Math.round(k * 4); n++) { const y = 4 + Math.random() * (TOWER.height - 4); fx.mastShed(...at(Math.floor(Math.random() * 4), y, mastB), Math.floor(y / 5) % 2 ? MAST_WHITE : mc); }
       }
     }
     if (an?.preview && age >= TOWER.fall && !an.landed) { an.landed = true; mastLanded(t); }   // BF.previewMast: no server event to land it
@@ -2519,7 +2616,7 @@ function writeTowers(eye) {
     const step = 2.5;
     for (let y0 = 0; y0 < TOWER.height - 0.01; y0 += step) {
       // lying: the top of a panel belongs to its own section (a break starts the next one), and legs bend half way
-      const y1 = Math.min(TOWER.height, y0 + step), yb = lying ? y1 - 1e-3 : y1, ym = (y0 + yb) / 2, col = Math.floor(y0 / 5) % 2 ? MAST_WHITE : MAST_RED;
+      const y1 = Math.min(TOWER.height, y0 + step), yb = lying ? y1 - 1e-3 : y1, ym = (y0 + yb) / 2, col = Math.floor(y0 / 5) % 2 ? MAST_WHITE : mc;
       const broken = lying && TOWER_BREAKS.includes(y1);
       for (let k = 0; k < 4; k++) {
         if (lying) { beam(at(k, y0, mastA), at(k, ym, mastB), 0.17, col); beam(at(k, ym, mastA), at(k, yb, mastB), 0.17, col); }   // leg
@@ -2531,14 +2628,34 @@ function writeTowers(eye) {
         beam(at(k + 1, y0, mastA), at(k, yb, mastB), 0.06, col);
       }
     }
-    for (let k = 0; k < 4; k++) beam(at(k, TOWER.height, mastA), at(k + 1, TOWER.height, mastB), 0.12, MAST_RED);
+    for (let k = 0; k < 4; k++) beam(at(k, TOWER.height, mastA), at(k + 1, TOWER.height, mastB), 0.12, mc);
     beam(place(0, TOWER.height, 0, mastA), place(0, 37, 0, mastB), 0.22, MAST_WHITE);   // antenna
-    beam(place(0, 37, 0, mastA), place(0, TOWER.mast - 0.01, 0, mastB), 0.16, MAST_RED);
+    beam(place(0, 37, 0, mastA), place(0, TOWER.mast - 0.01, 0, mastB), 0.16, mc);
     if (lying) beam(place(0, TOWER.mast - 0.4, 0, mastA), place(0, TOWER.mast - 0.01, 0, mastB), 0.3, [0.35, 0.08, 0.06]);   // the beacon, out
-    else beam(place(0, TOWER.mast, 0, mastA), place(0, TOWER.mast + 0.35, 0, mastB), 0.3, [1, 0.12, 0.08], MAT.EMISSIVE);   // beacon
+    else {
+      // beacon in the team's colour, flashing fast once a fundament is gone (it's in danger)
+      const hurt = t.feet.some((id) => !G.visAlive[id]), bc = BEACON_COL[t.team] || [1, 0.12, 0.08];
+      const k = hurt ? (Math.sin(G.time * 12) > 0 ? 2.6 : 0.4) : 1.2 + 0.4 * Math.sin(G.time * 2);
+      beam(place(0, TOWER.mast, 0, mastA), place(0, TOWER.mast + 0.35, 0, mastB), 0.3, [bc[0] * k, bc[1] * k, bc[2] * k], MAT.EMISSIVE);
+      if (!an) {   // the team's flag flies from the antenna
+        const wd = G.env.windDir, wx = Math.cos(wd), wz = Math.sin(wd), p = place(0, 37.5, 0, mastA);
+        flagCloths.push({ x: p[0] + wx * 0.12, y: p[1], z: p[2] + wz * 0.12, dir: [wx, wz], wind: G.env.windSpeed * 1.3, col: FLAG_COL[t.team], emblem: t.team + 1, letter: -1, size: [4.4, 2.7], pulse: hurt ? 0.6 + 0.4 * Math.sin(G.time * 7) : 0, phase: 5.3 + t.x });
+      }
+    }
   }
 }
 // The mast hits the ground: dust all along it, a thud, and the ground shakes nearby.
+// Mast alerts: our mast being hit or losing a fundament (one more and it falls), and an enemy mast that's one hit
+// from going. Throttled so a barrage gives one notice.
+function mastAlert(b, lost) {
+  if (!b || b.tower === undefined || b.foot === undefined || !G.inGame) return;
+  const t = map.towers[b.tower]; if (!t || t.dir >= 0) return;
+  if (G.time < (t.alertT ?? -99) + (lost ? 2 : 12)) return;
+  t.alertT = G.time;
+  const where = gridRef(t.x, t.z);
+  if (t.team === G.team) hud.notice(lost ? `OUR MAST IS LOSING ITS FOOTING · ${where}` : `OUR MAST IS UNDER ATTACK · ${where}`, '#ff5a4a', 3.5, 3);
+  else if (lost) hud.notice(`ENEMY MAST DAMAGED · ONE MORE FUNDAMENT · ${where}`, TEAM_CSS[G.team], 3, 2);
+}
 function mastLanded(t) {
   if (!t.anim) { if (t.dir < 0) return; t.anim = { dir: t.dir, t0: G.time - TOWER.fall }; }
   const dir = t.anim.dir, [dx, dz] = towerDirVec(dir), pts = [], heads = [];
@@ -2546,7 +2663,7 @@ function mastLanded(t) {
     const r = towerLay(t, dir, y);
     pts.push([r[0], Math.max(r[2], WATER_LEVEL), r[1], Math.max(0.3, towerHalf(y))]); heads.push(Math.atan2(r[3], r[4]));
   }
-  fx.mastCollapse(pts, [dx, dz], [MAST_RED, MAST_WHITE]);
+  fx.mastCollapse(pts, [dx, dz], [MAST_TEAM[t.team] || MAST_RED, MAST_WHITE]);
   pts.forEach(([x, , z, hw], i) => renderer.splat(x, z, hw + 1.2, 1.8, heads[i], 0, 0.55, 0));   // a scar in the ground
   renderer.splat(t.x, t.z, 5, 5, 0, 0, 0.5, 0);
   const k = Math.floor(pts.length * 0.6), mid = [pts[k][0], pts[k][1] + 1, pts[k][2]];
@@ -2633,6 +2750,8 @@ function promptText(s, inVeh) {
     for (let i = 0; i < D.seats.length; i++) if (!((rv.occ >> i) & 1) || botIn(i)) { seat = i; break; }
     if (seat >= 0) return [act('E', `Enter ${D.name.toLowerCase()} · ${seat === 0 ? 'driver' : seat === 1 ? 'gunner' : 'passenger'}`, 'enter')];
   }
+  const door = doorAt(map, s);
+  if (door) return [act('E', door.open ? 'Close door' : 'Open door', 'door')];
   // beside an ammo crate and short of reserves or grenades: reload resupplies
   const short = s.grenades < GRENADE.count || s.reserve[0] < WEAPONS[0].reserve || s.reserve[1] < WEAPONS[1].reserve;
   for (const a of map.ammo) if (Math.abs(a.y - s.y) < 2 && Math.hypot(a.x - s.x, a.z - s.z) < AMMO_CRATE.radius && short) return [act('R', 'Resupply from the ammo crate', 'resupply')];
@@ -2779,7 +2898,7 @@ function perfOverlay(dt, simMs, submitMs) {
     capWatch.shown ? 'browser caps frames at 30 fps (power saving)' : '',
     `draws ${st.draws}   tris ${(st.tris / 1e6).toFixed(2)} M`,
     `tris/pass  ${Object.entries(renderer.passStats).filter(([, v]) => v.tris > 500).map(([k, v]) => `${k} ${(v.tris / 1e3).toFixed(0)}k`).join('  ')}   soldiers ${charFrame.rows}`,
-    `static ${renderer.staticBoxes.count}  bags ${renderer.staticBags.count}  dyn ${dynN}  foliage ${trees}  particles ${fx.count}  lights ${renderer.numLights}`,
+    `static ${renderer.staticBoxesView.count}/${renderer.staticBoxes.count}  bags ${renderer.staticBags.count}  dyn ${dynN}  foliage ${trees}  particles ${fx.count}  lights ${renderer.numLights}`,
   ].join('\n');
 }
 

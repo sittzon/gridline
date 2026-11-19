@@ -36,7 +36,19 @@ vec3 skyColor(vec3 d){
   if (d.y < 0.0) c = mix(c, uAmbGnd * 1.4, clamp(-d.y * 5.0, 0.0, 1.0));
   return c + uFlashAmb * 0.6;
 }
-float shadowAt(vec3 wp, vec3 n){
+// Drifting cloud shadows: a world-space cloud layer ~600 m up, projected along the sun and blown by the wind. Strongest
+// under broken cloud; a clear sky has none and an overcast one has already dimmed the sun itself.
+float cloudShadow(vec3 wp){
+  float k = smoothstep(0.05, 0.3, uCloud) * (1.0 - smoothstep(0.72, 0.95, uCloud)) * (1.0 - uNight);
+  if (k <= 0.0 || uSunDir.y <= 0.02) return 1.0;
+  vec2 p = wp.xz + uSunDir.xz / uSunDir.y * (600.0 - wp.y);
+  p -= uWind.xy * uTime * (2.0 + uWind.z * 1.2);
+  p *= 0.0045;
+  float cl = vnoise(p) * 0.62 + vnoise(p * 2.3 + 7.1) * 0.28 + vnoise(p * 5.1 + 3.3) * 0.1;
+  float thr = mix(0.66, 0.36, uCloud);
+  return 1.0 - smoothstep(thr, thr + 0.16, cl) * 0.72 * k;
+}
+float shadowMapAt(vec3 wp, vec3 n){
   vec4 sc = uShadowMat * vec4(wp + n * 0.12, 1.0);
   vec3 p = sc.xyz;
   if (p.x <= 0.0 || p.x >= 1.0 || p.y <= 0.0 || p.y >= 1.0 || p.z >= 1.0) return 1.0;
@@ -48,6 +60,7 @@ float shadowAt(vec3 wp, vec3 n){
   vec2 e = abs(p.xy - 0.5) * 2.0;
   return mix(s, 1.0, smoothstep(0.85, 1.0, max(e.x, e.y)));
 }
+float shadowAt(vec3 wp, vec3 n){ return shadowMapAt(wp, n) * cloudShadow(wp); }
 vec3 pointLights(vec3 albedo, vec3 n, vec3 wp){
   vec3 acc = vec3(0);
   for (int i = 0; i < 12; i++){
@@ -122,7 +135,6 @@ export const TERRAIN_FS = /* glsl */ `
 ${COMMON}
 in vec3 vWorld; in vec3 vNormal;
 uniform vec4 uFlags[5];
-uniform vec3 uTeamCol[3];
 uniform sampler2D uGroundFx;  // r: ruts/mud, g: scorch, b: churned earth
 uniform sampler2D uRoad;      // dirt roads: 1 - distance to centre line / 4 m
 uniform sampler2D uDetail;    // baked ground detail: rg normal, b tone, a stones
@@ -213,7 +225,6 @@ void main(){
   col = mix(col, col * vec3(0.62, 0.52, 0.42), smoothstep(0.42, 0.22, tone) * (1.0 - bare) * 0.6 * dk);                 // soil showing through
   vec3 stoneCol = vec3(0.4, 0.38, 0.35) * (0.7 + 0.6 * tone);
   float stoneAmt = stoneM * (0.25 + 0.75 * bare);
-  vec3 emis = vec3(0);
   float town = 0.0;
   for (int i = 0; i < 5; i++){
     vec4 f = uFlags[i];
@@ -221,13 +232,6 @@ void main(){
     float t = smoothstep(30.0, 14.0, d) * (0.55 + 0.4 * n2);
     town = max(town, t);
     col = mix(col, dirt * 0.9, t);
-    float ring = smoothstep(0.35, 0.0, abs(d - 12.0));
-    int o = int(f.z + 1.0);
-    emis += uTeamCol[o] * ring * 1.6;
-    float ang = atan(p.y - f.y, p.x - f.x) / 6.2831853 + 0.5;
-    float inner = smoothstep(0.3, 0.0, abs(d - 11.2));
-    vec3 capc = f.w > 0.0 ? uTeamCol[2] : uTeamCol[1];
-    emis += capc * inner * step(ang, abs(f.w)) * 1.2;
   }
   col = mix(col, stoneCol, stoneAmt);
   // churned earth & tyre/tread ruts become mud
@@ -260,19 +264,35 @@ void main(){
   float puddle = smoothstep(0.62, 0.72, vnoise(p * 0.22) * 0.7 + churn * 0.5 * (1.0 - pad.a) + town * 0.2 + rut * 0.35 * vnoise(p * 0.9)) * smoothstep(0.08, 0.0, slope) * smoothstep(0.35, 0.8, uWet);
   if (puddle > 0.0) {
     vec3 v = normalize(uCamPos - wp);
-    vec2 rip = vec2(vnoise(p * 6.0 + uTime * 3.0), vnoise(p * 6.0 - uTime * 2.7)) - 0.5;
-    vec3 pn = normalize(vec3(rip.x * uRain * 0.25, 1.0, rip.y * uRain * 0.25));
+    // raindrop rings: two staggered cell layers, each cell drops at its own moment and its ring spreads and fades
+    vec2 rip = (vec2(vnoise(p * 3.0 + uWind.xy * uTime * 0.5), vnoise(p * 3.0 + 5.0 - uWind.xy * uTime * 0.4)) - 0.5) * 0.03 * uWind.z / 10.0;
+    float crest = 0.0;
+    if (uRain > 0.01 && camD < 40.0) {
+      for (int L = 0; L < 2; L++) {
+        vec2 rg = p * (4.0 + float(L) * 1.7) + float(L) * 0.5; vec2 id = floor(rg);
+        vec2 r = hash22(id + float(L) * 17.0);
+        float t = fract(uTime * (1.1 + r.y * 0.6) + r.x);
+        vec2 dd = fract(rg) - 0.5 - (r - 0.5) * 0.5;
+        float d = length(dd), R = t * 0.48;
+        float ring = sin((d - R) * 42.0) * smoothstep(0.09, 0.0, abs(d - R)) * (1.0 - t) * (1.0 - t) * step(hash12(id + 3.7 + floor(uTime * (1.1 + r.y * 0.6) + r.x)), uRain);
+        rip += dd / max(d, 1e-3) * ring * 0.35;
+        crest += max(ring, 0.0);
+      }
+      rip *= 1.0 - smoothstep(20.0, 40.0, camD);
+      crest *= 1.0 - smoothstep(10.0, 30.0, camD);
+    }
+    vec3 pn = normalize(vec3(rip.x, 1.0, rip.y));
     vec3 refl = skyColor(reflect(-v, pn));
     float fr = 0.25 + 0.75 * pow(1.0 - max(dot(pn, v), 0.0), 4.0);
     col = mix(col, col * 0.4, puddle);
     n = normalize(mix(n, pn, puddle));
     vec3 lit = shade(col, n, wp, 0.9, 120.0, 1.0);
     lit = mix(lit, refl, puddle * fr * 0.85);
-    outColor = vec4(fog(lit + emis * (1.0 - uNight * 0.75), wp), 1.0);
+    lit += (uAmbSky * 0.5 + uSunColor * 0.1) * crest * puddle * 0.35;   // ring crests catch the light even under a flat grey sky
+    outColor = vec4(fog(lit, wp), 1.0);
     return;
   }
-  emis *= 1.0 - uNight * 0.75;
-  vec3 lit = shade(col, n, wp, spec, gloss, 1.0) + emis;
+  vec3 lit = shade(col, n, wp, spec, gloss, 1.0);
   outColor = vec4(fog(lit, wp), 1.0);
 }`;
 
@@ -797,7 +817,10 @@ void main(){
     vec3 q = vLocal * vScale;
     float top = step(0.98, vLocal.y), cx = q.x - vScale.x * 0.5, halfW = vScale.x * 0.5;
     float pz = q.z + vInfo, pw = 0.24, pid = floor(pz / pw), pf = fract(pz / pw);
-    float h = hash12(vec2(pid, 7.3)), h2 = hash12(vec2(pid, 1.9)), h3 = hash12(vec2(pid, 4.1));
+    // board pattern footprint: how many boards one pixel spans. Gaps, nails and board-to-board tone are filtered to
+    // their average as it grows, so a distant deck reads as timber instead of shimmering stripes.
+    float fw = fwidth(pz / pw), far = smoothstep(0.12, 0.45, fw);
+    float h = mix(hash12(vec2(pid, 7.3)), 0.5, far), h2 = mix(hash12(vec2(pid, 1.9)), 0.5, far), h3 = mix(hash12(vec2(pid, 4.1)), 0.5, far);
     float jog = (h3 - 0.5) * 0.04;                                        // boards don't quite line up
     float gx = q.x * 1.3 + h * 37.0;
     float grain = vnoise(vec2(gx, pf * 7.0 + pid)) * 0.2 + vnoise(vec2(gx * 5.0, pf * 30.0 + pid)) * 0.12;
@@ -808,13 +831,13 @@ void main(){
     alb = mix(alb, vec3(0.3, 0.26, 0.2), top * lane * smoothstep(0.5, 0.8, vnoise(vec2(cx * 3.0, pz * 0.7))) * 0.4);   // ground-in dirt
     float rim = smoothstep(halfW - 0.7, halfW - 0.05, abs(cx));
     alb = mix(alb, vec3(0.12, 0.14, 0.07) * (0.8 + 0.4 * vnoise(vec2(cx * 8.0, pz * 5.0))), rim * smoothstep(0.35, 0.75, vnoise(vec2(cx * 2.0, pz * 1.7))) * 0.6);   // moss at the ends
-    float gap = top * (1.0 - smoothstep(0.012, 0.05, min(pf + jog, 1.0 - pf - jog)));
+    float gap = top * mix(1.0 - smoothstep(0.012, 0.05 + fw, min(pf + jog, 1.0 - pf - jog)), 0.09, far);
     float rowD = min(abs(abs(cx) - vScale.x * 0.3), abs(cx));                                           // over the stringers
-    float nail = top * (1.0 - smoothstep(0.012, 0.022, length(vec2(rowD, (pf - 0.5) * pw * 0.6)))) * step(rowD, 0.03);
+    float nail = top * (1.0 - smoothstep(0.012, 0.022, length(vec2(rowD, (pf - 0.5) * pw * 0.6)))) * step(rowD, 0.03) * (1.0 - far);
     alb = mix(alb, vec3(0.1, 0.09, 0.08), nail * 0.8);
     alb = mix(alb, vec3(0.025, 0.02, 0.015), gap * 0.9);
     alb *= 1.0 - (1.0 - top) * 0.25;                                                                     // plank ends and edges
-    ao *= 1.0 - gap * 0.6 - top * smoothstep(0.08, 0.0, min(pf, 1.0 - pf)) * 0.15;
+    ao *= 1.0 - gap * 0.6 - top * mix(smoothstep(0.08, 0.0, min(pf, 1.0 - pf)), 0.08, far) * 0.15;
     spec = 0.035 + lane * 0.05; gloss = 10.0 + lane * 16.0;
   } else if (mat == 16) { // floors: worn timber boards or cracked concrete tiles, dust & debris
     if (vInfo > 1.5 && an.y < 0.5) {                     // stair risers & slab edges: planks with grain
@@ -1250,6 +1273,7 @@ void main(){
   float sd = max(dot(d, uCelestial), 0.0);
   float clear = 1.0 - smoothstep(0.55, 0.95, uCloud);
   c += uSunGlow * smoothstep(0.9993, 0.9997, sd) * 40.0 * clear;
+  float sky = 1.0;
   if (d.y > 0.0) {
     // stars & moon
     if (uNight > 0.01) {
@@ -1271,8 +1295,11 @@ void main(){
     vec3 cc = mix(dark, lit, smoothstep(0.4, 0.9, cl) * (1.0 - uCloud * 0.6) + pow(sd, 4.0) * 0.4 * (1.0 - uNight));
     cc += uFlashAmb * 1.5;
     c = mix(c, cc, cov * (0.85 + uCloud * 0.15));
+    sky = 1.0 - cov * 0.8;
   }
-  outColor = vec4(c, 1.0);
+  // alpha marks open sky for the light-shaft pass (geometry writes 1): thick cloud and the ground below the horizon
+  // block the sun, so shafts break through cloud gaps as well as between trees and buildings
+  outColor = vec4(c, d.y > 0.0 ? 1.0 - sky : 1.0);
 }`;
 
 // ---------------- Rain (procedural instanced streaks around the camera) ----------------
@@ -1338,11 +1365,18 @@ uniform mat4 uViewProj;
 uniform vec3 uCamPos;
 uniform vec3 uCamRight;
 uniform vec3 uCamUp;
-out vec2 vUV; out vec4 vColor; out vec4 vParam; out vec3 vWorld;
+out vec2 vUV; out vec4 vColor; out vec4 vParam; out vec3 vWorld; out float vTumble;
 void main(){
   vec3 c = iPos.xyz;
   vec3 wp;
-  if (iVel.w > 0.0) {
+  vTumble = 1.0;
+  if (iParam.x > 3.5) {
+    // tumbling flake: the quad flips through edge-on as it spins about a second axis (reads as a 3D scrap)
+    float r = iParam.y; float cr = cos(r), sr = sin(r);
+    vTumble = cos(r * 1.37 + iParam.z * 6.2831);
+    vec2 q = mat2(cr, -sr, sr, cr) * (aCorner * vec2(1.0, max(abs(vTumble), 0.12)));
+    wp = c + (uCamRight * q.x + uCamUp * q.y) * iPos.w;
+  } else if (iVel.w > 0.0) {
     vec3 ax = normalize(iVel.xyz + 1e-5);
     vec3 side = normalize(cross(ax, normalize(uCamPos - c)));
     wp = c + side * aCorner.x * iPos.w + ax * aCorner.y * iVel.w;
@@ -1357,13 +1391,24 @@ void main(){
 
 export const PART_FS = /* glsl */ `
 ${COMMON}
-in vec2 vUV; in vec4 vColor; in vec4 vParam; in vec3 vWorld;
+in vec2 vUV; in vec4 vColor; in vec4 vParam; in vec3 vWorld; in float vTumble;
 out vec4 outColor;
 void main(){
   float r = length(vUV);
   if (r > 1.0) discard;
   int type = int(vParam.x + 0.5);
   float a;
+  if (type == 4) {
+    // ragged scrap, solid; lit like a thin card turning toward and away from the sun
+    float e = max(abs(vUV.x), abs(vUV.y)) + (vnoise(vUV * 2.5 + vParam.z * 37.0) - 0.5) * 0.5;
+    a = smoothstep(0.82, 0.62, e) * vColor.a;
+    if (a < 0.02) discard;
+    vec3 col = vColor.rgb * (0.75 + 0.25 * vnoise(vUV * 6.0 + vParam.z * 9.0));
+    float face = 0.45 + 0.55 * abs(vTumble);
+    vec3 lit = col * (uAmbSky * 1.6 + uSunColor * 0.55 * face * shadowAt(vWorld, vec3(0, 1, 0)) + uFlashAmb) + pointLights(col, vec3(0, 1, 0), vWorld) * 0.8;
+    outColor = vec4(fog(lit, vWorld) * a, a);
+    return;
+  }
   if (type == 0) {
     float n = vnoise(vUV * 2.2 + vParam.z * 13.0) * 0.6 + vnoise(vUV * 5.0 - vParam.z * 7.0) * 0.4;
     a = smoothstep(1.0, 0.25, r + (n - 0.5) * 0.7);
@@ -1523,6 +1568,10 @@ void main(){
 }`;
 
 // ---------------- Capture-point flags: wind-driven cloth ----------------
+// The cloth is a fine grid displaced in the vertex shader: travelling waves that grow from the pinned hoist to the free
+// end, a faster flutter that snaps at the fly end, gusts that stretch and slacken it, and gravity pulling the lower
+// corner down in light air. Normals come from finite differences of the same function; the crease value (its
+// curvature across the waves) darkens the folds.
 export const FLAG_VS = /* glsl */ `
 layout(location=0) in vec2 aUV;   // u along the flag (0 at the pole), v down (0 = top edge)
 uniform mat4 uViewProj;
@@ -1532,22 +1581,40 @@ uniform vec2 uSize;    // length, height
 uniform float uFlagWind;   // m/s
 uniform float uPhase;
 uniform float uTime;
-out vec3 vWorld; out vec3 vNormal; out vec2 vUV;
+out vec3 vWorld; out vec3 vNormal; out vec2 vUV; out float vCrease;
+float zWave(vec2 uv, float t, float w){
+  float u = uv.x, v = uv.y;
+  float z = sin(u * 6.8 - t + v * 1.3) * 0.12
+          + sin(u * 12.5 - t * 1.65 + v * 3.2 + 1.3) * 0.05
+          + sin(u * 21.0 - t * 2.8 - v * 2.4 + 0.7) * 0.022 * (0.4 + w)
+          + sin(u * 34.0 - t * 4.3 + v * 5.0) * 0.007 * w;
+  z *= u * (0.55 + 0.45 * u);
+  z += sin(t * 2.1 + v * 7.0 + u * 3.0) * 0.065 * smoothstep(0.6, 1.0, u) * w;   // fly-end snap
+  return z;
+}
 vec3 flagPos(vec2 uv){
   float u = uv.x, v = uv.y;
-  float w = clamp((uFlagWind - 1.0) / 10.0, 0.0, 1.0);             // 0 = limp, 1 = flying
-  float t = uTime * (2.2 + uFlagWind * 0.5) + uPhase;
-  float wave = sin(u * 6.5 - t + v * 1.4) * 0.17 + sin(u * 13.0 - t * 1.8 + v * 2.6) * 0.05 + sin(u * 23.0 - t * 3.1) * 0.015 * w;
-  vec3 p = vec3(u * uSize.x * mix(0.7, 1.0, w), -v * uSize.y, wave * u * uSize.x * (0.45 + 0.35 * w));
-  // with little wind the free end droops and the flag hangs against the pole
-  p.y -= u * u * uSize.x * (1.0 - w) * 0.85;
-  p.x -= u * u * uSize.x * (1.0 - w) * 0.25;
+  float w = clamp((uFlagWind - 0.8) / 10.0, 0.0, 1.0);             // 0 = limp, 1 = flying
+  float gust = 0.82 + 0.18 * sin(uTime * 0.83 + uPhase) * sin(uTime * 0.31 + uPhase * 2.3);
+  float wg = w * gust;
+  float t = uTime * (2.3 + uFlagWind * 0.55) + uPhase;
+  float L = uSize.x, H = uSize.y;
+  float z = zWave(uv, t, wg) * L * (0.5 + 0.45 * wg);
+  vec3 p = vec3(u * L * mix(0.66, 1.0, wg), -v * H, z);
+  p.x -= abs(z) * 0.18;                                             // waves take up length
+  p.y += sin(u * 8.0 - t * 1.2 + v * 1.7) * 0.035 * u * H * (0.3 + wg);
+  // light air: the fly end droops, the lower corner sags and the cloth falls in against the pole
+  float slack = 1.0 - wg;
+  p.y -= u * u * L * slack * 0.8 + u * v * H * 0.12 * slack;
+  p.x -= u * u * L * slack * 0.24;
   return p;
 }
 void main(){
   vec3 p = flagPos(aUV);
-  vec3 pu = flagPos(aUV + vec2(0.01, 0.0)), pv = flagPos(aUV + vec2(0.0, 0.01));
+  const float e = 0.012;
+  vec3 pu = flagPos(aUV + vec2(e, 0.0)), pv = flagPos(aUV + vec2(0.0, e)), pm = flagPos(aUV - vec2(e, 0.0));
   vec3 n = normalize(cross(pu - p, pv - p));
+  vCrease = clamp((pu.z + pm.z - 2.0 * p.z) / (e * e) * 0.012, -1.0, 1.0);
   vec3 side = vec3(-uDir.y, 0.0, uDir.x);
   vec3 dir = vec3(uDir.x, 0.0, uDir.y);
   vWorld = uAnchor + dir * p.x + vec3(0.0, p.y, 0.0) + side * p.z;
@@ -1558,40 +1625,82 @@ void main(){
 
 export const FLAG_FS = /* glsl */ `
 ${COMMON}
-in vec3 vWorld; in vec3 vNormal; in vec2 vUV;
+in vec3 vWorld; in vec3 vNormal; in vec2 vUV; in float vCrease;
 uniform vec3 uFlagCol;
 uniform int uEmblem;   // 0 neutral, 1 north, 2 south
+uniform int uLetter;   // 0..5 = A..F, -1 none
+uniform vec2 uSize;
 uniform float uPhase;
+uniform float uPulse;  // 0..1 while the point is being contested: the roundel glows
 out vec4 outColor;
+// 5x7 capitals A-F, one row per entry, bit 4 = leftmost column
+const int GLYPH[42] = int[42](
+  14, 17, 17, 31, 17, 17, 17,
+  30, 17, 17, 30, 17, 17, 30,
+  15, 16, 16, 16, 16, 16, 15,
+  30, 17, 17, 17, 17, 17, 30,
+  31, 16, 16, 30, 16, 16, 31,
+  31, 16, 16, 30, 16, 16, 16);
+float glyphBit(vec2 g){   // g in cells: x 0..5 left to right, y 0..7 top to bottom
+  if (g.x < 0.0 || g.y < 0.0 || g.x >= 5.0 || g.y >= 7.0 || uLetter < 0) return 0.0;
+  int row = GLYPH[uLetter * 7 + int(g.y)];
+  return float((row >> (4 - int(g.x))) & 1);
+}
+float boldBit(vec2 g){ return max(max(glyphBit(g + vec2(-0.2, 0.0)), glyphBit(g + vec2(0.2, 0.0))), max(glyphBit(g + vec2(0.0, -0.07)), glyphBit(g + vec2(0.0, 0.07)))); }
+float glyph(vec2 g){       // bold strokes, 4-tap supersampled so the letter stays clean at a distance
+  vec2 fw = fwidth(g) * 0.25;
+  return (boldBit(g + vec2(-fw.x, -fw.y)) + boldBit(g + vec2(fw.x, -fw.y)) + boldBit(g + vec2(-fw.x, fw.y)) + boldBit(g + vec2(fw.x, fw.y))) * 0.25;
+}
 void main(){
   vec2 uv = vUV;
   // frayed free end and a few bullet holes
-  float fray = 0.86 + 0.12 * vnoise(vec2(uv.y * 18.0, uPhase * 3.0)) - 0.04 * vnoise(vec2(uv.y * 60.0, uPhase));
+  float fray = 0.9 + 0.08 * vnoise(vec2(uv.y * 18.0, uPhase * 3.0)) - 0.03 * vnoise(vec2(uv.y * 60.0, uPhase));
   if (uv.x > fray) discard;
   vec2 hc = uv * vec2(9.0, 6.0); vec2 hid = floor(hc);
-  if (hash12(hid + uPhase * 7.0) > 0.93 && length(fract(hc) - 0.5 - (hash22(hid) - 0.5) * 0.4) < 0.12) discard;
+  if (hash12(hid + uPhase * 7.0) > 0.95 && length(fract(hc) - 0.5 - (hash22(hid) - 0.5) * 0.4) < 0.1) discard;
 #ifdef SHADOW
   outColor = vec4(1); return;
 #endif
+  vec2 m = uv * uSize;                       // metres on the cloth
   vec3 alb = uFlagCol;
-  if (uEmblem == 1) {             // NORTH: dark lower band, pale diamond near the hoist
-    alb = mix(alb, alb * 0.45, step(0.68, uv.y));
-    vec2 d = abs(uv - vec2(0.3, 0.4)) * vec2(1.0, 1.6);
-    alb = mix(alb, vec3(0.78, 0.76, 0.7), step(d.x + d.y, 0.16));
-  } else if (uEmblem == 2) {      // SOUTH: hoist stripe and a dark disc
-    alb = mix(alb, vec3(0.75, 0.7, 0.6), step(uv.x, 0.12));
-    alb = mix(alb, alb * 0.35, step(length((uv - vec2(0.48, 0.5)) * vec2(1.6, 1.0)), 0.2));
-  } else {                        // neutral: off-white with a grey diagonal
-    alb = mix(alb, alb * 0.6, step(abs(uv.x * 0.6 - uv.y + 0.2), 0.08));
+  vec3 pale = vec3(0.86, 0.84, 0.78);
+  if (uEmblem == 1) {             // NORTH: dark lower band, pale hoist chevron
+    alb = mix(alb, alb * 0.45, step(0.78, uv.y));
+    alb = mix(alb, pale, step(abs(uv.y - 0.5) * 0.5 + uv.x, 0.14));
+  } else if (uEmblem == 2) {      // SOUTH: hoist stripe and a dark diagonal
+    alb = mix(alb, pale * 0.95, step(uv.x, 0.1));
+    alb = mix(alb, alb * 0.4, step(abs(uv.x * 0.62 - uv.y + 0.0), 0.06) * step(0.1, uv.x));
+  } else {                        // neutral: off-white with a grey border
+    alb = mix(alb, alb * 0.62, 1.0 - step(0.06, uv.y) * step(uv.y, 0.94) * step(0.04, uv.x));
   }
-  // weave, fading and grime toward the free end and lower edge
-  alb *= 0.88 + 0.12 * vnoise(uv * vec2(120.0, 80.0)) + 0.08 * vnoise(uv * 7.0 + uPhase);
-  alb = mix(alb, vec3(0.2, 0.17, 0.12), clamp(smoothstep(0.4, 1.0, uv.x) * 0.35 + smoothstep(0.5, 1.0, uv.y) * 0.25, 0.0, 0.6) * (0.6 + 0.4 * vnoise(uv * 5.0)));
+  // roundel with the point's letter; mirrored on the back so it reads correctly from both sides
+  vec2 rc = vec2(0.47, 0.5) * uSize;
+  vec2 rq = m - rc; if (!gl_FrontFacing) rq.x = -rq.x;
+  float rr = length(rq), R = uSize.y * 0.33;
+  float afw = fwidth(rr);
+  float disc = 1.0 - smoothstep(R - afw, R + afw, rr);
+  float rim = disc * smoothstep(R * 0.86 - afw, R * 0.86 + afw, rr);
+  vec3 ink = uEmblem == 0 ? vec3(0.12, 0.12, 0.12) : uFlagCol * 0.75;
+  alb = mix(alb, pale, disc);
+  alb = mix(alb, ink, rim);
+  float gh = R * 1.05;                       // letter height
+  vec2 g = (rq + vec2(gh * 5.0 / 14.0, gh * 0.5)) / (gh / 7.0);
+  float letter = glyph(g) * disc;
+  alb = mix(alb, ink, letter);
+  // weave, folds, fading and grime toward the free end and lower edge
+  alb *= 0.9 + 0.1 * vnoise(uv * vec2(140.0, 90.0)) + 0.06 * vnoise(uv * 7.0 + uPhase);
+  alb = mix(alb, vec3(0.2, 0.17, 0.12), clamp(smoothstep(0.5, 1.0, uv.x) * 0.25 + smoothstep(0.6, 1.0, uv.y) * 0.18, 0.0, 0.45) * (0.6 + 0.4 * vnoise(uv * 5.0)));
   vec3 n = normalize(gl_FrontFacing ? vNormal : -vNormal);
-  vec3 col = shade(alb, n, vWorld, 0.03, 8.0, 1.0);
-  // light through the cloth when backlit
+  float crease = gl_FrontFacing ? vCrease : -vCrease;
+  float ao = clamp(1.0 - max(crease, 0.0) * 0.55, 0.45, 1.0);
+  vec3 col = shade(alb, n, vWorld, 0.04, 10.0, ao);
   vec3 v = normalize(uCamPos - vWorld);
-  col += alb * uSunColor * max(dot(-n, uSunDir), 0.0) * 0.35 * shadowAt(vWorld, n) * step(0.0, dot(n, v));
+  float sh = shadowAt(vWorld, n);
+  // light through the cloth when backlit, and a soft fabric sheen at grazing angles
+  col += alb * uSunColor * max(dot(-n, uSunDir), 0.0) * 0.45 * sh;
+  col += alb * uSunColor * pow(1.0 - abs(dot(n, v)), 3.0) * 0.18 * sh * max(dot(n, uSunDir) + 0.3, 0.0);
+  // contested: the roundel and letter glow and pulse so a fight over the point reads from far away
+  col += (pale * disc * (1.0 - letter) * 0.5 + ink * letter * 0.4) * uPulse;
   outColor = vec4(fog(col, vWorld), 1.0);
 }`;
 
@@ -1652,6 +1761,38 @@ void main(){
   o = vec4(c / 16.0, 1.0);
 }`;
 
+// ---------------- Light shafts (god rays) ----------------
+// Screen-space radial blur toward the sun of the open-sky mask (scene alpha: 0 = sky, 1 = anything solid), at a
+// fraction of the render resolution. Sky near the sun lights the samples; trees, buildings, smoke and clouds between
+// cut it into shafts. Output: shaft intensity in r (the composite tints it with the sun's colour).
+export const RAYS_FS = /* glsl */ `
+in vec2 vUV;
+uniform sampler2D uScene;
+uniform vec2 uSun;      // sun position in screen uv (may lie off screen)
+uniform float uAspect;
+uniform int uSamples;
+out vec4 o;
+void main(){
+  vec2 d = uSun - vUV;
+  float len = length(d * vec2(uAspect, 1.0));
+  // march at most ~0.75 screen heights toward the sun: long enough for shafts, short enough to keep detail
+  vec2 stp = d * min(1.0, 0.75 / max(len, 1e-4)) / float(uSamples);
+  float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));   // interleaved gradient noise
+  vec2 uv = vUV + stp * ign;
+  float acc = 0.0, w = 1.0, wsum = 0.0;
+  for (int i = 0; i < 64; i++) {
+    if (i >= uSamples) break;
+    vec2 q = uv;
+    float open = 1.0 - texture(uScene, clamp(q, vec2(0.001), vec2(0.999))).a;
+    vec2 s = (q - uSun) * vec2(uAspect, 1.0);
+    float glow = exp(-dot(s, s) * 5.0) + exp(-dot(s, s) * 60.0) * 1.5;
+    acc += open * glow * w; wsum += w;
+    w *= 0.965;
+    uv += stp;
+  }
+  o = vec4(acc / wsum, 0.0, 0.0, 1.0);
+}`;
+
 export const COMPOSITE_FS = /* glsl */ `
 in vec2 vUV;
 uniform sampler2D uScene;
@@ -1673,6 +1814,11 @@ uniform vec4 uHeat[6];     // heat shimmer: screen uv.xy, radius (in screen heig
 uniform vec4 uShock[3];    // blast shockwaves: screen uv.xy, ring radius (screen heights), strength
 uniform float uAspect;
 uniform float uMini;       // 0..1 tilt-shift "miniature": sharp band across the middle, blurred top and bottom, toy colours
+uniform sampler2D uRays;   // light shafts (r)
+uniform vec3 uRayCol;      // shaft colour x strength (0 = off)
+uniform vec4 uSunFlare;    // sun screen uv, flare strength, 0
+uniform vec2 uTexel;       // 1 / render size
+uniform float uSharpen;    // contrast-adaptive sharpening amount (more at reduced render resolution)
 out vec4 o;
 vec3 aces(vec3 x){ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
 float h(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * .1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
@@ -1712,6 +1858,41 @@ void main(){
   c.g = texture(uScene, uv).g;
   c.b = texture(uScene, uv + dc * ab).b;
   c = max(c, vec3(0.0));                 // never feed negative colour to the tone curve
+  if (uSharpen > 0.0) {
+    // contrast-adaptive sharpening: a negative-lobe cross, weaker where local contrast is already high, clamped to the
+    // neighbourhood so edges never ring. Recovers detail lost to a reduced render resolution and the resolve.
+    vec3 nN = max(texture(uScene, uv + vec2(0.0, uTexel.y)).rgb, 0.0), nS = max(texture(uScene, uv - vec2(0.0, uTexel.y)).rgb, 0.0);
+    vec3 nE = max(texture(uScene, uv + vec2(uTexel.x, 0.0)).rgb, 0.0), nW = max(texture(uScene, uv - vec2(uTexel.x, 0.0)).rgb, 0.0);
+    vec3 mn = min(c, min(min(nN, nS), min(nE, nW))), mx = max(c, max(max(nN, nS), max(nE, nW)));
+    float lmx = dot(mx, vec3(0.2126, 0.7152, 0.0722)), lmn = dot(mn, vec3(0.2126, 0.7152, 0.0722));
+    float amp = clamp(min(lmn, 2.0 * max(lmx, 1e-4) - lmx) / max(lmx, 1e-4), 0.0, 1.0);   // 1 in flat areas, 0 at hard edges
+    float k = -uSharpen * sqrt(amp) * 0.2;
+    c = clamp((c + (nN + nS + nE + nW) * k) / (1.0 + 4.0 * k), mn, mx);
+  }
+  if (uRayCol.r + uRayCol.g + uRayCol.b > 0.0) {
+    // shafts, slightly blurred on the way up from their low resolution
+    float r = texture(uRays, vUV).r * 0.5 + (texture(uRays, vUV + uTexel * vec2(2.5, 1.5)).r + texture(uRays, vUV - uTexel * vec2(2.5, 1.5)).r) * 0.25;
+    c += uRayCol * r;
+  }
+  if (uSunFlare.z > 0.0) {
+    // lens flare: a soft anamorphic streak through the sun and a few ghosts mirrored across the centre
+    vec2 sp = uSunFlare.xy, toC = 0.5 - sp;
+    // how much of the sun is in open sky (a tree or wall in front of it kills the flare)
+    float vis = 0.0;
+    for (int i = 0; i < 5; i++) { vec2 o5 = vec2(float(i % 3) - 1.0, float(i / 3) * 2.0 - 1.0) * 0.006; vis += 1.0 - texture(uScene, sp + o5 * vec2(1.0 / uAspect, 1.0)).a; }
+    vis = clamp(vis / 5.0, 0.0, 1.0); vis *= vis;
+    vec2 q = (uv - sp) * vec2(uAspect, 1.0);
+    vec3 fl = vec3(1.0, 0.85, 0.7) * exp(-abs(q.y) * 220.0) * exp(-abs(q.x) * 3.5) * 0.6;
+    fl += vec3(1.0, 0.9, 0.75) * exp(-dot(q, q) * 90.0) * 0.35;
+    const vec4 G[5] = vec4[5](vec4(0.55, 0.035, 0.5, 0.6), vec4(0.9, 0.06, 0.35, 0.9), vec4(1.25, 0.025, 0.6, 0.3), vec4(1.55, 0.11, 0.18, 0.75), vec4(1.85, 0.045, 0.4, 0.1));
+    for (int i = 0; i < 5; i++) {
+      vec2 gp = sp + toC * G[i].x * 2.0;
+      float gd = length((uv - gp) * vec2(uAspect, 1.0));
+      float disc = smoothstep(G[i].y, G[i].y * 0.75, gd) * (0.6 + 0.4 * smoothstep(G[i].y * 0.4, G[i].y, gd));   // brighter rim
+      fl += mix(vec3(0.35, 0.6, 1.0), vec3(1.0, 0.55, 0.25), G[i].w) * disc * G[i].z * 0.12;
+    }
+    c += fl * uSunFlare.z * vis;
+  }
   if (uMini > 0.0) {
     // shallow depth of field faked in screen space: blur grows away from a band a little below the centre
     float k = smoothstep(0.07, 0.36, abs(uv.y - 0.55)) * uMini;

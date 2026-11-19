@@ -10,13 +10,13 @@ export const HALF = MAP_SIZE / 2;
 export const WATER_LEVEL = 0;
 export const PLAY_BOUND = 188;
 
-export const KIND = { WALL: 0, ROOF: 1, CRATE: 2, SANDBAG: 3, LANDMARK: 4, TRUNK: 5, AMMO: 6, FLOOR: 7, SLAB: 8, POLE: 9, PROP: 10, BRIDGE: 11, GLASS: 12, FENCE: 13 };   // FENCE: vehicle-only colliders (not in the spatial hash)
+export const KIND = { WALL: 0, ROOF: 1, CRATE: 2, SANDBAG: 3, LANDMARK: 4, TRUNK: 5, AMMO: 6, FLOOR: 7, SLAB: 8, POLE: 9, PROP: 10, BRIDGE: 11, GLASS: 12, FENCE: 13, DOOR: 14 };   // DOOR: a hinged door leaf's collider, live while it's shut (map.doors)   // FENCE: vehicle-only colliders (not in the spatial hash)
 export function impactSurface(box) {
   if (!box) return SURFACE.SOFT;
   switch (box.kind) {
     case KIND.GLASS: return SURFACE.GLASS;
     case KIND.BRIDGE: return box.surface === 'concrete' ? SURFACE.STONE : SURFACE.WOOD;
-    case KIND.TRUNK: case KIND.CRATE: case KIND.FENCE: case KIND.SLAB: return SURFACE.WOOD;
+    case KIND.TRUNK: case KIND.CRATE: case KIND.FENCE: case KIND.SLAB: case KIND.DOOR: return SURFACE.WOOD;
     case KIND.SANDBAG: return SURFACE.SOFT;
     case KIND.POLE: return box.prop === 'tpole' ? SURFACE.WOOD : SURFACE.METAL;
     case KIND.PROP: return box.hay ? SURFACE.SOFT : SURFACE.METAL;
@@ -24,6 +24,8 @@ export function impactSurface(box) {
     default: return box.surface === 'metal' ? SURFACE.METAL : SURFACE.STONE;
   }
 }
+export const DOOR_W = 1.1, DOOR_H = 2.15;   // door opening (m)
+export const TOWER_TICKETS = { lost: 40, gained: 20, score: 300 };   // a toppled mast: its team loses, the other gains
 export const BRIDGE_CLEAR = 2.3;   // bridge decks arch to at least this height above the water mid-span
 export const BRIDGE_DECK = 0.5;    // deck section thickness (thick enough that stepped neighbours still overlap)
 export const ROAD_HALF = 1.9;   // dirt road half width (m)
@@ -219,6 +221,7 @@ export function createMap(source = 1337) {
   // ---------- Structures ----------
   const boxes = [];
   const buildings = [];
+  const doors = [];   // { id, boxId, building, axis, a0, a1 (span along the wall, hinge at a0), c (wall centre line), y, inward, jambs, open }
   const addBox = (minx, miny, minz, maxx, maxy, maxz, kind, hp, building = -1, color = null) => {
     const id = boxes.length;
     boxes.push({ id, min: [minx, miny, minz], max: [maxx, maxy, maxz], kind, hp, maxHp: hp, destructible: hp > 0, building, color });
@@ -543,6 +546,26 @@ export function createMap(source = 1337) {
         }
       }
       if (door >= 0) (b.doorSpans || (b.doorSpans = [])).push([wi, wl.a0 + door * cw, wl.a0 + (door + 1) * cw]);
+      // Doors: houses that aren't ruins get a real door in each outside doorway (not the opening into an annex): wall
+      // piers either side narrow the 2 m column to a DOOR_W opening, and a door leaf hangs in it, hinged on one pier.
+      // Shut, its box is a live collider; open, the server switches it off (map.alive) and clients swing the leaf.
+      const hasDoor = door >= 0 && cond !== 2 && !(plan.gap && wi === plan.gap.wall), side = (cw - DOOR_W) / 2;
+      if (hasDoor) {
+        const a = wl.a0 + door * cw, cm = (wl.c0 + wl.c1) / 2, jambs = [];
+        for (const [p0, p1] of [[a, a + side], [a + cw - side, a + cw]]) for (const r of [0, 1]) {
+          const jid = wl.axis === 'x'
+            ? addBox(p0, y0 + rows[r][0], wl.c0, p1, y0 + rows[r][1], wl.c1, KIND.WALL, 100, bIdx, tint)
+            : addBox(wl.c0, y0 + rows[r][0], p0, wl.c1, y0 + rows[r][1], p1, KIND.WALL, 100, bIdx, tint);
+          b.wallIds.push(jid); jambs.push(jid);
+        }
+        const d0 = a + side, d1 = a + cw - side, th = 0.03;
+        const did = wl.axis === 'x'
+          ? addBox(d0, y0 + 0.05, cm - th, d1, y0 + DOOR_H, cm + th, KIND.DOOR, 90, bIdx)
+          : addBox(cm - th, y0 + 0.05, d0, cm + th, y0 + DOOR_H, d1, KIND.DOOR, 90, bIdx);
+        // hinge on the d0 end; the leaf swings into the house (inward normal from the wall toward the centre)
+        const inward = wl.axis === 'x' ? Math.sign((z0 + z1) / 2 - cm) : Math.sign((x0 + x1) / 2 - cm);
+        doors.push({ id: doors.length, boxId: did, building: bIdx, axis: wl.axis, a0: d0, a1: d1, c: cm, y: y0 + 0.05, inward, jambs, open: false });
+      }
       for (let c = 0; c < n; c++) {
         if (win[c]) (b.winSpans || (b.winSpans = [])).push([wi, wl.a0 + c * cw, wl.a0 + (c + 1) * cw, 1]);
         if (win2[c]) (b.winSpans || (b.winSpans = [])).push([wi, wl.a0 + c * cw, wl.a0 + (c + 1) * cw, 4]);
@@ -624,7 +647,7 @@ export function createMap(source = 1337) {
       b.chimney = { x: cx, y: top + 0.16, z: cz, id: stack };
     }
     // most buildings get a ground floor (indestructible; boards or tiles chosen by the renderer)
-    if (storeys === 2 || ((bIdx + 1) * 2654435761 >>> 0) % 100 < 85) b.floorId = addBox(x0 + t, y0 - 0.3, z0 + t, x1 - t, y0 + 0.05, z1 - t, KIND.FLOOR, 0, bIdx);
+    if (plan.floor || storeys === 2 || ((bIdx + 1) * 2654435761 >>> 0) % 100 < 85) b.floorId = addBox(x0 + t, y0 - 0.3, z0 + t, x1 - t, y0 + 0.05, z1 - t, KIND.FLOOR, 0, bIdx);
     if (storeys === 2) {
       // staircase against a wall without a door, climbing into a hole in the upper floor
       const sw = stairWall;
@@ -671,10 +694,15 @@ export function createMap(source = 1337) {
       if (aw >= 6 && aw % 2 === 0 && ox % 2 === 0 && ox >= 0 && ox + aw <= w && mainCol <= n - 2 && (!fits || fits(ax0, az0, ax0 + aw, az0 + ad)))
         spec = { ax0, az0, aw, ad, mainCol, side };
     }
-    makeBuilding(x0, z0, w, d, y0, spec ? { ...plan, gap: { wall: spec.side === 'n' ? 0 : 1, col: spec.mainCol } } : plan);
+    makeBuilding(x0, z0, w, d, y0, spec ? { ...plan, floor: true, gap: { wall: spec.side === 'n' ? 0 : 1, col: spec.mainCol } } : plan);
     const main = buildings[buildings.length - 1];
-    if (spec) makeBuilding(spec.ax0, spec.az0, spec.aw, spec.ad, y0, { storeys: 1, cond: main.cond, roof: annex.roof, ridge: annex.ridge ?? 'z', chimney: false,
-      gap: { wall: spec.side === 'n' ? 1 : 0, col: 1 } });
+    if (spec) {
+      makeBuilding(spec.ax0, spec.az0, spec.aw, spec.ad, y0, { storeys: 1, cond: main.cond, roof: annex.roof, ridge: annex.ridge ?? 'z', chimney: false, floor: true,
+        gap: { wall: spec.side === 'n' ? 1 : 0, col: 1 } });
+      // threshold: the floor carried through the doorway in the two back-to-back walls (both 2 m columns line up)
+      const jz = spec.side === 'n' ? z0 : z0 + d, t = main.t, dx0 = spec.ax0 + 2;
+      main.thresholdId = addBox(dx0, y0 - 0.3, jz - t, dx0 + 2, y0 + 0.05, jz + t, KIND.FLOOR, 0, buildings.indexOf(main));
+    }
     return !!spec;
   }
 
@@ -690,11 +718,17 @@ export function createMap(source = 1337) {
   }
   // ---------- Radio masts ----------
   const towers = [], dormant = [];
-  function buildTower(x, z) {
+  // each mast belongs to a team (the nearer HQ's, unless the level says): it's theirs to guard, and the enemy
+  // gains tickets for bringing it down (server/game.js, TOWER_TICKETS)
+  function buildTower(x, z, team = null) {
     const A = TOWER.half, ti = towers.length;
+    if (team === null) {
+      team = Math.hypot(x - hqs[0].x, z - hqs[0].z) <= Math.hypot(x - hqs[1].x, z - hqs[1].z) ? 0 : 1;
+      if (towers.length === 1 && towers[0].team === team) team = 1 - team;   // two masts: one each
+    }
     const ground = TOWER_FEET.map(([sx, sz]) => heightAt(x + sx * A, z + sz * A));
     const base = Math.max(...ground, heightAt(x, z)) + 0.9;   // top of the fundaments: where the legs stand
-    const t = { x, z, y: base, feet: [], parts: [], fallen: [], lay: [], dir: -1, landed: false, firstLost: -1 };
+    const t = { x, z, y: base, team, feet: [], parts: [], fallen: [], lay: [], dir: -1, landed: false, firstLost: -1 };
     const ghost = (id) => { boxes[id].ghost = true; boxes[id].surface = 'metal'; boxes[id].tower = ti; return id; };
     TOWER_FEET.forEach(([sx, sz], k) => {
       const fx = x + sx * A, fz = z + sz * A;
@@ -744,7 +778,7 @@ export function createMap(source = 1337) {
   {
     // authored levels list theirs; a generated level gets one (sometimes two) on high ground from its seed
     const sites = layout.towers;
-    if (sites) for (const { x, z } of sites) buildTower(x, z);
+    if (sites) for (const { x, z, team } of sites) buildTower(x, z, team ?? null);
     else {
       const tr = mulberry32((seed ^ 0x7a3f11c5) >>> 0);
       const want = tr() < 0.55 ? (tr() < 0.18 ? 2 : 1) : 0, A = TOWER.half + 1;
@@ -982,7 +1016,16 @@ export function createMap(source = 1337) {
     });
     // outer defences: tank traps, wire, foxholes with a sandbag lip facing out
     for (let k = 0; k < 4; k++) ringPick(f.x, f.z, 30, 39, 1.0, (x, z) => { prop('hedgehog', x, heightAt(x, z) - 0.05, z, prng() * 6.28, 0.9 + prng() * 0.2, [0.65, 0.65, 1.3]); claim(x, z, 0.9); });
-    for (let k = 0; k < 2; k++) ringPick(f.x, f.z, 33, 40, 2.2, (x, z, a) => { prop('wire', x, heightAt(x, z), z, -a, 1); claim(x, z, 2.2, 2.2); });
+    // barbed wire: runs of two or three coils end to end across the approaches, a few loose coils in between
+    for (let k = 0; k < 3; k++) ringPick(f.x, f.z, 32, 41, 2.2, (x, z, a) => {
+      const n = 2 + (prng() < 0.5 ? 1 : 0), tx = -Math.sin(a), tz = Math.cos(a);   // along the ring
+      for (let j = 0; j < n; j++) {
+        const o = (j - (n - 1) / 2) * 3.9, wx = x + tx * o, wz = z + tz * o, wy = heightAt(wx, wz);
+        if (wy < 0.4 || !free(wx, wz, 1.8, 0.2)) continue;
+        prop('wire', wx, wy, wz, Math.PI / 2 - a + (prng() - 0.5) * 0.12, 1); claim(wx, wz, 2.2, 2.2);
+      }
+    }, 40);
+    for (let k = 0; k < 3; k++) ringPick(f.x, f.z, 30, 46, 2.2, (x, z) => { prop('wire', x, heightAt(x, z), z, prng() * 6.28, 1); claim(x, z, 2.2, 2.2); });
     for (let k = 0; k < 3; k++) ringPick(f.x, f.z, 31, 40, 3.2, (x, z, a) => {
       dig(x, z, 3.4, 1.0);
       const px = x + Math.cos(a) * 2.6, pz = z + Math.sin(a) * 2.6;
@@ -1318,6 +1361,8 @@ export function createMap(source = 1337) {
 
   return {
     level: layout.key, name: layout.name, seed, routeVersion: 0, size: MAP_SIZE, res: MAP_RES, cell: CELL, heights, origHeights: heights.slice(), heightAt, normalAt,
+    doors,
+    wires: props.filter((p) => p.t === 'wire').map((p) => ({ x: p.x, y: p.y, z: p.z, ux: Math.cos(p.yaw), uz: -Math.sin(p.yaw) })),
     boxes, buildings, flags, hqs, towers, dormant, fences, trees, bushes, lamps, ammo, bagWalls, vehicleSpawns, roads, props, poleLines, bridges, groundAt, vehOnly, alive, queryBoxes, raycast, visible, craters: [],
   };
 }
@@ -1438,6 +1483,8 @@ export function settleStructures(map, out) {
     destroyBox(map, id, out);
     (out.fell || (out.fell = new Set())).add(id);
   }
+  // a shut door whose frame came down goes with it (an open one is already out of the way; clients stop drawing it)
+  for (const d of map.doors || []) if (map.alive[d.boxId] && !d.jambs.every((id) => map.alive[id])) { destroyBox(map, d.boxId, out); (out.fell || (out.fell = new Set())).add(d.boxId); }
   return out;
 }
 
@@ -1485,6 +1532,28 @@ export function resetMap(map) {
   for (const t of map.towers) { t.dir = -1; t.landed = false; t.firstLost = -1; }
   for (const b of map.boxes) b.hp = b.maxHp;
   for (const b of map.buildings) b.collapsed = false;
+  for (const d of map.doors || []) d.open = false;
+}
+
+// Doors (server decides, clients follow DOOR events). A door can be swung when its frame still stands; open, its
+// collider is off. doorUsable: the frame (both jambs) is intact.
+export const doorUsable = (map, d) => d.jambs.every((id) => map.alive[id]) && map.boxes[d.boxId].hp > 0;
+// the door a soldier at s can work: within reach of its middle, frame standing, and not behind them
+export function doorAt(map, s) {
+  let best = null, bd = 1.9;
+  const fx = -Math.sin(s.yaw), fz = -Math.cos(s.yaw);
+  for (const d of map.doors || []) {
+    const cx = d.axis === 'x' ? (d.a0 + d.a1) / 2 : d.c, cz = d.axis === 'x' ? d.c : (d.a0 + d.a1) / 2;
+    const dx = cx - s.x, dz = cz - s.z, dist = Math.hypot(dx, dz);
+    if (dist >= bd || Math.abs(s.y - d.y) > 1.2 || !doorUsable(map, d)) continue;
+    if (dist > 0.7 && (dx * fx + dz * fz) / dist < 0.2) continue;
+    best = d; bd = dist;
+  }
+  return best;
+}
+export function setDoor(map, d, open) {
+  d.open = !!open;
+  map.alive[d.boxId] = open ? 0 : 1;
 }
 
 // ---------- Radio masts (server decides, clients follow the TOPPLE events) ----------
