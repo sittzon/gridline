@@ -13,7 +13,10 @@ export function gridRef(x, z) {
   const e = Math.floor((x + MAP_SIZE / 2) / 10), n = Math.floor((MAP_SIZE / 2 - z) / 10);
   return String(((e % 100) + 100) % 100).padStart(2, '0') + String(((n % 100) + 100) % 100).padStart(2, '0');
 }
-const kbd = (k) => `<kbd>${esc(k)}</kbd>`;
+// key caps follow the device in use: main sets the labeller (input.label) - keyboard keys, or gamepad buttons
+let keyLabel = (k) => ({ text: k, pad: false });
+export function setKeyLabel(fn) { keyLabel = fn; }
+export const kbd = (k) => { const l = keyLabel(k); return `<kbd${l.pad ? ` class="pad${l.face ? ' face' : ''}"` : ''}>${esc(l.text)}</kbd>`; };
 // one notice at a time: a higher-priority message never gets stepped on by a lower one
 // (0 chatter, 1 team news, 2 personal, 3 objective)
 
@@ -200,11 +203,13 @@ export class Hud {
   // coach line: a few key hints shown at spawn until the player has used them
   coach(items, secs = 6) {
     const el = this.coachEl;
+    this.coachItems = items;
     if (!items.length) { el.hidden = true; return; }
     el.innerHTML = items.map(([k, t]) => `<span>${k.map(kbd).join(' ')} ${esc(t)}</span>`).join('');
     el.hidden = false; el.classList.remove('off');
     clearTimeout(this._coachT); this._coachT = setTimeout(() => el.classList.add('off'), secs * 1000);
   }
+  recoach() { if (this.coachItems && !this.coachEl.hidden && !this.coachEl.classList.contains('off')) this.coach(this.coachItems, 4); }   // device switched: same hints, new key caps
   // killer card under the death cam: who, with what, from how far
   deathCard(info) {
     const el = $('#deathCard');

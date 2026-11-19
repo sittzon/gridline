@@ -639,29 +639,241 @@ def build_wheels():
     part('tyre', *t)
     AO['tyre'] = (0.1, 0.5)
 
+def plate(pts, axis, a, b, bevel=0.0, sharp=35, name='plate'):
+    """flat outline extruded into a panel. axis 'x': pts are (z, y) and the panel spans x = a..b; 'z': (x, y); 'y': (x, z)"""
+    P = (lambda u, v, w: (w, v, u)) if axis == 'x' else (lambda u, v, w: (u, v, w)) if axis == 'z' else (lambda u, v, w: (u, w, v))
+    bm = bmesh.new()
+    lo = [bm.verts.new(P(u, v, a)) for u, v in pts]; hi = [bm.verts.new(P(u, v, b)) for u, v in pts]
+    n = len(pts)
+    bm.faces.new(lo); bm.faces.new(list(reversed(hi)))
+    for i in range(n): bm.faces.new((lo[i], hi[i], hi[(i + 1) % n], lo[(i + 1) % n]))
+    bmesh.ops.triangulate(bm, faces=[f for f in bm.faces if len(f.verts) > 4])
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    ob = obj_from_bm(bm, name)
+    if bevel > 0:
+        modifier(ob, 'BEVEL', width=bevel, segments=2, limit_method='ANGLE', angle_limit=math.radians(30)); apply(ob)
+    return smooth(ob, sharp)
+
+def arc(cu, cv, r, a0, a1, n):
+    return [(cu + r * math.cos(math.radians(a0 + (a1 - a0) * i / n)), cv + r * math.sin(math.radians(a0 + (a1 - a0) * i / n))) for i in range(n + 1)]
+
+def torus(c, R, r, N=28, n=8):
+    """ring in the XY plane (axis Z)"""
+    rings = []
+    for i in range(N + 1):
+        a = math.tau * i / N
+        rings.append([(c[0] + (R + r * math.cos(math.tau * k / n)) * math.cos(a), c[1] + (R + r * math.cos(math.tau * k / n)) * math.sin(a), c[2] + r * math.sin(math.tau * k / n)) for k in range(n)])
+    return loft(rings, False, False, sharp=None)
+
+def bent(path, r, N=8, round_=0.06):
+    """tube through corner points with the corners rounded off"""
+    path = [Vector(p) for p in path]; out = [path[0]]
+    for a, b, c in zip(path, path[1:], path[2:]):
+        d0, d1 = (a - b), (c - b)
+        k0, k1 = min(round_, d0.length * 0.45), min(round_, d1.length * 0.45)
+        p0, p1 = b + d0.normalized() * k0, b + d1.normalized() * k1
+        out += [p0, (p0 + p1) * 0.25 + b * 0.5, p1]
+    out.append(path[-1])
+    return tube(out, r, N=N, sharp=None)
+
 def build_jeep():
-    def prof(yb, yt, w, top_w):
-        return [(-w, yb), (w, yb), (w, yt - 0.08), (top_w, yt), (-top_w, yt), (-w, yt - 0.08)]
-    body = poly_loft([(-2.25, prof(0.68, 1.02, 0.86, 0.78)), (-2.1, prof(0.62, 1.2, 0.92, 0.84)), (-0.8, prof(0.62, 1.32, 0.95, 0.88)),
-                      (-0.7, prof(0.62, 1.38, 0.97, 0.92)), (1.95, prof(0.62, 1.38, 0.97, 0.92)), (2.08, prof(0.7, 1.3, 0.94, 0.9))], 35, 'jeep')
-    modifier(body, 'BEVEL', width=0.03, segments=2, limit_method='ANGLE', angle_limit=math.radians(25)); apply(body); smooth(body, 35)
-    o = [body]
-    o.append(box((0, 1.39, -1.45), (1.6, 0.04, 1.2), 0.02))                                 # hood panel
-    o.append(box((0, 1.44, -1.6), (0.5, 0.05, 0.5), 0.02))                                  # hood scoop
+    """LRV: an open-topped light reconnaissance 4x4. One mesh per surface so the game can colour them: body (team
+    paint), chassis (dark steel: frame, axles, bumpers, roll cage, screen frame), seats (canvas), glass, kit (olive
+    stowage), lamps and tail lights; the steering wheel and the pintle-mounted machine gun are separate so they turn.
+    Game coordinates: -Z is forward, the ground is y = 0, wheels at x = +-0.98, z = -1.38 / +1.35, diameter 0.86."""
+    B, C, S, G, K, LP, TL = [], [], [], [], [], [], []      # body, chassis, seats, glass, kit, lamps, tail lights
+    W, T = 0.9, 0.04            # outer half width, panel thickness
+    YS, YB, YF = 0.66, 1.42, 0.85   # sill, belt line, floor top
+    ZF, ZT = -0.95, 2.1         # firewall, tail
+    FA, RA, AR = -1.38, 1.35, 0.57   # front / rear axle z, wheel-arch radius
+    # ---------------- tub
+    B.append(box((0, YF - 0.035, (ZF + ZT) / 2), (2 * W - 0.02, 0.07, ZT - ZF), 0.01))                       # floor
+    for i in range(9):                                                                                        # pressed floor ribs
+        B.append(box((0, YF + 0.004, -0.75 + i * 0.16), (1.1, 0.012, 0.05), 0.004))
+    B.append(box((0, YF + 0.06, -0.15), (0.26, 0.12, 1.5), 0.03))                                             # transmission tunnel
     for sx in (-1, 1):
-        o.append(box((sx * 1.0, 1.0, -1.38), (0.3, 0.1, 1.15), 0.03, fn=lambda x, y, z: (x, y + 0.12 * (abs(z) * 2) ** 2, z)))  # front flare
-        o.append(box((sx * 1.0, 1.05, 1.35), (0.3, 0.1, 1.15), 0.03, fn=lambda x, y, z: (x, y + 0.12 * (abs(z) * 2) ** 2, z)))
-        o.append(box((sx * 0.985, 1.12, -0.25), (0.05, 0.42, 1.15), 0.02))                 # door
-        o.append(box((sx * 1.01, 1.18, -0.05), (0.03, 0.04, 0.16), 0.008))                 # door handle
-        o.append(box((sx * 0.98, 0.72, 0.0), (0.12, 0.08, 1.4), 0.02))                     # rock slider
-        o.append(cyl((sx * 0.62, 1.12, -2.24), (sx * 0.62, 1.12, -2.3), 0.1, None, 16, 40))  # headlight bezel
+        side = [(ZF, YS), (RA - 0.52, YS)] + arc(RA, 0.43, AR, 156, 24, 8) + [(RA + 0.52, YS), (ZT, YS), (ZT, YB), (0.52, YB), (0.4, 1.1), (-0.5, 1.1), (-0.62, YB), (ZF, YB)]
+        B.append(plate(side, 'x', sx * (W - T), sx * W, 0.008))
+        lip = arc(RA, 0.43, AR + 0.075, 160, 20, 8) + list(reversed(arc(RA, 0.43, AR - 0.005, 160, 20, 8)))   # arch flare
+        B.append(plate(lip, 'x', sx * (W - 0.01), sx * (W + 0.11), 0.012))
+        B.append(box((sx * 0.7, 1.0, RA), (0.4, 0.3, 1.16), 0.02))                                            # wheel housing in the bed
+        B.append(box((sx * (W + 0.006), 1.26, 1.2), (0.012, 0.035, 1.5), 0.004))                              # pressed swage lines
+        B.append(box((sx * (W + 0.006), 0.8, -0.05), (0.012, 0.035, 1.5), 0.004))
+        B.append(box((sx * (W - T / 2), YB + 0.012, 1.3), (T + 0.03, 0.03, 1.56), 0.01))                      # capping rail
+        B.append(box((sx * (W - T / 2), YB + 0.012, -0.785), (T + 0.03, 0.03, 0.33), 0.01))
+        B.append(box((sx * (W - T / 2), 1.112, -0.05), (T + 0.03, 0.03, 0.84), 0.01))                         # door sill rail
+        S.append(box((sx * (W - T / 2), 1.3, -0.05), (0.012, 0.05, 1.0), 0.004, rot=rot_x(0.34 * 0)))           # canvas door strap
+        for k in range(2):
+            C.append(box((sx * (W + 0.008), 1.36, 0.62 + k * 0.5), (0.02, 0.05, 0.035), 0.006))               # tie-down cleats
+        # front wing: flat top over the wheel, sloped nose, step down to the sill
+        wing = [(ZF + 0.02, 1.03), (-1.84, 1.03), (-2.1, 0.8), (-2.07, 0.74), (-1.82, 0.975), (ZF + 0.02, 0.975)]
+        B.append(plate(wing, 'x', sx * 0.62, sx * 1.03, 0.012))
+        B.append(plate([(ZF + 0.02, 1.03), (ZF + 0.02, YS), (ZF - 0.03, YS), (ZF - 0.03, 1.03)], 'x', sx * 0.62, sx * 1.03, 0.01))   # wing back plate
+        B.append(box((sx * 0.83, 1.05, -1.95), (0.1, 0.05, 0.07), 0.015))                                     # marker lamp housing
+        LP.append(box((sx * 0.83, 1.05, -1.99), (0.07, 0.03, 0.012), 0.004))
+        C.append(box((sx * 0.98, 0.68, -0.05), (0.16, 0.05, 1.5), 0.015))                                     # side step
+        for z in (-0.6, 0.5):
+            C.append(box((sx * 0.92, 0.72, z), (0.05, 0.1, 0.05), 0.01))
+    # ---------------- bonnet, grille, cowl
+    def prof(w, yb, yt): return [(-w, yb), (w, yb), (w, yt - 0.07), (w - 0.09, yt), (-(w - 0.09), yt), (-w, yt - 0.07)]
+    hood = poly_loft([(-2.17, prof(0.63, 0.72, 1.3)), (ZF, prof(0.74, 0.72, 1.42))], 35, 'hood')
+    modifier(hood, 'BEVEL', width=0.02, segments=2, limit_method='ANGLE', angle_limit=math.radians(25)); apply(hood); smooth(hood, 35)
+    B.append(hood)
+    tilt = rot_x(-math.atan2(0.12, 1.22))
+    B.append(box((0, 1.365, -1.56), (0.035, 0.016, 1.16), 0.005, rot=tilt))                                   # centre hinge
+    for sx in (-1, 1):
+        B.append(box((sx * 0.33, 1.363, -1.56), (0.5, 0.012, 1.0), 0.006, rot=tilt))                          # raised bonnet panels
+        for i in range(6):
+            B.append(box((sx * 0.705, 1.13, -1.95 + i * 0.13), (0.03, 0.14, 0.045), 0.008, rot=rot_y(sx * 0.3)))   # side louvres
+        C.append(box((sx * 0.66, 1.25, -1.2), (0.03, 0.03, 0.09), 0.006))                                     # bonnet catches
+        C.append(box((sx * 0.6, 1.26, -2.1), (0.03, 0.03, 0.09), 0.006))
+    B.append(box((0, 1.02, -2.19), (1.3, 0.6, 0.05), 0.012))                                                  # grille panel
+    B.append(box((0, 1.33, -2.2), (1.3, 0.04, 0.08), 0.012))                                                  # grille top bar
     for i in range(7):
-        o.append(box((-0.48 + i * 0.16, 1.0, -2.26), (0.07, 0.34, 0.04), 0.008))           # grille slots
-    o.append(box((0, 0.66, -2.35), (1.9, 0.16, 0.16), 0.02))                                # front bumper
-    o.append(box((0, 0.7, 2.15), (1.8, 0.14, 0.12), 0.02))                                  # rear bumper
-    o.append(box((0, 0.98, 2.1), (1.4, 0.4, 0.05), 0.01))                                   # tailgate
-    part('jeep_body', *o)
-    AO['jeep_body'] = (0.35, 0.7)
+        C.append(box((-0.27 + i * 0.09, 1.0, -2.213), (0.045, 0.4, 0.02), 0.004))                             # slots (read as openings)
+    for sx in (-1, 1):
+        B.append(cyl((sx * 0.47, 1.08, -2.2), (sx * 0.47, 1.08, -2.26), 0.115, 0.105, 20, 40, 0.008))         # headlight bowls
+        LP.append(cyl((sx * 0.47, 1.08, -2.258), (sx * 0.47, 1.08, -2.272), 0.088, 0.08, 20, 40))
+        LP.append(cyl((sx * 0.47, 0.88, -2.21), (sx * 0.47, 0.88, -2.228), 0.04, None, 12, 40))               # side lights
+    B.append(box((0, 1.21, -0.83), (2 * W, 0.42, 0.25), 0.02))                                                # scuttle
+    B.append(box((0, 0.93, ZF + 0.015), (2 * W - 0.04, 0.2, 0.04), 0.008))                                    # toe board
+    C.append(box((0, 1.26, -0.7), (1.62, 0.24, 0.02), 0.006))                                                 # instrument panel
+    for dx, r in ((-0.6, 0.04), (-0.3, 0.04), (-0.13, 0.055), (0.0, 0.04)):
+        G.append(cyl((dx, 1.29, -0.69), (dx, 1.29, -0.683), r, None, 14, 40))                                 # dials
+    C.append(box((0.45, 1.25, -0.685), (0.42, 0.14, 0.012), 0.004))                                           # glove box lid
+    C.append(bent([(0.22, 1.36, -0.68), (0.22, 1.36, -0.6), (0.7, 1.36, -0.6), (0.7, 1.36, -0.68)], 0.012, 6, 0.03))   # passenger grab rail
+    C.append(cyl((-0.45, 1.27, -0.75), (-0.45, 1.535, -0.47), 0.022, None, 10))                               # steering column
+    C.append(cyl((-0.45, 1.51, -0.5), (-0.45, 1.55, -0.455), 0.045, 0.04, 12))
+    for dx, h in ((-0.58, 0.06), (-0.45, 0.06), (-0.3, 0.09)):
+        C.append(box((dx, 0.93, -0.86), (0.07, h, 0.02), 0.006, rot=rot_x(0.5)))                              # pedals
+    for dx, top in ((0.04, (0.07, 1.22, -0.22)), (-0.05, (-0.06, 1.12, -0.12))):
+        C.append(cyl((dx, 0.95, -0.3), top, 0.011, None, 6)); C.append(uvsphere(top, (0.025, 0.025, 0.025), 8, 6))   # gear and transfer levers
+    C.append(cyl((0.1, 0.96, 0.05), (0.1, 1.1, -0.05), 0.012, None, 6))                                       # handbrake
+    # ---------------- windscreen: frame, two panes, wipers, mirrors (hinged at the scuttle, leaning back)
+    wr = rot_x(0.3)
+    def ws(x, y, z=0.0):     # screen-space point -> body space (pivot at the foot of the screen)
+        v = wr @ Vector((x, y, z)); return (v.x, v.y + 1.44, v.z - 0.79)
+    def wbox(c, s, bevel=0.008): return box(ws(*c), s, bevel, rot=wr)
+    C += [wbox((0, 0.02, 0), (1.78, 0.05, 0.05)), wbox((0, 0.62, 0), (1.78, 0.05, 0.045)), wbox((-0.87, 0.32, 0), (0.05, 0.62, 0.045)), wbox((0.87, 0.32, 0), (0.05, 0.62, 0.045)),
+          wbox((0, 0.32, 0), (0.035, 0.6, 0.04))]
+    G += [wbox((-0.43, 0.32, 0), (0.82, 0.56, 0.012), 0.0), wbox((0.43, 0.32, 0), (0.82, 0.56, 0.012), 0.0)]
+    for sx in (-1, 1):
+        C.append(cyl(ws(sx * 0.43, 0.63, -0.02), ws(sx * 0.43, 0.63, -0.06), 0.022, None, 8))                 # wiper motor
+        C.append(tube([ws(sx * 0.43, 0.6, -0.022), ws(sx * 0.3, 0.3, -0.022)], 0.006, 4))                     # wiper arm
+        C.append(wbox((sx * 0.3, 0.3, -0.02), (0.012, 0.3, 0.012), 0.0))
+        C.append(cyl(ws(sx * 0.87, 0.02, 0), (sx * 0.9, 1.36, -0.8), 0.022, None, 8))                         # hinge post
+        C.append(bent([ws(sx * 0.9, 0.42, 0), ws(sx * 1.06, 0.44, 0.02), ws(sx * 1.06, 0.52, 0.02)], 0.01, 6, 0.03))   # mirror arm
+        C.append(box(ws(sx * 1.06, 0.6, 0.02), (0.13, 0.17, 0.025), 0.012, rot=wr))
+        G.append(box(ws(sx * 1.06, 0.6, 0.034), (0.11, 0.15, 0.004), 0.0, rot=wr))
+    # ---------------- seats: two buckets in front, a bench pad over the right wheel housing
+    for sx in (-0.45, 0.45):
+        C.append(box((sx, 0.99, 0.17), (0.42, 0.26, 0.42), 0.02))                                             # seat box
+        S.append(box((sx, 1.185, 0.15), (0.5, 0.13, 0.5), 0.045, 3))
+        S.append(box((sx, 1.53, 0.475), (0.5, 0.62, 0.11), 0.045, 3, rot=rot_x(0.2)))
+        for dx in (-0.2, 0.2):
+            C.append(cyl((sx + dx, 1.2, 0.42), (sx + dx, 1.55, 0.52), 0.014, None, 6))                        # back frame
+    S.append(box((0.5, 1.2, 1.3), (0.46, 0.1, 0.5), 0.04, 3))                                                 # rear seat pad
+    S.append(box((0.5, 1.5, 1.6), (0.46, 0.5, 0.09), 0.04, 3, rot=rot_x(0.16)))
+    C.append(box((0.5, 1.03, 1.3), (0.4, 0.26, 0.44), 0.02))
+    # ---------------- stowage in the bed and on the body
+    for i, (x, z, h) in enumerate(((-0.52, 0.95, 0.2), (-0.52, 1.28, 0.2), (-0.5, 1.12, 0.2))):
+        y = 1.15 + h / 2 + (h if i == 2 else 0)
+        K.append(box((x, y, z), (0.3, h, 0.3 if i < 2 else 0.46), 0.012, rot=rot_y(0.1 * (i - 1))))           # ammunition boxes, stacked
+        C.append(box((x, y + h / 2 + 0.01, z), (0.1, 0.02, 0.03), 0.004))
+    S.append(cyl((-0.86, 1.52, 0.75), (-0.86, 1.52, 1.85), 0.09, None, 12, None))                             # rolled tarpaulin on the rail
+    for z in (1.0, 1.6): C.append(torus((0, 0, 0), 0.093, 0.008, 12, 4)); C[-1].data.transform(Matrix.Translation((-0.86, 1.52, z)))
+    for sx in (-1, 1):                                                                                        # jerry cans on the rear corners
+        K.append(box((sx * 0.62, 1.2, ZT + 0.1), (0.34, 0.46, 0.15), 0.03))
+        K.append(box((sx * 0.62, 1.2, ZT + 0.178), (0.2, 0.3, 0.01), 0.004))
+        K.append(cyl((sx * 0.72, 1.43, ZT + 0.1), (sx * 0.72, 1.47, ZT + 0.1), 0.03, None, 8))
+        K.append(bent([(sx * 0.52, 1.43, ZT + 0.1), (sx * 0.52, 1.47, ZT + 0.1), (sx * 0.64, 1.47, ZT + 0.1), (sx * 0.64, 1.43, ZT + 0.1)], 0.01, 6, 0.02))
+        C.append(box((sx * 0.62, 0.98, ZT + 0.1), (0.38, 0.03, 0.18), 0.008))                                 # can tray and strap
+        C.append(box((sx * 0.62, 1.22, ZT + 0.182), (0.36, 0.03, 0.01), 0.003))
+        TL.append(box((sx * 0.84, 1.3, ZT + 0.012), (0.07, 0.12, 0.03), 0.01))
+        C.append(box((sx * 0.84, 1.3, ZT + 0.004), (0.1, 0.16, 0.02), 0.008))
+        C.append(box((sx * 0.62, 0.66, ZT + 0.1), (0.3, 0.12, 0.12), 0.02))                                   # bumperettes
+    # pioneer tools under the left door: shovel and axe
+    K.append(cyl((-(W + 0.03), 0.93, -0.55), (-(W + 0.03), 0.93, 0.35), 0.016, None, 8))
+    K.append(box((-(W + 0.03), 0.93, 0.47), (0.02, 0.17, 0.24), 0.008, fn=lambda x, y, z: (x, y * (1 - 0.5 * max(0, z)), z)))
+    K.append(cyl((-(W + 0.03), 0.8, -0.45), (-(W + 0.03), 0.8, 0.25), 0.014, None, 8))
+    K.append(box((-(W + 0.035), 0.8, -0.5), (0.03, 0.16, 0.09), 0.008))
+    for z in (-0.3, 0.15): C.append(box((-(W + 0.035), 0.865, z), (0.03, 0.2, 0.03), 0.006))
+    # tailgate with pressed ribs and the spare-wheel carrier
+    B.append(box((0, (YS + YB) / 2, ZT - 0.02), (2 * W - 0.02, YB - YS, 0.04), 0.01))
+    for x in (-0.32, 0.32): B.append(box((x, 1.04, ZT + 0.004), (0.5, 0.5, 0.014), 0.008))
+    C.append(cyl((0, 1.45, ZT), (0, 1.45, ZT + 0.1), 0.09, 0.07, 12))
+    C.append(box((0, 1.2, ZT + 0.02), (0.16, 0.6, 0.03), 0.008))
+    C.append(cyl((0, 0.62, ZT), (0, 0.6, ZT + 0.22), 0.03, None, 8)); C.append(torus((0, 0, 0), 0.04, 0.012, 10, 5)); C[-1].data.transform(Matrix.Translation((0, 0.6, ZT + 0.24)) @ Matrix.Rotation(math.pi / 2, 4, 'X'))   # tow hitch
+    # ---------------- chassis and running gear
+    for sx in (-1, 1):
+        C.append(box((sx * 0.4, 0.6, -0.05), (0.09, 0.15, 4.25), 0.012))                                      # frame rails
+        for z in (FA, RA):
+            C.append(box((sx * 0.56, 0.5, z), (0.07, 0.035, 1.05), 0.008, fn=lambda x, y, z_: (x, y + 0.45 * z_ * z_, z_)))   # leaf springs
+            C.append(box((sx * 0.56, 0.47, z), (0.075, 0.03, 0.7), 0.006, fn=lambda x, y, z_: (x, y + 0.3 * z_ * z_, z_)))
+            C.append(cyl((sx * 0.5, 0.43, z + 0.12), (sx * 0.44, 0.85, z + 0.2), 0.028, None, 8))             # dampers
+            C.append(cyl((sx * 0.5, 0.5, z + 0.13), (sx * 0.46, 0.75, z + 0.18), 0.04, None, 8))
+        C.append(bent([(sx * 0.55, 0.7, -2.43), (sx * 0.55, 0.7, -2.5), (sx * 0.63, 0.7, -2.5), (sx * 0.63, 0.7, -2.43)], 0.018, 6, 0.03))   # recovery eyes
+    for z in (-2.05, -0.9, 0.3, 1.0, 1.95): C.append(box((0, 0.6, z), (0.86, 0.1, 0.08), 0.01))               # cross members
+    for z in (FA, RA):
+        C.append(cyl((-0.86, 0.43, z), (0.86, 0.43, z), 0.055, None, 10))                                     # axle tube
+        C.append(uvsphere((0.18 if z == FA else 0.0, 0.43, z), (0.16, 0.15, 0.17), 12, 8))                    # differential
+    C.append(cyl((0.18, 0.45, FA + 0.15), (0.05, 0.62, -0.25), 0.03, None, 8))                                # prop shafts
+    C.append(cyl((0.0, 0.45, RA - 0.15), (0.05, 0.62, 0.15), 0.03, None, 8))
+    C.append(box((0.03, 0.62, -0.05), (0.3, 0.26, 0.5), 0.04))                                                # gearbox and transfer case
+    C.append(box((0, 0.66, -1.5), (0.5, 0.3, 0.75), 0.05))                                                    # sump
+    C.append(bent([(0.3, 0.68, -1.2), (0.62, 0.58, -0.9), (0.62, 0.56, 1.4), (0.74, 0.56, 1.9), (0.74, 0.56, 2.2)], 0.03, 8, 0.1))   # exhaust
+    C.append(cyl((0.62, 0.56, 0.2), (0.62, 0.56, 0.95), 0.075, None, 12, 40, 0.015))                          # silencer
+    C.append(box((-0.3, 0.63, 1.5), (0.6, 0.22, 0.55), 0.04))                                                 # fuel tank
+    C.append(cyl((-(W - 0.01), 1.18, 1.72), (-(W + 0.035), 1.18, 1.72), 0.045, None, 10))                     # filler cap
+    C.append(box((0, 0.66, -2.36), (1.94, 0.16, 0.13), 0.02))                                                 # front bumper
+    C.append(box((0, 0.8, -2.31), (0.5, 0.17, 0.2), 0.03)); C.append(cyl((-0.17, 0.82, -2.36), (0.17, 0.82, -2.36), 0.07, None, 12))   # winch and drum
+    C.append(box((0, 0.7, -2.44), (0.28, 0.1, 0.03), 0.008))
+    C.append(bent([(-0.62, 0.72, -2.42), (-0.62, 1.37, -2.4), (0.62, 1.37, -2.4), (0.62, 0.72, -2.42)], 0.035, 8, 0.1))   # bull bar
+    C.append(cyl((-0.62, 1.02, -2.41), (0.62, 1.02, -2.41), 0.028, None, 8))
+    for sx in (-1, 1):
+        C.append(cyl((sx * 0.3, 0.74, -2.42), (sx * 0.3, 1.37, -2.4), 0.022, None, 8))
+    # ---------------- roll cage and the gun pintle
+    R_ = 0.036
+    C.append(bent([(-0.86, YB, 0.6), (-0.86, 2.12, 0.6), (0.86, 2.12, 0.6), (0.86, YB, 0.6)], R_, 8, 0.14))   # main hoop
+    for sx in (-1, 1):
+        C.append(bent([(sx * 0.82, 2.11, 0.6), (sx * 0.84, 1.9, 1.3), (sx * 0.86, YB, 1.98)], R_ * 0.9, 8, 0.2))        # rear stays
+        C.append(bent([(sx * 0.82, 2.11, 0.6), ws(sx * 0.87, 0.64, 0.03)], R_ * 0.9, 8))                                # front rails to the screen
+        C.append(cyl((sx * 0.86, 1.72, 0.6), (sx * 0.85, 1.72, 0.86), 0.02, None, 6))                                   # gussets
+        C.append(box((sx * 0.86, YB + 0.02, 0.6), (0.1, 0.02, 0.12), 0.006)); C.append(box((sx * 0.86, YB + 0.02, 1.98), (0.1, 0.02, 0.12), 0.006))
+    C.append(cyl((-0.86, 1.78, 0.6), (0.86, 1.78, 0.6), 0.026, None, 8))                                      # harness bar
+    C.append(bent([(0, 2.12, 0.6), (0, 2.2, 0.42), (0, 2.2, 0.25)], 0.04, 8, 0.05))                           # pintle arm: the gun pivots at (0, 2.3, 0.25)
+    C.append(cyl((0, 2.13, 0.25), (0, 2.25, 0.25), 0.05, None, 10, 40, 0.008))
+    C.append(cyl((-0.3, 2.12, 0.6), (0, 2.19, 0.36), 0.018, None, 6)); C.append(cyl((0.3, 2.12, 0.6), (0, 2.19, 0.36), 0.018, None, 6))
+    C.append(cyl((0.86, 1.6, 1.75), (0.86, 2.0, 1.75), 0.02, 0.012, 6)); C.append(box((0.86, 1.56, 1.75), (0.08, 0.06, 0.08), 0.01))   # aerial base
+    for name, obs, ao in (('jeep_body', B, (0.35, 0.75)), ('jeep_chassis', C, (0.25, 0.6)), ('jeep_seats', S, (0.25, 0.7)), ('jeep_glass', G, None),
+                          ('jeep_kit', K, (0.2, 0.6)), ('jeep_lamps', LP, None), ('jeep_tail', TL, None)):
+        part(name, *obs)
+        if ao: AO[name] = ao
+    # steering wheel: rim, three spokes, boss (true size, axis Z, the boss sits on the column)
+    sw = [torus((0, 0, 0), 0.185, 0.016, 28, 8), cyl((0, 0, -0.03), (0, 0, 0.012), 0.04, 0.035, 12)]
+    for a in (90, 210, 330):
+        ca, sa = math.cos(math.radians(a)), math.sin(math.radians(a))
+        sw.append(tube([(ca * 0.03, sa * 0.03, -0.012), (ca * 0.1, sa * 0.1, -0.006), (ca * 0.18, sa * 0.18, 0)], 0.011, 6, flat=0.6))
+    part('jeep_swheel', *sw); AO['jeep_swheel'] = (0.08, 0.4)
+    # heavy machine gun on its cradle: pivot at the origin, bore along -Z
+    mg = [box((0, 0.045, 0.1), (0.085, 0.11, 0.52), 0.012),                                                   # receiver
+          cyl((0, 0.06, -0.16), (0, 0.06, -1.0), 0.019, None, 10),                                            # barrel
+          cyl((0, 0.06, -0.16), (0, 0.06, -0.62), 0.036, None, 12, 40, 0.004),                                # cooling jacket
+          cyl((0, 0.06, -1.0), (0, 0.06, -1.1), 0.028, 0.034, 10),                                            # flash hider
+          box((0, 0.115, -0.02), (0.1, 0.02, 0.2), 0.006),                                                    # feed cover
+          box((0, 0.14, 0.3), (0.012, 0.05, 0.012), 0.0), box((0, 0.105, -0.98), (0.01, 0.05, 0.01), 0.0),    # sights
+          box((0, -0.03, 0.02), (0.12, 0.06, 0.2), 0.012), cyl((0, -0.14, 0.0), (0, -0.04, 0.0), 0.032, None, 10),   # cradle and pintle
+          box((0.075, 0.03, 0.02), (0.04, 0.03, 0.06), 0.006)]                                                # cocking handle
+    for i in range(7): mg.append(torus((0, 0, 0), 0.036, 0.006, 12, 4)); mg[-1].data.transform(Matrix.Translation((0, 0.06, -0.2 - i * 0.065)))
+    for sx in (-1, 1):
+        mg.append(bent([(sx * 0.035, 0.07, 0.36), (sx * 0.06, 0.07, 0.42), (sx * 0.06, -0.03, 0.42), (sx * 0.035, -0.03, 0.36)], 0.012, 6, 0.02))   # spade grips
+    mg.append(box((0, 0.02, 0.4), (0.03, 0.04, 0.02), 0.006))                                                 # butterfly trigger
+    part('jeep_mg', *mg); AO['jeep_mg'] = (0.1, 0.5)
+    part('jeep_mgbox', box((-0.14, 0.0, -0.02), (0.11, 0.19, 0.3), 0.012), box((-0.14, 0.1, -0.02), (0.115, 0.02, 0.31), 0.006),
+         box((-0.075, 0.08, 0.0), (0.08, 0.012, 0.05), 0.0), box((-0.14, -0.11, -0.02), (0.13, 0.02, 0.2), 0.004))
+    AO['jeep_mgbox'] = (0.1, 0.5)
+    shield = plate([(-0.32, -0.02), (-0.32, 0.3), (-0.2, 0.42), (-0.06, 0.42), (-0.06, 0.2), (0.06, 0.2), (0.06, 0.42), (0.2, 0.42), (0.32, 0.3), (0.32, -0.02), (0.07, -0.02), (0.07, 0.11), (-0.07, 0.11), (-0.07, -0.02)], 'z', -0.2, -0.185, 0.004)
+    part('jeep_mgshield', shield, box((0, 0.0, -0.17), (0.2, 0.03, 0.05), 0.006)); AO['jeep_mgshield'] = (0.15, 0.5)
 
 def build_heli():
     # fuselage lofted nose -> cabin -> tail boom
@@ -911,11 +1123,15 @@ def build_props():
     AO['rubble'] = (0.25, 0.6)
 
 # ---------------------------------------------------------------- build everything
-build_head(); build_scarf(); build_helmet(); build_torso(); build_vest(); build_limbs(); build_boot(); build_hands()
-build_rifle(); build_launcher()
-build_tank(); build_wheels(); build_jeep(); build_heli()
-build_props()
-export()
+ONLY = argv[argv.index('--only') + 1] if '--only' in argv else None      # e.g. --only jeep: build just that (preview only, nothing written)
+if ONLY == 'jeep':
+    build_wheels(); build_jeep()
+else:
+    build_head(); build_scarf(); build_helmet(); build_torso(); build_vest(); build_limbs(); build_boot(); build_hands()
+    build_rifle(); build_launcher()
+    build_tank(); build_wheels(); build_jeep(); build_heli()
+    build_props()
+    export()
 
 # ---------------------------------------------------------------- optional preview renders (workbench)
 if PREVIEW:
@@ -930,7 +1146,40 @@ if PREVIEW:
     SCENE.camera = cam
     for o in COL.objects:
         o.hide_render = True
-    for name, obs in MESHES.items():
+    groups = dict(MESHES)
+    if 'jeep_body' in MESHES:       # the whole vehicle, coloured by part, with its wheels on, from several sides
+        SCENE.display.shading.color_type = 'OBJECT'
+        tint = {'jeep_body': (0.3, 0.34, 0.22, 1), 'jeep_chassis': (0.06, 0.06, 0.06, 1), 'jeep_seats': (0.4, 0.36, 0.25, 1), 'jeep_glass': (0.25, 0.35, 0.42, 1), 'jeep_kit': (0.2, 0.24, 0.15, 1),
+                'jeep_lamps': (0.95, 0.9, 0.7, 1), 'jeep_tail': (0.8, 0.1, 0.08, 1), 'jeep_swheel': (0.05, 0.05, 0.05, 1), 'jeep_mg': (0.08, 0.08, 0.09, 1), 'jeep_mgbox': (0.2, 0.24, 0.15, 1), 'jeep_mgshield': (0.3, 0.34, 0.22, 1)}
+        whole = []
+        def inst(name, M):
+            for o in MESHES[name]:
+                c = bpy.data.objects.new(o.name + '_i', o.data); COL.objects.link(c); c.matrix_world = M; c.color = tint.get(name, (0.07, 0.07, 0.07, 1) if name == 'tyre' else (0.2, 0.22, 0.17, 1)); whole.append(c)
+        for n in tint:
+            if n in ('jeep_swheel', 'jeep_mg', 'jeep_mgbox', 'jeep_mgshield'): continue
+            inst(n, Matrix.Identity(4))
+        inst('jeep_swheel', Matrix.Translation((-0.45, 1.55, -0.45)) @ Matrix.Rotation(-0.9, 4, 'X'))
+        for n in ('jeep_mg', 'jeep_mgbox', 'jeep_mgshield'): inst(n, Matrix.Translation((0, 2.3, 0.25)))
+        for sx in (-1, 1):
+            for z in (-1.38, 1.35):
+                Mw = Matrix.Translation((sx * 0.98, 0.43, z)) @ Matrix.Rotation(sx * math.pi / 2, 4, 'Y')
+                inst('tyre', Mw @ Matrix.Diagonal((0.86, 0.86, 0.34, 1))); inst('hub', Mw @ Matrix.Diagonal((0.516, 0.516, 0.333, 1)))
+        inst('tyre', Matrix.Translation((0, 1.45, 2.22)) @ Matrix.Diagonal((0.8, 0.8, 0.28, 1)))
+        SCENE.render.resolution_x = SCENE.render.resolution_y = 1000
+        for tag, d in (('front', (-0.75, 0.4, -1.0)), ('rear', (0.8, 0.45, 1.0)), ('top', (-0.25, 1.0, 0.45)), ('side', (-1.0, 0.12, 0.05)), ('cab', (-0.5, 0.75, 0.9))):
+            for o in COL.objects: o.hide_render = o not in whole
+            c, r = Vector((0, 1.1, 0)), (1.9 if tag == 'cab' else 2.9)
+            d = Vector(d).normalized()
+            cam.location = c + d * r * 2.6
+            f = (c - cam.location).normalized(); rt = f.cross(Vector((0, 1, 0))).normalized(); up = rt.cross(f)
+            m = Matrix((rt, up, -f)).transposed().to_4x4(); m.translation = cam.location
+            cam.matrix_world = m; cam.data.clip_end = 100
+            SCENE.render.filepath = os.path.join(PREVIEW, 'jeep_whole_' + tag + '.png')
+            bpy.ops.render.render(write_still=True)
+        for o in whole: bpy.data.objects.remove(o)
+        SCENE.display.shading.color_type = 'SINGLE'; SCENE.render.resolution_x = SCENE.render.resolution_y = 512
+        if ONLY: groups = {}
+    for name, obs in groups.items():
         for o in COL.objects:
             o.hide_render = o not in obs
         pts = [o.matrix_world @ Vector(c) for o in obs for c in o.bound_box]

@@ -2,12 +2,12 @@
 import { Renderer, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK } from './renderer.js';
 import { Effects } from './particles.js';
 import { loadMeshes } from './meshes.js';
-import { ShapeWriter, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon } from './models.js';
+import { ShapeWriter, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL } from './models.js';
 import { loadCharacters, Rig, animate, armIK, writePalette, bonePos, WHEEL_GRIP } from './characters.js';
 import { Audio } from './audio.js';
 import { Input, CONTROLS } from './input.js';
 import { Net } from './net.js';
-import { Hud, TEAM_CSS, gridRef } from './hud.js';
+import { Hud, TEAM_CSS, gridRef, setKeyLabel, kbd } from './hud.js';
 import { createMap, resetMap, deformCrater, WATER_LEVEL, KIND, MAP_SIZE, ROAD_HALF, BRIDGE_HALF } from '/shared/map.js';
 import { createPlayerState, copyPlayerState, stepPlayer, shotDirection, shotSeed, rayPlayer, eyeHeight } from '/shared/sim.js';
 import { readSelf, readEnv, quantizeInput, E, HIT } from '/shared/protocol.js';
@@ -72,7 +72,7 @@ function drawSoldier(p, key) {
   animate(rig, {
     x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch || 0, speed: p.speed || 0, vx: p.vx || 0, vz: p.vz || 0, vy: p.vy || 0,
     crouch: p.crouch, prone: p.prone, ads: p.ads && !p.reload, sprint: p.sprint || (p.speed || 0) > 6.6, dead, seated: p.seated, airborne: ((p.vy || 0) > 2.6 || (p.vy || 0) < -3.2) && !p.seated,
-    drive: !!p.wheel, recoil, deathVar: typeof p.id === 'number' ? (p.id + Math.floor((p.deadAt || 0) * 7)) % 3 : undefined, face: p.face,
+    drive: !!p.wheel && !!p.seated, recoil, deathVar: typeof p.id === 'number' ? (p.id + Math.floor((p.deadAt || 0) * 7)) % 3 : undefined, face: p.face,
   }, st, G.frameDt || 0.016);
   if (p.wheel && dead < 0.5) armIK(rig, p.wheel.m, p.wheel.m, p.wheel.r, p.wheel.l, WHEEL_GRIP);   // driving: both hands on the wheel, rifle stowed
   else if (dead < 0.5) {
@@ -1385,10 +1385,11 @@ function frame(now) {
   if (!map) return;
   G.frame++;
   const spectating = !G.inGame && G.spectating && net.state !== 'idle' && (net.snaps.length > 1 || !!G.snapA);   // title screen watching the live battle (keeps rolling while Deploy reconnects)
+  input.pollGamepad(dt);
+  if (!G.inGame && input.consume('PadA') && !$('#menu').hidden && !$('#play').disabled) start();   // title: A deploys
   if (!G.inGame && !spectating) { renderMenu(dt); return; }
   G.time += dt;
   input.adsAmount = G.adsT;
-  input.pollGamepad(dt);
   if (!spectating) handleUiKeys();
   const perfT0 = performance.now();
 
@@ -1760,7 +1761,7 @@ function frame(now) {
   hud.roundEnd(G.phase === 1 ? G.winner : -1, G.team, G.phaseTimer, G.roster, mapName(G.seed).toUpperCase());
   if ((input.locked && !input.cursor && performance.now() - (G.menuAt || 0) > 500) || !G.alive) { if (G.menuOpen) closeMenu(true); }   // re-captured (clicked back in) or died
   if (G.deadCls !== !G.alive) { G.deadCls = !G.alive; document.body.classList.toggle('dead', !G.alive); }   // hides the aiming HUD for the death cam & deploy view
-  const freeMouse = !input.isTouch && !input.locked && G.alive && document.activeElement !== hud.el.chatInput;
+  const freeMouse = !input.isTouch && input.device !== 'pad' && !input.locked && G.alive && document.activeElement !== hud.el.chatInput;
   const wantPause = G.menuOpen && G.alive && !input.isTouch && document.activeElement !== hud.el.chatInput && (!input.locked || !!input.cursor);
   if (pauseEl.hidden === wantPause) { pauseEl.hidden = !wantPause; placeSettings(wantPause); }
   const wantHint = freeMouse && !G.menuOpen && hud.el.deploy.hidden;
@@ -2009,13 +2010,18 @@ function writeRider(p, yaw, pitch) {
   let wheel = null;
   if (rv.type === VT.JEEP && p.seat === 0) {       // the jeep's driver steers: hands at ten to two on the wheel
     mat4.compose(wheelM0, rv.x, rv.y, rv.z, rv.yaw, rv.pitch || 0, rv.roll || 0, 1, 1, 1);
-    mat4.compose(wheelM1, -0.45, 1.55, -0.45, 0, -0.9, -(rv.steer || 0) * 1.4, 1, 1, 1);
+    mat4.compose(wheelM1, JEEP_WHEEL[0], JEEP_WHEEL[1], JEEP_WHEEL[2], 0, JEEP_WHEEL[3], -(rv.steer || 0) * 1.4, 1, 1, 1);
     mat4.multiply(wheelM, wheelM0, wheelM1);
     wheel = { m: wheelM, r: mat4.transformPoint(wheelM, 0.165, 0.06, 0.085, wheelR), l: mat4.transformPoint(wheelM, -0.165, 0.06, 0.085, wheelL) };
+  } else if (rv.type === VT.JEEP && p.seat === 1) {   // the gunner holds the machine gun's spade grips
+    mat4.compose(wheelM0, rv.x, rv.y, rv.z, rv.yaw, rv.pitch || 0, rv.roll || 0, 1, 1, 1);
+    mat4.compose(wheelM1, JEEP_MG[0], JEEP_MG[1], JEEP_MG[2], yaw - rv.yaw, pitch, 0, 1, 1, 1);
+    mat4.multiply(wheelM, wheelM0, wheelM1);
+    wheel = { m: wheelM, r: mat4.transformPoint(wheelM, 0.075, 0.02, 0.5, wheelR), l: mat4.transformPoint(wheelM, -0.075, 0.02, 0.5, wheelL) };
   }
   drawSoldier({
     wheel,
-    x: riderPos[0], y: riderPos[1] - (standing ? 1.5 : S.sit ?? 0.27), z: riderPos[2], yaw: standing ? yaw : rv.yaw, pitch: standing ? pitch : 0,
+    x: riderPos[0], y: riderPos[1] - (S.sit ?? (standing ? 1.5 : 0.27)), z: riderPos[2], yaw: standing ? yaw : rv.yaw, pitch: standing ? pitch : 0,
     crouch: 0, team: p.team ?? rv.team, walk: 0, speed: 0, dead: 0, weapon: 0, reload: 0, seated: !standing, cls: ro ? ro.cls : 0,
   }, 'rider' + p.id);
 }
@@ -2454,6 +2460,17 @@ function handleUiKeys() {
     chat.hidden = false; chat.focus();   // the mouse stays captured: releasing it would bring back Safari's pointer banner on the re-lock
   }
   if (input.consume('KeyM') && !G.alive) hud.showDeploy(true);
+  // deploy screen on a pad: D-pad picks the spawn point, bumpers the class, A deploys
+  if (!hud.el.deploy.hidden) {
+    const up = input.consume('PadUp'), down = input.consume('PadDown');
+    if (up || down) {
+      const ids = hud.spawnOptions({ ...G, map }).map((p) => p.id), k = ids.indexOf(hud.selectedSpawn);
+      if (ids.length) { hud.selectedSpawn = ids[((k < 0 ? 0 : k) + (down ? 1 : -1) + ids.length) % ids.length]; hud.cache.spawnList = ''; }
+    }
+    if (input.consume('PadLB')) pickClass((settings.cls + 2) % 3);
+    if (input.consume('PadRB')) pickClass((settings.cls + 1) % 3);
+    if (input.consume('PadA') && !G.deployRequested) hud.el.deployBtn.click();
+  }
   // Esc only frees the mouse (the browser owns that key while captured); P, or Esc again once free, opens the menu
   const escMenu = input.consume('Escape') && !input.locked && performance.now() - input.unlockedAt > 250;
   if ((input.consume('KeyP') || escMenu) && document.activeElement !== chat && G.alive && !input.isTouch) {
@@ -2481,13 +2498,13 @@ $('#teamSwitch').addEventListener('click', () => net.sendTeam(1 - G.team));
 // class picker on the deploy screen (remembered between sessions)
 const CLASS_ROLE = [
   '<b>RIFLEMAN</b> · rifle, launcher, grenades. Squadmates near you are kept supplied with ammo.',
-  '<b>MEDIC</b> · heals teammates near you; <kbd>E</kbd> beside a fallen teammate revives them.',
+  () => `<b>MEDIC</b> · heals teammates near you; ${kbd('E')} beside a fallen teammate revives them.`,
   '<b>ENGINEER</b> · repairs friendly vehicles near you; first to the tanks and the bridges.',
 ];
 function pickClass(c) {
   settings.cls = c; try { localStorage.setItem('bf.class', String(c)); } catch { /* no storage */ }
   for (const b of document.querySelectorAll('#classPick button')) b.classList.toggle('on', Number(b.dataset.cls) === c);
-  hud.setClassRole(CLASS_ROLE[c] || '');
+  const role = CLASS_ROLE[c]; hud.setClassRole(typeof role === 'function' ? role() : role || '');
 }
 for (const b of document.querySelectorAll('#classPick button')) b.addEventListener('click', () => pickClass(Number(b.dataset.cls)));
 pickClass(Number((() => { try { return localStorage.getItem('bf.class'); } catch { return 0; } })()) || 0);
@@ -2524,7 +2541,23 @@ input.onLockChange = (locked) => {
 };
 const pauseEl = $('#pause'), unlockHint = $('#unlockHint');
 // controls sheet: generated from the bindings table next to the input code, so it never goes stale
-$('#controlsSheet').innerHTML = CONTROLS.map(([grp, rows]) => `<div class="sect">${grp}</div>` + rows.map(([what, keys]) => `<div class="row"><span>${what}</span><span class="keys">${keys.map((k) => `<kbd>${k}</kbd>`).join('')}</span></div>`).join('')).join('');
+// controls sheet and key caps follow the device in use: keyboard keys, or the pad's buttons (Xbox or PlayStation names)
+setKeyLabel((k) => input.label(k));
+function controlsSheet() {
+  const pad = input.device === 'pad', cap = (t, p, face) => `<kbd${p ? ` class="pad${face ? ' face' : ''}"` : ''}>${t}</kbd>`;
+  $('#controlsSheet').innerHTML = CONTROLS.map(([grp, rows]) => `<div class="sect">${grp}</div>` + rows
+    .filter((r) => !pad || (r[2] && r[2].length))
+    .map(([what, keys, padb]) => `<div class="row"><span>${what}</span><span class="keys">${pad ? padb.map((b) => cap(input.padLabel(b), true, typeof b === 'number' && b < 4)).join('') : keys.map((k) => cap(k)).join('')}</span></div>`).join('')).join('');
+}
+function refreshKeyHints() {
+  controlsSheet();
+  hud.el.deployBtn.innerHTML = `DEPLOY ${kbd('Enter')}`;
+  pickClass(settings.cls);
+  hud.recoach?.();
+  $('#unlockHint').innerHTML = input.device === 'pad' ? '' : 'Click to resume · <b>P</b> menu';
+}
+input.onDevice = () => refreshKeyHints();
+refreshKeyHints();
 for (const b of document.querySelectorAll('#pause .tabs button')) b.addEventListener('click', () => {
   for (const x of document.querySelectorAll('#pause .tabs button')) x.classList.toggle('on', x === b);
   for (const t of document.querySelectorAll('#pause .tab')) t.hidden = t.dataset.tab !== b.dataset.tab;

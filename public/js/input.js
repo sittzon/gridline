@@ -3,15 +3,23 @@ import { BTN } from '/shared/constants.js';
 import { clamp } from '/shared/math.js';
 
 // The controls sheet in the pause menu is generated from this table: keep it next to the bindings below.
+// Each row: [action, keyboard keys, gamepad buttons (standard mapping indices, PAD below; 'LS'/'RS' = the sticks)].
 export const CONTROLS = [
   ['On foot', [
-    ['Move', ['W', 'A', 'S', 'D']], ['Sprint', ['Shift']], ['Jump', ['Space']], ['Crouch', ['C', 'Ctrl']], ['Prone', ['Z']],
-    ['Fire', ['LMB']], ['Aim down sights', ['RMB']], ['Reload', ['R']], ['Grenade', ['G']],
-    ['Rifle · launcher · knife', ['1', '2', '3']], ['Swap rifle / launcher', ['Q']], ['Enter vehicle · revive', ['E']], ['Flashlight', ['F']],
+    ['Move', ['W', 'A', 'S', 'D'], ['L-stick']], ['Look', ['Mouse'], ['R-stick']], ['Sprint', ['Shift'], [10]], ['Jump', ['Space'], [0]], ['Crouch', ['C', 'Ctrl'], [1]], ['Prone', ['Z'], [11]],
+    ['Fire', ['LMB'], [7]], ['Aim down sights', ['RMB'], [6]], ['Reload', ['R'], [2]], ['Grenade', ['G'], [5]],
+    ['Rifle · launcher · knife', ['1', '2', '3'], [3]], ['Swap rifle / launcher', ['Q'], [3]], ['Enter vehicle · revive', ['E'], [4]], ['Flashlight', ['F'], [15]],
   ]],
-  ['In a vehicle', [['Exit', ['E']], ['Switch seat', ['F']], ['Handbrake (jeep)', ['Space']], ['Climb · descend (helicopter)', ['Space', 'Ctrl']]]],
-  ['Battle', [['Scoreboard', ['Tab']], ['Chat', ['Enter']], ['Free the mouse', ['Esc']], ['This menu', ['P']], ['Performance overlay', ['F3']]]],
+  ['In a vehicle', [['Exit', ['E'], [4]], ['Switch seat', ['F'], [13]], ['Handbrake (jeep)', ['Space'], [0]], ['Climb · descend (helicopter)', ['Space', 'Ctrl'], [0, 1]]]],
+  ['Battle', [['Scoreboard', ['Tab'], [8]], ['Chat', ['Enter'], []], ['Free the mouse', ['Esc'], []], ['This menu', ['P'], [9]], ['Performance overlay', ['F3'], []]]],
 ];
+// Gamepad button names (W3C standard mapping), per layout: Xbox-style or PlayStation
+export const PAD = {
+  xbox: ['A', 'B', 'X', 'Y', 'LB', 'RB', 'LT', 'RT', 'View', 'Menu', 'LS', 'RS', '↑', '↓', '←', '→'],
+  ps: ['✕', '○', '□', '△', 'L1', 'R1', 'L2', 'R2', 'Create', 'Options', 'L3', 'R3', '↑', '↓', '←', '→'],
+};
+// which pad button does what a keyboard key does, for hint key caps (E: use, F in a vehicle: seat, ...)
+const PAD_FOR_KEY = { Space: 0, C: 1, Ctrl: 1, R: 2, Q: 3, 1: 3, 2: 3, 3: 3, E: 4, G: 5, RMB: 6, LMB: 7, Tab: 8, P: 9, Esc: 9, Shift: 10, Z: 11, F: 13, Enter: 0 };
 // touch equivalents for prompt key caps
 export const TOUCH_LABEL = { E: 'USE', R: 'R', G: 'G', Space: 'JUMP', F: 'USE' };
 
@@ -40,6 +48,11 @@ export class Input {
     this.adsLatch = false;
     this.unlockedAt = 0;
     this.gp = { mx: 0, mz: 0, buttons: 0 };
+    // the device the player is using right now: key caps in hints follow it ('kbm' | 'pad'); padStyle: 'xbox' | 'ps'
+    this.device = 'kbm'; this.padStyle = 'xbox'; this.gpPrev = [];
+    const toKbm = () => { if (this.device !== 'kbm') { this.device = 'kbm'; this.onDevice?.(this.device); } };
+    addEventListener('keydown', toKbm); addEventListener('mousedown', toKbm);
+    addEventListener('mousemove', (e) => { if (Math.abs(e.movementX) + Math.abs(e.movementY) > 6) toKbm(); });
 
     addEventListener('keydown', (e) => {
       if (e.target instanceof HTMLInputElement) return;
@@ -169,35 +182,59 @@ export class Input {
     this.touch.look = { id: t.identifier, x: t.clientX, y: t.clientY };
   }
 
+  // key cap for a hint: the keyboard key, or the pad button that does the same while a pad is in use
+  label(key) {
+    if (this.device !== 'pad') return { text: key, pad: false };
+    const i = PAD_FOR_KEY[key];
+    return i === undefined ? { text: key, pad: false } : { text: PAD[this.padStyle][i], pad: true, face: i < 4 };
+  }
+  padLabel(b) { return typeof b === 'string' ? b : PAD[this.padStyle][b]; }
+
   pollGamepad(dt) {
     const pads = navigator.getGamepads ? navigator.getGamepads() : [];
     const g = [...pads].find((p) => p && p.connected);
     this.gp.buttons = 0; this.gp.mx = this.gp.mz = 0;
-    if (!g) return;
+    if (!g) { if (this.keys.has('PadTab')) { this.keys.delete('PadTab'); this.keys.delete('Tab'); } return; }
     const dz = (v) => (Math.abs(v) < 0.15 ? 0 : (v - Math.sign(v) * 0.15) / 0.85);
+    const b = (i) => !!g.buttons[i]?.pressed, edge = (i) => b(i) && !this.gpPrev[i];
+    // any real use of the pad makes it the active device (hints switch to its buttons)
+    if (g.buttons.some((x) => x?.pressed) || g.axes.some((a) => Math.abs(a) > 0.4)) {
+      const style = !/xbox|xinput|045e/i.test(g.id) && /054c|playstation|dualsense|dualshock|wireless controller/i.test(g.id) ? 'ps' : 'xbox';
+      if (this.device !== 'pad' || this.padStyle !== style) { this.device = 'pad'; this.padStyle = style; this.onDevice?.(this.device); }
+    }
     this.gp.mx = dz(g.axes[0] || 0); this.gp.mz = -dz(g.axes[1] || 0);
     const lx = dz(g.axes[2] || 0), ly = dz(g.axes[3] || 0);
     const s = 3.2 * this.sens * (1 - this.adsAmount * 0.5) * dt;
-    if (lx || ly) this.addLook(lx * Math.abs(lx) * s, ly * Math.abs(ly) * s);
-    const b = (i) => g.buttons[i]?.pressed;
+    if (lx || ly) this.addLook(lx * Math.abs(lx) * s, ly * Math.abs(ly) * s * (this.invertY ? -1 : 1));
     if (b(7)) this.gp.buttons |= BTN.FIRE;
     if (b(6)) this.gp.buttons |= BTN.ADS;
     if (b(0)) this.gp.buttons |= BTN.JUMP;
-    if (b(1)) this.gp.buttons |= BTN.CROUCH;
     if (b(2)) this.gp.buttons |= BTN.RELOAD;
     if (b(10)) this.gp.buttons |= BTN.SPRINT;
     if (b(5)) this.gp.buttons |= BTN.GRENADE;
     if (b(12) || b(4)) this.gp.buttons |= BTN.USE;
     if (b(13)) this.gp.buttons |= BTN.SEAT;
-    if (b(3) && !this._gpY) this.weapon = (this.weapon + 1) % 3;
-    this._gpY = b(3);
+    if (this.inVehicle) { if (b(1)) this.gp.buttons |= BTN.CROUCH; }   // helicopter: hold to descend
+    else {
+      if (edge(1)) { this.crouchToggle = !this.crouchToggle; this.proneToggle = false; }   // B: crouch on/off, like C
+      if (edge(11)) { this.proneToggle = !this.proneToggle; this.crouchToggle = false; }   // RS click: prone on/off, like Z
+      if (edge(15)) this.pressed.add('KeyF');                                              // D-pad right: flashlight
+    }
+    if (edge(3)) this.weapon = (this.weapon + 1) % 3;
+    if (edge(9)) this.pressed.add('KeyP');                                                 // Menu / Options: pause menu
+    if (edge(0)) this.pressed.add('PadA');                                                 // A: confirm (deploy)
+    if (edge(12)) this.pressed.add('PadUp'); if (edge(13)) this.pressed.add('PadDown');    // D-pad / bumpers: menu picks
+    if (edge(4)) this.pressed.add('PadLB'); if (edge(5)) this.pressed.add('PadRB');
+    if (b(8)) { this.keys.add('Tab'); this.keys.add('PadTab'); }                           // View held: scoreboard
+    else if (this.keys.has('PadTab')) { this.keys.delete('PadTab'); this.keys.delete('Tab'); }
+    for (let i = 0; i < 17; i++) this.gpPrev[i] = b(i);
   }
 
   // Sample a movement/buttons frame
   sample() {
     const k = this.keys;
     let mx = 0, mz = 0, buttons = 0;
-    if (this.enabled && !this.cursor) {   // a menu with the game's pointer open: the soldier stands still
+    if ((this.enabled || this.device === 'pad') && !this.cursor) {   // a menu with the game's pointer open: the soldier stands still (a pad needs no pointer lock)
       if (k.has('KeyW') || k.has('ArrowUp')) mz += 1;
       if (k.has('KeyS') || k.has('ArrowDown')) mz -= 1;
       if (k.has('KeyD') || k.has('ArrowRight')) mx += 1;
@@ -226,6 +263,8 @@ export class Input {
       // gamepad
       if (this.gp.mx || this.gp.mz) { mx = this.gp.mx; mz = this.gp.mz; }
       buttons |= this.gp.buttons;
+      // run gets you up from prone or a crouch (toggled or held); the sim stands up where there's room overhead
+      if ((buttons & BTN.SPRINT) && !this.inVehicle) { this.crouchToggle = false; this.proneToggle = false; buttons &= ~(BTN.CROUCH | BTN.PRONE); }
       if (buttons & BTN.CROUCH) this.crouchToggle = this.crouchToggle && !(buttons & BTN.JUMP);
       if (buttons & BTN.JUMP) { if (this.proneToggle) buttons &= ~BTN.JUMP; this.proneToggle = false; }   // jump gets you up from prone
     }

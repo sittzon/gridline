@@ -321,6 +321,7 @@ const vBody = mat4.create(), vSusp = mat4.create();
 const DARK = [0.07, 0.07, 0.065], TRACK = [0.1, 0.095, 0.085], RUBBER = [0.07, 0.07, 0.065], STEEL = [0.2, 0.2, 0.19], GLASSC = [0.1, 0.12, 0.14];
 const CAN = [0.18, 0.2, 0.14], ROPE = [0.3, 0.26, 0.18], CANVAS = [0.28, 0.26, 0.19];
 const LAMP = [3.5, 3.2, 2.6], TAIL = [3, 0.3, 0.2];
+const LENS = [0.42, 0.42, 0.38];
 
 // v: {x,y,z,yaw,pitch,roll,turret,gun,team,type,alive,wheel,rotor,recoil,mgYaw,mgPitch,lights,steer}
 export function writeVehicle(w, v) {
@@ -846,48 +847,36 @@ function writeTankMesh(w, v, paint, A, band, dead) {
   w.box(vMg, 0, 0.02, 0.12, 0.6, 0.38, 0.03, paint, A);
 }
 
+// where the jeep's pintle gun pivots and its steering wheel sits, in body space (main.js puts the crew's hands there)
+export const JEEP_MG = [0, 2.3, 0.25], JEEP_WHEEL = [-0.45, 1.55, -0.45, -0.9];
+
 function writeJeepMesh(w, v, paint, A, band, dead) {
   const R = vBody;   // everything but the wheels rides the springs
-  const tyre = dead ? DARK : RUBBER, tyreM = dead ? A : MAT.RUBBER, metal = dead ? A : MAT.METAL;
-  w.box(R, 0, 0.62, 0, 1.5, 0.22, 4.0, DARK, metal);                                 // ladder frame
+  const tyre = dead ? DARK : RUBBER, tyreM = dead ? A : MAT.RUBBER, metal = dead ? A : MAT.METAL, cloth = dead ? A : MAT.CLOTH;
   w.box(R, 0, 0, 0, 1, 1, 1, paint, A, MESH.jeep_body);
-  for (const sx of [-1, 1]) w.box(R, sx * 1.0, 1.3, -0.3, 0.02, 0.08, 0.5, band, MAT.CLOTH);
-  seg(w, R, -0.7, 1.4, -2.38, 0.7, 1.4, -2.38, 0.04, 0.04, DARK, metal, CYL);        // bull bar
-  for (const sx of [-1, 1]) seg(w, R, sx * 0.62, 0.75, -2.42, sx * 0.62, 1.42, -2.38, 0.04, 0.04, DARK, metal, CYL);
-  joint(vPart, R, 0, 1.68, -0.75, 0, 0.32, 0);
-  w.box(vPart, 0, 0, 0, 1.75, 0.55, 0.05, dead ? DARK : GLASSC, dead ? A : MAT.GLASS); // windscreen
-  w.box(vPart, 0, 0.28, 0, 1.8, 0.05, 0.08, DARK, metal);
-  w.box(vPart, -0.88, 0, 0, 0.06, 0.6, 0.08, DARK, metal);
-  w.box(vPart, 0.88, 0, 0, 0.06, 0.6, 0.08, DARK, metal);
-  for (const sx of [-0.88, 0.88]) {
-    seg(w, R, sx, 1.35, -0.1, sx, 2.15, 0.0, 0.04, 0.04, DARK, metal, CYL);
-    seg(w, R, sx, 2.15, 0.0, sx, 1.4, 1.95, 0.04, 0.04, DARK, metal, CYL);
+  w.box(R, 0, 0, 0, 1, 1, 1, DARK, metal, MESH.jeep_chassis);
+  w.box(R, 0, 0, 0, 1, 1, 1, dead ? DARK : CANVAS, cloth, MESH.jeep_seats);
+  w.box(R, 0, 0, 0, 1, 1, 1, dead ? DARK : GLASSC, dead ? A : MAT.GLASS, MESH.jeep_glass);
+  if (!FAR) {
+    w.box(R, 0, 0, 0, 1, 1, 1, dead ? DARK : CAN, metal, MESH.jeep_kit);
+    if (!dead && v.lights) w.box(R, 0, 0, 0, 1, 1, 1, LAMP, MAT.EMISSIVE, MESH.jeep_lamps);
+    else w.box(R, 0, 0, 0, 1, 1, 1, dead ? DARK : LENS, dead ? A : MAT.GLASS, MESH.jeep_lamps);
+    joint(vPart, R, JEEP_WHEEL[0], JEEP_WHEEL[1], JEEP_WHEEL[2], 0, JEEP_WHEEL[3], -(v.steer || 0) * 1.4);
+    w.box(vPart, 0, 0, 0, 1, 1, 1, DARK, metal, MESH.jeep_swheel);
+    w.box(R, 0.86, 2.62, 1.75, 0.014, 1.25, 0.014, DARK, metal, CYL);                  // whip aerial
   }
-  seg(w, R, -0.88, 2.15, 0.0, 0.88, 2.15, 0.0, 0.04, 0.04, DARK, metal, CYL);
-  for (const sx of [-0.45, 0.45]) {
-    w.box(R, sx, 1.2, 0.2, 0.52, 0.12, 0.5, CANVAS, MAT.CLOTH);
-    joint(vPart, R, sx, 1.5, 0.47, 0, -0.18, 0);
-    w.box(vPart, 0, 0, 0, 0.5, 0.55, 0.1, CANVAS, MAT.CLOTH);
-  }
-  joint(vPart, R, -0.45, 1.55, -0.45, 0, -0.9, 0);
-  w.box(vPart, 0, 0, 0, 0.38, 0.38, 0.04, DARK, metal, CYL);                          // steering wheel
+  if (!dead) w.box(R, 0, 0, 0, 1, 1, 1, TAIL, MAT.EMISSIVE, MESH.jeep_tail);
+  for (const sx of [-1, 1]) w.box(R, sx * 0.912, 1.33, 0.95, 0.012, 0.08, 0.5, dead ? DARK : band, dead ? A : MAT.CLOTH);   // team stripe on the rear quarter
   joint(vPart, R, 0, 1.45, 2.22, 0, 0, 0);
-  w.box(vPart, 0, 0, 0, 0.8, 0.8, 0.28, tyre, tyreM, MESH.tyre);                       // spare tyre
-  w.box(R, 0.6, 1.55, 1.75, 0.25, 0.42, 0.16, CAN, MAT.METAL);
-  w.box(R, 0.25, 1.5, 1.6, 0.35, 0.3, 0.55, CANVAS, MAT.CLOTH, BOX, 0.1, 0.1);
-  w.box(R, -0.85, 2.1, 1.6, 0.02, 1.6, 0.02, DARK, metal, CYL);
-  if (!dead && v.lights) for (const sx of [-0.62, 0.62]) { joint(vSub, R, sx, 1.12, -2.3, 0, 0, 0); w.box(vSub, 0, 0, 0, 0.17, 0.17, 0.04, LAMP, MAT.EMISSIVE, CYL); }
-  if (!dead) { w.box(R, -0.75, 1.0, 2.13, 0.15, 0.1, 0.03, TAIL, MAT.EMISSIVE); w.box(R, 0.75, 1.0, 2.13, 0.15, 0.1, 0.03, TAIL, MAT.EMISSIVE); }
+  w.box(vPart, 0, 0, 0, 0.8, 0.8, 0.28, tyre, tyreM, FAR ? CYL : MESH.tyre);          // spare wheel
+  if (!FAR) w.box(vPart, 0, 0, 0, 0.48, 0.48, 0.27, dead ? DARK : [0.22, 0.23, 0.18], metal, MESH.hub);
   for (const [sx, sz] of [[-1, -1.38], [1, -1.38], [-1, 1.35], [1, 1.35]]) {
     meshWheel(w, vRoot, sx * 0.98, 0.43, sz, sz < 0 ? (v.steer || 0) : 0, sz > 0 ? (v.wheelRear ?? v.wheel) : v.wheel, 0.86, 0.34, tyre, tyreM, dead ? DARK : [0.22, 0.23, 0.18], metal, true);   // rear axle locks on the handbrake
   }
-  seg(w, R, 0, 1.35, 0.95, 0, 2.05, 0.95, 0.05, 0.05, DARK, metal, CYL);
-  joint(vMg, R, 0, 2.08, 0.95, (v.mgYaw ?? v.yaw) - v.yaw, v.mgPitch || 0, 0);
-  w.box(vMg, 0, 0, -0.55, 0.045, 0.045, 0.85, GUN, MAT.METAL, CYL);
-  w.box(vMg, 0, 0, -0.98, 0.07, 0.07, 0.08, GUN, MAT.METAL, CYL);
-  w.box(vMg, 0, -0.03, 0.05, 0.12, 0.15, 0.4, GUN, MAT.METAL);
-  w.box(vMg, 0.1, -0.08, -0.02, 0.1, 0.13, 0.17, CAN, MAT.METAL);
-  w.box(vMg, 0, 0.02, -0.18, 0.55, 0.32, 0.03, paint, A);
+  joint(vMg, R, JEEP_MG[0], JEEP_MG[1], JEEP_MG[2], (v.mgYaw ?? v.yaw) - v.yaw, v.mgPitch || 0, 0);
+  w.box(vMg, 0, 0, 0, 1, 1, 1, GUN, MAT.METAL, MESH.jeep_mg);
+  if (!FAR) w.box(vMg, 0, 0, 0, 1, 1, 1, dead ? DARK : CAN, metal, MESH.jeep_mgbox);
+  w.box(vMg, 0, 0, 0, 1, 1, 1, paint, A, MESH.jeep_mgshield);
 }
 
 function writeHeliMesh(w, v, paint, A, band, dead) {

@@ -29,9 +29,9 @@ export const VDEF = [
     half: [1.0, 0.85, 2.2], cy: 0.95, enterR: 3.8, respawn: 20,
     seats: [
       { w: -1, pos: [-0.45, 1.05, -0.15], exposed: true, cam: 'orbit' },
-      { w: 1, pos: [0, 1.75, -0.95], exposed: true, cam: 'gun' },
+      { w: 1, pos: [0, 1.75, -0.95], exposed: true, cam: 'gun', sit: 0.9 },   // stands on the bed floor
       { w: -1, pos: [0.45, 1.05, -0.15], exposed: true, cam: 'orbit' },
-      { w: -1, pos: [0.5, 1.15, -1.25], exposed: true, cam: 'orbit', sit: -0.05 },   // sit: how far below `pos` a seated rider's feet-origin is drawn (visual only, default 0.27)
+      { w: -1, pos: [0.5, 1.15, -1.25], exposed: true, cam: 'orbit', sit: 0.37 },   // sit: how far below `pos` a rider's feet-origin is drawn (visual only; default 0.27 seated, 1.5 standing)
     ],
   },
   {
