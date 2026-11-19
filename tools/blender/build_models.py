@@ -572,12 +572,13 @@ def build_rifle():
         m.append(box((sx * 0.0215, 0.084, -0.03), (0.006, 0.044, 0.072), 0.002))
         m.append(plate([(-0.07, 0.072), (-0.066, 0.108), (-0.094, 0.072)], 'x', sx * 0.0185, sx * 0.0245, 0.001))            # hood wings forward
     m.append(cyl((0.02, 0.066, 0.012), (0.034, 0.066, 0.012), 0.009, None, 10)); m.append(box((-0.022, 0.062, -0.03), (0.008, 0.012, 0.03), 0.002))   # battery cap, clamp lever
-    for dz in (-0.045, -0.03): m.append(box((0, 0.0715, dz + 0.062), (0.008, 0.003, 0.008), 0.001))                            # buttons
+    for dz in (-0.045, -0.03): m.append(box((0, 0.064, dz + 0.086), (0.008, 0.008, 0.003), 0.001))                             # buttons on the rear face, below the sill
     # aiming module ahead of the sight, weapon light on the right with its lens, pressure switch cable
-    m.append(box((0, 0.073, -0.33), (0.04, 0.028, 0.075), 0.005)); st.append(cyl((-0.01, 0.075, -0.3675), (-0.01, 0.075, -0.371), 0.006, None, 8)); st.append(cyl((0.01, 0.075, -0.3675), (0.01, 0.075, -0.371), 0.0045, None, 8))
+    # (nothing ahead of the sight may stand above y = 0.07: the window's sill is at 0.072; the module sits on the left of the guard)
+    m.append(box((-0.046, 0.016, -0.33), (0.026, 0.04, 0.075), 0.005)); st.append(cyl((-0.046, 0.026, -0.3675), (-0.046, 0.026, -0.371), 0.006, None, 8)); st.append(cyl((-0.046, 0.008, -0.3675), (-0.046, 0.008, -0.371), 0.0045, None, 8))
     m.append(cyl((0.041, 0.022, -0.3), (0.041, 0.022, -0.4), 0.0115, None, 12, 40, 0.002)); m.append(cyl((0.041, 0.022, -0.4), (0.041, 0.022, -0.425), 0.0145, None, 12, 40, 0.002))
     st.append(cyl((0.041, 0.022, -0.425), (0.041, 0.022, -0.427), 0.012, None, 12)); m.append(box((0.034, 0.022, -0.34), (0.012, 0.016, 0.03), 0.003))
-    m.append(tube([(0.045, 0.03, -0.3), (0.04, 0.045, -0.26), (0.012, 0.062, -0.24), (0.0, 0.063, -0.2)], 0.0022, 4)); m.append(box((0, 0.064, -0.18), (0.016, 0.006, 0.05), 0.002))
+    m.append(tube([(0.045, 0.03, -0.3), (0.04, 0.045, -0.26), (0.012, 0.06, -0.24), (0.0, 0.061, -0.2)], 0.0022, 4)); m.append(box((0, 0.063, -0.18), (0.016, 0.005, 0.05), 0.002))
     part('rifle', *m); AO['rifle'] = (0.03, 0.65)
     part('rifle_steel', *st); AO['rifle_steel'] = (0.02, 0.5)
     # furniture: skeleton stock with a ribbed butt pad and cheek rest, raked grip, hand stop under the guard

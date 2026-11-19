@@ -188,6 +188,17 @@ function foliageGeometry(type, seed = 1, lod = 0) {
       vert(a, na, u0, 0, part, 1); vert(c, nc, u1, L / 4, part, 1); vert(d, nd, u0, L / 4, part, 1);
     }
   };
+  // a bent, tapering limb through several points (bark v runs on along it)
+  const limb = (pts, radii, part, seg = 6) => {
+    let v0 = 0;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const p0 = pts[i], p1 = pts[i + 1], L = Math.hypot(p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]);
+      const first = out.length;
+      cylinder(p0, p1, radii[i], radii[i + 1], part, seg);
+      for (let k = first; k < out.length; k += 10) out[k + 7] += v0;
+      v0 += L / 4;
+    }
+  };
   // a card with center c, half-axes u (uv.x) and v (uv.y); normals from a lighting center
   const card = (c, u, v, part, lc, ao, nUp = 0.35) => {
     const corners = [[-1, -1, 0, 0], [1, -1, 1, 0], [1, 1, 1, 1], [-1, 1, 0, 1]];
@@ -214,24 +225,38 @@ function foliageGeometry(type, seed = 1, lod = 0) {
     for (let i = 0; i < clumps; i++) {
       const a = (i / clumps) * Math.PI * 2 + rnd() * 0.6;
       const el = (rnd() - 0.35) * 1.3;
-      const cc = [C[0] + Math.cos(a) * Math.cos(el) * R[0] * 0.65, C[1] + Math.sin(el) * R[1] * 0.6, C[2] + Math.sin(a) * Math.cos(el) * R[2] * 0.65];
+      const reach = 0.5 + rnd() * 0.3 + 0.18 * Math.cos(a - 0.9);        // crowns are fuller to one side
+      const cc = [C[0] + Math.cos(a) * Math.cos(el) * R[0] * reach, C[1] + Math.sin(el) * R[1] * 0.6, C[2] + Math.sin(a) * Math.cos(el) * R[2] * reach];
       if (i === clumps - 1) { cc[0] = C[0]; cc[1] = C[1] + R[1] * 0.45; cc[2] = C[2]; }
-      clumpCards(cc, Math.max(R[0], R[2]) * 0.45, perClump, size, part, C, R);
-      if (part === 1 && type !== 3 && !lod) cylinder([C[0] * 0.2, C[1] - R[1] * 0.9, C[2] * 0.2], [cc[0] * 0.85, cc[1] - 0.2, cc[2] * 0.85], 0.1, 0.04, type === 2 ? 3 : 0, 4);
+      clumpCards(cc, Math.max(R[0], R[2]) * (0.36 + rnd() * 0.16), perClump, size, part, C, R);
+      if (part === 1 && type !== 3 && !lod && i % 2 === 0) {               // a bough from the trunk up into every other clump
+        const y0 = C[1] - R[1] * (0.95 - 0.5 * rnd()), bark = type === 2 ? 3 : 0, r0 = type === 2 ? 0.06 : 0.12;
+        const mid = [cc[0] * 0.45, (y0 + cc[1]) * 0.5 + 0.35, cc[2] * 0.45];
+        limb([[C[0] * 0.5, y0, C[2] * 0.5], mid, [cc[0] * 0.9, cc[1] - 0.15, cc[2] * 0.9]], [r0, r0 * 0.62, r0 * 0.28], bark, 4);
+      }
     }
   };
   if (type === 0) {
-    cylinder([0, -0.3, 0], [0, 11, 0], 0.32, 0.04, 0, lod ? 4 : 7);
+    if (lod) cylinder([0, -0.3, 0], [0, 11, 0], 0.32, 0.04, 0, 4);
+    else {
+      limb([[0, -0.3, 0], [0.02, 0.5, 0.01], [0.1, 4, -0.05], [-0.04, 8, 0.06], [0, 11, 0]], [0.5, 0.31, 0.22, 0.11, 0.03], 0, 7);   // flared foot, a slight wander
+      for (let k = 0; k < 5; k++) {       // dead stubs below the green
+        const a = k * 2.4 + rnd(), y = 1.3 + k * 0.32, l = 0.5 + rnd() * 0.7;
+        limb([[0, y, 0], [Math.cos(a) * l * 0.6, y + 0.02, Math.sin(a) * l * 0.6], [Math.cos(a) * l, y - 0.12, Math.sin(a) * l]], [0.045, 0.03, 0.012], 0, 3);
+      }
+    }
     const layers = lod ? 5 : 8;
     for (let l = 0; l < layers; l++) {
       const t = l / (layers - 1);
       const y = 2.4 + t * 8.0;
-      const R = lerp(3.1, 0.55, t) * (0.9 + rnd() * 0.2);
+      const RL = lerp(3.1, 0.55, t) * (0.82 + rnd() * 0.36);
       const n = Math.round(lerp(9, 6, t) * (lod ? 0.6 : 1));
       for (let k = 0; k < n; k++) {
-        const a = (k / n) * Math.PI * 2 + l * 0.7 + rnd() * 0.4;
+        const a = (k / n) * Math.PI * 2 + l * 0.7 + rnd() * 0.5;
         const dir = [Math.cos(a), 0, Math.sin(a)];
-        const droop = 0.22 + rnd() * 0.12;
+        const gap = rnd(), R = RL * (0.78 + rnd() * 0.4);
+        if (!lod && gap < 0.1 && l > 0 && l < layers - 2) continue;     // a bough missing here and there
+        const droop = 0.16 + rnd() * 0.2 + (1 - t) * 0.06;
         const along = [dir[0] * R * 0.5, -R * droop * 0.5, dir[2] * R * 0.5];
         const c = [dir[0] * R * 0.5, y - R * droop * 0.5, dir[2] * R * 0.5];
         const w = (R * 0.4 + 0.38) * (lod ? 1.45 : 1);
@@ -245,13 +270,19 @@ function foliageGeometry(type, seed = 1, lod = 0) {
     card([0, 10.4, 0], [0.5, 0, 0], [0, 0.9, 0], 2, [0, 9, 0], 1, 0.5);
     card([0, 10.4, 0], [0, 0, 0.5], [0, 0.9, 0], 2, [0, 9, 0], 1, 0.5);
   } else if (type === 1) {
-    cylinder([0, -0.3, 0], [0, 6.2, 0], 0.32, 0.17, 0, lod ? 4 : 7);
-    canopy([0, 6.9, 0], [3.0, 2.3, 3.0], 11, 8, 1.3, 1);
+    if (lod) cylinder([0, -0.3, 0], [0, 6.2, 0], 0.32, 0.17, 0, 4);
+    else limb([[0, -0.3, 0], [0.02, 0.45, 0], [0.16, 2.3, 0.08], [-0.08, 4.3, -0.06], [0.12, 6.2, 0.1]], [0.55, 0.33, 0.27, 0.22, 0.15], 0, 7);
+    canopy([0.2, 6.9, 0.1], [3.0, 2.3, 3.0], 11, 8, 1.3, 1);
   } else if (type === 2) {
-    cylinder([0, -0.3, 0], [0, 8.6, 0], 0.17, 0.05, 3, lod ? 4 : 6);
-    canopy([0, 6.6, 0], [1.75, 2.6, 1.75], 9, 7, 1.0, 1);
+    if (lod) cylinder([0, -0.3, 0], [0, 8.6, 0], 0.17, 0.05, 3, 4);
+    else {
+      limb([[0, -0.3, 0], [0.02, 0.4, 0], [0.2, 3.0, 0.06], [0.36, 6.0, -0.04], [0.3, 8.6, 0.05]], [0.24, 0.16, 0.13, 0.085, 0.03], 3, 6);   // slender, leaning
+      limb([[0.28, 4.6, 0.0], [-0.1, 5.8, 0.25], [-0.35, 7.4, 0.45]], [0.07, 0.05, 0.02], 3, 4);                                         // the fork
+    }
+    canopy([0.25, 6.6, 0.1], [1.75, 2.6, 1.75], 9, 7, 1.0, 1);
   } else {
     canopy([0, 0.75, 0], [1.0, 0.55, 1.0], 6, 6, 0.75, 1);
+    if (!lod) for (let k = 0; k < 4; k++) { const a = k * 1.7 + rnd(); limb([[0, 0, 0], [Math.cos(a) * 0.25, 0.45, Math.sin(a) * 0.25], [Math.cos(a) * 0.6, 0.95, Math.sin(a) * 0.6]], [0.03, 0.02, 0.008], 0, 3); }   // stems
   }
   return new Float32Array(out);
 }

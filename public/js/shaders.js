@@ -853,6 +853,7 @@ void main(){
   float bend = h * h * 0.0012 * ws * (1.0 + 0.35 * sin(t * 0.6 + uWind.w));
   float sway = h * h * 0.0009 * (0.4 + ws * 0.12) * sin(t * 1.4);
   p.xz += uWind.xy * bend + vec2(sway, sway * 0.6);
+  p.xz += h * 0.035 * vec2(sin(iPos.w * 91.0), cos(iPos.w * 57.0));     // each tree leans its own way a little
   if (aPart.x > 0.5 && aPart.x < 2.5) {
     float fl = sin(t * (5.0 + ws * 0.5) + dot(aPos, vec3(7.0, 5.0, 11.0))) * (0.01 + ws * 0.006);
     p += n * fl * iScale.x;
@@ -904,11 +905,29 @@ void main(){
   vec3 n = normalize(gl_FrontFacing ? vNormal : vNormal);
   float alpha = 1.0, tint = 0.5;
   vec3 alb;
+  float barkH = 0.0, rough = 0.0;
   if (vPart < 0.5) {
-    alb = vec3(0.23, 0.17, 0.11) * (0.7 + 0.5 * vnoise(vec2(vUV.x * 8.0, vUV.y * 30.0)));
+    // furrowed bark: long plates split by dark fissures, moss low on the trunk, pale lichen
+    vec2 q = vec2(vUV.x * 13.0, vUV.y * 7.0);
+    float f = vnoise(q + vec2(vnoise(q * vec2(0.5, 2.0)) * 1.5, 0.0));
+    float plate = smoothstep(0.08, 0.3, abs(f - 0.5));
+    float grain = vnoise(vec2(vUV.x * 40.0, vUV.y * 90.0));
+    barkH = plate * 0.8 + grain * 0.2;
+    alb = mix(vec3(0.07, 0.05, 0.035), vec3(0.3, 0.22, 0.15), plate) * (0.75 + 0.45 * grain) * (0.85 + 0.3 * vSeed);
+    float moss = smoothstep(0.55, 0.75, vnoise(vUV * vec2(5.0, 9.0) + vSeed * 9.0)) * smoothstep(0.75, 0.05, vUV.y) * plate;
+    alb = mix(alb, vec3(0.13, 0.19, 0.06), moss * 0.75);
+    alb = mix(alb, vec3(0.5, 0.52, 0.44), smoothstep(0.8, 0.86, vnoise(vUV * vec2(22.0, 31.0) + 4.0)) * 0.5);
+    rough = 1.0;
   } else if (vPart > 2.5) {
-    float mark = smoothstep(0.62, 0.72, vnoise(vec2(vUV.x * 4.0, vUV.y * 26.0)));
-    alb = mix(vec3(0.82, 0.80, 0.74), vec3(0.06, 0.05, 0.05), mark);
+    // birch: chalk-white skin with fine lenticel dashes, black scars, a rough dark foot
+    float scar = smoothstep(0.6, 0.7, vnoise(vec2(vUV.x * 4.0, vUV.y * 26.0)));
+    float dash = smoothstep(0.66, 0.74, vnoise(vec2(vUV.x * 7.0, vUV.y * 150.0))) * smoothstep(0.35, 0.6, vnoise(vec2(vUV.x * 9.0 + 3.0, vUV.y * 12.0)));
+    float foot = smoothstep(0.42, 0.08, vUV.y + vnoise(vec2(vUV.x * 9.0, vUV.y * 6.0)) * 0.25);
+    alb = mix(vec3(0.84, 0.82, 0.75), vec3(0.9, 0.83, 0.72), vnoise(vUV * vec2(3.0, 5.0)));     // cream and pink patches
+    alb = mix(alb, vec3(0.34, 0.3, 0.26), dash * 0.5);
+    alb = mix(alb, vec3(0.05, 0.045, 0.04), max(scar, foot));
+    barkH = 1.0 - max(max(scar, foot), dash * 0.6);
+    rough = 0.6;
   } else {
     alpha = foliageMask(vUV, vPart < 1.5 ? 0.0 : 1.0, tint);
 #ifdef SHADOW
@@ -917,6 +936,17 @@ void main(){
 #endif
     alb = mix(uLeafColor, uLeafColor2, tint) * (0.75 + 0.5 * vSeed);
     alb = mix(alb, alb * vec3(1.25, 1.05, 0.55), smoothstep(0.75, 1.0, tint) * 0.5); // sun-bleached leaves
+    if (vPart > 1.5) {
+      // needles: brown and thin near the trunk, fresh pale growth at the tips of the spray
+      alb = mix(vec3(0.15, 0.1, 0.05), alb, smoothstep(0.02, 0.3, vUV.y));
+      alb *= mix(vec3(1.0), vec3(1.25, 1.35, 0.95), smoothstep(0.72, 1.0, vUV.y) * 0.6);
+    } else {
+      // leaves: every card its own shade, a few turned yellow, darker deep in the crown
+      float cardH = fract(sin(dot(floor(vNormal * 7.0), vec3(12.9, 78.2, 37.7)) + vSeed * 40.0) * 43758.5);
+      alb *= 0.82 + 0.36 * cardH;
+      alb = mix(alb, vec3(0.34, 0.27, 0.07), step(0.93, cardH) * smoothstep(0.4, 0.8, tint) * 0.6);
+      alb *= mix(0.72, 1.0, vAO);
+    }
   }
 #ifdef SHADOW
   outColor = vec4(1); return;
@@ -925,6 +955,13 @@ void main(){
   float spec = 0.03, gloss = 10.0;
   wetten(alb, spec, gloss, uWet * 0.6);
   float ao = vPart > 0.5 ? mix(0.45, 1.0, vAO) : 1.0;
+  if (rough > 0.0) {   // bark relief: tilt the normal by the slope of the bark's height across the screen
+    vec3 dpx = dFdx(vWorld), dpy = dFdy(vWorld);
+    vec3 r1 = cross(dpy, n), r2 = cross(n, dpx);
+    float det = dot(dpx, r1);
+    n = normalize(abs(det) * n - sign(det) * (dFdx(barkH) * r1 + dFdy(barkH) * r2) * 0.09 * rough);
+    ao = 0.72 + 0.28 * barkH;
+  }
   // foliage: one shadow lookup shared by direct light and translucency
   float sh = shadowAt(vWorld, n);
   float ndl = max(dot(n, uSunDir), 0.0);
@@ -935,6 +972,7 @@ void main(){
     vec3 v = normalize(uCamPos - vWorld);
     float back = pow(max(dot(-v, uSunDir), 0.0), 4.0) * 0.8 + max(dot(-n, uSunDir), 0.0) * 0.25;
     col += alb * vec3(1.1, 1.25, 0.6) * uSunColor * back * vAO * sh;
+    col += uSunColor * pow(max(dot(n, normalize(v + uSunDir)), 0.0), 22.0) * 0.07 * sh * ndl;     // waxy glint
   }
   outColor = vec4(fog(col, vWorld), clamp((alpha - 0.35) / 0.3, 0.0, 1.0));
 }`;
