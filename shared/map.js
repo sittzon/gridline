@@ -562,7 +562,16 @@ export function createMap(source = 1337) {
         // any bullet shatters it
         if (cond === 0) for (const [has, r] of [[win[c], 1], [win2[c], 4]]) {
           if (!has || r >= height[c]) continue;
-          const a = wl.a0 + c * cw, a2 = a + cw, cm = (wl.c0 + wl.c1) / 2;
+          const cm = (wl.c0 + wl.c1) / 2, side = Math.max(0, (cw - 1.1) / 2);
+          // a proper window, not a hole the width of the wall course: wall piers on both sides (they stand on the
+          // sill and carry the lintel like any wall block) leave a 1.1 m opening for the pane
+          if (side > 0.12) for (const [p0, p1] of [[wl.a0 + c * cw, wl.a0 + c * cw + side], [wl.a0 + (c + 1) * cw - side, wl.a0 + (c + 1) * cw]]) {
+            const pid = wl.axis === 'x'
+              ? addBox(p0, y0 + rows[r][0], wl.c0, p1, y0 + rows[r][1], wl.c1, KIND.WALL, 100, bIdx, tint)
+              : addBox(wl.c0, y0 + rows[r][0], p0, wl.c1, y0 + rows[r][1], p1, KIND.WALL, 100, bIdx, tint);
+            b.wallIds.push(pid);
+          }
+          const a = wl.a0 + c * cw + (side > 0.12 ? side : 0), a2 = wl.a0 + (c + 1) * cw - (side > 0.12 ? side : 0);
           const gid = wl.axis === 'x'
             ? addBox(a, y0 + rows[r][0], cm - 0.04, a2, y0 + rows[r][1], cm + 0.04, KIND.GLASS, 4, bIdx)
             : addBox(cm - 0.04, y0 + rows[r][0], a, cm + 0.04, y0 + rows[r][1], a2, KIND.GLASS, 4, bIdx);

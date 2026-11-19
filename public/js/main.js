@@ -871,7 +871,7 @@ function buildExtraStatic() {
     const bar = (ox, oy, lx, ly) => add(cx + (along ? ox : 0), cy + oy, cz + (along ? 0 : ox), along ? lx : D, ly, along ? D : lx, col, MAT.TIMBER);
     // arched head: the opening's top corners are filled in with wall in thin courses, under an elliptical arch of
     // rise ra, and the frame follows the curve (drawn while the lintel above stands)
-    const arched = b.lintelId >= 0 && G.visAlive[b.lintelId], ra = Math.min(0.45, L * 0.24), spring = H / 2 - ra;
+    const arched = b.lintelId >= 0 && G.visAlive[b.lintelId], ra = Math.min(0.5, L * 0.42), spring = H / 2 - ra;
     bar(0, -H / 2 + T / 2, L, T);                                                        // sill
     if (!arched) { bar(0, H / 2 - T / 2, L, T); bar(-L / 2 + T / 2, 0, T, H); bar(L / 2 - T / 2, 0, T, H); }
     else {
@@ -2611,8 +2611,10 @@ function promptText(s, inVeh) {
     const D = VDEF[rv.type];
     if (Math.hypot(rv.x - s.x, rv.z - s.z) > D.enterR || Math.abs(rv.y - s.y) > 4) continue;
     if (rv.occ && rv.team !== G.team) continue;
+    // the first seat that is free or held by a bot on our side (the bot gives it up to a player)
+    const botIn = (i) => [...G.remote.values()].some((q) => q.veh === rv.id && q.seat === i && q.team === G.team && G.roster.get(q.id)?.bot);
     let seat = -1;
-    for (let i = 0; i < D.seats.length; i++) if (!((rv.occ >> i) & 1)) { seat = i; break; }
+    for (let i = 0; i < D.seats.length; i++) if (!((rv.occ >> i) & 1) || botIn(i)) { seat = i; break; }
     if (seat >= 0) return [act('E', `Enter ${D.name.toLowerCase()} · ${seat === 0 ? 'driver' : seat === 1 ? 'gunner' : 'passenger'}`, 'enter')];
   }
   // beside an ammo crate and short of reserves or grenades: reload resupplies

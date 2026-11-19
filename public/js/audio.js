@@ -414,19 +414,43 @@ export class Audio {
     const a = Math.random() * Math.PI * 2, r = rMin + Math.random() * (rMax - rMin);
     return [this.listener.x + Math.cos(a) * r, this.listener.y + yMin + Math.random() * (yMax - yMin), this.listener.z + Math.sin(a) * r];
   }
+  // one bird note: a pitch path through f0 -> fMid -> f1, warbled by a fast vibrato (fm: depth as a fraction, at
+  // fmRate Hz), a touch of second harmonic, and a smooth rise and fall. The opposite of a water drop, which is a
+  // clean sine flicking upward out of a click and dying away.
+  _chirp(dst, when, dur, f0, fMid, f1, gain, fm = 0.06, fmRate = 38) {
+    const ctx = this.ctx, g = ctx.createGain(), mod = ctx.createOscillator(), mg = ctx.createGain();
+    mod.frequency.value = fmRate; mod.start(when); mod.stop(when + dur + 0.05);
+    g.gain.setValueAtTime(0, when);
+    g.gain.linearRampToValueAtTime(gain, when + Math.min(0.025, dur * 0.3));
+    g.gain.setValueAtTime(gain, when + dur * 0.65);
+    g.gain.linearRampToValueAtTime(0, when + dur);
+    g.connect(dst);
+    for (const [k, level] of [[1, 1], [2, 0.18]]) {
+      const o = ctx.createOscillator(), og = ctx.createGain(); og.gain.value = level;
+      o.frequency.setValueAtTime(f0 * k, when);
+      o.frequency.linearRampToValueAtTime(fMid * k, when + dur * 0.4);
+      o.frequency.linearRampToValueAtTime(f1 * k, when + dur);
+      const depth = ctx.createGain(); depth.gain.value = fMid * k * fm; mod.connect(depth).connect(o.frequency);
+      o.connect(og).connect(g); o.start(when); o.stop(when + dur + 0.05);
+    }
+  }
   birdsong(pos) {
-    const c = this._chain(pos, 1.5, 120, 0, true);
+    const c = this._chain(pos, 0.7, 120, 0, true);   // (held notes carry more than the old pings did: kept as quiet overall)
     if (!c) return;
-    const o = c.out, t = c.when, kind = Math.floor(Math.random() * 4), f = 2600 + Math.random() * 2000;
-    if (kind === 0) {            // a quick trill
-      const n = 3 + Math.floor(Math.random() * 5);
-      for (let i = 0; i < n; i++) this._tone(o, t + i * 0.085, 0.055, f, f * 1.22, 0.3);
-    } else if (kind === 1) {     // two-note whistle, up then down
-      this._tone(o, t, 0.18, f * 0.8, f * 0.95, 0.3); this._tone(o, t + 0.26, 0.26, f * 0.72, f * 0.64, 0.28);
-    } else if (kind === 2) {     // warble
-      for (let i = 0; i < 6; i++) this._tone(o, t + i * 0.075, 0.06, i % 2 ? f * 1.18 : f, i % 2 ? f * 1.12 : f * 1.05, 0.26);
-    } else {                     // a falling phrase repeated
-      for (let k = 0; k < 2; k++) for (let i = 0; i < 3; i++) this._tone(o, t + k * 0.5 + i * 0.11, 0.09, f * (1.2 - i * 0.14), f * (1.12 - i * 0.14), 0.26);
+    const o = c.out, t = c.when, kind = Math.floor(Math.random() * 4), f = 2600 + Math.random() * 1800;
+    if (kind === 0) {            // a twitter: quick notes, each swooping down
+      const n = 4 + Math.floor(Math.random() * 5), gap = 0.07 + Math.random() * 0.03;
+      for (let i = 0; i < n; i++) this._chirp(o, t + i * gap, gap * 0.8, f * 1.3, f * 1.15, f * 0.85, 0.22, 0.05, 45);
+    } else if (kind === 1) {     // a two-note whistle, up then down, with a slight vibrato
+      this._chirp(o, t, 0.22, f * 0.78, f * 0.92, f * 0.95, 0.24, 0.015, 9);
+      this._chirp(o, t + 0.3, 0.3, f * 0.75, f * 0.7, f * 0.62, 0.22, 0.015, 9);
+    } else if (kind === 2) {     // a warble: one long note rolling up and down
+      this._chirp(o, t, 0.55 + Math.random() * 0.3, f, f * 1.12, f * 0.94, 0.2, 0.11, 14 + Math.random() * 6);
+    } else {                     // a falling phrase, repeated
+      for (let k = 0; k < 2; k++) for (let i = 0; i < 3; i++) {
+        const fi = f * (1.15 - i * 0.12);
+        this._chirp(o, t + k * 0.55 + i * 0.13, 0.11, fi * 1.08, fi, fi * 0.9, 0.22, 0.04, 30);
+      }
     }
   }
   crow(pos) {

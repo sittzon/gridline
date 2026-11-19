@@ -490,6 +490,22 @@ export class Game {
   }
 
   // ---------------- vehicles ----------------
+  // A seat a player can take: an empty one, or - for a real player - one a bot on their own team is sitting in
+  // (the bot gives it up: see yieldSeat).
+  takeable(p, v, seat) {
+    const o = v.occ[seat];
+    if (o < 0) return true;
+    const q = !p.bot && this.players.get(o);
+    return !!q && !!q.bot && q.team === p.team;
+  }
+  // A bot hands its seat to a real player: it moves to a free seat if the vehicle has one, else climbs out.
+  yieldSeat(bot, v) {
+    const n = VDEF[v.type].seats.length, free = v.occ.findIndex((o, i) => o < 0 && i < n);
+    if (free >= 0) { v.occ[bot.s.seat] = -1; v.occ[free] = bot.id; bot.s.seat = free; this.syncOccupant(bot, v); }
+    else this.leaveVehicle(bot, true);
+    bot.bot.wantVeh = null; bot.bot.nextGoalTick = 0;
+  }
+
   tryEnter(p) {
     const s = p.s;
     let best = null, bd = Infinity;
@@ -500,12 +516,14 @@ export class Game {
       if (d > D.enterR || Math.abs(v.y - s.y) > 4) continue;
       const occupied = v.occ.some((o, i) => o >= 0 && i < D.seats.length);
       if (occupied && v.team !== p.team) continue;
-      if (!v.occ.slice(0, D.seats.length).includes(-1)) continue;
+      if (!D.seats.some((_, i) => this.takeable(p, v, i))) continue;
       if (d < bd) { bd = d; best = v; }
     }
     if (!best) return false;
     const D = VDEF[best.type];
-    const seat = best.occ.findIndex((o, i) => o < 0 && i < D.seats.length);
+    // the first seat that is free or held by a bot: a real player gets to drive a bot-driven vehicle
+    const seat = D.seats.findIndex((_, i) => this.takeable(p, best, i));
+    if (best.occ[seat] >= 0) this.yieldSeat(this.players.get(best.occ[seat]), best);
     best.occ[seat] = p.id;
     if (!best.occ.some((o, i) => o >= 0 && i !== seat)) best.team = p.team;
     s.veh = best.id; s.seat = seat; s.crouch = 0; s.prone = 0; s.ads = 0; s.reload = 0;
@@ -541,6 +559,12 @@ export class Game {
     for (let k = 1; k < n; k++) {
       const seat = (s.seat + k) % n;
       if (v.occ[seat] < 0) { v.occ[s.seat] = -1; v.occ[seat] = p.id; s.seat = seat; if (seat === 0) v.stepTick = this.tick; return; }
+      if (this.takeable(p, v, seat)) {   // a bot sits there: swap places with it
+        const bot = this.players.get(v.occ[seat]), from = s.seat;
+        v.occ[from] = bot.id; bot.s.seat = from; this.syncOccupant(bot, v);
+        v.occ[seat] = p.id; s.seat = seat; if (seat === 0 || from === 0) v.stepTick = this.tick;
+        return;
+      }
     }
   }
 

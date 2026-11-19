@@ -561,3 +561,29 @@ test('radio mast: two fundaments lost to explosives topple it; it lands as fixed
   const m = g.map.towers[0];
   assert.ok(m.dir === -1 && m.parts.every((id) => g.map.alive[id]) && g.map.dormant.every((id) => !g.map.alive[id]), 'new round: standing again');
 });
+
+test('bots give up their vehicle seats to real players', async () => {
+  const { VT, VDEF } = await import('../shared/vehicles.js');
+  const g = new Game({ bots: 0, log: () => {} });
+  const jeep = g.vehicles.find((v) => v.type === VT.JEEP);
+  const seats = VDEF[VT.JEEP].seats.length;
+  const bots = Array.from({ length: seats }, (_, i) => g.addPlayer('bot' + i, null, true));
+  const human = g.addPlayer('human', 'tok'), enemy = g.addPlayer('enemy', 'tok2');
+  for (const p of [...bots, human, enemy]) { p.team = jeep.team; g.spawn(p, 255); }
+  enemy.team = 1 - jeep.team;
+  const at = (p) => { p.s.x = jeep.x + 1.5; p.s.z = jeep.z; p.s.y = jeep.y; };
+  for (const b of bots) { at(b); assert.ok(g.tryEnter(b), 'bot gets in'); }
+  assert.ok(jeep.occ.slice(0, seats).every((o) => o >= 0), 'jeep full of bots');
+  at(enemy);
+  assert.equal(g.tryEnter(enemy), false, 'an enemy cannot take a seat from a bot');
+  at(human);
+  assert.ok(g.tryEnter(human), 'the player gets in');
+  assert.equal(human.s.veh, jeep.id); assert.equal(human.s.seat, 0, 'and drives');
+  const out = bots.filter((b) => b.s.veh < 0);
+  assert.equal(out.length, 1, 'the displaced bot climbed out (no free seat)');
+  // switching seats swaps places with the bot sitting there
+  const before = jeep.occ[1];
+  g.switchSeat(human);
+  assert.equal(human.s.seat, 1); assert.equal(jeep.occ[0], before, 'the bot took the driver seat');
+  assert.equal(g.players.get(before).s.seat, 0);
+});

@@ -1,5 +1,5 @@
 // Game-wide constants shared by client and server.
-export const PROTOCOL_VERSION = 30; // 30: 2-4 piers per bridge (box ids and deck spans changed)
+export const PROTOCOL_VERSION = 31; // 31: glazed windows narrowed by wall piers (new wall blocks)
 export const TICK_RATE = 60;
 export const DT = 1 / TICK_RATE;
 export const SNAPSHOT_EVERY = 3; // ticks between snapshots -> 20 Hz

@@ -70,8 +70,28 @@ function walk(dir, base, out) {
 }
 const files = new Map();
 for (const [prefix, dir] of mounts) if (existsSync(dir)) walk(dir, prefix, files);
-if (!DEV) for (const [url, abs] of files) cache.set(url, loadFile(abs));
-log(`[http] ${files.size} static files${DEV ? ' (dev mode, uncached)' : ' preloaded'}`);
+if (!DEV) preload();
+else log(`[http] ${files.size} static files (dev mode, uncached)`);
+
+// Production compresses every asset once, at maximum quality, before the server listens. The model and character
+// blobs take most of a minute, so say what is happening: a live progress line in a terminal, a line per large file
+// in a log.
+function preload() {
+  const list = [...files], sizes = list.map(([, abs]) => statSync(abs).size), total = sizes.reduce((a, b) => a + b, 0);
+  const big = sizes.filter((s, i) => s > 1e6 && COMPRESSIBLE.has(extname(list[i][1]))).reduce((a, b) => a + b, 0);
+  const mb = (n) => `${(n / 1048576).toFixed(1)} MB`, tty = process.stdout.isTTY, t0 = performance.now();
+  log(`[http] preparing ${files.size} static files (${mb(total)}): compressing at max quality, ${big > 4e6 ? `about ${Math.round(big / 4e5)} s for the large model files — ` : ''}the server listens when done`);
+  let done = 0;
+  list.forEach(([url, abs], i) => {
+    const size = sizes[i], slow = size > 1e6 && COMPRESSIBLE.has(extname(abs)), t = performance.now();
+    if (tty) process.stdout.write(`\r\x1b[2K[http] ${String(i + 1).padStart(String(list.length).length)}/${list.length}  ${Math.round(done / total * 100)}%  ${url} (${mb(size)})${slow ? ' — compressing…' : ''}`);
+    cache.set(url, loadFile(abs));
+    done += size;
+    if (slow && !tty) log(`[http] compressed ${url} (${mb(size)} → br ${mb(cache.get(url).br.length)}) in ${((performance.now() - t) / 1000).toFixed(1)} s`);
+  });
+  if (tty) process.stdout.write('\r\x1b[2K');
+  log(`[http] ${files.size} static files preloaded in ${((performance.now() - t0) / 1000).toFixed(1)} s`);
+}
 
 // Service worker is generated per build: version = hash of all assets, so clients update atomically.
 function buildServiceWorker() {
