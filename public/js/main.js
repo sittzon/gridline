@@ -2,7 +2,7 @@
 import { Renderer, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK } from './renderer.js';
 import { Effects } from './particles.js';
 import { loadMeshes } from './meshes.js';
-import { ShapeWriter, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, TANK_MG, TANK_TURRET } from './models.js';
+import { ShapeWriter, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, TANK_MG, TANK_TURRET, rocketMesh, grenadeMesh } from './models.js';
 import { loadCharacters, Rig, animate, armIK, writePalette, bonePos, WHEEL_GRIP } from './characters.js';
 import { Audio } from './audio.js';
 import { Input, CONTROLS } from './input.js';
@@ -87,8 +87,8 @@ function drawSoldier(p, key) {
       mat4.compose(aimM, (L[0] + R[0]) / 2 + sy * kb, (L[1] + R[1]) / 2 + 0.035, (L[2] + R[2]) / 2 + cy * kb, p.yaw + st.runT * 0.45, (p.pitch || 0) - reloadDip - st.runT * 0.75 + recoil * 0.03, 0, 1, 1, 1);
     }
     const ce = G.camEye || [p.x, p.y, p.z];
-    const ww = writerFor(p.x, p.y + 1, p.z, 1.2);
-    const hw = writeHeldWeapon(ww || dynShadow, aimM, { ...p, far: !ww || ww === dynShadow || Math.hypot(p.x - ce[0], p.y - ce[1], p.z - ce[2]) > 30 });
+    const ww = writerFor(p.x, p.y + 1, p.z, 1.2), wd = Math.hypot(p.x - ce[0], p.y - ce[1], p.z - ce[2]);
+    const hw = writeHeldWeapon(ww || dynShadow, aimM, { ...p, far: !ww || ww === dynShadow || wd > 30, mid: wd > 9 });
     armIK(rig, hw.grip, hw.fore, hw.wristR, hw.wristL);
   }
   if (window.BF?.charCheck) {   // dev: flag skeletons with a bone far from the soldier (stretched skin)
@@ -99,12 +99,16 @@ function drawSoldier(p, key) {
   writePalette(rig, charFrame.palette, charFrame.rows * CHARS.nb * 12);
   const eye = G.camEye || [p.x, p.y, p.z];
   const d = Math.hypot(p.x - eye[0], p.y - eye[1], p.z - eye[2]);
-  let lod = d < 13 ? 0 : d < 42 ? 1 : 2;
-  if (settings.quality === 'low') lod = Math.max(1, lod);
+  // full detail only for the few soldiers right in front of the camera; the low preset never uses it
+  let lod = d < 7 ? 0 : d < (settings.quality === 'high' ? 34 : 24) ? 1 : 2;
+  if (lod === 0 && (settings.quality === 'low' || charFrame.full >= 2)) lod = 1;
+  if (lod === 0) charFrame.full++;
   if (window.BF?.forceLod != null) lod = window.BF.forceLod;
   charFrame.list.push({ cls: def.name, lod, row: charFrame.rows, team: p.team || 0, x: p.x, y: p.y, z: p.z });
   charFrame.rows++;
 }
+// vehicle mesh detail by distance (0 full, 1 mid, 2 far); the low preset steps down sooner
+const vehLod = (d) => { const k = settings.quality === 'low' ? 0.55 : settings.quality === 'medium' ? 0.8 : 1; return d < 16 * k ? 0 : d < 48 * k ? 1 : 2; };
 const VM_PARTS = new Float32Array(64 * 16);
 let vmPartCount = 0;
 const flagUniform = new Float32Array(20);
@@ -1632,7 +1636,7 @@ function frame(now) {
 
   // ---- dynamic instances ----
   dyn.reset(); dynShadow.reset();
-  charFrame.list.length = 0; charFrame.rows = 0; charFrame.vm = null; G.frameDt = dt;
+  charFrame.list.length = 0; charFrame.rows = 0; charFrame.full = 0; charFrame.vm = null; G.frameDt = dt;
   const others = [];
   for (const p of G.remote.values()) {
     if (p.id === G.myId) continue;
@@ -1651,7 +1655,7 @@ function frame(now) {
   }
   // dev hook: BF.debugSoldiers / BF.debugVehicles render posed models (used for model work)
   if (window.BF?.debugSoldiers) window.BF.debugSoldiers.forEach((d, i) => drawSoldier(d, 'dbg' + i));
-  if (window.BF?.debugVehicles) for (const d of window.BF.debugVehicles) writeVehicle(dyn, d);
+  if (window.BF?.debugVehicles) for (const d of window.BF.debugVehicles) { d.lod = vehLod(Math.hypot(d.x - eye[0], d.y - eye[1], d.z - eye[2])); writeVehicle(dyn, d); }
   if (inVeh) writeRider({ id: G.myId, veh: s.veh, seat: s.seat, team: G.team, alive: 1 }, input.yaw, input.pitch);
   // own body, once the death cam pulls away from it
   if (!G.alive && G.deathCam > 1.8 + DEATH_EXTRA && G.death && !G.death.inVeh) {
@@ -2052,7 +2056,7 @@ function writeVehicles(dt, night, lights) {
   for (let i = hulks.length - 1; i >= 0; i--) {   // burnt hulks left behind by respawned vehicles
     const h = hulks[i];
     if (G.time > h.until) { hulks.splice(i, 1); continue; }
-    h.v.far = Math.hypot(h.v.x - eye[0], h.v.y - eye[1], h.v.z - eye[2]) > 40;
+    { const d = Math.hypot(h.v.x - eye[0], h.v.y - eye[1], h.v.z - eye[2]); h.v.lod = vehLod(d); h.v.far = h.v.lod >= 2; }
     const vw = writerFor(h.v.x, h.v.y + 1.5, h.v.z, h.v.type === VT.HELI ? 8 : 4.5);
     if (vw) writeVehicle(vw, h.v);
   }
@@ -2066,7 +2070,7 @@ function writeVehicles(dt, night, lights) {
     rv.mgYaw = gunner ? gunner.yaw : (rv.type === VT.TANK ? rv.turret : rv.yaw);
     rv.mgPitch = gunner ? (rv.type === VT.TANK ? Math.max(gunner.pitch, TANK_MG_MIN_PITCH) : gunner.pitch) : (rv.type === VT.HELI ? -0.2 : 0);
     rv.lights = night > 0.4 && (rv.occ & 1);
-    rv.far = Math.hypot(rv.x - eye[0], rv.y - eye[1], rv.z - eye[2]) > 40;
+    { const d = Math.hypot(rv.x - eye[0], rv.y - eye[1], rv.z - eye[2]); rv.lod = vehLod(d); rv.far = rv.lod >= 2; }
     const vw = writerFor(rv.x, rv.y + 1.5, rv.z, rv.type === VT.HELI ? 8 : 4.5);
     if (vw) writeVehicle(vw, rv);
     const dist = Math.hypot(rv.x - eye[0], rv.z - eye[2]);
@@ -2181,10 +2185,7 @@ function writeProjectiles(dt) {
     if (p.type === PROJ.ROCKET || p.type === PROJ.HROCKET) {
       const s = p.type === PROJ.HROCKET ? 0.75 : 1;
       mat4.compose(tmpM, p.x, p.y, p.z, yaw, pitch, 0, s, s, s);
-      dyn.box(tmpM, 0, 0, 0, 0.09, 0.09, 0.7, [0.25, 0.28, 0.2], MAT.METAL);
-      dyn.box(tmpM, 0, 0, -0.38, 0.06, 0.06, 0.12, [0.15, 0.15, 0.15], MAT.METAL);
-      dyn.box(tmpM, 0, 0, 0.36, 0.22, 0.02, 0.1, [0.2, 0.2, 0.2], MAT.METAL);
-      dyn.box(tmpM, 0, 0, 0.36, 0.02, 0.22, 0.1, [0.2, 0.2, 0.2], MAT.METAL);
+      rocketMesh(dyn, tmpM, 0, 1);
       if (Math.random() < dt * 90) fx.rocketTrail(p.x - p.vx * 0.006, p.y - p.vy * 0.006, p.z - p.vz * 0.006, p.vx, p.vy, p.vz);
       fx.light(p.x, p.y, p.z, 10, 1, 0.55, 0.25, 4, 0.03);
     } else if (p.type === PROJ.SHELL) {
@@ -2193,8 +2194,7 @@ function writeProjectiles(dt) {
       fx.shellTrail(p.x, p.y, p.z);
     } else {
       mat4.compose(tmpM, p.x, p.y, p.z, G.time * 8 + p.id, G.time * 11, 0, 1, 1, 1);
-      dyn.box(tmpM, 0, 0, 0, 0.11, 0.14, 0.11, [0.22, 0.26, 0.18], MAT.METAL);
-      dyn.box(tmpM, 0, 0.09, 0, 0.04, 0.05, 0.04, [0.5, 0.5, 0.5], MAT.METAL);
+      grenadeMesh(dyn, tmpM);
       if (Math.sin(G.time * 18) > 0.6) fx.light(p.x, p.y + 0.2, p.z, 2.5, 1, 0.1, 0.05, 2, 0.02);
     }
   }

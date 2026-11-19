@@ -557,13 +557,14 @@ export class Renderer {
       shapeBufs.push({ vb: buf(m.verts), ib: buf(m.idx, gl.ELEMENT_ARRAY_BUFFER), count: m.idx.length, stride: 28 });
     }
     gl.vertexAttrib1f(7, 1.0); // primitives have no baked AO
-    const mkBoxVAO = (capacity, shape = 0) => {
+    const mkBoxVAO = (capacity, shape = 0, shareIb = null) => {   // shareIb: draw another list's instances with this geometry
       const sb = shapeBufs[shape];
       const vao = mkVAO();
       gl.bindBuffer(gl.ARRAY_BUFFER, sb.vb); attr(0, 3, sb.stride, 0); attr(1, 3, sb.stride, 12);
       if (sb.stride === 28) attr(7, 1, 28, 24); else gl.disableVertexAttribArray(7);
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, sb.ib);
-      const ib = buf(new Float32Array(capacity * BOX_STRIDE).byteLength, gl.ARRAY_BUFFER, gl.DYNAMIC_DRAW);
+      let ib = shareIb;
+      if (ib) gl.bindBuffer(gl.ARRAY_BUFFER, ib); else ib = buf(new Float32Array(capacity * BOX_STRIDE).byteLength, gl.ARRAY_BUFFER, gl.DYNAMIC_DRAW);
       for (let i = 0; i < 4; i++) attr(2 + i, 4, BOX_STRIDE * 4, i * 16, 1);
       attr(6, 4, BOX_STRIDE * 4, 64, 1);
       gl.bindVertexArray(null);
@@ -573,6 +574,11 @@ export class Renderer {
     this.dynShapes = shapeBufs.map((_, k) => mkBoxVAO(k === 0 ? 8000 : k < SHAPE_COUNT ? 4000 : 512, k));
     this.dynShadowShapes = shapeBufs.map((_, k) => mkBoxVAO(k === 0 ? 2000 : k < SHAPE_COUNT ? 1000 : 256, k));   // outside the view, shadow pass only
     this.vmShapes = shapeBufs.map((_, k) => mkBoxVAO(k === 0 ? 256 : k < SHAPE_COUNT ? 160 : 8, k));
+    // shadows are cast by each mesh's lowest level of detail (`<name>_l2`): same instances, lighter geometry
+    const lowOf = {};
+    for (const name of Object.keys(this.meshes)) { const low = MESH[name.replace(/_l[12]$/, '') + '_l2']; if (low !== undefined && low !== MESH[name]) lowOf[MESH[name]] = low; }
+    const alt = (list) => list.map((t, k) => (lowOf[k] !== undefined ? mkBoxVAO(t.capacity, lowOf[k], t.ib) : null));
+    this.dynShapesLow = alt(this.dynShapes); this.dynShadowShapesLow = alt(this.dynShadowShapes);
     { const g = pillowGeometry(); shapeBufs.push({ vb: buf(g.verts), ib: buf(g.idx, gl.ELEMENT_ARRAY_BUFFER), count: g.idx.length, stride: 24 }); }
     this.staticBags = mkBoxVAO(4000, shapeBufs.length - 1);   // sandbag walls as individual bags (rebuilt in updateStatic)
     { const g = pillowGeometry(6, 4); shapeBufs.push({ vb: buf(g.verts), ib: buf(g.idx, gl.ELEMENT_ARRAY_BUFFER), count: g.idx.length, stride: 24 }); }
@@ -1173,6 +1179,7 @@ export class Renderer {
     this.stats.draws++; this.stats.tris += (target.idxCount / 3) * target.count;
   }
   drawShapes(p, list) { for (const t of list) this.drawBoxes(p, t); }
+  drawShapesLow(p, list, low) { for (let k = 0; k < list.length; k++) { const l = low[k]; if (l) { l.count = list[k].count; this.drawBoxes(p, l); } else this.drawBoxes(p, list[k]); } }
   // f.cloths: [{ x, y, z (top of flag at pole), dir: [x, z], wind, col, emblem, phase }]
   drawFlagCloths(p, cloths) {
     if (!cloths || !cloths.length) return;
@@ -1410,8 +1417,8 @@ export class Renderer {
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.shadowFbo);
     this.pmark('shadowDyn');
     P.boxD.use().m4('uViewProj', this.lightVP);
-    this.drawShapes(P.boxD, this.dynShapes);
-    this.drawShapes(P.boxD, this.dynShadowShapes);
+    this.drawShapesLow(P.boxD, this.dynShapes, this.dynShapesLow);
+    this.drawShapesLow(P.boxD, this.dynShadowShapes, this.dynShadowShapesLow);
     this.drawCharacters(f.chars, true);
     gl.disable(gl.CULL_FACE);
     P.flagD.use().m4('uViewProj', this.lightVP);

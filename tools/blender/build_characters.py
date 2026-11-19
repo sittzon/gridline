@@ -1718,7 +1718,7 @@ def preview(cls, objs, path, suffix='', shots=None):
 STAGES = argv[argv.index('--stage') + 1].split(',') if '--stage' in argv else ['build', 'export']
 TARGET_H = {'rifleman': 1.8, 'medic': 1.72, 'engineer': 1.78}       # top of the head, metres
 LOD_TRIS = (36000, 9000, 2400)
-LOD_TRIS_DETAIL = (62000, 15000, 3200)      # classes built with 'detail': denser kit, face kept nearly intact up close
+LOD_TRIS_DETAIL = (46000, 10000, 2600)      # classes built with 'detail': denser kit, face kept nearly intact up close
 
 def build_class(cls):
     clear_scene()
