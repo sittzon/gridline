@@ -318,6 +318,7 @@ export function vmMuzzle(gunMat, weapon, out) {
 // ---------------- Vehicles ----------------
 const vRoot = mat4.create(), vTur = mat4.create(), vGun = mat4.create(), vPart = mat4.create(), vMg = mat4.create(), vSub = mat4.create();
 const vBody = mat4.create(), vSusp = mat4.create();
+const TRACKC = [0.1, 0.095, 0.085], TIMBER = [0.3, 0.24, 0.16];
 const DARK = [0.07, 0.07, 0.065], TRACK = [0.1, 0.095, 0.085], RUBBER = [0.07, 0.07, 0.065], STEEL = [0.2, 0.2, 0.19], GLASSC = [0.1, 0.12, 0.14];
 const CAN = [0.18, 0.2, 0.14], ROPE = [0.3, 0.26, 0.18], CANVAS = [0.28, 0.26, 0.19];
 const LAMP = [3.5, 3.2, 2.6], TAIL = [3, 0.3, 0.2];
@@ -795,56 +796,92 @@ function meshWheel(w, parent, x, y, z, steer, spin, dia, width, tyre, tyreMat, h
   w.box(vSub, 0, 0, 0, dia * 0.6, dia * 0.6, width * (FAR ? 1.02 : 0.98), hub, hubMat, FAR ? CYL : MESH.hub);
 }
 
+// ---- tank tracks: every link is placed along the closed path round the road wheels, sprocket and idler ----
+// path in the hull's side plane (z, y): bottom run -> last road wheel -> drive sprocket (rear) -> top run -> idler -> first road wheel
+const TRACK_PATH = (() => {
+  const C = [[-2.45, 0.38, 0.36], [2.47, 0.38, 0.36], [3.0, 0.7, 0.37], [-3.0, 0.66, 0.33]];   // circles the track wraps: [z, y, radius to the link's centre]
+  const n = C.length, psi = [];
+  for (let i = 0; i < n; i++) {     // direction of the straight run from circle i to the next (as the angle of travel)
+    const a = C[i], b = C[(i + 1) % n], dz = b[0] - a[0], dy = b[1] - a[1], d = Math.hypot(dz, dy);
+    let p = Math.atan2(dy, dz) + Math.asin((a[2] - b[2]) / d);
+    while (i > 0 && p < psi[i - 1]) p += Math.PI * 2;
+    psi.push(p);
+  }
+  const out = (p) => [Math.sin(p), -Math.cos(p)], segs = [];
+  let len = 0;
+  for (let i = 0; i < n; i++) {
+    const a = C[i], b = C[(i + 1) % n], o = out(psi[i]);
+    const p0 = [a[0] + a[2] * o[0], a[1] + a[2] * o[1]], p1 = [b[0] + b[2] * o[0], b[1] + b[2] * o[1]];
+    const L = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]);
+    segs.push({ line: true, s0: len, len: L, p0, p1, psi: psi[i] }); len += L;
+    const pin = psi[i], pout = psi[(i + 1) % n] + (i === n - 1 ? Math.PI * 2 : 0), La = b[2] * (pout - pin);   // then round the next circle
+    segs.push({ line: false, s0: len, len: La, c: b, pin, pout }); len += La;
+  }
+  const count = Math.round(len / 0.158);
+  return { segs, len, count, pitch: len / count };
+})();
+function trackLinks(w, parent, x, s, col, mat) {
+  let k = 0;
+  s = ((s % TRACK_PATH.pitch) + TRACK_PATH.pitch) % TRACK_PATH.pitch;
+  for (let i = 0; i < TRACK_PATH.count; i++, s += TRACK_PATH.pitch) {
+    while (k < TRACK_PATH.segs.length - 1 && s > TRACK_PATH.segs[k].s0 + TRACK_PATH.segs[k].len) k++;
+    const g = TRACK_PATH.segs[k], t = Math.min(1, (s - g.s0) / g.len);
+    let z, y, psi;
+    if (g.line) { z = g.p0[0] + (g.p1[0] - g.p0[0]) * t; y = g.p0[1] + (g.p1[1] - g.p0[1]) * t; psi = g.psi; }
+    else { psi = g.pin + (g.pout - g.pin) * t; z = g.c[0] + g.c[2] * Math.sin(psi); y = g.c[1] - g.c[2] * Math.cos(psi); }
+    joint(vSub, parent, x, y, z, 0, -psi, 0);
+    w.box(vSub, 0, 0, 0, 1, 1, 1, col, mat, MESH.tank_link);
+  }
+}
+function tankWheel(w, parent, x, y, z, side, spin, dia, width, steel, steelM, rubber, rubberM, mesh) {
+  joint(vSub, parent, x, y, z, side * HALF_PI, 0, spin * side);
+  if (FAR) { w.box(vSub, 0, 0, 0, dia, dia, width, rubber, rubberM, CYL); return; }
+  w.box(vSub, 0, 0, 0, dia, dia, width, steel, steelM, mesh);
+  if (mesh === MESH.tank_wheel) w.box(vSub, 0, 0, 0, dia, dia, width, rubber, rubberM, MESH.tank_tyre);
+}
+
+// where the tank's roof machine gun pivots, in turret space; TANK_TURRET is the turret ring in hull space
+export const TANK_MG = [-0.62, 1.0, -0.3], TANK_TURRET = [0, 1.48, -0.1];
+
 function writeTankMesh(w, v, paint, A, band, dead) {
   const R = vRoot;
-  const trk = dead ? DARK : TRACK, trkM = dead ? A : MAT.RUBBER, steelM = dead ? A : MAT.METAL;
+  const trk = dead ? DARK : TRACKC, trkM = dead ? A : MAT.METAL, steelM = dead ? A : MAT.METAL, rubM = dead ? A : MAT.RUBBER, cloth = dead ? A : MAT.CLOTH;
+  const wheelC = dead ? DARK : [0.17, 0.18, 0.14];
   w.box(R, 0, 0, 0, 1, 1, 1, paint, A, MESH.tank_hull);
-  for (const sx of [-1, 1]) {
-    for (let k = 0; k < 7; k++) meshWheel(w, R, sx * 1.45, 0.38, -2.45 + k * 0.82, 0, v.wheel, 0.66, 0.5, dead ? DARK : RUBBER, trkM, dead ? DARK : [0.15, 0.15, 0.13], steelM, false);
-    meshWheel(w, R, sx * 1.45, 0.66, -3.0, 0, v.wheel, 0.6, 0.52, dead ? DARK : STEEL, steelM, DARK, steelM, false);
-    meshWheel(w, R, sx * 1.45, 0.7, 3.0, 0, v.wheel, 0.68, 0.52, dead ? DARK : STEEL, steelM, DARK, steelM, false);
-    joint(vSub, R, sx * 1.45, 0.62, -3.05, HALF_PI, 0, 0);
-    w.box(vSub, 0, 0, 0, 0.82, 0.82, 0.62, trk, trkM, CYL);
-    joint(vSub, R, sx * 1.45, 0.66, 3.03, HALF_PI, 0, 0);
-    w.box(vSub, 0, 0, 0, 0.86, 0.86, 0.62, trk, trkM, CYL);
-    w.box(R, sx * 1.45, 1.02, 0, 0.62, 0.07, 6.0, trk, trkM);
-    w.box(R, sx * 1.45, 0.04, 0, 0.62, 0.08, 5.6, trk, trkM);
-    joint(vSub, R, sx * 1.45, 0.17, -2.95, 0, -0.62, 0);
-    w.box(vSub, 0, 0, 0, 0.62, 0.07, 0.62, trk, trkM);
-    joint(vSub, R, sx * 1.45, 0.19, 2.95, 0, 0.62, 0);
-    w.box(vSub, 0, 0, 0, 0.62, 0.07, 0.62, trk, trkM);
-    const ph = ((v.wheel * 0.33) % 0.5 + 0.5) % 0.5;
-    for (let k = 0; k < 12; k++) {
-      const z = -2.95 + k * 0.5 + ph;
-      if (z > 2.95) continue;
-      w.box(R, sx * 1.45, 1.065, z, 0.66, 0.035, 0.12, RUBBER, trkM);
-      w.box(R, sx * 1.45, -0.005, -z, 0.66, 0.035, 0.12, RUBBER, trkM);
-    }
-    seg(w, R, sx * 1.62, 1.5, -1.6, sx * 1.62, 1.5, 1.8, 0.035, 0.035, ROPE, MAT.METAL, CYL); // tow cable
+  w.box(R, 0, 0, 0, 1, 1, 1, DARK, steelM, MESH.tank_hull_gear);
+  if (!FAR) {
+    w.box(R, 0, 0, 0, 1, 1, 1, dead ? DARK : TIMBER, cloth, MESH.tank_hull_stow);
+    if (!dead && v.lights) w.box(R, 0, 0, 0, 1, 1, 1, LAMP, MAT.EMISSIVE, MESH.tank_lamps);
+    else w.box(R, 0, 0, 0, 1, 1, 1, dead ? DARK : LENS, dead ? A : MAT.GLASS, MESH.tank_lamps);
   }
-  for (let i = 0; i < 2; i++) w.box(R, -0.95 + i * 0.32, 1.66, 3.0, 0.26, 0.42, 0.16, CAN, MAT.METAL);
-  if (!dead && v.lights) for (const sx of [-1, 1]) { joint(vSub, R, sx * 1.25, 1.28, -3.27, 0, 0, 0); w.box(vSub, 0, 0, 0, 0.16, 0.12, 0.04, LAMP, MAT.EMISSIVE, CYL); }
-  const ty = dead ? 2.3 : 1.48, tr = dead ? 0.35 : 0;
-  joint(vTur, R, 0, ty, -0.1, v.turret - v.yaw + (dead ? 0.6 : 0), tr * 0.3, tr);
+  if (!dead) w.box(R, 0, 0, 0, 1, 1, 1, TAIL, MAT.EMISSIVE, MESH.tank_tail);
+  const s = -v.wheel * 0.3;      // distance the tracks have run (main.js spins the wheels the other way)
+  for (const sx of [-1, 1]) {
+    for (let k = 0; k < 7; k++) tankWheel(w, R, sx * 1.45, 0.38, -2.45 + k * 0.82, sx, v.wheel, 0.66, 0.5, wheelC, steelM, dead ? DARK : RUBBER, rubM, MESH.tank_wheel);
+    tankWheel(w, R, sx * 1.45, 0.66, -3.0, sx, v.wheel, 0.6, 0.5, wheelC, steelM, dead ? DARK : RUBBER, rubM, MESH.tank_wheel);        // idler
+    tankWheel(w, R, sx * 1.45, 0.7, 3.0, sx, v.wheel, 0.68, 0.52, dead ? DARK : STEEL, steelM, DARK, steelM, MESH.tank_sprocket);   // drive sprocket
+    if (FAR) {    // far away: plain runs
+      w.box(R, sx * 1.45, 1.04, 0, 0.6, 0.06, 6.0, trk, trkM);
+      w.box(R, sx * 1.45, 0.03, 0, 0.6, 0.06, 5.0, trk, trkM);
+    } else trackLinks(w, R, sx * 1.45, s, trk, trkM);
+  }
+  const ty = dead ? 2.3 : TANK_TURRET[1], tr = dead ? 0.35 : 0;
+  joint(vTur, R, TANK_TURRET[0], ty, TANK_TURRET[2], v.turret - v.yaw + (dead ? 0.6 : 0), tr * 0.3, tr);
   w.box(vTur, 0, 0, 0, 1, 1, 1, paint, A, MESH.tank_turret);
-  w.box(vTur, 0.45, 0.85, 2.2, 0.7, 0.28, 0.55, CANVAS, MAT.CLOTH, BOX, 0.1, 0.15);
-  w.box(vTur, -0.5, 0.82, 2.25, 0.6, 0.24, 0.5, CAN, MAT.METAL);
-  joint(vPart, vTur, -0.1, 0.84, 1.85, HALF_PI, 0, 0);
-  w.box(vPart, 0, 0, 0, 0.26, 0.26, 1.6, CANVAS, MAT.CLOTH, CYL);
-  for (const sx of [-1, 1]) for (let i = 0; i < 3; i++) w.box(vTur, sx * 1.33, 0.36, 0.1 + i * 0.32, 0.05, 0.4, 0.24, TRACK, trkM);
-  w.box(vTur, 1.0, 1.55, 1.4, 0.025, 1.4, 0.025, DARK, MAT.METAL, CYL);
-  w.box(vTur, -1.0, 1.35, 1.6, 0.025, 1.0, 0.025, DARK, MAT.METAL, CYL);
-  w.box(vTur, 1.31, 0.55, 1.6, 0.02, 0.1, 0.4, band, MAT.CLOTH);
-  w.box(vTur, -1.31, 0.55, 1.6, 0.02, 0.1, 0.4, band, MAT.CLOTH);
+  w.box(vTur, 0, 0, 0, 1, 1, 1, DARK, steelM, MESH.tank_turret_gear);
+  if (!FAR) {
+    w.box(vTur, 0, 0, 0, 1, 1, 1, dead ? DARK : CANVAS, cloth, MESH.tank_stow);
+    w.box(vTur, 0, 0, 0, 1, 1, 1, dead ? DARK : CAN, steelM, MESH.tank_cans);
+    w.box(vTur, 0.95, 1.6, 1.45, 0.022, 1.4, 0.022, DARK, MAT.METAL, CYL);           // whip aerials
+    w.box(vTur, -0.95, 1.4, 1.7, 0.022, 1.0, 0.022, DARK, MAT.METAL, CYL);
+  }
+  for (const sx of [-1, 1]) w.box(vTur, sx * 1.4, 0.36, 0.5, 0.012, 0.1, 0.4, dead ? DARK : band, dead ? A : MAT.CLOTH);   // team stripe on the side armour
   joint(vGun, vTur, 0, 0.4, -1.6, 0, dead ? -0.12 : v.gun, 0);
   w.box(vGun, 0, 0, 0, 1, 1, 1, paint, A, MESH.tank_mantlet);
   w.box(vGun, 0, 0, v.recoil * 0.45, 1, 1, 1, dead ? DARK : paint, A, MESH.tank_barrel);
-  joint(vMg, vTur, 0.62, 1.12, 0.7, (v.mgYaw ?? v.turret) - v.turret, v.mgPitch || 0, 0);
-  w.box(vMg, 0, 0, -0.45, 0.04, 0.04, 0.8, GUN, MAT.METAL, CYL);
-  w.box(vMg, 0, 0, -0.3, 0.07, 0.07, 0.35, GUN, MAT.METAL, CYL);
-  w.box(vMg, 0, -0.04, 0.08, 0.1, 0.13, 0.3, GUN, MAT.METAL);
-  w.box(vMg, 0.08, -0.06, 0.0, 0.08, 0.1, 0.14, CAN, MAT.METAL);
-  w.box(vMg, 0, 0.02, 0.12, 0.6, 0.38, 0.03, paint, A);
+  joint(vMg, vTur, TANK_MG[0], TANK_MG[1], TANK_MG[2], (v.mgYaw ?? v.turret) - v.turret, v.mgPitch || 0, 0);   // the loader's machine gun on its skate ring
+  w.box(vMg, 0, 0, 0, 1, 1, 1, GUN, MAT.METAL, MESH.jeep_mg);
+  if (!FAR) w.box(vMg, 0, 0, 0, 1, 1, 1, dead ? DARK : CAN, steelM, MESH.jeep_mgbox);
 }
 
 // where the jeep's pintle gun pivots and its steering wheel sits, in body space (main.js puts the crew's hands there)

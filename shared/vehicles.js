@@ -20,7 +20,7 @@ export const VDEF = [
     half: [1.75, 1.15, 3.3], cy: 1.15, enterR: 5.2, respawn: 45,
     seats: [
       { w: 0, pos: [0, 2.0, 0.2], exposed: false, cam: 'turret' },
-      { w: 1, pos: [-0.62, 2.45, -0.35], exposed: true, cam: 'gun', onTurret: true },
+      { w: 1, pos: [-0.62, 2.45, -0.35], exposed: true, cam: 'gun', onTurret: true, sit: 1.3 },   // head and shoulders out of the loader's hatch
     ],
   },
   {

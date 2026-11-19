@@ -2,7 +2,7 @@
 import { Renderer, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK } from './renderer.js';
 import { Effects } from './particles.js';
 import { loadMeshes } from './meshes.js';
-import { ShapeWriter, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL } from './models.js';
+import { ShapeWriter, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, TANK_MG, TANK_TURRET } from './models.js';
 import { loadCharacters, Rig, animate, armIK, writePalette, bonePos, WHEEL_GRIP } from './characters.js';
 import { Audio } from './audio.js';
 import { Input, CONTROLS } from './input.js';
@@ -2022,6 +2022,13 @@ function writeRider(p, yaw, pitch) {
     mat4.compose(wheelM0, rv.x, rv.y, rv.z, rv.yaw, rv.pitch || 0, rv.roll || 0, 1, 1, 1);
     mat4.compose(wheelM1, JEEP_MG[0], JEEP_MG[1], JEEP_MG[2], yaw - rv.yaw, pitch, 0, 1, 1, 1);
     mat4.multiply(wheelM, wheelM0, wheelM1);
+    wheel = { m: wheelM, r: mat4.transformPoint(wheelM, 0.075, 0.02, 0.5, wheelR), l: mat4.transformPoint(wheelM, -0.075, 0.02, 0.5, wheelL) };
+  } else if (rv.type === VT.TANK && p.seat === 1) {   // the tank's loader mans the roof gun from the open hatch
+    mat4.compose(wheelM0, rv.x, rv.y, rv.z, rv.yaw, rv.pitch || 0, rv.roll || 0, 1, 1, 1);
+    mat4.compose(wheelM1, TANK_TURRET[0], TANK_TURRET[1], TANK_TURRET[2], rv.turret - rv.yaw, 0, 0, 1, 1, 1);
+    mat4.multiply(wheelM, wheelM0, wheelM1);
+    mat4.compose(wheelM1, TANK_MG[0], TANK_MG[1], TANK_MG[2], yaw - rv.turret, pitch, 0, 1, 1, 1);
+    mat4.multiply(wheelM0, wheelM, wheelM1); wheelM.set(wheelM0);
     wheel = { m: wheelM, r: mat4.transformPoint(wheelM, 0.075, 0.02, 0.5, wheelR), l: mat4.transformPoint(wheelM, -0.075, 0.02, 0.5, wheelL) };
   }
   drawSoldier({

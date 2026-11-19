@@ -643,7 +643,8 @@ def build_tank():
     H.append(box((0, 1.55, 1.5), (0.26, 0.03, 1.25), 0.008))
     for sx in (-1, 1):
         for i in range(7): HG.append(box((sx * 0.56, 1.555, 0.98 + i * 0.16), (0.78, 0.025, 0.07), 0.006, rot=rot_x(0.5)))
-        H.append(box((sx * 0.56, 1.55, 1.5), (0.84, 0.02, 1.2), 0.006, fn=lambda x, y, z: (x * (1.0 if abs(x) > 0.46 or abs(z) > 0.47 else 0.0) + (0.47 * (1 if x > 0 else -1) if abs(x) <= 0.46 and abs(z) <= 0.47 else 0), y, z)))
+        for dz in (-0.6, 0.6): H.append(box((sx * 0.56, 1.555, 1.5 + dz), (0.84, 0.03, 0.04), 0.006))
+        for dx in (-0.4, 0.4): H.append(box((sx * 0.56 + dx, 1.555, 1.5), (0.04, 0.03, 1.2), 0.006))
         H.append(cyl((sx * 0.52, 1.54, 2.5), (sx * 0.52, 1.6, 2.5), 0.34, 0.32, 20, 40, 0.01))
         HG.append(cyl((sx * 0.52, 1.585, 2.5), (sx * 0.52, 1.605, 2.5), 0.28, None, 18, 40))
         HG.append(cyl((sx * 0.52, 1.6, 2.5), (sx * 0.52, 1.63, 2.5), 0.07, None, 8))
@@ -776,17 +777,17 @@ def build_tank():
     # ---- running gear (unit meshes: diameter 1, width 1, axle along Z) ----
     rw = []
     for z0, z1 in ((-0.5, -0.12), (0.12, 0.5)):                                           # twin-disc road wheel
-        rw.append(cyl((0, 0, z0), (0, 0, z1), 0.42, None, 24, 40, 0.02))
+        rw.append(cyl((0, 0, z0), (0, 0, z1), 0.42, None, 16, 40))
     rw.append(cyl((0, 0, -0.12), (0, 0, 0.12), 0.16, None, 12))
-    rw.append(cyl((0, 0, 0.5), (0, 0, 0.6), 0.15, 0.1, 12, 40, 0.01))
-    rw.append(cyl((0, 0, 0.46), (0, 0, 0.52), 0.3, 0.24, 20, 40))
-    for i in range(10):
-        a = i / 10 * math.tau
-        rw.append(cyl((math.cos(a) * 0.2, math.sin(a) * 0.2, 0.5), (math.cos(a) * 0.2, math.sin(a) * 0.2, 0.56), 0.028, None, 6))
+    rw.append(cyl((0, 0, 0.5), (0, 0, 0.6), 0.15, 0.1, 10, 40))
+    rw.append(cyl((0, 0, 0.46), (0, 0, 0.52), 0.3, 0.24, 14, 40))
+    for i in range(8):
+        a = i / 8 * math.tau
+        rw.append(cyl((math.cos(a) * 0.2, math.sin(a) * 0.2, 0.5), (math.cos(a) * 0.2, math.sin(a) * 0.2, 0.56), 0.028, None, 5))
     part('tank_wheel', *rw); AO['tank_wheel'] = (0.15, 0.6)
     ty = []
     for z0, z1 in ((-0.5, -0.12), (0.12, 0.5)):
-        ty.append(loft([ring((0, 0, z), r, r, 2.0, 24, 'z') for z, r in ((z0, 0.44), (z0 + 0.03, 0.5), (z1 - 0.03, 0.5), (z1, 0.44))], True, True, sharp=40))
+        ty.append(loft([ring((0, 0, z), r, r, 2.0, 16, 'z') for z, r in ((z0, 0.44), (z0 + 0.03, 0.5), (z1 - 0.03, 0.5), (z1, 0.44))], True, True, sharp=40))
     part('tank_tyre', *ty)
     sp = []
     for z in (-0.3, 0.3):                                                                 # drive sprocket: two toothed rings on a drum
@@ -803,7 +804,7 @@ def build_tank():
     # one track link (true size): lies along Z, 0.158 pitch; -Y is the ground side, +Y carries the guide horn
     lk = [box((0, 0, 0), (0.6, 0.036, 0.146)), box((0, 0.065, 0), (0.05, 0.1, 0.08), fn=lambda x, y, z: (x * (1 - 0.5 * (y + 0.5)), y, z * (1 - 0.5 * (y + 0.5))))]
     for sx in (-1, 1):
-        lk.append(box((sx * 0.15, -0.028, 0), (0.22, 0.024, 0.11), 0.006))                # rubber pads
+        lk.append(box((sx * 0.15, -0.028, 0), (0.22, 0.024, 0.11)))                       # rubber pads
         lk.append(box((sx * 0.3, 0.0, 0.0), (0.04, 0.055, 0.158)))                        # end connectors
     part('tank_link', *lk); AO['tank_link'] = (0.08, 0.5)
 
