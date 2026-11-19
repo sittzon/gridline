@@ -1,7 +1,7 @@
-// Deterministic procedural battlefield. Server and client both call createMap(seed)
-// and get bit-identical terrain + destructible structures.
+// Shared level builder. Generated and authored layouts produce the same runtime map.
 import { fbm, mulberry32, smoothstep, lerp, clamp, rayAABB } from './math.js';
-import { FLAG } from './constants.js';
+import { FLAG, SURFACE } from './constants.js';
+import { levelDefinition } from './levels.js';
 
 export const MAP_SIZE = 400;
 export const MAP_RES = 160;
@@ -10,43 +10,178 @@ export const HALF = MAP_SIZE / 2;
 export const WATER_LEVEL = 0;
 export const PLAY_BOUND = 188;
 
-export const KIND = { WALL: 0, ROOF: 1, CRATE: 2, SANDBAG: 3, TRUNK: 5, AMMO: 6, FLOOR: 7, SLAB: 8, POLE: 9, PROP: 10, BRIDGE: 11, GLASS: 12, FENCE: 13 };   // FENCE: vehicle-only colliders (not in the spatial hash)
+export const KIND = { WALL: 0, ROOF: 1, CRATE: 2, SANDBAG: 3, LANDMARK: 4, TRUNK: 5, AMMO: 6, FLOOR: 7, SLAB: 8, POLE: 9, PROP: 10, BRIDGE: 11, GLASS: 12, FENCE: 13 };   // FENCE: vehicle-only colliders (not in the spatial hash)
+export function impactSurface(box) {
+  if (!box) return SURFACE.SOFT;
+  switch (box.kind) {
+    case KIND.GLASS: return SURFACE.GLASS;
+    case KIND.TRUNK: case KIND.CRATE: case KIND.FENCE: case KIND.BRIDGE: case KIND.SLAB: return SURFACE.WOOD;
+    case KIND.SANDBAG: return SURFACE.SOFT;
+    case KIND.POLE: return box.prop === 'tpole' ? SURFACE.WOOD : SURFACE.METAL;
+    case KIND.PROP: return box.hay ? SURFACE.SOFT : SURFACE.METAL;
+    case KIND.AMMO: return SURFACE.METAL;
+    default: return box.surface === 'metal' ? SURFACE.METAL : SURFACE.STONE;
+  }
+}
 export const BRIDGE_CLEAR = 2.3;   // bridge decks arch to at least this height above the water mid-span
 export const BRIDGE_DECK = 0.5;    // deck section thickness (thick enough that stepped neighbours still overlap)
 export const ROAD_HALF = 1.9;   // dirt road half width (m)
 export const BRIDGE_HALF = ROAD_HALF + 1.3;   // bridge deck half width: two lanes plus a walkway each side
 
+// Lattice radio masts: four legs on four concrete fundaments. Only explosives hurt a fundament; with two gone the mast
+// topples toward them (one of 8 directions), leans over slowly and takes TOWER.fall seconds to come down, and then lies where it fell as
+// immovable cover. Section table: [height above the fundaments, half width of the lattice there].
+export const TOWER = { half: 3.2, height: 34, mast: 40, fall: 8, footHp: 200, seg: 1.25 };   // fall: seconds from the second fundament to the ground
+const TOWER_SECTIONS = [[0, 3.2], [10, 2.1], [20, 1.3], [30, 0.7], [34, 0.5]];
+export function towerHalf(y) {
+  if (y >= TOWER.height) return 0.12;   // antenna
+  for (let i = 1; i < TOWER_SECTIONS.length; i++) {
+    const [y0, h0] = TOWER_SECTIONS[i - 1], [y1, h1] = TOWER_SECTIONS[i];
+    if (y <= y1) return h0 + (h1 - h0) * Math.max(0, (y - y0) / (y1 - y0));
+  }
+  return 0.5;
+}
+export const TOWER_FEET = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
+export const towerDirVec = (dir) => [Math.cos(dir * Math.PI / 4), Math.sin(dir * Math.PI / 4)];
+// Where a fallen mast breaks (heights up the mast; multiples of the drawn 2.5 m panels)
+export const TOWER_BREAKS = [0, 10, 17.5, 25, 32.5, 40];
+// The point y up a mast fallen toward dir, once it lies on the ground in sections: out = [x, z, ground, hx, hz]
+// (hx, hz: that section's heading). A height exactly on a break belongs to the section above it.
+export function towerLay(t, dir, y, out = [0, 0, 0, 0, 0], noGround = false) {
+  const L = t.lay[dir];
+  let i = L.length - 1;
+  while (i > 0 && y < L[i].y0) i--;
+  const s = L[i], u = Math.max(0, y - s.y0), [dx, dz] = towerDirVec(dir), c = Math.cos(s.tw), sn = Math.sin(s.tw);
+  const hx = dx * c - dz * sn, hz = dz * c + dx * sn;
+  out[0] = t.x + dx * s.along - dz * s.lat + hx * u; out[1] = t.z + dz * s.along + dx * s.lat + hz * u;
+  if (!noGround) { const k = Math.min(s.g.length - 1.001, u / 0.5), j = Math.floor(k); out[2] = s.g[j] + (s.g[j + 1] - s.g[j]) * (k - j); }
+  out[3] = hx; out[4] = hz;
+  return out;
+}
+
 const HASH_CELL = 4;
 const HASH_DIM = Math.ceil(MAP_SIZE / HASH_CELL);
 
-export function createMap(seed = 1337) {
+function segDist(x, z, a, b) {
+  const dx = b[0] - a[0], dz = b[1] - a[1], L2 = dx * dx + dz * dz || 1;
+  const t = clamp(((x - a[0]) * dx + (z - a[1]) * dz) / L2, 0, 1);
+  return Math.hypot(x - a[0] - dx * t, z - a[1] - dz * t);
+}
+
+// Generated battlefields put their capture points anywhere on dry land: 4-6 flags at least FLAG_GAP apart, clear of
+// the HQs, the river and the map edge, with ground on at least one flank of the river for each side. Lettered west
+// to east, so A sits nearest the west HQ. Falls back to the classic five-flag layout if the seed's land won't fit.
+const FLAG_GAP = 64;
+const CLASSIC_FLAGS = [[-100, -48], [-58, 66], [-6, -2], [72, -62], [104, 58]];
+function placeFlags(seed, rawHeight, riverDist, riverWidth, hqs) {
+  const rng = mulberry32((seed ^ 0x51a6f1a9) >>> 0);
+  const dry = (x, z) => {
+    // a flag's levelled site reaches 42 m: keep it off the river's banks, or it would dam the water
+    if (rawHeight(x, z) < 1.2 || riverDist(x, z) < 27 || riverDist(x, z) * riverWidth < Math.max(46, 20 * riverWidth + 22)) return false;
+    let wet = 0;   // the capture zone and its site should be land, not a spit in a lake
+    for (let k = 0; k < 12; k++) {
+      const a = k * Math.PI / 6;
+      if (rawHeight(x + Math.cos(a) * 18, z + Math.sin(a) * 18) < 0.3 || rawHeight(x + Math.cos(a) * 32, z + Math.sin(a) * 32) < 0.3) wet += 2;
+      if (rawHeight(x + Math.cos(a) * 44, z + Math.sin(a) * 44) < 0.3) wet++;
+    }
+    return wet <= 2;
+  };
+  const make = (pts) => pts.sort((a, b) => a[0] - b[0] || a[1] - b[1])
+    .map(([x, z], i) => ({ name: 'ABCDEF'[i], x, z, title: '', approach: null, inner: 29, outer: 42 }));
+  for (let attempt = 0; attempt < 60; attempt++) {
+    const want = 4 + Math.floor(rng() * 2.6);   // 4, 5 or 6 (5 most often)
+    const pts = [];
+    for (let tries = 0; tries < 400 && pts.length < want; tries++) {
+      const x = (rng() * 2 - 1) * 128, z = (rng() * 2 - 1) * 126;
+      if (hqs.some((h) => Math.hypot(x - h.x, z - h.z) < 58)) continue;
+      if (pts.some(([px, pz]) => Math.hypot(x - px, z - pz) < FLAG_GAP)) continue;
+      if (dry(x, z)) pts.push([x, z]);
+    }
+    const west = pts.filter(([x]) => x < -30).length, east = pts.filter(([x]) => x > 30).length;
+    if (pts.length === want && west >= 1 && east >= 1 && Math.abs(west - east) <= 2) return make(pts.map(([x, z]) => [Math.round(x), Math.round(z)]));
+  }
+  return make(CLASSIC_FLAGS.map((p) => [...p]));
+}
+
+// Roads for generated flags: the relative neighbourhood graph of HQs and flags (an edge survives unless some third
+// point is nearer to both ends), which links neighbours without crossing roads, plus a second road out of each HQ.
+// The two HQs are never joined directly.
+function planRoads(flags, hqs) {
+  const nodes = [...hqs.map((h, i) => ({ name: `H${i}`, x: h.x, z: h.z, hq: true })), ...flags];
+  const dist = (a, b) => Math.hypot(a.x - b.x, a.z - b.z), roads = [], has = new Set();
+  const add = (a, b) => { const k = [a.name, b.name].sort().join(); if (!has.has(k)) { has.add(k); roads.push({ from: a.name, to: b.name, via: null, infantry: false }); } };
+  for (let i = 0; i < nodes.length; i++) for (let j = i + 1; j < nodes.length; j++) {
+    const a = nodes[i], b = nodes[j], d = dist(a, b);
+    if (a.hq && b.hq) continue;
+    if (nodes.some((c) => c !== a && c !== b && Math.max(dist(a, c), dist(b, c)) < d)) continue;
+    add(a, b);
+  }
+  for (const h of nodes.filter((n) => n.hq)) {
+    const near = flags.slice().sort((a, b) => dist(a, h) - dist(b, h));
+    for (const f of near.slice(0, 2)) add(h, f);
+  }
+  return roads;
+}
+
+export function createMap(source = 1337) {
+  const layout = typeof source === 'object' ? source : levelDefinition(source);
+  const { seed, river } = layout;
   const rng = mulberry32(seed);
   const N = MAP_RES + 1;
   const heights = new Float32Array(N * N);
 
-  const riverX = (z) => 32 + 14 * Math.sin(z * 0.018) + 6 * Math.sin(z * 0.047 + 1.3);
+  // The main river runs north-south (riverX), optionally with a tributary out to the east or west edge and ponds.
+  // riverDist is the distance to the nearest channel in units of a standard-width river, so everything that keeps
+  // clear of water (carving, fords, flag sites, road grading) scales with how wide the water is.
+  const rw = river.width ?? 1, f1 = river.freq ?? 0.018, f2 = river.freq2 ?? 0.047, p1 = river.phase ?? 0, p2 = river.phase2 ?? 1.3;
+  const riverX = (z) => river.x + river.wave * Math.sin(z * f1 + p1) + river.ripple * Math.sin(z * f2 + p2);
+  const branch = river.branch;
+  const branchZ = (x) => branch.z + branch.wave * Math.sin(x * branch.freq + branch.phase);
+  const riverDist = (x, z) => {
+    let d = Math.abs(x - riverX(z)) / rw;
+    if (branch && (x - riverX(z)) * branch.side > 0) d = Math.min(d, Math.abs(z - branchZ(x)) / (rw * branch.width));
+    return d;
+  };
+  const lakes = river.lakes || [];
+  // Authored relief: plateau-topped hills (top = flat fraction of the radius) and ridges along a polyline, both with a
+  // little noise so the crests aren't machined. Negative h digs hollows. The river is carved afterwards.
+  const terrain = layout.terrain || {}, relief = terrain.relief ?? 1;
+  const hills = terrain.hills || [], ridges = terrain.ridges || [];
+  const crest = (x, z) => 0.8 + 0.4 * fbm(x * 0.03 + 5.3, z * 0.03 - 2.1, seed + 11, 2);
   const rawHeight = (x, z) => {
-    let h = (fbm(x * 0.0075 + 13.1, z * 0.0075 - 7.7, seed, 5) - 0.42) * 34 + 5;
+    let h = (fbm(x * 0.0075 + 13.1, z * 0.0075 - 7.7, seed, 5) - 0.42) * 34 * relief + 5;
     h += (fbm(x * 0.035, z * 0.035, seed + 7, 3) - 0.5) * 3.5;
-    const rd = Math.abs(x - riverX(z));
+    for (const k of hills) {
+      const d = Math.hypot(x - k.x, z - k.z);
+      if (d < k.r) h += k.h * smoothstep(k.r, k.r * (k.top ?? 0), d) * crest(x, z);
+    }
+    for (const r of ridges) {
+      let d = Infinity;
+      for (let i = 1; i < r.pts.length; i++) d = Math.min(d, segDist(x, z, r.pts[i - 1], r.pts[i]));
+      if (d < r.w) h += r.h * smoothstep(r.w, r.w * (r.top ?? 0), d) * crest(x, z);
+    }
+    for (const l of lakes) {
+      const d = Math.hypot(x - l.x, z - l.z) / l.r * (0.76 + 0.24 * crest(x, z));   // ragged shore
+      if (d < 1.4) h = lerp(h, Math.min(h, -1.3), smoothstep(1.4, 0.75, d));
+    }
+    const rd = riverDist(x, z);
     h = lerp(h, -1.1, smoothstep(20, 7, rd));
+    for (const ford of river.fords) {
+      const weight = smoothstep(ford.halfWidth + 4, ford.halfWidth, Math.abs(z - ford.z)) * smoothstep(25, 14, Math.abs(x - riverX(z)) / rw);
+      h = lerp(h, Math.max(h, -0.12), weight);
+    }
     if (h < -1.4) h = -1.4 + (h + 1.4) * 0.1;
     const e = Math.max(Math.abs(x), Math.abs(z)) / HALF;
     h += smoothstep(0.86, 1.0, e) * 42 * (0.6 + 0.4 * fbm(x * 0.02, z * 0.02, seed + 3, 3));
     return h;
   };
 
-  const flags = [
-    { id: 0, name: 'A', x: -100, z: -48 },
-    { id: 1, name: 'B', x: -58, z: 66 },
-    { id: 2, name: 'C', x: -6, z: -2 },
-    { id: 3, name: 'D', x: 72, z: -62 },
-    { id: 4, name: 'E', x: 104, z: 58 },
-  ];
-  const hqs = [{ x: -150, z: 0 }, { x: 150, z: 0 }];
+  const hqs = layout.hqs.map((h) => ({ ...h }));
+  const flags = (layout.flags ?? placeFlags(seed, rawHeight, riverDist, rw, hqs)).map((f, id) => ({ ...f, id }));
+  const roadPlan = layout.roads ?? planRoads(flags, hqs);
 
   const sites = [];
-  for (const f of flags) { f.y = Math.max(rawHeight(f.x, f.z), 2.2); f.radius = FLAG.radius; sites.push({ x: f.x, z: f.z, y: f.y, inner: 29, outer: 42 }); }
+  for (const f of flags) { f.y = Math.max(rawHeight(f.x, f.z), 2.2); f.radius = FLAG.radius; sites.push({ x: f.x, z: f.z, y: f.y, inner: f.inner, outer: f.outer }); }
   for (const h of hqs) { h.y = Math.max(rawHeight(h.x, h.z), 3); sites.push({ x: h.x, z: h.z, y: h.y, inner: 20, outer: 32 }); }
 
   const finalHeight = (x, z) => {
@@ -114,23 +249,71 @@ export function createMap(seed = 1337) {
     return false;
   };
   {
-    const P = { A: flags[0], B: flags[1], C: flags[2], D: flags[3], E: flags[4], H0: hqs[0], H1: hqs[1] };
-    for (const [a, b] of [['H0', 'A'], ['H0', 'B'], ['A', 'C'], ['B', 'C'], ['C', 'D'], ['C', 'E'], ['D', 'H1'], ['E', 'H1'], ['A', 'B'], ['D', 'E']]) {
+    const P = { ...layout.junctions, H0: hqs[0], H1: hqs[1] };
+    for (const f of flags) P[f.name] = f.approach ? { x: f.approach[0], z: f.approach[1] } : f;
+    const planned = [];
+    for (const { from: a, to: b, via, infantry } of roadPlan) {
       const p = P[a], q = P[b], L = Math.hypot(q.x - p.x, q.z - p.z), nx = -(q.z - p.z) / L, nz = (q.x - p.x) / L;
       const ctrl = [[p.x, p.z]];
-      for (const t of [0.33, 0.66]) { const o = (prng() - 0.5) * L * 0.28; ctrl.push([p.x + (q.x - p.x) * t + nx * o, p.z + (q.z - p.z) * t + nz * o]); }
+      if (via) ctrl.push(...via);
+      else for (const t of [0.33, 0.66]) { const o = (prng() - 0.5) * L * 0.28; ctrl.push([p.x + (q.x - p.x) * t + nx * o, p.z + (q.z - p.z) * t + nz * o]); }
       ctrl.push([q.x, q.z]);
       const pts = [];
       const cr = (a0, a1, a2, a3, t) => 0.5 * (2 * a1 + (-a0 + a2) * t + (2 * a0 - 5 * a1 + 4 * a2 - a3) * t * t + (-a0 + 3 * a1 - 3 * a2 + a3) * t * t * t);
-      for (let i = 0; i < 3; i++) {
-        const c0 = ctrl[Math.max(0, i - 1)], c1 = ctrl[i], c2 = ctrl[i + 1], c3 = ctrl[Math.min(3, i + 2)];
+      for (let i = 0; i < ctrl.length - 1; i++) {
+        const c0 = ctrl[Math.max(0, i - 1)], c1 = ctrl[i], c2 = ctrl[i + 1], c3 = ctrl[Math.min(ctrl.length - 1, i + 2)];
         const segL = Math.hypot(c2[0] - c1[0], c2[1] - c1[1]), n = Math.max(2, Math.ceil(segL / 2));
         for (let k = 0; k < n; k++) { const t = k / n; pts.push([cr(c0[0], c1[0], c2[0], c3[0], t), cr(c0[1], c1[1], c2[1], c3[1], t)]); }
       }
       pts.push([q.x, q.z]);
-      const spans = buildBridges(pts);
-      roads.push({ from: a, to: b, pts, spans });   // spans: [i0, i1] point ranges carried by a bridge (no track painted below)
+      planned.push({ from: a, to: b, pts, infantry });
+    }
+    if (layout.roadGrade) gradeRoads(planned, layout.roadGrade);
+    for (const { from: a, to: b, pts, infantry } of planned) {
+      const firstBridge = bridges.length;
+      const spans = infantry ? [] : buildBridges(pts);
+      roads.push({ from: a, to: b, pts, spans, infantry, bridges: bridges.slice(firstBridge) });
       for (const pt of pts) { const k = rgKey(pt[0], pt[1]); (roadGrid.get(k) || roadGrid.set(k, []).get(k)).push(pt); }
+    }
+  }
+
+  // ---------- Road grading ----------
+  // Levels with steep relief grade their roads: each road's height profile is held to a maximum grade by taking the
+  // mean of its lower envelope (cut down from the peaks) and upper envelope (filled up from the hollows), both of which
+  // keep to the grade, so a track climbs a hill in a sunken cutting and crosses a dip on a low embankment. The banks
+  // blend back into the hillside. The flat tops of flag and HQ pads and wet ground are left alone (bridges own the banks). Done
+  // before the bridges, which read the graded approaches.
+  function gradeRoads(list, maxGrade) {
+    const weight = new Float32Array(N * N), target = new Float32Array(N * N);
+    const free = (x, z, h) => sites.reduce((w, st) => Math.min(w, smoothstep(st.inner - 2, st.inner + 4, Math.hypot(x - st.x, z - st.z))),
+      smoothstep(22, 32, riverDist(x, z)) * smoothstep(0.6, 2.0, h));   // never dam the river or a lake
+    for (const { pts } of list) {
+      const n = pts.length, ground = pts.map(([x, z]) => heightAt(x, z));
+      // pads and banks are pinned to the ground; the profile between pins follows the graded envelopes, then is
+      // relaxed so a climb the grade can't absorb (pad to hilltop) is spread along the lane instead of piling up
+      const pinned = pts.map(([x, z], i) => ground[i] < 1.2 || free(x, z, ground[i]) < 0.5);
+      const step = (i) => Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]) * maxGrade;
+      const lo = ground.slice(), hi = ground.slice();
+      for (let i = 1; i < n; i++) if (!pinned[i]) { lo[i] = Math.min(lo[i], lo[i - 1] + step(i)); hi[i] = Math.max(hi[i], hi[i - 1] - step(i)); }
+      for (let i = n - 2; i >= 0; i--) if (!pinned[i]) { lo[i] = Math.min(lo[i], lo[i + 1] + step(i + 1)); hi[i] = Math.max(hi[i], hi[i + 1] - step(i + 1)); }
+      const prof = lo.map((h, i) => (h + hi[i]) / 2);
+      for (let pass = 0; pass < 160; pass++) for (let i = 1; i < n - 1; i++) if (!pinned[i]) prof[i] = (prof[i - 1] + prof[i] * 2 + prof[i + 1]) / 4;
+      for (let i = 0; i < n; i++) {
+        if (ground[i] < 1.2) continue;
+        const h = Math.max(prof[i], 0.8), shift = Math.abs(ground[i] - h);
+        if (shift < 0.05) continue;
+        const core = ROAD_HALF + 1, reach = core + 2 + shift * 1.4, [px, pz] = pts[i];
+        const i0 = Math.max(0, Math.floor((px - reach + HALF) / CELL)), i1 = Math.min(MAP_RES, Math.ceil((px + reach + HALF) / CELL));
+        const j0 = Math.max(0, Math.floor((pz - reach + HALF) / CELL)), j1 = Math.min(MAP_RES, Math.ceil((pz + reach + HALF) / CELL));
+        for (let j = j0; j <= j1; j++) for (let k = i0; k <= i1; k++) {
+          const d = Math.hypot(-HALF + k * CELL - px, -HALF + j * CELL - pz), w = smoothstep(reach, core, d), o = j * N + k;
+          if (w > weight[o]) { weight[o] = w; target[o] = h; }
+        }
+      }
+    }
+    for (let j = 0; j < N; j++) for (let k = 0; k < N; k++) {
+      const o = j * N + k;
+      if (weight[o] > 0) heights[o] = lerp(heights[o], target[o], weight[o] * free(-HALF + k * CELL, -HALF + j * CELL, heights[o]));
     }
   }
 
@@ -241,6 +424,7 @@ export function createMap(seed = 1337) {
     for (let k = 0; k <= 8; k++) { const p = bagWallPoint(w, (k / 8) * L, 0); pts.push(p); }
     const xs = pts.map((p) => p[0]), zs = pts.map((p) => p[1]);
     const bb = [Math.min(...xs) - 0.4, Math.min(...zs) - 0.4, Math.max(...xs) + 0.4, Math.max(...zs) + 0.4];
+    if (layout.roadClearance && pts.some(([x, z]) => roadDist(x, z) < layout.roadClearance)) return;
     if (!force && overlaps(bb[0], bb[1], bb[2], bb[3], 1)) return;
     const n = Math.max(3, Math.round(L / 0.8)), sl = L / n;
     for (let k = 0; k < n; k++) {
@@ -258,14 +442,18 @@ export function createMap(seed = 1337) {
     rects.push(bb);
   }
 
-  function makeBuilding(x0, z0, w, d, y0) {
+  function makeBuilding(x0, z0, w, d, y0, plan = {}) {
     const bIdx = buildings.length;
     // per-building variety from its own stream, so the shared rng sequence (and the rest of the map) is unchanged
     const br = mulberry32(((seed * 2654435761) ^ ((bIdx + 1) * 0x9e3779b1)) >>> 0);
     const cr = br();
-    const cond = cr < 0.3 ? 0 : cr < 0.75 ? 1 : 2;     // 0 nice, 1 weathered, 2 ruin
-    const storeys = br() < 0.35 ? 2 : 1;
+    const cond = plan.cond ?? (cr < 0.3 ? 0 : cr < 0.75 ? 1 : 2);     // 0 nice, 1 weathered, 2 ruin
+    const storeys = plan.storeys ?? (br() < 0.35 ? 2 : 1);
     const b = { id: bIdx, topIds: [], roofIds: [], wallIds: [], slabIds: [], stairIds: [], collapsed: false, x0, z0, x1: x0 + w, z1: z0 + d, y0, cond, storeys };
+    // roof: most kept-up houses get a pitched (gable) roof with the ridge along the long side, some a chimney
+    const roofKind = cond === 2 ? 'none' : plan.roof ?? (br() < 0.62 ? 'gable' : 'flat');
+    const ridgeX = plan.ridge ? plan.ridge === 'x' : w >= d;
+    const hasChimney = cond !== 2 && (plan.chimney ?? br() < 0.5);
     buildings.push(b);
     const x1 = x0 + w, z1 = z0 + d, t = 0.4;
     const rows = [[0, 1.0], [1.0, 2.2], [2.2, 3.2]];
@@ -278,8 +466,10 @@ export function createMap(seed = 1337) {
       { axis: 'z', a0: z0 + t, a1: z1 - t, c0: x0, c1: x0 + t },
       { axis: 'z', a0: z0 + t, a1: z1 - t, c0: x1 - t, c1: x1 },
     ];
-    const doorWall = Math.floor(rng() * 4);
-    const doorWall2 = rng() < 0.5 ? (doorWall ^ 1) : -1;
+    // plan.gap: a doorway forced into one wall (column col) where an annex joins on, opening the two into each other
+    let doorWall = Math.floor(rng() * 4);
+    if (plan.gap && doorWall === plan.gap.wall) doorWall = (doorWall + 2) % 4;
+    const doorWall2 = plan.gap ? plan.gap.wall : rng() < 0.5 ? (doorWall ^ 1) : -1;
     b.doorWalls = [doorWall, doorWall2]; b.t = t;
     // two-storey houses: the staircase runs along a wall without a door, and that wall gets no ground-floor windows
     // (the stairs would cover them)
@@ -289,7 +479,7 @@ export function createMap(seed = 1337) {
       const len = wl.a1 - wl.a0;
       const n = Math.max(2, Math.round(len / 2));
       const cw = len / n;
-      const door = (wi === doorWall || wi === doorWall2) ? 1 + Math.floor(rng() * (n - 2)) : -1;
+      const door = plan.gap && wi === plan.gap.wall ? plan.gap.col : (wi === doorWall || wi === doorWall2) ? 1 + Math.floor(rng() * (n - 2)) : -1;
       const win = [], win2 = [];
       for (let c = 0; c < n; c++) {
         const isCorner = c === 0 || c === n - 1;
@@ -361,6 +551,40 @@ export function createMap(seed = 1337) {
         b.roofIds.push(addBox(ax, y0 + H, az, bx, y0 + H + 0.25, bz, KIND.ROOF, 140, bIdx));
       }
     }
+    b.tint = tint;
+    const roofTop = y0 + H + 0.25;
+    let ridgeTop = roofTop;
+    if (roofKind === 'gable') {
+      // the pitched part sits on the flat roof tiles: per 2 m section along the ridge, a full-width lower course and a
+      // half-width upper one (invisible colliders, ROOF kind so they rest on the tiles and fall with the house); the
+      // client draws each section as a roof prism over them (b.gables)
+      const span = ridgeX ? d : w, len = ridgeX ? w : d, rise = Math.min(2.8, span * 0.33), half = rise / 2;
+      const c = ridgeX ? (z0 + z1) / 2 : (x0 + x1) / 2, a0 = ridgeX ? x0 : z0, ns = Math.max(1, Math.round(len / 2));
+      const course = (u0, u1, v0, v1, ya, yb) => {
+        const id = ridgeX ? addBox(u0, ya, v0, u1, yb, v1, KIND.ROOF, 140, bIdx) : addBox(v0, ya, u0, v1, yb, u1, KIND.ROOF, 140, bIdx);
+        boxes[id].ghost = true; b.roofIds.push(id); return id;
+      };
+      b.gables = [];
+      for (let k = 0; k < ns; k++) {
+        const u0 = a0 + (len * k) / ns, u1 = a0 + (len * (k + 1)) / ns;
+        const lo = course(u0, u1, c - span / 2, c + span / 2, roofTop, roofTop + half);
+        const hi = course(u0, u1, c - span / 4, c + span / 4, roofTop + half, roofTop + rise);
+        b.gables.push({ lo, hi, u0, u1, end: k === 0 ? -1 : k === ns - 1 ? 1 : 0 });
+      }
+      b.gable = { alongX: ridgeX, c, span, rise, y: roofTop, a0, a1: a0 + len, colour: Math.floor(br() * 3) };
+      ridgeTop = roofTop + rise;
+    }
+    if (hasChimney && roofKind !== 'none') {
+      // brick stack on the roof, near one end and off the ridge, standing on the roof tiles
+      const len = ridgeX ? w : d, end = br() < 0.5 ? 0.22 : 0.78, off = (br() < 0.5 ? -1 : 1) * Math.min(1.1, (ridgeX ? d : w) * 0.14);
+      const u = (ridgeX ? x0 : z0) + len * end, v = (ridgeX ? (z0 + z1) / 2 : (x0 + x1) / 2) + off;
+      const [cx, cz] = ridgeX ? [u, v] : [v, u], s = 0.38, top = ridgeTop + 0.9;
+      const stack = addBox(cx - s, roofTop, cz - s, cx + s, top, cz + s, KIND.WALL, 120, bIdx);
+      const cap = addBox(cx - s - 0.08, top, cz - s - 0.08, cx + s + 0.08, top + 0.16, cz + s + 0.08, KIND.WALL, 60, bIdx);
+      boxes[stack].chimney = boxes[cap].chimney = true; boxes[cap].cap = true;
+      b.roofIds.push(stack, cap);
+      b.chimney = { x: cx, y: top + 0.16, z: cz, id: stack };
+    }
     // most buildings get a ground floor (indestructible; boards or tiles chosen by the renderer)
     if (storeys === 2 || ((bIdx + 1) * 2654435761 >>> 0) % 100 < 85) b.floorId = addBox(x0 + t, y0 - 0.3, z0 + t, x1 - t, y0 + 0.05, z1 - t, KIND.FLOOR, 0, bIdx);
     if (storeys === 2) {
@@ -398,10 +622,114 @@ export function createMap(seed = 1337) {
     rects.push([x0, z0, x1, z1]);
   }
 
+  // L- and T-shaped houses: a one-storey annex against the north or south wall of a building, on the same 2 m wall
+  // grid, with a doorway straight through both walls. annex: { side: 'n' | 's', ox (even offset along x), w (>= 6, even),
+  // d, roof? }. Without a fitting annex (fits() says no) the house is built plain.
+  function placeHouse(x0, z0, w, d, y0, plan = {}, annex = null, fits = null) {
+    let spec = null;
+    if (annex && w % 2 === 0) {
+      const { side, ox, w: aw, d: ad } = annex, ax0 = x0 + ox, az0 = side === 'n' ? z0 - ad : z0 + d;
+      const mainCol = ox / 2 + 1, n = Math.round(w / 2);
+      if (aw >= 6 && aw % 2 === 0 && ox % 2 === 0 && ox >= 0 && ox + aw <= w && mainCol <= n - 2 && (!fits || fits(ax0, az0, ax0 + aw, az0 + ad)))
+        spec = { ax0, az0, aw, ad, mainCol, side };
+    }
+    makeBuilding(x0, z0, w, d, y0, spec ? { ...plan, gap: { wall: spec.side === 'n' ? 0 : 1, col: spec.mainCol } } : plan);
+    const main = buildings[buildings.length - 1];
+    if (spec) makeBuilding(spec.ax0, spec.az0, spec.aw, spec.ad, y0, { storeys: 1, cond: main.cond, roof: annex.roof, ridge: annex.ridge ?? 'z', chimney: false,
+      gap: { wall: spec.side === 'n' ? 1 : 0, col: 1 } });
+    return !!spec;
+  }
+
   // Buildings + cover around each flag
+  for (const landmark of layout.landmarks) {
+    const base = heightAt(landmark.x, landmark.z);
+    for (const [dx, dy, dz, w, h, d, surface] of landmark.parts) {
+      const x = landmark.x + dx, z = landmark.z + dz;
+      const id = addBox(x - w / 2, base + dy, z - d / 2, x + w / 2, base + dy + h, z + d / 2, KIND.LANDMARK, 0);
+      boxes[id].surface = surface;
+      rects.push([x - w / 2, z - d / 2, x + w / 2, z + d / 2]);
+    }
+  }
+  // ---------- Radio masts ----------
+  const towers = [], dormant = [];
+  function buildTower(x, z) {
+    const A = TOWER.half, ti = towers.length;
+    const ground = TOWER_FEET.map(([sx, sz]) => heightAt(x + sx * A, z + sz * A));
+    const base = Math.max(...ground, heightAt(x, z)) + 0.9;   // top of the fundaments: where the legs stand
+    const t = { x, z, y: base, feet: [], parts: [], fallen: [], lay: [], dir: -1, landed: false, firstLost: -1 };
+    const ghost = (id) => { boxes[id].ghost = true; boxes[id].surface = 'metal'; boxes[id].tower = ti; return id; };
+    TOWER_FEET.forEach(([sx, sz], k) => {
+      const fx = x + sx * A, fz = z + sz * A;
+      const id = addBox(fx - 0.85, ground[k] - 0.6, fz - 0.85, fx + 0.85, base, fz + 0.85, KIND.LANDMARK, TOWER.footHp);
+      Object.assign(boxes[id], { surface: 'concrete', rocketOnly: true, tower: ti, foot: k });
+      t.feet.push(id);
+    });
+    // standing: each section's four leaning legs as boxes round them, plus the antenna
+    for (let i = 1; i < TOWER_SECTIONS.length; i++) {
+      const [y0, h0] = TOWER_SECTIONS[i - 1], [y1, h1] = TOWER_SECTIONS[i];
+      for (const [sx, sz] of TOWER_FEET) {
+        const xa = x + sx * h0, xb = x + sx * h1, za = z + sz * h0, zb = z + sz * h1;
+        t.parts.push(ghost(addBox(Math.min(xa, xb) - 0.15, base + y0, Math.min(za, zb) - 0.15, Math.max(xa, xb) + 0.15, base + y1, Math.max(za, zb) + 0.15, KIND.LANDMARK, 0)));
+      }
+    }
+    t.parts.push(ghost(addBox(x - 0.15, base + TOWER.height, z - 0.15, x + 0.15, base + TOWER.mast, z + 0.15, KIND.LANDMARK, 0)));
+    // fallen, for each of the 8 directions: the mast breaks at TOWER_BREAKS into sections that come apart a little,
+    // shift sideways and twist (fixed per mast and direction), each lying draped over the ground it lands on.
+    // Colliders every TOWER.seg along each section (dormant until it lands); towerLay() places the drawn lattice.
+    t.lay = [];
+    for (let dir = 0; dir < 8; dir++) {
+      const lr = mulberry32(((seed ^ 0x5bd1e995) + ti * 7919 + dir * 104729) >>> 0), secs = [], ids = [];
+      let along = 0, lat = 0;
+      for (let i = 0; i + 1 < TOWER_BREAKS.length; i++) {
+        const y0 = TOWER_BREAKS[i], y1 = TOWER_BREAKS[i + 1], tw = (lr() - 0.5) * (i ? 0.38 : 0.06);
+        if (i) { along += 0.4 + lr() * 0.9; lat += (lr() - 0.5) * 1.6; }
+        secs.push({ y0, y1, along, lat, tw, g: null });
+        along += (y1 - y0) * Math.cos(tw); lat += (y1 - y0) * Math.sin(tw);
+      }
+      t.lay.push(secs);
+      const p = [0, 0, 0, 0, 0];
+      for (const s of secs) {   // ground under each section, sampled every 0.5 m along it
+        s.g = [];
+        for (let u = 0; u <= s.y1 - s.y0 + 0.25; u += 0.5) { towerLay(t, dir, s.y0 + Math.min(u, s.y1 - s.y0 - 1e-3), p, true); s.g.push(Math.max(heightAt(p[0], p[1]), WATER_LEVEL - 0.8)); }
+        for (let u = TOWER.seg / 2; u < s.y1 - s.y0; u += TOWER.seg) {
+          const y = s.y0 + u, hw = Math.max(0.3, towerHalf(y)), h = hw * 0.95 + 0.3;
+          towerLay(t, dir, y, p);
+          const id = ghost(addBox(p[0] - h, p[2] - 0.3, p[1] - h, p[0] + h, p[2] + 2 * hw, p[1] + h, KIND.LANDMARK, 0));
+          ids.push(id); dormant.push(id);
+        }
+      }
+      t.fallen.push(ids);
+    }
+    rects.push([x - A - 1.5, z - A - 1.5, x + A + 1.5, z + A + 1.5]);
+    towers.push(t);
+  }
+  {
+    // authored levels list theirs; a generated level gets one (sometimes two) on high ground from its seed
+    const sites = layout.towers;
+    if (sites) for (const { x, z } of sites) buildTower(x, z);
+    else {
+      const tr = mulberry32((seed ^ 0x7a3f11c5) >>> 0);
+      const want = tr() < 0.55 ? (tr() < 0.18 ? 2 : 1) : 0, A = TOWER.half + 1;
+      for (let k = 0; k < want; k++) {
+        let best = null, bestScore = -Infinity;
+        for (let i = 0; i < 260; i++) {
+          const x = (tr() * 2 - 1) * 150, z = (tr() * 2 - 1) * 150, h = heightAt(x, z);
+          if (h < 2 || riverDist(x, z) < 26 || roadDist(x, z) < 10 || overlaps(x - A, z - A, x + A, z + A, 4)) continue;
+          if (flags.some((f) => Math.hypot(f.x - x, f.z - z) < 50) || hqs.some((q) => Math.hypot(q.x - x, q.z - z) < 55)) continue;
+          if (towers.some((t) => Math.hypot(t.x - x, t.z - z) < 90)) continue;
+          if (TOWER_FEET.some(([sx, sz]) => heightAt(x + sx * A, z + sz * A) < 1.5)) continue;
+          const score = h + tr() * 6;
+          if (score > bestScore) { bestScore = score; best = [x, z]; }
+        }
+        if (best) buildTower(Math.round(best[0]), Math.round(best[1]));
+      }
+    }
+  }
+
   for (const f of flags) {
+    for (const b of layout.buildings || []) if (b.flag === f.name) placeHouse(b.x, b.z, b.w, b.d, f.y, b, b.annex);
     let placed = 0, tries = 0;
-    const want = 3 + Math.floor(rng() * 2);
+    const want = layout.buildings ? 0 : 3 + Math.floor(rng() * 2);
     while (placed < want && tries++ < 200) {
       const ang = rng() * Math.PI * 2, dist = 12 + rng() * 11;
       let w = 6 + 2 * Math.floor(rng() * 3), d = 6 + 2 * Math.floor(rng() * 2);
@@ -415,8 +743,22 @@ export function createMap(seed = 1337) {
       if (Math.hypot(nx - f.x, nz - f.z) < 7) continue;
       if (overlaps(x0, z0, x0 + w, z0 + d, 3)) continue;
       if (rectNearRoad(x0, z0, x0 + w, z0 + d, 1.2)) continue;   // a street runs through every town
-      makeBuilding(x0, z0, w, d, f.y);
+      // some houses grow an annex into an L or T
+      let annex = null;
+      if (rng() < 0.4) {
+        const aw = w >= 10 && rng() < 0.4 ? 8 : 6, ox = 2 * Math.floor(rng() * ((w - aw) / 2 + 1));
+        annex = { side: rng() < 0.5 ? 'n' : 's', ox, w: aw, d: 4 + 2 * Math.floor(rng() * 2) };
+      }
+      const fits = (ax0, az0, ax1, az1) => [[ax0, az0], [ax1, az0], [ax0, az1], [ax1, az1]].every(([x, z]) => Math.hypot(x - f.x, z - f.z) <= 29) &&
+        Math.hypot(clamp(f.x, ax0, ax1) - f.x, clamp(f.z, az0, az1) - f.z) >= 7 && !overlaps(ax0, az0, ax1, az1, 3) && !rectNearRoad(ax0, az0, ax1, az1, 1.2);
+      if (placeHouse(x0, z0, w, d, f.y, {}, annex, fits)) placed++;
       placed++;
+    }
+    if (layout.cover) {
+      for (const [site, dx, dz, angle, length] of layout.cover) if (site === f.name) {
+        bagWall(f.x + dx, f.z + dz, f.y, angle, 7, length, 70, rng());
+      }
+      continue;
     }
     // sandbag arcs, curving round the flag
     for (let s = 0; s < 3; s++) {
@@ -448,7 +790,7 @@ export function createMap(seed = 1337) {
     for (let k = 0; k < 3; k++) {
       const a = (k / 3) * Math.PI * 2 + rng() * 0.8, d = 8.5 + rng() * 3;
       const x = f.x + Math.cos(a) * d, z = f.z + Math.sin(a) * d;
-      if (overlaps(x - 0.3, z - 0.3, x + 0.3, z + 0.3, 0.6)) continue;
+      if (roadDist(x, z) < layout.roadClearance || overlaps(x - 0.3, z - 0.3, x + 0.3, z + 0.3, 0.6)) continue;
       lamps.push({ x, y: f.y, z, boxId: addBox(x - 0.07, f.y, z - 0.07, x + 0.07, f.y + 4.2, z + 0.07, KIND.TRUNK, 0) });
       rects.push([x - 0.3, z - 0.3, x + 0.3, z + 0.3]);
     }
@@ -469,7 +811,7 @@ export function createMap(seed = 1337) {
       const a = arng() * Math.PI * 2, d = dMin + arng() * (dMax - dMin);
       const x = cx + Math.cos(a) * d, z = cz + Math.sin(a) * d;
       const along = arng() < 0.5, hx = along ? 0.5 : 0.3, hz = along ? 0.3 : 0.5;
-      if (overlaps(x - hx, z - hz, x + hx, z + hz, 1.2)) continue;
+      if (roadDist(x, z) < layout.roadClearance || overlaps(x - hx, z - hz, x + hx, z + hz, 1.2)) continue;
       ammo.push({ x, y, z, boxId: addBox(x - hx, y, z - hz, x + hx, y + 0.55, z + hz, KIND.AMMO, 0) });
       rects.push([x - hx, z - hz, x + hx, z + hz]);
       return;
@@ -496,6 +838,7 @@ export function createMap(seed = 1337) {
   const prop = (t, x, y, z, yaw, s = 1, box = null, hp = 0, support = -1) => {
     const p = { t, x, y, z, yaw, s, boxId: -1, support };
     if (box) p.boxId = addBox(x - box[0], y + (box[3] || 0), z - box[1], x + box[0], y + box[2], z + box[1], KIND.PROP, hp);
+    if (p.boxId >= 0) boxes[p.boxId].prop = t;
     if (t === 'barrel' && p.boxId >= 0) boxes[p.boxId].barrel = true;   // vehicles knock these flying
     if (t === 'hay' && p.boxId >= 0) boxes[p.boxId].hay = true;         // and shove these rolling
     props.push(p); return p;
@@ -536,7 +879,8 @@ export function createMap(seed = 1337) {
       for (let k = 0; k < 8 && cand.length; k++) {
         const [q, r] = cand[Math.floor(prng() * cand.length)], i = r.pts.indexOf(q), q2 = r.pts[Math.min(r.pts.length - 1, i + 1)], q1 = r.pts[Math.max(0, i - 1)];
         const tx = q2[0] - q1[0], tz = q2[1] - q1[1], tl = Math.hypot(tx, tz) || 1, side = prng() < 0.5 ? -1 : 1;
-        const x = q[0] - (tz / tl) * 3.6 * side, z = q[1] + (tx / tl) * 3.6 * side;
+        const verge = Math.max(3.6, (layout.roadClearance || 0) + 2.6);
+        const x = q[0] - (tz / tl) * verge * side, z = q[1] + (tx / tl) * verge * side;
         if (overlaps(x - 2.4, z - 2.4, x + 2.4, z + 2.4, 0.3)) continue;
         const along = Math.abs(tx) > Math.abs(tz), yaw = (along ? Math.PI / 2 : 0) + (prng() < 0.5 ? 0 : Math.PI) + (prng() - 0.5) * 0.24;
         prop('car_wreck', x, heightAt(x, z), z, yaw, 1, along ? [2.25, 1.0, 1.45] : [1.0, 2.25, 1.45]);
@@ -560,7 +904,7 @@ export function createMap(seed = 1337) {
       claim(x, z, 3.0);
     });
   }
-  // along the roads: telephone poles with sagging lines, fence runs and hay bales in the fields, signposts by town
+  // along the roads: telephone poles with sagging lines, fence runs and hay bales in the fields
   for (const r of roads) {
     const line = [];
     const side = prng() < 0.5 ? -1 : 1;
@@ -570,6 +914,7 @@ export function createMap(seed = 1337) {
       if (y < 0.4 || sites.some((st) => Math.hypot(x - st.x, z - st.z) < st.inner - 2) || overlaps(x - 0.3, z - 0.3, x + 0.3, z + 0.3, 0.3)) { if (line.length > 1) poleLines.push(line.splice(0)); else line.length = 0; continue; }
       const p = prop('tpole', x, y, z, Math.atan2(tx, tz), 1);
       p.boxId = addBox(x - 0.13, y, z - 0.13, x + 0.13, y + 7.2, z + 0.13, KIND.POLE, 0);
+      boxes[p.boxId].prop = p.t;
       line.push([x, y + 6.9, z, Math.atan2(tx, tz)]);
       claim(x, z, 0.4);
     }
@@ -586,14 +931,52 @@ export function createMap(seed = 1337) {
         const fyaw = Math.atan2(tx, tz) + (prng() - 0.5) * 0.15, fp = prop('fence', x, y, z, fyaw, 1);
         const fhx = Math.abs(Math.sin(fyaw)) * 1.5 + Math.abs(Math.cos(fyaw)) * 0.1, fhz = Math.abs(Math.cos(fyaw)) * 1.5 + Math.abs(Math.sin(fyaw)) * 0.1;
         fp.boxId = addBox(x - fhx, y, z - fhz, x + fhx, y + 1.2, z + fhz, KIND.FENCE, 30);   // only vehicles feel it: they smash through, losing speed
+        boxes[fp.boxId].prop = fp.t;
         vehOnly.push(fp.boxId);
       }
     }
-    for (const end of [r.pts[0], r.pts[r.pts.length - 1]]) {   // signpost just outside each town on this road
-      const idx = end === r.pts[0] ? Math.min(r.pts.length - 1, 17) : Math.max(0, r.pts.length - 18), q = r.pts[idx], q2 = r.pts[Math.min(r.pts.length - 1, idx + 1)];
-      const tx = q2[0] - q[0], tz = q2[1] - q[1], tl = Math.hypot(tx, tz) || 1;
-      const x = q[0] + (tz / tl) * 2.9 * side, z = q[1] - (tx / tl) * 2.9 * side;
-      if (!overlaps(x - 0.3, z - 0.3, x + 0.3, z + 0.3, 0.2)) prop('sign', x, heightAt(x, z), z, Math.atan2(tx, tz) + (end === r.pts[0] ? 0 : Math.PI), 1);
+  }
+  // signposts stand only at crossings: where three or more roads meet, and where two roads cross on the way. Each
+  // gets one post, set back in the widest gap between the roads leaving the crossing, facing out along it.
+  {
+    const crossings = [];   // { x, z, heads: [unit headings of the roads leaving it] }
+    const head = (pts, from) => {   // heading of a road leaving a point, measured ~8 m along it
+      const a = pts[from], b = pts[Math.max(0, Math.min(pts.length - 1, from + (from === 0 ? 4 : -4)))];
+      const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; return [(b[0] - a[0]) / l, (b[1] - a[1]) / l];
+    };
+    const ends = new Map();
+    for (const r of roads) for (const [name, i] of [[r.from, 0], [r.to, r.pts.length - 1]]) {
+      const e = ends.get(name) || ends.set(name, { x: r.pts[i][0], z: r.pts[i][1], heads: [] }).get(name);
+      e.heads.push(head(r.pts, i));
+    }
+    for (const e of ends.values()) if (e.heads.length >= 3) crossings.push(e);
+    const segX = (p, q, r, s) => {   // segment p-q against r-s: intersection point or null
+      const d = (q[0] - p[0]) * (s[1] - r[1]) - (q[1] - p[1]) * (s[0] - r[0]);
+      if (Math.abs(d) < 1e-9) return null;
+      const t = ((r[0] - p[0]) * (s[1] - r[1]) - (r[1] - p[1]) * (s[0] - r[0])) / d, u = ((r[0] - p[0]) * (q[1] - p[1]) - (r[1] - p[1]) * (q[0] - p[0])) / d;
+      return t >= 0 && t <= 1 && u >= 0 && u <= 1 ? [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t] : null;
+    };
+    for (let a = 0; a < roads.length; a++) for (let b = a + 1; b < roads.length; b++) {
+      const A = roads[a].pts, B = roads[b].pts;
+      for (let i = 1; i < A.length; i++) for (let k = 1; k < B.length; k++) {
+        const hit = segX(A[i - 1], A[i], B[k - 1], B[k]);
+        if (!hit || crossings.some((c) => Math.hypot(c.x - hit[0], c.z - hit[1]) < 14)) continue;   // shared ends are junctions already
+        const h1 = head(A, i - 1), h2 = head(B, k - 1);
+        crossings.push({ x: hit[0], z: hit[1], heads: [h1, [-h1[0], -h1[1]], h2, [-h2[0], -h2[1]]] });
+      }
+    }
+    for (const c of crossings) {
+      const ang = c.heads.map(([hx, hz]) => Math.atan2(hz, hx)).sort((p, q) => p - q);
+      let best = 0, mid = 0;
+      ang.forEach((a0, i) => { const a1 = i + 1 < ang.length ? ang[i + 1] : ang[0] + 2 * Math.PI; if (a1 - a0 > best) { best = a1 - a0; mid = (a0 + a1) / 2; } });
+      const bx = Math.cos(mid), bz = Math.sin(mid);
+      for (const r0 of [6.5, 8, 10]) {
+        const x = c.x + bx * r0, z = c.z + bz * r0;
+        if (roadDist(x, z) < ROAD_HALF + 0.9 || overlaps(x - 0.3, z - 0.3, x + 0.3, z + 0.3, 0.2) || heightAt(x, z) < 0.3) continue;
+        prop('sign', x, heightAt(x, z), z, Math.atan2(bx, bz), 1);
+        rects.push([x - 0.3, z - 0.3, x + 0.3, z + 0.3]);
+        break;
+      }
     }
   }
   for (let k = 0, tries = 0; k < 14 && tries < 1500; tries++) {   // hay bales in open meadows beside the roads
@@ -741,6 +1124,7 @@ export function createMap(seed = 1337) {
       for (let gx = cellOf(b.min[0]); gx <= cellOf(b.max[0]); gx++) grid[gz * HASH_DIM + gx].push(b.id);
   }
   const alive = new Uint8Array(boxes.length).fill(1);
+  for (const id of dormant) alive[id] = 0;   // fallen masts appear when a mast comes down
   const stamp = new Uint32Array(boxes.length);
   let stampId = 1;
 
@@ -846,8 +1230,8 @@ export function createMap(seed = 1337) {
   }
 
   return {
-    seed, size: MAP_SIZE, res: MAP_RES, cell: CELL, heights, origHeights: heights.slice(), heightAt, normalAt,
-    boxes, buildings, flags, hqs, trees, bushes, lamps, ammo, bagWalls, vehicleSpawns, roads, props, poleLines, bridges, groundAt, vehOnly, alive, queryBoxes, raycast, visible, craters: [],
+    level: layout.key, name: layout.name, seed, routeVersion: 0, size: MAP_SIZE, res: MAP_RES, cell: CELL, heights, origHeights: heights.slice(), heightAt, normalAt,
+    boxes, buildings, flags, hqs, towers, dormant, trees, bushes, lamps, ammo, bagWalls, vehicleSpawns, roads, props, poleLines, bridges, groundAt, vehOnly, alive, queryBoxes, raycast, visible, craters: [],
   };
 }
 
@@ -881,7 +1265,7 @@ export function damageBoxesInRadius(map, x, y, z, radius, dmg, out = []) {
 
 export function damageBox(map, id, dmg, out = []) {
   const b = map.boxes[id];
-  if (!b || !b.destructible || !map.alive[id]) return out;
+  if (!b || !b.destructible || b.rocketOnly || !map.alive[id]) return out;   // mast fundaments: explosives only
   b.hp -= dmg;
   if (b.hp <= 0) { destroyBox(map, id, out); if (b.building >= 0) checkCollapse(map, b.building, out); settleStructures(map, out); }
   return out;
@@ -890,6 +1274,7 @@ export function damageBox(map, id, dmg, out = []) {
 export function destroyBox(map, id, out) {
   if (!map.alive[id]) return;
   map.alive[id] = 0;
+  if (map.boxes[id].ramp) map.routeVersion++;
   map.boxes[id].hp = 0;
   out.push(id);
 }
@@ -919,6 +1304,7 @@ function buildSupport(map) {
     let below = false;
     for (const o of map.queryBoxes(b.min[0] - eps, b.min[1] - eps, b.min[2] - eps, b.max[0] + eps, b.max[1] + eps, b.max[2] + eps, tmp)) {
       if (o.id === b.id || !STRUCT.has(o.kind)) continue;
+      if (b.building >= 0 && o.building >= 0 && o.building !== b.building) continue;   // an annex doesn't hold up the house it joins
       const ox = ov(b.min[0], b.max[0], o.min[0], o.max[0]), oz = ov(b.min[2], b.max[2], o.min[2], o.max[2]), oy = ov(b.min[1], b.max[1], o.min[1], o.max[1]);
       if (Math.abs(o.max[1] - b.min[1]) < eps && ox > 0.05 && oz > 0.05) { S.above[o.id].push(b.id); below = true; }      // b rests on o
       else if (oy > 0.1 && ((Math.abs(ox) < eps && oz > 0.05) || (Math.abs(oz) < eps && ox > 0.05))) S.side[b.id].push(o.id); // touching faces
@@ -1004,9 +1390,35 @@ export function deformCrater(map, x, z, radius, depth) {
 
 // Reset destruction state (new round)
 export function resetMap(map) {
+  map.routeVersion++;
   map.heights.set(map.origHeights);
   map.craters.length = 0;
   map.alive.fill(1);
+  for (const id of map.dormant) map.alive[id] = 0;
+  for (const t of map.towers) { t.dir = -1; t.landed = false; t.firstLost = -1; }
   for (const b of map.boxes) b.hp = b.maxHp;
   for (const b of map.buildings) b.collapsed = false;
+}
+
+// ---------- Radio masts (server decides, clients follow the TOPPLE events) ----------
+// Direction a mast falls once two fundaments are gone: toward the lost pair; two opposite corners lost (no side to
+// lean to) send it over the corner lost first. -1 while it still stands on three.
+export function towerFallDir(map, t) {
+  const lost = t.feet.map((id, k) => (map.alive[id] ? -1 : k)).filter((k) => k >= 0);
+  if (t.dir >= 0 || lost.length < 2) return -1;
+  let sx = 0, sz = 0;
+  for (const k of lost) { sx += TOWER_FEET[k][0]; sz += TOWER_FEET[k][1]; }
+  if (Math.abs(sx) + Math.abs(sz) < 0.5) [sx, sz] = TOWER_FEET[t.firstLost >= 0 ? t.firstLost : lost[0]];
+  return ((Math.round(Math.atan2(sz, sx) / (Math.PI / 4)) % 8) + 8) % 8;
+}
+// It starts to fall: the standing lattice stops blocking (the falling mast is a visual).
+export function toppleTower(map, t, dir) {
+  t.dir = dir;
+  for (const id of t.parts) map.alive[id] = 0;
+}
+// It has landed: the fallen mast blocks from now on.
+export function landTower(map, t) {
+  if (t.dir < 0 || t.landed) return;
+  t.landed = true;
+  for (const id of t.fallen[t.dir]) map.alive[id] = 1;
 }

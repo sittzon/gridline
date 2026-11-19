@@ -1,6 +1,6 @@
 // Network layer: resilient WebSocket session (auto-reconnect with backoff + session resume),
 // clock synchronisation and snapshot buffering for entity interpolation.
-import { C, S, Writer, Reader, writeInput, readEnv } from '/shared/protocol.js';
+import { C, S, Writer, Reader, writeInput, readWelcome } from '/shared/protocol.js';
 import { PROTOCOL_VERSION, TICK_RATE, SNAPSHOT_EVERY } from '/shared/constants.js';
 
 const TICK_MS = 1000 / TICK_RATE;
@@ -40,7 +40,7 @@ export class Net {
   }
 
   close() {
-    clearTimeout(this.retryTimer); clearInterval(this.pingTimer);
+    clearTimeout(this.retryTimer); clearInterval(this.pingTimer); clearInterval(this.quickTimer);
     if (this.ws) { this.ws.onclose = null; try { this.ws.close(); } catch { /* ignore */ } this.ws = null; }
     this.state = 'idle'; this.snaps.length = 0;
   }
@@ -57,10 +57,11 @@ export class Net {
     const openTimeout = setTimeout(() => { if (ws.readyState !== 1) ws.close(); }, 6000);
     ws.onopen = () => {
       clearTimeout(openTimeout);
+      if (ws !== this.ws) return;
       const w = new Writer(64); w.u8(C.HELLO).u16(PROTOCOL_VERSION).str(this.spectate ? '' : this.token).str(this.name).u8(this.spectate ? 1 : 0);
       ws.send(w.bytes());
     };
-    ws.onmessage = (e) => this.onMessage(e.data);
+    ws.onmessage = (e) => { if (ws === this.ws) this.onMessage(e.data); };
     ws.onclose = (e) => {
       console.warn(`[net] socket closed code=${e.code} reason=${e.reason || '-'} state=${this.state}`);
       clearTimeout(openTimeout);
@@ -102,6 +103,9 @@ export class Net {
   sendBotSkill(pct) { this.send(new Writer(4).u8(C.BOTSKILL).u8(pct).bytes()); }
   sendTeam(team) { this.send(new Writer(4).u8(C.TEAM).u8(team).bytes()); }
 
+  sendSquad(squad) { this.send(new Writer(2).u8(C.SQUAD).u8(squad).bytes()); }
+  sendCallout(kind, target = 0, x = 0, z = 0) { this.send(new Writer(8).u8(C.CALLOUT).u8(kind).u8(target).pos(x).pos(z).bytes()); }
+
   ping() {
     const w = new Writer(16); w.u8(C.PING).f64(performance.now()).u16(Math.round(this.rtt));
     this.send(w.bytes());
@@ -115,27 +119,22 @@ export class Net {
       const type = r.u8();
       switch (type) {
         case S.WELCOME: {
-          const id = r.u8(), token = r.str(), seed = r.u32(), tick = r.u32(), team = r.u8(); r.u8();
-          const lastSeq = r.u32();
-          const env = readEnv(r, {});
-          const nc = r.u16(); const craters = [];
-          for (let i = 0; i < nc; i++) craters.push([r.pos(), r.pos(), r.u8() / 20, r.u8() / 100]);
-          const n = r.u16(); const destroyed = [];
-          for (let i = 0; i < n; i++) destroyed.push(r.u16());
-          const botSkill = r.u8() / 100, botSkillLocked = r.u8() === 1;
-          if (!this.spectate) { this.token = token; sessionStorage.setItem('bf.token', token); }
+          const welcome = readWelcome(r);
+          if (!this.spectate) { this.token = welcome.token; sessionStorage.setItem('bf.token', this.token); }
           this.state = 'open';
           const resumed = this.attempt > 0;
           this.attempt = 0;
           this.snaps.length = 0;
           this.clockSamples.length = 0;
-          if (this.offset === null) this.offset = tick - performance.now() / TICK_MS;
+          this.offset = welcome.tick - performance.now() / TICK_MS;
+          this.lastSnapAt = this.jitter = 0; this.snapIntervals.length = 0;
+          clearInterval(this.quickTimer);
           clearInterval(this.pingTimer);
           this.ping();
           let quick = 0;
-          const qt = setInterval(() => { this.ping(); if (++quick >= 4) clearInterval(qt); }, 150);
+          this.quickTimer = setInterval(() => { this.ping(); if (++quick >= 4) clearInterval(this.quickTimer); }, 150);
           this.pingTimer = setInterval(() => this.ping(), 1000);
-          this.h.welcome({ id, token, seed, tick, team, destroyed, resumed, lastSeq, env, craters, botSkill, botSkillLocked, spectate: this.spectate });
+          this.h.welcome({ ...welcome, resumed, spectate: this.spectate });
           this.h.status?.('open');
           break;
         }
@@ -164,6 +163,10 @@ export class Net {
           break;
         }
         case S.EVENTS: this.h.events(r); break;
+        case S.CALLOUT:
+          this.h.callout({ id: r.u8(), team: r.u8(), squad: r.u8(), kind: r.u8(), target: r.u8(),
+            x: r.pos(), y: r.pos(), z: r.pos(), expires: r.u32() });
+          break;
         case S.ROSTER: this.h.roster(r); break;
         case S.KICK: {
           const reason = r.str();

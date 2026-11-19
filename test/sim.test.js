@@ -538,3 +538,26 @@ test('driving through a fence smashes it and slows the vehicle; soldiers and bul
   assert.ok(crushed, 'the jeep smashes the fence');
   assert.ok(after < before * 0.9, `and loses speed doing it (${before.toFixed(1)} -> ${after.toFixed(1)} m/s)`);
 });
+
+test('radio mast: two fundaments lost to explosives topple it; it lands as fixed cover and resets with the round', async () => {
+  const { BOOM, KW, TICK_RATE } = await import('../shared/constants.js');
+  const { TOWER, damageBox } = await import('../shared/map.js');
+  const g = new Game({ level: 'kiln-crossing', bots: 0, log: () => {} });
+  const t = g.map.towers[0];
+  assert.ok(t, 'Kiln Crossing has its mast');
+  assert.ok(g.map.dormant.every((id) => !g.map.alive[id]), 'fallen colliders start switched off');
+  const foot = (k) => g.map.boxes[t.feet[k]];
+  assert.equal(damageBox(g.map, t.feet[0], 1e6).length, 0, 'bullets and blows do nothing to a fundament');
+  const rocket = (k) => { const b = foot(k); g.explode((b.min[0] + b.max[0]) / 2, b.max[1] - 0.3, (b.min[2] + b.max[2]) / 2, BOOM.ROCKET, 6.5, 120, 260, 4.2, -1, KW.LAUNCHER, [3.2, 0.8], 280); };
+  rocket(0);
+  assert.equal(t.dir, -1, 'one fundament down: still standing');
+  rocket(3);
+  assert.ok(t.dir >= 0, 'two fundaments down: it falls');
+  assert.ok(t.parts.every((id) => !g.map.alive[id]) && !t.landed);
+  for (let i = 0; i < TOWER.fall * TICK_RATE + 2; i++) g.update();
+  assert.ok(t.landed && t.fallen[t.dir].every((id) => g.map.alive[id]), 'landed: the fallen mast collides');
+  assert.ok(t.fallen[t.dir].every((id) => !g.map.boxes[id].destructible), 'and cannot be destroyed or shoved');
+  g.resetRound();
+  const m = g.map.towers[0];
+  assert.ok(m.dir === -1 && m.parts.every((id) => g.map.alive[id]) && g.map.dormant.every((id) => !g.map.alive[id]), 'new round: standing again');
+});

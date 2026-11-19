@@ -2,9 +2,9 @@
 // compensation, projectiles, destruction, terrain deformation, environment, snapshots & events.
 import {
   TICK_RATE, DT, SNAPSHOT_EVERY, MAX_PLAYERS, LAG_COMP_MAX_TICKS, HISTORY_TICKS, START_TICKETS,
-  RESPAWN_TIME, ROUND_END_TIME, PLAYER, WEAPONS, GRENADE, PROJ, FLAG, PROTOCOL_VERSION, BTN, BOOM, KW, CLASS, ABILITY, SQUAD_SPAWN,
+  RESPAWN_TIME, ROUND_END_TIME, PLAYER, WEAPONS, GRENADE, PROJ, FLAG, PROTOCOL_VERSION, BTN, BOOM, KW, CLASS, ABILITY, SQUAD_SPAWN, SQUAD_SIZE, SQUAD_NAMES, CALLOUT, SURFACE,
 } from '../shared/constants.js';
-import { createMap, damageBoxesInRadius, damageBox, destroyBox, settleStructures, resetMap, deformCrater, KIND, PLAY_BOUND } from '../shared/map.js';
+import { createMap, damageBoxesInRadius, damageBox, destroyBox, settleStructures, resetMap, deformCrater, KIND, PLAY_BOUND, impactSurface, TOWER, towerFallDir, toppleTower, landTower } from '../shared/map.js';
 import {
   createPlayerState, resetLoadout, stepPlayer, shotDirection, shotSeed, rayPlayer, weaponDamage, eyeHeight, playerHeight, stanceOf,
 } from '../shared/sim.js';
@@ -16,6 +16,7 @@ import { C, S, E, HIT, Writer, Reader, readInput, writeSelf, writeEnv } from '..
 import { clamp, dirFromAngles, wrapAngle } from '../shared/math.js';
 import { BotBrain } from './bots.js';
 import { Environment } from './environment.js';
+import { AUTHORED_LEVELS, levelDefinition } from '../shared/levels.js';
 import { randomBytes } from 'node:crypto';
 
 const MAX_SPECTATORS = 32;   // title-screen viewers watching the battle
@@ -48,18 +49,21 @@ class Player {
 const VMASS = [VT.TANK, VT.JEEP, VT.HELI].reduce((m, t) => { m[t] = t === VT.TANK ? 6 : t === VT.JEEP ? 1 : 2; return m; }, []);   // relative mass for shoving
 
 export class Game {
-  constructor({ seed = 1337, seeds = null, mapRotation = false, maxPlayers = MAX_PLAYERS, bots = 12, log = console.log, dayMinutes = 24, startHour = 15.5, weather = 'dynamic', botDifficulty = 0.25, lockBotDifficulty = false } = {}) {
-    this.seed = seed;
-    // map rotation: a new seed (new terrain, towns, roads, props) every round
-    this.seeds = seeds && seeds.length ? seeds : [seed, seed + 4211, seed + 9173, seed + 15017];
-    this.seedIdx = Math.max(0, this.seeds.indexOf(seed));
+  constructor({ seed = 1337, seeds = null, level, levels, mapRotation = false, maxPlayers = MAX_PLAYERS, bots = 12, log = console.log, dayMinutes = 24, startHour = 15.5, weather = 'dynamic', botDifficulty = 0.25, lockBotDifficulty = false } = {}) {
+    const first = levelDefinition(level ?? levels?.[0] ?? seed);
+    const rotation = levels?.length ? levels : seeds?.length ? seeds : [first.key, ...AUTHORED_LEVELS.map((l) => l.key), (seed + 4211) >>> 0, (seed + 9173) >>> 0, (seed + 15017) >>> 0];
+    this.levels = [...new Set(rotation.map((key) => levelDefinition(key).key))];
+    this.levelIndex = this.levels.indexOf(first.key);
+    this.pendingLevel = null;
+    this.round = 1;
     this.mapRotation = mapRotation;
     this.maxPlayers = Math.min(maxPlayers, MAX_PLAYERS);
     this.botTarget = Math.min(bots, this.maxPlayers);
     this.botDifficulty = Math.max(0, Math.min(1, botDifficulty));
     this.lockBotDifficulty = lockBotDifficulty;
     this.log = log;
-    this.map = createMap(seed);
+    this.map = createMap(first);
+    this.spawnDeaths = new Map();
     this.env = new Environment({ dayMinutes, startHour, weather });
     this.envPhys = this.env.physics();
     this.tick = 0;
@@ -80,6 +84,12 @@ export class Game {
     this.common = new Writer(4096);
     this.stats = { bytesOut: 0, bytesTotal: 0, snapshots: 0 };
     this.balanceBots();
+  }
+
+  get seed() { return this.map.seed; }
+  get seeds() { return this.levels.map((key) => levelDefinition(key).seed); }
+  get nextLevel() {
+    return this.pendingLevel ?? (this.mapRotation ? this.levels[(this.levelIndex + 1) % this.levels.length] : this.map.level);
   }
 
   makeVehicle(id, sp) {
@@ -106,10 +116,21 @@ export class Game {
     const c = this.teamCounts();
     const team = c[0] <= c[1] ? 0 : 1;
     const p = new Player(id, name, team, token);
+    this.assignSquad(p, team);
     p.respawnTick = this.tick;
     if (bot) { p.bot = new BotBrain(this, p); p.cls = id % 3; }   // bots spread over the classes
     this.players.set(id, p);
     return p;
+  }
+  assignSquad(p, team, choice) {
+    const counts = SQUAD_NAMES.map(() => 0);
+    for (const q of this.players.values()) if (q !== p && q.team === team) counts[q.squad]++;
+    const squad = choice ?? counts.findIndex((n) => n < SQUAD_SIZE);
+    if (!Number.isInteger(squad) || squad < 0 || squad >= counts.length || counts[squad] >= SQUAD_SIZE) return false;
+    if (p.team !== team) { p.deathPos = null; p.spawnChoice = -1; p.deployment = null; }
+    p.team = team; p.squad = squad; p.callout = null;
+    this.rosterDirty = true;
+    return true;
   }
   removePlayer(p) {
     this.leaveVehicle(p, false);
@@ -142,7 +163,7 @@ export class Game {
       const big = c[0] > c[1] ? 0 : 1;
       const mv = bots.find((b) => b.team === big);
       if (!mv) break;
-      mv.team = 1 - big;
+      this.assignSquad(mv, 1 - big);
       if (mv.alive) this.kill(mv, null, KW.WORLD, false, true);
     }
   }
@@ -245,16 +266,27 @@ export class Game {
     const ws = p.conn;
     const craters = this.map.craters;
     const w = new Writer(512 + this.destroyed.length * 2 + craters.length * 6);
-    w.u8(S.WELCOME).u8(p.id).str(p.token).u32(this.seed).u32(this.tick).u8(p.team).u8(TICK_RATE);
+    w.u8(S.WELCOME).u8(p.id).str(p.token).u32(this.seed).str(typeof this.map.level === 'string' ? this.map.level : '')
+      .u32(this.round).u32(this.tick).u8(p.team).u8(TICK_RATE);
     w.u32(p.lastSeq);
     writeEnv(w, this.env.state);
     w.u16(craters.length);
     for (const [x, z, r, d] of craters) w.pos(x).pos(z).u8(Math.round(r * 20)).u8(Math.round(d * 100));
     w.u16(this.destroyed.length);
     for (const id of this.destroyed) w.u16(id);
+    w.u8(this.map.towers.length);
+    for (const t of this.map.towers) w.i8(t.dir).u8(t.landed ? 1 : 0);
     w.u8(Math.round(this.botDifficulty * 100)).u8(this.lockBotDifficulty ? 1 : 0);
     ws.send(w.bytes());
     this.sendRoster(p);
+    this.sendSquadMarks(p);
+  }
+
+  sendSquadMarks(p) {
+    if (p.spectator) return;
+    for (const q of this.players.values()) {
+      if (q.team === p.team && q.squad === p.squad && q.callout?.expires > this.tick) p.conn.send(q.callout.packet);
+    }
   }
 
   onMessage(p, type, r) {
@@ -293,18 +325,61 @@ export class Game {
         const c = this.teamCounts();
         if (want !== p.team && c[want] <= c[p.team]) {
           if (p.alive) this.kill(p, null, KW.WORLD, false, true);
-          p.team = want;
+          this.assignSquad(p, want);
           this.balanceBots();
           this.rosterDirty = true;
         }
         break;
       }
+      case C.SQUAD: {
+        const wanted = r.u8();
+        const changed = !p.alive && wanted !== p.squad && this.assignSquad(p, p.team, wanted);
+        this.sendRoster(p);
+        if (changed) this.sendSquadMarks(p);
+        break;
+      }
+      case C.CALLOUT: this.markSquad(p, r.u8(), r.u8(), r.pos(), r.pos()); break;
       case C.BOTSKILL: {
         const v = Math.min(100, r.u8());
         if (!this.lockBotDifficulty && p.chatBudget-- > 0) this.setBotDifficulty(v / 100, p);
         break;
       }
       default: throw new Error('unknown message');
+    }
+  }
+
+  markSquad(p, kind, target, x, z) {
+    if (this.phase || this.tick < (p.nextMarkTick ?? 0)) return;
+    let y, life = 10;
+    if (kind === CALLOUT.REVIVE) {
+      if (p.alive || !p.deathPos) return;
+      life = ABILITY.reviveWindow - (this.tick - p.deathTick) * DT;
+      if (life <= 0) return;
+      [x, y, z] = p.deathPos;
+    } else {
+      if (!p.alive) return;
+      if (kind === CALLOUT.OBJECTIVE) {
+        const flag = this.map.flags[target];
+        if (!flag) return;
+        ({ x, y, z } = flag); life = 18;
+      } else if (kind === CALLOUT.REPAIR) {
+        const v = this.vehicles[target];
+        if (!v?.alive || v.team !== p.team || v.hp >= VDEF[v.type].hp ||
+            (p.s.veh !== v.id && distToVehicle(v, p.s.x, p.s.y + 1, p.s.z) > ABILITY.radius)) return;
+        ({ x, y, z } = v);
+      } else if (kind === CALLOUT.DANGER) {
+        if (Math.abs(x) > PLAY_BOUND || Math.abs(z) > PLAY_BOUND || Math.hypot(x - p.s.x, z - p.s.z) > 205) return;
+        y = this.map.heightAt(x, z);
+      } else return;
+    }
+    const expires = this.tick + Math.ceil(life * TICK_RATE);
+    const packet = new Writer(24).u8(S.CALLOUT).u8(p.id).u8(p.team).u8(p.squad).u8(kind).u8(target)
+      .pos(x).pos(y).pos(z).u32(expires).bytes();
+    p.callout = { kind, target, expires, packet };
+    p.nextMarkTick = this.tick + TICK_RATE;
+    for (const q of this.players.values()) if (q.team === p.team && q.squad === p.squad) {
+      if (q.conn?.open) q.conn.send(packet);
+      if (q.bot && kind === CALLOUT.OBJECTIVE) q.bot.nextGoalTick = 0;
     }
   }
 
@@ -329,6 +404,7 @@ export class Game {
     const now = Date.now();
     const strike = this.env.update(DT);
     if (strike) this.evAll().u8(E.LIGHTNING).pos(strike.x).pos(strike.z).u8(strike.seed);
+    this.updateTowers();
 
     if (this.tick % TICK_RATE === 0) for (const v of this.spectators) v.msgBudget = 200;
     for (const p of this.players.values()) {
@@ -577,7 +653,7 @@ export class Game {
     if (!silent) {
       v.lastDamageTick = this.tick;
       if (attacker) v.lastAttacker = attacker.id;
-      if (attacker && amount >= 1) {
+      if (attacker && amount > 0) {
         this.evTo(attacker).u8(E.VHIT).u8(v.id).u16(Math.round(amount)).u8(v.hp <= 0 ? 1 : 0);
         attacker.score += Math.round(amount * 0.15);
       }
@@ -646,7 +722,7 @@ export class Game {
     if (res.victim) this.damage(res.victim, weaponDamage({ dmgNear: W.dmg, dmgFar: W.dmg * 0.7, nearRange: 30, farRange: 120, headMul: 1.6 }, res.t, res.head), p, W.kw, res.head);
     else if (res.vehicle) this.damageVehicle(res.vehicle, W.vehDmg * (res.rear ? 1.5 : 1), p, W.kw);
     else if (res.box && res.box.destructible) { const out = damageBox(this.map, res.box.id, W.blockDmg); if (out.length) this.onDestroyed(out); }
-    this.evAll().u8(E.VFIRE).u8(v.id).u8(seat).u8(wid).pos(res.x).pos(res.y).pos(res.z).u8(res.kind).i8(res.n[0] * 127).i8(res.n[1] * 127).i8(res.n[2] * 127);
+    this.evAll().u8(E.VFIRE).u8(v.id).u8(seat).u8(wid).pos(res.x).pos(res.y).pos(res.z).u8(res.kind | (res.surface << 3)).i8(res.n[0] * 127).i8(res.n[1] * 127).i8(res.n[2] * 127);
   }
 
   // bullets cracking past an enemy bot (within ~2.5 m of the shot line) count as being fired upon
@@ -683,7 +759,8 @@ export class Game {
     if (victim) kind = HIT.PLAYER;
     else if (vehicle) kind = HIT.BOX;
     if (kind === HIT.TERRAIN && y < 0.05 && this.map.heightAt(x, z) < 0) kind = HIT.WATER;
-    return { t: best, x, y, z, kind, n: vehicle ? [-dir[0], -dir[1], -dir[2]] : world.n, victim, head, vehicle, rear, box: !victim && !vehicle && world.kind === 'box' ? world.box : null };
+    const surface = vehicle ? SURFACE.METAL : kind === HIT.BOX ? impactSurface(world.box) : SURFACE.SOFT;
+    return { t: best, x, y, z, kind, surface, n: vehicle ? [-dir[0], -dir[1], -dir[2]] : world.n, victim, head, vehicle, rear, box: !victim && !vehicle && world.kind === 'box' ? world.box : null };
   }
 
   historyAt(p, rt) {
@@ -714,7 +791,7 @@ export class Game {
         const back = (dir[0] * fx + dir[2] * fz) / (Math.hypot(dir[0], dir[2]) || 1) > 0.45;
         this.damage(res.victim, back ? W.backstab : W.dmg, p, KW.KNIFE, false);
       }
-      this.evAll().u8(E.SHOT).u8(p.id).u8(wi).pos(res.x).pos(res.y).pos(res.z).u8(res.t <= W.range ? res.kind : HIT.NONE).i8(res.n[0] * 127).i8(res.n[1] * 127).i8(res.n[2] * 127);
+      this.evAll().u8(E.SHOT).u8(p.id).u8(wi).pos(res.x).pos(res.y).pos(res.z).u8(res.t <= W.range ? res.kind | (res.surface << 3) : HIT.NONE).i8(res.n[0] * 127).i8(res.n[1] * 127).i8(res.n[2] * 127);
       return;
     }
     if (W.kind === 'projectile') {
@@ -733,7 +810,7 @@ export class Game {
     if (res.victim) this.damage(res.victim, weaponDamage(W, res.t, res.head), p, wi, res.head);
     else if (res.vehicle) this.damageVehicle(res.vehicle, RIFLE_VS_VEH[res.vehicle.type], p, wi);
     else if (res.box && res.box.destructible) { const out = damageBox(this.map, res.box.id, W.blockDmg); if (out.length) this.onDestroyed(out); }
-    this.evAll().u8(E.SHOT).u8(p.id).u8(wi).pos(res.x).pos(res.y).pos(res.z).u8(res.kind).i8(res.n[0] * 127).i8(res.n[1] * 127).i8(res.n[2] * 127);
+    this.evAll().u8(E.SHOT).u8(p.id).u8(wi).pos(res.x).pos(res.y).pos(res.z).u8(res.kind | (res.surface << 3)).i8(res.n[0] * 127).i8(res.n[1] * 127).i8(res.n[2] * 127);
   }
 
   throwGrenade(p) {
@@ -835,6 +912,7 @@ export class Game {
       const d = distToVehicle(v, x, y, z);
       if (d < radius * 0.8) this.damageVehicle(v, vehDmg * (1 - d / (radius * 0.8)), owner, weapon);
     }
+    this.blastOwner = owner;   // credited if this brings a mast down on someone
     const out = damageBoxesInRadius(this.map, x, y, z, blockRadius, blockDmg);
     if (boom !== BOOM.GRENADE) {
       // big blasts topple nearby trees and lamp posts
@@ -849,6 +927,41 @@ export class Game {
     for (const id of ids) this.destroyed.push(id);
     const w = this.evAll().u8(E.DESTROY).u16(ids.length);
     for (const id of ids) w.u16(id | (ids.fell && ids.fell.has(id) ? 0x8000 : 0));
+    this.checkTowers(ids);
+  }
+
+  // A mast with two fundaments gone starts to fall now and lands TOWER.fall seconds later (updateTowers), when its
+  // fallen colliders switch on and anyone under it is crushed. Both moments go out as TOPPLE events.
+  checkTowers(ids) {
+    this.map.towers.forEach((t, ti) => {
+      if (t.dir >= 0) return;
+      for (const id of ids) { const b = this.map.boxes[id]; if (b.tower === ti && b.foot !== undefined && t.firstLost < 0) t.firstLost = b.foot; }
+      const dir = towerFallDir(this.map, t);
+      if (dir < 0) return;
+      toppleTower(this.map, t, dir);
+      t.landTick = this.tick + Math.round(TOWER.fall * TICK_RATE);
+      t.by = this.blastOwner ?? -1;
+      this.evAll().u8(E.TOPPLE).u8(ti).u8(dir).u8(0);
+      this.log(`[game] mast ${ti} toppling (dir ${dir})`);
+    });
+  }
+
+  updateTowers() {
+    this.map.towers.forEach((t, ti) => {
+      if (t.dir < 0 || t.landed || this.tick < t.landTick) return;
+      landTower(this.map, t);
+      this.evAll().u8(E.TOPPLE).u8(ti).u8(t.dir).u8(1);
+      const by = this.players.get(t.by) || null, tmp = [];
+      for (const p of this.players.values()) {
+        if (!p.alive || p.s.veh >= 0) continue;
+        const s = p.s, r = PLAYER.radius;
+        if (this.map.queryBoxes(s.x - r, s.y, s.z - r, s.x + r, s.y + PLAYER.height, s.z + r, tmp).some((b) => b.tower === ti && b.foot === undefined)) this.kill(p, by && by !== p ? by : null, KW.WORLD, false);
+      }
+      for (const v of this.vehicles) {
+        if (!v.alive || v.hidden) continue;
+        if (this.map.queryBoxes(v.x - 2, v.y, v.z - 2, v.x + 2, v.y + 2, v.z + 2, tmp).some((b) => b.tower === ti && b.foot === undefined)) this.damageVehicle(v, 450, by, KW.WORLD);
+      }
+    });
   }
 
   damage(victim, amount, attacker, weapon, head) {
@@ -876,6 +989,15 @@ export class Game {
     victim.respawnTick = this.tick + (silent ? 1 : RESPAWN_TIME * TICK_RATE);
     if (silent) return;
     victim.deathTick = this.tick; victim.deathPos = [victim.s.x, victim.s.y, victim.s.z];
+    const deploy = victim.deployment;
+    if (deploy && this.tick - deploy.tick <= 5 * TICK_RATE) {
+      const x = 10 * Math.floor(deploy.x / 10), z = 10 * Math.floor(deploy.z / 10);
+      const key = `${victim.team}/${x}/${z}`;
+      const cell = this.spawnDeaths.get(key) ?? { team: victim.team, x, z, count: 0 };
+      cell.count++;
+      this.spawnDeaths.set(key, cell);
+    }
+    victim.deployment = null;
     victim.deaths++;
     if (this.phase === 0) this.tickets[victim.team] = Math.max(0, this.tickets[victim.team] - 1);
     if (attacker && attacker !== victim) { attacker.kills++; attacker.score += 100 + (head ? 50 : 0); }
@@ -897,7 +1019,7 @@ export class Game {
     resetLoadout(s);
     s.x = best.deathPos[0]; s.y = best.deathPos[1]; s.z = best.deathPos[2]; s.pitch = 0; s.alive = 1; s.onGround = 1; s.veh = -1;
     best.health = ABILITY.reviveHealth; best.lastDamageTick = this.tick; best.inputs.length = 0; best.safeFall = false;
-    best.spawnChoice = -1; best.deathPos = null; best.deaths = Math.max(0, best.deaths - 1);
+    best.spawnChoice = -1; best.deathPos = null; best.callout = null; best.deaths = Math.max(0, best.deaths - 1);
     this.tickets[best.team]++;                      // a revive refunds the ticket the death cost
     p.score += 50;
     if (best.bot) best.bot.onSpawn();
@@ -927,7 +1049,7 @@ export class Game {
         if ((p.healAcc += dt) < ABILITY.ammoEvery) continue;
         p.healAcc = 0;
         for (const q of this.players.values()) {
-          if (!q.alive || q.team !== p.team || q.s.veh >= 0 || Math.hypot(q.s.x - p.s.x, q.s.z - p.s.z) > R) continue;
+          if (!q.alive || q.team !== p.team || q.squad !== p.squad || q.s.veh >= 0 || Math.hypot(q.s.x - p.s.x, q.s.z - p.s.z) > R) continue;
           const s = q.s;
           s.reserve[0] = Math.min(WEAPONS[0].reserve, s.reserve[0] + 10);
           if (Math.random() < 0.15) s.reserve[1] = Math.min(WEAPONS[1].reserve, s.reserve[1] + 1);
@@ -950,35 +1072,42 @@ export class Game {
     return false;
   }
 
-  // a squadmate you can spawn on: alive, on foot, same team, not hit in the last few seconds
+  safeSquadMate(p) {
+    const s = p.s;
+    if (!p.alive || p.disconnectedAt || !s.onGround || s.veh >= 0 ||
+        this.tick - Math.max(p.lastDamageTick, p.lastFireTick) < ABILITY.squadSafe * TICK_RATE) return false;
+    for (const enemy of this.players.values()) {
+      if (!enemy.alive || enemy.team === p.team) continue;
+      const e = enemy.s, d = Math.hypot(s.x - e.x, s.y - e.y, s.z - e.z);
+      if (d < 12 || (d < 24 && this.map.visible(s.x, s.y + eyeHeight(s), s.z, e.x, e.y + eyeHeight(e), e.z))) return false;
+    }
+    return true;
+  }
+
   squadAnchor(p, choice) {
-    if (choice < SQUAD_SPAWN) return null;
-    const m = this.players.get(choice - SQUAD_SPAWN);
-    if (!m || m === p || m.team !== p.team || !m.alive || m.s.veh >= 0 || this.tick - m.lastDamageTick < ABILITY.squadSafe * TICK_RATE) return null;
-    return m;
+    if (choice < SQUAD_SPAWN || choice === 255) return null;
+    const mate = this.players.get(choice - SQUAD_SPAWN);
+    return mate && mate !== p && mate.team === p.team && mate.squad === p.squad && this.safeSquadMate(mate) ? mate : null;
   }
 
   spawn(p, choice) {
+    p.callout = null; p.deathPos = null;
     const mate = this.squadAnchor(p, choice);
-    if (mate) {   // drop in just behind the squadmate, facing the same way
-      const s = p.s, ms = mate.s;
-      resetLoadout(s);
-      let x = ms.x, z = ms.z;
-      for (const [bx, sx] of [[1.6, 0], [1.4, 1], [1.4, -1], [0.4, 1.4], [0.4, -1.4]]) {
-        const fx = -Math.sin(ms.yaw), fz = -Math.cos(ms.yaw), rx = Math.cos(ms.yaw), rz = -Math.sin(ms.yaw);
-        const tx = ms.x - fx * bx + rx * sx, tz = ms.z - fz * bx + rz * sx, ty = this.map.heightAt(tx, tz);
-        if (!this.map.queryBoxes(tx - 0.4, Math.max(ty, ms.y) + 0.05, tz - 0.4, tx + 0.4, Math.max(ty, ms.y) + 1.9, tz + 0.4, []).length) { x = tx; z = tz; break; }
+    if (mate) {
+      const ms = mate.s, sin = Math.sin(ms.yaw), cos = Math.cos(ms.yaw);
+      for (const [back, side] of [[1.6, 0], [1.4, 1], [1.4, -1], [0.4, 1.4], [0.4, -1.4]]) {
+        const x = ms.x + sin * back + cos * side, z = ms.z + cos * back - sin * side;
+        if (Math.abs(x) > PLAY_BOUND || Math.abs(z) > PLAY_BOUND) continue;
+        // Probe the actual floor, including upstairs rooms and surviving bridge decks.
+        const floor = this.map.raycast(x, ms.y + 0.55, z, 0, -1, 0, 1.5);
+        const y = ms.y + 0.55 - floor.t;
+        if (!floor.kind || y < -0.3 || this.map.queryBoxes(x - 0.36, y + 0.04, z - 0.36, x + 0.36, y + PLAYER.height, z + 0.36, []).length) continue;
+        this.deployAt(p, x, y, z, ms.yaw);
+        return;
       }
-      s.x = x; s.z = z; s.y = Math.max(this.map.heightAt(x, z), ms.y - 0.5);
-      s.yaw = ms.yaw; s.pitch = 0; s.alive = 1; s.onGround = 1;
-      p.health = PLAYER.maxHealth; p.lastDamageTick = -9999; p.inputs.length = 0; p.safeFall = false;
-      if (p.bot) p.bot.onSpawn();
-      return;
     }
     const pts = this.spawnPoints(p.team);
     const pt = pts.find((q) => q.id === choice) || pts[0];
-    const s = p.s;
-    resetLoadout(s);
     let x = pt.x, z = pt.z;
     for (let i = 0; i < 16; i++) {
       const a = Math.random() * Math.PI * 2, r = (pt.id === 255 ? 3 : 5) + Math.random() * 6;
@@ -986,8 +1115,14 @@ export class Game {
       const y = this.map.heightAt(x, z);
       if (!this.map.queryBoxes(x - 0.5, y + 0.05, z - 0.5, x + 0.5, y + 1.9, z + 0.5, []).length && y > -0.3) break;
     }
-    s.x = x; s.z = z; s.y = this.map.heightAt(x, z);
-    s.yaw = p.team === 0 ? -Math.PI / 2 : Math.PI / 2;
+    this.deployAt(p, x, this.map.heightAt(x, z), z, p.team === 0 ? -Math.PI / 2 : Math.PI / 2);
+  }
+
+  deployAt(p, x, y, z, yaw) {
+    const s = p.s;
+    resetLoadout(s);
+    p.deployment = { x, z, tick: this.tick };
+    s.x = x; s.z = z; s.y = y; s.yaw = yaw;
     s.pitch = 0; s.alive = 1; s.onGround = 1;
     p.health = PLAYER.maxHealth;
     p.lastDamageTick = -9999;
@@ -1046,42 +1181,53 @@ export class Game {
 
   // Admin (tools/commander.js): end the round now - the usual round-end card (winner on tickets, or a draw) - and,
   // with nextSeed, start the next round on that map instead of the rotation's next one.
-  endRound(nextSeed = null) {
-    if (nextSeed !== null) this.nextSeed = nextSeed >>> 0;
+  endRound(level = null) {
+    this.pendingLevel = level === null ? null : levelDefinition(level).key;
     if (this.phase !== 0) { this.phaseTimer = Math.min(this.phaseTimer, ROUND_END_TIME); return; }   // already over: the pick applies
     this.phase = 1;
     this.winner = this.tickets[0] > this.tickets[1] ? 0 : this.tickets[1] > this.tickets[0] ? 1 : 2;   // 2 = draw
     this.phaseTimer = ROUND_END_TIME;
     this.evAll().u8(E.ROUND).u8(1).i8(this.winner);
-    this.log(`[admin] round ended (${this.winner === 2 ? 'draw' : `winner team ${this.winner}`})${nextSeed !== null ? `, next map ${this.nextSeed}` : ''}`);
+    this.log(`[admin] round ended, next map ${this.nextLevel}`);
+  }
+
+  // Admin (tools/commander.js): start this round over on the same map, now - no round-end card. Tickets, flags,
+  // destruction, masts and vehicles all reset and everyone redeploys. The rotation is untouched.
+  restartRound() {
+    this.pendingLevel = this.map.level;
+    this.log('[admin] round restarted');
+    this.resetRound();
   }
 
   resetRound() {
-    const picked = this.nextSeed !== undefined && this.nextSeed !== null;
-    const newMap = picked ? this.nextSeed !== this.seed : this.mapRotation && this.seeds.length > 1;
-    if (picked) {
-      this.seed = this.nextSeed; this.nextSeed = null;
-      const k = this.seeds.indexOf(this.seed); if (k >= 0) this.seedIdx = k;   // the rotation carries on from here
-      if (newMap) this.map = createMap(this.seed); else resetMap(this.map);
-    } else if (newMap) {
-      this.seedIdx = (this.seedIdx + 1) % this.seeds.length;
-      this.seed = this.seeds[this.seedIdx];
-      this.map = createMap(this.seed);
-    } else resetMap(this.map);
+    const next = this.nextLevel;
+    this.lastRound = { level: this.map.level, round: this.round, spawnDeaths: [...this.spawnDeaths.values()] };
+    if (this.spawnDeaths.size) this.log('[playtest] ' + JSON.stringify(this.lastRound));
+    if (next !== this.map.level) this.map = createMap(next);
+    else resetMap(this.map);
+    const index = this.levels.indexOf(next);
+    if (index >= 0) this.levelIndex = index;
+    this.pendingLevel = null;
+    this.round++;
+    this.bleedAcc = 0;
+    this.spawnDeaths.clear();
+    // Events queued since the last snapshot refer to the previous world's box and vehicle IDs.
+    this.ev.reset(); this.evCount = 0;
     this.destroyed.length = 0;
     this.projectiles.length = 0;
-    this.flags.forEach((f) => { f.owner = -1; f.cap = 0; });
+    this.flags = this.map.flags.map(() => ({ owner: -1, cap: 0 }));
     this.tickets = [START_TICKETS, START_TICKETS];
     this.phase = 0; this.winner = -1;
     for (const p of this.players.values()) {
       p.s.veh = -1; p.s.alive = 0; p.health = 0; p.respawnTick = this.tick + TICK_RATE; p.kills = 0; p.deaths = 0; p.score = 0;
-      if (!p.bot) p.spawnChoice = -1;
+      p.spawnChoice = -1; p.deathPos = null; p.callout = null; p.deployment = null; p.lastDamageTick = p.lastFireTick = -9999;
+      p.inputs.length = 0; p.lastInput = { ...NEUTRAL_INPUT }; p.prevButtons = 0; p.hist.fill(0);
+      p.ev.reset(); p.evCount = 0;
     }
     this.vehicles = this.map.vehicleSpawns.map((sp, i) => this.makeVehicle(i, sp));
-    this.evAll().u8(E.RESET);
     this.evAll().u8(E.ROUND).u8(0).i8(-1);
-    if (newMap) for (const p of [...this.players.values(), ...this.spectators]) if (!p.bot && p.conn && p.conn.open !== false) { try { this.sendWelcome(p); } catch { /* socket gone */ } }   // clients reload onto the new map
-    this.log(`[game] new round${newMap ? ` on map ${this.seed}` : ''}`);
+    for (const p of [...this.players.values(), ...this.spectators]) if (p.conn?.open) this.sendWelcome(p);
+    this.log(`[game] new round on ${this.map.name} (${next})`);
   }
 
   // ---------------- network output ----------------
@@ -1089,6 +1235,10 @@ export class Game {
     this.envPhys = this.env.physics();
     const c = this.common.reset();
     c.u16(this.tickets[0]).u16(this.tickets[1]).u8(this.phase).i8(this.winner).u16(Math.ceil(this.phaseTimer * 10));
+    if (this.phase === 1) {   // round over: name the next battlefield (seed, plus the key of an authored level)
+      const next = levelDefinition(this.nextLevel);
+      c.u32(next.seed).str(typeof next.key === 'string' ? next.key : '');
+    }
     writeEnv(c, { ...this.env.state, wet: this.envPhys.wet });
     c.u8(this.flags.length);
     for (const f of this.flags) c.i8(f.owner).i8(f.cap * 127);
@@ -1101,7 +1251,8 @@ export class Game {
       c.pos(s.x).pos(s.y).pos(s.z);
       c.u16(((wrapAngle(s.yaw) + Math.PI) / (Math.PI * 2)) * 65535).i16(s.pitch * 20000);
       c.u8(Math.ceil(Math.max(0, p.health))).u8(s.weapon);
-      c.u8(s.veh < 0 ? 255 : s.veh).u8(s.seat).u8(s.prone);
+      const safe = this.safeSquadMate(p);
+      c.u8(s.veh < 0 ? 255 : s.veh).u8(s.seat).u8(s.prone | (safe << 1));
     }
     const vis = this.vehicles.filter((v) => !v.hidden);
     c.u8(vis.length);
@@ -1153,7 +1304,7 @@ export class Game {
     const w = new Writer(64 * this.players.size + 8);
     w.u8(S.ROSTER).u8(this.players.size);
     for (const p of this.players.values()) {
-      w.u8(p.id).u8(p.team).str(p.name).u16(p.kills).u16(p.deaths).i16(p.score).u16(p.bot ? 0 : p.ping).u8(p.bot ? 1 : 0).u8(p.cls);
+      w.u8(p.id).u8(p.team).str(p.name).u16(p.kills).u16(p.deaths).i16(p.score).u16(p.bot ? 0 : p.ping).u8(p.bot ? 1 : 0).u8(p.cls).u8(p.squad);
     }
     target.conn.send(w.bytes());
   }
@@ -1161,7 +1312,7 @@ export class Game {
   info() {
     const e = this.env.state;
     return {
-      seed: this.seed, players: this.players.size, humans: this.humans(), tick: this.tick, tickets: this.tickets,
+      seed: this.seed, level: this.map.level, mapName: this.map.name, round: this.round, players: this.players.size, humans: this.humans(), tick: this.tick, tickets: this.tickets,
       flags: this.flags.map((f) => f.owner), uptime: Math.round(process.uptime()), version: PROTOCOL_VERSION,
       time: Math.round(e.time * 10) / 10, rain: Math.round(e.rain * 100) / 100, cloud: Math.round(e.cloud * 100) / 100, wind: Math.round(e.windSpeed * 10) / 10,
       vehicles: this.vehicles.filter((v) => v.alive).length,

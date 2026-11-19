@@ -10,6 +10,7 @@ import { acceptUpgrade } from './ws.js';
 import { Game } from './game.js';
 import { WEATHER_MODES } from './environment.js';
 import { TICK_RATE } from '../shared/constants.js';
+import { AUTHORED_LEVELS, levelDefinition, parseLevelKey } from '../shared/levels.js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const env = process.env;
@@ -25,6 +26,8 @@ const log = (...a) => console.log(new Date().toISOString(), ...a);
 const game = new Game({
   seed: Number(env.SEED || 1337),
   seeds: env.SEEDS ? env.SEEDS.split(',').map(Number).filter(Number.isFinite) : null,
+  level: env.LEVEL || undefined,
+  levels: env.LEVELS?.split(',').map((s) => s.trim()).filter(Boolean),
   mapRotation: env.MAP_ROTATION !== '0',
   maxPlayers: Number(env.MAX_PLAYERS || 32),
   bots: Number(env.BOTS ?? 16),
@@ -128,11 +131,16 @@ function adminCommand(c) {
     log(`[admin] weather -> ${c.mode}`);
     return { ok: true, msg: c.mode === 'dynamic' ? 'weather back to dynamic fronts' : `${c.mode} rolling in over ~30 s` };
   }
-  if (c.cmd === 'map') {   // end the round now (usual round-end card), then the next round is on this seed
-    const seed = c.seed === 'next' ? null : Number(c.seed);
-    if (seed !== null && (!Number.isInteger(seed) || seed < 1 || seed > 0xffffffff)) return { ok: false, error: 'map: a seed number (1-4294967295) or "next"' };
-    game.endRound(seed);
-    return { ok: true, msg: `round ended; next: ${seed === null ? 'the rotation' : seed} in ${Math.ceil(game.phaseTimer)} s` };
+  if (c.cmd === 'map') {
+    const choice = c.level ?? c.seed;
+    const key = parseLevelKey(choice);
+    if (choice !== 'next' && key === null) return { ok: false, error: 'Choose a seed, a listed hand-crafted level, or next' };
+    game.endRound(key);
+    return { ok: true, msg: `Next battlefield · ${levelDefinition(game.nextLevel).name} in ${Math.ceil(game.phaseTimer)} s` };
+  }
+  if (c.cmd === 'reset') {
+    game.restartRound();
+    return { ok: true, msg: `Round restarted on ${game.map.name}` };
   }
   if (c.cmd === 'kick') {
     const name = game.kick(Number(c.id), c.reason ? String(c.reason).slice(0, 80) : undefined);
@@ -153,7 +161,9 @@ const server = http.createServer((req, res) => {
     const m = process.memoryUsage();
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
     return res.end(JSON.stringify({ ...game.info(), ...liveStats, sockets: [...perIp.values()].reduce((a2, b) => a2 + b, 0), viewers: game.spectators.size,
-      rssMB: Math.round(m.rss / 1048576), heapMB: Math.round(m.heapUsed / 1048576), seeds: game.seeds, nextSeed: game.nextSeed ?? (game.mapRotation && game.seeds.length > 1 ? game.seeds[(game.seedIdx + 1) % game.seeds.length] : game.seed), protocol: game.info().version, env: game.env.admin(), lan: HOST === '127.0.0.1' || HOST === 'localhost' ? [] : lanAddresses() }));
+      rssMB: Math.round(m.rss / 1048576), heapMB: Math.round(m.heapUsed / 1048576), seeds: game.seeds, nextSeed: levelDefinition(game.nextLevel).seed,
+      levels: game.levels, nextLevel: game.nextLevel, authoredLevels: AUTHORED_LEVELS.map(({ key, name }) => ({ key, name })),
+      spawnDeaths: [...game.spawnDeaths.values()], lastRound: game.lastRound ?? null, protocol: game.info().version, env: game.env.admin(), lan: HOST === '127.0.0.1' || HOST === 'localhost' ? [] : lanAddresses() }));
   }
   // admin commands from tools/commander.js. Loopback only, and never from a browser: a page can't send the custom
   // header without a CORS preflight (which gets no answer), and browsers always add Origin to a POST.

@@ -1,7 +1,7 @@
 // Shared player simulation (movement + weapon state machine).
 // The server runs this authoritatively; the client runs the exact same code for prediction
 // and replays un-acknowledged inputs after each snapshot (reconciliation).
-import { PLAYER, BTN, WEAPONS, GRENADE, SWITCH_TIME, AMMO_CRATE } from './constants.js';
+import { PLAYER, BTN, WEAPONS, GRENADE, SWITCH_TIME, AMMO_CRATE, RIFLE_HANDLING } from './constants.js';
 import { PLAY_BOUND, WATER_LEVEL, boxTop } from './map.js';
 import { clamp, mulberry32, dirFromAngles } from './math.js';
 
@@ -10,7 +10,7 @@ export function createPlayerState() {
     x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, yaw: 0, pitch: 0,
     onGround: 0, crouch: 0, prone: 0, ads: 0, sprint: 0,
     weapon: 0, mag: [WEAPONS[0].mag, WEAPONS[1].mag], reserve: [WEAPONS[0].reserve, WEAPONS[1].reserve],
-    cooldown: 0, reload: 0, switchT: 0, bloom: 0, grenades: GRENADE.count, nadeCd: 0,
+    raise: 0, cooldown: 0, reload: 0, switchT: 0, bloom: 0, grenades: GRENADE.count, nadeCd: 0,
     trigHeld: 0, gHeld: 0, alive: 0, veh: -1, seat: 0,
   };
 }
@@ -18,12 +18,12 @@ export function createPlayerState() {
 export function resetLoadout(s) {
   s.weapon = 0; s.mag[0] = WEAPONS[0].mag; s.mag[1] = WEAPONS[1].mag;
   s.reserve[0] = WEAPONS[0].reserve; s.reserve[1] = WEAPONS[1].reserve;
-  s.cooldown = 0; s.reload = 0; s.switchT = 0; s.bloom = 0; s.grenades = GRENADE.count; s.nadeCd = 0;
+  s.raise = s.sprint = s.trigHeld = s.gHeld = 0; s.cooldown = 0; s.reload = 0; s.switchT = 0; s.bloom = 0; s.grenades = GRENADE.count; s.nadeCd = 0;
   s.vx = s.vy = s.vz = 0; s.crouch = 0; s.prone = 0; s.ads = 0; s.veh = -1; s.seat = 0;
 }
 
 const FIELDS = ['x', 'y', 'z', 'vx', 'vy', 'vz', 'yaw', 'pitch', 'onGround', 'crouch', 'prone', 'ads', 'sprint', 'weapon', 'cooldown',
-  'reload', 'switchT', 'bloom', 'grenades', 'nadeCd', 'trigHeld', 'gHeld', 'alive', 'veh', 'seat'];
+  'reload', 'raise', 'switchT', 'bloom', 'grenades', 'nadeCd', 'trigHeld', 'gHeld', 'alive', 'veh', 'seat'];
 export function copyPlayerState(dst, src) {
   for (const f of FIELDS) dst[f] = src[f];
   dst.mag[0] = src.mag[0]; dst.mag[1] = src.mag[1];
@@ -93,7 +93,10 @@ export function stepPlayer(s, inp, map, dt) {
   }
   const mx = clamp(inp.mx, -1, 1), mz = clamp(inp.mz, -1, 1);
   s.ads = (b & BTN.ADS) && !s.switchT && WEAPONS[s.weapon].kind !== 'melee' ? 1 : 0;
+  const wasSprinting = s.sprint;
   s.sprint = (b & BTN.SPRINT) && mz > 0.3 && !s.crouch && !s.prone && !s.ads && !(b & BTN.FIRE) && s.reload <= 0 ? 1 : 0;
+
+  s.raise = wasSprinting && !s.sprint && s.weapon === 0 ? RIFLE_HANDLING.raise : Math.max(0, s.raise - dt);
 
   // --- horizontal movement ---
   let speed = s.prone ? PLAYER.proneSpeed : s.crouch ? PLAYER.crouchSpeed : s.ads ? PLAYER.adsSpeed : s.sprint ? PLAYER.sprint : PLAYER.walk;
@@ -160,18 +163,20 @@ export function stepPlayer(s, inp, map, dt) {
   if (s.cooldown > 0) s.cooldown -= dt;
   s.bloom = Math.max(0, s.bloom - W.bloomDecay * dt);
   if (inp.weapon !== s.weapon && inp.weapon >= 0 && inp.weapon < WEAPONS.length && s.switchT <= 0) {
-    s.weapon = inp.weapon; s.switchT = SWITCH_TIME; s.reload = 0;
+    s.weapon = inp.weapon; s.raise = 0; s.switchT = SWITCH_TIME; s.reload = 0;
   }
   if (s.switchT > 0) { s.switchT -= dt; if (s.switchT < 0) s.switchT = 0; }
   const Wc = WEAPONS[s.weapon];
   const wi = s.weapon;
   if (s.reload > 0) {
-    s.reload -= dt;
-    if (s.reload <= 0) {
-      s.reload = 0;
+    const before = s.reload, seatAt = wi === 0 ? Wc.reload * (1 - RIFLE_HANDLING.seated) : 0;
+    s.reload = Math.max(0, before - dt);
+    if (before > seatAt && s.reload <= seatAt) {
       const take = Math.min(Wc.mag - s.mag[wi], s.reserve[wi]);
-      s.mag[wi] += take; s.reserve[wi] -= take; ev.reloaded = true;
+      s.mag[wi] += take; s.reserve[wi] -= take;
+      ev.magSeated = wi === 0;
     }
+    ev.reloaded = s.reload === 0;
   }
   // ammo crates: reloading beside one tops up reserves and grenades first (so an empty soldier can reload at once)
   if ((b & BTN.RELOAD) && map.ammo) for (const a of map.ammo) {
@@ -181,13 +186,13 @@ export function stepPlayer(s, inp, map, dt) {
       break;
     }
   }
-  if ((b & BTN.RELOAD) && s.reload <= 0 && s.switchT <= 0 && s.mag[wi] < Wc.mag && s.reserve[wi] > 0) s.reload = Wc.reload;
+  if ((b & BTN.RELOAD) && s.reload <= 0 && s.switchT <= 0 && s.mag[wi] < Wc.mag && s.reserve[wi] > 0) { s.reload = Wc.reload; ev.reloadStarted = true; }
 
   const fire = (b & BTN.FIRE) !== 0;
   if (Wc.kind === 'melee') {
     // knife: one stab per click, no ammo
     if (fire && !s.trigHeld && s.switchT <= 0 && s.cooldown <= 0) { s.cooldown = Wc.interval; ev.fired = wi; ev.spread = 0; }
-  } else if (fire && s.switchT <= 0 && s.reload <= 0 && s.cooldown <= 0) {
+  } else if (fire && s.switchT <= 0 && s.raise <= 0 && s.reload <= 0 && s.cooldown <= 0) {
     if (s.mag[wi] > 0) {
       if (Wc.auto || !s.trigHeld) {
         s.mag[wi]--;
@@ -200,7 +205,7 @@ export function stepPlayer(s, inp, map, dt) {
         s.bloom = Math.min(Wc.bloomMax, s.bloom + Wc.bloom);
         ev.fired = wi;
       }
-    } else if (s.reserve[wi] > 0 && !s.trigHeld) s.reload = Wc.reload;
+    } else if (s.reserve[wi] > 0 && !s.trigHeld) { s.reload = Wc.reload; ev.reloadStarted = true; }
   }
   if (s.cooldown < 0 && !fire) s.cooldown = 0;
   s.trigHeld = fire ? 1 : 0;

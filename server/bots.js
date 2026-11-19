@@ -1,10 +1,11 @@
 // Server-side AI soldiers. Bots produce the exact same input structures as human clients,
 // so they go through the same authoritative simulation path (infantry and vehicles).
-import { BTN, TICK_RATE, FLAG, WEAPONS } from '../shared/constants.js';
+import { BTN, TICK_RATE, FLAG, WEAPONS, CALLOUT } from '../shared/constants.js';
 import { KIND } from '../shared/map.js';
 import { eyeHeight } from '../shared/sim.js';
 import { VT, VDEF, seatWorld } from '../shared/vehicles.js';
 import { wrapAngle, clamp } from '../shared/math.js';
+import { routeToFlag } from './routes.js';
 
 export class BotBrain {
   constructor(game, player) {
@@ -34,7 +35,8 @@ export class BotBrain {
 
   onSpawn() {
     this.yaw = this.p.s.yaw; this.pitch = 0; this.target = null; this.targetVeh = null; this.nextGoalTick = 0; this.weapon = 0;
-    this.wantVeh = null;
+    this.wantVeh = null; this.route = null; this.goal = null;
+    this.cover = null; this.suppressedUntil = 0; this.detourUntil = 0; this.reverseUntil = 0;
     // grab a free ground vehicle at the depot
     if (Math.random() < 0.55) {
       const g = this.g, s = this.p.s;
@@ -62,16 +64,36 @@ export class BotBrain {
       if (score > bestScore) { bestScore = score; best = i; }
     });
     this.goalFlag = best;
+    const order = [...g.players.values()].find((mate) => mate.team === p.team && mate.squad === p.squad &&
+      mate.callout?.kind === CALLOUT.OBJECTIVE && mate.callout.expires > g.tick);
+    if (order) this.goalFlag = order.callout.target;
     // low on ammo: detour to the nearest ammo crate first
     if (p.s.reserve[0] < WEAPONS[0].mag * 2 && g.map.ammo.length) {
       let crate = null, cd = Infinity;
       for (const a of g.map.ammo) { const d = Math.hypot(a.x - p.s.x, a.z - p.s.z); if (d < cd) { cd = d; crate = a; } }
-      if (crate && cd < 120) { this.goal = [crate.x + 1.2, crate.z + 1.2]; this.nextGoalTick = g.tick + TICK_RATE * 12; return; }
+      if (crate && cd < 120) { this.goalFlag = -1; this.goal = [crate.x + 1.2, crate.z + 1.2]; this.nextGoalTick = g.tick + TICK_RATE * 12; return; }
     }
-    const f = flags[best];
+    const f = flags[this.goalFlag];
     const a = Math.random() * Math.PI * 2, r = 2.5 + Math.random() * (FLAG.radius - 6.5);   // not into the (solid) flagpole base
     this.goal = [f.x + Math.cos(a) * r, f.z + Math.sin(a) * r];
     this.nextGoalTick = g.tick + TICK_RATE * (6 + Math.random() * 6);
+  }
+
+  waypoint(x, z, driving) {
+    const map = this.g.map, flag = map.flags[this.goalFlag];
+    if (!flag || Math.hypot(x - flag.x, z - flag.z) < FLAG.radius) return this.goal;
+    let route = this.route;
+    if (!route || route.map !== map || route.version !== map.routeVersion || route.flag !== flag || route.driving !== driving) {
+      const points = routeToFlag(map, x, z, flag, driving);
+      this.route = route = { map, flag, driving, version: map.routeVersion, points, at: 0 };
+    }
+    if (!route.points) return this.goal;   // no road left (bridge down): head straight across, as before roads
+    while (route.at < route.points.length) {
+      const point = route.points[route.at];
+      if (Math.hypot(x - point[0], z - point[1]) > (driving ? 6 : 3)) return point;
+      route.at++;
+    }
+    return this.goal;
   }
 
   chooseSpawn() {
@@ -258,13 +280,13 @@ export class BotBrain {
       if (s.weapon !== this.weapon) buttons &= ~BTN.FIRE;
     } else {
       this.weapon = 0;
-      const [gx, gz] = this.goal;
+      const [gx, gz] = this.waypoint(s.x, s.z, false);
       const dx = gx - s.x, dz = gz - s.z, dist = Math.hypot(dx, dz);
       let wantYaw = Math.atan2(-dx, -dz);
       if (g.tick < this.detourUntil) wantYaw = this.detourYaw;
       this.yaw += clamp(wrapAngle(wantYaw - this.yaw), -turnRate, turnRate);
       this.pitch += clamp(-this.pitch, -turnRate, turnRate);
-      if (dist > 2.5) { mz = 1; if (dist > 18) buttons |= BTN.SPRINT; }
+      if (dist > 2.5) { mz = 1; if (Math.hypot(this.goal[0] - s.x, this.goal[1] - s.z) > 18) buttons |= BTN.SPRINT; }
       else if (Math.random() < 0.01) this.pickGoal();
       if (s.mag[0] < WEAPONS[0].mag * 0.4 && s.reserve[0] > 0) buttons |= BTN.RELOAD;
       if (g.tick > this.stuckCheck) {
@@ -308,14 +330,14 @@ export class BotBrain {
     }
     if (s.seat !== 0) return this.push(buttons, 0, 0);
     // drive toward the objective, park on it
-    const [gx, gz] = this.goal;
+    const [gx, gz] = this.waypoint(v.x, v.z, true);
     const dx = gx - v.x, dz = gz - v.z, dist = Math.hypot(dx, dz);
     const diff = wrapAngle(Math.atan2(-dx, -dz) - v.yaw);
     if (g.tick < this.reverseUntil) { mz = -1; mx = this.strafe; }
-    else if (dist > 9) {
+    else if (dist > 3) {
       mx = -clamp(diff * 2.2, -1, 1);
       mz = Math.abs(diff) < 1.1 ? 1 : 0.3;
-      if (t && v.type === VT.TANK && dist < 60) mz *= 0.4;
+      if (t && v.type === VT.TANK && Math.hypot(this.goal[0] - v.x, this.goal[1] - v.z) < 60) mz *= 0.4;
     }
     if (g.tick > this.stuckCheck) {
       const moved = Math.hypot(v.x - this.lastPos[0], v.z - this.lastPos[1]);

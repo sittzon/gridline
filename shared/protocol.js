@@ -1,9 +1,9 @@
 // Compact binary protocol. Every message starts with a u8 type.
-export const C = { HELLO: 1, INPUT: 2, PING: 3, SPAWN: 4, CHAT: 6, TEAM: 7, BOTSKILL: 8 };
-export const S = { WELCOME: 1, SNAPSHOT: 2, EVENTS: 3, PONG: 4, ROSTER: 5, KICK: 6 };
+export const C = { HELLO: 1, INPUT: 2, PING: 3, SPAWN: 4, CHAT: 6, TEAM: 7, BOTSKILL: 8, SQUAD: 9, CALLOUT: 10 };
+export const S = { WELCOME: 1, SNAPSHOT: 2, EVENTS: 3, PONG: 4, ROSTER: 5, KICK: 6, CALLOUT: 7 };
 export const E = {
   SHOT: 1, KILL: 2, HIT: 3, DAMAGE: 4, EXPLODE: 5, DESTROY: 6, FLAG: 7, ROUND: 8, CHAT: 10, THROW: 12, RESET: 13,
-  VFIRE: 14, VDESTROY: 15, LIGHTNING: 16, VHIT: 17, BOTSKILL: 18, REVIVE: 19, // DESTROY ids: bit 15 = fell (lost support)
+  VFIRE: 14, VDESTROY: 15, LIGHTNING: 16, VHIT: 17, BOTSKILL: 18, REVIVE: 19, TOPPLE: 20, // DESTROY ids: bit 15 = fell (lost support)
 };
 export const HIT = { NONE: 0, TERRAIN: 1, BOX: 2, PLAYER: 3, WATER: 4 };
 export const POS_Q = 64; // position quantization (1/64 m)
@@ -80,7 +80,7 @@ export function writeSelf(w, s, health, respawn) {
   w.f32(s.x).f32(s.y).f32(s.z).f32(s.vx).f32(s.vy).f32(s.vz);
   w.u8(s.onGround | (s.crouch << 1) | (s.ads << 2) | (s.sprint << 3) | (s.trigHeld << 4) | (s.gHeld << 5) | (s.prone << 6));
   w.u8(s.weapon).u8(s.mag[0]).u8(s.mag[1]).u16(s.reserve[0]).u16(s.reserve[1]);
-  w.f32(s.cooldown).f32(s.reload).f32(s.switchT).f32(s.bloom).u8(s.grenades).f32(s.nadeCd);
+  w.f32(s.cooldown).f32(s.reload).f32(s.raise).f32(s.switchT).f32(s.bloom).u8(s.grenades).f32(s.nadeCd);
   w.u8(Math.max(0, Math.ceil(health))).u8(Math.ceil(Math.max(0, respawn) * 10));
   w.u8(s.veh < 0 ? 255 : s.veh).u8(s.seat);
 }
@@ -90,7 +90,7 @@ export function readSelf(r, s) {
   const f = r.u8();
   s.onGround = f & 1; s.crouch = (f >> 1) & 1; s.ads = (f >> 2) & 1; s.sprint = (f >> 3) & 1; s.trigHeld = (f >> 4) & 1; s.gHeld = (f >> 5) & 1; s.prone = (f >> 6) & 1;
   s.weapon = r.u8(); s.mag[0] = r.u8(); s.mag[1] = r.u8(); s.reserve[0] = r.u16(); s.reserve[1] = r.u16();
-  s.cooldown = r.f32(); s.reload = r.f32(); s.switchT = r.f32(); s.bloom = r.f32(); s.grenades = r.u8(); s.nadeCd = r.f32();
+  s.cooldown = r.f32(); s.reload = r.f32(); s.raise = r.f32(); s.switchT = r.f32(); s.bloom = r.f32(); s.grenades = r.u8(); s.nadeCd = r.f32();
   const health = r.u8(), respawn = r.u8() / 10;
   const veh = r.u8(); s.veh = veh === 255 ? -1 : veh; s.seat = r.u8();
   return { health, respawn };
@@ -107,3 +107,20 @@ export function readEnv(r, env) {
   return env;
 }
 export const quantWet = (w) => Math.round(w * 255) / 255;
+
+export function readWelcome(r) {
+  const id = r.u8(), token = r.str(), seed = r.u32(), level = r.str() || seed;
+  const round = r.u32(), tick = r.u32(), team = r.u8();
+  r.u8(); // tick rate
+  const lastSeq = r.u32(), env = readEnv(r, {});
+  const craters = Array.from({ length: r.u16() }, () => [r.pos(), r.pos(), r.u8() / 20, r.u8() / 100]);
+  const destroyed = Array.from({ length: r.u16() }, () => r.u16());
+  const towers = Array.from({ length: r.u8() }, () => ({ dir: r.i8(), landed: r.u8() === 1 }));
+  const botSkill = r.u8() / 100, botSkillLocked = r.u8() === 1;
+  return { id, token, seed, level, round, tick, team, lastSeq, env, craters, destroyed, towers, botSkill, botSkillLocked };
+}
+
+export function readRosterEntry(r) {
+  return { id: r.u8(), team: r.u8(), name: r.str(), kills: r.u16(), deaths: r.u16(), score: r.i16(),
+    ping: r.u16(), bot: r.u8(), cls: r.u8(), squad: r.u8() };
+}

@@ -1,5 +1,5 @@
 // Game-wide constants shared by client and server.
-export const PROTOCOL_VERSION = 24; // 24: ammo crates resupply only on the reload button (shared physics: a stale side would mispredict)
+export const PROTOCOL_VERSION = 28; // 28: fallen masts break into sections (new colliders), signposts only at crossings
 export const TICK_RATE = 60;
 export const DT = 1 / TICK_RATE;
 export const SNAPSHOT_EVERY = 3; // ticks between snapshots -> 20 Hz
@@ -48,7 +48,18 @@ export const CLASS = { RIFLEMAN: 0, MEDIC: 1, ENGINEER: 2 };
 export const CLASS_NAMES = ['RIFLEMAN', 'MEDIC', 'ENGINEER'];
 export const ABILITY = { radius: 6, heal: 6, selfHeal: 2, repair: 0.03, reviveWindow: 10, reviveRange: 2.6, reviveHealth: 45, ammoEvery: 1.5, squadSafe: 4 };
 export const SQUAD_SPAWN = 100;
+export const SQUAD_SIZE = 4;
+export const SQUAD_NAMES = ['Able', 'Baker', 'Charlie', 'Dog', 'Echo', 'Fox', 'George', 'How'];
+export const CALLOUT = { OBJECTIVE: 0, DANGER: 1, REVIVE: 2, REPAIR: 3 };
+export const CALLOUT_LABELS = ['Objective', 'Danger', 'Revive', 'Repair'];
 
+export const RIFLE_HANDLING = { raise: 0.16, magOut: 0.25, magIn: 0.51, seated: 0.72 };
+// Progress runs from the release to the end of recovery. A seated magazine has zero displacement.
+export function rifleMagazineDrop(progress) {
+  const { magOut, magIn, seated } = RIFLE_HANDLING;
+  return Math.max(0, Math.min(1, progress / magOut, (seated - progress) / (seated - magIn)));
+}
+export const SURFACE = { SOFT: 0, WOOD: 1, STONE: 2, METAL: 3, GLASS: 4 };
 export const WEAPONS = [
   {
     name: 'AR-7 Rifle', kind: 'hitscan', interval: 60 / 650, mag: 30, reserve: 180, reload: 2.1,

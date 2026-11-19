@@ -198,7 +198,7 @@ const tmp = [];
 const NEUTRAL = { buttons: 0, mx: 0, mz: 0, yaw: 0, pitch: 0 };
 
 function crushable(D, b) {
-  if (b.kind === KIND.BRIDGE) return false;   // decks are driven on, piers and railings hold: only explosives take a bridge down
+  if (b.kind === KIND.BRIDGE || b.rocketOnly) return false;   // mast fundaments: explosives only. Decks are driven on, piers and railings hold: only explosives take a bridge down
   if (b.barrel || b.hay) return true;   // oil barrels and hay bales: anything on wheels or tracks knocks them loose
   if (D.crush >= 2) return b.destructible || b.kind === KIND.TRUNK;
   if (D.crush >= 1) return b.kind === KIND.CRATE || (b.kind === KIND.SANDBAG && b.destructible && b.max[1] - b.min[1] < 1.2);   // a jeep bursts through low bag walls

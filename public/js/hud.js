@@ -1,10 +1,12 @@
 // HUD: DOM widgets + 2D canvas overlays (flag markers, name tags, damage arcs, minimap, deploy map).
 import { MAP_SIZE, MAP_RES, WATER_LEVEL } from '/shared/map.js';
-import { FLAG, WEAPONS, TEAM_NAMES, KW_NAMES, SQUAD_SPAWN } from '/shared/constants.js';
+import { FLAG, WEAPONS, TEAM_NAMES, KW_NAMES, SQUAD_SPAWN, SQUAD_SIZE, SQUAD_NAMES, CALLOUT, CALLOUT_LABELS } from '/shared/constants.js';
 import { VDEF } from '/shared/vehicles.js';
 
 const $ = (s) => document.querySelector(s);
 export const TEAM_CSS = ['#4aa3ff', '#ff7a2e'];
+const SQUAD_COLOR = '#b6db85';
+const markColor = (kind) => kind === CALLOUT.DANGER ? '#ff9271' : SQUAD_COLOR;
 const NEUTRAL = '#d8d8d8';
 const ownerCss = (o) => (o < 0 ? NEUTRAL : TEAM_CSS[o]);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -84,11 +86,25 @@ export class Hud {
   }
 
   initFlags(map) {
-    this.el.flagrow.innerHTML = '';
-    this.flagEls = map.flags.map((f) => {
-      const d = document.createElement('div'); d.className = 'flag'; d.textContent = f.name;
+    this.el.flagrow.innerHTML = ''; this.flagPrev = [];
+    this.flagEls = map.flags.map((f, i) => {
+      delete this.cache['f' + i];
+      const d = document.createElement('div'); d.className = 'flag'; d.textContent = f.name; d.title = f.title || f.name;
       this.el.flagrow.appendChild(d); return d;
     });
+  }
+
+  updateSquads(g) {
+    const counts = SQUAD_NAMES.map(() => 0);
+    for (const p of g.roster.values()) if (p.team === g.team) counts[p.squad]++;
+    const options = SQUAD_NAMES.map((name, id) => [name, id]).filter(([, id]) => id === g.squad || counts[id] < SQUAD_SIZE);
+    const key = [g.team, g.squad, ...counts].join(',');
+    const select = $('#squadPick');
+    if (this.cache.squads !== key) {
+      this.cache.squads = key;
+      select.replaceChildren(...options.map(([name, id]) => new Option(name + ' · ' + counts[id] + '/' + SQUAD_SIZE, id)));
+    }
+    select.value = String(g.squad);
   }
 
   show(on) { this.el.hud.hidden = !on; }
@@ -114,7 +130,7 @@ export class Hud {
       const prev = this.flagPrev[i] ?? f.cap, hot = Math.abs(f.cap - prev) > 1e-4 && Math.abs(f.cap) < 1;
       this.flagPrev[i] = f.cap;
       if (hot !== el._hot) { el._hot = hot; el.classList.toggle('hot', hot); }
-      const here = !!g.capture && g.capture.name === el.textContent;
+      const here = !!g.capture && g.capture.id === el.textContent;
       if (here !== el._here) { el._here = here; el.classList.toggle('here', here); }
     });
     // health & ammo: full-strength while something changes (or is low), faded back otherwise
@@ -187,7 +203,7 @@ export class Hud {
     // net info
     this.set('net', e.net, g.netText);
   }
-  vehicleHit(dmg) { this.vhitT = 0.4; this.notice(`-${dmg}`, '#f2c14e', 0.5); }
+  vehicleHit(dmg) { this.vhitT = 0.4; this.notice(dmg <= 1 ? 'ARMOR GLANCE' : 'HULL −' + dmg, '#f2c14e', 0.7); }
 
   hitmarker(head, kill) {
     this.hitT = kill ? 0.45 : 0.22;
@@ -274,6 +290,13 @@ export class Hud {
       ctx.fillText(`${Math.round(dist)}m`, pt.x, pt.y + r + 10);
     });
     ctx.globalAlpha = 1;
+    for (const mark of g.marks.values()) {
+      if (!renderer.project(mark.x, mark.y + 2.5, mark.z, pt)) continue;
+      ctx.font = 'bold 12px system-ui'; ctx.lineWidth = 3; ctx.strokeStyle = '#19201b'; ctx.fillStyle = markColor(mark.kind);
+      const label = (mark.kind === CALLOUT.DANGER ? '!' : '◇') + ' ' + CALLOUT_LABELS[mark.kind] +
+        (mark.kind === CALLOUT.OBJECTIVE ? ' ' + g.map.flags[mark.target].name : '');
+      ctx.strokeText(label, pt.x, pt.y); ctx.fillText(label, pt.x, pt.y);
+    }
     // teammate tags & spotted enemies
     for (const p of g.others) {
       if (!p.alive || p.veh >= 0) continue;
@@ -281,7 +304,7 @@ export class Hud {
       if (p.team === g.team) {
         if (dist > 70 || !renderer.project(p.x, p.y + 2.15, p.z, pt)) continue;
         ctx.globalAlpha = Math.max(0.25, 1 - dist / 70);
-        ctx.fillStyle = TEAM_CSS[g.team]; ctx.font = '600 11px system-ui, sans-serif';
+        ctx.fillStyle = p.squad === g.squad ? SQUAD_COLOR : TEAM_CSS[g.team]; ctx.font = '600 11px system-ui, sans-serif';
         ctx.fillText(p.name, pt.x, pt.y - 9);
         ctx.beginPath(); ctx.moveTo(pt.x - 5, pt.y - 2); ctx.lineTo(pt.x + 5, pt.y - 2); ctx.lineTo(pt.x, pt.y + 4); ctx.fill();
       } else if (p.spotted > 0 && dist < 150) {
@@ -307,7 +330,13 @@ export class Hud {
     }
     ctx.globalAlpha = 1;
     if (g.aimMarker && renderer.project(g.aimMarker[0], g.aimMarker[1], g.aimMarker[2], pt)) {
-      ctx.strokeStyle = '#f2c14e'; ctx.lineWidth = 2;
+      const cannon = g.predVeh?.type === 0 && g.pred.seat === 0;
+      const loading = cannon && g.predVeh.w[0].cd > 0.05;
+      ctx.strokeStyle = loading ? '#f2c14e' : cannon ? SQUAD_COLOR : '#f2c14e'; ctx.lineWidth = 2;
+      if (loading) {
+        ctx.font = 'bold 11px system-ui'; ctx.fillStyle = ctx.strokeStyle;
+        ctx.fillText(g.predVeh.w[0].cd.toFixed(1) + ' s', pt.x, pt.y + 21);
+      }
       ctx.beginPath(); ctx.arc(pt.x, pt.y, 9, 0, 7); ctx.moveTo(pt.x - 15, pt.y); ctx.lineTo(pt.x - 9, pt.y); ctx.moveTo(pt.x + 9, pt.y); ctx.lineTo(pt.x + 15, pt.y); ctx.stroke();
     }
     // grenade warnings
@@ -389,7 +418,7 @@ export class Hud {
     for (const p of g.others) {
       if (!p.alive || p.veh >= 0) continue;
       if (p.team !== g.team && !(p.spotted > 0)) continue;
-      ctx.fillStyle = p.team === g.team ? TEAM_CSS[g.team] : '#ff3b30';
+      ctx.fillStyle = p.team !== g.team ? '#ff3b30' : p.squad === g.squad ? SQUAD_COLOR : TEAM_CSS[g.team];
       ctx.beginPath(); ctx.arc(p.x, p.z, 2.6 / scale * 2, 0, 7); ctx.fill();
     }
     ctx.restore();
@@ -405,6 +434,12 @@ export class Hud {
       ctx.fillStyle = ownerCss(g.flags[i].owner);
       ctx.fillText(f.name, S / 2 + rx * k, S / 2 + ry * k);
     });
+    for (const mark of g.marks.values()) {
+      const dx = mark.x - g.pos[0], dz = mark.z - g.pos[2], c = Math.cos(g.yaw), s = Math.sin(g.yaw);
+      const k = Math.min(scale, (S / 2 - 9) / (Math.hypot(dx, dz) || 1));
+      ctx.fillStyle = markColor(mark.kind); ctx.font = 'bold 14px system-ui';
+      ctx.fillText(['◇', '!', '+', '⚒'][mark.kind], S / 2 + (dx * c - dz * s) * k, S / 2 + (dx * s + dz * c) * k);
+    }
     // self arrow
     ctx.fillStyle = '#fff';
     ctx.beginPath(); ctx.moveTo(S / 2, S / 2 - 7); ctx.lineTo(S / 2 + 5, S / 2 + 5); ctx.lineTo(S / 2, S / 2 + 2); ctx.lineTo(S / 2 - 5, S / 2 + 5); ctx.fill();
@@ -462,6 +497,10 @@ export class Hud {
       ctx.beginPath(); ctx.arc(c.x, c.y, rad, 0, 7); ctx.fill(); ctx.stroke();
       ctx.font = '800 16px system-ui'; ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(0,0,0,.7)';
       ctx.strokeText(f.name, c.x, c.y); ctx.fillStyle = '#fff'; ctx.fillText(f.name, c.x, c.y);
+      if (f.title) {
+        ctx.font = '600 11px system-ui'; ctx.lineWidth = 3;
+        ctx.strokeText(f.title, c.x, c.y + rad + 9); ctx.fillText(f.title, c.x, c.y + rad + 9);
+      }
     });
     g.map.hqs.forEach((hq, t) => {
       const c = P(hq.x, hq.y, hq.z); if (!c) return;
@@ -473,7 +512,7 @@ export class Hud {
     for (const p of g.others) {
       if (!p.alive || p.team !== g.team) continue;
       const c = P(p.x, p.y, p.z); if (!c) continue;
-      ctx.fillStyle = TEAM_CSS[g.team]; ctx.strokeStyle = 'rgba(0,0,0,.7)'; ctx.lineWidth = 1.5;
+      ctx.fillStyle = p.squad === g.squad ? SQUAD_COLOR : TEAM_CSS[g.team]; ctx.strokeStyle = 'rgba(0,0,0,.7)'; ctx.lineWidth = 1.5;
       ctx.beginPath(); ctx.arc(c.x, c.y, 3.5, 0, 7); ctx.fill(); ctx.stroke();
     }
     // spawn choices (pulsing ring on the selected one)
@@ -504,7 +543,7 @@ export class Hud {
     el.innerHTML = pts.map((p) => {
       const isHq = p.id === 255, f = !isHq && !p.mate ? g.map.flags[p.id] : null;
       const sym = isHq ? 'HQ' : f ? f.name : '';
-      const label = isHq ? 'Headquarters' : f ? `Flag ${f.name}` : `On ${p.mate}`;
+      const label = isHq ? 'Headquarters' : f ? (f.title || `Flag ${f.name}`) : `On ${p.mate}`;
       return `<button data-id="${p.id}" class="${p.id === this.selectedSpawn ? 'on' : ''}" style="color:${TEAM_CSS[g.team]}"><span class="sym${p.mate ? ' mate' : ''}">${esc(sym)}</span><span style="color:var(--fg)">${esc(label)}</span><span class="ref">${gridRef(p.x, p.z)}</span></button>`;
     }).join('');
     for (const b of el.querySelectorAll('button')) b.onclick = () => { this.selectedSpawn = Number(b.dataset.id); this.cache.spawnList = ''; };
@@ -518,9 +557,8 @@ export class Hud {
   spawnOptions(g) {
     const pts = [{ id: 255, x: g.map.hqs[g.team].x, z: g.map.hqs[g.team].z }];
     g.map.flags.forEach((f, i) => { if (g.flags[i].owner === g.team) pts.push({ id: i, x: f.x, z: f.z }); });
-    // squad spawn: any teammate on foot (the server refuses one who is under fire and drops you at HQ instead)
-    for (const o of g.others || []) {
-      if (!o.alive || o.team !== g.team || o.veh >= 0 || o.id === g.myId) continue;
+    for (const o of g.others || g.remote.values()) {
+      if (!o.spawnSafe || !o.alive || o.team !== g.team || o.squad !== g.squad || o.veh >= 0 || o.id === g.myId) continue;
       pts.push({ id: SQUAD_SPAWN + o.id, x: o.x, y: o.y, z: o.z, mate: o.name || 'squadmate' });
     }
     return pts;
@@ -538,14 +576,14 @@ export class Hud {
     if (!on) return;
     const cols = [0, 1].map((t) => {
       const ps = [...g.roster.values()].filter((p) => p.team === t).sort((a, b) => b.score - a.score);
-      const rows = ps.map((p) => `<tr class="${p.id === g.myId ? 'me' : ''}"><td>${esc(p.name)}${p.bot ? ' <small>BOT</small>' : ''}</td><td>${p.score}</td><td>${p.kills}</td><td>${p.deaths}</td><td>${p.bot ? '—' : p.ping}</td></tr>`).join('');
-      return `<div class="col"><h3 style="color:${TEAM_CSS[t]}">${TEAM_NAMES[t]} <span>${g.tickets[t]}</span></h3><table><tr><th>Name</th><th>Score</th><th>K</th><th>D</th><th>Ping</th></tr>${rows}</table></div>`;
+      const rows = ps.map((p) => `<tr class="${p.id === g.myId ? 'me' : ''}"><td>${esc(p.name)}${p.bot ? ' <small>BOT</small>' : ''}</td><td>${SQUAD_NAMES[p.squad] || '—'}</td><td>${p.score}</td><td>${p.kills}</td><td>${p.deaths}</td><td>${p.bot ? '—' : p.ping}</td></tr>`).join('');
+      return `<div class="col"><h3 style="color:${TEAM_CSS[t]}">${TEAM_NAMES[t]} <span>${g.tickets[t]}</span></h3><table><tr><th>Name</th><th>Squad</th><th>Score</th><th>K</th><th>D</th><th>Ping</th></tr>${rows}</table></div>`;
     });
     this.el.score.innerHTML = cols.join('');
   }
 
   setConn(text) { this.el.conn.hidden = !text; if (text) this.el.conn.textContent = text; }
-  roundEnd(winner, myTeam, timer, roster, mapName) {
+  roundEnd(winner, myTeam, timer, roster, mapName, nextName = '') {
     if (winner < 0) { this.el.round.hidden = true; this.cache.round = ''; return; }
     this.el.round.hidden = false;
     const win = winner === myTeam, draw = winner === 2;   // 2: the round was called with the tickets level
@@ -555,7 +593,7 @@ export class Hud {
     const card = (t, p, v) => `<div><small>${t}</small><b style="color:${p ? TEAM_CSS[p.team] : '#fff'}">${esc(p ? p.name : '—')}</b><span>${v}</span></div>`;
     const html = `<div class="res">${draw ? 'DRAW' : win ? 'VICTORY' : 'DEFEAT'}</div><div class="sub">${draw ? `NO SIDE HOLDS ${esc(mapName || 'THE FIELD')}` : `${TEAM_NAMES[winner]} HOLDS ${esc(mapName || 'THE FIELD')}`}</div>`
       + `<div class="hl">${card('MVP', mvp, mvp ? `${mvp.score} pts` : '')}${card('TOP FRAGGER', frag, frag ? `${frag.kills} kills` : '')}${card('BEST K/D', kd, kd ? `${kd.kills}/${kd.deaths}` : '')}</div>`
-      + `<div class="next">NEXT BATTLEFIELD IN ${Math.ceil(timer)} S</div>`;
+      + `<div class="next">NEXT BATTLEFIELD${nextName ? ` <b>${esc(nextName)}</b>` : ''} IN ${Math.ceil(timer)} S</div>`;
     this.set('round', this.el.round, html, 'innerHTML');
     this.el.round.className = `panel reg ${draw ? 'draw' : win ? 'win' : 'lose'}`;
   }

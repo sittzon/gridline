@@ -5,7 +5,7 @@ const ASSETS = __ASSETS__;
 const CACHE = `gridline-${VERSION}`;
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS.filter((path) => !path.startsWith('/models/')))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (e) => {
@@ -30,7 +30,8 @@ self.addEventListener('fetch', (e) => {
       if (res.ok && ASSETS.includes(url.pathname)) cache.put(key, res.clone());
       return res;
     } catch {
-      return (await cache.match('/index.html')) || new Response('Offline', { status: 503 });
+      if (req.mode === 'navigate') return (await cache.match('/index.html')) || Response.error();
+      return new Response('Offline', { status: 503 });
     }
   })());
 });

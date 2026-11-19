@@ -1,22 +1,23 @@
 #!/usr/bin/env node
 // Gridline commander: a terminal view of a running server — the map with every soldier, vehicle and flag, the
 // battle state, rosters and live server stats. Zero dependencies: it connects as a title-screen viewer (no slot,
-// no team; the server already streams to those), rebuilds the map from the seed with shared/map.js, and redraws a
+// no team; the server already streams to those), rebuilds the active battlefield with shared/map.js, and redraws a
 // few times a second, rewriting only the terminal lines that changed.
 //
 //   node tools/commander.js [--host localhost:8080] [--fps 4]      (or: npm run commander)
-//   keys: t time · w weather · k kick · m map · : any command · n names · f trees · q quit
+//   keys: t time · w weather · k kick · m map · r reset · : any command · n names · f trees · q quit
 //   commands (sent to the server's loopback-only /api/admin):
 //     time <06:30 | 21.5 | dawn | noon | dusk | night>   clock eases forward to it over 30 s
 //     weather <clear | overcast | rain | storm | dynamic>  blends in over ~30 s
 //     kick <name | #id>                                    Tab completes names
-//     map <seed | next>                                    ends the round now (usual round-end card), next round on that map
+//     map <seed | level name | next>                       m lists hand-crafted levels, Tab completes their IDs
+//     reset                                                restart the current round on the same map (asks y/n)
 import { createMap, WATER_LEVEL, MAP_SIZE, ROAD_HALF } from '../shared/map.js';
-import { C, S, Writer, Reader, readSelf, readEnv } from '../shared/protocol.js';
+import { C, S, Writer, Reader, readSelf, readEnv, readWelcome, readRosterEntry } from '../shared/protocol.js';
 import { PROTOCOL_VERSION, CLASS_NAMES } from '../shared/constants.js';
 import { createPlayerState } from '../shared/sim.js';
 import { VT } from '../shared/vehicles.js';
-import { mapName } from '../shared/names.js';
+import { AUTHORED_LEVELS, levelLabel, parseLevelKey } from '../shared/levels.js';
 
 const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : d; };
 const HOST = arg('--host', 'localhost:8080');
@@ -26,7 +27,7 @@ if (!out.isTTY) { console.error('commander needs a terminal'); process.exit(1); 
 
 // ---------------- state ----------------
 const st = {
-  conn: 'connecting', seed: 0, map: null, bg: null, bgKey: '',
+  conn: 'connecting', map: null, bg: null, bgKey: '',
   players: new Map(), vehicles: [], projs: [], flags: [], tickets: [0, 0], phase: 0, winner: -1, phaseTimer: 0,
   env: { time: 0, windSpeed: 0, rain: 0, cloud: 0 }, roster: new Map(), stats: null, snaps: 0, snapRate: 0, bytes: 0, kbs: 0,
   names: true, trees: true, lastSnapAt: 0,
@@ -51,17 +52,17 @@ const self = createPlayerState();
 function onMessage(r) {
   const type = r.u8();
   if (type === S.WELCOME) {
-    r.u8(); r.str(); const seed = r.u32();
-    if (seed !== st.seed || !st.map) { st.seed = seed; st.map = createMap(seed); }
-    r.u32(); r.u8(); r.u8(); r.u32(); readEnv(r, st.env);
-    const nc = r.u16(); for (let i = 0; i < nc; i++) { r.pos(); r.pos(); r.u8(); r.u8(); }
-    const nd = r.u16(); st.map.alive.fill(1); for (let i = 0; i < nd; i++) st.map.alive[r.u16() & 0x7fff] = 0;   // gaps in bridges
+    const welcome = readWelcome(r);
+    st.map = createMap(welcome.level);
+    st.env = welcome.env;
+    for (const id of welcome.destroyed) st.map.alive[id] = 0;
     st.bgKey = '';
     st.conn = 'live';
   } else if (type === S.SNAPSHOT) {
     r.u32(); r.u32(); r.u8();
     readSelf(r, self);   // a viewer's own state: always dead, never in a vehicle
     st.tickets = [r.u16(), r.u16()]; st.phase = r.u8(); st.winner = r.i8(); st.phaseTimer = r.u16() / 10;
+    if (st.phase === 1) { const seed = r.u32(); st.nextLevel = r.str() || seed; } else st.nextLevel = null;
     readEnv(r, st.env);
     const nf = r.u8(); st.flags = [];
     for (let i = 0; i < nf; i++) st.flags.push({ owner: r.i8(), cap: r.i8() / 127 });
@@ -86,7 +87,7 @@ function onMessage(r) {
     st.snaps++; st.lastSnapAt = Date.now();
   } else if (type === S.ROSTER) {
     const n = r.u8(); const m = new Map();
-    for (let i = 0; i < n; i++) { const p = { id: r.u8(), team: r.u8(), name: r.str(), kills: r.u16(), deaths: r.u16(), score: r.i16(), ping: r.u16(), bot: r.u8(), cls: r.u8() }; m.set(p.id, p); }
+    for (let i = 0; i < n; i++) { const p = readRosterEntry(r); m.set(p.id, p); }
     st.roster = m;
   } else if (type === S.KICK) {
     st.conn = `kicked: ${r.str()}`;
@@ -150,7 +151,7 @@ function frame() {
     lines.push(fg(YELLOW) + ' GRIDLINE COMMANDER ' + fg(DIM) + `· ${HOST} · ${st.conn}` + '\x1b[0m');
     return paint(lines, rows);
   }
-  const key = `${st.seed}:${N}:${st.trees}`;
+  const key = `${st.map.level}:${N}:${st.trees}`;
   if (st.bgKey !== key) { st.bg = buildBackground(N); st.bgKey = key; }
   // overlay glyphs on the cell grid: [ch, colour, bold]
   const cell = new Map(), half = MAP_SIZE / 2, k = MAP_SIZE / N;
@@ -196,7 +197,7 @@ function frame() {
   if (st.confirm) lines.push(fg(YELLOW) + '\x1b[1m ' + st.confirm.text + '\x1b[22m' + '\x1b[0m');
   else if (st.cmd !== null) lines.push(fg(YELLOW) + ' › ' + fg(TEXT) + st.cmd + '\x1b[7m \x1b[27m' + fg(DIM) + '   ' + cmdHint(st.cmd) + '\x1b[0m');
   else {   // keys first (they matter most), then the legend if there's room
-    const keys = [['t', 'time'], ['w', 'weather'], ['k', 'kick'], ['m', 'map'], [':', 'cmd'], ['n', 'names'], ['f', 'trees'], ['q', 'quit']];
+    const keys = [['t', 'time'], ['w', 'weather'], ['k', 'kick'], ['m', 'map'], ['r', 'reset'], [':', 'cmd'], ['n', 'names'], ['f', 'trees'], ['q', 'quit']];
     const plain = ' ' + keys.map(([a, b]) => `${a} ${b}`).join('  '), legend = '   ● soldier ✦ firing T J H vehicles × wreck';
     lines.push(' ' + keys.map(([a, b]) => fg(YELLOW) + a + fg(DIM) + ' ' + b).join('  ') + fg(DIM) + (plain.length + legend.length <= cols ? legend : '') + '\x1b[0m');
   }
@@ -206,13 +207,13 @@ function sidebar(w, maxRows) {
   const L = [], add = (s = '') => L.push(s + '\x1b[0m'), hdr = (s) => add(fg(YELLOW) + '\x1b[1m' + s + '\x1b[22m');
   const ss = st.stats, e = st.env;
   hdr(`GRIDLINE COMMANDER`);
-  add(fg(DIM) + `${st.seed} · ${mapName(st.seed).toUpperCase()} · ${st.conn}`);
+  add(fg(DIM) + `${levelLabel(st.map.level)} · ${st.conn}`);
   add();
   hdr('BATTLE');
   const T = Math.max(1, st.tickets[0] + st.tickets[1]), bw = w - 14, nb = Math.round(bw * st.tickets[0] / T);
   add(fg(NORTH) + `NORTH ${String(st.tickets[0]).padStart(3)} ` + bgc(NORTH) + ' '.repeat(nb) + bgc(SOUTH) + ' '.repeat(bw - nb) + '\x1b[49m' + fg(SOUTH) + ` ${st.tickets[1]}`);
-  add(fg(TEXT) + (st.phase === 0 ? 'in progress' : `round over · ${st.winner === 0 ? 'NORTH' : st.winner === 1 ? 'SOUTH' : 'draw'} · next in ${Math.ceil(st.phaseTimer)} s`));
-  if (ss && ss.nextSeed !== undefined && ss.nextSeed !== st.seed) add(fg(DIM) + `next map ${ss.nextSeed} · ${mapName(ss.nextSeed).toUpperCase()}`);
+  add(fg(TEXT) + (st.phase === 0 ? 'in progress' : `round over · ${st.winner === 0 ? 'NORTH' : st.winner === 1 ? 'SOUTH' : 'draw'} · next${st.nextLevel != null ? ` ${levelLabel(st.nextLevel)}` : ''} in ${Math.ceil(st.phaseTimer)} s`));
+  if (ss?.nextLevel != null && ss.nextLevel !== st.map.level) add(fg(DIM) + `next map ${levelLabel(ss.nextLevel)}`);
   add(st.map.flags.map((f, i) => { const s = st.flags[i] || { owner: -1, cap: 0 }; return fg(s.owner < 0 ? NEUTRAL : TEAM[s.owner]) + '\x1b[1m' + (f.name || 'ABCDE'[i]) + '\x1b[22m' + (Math.abs(s.cap) > 0.02 && Math.abs(s.cap) < 0.98 ? fg(DIM) + `${Math.round(Math.abs(s.cap) * 100)}%` : ''); }).join(fg(DIM) + ' · '));
   const sky = e.rain > 0.75 ? 'storm' : e.rain > 0.3 ? 'rain' : e.rain > 0.05 ? 'drizzle' : e.cloud > 0.7 ? 'overcast' : e.cloud > 0.4 ? 'cloudy' : 'clear';
   add(fg(TEXT) + `${String(Math.floor(e.time)).padStart(2, '0')}:${String(Math.floor((e.time % 1) * 60)).padStart(2, '0')} · ${sky} · wind ${Math.round(e.windSpeed)} m/s`);
@@ -265,15 +266,16 @@ function paint(lines, rows) {
 
 // ---------------- commands ----------------
 const hhmm = (h) => `${String(Math.floor(h)).padStart(2, '0')}:${String(Math.round((h % 1) * 60) % 60).padStart(2, '0')}`;
-const CMDS = ['time', 'weather', 'kick', 'map'], WEATHERS = ['clear', 'overcast', 'rain', 'storm', 'dynamic'];
+const CMDS = ['time', 'weather', 'kick', 'map', 'reset'], WEATHERS = ['clear', 'overcast', 'rain', 'storm', 'dynamic'];
 const NAMED_HOURS = { dawn: 6, morning: 8.5, noon: 12, afternoon: 15, dusk: 19, evening: 20.5, night: 23, midnight: 0 };
 function cmdHint(line) {
   const [c] = line.trim().split(/\s+/);
   if (c === 'time') return '06:30 · 21.5 · dawn noon dusk night   (Enter run · Esc cancel)';
   if (c === 'weather') return WEATHERS.join(' · ') + '   (Tab completes)';
   if (c === 'kick') return 'name or #id   (Tab completes)';
-  if (c === 'map') return 'seed or next · ' + (st.stats?.seeds || []).slice(0, 4).map((s) => `${s} ${mapName(s)}`).join(' · ');
-  return 'time · weather · kick · map';
+  if (c === 'map') return 'Hand-crafted · ' + (st.stats?.authoredLevels ?? AUTHORED_LEVELS).map((l) => l.name).join(' / ') + '   |   seed or next · Tab completes';
+  if (c === 'reset') return 'start this round over on the same map   (asks y/n)';
+  return 'time · weather · kick · map · reset';
 }
 function completions(line) {
   const parts = line.split(' '), last = parts[parts.length - 1].toLowerCase();
@@ -281,7 +283,10 @@ function completions(line) {
   if (parts[0] === 'weather') return WEATHERS.filter((x) => x.startsWith(last));
   if (parts[0] === 'time') return Object.keys(NAMED_HOURS).filter((x) => x.startsWith(last));
   if (parts[0] === 'kick') return [...st.roster.values()].map((p) => p.name).filter((n) => n.toLowerCase().startsWith(last));
-  if (parts[0] === 'map') return ['next', ...(st.stats?.seeds || []).map(String)].filter((x) => x.startsWith(last));
+  if (parts[0] === 'map') {
+    const levels = st.stats?.authoredLevels ?? AUTHORED_LEVELS;
+    return [...new Set([...levels.map((l) => l.key), 'next', ...(st.stats?.levels || []).map(String)])].filter((x) => x.startsWith(last));
+  }
   return [];
 }
 function typeKey(c) {
@@ -321,12 +326,15 @@ async function runCommand(line) {
     if (!arg || !p) return say('kick: no such player', false);
     body = { cmd: 'kick', id: p.id };
   } else if (c === 'map') {
-    const a = arg.toLowerCase(), seed = a === 'next' ? 'next' : Number(a);
-    if (seed !== 'next' && (!Number.isInteger(seed) || seed < 1 || seed > 0xffffffff)) return say('map: a seed number, or next', false);
-    const label = seed === 'next' ? 'the next map in the rotation' : `${seed} · ${mapName(seed).toUpperCase()}`;
-    st.confirm = { text: `End the round now and go to ${label}? (y/n)`, body: { cmd: 'map', seed } };
+    const level = arg.toLowerCase() === 'next' ? 'next' : parseLevelKey(arg);
+    if (level === null) return say(cmdHint('map'), false);
+    const label = level === 'next' ? 'the next map in the rotation' : levelLabel(level);
+    st.confirm = { text: `End the round now and go to ${label}? (y/n)`, body: { cmd: 'map', level } };
     return;
-  } else return say(`unknown command "${c}" — time · weather · kick · map`, false);
+  } else if (c === 'reset') {
+    st.confirm = { text: `Restart the round now on ${st.map ? levelLabel(st.map.level) : 'this map'}? Tickets, flags and destruction reset (y/n)`, body: { cmd: 'reset' } };
+    return;
+  } else return say(`unknown command "${c}" — time · weather · kick · map · reset`, false);
   return send(body);
 }
 async function send(body) {
@@ -360,6 +368,7 @@ if (process.stdin.isTTY) {
     if (c === 'w') st.cmd = 'weather ';
     if (c === 'k') st.cmd = 'kick ';
     if (c === 'm') st.cmd = 'map ';
+    if (c === 'r') runCommand('reset');
     if (c === ':' || c === '\r') st.cmd = '';
     frame();
   });

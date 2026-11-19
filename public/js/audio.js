@@ -1,5 +1,6 @@
 // Procedural WebAudio: gunfire, explosions, impacts, UI, footsteps, ambience.
 // Positional via PannerNode; far sounds are low-passed, delayed by speed of sound and sent to reverb.
+import { SURFACE } from '/shared/constants.js';
 export class Audio {
   constructor() {
     this.ctx = null; this.enabled = true; this.volume = 0.8; this.voices = 0;
@@ -91,7 +92,7 @@ export class Audio {
   // amb: a background sound (creature, rain drop): never counted against, or blocked by, the voice limit
   _chain(pos, gain, maxDist = 400, echo = 0, amb = false) {
     if (!this._live()) return null;
-    if (!amb && this.voices > 40) return null;
+    if (!amb && this.voices > (pos ? 40 : 52)) return null;
     const ctx = this.ctx;
     const out = ctx.createGain(); out.gain.value = gain;
     let when = ctx.currentTime, dist = 0;
@@ -197,10 +198,17 @@ export class Audio {
     this._noise(c.out, c.when + 0.05, 1.2, { type: 'bandpass', freq: 5000, q: 0.5, gain: 0.08, decay: 1.2 }); // debris rattle
   }
 
-  impact(pos, kind) {
+  impact(pos, kind, surface = kind === 2 ? SURFACE.STONE : SURFACE.SOFT) {
     const c = this._chain(pos, 0.35, 60);
     if (!c) return;
-    if (kind === 2) this._noise(c.out, c.when, 0.08, { freq: 2600, q: 1.2, gain: 0.7, decay: 0.08 });
+    if (surface === SURFACE.METAL) {
+      this._noise(c.out, c.when, 0.025, { type: 'highpass', freq: 2200, gain: 1.2 });
+      this._metal(c.out, c.when, [1120, 2350, 3280], 0.14, 0.65);
+    } else if (surface === SURFACE.WOOD) {
+      this._noise(c.out, c.when, 0.08, { type: 'lowpass', freq: 1300, sweepTo: 450, gain: 1.2 });
+      this._tone(c.out, c.when, 0.055, 260, 165, 0.36, 'triangle');
+    } else if (surface === SURFACE.GLASS) this._metal(c.out, c.when, [2900, 4100], 0.11, 0.55);
+    else if (surface === SURFACE.STONE) this._noise(c.out, c.when, 0.08, { freq: 2600, q: 1.2, gain: 0.7, decay: 0.08 });
     else if (kind === 4) this._noise(c.out, c.when, 0.25, { type: 'lowpass', freq: 1500, gain: 0.5, decay: 0.25 });
     else this._noise(c.out, c.when, 0.07, { type: 'lowpass', freq: 900, gain: 0.6, decay: 0.07 });
   }
@@ -210,9 +218,32 @@ export class Audio {
     this._noise(c.out, c.when, 1.0, { type: 'lowpass', freq: 1800, sweepTo: 300, gain: 0.8, decay: 1.0, buffer: this.brown, rate: 1.5 });
     this._noise(c.out, c.when + 0.08, 0.6, { freq: 3000, q: 0.4, gain: 0.15, decay: 0.6 });
   }
+  // a radio mast under strain as it leans: a slow, low groan of steel with a stick-slip creak over it, sometimes a
+  // bolt shearing with a ping (k: 0..1 how far over it is)
+  mastGroan(pos, k = 0) {
+    const c = this._chain(pos, 0.9, 700, 0.4);
+    if (!c) return;
+    const f = 60 + Math.random() * 40, dur = 1.2 + Math.random() * 1.2;
+    const bp = this.ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 320 + Math.random() * 260; bp.Q.value = 2.5;
+    bp.connect(c.out);
+    this._tone(bp, c.when, dur, f * (1.15 + k * 0.3), f, 0.5 + k * 0.4, 'sawtooth');
+    this._noise(c.out, c.when + 0.1, dur * 0.8, { freq: 700 + Math.random() * 500, q: 4, gain: 0.12 + k * 0.1, attack: 0.3, decay: dur * 0.8 });
+    if (Math.random() < 0.35 + k * 0.4) this._metal(c.out, c.when + Math.random() * dur, [1650 + Math.random() * 300, 2700, 4100], 0.4, 0.1);
+  }
+  // ...and the crash when it comes down: the ground blow, a long rumble, and lattice clattering and settling
+  mastCrash(pos) {
+    const c = this._chain(pos, 1.3, 1200, 1);
+    if (!c) return;
+    this._loud(1.5);
+    this._noise(c.out, c.when, 2.6, { type: 'lowpass', freq: 900, sweepTo: 110, gain: 1.4, decay: 2.6, buffer: this.brown, rate: 1.2 });
+    this._noise(c.out, c.when + 0.05, 5, { type: 'lowpass', freq: 240, gain: 0.7, attack: 0.15, decay: 5, buffer: this.brown, rate: 0.7 });
+    this._noise(c.out, c.when + 0.03, 1.8, { freq: 1300, q: 0.6, gain: 0.35, decay: 1.8 });
+    for (let i = 0; i < 7; i++) this._metal(c.out, c.when + 0.05 + i * (0.12 + Math.random() * 0.2), [150 + Math.random() * 60, 420 + Math.random() * 90, 760, 1240].map((f) => f * (0.9 + Math.random() * 0.2)), 1.1 - i * 0.1, 0.3 - i * 0.03);
+  }
   // a round passing close: the snap of its shock wave, then the thin zip falling away
   whiz(pos) {
-    const c = this._chain(pos, 0.4, 20);
+    this.duckWeather();
+    const c = this._chain(pos, 0.4, 20, 0, true);
     if (!c) return;
     this._noise(c.out, c.when, 0.014, { type: 'highpass', freq: 3000, gain: 1.4, attack: 0.0003, decay: 0.014 });
     this._noise(c.out, c.when + 0.004, 0.16, { freq: 4000, q: 3, gain: 1.6, attack: 0.02, decay: 0.16, sweepTo: 1500 });
@@ -238,9 +269,13 @@ export class Audio {
     this._tone(c.out, c.when + 0.02, 0.08, base, base, 0.45, 'square');
     this._tone(c.out, c.when + 0.1, 0.16, base * 1.5, base * (head ? 1.62 : 1.5), 0.4, 'triangle');
   }
-  hurt() {
-    const c = this._chain(null, 0.5);
+  hurt(angle = null, armor = false) {
+    this.duckWeather();
+    const l = this.listener;
+    const pos = angle === null ? null : [l.x - 2 * Math.sin(angle), l.y, l.z - 2 * Math.cos(angle)];
+    const c = this._chain(pos, 0.5, 10, 0, true);
     if (!c) return;
+    if (armor) this._metal(c.out, c.when, [210, 420, 790], 0.18, 0.65);
     this._noise(c.out, c.when, 0.18, { type: 'lowpass', freq: 400, gain: 0.9, decay: 0.18, buffer: this.brown });
   }
   click(f = 3000, g = 0.25) {
@@ -249,17 +284,33 @@ export class Audio {
     this._noise(c.out, c.when, 0.03, { freq: f, q: 3, gain: 1, decay: 0.03 });
   }
   // magazine change: release and the empty sliding out, the fresh one seated, the bolt sent home
-  reload() {
+  reload(stage) {
     const c = this._chain(null, 0.34);
     if (!c) return;
     const o = c.out, t = c.when;
-    this._noise(o, t, 0.03, { freq: 2200, q: 3, gain: 0.9, decay: 0.03 });
-    this._noise(o, t + 0.07, 0.2, { freq: 1500, q: 1.5, sweepTo: 600, gain: 0.22, attack: 0.03, decay: 0.2 });
-    this._noise(o, t + 0.6, 0.09, { type: 'lowpass', freq: 520, gain: 0.7, decay: 0.09, buffer: this.brown });
-    this._noise(o, t + 0.62, 0.03, { freq: 1700, q: 3, gain: 0.8, decay: 0.03 });
-    this._noise(o, t + 1.5, 0.025, { type: 'highpass', freq: 2500, gain: 0.7, attack: 0.0005, decay: 0.025 });
-    this._noise(o, t + 1.5, 0.07, { freq: 900, q: 1.2, gain: 0.7, decay: 0.07 });
-    this._metal(o, t + 1.505, [1900, 3100], 0.13, 0.1);
+    if (stage === 'release') {
+      this._noise(o, t, 0.03, { freq: 2200, q: 3, gain: 0.9 });
+      this._noise(o, t + 0.03, 0.18, { freq: 1500, q: 1.5, sweepTo: 600, gain: 0.25 });
+    } else if (stage === 'seat') {
+      this._tone(o, t, 0.09, 360, 140, 0.65, 'triangle');
+      this._noise(o, t + 0.01, 0.04, { freq: 1700, q: 3, gain: 0.8 });
+    } else {
+      this._noise(o, t, 0.055, { freq: 900, q: 1.2, gain: 0.7 });
+      this._metal(o, t, [1900, 3100], 0.12, 0.16);
+    }
+  }
+  breechReady() {
+    const c = this._chain(null, 0.45);
+    if (!c) return;
+    this._tone(c.out, c.when, 0.12, 160, 95, 0.9, 'triangle');
+    this._metal(c.out, c.when + 0.035, [660, 1130], 0.13, 0.55);
+  }
+  duckWeather() {
+    if (!this.weatherGain) return;
+    const t = this.ctx.currentTime, g = this.weatherGain.gain;
+    g.cancelScheduledValues(t);
+    g.setTargetAtTime(0.38, t, 0.018);
+    g.setTargetAtTime(1, t + 0.19, 0.24);
   }
   step(pos, local, soft) {
     const c = this._chain(local ? null : pos, local ? 0.12 : 0.25, 35);
@@ -279,11 +330,12 @@ export class Audio {
   }
   startAmbience() {
     const ctx = this.ctx;
+    this.weatherGain = ctx.createGain(); this.weatherGain.connect(this.master);
     // wind
     const src = ctx.createBufferSource(); src.buffer = this.brown; src.loop = true;
     const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 350; f.Q.value = 0.6;
     const g = ctx.createGain(); g.gain.value = 0.05;
-    src.connect(f).connect(g).connect(this.master); src.start();
+    src.connect(f).connect(g).connect(this.weatherGain); src.start();
     const lfo = ctx.createOscillator(); lfo.frequency.value = 0.09;
     const lg = ctx.createGain(); lg.gain.value = 120;
     lfo.connect(lg).connect(f.frequency); lfo.start();
@@ -293,19 +345,19 @@ export class Audio {
     const rf = ctx.createBiquadFilter(); rf.type = 'lowpass'; rf.frequency.value = 3500;
     const rh = ctx.createBiquadFilter(); rh.type = 'highpass'; rh.frequency.value = 400;
     const rg = ctx.createGain(); rg.gain.value = 0;
-    rs.connect(rh).connect(rf).connect(rg).connect(this.master); rs.start();
+    rs.connect(rh).connect(rf).connect(rg).connect(this.weatherGain); rs.start();
     // rain's weight: a low wash under the hiss
     const rl = ctx.createBufferSource(); rl.buffer = this.brown; rl.loop = true;
     const rlf = ctx.createBiquadFilter(); rlf.type = 'lowpass'; rlf.frequency.value = 420;
     const rlg = ctx.createGain(); rlg.gain.value = 0;
-    rl.connect(rlf).connect(rlg).connect(this.master); rl.start(0, 0.7);
+    rl.connect(rlf).connect(rlg).connect(this.weatherGain); rl.start(0, 0.7);
     this.rainNode = { rf, rg, rlg };
     // leaves: a bright rustle that comes and goes in gusts
     const ls = ctx.createBufferSource(); ls.buffer = this.noise; ls.loop = true;
     const lh = ctx.createBiquadFilter(); lh.type = 'highpass'; lh.frequency.value = 2600;
     const ll = ctx.createBiquadFilter(); ll.type = 'lowpass'; ll.frequency.value = 7500;
     const lgn = ctx.createGain(); lgn.gain.value = 0;
-    ls.connect(lh).connect(ll).connect(lgn).connect(this.master); ls.start(0, 1.1);
+    ls.connect(lh).connect(ll).connect(lgn).connect(this.weatherGain); ls.start(0, 1.1);
     this.leaves = { g: lgn, f: ll };
     this.amb = { gust: 0, bird: 2 + Math.random() * 4, cricket: 0, owl: 20 + Math.random() * 30, crow: 15 + Math.random() * 30, drop: 0, spots: [] };
     this.engines = new Map();
@@ -505,26 +557,44 @@ export class Audio {
   }
   _clankBuffer() {
     if (this._clank) return this._clank;
-    // track links slapping the sprocket: irregular metallic ticks, authored at 10 links/s
+    // track links slapping the sprocket, authored at 10 links/s. Each link is a dull knock (a short low thud) under
+    // a burst of dark noise with a faint ring from one fixed, inharmonic set of steel modes. No clean sine pings at a
+    // fresh random pitch per tick: a run of those, slowed down at crawling speed, is the sound of dripping water.
     const ctx = this.ctx, sr = ctx.sampleRate, F0 = 10, count = 20, len = Math.round(sr / F0 * count);
     const buf = ctx.createBuffer(1, len, sr), d = buf.getChannelData(0);
+    const modes = [[610, 1], [1415, 0.55], [2360, 0.35], [3520, 0.2]];
     for (let i = 0; i < count; i++) {
-      const start = (i + (Math.random() - 0.5) * 0.3) * sr / F0, f = 900 + Math.random() * 1400, amp = 0.5 + Math.random() * 0.5;
-      for (let k = 0; k < sr * 0.04; k++) {
-        const env = Math.exp(-k / (sr * 0.006));
-        d[Math.max(0, Math.round(start + k)) % len] += amp * env * (Math.sin(2 * Math.PI * f * k / sr) * 0.6 + (Math.random() * 2 - 1) * 0.5);
+      const start = (i + (Math.random() - 0.5) * 0.3) * sr / F0, amp = 0.55 + Math.random() * 0.45, thud = 150 + Math.random() * 40;
+      const ring = 0.12 + Math.random() * 0.1, ph = modes.map(() => Math.random() * 6.28);
+      let lp = 0;
+      for (let k = 0; k < sr * 0.03; k++) {
+        const tt = k / sr;
+        lp += ((Math.random() * 2 - 1) - lp) * 0.35;
+        let v = lp * Math.exp(-tt / 0.0025) * 0.9 + Math.sin(2 * Math.PI * thud * tt) * Math.exp(-tt / 0.009) * 0.6;
+        modes.forEach(([f, g], m) => { v += ring * g * Math.sin(2 * Math.PI * f * tt + ph[m]) * Math.exp(-tt / 0.0018); });
+        d[Math.max(0, Math.round(start + k)) % len] += amp * v;
       }
     }
     return (this._clank = { buf, F0 });
   }
   _squealBuffer() {
     if (this._squeal) return this._squeal;
-    // dry track pins: short rising and falling chirps at uneven intervals (4 s loop)
+    // dry track pins squealing: stick-slip friction - a steady pitch buzzed by the slip pulses (a rough, harmonic-rich
+    // rasp, with grit), each lasting a fraction of a second at uneven intervals (4 s loop). Not smooth sine glides
+    // under a bell envelope: those read as drops of water.
     const ctx = this.ctx, sr = ctx.sampleRate, len = sr * 4, buf = ctx.createBuffer(1, len, sr), d = buf.getChannelData(0);
-    for (let i = 0; i < 26; i++) {
-      const start = Math.floor(Math.random() * (len - sr * 0.12)), dur = sr * (0.03 + Math.random() * 0.07), f0 = 1500 + Math.random() * 1700, f1 = f0 * (0.8 + Math.random() * 0.5), amp = 0.3 + Math.random() * 0.7;
-      let ph = 0;
-      for (let k = 0; k < dur; k++) { const u = k / dur; ph += 2 * Math.PI * (f0 + (f1 - f0) * u) / sr; d[start + k] += amp * Math.sin(ph) * Math.sin(Math.PI * u) ** 2; }
+    for (let i = 0; i < 9; i++) {
+      const dur = sr * (0.14 + Math.random() * 0.26), start = Math.floor(Math.random() * (len - dur));
+      const f = 1600 + Math.random() * 900, slip = 45 + Math.random() * 40, amp = 0.35 + Math.random() * 0.5;
+      let ph = 0, sp = 0, lp = 0;
+      for (let k = 0; k < dur; k++) {
+        const u = k / dur, env = Math.min(1, u / 0.08, (1 - u) / 0.12);
+        ph += 2 * Math.PI * f * (1 + 0.004 * Math.sin(sp * 0.7)) / sr; sp += 2 * Math.PI * slip / sr;
+        const stick = Math.pow(0.5 + 0.5 * Math.sin(sp), 3);                           // slip pulses
+        const tone = Math.sin(ph) + 0.6 * Math.sin(2 * ph + 1.1) + 0.35 * Math.sin(3.02 * ph + 0.4);
+        lp += ((Math.random() * 2 - 1) - lp) * 0.5;
+        d[start + k] += amp * env * (tone * stick * 0.55 + lp * 0.25 * (0.4 + stick));
+      }
     }
     return (this._squeal = buf);
   }

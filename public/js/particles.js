@@ -1,3 +1,4 @@
+import { SURFACE } from '/shared/constants.js';
 // CPU particle + rigid debris simulation with effect recipes (muzzle flashes, tracers,
 // impacts, explosions, destruction). Output: packed instance arrays for the renderer.
 import { PART_STRIDE, BOX_STRIDE, MAT } from './renderer.js';
@@ -76,7 +77,7 @@ export class Effects {
       s0: 0.035, life: Math.max(0.01, (L - off) / sp), stretch: Math.min(5, L * 0.25), c0: [7 * bright, 4.5 * bright, 1.6 * bright] });
   }
 
-  impact(x, y, z, nx, ny, nz, kind, color) {
+  impact(x, y, z, nx, ny, nz, kind, color, surface = SURFACE.SOFT) {
     if (kind === 3) { // flesh
       for (let i = 0; i < 6; i++) this.spawn({ x, y, z, vx: nx * rnd(0.5, 2) + rnd(-1, 1), vy: rnd(-0.5, 1.2), vz: nz * rnd(0.5, 2) + rnd(-1, 1), type: P_TYPE.SMOKE, s0: 0.08, s1: 0.35, life: rnd(0.25, 0.45), c0: [0.35, 0.02, 0.02], a: 0.75, drag: 4, grav: -3 });
       return;
@@ -86,19 +87,21 @@ export class Effects {
       this.spawn({ x, y: 0.05, z, type: P_TYPE.SMOKE, s0: 0.2, s1: 1.0, life: 0.6, c0: [0.85, 0.9, 0.92], a: 0.4 });
       return;
     }
+    if (surface === SURFACE.WOOD) color = [0.53, 0.38, 0.22];
+    else if (surface === SURFACE.METAL) color = [0.37, 0.38, 0.36];
     const dust = kind === 2 ? (color || [0.72, 0.68, 0.62]) : [0.42, 0.35, 0.25];
     for (let i = 0; i < 3; i++) {
       this.spawn({ x, y, z, vx: nx * rnd(0.6, 2.2) + rnd(-0.4, 0.4), vy: ny * rnd(0.6, 2.2) + rnd(0, 0.6), vz: nz * rnd(0.6, 2.2) + rnd(-0.4, 0.4),
         type: P_TYPE.SMOKE, s0: 0.1, s1: rnd(0.5, 0.9), life: rnd(0.8, 1.6), c0: dust, a: 0.55, drag: 3, grav: 0.2 });
     }
-    const sparks = kind === 2 ? 4 : 2;
+    const sparks = surface === SURFACE.METAL ? 6 : surface === SURFACE.STONE ? 2 : 0;
     for (let i = 0; i < sparks; i++) {
       const v = rnd(4, 10);
       this.spawn({ x, y, z, vx: (nx + rnd(-0.6, 0.6)) * v, vy: (ny + rnd(-0.3, 0.8)) * v, vz: (nz + rnd(-0.6, 0.6)) * v, type: P_TYPE.STREAK, add: 1, s0: 0.012, life: rnd(0.08, 0.2), stretch: 0.12, c0: [6, 3.5, 1.2], grav: -9 });
     }
     for (let i = 0; i < 3; i++) {
       const s = rnd(0.02, 0.06);
-      this.chunk(x + nx * 0.05, y + ny * 0.05, z + nz * 0.05, (nx + rnd(-0.5, 0.5)) * rnd(1.5, 4), rnd(1, 4), (nz + rnd(-0.5, 0.5)) * rnd(1.5, 4), s, s, s, kind === 2 ? (color || [0.7, 0.66, 0.6]) : [0.3, 0.24, 0.16], MAT.CONCRETE, rnd(1, 2));
+      this.chunk(x + nx * 0.05, y + ny * 0.05, z + nz * 0.05, (nx + rnd(-0.5, 0.5)) * rnd(1.5, 4), rnd(1, 4), (nz + rnd(-0.5, 0.5)) * rnd(1.5, 4), surface === SURFACE.WOOD ? s * 0.5 : s, s, surface === SURFACE.WOOD ? s * 2.6 : s, kind === 2 ? (color || [0.7, 0.66, 0.6]) : [0.3, 0.24, 0.16], MAT.CONCRETE, rnd(1, 2));
     }
   }
 
@@ -137,6 +140,37 @@ export class Effects {
   splashExplosion(x, z) {
     for (let i = 0; i < 40; i++) this.spawn({ x: x + rnd(-1, 1), y: 0.1, z: z + rnd(-1, 1), vx: rnd(-3, 3), vy: rnd(6, 16), vz: rnd(-3, 3), type: P_TYPE.SMOKE, s0: 0.3, s1: 1.2, life: rnd(0.9, 1.8), c0: [0.85, 0.9, 0.95], a: 0.65, grav: -15, drag: 0.4 });
     this.light(x, 1, z, 20, 1, 0.6, 0.3, 15, 0.3);
+  }
+
+  // A radio mast hitting the ground. pts: [x, groundY, z, halfWidth] along the fallen lattice, dir: [dx, dz] it fell
+  // along. Snapped beams and bracing (red and white) thrown up all along it, clods of earth, a low rolling wall of
+  // dust spreading out to both sides, and thicker columns where the heavy top sections struck.
+  mastCollapse(pts, dir, cols) {
+    const [dx, dz] = dir, px = -dz, pz = dx;
+    pts.forEach(([x, y, z, hw], i) => {
+      const k = i / (pts.length - 1), hit = 0.6 + k * 0.8;   // the top lands hardest
+      for (let n = 0; n < 5; n++) {
+        const side = rnd(-1, 1), len = rnd(0.5, 2.2);
+        this.chunk(x + px * side * hw, y + rnd(0.2, 1.4) * hw, z + pz * side * hw, px * side * rnd(1, 4) + dx * rnd(-1, 3), rnd(2, 8) * hit, pz * side * rnd(1, 4) + dz * rnd(-1, 3),
+          rnd(0.06, 0.12), rnd(0.06, 0.12), len, cols[(i + n) % cols.length], MAT.METAL, rnd(25, 40));
+      }
+      for (let n = 0; n < 2; n++) this.chunk(x + rnd(-1, 1) * hw, y + 0.2, z + rnd(-1, 1) * hw, rnd(-3, 3), rnd(3, 7) * hit, rnd(-3, 3), rnd(0.2, 0.45), rnd(0.15, 0.3), rnd(0.2, 0.45), [0.32, 0.27, 0.2], MAT.ROCK, rnd(8, 14));
+      for (let n = 0; n < 9; n++) {
+        const side = n % 2 ? 1 : -1, out = rnd(0.5, 3.5) * hit;
+        this.spawn({ x: x + px * side * rnd(0, hw + 1) + rnd(-1, 1), y: y + rnd(0.2, 1.5), z: z + pz * side * rnd(0, hw + 1) + rnd(-1, 1),
+          vx: px * side * out + dx * rnd(-0.5, 1.5), vy: rnd(0.4, 2.2), vz: pz * side * out + dz * rnd(-0.5, 1.5), type: P_TYPE.SMOKE,
+          s0: rnd(1.2, 2.5), s1: rnd(7, 12), life: rnd(8, 16), c0: [0.52, 0.47, 0.39], c1: [0.62, 0.59, 0.53], a: rnd(0.4, 0.6), drag: 0.35, fadeIn: 0.05 });
+      }
+      if (i % 4 === 3 || i === pts.length - 1) for (let n = 0; n < 7; n++) {
+        this.spawn({ x: x + rnd(-2, 2), y: y + rnd(0.5, 3), z: z + rnd(-2, 2), vx: rnd(-0.6, 0.6), vy: rnd(2.5, 5.5), vz: rnd(-0.6, 0.6), type: P_TYPE.SMOKE,
+          s0: 2, s1: rnd(9, 14), life: rnd(10, 18), c0: [0.36, 0.33, 0.29], c1: [0.55, 0.53, 0.5], a: 0.55, drag: 0.5 });
+      }
+    });
+  }
+  // Something snapping off a leaning mast: a bolt or a strip of bracing dropping, with a puff of rust.
+  mastShed(x, y, z, col) {
+    this.chunk(x, y, z, rnd(-1.5, 1.5), rnd(-0.5, 1), rnd(-1.5, 1.5), rnd(0.04, 0.08), rnd(0.04, 0.08), rnd(0.15, 0.9), col, MAT.METAL, rnd(15, 25));
+    this.spawn({ x, y, z, vx: rnd(-0.4, 0.4), vy: rnd(-0.2, 0.4), vz: rnd(-0.4, 0.4), type: P_TYPE.SMOKE, s0: 0.3, s1: rnd(1.2, 2.2), life: rnd(1.5, 3), c0: [0.45, 0.3, 0.22], a: 0.35, drag: 1 });
   }
 
   // A block that lost its support: falls intact (tipping a little), then shatters where it lands.

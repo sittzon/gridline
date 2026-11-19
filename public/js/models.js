@@ -1,6 +1,7 @@
 // Procedural soldier, weapon and vehicle models built from instanced primitives (boxes, cylinders,
 // spheres, capsules, domes; optionally tapered), with walk/crouch/aim/death animation and 2-bone arm IK.
 import { BOX_STRIDE, MAT, SHAPE, MESH } from './renderer.js';
+import { rifleMagazineDrop } from '/shared/constants.js';
 import { mat4 } from '/shared/math.js';
 
 const { BOX, CYL, SPH, CAP, DOME } = SHAPE;
@@ -267,7 +268,7 @@ export function writeViewModel(w, v) {
   if (v.reload >= 0) {
     const r = v.reload, e = Math.sin(Math.min(1, r) * Math.PI);
     roll += e * 0.6; pitch -= e * 0.25; oy -= e * 0.05;
-    magDrop = r < 0.5 ? r * 2 : 2 - r * 2;
+    magDrop = rifleMagazineDrop(r);
   }
   oy -= v.switchT * 0.3; pitch -= v.switchT * 0.8;
   oy -= v.sprint * 0.04;
@@ -290,7 +291,7 @@ export function writeViewModel(w, v) {
   } else {
     writeRifle(w, G, magDrop, 1);
     w.box(G, 0, 0.083, -0.03, 0.0045, 0.0045, 0.002, [5, 0.25, 0.1], MAT.EMISSIVE, SPH); // holo reticle dot
-    const lh = v.reload >= 0 ? Math.max(0, 1 - Math.abs(v.reload - 0.5) * 2) : 0;
+    const lh = magDrop;
     vmArm(w, G, t, [0, -0.085, 0.085], [0.08, -0.2, 0.42], 1);
     vmArm(w, G, t, [-0.004, -0.02 - lh * 0.13, -0.3 + lh * 0.22], [-0.15, -0.22, 0.02 + lh * 0.1], -1);
   }
@@ -622,10 +623,12 @@ function launcherMesh(w, G, s, loaded) {
   if (loaded) rocketMesh(w, G, -0.3 * s, s);
 }
 export function rocketMesh(w, M, z, s) {
+  if (MESH.rocket === undefined) return w.box(M, 0, 0, z, 0.09 * s, 0.09 * s, 0.45 * s, ROCKETC, MAT.METAL, SPH);
   w.box(M, 0, 0, z, s, s, s, ROCKETC, MAT.METAL, MESH.rocket);
   w.box(M, 0, 0, z, s, s, s, GUN2, MAT.METAL, MESH.rocket_tip);
 }
 export function grenadeMesh(w, M) {
+  if (MESH.grenade === undefined) return w.box(M, 0, 0, 0, 0.12, 0.16, 0.12, ROCKETC, MAT.METAL, SPH);
   w.box(M, 0, 0, 0, 1.5, 1.5, 1.5, [0.22, 0.26, 0.18], MAT.METAL, MESH.grenade);       // drawn a little over life size so it reads in flight
   w.box(M, 0, 0, 0, 1.5, 1.5, 1.5, [0.4, 0.4, 0.38], MAT.METAL, MESH.grenade_fuze);
 }
@@ -762,7 +765,7 @@ function writeViewModelMesh(w, v) {
   if (v.reload >= 0) {
     const r = v.reload, e = Math.sin(Math.min(1, r) * Math.PI);
     roll += e * 0.6; pitch -= e * 0.25; oy -= e * 0.05;
-    magDrop = r < 0.5 ? r * 2 : 2 - r * 2;
+    magDrop = rifleMagazineDrop(r);
   }
   oy -= v.switchT * 0.3; pitch -= v.switchT * 0.8;
   oy -= v.sprint * 0.04;
@@ -791,7 +794,7 @@ function writeViewModelMesh(w, v) {
   } else {
     rifleMesh(w, G, magDrop);
     w.box(G, 0, 0.083, -0.03, 0.0045, 0.0045, 0.002, [5, 0.25, 0.1], MAT.EMISSIVE, SPH); // holo reticle dot
-    const lh = v.reload >= 0 ? Math.max(0, 1 - Math.abs(v.reload - 0.5) * 2) : 0;
+    const lh = magDrop;
     joint(foreM, G, 0, 0.01 - lh * 0.13, -0.3 + lh * 0.22, 0, lh * 0.5, 0);
     rElbow = [0.085, -0.21, 0.4]; lElbow = [-0.1, -0.42, -0.02 + lh * 0.1];
   }

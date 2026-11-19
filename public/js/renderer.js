@@ -381,8 +381,7 @@ class GpuTimer {
 }
 
 export class Renderer {
-  constructor(canvas, map, qualityName = 'high', meshes = {}) {
-    this.meshes = meshes;
+  constructor(canvas, map, qualityName = 'high') {
     this.canvas = canvas;
     const gl = canvas.getContext('webgl2', { antialias: false, depth: true, stencil: false, alpha: false, powerPreference: 'high-performance', preserveDrawingBuffer: false });
     if (!gl) throw new Error('WebGL2 is not supported on this device');
@@ -583,13 +582,8 @@ export class Renderer {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
 
     const shapeBufs = SHAPE_GEOS.map((g) => { const geo = g(); return { vb: buf(geo.verts), ib: buf(geo.idx, gl.ELEMENT_ARRAY_BUFFER), count: geo.idx.length, stride: 24 }; });
-    for (const [name, m] of Object.entries(this.meshes)) {
-      MESH[name] = shapeBufs.length;
-      shapeBufs.push({ vb: buf(m.verts), ib: buf(m.idx, gl.ELEMENT_ARRAY_BUFFER), count: m.idx.length, stride: 28 });
-    }
     gl.vertexAttrib1f(7, 1.0); // primitives have no baked AO
-    const mkBoxVAO = (capacity, shape = 0, shareIb = null) => {   // shareIb: draw another list's instances with this geometry
-      const sb = shapeBufs[shape];
+    const mkBoxVAO = (capacity, shape = 0, shareIb = null, sb = shapeBufs[shape]) => {   // shareIb: draw another list's instances with this geometry
       const vao = mkVAO();
       gl.bindBuffer(gl.ARRAY_BUFFER, sb.vb); attr(0, 3, sb.stride, 0); attr(1, 3, sb.stride, 12);
       if (sb.stride === 28) attr(7, 1, 28, 24); else gl.disableVertexAttribArray(7);
@@ -601,43 +595,25 @@ export class Renderer {
       gl.bindVertexArray(null);
       return { vao, ib, capacity, count: 0, shape, idxCount: sb.count };
     };
+    this.shapeBufs = shapeBufs;
+    this.makeBoxSet = mkBoxVAO;
     this.staticBoxes = mkBoxVAO(map.boxes.length + 512);
-    this.dynShapes = shapeBufs.map((_, k) => mkBoxVAO(k === 0 ? 8000 : k < SHAPE_COUNT ? 4000 : 512, k));
-    this.dynShadowShapes = shapeBufs.map((_, k) => mkBoxVAO(k === 0 ? 2000 : k < SHAPE_COUNT ? 1000 : 256, k));   // outside the view, shadow pass only
-    this.vmShapes = shapeBufs.map((_, k) => mkBoxVAO(k === 0 ? 256 : k < SHAPE_COUNT ? 160 : 8, k));
-    // shadows are cast by each mesh's lowest level of detail (`<name>_l2`): same instances, lighter geometry
-    const lowOf = {};
-    for (const name of Object.keys(this.meshes)) { const low = MESH[name.replace(/_l[12]$/, '') + '_l2']; if (low !== undefined && low !== MESH[name]) lowOf[MESH[name]] = low; }
-    const alt = (list) => list.map((t, k) => (lowOf[k] !== undefined ? mkBoxVAO(t.capacity, lowOf[k], t.ib) : null));
-    this.dynShapesLow = alt(this.dynShapes); this.dynShadowShapesLow = alt(this.dynShadowShapes);
-    { const g = pillowGeometry(); shapeBufs.push({ vb: buf(g.verts), ib: buf(g.idx, gl.ELEMENT_ARRAY_BUFFER), count: g.idx.length, stride: 24 }); }
-    this.staticBags = mkBoxVAO(4000, shapeBufs.length - 1);   // sandbag walls as individual bags (rebuilt in updateStatic)
-    { const g = pillowGeometry(6, 4); shapeBufs.push({ vb: buf(g.verts), ib: buf(g.idx, gl.ELEMENT_ARRAY_BUFFER), count: g.idx.length, stride: 24 }); }
-    this.staticBagsLo = mkBoxVAO(4000, shapeBufs.length - 1);   // distant bags: 48-triangle pillows
-    this.staticBagsAll = mkBoxVAO(4000, shapeBufs.length - 1);  // every bag (low poly) for the cached static shadow map
+    this.dynShapes = shapeBufs.map((_, k) => mkBoxVAO(k === 0 ? 8000 : 4000, k));
+    this.dynShadowShapes = shapeBufs.map((_, k) => mkBoxVAO(k === 0 ? 2000 : 1000, k));
+    this.vmShapes = shapeBufs.map((_, k) => mkBoxVAO(k === 0 ? 256 : 160, k));
+    this.dynShapesLow = []; this.dynShadowShapesLow = [];
+    const pillow = (g) => ({ vb: buf(g.verts), ib: buf(g.idx, gl.ELEMENT_ARRAY_BUFFER), count: g.idx.length, stride: 24 });
+    this.staticBags = mkBoxVAO(4000, 1, null, pillow(pillowGeometry()));
+    const lowPillow = pillow(pillowGeometry(6, 4));
+    this.staticBagsLo = mkBoxVAO(4000, 1, null, lowPillow);
+    this.staticBagsAll = mkBoxVAO(4000, 1, null, lowPillow);
     this.meshRadius = {};
-    for (const [name, m] of Object.entries(this.meshes)) this.meshRadius[name] = Math.hypot(...m.max.map((v, i) => Math.max(Math.abs(v), Math.abs(m.min[i]))));
-    this.glassSet = mkBoxVAO(Math.max(8, map.boxes.filter((b) => b.kind === KIND.GLASS).length + 4));   // window panes: blended pass
-    // world props: one static instance list per mesh (rebuilt in updateStatic, so destroyed props disappear)
+    this.glassSet = mkBoxVAO(Math.max(8, map.boxes.filter((b) => b.kind === KIND.GLASS).length + 4));
     this.propSets = {};
-    const propCount = {};
-    for (const p of this.map.props || []) for (const name of [p.t, ...((PROP_LOOK[p.t] && PROP_LOOK[p.t].with) || []).map((w) => w[0])]) propCount[name] = (propCount[name] || 0) + 1;
-    for (const [name, n] of Object.entries(propCount)) if (MESH[name] !== undefined) this.propSets[name] = { ...mkBoxVAO(n + 24, MESH[name]), all: mkBoxVAO(n + 24, MESH[name]), data: new Float32Array((n + 24) * BOX_STRIDE) };   // headroom: collapses add rubble
 
-    // Foliage: 4 types, per-frame culled instance buffers
-    const lists = [[], [], [], []];
-    this.treeByBox = new Map();
-    map.trees.forEach((t) => { this.treeByBox.set(t.boxId, t); lists[t.type].push(t); });
-    for (const b of map.bushes) lists[3].push(b);
-    for (const list of lists) for (const t of list) {
-      const R = FOLIAGE_REF[t.type];
-      t.sy = t.h / R.h;
-      t.sxz = t.sy * clamp(t.r / R.r / t.sy, 0.75, 1.3);
-      t.fall = 0; t.fallTarget = 0; t.fallDir = 0;
-    }
     // each type has a near mesh and a low-card LOD mesh (distant trees and the shadow pass)
     this.foliage = [0, 1, 2, 3].map((type) => {
-      const cap = Math.max(1, lists[type].length);
+      const cap = 1;
       const meshes = [0, 1].map((lod) => {
         const geo = foliageGeometry(type, 7 + type, lod);
         const vao = mkVAO();
@@ -648,9 +624,10 @@ export class Renderer {
         gl.bindVertexArray(null);
         return { vao, ib, data, verts: geo.length / 10, count: 0 };
       });
-      return { type, list: lists[type], meshes };
+      return { type, list: [], meshes };
     });
     this.falling = new Set();
+    this.setFoliage();
 
     // far field: sparse 4-blade tufts every 0.5 m; near field: dense clumps of thin strands every 0.17 m
     const mkGrass = (geo) => { const o = { vao: mkVAO(), verts: geo.length / 8 }; buf(geo); attr(0, 3, 32, 0); attr(1, 4, 32, 12); attr(2, 1, 32, 28); gl.bindVertexArray(null); return o; };
@@ -706,6 +683,100 @@ export class Renderer {
     this.splatIB = buf(this.splats.byteLength, gl.ARRAY_BUFFER, gl.DYNAMIC_DRAW);
     attr(1, 4, 32, 0, 1); attr(2, 4, 32, 16, 1);
     gl.bindVertexArray(null);
+  }
+
+  async installMeshes(meshes) {
+    const gl = this.gl, ids = {};
+    let batchStart = performance.now();
+    for (const [name, mesh] of Object.entries(meshes)) {
+      gl.bindVertexArray(null);
+      const vb = gl.createBuffer(), ib = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, vb); gl.bufferData(gl.ARRAY_BUFFER, mesh.verts, gl.STATIC_DRAW);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, mesh.idx, gl.STATIC_DRAW);
+      const id = this.shapeBufs.length;
+      this.shapeBufs.push({ vb, ib, count: mesh.idx.length, stride: 28 });
+      this.dynShapes.push(this.makeBoxSet(512, id));
+      this.dynShadowShapes.push(this.makeBoxSet(256, id));
+      this.vmShapes.push(this.makeBoxSet(8, id));
+      this.meshRadius[name] = Math.hypot(...mesh.max.map((v, i) => Math.max(Math.abs(v), Math.abs(mesh.min[i]))));
+      ids[name] = id;
+      if (performance.now() - batchStart > 4) {
+        await new Promise(requestAnimationFrame);
+        batchStart = performance.now();
+      }
+    }
+    for (const [name, id] of Object.entries(ids)) {
+      const low = ids[name.replace(/_l[12]$/, '') + '_l2'];
+      if (low === undefined || low === id) continue;
+      this.dynShapesLow[id] = this.makeBoxSet(512, low, this.dynShapes[id].ib);
+      this.dynShadowShapesLow[id] = this.makeBoxSet(256, low, this.dynShadowShapes[id].ib);
+    }
+    Object.assign(MESH, ids);
+    this.prepareProps();
+  }
+
+  reserveInstances(set, count) {
+    if (set.capacity >= count) return;
+    set.capacity = count;
+    const gl = this.gl;
+    gl.bindBuffer(gl.ARRAY_BUFFER, set.ib);
+    gl.bufferData(gl.ARRAY_BUFFER, count * BOX_STRIDE * 4, gl.DYNAMIC_DRAW);
+  }
+
+  prepareProps() {
+    const counts = new Map();
+    for (const p of this.map.props) {
+      const names = [p.t, ...(PROP_LOOK[p.t]?.with || []).map(([name]) => name)];
+      for (const name of names) counts.set(name, (counts.get(name) || 0) + 1);
+    }
+    for (const [name, n] of counts) {
+      if (MESH[name] === undefined) continue;
+      const cap = n + 24;
+      let set = this.propSets[name];
+      if (set && set.capacity >= cap) continue;
+      if (set) {
+        this.reserveInstances(set, cap); this.reserveInstances(set.all, cap);
+      } else {
+        set = this.propSets[name] = this.makeBoxSet(cap, MESH[name]);
+        set.all = this.makeBoxSet(cap, MESH[name]);
+      }
+      set.data = new Float32Array(cap * BOX_STRIDE);
+    }
+  }
+
+  setFoliage() {
+    const gl = this.gl;
+    this.treeByBox = new Map(this.map.trees.map((t) => [t.boxId, t]));
+    for (const group of this.foliage) group.list = [];
+    for (const t of this.map.trees) this.foliage[t.type].list.push(t);
+    this.foliage[3].list.push(...this.map.bushes);
+    for (const { list, meshes } of this.foliage) {
+      for (const t of list) {
+        const ref = FOLIAGE_REF[t.type];
+        t.sy = t.h / ref.h;
+        t.sxz = t.sy * clamp(t.r / ref.r / t.sy, 0.75, 1.3);
+        t.fall = t.fallTarget = t.fallDir = 0;
+      }
+      for (const mesh of meshes) {
+        mesh.count = 0;
+        if (mesh.data.length >= list.length * TREE_STRIDE) continue;
+        mesh.data = new Float32Array(list.length * TREE_STRIDE);
+        gl.bindBuffer(gl.ARRAY_BUFFER, mesh.ib);
+        gl.bufferData(gl.ARRAY_BUFFER, mesh.data.byteLength, gl.DYNAMIC_DRAW);
+      }
+    }
+    this.falling.clear();
+  }
+
+  setMap(map) {
+    this.map = map;
+    this.setFoliage();
+    this.prepareProps();
+    this.reserveInstances(this.glassSet, map.boxes.filter((b) => b.kind === KIND.GLASS).length);
+    this.glassData = null; this.propVis = null; this.cullAt = null;
+    this.createRoadTex();
+    this.clearGroundFx();
+    this.updateTerrain(null);
   }
 
   writeTerrainVerts(i0, j0, i1, j1) {
@@ -827,12 +898,12 @@ export class Renderer {
         for (let j = j0; j <= j1; j++) for (let ii = i0; ii <= i1; ii++) {
           const x = (ii + 0.5) * px - MAP_SIZE / 2, z = (j + 0.5) * px - MAP_SIZE / 2;
           const t = clamp(((x - ax) * dx + (z - az) * dz) / l2, 0, 1), d = Math.hypot(x - ax - dx * t, z - az - dz * t);
-          const val = Math.round(255 * Math.max(0, 1 - d / 4));
+          const val = Math.round(255 * Math.max(0, 1 - d / (r.infantry ? 1.8 : 4)));
           if (val > v[j * S + ii]) v[j * S + ii] = val;
         }
       }
     }
-    this.roadTex = gl.createTexture();
+    this.roadTex ||= gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, this.roadTex);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, S, S, 0, gl.RED, gl.UNSIGNED_BYTE, v);
@@ -907,16 +978,22 @@ export class Renderer {
     let ng = 0;
     for (const b of map.boxes) {
       if (b.kind === KIND.GLASS) { if (visible[b.id] && ng < this.glassSet.capacity) { mat4.compose(m, (b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2, 0, 0, 0, b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]); glass.set(m, ng * BOX_STRIDE); glass.set([0.55, 0.62, 0.6, MAT.WINDOW], ng * BOX_STRIDE + 16); ng++; } continue; }
-      if (b.stair || b.kind === KIND.TRUNK || b.kind === KIND.POLE || b.kind === KIND.PROP || b.kind === KIND.FENCE || (b.kind === KIND.BRIDGE && !b.pier) || !visible[b.id]) continue;   // trees, lamps, poles, props, bridge decks: drawn elsewhere
+      if (b.ghost || b.stair || b.kind === KIND.TRUNK || (b.kind === KIND.POLE && !b.prop) || (b.prop && this.propSets[b.prop]) || (b.kind === KIND.BRIDGE && !b.pier) || !visible[b.id]) continue;   // trees, lamps, poles, props, bridge decks: drawn elsewhere
       if (b.kind === KIND.SANDBAG && this.q.bags !== 0) { nb = this.writeBags(b, bags, nb, m); continue; }   // low preset: plain boxes
       const sx = b.max[0] - b.min[0], sy = b.max[1] - b.min[1], sz = b.max[2] - b.min[2];
       mat4.compose(m, (b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2, 0, 0, 0, sx, sy, sz);
       data.set(m, n * BOX_STRIDE);
       const o = n * BOX_STRIDE + 16;
       const bld = b.building >= 0 ? map.buildings[b.building] : null;
-      if (b.kind === KIND.WALL && bld) data[n * BOX_STRIDE + 11] = ((bld.cond ?? 1) + 1) * 1000 + bld.y0;   // condition + floor height for the wall shader
+      if (b.kind === KIND.WALL && bld && !b.chimney) data[n * BOX_STRIDE + 11] = ((bld.cond ?? 1) + 1) * 1000 + bld.y0;   // condition + floor height for the wall shader
       if (b.kind === KIND.ROOF && bld) data[n * BOX_STRIDE + 11] = bld.cond ?? 1;
-      if (b.kind === KIND.WALL) { const c = b.color || [0.75, 0.72, 0.66]; const l = (c[0] + c[1] + c[2]) / 3; data[o] = (c[0] * 0.6 + l * 0.4) * 0.8; data[o + 1] = (c[1] * 0.6 + l * 0.4) * 0.78; data[o + 2] = (c[2] * 0.6 + l * 0.4) * 0.74; data[o + 3] = MAT.PLASTER; }
+      if (b.chimney) data.set(b.cap ? [0.5, 0.48, 0.44, MAT.CONCRETE] : [0.5, 0.25, 0.16, MAT.STONE], o);   // brick stack, cast cap
+      else if (b.kind === KIND.WALL) { const c = b.color || [0.75, 0.72, 0.66]; const l = (c[0] + c[1] + c[2]) / 3; data[o] = (c[0] * 0.6 + l * 0.4) * 0.8; data[o + 1] = (c[1] * 0.6 + l * 0.4) * 0.78; data[o + 2] = (c[2] * 0.6 + l * 0.4) * 0.74; data[o + 3] = MAT.PLASTER; }
+      else if (b.kind === KIND.LANDMARK) {
+        const material = { brick: [0.55, 0.27, 0.17, MAT.STONE], pale: [0.82, 0.78, 0.63, MAT.CONCRETE], metal: [0.2, 0.21, 0.21, MAT.METAL] };
+        data.set(material[b.surface] || [0.49, 0.47, 0.42, MAT.CONCRETE], o);
+      }
+      else if (b.prop && PROP_LOOK[b.prop]) { const look = PROP_LOOK[b.prop]; data.set([...look.cols[0], look.mat], o); }
       else if (b.kind === KIND.ROOF) { data[o] = 0.38; data[o + 1] = 0.2; data[o + 2] = 0.15; data[o + 3] = MAT.ROOF; }
       else if (b.kind === KIND.CRATE) { data[o] = 0.5; data[o + 1] = 0.36; data[o + 2] = 0.2; data[o + 3] = MAT.WOOD; }
       else if (b.kind === KIND.BRIDGE) { data[o] = 0.3; data[o + 1] = 0.22; data[o + 2] = 0.15; data[o + 3] = MAT.TIMBER; }   // pier
@@ -926,7 +1003,8 @@ export class Renderer {
       else { data[o] = 0.56; data[o + 1] = 0.5; data[o + 2] = 0.35; data[o + 3] = MAT.SANDBAG; }
       n++;
     }
-    for (const e of extra) { if (n >= this.staticBoxes.capacity) break; data.set(e, n * BOX_STRIDE); n++; }
+    this.reserveInstances(this.staticBoxes, n + extra.length);
+    for (const e of extra) { data.set(e, n * BOX_STRIDE); n++; }
     const gl = this.gl;
     this.bagCount = nb; this.staticDirtyCull = true;   // uploaded per frame by cullStatic
     this.uploadInstances(this.staticBagsAll, bags, nb); this.shadowStaticDirty = true;

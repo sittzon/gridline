@@ -11,6 +11,7 @@ export const CONTROLS = [
     ['Rifle · launcher · knife', ['1', '2', '3'], [3]], ['Swap rifle / launcher', ['Q'], [3]], ['Enter vehicle · revive', ['E'], [4]], ['Flashlight', ['F'], [15]],
   ]],
   ['In a vehicle', [['Exit', ['E'], [4]], ['Switch seat', ['F'], [13]], ['Handbrake (jeep)', ['Space'], [0]], ['Climb · descend (helicopter)', ['Space', 'Ctrl'], [0, 1]]]],
+  ['Squad', [['Mark objective or danger', ['B', 'MMB'], [14]], ['Request repair or revive', ['H'], [6, 14]]]],
   ['Battle', [['Scoreboard', ['Tab'], [8]], ['Chat', ['Enter'], []], ['Free the mouse', ['Esc'], []], ['This menu', ['P'], [9]], ['Performance overlay', ['F3'], []]]],
 ];
 // Gamepad button names (W3C standard mapping), per layout: Xbox-style or PlayStation
@@ -72,6 +73,7 @@ export class Input {
       if (this.cursor && this.locked) { this.onCursor?.('down', this.cursor.x, this.cursor.y, e.button); return; }
       // lockBlocked (set by main): no capture while dead / on the deploy map, so the spawn map stays clickable
       if (!this.locked && !this.isTouch) { if (!this.lockBlocked?.()) this.requestLock(); return; }
+      if (e.button === 1) { e.preventDefault(); this.pressed.add('KeyB'); }
       if (e.button === 0) this.mouse.l = true;
       if (e.button === 2) { this.mouse.r = true; if (this.toggleAim) this.adsLatch = !this.adsLatch; }
     });
@@ -139,6 +141,9 @@ export class Input {
     this.adsBtn = root.querySelector('.b-ads');
     btn('.b-fire', 'fire'); btn('.b-ads', 'ads'); btn('.b-jump', 'jump'); btn('.b-crouch', 'crouch');
     btn('.b-reload', 'reload'); btn('.b-nade', 'grenade'); btn('.b-weapon', 'weapon'); btn('.b-use', 'use');
+    for (const [selector, code] of [['.b-ping', 'KeyB'], ['.b-aid', 'KeyH']]) {
+      root.querySelector(selector).addEventListener('pointerdown', (e) => { e.preventDefault(); this.pressed.add(code); });
+    }
     const area = this.canvas;
     const onStart = (e) => {
       for (const t of e.changedTouches) {
@@ -213,6 +218,7 @@ export class Input {
     if (edge(4)) this.pressed.add('PadLB'); if (edge(5)) this.pressed.add('PadRB');
     if (edge(9)) this.pressed.add('KeyP');                                                 // Menu / Options: pause menu
     if (this.blockGame) { for (let i = 0; i < 17; i++) this.gpPrev[i] = b(i); return; }   // a menu is open: the pad works the menu only
+    if (edge(14)) this.pressed.add(b(6) ? 'KeyH' : 'KeyB');
     this.gp.mx = dz(g.axes[0] || 0); this.gp.mz = -dz(g.axes[1] || 0);
     const lx = dz(g.axes[2] || 0), ly = dz(g.axes[3] || 0);
     const s = 3.2 * this.sens * (1 - this.adsAmount * 0.5) * dt;
