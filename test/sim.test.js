@@ -518,7 +518,7 @@ test('bridge railings stop a soldier walking off the side', async () => {
   }
 });
 
-test('driving through a fence smashes it and slows the vehicle; soldiers and bullets ignore fences', async () => {
+test('driving through a fence smashes it and slows the vehicle; bullets pass, soldiers are stopped (or hop it)', async () => {
   const { createVehicle, stepVehicle, VT } = await import('../shared/vehicles.js');
   const { KIND } = await import('../shared/map.js');
   const m = createMap(1337);
@@ -537,6 +537,24 @@ test('driving through a fence smashes it and slows the vehicle; soldiers and bul
   }
   assert.ok(crushed, 'the jeep smashes the fence');
   assert.ok(after < before * 0.9, `and loses speed doing it (${before.toFixed(1)} -> ${after.toFixed(1)} m/s)`);
+  // soldiers: walk square at a standing fence and stay on their side; a jump carries them over
+  const { createPlayerState, stepPlayer } = await import('../shared/sim.js');
+  const { BTN } = await import('../shared/constants.js');
+  const m2 = createMap(1337), f = m2.fences.find((q) => Math.abs(m2.heightAt(q.x + q.uz * 3, q.z - q.ux * 3) - q.y) < 0.3 && Math.abs(m2.heightAt(q.x - q.uz * 3, q.z + q.ux * 3) - q.y) < 0.3);
+  assert.ok(f, 'a fence on level ground');
+  const nx = f.uz, nz = -f.ux;   // the fence's normal
+  const cross = (jump) => {
+    const s = createPlayerState(); s.alive = 1; s.x = f.x + nx * 3; s.z = f.z + nz * 3; s.y = m2.heightAt(s.x, s.z); s.onGround = 1;
+    const yaw = Math.atan2(nx, nz);   // facing -n: toward the fence
+    for (let i = 0; i < 120; i++) stepPlayer(s, { buttons: jump && i === 22 ? BTN.JUMP : 0, mx: 0, mz: 1, yaw, pitch: 0, weapon: 0 }, m2, 1 / 60);
+    return (s.x - f.x) * nx + (s.z - f.z) * nz;   // which side it ended on
+  };
+  assert.ok(cross(false) > 0, 'walking: stopped by the fence');
+  assert.ok(cross(true) < 0, 'jumping: over it');
+  const hit = m2.raycast(f.x + nx * 3, f.y + 0.8, f.z + nz * 3, -nx, 0, -nz, 6);
+  assert.ok(!hit.kind || hit.t > 3.2, 'bullets pass through the rails');
+  m2.alive[f.boxId] = 0;
+  assert.ok(cross(false) < 0, 'a smashed fence no longer stops anyone');
 });
 
 test('radio mast: two fundaments lost to explosives topple it; it lands as fixed cover and resets with the round', async () => {

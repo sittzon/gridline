@@ -1,5 +1,5 @@
 // Game-wide constants shared by client and server.
-export const PROTOCOL_VERSION = 31; // 31: glazed windows narrowed by wall piers (new wall blocks)
+export const PROTOCOL_VERSION = 32; // 32: fences stop soldiers on foot (shared movement)
 export const TICK_RATE = 60;
 export const DT = 1 / TICK_RATE;
 export const SNAPSHOT_EVERY = 3; // ticks between snapshots -> 20 Hz

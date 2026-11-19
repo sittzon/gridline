@@ -920,6 +920,7 @@ export function createMap(source = 1337) {
   // ---------- Props & dressing (Blender meshes drawn by the client; collision boxes where they matter) ----------
   // props: { t: mesh name, x, y, z, yaw, s: scale, boxId (-1 = visual only), support: box that must survive (upper floors) }
   const props = [], poleLines = [], vehOnly = [];
+  const fences = [];   // { x, y, z, ux, uz, boxId }: each fence's centre, its run direction and its (vehicle) collider
   const prop = (t, x, y, z, yaw, s = 1, box = null, hp = 0, support = -1) => {
     const p = { t, x, y, z, yaw, s, boxId: -1, support };
     if (box) p.boxId = addBox(x - box[0], y + (box[3] || 0), z - box[1], x + box[0], y + box[2], z + box[1], KIND.PROP, hp);
@@ -1015,9 +1016,10 @@ export function createMap(source = 1337) {
         if (y < 0.4 || sites.some((st) => Math.hypot(x - st.x, z - st.z) < st.inner) || overlaps(x - 1.5, z - 1.5, x + 1.5, z + 1.5, 0)) continue;
         const fyaw = Math.atan2(tx, tz) + (prng() - 0.5) * 0.15, fp = prop('fence', x, y, z, fyaw, 1);
         const fhx = Math.abs(Math.sin(fyaw)) * 1.5 + Math.abs(Math.cos(fyaw)) * 0.1, fhz = Math.abs(Math.cos(fyaw)) * 1.5 + Math.abs(Math.sin(fyaw)) * 0.1;
-        fp.boxId = addBox(x - fhx, y, z - fhz, x + fhx, y + 1.2, z + fhz, KIND.FENCE, 30);   // only vehicles feel it: they smash through, losing speed
+        fp.boxId = addBox(x - fhx, y, z - fhz, x + fhx, y + 1.2, z + fhz, KIND.FENCE, 30);   // vehicles smash through, losing speed
         boxes[fp.boxId].prop = fp.t;
         vehOnly.push(fp.boxId);
+        fences.push({ x, y, z, ux: Math.sin(fyaw), uz: Math.cos(fyaw), boxId: fp.boxId });   // soldiers meet the rails themselves (sim.js)
       }
     }
   }
@@ -1316,7 +1318,7 @@ export function createMap(source = 1337) {
 
   return {
     level: layout.key, name: layout.name, seed, routeVersion: 0, size: MAP_SIZE, res: MAP_RES, cell: CELL, heights, origHeights: heights.slice(), heightAt, normalAt,
-    boxes, buildings, flags, hqs, towers, dormant, trees, bushes, lamps, ammo, bagWalls, vehicleSpawns, roads, props, poleLines, bridges, groundAt, vehOnly, alive, queryBoxes, raycast, visible, craters: [],
+    boxes, buildings, flags, hqs, towers, dormant, fences, trees, bushes, lamps, ammo, bagWalls, vehicleSpawns, roads, props, poleLines, bridges, groundAt, vehOnly, alive, queryBoxes, raycast, visible, craters: [],
   };
 }
 

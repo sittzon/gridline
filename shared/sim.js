@@ -70,6 +70,29 @@ function moveAxis(s, map, axis, delta, h, allowStep) {
   if (axis === 0) s.vx = 0; else s.vz = 0;
 }
 
+// Fences stop soldiers on foot: each is a 3 m run of rails at its real angle (the AABB collider is the vehicles'
+// - for a slanted fence it is a square much bigger than the fence). Pushed back out along the fence's normal, the
+// soldier loses the speed carried into it. It blocks feet below FENCE.clear (step height): a running jump hops it.
+export const FENCE = { half: 1.5, thick: 0.07, clear: 0.55 };
+function fencePush(s, map, h, px, pz) {
+  const R = PLAYER.radius + FENCE.thick;
+  for (const f of map.fences || []) {
+    if (Math.abs(s.x - f.x) > 2.2 || Math.abs(s.z - f.z) > 2.2 || !map.alive[f.boxId]) continue;
+    if (s.y >= f.y + FENCE.clear || s.y + h <= f.y) continue;
+    const rx = s.x - f.x, rz = s.z - f.z, a = clamp(rx * f.ux + rz * f.uz, -FENCE.half, FENCE.half);
+    const cx = f.x + f.ux * a, cz = f.z + f.uz * a;
+    let nx = s.x - cx, nz = s.z - cz, d = Math.hypot(nx, nz);
+    if (d >= R) continue;
+    if (d < 1e-6) {   // right on the rail: back out to the side we came from
+      const side = (px - f.x) * f.uz - (pz - f.z) * f.ux >= 0 ? 1 : -1;
+      nx = f.uz * side; nz = -f.ux * side;
+    } else { nx /= d; nz /= d; }
+    s.x = cx + nx * (R + EPS); s.z = cz + nz * (R + EPS);
+    const vn = s.vx * nx + s.vz * nz;
+    if (vn < 0) { s.vx -= nx * vn; s.vz -= nz * vn; }
+  }
+}
+
 export function stepPlayer(s, inp, map, dt) {
   const ev = { fired: -1, spread: 0, threw: false, reloaded: false, jumped: false, landed: 0 };
   if (!s.alive) return ev;
@@ -121,9 +144,10 @@ export function stepPlayer(s, inp, map, dt) {
   const h = playerHeight(s);
   const wasGround = s.onGround;
   // grounded step-ups, plus mantling onto low cover at the top of a jump
-  const canStep = wasGround || s.vy < 2.5;
+  const canStep = wasGround || s.vy < 2.5, px = s.x, pz = s.z;
   moveAxis(s, map, 0, s.vx * dt, h, canStep);
   moveAxis(s, map, 2, s.vz * dt, h, canStep);
+  fencePush(s, map, h, px, pz);
   s.x = clamp(s.x, -PLAY_BOUND, PLAY_BOUND);
   s.z = clamp(s.z, -PLAY_BOUND, PLAY_BOUND);
 
