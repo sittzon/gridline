@@ -1030,31 +1030,124 @@ def build_jeep():
     part('jeep_mgshield', shield, box((0, 0.0, -0.17), (0.2, 0.03, 0.05), 0.006)); AO['jeep_mgshield'] = (0.15, 0.5)
 
 def build_heli():
-    # fuselage lofted nose -> cabin -> tail boom
-    st = [(-3.65, 0.08, 0.06, 1.35), (-3.5, 0.32, 0.3, 1.35), (-3.1, 0.6, 0.55, 1.45), (-2.4, 0.82, 0.75, 1.6), (-1.6, 0.9, 0.85, 1.65),
-          (0.6, 0.9, 0.88, 1.68), (1.4, 0.75, 0.75, 1.85), (2.0, 0.45, 0.48, 2.05), (3.0, 0.33, 0.33, 2.1), (5.0, 0.24, 0.24, 2.12), (6.5, 0.17, 0.18, 2.15)]
-    fus = loft([ring((0, y, z), a, b, 2.6, 24, 'z') for z, a, b, y in st])
+    """AH-9: a gunship with a troop cabin. Tandem stepped cockpit under a faceted canopy, twin engines over the cabin,
+    stub wings with rocket pods and missile rails, skids. Body space: -Z forward, ground at y = 0; main rotor hub at
+    (0, 3.32, 0.2), tail rotor at (0.25, 3.0, 6.3), chin gun at (0, 0.8, -3.2). One mesh per surface, the rotor head,
+    tail rotor, blades and gun on their own so they can turn."""
+    B, G, GL = [], [], []        # paint, dark fittings, glass
+    st = [(-3.72, 0.05, 0.05, 1.05, 2.0), (-3.5, 0.26, 0.23, 1.05, 2.2), (-3.0, 0.48, 0.42, 1.08, 2.6), (-2.4, 0.64, 0.58, 1.14, 3.0), (-1.6, 0.8, 0.76, 1.28, 3.4),
+          (-0.6, 0.92, 0.95, 1.55, 3.8), (0.9, 0.92, 0.98, 1.6, 3.8), (1.6, 0.74, 0.8, 1.78, 3.0), (2.2, 0.45, 0.5, 2.0, 2.4), (3.2, 0.3, 0.32, 2.08, 2.0),
+          (5.2, 0.22, 0.23, 2.12, 2.0), (6.5, 0.15, 0.17, 2.15, 2.0)]
+    fus = loft([ring((0, y, z), a_, b_, n, 28, 'z') for z, a_, b_, y, n in st])
     subsurf(fus, 1)
-    o = [fus]
-    o.append(loft([ring((0, 2.45, z), a, b, 2.4, 18, 'z') for z, a, b in ((-1.0, 0.3, 0.2), (-0.7, 0.6, 0.38), (1.2, 0.62, 0.4), (1.7, 0.4, 0.28))]))  # engine nacelle
-    fin = poly_loft([(5.7, [(-0.06, 2.0), (0.06, 2.0), (0.06, 2.4), (-0.06, 2.4)]), (6.6, [(-0.05, 2.1), (0.05, 2.1), (0.04, 3.9), (-0.04, 3.9)])], 30)
-    o.append(fin)
-    o.append(box((0, 2.15, 5.75), (2.1, 0.07, 0.5), 0.02, fn=lambda x, y, z: (x, y, z + 0.25 * abs(x))))   # stabiliser
+    B.append(fus)
+    # canopy: flat panes over the gunner (front, low) and the pilot (behind, higher), framed
+    def cpoly(wb, wt, yb, yt): ym = yb + 0.45 * (yt - yb); return [(-wb, yb), (wb, yb), (wb * 1.04, ym), (wt, yt), (-wt, yt), (-wb * 1.04, ym)]
+    cst = [(-3.08, 0.3, 0.1, 1.32, 1.42), (-2.55, 0.54, 0.3, 1.3, 1.96), (-1.8, 0.62, 0.36, 1.4, 2.08), (-1.72, 0.64, 0.38, 1.42, 2.27), (-0.95, 0.7, 0.42, 1.55, 2.44), (-0.45, 0.66, 0.38, 1.7, 2.42)]
+    GL.append(poly_loft([(z, cpoly(wb, wt, yb, yt)) for z, wb, wt, yb, yt in cst], 20, 'canopy'))
+    for i in (2, 3, 4):                                    # side ridge points sit just outside the glass
+        pass
+    rails = [[], [], [], []]
+    for z, wb, wt, yb, yt in cst:
+        P = cpoly(wb, wt, yb, yt)
+        for k, idx in enumerate((2, 3, 4, 5)): rails[k].append((P[idx][0] * 1.01, P[idx][1] + 0.005, z))
+        if z in (-2.55, -1.8, -1.72, -0.95, -0.45):
+            B.append(tube([(P[i][0] * 1.012, P[i][1] + 0.006, z) for i in (1, 2, 3, 4, 5, 0)], 0.028, 6))     # hoops
+    for r in rails: B.append(tube(r, 0.026, 6))
+    B.append(tube([(0, 1.43, -3.09), (0, 1.97, -2.55)], 0.022, 6))                                           # windscreen centre post
     for sx in (-1, 1):
-        o.append(box((sx * 1.2, 1.3, -0.5), (1.0, 0.1, 0.75), 0.03, fn=lambda x, y, z: (x, y, z * (1 - 0.3 * (x * sx + 0.5)))))  # stub wing
-        o.append(cyl((sx * 1.55, 1.08, 0.15), (sx * 1.55, 1.08, -1.15), 0.2, None, 16, 40, 0.02))          # rocket pod
-        o.append(cyl((sx * 1.55, 1.08, -1.15), (sx * 1.55, 1.08, -1.2), 0.17, 0.12, 16, 40))
-        o.append(box((sx * 0.9, 1.62, 0.25), (0.04, 1.0, 1.25), 0.01))                                       # sliding door
-        o.append(cyl((sx * 0.5, 2.5, 1.5), (sx * 0.62, 2.55, 1.9), 0.17, 0.15, 14, 40))                       # exhausts
-    o.append(cyl((0, 2.75, 0.2), (0, 3.3, 0.2), 0.12, 0.1, 14, 40))                                         # mast
-    o.append(uvsphere((0, 3.28, 0.2), (0.26, 0.11, 0.26), 14, 8))                                           # hub
-    o.append(uvsphere((0, 0.8, -3.2), (0.22, 0.2, 0.22), 14, 8))                                            # chin turret ball
-    part('heli_body', *o)
-    AO['heli_body'] = (0.5, 0.7)
-    canopy = uvsphere((0, 1.95, -2.4), (0.8, 0.62, 1.15), 20, 12, fn=lambda x, y, z: (x, max(y, -0.15), z))
-    part('heli_glass', canopy)
-    blade = poly_loft([(z, [(-0.18 * k, -0.02 * k), (0.18 * k, 0.0), (0.16 * k, 0.025 * k), (-0.16 * k, 0.02 * k)]) for z, k in ((-0.25, 1.0), (-2.5, 0.95), (-5.6, 0.75), (-5.75, 0.4))], 40, 'blade')
+        G.append(tube([(sx * 0.12, 1.52, -3.0), (sx * 0.2, 1.8, -2.72)], 0.008, 4))                           # wipers
+        G.append(box((sx * 0.68, 1.6, -1.35), (0.02, 0.05, 0.16), 0.006)); G.append(box((sx * 0.6, 1.5, -2.2), (0.02, 0.05, 0.14), 0.006))   # canopy handles
+    # nose: sensor ball, pitot tubes, wire cutters above and below the cockpit
+    G.append(uvsphere((0, 1.24, -3.62), (0.17, 0.17, 0.17), 14, 10)); GL.append(cyl((0, 1.24, -3.76), (0, 1.24, -3.795), 0.08, None, 12, 40))
+    B.append(cyl((0, 1.24, -3.5), (0, 1.24, -3.62), 0.2, 0.18, 16, 40))
+    for sx in (-1, 1): G.append(tube([(sx * 0.3, 1.0, -3.4), (sx * 0.34, 1.0, -3.85)], 0.012, 5))
+    G.append(plate([(-0.5, 2.44), (-0.9, 2.44), (-0.72, 2.78)], 'x', -0.012, 0.012, 0.0))
+    G.append(plate([(-2.7, 0.62), (-2.3, 0.6), (-2.62, 0.3)], 'x', -0.012, 0.012, 0.0))
+    B.append(uvsphere((0, 0.8, -3.2), (0.24, 0.2, 0.24), 14, 8))                                              # chin turret
+    B.append(box((0, 0.62, -2.6), (0.36, 0.14, 0.9), 0.05, 3))                                                # ammunition fairing
+    # engines: gearbox fairing, two nacelles with intakes and upturned exhausts
+    B.append(loft([ring((0, 2.62, z), a_, b_, 3.0, 18, 'z') for z, a_, b_ in ((-0.75, 0.2, 0.12), (-0.5, 0.42, 0.3), (1.0, 0.44, 0.32), (1.5, 0.3, 0.2), (2.0, 0.12, 0.08))]))
+    for sx in (-1, 1):
+        B.append(loft([ring((sx * 0.52, 2.5, z), a_, b_, 2.6, 16, 'z') for z, a_, b_ in ((-0.35, 0.22, 0.22), (-0.2, 0.3, 0.29), (1.0, 0.31, 0.3), (1.5, 0.24, 0.24))]))
+        B.append(at(torus((0, 0, 0), 0.22, 0.035, 16, 6), Matrix.Translation((sx * 0.52, 2.5, -0.36))))                    # intake lip
+        G.append(cyl((sx * 0.52, 2.5, -0.33), (sx * 0.52, 2.5, -0.3), 0.2, None, 14, 40)); G.append(uvsphere((sx * 0.52, 2.5, -0.38), (0.09, 0.09, 0.14), 10, 6))
+        G.append(bent([(sx * 0.52, 2.5, 1.45), (sx * 0.6, 2.55, 1.85), (sx * 0.86, 2.82, 2.15)], 0.19, 12, 0.2))           # exhaust, turned up and out
+        G.append(at(torus((0, 0, 0), 0.19, 0.02, 12, 4), Matrix.Translation((sx * 0.87, 2.83, 2.16)) @ Matrix.Rotation(-0.75, 4, 'X') @ Matrix.Rotation(sx * 0.6, 4, 'Y')))
+        for i in range(4): G.append(box((sx * 0.84, 2.5, 0.0 + i * 0.22), (0.02, 0.2, 0.12), 0.004))                        # cooling louvres
+    B.append(cyl((0, 2.9, 0.2), (0, 3.0, 0.2), 0.3, 0.24, 16, 40, 0.01))                                      # mast fairing
+    G.append(cyl((0, 2.98, 0.2), (0, 3.3, 0.2), 0.09, None, 12)); G.append(cyl((0, 3.06, 0.2), (0, 3.1, 0.2), 0.22, None, 16, 40, 0.008))   # mast and swashplate
+    G.append(cyl((0, 2.93, 1.7), (0, 3.08, 1.7), 0.1, 0.12, 10)); G.append(uvsphere((0, 3.12, 1.7), (0.12, 0.08, 0.12), 10, 6))            # infra-red jammer
+    # cabin: sliding doors with windows, rails, steps
+    for sx in (-1, 1):
+        B.append(box((sx * 0.93, 1.62, 0.3), (0.035, 1.02, 1.3), 0.012))
+        GL.append(box((sx * 0.95, 1.86, 0.3), (0.012, 0.42, 0.8), 0.0))
+        GL.append(box((sx * 0.935, 1.86, -0.72), (0.012, 0.36, 0.45), 0.0))
+        G.append(box((sx * 0.955, 2.16, 0.5), (0.02, 0.03, 1.9), 0.006)); G.append(box((sx * 0.955, 1.1, 0.5), (0.02, 0.03, 1.9), 0.006))
+        G.append(box((sx * 0.955, 1.55, -0.25), (0.02, 0.12, 0.03), 0.006))
+        G.append(box((sx * 0.96, 0.78, 0.3), (0.2, 0.03, 0.5), 0.008))                                        # boarding step
+        # stub wing with a rocket pod under it and a twin missile rail at the tip
+        B.append(box((sx * 1.28, 1.32, -0.45), (1.0, 0.1, 0.8), 0.035, fn=lambda x, y, z, sx=sx: (x, y - 0.06 * (x * sx + 0.5), z * (1 - 0.35 * (x * sx + 0.5)))))
+        B.append(box((sx * 1.42, 1.2, -0.45), (0.06, 0.16, 0.5), 0.02))
+        B.append(cyl((sx * 1.42, 1.0, 0.25), (sx * 1.42, 1.0, -1.1), 0.21, None, 18, 40, 0.02))
+        B.append(cyl((sx * 1.42, 1.0, 0.25), (sx * 1.42, 1.0, 0.5), 0.2, 0.08, 18, 40))
+        G.append(cyl((sx * 1.42, 1.0, -1.1), (sx * 1.42, 1.0, -1.115), 0.19, None, 18, 40))
+        for i in range(7):
+            a = i / 6 * math.tau; r = 0.0 if i == 6 else 0.115
+            B.append(cyl((sx * 1.42 + math.cos(a) * r, 1.0 + math.sin(a) * r, -1.1), (sx * 1.42 + math.cos(a) * r, 1.0 + math.sin(a) * r, -1.13), 0.045, 0.03, 8))
+        B.append(box((sx * 1.78, 1.2, -0.45), (0.05, 0.3, 0.9), 0.015))
+        for dy in (-0.14, 0.14):
+            G.append(cyl((sx * 1.86, 1.2 + dy, 0.2), (sx * 1.86, 1.2 + dy, -1.0), 0.055, None, 10)); G.append(cyl((sx * 1.86, 1.2 + dy, -1.0), (sx * 1.86, 1.2 + dy, -1.14), 0.055, 0.015, 10))
+            for a in range(4):
+                G.append(box((sx * 1.86, 1.2 + dy, 0.12), (0.2, 0.008, 0.14), 0.0, rot=rot_z(a * math.pi / 2 + math.pi / 4)))
+        B.append(box((sx * 0.5, 2.1, 3.9), (0.1, 0.16, 0.34), 0.02))                                          # flare dispensers on the boom
+        # skids: tube with an upturned toe, two bowed cross tubes, a step
+        G.append(bent([(sx * 1.05, 0.36, -2.6), (sx * 1.05, 0.08, -2.2), (sx * 1.05, 0.08, 1.5)], 0.055, 8, 0.25))
+        for z in (-1.3, 0.6):
+            G.append(bent([(sx * 1.05, 0.08, z), (sx * 0.92, 0.5, z), (sx * 0.55, 0.78, z), (0, 0.84, z)], 0.045, 8, 0.2))
+        G.append(box((sx * 1.05, 0.03, -0.3), (0.12, 0.03, 2.6), 0.006))
+    # tail: drive-shaft cover, stabiliser with end plates, swept fin, gearbox, tail bumper, aerials
+    B.append(box((0, 2.33, 4.2), (0.16, 0.08, 4.2), 0.03))
+    B.append(box((0, 2.15, 5.7), (2.3, 0.07, 0.52), 0.02, fn=lambda x, y, z: (x, y, z + 0.25 * abs(x))))
+    for sx in (-1, 1): B.append(plate([(5.75, 1.85), (6.25, 1.92), (6.3, 2.5), (5.95, 2.48)], 'x', sx * 1.15 - 0.02, sx * 1.15 + 0.02, 0.006))
+    B.append(poly_loft([(5.5, [(-0.07, 2.0), (0.07, 2.0), (0.07, 2.35), (-0.07, 2.35)]), (6.1, [(-0.06, 2.0), (0.06, 2.0), (0.05, 3.0), (-0.05, 3.0)]), (6.75, [(-0.04, 2.9), (0.04, 2.9), (0.03, 3.95), (-0.03, 3.95)])], 30))
+    B.append(plate([(5.6, 1.98), (6.5, 2.0), (6.35, 1.62), (6.0, 1.7)], 'x', -0.03, 0.03, 0.008))             # ventral fin
+    G.append(bent([(0, 1.7, 6.1), (0, 1.5, 6.35), (0, 1.52, 6.55)], 0.025, 6, 0.08))                          # tail bumper
+    B.append(cyl((-0.05, 3.0, 6.3), (0.2, 3.0, 6.3), 0.14, 0.1, 12, 40, 0.01))                                # tail rotor gearbox
+    G.append(cyl((0, 3.95, 6.72), (0, 4.05, 6.72), 0.03, None, 6))
+    for z, y in ((2.6, 2.42), (4.6, 2.4)): G.append(plate([(z, y), (z + 0.3, y), (z + 0.2, y + 0.32), (z + 0.08, y + 0.32)], 'x', -0.008, 0.008, 0.0))   # blade aerials
+    G.append(plate([(-0.2, 0.62), (0.15, 0.62), (0.05, 0.36), (-0.12, 0.36)], 'x', -0.008, 0.008, 0.0))
+    G.append(tube([(0, 2.4, 3.0), (0, 2.42, 5.4), (0, 3.2, 6.25)], 0.006, 4))                                 # HF wire
+    part('heli_body', *B); AO['heli_body'] = (0.5, 0.7)
+    part('heli_gear', *G); AO['heli_gear'] = (0.25, 0.6)
+    part('heli_glass', *GL)
+    # rotor head (turns): hub, four blade grips with pitch horns and links, dampers
+    hub = [cyl((0, -0.06, 0), (0, 0.1, 0), 0.2, 0.16, 16, 40, 0.01), uvsphere((0, 0.13, 0), (0.14, 0.06, 0.14), 12, 6), cyl((0, -0.22, 0), (0, -0.06, 0), 0.1, None, 10)]
+    for i in range(4):
+        Rm = Matrix.Rotation(i * math.pi / 2, 4, 'Y')
+        hub.append(at(box((0, 0.02, -0.38), (0.2, 0.09, 0.4), 0.02), Rm))
+        hub.append(at(box((0, 0.02, -0.6), (0.26, 0.05, 0.14), 0.012), Rm))
+        hub.append(at(box((0.15, 0.0, -0.3), (0.12, 0.04, 0.06), 0.008), Rm))
+        hub.append(at(cyl((0.2, -0.24, -0.2), (0.2, 0.0, -0.3), 0.014, None, 5), Rm))
+        hub.append(at(cyl((-0.08, 0.02, -0.22), (-0.16, 0.02, -0.5), 0.025, None, 6), Rm))
+    part('heli_hub', *hub); AO['heli_hub'] = (0.15, 0.5)
+    blade = poly_loft([(z, [(-0.18 * k + sw, -0.02 * k), (0.18 * k + sw, 0.0), (0.16 * k + sw, 0.025 * k), (-0.16 * k + sw, 0.02 * k)])
+                       for z, k, sw in ((-0.5, 0.55, 0.0), (-0.75, 1.0, 0.0), (-5.35, 0.95, 0.0), (-5.7, 0.7, 0.1), (-5.8, 0.35, 0.16))], 40, 'blade')
     part('heli_blade', blade)
+    # tail rotor (turns about X): hub and four blades
+    tr = [cyl((-0.04, 0, 0), (0.1, 0, 0), 0.07, 0.05, 10)]
+    for i in range(4):
+        Rm = Matrix.Rotation(i * math.pi / 2, 4, 'X')
+        tr.append(at(box((0.03, 0.42, 0), (0.022, 0.66, 0.15), 0.006, fn=lambda x, y, z: (x, y, z * (1 - 0.25 * (y + 0.5)))), Rm))
+        tr.append(at(cyl((0.03, 0.05, 0), (0.03, 0.12, 0), 0.03, None, 6), Rm))
+    part('heli_trotor', *tr)
+    # chin gun (pivot at the origin, bore along -Z): cradle, three-barrel cannon, flash hider
+    gun = [box((0, -0.04, -0.12), (0.2, 0.16, 0.34), 0.03), cyl((0, -0.05, -0.25), (0, -0.05, -0.55), 0.07, None, 12)]
+    for i in range(3):
+        a = i / 3 * math.tau
+        gun.append(cyl((math.cos(a) * 0.032, -0.05 + math.sin(a) * 0.032, -0.3), (math.cos(a) * 0.032, -0.05 + math.sin(a) * 0.032, -1.0), 0.018, None, 8))
+    gun += [cyl((0, -0.05, -0.72), (0, -0.05, -0.76), 0.06, None, 10), cyl((0, -0.05, -0.98), (0, -0.05, -1.03), 0.06, None, 10)]
+    part('heli_gun', *gun); AO['heli_gun'] = (0.1, 0.5)
 
 # ================================================================= PROPS (world dressing; origin at the base centre, +Y up)
 def build_props():
@@ -1282,6 +1375,8 @@ if ONLY == 'jeep':
     build_wheels(); build_jeep()
 elif ONLY == 'tank':
     build_wheels(); build_tank()
+elif ONLY == 'heli':
+    build_heli()
 else:
     build_head(); build_scarf(); build_helmet(); build_torso(); build_vest(); build_limbs(); build_boot(); build_hands()
     build_rifle(); build_launcher()
@@ -1303,6 +1398,31 @@ if PREVIEW:
     for o in COL.objects:
         o.hide_render = True
     groups = dict(MESHES)
+    if 'heli_gear' in MESHES:       # the whole helicopter, coloured by part
+        SCENE.display.shading.color_type = 'OBJECT'
+        whole = []
+        def hinst(name, M, col):
+            for o in MESHES[name]:
+                c = bpy.data.objects.new(o.name + '_i', o.data); COL.objects.link(c); c.matrix_world = M; c.color = col; whole.append(c)
+        I4 = Matrix.Identity(4); dark = (0.07, 0.07, 0.07, 1)
+        hinst('heli_body', I4, (0.3, 0.34, 0.22, 1)); hinst('heli_gear', I4, dark); hinst('heli_glass', I4, (0.16, 0.22, 0.27, 1))
+        HM = Matrix.Translation((0, 3.32, 0.2)); hinst('heli_hub', HM, dark)
+        for i in range(4): hinst('heli_blade', HM @ Matrix.Rotation(0.4 + i * math.pi / 2, 4, 'Y'), dark)
+        hinst('heli_trotor', Matrix.Translation((0.25, 3.0, 6.3)) @ Matrix.Rotation(0.5, 4, 'X'), dark)
+        hinst('heli_gun', Matrix.Translation((0, 0.8, -3.2)) @ Matrix.Rotation(-0.2, 4, 'X'), dark)
+        SCENE.render.resolution_x = SCENE.render.resolution_y = 1100
+        for tag, d, c, r in (('front', (-0.75, 0.35, -1.0), (0, 1.8, 0.8), 5.2), ('rear', (0.8, 0.45, 1.0), (0, 1.8, 1.2), 5.2), ('side', (-1.0, 0.08, 0.02), (0, 1.8, 1.2), 5.0), ('nose', (-0.6, 0.3, -1.0), (0, 1.6, -2.0), 2.0), ('top', (-0.3, 1.0, 0.3), (0, 2.0, 0.8), 4.6)):
+            for o in COL.objects: o.hide_render = o not in whole
+            c = Vector(c); d = Vector(d).normalized()
+            cam.location = c + d * r * 2.6
+            f = (c - cam.location).normalized(); rt = f.cross(Vector((0, 1, 0))).normalized(); up = rt.cross(f)
+            m = Matrix((rt, up, -f)).transposed().to_4x4(); m.translation = cam.location
+            cam.matrix_world = m; cam.data.clip_end = 100
+            SCENE.render.filepath = os.path.join(PREVIEW, 'heli_whole_' + tag + '.png')
+            bpy.ops.render.render(write_still=True)
+        for o in whole: bpy.data.objects.remove(o)
+        SCENE.display.shading.color_type = 'SINGLE'; SCENE.render.resolution_x = SCENE.render.resolution_y = 512
+        if ONLY: groups = {}
     if 'tank_hull' in MESHES:       # the whole tank, coloured by part, turret trained off to one side
         SCENE.display.shading.color_type = 'OBJECT'
         paint, dark, canvas, can = (0.3, 0.34, 0.22, 1), (0.07, 0.07, 0.07, 1), (0.4, 0.36, 0.25, 1), (0.2, 0.24, 0.15, 1)

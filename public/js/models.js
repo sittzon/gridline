@@ -920,27 +920,26 @@ function writeHeliMesh(w, v, paint, A, band, dead) {
   const R = vRoot;
   const metal = dead ? A : MAT.METAL;
   w.box(R, 0, 0, 0, 1, 1, 1, paint, A, MESH.heli_body);
+  w.box(R, 0, 0, 0, 1, 1, 1, DARK, metal, MESH.heli_gear);
   w.box(R, 0, 0, 0, 1, 1, 1, dead ? DARK : GLASSC, dead ? A : MAT.GLASS, MESH.heli_glass);
-  for (const sx of [-1, 1]) {
-    seg(w, R, sx * 1.05, 0.08, -2.2, sx * 1.05, 0.08, 1.4, 0.06, 0.06, DARK, metal, CYL);
-    seg(w, R, sx * 1.05, 0.08, -2.2, sx * 1.05, 0.3, -2.5, 0.06, 0.06, DARK, metal, CYL);
-    seg(w, R, sx * 1.05, 0.08, -1.3, sx * 0.8, 1.0, -1.3, 0.05, 0.05, DARK, metal, CYL);
-    seg(w, R, sx * 1.05, 0.08, 0.6, sx * 0.8, 1.0, 0.6, 0.05, 0.05, DARK, metal, CYL);
-    w.box(R, sx * 0.9, 1.95, -0.6, 0.03, 0.12, 1.0, band, MAT.CLOTH);
+  for (const sx of [-1, 1]) w.box(R, sx * 0.952, 1.25, 0.3, 0.012, 0.1, 0.9, dead ? DARK : band, dead ? A : MAT.CLOTH);   // team stripe on the cabin door
+  if (!dead) {
+    w.box(R, 0, 0.6, -1.0, 0.12, 0.08, 0.12, [3, 0.2, 0.1], MAT.EMISSIVE, SPH);            // anti-collision beacon
+    if (!FAR) {
+      w.box(R, -1.8, 1.27, -0.45, 0.05, 0.05, 0.08, [2.5, 0.15, 0.1], MAT.EMISSIVE, SPH);   // navigation lights: red to port, green to starboard
+      w.box(R, 1.8, 1.27, -0.45, 0.05, 0.05, 0.08, [0.1, 2.2, 0.4], MAT.EMISSIVE, SPH);
+    }
   }
-  if (!dead) w.box(R, 0, 0.62, -1.0, 0.12, 0.08, 0.12, [3, 0.2, 0.1], MAT.EMISSIVE, SPH);
   joint(vMg, R, 0, 0.8, -3.2, (v.mgYaw ?? v.yaw) - v.yaw, (v.mgPitch ?? -0.2) - v.pitch, 0);
-  w.box(vMg, 0, 0, -0.45, 0.06, 0.06, 0.6, GUN, MAT.METAL, CYL);
-  w.box(vMg, 0, 0, -0.78, 0.09, 0.09, 0.08, GUN, MAT.METAL, CYL);
+  w.box(vMg, 0, 0, 0, 1, 1, 1, GUN, MAT.METAL, MESH.heli_gun);
+  joint(vPart, R, 0, 3.32, 0.2, v.rotor, 0, 0);
+  w.box(vPart, 0, 0, 0, 1, 1, 1, DARK, metal, MESH.heli_hub);
   joint(vPart, R, 0, 3.32, 0.2, 0, 0, 0);
   const blades = dead ? 2 : 4;
   for (let b = 0; b < blades; b++) {
-    joint(vMg, vPart, 0, 0, 0, v.rotor + (b / blades) * Math.PI * 2, dead ? -0.3 : 0.03, 0);
+    joint(vMg, vPart, 0, 0, 0, v.rotor + (b / 4) * Math.PI * 2, dead ? -0.3 : 0.03, 0);
     w.box(vMg, 0, 0, 0, 1, 1, 1, DARK, metal, MESH.heli_blade);
   }
-  joint(vPart, R, 0.25, 3.0, 6.3, 0, 0, 0);
-  for (let b = 0; b < 2; b++) {
-    joint(vMg, vPart, 0, 0, 0, 0, v.rotor * 1.7 + b * HALF_PI, 0);
-    w.box(vMg, 0, 0, 0, 0.04, 1.4, 0.18, DARK, metal, BOX, 0, 0);
-  }
+  joint(vPart, R, 0.25, 3.0, 6.3, 0, v.rotor * 1.7, 0);
+  w.box(vPart, 0, 0, 0, 1, 1, 1, DARK, metal, MESH.heli_trotor);
 }
