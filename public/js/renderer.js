@@ -7,7 +7,7 @@ import { MAP_SIZE, MAP_RES, KIND, bagWallPoint } from '/shared/map.js';
 
 export const BOX_STRIDE = 20;
 export const PART_STRIDE = 16;
-export const MAT = { PLASTER: 0, ROOF: 1, WOOD: 2, SANDBAG: 3, CLOTH: 4, METAL: 5, SKIN: 6, EMISSIVE: 7, CONCRETE: 8, ARMOR: 9, GLASS: 10, WRECK: 11, CAMO: 12, RUBBER: 13, GEAR: 14, AMMO: 15, FLOOR: 16, ROCK: 17, TIMBER: 18, BURNT: 19, WATER: 20, STONE: 21, BOOKS: 22, WINDOW: 23, CONTAINER: 24 };
+export const MAT = { PLASTER: 0, ROOF: 1, WOOD: 2, SANDBAG: 3, CLOTH: 4, METAL: 5, SKIN: 6, EMISSIVE: 7, CONCRETE: 8, ARMOR: 9, GLASS: 10, WRECK: 11, CAMO: 12, RUBBER: 13, GEAR: 14, AMMO: 15, FLOOR: 16, ROCK: 17, TIMBER: 18, BURNT: 19, WATER: 20, STONE: 21, BOOKS: 22, WINDOW: 23, CONTAINER: 24, DECK: 25 };
 // Instanced primitive shapes. All fit the unit cube centred on the origin; round shapes run along local Z.
 // Instance matrices may carry a taper in M[3] / M[7] (x / y cross-section scale lost toward the +Z end).
 export const SHAPE = { BOX: 0, CYL: 1, SPH: 2, CAP: 3, DOME: 4 };
@@ -978,7 +978,7 @@ export class Renderer {
     let ng = 0;
     for (const b of map.boxes) {
       if (b.kind === KIND.GLASS) { if (visible[b.id] && ng < this.glassSet.capacity) { mat4.compose(m, (b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2, 0, 0, 0, b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]); glass.set(m, ng * BOX_STRIDE); glass.set([0.55, 0.62, 0.6, MAT.WINDOW], ng * BOX_STRIDE + 16); ng++; } continue; }
-      if (b.ghost || b.stair || b.kind === KIND.TRUNK || (b.kind === KIND.POLE && !b.prop) || (b.prop && this.propSets[b.prop]) || (b.kind === KIND.BRIDGE && !b.pier) || !visible[b.id]) continue;   // trees, lamps, poles, props, bridge decks: drawn elsewhere
+      if (b.ghost || b.stair || b.kind === KIND.TRUNK || (b.kind === KIND.POLE && !b.prop) || (b.prop && this.propSets[b.prop]) || b.kind === KIND.BRIDGE || !visible[b.id]) continue;   // trees, lamps, poles, props, bridges (decks, rails, trestle piers): drawn elsewhere
       if (b.kind === KIND.SANDBAG && this.q.bags !== 0) { nb = this.writeBags(b, bags, nb, m); continue; }   // low preset: plain boxes
       const sx = b.max[0] - b.min[0], sy = b.max[1] - b.min[1], sz = b.max[2] - b.min[2];
       mat4.compose(m, (b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2, 0, 0, 0, sx, sy, sz);
@@ -1204,8 +1204,11 @@ export class Renderer {
     const cw = Math.max(1, Math.round(this.canvas.clientWidth * dpr)), ch = Math.max(1, Math.round(this.canvas.clientHeight * dpr));
     const s = q.scale * this.dynScale;
     const w = Math.max(64, Math.round(cw * s)), h = Math.max(64, Math.round(ch * s));
-    if (!force && w === this.w && h === this.h && cw === this.canvas.width && ch === this.canvas.height) return;
-    this.canvas.width = cw; this.canvas.height = ch;
+    // The canvas itself is sized to the render resolution (CSS stretches it over the window). Kept at full device
+    // resolution, a lowered render scale saved nothing: the final pass and the browser presenting a full-size
+    // (retina) canvas every frame cost more than all the scene passes together.
+    if (!force && w === this.w && h === this.h && w === this.canvas.width && h === this.canvas.height) return;
+    this.canvas.width = w; this.canvas.height = h;
     this.w = w; this.h = h;
     if (this.sceneTex) { gl.deleteTexture(this.sceneTex); this.sceneTex = null; }
     for (const k of ['msColor', 'msDepth', 'depthRb']) if (this[k]) { gl.deleteRenderbuffer(this[k]); this[k] = null; }

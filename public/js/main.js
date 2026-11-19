@@ -2,7 +2,7 @@
 import { Renderer, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK } from './renderer.js';
 import { Effects } from './particles.js';
 import { loadMeshes } from './meshes.js';
-import { ShapeWriter, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, TANK_MG, TANK_TURRET, rocketMesh, grenadeMesh } from './models.js';
+import { ShapeWriter, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh } from './models.js';
 import { loadCharacters, Rig, animate, armIK, writePalette, bonePos, WHEEL_GRIP } from './characters.js';
 import { Audio } from './audio.js';
 import { Input, CONTROLS } from './input.js';
@@ -753,17 +753,56 @@ function buildExtraStatic() {
       const b = map.boxes[id], c = b.alongX ? [b.u[0], b.u[1]] : [b.u[1], b.u[0]];
       // the section is a ramp from its A-side edge height to its B-side one (b.ramp): the slab lies on that slope
       const R = b.ramp, yMid = (R.ya + R.yb) / 2, pitch = Math.atan2(R.yb - R.ya, seg);
-      const put = (ox, y, sx, sy, sz, col, mat, p = pitch) => { const a2 = new Float32Array(BOX_STRIDE); mat4.compose(m, c[0] + rx * ox, y, c[1] + rz * ox, yaw, p, 0, sx, sy, sz); a2.set(m); a2.set([...col, mat], 16); extraStatic.push(a2); };
-      put(0, yMid - 0.15 / Math.cos(pitch), w, 0.3, (seg + 0.02) / Math.cos(pitch), [0.34, 0.26, 0.18], MAT.TIMBER);   // deck planks
-      put(0, yMid - 0.42, w * 0.7, 0.24, (seg + 0.04) / Math.cos(pitch), [0.24, 0.18, 0.12], MAT.TIMBER);              // stringer beams below
+      // info (vInfo): the deck's distance along the bridge, so its planks run on across sections; 3 = bridge timber
+      const put = (ox, y, sx, sy, sz, col, mat, p = pitch, info = 3) => { const a2 = new Float32Array(BOX_STRIDE); mat4.compose(m, c[0] + rx * ox, y, c[1] + rz * ox, yaw, p, 0, sx, sy, sz); a2.set(m); a2[11] = info; a2.set([...col, mat], 16); extraStatic.push(a2); };
+      const len = (seg + 0.02) / Math.cos(pitch);
+      if (br.concrete) {   // a cast slab on two box girders, solid parapets with a steel rail along the top
+        put(0, yMid - 0.15 / Math.cos(pitch), w + 0.3, 0.3, len, [0.5, 0.49, 0.46], MAT.CONCRETE, pitch, 0);
+        for (const sd of [-1, 1]) put(sd * w * 0.27, yMid - 0.62, 0.8, 0.66, len + 0.02, [0.44, 0.43, 0.4], MAT.CONCRETE, pitch, 0);
+      } else {
+        put(0, yMid - 0.15 / Math.cos(pitch), w, 0.3, len, [0.36, 0.28, 0.19], MAT.DECK, pitch, k * seg);   // deck planks
+        for (const so of [-0.3, 0, 0.3]) put(so * w, yMid - 0.46, 0.34, 0.32, len + 0.02, [0.2, 0.15, 0.1], MAT.TIMBER);   // stringers under the planks
+      }
       for (const sd of [-1, 1]) {
         // each side's rail is drawn while its collider stands (which side is which depends on the heading)
         const rid = b.rails && b.rails.find((r) => { const rb = map.boxes[r], mx = (rb.min[0] + rb.max[0]) / 2 - c[0], mz = (rb.min[2] + rb.max[2]) / 2 - c[1]; return (mx * rx + mz * rz) * sd > 0; });
         if (rid !== undefined && !G.visAlive[rid]) continue;
+        if (br.concrete) {
+          put(sd * (w / 2 - 0.05), yMid + 0.4, 0.26, 0.8, len + 0.01, [0.53, 0.52, 0.49], MAT.CONCRETE, pitch, 0);   // parapet
+          put(sd * (w / 2 - 0.05), yMid + 0.86, 0.08, 0.06, len + 0.02, [0.3, 0.32, 0.3], MAT.METAL, pitch, 0);      // rail
+          continue;
+        }
         put(sd * (w / 2 - 0.08), yMid + 0.85, 0.09, 0.09, (seg + 0.04) / Math.cos(pitch), [0.3, 0.22, 0.15], MAT.TIMBER);   // handrail
         if (k % 2 === 0) put(sd * (w / 2 - 0.08), yMid + 0.45, 0.1, 0.9, 0.1, [0.28, 0.2, 0.14], MAT.TIMBER, 0);   // post
       }
     });
+    // piers: the collider is one slab; what's drawn is a timber trestle on a stone footing - three posts, X-bracing
+    // between the outer ones, a cap beam the width of the deck with knee braces out to its ends
+    const across = (o, y, along, cx, cz) => [cx + rx * o + (dx / L) * along, y, cz + rz * o + (dz / L) * along];
+    const timber = (p0, p1, th, col) => { const a2 = new Float32Array(BOX_STRIDE); beamMatrix(p0, p1, th, th); a2.set(segM); a2[3] = a2[7] = 0; a2[11] = 3; a2.set([...col, MAT.TIMBER], 16); extraStatic.push(a2); };
+    for (const pid of br.piers) {
+      if (!G.visAlive[pid]) continue;
+      const p = map.boxes[pid], cx = (p.min[0] + p.max[0]) / 2, cz = (p.min[2] + p.max[2]) / 2, y0 = p.min[1], y1 = p.max[1];
+      const foot = Math.max(y0 + 0.5, WATER_LEVEL + 0.45);
+      { const a2 = new Float32Array(BOX_STRIDE); mat4.compose(m, cx, (y0 + foot) / 2, cz, yaw, 0, 0, 2.7, foot - y0, 1.3); a2.set(m); a2.set([0.42, 0.42, 0.38, MAT.STONE], 16); extraStatic.push(a2); }
+      if (br.concrete) {   // two cast columns under a cap beam the width of the deck, chamfered by a narrower top course
+        const conc = (p0, p1, tx, tz, col) => { const a2 = new Float32Array(BOX_STRIDE); beamMatrix(p0, p1, tx, tz); a2.set(segM); a2[3] = a2[7] = 0; a2.set([...col, MAT.CONCRETE], 16); extraStatic.push(a2); };
+        for (const o of [-0.8, 0.8]) conc(across(o, foot - 0.1, 0, cx, cz), across(o, y1 - 0.75, 0, cx, cz), 0.7, 0.7, [0.47, 0.46, 0.43]);
+        conc(across(-w / 2 + 0.2, y1 - 0.45, 0, cx, cz), across(w / 2 - 0.2, y1 - 0.45, 0, cx, cz), 0.6, 1.0, [0.5, 0.49, 0.46]);
+        conc(across(-1.4, y1 - 0.85, 0, cx, cz), across(1.4, y1 - 0.85, 0, cx, cz), 0.25, 0.85, [0.47, 0.46, 0.43]);
+        continue;
+      }
+      const dark = [0.2, 0.15, 0.1], mid = [0.24, 0.18, 0.12];
+      for (const o of [-0.95, 0, 0.95]) timber(across(o, foot, 0, cx, cz), across(o, y1 - 0.3, 0, cx, cz), 0.3, o ? dark : mid);   // posts
+      for (let y = foot + 0.4, alt = 0; y + 1.2 < y1 - 0.5; y += 3.2, alt ^= 1) {                                                // X-bracing and girts
+        const yt = Math.min(y + 3.0, y1 - 0.6), s = alt ? 1 : -1;
+        timber(across(-0.95 * s, y, 0.2, cx, cz), across(0.95 * s, yt, 0.2, cx, cz), 0.16, mid);
+        timber(across(0.95 * s, y, -0.2, cx, cz), across(-0.95 * s, yt, -0.2, cx, cz), 0.16, mid);
+        timber(across(-1.1, yt, 0, cx, cz), across(1.1, yt, 0, cx, cz), 0.18, dark);
+      }
+      timber(across(-w / 2, y1 - 0.15, 0, cx, cz), across(w / 2, y1 - 0.15, 0, cx, cz), 0.32, dark);                            // cap beam
+      if (y1 - foot > 2.4) for (const sd of [-1, 1]) timber(across(sd * 0.95, y1 - 1.9, 0, cx, cz), across(sd * (w / 2 - 0.3), y1 - 0.3, 0, cx, cz), 0.16, mid);   // knee braces
+    }
   }
   // (telephone wires are drawn per frame so they can sway: see drawWires)
   // staircases: the step colliders are solid blocks; what's drawn is a joinery staircase over them - oak treads with
@@ -830,9 +869,37 @@ function buildExtraStatic() {
     const along = b.frameAxis === 'x', L = along ? b.max[0] - b.min[0] : b.max[2] - b.min[2], H = b.max[1] - b.min[1], T = 0.07, D = 0.16;
     const col = [0.82, 0.8, 0.74];
     const bar = (ox, oy, lx, ly) => add(cx + (along ? ox : 0), cy + oy, cz + (along ? 0 : ox), along ? lx : D, ly, along ? D : lx, col, MAT.TIMBER);
-    bar(0, H / 2 - T / 2, L, T); bar(0, -H / 2 + T / 2, L, T);          // head & sill
-    bar(-L / 2 + T / 2, 0, T, H); bar(L / 2 - T / 2, 0, T, H);          // jambs
-    bar(0, 0, T * 0.8, H); bar(0, H * 0.08, L, T * 0.8);                // mullion & transom
+    // arched head: the opening's top corners are filled in with wall in thin courses, under an elliptical arch of
+    // rise ra, and the frame follows the curve (drawn while the lintel above stands)
+    const arched = b.lintelId >= 0 && G.visAlive[b.lintelId], ra = Math.min(0.45, L * 0.24), spring = H / 2 - ra;
+    bar(0, -H / 2 + T / 2, L, T);                                                        // sill
+    if (!arched) { bar(0, H / 2 - T / 2, L, T); bar(-L / 2 + T / 2, 0, T, H); bar(L / 2 - T / 2, 0, T, H); }
+    else {
+      const bld = map.buildings[b.building], tint = bld?.tint || [0.75, 0.72, 0.66], l = (tint[0] + tint[1] + tint[2]) / 3;
+      const wallCol = [(tint[0] * 0.6 + l * 0.4) * 0.8, (tint[1] * 0.6 + l * 0.4) * 0.78, (tint[2] * 0.6 + l * 0.4) * 0.74], info = ((bld?.cond ?? 0) + 1) * 1000 + (bld?.y0 ?? 0);
+      const N = 14;   // courses spaced by angle round the arch, so the steps stay small at the crown too
+      for (let i = 0; i < N; i++) {
+        const t0 = (i / N) * Math.PI / 2, t1 = ((i + 1) / N) * Math.PI / 2, h0 = ra * Math.sin(t0), h1 = ra * Math.sin(t1);
+        const fill = L / 2 - (L / 2) * Math.cos((t0 + t1) / 2) + 0.01;
+        for (const sd of [-1, 1]) {
+          const ox = sd * (L / 2 - fill / 2), a2 = new Float32Array(BOX_STRIDE);
+          mat4.compose(m, cx + (along ? ox : 0), cy + spring + (h0 + h1) / 2, cz + (along ? 0 : ox), 0, 0, 0, along ? fill : 0.42, h1 - h0 + 0.004, along ? 0.42 : fill);
+          a2.set(m); a2[11] = info; a2.set([...wallCol, MAT.PLASTER], 16); extraStatic.push(a2);
+        }
+      }
+      const pt = (u) => { const ang = Math.PI * u, x = -Math.cos(ang) * (L / 2 - T / 2), y = spring + Math.sin(ang) * (ra - T / 2); return [cx + (along ? x : 0), cy + y, cz + (along ? 0 : x)]; };
+      for (let i = 0; i < 10; i++) { const a2 = new Float32Array(BOX_STRIDE); beamMatrix(pt(i / 10), pt((i + 1) / 10), 0.11, 0.11); a2.set(segM); a2[3] = a2[7] = 0; a2.set([...col, MAT.TIMBER], 16); extraStatic.push(a2); }
+      // a dressed stone surround on both faces of the wall, following the arch down to the springing
+      const nrm = along ? [0, 0, 1] : [1, 0, 0], arc = (u, sd) => { const ang = Math.PI * u, x = -Math.cos(ang) * (L / 2 + 0.05), y = spring + Math.sin(ang) * (ra + 0.05);
+        return [cx + (along ? x : 0) + nrm[0] * sd * 0.215, cy + y, cz + (along ? 0 : x) + nrm[2] * sd * 0.215]; };
+      for (const sd of [-1, 1]) for (let i = 0; i < 14; i++) {
+        const a2 = new Float32Array(BOX_STRIDE); beamMatrix(arc(i / 14, sd), arc((i + 1) / 14, sd), 0.05, 0.16, nrm); a2.set(segM); a2[3] = a2[7] = 0;
+        a2.set([0.74, 0.71, 0.64, MAT.STONE], 16); extraStatic.push(a2);
+      }
+      const jh = spring + H / 2;                                                          // jambs up to the springing
+      bar(-L / 2 + T / 2, -H / 2 + jh / 2, T, jh); bar(L / 2 - T / 2, -H / 2 + jh / 2, T, jh);
+    }
+    bar(0, 0, T * 0.8, H); bar(0, Math.min(H * 0.08, spring - 0.05), L, T * 0.8);       // mullion & transom
   }
   // ammo crates: lid seam, latches, carry handles, stencil band, and a small case stacked on top
   for (const a of map.ammo) {
@@ -846,12 +913,39 @@ function buildExtraStatic() {
     }
     add(a.x + (long ? 0.15 : 0.02), top + 0.13, a.z + (long ? 0.02 : 0.15), long ? 0.45 : 0.3, 0.26, long ? 0.3 : 0.45, [0.22, 0.25, 0.16], MAT.AMMO);
   }
+  const glow = (c) => (G.lampsOn ? c : [0.35, 0.33, 0.3]), glowM = () => (G.lampsOn ? MAT.EMISSIVE : MAT.METAL), iron = [0.12, 0.12, 0.12];
   for (const l of map.lamps) {
     if (!map.alive[l.boxId]) continue;
-    add(l.x, l.y + 2.1, l.z, 0.14, 4.2, 0.14, [0.12, 0.12, 0.12], MAT.METAL);
-    add(l.x, l.y + 4.15, l.z + 0.35, 0.1, 0.1, 0.8, [0.12, 0.12, 0.12], MAT.METAL);
-    add(l.x, l.y + 4.05, l.z + 0.7, 0.3, 0.12, 0.3, G.lampsOn ? [3.2, 2.3, 1.3] : [0.35, 0.33, 0.3], G.lampsOn ? MAT.EMISSIVE : MAT.METAL);
+    const at = lampHead(l);
+    if (l.kind === 'post') {
+      add(l.x, l.y + 2.1, l.z, 0.14, 4.2, 0.14, iron, MAT.METAL);
+      add(l.x, l.y + 4.15, l.z + 0.35, 0.1, 0.1, 0.8, iron, MAT.METAL);
+      add(at[0], at[1] + 0.15, at[2], 0.3, 0.12, 0.3, glow([3.2, 2.3, 1.3]), glowM());
+    } else if (l.kind === 'street') {   // tall post, a swan-neck arm out over the road, a flat lantern
+      add(l.x, l.y + 0.35, l.z, 0.3, 0.7, 0.3, [0.32, 0.31, 0.29], MAT.CONCRETE);
+      add(l.x, l.y + 2.7, l.z, 0.15, 5.4, 0.15, [0.17, 0.2, 0.18], MAT.METAL);
+      const a2 = new Float32Array(BOX_STRIDE); beamMatrix([l.x, l.y + 5.3, l.z], [at[0], at[1] + 0.35, at[2]], 0.08, 0.08); a2.set(segM); a2[3] = a2[7] = 0; a2.set([0.17, 0.2, 0.18, MAT.METAL], 16); extraStatic.push(a2);
+      add(at[0], at[1] + 0.3, at[2], 0.5, 0.14, 0.32, [0.15, 0.17, 0.15], MAT.METAL);
+      add(at[0], at[1] + 0.2, at[2], 0.4, 0.06, 0.24, glow([3.4, 2.6, 1.6]), glowM());
+    } else if (l.kind === 'wall') {   // bracket lamp beside the door
+      add(l.x - l.ax * 0.07, l.y, l.z - l.az * 0.07, l.az ? 0.12 : 0.04, 0.2, l.ax ? 0.12 : 0.04, iron, MAT.METAL);
+      add(at[0], at[1] + 0.12, at[2], 0.2, 0.06, 0.2, iron, MAT.METAL);
+      add(at[0], at[1], at[2], 0.13, 0.17, 0.13, glow([3.0, 2.2, 1.2]), glowM());
+    } else {   // room: cord from the ceiling, an enamel shade, the bulb
+      add(l.x, l.y + 0.33, l.z, 0.015, 0.55, 0.015, [0.1, 0.1, 0.1], MAT.CLOTH);
+      add(l.x, l.y + 0.06, l.z, 0.36, 0.08, 0.36, [0.62, 0.6, 0.52], MAT.METAL);
+      add(l.x, l.y - 0.04, l.z, 0.12, 0.12, 0.12, glow([3.2, 2.5, 1.5]), glowM());
+    }
   }
+}
+
+// Where a lamp's light is: the head of a post or street light (on its arm), a wall lamp, a room's bulb
+const LAMP_LIGHT = { post: [17, 2.6, 0.72, 0.42], street: [20, 2.8, 0.78, 0.5], wall: [9, 1.7, 0.74, 0.44], room: [6.5, 1.8, 0.8, 0.52] };
+function lampHead(l) {
+  if (l.kind === 'post') return [l.x, l.y + 3.9, l.z + 0.7];
+  if (l.kind === 'street') return [l.x + l.ax * 1.5, l.y + 5.1, l.z + l.az * 1.5];
+  if (l.kind === 'wall') return [l.x + l.ax * 0.18, l.y, l.z + l.az * 0.18];
+  return [l.x, l.y, l.z];
 }
 
 // The round-end card's next battlefield: "KILN CROSSING", or "4211 · HIDDEN MILL" for a generated one.
@@ -1167,7 +1261,7 @@ function processEvents(renderTick) {
       }
     } else if (e.type === E.TOPPLE) {
       const t = map.towers[e.ti]; if (!t) continue;
-      if (e.phase === 0) { t.anim = { dir: e.dir, t0: G.time }; audio.crumble([t.x, t.y + 6, t.z]); }
+      if (e.phase === 0) { t.anim = { dir: e.dir, t0: G.time }; audio.mastSnap([t.x, t.y + 2, t.z]); }
       else mastLanded(t);
     } else if (e.type === E.EXPLODE) {
       const water = map.heightAt(e.x, e.z) < WATER_LEVEL && e.y < 0.6;
@@ -1773,6 +1867,7 @@ function frame(now) {
   // dev hook: BF.debugSoldiers / BF.debugVehicles render posed models (used for model work)
   if (window.BF?.debugSoldiers) window.BF.debugSoldiers.forEach((d, i) => drawSoldier(d, 'dbg' + i));
   if (window.BF?.debugVehicles) for (const d of window.BF.debugVehicles) { d.lod = vehLod(Math.hypot(d.x - eye[0], d.y - eye[1], d.z - eye[2])); writeVehicle(dyn, d); }
+  if (window.BF?.debugRiders) window.BF.debugRiders.forEach((d, i) => writeRider({ id: 'dbg' + i, team: 0, ...d }, d.yaw, d.pitch));   // a soldier posed in a live vehicle's seat
   if (inVeh) writeRider({ id: G.myId, veh: s.veh, seat: s.seat, team: G.team, alive: 1 }, input.yaw, input.pitch);
   // own body, once the death cam pulls away from it
   if (!G.alive && G.deathCam > 1.8 + DEATH_EXTRA && G.death && !G.death.inVeh) {
@@ -1837,7 +1932,11 @@ function frame(now) {
     // weapon light: origin just past the muzzle so it lights the world, not the viewmodel
     lights.push({ x: eye[0] + d[0] * 0.9 + Math.cos(yaw) * 0.15, y: eye[1] + d[1] * 0.9 - 0.15, z: eye[2] + d[2] * 0.9 - Math.sin(yaw) * 0.15, r: 32, cr: 1, cg: 0.95, cb: 0.85, i: 2.0 * Math.max(night, 0.6), dir: d, cos: 0.9, keep: true });
   }
-  if (G.lampsOn) for (const l of map.lamps) if (map.alive[l.boxId]) lights.push({ x: l.x, y: l.y + 3.9, z: l.z + 0.7, r: 17, cr: 1, cg: 0.72, cb: 0.42, i: 2.6 });
+  if (G.lampsOn) for (const l of map.lamps) {
+    if (!map.alive[l.boxId]) continue;
+    const at = lampHead(l), L = LAMP_LIGHT[l.kind];
+    lights.push({ x: at[0], y: at[1] - 0.15, z: at[2], r: L[0], cr: 1, cg: L[2], cb: L[3], i: L[1] });
+  }
   const dynLights = fx.lights.slice(-7);
   const rest = lights.filter((L) => !L.keep).sort((a, b) => Math.hypot(a.x - eye[0], a.z - eye[2]) - Math.hypot(b.x - eye[0], b.z - eye[2]));
   const allLights = [...lights.filter((L) => L.keep), ...dynLights, ...rest].slice(0, 12);
@@ -2139,7 +2238,7 @@ function fallingBody(o, dt) {
 }
 
 // soldiers sitting in or standing at exposed seats
-const riderPos = [0, 0, 0], wheelM0 = mat4.create(), wheelM1 = mat4.create(), wheelM = mat4.create(), wheelR = [0, 0, 0], wheelL = [0, 0, 0];
+const riderPos = [0, 0, 0], riderMg = [0, 0, 0], wheelM0 = mat4.create(), wheelM1 = mat4.create(), wheelM = mat4.create(), wheelR = [0, 0, 0], wheelL = [0, 0, 0];
 function writeRider(p, yaw, pitch) {
   const rv = G.vehicles.get(p.veh);
   if (!rv || !rv.alive) return;
@@ -2163,7 +2262,8 @@ function writeRider(p, yaw, pitch) {
     mat4.compose(wheelM0, rv.x, rv.y, rv.z, rv.yaw, rv.pitch || 0, rv.roll || 0, 1, 1, 1);
     mat4.compose(wheelM1, TANK_TURRET[0], TANK_TURRET[1], TANK_TURRET[2], rv.turret - rv.yaw, 0, 0, 1, 1, 1);
     mat4.multiply(wheelM, wheelM0, wheelM1);
-    mat4.compose(wheelM1, TANK_MG[0], TANK_MG[1], TANK_MG[2], yaw - rv.turret, pitch, 0, 1, 1, 1);
+    const mp = tankMg(yaw - rv.turret, riderMg);   // the mount travels round the hatch ring with the aim
+    mat4.compose(wheelM1, mp[0], mp[1], mp[2], yaw - rv.turret, pitch, 0, 1, 1, 1);
     mat4.multiply(wheelM0, wheelM, wheelM1); wheelM.set(wheelM0);
     wheel = { m: wheelM, r: mat4.transformPoint(wheelM, 0.075, 0.02, 0.5, wheelR), l: mat4.transformPoint(wheelM, -0.075, 0.02, 0.5, wheelL) };
   }
@@ -2194,6 +2294,7 @@ function writeVehicles(dt, night, lights) {
     let gunner = null;
     if (G.pred.veh === rv.id && G.pred.seat === gunSeat) gunner = { yaw: input.yaw, pitch: input.pitch };
     else for (const p of G.remote.values()) if (p.veh === rv.id && p.seat === gunSeat) { gunner = p; break; }
+    gunner ||= window.BF?.debugRiders?.find((d) => d.veh === rv.id && d.seat === gunSeat) || null;   // dev hook
     rv.mgYaw = gunner ? gunner.yaw : (rv.type === VT.TANK ? rv.turret : rv.yaw);
     rv.mgPitch = gunner ? (rv.type === VT.TANK ? Math.max(gunner.pitch, TANK_MG_MIN_PITCH) : gunner.pitch) : (rv.type === VT.HELI ? -0.2 : 0);
     rv.lights = night > 0.4 && (rv.occ & 1);
@@ -2357,15 +2458,17 @@ function writeFlags() {
 // the mast's own frame - a toward its fall direction, p across it, y up the mast - and placed by the current pose:
 // standing, rotating about its base while it falls, or lying draped over the ground profile it landed on.
 const MAST_RED = [0.6, 0.15, 0.1], MAST_WHITE = [0.8, 0.8, 0.76], segM = new Float32Array(16), mastA = [0, 0, 0], mastB = [0, 0, 0], mastL = [0, 0, 0, 0, 0];
-function beam(p0, p1, th, col, mat = MAT.METAL) {
+function beam(p0, p1, th, col, mat = MAT.METAL) { beamMatrix(p0, p1, th, th); dyn.raw(segM, col, mat); }
+// segM = a unit box stretched from p0 to p1 with a thx x thz cross-section (beams, braces, lattice members)
+function beamMatrix(p0, p1, thx, thz, face = null) {   // face: the direction the box's x side should look (else any)
   const dx = p1[0] - p0[0], dy = p1[1] - p0[1], dz = p1[2] - p0[2], L = Math.hypot(dx, dy, dz) || 1e-3;
   const yx = dx / L, yy = dy / L, yz = dz / L;
-  const [rx, ry] = Math.abs(yy) > 0.9 ? [1, 0] : [0, 1];
-  let xx = ry * yz, xy = -rx * yz, xz = rx * yy - ry * yx;
-  const xl = Math.hypot(xx, xy, xz); xx /= xl; xy /= xl; xz /= xl;
+  let xx, xy, xz;
+  if (face) { const k = face[0] * yx + face[1] * yy + face[2] * yz; xx = face[0] - k * yx; xy = face[1] - k * yy; xz = face[2] - k * yz; }
+  else { const [rx, ry] = Math.abs(yy) > 0.9 ? [1, 0] : [0, 1]; xx = ry * yz; xy = -rx * yz; xz = rx * yy - ry * yx; }
+  const xl = Math.hypot(xx, xy, xz) || 1; xx /= xl; xy /= xl; xz /= xl;
   const zx = xy * yz - xz * yy, zy = xz * yx - xx * yz, zz = xx * yy - xy * yx;
-  segM.set([xx * th, xy * th, xz * th, 0, dx, dy, dz, 0, zx * th, zy * th, zz * th, 0, (p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2, (p0[2] + p1[2]) / 2, 1]);
-  dyn.raw(segM, col, mat);
+  segM.set([xx * thx, xy * thx, xz * thx, 0, dx, dy, dz, 0, zx * thz, zy * thz, zz * thz, 0, (p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2, (p0[2] + p1[2]) / 2, 1]);
 }
 function writeTowers(eye) {
   for (const t of map.towers) {
@@ -2431,7 +2534,7 @@ function mastLanded(t) {
   pts.forEach(([x, , z, hw], i) => renderer.splat(x, z, hw + 1.2, 1.8, heads[i], 0, 0.55, 0));   // a scar in the ground
   renderer.splat(t.x, t.z, 5, 5, 0, 0, 0.5, 0);
   const k = Math.floor(pts.length * 0.6), mid = [pts[k][0], pts[k][1] + 1, pts[k][2]];
-  audio.mastCrash(mid);
+  audio.mastCrash(mid, pts);
   const eye = camEye(), d = Math.hypot(mid[0] - eye[0], mid[2] - eye[2]);
   G.shake = Math.min(1.8, G.shake + Math.max(0, 1.6 - d / 50));
   scareBirds(mid[0], mid[2], 120);
@@ -3046,4 +3149,4 @@ addEventListener('resize', () => renderer?.resize());
 dynRes.probe(() => { lastFrame = performance.now(); requestAnimationFrame(frame); });
 
 window.BF = { G, net, input, hud, birds, chars: { get CHARS() { return CHARS; }, charRigs, charState, charFrame }, get renderer() { return renderer; }, get map() { return map; }, get fx() { return fx; }, previewDeath(killer = -1) { G.killer = killer; onSelfDeath(); G.deathPreview = 4.5 + DEATH_EXTRA; },
-  previewMast(i = 0, dir = 3) { const t = map.towers[i]; if (!t) return 'no mast'; t.anim = { dir, t0: G.time, preview: true }; return `falling for ${TOWER.fall} s`; } };   // previewDeath: play the death cam locally; previewMast: play a mast's fall and collapse (visual only)
+  previewMast(i = 0, dir = 3) { const t = map.towers[i]; if (!t) return 'no mast'; t.anim = { dir, t0: G.time, preview: true }; audio.mastSnap([t.x, t.y + 2, t.z]); return `falling for ${TOWER.fall} s`; } };   // previewDeath: play the death cam locally; previewMast: play a mast's fall and collapse (visual only)

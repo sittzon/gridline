@@ -19,7 +19,10 @@ import { Environment } from './environment.js';
 import { AUTHORED_LEVELS, levelDefinition } from '../shared/levels.js';
 import { randomBytes } from 'node:crypto';
 
-const MAX_SPECTATORS = 32;   // title-screen viewers watching the battle
+const MAX_SPECTATORS = 32;
+// spawning: keep this far from enemies (m) and out of sight of those within `seen`; a squadmate is only spawnable
+// with no enemy within mateNear and none within mateSeen able to see them
+const SPAWN_SAFE = { near: 25, seen: 110, mateNear: 20, mateSeen: 60 };   // title-screen viewers watching the battle
 const NEUTRAL_INPUT = { seq: 0, buttons: 0, yaw: 0, pitch: 0, mx: 0, mz: 0, weapon: 0, renderTick: 0 };
 const BOT_NAMES = ['Viper', 'Rook', 'Atlas', 'Kestrel', 'Nomad', 'Grim', 'Hex', 'Echo', 'Talon', 'Mako', 'Brick', 'Saber',
   'Jinx', 'Onyx', 'Raven', 'Dune', 'Flint', 'Ghost', 'Bishop', 'Cobra', 'Sparrow', 'Tank', 'Vega', 'Wolf', 'Zulu', 'Rex',
@@ -1079,7 +1082,7 @@ export class Game {
     for (const enemy of this.players.values()) {
       if (!enemy.alive || enemy.team === p.team) continue;
       const e = enemy.s, d = Math.hypot(s.x - e.x, s.y - e.y, s.z - e.z);
-      if (d < 12 || (d < 24 && this.map.visible(s.x, s.y + eyeHeight(s), s.z, e.x, e.y + eyeHeight(e), e.z))) return false;
+      if (d < SPAWN_SAFE.mateNear || (d < SPAWN_SAFE.mateSeen && this.map.visible(s.x, s.y + eyeHeight(s), s.z, e.x, e.y + eyeHeight(e), e.z))) return false;
     }
     return true;
   }
@@ -1108,14 +1111,29 @@ export class Game {
     }
     const pts = this.spawnPoints(p.team);
     const pt = pts.find((q) => q.id === choice) || pts[0];
-    let x = pt.x, z = pt.z;
-    for (let i = 0; i < 16; i++) {
-      const a = Math.random() * Math.PI * 2, r = (pt.id === 255 ? 3 : 5) + Math.random() * 6;
-      x = pt.x + Math.cos(a) * r; z = pt.z + Math.sin(a) * r;
-      const y = this.map.heightAt(x, z);
-      if (!this.map.queryBoxes(x - 0.5, y + 0.05, z - 0.5, x + 0.5, y + 1.9, z + 0.5, []).length && y > -0.3) break;
-    }
+    const [x, z] = this.spawnSpot(p, pt);
     this.deployAt(p, x, this.map.heightAt(x, z), z, p.team === 0 ? -Math.PI / 2 : Math.PI / 2);
+  }
+
+  // Where around a base to drop in: clear ground, preferably well away from every enemy (SPAWN_SAFE.near) and out of
+  // the sight of any within SPAWN_SAFE.seen - behind a house, over a rise. Failing that, as far from them as it gets.
+  spawnSpot(p, pt) {
+    const hq = pt.id === 255, enemies = [...this.players.values()].filter((q) => q.alive && q.team !== p.team);
+    let best = null, bestScore = -Infinity;
+    for (let i = 0; i < 36; i++) {
+      const a = Math.random() * Math.PI * 2, r = (hq ? 3 : 5) + Math.random() * (hq ? 11 : 15);
+      const x = pt.x + Math.cos(a) * r, z = pt.z + Math.sin(a) * r, y = this.map.heightAt(x, z);
+      if (y < -0.3 || Math.abs(x) > PLAY_BOUND || Math.abs(z) > PLAY_BOUND || this.map.queryBoxes(x - 0.5, y + 0.05, z - 0.5, x + 0.5, y + 1.9, z + 0.5, []).length) continue;
+      let near = Infinity, seen = 0;
+      for (const e of enemies) {
+        const s = e.s, d = Math.hypot(s.x - x, s.y - y, s.z - z);
+        near = Math.min(near, d);
+        if (d < SPAWN_SAFE.seen && this.map.visible(x, y + 1.5, z, s.x, s.y + eyeHeight(s), s.z)) seen++;
+      }
+      const score = (near >= SPAWN_SAFE.near ? 1000 : 0) - seen * 100 + Math.min(near, 200) + Math.random();
+      if (score > bestScore) { bestScore = score; best = [x, z]; }
+    }
+    return best || [pt.x, pt.z];
   }
 
   deployAt(p, x, y, z, yaw) {

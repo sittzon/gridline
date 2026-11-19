@@ -1,5 +1,5 @@
 // Game-wide constants shared by client and server.
-export const PROTOCOL_VERSION = 28; // 28: fallen masts break into sections (new colliders), signposts only at crossings
+export const PROTOCOL_VERSION = 30; // 30: 2-4 piers per bridge (box ids and deck spans changed)
 export const TICK_RATE = 60;
 export const DT = 1 / TICK_RATE;
 export const SNAPSHOT_EVERY = 3; // ticks between snapshots -> 20 Hz

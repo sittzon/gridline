@@ -178,8 +178,8 @@ export class Effects {
     const cx = (b.min[0] + b.max[0]) / 2, cy = (b.min[1] + b.max[1]) / 2, cz = (b.min[2] + b.max[2]) / 2;
     const sx = b.max[0] - b.min[0], sy = b.max[1] - b.min[1], sz = b.max[2] - b.min[2];
     const bridge = b.kind === 11;   // KIND.BRIDGE: plank deck sections and railings
-    const col = bridge ? [0.34, 0.26, 0.18] : b.kind === 1 ? [0.38, 0.2, 0.15] : b.kind === 2 ? [0.5, 0.36, 0.2] : b.kind === 3 ? [0.56, 0.5, 0.35] : (b.color || [0.75, 0.72, 0.66]);
-    const mat = bridge ? MAT.TIMBER : b.kind === 2 ? MAT.WOOD : b.kind === 3 ? MAT.SANDBAG : b.kind === 1 ? MAT.ROOF : MAT.PLASTER;
+    const col = bridge ? (b.surface === 'concrete' ? [0.5, 0.49, 0.46] : [0.34, 0.26, 0.18]) : b.kind === 1 ? [0.38, 0.2, 0.15] : b.kind === 2 ? [0.5, 0.36, 0.2] : b.kind === 3 ? [0.56, 0.5, 0.35] : (b.color || [0.75, 0.72, 0.66]);
+    const mat = bridge ? (b.surface === 'concrete' ? MAT.CONCRETE : MAT.TIMBER) : b.kind === 2 ? MAT.WOOD : b.kind === 3 ? MAT.SANDBAG : b.kind === 1 ? MAT.ROOF : MAT.PLASTER;
     let px = 0, pz = 0;
     if (blast) { const dx = cx - blast[0], dz = cz - blast[1], l = Math.hypot(dx, dz) || 1; if (l < 20) { px = dx / l * (1.2 - l / 20); pz = dz / l * (1.2 - l / 20); } }
     if (this.debris.length >= this.maxDebris) this.debris.shift();

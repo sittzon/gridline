@@ -779,6 +779,43 @@ void main(){
     alb = mix(alb, alb * 0.55, smoothstep(0.82, 0.9, vnoise(vec2(g.x * 6.0, g.y * 6.0))));          // knots
     alb = mix(alb, vec3(0.1, 0.085, 0.07), smoothstep(0.6, 0.9, vnoise(wp.xz * 1.1 + 5.0)) * 0.35);   // grime
     spec = 0.05; gloss = 14.0;
+    if (vInfo > 2.5 && vInfo < 3.5) {   // bridge timber: creosoted, rain-streaked, green and slick where the river reaches
+      alb = mix(alb, alb * vec3(0.82, 0.78, 0.72), 0.5);
+      float side = 1.0 - smoothstep(0.4, 0.8, abs(n.y));
+      float streak = smoothstep(0.55, 0.85, vnoise(vec2(dot(wp.xz, vec2(0.7, 0.7)) * 9.0, wp.y * 0.6)));
+      alb *= 1.0 - side * streak * (0.25 + uWet * 0.2);
+      alb = mix(alb, vec3(0.5, 0.48, 0.44) * (0.8 + 0.3 * grain), smoothstep(0.5, 0.9, n.y) * 0.3);   // sun-silvered tops
+      float wl = wp.y - 0.0;                                               // height above the water line
+      float algae = smoothstep(1.3, 0.35, wl + (vnoise(wp.xz * 3.0 + wp.y) - 0.5) * 0.35);
+      alb = mix(alb, vec3(0.09, 0.12, 0.06) * (0.8 + 0.4 * vnoise(wp.xz * 9.0 + wp.y * 4.0)), algae * 0.85);
+      alb = mix(alb, vec3(0.32, 0.3, 0.24), (1.0 - smoothstep(0.0, 0.06, abs(wl - 1.35))) * 0.35);   // tide line
+      spec += algae * 0.25; gloss += algae * 30.0;
+      ao *= 0.75 + 0.25 * smoothstep(-0.5, 2.0, wl);
+    }
+  } else if (mat == 25) { // bridge deck: cross planks with gaps, per-board tone, nails over the stringers, wheel-worn
+    // tracks, silvered by the sun, mossy rotting ends. Local space: x across the bridge, y up, z along it.
+    vec3 q = vLocal * vScale;
+    float top = step(0.98, vLocal.y), cx = q.x - vScale.x * 0.5, halfW = vScale.x * 0.5;
+    float pz = q.z + vInfo, pw = 0.24, pid = floor(pz / pw), pf = fract(pz / pw);
+    float h = hash12(vec2(pid, 7.3)), h2 = hash12(vec2(pid, 1.9)), h3 = hash12(vec2(pid, 4.1));
+    float jog = (h3 - 0.5) * 0.04;                                        // boards don't quite line up
+    float gx = q.x * 1.3 + h * 37.0;
+    float grain = vnoise(vec2(gx, pf * 7.0 + pid)) * 0.2 + vnoise(vec2(gx * 5.0, pf * 30.0 + pid)) * 0.12;
+    alb *= (0.64 + 0.46 * h) * (0.84 + grain) * mix(vec3(1.0), vec3(1.08, 0.97, 0.86), step(0.8, h3));   // the odd newer board
+    alb = mix(alb, vec3(0.47, 0.45, 0.41) * (0.85 + 0.3 * h2), top * (0.12 + 0.22 * h2));                // silvering
+    float lane = top * smoothstep(0.6, 0.18, abs(abs(cx) - 1.0)) * (0.75 + 0.25 * vnoise(vec2(cx * 4.0, pz * 0.9)));   // wheel tracks
+    alb = mix(alb, alb * vec3(0.6, 0.55, 0.49), lane * 0.7);
+    alb = mix(alb, vec3(0.3, 0.26, 0.2), top * lane * smoothstep(0.5, 0.8, vnoise(vec2(cx * 3.0, pz * 0.7))) * 0.4);   // ground-in dirt
+    float rim = smoothstep(halfW - 0.7, halfW - 0.05, abs(cx));
+    alb = mix(alb, vec3(0.12, 0.14, 0.07) * (0.8 + 0.4 * vnoise(vec2(cx * 8.0, pz * 5.0))), rim * smoothstep(0.35, 0.75, vnoise(vec2(cx * 2.0, pz * 1.7))) * 0.6);   // moss at the ends
+    float gap = top * (1.0 - smoothstep(0.012, 0.05, min(pf + jog, 1.0 - pf - jog)));
+    float rowD = min(abs(abs(cx) - vScale.x * 0.3), abs(cx));                                           // over the stringers
+    float nail = top * (1.0 - smoothstep(0.012, 0.022, length(vec2(rowD, (pf - 0.5) * pw * 0.6)))) * step(rowD, 0.03);
+    alb = mix(alb, vec3(0.1, 0.09, 0.08), nail * 0.8);
+    alb = mix(alb, vec3(0.025, 0.02, 0.015), gap * 0.9);
+    alb *= 1.0 - (1.0 - top) * 0.25;                                                                     // plank ends and edges
+    ao *= 1.0 - gap * 0.6 - top * smoothstep(0.08, 0.0, min(pf, 1.0 - pf)) * 0.15;
+    spec = 0.035 + lane * 0.05; gloss = 10.0 + lane * 16.0;
   } else if (mat == 16) { // floors: worn timber boards or cracked concrete tiles, dust & debris
     if (vInfo > 1.5 && an.y < 0.5) {                     // stair risers & slab edges: planks with grain
       float pv = fuv.y / 0.14; float pr = fract(pv);

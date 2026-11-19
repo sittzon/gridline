@@ -867,6 +867,16 @@ function tankWheel(w, parent, x, y, z, side, spin, dia, width, steel, steelM, ru
 
 // where the tank's roof machine gun pivots, in turret space; TANK_TURRET is the turret ring in hull space
 export const TANK_MG = [-0.62, 1.0, -0.3], TANK_TURRET = [0, 1.48, -0.1];
+// The roof MG rides the loader's skate ring: traversing carries the whole mount round the hatch, so the gun stays in
+// front of the loader standing in it. TANK_HATCH is the ring's centre (turret space, at the MG's height; the loader's
+// seat); tankMg(a) is where the MG pivot is with the gun traversed a radians from the turret's heading.
+export const TANK_HATCH = [-0.62, 1.0, 0.45];
+export function tankMg(a, out = [0, 0, 0]) {
+  const ox = TANK_MG[0] - TANK_HATCH[0], oz = TANK_MG[2] - TANK_HATCH[2], c = Math.cos(a), s = Math.sin(a);
+  out[0] = TANK_HATCH[0] + ox * c + oz * s; out[1] = TANK_MG[1]; out[2] = TANK_HATCH[2] - ox * s + oz * c;
+  return out;
+}
+const mgAt = [0, 0, 0];
 
 // The two sides field different machines on the same mechanicals (same seats, weapons and handling): each entry
 // names the meshes and the few layout numbers that differ. Team 0 gets the first, team 1 the second.
@@ -913,7 +923,8 @@ function writeTankMesh(w, v, paint, A, band, dead) {
   joint(vGun, vTur, 0, 0.4, -1.6, 0, dead ? -0.12 : v.gun, 0);
   w.box(vGun, 0, 0, 0, 1, 1, 1, paint, A, M('_mantlet'));
   w.box(vGun, 0, 0, v.recoil * 0.45, 1, 1, 1, dead ? DARK : paint, A, M('_barrel'));
-  joint(vMg, vTur, TANK_MG[0], TANK_MG[1], TANK_MG[2], (v.mgYaw ?? v.turret) - v.turret, v.mgPitch || 0, 0);   // the loader's machine gun on its skate ring
+  const mgA = (v.mgYaw ?? v.turret) - v.turret, mp = tankMg(mgA, mgAt);
+  joint(vMg, vTur, mp[0], mp[1], mp[2], mgA, v.mgPitch || 0, 0);   // the loader's machine gun, carried round on its skate ring
   w.box(vMg, 0, 0, 0, 1, 1, 1, GUN, MAT.METAL, lm(K.mg + '_mg'));
   if (!FAR) w.box(vMg, 0, 0, 0, 1, 1, 1, dead ? DARK : CAN, steelM, lm(K.mg + '_mgbox'));
 }

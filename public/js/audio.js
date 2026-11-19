@@ -122,6 +122,7 @@ export class Audio {
   _noise(dst, when, dur, { type = 'bandpass', freq = 1500, q = 0.8, gain = 1, attack = 0.001, decay = dur, sweepTo = 0, buffer = null, rate = 1 }) {
     const ctx = this.ctx;
     const src = ctx.createBufferSource(); src.buffer = buffer || this.noise; src.playbackRate.value = rate;
+    if (dur * rate > src.buffer.duration * 0.9) src.loop = true;   // longer than the noise buffer: keep going instead of cutting off
     const f = ctx.createBiquadFilter(); f.type = type; f.frequency.setValueAtTime(freq, when); f.Q.value = q;
     if (sweepTo) f.frequency.exponentialRampToValueAtTime(sweepTo, when + dur);
     const g = ctx.createGain();
@@ -230,15 +231,60 @@ export class Audio {
     this._noise(c.out, c.when + 0.1, dur * 0.8, { freq: 700 + Math.random() * 500, q: 4, gain: 0.12 + k * 0.1, attack: 0.3, decay: dur * 0.8 });
     if (Math.random() < 0.35 + k * 0.4) this._metal(c.out, c.when + Math.random() * dur, [1650 + Math.random() * 300, 2700, 4100], 0.4, 0.1);
   }
-  // ...and the crash when it comes down: the ground blow, a long rumble, and lattice clattering and settling
-  mastCrash(pos) {
-    const c = this._chain(pos, 1.3, 1200, 1);
+  // the moment it goes: concrete cracking under the lost fundaments, bolts shearing, the steel starting to groan
+  mastSnap(pos) {
+    const c = this._chain(pos, 3.2, 1500, 1.2);
     if (!c) return;
-    this._loud(1.5);
-    this._noise(c.out, c.when, 2.6, { type: 'lowpass', freq: 900, sweepTo: 110, gain: 1.4, decay: 2.6, buffer: this.brown, rate: 1.2 });
-    this._noise(c.out, c.when + 0.05, 5, { type: 'lowpass', freq: 240, gain: 0.7, attack: 0.15, decay: 5, buffer: this.brown, rate: 0.7 });
-    this._noise(c.out, c.when + 0.03, 1.8, { freq: 1300, q: 0.6, gain: 0.35, decay: 1.8 });
-    for (let i = 0; i < 7; i++) this._metal(c.out, c.when + 0.05 + i * (0.12 + Math.random() * 0.2), [150 + Math.random() * 60, 420 + Math.random() * 90, 760, 1240].map((f) => f * (0.9 + Math.random() * 0.2)), 1.1 - i * 0.1, 0.3 - i * 0.03);
+    this._loud(1);
+    this._noise(c.out, c.when, 0.9, { type: 'lowpass', freq: 2400, sweepTo: 200, gain: 2.0, decay: 0.9, buffer: this.brown, rate: 1.6 });
+    this._noise(c.out, c.when, 0.25, { freq: 2600, q: 0.7, gain: 0.5, decay: 0.25 });
+    for (let i = 0; i < 6; i++) this._metal(c.out, c.when + 0.04 + Math.random() * 0.5, [1500 + Math.random() * 900, 2700 + Math.random() * 500, 4300], 0.5, 0.16);
+    const bp = this.ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 380; bp.Q.value = 2; bp.connect(c.out);
+    this._tone(bp, c.when + 0.2, 2.6, 95, 62, 0.9, 'sawtooth');
+  }
+  // ...and the crash when it comes down, as big as it looks: the ground blow and a sub-bass thump, each section of the
+  // lattice slamming down in turn from the base out to the tip, a long screech of tearing steel, debris rattling and
+  // settling for seconds, and a rumble rolling back off the hills. pts: points along the fallen mast (base first).
+  mastCrash(pos, pts = null) {
+    const c = this._chain(pos, 2.4, 2500, 2);
+    if (!c) return;
+    this._loud(3);
+    const t = c.when, ctx = this.ctx;
+    this._noise(c.out, t, 4.5, { type: 'lowpass', freq: 1400, sweepTo: 60, gain: 3.0, decay: 4.5, buffer: this.brown, rate: 1.1 });
+    this._tone(c.out, t, 1.4, 52, 26, 1.4);                                                       // sub thump
+    // the rumble rolling on and back off the hills: swells, holds, then dies away slowly (a plain exponential decay
+    // would be lost under the wind within a few seconds)
+    for (const [f, peak, hold, end, rate] of [[320, 1.5, 2.2, 11, 0.6], [170, 1.0, 3.2, 13, 0.4]]) {
+      const src = ctx.createBufferSource(); src.buffer = this.brown; src.loop = true; src.playbackRate.value = rate;
+      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = f;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(peak, t + 0.4);
+      g.gain.setValueAtTime(peak, t + hold); g.gain.exponentialRampToValueAtTime(peak * 0.25, t + hold + 3.5);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + end);
+      src.connect(lp).connect(g).connect(c.out); src.start(t, Math.random() * 1.5, end + 0.1);
+    }
+    this._noise(c.out, t + 0.02, 2.4, { freq: 1100, q: 0.5, gain: 0.7, decay: 2.4 });          // dirt and gravel thrown up
+    const scr = ctx.createBiquadFilter(); scr.type = 'bandpass'; scr.frequency.value = 900; scr.Q.value = 3; scr.connect(c.out);
+    this._tone(scr, t + 0.1, 2.2, 640, 210, 0.45, 'sawtooth');                                    // tearing steel
+    this._tone(scr, t + 0.25, 1.8, 455, 160, 0.3, 'sawtooth');
+    for (let i = 0; i < 5; i++) {                                                                // the sections hit, base to tip
+      const w = t + i * 0.13 + Math.random() * 0.04, k = 1 - i * 0.08;
+      const p = pts && pts[Math.min(pts.length - 1, Math.floor((i + 0.5) / 5 * pts.length))];
+      const cc = p ? this._chain([p[0], p[1] + 1, p[2]], 1.8, 2500, 1) : c;
+      if (!cc) continue;
+      this._noise(cc.out, w, 0.9, { type: 'lowpass', freq: 900, sweepTo: 120, gain: 1.3 * k, decay: 0.9, buffer: this.brown, rate: 1.4 });
+      this._metal(cc.out, w, [140 + Math.random() * 50, 390 + Math.random() * 80, 720, 1190, 1870].map((f) => f * (0.9 + Math.random() * 0.2)), 1.8, 0.45 * k);
+    }
+    for (let k = 0; k < 2; k++) {                                                                // the wreck settling: a sag and a last slam
+      const w = t + 2.2 + k * 1.6 + Math.random() * 0.6;
+      this._metal(c.out, w, [180 + Math.random() * 60, 470, 860, 1400].map((f) => f * (0.9 + Math.random() * 0.2)), 1.4, 0.28);
+      this._noise(c.out, w, 0.7, { type: 'lowpass', freq: 700, sweepTo: 120, gain: 0.7, decay: 0.7, buffer: this.brown, rate: 1.3 });
+    }
+    for (let i = 0; i < 40; i++) {                                                               // debris raining down and settling
+      const w = t + 0.4 + 6 * Math.pow(Math.random(), 1.6);
+      if (Math.random() < 0.5) this._metal(c.out, w, [900 + Math.random() * 2400, 2600 + Math.random() * 1800], 0.25 + Math.random() * 0.4, 0.05 + Math.random() * 0.08);
+      else this._noise(c.out, w, 0.15, { freq: 1500 + Math.random() * 2000, q: 1, gain: 0.08 + Math.random() * 0.1, decay: 0.15 });
+    }
   }
   // a round passing close: the snap of its shock wave, then the thin zip falling away
   whiz(pos) {
@@ -690,7 +736,7 @@ export class Audio {
     e.roadF.frequency.setTargetAtTime(160 + v * 12, t, 0.2);
     if (e.clank) {
       e.clank.playbackRate.setTargetAtTime(Math.max(0.05, v * 2.2 / e.clankF0), t, 0.05);
-      e.clankG.gain.setTargetAtTime(Math.min(1, v / 2.5) * 0.45, t, 0.1);
+      e.clankG.gain.setTargetAtTime(Math.min(1, v / 2.5) * 0.8, t, 0.1);   // (the knock buffer is quieter than the old pinged one)
     }
     // exhaust rasp: the same pulses, but only their hard edges, opening up under load
     e.rasp.playbackRate.setTargetAtTime(fire / e.F0, t, 0.03);
@@ -708,7 +754,7 @@ export class Audio {
     e.prevLoad = L;
     if (e.squealG) {
       // tracks: pins squeal as the links work, more in a turn (heard through the throttle fighting the speed)
-      e.squealG.gain.setTargetAtTime(Math.min(1, v / 3) * (0.035 + 0.05 * Math.min(1, Math.abs(L - Math.min(1, v / 9)))), t, 0.2);
+      e.squealG.gain.setTargetAtTime(Math.min(1, v / 3) * (0.08 + 0.11 * Math.min(1, Math.abs(L - Math.min(1, v / 9)))), t, 0.2);
       e.squeal.playbackRate.setTargetAtTime(0.75 + Math.min(1, v / 11) * 0.5, t, 0.2);
       // turret traverse: an electric whine that rises with the slew rate, a clunk as the drive stops
       let dA = aux - (e.auxPrev ?? aux); e.auxPrev = aux;

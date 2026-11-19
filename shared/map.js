@@ -15,7 +15,8 @@ export function impactSurface(box) {
   if (!box) return SURFACE.SOFT;
   switch (box.kind) {
     case KIND.GLASS: return SURFACE.GLASS;
-    case KIND.TRUNK: case KIND.CRATE: case KIND.FENCE: case KIND.BRIDGE: case KIND.SLAB: return SURFACE.WOOD;
+    case KIND.BRIDGE: return box.surface === 'concrete' ? SURFACE.STONE : SURFACE.WOOD;
+    case KIND.TRUNK: case KIND.CRATE: case KIND.FENCE: case KIND.SLAB: return SURFACE.WOOD;
     case KIND.SANDBAG: return SURFACE.SOFT;
     case KIND.POLE: return box.prop === 'tpole' ? SURFACE.WOOD : SURFACE.METAL;
     case KIND.PROP: return box.hay ? SURFACE.SOFT : SURFACE.METAL;
@@ -345,7 +346,7 @@ export function createMap(source = 1337) {
       const hA = heightAt(A[0], A[1]) + 0.05, hB = heightAt(B[0], B[1]) + 0.05;
       const n = Math.max(2, Math.ceil(Math.abs(ub - ua) / 1.5), Math.ceil(Math.abs(hB - hA) / 0.25)), step = (ub - ua) / n;
       const arch = Math.max(0, BRIDGE_CLEAR - (hA + hB) / 2);
-      const tops = [];
+      const tops = [], secs = [];
       for (let k = 0; k < n; k++) { const t = (k + 0.5) / n; tops.push(hA + (hB - hA) * t + arch * Math.sin(Math.PI * t)); }
       for (let pass = 0; pass < 30; pass++) for (let k = 1; k < n; k++) {   // cap the step between sections
         const d = tops[k] - tops[k - 1];
@@ -353,14 +354,17 @@ export function createMap(source = 1337) {
       }
       // section boundary heights: the banks at the ends, halfway between neighbouring sections inside
       const edge = [hA, ...tops.slice(1).map((t, k) => (tops[k] + t) / 2), hB];
-      const bridge = { a: A, b: B, deck: [], piers: [], tops, edge };
+      // long spans are concrete (tougher, they ring like stone); short ones are timber trestle bridges
+      const concrete = L >= 38, hpK = concrete ? 1.6 : 1;
+      const bridge = { a: A, b: B, deck: [], piers: [], tops, edge, concrete };
       spans.push([i0, i1]);
       for (let k = 0; k < n; k++) {
         const u0 = ua + step * k, u1 = u0 + step, um = (u0 + u1) / 2, vm = va + slope * (um - ua);
         const vlo = vm - half - Math.abs(slope * step) / 2, vhi = vm + half + Math.abs(slope * step) / 2;
         const [x0, x1, z0, z1] = alongX ? [Math.min(u0, u1), Math.max(u0, u1), vlo, vhi] : [vlo, vhi, Math.min(u0, u1), Math.max(u0, u1)];
         const ya = edge[k], yb = edge[k + 1], top = Math.max(ya, yb), low = Math.min(ya, yb);
-        const id = addBox(x0, low - BRIDGE_DECK, z0, x1, top, z1, KIND.BRIDGE, 240);
+        const id = addBox(x0, low - BRIDGE_DECK, z0, x1, top, z1, KIND.BRIDGE, 240 * hpK);
+        if (concrete) boxes[id].surface = 'concrete';
         boxes[id].u = [um, vm]; boxes[id].alongX = alongX; boxes[id].k = k;
         boxes[id].ramp = { alongX, ua: u0, ub: u1, ya, yb };
         bridge.deck.push(id);
@@ -369,16 +373,29 @@ export function createMap(source = 1337) {
         for (const sd of [-1, 1]) {
           const e = vm + sd * reach, r0 = sd < 0 ? e - 0.04 : e - rt + 0.04, r1 = r0 + rt;
           const [rx0, rx1, rz0, rz1] = alongX ? [Math.min(u0, u1), Math.max(u0, u1), r0, r1] : [r0, r1, Math.min(u0, u1), Math.max(u0, u1)];
-          const rid = addBox(rx0, top, rz0, rx1, top + 1.0, rz1, KIND.BRIDGE, 80);   // rests on the section (support check)
+          const rid = addBox(rx0, top, rz0, rx1, top + 1.0, rz1, KIND.BRIDGE, 80 * hpK);   // rests on the section (support check)
+          if (concrete) boxes[rid].surface = 'concrete';
           boxes[rid].rail = true; (boxes[id].rails || (boxes[id].rails = [])).push(rid);   // [left, right] of the heading
         }
-        const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, g = heightAt(cx, cz);
-        if (k % 3 === 1 && g + 0.15 < low - BRIDGE_DECK) {   // pier down to the riverbed under every third section that isn't on the bank
-          const ha = 0.45, hc = 1.1;   // pier: a slab across the deck (half along, half across)
-          const pid = addBox(cx - (alongX ? ha : hc), g - 0.6, cz - (alongX ? hc : ha), cx + (alongX ? ha : hc), low - BRIDGE_DECK, cz + (alongX ? hc : ha), KIND.BRIDGE, 420);
-          boxes[pid].pier = true; boxes[pid].k = k; bridge.piers.push(pid);
-        }
+        const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
+        secs.push({ cx, cz, g: heightAt(cx, cz), low });
       }
+      // a few piers (one per ~11 m, 2-4 a bridge) spread evenly over the gap, standing on the riverbed or the valley floor
+      const np = Math.max(2, Math.min(4, Math.round(L / 11)));
+      for (let i = 0; i < np; i++) {
+        const k = Math.round(((i + 1) / (np + 1)) * (n - 1)), s = secs[k];
+        if (!(s.g + 0.15 < s.low - BRIDGE_DECK)) continue;   // on the bank: the ground carries it there
+        const ha = 0.45, hc = 1.1;   // pier: a slab across the deck (half along, half across)
+        const pid = addBox(s.cx - (alongX ? ha : hc), s.g - 0.6, s.cz - (alongX ? hc : ha), s.cx + (alongX ? ha : hc), s.low - BRIDGE_DECK, s.cz + (alongX ? hc : ha), KIND.BRIDGE, 420 * hpK);
+        boxes[pid].pier = true; boxes[pid].k = k; bridge.piers.push(pid);
+        if (concrete) boxes[pid].surface = 'concrete';
+      }
+      // the deck spans from support to support: each section may hang as far as the nearest pier or bank section,
+      // plus one (the support check's per-box span)
+      const held = secs.map((s, k) => bridge.piers.some((pid) => boxes[pid].k === k) || s.low - BRIDGE_DECK <= s.g + 0.15);
+      let reach = 2;
+      for (let k = 0; k < n; k++) { let d = Infinity; held.forEach((h, j) => { if (h) d = Math.min(d, Math.abs(j - k)); }); if (d < Infinity) reach = Math.max(reach, d + 1); }
+      for (const id of bridge.deck) boxes[id].span = Math.min(250, reach);
       // each pier carries the section it stands under and its two neighbours: lose the pier and they come down
       for (const pid of bridge.piers) { const k = boxes[pid].k; boxes[pid].carries = bridge.deck.slice(Math.max(0, k - 1), k + 2); }
       // earth embankments at both ends: the bank is built up flush with the deck under the end section, the road ramps
@@ -486,12 +503,18 @@ export function createMap(source = 1337) {
         win.push(!isCorner && c !== door && rng() < 0.4 && wi !== stairWall);
         win2.push(storeys === 2 && !isCorner && br() < 0.5);
       }
+      // every window has solid wall on both sides: none beside another window or the door (corners never get one)
+      for (let c = 1; c < n - 1; c++) {
+        if (win[c] && (win[c - 1] || Math.abs(c - door) === 1)) win[c] = false;
+        if (win2[c] && win2[c - 1]) win2[c] = false;
+      }
       // every storey gets daylight: a wall long enough for a middle column has at least one window on each floor
       if (n >= 3) {
         const mids = [];
         for (let c = 1; c < n - 1; c++) mids.push(c);
-        if (!win.some(Boolean) && wi !== stairWall) { const free = mids.filter((c) => c !== door); if (free.length) win[free[Math.floor(br() * free.length)]] = true; }
-        if (storeys === 2 && !win2.some(Boolean)) win2[mids[Math.floor(br() * mids.length)]] = true;
+        const ok = (w, c, d) => c !== d && Math.abs(c - d) !== 1 && !w[c - 1] && !w[c + 1];
+        if (!win.some(Boolean) && wi !== stairWall) { const free = mids.filter((c) => ok(win, c, door)); if (free.length) win[free[Math.floor(br() * free.length)]] = true; }
+        if (storeys === 2 && !win2.some(Boolean)) { const free = mids.filter((c) => ok(win2, c, -9)); if (free.length) win2[free[Math.floor(br() * free.length)]] = true; }
       }
       // ruins: knock runs of top courses off, then make sure every lintel still has a solid column beside it
       // (a lintel that lost its neighbours comes down with everything above it), so the intact map is all supported
@@ -512,6 +535,11 @@ export function createMap(source = 1337) {
             height[c] = r - 1; while (height[c] > 0 && missing(c, height[c] - 1)) height[c]--;
             changed = true; break;
           }
+        }
+        // ...and a window that kept its lintel keeps the wall on both sides of it up to the lintel
+        for (let c = 1; c < n - 1; c++) for (const [has, r] of [[win[c], 1], [win2[c], 4]]) {
+          if (!has || height[c] <= r + 1) continue;
+          for (const s of [c - 1, c + 1]) height[s] = Math.max(height[s], Math.min(R, r + 2));
         }
       }
       if (door >= 0) (b.doorSpans || (b.doorSpans = [])).push([wi, wl.a0 + door * cw, wl.a0 + (door + 1) * cw]);
@@ -539,6 +567,7 @@ export function createMap(source = 1337) {
             ? addBox(a, y0 + rows[r][0], cm - 0.04, a2, y0 + rows[r][1], cm + 0.04, KIND.GLASS, 4, bIdx)
             : addBox(cm - 0.04, y0 + rows[r][0], a, cm + 0.04, y0 + rows[r][1], a2, KIND.GLASS, 4, bIdx);
           boxes[gid].frameAxis = wl.axis; boxes[gid].sillId = colIds[r - 1] ?? -1;   // the frame stands while the wall under it does
+          boxes[gid].lintelId = colIds[r + 1] ?? -1;                                     // the arched head is drawn while the lintel stands
           b.glassIds = b.glassIds || []; b.glassIds.push(gid);
         }
       }
@@ -791,8 +820,55 @@ export function createMap(source = 1337) {
       const a = (k / 3) * Math.PI * 2 + rng() * 0.8, d = 8.5 + rng() * 3;
       const x = f.x + Math.cos(a) * d, z = f.z + Math.sin(a) * d;
       if (roadDist(x, z) < layout.roadClearance || overlaps(x - 0.3, z - 0.3, x + 0.3, z + 0.3, 0.6)) continue;
-      lamps.push({ x, y: f.y, z, boxId: addBox(x - 0.07, f.y, z - 0.07, x + 0.07, f.y + 4.2, z + 0.07, KIND.TRUNK, 0) });
+      lamps.push({ kind: 'post', x, y: f.y, z, ax: 0, az: 1, boxId: addBox(x - 0.07, f.y, z - 0.07, x + 0.07, f.y + 4.2, z + 0.07, KIND.TRUNK, 0) });
       rects.push([x - 0.3, z - 0.3, x + 0.3, z + 0.3]);
+    }
+  }
+  // street lights on the roads into every town and HQ, alternating sides, the arm reaching out over the road
+  {
+    const towns = [...flags, ...hqs];
+    for (const r of roads) {
+      if (r.infantry) continue;
+      const P = r.pts, onBridge = (i) => r.spans.some(([a, b]) => i >= a - 3 && i <= b + 3);
+      for (const end of [0, P.length - 1]) {
+        let run = 0, next = 16, side = (lamps.length % 2) ? 1 : -1;
+        for (let k = 1; k < P.length && next <= 52; k++) {
+          const i = end ? P.length - 1 - k : k, j = end ? i + 1 : i - 1;
+          run += Math.hypot(P[i][0] - P[j][0], P[i][1] - P[j][1]);
+          if (run < next) continue;
+          next += 15; side = -side;
+          if (onBridge(i)) continue;
+          const tx = P[Math.min(P.length - 1, i + 1)][0] - P[Math.max(0, i - 1)][0], tz = P[Math.min(P.length - 1, i + 1)][1] - P[Math.max(0, i - 1)][1], tl = Math.hypot(tx, tz) || 1;
+          const nx = -tz / tl * side, nz = tx / tl * side, off = ROAD_HALF + 1.1 + (layout.roadClearance ? 1.2 : 0);
+          const x = P[i][0] + nx * off, z = P[i][1] + nz * off, y = heightAt(x, z);
+          if (y < 0.3 || roadDist(x, z) < ROAD_HALF + 0.7 || overlaps(x - 0.3, z - 0.3, x + 0.3, z + 0.3, 0.4)) continue;
+          if (!towns.some((t) => Math.hypot(t.x - x, t.z - z) < 80) || lamps.some((l) => Math.hypot(l.x - x, l.z - z) < 9)) continue;
+          lamps.push({ kind: 'street', x, y, z, ax: -nx, az: -nz, boxId: addBox(x - 0.08, y, z - 0.08, x + 0.08, y + 5.4, z + 0.08, KIND.TRUNK, 0) });
+          rects.push([x - 0.3, z - 0.3, x + 0.3, z + 0.3]);
+        }
+      }
+    }
+    // houses: a lamp on the wall beside the front door, and a light hanging in most rooms. Each hangs off a block
+    // (the wall, the ceiling) and goes when that does.
+    const holder = (ids, x, y, z) => ids.find((id) => { const b = boxes[id]; return x >= b.min[0] - 0.01 && x <= b.max[0] + 0.01 && y >= b.min[1] - 0.01 && y <= b.max[1] + 0.01 && z >= b.min[2] - 0.01 && z <= b.max[2] + 0.01; });
+    for (const b of buildings) {
+      if (b.cond === 2) continue;
+      const hb = mulberry32(((seed ^ 0x1b873593) + b.id * 2246822519) >>> 0);
+      const door = b.doorSpans?.[0];
+      if (door) {
+        const [wi, a0, a1] = door, along = a1 + 0.35, yy = b.y0 + 2.35;
+        const out = wi === 0 ? [0, -1] : wi === 1 ? [0, 1] : wi === 2 ? [-1, 0] : [1, 0];
+        const face = wi === 0 ? b.z0 : wi === 1 ? b.z1 : wi === 2 ? b.x0 : b.x1;
+        const [x, z] = wi < 2 ? [along, face] : [face, along];
+        const id = holder(b.wallIds, x - out[0] * 0.2, yy, z - out[1] * 0.2);
+        if (id !== undefined) lamps.push({ kind: 'wall', x: x + out[0] * 0.14, y: yy, z: z + out[1] * 0.14, ax: out[0], az: out[1], boxId: id });
+      }
+      const cx = (b.x0 + b.x1) / 2, cz = (b.z0 + b.z1) / 2;
+      for (let s = 0; s < b.storeys; s++) {
+        if (hb() > 0.75) continue;
+        const ceil = b.y0 + 3.2 * (s + 1), id = holder(s === b.storeys - 1 ? b.roofIds : b.slabIds, cx, ceil + 0.1, cz);
+        if (id !== undefined) lamps.push({ kind: 'room', x: cx, y: ceil - 0.6, z: cz, ax: 0, az: 0, boxId: id });
+      }
     }
   }
   // flagpoles are solid (drawn by the client): concrete plinth (its footing runs 3 m down, so craters can't undercut
@@ -1300,7 +1376,7 @@ function buildSupport(map) {
   for (const b of map.boxes) {
     if (!STRUCT.has(b.kind)) continue;
     S.ids.push(b.id);
-    S.span[b.id] = SPAN[b.kind];
+    S.span[b.id] = b.span ?? SPAN[b.kind];   // bridge decks: as far as their nearest pier or bank
     let below = false;
     for (const o of map.queryBoxes(b.min[0] - eps, b.min[1] - eps, b.min[2] - eps, b.max[0] + eps, b.max[1] + eps, b.max[2] + eps, tmp)) {
       if (o.id === b.id || !STRUCT.has(o.kind)) continue;
