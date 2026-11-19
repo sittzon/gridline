@@ -202,6 +202,17 @@ export class Input {
       const style = !/xbox|xinput|045e/i.test(g.id) && /054c|playstation|dualsense|dualshock|wireless controller/i.test(g.id) ? 'ps' : 'xbox';
       if (this.device !== 'pad' || this.padStyle !== style) { this.device = 'pad'; this.padStyle = style; this.onDevice?.(this.device); }
     }
+    // menu directions (D-pad or left stick), repeating while held: PadUp / PadDown / PadLeft / PadRight
+    const ax = g.axes[0] || 0, ay = g.axes[1] || 0;
+    const dir = b(12) || ay < -0.6 ? 'PadUp' : b(13) || ay > 0.6 ? 'PadDown' : b(14) || ax < -0.6 ? 'PadLeft' : b(15) || ax > 0.6 ? 'PadRight' : null;
+    if (dir !== this._dir) { this._dir = dir; this._dirT = 0.38; if (dir) this.pressed.add(dir); }
+    else if (dir && (this._dirT -= dt) <= 0) { this._dirT = 0.11; this.pressed.add(dir); }
+    if (edge(0)) this.pressed.add('PadA');
+    if (edge(1)) this.pressed.add('PadB');
+    if (edge(3)) this.pressed.add('PadY');
+    if (edge(4)) this.pressed.add('PadLB'); if (edge(5)) this.pressed.add('PadRB');
+    if (edge(9)) this.pressed.add('KeyP');                                                 // Menu / Options: pause menu
+    if (this.blockGame) { for (let i = 0; i < 17; i++) this.gpPrev[i] = b(i); return; }   // a menu is open: the pad works the menu only
     this.gp.mx = dz(g.axes[0] || 0); this.gp.mz = -dz(g.axes[1] || 0);
     const lx = dz(g.axes[2] || 0), ly = dz(g.axes[3] || 0);
     const s = 3.2 * this.sens * (1 - this.adsAmount * 0.5) * dt;
@@ -221,10 +232,6 @@ export class Input {
       if (edge(15)) this.pressed.add('KeyF');                                              // D-pad right: flashlight
     }
     if (edge(3)) this.weapon = (this.weapon + 1) % 3;
-    if (edge(9)) this.pressed.add('KeyP');                                                 // Menu / Options: pause menu
-    if (edge(0)) this.pressed.add('PadA');                                                 // A: confirm (deploy)
-    if (edge(12)) this.pressed.add('PadUp'); if (edge(13)) this.pressed.add('PadDown');    // D-pad / bumpers: menu picks
-    if (edge(4)) this.pressed.add('PadLB'); if (edge(5)) this.pressed.add('PadRB');
     if (b(8)) { this.keys.add('Tab'); this.keys.add('PadTab'); }                           // View held: scoreboard
     else if (this.keys.has('PadTab')) { this.keys.delete('PadTab'); this.keys.delete('Tab'); }
     for (let i = 0; i < 17; i++) this.gpPrev[i] = b(i);

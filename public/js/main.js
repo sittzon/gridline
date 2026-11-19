@@ -1385,9 +1385,14 @@ function frame(now) {
   if (!map) return;
   G.frame++;
   const spectating = !G.inGame && G.spectating && net.state !== 'idle' && (net.snaps.length > 1 || !!G.snapA);   // title screen watching the live battle (keeps rolling while Deploy reconnects)
+  input.blockGame = G.menuOpen || !G.inGame;   // a menu (pause or title) has the pad, not the soldier
   input.pollGamepad(dt);
-  if (!G.inGame && input.consume('PadA') && !$('#menu').hidden && !$('#play').disabled) start();   // title: A deploys
-  if (!G.inGame && !spectating) { renderMenu(dt); return; }
+  if (input.device === 'pad') {   // the pad works whichever menu is up
+    if (G.menuOpen) padMenu($('#pause .panel'), $('#resume'));
+    else if (!G.inGame && !$('#menu').hidden) padMenu($('#menu .panel'), $('#play'));
+    else padMenu(null);
+  }
+  if (!G.inGame && !spectating) { renderMenu(dt); input.endFrame(); return; }
   G.time += dt;
   input.adsAmount = G.adsT;
   if (!spectating) handleUiKeys();
@@ -2470,6 +2475,7 @@ function handleUiKeys() {
     if (input.consume('PadLB')) pickClass((settings.cls + 2) % 3);
     if (input.consume('PadRB')) pickClass((settings.cls + 1) % 3);
     if (input.consume('PadA') && !G.deployRequested) hud.el.deployBtn.click();
+    if (input.consume('PadY')) net.sendTeam(1 - G.team);
   }
   // Esc only frees the mouse (the browser owns that key while captured); P, or Esc again once free, opens the menu
   const escMenu = input.consume('Escape') && !input.locked && performance.now() - input.unlockedAt > 250;
@@ -2566,6 +2572,58 @@ $('#resume').addEventListener('click', () => closeMenu());
 // The pause menu keeps the mouse captured when it can: P opens it with the game's own pointer, so going back to the
 // fight needs no new pointer-lock request (Safari shows a "pointer is hidden" banner on every request). Only Esc,
 // which the browser owns, hands the real pointer back.
+// ---- gamepad menu navigation: a highlight moves through the menu's controls ----
+// up/down: next/previous control (in page order, scrolled into view) · left/right: nudge a slider, cycle a list, or
+// move along the tab bar · A: press / toggle / open · B: back (close the pause menu, fold the settings) · LB/RB: tabs
+let padFocus = null;
+function padMenu(root, first) {
+  if (!root) { if (padFocus) { padFocus.classList.remove('pfocus'); padFocus = null; } return; }
+  const shown = (el) => {   // really on screen: not display:none, not folded away inside a closed <details>
+    if (el.disabled || !el.getClientRects().length || el.closest('[hidden]')) return false;
+    const d = el.closest('details');
+    return !d || d.open || (el.tagName === 'SUMMARY' && el.parentElement === d);
+  };
+  const items = [...root.querySelectorAll('button, summary, select, input, a[href]')].filter(shown);
+  if (!items.length) return;
+  if (!padFocus || !items.includes(padFocus)) setPadFocus(items.includes(first) ? first : items[0]);
+  const k = items.indexOf(padFocus), el = padFocus;
+  if (input.consume('PadDown')) setPadFocus(items[Math.min(items.length - 1, k + 1)]);
+  if (input.consume('PadUp')) setPadFocus(items[Math.max(0, k - 1)]);
+  const lr = input.consume('PadRight') ? 1 : input.consume('PadLeft') ? -1 : 0;
+  if (lr) {
+    if (el.type === 'range') {
+      const min = Number(el.min || 0), max = Number(el.max || 100), step = Number(el.step) || 1, inc = Math.max(step, Math.round((max - min) / 20 / step) * step);
+      el.value = clamp(Number(el.value) + lr * inc, min, max);
+      el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true }));
+    } else if (el.tagName === 'SELECT') {
+      el.selectedIndex = (el.selectedIndex + lr + el.options.length) % el.options.length;
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+    } else if (el.parentElement?.classList.contains('tabs')) {
+      const tabs = [...el.parentElement.querySelectorAll('button')], t = tabs[(tabs.indexOf(el) + lr + tabs.length) % tabs.length];
+      t.click(); setPadFocus(t);
+    }
+  }
+  const tabsBar = root.querySelector('.tabs');
+  if (tabsBar) {
+    const bump = input.consume('PadRB') ? 1 : input.consume('PadLB') ? -1 : 0;
+    if (bump) { const tabs = [...tabsBar.querySelectorAll('button')], cur = tabs.findIndex((t) => t.classList.contains('on')); tabs[(cur + bump + tabs.length) % tabs.length].click(); }
+  }
+  if (input.consume('PadA')) {
+    if (el.tagName === 'SELECT') { el.selectedIndex = (el.selectedIndex + 1) % el.options.length; el.dispatchEvent(new Event('change', { bubbles: true })); }
+    else if (el.tagName === 'INPUT' && el.type !== 'checkbox' && el.type !== 'range') el.focus();   // text: the keyboard takes it
+    else el.click();
+  }
+  if (input.consume('PadB')) {
+    if (G.menuOpen) closeMenu();
+    else { const d = root.querySelector('details[open]'); if (d) { d.open = false; setPadFocus(d.querySelector('summary')); } }
+  }
+}
+function setPadFocus(el) {
+  if (padFocus === el) return;
+  if (padFocus) padFocus.classList.remove('pfocus');
+  padFocus = el;
+  if (el) { el.classList.add('pfocus'); el.scrollIntoView({ block: 'nearest' }); }
+}
 function openMenu() {
   G.menuOpen = true; G.menuAt = performance.now();
   if (input.locked) input.startCursor(innerWidth / 2, innerHeight * 0.42);
