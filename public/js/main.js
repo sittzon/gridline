@@ -972,6 +972,28 @@ function buildExtraStatic() {
   }
 }
 
+// Spot lights (headlights, the searchlight, the flashlight) have no shadows: the renderer blocks each with up to two
+// buildings its beam meets, found by five rays fanned across the beam. A building the lamp is inside never blocks it.
+const BEAM_FAN = [0, -0.28, 0.28, -0.55, 0.55];
+function beamTop(b) {
+  if (b.top === undefined) { b.top = b.y0; for (const id of [...b.wallIds, ...(b.roofIds || [])]) b.top = Math.max(b.top, map.boxes[id].max[1]); }
+  return b.top;
+}
+function beamBlockers(L) {
+  const out = [], d = L.dir, hl = Math.hypot(d[0], d[2]) || 1;
+  for (const a of BEAM_FAN) {
+    const c = Math.cos(a), s = Math.sin(a), dx = (d[0] * c - d[2] * s) / hl, dz = (d[0] * s + d[2] * c) / hl;
+    const dy = Math.max(-0.3, Math.min(0.3, d[1])), k = 1 / Math.hypot(dx, dy, dz);
+    const hit = map.raycast(L.x, L.y, L.z, dx * k, dy * k, dz * k, Math.min(L.r, 60), true);
+    const bi = hit.box ? hit.box.building : -1;
+    if (bi === undefined || bi < 0) continue;
+    const b = map.buildings[bi];
+    if (L.x > b.x0 && L.x < b.x1 && L.z > b.z0 && L.z < b.z1) continue;
+    if (out.some((o) => o.bi === bi)) continue;
+    out.push(Object.assign([b.x0, b.z0, b.x1, b.z1, beamTop(b)], { bi, t: hit.t }));
+  }
+  return out.sort((p, q) => p.t - q.t).slice(0, 2);
+}
 // Where a lamp's light is: the head of a post or street light (on its arm), a wall lamp, a room's bulb
 // [reach (m), strength, green, blue]: house lamps are dim, warm incandescent bulbs - a glow that falls off across the
 // room, not a floodlight
@@ -1999,6 +2021,7 @@ function frame(now) {
   const lampsLit = rest.slice(0, lampBudget);
   for (const L of lampsLit) L.i *= smoothstep(0, 8, cut - L.d);
   const allLights = [...kept, ...dynLights, ...lampsLit.filter((L) => L.i > 0.002)].slice(0, 12);
+  for (const L of allLights) if (L.dir) L.occ = beamBlockers(L);
 
   const underwater = eye[1] < WATER_LEVEL - 0.05 && map.heightAt(eye[0], eye[2]) < WATER_LEVEL;
   audio.setUnderwater(underwater);

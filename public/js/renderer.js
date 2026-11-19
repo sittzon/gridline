@@ -426,6 +426,7 @@ export class Renderer {
     this.lightView = mat4.create(); this.lightProj = mat4.create(); this.lightVP = mat4.create(); this.shadowMat = mat4.create();
     this.vmProj = mat4.create(); this.vmViewProj = mat4.create();
     this.lightPos = new Float32Array(48); this.lightCol = new Float32Array(48); this.lightDir = new Float32Array(48);
+    this.lightOcc = new Float32Array(96); this.lightOccTop = new Float32Array(24);
     this.planes = new Float32Array(24);
     this.stats = { draws: 0, tris: 0 };
     this.gpu = new GpuTimer(gl);
@@ -1344,6 +1345,7 @@ export class Renderer {
       .i('uNumLights', this.numLights);
     if (this.numLights) {
       gl.uniform4fv(p.u('uLightPos[0]'), this.lightPos); gl.uniform4fv(p.u('uLightCol[0]'), this.lightCol); gl.uniform4fv(p.u('uLightDir[0]'), this.lightDir);
+      const lo = p.u('uLightOcc[0]'); if (lo) { gl.uniform4fv(lo, this.lightOcc); gl.uniform2fv(p.u('uLightOccTop[0]'), this.lightOccTop); }
     }
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.shadowTex); p.i('uShadow', 0);
   }
@@ -1571,11 +1573,13 @@ export class Renderer {
     const lights = f.lights || [];
     this.numLights = Math.min(12, lights.length);
     this.lightPos.fill(0); this.lightCol.fill(0); this.lightDir.fill(0);
+    for (let i = 0; i < 24; i++) this.lightOcc.set([1, 1, 0, 0], i * 4);   // x0 > x1: no blocker
     for (let i = 0; i < this.numLights; i++) {
       const L = lights[i];
       this.lightPos.set([L.x, L.y, L.z, L.r], i * 4);
       this.lightCol.set([L.cr * L.i, L.cg * L.i, L.cb * L.i, 0], i * 4);
       if (L.dir) this.lightDir.set([L.dir[0], L.dir[1], L.dir[2], L.cos], i * 4); else this.lightDir[i * 4 + 3] = -2;
+      (L.occ || []).slice(0, 2).forEach((o, k) => { this.lightOcc.set([o[0], o[1], o[2], o[3]], (i * 2 + k) * 4); this.lightOccTop[i * 2 + k] = o[4]; });
     }
 
     // f.dyn / f.vm: { buckets: [{ data, n }] } per SHAPE

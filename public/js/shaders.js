@@ -23,6 +23,8 @@ uniform float uShadowTexel;
 uniform vec4 uLightPos[12];
 uniform vec4 uLightCol[12];
 uniform vec4 uLightDir[12]; // spot direction + cos cutoff (w < -1.5 => point light)
+uniform vec4 uLightOcc[24];  // per light, up to two buildings in its beam: footprint x0, z0, x1, z1 (x0 > x1: none)
+uniform vec2 uLightOccTop[12]; // ...and their roof heights
 uniform int uNumLights;
 uniform float uFogDensity;
 uniform float uUnder;      // 1 when the camera is below the water surface
@@ -61,6 +63,19 @@ float shadowMapAt(vec3 wp, vec3 n){
   return mix(s, 1.0, smoothstep(0.85, 1.0, max(e.x, e.y)));
 }
 float shadowAt(vec3 wp, vec3 n){ return shadowMapAt(wp, n) * cloudShadow(wp); }
+// Spot lights have no shadow maps; instead the buildings their beam meets block them. A point is dark to the light
+// when the line from the lamp to it (seen from above) crosses the building's footprint, shrunk a little so the wall
+// facing the lamp stays lit, and the point is below the roof line.
+float footprintBlocks(vec3 L, vec3 P, vec4 b, float top){
+  if (b.x > b.z || P.y > top - 0.05) return 1.0;
+  b += vec4(0.06, 0.06, -0.06, -0.06);
+  vec2 a = L.xz, d = P.xz - L.xz;
+  vec2 inv = 1.0 / (abs(d) + 1e-5) * sign(d + 1e-7);
+  vec2 t0 = (b.xy - a) * inv, t1 = (b.zw - a) * inv;
+  vec2 tn = min(t0, t1), tf = max(t0, t1);
+  float te = max(tn.x, tn.y), tx = min(tf.x, tf.y);
+  return (te <= tx && tx > 0.0 && te < 1.0) ? 0.0 : 1.0;
+}
 vec3 pointLights(vec3 albedo, vec3 n, vec3 wp){
   vec3 acc = vec3(0);
   for (int i = 0; i < 12; i++){
@@ -69,7 +84,10 @@ vec3 pointLights(vec3 albedo, vec3 n, vec3 wp){
     vec3 l = L / max(d, 1e-3);
     float att = clamp(1.0 - d / uLightPos[i].w, 0.0, 1.0); att *= att;
     vec4 sd = uLightDir[i];
-    if (sd.w > -1.5) att *= smoothstep(sd.w, sd.w + 0.1, dot(-l, sd.xyz));
+    if (sd.w > -1.5) {
+      att *= smoothstep(sd.w, sd.w + 0.1, dot(-l, sd.xyz));
+      if (att > 0.0) att *= footprintBlocks(uLightPos[i].xyz, wp, uLightOcc[i * 2], uLightOccTop[i].x) * footprintBlocks(uLightPos[i].xyz, wp, uLightOcc[i * 2 + 1], uLightOccTop[i].y);
+    }
     acc += uLightCol[i].rgb * att * (0.3 + 0.7 * max(dot(n, l), 0.0));
   }
   return albedo * acc;
