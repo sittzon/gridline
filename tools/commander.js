@@ -13,7 +13,7 @@
 //     map <seed | level name | next>                       m lists hand-crafted levels, Tab completes their IDs
 //     reset                                                restart the current round on the same map (asks y/n)
 import { createMap, WATER_LEVEL, MAP_SIZE, ROAD_HALF } from '../shared/map.js';
-import { C, S, Writer, Reader, readSelf, readEnv, readWelcome, readRosterEntry } from '../shared/protocol.js';
+import { C, S, Writer, Reader, readSelf, readEnv, readWelcome, readRosterEntry, SnapshotBaselines, ackMessage } from '../shared/protocol.js';
 import { PROTOCOL_VERSION, CLASS_NAMES } from '../shared/constants.js';
 import { createPlayerState } from '../shared/sim.js';
 import { VT } from '../shared/vehicles.js';
@@ -44,7 +44,22 @@ function connect() {
     ws.send(new Writer(32).u8(C.HELLO).u16(PROTOCOL_VERSION).str('').str('').u8(1).bytes());
     ws.pinger = setInterval(() => { try { ws.send(new Writer(16).u8(C.PING).f64(performance.now()).u16(0).bytes()); } catch { /* closing */ } }, 2000);
   };
-  ws.onmessage = (e) => { st.bytes += e.data.byteLength; try { onMessage(new Reader(e.data)); } catch { /* skip a bad frame */ } };
+  const baselines = new SnapshotBaselines();
+  ws.onmessage = (e) => {
+    st.bytes += e.data.byteLength;
+    try {
+      let data = e.data;
+      const type = new Uint8Array(data)[0];
+      if (type === S.WELCOME) baselines.clear();
+      if (type === S.SNAPSHOT || type === S.DELTA) {   // deltas rebuild into full snapshots (protocol.js)
+        const x = baselines.expand(data);
+        ws.send(ackMessage(x ? x.tick : 0));
+        if (!x) return;
+        data = x.full;
+      }
+      onMessage(new Reader(data));
+    } catch { /* skip a bad frame */ }
+  };
   ws.onclose = () => { clearInterval(ws.pinger); st.conn = 'offline — retrying'; setTimeout(connect, 2000); };
   ws.onerror = () => {};
 }

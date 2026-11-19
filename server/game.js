@@ -12,7 +12,7 @@ import {
   VT, VW, VDEF, createVehicle, stepVehicle, stepSeat, newVehEvent, seatWorld, seatMuzzle, seatAim, shotSpread,
   rayVehicle, distToVehicle, toWorld, writeVehFull,
 } from '../shared/vehicles.js';
-import { C, S, E, HIT, Writer, Reader, readInput, writeSelf, writeEnv } from '../shared/protocol.js';
+import { C, S, E, HIT, Writer, Reader, readInput, writeSelf, writeEnv, deltaEncode } from '../shared/protocol.js';
 import { clamp, dirFromAngles, wrapAngle } from '../shared/math.js';
 import { BotBrain } from './bots.js';
 import { Environment } from './environment.js';
@@ -85,7 +85,7 @@ export class Game {
     this.vehicles = this.map.vehicleSpawns.map((sp, i) => this.makeVehicle(i, sp));
     this.ev = new Writer(1024); this.evCount = 0;
     this.common = new Writer(4096);
-    this.stats = { bytesOut: 0, bytesTotal: 0, snapshots: 0 };
+    this.stats = { bytesOut: 0, bytesTotal: 0, bytesFull: 0, bytesSnap: 0, snapshots: 0, deltas: 0 };
     this.balanceBots();
   }
 
@@ -189,7 +189,7 @@ export class Game {
           return;
         }
         if (--player.msgBudget < 0) { this.log(`[net] rate limit kick ${player.name} (${ip})`); return ws.close(4008, 'rate limit'); }
-        if (player.spectator) { if (type === C.PING) this.onMessage(player, type, r); return; }   // a viewer can only ping
+        if (player.spectator) { if (type === C.PING || type === C.ACK) this.onMessage(player, type, r); return; }   // a viewer can only ping (and confirm snapshots)
         this.onMessage(player, type, r);
       } catch (e) {
         this.log(`[net] bad message from ${player ? player.name : ip}: ${e.message}`);
@@ -266,6 +266,7 @@ export class Game {
   }
 
   sendWelcome(p) {
+    p.sentBodies = new Map(); p.ackTick = 0;   // the client starts over: full snapshots until it confirms one
     const ws = p.conn;
     const craters = this.map.craters;
     const w = new Writer(512 + this.destroyed.length * 2 + craters.length * 6);
@@ -307,6 +308,11 @@ export class Game {
           p.inputs.push(inp);
         }
         if (p.inputs.length > 30) p.inputs.splice(0, p.inputs.length - 30);
+        break;
+      }
+      case C.ACK: {   // the client has this snapshot: later ones go as deltas against it (0: it lost its baselines)
+        const t = r.u32();
+        p.ackTick = t && p.sentBodies?.has(t) ? t : t ? p.ackTick : 0;
         break;
       }
       case C.PING: {
@@ -1334,8 +1340,23 @@ export class Game {
       if (p.s.veh >= 0) writeVehFull(w, this.vehicles[p.s.veh]);
       const out = new Uint8Array(w.o + common.length);
       out.set(w.bytes(), 0); out.set(common, w.o);
-      ws.send(out);
-      this.stats.bytesOut += out.length; this.stats.bytesTotal += out.length;
+      // delta against the newest snapshot this client has confirmed (protocol.js: deltaEncode); full otherwise
+      const body = out.subarray(5), sent = p.sentBodies || (p.sentBodies = new Map());
+      const base = p.ackTick ? sent.get(p.ackTick) : null;
+      let msg = out;
+      if (base) {
+        const enc = deltaEncode(body, base);
+        if (enc.length + 9 < out.length) {
+          msg = new Uint8Array(9 + enc.length);
+          msg[0] = S.DELTA; msg.set(out.subarray(1, 5), 1);
+          new DataView(msg.buffer).setUint32(5, p.ackTick); msg.set(enc, 9);
+          this.stats.deltas++;
+        }
+      }
+      sent.set(this.tick, body);
+      if (sent.size > 32) sent.delete(sent.keys().next().value);
+      ws.send(msg);
+      this.stats.bytesOut += msg.length; this.stats.bytesTotal += msg.length; this.stats.bytesFull += out.length; this.stats.bytesSnap += msg.length;
       this.stats.snapshots++;
     }
     this.ev.reset(); this.evCount = 0;

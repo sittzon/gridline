@@ -43,6 +43,31 @@ const TEAM_KIT = [
 ];
 export const DECAL_MAX = 512;   // bullet holes & scorch marks kept at once (oldest recycled)   // grass culling granularity (cells per tile side)
 
+// Render resolution. 100% is a fixed pixel budget for the kind of device - 2560x1440 on a desktop, 1920x1080 on a
+// tablet, 1280x720 on a phone - in the display's own shape: any aspect ratio (ultrawide, 4:3, a phone held upright)
+// gets the same pixel count, so a 4K display renders 1440p's worth and is upscaled. A display with fewer pixels
+// renders at its own size. The render-resolution setting (or the auto scale) and the quality preset's scale then
+// scale those dimensions.
+export const RES_TARGET = { desktop: [2560, 1440], tablet: [1920, 1080], phone: [1280, 720] };
+export function deviceClass() {
+  if (!matchMedia('(pointer: coarse)').matches) return 'desktop';   // primary pointer: touch laptops stay desktops
+  return Math.min(screen.width, screen.height) < 600 ? 'phone' : 'tablet';
+}
+// The render-resolution setting as a scale on the 100% size: a percentage, or a named resolution ('1080p': that
+// many pixels in the display's shape; never above 100%, never above the display)
+export function resScale(mode, cw, ch, cls = deviceClass()) {
+  const named = /^(\d+)p$/.exec(mode);
+  if (!named) return Number(mode) || 1;
+  const lines = Number(named[1]), [tw, th] = RES_TARGET[cls], D = cw * ch;
+  const full = Math.min(1, Math.sqrt((tw * th) / D)), want = Math.min(1, Math.sqrt((lines * lines * 16 / 9) / D));
+  return Math.min(1, want / full);
+}
+// render size for a canvas of cw x ch device pixels at a given scale
+export function renderSize(cw, ch, scale, cls = deviceClass()) {
+  const [tw, th] = RES_TARGET[cls], k = Math.min(1, Math.sqrt((tw * th) / (cw * ch))) * scale;
+  return [Math.max(64, Math.round(cw * k)), Math.max(64, Math.round(ch * k))];
+}
+
 export const QUALITY = {
   low: { scale: 0.7, msaa: 0, shadow: 1024, shadowEvery: 2, bags: 0, grass: 0, grassNear: 0, maxDpr: 1, bloomLevels: 4, rain: 1500, treeDist: 220, bushDist: 60, lodDist: 30 },
   medium: { scale: 0.85, msaa: 2, shadow: 2048, grass: 120, grassNear: 80, maxDpr: 1.5, bloomLevels: 5, rain: 3000, treeDist: 320, bushDist: 100, lodDist: 45 },
@@ -1202,8 +1227,7 @@ export class Renderer {
     const gl = this.gl, q = this.q;
     const dpr = Math.min(window.devicePixelRatio || 1, q.maxDpr);
     const cw = Math.max(1, Math.round(this.canvas.clientWidth * dpr)), ch = Math.max(1, Math.round(this.canvas.clientHeight * dpr));
-    const s = q.scale * this.dynScale;
-    const w = Math.max(64, Math.round(cw * s)), h = Math.max(64, Math.round(ch * s));
+    const [w, h] = renderSize(cw, ch, q.scale * this.dynScale);
     // The canvas itself is sized to the render resolution (CSS stretches it over the window). Kept at full device
     // resolution, a lowered render scale saved nothing: the final pass and the browser presenting a full-size
     // (retina) canvas every frame cost more than all the scene passes together.

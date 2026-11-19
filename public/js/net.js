@@ -1,12 +1,13 @@
 // Network layer: resilient WebSocket session (auto-reconnect with backoff + session resume),
 // clock synchronisation and snapshot buffering for entity interpolation.
-import { C, S, Writer, Reader, writeInput, readWelcome } from '/shared/protocol.js';
+import { C, S, Writer, Reader, writeInput, readWelcome, SnapshotBaselines, ackMessage } from '/shared/protocol.js';
 import { PROTOCOL_VERSION, TICK_RATE, SNAPSHOT_EVERY } from '/shared/constants.js';
 
 const TICK_MS = 1000 / TICK_RATE;
 
 export class Net {
   constructor(handlers) {
+    this.baselines = new SnapshotBaselines();
     this.h = handlers;
     this.ws = null;
     this.state = 'idle'; // idle | connecting | open | reconnecting | fatal
@@ -116,10 +117,17 @@ export class Net {
     let r;
     try {
       r = new Reader(data);
-      const type = r.u8();
+      let type = r.u8();
+      if (type === S.SNAPSHOT || type === S.DELTA) {   // rebuild deltas into the full snapshot; confirm it (protocol.js)
+        const x = this.baselines.expand(data);
+        if (!x) { this.send(ackMessage(0)); return; }   // its baseline is gone: ask for a full one
+        this.send(ackMessage(x.tick));
+        r = new Reader(x.full); r.u8(); type = S.SNAPSHOT;
+      }
       switch (type) {
         case S.WELCOME: {
           const welcome = readWelcome(r);
+          this.baselines.clear();
           if (!this.spectate) { this.token = welcome.token; sessionStorage.setItem('bf.token', this.token); }
           this.state = 'open';
           const resumed = this.attempt > 0;

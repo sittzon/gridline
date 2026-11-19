@@ -605,3 +605,35 @@ test('bots give up their vehicle seats to real players', async () => {
   assert.equal(human.s.seat, 1); assert.equal(jeep.occ[0], before, 'the bot took the driver seat');
   assert.equal(g.players.get(before).s.seat, 0);
 });
+
+test('delta snapshots rebuild exactly and cut snapshot bandwidth', async () => {
+  const { C, S, Reader, SnapshotBaselines, ackMessage } = await import('../shared/protocol.js');
+  const g = new Game({ bots: 16, log: () => {} });
+  const baselines = new SnapshotBaselines(), pending = [];
+  let full = 0, delta = 0, bytes = 0, fullBytes = 0, mismatches = 0, p = null;
+  const ws = {
+    open: true, bufferedAmount: 0, on() {}, close() {}, terminate() {},
+    send(b) {
+      if (b[0] !== S.SNAPSHOT && b[0] !== S.DELTA) return;
+      if (b[0] === S.DELTA) delta++; else full++;
+      const x = baselines.expand(b);
+      assert.ok(x, 'every delta has its baseline');
+      const sent = p.sentBodies.get(x.tick);
+      if (sent.length !== x.full.length - 5 || sent.some((v, i) => v !== x.full[5 + i])) mismatches++;
+      bytes += b.length; fullBytes += x.full.length;
+      pending.push(x.tick);
+      // confirm with a lag of three snapshots (~150 ms), as a real client over the network would
+      if (pending.length > 3) { const r = new Reader(ackMessage(pending.shift())); r.u8(); g.onMessage(p, C.ACK, r); }
+    },
+  };
+  p = g.attach(ws, 'tok', 'tester', '127.0.0.1');
+  for (let i = 0; i < 60 * 20; i++) g.update();
+  assert.equal(mismatches, 0, 'every rebuilt snapshot matches what the server sent, byte for byte');
+  assert.ok(delta > full * 10, `nearly all snapshots go as deltas (${delta} deltas, ${full} full)`);
+  assert.ok(bytes < fullBytes * 0.5, `snapshot bytes at least halved (${bytes} of ${fullBytes})`);
+  // a client that lost its baselines confirms tick 0 and gets a full snapshot next
+  const r = new Reader(ackMessage(0)); r.u8(); g.onMessage(p, C.ACK, r);
+  const before = full;
+  for (let i = 0; i < 3; i++) g.update();
+  assert.ok(full > before, 'full snapshot after confirming tick 0');
+});

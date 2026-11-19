@@ -1,5 +1,5 @@
 // Gridline client entry point.
-import { Renderer, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK } from './renderer.js';
+import { Renderer, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK, QUALITY, renderSize, deviceClass, resScale } from './renderer.js';
 import { Effects } from './particles.js';
 import { loadMeshes } from './meshes.js';
 import { ShapeWriter, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh } from './models.js';
@@ -144,6 +144,18 @@ $('#invert').checked = input.invertY;
 $('#toggleAim').checked = input.toggleAim;
 $('#fpsCap').value = String(settings.fpsCap);
 $('#resMode').value = settings.resMode;
+// the render-resolution choices name the size they render at on this display (100% = the device's pixel budget)
+function resLabels() {
+  const q = QUALITY[settings.quality] || QUALITY.high, dpr = Math.min(devicePixelRatio || 1, q.maxDpr);
+  const cw = Math.round(innerWidth * dpr), ch = Math.round(innerHeight * dpr), at = (s) => renderSize(cw, ch, q.scale * s).join('×');
+  for (const o of $('#resMode').options) {
+    const s = resScale(o.value, cw, ch);
+    o.textContent = o.value === 'auto' ? `Auto (hold frame rate) · up to ${at(1)}` : /p$/.test(o.value) ? `${o.value} · ${at(s)}` : `${Math.round(s * 100)}% · ${at(s)}`;
+  }
+  $('#resMode').title = `100% is ${deviceClass() === 'phone' ? '720p' : deviceClass() === 'tablet' ? '1080p' : '1440p'}'s worth of pixels on this ${deviceClass()}, or the display's own size if smaller`;
+}
+resLabels();
+addEventListener('resize', resLabels);
 $('#botSkill').value = settings.botSkill;
 const BOT_SKILL_NAMES = [[15, 'Recruit'], [35, 'Rookie'], [60, 'Regular'], [85, 'Veteran'], [101, 'Elite']];
 function botSkillName(v) { return BOT_SKILL_NAMES.find(([max]) => v < max)[1]; }
@@ -166,6 +178,7 @@ function placeSettings(inPause) {
 function applySettings() {
   settings.quality = $('#quality').value; settings.fov = Number($('#fov').value); settings.volume = Number($('#vol').value);
   settings.fpsCap = Number($('#fpsCap').value); settings.resMode = $('#resMode').value;
+  resLabels();
   localStorage.setItem('bf.fpsCap', settings.fpsCap); localStorage.setItem('bf.resMode', settings.resMode);
   dynRes.reset();
   input.sens = Number($('#sens').value); input.invertY = $('#invert').checked;
@@ -930,17 +943,19 @@ function buildExtraStatic() {
     } else if (l.kind === 'wall') {   // bracket lamp beside the door
       add(l.x - l.ax * 0.07, l.y, l.z - l.az * 0.07, l.az ? 0.12 : 0.04, 0.2, l.ax ? 0.12 : 0.04, iron, MAT.METAL);
       add(at[0], at[1] + 0.12, at[2], 0.2, 0.06, 0.2, iron, MAT.METAL);
-      add(at[0], at[1], at[2], 0.13, 0.17, 0.13, glow([3.0, 2.2, 1.2]), glowM());
+      add(at[0], at[1], at[2], 0.13, 0.17, 0.13, glow([2.0, 1.3, 0.55]), glowM());
     } else {   // room: cord from the ceiling, an enamel shade, the bulb
       add(l.x, l.y + 0.33, l.z, 0.015, 0.55, 0.015, [0.1, 0.1, 0.1], MAT.CLOTH);
       add(l.x, l.y + 0.06, l.z, 0.36, 0.08, 0.36, [0.62, 0.6, 0.52], MAT.METAL);
-      add(l.x, l.y - 0.04, l.z, 0.12, 0.12, 0.12, glow([3.2, 2.5, 1.5]), glowM());
+      add(l.x, l.y - 0.04, l.z, 0.12, 0.12, 0.12, glow([2.2, 1.45, 0.6]), glowM());
     }
   }
 }
 
 // Where a lamp's light is: the head of a post or street light (on its arm), a wall lamp, a room's bulb
-const LAMP_LIGHT = { post: [17, 2.6, 0.72, 0.42], street: [20, 2.8, 0.78, 0.5], wall: [9, 1.7, 0.74, 0.44], room: [6.5, 1.8, 0.8, 0.52] };
+// [reach (m), strength, green, blue]: house lamps are dim, warm incandescent bulbs - a glow that falls off across the
+// room, not a floodlight
+const LAMP_LIGHT = { post: [17, 2.6, 0.72, 0.42], street: [20, 2.8, 0.78, 0.5], wall: [7.5, 0.95, 0.64, 0.32], room: [5.5, 0.72, 0.6, 0.3] };
 function lampHead(l) {
   if (l.kind === 'post') return [l.x, l.y + 3.9, l.z + 0.7];
   if (l.kind === 'street') return [l.x + l.ax * 1.5, l.y + 5.1, l.z + l.az * 1.5];
@@ -1592,6 +1607,7 @@ let lastFrame = performance.now();
 function frame(now) {
   requestAnimationFrame(frame);
   const raw = now - lastFrame;
+  dynRes.tick(now);
   // frame-rate cap: skip display refreshes that arrive before the next frame is due
   if (settings.fpsCap > 0 && raw < 1000 / settings.fpsCap - 1.5) return;
   const dt = Math.min(0.1, raw / 1000);
@@ -2645,33 +2661,78 @@ function avgFrame() { const f = G.frameTimes; return f.length ? f.reduce((a, b) 
 // Dynamic resolution: steer the render scale so frames arrive at the target rate
 // (the frame-rate cap, or the display refresh when uncapped / when the display is slower).
 const dynRes = {
-  vsync: 1000 / 60, timer: 0, goodChecks: 0, lockUntil: 0, lastUp: -1e9,
-  // display refresh interval, probed with empty frames before the render loop starts
+  vsync: 1000 / 60, timer: 0, raws: [], lastRaf: 0, slowWindows: 0,
+  // display refresh interval. The browser never runs frames faster than the display refreshes, so the fastest steady
+  // frame intervals seen (the 10th percentile of each second or so) only ever over-estimate it: track their minimum.
+  // (Measured once at startup, while models load and shaders compile, it came out near 30 Hz - and auto resolution
+  // then only stepped in below ~27 fps whatever the frame-rate cap.)
   probe(done) {
     const t = []; let last = performance.now();
-    const step = (now) => { t.push(now - last); last = now; if (t.length < 16) requestAnimationFrame(step); else { t.sort((a, b) => a - b); this.vsync = clamp(t[8], 4, 34); done(); } };
+    const step = (now) => { t.push(now - last); last = now; if (t.length < 16) requestAnimationFrame(step); else { t.sort((a, b) => a - b); this.vsync = Math.min(this.vsync, clamp(t[2], 4, 34)); done(); } };
     requestAnimationFrame(step);
   },
-  reset() { this.goodChecks = 0; this.lockUntil = 0; this.timer = 0; G.frameTimes.length = 0; if (renderer) renderer.dynScale = settings.resMode === 'auto' ? 1 : Number(settings.resMode); },
+  // every display refresh (before the frame-rate cap skips any): keep the refresh estimate honest
+  tick(now) {
+    const d = now - this.lastRaf; this.lastRaf = now;
+    if (d > 2 && d < 100) this.raws.push(d);
+    if (this.raws.length < 60) return;
+    const s = this.raws.sort((a, b) => a - b), p10 = clamp(s[6], 4, 34);
+    this.raws = [];
+    if (p10 < this.vsync) { this.vsync = p10; this.slowWindows = 0; }
+    // a window moved to a slower display: steady intervals well above the estimate, even at the lowest resolution
+    else if (p10 > this.vsync * 1.4 && renderer && renderer.dynScale <= 0.5 && ++this.slowWindows > 10) { this.vsync = p10; this.slowWindows = 0; }
+  },
+  fixed() { const c = renderer.canvas, d = Math.min(devicePixelRatio || 1, renderer.q.maxDpr); return resScale(settings.resMode, Math.round(c.clientWidth * d), Math.round(c.clientHeight * d)); },
+  // Auto resolution searches for the highest scale that still holds the target frame rate (the cap, or the display
+  // refresh when uncapped). At the target, frame times sit exactly on it whatever the headroom, so it climbs - halving
+  // the distance to the last scale that missed (the ceiling), every couple of checks - and settles just under that.
+  // Missing the target, it drops straight to an estimate (pixel cost ~ scale^2) and lowers the ceiling there. Sat at
+  // the ceiling, it re-probes 5% higher: after 4 s, and twice as long after each probe that failed (up to 30 s) - quick
+  // to climb when a scene gets lighter, rarely dipping when it already sits at the edge. A step down that didn't
+  // make frames faster (the CPU, not the pixels, holds them back) is undone, and it doesn't go lower for a while -
+  // otherwise it would sink to the floor for nothing.
+  reset() {
+    Object.assign(this, { samples: [], good: 0, ceil: 1, floor: 0.5, floorUntil: 0, down: null, probeWait: 4000, relaxAt: performance.now() + 4000, probing: false, timer: 0 });
+    G.frameTimes.length = 0;
+    if (renderer) renderer.dynScale = settings.resMode === 'auto' ? 1 : this.fixed();
+  },
   update(dt) {
     G.frameTimes.push(dt); if (G.frameTimes.length > 45) G.frameTimes.shift();
-    if (settings.resMode !== 'auto') { const s = Number(settings.resMode); if (renderer.dynScale !== s) renderer.dynScale = s; return; }
+    if (settings.resMode !== 'auto') { const s = this.fixed(); if (Math.abs(renderer.dynScale - s) > 1e-4) renderer.dynScale = s; return; }
+    if (!this.samples) this.reset();
+    this.samples.push(dt);
     this.timer += dt;
-    if (this.timer < 0.75 || G.frameTimes.length < 30) return;
+    if (this.timer < 0.6 || this.samples.length < 24) return;
     this.timer = 0;
-    const goal = Math.max(settings.fpsCap > 0 ? 1 / settings.fpsCap : 0, this.vsync / 1000);
-    const a = avgFrame(), now = performance.now();
-    if (a > goal * 1.12 && renderer.dynScale > 0.5) {
-      renderer.dynScale = Math.max(0.5, renderer.dynScale - (a > goal * 1.5 ? 0.12 : 0.06));
-      // dropped right after scaling up: that step was too far, hold off for a while
-      if (now - this.lastUp < 3000) this.lockUntil = now + 20000;
-      this.goodChecks = 0; G.frameTimes.length = 0;
-    } else if (a < goal * 1.04) {
-      if (++this.goodChecks >= 4 && renderer.dynScale < 1 && now > this.lockUntil) {
-        renderer.dynScale = Math.min(1, renderer.dynScale + 0.05);
-        this.lastUp = now; this.goodChecks = 0; G.frameTimes.length = 0;
+    const goal = Math.max(settings.fpsCap > 0 ? 1 / settings.fpsCap : 0, this.vsync / 1000), now = performance.now();
+    const a = this.samples.reduce((t, f) => t + Math.min(f, goal * 2), 0) / this.samples.length;   // one hitch counts as two frames at most
+    this.samples = [];
+    const s = renderer.dynScale;
+    if (this.down) {   // the last step down: did it buy anything?
+      const d = this.down; this.down = null;
+      if (a > d.a * 0.95 && a > goal * 1.08) {   // no: the pixels aren't the problem - put it back and stay there for now
+        renderer.dynScale = d.from; this.floor = d.from; this.floorUntil = now + 30000; this.ceil = Math.max(this.ceil, d.from);
+        return;
       }
-    } else this.goodChecks = 0;
+    }
+    if (a > goal * 1.08) {                                   // missing the target
+      this.good = 0; this.ceil = Math.min(this.ceil, s);
+      if (this.probing) { this.probeWait = Math.min(30000, this.probeWait * 2); this.probing = false; }   // that probe was a step too far
+      const floor = now < this.floorUntil ? this.floor : 0.5;
+      if (s <= floor + 1e-3) return;
+      renderer.dynScale = Math.max(floor, Math.min(s - 0.03, s * Math.sqrt(goal / a) * 0.97));
+      this.down = { from: s, a };
+      this.relaxAt = now + this.probeWait;
+    } else if (a < goal * 1.04) {                            // holding it: climb toward the ceiling
+      if (++this.good >= 2 && s < this.ceil - 0.015) {
+        renderer.dynScale = Math.min(1, s + Math.max(0.02, Math.min(0.1, (this.ceil - s) / 2)));
+        this.good = 0;
+      }
+      if (s >= this.ceil - 0.015 && this.ceil < 1 && now > this.relaxAt) {   // settled at the ceiling: probe above it
+        if (this.probing) this.probeWait = 4000;                // the last probe held: keep climbing at a brisk pace
+        this.ceil = Math.min(1, this.ceil + 0.05); this.probing = true; this.relaxAt = now + this.probeWait;
+      }
+    } else this.good = 0;
   },
 };
 function adaptResolution(dt) { dynRes.update(dt); }

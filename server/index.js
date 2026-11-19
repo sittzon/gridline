@@ -285,8 +285,8 @@ setInterval(() => {
 
 setInterval(() => {
   const i = game.info();
-  log(`[stats] players=${i.players} humans=${i.humans} tick=${i.tick} time=${i.time}h rain=${i.rain} vehicles=${i.vehicles} avgTick=${(tickCost / Math.max(1, ticks)).toFixed(2)}ms out=${(game.stats.bytesOut / 1024 / 60).toFixed(1)}KB/s tickets=${i.tickets.join('/')}`);
-  tickCost = 0; ticks = 0; game.stats.bytesOut = 0;
+  log(`[stats] players=${i.players} humans=${i.humans} tick=${i.tick} time=${i.time}h rain=${i.rain} vehicles=${i.vehicles} avgTick=${(tickCost / Math.max(1, ticks)).toFixed(2)}ms out=${(game.stats.bytesOut / 1024 / 60).toFixed(1)}KB/s${game.stats.bytesFull ? ` (snapshots ${Math.round(100 - game.stats.bytesSnap / game.stats.bytesFull * 100)}% smaller as deltas)` : ''} tickets=${i.tickets.join('/')}`);
+  tickCost = 0; ticks = 0; game.stats.bytesOut = 0; game.stats.bytesFull = 0; game.stats.bytesSnap = 0;
 }, 60000).unref();
 
 server.listen(PORT, HOST, () => log(`[http] Gridline listening on http://${HOST}:${PORT}`));
