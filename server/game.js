@@ -78,7 +78,7 @@ export class Game {
     this.vehicles = this.map.vehicleSpawns.map((sp, i) => this.makeVehicle(i, sp));
     this.ev = new Writer(1024); this.evCount = 0;
     this.common = new Writer(4096);
-    this.stats = { bytesOut: 0, snapshots: 0 };
+    this.stats = { bytesOut: 0, bytesTotal: 0, snapshots: 0 };
     this.balanceBots();
   }
 
@@ -181,6 +181,20 @@ export class Game {
         this.log(`[net] ${player.name} disconnected (grace period)`);
       }
     });
+  }
+
+  // Admin (tools/commander.js): remove a player. A human gets a message and lands back on the title screen (they can
+  // deploy again); a bot is replaced by a fresh one when the teams are rebalanced.
+  kick(id, reason = 'Kicked by server admin') {
+    const p = this.players.get(id);
+    if (!p) return null;
+    if (p.conn) { const ws = p.conn; p.conn = null; try { this.sendKick(ws, reason); } catch { /* socket gone */ } }
+    this.removePlayer(p);
+    this.log(`[admin] kicked ${p.name}${p.bot ? ' (bot)' : ''}`);
+    if (!p.bot) this.chat(-1, `${p.name} was kicked`);
+    this.balanceBots();
+    this.rosterDirty = true;
+    return p.name;
   }
 
   sendKick(ws, reason) {
@@ -363,7 +377,7 @@ export class Game {
     else if ((this.phaseTimer -= DT) <= 0) this.resetRound();
 
     if (this.tick % SNAPSHOT_EVERY === 0) this.broadcast();
-    if (this.tick % TICK_RATE === 0 || this.rosterDirty) { this.rosterDirty = false; for (const p of this.players.values()) this.sendRoster(p); }
+    if (this.tick % TICK_RATE === 0 || this.rosterDirty) { this.rosterDirty = false; for (const p of this.players.values()) this.sendRoster(p); for (const v of this.spectators) this.sendRoster(v); }
   }
 
   processInput(p, inp, synthetic = false) {
@@ -1100,7 +1114,7 @@ export class Game {
         const ev = new Uint8Array(w.o + global.length + p.ev.o);
         ev.set(w.bytes(), 0); ev.set(global, w.o); ev.set(p.ev.bytes(), w.o + global.length);
         ws.send(ev);
-        this.stats.bytesOut += ev.length;
+        this.stats.bytesOut += ev.length; this.stats.bytesTotal += ev.length;
       }
       p.ev.reset(); p.evCount = 0;
       if (ws.bufferedAmount > 256 * 1024) continue;
@@ -1110,7 +1124,7 @@ export class Game {
       const out = new Uint8Array(w.o + common.length);
       out.set(w.bytes(), 0); out.set(common, w.o);
       ws.send(out);
-      this.stats.bytesOut += out.length;
+      this.stats.bytesOut += out.length; this.stats.bytesTotal += out.length;
       this.stats.snapshots++;
     }
     this.ev.reset(); this.evCount = 0;

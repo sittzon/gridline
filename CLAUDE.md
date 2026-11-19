@@ -6,6 +6,7 @@ Gridline is a browser multiplayer shooter in the style of Battlefield, delivered
 - `npm start` runs the server on :8080. `DEV=1 npm start` serves files from disk with no cache, so you can edit and reload.
 - `npm test` runs node:test: server integration, infantry and tank prediction determinism, and a bot soak test.
 - `docker compose up -d --build` builds and runs the container.
+- `npm run commander [-- --host localhost:8080 --fps 4]` opens a terminal commander view of a running server: the map with soldiers, vehicles and flags, battle state, rosters and live server stats (`/api/stats`, loopback only). It connects as a viewer, so it takes no slot. Keys `t`/`w`/`k` (or `:`) send admin commands to `/api/admin` (loopback only, needs the `X-Gridline-Admin: 1` header, refuses any request with an Origin): time eases forward to a target hour over 30 s, weather blends to a preset over ~30 s, kick removes a player.
 - Server env vars: `PORT BOTS MAX_PLAYERS SEED SEEDS MAP_ROTATION MAX_CONN_PER_IP TRUST_PROXY ALLOWED_ORIGINS DAY_MINUTES START_HOUR WEATHER BOT_DIFFICULTY LOCK_BOT_DIFFICULTY`. Map rotation is on by default (`MAP_ROTATION=0` disables it): each new round moves to the next of `SEEDS` (comma list), and clients reload onto the new map.
 - Models: `blender -b --factory-startup --python tools/blender/build_models.py -- public/models [--preview dir]` regenerates `public/models/models.{bin,json}` (commit the output; Blender is a dev-time tool only).
 

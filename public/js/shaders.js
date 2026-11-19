@@ -841,6 +841,7 @@ layout(location=5) in vec4 iScale;   // uniform scale, xz scale, fall angle, fal
 uniform mat4 uViewProj;
 uniform float uTime;
 uniform vec4 uWind;
+uniform vec4 uBenders[4]; // x, z, radius, strength: helicopter rotor downwash
 centroid out vec3 vWorld; centroid out vec3 vNormal; centroid out vec2 vUV; out float vPart; out float vSeed; centroid out float vAO;
 void main(){
   vec3 p = aPos * vec3(iScale.y, iScale.x, iScale.y);
@@ -858,6 +859,18 @@ void main(){
   }
   float c = cos(iPos.w * 30.0), s = sin(iPos.w * 30.0);
   p.xz = mat2(c, -s, s, c) * p.xz; n.xz = mat2(c, -s, s, c) * n.xz;
+  // rotor downwash: a low helicopter pushes the crowns away from it and buffets them (the trunk base stays put)
+  if (iScale.z <= 0.0) for (int i = 0; i < 4; i++) {
+    vec4 B = uBenders[i];
+    if (B.w <= 0.0) continue;
+    vec2 d = iPos.xz - B.xy; float l = length(d), r = B.z * 1.7;
+    if (l > r) continue;
+    float k = B.w * smoothstep(r, r * 0.15, l);
+    vec2 dir = l > 0.1 ? d / l : vec2(1.0, 0.0);
+    float buf = 0.75 + 0.25 * sin(uTime * 9.0 + iPos.w * 50.0) + 0.15 * sin(uTime * 23.0 + aPos.y);
+    p.xz += dir * h * h * 0.0055 * k * buf;
+    p += n * sin(uTime * 17.0 + dot(aPos, vec3(9.0, 7.0, 13.0))) * 0.03 * k * step(0.5, aPart.x);   // leaves thrash
+  }
   // falling (felled tree): rotate about base around horizontal axis
   if (iScale.z > 0.0) {
     float a = iScale.z, fd = iScale.w;

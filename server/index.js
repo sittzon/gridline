@@ -5,8 +5,10 @@ import { join, extname, dirname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gzipSync, brotliCompressSync, constants as zc } from 'node:zlib';
 import { createHash } from 'node:crypto';
+import { networkInterfaces } from 'node:os';
 import { acceptUpgrade } from './ws.js';
 import { Game } from './game.js';
+import { WEATHER_MODES } from './environment.js';
 import { TICK_RATE } from '../shared/constants.js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -102,11 +104,64 @@ const SECURITY_HEADERS = {
   'Content-Security-Policy': "default-src 'self'; connect-src 'self' ws: wss:; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; worker-src 'self'; manifest-src 'self'",
 };
 
+// where players on the local network reach this server: every non-internal IPv4 address (wired, Wi-Fi, VPN)
+function lanAddresses() {
+  const out = [];
+  const virtual = /^(bridge|vmnet|vboxnet|docker|br-|veth|utun|tun|tap|awdl|llw|zt|tailscale)/i;   // VMs, containers, tunnels
+  for (const [name, list] of Object.entries(networkInterfaces())) for (const a of list || []) if (a.family === 'IPv4' && !a.internal && !virtual.test(name)) out.push({ name, url: `http://${a.address}:${PORT}` });
+  return out.sort((a, b) => /^(en|eth|wl)/.test(b.name) - /^(en|eth|wl)/.test(a.name));
+}
+function fromLoopback(req) {
+  const a = req.socket.remoteAddress || '', host = (req.headers.host || '').replace(/:\d+$/, '');
+  return !req.headers['x-forwarded-for'] && (a === '127.0.0.1' || a === '::1' || a === '::ffff:127.0.0.1') && ['localhost', '127.0.0.1', '[::1]'].includes(host);
+}
+function adminCommand(c) {
+  if (c.cmd === 'time') {
+    const h = Number(c.hour);
+    if (!Number.isFinite(h) || h < 0 || h >= 24) return { ok: false, error: 'hour must be 0-24' };
+    const d = game.env.setTime(h, 30);
+    log(`[admin] time -> ${h.toFixed(2)} (+${d.toFixed(2)} h over 30 s)`);
+    return { ok: true, msg: d > 0.01 ? `clock moving +${d.toFixed(1)} h, there in 30 s` : 'already there' };
+  }
+  if (c.cmd === 'weather') {
+    if (!game.env.setWeather(String(c.mode), 30)) return { ok: false, error: `weather: ${WEATHER_MODES.join(' | ')}` };
+    log(`[admin] weather -> ${c.mode}`);
+    return { ok: true, msg: c.mode === 'dynamic' ? 'weather back to dynamic fronts' : `${c.mode} rolling in over ~30 s` };
+  }
+  if (c.cmd === 'kick') {
+    const name = game.kick(Number(c.id), c.reason ? String(c.reason).slice(0, 80) : undefined);
+    return name ? { ok: true, msg: `kicked ${name}` } : { ok: false, error: 'no such player' };
+  }
+  return { ok: false, error: 'unknown command' };
+}
+
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://x');
   if (url.pathname === '/healthz') {
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
     return res.end(JSON.stringify({ ok: true, ...game.info() }));
+  }
+  // live server stats for tools/commander.js: loopback only, and never through a proxy
+  if (url.pathname === '/api/stats') {
+    if (!fromLoopback(req)) { res.writeHead(404); return res.end(); }
+    const m = process.memoryUsage();
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    return res.end(JSON.stringify({ ...game.info(), ...liveStats, sockets: [...perIp.values()].reduce((a2, b) => a2 + b, 0), viewers: game.spectators.size,
+      rssMB: Math.round(m.rss / 1048576), heapMB: Math.round(m.heapUsed / 1048576), seeds: game.seeds, protocol: game.info().version, env: game.env.admin(), lan: HOST === '127.0.0.1' || HOST === 'localhost' ? [] : lanAddresses() }));
+  }
+  // admin commands from tools/commander.js. Loopback only, and never from a browser: a page can't send the custom
+  // header without a CORS preflight (which gets no answer), and browsers always add Origin to a POST.
+  if (url.pathname === '/api/admin') {
+    if (!fromLoopback(req) || req.method !== 'POST' || req.headers.origin || req.headers['x-gridline-admin'] !== '1') { res.writeHead(404); return res.end(); }
+    let body = '';
+    req.on('data', (d) => { body += d; if (body.length > 4096) req.destroy(); });
+    req.on('end', () => {
+      let out;
+      try { out = adminCommand(JSON.parse(body || '{}')); } catch (e) { out = { ok: false, error: String(e.message || e) }; }
+      res.writeHead(out.ok ? 200 : 400, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify(out));
+    });
+    return;
   }
   if (url.pathname === '/api/status') {
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...SECURITY_HEADERS });
@@ -165,13 +220,16 @@ setInterval(() => {
 const TICK_MS = 1000 / TICK_RATE;
 let next = performance.now();
 let tickCost = 0, ticks = 0;
+// rolling 2 s window for /api/stats (the 60 s log below keeps its own counters)
+let wCost = 0, wTicks = 0, wMax = 0, wBytes = 0, liveStats = { avgTickMs: 0, maxTickMs: 0, outKBs: 0, tickBudgetPct: 0 };
 function loop() {
   const now = performance.now();
   let n = 0;
   while (now >= next && n < 5) {
     const t0 = performance.now();
     try { game.update(); } catch (e) { log('[game] tick error', e); }
-    tickCost += performance.now() - t0; ticks++;
+    const dtc = performance.now() - t0; tickCost += dtc; ticks++;
+    wCost += dtc; wTicks++; if (dtc > wMax) wMax = dtc;
     next += TICK_MS; n++;
   }
   if (now - next > 250) { log(`[game] loop fell behind by ${(now - next).toFixed(0)}ms, resyncing`); next = now; }
@@ -179,6 +237,15 @@ function loop() {
   setTimeout(loop, wait > 2 ? wait - 1 : 0);
 }
 loop();
+
+let lastBytes = 0;
+setInterval(() => {
+  const b = game.stats.bytesTotal || 0;
+  wBytes = b - lastBytes; lastBytes = b;
+  const avg = wCost / Math.max(1, wTicks);
+  liveStats = { avgTickMs: +avg.toFixed(3), maxTickMs: +wMax.toFixed(2), outKBs: +(wBytes / 1024 / 2).toFixed(1), tickBudgetPct: +(avg / TICK_MS * 100).toFixed(1), tickRate: +(wTicks / 2).toFixed(1) };
+  wCost = 0; wTicks = 0; wMax = 0;
+}, 2000).unref();
 
 setInterval(() => {
   const i = game.info();

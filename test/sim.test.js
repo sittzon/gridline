@@ -344,6 +344,79 @@ test('tanks and jeeps drive across a bridge without breaking it', async () => {
   void BTN;
 });
 
+test('bridges are smooth ramps: no staircase walking or driving across', async () => {
+  const { createPlayerState, stepPlayer } = await import('../shared/sim.js');
+  const { createVehicle, stepVehicle, VT, newVehEvent } = await import('../shared/vehicles.js');
+  const m = createMap(1337);
+  const br = m.bridges.reduce((a, b) => (b.deck.length > a.deck.length ? b : a));
+  const [ax, az] = br.a, [bx, bz] = br.b, L = Math.hypot(bx - ax, bz - az), dx = (bx - ax) / L, dz = (bz - az) / L;
+  const yaw = Math.atan2(-dx, -dz), sx = ax - dx * 6, sz = az - dz * 6, along = (o) => (o.x - ax) * dx + (o.z - az) * dz;
+  // a soldier walking across: height changes tick to tick stay at slope size, never a step
+  const p = createPlayerState(); p.alive = 1; p.x = sx; p.z = sz; p.y = m.groundAt(sx, sz, 50); p.onGround = 1;
+  let worst = 0, prev = p.y;
+  for (let i = 0; i < 60 * 20 && along(p) < L + 3; i++) {
+    stepPlayer(p, { buttons: 0, weapon: 0, yaw, pitch: 0, mx: 0, mz: 1 }, m, 1 / 60);
+    if (i > 30 && along(p) > -2 && along(p) < L + 2) worst = Math.max(worst, Math.abs(p.y - prev));
+    prev = p.y;
+  }
+  assert.ok(along(p) > L, 'walked across');
+  assert.ok(worst < 0.06, `soldier rises smoothly (worst ${worst.toFixed(3)} m in one tick)`);
+  // and a jeep: its hull height changes smoothly too
+  const v = createVehicle(0, VT.JEEP, 0, sx, m.groundAt(sx, sz, 50), sz, yaw);
+  worst = 0; prev = v.y;
+  for (let i = 0; i < 60 * 20 && along(v) < L + 3; i++) {
+    stepVehicle(v, { buttons: 0, mx: 0, mz: 1, yaw, pitch: 0 }, m, 1 / 60, { wet: 0 }, newVehEvent());
+    if (i > 60 && along(v) > -2 && along(v) < L + 2) worst = Math.max(worst, Math.abs(v.y - prev));
+    prev = v.y;
+  }
+  assert.ok(along(v) > L, 'drove across');
+  assert.ok(worst < 0.08, `jeep rides smoothly (worst ${worst.toFixed(3)} m in one tick)`);
+});
+
+test('a jeep bursts through a low sandbag wall instead of stopping dead', async () => {
+  const { createVehicle, stepVehicle, VT, newVehEvent } = await import('../shared/vehicles.js');
+  const { KIND } = await import('../shared/map.js');
+  const m = createMap(1337);
+  // a destructible, low bag segment with open, flat-ish ground on its long side
+  const b = m.boxes.find((q) => q.kind === KIND.SANDBAG && q.destructible && q.max[1] - q.min[1] < 1.2 && Math.max(q.max[0] - q.min[0], q.max[2] - q.min[2]) > 0.8);
+  assert.ok(b, 'map has a low sandbag wall');
+  const cx = (b.min[0] + b.max[0]) / 2, cz = (b.min[2] + b.max[2]) / 2, alongX = b.max[0] - b.min[0] > b.max[2] - b.min[2];
+  let hit = false, best = 0;
+  for (const sgn of [1, -1]) {   // approach across the wall, from whichever side works
+    if (hit) break;
+    const sx = alongX ? cx : cx + sgn * 7, sz = alongX ? cz + sgn * 7 : cz, yaw = alongX ? (sgn > 0 ? 0 : Math.PI) : (sgn > 0 ? Math.PI / 2 : -Math.PI / 2);
+    const v = createVehicle(0, VT.JEEP, 0, sx, m.groundAt(sx, sz, 50), sz, yaw);
+    for (let i = 0; i < 60 * 3 && !hit; i++) {
+      const ev = stepVehicle(v, { buttons: 0, mx: 0, mz: 1, yaw, pitch: 0 }, m, 1 / 60, { wet: 0 }, newVehEvent());
+      if (ev.crush.includes(b.id)) { hit = true; best = Math.hypot(v.vx, v.vz); }
+    }
+  }
+  assert.ok(hit, 'the jeep crushed the bag segment');
+  assert.ok(best > 3, `and kept going (${best.toFixed(1)} m/s)`);
+});
+
+test('vehicles knock oil barrels flying without slowing much', async () => {
+  const { createVehicle, stepVehicle, VT, newVehEvent } = await import('../shared/vehicles.js');
+  const m = createMap(1337);
+  for (const type of [VT.JEEP, VT.TANK]) {
+    const b = m.boxes.find((q) => q.barrel);
+    assert.ok(b, 'the map has oil barrels');
+    const cx = (b.min[0] + b.max[0]) / 2, cz = (b.min[2] + b.max[2]) / 2;
+    let hit = false, speedAt = 0, before = 0;
+    for (const [ox, oz, yaw] of [[8, 0, Math.PI / 2], [-8, 0, -Math.PI / 2], [0, 8, 0], [0, -8, Math.PI]]) {
+      if (hit) break;
+      const v = createVehicle(0, type, 0, cx + ox, m.groundAt(cx + ox, cz + oz, 50), cz + oz, yaw);
+      for (let i = 0; i < 60 * 3 && !hit; i++) {
+        before = Math.hypot(v.vx, v.vz);
+        const ev = stepVehicle(v, { buttons: 0, mx: 0, mz: 1, yaw, pitch: 0 }, m, 1 / 60, { wet: 0 }, newVehEvent());
+        if (ev.crush.includes(b.id)) { hit = true; speedAt = Math.hypot(v.vx, v.vz); }
+      }
+    }
+    assert.ok(hit, `the ${type === VT.TANK ? 'tank' : 'jeep'} hit the barrel`);
+    assert.ok(speedAt > before * 0.9, `and kept its speed (${before.toFixed(1)} -> ${speedAt.toFixed(1)} m/s)`);
+  }
+});
+
 test('parked vehicles stay put, even on a slope', async () => {
   const { VT } = await import('../shared/vehicles.js');
   const game = new Game({ bots: 0, log: () => {} });
@@ -390,7 +463,9 @@ test('bridge railings stop a soldier walking off the side', async () => {
     const nx = (-dz / l) * side, nz = (dx / l) * side;   // walk straight at the edge
     const yaw = Math.atan2(-nx, -nz);
     for (let i = 0; i < 180; i++) stepPlayer(s, { buttons: 0, weapon: 0, yaw, pitch: 0, mx: 0, mz: 1 }, m, 1 / 60);
-    assert.ok(s.y > d.max[1] - 0.3, `stays on the deck walking ${side < 0 ? 'left' : 'right'} (y ${s.y.toFixed(2)} vs deck ${d.max[1].toFixed(2)})`);
+    // still standing on the deck (the span slopes, and the rail can slide them along it onto a neighbouring section)
+    const deck = m.groundAt(s.x, s.z, s.y + 0.1), terrain = m.heightAt(s.x, s.z);
+    assert.ok(deck > terrain + 0.5 && Math.abs(s.y - deck) < 0.05, `stays on the deck walking ${side < 0 ? 'left' : 'right'} (y ${s.y.toFixed(2)}, deck ${deck.toFixed(2)}, ground ${terrain.toFixed(2)})`);
   }
 });
 

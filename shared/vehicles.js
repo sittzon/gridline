@@ -199,8 +199,9 @@ const NEUTRAL = { buttons: 0, mx: 0, mz: 0, yaw: 0, pitch: 0 };
 
 function crushable(D, b) {
   if (b.kind === KIND.BRIDGE) return false;   // decks are driven on, piers and railings hold: only explosives take a bridge down
+  if (b.barrel) return true;   // oil barrels: anything on wheels or tracks sends them flying
   if (D.crush >= 2) return b.destructible || b.kind === KIND.TRUNK;
-  if (D.crush >= 1) return b.kind === KIND.CRATE;
+  if (D.crush >= 1) return b.kind === KIND.CRATE || (b.kind === KIND.SANDBAG && b.destructible && b.max[1] - b.min[1] < 1.2);   // a jeep bursts through low bag walls
   return false;
 }
 
@@ -224,9 +225,9 @@ function moveGround(v, map, dt, D, ev, speed) {
           (v.crushed || (v.crushed = new Set())).add(b.id);
           ev.crush.push(b.id);
           // running something over costs speed and bumps the hull up
-          const keep = b.kind === KIND.TRUNK ? 0.72 : b.kind === KIND.CRATE ? 0.88 : 0.62;
+          const keep = b.barrel ? 0.95 : b.kind === KIND.TRUNK ? 0.72 : b.kind === KIND.CRATE ? 0.88 : b.kind === KIND.SANDBAG ? (D.crush >= 2 ? 0.9 : 0.7) : 0.62;
           v.vx *= keep; v.vz *= keep;
-          v.vy = Math.max(v.vy, b.kind === KIND.TRUNK ? 1.6 : 0.8);
+          if (!b.barrel) v.vy = Math.max(v.vy, b.kind === KIND.TRUNK ? 1.6 : 0.8);
         }
         continue;
       }

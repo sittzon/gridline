@@ -2,7 +2,7 @@
 // The server runs this authoritatively; the client runs the exact same code for prediction
 // and replays un-acknowledged inputs after each snapshot (reconciliation).
 import { PLAYER, BTN, WEAPONS, GRENADE, SWITCH_TIME, AMMO_CRATE } from './constants.js';
-import { PLAY_BOUND, WATER_LEVEL } from './map.js';
+import { PLAY_BOUND, WATER_LEVEL, boxTop } from './map.js';
 import { clamp, mulberry32, dirFromAngles } from './math.js';
 
 export function createPlayerState() {
@@ -39,22 +39,25 @@ export const stanceOf = (s) => (s.prone ? 2 : s.crouch ? 1 : 0);
 const tmp = [];
 const EPS = 1e-4;
 
+// a ramp (bridge deck) only blocks below its sloped top; standing on it is not being inside it
+const RAMP_TOL = 0.03;
+const solid = (b, x, y, z) => !b.ramp || y < boxTop(b, x, z) - RAMP_TOL;
 function blocked(map, x, y, z, h) {
   const r = PLAYER.radius;
-  return map.queryBoxes(x - r, y, z - r, x + r, y + h, z + r, tmp).length > 0;
+  for (const b of map.queryBoxes(x - r, y, z - r, x + r, y + h, z + r, tmp)) if (solid(b, x, y, z)) return true;
+  return false;
 }
 
 function moveAxis(s, map, axis, delta, h, allowStep) {
   if (delta === 0) return;
   const r = PLAYER.radius;
   if (axis === 0) s.x += delta; else s.z += delta;
-  const found = map.queryBoxes(s.x - r, s.y + EPS, s.z - r, s.x + r, s.y + h, s.z + r, tmp);
-  if (!found.length) return;
-  const hits = found.slice();
-  // Try step-up over low obstacles (crates, rubble, stairs)
+  const hits = map.queryBoxes(s.x - r, s.y + EPS, s.z - r, s.x + r, s.y + h, s.z + r, tmp).filter((b) => solid(b, s.x, s.y, s.z));
+  if (!hits.length) return;
+  // Try step-up over low obstacles (crates, rubble, stairs); up a ramp this lifts onto its slope every tick
   if (allowStep) {
     let top = -Infinity;
-    for (const b of hits) top = Math.max(top, b.max[1]);
+    for (const b of hits) top = Math.max(top, boxTop(b, s.x, s.z));
     if (top - s.y <= PLAYER.stepHeight && !blocked(map, s.x, top + EPS, s.z, h)) { s.y = top; return; }
   }
   for (const b of hits) {
@@ -128,16 +131,28 @@ export function stepPlayer(s, inp, map, dt) {
   const r = PLAYER.radius;
   const hits = map.queryBoxes(s.x - r, s.y, s.z - r, s.x + r, s.y + h, s.z + r, tmp);
   for (const bx of hits) {
-    if (s.vy <= 0 && bx.max[1] - s.y <= 0.6) { s.y = bx.max[1]; s.vy = 0; s.onGround = 1; }
+    const top = boxTop(bx, s.x, s.z);
+    if (bx.ramp && s.y >= top - RAMP_TOL && s.vy <= 0) { if (s.y - top <= RAMP_TOL) { s.y = top; s.vy = 0; s.onGround = 1; } continue; }   // on (or just above) the deck
+    if (bx.ramp && s.y >= top) continue;
+    if (s.vy <= 0 && top - s.y <= 0.6) { s.y = top; s.vy = 0; s.onGround = 1; }
     else if (s.vy > 0) { s.y = Math.min(s.y, bx.min[1] - h - EPS); s.vy = 0; }
   }
   const g = map.heightAt(s.x, s.z);
   if (s.y <= g) { s.y = g; if (s.vy < 0) s.vy = 0; s.onGround = 1; }
-  else if (wasGround && s.vy <= 0 && s.y - g < 0.4 && !s.onGround) {
-    // stick to ground walking downhill, unless standing on something
-    if (!map.queryBoxes(s.x - r, s.y - 0.45, s.z - r, s.x + r, s.y, s.z + r, tmp).length) { s.y = g; s.vy = 0; s.onGround = 1; }
+  else if (wasGround && s.vy <= 0 && !s.onGround) {
+    // stick to the ground or a bridge deck walking downhill, unless standing on something else
+    let deck = -Infinity, other = false;
+    for (const bx of map.queryBoxes(s.x - r, s.y - 0.45, s.z - r, s.x + r, s.y, s.z + r, tmp)) {
+      if (!bx.ramp) { other = true; continue; }
+      const t = boxTop(bx, s.x, s.z);
+      if (t <= s.y + EPS && t > s.y - 0.45 && t > deck) deck = t;
+    }
+    if (deck > -Infinity) { s.y = Math.max(deck, g); s.vy = 0; s.onGround = 1; }
+    else if (!other && s.y - g < 0.4) { s.y = g; s.vy = 0; s.onGround = 1; }
   }
-  if (!s.onGround && s.vy <= 0 && map.queryBoxes(s.x - r, s.y - 0.02, s.z - r, s.x + r, s.y, s.z + r, tmp).length) s.onGround = 1;
+  if (!s.onGround && s.vy <= 0) for (const bx of map.queryBoxes(s.x - r, s.y - 0.02, s.z - r, s.x + r, s.y, s.z + r, tmp)) {
+    if (!bx.ramp || Math.abs(boxTop(bx, s.x, s.z) - s.y) < RAMP_TOL) { s.onGround = 1; break; }
+  }
   if (s.onGround && !wasGround) ev.landed = -prevVy;
 
   // --- weapons ---

@@ -171,6 +171,48 @@ export class Effects {
     }
   }
 
+  // A sandbag wall section driven through. A jeep bursts it: the bags fly out of the line and tumble away in its
+  // direction (pushed ahead and thrown aside), spilling sand. A tank rolls over it: the bags burst and are pressed flat
+  // where they lay. Both raise a low dust puff. (vx, vz): the vehicle's velocity.
+  sandbagBurst(b, vx, vz, flatten = false) {
+    const cx = (b.min[0] + b.max[0]) / 2, cy = (b.min[1] + b.max[1]) / 2, cz = (b.min[2] + b.max[2]) / 2;
+    const sx = b.max[0] - b.min[0], sy = b.max[1] - b.min[1], sz = b.max[2] - b.min[2];
+    const sp = Math.hypot(vx, vz), fx = sp > 0.5 ? vx / sp : 0, fz = sp > 0.5 ? vz / sp : 0, push = Math.min(9, 2 + sp * 0.55);
+    const n = Math.max(3, Math.min(9, Math.round((sx * sz) / 0.16 * Math.max(1, sy / 0.4))));
+    if (flatten) {   // under the tracks: burst bags squashed into the ground, a little sand squirting out to the sides
+      const g = b.min[1] + 0.04;
+      for (let i = 0; i < n; i++) {
+        const shade = rnd(0.78, 0.98);
+        this.chunk(cx + rnd(-sx, sx) * 0.45, g + 0.05, cz + rnd(-sz, sz) * 0.45, fx * 0.4 + rnd(-0.3, 0.3), 0.3, fz * 0.4 + rnd(-0.3, 0.3),
+          rnd(0.5, 0.62), rnd(0.05, 0.07), rnd(0.32, 0.4), [0.5 * shade, 0.45 * shade, 0.32 * shade], MAT.SANDBAG, rnd(24, 32));
+      }
+      for (let i = 0; i < 10; i++) {
+        const a = rnd(0, 6.283), v = rnd(1, 2.5);
+        this.chunk(cx + rnd(-sx, sx) * 0.4, g + 0.1, cz + rnd(-sz, sz) * 0.4, Math.cos(a) * v, rnd(0.5, 1.5), Math.sin(a) * v, 0.05, 0.05, 0.05, [0.62, 0.55, 0.4], MAT.SANDBAG, rnd(3, 6));
+      }
+      for (let i = 0; i < 6; i++) this.spawn({ x: cx + rnd(-sx, sx) * 0.5, y: g + 0.2, z: cz + rnd(-sz, sz) * 0.5, vx: rnd(-1.5, 1.5), vy: rnd(0.1, 0.6), vz: rnd(-1.5, 1.5),
+        type: P_TYPE.SMOKE, s0: 0.7, s1: rnd(2.5, 3.6), life: rnd(1.5, 3), c0: [0.6, 0.54, 0.4], a: 0.55, drag: 1.6 });
+      return;
+    }
+    for (let i = 0; i < n; i++) {
+      const side = rnd(-1, 1), shade = rnd(0.85, 1.08);
+      const col = [0.56 * shade, 0.5 * shade, 0.35 * shade];
+      const bvx = fx * push * rnd(0.55, 1.1) - fz * side * push * 0.6 + rnd(-0.6, 0.6);
+      const bvz = fz * push * rnd(0.55, 1.1) + fx * side * push * 0.6 + rnd(-0.6, 0.6);
+      this.chunk(cx + rnd(-sx, sx) * 0.4, cy + rnd(-sy, sy) * 0.3, cz + rnd(-sz, sz) * 0.4, bvx, rnd(1.5, 3.5) + sp * 0.12, bvz,
+        rnd(0.42, 0.52), rnd(0.13, 0.17), rnd(0.26, 0.32), col, MAT.SANDBAG, rnd(18, 26));   // one bag, lying where it lands a while
+    }
+    for (let i = 0; i < 14; i++) {   // spilt sand: small grains thrown with the bags
+      this.chunk(cx + rnd(-sx, sx) * 0.4, cy, cz + rnd(-sz, sz) * 0.4, fx * push * rnd(0.2, 0.8) + rnd(-1.5, 1.5), rnd(1, 3), fz * push * rnd(0.2, 0.8) + rnd(-1.5, 1.5),
+        0.05, 0.05, 0.05, [0.62, 0.55, 0.4], MAT.SANDBAG, rnd(3, 6));
+    }
+    const dc = [0.6, 0.54, 0.4];
+    for (let i = 0; i < 7; i++) {
+      this.spawn({ x: cx + rnd(-sx, sx) * 0.5, y: b.min[1] + rnd(0.1, 0.5), z: cz + rnd(-sz, sz) * 0.5, vx: fx * push * 0.3 + rnd(-1.2, 1.2), vy: rnd(0.2, 1), vz: fz * push * 0.3 + rnd(-1.2, 1.2),
+        type: P_TYPE.SMOKE, s0: 0.6, s1: rnd(2.2, 3.4), life: rnd(1.5, 3), c0: dc, a: 0.55, drag: 1.6 });
+    }
+  }
+
   rocketTrail(x, y, z, vx, vy, vz) {
     const sp = Math.hypot(vx, vy, vz) || 1;
     this.spawn({ x, y, z, vx: -vx / sp * 2 + rnd(-0.3, 0.3), vy: -vy / sp * 2 + rnd(-0.3, 0.3), vz: -vz / sp * 2 + rnd(-0.3, 0.3), type: P_TYPE.SMOKE, s0: 0.25, s1: 1.4, life: rnd(1.2, 2.2), c0: [0.6, 0.6, 0.6], a: 0.5, drag: 1.5 });

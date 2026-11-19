@@ -168,33 +168,62 @@ export function createMap(seed = 1337) {
         const d = tops[k] - tops[k - 1];
         if (Math.abs(d) > 0.3) { const mid = (tops[k] + tops[k - 1]) / 2; tops[k] = mid + Math.sign(d) * 0.15; tops[k - 1] = mid - Math.sign(d) * 0.15; }
       }
-      const bridge = { a: A, b: B, deck: [], piers: [], tops };
+      // section boundary heights: the banks at the ends, halfway between neighbouring sections inside
+      const edge = [hA, ...tops.slice(1).map((t, k) => (tops[k] + t) / 2), hB];
+      const bridge = { a: A, b: B, deck: [], piers: [], tops, edge };
       spans.push([i0, i1]);
       for (let k = 0; k < n; k++) {
         const u0 = ua + step * k, u1 = u0 + step, um = (u0 + u1) / 2, vm = va + slope * (um - ua);
         const vlo = vm - half - Math.abs(slope * step) / 2, vhi = vm + half + Math.abs(slope * step) / 2;
         const [x0, x1, z0, z1] = alongX ? [Math.min(u0, u1), Math.max(u0, u1), vlo, vhi] : [vlo, vhi, Math.min(u0, u1), Math.max(u0, u1)];
-        const top = tops[k];
-        const id = addBox(x0, top - BRIDGE_DECK, z0, x1, top, z1, KIND.BRIDGE, 240);
+        const ya = edge[k], yb = edge[k + 1], top = Math.max(ya, yb), low = Math.min(ya, yb);
+        const id = addBox(x0, low - BRIDGE_DECK, z0, x1, top, z1, KIND.BRIDGE, 240);
         boxes[id].u = [um, vm]; boxes[id].alongX = alongX; boxes[id].k = k;
+        boxes[id].ramp = { alongX, ua: u0, ub: u1, ya, yb };
         bridge.deck.push(id);
         // railings: solid 1 m barriers along both edges of the section (they rest on it and fall with it)
         const rt = 0.12 + Math.abs(slope * step) * 0.5, reach = BRIDGE_HALF * Math.hypot(1, slope);
         for (const sd of [-1, 1]) {
           const e = vm + sd * reach, r0 = sd < 0 ? e - 0.04 : e - rt + 0.04, r1 = r0 + rt;
           const [rx0, rx1, rz0, rz1] = alongX ? [Math.min(u0, u1), Math.max(u0, u1), r0, r1] : [r0, r1, Math.min(u0, u1), Math.max(u0, u1)];
-          const rid = addBox(rx0, top, rz0, rx1, top + 1.0, rz1, KIND.BRIDGE, 80);
+          const rid = addBox(rx0, top, rz0, rx1, top + 1.0, rz1, KIND.BRIDGE, 80);   // rests on the section (support check)
           boxes[rid].rail = true; (boxes[id].rails || (boxes[id].rails = [])).push(rid);   // [left, right] of the heading
         }
         const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, g = heightAt(cx, cz);
-        if (k % 3 === 1 && g + 0.15 < top - BRIDGE_DECK) {   // pier down to the riverbed under every third section that isn't on the bank
+        if (k % 3 === 1 && g + 0.15 < low - BRIDGE_DECK) {   // pier down to the riverbed under every third section that isn't on the bank
           const ha = 0.45, hc = 1.1;   // pier: a slab across the deck (half along, half across)
-          const pid = addBox(cx - (alongX ? ha : hc), g - 0.6, cz - (alongX ? hc : ha), cx + (alongX ? ha : hc), top - BRIDGE_DECK, cz + (alongX ? hc : ha), KIND.BRIDGE, 420);
+          const pid = addBox(cx - (alongX ? ha : hc), g - 0.6, cz - (alongX ? hc : ha), cx + (alongX ? ha : hc), low - BRIDGE_DECK, cz + (alongX ? hc : ha), KIND.BRIDGE, 420);
           boxes[pid].pier = true; boxes[pid].k = k; bridge.piers.push(pid);
         }
       }
       // each pier carries the section it stands under and its two neighbours: lose the pier and they come down
       for (const pid of bridge.piers) { const k = boxes[pid].k; boxes[pid].carries = bridge.deck.slice(Math.max(0, k - 1), k + 2); }
+      // earth embankments at both ends: the bank is built up flush with the deck under the end section, the road ramps
+      // down from it along the approach, and the fill slopes off to the sides, so the deck grows out of the ground
+      // instead of standing on it as a slab. Fill only (never cuts), done here so everything placed later sees it.
+      const ux = dx / L, uz = dz / L, sec = Math.abs(step) * Math.hypot(1, slope);
+      for (const [E, out, top, grade] of [[A, -1, edge[0], (edge[0] - edge[1]) / sec], [B, 1, edge[n], (edge[n] - edge[n - 1]) / sec]]) {
+        const T = top - 0.01, ox = ux * out, oz = uz * out;   // grade: the deck's slope carried on outward
+        const rise = Math.max(0, T - heightAt(E[0] + ox * 4, E[1] + oz * 4));
+        const ramp = Math.max(6, rise * 7), core = BRIDGE_HALF + 0.7, R = ramp + core + 8;
+        const i0 = Math.max(0, Math.floor((E[0] - R + HALF) / CELL)), i1 = Math.min(MAP_RES, Math.ceil((E[0] + R + HALF) / CELL));
+        const j0 = Math.max(0, Math.floor((E[1] - R + HALF) / CELL)), j1 = Math.min(MAP_RES, Math.ceil((E[1] + R + HALF) / CELL));
+        for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+          const x = -HALF + i * CELL, z = -HALF + j * CELL, rx = x - E[0], rz = z - E[1];
+          const sAlong = rx * ox + rz * oz, w = Math.abs(rx * oz - rz * ox);   // along the approach (out from the bridge), across it
+          if (sAlong < -sec * 1.2) continue;                                   // over the water: leave the river alone
+          // the road leaves the deck at the deck's own grade, then blends into the natural ground over the ramp
+          const sa = Math.max(0, sAlong), h0 = heights[j * N + i];
+          let t = T + grade * sa + (h0 - T - grade * sa) * smoothstep(0, ramp, sa);
+          if (w <= core) {   // the roadbed itself: fill or trim; under the end section, tucked just below the deck
+            heights[j * N + i] = sAlong >= 0 ? t : T + grade * sAlong - 0.12 * smoothstep(0, sec, -sAlong);
+            continue;
+          }
+          t -= Math.max(0, w - core) * 0.7;                                   // embankment sides
+          if (sAlong < 0) t -= Math.max(0, w - core) * 0.6;                   // and a little steeper where it meets the river
+          if (t > h0) heights[j * N + i] = t;
+        }
+      }
       bridges.push(bridge);
     }
     return spans;
@@ -467,6 +496,7 @@ export function createMap(seed = 1337) {
   const prop = (t, x, y, z, yaw, s = 1, box = null, hp = 0, support = -1) => {
     const p = { t, x, y, z, yaw, s, boxId: -1, support };
     if (box) p.boxId = addBox(x - box[0], y + (box[3] || 0), z - box[1], x + box[0], y + box[2], z + box[1], KIND.PROP, hp);
+    if (t === 'barrel' && p.boxId >= 0) boxes[p.boxId].barrel = true;   // vehicles knock these flying
     props.push(p); return p;
   };
   const free = (x, z, r, m = 0.6) => !overlaps(x - r, z - r, x + r, z + r, m) && !nearRoad(x, z, r + 0.4);
@@ -752,7 +782,17 @@ export function createMap(seed = 1337) {
         stamp[id] = stampId;
         const b = boxes[id];
         if (ignoreTrunks && b.kind === KIND.TRUNK) continue;
-        const t = rayAABB(ox, oy, oz, dx, dy, dz, b.min[0], b.min[1], b.min[2], b.max[0], b.max[1], b.max[2], res.t, tmpN);
+        let t = rayAABB(ox, oy, oz, dx, dy, dz, b.min[0], b.min[1], b.min[2], b.max[0], b.max[1], b.max[2], res.t, tmpN);
+        if (t >= 0 && b.ramp) {   // a deck ramp: entering through the air above its slope, find where the ray meets the slope
+          const R = b.ramp, sl = (R.yb - R.ya) / (R.ub - R.ua), da = R.alongX ? dx : dz;
+          const f0 = oy + dy * t - boxTop(b, ox + dx * t, oz + dz * t), rate = dy - sl * da;
+          if (f0 > 1e-4) {
+            const t1 = rate < 0 ? t - f0 / rate : -1, x1 = ox + dx * t1, z1 = oz + dz * t1;
+            if (t1 >= 0 && x1 >= b.min[0] - 1e-4 && x1 <= b.max[0] + 1e-4 && z1 >= b.min[2] - 1e-4 && z1 <= b.max[2] + 1e-4) {
+              const l = Math.hypot(sl, 1); t = t1; tmpN[0] = R.alongX ? -sl / l : 0; tmpN[1] = 1 / l; tmpN[2] = R.alongX ? 0 : -sl / l;
+            } else t = -1;
+          }
+        }
         if (t >= 0 && t < res.t) { res.t = t; res.kind = 'box'; res.box = b; res.n[0] = tmpN[0]; res.n[1] = tmpN[1]; res.n[2] = tmpN[2]; }
       }
       tCell = Math.min(tMaxX, tMaxZ);
@@ -799,7 +839,7 @@ export function createMap(seed = 1337) {
     let g = heightAt(x, z);
     if (!bridges.length || y < g - 0.5) return g;
     for (const b of queryBoxes(x - 0.02, y - 3, z - 0.02, x + 0.02, y + 0.9, z + 0.02, gTmp)) {
-      if (b.kind === KIND.BRIDGE && !b.pier && !b.rail && b.max[1] > g && b.max[1] <= y + 0.9) g = b.max[1];
+      if (b.kind === KIND.BRIDGE && !b.pier && !b.rail) { const t = boxTop(b, x, z); if (t > g && t <= y + 0.9) g = t; }
     }
     return g;
   }
@@ -811,6 +851,17 @@ export function createMap(seed = 1337) {
 }
 
 // Apply destruction to boxes; returns list of destroyed ids (incl. collapsed roofs).
+// Walkable top of a box at (x, z). Bridge deck sections are ramps: their top runs linearly from one section boundary
+// to the next (b.ramp), so a span is one smooth slope instead of a staircase; the box itself (max[1] = the higher end)
+// stays the coarse bound for queries. Evaluated on the section's plane, extended a little past its ends, so a player
+// overlapping two sections gets the same height from both.
+export function boxTop(b, x, z) {
+  const R = b.ramp;
+  if (!R) return b.max[1];
+  const t = clamp(((R.alongX ? x : z) - R.ua) / (R.ub - R.ua), -0.5, 1.5);
+  return R.ya + (R.yb - R.ya) * t;
+}
+
 export function damageBoxesInRadius(map, x, y, z, radius, dmg, out = []) {
   const near = map.queryBoxes(x - radius, y - radius, z - radius, x + radius, y + radius, z + radius, []);
   const touched = new Set();

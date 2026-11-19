@@ -1,0 +1,353 @@
+#!/usr/bin/env node
+// Gridline commander: a terminal view of a running server — the map with every soldier, vehicle and flag, the
+// battle state, rosters and live server stats. Zero dependencies: it connects as a title-screen viewer (no slot,
+// no team; the server already streams to those), rebuilds the map from the seed with shared/map.js, and redraws a
+// few times a second, rewriting only the terminal lines that changed.
+//
+//   node tools/commander.js [--host localhost:8080] [--fps 4]      (or: npm run commander)
+//   keys: t time · w weather · k kick · : any command · n names · f trees · q quit
+//   commands (sent to the server's loopback-only /api/admin):
+//     time <06:30 | 21.5 | dawn | noon | dusk | night>   clock eases forward to it over 30 s
+//     weather <clear | overcast | rain | storm | dynamic>  blends in over ~30 s
+//     kick <name | #id>                                    Tab completes names
+import { createMap, WATER_LEVEL, MAP_SIZE, ROAD_HALF } from '../shared/map.js';
+import { C, S, Writer, Reader, readSelf, readEnv } from '../shared/protocol.js';
+import { PROTOCOL_VERSION, CLASS_NAMES } from '../shared/constants.js';
+import { createPlayerState } from '../shared/sim.js';
+import { VT } from '../shared/vehicles.js';
+import { mapName } from '../shared/names.js';
+
+const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : d; };
+const HOST = arg('--host', 'localhost:8080');
+const FPS = Math.max(1, Math.min(15, Number(arg('--fps', 4))));
+const out = process.stdout;
+if (!out.isTTY) { console.error('commander needs a terminal'); process.exit(1); }
+
+// ---------------- state ----------------
+const st = {
+  conn: 'connecting', seed: 0, map: null, bg: null, bgKey: '',
+  players: new Map(), vehicles: [], projs: [], flags: [], tickets: [0, 0], phase: 0, winner: -1, phaseTimer: 0,
+  env: { time: 0, windSpeed: 0, rain: 0, cloud: 0 }, roster: new Map(), stats: null, snaps: 0, snapRate: 0, bytes: 0, kbs: 0,
+  names: true, trees: true, lastSnapAt: 0,
+  cmd: null, msg: null,   // command line being typed; last result { text, ok, until }
+};
+
+// ---------------- network: a viewer connection ----------------
+let ws = null;
+function connect() {
+  st.conn = 'connecting';
+  try { ws = new WebSocket(`ws://${HOST}/ws`); } catch { return setTimeout(connect, 2000); }
+  ws.binaryType = 'arraybuffer';
+  ws.onopen = () => {
+    ws.send(new Writer(32).u8(C.HELLO).u16(PROTOCOL_VERSION).str('').str('').u8(1).bytes());
+    ws.pinger = setInterval(() => { try { ws.send(new Writer(16).u8(C.PING).f64(performance.now()).u16(0).bytes()); } catch { /* closing */ } }, 2000);
+  };
+  ws.onmessage = (e) => { st.bytes += e.data.byteLength; try { onMessage(new Reader(e.data)); } catch { /* skip a bad frame */ } };
+  ws.onclose = () => { clearInterval(ws.pinger); st.conn = 'offline — retrying'; setTimeout(connect, 2000); };
+  ws.onerror = () => {};
+}
+const self = createPlayerState();
+function onMessage(r) {
+  const type = r.u8();
+  if (type === S.WELCOME) {
+    r.u8(); r.str(); const seed = r.u32();
+    if (seed !== st.seed || !st.map) { st.seed = seed; st.map = createMap(seed); }
+    r.u32(); r.u8(); r.u8(); r.u32(); readEnv(r, st.env);
+    const nc = r.u16(); for (let i = 0; i < nc; i++) { r.pos(); r.pos(); r.u8(); r.u8(); }
+    const nd = r.u16(); st.map.alive.fill(1); for (let i = 0; i < nd; i++) st.map.alive[r.u16() & 0x7fff] = 0;   // gaps in bridges
+    st.bgKey = '';
+    st.conn = 'live';
+  } else if (type === S.SNAPSHOT) {
+    r.u32(); r.u32(); r.u8();
+    readSelf(r, self);   // a viewer's own state: always dead, never in a vehicle
+    st.tickets = [r.u16(), r.u16()]; st.phase = r.u8(); st.winner = r.i8(); st.phaseTimer = r.u16() / 10;
+    readEnv(r, st.env);
+    const nf = r.u8(); st.flags = [];
+    for (let i = 0; i < nf; i++) st.flags.push({ owner: r.i8(), cap: r.i8() / 127 });
+    const np = r.u8(), players = new Map();
+    for (let i = 0; i < np; i++) {
+      const id = r.u8(), b = r.u8();
+      const p = { id, alive: b & 1, team: (b >> 1) & 1, firing: (b >> 4) & 1, x: r.pos(), y: r.pos(), z: r.pos() };
+      r.u16(); r.i16(); p.health = r.u8(); p.weapon = r.u8();
+      const v = r.u8(); p.veh = v === 255 ? -1 : v; p.seat = r.u8(); r.u8();
+      players.set(id, p);
+    }
+    st.players = players;
+    const nv = r.u8(); st.vehicles = [];
+    for (let i = 0; i < nv; i++) {
+      const id = r.u8(), b = r.u8();
+      const v = { id, type: b & 3, team: (b >> 2) & 1, alive: (b >> 3) & 1, burning: (b >> 4) & 1, x: r.pos(), y: r.pos(), z: r.pos() };
+      r.u16(); r.i8(); r.i8(); r.u16(); r.i16(); v.hp = r.u8() / 255; v.occ = r.u8(); r.i8(); r.i16(); r.i16(); r.i16();
+      st.vehicles.push(v);
+    }
+    const npr = r.u8(); st.projs = [];
+    for (let i = 0; i < npr; i++) { r.u16(); const t = r.u8(); st.projs.push({ type: t, x: r.pos(), y: r.pos(), z: r.pos() }); r.i16(); r.i16(); r.i16(); }
+    st.snaps++; st.lastSnapAt = Date.now();
+  } else if (type === S.ROSTER) {
+    const n = r.u8(); const m = new Map();
+    for (let i = 0; i < n; i++) { const p = { id: r.u8(), team: r.u8(), name: r.str(), kills: r.u16(), deaths: r.u16(), score: r.i16(), ping: r.u16(), bot: r.u8(), cls: r.u8() }; m.set(p.id, p); }
+    st.roster = m;
+  } else if (type === S.KICK) {
+    st.conn = `kicked: ${r.str()}`;
+  }
+}
+async function pollStats() {
+  try { st.stats = await (await fetch(`http://${HOST}/api/stats`, { signal: AbortSignal.timeout(1500) })).json(); }
+  catch { st.stats = null; }
+}
+setInterval(() => { st.snapRate = st.snaps / 2; st.snaps = 0; st.kbs = st.bytes / 1024 / 2; st.bytes = 0; pollStats(); }, 2000);
+
+// ---------------- colours ----------------
+const NORTH = [90, 160, 255], SOUTH = [255, 138, 61], NEUTRAL = [225, 225, 215], YELLOW = [232, 196, 90], RED = [230, 70, 60], DIM = [120, 124, 116], TEXT = [205, 208, 198];
+const TEAM = [NORTH, SOUTH];
+const fg = (c) => `\x1b[38;2;${c[0]};${c[1]};${c[2]}m`;
+const bgc = (c) => `\x1b[48;2;${c[0]};${c[1]};${c[2]}m`;
+const mix = (a, b, t) => [a[0] + (b[0] - a[0]) * t | 0, a[1] + (b[1] - a[1]) * t | 0, a[2] + (b[2] - a[2]) * t | 0];
+
+// ---------------- the map background: one colour per half-cell pixel, rebuilt on resize / new map ----------------
+function buildBackground(N) {
+  const map = st.map, px = new Array(N * N), k = MAP_SIZE / N, half = MAP_SIZE / 2;
+  const LO = [70, 92, 52], HI = [128, 118, 88], ROCK = [150, 146, 136], WATER = [38, 70, 96], SHORE = [150, 140, 105];
+  let hmin = Infinity, hmax = -Infinity;
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const h = map.heightAt(i * k - half + k / 2, j * k - half + k / 2); if (h < hmin) hmin = h; if (h > hmax) hmax = h; }
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+    const x = i * k - half + k / 2, z = j * k - half + k / 2, h = map.heightAt(x, z);
+    let c;
+    if (h < WATER_LEVEL + 0.05) c = mix(WATER, [20, 40, 60], Math.min(1, (WATER_LEVEL - h) / 4));
+    else if (h < WATER_LEVEL + 0.6) c = SHORE;
+    else {
+      const t = (h - Math.max(WATER_LEVEL, hmin)) / Math.max(1, hmax - Math.max(WATER_LEVEL, hmin));
+      c = t < 0.7 ? mix(LO, HI, t / 0.7) : mix(HI, ROCK, (t - 0.7) / 0.3);
+      const n = map.normalAt ? map.normalAt(x, z) : null;   // hill shading from the north-west
+      if (n) { const sh = Math.max(0.55, Math.min(1.25, 0.9 + (-n[0] * 0.6 - n[2] * 0.6) * 1.4)); c = c.map((v) => Math.min(255, v * sh | 0)); }
+    }
+    px[j * N + i] = c;
+  }
+  const put = (x, z, c) => { const i = Math.floor((x + half) / k), j = Math.floor((z + half) / k); if (i >= 0 && j >= 0 && i < N && j < N) px[j * N + i] = c; };
+  if (st.trees) for (const t of map.trees) { const i = Math.floor((t.x + half) / k), j = Math.floor((t.z + half) / k); if (i >= 0 && j >= 0 && i < N && j < N) px[j * N + i] = mix(px[j * N + i], [34, 58, 30], 0.55); }
+  for (const r of map.roads) for (let s = 1; s < r.pts.length; s++) {   // roads, stamped along each segment
+    const [ax, az] = r.pts[s - 1], [bx, bz] = r.pts[s], L = Math.hypot(bx - ax, bz - az), n = Math.max(1, Math.ceil(L / (k * 0.5)));
+    for (let q = 0; q <= n; q++) { const x = ax + (bx - ax) * q / n, z = az + (bz - az) * q / n; if (map.heightAt(x, z) >= WATER_LEVEL - 0.2 || k > ROAD_HALF) put(x, z, [176, 156, 112]); }
+  }
+  for (const br of map.bridges || []) for (const id of br.deck) {   // bridge decks (destroyed sections leave a gap)
+    const b = map.boxes[id]; if (!b || !map.alive[id]) continue;
+    for (let x = b.min[0]; x <= b.max[0]; x += k * 0.5) for (let z = b.min[2]; z <= b.max[2]; z += k * 0.5) put(x, z, [130, 100, 70]);
+  }
+  for (const b of map.buildings) for (let x = b.x0; x <= b.x1; x += k * 0.5) for (let z = b.z0; z <= b.z1; z += k * 0.5) put(x, z, b.cond === 2 ? [96, 90, 84] : [168, 160, 150]);
+  return px;
+}
+
+// ---------------- frame ----------------
+let prevLines = [];
+const pad = (s, n) => (s.length > n ? s.slice(0, n) : s + ' '.repeat(n - s.length));
+function frame() {
+  const cols = out.columns || 100, rows = out.rows || 40;
+  const side = 38, mapCols = Math.max(20, Math.min(cols - side - 2, (rows - 3) * 2));
+  const N = mapCols, mapRows = N / 2 | 0;
+  const lines = [];
+  if (!st.map) {
+    lines.push(fg(YELLOW) + ' GRIDLINE COMMANDER ' + fg(DIM) + `· ${HOST} · ${st.conn}` + '\x1b[0m');
+    return paint(lines, rows);
+  }
+  const key = `${st.seed}:${N}:${st.trees}`;
+  if (st.bgKey !== key) { st.bg = buildBackground(N); st.bgKey = key; }
+  // overlay glyphs on the cell grid: [ch, colour, bold]
+  const cell = new Map(), half = MAP_SIZE / 2, k = MAP_SIZE / N;
+  const at = (x, z) => { const i = Math.floor((x + half) / k), j = Math.floor((z + half) / k / 2); return i >= 0 && j >= 0 && i < N && j < mapRows ? j * N + i : -1; };
+  const mark = (x, z, ch, c, bold = false, pri = 0) => { const id = at(x, z); if (id < 0) return; const o = cell.get(id); if (!o || o[3] <= pri) cell.set(id, [ch, c, bold, pri]); };
+  for (const h of st.map.hqs || []) { mark(h.x - k, h.z, 'H', DIM, true, 1); mark(h.x + k, h.z, 'Q', DIM, true, 1); }
+  st.map.flags.forEach((f, i) => { const s = st.flags[i] || { owner: -1, cap: 0 }; mark(f.x, f.z, f.name || 'ABCDE'[i], s.owner < 0 ? NEUTRAL : TEAM[s.owner], true, 5); });
+  for (const pr of st.projs) mark(pr.x, pr.z, '·', YELLOW, false, 2);
+  for (const v of st.vehicles) {
+    const ch = v.type === VT.TANK ? 'T' : v.type === VT.JEEP ? 'J' : 'H';
+    if (!v.alive) mark(v.x, v.z, '×', [140, 60, 50], false, 3);
+    else mark(v.x, v.z, ch, v.burning ? RED : (v.occ ? TEAM[v.team] : mix(TEAM[v.team], DIM, 0.6)), true, 6);
+  }
+  for (const p of st.players.values()) {
+    if (!p.alive || p.veh >= 0) continue;
+    mark(p.x, p.z, p.firing ? '✦' : '●', p.firing ? mix(TEAM[p.team], [255, 255, 255], 0.45) : TEAM[p.team], p.firing, 4);
+  }
+  // names beside the soldiers (humans always, bots when there's room)
+  if (st.names) for (const p of st.players.values()) {
+    const rp = st.roster.get(p.id); if (!rp || !p.alive || rp.bot) continue;
+    const id = at(p.x, p.z); if (id < 0) continue;
+    const name = rp.name.slice(0, 10);
+    for (let q = 0; q < name.length; q++) { const nid = id + 1 + q; if (nid % N === 0 || cell.has(nid)) break; cell.set(nid, [name[q], [240, 240, 230], false, 0]); }
+  }
+  // map rows: half-block ▀ = top pixel in fg, bottom pixel in bg; overlays print a glyph on the top pixel's colour
+  const sideLines = sidebar(side, rows - 2);
+  for (let j = 0; j < mapRows; j++) {
+    let s = '', lf = '', lb = '';
+    for (let i = 0; i < N; i++) {
+      const top = st.bg[(j * 2) * N + i], bot = st.bg[(j * 2 + 1) * N + i] || top, o = cell.get(j * N + i);
+      let f, b, ch;
+      if (o) { b = mix(top, bot, 0.5).map((v) => v * 0.7 | 0); f = o[1]; ch = (o[2] ? '\x1b[1m' : '') + o[0] + (o[2] ? '\x1b[22m' : ''); }
+      else { f = top; b = bot; ch = '▀'; }
+      const fs = fg(f), bs = bgc(b);
+      if (fs !== lf) { s += fs; lf = fs; }
+      if (bs !== lb) { s += bs; lb = bs; }
+      s += ch;
+    }
+    lines.push(s + '\x1b[0m  ' + (sideLines[j] || ''));
+  }
+  for (let j = mapRows; j < sideLines.length && j < rows - 2; j++) lines.push(' '.repeat(N + 2) + sideLines[j]);
+  if (st.msg && Date.now() < st.msg.until) lines.push(fg(st.msg.ok ? [140, 200, 120] : RED) + pad(' ' + st.msg.text, cols) + '\x1b[0m');
+  if (st.cmd !== null) lines.push(fg(YELLOW) + ' › ' + fg(TEXT) + st.cmd + '\x1b[7m \x1b[27m' + fg(DIM) + '   ' + cmdHint(st.cmd) + '\x1b[0m');
+  else {   // keys first (they matter most), then the legend if there's room
+    const keys = [['t', 'time'], ['w', 'weather'], ['k', 'kick'], [':', 'cmd'], ['n', 'names'], ['f', 'trees'], ['q', 'quit']];
+    const plain = ' ' + keys.map(([a, b]) => `${a} ${b}`).join('  '), legend = '   ● soldier ✦ firing T J H vehicles × wreck';
+    lines.push(' ' + keys.map(([a, b]) => fg(YELLOW) + a + fg(DIM) + ' ' + b).join('  ') + fg(DIM) + (plain.length + legend.length <= cols ? legend : '') + '\x1b[0m');
+  }
+  paint(lines, rows);
+}
+function sidebar(w, maxRows) {
+  const L = [], add = (s = '') => L.push(s + '\x1b[0m'), hdr = (s) => add(fg(YELLOW) + '\x1b[1m' + s + '\x1b[22m');
+  const ss = st.stats, e = st.env;
+  hdr(`GRIDLINE COMMANDER`);
+  add(fg(DIM) + `${st.seed} · ${mapName(st.seed).toUpperCase()} · ${st.conn}`);
+  add();
+  hdr('BATTLE');
+  const T = Math.max(1, st.tickets[0] + st.tickets[1]), bw = w - 14, nb = Math.round(bw * st.tickets[0] / T);
+  add(fg(NORTH) + `NORTH ${String(st.tickets[0]).padStart(3)} ` + bgc(NORTH) + ' '.repeat(nb) + bgc(SOUTH) + ' '.repeat(bw - nb) + '\x1b[49m' + fg(SOUTH) + ` ${st.tickets[1]}`);
+  add(fg(TEXT) + (st.phase === 0 ? 'in progress' : `round over · ${st.winner === 0 ? 'NORTH' : st.winner === 1 ? 'SOUTH' : 'draw'} · next in ${Math.ceil(st.phaseTimer)} s`));
+  add(st.map.flags.map((f, i) => { const s = st.flags[i] || { owner: -1, cap: 0 }; return fg(s.owner < 0 ? NEUTRAL : TEAM[s.owner]) + '\x1b[1m' + (f.name || 'ABCDE'[i]) + '\x1b[22m' + (Math.abs(s.cap) > 0.02 && Math.abs(s.cap) < 0.98 ? fg(DIM) + `${Math.round(Math.abs(s.cap) * 100)}%` : ''); }).join(fg(DIM) + ' · '));
+  const sky = e.rain > 0.75 ? 'storm' : e.rain > 0.3 ? 'rain' : e.rain > 0.05 ? 'drizzle' : e.cloud > 0.7 ? 'overcast' : e.cloud > 0.4 ? 'cloudy' : 'clear';
+  add(fg(TEXT) + `${String(Math.floor(e.time)).padStart(2, '0')}:${String(Math.floor((e.time % 1) * 60)).padStart(2, '0')} · ${sky} · wind ${Math.round(e.windSpeed)} m/s`);
+  const A = ss?.env;
+  if (A && (A.timeTarget !== null || A.weatherLeft > 0 || A.mode !== 'dynamic')) {
+    add(fg(YELLOW) + (A.timeTarget !== null ? `→ ${hhmm(A.timeTarget)} in ${Math.ceil(A.timeLeft)} s  ` : '') + fg(DIM) + `weather ${A.mode}${A.weatherLeft > 0 ? ` (${Math.ceil(A.weatherLeft)} s)` : ''}`);
+  }
+  const alive = [0, 0], inVeh = [0, 0];
+  for (const p of st.players.values()) if (p.alive) { alive[p.team]++; if (p.veh >= 0) inVeh[p.team]++; }
+  add(fg(TEXT) + `alive ` + fg(NORTH) + `${alive[0]}` + fg(DIM) + ` (${inVeh[0]} in veh) ` + fg(SOUTH) + `${alive[1]}` + fg(DIM) + ` (${inVeh[1]} in veh)`);
+  add();
+  hdr('SERVER');
+  if (ss?.lan?.length) for (const a of ss.lan.slice(0, 2)) add(fg(TEXT) + 'join ' + fg(YELLOW) + '\x1b[1m' + a.url + '\x1b[22m' + fg(DIM) + ` (${a.name})`);
+  else if (ss?.lan) add(fg(DIM) + 'not reachable on the network (HOST is loopback)');
+  if (ss) {
+    const up = ss.uptime, hh = Math.floor(up / 3600), mm = Math.floor(up / 60) % 60;
+    const load = ss.tickBudgetPct ?? 0, lc = load > 60 ? RED : load > 30 ? YELLOW : [140, 200, 120];
+    add(fg(TEXT) + `tick ${ss.tick} · ${ss.tickRate ?? '?'} Hz · up ${hh}h${String(mm).padStart(2, '0')}`);
+    add(fg(TEXT) + `sim ${ss.avgTickMs ?? '?'} ms avg · ${ss.maxTickMs ?? '?'} max · ` + fg(lc) + `${load}%`);
+    add(fg(TEXT) + `out ${ss.outKBs ?? '?'} KB/s · mem ${ss.rssMB} MB (heap ${ss.heapMB})`);
+    add(fg(TEXT) + `humans ${ss.humans} · soldiers ${ss.players} · viewers ${ss.viewers} · sockets ${ss.sockets}`);
+    add(fg(TEXT) + `vehicles ${ss.vehicles} · protocol ${ss.protocol}`);
+  } else add(fg(DIM) + '/api/stats unavailable (localhost only)');
+  add(fg(DIM) + `this view: ${st.snapRate.toFixed(0)} snap/s · ${st.kbs.toFixed(1)} KB/s`);
+  add();
+  const per = Math.max(2, Math.floor((maxRows - L.length) / 2) - 3);   // roster rows that fit, per team
+  for (const team of [0, 1]) {
+    const list = [...st.roster.values()].filter((p) => p.team === team).sort((a, b) => b.score - a.score);
+    hdr(`${team === 0 ? 'NORTH' : 'SOUTH'} · ${list.length}`);
+    add(fg(DIM) + pad('name', 12) + pad('class', 6) + ' K/D    score  ping');
+    for (const p of list.slice(0, per)) {
+      const live = st.players.get(p.id), dead = !live?.alive;
+      add(fg(dead ? DIM : TEAM[team]) + pad(p.name, 12) + fg(DIM) + pad((CLASS_NAMES?.[p.cls] || '').slice(0, 5).toLowerCase(), 6) + fg(TEXT) + ` ${String(p.kills).padStart(2)}/${String(p.deaths).padEnd(3)} ${String(p.score).padStart(5)}  ${p.bot ? fg(DIM) + 'bot' : `${p.ping}ms`}`);
+    }
+    if (list.length > per) add(fg(DIM) + `+${list.length - per} more`);
+    if (team === 0) add();
+  }
+  return L;
+}
+// write only the lines that changed since the last frame
+function paint(lines, rows) {
+  let s = '';
+  for (let j = 0; j < rows; j++) {
+    const l = lines[j] ?? '';
+    if (prevLines[j] !== l) s += `\x1b[${j + 1};1H\x1b[2K` + l;
+  }
+  prevLines = lines.slice(0, rows);
+  if (s) out.write(s);
+}
+
+// ---------------- commands ----------------
+const hhmm = (h) => `${String(Math.floor(h)).padStart(2, '0')}:${String(Math.round((h % 1) * 60) % 60).padStart(2, '0')}`;
+const CMDS = ['time', 'weather', 'kick'], WEATHERS = ['clear', 'overcast', 'rain', 'storm', 'dynamic'];
+const NAMED_HOURS = { dawn: 6, morning: 8.5, noon: 12, afternoon: 15, dusk: 19, evening: 20.5, night: 23, midnight: 0 };
+function cmdHint(line) {
+  const [c] = line.trim().split(/\s+/);
+  if (c === 'time') return '06:30 · 21.5 · dawn noon dusk night   (Enter run · Esc cancel)';
+  if (c === 'weather') return WEATHERS.join(' · ') + '   (Tab completes)';
+  if (c === 'kick') return 'name or #id   (Tab completes)';
+  return 'time · weather · kick';
+}
+function completions(line) {
+  const parts = line.split(' '), last = parts[parts.length - 1].toLowerCase();
+  if (parts.length === 1) return CMDS.filter((x) => x.startsWith(last)).map((x) => x + ' ');
+  if (parts[0] === 'weather') return WEATHERS.filter((x) => x.startsWith(last));
+  if (parts[0] === 'time') return Object.keys(NAMED_HOURS).filter((x) => x.startsWith(last));
+  if (parts[0] === 'kick') return [...st.roster.values()].map((p) => p.name).filter((n) => n.toLowerCase().startsWith(last));
+  return [];
+}
+function typeKey(c) {
+  if (c === '\x1b') st.cmd = null;                                   // Esc
+  else if (c === '\r' || c === '\n') { const line = st.cmd.trim(); st.cmd = null; if (line) runCommand(line); }
+  else if (c === '\x7f' || c === '\b') st.cmd = st.cmd.slice(0, -1);
+  else if (c === '\t') {
+    const opts = completions(st.cmd);
+    if (opts.length === 1) { const parts = st.cmd.split(' '); parts[parts.length - 1] = opts[0]; st.cmd = parts.join(' '); }
+    else if (opts.length > 1) say(opts.join('  '), true);
+  } else if (c.length === 1 && c >= ' ') st.cmd += c;
+  else if (c.length > 1 && !c.startsWith('\x1b')) st.cmd += c.replace(/[\x00-\x1f]/g, '');   // pasted text
+  frame();
+}
+function say(text, ok) { st.msg = { text, ok, until: Date.now() + 6000 }; }
+async function runCommand(line) {
+  const [c, ...rest] = line.split(/\s+/), arg = rest.join(' ');
+  let body;
+  if (c === 'time') {
+    const a = arg.toLowerCase(), m = /^(\d{1,2})(?::(\d{2}))?$/.exec(a);
+    const h = a in NAMED_HOURS ? NAMED_HOURS[a] : m ? Number(m[1]) + (m[2] ? Number(m[2]) / 60 : 0) : Number(a);
+    if (!a || !Number.isFinite(h) || h < 0 || h >= 24) return say('time: 06:30, 21.5 or dawn / noon / dusk / night', false);
+    body = { cmd: 'time', hour: h };
+  } else if (c === 'weather') {
+    if (!WEATHERS.includes(arg.toLowerCase())) return say(`weather: ${WEATHERS.join(' | ')}`, false);
+    body = { cmd: 'weather', mode: arg.toLowerCase() };
+  } else if (c === 'kick') {
+    let p = null;
+    if (/^#\d+$/.test(arg)) p = st.roster.get(Number(arg.slice(1)));
+    else {
+      const all = [...st.roster.values()], a = arg.toLowerCase();
+      const hits = all.filter((q) => q.name.toLowerCase() === a);
+      const pre = hits.length ? hits : all.filter((q) => q.name.toLowerCase().startsWith(a));
+      if (pre.length > 1) return say(`kick: which one? ${pre.map((q) => `${q.name} #${q.id}`).join(', ')}`, false);
+      p = pre[0];
+    }
+    if (!arg || !p) return say('kick: no such player', false);
+    body = { cmd: 'kick', id: p.id };
+  } else return say(`unknown command "${c}" — time · weather · kick`, false);
+  try {
+    const r = await fetch(`http://${HOST}/api/admin`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Gridline-Admin': '1' }, body: JSON.stringify(body), signal: AbortSignal.timeout(2000) });
+    const j = await r.json().catch(() => ({ ok: false, error: `HTTP ${r.status}` }));
+    say(j.ok ? j.msg : j.error, j.ok);
+    pollStats();
+  } catch (e) { say(`server unreachable: ${e.message}`, false); }
+  frame();
+}
+
+// ---------------- terminal setup ----------------
+out.write('\x1b[?1049h\x1b[?25l\x1b[2J');
+const restore = () => { out.write('\x1b[0m\x1b[?25h\x1b[?1049l'); };
+process.on('exit', restore);
+process.on('SIGINT', () => process.exit(0));
+process.on('SIGTERM', () => process.exit(0));
+out.on('resize', () => { prevLines = []; out.write('\x1b[2J'); });
+if (process.stdin.isTTY) {
+  process.stdin.setRawMode(true); process.stdin.resume();
+  process.stdin.on('data', (d) => {
+    const c = String(d);
+    if (c === '\x03') process.exit(0);
+    if (st.cmd !== null) return typeKey(c);
+    if (c === 'q') process.exit(0);
+    if (c === 'n') st.names = !st.names;
+    if (c === 'f') st.trees = !st.trees;
+    if (c === 't') st.cmd = 'time ';
+    if (c === 'w') st.cmd = 'weather ';
+    if (c === 'k') st.cmd = 'kick ';
+    if (c === ':' || c === '\r') st.cmd = '';
+    frame();
+  });
+}
+connect();
+pollStats();
+setInterval(frame, 1000 / FPS);

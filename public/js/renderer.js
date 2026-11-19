@@ -19,7 +19,7 @@ const FX_SIZE = 1024;
 const GRASS_TILE = 16;
 const TERRAIN_CHUNK = 16;   // terrain cells per culling chunk side (40 m)
 // how each prop mesh is shaded: colour (or a few variants picked per instance), material, extra meshes drawn with it
-const PROP_LOOK = {
+export const PROP_LOOK = {
   barrel: { cols: [[0.22, 0.27, 0.16], [0.36, 0.13, 0.08], [0.13, 0.2, 0.3], [0.3, 0.28, 0.24]], mat: 5 },
   car_wreck: { cols: [[0.42, 0.4, 0.36], [0.4, 0.14, 0.1], [0.18, 0.28, 0.36], [0.26, 0.32, 0.2]], mat: 19 },   // original paint colour (only a ragged band survives)
   hedgehog: { cols: [[0.26, 0.15, 0.09]], mat: 5 },
@@ -1419,6 +1419,7 @@ export class Renderer {
     this.pmark('shadowFoliage');
     this.cullFoliage('shadow', this.shadowC[0], this.shadowC[1], this.shadowC[2] * 1.1);
     P.treeD.use().m4('uViewProj', this.lightVP).f('uTime', this.time).v4('uWind', E.wind).f('uWet', E.wet);
+    { const lb = P.treeD.u('uBenders[0]'); if (lb) gl.uniform4fv(lb, this.benders); }
     this.drawFoliage(P.treeD);
     gl.disable(gl.POLYGON_OFFSET_FILL);
     gl.colorMask(true, true, true, true);
@@ -1476,6 +1477,7 @@ export class Renderer {
     this.cullFoliage('main');
     if (this.samples > 1) gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE);
     P.tree.use(); this.setCommon(P.tree, this.viewProj);
+    gl.uniform4fv(P.tree.u('uBenders[0]'), this.benders);
     this.drawFoliage(P.tree);
     gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
 

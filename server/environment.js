@@ -11,6 +11,8 @@ const MODES = {
   storm: { rain: 1, cloud: 1 },
 };
 
+export const WEATHER_MODES = Object.keys(MODES);
+
 export class Environment {
   constructor({ dayMinutes = 24, startHour = 15.5, weather = 'dynamic', rng = Math.random } = {}) {
     this.rng = rng;
@@ -25,10 +27,42 @@ export class Environment {
     if (fixed) { Object.assign(this.target, fixed); this.state.rain = fixed.rain; this.state.cloud = fixed.cloud; this.state.wet = fixed.rain; }
   }
 
+  // Admin (tools/commander.js): move the clock forward to `hour` over `secs`, eased in and out so the sun speeds up
+  // and slows down instead of jumping. Forward only (up to a full day), so the sky never runs backwards.
+  setTime(hour, secs = 30) {
+    const delta = ((((hour - this.state.time) % 24) + 24) % 24);
+    this.timeRush = delta > 0.01 ? { delta, secs, t: 0, done: 0, hour: hour % 24 } : null;
+    return delta;
+  }
+  // Admin: switch to a weather preset (or back to dynamic fronts), blending clouds and rain over ~`secs`
+  setWeather(mode, secs = 30) {
+    if (!(mode in MODES)) return false;
+    this.mode = mode;
+    const t = this.target, s = this.state;
+    if (MODES[mode]) Object.assign(t, MODES[mode]);
+    else this.nextFront = 0;   // dynamic: roll a new front right away
+    this.weatherRush = { secs, left: secs, cloud: Math.abs(t.cloud - s.cloud) / secs, rain: Math.abs(t.rain - s.rain) / (secs * 0.4) };   // rain waits for the clouds (rainCap), then catches up
+    return true;
+  }
+  admin() {
+    const r = this.timeRush, w = this.weatherRush;
+    return { mode: this.mode, timeTarget: r ? r.hour : null, timeLeft: r ? Math.max(0, r.secs - r.t) : 0, weatherLeft: w ? Math.max(0, w.left) : 0 };
+  }
+
   // Returns a lightning strike {x, z} or null
   update(dt) {
     const s = this.state, t = this.target, rng = this.rng;
     if (this.dayMinutes > 0) s.time = (s.time + (dt * 24) / (this.dayMinutes * 60)) % 24;
+    const R = this.timeRush;
+    if (R) {   // eased progress p = (1 - cos(pi t / T)) / 2: zero speed at both ends
+      R.t = Math.min(R.secs, R.t + dt);
+      const p = (1 - Math.cos(Math.PI * R.t / R.secs)) / 2, step = R.delta * p - R.done;
+      R.done += step; s.time = (s.time + step) % 24;
+      if (R.t >= R.secs) this.timeRush = null;
+    }
+    const W = this.weatherRush;
+    if (W && (W.left -= dt) <= 0) this.weatherRush = null;
+    const cloudRate = Math.max(0.006, W ? W.cloud : 0), rainUp = Math.max(0.008, W ? W.rain : 0), rainDown = Math.max(0.01, W ? W.rain : 0);
     // weather fronts
     if (this.mode === 'dynamic' && (this.nextFront -= dt) <= 0) {
       const r = rng();
@@ -39,10 +73,10 @@ export class Environment {
       this.nextFront = 150 + rng() * 210;
     }
     if (this.mode !== 'dynamic') t.wind = t.rain > 0.8 ? 13 : t.rain > 0 ? 8 : 4;
-    s.cloud += clamp(t.cloud - s.cloud, -0.006 * dt, 0.006 * dt);
+    s.cloud += clamp(t.cloud - s.cloud, -cloudRate * dt, cloudRate * dt);
     // rain only starts once clouds have built up
     const rainCap = clamp((s.cloud - 0.7) / 0.2, 0, 1);
-    s.rain += clamp(Math.min(t.rain, rainCap) - s.rain, -0.01 * dt, 0.008 * dt);
+    s.rain += clamp(Math.min(t.rain, rainCap) - s.rain, -rainDown * dt, rainUp * dt);
     s.wet = clamp(s.wet + (s.rain > 0.05 ? s.rain * 0.025 : -0.0035) * dt, 0, 1);
     // wind: slow veer + gusts
     s.windDir = (s.windDir + (rng() - 0.5) * 0.02 * dt + Math.PI * 2) % (Math.PI * 2);
