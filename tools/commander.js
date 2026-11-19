@@ -5,11 +5,12 @@
 // few times a second, rewriting only the terminal lines that changed.
 //
 //   node tools/commander.js [--host localhost:8080] [--fps 4]      (or: npm run commander)
-//   keys: t time · w weather · k kick · : any command · n names · f trees · q quit
+//   keys: t time · w weather · k kick · m map · : any command · n names · f trees · q quit
 //   commands (sent to the server's loopback-only /api/admin):
 //     time <06:30 | 21.5 | dawn | noon | dusk | night>   clock eases forward to it over 30 s
 //     weather <clear | overcast | rain | storm | dynamic>  blends in over ~30 s
 //     kick <name | #id>                                    Tab completes names
+//     map <seed | next>                                    ends the round now (usual round-end card), next round on that map
 import { createMap, WATER_LEVEL, MAP_SIZE, ROAD_HALF } from '../shared/map.js';
 import { C, S, Writer, Reader, readSelf, readEnv } from '../shared/protocol.js';
 import { PROTOCOL_VERSION, CLASS_NAMES } from '../shared/constants.js';
@@ -29,7 +30,7 @@ const st = {
   players: new Map(), vehicles: [], projs: [], flags: [], tickets: [0, 0], phase: 0, winner: -1, phaseTimer: 0,
   env: { time: 0, windSpeed: 0, rain: 0, cloud: 0 }, roster: new Map(), stats: null, snaps: 0, snapRate: 0, bytes: 0, kbs: 0,
   names: true, trees: true, lastSnapAt: 0,
-  cmd: null, msg: null,   // command line being typed; last result { text, ok, until }
+  cmd: null, msg: null, confirm: null,   // confirm: { text, body } waiting for y/n   // command line being typed; last result { text, ok, until }
 };
 
 // ---------------- network: a viewer connection ----------------
@@ -192,9 +193,10 @@ function frame() {
   }
   for (let j = mapRows; j < sideLines.length && j < rows - 2; j++) lines.push(' '.repeat(N + 2) + sideLines[j]);
   if (st.msg && Date.now() < st.msg.until) lines.push(fg(st.msg.ok ? [140, 200, 120] : RED) + pad(' ' + st.msg.text, cols) + '\x1b[0m');
-  if (st.cmd !== null) lines.push(fg(YELLOW) + ' › ' + fg(TEXT) + st.cmd + '\x1b[7m \x1b[27m' + fg(DIM) + '   ' + cmdHint(st.cmd) + '\x1b[0m');
+  if (st.confirm) lines.push(fg(YELLOW) + '\x1b[1m ' + st.confirm.text + '\x1b[22m' + '\x1b[0m');
+  else if (st.cmd !== null) lines.push(fg(YELLOW) + ' › ' + fg(TEXT) + st.cmd + '\x1b[7m \x1b[27m' + fg(DIM) + '   ' + cmdHint(st.cmd) + '\x1b[0m');
   else {   // keys first (they matter most), then the legend if there's room
-    const keys = [['t', 'time'], ['w', 'weather'], ['k', 'kick'], [':', 'cmd'], ['n', 'names'], ['f', 'trees'], ['q', 'quit']];
+    const keys = [['t', 'time'], ['w', 'weather'], ['k', 'kick'], ['m', 'map'], [':', 'cmd'], ['n', 'names'], ['f', 'trees'], ['q', 'quit']];
     const plain = ' ' + keys.map(([a, b]) => `${a} ${b}`).join('  '), legend = '   ● soldier ✦ firing T J H vehicles × wreck';
     lines.push(' ' + keys.map(([a, b]) => fg(YELLOW) + a + fg(DIM) + ' ' + b).join('  ') + fg(DIM) + (plain.length + legend.length <= cols ? legend : '') + '\x1b[0m');
   }
@@ -210,6 +212,7 @@ function sidebar(w, maxRows) {
   const T = Math.max(1, st.tickets[0] + st.tickets[1]), bw = w - 14, nb = Math.round(bw * st.tickets[0] / T);
   add(fg(NORTH) + `NORTH ${String(st.tickets[0]).padStart(3)} ` + bgc(NORTH) + ' '.repeat(nb) + bgc(SOUTH) + ' '.repeat(bw - nb) + '\x1b[49m' + fg(SOUTH) + ` ${st.tickets[1]}`);
   add(fg(TEXT) + (st.phase === 0 ? 'in progress' : `round over · ${st.winner === 0 ? 'NORTH' : st.winner === 1 ? 'SOUTH' : 'draw'} · next in ${Math.ceil(st.phaseTimer)} s`));
+  if (ss && ss.nextSeed !== undefined && ss.nextSeed !== st.seed) add(fg(DIM) + `next map ${ss.nextSeed} · ${mapName(ss.nextSeed).toUpperCase()}`);
   add(st.map.flags.map((f, i) => { const s = st.flags[i] || { owner: -1, cap: 0 }; return fg(s.owner < 0 ? NEUTRAL : TEAM[s.owner]) + '\x1b[1m' + (f.name || 'ABCDE'[i]) + '\x1b[22m' + (Math.abs(s.cap) > 0.02 && Math.abs(s.cap) < 0.98 ? fg(DIM) + `${Math.round(Math.abs(s.cap) * 100)}%` : ''); }).join(fg(DIM) + ' · '));
   const sky = e.rain > 0.75 ? 'storm' : e.rain > 0.3 ? 'rain' : e.rain > 0.05 ? 'drizzle' : e.cloud > 0.7 ? 'overcast' : e.cloud > 0.4 ? 'cloudy' : 'clear';
   add(fg(TEXT) + `${String(Math.floor(e.time)).padStart(2, '0')}:${String(Math.floor((e.time % 1) * 60)).padStart(2, '0')} · ${sky} · wind ${Math.round(e.windSpeed)} m/s`);
@@ -262,14 +265,15 @@ function paint(lines, rows) {
 
 // ---------------- commands ----------------
 const hhmm = (h) => `${String(Math.floor(h)).padStart(2, '0')}:${String(Math.round((h % 1) * 60) % 60).padStart(2, '0')}`;
-const CMDS = ['time', 'weather', 'kick'], WEATHERS = ['clear', 'overcast', 'rain', 'storm', 'dynamic'];
+const CMDS = ['time', 'weather', 'kick', 'map'], WEATHERS = ['clear', 'overcast', 'rain', 'storm', 'dynamic'];
 const NAMED_HOURS = { dawn: 6, morning: 8.5, noon: 12, afternoon: 15, dusk: 19, evening: 20.5, night: 23, midnight: 0 };
 function cmdHint(line) {
   const [c] = line.trim().split(/\s+/);
   if (c === 'time') return '06:30 · 21.5 · dawn noon dusk night   (Enter run · Esc cancel)';
   if (c === 'weather') return WEATHERS.join(' · ') + '   (Tab completes)';
   if (c === 'kick') return 'name or #id   (Tab completes)';
-  return 'time · weather · kick';
+  if (c === 'map') return 'seed or next · ' + (st.stats?.seeds || []).slice(0, 4).map((s) => `${s} ${mapName(s)}`).join(' · ');
+  return 'time · weather · kick · map';
 }
 function completions(line) {
   const parts = line.split(' '), last = parts[parts.length - 1].toLowerCase();
@@ -277,6 +281,7 @@ function completions(line) {
   if (parts[0] === 'weather') return WEATHERS.filter((x) => x.startsWith(last));
   if (parts[0] === 'time') return Object.keys(NAMED_HOURS).filter((x) => x.startsWith(last));
   if (parts[0] === 'kick') return [...st.roster.values()].map((p) => p.name).filter((n) => n.toLowerCase().startsWith(last));
+  if (parts[0] === 'map') return ['next', ...(st.stats?.seeds || []).map(String)].filter((x) => x.startsWith(last));
   return [];
 }
 function typeKey(c) {
@@ -315,7 +320,16 @@ async function runCommand(line) {
     }
     if (!arg || !p) return say('kick: no such player', false);
     body = { cmd: 'kick', id: p.id };
-  } else return say(`unknown command "${c}" — time · weather · kick`, false);
+  } else if (c === 'map') {
+    const a = arg.toLowerCase(), seed = a === 'next' ? 'next' : Number(a);
+    if (seed !== 'next' && (!Number.isInteger(seed) || seed < 1 || seed > 0xffffffff)) return say('map: a seed number, or next', false);
+    const label = seed === 'next' ? 'the next map in the rotation' : `${seed} · ${mapName(seed).toUpperCase()}`;
+    st.confirm = { text: `End the round now and go to ${label}? (y/n)`, body: { cmd: 'map', seed } };
+    return;
+  } else return say(`unknown command "${c}" — time · weather · kick · map`, false);
+  return send(body);
+}
+async function send(body) {
   try {
     const r = await fetch(`http://${HOST}/api/admin`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Gridline-Admin': '1' }, body: JSON.stringify(body), signal: AbortSignal.timeout(2000) });
     const j = await r.json().catch(() => ({ ok: false, error: `HTTP ${r.status}` }));
@@ -337,6 +351,7 @@ if (process.stdin.isTTY) {
   process.stdin.on('data', (d) => {
     const c = String(d);
     if (c === '\x03') process.exit(0);
+    if (st.confirm) { const b = st.confirm.body; st.confirm = null; if (c === 'y' || c === 'Y') send(b); else say('cancelled', false); frame(); return; }
     if (st.cmd !== null) return typeKey(c);
     if (c === 'q') process.exit(0);
     if (c === 'n') st.names = !st.names;
@@ -344,6 +359,7 @@ if (process.stdin.isTTY) {
     if (c === 't') st.cmd = 'time ';
     if (c === 'w') st.cmd = 'weather ';
     if (c === 'k') st.cmd = 'kick ';
+    if (c === 'm') st.cmd = 'map ';
     if (c === ':' || c === '\r') st.cmd = '';
     frame();
   });

@@ -3,7 +3,7 @@ import { Renderer, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK } from './
 import { Effects } from './particles.js';
 import { loadMeshes } from './meshes.js';
 import { ShapeWriter, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon } from './models.js';
-import { loadCharacters, Rig, animate, armIK, writePalette, bonePos } from './characters.js';
+import { loadCharacters, Rig, animate, armIK, writePalette, bonePos, WHEEL_GRIP } from './characters.js';
 import { Audio } from './audio.js';
 import { Input, CONTROLS } from './input.js';
 import { Net } from './net.js';
@@ -68,17 +68,24 @@ function drawSoldier(p, key) {
   if (!st) { st = {}; charState.set(key, st); }
   st.seen = G.time;
   const dead = p.dead || 0;
+  const recoil = p.shotAt ? Math.max(0, 1 - (G.time - p.shotAt) / 0.14) ** 2 : 0;   // a kick on every shot, gone in a few frames
   animate(rig, {
     x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch || 0, speed: p.speed || 0, vx: p.vx || 0, vz: p.vz || 0, vy: p.vy || 0,
     crouch: p.crouch, prone: p.prone, ads: p.ads && !p.reload, sprint: p.sprint || (p.speed || 0) > 6.6, dead, seated: p.seated, airborne: ((p.vy || 0) > 2.6 || (p.vy || 0) < -3.2) && !p.seated,
+    drive: !!p.wheel, recoil, deathVar: typeof p.id === 'number' ? (p.id + Math.floor((p.deadAt || 0) * 7)) % 3 : undefined, face: p.face,
   }, st, G.frameDt || 0.016);
-  if (dead < 0.5) {
+  if (p.wheel && dead < 0.5) armIK(rig, p.wheel.m, p.wheel.m, p.wheel.r, p.wheel.l, WHEEL_GRIP);   // driving: both hands on the wheel, rifle stowed
+  else if (dead < 0.5) {
     // weapon on an aim frame between the shoulders; arms reach it by IK
     const L = bonePos(rig, 'upperarm_l'), R = bonePos(rig, 'upperarm_r');
     const run = (p.sprint || (p.speed || 0) > 6.6) && !p.ads ? 1 : 0;
     st.runT = (st.runT || 0) + (run - (st.runT || 0)) * Math.min(1, (G.frameDt || 0.016) * 8);
     const reloadDip = p.reload ? 0.5 : 0;
-    mat4.compose(aimM, (L[0] + R[0]) / 2, (L[1] + R[1]) / 2 + 0.035, (L[2] + R[2]) / 2, p.yaw + st.runT * 0.45, (p.pitch || 0) - reloadDip - st.runT * 0.75, 0, 1, 1, 1);
+    if (p.seated) mat4.compose(aimM, (L[0] + R[0]) / 2 + Math.cos(p.yaw) * 0.06, (L[1] + R[1]) / 2 - 0.36, (L[2] + R[2]) / 2 - Math.sin(p.yaw) * 0.06, p.yaw + 0.3, 1.05, 0.15, 1, 1, 1);   // riding: rifle upright between the knees
+    else {
+      const kb = recoil * 0.035, sy = Math.sin(p.yaw), cy = Math.cos(p.yaw);
+      mat4.compose(aimM, (L[0] + R[0]) / 2 + sy * kb, (L[1] + R[1]) / 2 + 0.035, (L[2] + R[2]) / 2 + cy * kb, p.yaw + st.runT * 0.45, (p.pitch || 0) - reloadDip - st.runT * 0.75 + recoil * 0.03, 0, 1, 1, 1);
+    }
     const ce = G.camEye || [p.x, p.y, p.z];
     const ww = writerFor(p.x, p.y + 1, p.z, 1.2);
     const hw = writeHeldWeapon(ww || dynShadow, aimM, { ...p, far: !ww || ww === dynShadow || Math.hypot(p.x - ce[0], p.y - ce[1], p.z - ce[2]) > 30 });
@@ -983,7 +990,7 @@ function onEvents(r) {
         }
         break;
       }
-      case E.ROUND: { const ph = r.u8(), win = r.i8(); if (ph === 1) { G.winner = win; audio.flagTone(win === G.team); } break; }
+      case E.ROUND: { const ph = r.u8(), win = r.i8(); if (ph === 1) { G.winner = win; if (win !== 2) audio.flagTone(win === G.team); } break; }
       case E.CHAT: { const id = r.u8(), text = r.str(); const p = G.roster.get(id); hud.chat(id === 255 ? null : p?.name || '?', p?.team, text); break; }
       case E.THROW: G.events.push({ tick, type, id: r.u8(), what: r.u8() }); break;
       case E.RESET: {
@@ -1022,6 +1029,7 @@ function processEvents(renderTick) {
         continue;
       }
       fx.muzzle(m[0], m[1], m[2], ...dirTo(m, e), e.w === 1);
+      if (rp) rp.shotAt = G.time;
       scareBirds(m[0], m[2], e.w === 1 ? 110 : 60);
       if (e.w === 0) {
         if (rp) rp.shotN = (rp.shotN || 0) + 1;
@@ -1722,7 +1730,7 @@ function frame(now) {
     post: {
       underDepth: underwater ? WATER_LEVEL - eye[1] : 0, fade: camFade, damage: G.damageFx * 0.8, aberration: G.aberr * 0.06 + G.damageFx * 0.02, flash: G.flash, underwater,
       health: G.alive ? G.health / 100 : G.deathCam ? Math.min(1, (G.overhead || 0) * 2.5) : 1, rainLens: outside && pitch > -0.3 ? G.env.rain : 0,
-      suppress: G.alive ? G.suppress : 0, heat: heatU, shocks: shockU, mini: spectating ? 1 : 0,
+      suppress: G.alive ? G.suppress : 0, heat: heatU, shocks: shockU, mini: spectating && !window.BF?.camOverride ? 1 : 0,
     },
   });
   perfOverlay(dt, perfT1 - perfT0, performance.now() - perfT1);
@@ -1989,7 +1997,7 @@ function fallingBody(o, dt) {
 }
 
 // soldiers sitting in or standing at exposed seats
-const riderPos = [0, 0, 0];
+const riderPos = [0, 0, 0], wheelM0 = mat4.create(), wheelM1 = mat4.create(), wheelM = mat4.create(), wheelR = [0, 0, 0], wheelL = [0, 0, 0];
 function writeRider(p, yaw, pitch) {
   const rv = G.vehicles.get(p.veh);
   if (!rv || !rv.alive) return;
@@ -1998,8 +2006,16 @@ function writeRider(p, yaw, pitch) {
   seatWorld(rv, p.seat, riderPos);
   const standing = S.cam === 'gun';
   const ro = G.roster.get(p.id);
+  let wheel = null;
+  if (rv.type === VT.JEEP && p.seat === 0) {       // the jeep's driver steers: hands at ten to two on the wheel
+    mat4.compose(wheelM0, rv.x, rv.y, rv.z, rv.yaw, rv.pitch || 0, rv.roll || 0, 1, 1, 1);
+    mat4.compose(wheelM1, -0.45, 1.55, -0.45, 0, -0.9, -(rv.steer || 0) * 1.4, 1, 1, 1);
+    mat4.multiply(wheelM, wheelM0, wheelM1);
+    wheel = { m: wheelM, r: mat4.transformPoint(wheelM, 0.165, 0.06, 0.085, wheelR), l: mat4.transformPoint(wheelM, -0.165, 0.06, 0.085, wheelL) };
+  }
   drawSoldier({
-    x: riderPos[0], y: riderPos[1] - (standing ? 1.5 : 0.95), z: riderPos[2], yaw: standing ? yaw : rv.yaw, pitch: standing ? pitch : 0,
+    wheel,
+    x: riderPos[0], y: riderPos[1] - (standing ? 1.5 : S.sit ?? 0.27), z: riderPos[2], yaw: standing ? yaw : rv.yaw, pitch: standing ? pitch : 0,
     crouch: 0, team: p.team ?? rv.team, walk: 0, speed: 0, dead: 0, weapon: 0, reload: 0, seated: !standing, cls: ro ? ro.cls : 0,
   }, 'rider' + p.id);
 }

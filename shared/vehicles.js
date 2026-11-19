@@ -31,7 +31,7 @@ export const VDEF = [
       { w: -1, pos: [-0.45, 1.05, -0.15], exposed: true, cam: 'orbit' },
       { w: 1, pos: [0, 1.75, -0.95], exposed: true, cam: 'gun' },
       { w: -1, pos: [0.45, 1.05, -0.15], exposed: true, cam: 'orbit' },
-      { w: -1, pos: [0.5, 1.15, -1.25], exposed: true, cam: 'orbit' },
+      { w: -1, pos: [0.5, 1.15, -1.25], exposed: true, cam: 'orbit', sit: -0.05 },   // sit: how far below `pos` a seated rider's feet-origin is drawn (visual only, default 0.27)
     ],
   },
   {

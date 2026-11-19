@@ -25,6 +25,22 @@
         "WEATHER": "clear"
       },
       "port": 8080
+    },
+    {
+      "name": "gridline-models",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "start"
+      ],
+      "env": {
+        "DEV": "1",
+        "START_HOUR": "11",
+        "DAY_MINUTES": "6000",
+        "WEATHER": "clear",
+        "MAP_ROTATION": "0",
+        "BOTS": "0"
+      },
+      "port": 8080
     }
   ]
 }

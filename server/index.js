@@ -128,6 +128,12 @@ function adminCommand(c) {
     log(`[admin] weather -> ${c.mode}`);
     return { ok: true, msg: c.mode === 'dynamic' ? 'weather back to dynamic fronts' : `${c.mode} rolling in over ~30 s` };
   }
+  if (c.cmd === 'map') {   // end the round now (usual round-end card), then the next round is on this seed
+    const seed = c.seed === 'next' ? null : Number(c.seed);
+    if (seed !== null && (!Number.isInteger(seed) || seed < 1 || seed > 0xffffffff)) return { ok: false, error: 'map: a seed number (1-4294967295) or "next"' };
+    game.endRound(seed);
+    return { ok: true, msg: `round ended; next: ${seed === null ? 'the rotation' : seed} in ${Math.ceil(game.phaseTimer)} s` };
+  }
   if (c.cmd === 'kick') {
     const name = game.kick(Number(c.id), c.reason ? String(c.reason).slice(0, 80) : undefined);
     return name ? { ok: true, msg: `kicked ${name}` } : { ok: false, error: 'no such player' };
@@ -147,7 +153,7 @@ const server = http.createServer((req, res) => {
     const m = process.memoryUsage();
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
     return res.end(JSON.stringify({ ...game.info(), ...liveStats, sockets: [...perIp.values()].reduce((a2, b) => a2 + b, 0), viewers: game.spectators.size,
-      rssMB: Math.round(m.rss / 1048576), heapMB: Math.round(m.heapUsed / 1048576), seeds: game.seeds, protocol: game.info().version, env: game.env.admin(), lan: HOST === '127.0.0.1' || HOST === 'localhost' ? [] : lanAddresses() }));
+      rssMB: Math.round(m.rss / 1048576), heapMB: Math.round(m.heapUsed / 1048576), seeds: game.seeds, nextSeed: game.nextSeed ?? (game.mapRotation && game.seeds.length > 1 ? game.seeds[(game.seedIdx + 1) % game.seeds.length] : game.seed), protocol: game.info().version, env: game.env.admin(), lan: HOST === '127.0.0.1' || HOST === 'localhost' ? [] : lanAddresses() }));
   }
   // admin commands from tools/commander.js. Loopback only, and never from a browser: a page can't send the custom
   // header without a CORS preflight (which gets no answer), and browsers always add Origin to a POST.

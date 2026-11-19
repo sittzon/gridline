@@ -1044,9 +1044,26 @@ export class Game {
     this.log(`[game] round over, winner team ${this.winner}`);
   }
 
+  // Admin (tools/commander.js): end the round now - the usual round-end card (winner on tickets, or a draw) - and,
+  // with nextSeed, start the next round on that map instead of the rotation's next one.
+  endRound(nextSeed = null) {
+    if (nextSeed !== null) this.nextSeed = nextSeed >>> 0;
+    if (this.phase !== 0) { this.phaseTimer = Math.min(this.phaseTimer, ROUND_END_TIME); return; }   // already over: the pick applies
+    this.phase = 1;
+    this.winner = this.tickets[0] > this.tickets[1] ? 0 : this.tickets[1] > this.tickets[0] ? 1 : 2;   // 2 = draw
+    this.phaseTimer = ROUND_END_TIME;
+    this.evAll().u8(E.ROUND).u8(1).i8(this.winner);
+    this.log(`[admin] round ended (${this.winner === 2 ? 'draw' : `winner team ${this.winner}`})${nextSeed !== null ? `, next map ${this.nextSeed}` : ''}`);
+  }
+
   resetRound() {
-    const newMap = this.mapRotation && this.seeds.length > 1;
-    if (newMap) {
+    const picked = this.nextSeed !== undefined && this.nextSeed !== null;
+    const newMap = picked ? this.nextSeed !== this.seed : this.mapRotation && this.seeds.length > 1;
+    if (picked) {
+      this.seed = this.nextSeed; this.nextSeed = null;
+      const k = this.seeds.indexOf(this.seed); if (k >= 0) this.seedIdx = k;   // the rotation carries on from here
+      if (newMap) this.map = createMap(this.seed); else resetMap(this.map);
+    } else if (newMap) {
       this.seedIdx = (this.seedIdx + 1) % this.seeds.length;
       this.seed = this.seeds[this.seedIdx];
       this.map = createMap(this.seed);

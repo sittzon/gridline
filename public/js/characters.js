@@ -110,7 +110,75 @@ export class Rig {
       this.bendSign['upperarm_' + side] = Math.sign(dot(n, norm(col(restW[this.index['upperarm_' + side]], 0)))) || 1;
       this.bendSign['lowerarm_' + side] = Math.sign(dot(n, norm(col(restW[this.index['lowerarm_' + side]], 0)))) || 1;
     }
+    // face bones (jaw, lips, eyes, lids, brows): driven procedurally about the character's own axes (+X right, +Y up,
+    // -Z forward), so keep each one's rest orientation to turn those axes into its local frame
+    this.face = {};
+    for (const name of FACE_BONES) {
+      const i = this.index[name]; if (i === undefined) continue;
+      const W = restW[i], sx = len(col(W, 0)) || 1, sy = len(col(W, 1)) || 1, sz = len(col(W, 2)) || 1;
+      this.face[name] = { i, r: [W[0] / sx, W[1] / sx, W[2] / sx, W[4] / sy, W[5] / sy, W[6] / sy, W[8] / sz, W[9] / sz, W[10] / sz] };
+    }
+    this.hasFace = Object.keys(this.face).length === FACE_BONES.length;
   }
+  // rotate a face bone by `ang` about a character-space axis / shift it by a character-space offset (metres)
+  faceRot(name, ax, ay, az, ang) {
+    const f = this.face[name], r = f.r, o = f.i * 4, s = Math.sin(ang / 2);
+    this.rot[o] = (r[0] * ax + r[1] * ay + r[2] * az) * s; this.rot[o + 1] = (r[3] * ax + r[4] * ay + r[5] * az) * s;
+    this.rot[o + 2] = (r[6] * ax + r[7] * ay + r[8] * az) * s; this.rot[o + 3] = Math.cos(ang / 2);
+  }
+  faceMove(name, x, y, z) {
+    const f = this.face[name], r = f.r, o = f.i * 3;
+    this.loc[o] = r[0] * x + r[1] * y + r[2] * z; this.loc[o + 1] = r[3] * x + r[4] * y + r[5] * z; this.loc[o + 2] = r[6] * x + r[7] * y + r[8] * z;
+  }
+}
+const FACE_BONES = ['jaw', 'lip_up', 'mouth_l', 'mouth_r', 'cheek_l', 'cheek_r', 'eye_l', 'eye_r', 'lid_up_l', 'lid_up_r', 'lid_lo_l', 'lid_lo_r', 'brow_l', 'brow_r'];
+
+// the face: blinks, darting eyes, a shooter's squint, open-mouthed breathing after a run, a slack jaw in death.
+// p.face (dev) overrides: { blink, jaw, gazeX, gazeY, squint, brow, snarl } each 0..1 / -1..1
+function animateFace(rig, p, st, dt) {
+  const F = (st.face ||= { blinkIn: 1 + Math.random() * 3, blink: 0, gx: 0, gy: 0, tx: 0, ty: 0, look: 0.5, exert: 0, breath: Math.random() * 6 });
+  const dead = p.dead || 0, alive = 1 - dead;
+  // blink: a quick close and a slower open every few seconds, sometimes doubled
+  F.blinkIn -= dt;
+  if (F.blinkIn <= 0) { F.blink = 1e-3; F.blinkIn = (Math.random() < 0.15 ? 0.35 : 2 + Math.random() * 4.5) * (st.aimT > 0.5 ? 1.6 : 1); }
+  if (F.blink > 0) { F.blink += dt / 0.19; if (F.blink >= 1) F.blink = 0; }
+  const bl = F.blink > 0 ? (F.blink < 0.35 ? F.blink / 0.35 : 1 - (F.blink - 0.35) / 0.65) : 0;
+  // gaze: saccades between resting points; eyes front when aiming
+  F.look -= dt;
+  if (F.look <= 0) {
+    F.look = 0.5 + Math.random() * 2.2;
+    const wide = Math.random() < 0.3 ? 1 : 0.4;
+    F.tx = (Math.random() * 2 - 1) * 0.3 * wide; F.ty = (Math.random() * 2 - 1) * 0.12 * wide;
+    if (Math.random() < 0.3 && F.blink === 0) F.blink = 1e-3;     // people blink as they shift their gaze
+  }
+  const calm = (1 - (st.aimT || 0)) * alive;
+  F.gx = smooth(F.gx, F.tx * calm, 28, dt); F.gy = smooth(F.gy, F.ty * calm, 28, dt);
+  // exertion: builds while sprinting, fades in a few seconds; drives breathing through the mouth
+  F.exert = Math.max(0, Math.min(1, F.exert + dt * (p.sprint ? 0.25 : (p.speed || 0) > 4 ? 0.06 : -0.14)));
+  F.breath += dt * (2.2 + F.exert * 5.5);
+  const pant = F.exert * (0.5 + 0.5 * Math.sin(F.breath));
+  const o = p.face || {};
+  const aim = (st.aimT || 0) * alive;
+  const blink = o.blink ?? Math.max(bl * alive, dead * 0.72);
+  const squintL = o.squint ?? Math.max(aim * 0.7, F.exert * 0.12), squintR = o.squint ?? Math.max(aim * 0.22, F.exert * 0.12);
+  const jaw = o.jaw ?? (pant * 0.3 + dead * 0.55);
+  const gx = o.gazeX ?? F.gx, gy = o.gazeY ?? (F.gy + dead * 0.25);
+  const brow = o.brow ?? (aim * 0.8 + F.exert * 0.4 - (1 - aim) * Math.max(0, F.gy) * 2.5 * alive);
+  const snarl = o.snarl ?? (aim * 0.25 + pant * 0.35);
+  for (const s of ['l', 'r']) {
+    const cl = Math.min(1, blink + (s === 'l' ? squintL : squintR));
+    rig.faceRot('eye_' + s, 0, 1, 0, 0);
+    // eye: yaw about up, then pitch about right (small angles: compose as one axis-angle)
+    const ay = -gx, ap = gy, an = Math.hypot(ay, ap);
+    if (an > 1e-4) rig.faceRot('eye_' + s, ap / an, ay / an, 0, an);
+    rig.faceRot('lid_up_' + s, 1, 0, 0, -(cl * 0.52 - gy * 0.5));
+    rig.faceRot('lid_lo_' + s, 1, 0, 0, cl * 0.16 + (s === 'l' ? squintL : squintR) * 0.1);
+    rig.faceMove('brow_' + s, (s === 'l' ? 1 : -1) * brow * 0.0012, -brow * 0.0035, 0);
+    rig.faceMove('mouth_' + s, (s === 'l' ? -1 : 1) * snarl * 0.002, snarl * 0.003 - jaw * 0.004, 0);
+    rig.faceMove('cheek_' + s, 0, (snarl * 0.5 + (s === 'l' ? squintL : squintR)) * 0.003, 0);
+  }
+  rig.faceRot('jaw', 1, 0, 0, -jaw * 0.42);
+  rig.faceMove('lip_up', 0, snarl * 0.0022, 0);
 }
 
 // ---------------------------------------------------------------- clip sampling & blending
@@ -145,7 +213,10 @@ const tri = (v, a, b, c) => (v <= a || v >= c ? 0 : v < b ? (v - a) / (b - a) : 
 const GRIP_R = { y: norm([-0.15, -0.55, -0.82]), z: norm([-1, 0.1, 0]) };
 const GRIP_L = { y: norm([0.45, 0.15, -0.88]), z: norm([0.25, 1, 0.05]) };
 
-// p: { x, y, z, yaw, pitch, speed, vx, vz, vy, crouch, prone, ads, sprint, dead (0..1), seated, airborne }
+// hands on a steering wheel, in the wheel's frame (+X right, +Y up the rim, +Z toward the driver)
+export const WHEEL_GRIP = { r: { y: norm([0, 0.3, -0.95]), z: norm([-1, 0, 0]) }, l: { y: norm([0, 0.3, -0.95]), z: norm([1, 0, 0]) } };
+
+// p: { x, y, z, yaw, pitch, speed, vx, vz, vy, crouch, prone, ads, sprint, dead (0..1), seated, drive, airborne, recoil (0..1), deathVar }
 // st: persistent per-soldier state. dt in seconds. Returns world bone matrices in rig.world.
 export function animate(rig, p, st, dt, aimOut) {
   const C = rig.data.clips, nb = rig.nb, I = rig.index;
@@ -167,6 +238,7 @@ export function animate(rig, p, st, dt, aimOut) {
     rel = Math.max(-1.1, Math.min(1.1, rel));
   }
   st.hips = smooth(st.hips ?? 0, -rel * 0.75, 6, dt);
+  st.lean = smooth(st.lean ?? 0, Math.max(-0.1, Math.min(0.1, -((p.vx || 0) * rx + (p.vz || 0) * rz) * 0.022)), 5, dt);
   // gait phase: one cycle covers a stride that grows with speed
   const sv = st.v, stand = (1 - st.crouchT) * (1 - st.proneT), cr = st.crouchT * (1 - st.proneT), pr = st.proneT;
   const wWalk = sv <= 1.6 ? 1 : tri(sv, 0, 1.6, 5.0);
@@ -180,25 +252,32 @@ export function animate(rig, p, st, dt, aimOut) {
   const pnRate = sv / C.crawl.speed / (C.crawl.frames / C.crawl.fps);
   const pace = stand * rate + cr * crRate + pr * pnRate;
   st.phase = ((st.phase ?? Math.random()) + back * pace * dt + 10) % 1;
-  st.idle = ((st.idle ?? Math.random()) + dt / 2) % 1;
+  st.clock = (st.clock ?? Math.random() * 8) + dt;
+  const still = (clip) => (st.clock / (clip.frames / clip.fps)) % 1;        // the still poses breathe and shift on their own loops
+  // a body goes down in its own time (about a second), one of three ways; the caller's `dead` only fades it in
+  if (p.dead > 0) {
+    if (!st.deadT) st.deathClip = [C.death, C.death_fwd || C.death, C.death_side || C.death][p.deathVar ?? Math.floor(Math.random() * 3)];
+    st.deadT = (st.deadT || 0) + dt;
+  } else st.deadT = 0;
   // --- blend
   rig.loc.fill(0); rig.rot.fill(0);
   const ph = st.phase, k = Math.min(1, sv / 0.6);
   const dead = p.dead || 0, alive = 1 - dead, ground = (1 - st.airT) * alive * (1 - st.sitT);
-  sampleInto(rig, C.idle, st.idle, ground * stand * (1 - k) * (1 - st.aimT), null);
-  sampleInto(rig, C.aim, st.idle, ground * stand * (1 - k) * st.aimT, null);
+  sampleInto(rig, C.idle, still(C.idle), ground * stand * (1 - k) * (1 - st.aimT), null);
+  sampleInto(rig, C.aim, still(C.aim), ground * stand * (1 - k) * st.aimT, null);
   sampleInto(rig, C.walk, ph, ground * stand * k * wWalk / wsum, null);
   sampleInto(rig, C.run, ph, ground * stand * k * wRun / wsum, null);
   sampleInto(rig, C.sprint, ph, ground * stand * k * wSpr / wsum, null);
   const kc = Math.min(1, sv / 0.5);
-  sampleInto(rig, C.crouch, st.idle, ground * cr * (1 - kc), null);
+  sampleInto(rig, C.crouch, still(C.crouch), ground * cr * (1 - kc), null);
   sampleInto(rig, C.crouch_walk, ph, ground * cr * kc, null);
   const kp = Math.min(1, sv / 0.3);
-  sampleInto(rig, C.prone, st.idle, ground * pr * (1 - kp), null);
+  sampleInto(rig, C.prone, still(C.prone), ground * pr * (1 - kp), null);
   sampleInto(rig, C.crawl, ph, ground * pr * kp, null);
   sampleInto(rig, C.jump, Math.max(0, Math.min(1, 0.45 - (p.vy || 0) * 0.07)), st.airT * alive * (1 - st.sitT), null);
-  sampleInto(rig, C.sit, 0, st.sitT * alive, null);
-  sampleInto(rig, C.death, Math.min(1, dead * 1.2), dead, null);
+  const sit = p.drive && C.drive ? C.drive : C.sit;
+  sampleInto(rig, sit, still(sit), st.sitT * alive, null);
+  if (dead > 0) sampleInto(rig, st.deathClip || C.death, Math.min(1, st.deadT / 0.95), dead, null);
   // fingers: grip pose on top of everything (weights there are zero in every other clip)
   if (!rig.fingerMask) rig.fingerMask = rig.def.bones.map((b) => /^(index|middle|ring|pinky|thumb)/.test(b.name));
   for (let i = 0; i < nb; i++) if (rig.fingerMask[i]) { rig.loc[i * 3] = rig.loc[i * 3 + 1] = rig.loc[i * 3 + 2] = 0; rig.rot.fill(0, i * 4, i * 4 + 4); }
@@ -209,6 +288,7 @@ export function animate(rig, p, st, dt, aimOut) {
     if (l < 1e-6) { rig.rot[o] = rig.rot[o + 1] = rig.rot[o + 2] = 0; rig.rot[o + 3] = 1; }
     else for (let j = 0; j < 4; j++) rig.rot[o + j] /= l;
   }
+  if (rig.hasFace && !p.root) animateFace(rig, p, st, dt);
   // --- procedural layers on the local pose: hips toward travel, spine counter-twist + aim pitch
   const twist = (i, ax, ay, az, ang) => {   // pre-multiply bone i's local rotation by a rotation about a bone-parent axis
     if (i === undefined || Math.abs(ang) < 1e-5) return;
@@ -235,6 +315,9 @@ export function animate(rig, p, st, dt, aimOut) {
     if (i === I.spine_01) preRotateWorld(rig, i, 0, 1, 0, -st.hips * 0.35 * alive * (1 - st.proneT) * (1 - st.sitT));
     if (i === I.spine_02) preRotateWorld(rig, i, 0, 1, 0, -st.hips * 0.35 * alive * (1 - st.proneT) * (1 - st.sitT));
     if (i === I.spine_03) preRotateWorld(rig, i, 0, 1, 0, -st.hips * 0.3 * alive * (1 - st.proneT) * (1 - st.sitT));
+    // the trunk leans into a sidestep, and rocks back under recoil
+    if (i === I.spine_01 && st.lean) preRotateWorld(rig, i, fx, 0, fz, st.lean * alive * (1 - st.proneT) * (1 - st.sitT));
+    if (i === I.spine_03 && p.recoil) preRotateWorld(rig, i, rx, 0, rz, p.recoil * 0.035 * alive);
     // aim pitch: spread over the chest, neck and head (about the soldier's right axis)
     const pitch = (p.pitch || 0) * alive;
     const share = i === I.spine_02 ? 0.22 : i === I.spine_03 ? 0.28 : i === I.neck_01 ? 0.2 : i === I.head ? 0.3 : 0;
@@ -307,9 +390,9 @@ function orientXY(rig, i, y, xh) {
 // both arms onto the weapon: wrist targets & grip frames are world matrices (gun space: +X right, +Y up, -Z fwd).
 // Upper arm and forearm keep the elbow hinge in the bend plane; the forearm takes half the wrist's roll so the
 // skin twists along the forearm instead of pinching at the wrist; unreachable targets are clamped (no stretching).
-export function armIK(rig, gripR, gripL, wristR, wristL) {
+export function armIK(rig, gripR, gripL, wristR, wristL, frames = null) {
   const I = rig.index;
-  for (const [side, grip, wrist0, G] of [['r', gripR, wristR, GRIP_R], ['l', gripL, wristL, GRIP_L]]) {
+  for (const [side, grip, wrist0, G] of [['r', gripR, wristR, frames ? frames.r : GRIP_R], ['l', gripL, wristL, frames ? frames.l : GRIP_L]]) {
     if (!grip) continue;
     const ua = I['upperarm_' + side], la = I['lowerarm_' + side], ha = I['hand_' + side];
     const S = pos(rig.world[ua]);

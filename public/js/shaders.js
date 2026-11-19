@@ -1782,7 +1782,7 @@ void main(){
 export const SKIN_FS = /* glsl */ `
 ${COMMON}
 in vec3 vWorld; in vec3 vN; in vec4 vT; in vec2 vUV; in vec3 vRest; flat in int vMat;
-uniform sampler2D uAlbedo, uNormalMap;
+uniform sampler2D uAlbedo, uNormalMap;   // normal map: rg = tangent-space normal xy, b = roughness
 uniform vec3 uCloth, uGear, uBand;   // team kit colours
 uniform float uHit;                  // brief flash when hit (unused: 0)
 out vec4 outColor;
@@ -1794,40 +1794,84 @@ void main(){
   if (!gl_FrontFacing) n = -n;
   vec3 t = normalize(vT.xyz - n * dot(vT.xyz, n));
   vec3 b = cross(n, t) * (vT.w < 0.0 ? -1.0 : 1.0);
-  vec3 tn = texture(uNormalMap, vUV).xyz * 2.0 - 1.0;
+  vec4 NM = texture(uNormalMap, vUV);
+  vec2 nxy = NM.xy * 2.0 - 1.0;
+  float rough = NM.z;
+  int mat = vMat;
+  // close-up grain the 2K atlas cannot hold (cloth weave, skin texture); fades out before it could shimmer
+  vec2 tx = vUV * 2048.0;
+  float px = max(fwidth(tx.x), fwidth(tx.y));          // atlas texels per screen pixel
+  float micro = 1.0 - smoothstep(0.12, 0.3, px);
+  if (micro > 0.0) {
+    if (mat == 1 || mat == 2) {
+      vec2 w = vec2(sin(tx.x * 7.0) * cos(tx.y * 3.5), sin(tx.y * 7.0) * cos(tx.x * 3.5));
+      nxy += w * (mat == 1 ? 0.1 : 0.14) * micro;
+    } else if (mat == 0) {
+      vec2 g = vec2(vnoise(tx * 3.1), vnoise(tx * 3.1 + 37.0)) - 0.5;
+      nxy += g * 0.14 * micro; rough += (g.x + g.y) * 0.1 * micro;
+    } else if (mat == 3) {
+      nxy += (vec2(vnoise(tx * 2.3), vnoise(tx * 2.3 + 19.0)) - 0.5) * 0.2 * micro;
+    }
+  }
+  vec3 tn = vec3(nxy, sqrt(max(0.04, 1.0 - dot(nxy, nxy))));
   n = normalize(t * tn.x + b * tn.y + n * tn.z);
   vec3 alb = A.rgb;
-  int mat = vMat;
   float spec = 0.04, gloss = 10.0, wetK = 1.0;
   // team tint: the baked cloth is neutral grey with coloured dirt; only the grey takes the team camo
   float sat = max(alb.r, max(alb.g, alb.b)) - min(alb.r, min(alb.g, alb.b));
   float grey = 1.0 - smoothstep(0.035, 0.12, sat);
   float lum = dot(alb, vec3(0.3, 0.55, 0.15));
-  if (mat == 1) {            // camo fabric: disruptive blotches in the team palette, pattern stuck to the cloth
-    vec3 q = vRest * 5.5;
-    float n1 = vnoise(q.xy + q.z * 0.7), n2 = vnoise(q.zy * 1.3 + 5.0 + q.x * 0.5), n3 = vnoise(q.xz * 1.7 + 11.0);
+  if (mat == 1) {            // camo fabric: four-tone disruptive pattern in the team palette, stuck to the cloth
+    vec3 q = vRest * 8.0;
+    q.xy += (vec2(vnoise(q.yz * 0.7 + 3.0), vnoise(q.zx * 0.7 + 9.0)) - 0.5) * 1.6;        // warp: no round blobs
+    float n1 = vnoise(q.xy + q.z * 0.7), n2 = vnoise(q.zy * 1.6 + 5.0 + q.x * 0.5), n3 = vnoise(q.xz * 2.6 + 11.0 + q.y * 1.3);
     vec3 c = uCloth;
-    c = mix(c, c * vec3(1.1, 1.22, 0.86), smoothstep(0.5, 0.56, n1));
-    c = mix(c, c * vec3(0.55, 0.5, 0.42), smoothstep(0.6, 0.66, n2));
-    c = mix(c, c * vec3(1.3, 1.22, 1.05), smoothstep(0.7, 0.75, n3) * 0.6);
+    c = mix(c, uCloth * vec3(1.45, 1.42, 1.2), smoothstep(0.52, 0.55, n1));
+    c = mix(c, uCloth * vec3(0.42, 0.5, 0.4), smoothstep(0.57, 0.6, n2));
+    c = mix(c, mix(uCloth, vec3(0.2, 0.14, 0.085), 0.72), smoothstep(0.66, 0.68, n3));
     alb = mix(alb, c * lum * 2.1, grey);
-    spec = 0.025; gloss = 7.0;
+    spec = 0.03; gloss = 8.0;
   } else if (mat == 2) {     // webbing / nylon kit
     alb = mix(alb, uGear * lum * 2.1, grey);
     spec = 0.05; gloss = 14.0;
   } else if (mat == 7) {     // team tape
     alb = mix(alb, uBand * (0.6 + lum), grey);
     spec = 0.05; gloss = 10.0;
-  } else if (mat == 0) {     // skin: oily highlight, a touch of subsurface warmth
-    spec = 0.16; gloss = 26.0; wetK = 0.5;
-  } else if (mat == 3) { spec = 0.08; gloss = 18.0; }                 // leather, rubber, patches
+  } else if (mat == 0) { spec = 0.2; gloss = 24.0; wetK = 0.5; alb = mix(vec3(lum), alb, 0.82) * 1.12; }   // the grade downstream is warm       // skin
+  else if (mat == 3) { spec = 0.09; gloss = 18.0; }                    // leather, rubber, patches
   else if (mat == 4) { spec = 0.45; gloss = 48.0; wetK = 0.3; }        // metal
-  else if (mat == 5) { spec = 1.2; gloss = 220.0; wetK = 0.0; }        // eyes
+  else if (mat == 5) { spec = 1.0; gloss = 90.0; wetK = 0.0; }         // eyes
   else if (mat == 6) { spec = 0.12; gloss = 30.0; }                    // hair
   else if (mat == 8) { spec = 0.9; gloss = 120.0; wetK = 0.2; }        // lenses, plastic
+  // the baked roughness shapes the highlight: 0.55 is each material's own default
+  rough = clamp(rough, 0.04, 1.0);
+  gloss *= exp2((0.55 - rough) * 4.0);
+  spec *= mix(1.7, 0.45, smoothstep(0.2, 0.9, rough));
   if (mat != 5) wetten(alb, spec, gloss, uWet * wetK * 0.7);
-  vec3 col = shade(alb, n, wp, spec, gloss, 1.0);
-  if (mat == 0) col += alb * vec3(0.32, 0.1, 0.06) * max(0.0, dot(-n, uSunDir)) * uSunColor * 0.35 * shadowAt(wp, n);   // light through ears & thin skin
+  // lighting: as shade(), plus light wrapping through skin, and the sky mirrored at grazing angles
+  float sh = shadowAt(wp, n);
+  float ndl = dot(n, uSunDir);
+  vec3 amb = mix(uAmbGnd, uAmbSky, n.y * 0.5 + 0.5) + uFlashAmb;
+  vec3 dif = vec3(max(ndl, 0.0));
+  if (mat == 0) {            // subsurface: red light travels furthest round the terminator
+    vec3 wrap = vec3(0.38, 0.16, 0.09);
+    dif = clamp((ndl + wrap) / (1.0 + wrap), 0.0, 1.0);
+    dif *= dif * (3.0 - 2.0 * dif) * 0.25 + 0.75;
+  }
+  if (wp.y < WATER_Y + 0.02) {
+    float d = max(0.0, WATER_Y - wp.y), k = exp(-d * 0.45);
+    sh *= k * (0.45 + 1.8 * caustics(wp) * exp(-d * 0.25));
+    amb *= mix(vec3(0.35, 0.6, 0.55), vec3(0.8, 0.95, 0.9), k);
+  }
+  vec3 col = alb * (amb + uSunColor * dif * sh);
+  vec3 v = normalize(uCamPos - wp), h = normalize(v + uSunDir);
+  float ndv = max(dot(n, v), 0.0);
+  col += uSunColor * pow(max(dot(n, h), 0.0), gloss) * spec * sh * max(ndl, 0.0);
+  float fres = pow(1.0 - ndv, 5.0), smoothK = (1.0 - rough) * (1.0 - rough);
+  vec3 r = reflect(-v, n);
+  vec3 env = r.y > 0.0 ? skyColor(normalize(vec3(r.x, max(r.y, 0.04), r.z))) : uAmbGnd * 1.5;
+  col += env * (0.04 + fres * 0.5) * smoothK * (mat == 5 ? 1.1 : mat == 4 || mat == 8 ? 2.0 : 1.0);
+  col += pointLights(alb, n, wp);
   outColor = vec4(fog(col, wp), 1.0);
 }`;
 

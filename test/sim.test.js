@@ -231,6 +231,23 @@ test('map rotation: a new round moves to the next seed with a fresh, fully suppo
   assert.equal(game.info().seed, game.seed);
 });
 
+test('admin map change: the round ends now (winner on tickets, or a draw), then the next round is on the picked seed', async () => {
+  const { TICK_RATE } = await import('../shared/constants.js');
+  const game = new Game({ bots: 4, log: () => {}, seed: 1337, mapRotation: true });
+  game.tickets = [180, 120];
+  game.endRound(4242);
+  assert.equal(game.phase, 1); assert.equal(game.winner, 0, 'more tickets wins');
+  for (let i = 0; i < TICK_RATE * 30 && game.phase === 1; i++) game.update();
+  assert.equal(game.phase, 0, 'a new round started');
+  assert.equal(game.seed, 4242); assert.equal(game.map.seed, 4242);
+  // level tickets: a draw; "next" goes on with the rotation
+  game.tickets = [200, 200];
+  game.endRound(null);
+  assert.equal(game.winner, 2, 'level tickets: draw');
+  for (let i = 0; i < TICK_RATE * 30 && game.phase === 1; i++) game.update();
+  assert.ok(game.seeds.includes(game.seed) && game.seed !== 4242, 'back on the rotation');
+});
+
 test('classes: medic heals and revives, engineer repairs, squad spawn lands next to a teammate', async () => {
   const { CLASS, BTN, SQUAD_SPAWN, PLAYER, TICK_RATE } = await import('../shared/constants.js');
   const { VDEF } = await import('../shared/vehicles.js');

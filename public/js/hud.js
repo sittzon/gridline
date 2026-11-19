@@ -540,15 +540,15 @@ export class Hud {
   roundEnd(winner, myTeam, timer, roster, mapName) {
     if (winner < 0) { this.el.round.hidden = true; this.cache.round = ''; return; }
     this.el.round.hidden = false;
-    const win = winner === myTeam;
+    const win = winner === myTeam, draw = winner === 2;   // 2: the round was called with the tickets level
     const ps = [...(roster ? roster.values() : [])];
     const best = (f) => ps.reduce((a, p) => (!a || f(p) > f(a) ? p : a), null);
     const mvp = best((p) => p.score), frag = best((p) => p.kills), kd = best((p) => (p.kills + 1) / (p.deaths + 1));
     const card = (t, p, v) => `<div><small>${t}</small><b style="color:${p ? TEAM_CSS[p.team] : '#fff'}">${esc(p ? p.name : '—')}</b><span>${v}</span></div>`;
-    const html = `<div class="res">${win ? 'VICTORY' : 'DEFEAT'}</div><div class="sub">${TEAM_NAMES[winner]} HOLDS ${esc(mapName || 'THE FIELD')}</div>`
+    const html = `<div class="res">${draw ? 'DRAW' : win ? 'VICTORY' : 'DEFEAT'}</div><div class="sub">${draw ? `NO SIDE HOLDS ${esc(mapName || 'THE FIELD')}` : `${TEAM_NAMES[winner]} HOLDS ${esc(mapName || 'THE FIELD')}`}</div>`
       + `<div class="hl">${card('MVP', mvp, mvp ? `${mvp.score} pts` : '')}${card('TOP FRAGGER', frag, frag ? `${frag.kills} kills` : '')}${card('BEST K/D', kd, kd ? `${kd.kills}/${kd.deaths}` : '')}</div>`
       + `<div class="next">NEXT BATTLEFIELD IN ${Math.ceil(timer)} S</div>`;
     this.set('round', this.el.round, html, 'innerHTML');
-    this.el.round.className = `panel reg ${win ? 'win' : 'lose'}`;
+    this.el.round.className = `panel reg ${draw ? 'draw' : win ? 'win' : 'lose'}`;
   }
 }
