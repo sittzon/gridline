@@ -953,21 +953,21 @@ function buildExtraStatic() {
     if (l.kind === 'post') {
       add(l.x, l.y + 2.1, l.z, 0.14, 4.2, 0.14, iron, MAT.METAL);
       add(l.x, l.y + 4.15, l.z + 0.35, 0.1, 0.1, 0.8, iron, MAT.METAL);
-      add(at[0], at[1] + 0.15, at[2], 0.3, 0.12, 0.3, glow([3.2, 2.3, 1.3]), glowM());
+      add(at[0], at[1] + 0.15, at[2], 0.3, 0.12, 0.3, glow([3.0, 2.8, 2.25]), glowM());
     } else if (l.kind === 'street') {   // tall post, a swan-neck arm out over the road, a flat lantern
       add(l.x, l.y + 0.35, l.z, 0.3, 0.7, 0.3, [0.32, 0.31, 0.29], MAT.CONCRETE);
       add(l.x, l.y + 2.7, l.z, 0.15, 5.4, 0.15, [0.17, 0.2, 0.18], MAT.METAL);
       const a2 = new Float32Array(BOX_STRIDE); beamMatrix([l.x, l.y + 5.3, l.z], [at[0], at[1] + 0.35, at[2]], 0.08, 0.08); a2.set(segM); a2[3] = a2[7] = 0; a2.set([0.17, 0.2, 0.18, MAT.METAL], 16); extraStatic.push(a2);
       add(at[0], at[1] + 0.3, at[2], 0.5, 0.14, 0.32, [0.15, 0.17, 0.15], MAT.METAL);
-      add(at[0], at[1] + 0.2, at[2], 0.4, 0.06, 0.24, glow([3.4, 2.6, 1.6]), glowM());
+      add(at[0], at[1] + 0.2, at[2], 0.4, 0.06, 0.24, glow([3.2, 3.05, 2.6]), glowM());
     } else if (l.kind === 'wall') {   // bracket lamp beside the door
       add(l.x - l.ax * 0.07, l.y, l.z - l.az * 0.07, l.az ? 0.12 : 0.04, 0.2, l.ax ? 0.12 : 0.04, iron, MAT.METAL);
       add(at[0], at[1] + 0.12, at[2], 0.2, 0.06, 0.2, iron, MAT.METAL);
-      add(at[0], at[1], at[2], 0.13, 0.17, 0.13, glow([2.0, 1.3, 0.55]), glowM());
+      add(at[0], at[1], at[2], 0.13, 0.17, 0.13, glow([2.0, 1.75, 0.7]), glowM());
     } else {   // room: cord from the ceiling, an enamel shade, the bulb
       add(l.x, l.y + 0.33, l.z, 0.015, 0.55, 0.015, [0.1, 0.1, 0.1], MAT.CLOTH);
       add(l.x, l.y + 0.06, l.z, 0.36, 0.08, 0.36, [0.62, 0.6, 0.52], MAT.METAL);
-      add(l.x, l.y - 0.04, l.z, 0.12, 0.12, 0.12, glow([2.2, 1.45, 0.6]), glowM());
+      add(l.x, l.y - 0.04, l.z, 0.12, 0.12, 0.12, glow([2.2, 1.9, 0.75]), glowM());
     }
   }
 }
@@ -975,7 +975,7 @@ function buildExtraStatic() {
 // Where a lamp's light is: the head of a post or street light (on its arm), a wall lamp, a room's bulb
 // [reach (m), strength, green, blue]: house lamps are dim, warm incandescent bulbs - a glow that falls off across the
 // room, not a floodlight
-const LAMP_LIGHT = { post: [17, 2.6, 0.72, 0.42], street: [20, 2.8, 0.78, 0.5], wall: [7.5, 0.95, 0.64, 0.32], room: [5.5, 0.72, 0.6, 0.3] };
+const LAMP_LIGHT = { post: [17, 2.6, 0.9, 0.74], street: [20, 2.8, 0.93, 0.82], wall: [7.5, 0.95, 0.86, 0.42], room: [5.5, 0.72, 0.84, 0.4] };   // houses: warm yellow; street lights: near white
 function lampHead(l) {
   if (l.kind === 'post') return [l.x, l.y + 3.9, l.z + 0.7];
   if (l.kind === 'street') return [l.x + l.ax * 1.5, l.y + 5.1, l.z + l.az * 1.5];
@@ -2052,6 +2052,7 @@ function frame(now) {
   const vehList = [...G.vehicles.values()];
   hud.drawOverlay({ ...G, map, pos: eye, yaw, others, grenades, dt, vehiclesList: vehList, aimMarker: inVeh ? aimMarker(inVeh) : null }, renderer);
   hud.drawMinimap({ ...G, map, pos: eye, yaw, others, vehiclesList: vehList });
+  if (G.mapOpen) hud.drawBigMap({ ...G, map, pos: eye, yaw, others, vehiclesList: vehList });
   if (!hud.el.deploy.hidden) {
     $('#requestRevive').hidden = !canRequestRevive();
     hud.drawDeploy({ ...G, map, others }, renderer);
@@ -2927,7 +2928,7 @@ function spectateCam(dt) {
   const k = 1 - Math.exp(-dt * 3);
   S.fx += (sub.x - S.fx) * k; S.fy += (sub.y - S.fy) * k; S.fz += (sub.z - S.fz) * k;
   S.ang += dt * 0.07 * S.dir;
-  const veh = S.kind === 'v', rad = veh ? 38 : 24, up = veh ? 19 : 12, look = veh ? 1.5 : 1.1;   // pulled back and looking down: reads like a model table
+  const veh = S.kind === 'v', rad = veh ? 52 : 34, up = veh ? 22 : 14.5, look = veh ? 3 : 2.5;   // pulled back, looking down at a shallow angle: the battle and the land beyond it
   const tgt = [S.fx, S.fy + look, S.fz];
   // swing the orbit until the subject is in plain view (walls, trees and hills in the way)
   let pos = null;
@@ -3009,7 +3010,10 @@ function handleUiKeys() {
   if (input.consume('Enter') && document.activeElement !== chat && hud.el.deploy.hidden) {   // on the deploy screen Enter deploys (keydown handler below)
     chat.hidden = false; chat.focus();   // the mouse stays captured: releasing it would bring back Safari's pointer banner on the re-lock
   }
-  if (input.consume('KeyM') && !G.alive) hud.showDeploy(true);
+  // M: the map sheet while alive (toggle), the deploy screen while dead
+  if (input.consume('KeyM') && document.activeElement !== chat) { if (!G.alive) hud.showDeploy(true); else G.mapOpen = !G.mapOpen; }
+  if (G.mapOpen && (!G.alive || G.menuOpen || !G.inGame)) G.mapOpen = false;
+  hud.showBigMap(G.mapOpen, `${kbd('M')} CLOSE`);
   // deploy screen on a pad: D-pad picks the spawn point, bumpers the class, A deploys
   if (!hud.el.deploy.hidden) {
     const up = input.consume('PadUp'), down = input.consume('PadDown');

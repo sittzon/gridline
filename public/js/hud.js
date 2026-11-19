@@ -17,6 +17,7 @@ function mastIcon(ctx, x, y, h, col) {
   ctx.restore();
 }
 const SQUAD_COLOR = '#b6db85';
+const BIG_RANGE = 280;   // metres across the M map (the minimap shows 170)
 const markColor = (kind) => kind === CALLOUT.DANGER ? '#ff9271' : SQUAD_COLOR;
 const NEUTRAL = '#d8d8d8';
 const ownerCss = (o) => (o < 0 ? NEUTRAL : TEAM_CSS[o]);
@@ -389,6 +390,99 @@ export class Hud {
       ctx.strokeStyle = `rgba(255,40,30,${Math.min(1, a.t) * 0.85})`; ctx.lineWidth = 6;
       ctx.beginPath(); ctx.arc(cx, cy, 90, -Math.PI / 2 - ang - 0.32, -Math.PI / 2 - ang + 0.32); ctx.stroke();
     }
+  }
+
+  // M: the whole battlefield, north up, on a map sheet: 50 m grid with references, capture zones, HQs, radio masts,
+  // our soldiers and vehicles, spotted enemies, squad marks and our own position and heading
+  showBigMap(on, closeLabel = '') {
+    const el = this.el.bigmap || (this.el.bigmap = $('#bigmap'));
+    if (!!on === el.classList.contains('open')) return;
+    clearTimeout(this.bigMapT);
+    if (on) {
+      el.querySelector('.close').innerHTML = closeLabel;
+      el.hidden = false;
+      const cv = el.querySelector('canvas');
+      el.style.setProperty('--from', String(this.el.mini.clientWidth / Math.max(1, cv.clientWidth)));
+      void el.offsetWidth;   // start the grow from the minimap's size
+      el.classList.add('open');
+      this.el.mini.style.visibility = 'hidden';   // the minimap is what opened out
+    } else {
+      el.classList.remove('open');
+      this.bigMapT = setTimeout(() => { if (!el.classList.contains('open')) { el.hidden = true; this.el.mini.style.visibility = ''; } }, 240);
+    }
+  }
+  drawBigMap(g) {
+    const el = this.el.bigmap; if (!el || el.hidden || !this.mapImg) return;
+    const cv = el.querySelector('canvas'), dpr = Math.min(2, devicePixelRatio || 1);
+    const W = Math.round(cv.clientWidth * dpr);
+    if (cv.width !== W) { cv.width = cv.height = W; }
+    // BIG_RANGE metres across, centred on us but kept inside the battlefield (so the sheet never shows off-map)
+    const R = BIG_RANGE, h = MAP_SIZE / 2 - R / 2;
+    const cx0 = Math.max(-h, Math.min(h, g.pos[0])), cz0 = Math.max(-h, Math.min(h, g.pos[2]));
+    const ctx = cv.getContext('2d'), k = W / R, P = (x, z) => [(x - cx0) * k + W / 2, (z - cz0) * k + W / 2], u = dpr;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = '#0b0f0d'; ctx.fillRect(0, 0, W, W);
+    { const [x0, y0] = P(-MAP_SIZE / 2, -MAP_SIZE / 2); ctx.drawImage(this.mapImg, x0, y0, MAP_SIZE * k, MAP_SIZE * k); }
+    ctx.fillStyle = 'rgba(8,10,9,.18)'; ctx.fillRect(0, 0, W, W);
+    // roads
+    ctx.strokeStyle = 'rgba(214,196,150,.55)'; ctx.lineWidth = 2.2 * u; ctx.lineCap = ctx.lineJoin = 'round';
+    for (const r of g.map.roads || []) { ctx.beginPath(); r.pts.forEach((q, i) => { const [x, y] = P(q[0], q[1]); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }); ctx.stroke(); }
+    // grid and references
+    ctx.strokeStyle = 'rgba(233,236,228,.12)'; ctx.lineWidth = 1;
+    ctx.font = `600 ${9 * u}px ui-monospace, Menlo, monospace`; ctx.fillStyle = 'rgba(233,236,228,.55)'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    for (let v = -MAP_SIZE / 2; v <= MAP_SIZE / 2 + 0.1; v += 50) {
+      const [a] = P(v, 0), [, b] = P(0, v);
+      ctx.beginPath(); ctx.moveTo(a, 0); ctx.lineTo(a, W); ctx.moveTo(0, b); ctx.lineTo(W, b); ctx.stroke();
+      if (v + 25 < MAP_SIZE / 2) {
+        const [lx] = P(v + 25, 0), [, ly] = P(0, v + 25);
+        if (lx > 14 * u && lx < W - 8 * u) ctx.fillText(gridRef(v + 25, 0).slice(0, 2), lx, 8 * u);
+        if (ly > 14 * u && ly < W - 8 * u) ctx.fillText(gridRef(0, v + 25).slice(2), 9 * u, ly);
+      }
+    }
+    // capture zones
+    g.map.flags.forEach((f, i) => {
+      const [x, y] = P(f.x, f.z), o = g.flags[i].owner, col = ownerCss(o);
+      ctx.fillStyle = col + '40'; ctx.strokeStyle = col; ctx.lineWidth = 2 * u;
+      ctx.beginPath(); ctx.arc(x, y, FLAG.radius * k, 0, 7); ctx.fill(); ctx.stroke();
+      ctx.font = `800 ${15 * u}px system-ui`; ctx.lineWidth = 4 * u; ctx.strokeStyle = 'rgba(0,0,0,.7)';
+      ctx.strokeText(f.name, x, y); ctx.fillStyle = '#fff'; ctx.fillText(f.name, x, y);
+      if (f.title) { ctx.font = `600 ${10 * u}px system-ui`; ctx.lineWidth = 3 * u; ctx.strokeText(f.title, x, y + FLAG.radius * k + 9 * u); ctx.fillStyle = col; ctx.fillText(f.title, x, y + FLAG.radius * k + 9 * u); }
+    });
+    g.map.hqs.forEach((hq, t) => {
+      const [x, y] = P(hq.x, hq.z), h = 10 * u;
+      ctx.fillStyle = TEAM_CSS[t]; ctx.strokeStyle = 'rgba(0,0,0,.6)'; ctx.lineWidth = 2 * u;
+      ctx.fillRect(x - h, y - h, 2 * h, 2 * h); ctx.strokeRect(x - h, y - h, 2 * h, 2 * h);
+      ctx.font = `800 ${9 * u}px system-ui`; ctx.fillStyle = '#000'; ctx.fillText('HQ', x, y + 0.5);
+    });
+    for (const t of g.map.towers || []) { const [x, y] = P(t.x, t.z); mastIcon(ctx, x, y, 13 * u, t.dir >= 0 ? '#888' : TEAM_CSS[t.team]); }
+    // vehicles and soldiers we know about
+    for (const v of g.vehiclesList || []) {
+      if (!v.alive || (v.team !== g.team && !(v.spotted > 0))) continue;
+      const [x, y] = P(v.x, v.z), sz = (v.type === 0 ? 6 : 5) * u;
+      ctx.save(); ctx.translate(x, y); ctx.rotate(-v.yaw);
+      ctx.fillStyle = v.team === g.team ? TEAM_CSS[g.team] : '#ff3b30'; ctx.strokeStyle = 'rgba(0,0,0,.7)'; ctx.lineWidth = 1.2 * u;
+      ctx.fillRect(-sz / 2, -sz * 0.7, sz, sz * 1.4); ctx.strokeRect(-sz / 2, -sz * 0.7, sz, sz * 1.4);
+      ctx.restore();
+    }
+    for (const p of g.others) {
+      if (!p.alive || p.veh >= 0 || (p.team !== g.team && !(p.spotted > 0))) continue;
+      const [x, y] = P(p.x, p.z);
+      ctx.fillStyle = p.team !== g.team ? '#ff3b30' : p.squad === g.squad ? SQUAD_COLOR : TEAM_CSS[g.team]; ctx.strokeStyle = 'rgba(0,0,0,.7)'; ctx.lineWidth = 1.2 * u;
+      ctx.beginPath(); ctx.arc(x, y, 3 * u, 0, 7); ctx.fill(); ctx.stroke();
+    }
+    for (const mark of g.marks.values()) {
+      const [x, y] = P(mark.x, mark.z);
+      ctx.fillStyle = markColor(mark.kind); ctx.font = `bold ${15 * u}px system-ui`;
+      ctx.fillText(['◇', '!', '+', '⚒'][mark.kind], x, y);
+    }
+    // us: an arrow along our heading
+    const [mx, my] = P(g.pos[0], g.pos[2]);
+    ctx.save(); ctx.translate(mx, my); ctx.rotate(-g.yaw);
+    ctx.fillStyle = '#f2c14e'; ctx.strokeStyle = 'rgba(0,0,0,.85)'; ctx.lineWidth = 2 * u;
+    ctx.beginPath(); ctx.moveTo(0, -13 * u); ctx.lineTo(8.5 * u, 8.5 * u); ctx.lineTo(0, 3.5 * u); ctx.lineTo(-8.5 * u, 8.5 * u); ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.restore();
+    const ref = el.querySelector('.ref'), txt = `YOU · ${gridRef(g.pos[0], g.pos[2])}`;
+    if (ref.textContent !== txt) ref.textContent = txt;
   }
 
   drawMinimap(g) {

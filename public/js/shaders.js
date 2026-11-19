@@ -1895,7 +1895,7 @@ void main(){
   }
   if (uMini > 0.0) {
     // shallow depth of field faked in screen space: blur grows away from a band a little below the centre
-    float k = smoothstep(0.07, 0.36, abs(uv.y - 0.55)) * uMini;
+    float k = smoothstep(0.1, 0.52, abs(uv.y - 0.55)) * uMini;   // sharp band ±0.1 of the screen, easing to full blur at the edges
     if (k > 0.002) {
       vec3 acc = c; float rr = k * 0.024;
       for (int i = 0; i < 16; i++) {
@@ -1923,9 +1923,12 @@ void main(){
   c = aces(c);
   float l0 = dot(c, vec3(0.2126, 0.7152, 0.0722));
   // gritty war grade: drained colour, teal-grey shadows, dusty warm highlights, filmic contrast
-  c = max(mix(vec3(l0), c, 0.74 - uNight * 0.38), 0.0);
+  // night: moonlit darkness is drained and blue, but anything a lamp lights up keeps its colour (warm house light,
+  // whiter street lights), so the grade eases off with brightness
+  float lampLit = smoothstep(0.12, 0.45, l0) * uNight;
+  c = max(mix(vec3(l0), c, 0.74 - uNight * 0.38 + lampLit * 0.3), 0.0);
   c *= mix(vec3(0.9, 0.98, 1.04), vec3(1.03, 1.0, 0.92), smoothstep(0.04, 0.55, l0));
-  c = mix(c, c * vec3(0.85, 0.95, 1.2), uNight * 0.6);       // blue-shifted night grade
+  c = mix(c, c * vec3(0.85, 0.95, 1.2), uNight * 0.6 * (1.0 - lampLit * 0.85));   // blue-shifted night grade
   c = c * c * (3.0 - 2.0 * c) * 0.5 + c * 0.5;
   c = c * 0.97 + vec3(0.006, 0.0055, 0.005);                  // slightly lifted blacks
   float lum = dot(c, vec3(0.299, 0.587, 0.114));

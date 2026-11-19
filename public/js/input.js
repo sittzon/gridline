@@ -12,7 +12,7 @@ export const CONTROLS = [
   ]],
   ['In a vehicle', [['Exit', ['E'], [4]], ['Switch seat', ['F'], [13]], ['Handbrake (jeep)', ['Space'], [0]], ['Climb · descend (helicopter)', ['Space', 'Ctrl'], [0, 1]]]],
   ['Squad', [['Mark objective or danger', ['B', 'MMB'], [14]], ['Request repair or revive', ['H'], [6, 14]]]],
-  ['Battle', [['Scoreboard', ['Tab'], [8]], ['Chat', ['Enter'], []], ['Free the mouse', ['Esc'], []], ['This menu', ['P'], [9]], ['Performance overlay', ['F3'], []]]],
+  ['Battle', [['Scoreboard', ['Tab'], [8]], ['Map', ['M'], []], ['Chat', ['Enter'], []], ['Free the mouse', ['Esc'], []], ['This menu', ['P'], [9]], ['Performance overlay', ['F3'], []]]],
 ];
 // Gamepad button names (W3C standard mapping), per layout: Xbox-style or PlayStation
 export const PAD = {
