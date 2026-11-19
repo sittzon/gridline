@@ -134,6 +134,11 @@ export class BotBrain {
 
   push(buttons, mx, mz) {
     this.yaw = wrapAngle(this.yaw);
+    // at an ammo crate and short of anything: reload to resupply (crates only refill on the reload button)
+    const s = this.p.s;
+    if (s.reserve[0] < WEAPONS[0].reserve || s.reserve[1] < WEAPONS[1].reserve) {
+      for (const a of this.g.map.ammo) if (Math.abs(a.y - s.y) < 2 && Math.hypot(a.x - s.x, a.z - s.z) < 2.2) { buttons |= BTN.RELOAD; break; }
+    }
     this.p.inputs.push({ seq: ++this.seq, buttons, yaw: this.yaw, pitch: clamp(this.pitch, -1.4, 1.4), mx, mz, weapon: this.weapon, renderTick: this.g.tick });
   }
 

@@ -86,10 +86,10 @@ test('knife: one stab per click, no ammo, lethal from behind; ammo crates resupp
   for (let i = 0; i < 240; i++) if (stepPlayer(s, inp(i % 45 > 5 && i % 45 < 20 ? BTN.FIRE : 0, 2), m, 1 / 60).fired === 2) stabs++;
   assert.ok(stabs >= 5, `clicking stabs repeatedly (${stabs})`);
   assert.equal(s.mag[0], mag, 'knife uses no ammo');
-  // resupply at a crate
+  // resupply at a crate: reload beside it
   s.reserve[0] = 0; s.reserve[1] = 0; s.grenades = 0;
   const c = m.ammo[0]; s.x = c.x + 1.3; s.z = c.z; s.y = c.y;
-  const ev = stepPlayer(s, inp(0, 2), m, 1 / 60);
+  const ev = stepPlayer(s, inp(BTN.RELOAD, 2), m, 1 / 60);
   assert.equal(s.reserve[0], WEAPONS[0].reserve); assert.equal(s.reserve[1], WEAPONS[1].reserve); assert.equal(s.grenades, GRENADE.count);
   assert.ok(ev.resupplied);
   // server: a stab in the back kills
@@ -444,6 +444,26 @@ test('a helicopter on its skids stays put while the pilot looks around, and turn
   assert.equal(v.yaw, y0, 'heading unchanged on the ground');
   for (let i = 0; i < 60; i++) stepVehicle(v, { buttons: BTN.JUMP, mx: 0, mz: 0, yaw: y0 + 1.5, pitch: 0 }, m, 1 / 60, { wet: 0 }, newVehEvent());
   assert.ok(v.yaw - y0 > 1, 'turns toward the view lifting off');
+});
+
+test('ammo crates resupply only when reloading beside them', async () => {
+  const { createPlayerState, stepPlayer } = await import('../shared/sim.js');
+  const { BTN, WEAPONS, GRENADE } = await import('../shared/constants.js');
+  const m = createMap(1337), a = m.ammo[0];
+  const s = createPlayerState(); s.alive = 1; s.x = a.x + 1.2; s.z = a.z; s.y = m.heightAt(s.x, s.z); s.onGround = 1;
+  s.mag[0] = 0; s.reserve[0] = 0; s.reserve[1] = 0; s.grenades = 0;
+  const step = (buttons) => stepPlayer(s, { buttons, weapon: 0, yaw: 0, pitch: 0, mx: 0, mz: 0 }, m, 1 / 60);
+  for (let i = 0; i < 60; i++) step(0);
+  assert.equal(s.reserve[0], 0, 'standing next to the crate does nothing');
+  assert.equal(s.grenades, 0);
+  const ev = step(BTN.RELOAD);
+  assert.ok(ev.resupplied, 'reload beside the crate resupplies');
+  assert.equal(s.reserve[1], WEAPONS[1].reserve); assert.equal(s.grenades, GRENADE.count);
+  assert.ok(s.reload > 0, 'and the empty rifle starts reloading at once');
+  // away from any crate, reload only reloads
+  s.x += 40; s.z += 40; s.y = m.heightAt(s.x, s.z); s.reserve[1] = 0;
+  for (let i = 0; i < 200; i++) step(BTN.RELOAD);
+  assert.equal(s.reserve[1], 0, 'no resupply away from crates');
 });
 
 test('parked vehicles stay put, even on a slope', async () => {

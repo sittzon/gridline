@@ -173,6 +173,14 @@ export function stepPlayer(s, inp, map, dt) {
       s.mag[wi] += take; s.reserve[wi] -= take; ev.reloaded = true;
     }
   }
+  // ammo crates: reloading beside one tops up reserves and grenades first (so an empty soldier can reload at once)
+  if ((b & BTN.RELOAD) && map.ammo) for (const a of map.ammo) {
+    if (Math.abs(a.y - s.y) < 2 && Math.hypot(a.x - s.x, a.z - s.z) < AMMO_CRATE.radius) {
+      if (s.reserve[0] < WEAPONS[0].reserve || s.reserve[1] < WEAPONS[1].reserve || s.grenades < GRENADE.count) ev.resupplied = true;
+      s.reserve[0] = WEAPONS[0].reserve; s.reserve[1] = WEAPONS[1].reserve; s.grenades = GRENADE.count;
+      break;
+    }
+  }
   if ((b & BTN.RELOAD) && s.reload <= 0 && s.switchT <= 0 && s.mag[wi] < Wc.mag && s.reserve[wi] > 0) s.reload = Wc.reload;
 
   const fire = (b & BTN.FIRE) !== 0;
@@ -196,15 +204,6 @@ export function stepPlayer(s, inp, map, dt) {
   }
   if (s.cooldown < 0 && !fire) s.cooldown = 0;
   s.trigHeld = fire ? 1 : 0;
-
-  // ammo crates: standing beside one tops up reserves and grenades
-  if (map.ammo) for (const a of map.ammo) {
-    if (Math.abs(a.y - s.y) < 2 && Math.hypot(a.x - s.x, a.z - s.z) < AMMO_CRATE.radius) {
-      if (s.reserve[0] < WEAPONS[0].reserve || s.reserve[1] < WEAPONS[1].reserve || s.grenades < GRENADE.count) ev.resupplied = true;
-      s.reserve[0] = WEAPONS[0].reserve; s.reserve[1] = WEAPONS[1].reserve; s.grenades = GRENADE.count;
-      break;
-    }
-  }
 
   if (s.nadeCd > 0) s.nadeCd -= dt;
   const gr = (b & BTN.GRENADE) !== 0;

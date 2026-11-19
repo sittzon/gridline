@@ -131,12 +131,15 @@ export class Hud {
     this.set('res', e.res, melee ? '' : `/ ${s.reserve[s.weapon]}`);
     this.set('wn', e.wname, W.name);
     this.set('nd', e.nades, '● '.repeat(s.grenades).trim() || '—');
-    const lowAmmo = !melee && s.mag[s.weapon] <= Math.ceil(W.mag * 0.2) && s.reload <= 0;
+    // low: a fifth of the magazine or less, rounded down (a single-shot launcher is only "low" once it's empty)
+    const mag = s.mag[s.weapon], lowAmmo = !melee && mag <= Math.floor(W.mag * 0.2) && s.reload <= 0;
     const ammoKey = `${s.weapon}|${s.mag[s.weapon]}|${s.reserve[s.weapon]}|${s.grenades}|${s.reload > 0}`;
     if (ammoKey !== this.vitals.ammo.v) { this.vitals.ammo.v = ammoKey; this.vitals.ammo.t = now; }
     const ammoIdle = !lowAmmo && now - this.vitals.ammo.t > 4;
     e.ammo.classList.toggle('idle', ammoIdle); e.ammo.classList.toggle('low', lowAmmo);
-    this.set('rl', e.reload, s.reload > 0 ? 'RELOADING' : lowAmmo ? (s.reserve[s.weapon] > 0 ? `${kbd('R')} RELOAD` : `NO AMMO · ${kbd('3')} KNIFE · FIND AN AMMO CRATE`) : '', 'innerHTML');
+    const lastText = W.mag === 1 ? 'LAST ROCKET' : 'LAST MAGAZINE';
+    this.set('rl', e.reload, s.reload > 0 ? 'RELOADING' : !lowAmmo ? '' : s.reserve[s.weapon] > 0 ? `${kbd('R')} RELOAD`
+      : mag > 0 ? `${lastText} · FIND AN AMMO CRATE` : `NO AMMO · ${kbd('3')} KNIFE · FIND AN AMMO CRATE`, 'innerHTML');
     // crosshair spread
     const spread = Math.max(6, g.spreadPx);
     if (Math.abs((this.cache.spread || 0) - spread) > 0.5) {

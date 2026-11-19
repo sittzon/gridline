@@ -11,7 +11,7 @@ import { Hud, TEAM_CSS, gridRef, setKeyLabel, kbd } from './hud.js';
 import { createMap, resetMap, deformCrater, WATER_LEVEL, KIND, MAP_SIZE, ROAD_HALF, BRIDGE_HALF } from '/shared/map.js';
 import { createPlayerState, copyPlayerState, stepPlayer, shotDirection, shotSeed, rayPlayer, eyeHeight } from '/shared/sim.js';
 import { readSelf, readEnv, quantizeInput, E, HIT } from '/shared/protocol.js';
-import { DT, TICK_RATE, WEAPONS, START_TICKETS, FLAG, PROJ, SNAPSHOT_EVERY, PLAYER, BOOM, KW_NAMES, BTN, AMMO_CRATE, CLASS, CLASS_NAMES, ABILITY } from '/shared/constants.js';
+import { DT, TICK_RATE, WEAPONS, START_TICKETS, FLAG, PROJ, SNAPSHOT_EVERY, PLAYER, BOOM, KW_NAMES, BTN, AMMO_CRATE, CLASS, CLASS_NAMES, ABILITY, GRENADE } from '/shared/constants.js';
 import {
   VT, VW, VDEF, copyVehicle, readVehFull, stepVehicle, stepSeat, newVehEvent, seatWorld, seatMuzzle, seatAim, shotSpread, TANK_MG_MIN_PITCH,
   groundTilt, rayVehicle, toWorld,
@@ -1304,7 +1304,7 @@ function traceLocal(o, d, range, ignoreVeh = -1) {
 
 function onLocalEvents(ev, inp) {
   const s = G.pred;
-  if (ev.resupplied) { hud.notice('AMMO RESUPPLIED', '#cfe3a0', 1.6, 1); audio.click(1500, 0.35); setTimeout(() => audio.click(2400, 0.3), 120); }
+  if (ev.resupplied) { hintUsed('resupply'); hud.notice('AMMO RESUPPLIED', '#cfe3a0', 1.6, 1); audio.click(1500, 0.35); setTimeout(() => audio.click(2400, 0.3), 120); }
   if (ev.fired === 2) {   // knife
     G.stabT = 1;
     const eye = [s.x, s.y + eyeHeight(s), s.z];
@@ -1367,9 +1367,15 @@ function vehicleCamera(rv, yaw, pitch) {
     const pv = toWorld(rv.x, rv.y, rv.z, rv.turret, 0, 2.0, 0.2, [0, 0, 0]);
     eye = [pv[0] - d[0] * 8.5, pv[1] + 1.7 - d[1] * 8.5, pv[2] - d[2] * 8.5];
   } else if (S.cam === 'gun') {
-    const m = seatMuzzle(rv, G.pred.seat, yaw, pitch, [0, 0, 0]);
-    const lift = rv.type === VT.TANK ? 0.85 : 0;   // tank MG: sit higher so the turret roof doesn't fill the view
-    eye = [m[0] - d[0] * 3.4, m[1] - d[1] * 3.4 + lift, m[2] - d[2] * 3.4];
+    if (rv.type === VT.JEEP) {
+      // jeep gunner: over the standing gunner's helmet, looking along the gun (which turns under the view)
+      const g = toWorld(rv.x, rv.y, rv.z, rv.yaw, JEEP_MG[0], JEEP_MG[1], -JEEP_MG[2], [0, 0, 0]);
+      eye = [g[0] - d[0] * 2.5, g[1] + 0.85 - d[1] * 2.5, g[2] - d[2] * 2.5];
+    } else {
+      const m = seatMuzzle(rv, G.pred.seat, yaw, pitch, [0, 0, 0]);
+      const lift = rv.type === VT.TANK ? 0.85 : 0;   // tank MG: sit higher so the turret roof doesn't fill the view
+      eye = [m[0] - d[0] * 3.4, m[1] - d[1] * 3.4 + lift, m[2] - d[2] * 3.4];
+    }
   } else if (S.cam === 'chin') {
     const m = seatMuzzle(rv, G.pred.seat, yaw, pitch, [0, 0, 0]);
     eye = [m[0] - d[0] * 0.9, m[1] - d[1] * 0.9 + 0.1, m[2] - d[2] * 0.9];
@@ -2301,9 +2307,9 @@ function promptText(s, inVeh) {
     for (let i = 0; i < D.seats.length; i++) if (!((rv.occ >> i) & 1)) { seat = i; break; }
     if (seat >= 0) return [act('E', `Enter ${D.name.toLowerCase()} · ${seat === 0 ? 'driver' : seat === 1 ? 'gunner' : 'passenger'}`, 'enter')];
   }
-  const W = WEAPONS[s.weapon];
-  const full = W.kind === 'melee' || (s.mag[s.weapon] >= W.mag && s.reserve[s.weapon] >= W.reserve);
-  for (const a of map.ammo) if (Math.abs(a.y - s.y) < 2 && Math.hypot(a.x - s.x, a.z - s.z) < AMMO_CRATE.radius + 0.5 && !full) return [{ info: 'Ammo crate · resupplying' }];
+  // beside an ammo crate and short of reserves or grenades: reload resupplies
+  const short = s.grenades < GRENADE.count || s.reserve[0] < WEAPONS[0].reserve || s.reserve[1] < WEAPONS[1].reserve;
+  for (const a of map.ammo) if (Math.abs(a.y - s.y) < 2 && Math.hypot(a.x - s.x, a.z - s.z) < AMMO_CRATE.radius && short) return [act('R', 'Resupply from the ammo crate', 'resupply')];
   return [];
 }
 
