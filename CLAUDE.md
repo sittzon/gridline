@@ -45,5 +45,8 @@ Gridline is a browser multiplayer shooter in the style of Battlefield, delivered
 - **Pointer lock:** don't release the mouse for in-game menus. The pause menu (P) keeps the lock and shows a game-drawn pointer (`input.startCursor`, `#vcursor` in `main.js`) that clicks, drags sliders, cycles selects and scrolls; Safari shows a "pointer is hidden" banner on every new lock request. Only Esc (browser-owned) hands the real pointer back.
 - **Dev hooks:** `BF.camOverride`, `BF.debugSoldiers`, `BF.debugVehicles` (console) pose a camera and models for inspection; `BF.previewDeath(killerId)` plays the death cam.
 
+## Sound
+All audio is synthesised in `public/js/audio.js` (no samples). Nobody can hear it from a terminal, so check changes by rendering offline: `new Audio().init(new OfflineAudioContext(2, sr * secs, sr))`, trigger the sound (use `ctx.suspend(t).then(...)` to step `engine()` / `setWeather()` over time), `startRendering()`, then look at peak, RMS and energy per band. Things that bit: the dev page's service worker serves a stale `audio.js` until you unregister it and reload; a source placed to the listener's side is silent in one channel; the always-on wind bed hides quiet sounds. Engines: the firing rate is 30-125 Hz, so the fundamental path is kept low (`mainG`) and the growl / rasp / turbo layers carry the sound; keep any new low-pass or band-pass layer from letting the fundamental back in. Background sounds use `_chain(..., amb = true)` so they never use up the voice limit.
+
 ## Ideas on the roadmap
 Soldier classes (medic revive, support, engineer repair), prone, 3D spotting, delta-compressed snapshots and interest management, terrain LOD for bigger maps, map rotation, persistent stats, and a WebTransport/UDP path.

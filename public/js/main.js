@@ -1636,7 +1636,7 @@ function frame(now) {
     const up = map.raycast(eye[0], eye[1] + 0.1, eye[2], 0, 1, 0, 12, true);
     G.indoor = up.kind === 'box' && !inVeh;
   }
-  audio.setWeather(G.env.windSpeed, G.env.rain, G.indoor || (inVeh && inVeh.type !== VT.JEEP));
+  audio.setWeather(G.env.windSpeed, G.env.rain, G.indoor || (inVeh && inVeh.type !== VT.JEEP), G.env.time);
   weatherEffects(eye, dt);
   battleAmbience(eye, dt);
 
@@ -2093,7 +2093,7 @@ function writeVehicles(dt, night, lights) {
       } }
     if (rv.burning && dist < 180) fx.fire(rv.x, rv.y + (rv.type === VT.HELI ? 2.6 : 1.5), rv.z, 0.45, dt, dist < 60);   // badly damaged, still running
     // engine audio
-    if (dist < 160 && (rv.occ || rv.rotorSpeed > 2)) audio.engine(rv.id, rv.type, [rv.x, rv.y + 1, rv.z], rv.type === VT.HELI ? (rv.rotorSpeed > 10 ? 1 : 0) : rv.throttle, rv.speed, G.frame, rv.rotorSpeed);
+    if (dist < 160 && (rv.occ || rv.rotorSpeed > 2)) audio.engine(rv.id, rv.type, [rv.x, rv.y + 1, rv.z], rv.type === VT.HELI ? (rv.rotorSpeed > 10 ? 1 : 0) : rv.throttle, rv.speed, G.frame, rv.rotorSpeed, rv.turret);
     // sideways slide (from the rendered motion) drives the tyre-skid voice
     if (rv.type === VT.JEEP && dt > 0) {
       const lat = rv.skidPrev ? Math.abs(((rv.x - rv.skidPrev[0]) * Math.cos(rv.yaw) - (rv.z - rv.skidPrev[1]) * Math.sin(rv.yaw)) / dt) : 0;

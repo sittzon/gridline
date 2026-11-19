@@ -5,11 +5,13 @@ export class Audio {
     this.ctx = null; this.enabled = true; this.volume = 0.8; this.voices = 0;
     this.listener = { x: 0, y: 0, z: 0 };
   }
-  init() {
+  // offlineCtx: render into an OfflineAudioContext instead (used to check the synthesis without speakers)
+  init(offlineCtx = null) {
     if (this.ctx) { if (this.ctx.state === 'suspended') this.ctx.resume(); return; }
     const AC = window.AudioContext || window.webkitAudioContext;
-    if (!AC) { this.enabled = false; return; }
-    const ctx = this.ctx = new AC({ latencyHint: 'interactive' });
+    if (!AC && !offlineCtx) { this.enabled = false; return; }
+    const ctx = this.ctx = offlineCtx || new AC({ latencyHint: 'interactive' });
+    this.offline = !!offlineCtx;
     this.master = ctx.createGain(); this.master.gain.value = this.volume;
     const comp = ctx.createDynamicsCompressor();
     comp.threshold.value = -16; comp.knee.value = 12; comp.ratio.value = 5; comp.attack.value = 0.003; comp.release.value = 0.25;
@@ -25,15 +27,34 @@ export class Audio {
     this.brown = ctx.createBuffer(1, len, ctx.sampleRate);
     const b = this.brown.getChannelData(0); let last = 0;
     for (let i = 0; i < len; i++) { last = (last + 0.02 * (Math.random() * 2 - 1)) / 1.02; b[i] = last * 3.5; }
-    // reverb impulse
-    const ir = ctx.createBuffer(2, ctx.sampleRate * 2.2, ctx.sampleRate);
+    // open-country reverb: a few distinct early returns (tree lines, buildings, the far slope), then a tail that
+    // darkens as it dies, different in each ear
+    const ir = ctx.createBuffer(2, Math.round(ctx.sampleRate * 2.8), ctx.sampleRate);
     for (let c = 0; c < 2; c++) {
-      const ch = ir.getChannelData(c);
-      for (let i = 0; i < ch.length; i++) ch[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / ch.length, 3.2);
+      const ch = ir.getChannelData(c), n = ch.length;
+      let lp = 0;
+      for (let i = 0; i < n; i++) {
+        const u = i / n, k = 0.6 * (1 - u) + 0.03;            // one-pole low-pass closing over time
+        lp += ((Math.random() * 2 - 1) - lp) * k;
+        ch[i] = lp * Math.pow(1 - u, 3.0) * (0.5 + 1.5 * u * (1 - u) * 4 * 0.25 + 0.5);
+      }
+      for (let e = 0; e < 6; e++) {
+        const at = Math.round(ctx.sampleRate * (0.05 + Math.random() * 0.42)), amp = 0.9 - e * 0.1, w = Math.round(ctx.sampleRate * 0.004);
+        let l2 = 0;
+        for (let k = 0; k < w * 6 && at + k < n; k++) { l2 += ((Math.random() * 2 - 1) - l2) * 0.35; ch[at + k] += l2 * amp * Math.exp(-k / w); }
+      }
     }
     this.reverb = ctx.createConvolver(); this.reverb.buffer = ir;
-    this.revGain = ctx.createGain(); this.revGain.gain.value = 0.35;
+    this.revGain = ctx.createGain(); this.revGain.gain.value = 0.33;
     this.reverb.connect(this.revGain).connect(this.master);
+    // slap-back: the report coming back off the terrain a third of a second later, duller each time round
+    this.echoIn = ctx.createGain(); this.echoIn.gain.value = 1;
+    const eDelay = ctx.createDelay(1.0); eDelay.delayTime.value = 0.34;
+    const eLp = ctx.createBiquadFilter(); eLp.type = 'lowpass'; eLp.frequency.value = 1300; eLp.Q.value = 0.5;
+    const eFb = ctx.createGain(); eFb.gain.value = 0.3;
+    const eOut = ctx.createGain(); eOut.gain.value = 0.5;
+    this.echoIn.connect(eDelay).connect(eLp).connect(eOut).connect(this.master);
+    eLp.connect(eFb).connect(eDelay);
     this.startAmbience();
   }
   setUnderwater(on) {
@@ -65,12 +86,15 @@ export class Audio {
   }
 
   // Build an output chain for a world-space sound; returns {input, when} or null
-  _chain(pos, gain, maxDist = 400) {
-    if (!this.ctx || !this.enabled || this.ctx.state !== 'running') return null;
-    if (this.voices > 40) return null;
+  _live() { return !!this.ctx && this.enabled && (this.offline || this.ctx.state === 'running'); }
+  // echo: how much of the sound goes to the slap-back bus (loud reports outdoors)
+  // amb: a background sound (creature, rain drop): never counted against, or blocked by, the voice limit
+  _chain(pos, gain, maxDist = 400, echo = 0, amb = false) {
+    if (!this._live()) return null;
+    if (!amb && this.voices > 40) return null;
     const ctx = this.ctx;
     const out = ctx.createGain(); out.gain.value = gain;
-    let when = ctx.currentTime;
+    let when = ctx.currentTime, dist = 0;
     if (pos) {
       const dx = pos[0] - this.listener.x, dy = pos[1] - this.listener.y, dz = pos[2] - this.listener.z;
       const d = Math.hypot(dx, dy, dz);
@@ -82,14 +106,16 @@ export class Audio {
       out.connect(lp).connect(pan).connect(this.master);
       const send = ctx.createGain(); send.gain.value = Math.min(0.9, 0.15 + d / 120);
       lp.connect(send).connect(this.reverb);
+      if (echo) { const es = ctx.createGain(); es.gain.value = echo * Math.min(1, 0.4 + d / 150) * 4 / Math.max(4, d * 1.1); lp.connect(es).connect(this.echoIn); }
       when += d > 25 ? d / 343 : 0;
+      dist = d;
     } else {
       out.connect(this.master);
       const send = ctx.createGain(); send.gain.value = 0.12; out.connect(send).connect(this.reverb);
+      if (echo) { const es = ctx.createGain(); es.gain.value = echo * 0.5; out.connect(es).connect(this.echoIn); }
     }
-    this.voices++;
-    setTimeout(() => this.voices--, 2500);
-    return { out, when };
+    if (!amb) { this.voices++; setTimeout(() => this.voices--, 2500); }
+    return { out, when, d: dist };
   }
 
   _noise(dst, when, dur, { type = 'bandpass', freq = 1500, q = 0.8, gain = 1, attack = 0.001, decay = dur, sweepTo = 0, buffer = null, rate = 1 }) {
@@ -113,20 +139,43 @@ export class Audio {
     o.connect(g).connect(dst); o.start(when); o.stop(when + dur + 0.05);
   }
 
+  // struck metal: a handful of inharmonic partials ringing down together
+  _metal(dst, when, freqs, dur, gain) {
+    for (let i = 0; i < freqs.length; i++) this._tone(dst, when, dur * (1 - i * 0.12), freqs[i], freqs[i] * 0.995, gain / (1 + i * 0.6), i % 2 ? 'triangle' : 'sine');
+  }
+  _loud(k = 1) { if (this.ctx) this.lastLoud = Math.max(this.lastLoud || 0, this.ctx.currentTime + 4 * k); }   // birds go quiet after gunfire
+
+  // rifle (0) and launcher (1). The rifle is built from a supersonic crack, a mid bark, a knock, a chest thump and a
+  // short gas tail; close by you also get the action cycling and brass landing. With distance the crack thins out and
+  // the report comes back off the terrain.
   shot(pos, weapon, local) {
-    const c = this._chain(local ? null : pos, local ? 0.55 : 1.1);
+    const c = this._chain(local ? null : pos, local ? 0.42 : 0.85, 500, local ? 0.22 : 0.45);
     if (!c) return;
-    const r = 0.92 + Math.random() * 0.16;
+    this._loud();
+    const o = c.out, t = c.when, r = 0.94 + Math.random() * 0.12, near = Math.max(0, 1 - c.d / 130);
     if (weapon === 1) {
-      this._noise(c.out, c.when, 0.9, { type: 'lowpass', freq: 2500, sweepTo: 300, gain: 1.0, decay: 0.9 });
-      this._noise(c.out, c.when, 0.15, { type: 'highpass', freq: 3000, gain: 0.5 });
-      this._tone(c.out, c.when, 0.35, 90, 35, 0.9);
+      this._noise(o, t, 0.06, { freq: 1200, q: 0.8, gain: 1.0, decay: 0.06 });                                         // ignition pop
+      this._noise(o, t, 1.1, { type: 'lowpass', freq: 3000, sweepTo: 250, gain: 1.0, attack: 0.004, decay: 1.1 });     // back-blast
+      this._noise(o, t + 0.03, 0.8, { freq: 900, q: 1.2, sweepTo: 2400, gain: 0.45, attack: 0.08, decay: 0.8 });       // the rocket leaving
+      this._noise(o, t, 0.18, { type: 'highpass', freq: 3500, gain: 0.4, decay: 0.18 });
+      this._tone(o, t, 0.4, 100, 30, 0.9);
+      this._noise(o, t + 0.05, 1.3, { type: 'lowpass', freq: 300, gain: 0.5, attack: 0.05, decay: 1.3, buffer: this.brown });
       return;
     }
-    this._noise(c.out, c.when, 0.16, { freq: 1300 * r, q: 0.6, gain: 1.0, decay: 0.16 });
-    this._noise(c.out, c.when, 0.045, { type: 'highpass', freq: 4000, gain: local ? 0.7 : 0.4, decay: 0.045 });
-    this._tone(c.out, c.when, 0.09, 150 * r, 45, local ? 0.9 : 0.6);
-    if (local) this._noise(c.out, c.when + 0.02, 0.35, { type: 'lowpass', freq: 600, gain: 0.25, decay: 0.35, buffer: this.brown });
+    if (near > 0) this._noise(o, t, 0.02, { type: 'highpass', freq: 3200 * r, gain: (local ? 1.5 : 1.3) * (0.3 + 0.7 * near), attack: 0.0004, decay: 0.02 });
+    this._noise(o, t, 0.11, { freq: 1150 * r, q: 0.7, gain: 2.4, decay: 0.11 });
+    this._noise(o, t, 0.05, { freq: 420 * r, q: 1.2, gain: 1.2, decay: 0.05 });
+    this._tone(o, t, 0.1, 170 * r, 48, local ? 0.55 : 0.4);
+    this._noise(o, t + 0.015, 0.3, { type: 'bandpass', freq: 800, q: 0.5, sweepTo: 350, gain: local ? 0.3 : 0.4, decay: 0.3 });
+    if (local) {
+      this._noise(o, t + 0.045, 0.018, { freq: 2400, q: 3, gain: 0.22, decay: 0.018 });        // bolt back...
+      this._noise(o, t + 0.07, 0.02, { freq: 1300, q: 2.5, gain: 0.18, decay: 0.02 });         // ...and home
+      if (Math.random() < 0.35) {                                                              // a case bouncing
+        const t0 = t + 0.38 + Math.random() * 0.25, f = 6200 + Math.random() * 1800;
+        this._tone(o, t0, 0.035, f, f * 0.98, 0.035, 'triangle');
+        this._tone(o, t0 + 0.07 + Math.random() * 0.05, 0.03, f * 0.86, f * 0.84, 0.02, 'triangle');
+      }
+    }
   }
 
   // knife swing (whoosh), plus a thud / scrape if it connected
@@ -139,8 +188,9 @@ export class Audio {
   }
 
   explosion(pos, big = true) {
-    const c = this._chain(pos, big ? 3.0 : 2.4, 900);
+    const c = this._chain(pos, big ? 3.0 : 2.4, 900, 0.6);
     if (!c) return;
+    this._loud(2);
     this._noise(c.out, c.when, 2.2, { type: 'lowpass', freq: 3500, sweepTo: 120, gain: 1.0, attack: 0.004, decay: 2.2 });
     this._noise(c.out, c.when, 1.6, { type: 'lowpass', freq: 400, gain: 1.0, attack: 0.01, decay: 1.6, buffer: this.brown });
     this._tone(c.out, c.when, 0.9, 70, 25, 1.0);
@@ -160,10 +210,12 @@ export class Audio {
     this._noise(c.out, c.when, 1.0, { type: 'lowpass', freq: 1800, sweepTo: 300, gain: 0.8, decay: 1.0, buffer: this.brown, rate: 1.5 });
     this._noise(c.out, c.when + 0.08, 0.6, { freq: 3000, q: 0.4, gain: 0.15, decay: 0.6 });
   }
+  // a round passing close: the snap of its shock wave, then the thin zip falling away
   whiz(pos) {
-    const c = this._chain(pos, 0.25, 20);
+    const c = this._chain(pos, 0.4, 20);
     if (!c) return;
-    this._noise(c.out, c.when, 0.12, { freq: 3500, q: 6, gain: 0.6, attack: 0.03, decay: 0.12, sweepTo: 1400 });
+    this._noise(c.out, c.when, 0.014, { type: 'highpass', freq: 3000, gain: 1.4, attack: 0.0003, decay: 0.014 });
+    this._noise(c.out, c.when + 0.004, 0.16, { freq: 4000, q: 3, gain: 1.6, attack: 0.02, decay: 0.16, sweepTo: 1500 });
   }
   hit(head, kill) {
     const c = this._chain(null, 0.35);
@@ -196,7 +248,19 @@ export class Audio {
     if (!c) return;
     this._noise(c.out, c.when, 0.03, { freq: f, q: 3, gain: 1, decay: 0.03 });
   }
-  reload() { this.click(1800, 0.3); setTimeout(() => this.click(2600, 0.3), 600); setTimeout(() => this.click(1400, 0.35), 1500); }
+  // magazine change: release and the empty sliding out, the fresh one seated, the bolt sent home
+  reload() {
+    const c = this._chain(null, 0.34);
+    if (!c) return;
+    const o = c.out, t = c.when;
+    this._noise(o, t, 0.03, { freq: 2200, q: 3, gain: 0.9, decay: 0.03 });
+    this._noise(o, t + 0.07, 0.2, { freq: 1500, q: 1.5, sweepTo: 600, gain: 0.22, attack: 0.03, decay: 0.2 });
+    this._noise(o, t + 0.6, 0.09, { type: 'lowpass', freq: 520, gain: 0.7, decay: 0.09, buffer: this.brown });
+    this._noise(o, t + 0.62, 0.03, { freq: 1700, q: 3, gain: 0.8, decay: 0.03 });
+    this._noise(o, t + 1.5, 0.025, { type: 'highpass', freq: 2500, gain: 0.7, attack: 0.0005, decay: 0.025 });
+    this._noise(o, t + 1.5, 0.07, { freq: 900, q: 1.2, gain: 0.7, decay: 0.07 });
+    this._metal(o, t + 1.505, [1900, 3100], 0.13, 0.1);
+  }
   step(pos, local, soft) {
     const c = this._chain(local ? null : pos, local ? 0.12 : 0.25, 35);
     if (!c) return;
@@ -230,17 +294,101 @@ export class Audio {
     const rh = ctx.createBiquadFilter(); rh.type = 'highpass'; rh.frequency.value = 400;
     const rg = ctx.createGain(); rg.gain.value = 0;
     rs.connect(rh).connect(rf).connect(rg).connect(this.master); rs.start();
-    this.rainNode = { rf, rg };
+    // rain's weight: a low wash under the hiss
+    const rl = ctx.createBufferSource(); rl.buffer = this.brown; rl.loop = true;
+    const rlf = ctx.createBiquadFilter(); rlf.type = 'lowpass'; rlf.frequency.value = 420;
+    const rlg = ctx.createGain(); rlg.gain.value = 0;
+    rl.connect(rlf).connect(rlg).connect(this.master); rl.start(0, 0.7);
+    this.rainNode = { rf, rg, rlg };
+    // leaves: a bright rustle that comes and goes in gusts
+    const ls = ctx.createBufferSource(); ls.buffer = this.noise; ls.loop = true;
+    const lh = ctx.createBiquadFilter(); lh.type = 'highpass'; lh.frequency.value = 2600;
+    const ll = ctx.createBiquadFilter(); ll.type = 'lowpass'; ll.frequency.value = 7500;
+    const lgn = ctx.createGain(); lgn.gain.value = 0;
+    ls.connect(lh).connect(ll).connect(lgn).connect(this.master); ls.start(0, 1.1);
+    this.leaves = { g: lgn, f: ll };
+    this.amb = { gust: 0, bird: 2 + Math.random() * 4, cricket: 0, owl: 20 + Math.random() * 30, crow: 15 + Math.random() * 30, drop: 0, spots: [] };
     this.engines = new Map();
   }
 
-  setWeather(windSpeed, rain, indoor) {
+  // a spot somewhere around the listener for a creature to call from
+  _around(rMin, rMax, yMin = 3, yMax = 9) {
+    const a = Math.random() * Math.PI * 2, r = rMin + Math.random() * (rMax - rMin);
+    return [this.listener.x + Math.cos(a) * r, this.listener.y + yMin + Math.random() * (yMax - yMin), this.listener.z + Math.sin(a) * r];
+  }
+  birdsong(pos) {
+    const c = this._chain(pos, 1.5, 120, 0, true);
+    if (!c) return;
+    const o = c.out, t = c.when, kind = Math.floor(Math.random() * 4), f = 2600 + Math.random() * 2000;
+    if (kind === 0) {            // a quick trill
+      const n = 3 + Math.floor(Math.random() * 5);
+      for (let i = 0; i < n; i++) this._tone(o, t + i * 0.085, 0.055, f, f * 1.22, 0.3);
+    } else if (kind === 1) {     // two-note whistle, up then down
+      this._tone(o, t, 0.18, f * 0.8, f * 0.95, 0.3); this._tone(o, t + 0.26, 0.26, f * 0.72, f * 0.64, 0.28);
+    } else if (kind === 2) {     // warble
+      for (let i = 0; i < 6; i++) this._tone(o, t + i * 0.075, 0.06, i % 2 ? f * 1.18 : f, i % 2 ? f * 1.12 : f * 1.05, 0.26);
+    } else {                     // a falling phrase repeated
+      for (let k = 0; k < 2; k++) for (let i = 0; i < 3; i++) this._tone(o, t + k * 0.5 + i * 0.11, 0.09, f * (1.2 - i * 0.14), f * (1.12 - i * 0.14), 0.26);
+    }
+  }
+  crow(pos) {
+    const c = this._chain(pos, 1.4, 220, 0, true);
+    if (!c) return;
+    const n = 2 + Math.floor(Math.random() * 2);
+    for (let i = 0; i < n; i++) {
+      const t = c.when + i * 0.34;
+      this._tone(c.out, t, 0.2, 640, 470, 0.22, 'sawtooth');
+      this._noise(c.out, t, 0.2, { freq: 1500, q: 1.5, gain: 0.3, attack: 0.02, decay: 0.2 });
+    }
+  }
+  cricket(pos) {
+    const c = this._chain(pos, 0.3, 60, 0, true);
+    if (!c) return;
+    const f = 4300 + Math.random() * 700;
+    for (let i = 0; i < 3; i++) this._tone(c.out, c.when + i * 0.038, 0.016, f, f, 0.5);
+  }
+  owl(pos) {
+    const c = this._chain(pos, 1.2, 260, 0, true);
+    if (!c) return;
+    this._tone(c.out, c.when, 0.32, 345, 320, 0.4); this._tone(c.out, c.when + 0.55, 0.2, 340, 325, 0.3); this._tone(c.out, c.when + 0.85, 0.5, 335, 300, 0.4);
+  }
+  // living backdrop, driven once a frame from setWeather: gusts in the leaves, birds by day (a chorus at dawn, quiet
+  // in rain, wind or after gunfire), a crow now and then, crickets and an owl at night, drops on the helmet in rain
+  _ambientTick(dt, wind, rain, indoor, hour) {
+    const A = this.amb, t = this.ctx.currentTime;
+    if (!A || dt <= 0) return;
+    if ((A.gust -= dt) <= 0) {
+      A.gust = 0.6 + Math.random() * 1.6;
+      const w = Math.min(1, wind / 14);
+      this.leaves.g.gain.setTargetAtTime((indoor ? 0.2 : 1) * w * (0.012 + 0.05 * Math.random() * Math.random()), t, 0.7);
+      this.leaves.f.frequency.setTargetAtTime(5000 + Math.random() * 3500, t, 0.8);
+    }
+    const day = Math.max(0, Math.min(1, (hour - 4.8) / 1.2)) * Math.max(0, Math.min(1, (21 - hour) / 1.5));
+    const night = 1 - Math.max(0, Math.min(1, (hour - 4.3) / 1.2)) * Math.max(0, Math.min(1, (21.5 - hour) / 1.2));
+    const calm = (1 - Math.min(1, rain * 1.6)) * (1 - Math.min(1, wind / 22)) * (t > (this.lastLoud || 0) ? 1 : 0) * (indoor ? 0.35 : 1);
+    if ((A.bird -= dt * day * calm * (hour < 8.5 ? 2.6 : hour > 18 ? 1.5 : 1)) <= 0) { A.bird = 1.5 + Math.random() * 5; this.birdsong(this._around(14, 60)); }
+    if ((A.crow -= dt * day * calm) <= 0) { A.crow = 25 + Math.random() * 50; this.crow(this._around(60, 170, 10, 30)); }
+    if (night * calm > 0.3) {
+      if (A.spots.length < 3 || Math.random() < dt * 0.03) { if (A.spots.length >= 3) A.spots.shift(); A.spots.push(this._around(8, 35, -1.5, 0)); }
+      if ((A.cricket -= dt) <= 0) { A.cricket = 0.28 + Math.random() * 0.3; this.cricket(A.spots[Math.floor(Math.random() * A.spots.length)]); }
+      if ((A.owl -= dt) <= 0) { A.owl = 30 + Math.random() * 60; this.owl(this._around(50, 160, 6, 14)); }
+    }
+    if (rain > 0.15 && !indoor && (A.drop -= dt) <= 0) {      // drops on the helmet and kit
+      A.drop = (0.05 + Math.random() * 0.25) / rain;
+      const c = this._chain(null, 0.05 + Math.random() * 0.05, 400, 0, true);
+      if (c) this._noise(c.out, c.when, 0.02, { freq: 1800 + Math.random() * 2600, q: 2, gain: 1, decay: 0.02 });
+    }
+  }
+
+  setWeather(windSpeed, rain, indoor, hour = 12) {
     if (!this.wind) return;
     const t = this.ctx.currentTime;
+    if (this._live()) { this._ambientTick(Math.min(0.2, t - (this._ambT ?? t)), windSpeed, rain, indoor, hour); this._ambT = t; }
     this.wind.g.gain.setTargetAtTime(0.025 + Math.min(25, windSpeed) * 0.009, t, 0.5);
     this.wind.f.frequency.setTargetAtTime(220 + windSpeed * 35, t, 0.5);
     this.rainNode.rg.gain.setTargetAtTime(rain * 0.32, t, 0.5);
     this.rainNode.rf.frequency.setTargetAtTime(indoor ? 700 : 3500, t, 0.3);
+    this.rainNode.rlg.gain.setTargetAtTime(rain * (indoor ? 0.3 : 0.16), t, 0.5);   // under a roof the rain drums
   }
 
   thunder(distance) {
@@ -253,19 +401,47 @@ export class Audio {
     this._noise(c.out, when + 0.6, 2.5, { type: 'lowpass', freq: 180, gain: 0.7, attack: 0.4, decay: 2.5, buffer: this.brown });
   }
 
+  // tank main gun. Near: the crack of the shot, the blast, a long sub-bass push and ground rumble. Inside the tank
+  // (local): less crack, then the gun's own machinery - breech and case, bore fume hiss, the loader ramming the next
+  // round. Far away the crack is gone and it arrives late as a thump with a rolling tail.
   cannon(pos, local) {
-    const c = this._chain(local ? null : pos, local ? 1.3 : 2.6, 900);
+    const c = this._chain(local ? null : pos, local ? 1.25 : 3.0, 1200, local ? 0.45 : 0.7);
     if (!c) return;
-    this._noise(c.out, c.when, 0.5, { type: 'lowpass', freq: 5000, sweepTo: 400, gain: 1.0, attack: 0.002, decay: 0.5 });
-    this._noise(c.out, c.when, 1.8, { type: 'lowpass', freq: 300, gain: 1.0, decay: 1.8, buffer: this.brown });
-    this._tone(c.out, c.when, 0.5, 90, 28, 1.0);
+    this._loud(2);
+    const o = c.out, t = c.when, near = Math.max(0, 1 - c.d / 180);
+    if (near > 0) this._noise(o, t, 0.035, { type: 'highpass', freq: 1700, gain: (local ? 1.0 : 2.0) * near, attack: 0.0005, decay: 0.035 });
+    this._noise(o, t, 0.75, { type: 'lowpass', freq: 6000, sweepTo: 240, gain: 1.5, attack: 0.002, decay: 0.75 });
+    this._noise(o, t, 0.3, { type: 'bandpass', freq: 480, q: 0.6, gain: 1.6, attack: 0.002, decay: 0.3 });
+    this._tone(o, t, 1.1, 78, 20, 1.0);
+    this._tone(o, t + 0.008, 0.5, 135, 38, 0.65, 'triangle');
+    this._noise(o, t + 0.03, 2.8, { type: 'lowpass', freq: 230, gain: 0.9, attack: 0.05, decay: 2.8, buffer: this.brown });
+    this._noise(o, t + 0.4, 2.3, { type: 'lowpass', freq: 520, sweepTo: 110, gain: 0.3, attack: 0.25, decay: 2.3, buffer: this.brown });
+    if (local) {
+      this._metal(o, t + 0.14, [310, 517, 843, 1290], 0.32, 0.3);                                             // breech opens, the case drops
+      this._noise(o, t + 0.14, 0.09, { type: 'lowpass', freq: 900, gain: 0.5, decay: 0.09, buffer: this.brown });
+      this._noise(o, t + 0.22, 0.9, { type: 'bandpass', freq: 2600, q: 0.6, gain: 0.07, attack: 0.1, decay: 0.9 });   // fume extractor
+      this._noise(o, t + 0.95, 1.25, { type: 'bandpass', freq: 720, q: 3, gain: 0.11, attack: 0.15, decay: 1.25 });   // loader: servo...
+      this._tone(o, t + 0.95, 1.2, 150, 235, 0.05, 'sawtooth');
+      this._metal(o, t + 2.2, [240, 410, 690], 0.26, 0.26);                                                    // ...ram home, breech shut
+      this._noise(o, t + 2.2, 0.1, { type: 'lowpass', freq: 600, gain: 0.6, decay: 0.1, buffer: this.brown });
+    }
   }
+  // heavy machine gun: slower and deeper than the rifle - crack, a boxy mid bark, a chest thump, the action
+  // hammering and links falling when it is yours
   mg(pos, local) {
-    const c = this._chain(local ? null : pos, local ? 0.5 : 1.0);
+    const c = this._chain(local ? null : pos, local ? 0.45 : 0.9, 600, local ? 0.3 : 0.5);
     if (!c) return;
-    const r = 0.9 + Math.random() * 0.15;
-    this._noise(c.out, c.when, 0.14, { freq: 900 * r, q: 0.7, gain: 1.0, decay: 0.14 });
-    this._tone(c.out, c.when, 0.08, 110 * r, 40, 0.8);
+    this._loud();
+    const o = c.out, t = c.when, r = 0.92 + Math.random() * 0.14, near = Math.max(0, 1 - c.d / 140);
+    if (near > 0) this._noise(o, t, 0.022, { type: 'highpass', freq: 2400, gain: (local ? 1.2 : 1.6) * near, attack: 0.0004, decay: 0.022 });
+    this._noise(o, t, 0.13, { freq: 720 * r, q: 0.8, gain: 2.2, decay: 0.13 });
+    this._noise(o, t, 0.06, { freq: 300 * r, q: 1.1, gain: 1.3, decay: 0.06 });
+    this._tone(o, t, 0.11, 125 * r, 38, 0.6);
+    this._noise(o, t + 0.02, 0.4, { type: 'lowpass', freq: 520, gain: 0.28, decay: 0.4, buffer: this.brown });
+    if (local) {
+      this._noise(o, t + 0.035, 0.025, { freq: 1800, q: 2, gain: 0.25, decay: 0.025 });
+      if (Math.random() < 0.4) { const f = 5200 + Math.random() * 1600; this._tone(o, t + 0.28 + Math.random() * 0.2, 0.045, f, f * 0.97, 0.05, 'triangle'); }
+    }
   }
   vehicleExplosion(pos) {
     this.explosion(pos, true);
@@ -280,9 +456,9 @@ export class Audio {
   // (tank), blade slap + turbine whine (helicopter).
   static ENGINE = [
     // tank: big diesel, slow revving, 4 gears
-    { idle: 620, red: 2500, gears: [2.6, 5.2, 8.6, 13], pulsesPerRev: 3, muffler: [240, 800], body: 75, shelf: 140, gain: 0.95, drive: 1.8, sub: 0.7 },
+    { idle: 620, red: 2500, gears: [2.6, 5.2, 8.6, 13], pulsesPerRev: 3, muffler: [340, 1500], body: 95, shelf: 150, gain: 0.42, drive: 1.8, sub: 0.3, cut: 44, growl: [250, 1.6], rasp: [950, 1.0], turbo: [900, 2100, 0.022] },
     // jeep: 4-cylinder turbo diesel, 5 gears
-    { idle: 760, red: 3400, gears: [4.5, 8.5, 13.5, 19.5, 27], pulsesPerRev: 2, muffler: [300, 1250], body: 125, shelf: 180, gain: 0.85, drive: 1.4, sub: 0.8 },
+    { idle: 760, red: 3400, gears: [4.5, 8.5, 13.5, 19.5, 27], pulsesPerRev: 2, muffler: [440, 2300], body: 140, shelf: 190, gain: 0.4, drive: 1.4, sub: 0.3, cut: 58, growl: [340, 1.4], rasp: [1500, 0.9], turbo: [1500, 5200, 0.03] },
   ];
   _pulseBuffer(kind) {
     this._pulses ||= {};
@@ -341,6 +517,28 @@ export class Audio {
     }
     return (this._clank = { buf, F0 });
   }
+  _squealBuffer() {
+    if (this._squeal) return this._squeal;
+    // dry track pins: short rising and falling chirps at uneven intervals (4 s loop)
+    const ctx = this.ctx, sr = ctx.sampleRate, len = sr * 4, buf = ctx.createBuffer(1, len, sr), d = buf.getChannelData(0);
+    for (let i = 0; i < 26; i++) {
+      const start = Math.floor(Math.random() * (len - sr * 0.12)), dur = sr * (0.03 + Math.random() * 0.07), f0 = 1500 + Math.random() * 1700, f1 = f0 * (0.8 + Math.random() * 0.5), amp = 0.3 + Math.random() * 0.7;
+      let ph = 0;
+      for (let k = 0; k < dur; k++) { const u = k / dur; ph += 2 * Math.PI * (f0 + (f1 - f0) * u) / sr; d[start + k] += amp * Math.sin(ph) * Math.sin(Math.PI * u) ** 2; }
+    }
+    return (this._squeal = buf);
+  }
+  _gravelBuffer() {
+    if (this._gravel) return this._gravel;
+    // stones thrown up under a wheeled vehicle: sparse sharp ticks and a few heavier knocks (3 s loop)
+    const ctx = this.ctx, sr = ctx.sampleRate, len = sr * 3, buf = ctx.createBuffer(1, len, sr), d = buf.getChannelData(0);
+    for (let i = 0; i < 110; i++) {
+      const start = Math.floor(Math.random() * (len - sr * 0.03)), heavy = Math.random() < 0.15, tau = sr * (heavy ? 0.004 : 0.0012), amp = (heavy ? 0.9 : 0.25 + Math.random() * 0.5);
+      let lp = 0;
+      for (let k = 0; k < tau * 6; k++) { lp += ((Math.random() * 2 - 1) - lp) * (heavy ? 0.15 : 0.7); d[start + k] += amp * lp * Math.exp(-k / tau); }
+    }
+    return (this._gravel = buf);
+  }
   _loop(buffer, dst) {
     const s = this.ctx.createBufferSource(); s.buffer = buffer; s.loop = true;
     s.loopStart = 0; s.loopEnd = buffer.duration;
@@ -357,7 +555,7 @@ export class Audio {
   // type 0 tank, 1 jeep, 2 heli; throttle -1..1; speed m/s; rotor = rotor angular speed (heli)
   // tyres sliding over dirt (jeep handbrake turns): one positional voice for the loudest slide nearby; level 0..1
   skid(pos, level) {
-    if (!this.ctx || this.ctx.state !== 'running' || !this.master) return;
+    if (!this._live() || !this.master) return;
     const ctx = this.ctx, t = ctx.currentTime;
     if (!this.skidNode) {
       const src = ctx.createBufferSource(); src.buffer = this.noise; src.loop = true;
@@ -377,14 +575,15 @@ export class Audio {
     k.bp.frequency.setTargetAtTime(700 + level * 600, t, 0.1);
   }
 
-  engine(id, type, pos, throttle, speed, frame, rotor = 0) {
-    if (!this.ctx || this.ctx.state !== 'running' || !this.engines) return;
+  // aux: the tank's turret angle (its traverse motor whines while it turns)
+  engine(id, type, pos, throttle, speed, frame, rotor = 0, aux = 0) {
+    if (!this._live() || !this.engines) return;
     const ctx = this.ctx, t = ctx.currentTime;
     let e = this.engines.get(id);
     if (!e) {
       if (this.engines.size >= 8) return;
       e = type === 2 ? this._makeHeli() : this._makeEngine(type);
-      e.type = type; e.rpm = type === 2 ? 0 : Audio.ENGINE[type].idle; e.gear = 0; e.load = 0; e.last = t; e.shiftT = 0;
+      e.type = type; e.rpm = type === 2 ? 0 : Audio.ENGINE[type].idle; e.gear = 0; e.load = 0; e.last = t; e.shiftT = 0; e.boost = 0; e.prevLoad = 0; e.slew = 0; e.slewWas = 0;
       this.engines.set(id, e);
     }
     e.frame = frame;
@@ -398,8 +597,10 @@ export class Audio {
     e.load += (thr - e.load) * Math.min(1, dt * (thr > e.load ? 6 : 3));
     // gearbox with hysteresis; a short throttle lift while shifting
     const G = D.gears;
+    const gear0 = e.gear;
     if (e.gear < G.length - 1 && v > G[e.gear] * 0.94) { e.gear++; e.shiftT = 0.22; }
     else if (e.gear > 0 && v < G[e.gear - 1] * 0.62) { e.gear--; e.shiftT = 0.15; }
+    if (e.gear !== gear0) this._noise(e.out, t, 0.07, { type: 'bandpass', freq: 260, q: 1, gain: 0.5, decay: 0.07 });   // the box clunks into gear
     if (throttle < -0.1) e.gear = 0; // reverse uses first-gear ratio
     const lo = e.gear ? G[e.gear - 1] * 0.55 : 0, hi = G[e.gear];
     let target = D.idle + Math.max(0, (v - lo) / (hi - lo)) * (D.red - D.idle) * (e.gear ? 0.75 : 1) + (e.gear ? (D.red - D.idle) * 0.12 : 0);
@@ -412,7 +613,7 @@ export class Audio {
     e.src.playbackRate.setTargetAtTime(fire / e.F0, t, 0.03);
     e.sub.playbackRate.setTargetAtTime(fire * 0.5 / e.F0, t, 0.03);
     e.muffler.frequency.setTargetAtTime(D.muffler[0] + (D.muffler[1] - D.muffler[0]) * (0.25 * rpmN + 0.75 * L * (0.4 + 0.6 * rpmN)), t, 0.05);
-    e.pre.gain.setTargetAtTime(0.5 + L * D.drive, t, 0.05);
+    e.pre.gain.setTargetAtTime(1.0 + L * D.drive, t, 0.05);
     e.intakeF.frequency.setTargetAtTime(500 + fire * 3, t, 0.05);
     e.intake.gain.setTargetAtTime(0.003 + L * 0.04 * (0.3 + rpmN), t, 0.08);
     e.road.gain.setTargetAtTime(Math.min(1, v / 18) * (type === 1 ? 0.35 : 0.2), t, 0.15);
@@ -420,6 +621,41 @@ export class Audio {
     if (e.clank) {
       e.clank.playbackRate.setTargetAtTime(Math.max(0.05, v * 2.2 / e.clankF0), t, 0.05);
       e.clankG.gain.setTargetAtTime(Math.min(1, v / 2.5) * 0.45, t, 0.1);
+    }
+    // exhaust rasp: the same pulses, but only their hard edges, opening up under load
+    e.rasp.playbackRate.setTargetAtTime(fire / e.F0, t, 0.03);
+    e.raspG.gain.setTargetAtTime((0.3 + 0.7 * L) * (0.45 + 0.55 * rpmN) * D.rasp[1], t, 0.06);   // a diesel clatters even at idle
+    e.growlG.gain.setTargetAtTime(D.growl[1] * (0.5 + 0.5 * L), t, 0.06);
+    // turbocharger: spools up behind the throttle, sighs off when it is lifted (the jeep's dumps audibly)
+    e.boost += ((L * (0.35 + 0.65 * rpmN)) - e.boost) * Math.min(1, dt * (L > e.boost ? 1.6 : 3.5));
+    const tf = D.turbo[0] + (D.turbo[1] - D.turbo[0]) * e.boost;
+    e.turbo.frequency.setTargetAtTime(tf, t, 0.08); e.turboF.frequency.setTargetAtTime(tf * 1.02, t, 0.08);
+    e.turboG.gain.setTargetAtTime(e.boost * e.boost * D.turbo[2], t, 0.1);
+    if (type === 1 && e.prevLoad > 0.6 && L < e.prevLoad - 0.012 && e.boost > 0.45 && t - (e.lastDump || 0) > 1.2) {
+      e.lastDump = t;
+      this._noise(e.out, t, 0.3, { type: 'bandpass', freq: 3400, q: 1.2, sweepTo: 1500, gain: 0.16 * e.boost, attack: 0.01, decay: 0.3 });
+    }
+    e.prevLoad = L;
+    if (e.squealG) {
+      // tracks: pins squeal as the links work, more in a turn (heard through the throttle fighting the speed)
+      e.squealG.gain.setTargetAtTime(Math.min(1, v / 3) * (0.035 + 0.05 * Math.min(1, Math.abs(L - Math.min(1, v / 9)))), t, 0.2);
+      e.squeal.playbackRate.setTargetAtTime(0.75 + Math.min(1, v / 11) * 0.5, t, 0.2);
+      // turret traverse: an electric whine that rises with the slew rate, a clunk as the drive stops
+      let dA = aux - (e.auxPrev ?? aux); e.auxPrev = aux;
+      dA = Math.atan2(Math.sin(dA), Math.cos(dA));
+      const rate = dt > 0 ? Math.abs(dA) / dt : 0;
+      e.slew += (Math.min(1, rate / 0.5) - e.slew) * Math.min(1, dt * 8);
+      e.trav.frequency.setTargetAtTime(170 + e.slew * 190, t, 0.05);
+      e.travG.gain.setTargetAtTime(e.slew > 0.03 ? 0.012 + e.slew * 0.035 : 0, t, 0.06);
+      if (e.slewWas > 0.25 && e.slew < 0.06) this._metal(e.out, t, [220, 370], 0.12, 0.08);
+      e.slewWas = e.slewWas > 0.25 && e.slew >= 0.06 ? e.slewWas : e.slew;
+    }
+    if (e.whine) {
+      // jeep: transfer-case whine with road speed, stones thrown up off the dirt
+      e.whine.frequency.setTargetAtTime(280 + v * 42, t, 0.08);
+      e.whineG.gain.setTargetAtTime(Math.min(1, v / 9) * (0.006 + 0.01 * L), t, 0.1);
+      e.gravelG.gain.setTargetAtTime(Math.min(1, v / 14) * 0.16, t, 0.2);
+      e.gravel.playbackRate.setTargetAtTime(0.6 + Math.min(1, v / 20) * 0.9, t, 0.2);
     }
     e.out.gain.setTargetAtTime(D.gain * (0.45 + 0.35 * L + 0.2 * rpmN), t, 0.1);
   }
@@ -440,11 +676,21 @@ export class Audio {
     const pre = ctx.createGain(); pre.gain.value = 1;
     const shaper = ctx.createWaveShaper(); shaper.curve = this._driveCurve(2.5); shaper.oversample = '2x';
     const muffler = ctx.createBiquadFilter(); muffler.type = 'lowpass'; muffler.Q.value = 0.9;
-    const body = ctx.createBiquadFilter(); body.type = 'peaking'; body.frequency.value = D.body; body.Q.value = 1.2; body.gain.value = 7;
-    const shelf = ctx.createBiquadFilter(); shelf.type = 'lowshelf'; shelf.frequency.value = D.shelf; shelf.gain.value = 7;
-    const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 28;
-    pre.connect(shaper).connect(muffler).connect(body).connect(shelf).connect(hp).connect(out);
+    // (the firing rate itself is 30-60 Hz: left alone it is nearly all sub-bass, which small speakers cannot play
+    // and which used up the whole mix's headroom. Cut it steeply and let the harmonics carry the engine.)
+    const body = ctx.createBiquadFilter(); body.type = 'peaking'; body.frequency.value = D.body; body.Q.value = 1.2; body.gain.value = 1;
+    const shelf = ctx.createBiquadFilter(); shelf.type = 'lowshelf'; shelf.frequency.value = D.shelf; shelf.gain.value = 0;
+    const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = D.cut; hp.Q.value = 0.7;
+    const hp2 = ctx.createBiquadFilter(); hp2.type = 'highpass'; hp2.frequency.value = D.cut; hp2.Q.value = 0.7;
+    const mainG = ctx.createGain(); mainG.gain.value = 0.22;   // the fundamental, kept under the growl and clatter
+    pre.connect(shaper).connect(muffler).connect(body).connect(shelf).connect(hp).connect(hp2).connect(mainG).connect(out);
     const src = this._loop(buf, pre);
+    // growl: the driven pulses again through a low-mid band - the part of the engine a small speaker can play
+    const growlBp = ctx.createBiquadFilter(); growlBp.type = 'bandpass'; growlBp.frequency.value = D.growl[0]; growlBp.Q.value = 0.9;
+    const growlG = ctx.createGain(); growlG.gain.value = D.growl[1] * 0.5;
+    const growlHp = ctx.createBiquadFilter(); growlHp.type = 'highpass'; growlHp.frequency.value = D.growl[0] * 0.8; growlHp.Q.value = 0.7;   // keep the fundamental out of it
+    const growlHp2 = ctx.createBiquadFilter(); growlHp2.type = 'highpass'; growlHp2.frequency.value = D.growl[0] * 0.8; growlHp2.Q.value = 0.7;
+    shaper.connect(growlHp).connect(growlHp2).connect(growlBp).connect(growlG).connect(out);
     // half-order layer: a second, half-speed pulse stream through a dark filter adds weight and lope
     const subF = ctx.createBiquadFilter(); subF.type = 'lowpass'; subF.frequency.value = 220; subF.Q.value = 0.7;
     const subG = ctx.createGain(); subG.gain.value = D.sub;
@@ -460,8 +706,41 @@ export class Audio {
     const road = ctx.createGain(); road.gain.value = 0;
     roadF.connect(road).connect(out);
     const rs = this._loop(this.brown, roadF);
-    const e = { out, pan, src, sub, F0, pre, muffler, intakeF, intake, roadF, road, sources: [src, sub, ns, rs] };
+    // rasp: the pulse train's edges through a hard clipper and a narrow band
+    const raspHp = ctx.createBiquadFilter(); raspHp.type = 'highpass'; raspHp.frequency.value = 500;
+    const raspSh = ctx.createWaveShaper(); raspSh.curve = this._driveCurve(5);
+    const raspBp = ctx.createBiquadFilter(); raspBp.type = 'bandpass'; raspBp.frequency.value = D.rasp[0]; raspBp.Q.value = 0.7;
+    const raspG = ctx.createGain(); raspG.gain.value = 0;
+    raspHp.connect(raspSh).connect(raspBp).connect(raspG).connect(out);
+    const rasp = this._loop(buf, raspHp);
+    // turbo: a thin whistle (tone + a sliver of noise at the same pitch)
+    const turbo = ctx.createOscillator(); turbo.type = 'sine'; turbo.frequency.value = D.turbo[0];
+    const turboF = ctx.createBiquadFilter(); turboF.type = 'bandpass'; turboF.frequency.value = D.turbo[0]; turboF.Q.value = 9;
+    const turboN = ctx.createGain(); turboN.gain.value = 6;
+    const turboG = ctx.createGain(); turboG.gain.value = 0;
+    turbo.connect(turboG); turboF.connect(turboN).connect(turboG); turboG.connect(out); turbo.start();
+    const tn = this._loop(this.noise, turboF);
+    const e = { out, pan, src, sub, F0, pre, muffler, intakeF, intake, roadF, road, rasp, raspG, growlG, turbo, turboF, turboG, sources: [src, sub, ns, rs, rasp, tn, turbo] };
+    if (type === 1) {
+      const whine = ctx.createOscillator(); whine.type = 'triangle'; whine.frequency.value = 300;
+      const whineG = ctx.createGain(); whineG.gain.value = 0;
+      whine.connect(whineG).connect(out); whine.start();
+      const gHp = ctx.createBiquadFilter(); gHp.type = 'highpass'; gHp.frequency.value = 1400;
+      const gravelG = ctx.createGain(); gravelG.gain.value = 0;
+      gHp.connect(gravelG).connect(out);
+      const gravel = this._loop(this._gravelBuffer(), gHp);
+      Object.assign(e, { whine, whineG, gravel, gravelG }); e.sources.push(whine, gravel);
+    }
     if (type === 0) {
+      const sqF = ctx.createBiquadFilter(); sqF.type = 'bandpass'; sqF.frequency.value = 2300; sqF.Q.value = 0.6;
+      const squealG = ctx.createGain(); squealG.gain.value = 0;
+      sqF.connect(squealG).connect(out);
+      const squeal = this._loop(this._squealBuffer(), sqF);
+      const trav = ctx.createOscillator(); trav.type = 'sawtooth'; trav.frequency.value = 170;
+      const travF = ctx.createBiquadFilter(); travF.type = 'bandpass'; travF.frequency.value = 950; travF.Q.value = 3;
+      const travG = ctx.createGain(); travG.gain.value = 0;
+      trav.connect(travF).connect(travG).connect(out); trav.start();
+      Object.assign(e, { squeal, squealG, trav, travG }); e.sources.push(squeal, trav);
       const ck = this._clankBuffer();
       const clankG = ctx.createGain(); clankG.gain.value = 0;
       const cf = ctx.createBiquadFilter(); cf.type = 'highpass'; cf.frequency.value = 400;
