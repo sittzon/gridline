@@ -277,7 +277,7 @@ function battleScars() {
   }
   // fires already burning when the round starts, always in something: a burnt-out car, a rubble heap or a ruin;
   // each burns out at its own time
-  plumes = []; hulks = []; flyBarrels = [];
+  plumes = []; hulks = []; flyProps = [];
   const fuel = [];
   for (const p of map.props) if (p.t === 'car_wreck' || p.t === 'rubble') fuel.push([p.x, p.y + (p.t === 'car_wreck' ? 0.7 : 0.3), p.z, p.t === 'car_wreck' ? 0.8 : 0.6]);
   for (const b of map.buildings) if (b.cond === 2) fuel.push([(b.x0 + b.x1) / 2, b.y0 + 0.2, (b.z0 + b.z1) / 2, 0.75]);
@@ -515,56 +515,102 @@ function knockSigns(dt) {
   }
   renderer.refreshProps();
 }
-// ---- oil barrels knocked flying by vehicles: tumble along the vehicle's path, bounce, roll and lie on their side ----
-let flyBarrels = [];
+// ---- props knocked loose by vehicles (client-side visuals; the collider is gone on both sides) ----
+// Oil barrels fly along the vehicle's path, bounce with a clang and roll onto their side. Round hay bales are shoved
+// ahead, tumble over and roll on along the ground on their curved side until they run out of speed.
+let flyProps = [];
 const bTmp = new Float32Array(16);
-function launchBarrel(b, vx, vz) {
-  const p = map.props.find((q) => q.t === 'barrel' && q.boxId === b.id);
+const LOOSE = {
+  barrel: { cy: 0.445, r: 0.3, sound: 3 },   // r: centre height lying at rest
+  hay: { cy: 0.7, r: 0.7, sound: 0 },
+};
+function launchProp(b, vx, vz) {
+  const p = map.props.find((q) => (q.t === 'barrel' || q.t === 'hay') && q.boxId === b.id);
   if (!p) return;
+  const L = LOOSE[p.t], s = p.s || 1, hay = p.t === 'hay';
   if (p.h === undefined) p.h = Math.abs(Math.sin(p.x * 12.9898 + p.z * 78.233)) * 43758.5453 % 1;   // same look as the standing one
-  const look = PROP_LOOK.barrel, base = look.cols[Math.floor(p.h * look.cols.length)], k = 0.85 + p.h * 0.3;
+  const look = PROP_LOOK[p.t], base = look.cols[Math.floor(p.h * look.cols.length)], k = 0.85 + p.h * 0.3;
   const sp = Math.hypot(vx, vz), fx2 = sp > 0.3 ? vx / sp : Math.sin(p.yaw), fz2 = sp > 0.3 ? vz / sp : Math.cos(p.yaw), side = Math.random() * 2 - 1;
-  const push = 2.5 + sp * 0.95;
-  flyBarrels.push({
-    x: p.x, y: p.y + 0.445, z: p.z, yaw: p.yaw, pitch: 0, roll: 0,
-    vx: fx2 * push - fz2 * side * sp * 0.35, vy: 3 + sp * 0.28 + Math.random() * 1.5, vz: fz2 * push + fx2 * side * sp * 0.35,
-    wy: (Math.random() - 0.5) * 6, wp: (4 + sp * 0.5) * (Math.random() < 0.5 ? -1 : 1), wr: (Math.random() - 0.5) * 5,
-    col: [base[0] * k, base[1] * k, base[2] * k], t: 0, rest: false, bounced: 0,
+  const push = hay ? 1.5 + sp * 0.8 : 2.5 + sp * 0.95, lat = hay ? 0.15 : 0.35;
+  // a bale turns to roll the way it's pushed (its axis across the path); a barrel keeps its heading and tumbles
+  const yaw = hay ? Math.atan2(fx2, fz2) : p.yaw;   // local +z (where the top rolls to) = the push direction
+  flyProps.push({
+    kind: p.t, s, x: p.x, y: p.y + L.cy * s, z: p.z, yaw, pitch: 0, roll: 0,
+    vx: fx2 * push - fz2 * side * sp * lat, vy: hay ? 1.2 + sp * 0.12 : 3 + sp * 0.28 + Math.random() * 1.5, vz: fz2 * push + fx2 * side * sp * lat,
+    wy: (Math.random() - 0.5) * (hay ? 1.5 : 6), wp: hay ? push / (L.r * s) : (4 + sp * 0.5) * (Math.random() < 0.5 ? -1 : 1), wr: (Math.random() - 0.5) * (hay ? 1.2 : 5),
+    col: [base[0] * k, base[1] * k, base[2] * k], mat: look.mat, t: 0, rest: false, bounced: 0,
   });
-  if (flyBarrels.length > 16) flyBarrels.shift();
-  audio.impact([p.x, p.y + 0.5, p.z], 3);
-  fx.impact(p.x, p.y + 0.4, p.z, fx2, 0.5, fz2, 2, [0.3, 0.28, 0.24]);
+  if (flyProps.length > 16) flyProps.shift();
+  if (L.sound) audio.impact([p.x, p.y + 0.5, p.z], L.sound);
+  fx.impact(p.x, p.y + 0.5, p.z, fx2, 0.5, fz2, 2, hay ? [0.62, 0.52, 0.28] : [0.3, 0.28, 0.24]);   // a puff of chaff / a scrape of rust
 }
-function updateBarrels(dt) {
-  for (let i = flyBarrels.length - 1; i >= 0; i--) {
-    const f = flyBarrels[i];
-    f.t += dt;
-    if (f.t > 26) { flyBarrels.splice(i, 1); continue; }
-    if (f.rest) continue;
-    f.vy -= 9.8 * dt;
-    f.x += f.vx * dt; f.y += f.vy * dt; f.z += f.vz * dt;
-    f.yaw += f.wy * dt; f.pitch += f.wp * dt; f.roll += f.wr * dt;
-    const g = map.groundAt(f.x, f.z, f.y) + 0.3;   // lying on its side, the barrel's centre sits a radius up
-    if (f.y < g) {
-      f.y = g;
-      if (f.vy < -1.5) {   // bounce with a clang, losing most of its speed
-        f.vy = -f.vy * 0.32; f.vx *= 0.62; f.vz *= 0.62; f.wp *= 0.5; f.wr *= 0.4; f.wy *= 0.6; f.bounced++;
-        if (f.bounced < 4) audio.impact([f.x, f.y, f.z], 1);
-      } else {   // rolling: settle onto its side, slow down
-        f.vy = 0;
-        const fr = Math.exp(-dt * 2.2); f.vx *= fr; f.vz *= fr; f.wy *= fr; f.wr = 0;
-        const tp = Math.round((f.pitch - Math.PI / 2) / Math.PI) * Math.PI + Math.PI / 2, tr = Math.round(f.roll / Math.PI) * Math.PI;   // on its side
-        f.pitch += (tp - f.pitch) * Math.min(1, dt * 6); f.roll += (tr - f.roll) * Math.min(1, dt * 6);
-        if (Math.hypot(f.vx, f.vz) < 0.15) f.rest = true;
+// a ground vehicle's hull (its collision circles) shoves a loose prop it runs into again: pushed clear and set moving
+function pushLoose(f, L, hay) {
+  const pr = L.r * f.s * (hay ? 1 : 1.4);   // footprint radius (a barrel on its side is longer than it is tall)
+  for (const rv of G.vehicles.values()) {
+    const D = VDEF[rv.type];
+    if (!rv.alive || !D.ground || Math.abs(rv.y - f.y) > 3) continue;
+    const vvx = rv.vx || 0, vvz = rv.vz || 0, fx = -Math.sin(rv.yaw), fz = -Math.cos(rv.yaw);
+    for (const oz of D.circles) {
+      const cx = rv.x + fx * oz, cz = rv.z + fz * oz, dx = f.x - cx, dz = f.z - cz, d = Math.hypot(dx, dz), minD = D.radius + pr;
+      if (d >= minD) continue;
+      const nx = d > 1e-3 ? dx / d : fx, nz = d > 1e-3 ? dz / d : fz;
+      f.x = cx + nx * minD; f.z = cz + nz * minD;                       // out of the hull
+      const closing = (vvx - f.vx) * nx + (vvz - f.vz) * nz;              // how fast the hull is coming at it
+      if (closing > 0.2) {
+        f.vx += nx * closing * 1.25 + vvx * 0.15; f.vz += nz * closing * 1.25 + vvz * 0.15;
+        f.vy = Math.max(f.vy, hay ? 0.6 + closing * 0.08 : 1.5 + closing * 0.2);
+        if (!hay) { f.wp += (Math.random() - 0.5) * 8; f.wy += (Math.random() - 0.5) * 4; }
+        else if (closing > 3) fx_chaff(f);
+        f.rest = false; f.t = Math.min(f.t, 8);                          // kicked around: it stays a while longer
       }
     }
   }
 }
-function drawBarrels() {
-  if (MESH.barrel === undefined) return;
-  for (const f of flyBarrels) {
-    mat4.compose(bTmp, f.x, f.y, f.z, f.yaw, f.pitch, f.roll, 1, 1, 1);
-    dyn.box(bTmp, 0, -0.445, 0, 1, 1, 1, f.col, PROP_LOOK.barrel.mat, MESH.barrel);   // mesh origin is its base
+function fx_chaff(f) { fx.impact(f.x, f.y, f.z, 0, 0.6, 0, 1, [0.62, 0.52, 0.28]); }
+function updateLooseProps(dt) {
+  for (let i = flyProps.length - 1; i >= 0; i--) {
+    const f = flyProps[i], L = LOOSE[f.kind], hay = f.kind === 'hay';
+    f.t += dt;
+    if (f.t > (hay ? 40 : 26)) { flyProps.splice(i, 1); continue; }
+    pushLoose(f, L, hay);
+    if (f.rest) continue;
+    f.vy -= 9.8 * dt;
+    f.x += f.vx * dt; f.y += f.vy * dt; f.z += f.vz * dt;
+    f.yaw += f.wy * dt; f.pitch += f.wp * dt; f.roll += f.wr * dt;
+    const g = map.groundAt(f.x, f.z, f.y) + L.r * f.s;
+    if (f.y < g) {
+      f.y = g;
+      if (f.vy < -1.5) {   // bounce, losing most of its speed
+        f.vy = -f.vy * (hay ? 0.2 : 0.32); const keep = hay ? 0.8 : 0.62; f.vx *= keep; f.vz *= keep; f.wr *= 0.4; f.wy *= 0.6; f.bounced++;
+        if (!hay) { f.wp *= 0.5; if (f.bounced < 4) audio.impact([f.x, f.y, f.z], 1); }
+      } else {
+        f.vy = 0;
+        const sp = Math.hypot(f.vx, f.vz), fr = Math.exp(-dt * (hay ? 0.9 : 2.2));
+        f.vx *= fr; f.vz *= fr; f.wy *= fr; f.wr = 0;
+        f.roll += (Math.round(f.roll / Math.PI) * Math.PI - f.roll) * Math.min(1, dt * 6);
+        if (hay) {   // rolling on its curved side: turns to roll the way it's going, spin matches the ground speed
+          if (sp > 0.4) {
+            const want = Math.atan2(f.vx, f.vz);
+            let dy = wrapAngle(want - f.yaw); if (Math.abs(dy) > Math.PI / 2) dy = wrapAngle(dy + Math.PI);   // a bale rolls either way round
+            f.yaw += dy * Math.min(1, dt * 4);
+          }
+          const fwd = f.vx * Math.sin(f.yaw) + f.vz * Math.cos(f.yaw);   // along the bale's rolling direction
+          f.wp = fwd / (L.r * f.s);
+        } else {     // a barrel settles onto its side
+          const tp = Math.round((f.pitch - Math.PI / 2) / Math.PI) * Math.PI + Math.PI / 2;
+          f.pitch += (tp - f.pitch) * Math.min(1, dt * 6);
+        }
+        if (sp < 0.15) { f.rest = true; f.wp = 0; }
+      }
+    }
+  }
+}
+function drawLooseProps() {
+  for (const f of flyProps) {
+    const mesh = MESH[f.kind]; if (mesh === undefined) continue;
+    mat4.compose(bTmp, f.x, f.y, f.z, f.yaw, f.pitch, f.roll, f.s, f.s, f.s);
+    dyn.box(bTmp, 0, -LOOSE[f.kind].cy, 0, 1, 1, 1, f.col, f.mat, mesh);   // mesh origin is its base
   }
 }
 
@@ -1061,10 +1107,10 @@ function processEvents(renderTick) {
         }
         if (b.kind === KIND.GLASS) { fx.glassShatter(b); audio.glass([bx, (b.min[1] + b.max[1]) / 2, bz]); continue; }   // a pane bursts
         if (b.kind === KIND.FENCE) { fenceSmashed(b); G.staticDirty = true; continue; }                                 // driven through
-        if (b.barrel) {   // knocked flying by a vehicle (the nearest moving one), or burst by a blast
+        if (b.barrel || b.hay) {   // knocked loose by a vehicle (the nearest moving one), or burst by a blast
           let veh = null, best = 6;
           for (const v of G.vehicles.values()) { const d = Math.hypot(v.x - bx, v.z - bz); if (v.alive && d < best && Math.hypot(v.vx || 0, v.vz || 0) > 1) { best = d; veh = v; } }
-          if (veh) { launchBarrel(b, veh.vx, veh.vz); continue; }
+          if (veh) { launchProp(b, veh.vx, veh.vz); continue; }
         }
         if (b.kind === KIND.SANDBAG && !(e.fell && e.fell.has(id))) {   // driven through: bags thrown along the vehicle's path
           let veh = null, best = 6;
@@ -1077,11 +1123,16 @@ function processEvents(renderTick) {
       }
       if (n) audio.crumble([cx / n, cy / n, cz / n]);
       // a big collapse sometimes leaves the ruin burning
-      if (e.fell && e.fell.size >= 6 && Math.random() < 0.5) {
-        let fx_ = 0, fz = 0, fy = Infinity;
+      // (not a bridge: its timbers drop into the river). The pile goes on whatever the debris lands on below.
+      const building = e.fell && [...e.fell].some((id) => map.boxes[id].kind !== KIND.BRIDGE);
+      let fx_ = 0, fz = 0, fy = Infinity, gy = -Infinity;
+      if (building && e.fell.size >= 6 && Math.random() < 0.5) {
         for (const id of e.fell) { const b = map.boxes[id]; fx_ += (b.min[0] + b.max[0]) / 2; fz += (b.min[2] + b.max[2]) / 2; fy = Math.min(fy, b.min[1]); }
         fx_ /= e.fell.size; fz /= e.fell.size;
-        const gy = Math.max(map.heightAt(fx_, fz), fy - 3.5);
+        const hit = map.raycast(fx_, fy + 0.2, fz, 0, -1, 0, 60, true);   // fallen blocks are already gone from the map
+        gy = hit && hit.t < 60 ? fy + 0.2 - hit.t : map.heightAt(fx_, fz);
+      }
+      if (gy > WATER_LEVEL + 0.1) {
         map.props.push({ t: 'rubble', x: fx_, y: gy, z: fz, yaw: Math.random() * 6.28, s: 1.2 + Math.random() * 0.4, boxId: -1, support: -1 });   // what's burning
         renderer.refreshProps();
         addPlume(fx_, gy + 0.3, fz, 40 + Math.random() * 40, 0.75);
@@ -1145,7 +1196,7 @@ function onLocalCrush(ids, v) {
     const b = map.boxes[id];
     G.visAlive[id] = 0;
     if (b.kind === KIND.FENCE) { fenceSmashed(b, v); G.staticDirty = true; continue; }
-    if (b.barrel) { launchBarrel(b, v.vx, v.vz); continue; }
+    if (b.barrel || b.hay) { launchProp(b, v.vx, v.vz); continue; }
     if (b.kind === KIND.SANDBAG) { fx.sandbagBurst(b, v.vx, v.vz, v.type === VT.TANK); audio.crumble([(b.min[0] + b.max[0]) / 2, b.min[1], (b.min[2] + b.max[2]) / 2]); G.staticDirty = true; continue; }
     if (b.kind === KIND.TRUNK) {
       if (!renderer.fellTree(id, v.yaw + Math.PI, false, 1.1)) G.staticDirty = true;
@@ -1599,7 +1650,7 @@ function frame(now) {
   nudgeFurniture(dt, eye);
   updateBanner(dt);
   driftLeaves(dt, eye);
-  updateBarrels(dt); drawBarrels();
+  updateLooseProps(dt); drawLooseProps();
   dyn.n = fx.writeDebris(dyn.data, dyn.n, dyn.cap);
 
   // ---- viewmodel ----

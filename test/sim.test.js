@@ -395,12 +395,12 @@ test('a jeep bursts through a low sandbag wall instead of stopping dead', async 
   assert.ok(best > 3, `and kept going (${best.toFixed(1)} m/s)`);
 });
 
-test('vehicles knock oil barrels flying without slowing much', async () => {
+test('vehicles knock oil barrels flying and shove hay bales rolling, without stopping', async () => {
   const { createVehicle, stepVehicle, VT, newVehEvent } = await import('../shared/vehicles.js');
   const m = createMap(1337);
-  for (const type of [VT.JEEP, VT.TANK]) {
-    const b = m.boxes.find((q) => q.barrel);
-    assert.ok(b, 'the map has oil barrels');
+  for (const [type, what] of [[VT.JEEP, 'barrel'], [VT.TANK, 'barrel'], [VT.JEEP, 'hay'], [VT.TANK, 'hay']]) {
+    const b = m.boxes.find((q) => q[what] && m.alive[q.id]);
+    assert.ok(b, `the map has ${what}s`);
     const cx = (b.min[0] + b.max[0]) / 2, cz = (b.min[2] + b.max[2]) / 2;
     let hit = false, speedAt = 0, before = 0;
     for (const [ox, oz, yaw] of [[8, 0, Math.PI / 2], [-8, 0, -Math.PI / 2], [0, 8, 0], [0, -8, Math.PI]]) {
@@ -412,8 +412,8 @@ test('vehicles knock oil barrels flying without slowing much', async () => {
         if (ev.crush.includes(b.id)) { hit = true; speedAt = Math.hypot(v.vx, v.vz); }
       }
     }
-    assert.ok(hit, `the ${type === VT.TANK ? 'tank' : 'jeep'} hit the barrel`);
-    assert.ok(speedAt > before * 0.9, `and kept its speed (${before.toFixed(1)} -> ${speedAt.toFixed(1)} m/s)`);
+    assert.ok(hit, `the ${type === VT.TANK ? 'tank' : 'jeep'} hit the ${what}`);
+    assert.ok(speedAt > before * (what === 'hay' ? 0.75 : 0.9), `and kept going (${before.toFixed(1)} -> ${speedAt.toFixed(1)} m/s)`);
   }
 });
 

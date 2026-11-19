@@ -32,7 +32,7 @@ export const PLAYER = {
   stepHeight: 0.55,
   maxHealth: 100,
   regenDelay: 6,
-  regenRate: 18,
+  regenRate: 11,   // HP/s once regenDelay has passed since the last hit; paused while sprinting
 };
 
 // Input button bits

@@ -357,7 +357,8 @@ export class Game {
         }
       } else p.idleTicks = 0;
 
-      if (p.alive && p.health < PLAYER.maxHealth && this.tick - p.lastDamageTick > PLAYER.regenDelay * TICK_RATE) {
+      const running = p.s.sprint && Math.hypot(p.s.vx, p.s.vz) > PLAYER.walk * 1.05;   // no catching your breath at a run
+      if (p.alive && !running && p.health < PLAYER.maxHealth && this.tick - p.lastDamageTick > PLAYER.regenDelay * TICK_RATE) {
         p.health = Math.min(PLAYER.maxHealth, p.health + PLAYER.regenRate * DT);
       }
       if (!p.alive && this.phase === 0 && this.tick >= p.respawnTick && p.spawnChoice >= 0) this.spawn(p, p.spawnChoice);

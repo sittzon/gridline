@@ -497,6 +497,7 @@ export function createMap(seed = 1337) {
     const p = { t, x, y, z, yaw, s, boxId: -1, support };
     if (box) p.boxId = addBox(x - box[0], y + (box[3] || 0), z - box[1], x + box[0], y + box[2], z + box[1], KIND.PROP, hp);
     if (t === 'barrel' && p.boxId >= 0) boxes[p.boxId].barrel = true;   // vehicles knock these flying
+    if (t === 'hay' && p.boxId >= 0) boxes[p.boxId].hay = true;         // and shove these rolling
     props.push(p); return p;
   };
   const free = (x, z, r, m = 0.6) => !overlaps(x - r, z - r, x + r, z + r, m) && !nearRoad(x, z, r + 0.4);
