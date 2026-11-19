@@ -309,7 +309,9 @@ function stepHeli(v, inp, map, dt, ev, driven) {
   const D = VDEF[VT.HELI];
   let tvx = 0, tvz = 0, tvy = 0, tp = 0, tr = 0;
   if (driven) {
-    v.yaw = wrapAngle(v.yaw + clamp(wrapAngle(inp.yaw - v.yaw), -D.turn * dt, D.turn * dt));
+    // sitting on its skids the helicopter stays put and the pilot just looks around; it turns toward the view once
+    // it's lifting off or in the air
+    if (!v.onGround || (inp.buttons & BTN.JUMP)) v.yaw = wrapAngle(v.yaw + clamp(wrapAngle(inp.yaw - v.yaw), -D.turn * dt, D.turn * dt));
     const fx = -Math.sin(v.yaw), fz = -Math.cos(v.yaw), rx = Math.cos(v.yaw), rz = -Math.sin(v.yaw);
     const sp = inp.buttons & BTN.SPRINT ? D.maxSpeed * 1.25 : D.maxSpeed;
     const mz = clamp(inp.mz, -1, 1), mx = clamp(inp.mx, -1, 1);

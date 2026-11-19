@@ -873,7 +873,12 @@ function reconcile(ack) {
   if (s.veh >= 0) {
     const fresh = !G.predVeh || wasVeh !== s.veh;
     const old = G.predVeh ? [G.predVeh.x, G.predVeh.y, G.predVeh.z] : null;
-    if (fresh) { G.predVeh = copyVehicle({}, G.serverVeh); G.prevVeh = copyVehicle({}, G.serverVeh); G.vehVisOff = [0, 0, 0]; input.inVehicle = true; if (wasVeh < 0) hintUsed('enter'); G.lastSeat = s.seat; }
+    if (fresh) {
+      G.predVeh = copyVehicle({}, G.serverVeh); G.prevVeh = copyVehicle({}, G.serverVeh); G.vehVisOff = [0, 0, 0]; input.inVehicle = true; G.lastSeat = s.seat;
+      // climbed in from on foot: look where the vehicle points (the enter animation turns the view there too), so
+      // the mouse/stick starts from the vehicle's heading instead of wherever the soldier was facing
+      if (wasVeh < 0) { hintUsed('enter'); input.yaw = G.serverVeh.yaw; input.pitch = G.serverVeh.type === VT.HELI ? -0.05 : -0.08; }
+    }
     else if (s.seat !== G.lastSeat) { hintUsed('seat'); G.lastSeat = s.seat; }
     else copyVehicle(G.predVeh, G.serverVeh);
     for (const inp of G.pending) replayInput(inp);
