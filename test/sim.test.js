@@ -434,6 +434,18 @@ test('vehicles knock oil barrels flying and shove hay bales rolling, without sto
   }
 });
 
+test('a helicopter on its skids stays put while the pilot looks around, and turns once lifting off', async () => {
+  const { createVehicle, stepVehicle, VT, newVehEvent } = await import('../shared/vehicles.js');
+  const { BTN } = await import('../shared/constants.js');
+  const m = createMap(1337);
+  const sp = m.vehicleSpawns.find((q) => q.type === VT.HELI);
+  const v = createVehicle(0, VT.HELI, 0, sp.x, m.groundAt(sp.x, sp.z, 50), sp.z, sp.yaw), y0 = v.yaw;
+  for (let i = 0; i < 90; i++) stepVehicle(v, { buttons: 0, mx: 0, mz: 0, yaw: y0 + Math.sin(i * 0.2) * 1.5, pitch: 0 }, m, 1 / 60, { wet: 0 }, newVehEvent());
+  assert.equal(v.yaw, y0, 'heading unchanged on the ground');
+  for (let i = 0; i < 60; i++) stepVehicle(v, { buttons: BTN.JUMP, mx: 0, mz: 0, yaw: y0 + 1.5, pitch: 0 }, m, 1 / 60, { wet: 0 }, newVehEvent());
+  assert.ok(v.yaw - y0 > 1, 'turns toward the view lifting off');
+});
+
 test('parked vehicles stay put, even on a slope', async () => {
   const { VT } = await import('../shared/vehicles.js');
   const game = new Game({ bots: 0, log: () => {} });

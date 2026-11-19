@@ -798,8 +798,7 @@ function meshWheel(w, parent, x, y, z, steer, spin, dia, width, tyre, tyreMat, h
 
 // ---- tank tracks: every link is placed along the closed path round the road wheels, sprocket and idler ----
 // path in the hull's side plane (z, y): bottom run -> last road wheel -> drive sprocket (rear) -> top run -> idler -> first road wheel
-const TRACK_PATH = (() => {
-  const C = [[-2.45, 0.38, 0.36], [2.47, 0.38, 0.36], [3.0, 0.7, 0.37], [-3.0, 0.66, 0.33]];   // circles the track wraps: [z, y, radius to the link's centre]
+function trackPath(C) {   // C: the circles the track wraps, in order: [z, y, radius to the link's centre]
   const n = C.length, psi = [];
   for (let i = 0; i < n; i++) {     // direction of the straight run from circle i to the next (as the angle of travel)
     const a = C[i], b = C[(i + 1) % n], dz = b[0] - a[0], dy = b[1] - a[1], d = Math.hypot(dz, dy);
@@ -819,8 +818,8 @@ const TRACK_PATH = (() => {
   }
   const count = Math.round(len / 0.158);
   return { segs, len, count, pitch: len / count };
-})();
-function trackLinks(w, parent, x, s, col, mat) {
+}
+function trackLinks(w, parent, TRACK_PATH, x, s, col, mat) {
   let k = 0;
   s = ((s % TRACK_PATH.pitch) + TRACK_PATH.pitch) % TRACK_PATH.pitch;
   for (let i = 0; i < TRACK_PATH.count; i++, s += TRACK_PATH.pitch) {
@@ -837,92 +836,107 @@ function tankWheel(w, parent, x, y, z, side, spin, dia, width, steel, steelM, ru
   joint(vSub, parent, x, y, z, side * HALF_PI, 0, spin * side);
   if (FAR) { w.box(vSub, 0, 0, 0, dia, dia, width, rubber, rubberM, CYL); return; }
   w.box(vSub, 0, 0, 0, dia, dia, width, steel, steelM, mesh);
-  if (mesh === MESH.tank_wheel) w.box(vSub, 0, 0, 0, dia, dia, width, rubber, rubberM, MESH.tank_tyre);
+  if (mesh !== MESH.tank_sprocket) w.box(vSub, 0, 0, 0, dia, dia, width, rubber, rubberM, MESH.tank_tyre);
 }
 
 // where the tank's roof machine gun pivots, in turret space; TANK_TURRET is the turret ring in hull space
 export const TANK_MG = [-0.62, 1.0, -0.3], TANK_TURRET = [0, 1.48, -0.1];
 
+// The two sides field different machines on the same mechanicals (same seats, weapons and handling): each entry
+// names the meshes and the few layout numbers that differ. Team 0 gets the first, team 1 the second.
+const TANKS = [
+  { p: 'tank', wheels: 7, w0: -2.45, dw: 0.82, wy: 0.38, wd: 0.66, idler: [-3.0, 0.66, 0.6], sprocket: [3.0, 0.7, 0.68], mg: 'jeep', stripe: [1.4, 0.36, 0.5], whips: [[0.95, 1.6, 1.45, 1.4], [-0.95, 1.4, 1.7, 1.0]],
+    path: trackPath([[-2.45, 0.38, 0.36], [2.47, 0.38, 0.36], [3.0, 0.7, 0.37], [-3.0, 0.66, 0.33]]) },
+  { p: 'tankb', wheels: 6, w0: -2.35, dw: 0.92, wy: 0.42, wd: 0.78, idler: [-3.0, 0.72, 0.6], sprocket: [3.0, 0.74, 0.68], mg: 'jeepb', stripe: [1.5, 0.2, 0.2], whips: [[0.8, 1.4, 1.3, 1.4], [-0.8, 1.2, 1.3, 1.0]],
+    path: trackPath([[-2.35, 0.42, 0.42], [2.25, 0.42, 0.42], [3.0, 0.74, 0.37], [-3.0, 0.72, 0.33]]) },
+];
+const variant = (list, v) => (v.team === 1 && MESH[list[1].p + (list === JEEPS ? '_body' : list === TANKS ? '_hull' : '_body')] !== undefined ? list[1] : list[0]);
+
 function writeTankMesh(w, v, paint, A, band, dead) {
-  const R = vRoot;
+  const R = vRoot, K = variant(TANKS, v), M = (n) => MESH[K.p + n];
   const trk = dead ? DARK : TRACKC, trkM = dead ? A : MAT.METAL, steelM = dead ? A : MAT.METAL, rubM = dead ? A : MAT.RUBBER, cloth = dead ? A : MAT.CLOTH;
   const wheelC = dead ? DARK : [0.17, 0.18, 0.14];
-  w.box(R, 0, 0, 0, 1, 1, 1, paint, A, MESH.tank_hull);
-  w.box(R, 0, 0, 0, 1, 1, 1, DARK, steelM, MESH.tank_hull_gear);
+  w.box(R, 0, 0, 0, 1, 1, 1, paint, A, M('_hull'));
+  w.box(R, 0, 0, 0, 1, 1, 1, DARK, steelM, M('_hull_gear'));
   if (!FAR) {
-    w.box(R, 0, 0, 0, 1, 1, 1, dead ? DARK : TIMBER, cloth, MESH.tank_hull_stow);
-    if (!dead && v.lights) w.box(R, 0, 0, 0, 1, 1, 1, LAMP, MAT.EMISSIVE, MESH.tank_lamps);
-    else w.box(R, 0, 0, 0, 1, 1, 1, dead ? DARK : LENS, dead ? A : MAT.GLASS, MESH.tank_lamps);
+    w.box(R, 0, 0, 0, 1, 1, 1, dead ? DARK : TIMBER, cloth, M('_hull_stow'));
+    if (!dead && v.lights) w.box(R, 0, 0, 0, 1, 1, 1, LAMP, MAT.EMISSIVE, M('_lamps'));
+    else w.box(R, 0, 0, 0, 1, 1, 1, dead ? DARK : LENS, dead ? A : MAT.GLASS, M('_lamps'));
   }
-  if (!dead) w.box(R, 0, 0, 0, 1, 1, 1, TAIL, MAT.EMISSIVE, MESH.tank_tail);
+  if (!dead) w.box(R, 0, 0, 0, 1, 1, 1, TAIL, MAT.EMISSIVE, M('_tail'));
   const s = -v.wheel * 0.3;      // distance the tracks have run (main.js spins the wheels the other way)
   for (const sx of [-1, 1]) {
-    for (let k = 0; k < 7; k++) tankWheel(w, R, sx * 1.45, 0.38, -2.45 + k * 0.82, sx, v.wheel, 0.66, 0.5, wheelC, steelM, dead ? DARK : RUBBER, rubM, MESH.tank_wheel);
-    tankWheel(w, R, sx * 1.45, 0.66, -3.0, sx, v.wheel, 0.6, 0.5, wheelC, steelM, dead ? DARK : RUBBER, rubM, MESH.tank_wheel);        // idler
-    tankWheel(w, R, sx * 1.45, 0.7, 3.0, sx, v.wheel, 0.68, 0.52, dead ? DARK : STEEL, steelM, DARK, steelM, MESH.tank_sprocket);   // drive sprocket
+    for (let k = 0; k < K.wheels; k++) tankWheel(w, R, sx * 1.45, K.wy, K.w0 + k * K.dw, sx, v.wheel * 0.66 / K.wd, K.wd, 0.5, wheelC, steelM, dead ? DARK : RUBBER, rubM, M('_wheel'));
+    tankWheel(w, R, sx * 1.45, K.idler[1], K.idler[0], sx, v.wheel, K.idler[2], 0.5, wheelC, steelM, dead ? DARK : RUBBER, rubM, MESH.tank_wheel);        // idler
+    tankWheel(w, R, sx * 1.45, K.sprocket[1], K.sprocket[0], sx, v.wheel, K.sprocket[2], 0.52, dead ? DARK : STEEL, steelM, DARK, steelM, MESH.tank_sprocket);   // drive sprocket
     if (FAR) {    // far away: plain runs
       w.box(R, sx * 1.45, 1.04, 0, 0.6, 0.06, 6.0, trk, trkM);
       w.box(R, sx * 1.45, 0.03, 0, 0.6, 0.06, 5.0, trk, trkM);
-    } else trackLinks(w, R, sx * 1.45, s, trk, trkM);
+    } else trackLinks(w, R, K.path, sx * 1.45, s, trk, trkM);
   }
   const ty = dead ? 2.3 : TANK_TURRET[1], tr = dead ? 0.35 : 0;
   joint(vTur, R, TANK_TURRET[0], ty, TANK_TURRET[2], v.turret - v.yaw + (dead ? 0.6 : 0), tr * 0.3, tr);
-  w.box(vTur, 0, 0, 0, 1, 1, 1, paint, A, MESH.tank_turret);
-  w.box(vTur, 0, 0, 0, 1, 1, 1, DARK, steelM, MESH.tank_turret_gear);
+  w.box(vTur, 0, 0, 0, 1, 1, 1, paint, A, M('_turret'));
+  w.box(vTur, 0, 0, 0, 1, 1, 1, DARK, steelM, M('_turret_gear'));
   if (!FAR) {
-    w.box(vTur, 0, 0, 0, 1, 1, 1, dead ? DARK : CANVAS, cloth, MESH.tank_stow);
-    w.box(vTur, 0, 0, 0, 1, 1, 1, dead ? DARK : CAN, steelM, MESH.tank_cans);
-    w.box(vTur, 0.95, 1.6, 1.45, 0.022, 1.4, 0.022, DARK, MAT.METAL, CYL);           // whip aerials
-    w.box(vTur, -0.95, 1.4, 1.7, 0.022, 1.0, 0.022, DARK, MAT.METAL, CYL);
+    w.box(vTur, 0, 0, 0, 1, 1, 1, dead ? DARK : CANVAS, cloth, M('_stow'));
+    w.box(vTur, 0, 0, 0, 1, 1, 1, dead ? DARK : CAN, steelM, M('_cans'));
+    for (const a of K.whips) w.box(vTur, a[0], a[1], a[2], 0.022, a[3], 0.022, DARK, MAT.METAL, CYL);           // whip aerials
   }
-  for (const sx of [-1, 1]) w.box(vTur, sx * 1.4, 0.36, 0.5, 0.012, 0.1, 0.4, dead ? DARK : band, dead ? A : MAT.CLOTH);   // team stripe on the side armour
+  for (const sx of [-1, 1]) w.box(vTur, sx * K.stripe[0], K.stripe[1], K.stripe[2], 0.012, 0.1, 0.4, dead ? DARK : band, dead ? A : MAT.CLOTH);   // team stripe
   joint(vGun, vTur, 0, 0.4, -1.6, 0, dead ? -0.12 : v.gun, 0);
-  w.box(vGun, 0, 0, 0, 1, 1, 1, paint, A, MESH.tank_mantlet);
-  w.box(vGun, 0, 0, v.recoil * 0.45, 1, 1, 1, dead ? DARK : paint, A, MESH.tank_barrel);
+  w.box(vGun, 0, 0, 0, 1, 1, 1, paint, A, M('_mantlet'));
+  w.box(vGun, 0, 0, v.recoil * 0.45, 1, 1, 1, dead ? DARK : paint, A, M('_barrel'));
   joint(vMg, vTur, TANK_MG[0], TANK_MG[1], TANK_MG[2], (v.mgYaw ?? v.turret) - v.turret, v.mgPitch || 0, 0);   // the loader's machine gun on its skate ring
-  w.box(vMg, 0, 0, 0, 1, 1, 1, GUN, MAT.METAL, MESH.jeep_mg);
-  if (!FAR) w.box(vMg, 0, 0, 0, 1, 1, 1, dead ? DARK : CAN, steelM, MESH.jeep_mgbox);
+  w.box(vMg, 0, 0, 0, 1, 1, 1, GUN, MAT.METAL, MESH[K.mg + '_mg']);
+  if (!FAR) w.box(vMg, 0, 0, 0, 1, 1, 1, dead ? DARK : CAN, steelM, MESH[K.mg + '_mgbox']);
 }
 
 // where the jeep's pintle gun pivots and its steering wheel sits, in body space (main.js puts the crew's hands there)
 export const JEEP_MG = [0, 2.3, 0.25], JEEP_WHEEL = [-0.45, 1.55, -0.45, -0.9];
 
+const JEEPS = [
+  { p: 'jeep', shield: true, spare: [0, 1.45, 2.22, 0], aerial: [0.86, 2.62, 1.75], stripe: [0.912, 1.33, 0.95, 0.08, 0.5] },
+  { p: 'jeepb', shield: false, spare: [0, 1.4, -1.5, HALF_PI - 0.25], aerial: [-0.86, 2.5, 1.75], stripe: [0.92, 1.36, -0.05, 0.05, 0.7] },
+];
 function writeJeepMesh(w, v, paint, A, band, dead) {
   const R = vBody;   // everything but the wheels rides the springs
+  const K = variant(JEEPS, v), M = (n) => MESH[K.p + n];
   const tyre = dead ? DARK : RUBBER, tyreM = dead ? A : MAT.RUBBER, metal = dead ? A : MAT.METAL, cloth = dead ? A : MAT.CLOTH;
-  w.box(R, 0, 0, 0, 1, 1, 1, paint, A, MESH.jeep_body);
-  w.box(R, 0, 0, 0, 1, 1, 1, DARK, metal, MESH.jeep_chassis);
-  w.box(R, 0, 0, 0, 1, 1, 1, dead ? DARK : CANVAS, cloth, MESH.jeep_seats);
-  w.box(R, 0, 0, 0, 1, 1, 1, dead ? DARK : GLASSC, dead ? A : MAT.GLASS, MESH.jeep_glass);
+  w.box(R, 0, 0, 0, 1, 1, 1, paint, A, M('_body'));
+  w.box(R, 0, 0, 0, 1, 1, 1, DARK, metal, M('_chassis'));
+  w.box(R, 0, 0, 0, 1, 1, 1, dead ? DARK : CANVAS, cloth, M('_seats'));
+  w.box(R, 0, 0, 0, 1, 1, 1, dead ? DARK : GLASSC, dead ? A : MAT.GLASS, M('_glass'));
   if (!FAR) {
-    w.box(R, 0, 0, 0, 1, 1, 1, dead ? DARK : CAN, metal, MESH.jeep_kit);
-    if (!dead && v.lights) w.box(R, 0, 0, 0, 1, 1, 1, LAMP, MAT.EMISSIVE, MESH.jeep_lamps);
-    else w.box(R, 0, 0, 0, 1, 1, 1, dead ? DARK : LENS, dead ? A : MAT.GLASS, MESH.jeep_lamps);
+    w.box(R, 0, 0, 0, 1, 1, 1, dead ? DARK : CAN, metal, M('_kit'));
+    if (!dead && v.lights) w.box(R, 0, 0, 0, 1, 1, 1, LAMP, MAT.EMISSIVE, M('_lamps'));
+    else w.box(R, 0, 0, 0, 1, 1, 1, dead ? DARK : LENS, dead ? A : MAT.GLASS, M('_lamps'));
     joint(vPart, R, JEEP_WHEEL[0], JEEP_WHEEL[1], JEEP_WHEEL[2], 0, JEEP_WHEEL[3], -(v.steer || 0) * 1.4);
     w.box(vPart, 0, 0, 0, 1, 1, 1, DARK, metal, MESH.jeep_swheel);
-    w.box(R, 0.86, 2.62, 1.75, 0.014, 1.25, 0.014, DARK, metal, CYL);                  // whip aerial
+    w.box(R, K.aerial[0], K.aerial[1], K.aerial[2], 0.014, 1.25, 0.014, DARK, metal, CYL);                  // whip aerial
   }
-  if (!dead) w.box(R, 0, 0, 0, 1, 1, 1, TAIL, MAT.EMISSIVE, MESH.jeep_tail);
-  for (const sx of [-1, 1]) w.box(R, sx * 0.912, 1.33, 0.95, 0.012, 0.08, 0.5, dead ? DARK : band, dead ? A : MAT.CLOTH);   // team stripe on the rear quarter
-  joint(vPart, R, 0, 1.45, 2.22, 0, 0, 0);
+  if (!dead) w.box(R, 0, 0, 0, 1, 1, 1, TAIL, MAT.EMISSIVE, M('_tail'));
+  for (const sx of [-1, 1]) w.box(R, sx * K.stripe[0], K.stripe[1], K.stripe[2], 0.012, K.stripe[3], K.stripe[4], dead ? DARK : band, dead ? A : MAT.CLOTH);   // team stripe
+  joint(vPart, R, K.spare[0], K.spare[1], K.spare[2], 0, K.spare[3], 0);
   w.box(vPart, 0, 0, 0, 0.8, 0.8, 0.28, tyre, tyreM, FAR ? CYL : MESH.tyre);          // spare wheel
   if (!FAR) w.box(vPart, 0, 0, 0, 0.48, 0.48, 0.27, dead ? DARK : [0.22, 0.23, 0.18], metal, MESH.hub);
   for (const [sx, sz] of [[-1, -1.38], [1, -1.38], [-1, 1.35], [1, 1.35]]) {
     meshWheel(w, vRoot, sx * 0.98, 0.43, sz, sz < 0 ? (v.steer || 0) : 0, sz > 0 ? (v.wheelRear ?? v.wheel) : v.wheel, 0.86, 0.34, tyre, tyreM, dead ? DARK : [0.22, 0.23, 0.18], metal, true);   // rear axle locks on the handbrake
   }
   joint(vMg, R, JEEP_MG[0], JEEP_MG[1], JEEP_MG[2], (v.mgYaw ?? v.yaw) - v.yaw, v.mgPitch || 0, 0);
-  w.box(vMg, 0, 0, 0, 1, 1, 1, GUN, MAT.METAL, MESH.jeep_mg);
-  if (!FAR) w.box(vMg, 0, 0, 0, 1, 1, 1, dead ? DARK : CAN, metal, MESH.jeep_mgbox);
-  w.box(vMg, 0, 0, 0, 1, 1, 1, paint, A, MESH.jeep_mgshield);
+  w.box(vMg, 0, 0, 0, 1, 1, 1, GUN, MAT.METAL, M('_mg'));
+  if (!FAR) w.box(vMg, 0, 0, 0, 1, 1, 1, dead ? DARK : CAN, metal, M('_mgbox'));
+  if (K.shield) w.box(vMg, 0, 0, 0, 1, 1, 1, paint, A, MESH.jeep_mgshield);
 }
 
+const HELIS = [{ p: 'heli', blades: 4, stripe: 0.952 }, { p: 'helib', blades: 5, stripe: 0.9 }];
 function writeHeliMesh(w, v, paint, A, band, dead) {
-  const R = vRoot;
+  const R = vRoot, K = variant(HELIS, v), M = (n) => MESH[K.p + n];
   const metal = dead ? A : MAT.METAL;
-  w.box(R, 0, 0, 0, 1, 1, 1, paint, A, MESH.heli_body);
-  w.box(R, 0, 0, 0, 1, 1, 1, DARK, metal, MESH.heli_gear);
-  w.box(R, 0, 0, 0, 1, 1, 1, dead ? DARK : GLASSC, dead ? A : MAT.GLASS, MESH.heli_glass);
-  for (const sx of [-1, 1]) w.box(R, sx * 0.952, 1.25, 0.3, 0.012, 0.1, 0.9, dead ? DARK : band, dead ? A : MAT.CLOTH);   // team stripe on the cabin door
+  w.box(R, 0, 0, 0, 1, 1, 1, paint, A, M('_body'));
+  w.box(R, 0, 0, 0, 1, 1, 1, DARK, metal, M('_gear'));
+  w.box(R, 0, 0, 0, 1, 1, 1, dead ? DARK : GLASSC, dead ? A : MAT.GLASS, M('_glass'));
+  for (const sx of [-1, 1]) w.box(R, sx * K.stripe, 1.25, 0.3, 0.012, 0.1, 0.9, dead ? DARK : band, dead ? A : MAT.CLOTH);   // team stripe on the cabin door
   if (!dead) {
     w.box(R, 0, 0.6, -1.0, 0.12, 0.08, 0.12, [3, 0.2, 0.1], MAT.EMISSIVE, SPH);            // anti-collision beacon
     if (!FAR) {
@@ -931,15 +945,15 @@ function writeHeliMesh(w, v, paint, A, band, dead) {
     }
   }
   joint(vMg, R, 0, 0.8, -3.2, (v.mgYaw ?? v.yaw) - v.yaw, (v.mgPitch ?? -0.2) - v.pitch, 0);
-  w.box(vMg, 0, 0, 0, 1, 1, 1, GUN, MAT.METAL, MESH.heli_gun);
+  w.box(vMg, 0, 0, 0, 1, 1, 1, GUN, MAT.METAL, M('_gun'));
   joint(vPart, R, 0, 3.32, 0.2, v.rotor, 0, 0);
-  w.box(vPart, 0, 0, 0, 1, 1, 1, DARK, metal, MESH.heli_hub);
+  w.box(vPart, 0, 0, 0, 1, 1, 1, DARK, metal, M('_hub'));
   joint(vPart, R, 0, 3.32, 0.2, 0, 0, 0);
-  const blades = dead ? 2 : 4;
+  const blades = dead ? 2 : K.blades;
   for (let b = 0; b < blades; b++) {
-    joint(vMg, vPart, 0, 0, 0, v.rotor + (b / 4) * Math.PI * 2, dead ? -0.3 : 0.03, 0);
+    joint(vMg, vPart, 0, 0, 0, v.rotor + (b / K.blades) * Math.PI * 2, dead ? -0.3 : 0.03, 0);
     w.box(vMg, 0, 0, 0, 1, 1, 1, DARK, metal, MESH.heli_blade);
   }
   joint(vPart, R, 0.25, 3.0, 6.3, 0, v.rotor * 1.7, 0);
-  w.box(vPart, 0, 0, 0, 1, 1, 1, DARK, metal, MESH.heli_trotor);
+  w.box(vPart, 0, 0, 0, 1, 1, 1, DARK, metal, M('_trotor'));
 }

@@ -1,5 +1,5 @@
 // Game-wide constants shared by client and server.
-export const PROTOCOL_VERSION = 22; // 22: HELLO flags byte (spectate: the title screen watches the battle)
+export const PROTOCOL_VERSION = 23; // 23: parked helicopter doesn't turn with the view (shared physics: a stale side would mispredict)
 export const TICK_RATE = 60;
 export const DT = 1 / TICK_RATE;
 export const SNAPSHOT_EVERY = 3; // ticks between snapshots -> 20 Hz
