@@ -285,6 +285,9 @@ export class Game {
     const open = this.map.doors.filter((d) => d.open);
     w.ensure(2 + open.length * 2); w.u16(open.length);
     for (const d of open) w.u16(d.id);
+    const shoved = this.map.boxes.filter((b) => b.home);
+    w.ensure(2 + shoved.length * 8); w.u16(shoved.length);
+    for (const b of shoved) w.u16(b.id).pos(b.min[0]).pos(b.min[1]).pos(b.min[2]);
     ws.send(w.bytes());
     this.sendRoster(p);
     this.sendSquadMarks(p);
@@ -963,9 +966,38 @@ export class Game {
     if (boom !== BOOM.GRENADE) {
       // big blasts topple nearby trees and lamp posts
       const tr = Math.min(3.2, blockRadius);
-      for (const b of this.map.queryBoxes(x - tr, y - 3, z - tr, x + tr, y + 3, z + tr, [])) if (b.kind === KIND.TRUNK) destroyBox(this.map, b.id, out);
+      for (const b of this.map.queryBoxes(x - tr, y - 3, z - tr, x + tr, y + 3, z + tr, [])) if (b.kind === KIND.TRUNK || b.prop === 'tpole') destroyBox(this.map, b.id, out);
     }
     if (out.length) this.onDestroyed(out);
+    // containers: too tough to blow apart, but a blast shoves them along the ground
+    const SR = boom === BOOM.GRENADE ? 6 : 9;
+    for (const b of this.map.queryBoxes(x - SR, y - 4, z - SR, x + SR, y + 4, z + SR, [])) if (b.shove) this.shoveBox(b, x, z, boom);
+  }
+
+  // A blast at (x, z) pushes box b straight away from it, up to 1.8 m (a grenade) or 4.2 m (a rocket or shell) when
+  // it goes off right against it, sliding until something solid (another box, a soldier) is in the way. The new
+  // corner is quantized to wire precision before it's applied, so every client moves it to exactly the same place.
+  shoveBox(b, x, z, boom) {
+    const grenade = boom === BOOM.GRENADE, R = grenade ? 6 : 9, maxPush = grenade ? 1.8 : 4.2;
+    const hx = (b.max[0] - b.min[0]) / 2, hz = (b.max[2] - b.min[2]) / 2, cx = b.min[0] + hx, cz = b.min[2] + hz;
+    const d = Math.hypot(clamp(x, b.min[0], b.max[0]) - x, clamp(z, b.min[2], b.max[2]) - z);
+    if (d >= R) return;
+    let dx = cx - x, dz = cz - z; const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l;
+    const want = maxPush * Math.pow(1 - d / R, 0.8), tmp = [];
+    let moved = 0;
+    for (let s = 0.2; s <= want + 1e-6; s += 0.2) {
+      const nx = cx + dx * s, nz = cz + dz * s, ny = this.map.heightAt(nx, nz);
+      if (Math.abs(nx) + hx > PLAY_BOUND - 2 || Math.abs(nz) + hz > PLAY_BOUND - 2 || ny < 0.2) break;
+      if (this.map.queryBoxes(nx - hx + 0.05, ny + 0.25, nz - hz + 0.05, nx + hx - 0.05, ny + (b.max[1] - b.min[1]), nz + hz - 0.05, tmp).some((o) => o !== b && o.kind !== KIND.FLOOR)) break;
+      if ([...this.players.values()].some((p) => p.alive && p.s.veh < 0 && Math.abs(p.s.x - nx) < hx + 0.4 && Math.abs(p.s.z - nz) < hz + 0.4 && p.s.y < ny + 2.6)) break;
+      moved = s;
+    }
+    if (moved < 0.2) return;
+    const q = (v) => Math.round(v * 64) / 64;
+    const nx = cx + dx * moved, nz = cz + dz * moved;
+    const x0 = q(nx - hx), z0 = q(nz - hz), y0 = q(Math.min(this.map.heightAt(nx - hx * 0.8, nz - hz * 0.8), this.map.heightAt(nx + hx * 0.8, nz + hz * 0.8), this.map.heightAt(nx, nz)) - 0.03);
+    this.map.moveBox(b.id, x0, y0, z0);
+    this.evAll().u8(E.SHOVE).u16(b.id).pos(x0).pos(y0).pos(z0);
   }
 
   // ids may carry ids.fell (blocks that lost structural support): sent with bit 15 set so clients animate the fall

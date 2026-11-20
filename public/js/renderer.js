@@ -1223,7 +1223,7 @@ export class Renderer {
       data.set(m, n * BOX_STRIDE);
       const o = n * BOX_STRIDE + 16;
       const bld = b.building >= 0 ? map.buildings[b.building] : null;
-      if (b.kind === KIND.WALL && bld && !b.chimney) data[n * BOX_STRIDE + 11] = ((bld.cond ?? 1) + 1) * 1000 + bld.y0;   // condition + floor height for the wall shader
+      if (b.kind === KIND.WALL && bld && !b.chimney) data[n * BOX_STRIDE + 11] = ((bld.cond ?? 1) + 1) * 1000 + bld.y0 + (bld.barn ? 100000 : 0);   // condition + floor height for the wall shader (+100000: a barn's board cladding)
       if (b.kind === KIND.ROOF && bld) data[n * BOX_STRIDE + 11] = bld.cond ?? 1;
       if (b.chimney) data.set(b.cap ? [0.5, 0.48, 0.44, MAT.CONCRETE] : [0.5, 0.25, 0.16, MAT.STONE], o);   // brick stack, cast cap
       else if (b.kind === KIND.WALL) { const c = b.color || [0.75, 0.72, 0.66]; const l = (c[0] + c[1] + c[2]) / 3; data[o] = (c[0] * 0.6 + l * 0.4) * 0.8; data[o + 1] = (c[1] * 0.6 + l * 0.4) * 0.78; data[o + 2] = (c[2] * 0.6 + l * 0.4) * 0.74; data[o + 3] = MAT.PLASTER; }
@@ -1237,7 +1237,7 @@ export class Renderer {
       else if (b.kind === KIND.BRIDGE) { data[o] = 0.3; data[o + 1] = 0.22; data[o + 2] = 0.15; data[o + 3] = MAT.TIMBER; }   // pier
       else if (b.kind === KIND.AMMO) { data[o] = 0.21; data[o + 1] = 0.24; data[o + 2] = 0.15; data[o + 3] = MAT.AMMO; }
       else if (b.kind === KIND.SLAB || (b.kind === KIND.FLOOR && b.min[1] > bld?.y0)) { data[o] = 0.34; data[o + 1] = 0.25; data[o + 2] = 0.16; data[o + 3] = MAT.FLOOR; data[n * BOX_STRIDE + 11] = 2; }   // upper floor & stairs: timber
-      else if (b.kind === KIND.FLOOR) { const tiles = (b.building * 7919 % 3) === 0; data[o] = tiles ? 0.42 : 0.36; data[o + 1] = tiles ? 0.4 : 0.27; data[o + 2] = tiles ? 0.36 : 0.18; data[o + 3] = MAT.FLOOR; data[n * BOX_STRIDE + 11] = tiles ? 1 : 0; }
+      else if (b.kind === KIND.FLOOR) { const tiles = !bld?.barn && (b.building * 7919 % 3) === 0; data[o] = tiles ? 0.42 : 0.36; data[o + 1] = tiles ? 0.4 : 0.27; data[o + 2] = tiles ? 0.36 : 0.18; data[o + 3] = MAT.FLOOR; data[n * BOX_STRIDE + 11] = tiles ? 1 : 0; }
       else { data[o] = 0.56; data[o + 1] = 0.5; data[o + 2] = 0.35; data[o + 3] = MAT.SANDBAG; }
       n++;
     }
@@ -1280,7 +1280,7 @@ export class Renderer {
     this.propVis = visible;
     for (const set of Object.values(this.propSets)) set.n = 0;
     for (const p of this.map.props || []) {
-      if (p.broken || (p.boxId >= 0 && !visible[p.boxId]) || (p.support >= 0 && !visible[p.support])) continue;   // broken: smashed into debris
+      if (p.broken || (p.boxId >= 0 && !visible[p.boxId] && p.fallYaw === undefined) || (p.support >= 0 && !visible[p.support])) continue;   // broken: smashed into debris
       const look = PROP_LOOK[p.t]; if (!look) continue;
       if (p.fallYaw !== undefined) {   // knocked over in some direction (signs hit by vehicles): tilt about the base along fallYaw
         const A = this.propA || (this.propA = mat4.create()), B = this.propB || (this.propB = mat4.create());

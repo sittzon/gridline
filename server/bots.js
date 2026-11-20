@@ -1,11 +1,14 @@
 // Server-side AI soldiers. Bots produce the exact same input structures as human clients,
 // so they go through the same authoritative simulation path (infantry and vehicles).
+import { concealment } from '../shared/grass.js';
 import { BTN, TICK_RATE, FLAG, WEAPONS, CALLOUT } from '../shared/constants.js';
 import { KIND } from '../shared/map.js';
 import { eyeHeight } from '../shared/sim.js';
 import { VT, VDEF, seatWorld } from '../shared/vehicles.js';
 import { wrapAngle, clamp } from '../shared/math.js';
 import { routeToFlag } from './routes.js';
+// where a bot looks for a soldier's body: chest high standing, lower crouched, just off the ground prone
+const bodyY = (st) => (st.prone ? 0.35 : st.crouch ? 0.9 : 1.3);
 
 export class BotBrain {
   constructor(game, player) {
@@ -216,7 +219,10 @@ export class BotBrain {
       const ang = Math.abs(wrapAngle(Math.atan2(-dx, -dz) - this.yaw));
       const loud = g.tick - o.lastFireTick < TICK_RATE && d < 30 + sk * 40;
       if (ang > fov && d > 6 + sk * 8 && !loud) continue;
-      if (!g.map.visible(ex, ey, ez, o.s.x, o.s.y + 1.3, o.s.z)) continue;
+      // lying (or crouched) in long grass: only seen from much closer (one it's already fighting it keeps a little longer)
+      const conc = this.concealOf(o);
+      if (conc > 0.05 && d > Math.max(4, range * (1 - conc * (o === this.target ? 0.6 : 0.88)))) continue;
+      if (!g.map.visible(ex, ey, ez, o.s.x, o.s.y + bodyY(o.s), o.s.z)) continue;
       best = o; bestD = d;
     }
     for (const v of g.vehicles) {
@@ -233,7 +239,7 @@ export class BotBrain {
       if (av.s.veh >= 0) {
         const v = g.vehicles[av.s.veh];
         if (v && v.alive && Math.hypot(v.x - ex, v.z - ez) < 160 && g.map.visible(ex, ey, ez, v.x, v.y + VDEF[v.type].cy + 0.8, v.z)) { bestVeh = v; best = null; avenging = true; }
-      } else if (Math.hypot(av.s.x - ex, av.s.z - ez) < 140 && g.map.visible(ex, ey, ez, av.s.x, av.s.y + 1.3, av.s.z)) { best = av; bestVeh = null; avenging = true; }
+      } else if (Math.hypot(av.s.x - ex, av.s.z - ez) < 140 * (1 - this.concealOf(av) * 0.7) && g.map.visible(ex, ey, ez, av.s.x, av.s.y + bodyY(av.s), av.s.z)) { best = av; bestVeh = null; avenging = true; }
     }
     const newTarget = bestVeh || best;
     if (newTarget && newTarget !== (this.targetVeh || this.target)) {
@@ -243,6 +249,13 @@ export class BotBrain {
     }
     this.target = bestVeh ? null : best;
     this.targetVeh = bestVeh;
+  }
+
+  // how hidden soldier o is in the grass right now (worked out once a tick per soldier, shared by every bot)
+  concealOf(o) {
+    const g = this.g;
+    if (o._concTick !== g.tick) { o._concTick = g.tick; o._conc = concealment(g.map, o.s, g.tick - o.lastFireTick < TICK_RATE * 1.5); }
+    return o._conc;
   }
 
   aimAt(tx, ty, tz, turnRate, ballistic = 0) {
@@ -367,7 +380,10 @@ export class BotBrain {
       if (g.tick > this.nextStrafe) { this.strafe = -this.strafe; this.nextStrafe = g.tick + TICK_RATE * (0.8 + Math.random()); }
     } else if (t && t.alive) {
       this.weapon = 0;
-      const a = this.aimAt(t.s.x, t.s.y + (t.s.crouch ? 0.9 : 1.25), t.s.z, turnRate);
+      // a target down in the grass is a guess: the aim keeps wandering (a little under a degree to ~4 degrees)
+      const conc = this.concealOf(t);
+      if (conc > 0.1) this.aimErr = Math.max(this.aimErr, conc * 0.075);
+      const a = this.aimAt(t.s.x, t.s.y + (t.s.prone ? 0.3 : t.s.crouch ? 0.9 : 1.25), t.s.z, turnRate);
       const dist = a.dist;
       if (g.tick > this.nextStrafe) { this.strafe = Math.random() < 0.5 ? -1 : 1; this.nextStrafe = g.tick + TICK_RATE * (0.6 + Math.random()); }
       mx = this.strafe * (dist < 50 ? 0.9 : 0.4);

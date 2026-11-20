@@ -2,7 +2,7 @@
 import { Renderer, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK, QUALITY, renderSize, deviceClass, resScale, presetDensity } from './renderer.js';
 import { Effects } from './particles.js';
 import { loadMeshes } from './meshes.js';
-import { ShapeWriter, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh } from './models.js';
+import { RELOAD_KEYS, ShapeWriter, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh } from './models.js';
 import { loadCharacters, Rig, animate, armIK, writePalette, bonePos, WHEEL_GRIP } from './characters.js';
 import { Audio } from './audio.js';
 import { houseDetail } from './houses.js';
@@ -118,7 +118,11 @@ function drawSoldier(p, key) {
     const L = bonePos(rig, 'upperarm_l'), R = bonePos(rig, 'upperarm_r');
     const run = (p.sprint || (p.speed || 0) > 6.6) && !p.ads ? 1 : 0;
     st.runT = (st.runT || 0) + (run - (st.runT || 0)) * Math.min(1, animDt * 8);
-    const reloadDip = p.reload ? 0.5 : 0;
+    // a rifle reload plays out in full (reloadPose): timed from when this soldier's reload flag came on
+    let reloadP = -1;
+    if (p.reload && (p.weapon || 0) === 0) { if (!st.reloadT0) st.reloadT0 = G.time; reloadP = clamp((G.time - st.reloadT0) / WEAPONS[0].reload, 0, 1); } else st.reloadT0 = 0;
+    if (p.reloadAt !== undefined) reloadP = p.reloadAt;   // dev (BF.debugSoldiers): a reload frozen at that point
+    const reloadDip = reloadP >= 0 ? 0.3 : p.reload ? 0.5 : 0;
     if (p.seated) mat4.compose(aimM, (L[0] + R[0]) / 2 + Math.cos(p.yaw) * 0.06, (L[1] + R[1]) / 2 - 0.36, (L[2] + R[2]) / 2 - Math.sin(p.yaw) * 0.06, p.yaw + 0.3, 1.05, 0.15, 1, 1, 1);   // riding: rifle upright between the knees
     else {
       const kb = recoil * 0.035, sy = Math.sin(p.yaw), cy = Math.cos(p.yaw);
@@ -126,7 +130,7 @@ function drawSoldier(p, key) {
     }
     const ce = G.camEye || [p.x, p.y, p.z];
     const ww = writerFor(p.x, p.y + 1, p.z, 1.2), wd = Math.hypot(p.x - ce[0], p.y - ce[1], p.z - ce[2]);
-    const hw = writeHeldWeapon(ww || dynShadow, aimM, { ...p, far: !ww || ww === dynShadow || wd > 30, mid: wd > 9 });
+    const hw = writeHeldWeapon(ww || dynShadow, aimM, { ...p, reloadP, far: !ww || ww === dynShadow || wd > 30, mid: wd > 9 });
     armIK(rig, hw.grip, hw.fore, hw.wristR, hw.wristL);
     (st.aim ||= new Float32Array(16)).set(aimM); st.armed = true;
   } else st.armed = false;
@@ -282,8 +286,12 @@ const net = new Net({
       if (map.boxes[id].kind === KIND.TRUNK) renderer.fellTree(id, (id * 2.399) % 6.283, true);
       const sg = map.boxes[id].sign && map.props.find((p) => p.postId === id);   // signposts already run down: lying flat
       if (sg) { sg.fallYaw = (id * 2.399) % 6.283; sg.tilt = -Math.PI / 2 + 0.06; }
+      const tp = map.boxes[id].prop === 'tpole' && map.props.find((p) => p.t === 'tpole' && p.boxId === id);   // telephone poles already down
+      if (tp) { tp.fallYaw = (id * 2.399) % 6.283; tp.tilt = -Math.PI / 2 + 0.06; }
     }
     for (const di of w.openDoors || []) { const d = map.doors[di]; if (d) { setDoor(map, d, true); d.ang = 1; } }
+    for (const [id, x0, y0, z0] of w.shoved || []) if (map.boxes[id]) map.moveBox(id, x0, y0, z0);   // containers blasts have moved
+    renderer.refreshProps?.();
     w.towers.forEach(({ dir, landed }, i) => {   // masts already down (or coming down) when we arrive
       const t = map.towers[i]; if (!t || dir < 0) return;
       toppleTower(map, t, dir); if (landed) landTower(map, t);
@@ -335,6 +343,7 @@ const net = new Net({
   },
   disconnected() { G.pending.length = 0; },
   kicked(reason, retry) {
+    if (/out of date/i.test(reason) && protocolReload()) return;   // a new build is up: fetch it and reload (title screen or in game)
     if (!G.inGame && net.spectate) { G.spectating = false; return; }   // the title screen just goes back to its own scenery
     hud.setConn(reason);
     if (!retry) { $('#menu').hidden = false; $('#menuMsg').textContent = reason; hud.show(false); G.inGame = false; document.exitPointerLock?.(); }
@@ -443,7 +452,7 @@ function screenFx(eye, fov, dt) {
   for (const p of plumes) { const age = G.time - p.t0; const fire = age < 3 ? age / 3 : 1 - clamp((age - p.dur * 0.6) / (p.dur * 0.4), 0, 1); if (fire > 0.05) src.push([p.x, p.y + 2.5, p.z, 3.5 * p.k, fire]); }
   for (const rv of G.vehicles.values()) {
     if (rv.burning && rv.alive) src.push([rv.x, rv.y + 2.6, rv.z, 2.5, 0.8]);
-    else if (rv.alive && rv.type === VT.TANK && (rv.occ & 1)) { const p = toWorld(rv.x, rv.y, rv.z, rv.yaw, 0, 2.2, -2.6, [0, 0, 0]); src.push([p[0], p[1], p[2], 1.6, 0.45]); }
+    else if (rv.alive && rv.type === VT.TANK && (rv.occ & 1)) { const p = toWorld(rv.x, rv.y, rv.z, rv.yaw, 0, 2.2, -2.6, [0, 0, 0]); src.push([p[0], p[1], p[2], 1.8, 0.62]); }   // engine deck haze
   }
   for (let i = G.heat.length - 1; i >= 0; i--) { const h = G.heat[i]; h.t += dt; if (h.t > h.life) { G.heat.splice(i, 1); continue; } src.push([h.x, h.y, h.z, h.r, 1 - h.t / h.life]); }
   let n = 0;
@@ -543,17 +552,14 @@ let wireSpans = null;
 const wireM = mat4.create(), WIRE_COL = [0.05, 0.05, 0.05];
 function drawWires(dt, eye) {
   if (!wireSpans) {
-    wireSpans = [];
-    for (const line of map.poleLines || []) for (let i = 0; i + 1 < line.length; i++) {
-      const pa = map.props.find((p) => p.t === 'tpole' && Math.abs(p.x - line[i][0]) < 0.01 && Math.abs(p.z - line[i][2]) < 0.01);
-      const pb = map.props.find((p) => p.t === 'tpole' && Math.abs(p.x - line[i + 1][0]) < 0.01 && Math.abs(p.z - line[i + 1][2]) < 0.01);
-      wireSpans.push({ a: line[i], b: line[i + 1], pa, pb, ph: Math.random() * 6.28, kick: 0 });
-    }
+    // map.powerSpans: pole to pole, pole to a house's eaves, house to house; each end held up by a box (the pole's
+    // collider, the wall block the insulator is fixed to) and gone with it
+    wireSpans = (map.powerSpans || []).map((sp) => ({ a: sp.a, b: sp.b, boxes: sp.boxes, ph: Math.random() * 6.28, kick: 0 }));
   }
   for (let i = wireKicks.length - 1; i >= 0; i--) if ((wireKicks[i].t += dt) > 0.2) wireKicks.splice(i, 1);
   const wind = (G.env.windSpeed || 0) * (0.5 + G.env.rain * 0.8);
   for (const sp of wireSpans) {
-    if ((sp.pa && !G.visAlive[sp.pa.boxId]) || (sp.pb && !G.visAlive[sp.pb.boxId])) continue;   // a felled pole drops its spans
+    if (!G.visAlive[sp.boxes[0]] || !G.visAlive[sp.boxes[1]]) continue;   // a felled pole or a shot-away wall drops its spans
     const mx = (sp.a[0] + sp.b[0]) / 2, mz = (sp.a[2] + sp.b[2]) / 2;
     if (Math.hypot(mx - eye[0], mz - eye[2]) > 170) continue;
     for (const k of wireKicks) { const d = Math.hypot(k.x - mx, k.z - mz); if (d < 45) sp.kick = Math.max(sp.kick, k.k * (1 - d / 45)); }
@@ -563,9 +569,10 @@ function drawWires(dt, eye) {
     const amp = 0.012 * wind + heli * 0.6 + sp.kick * 0.9;
     const span = Math.hypot(sp.b[0] - sp.a[0], sp.b[2] - sp.a[2]), sag = span * 0.035;
     const nx = -(sp.b[2] - sp.a[2]) / span, nz = (sp.b[0] - sp.a[0]) / span;   // sideways, across the line
-    for (const side of [-0.55, 0.55]) {
-      const p0 = [sp.a[0] + Math.cos(sp.a[3]) * side, sp.a[1] + 0.17, sp.a[2] - Math.sin(sp.a[3]) * side];
-      const p1 = [sp.b[0] + Math.cos(sp.b[3]) * side, sp.b[1] + 0.17, sp.b[2] - Math.sin(sp.b[3]) * side];
+    for (const side of [-1, 1]) {   // two wires, spread by each end's crossarm (0.55 m) or wall insulators
+      const sa = side * (sp.a[4] ?? 0.55), sb = side * (sp.b[4] ?? 0.55);
+      const p0 = [sp.a[0] + Math.cos(sp.a[3]) * sa, sp.a[1] + 0.17, sp.a[2] - Math.sin(sp.a[3]) * sa];
+      const p1 = [sp.b[0] + Math.cos(sp.b[3]) * sb, sp.b[1] + 0.17, sp.b[2] - Math.sin(sp.b[3]) * sb];
       const swing = Math.sin(G.time * (1.2 + heli * 6) + sp.ph + side) * amp + Math.sin(G.time * 3.1 + sp.ph * 2) * amp * 0.25;
       let prev = p0;
       for (let k = 1; k <= 8; k++) {
@@ -629,12 +636,59 @@ function knockSign(b, v = null) {
   signsFalling.add(sg);
   fx_impactSign(sg);
 }
+// a telephone pole snapped at its foot (a tank, or a blast): it topples like a felled tree, away from whatever hit it,
+// slowly at first (it's tall), and lies where it fell; its wires come down with it (drawWires)
+function knockPole(b, v = null) {
+  const p = map.props.find((q) => q.t === 'tpole' && q.boxId === b.id);
+  if (!p || p.fallYaw !== undefined) return;
+  let dir = (b.id * 2.399) % 6.283;
+  if (!v) { let bd = 9; for (const rv of G.vehicles.values()) { const d = Math.hypot(rv.x - p.x, rv.z - p.z); if (d < bd) { bd = d; v = rv; } } }
+  if (v) dir = Math.atan2(-(v.vx ?? -Math.sin(v.yaw)), -(v.vz ?? -Math.cos(v.yaw)));
+  else if (G.lastBlast) dir = Math.atan2(G.lastBlast[0] - p.x, G.lastBlast[1] - p.z);
+  p.fallYaw = dir; p.tilt = -0.01; p.fallV = 0.25; p.grav = 2.2; p.len = 7.2;
+  signsFalling.add(p);
+  fx.impact(p.x, p.y + 0.4, p.z, 0, 1, 0, 2, [0.3, 0.22, 0.14]);
+  audio.crumble([p.x, p.y + 0.5, p.z]);
+}
 function knockSigns(dt) {
   if (!signsFalling.size) return;
   for (const sg of signsFalling) {
-    sg.fallV += dt * 9 * Math.cos(sg.tilt);   // gravity pulls harder the further it leans
+    sg.fallV += dt * (sg.grav || 9) * Math.cos(sg.tilt);   // gravity pulls harder the further it leans
     sg.tilt -= sg.fallV * dt;
-    if (sg.tilt <= -Math.PI / 2 + 0.06) { sg.tilt = -Math.PI / 2 + 0.06; signsFalling.delete(sg); fx.impact(sg.x - Math.sin(sg.fallYaw) * 1.6, sg.y + 0.1, sg.z - Math.cos(sg.fallYaw) * 1.6, 0, 1, 0, 2, [0.4, 0.35, 0.28]); }
+    if (sg.tilt <= -Math.PI / 2 + 0.06) {
+      sg.tilt = -Math.PI / 2 + 0.06; signsFalling.delete(sg);
+      const L = sg.len || 1.6;
+      fx.impact(sg.x - Math.sin(sg.fallYaw) * L, sg.y + 0.1, sg.z - Math.cos(sg.fallYaw) * L, 0, 1, 0, sg.len ? 4 : 2, [0.4, 0.35, 0.28]);
+      if (sg.len) { audio.impact([sg.x - Math.sin(sg.fallYaw) * L * 0.6, sg.y, sg.z - Math.cos(sg.fallYaw) * L * 0.6], 0); G.shake = Math.min(1.2, (G.shake || 0) + 0.15 * Math.max(0, 1 - Math.hypot(sg.x - G.pred.x, sg.z - G.pred.z) / 25)); }
+    }
+  }
+  renderer.refreshProps();
+}
+// ---- containers shoved by blasts: the collider moves at once (map.moveBox), the prop skids there, rocking ----
+const shoved = [];
+function shoveProp(id, x0, y0, z0) {
+  const b = map.boxes[id], p = b.propObj;
+  const from = p ? [p.x, p.y, p.z] : null;   // where it's drawn now (mid-slide, if it was already moving)
+  map.moveBox(id, x0, y0, z0);
+  if (!p) return;
+  const to = [p.x, p.y, p.z], dist = Math.hypot(to[0] - from[0], to[2] - from[2]);
+  const prev = shoved.findIndex((sv) => sv.p === p); if (prev >= 0) shoved.splice(prev, 1);
+  p.x = from[0]; p.y = from[1]; p.z = from[2];
+  shoved.push({ p, from, to, t: 0, dur: 0.35 + dist * 0.12, yaw0: p.yaw, kick: (Math.random() - 0.5) * 0.12 * Math.min(1, dist / 3) });
+  audio.impact([from[0], from[1] + 1.2, from[2]], 3);
+  fx.impact(from[0], from[1] + 0.3, from[2], 0, 1, 0, 3, [0.36, 0.32, 0.26]);
+}
+function updateShoved(dt) {
+  if (!shoved.length) return;
+  for (let i = shoved.length - 1; i >= 0; i--) {
+    const sv = shoved[i], p = sv.p;
+    sv.t += dt;
+    const u = Math.min(1, sv.t / sv.dur), e = 1 - (1 - u) * (1 - u);   // fast off the mark, grinding to a stop
+    p.x = sv.from[0] + (sv.to[0] - sv.from[0]) * e; p.z = sv.from[2] + (sv.to[2] - sv.from[2]) * e;
+    p.y = sv.from[1] + (sv.to[1] - sv.from[1]) * e + Math.sin(u * Math.PI) * 0.12;
+    p.yaw = sv.yaw0 + sv.kick * e;
+    if (Math.random() < dt * 14 && u < 0.9) fx.impact(p.x, p.y + 0.1, p.z, 0, 1, 0, 1, [0.36, 0.32, 0.26]);   // dust along the drag
+    if (u >= 1) shoved.splice(i, 1);
   }
   renderer.refreshProps();
 }
@@ -704,7 +758,7 @@ function updateLooseProps(dt) {
     const g = map.groundAt(f.x, f.z, f.y) + L.r * f.s;
     if (f.y < g) {
       f.y = g;
-      if (f.vy < -1.5) {   // bounce, losing most of its speed
+      if (f.vy < -1.5 - 9.8 * dt) {   // bounce, losing most of its speed (one frame of gravity is not a bounce)
         f.vy = -f.vy * (hay ? 0.2 : 0.32); const keep = hay ? 0.8 : 0.62; f.vx *= keep; f.vz *= keep; f.wr *= 0.4; f.wy *= 0.6; f.bounced++;
         if (!hay) { f.wp *= 0.5; if (f.bounced < 4) audio.impact([f.x, f.y, f.z], 1); }
       } else {
@@ -788,7 +842,7 @@ function resetWorldState() {
   G.visAlive.set(map.alive);   // fallen-mast colliders stay hidden
   for (const t of map.towers) t.anim = null;
   for (const d of map.doors) d.ang = 0;
-  for (const p of map.props) if (p.t === 'sign') { delete p.fallYaw; delete p.tilt; delete p.fallV; }   // signs stand again
+  for (const p of map.props) if (p.t === 'sign' || p.t === 'tpole') { delete p.fallYaw; delete p.tilt; delete p.fallV; }   // signs and poles stand again
   signsFalling.clear(); renderer.refreshProps?.();
   renderer.clearGroundFx();
   depotPads();
@@ -893,15 +947,15 @@ function buildExtraStatic() {
   // staircases: the step colliders are solid blocks; what's drawn is a joinery staircase over them - oak treads with
   // a nosing, recessed painted risers, a panelled side under the flight, a sloped stringer, handrail on balusters
   // and a newel post
-  for (const b of map.buildings) {
-    const st = b.stair; if (!st) continue;
+  for (const b of map.buildings) for (const st of [b.stair, b.stair2]) {   // (a three-storey house has a second flight)
+    if (!st) continue;
     const W = (u, v) => (st.along === 'x' ? [u, v] : [v, u]);
     const box3 = (u0, u1, y0, y1, v0, v1, col, mat) => { const [xa, za] = W(Math.min(u0, u1), Math.min(v0, v1)), [xb, zb] = W(Math.max(u0, u1), Math.max(v0, v1)); add((xa + xb) / 2, (y0 + y1) / 2, (za + zb) / 2, xb - xa, y1 - y0, zb - za, col, mat); };
     const vo = st.vOpen, vw = st.vWall, inward = Math.sign(vo - vw), oak = [0.38, 0.26, 0.15], paint = [0.78, 0.75, 0.68], dark = [0.3, 0.21, 0.13];
     const uAt = (k) => st.s0 + st.up * k * st.run, topAt = (k) => st.y + st.rise * (k + 1);
     // each step is its own destructible collider: a blown-out step takes its tread, riser, side panel, stringer and
     // handrail piece and baluster with it; neighbours get an end board so the flight never shows a hollow inside
-    const alive = (k) => k >= 0 && k < st.steps && (!b.stairIds || G.visAlive[b.stairIds[k]]);
+    const alive = (k) => k >= 0 && k < st.steps && (!(st.ids || b.stairIds) || G.visAlive[(st.ids || b.stairIds)[k]]);
     const pitch = Math.atan2(st.rise, st.run), seg = Math.hypot(st.run, st.rise) + 0.02;
     const [dx, dz] = W(st.up, 0), yaw = Math.atan2(-dx, -dz);
     const sloped = (k, v, yOff, sy, sz, col) => {   // a piece of the line through the nosings, over step k
@@ -1333,6 +1387,11 @@ function onEvents(r) {
         if (d) { setDoor(map, d, open); audio.door(doorMid(d), open); }
         break;
       }
+      case E.SHOVE: {   // a container a blast moved: its collider at once, the prop slides there over half a second
+        const id = r.u16(), x0 = r.pos(), y0 = r.pos(), z0 = r.pos();
+        if (map && map.boxes[id]) shoveProp(id, x0, y0, z0);
+        break;
+      }
       case E.TOPPLE: {   // collision follows at once; the fall itself plays on the interpolated timeline
         const ti = r.u8(), dir = r.u8(), phase = r.u8(), t = map?.towers[ti];
         if (t) { if (phase === 0) toppleTower(map, t, dir); else landTower(map, t); }
@@ -1508,6 +1567,7 @@ function processEvents(renderTick) {
         }
         if (b.kind === KIND.GLASS) { fx.glassShatter(b); audio.glass([bx, (b.min[1] + b.max[1]) / 2, bz]); continue; }   // a pane bursts
         if (b.sign) { knockSign(b); continue; }                                                                          // signpost run down
+        if (b.prop === 'tpole') { knockPole(b); continue; }                                                             // telephone pole felled
         if (b.kind === KIND.FENCE) { fenceSmashed(b); G.staticDirty = true; continue; }                                 // driven through
         if (b.barrel || b.hay) {   // knocked loose by a vehicle (the nearest moving one), or burst by a blast
           let veh = null, best = 6;
@@ -1610,6 +1670,7 @@ function onLocalCrush(ids, v) {
     const b = map.boxes[id];
     G.visAlive[id] = 0;
     if (b.sign) { knockSign(b, v); continue; }
+    if (b.prop === 'tpole') { knockPole(b, v); continue; }
     if (b.kind === KIND.FENCE) { fenceSmashed(b, v); G.staticDirty = true; continue; }
     if (b.barrel || b.hay) { launchProp(b, v.vx, v.vz); continue; }
     if (b.kind === KIND.SANDBAG) { fx.sandbagBurst(b, v.vx, v.vz, v.type === VT.TANK); audio.crumble([(b.min[0] + b.max[0]) / 2, b.min[1], (b.min[2] + b.max[2]) / 2]); G.staticDirty = true; continue; }
@@ -2133,7 +2194,7 @@ function frame(now) {
   writeTowers(eye); pm('w.flags+doors+towers');
   updateBirds(dt, eye); pm('w.birds');
   knockSigns(dt);
-  updateToppling(dt); pm('w.signs+toppling');
+  updateToppling(dt); updateShoved(dt); pm('w.signs+toppling');
   drawWires(dt, eye); pm('w.wires');
   nudgeFurniture(dt, eye); pm('w.furniture');
   updateBanner(dt);
@@ -2146,7 +2207,7 @@ function frame(now) {
   vm.reset(); vmPartCount = 0;
   if (G.alive && !inVeh && !window.BF?.camOverride && !G.camTrans && G.spawnT >= SPAWN_DUR * 0.9) {
     const W = WEAPONS[s.weapon];
-    const reloadP = s.reload > 0 ? 1 - s.reload / W.reload : -1;
+    const reloadP = window.BF?.reloadAt ?? (s.reload > 0 ? 1 - s.reload / W.reload : -1);   // BF.reloadAt (dev): pose the reload at that point
     const vmIn = {
       camPos: eye, yaw, pitch, weapon: s.weapon, ads: G.adsT, bob: G.bob, bobAmt: G.bobAmt, sway: [G.swayX, G.swayY],
       stab: G.stabT || 0, recoil: G.recoil, reload: reloadP, switchT: s.switchT > 0 ? Math.sin((s.switchT / 0.45) * Math.PI) : 0, sprint: G.sprintT, team: G.team,
@@ -2192,7 +2253,8 @@ function frame(now) {
   if (G.lampsOn) for (const l of map.lamps) {
     if (!map.alive[l.boxId]) continue;
     const at = lampHead(l), L = LAMP_LIGHT[l.kind];
-    lights.push({ x: at[0], y: at[1] - 0.15, z: at[2], r: L[0], cr: 1, cg: L[2], cb: L[3], i: L[1] });
+    const k = l.size ? clamp(Math.sqrt(l.size / 20), 0.7, 1.6) : 1;   // a room's light fills the room: reach and brightness with its size (20 m2 = 1)
+    lights.push({ x: at[0], y: at[1] - 0.15, z: at[2], r: L[0] * k, cr: 1, cg: L[2], cb: L[3], i: L[1] * Math.sqrt(k) });
   }
   // 12 light slots: kept lights (the flashlight), up to 4 short-lived ones (muzzle flashes, blasts) and a fixed budget
   // of the nearest lamps. The lamp budget never shrinks when a gun fires, and lamps fade out as they near the edge
@@ -3629,6 +3691,35 @@ fetch('/api/status').then((r) => r.json()).then((s) => {
   if (G.round === null && typeof s.time === 'number') { G.menuHour = s.time; G.env.time = s.time; G.env.rain = rain; G.env.cloud = cloud; G.env.wet = rain; }
 }).catch(() => { $('#serverInfo').textContent = 'Server offline — retrying'; if (!map) initWorld(1337); });
 
+// The server runs a different protocol (a new build): fetch the new files and reload, by ourselves. The service worker
+// serves from its cache, so it's updated first (the new one installs, takes over, and its cache has the new build);
+// we reload once it has, or after a few seconds regardless. A client newer than the server (the server not restarted
+// yet) would reload for ever, so at most two tries a minute; then it says so and tries again in a while.
+function protocolReload() {
+  let tries = [];
+  try { tries = JSON.parse(sessionStorage.getItem('gl.protoReload') || '[]').filter((t) => Date.now() - t < 60000); } catch {}
+  if (tries.length >= 2) {
+    hud.setConn('Server is on a different version — retrying shortly');
+    setTimeout(() => { try { sessionStorage.removeItem('gl.protoReload'); } catch {} location.reload(); }, 45000);
+    return false;
+  }
+  try { sessionStorage.setItem('gl.protoReload', JSON.stringify([...tries, Date.now()])); } catch {}
+  hud.setConn('Updating to the new version…');
+  if (G.inGame) hud.notice('UPDATING TO THE NEW VERSION', '#f2c14e', 6, 3);
+  let done = false;
+  const go = () => { if (!done) { done = true; location.reload(); } };
+  if ('serviceWorker' in navigator && navigator.serviceWorker.controller) {
+    navigator.serviceWorker.addEventListener('controllerchange', go);
+    navigator.serviceWorker.getRegistration().then(async (reg) => {
+      if (!reg) return go();
+      await reg.update();
+      if (!reg.installing && !reg.waiting) go();   // nothing new to install: the cache already has this build
+    }).catch(go);
+    setTimeout(go, 10000);   // (an install that hangs)
+  } else setTimeout(go, 300);
+  return true;
+}
+
 if ('serviceWorker' in navigator) {
   const hadController = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.register('/sw.js').then((reg) => setInterval(() => reg.update().catch(() => {}), 5 * 60 * 1000)).catch(() => {});
@@ -3650,5 +3741,5 @@ boot('frame-rate probe starts');
 dynRes.probe(() => boot('frame-rate probe done'));
 boot('frame loop starts'); lastFrame = performance.now(); requestAnimationFrame(frame);
 
-window.BF = { boot: bootLog, prof: profile, get dynRes() { return dynRes; }, bench(opts) { return runBench({ G, map, renderer, done: () => dynRes.reset() }, opts); }, G, net, input, hud, birds, chars: { get CHARS() { return CHARS; }, charRigs, charState, charFrame }, get renderer() { return renderer; }, get map() { return map; }, get fx() { return fx; }, previewDeath(killer = -1) { G.killer = killer; onSelfDeath(); G.deathPreview = 4.5 + DEATH_EXTRA; },
+window.BF = { reloadKeys: RELOAD_KEYS, boot: bootLog, prof: profile, get dynRes() { return dynRes; }, bench(opts) { return runBench({ G, map, renderer, done: () => dynRes.reset() }, opts); }, G, net, input, hud, birds, chars: { get CHARS() { return CHARS; }, charRigs, charState, charFrame }, get renderer() { return renderer; }, get map() { return map; }, get fx() { return fx; }, previewDeath(killer = -1) { G.killer = killer; onSelfDeath(); G.deathPreview = 4.5 + DEATH_EXTRA; },
   previewMast(i = 0, dir = 3) { const t = map.towers[i]; if (!t) return 'no mast'; t.anim = { dir, t0: G.time, preview: true }; audio.mastSnap([t.x, t.y + 2, t.z]); return `falling for ${TOWER.fall} s`; } };   // previewDeath: play the death cam locally; previewMast: play a mast's fall and collapse (visual only)

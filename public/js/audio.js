@@ -523,8 +523,9 @@ export class Audio {
     this.wind.g.gain.setTargetAtTime(0.025 + Math.min(25, windSpeed) * 0.009, t, 0.5);
     this.wind.f.frequency.setTargetAtTime(220 + windSpeed * 35, t, 0.5);
     this.rainNode.rg.gain.setTargetAtTime(rain * 0.32, t, 0.5);
-    this.rainNode.rf.frequency.setTargetAtTime(indoor ? 700 : 3500, t, 0.3);
-    this.rainNode.rlg.gain.setTargetAtTime(rain * (indoor ? 0.3 : 0.16), t, 0.5);   // under a roof the rain drums
+    // under a roof the rain is a little duller and drums a little more - a hint, not a different world
+    this.rainNode.rf.frequency.setTargetAtTime(indoor ? 1600 : 3500, t, 0.6);
+    this.rainNode.rlg.gain.setTargetAtTime(rain * (indoor ? 0.21 : 0.16), t, 0.7);
   }
 
   thunder(distance) {

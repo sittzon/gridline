@@ -200,6 +200,7 @@ const NEUTRAL = { buttons: 0, mx: 0, mz: 0, yaw: 0, pitch: 0 };
 function crushable(D, b) {
   if (b.kind === KIND.BRIDGE || b.rocketOnly) return false;   // mast fundaments: explosives only. Decks are driven on, piers and railings hold: only explosives take a bridge down
   if (b.barrel || b.hay) return true;   // oil barrels and hay bales: anything on wheels or tracks knocks them loose
+  if (b.prop === 'tpole') return D.crush >= 2;   // a tank snaps a telephone pole like a tree (a jeep stops against it)
   if (D.crush >= 2) return b.destructible || b.kind === KIND.TRUNK;
   if (D.crush >= 1) return b.kind === KIND.CRATE || (b.kind === KIND.SANDBAG && b.destructible && b.max[1] - b.min[1] < 1.2);   // a jeep bursts through low bag walls
   return false;
@@ -229,9 +230,9 @@ function moveGround(v, map, dt, D, ev, speed) {
           (v.crushed || (v.crushed = new Set())).add(b.id);
           ev.crush.push(b.id);
           // running something over costs speed and bumps the hull up
-          const keep = b.barrel ? 0.95 : b.hay ? (D.crush >= 2 ? 0.93 : 0.8) : b.kind === KIND.TRUNK ? 0.72 : b.kind === KIND.CRATE ? 0.88 : b.kind === KIND.SANDBAG ? (D.crush >= 2 ? 0.9 : 0.7) : 0.62;
+          const keep = b.barrel ? 0.95 : b.hay ? (D.crush >= 2 ? 0.93 : 0.8) : b.kind === KIND.TRUNK || b.prop === 'tpole' ? 0.72 : b.kind === KIND.CRATE ? 0.88 : b.kind === KIND.SANDBAG ? (D.crush >= 2 ? 0.9 : 0.7) : 0.62;
           v.vx *= keep; v.vz *= keep;
-          if (!b.barrel && !b.hay) v.vy = Math.max(v.vy, b.kind === KIND.TRUNK ? 1.6 : 0.8);
+          if (!b.barrel && !b.hay) v.vy = Math.max(v.vy, b.kind === KIND.TRUNK || b.prop === 'tpole' ? 1.6 : 0.8);
         }
         continue;
       }

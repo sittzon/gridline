@@ -262,7 +262,7 @@ export function createMap(source = 1337) {
         return hi - lo < 4;
       });
       if (!room) continue;
-      farms.push({ x: Math.round(x), z: Math.round(z), flag: null, r: 15 });
+      farms.push({ x: Math.round(x), z: Math.round(z), flag: null, r: 21 });
     }
   }
 
@@ -271,7 +271,7 @@ export function createMap(source = 1337) {
   for (const h of hqs) { h.y = Math.max(rawHeight(h.x, h.z), 3); sites.push({ x: h.x, z: h.z, y: h.y, inner: 20, outer: 32 }); }
   for (const fm of farms) {   // a farm on its own gets a small levelled yard
     fm.y = fm.flag ? fm.flag.y : Math.max(rawHeight(fm.x, fm.z), 1.6);
-    if (!fm.flag) sites.push({ x: fm.x, z: fm.z, y: fm.y, inner: 17, outer: 27, farm: true });
+    if (!fm.flag) sites.push({ x: fm.x, z: fm.z, y: fm.y, inner: 23, outer: 33, farm: true });
   }
 
   const finalHeight = (x, z) => {
@@ -709,8 +709,11 @@ export function createMap(source = 1337) {
     // per-building variety from its own stream, so the shared rng sequence (and the rest of the map) is unchanged
     const br = mulberry32(((seed * 2654435761) ^ ((bIdx + 1) * 0x9e3779b1)) >>> 0);
     const cr = br();
-    const cond = plan.cond ?? (cr < 0.3 ? 0 : cr < 0.75 ? 1 : 2);     // 0 nice, 1 weathered, 2 ruin
-    const storeys = plan.storeys ?? (br() < 0.35 ? 2 : 1);
+    let cond = plan.cond ?? (cr < 0.3 ? 0 : cr < 0.75 ? 1 : 2);     // 0 nice, 1 weathered, 2 ruin
+    let storeys = plan.storeys ?? (br() < 0.35 ? 2 : 1);
+    // three storeys need two flights of stairs one after the other along a wall without a door: a wall that long
+    if (storeys === 3 && Math.max(w, d) < 10) storeys = 2;
+    if (storeys === 3) cond = 0;   // a three-storey house is always a kept-up one
     const b = { id: bIdx, topIds: [], roofIds: [], wallIds: [], slabIds: [], stairIds: [], collapsed: false, x0, z0, x1: x0 + w, z1: z0 + d, y0, cond, storeys };
     // roof: most kept-up houses get a pitched (gable) roof with the ridge along the long side; most get a chimney (see
     // the hearth, placed once the rooms are known)
@@ -720,8 +723,9 @@ export function createMap(source = 1337) {
     buildings.push(b);
     const x1 = x0 + w, z1 = z0 + d, t = 0.4;
     const rows = [[0, 1.0], [1.0, 2.2], [2.2, 3.2]];
-    if (storeys === 2) rows.push([3.2, 4.2], [4.2, 5.4], [5.4, 6.4]);
-    const R = rows.length, H = rows[R - 1][1];
+    if (storeys >= 2) rows.push([3.2, 4.2], [4.2, 5.4], [5.4, 6.4]);
+    if (storeys === 3) rows.push([6.4, 7.4], [7.4, 8.6], [8.6, 9.6]);
+    let R = rows.length, H = rows[R - 1][1];
     const tint = plan.tint ?? wallTints[Math.floor(rng() * wallTints.length)];   // barns bring their own timber
     const walls = [
       { axis: 'x', a0: x0, a1: x1, c0: z0, c1: z0 + t },
@@ -732,28 +736,42 @@ export function createMap(source = 1337) {
     // plan.gap: a doorway forced into one wall (column col) where an annex joins on, opening the two into each other
     let doorWall = plan.doorWall ?? Math.floor(rng() * 4);   // town houses turn their front door to the street
     if (plan.gap && doorWall === plan.gap.wall) doorWall = (doorWall + 2) % 4;
-    const doorWall2 = plan.gap ? plan.gap.wall : rng() < 0.5 ? (doorWall ^ 1) : -1;
+    const doorWall2 = plan.gap ? plan.gap.wall : plan.barn ? -1 : rng() < 0.5 ? (doorWall ^ 1) : -1;
+    // a barn: two storeys tall with no loft floor (no stairs), its cart doorway 4 m wide in the door wall
+    const loft = storeys >= 2 && !plan.barn;
     b.doorWalls = [doorWall, doorWall2]; b.t = t;
     // two-storey houses: the staircase runs along a wall without a door, and that wall gets no ground-floor windows
     // (the stairs would cover them)
     let stairWall = -1;
-    if (storeys === 2) { const cands = [0, 1, 2, 3].filter((i) => i !== doorWall && i !== doorWall2); stairWall = cands[Math.floor(br() * cands.length)]; }
+    if (loft) {
+      let cands = [0, 1, 2, 3].filter((i) => i !== doorWall && i !== doorWall2);
+      if (storeys === 3) {   // the second flight follows the first along the same wall: a long one
+        const longW = cands.filter((i) => (i < 2 ? w : d) >= 10);
+        if (longW.length) cands = longW; else { storeys = 2; rows.length = 6; b.storeys = 2; }
+      }
+      stairWall = cands[Math.floor(br() * cands.length)];
+      R = rows.length; H = rows[R - 1][1];
+    }
     walls.forEach((wl, wi) => {
       const len = wl.a1 - wl.a0;
       const n = Math.max(2, Math.round(len / 2));
       const cw = len / n;
-      const door = plan.gap && wi === plan.gap.wall ? plan.gap.col : (wi === doorWall || wi === doorWall2) ? 1 + Math.floor(rng() * (n - 2)) : -1;
+      const big = plan.barn && wi === doorWall;   // the barn's cart doorway: three columns (6 m), three courses high, always open
+      const door = plan.gap && wi === plan.gap.wall ? plan.gap.col : big ? Math.max(1, Math.floor((n - 3) / 2)) : (wi === doorWall || wi === doorWall2) ? 1 + Math.floor(rng() * (n - 2)) : -1;
+      const open = (c, r) => (big ? c >= door && c <= door + 2 && r < 3 : c === door && r < 2);
       const win = [], win2 = [];
       for (let c = 0; c < n; c++) {
         const isCorner = c === 0 || c === n - 1;
         win.push(!isCorner && c !== door && rng() < 0.4 && wi !== stairWall);
-        win2.push(storeys === 2 && !isCorner && br() < 0.5);
+        win2.push(storeys >= 2 && !isCorner && br() < 0.5);   // (a third storey's windows stand over these)
       }
       // every window has solid wall on both sides: none beside another window or the door (corners never get one)
       for (let c = 1; c < n - 1; c++) {
         if (win[c] && (win[c - 1] || Math.abs(c - door) === 1)) win[c] = false;
         if (win2[c] && win2[c - 1]) win2[c] = false;
       }
+      // a barn: no windows in the doorway wall, just the hay door over the cart doorway; a few small ones elsewhere
+      if (plan.barn) for (let c = 0; c < n; c++) { win2[c] = big && c === door + 1; if (big || c === door) win[c] = false; else win[c] = win[c] && br() < 0.5; }
       // a shop's front: glazed from corner to corner on the ground floor, either side of the door. A run of open
       // columns only spans as far as a lintel hangs (SPAN), so unglazed (weathered) fronts keep a pier every third
       if (plan.shop && wi === doorWall) {
@@ -762,17 +780,17 @@ export function createMap(source = 1337) {
         b.shop = wi;
       }
       // every storey gets daylight: a wall long enough for a middle column has at least one window on each floor
-      if (n >= 3 && !(plan.shop && wi === doorWall)) {
+      if (n >= 3 && !(plan.shop && wi === doorWall) && !big) {
         const mids = [];
         for (let c = 1; c < n - 1; c++) mids.push(c);
         const ok = (w, c, d) => c !== d && Math.abs(c - d) !== 1 && !w[c - 1] && !w[c + 1];
         if (!win.some(Boolean) && wi !== stairWall) { const free = mids.filter((c) => ok(win, c, door)); if (free.length) win[free[Math.floor(br() * free.length)]] = true; }
-        if (storeys === 2 && !win2.some(Boolean)) { const free = mids.filter((c) => ok(win2, c, -9)); if (free.length) win2[free[Math.floor(br() * free.length)]] = true; }
+        if (storeys >= 2 && !win2.some(Boolean)) { const free = mids.filter((c) => ok(win2, c, -9)); if (free.length) win2[free[Math.floor(br() * free.length)]] = true; }
       }
       // ruins: knock runs of top courses off, then make sure every lintel still has a solid column beside it
       // (a lintel that lost its neighbours comes down with everything above it), so the intact map is all supported
       const height = new Array(n).fill(R);
-      const missing = (c, r) => (c === door && r < 2) || (win[c] && r === 1) || (win2[c] && r === 4);
+      const missing = (c, r) => open(c, r) || (win[c] && r === 1) || (win2[c] && (r === 4 || r === 7));
       if (cond === 2) {
         const runs = 2 + Math.floor(br() * 2);
         for (let k = 0; k < runs; k++) {
@@ -795,11 +813,12 @@ export function createMap(source = 1337) {
           for (const s of [c - 1, c + 1]) height[s] = Math.max(height[s], Math.min(R, r + 2));
         }
       }
-      if (door >= 0) (b.doorSpans || (b.doorSpans = [])).push([wi, wl.a0 + door * cw, wl.a0 + (door + 1) * cw]);
+      if (door >= 0) (b.doorSpans || (b.doorSpans = [])).push([wi, wl.a0 + door * cw, wl.a0 + (door + (big ? 3 : 1)) * cw]);
+      if (big) b.barnDoor = [wi, wl.a0 + door * cw, wl.a0 + (door + 3) * cw];
       // Doors: houses that aren't ruins get a real door in each outside doorway (not the opening into an annex): wall
       // piers either side narrow the 2 m column to a DOOR_W opening, and a door leaf hangs in it, hinged on one pier.
       // Shut, its box is a live collider; open, the server switches it off (map.alive) and clients swing the leaf.
-      const hasDoor = door >= 0 && cond !== 2 && !(plan.gap && wi === plan.gap.wall), side = (cw - DOOR_W) / 2;
+      const hasDoor = door >= 0 && cond !== 2 && !(plan.gap && wi === plan.gap.wall) && !big, side = (cw - DOOR_W) / 2;
       if (hasDoor) {
         const a = wl.a0 + door * cw, cm = (wl.c0 + wl.c1) / 2, jambs = [];
         for (const [p0, p1] of [[a, a + side], [a + cw - side, a + cw]]) for (const r of [0, 1]) {
@@ -819,11 +838,12 @@ export function createMap(source = 1337) {
       for (let c = 0; c < n; c++) {
         if (win[c]) (b.winSpans || (b.winSpans = [])).push([wi, wl.a0 + c * cw, wl.a0 + (c + 1) * cw, 1]);
         if (win2[c]) (b.winSpans || (b.winSpans = [])).push([wi, wl.a0 + c * cw, wl.a0 + (c + 1) * cw, 4]);
+        if (win2[c] && storeys === 3) b.winSpans.push([wi, wl.a0 + c * cw, wl.a0 + (c + 1) * cw, 7]);
         const colIds = [];
         for (let r = 0; r < height[c]; r++) {
-          if (c === door && r < 2) continue;
+          if (open(c, r)) continue;
           if (win[c] && r === 1) continue;
-          if (win2[c] && r === 4) continue;
+          if (win2[c] && (r === 4 || r === 7)) continue;
           const a = wl.a0 + c * cw, a2 = a + cw;
           const id = wl.axis === 'x'
             ? addBox(a, y0 + rows[r][0], wl.c0, a2, y0 + rows[r][1], wl.c1, KIND.WALL, 100, bIdx, tint)
@@ -833,7 +853,7 @@ export function createMap(source = 1337) {
         }
         // kept-up houses have glazed windows: a thin pane in the middle of the wall, resting on the sill block below;
         // any bullet shatters it
-        if (cond === 0) for (const [has, r] of [[win[c], 1], [win2[c], 4]]) {
+        if (cond === 0) for (const [has, r] of [[win[c], 1], [win2[c] && !plan.barn, 4], [win2[c] && storeys === 3, 7]]) {   // a barn's hay door is an open hatch
           if (!has || r >= height[c]) continue;
           const cm = (wl.c0 + wl.c1) / 2, side = Math.max(0, (cw - 1.1) / 2);
           // a proper window, not a hole the width of the wall course: wall piers on both sides (they stand on the
@@ -862,6 +882,26 @@ export function createMap(source = 1337) {
         b.roofIds.push(addBox(ax, y0 + H, az, bx, y0 + H + 0.25, bz, KIND.ROOF, 140, bIdx));
       }
     }
+    // a barn's roof is too wide to hang off its walls: two rows of timber posts carry it, either side of an aisle as
+    // wide as the cart doorway; between each post and the side wall a board divider (a stall, chest high), the aisle
+    // left clear from the doorway to the back
+    if (plan.barn) {
+      b.postIds = []; b.dividerIds = [];
+      const alongX = w >= d, mid = alongX ? (z0 + z1) / 2 : (x0 + x1) / 2, a0 = alongX ? x0 : z0, len = alongX ? w : d;
+      const box = (u0, u1, v0, v1, ya, yb, hp) => (alongX ? addBox(u0, ya, v0, u1, yb, v1, KIND.WALL, hp, bIdx, tint) : addBox(v0, ya, u0, v1, yb, u1, KIND.WALL, hp, bIdx, tint));
+      const side0 = alongX ? z0 : x0, side1 = alongX ? z1 : x1;
+      for (let u = 4; u < len - 1; u += 4) {
+        const a = a0 + u;
+        for (const off of [-2.5, 2.5]) {
+          const id = box(a - 0.15, a + 0.15, mid + off - 0.15, mid + off + 0.15, y0, y0 + H, 160);
+          boxes[id].post = true;
+          b.postIds.push(id); b.wallIds.push(id);
+          const dv = off < 0 ? box(a - 0.06, a + 0.06, side0 + t, mid + off - 0.15, y0, y0 + 1.4, 60) : box(a - 0.06, a + 0.06, mid + off + 0.15, side1 - t, y0, y0 + 1.4, 60);
+          boxes[dv].divider = true;
+          b.dividerIds.push(dv);
+        }
+      }
+    }
     b.tint = tint;
     const roofTop = y0 + H + 0.25;
     let ridgeTop = roofTop;
@@ -886,38 +926,49 @@ export function createMap(source = 1337) {
       ridgeTop = roofTop + rise;
     }
     // most buildings get a ground floor (indestructible; boards or tiles chosen by the renderer)
-    if (plan.floor || storeys === 2 || ((bIdx + 1) * 2654435761 >>> 0) % 100 < 85) b.floorId = addBox(x0 + t, y0 - 0.3, z0 + t, x1 - t, y0 + 0.05, z1 - t, KIND.FLOOR, 0, bIdx);
-    if (storeys === 2) {
-      // staircase against a wall without a door, climbing into a hole in the upper floor
+    if (plan.floor || storeys >= 2 || ((bIdx + 1) * 2654435761 >>> 0) % 100 < 85) b.floorId = addBox(x0 + t, y0 - 0.3, z0 + t, x1 - t, y0 + 0.05, z1 - t, KIND.FLOOR, 0, bIdx);
+    if (loft) {
+      // staircases against a wall without a door, each climbing into a hole in the floor above; a third storey's flight
+      // starts on the first floor past a landing beyond the head of the first, along the same wall, the same way
       const sw = stairWall;
       const along = sw < 2 ? 'x' : 'z';                       // stairs run along this world axis
       const u0 = (along === 'x' ? x0 : z0) + t, u1 = (along === 'x' ? x1 : z1) - t;
       const vIn = sw === 0 ? z0 + t : sw === 1 ? z1 - t : sw === 2 ? x0 + t : x1 - t;   // inner face of the stair wall
       const vs = sw === 0 || sw === 2 ? 1 : -1, sWid = 1.1;
       const v0 = Math.min(vIn, vIn + vs * sWid), v1 = Math.max(vIn, vIn + vs * sWid);
-      const up = br() < 0.5 ? 1 : -1;                         // climb direction along the wall
-      const steps = 7, rise = 3.4 / (steps + 1), run = 0.45;
-      const s0 = up > 0 ? u0 + 0.9 : u1 - 0.9;            // room to walk onto the first step
+      const steps = 7, rise = 3.4 / (steps + 1), run = 0.45, flight = steps * run;
+      let up = br() < 0.5 ? 1 : -1;                         // climb direction along the wall
       const box = (ua, ub, ya, yb, va, vb, kind, hp) => along === 'x'
         ? addBox(Math.min(ua, ub), ya, Math.min(va, vb), Math.max(ua, ub), yb, Math.max(va, vb), kind, hp, bIdx)
         : addBox(Math.min(va, vb), ya, Math.min(ua, ub), Math.max(va, vb), yb, Math.max(ua, ub), kind, hp, bIdx);
-      { const ua = s0, ub = s0 + up * steps * run;   // stair footprint, kept clear of furniture
-        b.stairRect = along === 'x' ? [Math.min(ua, ub), v0, Math.max(ua, ub), v1] : [v0, Math.min(ua, ub), v1, Math.max(ua, ub)]; b.stairWall = sw; }
-      for (let k = 0; k < steps; k++) { const sid = box(s0 + up * k * run, s0 + up * (k + 1) * run, y0 + 0.05, y0 + 0.05 + rise * (k + 1), v0, v1, KIND.FLOOR, 60); boxes[sid].stair = true; b.stairIds.push(sid); }   // wooden steps: blown out one by one
-      b.stair = { along, up, s0, run, rise, steps, vWall: vIn, vOpen: vIn + vs * sWid, y: y0 + 0.05 };   // for the client's drawn staircase
-      const hA = s0 + up * (2 * run - 0.3), hB = s0 + up * steps * run;   // hole above the upper steps
-      const h0 = Math.min(hA, hB), h1 = Math.max(hA, hB);
-      // upper floor slab: tiles hanging between the walls, leaving the stair hole open
-      const ys = y0 + 3.2, ye = y0 + 3.45;
-      const strip = (ua, ub, va, vb) => {
-        const nu = Math.max(1, Math.round((ub - ua) / 2.3)), nv = Math.max(1, Math.round((vb - va) / 2.3));
-        for (let i = 0; i < nu; i++) for (let k = 0; k < nv; k++)
-          b.slabIds.push(box(ua + ((ub - ua) * i) / nu, ua + ((ub - ua) * (i + 1)) / nu, ys, ye, va + ((vb - va) * k) / nv, va + ((vb - va) * (k + 1)) / nv, KIND.SLAB, 160));
-      };
+      const flights = [];
+      for (let f = 0; f < storeys - 1; f++) {
+        const s0 = f === 0 ? (up > 0 ? u0 + 0.9 : u1 - 0.9) : flights[0].s0 + up * (flight + 0.9);   // room to walk onto the first step
+        const yb = y0 + (f === 0 ? 0.05 : 3.2 * f + 0.25);   // the flight stands on the floor (or the slab) below
+        const ids = [];
+        for (let k = 0; k < steps; k++) { const sid = box(s0 + up * k * run, s0 + up * (k + 1) * run, yb, yb + rise * (k + 1), v0, v1, KIND.FLOOR, 60); boxes[sid].stair = true; b.stairIds.push(sid); ids.push(sid); }   // wooden steps: blown out one by one
+        const ua = s0, ub = s0 + up * flight;   // stair footprint, kept clear of furniture
+        flights.push({ along, up, s0, run, rise, steps, vWall: vIn, vOpen: vIn + vs * sWid, y: yb, ids, floor: f,
+          rect: along === 'x' ? [Math.min(ua, ub), v0, Math.max(ua, ub), v1] : [v0, Math.min(ua, ub), v1, Math.max(ua, ub)] });
+      }
+      b.stair = flights[0]; b.stair2 = flights[1] || null;   // for the client's drawn staircases
+      b.stairRect = flights[0].rect; b.stairRect2 = flights[1]?.rect || null; b.stairWall = sw;
       const vFar = sw === 0 ? z1 - t : sw === 1 ? z0 + t : sw === 2 ? x1 - t : x0 + t;
-      strip(u0, u1, Math.min(vs > 0 ? v1 : v0, vFar), Math.max(vs > 0 ? v1 : v0, vFar));
-      if (h0 - u0 > 0.3) strip(u0, h0, v0, v1);
-      if (u1 - h1 > 0.3) strip(h1, u1, v0, v1);
+      // the floors above: slabs hanging between the walls, each leaving the hole over the flight that climbs into it
+      for (let f = 1; f < storeys; f++) {
+        const fl = flights[f - 1], ys = y0 + 3.2 * f, ye = ys + 0.25;
+        // hole above the upper steps (over the whole of a flight that starts on a floor: it sits 0.25 m higher under its ceiling)
+        const hA = fl.s0 + up * (f === 1 ? 2 * run - 0.3 : 0), hB = fl.s0 + up * flight;
+        const h0 = Math.min(hA, hB), h1 = Math.max(hA, hB);
+        const strip = (ua, ub, va, vb) => {
+          const nu = Math.max(1, Math.round((ub - ua) / 2.3)), nv = Math.max(1, Math.round((vb - va) / 2.3));
+          for (let i = 0; i < nu; i++) for (let k = 0; k < nv; k++)
+            b.slabIds.push(box(ua + ((ub - ua) * i) / nu, ua + ((ub - ua) * (i + 1)) / nu, ys, ye, va + ((vb - va) * k) / nv, va + ((vb - va) * (k + 1)) / nv, KIND.SLAB, 160));
+        };
+        strip(u0, u1, Math.min(vs > 0 ? v1 : v0, vFar), Math.max(vs > 0 ? v1 : v0, vFar));
+        if (h0 - u0 > 0.3) strip(u0, h0, v0, v1);
+        if (u1 - h1 > 0.3) strip(h1, u1, v0, v1);
+      }
     }
     // Interior partition: a house with a side of 8 m or more is split across it into two rooms by a 0.2 m block wall
     // with a doorway. It meets the outer walls on their column grid, only where both columns either side are solid
@@ -976,7 +1027,7 @@ export function createMap(source = 1337) {
           ? [{ x0: ix0, z0: iz0, x1: p - PT, z1: iz1, floor: 0 }, { x0: p + PT, z0: iz0, x1: ix1, z1: iz1, floor: 0 }]
           : [{ x0: ix0, z0: iz0, x1: ix1, z1: p - PT, floor: 0 }, { x0: ix0, z0: p + PT, x1: ix1, z1: iz1, floor: 0 }];
       } else b.rooms = [{ x0: ix0, z0: iz0, x1: ix1, z1: iz1, floor: 0 }];
-      if (storeys === 2) b.rooms.push({ x0: ix0, z0: iz0, x1: ix1, z1: iz1, floor: 1 });
+      if (loft) for (let f = 1; f < storeys; f++) b.rooms.push({ x0: ix0, z0: iz0, x1: ix1, z1: iz1, floor: f });
     }
     // Hearth: the kitchen (the room with the front door, or the only one) gets the house's chimney, against one of its
     // outer walls on a column with no door or window on any floor, clear of the stairs, the door swings and the inner
@@ -1045,7 +1096,7 @@ export function createMap(source = 1337) {
           const D = f + k * 0.55, ids = [];
           ids.push(blk(u - 0.7, u - 0.4, f, D, y0, y0 + 1.0, 120), blk(u + 0.4, u + 0.7, f, D, y0, y0 + 1.0, 120));
           ids.push(blk(u - 0.7, u + 0.7, f, D, y0 + 1.0, y0 + 3.2, 160));
-          if (storeys === 2) ids.push(blk(u - 0.7, u + 0.7, f, D, y0 + 3.2, y0 + H, 200));
+          if (storeys >= 2) ids.push(blk(u - 0.7, u + 0.7, f, D, y0 + 3.2, y0 + H, 200));
           for (const id of ids) boxes[id].breast = boxes[id].flue = true;
           b.breastIds = ids;
           const c = f + k * 0.275, [cx, cz] = along === 'x' ? [u, c] : [c, u];
@@ -1071,7 +1122,8 @@ export function createMap(source = 1337) {
     // stone quoins on the corners, hipped instead of gabled roof ends
     {
       const lr = mulberry32(((seed * 2246822519) ^ ((bIdx + 7) * 0x85ebca6b)) >>> 0);
-      b.look = { shutters: Math.floor(lr() * 5), timber: storeys === 2 && cond !== 2 && lr() < 0.45, quoins: lr() < 0.55, canopy: lr() < 0.7, annex: !!plan.annex, hall: !!plan.hall };
+      b.look = { shutters: Math.floor(lr() * 5), timber: storeys >= 2 && cond !== 2 && lr() < 0.45, quoins: lr() < 0.55, canopy: lr() < 0.7, annex: !!plan.annex, hall: !!plan.hall };
+      if (plan.barn) { b.barn = true; Object.assign(b.look, { timber: false, quoins: false, canopy: false, shutters: -1, barn: true }); }
       if (plan.shop) { b.look.canopy = false; b.look.awning = Math.floor(lr() * 4); }   // a striped awning over the shop window instead
       if (b.gable && (plan.roof === 'hip' || (plan.roof === undefined && lr() < 0.4)) && b.gable.a1 - b.gable.a0 >= b.gable.span + 0.5) b.gable.hip = true;
     }
@@ -1354,7 +1406,9 @@ export function createMap(source = 1337) {
           && Math.hypot(clamp(cx, x0, x0 + w) - cx, clamp(cz, z0, z0 + d) - cz) >= sq && !overlaps(x0, z0, x0 + w, z0 + d, 0.9)) {
           const doorWall = facesX ? (nx > 0 ? 2 : 3) : (nz > 0 ? 0 : 1);
           const cr = tr(), cond = kind === 'shop' ? (cr < 0.7 ? 0 : 1) : cr < 0.42 ? 0 : cr < 0.86 ? 1 : 2;
-          const plan = { doorWall, cond, storeys: kind === 'hall' ? 1 : tr() < (near ? 0.7 : 0.45) ? 2 : 1 };
+          // round the square, now and then a tall town house of three storeys (always kept up: makeBuilding)
+          const storeys = kind === 'hall' ? 1 : Math.hypot(px - cx, pz - cz) < R * 0.7 && Math.max(w, d) >= 10 && tr() < 0.6 ? 3 : tr() < (near ? 0.7 : 0.45) ? 2 : 1;
+          const plan = { doorWall, cond, storeys };
           if (kind === 'shop') plan.shop = true;
           if (kind === 'hall') Object.assign(plan, { hall: true, noPartition: true, chimney: false, roof: 'gable' });
           // now and then an annex at the back or the side, if the plot has room
@@ -1482,7 +1536,7 @@ export function createMap(source = 1337) {
     return pts;
   };
   farms.forEach((fm, fi) => {
-    const { x: cx, z: cz, y, flag } = fm, lim = flag ? 27 : 16;
+    const { x: cx, z: cz, y, flag } = fm, lim = flag ? 27 : 22, RING = 6.5;
     if (farms.slice(0, fi).filter((q) => !q.dropped).length >= farmsWanted) { fm.dropped = true; return; }   // the spare wasn't needed
     // a farm out on its own has a track to the nearest road
     if (!flag) {
@@ -1493,13 +1547,19 @@ export function createMap(source = 1337) {
       }
       if (tgt) {
         const W = Math.round(MAP_SIZE / 5) + 1, a = Math.atan2(tgt[1] - cz, tgt[0] - cx);
-        const st = [cx + Math.cos(a) * (fm.r - 3), cz + Math.sin(a) * (fm.r - 3)];
+        const st = [cx + Math.cos(a) * RING, cz + Math.sin(a) * RING];   // it ends in the yard's turning circle
         const path = contourRoute(st[0], st[1], tgt[0], tgt[1], new Uint8Array(W * W));
         const pts = path.length ? chaikin([st, ...path.slice(1, -1), tgt]) : [];
         if (pts.length > 3 && pts.every(([x, z]) => heightAt(x, z) > 0.4)) {
           fm.track = { from: `~F${fi}`, to: `~F${fi}e`, pts, spans: [], infantry: false, bridges: [], track: true };
           roads.push(fm.track);
           for (const q of pts) { const k = rgKey(q[0], q[1]); (roadGrid.get(k) || roadGrid.set(k, []).get(k)).push(q); }
+          // the turning circle: a gravel ring round a grassy island with a tree in it
+          const ring = [];
+          for (let k = 0; k <= 28; k++) ring.push([cx + Math.cos(a + k / 28 * Math.PI * 2) * RING, cz + Math.sin(a + k / 28 * Math.PI * 2) * RING]);
+          fm.ring = { from: `~R${fi}`, to: `~R${fi}e`, pts: ring, spans: [], infantry: false, bridges: [], track: true, ring: true };
+          roads.push(fm.ring);
+          for (const q of ring) { const k = rgKey(q[0], q[1]); (roadGrid.get(k) || roadGrid.set(k, []).get(k)).push(q); }
         }
       }
     }
@@ -1508,7 +1568,7 @@ export function createMap(source = 1337) {
     { let bd = 70;
       for (const r of roads) if (!r.infantry) for (let i = 1; i < r.pts.length; i++) { const q = r.pts[i], d = Math.hypot(q[0] - cx, q[1] - cz); if (d < bd) { bd = d; th = Math.atan2(q[1] - r.pts[i - 1][1], q[0] - r.pts[i - 1][0]); } } }
     th += (farmR() - 0.5) * 0.25;
-    const ux = Math.cos(th), uz = Math.sin(th), R0 = flag ? 33 : fm.r + 4;
+    const ux = Math.cos(th), uz = Math.sin(th), R0 = flag ? 33 : fm.r + 6;
     const want = 1 + Math.floor(farmR() * 2.6), mine = [];
     const ok = (px, pz, hx, hz) => {
       let lo = Infinity, hi = -Infinity, wooded = 0, n = 0;
@@ -1561,15 +1621,112 @@ export function createMap(source = 1337) {
     }
     // a farm out on its own with no room for a field isn't a farm: nothing is built (its track goes too)
     if (flag && !mine.length && flag.title === 'Farm') flag.title = '';   // a farmstead without fields isn't called a farm
-    if (!flag && !mine.length) { fm.dropped = true; if (fm.track) roads.splice(roads.indexOf(fm.track), 1); return; }
-    // the yard
-    const specs = ['house', 'barn'];
+    if (!flag && !mine.length) { fm.dropped = true; for (const r of [fm.track, fm.ring]) if (r) roads.splice(roads.indexOf(r), 1); fm.ring = null; return; }
+    // the barn: by the field nearest the yard, its cart doorway facing the field across a farm track that runs the
+    // length of the field's edge, with a spur back to the yard. Axis-aligned like every building; its gable end (the
+    // short side, 12 m) is the doorway wall. The ground under it is levelled.
+    if (mine.length) {
+      const yardPt = fm.ring ? null : [cx, cz];
+      const p = mine.reduce((a, q) => (Math.hypot(q.x - cx, q.z - cz) < Math.hypot(a.x - cx, a.z - cz) ? q : a));
+      const vx = -p.uz, vz = p.ux, edges = [];
+      for (const sd of [-1, 1]) {
+        edges.push({ nx: p.ux * sd, nz: p.uz * sd, off: p.hx, tx: vx, tz: vz, L: p.hz });
+        edges.push({ nx: vx * sd, nz: vz * sd, off: p.hz, tx: p.ux, tz: p.uz, L: p.hx });
+      }
+      for (const e of edges) { e.cx = p.x + e.nx * e.off; e.cz = p.z + e.nz * e.off; e.d = Math.hypot(e.cx - cx, e.cz - cz); }
+      edges.sort((a, b) => a.d - b.d);
+      const TR = 5;   // the track's centre line, out from the field edge (margin, fence, verge)
+      let done = false;
+      for (const e of edges) {
+        if (done) break;
+        const proj = clamp((cx - e.cx) * e.tx + (cz - e.cz) * e.tz, -e.L + 6, e.L - 6);
+        for (const sa of [proj, proj - 9, proj + 9, proj - 18, proj + 18, -e.L - 4, e.L + 4]) {
+          const long = 16 + 2 * Math.floor(farmR() * 2);
+          const xFace = Math.abs(e.nx) > Math.abs(e.nz);   // the doorway faces back toward the field along x (or z)
+          const doorWall = xFace ? (e.nx > 0 ? 2 : 3) : (e.nz > 0 ? 0 : 1);
+          const w = xFace ? long : 14, d = xFace ? 14 : long;
+          const lineD = (x, z) => (x - e.cx) * e.nx + (z - e.cz) * e.nz;   // out from the field edge
+          let bx = e.cx + e.tx * sa + e.nx * (TR + 3.5 + (xFace ? w : d) / 2), bz = e.cz + e.tz * sa + e.nz * (TR + 3.5 + (xFace ? w : d) / 2);
+          let x0 = 0, z0 = 0;
+          for (let k = 0; k < 16; k++) {
+            x0 = Math.round(bx - w / 2); z0 = Math.round(bz - d / 2);
+            if (Math.min(...[[x0, z0], [x0 + w, z0], [x0, z0 + d], [x0 + w, z0 + d]].map(([x, z]) => lineD(x, z))) >= TR + ROAD_HALF + 1.4) break;
+            bx += e.nx * 0.5; bz += e.nz * 0.5;
+          }
+          const corners = [[x0, z0], [x0 + w, z0], [x0, z0 + d], [x0 + w, z0 + d], [x0 + w / 2, z0 + d / 2]];
+          const hs = corners.map(([x, z]) => heightAt(x, z));
+          if (Math.max(...hs) - Math.min(...hs) > 3 || Math.min(...hs) < 0.7) continue;
+          if (corners.some(([x, z]) => Math.abs(x) > PLAY_BOUND - 10 || Math.abs(z) > PLAY_BOUND - 10 || inPlot(x, z, 3) || (town && Math.hypot(x - town.x, z - town.z) < town.r + 4))) continue;
+          if (corners.some(([x, z]) => sites.some((st) => Math.hypot(st.x - cx, st.z - cz) > 1 && Math.hypot(x - st.x, z - st.z) < st.inner + 2))) continue;
+          if (flag && corners.some(([x, z]) => Math.hypot(x - cx, z - cz) < 14)) continue;   // clear of the capture centre
+          if (overlaps(x0, z0, x0 + w, z0 + d, 2.5) || rectNearRoad(x0, z0, x0 + w, z0 + d, 1.5)) continue;
+          // the track along the field's edge, a little past both ends
+          const tr = [];
+          for (let a = -e.L - 5; a <= e.L + 5.01; a += 2.5) tr.push([e.cx + e.tx * a + e.nx * TR, e.cz + e.tz * a + e.nz * TR]);
+          if (tr.some(([x, z]) => heightAt(x, z) < 0.4 || inPlot(x, z, 0.5))) continue;
+          // and the spur back to the yard (its turning circle, or the flag), from the end nearer it
+          const goal = fm.ring ? (() => { const a = Math.atan2(tr[0][1] - cz, tr[0][0] - cx); return [cx + Math.cos(a) * RING, cz + Math.sin(a) * RING]; })() : yardPt;
+          let spur = null;
+          // it leaves the field track where that passes nearest the yard (a T), or else from an end
+          const near = tr.reduce((a, q) => (Math.hypot(q[0] - cx, q[1] - cz) < Math.hypot(a[0] - cx, a[1] - cz) ? q : a));
+          for (const E of [near, ...[tr[0], tr[tr.length - 1]].sort((a, b) => Math.hypot(a[0] - goal[0], a[1] - goal[1]) - Math.hypot(b[0] - goal[0], b[1] - goal[1]))]) {
+            // a farm on a flag: the nearest road (the ones into the flag) rather than the flag itself, among the cover
+            let g2 = goal;
+            if (fm.ring) { const a = Math.atan2(E[1] - cz, E[0] - cx); g2 = [cx + Math.cos(a) * RING, cz + Math.sin(a) * RING]; }
+            else {
+              let bd = 70;
+              for (const r of roads) if (!r.infantry && !r.ring) for (const q of r.pts) { const dd = Math.hypot(q[0] - E[0], q[1] - E[1]); if (dd < bd && Math.hypot(q[0] - cx, q[1] - cz) > 10) { bd = dd; g2 = q; } }
+            }
+            const mx = (E[0] + g2[0]) / 2 + (farmR() - 0.5) * 4, mz = (E[1] + g2[1]) / 2 + (farmR() - 0.5) * 4;
+            const sp = chaikin([E, [mx, mz], g2]);
+            const segs = [];
+            for (let i = 1; i < sp.length; i++) for (let u = 0; u < 1; u += 0.25) segs.push([sp[i - 1][0] + (sp[i][0] - sp[i - 1][0]) * u, sp[i - 1][1] + (sp[i][1] - sp[i - 1][1]) * u]);
+            if (segs.every(([x, z]) => heightAt(x, z) > 0.4 && !inPlot(x, z, 0.5) && !overlaps(x - 1, z - 1, x + 1, z + 1, 0) && !(x > x0 - 2.5 && x < x0 + w + 2.5 && z > z0 - 2.5 && z < z0 + d + 2.5))) { spur = sp; break; }
+          }
+          // level the barn's floor, fading into the land round it
+          const y0 = hs.reduce((a, b) => a + b, 0) / hs.length, pad = 3;
+          { const i0 = Math.max(0, Math.floor((x0 - 1 - pad + HALF) / CELL)), i1 = Math.min(MAP_RES, Math.ceil((x0 + w + 1 + pad + HALF) / CELL));
+            const j0 = Math.max(0, Math.floor((z0 - 1 - pad + HALF) / CELL)), j1 = Math.min(MAP_RES, Math.ceil((z0 + d + 1 + pad + HALF) / CELL));
+            for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+              const x = -HALF + i * CELL, z = -HALF + j * CELL;
+              const out = Math.max(x0 - 1 - x, x - (x0 + w + 1), z0 - 1 - z, z - (z0 + d + 1), 0);
+              heights[j * N + i] = lerp(heights[j * N + i], y0, smoothstep(pad, 0, out));
+            } }
+          // the apron in front of the cart doorway stays clear (no bush or tree in the way)
+          { const ax = doorWall === 2 ? [x0 - 6, x0] : doorWall === 3 ? [x0 + w, x0 + w + 6] : [x0 + w / 2 - 3, x0 + w / 2 + 3];
+            const az = doorWall === 0 ? [z0 - 6, z0] : doorWall === 1 ? [z0 + d, z0 + d + 6] : [z0 + d / 2 - 3, z0 + d / 2 + 3];
+            rects.push([ax[0], az[0], ax[1], az[1]]); }
+          placeHouse(x0, z0, w, d, y0, { doorWall, cond: farmR() < 0.55 ? 0 : 1, storeys: 2, barn: true, noPartition: true, chimney: false, roof: 'gable', ridge: xFace ? 'x' : 'z', tint: BARN_TINTS[Math.floor(farmR() * BARN_TINTS.length)] });
+          // a short track from the field (its edge: the fence leaves a gateway where a track crosses it) across the
+          // field-edge track and straight in at the cart doorway
+          let stub = null;
+          { const bn = buildings[buildings.length - 1], [, da0, da1] = bn.barnDoor, am = (da0 + da1) / 2;
+            const ox = doorWall === 2 ? -1 : doorWall === 3 ? 1 : 0, oz = doorWall === 0 ? -1 : doorWall === 1 ? 1 : 0;
+            const D = doorWall < 2 ? [am, doorWall === 0 ? z0 : z0 + d] : [doorWall === 2 ? x0 : x0 + w, am];
+            const D1 = [D[0] + ox * 4, D[1] + oz * 4];
+            const along = (q) => (q[0] - e.cx) * e.tx + (q[1] - e.cz) * e.tz;
+            const M = [e.cx + e.tx * along(D1) + e.nx * TR, e.cz + e.tz * along(D1) + e.nz * TR];
+            const F = [e.cx + e.tx * along(D1) + e.nx * 0.3, e.cz + e.tz * along(D1) + e.nz * 0.3];
+            if (Math.abs(along(D1)) < e.L - 1) stub = chaikin([[D[0] - ox * 0.5, D[1] - oz * 0.5], D1, M, F]);
+            else stub = chaikin([[D[0] - ox * 0.5, D[1] - oz * 0.5], D1, M]);   // the doorway is past the field's end: just to the track
+          }
+          for (const [k, pts] of [['b', tr], ['s', spur], ['d', stub]]) if (pts) {
+            const road = { from: `~B${fi}${k}`, to: `~B${fi}${k}e`, pts, spans: [], infantry: false, bridges: [], track: true };
+            roads.push(road);
+            for (const q of pts) { const g = rgKey(q[0], q[1]); (roadGrid.get(g) || roadGrid.set(g, []).get(g)).push(q); }
+          }
+          done = true; break;
+        }
+      }
+    }
+    // the yard: the farmhouse (and a shed at some), round the turning circle
+    const specs = ['house'];
     if (farmR() < 0.5) specs.push('shed');
     for (const kind of specs) for (let t = 0; t < 150; t++) {
-      let w = kind === 'barn' ? 12 + 2 * Math.floor(farmR() * 2) : kind === 'house' ? 8 + 2 * Math.floor(farmR() * 2) : 6;
-      let d = kind === 'barn' ? 8 + 2 * Math.floor(farmR() * 2) : kind === 'house' ? 6 + 2 * Math.floor(farmR() * 2) : 6;
+      let w = kind === 'house' ? 8 + 2 * Math.floor(farmR() * 2) : 6;
+      let d = kind === 'house' ? 6 + 2 * Math.floor(farmR() * 2) : 6;
       if (farmR() < 0.5) [w, d] = [d, w];
-      const ang = farmR() * Math.PI * 2, dist = (flag ? 12 : 3) + farmR() * (flag ? 12 : 9);
+      const ang = farmR() * Math.PI * 2, dist = (flag ? 12 : 10) + farmR() * (flag ? 12 : 8);
       const x0 = Math.round(cx + Math.cos(ang) * dist - w / 2), z0 = Math.round(cz + Math.sin(ang) * dist - d / 2);
       if ([[x0, z0], [x0 + w, z0], [x0, z0 + d], [x0 + w, z0 + d]].some(([x, z]) => Math.hypot(x - cx, z - cz) > lim)) continue;
       if (flag && Math.hypot(clamp(cx, x0, x0 + w) - cx, clamp(cz, z0, z0 + d) - cz) < 7) continue;   // the capture centre stays open
@@ -1577,7 +1734,7 @@ export function createMap(source = 1337) {
       const dx = cx - (x0 + w / 2), dz = cz - (z0 + d / 2), doorWall = Math.abs(dx) > Math.abs(dz) ? (dx > 0 ? 3 : 2) : (dz > 0 ? 1 : 0);
       const cr = farmR(), cond = cr < 0.35 ? 0 : cr < 0.85 ? 1 : 2;
       placeHouse(x0, z0, w, d, y, kind === 'house' ? { doorWall, cond, storeys: farmR() < 0.5 ? 2 : 1 }
-        : { doorWall, cond: Math.min(cond, 1), storeys: kind === 'barn' && farmR() < 0.4 ? 2 : 1, hall: true, noPartition: true, chimney: false, roof: 'gable', tint: BARN_TINTS[Math.floor(farmR() * BARN_TINTS.length)] });
+        : { doorWall, cond: Math.min(cond, 1), storeys: 1, hall: true, noPartition: true, chimney: false, roof: 'gable', tint: BARN_TINTS[Math.floor(farmR() * BARN_TINTS.length)] });
       break;
     }
   });
@@ -1610,7 +1767,7 @@ export function createMap(source = 1337) {
   {
     const towns = [...flags, ...hqs];
     for (const r of roads) {
-      if (r.infantry) continue;
+      if (r.infantry || r.ring) continue;
       const P = r.pts, onBridge = (i) => r.spans.some(([a, b]) => i >= a - 3 && i <= b + 3);
       for (const end of [0, P.length - 1]) {
         let run = 0, next = 16, side = (lamps.length % 2) ? 1 : -1;
@@ -1645,11 +1802,11 @@ export function createMap(source = 1337) {
         const id = holder(b.wallIds, x - out[0] * 0.2, yy, z - out[1] * 0.2);
         if (id !== undefined) lamps.push({ kind: 'wall', x: x + out[0] * 0.14, y: yy, z: z + out[1] * 0.14, ax: out[0], az: out[1], boxId: id });
       }
-      for (const r of b.rooms) {
-        if (hb() > 0.75) continue;
+      for (const r of b.rooms) {   // every room its light, as bright and far-reaching as the room is big (area: size)
+        hb();
         const s = r.floor, cx = (r.x0 + r.x1) / 2, cz = (r.z0 + r.z1) / 2;
         const ceil = b.y0 + 3.2 * (s + 1), id = holder(s === b.storeys - 1 ? b.roofIds : b.slabIds, cx, ceil + 0.1, cz);
-        if (id !== undefined) lamps.push({ kind: 'room', x: cx, y: ceil - 0.6, z: cz, ax: 0, az: 0, boxId: id });
+        if (id !== undefined) lamps.push({ kind: 'room', x: cx, y: ceil - 0.6, z: cz, ax: 0, az: 0, boxId: id, size: (r.x1 - r.x0) * (r.z1 - r.z0) });
       }
     }
   }
@@ -1692,13 +1849,14 @@ export function createMap(source = 1337) {
 
   // ---------- Props & dressing (Blender meshes drawn by the client; collision boxes where they matter) ----------
   // props: { t: mesh name, x, y, z, yaw, s: scale, boxId (-1 = visual only), support: box that must survive (upper floors) }
-  const props = [], poleLines = [], vehOnly = [];
+  const props = [], vehOnly = [];
   const fences = [];   // { x, y, z, ux, uz, boxId }: each fence's centre, its run direction and its (vehicle) collider
   const posts = [];    // { x, y, z, boxId }: signposts soldiers bump into (boxId: the post's vehicle-only collider)
   const prop = (t, x, y, z, yaw, s = 1, box = null, hp = 0, support = -1) => {
     const p = { t, x, y, z, yaw, s, boxId: -1, support };
     if (box) p.boxId = addBox(x - box[0], y + (box[3] || 0), z - box[1], x + box[0], y + box[2], z + box[1], KIND.PROP, hp);
-    if (p.boxId >= 0) boxes[p.boxId].prop = t;
+    if (p.boxId >= 0) { boxes[p.boxId].prop = t; boxes[p.boxId].propObj = p; }
+    if (t === 'container' && p.boxId >= 0) boxes[p.boxId].shove = true;   // indestructible, but blasts shove it (server: shoveBox)
     if (t === 'barrel' && p.boxId >= 0) boxes[p.boxId].barrel = true;   // vehicles knock these flying
     if (t === 'hay' && p.boxId >= 0) boxes[p.boxId].hay = true;         // and shove these rolling
     props.push(p); return p;
@@ -1772,21 +1930,26 @@ export function createMap(source = 1337) {
     vehOnly.push(fp.boxId);
     fences.push({ x, y, z, ux: Math.sin(fyaw), uz: Math.cos(fyaw), boxId: fp.boxId });   // soldiers meet the rails themselves (sim.js)
   };
-  // along the roads: telephone poles with sagging lines and fence runs
+  // along the roads: the power lines' pole sites (the network is laid out below) and fence runs
+  const poleRuns = [];   // per road: { r, nodes: [pole site | null] }
   for (const r of roads) {
-    const line = [];
+    if (r.ring) continue;   // not round a farm's turning circle
     const side = prng() < 0.5 ? -1 : 1;
+    const nodes = [];
     for (let i = 4; i < r.pts.length - 4; i += 15) {
-      const q = r.pts[i], q2 = r.pts[i + 1], tx = q2[0] - q[0], tz = q2[1] - q[1], tl = Math.hypot(tx, tz) || 1;
-      const x = q[0] - (tz / tl) * 3.4 * side, z = q[1] + (tx / tl) * 3.4 * side, y = heightAt(x, z);
-      if (y < 0.4 || sites.some((st) => Math.hypot(x - st.x, z - st.z) < st.inner - 2) || overlaps(x - 0.3, z - 0.3, x + 0.3, z + 0.3, 0.3)) { if (line.length > 1) poleLines.push(line.splice(0)); else line.length = 0; continue; }
-      const p = prop('tpole', x, y, z, Math.atan2(tx, tz), 1);
-      p.boxId = addBox(x - 0.13, y, z - 0.13, x + 0.13, y + 7.2, z + 0.13, KIND.POLE, 0);
-      boxes[p.boxId].prop = p.t;
-      line.push([x, y + 6.9, z, Math.atan2(tx, tz)]);
-      claim(x, z, 0.4);
+      let site = null;
+      for (const k of [0, 2, -2, 4, -4]) {   // a pole that won't stand here moves a few metres along the verge
+        const j = clamp(i + k, 1, r.pts.length - 2);
+        if (r.spans.some(([a, b]) => j >= a - 2 && j <= b + 2)) continue;   // not on a bridge
+        const q = r.pts[j], q2 = r.pts[j + 1], tx = q2[0] - q[0], tz = q2[1] - q[1], tl = Math.hypot(tx, tz) || 1;
+        const x = q[0] - (tz / tl) * 3.4 * side, z = q[1] + (tx / tl) * 3.4 * side, y = heightAt(x, z);
+        if (y < 0.4 || sites.some((st) => Math.hypot(x - st.x, z - st.z) < st.inner - 2) || overlaps(x - 0.3, z - 0.3, x + 0.3, z + 0.3, 0.3) || inPlot(x, z, 1) || roadDist(x, z) < ROAD_HALF + 0.6) continue;
+        site = { x, y, z, yaw: Math.atan2(tx, tz), links: new Set(), road: r };
+        break;
+      }
+      nodes.push(site);
     }
-    if (line.length > 1) poleLines.push(line);
+    poleRuns.push({ r, nodes });
     // a fence run on the other verge
     if (prng() < 0.8) {
       const i0 = 10 + Math.floor(prng() * Math.max(1, r.pts.length - 30));
@@ -1797,6 +1960,128 @@ export function createMap(source = 1337) {
         const x = q[0] + (tz / tl) * 3.6 * side, z = q[1] - (tx / tl) * 3.6 * side, y = heightAt(x, z);
         if (y < 0.4 || sites.some((st) => Math.hypot(x - st.x, z - st.z) < st.inner) || overlaps(x - 1.5, z - 1.5, x + 1.5, z + 1.5, 0)) continue;
         fenceAt(x, y, z, Math.atan2(tx, tz) + (prng() - 0.5) * 0.15);
+      }
+    }
+  }
+  // ---------- Power lines ----------
+  // Poles along nearly every dirt road (always into the town), linked span to span, across the gaps where a pole
+  // couldn't stand (up to ~50 m) and from road to road where roads meet. A line never just stops: every loose end
+  // drops a span to a building within reach (an insulator under its eaves), and an end with none in reach is taken
+  // back pole by pole until it has. In the town the wires run on from house to house across the lanes, no poles.
+  // powerSpans: { a, b: [x, y, z, yaw (insulators spread along cos/-sin), half spread], boxes: what holds each end up }
+  const powerSpans = [];
+  {
+    const pr = mulberry32((seed ^ 0x1f123bb5) >>> 0);
+    const intoTown = (r) => town && [r.pts[0], r.pts[r.pts.length - 1]].some(([x, z]) => Math.hypot(x - town.x, z - town.z) < town.r + 4);
+    const all = [], link = (a, b) => { if (a && b && a !== b) { a.links.add(b); b.links.add(a); } };
+    const ends = new Map();   // road end name -> pole sites near that end
+    for (const run of poleRuns) {
+      const { r, nodes } = run;
+      if (!(r.track && r.from.startsWith('~B')) && !intoTown(r) && pr() < 0.12) continue;   // the odd road without a line
+      if (r.from.startsWith('~B')) continue;   // field tracks: none
+      let prev = null;
+      for (const nd of nodes) {
+        if (!nd) continue;
+        all.push(nd);
+        if (prev && Math.hypot(nd.x - prev.x, nd.z - prev.z) < 52) link(prev, nd);
+        prev = nd;
+      }
+      const real = nodes.filter(Boolean);
+      if (!real.length) continue;
+      for (const [name, pt, nd] of [[r.from, r.pts[0], real[0]], [r.to, r.pts[r.pts.length - 1], real[real.length - 1]]]) {
+        if (Math.hypot(nd.x - pt[0], nd.z - pt[1]) > 40) continue;
+        (ends.get(name) || ends.set(name, []).get(name)).push(nd);
+      }
+    }
+    for (const list of ends.values()) for (const a of list) {   // where roads meet, their lines join
+      let best = null, bd = 45;
+      for (const b of list) { const d = Math.hypot(a.x - b.x, a.z - b.z); if (b !== a && d < bd && !a.links.has(b)) { bd = d; best = b; } }
+      if (best && a.links.size < 2) link(a, best);
+    }
+    // an insulator under the eaves of building b on the wall facing (px, pz), or null (ruins, no wall there)
+    const attach = (b, px, pz) => {
+      if (b.cond === 2 || b.look?.annex) return null;
+      const cx = (b.x0 + b.x1) / 2, cz = (b.z0 + b.z1) / 2, dx = px - cx, dz = pz - cz;
+      const wi = Math.abs(dx) / (b.x1 - b.x0) > Math.abs(dz) / (b.z1 - b.z0) ? (dx > 0 ? 3 : 2) : (dz > 0 ? 1 : 0);
+      const along = wi < 2 ? clamp(px, b.x0 + 0.7, b.x1 - 0.7) : clamp(pz, b.z0 + 0.7, b.z1 - 0.7);
+      const y = b.y0 + b.storeys * 3.2 - (b.storeys >= 2 ? 0.4 : 0.3);
+      const [x, z] = wi < 2 ? [along, wi === 0 ? b.z0 - 0.1 : b.z1 + 0.1] : [wi === 2 ? b.x0 - 0.1 : b.x1 + 0.1, along];
+      const ix = wi === 2 ? x + 0.25 : wi === 3 ? x - 0.25 : x, iz = wi === 0 ? z + 0.25 : wi === 1 ? z - 0.25 : z;
+      const box = b.wallIds.find((id) => { const w = boxes[id]; return ix >= w.min[0] - 0.01 && ix <= w.max[0] + 0.01 && iz >= w.min[2] - 0.01 && iz <= w.max[2] + 0.01 && y - 0.3 >= w.min[1] && y - 0.3 <= w.max[1]; });
+      return box === undefined ? null : { pt: [x, y, z, wi < 2 ? 0 : -Math.PI / 2, 0.16], box, b };
+    };
+    // nothing solid between two ends (another building in the way)
+    const clear = (ax, az, bx, bz, skip) => {
+      for (let t = 0.08; t < 0.93; t += 0.05) {
+        const x = ax + (bx - ax) * t, z = az + (bz - az) * t;
+        if (buildings.some((b) => !skip.includes(b) && x > b.x0 - 0.3 && x < b.x1 + 0.3 && z > b.z0 - 0.3 && z < b.z1 + 0.3)) return false;
+      }
+      return true;
+    };
+    const dropTo = (nd) => {   // the nearest building a loose end can reach
+      let best = null, bd = 34;
+      for (const b of buildings) {
+        const d = Math.hypot(clamp(nd.x, b.x0, b.x1) - nd.x, clamp(nd.z, b.z0, b.z1) - nd.z);
+        if (d >= bd || d < 2) continue;
+        const at = attach(b, nd.x, nd.z);
+        if (at && clear(nd.x, nd.z, at.pt[0], at.pt[2], [b])) { bd = d; best = at; }
+      }
+      return best;
+    };
+    // loose ends: to a building, or pruned back
+    const alive = new Set(all), drops = new Map();
+    for (let changed = true; changed;) {
+      changed = false;
+      for (const nd of alive) {
+        if (nd.links.size >= 2 || drops.has(nd)) continue;
+        const at = dropTo(nd);
+        if (at) { drops.set(nd, at); continue; }
+        alive.delete(nd); for (const o of nd.links) o.links.delete(nd); nd.links.clear(); changed = true;
+      }
+      for (const nd of alive) if (nd.links.size >= 2 && drops.has(nd) && nd.links.size + 1 > 2) {}   // a pole mid-line may keep its drop
+    }
+    for (const nd of alive) if (!nd.links.size && !drops.has(nd)) alive.delete(nd);
+    // a lone pole with only a drop isn't a line
+    for (const nd of [...alive]) if (!nd.links.size) { alive.delete(nd); drops.delete(nd); }
+    // stand the poles
+    for (const nd of alive) {
+      const p = prop('tpole', nd.x, nd.y, nd.z, nd.yaw, 1);
+      p.boxId = addBox(nd.x - 0.13, nd.y, nd.z - 0.13, nd.x + 0.13, nd.y + 7.2, nd.z + 0.13, KIND.POLE, 0);
+      boxes[p.boxId].prop = p.t;
+      nd.boxId = p.boxId; nd.pt = [nd.x, nd.y + 6.9, nd.z, nd.yaw, 0.55];
+      claim(nd.x, nd.z, 0.4);
+    }
+    const done = new Set();
+    for (const nd of alive) {
+      for (const o of nd.links) {
+        if (!alive.has(o) || done.has(o)) continue;
+        powerSpans.push({ a: nd.pt, b: o.pt, boxes: [nd.boxId, o.boxId] });
+      }
+      done.add(nd);
+      const at = drops.get(nd);
+      if (at) powerSpans.push({ a: nd.pt, b: at.pt, boxes: [nd.boxId, at.box], into: at.b.id });
+    }
+    // the town: from the houses the lines reach, on from house to house (the nearest one in reach not yet wired,
+    // with nothing in between), until most of the town is on the wire
+    if (town) {
+      const tb = buildings.filter((b) => Math.hypot((b.x0 + b.x1) / 2 - town.x, (b.z0 + b.z1) / 2 - town.z) < town.r + 2 && b.cond !== 2 && !b.look?.annex);
+      const wired = new Set(powerSpans.filter((sp) => sp.into !== undefined).map((sp) => buildings[sp.into]).filter((b) => tb.includes(b)));
+      if (!wired.size && tb.length) wired.add(tb[0]);   // (no line made it in: the town still has its own wires)
+      for (let grew = true; grew;) {
+        grew = false;
+        for (const u of tb) {
+          if (wired.has(u) || pr() < 0.08) continue;
+          let best = null, bd = 26;
+          const ucx = (u.x0 + u.x1) / 2, ucz = (u.z0 + u.z1) / 2;
+          for (const w of wired) {
+            const wcx = (w.x0 + w.x1) / 2, wcz = (w.z0 + w.z1) / 2, d = Math.hypot(ucx - wcx, ucz - wcz);
+            if (d >= bd) continue;
+            const a = attach(w, ucx, ucz), b = a && attach(u, a.pt[0], a.pt[2]);
+            if (!a || !b || Math.hypot(a.pt[0] - b.pt[0], a.pt[2] - b.pt[2]) < 4 || !clear(a.pt[0], a.pt[2], b.pt[0], b.pt[2], [u, w])) continue;
+            bd = d; best = [a, b];
+          }
+          if (best) { powerSpans.push({ a: best[0].pt, b: best[1].pt, boxes: [best[0].box, best[1].box], town: true }); wired.add(u); grew = true; }
+        }
       }
     }
   }
@@ -1923,16 +2208,16 @@ export function createMap(source = 1337) {
   const FIT = { bed: [0.5, 1.02, false], wardrobe: [0.6, 0.33, true], shelf: [0.5, 0.2, true], dresser: [0.7, 0.27, true], stove: [0.47, 0.33, true],
     sofa: [0.96, 0.45, false], armchair: [0.46, 0.45, false], workbench: [0.8, 0.35, true], crate: [0.32, 0.33, false], sacks: [0.52, 0.38, false] };
   for (const b of buildings) {
+    if (b.barn) continue;   // a barn stands empty: boards underfoot, stalls along the sides
     const t = b.t, ix0 = b.x0 + t, iz0 = b.z0 + t, ix1 = b.x1 - t, iz1 = b.z1 - t;
-    const gy = b.y0 + (b.floorId !== undefined ? 0.05 : 0), yU = b.y0 + 3.45;
-    const under = (x, z) => b.slabIds.find((id) => { const s2 = boxes[id]; return x > s2.min[0] && x < s2.max[0] && z > s2.min[2] && z < s2.max[2]; });
+    const gy = b.y0 + (b.floorId !== undefined ? 0.05 : 0);
+    let slabY = b.y0 + 3.2;   // the floor being furnished (set per room below)
+    const under = (x, z) => b.slabIds.find((id) => { const s2 = boxes[id]; return Math.abs(s2.min[1] - slabY) < 0.05 && x > s2.min[0] && x < s2.max[0] && z > s2.min[2] && z < s2.max[2]; });
     const wallAt = (x, y, z) => b.wallIds.find((id) => { const w = boxes[id]; return x >= w.min[0] - 0.01 && x <= w.max[0] + 0.01 && y >= w.min[1] && y <= w.max[1] && z >= w.min[2] - 0.01 && z <= w.max[2] + 0.01; });
-    // the stairs plus a landing at each end (walking on at the foot, stepping off at the head)
-    let stairZone = null;
-    if (b.stairRect) {
-      const [a, c, e, f] = b.stairRect, ax = b.stair.along === 'x';
-      stairZone = ax ? [a - 1.0, c - 0.1, e + 1.0, f + 0.1] : [a - 0.1, c - 1.0, e + 0.1, f + 1.0];
-    }
+    // the stairs plus a landing at each end (walking on at the foot, stepping off at the head): on the ground floor the
+    // first flight, on the first floor its head and the second flight, on the second floor that one's head
+    const zoneOf = (rect) => { if (!rect) return null; const [a, c, e, f] = rect; return b.stair.along === 'x' ? [a - 1.0, c - 0.1, e + 1.0, f + 0.1] : [a - 0.1, c - 1.0, e + 0.1, f + 1.0]; };
+    const stairZones = [[zoneOf(b.stairRect)], [zoneOf(b.stairRect), zoneOf(b.stairRect2)], [zoneOf(b.stairRect2)]].map((l) => l.filter(Boolean));
     const P = b.partition;
     const roomsOf = b.rooms || [];
     const ground = roomsOf.filter((r) => r.floor === 0);
@@ -1943,10 +2228,12 @@ export function createMap(source = 1337) {
     }) : ground[0];
     const look = b.look || {};
     for (const R of roomsOf) {
-      const up = R.floor === 1, y = up ? yU : gy;
+      const up = R.floor >= 1, y = up ? b.y0 + 3.2 * R.floor + 0.25 : gy;
+      slabY = b.y0 + 3.2 * R.floor;
+      const winRow = R.floor === 0 ? 1 : R.floor === 1 ? 4 : 7;
       const W = R.x1 - R.x0, D = R.z1 - R.z0;
       const occ = [], tallOn = [[], [], [], []];   // footprints; per side, the spans tall pieces cover
-      if (stairZone) occ.push(stairZone);
+      occ.push(...stairZones[R.floor]);
       const hit = (r, m = 0.12) => occ.some((o) => r[0] < o[2] + m && r[2] > o[0] - m && r[1] < o[3] + m && r[3] > o[1] - m);
       const inRoom = (r, m = 0.04) => r[0] >= R.x0 + m - 1e-6 && r[2] <= R.x1 - m + 1e-6 && r[1] >= R.z0 + m - 1e-6 && r[3] <= R.z1 - m + 1e-6;
       const onFloor = (r) => !up || [[r[0] + 0.05, r[1] + 0.05], [r[2] - 0.05, r[1] + 0.05], [r[0] + 0.05, r[3] - 0.05], [r[2] - 0.05, r[3] - 0.05], [(r[0] + r[2]) / 2, (r[1] + r[3]) / 2]].every(([x, z]) => under(x, z) !== undefined);
@@ -1957,7 +2244,7 @@ export function createMap(source = 1337) {
         const out = [], wi = outer(s);
         if (wi >= 0) {
           if (!up) for (const [dw, a0, a1] of b.doorSpans || []) if (dw === wi) out.push([a0 - 0.15, a1 + 0.15]);
-          if (tall) for (const [ww, a0, a1, row] of b.winSpans || []) if (ww === wi && row === (up ? 4 : 1)) out.push([a0 - 0.05, a1 + 0.05]);
+          if (tall) for (const [ww, a0, a1, row] of b.winSpans || []) if (ww === wi && row === winRow) out.push([a0 - 0.05, a1 + 0.05]);
         } else if (P && !up) out.push([P.d0 - 0.2, P.d1 + 0.2]);   // the partition's doorway
         return out;
       };
@@ -2043,7 +2330,7 @@ export function createMap(source = 1337) {
       const rug = (x, z, alongX) => {
         const hx = alongX ? 1.1 : 0.75, hz = alongX ? 0.75 : 1.1;
         if (x - hx < R.x0 + 0.05 || x + hx > R.x1 - 0.05 || z - hz < R.z0 + 0.05 || z + hz > R.z1 - 0.05) return;
-        if (stairZone && x - hx < stairZone[2] && x + hx > stairZone[0] && z - hz < stairZone[3] && z + hz > stairZone[1]) return;
+        if (stairZones[R.floor].some((sz) => x - hx < sz[2] && x + hx > sz[0] && z - hz < sz[3] && z + hz > sz[1])) return;
         if (!onFloor([x - hx, z - hz, x + hx, z + hz])) return;
         prop('rug', x, y + 0.002, z, alongX ? 0 : Math.PI / 2, 1, null, 0, up ? under(x, z) : -1);
       };
@@ -2072,14 +2359,14 @@ export function createMap(source = 1337) {
       }
       const picked = b.cond === 1 ? 0.25 : 0;   // chance a piece has gone
       const maybe = (fn) => (prng() >= picked ? fn() : null);
-      const kind = look.annex || look.hall ? 'store' : up ? 'bed' : ground.length === 1 ? (b.storeys === 2 ? 'kitchen' : 'cottage') : R === doorRoom ? 'kitchen' : b.storeys === 2 ? 'living' : 'bed';
+      const kind = look.annex || look.hall || look.barn ? 'store' : up ? (R.floor === 1 && b.storeys === 3 ? 'living' : 'bed') : ground.length === 1 ? (b.storeys >= 2 ? 'kitchen' : 'cottage') : R === doorRoom ? 'kitchen' : b.storeys >= 2 ? 'living' : 'bed';
       R.kind = kind;
       if (kind === 'kitchen' || kind === 'cottage') {
         if (kind === 'cottage') maybe(() => place('bed', sides, 'corner'));
         maybe(() => place(prng() < 0.7 ? 'dresser' : 'shelf', sides));
         const tb = table(kind === 'kitchen' && W * D > 14 ? 4 : 2);
         if (tb && prng() < 0.45) rug(tb[0], tb[1], tb[2] === 0);
-        if (kind === 'kitchen' && b.storeys === 2 && ground.length === 1) maybe(() => place('armchair', sides));
+        if (kind === 'kitchen' && b.storeys >= 2 && ground.length === 1) maybe(() => place('armchair', sides));
         if (b.cond === 1 && prng() < 0.5) place(prng() < 0.5 ? 'sacks' : 'crate', sides, 'corner');
       } else if (kind === 'living') {
         const so = maybe(() => place('sofa', sides));
@@ -2115,6 +2402,12 @@ export function createMap(source = 1337) {
 
   // Trees (collision trunk + render data). Types: 0 pine, 1 broadleaf, 2 birch
   const trees = [];
+  for (const fm of farms) if (fm.ring && !fm.dropped) {   // the tree on the turning circle's island
+    const x = fm.x + 0.3, z = fm.z - 0.2, y = heightAt(x, z), hgt = 8 + rng() * 3;
+    const tr = { x, y, z, h: hgt, r: 3.2 + rng() * 0.8, type: 1, seed: rng() };
+    tr.boxId = addBox(x - 0.25, y - 0.5, z - 0.25, x + 0.25, y + hgt * 0.75, z + 0.25, KIND.TRUNK, 0);
+    trees.push(tr);
+  }
   let ttries = 0;
   while (trees.length < 1500 && ttries++ < 26000) {
     const x = (rng() * 2 - 1) * (PLAY_BOUND + 10), z = (rng() * 2 - 1) * (PLAY_BOUND + 10);
@@ -2267,6 +2560,19 @@ export function createMap(source = 1337) {
   }
   const alive = new Uint8Array(boxes.length).fill(1);
   for (const id of dormant) alive[id] = 0;   // fallen masts appear when a mast comes down
+  // a box moved bodily (a container shoved by a blast): its corner to (x0, y0, z0), same size; the spatial hash and
+  // its prop follow. b.home keeps where it stood (resetMap puts it back)
+  function moveBox(id, x0, y0, z0) {
+    const b = boxes[id];
+    if (!b.home) b.home = [b.min[0], b.min[1], b.min[2]];
+    for (let gz = cellOf(b.min[2]); gz <= cellOf(b.max[2]); gz++) for (let gx = cellOf(b.min[0]); gx <= cellOf(b.max[0]); gx++) {
+      const cell = grid[gz * HASH_DIM + gx], k = cell.indexOf(id); if (k >= 0) cell.splice(k, 1);
+    }
+    const sx = b.max[0] - b.min[0], sy = b.max[1] - b.min[1], sz = b.max[2] - b.min[2];
+    b.min = [x0, y0, z0]; b.max = [x0 + sx, y0 + sy, z0 + sz];
+    for (let gz = cellOf(b.min[2]); gz <= cellOf(b.max[2]); gz++) for (let gx = cellOf(b.min[0]); gx <= cellOf(b.max[0]); gx++) grid[gz * HASH_DIM + gx].push(id);
+    if (b.propObj) { b.propObj.x = x0 + sx / 2; b.propObj.z = z0 + sz / 2; b.propObj.y = y0 - (b.propBase || 0); }
+  }
   const stamp = new Uint32Array(boxes.length);
   let stampId = 1;
 
@@ -2376,8 +2682,9 @@ export function createMap(source = 1337) {
     doors,
     wires: props.filter((p) => p.t === 'wire').map((p) => ({ x: p.x, y: p.y, z: p.z, ux: Math.cos(p.yaw), uz: -Math.sin(p.yaw) })),
     plots, farms: farms.filter((fm) => !fm.dropped).map((fm) => ({ x: fm.x, z: fm.z, flag: fm.flag ? fm.flag.id : -1 })),
+    moveBox,
     town: town && { flag: town.flag, x: town.x, z: town.z, r: town.r, streets: town.streets }, pavedDist,
-    boxes, buildings, flags, hqs, towers, dormant, fences, posts, trees, bushes, lamps, ammo, bagWalls, vehicleSpawns, roads, props, poleLines, bridges, groundAt, vehOnly, alive, queryBoxes, raycast, visible, craters: [],
+    boxes, buildings, flags, hqs, towers, dormant, fences, posts, trees, bushes, lamps, ammo, bagWalls, vehicleSpawns, roads, props, powerSpans, bridges, groundAt, vehOnly, alive, queryBoxes, raycast, visible, craters: [],
   };
 }
 
@@ -2470,6 +2777,7 @@ function buildSupport(map) {
     const own = (ids) => (ids || []).filter((id) => !map.boxes[id].flue);
     const all = [...own(b.wallIds), ...own(b.slabIds), ...own(b.roofIds), ...own(b.glassIds), ...own(b.topIds)];
     const bounds = [b.y0, ...[...new Set(own(b.slabIds).map((id) => Math.round(map.boxes[id].min[1] * 100)))].sort((p, q) => p - q).map((v) => v / 100)];
+    if (b.barn) bounds.push(b.y0 + 3.2);   // no loft floor, but the walls above the doorway's lintel still stand on the ones below
     bounds.forEach((lo, k) => {
       const hi = k + 1 < bounds.length ? bounds[k + 1] : Infinity;
       const walls = own(b.wallIds).filter((id) => map.boxes[id].min[1] >= lo - 0.05 && map.boxes[id].min[1] < hi - 0.05);
@@ -2566,7 +2874,7 @@ export function resetMap(map) {
   map.alive.fill(1);
   for (const id of map.dormant) map.alive[id] = 0;
   for (const t of map.towers) { t.dir = -1; t.landed = false; t.firstLost = -1; }
-  for (const b of map.boxes) b.hp = b.maxHp;
+  for (const b of map.boxes) { b.hp = b.maxHp; if (b.home) map.moveBox(b.id, b.home[0], b.home[1], b.home[2]); }   // shoved containers back where they stood
   for (const b of map.buildings) b.collapsed = false;
   for (const d of map.doors || []) d.open = false;
 }

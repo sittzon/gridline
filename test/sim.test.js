@@ -953,3 +953,96 @@ test('a captured vehicle changes side but keeps its make (model and paint)', asy
   assert.equal(heli.team, 1, 'it fights for its crew now');
   assert.equal(heli.make, 0, 'but stays the model it was built as');
 });
+
+test('a blast shoves a container (it is never destroyed); clients move it to the same place; a reset puts it back', async () => {
+  const { BOOM, KW, GRENADE } = await import('../shared/constants.js');
+  const g = new Game({ seed: 1337, bots: 0, log: () => {} });
+  const b = g.map.boxes.find((q) => q.shove);
+  assert.ok(b, 'a container on the map');
+  const x0 = b.min[0], z0 = b.min[2], cx = (b.min[0] + b.max[0]) / 2, cz = (b.min[2] + b.max[2]) / 2;
+  const hz = (b.max[2] - b.min[2]) / 2, hx = (b.max[0] - b.min[0]) / 2;
+  // a rocket against one side: try each side until one has room to slide
+  let moved = 0;
+  for (const [ox, oz] of [[-(hx + 0.3), 0], [hx + 0.3, 0], [0, -(hz + 0.3)], [0, hz + 0.3]]) {
+    g.explode(cx + ox, b.min[1] + 1, cz + oz, BOOM.ROCKET, 4, 100, 400, 3, -1, KW.ROCKET);
+    moved = Math.hypot(b.min[0] - x0, b.min[2] - z0);
+    if (moved > 0.5) break;
+  }
+  assert.ok(moved > 0.5, `shoved ${moved.toFixed(2)} m`);
+  assert.ok(g.map.alive[b.id], 'and still there');
+  assert.equal(b.min[0] * 64, Math.round(b.min[0] * 64), 'at wire precision');
+  assert.ok(g.map.queryBoxes(b.min[0] + 0.1, b.min[1] + 0.5, b.min[2] + 0.1, b.max[0] - 0.1, b.max[1] - 0.1, b.max[2] - 0.1, []).includes(b), 'its collider moved with it');
+  // a client that applies the same move ends up with the same box
+  const m = createMap(1337); m.moveBox(b.id, b.min[0], b.min[1], b.min[2]);
+  assert.deepEqual(m.boxes[b.id].max, b.max);
+  const { resetMap } = await import('../shared/map.js');
+  resetMap(g.map);
+  assert.equal(b.min[0], x0, 'a new round puts it back');
+  void GRENADE;
+});
+
+test('a tank snaps a telephone pole; a jeep stops against it', async () => {
+  const { createVehicle, stepVehicle, VT, VDEF } = await import('../shared/vehicles.js');
+  const m = createMap(1337);
+  const p = m.props.find((q) => q.t === 'tpole' && Math.abs(m.heightAt(q.x + 6, q.z) - q.y) < 0.6 && !m.queryBoxes(q.x + 0.5, q.y + 0.5, q.z - 2, q.x + 9, q.y + 2, q.z + 2, []).length);
+  assert.ok(p, 'a pole with open ground beside it');
+  for (const [type, snaps] of [[VT.TANK, true], [VT.JEEP, false]]) {
+    const mm = createMap(1337), v = createVehicle(0, type, 0, p.x + 8, mm.heightAt(p.x + 8, p.z) + 0.05, p.z, Math.PI / 2);   // facing -x, at the pole
+    const ev = { fired: -1, seat: 0, crush: [], impact: 0 };
+    for (let i = 0; i < 60 * 4; i++) stepVehicle(v, { buttons: 0, mx: 0, mz: 1, yaw: 0, pitch: 0 }, mm, 1 / 60, { wet: 0 }, ev);
+    assert.equal(ev.crush.includes(p.boxId), snaps, `${VDEF[type].name} ${snaps ? 'snaps' : 'stops at'} the pole`);
+  }
+});
+
+test('lying in long grass hides you from bots; standing in it does not', async () => {
+  const { grassCover } = await import('../shared/grass.js');
+  const g = new Game({ seed: 1337, bots: 1, log: () => {} });
+  const m = g.map;
+  // a spot in long grass, open ground around it
+  let spot = null;
+  for (let i = 0; i < 4000 && !spot; i++) {
+    const x = (Math.sin(i * 12.9898) * 0.5) * 300, z = (Math.cos(i * 78.233) * 0.5) * 300;
+    if (grassCover(m, x, z) > 0.75) spot = [x, z];
+  }
+  assert.ok(spot, 'long grass somewhere on the map');
+  const bot = [...g.players.values()].find((p) => p.bot);
+  const me = g.addPlayer('me', 'tok'); g.spawn(me, 255);
+  for (let i = 0; i < 120 && !(bot.alive && me.alive); i++) g.update();
+  const [x, z] = spot, y = m.heightAt(x, z);
+  // the bot 35 m off, on a line of sight it has to the standing soldier, facing them
+  let placed = false;
+  for (let a = 0; a < 6.28 && !placed; a += 0.2) {
+    const bx = x + Math.cos(a) * 35, bz = z + Math.sin(a) * 35, by = m.heightAt(bx, bz);
+    if (by < 1 || !m.visible(bx, by + 1.6, bz, x, y + 0.35, z) || m.queryBoxes(bx - 0.5, by, bz - 0.5, bx + 0.5, by + 2, bz + 0.5, []).length) continue;
+    Object.assign(bot.s, { x: bx, y: by, z: bz }); bot.bot.yaw = Math.atan2(-(x - bx), -(z - bz)); placed = true;
+  }
+  assert.ok(placed, 'somewhere for the bot to stand');
+  Object.assign(me.s, { x, y, z, vx: 0, vz: 0, prone: 0, crouch: 0 }); me.lastFireTick = -9999;
+  bot.bot.skill = 0.8;
+  bot.bot.scan();
+  assert.equal(bot.bot.target, me, 'standing: seen');
+  bot.bot.target = null;
+  me.s.prone = 1; me._concTick = -1;   // (the cover is worked out once a tick)
+  bot.bot.scan();
+  assert.equal(bot.bot.target, null, `prone in grass (cover ${grassCover(m, x, z).toFixed(2)}): not seen at 35 m`);
+});
+
+test('three-storey houses: kept up, two flights one after the other take you to the top floor', async () => {
+  const { createPlayerState, stepPlayer } = await import('../shared/sim.js');
+  let tried = 0;
+  for (const seed of [1337, 7, 42]) {
+    const m = createMap(seed);
+    for (const b of m.buildings.filter((q) => q.storeys === 3)) {
+      assert.equal(b.cond, 0, 'always a kept-up house');
+      assert.ok(b.stair2 && b.stairIds.length === 14 && b.rooms.some((r) => r.floor === 2), 'a second flight and a top floor');
+      const st = b.stair, ax = st.along === "x", vm = (st.vWall + st.vOpen) / 2, u = st.s0 - st.up * 0.45;
+      const s = createPlayerState(); s.alive = 1;
+      s.x = ax ? u : vm; s.z = ax ? vm : u; s.y = b.y0 + 0.05;
+      const yaw = ax ? Math.atan2(-st.up, 0) : Math.atan2(0, -st.up);
+      for (let i = 0; i < 60 * 8; i++) stepPlayer(s, { buttons: 0, weapon: 0, yaw, pitch: 0, mx: 0, mz: 1 }, m, 1 / 60);
+      assert.ok(s.y > b.y0 + 6.5, `house ${b.id}: up both flights (${(s.y - b.y0).toFixed(2)} m above the ground floor)`);
+      tried++;
+    }
+  }
+  assert.ok(tried >= 2, 'some three-storey houses');
+});

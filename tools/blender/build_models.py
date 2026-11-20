@@ -110,6 +110,13 @@ def loft(rings, cap0=True, cap1=True, sharp=None, name='loft', closed=True):
             except ValueError:
                 pass
     def fan(r, rev):
+        # the end closed with one polygon of the whole outline (triangulated on export, concave or not); a fan from the
+        # centroid folds over itself on a concave outline (the tank hull's T section) and turned its ends inside out
+        try:
+            bm.faces.new(list(r) if rev else list(reversed(r)))
+            return
+        except ValueError:
+            pass
         c = bm.verts.new(sum((v.co for v in r), Vector()) / len(r))
         for i in range(N):
             j = (i + 1) % N
@@ -124,6 +131,10 @@ def loft(rings, cap0=True, cap1=True, sharp=None, name='loft', closed=True):
         fan(vs[-1], True)
     bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-6)
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    # a closed loft must face out: recalc can settle on inside-out (it did for the tank hull - every face culled from
+    # outside, so it looked like plates were missing front and back); a negative volume says so
+    if cap0 and cap1 and closed and bm.calc_volume(signed=True) < 0:
+        bmesh.ops.reverse_faces(bm, faces=bm.faces)
     ob = obj_from_bm(bm, name)
     return smooth(ob, sharp)
 

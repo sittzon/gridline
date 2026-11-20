@@ -10,7 +10,7 @@ import { MAT, BOX_STRIDE } from './renderer.js';
 import { mat4 } from '/shared/math.js';
 import { DOOR_W, DOOR_H } from '/shared/map.js';
 
-const ROWS = [[0, 1.0], [1.0, 2.2], [2.2, 3.2], [3.2, 4.2], [4.2, 5.4], [5.4, 6.4]];
+const ROWS = [[0, 1.0], [1.0, 2.2], [2.2, 3.2], [3.2, 4.2], [4.2, 5.4], [5.4, 6.4], [6.4, 7.4], [7.4, 8.6], [8.6, 9.6]];
 const SHUTTER_COLS = [[0.17, 0.3, 0.2], [0.17, 0.26, 0.38], [0.36, 0.23, 0.13], [0.36, 0.4, 0.34], [0.45, 0.15, 0.1]];
 const STONE = [0.42, 0.4, 0.37], DRESSED = [0.66, 0.63, 0.56], TIMBER_DARK = [0.16, 0.11, 0.07], SKIRT = [0.24, 0.17, 0.11];
 const IRON = [0.24, 0.25, 0.24];
@@ -39,7 +39,7 @@ export function houseDetail(map) {
   };
 
   for (const b of map.buildings) {
-    const { x0, z0, x1, z1, y0, t } = b, H = b.storeys === 2 ? 6.4 : 3.2, nice = b.cond === 0, ruin = b.cond === 2, look = b.look || {};
+    const { x0, z0, x1, z1, y0, t } = b, H = (b.storeys || 1) * 3.2, nice = b.cond === 0, ruin = b.cond === 2, look = b.look || {};
     const walls = b.wallIds.map((id) => map.boxes[id]);
     // the wall block containing a point (just inside a face)
     const blockAt = (x, y, z) => { const w = walls.find((w) => x >= w.min[0] - EPS && x <= w.max[0] + EPS && y >= w.min[1] - EPS && y <= w.max[1] + EPS && z >= w.min[2] - EPS && z <= w.max[2] + EPS); return w ? w.id : -1; };
@@ -79,9 +79,9 @@ export function houseDetail(map) {
           const [c0, c1] = faces(w, 0.07).find((f) => f[0] === wi).slice(1);
           slab(deps, wi, c0, c1, y0 + H - 0.26, y0 + H - 0.16, -0.02, 0.07, trim, MAT.CONCRETE);
         }
-        if (b.storeys === 2 && !look.timber && Math.abs(w.max[1] - (y0 + 3.2)) < EPS) {   // string course at the upper floor
+        for (let fl = 1; fl < (b.storeys || 1); fl++) if (!look.timber && !b.barn && Math.abs(w.max[1] - (y0 + 3.2 * fl)) < EPS) {   // string course at each upper floor
           const [c0, c1] = faces(w, 0.05).find((f) => f[0] === wi).slice(1);
-          slab(deps, wi, c0, c1, y0 + 3.08, y0 + 3.2, -0.02, 0.05, trim, MAT.CONCRETE);
+          slab(deps, wi, c0, c1, y0 + 3.2 * fl - 0.12, y0 + 3.2 * fl, -0.02, 0.05, trim, MAT.CONCRETE);
         }
         if (look.timber && w.min[1] >= y0 + 3.2 - EPS) {   // half-timbered upper storey: posts, rails, braces
           const deps2 = deps, ya = w.min[1], yb = w.max[1];   // a post at the start of each block, and at the far corner
@@ -113,14 +113,43 @@ export function houseDetail(map) {
       }
     }
     // windows: a stone sill under each, and painted shutters folded back against the wall
-    const sh = SHUTTER_COLS[look.shutters ?? 0].map((c) => c * (nice ? 1 : 0.72));
+    const sh = SHUTTER_COLS[Math.max(0, look.shutters ?? 0)].map((c) => c * (nice ? 1 : 0.72));
+    // a barn: its two cart doors folded back flat against the gable either side of the doorway (planks on a Z of
+    // ledges and a brace), the hay door over it hanging open, and a hoist beam out from the apex
+    if (b.barnDoor && !ruin) {
+      const [wi, a0, a1] = b.barnDoor, plank = b.tint.map((c) => c * 0.75), ledge = b.tint.map((c) => c * 0.55);
+      const lw = (a1 - a0) / 2;   // each leaf half the doorway, folded right back against the gable
+      for (const sd of [-1, 1]) {
+        const s0 = sd < 0 ? a0 - lw - 0.02 : a1 + 0.02, s1 = sd < 0 ? a0 - 0.02 : a1 + lw + 0.02;
+        const id = inside(wi, (s0 + s1) / 2, y0 + 1.5);
+        if (id < 0) continue;
+        slab([id], wi, s0, s1, y0 + 0.08, y0 + 3.1, 0.02, 0.09, plank, MAT.TIMBER);
+        for (const yy of [0.35, 1.55, 2.75]) slab([id], wi, s0 + 0.08, s1 - 0.08, y0 + yy - 0.09, y0 + yy + 0.09, 0.09, 0.13, ledge, MAT.TIMBER);
+        const lo = facePt(wi, sd < 0 ? s0 + 0.15 : s1 - 0.15, y0 + 0.45, 0.11), hi = facePt(wi, sd < 0 ? s1 - 0.15 : s0 + 0.15, y0 + 1.45, 0.11);
+        beam([id], lo, hi, 0.15, 0.04, ledge, MAT.TIMBER, wi < 2 ? [1, 0, 0] : [0, 0, 1]);
+        const lo2 = facePt(wi, sd < 0 ? s0 + 0.15 : s1 - 0.15, y0 + 1.65, 0.11), hi2 = facePt(wi, sd < 0 ? s1 - 0.15 : s0 + 0.15, y0 + 2.65, 0.11);
+        beam([id], lo2, hi2, 0.15, 0.04, ledge, MAT.TIMBER, wi < 2 ? [1, 0, 0] : [0, 0, 1]);
+      }
+      for (const [w2, h0, h1] of b.winSpans || []) {
+        if (w2 !== wi) continue;
+        const id = inside(wi, h1 + 0.5, y0 + 4.8);   // the hay door's leaf, open against the wall beside its hatch
+        if (id >= 0) slab([id], wi, h1 + 0.02, h1 + (h1 - h0) - 0.1, y0 + 4.25, y0 + 5.35, 0.02, 0.08, plank, MAT.TIMBER);
+        const top = inside(wi, (h0 + h1) / 2, y0 + 6.0);
+        if (top >= 0) {   // the hoist beam out over the hatch, a pulley block hanging from its end
+          const am = (h0 + h1) / 2;
+          slab([top], wi, am - 0.11, am + 0.11, y0 + 6.05, y0 + 6.3, -0.3, 1.0, ledge, MAT.TIMBER);
+          slab([top], wi, am - 0.07, am + 0.07, y0 + 5.7, y0 + 6.05, 0.82, 0.96, IRON, MAT.METAL);
+        }
+      }
+    }
     for (const [wi, a0, a1, row] of b.winSpans || []) {
       if (wi === b.shop && row === 1) continue;   // the shop window: under its awning, no sills or shutters
+      if (b.barn && row === 4) continue;           // the hay door has its own leaf
       const ya = y0 + ROWS[row][0], yb = y0 + ROWS[row][1], am = (a0 + a1) / 2;
       const ow = nice ? Math.min(1.1, a1 - a0) : a1 - a0, o0 = am - ow / 2, o1 = am + ow / 2;
       const below = inside(wi, am, ya - 0.1);
       if (below >= 0) slab([below], wi, o0 - 0.1, o1 + 0.1, ya - 0.07, ya + 0.01, -0.02, 0.11, DRESSED, MAT.CONCRETE);
-      if (ruin) continue;
+      if (ruin || b.barn) continue;   // barns have no shutters
       const hash = Math.abs(Math.sin(am * 12.9898 + ya * 4.1 + wi * 78.2)) * 43758.5453 % 1;
       for (const sd of [-1, 1]) {
         if (!nice && hash < 0.35 && sd === (hash < 0.17 ? -1 : 1)) continue;   // a weathered house has lost the odd shutter
@@ -211,7 +240,7 @@ export function houseDetail(map) {
     // ---- inside ----
     const ix0 = x0 + t, ix1 = x1 - t, iz0 = z0 + t, iz1 = z1 - t;
     const floors = [y0 + (b.floorId !== undefined ? 0.05 : 0)];
-    if (b.storeys === 2) floors.push(y0 + 3.45);
+    for (let fl = 1; fl < (b.storeys || 1) && !b.barn; fl++) floors.push(y0 + 3.2 * fl + 0.25);
     for (const w of walls) {   // skirting boards along the inner faces, on each floor
       for (const fy of floors) {
         if (w.min[1] > fy + 0.05 || w.max[1] < fy + 0.12) continue;
@@ -235,7 +264,7 @@ export function houseDetail(map) {
     if (!ruin) {   // ceiling joists across the short span, every 0.9 m, under each ceiling tile
       const across = (ix1 - ix0) <= (iz1 - iz0) ? 'x' : 'z';   // joists run across the narrower span
       const ceilings = [...b.roofIds.map((id) => map.boxes[id]).filter((r) => !r.ghost && !r.chimney && Math.abs(r.min[1] - (y0 + H)) < EPS)];
-      if (b.storeys === 2) ceilings.push(...b.slabIds.map((id) => map.boxes[id]));
+      if ((b.storeys || 1) >= 2) ceilings.push(...b.slabIds.map((id) => map.boxes[id]));
       for (const r of ceilings) {
         const yc = r.min[1], [l0, l1] = across === 'x' ? [r.min[2], r.max[2]] : [r.min[0], r.max[0]], base = across === 'x' ? z0 : x0;
         const [s0, s1] = across === 'x' ? [Math.max(r.min[0], ix0), Math.min(r.max[0], ix1)] : [Math.max(r.min[2], iz0), Math.min(r.max[2], iz1)];

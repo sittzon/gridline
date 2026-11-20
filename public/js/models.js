@@ -264,8 +264,12 @@ export function writeViewModel(w, v) {
   let ox = 0.13 * hip + bx + v.sway[0] * 0.6, oy = -0.14 * hip - 0.083 * ads + by + v.sway[1] * 0.6, oz = -0.48 * hip - 0.27 * ads + v.recoil * 0.06;
   let yaw = v.sway[0] * 1.5 + v.sprint * 0.55, pitch = v.recoil * 0.25 - v.sprint * 0.35 + v.sway[1] * 1.2, roll = v.sprint * 0.35;
   if (v.weapon === 1) { oy = -0.17 * hip - 0.09 * ads + by; ox = 0.2 * hip + 0.03 * ads + bx; }
-  let magDrop = 0;
-  if (v.reload >= 0) {
+  let magDrop = 0, pose = null;
+  if (v.reload >= 0 && v.weapon === 0) {   // the rifle: the full reload (reloadPose)
+    pose = reloadPose(v.reload);
+    const g = pose.gun;
+    ox += g[0]; oy += g[1]; oz += g[2]; yaw += g[3]; pitch += g[4]; roll += g[5];
+  } else if (v.reload >= 0) {
     const r = v.reload, e = Math.sin(Math.min(1, r) * Math.PI);
     roll += e * 0.6; pitch -= e * 0.25; oy -= e * 0.05;
     magDrop = rifleMagazineDrop(r);
@@ -634,7 +638,56 @@ export function grenadeMesh(w, M) {
   w.box(M, 0, 0, 0, 1.5, 1.5, 1.5, [0.4, 0.4, 0.38], MAT.METAL, MESH.grenade_fuze);
 }
 
-function rifleMesh(w, G, magDrop) {
+// ---- the rifle reload, as it's done: keyframes over the reload's progress r (0..1, 2.1 s), timed to the sound cues
+// (release at the start, the new magazine seated at RIFLE_HANDLING.seated, ready at the end). Each key: the rifle's
+// offset in its own frame [x, y, z, yaw, pitch, roll], the left hand in the rifle's frame [x, y, z, yaw, pitch, roll],
+// and the magazine: 'w' in the well (depth: 0 seated .. 1 at the lip, plus its tilt), 'h' in the hand, '-' gone.
+// The rifle cants over so the magwell faces the shooter; the hand strips the empty, drops it, fetches a fresh one from
+// the vest pouch, rocks it into the well front first, slaps it home, then racks the charging handle and comes back.
+const H0 = [0, 0.012, -0.3, 0, 0, 0];   // the left hand on the handguard
+export const RELOAD_KEYS = [
+  //  t     rifle [x, y, z, yaw, pitch, roll]            left hand [x, y, z, yaw, pitch, roll]             magazine
+  [0.00, [0, 0, 0, 0, 0, 0],                           H0,                                               ['w', 0, 0]],
+  [0.09, [-0.06, 0.1, 0.08, 0.55, 0.06, 0.32],         [0.0, -0.06, -0.16, 0, 0.35, 0],                  ['w', 0, 0]],   // swung across, canted: the magwell turned to the shooter
+  [0.15, [-0.07, 0.12, 0.09, 0.6, 0.05, 0.35],         [0.0, -0.13, -0.075, 0, 0.6, 0],                  ['w', 0, 0]],   // fingers round the mag, thumb on the release
+  [0.25, [-0.07, 0.125, 0.09, 0.62, 0.06, 0.37],       [0.02, -0.36, -0.04, 0, 0.55, 0.25],              ['h', 0, 0]],   // stripped out (the rifle bobs as it lets go)
+  [0.31, [-0.07, 0.12, 0.09, 0.6, 0.05, 0.36],         [-0.06, -0.5, 0.06, 0.3, 0.3, 0.5],               ['-', 0, 0]],   // let go: it drops
+  [0.40, [-0.07, 0.115, 0.09, 0.6, 0.05, 0.36],        [-0.14, -0.62, 0.17, 0.4, 0.2, 0.6],              ['h', 0, 0]],   // the fresh one out of the pouch
+  [0.47, [-0.07, 0.12, 0.09, 0.6, 0.05, 0.35],         [0.0, -0.33, -0.11, 0, 0.75, 0.1],                ['h', 0, 0]],
+  [0.52, [-0.07, 0.12, 0.09, 0.6, 0.05, 0.35],         [0.0, -0.205, -0.088, 0, 0.62, 0],                ['w', 0.55, 0.3]],   // front lip into the well
+  [0.62, [-0.07, 0.118, 0.09, 0.6, 0.05, 0.35],        [0.0, -0.155, -0.078, 0, 0.6, 0],                 ['w', 0.2, 0.05]],   // rocked back, pushed up
+  [0.70, [-0.07, 0.135, 0.09, 0.6, 0.07, 0.35],        [0.0, -0.11, -0.07, 0, 0.55, 0],                  ['w', 0, 0]],   // the slap home
+  [0.73, [-0.07, 0.115, 0.09, 0.58, 0.04, 0.34],       [0.0, -0.13, -0.075, 0, 0.55, 0],                 ['w', 0, 0]],
+  [0.79, [-0.03, 0.05, 0.0, 0.3, 0.02, -0.15],         [-0.03, 0.07, 0.06, 0, -0.2, -0.5],               ['w', 0, 0]],   // over to the charging handle
+  [0.85, [-0.03, 0.052, 0.01, 0.3, 0.02, -0.15],       [-0.03, 0.07, 0.13, 0, -0.2, -0.5],               ['w', 0, 0]],   // racked back
+  [0.88, [-0.03, 0.04, -0.01, 0.3, 0.04, -0.15],       [-0.04, 0.09, 0.09, 0, -0.1, -0.5],               ['w', 0, 0]],   // let go: it slams forward
+  [0.96, [0, 0, 0.005, 0.02, 0.01, -0.02],             [0.0, 0.01, -0.28, 0, 0, 0],                      ['w', 0, 0]],
+  [1.00, [0, 0, 0, 0, 0, 0],                           H0,                                               ['w', 0, 0]],
+];
+const reloadOut = { gun: [0, 0, 0, 0, 0, 0], hand: [0, 0, 0, 0, 0, 0], mag: 'w', depth: 0, tilt: 0 };
+export function reloadPose(r) {
+  r = Math.max(0, Math.min(1, r));
+  let i = 0; while (i < RELOAD_KEYS.length - 2 && r > RELOAD_KEYS[i + 1][0]) i++;
+  const A = RELOAD_KEYS[i], B = RELOAD_KEYS[i + 1], u = Math.max(0, Math.min(1, (r - A[0]) / (B[0] - A[0]))), e = u * u * (3 - 2 * u);
+  for (let k = 0; k < 6; k++) { reloadOut.gun[k] = A[1][k] + (B[1][k] - A[1][k]) * e; reloadOut.hand[k] = A[2][k] + (B[2][k] - A[2][k]) * e; }
+  // the magazine: where it goes between keys (in the hand from a strip to a seat; in the well while it slides)
+  const mA = A[3], mB = B[3];
+  reloadOut.mag = mA[0] === 'w' && mB[0] === 'w' ? 'w' : mA[0] === '-' && mB[0] === 'h' ? (u > 0.6 ? 'h' : '-') : mA[0] === 'h' && mB[0] === '-' ? (u < 0.25 ? 'h' : '-') : mA[0] === 'w' && mB[0] === 'h' ? 'h' : mA[0] === 'h' && mB[0] === 'w' ? (u > 0.5 ? 'w' : 'h') : mA[0];
+  reloadOut.depth = mA[0] === 'w' && mB[0] === 'w' ? mA[1] + (mB[1] - mA[1]) * e : mB[0] === 'w' ? mB[1] : 0;
+  reloadOut.tilt = mA[0] === 'w' && mB[0] === 'w' ? mA[2] + (mB[2] - mA[2]) * e : mB[0] === 'w' ? mB[2] : 0;
+  return reloadOut;
+}
+
+// the magazine during a reload: in the well (sliding in or seated) or carried in the left hand
+function reloadMag(w, G, pose) {
+  if (pose.mag === '-') return;
+  if (pose.mag === 'w') joint(magM, G, 0, -0.08 - pose.depth * 0.17, -0.068 - pose.depth * 0.01, 0, 0.2 + pose.tilt, 0);
+  else { const h = pose.hand; joint(magM, G, h[0], h[1] + 0.06, h[2] + 0.005, h[3], 0.2 + (h[4] - 0.6) * 0.8, h[5]); }
+  w.box(magM, 0, 0, 0, 1, 1, 1, FDE, MAT.METAL, MESH.mag);
+  if (LODK === 0) w.box(magM, 0, 0, 0, 1, 1, 1, BRASS, MAT.METAL, MESH.mag_round);
+}
+
+function rifleMesh(w, G, magDrop, pose = null) {
   if (FAR) {   // distant: receiver + barrel + mag as three boxes
     w.box(G, 0, 0.0, -0.1, 0.05, 0.09, 0.62, GUN, MAT.METAL);
     w.box(G, 0, 0.02, -0.52, 0.025, 0.025, 0.26, GUN, MAT.METAL);
@@ -646,7 +699,8 @@ function rifleMesh(w, G, magDrop) {
   w.box(G, 0, 0, 0, 1, 1, 1, GUN, MAT.METAL, lm('rifle'));
   if (LODK === 0) w.box(G, 0, 0, 0, 1, 1, 1, BARE, MAT.METAL, MESH.rifle_steel);
   w.box(G, 0, 0, 0, 1, 1, 1, GUN2, MAT.METAL, lm('rifle_poly'));
-  if (magDrop < 0.95) {
+  if (pose) reloadMag(w, G, pose);
+  else if (magDrop < 0.95) {
     joint(magM, G, 0, -0.08 - magDrop * 0.25, -0.068, 0, 0.2, 0);
     w.box(magM, 0, 0, 0, 1, 1, 1, FDE, MAT.METAL, MESH.mag);
     if (LODK === 0) w.box(magM, 0, 0, 0, 1, 1, 1, BRASS, MAT.METAL, MESH.mag_round);
@@ -745,9 +799,12 @@ export function writeHeldWeapon(w, aimM, p) {
     joint(gripM, gunM, 0, -0.1, -0.05, 0, -0.2, 0);
     joint(foreM, gunM, 0, -0.07, -0.26, 0, 0, 0);
   } else {
-    joint(gunM, aimM, 0.1, -0.075, -0.24, 0, 0, 0);
-    rifleMesh(w, gunM, p.reload ? 0.5 : 0);
-    joint(foreM, gunM, 0, 0.012, -0.3, 0, 0, 0);
+    const pose = p.reloadP >= 0 ? reloadPose(p.reloadP) : null;   // the full reload, as in first person
+    if (pose) { const g = pose.gun; joint(gunM, aimM, 0.1 + g[0], -0.075 + g[1], -0.24 + g[2], g[3], g[4], g[5]); }
+    else joint(gunM, aimM, 0.1, -0.075, -0.24, 0, 0, 0);
+    rifleMesh(w, gunM, pose ? 0 : p.reload ? 0.5 : 0, pose);
+    if (pose) { const h = pose.hand; joint(foreM, gunM, h[0], h[1], h[2], h[3], h[4], h[5]); }
+    else joint(foreM, gunM, 0, 0.012, -0.3, 0, 0, 0);
   }
   pt(gripM, 0.03, 0.05, 0.06, hwR);
   pt(foreM, -0.03, -0.06, 0.065, hwL);
@@ -762,8 +819,12 @@ function writeViewModelMesh(w, v) {
   let ox = 0.13 * hip + bx + v.sway[0] * 0.6, oy = -0.14 * hip - 0.083 * ads + by + v.sway[1] * 0.6, oz = -0.48 * hip - 0.27 * ads + v.recoil * 0.06;
   let yaw = v.sway[0] * 1.5 + v.sprint * 0.55, pitch = v.recoil * 0.25 - v.sprint * 0.35 + v.sway[1] * 1.2, roll = v.sprint * 0.35;
   if (v.weapon === 1) { oy = -0.17 * hip - 0.09 * ads + by; ox = 0.2 * hip + 0.03 * ads + bx; }
-  let magDrop = 0;
-  if (v.reload >= 0) {
+  let magDrop = 0, pose = null;
+  if (v.reload >= 0 && v.weapon === 0) {   // the rifle: the full reload (reloadPose)
+    pose = reloadPose(v.reload);
+    const g = pose.gun;
+    ox += g[0]; oy += g[1]; oz += g[2]; yaw += g[3]; pitch += g[4]; roll += g[5];
+  } else if (v.reload >= 0) {
     const r = v.reload, e = Math.sin(Math.min(1, r) * Math.PI);
     roll += e * 0.6; pitch -= e * 0.25; oy -= e * 0.05;
     magDrop = rifleMagazineDrop(r);
@@ -793,11 +854,12 @@ function writeViewModelMesh(w, v) {
     joint(foreM, G, 0, -0.035, -0.27, 0, 0, 0);
     rElbow = [0.1, -0.26, 0.36]; lElbow = [-0.16, -0.27, 0.0];
   } else {
-    rifleMesh(w, G, magDrop);
+    rifleMesh(w, G, magDrop, pose);
     w.box(G, 0, 0.083, -0.03, 0.0045, 0.0045, 0.002, [5, 0.25, 0.1], MAT.EMISSIVE, SPH); // holo reticle dot
-    const lh = magDrop;
-    joint(foreM, G, 0, 0.01 - lh * 0.13, -0.3 + lh * 0.22, 0, lh * 0.5, 0);
-    rElbow = [0.085, -0.21, 0.4]; lElbow = [-0.1, -0.42, -0.02 + lh * 0.1];
+    if (pose) { const h = pose.hand; joint(foreM, G, h[0], h[1], h[2], h[3], h[4], h[5]); }
+    else joint(foreM, G, 0, 0.01, -0.3, 0, 0, 0);
+    const lh = pose ? Math.min(1, Math.max(0, -pose.hand[1] / 0.4)) : 0;
+    rElbow = [0.085, -0.21, 0.4]; lElbow = [-0.1 + (pose ? pose.hand[0] : 0), -0.42 - lh * 0.15, -0.02 + lh * 0.12];
   }
   if (v.skinArms) {   // the character's own arms reach these grips (main.js poses them by IK)
     v.hands = { grip: gripM, fore: foreM, wristR: pt(gripM, 0.03, 0.05, 0.06, [0, 0, 0]), wristL: pt(foreM, -0.03, -0.06, 0.065, [0, 0, 0]) };

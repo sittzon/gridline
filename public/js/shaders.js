@@ -369,7 +369,7 @@ void main(){
   float field = 0.0;
   if (pl.w > -1.0) {
     float crop = floor(pl.z), ps = fract(pl.z) * 2.0, edgeN = (vnoise(p * 0.45) - 0.5) * 0.9;
-    field = smoothstep(0.2, 1.4, pl.w + edgeN);
+    field = smoothstep(-0.25, 0.5, pl.w + edgeN);   // the soil runs right to the edge (no grassy margin)
     float head = smoothstep(3.5, 6.0, pl.w + edgeN * 1.5);
     vec3 soil = mix(vec3(0.25, 0.19, 0.13), vec3(0.3, 0.22, 0.15), ps) * (0.8 + 0.3 * n3);
     soil *= 0.9 + 0.2 * vnoise(p * 4.0) * dk;   // clods
@@ -384,10 +384,10 @@ void main(){
       n = normalize(n + across * cos(u * 6.2832) * 0.55 * (1.0 - pfw) * head * field);
     } else if (crop < 1.5) {   // young crop: leafy green rows on bare soil
       float u = fract(pl.y / 0.75), row = 1.0 - smoothstep(0.1, 0.3, abs(u - 0.5));
-      float leaf = smoothstep(0.3, 0.6, vnoise(p * vec2(4.0) + 3.0));
+      float leaf = smoothstep(0.15, 0.45, vnoise(p * vec2(4.0) + 3.0));
       vec3 green = vec3(0.12, 0.21, 0.06) * (0.75 + 0.5 * vnoise(p * 2.3));
       fc = mix(soil * 1.12, green, mix(row * leaf, 0.45, pfw) * head);
-      fc = mix(grass, fc, head * 0.85 + 0.15);   // the headland grassed over
+      fc = mix(soil * 1.05, fc, head);   // the headland: bare, wheel-packed soil
     } else if (crop < 2.5) {   // stubble: pale straw in swaths, the soil showing in the tramlines
       vec3 straw = mix(vec3(0.42, 0.36, 0.22), vec3(0.5, 0.43, 0.26), ps) * (0.85 + 0.2 * n3);
       straw *= 0.92 + 0.12 * step(0.5, fract(pl.y / 2.4)) * (1.0 - pfw);   // swaths, each its own shade
@@ -583,8 +583,11 @@ void main(){
   vec2 ed = min(luv, lsz - luv);
   float edge = uRound > 0.5 ? 0.0 : 1.0 - smoothstep(0.0, 0.06, min(ed.x, ed.y));
   if (mat == 0) { // plaster over brick: chips, base band, run-off, soot, bullet pocks, relief
-    float cnd = vInfo > 500.0 ? floor((vInfo + 300.0) / 1000.0) - 1.0 : 1.0;   // 0 kept-up, 1 weathered, 2 ruin
-    float hf = vInfo > 500.0 ? wp.y - (vInfo - (cnd + 1.0) * 1000.0) : 1.5;     // height above the building floor
+    bool clad = vInfo > 50000.0;                                                 // a barn: weatherboarding over a stone plinth
+    vec3 tint0 = alb;                                                            // the boards' own colour
+    float vi = clad ? vInfo - 100000.0 : vInfo;
+    float cnd = vi > 500.0 ? floor((vi + 300.0) / 1000.0) - 1.0 : 1.0;   // 0 kept-up, 1 weathered, 2 ruin
+    float hf = vi > 500.0 ? wp.y - (vi - (cnd + 1.0) * 1000.0) : 1.5;     // height above the building floor
     float nice = 1.0 - step(0.5, cnd), ruin = step(1.5, cnd);
     float extra = smoothstep(0.6, 0.0, hf) * 0.18 * (1.0 - nice * 0.7) - nice * 0.16 + ruin * (0.1 + smoothstep(1.5, 4.0, hf) * 0.08);   // block edges are internal seams: no edge wear on walls
     float chip = chipsAt(fuv, extra);
@@ -606,7 +609,7 @@ void main(){
     float band = 1.0 - smoothstep(0.42, 0.46, hf);
     alb = mix(alb, mix(mix(vec3(0.17, 0.16, 0.14), vec3(0.3, 0.2, 0.15), nice), alb * 0.6, chip), band * 0.85);   // nice: oxblood painted plinth
     alb = mix(alb, vec3(0.14, 0.11, 0.08), smoothstep(0.9, 0.0, hf + (vnoise(fuv * 6.0) - 0.5) * 0.5) * 0.6 * (1.0 - nice * 0.6));
-    float floorLine = smoothstep(0.08, 0.0, abs(hf - 3.33)) * step(3.0, hf) * 0.35;                    // string course between storeys
+    float floorLine = max(smoothstep(0.08, 0.0, abs(hf - 3.33)), smoothstep(0.08, 0.0, abs(hf - 6.53))) * step(3.0, hf) * 0.35;   // string courses between storeys
     alb *= 1.0 - floorLine * (1.0 - chip);
     // run-off streaks from above, rain-darkened when wet
     float streak = smoothstep(0.5, 0.95, vnoise(vec2(fuv.x * 7.0, fuv.y * 0.35)));
@@ -624,6 +627,21 @@ void main(){
     n = bump(n, an, h0, hu, hv, e, 0.045);
     ao = mix(1.0, 0.7, chip * bc.x) * (1.0 - pock * 0.5);
     spec = 0.03 + chip * 0.02; gloss = 14.0;
+    if (clad && an.y < 0.5 && hf > 0.45) {
+      // vertical boards ~22 cm wide with dark gaps between, each its own shade, grain running up them; weathered
+      // ones silvered and streaked, the odd board missing its paint
+      float u = fuv.x / 0.22, bid = floor(u), bu = fract(u);
+      float bh = hash12(vec2(bid, floor(vi)));
+      vec3 wood = tint0 * 1.15 * (0.82 + 0.3 * bh) * (0.85 + 0.2 * vnoise(vec2(bid * 3.1, wp.y * 6.0)) + 0.1 * vnoise(vec2(fuv.x * 40.0, wp.y * 1.5)));
+      wood = mix(wood, vec3(0.42, 0.4, 0.36) * (0.8 + 0.3 * bh), (0.25 + cnd * 0.25) * smoothstep(0.4, 0.8, vnoise(vec2(bid * 0.7, wp.y * 0.4) + 3.0)));   // weathered silver
+      wood *= 1.0 - smoothstep(0.55, 0.95, vnoise(vec2(fuv.x * 3.0, wp.y * 0.3))) * 0.25;                                     // rain streaks
+      float gap = 1.0 - smoothstep(0.0, 0.07, min(bu, 1.0 - bu));
+      alb = mix(wood, vec3(0.05, 0.04, 0.03), gap * 0.85);
+      alb = mix(alb, vec3(0.04, 0.035, 0.03), pock);   // bullet holes through the boards
+      vec3 bn = an.x > 0.5 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);                                             // across the boards
+      n = normalize(vNormal + bn * (bu - 0.5) * 0.25 * (1.0 - gap));
+      ao = 1.0 - gap * 0.4; spec = 0.03; gloss = 12.0;
+    }
   } else if (mat == 1) { // clay pantiles on top, weathered timber fascia on the sides
     if (an.y > 0.5) {
       vec2 tu = fuv * vec2(4.6, 3.4);
@@ -1300,7 +1318,8 @@ void main(){
   // farm fields: no meadow grass on the plough, the rows or the stubble; standing wheat is grown here, dense, but
   // not in the tramlines
   vec2 pdir; vec4 pl = plotAt(pos, pdir);
-  float infield = smoothstep(0.4, 1.4, pl.w), crop = floor(pl.z);
+  // the same ragged edge the terrain draws the field to (plus a hand's breadth): no blade of meadow grass inside it
+  float infield = smoothstep(-0.35, 0.05, pl.w + (vnoise(pos * 0.45) - 0.5) * 0.9), crop = floor(pl.z);
   bool wheat = crop > 2.5 && infield > 0.5 && smoothstep(3.5, 6.0, pl.w) > hash12(cell + 7.7) * 0.9;
   if (wheat) dens = abs(abs(fract(pl.y / 12.0 + fract(pl.z) * 2.0) - 0.5) * 12.0 - 0.9) < 0.35 ? 0.0 : 1.0;
   else dens *= 1.0 - infield;
@@ -1316,6 +1335,7 @@ void main(){
     scale *= max(smoothstep(1.4, 2.3, rd), (1.0 - smoothstep(0.2, 0.42, rd)) * 0.45);
     scale *= smoothstep(2.0, 2.6, (1.0 - rs.g) * 4.0); }   // none on the paving
   if (wheat) scale *= dens > 0.5 ? 1.0 : 0.0;
+  else scale *= 1.0 - infield;   // (density alone still lets a few sparse clumps through)
   if (scale < 0.01) {   // bare cell (road, flag square, crater, too sparse here): skip the blade work, nothing is drawn
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     vWorld = vec3(0.0); vH = 0.0; vShade = 0.0; vFlower = -1.0; vN = vec3(0.0, 1.0, 0.0); vSide = vec3(0.0); vU = 0.0; vDry = 0.0; vCov = 1.0; vRegion = vec2(0.0); vKind = 0; vHue = 0.5;

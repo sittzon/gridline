@@ -482,10 +482,16 @@ export class Effects {
       const hits = map.queryBoxes(d.x - 0.02, d.y - 0.02, d.z - 0.02, d.x + 0.02, d.y + 0.02, d.z + 0.02, this._tmp || (this._tmp = []));
       for (const b of hits) if (b.kind !== 5) floor = Math.max(floor, b.max[1]);
       const hh = Math.min(d.sx, d.sy, d.sz) * 0.5;
+      const spinDrag = Math.exp(-dt * 0.6); d.wy *= spinDrag; d.wp *= spinDrag;   // tumbling slows in the air too
       if (d.y - hh < floor) {
         d.y = floor + hh;
-        if (Math.abs(d.vy) < 1.2) { d.vy = 0; d.vx *= 0.6; d.vz *= 0.6; d.wy *= 0.5; d.wp *= 0.5; if (Math.hypot(d.vx, d.vz) < 0.2) { d.rest = true; d.pitch = Math.round(d.pitch / (Math.PI / 2)) * (Math.PI / 2); } }
-        else { d.vy = -d.vy * 0.3; d.vx *= 0.65; d.vz *= 0.65; }
+        d.bounces = (d.bounces || 0) + 1;
+        // settled: slow enough to stay down (what one frame of gravity adds doesn't count: a long frame would otherwise
+        // bounce it in place for ever, spinning), or it has bounced enough
+        if (Math.abs(d.vy) < 1.2 + 18 * dt || d.bounces > 6) {
+          d.vy = 0; d.vx *= 0.6; d.vz *= 0.6; d.wy *= 0.5; d.wp *= 0.5;
+          if (Math.hypot(d.vx, d.vz) < 0.2 || d.bounces > 12) { d.rest = true; d.wy = d.wp = 0; d.pitch = Math.round(d.pitch / (Math.PI / 2)) * (Math.PI / 2); }
+        } else { d.vy = -d.vy * 0.3; d.vx *= 0.65; d.vz *= 0.65; d.wy *= 0.6; d.wp *= 0.6; }
       }
     }
     for (let i = this.lights.length - 1; i >= 0; i--) {

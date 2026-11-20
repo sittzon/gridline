@@ -123,7 +123,8 @@ test('helicopter fuel: burns in flight, an empty tank autorotates down, its own 
   for (let i = 0; i < 60 * 2; i++) stepVehicle(v, climb, map, DT, { wet: 0 });
   assert.ok(v.onGround, 'no lift-off on an empty tank');
   // idling on the ground with the rotors turning burns the idle rate (away from home, so no top-up)
-  const w = createVehicle(2, VT.HELI, 0, far.x - 60, map.heightAt(far.x - 60, far.z), far.z, 0);
+  const w = createVehicle(2, VT.HELI, 0, far.x - 60, map.heightAt(far.x - 60, far.z) + 0.5, far.z, 0);
+  for (let i = 0; i < 60 * 2; i++) stepVehicle(w, null, map, DT, { wet: 0 });   // settle on its skids
   for (let i = 0; i < 60 * 10; i++) stepVehicle(w, hover, map, DT, { wet: 0 });
   assert.ok(w.onGround && Math.abs((1 - w.fuel) * HELI_FUEL.time / 10 - HELI_FUEL.idle) < 0.01, `idling on the ground burns the idle rate (${w.fuel.toFixed(4)})`);
   // set down at its own HQ, the bowser fills it
