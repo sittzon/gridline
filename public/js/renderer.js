@@ -37,6 +37,8 @@ export const PROP_LOOK = {
   rug: { cols: [[0.42, 0.12, 0.08], [0.14, 0.18, 0.3], [0.3, 0.28, 0.14], [0.38, 0.22, 0.12]], mat: 4, with: [['rug_border', [0.62, 0.55, 0.4], 4]] },
   crate: { cols: [[0.42, 0.32, 0.19], [0.36, 0.3, 0.2]], mat: 18 }, sacks: { cols: [[0.55, 0.47, 0.33], [0.48, 0.44, 0.34]], mat: 4 },
   workbench: { cols: [[0.38, 0.28, 0.17]], mat: 18, with: [['workbench_iron', [0.2, 0.2, 0.19], 5]] },
+  fern: { cols: [[0.11, 0.19, 0.06], [0.14, 0.22, 0.07], [0.17, 0.2, 0.06], [0.2, 0.18, 0.07]], mat: 4 },   // fresh to bronzed fronds
+  log: { cols: [[0.2, 0.15, 0.11], [0.24, 0.19, 0.13], [0.17, 0.15, 0.12]], mat: 18 }, stump: { cols: [[0.22, 0.16, 0.11], [0.26, 0.2, 0.13]], mat: 18 },
   picture: { cols: [[0.3, 0.38, 0.22], [0.5, 0.4, 0.26], [0.22, 0.3, 0.42], [0.45, 0.24, 0.18], [0.35, 0.33, 0.3]], mat: 4, with: [['picture_frame', [0.4, 0.3, 0.14], 18]] },
   fence: { cols: [[0.36, 0.3, 0.22]], mat: 18 }, sign: { cols: [[0.34, 0.27, 0.18]], mat: 18 }, tpole: { cols: [[0.24, 0.18, 0.12]], mat: 18 },
   wire: { cols: [[0.22, 0.22, 0.22]], mat: 5 },
@@ -44,7 +46,7 @@ export const PROP_LOOK = {
 };
 const ZERO24 = new Float32Array(24), ZERO12 = new Float32Array(12);
 // prop draw distances (m): small furniture inside houses fades first, landmarks last
-const PROP_DIST = { table: 70, chair: 60, bed: 70, mattress: 70, shelf: 70, books: 55, stove: 70, stove_brass: 40, dresser: 70, dresser_ware: 45, wardrobe: 80, sofa: 70, armchair: 65, rug: 50, rug_border: 40, crate: 90, sacks: 70, workbench: 70, workbench_iron: 40, picture: 45, picture_frame: 50, sign: 140, fence: 160, barrel: 160, hay: 200, hedgehog: 180, tpole: 320, wire: 260, well: 200, well_wood: 200, well_water: 120, rubble: 220, car_wreck: 300, container: 320, rock_a: 260, rock_b: 260, rock_c: 260 };
+const PROP_DIST = { fern: 40, log: 160, stump: 110, table: 70, chair: 60, bed: 70, mattress: 70, shelf: 70, books: 55, stove: 70, stove_brass: 40, dresser: 70, dresser_ware: 45, wardrobe: 80, sofa: 70, armchair: 65, rug: 50, rug_border: 40, crate: 90, sacks: 70, workbench: 70, workbench_iron: 40, picture: 45, picture_frame: 50, sign: 140, fence: 160, barrel: 160, hay: 200, hedgehog: 180, tpole: 320, wire: 260, well: 200, well_wood: 200, well_water: 120, rubble: 220, car_wreck: 300, container: 320, rock_a: 260, rock_b: 260, rock_c: 260 };
 // team kit colours for the skinned soldiers (base tones; the shader breaks the cloth into camo)
 const TEAM_KIT = [
   { cloth: new Float32Array([0.2, 0.23, 0.16]), gear: new Float32Array([0.17, 0.19, 0.13]), band: new Float32Array([0.18, 0.3, 0.45]) },
@@ -82,6 +84,34 @@ export const QUALITY = {
   medium: { scale: 0.85, msaa: 2, shadow: 2048, grass: 120, grassNear: 80, maxDpr: 1.5, bloomLevels: 5, rays: 32, rain: 3000, treeDist: 320, bushDist: 100, lodDist: 45 },
   high: { scale: 1.0, msaa: 4, shadow: 2048, grass: 190, grassNear: 120, maxDpr: 2, bloomLevels: 6, rays: 44, rain: 6000, treeDist: 420, bushDist: 150, lodDist: 65 },
 };
+
+// Relief: with auto resolution, when even the lowest render scale can't hold the frame rate (or lowering it didn't
+// help: the CPU or the geometry holds frames back), the dearest effects go step by step on top of the chosen preset,
+// and come back when there's room again (dynRes in main.js). Each level adds to the ones before it.
+export const RELIEF = [
+  null,                                                                         // 0: the preset as chosen
+  { rays: 0, bloomDrop: 1 },                                                    // 1: no light shafts, one bloom level less
+  { msaaMax: 2, shadowEvery: 2, grassNearK: 0.65 },                             // 2: 2x MSAA, shadows every other frame, a smaller dense grass field
+  { msaaMax: 0, grassNearK: 0, grassK: 0.8, bushK: 0.7, lodK: 0.7 },            // 3: no MSAA, no dense near grass, nearer foliage detail
+  { shadowMax: 1024, grassK: 0.6, treeK: 0.75 },                                // 4: half-size shadow map, a smaller grass field, nearer tree cut-off
+];
+function withRelief(base, level) {
+  const q = { ...base }, even = (v) => Math.max(0, Math.round(v / 2) * 2);
+  for (let i = 1; i <= level && i < RELIEF.length; i++) {
+    const r = RELIEF[i];
+    if (r.rays !== undefined) q.rays = r.rays;
+    if (r.bloomDrop) q.bloomLevels = Math.max(3, q.bloomLevels - r.bloomDrop);
+    if (r.msaaMax !== undefined) q.msaa = Math.min(q.msaa, r.msaaMax);
+    if (r.shadowEvery) q.shadowEvery = Math.max(q.shadowEvery || 1, r.shadowEvery);
+    if (r.shadowMax) q.shadow = Math.min(q.shadow, r.shadowMax);
+    if (r.grassNearK !== undefined) q.grassNear = even(base.grassNear * r.grassNearK);
+    if (r.grassK) q.grass = even(base.grass * r.grassK);
+    if (r.bushK) q.bushDist = base.bushDist * r.bushK;
+    if (r.lodK) q.lodDist = base.lodDist * r.lodK;
+    if (r.treeK) q.treeDist = base.treeDist * r.treeK;
+  }
+  return q;
+}
 
 function compile(gl, type, src) {
   const sh = gl.createShader(type);
@@ -574,11 +604,25 @@ export class Renderer {
 
   setQuality(name) {
     this.qualityName = QUALITY[name] ? name : 'high';
+    this.relief = 0;
     this.q = { ...QUALITY[this.qualityName] };
     this.dynScale = 1;
     this.nightShadow = false; this.viewPreset = null;
     this.createShadowMap(this.q.shadow);
     this.resize(true);
+  }
+  // the preset in use (the chosen one, or the overview's) with the current relief level on top
+  applyQuality() {
+    const prev = this.q;
+    this.q = { ...withRelief(QUALITY[this.viewPreset || this.qualityName], this.relief || 0), bags: QUALITY[this.qualityName].bags };
+    if (!prev || prev.shadow !== this.q.shadow) this.createShadowMap(this.nightShadow ? Math.max(512, this.q.shadow >> 1) : this.q.shadow);
+    if (!prev || prev.msaa !== this.q.msaa || prev.bloomLevels !== this.q.bloomLevels) this.resize(true);
+  }
+  setRelief(level) {
+    level = Math.max(0, Math.min(RELIEF.length - 1, level));
+    if (level === (this.relief || 0)) return false;
+    this.relief = level; this.applyQuality();
+    return true;
   }
   // The deploy screen's overview of the battlefield is drawn one preset lighter (high -> medium, otherwise low): from
   // that height grass, MSAA and full resolution cost a lot and show little. Sandbag style stays the player's
@@ -587,9 +631,7 @@ export class Renderer {
     const view = overview ? (this.qualityName === 'high' ? 'medium' : 'low') : null;
     if (view === this.viewPreset) return;
     this.viewPreset = view;
-    this.q = { ...QUALITY[view || this.qualityName], bags: QUALITY[this.qualityName].bags };
-    this.createShadowMap(this.nightShadow ? Math.max(512, this.q.shadow >> 1) : this.q.shadow);
-    this.resize(true);
+    this.q = null; this.applyQuality();
   }
 
   // ---------------- geometry ----------------
@@ -834,6 +876,33 @@ export class Renderer {
       }
     }
     this.falling.clear();
+    this.bakeVegetation();
+  }
+
+  // Where the vegetation stands, over the whole map (512^2, ~0.8 m a texel): r conifer canopy, g broadleaf canopy
+  // (broadleaf and birch), b bushes. The terrain lays forest floor under it (needles, leaf litter, shade) and the
+  // grass thins out beneath the trees.
+  bakeVegetation() {
+    const gl = this.gl, S = 512, px = new Float32Array(S * S * 3), k = S / MAP_SIZE;
+    const splat = (x, z, r, ch, w) => {
+      const cx = (x + MAP_SIZE / 2) * k, cz = (z + MAP_SIZE / 2) * k, R = r * k;
+      for (let j = Math.max(0, Math.floor(cz - R)); j <= Math.min(S - 1, Math.ceil(cz + R)); j++)
+        for (let i = Math.max(0, Math.floor(cx - R)); i <= Math.min(S - 1, Math.ceil(cx + R)); i++) {
+          const d = Math.hypot(i + 0.5 - cx, j + 0.5 - cz) / R;
+          if (d < 1) px[(j * S + i) * 3 + ch] += w * (1 - d * d);
+        }
+    };
+    for (const t of this.map.trees) splat(t.x, t.z, t.r * 1.35, t.type === 0 ? 0 : 1, 1);
+    for (const b of this.map.bushes) splat(b.x, b.z, b.r * 1.2, 2, 0.8);
+    const out = new Uint8Array(S * S * 4);
+    for (let i = 0; i < S * S; i++) { for (let c = 0; c < 3; c++) out[i * 4 + c] = Math.min(255, px[i * 3 + c] * 255); out[i * 4 + 3] = 255; }
+    if (!this.vegTex) {
+      this.vegTex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, this.vegTex);
+      gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, S, S);
+      for (const [p, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, p, v);
+    }
+    gl.bindTexture(gl.TEXTURE_2D, this.vegTex);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, S, S, gl.RGBA, gl.UNSIGNED_BYTE, out);
   }
 
   setMap(map) {
@@ -1558,6 +1627,12 @@ export class Renderer {
     this.under = f.post && f.post.underwater ? 1 : 0;
     this.E = computeEnv(f.env, f.lightning || 0);
     const E = this.E;
+    { // grass wind: speed eased (the server's gusts arrive in steps), phase integrated so a new speed never jumps it
+      const dt = Math.min(Math.max(f.time - (this.lastTime ?? f.time), 0), 0.1), ws = this.E.wind[2];
+      this.lastTime = f.time;
+      this.windEase = (this.windEase ?? ws) + (ws - (this.windEase ?? ws)) * (1 - Math.exp(-dt * 1.2));
+      this.grassPhase = ((this.grassPhase || 0) + dt * (0.055 + this.windEase * 0.033)) % 4096;
+    }
     this.stats.draws = 0; this.stats.tris = 0; if (this.syncProbe) this.syncFrame = {};   // this frame's synced pass times
     this.gpu.collect();
     const cam = f.cam;
@@ -1718,6 +1793,7 @@ export class Renderer {
       PT.i('uGroundFx', 2).f('uMapSize', MAP_SIZE);
       gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, this.detailTex); PT.i('uDetail', 4);
       gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, this.fieldTex); PT.i('uFields', 3);
+      gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D, this.vegTex); PT.i('uVeg', 6);
       gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, this.roadTex); PT.i('uRoad', 5);
       gl.bindVertexArray(this.terrain.vao); if (!sk.terrain) this.drawTerrainChunks(pads);
     }
@@ -1725,7 +1801,10 @@ export class Renderer {
     this.pmark('static');
     P.box.use(); this.setCommon(P.box, this.viewProj);
     if (!sk.static) { this.drawBoxes(P.box, this.staticBoxesView); this.drawBoxes(P.box, this.staticBags); this.drawBoxes(P.box, this.staticBagsLo); }
-    if (!sk.props) for (const set of Object.values(this.propSets)) this.drawBoxes(P.box, set);
+    if (!sk.props) {
+      for (const [name, set] of Object.entries(this.propSets)) { P.box.f('uSway', name === 'fern' ? 1 : 0); this.drawBoxes(P.box, set); }
+      P.box.f('uSway', 0);
+    }
     this.pmark('dynamic');
     if (!sk.dynamic) this.drawShapes(P.box, this.dynShapes);
     if (!sk.chars) this.drawCharacters(f.chars, false);
@@ -1759,6 +1838,8 @@ export class Renderer {
       gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.heightTex);
       gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, this.fxTex);
       gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, this.roadTex); P.grass.i('uRoad', 5);
+      gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D, this.fieldTex); P.grass.i('uFields', 6);
+      gl.activeTexture(gl.TEXTURE7); gl.bindTexture(gl.TEXTURE_2D, this.vegTex); P.grass.i('uVeg', 7);
       // anti-aliasing: blades thinner than ~1 px are widened and fade by coverage (alpha-to-coverage under MSAA)
       const aa = this.samples > 1;
       P.grass.f('uPxScale', 2 * Math.tan(cam.fov / 2) / this.h).f('uAAWiden', aa ? 1 : 0);
@@ -1767,6 +1848,7 @@ export class Renderer {
       const gc = f.grassCenter || cam.pos; P.grass.v2('uGrassCenter', gc[0], gc[gc.length === 2 ? 1 : 2]);
       gl.uniform4fv(P.grass.u('uFlags[0]'), f.flags);
       gl.uniform4fv(P.grass.u('uBenders[0]'), this.benders);
+      P.grass.v2('uGrassWind', this.grassPhase, this.windEase);
       this.drawGrassLayer(P.grass, this.grass, n, 0.5, gc, this.grassLo, 30);
       const nn = this.q.grassNear;
       if (nn > 0 && !sk.grassNear) {

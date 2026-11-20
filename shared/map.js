@@ -154,9 +154,16 @@ export function createMap(source = 1337) {
   const terrain = layout.terrain || {}, relief = terrain.relief ?? 1;
   const hills = terrain.hills || [], ridges = terrain.ridges || [];
   const crest = (x, z) => 0.8 + 0.4 * fbm(x * 0.03 + 5.3, z * 0.03 - 2.1, seed + 11, 2);
+  const rough = terrain.rough ?? 1;   // scales the ridges and broken ground below (0: the old smooth rolling country)
   const rawHeight = (x, z) => {
     let h = (fbm(x * 0.0075 + 13.1, z * 0.0075 - 7.7, seed, 5) - 0.42) * 34 * relief + 5;
     h += (fbm(x * 0.035, z * 0.035, seed + 7, 3) - 0.5) * 3.5;
+    // ridge country: in some regions the land folds into sharp crests and ravines (ridged noise: 1 - |2n - 1|)
+    const ridgeZone = smoothstep(0.46, 0.68, fbm(x * 0.004 + 9.2, z * 0.004 + 4.1, seed + 23, 3));
+    if (ridgeZone > 0) { const n = fbm(x * 0.011 + 31.7, z * 0.011 - 17.3, seed + 21, 4), r = 1 - Math.abs(2 * n - 1); h += (r * r * r * 16 - 3) * ridgeZone * relief * rough; }
+    // broken ground: hummocks and hollows (~11 m across) that come and go - rough heath next to smooth meadow
+    const broken = smoothstep(0.38, 0.72, fbm(x * 0.009 - 3.3, z * 0.009 + 8.6, seed + 29, 3));
+    h += (fbm(x * 0.09 + 2.2, z * 0.09 - 6.4, seed + 31, 2) - 0.5) * (0.35 + 1.9 * broken) * rough;
     for (const k of hills) {
       const d = Math.hypot(x - k.x, z - k.z);
       if (d < k.r) h += k.h * smoothstep(k.r, k.r * (k.top ?? 0), d) * crest(x, z);
@@ -263,6 +270,7 @@ export function createMap(source = 1337) {
       const p = P[a], q = P[b], L = Math.hypot(q.x - p.x, q.z - p.z), nx = -(q.z - p.z) / L, nz = (q.x - p.x) / L;
       const ctrl = [[p.x, p.z]];
       if (via) ctrl.push(...via);
+      else if (!infantry) ctrl.push(...contourRoute(p.x, p.z, q.x, q.z));   // follows the lie of the land
       else for (const t of [0.33, 0.66]) { const o = (prng() - 0.5) * L * 0.28; ctrl.push([p.x + (q.x - p.x) * t + nx * o, p.z + (q.z - p.z) * t + nz * o]); }
       ctrl.push([q.x, q.z]);
       const pts = [];
@@ -275,13 +283,82 @@ export function createMap(source = 1337) {
       pts.push([q.x, q.z]);
       planned.push({ from: a, to: b, pts, infantry });
     }
-    if (layout.roadGrade) gradeRoads(planned, layout.roadGrade);
+    gradeRoads(planned, layout.roadGrade ?? 0.13);   // what routing couldn't avoid is cut and filled to the grade
     for (const { from: a, to: b, pts, infantry } of planned) {
       const firstBridge = bridges.length;
       const spans = infantry ? [] : buildBridges(pts);
       roads.push({ from: a, to: b, pts, spans, infantry, bridges: bridges.slice(firstBridge) });
       for (const pt of pts) { const k = rgKey(pt[0], pt[1]); (roadGrid.get(k) || roadGrid.set(k, []).get(k)).push(pt); }
     }
+  }
+
+  // ---------- Road routing ----------
+  // A road between two places is the cheapest path over the terrain (A* on a 5 m grid, 16 headings, so it isn't
+  // stuck to 45-degree steps). A step costs its length times a toll for its grade, read at both ends and the middle:
+  // gentle slopes are almost free, past ~12% they get dear (what remains is cut and filled by the grading below). So roads wind round hills along the contours and
+  // take valleys and saddles, as tracks do. The search state includes the heading and turning costs extra, so a
+  // climb is taken in real bends (switchbacks where it must) rather than in grid-cell zigzags that the spline would
+  // straighten back into a steep line. Water is dear (a river is crossed where it's narrow; bridges come later), and
+  // a slow noise field adds a little meander on level ground. Returns the interior control points for the spline.
+  // Plain arithmetic and a heap with a fixed tie-break: the same route in every engine.
+  function contourRoute(x0, z0, x1, z1, soft = 1) {
+    const R = 5, M = Math.round(MAP_SIZE / R), D = 16;
+    const lim = Math.floor((PLAY_BOUND - 20 + HALF) / R), lo = M - lim;   // not along the edge
+    const toI = (v) => clamp(Math.round((v + HALF) / R), lo, lim);
+    const wx = (i) => -HALF + i * R;
+    const si = toI(x0), sj = toI(z0), ti = toI(x1), tj = toI(z1), W = M + 1;
+    const DIRS = [[1, 0], [2, 1], [1, 1], [1, 2], [0, 1], [-1, 2], [-1, 1], [-2, 1], [-1, 0], [-2, -1], [-1, -1], [-1, -2], [0, -1], [1, -2], [1, -1], [2, -1]];
+    const DLEN = DIRS.map(([p, q]) => Math.sqrt(p * p + q * q) * R), DANG = DIRS.map(([p, q]) => Math.atan2(q, p));
+    const TURN = [];
+    for (let d = 0; d < D; d++) for (let e = 0; e < D; e++) {
+      let t = Math.abs(DANG[e] - DANG[d]); if (t > Math.PI) t = 2 * Math.PI - t;
+      const k = t / (Math.PI / 4);
+      TURN.push(t > 2.4 ? Infinity : 8 * k * k);   // 45 deg: 8 m, 90 deg: 32 m, a hairpin (135 deg): 72 m
+    }
+    const hAt = new Float64Array(W * W).fill(NaN), H = (i, j) => { const o = j * W + i; if (hAt[o] !== hAt[o]) hAt[o] = heightAt(wx(i), wx(j)); return hAt[o]; };
+    const tollAt = new Float64Array(W * W).fill(-1);
+    const toll = (i, j) => { const o = j * W + i; if (tollAt[o] < 0) tollAt[o] = 0.85 + 0.3 * fbm(wx(i) * 0.018 + 5.3, wx(j) * 0.018 - 2.1, seed + 77, 2); return tollAt[o]; };
+    const NS = W * W * (D + 1), g = new Float64Array(NS).fill(Infinity), from = new Int32Array(NS).fill(-1), done = new Uint8Array(NS);
+    const heap = [];   // [f, state], ordered by f, then state
+    const less = (p, q) => p[0] < q[0] || (p[0] === q[0] && p[1] < q[1]);
+    const push = (e) => { heap.push(e); let i = heap.length - 1; while (i > 0) { const pa = (i - 1) >> 1; if (!less(heap[i], heap[pa])) break; [heap[i], heap[pa]] = [heap[pa], heap[i]]; i = pa; } };
+    const pop = () => { const top = heap[0], last = heap.pop(); if (heap.length) { heap[0] = last; let i = 0; for (;;) { const l = i * 2 + 1, r = l + 1; let m = i; if (l < heap.length && less(heap[l], heap[m])) m = l; if (r < heap.length && less(heap[r], heap[m])) m = r; if (m === i) break; [heap[i], heap[m]] = [heap[m], heap[i]]; i = m; } } return top; };
+    const hEst = (i, j) => Math.sqrt((i - ti) * (i - ti) + (j - tj) * (j - tj)) * R * 0.85;
+    const S = (sj * W + si) * (D + 1) + D;   // the start has no heading yet
+    g[S] = 0; push([hEst(si, sj), S]);
+    let goal = -1;
+    while (heap.length) {
+      const [, st] = pop();
+      if (done[st]) continue;
+      done[st] = 1;
+      const d = st % (D + 1), o = (st - d) / (D + 1), i = o % W, j = (o - i) / W;
+      if (i === ti && j === tj) { goal = st; break; }
+      const h0 = H(i, j);
+      for (let e = 0; e < D; e++) {
+        const ni = i + DIRS[e][0], nj = j + DIRS[e][1];
+        if (ni < lo || nj < lo || ni > lim || nj > lim) continue;
+        const turn = d === D ? 0 : TURN[d * D + e];
+        if (turn === Infinity) continue;
+        const ns = (nj * W + ni) * (D + 1) + e;
+        if (done[ns]) continue;
+        const h1 = H(ni, nj), hm = heightAt((wx(i) + wx(ni)) / 2, (wx(j) + wx(nj)) / 2), len = DLEN[e];
+        const gr = Math.max(Math.abs(hm - h0), Math.abs(h1 - hm)) / (len / 2);
+        let c = len * (1 + soft * (30 * gr * gr + (gr > 0.12 ? 60 * (gr - 0.12) : 0))) * toll(ni, nj) + turn;
+        if (h1 < 0.5 || hm < 0.5) c *= 2;
+        const ng = g[st] + c;
+        if (ng < g[ns]) { g[ns] = ng; from[ns] = st; push([ng + hEst(ni, nj), ns]); }
+      }
+    }
+    if (goal < 0) return [];
+    const path = [];
+    for (let st = goal; st !== -1; st = from[st]) { const o = Math.floor(st / (D + 1)); path.push([wx(o % W), wx(Math.floor(o / W))]); }
+    path.reverse();
+    // a hilltop town can need a long way round; past 2.2 times the straight line, take a steeper line instead (the
+    // grading cuts it down) rather than a serpentine across the map
+    let L = 0;
+    for (let k = 1; k < path.length; k++) { const dx = path[k][0] - path[k - 1][0], dz = path[k][1] - path[k - 1][1]; L += Math.sqrt(dx * dx + dz * dz); }
+    if (soft === 1 && L > 2.2 * Math.sqrt((x1 - x0) * (x1 - x0) + (z1 - z0) * (z1 - z0)) + 20) return contourRoute(x0, z0, x1, z1, 0.6);
+    return path.slice(1, -1);
   }
 
   // ---------- Road grading ----------
@@ -292,7 +369,7 @@ export function createMap(source = 1337) {
   // before the bridges, which read the graded approaches.
   function gradeRoads(list, maxGrade) {
     const weight = new Float32Array(N * N), target = new Float32Array(N * N);
-    const free = (x, z, h) => sites.reduce((w, st) => Math.min(w, smoothstep(st.inner - 2, st.inner + 4, Math.hypot(x - st.x, z - st.z))),
+    const free = (x, z, h) => sites.reduce((w, st) => Math.min(w, smoothstep(st.inner - 4, st.inner, Math.hypot(x - st.x, z - st.z))),   // lanes cut up to the square's edge
       smoothstep(22, 32, riverDist(x, z)) * smoothstep(0.6, 2.0, h));   // never dam the river or a lake
     for (const { pts } of list) {
       const n = pts.length, ground = pts.map(([x, z]) => heightAt(x, z));
@@ -309,7 +386,7 @@ export function createMap(source = 1337) {
         if (ground[i] < 1.2) continue;
         const h = Math.max(prof[i], 0.8), shift = Math.abs(ground[i] - h);
         if (shift < 0.05) continue;
-        const core = ROAD_HALF + 1, reach = core + 2 + shift * 1.4, [px, pz] = pts[i];
+        const core = ROAD_HALF + 1, reach = core + 2 + shift * 2.4, [px, pz] = pts[i];   // banks about 1:2.4
         const i0 = Math.max(0, Math.floor((px - reach + HALF) / CELL)), i1 = Math.min(MAP_RES, Math.ceil((px + reach + HALF) / CELL));
         const j0 = Math.max(0, Math.floor((pz - reach + HALF) / CELL)), j1 = Math.min(MAP_RES, Math.ceil((pz + reach + HALF) / CELL));
         for (let j = j0; j <= j1; j++) for (let k = i0; k <= i1; k++) {
@@ -1165,16 +1242,6 @@ export function createMap(source = 1337) {
     });
     // outer defences: tank traps, wire, foxholes with a sandbag lip facing out
     for (let k = 0; k < 4; k++) ringPick(f.x, f.z, 30, 39, 1.0, (x, z) => { prop('hedgehog', x, heightAt(x, z) - 0.05, z, prng() * 6.28, 0.9 + prng() * 0.2, [0.65, 0.65, 1.3]); claim(x, z, 0.9); });
-    // barbed wire: runs of two or three coils end to end across the approaches, a few loose coils in between
-    for (let k = 0; k < 3; k++) ringPick(f.x, f.z, 32, 41, 2.2, (x, z, a) => {
-      const n = 2 + (prng() < 0.5 ? 1 : 0), tx = -Math.sin(a), tz = Math.cos(a);   // along the ring
-      for (let j = 0; j < n; j++) {
-        const o = (j - (n - 1) / 2) * 3.9, wx = x + tx * o, wz = z + tz * o, wy = heightAt(wx, wz);
-        if (wy < 0.4 || !free(wx, wz, 1.8, 0.2)) continue;
-        prop('wire', wx, wy, wz, Math.PI / 2 - a + (prng() - 0.5) * 0.12, 1); claim(wx, wz, 2.2, 2.2);
-      }
-    }, 40);
-    for (let k = 0; k < 3; k++) ringPick(f.x, f.z, 30, 46, 2.2, (x, z) => { prop('wire', x, heightAt(x, z), z, prng() * 6.28, 1); claim(x, z, 2.2, 2.2); });
     for (let k = 0; k < 3; k++) ringPick(f.x, f.z, 31, 40, 3.2, (x, z, a) => {
       dig(x, z, 3.4, 1.0);
       const px = x + Math.cos(a) * 2.6, pz = z + Math.sin(a) * 2.6;
@@ -1511,6 +1578,115 @@ export function createMap(source = 1337) {
     const forest = fbm(x * 0.011, z * 0.011, seed + 99, 3);
     if (forest < 0.38 && rng() > 0.25) continue;
     bushes.push({ x, y, z, h: 0.7 + rng() * 1.1, r: 0.8 + rng() * 1.0, type: 3, seed: rng() });
+  }
+
+  for (const f of flags) {
+  // barbed wire where a defender would string it: flanking the roads into town (the road itself left open, like a
+  // checkpoint) and across the open approaches facing the nearest other flags and HQs. Never among the trees
+  // (placed after them: the forest field is high round most towns, and trees only keep off the inner ring), on steep
+  // ground or in water; a loose coil or two at the ends of the runs.
+  const openGround = (x, z) => {
+    if (heightAt(x, z) < 0.4) return false;
+    let n = 0;
+    for (const t of trees) { const d = Math.hypot(t.x - x, t.z - z); if (d < 3.5 || (d < 10 && ++n > 2)) return false; }
+    return Math.abs(heightAt(x + 1.5, z) - heightAt(x - 1.5, z)) < 1.1 && Math.abs(heightAt(x, z + 1.5) - heightAt(x, z - 1.5)) < 1.1;
+  };
+  const ends = [];
+  const wireRun = (x, z, a, n) => {   // n coils end to end along the ring tangent at angle a, centred on (x, z)
+    const tx = -Math.sin(a), tz = Math.cos(a);
+    let laid = 0;
+    for (let j = 0; j < n; j++) {
+      const o = (j - (n - 1) / 2) * 3.9, wx = x + tx * o, wz = z + tz * o;
+      if (!openGround(wx, wz) || !free(wx, wz, 1.8, 0.2)) continue;
+      prop('wire', wx, heightAt(wx, wz), wz, Math.PI / 2 - a + (prng() - 0.5) * 0.12, 1); claim(wx, wz, 2.2, 2.2);
+      laid++;
+      if (j === 0 || j === n - 1) ends.push([wx, wz, a, j === 0 ? -1 : 1]);
+    }
+    return laid;
+  };
+  { // road entries: where a road crosses the 36 m ring, a run of two coils on each verge
+    const rr = 36, entries = [];
+    for (const r of roads) for (let i = 1; i < r.pts.length; i++) {
+      const [x0, z0] = r.pts[i - 1], [x1, z1] = r.pts[i], d0 = Math.hypot(x0 - f.x, z0 - f.z), d1 = Math.hypot(x1 - f.x, z1 - f.z);
+      if ((d0 - rr) * (d1 - rr) > 0) continue;
+      const t = (rr - d0) / (d1 - d0 || 1), ex = x0 + (x1 - x0) * t, ez = z0 + (z1 - z0) * t;
+      if (entries.some((e) => Math.hypot(e[0] - ex, e[1] - ez) < 12)) continue;
+      entries.push([ex, ez, x1 - x0, z1 - z0]);
+    }
+    for (const [ex, ez, dx, dz] of entries) {
+      if (prng() < 0.25) continue;   // not every road is wired
+      const dl = Math.hypot(dx, dz) || 1, nx = -dz / dl, nz = dx / dl;   // across the road
+      const off = ROAD_HALF + 2.3 + 1.95;   // the inner coil ends just off the verge
+      for (const s of [-1, 1]) wireRun(ex + nx * off * s, ez + nz * off * s, Math.atan2(-nx, nz), 2);   // laid along (nx, nz)
+    }
+  }
+  { // open approaches: runs of three coils facing the nearest other sites
+    const threats = [...flags.filter((o) => o !== f), ...hqs].map((o) => [Math.atan2(o.z - f.z, o.x - f.x), Math.hypot(o.x - f.x, o.z - f.z)]).sort((p, q) => p[1] - q[1]).slice(0, 4);
+    for (const [ta] of threats) {
+      for (let k = 0; k < 24; k++) {
+        const a = ta + (prng() - 0.5) * 1.3, d = 32 + prng() * 11, x = f.x + Math.cos(a) * d, z = f.z + Math.sin(a) * d;
+        if (!openGround(x, z) || !free(x, z, 1.8, 0.2)) continue;
+        if (wireRun(x, z, a, 3) >= 2) break;
+      }
+    }
+  }
+  for (let k = 0; k < 2 && ends.length; k++) {   // a loose coil past the end of a run, as if left over
+    const [x, z, a, s] = ends[Math.floor(prng() * ends.length)], tx = -Math.sin(a) * s, tz = Math.cos(a) * s;
+    const wx = x + tx * 4.6 + Math.cos(a) * (prng() - 0.5) * 3, wz = z + tz * 4.6 + Math.sin(a) * (prng() - 0.5) * 3;
+    if (!openGround(wx, wz) || !free(wx, wz, 1.8, 0.2)) continue;
+    prop('wire', wx, heightAt(wx, wz), wz, prng() * 6.28, 1); claim(wx, wz, 2.2, 2.2);
+  }
+  }
+
+  // ---------- Forest dressing and outcrops (own stream: the trees and bushes above don't move) ----------
+  // ferns in clumps round tree bases; fallen logs in the woods (low cover: a collider along x or z); stumps at the
+  // forest edges; boulder outcrops on the steepest ground (ridges, ravine sides, river cliffs)
+  {
+    const nr = mulberry32((seed ^ 0x6c8e9cf5) >>> 0);
+    const clear = (x, z, r) => heightAt(x, z) > 0.6 && !overlaps(x - r, z - r, x + r, z + r, 0.4) && !nearRoad(x, z, r + 0.6) && !sites.some((st) => Math.hypot(x - st.x, z - st.z) < st.inner + 4);
+    const trunkNear = (x, z, r) => trees.some((t) => Math.abs(t.x - x) < r && Math.abs(t.z - z) < r && Math.hypot(t.x - x, t.z - z) < r);
+    let ferns = 0;
+    for (const t of trees) {
+      if (ferns >= 420 || nr() > 0.32) continue;
+      for (let k = 0, n = 1 + Math.floor(nr() * 3); k < n; k++) {
+        const a = nr() * 6.283, d = 0.9 + nr() * 2.2, x = t.x + Math.cos(a) * d, z = t.z + Math.sin(a) * d;
+        if (!clear(x, z, 0.5)) continue;
+        prop('fern', x, heightAt(x, z) - 0.03, z, nr() * 6.283, 0.75 + nr() * 0.55); ferns++;
+      }
+    }
+    for (let k = 0, tries = 0; k < 34 && tries < 3000; tries++) {   // fallen logs, in among the trees
+      const t = trees[Math.floor(nr() * trees.length)], a = nr() * 6.283, x = t.x + Math.cos(a) * (2.5 + nr() * 3), z = t.z + Math.sin(a) * (2.5 + nr() * 3);
+      const alongX = nr() < 0.5, hx = alongX ? 2.1 : 0.32, hz = alongX ? 0.32 : 2.1;
+      if (!clear(x, z, 2.2) || trunkNear(x, z, 2.6)) continue;
+      const y0 = Math.min(heightAt(x - (alongX ? 1.8 : 0), z - (alongX ? 0 : 1.8)), heightAt(x + (alongX ? 1.8 : 0), z + (alongX ? 0 : 1.8)), heightAt(x, z));
+      if (Math.max(heightAt(x - (alongX ? 1.8 : 0), z - (alongX ? 0 : 1.8)), heightAt(x + (alongX ? 1.8 : 0), z + (alongX ? 0 : 1.8))) - y0 > 0.8) continue;   // not across a steep slope
+      prop('log', x, y0 - 0.06, z, (alongX ? 0 : Math.PI / 2) + (nr() < 0.5 ? 0 : Math.PI) + (nr() - 0.5) * 0.08, 1, [hx, hz, 0.5]);
+      claim(x, z, hx, hz); k++;
+    }
+    for (let k = 0, tries = 0; k < 40 && tries < 3000; tries++) {   // stumps where the wood thins out
+      const t = trees[Math.floor(nr() * trees.length)], a = nr() * 6.283, x = t.x + Math.cos(a) * (4 + nr() * 6), z = t.z + Math.sin(a) * (4 + nr() * 6);
+      if (!clear(x, z, 0.5) || trunkNear(x, z, 1.5)) continue;
+      prop('stump', x, heightAt(x, z) - 0.05, z, nr() * 6.283, 0.8 + nr() * 0.5); k++;
+    }
+    // outcrops: the steepest ground (sampled on a grid) gets a cluster of half-buried boulders
+    const steep = [];
+    for (let x = -PLAY_BOUND + 8; x < PLAY_BOUND - 8; x += 6) for (let z = -PLAY_BOUND + 8; z < PLAY_BOUND - 8; z += 6) {
+      const g = Math.hypot(heightAt(x + 2, z) - heightAt(x - 2, z), heightAt(x, z + 2) - heightAt(x, z - 2)) / 4;
+      if (g > 0.55 && heightAt(x, z) > 1.2) steep.push([g + nr() * 0.3, x, z]);
+    }
+    steep.sort((a, b) => b[0] - a[0]);
+    let outcrops = 0;
+    for (const [, x, z] of steep) {
+      if (outcrops >= 28) break;
+      if (!clear(x, z, 2.5) || trunkNear(x, z, 2.5)) continue;
+      for (let k = 0, n = 2 + Math.floor(nr() * 3); k < n; k++) {
+        const bx = x + (nr() - 0.5) * 3.2, bz = z + (nr() - 0.5) * 3.2, sc = 1.0 + nr() * 1.4;
+        if (!clear(bx, bz, sc * 0.8)) continue;
+        prop('rock_' + 'abc'[Math.floor(nr() * 3)], bx, heightAt(bx, bz) - 0.35 * sc, bz, nr() * 6.28, sc, [0.75 * sc, 0.75 * sc, 1.0 * sc]);
+        claim(bx, bz, sc * 0.9);
+      }
+      outcrops++;
+    }
   }
 
   // ---------- Spatial hash ----------

@@ -2101,7 +2101,7 @@ function frame(now) {
     G.netTextT = 0.5;
     const hh = Math.floor(G.env.time), mm = Math.floor((G.env.time % 1) * 60);
     const wx = G.env.rain > 0.75 ? '⛈' : G.env.rain > 0.1 ? '🌧' : G.env.cloud > 0.7 ? '☁' : night > 0.5 ? '☾' : '☀';
-    G.netText = `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')} ${wx}  ·  wind ${Math.round(G.env.windSpeed)} m/s  ·  ping ${Math.round(net.rtt)} ms  ·  ${Math.round(1 / avgFrame())} fps${renderer.dynScale < 1 ? `  ·  res ${Math.round(renderer.dynScale * 100)}%` : ''}`;
+    G.netText = `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')} ${wx}  ·  wind ${Math.round(G.env.windSpeed)} m/s  ·  ping ${Math.round(net.rtt)} ms  ·  ${Math.round(1 / avgFrame())} fps${renderer.dynScale < 1 ? `  ·  res ${Math.round(renderer.dynScale * 100)}%` : ''}${renderer.relief ? `  ·  fx −${renderer.relief}` : ''}`;
   }
   hud.update({ ...G, self: s, dt, spreadPx, ads: G.adsT, capture, startTickets: START_TICKETS, netText: G.netText || '', vehicle: inVeh ? vehicleHudInfo(inVeh) : null, prompt: promptText(s, inVeh) });
   const grenades = [];
@@ -2109,7 +2109,8 @@ function frame(now) {
   const vehList = [...G.vehicles.values()];
   hud.drawOverlay({ ...G, map, pos: eye, yaw, others, grenades, dt, vehiclesList: vehList, aimMarker: inVeh ? aimMarker(inVeh) : null }, renderer);
   hud.drawMinimap({ ...G, map, pos: eye, yaw, others, vehiclesList: vehList });
-  if (G.mapOpen) hud.drawBigMap({ ...G, map, pos: eye, yaw, others, vehiclesList: vehList });
+  // the M map marks us where we are and the way we face: in a vehicle that's the vehicle, not the (chase) camera
+  if (G.mapOpen) hud.drawBigMap({ ...G, map, pos: inVeh ? [inVeh.x, inVeh.y, inVeh.z] : eye, yaw: inVeh ? inVeh.yaw : yaw, others, vehiclesList: vehList });
   if (!hud.el.deploy.hidden) {
     $('#requestRevive').hidden = !canRequestRevive();
     hud.drawDeploy({ ...G, map, others }, renderer);
@@ -2869,10 +2870,24 @@ const dynRes = {
   // to climb when a scene gets lighter, rarely dipping when it already sits at the edge. A step down that didn't
   // make frames faster (the CPU, not the pixels, holds them back) is undone, and it doesn't go lower for a while -
   // otherwise it would sink to the floor for nothing.
+  // When resolution can't do it - at the lowest scale and still slow, or a step down that bought nothing - the
+  // renderer's relief levels switch the dearest effects off one at a time (light shafts, MSAA, dense grass, shadow
+  // size: RELIEF in renderer.js), each given a few seconds to show before the next, and the resolution may climb
+  // again. Back at full resolution and holding, it tries one level less: after 15 s, twice as long after each try
+  // that missed (up to 2 min).
   reset() {
-    Object.assign(this, { samples: [], good: 0, ceil: 1, floor: 0.5, floorUntil: 0, down: null, probeWait: 4000, relaxAt: performance.now() + 4000, probing: false, timer: 0 });
+    Object.assign(this, { samples: [], good: 0, ceil: 1, floor: 0.5, floorUntil: 0, down: null, probeWait: 4000, relaxAt: performance.now() + 4000, probing: false, timer: 0,
+      reliefAt: performance.now() + 3000, reliefWait: 15000, reliefTry: 0 });
     G.frameTimes.length = 0;
-    if (renderer) renderer.dynScale = settings.resMode === 'auto' ? 1 : this.fixed();
+    if (renderer) { renderer.dynScale = settings.resMode === 'auto' ? 1 : this.fixed(); renderer.setRelief(0); }
+  },
+  // one relief level more: give the resolution its head again, since the frame just got cheaper
+  relieve(now) {
+    if (renderer.benchSync || now < this.reliefAt || !renderer.setRelief((renderer.relief || 0) + 1)) return false;
+    if (now - this.reliefTry < 6000) this.reliefWait = Math.min(120000, this.reliefWait * 2);   // the last try at one less didn't hold
+    this.reliefTry = 0;
+    this.reliefAt = now + 3000; this.ceil = 1; this.floorUntil = 0; this.down = null; this.good = 0;
+    return true;
   },
   update(dt) {
     G.frameTimes.push(dt); if (G.frameTimes.length > 45) G.frameTimes.shift();
@@ -2890,14 +2905,16 @@ const dynRes = {
       const d = this.down; this.down = null;
       if (a > d.a * 0.95 && a > goal * 1.08) {   // no: the pixels aren't the problem - put it back and stay there for now
         renderer.dynScale = d.from; this.floor = d.from; this.floorUntil = now + 30000; this.ceil = Math.max(this.ceil, d.from);
+        this.relieve(now);                         // but lighter effects (less grass, foliage, shadow work) may help
         return;
       }
     }
     if (a > goal * 1.08) {                                   // missing the target
       this.good = 0; this.ceil = Math.min(this.ceil, s);
       if (this.probing) { this.probeWait = Math.min(30000, this.probeWait * 2); this.probing = false; }   // that probe was a step too far
+      if (this.reliefTry && now - this.reliefTry < 6000) { this.relieve(now); return; }   // a level less was too much: straight back
       const floor = now < this.floorUntil ? this.floor : 0.5;
-      if (s <= floor + 1e-3) return;
+      if (s <= floor + 1e-3) { this.relieve(now); return; }
       renderer.dynScale = Math.max(floor, Math.min(s - 0.03, s * Math.sqrt(goal / a) * 0.97));
       this.down = { from: s, a };
       this.relaxAt = now + this.probeWait;
@@ -2909,6 +2926,10 @@ const dynRes = {
       if (s >= this.ceil - 0.015 && this.ceil < 1 && now > this.relaxAt) {   // settled at the ceiling: probe above it
         if (this.probing) this.probeWait = 4000;                // the last probe held: keep climbing at a brisk pace
         this.ceil = Math.min(1, this.ceil + 0.05); this.probing = true; this.relaxAt = now + this.probeWait;
+      }
+      // full resolution and holding with effects off: try one level less
+      if (s >= 0.985 && (renderer.relief || 0) > 0 && now > this.reliefAt + this.reliefWait && !renderer.benchSync) {
+        renderer.setRelief(renderer.relief - 1); this.reliefTry = now; this.reliefAt = now;
       }
     } else this.good = 0;
   },
@@ -2950,7 +2971,7 @@ function perfOverlay(dt, simMs, submitMs) {
   const dynN = dyn.buckets.reduce((a, b) => a + b.n, 0);
   const trees = renderer.foliage.reduce((a, f) => a + f.meshes[0].count + f.meshes[1].count, 0);
   perf.el.textContent = [
-    `${(1000 / avg).toFixed(0)} fps   avg ${avg.toFixed(1)} ms   p99 ${p99.toFixed(1)} ms   res ${Math.round(renderer.dynScale * 100)}%  ${renderer.qualityName}`,
+    `${(1000 / avg).toFixed(0)} fps   avg ${avg.toFixed(1)} ms   p99 ${p99.toFixed(1)} ms   res ${Math.round(renderer.dynScale * 100)}%  ${renderer.qualityName}${renderer.relief ? ` relief ${renderer.relief}` : ''}`,
     `CPU  game+build ${perf.sim.toFixed(2)} ms   render submit ${perf.sub.toFixed(2)} ms`,
     g.ext ? `GPU  ${gms.map(([k, v]) => `${k} ${v.toFixed(2)}`).join('  ')}   = ${gms.reduce((a, [, v]) => a + v, 0).toFixed(2)} ms${gms.reduce((a, [, v]) => a + v, 0) > avg * 1.2 ? '  (unreliable here: exceeds frame time)' : ''}` : 'GPU  timer queries unavailable in this browser',
     renderer.syncProbe ? `GPU (synced) ${Object.entries(renderer.syncMs).map(([k, v]) => `${k} ${v.toFixed(2)}`).join('  ')}   = ${Object.values(renderer.syncMs).reduce((a, b) => a + b, 0).toFixed(2)} ms` : 'GPU (synced): BF.renderer.syncProbe = true',

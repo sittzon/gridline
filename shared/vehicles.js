@@ -2,7 +2,7 @@
 // Local frame: x = right, y = up, z = forward. World: right = (cos yaw, 0, -sin yaw), fwd = (-sin yaw, 0, -cos yaw).
 import { BTN, PROJ, KW, BOOM } from './constants.js';
 import { clamp, wrapAngle, dirFromAngles, mulberry32 } from './math.js';
-import { PLAY_BOUND, WATER_LEVEL, KIND } from './map.js';
+import { PLAY_BOUND, WATER_LEVEL, KIND, boxTop } from './map.js';
 
 export const VT = { TANK: 0, JEEP: 1, HELI: 2 };
 
@@ -10,7 +10,7 @@ export const VT = { TANK: 0, JEEP: 1, HELI: 2 };
 export const VW = [
   { name: 'CANNON', kind: 'shell', interval: 3.4, speed: 165, gravity: -9.8, radius: 6, dmg: 125, vehDmg: 360, blockDmg: 320, blockRadius: 4.8, crater: [4.2, 1.1], kw: KW.CANNON, proj: PROJ.SHELL, boom: BOOM.SHELL, shake: 0.5 },
   { name: 'MG', kind: 'hitscan', interval: 60 / 720, dmg: 17, vehDmg: 6, blockDmg: 9, spread: 0.011, heat: 0.028, cool: 0.38, lock: 2.2, range: 400, kw: KW.MG, shake: 0.03 },
-  { name: 'ROCKETS', kind: 'rocket', interval: 0.17, mag: 14, reload: 6, speed: 120, gravity: -2, radius: 4.2, dmg: 75, vehDmg: 170, blockDmg: 170, blockRadius: 3.2, crater: [2.8, 0.6], kw: KW.HROCKETS, proj: PROJ.HROCKET, boom: BOOM.HROCKET, shake: 0.08 },
+  { name: 'ROCKETS', kind: 'rocket', interval: 0.17, mag: 8, reload: 6, speed: 120, gravity: -2, radius: 4.2, dmg: 75, vehDmg: 170, blockDmg: 170, blockRadius: 3.2, crater: [2.8, 0.6], kw: KW.HROCKETS, proj: PROJ.HROCKET, boom: BOOM.HROCKET, shake: 0.08 },
 ];
 
 export const VDEF = [
@@ -35,7 +35,7 @@ export const VDEF = [
     ],
   },
   {
-    name: 'AH-9 HELICOPTER', hp: 650, ground: false, radius: 2.5, maxSpeed: 40, turn: 1.25,
+    name: 'AH-9 HELICOPTER', hp: 650, ground: false, radius: 2.5, maxSpeed: 34, turn: 1.25,
     half: [1.3, 1.25, 4.4], cy: 1.5, enterR: 5.5, respawn: 50,
     seats: [
       { w: 2, pos: [0, 1.75, 1.1], exposed: false, cam: 'heli' },
@@ -278,7 +278,7 @@ function stepGround(v, inp, map, dt, env, ev, driven) {
   // swings round without dragging its momentum along, so the jeep slides and the tail steps out
   const hb = driven && !D.tracked && (inp.buttons & BTN.JUMP) !== 0;
   if (v.onGround) {
-    if (hb) { const a = D.brake * 0.3 * dt; f -= clamp(f, -a, a); }
+    if (hb) { const a = D.brake * 0.4 * dt; f -= clamp(f, -a, a); }
     else if (thr !== 0) {
       const a = (Math.abs(f) > 0.5 && Math.sign(target) !== Math.sign(f) ? D.brake : D.accel) * dt;
       f += clamp(target - f, -a, a);
@@ -291,7 +291,7 @@ function stepGround(v, inp, map, dt, env, ev, driven) {
     const holding = (hb || thr === 0) && Math.abs(f) < 1.2 && Math.abs(slopeAcc) < 3.5;
     if (holding) { const a = D.brake * 0.5 * dt; f -= clamp(f, -a, a); }
     else f -= slopeAcc * dt;
-    l *= Math.exp(-dt * D.grip * (1 - env.wet * 0.45) * (hb ? 0.12 : 1));
+    l *= Math.exp(-dt * D.grip * (1 - env.wet * 0.45) * (hb ? 0.16 : 1));
     if (holding && Math.abs(l) < 0.4) l = 0;   // no sideways creep while parked
     const steerScale = D.tracked ? 1 : clamp(Math.abs(f) / 4, 0, 1) * (f < -0.2 ? -1 : 1) * (hb ? 1.4 : 1);
     v.yaw = wrapAngle(v.yaw + steer * D.turn * steerScale * dt);
@@ -339,7 +339,7 @@ function stepHeli(v, inp, map, dt, ev, driven) {
     const sp = inp.buttons & BTN.SPRINT ? D.maxSpeed * 1.25 : D.maxSpeed;
     const mz = clamp(inp.mz, -1, 1), mx = clamp(inp.mx, -1, 1);
     tvx = fx * mz * sp + rx * mx * 15; tvz = fz * mz * sp + rz * mx * 15;
-    tvy = (inp.buttons & BTN.JUMP ? 8 : 0) - (inp.buttons & BTN.CROUCH ? 8 : 0);
+    tvy = (inp.buttons & BTN.JUMP ? 6.5 : 0) - (inp.buttons & BTN.CROUCH ? 8 : 0);   // climbs slower than it can drop
     tp = -mz * 0.26; tr = -mx * 0.3;
     if (v.onGround && tvy <= 0) { tvx = 0; tvz = 0; tp = 0; tr = 0; }
   }
@@ -352,10 +352,14 @@ function stepHeli(v, inp, map, dt, ev, driven) {
   v.throttle = driven ? 1 : 0;
   v.x += v.vx * dt; v.y += v.vy * dt; v.z += v.vz * dt;
   if (v.y > 140) { v.y = 140; if (v.vy > 0) v.vy = 0; }
-  // hull sphere vs structures
+  // hull sphere vs structures; what's under the skids (a roof, a wall top) is ground instead, below
   const r = D.radius, cy = v.y + D.cy;
   const hits = map.queryBoxes(v.x - r, cy - r, v.z - r, v.x + r, cy + r, v.z + r, tmp).slice();
+  let deck = -Infinity;
   for (const b of hits) {
+    // below the skids: only the skids can meet it, so it's something to land on (within the skids' reach), not a wall
+    const qx = clamp(v.x, b.min[0], b.max[0]), qz = clamp(v.z, b.min[2], b.max[2]), t = boxTop(b, qx, qz);
+    if (t <= v.y + 0.5) { if (Math.hypot(qx - v.x, qz - v.z) < 1.2 && t > deck) deck = t; continue; }
     const px = clamp(v.x, b.min[0], b.max[0]), py = clamp(cy, b.min[1], b.max[1]), pz = clamp(v.z, b.min[2], b.max[2]);
     let dx = v.x - px, dy = cy - py, dz = v.z - pz;
     const d = Math.hypot(dx, dy, dz);
@@ -365,7 +369,7 @@ function stepHeli(v, inp, map, dt, ev, driven) {
     const vn = v.vx * dx + v.vy * dy + v.vz * dz;
     if (vn < 0) { v.vx -= vn * dx; v.vy -= vn * dy; v.vz -= vn * dz; ev.impact = Math.max(ev.impact, -vn); }
   }
-  const g = map.groundAt(v.x, v.z, v.y + 0.5);
+  const g = Math.max(map.groundAt(v.x, v.z, v.y + 0.5), deck);   // landed on a roof: on the ground there too (rotors stop)
   if (v.y <= g) {
     ev.impact = Math.max(ev.impact, -v.vy + Math.abs(v.pitch) * 20);
     v.y = g; if (v.vy < 0) v.vy = 0; v.vx *= 0.9; v.vz *= 0.9; v.onGround = 1;

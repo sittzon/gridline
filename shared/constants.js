@@ -1,5 +1,5 @@
 // Game-wide constants shared by client and server.
-export const PROTOCOL_VERSION = 40; // 40: jeep vertical physics (follows the ground, hops over crests), helicopter rockets aimed lower
+export const PROTOCOL_VERSION = 41; // 41: ridged and broken terrain, forest logs and boulder outcrops (colliders), 8 heli rockets a load, slower heli (34 m/s, climbs 6.5) that lands on roofs, roads routed along the contours, firmer jeep handbrake, wire placed by roads and open approaches
 export const TICK_RATE = 60;
 export const DT = 1 / TICK_RATE;
 export const SNAPSHOT_EVERY = 3; // ticks between snapshots -> 20 Hz

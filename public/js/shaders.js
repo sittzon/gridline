@@ -161,6 +161,7 @@ uniform sampler2D uGroundFx;  // r: ruts/mud, g: scorch, b: churned earth
 uniform sampler2D uRoad;      // dirt roads: 1 - distance to centre line / 4 m
 uniform sampler2D uDetail;    // baked ground detail: rg normal, b tone, a stones
 uniform sampler2D uFields;    // baked map-wide noise fields (FIELDGEN_FS): meadow tone, dry grass, forest floor, worn earth
+uniform sampler2D uVeg;       // where the vegetation stands (bakeVegetation): r conifer canopy, g broadleaf canopy, b bushes
 uniform vec4 uPads[8];        // vehicle depots: x, z, yaw, type (0 tank, 1 jeep: asphalt bay; 2 helicopter: helipad)
 uniform int uPadCount;
 #ifdef T_PADS
@@ -230,11 +231,23 @@ void main(){
   vec2 hg = vnoiseD(p * 1.3).yz * (1.3 * e);   // the slope of the bump noise over e metres (one lookup, not three)
   vec3 n = normalize(vNormal + vec3(-hg.x, 0.0, -hg.y) * 0.9 + vec3(gx, 0.0, gz) * 3.0 + vec3(dn.x, 0.0, dn.y) * 0.9 * dk);
   float n1 = fld.r, n2 = vnoise(p * 0.7), n3 = vnoise(p * 3.1);
-  vec3 grass = mix(vec3(0.11, 0.15, 0.055), vec3(0.23, 0.24, 0.1), n1) * (0.8 + 0.35 * n2);
-  grass = mix(grass, vec3(0.36, 0.31, 0.18), smoothstep(0.5, 0.78, fld.g) * 0.85);   // dry, trampled grass
-  grass = mix(grass, vec3(0.08, 0.12, 0.05), smoothstep(0.45, 0.7, fld.b) * 0.5); // forest floor
+  vec3 grass = mix(vec3(0.08, 0.13, 0.045), vec3(0.21, 0.23, 0.09), smoothstep(0.25, 0.75, n1)) * (0.8 + 0.35 * n2);
+  grass = mix(grass, vec3(0.33, 0.29, 0.16), smoothstep(0.5, 0.78, fld.g) * 0.6);    // dry, trampled grass
+  grass = mix(grass, vec3(0.19, 0.13, 0.11) * (0.8 + 0.4 * n2), smoothstep(0.6, 0.8, vnoise(p * 0.012 + 41.0)) * 0.55);   // heather: brown-purple heath in broad patches
+  grass = mix(grass, vec3(0.08, 0.12, 0.05), smoothstep(0.45, 0.7, fld.b) * 0.3);  // darker, mossy patches
+  grass = mix(grass, vec3(0.07, 0.12, 0.045) * (0.85 + 0.3 * n2), (1.0 - smoothstep(1.5, 6.0, wp.y)) * 0.45);   // lush, damp low ground by the water
+  grass = mix(grass, vec3(0.31, 0.29, 0.17) * (0.8 + 0.35 * n2), smoothstep(18.0, 30.0, wp.y) * 0.5);           // wind-dried upland
+  // forest floor where the trees really stand: needles under conifers, leaf litter under broadleaves, scrub under bushes
+  vec4 veg = texture(uVeg, guv);
+  float conifer = smoothstep(0.15, 0.7, veg.r), broad = smoothstep(0.15, 0.7, veg.g), canopy = max(conifer, broad);
+  vec3 needles = vec3(0.2, 0.13, 0.075) * (0.75 + 0.5 * n3);
+  vec3 leaves = mix(vec3(0.17, 0.12, 0.06), vec3(0.29, 0.21, 0.09), n3) * (0.8 + 0.3 * n2);
+  grass = mix(grass, mix(leaves, needles, conifer / max(conifer + broad, 1e-3)), canopy * 0.85);
+  grass = mix(grass, vec3(0.07, 0.1, 0.04), smoothstep(0.2, 0.8, veg.b) * 0.35);
   vec3 dirt = vec3(0.31, 0.24, 0.16) * (0.78 + 0.4 * n3);
   vec3 rock = vec3(0.39, 0.38, 0.36) * (0.65 + 0.5 * vnoise(p * 0.35 + wp.y * 0.4));
+  rock *= 0.84 + 0.16 * sin(wp.y * 5.5 + n2 * 4.0);                                            // bedding layers in the exposed rock
+  rock = mix(rock, rock * vec3(1.05, 0.88, 0.7), smoothstep(0.55, 0.85, n2) * 0.6);            // iron-stained bands
   vec3 sand = vec3(0.42, 0.38, 0.3) * (0.9 + 0.15 * n3);
   float slope = 1.0 - vNormal.y;
   vec3 col = grass;
@@ -247,10 +260,31 @@ void main(){
   // detail: bare soil and grit, dead-grass litter on meadows, stones and pebbles where the ground is worn
   float bare = max(dirtAmt, 1.0 - smoothstep(0.35, 1.3, wp.y + n2 * 0.6));
   col *= 0.72 + 0.56 * tone;
-  col = mix(col, vec3(0.3, 0.25, 0.16) * (0.65 + 0.7 * tone), smoothstep(0.58, 0.8, tone) * (1.0 - bare) * 0.55 * dk);   // straw litter
+  col = mix(col, vec3(0.3, 0.25, 0.16) * (0.65 + 0.7 * tone), smoothstep(0.58, 0.8, tone) * (1.0 - bare) * 0.35 * dk);   // straw litter
   col = mix(col, col * vec3(0.62, 0.52, 0.42), smoothstep(0.42, 0.22, tone) * (1.0 - bare) * 0.6 * dk);                 // soil showing through
   vec3 stoneCol = vec3(0.4, 0.38, 0.35) * (0.7 + 0.6 * tone);
   float stoneAmt = stoneM * (0.25 + 0.75 * bare);
+  // wildflowers in open meadow: sparse dots in drifts, only near enough to see (they'd shimmer further out)
+  float fz = smoothstep(0.55, 0.78, vnoise(p * 0.045 + 7.0)) * (1.0 - canopy) * (1.0 - bare) * (1.0 - smoothstep(0.5, 0.78, fld.g)) * (1.0 - smoothstep(18.0, 45.0, camD));
+  if (fz > 0.0) {
+    vec2 fc = p * 3.0, fid = floor(fc); float fh = hash12(fid + 3.1);
+    if (fh > 0.9) {
+      vec2 fo = fract(fc) - 0.5 - (hash22(fid) - 0.5) * 0.5;
+      vec3 fcol = fh > 0.97 ? vec3(0.78, 0.76, 0.66) : fh > 0.935 ? vec3(0.74, 0.58, 0.12) : vec3(0.44, 0.3, 0.58);   // white, yellow, violet
+      col = mix(col, fcol, (1.0 - smoothstep(0.07, 0.15, length(fo))) * fz);
+    }
+  }
+  // sward: where grass grows (the same density the grass layer uses), the ground takes the colour of a dense stand
+  // seen from above, so that where only the sparse far blades are drawn it doesn't read as pale earth - and the dense
+  // near layer round the camera or vehicle has no ring. The same at every distance.
+  {
+    float sw = (smoothstep(0.30, 0.55, vnoise(p * 0.07)) * 0.85 + 0.15) * smoothstep(0.6, 1.2, wp.y) * (1.0 - max(max(gfx.r, gfx.g), gfx.b));
+    sw *= (1.0 - smoothstep(0.3, 0.8, canopy) * 0.85) * (1.0 - bare);
+    float dryR = smoothstep(0.5, 0.78, fld.g) * 0.7 + smoothstep(18.0, 30.0, wp.y) * 0.4;
+    vec3 stand = mix(vec3(0.085, 0.1, 0.04), vec3(0.2, 0.18, 0.085), dryR) * (0.85 + 0.3 * n2);
+    col = mix(col, stand, smoothstep(0.2, 0.7, sw) * 0.6);
+  }
+  col *= 1.0 - canopy * 0.18;   // the shade under a canopy
   float town = 0.0;
   for (int i = 0; i < 5; i++){
     vec4 f = uFlags[i];
@@ -338,6 +372,9 @@ layout(location=2) in vec4 iM0; layout(location=3) in vec4 iM1; layout(location=
 layout(location=6) in vec4 iColor;
 layout(location=7) in float aAO;   // baked per-vertex ambient occlusion (Blender meshes; 1 for primitives)
 uniform mat4 uViewProj;
+uniform float uSway;   // > 0: plants (ferns) bend in the wind, by height and reach from the root
+uniform float uTime;
+uniform vec4 uWind;
 out vec3 vWorld; out vec3 vNormal; out vec3 vLocal; out vec4 vColor; out vec3 vScale; out float vAO; out float vInfo;
 void main(){
   vInfo = iM2.w;   // static walls: (condition+1)*1000 + building floor height; roofs: condition; floors: style
@@ -350,6 +387,14 @@ void main(){
     nn = vec3(aNormal.x / sc.x, aNormal.y / sc.y, aNormal.z + aNormal.x * aPos.x * tp.x / sc.x + aNormal.y * aPos.y * tp.y / sc.y);
   }
   vec4 wp = M * vec4(p, 1.0);
+  if (uSway > 0.0) {
+    vec2 ip = iM3.xz;
+    float k = (aPos.y * aPos.y + 0.3 * dot(aPos.xz, aPos.xz)) * uSway;
+    float gust = 0.55 + 0.45 * sin(dot(ip, uWind.xy) * 0.23 - uTime * 1.3 + sin(ip.x * 0.11 + ip.y * 0.07) * 3.0);
+    vec2 lean = uWind.xy * (0.05 + uWind.z * 0.012) * gust;
+    vec2 flutter = vec2(sin(uTime * (1.9 + fract(ip.x * 0.37) * 0.8) + ip.y * 1.7 + aPos.x * 4.0), cos(uTime * (1.6 + fract(ip.y * 0.53) * 0.7) + ip.x * 1.3 + aPos.z * 4.0)) * (0.02 + uWind.z * 0.004);
+    wp.xz += (lean + flutter) * k;
+  }
   vWorld = wp.xyz;
   vScale = vec3(length(iM0.xyz), length(iM1.xyz), length(iM2.xyz));
   vec3 wn = mat3(M) * (nn / max(vScale * vScale, vec3(1e-8)));  // inverse-transpose for scaled shapes
@@ -1091,11 +1136,14 @@ uniform float uSpacing;
 uniform float uNear;      // 1 = dense near-field layer
 uniform vec2 uGrassCenter; // grid centre: the camera on foot, the vehicle when riding
 uniform sampler2D uRoad;
+uniform sampler2D uFields;   // baked noise fields (terrain): .g dry patches
+uniform sampler2D uVeg;      // vegetation map (terrain): r/g canopy
 uniform vec4 uFlags[5];
 uniform vec4 uWind;
 uniform vec4 uBenders[4]; // x, z, radius, strength (helicopter downwash, vehicles)
+uniform vec2 uGrassWind;  // wave phase (integrated on the CPU, so a change of wind speed never jumps it), smoothed wind speed
 // centroid: with MSAA, sub-pixel blades would otherwise extrapolate these far outside the triangle
-centroid out vec3 vWorld; centroid out float vH; out float vShade; out float vFlower; centroid out vec3 vN; out vec3 vSide; centroid out float vU; out float vDry; centroid out float vCov;
+centroid out vec3 vWorld; centroid out float vH; out float vShade; out float vFlower; centroid out vec3 vN; out vec3 vSide; centroid out float vU; out float vDry; centroid out float vCov; out vec2 vRegion;
 ${NOISE}
 void main(){
   int id = gl_InstanceID;
@@ -1110,9 +1158,14 @@ void main(){
   float meadow = smoothstep(0.30, 0.55, vnoise(pos * 0.07)) * 0.85 + 0.15;
   float dens = meadow * smoothstep(0.6, 1.2, h) * (1.0 - max(max(gfx.r, gfx.g), gfx.b));
   for (int i = 0; i < 5; i++) dens *= smoothstep(24.0, 31.0, distance(pos, uFlags[i].xy));
+  vec2 fuv = (pos + uMapSize * 0.5) / uMapSize;
+  vec4 veg = texture(uVeg, fuv);
+  dens *= 1.0 - smoothstep(0.3, 0.8, max(veg.r, veg.g)) * 0.85;   // little grass under a canopy: the forest floor shows
   float dist = distance(pos, uGrassCenter);
   float range = float(uGridN) * uSpacing;
-  float fade = 1.0 - smoothstep(range * 0.32, range * 0.5, dist);
+  // edge of the layer: clumps drop out one by one over a wide band (a falling density, no line) and shrink a little
+  float ft = smoothstep(range * 0.24, range * 0.5, dist);
+  float fade = (1.0 - ft * 0.4) * step(ft, hash12(cell + 63.1) * 0.999);
   float scale = (0.45 + r3 * 0.65) * fade * step(r3 * 0.6 + 0.2, dens + 0.3) * (0.7 + meadow * 0.5);
   if (uNear > 0.5) scale *= 0.85 + 0.3 * vnoise(pos * 1.7);
   scale *= 1.0 - smoothstep(0.45, 0.65, max(max(gfx.r, gfx.g), gfx.b));   // bare ground on churned earth, ruts, craters, crate pads
@@ -1120,7 +1173,7 @@ void main(){
     scale *= max(smoothstep(1.4, 2.3, rd), (1.0 - smoothstep(0.2, 0.42, rd)) * 0.45); }
   if (scale < 0.01) {   // bare cell (road, flag square, crater, too sparse here): skip the blade work, nothing is drawn
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-    vWorld = vec3(0.0); vH = 0.0; vShade = 0.0; vFlower = -1.0; vN = vec3(0.0, 1.0, 0.0); vSide = vec3(0.0); vU = 0.0; vDry = 0.0; vCov = 1.0;
+    vWorld = vec3(0.0); vH = 0.0; vShade = 0.0; vFlower = -1.0; vN = vec3(0.0, 1.0, 0.0); vSide = vec3(0.0); vU = 0.0; vDry = 0.0; vCov = 1.0; vRegion = vec2(0.0);
     return;
   }
   float ang = r1 * 6.2831;
@@ -1138,9 +1191,13 @@ void main(){
   vCov = 1.0 / widen;
   // wind bends blades downwind with rolling gust waves
   float t = aBlade.y;
-  float wave = sin(dot(pos, uWind.xy) * 0.25 - uTime * (1.5 + uWind.z * 0.2)) * 0.5 + 0.5;
-  float bendAmt = (0.08 + uWind.z * 0.035) * (0.4 + wave * 0.8) + sin(uTime * 2.3 + r1 * 20.0 + aPos.x * 30.0) * 0.06;
-  vec2 bend = uWind.xy * bendAmt;
+  // gusts are patches of noise blown downwind (two scales, so no regular bands); each clump flutters at its own rate
+  float ph = uGrassWind.x, ws = uGrassWind.y;
+  float g1 = vnoise(pos * 0.05 - uWind.xy * ph * 0.9), g2 = vnoise(pos * 0.16 + vec2(3.1, 7.7) - uWind.xy * ph * 2.1);
+  float wave = g1 * 0.7 + g2 * 0.3;
+  float flut = sin(uTime * (1.7 + r3 * 1.6) + r1 * 40.0 + aPos.x * 30.0);
+  float bendAmt = (0.08 + ws * 0.035) * (0.25 + wave * 1.1) + flut * (0.035 + ws * 0.004) * (0.6 + 0.8 * g2);
+  vec2 bend = uWind.xy * bendAmt + vec2(-uWind.y, uWind.x) * sin(uTime * (1.1 + r2 * 0.9) + r1 * 23.0) * (0.02 + ws * 0.003);
   for (int i = 0; i < 4; i++) {
     vec2 d = pos - uBenders[i].xy; float l = length(d);
     float k = uBenders[i].w * smoothstep(uBenders[i].z, 0.0, l);
@@ -1156,21 +1213,29 @@ void main(){
   vU = aBlade.x;
   vH = t; vShade = r2;
   vDry = hash12(cell + aPos.xz * 97.0);
-  vFlower = -1.0; // no flower tips: they alias into bright specks at distance
+  // regional colour: dry patches and uplands go straw-yellow, the damp low ground lush and dark
+  vRegion = vec2(smoothstep(0.5, 0.78, texture(uFields, fuv).g) * 0.7 + smoothstep(18.0, 30.0, h) * 0.4, 1.0 - smoothstep(1.5, 6.0, h));
+  // flower tips on some near blades, in the same meadow drifts as the ground's wildflowers (never in the far layer:
+  // there they'd alias into bright specks)
+  vFlower = -1.0;
+  if (uNear > 0.5 && smoothstep(0.55, 0.78, vnoise(pos * 0.045 + 7.0)) * (1.0 - vRegion.x) > hash12(cell + aBlade.zw * 31.0) * 2.5) vFlower = hash12(cell + 5.3);   // per blade (aBlade.zw is the blade's own)
   gl_Position = uViewProj * vec4(vWorld, 1.0);
 }`;
 
 export const GRASS_FS = /* glsl */ `
 ${COMMON}
-centroid in vec3 vWorld; centroid in float vH; in float vShade; in float vFlower; centroid in vec3 vN; in vec3 vSide; centroid in float vU; in float vDry; centroid in float vCov;
+centroid in vec3 vWorld; centroid in float vH; in float vShade; in float vFlower; centroid in vec3 vN; in vec3 vSide; centroid in float vU; in float vDry; centroid in float vCov; in vec2 vRegion;
 out vec4 outColor;
 void main(){
   float vHc = clamp(vH, 0.0, 1.0), vUc = clamp(vU, -1.0, 1.0);
   vec3 base = mix(vec3(0.05, 0.07, 0.03), vec3(0.17, 0.19, 0.08), vHc);
+  base = mix(base, mix(vec3(0.07, 0.07, 0.03), vec3(0.32, 0.28, 0.13), vHc), vRegion.x);   // dry country
+  base = mix(base, base * vec3(0.8, 1.05, 0.85), vRegion.y * 0.6);                          // lush low ground
   base = mix(base, vec3(0.34, 0.3, 0.16), vShade * 0.55 * vHc);
   base = mix(base, vec3(0.38, 0.32, 0.18) * (0.7 + 0.4 * vHc), step(0.82, vDry) * 0.85);   // dead, straw-coloured blades
   base *= 0.8 + 0.4 * vShade;
   base *= 0.9 + 0.2 * (1.0 - abs(vUc)) ;                                                    // lighter midrib
+  if (vFlower >= 0.0) base = mix(base, vFlower > 0.66 ? vec3(0.8, 0.78, 0.68) : vFlower > 0.33 ? vec3(0.78, 0.6, 0.12) : vec3(0.46, 0.3, 0.62), smoothstep(0.82, 0.92, vHc));   // flower heads
   // two-sided, rounded blade normal
   vec3 n = dot(vN, vN) > 1e-6 ? normalize(gl_FrontFacing ? vN : -vN) : vec3(0.0, 1.0, 0.0);
   float camD = distance(uCamPos, vWorld);

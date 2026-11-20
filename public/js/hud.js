@@ -421,11 +421,14 @@ export class Hud {
     const cv = el.querySelector('canvas'), dpr = Math.min(2, devicePixelRatio || 1);
     const W = Math.round(cv.clientWidth * dpr);
     if (cv.width !== W) { cv.width = cv.height = W; }
-    // BIG_RANGE metres across, centred on us but kept inside the battlefield (so the sheet never shows off-map)
-    const R = BIG_RANGE, h = MAP_SIZE / 2 - R / 2;
-    const cx0 = Math.max(-h, Math.min(h, g.pos[0])), cz0 = Math.max(-h, Math.min(h, g.pos[2]));
+    // BIG_RANGE metres across, centred on us (in a disc, a centre held inside the battlefield could leave us outside it)
+    const R = BIG_RANGE, cx0 = g.pos[0], cz0 = g.pos[2];
     const ctx = cv.getContext('2d'), k = W / R, P = (x, z) => [(x - cx0) * k + W / 2, (z - cz0) * k + W / 2], u = dpr;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, W, W);
+    // a disc, like the minimap it opens out of
+    const rad = W / 2 - u;
+    ctx.save(); ctx.beginPath(); ctx.arc(W / 2, W / 2, rad, 0, 7); ctx.clip();
     ctx.fillStyle = '#0b0f0d'; ctx.fillRect(0, 0, W, W);
     { const [x0, y0] = P(-MAP_SIZE / 2, -MAP_SIZE / 2); ctx.drawImage(this.mapImg, x0, y0, MAP_SIZE * k, MAP_SIZE * k); }
     ctx.fillStyle = 'rgba(8,10,9,.18)'; ctx.fillRect(0, 0, W, W);
@@ -440,8 +443,10 @@ export class Hud {
       ctx.beginPath(); ctx.moveTo(a, 0); ctx.lineTo(a, W); ctx.moveTo(0, b); ctx.lineTo(W, b); ctx.stroke();
       if (v + 25 < MAP_SIZE / 2) {
         const [lx] = P(v + 25, 0), [, ly] = P(0, v + 25);
-        if (lx > 14 * u && lx < W - 8 * u) ctx.fillText(gridRef(v + 25, 0).slice(0, 2), lx, 8 * u);
-        if (ly > 14 * u && ly < W - 8 * u) ctx.fillText(gridRef(0, v + 25).slice(2), 9 * u, ly);
+        // references just inside the rim: columns along the top, rows down the left
+        const edge = (o) => W / 2 - Math.sqrt(Math.max(0, rad * rad - (o - W / 2) ** 2));
+        if (Math.abs(lx - W / 2) < rad - 22 * u) ctx.fillText(gridRef(v + 25, 0).slice(0, 2), lx, edge(lx) + 9 * u);
+        if (Math.abs(ly - W / 2) < rad - 22 * u) ctx.fillText(gridRef(0, v + 25).slice(2), edge(ly) + 10 * u, ly);
       }
     }
     // capture zones
@@ -486,6 +491,9 @@ export class Hud {
     ctx.fillStyle = '#f2c14e'; ctx.strokeStyle = 'rgba(0,0,0,.85)'; ctx.lineWidth = 2 * u;
     ctx.beginPath(); ctx.moveTo(0, -13 * u); ctx.lineTo(8.5 * u, 8.5 * u); ctx.lineTo(0, 3.5 * u); ctx.lineTo(-8.5 * u, 8.5 * u); ctx.closePath(); ctx.fill(); ctx.stroke();
     ctx.restore();
+    ctx.restore();   // the disc clip
+    ctx.strokeStyle = 'rgba(233,236,228,.35)'; ctx.lineWidth = 1.5 * u;
+    ctx.beginPath(); ctx.arc(W / 2, W / 2, rad - 0.5 * u, 0, 7); ctx.stroke();
     const ref = el.querySelector('.ref'), txt = `YOU · ${gridRef(g.pos[0], g.pos[2])}`;
     if (ref.textContent !== txt) ref.textContent = txt;
   }

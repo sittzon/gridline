@@ -1811,6 +1811,69 @@ def build_props():
     part('rubble', hump, *rb)
     AO['rubble'] = (0.25, 0.6)
     build_furniture()
+    build_nature()
+
+def leaf_quad(c, size, rot):
+    """a flat, two-sided quad (both windings, so it shows from above and below) of size (x, z) centred on c"""
+    bm = bmesh.new()
+    hx, hz = size[0] / 2, size[1] / 2
+    vs = [bm.verts.new(Vector(c) + rot @ Vector(v)) for v in ((-hx, 0, -hz), (hx, 0, -hz), (hx, 0, hz), (-hx, 0, hz))]
+    bm.faces.new(vs)
+    vs2 = [bm.verts.new(v.co.copy()) for v in reversed(vs)]
+    bm.faces.new(vs2)
+    return smooth(obj_from_bm(bm, 'leaf'), 80)
+
+def build_nature():
+    """Forest dressing placed by map.js: fern (a clump of arching fronds, ~1.2 m across), log (a fallen trunk along X,
+    4 m, ~0.5 m thick, with stubs of branches and a broken end), stump (a sawn-off stump with root flare)."""
+    # fern: fronds arching out and down from the centre, each a rachis with leaflets either side that shorten towards
+    # the tip
+    rnd = random.Random(17)
+    fr = []
+    NP = 11
+    for k in range(10):
+        a = k / 10 * math.tau + rnd.random() * 0.4
+        L = 0.55 + rnd.random() * 0.3
+        rise, droop = 0.35 + rnd.random() * 0.25, 0.25 + rnd.random() * 0.15
+        pts = []
+        for i in range(NP):
+            t = i / (NP - 1)
+            pts.append((math.cos(a) * L * t, 0.05 + rise * math.sin(t * math.pi * 0.62) - droop * t * t, math.sin(a) * L * t))
+        fr.append(tube(pts, [0.012 * (1 - 0.75 * i / (NP - 1)) for i in range(NP)], N=3, flat=0.5))
+        for i in range(1, NP - 1):
+            t = i / (NP - 1)
+            p0 = Vector(pts[i])
+            d = (Vector(pts[i + 1]) - Vector(pts[i - 1])).normalized()
+            side = d.cross(Vector((0, 1, 0))).normalized()
+            w = 0.24 * (1 - t * 0.75)
+            for sd in (-1, 1):
+                q = p0 + side * sd * w * 0.5 + Vector((0, -0.015 - 0.04 * w, 0))
+                fr.append(leaf_quad(q, (w, 0.05 * (1 - t * 0.5)), Matrix.Rotation(math.atan2(-side.z, side.x), 3, 'Y') @ Matrix.Rotation(-sd * 0.35, 3, 'Z')))
+    part('fern', *fr)
+    AO['fern'] = (0.15, 0.4)
+
+    # fallen log: a long trunk with bark lumps, branch stubs and a jagged broken end
+    rings = []
+    for i in range(9):
+        x = -2.0 + i * 0.5
+        r = 0.27 - i * 0.008
+        rings.append(ring((x, 0, 0), r, r * 0.95, 2.0, 14, 'x', wobble=lambda t, i=i: 1 + 0.06 * math.sin(t * 5 + i)))
+    lg = [loft(rings, sharp=None, name='log')]
+    displace_noise(lg[0], 0.025, 6.0, 41)
+    for x, a in ((-0.9, 0.5), (0.6, 2.3), (1.4, 4.0)):
+        lg.append(cyl((x, 0.0, 0.0), (x + 0.1, math.sin(a) * 0.45, math.cos(a) * 0.45), 0.07, 0.04, 8, sharp=None))
+    lg.append(cyl((2.0, 0, 0), (2.18, 0.04, 0.05), 0.2, 0.06, 10, sharp=None))   # splintered end
+    part('log', *[at(o, Matrix.Translation((0, 0.25, 0))) for o in lg])
+    AO['log'] = (0.25, 0.5)
+
+    # stump: a short sawn trunk on a flared root base
+    st = [cyl((0, -0.1, 0), (0, 0.45, 0), 0.26, 0.22, 16, sharp=None)]
+    for k in range(5):
+        a = k / 5 * math.tau + 0.3
+        st.append(cyl((math.cos(a) * 0.12, 0.12, math.sin(a) * 0.12), (math.cos(a) * 0.48, -0.05, math.sin(a) * 0.48), 0.09, 0.04, 8, sharp=None))
+    st.append(cyl((0, 0.45, 0), (0, 0.47, 0), 0.215, 0.2, 16))                        # the cut face
+    part('stump', *st)
+    AO['stump'] = (0.2, 0.5)
 
 def build_furniture():
     """Room furniture placed by map.js (front = -Z, back against the wall at +Z, origin on the floor at the centre;
@@ -1981,6 +2044,8 @@ elif ONLY == 'heli':
     if VAR: build_heli_b()
 elif ONLY == 'furniture':
     build_furniture()
+elif ONLY == 'nature':
+    build_nature()
 else:
     build_head(); build_scarf(); build_helmet(); build_torso(); build_vest(); build_limbs(); build_boot(); build_hands()
     build_rifle(); build_launcher(); build_small_arms()
