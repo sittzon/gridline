@@ -882,3 +882,50 @@ test('a falling mast kills whoever it lands on, and the kill is the mast\'s', as
   const k = kills.find((e) => e.victim === p);
   assert.equal(k?.weapon, KW.MAST, 'killed by the mast');
 });
+
+test('a flag is taken on the ground: a helicopter on it captures nothing', async () => {
+  const { TICK_RATE } = await import('../shared/constants.js');
+  const { VT } = await import('../shared/vehicles.js');
+  const g = new Game({ seed: 1337, bots: 0, log: () => {} });
+  const p = g.addPlayer('p', 'tok'); g.spawn(p, 255);
+  const i = g.flags.findIndex((fs) => fs.owner === -1), f = g.map.flags[i];
+  assert.ok(i >= 0, 'a neutral flag');
+  const heli = g.vehicles.find((v) => v.type === VT.HELI);
+  // the helicopter set down on the flag square, the player at the controls
+  Object.assign(heli, { x: f.x + 4, z: f.z, y: f.y, vx: 0, vy: 0, vz: 0 });
+  heli.occ[0] = p.id; Object.assign(p.s, { veh: heli.id, seat: 0, x: heli.x, y: heli.y, z: heli.z });
+  for (let k = 0; k < TICK_RATE * 3; k++) g.update();
+  assert.equal(g.flags[i].cap, 0, 'no capture from the helicopter');
+  assert.equal(g.contested(i), false, 'nor does it contest the flag');
+  // out and on foot: the capture starts
+  heli.occ[0] = -1; Object.assign(p.s, { veh: -1, seat: 0, x: f.x + 4, z: f.z, y: g.map.heightAt(f.x + 4, f.z) });
+  for (let k = 0; k < TICK_RATE * 3; k++) { g.update(); p.s.x = f.x + 4; p.s.z = f.z; }
+  assert.notEqual(g.flags[i].cap, 0, 'on foot it captures');
+});
+
+test('a bot shot at hides, then turns on whoever shot it before anyone else', async () => {
+  const { TICK_RATE } = await import('../shared/constants.js');
+  const g = new Game({ seed: 1337, bots: 1, log: () => {} });
+  const bot = [...g.players.values()].find((p) => p.bot);
+  for (let i = 0; i < TICK_RATE * 3 && !bot.alive; i++) g.update();
+  bot.bot.wantVeh = null;
+  // an open spot, the bot facing north; one enemy in front of it, the shooter behind it
+  let at = null;
+  for (let x = -120; x <= 120 && !at; x += 8) for (let z = -120; z <= 120 && !at; z += 8) {
+    const y = g.map.heightAt(x, z), clear = (dx, dz) => g.map.visible(x, y + 1.6, z, x + dx, g.map.heightAt(x + dx, z + dz) + 1.3, z + dz);
+    if (y > 2 && clear(0, -25) && clear(0, 25) && !g.map.queryBoxes(x - 2, y, z - 27, x + 2, y + 3, z + 27, []).length) at = [x, y, z];
+  }
+  assert.ok(at, 'open ground');
+  const enemyTeam = 1 - bot.team;
+  const front = g.addPlayer('front', 't1'), shooter = g.addPlayer('shooter', 't2');
+  for (const o of [front, shooter]) { o.team = enemyTeam; g.spawn(o, 255); }
+  Object.assign(bot.s, { x: at[0], y: at[1], z: at[2], yaw: 0 }); bot.bot.yaw = 0;   // yaw 0 looks toward -z
+  Object.assign(front.s, { x: at[0], y: g.map.heightAt(at[0], at[2] - 25), z: at[2] - 25 });
+  Object.assign(shooter.s, { x: at[0], y: g.map.heightAt(at[0], at[2] + 25), z: at[2] + 25 });
+  bot.bot.scan();
+  assert.equal(bot.bot.target, front, 'before: it picks the one it can see in front');
+  bot.bot.underFire(shooter);
+  assert.ok(g.tick < bot.bot.suppressedUntil, 'shot at: it breaks off for cover first');
+  bot.bot.scan();
+  assert.equal(bot.bot.target, shooter, 'and the shooter is its target, though behind it');
+});

@@ -2871,12 +2871,13 @@ function mastLanded(t) {
 }
 
 function currentCapture(s) {
-  if (!G.alive) return null;
+  const heli = (veh) => veh >= 0 && G.vehicles.get(veh)?.type === VT.HELI;
+  if (!G.alive || heli(s.veh)) return null;   // flags are taken on the ground (game.js updateFlags)
   for (let i = 0; i < map.flags.length; i++) {
     const f = map.flags[i];
     if (Math.hypot(s.x - f.x, s.z - f.z) < FLAG.radius) {
       let enemies = 0;
-      for (const p of G.remote.values()) if (p.alive && p.team !== G.team && Math.hypot(p.x - f.x, p.z - f.z) < FLAG.radius) enemies++;
+      for (const p of G.remote.values()) if (p.alive && !heli(p.veh) && p.team !== G.team && Math.hypot(p.x - f.x, p.z - f.z) < FLAG.radius) enemies++;
       return { id: f.name, name: f.title ? f.name + ' · ' + f.title : f.name, owner: G.flags[i].owner, cap: G.flags[i].cap, contested: enemies > 0 };
     }
   }

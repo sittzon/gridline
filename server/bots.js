@@ -25,7 +25,8 @@ export class BotBrain {
     this.wantVeh = null;
     this.lastUse = false;
     this.suppressedUntil = 0; this.holdFireUntil = 0; this.cover = null; this.threat = null;
-    this.mast = null; this.mastCalmUntil = 0; this.mastChance = 0.4;   // chance per objective pick, when a mast is in reach
+    this.mast = null; this.mastCalmUntil = 0; this.mastChance = 0.4;
+    this.avenge = null;   // { id, until }: who last shot at it - first in line once it's out of cover   // chance per objective pick, when a mast is in reach
   }
 
   // skill 0..1 drives reaction time, aim error, turn speed, awareness and fire discipline
@@ -38,7 +39,7 @@ export class BotBrain {
     this.yaw = this.p.s.yaw; this.pitch = 0; this.target = null; this.targetVeh = null; this.nextGoalTick = 0; this.weapon = 0;
     this.wantVeh = null; this.route = null; this.goal = null;
     this.cover = null; this.suppressedUntil = 0; this.detourUntil = 0; this.reverseUntil = 0;
-    this.dropMast();
+    this.dropMast(); this.avenge = null;
     // grab a free ground vehicle at the depot
     if (Math.random() < 0.55) {
       const g = this.g, s = this.p.s;
@@ -225,9 +226,19 @@ export class BotBrain {
       if (!g.map.visible(ex, ey, ez, v.x, v.y + VDEF[v.type].cy + 0.8, v.z)) continue;
       bestVeh = v; best = null; bestD = d;
     }
+    // whoever shot at it comes first while it can see them - it knows where the shots came from, so no field of view
+    const av = this.avenge && g.tick < this.avenge.until ? g.players.get(this.avenge.id) : null;
+    let avenging = false;
+    if (av && av.alive && av.team !== p.team) {
+      if (av.s.veh >= 0) {
+        const v = g.vehicles[av.s.veh];
+        if (v && v.alive && Math.hypot(v.x - ex, v.z - ez) < 160 && g.map.visible(ex, ey, ez, v.x, v.y + VDEF[v.type].cy + 0.8, v.z)) { bestVeh = v; best = null; avenging = true; }
+      } else if (Math.hypot(av.s.x - ex, av.s.z - ez) < 140 && g.map.visible(ex, ey, ez, av.s.x, av.s.y + 1.3, av.s.z)) { best = av; bestVeh = null; avenging = true; }
+    }
     const newTarget = bestVeh || best;
     if (newTarget && newTarget !== (this.targetVeh || this.target)) {
-      this.reactUntil = g.tick + Math.round(TICK_RATE * (0.95 - sk * 0.72 + Math.random() * (0.35 - sk * 0.15)));
+      // already facing the shooter from cover: it answers quicker than it picks up someone new
+      this.reactUntil = g.tick + Math.round(TICK_RATE * (0.95 - sk * 0.72 + Math.random() * (0.35 - sk * 0.15)) * (avenging ? 0.5 : 1));
       this.aimErr = 0.05 + (1 - sk) * 0.22;
     }
     this.target = bestVeh ? null : best;
@@ -265,6 +276,7 @@ export class BotBrain {
     if (!this.p.alive || s.veh >= 0 || !attacker) return;
     if (this.mast) this.dropMast();                          // being shot at comes first; masts can wait
     this.mastCalmUntil = g.tick + TICK_RATE * 20;
+    if (attacker !== this.p) this.avenge = { id: attacker.id, until: g.tick + TICK_RATE * 10 };
     const fresh = g.tick > this.suppressedUntil;
     this.threat = [attacker.s.x, attacker.s.y + 1.4, attacker.s.z];
     this.suppressedUntil = Math.max(this.suppressedUntil, g.tick + Math.round(TICK_RATE * (1.4 + Math.random() * 1.4) * (1.15 - this.skill * 0.35)));

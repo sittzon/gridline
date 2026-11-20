@@ -1153,7 +1153,7 @@ export class Game {
   contested(i) {
     const f = this.map.flags[i];
     for (const p of this.players.values()) {
-      if (p.alive && p.team !== this.flags[i].owner && Math.hypot(p.s.x - f.x, p.s.z - f.z) < FLAG.radius) return true;
+      if (p.alive && !this.inHeli(p) && p.team !== this.flags[i].owner && Math.hypot(p.s.x - f.x, p.s.z - f.z) < FLAG.radius) return true;
     }
     return false;
   }
@@ -1238,10 +1238,12 @@ export class Game {
     if (p.bot) p.bot.onSpawn();
   }
 
+  // a flag is taken on the ground: nobody in a helicopter counts, hovering or landed on the square
+  inHeli(p) { return p.s.veh >= 0 && this.vehicles[p.s.veh]?.type === VT.HELI; }
   updateFlags() {
     const counts = this.map.flags.map(() => [0, 0]);
     for (const p of this.players.values()) {
-      if (!p.alive) continue;
+      if (!p.alive || this.inHeli(p)) continue;
       this.map.flags.forEach((f, i) => {
         if (Math.hypot(p.s.x - f.x, p.s.z - f.z) < FLAG.radius && Math.abs(p.s.y - f.y) < 8) counts[i][p.team]++;
       });

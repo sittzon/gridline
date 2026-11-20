@@ -328,6 +328,9 @@ function stepGround(v, inp, map, dt, env, ev, driven) {
   else v.onGround = v.y - g < 0.05 ? 1 : 0;   // skimming the ground (a few cm over a facet edge): the wheels still steer and drive
 }
 
+// helicopter ceiling (m above the water): the play area peaks at ~44 m, so some 36 m over the highest hill and ~70 m
+// over most ground - high enough to clear everything, low enough to stay in the fight
+export const HELI_CEILING = 80;
 function stepHeli(v, inp, map, dt, ev, driven) {
   const D = VDEF[VT.HELI];
   let tvx = 0, tvz = 0, tvy = 0, tp = 0, tr = 0;
@@ -340,6 +343,7 @@ function stepHeli(v, inp, map, dt, ev, driven) {
     const mz = clamp(inp.mz, -1, 1), mx = clamp(inp.mx, -1, 1);
     tvx = fx * mz * sp + rx * mx * 15; tvz = fz * mz * sp + rz * mx * 15;
     tvy = (inp.buttons & BTN.JUMP ? 6.5 : 0) - (inp.buttons & BTN.CROUCH ? 8 : 0);   // climbs slower than it can drop
+    if (tvy > 0) tvy *= clamp((HELI_CEILING - v.y) / 12, 0, 1);   // thin air: the climb fades over the last 12 m
     tp = -mz * 0.26; tr = -mx * 0.3;
     if (v.onGround && tvy <= 0) { tvx = 0; tvz = 0; tp = 0; tr = 0; }
   }
@@ -351,7 +355,7 @@ function stepHeli(v, inp, map, dt, ev, driven) {
   v.roll += (tr - v.roll) * (1 - Math.exp(-dt * 3));
   v.throttle = driven ? 1 : 0;
   v.x += v.vx * dt; v.y += v.vy * dt; v.z += v.vz * dt;
-  if (v.y > 140) { v.y = 140; if (v.vy > 0) v.vy = 0; }
+  if (v.y > HELI_CEILING) { v.y = HELI_CEILING; if (v.vy > 0) v.vy = 0; }
   // hull sphere vs structures; what's under the skids (a roof, a wall top) is ground instead, below
   const r = D.radius, cy = v.y + D.cy;
   const hits = map.queryBoxes(v.x - r, cy - r, v.z - r, v.x + r, cy + r, v.z + r, tmp).slice();
