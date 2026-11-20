@@ -132,7 +132,7 @@ const settings = {
   quality: localStorage.getItem('bf.quality') || (input.isTouch ? 'low' : 'high'),
   fov: Number(localStorage.getItem('bf.fov') || 78),
   volume: Number(localStorage.getItem('bf.vol') ?? 0.8),
-  fpsCap: Number(localStorage.getItem('bf.fpsCap') ?? 60),
+  fpsCap: Number(localStorage.getItem('bf.fpsCap')) === 30 ? 30 : 60,   // 30 or 60: never above 60 (a saved 120, 144 or unlimited becomes 60)
   resMode: localStorage.getItem('bf.resMode') || 'auto',
   botSkill: Number(localStorage.getItem('bf.botSkill') ?? 25),
   botSkillDirty: false,
@@ -1003,6 +1003,34 @@ function beamTop(b) {
   if (b.top === undefined) { b.top = b.y0; for (const id of [...b.wallIds, ...(b.roofIds || [])]) b.top = Math.max(b.top, map.boxes[id].max[1]); }
   return b.top;
 }
+// A damaged house no longer blocks a beam with its whole footprint: only the run of wall the beam hit does - the
+// unbroken columns either side of it that still stand at the hit's height, up to the lowest of their tops - so light
+// gets through the gaps and past the walls that are down.
+const houseDamaged = (b) => b.wallIds.some((id) => !G.visAlive[id]) || (b.roofIds || []).some((id) => !G.visAlive[id]);
+function wallRun(b, h) {
+  const thinX = h.max[0] - h.min[0] < h.max[2] - h.min[2], ax = thinX ? 2 : 0, th = thinX ? 0 : 2;   // along-axis, thin axis
+  const cols = new Map();   // column start (along) -> its live blocks in this wall plane
+  for (const id of b.wallIds) {
+    const w = map.boxes[id];
+    if (!G.visAlive[id] || Math.abs(w.min[th] - h.min[th]) > 0.01 || Math.abs(w.max[th] - h.max[th]) > 0.01) continue;
+    const k = Math.round(w.min[ax] * 100);
+    (cols.get(k) || cols.set(k, []).get(k)).push(w);
+  }
+  const yMid = (h.min[1] + h.max[1]) / 2;
+  const colTop = (list) => {   // the top of the unbroken stack through the hit's height, or -1 if that row is gone
+    if (!list) return -1;
+    const at = list.find((w) => w.min[1] <= yMid && w.max[1] >= yMid);
+    if (!at) return -1;
+    let top = at.max[1];
+    for (let grew = true; grew;) { grew = false; for (const w of list) if (Math.abs(w.min[1] - top) < 0.02) { top = w.max[1]; grew = true; } }
+    return top;
+  };
+  let a0 = h.min[ax], a1 = h.max[ax], top = colTop(cols.get(Math.round(a0 * 100)));
+  if (top < 0) top = h.max[1];
+  for (let t; (t = colTop([...cols.values()].find((l) => Math.abs(l[0].max[ax] - a0) < 0.01))) >= 0;) { a0 = [...cols.values()].find((l) => Math.abs(l[0].max[ax] - a0) < 0.01)[0].min[ax]; top = Math.min(top, t); }
+  for (let t; (t = colTop(cols.get(Math.round(a1 * 100)))) >= 0;) { a1 = cols.get(Math.round(a1 * 100))[0].max[ax]; top = Math.min(top, t); }
+  return thinX ? [h.min[0], a0, h.max[0], a1, top] : [a0, h.min[2], a1, h.max[2], top];
+}
 function beamBlockers(L) {
   const out = [], d = L.dir, hl = Math.hypot(d[0], d[2]) || 1;
   for (const a of BEAM_FAN) {
@@ -1013,8 +1041,13 @@ function beamBlockers(L) {
     if (bi === undefined || bi < 0) continue;
     const b = map.buildings[bi];
     if (L.x > b.x0 && L.x < b.x1 && L.z > b.z0 && L.z < b.z1) continue;
-    if (out.some((o) => o.bi === bi)) continue;
-    out.push(Object.assign([b.x0, b.z0, b.x1, b.z1, beamTop(b)], { bi, t: hit.t }));
+    if (!houseDamaged(b)) {
+      if (out.some((o) => o.bi === bi)) continue;
+      out.push(Object.assign([b.x0, b.z0, b.x1, b.z1, beamTop(b)], { bi, t: hit.t }));
+    } else if (hit.box.kind === KIND.WALL) {
+      if (out.some((o) => o.box === hit.box.id)) continue;
+      out.push(Object.assign(wallRun(b, hit.box), { bi, box: hit.box.id, t: hit.t }));
+    }
   }
   return out.sort((p, q) => p.t - q.t).slice(0, 2);
 }
@@ -1792,6 +1825,16 @@ function frame(now) {
 
   // ---- camera ----
   let eye = infantryEye();
+  { // stairs: a step-up lifts the soldier a whole riser in one tick (shared/sim.js). The view starts that much lower
+    // and catches up in ~60 ms - each stair still a distinct little rise, unlike the steady glide up a slope (which
+    // climbs a few cm a frame and never builds any lag). Visual only: the predicted position is untouched.
+    const y = eye[1] - G.eyeH, dy = G.stepPrevY === undefined ? 0 : y - G.stepPrevY;
+    G.stepPrevY = y;
+    if (G.pred.onGround && G.pred.veh < 0 && dy > 0.08 && dy < 0.7) G.stepLag = Math.max(-0.45, (G.stepLag || 0) - dy);
+    else if (Math.abs(dy) > 0.7 || G.pred.veh >= 0) G.stepLag = 0;   // a respawn or a seat: no carry-over
+    G.stepLag = (G.stepLag || 0) * Math.exp(-dt * 16);
+    eye[1] += G.stepLag;
+  }
   let yaw = input.yaw, pitch = input.pitch, roll = 0;
   if (G.deathPreview > 0) { G.deathPreview -= dt; G.alive = G.deathPreview <= 0; if (G.alive) G.deathCam = 0; }   // dev hook BF.previewDeath
   let deathFov = 0; G.overhead = 0;
@@ -3080,6 +3123,7 @@ function pingAtAim() {
 
 function handleUiKeys() {
   const chat = hud.el.chatInput;
+  document.body.classList.toggle('chatting', document.activeElement === chat && !chat.hidden);   // typing: the box comes forward, the view softens (style.css)
   if (!G.menuOpen && !G.phase && document.activeElement !== chat) {
     if (input.consume('KeyB')) pingAtAim();
     if (input.consume('KeyH')) requestAid();

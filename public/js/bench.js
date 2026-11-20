@@ -23,13 +23,13 @@
 //
 // Run with no bots and fixed weather and time of day (the gridline-models launch config), the pane in view.
 
-// post = bloom and light shafts. The final composite (tone map, sharpen, screen effects) can't be switched off - the
+// clouds = refreshing a band of the cloud dome (the sky still reads the last one). post = bloom and light shafts. The final composite (tone map, sharpen, screen effects) can't be switched off - the
 // readback waits on it, and without it the frame would look free - so it is drawn a second time instead
 // ('composite2', reported as `composite`: the extra time is its cost). Also switchable, not run by default:
 // 'grassNear' (the dense near layer alone), 'viewmodel', 'terrainShade' (terrain drawn with a trivial shader:
 // what its pixel shading costs) and 'terrainWetSwap' (the terrain with or
 // without its puddle code, whichever the weather doesn't call for: what the split saves).
-export const BENCH_PASSES = ['shadow', 'terrain', 'static', 'props', 'dynamic', 'chars', 'foliage', 'grass', 'sky', 'water', 'post', 'composite2'];
+export const BENCH_PASSES = ['shadow', 'terrain', 'static', 'props', 'dynamic', 'chars', 'foliage', 'grass', 'clouds', 'sky', 'water', 'post', 'composite2'];
 
 export function benchViews(map) {
   const ground = (x, z) => Math.max(map.heightAt(x, z), 0);

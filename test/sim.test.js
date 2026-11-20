@@ -768,17 +768,23 @@ test('signposts stop soldiers; a vehicle knocks them down and then they are out 
   const m = createMap(1337);
   assert.ok(m.posts.length > 0, `signposts at crossings (${m.posts.length})`);
   const flat = (q) => [[2, 0], [-2, 0], [0, 2], [0, -2]].every(([dx, dz]) => Math.abs(m.heightAt(q.x + dx, q.z + dz) - q.y) < 0.3);
-  const p = m.posts.find(flat) || m.posts[0];
+  // a post with a clear, level run-up on one side along x (a crate or a fence beside a post would stop the jeep first)
+  const runUp = (q, sx) => m.queryBoxes(Math.min(q.x + sx * 0.4, q.x + sx * 10), q.y - 0.5, q.z - 1.6, Math.max(q.x + sx * 0.4, q.x + sx * 10), q.y + 2.5, q.z + 1.6, []).every((b) => b.id === q.boxId)
+    && Math.abs(m.heightAt(q.x + sx * 9, q.z) - q.y) < 0.6;
+  let p = null, sx = 1;
+  for (const q of m.posts) for (const d of [1, -1]) if (!p && flat(q) && runUp(q, d)) { p = q; sx = d; }
+  for (const q of m.posts) for (const d of [1, -1]) if (!p && runUp(q, d)) { p = q; sx = d; }   // or on a slope
+  assert.ok(p, 'a signpost with a clear run-up');
   const walk = () => {
-    const s = createPlayerState(); s.alive = 1; s.x = p.x + 2; s.z = p.z; s.y = m.heightAt(s.x, s.z); s.onGround = 1;
-    for (let i = 0; i < 90; i++) stepPlayer(s, { buttons: 0, mx: 0, mz: 1, yaw: Math.PI / 2, pitch: 0, weapon: 0 }, m, 1 / 60);   // facing -x
-    return s.x - p.x;
+    const s = createPlayerState(); s.alive = 1; s.x = p.x + 2 * sx; s.z = p.z; s.y = m.heightAt(s.x, s.z); s.onGround = 1;
+    for (let i = 0; i < 90; i++) stepPlayer(s, { buttons: 0, mx: 0, mz: 1, yaw: sx * Math.PI / 2, pitch: 0, weapon: 0 }, m, 1 / 60);   // facing the post
+    return (s.x - p.x) * sx;
   };
   const end = walk();
   assert.ok(end > 0.3 || Math.abs(m.heightAt(p.x, p.z) - p.y) > 0.3, `stopped at the post (ended ${end.toFixed(2)} m from it)`);
   // a jeep runs it down
-  const v = createVehicle(0, VT.JEEP, 0, p.x + 9, m.heightAt(p.x + 9, p.z), p.z, Math.PI / 2);
-  v.vx = -12;
+  const v = createVehicle(0, VT.JEEP, 0, p.x + 9 * sx, m.heightAt(p.x + 9 * sx, p.z), p.z, sx * Math.PI / 2);
+  v.vx = -12 * sx;
   let crushed = false;
   for (let i = 0; i < 90 && !crushed; i++) crushed = stepVehicle(v, { buttons: 0, mx: 0, mz: 1, yaw: 0, pitch: 0 }, m, 1 / 60, { wet: 0 }).crush.includes(p.boxId);
   assert.ok(crushed, 'the jeep knocks the sign down');
@@ -798,5 +804,26 @@ test('a helicopter set down on a roof sits on it, on the ground (rotors stop)', 
     const top = Math.max(...m.queryBoxes(v.x - 0.01, b.y0, v.z - 0.01, v.x + 0.01, b.y0 + 30, v.z + 0.01, []).map((q) => q.max[1]));
     assert.ok(v.onGround, `on the ground on the roof of the house at ${cx.toFixed(0)}, ${cz.toFixed(0)}`);
     assert.ok(Math.abs(v.y - top) < 0.05, `skids on the roof (${v.y.toFixed(2)} vs ${top.toFixed(2)})`);
+  }
+});
+
+test('a house left on one corner drops what is above it; one lost wall it carries', async () => {
+  const { destroyBox, settleStructures, resetMap } = await import('../shared/map.js');
+  const m = createMap(1337);
+  const houses = m.buildings.filter((b) => b.cond !== 2 && (b.storeys || 1) >= 2);
+  assert.ok(houses.length, 'a two-storey house');
+  for (const b of houses) {
+    const ground = b.wallIds.filter((id) => m.boxes[id].min[1] < b.y0 + 2.5);
+    const up = [...b.wallIds, ...(b.roofIds || []), ...(b.slabIds || [])].filter((id) => m.boxes[id].min[1] >= b.y0 + 2.5 && !m.boxes[id].flue);
+    // one ground-floor wall face gone: the rest carries the storey above
+    for (const id of ground) if (m.boxes[id].max[2] <= b.z0 + 0.6) destroyBox(m, id, []);
+    settleStructures(m, []);
+    assert.ok(up.filter((id) => m.alive[id]).length > up.length * 0.8, `house ${b.id} stands on three walls`);
+    resetMap(m);
+    // only one corner left: the storey above comes down
+    for (const id of ground) { const w = m.boxes[id]; if (Math.hypot((w.min[0] + w.max[0]) / 2 - b.x0, (w.min[2] + w.max[2]) / 2 - b.z0) > 2.6) destroyBox(m, id, []); }
+    settleStructures(m, []);
+    assert.equal(up.filter((id) => m.alive[id]).length, 0, `house ${b.id} can't stand on one corner`);
+    resetMap(m);
   }
 });

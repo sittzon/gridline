@@ -80,9 +80,9 @@ export function renderSize(cw, ch, scale, cls = deviceClass()) {
 }
 
 export const QUALITY = {
-  low: { scale: 0.7, msaa: 0, shadow: 1024, shadowEvery: 2, bags: 0, grass: 0, grassNear: 0, maxDpr: 1, bloomLevels: 4, rays: 20, rain: 1500, treeDist: 220, bushDist: 60, lodDist: 30 },
-  medium: { scale: 0.85, msaa: 2, shadow: 2048, grass: 120, grassNear: 80, maxDpr: 1.5, bloomLevels: 5, rays: 32, rain: 3000, treeDist: 320, bushDist: 100, lodDist: 45 },
-  high: { scale: 1.0, msaa: 4, shadow: 2048, grass: 190, grassNear: 120, maxDpr: 2, bloomLevels: 6, rays: 44, rain: 6000, treeDist: 420, bushDist: 150, lodDist: 65 },
+  low: { scale: 0.7, msaa: 0, shadow: 1024, shadowEvery: 2, bags: 0, grass: 0, grassNear: 0, maxDpr: 1, bloomLevels: 4, rays: 20, rain: 1500, treeDist: 220, bushDist: 60, lodDist: 30, clouds: 512 },
+  medium: { scale: 0.85, msaa: 2, shadow: 2048, grass: 120, grassNear: 80, maxDpr: 1.5, bloomLevels: 5, rays: 32, rain: 3000, treeDist: 320, bushDist: 100, lodDist: 45, clouds: 768 },
+  high: { scale: 1.0, msaa: 4, shadow: 2048, grass: 190, grassNear: 120, maxDpr: 2, bloomLevels: 6, rays: 44, rain: 6000, treeDist: 420, bushDist: 150, lodDist: 65, clouds: 1024 },
 };
 
 // Relief: with auto resolution, when even the lowest render scale can't hold the frame rate (or lowering it didn't
@@ -488,6 +488,7 @@ export class Renderer {
       grass: new Program(gl, SH.GRASS_VS, SH.GRASS_FS),
       water: new Program(gl, SH.WATER_VS, SH.WATER_FS),
       sky: new Program(gl, SH.SKY_VS, SH.SKY_FS),
+      clouds: new Program(gl, SH.FS_TRI_VS, SH.CLOUD_FS),
       rain: new Program(gl, SH.RAIN_VS, SH.RAIN_FS),
       part: new Program(gl, SH.PART_VS, SH.PART_FS),
       splat: new Program(gl, SH.SPLAT_VS, SH.SPLAT_FS),
@@ -1455,12 +1456,36 @@ export class Renderer {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
 
+  // The cloud dome (CLOUD_FS): a square texture of sky directions, ray-marched a quarter at a time (one band of rows a
+  // frame), so the cost is a fixed slice of a texture rather than the sky's share of the screen. Rebuilt whole when
+  // it's (re)made. skip: leave it as it is.
+  drawCloudDome(skip) {
+    const gl = this.gl, P = this.programs, size = this.q.clouds || 768;
+    let D = this.cloudDome;
+    if (!D || D.size !== size) {
+      if (D) { gl.deleteTexture(D.tex); gl.deleteFramebuffer(D.fbo); }
+      const tex = this.colorTex(size, size), fbo = gl.createFramebuffer();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+      D = this.cloudDome = { tex, fbo, size, band: 0, full: true };
+    }
+    if (skip && !D.full) return;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, D.fbo);
+    gl.viewport(0, 0, size, size);
+    gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
+    if (!D.full) { const h = Math.ceil(size / 4); gl.enable(gl.SCISSOR_TEST); gl.scissor(0, D.band * h, size, h); D.band = (D.band + 1) % 4; }
+    P.clouds.use(); this.setCommon(P.clouds, this.viewProj);
+    gl.bindVertexArray(this.fsTri); gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.disable(gl.SCISSOR_TEST); gl.enable(gl.DEPTH_TEST);
+    D.full = false;
+  }
+
   // ---------------- per-frame ----------------
   setCommon(p, viewProj) {
     const gl = this.gl, E = this.E;
     p.m4('uViewProj', viewProj).v3('uSunDir', E.light).v3('uCelestial', E.sun).v3('uSunColor', E.sunColor).v3('uCamPos', this.camPos)
       .v3('uSkyZen', E.zen).v3('uSkyHor', E.hor).v3('uSunGlow', E.glow).v3('uAmbSky', E.ambSky).v3('uAmbGnd', E.ambGnd).v3('uFlashAmb', E.flashAmb)
-      .f('uNight', E.night).f('uCloud', E.cloud).f('uWet', E.wet).f('uRain', E.rain).v4('uWind', E.wind)
+      .f('uNight', E.night).f('uCloud', E.cloud).f('uWet', E.wet).f('uRain', E.rain).v4('uWind', E.wind).v4('uDrift', this.drift || [0, 0, 0, 0])
       .f('uTime', this.time).m4('uShadowMat', this.shadowMat).f('uShadowTexel', 1 / this.shadowSize).f('uFogDensity', E.fog * (1 - Math.min(1, (this.overhead || 0) * 3) * 0.96)).f('uUnder', this.under || 0)
       .i('uNumLights', this.numLights);
     if (this.numLights) {
@@ -1632,6 +1657,13 @@ export class Renderer {
       this.lastTime = f.time;
       this.windEase = (this.windEase ?? ws) + (ws - (this.windEase ?? ws)) * (1 - Math.exp(-dt * 1.2));
       this.grassPhase = ((this.grassPhase || 0) + dt * (0.055 + this.windEase * 0.033)) % 4096;
+      // the wind's travel so far (uDrift): direction eased too, so a veer turns the clouds round instead of jumping them
+      const wa = Math.atan2(this.E.wind[1], this.E.wind[0]);
+      if (this.windAng === undefined) this.windAng = wa;
+      let da = wa - this.windAng; da -= Math.round(da / (2 * Math.PI)) * 2 * Math.PI;
+      this.windAng += da * (1 - Math.exp(-dt * 0.8));
+      const cx = Math.cos(this.windAng), cz = Math.sin(this.windAng), D = this.drift || (this.drift = new Float32Array(4));
+      D[0] += cx * dt; D[1] += cz * dt; D[2] += cx * this.windEase * dt; D[3] += cz * this.windEase * dt;
     }
     this.stats.draws = 0; this.stats.tris = 0; if (this.syncProbe) this.syncFrame = {};   // this frame's synced pass times
     this.gpu.collect();
@@ -1761,6 +1793,11 @@ export class Renderer {
     gl.colorMask(true, true, true, true);
     }
     gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true);
+    // the cloud dome, before the scene pass starts: switching targets in the middle of it would make a tiled GPU
+    // write the multisampled scene out and read it back in
+    this.pmark('clouds');
+    this.drawCloudDome(sk.clouds);
+    gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true);
 
     // ---- main pass ----
     this.pmark('terrain');
@@ -1862,6 +1899,7 @@ export class Renderer {
 
     this.pmark('sky');
     P.sky.use(); this.setCommon(P.sky, this.viewProj); P.sky.m4('uInvViewProj', this.invViewProj).v3('uMoonDir', E.moon);
+    gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, this.cloudDome.tex); P.sky.i('uClouds', 3);
     gl.depthMask(false);
     gl.bindVertexArray(this.fsTri); if (!sk.sky) gl.drawArrays(gl.TRIANGLES, 0, 3);
 

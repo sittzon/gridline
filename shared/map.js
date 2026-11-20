@@ -266,22 +266,81 @@ export function createMap(source = 1337) {
     const P = { ...layout.junctions, H0: hqs[0], H1: hqs[1] };
     for (const f of flags) P[f.name] = f.approach ? { x: f.approach[0], z: f.approach[1] } : f;
     const planned = [];
-    for (const { from: a, to: b, via, infantry } of roadPlan) {
-      const p = P[a], q = P[b], L = Math.hypot(q.x - p.x, q.z - p.z), nx = -(q.z - p.z) / L, nz = (q.x - p.x) / L;
-      const ctrl = [[p.x, p.z]];
-      if (via) ctrl.push(...via);
-      else if (!infantry) ctrl.push(...contourRoute(p.x, p.z, q.x, q.z));   // follows the lie of the land
-      else for (const t of [0.33, 0.66]) { const o = (prng() - 0.5) * L * 0.28; ctrl.push([p.x + (q.x - p.x) * t + nx * o, p.z + (q.z - p.z) * t + nz * o]); }
-      ctrl.push([q.x, q.z]);
+    const ROUTE_CELL = 5, ROUTE_W = Math.round(MAP_SIZE / ROUTE_CELL) + 1;   // the router's grid (contourRoute)
+    const cr = (a0, a1, a2, a3, t) => 0.5 * (2 * a1 + (-a0 + a2) * t + (2 * a0 - 5 * a1 + 4 * a2 - a3) * t * t + (-a0 + 3 * a1 - 3 * a2 + a3) * t * t * t);
+    const spline = (ctrl) => {   // Catmull-Rom through the control points, sampled every ~2 m, ending exactly on the last
       const pts = [];
-      const cr = (a0, a1, a2, a3, t) => 0.5 * (2 * a1 + (-a0 + a2) * t + (2 * a0 - 5 * a1 + 4 * a2 - a3) * t * t + (-a0 + 3 * a1 - 3 * a2 + a3) * t * t * t);
       for (let i = 0; i < ctrl.length - 1; i++) {
         const c0 = ctrl[Math.max(0, i - 1)], c1 = ctrl[i], c2 = ctrl[i + 1], c3 = ctrl[Math.min(ctrl.length - 1, i + 2)];
         const segL = Math.hypot(c2[0] - c1[0], c2[1] - c1[1]), n = Math.max(2, Math.ceil(segL / 2));
         for (let k = 0; k < n; k++) { const t = k / n; pts.push([cr(c0[0], c1[0], c2[0], c3[0], t), cr(c0[1], c1[1], c2[1], c3[1], t)]); }
       }
-      pts.push([q.x, q.z]);
+      pts.push(ctrl[ctrl.length - 1].slice());
+      return pts;
+    };
+    // The road network so far, on the router's 5 m grid: a new road runs cheaply along it, and only the stretches
+    // where it leaves the network are laid, as spurs from named junctions (the road they leave is split there). So
+    // two roads out of a town share one track to where they part, instead of braiding side by side.
+    const net = new Uint8Array(ROUTE_W * ROUTE_W);
+    const markNet = (pts) => {
+      for (const [x, z] of pts) {
+        const ci = Math.round((x + HALF) / ROUTE_CELL), cj = Math.round((z + HALF) / ROUTE_CELL);
+        for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
+          const i = ci + di, j = cj + dj;
+          if (i < 0 || j < 0 || i >= ROUTE_W || j >= ROUTE_W) continue;
+          const ex = -HALF + i * ROUTE_CELL - x, ez = -HALF + j * ROUTE_CELL - z;
+          if (ex * ex + ez * ez < 4.5 * 4.5) net[j * ROUTE_W + i] = 1;
+        }
+      }
+    };
+    const onNet = ([x, z]) => net[Math.round((z + HALF) / ROUTE_CELL) * ROUTE_W + Math.round((x + HALF) / ROUTE_CELL)] === 1;
+    let junctionN = 0;
+    const attach = ([x, z]) => {   // the network point nearest (x, z), as a named end: an existing end, or a new junction
+      let best = null, bd = Infinity;
+      for (const r of planned) {
+        if (r.infantry) continue;
+        r.pts.forEach((q, i) => { const d = (q[0] - x) * (q[0] - x) + (q[1] - z) * (q[1] - z); if (d < bd) { bd = d; best = [r, i]; } });
+      }
+      const [r, i] = best;
+      if (i <= 4) return { name: r.from, pt: r.pts[0] };
+      if (i >= r.pts.length - 5) return { name: r.to, pt: r.pts[r.pts.length - 1] };
+      const name = `~J${++junctionN}`, rest = { from: name, to: r.to, pts: r.pts.slice(i), infantry: false };
+      r.pts = r.pts.slice(0, i + 1); r.to = name;
+      planned.push(rest);
+      return { name, pt: r.pts[i] };
+    };
+    for (const { from: a, to: b, via, infantry } of roadPlan) {
+      const p = P[a], q = P[b], L = Math.hypot(q.x - p.x, q.z - p.z), nx = -(q.z - p.z) / L, nz = (q.x - p.x) / L;
+      if (!via && !infantry) {   // follows the lie of the land, and joins the roads already there
+        const path = contourRoute(p.x, p.z, q.x, q.z, net);
+        if (!path.length) continue;
+        path[0] = [p.x, p.z]; path[path.length - 1] = [q.x, q.z];
+        const last = path.length - 1, pOn = onNet(path[0]), qOn = onNet(path[last]);
+        const on = path.map((pt, k) => k > 0 && k < last && onNet(pt));
+        for (let k = 0; k < last;) {
+          if (on[k + 1] && k + 1 < last && (k > 0 || pOn)) { k++; continue; }
+          let e = k + 1;   // the run off the network: k (where it leaves) .. e (where it rejoins, or the far end)
+          while (e < last && !on[e]) e++;
+          if (e - k >= 2 || (k === 0 && !pOn) || (e === last && !qOn)) {
+            const s0 = k === 0 && !pOn ? { name: a, pt: path[0] } : attach(path[k]);
+            const s1 = e === last && !qOn ? { name: b, pt: path[last] } : attach(path[e]);
+            if (s0.name !== s1.name) {
+              const pts = spline([s0.pt, ...path.slice(k + 1, e), s1.pt]);
+              planned.push({ from: s0.name, to: s1.name, pts, infantry: false });
+              markNet(pts);
+            }
+          }
+          k = e;
+        }
+        continue;
+      }
+      const ctrl = [[p.x, p.z]];
+      if (via) ctrl.push(...via);
+      else for (const t of [0.33, 0.66]) { const o = (prng() - 0.5) * L * 0.28; ctrl.push([p.x + (q.x - p.x) * t + nx * o, p.z + (q.z - p.z) * t + nz * o]); }
+      ctrl.push([q.x, q.z]);
+      const pts = spline(ctrl);
       planned.push({ from: a, to: b, pts, infantry });
+      if (!infantry) markNet(pts);
     }
     gradeRoads(planned, layout.roadGrade ?? 0.13);   // what routing couldn't avoid is cut and filled to the grade
     for (const { from: a, to: b, pts, infantry } of planned) {
@@ -299,9 +358,9 @@ export function createMap(source = 1337) {
   // take valleys and saddles, as tracks do. The search state includes the heading and turning costs extra, so a
   // climb is taken in real bends (switchbacks where it must) rather than in grid-cell zigzags that the spline would
   // straighten back into a steep line. Water is dear (a river is crossed where it's narrow; bridges come later), and
-  // a slow noise field adds a little meander on level ground. Returns the interior control points for the spline.
+  // a slow noise field adds a little meander on level ground. Returns the path's grid points, ends included.
   // Plain arithmetic and a heap with a fixed tie-break: the same route in every engine.
-  function contourRoute(x0, z0, x1, z1, soft = 1) {
+  function contourRoute(x0, z0, x1, z1, net, soft = 1) {
     const R = 5, M = Math.round(MAP_SIZE / R), D = 16;
     const lim = Math.floor((PLAY_BOUND - 20 + HALF) / R), lo = M - lim;   // not along the edge
     const toI = (v) => clamp(Math.round((v + HALF) / R), lo, lim);
@@ -345,6 +404,7 @@ export function createMap(source = 1337) {
         const gr = Math.max(Math.abs(hm - h0), Math.abs(h1 - hm)) / (len / 2);
         let c = len * (1 + soft * (30 * gr * gr + (gr > 0.12 ? 60 * (gr - 0.12) : 0))) * toll(ni, nj) + turn;
         if (h1 < 0.5 || hm < 0.5) c *= 2;
+        if (net[nj * W + ni] && net[o]) c *= 0.3;   // along a road already there: join it rather than run beside it
         const ng = g[st] + c;
         if (ng < g[ns]) { g[ns] = ng; from[ns] = st; push([ng + hEst(ni, nj), ns]); }
       }
@@ -357,8 +417,8 @@ export function createMap(source = 1337) {
     // grading cuts it down) rather than a serpentine across the map
     let L = 0;
     for (let k = 1; k < path.length; k++) { const dx = path[k][0] - path[k - 1][0], dz = path[k][1] - path[k - 1][1]; L += Math.sqrt(dx * dx + dz * dz); }
-    if (soft === 1 && L > 2.2 * Math.sqrt((x1 - x0) * (x1 - x0) + (z1 - z0) * (z1 - z0)) + 20) return contourRoute(x0, z0, x1, z1, 0.6);
-    return path.slice(1, -1);
+    if (soft === 1 && L > 2.2 * Math.sqrt((x1 - x0) * (x1 - x0) + (z1 - z0) * (z1 - z0)) + 20) return contourRoute(x0, z0, x1, z1, net, 0.6);
+    return path;
   }
 
   // ---------- Road grading ----------
@@ -1001,24 +1061,27 @@ export function createMap(source = 1337) {
     towers.push(t);
   }
   {
-    // authored levels list theirs; a generated level gets one (sometimes two) on high ground from its seed
+    // two masts on every map, one for each team: an authored level's own, then whatever team is still without one
+    // gets a mast on high ground in its half, picked from the seed
     const sites = layout.towers;
     if (sites) for (const { x, z, team } of sites) buildTower(x, z, team ?? null);
-    else {
-      const tr = mulberry32((seed ^ 0x7a3f11c5) >>> 0);
-      const want = tr() < 0.55 ? (tr() < 0.18 ? 2 : 1) : 0, A = TOWER.half + 1;
-      for (let k = 0; k < want; k++) {
+    const tr = mulberry32((seed ^ 0x7a3f11c5) >>> 0), A = TOWER.half + 1;
+    for (const team of [0, 1]) {
+      if (towers.some((t) => t.team === team)) continue;
+      const own = hqs[team], foe = hqs[1 - team];
+      for (const relax of [false, true]) {   // a crowded or wet half: try again with less room to spare
         let best = null, bestScore = -Infinity;
-        for (let i = 0; i < 260; i++) {
+        for (let i = 0; i < 320; i++) {
           const x = (tr() * 2 - 1) * 150, z = (tr() * 2 - 1) * 150, h = heightAt(x, z);
-          if (h < 2 || riverDist(x, z) < 26 || roadDist(x, z) < 10 || overlaps(x - A, z - A, x + A, z + A, 4)) continue;
-          if (flags.some((f) => Math.hypot(f.x - x, f.z - z) < 50) || hqs.some((q) => Math.hypot(q.x - x, q.z - z) < 55)) continue;
+          if (Math.hypot(x - own.x, z - own.z) > Math.hypot(x - foe.x, z - foe.z) - 30) continue;   // well inside its own half
+          if (h < 2 || riverDist(x, z) < (relax ? 18 : 26) || roadDist(x, z) < (relax ? 7 : 10) || overlaps(x - A, z - A, x + A, z + A, relax ? 2 : 4)) continue;
+          if (flags.some((f) => Math.hypot(f.x - x, f.z - z) < (relax ? 40 : 50)) || hqs.some((q) => Math.hypot(q.x - x, q.z - z) < (relax ? 42 : 55))) continue;
           if (towers.some((t) => Math.hypot(t.x - x, t.z - z) < 90)) continue;
           if (TOWER_FEET.some(([sx, sz]) => heightAt(x + sx * A, z + sz * A) < 1.5)) continue;
           const score = h + tr() * 6;
           if (score > bestScore) { bestScore = score; best = [x, z]; }
         }
-        if (best) buildTower(Math.round(best[0]), Math.round(best[1]));
+        if (best) { buildTower(Math.round(best[0]), Math.round(best[1]), team); break; }
       }
     }
   }
@@ -1894,8 +1957,24 @@ function buildSupport(map) {
     else S.grounded[b.id] = below ? 0 : 1;
     if (!b.destructible) S.grounded[b.id] = 1; // indestructible cover never falls
   }
+  // each storey of a house: its wall blocks, and everything resting on it (settleStructures: a storey with too few
+  // walls left drops what's above it, however well the rest hangs together). Chimney flues stand on their own.
+  S.levels = [];
+  for (const b of map.buildings) {
+    const own = (ids) => (ids || []).filter((id) => !map.boxes[id].flue);
+    const all = [...own(b.wallIds), ...own(b.slabIds), ...own(b.roofIds), ...own(b.glassIds), ...own(b.topIds)];
+    const bounds = [b.y0, ...[...new Set(own(b.slabIds).map((id) => Math.round(map.boxes[id].min[1] * 100)))].sort((p, q) => p - q).map((v) => v / 100)];
+    bounds.forEach((lo, k) => {
+      const hi = k + 1 < bounds.length ? bounds[k + 1] : Infinity;
+      const walls = own(b.wallIds).filter((id) => map.boxes[id].min[1] >= lo - 0.05 && map.boxes[id].min[1] < hi - 0.05);
+      const above = hi === Infinity ? own(b.roofIds) : all.filter((id) => map.boxes[id].min[1] >= hi - 0.05);
+      if (walls.length >= 6 && above.length) S.levels.push({ walls, above });
+    });
+  }
   return S;
 }
+// a storey left with fewer than this share of its wall blocks can't carry what's above it
+const LOAD_BEARING = 0.35;
 export function supportCosts(map) {
   const S = map.support || (map.support = buildSupport(map));
   const cost = new Uint8Array(map.boxes.length).fill(255), alive = map.alive;
@@ -1904,7 +1983,7 @@ export function supportCosts(map) {
   for (const id of S.ids) if (alive[id] && S.grounded[id]) { cost[id] = 0; dq[tail++] = id; }
   while (head < tail) {
     const id = dq[head++], c = cost[id];
-    for (const a of S.above[id]) if (alive[a] && cost[a] > 0) { cost[a] = 0; dq[--head] = a; }
+    for (const a of S.above[id]) if (alive[a] && cost[a] > c) { cost[a] = c; dq[--head] = a; }   // resting on a block inherits its overhang: a floor can't overhang twice
     for (const s of S.side[id]) { const nc = c + 1; if (alive[s] && nc <= S.span[s] && nc < cost[s]) { cost[s] = nc; dq[tail++] = s; } }
   }
   return cost;
@@ -1923,6 +2002,11 @@ export function settleStructures(map, out) {
     }
   }
   const S = map.support || (map.support = buildSupport(map));
+  for (const L of S.levels) {
+    if (!L.above.some((id) => map.alive[id])) continue;
+    if (L.walls.reduce((n, id) => n + map.alive[id], 0) >= L.walls.length * LOAD_BEARING) continue;
+    for (const id of L.above) if (map.alive[id]) { destroyBox(map, id, out); (out.fell || (out.fell = new Set())).add(id); }
+  }
   const cost = supportCosts(map);
   for (const id of S.ids) {
     if (!map.alive[id] || cost[id] !== 255) continue;
