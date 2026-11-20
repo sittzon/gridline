@@ -166,7 +166,7 @@ void main(){ vWorld = aPos; vNormal = aNormal; gl_Position = uViewProj * vec4(aP
 export const TERRAIN_FS = /* glsl */ `
 ${COMMON}
 in vec3 vWorld; in vec3 vNormal;
-uniform vec4 uFlags[5];
+uniform vec4 uFlags[6];   // capture zones (x, z, owner, capture): maps have 4-6; unused slots sit far off the map
 uniform sampler2D uGroundFx;  // r: ruts/mud, g: scorch, b: churned earth
 uniform sampler2D uRoad;      // dirt roads: 1 - distance to centre line / 4 m
 uniform sampler2D uDetail;    // baked ground detail: rg normal, b tone, a stones
@@ -321,7 +321,7 @@ void main(){
   }
   col *= 1.0 - canopy * 0.18;   // the shade under a canopy
   float town = 0.0;
-  for (int i = 0; i < 5; i++){
+  for (int i = 0; i < 6; i++){
     vec4 f = uFlags[i];
     float d = distance(p, f.xy);
     float t = smoothstep(30.0, 14.0, d) * (0.55 + 0.4 * n2);
@@ -1173,7 +1173,7 @@ uniform vec2 uGrassCenter; // grid centre: the camera on foot, the vehicle when 
 uniform sampler2D uRoad;
 uniform sampler2D uFields;   // baked noise fields (terrain): .g dry patches
 uniform sampler2D uVeg;      // vegetation map (terrain): r/g canopy
-uniform vec4 uFlags[5];
+uniform vec4 uFlags[6];   // capture zones (x, z, owner, capture): maps have 4-6; unused slots sit far off the map
 uniform vec4 uWind;
 uniform vec4 uBenders[4]; // x, z, radius, strength (helicopter downwash, vehicles)
 uniform vec2 uGrassWind;  // wave phase (integrated on the CPU, so a change of wind speed never jumps it), smoothed wind speed
@@ -1195,7 +1195,7 @@ void main(){
   float meadow = smoothstep(0.30, 0.55, vnoise(pos * 0.07)) * 0.85 + 0.15;
   float dens = meadow * smoothstep(0.6, 1.2, h) * (1.0 - max(max(gfx.r, gfx.g), gfx.b));
   dens *= 1.0 - smoothstep(0.55, 0.9, length(grad));   // none on the rock of steep slopes (tan 30-42 deg)
-  for (int i = 0; i < 5; i++) dens *= smoothstep(24.0, 31.0, distance(pos, uFlags[i].xy));
+  for (int i = 0; i < 6; i++) dens *= smoothstep(24.0, 31.0, distance(pos, uFlags[i].xy));
   vec2 fuv = (pos + uMapSize * 0.5) / uMapSize;
   vec4 veg = texture(uVeg, fuv);
   dens *= 1.0 - smoothstep(0.3, 0.8, max(veg.r, veg.g)) * 0.85;   // little grass under a canopy: the forest floor shows
@@ -1560,17 +1560,23 @@ uniform mat4 uViewProj;
 uniform vec3 uCamPos;
 uniform vec3 uCamRight;
 uniform vec3 uCamUp;
+uniform float uPartCap;   // relief: a particle's half-size at most this times its distance (0 = off); shrunk ones fade
 out vec2 vUV; out vec4 vColor; out vec4 vParam; out vec3 vWorld; out float vTumble;
 void main(){
   vec3 c = iPos.xyz;
   vec3 wp;
   vTumble = 1.0;
+  float size = iPos.w, fade = 1.0;
+  if (uPartCap > 0.0 && iVel.w <= 0.0) {   // smoke right at the camera fills the screen layer on layer: the dearest pixels of a fight
+    float s2 = min(size, distance(c, uCamPos) * uPartCap);
+    fade = smoothstep(0.15, 1.0, s2 / max(size, 1e-4)); size = s2;
+  }
   if (iParam.x > 3.5) {
     // tumbling flake: the quad flips through edge-on as it spins about a second axis (reads as a 3D scrap)
     float r = iParam.y; float cr = cos(r), sr = sin(r);
     vTumble = cos(r * 1.37 + iParam.z * 6.2831);
     vec2 q = mat2(cr, -sr, sr, cr) * (aCorner * vec2(1.0, max(abs(vTumble), 0.12)));
-    wp = c + (uCamRight * q.x + uCamUp * q.y) * iPos.w;
+    wp = c + (uCamRight * q.x + uCamUp * q.y) * size;
   } else if (iVel.w > 0.0) {
     vec3 ax = normalize(iVel.xyz + 1e-5);
     vec3 side = normalize(cross(ax, normalize(uCamPos - c)));
@@ -1578,9 +1584,9 @@ void main(){
   } else {
     float r = iParam.y; float cr = cos(r), sr = sin(r);
     vec2 q = mat2(cr, -sr, sr, cr) * aCorner;
-    wp = c + (uCamRight * q.x + uCamUp * q.y) * iPos.w;
+    wp = c + (uCamRight * q.x + uCamUp * q.y) * size;
   }
-  vUV = aCorner; vColor = iColor; vParam = iParam; vWorld = wp;
+  vUV = aCorner; vColor = iColor * fade; vParam = iParam; vWorld = wp;
   gl_Position = uViewProj * vec4(wp, 1.0);
 }`;
 

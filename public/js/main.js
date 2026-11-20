@@ -155,7 +155,7 @@ function pushSoldierRow(p, def, d) {
 const vehLod = (d) => { const k = settings.quality === 'low' ? 0.55 : settings.quality === 'medium' ? 0.8 : 1; return d < 16 * k ? 0 : d < 48 * k ? 1 : 2; };
 const VM_PARTS = new Float32Array(64 * 16);
 let vmPartCount = 0;
-const flagUniform = new Float32Array(20);
+const flagUniform = new Float32Array(24);   // up to 6 flags (map.js places 4-6); see uFlags in shaders.js
 const benders = new Float32Array(16);
 let extraStatic = [];
 
@@ -1761,14 +1761,15 @@ function vehicleCamera(rv, yaw, pitch) {
 let lastFrame = performance.now();
 // BF.prof(seconds): where a frame's CPU time goes, by stage (pm marks below) and by render pass (renderer.pmark).
 // Off unless asked for; the marks cost nothing then.
-const prof = { on: false, t: 0, acc: new Map(), frames: 0 };
-function pm(label) { if (!prof.on) return; const t = performance.now(); prof.acc.set(label, (prof.acc.get(label) || 0) + t - prof.t); prof.t = t; }
+const prof = { on: false, t: 0, acc: new Map(), max: new Map(), frames: 0 };
+function pm(label) { if (!prof.on) return; const t = performance.now(), d = t - prof.t; prof.acc.set(label, (prof.acc.get(label) || 0) + d); if (d > (prof.max.get(label) || 0)) prof.max.set(label, d); prof.t = t; }
 function profile(seconds = 5) {
-  prof.acc.clear(); prof.frames = 0; prof.on = true; renderer.prof = prof.acc;
+  prof.acc.clear(); prof.max.clear(); prof.frames = 0; prof.on = true; renderer.prof = prof.acc;
   return new Promise((resolve) => setTimeout(() => {
     prof.on = false; renderer.prof = null;
     const per = Object.fromEntries([...prof.acc].sort((a, b) => b[1] - a[1]).map(([k, v]) => [k, +(v / prof.frames).toFixed(2)]));
-    resolve({ frames: prof.frames, msPerFrame: per });
+    const worst = Object.fromEntries([...prof.max].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([k, v]) => [k, +v.toFixed(2)]));
+    resolve({ frames: prof.frames, msPerFrame: per, worstFrame: worst });
   }, seconds * 1000));
 }
 
@@ -2077,18 +2078,18 @@ function frame(now) {
   const lights = [];
   writeVehicles(dt, night, lights);
   pm('vehicles');
-  writeProjectiles(dt);
+  writeProjectiles(dt); pm('w.projectiles');
   writeFlags();
   writeDoors(dt, eye);
-  writeTowers(eye);
-  updateBirds(dt, eye);
+  writeTowers(eye); pm('w.flags+doors+towers');
+  updateBirds(dt, eye); pm('w.birds');
   knockSigns(dt);
-  updateToppling(dt);
-  drawWires(dt, eye);
-  nudgeFurniture(dt, eye);
+  updateToppling(dt); pm('w.signs+toppling');
+  drawWires(dt, eye); pm('w.wires');
+  nudgeFurniture(dt, eye); pm('w.furniture');
   updateBanner(dt);
   driftLeaves(dt, eye);
-  updateLooseProps(dt); drawLooseProps();
+  updateLooseProps(dt); drawLooseProps(); pm('w.leaves+loose');
   dyn.n = fx.writeDebris(dyn.data, dyn.n, dyn.cap);
 
   pm('world');
@@ -2102,8 +2103,9 @@ function frame(now) {
       stab: G.stabT || 0, recoil: G.recoil, reload: reloadP, switchT: s.switchT > 0 ? Math.sin((s.switchT / 0.45) * Math.PI) : 0, sprint: G.sprintT, team: G.team,
       hasRocket: s.mag[1] > 0, skinArms: !!CHARS && !window.BF?.primitiveSoldiers,
     };
-    G.vmGun = writeViewModel(vm, vmIn);
+    G.vmGun = writeViewModel(vm, vmIn); pm('v.weapon');
     if (vmIn.hands) firstPersonArms(vmIn.hands, eye, yaw, pitch);
+    pm('v.arms');
     if (G.vmFlashT > 0) {
       G.vmFlashT -= dt;
       const m = vmMuzzle(G.vmGun, s.weapon, [0, 0, 0]);
@@ -2115,14 +2117,17 @@ function frame(now) {
     }
   }
 
+  pm('v.rest');
+  fx.density = renderer.q.smokeK ?? 1;
   fx.update(dt, renderer.E.wind);
+  pm('v.particles');
   // falling building blocks that hit the ground
   for (const l of fx.landed.splice(0)) {
     audio.crumble([l.x, l.y, l.z]);
     const d = Math.hypot(l.x - eye[0], l.y - eye[1], l.z - eye[2]);
     G.shake = Math.min(1.6, G.shake + Math.max(0, 0.6 - d / 25) * l.k);
   }
-  map.flags.forEach((f, i) => { flagUniform.set([f.x, f.z, G.flags[i].owner, G.flags[i].cap], i * 4); });
+  for (let i = 0; i < 6; i++) { const f = map.flags[i]; flagUniform.set(f ? [f.x, f.z, G.flags[i].owner, G.flags[i].cap] : [1e5, 1e5, -1, 0], i * 4); }   // unused slots far off the map, not at its centre
 
   // ---- lights: dynamic first, then nearest lamps / headlights / flashlight ----
   // flashlight: automatic at dusk/dawn; F toggles it any time (the manual choice lasts until the next dusk or dawn)
@@ -2153,6 +2158,7 @@ function frame(now) {
   for (const L of lampsLit) L.i *= smoothstep(0, 8, cut - L.d);
   const allLights = [...kept, ...dynLights, ...lampsLit.filter((L) => L.i > 0.002)].slice(0, 12);
   for (const L of allLights) if (L.dir) L.occ = beamBlockers(L);
+  pm('v.lights');
 
   const underwater = eye[1] < WATER_LEVEL - 0.05 && map.heightAt(eye[0], eye[2]) < WATER_LEVEL;
   audio.setUnderwater(underwater);
@@ -2522,6 +2528,7 @@ function writeVehicles(dt, night, lights) {
     { const d = Math.hypot(rv.x - eye[0], rv.y - eye[1], rv.z - eye[2]); rv.lod = vehLod(d); rv.far = rv.lod >= 2; }
     const vw = writerFor(rv.x, rv.y + 1.5, rv.z, rv.type === VT.HELI ? 8 : 4.5);
     if (vw) writeVehicle(vw, rv);
+    pm('vehicles.draw');
     const dist = Math.hypot(rv.x - eye[0], rv.z - eye[2]);
     if (!rv.alive && rv.plumeOnLanding) {   // a downed helicopter: fire and smoke trail while it falls, then a plume where it lands
       const g = map.groundAt(rv.x, rv.z, rv.y + 0.5);
@@ -2536,7 +2543,9 @@ function writeVehicles(dt, night, lights) {
       } }
     if (rv.burning && dist < 180) fx.fire(rv.x, rv.y + (rv.type === VT.HELI ? 2.6 : 1.5), rv.z, 0.45, dt, dist < 60);   // badly damaged, still running
     // engine audio
+    pm('vehicles.fx');
     if (dist < 160 && (rv.occ || rv.rotorSpeed > 2)) audio.engine(rv.id, rv.type, [rv.x, rv.y + 1, rv.z], rv.type === VT.HELI ? (rv.rotorSpeed > 10 ? 1 : 0) : rv.throttle, rv.speed, G.frame, rv.rotorSpeed, rv.turret);
+    pm('vehicles.audio');
     // sideways slide (from the rendered motion) drives the tyre-skid voice
     if (rv.type === VT.JEEP && dt > 0) {
       const lat = rv.skidPrev ? Math.abs(((rv.x - rv.skidPrev[0]) * Math.cos(rv.yaw) - (rv.z - rv.skidPrev[1]) * Math.sin(rv.yaw)) / dt) : 0;
@@ -3016,9 +3025,12 @@ const dynRes = {
       else if (a < goal * 1.05) this.slowSince = 0;
     }
     const s = renderer.dynScale;
+    // margins: how far over budget counts as missing, and how far under the scale that last missed it settles.
+    // Touch devices keep more in hand (a phone heats up and slows down, and a dip is felt more than a sharper image)
+    const miss = goal * (input.isTouch ? 1.04 : 1.08), below = input.isTouch ? 0.08 : 0.015;
     if (this.down) {   // the last step down: did it buy anything?
       const d = this.down; this.down = null;
-      if (a > d.a * 0.95 && a > goal * 1.08) {   // no: the pixels aren't the problem - put it back and stay there for now
+      if (a > d.a * 0.95 && a > miss) {   // no: the pixels aren't the problem - put it back and stay there for now
         renderer.dynScale = d.from; this.floor = d.from; this.floorUntil = now + 30000; this.ceil = Math.max(this.ceil, d.from);
         if (!(w > a * 0.75)) this.relieve(now);   // lighter effects (less grass, foliage, shadow work) may help - unless it's the page's own work
         return;
@@ -3027,19 +3039,19 @@ const dynRes = {
     if (this.up) {   // the last step up (CPU-bound): did it cost frames? then back down, and stay there for a while
       const u = this.up; this.up = null;
       // ...counting only what the page's own work doesn't explain (a fight flaring up isn't the pixels' fault)
-      if ((a - u.a) - Math.max(0, w - u.w) > u.a * 0.06 && a > goal * 1.08) {
+      if ((a - u.a) - Math.max(0, w - u.w) > u.a * 0.06 && a > miss) {
         if (u.fx !== undefined) renderer.setRelief(u.fx); else { renderer.dynScale = u.from; this.ceil = u.from; }
         this.cpuHoldUntil = now + 20000; return;
       }
     }
     // CPU-bound: the page's own work fills most of the frame, so fewer pixels can't make it faster - give the
     // resolution back instead (a step at a time, undone if frames get slower)
-    const cpuBound = a > goal * 1.08 && w > a * 0.75;
+    const cpuBound = a > miss && w > a * 0.75;
     if (cpuBound && now > this.cpuHoldUntil && !renderer.benchSync) {
       if (s < 1) { this.up = { from: s, a, w }; this.down = null; this.good = 0; renderer.dynScale = Math.min(1, s + 0.06); return; }
       if (renderer.relief > 0) { this.up = { fx: renderer.relief, a, w }; this.good = 0; renderer.setRelief(renderer.relief - 1); this.reliefAt = now; return; }   // then the effects
     }
-    if (a > goal * 1.08) {                                   // missing the target
+    if (a > miss) {                                   // missing the target
       // CPU-bound with nothing left to give back: fewer pixels won't help, so hold - but test a step down now and
       // then, in case the GPU is the limit after all (a browser can make the page wait on it, which looks like work)
       if (cpuBound && now < (this.cpuQuietUntil || 0)) return;
@@ -3047,17 +3059,23 @@ const dynRes = {
       this.good = 0; this.ceil = Math.min(this.ceil, s);
       if (this.probing) { this.probeWait = Math.min(30000, this.probeWait * 2); this.probing = false; }   // that probe was a step too far
       if (this.reliefTry && now - this.reliefTry < 6000) { this.relieve(now); return; }   // a level less was too much: straight back
-      const floor = now < this.floorUntil ? this.floor : renderer.q.scaleFloor || 0.5;   // the last relief step lets it go lower
+      // Phones and tablets: effects go before pixels - on a small screen a low resolution looks worst of all - so the
+      // lowest scale rises with how much is still left to switch off, and only the last relief step goes below half.
+      // Desktop: resolution first (down to half), then effects.
+      const r = renderer.relief || 0;
+      const byRelief = !input.isTouch ? (r >= 8 ? renderer.q.scaleFloor || 0.45 : 0.5) : r >= 8 ? renderer.q.scaleFloor || 0.45 : r >= 6 ? 0.6 : r >= 3 ? 0.72 : 0.85;
+      const floor = now < this.floorUntil ? Math.max(this.floor, byRelief) : byRelief;
       if (s <= floor + 1e-3) { this.relieve(now); return; }
       renderer.dynScale = Math.max(floor, Math.min(s - 0.03, s * Math.sqrt(goal / a) * 0.97));
       this.down = { from: s, a };
       this.relaxAt = now + this.probeWait;
     } else if (a < goal * 1.04) {                            // holding it: climb toward the ceiling
-      if (++this.good >= 2 && s < this.ceil - 0.015) {
-        renderer.dynScale = Math.min(1, s + Math.max(0.02, Math.min(0.1, (this.ceil - s) / 2)));
+      const top = this.ceil < 1 ? this.ceil - below : 1;   // the margin is below a scale that missed; none below full
+      if (++this.good >= 2 && s < top - 0.015) {
+        renderer.dynScale = Math.min(top, s + Math.max(0.02, Math.min(0.1, (this.ceil - s) / 2)));
         this.good = 0;
       }
-      if (s >= this.ceil - 0.015 && this.ceil < 1 && now > this.relaxAt) {   // settled at the ceiling: probe above it
+      if (s >= top - 0.02 && this.ceil < 1 && now > this.relaxAt) {   // settled at the ceiling: probe above it
         if (this.probing) this.probeWait = 4000;                // the last probe held: keep climbing at a brisk pace
         this.ceil = Math.min(1, this.ceil + 0.05); this.probing = true; this.relaxAt = now + this.probeWait;
       }

@@ -29,6 +29,8 @@ export class Effects {
   _blank() { return { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, life: 0, max: 1, s0: 1, s1: 1, c0: [1, 1, 1], c1: [1, 1, 1], a0: 1, type: 0, add: 0, rot: 0, rv: 0, drag: 0, grav: 0, seed: 0, stretch: 0, fadeIn: 0 }; }
 
   spawn(o) {
+    // relief (renderer.q.smokeK, set each frame in main.js): fewer smoke and dust puffs; flashes, sparks and streaks stay
+    if (this.density < 1 && !o.add && !o.type && Math.random() > this.density) return null;
     let q = this.free.pop();
     if (!q) { q = this.p.shift(); if (!q) return null; }
     q.x = o.x; q.y = o.y; q.z = o.z;

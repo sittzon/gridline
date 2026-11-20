@@ -94,13 +94,13 @@ export const RELIEF = [
   null,                                                                         // 0: the preset as chosen
   { rays: 0, bloomDrop: 1 },                                                    // 1: no light shafts, one bloom level less
   { msaaMax: 2, shadowEvery: 2, grassNearK: 0.65 },                             // 2: 2x MSAA, shadows every other frame, a smaller dense grass field
-  { msaaMax: 0, grassNearK: 0, grassK: 0.8, bushK: 0.7, lodK: 0.7 },            // 3: no MSAA, no dense near grass, nearer foliage detail
+  { msaaMax: 0, grassNearK: 0, grassK: 0.8, bushK: 0.7, lodK: 0.7, partCap: 0.3 },   // 3: no MSAA, no dense near grass, nearer foliage detail, no screen-filling smoke
   { shadowMax: 1024, grassK: 0.6, treeK: 0.75 },                                // 4: half-size shadow map, a smaller grass field, nearer tree cut-off
   // the steps below are what the low preset (phones) still pays for: the steps above barely touch it
-  { terrainLite: true, cloudsMax: 384, rainK: 0.5 },                            // 5: lite terrain shading, a coarser cloud dome, half the rain
+  { terrainLite: true, cloudsMax: 384, rainK: 0.5, smokeK: 0.6 },              // 5: lite terrain shading, a coarser cloud dome, half the rain, less smoke
   { shadowMax: 512, shadowEvery: 3, bushK: 0.5, treeK: 0.6, grassK: 0.35 },     // 6: small shadow map every third frame, foliage nearer still
-  { grassK: 0, lodK: 0.45, treeK: 0.5, cloudsMax: 256, bloomDrop: 1 },          // 7: no grass blades, low-card trees early, the coarsest clouds
-  { scaleFloor: 0.38 },                                                         // 8: let the render resolution go lower than auto otherwise would
+  { grassK: 0, lodK: 0.45, treeK: 0.5, cloudsMax: 256, bloomDrop: 1, partCap: 0.2, smokeK: 0.4 },   // 7: no grass blades, low-card trees early, the coarsest clouds, smaller and thinner smoke
+  { scaleFloor: 0.45 },                                                         // 8: let the render resolution go below 60% (dynRes: effects go first)
 ];
 function withRelief(base, level) {
   const q = { ...base }, even = (v) => Math.max(0, Math.round(v / 2) * 2);
@@ -120,6 +120,8 @@ function withRelief(base, level) {
     if (r.cloudsMax) q.clouds = Math.min(q.clouds, r.cloudsMax);
     if (r.rainK) q.rain = Math.round(base.rain * r.rainK);
     if (r.scaleFloor) q.scaleFloor = r.scaleFloor;
+    if (r.partCap) q.partCap = r.partCap;
+    if (r.smokeK) q.smokeK = r.smokeK;
   }
   return q;
 }
@@ -1976,7 +1978,7 @@ export class Renderer {
       gl.bindBuffer(gl.ARRAY_BUFFER, this.parts.ib);
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, f.parts.data, 0, pc * PART_STRIDE);
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-      P.part.use(); this.setCommon(P.part, this.viewProj);
+      P.part.use(); this.setCommon(P.part, this.viewProj); P.part.f('uPartCap', this.q.partCap || 0);
       P.part.v3('uCamRight', this.camRight).v3('uCamUp', this.camUp);
       gl.bindVertexArray(this.parts.vao);
       gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, pc);
