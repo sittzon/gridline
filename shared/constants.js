@@ -1,5 +1,5 @@
 // Game-wide constants shared by client and server.
-export const PROTOCOL_VERSION = 38; // 38: interior partition walls in houses (b.partition, b.rooms)
+export const PROTOCOL_VERSION = 40; // 40: jeep vertical physics (follows the ground, hops over crests), helicopter rockets aimed lower
 export const TICK_RATE = 60;
 export const DT = 1 / TICK_RATE;
 export const SNAPSHOT_EVERY = 3; // ticks between snapshots -> 20 Hz

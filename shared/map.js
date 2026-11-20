@@ -62,6 +62,9 @@ export function towerLay(t, dir, y, out = [0, 0, 0, 0, 0], noGround = false) {
   return out;
 }
 
+// Fisher-Yates with the given stream: the same order on every engine (a sort with a random comparator depends on the
+// engine's sort algorithm, so server and client could build different maps)
+function shuffle(a, rnd) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); const t = a[i]; a[i] = a[j]; a[j] = t; } return a; }
 const HASH_CELL = 4;
 const HASH_DIM = Math.ceil(MAP_SIZE / HASH_CELL);
 
@@ -470,10 +473,11 @@ export function createMap(source = 1337) {
     const cond = plan.cond ?? (cr < 0.3 ? 0 : cr < 0.75 ? 1 : 2);     // 0 nice, 1 weathered, 2 ruin
     const storeys = plan.storeys ?? (br() < 0.35 ? 2 : 1);
     const b = { id: bIdx, topIds: [], roofIds: [], wallIds: [], slabIds: [], stairIds: [], collapsed: false, x0, z0, x1: x0 + w, z1: z0 + d, y0, cond, storeys };
-    // roof: most kept-up houses get a pitched (gable) roof with the ridge along the long side, some a chimney
+    // roof: most kept-up houses get a pitched (gable) roof with the ridge along the long side; most get a chimney (see
+    // the hearth, placed once the rooms are known)
     const roofKind = cond === 2 ? 'none' : plan.roof ?? (br() < 0.62 ? 'gable' : 'flat');
     const ridgeX = plan.ridge ? plan.ridge === 'x' : w >= d;
-    const hasChimney = cond !== 2 && (plan.chimney ?? br() < 0.5);
+    const hasChimney = cond !== 2 && !plan.annex && (plan.chimney ?? br() < 0.85);
     buildings.push(b);
     const x1 = x0 + w, z1 = z0 + d, t = 0.4;
     const rows = [[0, 1.0], [1.0, 2.2], [2.2, 3.2]];
@@ -635,17 +639,6 @@ export function createMap(source = 1337) {
       b.gable = { alongX: ridgeX, c, span, rise, y: roofTop, a0, a1: a0 + len, colour: Math.floor(br() * 3) };
       ridgeTop = roofTop + rise;
     }
-    if (hasChimney && roofKind !== 'none') {
-      // brick stack on the roof, near one end and off the ridge, standing on the roof tiles
-      const len = ridgeX ? w : d, end = br() < 0.5 ? 0.22 : 0.78, off = (br() < 0.5 ? -1 : 1) * Math.min(1.1, (ridgeX ? d : w) * 0.14);
-      const u = (ridgeX ? x0 : z0) + len * end, v = (ridgeX ? (z0 + z1) / 2 : (x0 + x1) / 2) + off;
-      const [cx, cz] = ridgeX ? [u, v] : [v, u], s = 0.38, top = ridgeTop + 0.9;
-      const stack = addBox(cx - s, roofTop, cz - s, cx + s, top, cz + s, KIND.WALL, 120, bIdx);
-      const cap = addBox(cx - s - 0.08, top, cz - s - 0.08, cx + s + 0.08, top + 0.16, cz + s + 0.08, KIND.WALL, 60, bIdx);
-      boxes[stack].chimney = boxes[cap].chimney = true; boxes[cap].cap = true;
-      b.roofIds.push(stack, cap);
-      b.chimney = { x: cx, y: top + 0.16, z: cz, id: stack };
-    }
     // most buildings get a ground floor (indestructible; boards or tiles chosen by the renderer)
     if (plan.floor || storeys === 2 || ((bIdx + 1) * 2654435761 >>> 0) % 100 < 85) b.floorId = addBox(x0 + t, y0 - 0.3, z0 + t, x1 - t, y0 + 0.05, z1 - t, KIND.FLOOR, 0, bIdx);
     if (storeys === 2) {
@@ -705,7 +698,7 @@ export function createMap(source = 1337) {
       if (cands.length && wants && !plan.noPartition) {
         const p = cands[Math.floor(br() * cands.length)], a0 = alongX ? iz0 : ix0, a1 = alongX ? iz1 : ix1;
         // the doorway: towards one end or in the middle, clear of the stairs
-        const opts = [a0 + 0.35 + DW / 2, (a0 + a1) / 2, a1 - 0.35 - DW / 2].sort(() => br() - 0.5);
+        const opts = shuffle([a0 + 0.35 + DW / 2, (a0 + a1) / 2, a1 - 0.35 - DW / 2], br);
         const stairHit = (dc) => b.stairRect && (alongX
           ? p + 0.8 > b.stairRect[0] && p - 0.8 < b.stairRect[2] && dc + DW / 2 + 0.5 > b.stairRect[1] && dc - DW / 2 - 0.5 < b.stairRect[3]
           : p + 0.8 > b.stairRect[1] && p - 0.8 < b.stairRect[3] && dc + DW / 2 + 0.5 > b.stairRect[0] && dc - DW / 2 - 0.5 < b.stairRect[2]);
@@ -738,6 +731,95 @@ export function createMap(source = 1337) {
           : [{ x0: ix0, z0: iz0, x1: ix1, z1: p - PT, floor: 0 }, { x0: ix0, z0: p + PT, x1: ix1, z1: iz1, floor: 0 }];
       } else b.rooms = [{ x0: ix0, z0: iz0, x1: ix1, z1: iz1, floor: 0 }];
       if (storeys === 2) b.rooms.push({ x0: ix0, z0: iz0, x1: ix1, z1: iz1, floor: 1 });
+    }
+    // Hearth: the kitchen (the room with the front door, or the only one) gets the house's chimney, against one of its
+    // outer walls on a column with no door or window on any floor, clear of the stairs, the door swings and the inner
+    // wall. Either a chimney breast inside - a fireplace on the ground floor, the flue rising through every floor and
+    // out through the roof as the roof stack - or a brick stack built against the outside of the wall, from the ground
+    // to above the eaves, with the kitchen range standing inside against it (map dressing puts it there: its flue
+    // runs into the wall). No chimney, no stove. Real blocks: the breast is plastered wall, the stack brick.
+    if (hasChimney && b.rooms) {
+      const ground = b.rooms.filter((r) => r.floor === 0), fd = b.doorSpans?.[0];
+      const kitchen = (fd && ground.find((r) => { const m = (fd[1] + fd[2]) / 2; return fd[0] < 2 ? m > r.x0 && m < r.x1 : m > r.z0 && m < r.z1; })) || ground[0];
+      const ix0 = x0 + t, ix1 = x1 - t, iz0 = z0 + t, iz1 = z1 - t;
+      const face = [iz0, iz1, ix0, ix1], outer = [z0, z1, x0, x1], inward = [1, -1, 1, -1];
+      const touches = [kitchen.z0 <= iz0 + 1e-6, kitchen.z1 >= iz1 - 1e-6, kitchen.x0 <= ix0 + 1e-6, kitchen.x1 >= ix1 - 1e-6];
+      const stairZone = b.stairRect && (b.stair.along === 'x'
+        ? [b.stairRect[0] - 1.0, b.stairRect[1] - 0.1, b.stairRect[2] + 1.0, b.stairRect[3] + 0.1]
+        : [b.stairRect[0] - 0.1, b.stairRect[1] - 1.0, b.stairRect[2] + 0.1, b.stairRect[3] + 1.0]);
+      // door swings (1.25 m into the room) and the partition's doorway walkway
+      const keepClear = [];
+      for (const [dw, a0, a1] of b.doorSpans || []) keepClear.push(dw === 0 ? [a0, iz0, a1, iz0 + 1.25] : dw === 1 ? [a0, iz1 - 1.25, a1, iz1] : dw === 2 ? [ix0, a0, ix0 + 1.25, a1] : [ix1 - 1.25, a0, ix1, a1]);
+      const P = b.partition;
+      if (P) keepClear.push(P.alongX ? [P.c - 1.1, P.d0 - 0.1, P.c + 1.1, P.d1 + 0.1] : [P.d0 - 0.1, P.c - 1.1, P.d1 + 0.1, P.c + 1.1]);
+      if (stairZone) keepClear.push(stairZone);
+      const hit = (r) => keepClear.some((o) => r[0] < o[2] && r[2] > o[0] && r[1] < o[3] && r[3] > o[1]);
+      // a footprint against wall wi at u: hw along the wall, dep into the room (negative: out from the outer face)
+      const foot = (wi, u, hw, d0, d1) => {
+        const f = d0 >= 0 ? face[wi] : outer[wi], k = inward[wi], a = f + k * d0, c = f + k * d1;
+        return wi < 2 ? [u - hw, Math.min(a, c), u + hw, Math.max(a, c)] : [Math.min(a, c), u - hw, Math.max(a, c), u + hw];
+      };
+      const cands = [];
+      for (const wi of [0, 1, 2, 3]) {
+        if (!touches[wi] || (plan.gap && wi === plan.gap.wall)) continue;
+        const wl = walls[wi], len = wl.a1 - wl.a0, n = Math.max(2, Math.round(len / 2)), cw = len / n;
+        const [lo, hi] = wi < 2 ? [kitchen.x0, kitchen.x1] : [kitchen.z0, kitchen.z1];
+        for (let c = 0; c < n; c++) {
+          const a = wl.a0 + c * cw, u = a + cw / 2;
+          if (u - 0.75 < lo || u + 0.75 > hi) continue;
+          if ((b.doorSpans || []).some(([dw, p0, p1]) => dw === wi && p1 > a + 0.05 && p0 < a + cw - 0.05)) continue;
+          if ((b.winSpans || []).some(([ww, p0, p1]) => ww === wi && p1 > a + 0.05 && p0 < a + cw - 0.05)) continue;
+          const inside = !hit(foot(wi, u, 0.75, 0, 1.6));                 // breast 0.55 deep + room to use the fireplace
+          const st = foot(wi, u, 0.55, -0.65, 0);                         // the stack outside
+          const outside = !hit(foot(wi, u, 0.5, 0, 0.75)) && !overlaps(st[0], st[1], st[2], st[3], 0.2) && !rectNearRoad(st[0], st[1], st[2], st[3], 0.3);
+          if (inside || outside) cands.push({ wi, u, inside, outside });
+        }
+      }
+      if (cands.length) {
+        const preferInside = br() < 0.5;
+        const pool = cands.filter((c) => (preferInside ? c.inside : c.outside));
+        const pick = (pool.length ? pool : cands)[Math.floor(br() * (pool.length || cands.length))];
+        const kind = pick[preferInside ? 'inside' : 'outside'] ? (preferInside ? 'inside' : 'outside') : pick.inside ? 'inside' : 'outside';
+        const { wi, u } = pick, along = walls[wi].axis;
+        const blk = (ua, ub, va, vb, ya, yb, hp) => along === 'x'
+          ? addBox(ua, ya, Math.min(va, vb), ub, yb, Math.max(va, vb), KIND.WALL, hp, bIdx, tint)
+          : addBox(Math.min(va, vb), ya, ua, Math.max(va, vb), yb, ub, KIND.WALL, hp, bIdx, tint);
+        // height of the roof surface over a point v across the ridge (gables), for stacks to clear it
+        const roofAt = (v) => b.gable ? roofTop + Math.max(0, b.gable.rise * (1 - Math.abs(v - b.gable.c) / (b.gable.span / 2))) : roofTop;
+        const stackOn = (cx, cz, sx, sz, ya, yb, ids) => {   // a brick stack with a cast cap
+          const id = addBox(cx - sx, ya, cz - sz, cx + sx, yb, cz + sz, KIND.WALL, 120, bIdx);
+          const cap = addBox(cx - sx - 0.08, yb, cz - sz - 0.08, cx + sx + 0.08, yb + 0.16, cz + sz + 0.08, KIND.WALL, 60, bIdx);
+          boxes[id].chimney = boxes[cap].chimney = true; boxes[cap].cap = true;
+          ids.push(id, cap); b.chimney = { x: cx, y: yb + 0.16, z: cz, id };
+        };
+        const f = face[wi], k = inward[wi];
+        if (kind === 'inside') {
+          // chimney breast 1.4 m wide, 0.55 deep: jambs either side of a 0.8 x 1.0 m fireplace opening, solid above,
+          // on up through an upper floor; the roof stack stands over it
+          const D = f + k * 0.55, ids = [];
+          ids.push(blk(u - 0.7, u - 0.4, f, D, y0, y0 + 1.0, 120), blk(u + 0.4, u + 0.7, f, D, y0, y0 + 1.0, 120));
+          ids.push(blk(u - 0.7, u + 0.7, f, D, y0 + 1.0, y0 + 3.2, 160));
+          if (storeys === 2) ids.push(blk(u - 0.7, u + 0.7, f, D, y0 + 3.2, y0 + H, 200));
+          for (const id of ids) boxes[id].breast = boxes[id].flue = true;
+          b.breastIds = ids;
+          const c = f + k * 0.275, [cx, cz] = along === 'x' ? [u, c] : [c, u];
+          if (roofKind !== 'none') stackOn(cx, cz, 0.38, 0.38, roofTop, roofAt(ridgeX ? cz : cx) + 0.9, b.roofIds);
+          b.hearth = { kind, wi, u, face: f, inward: k, y: y0, ids };
+        } else {
+          // brick stack 1.0 m wide, 0.6 m deep against the outside of the wall, footed below ground, up past the eaves
+          const F = outer[wi], o = -k, V = F + o * 0.6, ids = [];
+          const gableEnd = b.gable && (ridgeX ? wi >= 2 : wi < 2);
+          const top = !b.gable ? roofTop + 1.0 : gableEnd ? roofAt(u) + 0.8 : roofTop + 1.2;
+          const levels = [y0 - 0.6, ...rows.map((r) => y0 + r[1])];
+          for (let i = 0; i + 1 < levels.length; i++) ids.push(blk(u - 0.5, u + 0.5, F, V, levels[i], levels[i + 1], 150));
+          const cv = F + o * 0.3, [cx, cz] = along === 'x' ? [u, cv] : [cv, u];
+          stackOn(cx, cz, along === 'x' ? 0.5 : 0.3, along === 'x' ? 0.3 : 0.5, y0 + H, top, ids);
+          for (const id of ids) boxes[id].chimney = boxes[id].flue = true;
+          b.stackIds = ids;
+          b.hearth = { kind, wi, u, face: f, inward: k, y: y0, ids };
+          rects.push(foot(wi, u, 0.55, -0.65, 0));
+        }
+      }
     }
     // exterior look (own stream, so it never shifts the layout): shutter colour, a half-timbered upper storey,
     // stone quoins on the corners, hipped instead of gabled roof ends
@@ -1258,6 +1340,17 @@ export function createMap(source = 1337) {
       }
       const spot = (s, u, depth) => s === 0 ? [u, R.z0 + depth, Math.PI] : s === 1 ? [u, R.z1 - depth, 0] : s === 2 ? [R.x0 + depth, u, -Math.PI / 2] : [R.x1 - depth, u, Math.PI / 2];
       const foot = (s, u, hw, deep) => s === 0 ? [u - hw, R.z0, u + hw, R.z0 + deep] : s === 1 ? [u - hw, R.z1 - deep, u + hw, R.z1] : s === 2 ? [R.x0, u - hw, R.x0 + deep, u + hw] : [R.x1 - deep, u - hw, R.x1, u + hw];
+      // the hearth (makeBuilding): a chimney breast keeps its footprint and the space in front of the fireplace; an
+      // outside stack gets the kitchen range against the wall in front of it, its flue running into the stack
+      const HB = b.hearth;
+      if (HB && outer(HB.wi) === HB.wi && HB.u > (HB.wi < 2 ? R.x0 : R.z0) && HB.u < (HB.wi < 2 ? R.x1 : R.z1)) {
+        if (HB.kind === 'inside') { occ.push(foot(HB.wi, HB.u, 0.72, up ? 0.6 : 1.6)); tallOn[HB.wi].push([HB.u - 0.75, HB.u + 0.75]); }
+        else if (!up) {
+          const [x, z, yaw] = spot(HB.wi, HB.u, FIT.stove[1]);
+          prop('stove', x, y, z, yaw, 1);
+          occ.push(foot(HB.wi, HB.u, 0.5, 0.75)); tallOn[HB.wi].push([HB.u - 0.5, HB.u + 0.5]);
+        }
+      }
       // put a piece against a wall: sides tried in the given order, along each from the ends (corner) or the middle
       const place = (name, sides, where = 'mid', extra = {}) => {
         const [hw, cd, tall] = FIT[name], deep = name === 'bed' ? 2.07 : cd * 2;
@@ -1322,7 +1415,7 @@ export function createMap(source = 1337) {
       };
       // a picture on a free stretch of wall (not over a window, door or tall piece), hanging off that wall block
       const picture = () => {
-        for (const s of [0, 1, 2, 3].sort(() => prng() - 0.5)) {
+        for (const s of shuffle([0, 1, 2, 3], prng)) {
           const [lo, hi] = sideRange(s), bl = [...blocked(s, true), ...tallOn[s]];
           for (const u of [(lo + hi) / 2, lo + 0.9, hi - 0.9, (lo + hi) / 2 - 0.6, (lo + hi) / 2 + 0.6]) {
             if (u < lo + 0.5 || u > hi - 0.5 || bl.some(([a0, a1]) => u + 0.4 > a0 && u - 0.4 < a1)) continue;
@@ -1335,7 +1428,7 @@ export function createMap(source = 1337) {
           }
         }
       };
-      const sides = [0, 1, 2, 3].sort(() => prng() - 0.5);
+      const sides = shuffle([0, 1, 2, 3], prng);
       if (b.cond === 2) {   // ruin: rubble heaps, a few crates, a wardrobe or shelf flat on its face
         for (let k = 0; k < 2; k++) { const at = freeSpot(0.8, 0.8, R.x0 + prng() * W, R.z0 + prng() * D, 0); if (at) prop('rubble', at[0], y, at[1], prng() * 6.28, 0.8 + prng() * 0.5); }
         for (let k = 0, n = Math.floor(prng() * 3); k < n; k++) { const at = freeSpot(0.4, 0.4, R.x0 + prng() * W, R.z0 + prng() * D); if (at) { prop('crate', at[0], y, at[1], prng() * 6.28, 0.8 + prng() * 0.3); occ.push([at[0] - 0.4, at[1] - 0.4, at[0] + 0.4, at[1] + 0.4]); } }
@@ -1348,7 +1441,6 @@ export function createMap(source = 1337) {
       const kind = look.annex ? 'store' : up ? 'bed' : ground.length === 1 ? (b.storeys === 2 ? 'kitchen' : 'cottage') : R === doorRoom ? 'kitchen' : b.storeys === 2 ? 'living' : 'bed';
       R.kind = kind;
       if (kind === 'kitchen' || kind === 'cottage') {
-        maybe(() => place('stove', sides));
         if (kind === 'cottage') maybe(() => place('bed', sides, 'corner'));
         maybe(() => place(prng() < 0.7 ? 'dresser' : 'shelf', sides));
         const tb = table(kind === 'kitchen' && W * D > 14 ? 4 : 2);
@@ -1614,6 +1706,7 @@ function buildSupport(map) {
     for (const o of map.queryBoxes(b.min[0] - eps, b.min[1] - eps, b.min[2] - eps, b.max[0] + eps, b.max[1] + eps, b.max[2] + eps, tmp)) {
       if (o.id === b.id || !STRUCT.has(o.kind)) continue;
       if (b.building >= 0 && o.building >= 0 && o.building !== b.building) continue;   // an annex doesn't hold up the house it joins
+      if (!!b.flue !== !!o.flue) continue;   // a chimney breast or outside stack stands on its own: it neither holds up the house nor leans on it
       const ox = ov(b.min[0], b.max[0], o.min[0], o.max[0]), oz = ov(b.min[2], b.max[2], o.min[2], o.max[2]), oy = ov(b.min[1], b.max[1], o.min[1], o.max[1]);
       if (Math.abs(o.max[1] - b.min[1]) < eps && ox > 0.05 && oz > 0.05) { S.above[o.id].push(b.id); below = true; }      // b rests on o
       else if (oy > 0.1 && ((Math.abs(ox) < eps && oz > 0.05) || (Math.abs(oz) < eps && ox > 0.05))) S.side[b.id].push(o.id); // touching faces

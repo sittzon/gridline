@@ -13,7 +13,7 @@ import { Hud, TEAM_CSS, gridRef, setKeyLabel, kbd } from './hud.js';
 import { createMap, resetMap, deformCrater, doorAt, setDoor, DOOR_W, DOOR_H, WATER_LEVEL, KIND, MAP_SIZE, PLAY_BOUND, impactSurface, ROAD_HALF, BRIDGE_HALF, TOWER, TOWER_FEET, TOWER_BREAKS, towerHalf, towerDirVec, towerLay, toppleTower, landTower, TOWER_TICKETS } from '/shared/map.js';
 import { createPlayerState, copyPlayerState, stepPlayer, shotDirection, shotSeed, rayPlayer, eyeHeight } from '/shared/sim.js';
 import { readSelf, readEnv, readRosterEntry, quantizeInput, E, HIT } from '/shared/protocol.js';
-import { DT, TICK_RATE, WEAPONS, START_TICKETS, FLAG, PROJ, SNAPSHOT_EVERY, PLAYER, BOOM, KW_NAMES, BTN, AMMO_CRATE, CLASS, CLASS_NAMES, ABILITY, GRENADE, CALLOUT, CALLOUT_LABELS, RIFLE_HANDLING, SURFACE } from '/shared/constants.js';
+import { DT, TICK_RATE, WEAPONS, START_TICKETS, FLAG, PROJ, SNAPSHOT_EVERY, PLAYER, BOOM, KW_NAMES, BTN, AMMO_CRATE, CLASS, CLASS_NAMES, ABILITY, GRENADE, CALLOUT, CALLOUT_LABELS, RIFLE_HANDLING, SURFACE, TEAM_NAMES } from '/shared/constants.js';
 import {
   VT, VW, VDEF, copyVehicle, readVehFull, stepVehicle, stepSeat, newVehEvent, seatWorld, seatMuzzle, seatAim, shotSpread, TANK_MG_MIN_PITCH,
   groundTilt, rayVehicle, distToVehicle, toWorld,
@@ -1478,9 +1478,10 @@ function clientTick(renderTick) {
   // Zeroing the sent input keeps prediction exact; the server just sees a driver who isn't pressing anything yet.
   const frozen = document.activeElement === hud.el.chatInput || (G.camTrans?.kind === 'enter' && G.pred.veh >= 0);
   const buttons = G.phase !== 0 || frozen ? 0 : smp.buttons;
-  // dry gun: pulling the trigger with nothing left in it (or in reserve) draws the knife
+  // dry rifle: pulling the trigger with nothing left in it (or in reserve) draws the knife. Not the launcher: an
+  // empty launcher stays in hand (switching is the player's call)
   { const s0 = G.pred, w0 = input.weapon;
-    if ((buttons & BTN.FIRE) && w0 !== 2 && s0.veh < 0 && s0.weapon === w0 && s0.switchT <= 0 && s0.reload <= 0 && s0.mag[w0] === 0 && s0.reserve[w0] === 0) input.weapon = 2; }
+    if ((buttons & BTN.FIRE) && w0 === 0 && s0.veh < 0 && s0.weapon === w0 && s0.switchT <= 0 && s0.reload <= 0 && s0.mag[w0] === 0 && s0.reserve[w0] === 0) input.weapon = 2; }
   const inp = quantizeInput({ seq: ++G.seq, buttons, yaw: input.yaw, pitch: input.pitch, mx: frozen ? 0 : smp.mx, mz: frozen ? 0 : smp.mz, weapon: input.weapon, renderTick });
   copyPlayerState(G.prev, G.pred);
   const ev = stepPlayer(G.pred, inp, map, DT);
@@ -2818,6 +2819,7 @@ function promptText(s, inVeh) {
 // coach line at the first few spawns: the less obvious keys, plus what the chosen class does
 function onSpawned() {
   hud.deathCard(null);
+  if (G.toldTeam !== G.team) { G.toldTeam = G.team; hud.notice(`YOU FIGHT FOR ${TEAM_NAMES[G.team]}`, TEAM_CSS[G.team], 3, 2); }   // first deploy, and after a team switch
   let n = 0; try { n = Number(localStorage.getItem('gl.coach')) || 0; localStorage.setItem('gl.coach', String(n + 1)); } catch { n = 99; }
   if (n >= 3 || input.isTouch) return;
   const items = [[['Z'], 'Prone'], [['C'], 'Crouch'], [['G'], 'Grenade'], [['Q'], 'Swap weapon'], [['P'], 'Menu & controls']];

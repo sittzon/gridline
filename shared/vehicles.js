@@ -103,7 +103,7 @@ export const TANK_MG_MIN_PITCH = -0.1;
 export function seatAim(v, seat, yaw, pitch, out = [0, 0, 0]) {
   if (v.type === VT.TANK && seat === 0) return dirFromAngles(v.turret, v.gun, out);
   if (v.type === VT.TANK && seat === 1) return dirFromAngles(yaw, Math.max(pitch, TANK_MG_MIN_PITCH), out);
-  if (v.type === VT.HELI && seat === 0) return dirFromAngles(v.yaw, -v.pitch * 0.7 - 0.06, out);
+  if (v.type === VT.HELI && seat === 0) return dirFromAngles(v.yaw, -v.pitch * 0.7 - 0.11, out);   // rockets: ~6 deg below the nose (the pilot's reticle follows)
   return dirFromAngles(yaw, pitch, out);
 }
 
@@ -117,7 +117,7 @@ export function seatMuzzle(v, seat, yaw, pitch, out = [0, 0, 0]) {
   }
   if (v.type === VT.HELI && seat === 0) {
     const side = v.w[0].alt ? 1.35 : -1.35;
-    return toWorld(v.x, v.y, v.z, v.yaw, side, 1.0 - v.pitch * 0.5, 0.6, out);
+    return toWorld(v.x, v.y, v.z, v.yaw, side, 0.9 - v.pitch * 0.5, 0.6, out);   // from the bottom of the pods
   }
   if (v.type === VT.HELI && seat === 1) {
     toWorld(v.x, v.y, v.z, v.yaw, 0, 0.75 - v.pitch * 3.4, 3.5, out);
@@ -204,6 +204,10 @@ function crushable(D, b) {
   if (D.crush >= 1) return b.kind === KIND.CRATE || (b.kind === KIND.SANDBAG && b.destructible && b.max[1] - b.min[1] < 1.2);   // a jeep bursts through low bag walls
   return false;
 }
+
+// jeep vertical: how much of the ground's rise the hull keeps (over a crest it carries on up), and how much of a
+// hard landing's speed (relative to the ground) comes back as a bounce
+const CARRY = 0.85, BOUNCE = 0.25;
 
 function moveGround(v, map, dt, D, ev, speed) {
   if (v.crushed && v.crushed.size > 24) for (const id of v.crushed) if (!map.alive[id]) v.crushed.delete(id);
@@ -296,13 +300,32 @@ function stepGround(v, inp, map, dt, env, ev, driven) {
     if (!hb) { v.vx = fx * f + rx * l; v.vz = fz * f + rz * l; }
   }
   v.throttle = thr;
+  // wheeled: the ground under the hull is the mean of the front and rear axles (the wheelbase rides over the terrain's
+  // facet edges instead of flicking up at each one)
+  const axles = (y) => { const ax = -Math.sin(v.yaw) * 1.3, az = -Math.cos(v.yaw) * 1.3; return (map.groundAt(v.x + ax, v.z + az, y) + map.groundAt(v.x - ax, v.z - az, y)) * 0.5; };
+  const gBefore = D.tracked ? 0 : axles(v.y + 0.5);   // the ground under the hull before it moves
   v.vy += -18 * dt;
   moveGround(v, map, dt, D, ev, f);
   v.y += v.vy * dt;
-  const g = map.groundAt(v.x, v.z, v.y + 0.5);
-  if (v.y <= g) { if (v.vy < -9) ev.impact = Math.max(ev.impact, -v.vy * 0.6); v.y = g; v.vy = 0; v.onGround = 1; }
-  else if (v.onGround && v.vy <= 0 && v.y - g < 0.35) { v.y = g; v.vy = 0; }
-  else v.onGround = 0;
+  const g = D.tracked ? map.groundAt(v.x, v.z, v.y + 0.5) : axles(v.y + 0.5);
+  if (D.tracked) {   // a tank is heavy and low: it stays on the ground
+    if (v.y <= g) { if (v.vy < -9) ev.impact = Math.max(ev.impact, -v.vy * 0.6); v.y = g; v.vy = 0; v.onGround = 1; }
+    else if (v.onGround && v.vy <= 0 && v.y - g < 0.35) { v.y = g; v.vy = 0; }
+    else v.onGround = 0;
+    return;
+  }
+  // wheeled: the hull moves with the ground under it (gv: how fast that ground rises or falls as the jeep drives over
+  // it), so it follows smooth slopes up and down. Where the slope eases off - a crest, a bump - the ground falls away
+  // faster than gravity pulls and the jeep leaves it for a moment. Landing hard (relative to the ground) bounces back
+  // a little.
+  const gv = clamp((g - gBefore) / dt, -14, 7);
+  if (v.y <= g) {
+    const rel = v.vy - gv;
+    if (rel < -9) ev.impact = Math.max(ev.impact, -rel * 0.6);
+    v.vy = rel < -3 ? gv - rel * BOUNCE : gv > 0 ? gv * CARRY : gv;
+    v.y = g; v.onGround = 1;   // in contact (steering and drive work); airborne once it rises off the ground
+  } else if (v.onGround && v.vy <= gv && v.y - g < 0.03) { v.y = g; v.vy = gv; }
+  else v.onGround = v.y - g < 0.05 ? 1 : 0;   // skimming the ground (a few cm over a facet edge): the wheels still steer and drive
 }
 
 function stepHeli(v, inp, map, dt, ev, driven) {

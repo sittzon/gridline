@@ -226,6 +226,29 @@ export function houseDetail(map) {
         }
       }
     }
+    // the fireplace in a chimney breast: a soot-black firebox, a stone hearth out in front, a timber mantel shelf, an
+    // iron grate with a couple of logs (standing while the breast does)
+    const HB = b.hearth;
+    if (HB && HB.kind === 'inside') {
+      const deps = HB.ids, u = HB.u, yb = HB.y + (b.floorId !== undefined ? 0.05 : 0);
+      const hb = (a0, a1, d0, d1, ya, yc, col, mat) => {
+        const p0 = HB.face + HB.inward * d0, p1 = HB.face + HB.inward * d1;
+        if (HB.wi < 2) boxAt(deps, a0, ya, Math.min(p0, p1), a1, yc, Math.max(p0, p1), col, mat);
+        else boxAt(deps, Math.min(p0, p1), ya, a0, Math.max(p0, p1), yc, a1, col, mat);
+      };
+      const soot = [0.07, 0.06, 0.055], stone = [0.42, 0.4, 0.37], oak = [0.3, 0.2, 0.12];
+      hb(u - 0.4, u + 0.4, -0.01, 0.03, HB.y, HB.y + 1.0, soot, MAT.STONE);                // firebox back
+      for (const sd of [-1, 1]) hb(u + sd * 0.4 - 0.02, u + sd * 0.4 + 0.02, 0, 0.55, HB.y, HB.y + 1.0, soot, MAT.STONE);   // sides
+      hb(u - 0.4, u + 0.4, 0, 0.55, HB.y + 0.96, HB.y + 1.01, soot, MAT.STONE);             // under the lintel
+      hb(u - 0.85, u + 0.85, 0.03, 1.0, yb - 0.02, yb + 0.07, stone, MAT.STONE);            // hearth stone
+      hb(u - 0.74, u + 0.74, 0.54, 0.6, HB.y + 0.98, HB.y + 1.14, oak, MAT.TIMBER);         // mantel beam
+      hb(u - 0.88, u + 0.88, 0.45, 0.76, HB.y + 1.14, HB.y + 1.22, oak, MAT.TIMBER);        // mantel shelf
+      for (const d of [0.18, 0.42]) hb(u - 0.26, u + 0.26, d - 0.015, d + 0.015, yb + 0.07, yb + 0.2, IRON, MAT.METAL);   // grate
+      hb(u - 0.26, u + 0.26, 0.18, 0.42, yb + 0.18, yb + 0.21, IRON, MAT.METAL);
+      const at = (a, d, y) => { const p = HB.face + HB.inward * d; return HB.wi < 2 ? [a, y, p] : [p, y, a]; };
+      beam(deps, at(u - 0.22, 0.27, yb + 0.27), at(u + 0.2, 0.33, yb + 0.27), 0.11, 0.11, [0.2, 0.13, 0.08], MAT.TIMBER);   // logs
+      beam(deps, at(u - 0.18, 0.36, yb + 0.36), at(u + 0.24, 0.27, yb + 0.33), 0.09, 0.09, [0.24, 0.16, 0.1], MAT.TIMBER);
+    }
     // the partition's doorway: a timber casing on both faces, standing while the wall either side does
     const P = b.partition;
     if (P && P.jambs.length && P.lintel >= 0) {

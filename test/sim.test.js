@@ -186,8 +186,11 @@ test('jeep handbrake (Space): locks the rear, slides sideways, holds still when 
   const { BTN } = await import('../shared/constants.js');
   const map = createMap(1337), env = { wet: 0 };
   const drive = (sp, n, buttons, mz, mx) => { const v = createVehicle(0, VT.JEEP, 0, sp.x, map.heightAt(sp.x, sp.z), sp.z, sp.yaw); for (let t = 0; t < n; t++) stepVehicle(v, { buttons, mz, mx, yaw: 0, pitch: 0 }, map, 1 / 60, env); return v; };
-  let sp = null;   // an open stretch where the jeep reaches top speed
-  for (let i = 0; i < 400 && !sp; i++) { const c = { x: -150 + (i * 37.1) % 300, z: -150 + (i * 91.7) % 300, yaw: i * 0.7 }; const v = drive(c, 180, 0, 1, 0); if (Math.hypot(v.vx, v.vz) > 17) sp = c; }
+  const { newVehEvent } = await import('../shared/vehicles.js');
+  // an open stretch where the jeep reaches top speed, with room to slide: nothing in the way of the handbrake turn
+  const clearSlide = (c) => { const v = drive(c, 180, 0, 1, 0); for (let t = 0; t < 36; t++) { const ev = newVehEvent(); stepVehicle(v, { buttons: BTN.JUMP, mz: 0, mx: 1, yaw: 0, pitch: 0 }, map, 1 / 60, env, ev); if (ev.impact > 0) return false; } return true; };
+  let sp = null;
+  for (let i = 0; i < 400 && !sp; i++) { const c = { x: -150 + (i * 37.1) % 300, z: -150 + (i * 91.7) % 300, yaw: i * 0.7 }; const v = drive(c, 180, 0, 1, 0); if (Math.hypot(v.vx, v.vz) > 17 && clearSlide(c)) sp = c; }
   assert.ok(sp, 'found open ground');
   const v = drive(sp, 180, 0, 1, 0);
   for (let t = 0; t < 36; t++) stepVehicle(v, { buttons: BTN.JUMP, mz: 0, mx: 1, yaw: 0, pitch: 0 }, map, 1 / 60, env);
@@ -197,6 +200,24 @@ test('jeep handbrake (Space): locks the rear, slides sideways, holds still when 
   assert.ok(s > 9, 'keeps sliding rather than stopping dead');
   const w = drive(sp, 60, BTN.JUMP, 1, 0);
   assert.ok(Math.hypot(w.vx, w.vz) < 0.2, 'handbrake overrides the throttle');
+});
+
+test('jeep: follows smooth slopes, leaves the ground over crests and bumps for a moment', async () => {
+  const { createVehicle, stepVehicle, VT } = await import('../shared/vehicles.js');
+  const map = createMap(1337), env = { wet: 0 };
+  let total = 0, air = 0, bigHop = 0;
+  for (let i = 0; i < 20; i++) {
+    const x = -140 + (i * 53.3) % 280, z = -140 + (i * 71.9) % 280;
+    const v = createVehicle(0, VT.JEEP, 0, x, map.heightAt(x, z), z, i * 1.3);
+    for (let t = 0; t < 600; t++) {
+      stepVehicle(v, { buttons: 0, mz: 1, mx: Math.sin(t * 0.01 + i) * 0.3, yaw: 0, pitch: 0 }, map, 1 / 60, env);
+      if (t < 120) continue;
+      total++;
+      if (!v.onGround) { air++; if (v.y - map.groundAt(v.x, v.z, v.y + 0.5) > 0.15) bigHop++; }
+    }
+  }
+  assert.ok(air / total > 0.01 && air / total < 0.1, `airborne ${(100 * air / total).toFixed(1)}% of the time at full throttle`);
+  assert.ok(bigHop > 0, 'some hops clear 15 cm');
 });
 
 test('vehicles collide hull-to-hull: jeeps crossing at an angle are pushed apart', async () => {

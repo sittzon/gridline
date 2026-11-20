@@ -1068,7 +1068,7 @@ export class Renderer {
     let ng = 0;
     for (const b of map.boxes) {
       if (b.kind === KIND.GLASS) { if (visible[b.id] && ng < this.glassSet.capacity) { mat4.compose(m, (b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2, 0, 0, 0, b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]); glass.set(m, ng * BOX_STRIDE); glass.set([0.55, 0.62, 0.6, MAT.WINDOW], ng * BOX_STRIDE + 16); ng++; } continue; }
-      if (b.ghost || b.stair || b.kind === KIND.DOOR || b.kind === KIND.TRUNK || (b.kind === KIND.POLE && !b.prop) || (b.prop && this.propSets[b.prop]) || b.kind === KIND.BRIDGE || !visible[b.id]) continue;   // trees, lamps, poles, props, bridges (decks, rails, trestle piers): drawn elsewhere
+      if (b.ghost || b.stair || b.sign || b.kind === KIND.DOOR || b.kind === KIND.TRUNK || (b.kind === KIND.POLE && !b.prop) || (b.prop && this.propSets[b.prop]) || b.kind === KIND.BRIDGE || !visible[b.id]) continue;   // trees, lamps, poles, props, signposts' post colliders, bridges (decks, rails, trestle piers): drawn elsewhere
       if (b.kind === KIND.SANDBAG && this.q.bags !== 0) { nb = this.writeBags(b, bags, nb, m); continue; }   // low preset: plain boxes
       const sx = b.max[0] - b.min[0], sy = b.max[1] - b.min[1], sz = b.max[2] - b.min[2];
       mat4.compose(m, (b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2, 0, 0, 0, sx, sy, sz);

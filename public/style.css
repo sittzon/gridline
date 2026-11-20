@@ -91,6 +91,17 @@ kbd.pad.face { border-radius: 50%; min-width: 1.75em; height: 1.75em; padding: 0
 #tickets .bar i { position: absolute; top: 0; bottom: 0; background: currentColor; transition: width .4s; }
 #tickets .t0 .bar i { right: 0; }
 #tickets .t1 .bar i { left: 0; }
+/* which side you're on: team names under the scores, yours marked YOU and underlined */
+#tickets .t { position: relative; }
+#tickets .tn { position: absolute; top: 100%; margin-top: 3px; font-size: 10px; letter-spacing: .16em; opacity: .7; white-space: nowrap; }
+#tickets .t0 .tn { right: 0; }
+#tickets .t1 .tn { left: 0; }
+#tickets .t.mine .tn { opacity: 1; }
+#tickets .t.mine .tn::after { content: ' \00B7  YOU'; color: var(--fg); }
+#tickets .t.mine .num { box-shadow: inset 0 -2px 0 currentColor; }
+/* your team, by your health: a swatch in its colour and its name */
+#teamChip { position: absolute; left: calc(24px + var(--safe-l)); bottom: calc(60px + var(--safe-b)); display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 700; letter-spacing: .16em; text-shadow: 0 1px 3px rgba(0, 0, 0, .9); }
+#teamChip::before { content: ''; width: 10px; height: 10px; background: currentColor; box-shadow: 0 0 0 1px rgba(0, 0, 0, .5); }
 #flagrow { display: flex; gap: 5px; }
 #flagrow .flag { width: 28px; height: 28px; border: 2px solid #ddd; display: grid; place-items: center; font-weight: 800; font-size: 14px; border-radius: 2px; position: relative; }
 #flagrow .flag.hot { animation: hot 1s ease-in-out infinite; }
@@ -272,6 +283,7 @@ body:has(#menu:not([hidden])) #touch, body:has(#deploy:not([hidden])) #touch { d
 @media (pointer: coarse) {
   #minimap { width: 112px; height: 112px; }
   #health { font-size: 22px; } #health .bar { width: 100px; }
+  #teamChip { bottom: calc(48px + var(--safe-b)); font-size: 10px; }
   #ammo { right: auto; left: 50%; transform: translateX(-50%); bottom: calc(8px + var(--safe-b)); text-align: center; } #ammo .mag { font-size: 26px; }
   #killfeed { font-size: 11px; top: 32px; }
   #netinfo { font-size: 11px; padding: 2px 7px; } #killfeed div:nth-child(n+4) { display: none; }

@@ -37,7 +37,7 @@ export const kbd = (k) => { const l = keyLabel(k); return `<kbd${l.pad ? ` class
 export class Hud {
   constructor() {
     this.el = {
-      hud: $('#hud'), t0: $('#tickets .t0 .num'), t1: $('#tickets .t1 .num'), b0: $('#tickets .t0 .bar i'), b1: $('#tickets .t1 .bar i'),
+      hud: $('#hud'), tt0: $('#tickets .t0'), tt1: $('#tickets .t1'), teamChip: $('#teamChip'), t0: $('#tickets .t0 .num'), t1: $('#tickets .t1 .num'), b0: $('#tickets .t0 .bar i'), b1: $('#tickets .t1 .bar i'),
       flagrow: $('#flagrow'), killfeed: $('#killfeed'), cross: $('#crosshair'), hit: $('#hitmarker'),
       cap: $('#capture'), capLabel: $('#capture .label'), capBar: $('#capture .bar i'),
       hp: $('#health .bar i'), hpNum: $('#health span'), mag: $('#ammo .mag'), res: $('#ammo .res'), wname: $('#ammo .wname'), nades: $('#ammo .nades'),
@@ -125,6 +125,11 @@ export class Hud {
     const e = this.el;
     // tickets
     this.set('t0', e.t0, String(g.tickets[0])); this.set('t1', e.t1, String(g.tickets[1]));
+    if (this.myTeam !== g.team) {   // which side is yours: marked on the scores, and named by your health
+      this.myTeam = g.team;
+      e.tt0.classList.toggle('mine', g.team === 0); e.tt1.classList.toggle('mine', g.team === 1);
+      e.teamChip.textContent = TEAM_NAMES[g.team] || ''; e.teamChip.style.color = TEAM_CSS[g.team] || '#fff';
+    }
     this.set('b0', e.b0, `${(g.tickets[0] / g.startTickets) * 100}%`, 'width');
     this.set('b1', e.b1, `${(g.tickets[1] / g.startTickets) * 100}%`, 'width');
     g.flags.forEach((f, i) => {
