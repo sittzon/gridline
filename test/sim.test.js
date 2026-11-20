@@ -719,3 +719,46 @@ test('doors: shut ones block, USE swings them, bots open them, ruins have none',
   g.restartRound();
   assert.ok(m.doors.every((q) => !q.open), 'a new round starts with every door shut');
 });
+
+test('held flags are always spawn points (contested ones too); a lost one sends you to the nearest base we hold', () => {
+  const g = new Game({ seed: 1337, bots: 0, log: () => {} });
+  const p = g.addPlayer('p', 'tok'), foe = g.addPlayer('foe', 'tok2');
+  p.team = 0; foe.team = 1;
+  g.flags.forEach((f) => { f.owner = 0; f.cap = -1; });
+  const hq = g.map.hqs[0], far = g.map.flags.reduce((a, f) => (Math.hypot(f.x - hq.x, f.z - hq.z) > Math.hypot(a.x - hq.x, a.z - hq.z) ? f : a));
+  g.spawn(foe, 255); foe.s.x = far.x; foe.s.z = far.z; foe.s.y = g.map.heightAt(far.x, far.z);
+  assert.ok(g.contested(far.id), 'an enemy is on the flag');
+  assert.ok(g.spawnPoints(0).some((q) => q.id === far.id), 'it is still a spawn point');
+  g.spawn(p, far.id);
+  assert.ok(Math.hypot(p.s.x - far.x, p.s.z - far.z) < 25, 'and we deploy there');
+  // lost before we drop in: the nearest flag we still hold, not HQ
+  g.flags[far.id].owner = 1;
+  g.spawn(p, far.id);
+  const open = g.spawnPoints(0), best = open.reduce((a, q) => (Math.hypot(q.x - far.x, q.z - far.z) < Math.hypot(a.x - far.x, a.z - far.z) ? q : a));
+  assert.ok(Math.hypot(p.s.x - best.x, p.s.z - best.z) < 25, `deployed at the nearest held base (${best.id})`);
+  assert.notEqual(best.id, 255, 'not HQ');
+});
+
+test('signposts stop soldiers; a vehicle knocks them down and then they are out of the way', async () => {
+  const { createPlayerState, stepPlayer } = await import('../shared/sim.js');
+  const { createVehicle, stepVehicle, VT } = await import('../shared/vehicles.js');
+  const m = createMap(1337);
+  assert.ok(m.posts.length > 0, `signposts at crossings (${m.posts.length})`);
+  const flat = (q) => [[2, 0], [-2, 0], [0, 2], [0, -2]].every(([dx, dz]) => Math.abs(m.heightAt(q.x + dx, q.z + dz) - q.y) < 0.3);
+  const p = m.posts.find(flat) || m.posts[0];
+  const walk = () => {
+    const s = createPlayerState(); s.alive = 1; s.x = p.x + 2; s.z = p.z; s.y = m.heightAt(s.x, s.z); s.onGround = 1;
+    for (let i = 0; i < 90; i++) stepPlayer(s, { buttons: 0, mx: 0, mz: 1, yaw: Math.PI / 2, pitch: 0, weapon: 0 }, m, 1 / 60);   // facing -x
+    return s.x - p.x;
+  };
+  const end = walk();
+  assert.ok(end > 0.3 || Math.abs(m.heightAt(p.x, p.z) - p.y) > 0.3, `stopped at the post (ended ${end.toFixed(2)} m from it)`);
+  // a jeep runs it down
+  const v = createVehicle(0, VT.JEEP, 0, p.x + 9, m.heightAt(p.x + 9, p.z), p.z, Math.PI / 2);
+  v.vx = -12;
+  let crushed = false;
+  for (let i = 0; i < 90 && !crushed; i++) crushed = stepVehicle(v, { buttons: 0, mx: 0, mz: 1, yaw: 0, pitch: 0 }, m, 1 / 60, { wet: 0 }).crush.includes(p.boxId);
+  assert.ok(crushed, 'the jeep knocks the sign down');
+  m.alive[p.boxId] = 0;   // the server destroys the collider
+  assert.ok(walk() < -0.5, 'and soldiers walk on past where it stood');
+});

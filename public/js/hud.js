@@ -641,6 +641,10 @@ export class Hud {
       const c = P(p.x, y, p.z); if (!c) continue;
       this.deployPts.push({ id: p.id, x: c.x, y: c.y });
       const sel = p.id === this.selectedSpawn, rad = p.mate ? 11 : Math.max(24, FLAG.radius * pxPerM * 1.35);
+      if (p.contested) {   // under attack: still a spawn point, with a warning over it
+        ctx.font = '700 10px system-ui'; ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,.7)';
+        ctx.strokeText('CONTESTED', c.x, c.y - rad - 8); ctx.fillStyle = '#ff4a3a'; ctx.fillText('CONTESTED', c.x, c.y - rad - 8);
+      }
       if (p.mate && sel) { ctx.font = '700 11px system-ui'; ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,.7)'; ctx.strokeText(p.mate, c.x, c.y - 19); ctx.fillStyle = '#fff'; ctx.fillText(p.mate, c.x, c.y - 19); }
       ctx.strokeStyle = sel ? '#fff' : TEAM_CSS[g.team]; ctx.lineWidth = sel ? 3 + pulse * 2 : 2;
       ctx.setLineDash(sel ? [] : [6, 5]);
@@ -654,7 +658,7 @@ export class Hud {
   }
   // the spawn choices as a list beside the map (the map stays clickable too)
   spawnListDom(g, pts) {
-    const key = pts.map((p) => `${p.id}:${p.mate || ''}`).join(',') + '|' + this.selectedSpawn + '|' + g.team;
+    const key = pts.map((p) => `${p.id}:${p.mate || ''}:${p.contested ? 1 : 0}`).join(',') + '|' + this.selectedSpawn + '|' + g.team;
     if (this.cache.spawnList === key) return;
     this.cache.spawnList = key;
     const el = $('#spawnList');
@@ -662,6 +666,7 @@ export class Hud {
       const isHq = p.id === 255, f = !isHq && !p.mate ? g.map.flags[p.id] : null;
       const sym = isHq ? 'HQ' : f ? f.name : '';
       const label = isHq ? 'Headquarters' : f ? (f.title || `Flag ${f.name}`) : `On ${p.mate}`;
+      if (p.contested) return `<button data-id="${p.id}" class="${p.id === this.selectedSpawn ? 'on' : ''}" style="color:${TEAM_CSS[g.team]}"><span class="sym">${esc(sym)}</span><span style="color:var(--fg)">${esc(label)}</span><span class="ref" style="color:var(--danger)">CONTESTED</span></button>`;
       return `<button data-id="${p.id}" class="${p.id === this.selectedSpawn ? 'on' : ''}" style="color:${TEAM_CSS[g.team]}"><span class="sym${p.mate ? ' mate' : ''}">${esc(sym)}</span><span style="color:var(--fg)">${esc(label)}</span><span class="ref">${gridRef(p.x, p.z)}</span></button>`;
     }).join('');
     for (const b of el.querySelectorAll('button')) b.onclick = () => { this.selectedSpawn = Number(b.dataset.id); this.cache.spawnList = ''; };
@@ -674,7 +679,8 @@ export class Hud {
   }
   spawnOptions(g) {
     const pts = [{ id: 255, x: g.map.hqs[g.team].x, z: g.map.hqs[g.team].z }];
-    g.map.flags.forEach((f, i) => { if (g.flags[i].owner === g.team) pts.push({ id: i, x: f.x, z: f.z }); });
+    // held flags, always open; one with an enemy on it is marked contested (a warning, not a lock)
+    g.map.flags.forEach((f, i) => { if (g.flags[i].owner === g.team) pts.push({ id: i, x: f.x, z: f.z, contested: !!g.flags[i].contested }); });
     for (const o of g.others || g.remote.values()) {
       if (!o.spawnSafe || !o.alive || o.team !== g.team || o.squad !== g.squad || o.veh >= 0 || o.id === g.myId) continue;
       pts.push({ id: SQUAD_SPAWN + o.id, x: o.x, y: o.y, z: o.z, mate: o.name || 'squadmate' });

@@ -109,6 +109,22 @@ export function inWire(s, map) {
   return false;
 }
 
+// Signposts: a thin round post a soldier on foot can't walk through (pushed out round it, losing the speed carried
+// into it). Knocked flat by a vehicle (its collider gone), it's no longer in the way.
+const POST = { r: 0.07, h: 2.0 };
+function postPush(s, map, h) {
+  const R = PLAYER.radius + POST.r;
+  for (const p of map.posts || []) {
+    if (Math.abs(s.x - p.x) > 1 || Math.abs(s.z - p.z) > 1 || !map.alive[p.boxId] || s.y >= p.y + POST.h || s.y + h <= p.y) continue;
+    let nx = s.x - p.x, nz = s.z - p.z, d = Math.hypot(nx, nz);
+    if (d >= R) continue;
+    if (d < 1e-6) { nx = 1; nz = 0; } else { nx /= d; nz /= d; }
+    s.x = p.x + nx * (R + EPS); s.z = p.z + nz * (R + EPS);
+    const vn = s.vx * nx + s.vz * nz;
+    if (vn < 0) { s.vx -= nx * vn; s.vz -= nz * vn; }
+  }
+}
+
 export function stepPlayer(s, inp, map, dt) {
   const ev = { fired: -1, spread: 0, threw: false, reloaded: false, jumped: false, landed: 0 };
   if (!s.alive) return ev;
@@ -166,6 +182,7 @@ export function stepPlayer(s, inp, map, dt) {
   moveAxis(s, map, 0, s.vx * dt, h, canStep);
   moveAxis(s, map, 2, s.vz * dt, h, canStep);
   fencePush(s, map, h, px, pz);
+  postPush(s, map, h);
   s.x = clamp(s.x, -PLAY_BOUND, PLAY_BOUND);
   s.z = clamp(s.z, -PLAY_BOUND, PLAY_BOUND);
 

@@ -29,13 +29,21 @@ export const PROP_LOOK = {
   rock_a: { cols: [[0.42, 0.41, 0.38]], mat: 17 }, rock_b: { cols: [[0.4, 0.38, 0.35]], mat: 17 }, rock_c: { cols: [[0.44, 0.42, 0.39]], mat: 17 },
   table: { cols: [[0.36, 0.25, 0.15]], mat: 18 }, chair: { cols: [[0.33, 0.23, 0.14]], mat: 18 }, shelf: { cols: [[0.3, 0.21, 0.13]], mat: 18, with: [['books', [1, 1, 1], 22]] },
   bed: { cols: [[0.34, 0.24, 0.15]], mat: 18, with: [['mattress', [0.55, 0.52, 0.45], 4]] },
+  stove: { cols: [[0.09, 0.09, 0.09], [0.16, 0.2, 0.17], [0.42, 0.4, 0.36]], mat: 5, with: [['stove_brass', [0.55, 0.42, 0.2], 5]] },   // black iron, green or cream enamel
+  dresser: { cols: [[0.36, 0.26, 0.16], [0.3, 0.38, 0.33], [0.5, 0.47, 0.4]], mat: 18, with: [['dresser_ware', [0.78, 0.76, 0.7], 5]] },   // pine, painted green or cream
+  wardrobe: { cols: [[0.3, 0.2, 0.12], [0.36, 0.26, 0.16]], mat: 18 },
+  sofa: { cols: [[0.36, 0.14, 0.1], [0.2, 0.26, 0.2], [0.42, 0.36, 0.26], [0.22, 0.24, 0.32]], mat: 4 }, armchair: { cols: [[0.36, 0.14, 0.1], [0.2, 0.26, 0.2], [0.42, 0.36, 0.26], [0.33, 0.24, 0.16]], mat: 4 },
+  rug: { cols: [[0.42, 0.12, 0.08], [0.14, 0.18, 0.3], [0.3, 0.28, 0.14], [0.38, 0.22, 0.12]], mat: 4, with: [['rug_border', [0.62, 0.55, 0.4], 4]] },
+  crate: { cols: [[0.42, 0.32, 0.19], [0.36, 0.3, 0.2]], mat: 18 }, sacks: { cols: [[0.55, 0.47, 0.33], [0.48, 0.44, 0.34]], mat: 4 },
+  workbench: { cols: [[0.38, 0.28, 0.17]], mat: 18, with: [['workbench_iron', [0.2, 0.2, 0.19], 5]] },
+  picture: { cols: [[0.3, 0.38, 0.22], [0.5, 0.4, 0.26], [0.22, 0.3, 0.42], [0.45, 0.24, 0.18], [0.35, 0.33, 0.3]], mat: 4, with: [['picture_frame', [0.4, 0.3, 0.14], 18]] },
   fence: { cols: [[0.36, 0.3, 0.22]], mat: 18 }, sign: { cols: [[0.34, 0.27, 0.18]], mat: 18 }, tpole: { cols: [[0.24, 0.18, 0.12]], mat: 18 },
   wire: { cols: [[0.22, 0.22, 0.22]], mat: 5 },
   rubble: { cols: [[0.55, 0.52, 0.47]], mat: 8 },
 };
 const ZERO24 = new Float32Array(24), ZERO12 = new Float32Array(12);
 // prop draw distances (m): small furniture inside houses fades first, landmarks last
-const PROP_DIST = { table: 70, chair: 60, bed: 70, mattress: 70, shelf: 70, books: 55, sign: 140, fence: 160, barrel: 160, hay: 200, hedgehog: 180, tpole: 320, wire: 260, well: 200, well_wood: 200, well_water: 120, rubble: 220, car_wreck: 300, container: 320, rock_a: 260, rock_b: 260, rock_c: 260 };
+const PROP_DIST = { table: 70, chair: 60, bed: 70, mattress: 70, shelf: 70, books: 55, stove: 70, stove_brass: 40, dresser: 70, dresser_ware: 45, wardrobe: 80, sofa: 70, armchair: 65, rug: 50, rug_border: 40, crate: 90, sacks: 70, workbench: 70, workbench_iron: 40, picture: 45, picture_frame: 50, sign: 140, fence: 160, barrel: 160, hay: 200, hedgehog: 180, tpole: 320, wire: 260, well: 200, well_wood: 200, well_water: 120, rubble: 220, car_wreck: 300, container: 320, rock_a: 260, rock_b: 260, rock_c: 260 };
 // team kit colours for the skinned soldiers (base tones; the shader breaks the cloth into camo)
 const TEAM_KIT = [
   { cloth: new Float32Array([0.2, 0.23, 0.16]), gear: new Float32Array([0.17, 0.19, 0.13]), band: new Float32Array([0.18, 0.3, 0.45]) },

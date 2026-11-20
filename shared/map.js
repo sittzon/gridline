@@ -680,6 +680,72 @@ export function createMap(source = 1337) {
       if (h0 - u0 > 0.3) strip(u0, h0, v0, v1);
       if (u1 - h1 > 0.3) strip(h1, u1, v0, v1);
     }
+    // Interior partition: a house with a side of 8 m or more is split across it into two rooms by a 0.2 m block wall
+    // with a doorway. It meets the outer walls on their column grid, only where both columns either side are solid
+    // there (no door; a weathered house's open window would leave it ending in mid-air), and keeps off the stairs.
+    // It stands on the ground floor and carries the ceiling over it like any wall; a ruin keeps only its lower courses.
+    // Rooms (b.rooms) are what map dressing furnishes and lights: { x0, z0, x1, z1, floor }.
+    {
+      const ix0 = x0 + t, ix1 = x1 - t, iz0 = z0 + t, iz1 = z1 - t, PT = 0.1, DW = 1.0;
+      const alongX = w > d || (w === d && br() < 0.5);          // the partition stands at a constant x (cuts the long x side)
+      const sideA0 = alongX ? x0 : z0 + t, sideLen = alongX ? w : d - 2 * t, sideWalls = alongX ? [0, 1] : [2, 3];
+      const n = Math.max(2, Math.round(sideLen / 2)), cw = sideLen / n;
+      const busy = (wi, a, b2) => (b.doorSpans || []).some(([dw, p0, p1]) => dw === wi && p1 > a + 0.05 && p0 < b2 - 0.05) ||
+        (cond !== 0 && (b.winSpans || []).some(([ww, p0, p1, row]) => ww === wi && row === 1 && p1 > a + 0.05 && p0 < b2 - 0.05));
+      const cands = [], lo = alongX ? ix0 : iz0, hi = alongX ? ix1 : iz1;
+      for (let k = 4; k <= 4 * n - 4; k++) {   // every quarter column
+        const p = sideA0 + (k / 4) * cw;
+        if (p - lo < 2.8 || hi - p < 2.8) continue;   // both rooms at least 2.6 m across
+        if (sideWalls.some((wi) => busy(wi, p - PT - 0.02, p + PT + 0.02))) continue;
+        const r = alongX ? [p - PT, iz0, p + PT, iz1] : [ix0, p - PT, ix1, p + PT];
+        if (b.stairRect && r[0] < b.stairRect[2] + 0.6 && r[2] > b.stairRect[0] - 0.6 && r[1] < b.stairRect[3] + 0.6 && r[3] > b.stairRect[1] - 0.6) continue;
+        cands.push(p);
+      }
+      const wants = storeys === 2 || cond === 2 ? br() < 0.75 : br() < 0.9;
+      if (cands.length && wants && !plan.noPartition) {
+        const p = cands[Math.floor(br() * cands.length)], a0 = alongX ? iz0 : ix0, a1 = alongX ? iz1 : ix1;
+        // the doorway: towards one end or in the middle, clear of the stairs
+        const opts = [a0 + 0.35 + DW / 2, (a0 + a1) / 2, a1 - 0.35 - DW / 2].sort(() => br() - 0.5);
+        const stairHit = (dc) => b.stairRect && (alongX
+          ? p + 0.8 > b.stairRect[0] && p - 0.8 < b.stairRect[2] && dc + DW / 2 + 0.5 > b.stairRect[1] && dc - DW / 2 - 0.5 < b.stairRect[3]
+          : p + 0.8 > b.stairRect[1] && p - 0.8 < b.stairRect[3] && dc + DW / 2 + 0.5 > b.stairRect[0] && dc - DW / 2 - 0.5 < b.stairRect[2]);
+        const dc = opts.find((o) => !stairHit(o)) ?? opts[0], d0 = dc - DW / 2, d1 = dc + DW / 2;
+        const pbox = (u0, u1, ya, yb) => {
+          const id = alongX ? addBox(p - PT, y0 + ya, u0, p + PT, y0 + yb, u1, KIND.WALL, 80, bIdx, tint) : addBox(u0, y0 + ya, p - PT, u1, y0 + yb, p + PT, KIND.WALL, 80, bIdx, tint);
+          boxes[id].inner = true; b.wallIds.push(id); return id;
+        };
+        const pieces = (u0, u1) => { const k = Math.max(1, Math.round((u1 - u0) / 2)), out = []; for (let i = 0; i < k; i++) out.push([u0 + ((u1 - u0) * i) / k, u0 + ((u1 - u0) * (i + 1)) / k]); return out; };
+        const keep = cond === 2 ? 1 + Math.floor(br() * 2) : 3;   // courses that stand
+        const jambs = [], ids = [];
+        for (const [ua, ub] of [[a0, d0], [d1, a1]]) {
+          if (ub - ua < 0.05) continue;
+          for (const [u0, u1] of pieces(ua, ub)) for (let r = 0; r < Math.min(keep, 2); r++) {
+            const id = pbox(u0, u1, rows[r][0], rows[r][1]); ids.push(id);
+            if (r === 1 && (Math.abs(u1 - d0) < 1e-6 || Math.abs(u0 - d1) < 1e-6)) jambs.push(id);
+          }
+        }
+        let lintel = -1;
+        if (keep === 3) {   // top course: the piece over the doorway reaches 0.4 m onto the wall either side (a lintel)
+          const la = Math.max(a0, d0 - 0.4), lb = Math.min(a1, d1 + 0.4);
+          for (const [u0, u1] of [...(la - a0 > 0.05 ? pieces(a0, la) : []), [la, lb], ...(a1 - lb > 0.05 ? pieces(lb, a1) : [])]) {
+            const id = pbox(u0, u1, rows[2][0], rows[2][1]); ids.push(id);
+            if (u0 === la) lintel = id;
+          }
+        }
+        b.partition = { alongX, c: p, a0, a1, d0, d1, y: y0, ids, jambs, lintel, h: rows[keep - 1][1] };
+        b.rooms = alongX
+          ? [{ x0: ix0, z0: iz0, x1: p - PT, z1: iz1, floor: 0 }, { x0: p + PT, z0: iz0, x1: ix1, z1: iz1, floor: 0 }]
+          : [{ x0: ix0, z0: iz0, x1: ix1, z1: p - PT, floor: 0 }, { x0: ix0, z0: p + PT, x1: ix1, z1: iz1, floor: 0 }];
+      } else b.rooms = [{ x0: ix0, z0: iz0, x1: ix1, z1: iz1, floor: 0 }];
+      if (storeys === 2) b.rooms.push({ x0: ix0, z0: iz0, x1: ix1, z1: iz1, floor: 1 });
+    }
+    // exterior look (own stream, so it never shifts the layout): shutter colour, a half-timbered upper storey,
+    // stone quoins on the corners, hipped instead of gabled roof ends
+    {
+      const lr = mulberry32(((seed * 2246822519) ^ ((bIdx + 7) * 0x85ebca6b)) >>> 0);
+      b.look = { shutters: Math.floor(lr() * 5), timber: storeys === 2 && cond !== 2 && lr() < 0.45, quoins: lr() < 0.55, canopy: lr() < 0.7, annex: !!plan.annex };
+      if (b.gable && (plan.roof === 'hip' || (plan.roof === undefined && lr() < 0.4)) && b.gable.a1 - b.gable.a0 >= b.gable.span + 0.5) b.gable.hip = true;
+    }
     rects.push([x0, z0, x1, z1]);
   }
 
@@ -697,7 +763,7 @@ export function createMap(source = 1337) {
     makeBuilding(x0, z0, w, d, y0, spec ? { ...plan, floor: true, gap: { wall: spec.side === 'n' ? 0 : 1, col: spec.mainCol } } : plan);
     const main = buildings[buildings.length - 1];
     if (spec) {
-      makeBuilding(spec.ax0, spec.az0, spec.aw, spec.ad, y0, { storeys: 1, cond: main.cond, roof: annex.roof, ridge: annex.ridge ?? 'z', chimney: false, floor: true,
+      makeBuilding(spec.ax0, spec.az0, spec.aw, spec.ad, y0, { storeys: 1, cond: main.cond, roof: annex.roof, ridge: annex.ridge ?? 'z', chimney: false, floor: true, annex: true, noPartition: true,
         gap: { wall: spec.side === 'n' ? 1 : 0, col: 1 } });
       // threshold: the floor carried through the doorway in the two back-to-back walls (both 2 m columns line up)
       const jz = spec.side === 'n' ? z0 : z0 + d, t = main.t, dx0 = spec.ax0 + 2;
@@ -906,9 +972,9 @@ export function createMap(source = 1337) {
         const id = holder(b.wallIds, x - out[0] * 0.2, yy, z - out[1] * 0.2);
         if (id !== undefined) lamps.push({ kind: 'wall', x: x + out[0] * 0.14, y: yy, z: z + out[1] * 0.14, ax: out[0], az: out[1], boxId: id });
       }
-      const cx = (b.x0 + b.x1) / 2, cz = (b.z0 + b.z1) / 2;
-      for (let s = 0; s < b.storeys; s++) {
+      for (const r of b.rooms) {
         if (hb() > 0.75) continue;
+        const s = r.floor, cx = (r.x0 + r.x1) / 2, cz = (r.z0 + r.z1) / 2;
         const ceil = b.y0 + 3.2 * (s + 1), id = holder(s === b.storeys - 1 ? b.roofIds : b.slabIds, cx, ceil + 0.1, cz);
         if (id !== undefined) lamps.push({ kind: 'room', x: cx, y: ceil - 0.6, z: cz, ax: 0, az: 0, boxId: id });
       }
@@ -955,6 +1021,7 @@ export function createMap(source = 1337) {
   // props: { t: mesh name, x, y, z, yaw, s: scale, boxId (-1 = visual only), support: box that must survive (upper floors) }
   const props = [], poleLines = [], vehOnly = [];
   const fences = [];   // { x, y, z, ux, uz, boxId }: each fence's centre, its run direction and its (vehicle) collider
+  const posts = [];    // { x, y, z, boxId }: signposts soldiers bump into (boxId: the post's vehicle-only collider)
   const prop = (t, x, y, z, yaw, s = 1, box = null, hp = 0, support = -1) => {
     const p = { t, x, y, z, yaw, s, boxId: -1, support };
     if (box) p.boxId = addBox(x - box[0], y + (box[3] || 0), z - box[1], x + box[0], y + box[2], z + box[1], KIND.PROP, hp);
@@ -1103,7 +1170,12 @@ export function createMap(source = 1337) {
       for (const r0 of [6.5, 8, 10]) {
         const x = c.x + bx * r0, z = c.z + bz * r0;
         if (roadDist(x, z) < ROAD_HALF + 0.9 || overlaps(x - 0.3, z - 0.3, x + 0.3, z + 0.3, 0.2) || heightAt(x, z) < 0.3) continue;
-        prop('sign', x, heightAt(x, z), z, Math.atan2(bx, bz), 1);
+        const sg = prop('sign', x, heightAt(x, z), z, Math.atan2(bx, bz), 1), y = heightAt(x, z);
+        // the post: soldiers walk into it (sim.js), a vehicle knocks it flat (vehicle-only collider, like a fence)
+        sg.postId = addBox(x - 0.12, y, z - 0.12, x + 0.12, y + 2.0, z + 0.12, KIND.FENCE, 10);
+        boxes[sg.postId].sign = true;
+        vehOnly.push(sg.postId);
+        posts.push({ x, y, z, boxId: sg.postId });
         rects.push([x - 0.3, z - 0.3, x + 0.3, z + 0.3]);
         break;
       }
@@ -1125,88 +1197,193 @@ export function createMap(source = 1337) {
     prop('rock_' + 'abc'[Math.floor(prng() * 3)], x, y - 0.25 * sc, z, prng() * 6.28, sc, [0.75 * sc, 0.75 * sc, 1.0 * sc]);
     claim(x, z, sc * 0.9); k++;
   }
-  // furniture & rubble inside buildings (visual only; upper-floor pieces need their floor tile)
+  // ---------- Furnishing (visual only; upper-floor pieces need their floor tile, pictures their wall block) ----------
+  // Every room gets a use: a kitchen (range, dresser, table and chairs), a living room (sofa, armchair, rug, shelf),
+  // a bedroom (bed in a corner, wardrobe, rug), a one-room cottage (a bit of each), or, in an annex, a store with a
+  // workbench, crates and sacks. Pieces stand against the walls clear of doors, doorways and the stairs; tall ones
+  // never in front of a window. Weathered houses have been picked over (pieces missing, chairs knocked flat);
+  // ruins hold rubble, crates and wreckage.
+  // FIT: [half width along the wall, depth of the centre from the wall face, tall (would cover a window)]
+  const FIT = { bed: [0.5, 1.02, false], wardrobe: [0.6, 0.33, true], shelf: [0.5, 0.2, true], dresser: [0.7, 0.27, true], stove: [0.47, 0.33, true],
+    sofa: [0.96, 0.45, false], armchair: [0.46, 0.45, false], workbench: [0.8, 0.35, true], crate: [0.32, 0.33, false], sacks: [0.52, 0.38, false] };
   for (const b of buildings) {
-    const t = b.t, ix0 = b.x0 + t, iz0 = b.z0 + t, ix1 = b.x1 - t, iz1 = b.z1 - t, cx = (ix0 + ix1) / 2, cz = (iz0 + iz1) / 2;
-    const gy = b.y0 + (b.floorId !== undefined ? 0.05 : 0);
-    const inStair = (x, z, m) => b.stairRect && x > b.stairRect[0] - m && x < b.stairRect[2] + m && z > b.stairRect[1] - m && z < b.stairRect[3] + m;
-    // against a wall without a door: wall index 0 z0 side, 1 z1, 2 x0, 3 x1 (yaw faces into the room)
-    const wallSpot = (wi, off, depth) => wi === 0 ? [cx + off, iz0 + depth, Math.PI] : wi === 1 ? [cx + off, iz1 - depth, 0] : wi === 2 ? [ix0 + depth, cz + off, -Math.PI / 2] : [ix1 - depth, cz + off, Math.PI / 2];
-    const solid = [0, 1, 2, 3].filter((w) => !b.doorWalls.includes(w));
-    if (b.cond === 2) {
-      for (let k = 0; k < 2; k++) prop('rubble', ix0 + 0.8 + prng() * (ix1 - ix0 - 1.6), gy, iz0 + 0.8 + prng() * (iz1 - iz0 - 1.6), prng() * 6.28, 0.8 + prng() * 0.5);
+    const t = b.t, ix0 = b.x0 + t, iz0 = b.z0 + t, ix1 = b.x1 - t, iz1 = b.z1 - t;
+    const gy = b.y0 + (b.floorId !== undefined ? 0.05 : 0), yU = b.y0 + 3.45;
+    const under = (x, z) => b.slabIds.find((id) => { const s2 = boxes[id]; return x > s2.min[0] && x < s2.max[0] && z > s2.min[2] && z < s2.max[2]; });
+    const wallAt = (x, y, z) => b.wallIds.find((id) => { const w = boxes[id]; return x >= w.min[0] - 0.01 && x <= w.max[0] + 0.01 && y >= w.min[1] && y <= w.max[1] && z >= w.min[2] - 0.01 && z <= w.max[2] + 0.01; });
+    // the stairs plus a landing at each end (walking on at the foot, stepping off at the head)
+    let stairZone = null;
+    if (b.stairRect) {
+      const [a, c, e, f] = b.stairRect, ax = b.stair.along === 'x';
+      stairZone = ax ? [a - 1.0, c - 0.1, e + 1.0, f + 0.1] : [a - 0.1, c - 1.0, e + 0.1, f + 1.0];
     }
-    // a bed goes into a corner of wall w, its long side 0.15 m off the neighbouring wall; corners whose neighbouring
-    // wall has a door within the bed's reach are skipped. pick (0..1) chooses which corner is tried first.
-    const BED_HALF = 0.475, BED_REACH = 1.02 + 1.05, BED_MARGIN = 0.15;
-    const bedCorners = (w, depth, pick, doors = true) => {
-      const len = w < 2 ? ix1 - ix0 : iz1 - iz0, k = len / 2 - BED_HALF - BED_MARGIN, out = [];
-      for (const sgn of pick < 0.5 ? [-1, 1] : [1, -1]) {
-        const adj = w < 2 ? (sgn < 0 ? 2 : 3) : (sgn < 0 ? 0 : 1);
-        const r0 = w === 0 ? iz0 : w === 1 ? iz1 - BED_REACH : w === 2 ? ix0 : ix1 - BED_REACH, r1 = r0 + BED_REACH;
-        if (doors && (b.doorSpans || []).some(([dw, a0, a1]) => dw === adj && a1 > r0 - 0.1 && a0 < r1 + 0.1)) continue;
-        out.push(wallSpot(w, sgn * k, depth));
+    const P = b.partition;
+    const roomsOf = b.rooms || [];
+    const ground = roomsOf.filter((r) => r.floor === 0);
+    const frontDoor = b.doorSpans?.[0];
+    const doorRoom = frontDoor ? ground.find((r) => {
+      const [wi, a0, a1] = frontDoor, m = (a0 + a1) / 2;
+      return wi < 2 ? m > r.x0 && m < r.x1 : m > r.z0 && m < r.z1;
+    }) : ground[0];
+    const look = b.look || {};
+    for (const R of roomsOf) {
+      const up = R.floor === 1, y = up ? yU : gy;
+      const W = R.x1 - R.x0, D = R.z1 - R.z0;
+      const occ = [], tallOn = [[], [], [], []];   // footprints; per side, the spans tall pieces cover
+      if (stairZone) occ.push(stairZone);
+      const hit = (r, m = 0.12) => occ.some((o) => r[0] < o[2] + m && r[2] > o[0] - m && r[1] < o[3] + m && r[3] > o[1] - m);
+      const inRoom = (r, m = 0.04) => r[0] >= R.x0 + m - 1e-6 && r[2] <= R.x1 - m + 1e-6 && r[1] >= R.z0 + m - 1e-6 && r[3] <= R.z1 - m + 1e-6;
+      const onFloor = (r) => !up || [[r[0] + 0.05, r[1] + 0.05], [r[2] - 0.05, r[1] + 0.05], [r[0] + 0.05, r[3] - 0.05], [r[2] - 0.05, r[3] - 0.05], [(r[0] + r[2]) / 2, (r[1] + r[3]) / 2]].every(([x, z]) => under(x, z) !== undefined);
+      // side s of the room: 0 its z0 wall, 1 z1, 2 x0, 3 x1. Which outer wall (if any) it is, and what it is open to.
+      const outer = (s) => (s === 0 && Math.abs(R.z0 - iz0) < 1e-3) ? 0 : (s === 1 && Math.abs(R.z1 - iz1) < 1e-3) ? 1 : (s === 2 && Math.abs(R.x0 - ix0) < 1e-3) ? 2 : (s === 3 && Math.abs(R.x1 - ix1) < 1e-3) ? 3 : -1;
+      const sideRange = (s) => (s < 2 ? [R.x0, R.x1] : [R.z0, R.z1]);
+      const blocked = (s, tall) => {   // spans along side s nothing may stand in front of
+        const out = [], wi = outer(s);
+        if (wi >= 0) {
+          if (!up) for (const [dw, a0, a1] of b.doorSpans || []) if (dw === wi) out.push([a0 - 0.15, a1 + 0.15]);
+          if (tall) for (const [ww, a0, a1, row] of b.winSpans || []) if (ww === wi && row === (up ? 4 : 1)) out.push([a0 - 0.05, a1 + 0.05]);
+        } else if (P && !up) out.push([P.d0 - 0.2, P.d1 + 0.2]);   // the partition's doorway
+        return out;
+      };
+      // keep the way in clear: a door swings 1.1 m into the room; the partition's doorway needs a walkway
+      if (!up) {
+        for (const s of [0, 1, 2, 3]) {
+          const wi = outer(s);
+          const spans = wi >= 0 ? (b.doorSpans || []).filter(([dw]) => dw === wi).map(([, a0, a1]) => [a0 - 0.1, a1 + 0.1]) : P ? [[P.d0 - 0.1, P.d1 + 0.1]] : [];
+          for (const [a0, a1] of spans) {
+            const dp = wi >= 0 ? 1.25 : 1.0;
+            occ.push(s === 0 ? [a0, R.z0, a1, R.z0 + dp] : s === 1 ? [a0, R.z1 - dp, a1, R.z1] : s === 2 ? [R.x0, a0, R.x0 + dp, a1] : [R.x1 - dp, a0, R.x1, a1]);
+          }
+        }
       }
-      return out;
-    };
-    // against the walls first (a bed's head to the wall, so it reaches ~2 m into the room; a shelf stands flat to it)
-    let bedRect = null;   // [x0, z0, x1, z1] of the ground-floor bed
-    const nearBed = (x, z, hx, hz, m) => bedRect && x + hx > bedRect[0] - m && x - hx < bedRect[2] + m && z + hz > bedRect[1] - m && z - hz < bedRect[3] + m;
-    for (const w of solid.slice(0, 2)) {
-      if (w === b.stairWall) continue;
-      const r0 = prng(), r1 = prng();   // fixed draws either way, so the rest of the map's stream doesn't depend on the outcome
-      // one bed per room, in a corner clear of the doors and stairs; a wall with no such corner gets a shelf instead
-      const bedSpot = r0 < 0.5 && !bedRect ? bedCorners(w, 1.02, r1).find(([x, z]) => !inStair(x, z, 1.1)) : null;
-      const isBed = !!bedSpot;
-      // a shelf never stands in front of a window: try spots along the wall until one is clear of every opening
-      // (a bed's low headboard can sit under a window sill)
-      let spot = null;
-      const cands = isBed ? [bedSpot] : [(r1 - 0.5) * 1.2, 0, -1.4, 1.4, -0.7, 0.7, -2.1, 2.1].map((off) => wallSpot(w, off, 0.2));
-      for (const cand of cands) {
-        const a = w < 2 ? cand[0] : cand[1];
-        if (!isBed && nearBed(cand[0], cand[1], 0.6, 0.6, 0.1)) continue;
-        if (!isBed && (b.winSpans || []).some(([ww, a0, a1, row]) => ww === w && row === 1 && a + 0.56 > a0 && a - 0.56 < a1)) continue;
-        if ((w < 2 ? Math.abs(cand[0] - cx) : Math.abs(cand[1] - cz)) > (w < 2 ? (ix1 - ix0) : (iz1 - iz0)) / 2 - 0.55) continue;   // stays inside the room
-        spot = cand; break;
+      const spot = (s, u, depth) => s === 0 ? [u, R.z0 + depth, Math.PI] : s === 1 ? [u, R.z1 - depth, 0] : s === 2 ? [R.x0 + depth, u, -Math.PI / 2] : [R.x1 - depth, u, Math.PI / 2];
+      const foot = (s, u, hw, deep) => s === 0 ? [u - hw, R.z0, u + hw, R.z0 + deep] : s === 1 ? [u - hw, R.z1 - deep, u + hw, R.z1] : s === 2 ? [R.x0, u - hw, R.x0 + deep, u + hw] : [R.x1 - deep, u - hw, R.x1, u + hw];
+      // put a piece against a wall: sides tried in the given order, along each from the ends (corner) or the middle
+      const place = (name, sides, where = 'mid', extra = {}) => {
+        const [hw, cd, tall] = FIT[name], deep = name === 'bed' ? 2.07 : cd * 2;
+        for (const s of sides) {
+          const [lo, hi] = sideRange(s), bl = blocked(s, tall), us = [];
+          if (hi - lo < hw * 2 + 0.1) continue;
+          const c0 = lo + hw + (name === 'bed' ? 0.15 : 0.05), c1 = hi - hw - (name === 'bed' ? 0.15 : 0.05);
+          if (where === 'corner') us.push(c0, c1); else us.push((lo + hi) / 2);
+          for (let k = 1; k <= 8; k++) us.push((lo + hi) / 2 - k * 0.3, (lo + hi) / 2 + k * 0.3);
+          if (where !== 'corner') us.push(c0, c1);
+          for (const u of us) {
+            if (u < c0 - 1e-6 || u > c1 + 1e-6) continue;
+            if (bl.some(([a0, a1]) => u + hw > a0 && u - hw < a1)) continue;
+            const fp = foot(s, u, hw, deep);
+            if (hit(fp) || !inRoom(fp, 0) || !onFloor(fp)) continue;
+            const [x, z, yaw] = spot(s, u, cd);
+            occ.push(fp);
+            if (tall) tallOn[s].push([u - hw, u + hw]);
+            const p = prop(name, x, y, z, yaw, 1, null, 0, up ? under(x, z) : -1);
+            Object.assign(p, extra);
+            return { p, s, u, fp };
+          }
+        }
+        return null;
+      };
+      // a free spot for a freestanding piece (footprint half sizes hx, hz), nearest the given point
+      const freeSpot = (hx, hz, px, pz, m = 0.12) => {
+        let best = null, bd = Infinity;
+        for (let x = R.x0 + hx + 0.1; x <= R.x1 - hx - 0.1 + 1e-6; x += 0.2) for (let z = R.z0 + hz + 0.1; z <= R.z1 - hz - 0.1 + 1e-6; z += 0.2) {
+          const fp = [x - hx, z - hz, x + hx, z + hz];
+          if (hit(fp, m) || !onFloor(fp)) continue;
+          const dd = Math.hypot(x - px, z - pz);
+          if (dd < bd) { bd = dd; best = [x, z]; }
+        }
+        return best;
+      };
+      const cx = (R.x0 + R.x1) / 2, cz = (R.z0 + R.z1) / 2, longX = W >= D;
+      // table with chairs tucked in along its long sides (some pulled out, or knocked over in a picked-over house)
+      const table = (chairs = 2) => {
+        const ty = longX ? 0 : Math.PI / 2, hx = longX ? 0.65 : 0.38, hz = longX ? 0.38 : 0.65;
+        const at = freeSpot(longX ? 0.8 : 0.95, longX ? 0.95 : 0.8, cx, cz);
+        if (!at) return null;
+        const [tx, tz] = at, sy = Math.sin(ty), cy = Math.cos(ty);
+        prop('table', tx, y, tz, ty, 1, null, 0, up ? under(tx, tz) : -1);
+        occ.push([tx - hx, tz - hz, tx + hx, tz + hz]);
+        let n = 0;
+        for (const side of [1, -1]) for (const along of chairs > 2 ? [-0.32, 0.32] : [(prng() - 0.5) * 0.5]) {
+          if (n++ >= chairs || prng() > 0.85) continue;
+          const dd = 0.6 + prng() * 0.15, x = tx + cy * along + sy * side * dd, z = tz - sy * along + cy * side * dd;
+          const c = prop('chair', x, y, z, ty + (side > 0 ? 0 : Math.PI) + (prng() - 0.5) * 0.3, 1, null, 0, up ? under(x, z) : -1);
+          if (b.cond === 1 && prng() < 0.3) { c.tilt = Math.PI / 2; c.pivot = 0.2; }
+          occ.push([x - 0.25, z - 0.25, x + 0.25, z + 0.25]);
+        }
+        return [tx, tz, ty];
+      };
+      const rug = (x, z, alongX) => {
+        const hx = alongX ? 1.1 : 0.75, hz = alongX ? 0.75 : 1.1;
+        if (x - hx < R.x0 + 0.05 || x + hx > R.x1 - 0.05 || z - hz < R.z0 + 0.05 || z + hz > R.z1 - 0.05) return;
+        if (stairZone && x - hx < stairZone[2] && x + hx > stairZone[0] && z - hz < stairZone[3] && z + hz > stairZone[1]) return;
+        if (!onFloor([x - hx, z - hz, x + hx, z + hz])) return;
+        prop('rug', x, y + 0.002, z, alongX ? 0 : Math.PI / 2, 1, null, 0, up ? under(x, z) : -1);
+      };
+      // a picture on a free stretch of wall (not over a window, door or tall piece), hanging off that wall block
+      const picture = () => {
+        for (const s of [0, 1, 2, 3].sort(() => prng() - 0.5)) {
+          const [lo, hi] = sideRange(s), bl = [...blocked(s, true), ...tallOn[s]];
+          for (const u of [(lo + hi) / 2, lo + 0.9, hi - 0.9, (lo + hi) / 2 - 0.6, (lo + hi) / 2 + 0.6]) {
+            if (u < lo + 0.5 || u > hi - 0.5 || bl.some(([a0, a1]) => u + 0.4 > a0 && u - 0.4 < a1)) continue;
+            const yy = y + 1.55, [x, z, yaw] = spot(s, u, 0);
+            const back = s === 0 ? [x, z - 0.1] : s === 1 ? [x, z + 0.1] : s === 2 ? [x - 0.1, z] : [x + 0.1, z];
+            const wid = wallAt(back[0], yy, back[1]);
+            if (wid === undefined) continue;
+            prop('picture', x, yy, z, yaw + (prng() - 0.5) * 0.04, 1, null, 0, wid);
+            return;
+          }
+        }
+      };
+      const sides = [0, 1, 2, 3].sort(() => prng() - 0.5);
+      if (b.cond === 2) {   // ruin: rubble heaps, a few crates, a wardrobe or shelf flat on its face
+        for (let k = 0; k < 2; k++) { const at = freeSpot(0.8, 0.8, R.x0 + prng() * W, R.z0 + prng() * D, 0); if (at) prop('rubble', at[0], y, at[1], prng() * 6.28, 0.8 + prng() * 0.5); }
+        for (let k = 0, n = Math.floor(prng() * 3); k < n; k++) { const at = freeSpot(0.4, 0.4, R.x0 + prng() * W, R.z0 + prng() * D); if (at) { prop('crate', at[0], y, at[1], prng() * 6.28, 0.8 + prng() * 0.3); occ.push([at[0] - 0.4, at[1] - 0.4, at[0] + 0.4, at[1] + 0.4]); } }
+        if (prng() < 0.5) { const r = place(prng() < 0.5 ? 'wardrobe' : 'shelf', sides); if (r) { r.p.tilt = Math.PI / 2; r.p.pivot = r.p.t === 'wardrobe' ? 0.3 : 0.18; } }
+        if (prng() < 0.5) { const at = freeSpot(0.3, 0.3, cx, cz); if (at) prop('chair', at[0], y, at[1], prng() * 6.28, 1, null, 0).tilt = Math.PI / 2; }
+        continue;
       }
-      if (!spot) continue;
-      const [x, z, yaw] = spot;
-      if (inStair(x, z, isBed ? 1.1 : 0.5)) continue;
-      prop(isBed ? 'bed' : 'shelf', x, gy, z, yaw, 1);
-      if (isBed) {
-        const hx = w < 2 ? BED_HALF : 1.0, hz = w < 2 ? 1.0 : BED_HALF;
-        bedRect = [x - hx, z - hz, x + hx, z + hz];
+      const picked = b.cond === 1 ? 0.25 : 0;   // chance a piece has gone
+      const maybe = (fn) => (prng() >= picked ? fn() : null);
+      const kind = look.annex ? 'store' : up ? 'bed' : ground.length === 1 ? (b.storeys === 2 ? 'kitchen' : 'cottage') : R === doorRoom ? 'kitchen' : b.storeys === 2 ? 'living' : 'bed';
+      R.kind = kind;
+      if (kind === 'kitchen' || kind === 'cottage') {
+        maybe(() => place('stove', sides));
+        if (kind === 'cottage') maybe(() => place('bed', sides, 'corner'));
+        maybe(() => place(prng() < 0.7 ? 'dresser' : 'shelf', sides));
+        const tb = table(kind === 'kitchen' && W * D > 14 ? 4 : 2);
+        if (tb && prng() < 0.45) rug(tb[0], tb[1], tb[2] === 0);
+        if (kind === 'kitchen' && b.storeys === 2 && ground.length === 1) maybe(() => place('armchair', sides));
+        if (b.cond === 1 && prng() < 0.5) place(prng() < 0.5 ? 'sacks' : 'crate', sides, 'corner');
+      } else if (kind === 'living') {
+        const so = maybe(() => place('sofa', sides));
+        if (so) {   // rug in front of the sofa, an armchair facing across it
+          const [ox, oz] = so.s === 0 ? [0, 1] : so.s === 1 ? [0, -1] : so.s === 2 ? [1, 0] : [-1, 0];
+          rug(so.p.x + ox * 1.25, so.p.z + oz * 1.25, so.s < 2);
+          const opp = so.s ^ 1;
+          maybe(() => place('armchair', [opp, ...sides.filter((s) => s !== opp && s !== so.s)]));
+        } else maybe(() => place('armchair', sides));
+        maybe(() => place('shelf', sides));
+        if (prng() < 0.5) table(2);
+      } else if (kind === 'bed') {
+        const bd = place('bed', sides, 'corner');
+        maybe(() => place('wardrobe', sides));
+        if (bd && prng() < 0.6) {   // rug beside the bed
+          const [ox, oz] = bd.s < 2 ? [Math.sign(cx - bd.p.x) || 1, 0] : [0, Math.sign(cz - bd.p.z) || 1];
+          rug(bd.p.x + ox * 1.3, bd.p.z + oz * 1.3, bd.s >= 2);
+        }
+        if (prng() < 0.6) { const at = freeSpot(0.3, 0.3, cx, cz); if (at) { const c = prop('chair', at[0], y, at[1], prng() * 6.28, 1, null, 0, up ? under(at[0], at[1]) : -1); occ.push([at[0] - 0.3, at[1] - 0.3, at[0] + 0.3, at[1] + 0.3]); if (b.cond === 1 && prng() < 0.3) { c.tilt = Math.PI / 2; c.pivot = 0.2; } } }
+        if (b.cond === 1 && prng() < 0.4) place('crate', sides, 'corner');
+      } else {   // store: workbench, crates (some stacked), sacks, a shelf
+        maybe(() => place('workbench', sides));
+        for (let k = 0, n = 1 + Math.floor(prng() * 3); k < n; k++) {
+          const r = place('crate', sides, 'corner');
+          if (r && prng() < 0.4) prop('crate', r.p.x, y + 0.62, r.p.z, r.p.yaw + (prng() - 0.5) * 0.5, 0.85);
+        }
+        maybe(() => place('sacks', sides, 'corner'));
+        maybe(() => place('shelf', sides));
       }
-    }
-    // then the table in the free part of the room, chairs tucked in along its long sides and facing it
-    // (slid away from the bed if they'd touch)
-    let tx = cx, tz = cz;
-    if (nearBed(tx, tz, 0.9, 0.9, 0.2)) {
-      const bx = (bedRect[0] + bedRect[2]) / 2, bz = (bedRect[1] + bedRect[3]) / 2;
-      for (const [dx, dz] of [[Math.sign(cx - bx), 0], [0, Math.sign(cz - bz)], [Math.sign(cx - bx), Math.sign(cz - bz)]]) {
-        const nx = cx + dx * 0.9, nz = cz + dz * 0.9;
-        if (!nearBed(nx, nz, 0.9, 0.9, 0.2)) { tx = nx; tz = nz; break; }
-      }
-    }
-    if (!inStair(tx, tz, 1.1) && !nearBed(tx, tz, 0.9, 0.9, 0.05)) {
-      const ty = prng() < 0.5 ? 0 : Math.PI / 2, sy = Math.sin(ty), cy = Math.cos(ty);
-      prop('table', tx, gy, tz, ty, 1);
-      for (const side of [1, -1]) {
-        if (prng() > 0.75) continue;
-        const along = (prng() - 0.5) * 0.5, d = 0.6;   // local (along, side * d) rotated by the table's yaw
-        prop('chair', tx + cy * along + sy * side * d, gy, tz - sy * along + cy * side * d, ty + (side > 0 ? 0 : Math.PI) + (prng() - 0.5) * 0.12, 1);
-      }
-    }
-    if (b.storeys === 2) {
-      const yU = b.y0 + 3.45;
-      const under = (x, z) => b.slabIds.find((id) => { const s2 = boxes[id]; return x > s2.min[0] && x < s2.max[0] && z > s2.min[2] && z < s2.max[2]; });
-      for (const w of solid) {
-        if (w === b.stairWall) continue;
-        const spot = bedCorners(w, 1.02, 0, false).find(([x, z]) => under(x, z) !== undefined && !inStair(x, z, 1.2));
-        if (spot) { const [x, z, yaw] = spot; prop('bed', x, yU, z, yaw, 1, null, 0, under(x, z)); break; }
-      }
-      const sid = under(cx, cz);
-      if (sid !== undefined && !inStair(cx, cz, 1.2)) prop('chair', cx, yU, cz, prng() * 6.28, 1, null, 0, sid);
+      if (kind !== 'store' && prng() < (b.cond === 0 ? 0.85 : 0.4)) picture();
     }
   }
 
@@ -1363,7 +1540,7 @@ export function createMap(source = 1337) {
     level: layout.key, name: layout.name, seed, routeVersion: 0, size: MAP_SIZE, res: MAP_RES, cell: CELL, heights, origHeights: heights.slice(), heightAt, normalAt,
     doors,
     wires: props.filter((p) => p.t === 'wire').map((p) => ({ x: p.x, y: p.y, z: p.z, ux: Math.cos(p.yaw), uz: -Math.sin(p.yaw) })),
-    boxes, buildings, flags, hqs, towers, dormant, fences, trees, bushes, lamps, ammo, bagWalls, vehicleSpawns, roads, props, poleLines, bridges, groundAt, vehOnly, alive, queryBoxes, raycast, visible, craters: [],
+    boxes, buildings, flags, hqs, towers, dormant, fences, posts, trees, bushes, lamps, ammo, bagWalls, vehicleSpawns, roads, props, poleLines, bridges, groundAt, vehOnly, alive, queryBoxes, raycast, visible, craters: [],
   };
 }
 

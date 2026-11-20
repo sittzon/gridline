@@ -5,6 +5,7 @@ import { loadMeshes } from './meshes.js';
 import { ShapeWriter, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh } from './models.js';
 import { loadCharacters, Rig, animate, armIK, writePalette, bonePos, WHEEL_GRIP } from './characters.js';
 import { Audio } from './audio.js';
+import { houseDetail } from './houses.js';
 import { Input, CONTROLS } from './input.js';
 import { Net } from './net.js';
 import { Hud, TEAM_CSS, gridRef, setKeyLabel, kbd } from './hud.js';
@@ -224,7 +225,12 @@ const net = new Net({
       renderer.splat(x, z, r * 1.25, r * 1.25, 0, 0, 0.85, 0); renderer.splat(x, z, r, r, 0, 0, 0, 0.9);
     }
     if (w.craters.length) renderer.updateTerrain(null);
-    for (const id of w.destroyed) { map.alive[id] = 0; G.visAlive[id] = 0; if (map.boxes[id].kind === KIND.TRUNK) renderer.fellTree(id, (id * 2.399) % 6.283, true); }
+    for (const id of w.destroyed) {
+      map.alive[id] = 0; G.visAlive[id] = 0;
+      if (map.boxes[id].kind === KIND.TRUNK) renderer.fellTree(id, (id * 2.399) % 6.283, true);
+      const sg = map.boxes[id].sign && map.props.find((p) => p.postId === id);   // signposts already run down: lying flat
+      if (sg) { sg.fallYaw = (id * 2.399) % 6.283; sg.tilt = -Math.PI / 2 + 0.06; }
+    }
     for (const di of w.openDoors || []) { const d = map.doors[di]; if (d) { setDoor(map, d, true); d.ang = 1; } }
     w.towers.forEach(({ dir, landed }, i) => {   // masts already down (or coming down) when we arrive
       const t = map.towers[i]; if (!t || dir < 0) return;
@@ -449,7 +455,7 @@ function updateBirds(dt, eye) {
   }
 }
 // ---- furniture gets bumped: soldiers walking into a chair, table or bed shove it a little (client-side, visual) ----
-const FURN = { chair: [0.22, 0.22, 1.0], table: [0.65, 0.38, 0.45], bed: [0.48, 1.0, 0.15] };   // half extents x/z, how easily it moves
+const FURN = { chair: [0.22, 0.22, 1.0], table: [0.65, 0.38, 0.45], bed: [0.48, 1.0, 0.15], armchair: [0.45, 0.43, 0.35], sofa: [0.95, 0.43, 0.12], crate: [0.31, 0.31, 0.3] };   // half extents x/z, how easily it moves
 let furniture = null;
 function nudgeFurniture(dt, eye) {
   if (!furniture) furniture = map.props.filter((p) => FURN[p.t]);
@@ -526,15 +532,17 @@ function drawWires(dt, eye) {
 // (books facing up). Only a wall the shelf really had on the intact map counts (ruins may lack one from the start).
 let shelvesChecked = false;
 const toppling = new Set();
+// the tall pieces that stand against a wall and can topple through it: back panel's distance from the origin
+const TALL = { shelf: 0.18, wardrobe: 0.3, dresser: 0.25 };
 const wallBehind = (p) => {
-  const bx = p.x + Math.sin(p.yaw) * 0.42, bz = p.z + Math.cos(p.yaw) * 0.42;   // just behind its back panel
+  const k = TALL[p.t] + 0.24, bx = p.x + Math.sin(p.yaw) * k, bz = p.z + Math.cos(p.yaw) * k;   // just behind its back panel
   return map.queryBoxes(bx - 0.18, p.y + 0.4, bz - 0.18, bx + 0.18, p.y + 1.7, bz + 0.18, []).some((b) => b.kind === KIND.WALL);
 };
-function markShelfWalls() { for (const p of map.props) if (p.t === 'shelf') p.hadWall = wallBehind(p); }   // on the pristine map
+function markShelfWalls() { for (const p of map.props) if (TALL[p.t] && !p.tilt) p.hadWall = wallBehind(p); }   // on the pristine map
 function checkShelves(initial) {
   for (const p of map.props) {
-    if (p.t !== 'shelf' || !p.hadWall || p.tilt || toppling.has(p) || wallBehind(p)) continue;
-    p.pivot = -0.18;   // tip about the back bottom edge
+    if (!TALL[p.t] || !p.hadWall || p.tilt || toppling.has(p) || wallBehind(p)) continue;
+    p.pivot = -TALL[p.t];   // tip about the back bottom edge
     if (initial) p.tilt = Math.PI / 2;   // its wall was already gone when we joined
     else { p.fallV = 0.3; p.tilt = 0.001; toppling.add(p); }
   }
@@ -556,20 +564,20 @@ function updateToppling(dt) {
 // ---- vehicles flatten signposts: a sign hit by a moving vehicle falls over in the direction it was struck ----
 let signs = null;
 const signsFalling = new Set();
-function knockSigns(dt) {
+// The server decides (the post's vehicle-only collider is crushed, like a fence); the sign falls the way the vehicle
+// that hit it was going
+function knockSign(b, v = null) {
   if (!signs) signs = map.props.filter((p) => p.t === 'sign');
-  for (const rv of G.vehicles.values()) {
-    if (!rv.alive || (rv.speed || 0) < 1.5 || VDEF[rv.type].ground !== true) continue;
-    const D = VDEF[rv.type], fx = -Math.sin(rv.yaw), fz = -Math.cos(rv.yaw);
-    for (const sg of signs) {
-      if (sg.fallYaw !== undefined || Math.abs(sg.x - rv.x) > 6 || Math.abs(sg.z - rv.z) > 6) continue;
-      if (!D.circles.some((oz) => Math.hypot(sg.x - (rv.x + fx * oz), sg.z - (rv.z + fz * oz)) < D.radius + 0.2)) continue;
-      const vx = rv.vx ?? fx * rv.speed, vz = rv.vz ?? fz * rv.speed;
-      sg.fallYaw = Math.atan2(-vx, -vz); sg.tilt = -0.01; sg.fallV = 1.5 + Math.min(4, rv.speed * 0.25);
-      signsFalling.add(sg);
-      fx_impactSign(sg);
-    }
-  }
+  const sg = signs.find((p) => p.postId === b.id);
+  if (!sg || sg.fallYaw !== undefined) return;
+  if (!v) { let bd = 9; for (const rv of G.vehicles.values()) { const d = Math.hypot(rv.x - sg.x, rv.z - sg.z); if (d < bd) { bd = d; v = rv; } } }
+  const sp = v ? Math.hypot(v.vx || 0, v.vz || 0) || v.speed || 4 : 4;
+  const vx = v ? (v.vx ?? -Math.sin(v.yaw) * sp) : 1, vz = v ? (v.vz ?? -Math.cos(v.yaw) * sp) : 0;
+  sg.fallYaw = Math.atan2(-vx, -vz); sg.tilt = -0.01; sg.fallV = 1.5 + Math.min(4, sp * 0.25);
+  signsFalling.add(sg);
+  fx_impactSign(sg);
+}
+function knockSigns(dt) {
   if (!signsFalling.size) return;
   for (const sg of signsFalling) {
     sg.fallV += dt * 9 * Math.cos(sg.tilt);   // gravity pulls harder the further it leans
@@ -728,6 +736,8 @@ function resetWorldState() {
   G.visAlive.set(map.alive);   // fallen-mast colliders stay hidden
   for (const t of map.towers) t.anim = null;
   for (const d of map.doors) d.ang = 0;
+  for (const p of map.props) if (p.t === 'sign') { delete p.fallYaw; delete p.tilt; delete p.fallV; }   // signs stand again
+  signsFalling.clear(); renderer.refreshProps?.();
   renderer.clearGroundFx();
   depotPads();
   renderer.resetTrees();
@@ -871,12 +881,23 @@ function buildExtraStatic() {
       mat4.compose(m, x, y + h / 2, z, yaw, -Math.PI / 2, 0, width, len, h);
       a2.set(m); a2[3] = taper; a2[11] = info; a2.set([...colour, mat], 16); extraStatic.push(a2);
     };
+    // hipped roofs: the ridge prism stops half a span short of each end, where a pyramid over the end square slopes
+    // the roof down on all four sides (its inner half lies hidden inside the prism)
+    const hipLo = g.hip ? g.a0 + g.span / 2 : -Infinity, hipHi = g.hip ? g.a1 - g.span / 2 : Infinity;
+    if (g.hip) for (const [uc, ua, ub] of [[hipLo, g.a0, g.a0 + g.span], [hipHi, g.a1 - g.span, g.a1]]) {
+      const under = b.gables.filter((s) => s.u1 > ua + 0.01 && s.u0 < ub - 0.01);
+      if (!under.every((s) => G.visAlive[s.lo])) continue;
+      const full = under.every((s) => G.visAlive[s.hi]), h = full ? g.rise : g.rise / 2, [x, z] = at(uc, g.c), a2 = new Float32Array(BOX_STRIDE);
+      mat4.compose(m, x, g.y - 0.02 + (h + 0.12) / 2, z, yaw, -Math.PI / 2, 0, g.span + 0.7, g.span + 0.7, h + 0.12);
+      a2.set(m); a2[3] = full ? 1 : 0.5; a2[7] = full ? 1 : 0.5; a2[11] = b.cond ?? 1; a2.set([...col, MAT.ROOF], 16); extraStatic.push(a2);
+    }
     for (const s of b.gables) {
       if (!G.visAlive[s.lo]) continue;
-      const full = G.visAlive[s.hi], over = s.end ? 0.3 : 0, u0 = s.u0 - (s.end < 0 ? over : 0), u1 = s.u1 + (s.end > 0 ? over : 0);
+      const full = G.visAlive[s.hi], over = s.end && !g.hip ? 0.3 : 0;
+      const u0 = Math.max(hipLo, s.u0 - (s.end < 0 ? over : 0)), u1 = Math.min(hipHi, s.u1 + (s.end > 0 ? over : 0));
       const h = full ? g.rise : g.rise / 2;
-      prism((u0 + u1) / 2, u1 - u0 + 0.02, g.y - 0.02, g.span + 0.7, h + 0.12, full ? 1 : 0.5, col, MAT.ROOF, b.cond ?? 1);
-      if (s.end) {   // gable end wall, flush with the wall face below
+      if (u1 - u0 > 0.01) prism((u0 + u1) / 2, u1 - u0 + 0.02, g.y - 0.02, g.span + 0.7, h + 0.12, full ? 1 : 0.5, col, MAT.ROOF, b.cond ?? 1);
+      if (s.end && !g.hip) {   // gable end wall, flush with the wall face below
         const u = s.end < 0 ? g.a0 + 0.2 : g.a1 - 0.2;
         prism(u, 0.4, g.y - 0.02, g.span - 0.02, h, full ? 1 : 0.5, wallCol.map((c) => c * 0.8), MAT.PLASTER, ((b.cond ?? 1) + 1) * 1000 + b.y0);
       }
@@ -934,6 +955,8 @@ function buildExtraStatic() {
     }
     put(m0, d.c, d.y - 0.02, DOOR_W, 0.44, 0.06);                                        // threshold
   }
+  // house trim inside and out (houses.js): each piece stands while the blocks it hangs off do
+  for (const d of houseDetail(map)) if (d.deps.every((id) => G.visAlive[id])) extraStatic.push(d.a);
   // ammo crates: lid seam, latches, carry handles, stencil band, and a small case stacked on top
   for (const a of map.ammo) {
     const b = map.boxes[a.boxId], sx = b.max[0] - b.min[0], sz = b.max[2] - b.min[2], top = b.max[1];
@@ -1023,7 +1046,7 @@ function onSnapshot(r) {
   if (G.phase === 1) { const seed = r.u32(); G.nextLevel = r.str() || seed; } else G.nextLevel = null;
   readEnv(r, G.env);
   const nf = r.u8();
-  for (let i = 0; i < nf; i++) { const o = r.i8(), c = r.i8() / 127; if (G.flags[i]) { G.flags[i].owner = o; G.flags[i].cap = c; } }
+  for (let i = 0; i < nf; i++) { const o = r.i8(), c = r.i8() / 127; if (G.flags[i]) { G.flags[i].owner = o >= 3 ? o - 4 : o; G.flags[i].contested = o >= 3; G.flags[i].cap = c; } }
   const players = new Map();
   const np = r.u8();
   for (let i = 0; i < np; i++) {
@@ -1085,6 +1108,12 @@ function reconcile(ack) {
     input.crouchToggle = input.proneToggle = input.adsLatch = false; input.mouse.r = false;
     G.adsT = G.adsV = G.aimRecovery = 0;
     onSpawned();
+    // the flag we picked was lost before we dropped in: the server used the nearest base we still hold
+    const want = G.spawnWant ?? -1; G.spawnWant = -1;
+    if (want >= 0 && want < map.flags.length) {
+      const f = map.flags[want];
+      if (Math.hypot(s.x - f.x, s.z - f.z) > 45) hud.notice(`${f.name} WAS LOST · DEPLOYED AT THE NEAREST BASE`, '#ff9271', 3.5, 2);
+    }
     if (!input.locked && document.activeElement !== hud.el.chatInput) input.requestLock();   // back in the fight: grab the mouse (the Deploy click still counts as a user gesture)
     hud.showDeploy(false);
     if (input.cursor && !G.menuOpen) input.stopCursor();
@@ -1377,6 +1406,7 @@ function processEvents(renderTick) {
           continue;
         }
         if (b.kind === KIND.GLASS) { fx.glassShatter(b); audio.glass([bx, (b.min[1] + b.max[1]) / 2, bz]); continue; }   // a pane bursts
+        if (b.sign) { knockSign(b); continue; }                                                                          // signpost run down
         if (b.kind === KIND.FENCE) { fenceSmashed(b); G.staticDirty = true; continue; }                                 // driven through
         if (b.barrel || b.hay) {   // knocked loose by a vehicle (the nearest moving one), or burst by a blast
           let veh = null, best = 6;
@@ -1476,6 +1506,7 @@ function onLocalCrush(ids, v) {
     if (!G.visAlive[id]) continue;
     const b = map.boxes[id];
     G.visAlive[id] = 0;
+    if (b.sign) { knockSign(b, v); continue; }
     if (b.kind === KIND.FENCE) { fenceSmashed(b, v); G.staticDirty = true; continue; }
     if (b.barrel || b.hay) { launchProp(b, v.vx, v.vz); continue; }
     if (b.kind === KIND.SANDBAG) { fx.sandbagBurst(b, v.vx, v.vz, v.type === VT.TANK); audio.crumble([(b.min[0] + b.max[0]) / 2, b.min[1], (b.min[2] + b.max[2]) / 2]); G.staticDirty = true; continue; }
@@ -3072,7 +3103,7 @@ hud.el.deployMap.addEventListener('pointerdown', (e) => hud.pickSpawnAt({ ...G, 
 hud.el.deployBtn.addEventListener('click', () => {
   audio.init();
   net.sendSpawn(hud.selectedSpawn, settings.cls);
-  G.deployRequested = true;
+  G.deployRequested = true; G.spawnWant = hud.selectedSpawn;
   if (input.cursor && !G.menuOpen) input.stopCursor();   // still captured: straight back to the fight, no new lock request
   else if (!input.locked) input.requestLock();
 });

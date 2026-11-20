@@ -80,7 +80,7 @@ function onMessage(r) {
     if (st.phase === 1) { const seed = r.u32(); st.nextLevel = r.str() || seed; } else st.nextLevel = null;
     readEnv(r, st.env);
     const nf = r.u8(); st.flags = [];
-    for (let i = 0; i < nf; i++) st.flags.push({ owner: r.i8(), cap: r.i8() / 127 });
+    for (let i = 0; i < nf; i++) { const o = r.i8(); st.flags.push({ owner: o >= 3 ? o - 4 : o, contested: o >= 3, cap: r.i8() / 127 }); }
     const np = r.u8(), players = new Map();
     for (let i = 0; i < np; i++) {
       const id = r.u8(), b = r.u8();

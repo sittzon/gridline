@@ -1146,7 +1146,8 @@ export class Game {
 
   spawnPoints(team) {
     const pts = [{ id: 255, ...this.map.hqs[team] }];
-    this.map.flags.forEach((f, i) => { if (this.flags[i].owner === team && !this.contested(i)) pts.push({ id: i, x: f.x, z: f.z }); });
+    // every flag the team holds, even with enemies on it: spawnSpot still picks ground away from them and out of sight
+    this.map.flags.forEach((f, i) => { if (this.flags[i].owner === team) pts.push({ id: i, x: f.x, z: f.z }); });
     return pts;
   }
   contested(i) {
@@ -1191,8 +1192,14 @@ export class Game {
         return;
       }
     }
+    // the chosen base, or (it was lost while we waited, or the squadmate isn't safe) the one
+    // still open nearest to it - not all the way back at HQ
     const pts = this.spawnPoints(p.team);
-    const pt = pts.find((q) => q.id === choice) || pts[0];
+    let pt = pts.find((q) => q.id === choice);
+    if (!pt) {
+      const want = choice < this.map.flags.length ? this.map.flags[choice] : choice >= SQUAD_SPAWN ? this.players.get(choice - SQUAD_SPAWN)?.s : null;
+      pt = want ? pts.reduce((a, q) => (Math.hypot(q.x - want.x, q.z - want.z) < Math.hypot(a.x - want.x, a.z - want.z) ? q : a)) : pts[0];
+    }
     const [x, z] = this.spawnSpot(p, pt);
     this.deployAt(p, x, this.map.heightAt(x, z), z, p.team === 0 ? -Math.PI / 2 : Math.PI / 2);
   }
@@ -1341,7 +1348,7 @@ export class Game {
     }
     writeEnv(c, { ...this.env.state, wet: this.envPhys.wet });
     c.u8(this.flags.length);
-    for (const f of this.flags) c.i8(f.owner).i8(f.cap * 127);
+    this.flags.forEach((f, i) => c.i8(f.owner + (f.owner >= 0 && this.contested(i) ? 4 : 0)).i8(f.cap * 127));   // owner + 4: an enemy is on it (no spawning there)
     c.u8(this.players.size);
     for (const p of this.players.values()) {
       const s = p.s;

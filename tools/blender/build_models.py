@@ -1810,6 +1810,161 @@ def build_props():
     rb.append(box((0.1, 0.25, 0), (0.14, 0.12, 1.6), 0.01, rot=rot_y(0.7) @ rot_x(0.25)))
     part('rubble', hump, *rb)
     AO['rubble'] = (0.25, 0.6)
+    build_furniture()
+
+def build_furniture():
+    """Room furniture placed by map.js (front = -Z, back against the wall at +Z, origin on the floor at the centre;
+    `picture` hangs with its back on the wall at z = 0 and its centre at the origin). Overall sizes, which map.js
+    relies on to fit pieces into rooms: stove 0.9 x 0.6, dresser 1.3 x 0.5 (2.0 high), wardrobe 1.1 x 0.6 (2.05 high),
+    sofa 1.9 x 0.86, armchair 0.9 x 0.86, rug 2.2 x 1.5, crate 0.62 cube, sacks ~1.0 x 0.7, workbench 1.6 x 0.65."""
+    # kitchen range: cast-iron body on short feet, oven and firebox doors, hotplates, a brass towel rail, and the
+    # flue rising from the back and turning into the wall
+    st = [box((0, 0.5, 0), (0.86, 0.72, 0.56), 0.012)]
+    st.append(box((0, 0.885, 0), (0.92, 0.035, 0.6), 0.008))                                  # top plate
+    st.append(box((0, 0.92, 0.27), (0.92, 0.05, 0.05), 0.006))                                # back upstand
+    for sx in (-1, 1):
+        for sz in (-1, 1):
+            st.append(cyl((sx * 0.38, 0.0, sz * 0.24), (sx * 0.38, 0.15, sz * 0.24), 0.035, 0.025, 10))
+    st.append(box((-0.17, 0.5, -0.29), (0.42, 0.42, 0.025), 0.008))                           # oven door
+    st.append(box((0.24, 0.62, -0.29), (0.26, 0.22, 0.025), 0.008))                           # firebox door
+    st.append(box((0.24, 0.3, -0.29), (0.26, 0.12, 0.02), 0.006))                             # ash pan
+    for x in (-0.2, 0.2):
+        st.append(cyl((x, 0.9, -0.02), (x, 0.915, -0.02), 0.13, None, 20))                    # hotplate rings
+        st.append(cyl((x, 0.9, -0.02), (x, 0.92, -0.02), 0.07, None, 16))
+    st.append(bent([(0.28, 0.93, 0.18), (0.28, 1.85, 0.18), (0.28, 1.85, 0.32)], 0.065, N=12, round_=0.12))   # flue into the wall
+    st.append(cyl((0.28, 1.4, 0.18), (0.28, 1.43, 0.18), 0.075, None, 12))                    # damper collar
+    part('stove', *st)
+    AO['stove'] = (0.25, 0.6)
+    br_ = [cyl((-0.42, 0.78, -0.31), (0.42, 0.78, -0.31), 0.012, None, 8)]
+    for x in (-0.42, 0.42):
+        br_.append(box((x, 0.8, -0.3), (0.02, 0.05, 0.03)))
+    for x in (-0.17 + 0.15, 0.24):
+        br_.append(cyl((x, 0.55, -0.3), (x, 0.55, -0.33), 0.018, None, 8))                   # door knobs
+    part('stove_brass', *br_)
+
+    # kitchen dresser: cupboard base with two panelled doors and drawers, worktop, open plate rack above
+    dr = [box((0, 0.44, 0.0), (1.28, 0.8, 0.48), 0.008), box((0, 0.06, 0.0), (1.3, 0.12, 0.5), 0.006)]
+    dr.append(box((0, 0.87, -0.01), (1.36, 0.04, 0.54), 0.008))                                # worktop
+    for sx in (-1, 1):
+        dr.append(box((sx * 0.31, 0.36, -0.245), (0.56, 0.48, 0.02), 0.006))                  # door frame
+        dr.append(box((sx * 0.31, 0.36, -0.255), (0.44, 0.36, 0.02), 0.01))                   # raised panel
+        dr.append(box((sx * 0.31, 0.72, -0.245), (0.56, 0.16, 0.02), 0.006))                  # drawer
+    dr.append(box((0, 1.42, 0.225), (1.26, 1.06, 0.03)))                                      # rack back board
+    for sx in (-1, 1):
+        dr.append(box((sx * 0.63, 1.42, 0.12), (0.035, 1.08, 0.24), 0.004))                   # rack sides
+    for y in (1.2, 1.55):
+        dr.append(box((0, y, 0.13), (1.24, 0.025, 0.2)))
+        dr.append(box((0, y + 0.05, 0.04), (1.24, 0.012, 0.012)))                              # plate rail
+    dr.append(box((0, 1.97, 0.1), (1.38, 0.07, 0.3), 0.01))                                    # cornice
+    part('dresser', *dr)
+    AO['dresser'] = (0.25, 0.6)
+    rnd = random.Random(31)
+    wr = []
+    for y in (0.89, 1.225, 1.575):
+        for k in range(5):
+            x = -0.5 + k * 0.25 + (rnd.random() - 0.5) * 0.04
+            if y < 1.0:                                                                        # jugs and bowls on the worktop
+                if rnd.random() < 0.45:
+                    continue
+                if rnd.random() < 0.5:
+                    wr.append(cyl((x, y, 0.05), (x, y + 0.16, 0.05), 0.06, 0.05, 14, sharp=None))
+                    wr.append(cyl((x, y + 0.16, 0.05), (x, y + 0.19, 0.05), 0.05, 0.058, 14, sharp=None))
+                else:
+                    wr.append(cyl((x, y, 0.05), (x, y + 0.07, 0.05), 0.06, 0.1, 14, sharp=None))
+                continue
+            r = 0.09 + rnd.random() * 0.025                                                    # plates leaning on the back board
+            wr.append(at(cyl((0, 0, -0.006), (0, 0, 0.006), r, None, 18), Matrix.Translation((x, y + r + 0.005, 0.17)) @ Matrix.Rotation(-0.2, 4, 'X')))
+    part('dresser_ware', *wr)
+    AO['dresser_ware'] = (0.1, 0.4)
+
+    # wardrobe: plinth, carcass, two panelled doors, cornice, brass-less wooden knobs
+    wd = [box((0, 0.06, 0), (1.12, 0.12, 0.6), 0.006), box((0, 1.05, 0.01), (1.08, 1.86, 0.56), 0.008)]
+    for sx in (-1, 1):
+        wd.append(box((sx * 0.268, 1.05, -0.27), (0.52, 1.8, 0.025), 0.006))
+        for y, h in ((1.45, 0.82), (0.55, 0.62)):
+            wd.append(box((sx * 0.268, y, -0.283), (0.38, h, 0.02), 0.012))                   # raised panels
+        wd.append(cyl((sx * 0.04, 1.05, -0.28), (sx * 0.04, 1.05, -0.31), 0.016, None, 8))
+    wd.append(box((0, 2.0, 0.0), (1.18, 0.08, 0.64), 0.012))
+    wd.append(box((0, 1.97, -0.3), (1.14, 0.03, 0.03), 0.006))                                 # moulding
+    part('wardrobe', *wd)
+    AO['wardrobe'] = (0.25, 0.6)
+
+    # upholstered sofa and armchair (one cloth mesh each, skirted to the floor): plinth, two seat cushions, back
+    # cushions, rolled arms
+    def settee(name, W, seats):
+        D, ob = 0.86, []
+        ob.append(box((0, 0.2, 0.02), (W - 0.06, 0.3, D - 0.08), 0.04, 3))                    # base
+        ob.append(box((0, 0.52, 0.31), (W - 0.1, 0.62, 0.22), 0.06, 3))                       # back
+        cw = (W - 0.4) / seats
+        for k in range(seats):
+            x = -W / 2 + 0.2 + cw * (k + 0.5)
+            ob.append(box((x, 0.42, -0.05), (cw - 0.02, 0.16, D - 0.3), 0.06, 3))             # seat cushion
+            ob.append(box((x, 0.64, 0.15), (cw - 0.04, 0.4, 0.16), 0.07, 3, rot=rot_x(-0.18)))   # back cushion
+        for sx in (-1, 1):
+            ob.append(box((sx * (W / 2 - 0.1), 0.32, 0.0), (0.2, 0.5, D - 0.04), 0.05, 3))    # arm
+            ob.append(cyl((sx * (W / 2 - 0.1), 0.6, -D / 2 + 0.02), (sx * (W / 2 - 0.1), 0.6, D / 2 - 0.02), 0.11, None, 14, sharp=None))
+        part(name, *ob)
+        AO[name] = (0.25, 0.6)
+    settee('sofa', 1.9, 2)
+    settee('armchair', 0.9, 1)
+
+    # rug: a field and a border band of another colour on top, with fringes at the ends
+    part('rug', box((0, 0.006, 0), (2.2, 0.012, 1.5), 0.003))
+    rb = [box((0, 0.0135, sz * 0.62), (2.0, 0.004, 0.1)) for sz in (-1, 1)]
+    rb += [box((sx * 0.95, 0.0135, 0), (0.1, 0.004, 1.34)) for sx in (-1, 1)]
+    rb.append(box((0, 0.0135, 0), (1.1, 0.004, 0.5), fn=lambda x, y, z: (x * (1 - abs(z) * 1.6), y, z)))   # medallion
+    for sx in (-1, 1):
+        for k in range(15):
+            z = -0.7 + k * 0.1
+            rb.append(box((sx * 1.15, 0.004, z), (0.1, 0.006, 0.03)))
+    part('rug_border', *rb)
+
+    # plank crate with corner battens and a lid
+    cr = [box((0, 0.3, 0), (0.6, 0.56, 0.6), 0.006), box((0, 0.6, 0), (0.62, 0.04, 0.62), 0.006)]
+    for sx in (-1, 1):
+        for sz in (-1, 1):
+            cr.append(box((sx * 0.29, 0.3, sz * 0.29), (0.06, 0.6, 0.06), 0.005))
+    for y in (0.15, 0.45):
+        for sz in (-1, 1):
+            cr.append(box((0, y, sz * 0.305), (0.5, 0.06, 0.02), 0.003))
+        for sx in (-1, 1):
+            cr.append(box((sx * 0.305, y, 0), (0.02, 0.06, 0.5), 0.003))
+    part('crate', *cr)
+    AO['crate'] = (0.2, 0.5)
+
+    # grain sacks: two lying side by side, a third on top
+    sk = []
+    for (x, z, ry, sx_, sy_, sz_) in ((-0.22, 0.0, 0.3, 0.32, 0.17, 0.48), (0.25, 0.08, -0.2, 0.3, 0.16, 0.46), (0.02, 0.0, 0.1, 0.27, 0.16, 0.44)):
+        y = 0.16 if x != 0.02 else 0.44
+        ob = uvsphere((0, 0, 0), (sx_, sy_, sz_), 16, 10, fn=lambda x_, y_, z_: (x_ * (1 - 0.15 * abs(z_)), y_ * (1 - 0.3 * max(0, -y_)), z_))
+        displace_noise(ob, 0.015, 9.0, int(x * 100) + 50)
+        sk.append(at(ob, Matrix.Translation((x, y, z)) @ Matrix.Rotation(ry, 4, 'Y')))
+    part('sacks', *sk)
+    AO['sacks'] = (0.2, 0.6)
+
+    # picture on the wall: a painted canvas (own mesh, so it can be coloured per instance) in a moulded frame
+    part('picture', box((0, 0, -0.012), (0.48, 0.36, 0.01)))
+    pf = []
+    for sy in (-1, 1):
+        pf.append(box((0, sy * 0.215, -0.018), (0.62, 0.07, 0.036), 0.008))
+    for sx in (-1, 1):
+        pf.append(box((sx * 0.275, 0, -0.018), (0.07, 0.5, 0.036), 0.008))
+    part('picture_frame', *pf)
+
+    # workbench: thick top, legs with a stretcher shelf, a vice and a few tools
+    wb = [box((0, 0.86, 0), (1.6, 0.08, 0.65), 0.006), box((0, 0.2, 0.0), (1.44, 0.03, 0.55))]
+    for sx in (-1, 1):
+        for sz in (-1, 1):
+            wb.append(box((sx * 0.72, 0.41, sz * 0.26), (0.08, 0.82, 0.08), 0.004))
+        wb.append(box((sx * 0.72, 0.6, 0), (0.05, 0.08, 0.5)))
+    wb.append(box((0, 1.1, 0.31), (1.5, 0.45, 0.025)))                                         # tool board
+    part('workbench', *wb)
+    AO['workbench'] = (0.25, 0.6)
+    wi = [box((-0.6, 0.94, -0.27), (0.18, 0.1, 0.12), 0.01), cyl((-0.6, 0.94, -0.33), (-0.6, 0.94, -0.45), 0.012, None, 8)]
+    for k, x in enumerate((-0.4, -0.1, 0.25, 0.5)):
+        wi.append(box((x, 1.12 - (k % 2) * 0.06, 0.29), (0.03 if k % 2 else 0.24, 0.26 if k % 2 else 0.03, 0.02)))
+    wi.append(box((0.3, 0.92, -0.05), (0.32, 0.04, 0.12), 0.006, rot=rot_y(0.4)))
+    part('workbench_iron', *wi)
 
 # ---------------------------------------------------------------- build everything
 ONLY = argv[argv.index('--only') + 1] if '--only' in argv else None      # e.g. --only jeep: build just that (preview only, nothing written)
@@ -1824,6 +1979,8 @@ elif ONLY == 'arms':
 elif ONLY == 'heli':
     build_heli()
     if VAR: build_heli_b()
+elif ONLY == 'furniture':
+    build_furniture()
 else:
     build_head(); build_scarf(); build_helmet(); build_torso(); build_vest(); build_limbs(); build_boot(); build_hands()
     build_rifle(); build_launcher(); build_small_arms()

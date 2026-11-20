@@ -14,7 +14,7 @@ Gridline is a browser multiplayer shooter in the style of Battlefield, delivered
 
 ## Layout
 - `shared/` runs **identically on server and client**:
-  - `map.js`: seeded terrain, dirt roads, buildings made of destructible blocks (with furniture; houses that aren't ruins get hinged doors: `map.doors`, a `KIND.DOOR` collider that is live while shut, `setDoor` switches it via `map.alive`; the server swings them on USE (`tryDoor`, `doorAt`) and for bots walking up (`botDoors`), sends `E.DOOR`, and lists open doors in WELCOME), props (`map.props`: Blender meshes with optional `KIND.PROP` collision boxes), foxholes, trees and bushes, lamps, vehicle depots, spatial hash, raycasts, `deformCrater`.
+  - `map.js`: seeded terrain, dirt roads, buildings made of destructible blocks (with furniture; houses that aren't ruins get hinged doors: `map.doors`, a `KIND.DOOR` collider that is live while shut, `setDoor` switches it via `map.alive`; the server swings them on USE (`tryDoor`, `doorAt`) and for bots walking up (`botDoors`), sends `E.DOOR`, and lists open doors in WELCOME), props (`map.props`: Blender meshes with optional `KIND.PROP` collision boxes), interior partition walls splitting larger houses into rooms (`b.partition`, `b.rooms` with a `kind`: kitchen, living, bed, cottage, store) that the furnishing pass fills (`FIT` in `map.js`: footprint per piece; tall ones keep off windows), per-house exterior style (`b.look`: shutters, half-timbering, quoins, door canopy; `b.gable.hip`), foxholes, trees and bushes, lamps, vehicle depots, spatial hash, raycasts, `deformCrater`.
   - `sim.js`: infantry movement and weapons. Barbed wire (`map.wires`, `WIRE`, `inWire`) has no collider: soldiers on foot wade through at `WIRE.slow` speed (shared, predicted) and the server cuts them (`WIRE.dps`, in 3 hp bites); vehicles drive over it.
   - `vehicles.js`: tank, jeep and helicopter physics, seats and weapons.
   - `protocol.js`: the binary wire format (`PROTOCOL_VERSION` lives in `constants.js`). Snapshots go as `S.DELTA` against the newest one the client confirmed with `C.ACK` (XOR + zero-run packing, about 60% smaller); `SnapshotBaselines` rebuilds the exact `S.SNAPSHOT`, so snapshot readers never see deltas, and a client that never confirms gets full snapshots.
@@ -27,6 +27,7 @@ Gridline is a browser multiplayer shooter in the style of Battlefield, delivered
 - `public/js/`:
   - `main.js`: prediction and reconciliation, interpolation, event timeline, cameras.
   - `renderer.js` and `shaders.js`: WebGL2 pipeline.
+  - `houses.js`: house trim drawn with the static boxes (plinth, quoins, cornice or parapet, shutters, sills, door canopies, gutters, half-timbering; skirting, joists and the partition doorway inside); each piece lists the colliders it hangs off and goes with them.
   - `particles.js`, `models.js` (soldiers, weapons and vehicles: Blender meshes + primitives on a joint hierarchy, arm IK), `meshes.js` (mesh loader), `audio.js` (procedural WebAudio), `hud.js`, `input.js`, `net.js`.
 
 ## Invariants (don't break these)

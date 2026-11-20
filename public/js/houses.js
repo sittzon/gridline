@@ -1,0 +1,244 @@
+// House detailing: the trim that turns the block-built houses (shared/map.js) into buildings. All of it is static
+// decoration drawn with the static boxes; each piece names the colliders it hangs off (`deps`) and goes when any of
+// them does. Built once per map (houseDetail), filtered by what still stands on every static rebuild.
+//
+// Outside: a fieldstone plinth, dressed-stone quoins at the corners, a cornice under the eaves (a parapet with coping
+// on flat roofs), a string course between storeys, half-timbering on some upper storeys, stone sills and painted
+// shutters at the windows, a tiled canopy and a doorstep at the doors, gutters and downpipes on pitched roofs.
+// Inside: skirting boards, ceiling joists, and a casing round the doorway in the partition wall.
+import { MAT, BOX_STRIDE } from './renderer.js';
+import { mat4 } from '/shared/math.js';
+import { DOOR_W, DOOR_H } from '/shared/map.js';
+
+const ROWS = [[0, 1.0], [1.0, 2.2], [2.2, 3.2], [3.2, 4.2], [4.2, 5.4], [5.4, 6.4]];
+const SHUTTER_COLS = [[0.17, 0.3, 0.2], [0.17, 0.26, 0.38], [0.36, 0.23, 0.13], [0.36, 0.4, 0.34], [0.45, 0.15, 0.1]];
+const STONE = [0.42, 0.4, 0.37], DRESSED = [0.66, 0.63, 0.56], TIMBER_DARK = [0.16, 0.11, 0.07], SKIRT = [0.24, 0.17, 0.11];
+const IRON = [0.24, 0.25, 0.24];
+const EPS = 1e-3;
+
+export function houseDetail(map) {
+  if (map._houseDetail) return map._houseDetail;
+  const out = [], m = mat4.create(), seg = new Float32Array(16);
+  const put = (deps, x, y, z, sx, sy, sz, col, mat, info = 0) => {
+    const a = new Float32Array(BOX_STRIDE); mat4.compose(m, x, y, z, 0, 0, 0, sx, sy, sz); a.set(m); a[11] = info; a.set([...col, mat], 16);
+    out.push({ deps, a });
+  };
+  // axis-aligned box from corner to corner
+  const boxAt = (deps, x0, y0, z0, x1, y1, z1, col, mat, info = 0) => put(deps, (x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2, Math.abs(x1 - x0), Math.abs(y1 - y0), Math.abs(z1 - z0), col, mat, info);
+  // a beam from p0 to p1 with a tx x tz section, its x side facing `face`
+  const beam = (deps, p0, p1, tx, tz, col, mat, face = null) => {
+    const dx = p1[0] - p0[0], dy = p1[1] - p0[1], dz = p1[2] - p0[2], L = Math.hypot(dx, dy, dz) || 1e-3;
+    const yx = dx / L, yy = dy / L, yz = dz / L;
+    let xx, xy, xz;
+    if (face) { const k = face[0] * yx + face[1] * yy + face[2] * yz; xx = face[0] - k * yx; xy = face[1] - k * yy; xz = face[2] - k * yz; }
+    else { const [rx, ry] = Math.abs(yy) > 0.9 ? [1, 0] : [0, 1]; xx = ry * yz; xy = -rx * yz; xz = rx * yy - ry * yx; }
+    const xl = Math.hypot(xx, xy, xz) || 1; xx /= xl; xy /= xl; xz /= xl;
+    const zx = xy * yz - xz * yy, zy = xz * yx - xx * yz, zz = xx * yy - xy * yx;
+    seg.set([xx * tx, xy * tx, xz * tx, 0, dx, dy, dz, 0, zx * tz, zy * tz, zz * tz, 0, (p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2, (p0[2] + p1[2]) / 2, 1]);
+    const a = new Float32Array(BOX_STRIDE); a.set(seg); a.set([...col, mat], 16); out.push({ deps, a });
+  };
+
+  for (const b of map.buildings) {
+    const { x0, z0, x1, z1, y0, t } = b, H = b.storeys === 2 ? 6.4 : 3.2, nice = b.cond === 0, ruin = b.cond === 2, look = b.look || {};
+    const walls = b.wallIds.map((id) => map.boxes[id]);
+    // the wall block containing a point (just inside a face)
+    const blockAt = (x, y, z) => { const w = walls.find((w) => x >= w.min[0] - EPS && x <= w.max[0] + EPS && y >= w.min[1] - EPS && y <= w.max[1] + EPS && z >= w.min[2] - EPS && z <= w.max[2] + EPS); return w ? w.id : -1; };
+    // a point on face wi at distance a along it and height y, `o` metres out from the face (negative: into the wall)
+    const facePt = (wi, a, y, o) => wi === 0 ? [a, y, z0 - o] : wi === 1 ? [a, y, z1 + o] : wi === 2 ? [x0 - o, y, a] : [x1 + o, y, a];
+    const inside = (wi, a, y) => { const p = facePt(wi, a, y, -0.1); return blockAt(p[0], p[1], p[2]); };
+    // a slab lying on face wi: along a0..a1, y0..y1, from `o0` to `o1` out from the face
+    const slab = (deps, wi, a0, a1, ya, yb, o0, o1, col, mat, info = 0) => {
+      const p = facePt(wi, a0, ya, o0), q = facePt(wi, a1, yb, o1);
+      boxAt(deps, p[0], p[1], p[2], q[0], q[1], q[2], col, mat, info);
+    };
+    // the outer faces of a wall block, as [wall, a0, a1] spans; ext widens a span past the corner to wrap round it
+    const faces = (w, ext) => {
+      const f = [];
+      const ax = (lo, hi, l0, l1) => [lo - (Math.abs(lo - l0) < EPS ? ext : 0), hi + (Math.abs(hi - l1) < EPS ? ext : 0)];
+      if (w.min[2] <= z0 + EPS) f.push([0, ...ax(w.min[0], w.max[0], x0, x1)]);
+      if (w.max[2] >= z1 - EPS) f.push([1, ...ax(w.min[0], w.max[0], x0, x1)]);
+      if (w.min[0] <= x0 + EPS) f.push([2, ...ax(w.min[2], w.max[2], z0, z1)]);
+      if (w.max[0] >= x1 - EPS) f.push([3, ...ax(w.min[2], w.max[2], z0, z1)]);
+      return f;
+    };
+    const tint = b.tint || [0.75, 0.72, 0.66], l = (tint[0] + tint[1] + tint[2]) / 3;
+    const wallCol = [(tint[0] * 0.6 + l * 0.4) * 0.8, (tint[1] * 0.6 + l * 0.4) * 0.78, (tint[2] * 0.6 + l * 0.4) * 0.74];
+    const trim = wallCol.map((c) => Math.min(1, c * 1.22 + 0.04));   // mouldings: a lighter shade of the render
+    const ab = look.annex;   // an annex is lower and plainer
+
+    // ---- outside ----
+    for (const w of walls) {
+      if (w.inner) continue;
+      const deps = [w.id];
+      for (const [wi, a0, a1] of faces(w, 0.06)) {
+        if (w.min[1] <= y0 + EPS) slab(deps, wi, a0, a1, y0 - 0.45, y0 + 0.5, -0.02, 0.06, STONE, MAT.STONE);   // plinth
+        if (ruin) continue;
+        if (Math.abs(w.max[1] - (y0 + H)) < EPS) {   // cornice: a deep top member over a small bed moulding
+          const [b0, b1] = faces(w, 0.12).find((f) => f[0] === wi).slice(1);
+          slab(deps, wi, b0, b1, y0 + H - 0.16, y0 + H, -0.02, 0.12, trim, MAT.CONCRETE);
+          const [c0, c1] = faces(w, 0.07).find((f) => f[0] === wi).slice(1);
+          slab(deps, wi, c0, c1, y0 + H - 0.26, y0 + H - 0.16, -0.02, 0.07, trim, MAT.CONCRETE);
+        }
+        if (b.storeys === 2 && !look.timber && Math.abs(w.max[1] - (y0 + 3.2)) < EPS) {   // string course at the upper floor
+          const [c0, c1] = faces(w, 0.05).find((f) => f[0] === wi).slice(1);
+          slab(deps, wi, c0, c1, y0 + 3.08, y0 + 3.2, -0.02, 0.05, trim, MAT.CONCRETE);
+        }
+        if (look.timber && w.min[1] >= y0 + 3.2 - EPS) {   // half-timbered upper storey: posts, rails, braces
+          const deps2 = deps, ya = w.min[1], yb = w.max[1];   // a post at the start of each block, and at the far corner
+          slab(deps2, wi, a0 + 0.02, a0 + 0.17, ya, yb, -0.02, 0.035, TIMBER_DARK, MAT.TIMBER);
+          if (Math.abs(a1 - (wi < 2 ? x1 : z1)) < 0.07) slab(deps2, wi, a1 - 0.17, a1 - 0.02, ya, yb, -0.02, 0.035, TIMBER_DARK, MAT.TIMBER);
+          slab(deps2, wi, a0, a1, ya, ya + 0.14, -0.02, 0.04, TIMBER_DARK, MAT.TIMBER);
+          if (Math.abs(yb - (y0 + 3.2 + 1.0)) < EPS && a1 - a0 > 1.2) {   // sill-height panels get a brace
+            const flip = Math.round((a0 - x0 - z0) * 1.7) % 2 === 0, o = 0.016;
+            const p = facePt(wi, flip ? a0 + 0.17 : a1 - 0.17, ya + 0.14, o), q = facePt(wi, flip ? a1 - 0.17 : a0 + 0.17, yb, o);
+            beam(deps2, p, q, 0.13, 0.035, TIMBER_DARK, MAT.TIMBER, wi < 2 ? [1, 0, 0] : [0, 0, 1]);
+          }
+        }
+      }
+    }
+    if (look.timber) {   // top plate under the eaves
+      for (const w of walls) if (!w.inner && Math.abs(w.max[1] - (y0 + H)) < EPS) for (const [wi, a0, a1] of faces(w, 0.04)) slab([w.id], wi, a0, a1, y0 + H - 0.4, y0 + H - 0.26, -0.02, 0.04, TIMBER_DARK, MAT.TIMBER);
+    }
+    // quoins: dressed stones up each corner, long and short faces alternating
+    if (look.quoins && !ruin && !ab) {
+      for (const [cx, cz, wa, wb] of [[x0, z0, 0, 2], [x1, z0, 0, 3], [x0, z1, 1, 2], [x1, z1, 1, 3]]) {
+        let k = 0;
+        for (let y = y0 + 0.5; y + 0.3 <= y0 + H - 0.28; y += 0.34, k++) {
+          const id = blockAt(cx + (cx === x0 ? 0.1 : -0.1), y + 0.17, cz + (cz === z0 ? 0.1 : -0.1));
+          if (id < 0) continue;
+          const la = k % 2 ? 0.32 : 0.56, lb = k % 2 ? 0.56 : 0.32;   // along wall wa, along wall wb
+          slab([id], wa, cx === x0 ? x0 - 0.03 : x1 - la, cx === x0 ? x0 + la : x1 + 0.03, y, y + 0.3, -0.02, 0.03, DRESSED, MAT.CONCRETE);
+          slab([id], wb, cz === z0 ? z0 - 0.03 : z1 - lb, cz === z0 ? z0 + lb : z1 + 0.03, y, y + 0.3, -0.02, 0.03, DRESSED, MAT.CONCRETE);
+        }
+      }
+    }
+    // windows: a stone sill under each, and painted shutters folded back against the wall
+    const sh = SHUTTER_COLS[look.shutters ?? 0].map((c) => c * (nice ? 1 : 0.72));
+    for (const [wi, a0, a1, row] of b.winSpans || []) {
+      const ya = y0 + ROWS[row][0], yb = y0 + ROWS[row][1], am = (a0 + a1) / 2;
+      const ow = nice ? Math.min(1.1, a1 - a0) : a1 - a0, o0 = am - ow / 2, o1 = am + ow / 2;
+      const below = inside(wi, am, ya - 0.1);
+      if (below >= 0) slab([below], wi, o0 - 0.1, o1 + 0.1, ya - 0.07, ya + 0.01, -0.02, 0.11, DRESSED, MAT.CONCRETE);
+      if (ruin) continue;
+      const hash = Math.abs(Math.sin(am * 12.9898 + ya * 4.1 + wi * 78.2)) * 43758.5453 % 1;
+      for (const sd of [-1, 1]) {
+        if (!nice && hash < 0.35 && sd === (hash < 0.17 ? -1 : 1)) continue;   // a weathered house has lost the odd shutter
+        const s0 = sd < 0 ? o0 - ow / 2 : o1, s1 = sd < 0 ? o0 : o1 + ow / 2;
+        const id = inside(wi, (s0 + s1) / 2, (ya + yb) / 2);
+        if (id < 0) continue;
+        slab([id], wi, s0 + 0.02, s1 - 0.02, ya + 0.03, yb - 0.05, 0.0, 0.045, sh, MAT.TIMBER);
+        for (const f of [0.18, 0.5, 0.82]) slab([id], wi, s0 + 0.06, s1 - 0.06, ya + (yb - ya) * f - 0.05, ya + (yb - ya) * f + 0.05, 0.0, 0.065, sh.map((c) => c * 0.82), MAT.TIMBER);
+      }
+    }
+    // doors: a stone step outside, and (most houses) a little tiled canopy on brackets over it
+    for (const d of map.doors) {
+      if (d.building !== b.id) continue;
+      const wi = d.axis === 'x' ? (d.inward > 0 ? 0 : 1) : (d.inward > 0 ? 2 : 3), am = (d.a0 + d.a1) / 2;
+      const jamb = d.jambs[0];
+      slab([jamb], wi, am - DOOR_W / 2 - 0.2, am + DOOR_W / 2 + 0.2, y0 - 0.5, y0 + 0.04, -0.02, 0.42, DRESSED.map((c) => c * 0.85), MAT.CONCRETE);
+      if (!look.canopy || ruin) continue;
+      const lintel = inside(wi, am, y0 + 2.7);
+      if (lintel < 0) continue;
+      const yc = y0 + DOOR_H + 0.42, hw = DOOR_W / 2 + 0.32, dep = 0.8;
+      slab([lintel], wi, am - hw, am + hw, yc, yc + 0.1, 0, dep, [0.42, 0.2, 0.14], MAT.ROOF, b.cond);
+      slab([lintel], wi, am - hw, am + hw, yc - 0.12, yc, dep - 0.05, dep, [0.3, 0.22, 0.15], MAT.TIMBER);   // fascia
+      for (const sd of [-1, 1]) {   // brackets: a diagonal strut from the wall up to the front of the canopy
+        const a = am + sd * (hw - 0.12);
+        beam([lintel], facePt(wi, a, yc - 0.65, 0.02), facePt(wi, a, yc - 0.02, dep - 0.12), 0.07, 0.07, [0.3, 0.22, 0.15], MAT.TIMBER);
+        slab([lintel], wi, a - 0.035, a + 0.035, yc - 0.75, yc, 0, 0.07, [0.3, 0.22, 0.15], MAT.TIMBER);
+      }
+    }
+    // flat roofs: a parapet with a coping round the edge, on each roof tile along it
+    if (!b.gable && !ruin) {
+      for (const id of b.roofIds) {
+        const r = map.boxes[id];
+        if (r.ghost || r.chimney) continue;
+        const yr = r.max[1];
+        for (const [wi, a0, a1] of faces(r, 0.0)) {
+          slab([id], wi, a0 - (Math.abs(a0 - (wi < 2 ? x0 : z0)) < EPS ? 0.04 : 0), a1 + (Math.abs(a1 - (wi < 2 ? x1 : z1)) < EPS ? 0.04 : 0), r.min[1] - 0.02, yr + 0.42, -0.24, 0.04, wallCol, MAT.PLASTER, ((b.cond ?? 1) + 1) * 1000 + y0);
+          slab([id], wi, a0 - (Math.abs(a0 - (wi < 2 ? x0 : z0)) < EPS ? 0.1 : 0), a1 + (Math.abs(a1 - (wi < 2 ? x1 : z1)) < EPS ? 0.1 : 0), yr + 0.42, yr + 0.5, -0.28, 0.1, DRESSED, MAT.CONCRETE);
+        }
+      }
+    }
+    // pitched roofs: gutters along the eaves (and round hipped ends), a downpipe at two corners
+    if (b.gable && !ruin) {
+      const g = b.gable, at = (u, v) => (g.alongX ? [u, v] : [v, u]);
+      for (const s of b.gables) {
+        const u0 = s.u0 - (s.end < 0 ? 0.3 : 0), u1 = s.u1 + (s.end > 0 ? 0.3 : 0);
+        for (const sd of [-1, 1]) {
+          const v = g.c + sd * (g.span / 2 + 0.4), [xa, za] = at(u0, v - 0.06), [xb, zb] = at(u1, v + 0.06);
+          boxAt([s.lo], xa, g.y - 0.14, za, xb, g.y - 0.04, zb, IRON, MAT.METAL);
+        }
+      }
+      if (g.hip) for (const [end, u] of [[-1, g.a0 - 0.4], [1, g.a1 + 0.4]]) {
+        const s = b.gables.find((q) => q.end === end) || b.gables[end < 0 ? 0 : b.gables.length - 1];
+        const [xa, za] = at(u - 0.06, g.c - g.span / 2 - 0.4), [xb, zb] = at(u + 0.06, g.c + g.span / 2 + 0.4);
+        boxAt([s.lo], xa, g.y - 0.14, za, xb, g.y - 0.04, zb, IRON, MAT.METAL);
+      }
+      for (const [k, sd] of [[0, -1], [b.gables.length - 1, 1]]) {
+        const s = b.gables[k], u = k === 0 ? g.a0 + 0.2 : g.a1 - 0.2;
+        const corner = blockAt(...(g.alongX ? [u, y0 + 0.5, g.c + sd * (g.span / 2 - 0.1)] : [g.c + sd * (g.span / 2 - 0.1), y0 + 0.5, u]));
+        const deps = corner >= 0 ? [s.lo, corner] : [s.lo];
+        const v = g.c + sd * (g.span / 2 + 0.07), [px, pz] = at(u, v), [qx, qz] = at(u, g.c + sd * (g.span / 2 + 0.4));
+        boxAt(deps, px - 0.045, y0 + 0.15, pz - 0.045, px + 0.045, g.y - 0.32, pz + 0.045, IRON, MAT.METAL);   // the pipe
+        beam(deps, [px, g.y - 0.34, pz], [qx, g.y - 0.1, qz], 0.08, 0.08, IRON, MAT.METAL);                     // swan neck
+        boxAt(deps, px - 0.06, y0 + 0.1, pz - 0.06, px + 0.06, y0 + 0.24, pz + 0.06, IRON, MAT.METAL);         // shoe
+        for (let y = y0 + 1.2; y < g.y - 0.5; y += 1.4) boxAt(deps, px - 0.06, y, pz - 0.06, px + 0.06, y + 0.04, pz + 0.06, IRON, MAT.METAL);   // brackets
+      }
+    }
+
+    // ---- inside ----
+    const ix0 = x0 + t, ix1 = x1 - t, iz0 = z0 + t, iz1 = z1 - t;
+    const floors = [y0 + (b.floorId !== undefined ? 0.05 : 0)];
+    if (b.storeys === 2) floors.push(y0 + 3.45);
+    for (const w of walls) {   // skirting boards along the inner faces, on each floor
+      for (const fy of floors) {
+        if (w.min[1] > fy + 0.05 || w.max[1] < fy + 0.12) continue;
+        const ins = [];
+        if (w.inner) {
+          if (b.partition.alongX) ins.push(['x', w.min[0], -1, w.min[2], w.max[2]], ['x', w.max[0], 1, w.min[2], w.max[2]]);
+          else ins.push(['z', w.min[2], -1, w.min[0], w.max[0]], ['z', w.max[2], 1, w.min[0], w.max[0]]);
+        } else {
+          if (w.min[2] <= z0 + EPS) ins.push(['z', iz0, 1, Math.max(w.min[0], ix0), Math.min(w.max[0], ix1)]);
+          if (w.max[2] >= z1 - EPS) ins.push(['z', iz1, -1, Math.max(w.min[0], ix0), Math.min(w.max[0], ix1)]);
+          if (w.min[0] <= x0 + EPS) ins.push(['x', ix0, 1, Math.max(w.min[2], iz0), Math.min(w.max[2], iz1)]);
+          if (w.max[0] >= x1 - EPS) ins.push(['x', ix1, -1, Math.max(w.min[2], iz0), Math.min(w.max[2], iz1)]);
+        }
+        for (const [ax, c, dir, a0, a1] of ins) {
+          if (a1 - a0 < 0.05) continue;
+          if (ax === 'z') boxAt([w.id], a0, fy, c - dir * 0.01, a1, fy + 0.13, c + dir * 0.022, SKIRT, MAT.TIMBER);
+          else boxAt([w.id], c - dir * 0.01, fy, a0, c + dir * 0.022, fy + 0.13, a1, SKIRT, MAT.TIMBER);
+        }
+      }
+    }
+    if (!ruin) {   // ceiling joists across the short span, every 0.9 m, under each ceiling tile
+      const across = (ix1 - ix0) <= (iz1 - iz0) ? 'x' : 'z';   // joists run across the narrower span
+      const ceilings = [...b.roofIds.map((id) => map.boxes[id]).filter((r) => !r.ghost && !r.chimney && Math.abs(r.min[1] - (y0 + H)) < EPS)];
+      if (b.storeys === 2) ceilings.push(...b.slabIds.map((id) => map.boxes[id]));
+      for (const r of ceilings) {
+        const yc = r.min[1], [l0, l1] = across === 'x' ? [r.min[2], r.max[2]] : [r.min[0], r.max[0]], base = across === 'x' ? z0 : x0;
+        const [s0, s1] = across === 'x' ? [Math.max(r.min[0], ix0), Math.min(r.max[0], ix1)] : [Math.max(r.min[2], iz0), Math.min(r.max[2], iz1)];
+        if (s1 - s0 < 0.1) continue;
+        for (let u = base + 0.45 + Math.ceil((l0 - base - 0.45) / 0.9 - 1e-6) * 0.9; u < l1 - 0.05; u += 0.9) {
+          if ((across === 'x' ? u < iz0 + 0.1 || u > iz1 - 0.1 : u < ix0 + 0.1 || u > ix1 - 0.1)) continue;
+          if (across === 'x') boxAt([r.id], s0, yc - 0.17, u - 0.07, s1, yc + 0.01, u + 0.07, [0.27, 0.19, 0.12], MAT.TIMBER);
+          else boxAt([r.id], u - 0.07, yc - 0.17, s0, u + 0.07, yc + 0.01, s1, [0.27, 0.19, 0.12], MAT.TIMBER);
+        }
+      }
+    }
+    // the partition's doorway: a timber casing on both faces, standing while the wall either side does
+    const P = b.partition;
+    if (P && P.jambs.length && P.lintel >= 0) {
+      const deps = [...P.jambs, P.lintel], col = [0.62, 0.58, 0.5], top = y0 + 2.2;
+      for (const sd of [-1, 1]) {
+        const c = P.c + sd * 0.115;
+        const bx = (u0, u1, ya, yb) => P.alongX ? boxAt(deps, c - 0.015, ya, u0, c + 0.015, yb, u1, col, MAT.TIMBER) : boxAt(deps, u0, ya, c - 0.015, u1, yb, c + 0.015, col, MAT.TIMBER);
+        bx(P.d0 - 0.09, P.d1 + 0.09, top - 0.02, top + 0.08);
+        bx(P.d0 - 0.09, P.d0 + 0.01, y0, top);
+        bx(P.d1 - 0.01, P.d1 + 0.09, y0, top);
+      }
+    }
+  }
+  map._houseDetail = out;
+  return out;
+}
