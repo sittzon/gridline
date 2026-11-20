@@ -156,6 +156,7 @@ uniform vec4 uFlags[5];
 uniform sampler2D uGroundFx;  // r: ruts/mud, g: scorch, b: churned earth
 uniform sampler2D uRoad;      // dirt roads: 1 - distance to centre line / 4 m
 uniform sampler2D uDetail;    // baked ground detail: rg normal, b tone, a stones
+uniform sampler2D uFields;    // baked map-wide noise fields (FIELDGEN_FS): meadow tone, dry grass, forest floor, worn earth
 uniform vec4 uPads[8];        // vehicle depots: x, z, yaw, type (0 tank, 1 jeep: asphalt bay; 2 helicopter: helipad)
 uniform int uPadCount;
 // Depot pad decal at p: returns paint/surface colour in rgb and coverage in a
@@ -216,22 +217,23 @@ void main(){
   vec2 guv = (p + uMapSize * 0.5) / uMapSize;
   float gt = 1.0 / 1024.0;
   vec4 gfx = texture(uGroundFx, guv);
+  vec4 fld = texture(uFields, guv);
   float gx = texture(uGroundFx, guv + vec2(gt, 0)).r - texture(uGroundFx, guv - vec2(gt, 0)).r;
   float gz = texture(uGroundFx, guv + vec2(0, gt)).r - texture(uGroundFx, guv - vec2(0, gt)).r;
   float e = 0.15;
   float h0 = vnoise(p * 1.3), hx = vnoise((p + vec2(e, 0)) * 1.3), hz = vnoise((p + vec2(0, e)) * 1.3);
   vec3 n = normalize(vNormal + vec3(h0 - hx, 0.0, h0 - hz) * 0.9 + vec3(gx, 0.0, gz) * 3.0 + vec3(dn.x, 0.0, dn.y) * 0.9 * dk);
-  float n1 = fbm2(p * 0.05), n2 = vnoise(p * 0.7), n3 = vnoise(p * 3.1);
+  float n1 = fld.r, n2 = vnoise(p * 0.7), n3 = vnoise(p * 3.1);
   vec3 grass = mix(vec3(0.11, 0.15, 0.055), vec3(0.23, 0.24, 0.1), n1) * (0.8 + 0.35 * n2);
-  grass = mix(grass, vec3(0.36, 0.31, 0.18), smoothstep(0.5, 0.78, fbm2(p * 0.013 + 3.0)) * 0.85);   // dry, trampled grass
-  grass = mix(grass, vec3(0.08, 0.12, 0.05), smoothstep(0.45, 0.7, fbm2(p * 0.011 + 99.0)) * 0.5); // forest floor
+  grass = mix(grass, vec3(0.36, 0.31, 0.18), smoothstep(0.5, 0.78, fld.g) * 0.85);   // dry, trampled grass
+  grass = mix(grass, vec3(0.08, 0.12, 0.05), smoothstep(0.45, 0.7, fld.b) * 0.5); // forest floor
   vec3 dirt = vec3(0.31, 0.24, 0.16) * (0.78 + 0.4 * n3);
   vec3 rock = vec3(0.39, 0.38, 0.36) * (0.65 + 0.5 * vnoise(p * 0.35 + wp.y * 0.4));
   vec3 sand = vec3(0.42, 0.38, 0.3) * (0.9 + 0.15 * n3);
   float slope = 1.0 - vNormal.y;
   vec3 col = grass;
   float dirtAmt = smoothstep(0.10, 0.22, slope + (n2 - 0.5) * 0.12);
-  dirtAmt = max(dirtAmt, smoothstep(0.56, 0.74, fbm2(p * 0.021 + 40.0)) * 0.75);                    // worn earth between positions
+  dirtAmt = max(dirtAmt, smoothstep(0.56, 0.74, fld.a) * 0.75);                    // worn earth between positions
   col = mix(col, dirt, dirtAmt);
   col = mix(col, rock, smoothstep(0.28, 0.42, slope + (n3 - 0.5) * 0.05));
   col = mix(sand, col, smoothstep(0.35, 1.3, wp.y + n2 * 0.6));
@@ -1102,6 +1104,11 @@ void main(){
   scale *= 1.0 - smoothstep(0.45, 0.65, max(max(gfx.r, gfx.g), gfx.b));   // bare ground on churned earth, ruts, craters, crate pads
   { float rd = (1.0 - texture(uRoad, (pos + uMapSize * 0.5) / uMapSize).r) * 4.0;   // roads: bare tracks, short grass on the crown
     scale *= max(smoothstep(1.4, 2.3, rd), (1.0 - smoothstep(0.2, 0.42, rd)) * 0.45); }
+  if (scale < 0.01) {   // bare cell (road, flag square, crater, too sparse here): skip the blade work, nothing is drawn
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    vWorld = vec3(0.0); vH = 0.0; vShade = 0.0; vFlower = -1.0; vN = vec3(0.0, 1.0, 0.0); vSide = vec3(0.0); vU = 0.0; vDry = 0.0; vCov = 1.0;
+    return;
+  }
   float ang = r1 * 6.2831;
   float c = cos(ang), s = sin(ang);
   vec3 p = aPos;
@@ -1136,7 +1143,7 @@ void main(){
   vH = t; vShade = r2;
   vDry = hash12(cell + aPos.xz * 97.0);
   vFlower = -1.0; // no flower tips: they alias into bright specks at distance
-  gl_Position = scale < 0.01 ? vec4(2.0, 2.0, 2.0, 1.0) : uViewProj * vec4(vWorld, 1.0);
+  gl_Position = uViewProj * vec4(vWorld, 1.0);
 }`;
 
 export const GRASS_FS = /* glsl */ `
@@ -1725,6 +1732,18 @@ void main(){
 export const DEPTH_FS = /* glsl */ `out vec4 o; void main(){ o = vec4(1); }`;
 
 // ---------------- Post processing ----------------
+// The terrain's large-scale noise fields, baked once over the whole map (1024^2, ~0.4 m a texel): each is a 4-octave
+// fbm the terrain shader used to evaluate per pixel. Their finest octave has a ~2.4 m period, so the bake loses nothing.
+export const FIELDGEN_FS = /* glsl */ `
+${NOISE}
+in vec2 vUV;
+uniform float uMapSize;
+out vec4 o;
+void main(){
+  vec2 p = vUV * uMapSize - uMapSize * 0.5;
+  o = vec4(fbm2(p * 0.05), fbm2(p * 0.013 + 3.0), fbm2(p * 0.011 + 99.0), fbm2(p * 0.021 + 40.0));
+}`;
+
 export const FS_TRI_VS = /* glsl */ `
 layout(location=0) in vec2 aPos;
 out vec2 vUV;

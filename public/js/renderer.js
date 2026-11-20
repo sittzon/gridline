@@ -17,6 +17,7 @@ export const MESH = {};
 const TREE_STRIDE = 8;
 const FX_SIZE = 1024;
 const GRASS_TILE = 16;
+const GRASS_NEAR_FULL = 2.5;   // m: near-field tiles starting closer than this get the full 14-strand clumps
 const TERRAIN_CHUNK = 16;   // terrain cells per culling chunk side (40 m)
 // how each prop mesh is shaded: colour (or a few variants picked per instance), material, extra meshes drawn with it
 export const PROP_LOOK = {
@@ -467,6 +468,7 @@ export class Renderer {
     this.buildGeometry();
     this.bakeLeafAtlas();
     this.bakeGroundDetail();
+    this.bakeTerrainFields();
     this.createGroundFx();
     this.createRoadTex();
     this.setQuality(qualityName);
@@ -677,12 +679,27 @@ export class Renderer {
     this.setFoliage();
 
     // far field: sparse 4-blade tufts every 0.5 m; near field: dense clumps of thin strands every 0.17 m
-    const mkGrass = (geo) => { const o = { vao: mkVAO(), verts: geo.length / 8 }; buf(geo); attr(0, 3, 32, 0); attr(1, 4, 32, 12); attr(2, 1, 32, 28); gl.bindVertexArray(null); return o; };
+    // indexed: the triangle list's shared corners become one vertex each (a quad shades 4 vertices, not 6)
+    const mkGrass = (geo) => {
+      const seen = new Map(), verts = [], idx = [];
+      for (let i = 0; i < geo.length; i += 8) {
+        const key = Array.prototype.join.call(geo.subarray(i, i + 8), ',');
+        let k = seen.get(key);
+        if (k === undefined) { k = verts.length / 8; seen.set(key, k); for (let j = 0; j < 8; j++) verts.push(geo[i + j]); }
+        idx.push(k);
+      }
+      const o = { vao: mkVAO(), count: idx.length };
+      buf(new Float32Array(verts)); attr(0, 3, 32, 0); attr(1, 4, 32, 12); attr(2, 1, 32, 28);
+      buf(new Uint16Array(idx), gl.ELEMENT_ARRAY_BUFFER);
+      gl.bindVertexArray(null); return o;
+    };
     this.grass = mkGrass(grassGeometry({ blades: 4, spread: 0.1, wMin: 0.035, wMax: 0.05, segs: 2 }));
     this.grassNear = mkGrass(grassGeometry({ blades: 14, spread: 0.11, wMin: 0.007, wMax: 0.016, segs: 3, hMin: 0.45, hMax: 1.05, lean: [0.05, 0.3], seed: 11 }));
     // sparser stand-ins for the outer tiles of each layer: fewer, wider blades with fewer segments (same coverage)
     this.grassLo = mkGrass(grassGeometry({ blades: 2, spread: 0.1, wMin: 0.06, wMax: 0.085, segs: 1 }));
     this.grassNearLo = mkGrass(grassGeometry({ blades: 6, spread: 0.11, wMin: 0.014, wMax: 0.03, segs: 2, hMin: 0.45, hMax: 1.05, lean: [0.05, 0.3], seed: 11 }));
+    // the near field's middle band (beyond GRASS_NEAR_FULL): 10 slightly wider strands per clump instead of 14
+    this.grassNearMid = mkGrass(grassGeometry({ blades: 10, spread: 0.11, wMin: 0.008, wMax: 0.018, segs: 3, hMin: 0.45, hMax: 1.05, lean: [0.05, 0.3], seed: 11 }));
 
     const W = 700, wv = [];
     const S = 8, step = (2 * W) / S;
@@ -903,6 +920,26 @@ export class Renderer {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  }
+
+  // The terrain's large-scale noise fields over the whole map (FIELDGEN_FS), baked once: four texture channels instead
+  // of four fbm evaluations per terrain pixel
+  bakeTerrainFields() {
+    const gl = this.gl, S = 1024;
+    const prog = new Program(gl, SH.FS_TRI_VS, SH.FIELDGEN_FS);
+    this.fieldTex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, this.fieldTex);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, S, S);
+    for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+    const fbo = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.fieldTex, 0);
+    gl.viewport(0, 0, S, S);
+    gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
+    prog.use().f('uMapSize', MAP_SIZE);
+    gl.bindVertexArray(this.fsTri); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.bindVertexArray(null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.deleteFramebuffer(fbo); gl.deleteProgram(prog.p);
   }
 
   // Tileable ground detail (normal, tone, stones), baked once; mipmapped + anisotropic for grazing views.
@@ -1402,7 +1439,8 @@ export class Renderer {
   }
   // Grass grid (n x n cells around the centre) in tiles of GRASS_TILE cells: tiles outside the view frustum or beyond
   // the fade radius are skipped, and each row's visible run of tiles goes out as one instanced draw (uRect).
-  drawGrassLayer(p, layer, n, spacing, gc, lo = null, loDist = 1e9) {
+  // tiers by a tile's nearest distance: `layer` within midDist (or loDist without `mid`), `mid` to loDist, `lo` beyond
+  drawGrassLayer(p, layer, n, spacing, gc, lo = null, loDist = 1e9, mid = null, midDist = 0) {
     const gl = this.gl, T = GRASS_TILE, tiles = Math.ceil(n / T);
     const cx = gc[0], cz = gc[gc.length === 2 ? 1 : 2];
     const bx = Math.floor(cx / spacing) * spacing - n * 0.5 * spacing, bz = Math.floor(cz / spacing) * spacing - n * 0.5 * spacing;
@@ -1429,16 +1467,16 @@ export class Renderer {
               vis = this.sphereVisible(mx, (lo_ + hi) * 0.5 + 0.5, mz, Math.hypot(half * 1.42, vy) + 0.5);
             }
           }
-          if (vis) k = lo && dc - half > loDist ? 2 : 1;
+          if (vis) k = lo && dc - half > loDist ? 2 : mid && dc - half > midDist ? 3 : 1;
         }
         if (k !== runK) {
           if (runK) {
-            const L = runK === 2 ? lo : layer;
+            const L = runK === 2 ? lo : runK === 3 ? mid : layer;
             const x0 = run0 * T, w = Math.min(tx * T, n) - x0;
             gl.bindVertexArray(L.vao);
             gl.uniform4i(loc, x0, z0, w, h);
-            gl.drawArraysInstanced(gl.TRIANGLES, 0, L.verts, w * h);
-            this.stats.draws++; this.stats.tris += (L.verts / 3) * w * h;
+            gl.drawElementsInstanced(gl.TRIANGLES, L.count, gl.UNSIGNED_SHORT, 0, w * h);
+            this.stats.draws++; this.stats.tris += (L.count / 3) * w * h;
           }
           run0 = tx; runK = k;
         }
@@ -1651,18 +1689,21 @@ export class Renderer {
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.enable(gl.CULL_FACE);
 
-    P.terrain.use(); this.setCommon(P.terrain, this.viewProj);
-    gl.uniform4fv(P.terrain.u('uFlags[0]'), f.flags);
+    const PT = P.terrain;
+    PT.use(); this.setCommon(PT, this.viewProj);
+    gl.uniform4fv(PT.u('uFlags[0]'), f.flags);
     if (!this.padData) {   // vehicle depots: (x, z, yaw, type) - asphalt bays, helipads (terrain decals)
       this.padData = new Float32Array(32);
       (this.map.vehicleSpawns || []).slice(0, 8).forEach((sp, i) => this.padData.set([sp.x, sp.z, sp.yaw, sp.type], i * 4));
       this.padCount = Math.min(8, (this.map.vehicleSpawns || []).length);
     }
-    gl.uniform4fv(P.terrain.u('uPads[0]'), this.padData); P.terrain.i('uPadCount', this.padCount);
+    gl.uniform4fv(PT.u('uPads[0]'), this.padData); PT.i('uPadCount', this.padCount);
     gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, this.fxTex);
-    P.terrain.i('uGroundFx', 2).f('uMapSize', MAP_SIZE);
-    gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, this.detailTex); P.terrain.i('uDetail', 4);
-    gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, this.roadTex); P.terrain.i('uRoad', 5);
+    PT.i('uGroundFx', 2).f('uMapSize', MAP_SIZE);
+    gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, this.detailTex); PT.i('uDetail', 4);
+    gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, this.fieldTex); PT.i('uFields', 3);
+    gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, this.roadTex); PT.i('uRoad', 5);
+    if (sk.terrainShade) P.terrainD.use().m4('uViewProj', this.viewProj);   // BF.bench: same triangles, trivial shading
     gl.bindVertexArray(this.terrain.vao); if (!sk.terrain) this.drawTerrainChunks();
 
     this.pmark('static');
@@ -1712,10 +1753,11 @@ export class Renderer {
       gl.uniform4fv(P.grass.u('uBenders[0]'), this.benders);
       this.drawGrassLayer(P.grass, this.grass, n, 0.5, gc, this.grassLo, 30);
       const nn = this.q.grassNear;
-      if (nn > 0) {
+      if (nn > 0 && !sk.grassNear) {
         P.grass.i('uGridN', nn).f('uSpacing', 0.17).f('uNear', 1);
         this.pmark('grassNear');
-        this.drawGrassLayer(P.grass, this.grassNear, nn, 0.17, gc, this.grassNearLo, 5.5);
+        // full clumps up close, the 10-strand ones to 5.5 m, the sparse ones beyond
+        this.drawGrassLayer(P.grass, this.grassNear, nn, 0.17, gc, this.grassNearLo, 5.5, this.grassNearMid, GRASS_NEAR_FULL);
       }
       gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
     }
