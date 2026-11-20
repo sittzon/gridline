@@ -2986,16 +2986,18 @@ function perfOverlay(dt, simMs, submitMs) {
 // (panel on the right in landscape, along the bottom in portrait). hud.drawDeploy projects its markers over it.
 const OVERHEAD_FOV = 0.7, OVERHEAD_PITCH = -1.48, SPAWN_DUR = 1.4;
 // ---- title screen: a slow orbiting camera on whoever is in the thick of it; cuts to a new subject every ~10 s ----
+// With nobody in the battle (no bots, no players) it tours the towns instead: one flag after another.
 function spectateCam(dt) {
   const S = G.spec || (G.spec = { id: null, kind: 'p', t: 99, ang: Math.random() * 6.28, fx: 0, fy: 0, fz: 0, dir: 1 });
   S.t += dt;
-  const subject = () => S.kind === 'v' ? G.vehicles.get(S.id) : G.remote.get(S.id);
+  const subject = () => S.kind === 'v' ? G.vehicles.get(S.id) : S.kind === 'f' ? (map.flags[S.id] && { ...map.flags[S.id], alive: 1, veh: -1 }) : G.remote.get(S.id);
   let sub = S.id !== null ? subject() : null;
   if (!sub || !sub.alive || S.t > 11 || (S.kind === 'p' && sub.veh >= 0)) {
     // pick: soldiers that have been shooting rank first, then crewed vehicles, then anyone alive
     const cands = [];
     for (const r of G.remote.values()) if (r.alive && r.veh < 0 && r.id !== S.id) cands.push({ id: r.id, kind: 'p', w: 1 + (r.spotted > 0.3 ? 4 : 0) + Math.random() });
     for (const v of G.vehicles.values()) if (v.alive && v.occ && v.id !== S.id) cands.push({ id: v.id, kind: 'v', w: 2.5 + Math.random() });
+    if (!cands.length) map.flags.forEach((f, i) => { if (!(S.kind === 'f' && S.id === i)) cands.push({ id: i, kind: 'f', w: Math.random() }); });   // an empty battle: the towns
     cands.sort((a, b) => b.w - a.w);
     const pick = cands[0];
     if (pick) {
@@ -3007,7 +3009,8 @@ function spectateCam(dt) {
   const k = 1 - Math.exp(-dt * 3);
   S.fx += (sub.x - S.fx) * k; S.fy += (sub.y - S.fy) * k; S.fz += (sub.z - S.fz) * k;
   S.ang += dt * 0.07 * S.dir;
-  const veh = S.kind === 'v', rad = veh ? 52 : 34, up = veh ? 22 : 14.5, look = veh ? 3 : 2.5;   // pulled back, looking down at a shallow angle: the battle and the land beyond it
+  const veh = S.kind === 'v', town = S.kind === 'f';
+  const rad = town ? 58 : veh ? 52 : 34, up = town ? 26 : veh ? 22 : 14.5, look = town ? 7 : veh ? 3 : 2.5;   // pulled back, looking down at a shallow angle: the battle and the land beyond it
   const tgt = [S.fx, S.fy + look, S.fz];
   // swing the orbit until the subject is in plain view (walls, trees and hills in the way)
   let pos = null;
@@ -3015,7 +3018,7 @@ function spectateCam(dt) {
     const a = S.ang + i * 1.05, x = S.fx + Math.sin(a) * rad, z = S.fz + Math.cos(a) * rad;
     const y = Math.max(S.fy + up, map.heightAt(x, z) + 4.5);   // well clear of the grass on a slope
     const dx = tgt[0] - x, dy = tgt[1] - y, dz = tgt[2] - z, l = Math.hypot(dx, dy, dz);
-    if (!map.raycast(x, y, z, dx / l, dy / l, dz / l, l - 1.5)) { pos = [x, y, z]; if (i) S.ang = a; }
+    if (map.raycast(x, y, z, dx / l, dy / l, dz / l, l - 1.5).kind == null) { pos = [x, y, z]; if (i) S.ang = a; }   // raycast always returns a hit record; kind null = clear
   }
   if (!pos) { const a = S.ang, x = S.fx + Math.sin(a) * rad, z = S.fz + Math.cos(a) * rad; pos = [x, Math.max(S.fy + up * 2, map.heightAt(x, z) + 6), z]; }
   const dx = tgt[0] - pos[0], dz = tgt[2] - pos[2];
