@@ -199,7 +199,7 @@ export function stepPlayer(s, inp, map, dt) {
     if (s.vy <= 0 && top - s.y <= 0.6) { s.y = top; s.vy = 0; s.onGround = 1; }
     else if (s.vy > 0) { s.y = Math.min(s.y, bx.min[1] - h - EPS); s.vy = 0; }
   }
-  const g = map.heightAt(s.x, s.z);
+  const g = map.solidAt ? map.solidAt(s.x, s.z) : map.heightAt(s.x, s.z);   // (solidAt: the ground, or the ice on frozen water)
   if (s.y <= g) { s.y = g; if (s.vy < 0) s.vy = 0; s.onGround = 1; }
   else if (wasGround && s.vy <= 0 && !s.onGround) {
     // stick to the ground or a bridge deck walking downhill, unless standing on something else

@@ -1095,7 +1095,8 @@ export class Renderer {
   biomePal() {
     if (this._palMap === this.map) return this._pal;
     const P = biome(this.map.biome).palette;
-    this._pal = { ground: new Float32Array(['grassA', 'grassB', 'dry', 'dirt', 'rock', 'sand', 'standLush', 'standDry'].flatMap((k) => P[k])), blade: new Float32Array([...P.bladeBase, ...P.bladeTip]) };
+    const Bm = biome(this.map.biome);
+    this._pal = { ground: new Float32Array(['grassA', 'grassB', 'dry', 'dirt', 'rock', 'sand', 'standLush', 'standDry'].flatMap((k) => P[k])), blade: new Float32Array([...P.bladeBase, ...P.bladeTip]), snow: Bm.snow || 0, grass: Bm.grass ?? 1 };
     this._palMap = this.map;
     return this._pal;
   }
@@ -1237,7 +1238,7 @@ export class Renderer {
       if (b.chimney) data.set(b.cap ? [0.5, 0.48, 0.44, MAT.CONCRETE] : [0.5, 0.25, 0.16, MAT.STONE], o);   // brick stack, cast cap
       else if (b.kind === KIND.WALL) { const c = b.color || [0.75, 0.72, 0.66]; const l = (c[0] + c[1] + c[2]) / 3; data[o] = (c[0] * 0.6 + l * 0.4) * 0.8; data[o + 1] = (c[1] * 0.6 + l * 0.4) * 0.78; data[o + 2] = (c[2] * 0.6 + l * 0.4) * 0.74; data[o + 3] = MAT.PLASTER; }
       else if (b.kind === KIND.LANDMARK) {
-        const material = { brick: [0.55, 0.27, 0.17, MAT.STONE], pale: [0.82, 0.78, 0.63, MAT.CONCRETE], metal: [0.2, 0.21, 0.21, MAT.METAL] };
+        const material = { brick: [0.55, 0.27, 0.17, MAT.STONE], pale: [0.82, 0.78, 0.63, MAT.CONCRETE], metal: [0.2, 0.21, 0.21, MAT.METAL], pylon: [0.7, 0.48, 0.08, MAT.METAL], bull: [0.5, 0.09, 0.07, MAT.METAL] };   // pylon / bull: the cable car's painted steel
         data.set(material[b.surface] || [0.49, 0.47, 0.42, MAT.CONCRETE], o);
       }
       else if (b.prop && PROP_LOOK[b.prop]) { const look = PROP_LOOK[b.prop]; data.set([...look.cols[0], look.mat], o); }
@@ -1601,7 +1602,7 @@ export class Renderer {
       .v3('uSkyZen', E.zen).v3('uSkyHor', E.hor).v3('uSunGlow', E.glow).v3('uAmbSky', E.ambSky).v3('uAmbGnd', E.ambGnd).v3('uFlashAmb', E.flashAmb)
       .f('uNight', E.night).f('uCloud', E.cloud).f('uWet', E.wet).f('uRain', E.rain).v4('uWind', E.wind).v4('uDrift', this.drift || [0, 0, 0, 0])
       .f('uTime', this.time).m4('uShadowMat', this.shadowMat).f('uShadowTexel', 1 / this.shadowSize).f('uFogDensity', E.fog * (1 - Math.min(1, (this.overhead || 0) * 3) * 0.96)).f('uUnder', this.under || 0)
-      .i('uNumLights', this.numLights);
+      .i('uNumLights', this.numLights).f('uSnow', this.map ? this.biomePal().snow : 0);
     if (this.numLights) {
       gl.uniform4fv(p.u('uLightPos[0]'), this.lightPos); gl.uniform4fv(p.u('uLightCol[0]'), this.lightCol); gl.uniform4fv(p.u('uLightDir[0]'), this.lightDir);
       const lo = p.u('uLightOcc[0]'); if (lo) { gl.uniform4fv(lo, this.lightOcc); gl.uniform2fv(p.u('uLightOccTop[0]'), this.lightOccTop); }
@@ -1939,7 +1940,7 @@ export class Renderer {
       }
     }
     // puddles need standing water: smoothstep(0.35, 0.8, uWet) in the shader is zero below 0.35
-    const wet = (E.wet > 0.35) !== !!sk.terrainWetSwap;   // BF.bench 'terrainWetSwap': the other variant, to compare
+    const wet = (E.wet > 0.35 && !this.biomePal().snow) !== !!sk.terrainWetSwap;   // (no rain puddles on snow)   // BF.bench 'terrainWetSwap': the other variant, to compare
     if (sk.terrainShade) { P.terrainD.use().m4('uViewProj', this.viewProj); gl.bindVertexArray(this.terrain.vao); if (!sk.terrain) this.drawTerrainChunks(null); }   // BF.bench: same triangles, trivial shading
     else for (const pads of [false, true]) {
       const PT = this.q.terrainLite ? (pads ? P.terrainLitePads : P.terrainLite) : pads ? (wet ? P.terrainWetPads : P.terrainPads) : (wet ? P.terrainWet : P.terrain);
@@ -2008,7 +2009,7 @@ export class Renderer {
       const gc = f.grassCenter || cam.pos; P.grass.v2('uGrassCenter', gc[0], gc[gc.length === 2 ? 1 : 2]);
       gl.uniform4fv(P.grass.u('uFlags[0]'), f.flags);
       gl.uniform4fv(P.grass.u('uPlots[0]'), this.plotData());
-      gl.uniform3fv(P.grass.u('uBlade[0]'), this.biomePal().blade);
+      gl.uniform3fv(P.grass.u('uBlade[0]'), this.biomePal().blade); P.grass.f('uGrassDens', this.biomePal().grass);
       gl.uniform4fv(P.grass.u('uBenders[0]'), this.benders);
       P.grass.v2('uGrassWind', this.grassPhase, this.windEase);
       this.drawGrassLayer(P.grass, this.grass, n, 0.5, gc, this.grassLo, 30);
@@ -2061,7 +2062,8 @@ export class Renderer {
       const drops = Math.round(this.q.rain * Math.min(1, E.rain * 1.3));
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
       P.rain.use().m4('uViewProj', this.viewProj).v3('uCamPos', this.camPos).f('uTime', this.time).v4('uWind', E.wind)
-        .f('uMapSize', MAP_SIZE).f('uHeightRes', MAP_RES).f('uIndoor', f.indoor ? 1 : 0).f('uPxScale', 2 * Math.tan(cam.fov / 2) / this.h);
+        .f('uMapSize', MAP_SIZE).f('uHeightRes', MAP_RES).f('uIndoor', f.indoor ? 1 : 0).f('uPxScale', 2 * Math.tan(cam.fov / 2) / this.h)
+        .f('uSnowfall', this.biomePal().snow > 0 ? 1 : 0);
       const rc = [E.ambSky[0] * 1.6 + E.sunColor[0] * 0.15 + E.flashAmb[0], E.ambSky[1] * 1.6 + E.sunColor[1] * 0.15 + E.flashAmb[1], E.ambSky[2] * 1.7 + E.sunColor[2] * 0.15 + E.flashAmb[2]];
       P.rain.v3('uRainColor', rc);
       gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.heightTex); P.rain.i('uHeight', 1);

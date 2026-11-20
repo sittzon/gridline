@@ -10,7 +10,7 @@ import { runBench } from './bench.js';
 import { Input, CONTROLS } from './input.js';
 import { Net } from './net.js';
 import { Hud, TEAM_CSS, gridRef, setKeyLabel, kbd } from './hud.js';
-import { createMap, resetMap, deformCrater, doorAt, setDoor, DOOR_W, DOOR_H, WATER_LEVEL, KIND, MAP_SIZE, PLAY_BOUND, impactSurface, ROAD_HALF, BRIDGE_HALF, TOWER, TOWER_FEET, TOWER_BREAKS, towerHalf, towerDirVec, towerLay, toppleTower, landTower, TOWER_TICKETS } from '/shared/map.js';
+import { CABLE, createMap, resetMap, deformCrater, doorAt, setDoor, DOOR_W, DOOR_H, WATER_LEVEL, KIND, MAP_SIZE, PLAY_BOUND, impactSurface, ROAD_HALF, BRIDGE_HALF, TOWER, TOWER_FEET, TOWER_BREAKS, towerHalf, towerDirVec, towerLay, toppleTower, landTower, TOWER_TICKETS } from '/shared/map.js';
 import { createPlayerState, copyPlayerState, stepPlayer, shotDirection, shotSeed, rayPlayer, eyeHeight } from '/shared/sim.js';
 import { readSelf, readEnv, readRosterEntry, quantizeInput, E, HIT } from '/shared/protocol.js';
 import { DT, TICK_RATE, WEAPONS, START_TICKETS, FLAG, PROJ, SNAPSHOT_EVERY, PLAYER, BOOM, KW, KW_NAMES, BTN, AMMO_CRATE, CLASS, CLASS_NAMES, ABILITY, GRENADE, CALLOUT, CALLOUT_LABELS, RIFLE_HANDLING, SURFACE, TEAM_NAMES } from '/shared/constants.js';
@@ -20,6 +20,7 @@ import {
 } from '/shared/vehicles.js';
 import { lerp, lerpAngle, clamp, mat4, wrapAngle, dirFromAngles, smoothstep } from '/shared/math.js';
 import { levelLabel } from '/shared/levels.js';
+import { biome } from '/shared/biomes.js';
 
 const $ = (s) => document.querySelector(s);
 const canvas = $('#gl');
@@ -351,7 +352,7 @@ const net = new Net({
 });
 
 function depotPads() {
-  for (const sp of map.vehicleSpawns) renderer.splat(sp.x, sp.z, sp.type === VT.HELI ? 5.8 : sp.type === VT.TANK ? 5.5 : 4.1, sp.type === VT.HELI ? 5.8 : sp.type === VT.TANK ? 3.8 : 2.9, 0, 0, 0, 0.8);   // depots face along x   // no grass on the pads (drawn by the terrain shader)
+  for (const sp of map.vehicleSpawns) if (sp.type !== VT.GONDOLA) renderer.splat(sp.x, sp.z, sp.type === VT.HELI ? 5.8 : sp.type === VT.TANK ? 5.5 : 4.1, sp.type === VT.HELI ? 5.8 : sp.type === VT.TANK ? 3.8 : 2.9, 0, 0, 0, 0.8);   // depots face along x   // no grass on the pads (drawn by the terrain shader)
   for (const c of map.ammo) renderer.splat(c.x, c.z, 3.2, 3.2, 0, 0, 0, 0.75);
   for (const w of map.wires || []) renderer.splat(w.x, w.z, 2.9, 1.8, Math.atan2(w.uz, w.ux), 0, 0, 0.8);   // trampled strip: wire you can see before you walk into it
   // no grass growing up through building floors (rectangular rut-channel splat covers the footprint)
@@ -554,19 +555,19 @@ function drawWires(dt, eye) {
   if (!wireSpans) {
     // map.powerSpans: pole to pole, pole to a house's eaves, house to house; each end held up by a box (the pole's
     // collider, the wall block the insulator is fixed to) and gone with it
-    wireSpans = (map.powerSpans || []).map((sp) => ({ a: sp.a, b: sp.b, boxes: sp.boxes, ph: Math.random() * 6.28, kick: 0 }));
+    wireSpans = (map.powerSpans || []).map((sp) => ({ a: sp.a, b: sp.b, boxes: sp.boxes, ph: Math.random() * 6.28, kick: 0, cable: !!sp.cable }));
   }
   for (let i = wireKicks.length - 1; i >= 0; i--) if ((wireKicks[i].t += dt) > 0.2) wireKicks.splice(i, 1);
   const wind = (G.env.windSpeed || 0) * (0.5 + G.env.rain * 0.8);
   for (const sp of wireSpans) {
     if (!G.visAlive[sp.boxes[0]] || !G.visAlive[sp.boxes[1]]) continue;   // a felled pole or a shot-away wall drops its spans
     const mx = (sp.a[0] + sp.b[0]) / 2, mz = (sp.a[2] + sp.b[2]) / 2;
-    if (Math.hypot(mx - eye[0], mz - eye[2]) > 170) continue;
+    if (Math.hypot(mx - eye[0], mz - eye[2]) > (sp.cable ? 420 : 170)) continue;   // the cable car's haul cables carry far
     for (const k of wireKicks) { const d = Math.hypot(k.x - mx, k.z - mz); if (d < 45) sp.kick = Math.max(sp.kick, k.k * (1 - d / 45)); }
     let heli = 0;
     for (const v of G.vehicles.values()) if (v.type === VT.HELI && v.rotorSpeed > 10) { const d = Math.hypot(v.x - mx, v.z - mz), alt = v.y - sp.a[1]; if (d < 30 && alt < 25) heli = Math.max(heli, (1 - d / 30) * (1 - Math.max(0, alt) / 25)); }
     sp.kick *= Math.exp(-dt * 0.9);
-    const amp = 0.012 * wind + heli * 0.6 + sp.kick * 0.9;
+    const amp = sp.cable ? 0 : 0.012 * wind + heli * 0.6 + sp.kick * 0.9;   // (the haul cables are taut under their cabins)
     const span = Math.hypot(sp.b[0] - sp.a[0], sp.b[2] - sp.a[2]), sag = span * 0.035;
     const nx = -(sp.b[2] - sp.a[2]) / span, nz = (sp.b[0] - sp.a[0]) / span;   // sideways, across the line
     for (const side of [-1, 1]) {   // two wires, spread by each end's crossarm (0.55 m) or wall insulators
@@ -580,11 +581,56 @@ function drawWires(dt, eye) {
         const cur = [p0[0] + (p1[0] - p0[0]) * t + nx * swing * shape, p0[1] + (p1[1] - p0[1]) * t - (sag + Math.abs(swing) * 0.3) * shape, p0[2] + (p1[2] - p0[2]) * t + nz * swing * shape];
         const dx = cur[0] - prev[0], dy = cur[1] - prev[1], dz = cur[2] - prev[2], L = Math.hypot(dx, dy, dz);
         mat4.compose(wireM, (cur[0] + prev[0]) / 2, (cur[1] + prev[1]) / 2, (cur[2] + prev[2]) / 2, Math.atan2(-dx, -dz), Math.atan2(dy, Math.hypot(dx, dz)), 0, 1, 1, 1);
-        dyn.box(wireM, 0, 0, 0, 0.018, 0.018, L, WIRE_COL, MAT.METAL);
+        dyn.box(wireM, 0, 0, 0, sp.cable ? 0.04 : 0.018, sp.cable ? 0.04 : 0.018, L, WIRE_COL, MAT.METAL);
         prev = cur;
       }
     }
   }
+}
+
+// is cabin rv at (or nearer) its line's top station?
+function cableTop(rv) {
+  const L = map.cableLines?.[map.vehicleSpawns[rv.id]?.line];
+  return !!L && Math.hypot(rv.x - L.hi.x, rv.z - L.hi.z) < Math.hypot(rv.x - L.lo.x, rv.z - L.lo.z);
+}
+// ---- the cable cars' cabins (alpine; vehicles, VT.GONDOLA): a red cabin with a yellow band and a white roof, open
+// windows all round (the riders sit in view), hung from its grip on the haul cable by a hanger that swings out round
+// the pylons' crossheads; a beacon on the roof, and a lamp inside after dark. Origin: the middle of its floor.
+const gondM = mat4.create();
+const CAB_RED = [0.62, 0.05, 0.04], CAB_BAND = [0.85, 0.62, 0.05], CAB_ROOF = [0.82, 0.82, 0.8], CAB_DARK = [0.14, 0.14, 0.15];
+function drawCabin(rv, eye, night, lights) {
+  const d = Math.hypot(rv.x - eye[0], rv.y - eye[1], rv.z - eye[2]);
+  if (d > 650) return;
+  const sp = map.vehicleSpawns[rv.id], out = sp?.track ? 1 : -1;
+  const moving = Math.hypot(rv.vx || 0, rv.vz || 0);
+  // a little sway on the cable: more while it's moving, a rock as it starts and stops
+  rv.swayT = (rv.swayT || 0) + 0.016 * (0.6 + moving * 0.1);
+  const roll = Math.sin(rv.swayT * 1.4 + rv.id) * 0.012 * (0.4 + moving * 0.12), pitch = Math.sin(rv.swayT * 1.1 + rv.id * 2) * 0.01;
+  mat4.compose(gondM, rv.x, rv.y, rv.z, rv.yaw, pitch, roll, 1, 1, 1);
+  const B = (x, y, z, sx, sy, sz, c, m = MAT.METAL) => dyn.box(gondM, x, y, z, sx, sy, sz, c, m);
+  B(0, 0.05, 0, 2.2, 0.1, 2.3, CAB_DARK);                                   // floor
+  for (const k of [-1, 1]) {
+    B(0, 0.55, k * 1.11, 2.2, 1.0, 0.08, CAB_RED);                          // lower panels, front and back
+    B(k * 1.06, 0.55, 0, 0.08, 1.0, 2.3, CAB_RED);                          // and the sides
+    B(0, 1.1, k * 1.13, 2.24, 0.1, 0.06, CAB_BAND);                         // the yellow band round it
+    B(k * 1.08, 1.1, 0, 0.06, 0.1, 2.34, CAB_BAND);
+    for (const j of [-1, 1]) B(k * 1.06, 1.6, j * 1.11, 0.12, 1.0, 0.12, CAB_RED);   // corner posts
+    B(0, 2.25, k * 1.11, 2.2, 0.3, 0.08, CAB_RED);                          // over the windows
+    B(k * 1.06, 2.25, 0, 0.08, 0.3, 2.3, CAB_RED);
+    B(0, 0.42, k > 0 ? 0.25 : -0.7, 2.0, 0.08, 0.42, CAB_DARK, MAT.WOOD);   // benches (the riders face uphill)
+  }
+  B(0, 2.46, 0, 2.34, 0.16, 2.44, CAB_ROOF);                                // roof
+  B(0, 2.6, 0, 0.9, 0.14, 0.9, CAB_DARK);                                   // the hanger's mount
+  // the hanger: out from the roof, up past the crosshead's end, and in over the cable to the grip
+  const top = CABLE.hang + 0.15;
+  B(out * 0.45, 2.7, 0, 0.9, 0.12, 0.16, CAB_DARK);
+  B(out * 0.9, (2.7 + top) / 2, 0, 0.14, top - 2.7, 0.16, CAB_DARK);
+  B(out * 0.45, top, 0, 0.9, 0.12, 0.16, CAB_DARK);
+  B(0, CABLE.hang + 0.05, 0, 0.28, 0.28, 0.9, CAB_DARK);                    // the grip on the cable
+  // the beacon: steady by day, blinking after dark - easy to pick out against the snow
+  const blink = night > 0.3 ? (Math.sin(G.time * 5 + rv.id) > 0.3 ? 1 : 0.15) : 0.8;
+  B(0, 2.78, 0.95, 0.18, 0.18, 0.18, [1.0 * blink + 0.1, 0.55 * blink + 0.05, 0.08], MAT.EMISSIVE);
+  if (night > 0.4 && d < 200) { const p = toWorld(rv.x, rv.y, rv.z, rv.yaw, 0, 2.1, 0, [0, 0, 0]); lights.push({ x: p[0], y: p[1], z: p[2], r: 7, cr: 1, cg: 0.9, cb: 0.72, i: 1.2 }); }
 }
 
 // ---- shelves stand against a wall: when that wall is shot away, the shelf tips over backwards through the gap
@@ -1224,6 +1270,33 @@ function onSnapshot(r) {
 
 // a landed helicopter is solid (the server pushes everyone out of it too; doing it here keeps our own soldier from
 // rubber-banding against it)
+// the biome turns rain to snow (shared/biomes.js: snow cover > 0)
+function snowing() { return !!map && (biome(map.biome).snow || 0) > 0; }
+// out on the snow (or the snowy ice): not on a road, not indoors or on a floor, on ground that holds snow
+function snowyGround(x, y, z) {
+  if (!snowing() || G.indoor) return false;
+  const g = map.solidAt ? map.solidAt(x, z) : map.heightAt(x, z);
+  if (y > g + 0.25 || map.normalAt(x, z)[1] < 0.8) return false;   // on something, or on bare rock
+  return map.roadDist(x, z) > 2.6;
+}
+// footprints in the snow: a pair of prints per step, left and right, fading over a minute and a half (a pool)
+const prints = [], printM = mat4.create(), PRINT_LIFE = 90, PRINT_COL = [0.36, 0.39, 0.45];
+function footprint(x, y, z, yaw, side) {
+  if (prints.length >= 600) prints.shift();
+  const sx = Math.cos(yaw) * 0.12 * side, sz = -Math.sin(yaw) * 0.12 * side;
+  prints.push({ x: x + sx, z: z + sz, y: (map.solidAt ? map.solidAt(x + sx, z + sz) : map.heightAt(x + sx, z + sz)) + 0.006, yaw, t: G.time });
+}
+function drawPrints(eye) {
+  if (!prints.length) return;
+  while (prints.length && G.time - prints[0].t > PRINT_LIFE) prints.shift();
+  for (const p of prints) {
+    if (Math.abs(p.x - eye[0]) > 60 || Math.abs(p.z - eye[2]) > 60) continue;
+    const fade = 1 - (G.time - p.t) / PRINT_LIFE, k = 0.82 + 0.18 * (1 - fade);   // filling in with snow as it fades
+    mat4.compose(printM, p.x, p.y, p.z, p.yaw, 0, 0, 1, 1, 1);
+    dyn.box(printM, 0, 0, 0, 0.13, 0.012, 0.3, [PRINT_COL[0] / k, PRINT_COL[1] / k, PRINT_COL[2] / k], MAT.RUBBER);
+  }
+}
+
 function heliPushPred(p) {
   if (p.veh >= 0 || !p.alive) return;
   for (const rv of G.vehicles.values()) if (rv.type === VT.HELI) heliPush(p, rv, PLAYER.radius, PLAYER.height);
@@ -1753,7 +1826,7 @@ function traceLocal(o, d, range, ignoreVeh = -1) {
     if (h && h.t < best) { best = h.t; kind = HIT.PLAYER; surface = SURFACE.SOFT; n = [-d[0], -d[1], -d[2]]; }
   }
   for (const v of G.vehicles.values()) {
-    if (!v.alive || v.id === ignoreVeh) continue;
+    if (!v.alive || v.id === ignoreVeh || VDEF[v.type].cable) continue;
     const h = rayVehicle(o[0], o[1], o[2], d[0], d[1], d[2], best, v.x, v.y, v.z, v.yaw, v.type);
     if (h && h.t < best) { best = h.t; kind = HIT.BOX; surface = SURFACE.METAL; n = [-d[0], -d[1], -d[2]]; color = [0.3, 0.3, 0.28]; }
   }
@@ -1965,7 +2038,9 @@ function frame(now) {
   if (s.onGround && G.alive && !inVeh) {
     G.lastStepDist += hs * dt;
     if (G.lastStepDist > (s.sprint ? 2.6 : 2.0)) {
-      G.lastStepDist = 0; audio.step(null, true, s.crouch || G.env.wet > 0.4);
+      const onSnow = snowyGround(s.x, s.y, s.z);
+      G.lastStepDist = 0; audio.step(null, true, s.crouch || G.env.wet > 0.4, onSnow && s.y > (map.iceY ?? -9) + 0.05);
+      if (onSnow) footprint(s.x, s.y, s.z, Math.atan2(-s.vx, -s.vz), G.stepSide = -(G.stepSide || 1));
       if (G.env.wet > 0.4 && s.sprint) fx.wheelSpray(s.x, s.y, s.z, s.vx * 0.3, s.vz * 0.3, G.env.wet, false);
     }
   }
@@ -2150,7 +2225,7 @@ function frame(now) {
     const up = map.raycast(eye[0], eye[1] + 0.1, eye[2], 0, 1, 0, 12, true);
     G.indoor = up.kind === 'box' && !inVeh;
   }
-  audio.setWeather(G.env.windSpeed, G.env.rain, G.indoor || (inVeh && inVeh.type !== VT.JEEP), G.env.time);
+  audio.setWeather(G.env.windSpeed * (snowing() ? 1.25 : 1), snowing() ? 0 : G.env.rain, G.indoor || (inVeh && inVeh.type !== VT.JEEP), G.env.time);   // snow falls silently; the wind carries it
   weatherEffects(eye, dt);
   battleAmbience(eye, dt);
 
@@ -2195,7 +2270,7 @@ function frame(now) {
   updateBirds(dt, eye); pm('w.birds');
   knockSigns(dt);
   updateToppling(dt); updateShoved(dt); pm('w.signs+toppling');
-  drawWires(dt, eye); pm('w.wires');
+  drawWires(dt, eye); drawPrints(eye); pm('w.wires');
   nudgeFurniture(dt, eye); pm('w.furniture');
   updateBanner(dt);
   driftLeaves(dt, eye);
@@ -2280,7 +2355,7 @@ function frame(now) {
   }
   const outside = !G.indoor && (!inVeh || inVeh.type === VT.JEEP);
   { // rain on the lens: wets in about a second out in the rain (fewer drops looking down), dries over a few seconds
-    const want = outside && G.alive ? G.env.rain * smoothstep(-0.7, 0.15, pitch) : 0;
+    const want = outside && G.alive && !snowing() ? G.env.rain * smoothstep(-0.7, 0.15, pitch) : 0;   // (snow doesn't run down the lens)
     G.lensWet = (G.lensWet || 0) + (want - (G.lensWet || 0)) * (1 - Math.exp(-dt * (want > (G.lensWet || 0) ? 1.5 : 0.35)));
   }
   screenFx(eye, fov, dt);
@@ -2442,7 +2517,12 @@ function updateRemote(renderTick, dt) {
     if (src.firing && id !== G.myId) r.spotted = Math.max(r.spotted, 1.5);
     if (r.alive && r.speed > 2 && id !== G.myId && r.veh < 0) {
       r.stepAcc = (r.stepAcc || 0) + r.speed * dt;
-      if (r.stepAcc > 2.2) { r.stepAcc = 0; audio.step([r.x, r.y, r.z], false, r.crouch || G.env.wet > 0.4); }
+      if (r.stepAcc > 2.2) {
+        r.stepAcc = 0;
+        const onSnow = snowyGround(r.x, r.y, r.z);
+        audio.step([r.x, r.y, r.z], false, r.crouch || G.env.wet > 0.4, onSnow && r.y > (map.iceY ?? -9) + 0.05);
+        if (onSnow) footprint(r.x, r.y, r.z, r.yaw || 0, r.stepSide = -(r.stepSide || 1));
+      }
     }
   }
   for (const id of G.remote.keys()) if (!seen.has(id)) G.remote.delete(id);
@@ -2486,11 +2566,11 @@ function updateVehiclesRender(renderTick, dt) {
       rv.onGround = Q.onGround; rv.throttle = Q.throttle;
     }
     rv.steer += (clamp(wrapAngle(rv.yaw - prevYaw) / Math.max(dt, 1e-3) * 0.5, -0.5, 0.5) - rv.steer) * Math.min(1, dt * 8);
-    if (rv.type === VT.HELI) { rv.pitch = rv.pitchS; rv.roll = rv.rollS; }
+    if (rv.type === VT.HELI || rv.type === VT.GONDOLA) { rv.pitch = rv.pitchS; rv.roll = rv.rollS; }
     else { const tl = groundTilt(map, rv, [0, 0]); rv.pitch = tl[0]; rv.roll = tl[1]; }
     const fwdSpeed = -Math.sin(rv.yaw) * rv.vx - Math.cos(rv.yaw) * rv.vz;
     rv.speed = Math.hypot(rv.vx, rv.vz);
-    if (rv.type !== VT.HELI) updateSuspension(rv, fwdSpeed, dt);
+    if (rv.type !== VT.HELI && rv.type !== VT.GONDOLA) updateSuspension(rv, fwdSpeed, dt);
     const spin = fwdSpeed * dt / (rv.type === VT.TANK ? 0.3 : 0.42) * -1;
     rv.wheel += spin;
     // jeep handbrake locks the rear wheels dead (our own Space as driver; other jeeps when they slide hard)
@@ -2635,6 +2715,7 @@ function writeVehicles(dt, night, lights) {
   }
   for (const rv of G.vehicles.values()) {
     const D = VDEF[rv.type];
+    if (D.cable) { drawCabin(rv, eye, night, lights); continue; }
     // gunner aim for the mounted MG
     const gunSeat = rv.type === VT.HELI ? 1 : 1;
     let gunner = null;
@@ -2988,7 +3069,7 @@ function vehicleHudInfo(rv) {
   }
   const seats = D.seats.map((_, i) => (i === seat ? 2 : (rv.occ >> i) & 1 ? 1 : 0));
   const fuel = rv.type === VT.HELI && G.predVeh ? G.predVeh.fuel ?? 1 : null;
-  return { name: D.name, hp: rv.hp, weapon, ammo, bar, barCol, seats, fuel };
+  return { name: D.name, hp: rv.hp, weapon: D.cable ? ((rv.vy || 0) > 0.2 ? 'UP TO THE MAST' : (rv.vy || 0) < -0.2 ? 'DOWN TO THE VALLEY' : cableTop(rv) ? 'AT THE TOP STATION' : 'AT THE VALLEY STATION') : weapon, ammo, bar, barCol, seats, fuel, cable: !!D.cable };
 }
 
 function aimMarker(rv) {
@@ -3033,12 +3114,12 @@ function promptText(s, inVeh) {
     if (!rv.alive) continue;
     const D = VDEF[rv.type];
     if (Math.hypot(rv.x - s.x, rv.z - s.z) > D.enterR || Math.abs(rv.y - s.y) > 4) continue;
-    if (rv.occ && rv.team !== G.team) continue;
+    if (rv.occ && rv.team !== G.team && !D.cable) continue;   // (anyone may ride a cable car)
     // the first seat that is free or held by a bot on our side (the bot gives it up to a player)
     const botIn = (i) => [...G.remote.values()].some((q) => q.veh === rv.id && q.seat === i && q.team === G.team && G.roster.get(q.id)?.bot);
     let seat = -1;
     for (let i = 0; i < D.seats.length; i++) if (!((rv.occ >> i) & 1) || botIn(i)) { seat = i; break; }
-    if (seat >= 0) return [act('E', `Enter ${D.name.toLowerCase()} · ${seat === 0 ? 'driver' : seat === 1 ? 'gunner' : 'passenger'}`, 'enter')];
+    if (seat >= 0) return [act('E', D.cable ? `Ride the ${D.name.toLowerCase()} · ${cableTop(rv) ? 'down to the valley' : 'up to the mast'}` : `Enter ${D.name.toLowerCase()} · ${seat === 0 ? 'driver' : seat === 1 ? 'gunner' : 'passenger'}`, 'enter')];
   }
   const door = doorAt(map, s);
   if (door) return [act('E', door.open ? 'Close door' : 'Open door', 'door')];

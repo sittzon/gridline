@@ -1,4 +1,5 @@
 // HUD: DOM widgets + 2D canvas overlays (flag markers, name tags, damage arcs, minimap, deploy map).
+import { biome } from '/shared/biomes.js';
 import { MAP_SIZE, MAP_RES, WATER_LEVEL } from '/shared/map.js';
 import { FLAG, WEAPONS, TEAM_NAMES, KW_NAMES, SQUAD_SPAWN, SQUAD_SIZE, SQUAD_NAMES, CALLOUT, CALLOUT_LABELS } from '/shared/constants.js';
 import { VDEF } from '/shared/vehicles.js';
@@ -6,6 +7,23 @@ import { VDEF } from '/shared/vehicles.js';
 const $ = (s) => document.querySelector(s);
 export const TEAM_CSS = ['#4aa3ff', '#ff7a2e'];
 // a lattice mast glyph: tapering legs, two cross braces and a dot for the beacon
+// the cable cars (alpine): each line station to station in its team's colour over a dark casing, ticks across it at
+// the stations, and the cabins on it as white dots. pts: [[ax, ay], [bx, by]] in canvas units; w: line width
+function cableLine(ctx, a, b, col, w, cabins = []) {
+  ctx.save();
+  ctx.lineCap = 'butt';
+  ctx.strokeStyle = 'rgba(0,0,0,.65)'; ctx.lineWidth = w * 2.4; ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+  ctx.strokeStyle = col; ctx.lineWidth = w; ctx.setLineDash([w * 2.5, w * 1.5]); ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+  ctx.setLineDash([]);
+  const dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy) || 1, nx = -dy / l * w * 2.6, ny = dx / l * w * 2.6;
+  ctx.strokeStyle = col; ctx.lineWidth = w * 1.4;
+  for (const p of [a, b]) { ctx.beginPath(); ctx.moveTo(p[0] - nx, p[1] - ny); ctx.lineTo(p[0] + nx, p[1] + ny); ctx.stroke(); }
+  ctx.fillStyle = '#fff'; ctx.strokeStyle = 'rgba(0,0,0,.7)'; ctx.lineWidth = w * 0.6;
+  for (const c of cabins) { ctx.beginPath(); ctx.arc(c[0], c[1], w * 1.5, 0, 7); ctx.fill(); ctx.stroke(); }
+  ctx.restore();
+}
+const cabinsOf = (g, li) => (g.vehiclesList || []).filter((v) => v.type === 3 && g.map.vehicleSpawns[v.id]?.line === li);
+
 function mastIcon(ctx, x, y, h, col) {
   ctx.save();
   ctx.strokeStyle = 'rgba(0,0,0,.65)'; ctx.lineWidth = 3.5; ctx.lineJoin = 'round';
@@ -73,7 +91,7 @@ export class Hud {
     const N = MAP_RES + 1, S = 512;
     const c = document.createElement('canvas'); c.width = c.height = S;
     const g = c.getContext('2d');
-    const img = g.createImageData(S, S);
+    const img = g.createImageData(S, S), snow = (biome(map.biome).snow || 0) > 0;
     for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
       const wx = (x / S - 0.5) * MAP_SIZE, wz = (y / S - 0.5) * MAP_SIZE;
       const h = map.heightAt(wx, wz);
@@ -82,6 +100,7 @@ export class Hud {
       let r, gg, b;
       if (h < WATER_LEVEL) { r = 40; gg = 80; b = 92; }
       else if (n[1] < 0.75) { r = 110; gg = 105; b = 98; }
+      else if (snow) { const t = Math.min(1, h / 60); r = 196 + t * 30; gg = 200 + t * 28; b = 208 + t * 26; }   // under snow
       else { const t = Math.min(1, h / 30); r = 70 + t * 50; gg = 92 + t * 30; b = 52 + t * 30; }
       const o = (y * S + x) * 4;
       img.data[o] = r * shade; img.data[o + 1] = gg * shade; img.data[o + 2] = b * shade; img.data[o + 3] = 255;
@@ -232,7 +251,7 @@ export class Hud {
       this.set('vw', e.vehW, V.weapon);
       this.set('va', e.vehAmmo, V.ammo);
       e.vehBar.style.width = `${Math.round(V.bar * 100)}%`; e.vehBar.style.background = V.barCol;
-      this.set('vs', e.vehSeats, V.seats.map((q, i) => `<span class="${q === 2 ? 'me' : q ? 'taken' : ''}">${i === 0 ? 'DRIVE' : i === 1 ? 'GUN' : 'SEAT ' + (i + 1)}</span>`).join(''), 'innerHTML');
+      this.set('vs', e.vehSeats, V.seats.map((q, i) => `<span class="${q === 2 ? 'me' : q ? 'taken' : ''}">${V.cable ? 'SEAT ' + (i + 1) : i === 0 ? 'DRIVE' : i === 1 ? 'GUN' : 'SEAT ' + (i + 1)}</span>`).join(''), 'innerHTML');
     }
     // the prompt line: [{ key, text, known }] actions available right now, or { info } for a status note
     const pr = g.prompt || [];
@@ -461,6 +480,7 @@ export class Hud {
     // roads
     ctx.strokeStyle = 'rgba(214,196,150,.55)'; ctx.lineWidth = 2.2 * u; ctx.lineCap = ctx.lineJoin = 'round';
     for (const r of g.map.roads || []) { ctx.beginPath(); r.pts.forEach((q, i) => { const [x, y] = P(q[0], q[1]); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }); ctx.stroke(); }
+    (g.map.cableLines || []).forEach((L, li) => cableLine(ctx, P(L.lo.x, L.lo.z), P(L.hi.x, L.hi.z), TEAM_CSS[L.team], 2.4 * u, cabinsOf(g, li).map((v) => P(v.x, v.z))));
     // grid and references
     ctx.strokeStyle = 'rgba(233,236,228,.12)'; ctx.lineWidth = 1;
     ctx.font = `600 ${9 * u}px ui-monospace, Menlo, monospace`; ctx.fillStyle = 'rgba(233,236,228,.55)'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
@@ -493,7 +513,7 @@ export class Hud {
     for (const t of g.map.towers || []) { const [x, y] = P(t.x, t.z); mastIcon(ctx, x, y, 13 * u, t.dir >= 0 ? '#888' : TEAM_CSS[t.team]); }
     // vehicles and soldiers we know about
     for (const v of g.vehiclesList || []) {
-      if (!v.alive || (v.team !== g.team && !(v.spotted > 0))) continue;
+      if (!v.alive || v.type === 3 || (v.team !== g.team && !(v.spotted > 0))) continue;
       const [x, y] = P(v.x, v.z), sz = (v.type === 0 ? 6 : 5) * u;
       ctx.save(); ctx.translate(x, y); ctx.rotate(-v.yaw);
       ctx.fillStyle = v.team === g.team ? TEAM_CSS[g.team] : '#ff3b30'; ctx.strokeStyle = 'rgba(0,0,0,.7)'; ctx.lineWidth = 1.2 * u;
@@ -551,8 +571,9 @@ export class Hud {
       ctx.fillStyle = ownerCss(o) + '55'; ctx.strokeStyle = ownerCss(o); ctx.lineWidth = 1.5 / scale;
       ctx.beginPath(); ctx.arc(f.x, f.z, FLAG.radius, 0, 7); ctx.fill(); ctx.stroke();
     });
+    (g.map.cableLines || []).forEach((L, li) => cableLine(ctx, [L.lo.x, L.lo.z], [L.hi.x, L.hi.z], TEAM_CSS[L.team], 2.2 / scale, cabinsOf(g, li).map((v) => [v.x, v.z])));
     for (const v of g.vehiclesList || []) {
-      if (!v.alive || (v.team !== g.team && !(v.spotted > 0))) continue;
+      if (!v.alive || v.type === 3 || (v.team !== g.team && !(v.spotted > 0))) continue;
       ctx.save(); ctx.translate(v.x, v.z); ctx.rotate(-v.yaw);
       ctx.fillStyle = v.team === g.team ? TEAM_CSS[g.team] : '#ff3b30';
       const sz = (v.type === 0 ? 5 : 4) / scale * 2;
@@ -638,6 +659,10 @@ export class Hud {
     if (!pts.some((p) => p.id === this.selectedSpawn)) this.selectedSpawn = this.nearestSpawn(g, g.deathPos);
     this.spawnListDom(g, pts);
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    for (const L of g.map.cableLines || []) {   // the cable cars
+      const a = P(L.lo.x, L.pts[0][1] - 5, L.lo.z), b = P(L.hi.x, L.hi.y, L.hi.z);
+      if (a && b) cableLine(ctx, [a.x, a.y], [b.x, b.y], TEAM_CSS[L.team], 2.4);
+    }
     // capture zones
     g.map.flags.forEach((f, i) => {
       const c = P(f.x, f.y, f.z); if (!c) return;

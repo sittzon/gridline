@@ -20,6 +20,7 @@ uniform vec3 uCelestial;   // actual sun direction (for sky glow)
 uniform vec3 uCamPos;
 uniform float uTime;
 uniform float uNight, uCloud, uWet, uRain;
+uniform float uSnow;       // the biome's snow cover (0 none .. 1 deep winter): ground, roofs, crowns, ledges
 uniform vec4 uWind;        // dir.x, dir.z, speed, gust phase
 uniform vec4 uDrift;       // wind travel so far, integrated each frame from the eased wind: xy = dir * t, zw = dir * speed * t
                            // (never wind * uTime: every change of wind would jump everything it moves)
@@ -344,6 +345,17 @@ void main(){
     col = mix(col, dirt * 0.9, t);
   }
   col = mix(col, stoneCol, stoneAmt);
+  // snow: lying on everything flat enough to hold it (none on the rock faces), in drifts, thinner under the trees;
+  // trampled grey where the ground is churned. Roads and tracks are drawn over it below (ploughed: packed snow).
+  float snowAmt = 0.0;
+  if (uSnow > 0.0) {
+    float hold = 1.0 - smoothstep(0.2, 0.42, slope + (n2 - 0.5) * 0.12);
+    snowAmt = uSnow * clamp(hold * (0.8 + 0.35 * vnoise(p * 0.06 + 3.0)) - canopy * 0.25, 0.0, 1.0);
+    vec3 snowCol = mix(vec3(0.44, 0.47, 0.53), vec3(0.56, 0.58, 0.61), smoothstep(0.3, 0.8, vnoise(p * 0.21))) * (0.95 + 0.05 * n3);
+    snowCol = mix(snowCol, vec3(0.5, 0.49, 0.47), max(gfx.r, gfx.b) * 0.7);   // churned: grey slush
+    col = mix(col, snowCol, snowAmt);
+    n = normalize(mix(n, vNormal, snowAmt * 0.7));   // soft and smooth over the bumps
+  }
   // churned earth & tyre/tread ruts become mud
   float churn = max(gfx.r, gfx.b);
   vec3 mud = mix(vec3(0.20, 0.15, 0.10), vec3(0.11, 0.08, 0.055), uWet) * (0.85 + 0.3 * n3);
@@ -359,6 +371,7 @@ void main(){
     earth = mix(earth, vec3(0.45, 0.43, 0.39), smoothstep(0.6, 0.9, vnoise(p * 7.0)) * 0.5 * dk);    // gravel
     earth = mix(earth, earth * vec3(0.62, 0.55, 0.48), rut * 0.8);                                     // compacted, darker ruts
     earth = mix(earth, grass * 1.05, (1.0 - smoothstep(0.18, 0.42, rd)) * 0.55);                      // crown between the ruts
+    earth = mix(earth, mix(vec3(0.5, 0.5, 0.52), vec3(0.3, 0.27, 0.24), rut), uSnow * 0.8);      // winter: ploughed, packed snow, darker ruts
     col = mix(col, earth, road);
     n = normalize(mix(n, normalize(vNormal + vec3(dn.x, 0.0, dn.y) * 0.25), road * 0.7));
   }
@@ -442,7 +455,7 @@ void main(){
   // scorch
   col = mix(col, vec3(0.045, 0.04, 0.035) * (0.7 + 0.6 * n3), gfx.g * 0.9);
   // weather: wetness + puddles in flat, muddy, low spots
-  float spec = 0.04 + stoneAmt * 0.08 * dk, gloss = 16.0 + stoneAmt * 20.0 * dk;
+  float spec = 0.04 + stoneAmt * 0.08 * dk + snowAmt * 0.06, gloss = 16.0 + stoneAmt * 20.0 * dk + snowAmt * 14.0;
   float porous = max(max(max(dirtAmt, town), churn), field) * (1.0 - pad.a * 0.8) * (1.0 - paved * 0.75);
   spec += paved * 0.05; gloss += paved * 24.0;
   wetten(col, spec, gloss, uWet * (0.55 + 0.45 * porous));
@@ -1097,6 +1110,13 @@ void main(){
     float ember = smoothstep(0.82, 0.9, vnoise(fuv * 2.0 + uTime * 0.2));
     outColor = vec4(fog(shade(alb, n, wp, 0.02, 8.0, 1.0) + vec3(2.5, 0.6, 0.1) * ember * 0.6, wp), 1.0); return;
   }
+  // snow on the tops of things out in the open (roofs, wall tops, sandbags, crates, timber, stone, rock); not on
+  // vehicles, soldiers, glass or lights
+  if (uSnow > 0.0 && (mat == 0 || mat == 1 || mat == 2 || mat == 3 || mat == 8 || mat == 17 || mat == 18 || mat == 21 || mat == 24 || mat == 25)) {
+    float up = smoothstep(0.45, 0.8, n.y) * uSnow * (0.85 + 0.15 * vnoise(wp.xz * 1.3));
+    alb = mix(alb, vec3(0.54, 0.56, 0.6) * (0.94 + 0.06 * vnoise(wp.xz * 7.0)), up);
+    spec = mix(spec, 0.08, up); gloss = mix(gloss, 24.0, up);
+  }
   if (an.y > 0.5 && n.y > 0.0 || mat == 0 || mat == 9 || mat == 12 || mat == 4) wetten(alb, spec, gloss, uWet * wetK * 0.8);
   if (mat == 3) { spec = min(spec, 0.05); gloss = min(gloss, 10.0); }   // burlap soaks up rain: darker, never shiny
   if (mat == 18 && !(vInfo > 2.5 && vInfo < 3.5)) { spec = min(spec, 0.1); gloss = min(gloss, 16.0); }   // bark and weathered wood: a damp sheen at most (bridge timber may stay slick)
@@ -1230,6 +1250,7 @@ void main(){
 #endif
   if (alpha < 0.35) discard;
   float spec = 0.03, gloss = 10.0;
+  if (uSnow > 0.0 && vPart > 0.5) alb = mix(alb, vec3(0.5, 0.52, 0.56), uSnow * smoothstep(0.25, 0.85, n.y) * 0.6);   // snow on the boughs
   wetten(alb, spec, gloss, uWet * 0.6);
   float ao = vPart > 0.5 ? mix(0.45, 1.0, vAO) : 1.0;
   if (rough > 0.0) {   // bark relief: tilt the normal by the slope of the bark's height across the screen
@@ -1279,6 +1300,7 @@ uniform sampler2D uVeg;      // vegetation map (terrain): r/g canopy
 uniform vec4 uFlags[6];   // capture zones (x, z, owner, capture): maps have 4-6; unused slots sit far off the map
 uniform vec4 uWind;
 uniform vec4 uBenders[4]; // x, z, radius, strength (helicopter downwash, vehicles)
+uniform float uGrassDens;  // the biome's grass density (1 the countryside)
 uniform vec2 uGrassWind;  // wave phase (integrated on the CPU, so a change of wind speed never jumps it), smoothed wind speed
 uniform vec4 uPlots[12];   // farm fields: (x, z, ux, uz along the long side), (half length, half width, crop, seed); half length 0 ends the list
 // the field at p: (along, across, crop + seed * 0.5, metres inside its edge: < 0 outside) and its long axis
@@ -1313,6 +1335,7 @@ void main(){
   float dens = meadow * smoothstep(0.6, 1.2, h) * (1.0 - max(max(gfx.r, gfx.g), gfx.b));
   dens *= 1.0 - smoothstep(0.55, 0.9, length(grad));   // none on the rock of steep slopes (tan 30-42 deg)
   for (int i = 0; i < 6; i++) dens *= smoothstep(24.0, 31.0, distance(pos, uFlags[i].xy));
+  dens *= uGrassDens;   // the biome's grass (winter: a little dead straw through the snow)
   vec2 fuv = (pos + uMapSize * 0.5) / uMapSize;
   vec4 veg = texture(uVeg, fuv);
   dens *= 1.0 - smoothstep(0.3, 0.8, max(veg.r, veg.g)) * 0.85;   // little grass under a canopy: the forest floor shows
@@ -1476,6 +1499,16 @@ vec2 waveSlope(vec2 p){
 }
 void main(){
   vec2 p = vWorld.xz;
+  if (uSnow > 0.0) {   // frozen: grey-blue ice with snow drifted over it in patches, cracks, a dull sheen
+    float drift = smoothstep(0.42, 0.72, vnoise(p * 0.09) + vnoise(p * 0.6) * 0.25) * uSnow;
+    float crack = max(1.0 - smoothstep(0.0, 0.02, abs(vnoise(p * 0.35) - 0.5)), (1.0 - smoothstep(0.0, 0.015, abs(vnoise(p * 1.1 + 7.0) - 0.5))) * 0.6);
+    vec3 ice = mix(vec3(0.24, 0.32, 0.37), vec3(0.34, 0.42, 0.46), vnoise(p * 0.2)) * (0.9 + 0.15 * vnoise(p * 3.0));
+    ice = mix(ice, ice * 0.55, crack * (1.0 - drift) * 0.7);
+    ice = mix(ice, vec3(0.5, 0.52, 0.56), drift);
+    vec3 lit = shade(ice, vec3(0.0, 1.0, 0.0), vWorld, mix(0.35, 0.06, drift), mix(90.0, 20.0, drift), 1.0);
+    outColor = vec4(fog(lit, vWorld), 1.0);
+    return;
+  }
   vec2 g = waveSlope(p);
   // raindrop ripples
   if (uRain > 0.01) {
@@ -1654,6 +1687,7 @@ uniform sampler2D uHeight;
 uniform float uMapSize, uHeightRes;
 uniform float uIndoor;
 uniform float uPxScale;   // world size of one pixel per metre of distance (render resolution aware)
+uniform float uSnowfall;  // 1: it snows - slow flakes drifting and fluttering down instead of rain streaks
 out float vAlpha; out vec2 vUV;
 ${NOISE}
 void main(){
@@ -1663,6 +1697,7 @@ void main(){
   float r3 = hash12(vec2(fid * 0.31, 7.0));
   const float BOX = 38.0, H = 24.0;
   vec3 fall = vec3(uWind.x * uWind.z * 0.6, -11.0 - r3 * 3.0, uWind.y * uWind.z * 0.6);
+  if (uSnowfall > 0.5) fall = vec3(uWind.x * uWind.z * 0.35, -1.1 - r3 * 0.6, uWind.y * uWind.z * 0.35);
   float t = uTime * 1.0 + r3 * 10.0;
   vec3 p = vec3(r.x * BOX, H - mod(t * -fall.y, H), r.y * BOX);
   p.xz += fall.xz * (p.y - H) / fall.y;
@@ -1682,6 +1717,13 @@ void main(){
   float hw = max(0.008, 0.4 * uPxScale * dist);
   vec3 wp = p + side * aCorner.x * hw + dir * aCorner.y * 0.45;
   vAlpha = (1.0 - hide) * smoothstep(19.0, 6.0, dist) * smoothstep(0.3, 1.5, dist) * (0.008 / hw);
+  if (uSnowfall > 0.5) {   // a flake: a soft round speck facing the camera, swaying as it falls
+    p.x += sin(uTime * (1.3 + r.x) + fid) * 0.35; p.z += cos(uTime * (1.1 + r.y) + fid * 1.7) * 0.35;
+    vec3 f2 = normalize(uCamPos - p), sx = normalize(cross(vec3(0.0, 1.0, 0.0), f2)), sy = cross(f2, sx);
+    float fs = max(0.022 + r3 * 0.02, 0.7 * uPxScale * dist);
+    wp = p + sx * aCorner.x * fs + sy * aCorner.y * fs;
+    vAlpha = (1.0 - hide) * smoothstep(22.0, 8.0, dist) * smoothstep(0.8, 2.2, dist) * min(1.0, (0.022 + r3 * 0.02) / fs) * 0.9;   // none in your face
+  }
   vUV = aCorner;
   gl_Position = uViewProj * vec4(wp, 1.0);
 }`;
@@ -1689,9 +1731,10 @@ void main(){
 export const RAIN_FS = /* glsl */ `
 in float vAlpha; in vec2 vUV;
 uniform vec3 uRainColor;
+uniform float uSnowfall;
 out vec4 o;
 void main(){
-  float a = clamp(vAlpha, 0.0, 1.0) * (1.0 - abs(vUV.x)) * smoothstep(1.0, 0.2, abs(vUV.y));
+  float a = clamp(vAlpha, 0.0, 1.0) * (uSnowfall > 0.5 ? smoothstep(1.0, 0.3, length(vUV)) : (1.0 - abs(vUV.x)) * smoothstep(1.0, 0.2, abs(vUV.y)));
   o = vec4(max(uRainColor, vec3(0.0)) * a * 1.6, 0.0);   // purely additive: a drop never darkens what's behind it
 }`;
 
@@ -2493,10 +2536,16 @@ void main(){
     c = mix(c, uCloth * vec3(1.45, 1.42, 1.2), smoothstep(0.52, 0.55, n1));
     c = mix(c, uCloth * vec3(0.42, 0.5, 0.4), smoothstep(0.57, 0.6, n2));
     c = mix(c, mix(uCloth, vec3(0.2, 0.14, 0.085), 0.72), smoothstep(0.66, 0.68, n3));
+    if (uSnow > 0.0) {   // winter: snow camouflage - off-white with grey and a few twig-brown blotches, a hint of the team
+      vec3 w = mix(vec3(0.6, 0.62, 0.64), uCloth * 1.6, 0.1);
+      w = mix(w, vec3(0.38, 0.4, 0.42), smoothstep(0.57, 0.6, n2));
+      w = mix(w, vec3(0.3, 0.26, 0.2), smoothstep(0.7, 0.72, n3) * 0.8);
+      c = mix(c, w, uSnow);
+    }
     alb = mix(alb, c * lum * 2.1, grey);
     spec = 0.03; gloss = 8.0;
   } else if (mat == 2) {     // webbing / nylon kit
-    alb = mix(alb, uGear * lum * 2.1, grey);
+    alb = mix(alb, mix(uGear, vec3(0.5, 0.51, 0.5), uSnow * 0.7) * lum * 2.1, grey);   // (winter: pale webbing)
     spec = 0.05; gloss = 14.0;
   } else if (mat == 7) {     // team tape
     alb = mix(alb, uBand * (0.6 + lum), grey);

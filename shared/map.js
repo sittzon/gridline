@@ -36,6 +36,18 @@ export const BRIDGE_HALF = ROAD_HALF + 1.3;   // bridge deck half width: two lan
 // Lattice radio masts: four legs on four concrete fundaments. Only explosives hurt a fundament; with two gone the mast
 // topples toward them (one of 8 directions), leans over slowly and takes TOWER.fall seconds to come down, and then lies where it fell as
 // immovable cover. Section table: [height above the fundaments, half width of the lattice there].
+// The cable cars' haul cables (alpine; map.cableLines): two per line, CABLE.spread either side of the pylons' centre,
+// sagging sag x span at mid-span; the cabins' floors hang CABLE.hang under them. cablePoint: the centre of the cable
+// pair s metres (horizontal) from the valley wheel, at the drawn cable's height - what the cabins ride on.
+export const CABLE = { spread: 1.9, sag: 0.035, hang: 4.5 };
+export function cablePoint(L, s, out = [0, 0, 0]) {
+  const P = L.pts, C = L.cum;
+  let i = 1;
+  while (i < P.length - 1 && C[i] < s) i++;
+  const a = P[i - 1], b = P[i], span = C[i] - C[i - 1], u = clamp((s - C[i - 1]) / span, 0, 1);
+  out[0] = a[0] + (b[0] - a[0]) * u; out[1] = a[1] + (b[1] - a[1]) * u - span * CABLE.sag * 4 * u * (1 - u) + 0.17; out[2] = a[2] + (b[2] - a[2]) * u;
+  return out;
+}
 export const TOWER = { half: 3.2, height: 34, mast: 40, fall: 8, footHp: 200, seg: 1.25 };   // fall: seconds from the second fundament to the ground
 const TOWER_SECTIONS = [[0, 3.2], [10, 2.1], [20, 1.3], [30, 0.7], [34, 0.5]];
 export function towerHalf(y) {
@@ -84,13 +96,13 @@ const CLASSIC_FLAGS = [[-100, -48], [-58, 66], [-6, -2], [72, -62], [104, 58]];
 // One flag is the town (placeTown): a wide dry site anywhere on the map clear of the HQs, picked first; the others
 // keep their distance from it.
 const TOWN_SIZES = [[44, 58], [38, 50], [32, 44]];   // levelled site [inner, outer] radius, biggest that fits
-function placeTown(seed, rawHeight, riverDist, riverWidth, hqs) {
+function placeTown(seed, rawHeight, riverDist, riverWidth, hqs, siteOk = () => true) {
   const rng = mulberry32((seed ^ 0x6a09e667) >>> 0);
   for (const [inner, outer] of TOWN_SIZES) {
     let best = null, bestScore = Infinity;
     for (let i = 0; i < 600; i++) {
       const x = (rng() * 2 - 1) * (160 - outer), z = (rng() * 2 - 1) * (160 - outer), h = rawHeight(x, z);   // the whole site inside the edge hills
-      if (h < 1.2 || hqs.some((q) => Math.hypot(x - q.x, z - q.z) < outer + 46)) continue;
+      if (h < 1.2 || hqs.some((q) => Math.hypot(x - q.x, z - q.z) < outer + 46) || !siteOk(x, z)) continue;
       if (riverDist(x, z) < 27 || riverDist(x, z) * riverWidth < Math.max(outer + 4, 20 * riverWidth + outer - 20)) continue;
       let wet = 0, spread = 0;   // dry all round, and not too steep a hill to level
       for (let k = 0; k < 16; k++) {
@@ -109,9 +121,9 @@ function placeTown(seed, rawHeight, riverDist, riverWidth, hqs) {
   }
   return null;
 }
-function placeFlags(seed, rawHeight, riverDist, riverWidth, hqs, withTown = true) {
+function placeFlags(seed, rawHeight, riverDist, riverWidth, hqs, withTown = true, siteOk = () => true) {
   const rng = mulberry32((seed ^ 0x51a6f1a9) >>> 0);
-  const town = withTown ? placeTown(seed, rawHeight, riverDist, riverWidth, hqs) : null;   // (a biome without towns: none)
+  const town = withTown ? placeTown(seed, rawHeight, riverDist, riverWidth, hqs, siteOk) : null;   // (a biome without towns: none)
   const dry = (x, z) => {
     // a flag's levelled site reaches 42 m: keep it off the river's banks, or it would dam the water
     if (rawHeight(x, z) < 1.2 || riverDist(x, z) < 27 || riverDist(x, z) * riverWidth < Math.max(46, 20 * riverWidth + 22)) return false;
@@ -133,7 +145,7 @@ function placeFlags(seed, rawHeight, riverDist, riverWidth, hqs, withTown = true
       const x = (rng() * 2 - 1) * 128, z = (rng() * 2 - 1) * 126;
       if (hqs.some((h) => Math.hypot(x - h.x, z - h.z) < 58)) continue;
       if (town && Math.hypot(x - town.x, z - town.z) < Math.max(FLAG_GAP, town.outer + 30)) continue;
-      if (pts.some(([px, pz]) => Math.hypot(x - px, z - pz) < FLAG_GAP)) continue;
+      if (pts.some(([px, pz]) => Math.hypot(x - px, z - pz) < FLAG_GAP) || !siteOk(x, z)) continue;
       if (dry(x, z)) pts.push([x, z]);
     }
     const west = pts.filter(([x]) => x < -30).length, east = pts.filter(([x]) => x > 30).length;
@@ -173,7 +185,7 @@ export function createMap(source = 1337) {
   // The main river runs north-south (riverX), optionally with a tributary out to the east or west edge and ponds.
   // riverDist is the distance to the nearest channel in units of a standard-width river, so everything that keeps
   // clear of water (carving, fords, flag sites, road grading) scales with how wide the water is.
-  const rw = river.width ?? 1, f1 = river.freq ?? 0.018, f2 = river.freq2 ?? 0.047, p1 = river.phase ?? 0, p2 = river.phase2 ?? 1.3;
+  const rw = (river.width ?? 1) * (B.terrain.riverWidth ?? 1), f1 = river.freq ?? 0.018, f2 = river.freq2 ?? 0.047, p1 = river.phase ?? 0, p2 = river.phase2 ?? 1.3;
   const riverX = (z) => river.x + river.wave * Math.sin(z * f1 + p1) + river.ripple * Math.sin(z * f2 + p2);
   const branch = river.branch;
   const branchZ = (x) => branch.z + branch.wave * Math.sin(x * branch.freq + branch.phase);
@@ -189,8 +201,28 @@ export function createMap(source = 1337) {
   const hills = terrain.hills || [], ridges = terrain.ridges || [];
   const crest = (x, z) => 0.8 + 0.4 * fbm(x * 0.03 + 5.3, z * 0.03 - 2.1, seed + 11, 2);
   const rough = terrain.rough ?? 1;   // scales the ridges and broken ground below (0: the old smooth rolling country)
+  // Alpine land (B.terrain.alpine): one valley winds from HQ to HQ (through z ~ 0 at both ends), and either side of it
+  // the land climbs into ridged mountains up to ~75 m with bands of cliff (the slope terraced into steps where it's
+  // high); the valley floor keeps the rolling ground. The flags, the village and the farms stay on the floor
+  // (onValleyFloor). Own stream for its shape.
+  const AL = B.terrain.alpine || 0;
+  const alr = mulberry32((seed ^ 0x3ad9e1c7) >>> 0);
+  const valleyA = (alr() < 0.5 ? -1 : 1) * (14 + alr() * 26), valleyPh = alr() * 6.283, valleyW = 46 + alr() * 14;
+  const valleyZ = (x) => valleyA * Math.sin(Math.PI * x / 150) + 9 * Math.cos(valleyPh) * Math.sin(2 * Math.PI * x / 150);   // 0 at both HQs (x = +-150)
+  const mountainMask = (x, z) => (AL ? smoothstep(valleyW, valleyW + 70, Math.abs(z - valleyZ(x))) : 0);
+  const onValleyFloor = (x, z) => !AL || mountainMask(x, z) < 0.04;
+  const alpineLift = (x, z) => {
+    const m = mountainMask(x, z);
+    if (m <= 0) return 0;
+    const n = fbm(x * 0.012 + 3.7, z * 0.012 - 8.1, seed + 41, 4), ridged = 1 - Math.abs(2 * n - 1);
+    let lift = m * (24 + 52 * ridged * ridged) * AL;
+    const t = lift / 8, f = t - Math.floor(t);   // cliff bands: the higher slopes stepped into ledges and faces
+    lift = lerp(lift, 8 * (Math.floor(t) + smoothstep(0.3, 0.7, f)), smoothstep(0.25, 0.6, m) * 0.7);
+    return lift;
+  };
   const rawHeight = (x, z) => {
-    let h = (fbm(x * 0.0075 + 13.1, z * 0.0075 - 7.7, seed, 5) - 0.42) * 34 * relief + 5;
+    let h = (fbm(x * 0.0075 + 13.1, z * 0.0075 - 7.7, seed, 5) - 0.42) * 34 * relief * (AL ? 0.55 : 1) + 5;
+    if (AL) h += alpineLift(x, z);
     h += (fbm(x * 0.035, z * 0.035, seed + 7, 3) - 0.5) * 3.5;
     // ridge country: in some regions the land folds into sharp crests and ravines (ridged noise: 1 - |2n - 1|)
     const ridgeZone = smoothstep(0.46, 0.68, fbm(x * 0.004 + 9.2, z * 0.004 + 4.1, seed + 23, 3));
@@ -224,7 +256,7 @@ export function createMap(source = 1337) {
   };
 
   const hqs = layout.hqs.map((h) => ({ ...h }));
-  const flags = (layout.flags ?? placeFlags(seed, rawHeight, riverDist, rw, hqs, B.structures.town)).map((f, id) => ({ ...f, id }));
+  const flags = (layout.flags ?? placeFlags(seed, rawHeight, riverDist, rw, hqs, B.structures.town, onValleyFloor)).map((f, id) => ({ ...f, id }));
   // every map has a town, always a flag: the generated one placeTown chose, the one an authored level names, or failing
   // those the middle flag
   const townFlag = B.structures.town ? flags.find((f) => f.town) ?? flags.find((f) => f.name === layout.town) ?? flags[flags.length >> 1] : null;
@@ -276,6 +308,31 @@ export function createMap(source = 1337) {
     fm.y = fm.flag ? fm.flag.y : Math.max(rawHeight(fm.x, fm.z), 1.6);
     if (!fm.flag) sites.push({ x: fm.x, z: fm.z, y: fm.y, inner: 23, outer: 33, farm: true });
   }
+  // the cable cars' summits (B.structures.cableCar): one high mountain top in each team's half, within reach of the
+  // valley floor, levelled into a pad that carries the team's radio mast and the top station (the lines themselves
+  // are built with the settlements: cable cars below). Own stream.
+  const summits = [];
+  if (B.structures.cableCar) {
+    const cr = mulberry32((seed ^ 0x6c8e9cf5) >>> 0);
+    for (const team of [0, 1]) {
+      const own = hqs[team], foe = hqs[1 - team];
+      let best = null, bestScore = -Infinity;
+      for (let i = 0; i < 900; i++) {
+        const x = (cr() * 2 - 1) * 140, z = (cr() * 2 - 1) * 165;
+        if (Math.hypot(x - own.x, z - own.z) > Math.hypot(x - foe.x, z - foe.z) - 40 || mountainMask(x, z) < 0.6) continue;
+        const off = Math.abs(z - valleyZ(x)) - valleyW;   // how far up the mountainside: keep the line within ~150 m
+        if (off > 125 || off < 55 || hqs.some((q) => Math.hypot(q.x - x, q.z - z) < 70) || summits.some((m) => Math.hypot(m.x - x, m.z - z) < 110)) continue;
+        const h = rawHeight(x, z);
+        let spread = 0;
+        for (let k = 0; k < 8; k++) spread = Math.max(spread, Math.abs(rawHeight(x + Math.cos(k * 0.785) * 18, z + Math.sin(k * 0.785) * 18) - h));
+        const score = h - spread * 2 + Math.min(off, 110) * 0.35 + cr() * 4;   // high, flat-topped, a good long ride up
+        if (score > bestScore) { bestScore = score; best = { x: Math.round(x), z: Math.round(z), y: h, team }; }
+      }
+      if (best) { summits.push(best); sites.push({ x: best.x, z: best.z, y: best.y, inner: 30, outer: 44 }); }   // the pad: mast, top station and its platform (and the lodge)
+    }
+  }
+  // the summit with the ski lodge: the one nearer the village
+  const summit = townFlag && summits.length ? summits.reduce((a, b) => (Math.hypot(a.x - townFlag.x, a.z - townFlag.z) <= Math.hypot(b.x - townFlag.x, b.z - townFlag.z) ? a : b)) : null;
 
   const finalHeight = (x, z) => {
     let h = rawHeight(x, z);
@@ -299,6 +356,9 @@ export function createMap(source = 1337) {
     if (fx + fz <= 1) return h00 + (h10 - h00) * fx + (h01 - h00) * fz;
     return h11 + (h01 - h11) * (1 - fx) + (h10 - h11) * (1 - fz);
   };
+  // frozen water (a winter biome): an ice sheet just over the water level that soldiers, vehicles and bullets meet
+  const iceY = (B.snow || 0) > 0 ? WATER_LEVEL + 0.02 : null;
+  const solidAt = (x, z) => { const h = heightAt(x, z); return iceY !== null && h < iceY ? iceY : h; };
   const normalAt = (x, z, out = [0, 1, 0]) => {
     const e = CELL * 0.5;
     const dx = heightAt(x + e, z) - heightAt(x - e, z);
@@ -912,7 +972,7 @@ export function createMap(source = 1337) {
       // the pitched part sits on the flat roof tiles: per 2 m section along the ridge, a full-width lower course and a
       // half-width upper one (invisible colliders, ROOF kind so they rest on the tiles and fall with the house); the
       // client draws each section as a roof prism over them (b.gables)
-      const span = ridgeX ? d : w, len = ridgeX ? w : d, rise = Math.min(2.8, span * 0.33), half = rise / 2;
+      const span = ridgeX ? d : w, len = ridgeX ? w : d, rise = B.houses.roofPitch ? Math.min(4.6, span * B.houses.roofPitch) : Math.min(2.8, span * 0.33), half = rise / 2;   // (roofPitch: chalets' steep, snow-shedding roofs)
       const c = ridgeX ? (z0 + z1) / 2 : (x0 + x1) / 2, a0 = ridgeX ? x0 : z0, ns = Math.max(1, Math.round(len / 2));
       const course = (u0, u1, v0, v1, ya, yb) => {
         const id = ridgeX ? addBox(u0, ya, v0, u1, yb, v1, KIND.ROOF, 140, bIdx) : addBox(v0, ya, u0, v1, yb, u1, KIND.ROOF, 140, bIdx);
@@ -1125,7 +1185,7 @@ export function createMap(source = 1337) {
     // stone quoins on the corners, hipped instead of gabled roof ends
     {
       const lr = mulberry32(((seed * 2246822519) ^ ((bIdx + 7) * 0x85ebca6b)) >>> 0);
-      b.look = { shutters: Math.floor(lr() * 5), timber: storeys >= 2 && cond !== 2 && lr() < 0.45, quoins: lr() < 0.55, canopy: lr() < 0.7, annex: !!plan.annex, hall: !!plan.hall };
+      b.look = { shutters: Math.floor(lr() * 5), timber: storeys >= 2 && cond !== 2 && lr() < (B.houses.timber ?? 0.45), quoins: lr() < 0.55, canopy: lr() < 0.7, annex: !!plan.annex, hall: !!plan.hall };
       if (plan.barn) { b.barn = true; Object.assign(b.look, { timber: false, quoins: false, canopy: false, shutters: -1, barn: true }); }
       if (plan.shop) { b.look.canopy = false; b.look.awning = Math.floor(lr() * 4); }   // a striped awning over the shop window instead
       if (b.gable && (plan.roof === 'hip' || (plan.roof === undefined && lr() < 0.4)) && b.gable.a1 - b.gable.a0 >= b.gable.span + 0.5) b.gable.hip = true;
@@ -1230,6 +1290,7 @@ export function createMap(source = 1337) {
     // gets a mast on high ground in its half, picked from the seed
     const sites = layout.towers;
     if (sites) for (const { x, z, team } of sites) buildTower(x, z, team ?? null);
+    else for (const m of summits) buildTower(m.x, m.z, m.team);   // alpine: each team's mast on its cable car's summit
     const tr = mulberry32((seed ^ 0x7a3f11c5) >>> 0), A = TOWER.half + 1;
     for (const team of [0, 1]) {
       if (towers.some((t) => t.team === team)) continue;
@@ -1347,6 +1408,176 @@ export function createMap(source = 1337) {
     return pts;
   };
   buildFarms(genCtx());   // (shared/gen/countryside.js)
+  // ---------- Fishing huts on the ice (winter) ----------
+  // a few timber huts out on the frozen river or lake, where it's wide enough to stand clear of the banks
+  if (iceY !== null) {
+    const fr = mulberry32((seed ^ 0x4bf6c7a1) >>> 0);
+    let huts = 0;
+    for (let t = 0; t < 600 && huts < 3; t++) {
+      const x = (fr() * 2 - 1) * 150, z = (fr() * 2 - 1) * 150, w = 6, d = 4 + 2 * Math.floor(fr() * 2);
+      const x0 = Math.round(x - w / 2), z0 = Math.round(z - d / 2);
+      let deep = true;
+      for (let a = -2; a <= w + 2 && deep; a += 2) for (let c = -2; c <= d + 2 && deep; c += 2) if (heightAt(x0 + a, z0 + c) > WATER_LEVEL - 0.5) deep = false;
+      if (!deep || overlaps(x0, z0, x0 + w, z0 + d, 6) || roadDist(x, z) < 8) continue;
+      placeHouse(x0, z0, w, d, iceY, { storeys: 1, cond: fr() < 0.5 ? 0 : 1, roof: 'gable', chimney: false, noPartition: true, tint: [0.4, 0.3, 0.2] });
+      huts++;
+    }
+  }
+  // ---------- The cable cars (alpine) ----------
+  // One line per team, from a valley station at the foot of the mountain up to the station beside the team's mast on
+  // its summit (summits above). The stations are kept-up buildings with a bull wheel housing on the line side;
+  // painted steel pylons carry two haul cables over their sheaves (drawn with the power lines: cableSpans joins
+  // map.powerSpans), and on them two cabins - vehicles riders can take (shared/vehicles.js, VT.GONDOLA) - shuttle up
+  // and down, one on each cable. The pylons go where the cabins need them: a span whose sagging cable would bring a
+  // cabin (or the cable) within reach of the ground anywhere across both tracks gets a pylon at its worst point, tall
+  // enough to clear it, and its halves are checked again; a forest corridor is cleared under the line (pistes).
+  // map.cableLines: { team, pts: support [x, y, z] (the cable level), cum / len (horizontal metres from the valley
+  // wheel), yaw, right: [x, z] across the line, lo / hi: the station centres }.
+  const cableSpans = [], cableLines = [];
+  const pistes = [];   // cleared swathes (the lines' corridors, the ski piste below): trees and bushes keep off them
+  if (summits.length) {
+    const fits = (cx, cz) => { const x0 = Math.round(cx - 5), z0 = Math.round(cz - 4); return !overlaps(x0, z0, x0 + 10, z0 + 8, 0.8) && !rectNearRoad(x0, z0, x0 + 10, z0 + 8, 0.6); };
+    const station = (cx, cz, y, faceX, faceZ) => {   // 10 x 8, its door toward (faceX, faceZ)
+      const x0 = Math.round(cx - 5), z0 = Math.round(cz - 4);
+      const dx = faceX - (x0 + 5), dz = faceZ - (z0 + 4), doorWall = Math.abs(dx) > Math.abs(dz) ? (dx > 0 ? 3 : 2) : (dz > 0 ? 1 : 0);
+      placeHouse(x0, z0, 10, 8, y, { doorWall, cond: 0, storeys: 1, noPartition: true, chimney: false, roof: 'flat' });
+      return { x: x0 + 5, z: z0 + 4, y, top: y + 5.2, b: buildings[buildings.length - 1] };
+    };
+    const paint = (id, surf) => { boxes[id].surface = surf; return id; };
+    const LAT = [-3.1, -1.9, -0.8, 0, 0.8, 1.9, 3.1];   // across both tracks: the cabins hang 1.9 m out, 2.2 m wide
+    for (const m of summits) {
+      // the valley station: straight down the mountainside toward the valley's middle, just past where the floor
+      // begins (or a little round it, if that spot is taken)
+      const dir = Math.sign(valleyZ(m.x) - m.z) || 1;
+      let edge = 30;
+      while (edge < 200 && !onValleyFloor(m.x, m.z + dir * edge)) edge += 2;
+      let lo = null, hi = null;
+      for (const tol of [1.2, 2.4]) for (const dd of [10, 4, 16, 22, -2, 28, 34]) for (const ox of [0, 8, -8, 16, -16, 24, -24, 32, -32]) {   // (a rougher platform only if no level one)
+        if (lo) break;
+        const lx = m.x + ox, lz = m.z + dir * (edge + dd);
+        if (Math.abs(lx) > PLAY_BOUND - 12 || Math.abs(lz) > PLAY_BOUND - 12 || riverDist(lx, lz) * rw < 16 || heightAt(lx, lz) < 1.2) continue;
+        const L0 = Math.hypot(lx - m.x, lz - m.z), ux = (m.x - lx) / L0, uz = (m.z - lz) / L0;
+        const hx = m.x - ux * 13, hz = m.z - uz * 13;
+        if (!fits(lx, lz) || !fits(hx, hz)) continue;
+        const ly = heightAt(lx, lz);
+        // a level platform where the cabins stop, across both tracks and a step beyond (riders board from the ground)
+        let flat = true;
+        for (const along of [7, 9.4, 11.5, 13.5]) for (const o of [-4.2, -1.9, 0, 1.9, 4.2]) if (Math.abs(heightAt(lx + ux * along - uz * o, lz + uz * along + ux * o) - ly) > tol) flat = false;
+        if (!flat) continue;
+        lo = station(lx, lz, ly, lx + ux * 9, lz + uz * 9);
+        hi = station(hx, hz, m.y, hx - ux * 9, hz - uz * 9);
+      }
+      if (!lo || !hi) continue;
+      const L = Math.hypot(hi.x - lo.x, hi.z - lo.z), ux = (hi.x - lo.x) / L, uz = (hi.z - lo.z) / L;
+      const yaw = Math.atan2(-ux, -uz), px = -uz, pz = ux;   // across the line: the crossheads
+      // the bull wheel housing at each station: a post and the wheel housing over it, on the line's side
+      const wheels = [lo, hi].map((st) => {
+        const sgn = st === lo ? 1 : -1, wx = st.x + ux * sgn * 6.4, wz = st.z + uz * sgn * 6.4;
+        paint(addBox(wx - 0.35, st.y - 0.3, wz - 0.35, wx + 0.35, st.top + 0.3, wz + 0.35, KIND.LANDMARK, 0), 'pylon');
+        const hx = Math.abs(px) * 2.6 + Math.abs(ux) * 1.4, hz = Math.abs(pz) * 2.6 + Math.abs(uz) * 1.4;
+        const box = paint(addBox(wx - hx, st.top + 0.3, wz - hz, wx + hx, st.top + 1.2, wz + hz, KIND.LANDMARK, 0), 'bull');
+        rects.push([wx - 3, wz - 3, wx + 3, wz + 3]);
+        return { x: wx, z: wz, y: st.top + 1.0, box, s: 0 };   // (a waiting cabin's floor ~1.9 m up)
+      });
+      const total = Math.hypot(wheels[1].x - wheels[0].x, wheels[1].z - wheels[0].z);
+      wheels[1].s = total;
+      const at = (sv) => [wheels[0].x + ux * sv, wheels[0].z + uz * sv];
+      const groundAcross = (x, z) => { let g = -Infinity; for (const o of LAT) g = Math.max(g, heightAt(x + px * o, z + pz * o)); return g; };
+      // where a span's sagging cable comes too close: the worst point and by how much (a cabin's floor hangs 4.5 m
+      // under the cable; it wants 1.8 m of air beneath it, less as it comes in to the stations' platforms)
+      const worst = (a, c) => {
+        const span = c.s - a.s;
+        let w = 0, ws = -1;
+        for (let d = 1.5; d < span - 1; d += 1.5) {
+          const u = d / span, sv = a.s + d, [x, z] = at(sv), y = a.y + (c.y - a.y) * u - span * CABLE.sag * 4 * u * (1 - u) + 0.17;
+          const need = CABLE.hang + lerp(0.5, 1.8, smoothstep(3, 16, Math.min(sv, total - sv)));
+          const v = groundAcross(x, z) + need - y;
+          if (v > w) { w = v; ws = sv; }
+        }
+        return [w, ws];
+      };
+      // the stations' hold-down gantries, 6 m out from each wheel: the cable runs in level over the platform, so a
+      // waiting cabin hangs at the riders' feet; a portal over both tracks (posts outside the cabins, the beam above
+      // the hangers' grips) with its sheaves pressing the cable down
+      const gantries = [[wheels[0], 6], [wheels[1], total - 6]].map(([w, sv]) => {
+        const [x, z] = at(sv), y = w.y, beam = y + 0.75;
+        for (const o of [-3.8, 3.8]) {
+          const qx = x + px * o, qz = z + pz * o;
+          paint(addBox(qx - 0.22, heightAt(qx, qz) - 0.3, qz - 0.22, qx + 0.22, beam, qz + 0.22, KIND.LANDMARK, 0), 'pylon');
+        }
+        const ax = Math.abs(px) * 4.0 + Math.abs(pz) * 0.25, az = Math.abs(pz) * 4.0 + Math.abs(px) * 0.25;
+        const box = paint(addBox(x - ax, beam, z - az, x + ax, beam + 0.4, z + az, KIND.LANDMARK, 0), 'pylon');
+        rects.push([x - 4.3, z - 4.3, x + 4.3, z + 4.3]);
+        return { x, z, y, s: sv, box };
+      });
+      const supports = [wheels[0], gantries[0]];
+      const place = (a, c, depth) => {
+        const span = c.s - a.s, [w, ws] = worst(a, c);
+        if ((w <= 0 && span <= 120) || depth > 9 || span < 16) { supports.push(c); return; }
+        const sv = w > 0 ? clamp(ws, a.s + 8, c.s - 8) : (a.s + c.s) / 2, [x, z] = at(sv), u = (sv - a.s) / span;
+        let gf = -Infinity; for (const [ox, oz] of [[-1.3, -1.3], [1.3, -1.3], [-1.3, 1.3], [1.3, 1.3], [0, 0]]) gf = Math.max(gf, heightAt(x + ox, z + oz));
+        const chord = a.y + (c.y - a.y) * u;
+        const y = Math.min(gf + 38, Math.max(gf + 9.5, groundAcross(x, z) + CABLE.hang + 2.2, chord + 0.3));
+        const p = { x, z, y, s: sv, g: gf };
+        place(a, p, depth + 1);
+        place(p, c, depth + 1);
+      };
+      place(gantries[0], gantries[1], 0);
+      supports.push(wheels[1]);
+      for (const p of supports) {
+        if (p.box !== undefined) continue;   // (the wheels)
+        const { x, z, y } = p;
+        let gmin = Infinity; for (const [ox, oz] of [[-1.3, -1.3], [1.3, -1.3], [-1.3, 1.3], [1.3, 1.3]]) gmin = Math.min(gmin, heightAt(x + ox, z + oz));
+        const g = p.g, top = y - 1.0;
+        addBox(x - 1.3, gmin - 1, z - 1.3, x + 1.3, g + 0.6, z + 1.3, KIND.LANDMARK, 0);   // concrete footing
+        const mid = g + 0.6 + (top - g - 0.6) * 0.45;
+        paint(addBox(x - 0.6, g + 0.6, z - 0.6, x + 0.6, mid, z + 0.6, KIND.LANDMARK, 0), 'pylon');   // the column, stepping in as it rises
+        paint(addBox(x - 0.42, mid, z - 0.42, x + 0.42, top, z + 0.42, KIND.LANDMARK, 0), 'pylon');
+        const ax = Math.abs(px) * 2.4 + Math.abs(pz) * 0.35, az = Math.abs(pz) * 2.4 + Math.abs(px) * 0.35;
+        p.box = paint(addBox(x - ax, top, z - az, x + ax, top + 0.7, z + az, KIND.LANDMARK, 0), 'pylon');   // crosshead
+        for (const kk of [-1, 1]) paint(addBox(x + px * kk * 1.9 - 0.5, top + 0.7, z + pz * kk * 1.9 - 0.5, x + px * kk * 1.9 + 0.5, y, z + pz * kk * 1.9 + 0.5, KIND.LANDMARK, 0), 'bull');   // sheave trains
+        rects.push([x - 1.8, z - 1.8, x + 1.8, z + 1.8]);
+      }
+      for (let k = 1; k < supports.length; k++) {
+        const a = supports[k - 1], c = supports[k];
+        cableSpans.push({ a: [a.x, a.y, a.z, yaw, CABLE.spread], b: [c.x, c.y, c.z, yaw, CABLE.spread], boxes: [a.box, c.box], cable: true });
+      }
+      cableLines.push({ team: m.team, pts: supports.map((q) => [q.x, q.y, q.z]), cum: supports.map((q) => q.s), len: total, yaw, right: [px, pz], lo: { x: lo.x, z: lo.z }, hi: { x: hi.x, z: hi.z, y: hi.y }, summit: m });
+      pistes.push({ pts: [[wheels[0].x, wheels[0].z], [wheels[1].x, wheels[1].z]], half: 6.5, cable: true });   // the cleared corridor
+    }
+  }
+  // ---------- The ski lodge (alpine) ----------
+  // A big two-storey chalet on the summit pad beside the top station, and a piste cleared through the forest from
+  // the summit down toward the valley (pistes: trees and bushes keep off it).
+  const lodgeLine = summit && cableLines.find((l) => l.summit === summit);
+  if (lodgeLine) {
+    const lr = mulberry32((seed ^ 0x2c1b3c6d) >>> 0), hi = lodgeLine.hi;
+    for (let t = 0; t < 40; t++) {
+      const a = lr() * Math.PI * 2, d = 12 + lr() * 6, w = 14, dd = 10;
+      const x0 = Math.round(hi.x + Math.cos(a) * d - w / 2), z0 = Math.round(hi.z + Math.sin(a) * d - dd / 2);
+      if (overlaps(x0, z0, x0 + w, z0 + dd, 1.5)) continue;
+      const cs = [[x0, z0], [x0 + w, z0], [x0, z0 + dd], [x0 + w, z0 + dd]].map(([x, z]) => heightAt(x, z));
+      if (Math.max(...cs) - Math.min(...cs) > 2.5) continue;
+      const fx = lodgeLine.lo.x - (x0 + w / 2), fz = lodgeLine.lo.z - (z0 + dd / 2);
+      placeHouse(x0, z0, w, dd, summit.y, { doorWall: Math.abs(fx) > Math.abs(fz) ? (fx > 0 ? 3 : 2) : (fz > 0 ? 1 : 0), cond: 0, storeys: 2, chimney: true, roof: 'gable', lodge: true });
+      buildings[buildings.length - 1].lodge = true;
+      break;
+    }
+    // the piste: from the plateau's edge (toward the valley, angled off the cable line) down the fall line (steepest
+    // descent), a 14 m swathe
+    const pa = Math.atan2(lodgeLine.lo.z - summit.z, lodgeLine.lo.x - summit.x) + (lr() < 0.5 ? -0.7 : 0.7);
+    let x = summit.x + Math.cos(pa) * 30, z = summit.z + Math.sin(pa) * 30;
+    const P = [[summit.x + Math.cos(pa) * 14, summit.z + Math.sin(pa) * 14], [x, z]];
+    for (let k = 0; k < 40; k++) {
+      let bx = x, bz = z, bh = heightAt(x, z);
+      for (let a = 0; a < 6.28; a += 0.4) { const nx = x + Math.cos(a) * 6, nz = z + Math.sin(a) * 6, h = heightAt(nx, nz); if (h < bh) { bh = h; bx = nx; bz = nz; } }
+      if (bx === x && bz === z) break;
+      x = bx; z = bz; P.push([x, z]);
+      if (mountainMask(x, z) < 0.15) break;
+    }
+    if (P.length > 4) pistes.push({ pts: P, half: 7 });
+  }
+  const onPiste = (x, z, m = 0) => pistes.some((pp) => { for (let i = 1; i < pp.pts.length; i++) if (segDist(x, z, pp.pts[i - 1], pp.pts[i]) < pp.half + m) return true; return false; });
   // HQ cover
   for (const h of hqs) {
     for (let s = 0; s < 4; s++) {
@@ -1455,6 +1686,8 @@ export function createMap(source = 1337) {
       rects.push([x - 4, z - 4, x + 4, z + 4]);
     }
   });
+  // the cable cars' cabins: two on each line, one per haul cable (type 3: VT.GONDOLA)
+  cableLines.forEach((L, line) => { for (const track of [0, 1]) vehicleSpawns.push({ team: L.team, type: 3, x: L.lo.x, z: L.lo.z, yaw: L.yaw, line, track }); });
 
   // ---------- Props & dressing (Blender meshes drawn by the client; collision boxes where they matter) ----------
   // props: { t: mesh name, x, y, z, yaw, s: scale, boxId (-1 = visual only), support: box that must survive (upper floors) }
@@ -1578,7 +1811,7 @@ export function createMap(source = 1337) {
   // drops a span to a building within reach (an insulator under its eaves), and an end with none in reach is taken
   // back pole by pole until it has. In the town the wires run on from house to house across the lanes, no poles.
   // powerSpans: { a, b: [x, y, z, yaw (insulators spread along cos/-sin), half spread], boxes: what holds each end up }
-  const powerSpans = [];
+  const powerSpans = [...cableSpans];   // (the cable car's cables too)
   {
     const pr = mulberry32((seed ^ 0x1f123bb5) >>> 0);
     const intoTown = (r) => town && [r.pts[0], r.pts[r.pts.length - 1]].some(([x, z]) => Math.hypot(x - town.x, z - town.z) < town.r + 4);
@@ -2023,7 +2256,7 @@ export function createMap(source = 1337) {
     const y = heightAt(x, z);
     if (y < 0.7) continue;
     if (sites.some((s) => Math.hypot(x - s.x, z - s.z) < s.inner + 4)) continue;
-    if (overlaps(x - 1, z - 1, x + 1, z + 1, 1) || nearRoad(x, z, 2.5) || inPlot(x, z, 3)) continue;
+    if (overlaps(x - 1, z - 1, x + 1, z + 1, 1) || nearRoad(x, z, 2.5) || inPlot(x, z, 3) || onPiste(x, z, 2)) continue;
     // clustering: dense forests + sparse meadow trees
     const forest = fbm(x * 0.011, z * 0.011, seed + 99, 3);
     if (forest < 0.42 && rng() > 0.06) continue;
@@ -2043,7 +2276,7 @@ export function createMap(source = 1337) {
     const y = heightAt(x, z);
     if (y < 0.5) continue;
     if (sites.some((s) => Math.hypot(x - s.x, z - s.z) < s.inner - 4)) continue;
-    if (overlaps(x - 0.8, z - 0.8, x + 0.8, z + 0.8, 0.3) || nearRoad(x, z, 0.8) || inPlot(x, z, 1.2)) continue;
+    if (overlaps(x - 0.8, z - 0.8, x + 0.8, z + 0.8, 0.3) || nearRoad(x, z, 0.8) || inPlot(x, z, 1.2) || onPiste(x, z, 1)) continue;
     const forest = fbm(x * 0.011, z * 0.011, seed + 99, 3);
     if (forest < 0.38 && rng() > 0.25) continue;
     bushes.push({ x, y, z, h: 0.7 + rng() * 1.1, r: 0.8 + rng() * 1.0, type: 3, seed: rng() });
@@ -2112,7 +2345,7 @@ export function createMap(source = 1337) {
   // forest edges; boulder outcrops on the steepest ground (ridges, ravine sides, river cliffs)
   {
     const nr = mulberry32((seed ^ 0x6c8e9cf5) >>> 0);
-    const clear = (x, z, r) => heightAt(x, z) > 0.6 && !inPlot(x, z, r + 1) && !overlaps(x - r, z - r, x + r, z + r, 0.4) && !nearRoad(x, z, r + 0.6) && !sites.some((st) => Math.hypot(x - st.x, z - st.z) < st.inner + 4);
+    const clear = (x, z, r) => heightAt(x, z) > 0.6 && !inPlot(x, z, r + 1) && !overlaps(x - r, z - r, x + r, z + r, 0.4) && !nearRoad(x, z, r + 0.6) && !onPiste(x, z, r) && !sites.some((st) => Math.hypot(x - st.x, z - st.z) < st.inner + 4);
     const trunkNear = (x, z, r) => trees.some((t) => Math.abs(t.x - x) < r && Math.abs(t.z - z) < r && Math.hypot(t.x - x, t.z - z) < r);
     let ferns = 0;
     for (const t of trees) {
@@ -2248,11 +2481,11 @@ export function createMap(source = 1337) {
     for (let t = step; t <= res.t + step; t += step) {
       const tt = Math.min(t, res.t);
       const x = ox + dx * tt, y = oy + dy * tt, z = oz + dz * tt;
-      if (y < heightAt(x, z)) {
+      if (y < solidAt(x, z)) {
         let a = prevT, b = tt;
         for (let i = 0; i < 10; i++) {
           const m = (a + b) * 0.5;
-          if (oy + dy * m < heightAt(ox + dx * m, oz + dz * m)) b = m; else a = m;
+          if (oy + dy * m < solidAt(ox + dx * m, oz + dz * m)) b = m; else a = m;
         }
         if (b < res.t || res.kind === null) {
           res.t = b; res.kind = 'terrain'; res.box = null;
@@ -2279,6 +2512,7 @@ export function createMap(source = 1337) {
   const gTmp = [];
   function groundAt(x, z, y) {
     let g = heightAt(x, z);
+    if (iceY !== null && g < iceY) g = iceY;   // frozen water carries whatever's on it
     if (!bridges.length || y < g - 0.5) return g;
     for (const b of queryBoxes(x - 0.02, y - 3, z - 0.02, x + 0.02, y + 0.9, z + 0.02, gTmp)) {
       if (b.kind === KIND.BRIDGE && !b.pier && !b.rail) { const t = boxTop(b, x, z); if (t > g && t <= y + 0.9) g = t; }
@@ -2287,11 +2521,11 @@ export function createMap(source = 1337) {
   }
 
   return {
-    level: layout.key, name: layout.name, seed, biome: B.key, routeVersion: 0, size: MAP_SIZE, res: MAP_RES, cell: CELL, heights, origHeights: heights.slice(), heightAt, normalAt,
+    level: layout.key, name: layout.name, seed, biome: B.key, snowDepth: B.snow || 0, roadDist, routeVersion: 0, size: MAP_SIZE, res: MAP_RES, cell: CELL, heights, origHeights: heights.slice(), heightAt, normalAt,
     doors,
     wires: props.filter((p) => p.t === 'wire').map((p) => ({ x: p.x, y: p.y, z: p.z, ux: Math.cos(p.yaw), uz: -Math.sin(p.yaw) })),
     plots, farms: farms.filter((fm) => !fm.dropped).map((fm) => ({ x: fm.x, z: fm.z, flag: fm.flag ? fm.flag.id : -1 })),
-    moveBox,
+    moveBox, cableLines, pistes, iceY, solidAt,
     town: town && { flag: town.flag, x: town.x, z: town.z, r: town.r, streets: town.streets }, pavedDist,
     boxes, buildings, flags, hqs, towers, dormant, fences, posts, trees, bushes, lamps, ammo, bagWalls, vehicleSpawns, roads, props, powerSpans, bridges, groundAt, vehOnly, alive, queryBoxes, raycast, visible, craters: [],
   };

@@ -1065,3 +1065,96 @@ test('biomes: every generated level has one from its seed (only built ones are p
   assert.equal(createMap(1337).biome, 'countryside');
   assert.equal(createMap('kiln-crossing').biome, 'countryside', 'an authored level names its own');
 });
+
+test('alpine winter: a valley between mountains, flags on its floor, a cable car, snow that slows vehicles off the roads', async () => {
+  const { supportCosts } = await import('../shared/map.js');
+  const { createVehicle, stepVehicle, VT } = await import('../shared/vehicles.js');
+  for (const lvl of ['1337@alpineWinter', '42@alpineWinter']) {
+    const m = createMap(lvl);
+    assert.equal(m.biome, 'alpineWinter');
+    const cost = supportCosts(m);
+    for (const id of m.support.ids) assert.notEqual(cost[id], 255, `${lvl}: block ${id} supported`);
+    let peak = -Infinity; for (const h of m.heights) peak = Math.max(peak, h);
+    assert.ok(peak > 60, `${lvl}: mountains (${peak.toFixed(0)} m)`);
+    for (const f of m.flags) assert.ok(f.y < 30, `${lvl}: flag ${f.name} on the valley floor (${f.y.toFixed(1)} m)`);
+    assert.ok(m.town && !m.plots.length, `${lvl}: a village, no farm fields`);
+    assert.ok(m.powerSpans.some((s) => s.cable), `${lvl}: a cable car`);
+  }
+  // the same jeep, the same open slope off the road: much slower in deep snow
+  const speed = (lvl) => {
+    const m = createMap(lvl), h = m.hqs[0];
+    let at = null;
+    for (let a = 0; a < 6.28 && !at; a += 0.2) { const x = h.x + Math.cos(a) * 40, z = h.z + Math.sin(a) * 40; if (m.roadDist(x, z) > 8 && m.normalAt(x, z)[1] > 0.97) at = [x, z]; }
+    const v = createVehicle(0, VT.JEEP, 0, at[0], m.heightAt(at[0], at[1]) + 0.05, at[1], 0);
+    for (let i = 0; i < 60 * 5; i++) stepVehicle(v, { buttons: 0, mx: 0, mz: 1, yaw: 0, pitch: 0 }, m, 1 / 60, { wet: 0 });
+    return Math.hypot(v.vx, v.vz);
+  };
+  assert.ok(speed('1337@alpineWinter') < speed(1337) * 0.7, 'deep snow slows a jeep');
+});
+
+test('alpine winter: frozen water carries soldiers, vehicles and bullets; fishing huts, a ski lodge and a cable car on every map', async () => {
+  const { createPlayerState, stepPlayer } = await import('../shared/sim.js');
+  for (const lvl of ['133@alpineWinter', '12@alpineWinter', '1337@alpineWinter']) {
+    const m = createMap(lvl);
+    assert.ok(m.cableLines.length === 2 && m.powerSpans.filter((s) => s.cable).length >= 2, `${lvl}: a cable car per team`);
+    assert.ok(m.buildings.some((b) => b.lodge), `${lvl}: a ski lodge`);
+  }
+  const m = createMap('133@alpineWinter');
+  assert.equal(m.iceY, 0.02);
+  let w = null;
+  for (let i = 0; i < 40000 && !w; i++) { const x = ((i * 7919) % 300) - 150, z = ((i * 104729) % 300) - 150; if (m.heightAt(x, z) < -0.8) w = [x, z]; }
+  assert.ok(w, 'some deep water');
+  const s = createPlayerState(); s.alive = 1; s.x = w[0]; s.z = w[1]; s.y = 1;
+  for (let i = 0; i < 120; i++) stepPlayer(s, { buttons: 0, weapon: 0, yaw: 0, pitch: 0, mx: 0, mz: 0 }, m, 1 / 60);
+  assert.ok(Math.abs(s.y - m.iceY) < 0.01, `standing on the ice (${s.y.toFixed(2)})`);
+  assert.ok(Math.abs(m.groundAt(w[0], w[1], 1) - m.iceY) < 0.01, 'vehicles too');
+  const hit = m.raycast(w[0], 5, w[1], 0, -1, 0, 20);
+  assert.ok(hit.kind === 'terrain' && Math.abs(5 - hit.t - m.iceY) < 0.05, 'a shot down at the ice stops on it');
+  assert.equal(createMap(1337).iceY, null, 'no ice in the countryside');
+});
+
+test('cable cars: one up to each mast, clear of the ground all the way, cabins that ride them and can be boarded', async () => {
+  const { CABLE } = await import('../shared/map.js');
+  const { VT, VDEF, gondolaCycle, gondolaPlace, stepVehicle, createVehicle } = await import('../shared/vehicles.js');
+  for (const lvl of ['133@alpineWinter', '12@alpineWinter', '1337@alpineWinter', '7@alpineWinter', '8@alpineWinter', '2024@alpineWinter']) {
+    const m = createMap(lvl);
+    assert.equal(m.cableLines.length, 2, `${lvl}: two lines`);
+    for (const L of m.cableLines) {
+      const t = m.towers.find((q) => q.team === L.team);
+      assert.ok(t && Math.hypot(t.x - L.summit.x, t.z - L.summit.z) < 1, `${lvl}: team ${L.team}'s mast on its line's summit`);
+      // ride both cabins through a whole cycle: never within reach of the ground across the cabin
+      const cabins = m.vehicleSpawns.map((sp, id) => [sp, id]).filter(([sp]) => sp.type === VT.GONDOLA && m.cableLines[sp.line] === L);
+      assert.equal(cabins.length, 2);
+      const c = gondolaCycle(L);
+      const vs = cabins.map(([sp, id]) => { const v = createVehicle(id, VT.GONDOLA, sp.team, 0, 0, 0, 0); v.gun = sp.track * c.half; gondolaPlace(v, m); return v; });
+      let minClear = Infinity, top = 0, passed = false, vmax = 0;
+      for (let k = 0; k < c.period * 20; k++) {
+        for (const v of vs) {
+          stepVehicle(v, null, m, 1 / 20, { wet: 0 });
+          const fx = -Math.sin(v.yaw), fz = -Math.cos(v.yaw), rx = Math.cos(v.yaw), rz = -Math.sin(v.yaw);
+          for (const a of [-1.1, 0, 1.1]) for (const b of [-1.15, 0, 1.15]) minClear = Math.min(minClear, v.y - m.heightAt(v.x + rx * a + fx * b, v.z + rz * a + fz * b));
+          top = Math.max(top, v.y);
+          vmax = Math.max(vmax, Math.hypot(v.vx, v.vy, v.vz));
+        }
+        if (Math.abs(vs[0].y - vs[1].y) < 2 && Math.hypot(vs[0].x - vs[1].x, vs[0].z - vs[1].z) < 6) passed = true;
+      }
+      assert.ok(minClear > 0.4, `${lvl}: a cabin keeps clear of the mountain (${minClear.toFixed(2)} m)`);
+      assert.ok(top > L.summit.y - 1, `${lvl}: and gets up to the summit`);
+      assert.ok(passed, `${lvl}: the two cabins pass mid-way`);
+      assert.ok(vmax < 6.6, `${lvl}: at the cable's pace, steep spans too (${vmax.toFixed(1)} m/s)`);
+    }
+  }
+  // boarding: a soldier on the platform gets in, rides up with it, and anyone (either team) may join
+  const g = new Game({ bots: 0, level: '133@alpineWinter', log: () => {} });
+  const p = g.addPlayer('rider', null), q = g.addPlayer('other', null);
+  q.team = 1 - p.team;
+  const v = g.vehicles.find((x) => x.type === VT.GONDOLA && x.gun < 5);   // waiting at the valley station
+  assert.ok(v, 'a cabin at the valley station');
+  for (const pl of [p, q]) { g.spawn(pl); pl.s.x = v.x + 1; pl.s.z = v.z; pl.s.y = v.y; }
+  assert.ok(g.tryEnter(p) && p.s.veh === v.id, 'boards');
+  assert.ok(g.tryEnter(q) && q.s.veh === v.id, 'the other team boards too');
+  assert.equal(VDEF[v.type].invulnerable, true);
+  const y0 = v.y;
+  for (let k = 0; k < 60 * 40; k++) { g.tick++; g.updateVehicles(); }
+  assert.ok(v.y > y0 + 20 && Math.abs(p.s.y - v.y) < 2, `rides up (${(v.y - y0).toFixed(1)} m)`);
+});

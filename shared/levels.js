@@ -1,6 +1,6 @@
 import { mapName, sheetLabel } from './names.js';
 import { mulberry32 } from './math.js';
-import { biomeOf } from './biomes.js';
+import { BIOMES, biomeOf } from './biomes.js';
 
 // Both sources describe the same battlefield. Routes join named flags, HQs or junctions.
 // Omitting via lets the seed choose the bends. Omitting buildings generates the towns.
@@ -123,9 +123,16 @@ const kilnCrossing = {
 export const AUTHORED_LEVELS = [kilnCrossing];
 
 // Canonical keys keep a terrain seed and an authored level using that seed distinguishable on the wire.
+// A level key: a seed (its biome from the seed), "seed@biome" (that seed's land in the named biome, e.g.
+// "1337@alpineWinter": for map rotation lists, the commander and testing), or an authored level's key or name.
 export function parseLevelKey(value) {
   const text = String(value ?? '').trim().toLowerCase();
   if (/^\d+$/.test(text) && Number(text) <= 0xffffffff) return Number(text);
+  const at = /^(\d+)@([a-z]+)$/.exec(text);
+  if (at && Number(at[1]) <= 0xffffffff) {
+    const b = Object.values(BIOMES).find((q) => q.key.toLowerCase() === at[2] && !q.planned);
+    return b ? `${Number(at[1])}@${b.key}` : null;
+  }
   return AUTHORED_LEVELS.find((level) => text === level.key || text === level.name.toLowerCase())?.key ?? null;
 }
 
@@ -133,10 +140,13 @@ export function levelDefinition(value) {
   const key = parseLevelKey(value);
   if (key === null) throw new Error(`Unknown battlefield "${value}"`);
   if (typeof key === 'number') return { ...seededLayout, key, seed: key, name: mapName(key), river: seededRiver(key), biome: biomeOf(key) };
+  if (key.includes('@')) { const [n, b] = key.split('@'), seed = Number(n); return { ...seededLayout, key, seed, name: mapName(seed), river: seededRiver(seed), biome: b }; }
   return AUTHORED_LEVELS.find((level) => level.key === key);
 }
 
 export function levelLabel(key) {
   const level = levelDefinition(key);
-  return typeof level.key === 'number' ? sheetLabel(level.seed) : level.name.toUpperCase();
+  if (typeof level.key === 'number') return sheetLabel(level.seed);
+  if (level.key.includes('@')) return `${sheetLabel(level.seed)} · ${BIOMES[level.biome].name.toUpperCase()}`;
+  return level.name.toUpperCase();
 }

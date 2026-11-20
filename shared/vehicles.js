@@ -1,10 +1,10 @@
 // Deterministic vehicle simulation shared by server (authority) and client (driver prediction).
 // Local frame: x = right, y = up, z = forward. World: right = (cos yaw, 0, -sin yaw), fwd = (-sin yaw, 0, -cos yaw).
 import { BTN, PROJ, KW, BOOM } from './constants.js';
-import { clamp, wrapAngle, dirFromAngles, mulberry32 } from './math.js';
-import { PLAY_BOUND, WATER_LEVEL, KIND, boxTop } from './map.js';
+import { clamp, wrapAngle, dirFromAngles, mulberry32, smoothstep } from './math.js';
+import { PLAY_BOUND, WATER_LEVEL, KIND, boxTop, ROAD_HALF, CABLE, cablePoint } from './map.js';
 
-export const VT = { TANK: 0, JEEP: 1, HELI: 2 };
+export const VT = { TANK: 0, JEEP: 1, HELI: 2, GONDOLA: 3 };
 
 // Vehicle weapons (ids index into VW)
 export const VW = [
@@ -44,7 +44,75 @@ export const VDEF = [
       { w: -1, pos: [0.55, 1.5, -0.5], exposed: false, cam: 'orbit' },
     ],
   },
+  {
+    // a cable car cabin (alpine; map.cableLines): rides its haul cable between the valley and the summit stations on
+    // a fixed timetable (stepGondola), whoever is aboard. Anyone can ride; it can't be destroyed, but the riders can be
+    // shot through its windows. Origin: the middle of its floor.
+    name: 'CABLE CAR', hp: 1000, ground: false, cable: true, invulnerable: true, radius: 1.5,
+    half: [1.1, 1.25, 1.15], cy: 1.25, enterR: 3.6, respawn: 5,
+    seats: [
+      { w: -1, pos: [-0.5, 0.72, 0.35], exposed: true, cam: 'orbit' },
+      { w: -1, pos: [0.5, 0.72, 0.35], exposed: true, cam: 'orbit' },
+      { w: -1, pos: [-0.5, 0.72, -0.6], exposed: true, cam: 'orbit' },
+      { w: -1, pos: [0.5, 0.72, -0.6], exposed: true, cam: 'orbit' },
+    ],
+  },
 ];
+
+// ---------- cable car cabins ----------
+// Each line carries two cabins, one on each haul cable, on one timetable: a wait at the valley station, the ride up
+// (easing in and out), a wait at the top, the ride down; the cabin on the other cable runs half a cycle behind, so one
+// goes up as the other comes down and they pass mid-way. A cabin's state is just where it is in the cycle (v.gun,
+// seconds), so it moves the same on the server and in a rider's prediction. Its line and cable: map.vehicleSpawns.
+// Speeds are along the cable (a steep span is ridden at the same pace as a level one): run = cable metres between
+// the two stops, and alongAt maps cable metres to the line's horizontal metres (span by span, along the chords).
+export const GONDOLA = { speed: 6, ramp: 3, dwell: 14, stop: 3 };
+function cableLen(L) {
+  if (!L.c3) {
+    L.c3 = [0];
+    for (let i = 1; i < L.pts.length; i++) L.c3.push(L.c3[i - 1] + Math.hypot(L.cum[i] - L.cum[i - 1], L.pts[i][1] - L.pts[i - 1][1]));
+  }
+  return L.c3;
+}
+function alongAt(L, d) {   // cable metres from the valley wheel -> horizontal metres
+  const c3 = cableLen(L);
+  let i = 1;
+  while (i < c3.length - 1 && c3[i] < d) i++;
+  const u = clamp((d - c3[i - 1]) / (c3[i] - c3[i - 1]), 0, 1);
+  return L.cum[i - 1] + (L.cum[i] - L.cum[i - 1]) * u;
+}
+export function gondolaCycle(L) {
+  const run = cableLen(L).at(-1) - 2 * GONDOLA.stop, T = run / GONDOLA.speed + GONDOLA.ramp;
+  return { run, T, half: T + GONDOLA.dwell, period: 2 * (T + GONDOLA.dwell) };
+}
+// metres along the line (horizontal, from the valley wheel) at cycle time t
+export function gondolaAlong(L, t) {
+  const { run, T, half, period } = gondolaCycle(L), G = GONDOLA, a = G.speed / G.ramp;
+  let tau = ((t % period) + period) % period, up = true;
+  if (tau >= half) { tau -= half; up = false; }
+  tau -= G.dwell;
+  let d;
+  if (tau <= 0) d = 0;
+  else if (tau < G.ramp) d = 0.5 * a * tau * tau;
+  else if (tau < T - G.ramp) d = 0.5 * a * G.ramp * G.ramp + G.speed * (tau - G.ramp);
+  else d = run - 0.5 * a * Math.max(0, T - tau) ** 2;
+  d = Math.min(run, d);
+  return alongAt(L, G.stop + (up ? d : run - d));
+}
+const gp = [0, 0, 0];
+// place cabin v at its cycle time (v.gun), on cable `track` (0 left, 1 right of the line going up)
+export function gondolaPlace(v, map, dt = 0) {
+  const sp = map.vehicleSpawns[v.id], L = sp && map.cableLines?.[sp.line];
+  if (!L) return;
+  const { period } = gondolaCycle(L);
+  v.gun = (v.gun + dt) % period;
+  const s = gondolaAlong(L, v.gun), side = (sp.track ? 1 : -1) * CABLE.spread;
+  cablePoint(L, s, gp);
+  const x = gp[0] + L.right[0] * side, y = gp[1] - CABLE.hang, z = gp[2] + L.right[1] * side;
+  if (dt > 0) { v.vx = (x - v.x) / dt; v.vy = (y - v.y) / dt; v.vz = (z - v.z) / dt; } else { v.vx = v.vy = v.vz = 0; }
+  v.x = x; v.y = y; v.z = z; v.yaw = L.yaw; v.pitch = 0; v.roll = 0; v.onGround = 0;
+  v.throttle = Math.hypot(v.vx, v.vz) > 0.2 ? 1 : 0;
+}
 
 export function createVehicle(id, type, team, x, y, z, yaw) {
   const v = {
@@ -273,7 +341,10 @@ function stepGround(v, inp, map, dt, env, ev, driven) {
   const thr = driven ? clamp(inp.mz, -1, 1) : 0, steer = driven ? clamp(-inp.mx, -1, 1) : 0;
   const boost = driven && (inp.buttons & BTN.SPRINT) && thr > 0 ? 1.18 : 1;
   const inWater = v.y < WATER_LEVEL - 0.5;
-  const vmax = D.maxSpeed * boost * (inWater ? 0.45 : 1) * (1 - env.wet * D.mudLoss);
+  // deep snow (a winter biome: map.snowDepth) drags at the wheels and tracks off the ploughed roads: a jeep much
+  // slower and sluggish, a tank less so; on a road (or just off its edge) none of it
+  const snow = map.snowDepth ? map.snowDepth * smoothstep(ROAD_HALF + 0.4, ROAD_HALF + 2.5, map.roadDist(v.x, v.z)) : 0;
+  const vmax = D.maxSpeed * boost * (inWater ? 0.45 : 1) * (1 - env.wet * D.mudLoss) * (1 - snow * (D.tracked ? 0.25 : 0.45));
   const target = thr >= 0 ? thr * vmax : thr * D.reverse;
   // handbrake (Space, wheeled vehicles): rear wheels lock - no drive, hard drag, little side grip, and the body
   // swings round without dragging its momentum along, so the jeep slides and the tail steps out
@@ -281,7 +352,7 @@ function stepGround(v, inp, map, dt, env, ev, driven) {
   if (v.onGround) {
     if (hb) { const a = D.brake * 0.4 * dt; f -= clamp(f, -a, a); }
     else if (thr !== 0) {
-      const a = (Math.abs(f) > 0.5 && Math.sign(target) !== Math.sign(f) ? D.brake : D.accel) * dt;
+      const a = (Math.abs(f) > 0.5 && Math.sign(target) !== Math.sign(f) ? D.brake : D.accel * (1 - snow * (D.tracked ? 0.2 : 0.4))) * dt;
       f += clamp(target - f, -a, a);
     } else f *= Math.exp(-dt * 1.3);
     const L = D.len * 0.5;
@@ -453,6 +524,7 @@ export function stepVehicle(v, inp, map, dt, env, ev = newVehEvent()) {
   if (!v.alive) return ev;
   const driven = inp !== null;
   const i = inp || NEUTRAL;
+  if (VDEF[v.type].cable) { gondolaPlace(v, map, dt); return ev; }
   if (VDEF[v.type].ground) stepGround(v, i, map, dt, env, ev, driven);
   else stepHeli(v, i, map, dt, ev, driven);
   if (driven) stepSeat(v, 0, i, dt, ev);

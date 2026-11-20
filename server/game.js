@@ -9,7 +9,7 @@ import {
   createPlayerState, resetLoadout, stepPlayer, shotDirection, shotSeed, rayPlayer, weaponDamage, eyeHeight, playerHeight, stanceOf, inWire, WIRE,
 } from '../shared/sim.js';
 import {
-  VT, VW, VDEF, createVehicle, stepVehicle, stepSeat, newVehEvent, seatWorld, seatMuzzle, seatAim, shotSpread,
+  VT, VW, VDEF, createVehicle, stepVehicle, gondolaCycle, gondolaPlace, stepSeat, newVehEvent, seatWorld, seatMuzzle, seatAim, shotSpread,
   rayVehicle, distToVehicle, toWorld, writeVehFull, heliPush,
 } from '../shared/vehicles.js';
 import { C, S, E, HIT, Writer, Reader, readInput, writeSelf, writeEnv, deltaEncode } from '../shared/protocol.js';
@@ -51,7 +51,7 @@ class Player {
   get alive() { return this.s.alive === 1; }
 }
 
-const VMASS = [VT.TANK, VT.JEEP, VT.HELI].reduce((m, t) => { m[t] = t === VT.TANK ? 6 : t === VT.JEEP ? 1 : 2; return m; }, []);   // relative mass for shoving
+const VMASS = [VT.TANK, VT.JEEP, VT.HELI, VT.GONDOLA].reduce((m, t) => { m[t] = t === VT.TANK ? 6 : t === VT.JEEP ? 1 : 2; return m; }, []);   // relative mass for shoving
 
 export class Game {
   constructor({ seed = 1337, seeds = null, level, levels, mapRotation = false, maxPlayers = MAX_PLAYERS, bots = 12, log = console.log, dayMinutes = 24, startHour = 15.5, weather = 'dynamic', botDifficulty = 0.25, lockBotDifficulty = false } = {}) {
@@ -108,6 +108,11 @@ export class Game {
     v.make = sp.team;   // the team it was built for: its model and paint, kept when the other side takes it (v.team follows the crew)
     v.stepTick = -99; v.respawnTick = 0; v.wreckUntil = 0; v.hidden = 0; v.lastDamageTick = -9999; v.lastAttacker = -1; v.emptySince = this.tick || 0;
     v.claim = -1; v.claimUntil = 0;
+    if (VDEF[sp.type].cable) {   // a cable car cabin: where the timetable has it now (the other cable's half a cycle on)
+      const L = this.map.cableLines[sp.line], c = gondolaCycle(L);
+      v.gun = ((this.tick || 0) * DT + sp.track * c.half) % c.period;
+      gondolaPlace(v, this.map);
+    }
     return v;
   }
 
@@ -542,7 +547,7 @@ export class Game {
       const d = Math.hypot(v.x - s.x, v.z - s.z);
       if (d > D.enterR || Math.abs(v.y - s.y) > 4) continue;
       const occupied = v.occ.some((o, i) => o >= 0 && i < D.seats.length);
-      if (occupied && v.team !== p.team) continue;
+      if (occupied && v.team !== p.team && !D.cable) continue;   // (anyone may ride a cable car)
       if (!D.seats.some((_, i) => this.takeable(p, v, i))) continue;
       if (d < bd) { bd = d; best = v; }
     }
@@ -552,7 +557,7 @@ export class Game {
     const seat = D.seats.findIndex((_, i) => this.takeable(p, best, i));
     if (best.occ[seat] >= 0) this.yieldSeat(this.players.get(best.occ[seat]), best);
     best.occ[seat] = p.id;
-    if (!best.occ.some((o, i) => o >= 0 && i !== seat)) best.team = p.team;
+    if (!best.occ.some((o, i) => o >= 0 && i !== seat) && !D.cable) best.team = p.team;
     s.veh = best.id; s.seat = seat; s.crouch = 0; s.prone = 0; s.ads = 0; s.reload = 0;
     if (seat === 0) best.stepTick = this.tick;
     this.syncOccupant(p, best);
@@ -638,7 +643,7 @@ export class Game {
         this.syncOccupant(p, v);
       }
       if (anyone) v.emptySince = this.tick;
-      else if (this.tick - v.emptySince > 75 * TICK_RATE && Math.hypot(v.x - v.spawn.x, v.z - v.spawn.z) > 40) {
+      else if (!D.cable && this.tick - v.emptySince > 75 * TICK_RATE && Math.hypot(v.x - v.spawn.x, v.z - v.spawn.z) > 40) {
         this.vehicles[v.id] = this.makeVehicle(v.id, v.spawn); continue; // abandoned: return to depot
       }
       // roadkill & pushing infantry
@@ -663,8 +668,9 @@ export class Game {
       // vehicle vs vehicle: the same chain of hull circles used against walls (jeep 2, tank 3), so long hulls can't
       // overlap end-on; heavier vehicles shove lighter ones, and speed into the other hull is cancelled
       for (const o of this.vehicles) {
-        if (o === v || !o.alive || o.id < v.id) continue;
+        if (o === v || !o.alive || o.id < v.id || D.cable) continue;
         const OD = VDEF[o.type];
+        if (OD.cable) continue;
         if (!OD.ground && !o.onGround) continue;
         if (!D.ground && !v.onGround) continue;
         if (Math.abs(o.y - v.y) > 3 || Math.hypot(o.x - v.x, o.z - v.z) > (D.len || 9) + (OD.len || 9)) continue;
@@ -702,7 +708,7 @@ export class Game {
   }
 
   damageVehicle(v, amount, attacker, kw, silent = false) {
-    if (!v.alive || this.phase !== 0) return;
+    if (!v.alive || this.phase !== 0 || VDEF[v.type].invulnerable) return;
     const occupied = v.occ.some((o) => o >= 0);
     if (attacker && attacker.team === v.team && occupied && kw !== KW.WRECK) return;
     v.hp -= amount;
@@ -805,7 +811,7 @@ export class Game {
       if (hit && hit.t < best) { best = hit.t; victim = q; head = hit.head; }
     }
     for (const v of this.vehicles) {
-      if (!v.alive || v.hidden || v.id === ignoreVeh) continue;
+      if (!v.alive || v.hidden || v.id === ignoreVeh || VDEF[v.type].cable) continue;   // (bullets go through a cable car's windows)
       const h = this.vehicleAt(v, rt);
       const hit = rayVehicle(o[0], o[1], o[2], dir[0], dir[1], dir[2], best, h.x, h.y, h.z, h.yaw, v.type);
       if (hit && hit.t < best) { best = hit.t; vehicle = v; rear = hit.rear; victim = null; }

@@ -372,9 +372,16 @@ export class Audio {
     g.setTargetAtTime(0.38, t, 0.018);
     g.setTargetAtTime(1, t + 0.19, 0.24);
   }
-  step(pos, local, soft) {
+  step(pos, local, soft, snow = false) {
     const c = this._chain(local ? null : pos, local ? 0.12 : 0.25, 35);
     if (!c) return;
+    if (snow) {   // snow: the squeaky crunch of packed crystals - a crisp high burst and a softer second one over a dull thud
+      const f = 1900 + Math.random() * 900;
+      this._noise(c.out, c.when, 0.11, { type: 'bandpass', freq: f, q: 1.3, gain: soft ? 0.45 : 0.7, attack: 0.008, decay: 0.1 });
+      this._noise(c.out, c.when + 0.035, 0.09, { type: 'bandpass', freq: f * 0.7, q: 1.1, gain: soft ? 0.25 : 0.4, attack: 0.01, decay: 0.08 });
+      this._noise(c.out, c.when, 0.07, { type: 'lowpass', freq: 320, gain: 0.45, decay: 0.06 });
+      return;
+    }
     this._noise(c.out, c.when, 0.08, { type: 'lowpass', freq: soft ? 500 : 900, gain: 0.8, decay: 0.08 });
   }
   flagTone(good) {

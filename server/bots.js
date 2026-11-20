@@ -47,7 +47,7 @@ export class BotBrain {
     if (Math.random() < 0.55) {
       const g = this.g, s = this.p.s;
       for (const v of g.vehicles) {
-        if (!v.alive || v.hidden || v.type === VT.HELI || v.occ[0] >= 0) continue;
+        if (!v.alive || v.hidden || v.type === VT.HELI || v.type === VT.GONDOLA || v.occ[0] >= 0) continue;
         if (v.team !== this.p.team && v.occ.some((o) => o >= 0)) continue;
         if (v.claim >= 0 && v.claim !== this.p.id && g.tick < v.claimUntil) continue;
         if (Math.hypot(v.x - s.x, v.z - s.z) > 40) continue;
@@ -212,7 +212,7 @@ export class BotBrain {
     const range = 50 + sk * 50, fov = 0.75 + sk * 0.45;
     let best = null, bestVeh = null, bestD = range;
     for (const o of g.players.values()) {
-      if (!o.alive || o.team === p.team || o.s.veh >= 0) continue;
+      if (!o.alive || o.team === p.team || (o.s.veh >= 0 && g.vehicles[o.s.veh]?.type !== VT.GONDOLA)) continue;   // (a cable car's riders: through its windows)
       const dx = o.s.x - ex, dz = o.s.z - ez;
       const d = Math.hypot(dx, dz);
       if (d > bestD) continue;
@@ -226,7 +226,7 @@ export class BotBrain {
       best = o; bestD = d;
     }
     for (const v of g.vehicles) {
-      if (!v.alive || v.hidden || v.team === p.team || !v.occ.some((o) => o >= 0)) continue;
+      if (!v.alive || v.hidden || v.type === VT.GONDOLA || v.team === p.team || !v.occ.some((o) => o >= 0)) continue;
       const d = Math.hypot(v.x - ex, v.z - ez);
       if (d > Math.min(bestD + 15, 80 + sk * 50)) continue;
       if (!g.map.visible(ex, ey, ez, v.x, v.y + VDEF[v.type].cy + 0.8, v.z)) continue;
@@ -236,7 +236,7 @@ export class BotBrain {
     const av = this.avenge && g.tick < this.avenge.until ? g.players.get(this.avenge.id) : null;
     let avenging = false;
     if (av && av.alive && av.team !== p.team) {
-      if (av.s.veh >= 0) {
+      if (av.s.veh >= 0 && g.vehicles[av.s.veh]?.type !== VT.GONDOLA) {
         const v = g.vehicles[av.s.veh];
         if (v && v.alive && Math.hypot(v.x - ex, v.z - ez) < 160 && g.map.visible(ex, ey, ez, v.x, v.y + VDEF[v.type].cy + 0.8, v.z)) { bestVeh = v; best = null; avenging = true; }
       } else if (Math.hypot(av.s.x - ex, av.s.z - ez) < 140 * (1 - this.concealOf(av) * 0.7) && g.map.visible(ex, ey, ez, av.s.x, av.s.y + bodyY(av.s), av.s.z)) { best = av; bestVeh = null; avenging = true; }
