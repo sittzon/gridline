@@ -10,7 +10,7 @@ import {
 } from '../shared/sim.js';
 import {
   VT, VW, VDEF, createVehicle, stepVehicle, stepSeat, newVehEvent, seatWorld, seatMuzzle, seatAim, shotSpread,
-  rayVehicle, distToVehicle, toWorld, writeVehFull,
+  rayVehicle, distToVehicle, toWorld, writeVehFull, heliPush,
 } from '../shared/vehicles.js';
 import { C, S, E, HIT, Writer, Reader, readInput, writeSelf, writeEnv, deltaEncode } from '../shared/protocol.js';
 import { clamp, dirFromAngles, wrapAngle } from '../shared/math.js';
@@ -647,6 +647,8 @@ export class Game {
             break;
           }
         }
+      } else if (v.onGround) {   // a landed helicopter is solid to soldiers on foot
+        for (const p of this.players.values()) if (p.alive && p.s.veh < 0) heliPush(p.s, v, PLAYER.radius, PLAYER.height);
       }
       // vehicle vs vehicle: the same chain of hull circles used against walls (jeep 2, tank 3), so long hulls can't
       // overlap end-on; heavier vehicles shove lighter ones, and speed into the other hull is cancelled

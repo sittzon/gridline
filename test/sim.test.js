@@ -696,10 +696,21 @@ test('barbed wire: soldiers wade through slowly and get cut; vehicles roll over 
   const hp = p.health;
   for (let i = 0; i < 150; i++) { p.s.x = gw.x; p.s.z = gw.z; g.update(); }
   assert.ok(p.health < hp - 2 && p.alive, `cut, not killed (${hp} -> ${p.health})`);
-  // a jeep has no collider to hit
-  const v = createVehicle(0, VT.JEEP, 0, w.x + nx * 8, m.heightAt(w.x + nx * 8, w.z + nz * 8) + 0.5, w.z + nz * 8, Math.atan2(nx, nz));
-  for (let i = 0; i < 240; i++) stepVehicle(v, { buttons: 0, mx: 0, mz: 1, yaw: 0, pitch: 0 }, m, 1 / 60, { wet: 0 });   // 4 s: from a standstill, maybe uphill
-  assert.ok((v.x - w.x) * nx + (v.z - w.z) * nz < -2, 'the jeep drives over the wire');
+  // a jeep has no collider to hit (a coil with a clear, level run across it: nothing else in the jeep's way)
+  const runClear = (q) => {
+    const ax = q.uz, az = -q.ux;
+    for (let k = -6; k <= 9; k++) {
+      const x = q.x + ax * k, z = q.z + az * k;
+      if (Math.abs(m.heightAt(x, z) - q.y) > 0.6 || m.queryBoxes(x - 1.6, q.y, z - 1.6, x + 1.6, q.y + 2, z + 1.6, []).some((b) => m.alive[b.id] !== 0)) return false;
+    }
+    return true;
+  };
+  const wj = m.wires.find(runClear);
+  assert.ok(wj, 'a coil with a clear run across it');
+  const jx = wj.uz, jz = -wj.ux;
+  const v = createVehicle(0, VT.JEEP, 0, wj.x + jx * 8, m.heightAt(wj.x + jx * 8, wj.z + jz * 8) + 0.5, wj.z + jz * 8, Math.atan2(jx, jz));
+  for (let i = 0; i < 240; i++) stepVehicle(v, { buttons: 0, mx: 0, mz: 1, yaw: 0, pitch: 0 }, m, 1 / 60, { wet: 0 });   // 4 s: from a standstill
+  assert.ok((v.x - wj.x) * jx + (v.z - wj.z) * jz < -2, 'the jeep drives over the wire');
 });
 
 test('doors: shut ones block, USE swings them, bots open them, ruins have none', async () => {

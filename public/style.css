@@ -191,6 +191,10 @@ body.chatting #gl { filter: brightness(.88); }
 #vehHud .vname { font-size: 12px; font-weight: 700; letter-spacing: .3em; color: rgba(233, 236, 228, .88); }
 #vehHud .hp { height: 6px; background: rgba(255, 255, 255, .15); margin: 6px 0 10px; }
 #vehHud .hp i { display: block; height: 100%; margin-left: auto; transition: width .2s; }
+#vehHud .fuel { display: flex; align-items: center; gap: 8px; margin: -4px 0 10px; font-size: 10px; letter-spacing: .25em; color: var(--dim); }
+#vehHud .fuel[hidden] { display: none; }
+#vehHud .fuel b { flex: 1; height: 4px; background: rgba(255, 255, 255, .12); }
+#vehHud .fuel b i { display: block; height: 100%; margin-left: auto; transition: width .3s; }
 #vehHud .wrow { display: flex; justify-content: space-between; align-items: baseline; font-weight: 700; }
 #vehHud .wname { font-size: 12px; letter-spacing: .2em; color: rgba(233, 236, 228, .85); font-weight: 600; }
 #vehHud .ammo { font-size: 22px; }

@@ -18,7 +18,10 @@ class FakeWS extends EventEmitter {
 }
 
 test('tank driver prediction stays in lockstep with the server (100 ms latency)', () => {
-  const game = new Game({ bots: 0, log: () => {}, weather: 'rain' });
+  // a map whose tank drives out over open ground: ramming a house is mispredicted by the latency of its destruction
+  // (the client hears of each fallen block 100 ms late), which isn't what this measures
+  const SEED = 2024;
+  const game = new Game({ seed: SEED, bots: 0, log: () => {}, weather: 'rain' });
   const ws = new FakeWS();
   game.handleConnection(ws, 'test');
   const toServer = []; // [deliverTick, bytes]
@@ -32,7 +35,7 @@ test('tank driver prediction stays in lockstep with the server (100 ms latency)'
   const tank = game.vehicles.find((v) => v.type === VT.TANK && v.team === player.team);
   player.s.x = tank.x + 3; player.s.z = tank.z; player.s.y = game.map.heightAt(player.s.x, player.s.z);
 
-  const map = createMap(1337);
+  const map = createMap(SEED);
   const pred = createPlayerState(); let predVeh = null;
   const pending = [];
   let seq = 0, maxErr = 0, inTank = false, snapsInTank = 0;
@@ -94,4 +97,47 @@ test('tank driver prediction stays in lockstep with the server (100 ms latency)'
   assert.ok(inTank, 'player should have entered the tank');
   assert.ok(moved > 60, 'tank should have driven');
   assert.ok(maxErr < 0.02, `vehicle prediction drifted by ${maxErr}`);
+});
+
+test('helicopter fuel: burns in flight, an empty tank autorotates down, its own HQ refuels it', async () => {
+  const { createVehicle, HELI_FUEL } = await import('../shared/vehicles.js');
+  const map = createMap(1337);
+  const h = map.hqs[0], far = map.hqs[1];
+  // up and away from home: climbing burns fuel
+  const v = createVehicle(0, VT.HELI, 0, far.x - 60, map.heightAt(far.x - 60, far.z) + 30, far.z, 0);
+  v.onGround = 0;
+  const hover = { buttons: 0, mx: 0, mz: 0, yaw: 0, pitch: 0 }, climb = { ...hover, buttons: BTN.JUMP };
+  for (let i = 0; i < 60 * 10; i++) stepVehicle(v, hover, map, DT, { wet: 0 });
+  assert.ok(Math.abs(v.fuel - (1 - 10 / HELI_FUEL.time)) < 0.01, `10 s of level flight burns 10 s of fuel (${v.fuel.toFixed(3)})`);
+  const rate = (inp, secs = 5) => { const f0 = v.fuel; for (let i = 0; i < 60 * secs; i++) stepVehicle(v, inp, map, DT, { wet: 0 }); return (f0 - v.fuel) * HELI_FUEL.time / secs; };
+  assert.ok(Math.abs(rate({ ...hover, mz: 1 }) - 1) < 0.01, 'flying along: the normal rate');
+  assert.ok(Math.abs(rate(climb, 2) - HELI_FUEL.climb) < 0.01, 'climbing burns more');
+  assert.ok(Math.abs(rate({ ...hover, buttons: BTN.CROUCH }, 2) - HELI_FUEL.idle) < 0.01, 'letting down: the idle rate');
+  // run dry: it comes down however hard the pilot climbs, and can't lift off again
+  v.fuel = 0.001; const y0 = v.y;
+  for (let i = 0; i < 60 * 3; i++) stepVehicle(v, climb, map, DT, { wet: 0 });
+  assert.ok(v.fuel === 0 && v.y < y0 - 8, `engine out: autorotates down (${(y0 - v.y).toFixed(1)} m in 3 s)`);
+  assert.ok(v.throttle === -1, 'the dead engine shows (rotors stop once down)');
+  for (let i = 0; i < 60 * 20 && !v.onGround; i++) stepVehicle(v, hover, map, DT, { wet: 0 });
+  assert.ok(v.onGround, 'it lands');
+  for (let i = 0; i < 60 * 2; i++) stepVehicle(v, climb, map, DT, { wet: 0 });
+  assert.ok(v.onGround, 'no lift-off on an empty tank');
+  // idling on the ground with the rotors turning burns the idle rate (away from home, so no top-up)
+  const w = createVehicle(2, VT.HELI, 0, far.x - 60, map.heightAt(far.x - 60, far.z), far.z, 0);
+  for (let i = 0; i < 60 * 10; i++) stepVehicle(w, hover, map, DT, { wet: 0 });
+  assert.ok(w.onGround && Math.abs((1 - w.fuel) * HELI_FUEL.time / 10 - HELI_FUEL.idle) < 0.01, `idling on the ground burns the idle rate (${w.fuel.toFixed(4)})`);
+  // set down at its own HQ, the bowser fills it
+  const u = createVehicle(1, VT.HELI, 0, h.x + 10, map.heightAt(h.x + 10, h.z), h.z, 0); u.fuel = 0;
+  for (let i = 0; i < 60 * (HELI_FUEL.refill + 1); i++) stepVehicle(u, null, map, DT, { wet: 0 });
+  assert.equal(u.fuel, 1, 'refuelled at home');
+});
+
+test('a landed helicopter is solid to soldiers on foot', async () => {
+  const { createVehicle, heliPush } = await import('../shared/vehicles.js');
+  const v = createVehicle(0, VT.HELI, 0, 0, 5, 0, 0.7);
+  const s = createPlayerState(); s.alive = 1; s.x = 0.3; s.y = 5; s.z = 0.2;
+  assert.ok(heliPush(s, v), 'pushed');
+  assert.ok(!heliPush(s, v), 'and now clear of the fuselage');
+  v.onGround = 0; s.x = 0; s.z = 0;
+  assert.ok(!heliPush(s, v), 'a hovering one is not in the way on foot');
 });

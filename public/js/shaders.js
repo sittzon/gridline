@@ -166,6 +166,20 @@ void main(){ vWorld = aPos; vNormal = aNormal; gl_Position = uViewProj * vec4(aP
 export const TERRAIN_FS = /* glsl */ `
 ${COMMON}
 in vec3 vWorld; in vec3 vNormal;
+uniform vec3 uTown;         // the town: centre x, z and radius; its paving gives out over the last 8 m
+uniform vec4 uPlots[12];   // farm fields: (x, z, ux, uz along the long side), (half length, half width, crop, seed); half length 0 ends the list
+// the field at p: (along, across, crop + seed * 0.5, metres inside its edge: < 0 outside) and its long axis
+vec4 plotAt(vec2 p, out vec2 dir) {
+  dir = vec2(1.0, 0.0);
+  for (int i = 0; i < 6; i++) {
+    vec4 a = uPlots[i * 2], b = uPlots[i * 2 + 1];
+    if (b.x <= 0.0) break;
+    vec2 d = p - a.xy, l = vec2(dot(d, a.zw), dot(d, vec2(-a.w, a.z)));
+    float e = min(b.x - abs(l.x), b.y - abs(l.y));
+    if (e > -2.0) { dir = a.zw; return vec4(l, b.z + b.w * 0.5, e); }
+  }
+  return vec4(0.0, 0.0, -1.0, -9.0);
+}
 uniform vec4 uFlags[6];   // capture zones (x, z, owner, capture): maps have 4-6; unused slots sit far off the map
 uniform sampler2D uGroundFx;  // r: ruts/mud, g: scorch, b: churned earth
 uniform sampler2D uRoad;      // dirt roads: 1 - distance to centre line / 4 m
@@ -334,7 +348,8 @@ void main(){
   vec3 mud = mix(vec3(0.20, 0.15, 0.10), vec3(0.11, 0.08, 0.055), uWet) * (0.85 + 0.3 * n3);
   col = mix(col, mud, churn * 0.9);
   // dirt roads: packed earth & gravel, two wheel ruts, a grassy crown, ragged verges
-  float rd = (1.0 - texture(uRoad, guv).r) * 4.0;
+  vec2 roadS = texture(uRoad, guv).rg;
+  float rd = (1.0 - roadS.r) * 4.0;
   float road = 1.0 - smoothstep(1.55, 2.25, rd + (vnoise(p * 1.1) - 0.5) * 0.5);
   road *= smoothstep(-0.1, 0.35, wp.y);   // no track painted on the riverbed under a bridge
   float rut = (1.0 - smoothstep(0.12, 0.36, abs(rd - 0.88))) * road;
@@ -345,6 +360,73 @@ void main(){
     earth = mix(earth, grass * 1.05, (1.0 - smoothstep(0.18, 0.42, rd)) * 0.55);                      // crown between the ruts
     col = mix(col, earth, road);
     n = normalize(mix(n, normalize(vNormal + vec3(dn.x, 0.0, dn.y) * 0.25), road * 0.7));
+  }
+  // farm fields: a crop to each, a grassy margin at the hedge line and a headland where the plough turns.
+  // 0 ploughed (furrows), 1 young crop in rows, 2 stubble with straw swaths, 3 standing wheat (the grass layer grows
+  // the stalks); combine and sprayer tramlines every 12 m on the cereal fields
+  vec2 pdir; vec4 pl = plotAt(p, pdir);
+  float pfw = clamp(fwidth(pl.y) * 2.2, 0.0, 1.0);   // across-field detail fades out where a pixel spans a furrow
+  float field = 0.0;
+  if (pl.w > -1.0) {
+    float crop = floor(pl.z), ps = fract(pl.z) * 2.0, edgeN = (vnoise(p * 0.45) - 0.5) * 0.9;
+    field = smoothstep(0.2, 1.4, pl.w + edgeN);
+    float head = smoothstep(3.5, 6.0, pl.w + edgeN * 1.5);
+    vec3 soil = mix(vec3(0.25, 0.19, 0.13), vec3(0.3, 0.22, 0.15), ps) * (0.8 + 0.3 * n3);
+    soil *= 0.9 + 0.2 * vnoise(p * 4.0) * dk;   // clods
+    float tl = abs(abs(fract(pl.y / 12.0 + ps) - 0.5) * 12.0 - 0.9);
+    float tram = (1.0 - smoothstep(0.12, 0.32, tl)) * (1.0 - pfw) * head;
+    vec3 fc;
+    vec3 across = vec3(-pdir.y, 0.0, pdir.x);
+    if (crop < 0.5) {   // ploughed: ridges and furrows, the headland worked across them
+      float u = fract(pl.y / 0.9), ridge = sin(u * 6.2832);
+      fc = soil * mix(1.0, 0.8 + 0.25 * ridge, (1.0 - pfw) * head);
+      fc = mix(fc * 1.1, fc, head);
+      n = normalize(n + across * cos(u * 6.2832) * 0.55 * (1.0 - pfw) * head * field);
+    } else if (crop < 1.5) {   // young crop: leafy green rows on bare soil
+      float u = fract(pl.y / 0.75), row = 1.0 - smoothstep(0.1, 0.3, abs(u - 0.5));
+      float leaf = smoothstep(0.3, 0.6, vnoise(p * vec2(4.0) + 3.0));
+      vec3 green = vec3(0.12, 0.21, 0.06) * (0.75 + 0.5 * vnoise(p * 2.3));
+      fc = mix(soil * 1.12, green, mix(row * leaf, 0.45, pfw) * head);
+      fc = mix(grass, fc, head * 0.85 + 0.15);   // the headland grassed over
+    } else if (crop < 2.5) {   // stubble: pale straw in swaths, the soil showing in the tramlines
+      vec3 straw = mix(vec3(0.42, 0.36, 0.22), vec3(0.5, 0.43, 0.26), ps) * (0.85 + 0.2 * n3);
+      straw *= 0.92 + 0.12 * step(0.5, fract(pl.y / 2.4)) * (1.0 - pfw);   // swaths, each its own shade
+      straw *= 0.9 + 0.15 * smoothstep(0.3, 0.7, fract(pl.y / 0.18)) * (1.0 - pfw) * dk;   // stalk rows
+      fc = mix(straw, soil, tram * 0.8);
+    } else {   // standing wheat: gold, a sheen rolling across it in the wind
+      vec3 gold = mix(vec3(0.4, 0.32, 0.15), vec3(0.47, 0.37, 0.17), ps) * (0.85 + 0.25 * n3);
+      gold *= 0.82 + 0.3 * vnoise(p * 0.12 - uDrift.xy * 0.25);
+      gold = mix(gold, gold * vec3(0.8, 0.85, 0.7), smoothstep(0.55, 0.8, vnoise(p * 0.05 + 4.0)) * 0.5);   // greener, later-ripening patches
+      fc = mix(gold, soil * 0.9, tram * 0.85);
+    }
+    col = mix(col, fc, field);
+  }
+  // the town's paved streets and square: granite setts in courses, with a kerb of long dressed stones along the edge
+  float pd = (1.0 - roadS.g) * 4.0;   // 2 at the kerb line, less inside
+  float paved = 1.0 - smoothstep(1.92, 2.08, pd);
+  // toward the edge of town the setts give out raggedly into the gravel of the track running on (patches, then
+  // scattered stones)
+  float townEdge = smoothstep(uTown.z, uTown.z - 8.0, distance(p, uTown.xy));
+  paved *= smoothstep(0.0, 0.18, townEdge * 1.5 - 0.35 - 0.5 * vnoise(p * 0.9) - 0.25 * hash12(floor(p / vec2(0.26, 0.18))));
+  vec2 sq = p / vec2(0.26, 0.18);
+  float aa = clamp(length(fwidth(sq)) * 1.6, 0.0, 1.0);   // joints fade out where a pixel holds several setts (outside the branch: derivatives)
+  if (paved > 0.0) {
+    vec2 q = sq;
+    q.x += 0.5 * mod(floor(q.y), 2.0);   // courses in running bond
+    vec2 id = floor(q), f = fract(q);
+    float h = hash12(id);
+    f += (hash22(id) - 0.5) * 0.12;   // hand-laid: no two setts quite square to the course
+    float edge = min(min(f.x, 1.0 - f.x) * 1.44, min(f.y, 1.0 - f.y));
+    float joint = (1.0 - smoothstep(0.03, 0.12, edge)) * (1.0 - aa);
+    vec3 sett = mix(vec3(0.17, 0.165, 0.155), vec3(0.27, 0.25, 0.22), h) * (0.8 + 0.25 * n3 + 0.15 * tone) * (0.85 + 0.3 * vnoise(p * 0.6));
+    sett *= 0.82 + 0.18 * smoothstep(0.0, 0.4, edge) * (1.0 - aa);   // domed tops catch the light, edges fall away
+    sett = mix(sett, sett * vec3(0.85, 0.8, 0.7), smoothstep(0.55, 0.85, vnoise(p * 0.35 + 7.0)) * 0.6);   // worn, dirtier patches
+    sett = mix(sett, sett * vec3(0.5, 0.48, 0.42), joint * 0.8);
+    float kerb = smoothstep(1.45, 1.6, pd) * (1.0 - smoothstep(1.86, 1.95, pd));
+    vec3 kc = vec3(0.4, 0.38, 0.35) * (0.85 + 0.2 * n3) * (1.0 - (1.0 - smoothstep(0.0, 0.05, abs(fract(p.x * 0.8 + p.y * 0.8) - 0.5) - 0.45)) * 0.35 * (1.0 - aa));
+    sett = mix(sett, kc, kerb);
+    col = mix(col, sett, paved);
+    n = normalize(mix(n, vNormal, paved * 0.8));
   }
   // vehicle depot pads (asphalt bays, helipads): flat, sealed surfaces
   // vehicle depot pads and rain puddles are compiled in only where they can show (T_PADS: the terrain chunks round
@@ -360,7 +442,8 @@ void main(){
   col = mix(col, vec3(0.045, 0.04, 0.035) * (0.7 + 0.6 * n3), gfx.g * 0.9);
   // weather: wetness + puddles in flat, muddy, low spots
   float spec = 0.04 + stoneAmt * 0.08 * dk, gloss = 16.0 + stoneAmt * 20.0 * dk;
-  float porous = max(max(dirtAmt, town), churn) * (1.0 - pad.a * 0.8);
+  float porous = max(max(max(dirtAmt, town), churn), field) * (1.0 - pad.a * 0.8) * (1.0 - paved * 0.75);
+  spec += paved * 0.05; gloss += paved * 24.0;
   wetten(col, spec, gloss, uWet * (0.55 + 0.45 * porous));
 #ifdef T_PUDDLES
   float puddle = smoothstep(0.62, 0.72, vnoise(p * 0.22) * 0.7 + churn * 0.5 * (1.0 - pad.a) + town * 0.2 + rut * 0.35 * vnoise(p * 0.9)) * smoothstep(0.08, 0.0, slope) * smoothstep(0.35, 0.8, uWet);
@@ -1178,6 +1261,19 @@ uniform vec4 uFlags[6];   // capture zones (x, z, owner, capture): maps have 4-6
 uniform vec4 uWind;
 uniform vec4 uBenders[4]; // x, z, radius, strength (helicopter downwash, vehicles)
 uniform vec2 uGrassWind;  // wave phase (integrated on the CPU, so a change of wind speed never jumps it), smoothed wind speed
+uniform vec4 uPlots[12];   // farm fields: (x, z, ux, uz along the long side), (half length, half width, crop, seed); half length 0 ends the list
+// the field at p: (along, across, crop + seed * 0.5, metres inside its edge: < 0 outside) and its long axis
+vec4 plotAt(vec2 p, out vec2 dir) {
+  dir = vec2(1.0, 0.0);
+  for (int i = 0; i < 6; i++) {
+    vec4 a = uPlots[i * 2], b = uPlots[i * 2 + 1];
+    if (b.x <= 0.0) break;
+    vec2 d = p - a.xy, l = vec2(dot(d, a.zw), dot(d, vec2(-a.w, a.z)));
+    float e = min(b.x - abs(l.x), b.y - abs(l.y));
+    if (e > -2.0) { dir = a.zw; return vec4(l, b.z + b.w * 0.5, e); }
+  }
+  return vec4(0.0, 0.0, -1.0, -9.0);
+}
 // centroid: with MSAA, sub-pixel blades would otherwise extrapolate these far outside the triangle
 centroid out vec3 vWorld; centroid out float vH; out float vShade; out float vFlower; centroid out vec3 vN; out vec3 vSide; centroid out float vU; out float vDry; centroid out float vCov; out vec2 vRegion;
 flat out int vKind; out float vHue;   // the clump's kind of grass (0 meadow, 1 tall seed grass, 2 low broad tufts, 3 red-tipped) and its own green
@@ -1201,6 +1297,13 @@ void main(){
   vec2 fuv = (pos + uMapSize * 0.5) / uMapSize;
   vec4 veg = texture(uVeg, fuv);
   dens *= 1.0 - smoothstep(0.3, 0.8, max(veg.r, veg.g)) * 0.85;   // little grass under a canopy: the forest floor shows
+  // farm fields: no meadow grass on the plough, the rows or the stubble; standing wheat is grown here, dense, but
+  // not in the tramlines
+  vec2 pdir; vec4 pl = plotAt(pos, pdir);
+  float infield = smoothstep(0.4, 1.4, pl.w), crop = floor(pl.z);
+  bool wheat = crop > 2.5 && infield > 0.5 && smoothstep(3.5, 6.0, pl.w) > hash12(cell + 7.7) * 0.9;
+  if (wheat) dens = abs(abs(fract(pl.y / 12.0 + fract(pl.z) * 2.0) - 0.5) * 12.0 - 0.9) < 0.35 ? 0.0 : 1.0;
+  else dens *= 1.0 - infield;
   float dist = distance(pos, uGrassCenter);
   float range = float(uGridN) * uSpacing;
   // edge of the layer: clumps drop out one by one over a wide band (a falling density, no line) and shrink a little
@@ -1209,8 +1312,10 @@ void main(){
   float scale = (0.45 + r3 * 0.65) * fade * step(r3 * 0.6 + 0.2, dens + 0.3) * (0.7 + meadow * 0.5);
   if (uNear > 0.5) scale *= 0.85 + 0.3 * vnoise(pos * 1.7);
   scale *= 1.0 - smoothstep(0.45, 0.65, max(max(gfx.r, gfx.g), gfx.b));   // bare ground on churned earth, ruts, craters, crate pads
-  { float rd = (1.0 - texture(uRoad, (pos + uMapSize * 0.5) / uMapSize).r) * 4.0;   // roads: bare tracks, short grass on the crown
-    scale *= max(smoothstep(1.4, 2.3, rd), (1.0 - smoothstep(0.2, 0.42, rd)) * 0.45); }
+  { vec2 rs = texture(uRoad, (pos + uMapSize * 0.5) / uMapSize).rg; float rd = (1.0 - rs.r) * 4.0;   // roads: bare tracks, short grass on the crown
+    scale *= max(smoothstep(1.4, 2.3, rd), (1.0 - smoothstep(0.2, 0.42, rd)) * 0.45);
+    scale *= smoothstep(2.0, 2.6, (1.0 - rs.g) * 4.0); }   // none on the paving
+  if (wheat) scale *= dens > 0.5 ? 1.0 : 0.0;
   if (scale < 0.01) {   // bare cell (road, flag square, crater, too sparse here): skip the blade work, nothing is drawn
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     vWorld = vec3(0.0); vH = 0.0; vShade = 0.0; vFlower = -1.0; vN = vec3(0.0, 1.0, 0.0); vSide = vec3(0.0); vU = 0.0; vDry = 0.0; vCov = 1.0; vRegion = vec2(0.0); vKind = 0; vHue = 0.5;
@@ -1227,9 +1332,9 @@ void main(){
     float tallC = 0.06 + 0.5 * smoothstep(0.58, 0.8, q) + 0.15 * dryG;
     float broadC = 0.04 + 0.45 * smoothstep(0.38, 0.18, q) + 0.15 * lowG;
     float redC = 0.03 + 0.35 * (1.0 - smoothstep(0.0, 0.08, abs(q - 0.48)));
-    vKind = rk < tallC ? 1 : rk < tallC + broadC ? 2 : rk < tallC + broadC + redC ? 3 : 0;
+    vKind = wheat ? 4 : rk < tallC ? 1 : rk < tallC + broadC ? 2 : rk < tallC + broadC + redC ? 3 : 0;
     vHue = hash12(cell + 13.1); }
-  float kindH = vKind == 1 ? 1.6 : vKind == 2 ? 0.5 : vKind == 3 ? 1.1 : 1.0, kindW = vKind == 1 ? 0.8 : vKind == 2 ? 1.7 : 1.0;
+  float kindH = vKind == 1 ? 1.6 : vKind == 2 ? 0.5 : vKind == 3 ? 1.1 : vKind == 4 ? 1.75 : 1.0, kindW = vKind == 1 ? 0.8 : vKind == 2 ? 1.7 : vKind == 4 ? 0.55 : 1.0;
   float sxz = (uNear > 0.5 ? 1.0 : scale) * kindW;
   p *= vec3(1.0, 0.8 * (0.6 + r2 * 0.8), 1.0) * vec3(sxz, scale * kindH, sxz);
   // keep every blade at least ~1.1 px wide; the extra width is faded out via alpha-to-coverage
@@ -1268,7 +1373,7 @@ void main(){
   // flower tips on some near blades, in the same meadow drifts as the ground's wildflowers (never in the far layer:
   // there they'd alias into bright specks)
   vFlower = -1.0;
-  if (uNear > 0.5 && smoothstep(0.55, 0.78, vnoise(pos * 0.045 + 7.0)) * (1.0 - vRegion.x) > hash12(cell + aBlade.zw * 31.0) * 2.5) vFlower = hash12(cell + 5.3);   // per blade (aBlade.zw is the blade's own)
+  if (uNear > 0.5 && vKind != 4 && smoothstep(0.55, 0.78, vnoise(pos * 0.045 + 7.0)) * (1.0 - vRegion.x) > hash12(cell + aBlade.zw * 31.0) * 2.5) vFlower = hash12(cell + 5.3);   // per blade (aBlade.zw is the blade's own)
   gl_Position = uViewProj * vec4(vWorld, 1.0);
 }`;
 
@@ -1288,6 +1393,8 @@ void main(){
   if (vKind == 1) base = mix(base * vec3(1.05, 0.98, 0.85), vec3(0.45, 0.38, 0.22) * (0.8 + 0.3 * vShade), smoothstep(0.78, 0.9, vHc));   // tall: straw seed heads
   else if (vKind == 2) base = mix(base, vec3(0.07, 0.13, 0.07) + vec3(0.06, 0.1, 0.04) * vHc, 0.7);                                  // low broad tufts: deep blue-green
   else if (vKind == 3) base = mix(base, vec3(0.34, 0.13, 0.08) * (0.8 + 0.3 * vShade), smoothstep(0.6, 0.95, vHc) * 0.85);          // red-tipped
+  else if (vKind == 4) base = mix(vec3(0.22, 0.2, 0.09), vec3(0.5, 0.4, 0.18), vHc) * mix(0.9, 1.1, vHue)
+    * mix(1.0, 1.15, smoothstep(0.8, 0.95, vHc));                                                                                       // wheat: straw-gold stalks, paler ears
   base *= 0.8 + 0.4 * vShade;
   base *= 0.9 + 0.2 * (1.0 - abs(vUc)) ;                                                    // lighter midrib
   if (vFlower >= 0.0) base = mix(base, vFlower > 0.66 ? vec3(0.8, 0.78, 0.68) : vFlower > 0.33 ? vec3(0.78, 0.6, 0.12) : vec3(0.46, 0.3, 0.62), smoothstep(0.82, 0.92, vHc));   // flower heads

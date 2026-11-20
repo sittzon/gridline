@@ -115,6 +115,7 @@ export function houseDetail(map) {
     // windows: a stone sill under each, and painted shutters folded back against the wall
     const sh = SHUTTER_COLS[look.shutters ?? 0].map((c) => c * (nice ? 1 : 0.72));
     for (const [wi, a0, a1, row] of b.winSpans || []) {
+      if (wi === b.shop && row === 1) continue;   // the shop window: under its awning, no sills or shutters
       const ya = y0 + ROWS[row][0], yb = y0 + ROWS[row][1], am = (a0 + a1) / 2;
       const ow = nice ? Math.min(1.1, a1 - a0) : a1 - a0, o0 = am - ow / 2, o1 = am + ow / 2;
       const below = inside(wi, am, ya - 0.1);
@@ -128,6 +129,26 @@ export function houseDetail(map) {
         if (id < 0) continue;
         slab([id], wi, s0 + 0.02, s1 - 0.02, ya + 0.03, yb - 0.05, 0.0, 0.045, sh, MAT.TIMBER);
         for (const f of [0.18, 0.5, 0.82]) slab([id], wi, s0 + 0.06, s1 - 0.06, ya + (yb - ya) * f - 0.05, ya + (yb - ya) * f + 0.05, 0.0, 0.065, sh.map((c) => c * 0.82), MAT.TIMBER);
+      }
+    }
+    // a shop: a striped canvas awning on iron arms over the shop window, under a painted fascia board, each 1 m
+    // stripe hanging off the lintel block behind it
+    if (b.shop !== undefined && !ruin) {
+      const wi = b.shop, a0 = (wi < 2 ? x0 : z0) + 0.5, a1 = (wi < 2 ? x1 : z1) - 0.5;
+      const AW = [[[0.55, 0.12, 0.1], [0.82, 0.78, 0.68]], [[0.13, 0.3, 0.2], [0.8, 0.77, 0.66]], [[0.16, 0.24, 0.42], [0.82, 0.8, 0.72]], [[0.62, 0.42, 0.12], [0.36, 0.2, 0.12]]][look.awning ?? 0];
+      const fade = nice ? 1 : 0.75, ya = y0 + 2.62, yb = y0 + 2.18, dep = 1.35;
+      const along = wi < 2 ? [1, 0, 0] : [0, 0, 1];
+      for (let a = a0, k = 0; a < a1 - 0.05; a += 0.5, k++) {
+        const e = Math.min(a1, a + 0.5), am = (a + e) / 2, lintel = inside(wi, am, y0 + 2.7);
+        if (lintel < 0) continue;
+        const col = AW[k % 2].map((c) => c * fade);
+        beam([lintel], facePt(wi, am, ya, 0.05), facePt(wi, am, yb, dep), e - a, 0.025, col, MAT.CLOTH, along);
+        slab([lintel], wi, a, e, yb - 0.24, yb, dep - 0.02, dep, col, MAT.CLOTH);   // the valance
+        slab([lintel], wi, a, e, y0 + 2.66, y0 + 3.02, 0, 0.05, [0.13, 0.12, 0.1], MAT.TIMBER);   // fascia board
+      }
+      for (const a of [a0 + 0.1, a1 - 0.1]) {   // the arms at each end
+        const id = inside(wi, a, y0 + 2.7);
+        if (id >= 0) beam([id], facePt(wi, a, y0 + 1.95, 0.02), facePt(wi, a, yb + 0.02, dep - 0.04), 0.04, 0.04, IRON, MAT.METAL);
       }
     }
     // doors: a stone step outside, and (most houses) a little tiled canopy on brackets over it

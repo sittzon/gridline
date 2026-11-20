@@ -16,7 +16,7 @@ import { readSelf, readEnv, readRosterEntry, quantizeInput, E, HIT } from '/shar
 import { DT, TICK_RATE, WEAPONS, START_TICKETS, FLAG, PROJ, SNAPSHOT_EVERY, PLAYER, BOOM, KW, KW_NAMES, BTN, AMMO_CRATE, CLASS, CLASS_NAMES, ABILITY, GRENADE, CALLOUT, CALLOUT_LABELS, RIFLE_HANDLING, SURFACE, TEAM_NAMES } from '/shared/constants.js';
 import {
   VT, VW, VDEF, copyVehicle, readVehFull, stepVehicle, stepSeat, newVehEvent, seatWorld, seatMuzzle, seatAim, shotSpread, TANK_MG_MIN_PITCH,
-  groundTilt, rayVehicle, distToVehicle, toWorld,
+  groundTilt, rayVehicle, distToVehicle, toWorld, heliPush, HELI_FUEL,
 } from '/shared/vehicles.js';
 import { lerp, lerpAngle, clamp, mat4, wrapAngle, dirFromAngles, smoothstep } from '/shared/math.js';
 import { levelLabel } from '/shared/levels.js';
@@ -1168,9 +1168,17 @@ function onSnapshot(r) {
   reconcile(ack);
 }
 
+// a landed helicopter is solid (the server pushes everyone out of it too; doing it here keeps our own soldier from
+// rubber-banding against it)
+function heliPushPred(p) {
+  if (p.veh >= 0 || !p.alive) return;
+  for (const rv of G.vehicles.values()) if (rv.type === VT.HELI) heliPush(p, rv, PLAYER.radius, PLAYER.height);
+}
+
 function replayInput(inp) {
   const p = G.pred;
   stepPlayer(p, inp, map, DT);
+  heliPushPred(p);
   if (p.veh >= 0 && G.predVeh) {
     if (p.seat === 0) stepVehicle(G.predVeh, inp, map, DT, envPhys());
     else stepSeat(G.predVeh, p.seat, inp, DT, newVehEvent());
@@ -1577,6 +1585,7 @@ function clientTick(renderTick) {
   const inp = quantizeInput({ seq: ++G.seq, buttons, yaw: input.yaw, pitch: input.pitch, mx: frozen ? 0 : smp.mx, mz: frozen ? 0 : smp.mz, weapon: input.weapon, renderTick });
   copyPlayerState(G.prev, G.pred);
   const ev = stepPlayer(G.pred, inp, map, DT);
+  heliPushPred(G.pred);
   let vev = null;
   if (G.cannonCycle !== null && G.cannonCycle !== undefined) {
     if (G.pred.veh !== G.cannonCycle || G.pred.seat !== 0 || !G.pred.alive) G.cannonCycle = null;
@@ -2425,7 +2434,9 @@ function updateVehiclesRender(renderTick, dt) {
     // jeep handbrake locks the rear wheels dead (our own Space as driver; other jeeps when they slide hard)
     rv.hb = rv.type === VT.JEEP && ((G.pred.veh === id && G.pred.seat === 0 && input.keys.has('Space')) || (rv.slip || 0) > 0.35);
     rv.wheelRear = (rv.wheelRear ?? rv.wheel) + (rv.hb ? 0 : spin);
-    const spinTarget = rv.alive && (rv.throttle > 0 || !rv.onGround || (rv.occ & 1)) ? 30 : 0;
+    // rotors turn under power, in the air (autorotating with the engine dead), or with a pilot aboard - unless the tank
+    // is dry and it's on the ground (throttle -1: pilot aboard, engine dead)
+    const spinTarget = rv.alive && (rv.throttle > 0 || !rv.onGround || ((rv.occ & 1) && rv.throttle >= 0)) ? 30 : 0;
     rv.rotorSpeed += (spinTarget - rv.rotorSpeed) * Math.min(1, dt * 0.6);
     rv.rotor += rv.rotorSpeed * dt;
     rv.recoil = Math.max(0, rv.recoil - dt * 2.5);
@@ -2914,7 +2925,8 @@ function vehicleHudInfo(rv) {
     else { ammo = st.cd > 0.05 ? `LOADING ${st.cd.toFixed(1)}s` : 'READY'; bar = 1 - Math.max(0, st.cd) / W.interval; barCol = st.cd > 0.05 ? '#e8eef2' : '#7dd87d'; }
   }
   const seats = D.seats.map((_, i) => (i === seat ? 2 : (rv.occ >> i) & 1 ? 1 : 0));
-  return { name: D.name, hp: rv.hp, weapon, ammo, bar, barCol, seats };
+  const fuel = rv.type === VT.HELI && G.predVeh ? G.predVeh.fuel ?? 1 : null;
+  return { name: D.name, hp: rv.hp, weapon, ammo, bar, barCol, seats, fuel };
 }
 
 function aimMarker(rv) {

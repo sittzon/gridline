@@ -12,6 +12,7 @@ function roadGraph(map) {
     return id;
   }
   for (const road of map.roads) {
+    if (road.track) continue;   // the town's farm tracks lead nowhere a bot is going
     const { pts, spans, bridges, infantry } = road;
     let previous = node(pts[0], road.from), first = 0;
     for (let i = 1; i < pts.length; i++) {

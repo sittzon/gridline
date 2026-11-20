@@ -49,13 +49,13 @@ export const VDEF = [
 export function createVehicle(id, type, team, x, y, z, yaw) {
   const v = {
     id, type, team, x, y, z, vx: 0, vy: 0, vz: 0, yaw, pitch: 0, roll: 0, turret: yaw, gun: 0,
-    hp: VDEF[type].hp, onGround: 1, alive: 1, throttle: 0, w: [],
+    hp: VDEF[type].hp, onGround: 1, alive: 1, throttle: 0, fuel: 1, w: [],
   };
   for (let i = 0; i < 4; i++) v.w.push({ cd: 0, heat: 0, lock: 0, mag: VW[2].mag, reload: 0, alt: 0 });
   return v;
 }
 
-const VF = ['x', 'y', 'z', 'vx', 'vy', 'vz', 'yaw', 'pitch', 'roll', 'turret', 'gun', 'hp', 'onGround', 'alive', 'throttle', 'team', 'type', 'id'];
+const VF = ['x', 'y', 'z', 'vx', 'vy', 'vz', 'yaw', 'pitch', 'roll', 'turret', 'gun', 'hp', 'onGround', 'alive', 'throttle', 'fuel', 'team', 'type', 'id'];
 const WF = ['cd', 'heat', 'lock', 'mag', 'reload', 'alt'];
 export function copyVehicle(dst, src) {
   for (const f of VF) dst[f] = src[f];
@@ -69,13 +69,13 @@ export function copyVehicle(dst, src) {
 // Full state for the occupant's own vehicle (prediction/reconciliation)
 export function writeVehFull(w, v) {
   w.u8(v.id).u8(v.type).u8(v.team);
-  for (const f of ['x', 'y', 'z', 'vx', 'vy', 'vz', 'yaw', 'pitch', 'roll', 'turret', 'gun', 'hp', 'throttle']) w.f32(v[f]);
+  for (const f of ['x', 'y', 'z', 'vx', 'vy', 'vz', 'yaw', 'pitch', 'roll', 'turret', 'gun', 'hp', 'throttle', 'fuel']) w.f32(v[f]);
   w.u8(v.onGround | (v.alive << 1));
   for (let i = 0; i < 4; i++) { const s = v.w[i]; w.f32(s.cd).f32(s.heat).f32(s.lock).u8(s.mag).f32(s.reload).u8(s.alt); }
 }
 export function readVehFull(r, v) {
   v.id = r.u8(); v.type = r.u8(); v.team = r.u8();
-  for (const f of ['x', 'y', 'z', 'vx', 'vy', 'vz', 'yaw', 'pitch', 'roll', 'turret', 'gun', 'hp', 'throttle']) v[f] = r.f32();
+  for (const f of ['x', 'y', 'z', 'vx', 'vy', 'vz', 'yaw', 'pitch', 'roll', 'turret', 'gun', 'hp', 'throttle', 'fuel']) v[f] = r.f32();
   const b = r.u8(); v.onGround = b & 1; v.alive = (b >> 1) & 1;
   if (!v.w) v.w = [];
   for (let i = 0; i < 4; i++) { const s = v.w[i] || (v.w[i] = {}); s.cd = r.f32(); s.heat = r.f32(); s.lock = r.f32(); s.mag = r.u8(); s.reload = r.f32(); s.alt = r.u8(); }
@@ -331,6 +331,11 @@ function stepGround(v, inp, map, dt, env, ev, driven) {
 // helicopter ceiling (m above the water): the play area peaks at ~44 m, so some 36 m over the highest hill and ~70 m
 // over most ground - high enough to clear everything, low enough to stay in the fight
 export const HELI_CEILING = 80;
+// Fuel (0-1): a full load is HELI_FUEL.time seconds of level flight. It burns whenever a pilot has the rotors turning:
+// HELI_FUEL.idle of that rate sitting on the ground or descending, HELI_FUEL.climb of it climbing. It refills on the ground near the crew's own HQ (refill seconds from empty). Run dry, the
+// engine dies: the helicopter autorotates down (steerable, slower forward, no climb; holding climb flares the
+// descent) and can't lift off again until it's refuelled. A respawned helicopter comes back full.
+export const HELI_FUEL = { time: 200, refill: 15, low: 0.2, hqR: 50, idle: 0.35, climb: 1.6 };   // rates: idle (on the ground, or descending), climb
 function stepHeli(v, inp, map, dt, ev, driven) {
   const D = VDEF[VT.HELI];
   let tvx = 0, tvz = 0, tvy = 0, tp = 0, tr = 0;
@@ -345,7 +350,19 @@ function stepHeli(v, inp, map, dt, ev, driven) {
     tvy = (inp.buttons & BTN.JUMP ? 6.5 : 0) - (inp.buttons & BTN.CROUCH ? 8 : 0);   // climbs slower than it can drop
     if (tvy > 0) tvy *= clamp((HELI_CEILING - v.y) / 12, 0, 1);   // thin air: the climb fades over the last 12 m
     tp = -mz * 0.26; tr = -mx * 0.3;
+    const climbing = tvy > 0, sinking = tvy < 0;
     if (v.onGround && tvy <= 0) { tvx = 0; tvz = 0; tp = 0; tr = 0; }
+    // the rotors are turning whenever there's a pilot: idling on the ground or letting down costs least, flying level
+    // (or hovering) the normal rate, climbing most
+    if (v.fuel > 0) v.fuel = Math.max(0, v.fuel - dt / HELI_FUEL.time * (climbing ? HELI_FUEL.climb : sinking || v.onGround ? HELI_FUEL.idle : 1));
+    else if (!(v.onGround && tvy <= 0)) {   // engine out: autorotation
+      tvx *= 0.5; tvz *= 0.5;
+      tvy = v.onGround ? 0 : inp.buttons & BTN.JUMP ? -4.5 : -7.5;
+    }
+  }
+  if (v.onGround && v.fuel < 1) {   // on the ground at its own HQ: the bowser tops it up
+    const h = map.hqs && map.hqs[v.team];
+    if (h && Math.hypot(v.x - h.x, v.z - h.z) < HELI_FUEL.hqR) v.fuel = Math.min(1, v.fuel + dt / HELI_FUEL.refill);
   }
   const k = 1 - Math.exp(-dt * 0.85);
   v.vx += (tvx - v.vx) * k; v.vz += (tvz - v.vz) * k;
@@ -353,7 +370,7 @@ function stepHeli(v, inp, map, dt, ev, driven) {
   else { v.vy -= 9.8 * dt; tr = Math.sin(v.y) * 0.2; }
   v.pitch += (tp - v.pitch) * (1 - Math.exp(-dt * 3));
   v.roll += (tr - v.roll) * (1 - Math.exp(-dt * 3));
-  v.throttle = driven ? 1 : 0;
+  v.throttle = driven ? (v.fuel > 0 ? 1 : -1) : 0;   // -1: a pilot aboard but the engine dead (others' rotors stop on the ground)
   v.x += v.vx * dt; v.y += v.vy * dt; v.z += v.vz * dt;
   if (v.y > HELI_CEILING) { v.y = HELI_CEILING; if (v.vy > 0) v.vy = 0; }
   // hull sphere vs structures; what's under the skids (a roof, a wall top) is ground instead, below
@@ -379,6 +396,22 @@ function stepHeli(v, inp, map, dt, ev, driven) {
     v.y = g; if (v.vy < 0) v.vy = 0; v.vx *= 0.9; v.vz *= 0.9; v.onGround = 1;
   } else v.onGround = v.y - g < 0.05 ? 1 : 0;
   v.x = clamp(v.x, -PLAY_BOUND, PLAY_BOUND); v.z = clamp(v.z, -PLAY_BOUND, PLAY_BOUND);
+}
+
+// A helicopter sitting on its skids is solid: a soldier on foot (s) is pushed out of its fuselage (the hull box at
+// its real heading) the shortest way. The server does it for everyone, the client for its own predicted soldier, so
+// walking into one doesn't rubber-band. Returns true if s was moved.
+export function heliPush(s, v, radius = 0.35, height = 1.8) {
+  if (v.type !== VT.HELI || !v.alive || !v.onGround) return false;
+  const D = VDEF[VT.HELI];
+  if (s.y > v.y + D.cy + D.half[1] - 0.3 || s.y + height < v.y) return false;
+  const fx = -Math.sin(v.yaw), fz = -Math.cos(v.yaw), rx = Math.cos(v.yaw), rz = -Math.sin(v.yaw);
+  const dx = s.x - v.x, dz = s.z - v.z, lx = dx * rx + dz * rz, lz = dx * fx + dz * fz;
+  const ox = D.half[0] + radius - Math.abs(lx), oz = D.half[2] + radius - Math.abs(lz);
+  if (ox <= 0 || oz <= 0) return false;
+  if (ox < oz) { const k = Math.sign(lx || 1) * ox; s.x += rx * k; s.z += rz * k; const vn = s.vx * rx + s.vz * rz; if (vn * k < 0) { s.vx -= rx * vn; s.vz -= rz * vn; } }
+  else { const k = Math.sign(lz || 1) * oz; s.x += fx * k; s.z += fz * k; const vn = s.vx * fx + s.vz * fz; if (vn * k < 0) { s.vx -= fx * vn; s.vz -= fz * vn; } }
+  return true;
 }
 
 // Seat weapon state machine (aiming, cooldown, heat, magazines)

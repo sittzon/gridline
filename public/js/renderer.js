@@ -1090,8 +1090,42 @@ export class Renderer {
   // ---------------- ground FX (tracks / scorch / churn) ----------------
   // Dirt roads as a distance field: R8 texel = 1 - (distance to the road centre line) / 4 m, linear-filtered so
   // the terrain shader can draw ruts at a fixed distance from the centre on both sides
+  // the farm fields for the terrain and grass shaders (uPlots): two vec4 each, at most six
+  plotData() {
+    if (this._plotMap === this.map) return this._plots;
+    const a = new Float32Array(48);
+    (this.map.plots || []).slice(0, 6).forEach((p, i) => a.set([p.x, p.z, p.ux, p.uz, p.hx, p.hz, p.crop, p.seed], i * 8));
+    this._plotMap = this.map; this._plots = a;
+    return a;
+  }
+  // G: the town's paved streets and square (and the roads inside it), as 1 - (2 m + distance past the kerb) / 4 m
   createRoadTex() {
-    const gl = this.gl, S = FX_SIZE, px = MAP_SIZE / S, v = new Uint8Array(S * S);
+    const gl = this.gl, S = FX_SIZE, px = MAP_SIZE / S, v = new Uint8Array(S * S * 2);
+    const town = this.map.town;
+    const pave = (pts, half) => {   // a polyline (or a round patch) into the paved channel
+      const segs = pts.length === 1 ? [[pts[0], pts[0]]] : pts.slice(1).map((q, i) => [pts[i], q]);
+      for (const [[ax, az], [bx, bz]] of segs) {
+        const dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz || 1, m = half + 2.2;
+        const i0 = Math.max(0, Math.floor((Math.min(ax, bx) - m + MAP_SIZE / 2) / px)), i1 = Math.min(S - 1, Math.ceil((Math.max(ax, bx) + m + MAP_SIZE / 2) / px));
+        const j0 = Math.max(0, Math.floor((Math.min(az, bz) - m + MAP_SIZE / 2) / px)), j1 = Math.min(S - 1, Math.ceil((Math.max(az, bz) + m + MAP_SIZE / 2) / px));
+        for (let j = j0; j <= j1; j++) for (let ii = i0; ii <= i1; ii++) {
+          const x = (ii + 0.5) * px - MAP_SIZE / 2, z = (j + 0.5) * px - MAP_SIZE / 2;
+          const t = clamp(((x - ax) * dx + (z - az) * dz) / l2, 0, 1), d = Math.hypot(x - ax - dx * t, z - az - dz * t) - half;
+          const val = Math.round(255 * clamp(1 - (d + 2) / 4, 0, 1)), o = (j * S + ii) * 2 + 1;
+          if (val > v[o]) v[o] = val;
+        }
+      }
+    };
+    if (town) {
+      for (const st of town.streets) pave(st.pts, st.half);
+      for (const r of this.map.roads || []) if (!r.infantry) {   // the roads through town are paved where they're in it
+        let run = [];
+        for (const q of [...r.pts, null]) {
+          if (q && Math.hypot(q[0] - town.x, q[1] - town.z) < town.r) { run.push(q); continue; }
+          if (run.length) pave(run, 2.4); run = [];
+        }
+      }
+    }
     for (const r of this.map.roads || []) {
       for (let i = 0; i + 1 < r.pts.length; i++) {
         if ((r.spans || []).some(([a0, a1]) => i >= a0 && i < a1)) continue;   // carried by a bridge: nothing painted on the ground below
@@ -1101,15 +1135,16 @@ export class Renderer {
         for (let j = j0; j <= j1; j++) for (let ii = i0; ii <= i1; ii++) {
           const x = (ii + 0.5) * px - MAP_SIZE / 2, z = (j + 0.5) * px - MAP_SIZE / 2;
           const t = clamp(((x - ax) * dx + (z - az) * dz) / l2, 0, 1), d = Math.hypot(x - ax - dx * t, z - az - dz * t);
+          if (town && Math.hypot(x - town.x, z - town.z) < town.r - 9) continue;   // paved there (the dirt shows through where the setts give out)
           const val = Math.round(255 * Math.max(0, 1 - d / (r.infantry ? 1.8 : 4)));
-          if (val > v[j * S + ii]) v[j * S + ii] = val;
+          if (val > v[(j * S + ii) * 2]) v[(j * S + ii) * 2] = val;
         }
       }
     }
     this.roadTex ||= gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, this.roadTex);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, S, S, 0, gl.RED, gl.UNSIGNED_BYTE, v);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG8, S, S, 0, gl.RG, gl.UNSIGNED_BYTE, v);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
@@ -1901,6 +1936,8 @@ export class Renderer {
       const PT = this.q.terrainLite ? (pads ? P.terrainLitePads : P.terrainLite) : pads ? (wet ? P.terrainWetPads : P.terrainPads) : (wet ? P.terrainWet : P.terrain);
       PT.use(); this.setCommon(PT, this.viewProj);
       gl.uniform4fv(PT.u('uFlags[0]'), f.flags);
+      { const t = this.map.town; gl.uniform3f(PT.u('uTown'), t ? t.x : 0, t ? t.z : 0, t ? t.r : 0); }
+      gl.uniform4fv(PT.u('uPlots[0]'), this.plotData());
       if (pads) { gl.uniform4fv(PT.u('uPads[0]'), this.padData); PT.i('uPadCount', this.padCount); }
       gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, this.fxTex);
       PT.i('uGroundFx', 2).f('uMapSize', MAP_SIZE);
@@ -1960,6 +1997,7 @@ export class Renderer {
       P.grass.i('uHeight', 1).i('uGroundFx', 2).f('uMapSize', MAP_SIZE).f('uHeightRes', MAP_RES).i('uGridN', n).f('uSpacing', 0.5).f('uNear', 0);
       const gc = f.grassCenter || cam.pos; P.grass.v2('uGrassCenter', gc[0], gc[gc.length === 2 ? 1 : 2]);
       gl.uniform4fv(P.grass.u('uFlags[0]'), f.flags);
+      gl.uniform4fv(P.grass.u('uPlots[0]'), this.plotData());
       gl.uniform4fv(P.grass.u('uBenders[0]'), this.benders);
       P.grass.v2('uGrassWind', this.grassPhase, this.windEase);
       this.drawGrassLayer(P.grass, this.grass, n, 0.5, gc, this.grassLo, 30);

@@ -44,7 +44,7 @@ export class Hud {
       notice: $('#notice'), chatLog: $('#chat .log'), chatInput: $('#chatInput'), net: $('#netinfo'), reload: $('#reloadHint'),
       deploy: $('#deploy'), deployMap: $('#deployMap'), deployInfo: $('#deploy .info'), deployBtn: $('#deployBtn'),
       score: $('#scoreboard'), conn: $('#conn'), round: $('#roundEnd'), mini: $('#minimap'), overlay: $('#overlay'),
-      teamTag: $('#teamTag'), veh: $('#vehHud'), vehName: $('#vehHud .vname'), vehHp: $('#vehHud .hp i'), vehW: $('#vehHud .wname'),
+      teamTag: $('#teamTag'), veh: $('#vehHud'), vehName: $('#vehHud .vname'), vehHp: $('#vehHud .hp i'), vehFuel: $('#vehHud .fuel'), vehFuelBar: $('#vehHud .fuel i'), vehW: $('#vehHud .wname'),
       vehAmmo: $('#vehHud .ammo'), vehBar: $('#vehHud .wbar i'), vehSeats: $('#vehHud .seats'), prompt: $('#prompt'), health: $('#health'), ammo: $('#ammo'),
     };
     this.cache = {};
@@ -90,6 +90,23 @@ export class Hud {
     // trees
     g.fillStyle = 'rgba(25,45,20,0.55)';
     for (const t of map.trees) { g.beginPath(); g.arc((t.x / MAP_SIZE + 0.5) * S, (t.z / MAP_SIZE + 0.5) * S, 1.6, 0, 7); g.fill(); }
+    // the town's paved streets and square
+    if (map.town) {
+      g.strokeStyle = g.fillStyle = 'rgba(150,146,136,0.85)'; g.lineCap = g.lineJoin = 'round';
+      const k = S / MAP_SIZE, X = (v) => (v / MAP_SIZE + 0.5) * S;
+      for (const st of map.town.streets) {
+        if (st.pts.length === 1) { g.beginPath(); g.arc(X(st.pts[0][0]), X(st.pts[0][1]), st.half * k, 0, 7); g.fill(); continue; }
+        g.lineWidth = st.half * 2 * k; g.beginPath(); st.pts.forEach(([x, z], i) => (i ? g.lineTo(X(x), X(z)) : g.moveTo(X(x), X(z)))); g.stroke();
+      }
+    }
+    // farm fields, each in its crop's colour
+    for (const p of map.plots || []) {
+      g.fillStyle = ['rgba(92,70,48,0.85)', 'rgba(84,98,52,0.85)', 'rgba(170,148,96,0.85)', 'rgba(176,146,70,0.85)'][p.crop];
+      const X = (v) => (v / MAP_SIZE + 0.5) * S;
+      g.beginPath();
+      for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { const x = p.x + a * p.hx * p.ux - b * p.hz * p.uz, z = p.z + a * p.hx * p.uz + b * p.hz * p.ux; g.lineTo(X(x), X(z)); }
+      g.closePath(); g.fill();
+    }
     // buildings
     g.fillStyle = 'rgba(30,28,26,0.9)';
     for (const b of map.buildings) g.fillRect((b.x0 / MAP_SIZE + 0.5) * S, (b.z0 / MAP_SIZE + 0.5) * S, ((b.x1 - b.x0) / MAP_SIZE) * S, ((b.z1 - b.z0) / MAP_SIZE) * S);
@@ -203,6 +220,15 @@ export class Hud {
       this.set('vn', e.vehName, V.name);
       this.set('vhp', e.vehHp, `${Math.round(V.hp * 100)}%`, 'width');
       e.vehHp.style.background = V.hp < 0.3 ? '#ff4a3a' : '#e8eef2';
+      // helicopter fuel: the gauge, and a warning as it runs low and when it's gone
+      e.vehFuel.hidden = V.fuel === null;
+      if (V.fuel !== null) {
+        this.set('vfuel', e.vehFuelBar, `${Math.round(V.fuel * 100)}%`, 'width');
+        e.vehFuelBar.style.background = V.fuel < 0.2 ? '#ff4a3a' : V.fuel < 0.4 ? '#f2c14e' : '#e8eef2';
+        const lvl = V.fuel <= 0 ? 2 : V.fuel < 0.2 ? 1 : 0;
+        if (lvl > (this.fuelWarn ?? 0)) this.notice(lvl === 2 ? 'ENGINE OUT · NO FUEL' : 'LOW FUEL · RETURN TO BASE', '#ff4a3a', lvl === 2 ? 3 : 2.5, 2);
+        this.fuelWarn = lvl;
+      } else this.fuelWarn = 0;
       this.set('vw', e.vehW, V.weapon);
       this.set('va', e.vehAmmo, V.ammo);
       e.vehBar.style.width = `${Math.round(V.bar * 100)}%`; e.vehBar.style.background = V.barCol;

@@ -67,10 +67,11 @@ const kilnCrossing = {
   flags: [
     flag('A', K.A.x, K.A.z, 'Old Quarry', [K.A.x + 6, K.A.z + 5], 25, 34),
     flag('B', K.B.x, K.B.z, 'Timber Yard', [K.B.x + 4, K.B.z - 5]),
-    flag('C', K.C.x, K.C.z, 'Kiln House', [K.C.x + 5, K.C.z + 3], 22, 30),
+    flag('C', K.C.x, K.C.z, 'Kiln House', [K.C.x + 5, K.C.z + 3], 30, 38),
     flag('D', K.D.x, K.D.z, 'Goods Depot', [K.D.x - 2, K.D.z - 6]),
     flag('E', K.E.x, K.E.z, 'East Orchard', [K.E.x - 3, K.E.z - 6], 24, 34),
   ],
+  town: 'C',   // the village on the kiln knoll
   roadClearance: 3.8, roadGrade: 0.15, junctions: { Gate: { x: 46, z: 0 } },
   towers: [{ x: 40, z: -40 }],   // the radio mast on signal hill
   river: { x: 8, wave: 4, ripple: 2, fords: [{ z: 32, halfWidth: 5 }] },
