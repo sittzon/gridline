@@ -17,6 +17,8 @@ import { clamp, dirFromAngles, wrapAngle } from '../shared/math.js';
 import { BotBrain } from './bots.js';
 import { Environment } from './environment.js';
 import { AUTHORED_LEVELS, levelDefinition } from '../shared/levels.js';
+import { biome } from '../shared/biomes.js';
+const levelBiome = (key) => biome(levelDefinition(key).biome).key;
 import { randomBytes } from 'node:crypto';
 
 const MAX_SPECTATORS = 32;
@@ -92,7 +94,12 @@ export class Game {
   get seed() { return this.map.seed; }
   get seeds() { return this.levels.map((key) => levelDefinition(key).seed); }
   get nextLevel() {
-    return this.pendingLevel ?? (this.mapRotation ? this.levels[(this.levelIndex + 1) % this.levels.length] : this.map.level);
+    if (this.pendingLevel != null) return this.pendingLevel;
+    if (!this.mapRotation) return this.map.level;
+    // the next in the rotation, but a different biome where the rotation has one: each round a change of scenery
+    const n = this.levels.length, here = this.map.biome;
+    for (let k = 1; k < n; k++) { const key = this.levels[(this.levelIndex + k) % n]; if (levelBiome(key) !== here) return key; }
+    return this.levels[(this.levelIndex + 1) % n];   // (all one biome: just the next)
   }
 
   makeVehicle(id, sp) {

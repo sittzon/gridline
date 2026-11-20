@@ -167,6 +167,7 @@ export const TERRAIN_FS = /* glsl */ `
 ${COMMON}
 in vec3 vWorld; in vec3 vNormal;
 uniform vec3 uTown;         // the town: centre x, z and radius; its paving gives out over the last 8 m
+uniform vec3 uPal[8];       // the biome's ground palette: meadow dark, light, dry grass, dirt, rock, sand, dense stand lush, dry
 uniform vec4 uPlots[12];   // farm fields: (x, z, ux, uz along the long side), (half length, half width, crop, seed); half length 0 ends the list
 // the field at p: (along, across, crop + seed * 0.5, metres inside its edge: < 0 outside) and its long axis
 vec4 plotAt(vec2 p, out vec2 dir) {
@@ -270,8 +271,8 @@ void main(){
   }
 #endif
   float n1 = fld.r, n2 = vnoise(p * 0.7), n3 = vnoise(p * 3.1);
-  vec3 grass = mix(vec3(0.08, 0.13, 0.045), vec3(0.21, 0.23, 0.09), smoothstep(0.25, 0.75, n1)) * (0.8 + 0.35 * n2);
-  grass = mix(grass, vec3(0.33, 0.29, 0.16), smoothstep(0.5, 0.78, fld.g) * 0.6);    // dry, trampled grass
+  vec3 grass = mix(uPal[0], uPal[1], smoothstep(0.25, 0.75, n1)) * (0.8 + 0.35 * n2);   // (uPal: the biome's palette)
+  grass = mix(grass, uPal[2], smoothstep(0.5, 0.78, fld.g) * 0.6);    // dry, trampled grass
   grass = mix(grass, vec3(0.19, 0.13, 0.11) * (0.8 + 0.4 * n2), smoothstep(0.6, 0.8, vnoise(p * 0.012 + 41.0)) * 0.55);   // heather: brown-purple heath in broad patches
   grass = mix(grass, vec3(0.08, 0.12, 0.05), smoothstep(0.45, 0.7, fld.b) * 0.3);  // darker, mossy patches
   grass = mix(grass, vec3(0.07, 0.12, 0.045) * (0.85 + 0.3 * n2), (1.0 - smoothstep(1.5, 6.0, wp.y)) * 0.45);   // lush, damp low ground by the water
@@ -283,11 +284,11 @@ void main(){
   vec3 leaves = mix(vec3(0.17, 0.12, 0.06), vec3(0.29, 0.21, 0.09), n3) * (0.8 + 0.3 * n2);
   grass = mix(grass, mix(leaves, needles, conifer / max(conifer + broad, 1e-3)), canopy * 0.85);
   grass = mix(grass, vec3(0.07, 0.1, 0.04), smoothstep(0.2, 0.8, veg.b) * 0.35);
-  vec3 dirt = vec3(0.31, 0.24, 0.16) * (0.78 + 0.4 * n3);
-  vec3 rock = vec3(0.3, 0.29, 0.27) * (0.55 + 0.6 * vnoise(p * 0.35 + wp.y * 0.4));
+  vec3 dirt = uPal[3] * (0.78 + 0.4 * n3);
+  vec3 rock = uPal[4] * (0.55 + 0.6 * vnoise(p * 0.35 + wp.y * 0.4));
   rock *= 0.84 + 0.16 * sin(wp.y * 5.5 + n2 * 4.0);                                            // bedding layers in the exposed rock
   rock = mix(rock, rock * vec3(1.05, 0.88, 0.7), smoothstep(0.55, 0.85, n2) * 0.6);            // iron-stained bands
-  vec3 sand = vec3(0.42, 0.38, 0.3) * (0.9 + 0.15 * n3);
+  vec3 sand = uPal[5] * (0.9 + 0.15 * n3);
   float slope = 1.0 - vNormal.y;
   vec3 col = grass;
   float dirtAmt = smoothstep(0.07, 0.15, slope + (n2 - 0.5) * 0.1);   // scree and bare earth from ~23 deg
@@ -330,7 +331,7 @@ void main(){
     float sw = (smoothstep(0.30, 0.55, vnoise(p * 0.07)) * 0.85 + 0.15) * smoothstep(0.6, 1.2, wp.y) * (1.0 - max(max(gfx.r, gfx.g), gfx.b));
     sw *= (1.0 - smoothstep(0.3, 0.8, canopy) * 0.85) * (1.0 - bare);
     float dryR = smoothstep(0.5, 0.78, fld.g) * 0.7 + smoothstep(18.0, 30.0, wp.y) * 0.4;
-    vec3 stand = mix(vec3(0.085, 0.1, 0.04), vec3(0.2, 0.18, 0.085), dryR) * (0.85 + 0.3 * n2);
+    vec3 stand = mix(uPal[6], uPal[7], dryR) * (0.85 + 0.3 * n2);
     col = mix(col, stand, smoothstep(0.2, 0.7, sw) * 0.6);
   }
   col *= 1.0 - canopy * 0.18;   // the shade under a canopy
@@ -1401,10 +1402,11 @@ export const GRASS_FS = /* glsl */ `
 ${COMMON}
 centroid in vec3 vWorld; centroid in float vH; in float vShade; in float vFlower; centroid in vec3 vN; in vec3 vSide; centroid in float vU; in float vDry; centroid in float vCov; in vec2 vRegion;
 flat in int vKind; in float vHue;
+uniform vec3 uBlade[2];
 out vec4 outColor;
 void main(){
   float vHc = clamp(vH, 0.0, 1.0), vUc = clamp(vU, -1.0, 1.0);
-  vec3 base = mix(vec3(0.05, 0.07, 0.03), vec3(0.17, 0.19, 0.08), vHc);
+  vec3 base = mix(uBlade[0], uBlade[1], vHc);   // (uBlade: the biome's blade colours, root to tip)
   base = mix(base, mix(vec3(0.07, 0.07, 0.03), vec3(0.32, 0.28, 0.13), vHc), vRegion.x);   // dry country
   base = mix(base, base * vec3(0.8, 1.05, 0.85), vRegion.y * 0.6);                          // lush low ground
   base = mix(base, vec3(0.34, 0.3, 0.16), vShade * 0.55 * vHc);

@@ -1,0 +1,28 @@
+// A map's fingerprint: a hash over everything generation produces (terrain, every box, props, roads, trees, flags,
+// fields, power lines, lamps). Refactors of the generator must keep these identical (test/sim.test.js).
+import { createMap } from '../shared/map.js';
+
+function fnv(h, s) { for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; } return h; }
+const r = (v) => (typeof v === 'number' ? Math.round(v * 1e4) / 1e4 : v);
+export function fingerprint(source) {
+  const m = createMap(source);
+  let h = 2166136261;
+  const add = (tag, list, f) => { h = fnv(h, tag + list.length); for (const it of list) h = fnv(h, JSON.stringify(f(it), (k, v) => r(v))); };
+  { let s = 0; for (let i = 0; i < m.heights.length; i += 7) s = (s * 31 + Math.round(m.heights[i] * 1000)) | 0; h = fnv(h, 'H' + s); }
+  add('B', m.boxes, (b) => [b.kind, b.min, b.max, b.hp, b.building]);
+  add('P', m.props, (p) => [p.t, p.x, p.y, p.z, p.yaw, p.s, p.boxId, p.support]);
+  add('R', m.roads, (q) => [q.from, q.to, q.pts.length, q.pts[0], q.pts[q.pts.length - 1]]);
+  add('T', m.trees, (t) => [t.x, t.z, t.h, t.r, t.type]);
+  add('U', m.bushes, (t) => [t.x, t.z, t.h]);
+  add('F', m.flags, (f) => [f.name, f.x, f.z, f.y, f.title]);
+  add('L', m.plots || [], (p) => [p.x, p.z, p.hx, p.hz, p.crop, p.fence]);
+  add('W', m.powerSpans || [], (s) => [s.a, s.b]);
+  add('M', m.lamps, (l) => [l.kind, l.x, l.y, l.z]);
+  add('X', m.buildings, (b) => [b.x0, b.z0, b.x1, b.z1, b.storeys, b.cond, b.rooms?.length]);
+  return h.toString(16);
+}
+
+// node test/fingerprint.js prints the current fingerprints (to refresh GOLDEN after an intended change)
+if (import.meta.url === `file://${process.argv[1]}`) {
+  for (const s of [1337, 42, 7, 99, 2024, 'kiln-crossing']) console.log(JSON.stringify(s), fingerprint(s));
+}

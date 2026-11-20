@@ -1,5 +1,6 @@
 import { mapName, sheetLabel } from './names.js';
 import { mulberry32 } from './math.js';
+import { biomeOf } from './biomes.js';
 
 // Both sources describe the same battlefield. Routes join named flags, HQs or junctions.
 // Omitting via lets the seed choose the bends. Omitting buildings generates the towns.
@@ -62,7 +63,7 @@ const K = {
 // x/z offsets are the building's northwest corner relative to its flag.
 const house = (f, dx, dz, w, d, storeys, cond) => ({ flag: f, x: K[f].x + dx, z: K[f].z + dz, w, d, storeys, cond });
 const kilnCrossing = {
-  key: 'kiln-crossing', name: 'Kiln Crossing', seed: 43991,
+  key: 'kiln-crossing', name: 'Kiln Crossing', seed: 43991, biome: 'countryside',   // authored levels name their biome
   hqs: [{ x: -153, z: 6 }, { x: 151, z: -6 }],
   flags: [
     flag('A', K.A.x, K.A.z, 'Old Quarry', [K.A.x + 6, K.A.z + 5], 25, 34),
@@ -131,7 +132,7 @@ export function parseLevelKey(value) {
 export function levelDefinition(value) {
   const key = parseLevelKey(value);
   if (key === null) throw new Error(`Unknown battlefield "${value}"`);
-  if (typeof key === 'number') return { ...seededLayout, key, seed: key, name: mapName(key), river: seededRiver(key) };
+  if (typeof key === 'number') return { ...seededLayout, key, seed: key, name: mapName(key), river: seededRiver(key), biome: biomeOf(key) };
   return AUTHORED_LEVELS.find((level) => level.key === key);
 }
 

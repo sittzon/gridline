@@ -4,6 +4,7 @@
 import * as SH from './shaders.js';
 import { mat4, clamp, lerp, smoothstep } from '/shared/math.js';
 import { MAP_SIZE, MAP_RES, KIND, bagWallPoint } from '/shared/map.js';
+import { biome } from '/shared/biomes.js';
 
 export const BOX_STRIDE = 20;
 export const PART_STRIDE = 16;
@@ -1090,6 +1091,14 @@ export class Renderer {
   // ---------------- ground FX (tracks / scorch / churn) ----------------
   // Dirt roads as a distance field: R8 texel = 1 - (distance to the road centre line) / 4 m, linear-filtered so
   // the terrain shader can draw ruts at a fixed distance from the centre on both sides
+  // the biome's palette for the terrain (uPal) and grass (uBlade) shaders, packed once per map
+  biomePal() {
+    if (this._palMap === this.map) return this._pal;
+    const P = biome(this.map.biome).palette;
+    this._pal = { ground: new Float32Array(['grassA', 'grassB', 'dry', 'dirt', 'rock', 'sand', 'standLush', 'standDry'].flatMap((k) => P[k])), blade: new Float32Array([...P.bladeBase, ...P.bladeTip]) };
+    this._palMap = this.map;
+    return this._pal;
+  }
   // the farm fields for the terrain and grass shaders (uPlots): two vec4 each, at most six
   plotData() {
     if (this._plotMap === this.map) return this._plots;
@@ -1938,6 +1947,7 @@ export class Renderer {
       gl.uniform4fv(PT.u('uFlags[0]'), f.flags);
       { const t = this.map.town; gl.uniform3f(PT.u('uTown'), t ? t.x : 0, t ? t.z : 0, t ? t.r : 0); }
       gl.uniform4fv(PT.u('uPlots[0]'), this.plotData());
+      gl.uniform3fv(PT.u('uPal[0]'), this.biomePal().ground);
       if (pads) { gl.uniform4fv(PT.u('uPads[0]'), this.padData); PT.i('uPadCount', this.padCount); }
       gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, this.fxTex);
       PT.i('uGroundFx', 2).f('uMapSize', MAP_SIZE);
@@ -1998,6 +2008,7 @@ export class Renderer {
       const gc = f.grassCenter || cam.pos; P.grass.v2('uGrassCenter', gc[0], gc[gc.length === 2 ? 1 : 2]);
       gl.uniform4fv(P.grass.u('uFlags[0]'), f.flags);
       gl.uniform4fv(P.grass.u('uPlots[0]'), this.plotData());
+      gl.uniform3fv(P.grass.u('uBlade[0]'), this.biomePal().blade);
       gl.uniform4fv(P.grass.u('uBenders[0]'), this.benders);
       P.grass.v2('uGrassWind', this.grassPhase, this.windEase);
       this.drawGrassLayer(P.grass, this.grass, n, 0.5, gc, this.grassLo, 30);

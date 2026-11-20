@@ -1046,3 +1046,22 @@ test('three-storey houses: kept up, two flights one after the other take you to 
   }
   assert.ok(tried >= 2, 'some three-storey houses');
 });
+
+test('map generation is unchanged by refactors: fingerprints of known maps', async () => {
+  const { fingerprint } = await import('./fingerprint.js');
+  // countryside maps as of the biome groundwork; refresh (node test/fingerprint.js) only for an intended change
+  const GOLDEN = { 1337: '11171862', 42: '612240ad', 7: 'adc5cc60', 99: '375ffa5b', 2024: 'e60e4851', 'kiln-crossing': 'e77ac49d' };
+  for (const [k, v] of Object.entries(GOLDEN)) assert.equal(fingerprint(/^\d+$/.test(k) ? Number(k) : k), v, `map ${k}`);
+});
+
+test('biomes: every generated level has one from its seed (only built ones are picked); the map carries it', async () => {
+  const { BIOMES, biomeOf, biome } = await import('../shared/biomes.js');
+  for (const seed of [1, 42, 1337, 99999, 4000000000]) {
+    const k = biomeOf(seed);
+    assert.equal(k, biomeOf(seed), 'the same seed, the same biome');
+    assert.ok(BIOMES[k] && BIOMES[k].weight > 0 && !BIOMES[k].planned, `${seed}: a built biome (${k})`);
+  }
+  assert.equal(biome('desert').key, 'countryside', 'a planned biome falls back to the countryside until it is built');
+  assert.equal(createMap(1337).biome, 'countryside');
+  assert.equal(createMap('kiln-crossing').biome, 'countryside', 'an authored level names its own');
+});
