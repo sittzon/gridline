@@ -1008,7 +1008,7 @@ export class Game {
       for (const p of this.players.values()) {
         if (!p.alive || p.s.veh >= 0) continue;
         const s = p.s, r = PLAYER.radius;
-        if (this.map.queryBoxes(s.x - r, s.y, s.z - r, s.x + r, s.y + PLAYER.height, s.z + r, tmp).some((b) => b.tower === ti && b.foot === undefined)) this.kill(p, by && by !== p ? by : null, KW.WORLD, false);
+        if (this.map.queryBoxes(s.x - r, s.y, s.z - r, s.x + r, s.y + PLAYER.height, s.z + r, tmp).some((b) => b.tower === ti && b.foot === undefined)) this.kill(p, by && by !== p ? by : null, KW.MAST, false);   // crushed: the mast's kill (whoever brought it down gets the credit)
       }
       for (const v of this.vehicles) {
         if (!v.alive || v.hidden) continue;

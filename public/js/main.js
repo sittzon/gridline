@@ -165,9 +165,10 @@ const settings = {
   quality: localStorage.getItem('bf.quality') || (input.isTouch ? 'low' : 'high'),
   fov: Number(localStorage.getItem('bf.fov') || 78),
   volume: Number(localStorage.getItem('bf.vol') ?? 0.8),
-  // 30, 40 (desktop) or 60: never above 60 (a saved 120, 144 or unlimited becomes 60). 40 rather than 45: every
-  // third refresh of a 120 Hz display, so evenly paced there, and halfway between 30 and 60 in frame time (25 ms)
-  fpsCap: ((v) => (v === 30 || (v === 40 && !input.isTouch) ? v : 60))(Number(localStorage.getItem('bf.fpsCap'))),
+  // 30, 40 (desktop) or 60, never above. 40 rather than 45: every third refresh of a 120 Hz display, so evenly
+  // paced there, and halfway between 30 and 60 in frame time (25 ms). Default 40 on desktop, 30 on phones and
+  // tablets; gl.fpsCap is a new key, so an old saved value (bf.fpsCap) doesn't mask the new default
+  fpsCap: ((v) => (v === 30 || v === 60 || (v === 40 && !input.isTouch) ? v : input.isTouch ? 30 : 40))(Number(localStorage.getItem('gl.fpsCap'))),
   resMode: localStorage.getItem('bf.resMode') || 'auto',
   botSkill: Number(localStorage.getItem('bf.botSkill') ?? 25),
   botSkillDirty: false,
@@ -217,7 +218,7 @@ function applySettings() {
   settings.quality = $('#quality').value; settings.fov = Number($('#fov').value); settings.volume = Number($('#vol').value);
   settings.fpsCap = Number($('#fpsCap').value); settings.resMode = $('#resMode').value;
   resLabels();
-  localStorage.setItem('bf.fpsCap', settings.fpsCap); localStorage.setItem('bf.resMode', settings.resMode);
+  localStorage.setItem('gl.fpsCap', settings.fpsCap); localStorage.setItem('bf.resMode', settings.resMode);
   dynRes.fps30 = false; dynRes.slowSince = 0;   // new settings: aim for what they say again
   dynRes.reset();
   input.sens = Number($('#sens').value); input.invertY = $('#invert').checked;
@@ -245,7 +246,7 @@ const net = new Net({
     if (newRound || G.myId !== w.id) {
       G.pred = createPlayerState(); G.prev = createPlayerState(); G.server = createPlayerState();
       G.alive = G.deployRequested = G.revived = false;
-      G.phase = G.respawn = G.acc = G.streak = G.damageFx = G.suppress = 0; G.winner = G.killer = -1;
+      G.phase = G.respawn = G.acc = G.streak = G.damageFx = G.suppress = 0; G.winner = G.killer = -1; G.killFocus = null;
       G.tickets = [START_TICKETS, START_TICKETS]; G.death = G.deathPos = G.camTrans = null;
       G.visOff.fill(0); G.vehVisOff.fill(0); G.shocks.length = G.heat.length = G.flickers.length = 0;
       G.recoil = G.recoilV = G.aimRecovery = G.adsT = G.adsV = 0; G.cannonCycle = null; G.lastKillT = -99; G.multi = 0;
@@ -1243,7 +1244,7 @@ function onSelfDeath() {
   // the mouse stays captured through the death cam and the deploy screen (the game's pointer works the deploy map),
   // so respawning needs no new capture: Safari would show its "pointer is hidden" banner for each one
   const death = G.death;
-  setTimeout(() => { if (G.death === death && !G.pred.alive && G.inGame) hud.showDeploy(true); }, (G.killer >= 0 && G.killer !== G.myId ? 4000 : 2400) + DEATH_EXTRA * 1000);   // as the death cam reaches the overview
+  setTimeout(() => { if (G.death === death && !G.pred.alive && G.inGame) hud.showDeploy(true); }, ((G.killer >= 0 && G.killer !== G.myId) || G.killFocus ? 4000 : 2400) + DEATH_EXTRA * 1000);   // as the death cam reaches the overview
 }
 
 // ---------------- events ----------------
@@ -1268,7 +1269,9 @@ function onEvents(r) {
         if (v === G.myId) {
           G.streak = 0; G.killer = k;
           const kr = G.remote.get(k), me = G.pred;
-          hud.deathCard(killer && k !== v ? { name: killer.name, team: killer.team, weapon: KW_NAMES[w] || '', head, dist: kr ? Math.hypot(kr.x - me.x, kr.y - me.y, kr.z - me.z) : null } : { self: true });
+          G.killFocus = w === KW.MAST ? mastFocus(me) : null;   // crushed by a mast: the death cam looks at the mast
+          if (G.killFocus) hud.deathCard({ name: 'MAST', team: -1, weapon: killer && k !== v ? `brought down by ${killer.name}` : '', head: 0, dist: null });
+          else hud.deathCard(killer && k !== v ? { name: killer.name, team: killer.team, weapon: KW_NAMES[w] || '', head, dist: kr ? Math.hypot(kr.x - me.x, kr.y - me.y, kr.z - me.z) : null } : { self: true });
         }
         G.events.push({ tick, type, k, v });
         break;
@@ -1722,6 +1725,14 @@ function onLocalEvents(ev, inp) {
 
 // ---------------- camera helpers ----------------
 G.eyeH = PLAYER.eye;
+// where the mast that fell on us lies: the nearest one down, a third of the way along its fall, on the ground
+function mastFocus(me) {
+  let best = null, bd = Infinity;
+  for (const t of map.towers) { if (t.dir < 0) continue; const d = Math.hypot(t.x - me.x, t.z - me.z); if (d < bd) { bd = d; best = t; } }
+  if (!best) return null;
+  const [dx, dz] = towerDirVec(best.dir), x = best.x + dx * TOWER.height * 0.33, z = best.z + dz * TOWER.height * 0.33;
+  return { x, y: map.heightAt(x, z) + 1, z };
+}
 function camEye() {
   if (G.camEye) return G.camEye;
   const p = G.pred;
@@ -1913,7 +1924,7 @@ function frame(now) {
     // it runs at normal speed, just later
     const FALL = 0.68, T = G.deathCam < FALL + DEATH_EXTRA ? G.deathCam * FALL / (FALL + DEATH_EXTRA) : G.deathCam - DEATH_EXTRA, D = G.death || (G.death = { x: s.x, y: s.y, z: s.z, yaw: input.yaw, pitch: input.pitch, yaw0: input.yaw, side: 1 });
     const sm = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
-    const killer = G.killer !== G.myId ? G.remote.get(G.killer) : null;
+    const killer = G.killFocus || (G.killer !== G.myId ? G.remote.get(G.killer) : null);   // a falling mast, or whoever shot us
     let ax = Math.sin(D.yaw0), az = Math.cos(D.yaw0);                  // knocked back away from the killer (else backwards)
     if (killer) { const dx = D.x - killer.x, dz = D.z - killer.z, l = Math.hypot(dx, dz); if (l > 0.5) { ax = dx / l; az = dz / l; } }
     D.kyaw = Math.atan2(ax, az);                                       // facing the killer

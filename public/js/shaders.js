@@ -997,6 +997,7 @@ void main(){
   }
   if (an.y > 0.5 && n.y > 0.0 || mat == 0 || mat == 9 || mat == 12 || mat == 4) wetten(alb, spec, gloss, uWet * wetK * 0.8);
   if (mat == 3) { spec = min(spec, 0.05); gloss = min(gloss, 10.0); }   // burlap soaks up rain: darker, never shiny
+  if (mat == 18 && !(vInfo > 2.5 && vInfo < 3.5)) { spec = min(spec, 0.1); gloss = min(gloss, 16.0); }   // bark and weathered wood: a damp sheen at most (bridge timber may stay slick)
   // baked occlusion: full on ambient, partial cavity darkening on everything
   ao *= vAO; alb *= 0.6 + 0.4 * vAO; spec *= vAO;
   vec3 col = shade(alb, n, wp, spec, gloss, ao);

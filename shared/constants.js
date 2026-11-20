@@ -1,5 +1,5 @@
 // Game-wide constants shared by client and server.
-export const PROTOCOL_VERSION = 43; // 43: E.DAMAGE carries the weapon kind (u8, KW). 42: roads share one track and fork at junctions instead of running side by side; a radio mast for each team on every map. 41: ridged and broken terrain, forest logs and boulder outcrops (colliders), 8 heli rockets a load, slower heli (34 m/s, climbs 6.5) that lands on roofs, roads routed along the contours, firmer jeep handbrake, wire placed by roads and open approaches
+export const PROTOCOL_VERSION = 44; // 44: KW.MAST, a falling radio mast as the cause of death. 43: E.DAMAGE carries the weapon kind (u8, KW). 42: roads share one track and fork at junctions instead of running side by side; a radio mast for each team on every map. 41: ridged and broken terrain, forest logs and boulder outcrops (colliders), 8 heli rockets a load, slower heli (34 m/s, climbs 6.5) that lands on roofs, roads routed along the contours, firmer jeep handbrake, wire placed by roads and open approaches
 export const TICK_RATE = 60;
 export const DT = 1 / TICK_RATE;
 export const SNAPSHOT_EVERY = 3; // ticks between snapshots -> 20 Hz
@@ -91,8 +91,8 @@ export const PROJ = { ROCKET: 1, GRENADE: 2, SHELL: 3, HROCKET: 4 };
 // explosion visual classes
 export const BOOM = { ROCKET: 1, GRENADE: 2, SHELL: 3, VEHICLE: 4, HROCKET: 5 };
 // kill-feed weapon ids (0..1 infantry slots, 2 grenade, 3 world)
-export const KW = { RIFLE: 0, LAUNCHER: 1, GRENADE: 2, WORLD: 3, CANNON: 4, ROADKILL: 5, MG: 6, HROCKETS: 7, WRECK: 8, KNIFE: 9 };
-export const KW_NAMES = ['AR-7', 'RL-2', 'GRENADE', '✝', 'CANNON', 'ROADKILL', 'MG', 'ROCKETS', 'WRECK', 'KNIFE'];
+export const KW = { RIFLE: 0, LAUNCHER: 1, GRENADE: 2, WORLD: 3, CANNON: 4, ROADKILL: 5, MG: 6, HROCKETS: 7, WRECK: 8, KNIFE: 9, MAST: 10 };
+export const KW_NAMES = ['AR-7', 'RL-2', 'GRENADE', '✝', 'CANNON', 'ROADKILL', 'MG', 'ROCKETS', 'WRECK', 'KNIFE', 'MAST'];
 export const SWITCH_TIME = 0.45;
 
 export const FLAG = { radius: 12, rate: 0.12, maxMul: 3 };

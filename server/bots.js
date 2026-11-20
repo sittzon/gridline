@@ -25,6 +25,7 @@ export class BotBrain {
     this.wantVeh = null;
     this.lastUse = false;
     this.suppressedUntil = 0; this.holdFireUntil = 0; this.cover = null; this.threat = null;
+    this.mast = null; this.mastCalmUntil = 0; this.mastChance = 0.4;   // chance per objective pick, when a mast is in reach
   }
 
   // skill 0..1 drives reaction time, aim error, turn speed, awareness and fire discipline
@@ -37,6 +38,7 @@ export class BotBrain {
     this.yaw = this.p.s.yaw; this.pitch = 0; this.target = null; this.targetVeh = null; this.nextGoalTick = 0; this.weapon = 0;
     this.wantVeh = null; this.route = null; this.goal = null;
     this.cover = null; this.suppressedUntil = 0; this.detourUntil = 0; this.reverseUntil = 0;
+    this.dropMast();
     // grab a free ground vehicle at the depot
     if (Math.random() < 0.55) {
       const g = this.g, s = this.p.s;
@@ -51,15 +53,105 @@ export class BotBrain {
     }
   }
 
+  // ---- the enemy's radio mast: a nearby bot with a rocket may go for one of its fundaments ----
+  // Kept within bounds so it can be defended: one bot per mast at a time, at most 40 s a try, then the mast is left
+  // alone for a minute or more; the bot has to get in range with a clear shot and takes its time to aim. Being shot
+  // at, or seeing an enemy, always comes first (think): under fire it drops the try and leaves masts be for a while.
+  tryMast() {
+    const g = this.g, p = this.p, s = p.s;
+    if (s.veh >= 0 || this.wantVeh || g.tick < this.mastCalmUntil || s.mag[1] + s.reserve[1] < 1) return false;   // (on its way to a vehicle: that first)
+    if (g.mastMap !== g.map) { g.mastMap = g.map; g.mastClaims = []; g.mastNextTry = []; }   // a new round, a new map
+    const claims = g.mastClaims, next = g.mastNextTry;
+    for (const [ti, t] of g.map.towers.entries()) {
+      if (t.dir >= 0 || t.team === p.team || Math.hypot(t.x - s.x, t.z - s.z) > 75) continue;
+      if ((claims[ti] && claims[ti].until > g.tick && claims[ti].id !== p.id) || (next[ti] || 0) > g.tick) continue;
+      if (Math.random() > this.mastChance) continue;
+      const foot = this.mastFoot(ti);
+      if (!foot) continue;
+      claims[ti] = { id: p.id, until: g.tick + TICK_RATE * 40 };
+      next[ti] = g.tick + TICK_RATE * (60 + Math.random() * 40);   // a breather for the defenders after every try
+      this.mast = { ti, foot, until: g.tick + TICK_RATE * 40, aimSince: -1 };
+      this.goalFlag = -1; this.goal = [foot.x, foot.z]; this.nextGoalTick = this.mast.until; this.route = null;
+      return true;
+    }
+    return false;
+  }
+  mastFoot(ti) {   // the nearest fundament of mast ti still standing
+    const map = this.g.map, s = this.p.s;
+    let best = null, bd = Infinity;
+    for (const b of map.boxes) {
+      if (b.tower !== ti || b.foot === undefined || !map.alive[b.id]) continue;
+      const x = (b.min[0] + b.max[0]) / 2, z = (b.min[2] + b.max[2]) / 2, d = Math.hypot(x - s.x, z - s.z);
+      if (d < bd) { bd = d; best = { id: b.id, x, y: b.max[1] - 0.25, z }; }
+    }
+    return best;
+  }
+  dropMast() {
+    const m = this.mast; if (!m) return;
+    const c = this.g.mastClaims?.[m.ti];
+    if (c && c.id === this.p.id) c.until = 0;
+    this.mast = null; this.nextGoalTick = 0;
+  }
+  thinkMast(turnRate) {
+    const g = this.g, s = this.p.s, m = this.mast, t = g.map.towers[m.ti];
+    if (!t || t.dir >= 0 || g.tick > m.until || s.mag[1] + s.reserve[1] < 1) { this.dropMast(); return false; }
+    if (!g.map.alive[m.foot.id]) { m.foot = this.mastFoot(m.ti); m.aimSince = -1; if (!m.foot) { this.dropMast(); return false; } }
+    const f = m.foot, [ex, ey, ez] = this.eye(), dist = Math.hypot(f.x - ex, f.z - ez);
+    let buttons = 0, mz = 0;
+    // in range with a clear shot at the fundament?
+    let clear = false;
+    if (dist < 30) {
+      const dx = f.x - ex, dy = f.y - ey, dz = f.z - ez, l = Math.hypot(dx, dy, dz);
+      const hit = g.map.raycast(ex, ey, ez, dx / l, dy / l, dz / l, l + 1, true);
+      clear = hit.box ? hit.box.id === f.id : hit.t >= l - 0.6;
+    }
+    if (!clear) {   // walk in (the goal is the fundament itself; it stops short once it has the shot)
+      this.weapon = 0; m.aimSince = -1;
+      const [gx, gz] = this.waypoint(s.x, s.z, false);
+      this.yaw += clamp(wrapAngle(Math.atan2(-(gx - s.x), -(gz - s.z)) - this.yaw), -turnRate, turnRate);
+      this.pitch += clamp(-this.pitch, -turnRate, turnRate);
+      mz = 1; if (dist > 35) buttons |= BTN.SPRINT;
+      if (dist < 6) { this.dropMast(); return false; }   // right under it with no shot: give up
+      this.push(buttons | this.use(false), 0, mz);
+      return true;
+    }
+    // aim and take the shot - a deliberate one, which a defender has time to answer
+    this.weapon = 1;
+    const a = this.aimAt(f.x, f.y, f.z, turnRate * 0.8, 0.0006);
+    if (a.err < 0.05) { if (m.aimSince < 0) m.aimSince = g.tick; } else m.aimSince = -1;
+    const ready = m.aimSince >= 0 && g.tick - m.aimSince > TICK_RATE * (1.3 - this.skill * 0.5);
+    if (s.weapon === 1 && s.mag[1] > 0 && ready && g.tick > this.reactUntil) { buttons |= BTN.FIRE; m.aimSince = -1; }
+    if (s.mag[1] === 0 && s.reserve[1] > 0) buttons |= BTN.RELOAD;
+    if (this.crouchShoot) buttons |= BTN.CROUCH;
+    this.push(buttons | this.use(false), 0, 0);
+    return true;
+  }
+
+  // the nearest flag of ours (within reach) the enemy is standing on, or -1
+  flagUnderAttack(reach = 150) {
+    const g = this.g, s = this.p.s; let best = -1, bd = reach;
+    g.map.flags.forEach((f, i) => { const d = Math.hypot(f.x - s.x, f.z - s.z); if (d < bd && g.flags[i].owner === this.p.team && g.contested(i)) { bd = d; best = i; } });
+    return best;
+  }
+  // teammates on flag i (not ours): a capture under way, worth backing up
+  capturing(i) {
+    const f = this.g.map.flags[i];
+    for (const o of this.g.players.values()) if (o !== this.p && o.alive && o.team === this.p.team && Math.hypot(o.s.x - f.x, o.s.z - f.z) < FLAG.radius) return true;
+    return false;
+  }
+
   pickGoal() {
     const g = this.g, p = this.p, flags = g.map.flags;
+    if (this.mast && this.flagUnderAttack() >= 0) this.dropMast();   // a flag of ours being taken comes before a mast
+    if (this.mast || (this.flagUnderAttack() < 0 && this.tryMast())) return;
     let best = -1, bestScore = -Infinity;
     flags.forEach((f, i) => {
       const st = g.flags[i];
       const d = Math.hypot(f.x - p.s.x, f.z - p.s.z);
       let score = -d * 0.02 + Math.random() * 1.5;
       if (st.owner !== p.team) score += 3;
-      if (st.owner === p.team && g.contested(i)) score += 4;
+      if (st.owner === p.team && g.contested(i)) score += 12;          // ours, being taken: go and hold it
+      else if (st.owner !== p.team && this.capturing(i)) score += 6;  // a capture under way: back it up
       if (st.owner === -1) score += 1;
       if (score > bestScore) { bestScore = score; best = i; }
     });
@@ -171,6 +263,8 @@ export class BotBrain {
   underFire(attacker) {
     const g = this.g, s = this.p.s;
     if (!this.p.alive || s.veh >= 0 || !attacker) return;
+    if (this.mast) this.dropMast();                          // being shot at comes first; masts can wait
+    this.mastCalmUntil = g.tick + TICK_RATE * 20;
     const fresh = g.tick > this.suppressedUntil;
     this.threat = [attacker.s.x, attacker.s.y + 1.4, attacker.s.z];
     this.suppressedUntil = Math.max(this.suppressedUntil, g.tick + Math.round(TICK_RATE * (1.4 + Math.random() * 1.4) * (1.15 - this.skill * 0.35)));
@@ -228,6 +322,10 @@ export class BotBrain {
     if (!p.alive) { if (p.spawnChoice < 0 || g.tick % 30 === 0) this.chooseSpawn(); return; }
     if (g.tick % 10 === p.id % 10) this.scan();
     if (!this.goal || g.tick > this.nextGoalTick || (this.goalFlag >= 0 && g.flags[this.goalFlag].owner === p.team && !g.contested(this.goalFlag) && Math.random() < 0.01)) this.pickGoal();
+    else if (g.tick % TICK_RATE === p.id % TICK_RATE) {   // once a second: a flag of ours nearby being taken? go now, not at the next re-think
+      const f = this.flagUnderAttack();
+      if (f >= 0 && f !== this.goalFlag) this.pickGoal();
+    }
     if (s.veh >= 0) return this.thinkVehicle();
     if (g.tick < this.suppressedUntil) return this.thinkSuppressed();
     if (g.tick < this.holdFireUntil + TICK_RATE) this.reactUntil = Math.max(this.reactUntil, this.holdFireUntil);  // re-acquire after breaking off
@@ -278,6 +376,8 @@ export class BotBrain {
         buttons |= BTN.GRENADE; this.nextNade = g.tick + TICK_RATE * 8;
       }
       if (s.weapon !== this.weapon) buttons &= ~BTN.FIRE;
+    } else if (this.mast && this.thinkMast(turnRate)) {
+      return;
     } else {
       this.weapon = 0;
       const [gx, gz] = this.waypoint(s.x, s.z, false);

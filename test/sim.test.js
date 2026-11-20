@@ -827,3 +827,58 @@ test('a house left on one corner drops what is above it; one lost wall it carrie
     resetMap(m);
   }
 });
+
+test('a bot near the enemy mast with rockets goes for a fundament; under fire it lets the mast be', async () => {
+  const { TICK_RATE } = await import('../shared/constants.js');
+  const g = new Game({ bots: 1, seed: 1337, log: () => {} });
+  const bot = [...g.players.values()].find((p) => p.bot);
+  for (let i = 0; i < TICK_RATE * 3 && !bot.alive; i++) g.update();
+  assert.ok(bot.alive, 'the bot spawned');
+  const ti = g.map.towers.findIndex((t) => t.team !== bot.team), t = g.map.towers[ti];
+  const feet = () => g.map.boxes.filter((b) => b.tower === ti && b.foot !== undefined && g.map.alive[b.id]).length;
+  const before = feet();
+  // stand it in the open 24 m from the mast, rockets loaded, and let it think
+  let placed = false;
+  for (let a = 0; a < 6.28 && !placed; a += 0.4) {
+    const x = t.x + Math.cos(a) * 24, z = t.z + Math.sin(a) * 24, y = g.map.heightAt(x, z);
+    if (y < 1 || g.map.queryBoxes(x - 1, y, z - 1, x + 1, y + 2, z + 1, []).length) continue;
+    Object.assign(bot.s, { x, y, z, vx: 0, vy: 0, vz: 0 }); placed = true;
+  }
+  assert.ok(placed, 'room to stand near the mast');
+  bot.s.mag[1] = 1; bot.s.reserve[1] = 1; bot.bot.wantVeh = null;   // not still heading for a vehicle at its spawn
+  bot.bot.skill = 0.8;   // a steady shot: a poor one may miss with both rockets, which is fine in a game but not here
+  bot.bot.mastChance = 1;   // it goes for the mast at its first chance rather than on a roll
+  let tried = false;
+  const shots = [];
+  for (let i = 0; i < TICK_RATE * 40 && feet() === before; i++) { const r = bot.s.mag[1] + bot.s.reserve[1]; g.update(); tried ||= !!bot.bot.mast; if (bot.s.mag[1] + bot.s.reserve[1] < r) shots.push(i); }
+  assert.ok(tried, 'it went for the mast');
+  assert.ok(feet() < before, `and brought a fundament down (rockets fired: ${shots.length})`);
+  // shot at: the mast drops down its list for a while
+  g.mastNextTry = []; g.mastClaims = [];
+  bot.bot.mast = null; bot.bot.tryMast();
+  const enemy = { s: { x: bot.s.x + 20, y: bot.s.y, z: bot.s.z } };
+  bot.bot.underFire(enemy);
+  assert.equal(bot.bot.mast, null, 'under fire it drops the attempt');
+  assert.equal(bot.bot.tryMast(), false, 'and leaves masts be for a while');
+});
+
+test('a falling mast kills whoever it lands on, and the kill is the mast\'s', async () => {
+  const { BOOM, KW, TICK_RATE } = await import('../shared/constants.js');
+  const { TOWER, towerDirVec } = await import('../shared/map.js');
+  const g = new Game({ level: 'kiln-crossing', bots: 0, log: () => {} });
+  const t = g.map.towers[0];
+  const p = g.addPlayer('p', 'tok'); g.spawn(p, 255);
+  const kills = [];
+  const kill = g.kill.bind(g);
+  g.kill = (victim, attacker, weapon, ...rest) => { kills.push({ victim, attacker, weapon }); return kill(victim, attacker, weapon, ...rest); };
+  const rocket = (k) => { const b = g.map.boxes[t.feet[k]]; g.explode((b.min[0] + b.max[0]) / 2, b.max[1] - 0.3, (b.min[2] + b.max[2]) / 2, BOOM.ROCKET, 6.5, 120, 260, 4.2, -1, KW.LAUNCHER, [3.2, 0.8], 280); };
+  rocket(0); rocket(3);
+  assert.ok(t.dir >= 0, 'it falls');
+  // stand the player where the mast comes down, halfway along it
+  const [dx, dz] = towerDirVec(t.dir), x = t.x + dx * TOWER.height * 0.5, z = t.z + dz * TOWER.height * 0.5;
+  Object.assign(p.s, { x, y: g.map.heightAt(x, z), z, vx: 0, vy: 0, vz: 0 });
+  for (let i = 0; i < TOWER.fall * TICK_RATE + 2 && p.alive; i++) { g.update(); if (p.alive) Object.assign(p.s, { x, z, y: Math.max(p.s.y, g.map.heightAt(x, z)) }); }
+  assert.ok(!p.alive, 'crushed');
+  const k = kills.find((e) => e.victim === p);
+  assert.equal(k?.weapon, KW.MAST, 'killed by the mast');
+});
