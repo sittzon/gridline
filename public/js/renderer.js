@@ -76,6 +76,13 @@ export function resScale(mode, cw, ch, cls = deviceClass()) {
   return Math.min(1, want / full);
 }
 // render size for a canvas of cw x ch device pixels at a given scale
+// A preset's pixel density on this device: { dpr, scale }. Phones and tablets get at least 2x density at 0.85 scale
+// (the device class's pixel budget, RES_TARGET, still caps it): the low preset's 1x at 0.7 left a phone at ~0.7 pixel
+// per CSS pixel on a 3x screen - too soft to see by - and auto quality now trims effects before resolution there.
+export function presetDensity(q, cls = deviceClass()) {
+  const touch = cls !== 'desktop';
+  return { dpr: Math.min(window.devicePixelRatio || 1, touch ? Math.max(q.maxDpr, 2) : q.maxDpr), scale: touch ? Math.max(q.scale, 0.85) : q.scale };
+}
 export function renderSize(cw, ch, scale, cls = deviceClass()) {
   const [tw, th] = RES_TARGET[cls], k = Math.min(1, Math.sqrt((tw * th) / (cw * ch))) * scale;
   return [Math.max(64, Math.round(cw * k)), Math.max(64, Math.round(ch * k))];
@@ -1454,9 +1461,9 @@ export class Renderer {
 
   resize(force = false) {
     const gl = this.gl, q = this.q;
-    const dpr = Math.min(window.devicePixelRatio || 1, q.maxDpr);
+    const { dpr, scale } = presetDensity(q);
     const cw = Math.max(1, Math.round(this.canvas.clientWidth * dpr)), ch = Math.max(1, Math.round(this.canvas.clientHeight * dpr));
-    const [w, h] = this.benchSize || renderSize(cw, ch, q.scale * this.dynScale);   // benchSize: a fixed size for BF.bench()
+    const [w, h] = this.benchSize || renderSize(cw, ch, scale * this.dynScale);   // benchSize: a fixed size for BF.bench()
     // The canvas itself is sized to the render resolution (CSS stretches it over the window). Kept at full device
     // resolution, a lowered render scale saved nothing: the final pass and the browser presenting a full-size
     // (retina) canvas every frame cost more than all the scene passes together.

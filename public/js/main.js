@@ -1,5 +1,5 @@
 // Gridline client entry point.
-import { Renderer, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK, QUALITY, renderSize, deviceClass, resScale } from './renderer.js';
+import { Renderer, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK, QUALITY, renderSize, deviceClass, resScale, presetDensity } from './renderer.js';
 import { Effects } from './particles.js';
 import { loadMeshes } from './meshes.js';
 import { ShapeWriter, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh } from './models.js';
@@ -197,8 +197,8 @@ $('#fpsCap').value = String(settings.fpsCap);
 $('#resMode').value = settings.resMode;
 // the render-resolution choices name the size they render at on this display (100% = the device's pixel budget)
 function resLabels() {
-  const q = QUALITY[settings.quality] || QUALITY.high, dpr = Math.min(devicePixelRatio || 1, q.maxDpr);
-  const cw = Math.round(innerWidth * dpr), ch = Math.round(innerHeight * dpr), at = (s) => renderSize(cw, ch, q.scale * s).join('×');
+  const { dpr, scale } = presetDensity(QUALITY[settings.quality] || QUALITY.high);
+  const cw = Math.round(innerWidth * dpr), ch = Math.round(innerHeight * dpr), at = (s) => renderSize(cw, ch, scale * s).join('×');
   for (const o of $('#resMode').options) {
     const s = resScale(o.value, cw, ch);
     o.textContent = o.value === 'auto' ? `Auto (hold frame rate) · up to ${at(1)}` : /p$/.test(o.value) ? `${o.value} · ${at(s)}` : `${Math.round(s * 100)}% · ${at(s)}`;
@@ -3020,7 +3020,7 @@ const dynRes = {
     // a window moved to a slower display: steady intervals well above the estimate, even at the lowest resolution
     else if (p10 > this.vsync * 1.4 && renderer && renderer.dynScale <= 0.5 && ++this.slowWindows > 10) { this.vsync = p10; this.slowWindows = 0; }
   },
-  fixed() { const c = renderer.canvas, d = Math.min(devicePixelRatio || 1, renderer.q.maxDpr); return resScale(settings.resMode, Math.round(c.clientWidth * d), Math.round(c.clientHeight * d)); },
+  fixed() { const c = renderer.canvas, d = presetDensity(renderer.q).dpr; return resScale(settings.resMode, Math.round(c.clientWidth * d), Math.round(c.clientHeight * d)); },
   // Auto resolution searches for the highest scale that still holds the target frame rate (the cap, or the display
   // refresh when uncapped). At the target, frame times sit exactly on it whatever the headroom, so it climbs - halving
   // the distance to the last scale that missed (the ceiling), every couple of checks - and settles just under that.
