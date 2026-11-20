@@ -1,0 +1,124 @@
+// Rendering benchmark (dev): BF.bench() in the console, once deployed. It renders a fixed set of camera views picked
+// from the map (a town, a furnished room, open fields, deep forest, a high overview) at fixed render sizes and times
+// whole frames: from the start of render() until a pixel of the final image can be read back, which waits for every
+// GPU pass of the frame. (The per-pass GPU timer and the 1x1 sync probe both under-report on ANGLE/Metal, where a
+// readback only waits for the work it depends on.)
+//
+// What each pass costs is measured by switching it off (renderer.skip) and timing the frame again: cost = full
+// frame - frame without it. The configurations take turns frame by frame (see measure) after `warm` frames, each
+// recording `frames`; the figure is the mean of the middle 80%. Pass costs are taken at the first size only; the other sizes just time the full frame,
+// which shows how much of the frame is paying for pixels (a fragment-bound frame gets ~4x cheaper at a quarter of
+// the pixels; one bound by geometry or draw calls hardly changes).
+//
+//   await BF.bench()                                   // all views; pass costs at 1920x1080, totals at 960x540 too
+//   await BF.bench({ views: ['town'], sizes: [[1920, 1080]], passes: ['terrain', 'static'] })
+//
+// Absolute frame times are not the cost at full speed: the frame rate is capped by the display, so the GPU only
+// clocks up as far as the load needs, and a light frame is timed at a low clock. (Timed in blocks, a frame with the
+// whole scene off took 8.4 ms at 1080p; interleaved with full frames, 5.2 ms.) The round-robin keeps every
+// configuration under the same load, so the differences - the pass costs - are fair; the totals are upper bounds.
+//
+// `cpu` is the JS side of render() (culling, uploads, draw calls) up to the final readback; frame - cpu is roughly
+// the GPU time the frame waits for.
+//
+// Run with no bots and fixed weather and time of day (the gridline-models launch config), the pane in view.
+
+// post = bloom and light shafts. The final composite (tone map, sharpen, screen effects) can't be switched off - the
+// readback waits on it, and without it the frame would look free - so it is drawn a second time instead
+// ('composite2', reported as `composite`: the extra time is its cost)
+export const BENCH_PASSES = ['shadow', 'terrain', 'static', 'props', 'dynamic', 'chars', 'foliage', 'grass', 'sky', 'water', 'post', 'composite2'];
+
+export function benchViews(map) {
+  const ground = (x, z) => Math.max(map.heightAt(x, z), 0);
+  const aim = (pos, tx, ty, tz) => { const dx = tx - pos[0], dy = ty - pos[1], dz = tz - pos[2]; return { pos, yaw: Math.atan2(-dx, -dz), pitch: Math.atan2(dy, Math.hypot(dx, dz)) }; };
+  const views = [];
+  // town: from beside the flag with the most houses round it, looking at the middle of them
+  const centre = (b) => [(b.x0 + b.x1) / 2, (b.z0 + b.z1) / 2];
+  let best = null, bestN = -1;
+  for (const f of map.flags) {
+    const near = map.buildings.filter((b) => { const [x, z] = centre(b); return Math.hypot(x - f.x, z - f.z) < 32; });
+    if (near.length > bestN) { bestN = near.length; best = { f, near }; }
+  }
+  if (best && best.near.length) {
+    const { f, near } = best, cx = near.reduce((a, b) => a + centre(b)[0], 0) / near.length, cz = near.reduce((a, b) => a + centre(b)[1], 0) / near.length;
+    const dx = cx - f.x, dz = cz - f.z, l = Math.hypot(dx, dz) || 1, px = f.x - (dx / l) * 4, pz = f.z - (dz / l) * 4;
+    views.push({ name: 'town', cam: aim([px, ground(px, pz) + 1.7, pz], cx, f.y + 2.5, cz) });
+  }
+  // indoor: the biggest ground-floor room of a kept-up house, from one corner across to the other
+  const rooms = [];
+  for (const b of map.buildings) if (b.cond !== 2) for (const r of b.rooms || []) if (r.floor === 0) rooms.push([b, r]);
+  rooms.sort((p, q) => (q[1].x1 - q[1].x0) * (q[1].z1 - q[1].z0) - (p[1].x1 - p[1].x0) * (p[1].z1 - p[1].z0));
+  if (rooms.length) {
+    const [b, r] = rooms[0], y = b.y0 + 1.7;
+    views.push({ name: 'indoor', cam: aim([r.x0 + 0.5, y, r.z0 + 0.5], r.x1 - 0.5, y - 0.6, r.z1 - 0.5) });
+  }
+  // field and forest: grid samples scored by the trees within reach, away from the towns
+  const sites = [...map.flags, ...map.hqs];
+  let open = null, openN = 1e9, dense = null, denseN = -1;
+  for (let x = -160; x <= 160; x += 16) for (let z = -160; z <= 160; z += 16) {
+    if (map.heightAt(x, z) < 1 || sites.some((s) => Math.hypot(s.x - x, s.z - z) < 45)) continue;
+    let n40 = 0, n15 = 0;
+    for (const t of map.trees) { const d = Math.hypot(t.x - x, t.z - z); if (d < 40) n40++; if (d < 15) n15++; }
+    if (n40 < openN) { openN = n40; open = [x, z]; }
+    if (n15 > denseN) { denseN = n15; dense = [x, z]; }
+  }
+  if (open) { const [x, z] = open; views.push({ name: 'field', cam: aim([x, ground(x, z) + 1.7, z], 0, ground(0, 0) + 1.7, 0) }); }
+  if (dense) { const [x, z] = dense; views.push({ name: 'forest', cam: aim([x, ground(x, z) + 1.7, z], x + 50, ground(x, z) + 1.7, z + 10) }); }
+  // overview: high above the battlefield edge, looking across it
+  views.push({ name: 'high', cam: aim([0, 95, 190], 0, 0, 0) });
+  return views;
+}
+
+// trimmed mean (the middle 80%): steady against hitches, fair to work done every other frame
+const mean80 = (a) => { if (!a.length) return 0; const s = [...a].sort((x, y) => x - y), k = Math.floor(s.length * 0.1), m = s.slice(k, s.length - k); return m.reduce((x, y) => x + y, 0) / m.length; };
+const r2 = (v) => Math.round(v * 100) / 100;
+
+export async function runBench({ G, map, renderer, done }, opts = {}) {
+  const sizes = opts.sizes || [[1920, 1080], [960, 540]], frames = opts.frames || 40, warm = opts.warm || 15;
+  const passes = opts.passes || BENCH_PASSES;
+  const all = benchViews(map), views = opts.views ? all.filter((v) => opts.views.includes(v.name)) : all;
+  if (!G.inGame) throw new Error('deploy first: the benchmark renders the in-game view');
+  const BF = window.BF, saved = { cam: BF.camOverride, size: renderer.benchSize };
+  // Round-robin: frame i renders configuration i % n (0 = everything on, k = pass k off), so slow drift (clocks,
+  // heat, the display) lands on every configuration alike instead of on whichever block ran at the time. The cycle
+  // length is kept odd so work done every other frame (shadows) is spread over all of them too.
+  const measure = (configs) => new Promise((resolve) => {
+    const n = configs.length + (configs.length % 2 ? 0 : 1), samples = configs.map(() => []), cpu = [];
+    let i = -warm, last = null;
+    renderer.skip = {};
+    G.benchHook = (ms) => {
+      if (i >= 0 && last !== null && last < configs.length) samples[last].push(ms);
+      if (i >= 0 && last === 0) cpu.push(renderer.benchCpuMs);
+      if (last === 0) counts = { draws: renderer.stats.draws, tris: renderer.stats.tris };   // as drawn with everything on
+      const k = i >= 0 ? i % n : 0;
+      last = i >= 0 ? k : null;
+      renderer.skip = k < configs.length && configs[k] ? { [configs[k]]: true } : {};
+      if (++i >= n * frames) { G.benchHook = null; renderer.skip = {}; resolve({ t: samples.map((x) => mean80(x)), cpu: mean80(cpu) }); }
+    };
+  });
+  let counts = { draws: 0, tris: 0 };
+  const rows = [];
+  renderer.benchSync = true; renderer.skip = {};
+  try {
+    for (const [si, [w, h]] of sizes.entries()) {
+      renderer.benchSize = [w, h];
+      for (const v of views) {
+        BF.camOverride = v.cam;
+        const configs = si === 0 ? [null, ...passes] : [null];
+        const { t, cpu } = await measure(configs);
+        const row = { view: v.name, size: `${w}x${h}`, frame: r2(t[0]), cpu: r2(cpu), draws: counts.draws, ktris: Math.round(counts.tris / 1000), cost: {} };
+        passes.forEach((p, k) => { if (si === 0) { if (p === 'composite2') row.cost.composite = r2(t[k + 1] - t[0]); else row.cost[p] = r2(t[0] - t[k + 1]); } });
+        rows.push(row);
+        opts.progress?.(row);
+      }
+    }
+  } finally {
+    G.benchHook = null; BF.camOverride = saved.cam; renderer.benchSize = saved.size; renderer.benchSync = false; renderer.skip = {};
+    done?.();
+  }
+  const [w0, h0] = sizes[0];
+  console.log(`BF.bench: frame ms (render() to final pixel), pass cost = frame - frame without that pass, at ${w0}x${h0}`);
+  console.table(Object.fromEntries(rows.filter((r) => r.size === `${w0}x${h0}`).map((r) => [r.view, { frame: r.frame, cpu: r.cpu, ...r.cost, draws: r.draws, ktris: r.ktris }])));
+  if (sizes.length > 1) console.table(Object.fromEntries(views.map((v) => [v.name, Object.fromEntries(rows.filter((r) => r.view === v.name).flatMap((r) => [[r.size, r.frame], [r.size + ' cpu', r.cpu]]))])));
+  return rows;
+}

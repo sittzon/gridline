@@ -482,7 +482,7 @@ export class Renderer {
       gl.readPixels(0, 0, 1, 1, gl.RGBA, this._probeType || gl.UNSIGNED_BYTE, this._probeBuf);
       gl.bindFramebuffer(gl.FRAMEBUFFER, prev);
       const now = performance.now();
-      if (this._pm && this._pmT) { const k = this._pm.name; this.syncMs[k] = (this.syncMs[k] || 0) * 0.9 + (now - this._pmT) * 0.1; }
+      if (this._pm && this._pmT) { const k = this._pm.name; this.syncMs[k] = (this.syncMs[k] || 0) * 0.9 + (now - this._pmT) * 0.1; (this.syncFrame ||= {})[k] = now - this._pmT; }
       this._pmT = now;
     }
     const st = this.stats, cur = this._pm;
@@ -1280,7 +1280,7 @@ export class Renderer {
     const gl = this.gl, q = this.q;
     const dpr = Math.min(window.devicePixelRatio || 1, q.maxDpr);
     const cw = Math.max(1, Math.round(this.canvas.clientWidth * dpr)), ch = Math.max(1, Math.round(this.canvas.clientHeight * dpr));
-    const [w, h] = renderSize(cw, ch, q.scale * this.dynScale);
+    const [w, h] = this.benchSize || renderSize(cw, ch, q.scale * this.dynScale);   // benchSize: a fixed size for BF.bench()
     // The canvas itself is sized to the render resolution (CSS stretches it over the window). Kept at full device
     // resolution, a lowered render scale saved nothing: the final pass and the browser presenting a full-size
     // (retina) canvas every frame cost more than all the scene passes together.
@@ -1507,14 +1507,14 @@ export class Renderer {
   }
 
   render(f) {
-    const gl = this.gl, P = this.programs;
+    const gl = this.gl, P = this.programs, benchT0 = this.benchSync ? performance.now() : 0;
     this.usePresetFor((f.overhead || 0) > 0.98);
     this.resize();
     this.time = f.time;
     this.under = f.post && f.post.underwater ? 1 : 0;
     this.E = computeEnv(f.env, f.lightning || 0);
     const E = this.E;
-    this.stats.draws = 0; this.stats.tris = 0;
+    this.stats.draws = 0; this.stats.tris = 0; if (this.syncProbe) this.syncFrame = {};   // this frame's synced pass times
     this.gpu.collect();
     const cam = f.cam;
     this.camPos = new Float32Array(cam.pos);
@@ -1554,7 +1554,8 @@ export class Renderer {
     }
     // shadow camera (presets with shadowEvery 2, and night, re-render the shadow map every other frame and reuse it between)
     this.frameNo = (this.frameNo || 0) + 1;
-    const doShadow = (this.nightShadow ? 2 : this.q.shadowEvery || 1) < 2 || this.frameNo % 2 === 0 || !this.shadowC;
+    const sk = this.skip || {};   // BF.bench(): passes switched off to measure what they cost
+    const doShadow = ((this.nightShadow ? 2 : this.q.shadowEvery || 1) < 2 || this.frameNo % 2 === 0 || !this.shadowC) && !(sk.shadow && this.shadowC);
     if (doShadow) {
     const R = 72 + this.overhead * 170;
     // the shadow camera only moves in coarse steps (sun direction quantised, centre snapped to 64 texels), so the
@@ -1662,17 +1663,15 @@ export class Renderer {
     P.terrain.i('uGroundFx', 2).f('uMapSize', MAP_SIZE);
     gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, this.detailTex); P.terrain.i('uDetail', 4);
     gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, this.roadTex); P.terrain.i('uRoad', 5);
-    gl.bindVertexArray(this.terrain.vao); this.drawTerrainChunks();
+    gl.bindVertexArray(this.terrain.vao); if (!sk.terrain) this.drawTerrainChunks();
 
     this.pmark('static');
     P.box.use(); this.setCommon(P.box, this.viewProj);
-    this.drawBoxes(P.box, this.staticBoxesView);
-    this.drawBoxes(P.box, this.staticBags);
-    this.drawBoxes(P.box, this.staticBagsLo);
-    for (const set of Object.values(this.propSets)) this.drawBoxes(P.box, set);
+    if (!sk.static) { this.drawBoxes(P.box, this.staticBoxesView); this.drawBoxes(P.box, this.staticBags); this.drawBoxes(P.box, this.staticBagsLo); }
+    if (!sk.props) for (const set of Object.values(this.propSets)) this.drawBoxes(P.box, set);
     this.pmark('dynamic');
-    this.drawShapes(P.box, this.dynShapes);
-    this.drawCharacters(f.chars, false);
+    if (!sk.dynamic) this.drawShapes(P.box, this.dynShapes);
+    if (!sk.chars) this.drawCharacters(f.chars, false);
 
     gl.disable(gl.CULL_FACE);
     P.flag.use(); this.setCommon(P.flag, this.viewProj);
@@ -1693,11 +1692,11 @@ export class Renderer {
     if (this.samples > 1) gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE);
     P.tree.use(); this.setCommon(P.tree, this.viewProj);
     gl.uniform4fv(P.tree.u('uBenders[0]'), this.benders);
-    this.drawFoliage(P.tree);
+    if (!sk.foliage) this.drawFoliage(P.tree);
     gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
 
     this.pmark('grass');
-    if (this.q.grass > 0) {
+    if (this.q.grass > 0 && !sk.grass) {
       const n = this.q.grass;
       P.grass.use(); this.setCommon(P.grass, this.viewProj);
       gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.heightTex);
@@ -1724,7 +1723,7 @@ export class Renderer {
     this.pmark('sky');
     P.sky.use(); this.setCommon(P.sky, this.viewProj); P.sky.m4('uInvViewProj', this.invViewProj).v3('uMoonDir', E.moon);
     gl.depthMask(false);
-    gl.bindVertexArray(this.fsTri); gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.bindVertexArray(this.fsTri); if (!sk.sky) gl.drawArrays(gl.TRIANGLES, 0, 3);
 
     this.pmark('water');
     // alpha keeps meaning "solid" for the light-shaft mask: dst.a = src.a + dst.a * (1 - src.a)
@@ -1732,7 +1731,7 @@ export class Renderer {
     P.water.use(); this.setCommon(P.water, this.viewProj);
     gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.heightTex);
     P.water.i('uHeight', 1).f('uMapSize', MAP_SIZE).f('uHeightRes', MAP_RES);
-    gl.bindVertexArray(this.water.vao); gl.drawArrays(gl.TRIANGLES, 0, this.water.count);
+    gl.bindVertexArray(this.water.vao); if (!sk.water) gl.drawArrays(gl.TRIANGLES, 0, this.water.count);
 
     // window glass: see-through, premultiplied blend, no depth writes
     if (this.glassSet.count) {
@@ -1770,7 +1769,7 @@ export class Renderer {
     gl.depthMask(true);
 
     this.pmark('viewmodel');
-    if (this.vmShapes.some((t) => t.count) || (f.chars && f.chars.vm)) {
+    if (!sk.viewmodel && (this.vmShapes.some((t) => t.count) || (f.chars && f.chars.vm))) {
       gl.clear(gl.DEPTH_BUFFER_BIT);
       mat4.perspective(this.vmProj, cam.vmFov || 0.95, aspect, 0.01, 10);
       mat4.multiply(this.vmViewProj, this.vmProj, this.view);
@@ -1816,7 +1815,7 @@ export class Renderer {
     gl.bindVertexArray(this.fsTri);
     P.down.use();
     let src = this.sceneTex, sw = this.w, shh = this.h;
-    this.bloom.forEach((b, i) => {
+    if (!sk.post) this.bloom.forEach((b, i) => {
       gl.bindFramebuffer(gl.FRAMEBUFFER, b.fbo);
       gl.viewport(0, 0, b.w, b.h);
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, src);
@@ -1826,7 +1825,7 @@ export class Renderer {
     });
     P.up.use();
     gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
-    for (let i = this.bloom.length - 2; i >= 0; i--) {
+    for (let i = sk.post ? -1 : this.bloom.length - 2; i >= 0; i--) {
       const b = this.bloom[i], s = this.bloom[i + 1];
       gl.bindFramebuffer(gl.FRAMEBUFFER, b.fbo);
       gl.viewport(0, 0, b.w, b.h);
@@ -1851,7 +1850,7 @@ export class Renderer {
       rayK = sunUp * facing * (1 - smoothstep(0.75, 1.25, off)) * (1 - (this.overhead || 0));
       flareK = sunUp * (1 - smoothstep(0.42, 0.52, off)) * (1 - (this.overhead || 0));
     }
-    if (rayK > 0.01) {
+    if (rayK > 0.01 && !sk.post) {
       this.pmark('rays');
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.rays.fbo);
       gl.viewport(0, 0, this.rays.w, this.rays.h);
@@ -1883,8 +1882,13 @@ export class Renderer {
     P.comp.i('uRays', 2).v3('uRayCol', rayK > 0.01 ? rayCol : [0, 0, 0]).v4('uSunFlare', [su, sv, fk, 0]).v2('uTexel', 1 / this.w, 1 / this.h).f('uSharpen', sharpen);
     gl.uniform4fv(P.comp.u('uHeat[0]'), post.heat || ZERO24); gl.uniform4fv(P.comp.u('uShock[0]'), post.shocks || ZERO12);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
+    if (sk.composite2) gl.drawArrays(gl.TRIANGLES, 0, 3);   // BF.bench(): drawn twice, the difference is its cost (it can't be left out: it's what the readback waits on)
     gl.bindVertexArray(null);
     this.pmark(null);
+    // BF.bench(): wait for the whole frame. A pixel of the final image depends on every pass before it, so reading it
+    // back can't return early (a readback of an unrelated 1x1 target can, on ANGLE/Metal: see syncProbe)
+    if (this.benchSync) this.benchCpuMs = performance.now() - benchT0;   // the JS side: everything up to handing the frame over
+    if (this.benchSync) gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, this._benchPx ||= new Uint8Array(4));
   }
 
   project(x, y, z, out) {

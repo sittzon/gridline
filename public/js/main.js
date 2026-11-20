@@ -6,6 +6,7 @@ import { ShapeWriter, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, wri
 import { loadCharacters, Rig, animate, armIK, writePalette, bonePos, WHEEL_GRIP } from './characters.js';
 import { Audio } from './audio.js';
 import { houseDetail } from './houses.js';
+import { runBench } from './bench.js';
 import { Input, CONTROLS } from './input.js';
 import { Net } from './net.js';
 import { Hud, TEAM_CSS, gridRef, setKeyLabel, kbd } from './hud.js';
@@ -2079,6 +2080,7 @@ function frame(now) {
     },
   });
   perfOverlay(dt, perfT1 - perfT0, performance.now() - perfT1);
+  if (G.benchHook) G.benchHook(performance.now() - perfT1);   // BF.bench(): one sample per rendered frame
   watchBrowserCap(dt, performance.now() - perfT0);
   if (spectating) { titleLine(dt); adaptResolution(dt); input.endFrame(); return; }   // title screen: no HUD
 
@@ -3388,5 +3390,5 @@ $('#install').addEventListener('click', async () => { if (!installEvt) return; i
 addEventListener('resize', () => renderer?.resize());
 dynRes.probe(() => { lastFrame = performance.now(); requestAnimationFrame(frame); });
 
-window.BF = { G, net, input, hud, birds, chars: { get CHARS() { return CHARS; }, charRigs, charState, charFrame }, get renderer() { return renderer; }, get map() { return map; }, get fx() { return fx; }, previewDeath(killer = -1) { G.killer = killer; onSelfDeath(); G.deathPreview = 4.5 + DEATH_EXTRA; },
+window.BF = { bench(opts) { return runBench({ G, map, renderer, done: () => dynRes.reset() }, opts); }, G, net, input, hud, birds, chars: { get CHARS() { return CHARS; }, charRigs, charState, charFrame }, get renderer() { return renderer; }, get map() { return map; }, get fx() { return fx; }, previewDeath(killer = -1) { G.killer = killer; onSelfDeath(); G.deathPreview = 4.5 + DEATH_EXTRA; },
   previewMast(i = 0, dir = 3) { const t = map.towers[i]; if (!t) return 'no mast'; t.anim = { dir, t0: G.time, preview: true }; audio.mastSnap([t.x, t.y + 2, t.z]); return `falling for ${TOWER.fall} s`; } };   // previewDeath: play the death cam locally; previewMast: play a mast's fall and collapse (visual only)
