@@ -52,6 +52,9 @@ vec3 skyColor(vec3 d){
 // Drifting cloud shadows: a world-space cloud layer ~600 m up, projected along the sun and blown by the wind. Strongest
 // under broken cloud; a clear sky has none and an overcast one has already dimmed the sun itself.
 float cloudShadow(vec3 wp){
+#ifdef T_LITE
+  return 1.0;
+#endif
   float k = smoothstep(0.05, 0.3, uCloud) * (1.0 - smoothstep(0.72, 0.95, uCloud)) * (1.0 - uNight);
   if (k <= 0.0 || uSunDir.y <= 0.02) return 1.0;
   vec2 p = wp.xz + uSunDir.xz / uSunDir.y * (600.0 - wp.y);
@@ -224,7 +227,11 @@ void main(){
   float camD = distance(uCamPos, wp);
   float dk = 1.0 - smoothstep(35.0, 140.0, camD);
   vec4 d1 = texture(uDetail, p * 0.29);
+#ifdef T_LITE   // the lite variant (auto quality relief): one detail scale, no per-pixel noise extras
+  vec4 d2 = d1;
+#else
   vec4 d2 = texture(uDetail, p * 0.83 + vec2(0.37, 0.71));
+#endif
   vec2 dn = ((d1.rg - 0.5) * 0.6 + (d2.rg - 0.5) * 0.55) * 2.0;
   float tone = mix(0.5, d1.b * 0.55 + d2.b * 0.45, dk);
   float stoneM = max(d1.a, d2.a * 0.8) * dk;
@@ -235,13 +242,19 @@ void main(){
   float gx = texture(uGroundFx, guv + vec2(gt, 0)).r - texture(uGroundFx, guv - vec2(gt, 0)).r;
   float gz = texture(uGroundFx, guv + vec2(0, gt)).r - texture(uGroundFx, guv - vec2(0, gt)).r;
   float e = 0.15;
+#ifdef T_LITE
+  vec2 hg = vec2(0.0);
+#else
   vec2 hg = vnoiseD(p * 1.3).yz * (1.3 * e);   // the slope of the bump noise over e metres (one lookup, not three)
+#endif
   vec3 n = normalize(vNormal + vec3(-hg.x, 0.0, -hg.y) * 0.9 + vec3(gx, 0.0, gz) * 3.0 + vec3(dn.x, 0.0, dn.y) * 0.9 * dk);
   float steep = 1.0 - vNormal.y;   // 0.13 ~ 30 deg, 0.26 ~ 42 deg
+#ifndef T_LITE
   { // steep ground is rock: coarse ledges and knobs in its relief, faded out with distance like the fine bump
     float rk = smoothstep(0.1, 0.24, steep) * (1.0 - smoothstep(60.0, 160.0, distance(uCamPos, wp)));
     if (rk > 0.0) { vec2 rg = vnoiseD(p * 0.55 + vec2(wp.y * 0.35, 0.0)).yz * 0.55; n = normalize(n + vec3(-rg.x, 0.0, -rg.y) * rk); }
   }
+#endif
   float n1 = fld.r, n2 = vnoise(p * 0.7), n3 = vnoise(p * 3.1);
   vec3 grass = mix(vec3(0.08, 0.13, 0.045), vec3(0.21, 0.23, 0.09), smoothstep(0.25, 0.75, n1)) * (0.8 + 0.35 * n2);
   grass = mix(grass, vec3(0.33, 0.29, 0.16), smoothstep(0.5, 0.78, fld.g) * 0.6);    // dry, trampled grass
@@ -267,9 +280,13 @@ void main(){
   dirtAmt = max(dirtAmt, smoothstep(0.56, 0.74, fld.a) * 0.75);                    // worn earth between positions
   col = mix(col, dirt, dirtAmt);
   float rockAmt = smoothstep(0.13, 0.26, slope + (n2 - 0.5) * 0.08 + (n3 - 0.5) * 0.05);   // rock from ~30 deg, all rock by ~42
+#ifdef T_LITE
+  rock *= 0.85;
+#else
   rock *= 0.62 + 0.5 * smoothstep(0.25, 0.75, vnoise(p * 1.7 + wp.y));                        // weathered faces and dark cracks
   rock *= 1.0 - 0.45 * smoothstep(0.08, 0.0, abs(vnoise(p * 0.9 - wp.y * 0.6) - 0.5));          // fissures
   rock = mix(rock, vec3(0.1, 0.12, 0.06), smoothstep(0.55, 0.8, vnoise(p * 0.25 + 13.0)) * 0.55);   // moss and lichen in the hollows
+#endif
   col = mix(col, rock, rockAmt);
   col = mix(sand, col, smoothstep(0.35, 1.3, wp.y + n2 * 0.6));
   col *= mix(0.55, 1.0, smoothstep(-0.6, 0.25, wp.y));
@@ -280,6 +297,7 @@ void main(){
   col = mix(col, col * vec3(0.62, 0.52, 0.42), smoothstep(0.42, 0.22, tone) * (1.0 - bare) * 0.6 * dk);                 // soil showing through
   vec3 stoneCol = vec3(0.4, 0.38, 0.35) * (0.7 + 0.6 * tone);
   float stoneAmt = stoneM * (0.25 + 0.75 * bare) * (1.0 - rockAmt * 0.6);
+#ifndef T_LITE
   // wildflowers in open meadow: sparse dots in drifts, only near enough to see (they'd shimmer further out)
   float fz = smoothstep(0.55, 0.78, vnoise(p * 0.045 + 7.0)) * (1.0 - canopy) * (1.0 - bare) * (1.0 - smoothstep(0.5, 0.78, fld.g)) * (1.0 - smoothstep(18.0, 45.0, camD));
   if (fz > 0.0) {
@@ -290,6 +308,7 @@ void main(){
       col = mix(col, fcol, (1.0 - smoothstep(0.07, 0.15, length(fo))) * fz);
     }
   }
+#endif
   // sward: where grass grows (the same density the grass layer uses), the ground takes the colour of a dense stand
   // seen from above, so that where only the sparse far blades are drawn it doesn't read as pale earth - and the dense
   // near layer round the camera or vehicle has no ring. The same at every distance.

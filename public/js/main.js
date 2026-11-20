@@ -79,18 +79,33 @@ function drawSoldier(p, key) {
   if (!st) { st = {}; charState.set(key, st); }
   st.seen = G.time;
   const dead = p.dead || 0;
+  // Animation detail: a full skeleton (clips, IK, weapon) every frame only up close. Further off, or out of view
+  // (shadows only), every 2nd-4th frame, staggered between soldiers; in between, the last pose is carried along with
+  // the soldier. Out of view beyond the shadows, nothing at all. (14 soldiers fully animated were most of a phone's frame.)
+  const eye0 = G.camEye || [p.x, p.y, p.z], dist = Math.hypot(p.x - eye0[0], p.y - eye0[1], p.z - eye0[2]);
+  const seen = !renderer || !renderer.planes || renderer.sphereVisible(p.x, p.y + 1, p.z, 2.5);
+  if (!seen && dist > 90) return;
+  const low = settings.quality === 'low';
+  const every = (dead > 0 && dead < 1) || dist < 14 ? 1 : !seen ? 4 : dist < (low ? 24 : 38) ? 2 : low ? 4 : 3;
+  const dtF = G.frameDt || 0.016;
+  st.dtAcc = (st.dtAcc || 0) + dtF;
+  const state = `${def.name}|${dead >= 0.5}|${!!p.seated}|${!!p.wheel}|${p.weapon || 0}`;
+  const fresh = !st.pal || st.state !== state || every === 1 || (G.frame + (st.phase ??= (charState.size * 7) % 4)) % every === 0;
+  if (!fresh) { carryPose(p, st, rig, def, dist); return; }
+  st.state = state;
+  const animDt = st.dtAcc; st.dtAcc = 0;
   const recoil = p.shotAt ? Math.max(0, 1 - (G.time - p.shotAt) / 0.14) ** 2 : 0;   // a kick on every shot, gone in a few frames
   animate(rig, {
     x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch || 0, speed: p.speed || 0, vx: p.vx || 0, vz: p.vz || 0, vy: p.vy || 0,
     crouch: p.crouch, prone: p.prone, ads: p.ads && !p.reload, sprint: p.sprint || (p.speed || 0) > 6.6, dead, seated: p.seated, airborne: ((p.vy || 0) > 2.6 || (p.vy || 0) < -3.2) && !p.seated,
     drive: !!p.wheel && !!p.seated, recoil, deathVar: typeof p.id === 'number' ? (p.id + Math.floor((p.deadAt || 0) * 7)) % 3 : undefined, face: p.face,
-  }, st, G.frameDt || 0.016);
+  }, st, animDt);
   if (p.wheel && dead < 0.5) armIK(rig, p.wheel.m, p.wheel.m, p.wheel.r, p.wheel.l, WHEEL_GRIP);   // driving: both hands on the wheel, rifle stowed
   else if (dead < 0.5) {
     // weapon on an aim frame between the shoulders; arms reach it by IK
     const L = bonePos(rig, 'upperarm_l'), R = bonePos(rig, 'upperarm_r');
     const run = (p.sprint || (p.speed || 0) > 6.6) && !p.ads ? 1 : 0;
-    st.runT = (st.runT || 0) + (run - (st.runT || 0)) * Math.min(1, (G.frameDt || 0.016) * 8);
+    st.runT = (st.runT || 0) + (run - (st.runT || 0)) * Math.min(1, animDt * 8);
     const reloadDip = p.reload ? 0.5 : 0;
     if (p.seated) mat4.compose(aimM, (L[0] + R[0]) / 2 + Math.cos(p.yaw) * 0.06, (L[1] + R[1]) / 2 - 0.36, (L[2] + R[2]) / 2 - Math.sin(p.yaw) * 0.06, p.yaw + 0.3, 1.05, 0.15, 1, 1, 1);   // riding: rifle upright between the knees
     else {
@@ -101,15 +116,33 @@ function drawSoldier(p, key) {
     const ww = writerFor(p.x, p.y + 1, p.z, 1.2), wd = Math.hypot(p.x - ce[0], p.y - ce[1], p.z - ce[2]);
     const hw = writeHeldWeapon(ww || dynShadow, aimM, { ...p, far: !ww || ww === dynShadow || wd > 30, mid: wd > 9 });
     armIK(rig, hw.grip, hw.fore, hw.wristR, hw.wristL);
-  }
+    (st.aim ||= new Float32Array(16)).set(aimM); st.armed = true;
+  } else st.armed = false;
   if (window.BF?.charCheck) {   // dev: flag skeletons with a bone far from the soldier (stretched skin)
     let far = 0;
     for (const W of rig.world) far = Math.max(far, Math.hypot(W[12] - p.x, W[13] - p.y, W[14] - p.z));
     if (far > 2.6) (window.BF.charWarn ||= []).push({ key, far: +far.toFixed(2), speed: p.speed, crouch: p.crouch, prone: p.prone, dead, seated: p.seated, vy: p.vy });
   }
   writePalette(rig, charFrame.palette, charFrame.rows * CHARS.nb * 12);
-  const eye = G.camEye || [p.x, p.y, p.z];
-  const d = Math.hypot(p.x - eye[0], p.y - eye[1], p.z - eye[2]);
+  { const o = charFrame.rows * CHARS.nb * 12, len = CHARS.nb * 12;   // kept for the frames in between
+    (st.pal && st.pal.length === len ? st.pal : (st.pal = new Float32Array(len))).set(charFrame.palette.subarray(o, o + len));
+    st.at = [p.x, p.y, p.z]; }
+  pushSoldierRow(p, def, dist);
+}
+// a frame between full updates: the last skinning palette and weapon frame, moved by how far the soldier has gone
+function carryPose(p, st, rig, def, dist) {
+  const dx = p.x - st.at[0], dy = p.y - st.at[1], dz = p.z - st.at[2], len = st.pal.length, o = charFrame.rows * CHARS.nb * 12, out = charFrame.palette;
+  out.set(st.pal, o);
+  for (let k = o; k < o + len; k += 12) { out[k + 3] += dx; out[k + 7] += dy; out[k + 11] += dz; }
+  if (st.armed && p.weapon !== undefined) {
+    const m = carryAim; m.set(st.aim); m[12] += dx; m[13] += dy; m[14] += dz;
+    const ww = writerFor(p.x, p.y + 1, p.z, 1.2);
+    writeHeldWeapon(ww || dynShadow, m, { ...p, far: !ww || ww === dynShadow || dist > 30, mid: dist > 9 });
+  }
+  pushSoldierRow(p, def, dist);
+}
+const carryAim = new Float32Array(16);
+function pushSoldierRow(p, def, d) {
   // full detail only for the few soldiers right in front of the camera; the low preset never uses it
   let lod = d < 7 ? 0 : d < (settings.quality === 'high' ? 34 : 24) ? 1 : 2;
   if (lod === 0 && (settings.quality === 'low' || charFrame.full >= 2)) lod = 1;
@@ -182,6 +215,7 @@ function applySettings() {
   settings.fpsCap = Number($('#fpsCap').value); settings.resMode = $('#resMode').value;
   resLabels();
   localStorage.setItem('bf.fpsCap', settings.fpsCap); localStorage.setItem('bf.resMode', settings.resMode);
+  dynRes.fps30 = false; dynRes.slowSince = 0;   // new settings: aim for what they say again
   dynRes.reset();
   input.sens = Number($('#sens').value); input.invertY = $('#invert').checked;
   if (input.toggleAim !== $('#toggleAim').checked) { input.toggleAim = $('#toggleAim').checked; input.adsLatch = false; }
@@ -1725,12 +1759,26 @@ function vehicleCamera(rv, yaw, pitch) {
 
 // ---------------- frame ----------------
 let lastFrame = performance.now();
+// BF.prof(seconds): where a frame's CPU time goes, by stage (pm marks below) and by render pass (renderer.pmark).
+// Off unless asked for; the marks cost nothing then.
+const prof = { on: false, t: 0, acc: new Map(), frames: 0 };
+function pm(label) { if (!prof.on) return; const t = performance.now(); prof.acc.set(label, (prof.acc.get(label) || 0) + t - prof.t); prof.t = t; }
+function profile(seconds = 5) {
+  prof.acc.clear(); prof.frames = 0; prof.on = true; renderer.prof = prof.acc;
+  return new Promise((resolve) => setTimeout(() => {
+    prof.on = false; renderer.prof = null;
+    const per = Object.fromEntries([...prof.acc].sort((a, b) => b[1] - a[1]).map(([k, v]) => [k, +(v / prof.frames).toFixed(2)]));
+    resolve({ frames: prof.frames, msPerFrame: per });
+  }, seconds * 1000));
+}
+
 function frame(now) {
   requestAnimationFrame(frame);
   const raw = now - lastFrame;
   dynRes.tick(now);
   // frame-rate cap: skip display refreshes that arrive before the next frame is due
-  if (settings.fpsCap > 0 && raw < 1000 / settings.fpsCap - 1.5) return;
+  const cap = fpsCap();
+  if (cap > 0 && raw < 1000 / cap - 1.5) return;
   const dt = Math.min(0.1, raw / 1000);
   lastFrame = now;
   if (!map) return;
@@ -1748,6 +1796,7 @@ function frame(now) {
   input.adsAmount = G.adsT;
   if (!spectating) handleUiKeys();
   const perfT0 = performance.now();
+  if (prof.on) { prof.t = perfT0; prof.frames++; }
 
   const renderTick = net.serverTick() - net.interpDelay();
   if (net.state === 'open') {
@@ -1756,6 +1805,7 @@ function frame(now) {
     while (G.acc >= DT) { G.acc -= DT; clientTick(renderTick); }
     if (G.outbox.length) { if (!spectating) net.sendInputs(G.outbox); G.outbox.length = 0; }
   }
+  pm('sim');
   const k = Math.exp(-dt * 12);
   for (let i = 0; i < 3; i++) { G.visOff[i] *= k; G.vehVisOff[i] *= Math.exp(-dt * 8); }
 
@@ -1763,6 +1813,7 @@ function frame(now) {
   updateVehiclesRender(renderTick, dt);
   processEvents(renderTick);
   updateLightning(dt);
+  pm('remote+events');
   const night = renderer.E.night;
   const lampsOn = night > 0.35 || G.env.cloud > 0.9 && G.env.rain > 0.5;
   if (lampsOn !== G.lampsOn) { G.lampsOn = lampsOn; G.staticDirty = true; }
@@ -1992,6 +2043,7 @@ function frame(now) {
   weatherEffects(eye, dt);
   battleAmbience(eye, dt);
 
+  pm('camera+fx');
   // ---- dynamic instances ----
   dyn.reset(); dynShadow.reset();
   charFrame.list.length = 0; charFrame.rows = 0; charFrame.full = 0; charFrame.vm = null; G.frameDt = dt;
@@ -2021,8 +2073,10 @@ function frame(now) {
     const D = G.death;
     drawSoldier({ id: G.myId, x: D.x, y: D.body ? D.body.y : D.y, z: D.z, yaw: D.kyaw ?? D.yaw0, pitch: 0, crouch: 0, team: G.team, walk: 0, speed: 0, dead: 1, weapon: s.weapon || 0, reload: 0, alive: 0, cls: settings.cls }, 'self');
   }
+  pm('soldiers');
   const lights = [];
   writeVehicles(dt, night, lights);
+  pm('vehicles');
   writeProjectiles(dt);
   writeFlags();
   writeDoors(dt, eye);
@@ -2037,6 +2091,7 @@ function frame(now) {
   updateLooseProps(dt); drawLooseProps();
   dyn.n = fx.writeDebris(dyn.data, dyn.n, dyn.cap);
 
+  pm('world');
   // ---- viewmodel ----
   vm.reset(); vmPartCount = 0;
   if (G.alive && !inVeh && !window.BF?.camOverride && !G.camTrans && G.spawnT >= SPAWN_DUR * 0.9) {
@@ -2108,6 +2163,7 @@ function frame(now) {
   }
   const outside = !G.indoor && (!inVeh || inVeh.type === VT.JEEP);
   screenFx(eye, fov, dt);
+  pm('viewmodel+lights');
   const perfT1 = performance.now();
   renderer.render({
     time: G.time, dt, env: G.env, lightning: G.lightning, indoor: G.indoor, overhead: G.overhead || 0,
@@ -2123,10 +2179,11 @@ function frame(now) {
       suppress: G.alive ? G.suppress : 0, heat: heatU, shocks: shockU, mini: spectating && !window.BF?.camOverride ? 1 : 0,
     },
   });
+  pm('render');
   perfOverlay(dt, perfT1 - perfT0, performance.now() - perfT1);
   if (G.benchHook) G.benchHook(performance.now() - perfT1);   // BF.bench(): one sample per rendered frame
   watchBrowserCap(dt, performance.now() - perfT0);
-  if (spectating) { titleLine(dt); adaptResolution(dt); input.endFrame(); return; }   // title screen: no HUD
+  if (spectating) { titleLine(dt); adaptResolution(dt, performance.now() - perfT0); input.endFrame(); return; }   // title screen: no HUD
 
   for (const [id, mark] of G.marks) {
     if (mark.expires <= net.serverTick()) { G.marks.delete(id); continue; }
@@ -2144,7 +2201,7 @@ function frame(now) {
     G.netTextT = 0.5;
     const hh = Math.floor(G.env.time), mm = Math.floor((G.env.time % 1) * 60);
     const wx = G.env.rain > 0.75 ? '⛈' : G.env.rain > 0.1 ? '🌧' : G.env.cloud > 0.7 ? '☁' : night > 0.5 ? '☾' : '☀';
-    G.netText = `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')} ${wx}  ·  wind ${Math.round(G.env.windSpeed)} m/s  ·  ping ${Math.round(net.rtt)} ms  ·  ${Math.round(1 / avgFrame())} fps${renderer.dynScale < 1 ? `  ·  res ${Math.round(renderer.dynScale * 100)}%` : ''}${renderer.relief ? `  ·  fx −${renderer.relief}` : ''}`;
+    G.netText = `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')} ${wx}  ·  wind ${Math.round(G.env.windSpeed)} m/s  ·  ping ${Math.round(net.rtt)} ms  ·  ${Math.round(1 / avgFrame())} fps${renderer.dynScale < 1 ? `  ·  res ${Math.round(renderer.dynScale * 100)}%` : ''}${renderer.relief ? `  ·  fx −${renderer.relief}` : ''}${dynRes.fps30 ? '  ·  30 fps target' : ''}`;
   }
   hud.update({ ...G, self: s, dt, spreadPx, ads: G.adsT, capture, startTickets: START_TICKETS, netText: G.netText || '', vehicle: inVeh ? vehicleHudInfo(inVeh) : null, prompt: promptText(s, inVeh) });
   const grenades = [];
@@ -2168,7 +2225,8 @@ function frame(now) {
   const wantHint = freeMouse && !G.menuOpen && hud.el.deploy.hidden;
   if (unlockHint.hidden === wantHint) unlockHint.hidden = !wantHint;
   audio.pruneEngines(G.frame);
-  adaptResolution(dt);
+  adaptResolution(dt, performance.now() - perfT0);
+  pm('hud');
   input.endFrame();
 }
 
@@ -2880,6 +2938,8 @@ function estimateSpreadPx(s, fov) {
 
 function avgFrame() { const f = G.frameTimes; return f.length ? f.reduce((a, b) => a + b) / f.length : 1 / 60; }
 
+// the frame-rate cap in force: the setting, or 30 when a touch device fell back to it (dynRes.fps30)
+function fpsCap() { return dynRes.fps30 ? 30 : settings.fpsCap; }
 // Dynamic resolution: steer the render scale so frames arrive at the target rate
 // (the frame-rate cap, or the display refresh when uncapped / when the display is slower).
 const dynRes = {
@@ -2919,7 +2979,7 @@ const dynRes = {
   // again. Back at full resolution and holding, it tries one level less: after 15 s, twice as long after each try
   // that missed (up to 2 min).
   reset() {
-    Object.assign(this, { samples: [], good: 0, ceil: 1, floor: 0.5, floorUntil: 0, down: null, probeWait: 4000, relaxAt: performance.now() + 4000, probing: false, timer: 0,
+    Object.assign(this, { samples: [], works: [], up: null, cpuHoldUntil: 0, good: 0, ceil: 1, floor: 0.5, floorUntil: 0, down: null, probeWait: 4000, relaxAt: performance.now() + 4000, probing: false, timer: 0,
       reliefAt: performance.now() + 3000, reliefWait: 15000, reliefTry: 0 });
     G.frameTimes.length = 0;
     if (renderer) { renderer.dynScale = settings.resMode === 'auto' ? 1 : this.fixed(); renderer.setRelief(0); }
@@ -2932,31 +2992,62 @@ const dynRes = {
     this.reliefAt = now + 3000; this.ceil = 1; this.floorUntil = 0; this.down = null; this.good = 0;
     return true;
   },
-  update(dt) {
+  update(dt, workMs = 0) {
     G.frameTimes.push(dt); if (G.frameTimes.length > 45) G.frameTimes.shift();
     if (settings.resMode !== 'auto') { const s = this.fixed(); if (Math.abs(renderer.dynScale - s) > 1e-4) renderer.dynScale = s; return; }
     if (!this.samples) this.reset();
-    this.samples.push(dt);
+    this.samples.push(dt); this.works.push(workMs / 1000);
     this.timer += dt;
     if (this.timer < 0.6 || this.samples.length < 24) return;
     this.timer = 0;
-    const goal = Math.max(settings.fpsCap > 0 ? 1 / settings.fpsCap : 0, this.vsync / 1000), now = performance.now();
+    const cap = fpsCap(), goal = Math.max(cap > 0 ? 1 / cap : 0, this.vsync / 1000), now = performance.now();
     const a = this.samples.reduce((t, f) => t + Math.min(f, goal * 2), 0) / this.samples.length;   // one hitch counts as two frames at most
-    this.samples = [];
+    const w = this.works.reduce((t, f) => t + Math.min(f, goal * 2), 0) / this.works.length;           // the page's own (CPU) work per frame
+    this.samples = []; this.works = [];
+    // phones and tablets: when 60 stays out of reach (clearly below it for 15 s in a game), aim for a steady 30
+    // instead - capped, so it doesn't wander between 40 and 55 - and spend the spare time on resolution and effects.
+    // Kept for the session; changing the settings aims for 60 again.
+    if (input.isTouch && settings.fpsCap === 60 && !this.fps30 && G.inGame && G.alive && !renderer.benchSync) {
+      if (a > goal * 1.12) { this.slowSince ||= now; if (now - this.slowSince > 15000) {
+        // keep the quality it has and climb from there toward the new target (resetting would jump to full and stutter)
+        Object.assign(this, { fps30: true, up: null, down: null, good: 0, ceil: 1, floorUntil: 0, cpuHoldUntil: 0, probeWait: 4000, relaxAt: now, reliefAt: now, reliefWait: 6000, reliefTry: 0 });
+        G.netTextT = 0; return;
+      } }
+      else if (a < goal * 1.05) this.slowSince = 0;
+    }
     const s = renderer.dynScale;
     if (this.down) {   // the last step down: did it buy anything?
       const d = this.down; this.down = null;
       if (a > d.a * 0.95 && a > goal * 1.08) {   // no: the pixels aren't the problem - put it back and stay there for now
         renderer.dynScale = d.from; this.floor = d.from; this.floorUntil = now + 30000; this.ceil = Math.max(this.ceil, d.from);
-        this.relieve(now);                         // but lighter effects (less grass, foliage, shadow work) may help
+        if (!(w > a * 0.75)) this.relieve(now);   // lighter effects (less grass, foliage, shadow work) may help - unless it's the page's own work
         return;
       }
     }
+    if (this.up) {   // the last step up (CPU-bound): did it cost frames? then back down, and stay there for a while
+      const u = this.up; this.up = null;
+      // ...counting only what the page's own work doesn't explain (a fight flaring up isn't the pixels' fault)
+      if ((a - u.a) - Math.max(0, w - u.w) > u.a * 0.06 && a > goal * 1.08) {
+        if (u.fx !== undefined) renderer.setRelief(u.fx); else { renderer.dynScale = u.from; this.ceil = u.from; }
+        this.cpuHoldUntil = now + 20000; return;
+      }
+    }
+    // CPU-bound: the page's own work fills most of the frame, so fewer pixels can't make it faster - give the
+    // resolution back instead (a step at a time, undone if frames get slower)
+    const cpuBound = a > goal * 1.08 && w > a * 0.75;
+    if (cpuBound && now > this.cpuHoldUntil && !renderer.benchSync) {
+      if (s < 1) { this.up = { from: s, a, w }; this.down = null; this.good = 0; renderer.dynScale = Math.min(1, s + 0.06); return; }
+      if (renderer.relief > 0) { this.up = { fx: renderer.relief, a, w }; this.good = 0; renderer.setRelief(renderer.relief - 1); this.reliefAt = now; return; }   // then the effects
+    }
     if (a > goal * 1.08) {                                   // missing the target
+      // CPU-bound with nothing left to give back: fewer pixels won't help, so hold - but test a step down now and
+      // then, in case the GPU is the limit after all (a browser can make the page wait on it, which looks like work)
+      if (cpuBound && now < (this.cpuQuietUntil || 0)) return;
+      if (cpuBound) this.cpuQuietUntil = now + 20000;
       this.good = 0; this.ceil = Math.min(this.ceil, s);
       if (this.probing) { this.probeWait = Math.min(30000, this.probeWait * 2); this.probing = false; }   // that probe was a step too far
       if (this.reliefTry && now - this.reliefTry < 6000) { this.relieve(now); return; }   // a level less was too much: straight back
-      const floor = now < this.floorUntil ? this.floor : 0.5;
+      const floor = now < this.floorUntil ? this.floor : renderer.q.scaleFloor || 0.5;   // the last relief step lets it go lower
       if (s <= floor + 1e-3) { this.relieve(now); return; }
       renderer.dynScale = Math.max(floor, Math.min(s - 0.03, s * Math.sqrt(goal / a) * 0.97));
       this.down = { from: s, a };
@@ -2977,14 +3068,14 @@ const dynRes = {
     } else this.good = 0;
   },
 };
-function adaptResolution(dt) { dynRes.update(dt); }
+function adaptResolution(dt, workMs) { dynRes.update(dt, workMs); }
 
 // Browsers throttle pages to 30 fps in power-saving modes (Chrome's Energy Saver on battery, macOS Low Power Mode).
 // That shows as frames arriving at a steady ~33 ms while our own frame work takes a fraction of it: say so once,
 // rather than leaving the player to blame the graphics settings (lowering them can't help).
 const capWatch = { n: 0, hits: 0, work: 0, shown: false };
 function watchBrowserCap(dt, workMs) {
-  if (capWatch.shown || !G.inGame || settings.fpsCap === 30) return;
+  if (capWatch.shown || !G.inGame || fpsCap() === 30) return;
   capWatch.n++; capWatch.work = capWatch.work * 0.95 + workMs * 0.05;
   if (Math.abs(dt * 1000 - 33.33) < 1.2) capWatch.hits++;
   if (capWatch.n < 240) return;
@@ -2997,14 +3088,22 @@ function watchBrowserCap(dt, workMs) {
 }
 
 // ---- dev performance overlay (F3): frame/CPU/GPU timings per pass, draw calls, triangles, instance counts ----
-const perf = { on: false, el: null, acc: 0, frames: [], sim: 0, sub: 0 };
+// F3 toggles it; on a phone (no F3) open the page with ?perf in the address
+const perf = { on: false, el: null, acc: 0, frames: [], sim: 0, sub: 0, url: new URLSearchParams(location.search).has('perf') };
+function perfShadowRate() {
+  const n = renderer.stats.shadowStatic || 0, t = performance.now(), p = perf.shadowAt;
+  perf.shadowAt = [n, t];
+  return p ? ((n - p[0]) / Math.max(0.001, (t - p[1]) / 1000)).toFixed(1) : '-';
+}
 function perfOverlay(dt, simMs, submitMs) {
-  if (input.consume('F3')) {
+  if (input.consume('F3') || perf.url) {
+    perf.url = false;
     perf.on = !perf.on; renderer.gpu.on = perf.on;
     if (!perf.el) { perf.el = document.createElement('pre'); perf.el.id = 'perf'; document.body.appendChild(perf.el); }
     perf.el.hidden = !perf.on;
   }
-  if (!perf.on) return;
+  if (!perf.on) { if (perf.prof) { perf.prof = false; prof.on = false; renderer.prof = null; } return; }
+  if (!perf.prof && !prof.on) { perf.prof = true; prof.on = true; prof.acc.clear(); prof.frames = 0; renderer.prof = prof.acc; }   // stage breakdown below
   perf.frames.push(dt * 1000); if (perf.frames.length > 120) perf.frames.shift();
   perf.sim = perf.sim * 0.9 + simMs * 0.1; perf.sub = perf.sub * 0.9 + submitMs * 0.1;
   if ((perf.acc += dt) < 0.25) return;
@@ -3019,10 +3118,12 @@ function perfOverlay(dt, simMs, submitMs) {
     g.ext ? `GPU  ${gms.map(([k, v]) => `${k} ${v.toFixed(2)}`).join('  ')}   = ${gms.reduce((a, [, v]) => a + v, 0).toFixed(2)} ms${gms.reduce((a, [, v]) => a + v, 0) > avg * 1.2 ? '  (unreliable here: exceeds frame time)' : ''}` : 'GPU  timer queries unavailable in this browser',
     renderer.syncProbe ? `GPU (synced) ${Object.entries(renderer.syncMs).map(([k, v]) => `${k} ${v.toFixed(2)}`).join('  ')}   = ${Object.values(renderer.syncMs).reduce((a, b) => a + b, 0).toFixed(2)} ms` : 'GPU (synced): BF.renderer.syncProbe = true',
     capWatch.shown ? 'browser caps frames at 30 fps (power saving)' : '',
-    `draws ${st.draws}   tris ${(st.tris / 1e6).toFixed(2)} M`,
+    `draws ${st.draws}   tris ${(st.tris / 1e6).toFixed(2)} M   render ${renderer.w}x${renderer.h} (${Math.round(renderer.dynScale * 100)}%)   fx -${renderer.relief || 0}   shadow cache redraws/s ${perfShadowRate()}`,
     `tris/pass  ${Object.entries(renderer.passStats).filter(([, v]) => v.tris > 500).map(([k, v]) => `${k} ${(v.tris / 1e3).toFixed(0)}k`).join('  ')}   soldiers ${charFrame.rows}`,
+    perf.prof && prof.frames ? 'CPU by stage  ' + [...prof.acc].filter(([k]) => !k.startsWith('r.')).sort((a, b) => b[1] - a[1]).slice(0, 7).map(([k, v]) => `${k} ${(v / prof.frames).toFixed(1)}`).join('  ') : '',
     `static ${renderer.staticBoxesView.count}/${renderer.staticBoxes.count}  bags ${renderer.staticBags.count}  dyn ${dynN}  foliage ${trees}  particles ${fx.count}  lights ${renderer.numLights}`,
   ].join('\n');
+  if (perf.prof && prof.frames > 120) { for (const [k, v] of prof.acc) prof.acc.set(k, v / 2); prof.frames /= 2; }   // a window of the last few seconds
 }
 
 // Near top-down camera framing the whole battlefield inside the screen area the deploy panel leaves free
@@ -3460,5 +3561,5 @@ $('#install').addEventListener('click', async () => { if (!installEvt) return; i
 addEventListener('resize', () => renderer?.resize());
 dynRes.probe(() => { lastFrame = performance.now(); requestAnimationFrame(frame); });
 
-window.BF = { bench(opts) { return runBench({ G, map, renderer, done: () => dynRes.reset() }, opts); }, G, net, input, hud, birds, chars: { get CHARS() { return CHARS; }, charRigs, charState, charFrame }, get renderer() { return renderer; }, get map() { return map; }, get fx() { return fx; }, previewDeath(killer = -1) { G.killer = killer; onSelfDeath(); G.deathPreview = 4.5 + DEATH_EXTRA; },
+window.BF = { prof: profile, get dynRes() { return dynRes; }, bench(opts) { return runBench({ G, map, renderer, done: () => dynRes.reset() }, opts); }, G, net, input, hud, birds, chars: { get CHARS() { return CHARS; }, charRigs, charState, charFrame }, get renderer() { return renderer; }, get map() { return map; }, get fx() { return fx; }, previewDeath(killer = -1) { G.killer = killer; onSelfDeath(); G.deathPreview = 4.5 + DEATH_EXTRA; },
   previewMast(i = 0, dir = 3) { const t = map.towers[i]; if (!t) return 'no mast'; t.anim = { dir, t0: G.time, preview: true }; audio.mastSnap([t.x, t.y + 2, t.z]); return `falling for ${TOWER.fall} s`; } };   // previewDeath: play the death cam locally; previewMast: play a mast's fall and collapse (visual only)
