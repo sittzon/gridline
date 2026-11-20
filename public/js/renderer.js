@@ -445,7 +445,11 @@ export class Renderer {
 
     const SHADOW = '#define SHADOW 1\n';
     this.programs = {
+      // terrain variants: with the depot-pad decals (only the chunks round the bases) and/or rain puddles (wet weather)
       terrain: new Program(gl, SH.TERRAIN_VS, SH.TERRAIN_FS),
+      terrainPads: new Program(gl, SH.TERRAIN_VS, SH.TERRAIN_FS, '#define T_PADS\n'),
+      terrainWet: new Program(gl, SH.TERRAIN_VS, SH.TERRAIN_FS, '#define T_PUDDLES\n'),
+      terrainWetPads: new Program(gl, SH.TERRAIN_VS, SH.TERRAIN_FS, '#define T_PADS\n#define T_PUDDLES\n'),
       terrainD: new Program(gl, SH.TERRAIN_VS, SH.DEPTH_FS),
       box: new Program(gl, SH.BOX_VS, SH.BOX_FS),
       boxD: new Program(gl, SH.BOX_VS, SH.DEPTH_FS),
@@ -838,6 +842,7 @@ export class Renderer {
     this.prepareProps();
     this.reserveInstances(this.glassSet, map.boxes.filter((b) => b.kind === KIND.GLASS).length);
     this.glassData = null; this.propVis = null; this.cullAt = null;
+    this.padData = null;   // the depot pads are rebuilt for the new map's bases
     this.createRoadTex();
     this.clearGroundFx();
     this.updateTerrain(null);
@@ -870,12 +875,13 @@ export class Renderer {
     }
   }
 
-  drawTerrainChunks() {
+  // the visible chunks; pads true / false: only those with / without depot pads on them (null: all)
+  drawTerrainChunks(pads = null) {
     const gl = this.gl, T = this.terrain;
     let run = -1, end = 0;
     const flush = () => { if (run >= 0) { gl.drawElements(gl.TRIANGLES, end - run, gl.UNSIGNED_INT, run * 4); this.stats.draws++; this.stats.tris += (end - run) / 3; run = -1; } };
     for (const c of T.chunks) {
-      if (!this.sphereVisible(c.x, c.y, c.z, c.r)) { flush(); continue; }
+      if ((pads !== null && !!c.pads !== pads) || !this.sphereVisible(c.x, c.y, c.z, c.r)) { flush(); continue; }
       if (run >= 0 && c.off === end) end = c.off + c.count;
       else { flush(); run = c.off; end = c.off + c.count; }
     }
@@ -1689,22 +1695,32 @@ export class Renderer {
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.enable(gl.CULL_FACE);
 
-    const PT = P.terrain;
-    PT.use(); this.setCommon(PT, this.viewProj);
-    gl.uniform4fv(PT.u('uFlags[0]'), f.flags);
     if (!this.padData) {   // vehicle depots: (x, z, yaw, type) - asphalt bays, helipads (terrain decals)
       this.padData = new Float32Array(32);
       (this.map.vehicleSpawns || []).slice(0, 8).forEach((sp, i) => this.padData.set([sp.x, sp.z, sp.yaw, sp.type], i * 4));
       this.padCount = Math.min(8, (this.map.vehicleSpawns || []).length);
+      // the chunks a pad reaches (~7 m from its centre) are drawn with the pad variant
+      const R = 8;
+      for (const c of this.terrain.chunks) {
+        const hw = (TERRAIN_CHUNK * MAP_SIZE) / MAP_RES / 2;
+        c.pads = (this.map.vehicleSpawns || []).slice(0, 8).some((sp) => Math.abs(sp.x - c.x) < hw + R && Math.abs(sp.z - c.z) < hw + R);
+      }
     }
-    gl.uniform4fv(PT.u('uPads[0]'), this.padData); PT.i('uPadCount', this.padCount);
-    gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, this.fxTex);
-    PT.i('uGroundFx', 2).f('uMapSize', MAP_SIZE);
-    gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, this.detailTex); PT.i('uDetail', 4);
-    gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, this.fieldTex); PT.i('uFields', 3);
-    gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, this.roadTex); PT.i('uRoad', 5);
-    if (sk.terrainShade) P.terrainD.use().m4('uViewProj', this.viewProj);   // BF.bench: same triangles, trivial shading
-    gl.bindVertexArray(this.terrain.vao); if (!sk.terrain) this.drawTerrainChunks();
+    // puddles need standing water: smoothstep(0.35, 0.8, uWet) in the shader is zero below 0.35
+    const wet = (E.wet > 0.35) !== !!sk.terrainWetSwap;   // BF.bench 'terrainWetSwap': the other variant, to compare
+    if (sk.terrainShade) { P.terrainD.use().m4('uViewProj', this.viewProj); gl.bindVertexArray(this.terrain.vao); if (!sk.terrain) this.drawTerrainChunks(null); }   // BF.bench: same triangles, trivial shading
+    else for (const pads of [false, true]) {
+      const PT = pads ? (wet ? P.terrainWetPads : P.terrainPads) : (wet ? P.terrainWet : P.terrain);
+      PT.use(); this.setCommon(PT, this.viewProj);
+      gl.uniform4fv(PT.u('uFlags[0]'), f.flags);
+      if (pads) { gl.uniform4fv(PT.u('uPads[0]'), this.padData); PT.i('uPadCount', this.padCount); }
+      gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, this.fxTex);
+      PT.i('uGroundFx', 2).f('uMapSize', MAP_SIZE);
+      gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, this.detailTex); PT.i('uDetail', 4);
+      gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, this.fieldTex); PT.i('uFields', 3);
+      gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, this.roadTex); PT.i('uRoad', 5);
+      gl.bindVertexArray(this.terrain.vao); if (!sk.terrain) this.drawTerrainChunks(pads);
+    }
 
     this.pmark('static');
     P.box.use(); this.setCommon(P.box, this.viewProj);

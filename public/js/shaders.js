@@ -5,6 +5,10 @@ float hash13(vec3 p3){ p3 = fract(p3 * .1031); p3 += dot(p3, p3.zyx + 31.32); re
 vec2 hash22(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * vec3(.1031, .1030, .0973)); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.xx + p3.yz) * p3.zy); }
 float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); vec2 u = f*f*(3.-2.*f);
   return mix(mix(hash12(i), hash12(i+vec2(1,0)), u.x), mix(hash12(i+vec2(0,1)), hash12(i+vec2(1,1)), u.x), u.y); }
+// value noise and its gradient (d/dp.x, d/dp.y) from the same four hashes
+vec3 vnoiseD(vec2 p){ vec2 i = floor(p), f = fract(p); vec2 u = f*f*(3.-2.*f), du = 6.*f*(1.-f);
+  float a = hash12(i), b = hash12(i+vec2(1,0)), c = hash12(i+vec2(0,1)), d = hash12(i+vec2(1,1));
+  return vec3(a + (b-a)*u.x + (c-a)*u.y + (a-b-c+d)*u.x*u.y, du * vec2(b-a + (a-b-c+d)*u.y, c-a + (a-b-c+d)*u.x)); }
 float fbm2(vec2 p){ float s = 0., a = .5; for(int i = 0; i < 4; i++){ s += a * vnoise(p); p = p * 2.03 + 17.1; a *= .5; } return s / .9375; }
 `;
 
@@ -159,6 +163,7 @@ uniform sampler2D uDetail;    // baked ground detail: rg normal, b tone, a stone
 uniform sampler2D uFields;    // baked map-wide noise fields (FIELDGEN_FS): meadow tone, dry grass, forest floor, worn earth
 uniform vec4 uPads[8];        // vehicle depots: x, z, yaw, type (0 tank, 1 jeep: asphalt bay; 2 helicopter: helipad)
 uniform int uPadCount;
+#ifdef T_PADS
 // Depot pad decal at p: returns paint/surface colour in rgb and coverage in a
 vec4 depotPad(vec2 p, float n3, float tone){
   vec4 best = vec4(0.0);
@@ -201,6 +206,7 @@ vec4 depotPad(vec2 p, float n3, float tone){
   }
   return best;
 }
+#endif
 uniform float uMapSize;
 out vec4 outColor;
 void main(){
@@ -221,8 +227,8 @@ void main(){
   float gx = texture(uGroundFx, guv + vec2(gt, 0)).r - texture(uGroundFx, guv - vec2(gt, 0)).r;
   float gz = texture(uGroundFx, guv + vec2(0, gt)).r - texture(uGroundFx, guv - vec2(0, gt)).r;
   float e = 0.15;
-  float h0 = vnoise(p * 1.3), hx = vnoise((p + vec2(e, 0)) * 1.3), hz = vnoise((p + vec2(0, e)) * 1.3);
-  vec3 n = normalize(vNormal + vec3(h0 - hx, 0.0, h0 - hz) * 0.9 + vec3(gx, 0.0, gz) * 3.0 + vec3(dn.x, 0.0, dn.y) * 0.9 * dk);
+  vec2 hg = vnoiseD(p * 1.3).yz * (1.3 * e);   // the slope of the bump noise over e metres (one lookup, not three)
+  vec3 n = normalize(vNormal + vec3(-hg.x, 0.0, -hg.y) * 0.9 + vec3(gx, 0.0, gz) * 3.0 + vec3(dn.x, 0.0, dn.y) * 0.9 * dk);
   float n1 = fld.r, n2 = vnoise(p * 0.7), n3 = vnoise(p * 3.1);
   vec3 grass = mix(vec3(0.11, 0.15, 0.055), vec3(0.23, 0.24, 0.1), n1) * (0.8 + 0.35 * n2);
   grass = mix(grass, vec3(0.36, 0.31, 0.18), smoothstep(0.5, 0.78, fld.g) * 0.85);   // dry, trampled grass
@@ -272,7 +278,13 @@ void main(){
     n = normalize(mix(n, normalize(vNormal + vec3(dn.x, 0.0, dn.y) * 0.25), road * 0.7));
   }
   // vehicle depot pads (asphalt bays, helipads): flat, sealed surfaces
+  // vehicle depot pads and rain puddles are compiled in only where they can show (T_PADS: the terrain chunks round
+  // the bases; T_PUDDLES: wet weather). Left in everywhere, their code alone slows every terrain pixel.
+#ifdef T_PADS
   vec4 pad = depotPad(p, n3, tone);
+#else
+  vec4 pad = vec4(0.0);
+#endif
   col = mix(col, pad.rgb, pad.a);
   n = normalize(mix(n, normalize(vNormal + vec3(dn.x, 0.0, dn.y) * 0.08), pad.a));
   // scorch
@@ -281,6 +293,7 @@ void main(){
   float spec = 0.04 + stoneAmt * 0.08 * dk, gloss = 16.0 + stoneAmt * 20.0 * dk;
   float porous = max(max(dirtAmt, town), churn) * (1.0 - pad.a * 0.8);
   wetten(col, spec, gloss, uWet * (0.55 + 0.45 * porous));
+#ifdef T_PUDDLES
   float puddle = smoothstep(0.62, 0.72, vnoise(p * 0.22) * 0.7 + churn * 0.5 * (1.0 - pad.a) + town * 0.2 + rut * 0.35 * vnoise(p * 0.9)) * smoothstep(0.08, 0.0, slope) * smoothstep(0.35, 0.8, uWet);
   if (puddle > 0.0) {
     vec3 v = normalize(uCamPos - wp);
@@ -312,6 +325,7 @@ void main(){
     outColor = vec4(fog(lit, wp), 1.0);
     return;
   }
+#endif
   vec3 lit = shade(col, n, wp, spec, gloss, 1.0);
   outColor = vec4(fog(lit, wp), 1.0);
 }`;
