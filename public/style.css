@@ -217,7 +217,7 @@ body.chatting #gl { filter: brightness(.88); }
 #deploy { position: fixed; inset: 0; background: radial-gradient(ellipse at center, transparent 55%, rgba(5, 7, 6, .45)); }
 #deploy:not([hidden]) { animation: deployIn .6s ease-out; }
 @keyframes deployIn { from { opacity: 0; } }
-#deploy .panel { position: absolute; right: calc(16px + var(--safe-r, 0px)); top: 50%; transform: translateY(-50%); width: min(330px, 38vw); max-height: 94vh; overflow: auto; text-align: left; display: flex; flex-direction: column; }
+#deploy .panel { position: absolute; right: calc(16px + var(--safe-r, 0px)); top: 50%; transform: translateY(-50%); width: min(330px, 38vw); max-height: 94vh; max-height: 94dvh; overflow: auto; overscroll-behavior: contain; touch-action: pan-y; text-align: left; display: flex; flex-direction: column; }
 @media (orientation: portrait) { #deploy .panel { right: 50%; top: auto; bottom: 12px; transform: translateX(50%); width: min(440px, 94vw); max-height: 54vh; padding: 16px; } #deploy .sect { margin: 9px 0 5px; } #spawnList { max-height: 17vh; } #classRole { min-height: 0; } }
 #deploy header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 #sheetName { font: 11px/1.4 var(--mono); color: var(--faint); letter-spacing: .08em; margin-bottom: 4px; }
@@ -239,6 +239,19 @@ body.chatting #gl { filter: brightness(.88); }
 #spawnList button .ref { margin-left: auto; color: var(--faint); font: 11px var(--mono); }
 #spawnList button.on { border-color: var(--accent); background: rgba(242, 193, 78, .1); }
 #deployBtn { margin-top: 2px; }
+/* the deploy button never scrolls out of reach: it sticks to the bottom of the panel (dvh: the height the phone's
+   browser bars actually leave, where vh would reach behind them) */
+#deploy .panel #deployBtn { position: sticky; bottom: 0; z-index: 1; box-shadow: 0 -10px 14px var(--panel); flex: none; }
+/* a phone on its side: little height - compact the panel so it all fits */
+@media (orientation: landscape) and (max-height: 500px) {
+  #deploy .panel { top: calc(6px + env(safe-area-inset-top, 0px)); bottom: calc(6px + var(--safe-b, 0px)); transform: none; max-height: none; width: min(380px, 46vw); padding: 10px 12px; }
+  #deploy #sheetName, #deploy #classRole { display: none; }
+  #deploy h2 { font-size: 15px; }
+  #deploy .sect { margin: 6px 0 4px; }
+  #deploy .info { margin: 5px 0; font-size: 12px; }
+  #spawnList { max-height: none; flex: 1 1 auto; min-height: 44px; overflow: auto; }
+  #classPick button { padding-top: 6px; padding-bottom: 6px; }
+}
 #deathCard { position: fixed; left: 50%; bottom: 13vh; transform: translateX(-50%); text-align: center; padding: 12px 26px; background: rgba(8, 11, 9, .7); border-top: 2px solid var(--danger); min-width: 260px; }
 #deathCard .by { font-size: 10px; letter-spacing: .36em; color: var(--dim); }
 #deathCard .who { font-size: 26px; font-weight: 800; letter-spacing: .08em; margin: 2px 0; }

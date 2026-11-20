@@ -154,8 +154,10 @@ export class Input {
       }
     };
     const onMove = (e) => {
+      let ours = false;                                    // only a stick or look drag is held; other touches scroll lists as usual
       for (const t of e.changedTouches) {
         const m = this.touch.move, l = this.touch.look;
+        if ((m && t.identifier === m.id) || (l && t.identifier === l.id)) ours = true;
         if (m && t.identifier === m.id) {
           const dx = t.clientX - m.x0, dy = t.clientY - m.y0, R = 55;
           const len = Math.hypot(dx, dy), k = len > R ? R / len : 1;
@@ -168,7 +170,7 @@ export class Input {
           l.x = t.clientX; l.y = t.clientY;
         }
       }
-      e.preventDefault();
+      if (ours) e.preventDefault();
     };
     const onEnd = (e) => {
       for (const t of e.changedTouches) {

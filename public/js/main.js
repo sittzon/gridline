@@ -3247,7 +3247,9 @@ function skyWord(rain, cloud) { return rain > 0.75 ? 'STORM' : rain > 0.3 ? 'RAI
 function overheadCam() {
   const W = Math.max(1, innerWidth), H = Math.max(1, innerHeight), land = W >= H;
   const top = 64;                                                      // keep the ticket bar clear
-  const aw = land ? W - Math.min(360, W * 0.4) : W, ah = (land ? H : H - Math.min(300, H * 0.42)) - top;
+  // landscape: keep clear of the deploy panel (style.css: 330px / 38vw, wider and full height on a phone on its side)
+  const side = H <= 500 ? Math.min(380, W * 0.46) + 22 : Math.min(360, W * 0.4);
+  const aw = land ? W - side : W, ah = (land ? H : H - Math.min(300, H * 0.42)) - top;
   const k = Math.min(aw, ah) / (MAP_SIZE * 1.04);                     // pixels per metre on the ground
   const h = H / (2 * Math.tan(OVERHEAD_FOV / 2) * k);
   const dx = aw / 2 - W / 2, dy = top + ah / 2 - H / 2;
