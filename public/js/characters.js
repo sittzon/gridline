@@ -9,15 +9,19 @@
 //   4. both arms reach the weapon by 2-bone IK (hands match the grip orientation), fingers take the grip clip
 import { mat4 } from '/shared/math.js';
 
-export async function loadCharacters(base = '/models/') {
-  const [manifest, bin] = await Promise.all([
-    fetch(base + 'characters.json').then((r) => { if (!r.ok) throw new Error('characters.json ' + r.status); return r.json(); }),
-    fetch(base + 'characters.bin').then((r) => { if (!r.ok) throw new Error('characters.bin ' + r.status); return r.arrayBuffer(); }),
-  ]);
+// pre: responses already requested ({ json, bin }: fetch promises), so the download can start before the parsing
+export async function loadCharacters(base = '/models/', pre = null) {
+  const get = (f, p) => (p || fetch(base + f)).then((r) => { if (!r.ok) throw new Error(f + ' ' + r.status); return r; });
+  const [manifest, bin] = await Promise.all([get('characters.json', pre?.json).then((r) => r.json()), get('characters.bin', pre?.bin).then((r) => r.arrayBuffer())]);
   const nb = manifest.boneNames.length;
   const clips = {};
   for (const [name, c] of Object.entries(manifest.clips)) clips[name] = { ...c, data: new Float32Array(bin, c.off, c.frames * nb * 7) };
-  const loadImg = (src) => new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = base + src; });
+  // decoded off the main thread (createImageBitmap), so uploading them is a copy rather than a decode that holds up
+  // the title screen; no colour conversion - normal maps must arrive as they were authored
+  const loadImg = (src) => typeof createImageBitmap === 'function'
+    ? fetch(base + src).then((r) => { if (!r.ok) throw new Error(src + ' ' + r.status); return r.blob(); })
+      .then((b) => createImageBitmap(b, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }))
+    : new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = base + src; });
   const classes = {};
   for (const [name, c] of Object.entries(manifest.classes)) {
     const [albedo, normal] = await Promise.all([loadImg(c.albedo), loadImg(c.normal)]);

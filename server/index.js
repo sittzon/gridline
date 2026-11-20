@@ -3,7 +3,7 @@ import http from 'node:http';
 import { readFileSync, readdirSync, statSync, existsSync } from 'node:fs';
 import { join, extname, dirname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { gzipSync, brotliCompressSync, constants as zc } from 'node:zlib';
+import { gzipSync, brotliCompressSync, gzip as gzipAsync, brotliCompress as brotliAsync, constants as zc } from 'node:zlib';
 import { createHash } from 'node:crypto';
 import { networkInterfaces } from 'node:os';
 import { acceptUpgrade } from './ws.js';
@@ -49,13 +49,29 @@ const COMPRESSIBLE = new Set(['.html', '.js', '.css', '.json', '.webmanifest', '
 const mounts = [['/shared/', join(ROOT, 'shared')], ['/', join(ROOT, 'public')]];
 const cache = new Map();
 
-function loadFile(abs) {
+// Dev mode keeps what it compressed until the file changes (size and mtime), and compresses a large file in the
+// background (zlib's thread pool) - serving it uncompressed meanwhile - instead of on the game loop's thread for
+// every request: the two model blobs held the whole server, welcomes to joining players included, for ~0.6 s a page.
+const devCache = new Map();
+function devFile(abs) {
+  const st = statSync(abs), hit = devCache.get(abs);
+  if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size) return hit.entry;
+  const ext = extname(abs), big = st.size > 1e6 && COMPRESSIBLE.has(ext);
+  const entry = big ? loadFile(abs, false) : loadFile(abs);
+  devCache.set(abs, { mtimeMs: st.mtimeMs, size: st.size, entry });
+  if (big) {
+    gzipAsync(entry.body, { level: 5 }, (e, gz) => { if (!e && devCache.get(abs)?.entry === entry) entry.gz = gz; });
+    brotliAsync(entry.body, { params: { [zc.BROTLI_PARAM_QUALITY]: 5 } }, (e, br) => { if (!e && devCache.get(abs)?.entry === entry) entry.br = br; });
+  }
+  return entry;
+}
+function loadFile(abs, compress = true) {
   const body = readFileSync(abs);
   const ext = extname(abs);
   const entry = { body, type: MIME[ext] || 'application/octet-stream', etag: `"${createHash('sha1').update(body).digest('base64url').slice(0, 16)}"` };
-  if (COMPRESSIBLE.has(ext) && body.length > 512) {
-    // dev mode recompresses on every request and the game loop shares this thread: max-quality brotli on the
-    // 1.7 MB model blob would stall it ~4 s, so dev uses fast settings (production compresses once at startup)
+  if (compress && COMPRESSIBLE.has(ext) && body.length > 512) {
+    // the game loop shares this thread: max-quality brotli on a model blob would stall it for seconds, so dev uses
+    // fast settings (and devFile compresses the big ones off the thread); production compresses once at startup
     entry.gz = gzipSync(body, { level: DEV ? 5 : 9 });
     entry.br = brotliCompressSync(body, { params: { [zc.BROTLI_PARAM_QUALITY]: DEV ? 5 : 11 } });
   }
@@ -114,7 +130,7 @@ function resolveStatic(pathname) {
     if (!pathname.startsWith(prefix)) continue;
     const abs = resolve(dir, '.' + pathname.slice(prefix.length - 1));
     if (!abs.startsWith(dir + sep) && abs !== dir) return null;
-    if (existsSync(abs) && statSync(abs).isFile()) return loadFile(abs);
+    if (existsSync(abs) && statSync(abs).isFile()) return devFile(abs);
   }
   return null;
 }

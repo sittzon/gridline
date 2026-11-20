@@ -53,17 +53,29 @@ function writerFor(x, y, z, r) {
   const e = G.camEye || [x, y, z];
   return Math.hypot(x - e[0], z - e[2]) < 90 ? dynShadow : null;
 }
+// startup timeline (BF.boot): ms since the page started, per step - to see what the title screen waits on
+const bootLog = [];
+const boot = (step) => { bootLog.push([step, Math.round(performance.now())]); };
+boot('main.js running');
+// the big downloads (meshes ~4 MB, characters ~3 MB + textures) are requested now, alongside building the map and
+// compiling the shaders, not after them; they're only read and parsed once the world is up (streamDetail), so the
+// work doesn't hold up the welcome and the first frame
+const prefetch = (f) => { const p = fetch('/models/' + f); p.catch(() => {}); return p; };
+const detailFiles = { meshes: { json: prefetch('models.json'), bin: prefetch('models.bin') }, chars: { json: prefetch('characters.json'), bin: prefetch('characters.bin') } };
 let CHARS = null;
 const charFrame = { list: [], rows: 0, palette: null };
 async function streamDetail() {
   // The world, controls and deployment are already live when either download starts.
-  const gear = loadMeshes().then(async (meshes) => {
+  const gear = loadMeshes(undefined, detailFiles.meshes).then(async (meshes) => {
+    boot('meshes downloaded');
     await renderer.installMeshes(meshes);
+    boot('meshes installed');
     G.staticDirty = true;
   });
   try {
-    const [, characters] = await Promise.all([gear, loadCharacters()]);
+    const [, characters] = await Promise.all([gear, loadCharacters(undefined, detailFiles.chars).then((c) => { boot('characters downloaded'); return c; })]);
     renderer.initCharacters(characters);
+    boot('characters installed');
     charFrame.palette = new Float32Array(64 * characters.nb * 12);
     CHARS = characters;
   } catch (error) { console.warn('Optional battlefield models unavailable', error); }
@@ -235,11 +247,12 @@ const envPhys = () => ({ wet: G.env.wet });
 // ---------------- networking ----------------
 const net = new Net({
   status(state, attempt) {
-    if (state === 'open') hud.setConn('');
+    if (state === 'open') { hud.setConn(''); if (!bootLog.some(([k]) => k === 'socket open')) boot('socket open'); }
     else if (state === 'reconnecting') hud.setConn(`Connection lost — reconnecting${attempt > 1 ? ` (attempt ${attempt})` : ''}…`);
     else if (state === 'connecting') hud.setConn('Connecting…');
   },
   welcome(w) {
+    if (!map) boot('welcome received');
     const newRound = G.round !== w.round || map?.level !== w.level;
     if (!map || newRound) initWorld(w.level);
     else resetWorldState();
@@ -786,7 +799,9 @@ function resetWorldState() {
 }
 
 function initWorld(level) {
+  const first = !renderer;
   map = createMap(level);
+  if (first) boot('map built');
   G.seed = map.seed;
   furniture = wireSpans = signs = null; shelvesChecked = false;
   toppling.clear(); signsFalling.clear(); birds.flocks.length = 0;
@@ -795,15 +810,16 @@ function initWorld(level) {
   G.flags = map.flags.map(() => ({ owner: -1, cap: 0 }));
   try {
     if (renderer) renderer.setMap(map);
-    else { renderer = new Renderer(canvas, map, settings.quality); requestAnimationFrame(streamDetail); }
+    else { renderer = new Renderer(canvas, map, settings.quality); boot('renderer created (shaders compiled)'); requestAnimationFrame(streamDetail); }
   }
   catch (e) { $('#menuMsg').textContent = 'Graphics init failed: ' + e.message; throw e; }
   fx = new Effects(map);
   depotPads();
-  hud.buildMapImage(map);
+  G.mapImageDue = true;   // the minimap / deploy-map image: built just after the first frame, not before it
   markShelfWalls();
   hud.initFlags(map);
   drawContours();
+  if (first) boot('world ready');
 }
 
 // static decor: flag poles/bases and town lamp posts (lamps glow at night)
@@ -2214,6 +2230,8 @@ function frame(now) {
     },
   });
   pm('render');
+  if (!G.firstFrame) { G.firstFrame = true; boot('first frame rendered'); }
+  if (G.mapImageDue) { G.mapImageDue = false; setTimeout(() => hud.buildMapImage(map), 0); }
   perfOverlay(dt, perfT1 - perfT0, performance.now() - perfT1);
   if (G.benchHook) G.benchHook(performance.now() - perfT1);   // BF.bench(): one sample per rendered frame
   watchBrowserCap(dt, performance.now() - perfT0);
@@ -3167,6 +3185,7 @@ function perfOverlay(dt, simMs, submitMs) {
     capWatch.shown ? 'browser caps frames at 30 fps (power saving)' : '',
     `draws ${st.draws}   tris ${(st.tris / 1e6).toFixed(2)} M   render ${renderer.w}x${renderer.h} (${Math.round(renderer.dynScale * 100)}%)   fx -${renderer.relief || 0}   shadow cache redraws/s ${perfShadowRate()}`,
     `tris/pass  ${Object.entries(renderer.passStats).filter(([, v]) => v.tris > 500).map(([k, v]) => `${k} ${(v.tris / 1e3).toFixed(0)}k`).join('  ')}   soldiers ${charFrame.rows}`,
+    'startup  ' + bootLog.filter(([k]) => k !== 'main.js running').map(([k, t]) => `${k.replace(/ \(.*\)/, '')} ${(t / 1000).toFixed(1)}s`).join('  '),
     perf.prof && prof.frames ? 'CPU by stage  ' + [...prof.acc].filter(([k]) => !k.startsWith('r.')).sort((a, b) => b[1] - a[1]).slice(0, 7).map(([k, v]) => `${k} ${(v / prof.frames).toFixed(1)}`).join('  ') : '',
     `static ${renderer.staticBoxesView.count}/${renderer.staticBoxes.count}  bags ${renderer.staticBags.count}  dyn ${dynN}  foliage ${trees}  particles ${fx.count}  lights ${renderer.numLights}`,
   ].join('\n');
@@ -3271,7 +3290,11 @@ function pingAtAim() {
 
 function handleUiKeys() {
   const chat = hud.el.chatInput;
-  document.body.classList.toggle('chatting', document.activeElement === chat && !chat.hidden);   // typing: the box comes forward, the view softens (style.css)
+  { // typing: the box comes forward, the view softens (style.css). Only touched when it changes: a class write on
+    // <body> every frame - even a no-op one - can make Safari restyle the whole page each frame
+    const typing = document.activeElement === chat && !chat.hidden;
+    if (typing !== G.chatting) { G.chatting = typing; document.body.classList.toggle('chatting', typing); }
+  }
   if (!G.menuOpen && !G.phase && document.activeElement !== chat) {
     if (input.consume('KeyB')) pingAtAim();
     if (input.consume('KeyH')) requestAid();
@@ -3606,7 +3629,12 @@ addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvt 
 $('#install').addEventListener('click', async () => { if (!installEvt) return; installEvt.prompt(); installEvt = null; $('#install').hidden = true; });
 
 addEventListener('resize', () => renderer?.resize());
-dynRes.probe(() => { lastFrame = performance.now(); requestAnimationFrame(frame); });
+// the frame loop starts at once; the refresh-rate probe runs alongside it (holding the loop back for its 16 refreshes
+// cost a phone seconds: the refreshes barely tick while the models are being installed). dynRes.tick keeps the
+// estimate honest from then on anyway.
+boot('frame-rate probe starts');
+dynRes.probe(() => boot('frame-rate probe done'));
+boot('frame loop starts'); lastFrame = performance.now(); requestAnimationFrame(frame);
 
-window.BF = { prof: profile, get dynRes() { return dynRes; }, bench(opts) { return runBench({ G, map, renderer, done: () => dynRes.reset() }, opts); }, G, net, input, hud, birds, chars: { get CHARS() { return CHARS; }, charRigs, charState, charFrame }, get renderer() { return renderer; }, get map() { return map; }, get fx() { return fx; }, previewDeath(killer = -1) { G.killer = killer; onSelfDeath(); G.deathPreview = 4.5 + DEATH_EXTRA; },
+window.BF = { boot: bootLog, prof: profile, get dynRes() { return dynRes; }, bench(opts) { return runBench({ G, map, renderer, done: () => dynRes.reset() }, opts); }, G, net, input, hud, birds, chars: { get CHARS() { return CHARS; }, charRigs, charState, charFrame }, get renderer() { return renderer; }, get map() { return map; }, get fx() { return fx; }, previewDeath(killer = -1) { G.killer = killer; onSelfDeath(); G.deathPreview = 4.5 + DEATH_EXTRA; },
   previewMast(i = 0, dir = 3) { const t = map.towers[i]; if (!t) return 'no mast'; t.anim = { dir, t0: G.time, preview: true }; audio.mastSnap([t.x, t.y + 2, t.z]); return `falling for ${TOWER.fall} s`; } };   // previewDeath: play the death cam locally; previewMast: play a mast's fall and collapse (visual only)

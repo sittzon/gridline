@@ -130,27 +130,41 @@ function compile(gl, type, src) {
   const sh = gl.createShader(type);
   gl.shaderSource(sh, src);
   gl.compileShader(sh);
-  if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
-    const log = gl.getShaderInfoLog(sh);
-    console.error(log, '\n', src.split('\n').map((l, i) => `${i + 1}: ${l}`).join('\n'));
-    throw new Error('Shader compile failed: ' + log);
-  }
   return sh;
 }
+function checkShader(gl, sh, src) {
+  if (gl.getShaderParameter(sh, gl.COMPILE_STATUS)) return;
+  const log = gl.getShaderInfoLog(sh);
+  console.error(log, '\n', src.split('\n').map((l, i) => `${i + 1}: ${l}`).join('\n'));
+  throw new Error('Shader compile failed: ' + log);
+}
 
+// Programs are compiled and linked as they're made, but checked only on first use: asking for the status at once
+// makes the driver finish each one before the next is even handed over, while checking later lets it work on them
+// all together (KHR_parallel_shader_compile, where offered) - the renderer's ~30 programs were a large part of startup.
 class Program {
   constructor(gl, vs, fs, defines = '') {
     this.gl = gl;
     const p = gl.createProgram();
-    gl.attachShader(p, compile(gl, gl.VERTEX_SHADER, SH.withHead(vs, defines)));
-    gl.attachShader(p, compile(gl, gl.FRAGMENT_SHADER, SH.withHead(fs, defines)));
+    this.src = [SH.withHead(vs, defines), SH.withHead(fs, defines)];
+    this.sh = [compile(gl, gl.VERTEX_SHADER, this.src[0]), compile(gl, gl.FRAGMENT_SHADER, this.src[1])];
+    gl.attachShader(p, this.sh[0]); gl.attachShader(p, this.sh[1]);
     gl.linkProgram(p);
-    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error('Link failed: ' + gl.getProgramInfoLog(p));
-    this.p = p;
+    this.p = p; this.checked = false;
     this.loc = new Map();
   }
-  use() { this.gl.useProgram(this.p); return this; }
+  check() {
+    if (this.checked) return;
+    const gl = this.gl;
+    if (!gl.getProgramParameter(this.p, gl.LINK_STATUS)) {
+      checkShader(gl, this.sh[0], this.src[0]); checkShader(gl, this.sh[1], this.src[1]);
+      throw new Error('Link failed: ' + gl.getProgramInfoLog(this.p));
+    }
+    this.checked = true; this.src = null;
+  }
+  use() { if (!this.checked) this.check(); this.gl.useProgram(this.p); return this; }
   u(name) {
+    if (!this.checked) this.check();
     let l = this.loc.get(name);
     if (l === undefined) { l = this.gl.getUniformLocation(this.p, name); this.loc.set(name, l); }
     return l;
@@ -464,6 +478,7 @@ export class Renderer {
     if (!gl) throw new Error('WebGL2 is not supported on this device');
     this.gl = gl;
     this.map = map;
+    gl.getExtension('KHR_parallel_shader_compile');   // compile the programs side by side (Program.check)
     this.hdr = !!(gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float'));
     gl.getExtension('OES_texture_float_linear');
     this.maxSamples = gl.getParameter(gl.MAX_SAMPLES) || 0;

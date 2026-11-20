@@ -378,35 +378,60 @@ export function createMap(source = 1337) {
     const tollAt = new Float64Array(W * W).fill(-1);
     const toll = (i, j) => { const o = j * W + i; if (tollAt[o] < 0) tollAt[o] = 0.85 + 0.3 * fbm(wx(i) * 0.018 + 5.3, wx(j) * 0.018 - 2.1, seed + 77, 2); return tollAt[o]; };
     const NS = W * W * (D + 1), g = new Float64Array(NS).fill(Infinity), from = new Int32Array(NS).fill(-1), done = new Uint8Array(NS);
-    const heap = [];   // [f, state], ordered by f, then state
-    const less = (p, q) => p[0] < q[0] || (p[0] === q[0] && p[1] < q[1]);
-    const push = (e) => { heap.push(e); let i = heap.length - 1; while (i > 0) { const pa = (i - 1) >> 1; if (!less(heap[i], heap[pa])) break; [heap[i], heap[pa]] = [heap[pa], heap[i]]; i = pa; } };
-    const pop = () => { const top = heap[0], last = heap.pop(); if (heap.length) { heap[0] = last; let i = 0; for (;;) { const l = i * 2 + 1, r = l + 1; let m = i; if (l < heap.length && less(heap[l], heap[m])) m = l; if (r < heap.length && less(heap[r], heap[m])) m = r; if (m === i) break; [heap[i], heap[m]] = [heap[m], heap[i]]; i = m; } } return top; };
+    const edge = new Float64Array(W * W * D), edgeWet = new Uint8Array(W * W * D), edgeNet = new Uint8Array(W * W * D), edgeDone = new Uint8Array(W * W);
+    // a binary heap in typed arrays, ordered by f, then state (a strict order: the same pops as any other heap, so
+    // the same routes); no per-entry arrays - those, and collecting them, were half the map's build time on a phone
+    let hf = new Float64Array(4096), hs = new Int32Array(4096), hn = 0;
+    const less = (i, j) => hf[i] < hf[j] || (hf[i] === hf[j] && hs[i] < hs[j]);
+    const swap = (i, j) => { const f = hf[i]; hf[i] = hf[j]; hf[j] = f; const t = hs[i]; hs[i] = hs[j]; hs[j] = t; };
+    const push = (f, st) => {
+      if (hn === hf.length) { const nf = new Float64Array(hn * 2), ns = new Int32Array(hn * 2); nf.set(hf); ns.set(hs); hf = nf; hs = ns; }
+      hf[hn] = f; hs[hn] = st; let i = hn++;
+      while (i > 0) { const pa = (i - 1) >> 1; if (!less(i, pa)) break; swap(i, pa); i = pa; }
+    };
+    const pop = () => {   // returns the state with the least f
+      const top = hs[0]; hn--;
+      if (hn > 0) {
+        hf[0] = hf[hn]; hs[0] = hs[hn]; let i = 0;
+        for (;;) { const l = i * 2 + 1, r = l + 1; let m = i; if (l < hn && less(l, m)) m = l; if (r < hn && less(r, m)) m = r; if (m === i) break; swap(i, m); i = m; }
+      }
+      return top;
+    };
     const hEst = (i, j) => Math.sqrt((i - ti) * (i - ti) + (j - tj) * (j - tj)) * R * 0.85;
     const S = (sj * W + si) * (D + 1) + D;   // the start has no heading yet
-    g[S] = 0; push([hEst(si, sj), S]);
+    g[S] = 0; push(hEst(si, sj), S);
     let goal = -1;
-    while (heap.length) {
-      const [, st] = pop();
+    while (hn > 0) {
+      const st = pop();
       if (done[st]) continue;
       done[st] = 1;
       const d = st % (D + 1), o = (st - d) / (D + 1), i = o % W, j = (o - i) / W;
       if (i === ti && j === tj) { goal = st; break; }
-      const h0 = H(i, j);
+      if (!edgeDone[o]) {   // a node's 16 step costs (grade, water, road) don't depend on the heading: worked out once
+        edgeDone[o] = 1;
+        const h0 = H(i, j);
+        for (let e = 0; e < D; e++) {
+          const ni = i + DIRS[e][0], nj = j + DIRS[e][1];
+          if (ni < lo || nj < lo || ni > lim || nj > lim) { edge[o * D + e] = Infinity; continue; }
+          const h1 = H(ni, nj), hm = heightAt((wx(i) + wx(ni)) / 2, (wx(j) + wx(nj)) / 2), len = DLEN[e];
+          const gr = Math.max(Math.abs(hm - h0), Math.abs(h1 - hm)) / (len / 2);
+          edge[o * D + e] = len * (1 + soft * (30 * gr * gr + (gr > 0.12 ? 60 * (gr - 0.12) : 0))) * toll(ni, nj);
+          edgeWet[o * D + e] = h1 < 0.5 || hm < 0.5 ? 1 : 0;
+          edgeNet[o * D + e] = net[nj * W + ni] && net[o] ? 1 : 0;   // along a road already there: join it rather than run beside it
+        }
+      }
       for (let e = 0; e < D; e++) {
-        const ni = i + DIRS[e][0], nj = j + DIRS[e][1];
-        if (ni < lo || nj < lo || ni > lim || nj > lim) continue;
+        const base = edge[o * D + e];
+        if (base === Infinity) continue;
         const turn = d === D ? 0 : TURN[d * D + e];
         if (turn === Infinity) continue;
-        const ns = (nj * W + ni) * (D + 1) + e;
+        const ni = i + DIRS[e][0], nj = j + DIRS[e][1], ns = (nj * W + ni) * (D + 1) + e;
         if (done[ns]) continue;
-        const h1 = H(ni, nj), hm = heightAt((wx(i) + wx(ni)) / 2, (wx(j) + wx(nj)) / 2), len = DLEN[e];
-        const gr = Math.max(Math.abs(hm - h0), Math.abs(h1 - hm)) / (len / 2);
-        let c = len * (1 + soft * (30 * gr * gr + (gr > 0.12 ? 60 * (gr - 0.12) : 0))) * toll(ni, nj) + turn;
-        if (h1 < 0.5 || hm < 0.5) c *= 2;
-        if (net[nj * W + ni] && net[o]) c *= 0.3;   // along a road already there: join it rather than run beside it
+        let c = base + turn;   // in this order, as always: the factors below take the turn with them
+        if (edgeWet[o * D + e]) c *= 2;
+        if (edgeNet[o * D + e]) c *= 0.3;
         const ng = g[st] + c;
-        if (ng < g[ns]) { g[ns] = ng; from[ns] = st; push([ng + hEst(ni, nj), ns]); }
+        if (ng < g[ns]) { g[ns] = ng; from[ns] = st; push(ng + hEst(ni, nj), ns); }
       }
     }
     if (goal < 0) return [];

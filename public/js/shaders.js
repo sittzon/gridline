@@ -1180,6 +1180,7 @@ uniform vec4 uBenders[4]; // x, z, radius, strength (helicopter downwash, vehicl
 uniform vec2 uGrassWind;  // wave phase (integrated on the CPU, so a change of wind speed never jumps it), smoothed wind speed
 // centroid: with MSAA, sub-pixel blades would otherwise extrapolate these far outside the triangle
 centroid out vec3 vWorld; centroid out float vH; out float vShade; out float vFlower; centroid out vec3 vN; out vec3 vSide; centroid out float vU; out float vDry; centroid out float vCov; out vec2 vRegion;
+flat out int vKind; out float vHue;   // the clump's kind of grass (0 meadow, 1 tall seed grass, 2 low broad tufts, 3 red-tipped) and its own green
 ${NOISE}
 void main(){
   int id = gl_InstanceID;
@@ -1212,15 +1213,25 @@ void main(){
     scale *= max(smoothstep(1.4, 2.3, rd), (1.0 - smoothstep(0.2, 0.42, rd)) * 0.45); }
   if (scale < 0.01) {   // bare cell (road, flag square, crater, too sparse here): skip the blade work, nothing is drawn
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-    vWorld = vec3(0.0); vH = 0.0; vShade = 0.0; vFlower = -1.0; vN = vec3(0.0, 1.0, 0.0); vSide = vec3(0.0); vU = 0.0; vDry = 0.0; vCov = 1.0; vRegion = vec2(0.0);
+    vWorld = vec3(0.0); vH = 0.0; vShade = 0.0; vFlower = -1.0; vN = vec3(0.0, 1.0, 0.0); vSide = vec3(0.0); vU = 0.0; vDry = 0.0; vCov = 1.0; vRegion = vec2(0.0); vKind = 0; vHue = 0.5;
     return;
   }
   float ang = r1 * 6.2831;
   float c = cos(ang), s = sin(ang);
   vec3 p = aPos;
   p.xz = mat2(c, -s, s, c) * p.xz;
-  float sxz = uNear > 0.5 ? 1.0 : scale;
-  p *= vec3(1.0, 0.8 * (0.6 + r2 * 0.8), 1.0) * vec3(sxz, scale, sxz);
+  // kinds of grass grow in drifts: one slow noise field puts tall seed grass in some patches, low broad tufts in
+  // others, red-tipped grass between; dry ground leans to the tall, damp low ground to the tufts
+  { float q = vnoise(pos * 0.035 + 23.0), rk = hash12(cell + 91.7);
+    float dryG = smoothstep(0.5, 0.78, texture(uFields, fuv).g), lowG = 1.0 - smoothstep(1.5, 6.0, h);
+    float tallC = 0.06 + 0.5 * smoothstep(0.58, 0.8, q) + 0.15 * dryG;
+    float broadC = 0.04 + 0.45 * smoothstep(0.38, 0.18, q) + 0.15 * lowG;
+    float redC = 0.03 + 0.35 * (1.0 - smoothstep(0.0, 0.08, abs(q - 0.48)));
+    vKind = rk < tallC ? 1 : rk < tallC + broadC ? 2 : rk < tallC + broadC + redC ? 3 : 0;
+    vHue = hash12(cell + 13.1); }
+  float kindH = vKind == 1 ? 1.6 : vKind == 2 ? 0.5 : vKind == 3 ? 1.1 : 1.0, kindW = vKind == 1 ? 0.8 : vKind == 2 ? 1.7 : 1.0;
+  float sxz = (uNear > 0.5 ? 1.0 : scale) * kindW;
+  p *= vec3(1.0, 0.8 * (0.6 + r2 * 0.8), 1.0) * vec3(sxz, scale * kindH, sxz);
   // keep every blade at least ~1.1 px wide; the extra width is faded out via alpha-to-coverage
   float hwW = aHW * sxz;
   float px = distance(vec3(pos.x, h + p.y, pos.y), uCamPos) * uPxScale;
@@ -1264,6 +1275,7 @@ void main(){
 export const GRASS_FS = /* glsl */ `
 ${COMMON}
 centroid in vec3 vWorld; centroid in float vH; in float vShade; in float vFlower; centroid in vec3 vN; in vec3 vSide; centroid in float vU; in float vDry; centroid in float vCov; in vec2 vRegion;
+flat in int vKind; in float vHue;
 out vec4 outColor;
 void main(){
   float vHc = clamp(vH, 0.0, 1.0), vUc = clamp(vU, -1.0, 1.0);
@@ -1272,6 +1284,10 @@ void main(){
   base = mix(base, base * vec3(0.8, 1.05, 0.85), vRegion.y * 0.6);                          // lush low ground
   base = mix(base, vec3(0.34, 0.3, 0.16), vShade * 0.55 * vHc);
   base = mix(base, vec3(0.38, 0.32, 0.18) * (0.7 + 0.4 * vHc), step(0.82, vDry) * 0.85);   // dead, straw-coloured blades
+  base *= mix(vec3(1.07, 0.98, 0.84), vec3(0.9, 1.02, 1.08), vHue);                         // each clump its own green, yellowish to bluish
+  if (vKind == 1) base = mix(base * vec3(1.05, 0.98, 0.85), vec3(0.45, 0.38, 0.22) * (0.8 + 0.3 * vShade), smoothstep(0.78, 0.9, vHc));   // tall: straw seed heads
+  else if (vKind == 2) base = mix(base, vec3(0.07, 0.13, 0.07) + vec3(0.06, 0.1, 0.04) * vHc, 0.7);                                  // low broad tufts: deep blue-green
+  else if (vKind == 3) base = mix(base, vec3(0.34, 0.13, 0.08) * (0.8 + 0.3 * vShade), smoothstep(0.6, 0.95, vHc) * 0.85);          // red-tipped
   base *= 0.8 + 0.4 * vShade;
   base *= 0.9 + 0.2 * (1.0 - abs(vUc)) ;                                                    // lighter midrib
   if (vFlower >= 0.0) base = mix(base, vFlower > 0.66 ? vec3(0.8, 0.78, 0.68) : vFlower > 0.33 ? vec3(0.78, 0.6, 0.12) : vec3(0.46, 0.3, 0.62), smoothstep(0.82, 0.92, vHc));   // flower heads
