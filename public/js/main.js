@@ -13,7 +13,7 @@ import { Hud, TEAM_CSS, gridRef, setKeyLabel, kbd } from './hud.js';
 import { createMap, resetMap, deformCrater, doorAt, setDoor, DOOR_W, DOOR_H, WATER_LEVEL, KIND, MAP_SIZE, PLAY_BOUND, impactSurface, ROAD_HALF, BRIDGE_HALF, TOWER, TOWER_FEET, TOWER_BREAKS, towerHalf, towerDirVec, towerLay, toppleTower, landTower, TOWER_TICKETS } from '/shared/map.js';
 import { createPlayerState, copyPlayerState, stepPlayer, shotDirection, shotSeed, rayPlayer, eyeHeight } from '/shared/sim.js';
 import { readSelf, readEnv, readRosterEntry, quantizeInput, E, HIT } from '/shared/protocol.js';
-import { DT, TICK_RATE, WEAPONS, START_TICKETS, FLAG, PROJ, SNAPSHOT_EVERY, PLAYER, BOOM, KW_NAMES, BTN, AMMO_CRATE, CLASS, CLASS_NAMES, ABILITY, GRENADE, CALLOUT, CALLOUT_LABELS, RIFLE_HANDLING, SURFACE, TEAM_NAMES } from '/shared/constants.js';
+import { DT, TICK_RATE, WEAPONS, START_TICKETS, FLAG, PROJ, SNAPSHOT_EVERY, PLAYER, BOOM, KW, KW_NAMES, BTN, AMMO_CRATE, CLASS, CLASS_NAMES, ABILITY, GRENADE, CALLOUT, CALLOUT_LABELS, RIFLE_HANDLING, SURFACE, TEAM_NAMES } from '/shared/constants.js';
 import {
   VT, VW, VDEF, copyVehicle, readVehFull, stepVehicle, stepSeat, newVehEvent, seatWorld, seatMuzzle, seatAim, shotSpread, TANK_MG_MIN_PITCH,
   groundTilt, rayVehicle, distToVehicle, toWorld,
@@ -165,7 +165,9 @@ const settings = {
   quality: localStorage.getItem('bf.quality') || (input.isTouch ? 'low' : 'high'),
   fov: Number(localStorage.getItem('bf.fov') || 78),
   volume: Number(localStorage.getItem('bf.vol') ?? 0.8),
-  fpsCap: Number(localStorage.getItem('bf.fpsCap')) === 30 ? 30 : 60,   // 30 or 60: never above 60 (a saved 120, 144 or unlimited becomes 60)
+  // 30, 40 (desktop) or 60: never above 60 (a saved 120, 144 or unlimited becomes 60). 40 rather than 45: every
+  // third refresh of a 120 Hz display, so evenly paced there, and halfway between 30 and 60 in frame time (25 ms)
+  fpsCap: ((v) => (v === 30 || (v === 40 && !input.isTouch) ? v : 60))(Number(localStorage.getItem('bf.fpsCap'))),
   resMode: localStorage.getItem('bf.resMode') || 'auto',
   botSkill: Number(localStorage.getItem('bf.botSkill') ?? 25),
   botSkillDirty: false,
@@ -177,6 +179,7 @@ $('#fov').value = settings.fov;
 $('#vol').value = settings.volume;
 $('#invert').checked = input.invertY;
 $('#toggleAim').checked = input.toggleAim;
+if (input.isTouch) $('#fpsCap option[value="40"]')?.remove();   // phones and tablets: 30 or 60 (and the automatic 30 fallback)
 $('#fpsCap').value = String(settings.fpsCap);
 $('#resMode').value = settings.resMode;
 // the render-resolution choices name the size they render at on this display (100% = the device's pixel budget)
@@ -1273,9 +1276,12 @@ function onEvents(r) {
       case E.HIT: { r.u8(); r.u8(); const f = r.u8(); hud.hitmarker(f & 1, f & 2); audio.hit(f & 1, f & 2); break; }
       case E.VHIT: { r.u8(); const dmg = r.u16(), dead = r.u8(); hud.hitmarker(false, dead); hud.vehicleHit(dmg); audio.hit(false, dead); if (dead) hud.notice('VEHICLE DESTROYED  +300', '#f2c14e', 2.5, 2); break; }
       case E.DAMAGE: {
-        const a = r.u8(), dmg = r.u8(), x = r.pos(), z = r.pos();
-        G.damageFx = Math.min(1, G.damageFx + dmg / 50);
-        G.shake = Math.min(1.2, G.shake + dmg / 120);
+        const a = r.u8(), dmg = r.u8(), x = r.pos(), z = r.pos(), kind = r.u8();
+        // any damage flashes the screen's edges red, a wire cut as much as a bullet; bullets and blasts also jolt
+        // the view a little (wire, falls and the like don't)
+        G.damageFx = Math.min(1, G.damageFx + Math.max(0.45, dmg / 50));
+        const blast = kind === KW.LAUNCHER || kind === KW.GRENADE || kind === KW.CANNON || kind === KW.HROCKETS || kind === KW.WRECK;
+        if (blast || kind === KW.RIFLE || kind === KW.MG) G.shake = Math.min(1.2, G.shake + Math.min(0.4, (blast ? 0.18 : 0.08) + dmg / 150));
         const origin = G.predVeh || G.pred;
         const angle = a === G.myId || a === 255 ? null : Math.atan2(origin.x - x, origin.z - z);
         if (angle !== null) hud.damageFrom(angle);
@@ -1773,13 +1779,20 @@ function profile(seconds = 5) {
   }, seconds * 1000));
 }
 
+let frameDue = 0;
 function frame(now) {
   requestAnimationFrame(frame);
   const raw = now - lastFrame;
   dynRes.tick(now);
-  // frame-rate cap: skip display refreshes that arrive before the next frame is due
+  // frame-rate cap: skip display refreshes that arrive before the next frame is due. Due times accumulate (one
+  // interval after the last due time, not after the last frame), so a cap the display rate doesn't divide still
+  // averages out: 40 on a 60 Hz display draws two refreshes in three (on 120 Hz, every third: evenly paced).
   const cap = fpsCap();
-  if (cap > 0 && raw < 1000 / cap - 1.5) return;
+  if (cap > 0) {
+    const iv = 1000 / cap;
+    if (now < frameDue - 1.5) return;
+    frameDue = now - frameDue > iv ? now + iv : frameDue + iv;   // fell behind (a hitch, a hidden tab): start afresh
+  }
   const dt = Math.min(0.1, raw / 1000);
   lastFrame = now;
   if (!map) return;
@@ -2168,6 +2181,10 @@ function frame(now) {
       type: 1, s0: 0.02 + Math.random() * 0.03, s1: 0.03, life: 2.5, c0: [0.6, 0.75, 0.7], a: 0.5, drag: 0.4 });
   }
   const outside = !G.indoor && (!inVeh || inVeh.type === VT.JEEP);
+  { // rain on the lens: wets in about a second out in the rain (fewer drops looking down), dries over a few seconds
+    const want = outside && G.alive ? G.env.rain * smoothstep(-0.7, 0.15, pitch) : 0;
+    G.lensWet = (G.lensWet || 0) + (want - (G.lensWet || 0)) * (1 - Math.exp(-dt * (want > (G.lensWet || 0) ? 1.5 : 0.35)));
+  }
   screenFx(eye, fov, dt);
   pm('viewmodel+lights');
   const perfT1 = performance.now();
@@ -2181,7 +2198,7 @@ function frame(now) {
     lights: allLights, flags: flagUniform, benders, cloths: flagCloths,
     post: {
       underDepth: underwater ? WATER_LEVEL - eye[1] : 0, fade: camFade, damage: G.damageFx * 0.8, aberration: G.aberr * 0.06 + G.damageFx * 0.02, flash: G.flash, underwater,
-      health: G.alive ? G.health / 100 : G.deathCam ? Math.min(1, (G.overhead || 0) * 2.5) : 1, rainLens: outside && pitch > -0.3 ? G.env.rain : 0,
+      health: G.alive ? G.health / 100 : G.deathCam ? Math.min(1, (G.overhead || 0) * 2.5) : 1, rainLens: G.lensWet,
       suppress: G.alive ? G.suppress : 0, heat: heatU, shocks: shockU, mini: spectating && !window.BF?.camOverride ? 1 : 0,
     },
   });
@@ -3025,9 +3042,9 @@ const dynRes = {
       else if (a < goal * 1.05) this.slowSince = 0;
     }
     const s = renderer.dynScale;
-    // margins: how far over budget counts as missing, and how far under the scale that last missed it settles.
-    // Touch devices keep more in hand (a phone heats up and slows down, and a dip is felt more than a sharper image)
-    const miss = goal * (input.isTouch ? 1.04 : 1.08), below = input.isTouch ? 0.08 : 0.015;
+    // margins: how far over budget counts as missing (4%), and how far under the scale that last missed it settles
+    // (8%): a little in hand, since a dip is felt more than a slightly softer image is seen
+    const miss = goal * 1.04, below = 0.08;
     if (this.down) {   // the last step down: did it buy anything?
       const d = this.down; this.down = null;
       if (a > d.a * 0.95 && a > miss) {   // no: the pixels aren't the problem - put it back and stay there for now

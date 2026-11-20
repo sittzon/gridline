@@ -2035,6 +2035,44 @@ uniform float uSharpen;    // contrast-adaptive sharpening amount (more at reduc
 out vec4 o;
 vec3 aces(vec3 x){ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
 float h(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * .1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
+// Rain on the lens. Beads: splashes that appear at random and shrink as they dry. Runners: a few bigger drops that
+// slide down, wobbling, and leave a trail of tiny beads. Each drop is a little lens: it bends the image behind it
+// (off), darkens at its rim (rim) and catches a glint of light (glint). w: how wet the lens is (0..1).
+void lensDrops(vec2 uv, float w, float t, out vec2 off, out float rim, out float glint){
+  off = vec2(0.0); rim = 0.0; glint = 0.0;
+  vec2 asp = vec2(uAspect, 1.0);
+  for (int L = 0; L < 2; L++) {   // beads at two sizes
+    float sc = L == 0 ? 9.0 : 17.0;
+    vec2 g = uv * asp * sc + float(L) * 37.0, id = floor(g);
+    float r = h(id + 1.7), period = 2.5 + r * 3.0, life = fract(t / period + r * 7.0);
+    if (r > w * (L == 0 ? 0.45 : 0.75)) continue;   // wetter: more cells hold a bead
+    vec2 c = fract(g) - 0.5 - (vec2(h(id + 3.1), h(id + 7.7)) - 0.5) * 0.6;
+    float rad = (L == 0 ? 0.15 : 0.12) * (0.55 + 0.45 * h(id + 9.2)) * (1.0 - smoothstep(0.15, 1.0, life)) * smoothstep(0.0, 0.03, life);
+    if (rad <= 0.0) continue;
+    vec2 q = c / rad * vec2(1.0, 0.85);            // a little taller than wide: it sags
+    float d = dot(q, q);
+    if (d < 1.0) { float z = sqrt(1.0 - d); off -= q * (1.0 - z) * rad / sc * 0.7; rim = max(rim, smoothstep(0.55, 1.0, d) * 0.5); glint = max(glint, smoothstep(0.9, 1.0, dot(normalize(vec3(-q, z)), normalize(vec3(-0.35, 0.45, 0.8))))); }
+  }
+  // runners: a few columns, each with a drop sliding down now and then
+  // quick: a runner crosses the screen in a second or two; narrow, a little longer than wide
+  vec2 g = uv * asp * vec2(9.0, 1.0); float col = floor(g.x), cr = h(vec2(col, 4.3));
+  if (cr < w * 0.7) {
+    float ph = fract(t * (0.3 + cr * 0.18) + h(vec2(col, 8.1)));   // each cycle: across the screen in its first third, then a pause
+    float x = 0.5 + 0.14 * sin(uv.y * 31.0 + col * 3.0) * (0.4 + h(vec2(col, 2.2)));   // wobbles as it finds a path
+    vec2 c = vec2(fract(g.x) - x, (1.0 - ph * 3.0) - uv.y) * vec2(1.0 / 9.0 * uAspect, 1.0);   // drop centre slides top to bottom
+    float rad = 0.0055 + 0.003 * cr;
+    vec2 q = c / rad * vec2(1.0, 0.6);
+    float d = dot(q, q);
+    if (d < 1.0) { float z = sqrt(1.0 - d); off -= q * (1.0 - z) * rad * 1.4; rim = max(rim, smoothstep(0.5, 1.0, d) * 0.7); glint = max(glint, smoothstep(0.88, 1.0, dot(normalize(vec3(-q, z)), normalize(vec3(-0.35, 0.45, 0.8))))); }
+    // its trail: tiny beads left above it
+    float above = uv.y - (1.0 - ph * 3.0);
+    if (above > 0.0 && above < 0.18 && abs(c.x) < rad * 0.6) {
+      float bead = fract(uv.y * 90.0 + col), bd = length(vec2(c.x / (rad * 0.5), (bead - 0.5) * 3.0));
+      float k = smoothstep(1.0, 0.4, bd) * (1.0 - above / 0.18) * step(0.55, h(vec2(col, floor(uv.y * 90.0))));
+      off -= vec2(c.x, 0.0) * k * 0.4; rim = max(rim, k * 0.3);
+    }
+  }
+}
 float vn(vec2 p){ vec2 i = floor(p), f = fract(p); vec2 u = f * f * (3.0 - 2.0 * f);
   return mix(mix(h(i), h(i + vec2(1, 0)), u.x), mix(h(i + vec2(0, 1)), h(i + vec2(1, 1)), u.x), u.y); }
 void main(){
@@ -2057,13 +2095,8 @@ void main(){
   }
   if (uUnderwater > 0.5) uv += vec2(sin(uv.y * 22.0 + uTime * 2.1) + sin(uv.y * 47.0 - uTime * 3.3) * 0.4, cos(uv.x * 19.0 + uTime * 1.7) + cos(uv.x * 41.0 + uTime * 2.9) * 0.4) * 0.0035;
   // raindrops on the lens
-  if (uRainLens > 0.01) {
-    vec2 g = uv * vec2(18.0, 10.0); vec2 id = floor(g);
-    float r = h(id); float life = fract(uTime * 0.25 + r);
-    vec2 c = fract(g) - 0.5 - (vec2(h(id + 3.1), h(id + 7.7)) - 0.5) * 0.5;
-    float drop = smoothstep(0.18, 0.05, length(c * vec2(1.0, 0.8))) * step(1.0 - uRainLens * 0.35, r) * (1.0 - life);
-    uv -= c * drop * 0.05;
-  }
+  float lensRim = 0.0, lensGlint = 0.0;
+  if (uRainLens > 0.01) { vec2 o; lensDrops(vUV, uRainLens, uTime, o, lensRim, lensGlint); uv += o; }
   vec2 dc = uv - 0.5;
   float ab = uAberration * dot(dc, dc);
   vec3 c;
@@ -2071,6 +2104,10 @@ void main(){
   c.g = texture(uScene, uv).g;
   c.b = texture(uScene, uv + dc * ab).b;
   c = max(c, vec3(0.0));                 // never feed negative colour to the tone curve
+  if (lensRim + lensGlint > 0.0) {         // raindrops: a darker rim, and a glint as bright as the scene around it allows
+    float lum = dot(c, vec3(0.3, 0.55, 0.15));
+    c = c * (1.0 - lensRim * 0.35) + vec3(0.9, 0.95, 1.0) * lensGlint * (0.15 + lum * 0.8);
+  }
   if (uSharpen > 0.0) {
     // contrast-adaptive sharpening: a negative-lobe cross, weaker where local contrast is already high, clamped to the
     // neighbourhood so edges never ring. Recovers detail lost to a reduced render resolution and the resolve.

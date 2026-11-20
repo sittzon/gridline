@@ -702,7 +702,7 @@ export class Game {
       }
       for (const id of v.occ) {
         const o = id >= 0 && this.players.get(id);
-        if (o) { const src = attacker ? attacker.s : o.s; this.evTo(o).u8(E.DAMAGE).u8(attacker ? attacker.id : 255).u8(Math.min(255, Math.round(amount / 8))).pos(src.x).pos(src.z); }
+        if (o) { const src = attacker ? attacker.s : o.s; this.evTo(o).u8(E.DAMAGE).u8(attacker ? attacker.id : 255).u8(Math.min(255, Math.round(amount / 8))).pos(src.x).pos(src.z).u8(kw ?? KW.WORLD); }
       }
     }
     if (v.hp <= 0) this.destroyVehicle(v, attacker);
@@ -1025,7 +1025,7 @@ export class Game {
     victim.health -= amount;
     victim.lastDamageTick = this.tick;
     const src = attacker ? attacker.s : victim.s;
-    this.evTo(victim).u8(E.DAMAGE).u8(attacker ? attacker.id : 255).u8(Math.min(255, amount)).pos(src.x).pos(src.z);
+    this.evTo(victim).u8(E.DAMAGE).u8(attacker ? attacker.id : 255).u8(Math.min(255, amount)).pos(src.x).pos(src.z).u8(weapon ?? KW.WORLD);
     const killed = victim.health <= 0;
     if (attacker && attacker !== victim) {
       this.evTo(attacker).u8(E.HIT).u8(victim.id).u8(Math.min(255, amount)).u8((head ? 1 : 0) | (killed ? 2 : 0));
