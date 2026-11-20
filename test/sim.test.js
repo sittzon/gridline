@@ -929,3 +929,16 @@ test('a bot shot at hides, then turns on whoever shot it before anyone else', as
   bot.bot.scan();
   assert.equal(bot.bot.target, shooter, 'and the shooter is its target, though behind it');
 });
+
+test('a captured vehicle changes side but keeps its make (model and paint)', async () => {
+  const { VT } = await import('../shared/vehicles.js');
+  const g = new Game({ seed: 1337, bots: 0, log: () => {} });
+  const heli = g.vehicles.find((v) => v.type === VT.HELI && v.team === 0);
+  assert.ok(heli && heli.make === 0, 'a team 0 helicopter, made by team 0');
+  const p = g.addPlayer('thief', 'tok'); p.team = 1; g.spawn(p, 255);
+  Object.assign(p.s, { x: heli.x + 2, y: heli.y, z: heli.z });
+  g.tryEnter(p);
+  assert.equal(p.s.veh, heli.id, 'in the enemy helicopter');
+  assert.equal(heli.team, 1, 'it fights for its crew now');
+  assert.equal(heli.make, 0, 'but stays the model it was built as');
+});

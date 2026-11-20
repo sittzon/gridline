@@ -1135,7 +1135,7 @@ function onSnapshot(r) {
   for (let i = 0; i < nv; i++) {
     const id = r.u8(), b = r.u8();
     const v = {
-      id, type: b & 3, team: (b >> 2) & 1, alive: (b >> 3) & 1, burning: (b >> 4) & 1, onGround: (b >> 5) & 1, alt: (b >> 6) & 1,
+      id, type: b & 3, team: (b >> 2) & 1, alive: (b >> 3) & 1, burning: (b >> 4) & 1, onGround: (b >> 5) & 1, alt: (b >> 6) & 1, make: (b >> 7) & 1,
       x: r.pos(), y: r.pos(), z: r.pos(), yaw: (r.u16() / 65535) * Math.PI * 2 - Math.PI, pitch: r.i8() / 100, roll: r.i8() / 100,
       turret: (r.u16() / 65535) * Math.PI * 2 - Math.PI, gun: r.i16() / 10000, hp: r.u8() / 255, occ: r.u8(), throttle: r.i8() / 127,
       vx: r.i16() / 64, vy: r.i16() / 64, vz: r.i16() / 64,
@@ -2387,7 +2387,7 @@ function updateVehiclesRender(renderTick, dt) {
     rv.vx = lerp(va.vx, vb.vx, tt); rv.vy = lerp(va.vy, vb.vy, tt); rv.vz = lerp(va.vz, vb.vz, tt);
     rv.pitchS = lerp(va.pitch, vb.pitch, tt); rv.rollS = lerp(va.roll, vb.roll, tt);
     const src = tt < 0.5 ? va : vb;
-    Object.assign(rv, { type: src.type, team: src.team, alive: src.alive, burning: src.burning, onGround: src.onGround, hp: src.hp, occ: src.occ, throttle: src.throttle });
+    Object.assign(rv, { type: src.type, team: src.team, make: src.make, alive: src.alive, burning: src.burning, onGround: src.onGround, hp: src.hp, occ: src.occ, throttle: src.throttle });
     // own vehicle as driver: render the predicted state (no interpolation delay)
     if (G.pred.veh === id && G.pred.seat === 0 && G.predVeh && G.alive) {
       const al = clamp(G.acc / DT, 0, 1), P = G.prevVeh, Q = G.predVeh, o = G.vehVisOff;

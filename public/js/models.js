@@ -333,9 +333,10 @@ const LENS = [0.42, 0.42, 0.38];
 export function writeVehicle(w, v) {
   LODK = v.lod ?? (v.far ? 2 : 0); FAR = LODK >= 2;
   const dead = !v.alive;
-  const paint = dead ? DARK : TEAM_PAINT[v.team] || TEAM_PAINT[0];
+  const make = v.make ?? v.team;   // the side it was built for: a captured vehicle keeps its looks (v.team is its crew's)
+  const paint = dead ? DARK : TEAM_PAINT[make] || TEAM_PAINT[0];
   const A = dead ? MAT.WRECK : MAT.ARMOR;
-  const band = TEAM[v.team]?.band || TEAM[0].band;
+  const band = TEAM[make]?.band || TEAM[0].band;
   // suspension (client-side, visual): the tank rides it as a whole (stiff, small); the jeep's body sits on its springs
   // while the wheels stay on the ground
   const S = v.susp, tank = v.type === 0;
@@ -886,7 +887,7 @@ const TANKS = [
   { p: 'tankb', wheels: 6, w0: -2.35, dw: 0.92, wy: 0.42, wd: 0.78, idler: [-3.0, 0.72, 0.6], sprocket: [3.0, 0.74, 0.68], mg: 'jeepb', stripe: [1.5, 0.2, 0.2], whips: [[0.8, 1.4, 1.3, 1.4], [-0.8, 1.2, 1.3, 1.0]],
     path: trackPath([[-2.35, 0.42, 0.42], [2.25, 0.42, 0.42], [3.0, 0.74, 0.37], [-3.0, 0.72, 0.33]]) },
 ];
-const variant = (list, v) => (v.team === 1 && MESH[list[1].p + (list === JEEPS ? '_body' : list === TANKS ? '_hull' : '_body')] !== undefined ? list[1] : list[0]);
+const variant = (list, v) => ((v.make ?? v.team) === 1 && MESH[list[1].p + (list === JEEPS ? '_body' : list === TANKS ? '_hull' : '_body')] !== undefined ? list[1] : list[0]);
 
 function writeTankMesh(w, v, paint, A, band, dead) {
   const R = vRoot, K = variant(TANKS, v), M = (n) => MESH[K.p + n];

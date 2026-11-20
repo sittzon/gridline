@@ -98,6 +98,7 @@ export class Game {
   makeVehicle(id, sp) {
     const v = createVehicle(id, sp.type, sp.team, sp.x, this.map.heightAt(sp.x, sp.z) + (sp.type === VT.HELI ? 0 : 0.05), sp.z, sp.yaw);
     v.spawn = sp; v.occ = [-1, -1, -1, -1]; v.hist = new Float32Array(HISTORY_TICKS * VHIST);
+    v.make = sp.team;   // the team it was built for: its model and paint, kept when the other side takes it (v.team follows the crew)
     v.stepTick = -99; v.respawnTick = 0; v.wreckUntil = 0; v.hidden = 0; v.lastDamageTick = -9999; v.lastAttacker = -1; v.emptySince = this.tick || 0;
     v.claim = -1; v.claimUntil = 0;
     return v;
@@ -1369,7 +1370,7 @@ export class Game {
       const D = VDEF[v.type];
       let occ = 0;
       for (let i = 0; i < 4; i++) if (v.occ[i] >= 0) occ |= 1 << i;
-      c.u8(v.id).u8(v.type | (v.team << 2) | (v.alive << 3) | ((v.hp < D.hp * 0.3 ? 1 : 0) << 4) | (v.onGround << 5) | ((v.w[0].alt & 1) << 6));
+      c.u8(v.id).u8(v.type | (v.team << 2) | (v.alive << 3) | ((v.hp < D.hp * 0.3 ? 1 : 0) << 4) | (v.onGround << 5) | ((v.w[0].alt & 1) << 6) | ((v.make ?? v.team) << 7));
       c.pos(v.x).pos(v.y).pos(v.z);
       c.u16(((wrapAngle(v.yaw) + Math.PI) / (Math.PI * 2)) * 65535).i8(v.pitch * 100).i8(v.roll * 100);
       c.u16(((wrapAngle(v.turret) + Math.PI) / (Math.PI * 2)) * 65535).i16(v.gun * 10000);
