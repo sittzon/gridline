@@ -284,7 +284,7 @@ function sidebar(w, maxRows) {
     add(fg(DIM) + pad('name', 12) + pad('class', 6) + ' K/D    score  ping');
     for (const p of list.slice(0, per)) {
       const live = st.players.get(p.id), dead = !live?.alive;
-      add(fg(dead ? DIM : TEAM[team]) + pad(p.name, 12) + fg(DIM) + pad((CLASS_NAMES?.[p.cls] || '').slice(0, 5).toLowerCase(), 6) + fg(TEXT) + ` ${String(p.kills).padStart(2)}/${String(p.deaths).padEnd(3)} ${String(p.score).padStart(5)}  ${p.bot ? fg(DIM) + 'bot' : `${p.ping}ms`}`);
+      add(fg(dead ? DIM : TEAM[team]) + pad(p.name, 12) + fg(DIM) + pad((CLASS_NAMES?.[p.cls] || '').slice(0, 5).toLowerCase(), 6) + fg(TEXT) + ` ${String(p.kills).padStart(2)}/${String(p.deaths).padEnd(3)} ${String(p.score).padStart(5)}  ${p.bot ? fg(DIM) + 'bot' : ss?.muted?.includes(p.id) ? fg(RED) + 'muted' : `${p.ping}ms`}`);
     }
     if (list.length > per) add(fg(DIM) + `+${list.length - per} more`);
     if (team === 0) add();
@@ -304,17 +304,20 @@ function paint(lines, rows) {
 
 // ---------------- commands ----------------
 const hhmm = (h) => `${String(Math.floor(h)).padStart(2, '0')}:${String(Math.round((h % 1) * 60) % 60).padStart(2, '0')}`;
-const CMDS = ['time', 'weather', 'bots', 'kick', 'map', 'reset'], WEATHERS = ['clear', 'overcast', 'rain', 'storm', 'dynamic', 'sandstorm', 'blizzard'];   // (sandstorm / blizzard: storm, by the biome's name)
+const CMDS = ['time', 'weather', 'bots', 'kick', 'mute', 'team', 'teams', 'map', 'reset'], WEATHERS = ['clear', 'overcast', 'rain', 'storm', 'dynamic', 'sandstorm', 'blizzard'];   // (sandstorm / blizzard: storm, by the biome's name)
 const NAMED_HOURS = { dawn: 6, morning: 8.5, noon: 12, afternoon: 15, dusk: 19, evening: 20.5, night: 23, midnight: 0 };
 function cmdHint(line) {
   const [c] = line.trim().split(/\s+/);
   if (c === 'time') return '06:30 · 21.5 · dawn noon dusk night   (Enter run · Esc cancel)';
   if (c === 'weather') return ['clear', 'overcast', 'rain', 'storm', 'dynamic'].map((w) => { const n = presetWord(w, st.map?.biome); return n === w ? w : `${w} (${n})`; }).join(' · ') + '   (Tab completes)';
   if (c === 'kick') return 'name or #id   (Tab completes)';
+  if (c === 'mute') return 'name or #id: silence their chat, or let them speak again   (Tab completes)';
+  if (c === 'teams') return 'even the teams out: bots first, then the humans lowest on the scoreboard   (asks y/n)';
+  if (c === 'team') return 'name or #id [north | south]: to the other side, or the one named   (Tab completes)';
   if (c === 'bots') return `difficulty 0-100 or ${BOT_SKILL_NAMES.map(([, n]) => n.toLowerCase()).join(' / ')}   (now ${st.stats?.botDifficulty ?? '?'}%)`;
   if (c === 'map') return 'Hand-crafted · ' + (st.stats?.authoredLevels ?? AUTHORED_LEVELS).map((l) => l.name).join(' / ') + '   |   seed or next · Tab completes';
   if (c === 'reset') return 'start this round over on the same map   (asks y/n)';
-  return 'time · weather · bots · kick · map · reset';
+  return 'time · weather · bots · kick · mute · team · teams · map · reset';
 }
 function completions(line) {
   const parts = line.split(' '), last = parts[parts.length - 1].toLowerCase();
@@ -322,7 +325,8 @@ function completions(line) {
   if (parts[0] === 'weather') return WEATHERS.filter((x) => x.startsWith(last));
   if (parts[0] === 'time') return Object.keys(NAMED_HOURS).filter((x) => x.startsWith(last));
   if (parts[0] === 'bots') return BOT_SKILL_NAMES.map(([, n]) => n.toLowerCase()).filter((x) => x.startsWith(last));
-  if (parts[0] === 'kick') return [...st.roster.values()].map((p) => p.name).filter((n) => n.toLowerCase().startsWith(last));
+  if (parts[0] === 'kick' || parts[0] === 'mute' || (parts[0] === 'team' && parts.length === 2)) return [...st.roster.values()].filter((p) => parts[0] !== 'mute' || !p.bot).map((p) => p.name).filter((n) => n.toLowerCase().startsWith(last));
+  if (parts[0] === 'team') return ['north', 'south'].filter((x) => x.startsWith(last));
   if (parts[0] === 'map') {
     const levels = st.stats?.authoredLevels ?? AUTHORED_LEVELS;
     return [...new Set([...levels.map((l) => l.key), 'next', ...(st.stats?.levels || []).map(String)])].filter((x) => x.startsWith(last));
@@ -341,6 +345,16 @@ function typeKey(c) {
   else if (c.length > 1 && !c.startsWith('\x1b')) st.cmd += c.replace(/[\x00-\x1f]/g, '');   // pasted text
   frame();
 }
+// a player by #id or name (exact, else the only one it starts): the player, a 'which one?' message, or null
+function findPlayer(arg) {
+  if (!arg) return null;
+  if (/^#\d+$/.test(arg)) return st.roster.get(Number(arg.slice(1))) || null;
+  const all = [...st.roster.values()], a = arg.toLowerCase();
+  const hits = all.filter((q) => q.name.toLowerCase() === a);
+  const pre = hits.length ? hits : all.filter((q) => q.name.toLowerCase().startsWith(a));
+  if (pre.length > 1) return `which one? ${pre.map((q) => `${q.name} #${q.id}`).join(', ')}`;
+  return pre[0] || null;
+}
 function say(text, ok) { st.msg = { text, ok, until: Date.now() + 6000 }; }
 async function runCommand(line) {
   const [c, ...rest] = line.split(/\s+/), arg = rest.join(' ');
@@ -358,18 +372,16 @@ async function runCommand(line) {
     const v = named >= 0 ? Math.round(((named ? BOT_SKILL_NAMES[named - 1][0] : 0) + Math.min(100, BOT_SKILL_NAMES[named][0])) / 2) : Number(a.replace('%', ''));
     if (!a || !Number.isFinite(v) || v < 0 || v > 100) return say(cmdHint('bots'), false);
     body = { cmd: 'bots', difficulty: v };
-  } else if (c === 'kick') {
-    let p = null;
-    if (/^#\d+$/.test(arg)) p = st.roster.get(Number(arg.slice(1)));
-    else {
-      const all = [...st.roster.values()], a = arg.toLowerCase();
-      const hits = all.filter((q) => q.name.toLowerCase() === a);
-      const pre = hits.length ? hits : all.filter((q) => q.name.toLowerCase().startsWith(a));
-      if (pre.length > 1) return say(`kick: which one? ${pre.map((q) => `${q.name} #${q.id}`).join(', ')}`, false);
-      p = pre[0];
-    }
-    if (!arg || !p) return say('kick: no such player', false);
-    body = { cmd: 'kick', id: p.id };
+  } else if (c === 'kick' || c === 'mute' || c === 'team') {
+    let who = arg, team;
+    if (c === 'team') { const m = /\s+(north|south)$/i.exec(arg); if (m) { team = m[1].toLowerCase() === 'south' ? 1 : 0; who = arg.slice(0, m.index); } }
+    const p = findPlayer(who.trim());
+    if (typeof p === 'string') return say(`${c}: ${p}`, false);
+    if (!p) return say(`${c}: no such player`, false);
+    body = c === 'team' ? { cmd: 'team', id: p.id, ...(team === undefined ? {} : { team }) } : { cmd: c, id: p.id };
+  } else if (c === 'teams') {
+    st.confirm = { text: 'Even the teams out now? Bots move first, then the humans lowest on the scoreboard (y/n)', body: { cmd: 'teams' } };
+    return;
   } else if (c === 'map') {
     const level = arg.toLowerCase() === 'next' ? 'next' : parseLevelKey(arg);
     if (level === null) return say(cmdHint('map'), false);
@@ -379,7 +391,7 @@ async function runCommand(line) {
   } else if (c === 'reset') {
     st.confirm = { text: `Restart the round now on ${st.map ? levelLabel(st.map.level) : 'this map'}? Tickets, flags and destruction reset (y/n)`, body: { cmd: 'reset' } };
     return;
-  } else return say(`unknown command "${c}" — time · weather · bots · kick · map · reset`, false);
+  } else return say(`unknown command "${c}" — time · weather · bots · kick · mute · team · teams · map · reset`, false);
   return send(body);
 }
 async function send(body) {

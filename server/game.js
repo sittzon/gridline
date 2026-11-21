@@ -2,7 +2,7 @@
 // compensation, projectiles, destruction, terrain deformation, environment, snapshots & events.
 import {
   TICK_RATE, DT, SNAPSHOT_EVERY, MAX_PLAYERS, LAG_COMP_MAX_TICKS, HISTORY_TICKS, START_TICKETS,
-  RESPAWN_TIME, ROUND_END_TIME, PLAYER, WEAPONS, GRENADE, PROJ, FLAG, PROTOCOL_VERSION, BTN, BOOM, KW, CLASS, ABILITY, SQUAD_SPAWN, SQUAD_SIZE, SQUAD_NAMES, CALLOUT, SURFACE,
+  RESPAWN_TIME, ROUND_END_TIME, PLAYER, WEAPONS, GRENADE, PROJ, FLAG, PROTOCOL_VERSION, BTN, BOOM, KW, CLASS, ABILITY, SQUAD_SPAWN, SQUAD_SIZE, SQUAD_NAMES, CALLOUT, SURFACE, TEAM_NAMES,
 } from '../shared/constants.js';
 import { createMap, WATER_LEVEL, supportCosts, damageBoxesInRadius, damageBox, destroyBox, settleStructures, resetMap, deformCrater, KIND, impactSurface, TOWER, towerFallDir, toppleTower, landTower, doorAt, doorUsable, setDoor, TOWER_TICKETS } from '../shared/map.js';
 import {
@@ -250,6 +250,49 @@ export class Game {
     return p.name;
   }
 
+  // the commander's moderation (server/index.js /api/admin): mute a player's chat (on, off, or toggle), move a player
+  // to a team whatever the balance (the other one by default; a soldier on the field dies and redeploys there), and
+  // even the teams out - bots first, then the humans lowest on the scoreboard, until they're within one
+  mute(id, on = null) {
+    const p = this.players.get(id);
+    if (!p || p.bot) return null;
+    p.muted = on === null ? !p.muted : !!on;
+    this.log(`[admin] ${p.muted ? 'muted' : 'unmuted'} ${p.name}`);
+    if (p.conn) this.evTo(p).u8(E.CHAT).u8(255).str(p.muted ? 'You are muted by the server admin' : 'You can chat again');
+    return { name: p.name, muted: p.muted };
+  }
+  movePlayer(p, team) {
+    if (p.alive) this.kill(p, null, KW.WORLD, false, true);   // (as a player's own team switch: no kill credited)
+    this.assignSquad(p, team);
+    this.rosterDirty = true;
+  }
+  moveToTeam(id, team = null) {
+    const p = this.players.get(id);
+    if (!p) return null;
+    const to = team === null ? 1 - p.team : team & 1;
+    if (to === p.team) return { name: p.name, team: to, moved: false };
+    this.movePlayer(p, to);
+    this.log(`[admin] moved ${p.name} to team ${to}`);
+    this.chat(-1, `${p.name} was moved to ${TEAM_NAMES[to]}`);
+    this.balanceBots();
+    return { name: p.name, team: to, moved: true };
+  }
+  rebalanceTeams() {
+    const moved = [];
+    for (let i = 0; i < 64; i++) {
+      const c = this.teamCounts();
+      if (Math.abs(c[0] - c[1]) <= 1) break;
+      const big = c[0] > c[1] ? 0 : 1, list = [...this.players.values()].filter((q) => q.team === big);
+      const p = list.find((q) => q.bot) || list.filter((q) => !q.bot).sort((a, b) => (a.alive - b.alive) || (a.score - b.score))[0];
+      if (!p) break;
+      this.movePlayer(p, 1 - big);
+      if (!p.bot) moved.push(p.name);
+    }
+    if (moved.length) this.chat(-1, `Teams balanced: ${moved.join(', ')} moved`);
+    this.log(`[admin] teams balanced (${moved.length} players moved)`);
+    return { counts: this.teamCounts(), moved };
+  }
+
   sendKick(ws, reason) {
     const w = new Writer(64); w.u8(S.KICK).str(reason);
     ws.send(w.bytes());
@@ -361,7 +404,8 @@ export class Game {
       case C.SPAWN: { p.spawnChoice = r.u8(); const c = r.left ? r.u8() : p.cls; if (c <= CLASS.ENGINEER) p.cls = c; this.rosterDirty = true; break; }   // class byte optional
       case C.CHAT: {
         const msg = r.str().replace(/[\u0000-\u001f]/g, '').trim().slice(0, 120);
-        if (msg && p.chatBudget-- > 0) this.chat(p.id, msg);
+        if (msg && p.muted) { if (p.conn) this.evTo(p).u8(E.CHAT).u8(255).str('You are muted by the server admin'); }   // (only they hear it)
+        else if (msg && p.chatBudget-- > 0) this.chat(p.id, msg);
         break;
       }
       case C.TEAM: {

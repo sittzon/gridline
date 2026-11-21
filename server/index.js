@@ -187,6 +187,18 @@ function adminCommand(c) {
     log(`[admin] bot difficulty -> ${Math.round(v)}%`);
     return { ok: true, msg: `bots now ${botSkillName(Math.round(v))} (${Math.round(v)}%)` };
   }
+  if (c.cmd === 'mute') {
+    const r = game.mute(Number(c.id), c.on === undefined ? null : !!c.on);
+    return r ? { ok: true, msg: `${r.name} ${r.muted ? 'muted' : 'unmuted'}` } : { ok: false, error: 'no such player (bots have nothing to say)' };
+  }
+  if (c.cmd === 'team') {
+    const r = game.moveToTeam(Number(c.id), c.team === undefined ? null : Number(c.team));
+    return r ? { ok: true, msg: r.moved ? `${r.name} moved to ${r.team ? 'SOUTH' : 'NORTH'}` : `${r.name} is already ${r.team ? 'SOUTH' : 'NORTH'}` } : { ok: false, error: 'no such player' };
+  }
+  if (c.cmd === 'teams') {
+    const r = game.rebalanceTeams();
+    return { ok: true, msg: `teams ${r.counts[0]} / ${r.counts[1]}${r.moved.length ? ` · moved ${r.moved.join(', ')}` : ' · no humans moved'}` };
+  }
   if (c.cmd === 'kick') {
     const name = game.kick(Number(c.id), c.reason ? String(c.reason).slice(0, 80) : undefined);
     return name ? { ok: true, msg: `kicked ${name}` } : { ok: false, error: 'no such player' };
@@ -208,7 +220,7 @@ const server = http.createServer((req, res) => {
     return res.end(JSON.stringify({ ...game.info(), ...liveStats, sockets: [...perIp.values()].reduce((a2, b) => a2 + b, 0), viewers: game.spectators.size,
       rssMB: Math.round(m.rss / 1048576), heapMB: Math.round(m.heapUsed / 1048576), seeds: game.seeds, nextSeed: levelDefinition(game.nextLevel).seed,
       levels: game.levels, nextLevel: game.nextLevel, authoredLevels: AUTHORED_LEVELS.map(({ key, name }) => ({ key, name })),
-      spawnDeaths: [...game.spawnDeaths.values()], lastRound: game.lastRound ?? null, botDifficulty: Math.round(game.botDifficulty * 100), protocol: game.info().version, env: game.env.admin(), lan: HOST === '127.0.0.1' || HOST === 'localhost' ? [] : lanAddresses() }));
+      spawnDeaths: [...game.spawnDeaths.values()], lastRound: game.lastRound ?? null, botDifficulty: Math.round(game.botDifficulty * 100), muted: [...game.players.values()].filter((p) => p.muted).map((p) => p.id), protocol: game.info().version, env: game.env.admin(), lan: HOST === '127.0.0.1' || HOST === 'localhost' ? [] : lanAddresses() }));
   }
   // admin commands from tools/commander.js. Loopback only, and never from a browser: a page can't send the custom
   // header without a CORS preflight (which gets no answer), and browsers always add Origin to a POST.

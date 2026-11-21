@@ -1434,3 +1434,39 @@ test('bot numbers per level: bigger levels fill to the player limit, standard on
   assert.equal(new Game({ level: 42, bots: 0, botFill: true, log: () => {} }).botTarget, 0, 'BOTS=0: none');
   assert.equal(new Game({ level: 42, bots: 10, log: () => {} }).botTarget, 10, 'without botFill: BOTS everywhere');
 });
+
+test('commander moderation: mute a player\'s chat, move a player to a team, even the teams out', async () => {
+  const { EventEmitter } = await import('node:events');
+  const { C, E, Writer } = await import('../shared/protocol.js');
+  const { PROTOCOL_VERSION } = await import('../shared/constants.js');
+  const g = new Game({ bots: 0, log: () => {} });
+  const join = (name) => {
+    const ws = Object.assign(new EventEmitter(), { open: true, bufferedAmount: 0, send() {}, close() { this.open = false; }, terminate() { this.open = false; } });
+    g.handleConnection(ws, 'test-' + name);
+    ws.emit('message', Buffer.from(new Writer().u8(C.HELLO).u16(PROTOCOL_VERSION).str('').str(name).bytes()), true);
+    return { ws, p: [...g.players.values()].find((q) => q.name === name) };
+  };
+  const a = join('Alpha'), b = join('Bravo');
+  // mute: their chat goes nowhere (no CHAT event for everyone), unmute and it does again
+  const chats = () => { let n = 0; const orig = g.chat.bind(g); g.chat = (...x) => { n++; return orig(...x); }; return () => n; };
+  assert.equal(g.mute(a.p.id).muted, true);
+  let count = chats();
+  a.ws.emit('message', Buffer.from(new Writer().u8(C.CHAT).str('hello').bytes()), true);
+  assert.equal(count(), 0, 'a muted player\'s chat is dropped');
+  assert.equal(g.mute(a.p.id).muted, false);
+  a.ws.emit('message', Buffer.from(new Writer().u8(C.CHAT).str('hello').bytes()), true);
+  assert.equal(count(), 1, 'unmuted: heard again');
+  assert.equal(g.mute(9999), null, 'no such player');
+  // move: whatever the balance
+  const t0 = a.p.team, r = g.moveToTeam(a.p.id);
+  assert.ok(r.moved && a.p.team === 1 - t0, 'moved to the other side');
+  assert.equal(g.moveToTeam(a.p.id, 1 - t0).moved, false, 'already there');
+  // rebalance: four humans piled on one side end up two and two
+  const c = join('Charlie'), d = join('Delta');
+  for (const q of [a, b, c, d]) g.moveToTeam(q.p.id, 0);
+  assert.deepEqual(g.teamCounts(), [4, 0]);
+  const rb = g.rebalanceTeams();
+  assert.deepEqual(rb.counts, [2, 2], 'even again');
+  assert.equal(rb.moved.length, 2);
+  void E;
+});
