@@ -104,7 +104,13 @@ Each phase ends with `npm test` green, the fingerprint GOLDEN unchanged and byte
    `installPrompt`; `protocolReload` in `main.js` is now a call to it with Gridline's messages.
    `test/engine-pwa.test.js` runs the generated worker.)*
 4. **Platform.** Input, audio core, mesh loader and devtools become engine code plus Gridline's settings
-   (`CONTROLS`, sounds, `RELOAD_KEYS`).
+   (`CONTROLS`, sounds, `RELOAD_KEYS`). *(done: `engine/input/devices.js` - `InputDevices`, subclassed by Gridline's `Input`
+   with its bindings, touch buttons and the input frame (`sample()`); `menu.js` - `PadMenu`, `VirtualCursor`;
+   `engine/audio/core.js` - `AudioCore`, subclassed by Gridline's `Audio` with every sound; `engine/assets/meshes.js`
+   - `loadMeshes` (was `public/js/meshes.js`); `engine/devtools/profiler.js` - `FrameProfiler` (behind `BF.prof`),
+   `BootLog` (`BF.boot`). Staying in the game: `bench.js` (its views come from Gridline's map), the perf overlay
+   (Gridline's readouts) and the terminal commander, whose generic part (a viewer connection, the admin API) is a
+   Phase 6 candidate. `test/engine-platform.test.js`.)*
 5. **Rendering infrastructure** (riskiest). Move `Program`, the registry and `startShaders` into the engine; the
    game registers its own programs. `dynRes` becomes `AdaptiveQuality` with the game's relief ladder. Cell
    culling and the fading shadow cache become utilities; Gridline's terrain/grass/foliage passes stay in the
@@ -157,6 +163,18 @@ on a deploy); timed anyway, medians of 5 alternating `bench-server.js --ticks 60
 |---|---|---|---|---|
 | baseline `53901fe` | 0.0616 ms | 0.0985 ms | 0.269 ms | 2.30 µs |
 | Phase 3 | 0.0613 ms | 0.0982 ms | 0.269 ms | 2.31 µs |
+
+Phase 4 (platform) changes per-frame client code (the input frame, the gamepad poll, the profiler marks) and the
+per-sound audio chain, and no server code beyond the static mounts. Timed in the browser on both checkouts served
+side by side (title screen, medians of 5 runs), and the marks in Node (medians of 5):
+
+| | `input.sample()` | `pollGamepad` (no pad) | `audio._chain` (positional) | profiler mark, off / on |
+|---|---|---|---|---|
+| baseline `53901fe` | 60.0 ns | 1.30 µs | 36.4 µs | 4.79 / 64.9 ns |
+| Phase 4 | 58.2 ns | 1.27 µs | 36.1 µs | 4.84 / 64.9 ns |
+
+A live `BF.prof` comparison wasn't usable this time: the pane was hidden, so both tabs ran a handful of throttled
+frames a second.
 
 ## Risks
 

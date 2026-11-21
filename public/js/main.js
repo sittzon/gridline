@@ -1,7 +1,7 @@
 // Gridline client entry point.
 import { Renderer, startShaders, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK, QUALITY, titlePreset, renderSize, deviceClass, resScale, presetDensity } from './renderer.js';
 import { Effects } from './particles.js';
-import { loadMeshes } from './meshes.js';
+import { loadMeshes } from '/engine/assets/meshes.js';
 import { RELOAD_KEYS, ShapeWriter, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh } from './models.js';
 import { loadCharacters, Rig, animate, armIK, writePalette, bonePos, WHEEL_GRIP } from './characters.js';
 import { Audio } from './audio.js';
@@ -12,6 +12,8 @@ import { Net } from './net.js';
 import { InputQueue, absorbError, decayError } from '/engine/client/predict.js';
 import { EventTimeline } from '/engine/client/timeline.js';
 import { registerWorker, reloadForUpdate, installPrompt } from '/engine/client/pwa.js';
+import { PadMenu, VirtualCursor } from '/engine/input/menu.js';
+import { FrameProfiler, BootLog } from '/engine/devtools/profiler.js';
 import { Hud, TEAM_CSS, gridRef, setKeyLabel, kbd } from './hud.js';
 import { CABLE, PIPE, createMap, resetMap, deformCrater, doorAt, setDoor, DOOR_W, DOOR_H, WATER_LEVEL, KIND,  impactSurface, ROAD_HALF, BRIDGE_HALF, TOWER, TOWER_FEET, TOWER_BREAKS, towerHalf, towerDirVec, towerLay, toppleTower, landTower, TOWER_TICKETS } from '/shared/map.js';
 // the current level's size and play bounds (levels can differ in size; set by initWorld)
@@ -60,8 +62,8 @@ function writerFor(x, y, z, r) {
   return Math.hypot(x - e[0], z - e[2]) < 90 ? dynShadow : null;
 }
 // startup timeline (BF.boot): ms since the page started, per step - to see what the title screen waits on
-const bootLog = [];
-const boot = (step) => { bootLog.push([step, Math.round(performance.now())]); };
+const bootLog = new BootLog();
+const boot = (step) => bootLog.step(step);
 boot('main.js running');
 startShaders(canvas);   // the shaders compile while the socket opens and the map builds (the Renderer takes them over)
 boot('shaders started');
@@ -250,7 +252,7 @@ const envPhys = () => ({ wet: G.env.wet });
 // ---------------- networking ----------------
 const net = new Net({
   status(state, attempt) {
-    if (state === 'open') { hud.setConn(''); if (!bootLog.some(([k]) => k === 'socket open')) boot('socket open'); }
+    if (state === 'open') { hud.setConn(''); if (!bootLog.has('socket open')) boot('socket open'); }
     else if (state === 'reconnecting') hud.setConn(`Connection lost — reconnecting${attempt > 1 ? ` (attempt ${attempt})` : ''}…`);
     else if (state === 'connecting') hud.setConn('Connecting…');
   },
@@ -2129,17 +2131,9 @@ function vehicleCamera(rv, yaw, pitch) {
 let lastFrame = performance.now();
 // BF.prof(seconds): where a frame's CPU time goes, by stage (pm marks below) and by render pass (renderer.pmark).
 // Off unless asked for; the marks cost nothing then.
-const prof = { on: false, t: 0, acc: new Map(), max: new Map(), frames: 0 };
-function pm(label) { if (!prof.on) return; const t = performance.now(), d = t - prof.t; prof.acc.set(label, (prof.acc.get(label) || 0) + d); if (d > (prof.max.get(label) || 0)) prof.max.set(label, d); prof.t = t; }
-function profile(seconds = 5) {
-  prof.acc.clear(); prof.max.clear(); prof.frames = 0; prof.on = true; renderer.prof = prof.acc;
-  return new Promise((resolve) => setTimeout(() => {
-    prof.on = false; renderer.prof = null;
-    const per = Object.fromEntries([...prof.acc].sort((a, b) => b[1] - a[1]).map(([k, v]) => [k, +(v / prof.frames).toFixed(2)]));
-    const worst = Object.fromEntries([...prof.max].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([k, v]) => [k, +v.toFixed(2)]));
-    resolve({ frames: prof.frames, msPerFrame: per, worstFrame: worst });
-  }, seconds * 1000));
-}
+const prof = new FrameProfiler();
+function pm(label) { if (prof.on) prof.mark(label); }
+const profile = (seconds = 5) => prof.run(seconds, { start: (acc) => { renderer.prof = acc; }, stop: () => { renderer.prof = null; } });
 
 let frameDue = 0;
 function frame(now) {
@@ -2163,16 +2157,16 @@ function frame(now) {
   input.blockGame = G.menuOpen || !G.inGame;   // a menu (pause or title) has the pad, not the soldier
   input.pollGamepad(dt);
   if (input.device === 'pad') {   // the pad works whichever menu is up
-    if (G.menuOpen) padMenu($('#pause .panel'), $('#resume'));
-    else if (!G.inGame && !$('#menu').hidden) padMenu($('#menu .panel'), $('#play'));
-    else padMenu(null);
+    if (G.menuOpen) padMenu.update($('#pause .panel'), $('#resume'));
+    else if (!G.inGame && !$('#menu').hidden) padMenu.update($('#menu .panel'), $('#play'));
+    else padMenu.update(null);
   }
   if (!G.inGame && !spectating) { renderMenu(dt); input.endFrame(); return; }
   G.time += dt;
   input.adsAmount = G.adsT;
   if (!spectating) handleUiKeys();
   const perfT0 = performance.now();
-  if (prof.on) { prof.t = perfT0; prof.frames++; }
+  prof.frame(perfT0);
 
   const renderTick = net.serverTick() - net.interpDelay();
   if (net.state === 'open') {
@@ -3792,55 +3786,7 @@ $('#resume').addEventListener('click', () => closeMenu());
 // ---- gamepad menu navigation: a highlight moves through the menu's controls ----
 // up/down: next/previous control (in page order, scrolled into view) · left/right: nudge a slider, cycle a list, or
 // move along the tab bar · A: press / toggle / open · B: back (close the pause menu, fold the settings) · LB/RB: tabs
-let padFocus = null;
-function padMenu(root, first) {
-  if (!root) { if (padFocus) { padFocus.classList.remove('pfocus'); padFocus = null; } return; }
-  const shown = (el) => {   // really on screen: not display:none, not folded away inside a closed <details>
-    if (el.disabled || !el.getClientRects().length || el.closest('[hidden]')) return false;
-    const d = el.closest('details');
-    return !d || d.open || (el.tagName === 'SUMMARY' && el.parentElement === d);
-  };
-  const items = [...root.querySelectorAll('button, summary, select, input, a[href]')].filter(shown);
-  if (!items.length) return;
-  if (!padFocus || !items.includes(padFocus)) setPadFocus(items.includes(first) ? first : items[0]);
-  const k = items.indexOf(padFocus), el = padFocus;
-  if (input.consume('PadDown')) setPadFocus(items[Math.min(items.length - 1, k + 1)]);
-  if (input.consume('PadUp')) setPadFocus(items[Math.max(0, k - 1)]);
-  const lr = input.consume('PadRight') ? 1 : input.consume('PadLeft') ? -1 : 0;
-  if (lr) {
-    if (el.type === 'range') {
-      const min = Number(el.min || 0), max = Number(el.max || 100), step = Number(el.step) || 1, inc = Math.max(step, Math.round((max - min) / 20 / step) * step);
-      el.value = clamp(Number(el.value) + lr * inc, min, max);
-      el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true }));
-    } else if (el.tagName === 'SELECT') {
-      el.selectedIndex = (el.selectedIndex + lr + el.options.length) % el.options.length;
-      el.dispatchEvent(new Event('change', { bubbles: true }));
-    } else if (el.parentElement?.classList.contains('tabs')) {
-      const tabs = [...el.parentElement.querySelectorAll('button')], t = tabs[(tabs.indexOf(el) + lr + tabs.length) % tabs.length];
-      t.click(); setPadFocus(t);
-    }
-  }
-  const tabsBar = root.querySelector('.tabs');
-  if (tabsBar) {
-    const bump = input.consume('PadRB') ? 1 : input.consume('PadLB') ? -1 : 0;
-    if (bump) { const tabs = [...tabsBar.querySelectorAll('button')], cur = tabs.findIndex((t) => t.classList.contains('on')); tabs[(cur + bump + tabs.length) % tabs.length].click(); }
-  }
-  if (input.consume('PadA')) {
-    if (el.tagName === 'SELECT') { el.selectedIndex = (el.selectedIndex + 1) % el.options.length; el.dispatchEvent(new Event('change', { bubbles: true })); }
-    else if (el.tagName === 'INPUT' && el.type !== 'checkbox' && el.type !== 'range') el.focus();   // text: the keyboard takes it
-    else el.click();
-  }
-  if (input.consume('PadB')) {
-    if (G.menuOpen) closeMenu();
-    else { const d = root.querySelector('details[open]'); if (d) { d.open = false; setPadFocus(d.querySelector('summary')); } }
-  }
-}
-function setPadFocus(el) {
-  if (padFocus === el) return;
-  if (padFocus) padFocus.classList.remove('pfocus');
-  padFocus = el;
-  if (el) { el.classList.add('pfocus'); el.scrollIntoView({ block: 'nearest' }); }
-}
+const padMenu = new PadMenu(input, { onBack: () => { if (!G.menuOpen) return false; closeMenu(); return true; } });
 function openMenu() {
   G.menuOpen = true; G.menuAt = performance.now();
   if (input.locked) input.startCursor(innerWidth / 2, innerHeight * 0.42);
@@ -3852,37 +3798,7 @@ function closeMenu(silent = false) {
   else if (!silent && !input.locked) input.requestLock();
 }
 // ---- the game's pointer: moves with the captured mouse, clicks / drags / scrolls whatever is under it ----
-const vcur = document.createElement('div'); vcur.id = 'vcursor'; vcur.hidden = true; document.body.appendChild(vcur);
-let vHover = null, vDrag = null;
-const scrollableAt = (el) => { for (let e = el; e && e !== document.body; e = e.parentElement) { const st = getComputedStyle(e); if (/(auto|scroll)/.test(st.overflowY) && e.scrollHeight > e.clientHeight) return e; } return null; };
-const setRange = (el, x) => {
-  const r = el.getBoundingClientRect(), t = clamp((x - r.left) / Math.max(1, r.width), 0, 1);
-  const min = Number(el.min || 0), max = Number(el.max || 100), step = Number(el.step || 1);
-  const v = Math.round((min + (max - min) * t) / step) * step;
-  if (String(v) !== el.value) { el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); }
-};
-input.onCursor = (kind, x, y, arg) => {
-  if (kind === 'start') { vcur.hidden = false; vcur.style.transform = `translate(${x}px, ${y}px)`; return; }
-  if (kind === 'stop') { vcur.hidden = true; if (vHover) vHover.classList.remove('vhover'); vHover = null; vDrag = null; return; }
-  vcur.style.transform = `translate(${x}px, ${y}px)`;
-  const el = document.elementFromPoint(x, y);
-  if (kind === 'move') {
-    if (vDrag) { setRange(vDrag, x); return; }
-    const h = el && el.closest('button, summary, select, label, input');
-    if (h !== vHover) { if (vHover) vHover.classList.remove('vhover'); vHover = h; if (h) h.classList.add('vhover'); }
-  } else if (kind === 'down' && arg === 0 && el) {
-    if (el instanceof HTMLCanvasElement) { el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: x, clientY: y, button: 0 })); return; }   // deploy map
-    if (el instanceof HTMLInputElement && el.type === 'range') { vDrag = el; setRange(el, x); return; }
-    const sel = el.closest('select');
-    if (sel) { sel.selectedIndex = (sel.selectedIndex + 1) % sel.options.length; sel.dispatchEvent(new Event('change', { bubbles: true })); return; }
-    const target = el.closest('button, summary, label, input, a') || el;
-    target.click();
-  } else if (kind === 'up' && vDrag) {
-    vDrag.dispatchEvent(new Event('change', { bubbles: true })); vDrag = null;
-  } else if (kind === 'wheel') {
-    const sc = scrollableAt(el); if (sc) sc.scrollTop += arg;
-  }
-};
+input.onCursor = new VirtualCursor().handle;
 input.lockBlocked = () => G.inGame && !G.deployRequested && (!G.alive || !hud.el.deploy.hidden);
 $('#leave').addEventListener('click', () => location.reload());
 if (input.isTouch) input.enabled = true;
