@@ -91,7 +91,7 @@ export class Hud {
     const N = MAP_RES + 1, S = 512;
     const c = document.createElement('canvas'); c.width = c.height = S;
     const g = c.getContext('2d');
-    const img = g.createImageData(S, S), snow = (biome(map.biome).snow || 0) > 0;
+    const img = g.createImageData(S, S), snow = (biome(map.biome).snow || 0) > 0, sand = (biome(map.biome).sand || 0) > 0;
     for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
       const wx = (x / S - 0.5) * MAP_SIZE, wz = (y / S - 0.5) * MAP_SIZE;
       const h = map.heightAt(wx, wz);
@@ -99,7 +99,8 @@ export class Hud {
       const shade = 0.55 + 0.45 * Math.max(0, n[0] * -0.5 + n[1] * 0.7 + n[2] * -0.5);
       let r, gg, b;
       if (h < WATER_LEVEL) { r = 40; gg = 80; b = 92; }
-      else if (n[1] < 0.75) { r = 110; gg = 105; b = 98; }
+      else if (n[1] < 0.75) { r = sand ? 124 : 110; gg = sand ? 96 : 105; b = sand ? 74 : 98; }
+      else if (sand) { const t = Math.min(1, h / 40); r = 176 + t * 30; gg = 148 + t * 26; b = 104 + t * 22; }   // sand
       else if (snow) { const t = Math.min(1, h / 60); r = 196 + t * 30; gg = 200 + t * 28; b = 208 + t * 26; }   // under snow
       else { const t = Math.min(1, h / 30); r = 70 + t * 50; gg = 92 + t * 30; b = 52 + t * 30; }
       const o = (y * S + x) * 4;

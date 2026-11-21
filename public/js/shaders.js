@@ -21,6 +21,7 @@ uniform vec3 uCamPos;
 uniform float uTime;
 uniform float uNight, uCloud, uWet, uRain;
 uniform float uSnow;       // the biome's snow cover (0 none .. 1 deep winter): ground, roofs, crowns, ledges
+uniform float uSand;       // the biome's sand (0 none .. 1 desert): drifted over the flat ground, on ledges and in the corners
 uniform vec4 uWind;        // dir.x, dir.z, speed, gust phase
 uniform vec4 uDrift;       // wind travel so far, integrated each frame from the eased wind: xy = dir * t, zw = dir * speed * t
                            // (never wind * uTime: every change of wind would jump everything it moves)
@@ -274,9 +275,10 @@ void main(){
   float n1 = fld.r, n2 = vnoise(p * 0.7), n3 = vnoise(p * 3.1);
   vec3 grass = mix(uPal[0], uPal[1], smoothstep(0.25, 0.75, n1)) * (0.8 + 0.35 * n2);   // (uPal: the biome's palette)
   grass = mix(grass, uPal[2], smoothstep(0.5, 0.78, fld.g) * 0.6);    // dry, trampled grass
-  grass = mix(grass, vec3(0.19, 0.13, 0.11) * (0.8 + 0.4 * n2), smoothstep(0.6, 0.8, vnoise(p * 0.012 + 41.0)) * 0.55);   // heather: brown-purple heath in broad patches
-  grass = mix(grass, vec3(0.08, 0.12, 0.05), smoothstep(0.45, 0.7, fld.b) * 0.3);  // darker, mossy patches
-  grass = mix(grass, vec3(0.07, 0.12, 0.045) * (0.85 + 0.3 * n2), (1.0 - smoothstep(1.5, 6.0, wp.y)) * 0.45);   // lush, damp low ground by the water
+  float green = 1.0 - uSand;   // (the desert has no heath, moss or lush water meadows)
+  grass = mix(grass, vec3(0.19, 0.13, 0.11) * (0.8 + 0.4 * n2), smoothstep(0.6, 0.8, vnoise(p * 0.012 + 41.0)) * 0.55 * green);   // heather: brown-purple heath in broad patches
+  grass = mix(grass, vec3(0.08, 0.12, 0.05), smoothstep(0.45, 0.7, fld.b) * 0.3 * green);  // darker, mossy patches
+  grass = mix(grass, vec3(0.07, 0.12, 0.045) * (0.85 + 0.3 * n2), (1.0 - smoothstep(1.5, 6.0, wp.y)) * 0.45 * green);   // lush, damp low ground by the water
   grass = mix(grass, vec3(0.31, 0.29, 0.17) * (0.8 + 0.35 * n2), smoothstep(18.0, 30.0, wp.y) * 0.5);           // wind-dried upland
   // forest floor where the trees really stand: needles under conifers, leaf litter under broadleaves, scrub under bushes
   vec4 veg = texture(uVeg, guv);
@@ -301,7 +303,7 @@ void main(){
 #else
   rock *= 0.62 + 0.5 * smoothstep(0.25, 0.75, vnoise(p * 1.7 + wp.y));                        // weathered faces and dark cracks
   rock *= 1.0 - 0.45 * smoothstep(0.08, 0.0, abs(vnoise(p * 0.9 - wp.y * 0.6) - 0.5));          // fissures
-  rock = mix(rock, vec3(0.1, 0.12, 0.06), smoothstep(0.55, 0.8, vnoise(p * 0.25 + 13.0)) * 0.55);   // moss and lichen in the hollows
+  rock = mix(rock, vec3(0.1, 0.12, 0.06), smoothstep(0.55, 0.8, vnoise(p * 0.25 + 13.0)) * 0.55 * (1.0 - uSand));   // moss and lichen in the hollows
 #endif
   col = mix(col, rock, rockAmt);
   col = mix(sand, col, smoothstep(0.35, 1.3, wp.y + n2 * 0.6));
@@ -315,7 +317,7 @@ void main(){
   float stoneAmt = stoneM * (0.25 + 0.75 * bare) * (1.0 - rockAmt * 0.6);
 #ifndef T_LITE
   // wildflowers in open meadow: sparse dots in drifts, only near enough to see (they'd shimmer further out)
-  float fz = smoothstep(0.55, 0.78, vnoise(p * 0.045 + 7.0)) * (1.0 - canopy) * (1.0 - bare) * (1.0 - smoothstep(0.5, 0.78, fld.g)) * (1.0 - smoothstep(18.0, 45.0, camD));
+  float fz = smoothstep(0.55, 0.78, vnoise(p * 0.045 + 7.0)) * (1.0 - uSand) * (1.0 - canopy) * (1.0 - bare) * (1.0 - smoothstep(0.5, 0.78, fld.g)) * (1.0 - smoothstep(18.0, 45.0, camD));
   if (fz > 0.0) {
     vec2 fc = p * 3.0, fid = floor(fc); float fh = hash12(fid + 3.1);
     if (fh > 0.9) {
@@ -356,10 +358,22 @@ void main(){
     col = mix(col, snowCol, snowAmt);
     n = normalize(mix(n, vNormal, snowAmt * 0.7));   // soft and smooth over the bumps
   }
+  // sand: drifted over everything flat enough to hold it, thinning to the gravel hardpan in broad patches (where the
+  // dry grass grows) and off the rock faces; paler on the crests, wind ripples across it near the camera
+  if (uSand > 0.0) {
+    float hold = 1.0 - smoothstep(0.17, 0.32, slope + (n2 - 0.5) * 0.1);
+    float pan = smoothstep(0.55, 0.78, vnoise(p * 0.017 + 21.0) + n2 * 0.12);
+    float sandAmt = uSand * clamp(hold * (1.0 - pan * 0.7) - canopy * 0.3, 0.0, 1.0);
+    vec3 sandC = mix(uPal[5] * 0.9, uPal[5] * vec3(1.12, 1.08, 1.0), smoothstep(0.3, 0.8, vnoise(p * 0.045 + 7.0))) * (0.94 + 0.1 * n3);
+    sandC = mix(sandC, uPal[5] * vec3(0.85, 0.72, 0.58), max(gfx.r, gfx.b) * 0.6);   // churned: darker, damp-looking furrows
+    col = mix(col, sandC, sandAmt);
+    float rip = sin(dot(p, vec2(0.83, 0.55)) * 3.4 + vnoise(p * 0.25) * 6.0);
+    n = normalize(mix(n, vNormal, sandAmt * 0.6) + vec3(0.83, 0.0, 0.55) * rip * 0.06 * sandAmt * dk);
+  }
   // churned earth & tyre/tread ruts become mud
   float churn = max(gfx.r, gfx.b);
   vec3 mud = mix(vec3(0.20, 0.15, 0.10), vec3(0.11, 0.08, 0.055), uWet) * (0.85 + 0.3 * n3);
-  col = mix(col, mud, churn * 0.9);
+  col = mix(col, mud, churn * 0.9 * (1.0 - uSand * 0.85));   // (the desert's churned ground stays sand)
   // dirt roads: packed earth & gravel, two wheel ruts, a grassy crown, ragged verges
   vec2 roadS = texture(uRoad, guv).rg;
   float rd = (1.0 - roadS.r) * 4.0;
@@ -372,6 +386,7 @@ void main(){
     earth = mix(earth, earth * vec3(0.62, 0.55, 0.48), rut * 0.8);                                     // compacted, darker ruts
     earth = mix(earth, grass * 1.05, (1.0 - smoothstep(0.18, 0.42, rd)) * 0.55);                      // crown between the ruts
     earth = mix(earth, mix(vec3(0.5, 0.5, 0.52), vec3(0.3, 0.27, 0.24), rut), uSnow * 0.8);      // winter: ploughed, packed snow, darker ruts
+    earth = mix(earth, uPal[5] * mix(vec3(0.95, 0.88, 0.78), vec3(0.75, 0.66, 0.55), rut), uSand * 0.7);   // desert: packed sand and grit
     col = mix(col, earth, road);
     n = normalize(mix(n, normalize(vNormal + vec3(dn.x, 0.0, dn.y) * 0.25), road * 0.7));
   }
@@ -1117,6 +1132,10 @@ void main(){
     alb = mix(alb, vec3(0.54, 0.56, 0.6) * (0.94 + 0.06 * vnoise(wp.xz * 7.0)), up);
     spec = mix(spec, 0.08, up); gloss = mix(gloss, 24.0, up);
   }
+  if (uSand > 0.0 && (mat == 0 || mat == 1 || mat == 3 || mat == 8 || mat == 17 || mat == 21 || mat == 24 || mat == 25)) {   // windblown sand on ledges, roofs and sills, patchy
+    float up = smoothstep(0.55, 0.9, n.y) * uSand * smoothstep(0.35, 0.75, vnoise(wp.xz * 0.9)) * 0.55;
+    alb = mix(alb, vec3(0.6, 0.47, 0.3) * (0.9 + 0.15 * vnoise(wp.xz * 6.0)), up);
+  }
   if (an.y > 0.5 && n.y > 0.0 || mat == 0 || mat == 9 || mat == 12 || mat == 4) wetten(alb, spec, gloss, uWet * wetK * 0.8);
   if (mat == 3) { spec = min(spec, 0.05); gloss = min(gloss, 10.0); }   // burlap soaks up rain: darker, never shiny
   if (mat == 18 && !(vInfo > 2.5 && vInfo < 3.5)) { spec = min(spec, 0.1); gloss = min(gloss, 16.0); }   // bark and weathered wood: a damp sheen at most (bridge timber may stay slick)
@@ -1688,6 +1707,7 @@ uniform float uMapSize, uHeightRes;
 uniform float uIndoor;
 uniform float uPxScale;   // world size of one pixel per metre of distance (render resolution aware)
 uniform float uSnowfall;  // 1: it snows - slow flakes drifting and fluttering down instead of rain streaks
+uniform float uSandstorm; // 1: blown sand - fine grains streaking past almost level with the ground, on the wind
 out float vAlpha; out vec2 vUV;
 ${NOISE}
 void main(){
@@ -1698,6 +1718,7 @@ void main(){
   const float BOX = 38.0, H = 24.0;
   vec3 fall = vec3(uWind.x * uWind.z * 0.6, -11.0 - r3 * 3.0, uWind.y * uWind.z * 0.6);
   if (uSnowfall > 0.5) fall = vec3(uWind.x * uWind.z * 0.35, -1.1 - r3 * 0.6, uWind.y * uWind.z * 0.35);
+  if (uSandstorm > 0.5) fall = vec3(uWind.x * (9.0 + uWind.z * 1.6), -0.9 - r3 * 1.2, uWind.y * (9.0 + uWind.z * 1.6));
   float t = uTime * 1.0 + r3 * 10.0;
   vec3 p = vec3(r.x * BOX, H - mod(t * -fall.y, H), r.y * BOX);
   p.xz += fall.xz * (p.y - H) / fall.y;
@@ -1717,6 +1738,11 @@ void main(){
   float hw = max(0.008, 0.4 * uPxScale * dist);
   vec3 wp = p + side * aCorner.x * hw + dir * aCorner.y * 0.45;
   vAlpha = (1.0 - hide) * smoothstep(19.0, 6.0, dist) * smoothstep(0.3, 1.5, dist) * (0.008 / hw);
+  if (uSandstorm > 0.5) {   // longer, fainter streaks, low over the ground
+    p.y = mix(p.y, ground + 0.3 + r3 * 4.0, 0.7);
+    wp = p + side * aCorner.x * hw + dir * aCorner.y * 0.9;
+    vAlpha *= 0.55 * smoothstep(0.5, 2.0, dist);
+  }
   if (uSnowfall > 0.5) {   // a flake: a soft round speck facing the camera, swaying as it falls
     p.x += sin(uTime * (1.3 + r.x) + fid) * 0.35; p.z += cos(uTime * (1.1 + r.y) + fid * 1.7) * 0.35;
     vec3 f2 = normalize(uCamPos - p), sx = normalize(cross(vec3(0.0, 1.0, 0.0), f2)), sy = cross(f2, sx);
@@ -2542,10 +2568,16 @@ void main(){
       w = mix(w, vec3(0.3, 0.26, 0.2), smoothstep(0.7, 0.72, n3) * 0.8);
       c = mix(c, w, uSnow);
     }
+    if (uSand > 0.0) {   // desert: three-colour sand camouflage - khaki ground, pale sand and brown blotches, a hint of the team
+      vec3 w = mix(vec3(0.5, 0.42, 0.29), uCloth * 1.5, 0.12);
+      w = mix(w, vec3(0.62, 0.55, 0.42), smoothstep(0.52, 0.55, n1));
+      w = mix(w, vec3(0.34, 0.25, 0.16), smoothstep(0.6, 0.63, n2));
+      c = mix(c, w, uSand);
+    }
     alb = mix(alb, c * lum * 2.1, grey);
     spec = 0.03; gloss = 8.0;
   } else if (mat == 2) {     // webbing / nylon kit
-    alb = mix(alb, mix(uGear, vec3(0.5, 0.51, 0.5), uSnow * 0.7) * lum * 2.1, grey);   // (winter: pale webbing)
+    alb = mix(alb, mix(mix(uGear, vec3(0.5, 0.51, 0.5), uSnow * 0.7), vec3(0.44, 0.37, 0.25), uSand * 0.7) * lum * 2.1, grey);   // (winter: pale webbing; desert: tan)
     spec = 0.05; gloss = 14.0;
   } else if (mat == 7) {     // team tape
     alb = mix(alb, uBand * (0.6 + lum), grey);

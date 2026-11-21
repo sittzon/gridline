@@ -588,6 +588,51 @@ function drawWires(dt, eye) {
   }
 }
 
+// ---- the oil field (desert; map.oil): storage tanks (white-painted cylinders, a rust-streaked band, a low cone roof
+// with its rail and a ladder up the side) and pumpjacks nodding over their wellheads (the walking beam rocks on its
+// samson post, the cranks and counterweights turn behind, the horsehead lifts the polished rod in front)
+const oilM = mat4.create(), oilB = mat4.create();
+const TANK_W = [0.72, 0.7, 0.64], TANK_RUST = [0.42, 0.26, 0.16], PJ_COL = [0.55, 0.42, 0.1], PJ_DARK = [0.16, 0.16, 0.15];
+function drawOil(eye) {
+  const O = map.oil;
+  if (!O) return;
+  for (const t of O.tanks) {
+    if (Math.hypot(t.x - eye[0], t.z - eye[2]) > 520) continue;
+    mat4.compose(oilM, t.x, t.y, t.z, 0, -Math.PI / 2, 0, 1, 1, 1);
+    dyn.box(oilM, 0, 0, t.h / 2, t.r * 2, t.r * 2, t.h, TANK_W, MAT.METAL, SHAPE.CYL);
+    dyn.box(oilM, 0, 0, 1.0, t.r * 2.02, t.r * 2.02, 1.4, TANK_RUST, MAT.METAL, SHAPE.CYL);              // the rusty foot
+    dyn.box(oilM, 0, 0, t.h * 0.62, t.r * 2.02, t.r * 2.02, 0.35, [0.5, 0.18, 0.1], MAT.METAL, SHAPE.CYL);   // a red band
+    dyn.box(oilM, 0, 0, t.h - 0.05, t.r * 2, t.r * 2, 1.7, TANK_W, MAT.METAL, SHAPE.SPH);                   // the roof: a low cone (the cylinder's open top under it)
+    dyn.box(oilM, 0, 0, t.h + 0.55, t.r * 2.04, t.r * 2.04, 0.08, PJ_DARK, MAT.METAL, SHAPE.CYL);          // its rail
+    mat4.compose(oilM, t.x, t.y, t.z, 0, 0, 0, 1, 1, 1);
+    for (const k of [-0.25, 0.25]) dyn.box(oilM, t.r + 0.12, t.h / 2, k, 0.06, t.h, 0.06, PJ_DARK, MAT.METAL);   // the ladder's stiles
+    for (let y = 0.4; y < t.h; y += 0.45) dyn.box(oilM, t.r + 0.12, y, 0, 0.05, 0.05, 0.5, PJ_DARK, MAT.METAL);
+  }
+  for (const pj of O.pumps) {
+    if (Math.hypot(pj.x - eye[0], pj.z - eye[2]) > 380) continue;
+    const ang = G.time * 1.15 + pj.ph, rock = Math.sin(ang) * 0.3;
+    mat4.compose(oilM, pj.x, pj.y, pj.z, pj.yaw, 0, 0, 1, 1, 1);
+    dyn.box(oilM, 0, 0.15, 0, 1.3, 0.3, 4.8, [0.3, 0.29, 0.27], MAT.CONCRETE);            // the skid
+    for (const k of [-0.45, 0.45]) dyn.box(oilM, k, 1.7, 0, 0.18, 3.2, 0.25, PJ_COL, MAT.METAL);   // samson post legs
+    dyn.box(oilM, 0, 0.75, -1.9, 1.0, 0.9, 0.9, PJ_DARK, MAT.METAL);                       // gearbox
+    dyn.box(oilM, 0, 0.4, 2.3, 0.35, 0.5, 0.35, [0.4, 0.4, 0.38], MAT.METAL);              // wellhead
+    // cranks and counterweights turning at the back
+    for (const k of [-0.62, 0.62]) {
+      const cx = 0, cy = 0.95, cz = -1.9;
+      mat4.compose(oilB, ...toWorld(pj.x, pj.y, pj.z, pj.yaw, k, cy, cz, [0, 0, 0]), pj.yaw, ang, 0, 1, 1, 1);
+      dyn.box(oilB, 0, 0, -0.55, 0.14, 0.3, 1.3, PJ_DARK, MAT.METAL);
+      dyn.box(oilB, 0, 0, -1.05, 0.25, 0.75, 0.6, [0.5, 0.12, 0.08], MAT.METAL);
+    }
+    // the walking beam on its bearing, the horsehead at the front
+    mat4.compose(oilB, ...toWorld(pj.x, pj.y, pj.z, pj.yaw, 0, 3.35, 0, [0, 0, 0]), pj.yaw, rock, 0, 1, 1, 1);
+    dyn.box(oilB, 0, 0, 0.2, 0.3, 0.4, 4.6, PJ_COL, MAT.METAL);
+    dyn.box(oilB, 0, -0.35, 2.4, 0.4, 1.3, 0.35, PJ_COL, MAT.METAL);
+    dyn.box(oilB, 0, -0.1, -2.1, 0.5, 0.3, 0.4, PJ_DARK, MAT.METAL);                       // equaliser
+    const hy = 3.35 + Math.sin(rock) * 2.4 - 0.9;                                           // the polished rod, up and down
+    dyn.box(oilM, 0, (hy + 0.65) / 2, 2.4, 0.05, Math.max(0.1, hy - 0.65), 0.05, [0.62, 0.62, 0.6], MAT.METAL);
+  }
+}
+
 // is cabin rv at (or nearer) its line's top station?
 function cableTop(rv) {
   const L = map.cableLines?.[map.vehicleSpawns[rv.id]?.line];
@@ -1272,15 +1317,16 @@ function onSnapshot(r) {
 // rubber-banding against it)
 // the biome turns rain to snow (shared/biomes.js: snow cover > 0)
 function snowing() { return !!map && (biome(map.biome).snow || 0) > 0; }
-// out on the snow (or the snowy ice): not on a road, not indoors or on a floor, on ground that holds snow
+function sandy() { return !!map && (biome(map.biome).sand || 0) > 0; }   // the desert: its storms are sand, not rain
+// out on the snow (or the snowy ice) or the sand: not on a road, not indoors or on a floor, on ground that holds it
 function snowyGround(x, y, z) {
-  if (!snowing() || G.indoor) return false;
+  if (!(snowing() || sandy()) || G.indoor) return false;
   const g = map.solidAt ? map.solidAt(x, z) : map.heightAt(x, z);
   if (y > g + 0.25 || map.normalAt(x, z)[1] < 0.8) return false;   // on something, or on bare rock
   return map.roadDist(x, z) > 2.6;
 }
 // footprints in the snow: a pair of prints per step, left and right, fading over a minute and a half (a pool)
-const prints = [], printM = mat4.create(), PRINT_LIFE = 90, PRINT_COL = [0.36, 0.39, 0.45];
+const prints = [], printM = mat4.create(), PRINT_LIFE = 90, PRINT_COL = [0.36, 0.39, 0.45], PRINT_SAND = [0.38, 0.28, 0.17];   // (in the desert: in the sand)
 function footprint(x, y, z, yaw, side) {
   if (prints.length >= 600) prints.shift();
   const sx = Math.cos(yaw) * 0.12 * side, sz = -Math.sin(yaw) * 0.12 * side;
@@ -1293,7 +1339,8 @@ function drawPrints(eye) {
     if (Math.abs(p.x - eye[0]) > 60 || Math.abs(p.z - eye[2]) > 60) continue;
     const fade = 1 - (G.time - p.t) / PRINT_LIFE, k = 0.82 + 0.18 * (1 - fade);   // filling in with snow as it fades
     mat4.compose(printM, p.x, p.y, p.z, p.yaw, 0, 0, 1, 1, 1);
-    dyn.box(printM, 0, 0, 0, 0.13, 0.012, 0.3, [PRINT_COL[0] / k, PRINT_COL[1] / k, PRINT_COL[2] / k], MAT.RUBBER);
+    const pc = sandy() ? PRINT_SAND : PRINT_COL;
+    dyn.box(printM, 0, 0, 0, 0.13, 0.012, 0.3, [pc[0] / k, pc[1] / k, pc[2] / k], MAT.RUBBER);
   }
 }
 
@@ -2038,8 +2085,8 @@ function frame(now) {
   if (s.onGround && G.alive && !inVeh) {
     G.lastStepDist += hs * dt;
     if (G.lastStepDist > (s.sprint ? 2.6 : 2.0)) {
-      const onSnow = snowyGround(s.x, s.y, s.z);
-      G.lastStepDist = 0; audio.step(null, true, s.crouch || G.env.wet > 0.4, onSnow && s.y > (map.iceY ?? -9) + 0.05);
+      const onSnow = snowyGround(s.x, s.y, s.z);   // (or sand: soft, muffled steps)
+      G.lastStepDist = 0; audio.step(null, true, s.crouch || G.env.wet > 0.4 || (onSnow && sandy()), onSnow && snowing() && s.y > (map.iceY ?? -9) + 0.05);
       if (onSnow) footprint(s.x, s.y, s.z, Math.atan2(-s.vx, -s.vz), G.stepSide = -(G.stepSide || 1));
       if (G.env.wet > 0.4 && s.sprint) fx.wheelSpray(s.x, s.y, s.z, s.vx * 0.3, s.vz * 0.3, G.env.wet, false);
     }
@@ -2225,7 +2272,7 @@ function frame(now) {
     const up = map.raycast(eye[0], eye[1] + 0.1, eye[2], 0, 1, 0, 12, true);
     G.indoor = up.kind === 'box' && !inVeh;
   }
-  audio.setWeather(G.env.windSpeed * (snowing() ? 1.25 : 1), snowing() ? 0 : G.env.rain, G.indoor || (inVeh && inVeh.type !== VT.JEEP), G.env.time);   // snow falls silently; the wind carries it
+  audio.setWeather(G.env.windSpeed * (snowing() ? 1.25 : sandy() ? 1.15 + G.env.rain * 0.9 : 1), snowing() || sandy() ? 0 : G.env.rain, G.indoor || (inVeh && inVeh.type !== VT.JEEP), G.env.time);   // snow falls silently; the wind carries it
   weatherEffects(eye, dt);
   battleAmbience(eye, dt);
 
@@ -2270,7 +2317,7 @@ function frame(now) {
   updateBirds(dt, eye); pm('w.birds');
   knockSigns(dt);
   updateToppling(dt); updateShoved(dt); pm('w.signs+toppling');
-  drawWires(dt, eye); drawPrints(eye); pm('w.wires');
+  drawWires(dt, eye); drawPrints(eye); drawOil(eye); pm('w.wires');
   nudgeFurniture(dt, eye); pm('w.furniture');
   updateBanner(dt);
   driftLeaves(dt, eye);
@@ -2355,7 +2402,7 @@ function frame(now) {
   }
   const outside = !G.indoor && (!inVeh || inVeh.type === VT.JEEP);
   { // rain on the lens: wets in about a second out in the rain (fewer drops looking down), dries over a few seconds
-    const want = outside && G.alive && !snowing() ? G.env.rain * smoothstep(-0.7, 0.15, pitch) : 0;   // (snow doesn't run down the lens)
+    const want = outside && G.alive && !snowing() && !sandy() ? G.env.rain * smoothstep(-0.7, 0.15, pitch) : 0;   // (snow doesn't run down the lens)
     G.lensWet = (G.lensWet || 0) + (want - (G.lensWet || 0)) * (1 - Math.exp(-dt * (want > (G.lensWet || 0) ? 1.5 : 0.35)));
   }
   screenFx(eye, fov, dt);
@@ -2520,7 +2567,7 @@ function updateRemote(renderTick, dt) {
       if (r.stepAcc > 2.2) {
         r.stepAcc = 0;
         const onSnow = snowyGround(r.x, r.y, r.z);
-        audio.step([r.x, r.y, r.z], false, r.crouch || G.env.wet > 0.4, onSnow && r.y > (map.iceY ?? -9) + 0.05);
+        audio.step([r.x, r.y, r.z], false, r.crouch || G.env.wet > 0.4 || (onSnow && sandy()), onSnow && snowing() && r.y > (map.iceY ?? -9) + 0.05);
         if (onSnow) footprint(r.x, r.y, r.z, r.yaw || 0, r.stepSide = -(r.stepSide || 1));
       }
     }

@@ -220,9 +220,62 @@ export function createMap(source = 1337) {
     lift = lerp(lift, 8 * (Math.floor(t) + smoothstep(0.3, 0.7, f)), smoothstep(0.25, 0.6, m) * 0.7);
     return lift;
   };
+  // Desert land (B.terrain.desert): a flatter basin where fields of dunes march across the wind (a long gentle windward
+  // slope, a short steep slip face, crests that wander and fade), three to five flat-topped buttes - cliff walls over
+  // a skirt of scree, a cap-rock ledge - and, where the river would run, a dry wadi (B.terrain.dry: a sandy bed
+  // above the water line, no bridges) with one oasis pond in it. The flags and the town keep off the buttes
+  // (desertSiteOk). Own stream for its shape.
+  const DS = B.terrain.desert || 0, DRY = B.terrain.dry || 0;
+  const dsr = mulberry32((seed ^ 0x51ed270b) >>> 0);
+  const duneA = dsr() * Math.PI, duneL = 34 + dsr() * 12, duneC = Math.cos(duneA), duneS = Math.sin(duneA);
+  const buttes = [];
+  if (DS) {
+    for (let i = 0, want = 3 + Math.floor(dsr() * 3); i < 400 && buttes.length < want; i++) {
+      const x = (dsr() * 2 - 1) * 165, z = (dsr() * 2 - 1) * 165, r = 18 + dsr() * 16, h = 18 + dsr() * 16;
+      if (riverDist(x, z) * rw < r * 1.6 + 14 || layout.hqs.some((q) => Math.hypot(q.x - x, q.z - z) < r * 1.6 + 45)) continue;
+      if (buttes.some((o) => Math.hypot(o.x - x, o.z - z) < o.r * 1.6 + r * 1.6 + 25)) continue;
+      buttes.push({ x, z, r, h, ph: dsr() * 6.283 });
+    }
+  }
+  const butteAt = (x, z) => {   // 0 off any butte .. 1 on a top (and its scaled distance, for the skirt)
+    let lift = 0;
+    for (const bt of buttes) {
+      const dx = x - bt.x, dz = z - bt.z;
+      if (Math.abs(dx) > bt.r * 1.7 || Math.abs(dz) > bt.r * 1.7) continue;
+      const a = Math.atan2(dz, dx), wob = 1 + 0.13 * Math.sin(a * 3 + bt.ph) + 0.07 * Math.sin(a * 7 - bt.ph * 2) + 0.05 * (fbm(x * 0.08, z * 0.08, seed + 61, 2) - 0.5);
+      const d = Math.hypot(dx, dz) / (bt.r * wob);
+      const top = smoothstep(1.0, 0.9, d), skirt = smoothstep(1.65, 0.95, d);
+      let y = bt.h * (top * 0.78 + skirt * skirt * 0.22);
+      y += smoothstep(0.84, 0.8, d) * 1.2;   // the cap rock: a lip round the top
+      lift = Math.max(lift, y);
+    }
+    return lift;
+  };
+  const onButte = (x, z, m = 0) => buttes.some((bt) => Math.hypot(x - bt.x, z - bt.z) < bt.r * 1.75 + m);
+  const desertLift = (x, z) => {
+    let h = 0;
+    const field = smoothstep(0.36, 0.56, fbm(x * 0.006 + 41.3, z * 0.006 - 17.9, seed + 51, 3)) * smoothstep(8, 26, riverDist(x, z) * rw);
+    if (field > 0.01) {
+      const u = x * duneC + z * duneS, v = -x * duneS + z * duneC;
+      const warp = (fbm(v * 0.012 + 3.1, u * 0.004, seed + 53, 2) - 0.5) * 60;
+      const f = (((u + warp) / duneL) % 1 + 1) % 1;
+      const p = f < 0.76 ? smoothstep(0, 0.76, f) : 1 - smoothstep(0.76, 1, f);   // windward slope, then the slip face
+      const amp = (3 + 7 * fbm(v * 0.02 + 9.4, u * 0.01, seed + 55, 2)) * field;
+      h += p * amp;
+    }
+    if (buttes.length) h = Math.max(h, butteAt(x, z) - 2);
+    return h * DS;
+  };
+  const desertSiteOk = (x, z) => !onButte(x, z, 8);
+  const oasis = (() => {   // the oasis: a pond in the wadi bed, somewhere toward the middle of the map
+    if (!DRY) return null;
+    const z = (dsr() * 2 - 1) * 90;
+    return { x: riverX(z), z, r: 11 + dsr() * 5 };
+  })();
   const rawHeight = (x, z) => {
-    let h = (fbm(x * 0.0075 + 13.1, z * 0.0075 - 7.7, seed, 5) - 0.42) * 34 * relief * (AL ? 0.55 : 1) + 5;
+    let h = (fbm(x * 0.0075 + 13.1, z * 0.0075 - 7.7, seed, 5) - 0.42) * 34 * relief * (AL ? 0.55 : DS ? 0.45 : 1) + 5;
     if (AL) h += alpineLift(x, z);
+    if (DS) h += desertLift(x, z);
     h += (fbm(x * 0.035, z * 0.035, seed + 7, 3) - 0.5) * 3.5;
     // ridge country: in some regions the land folds into sharp crests and ravines (ridged noise: 1 - |2n - 1|)
     const ridgeZone = smoothstep(0.46, 0.68, fbm(x * 0.004 + 9.2, z * 0.004 + 4.1, seed + 23, 3));
@@ -239,12 +292,15 @@ export function createMap(source = 1337) {
       for (let i = 1; i < r.pts.length; i++) d = Math.min(d, segDist(x, z, r.pts[i - 1], r.pts[i]));
       if (d < r.w) h += r.h * smoothstep(r.w, r.w * (r.top ?? 0), d) * crest(x, z);
     }
-    for (const l of lakes) {
+    if (!DRY) for (const l of lakes) {
       const d = Math.hypot(x - l.x, z - l.z) / l.r * (0.76 + 0.24 * crest(x, z));   // ragged shore
       if (d < 1.4) h = lerp(h, Math.min(h, -1.3), smoothstep(1.4, 0.75, d));
     }
     const rd = riverDist(x, z);
-    h = lerp(h, -1.1, smoothstep(20, 7, rd));
+    if (DRY) {   // a dry wadi: a flat sandy bed a little above the water line between low, crumbling banks
+      h = lerp(h, 0.85 + 0.25 * fbm(x * 0.05, z * 0.05, seed + 63, 2), smoothstep(18, 6, rd));
+      if (oasis) { const d = Math.hypot(x - oasis.x, z - oasis.z) / oasis.r * (0.8 + 0.2 * crest(x, z)); if (d < 1.5) h = lerp(h, Math.min(h, -1.3), smoothstep(1.5, 0.7, d)); }
+    } else h = lerp(h, -1.1, smoothstep(20, 7, rd));
     for (const ford of river.fords) {
       const weight = smoothstep(ford.halfWidth + 4, ford.halfWidth, Math.abs(z - ford.z)) * smoothstep(25, 14, Math.abs(x - riverX(z)) / rw);
       h = lerp(h, Math.max(h, -0.12), weight);
@@ -256,7 +312,7 @@ export function createMap(source = 1337) {
   };
 
   const hqs = layout.hqs.map((h) => ({ ...h }));
-  const flags = (layout.flags ?? placeFlags(seed, rawHeight, riverDist, rw, hqs, B.structures.town, onValleyFloor)).map((f, id) => ({ ...f, id }));
+  const flags = (layout.flags ?? placeFlags(seed, rawHeight, riverDist, rw, hqs, B.structures.town, DS ? desertSiteOk : onValleyFloor)).map((f, id) => ({ ...f, id }));
   // every map has a town, always a flag: the generated one placeTown chose, the one an authored level names, or failing
   // those the middle flag
   const townFlag = B.structures.town ? flags.find((f) => f.town) ?? flags.find((f) => f.name === layout.town) ?? flags[flags.length >> 1] : null;
@@ -780,16 +836,18 @@ export function createMap(source = 1337) {
     const b = { id: bIdx, topIds: [], roofIds: [], wallIds: [], slabIds: [], stairIds: [], collapsed: false, x0, z0, x1: x0 + w, z1: z0 + d, y0, cond, storeys };
     // roof: most kept-up houses get a pitched (gable) roof with the ridge along the long side; most get a chimney (see
     // the hearth, placed once the rooms are known)
-    const roofKind = cond === 2 ? 'none' : plan.roof ?? (br() < 0.62 ? 'gable' : 'flat');
+    let roofKind = cond === 2 ? 'none' : plan.roof ?? (br() < 0.62 ? 'gable' : 'flat');
+    if (B.houses.flat && (plan.roof === undefined || plan.hall) && roofKind !== 'none') roofKind = 'flat';   // (halls too)   // (the draw still made: the stream stays the same)
     const ridgeX = plan.ridge ? plan.ridge === 'x' : w >= d;
-    const hasChimney = cond !== 2 && !plan.annex && (plan.chimney ?? br() < 0.85);
+    const hasChimney = cond !== 2 && !plan.annex && (plan.chimney ?? br() < (B.houses.chimney ?? 0.85));
     buildings.push(b);
     const x1 = x0 + w, z1 = z0 + d, t = 0.4;
     const rows = [[0, 1.0], [1.0, 2.2], [2.2, 3.2]];
     if (storeys >= 2) rows.push([3.2, 4.2], [4.2, 5.4], [5.4, 6.4]);
     if (storeys === 3) rows.push([6.4, 7.4], [7.4, 8.6], [8.6, 9.6]);
     let R = rows.length, H = rows[R - 1][1];
-    const tint = plan.tint ?? wallTints[Math.floor(rng() * wallTints.length)];   // barns bring their own timber
+    let tint = plan.tint ?? wallTints[Math.floor(rng() * wallTints.length)];   // barns bring their own timber
+    if (B.houses.tints && !plan.tint) tint = B.houses.tints[(bIdx * 7 + Math.round(tint[0] * 100)) % B.houses.tints.length];   // mud brick and lime plaster
     const walls = [
       { axis: 'x', a0: x0, a1: x1, c0: z0, c1: z0 + t },
       { axis: 'x', a0: x0, a1: x1, c0: z1 - t, c1: z1 },
@@ -1188,6 +1246,7 @@ export function createMap(source = 1337) {
       b.look = { shutters: Math.floor(lr() * 5), timber: storeys >= 2 && cond !== 2 && lr() < (B.houses.timber ?? 0.45), quoins: lr() < 0.55, canopy: lr() < 0.7, annex: !!plan.annex, hall: !!plan.hall };
       if (plan.barn) { b.barn = true; Object.assign(b.look, { timber: false, quoins: false, canopy: false, shutters: -1, barn: true }); }
       if (plan.shop) { b.look.canopy = false; b.look.awning = Math.floor(lr() * 4); }   // a striped awning over the shop window instead
+      if (B.houses.flat) Object.assign(b.look, { shutters: b.look.shutters % 2 ? b.look.shutters : -1, quoins: false, timber: false, mud: true });   // desert: plain walls, a few shutters
       if (b.gable && (plan.roof === 'hip' || (plan.roof === undefined && lr() < 0.4)) && b.gable.a1 - b.gable.a0 >= b.gable.span + 0.5) b.gable.hip = true;
     }
     rects.push([x0, z0, x1, z1]);
@@ -1339,11 +1398,106 @@ export function createMap(source = 1337) {
     };
   }
 
+  // the oil field's flag (B.structures.oilField): of the flags that aren't the town, the one nearest the middle of the
+  // map - fought over - titled Oil Field; no houses on it (oil field below)
+  // ---------- The oil field (desert) ----------
+  // Round the oil flag: two derricks (steel lattice towers over a drilling floor), a tank farm of two storage tanks,
+  // pumpjacks nodding on the ground outside the flag's square, and pipelines on low trestles from every well to the
+  // tanks, plus the export line running out from the tanks across the map toward the nearest edge. All indestructible;
+  // the pipes are low cover (they pass under the roads). Tanks and pumpjacks are drawn by the client (map.oil); their
+  // colliders here. Own stream.
+  let oil = null;
+  function buildOil(f) {
+    const orr = mulberry32((seed ^ 0x3c6ef372) >>> 0), paint = (id, surf) => { boxes[id].surface = surf; return id; };
+    oil = { flag: f.id, tanks: [], pumps: [], derricks: [], pipes: [] };
+    const a0 = Math.atan2(-f.z, -f.x) + (orr() - 0.5) * 0.8;   // the tanks on the side toward the map's middle
+    const at = (a, d) => [f.x + Math.cos(a) * d, f.z + Math.sin(a) * d];
+    const clear = (x0, z0, x1, z1, m = 1) => !overlaps(x0, z0, x1, z1, m) && !rectNearRoad(x0, z0, x1, z1, 0.8);
+    // the tank farm: a pair side by side, wherever round the square the roads leave room (toward the middle first)
+    const TRY = [0, 0.5, -0.5, 1, -1, 1.6, -1.6, 2.2, -2.2, 2.8, -2.8, Math.PI];
+    let ta = a0;
+    for (const da of TRY) {
+      const aa = a0 + da, [cx, cz] = at(aa, 17), qx = -Math.sin(aa), qz = Math.cos(aa);
+      if ([-1, 1].every((k) => clear(cx + qx * k * 5.2 - 4, cz + qz * k * 5.2 - 4, cx + qx * k * 5.2 + 4, cz + qz * k * 5.2 + 4, 0.5))) { ta = aa; break; }
+    }
+    const [tx, tz] = at(ta, 17), px = -Math.sin(ta), pz = Math.cos(ta);
+    for (const k of [-1, 1]) {
+      const x = tx + px * k * 5.2, z = tz + pz * k * 5.2, r = 4, h = 7 + orr() * 1.5;
+      if (!clear(x - r, z - r, x + r, z + r, 0.5)) continue;
+      const y = Math.min(heightAt(x - r, z - r), heightAt(x + r, z + r), heightAt(x, z)) - 0.2, id = paint(addBox(x - r, y, z - r, x + r, y + h, z + r, KIND.LANDMARK, 0), 'tank');
+      boxes[id].ghost = true;   // (drawn as a cylinder)
+      oil.tanks.push({ x, y, z, r, h });
+      rects.push([x - r - 0.5, z - r - 0.5, x + r + 0.5, z + r + 0.5]);
+    }
+    const hub = oil.tanks.length ? [tx, tz] : [f.x, f.z];
+    // the derricks: four corner legs stepping in as they rise, girts at each lift, a drilling floor with its doghouse, the crown block
+    for (const da of [2.1, -2.1]) {
+      const H = 19 + orr() * 4, A = 2.6, jit = (orr() - 0.5) * 0.3;
+      let x = 0, z = 0, ok = false;
+      for (const dd of [0, 0.4, -0.4, 0.8, -0.8, 1.2, -1.2]) for (const dist of [16, 20]) {
+        if (ok) break;
+        [x, z] = at(ta + da + jit + dd, dist);
+        ok = clear(x - A - 1, z - A - 1, x + A + 1, z + A + 1, 0.8);
+      }
+      if (!ok) continue;
+      const g = Math.max(heightAt(x - A, z - A), heightAt(x + A, z + A), heightAt(x - A, z + A), heightAt(x + A, z - A));
+      addBox(x - A - 0.6, g - 1, z - A - 0.6, x + A + 0.6, g + 0.5, z + A + 0.6, KIND.LANDMARK, 0);   // the substructure's footing
+      const lifts = 5;
+      for (let i = 0; i < lifts; i++) {
+        const t0 = i / lifts, t1 = (i + 1) / lifts, y0 = g + 0.5 + (H - 0.5) * t0, y1 = g + 0.5 + (H - 0.5) * t1, hw = lerp(A, 0.55, (t0 + t1) / 2);
+        for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) paint(addBox(x + sx * hw - 0.16, y0, z + sz * hw - 0.16, x + sx * hw + 0.16, y1, z + sz * hw + 0.16, KIND.LANDMARK, 0), 'derrick');
+        const hg = lerp(A, 0.55, t1), w = 0.09;
+        paint(addBox(x - hg, y1 - 0.12, z - hg - w, x + hg, y1, z - hg + w, KIND.LANDMARK, 0), 'derrick');
+        paint(addBox(x - hg, y1 - 0.12, z + hg - w, x + hg, y1, z + hg + w, KIND.LANDMARK, 0), 'derrick');
+        paint(addBox(x - hg - w, y1 - 0.12, z - hg, x - hg + w, y1, z + hg, KIND.LANDMARK, 0), 'derrick');
+        paint(addBox(x + hg - w, y1 - 0.12, z - hg, x + hg + w, y1, z + hg, KIND.LANDMARK, 0), 'derrick');
+      }
+      paint(addBox(x - A - 0.4, g + 3.6, z - A - 0.4, x + A + 0.4, g + 3.9, z + A + 0.4, KIND.LANDMARK, 0), 'metal');   // the drilling floor
+      paint(addBox(x + A - 0.2, g + 3.9, z - A - 0.4, x + A + 2.4, g + 6.3, z - A + 2.2, KIND.LANDMARK, 0), 'pale');   // the doghouse
+      paint(addBox(x - 0.8, g + H, z - 0.8, x + 0.8, g + H + 1.1, z + 0.8, KIND.LANDMARK, 0), 'derrick');   // crown block
+      oil.derricks.push({ x, z, y: g, h: H });
+      rects.push([x - A - 1, z - A - 1, x + A + 1, z + A + 1]);
+    }
+    // pumpjacks, outside the square
+    for (let k = 0, tries = 0; k < 3 && tries < 80; tries++) {
+      const a = orr() * Math.PI * 2, [x, z] = at(a, 30 + orr() * 14), yaw = orr() * Math.PI * 2;
+      if (heightAt(x, z) < 1 || !clear(x - 3.2, z - 3.2, x + 3.2, z + 3.2, 1) || onButte(x, z) || riverDist(x, z) * rw < 12) continue;
+      const y = heightAt(x, z), id = paint(addBox(x - 2.4, y - 0.3, z - 2.4, x + 2.4, y + 3.4, z + 2.4, KIND.LANDMARK, 0), 'metal');
+      boxes[id].ghost = true;   // (drawn and animated by the client)
+      oil.pumps.push({ x, y, z, yaw, ph: orr() * 6.283 });
+      rects.push([x - 2.8, z - 2.8, x + 2.8, z + 2.8]);
+      k++;
+    }
+    // pipelines: axis-aligned runs on trestles, a box per 3 m stretch at that stretch's ground height; under the roads
+    const pipeRun = (x0, z0, x1, z1) => {
+      const L = Math.hypot(x1 - x0, z1 - z0), n = Math.max(1, Math.round(L / 3)), alongX = Math.abs(x1 - x0) > Math.abs(z1 - z0);
+      for (let i = 0; i < n; i++) {
+        const ax = lerp(x0, x1, i / n), az = lerp(z0, z1, i / n), bx = lerp(x0, x1, (i + 1) / n), bz = lerp(z0, z1, (i + 1) / n), mx = (ax + bx) / 2, mz = (az + bz) / 2;
+        if (Math.abs(mx) > PLAY_BOUND - 4 || Math.abs(mz) > PLAY_BOUND - 4) return;
+        if (nearRoad(mx, mz, 1.6) || overlaps(Math.min(ax, bx), Math.min(az, bz), Math.max(ax, bx), Math.max(az, bz), 0.3)) continue;
+        const g = Math.max(heightAt(ax, az), heightAt(bx, bz), heightAt(mx, mz), WATER_LEVEL + 0.3), y0 = g + 0.45, hw = 0.26;
+        const id = alongX ? addBox(Math.min(ax, bx), y0, mz - hw, Math.max(ax, bx), y0 + 0.52, mz + hw, KIND.LANDMARK, 0) : addBox(mx - hw, y0, Math.min(az, bz), mx + hw, y0 + 0.52, Math.max(az, bz), KIND.LANDMARK, 0);
+        paint(id, 'pipe');
+        if (i % 2 === 0) paint(addBox(mx - 0.12, Math.min(heightAt(mx, mz), g) - 0.3, mz - 0.12, mx + 0.12, y0, mz + 0.12, KIND.LANDMARK, 0), 'metal');   // trestle
+        oil.pipes.push(id);
+      }
+      const hx0 = Math.min(x0, x1) - 0.3, hz0 = Math.min(z0, z1) - 0.3, hx1 = Math.max(x0, x1) + 0.3, hz1 = Math.max(z0, z1) + 0.3;
+      rects.push([hx0, hz0, hx1, hz1]);
+    };
+    const lay = (x, z) => { pipeRun(x, z, hub[0], z); pipeRun(hub[0], z, hub[0], hub[1]); };   // along x, then z, to the tanks
+    for (const d of oil.derricks) lay(d.x + 3.6, d.z);
+    for (const pj of oil.pumps) lay(pj.x + 3.2, pj.z);
+    const ez = hub[1] >= 0 ? 1 : -1;   // the export line: on out toward the nearer edge
+    pipeRun(hub[0] + 4.6, hub[1] + ez * 4.6, hub[0] + 4.6, ez * (PLAY_BOUND - 6));
+  }
+  const oilFlag = B.structures.oilField && !layout.flags ? flags.filter((f) => !f.town && !f.farm).sort((a, c) => Math.abs(a.x) - Math.abs(c.x))[0] || null : null;
+  if (oilFlag) { oilFlag.oil = true; oilFlag.title = 'Oil Field'; }
   for (const f of flags) {
     for (const b of layout.buildings || []) if (b.flag === f.name) placeHouse(b.x, b.z, b.w, b.d, f.y, b, b.annex);
     if (f.town) town = buildTown(genCtx(), f);   // (shared/gen/countryside.js)
+    if (f.oil) buildOil(f);
     let placed = 0, tries = 0;
-    const want = layout.buildings || f.town || f.farm ? 0 : 3 + Math.floor(rng() * 2);   // a farm flag's buildings are the farm's (buildFarm)
+    const want = layout.buildings || f.town || f.farm || f.oil ? 0 : 3 + Math.floor(rng() * 2);   // a farm flag's buildings are the farm's (buildFarm)
     while (placed < want && tries++ < 200) {
       const ang = rng() * Math.PI * 2, dist = 12 + rng() * 11;
       let w = 6 + 2 * Math.floor(rng() * 3), d = 6 + 2 * Math.floor(rng() * 2);
@@ -2250,7 +2404,36 @@ export function createMap(source = 1337) {
     tr.boxId = addBox(x - 0.25, y - 0.5, z - 0.25, x + 0.25, y + hgt * 0.75, z + 0.25, KIND.TRUNK, 0);
     trees.push(tr);
   }
-  let ttries = 0;
+  // the desert (B.trees.palm): palms where there's water or people - round the oasis, along the wadi's banks, in the
+  // town's yards - and acacias standing alone out in the sand; no forests. Own stream.
+  const plantTree = (x, z, type, hgt, r, seedV) => {
+    const y = heightAt(x, z), tr = { x, y, z, h: hgt, r, type, seed: seedV };
+    tr.boxId = addBox(x - 0.25, y - 0.5, z - 0.25, x + 0.25, y + hgt * 0.75, z + 0.25, KIND.TRUNK, 0);
+    trees.push(tr);
+  };
+  if (B.trees.palm) {
+    const pr = mulberry32((seed ^ 0x7f4a7c15) >>> 0);
+    const free = (x, z, m = 1) => Math.abs(x) < PLAY_BOUND + 8 && Math.abs(z) < PLAY_BOUND + 8 && !overlaps(x - m, z - m, x + m, z + m, 1) && !nearRoad(x, z, 2.5) && !onPiste(x, z, 2) && !trees.some((t) => Math.abs(t.x - x) < 2.2 && Math.abs(t.z - z) < 2.2);
+    const palm = (x, z) => plantTree(x, z, 4, 8 + pr() * 5, 3.2 + pr() * 1.2, pr());
+    if (oasis) for (let k = 0, n = 0; k < 120 && n < 24; k++) {
+      const a = pr() * Math.PI * 2, d = oasis.r * (1.05 + pr() * 0.75), x = oasis.x + Math.cos(a) * d, z = oasis.z + Math.sin(a) * d;
+      if (heightAt(x, z) > 0.3 && free(x, z) && !sites.some((st) => Math.hypot(x - st.x, z - st.z) < st.inner)) { palm(x, z); n++; }
+    }
+    for (let k = 0, n = 0; k < 2500 && n < 70; k++) {   // along the wadi
+      const z = (pr() * 2 - 1) * PLAY_BOUND, side = pr() < 0.5 ? -1 : 1, x = riverX(z) + side * rw * (5.5 + pr() * 9);
+      if (heightAt(x, z) > 0.5 && free(x, z) && !sites.some((st) => Math.hypot(x - st.x, z - st.z) < st.inner)) { palm(x, z); n++; }
+    }
+    if (town) for (let k = 0, n = 0; k < 900 && n < 22; k++) {   // in town: yards, the square's edge
+      const a = pr() * Math.PI * 2, d = Math.sqrt(pr()) * (town.r + 6), x = town.x + Math.cos(a) * d, z = town.z + Math.sin(a) * d;
+      if (heightAt(x, z) > 0.5 && free(x, z, 1.3)) { palm(x, z); n++; }
+    }
+    for (let k = 0, n = 0; k < 4000 && n < 110; k++) {   // acacias, alone in the open
+      const x = (pr() * 2 - 1) * (PLAY_BOUND + 8), z = (pr() * 2 - 1) * (PLAY_BOUND + 8);
+      if (heightAt(x, z) < 1 || !free(x, z) || sites.some((st) => Math.hypot(x - st.x, z - st.z) < st.inner + 4) || trees.some((t) => Math.hypot(t.x - x, t.z - z) < 14)) continue;
+      plantTree(x, z, 5, 4.5 + pr() * 2.5, 3 + pr() * 1.4, pr()); n++;
+    }
+  }
+  let ttries = B.trees.palm ? Infinity : 0;
   while (trees.length < 1500 && ttries++ < 26000) {
     const x = (rng() * 2 - 1) * (PLAY_BOUND + 10), z = (rng() * 2 - 1) * (PLAY_BOUND + 10);
     const y = heightAt(x, z);
@@ -2271,14 +2454,15 @@ export function createMap(source = 1337) {
   // Bushes & undergrowth (visual only, provide concealment)
   const bushes = [];
   let btries = 0;
-  while (bushes.length < 2200 && btries++ < 20000) {
+  const bushMax = B.trees.palm ? 650 : 2200;   // desert: scattered thorn scrub, no undergrowth
+  while (bushes.length < bushMax && btries++ < 20000) {
     const x = (rng() * 2 - 1) * (PLAY_BOUND + 6), z = (rng() * 2 - 1) * (PLAY_BOUND + 6);
     const y = heightAt(x, z);
     if (y < 0.5) continue;
     if (sites.some((s) => Math.hypot(x - s.x, z - s.z) < s.inner - 4)) continue;
     if (overlaps(x - 0.8, z - 0.8, x + 0.8, z + 0.8, 0.3) || nearRoad(x, z, 0.8) || inPlot(x, z, 1.2) || onPiste(x, z, 1)) continue;
     const forest = fbm(x * 0.011, z * 0.011, seed + 99, 3);
-    if (forest < 0.38 && rng() > 0.25) continue;
+    if (!B.trees.palm && forest < 0.38 && rng() > 0.25) continue;
     bushes.push({ x, y, z, h: 0.7 + rng() * 1.1, r: 0.8 + rng() * 1.0, type: 3, seed: rng() });
   }
 
@@ -2525,7 +2709,7 @@ export function createMap(source = 1337) {
     doors,
     wires: props.filter((p) => p.t === 'wire').map((p) => ({ x: p.x, y: p.y, z: p.z, ux: Math.cos(p.yaw), uz: -Math.sin(p.yaw) })),
     plots, farms: farms.filter((fm) => !fm.dropped).map((fm) => ({ x: fm.x, z: fm.z, flag: fm.flag ? fm.flag.id : -1 })),
-    moveBox, cableLines, pistes, iceY, solidAt,
+    moveBox, cableLines, pistes, iceY, solidAt, oil,
     town: town && { flag: town.flag, x: town.x, z: town.z, r: town.r, streets: town.streets }, pavedDist,
     boxes, buildings, flags, hqs, towers, dormant, fences, posts, trees, bushes, lamps, ammo, bagWalls, vehicleSpawns, roads, props, powerSpans, bridges, groundAt, vehOnly, alive, queryBoxes, raycast, visible, craters: [],
   };

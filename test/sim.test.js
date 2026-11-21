@@ -1050,7 +1050,7 @@ test('three-storey houses: kept up, two flights one after the other take you to 
 test('map generation is unchanged by refactors: fingerprints of known maps', async () => {
   const { fingerprint } = await import('./fingerprint.js');
   // countryside maps as of the biome groundwork; refresh (node test/fingerprint.js) only for an intended change
-  const GOLDEN = { 1337: '11171862', 42: '612240ad', 7: 'adc5cc60', 99: '375ffa5b', 2024: 'e60e4851', 'kiln-crossing': 'e77ac49d' };
+  const GOLDEN = { 1337: '11171862', '42@countryside': '612240ad', 7: 'adc5cc60', '99@countryside': '375ffa5b', 2024: 'e60e4851', 'kiln-crossing': 'e77ac49d' };   // (42 and 99 became desert seeds)
   for (const [k, v] of Object.entries(GOLDEN)) assert.equal(fingerprint(/^\d+$/.test(k) ? Number(k) : k), v, `map ${k}`);
 });
 
@@ -1061,7 +1061,7 @@ test('biomes: every generated level has one from its seed (only built ones are p
     assert.equal(k, biomeOf(seed), 'the same seed, the same biome');
     assert.ok(BIOMES[k] && BIOMES[k].weight > 0 && !BIOMES[k].planned, `${seed}: a built biome (${k})`);
   }
-  assert.equal(biome('desert').key, 'countryside', 'a planned biome falls back to the countryside until it is built');
+  assert.equal(biome('alpineSummer').key, 'countryside', 'a planned biome falls back to the countryside until it is built');
   assert.equal(createMap(1337).biome, 'countryside');
   assert.equal(createMap('kiln-crossing').biome, 'countryside', 'an authored level names its own');
 });
@@ -1157,4 +1157,23 @@ test('cable cars: one up to each mast, clear of the ground all the way, cabins t
   const y0 = v.y;
   for (let k = 0; k < 60 * 40; k++) { g.tick++; g.updateVehicles(); }
   assert.ok(v.y > y0 + 20 && Math.abs(p.s.y - v.y) < 2, `rides up (${(v.y - y0).toFixed(1)} m)`);
+});
+
+test('desert: dunes and buttes, a dry wadi with an oasis and no bridges, palms by the water, flat roofs, an oil field', async () => {
+  const { biome } = await import('../shared/biomes.js');
+  for (const lvl of ['42', '99', '12', '5', '1337@desert']) {
+    const m = createMap(/^\d+$/.test(lvl) ? Number(lvl) : lvl);
+    assert.equal(m.biome, 'desert', `${lvl}: a desert`);
+    assert.equal(m.bridges.length, 0, `${lvl}: the wadi is dry - roads cross it on the ground`);
+    let wet = 0, high = 0;
+    for (let x = -180; x <= 180; x += 3) for (let z = -180; z <= 180; z += 3) { const h = m.heightAt(x, z); if (h < 0) wet++; if (h > 22 && Math.max(Math.abs(x), Math.abs(z)) < 160) high++; }
+    assert.ok(wet > 10 && wet < 400, `${lvl}: one oasis pond, not a river (${wet} wet samples)`);
+    assert.ok(high > 20, `${lvl}: buttes standing up out of the basin (${high})`);
+    assert.ok(m.trees.filter((t) => t.type === 4).length > 30 && m.trees.every((t) => t.type === 4 || t.type === 5), `${lvl}: palms and acacias only`);
+    for (const b of m.buildings) if (!b.lodge && b.cond !== 2) assert.ok(!b.gable, `${lvl}: flat roofs`);
+    assert.ok(m.oil && m.oil.derricks.length >= 1 && m.oil.pumps.length >= 2 && m.oil.pipes.length > 20, `${lvl}: an oil field`);
+    assert.equal(m.flags[m.oil.flag].title, 'Oil Field');
+    for (const f of m.flags) assert.ok(Math.abs(m.heightAt(f.x, f.z) - f.y) < 1, `${lvl}: flag ${f.name} on its levelled ground`);
+  }
+  assert.ok(biome('desert').sand > 0);
 });

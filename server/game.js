@@ -70,6 +70,7 @@ export class Game {
     this.map = createMap(first);
     this.spawnDeaths = new Map();
     this.env = new Environment({ dayMinutes, startHour, weather });
+    this.env.dry = !!biome(this.map.biome).sand;   // the desert: storms bring sand, not rain (wet stays 0)
     this.envPhys = this.env.physics();
     this.tick = 0;
     this.lastTickTime = performance.now();
@@ -1362,6 +1363,7 @@ export class Game {
     if (this.spawnDeaths.size) this.log('[playtest] ' + JSON.stringify(this.lastRound));
     if (next !== this.map.level) this.map = createMap(next);
     else resetMap(this.map);
+    this.env.dry = !!biome(this.map.biome).sand;
     const index = this.levels.indexOf(next);
     if (index >= 0) this.levelIndex = index;
     this.pendingLevel = null;

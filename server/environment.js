@@ -77,14 +77,14 @@ export class Environment {
     // rain only starts once clouds have built up
     const rainCap = clamp((s.cloud - 0.7) / 0.2, 0, 1);
     s.rain += clamp(Math.min(t.rain, rainCap) - s.rain, -rainDown * dt, rainUp * dt);
-    s.wet = clamp(s.wet + (s.rain > 0.05 ? s.rain * 0.025 : -0.0035) * dt, 0, 1);
+    s.wet = this.dry ? 0 : clamp(s.wet + (s.rain > 0.05 ? s.rain * 0.025 : -0.0035) * dt, 0, 1);   // (dry: the desert's 'rain' is a sandstorm)
     // wind: slow veer + gusts
     s.windDir = (s.windDir + (rng() - 0.5) * 0.02 * dt + Math.PI * 2) % (Math.PI * 2);
     if ((this.gustT -= dt) <= 0) { this.gust = rng() * t.wind * 0.6; this.gustT = 2 + rng() * 6; }
     const want = t.wind + this.gust;
     s.windSpeed = clamp(s.windSpeed + (want - s.windSpeed) * (1 - Math.exp(-dt * 0.6)), 0, 25);
     // lightning in heavy rain
-    if (s.rain > 0.75 && (this.nextLightning -= dt) <= 0) {
+    if (s.rain > 0.75 && !this.dry && (this.nextLightning -= dt) <= 0) {
       this.nextLightning = 6 + rng() * 18;
       return { x: (rng() - 0.5) * 380, z: (rng() - 0.5) * 380, seed: Math.floor(rng() * 255) };
     }

@@ -266,6 +266,8 @@ const FOLIAGE_REF = [
   { h: 9.5, r: 3 }, // broadleaf
   { h: 9.5, r: 1.8 }, // birch
   { h: 1.5, r: 1.0 }, // bush
+  { h: 10, r: 3.6 }, // palm
+  { h: 6, r: 3.6 }, // acacia
 ];
 function foliageGeometry(type, seed = 1, lod = 0) {
   let s = seed * 9301 + 49297;
@@ -379,6 +381,35 @@ function foliageGeometry(type, seed = 1, lod = 0) {
       limb([[0.28, 4.6, 0.0], [-0.1, 5.8, 0.25], [-0.35, 7.4, 0.45]], [0.07, 0.05, 0.02], 3, 4);                                         // the fork
     }
     canopy([0.25, 6.6, 0.1], [1.75, 2.6, 1.75], 9, 7, 1.0, 1);
+  } else if (type === 4) {
+    // palm: a ringed trunk curving up to a crown of long arching fronds (needle-mask cards in a chain along each
+    // frond's arc, so the leaflets run out from the rib), a few hanging dead ones under it
+    const lean = 0.5 + rnd() * 0.9, la = rnd() * Math.PI * 2, lx = Math.cos(la) * lean, lz = Math.sin(la) * lean;
+    const top = [lx, 9.6, lz];
+    if (lod) cylinder([0, -0.3, 0], top, 0.3, 0.2, 0, 4);
+    else limb([[0, -0.3, 0], [0, 0.4, 0], [lx * 0.15, 3.5, lz * 0.15], [lx * 0.5, 6.8, lz * 0.5], top], [0.42, 0.3, 0.26, 0.23, 0.2], 0, 7);
+    const n = lod ? 9 : 16;
+    for (let k = 0; k < n; k++) {
+      const a = (k / n) * Math.PI * 2 + rnd() * 0.4, d = [Math.cos(a), 0, Math.sin(a)], side = [-d[2], 0, d[0]];
+      const L = 3.4 + rnd() * 1.0, rise = 0.35 + rnd() * 0.8, droop = 1.4 + rnd() * 1.2, dead = !lod && k % 5 === 4;
+      const P = [0, 0.33, 0.66, 1].map((t) => [top[0] + d[0] * L * t, top[1] + (dead ? -2.6 * t : rise * Math.sin(t * 2.2) - droop * t * t), top[2] + d[2] * L * t * (dead ? 0.5 : 1)]);
+      if (dead) for (const q of P) { q[0] = top[0] + (q[0] - top[0]) * 0.35; q[2] = top[2] + (q[2] - top[2]) * 0.35; }
+      for (let i = 0; i < 3; i++) {
+        const c = [(P[i][0] + P[i + 1][0]) / 2, (P[i][1] + P[i + 1][1]) / 2, (P[i][2] + P[i + 1][2]) / 2];
+        const along = [(P[i + 1][0] - P[i][0]) / 2, (P[i + 1][1] - P[i][1]) / 2, (P[i + 1][2] - P[i][2]) / 2];
+        const w = (dead ? 0.3 : 0.75 - i * 0.16) * (lod ? 1.3 : 1);
+        card(c, [side[0] * w, 0.12 * w, side[2] * w], along, 2, [top[0], top[1] - 1.2, top[2]], dead ? 0.35 : 0.55 + i * 0.2, 0.6);
+      }
+    }
+  } else if (type === 5) {
+    // acacia: a short forked trunk under a wide, flat-topped umbrella crown
+    if (lod) cylinder([0, -0.3, 0], [0, 4.6, 0], 0.2, 0.1, 0, 4);
+    else {
+      limb([[0, -0.3, 0], [0.05, 0.6, 0], [0.2, 2.4, 0.1], [0.5, 4.2, 0.3], [1.1, 5.0, 0.6]], [0.24, 0.17, 0.14, 0.09, 0.04], 0, 6);
+      limb([[0.18, 2.2, 0.08], [-0.4, 3.6, -0.2], [-1.3, 4.7, -0.5]], [0.11, 0.07, 0.03], 0, 5);
+      limb([[0.3, 3.2, 0.15], [0.4, 4.3, -0.7], [0.3, 4.9, -1.4]], [0.07, 0.05, 0.02], 0, 4);
+    }
+    canopy([0, 5.0, 0], [3.4, 0.7, 3.4], 10, 7, 1.0, 1);
   } else {
     canopy([0, 0.75, 0], [1.0, 0.55, 1.0], 6, 6, 0.75, 1);
     if (!lod) for (let k = 0; k < 4; k++) { const a = k * 1.7 + rnd(); limb([[0, 0, 0], [Math.cos(a) * 0.25, 0.45, Math.sin(a) * 0.25], [Math.cos(a) * 0.6, 0.95, Math.sin(a) * 0.6]], [0.03, 0.02, 0.008], 0, 3); }   // stems
@@ -417,7 +448,9 @@ const mixv = (a, b, t) => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], 
 const scalev = (a, k) => [a[0] * k, a[1] * k, a[2] * k];
 const nrm3 = (v) => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
 
-export function computeEnv(env, lightning = 0) {
+// sand: the biome's (desert): a clear day is hazier and warmer at the horizon, and its 'rain' is a sandstorm - an
+// ochre murk that swallows the sun and closes the view in to ~100 m
+export function computeEnv(env, lightning = 0, sand = 0) {
   const a = ((env.time - 6) / 12) * Math.PI;
   const sun = nrm3([Math.cos(a) * 0.82, Math.sin(a), 0.3 + Math.cos(a) * 0.08]);
   const moon = nrm3([-sun[0] * 0.8, Math.max(0.25, -sun[1]) , 0.45]);
@@ -444,12 +477,21 @@ export function computeEnv(env, lightning = 0) {
   ambSky = mixv(ambSky, scalev([0.42, 0.45, 0.5], lerp(0.08, 1, day)), overcast * 0.5);
   ambGnd = mixv(ambGnd, scalev([0.24, 0.23, 0.21], lerp(0.08, 1, day)), overcast * 0.4);
   const glow = scalev(mixv([1.0, 0.75, 0.45], [1.3, 0.6, 0.25], golden), day * (1 - overcast * 0.85));
+  const storm = rain * sand;
+  if (sand > 0) {
+    hor = mixv(hor, scalev([0.74, 0.62, 0.46], lerp(0.05, 1, day)), sand * 0.35 * (1 - overcast));   // dusty desert haze
+    const dust = scalev([0.6, 0.42, 0.25], lerp(0.04, 1, day));
+    zen = mixv(zen, scalev(dust, 0.8), storm * 0.85); hor = mixv(hor, dust, storm);
+    sunColor = scalev(mixv(sunColor, scalev([2.6, 1.6, 0.8], smoothstep(-0.03, 0.06, sy)), storm * 0.6), 1 - storm * 0.45);
+    ambSky = mixv(ambSky, scalev([0.46, 0.36, 0.24], lerp(0.08, 1, day)), storm * 0.7);
+    ambGnd = mixv(ambGnd, scalev([0.3, 0.23, 0.15], lerp(0.08, 1, day)), storm * 0.5);
+  }
   const flash = lightning * 2.2;
   const wd = env.windDir;
   return {
     light, sun, moon, sunColor, zen, hor, ambSky, ambGnd, glow, night, day,
     flashAmb: [flash * 0.8, flash * 0.85, flash],
-    fog: 0.0026 + rain * 0.0065 + overcast * 0.001 + night * 0.0005,
+    fog: 0.0026 + rain * 0.0065 * (1 - sand) + storm * 0.02 + sand * 0.0006 + overcast * 0.001 + night * 0.0005,
     exposure: lerp(2.7, 0.7, day) * (1 + overcast * 0.12 * day),
     cloud, wet: env.wet, rain,
     wind: [Math.cos(wd), Math.sin(wd), env.windSpeed, 0],
@@ -496,6 +538,8 @@ export class Renderer {
       [[0.11, 0.15, 0.06], [0.25, 0.25, 0.1]],  // broadleaf
       [[0.17, 0.2, 0.08], [0.32, 0.3, 0.13]],   // birch
       [[0.1, 0.13, 0.06], [0.2, 0.21, 0.1]],    // bush
+      [[0.1, 0.14, 0.05], [0.3, 0.3, 0.1]],     // palm fronds
+      [[0.13, 0.15, 0.06], [0.26, 0.25, 0.1]],  // acacia
     ];
     this.view = mat4.create(); this.proj = mat4.create(); this.viewProj = mat4.create(); this.invViewProj = mat4.create();
     this.lightView = mat4.create(); this.lightProj = mat4.create(); this.lightVP = mat4.create(); this.shadowMat = mat4.create();
@@ -752,7 +796,7 @@ export class Renderer {
     this.propSets = {};
 
     // each type has a near mesh and a low-card LOD mesh (distant trees and the shadow pass)
-    this.foliage = [0, 1, 2, 3].map((type) => {
+    this.foliage = [0, 1, 2, 3, 4, 5].map((type) => {
       const cap = 1;
       const meshes = [0, 1].map((lod) => {
         const geo = foliageGeometry(type, 7 + type, lod);
@@ -1096,7 +1140,7 @@ export class Renderer {
     if (this._palMap === this.map) return this._pal;
     const P = biome(this.map.biome).palette;
     const Bm = biome(this.map.biome);
-    this._pal = { ground: new Float32Array(['grassA', 'grassB', 'dry', 'dirt', 'rock', 'sand', 'standLush', 'standDry'].flatMap((k) => P[k])), blade: new Float32Array([...P.bladeBase, ...P.bladeTip]), snow: Bm.snow || 0, grass: Bm.grass ?? 1 };
+    this._pal = { ground: new Float32Array(['grassA', 'grassB', 'dry', 'dirt', 'rock', 'sand', 'standLush', 'standDry'].flatMap((k) => P[k])), blade: new Float32Array([...P.bladeBase, ...P.bladeTip]), snow: Bm.snow || 0, sand: Bm.sand || 0, grass: Bm.grass ?? 1 };
     this._palMap = this.map;
     return this._pal;
   }
@@ -1238,11 +1282,11 @@ export class Renderer {
       if (b.chimney) data.set(b.cap ? [0.5, 0.48, 0.44, MAT.CONCRETE] : [0.5, 0.25, 0.16, MAT.STONE], o);   // brick stack, cast cap
       else if (b.kind === KIND.WALL) { const c = b.color || [0.75, 0.72, 0.66]; const l = (c[0] + c[1] + c[2]) / 3; data[o] = (c[0] * 0.6 + l * 0.4) * 0.8; data[o + 1] = (c[1] * 0.6 + l * 0.4) * 0.78; data[o + 2] = (c[2] * 0.6 + l * 0.4) * 0.74; data[o + 3] = MAT.PLASTER; }
       else if (b.kind === KIND.LANDMARK) {
-        const material = { brick: [0.55, 0.27, 0.17, MAT.STONE], pale: [0.82, 0.78, 0.63, MAT.CONCRETE], metal: [0.2, 0.21, 0.21, MAT.METAL], pylon: [0.7, 0.48, 0.08, MAT.METAL], bull: [0.5, 0.09, 0.07, MAT.METAL] };   // pylon / bull: the cable car's painted steel
+        const material = { brick: [0.55, 0.27, 0.17, MAT.STONE], pale: [0.82, 0.78, 0.63, MAT.CONCRETE], metal: [0.2, 0.21, 0.21, MAT.METAL], pylon: [0.7, 0.48, 0.08, MAT.METAL], bull: [0.5, 0.09, 0.07, MAT.METAL], derrick: [0.5, 0.16, 0.08, MAT.METAL], pipe: [0.36, 0.34, 0.3, MAT.METAL], tank: [0.7, 0.68, 0.62, MAT.METAL] };   // derrick / pipe: the oil field's   // pylon / bull: the cable car's painted steel
         data.set(material[b.surface] || [0.49, 0.47, 0.42, MAT.CONCRETE], o);
       }
       else if (b.prop && PROP_LOOK[b.prop]) { const look = PROP_LOOK[b.prop]; data.set([...look.cols[0], look.mat], o); }
-      else if (b.kind === KIND.ROOF) { data[o] = 0.38; data[o + 1] = 0.2; data[o + 2] = 0.15; data[o + 3] = MAT.ROOF; }
+      else if (b.kind === KIND.ROOF) { if (this.biomePal().sand) data.set([0.56, 0.45, 0.33, MAT.CONCRETE], o); else { data[o] = 0.38; data[o + 1] = 0.2; data[o + 2] = 0.15; data[o + 3] = MAT.ROOF; } }   // (the desert's flat roofs: packed earth and lime)
       else if (b.kind === KIND.CRATE) { data[o] = 0.5; data[o + 1] = 0.36; data[o + 2] = 0.2; data[o + 3] = MAT.WOOD; }
       else if (b.kind === KIND.BRIDGE) { data[o] = 0.3; data[o + 1] = 0.22; data[o + 2] = 0.15; data[o + 3] = MAT.TIMBER; }   // pier
       else if (b.kind === KIND.AMMO) { data[o] = 0.21; data[o + 1] = 0.24; data[o + 2] = 0.15; data[o + 3] = MAT.AMMO; }
@@ -1602,7 +1646,7 @@ export class Renderer {
       .v3('uSkyZen', E.zen).v3('uSkyHor', E.hor).v3('uSunGlow', E.glow).v3('uAmbSky', E.ambSky).v3('uAmbGnd', E.ambGnd).v3('uFlashAmb', E.flashAmb)
       .f('uNight', E.night).f('uCloud', E.cloud).f('uWet', E.wet).f('uRain', E.rain).v4('uWind', E.wind).v4('uDrift', this.drift || [0, 0, 0, 0])
       .f('uTime', this.time).m4('uShadowMat', this.shadowMat).f('uShadowTexel', 1 / this.shadowSize).f('uFogDensity', E.fog * (1 - Math.min(1, (this.overhead || 0) * 3) * 0.96)).f('uUnder', this.under || 0)
-      .i('uNumLights', this.numLights).f('uSnow', this.map ? this.biomePal().snow : 0);
+      .i('uNumLights', this.numLights).f('uSnow', this.map ? this.biomePal().snow : 0).f('uSand', this.map ? this.biomePal().sand : 0);
     if (this.numLights) {
       gl.uniform4fv(p.u('uLightPos[0]'), this.lightPos); gl.uniform4fv(p.u('uLightCol[0]'), this.lightCol); gl.uniform4fv(p.u('uLightDir[0]'), this.lightDir);
       const lo = p.u('uLightOcc[0]'); if (lo) { gl.uniform4fv(lo, this.lightOcc); gl.uniform2fv(p.u('uLightOccTop[0]'), this.lightOccTop); }
@@ -1765,7 +1809,7 @@ export class Renderer {
     this.resize();
     this.time = f.time;
     this.under = f.post && f.post.underwater ? 1 : 0;
-    this.E = computeEnv(f.env, f.lightning || 0);
+    this.E = computeEnv(f.env, f.lightning || 0, this.map ? this.biomePal().sand : 0);
     const E = this.E;
     { // grass wind: speed eased (the server's gusts arrive in steps), phase integrated so a new speed never jumps it
       const dt = Math.min(Math.max(f.time - (this.lastTime ?? f.time), 0), 0.1), ws = this.E.wind[2];
@@ -2063,8 +2107,9 @@ export class Renderer {
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
       P.rain.use().m4('uViewProj', this.viewProj).v3('uCamPos', this.camPos).f('uTime', this.time).v4('uWind', E.wind)
         .f('uMapSize', MAP_SIZE).f('uHeightRes', MAP_RES).f('uIndoor', f.indoor ? 1 : 0).f('uPxScale', 2 * Math.tan(cam.fov / 2) / this.h)
-        .f('uSnowfall', this.biomePal().snow > 0 ? 1 : 0);
+        .f('uSnowfall', this.biomePal().snow > 0 ? 1 : 0).f('uSandstorm', this.biomePal().sand > 0 ? 1 : 0);
       const rc = [E.ambSky[0] * 1.6 + E.sunColor[0] * 0.15 + E.flashAmb[0], E.ambSky[1] * 1.6 + E.sunColor[1] * 0.15 + E.flashAmb[1], E.ambSky[2] * 1.7 + E.sunColor[2] * 0.15 + E.flashAmb[2]];
+      if (this.biomePal().sand > 0) { rc[0] *= 1.0; rc[1] *= 0.78; rc[2] *= 0.52; }   // blown sand: ochre
       P.rain.v3('uRainColor', rc);
       gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.heightTex); P.rain.i('uHeight', 1);
       gl.bindVertexArray(this.rainVAO);
