@@ -3369,7 +3369,10 @@ const dynRes = new AdaptiveQuality({
   fallback: { when: () => G.inGame && G.alive, cap: 30, after: 15000, onSwitch: () => { G.netTextT = 0; } },
 });
 G.frameTimes = dynRes.frameTimes;
-function adaptResolution(dt, workMs) { dynRes.update(dt, workMs); }
+// The deploy screen holds the render scale and relief it came in with: the overview costs nothing like the game,
+// so auto resolution kept stepping there, and each canvas resize could show as a black frame (some window sizes
+// only, where the search never settled).
+function adaptResolution(dt, workMs) { if (G.inGame && !hud.el.deploy.hidden) dynRes.hold(dt); else dynRes.update(dt, workMs); }
 
 // Browsers throttle pages to 30 fps in power-saving modes (Chrome's Energy Saver on battery, macOS Low Power Mode).
 // That shows as frames arriving at a steady ~33 ms while our own frame work takes a fraction of it: say so once,

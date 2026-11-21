@@ -69,6 +69,13 @@ export class AdaptiveQuality {
     this.reliefAt = now + 3000; this.ceil = 1; this.floorUntil = 0; this.down = null; this.good = 0;
     return true;
   }
+  // once a frame instead of update(), while the scale and relief must hold still (a view where a resize would show,
+  // or whose cost says nothing about the frames to come): frame times are still kept, and the samples gathered so
+  // far are dropped so the next update() judges only frames after the hold
+  hold(dt) {
+    this.frameTimes.push(dt); if (this.frameTimes.length > 45) this.frameTimes.shift();
+    if (this.samples) { this.samples = []; this.works = []; this.timer = 0; }
+  }
   // once a frame: dt the frame interval (s), workMs the page's own work in it
   update(dt, workMs = 0) {
     const renderer = this.target();
