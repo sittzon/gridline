@@ -1,0 +1,35 @@
+// WebSocket endpoint on an http.Server: path and origin checks, a per-IP connection limit, and liveness pings.
+import { acceptUpgrade } from './ws.js';
+
+// path: the endpoint ('/ws'); allowedOrigins: [] = any; maxPerIp: open sockets per address; trustProxy: take the
+// address from X-Forwarded-For; maxPayload: largest message accepted (bytes); onConnection(ws, ip)
+export function attachWebSockets(server, { path = '/ws', allowedOrigins = [], maxPerIp = 6, trustProxy = false, maxPayload = 16 * 1024, onConnection }) {
+  const perIp = new Map(), conns = new Set();
+  server.on('upgrade', (req, socket, head) => {
+    const url = new URL(req.url, 'http://x');
+    const ip = (trustProxy && req.headers['x-forwarded-for']?.split(',')[0].trim()) || socket.remoteAddress || '?';
+    if (url.pathname !== path) { socket.end('HTTP/1.1 404 Not Found\r\n\r\n'); return; }
+    if (allowedOrigins.length && !allowedOrigins.includes(req.headers.origin)) { socket.end('HTTP/1.1 403 Forbidden\r\n\r\n'); return; }
+    if ((perIp.get(ip) || 0) >= maxPerIp) { socket.end('HTTP/1.1 429 Too Many Requests\r\n\r\n'); return; }
+    const ws = acceptUpgrade(req, socket, head, { maxPayload });
+    if (!ws) return;
+    perIp.set(ip, (perIp.get(ip) || 0) + 1);
+    ws.on('close', () => { const n = (perIp.get(ip) || 1) - 1; if (n <= 0) perIp.delete(ip); else perIp.set(ip, n); });
+    conns.add(ws);
+    ws.on('close', () => conns.delete(ws));
+    onConnection(ws, ip);
+  });
+
+  // Liveness: protocol-level pings are answered by the browser's network stack even when the page's main thread is
+  // stalled or the tab is throttled in the background, so only truly dead TCP connections get reaped.
+  setInterval(() => {
+    const now = Date.now();
+    for (const ws of conns) {
+      const idle = now - ws.lastSeen;
+      if (idle > 25000) ws.terminate();
+      else if (idle > 4000) ws.ping();
+    }
+  }, 2000).unref();
+
+  return { conns, count: () => [...perIp.values()].reduce((a, b) => a + b, 0) };
+}

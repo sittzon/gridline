@@ -1,0 +1,57 @@
+// The server's wire stream, byte for byte: a seeded battle with bots, one player and one title-screen viewer,
+// both confirming snapshots with a lag (so most go as deltas) and one stalling for a while (backpressure: events
+// still go, snapshots are skipped). Everything sent to them is hashed. Refactoring the server's networking
+// (engine/server) must keep the hash; refresh GOLDEN only for an intended change to what is sent.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { createHash } from 'node:crypto';
+import { Game } from '../server/game.js';
+import { C, S, Writer, Reader, writeInput, quantizeInput, SnapshotBaselines, ackMessage } from '../shared/protocol.js';
+import { PROTOCOL_VERSION, BTN } from '../shared/constants.js';
+import { mulberry32 } from '../engine/core/math.js';
+
+const GOLDEN = 'c2d71c690a7d5da1faba9557efefb988de84d256';
+
+class FakeWS extends EventEmitter {
+  constructor(hash) { super(); this.open = true; this.bufferedAmount = 0; this.hash = hash; this.baselines = new SnapshotBaselines(); this.acks = []; this.n = 0; }
+  send(b) {
+    const u = new Uint8Array(b);
+    this.n++;
+    if (u[0] === S.WELCOME) { const t = u.slice(); t.fill(0, 3, 3 + t[2]); this.hash.update(t); }   // (the session token is random)
+    else this.hash.update(u);
+    if (u[0] === S.SNAPSHOT || u[0] === S.DELTA) { const x = this.baselines.expand(u); if (x) this.acks.push(x.tick); }
+  }
+  close() { this.open = false; }
+  terminate() { this.open = false; }
+  recv(bytes) { this.emit('message', Buffer.from(bytes), true); }
+}
+
+test('the server sends the same bytes (wire stream fingerprint)', () => {
+  const random = Math.random;
+  Math.random = mulberry32(99);   // bots, spawn spots, weather: all seeded
+  try {
+    const hash = createHash('sha1');
+    const game = new Game({ seed: 7, bots: 12, log: () => {}, weather: 'dynamic' });
+    const player = new FakeWS(hash), viewer = new FakeWS(hash);
+    game.handleConnection(player, 'a'); game.handleConnection(viewer, 'b');
+    player.recv(new Writer().u8(C.HELLO).u16(PROTOCOL_VERSION).str('').str('tester').u8(0).bytes());
+    viewer.recv(new Writer().u8(C.HELLO).u16(PROTOCOL_VERSION).str('').str('').u8(1).bytes());
+    player.recv(new Writer().u8(C.SPAWN).u8(255).u8(0).bytes());
+    let seq = 0;
+    for (let t = 0; t < 60 * 40; t++) {
+      if (t % 2 === 0) {
+        const inp = quantizeInput({ seq: ++seq, buttons: (t % 300 > 240 ? BTN.FIRE : 0) | (t > 900 ? BTN.SPRINT : 0), yaw: Math.sin(t * 0.004) * 2, pitch: 0.05,
+          mx: Math.sin(t * 0.011), mz: 1, weapon: 0, renderTick: game.tick - 6 });
+        const w = new Writer().u8(C.INPUT).u8(1); writeInput(w, inp); player.recv(w.bytes());
+      }
+      if (t % 600 === 300) player.recv(new Writer(130).u8(C.CHAT).str(`hello ${t}`).bytes());
+      viewer.bufferedAmount = t > 1200 && t < 1500 ? 300 * 1024 : 0;   // the viewer stalls: no snapshots for it meanwhile
+      for (const c of [player, viewer]) while (c.acks.length > 3) c.recv(ackMessage(c.acks.shift()));   // confirm ~150 ms late
+      game.update();
+    }
+    assert.ok(player.n > 600 && viewer.n > 400, `both clients were sent the battle (${player.n}, ${viewer.n} messages)`);
+    assert.ok(game.stats.deltas > 1000, `most snapshots went as deltas (${game.stats.deltas})`);
+    assert.equal(hash.digest('hex'), GOLDEN);
+  } finally { Math.random = random; }
+});

@@ -12,8 +12,9 @@ import {
   VT, VW, VDEF, createVehicle, stepVehicle, gondolaCycle, gondolaPlace, stepSeat, newVehEvent, seatWorld, seatMuzzle, seatAim, shotSpread,
   rayVehicle, distToVehicle, toWorld, writeVehFull, heliPush, boatSolid,
 } from '../shared/vehicles.js';
-import { C, S, E, HIT, Writer, Reader, readInput, writeSelf, writeEnv, deltaEncode } from '../shared/protocol.js';
+import { C, S, E, HIT, Writer, Reader, readInput, writeSelf, writeEnv } from '../shared/protocol.js';
 import { clamp, dirFromAngles, wrapAngle, mulberry32 } from '../engine/core/math.js';
+import { EventQueue, SnapshotSession, createNetStats } from '../engine/server/session.js';
 import { BotBrain } from './bots.js';
 import { Environment } from './environment.js';
 import { AUTHORED_LEVELS, levelDefinition, parseLevelKey } from '../shared/levels.js';
@@ -32,6 +33,8 @@ const BOT_NAMES = ['Viper', 'Rook', 'Atlas', 'Kestrel', 'Nomad', 'Grim', 'Hex', 
 const RIFLE_VS_VEH = [0.5, 6, 4]; // rifle bullet damage per vehicle type
 const VHIST = 6; // tick, x, y, z, yaw, turret
 
+const SESSION_TYPES = { events: S.EVENTS, snapshot: S.SNAPSHOT, delta: S.DELTA };
+
 class Player {
   constructor(id, name, team, token) {
     this.id = id; this.name = name; this.team = team; this.token = token;
@@ -45,7 +48,7 @@ class Player {
     this.hist = new Float32Array(HISTORY_TICKS * 6);
     this.kills = 0; this.deaths = 0; this.score = 0; this.ping = 0;
     this.lastFireTick = -9999; this.disconnectedAt = 0; this.safeFall = false;
-    this.ev = new Writer(256); this.evCount = 0;
+    this.events = new EventQueue(256);   // events for this player alone (engine/server/session.js)
     this.msgBudget = 200; this.chatBudget = 3;
   }
   get alive() { return this.s.alive === 1; }
@@ -93,9 +96,9 @@ export class Game {
     this.winner = -1;
     this.destroyed = [];
     this.vehicles = this.map.vehicleSpawns.map((sp, i) => this.makeVehicle(i, sp));
-    this.ev = new Writer(1024); this.evCount = 0;
+    this.events = new EventQueue(1024);   // events for everyone
     this.common = new Writer(4096);
-    this.stats = { bytesOut: 0, bytesTotal: 0, bytesFull: 0, bytesSnap: 0, snapshots: 0, deltas: 0 };
+    this.stats = createNetStats();
     this.balanceBots();
   }
 
@@ -352,8 +355,8 @@ export class Game {
   }
 
   sendWelcome(p) {
-    p.sentBodies = new Map(); p.ackTick = 0;   // the client starts over: full snapshots until it confirms one
     const ws = p.conn;
+    p.session = new SnapshotSession(ws, { types: SESSION_TYPES, stats: this.stats });   // the client starts over: full snapshots until it confirms one
     const craters = this.map.craters;
     const w = new Writer(512 + this.destroyed.length * 2 + craters.length * 6);
     w.u8(S.WELCOME).u8(p.id).str(p.token).u32(this.seed).str(typeof this.map.level === 'string' ? this.map.level : '')
@@ -403,8 +406,7 @@ export class Game {
         break;
       }
       case C.ACK: {   // the client has this snapshot: later ones go as deltas against it (0: it lost its baselines)
-        const t = r.u32();
-        p.ackTick = t && p.sentBodies?.has(t) ? t : t ? p.ackTick : 0;
+        p.session?.ack(r.u32());
         break;
       }
       case C.PING: {
@@ -491,8 +493,8 @@ export class Game {
   }
 
   // ---------------- events ----------------
-  evAll() { this.evCount++; return this.ev; }
-  evTo(p) { p.evCount++; return p.ev; }
+  evAll() { return this.events.push(); }
+  evTo(p) { return p.events.push(); }
   chat(id, text) { this.evAll().u8(E.CHAT).u8(id < 0 ? 255 : id).str(text); }
 
   // ---------------- simulation ----------------
@@ -1453,7 +1455,7 @@ export class Game {
     this.bleedAcc = 0;
     this.spawnDeaths.clear();
     // Events queued since the last snapshot refer to the previous world's box and vehicle IDs.
-    this.ev.reset(); this.evCount = 0;
+    this.events.reset();
     this.destroyed.length = 0;
     this.projectiles.length = 0;
     this.flags = this.map.flags.map(() => ({ owner: -1, cap: 0 }));
@@ -1463,7 +1465,7 @@ export class Game {
       p.s.veh = -1; p.s.alive = 0; p.health = 0; p.respawnTick = this.tick + TICK_RATE; p.kills = 0; p.deaths = 0; p.score = 0;
       p.spawnChoice = -1; p.deathPos = null; p.callout = null; p.deployment = null; p.lastDamageTick = p.lastFireTick = -9999;
       p.inputs.length = 0; p.lastInput = { ...NEUTRAL_INPUT }; p.prevButtons = 0; p.hist.fill(0);
-      p.ev.reset(); p.evCount = 0;
+      p.events.reset();
     }
     this.vehicles = this.map.vehicleSpawns.map((sp, i) => this.makeVehicle(i, sp));
     this.botTarget = this.levelBots(); this.balanceBots();   // (each level its own number of bots)
@@ -1513,47 +1515,16 @@ export class Game {
     for (const pr of this.projectiles) c.u16(pr.id).u8(pr.type).pos(pr.x).pos(pr.y).pos(pr.z).i16(pr.vx * 32).i16(pr.vy * 32).i16(pr.vz * 32);
     const common = c.bytes();
 
-    const global = this.ev.bytes();
-    const w = new Writer(1024);
+    // each client: the events since the last snapshot, then the snapshot (as a delta when it confirmed one)
     for (const p of [...this.players.values(), ...this.spectators]) {
-      const ws = p.conn;
-      if (!ws || !ws.open) { p.ev.reset(); p.evCount = 0; continue; }
-      if (ws.bufferedAmount > 4 * 1024 * 1024) { ws.terminate(); continue; }
-      const n = this.evCount + p.evCount;
-      if (n) {
-        w.reset().u8(S.EVENTS).u32(this.tick).u16(n);
-        const ev = new Uint8Array(w.o + global.length + p.ev.o);
-        ev.set(w.bytes(), 0); ev.set(global, w.o); ev.set(p.ev.bytes(), w.o + global.length);
-        ws.send(ev);
-        this.stats.bytesOut += ev.length; this.stats.bytesTotal += ev.length;
-      }
-      p.ev.reset(); p.evCount = 0;
-      if (ws.bufferedAmount > 256 * 1024) continue;
-      w.reset().u8(S.SNAPSHOT).u32(this.tick).u32(p.lastSeq).u8(p.id);
-      writeSelf(w, p.s, p.health, (p.respawnTick - this.tick) / TICK_RATE);
-      if (p.s.veh >= 0) writeVehFull(w, this.vehicles[p.s.veh]);
-      const out = new Uint8Array(w.o + common.length);
-      out.set(w.bytes(), 0); out.set(common, w.o);
-      // delta against the newest snapshot this client has confirmed (protocol.js: deltaEncode); full otherwise
-      const body = out.subarray(5), sent = p.sentBodies || (p.sentBodies = new Map());
-      const base = p.ackTick ? sent.get(p.ackTick) : null;
-      let msg = out;
-      if (base) {
-        const enc = deltaEncode(body, base);
-        if (enc.length + 9 < out.length) {
-          msg = new Uint8Array(9 + enc.length);
-          msg[0] = S.DELTA; msg.set(out.subarray(1, 5), 1);
-          new DataView(msg.buffer).setUint32(5, p.ackTick); msg.set(enc, 9);
-          this.stats.deltas++;
-        }
-      }
-      sent.set(this.tick, body);
-      if (sent.size > 32) sent.delete(sent.keys().next().value);
-      ws.send(msg);
-      this.stats.bytesOut += msg.length; this.stats.bytesTotal += msg.length; this.stats.bytesFull += out.length; this.stats.bytesSnap += msg.length;
-      this.stats.snapshots++;
+      if (!p.conn) { p.events.reset(); continue; }
+      p.session.flush(this.tick, this.events, p.events, (w) => {
+        w.u32(p.lastSeq).u8(p.id);
+        writeSelf(w, p.s, p.health, (p.respawnTick - this.tick) / TICK_RATE);
+        if (p.s.veh >= 0) writeVehFull(w, this.vehicles[p.s.veh]);
+      }, common);
     }
-    this.ev.reset(); this.evCount = 0;
+    this.events.reset();
   }
 
   sendRoster(target) {

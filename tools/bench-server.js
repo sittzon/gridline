@@ -1,0 +1,74 @@
+// Server timing benchmark: a seeded battle (bots plus connected clients that confirm snapshots like real ones, plus
+// title-screen viewers) stepped as fast as it goes, timing game.update() and the snapshot broadcast inside it.
+// Runs on any checkout (it only needs server/game.js and shared/protocol.js), so a branch can be compared with an
+// older commit checked out beside it (git worktree):
+//   node tools/bench-server.js [--root dir] [--ticks 3000] [--clients 16] [--viewers 4] [--bots 16] [--json]
+// Each run is one process; compare medians of several runs, alternating the two checkouts.
+import { EventEmitter } from 'node:events';
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+const arg = (k, d) => { const i = process.argv.indexOf('--' + k); return i > 0 ? process.argv[i + 1] : d; };
+const root = resolve(arg('root', resolve(import.meta.dirname, '..')));
+const TICKS = Number(arg('ticks', 3000)), WARM = 600, CLIENTS = Number(arg('clients', 16)), VIEWERS = Number(arg('viewers', 4)), BOTS = Number(arg('bots', 16));
+const { Game } = await import(pathToFileURL(resolve(root, 'server/game.js')).href);
+const P = await import(pathToFileURL(resolve(root, 'shared/protocol.js')).href);
+const { PROTOCOL_VERSION, BTN } = await import(pathToFileURL(resolve(root, 'shared/constants.js')).href);
+
+// the same battle every run: Math.random seeded (bots, spawn spots, weather)
+let a = 1234567;
+Math.random = () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+
+class FakeWS extends EventEmitter {
+  constructor() { super(); this.open = true; this.bufferedAmount = 0; this.baselines = new P.SnapshotBaselines(); this.acks = []; this.bytes = 0; }
+  send(b) {
+    const u = b instanceof Uint8Array ? b : new Uint8Array(b);
+    this.bytes += u.length;
+    if (u[0] === P.S.SNAPSHOT || u[0] === P.S.DELTA) { const x = this.baselines.expand(u); if (x) this.acks.push(x.tick); }
+  }
+  close() { this.open = false; }
+  terminate() { this.open = false; }
+  recv(bytes) { this.emit('message', Buffer.from(bytes), true); }
+}
+
+const game = new Game({ seed: 7, bots: BOTS, maxPlayers: 32, log: () => {} });
+const conns = [];
+for (let i = 0; i < CLIENTS + VIEWERS; i++) {
+  const ws = new FakeWS(), viewer = i >= CLIENTS;
+  game.handleConnection(ws, 'bench' + i);
+  ws.recv(new P.Writer().u8(P.C.HELLO).u16(PROTOCOL_VERSION).str('').str(viewer ? '' : 'p' + i).u8(viewer ? 1 : 0).bytes());
+  if (!viewer) ws.recv(new P.Writer().u8(P.C.SPAWN).u8(255).u8(0).bytes());
+  conns.push({ ws, viewer, seq: 0, k: i });
+}
+
+// time the broadcast inside update()
+let bcast = 0;
+const orig = game.broadcast;
+game.broadcast = function () { const t = performance.now(); orig.call(this); bcast += performance.now() - t; };
+
+let total = 0, worst = 0;
+const per = [];
+for (let t = 0; t < WARM + TICKS; t++) {
+  for (const c of conns) {
+    if (!c.viewer && t % 2 === c.k % 2) {
+      const inp = P.quantizeInput({ seq: ++c.seq, buttons: ((t + c.k * 37) % 300 > 250 ? BTN.FIRE : 0) | BTN.SPRINT, yaw: Math.sin(t * 0.004 + c.k) * 3, pitch: 0.05,
+        mx: Math.sin(t * 0.011 + c.k), mz: 1, weapon: 0, renderTick: game.tick - 6 });
+      const w = new P.Writer().u8(P.C.INPUT).u8(1); P.writeInput(w, inp); c.ws.recv(w.bytes());
+    }
+    while (c.ws.acks.length > 3) c.ws.recv(P.ackMessage(c.ws.acks.shift()));   // confirm ~150 ms late
+  }
+  if (t === WARM) { bcast = 0; }
+  const t0 = performance.now();
+  game.update();
+  const d = performance.now() - t0;
+  if (t >= WARM) { total += d; per.push(d); if (d > worst) worst = d; }
+}
+per.sort((x, y) => x - y);
+const out = {
+  root, ticks: TICKS, players: game.players.size, viewers: game.spectators.size,
+  updateMs: +(total / TICKS).toFixed(4), broadcastMsPerSnapshot: +(bcast / (TICKS / 3)).toFixed(4),
+  p99Ms: +per[Math.floor(per.length * 0.99)].toFixed(3), maxMs: +worst.toFixed(3),
+  kbPerClientSec: +(conns[0].ws.bytes / 1024 / ((WARM + TICKS) / 60)).toFixed(2),
+};
+if (process.argv.includes('--json')) console.log(JSON.stringify(out));
+else console.log(out);

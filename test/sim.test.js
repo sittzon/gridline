@@ -37,7 +37,7 @@ test('bot difficulty scales bot skill and is broadcast', () => {
   const hi = avg();
   g.setBotDifficulty(0.1);
   assert.ok(avg() < hi - 0.5, `skill should drop (${hi} -> ${avg()})`);
-  assert.ok(g.evCount > 0, 'difficulty change is sent to clients');
+  assert.ok(g.events.n > 0, 'difficulty change is sent to clients');
   for (let i = 0; i < 60 * 20; i++) g.update();
 });
 
@@ -673,7 +673,7 @@ test('delta snapshots rebuild exactly and cut snapshot bandwidth', async () => {
       if (b[0] === S.DELTA) delta++; else full++;
       const x = baselines.expand(b);
       assert.ok(x, 'every delta has its baseline');
-      const sent = p.sentBodies.get(x.tick);
+      const sent = p.session.bodies.get(x.tick);
       if (sent.length !== x.full.length - 5 || sent.some((v, i) => v !== x.full[5 + i])) mismatches++;
       bytes += b.length; fullBytes += x.full.length;
       pending.push(x.tick);

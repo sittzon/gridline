@@ -81,10 +81,13 @@ Each phase ends with `npm test` green, the fingerprint GOLDEN unchanged and byte
 `PROTOCOL_VERSION` bump.
 
 0. **In-repo move.** Create `engine/`, serve its browser parts, move the modules that are already generic
-   (above) without changing what they do, point imports at the new paths. *(done on branch `engine-phase0`)*
+   (above) without changing what they do, point imports at the new paths. *(done)*
 1. **Server and transport.** Split `server/index.js` into engine host + loop and a thin Gridline entry. Pull the
    framing/delta/backpressure/event plumbing out of `Game.broadcast()` into a per-client `Session`, so the game
-   only writes its payloads. Add a recorded-snapshot-stream test that checks the bytes before and after.
+   only writes its payloads. Add a recorded-snapshot-stream test that checks the bytes before and after. *(done:
+   `engine/server/session.js` - `EventQueue`, `SnapshotSession`, `createNetStats`; `static.js` - `createStaticHost`;
+   `sockets.js` - `attachWebSockets`; `loop.js` - `startLoop`; `http.js` - `sendJson`, `fromLoopback`, `adminRoute`,
+   `lanAddresses`. `test/wire.test.js` hashes everything the server sends in a seeded battle.)*
 2. **Client netcode.** `Net` becomes an engine `Connection` + `SnapshotBuffer`, with the game's senders moved
    out. Write a generic `Predictor` and `EventTimeline` and move `reconcile()` onto them (the vehicle becomes a
    second predicted entity the game hands in). The sub-centimetre prediction tests are the guard.
@@ -102,6 +105,27 @@ Each phase ends with `npm test` green, the fingerprint GOLDEN unchanged and byte
    protocol-versioning rules from CLAUDE.md made general. Re-add it here with `git subtree add`.
 7. **Later, in the engine:** interest management and a WebTransport/UDP path (both on Gridline's roadmap), so
    every game gets them.
+
+## Timing: the engine must not cost performance
+
+Every phase is timed against the last commit before the engine (`53901fe`, checked out beside the branch with
+`git worktree add --detach <dir> 53901fe`), alternating the two checkouts run by run and comparing medians. A phase
+that makes anything measurably slower (more than run-to-run noise, a few percent) is fixed before it lands.
+
+- **Server:** `node tools/bench-server.js --root <checkout> --ticks 6000 --bots 32` (`npm run bench`): a seeded
+  battle with 16 connected clients that confirm snapshots like real ones, 16 bots and 4 viewers, stepped flat out;
+  it reports ms per `game.update()`, ms per snapshot broadcast, the 99th percentile tick and KB/s per client.
+- **Client netcode** (Phases 2-3): the same recorded snapshot stream decoded and predicted on both checkouts, and
+  `await BF.prof(5)` in a live game (`sim` and `world` stages).
+- **Rendering** (Phase 5): `await BF.bench()` on the `gridline-models` config, both checkouts served in turn on the
+  same machine with the pane in view, plus `BF.prof`.
+
+Results so far (Apple Silicon laptop, Node 22, medians of 7 alternating runs):
+
+| Phase | game.update() | broadcast / snapshot | p99 tick | KB/s per client | client `expand` / snapshot |
+|---|---|---|---|---|---|
+| baseline `53901fe` | 0.153 ms | 0.154 ms | 0.646 ms | 8.23 | 1.80 µs |
+| Phases 0-1 | 0.151 ms | 0.154 ms | 0.648 ms | 8.23 | 1.80 µs |
 
 ## Risks
 
