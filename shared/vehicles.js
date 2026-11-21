@@ -63,7 +63,7 @@ export const VDEF = [
     // speed (bow up), heels into its turns, runs aground in the shallows (and backs off them), and passes under a
     // bridge's deck where there's headroom.
     name: 'PB-8 PATROL BOAT', hp: 520, ground: false, boat: true, len: 8, circles: [-2.6, 0, 2.6], radius: 1.25,
-    maxSpeed: 19, reverse: 4, accel: 5, turn: 0.9, draft: 0.45,
+    maxSpeed: 24, reverse: 4, accel: 5.5, turn: 0.9, draft: 0.45,
     half: [1.3, 0.9, 4.0], cy: 0.45, enterR: 4.6, respawn: 30,
     seats: [
       { w: -1, pos: [0, 1.4, 0.15], exposed: true, cam: 'orbit', sit: 0.95, stand: true },   // at the console's wheel, standing on the deck (0.45)
@@ -478,7 +478,7 @@ function stepBoat(v, inp, map, dt, ev, driven) {
   v.vy = (y - v.y) / Math.max(dt, 1e-3) * 0.5;
   v.y += (y - v.y) * Math.min(1, dt * 6);
   v.onGround = aground ? 1 : 0;
-  const plane = smoothstep(4, 11, f) * (1 - smoothstep(15, 22, f));
+  const plane = smoothstep(4, 11, f) * (1 - 0.6 * smoothstep(17, 27, f));   // (flatter again at full speed)
   const pitchT = aground ? clamp(Math.atan2(gN - gS, D.len), -0.25, 0.25) : 0.11 * plane + 0.03 * smoothstep(0, 4, f) - 0.02 * smoothstep(0, 3, -f);   // (bow up: positive)
   const rollT = aground ? 0 : clamp(steer * rudder * Math.abs(f) * 0.012, -0.22, 0.22);   // (heeling into the turn: the inside low)
   v.pitch += (pitchT - v.pitch) * Math.min(1, dt * 2.5);
@@ -568,6 +568,33 @@ export function heliPush(s, v, radius = 0.35, height = 1.8) {
   if (ox <= 0 || oz <= 0) return false;
   if (ox < oz) { const k = Math.sign(lx || 1) * ox; s.x += rx * k; s.z += rz * k; const vn = s.vx * rx + s.vz * rz; if (vn * k < 0) { s.vx -= rx * vn; s.vz -= rz * vn; } }
   else { const k = Math.sign(lz || 1) * oz; s.x += fx * k; s.z += fz * k; const vn = s.vx * fx + s.vz * fz; if (vn * k < 0) { s.vx -= fx * vn; s.vz -= fz * vn; } }
+  return true;
+}
+
+// A patrol boat's hull is solid to soldiers on foot, and its deck can be walked on: someone over the deck at about
+// deck height stands on it (stepping down from a jetty, or up over the collar) and rides along as it moves; anyone
+// lower - swimming, wading - is pushed out of the hull the shortest way. The server does it for everyone, the client
+// for its own predicted soldier (as heliPush). dt: the tick, for riding along. Returns true if s was moved.
+export const BOAT_DECK = 0.47;
+export function boatSolid(s, v, radius = 0.35, height = 1.8, dt = 0) {
+  if (v.type !== VT.BOAT || !v.alive || s.veh >= 0) return false;
+  if (s.y > v.y + 2.6 || s.y + height < v.y - 0.5) return false;
+  const fx = -Math.sin(v.yaw), fz = -Math.cos(v.yaw), rx = Math.cos(v.yaw), rz = -Math.sin(v.yaw);
+  const dx = s.x - v.x, dz = s.z - v.z, lx = dx * rx + dz * rz, lz = dx * fx + dz * fz;
+  const hw = 1.36 * clamp((4.0 - lz) / 2.2, 0.12, 1);   // the beam over the collar, narrowing to the bow
+  const ox = hw + radius - Math.abs(lx), ozF = 4.0 + radius - lz, ozA = 3.9 + radius + lz;
+  if (ox <= 0 || ozF <= 0 || ozA <= 0) return false;
+  const deck = v.y + BOAT_DECK;
+  if (s.y >= deck - 0.55) {   // aboard (or stepping aboard): the deck carries him
+    if (Math.abs(lx) > hw || lz > 4.0 || lz < -3.9) return false;   // (his edge over the side: not yet on it)
+    if (s.y > deck + 0.06 && s.vy > 0) return false;   // jumping
+    if (s.y > deck + 0.3) return false;                // still falling onto it
+    s.y = deck; if (s.vy < 0) s.vy = 0; s.onGround = 1;
+    s.x += (v.vx || 0) * dt; s.z += (v.vz || 0) * dt;
+    return true;
+  }
+  if (ox < Math.min(ozF, ozA)) { const k = Math.sign(lx || 1) * ox; s.x += rx * k; s.z += rz * k; const vn = s.vx * rx + s.vz * rz; if (vn * k < 0) { s.vx -= rx * vn; s.vz -= rz * vn; } }
+  else { const k = ozF < ozA ? ozF : -ozA; s.x += fx * k; s.z += fz * k; const vn = s.vx * fx + s.vz * fz; if (vn * k < 0) { s.vx -= fx * vn; s.vz -= fz * vn; } }
   return true;
 }
 

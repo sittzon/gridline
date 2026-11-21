@@ -10,7 +10,7 @@ import {
 } from '../shared/sim.js';
 import {
   VT, VW, VDEF, createVehicle, stepVehicle, gondolaCycle, gondolaPlace, stepSeat, newVehEvent, seatWorld, seatMuzzle, seatAim, shotSpread,
-  rayVehicle, distToVehicle, toWorld, writeVehFull, heliPush,
+  rayVehicle, distToVehicle, toWorld, writeVehFull, heliPush, boatSolid,
 } from '../shared/vehicles.js';
 import { C, S, E, HIT, Writer, Reader, readInput, writeSelf, writeEnv, deltaEncode } from '../shared/protocol.js';
 import { clamp, dirFromAngles, wrapAngle } from '../shared/math.js';
@@ -649,8 +649,15 @@ export class Game {
       else if (!D.cable && this.tick - v.emptySince > 75 * TICK_RATE && Math.hypot(v.x - v.spawn.x, v.z - v.spawn.z) > 40) {
         this.vehicles[v.id] = this.makeVehicle(v.id, v.spawn); continue; // abandoned: return to depot
       }
-      // roadkill & pushing infantry (a boat runs down swimmers and shoves waders aside the same way)
-      if (D.ground || D.boat) {
+      // a boat: swimmers in its way are run down; otherwise its hull is solid and its deck walkable (boatSolid)
+      if (D.boat) {
+        const sp = Math.hypot(v.vx, v.vz);
+        for (const p of this.players.values()) {
+          if (!p.alive || p.s.veh >= 0) continue;
+          if (sp > 4 && driver && p.team !== v.team && p.s.y < v.y + 0.2 && Math.hypot(p.s.x - v.x, p.s.z - v.z) < 4.6 && distToVehicle(v, p.s.x, p.s.y + 0.9, p.s.z) < PLAYER.radius) { this.damage(p, 300, driver, KW.ROADKILL, false); continue; }
+          boatSolid(p.s, v, PLAYER.radius, PLAYER.height, DT);
+        }
+      } else if (D.ground) {   // roadkill & pushing infantry
         const sp = Math.hypot(v.vx, v.vz);
         const fx = -Math.sin(v.yaw), fz = -Math.cos(v.yaw);
         for (const p of this.players.values()) {

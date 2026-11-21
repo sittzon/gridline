@@ -18,7 +18,7 @@ import { readSelf, readEnv, readRosterEntry, quantizeInput, E, HIT } from '/shar
 import { DT, TICK_RATE, WEAPONS, START_TICKETS, FLAG, PROJ, SNAPSHOT_EVERY, PLAYER, BOOM, KW, KW_NAMES, BTN, AMMO_CRATE, CLASS, CLASS_NAMES, ABILITY, GRENADE, CALLOUT, CALLOUT_LABELS, RIFLE_HANDLING, SURFACE, TEAM_NAMES } from '/shared/constants.js';
 import {
   VT, VW, VDEF, copyVehicle, readVehFull, stepVehicle, stepSeat, newVehEvent, seatWorld, seatMuzzle, seatAim, shotSpread, TANK_MG_MIN_PITCH,
-  groundTilt, rayVehicle, distToVehicle, toWorld, heliPush, HELI_FUEL,
+  groundTilt, rayVehicle, distToVehicle, toWorld, heliPush, boatSolid, HELI_FUEL,
 } from '/shared/vehicles.js';
 import { lerp, lerpAngle, clamp, mat4, wrapAngle, dirFromAngles, smoothstep } from '/shared/math.js';
 import { levelLabel } from '/shared/levels.js';
@@ -1502,7 +1502,10 @@ function drawPrints(eye) {
 
 function heliPushPred(p) {
   if (p.veh >= 0 || !p.alive) return;
-  for (const rv of G.vehicles.values()) if (rv.type === VT.HELI) heliPush(p, rv, PLAYER.radius, PLAYER.height);
+  for (const rv of G.vehicles.values()) {
+    if (rv.type === VT.HELI) heliPush(p, rv, PLAYER.radius, PLAYER.height);
+    else if (rv.type === VT.BOAT) boatSolid(p, rv, PLAYER.radius, PLAYER.height, DT);   // (its deck to stand on, its hull to bump into)
+  }
 }
 
 function replayInput(inp) {
@@ -2773,7 +2776,7 @@ function updateVehiclesRender(renderTick, dt) {
     else if (rv.type === VT.BOAT) {   // afloat: its own trim from the sim, plus a little swell (visual only, calmer under way)
       const sw = rv.onGround ? 0 : (0.35 + G.env.windSpeed * 0.06) * (1 - 0.6 * Math.min(1, Math.hypot(rv.vx, rv.vz) / 10)), t = G.time + id * 1.7;
       rv.pitch = rv.pitchS + Math.sin(t * 1.1) * 0.025 * sw; rv.roll = rv.rollS + Math.sin(t * 0.83 + 1) * 0.04 * sw;
-      rv.y += Math.sin(t * 1.3) * 0.06 * sw;
+      rv.bob = Math.sin(t * 1.3) * 0.06 * sw;   // (drawn only: the deck soldiers stand on stays at the sim's height)
     }
     else { const tl = groundTilt(map, rv, [0, 0]); rv.pitch = tl[0]; rv.roll = tl[1]; }
     const fwdSpeed = -Math.sin(rv.yaw) * rv.vx - Math.cos(rv.yaw) * rv.vz;
@@ -2879,6 +2882,7 @@ function writeRider(p, yaw, pitch) {
   const S = VDEF[rv.type].seats[p.seat];
   if (!S || !S.exposed) return;
   seatWorld(rv, p.seat, riderPos);
+  riderPos[1] += rv.bob || 0;
   const standing = S.cam === 'gun' || !!S.stand, gunning = S.cam === 'gun';   // (stand: a standing seat that isn't a gun - the boat's helm)
   const ro = G.roster.get(p.id);
   let wheel = null;
@@ -2893,7 +2897,7 @@ function writeRider(p, yaw, pitch) {
     mat4.multiply(wheelM, wheelM0, wheelM1);
     wheel = { m: wheelM, r: mat4.transformPoint(wheelM, 0.075, 0.02, 0.5, wheelR), l: mat4.transformPoint(wheelM, -0.075, 0.02, 0.5, wheelL) };
   } else if (rv.type === VT.BOAT && p.seat <= 1) {   // the boat's helmsman on the wheel, its bow gunner on the gun's grips
-    mat4.compose(wheelM0, rv.x, rv.y, rv.z, rv.yaw, rv.pitch || 0, rv.roll || 0, 1, 1, 1);
+    mat4.compose(wheelM0, rv.x, rv.y + (rv.bob || 0), rv.z, rv.yaw, rv.pitch || 0, rv.roll || 0, 1, 1, 1);
     if (p.seat === 0) mat4.compose(wheelM1, BOAT_WHEEL[0], BOAT_WHEEL[1], BOAT_WHEEL[2], 0, BOAT_WHEEL[3], -(rv.steer || 0) * 1.4, 1, 1, 1);
     else mat4.compose(wheelM1, BOAT_MG[0], BOAT_MG[1], BOAT_MG[2], yaw - rv.yaw, pitch, 0, 1, 1, 1);
     mat4.multiply(wheelM, wheelM0, wheelM1);

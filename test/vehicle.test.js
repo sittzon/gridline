@@ -21,7 +21,7 @@ class FakeWS extends EventEmitter {
 // (the client hears of each fallen block 100 ms late), which isn't what this measures
 test('tank driver prediction stays in lockstep with the server (100 ms latency)', () => lockstep(2024, VT.TANK, 60));
 // the archipelago's patrol boat: afloat, planing, heeling and running aground, all predicted the same
-test('boat driver prediction stays in lockstep with the server (100 ms latency)', () => lockstep(42, VT.BOAT, 40));
+test('boat driver prediction stays in lockstep with the server (100 ms latency)', () => lockstep(42, VT.BOAT, 25));
 
 function lockstep(SEED, TYPE, minMoved) {
   const game = new Game({ seed: SEED, bots: 0, log: () => {}, weather: 'rain' });

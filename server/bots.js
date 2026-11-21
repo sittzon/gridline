@@ -47,7 +47,7 @@ export class BotBrain {
     if (Math.random() < 0.55) {
       const g = this.g, s = this.p.s;
       for (const v of g.vehicles) {
-        if (!v.alive || v.hidden || v.type === VT.HELI || v.type === VT.GONDOLA || v.type === VT.BOAT || v.occ[0] >= 0) continue;   // (no boats: bots keep to the roads)
+        if (!v.alive || v.hidden || v.type === VT.HELI || v.type === VT.GONDOLA || v.type === VT.BOAT || v.occ[0] >= 0) continue;
         if (v.team !== this.p.team && v.occ.some((o) => o >= 0)) continue;
         if (v.claim >= 0 && v.claim !== this.p.id && g.tick < v.claimUntil) continue;
         if (Math.hypot(v.x - s.x, v.z - s.z) > 40) continue;
@@ -55,6 +55,35 @@ export class BotBrain {
         this.wantVeh = v; break;
       }
     }
+    // or a boat at the jetty (the archipelago): a longer walk down to it, so a little time to get there
+    if (!this.wantVeh && Math.random() < 0.4) {
+      const g = this.g, s = this.p.s;
+      for (const v of g.vehicles) {
+        if (!v.alive || v.hidden || v.type !== VT.BOAT || v.occ[0] >= 0) continue;
+        if (v.team !== this.p.team && v.occ.some((o) => o >= 0)) continue;
+        if ((v.claim >= 0 && v.claim !== this.p.id && g.tick < v.claimUntil) || Math.hypot(v.x - s.x, v.z - s.z) > 150) continue;
+        v.claim = this.p.id; v.claimUntil = g.tick + TICK_RATE * 30;
+        this.wantVeh = v; break;
+      }
+    }
+  }
+
+  // ---- boats: the water nearest the objective, deep enough to float, to run in to and land from (per goal) ----
+  landingFor(goal) {
+    if (this.landing && this.landing.goal === goal) return this.landing.at;
+    const map = this.g.map, pb = (map.playBound ?? 188) - 8;
+    let at = null;
+    for (let r = 6; r <= 160 && !at; r += 4) {
+      let bd = Infinity;
+      for (let k = 0; k < 32; k++) {
+        const a = (k / 32) * Math.PI * 2, x = goal[0] + Math.cos(a) * r, z = goal[1] + Math.sin(a) * r;
+        if (Math.abs(x) > pb || Math.abs(z) > pb || map.heightAt(x, z) > -1.3) continue;
+        const h = map.heightAt(x, z);
+        if (h < bd) { bd = h; at = [x, z]; }
+      }
+    }
+    this.landing = { goal, at, since: this.g.tick };
+    return at;
   }
 
   // ---- the enemy's radio mast: a nearby bot with a rocket may go for one of its fundaments ----
@@ -362,9 +391,21 @@ export class BotBrain {
       if (!v.alive || v.occ[0] >= 0 || g.tick > v.claimUntil + TICK_RATE * 10 || this.target || this.targetVeh) this.wantVeh = null;
       else {
         const dx = v.x - s.x, dz = v.z - s.z, d = Math.hypot(dx, dz);
-        this.yaw += clamp(wrapAngle(Math.atan2(-dx, -dz) - this.yaw), -turnRate, turnRate);
+        // (a long walk - down to a boat at the jetty - meets houses and trees: sidestep when stuck, as on foot)
+        let wantYaw = Math.atan2(-dx, -dz), jump = 0;
+        if (g.tick < this.detourUntil) wantYaw = this.detourYaw;
+        if (g.tick > this.stuckCheck) {
+          if (d > 2 && Math.hypot(s.x - this.lastPos[0], s.z - this.lastPos[1]) < 1.0) {
+            this.detourUntil = g.tick + TICK_RATE * (0.8 + Math.random());
+            this.detourYaw = this.yaw + (Math.random() < 0.5 ? 1 : -1) * (1.0 + Math.random() * 1.2);
+            jump = BTN.JUMP;
+          }
+          this.lastPos[0] = s.x; this.lastPos[1] = s.z;
+          this.stuckCheck = g.tick + TICK_RATE;
+        }
+        this.yaw += clamp(wrapAngle(wantYaw - this.yaw), -turnRate, turnRate);
         const b = d < VDEF[v.type].enterR - 0.8 ? this.use(true) : this.use(false);
-        return this.push(b | (d > 10 ? BTN.SPRINT : 0), 0, d > 1 ? 1 : 0);
+        return this.push(b | jump | (d > 10 ? BTN.SPRINT : 0), 0, d > 1 ? 1 : 0);
       }
     }
 
@@ -437,7 +478,9 @@ export class BotBrain {
     const g = this.g, p = this.p, s = p.s, v = g.vehicles[s.veh];
     const D = VDEF[v.type];
     let buttons = 0, mx = 0, mz = 0;
-    if (v.hp < D.hp * 0.12 || !D.ground) return this.push(this.use(true), 0, 0); // bail out
+    if (v.hp < D.hp * 0.12 || (!D.ground && !D.boat)) return this.push(this.use(true), 0, 0); // bail out
+    // a boat with nobody at the helm, lying still (beached, or the driver jumped off): everyone else gets off too
+    if (D.boat && s.seat !== 0 && v.occ[0] < 0 && Math.hypot(v.vx, v.vz) < 1.5) return this.push(this.use(true), 0, 0);
     this.use(false);
     const turnRate = (1.5 + this.skill * 2) / TICK_RATE;
     const t = this.targetVeh || this.target;
@@ -457,6 +500,7 @@ export class BotBrain {
       this.pitch += clamp(0.02 - this.pitch, -turnRate, turnRate);
     }
     if (s.seat !== 0) return this.push(buttons, 0, 0);
+    if (D.boat) return this.steerBoat(v, buttons);
     // drive toward the objective, park on it
     const [gx, gz] = this.waypoint(v.x, v.z, true);
     const dx = gx - v.x, dz = gz - v.z, dist = Math.hypot(dx, dz);
@@ -474,5 +518,55 @@ export class BotBrain {
       this.stuckCheck = g.tick + TICK_RATE * 1.5;
     }
     this.push(buttons, mx, mz);
+  }
+
+  // at a boat's helm: for the water nearest the objective, picking the heading closest to it that has deep water for
+  // 30 m ahead (round headlands and over no shallows); close in, or run aground near it, everyone gets off and goes on
+  // foot. Stuck (or out too long): back off and try another way, then give up and land wherever it is.
+  steerBoat(v, buttons) {
+    const g = this.g, map = g.map, s = this.p.s;
+    const goal = this.goal, at = goal && this.landingFor(goal);
+    const since = this.landing ? g.tick - this.landing.since : 0;
+    if (!at) return this.push(this.use(true), 0, 0);
+    const dx = at[0] - v.x, dz = at[1] - v.z, dist = Math.hypot(dx, dz);
+    // aground a while (backing off didn't free it), or there, or out too long: everyone off
+    this.agroundT = v.onGround ? (this.agroundT || 0) + 1 / TICK_RATE : 0;   // (seconds aground)
+    if (dist < 9 || (v.onGround && Math.hypot(goal[0] - v.x, goal[1] - v.z) < 80) || this.agroundT > 8 || since > TICK_RATE * 120) { this.agroundT = 0; return this.push(this.use(true), 0, 0); }
+    // no nearer in 25 s (a bay it can't find its way out of): run for the nearest shore instead and land there
+    const L = this.landing;
+    if (L.best === undefined || dist < L.best - 10) { L.best = dist; L.bestTick = g.tick; }
+    else if (g.tick - L.bestTick > TICK_RATE * 25) {
+      let near = null;
+      for (let r = 8; r <= 90 && !near; r += 6) for (let k = 0; k < 24 && !near; k++) {
+        const x = v.x + Math.cos(k * 0.2618) * r, z = v.z + Math.sin(k * 0.2618) * r, h = map.heightAt(x, z);
+        if (h > -1.6 && h < -0.9) near = [x, z];
+      }
+      if (near) { L.at = near; L.best = Math.hypot(near[0] - v.x, near[1] - v.z); L.bestTick = g.tick; }
+    }
+    const want = Math.atan2(-dx, -dz);
+    let best = want, bs = -Infinity;
+    for (const off of [0, -0.35, 0.35, -0.7, 0.7, -1.1, 1.1, -1.6, 1.6, -2.2, 2.2]) {
+      const a = want + off, fx = -Math.sin(a), fz = -Math.cos(a);
+      let clear = 0;
+      for (const r of [6, 12, 20, 30]) { if (r > dist + 4) { clear++; continue; } if (map.heightAt(v.x + fx * r, v.z + fz * r) > -1.0) break; clear++; }
+      const sc = clear * 10 - Math.abs(off) * 3;
+      if (sc > bs) { bs = sc; best = a; }
+    }
+    let mx = 0, mz = 0;
+    if (g.tick < this.reverseUntil) { mz = -1; mx = this.strafe; }
+    else {
+      const diff = wrapAngle(best - v.yaw);
+      mx = -clamp(diff * 2, -1, 1);
+      mz = Math.abs(diff) < 1.2 ? (dist < 45 ? 0.55 : 1) : 0.4;
+      if (bs < 20) mz = Math.min(mz, 0.4);   // shallows close ahead every way: feel along slowly
+    }
+    if (g.tick > this.stuckCheck) {
+      const moved = Math.hypot(v.x - this.lastPos[0], v.z - this.lastPos[1]);
+      if (mz > 0 && moved < 2) { this.reverseUntil = g.tick + TICK_RATE * 2.5; this.strafe = Math.random() < 0.5 ? -1 : 1; }
+      this.lastPos[0] = v.x; this.lastPos[1] = v.z;
+      this.stuckCheck = g.tick + TICK_RATE * 1.5;
+    }
+    this.yaw += clamp(wrapAngle(v.yaw - this.yaw), -0.1, 0.1);
+    return this.push(buttons | (mz > 0.9 && dist > 60 ? BTN.SPRINT : 0), mx, mz);
   }
 }

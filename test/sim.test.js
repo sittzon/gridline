@@ -1348,7 +1348,7 @@ test('patrol boats: moored at each home jetty, plane at speed, heel into turns, 
   const v = createVehicle(0, VT.BOAT, 0, 0, 0, -280, Math.PI / 2);
   const go = (secs, inp) => { for (let i = 0; i < secs * 60; i++) stepVehicle(v, inp, m, dt, { wet: 0 }); };
   go(5, { buttons: 0, mx: 0, mz: 1 });
-  assert.ok(Math.hypot(v.vx, v.vz) > 16 && v.pitch > 0.05 && Math.abs(v.y - WATER_LEVEL) < 0.05, `planing (${Math.hypot(v.vx, v.vz).toFixed(1)} m/s, bow ${v.pitch.toFixed(2)})`);
+  assert.ok(Math.hypot(v.vx, v.vz) > 19 && v.pitch > 0.05 && Math.abs(v.y - WATER_LEVEL) < 0.05, `planing (${Math.hypot(v.vx, v.vz).toFixed(1)} m/s, bow ${v.pitch.toFixed(2)})`);
   go(1, { buttons: 0, mx: 1, mz: 1 });
   assert.ok(v.roll < -0.1, `heels into a right turn (${v.roll.toFixed(2)})`);
   // head for a beach: it runs aground short of dry land, can't drive on, but backs off
@@ -1360,6 +1360,25 @@ test('patrol boats: moored at each home jetty, plane at speed, heel into turns, 
   assert.ok(m.heightAt(w.x, w.z) < WATER_LEVEL + 0.4, `stopped at the water's edge (${m.heightAt(w.x, w.z).toFixed(2)})`);
   for (let i = 0; i < 60 * 8; i++) stepVehicle(w, { buttons: 0, mx: 0, mz: -1 }, m, dt, { wet: 0 });
   assert.ok(!w.onGround, 'backed off into deep water');
+  // its deck: stepped onto from the jetty and stood on; its hull: a swimmer is stopped against its side
+  {
+    const { boatSolid, BOAT_DECK } = await import('../shared/vehicles.js');
+    const { createPlayerState, stepPlayer } = await import('../shared/sim.js');
+    const { PLAYER } = await import('../shared/constants.js');
+    const J = m.jetties[0], sp = m.vehicleSpawns.find((q) => q.type === VT.BOAT && q.team === 0);
+    const b = createVehicle(3, VT.BOAT, 0, sp.x, 0, sp.z, sp.yaw);
+    const ax = Math.sign(J.b[0] - J.a[0]), az = Math.sign(J.b[1] - J.a[1]);
+    const p = createPlayerState(); p.alive = 1; p.x = J.b[0] - ax * 3; p.z = J.b[1] - az * 3; p.y = 0.75; p.onGround = 1;
+    const at = Math.atan2(-(b.x - p.x), -(b.z - p.z));
+    for (let i = 0; i < 80; i++) { stepVehicle(b, null, m, dt, { wet: 0 }); stepPlayer(p, { buttons: 0, weapon: 0, yaw: at, pitch: 0, mx: 0, mz: i > 30 && i < 78 ? 1 : 0 }, m, dt); boatSolid(p, b, PLAYER.radius, PLAYER.height, dt); }
+    assert.ok(Math.abs(p.y - (b.y + BOAT_DECK)) < 0.02 && Math.hypot(p.x - b.x, p.z - b.z) < 1.5 && p.onGround, `stands on its deck (${p.y.toFixed(2)})`);
+    const rx = Math.cos(b.yaw), rz = -Math.sin(b.yaw), side = (J.b[0] - b.x) * rx + (J.b[1] - b.z) * rz > 0 ? -1 : 1;
+    const q = createPlayerState(); q.alive = 1; q.x = b.x + rx * 5 * side; q.z = b.z + rz * 5 * side; q.y = -1.3;
+    const toward = Math.atan2(-(b.x - q.x), -(b.z - q.z));
+    for (let i = 0; i < 240; i++) { stepPlayer(q, { buttons: 0, weapon: 0, yaw: toward, pitch: 0, mx: 0, mz: 1 }, m, dt); boatSolid(q, b, PLAYER.radius, PLAYER.height, dt); }
+    const lat = Math.abs((q.x - b.x) * rx + (q.z - b.z) * rz);
+    assert.ok(lat > 1.6 && lat < 1.9, `a swimmer stops against the hull (${lat.toFixed(2)} m out)`);
+  }
   // a bridge's deck overhead is passed under; its piers stop it
   const br = m.bridges.find((b) => Math.min(...b.deck.map((id) => m.boxes[id].min[1])) > 1.5);
   if (br) {

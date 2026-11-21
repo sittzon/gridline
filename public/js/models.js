@@ -345,7 +345,7 @@ export function writeVehicle(w, v) {
   // suspension (client-side, visual): the tank rides it as a whole (stiff, small); the jeep's body sits on its springs
   // while the wheels stay on the ground
   const S = v.susp, tank = v.type === 0;
-  mat4.compose(vRoot, v.x, v.y + (tank && S ? S.h : 0), v.z, v.yaw, v.pitch + (tank && S ? S.p : 0), v.roll + (tank && S ? S.r : 0), 1, 1, 1);
+  mat4.compose(vRoot, v.x, v.y + (tank && S ? S.h : 0) + (v.bob || 0), v.z, v.yaw, v.pitch + (tank && S ? S.p : 0), v.roll + (tank && S ? S.r : 0), 1, 1, 1);
   if (v.type === 1 && S && !v.far) {
     mat4.compose(vSusp, 0, 0.6 + S.h, 0, 0, S.p, S.r, 1, 1, 1);   // pivot about the axle line
     mulInto(vBody, vRoot, vSusp);
