@@ -14,7 +14,7 @@
 //     reset                                                restart the current round on the same map (asks y/n)
 import { createMap, WATER_LEVEL, ROAD_HALF } from '../shared/map.js';
 import { C, S, Writer, Reader, readSelf, readEnv, readWelcome, readRosterEntry, SnapshotBaselines, ackMessage } from '../shared/protocol.js';
-import { PROTOCOL_VERSION, CLASS_NAMES } from '../shared/constants.js';
+import { PROTOCOL_VERSION, CLASS_NAMES, BOT_SKILL_NAMES, botSkillName } from '../shared/constants.js';
 import { createPlayerState } from '../shared/sim.js';
 import { VT } from '../shared/vehicles.js';
 import { AUTHORED_LEVELS, levelLabel, parseLevelKey } from '../shared/levels.js';
@@ -234,7 +234,7 @@ function frame() {
   if (st.confirm) lines.push(fg(YELLOW) + '\x1b[1m ' + st.confirm.text + '\x1b[22m' + '\x1b[0m');
   else if (st.cmd !== null) lines.push(fg(YELLOW) + ' › ' + fg(TEXT) + st.cmd + '\x1b[7m \x1b[27m' + fg(DIM) + '   ' + cmdHint(st.cmd) + '\x1b[0m');
   else {   // keys first (they matter most), then the legend if there's room
-    const keys = [['t', 'time'], ['w', 'weather'], ['k', 'kick'], ['m', 'map'], ['r', 'reset'], [':', 'cmd'], ['n', 'names'], ['f', 'trees'], ['q', 'quit']];
+    const keys = [['t', 'time'], ['w', 'weather'], ['b', 'bots'], ['k', 'kick'], ['m', 'map'], ['r', 'reset'], [':', 'cmd'], ['n', 'names'], ['f', 'trees'], ['q', 'quit']];
     const plain = ' ' + keys.map(([a, b]) => `${a} ${b}`).join('  '), legend = '   ● soldier ✦ firing T J H vehicles × wreck';
     lines.push(' ' + keys.map(([a, b]) => fg(YELLOW) + a + fg(DIM) + ' ' + b).join('  ') + fg(DIM) + (plain.length + legend.length <= cols ? legend : '') + '\x1b[0m');
   }
@@ -272,6 +272,7 @@ function sidebar(w, maxRows) {
     add(fg(TEXT) + `sim ${ss.avgTickMs ?? '?'} ms avg · ${ss.maxTickMs ?? '?'} max · ` + fg(lc) + `${load}%`);
     add(fg(TEXT) + `out ${ss.outKBs ?? '?'} KB/s · mem ${ss.rssMB} MB (heap ${ss.heapMB})`);
     add(fg(TEXT) + `humans ${ss.humans} · soldiers ${ss.players} · viewers ${ss.viewers} · sockets ${ss.sockets}`);
+    if (ss.botDifficulty != null) add(fg(TEXT) + `bot difficulty ${botSkillName(ss.botDifficulty)} · ${ss.botDifficulty}%`);
     add(fg(TEXT) + `vehicles ${ss.vehicles} · protocol ${ss.protocol}`);
   } else add(fg(DIM) + '/api/stats unavailable (localhost only)');
   add(fg(DIM) + `this view: ${st.snapRate.toFixed(0)} snap/s · ${st.kbs.toFixed(1)} KB/s`);
@@ -303,22 +304,24 @@ function paint(lines, rows) {
 
 // ---------------- commands ----------------
 const hhmm = (h) => `${String(Math.floor(h)).padStart(2, '0')}:${String(Math.round((h % 1) * 60) % 60).padStart(2, '0')}`;
-const CMDS = ['time', 'weather', 'kick', 'map', 'reset'], WEATHERS = ['clear', 'overcast', 'rain', 'storm', 'dynamic', 'sandstorm', 'blizzard'];   // (sandstorm / blizzard: storm, by the biome's name)
+const CMDS = ['time', 'weather', 'bots', 'kick', 'map', 'reset'], WEATHERS = ['clear', 'overcast', 'rain', 'storm', 'dynamic', 'sandstorm', 'blizzard'];   // (sandstorm / blizzard: storm, by the biome's name)
 const NAMED_HOURS = { dawn: 6, morning: 8.5, noon: 12, afternoon: 15, dusk: 19, evening: 20.5, night: 23, midnight: 0 };
 function cmdHint(line) {
   const [c] = line.trim().split(/\s+/);
   if (c === 'time') return '06:30 · 21.5 · dawn noon dusk night   (Enter run · Esc cancel)';
   if (c === 'weather') return ['clear', 'overcast', 'rain', 'storm', 'dynamic'].map((w) => { const n = presetWord(w, st.map?.biome); return n === w ? w : `${w} (${n})`; }).join(' · ') + '   (Tab completes)';
   if (c === 'kick') return 'name or #id   (Tab completes)';
+  if (c === 'bots') return `difficulty 0-100 or ${BOT_SKILL_NAMES.map(([, n]) => n.toLowerCase()).join(' / ')}   (now ${st.stats?.botDifficulty ?? '?'}%)`;
   if (c === 'map') return 'Hand-crafted · ' + (st.stats?.authoredLevels ?? AUTHORED_LEVELS).map((l) => l.name).join(' / ') + '   |   seed or next · Tab completes';
   if (c === 'reset') return 'start this round over on the same map   (asks y/n)';
-  return 'time · weather · kick · map · reset';
+  return 'time · weather · bots · kick · map · reset';
 }
 function completions(line) {
   const parts = line.split(' '), last = parts[parts.length - 1].toLowerCase();
   if (parts.length === 1) return CMDS.filter((x) => x.startsWith(last)).map((x) => x + ' ');
   if (parts[0] === 'weather') return WEATHERS.filter((x) => x.startsWith(last));
   if (parts[0] === 'time') return Object.keys(NAMED_HOURS).filter((x) => x.startsWith(last));
+  if (parts[0] === 'bots') return BOT_SKILL_NAMES.map(([, n]) => n.toLowerCase()).filter((x) => x.startsWith(last));
   if (parts[0] === 'kick') return [...st.roster.values()].map((p) => p.name).filter((n) => n.toLowerCase().startsWith(last));
   if (parts[0] === 'map') {
     const levels = st.stats?.authoredLevels ?? AUTHORED_LEVELS;
@@ -350,6 +353,11 @@ async function runCommand(line) {
   } else if (c === 'weather') {
     if (!WEATHERS.includes(arg.toLowerCase())) return say(`weather: ${WEATHERS.join(' | ')}`, false);
     body = { cmd: 'weather', mode: arg.toLowerCase() };
+  } else if (c === 'bots') {   // a percentage, or a name (the middle of its band)
+    const a = arg.toLowerCase(), named = BOT_SKILL_NAMES.findIndex(([, n]) => n.toLowerCase() === a);
+    const v = named >= 0 ? Math.round(((named ? BOT_SKILL_NAMES[named - 1][0] : 0) + Math.min(100, BOT_SKILL_NAMES[named][0])) / 2) : Number(a.replace('%', ''));
+    if (!a || !Number.isFinite(v) || v < 0 || v > 100) return say(cmdHint('bots'), false);
+    body = { cmd: 'bots', difficulty: v };
   } else if (c === 'kick') {
     let p = null;
     if (/^#\d+$/.test(arg)) p = st.roster.get(Number(arg.slice(1)));
@@ -371,7 +379,7 @@ async function runCommand(line) {
   } else if (c === 'reset') {
     st.confirm = { text: `Restart the round now on ${st.map ? levelLabel(st.map.level) : 'this map'}? Tickets, flags and destruction reset (y/n)`, body: { cmd: 'reset' } };
     return;
-  } else return say(`unknown command "${c}" — time · weather · kick · map · reset`, false);
+  } else return say(`unknown command "${c}" — time · weather · bots · kick · map · reset`, false);
   return send(body);
 }
 async function send(body) {
@@ -404,6 +412,7 @@ if (process.stdin.isTTY) {
     if (c === 't') st.cmd = 'time ';
     if (c === 'w') st.cmd = 'weather ';
     if (c === 'k') st.cmd = 'kick ';
+    if (c === 'b') st.cmd = 'bots ';
     if (c === 'm') st.cmd = 'map ';
     if (c === 'r') runCommand('reset');
     if (c === ':' || c === '\r') st.cmd = '';

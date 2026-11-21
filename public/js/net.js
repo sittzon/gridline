@@ -101,7 +101,6 @@ export class Net {
   }
   sendSpawn(point, cls = 0) { this.send(new Writer(4).u8(C.SPAWN).u8(point).u8(cls).bytes()); }
   sendChat(text) { this.send(new Writer(130).u8(C.CHAT).str(text).bytes()); }
-  sendBotSkill(pct) { this.send(new Writer(4).u8(C.BOTSKILL).u8(pct).bytes()); }
   sendTeam(team) { this.send(new Writer(4).u8(C.TEAM).u8(team).bytes()); }
 
   sendSquad(squad) { this.send(new Writer(2).u8(C.SQUAD).u8(squad).bytes()); }

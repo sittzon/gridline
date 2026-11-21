@@ -15,7 +15,7 @@ import { CABLE, PIPE, createMap, resetMap, deformCrater, doorAt, setDoor, DOOR_W
 let MAP_SIZE = 400, PLAY_BOUND = 188;
 import { createPlayerState, copyPlayerState, stepPlayer, shotDirection, shotSeed, rayPlayer, eyeHeight } from '/shared/sim.js';
 import { readSelf, readEnv, readRosterEntry, quantizeInput, E, HIT } from '/shared/protocol.js';
-import { DT, TICK_RATE, WEAPONS, START_TICKETS, FLAG, PROJ, SNAPSHOT_EVERY, PLAYER, BOOM, KW, KW_NAMES, BTN, AMMO_CRATE, CLASS, CLASS_NAMES, ABILITY, GRENADE, CALLOUT, CALLOUT_LABELS, RIFLE_HANDLING, SURFACE, TEAM_NAMES } from '/shared/constants.js';
+import { botSkillName, DT, TICK_RATE, WEAPONS, START_TICKETS, FLAG, PROJ, SNAPSHOT_EVERY, PLAYER, BOOM, KW, KW_NAMES, BTN, AMMO_CRATE, CLASS, CLASS_NAMES, ABILITY, GRENADE, CALLOUT, CALLOUT_LABELS, RIFLE_HANDLING, SURFACE, TEAM_NAMES } from '/shared/constants.js';
 import {
   VT, VW, VDEF, copyVehicle, readVehFull, stepVehicle, stepSeat, newVehEvent, seatWorld, seatMuzzle, seatAim, shotSpread, TANK_MG_MIN_PITCH,
   groundTilt, rayVehicle, distToVehicle, toWorld, heliPush, boatSolid, HELI_FUEL,
@@ -191,8 +191,6 @@ const settings = {
   // tablets; gl.fpsCap is a new key, so an old saved value (bf.fpsCap) doesn't mask the new default
   fpsCap: ((v) => (v === 30 || v === 60 || (v === 40 && !input.isTouch) ? v : input.isTouch ? 30 : 40))(Number(localStorage.getItem('gl.fpsCap'))),
   resMode: localStorage.getItem('bf.resMode') || 'auto',
-  botSkill: Number(localStorage.getItem('bf.botSkill') ?? 25),
-  botSkillDirty: false,
 };
 $('#name').value = settings.name;
 $('#quality').value = settings.quality;
@@ -216,18 +214,7 @@ function resLabels() {
 }
 resLabels();
 addEventListener('resize', resLabels);
-$('#botSkill').value = settings.botSkill;
-const BOT_SKILL_NAMES = [[15, 'Recruit'], [35, 'Rookie'], [60, 'Regular'], [85, 'Veteran'], [101, 'Elite']];
-function botSkillName(v) { return BOT_SKILL_NAMES.find(([max]) => v < max)[1]; }
-function showBotSkill(v, locked = false) { $('#botSkillLabel').textContent = `${botSkillName(v)} · ${v}%${locked ? ' (locked by server)' : ''}`; }
-showBotSkill(settings.botSkill);
-for (const id of ['quality', 'sens', 'fov', 'vol', 'invert', 'toggleAim', 'fpsCap', 'resMode']) $('#' + id).addEventListener('change', applySettings);
-$('#botSkill').addEventListener('input', () => showBotSkill(Number($('#botSkill').value)));
-$('#botSkill').addEventListener('change', () => {
-  settings.botSkill = Number($('#botSkill').value);
-  localStorage.setItem('bf.botSkill', settings.botSkill);
-  if (net.state === 'open') net.sendBotSkill(settings.botSkill); else settings.botSkillDirty = true;
-});
+
 // the settings panel lives in the menu, and moves into the pause overlay while in game
 const settingsEl = $('#settings');
 function placeSettings(inPause) {
@@ -313,10 +300,6 @@ const net = new Net({
     if (w.spectate) { G.spectating = true; G.spec = null; return; }   // title screen: watch, stay on the menu
     G.spectating = false;
     G.inGame = true;
-    if (settings.botSkillDirty && !w.botSkillLocked) { net.sendBotSkill(settings.botSkill); settings.botSkillDirty = false; }
-    else { settings.botSkill = Math.round(w.botSkill * 100); $('#botSkill').value = settings.botSkill; }
-    $('#botSkill').disabled = w.botSkillLocked;
-    showBotSkill(settings.botSkill, w.botSkillLocked);
     if (!G.pred.alive) hud.showDeploy(true);
     $('#menu').hidden = true;
     hud.show(true);
@@ -1687,10 +1670,8 @@ function onEvents(r) {
         break;
       }
       case E.BOTSKILL: {
-        const v = r.u8(), by = r.u8();
-        settings.botSkill = v; $('#botSkill').value = v; showBotSkill(v);
-        const who = by === G.myId ? 'You' : G.roster.get(by)?.name || 'Server';
-        hud.chat(null, -1, `${who} set bot difficulty to ${botSkillName(v)} (${v}%)`);
+        const v = r.u8(); r.u8();   // (who: always the server's commander now)
+        hud.chat(null, -1, `Server set bot difficulty to ${botSkillName(v)} (${v}%)`);
         break;
       }
       case E.LIGHTNING: { const x = r.pos(), z = r.pos(), seed = r.u8(); onLightning(x, z, seed); break; }

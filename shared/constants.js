@@ -38,6 +38,9 @@ export const PLAYER = {
 // his head clear - slowly, no sprint, crouch or prone, weapons held up out of the water (no firing, aiming or
 // throwing) until he finds his feet again
 export const SWIM = { depth: 1.3, speed: 0.42 };
+// bot difficulty by name (0-100 %), set from the commander (tools/commander.js `bots`) and shown in chat
+export const BOT_SKILL_NAMES = [[15, 'Recruit'], [35, 'Rookie'], [60, 'Regular'], [85, 'Veteran'], [101, 'Elite']];
+export const botSkillName = (v) => BOT_SKILL_NAMES.find(([max]) => v < max)[1];
 
 // Input button bits
 export const BTN = {

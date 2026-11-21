@@ -54,7 +54,7 @@ class Player {
 const VMASS = [VT.TANK, VT.JEEP, VT.HELI, VT.GONDOLA, VT.BOAT].reduce((m, t) => { m[t] = t === VT.TANK ? 6 : t === VT.JEEP ? 1 : 2; return m; }, []);   // relative mass for shoving
 
 export class Game {
-  constructor({ seed = 1337, seeds = null, level, levels, mapRotation = false, maxPlayers = MAX_PLAYERS, bots = 12, botFill = false, log = console.log, dayMinutes = 24, startHour = 15.5, weather = 'dynamic', botDifficulty = 0.25, lockBotDifficulty = false } = {}) {
+  constructor({ seed = 1337, seeds = null, level, levels, mapRotation = false, maxPlayers = MAX_PLAYERS, bots = 12, botFill = false, log = console.log, dayMinutes = 24, startHour = 15.5, weather = 'dynamic', botDifficulty = 0.25 } = {}) {
     const first = levelDefinition(level ?? levels?.[0] ?? seed);
     const rotation = levels?.length ? levels : seeds?.length ? seeds : [first.key, ...AUTHORED_LEVELS.map((l) => l.key), (seed + 4211) >>> 0, (seed + 9173) >>> 0, (seed + 15017) >>> 0];
     this.levels = [...new Set(rotation.map((key) => levelDefinition(key).key))];
@@ -65,7 +65,6 @@ export class Game {
     this.maxPlayers = Math.min(maxPlayers, MAX_PLAYERS);
     this.botsBase = bots; this.botFill = botFill;
     this.botDifficulty = Math.max(0, Math.min(1, botDifficulty));
-    this.lockBotDifficulty = lockBotDifficulty;
     this.log = log;
     this.map = createMap(first);
     this.botTarget = this.levelBots();
@@ -310,7 +309,7 @@ export class Game {
     for (const id of this.destroyed) w.u16(id);
     w.u8(this.map.towers.length);
     for (const t of this.map.towers) w.i8(t.dir).u8(t.landed ? 1 : 0);
-    w.u8(Math.round(this.botDifficulty * 100)).u8(this.lockBotDifficulty ? 1 : 0);
+    w.u8(Math.round(this.botDifficulty * 100)).u8(1);   // (locked: only the commander sets it)
     const open = this.map.doors.filter((d) => d.open);
     w.ensure(2 + open.length * 2); w.u16(open.length);
     for (const d of open) w.u16(d.id);
@@ -384,11 +383,7 @@ export class Game {
         break;
       }
       case C.CALLOUT: this.markSquad(p, r.u8(), r.u8(), r.pos(), r.pos()); break;
-      case C.BOTSKILL: {
-        const v = Math.min(100, r.u8());
-        if (!this.lockBotDifficulty && p.chatBudget-- > 0) this.setBotDifficulty(v / 100, p);
-        break;
-      }
+      case C.BOTSKILL: r.u8(); break;   // (an old client's difficulty slider: bot difficulty is the commander's now)
       default: throw new Error('unknown message');
     }
   }

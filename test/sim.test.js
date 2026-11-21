@@ -41,6 +41,20 @@ test('bot difficulty scales bot skill and is broadcast', () => {
   for (let i = 0; i < 60 * 20; i++) g.update();
 });
 
+test('bot difficulty is the commander\'s: a player\'s old difficulty message changes nothing', async () => {
+  const { EventEmitter } = await import('node:events');
+  const { C, Writer } = await import('../shared/protocol.js');
+  const { PROTOCOL_VERSION } = await import('../shared/constants.js');
+  const g = new Game({ bots: 2, log: () => {}, botDifficulty: 0.3 });
+  const ws = Object.assign(new EventEmitter(), { open: true, bufferedAmount: 0, send() {}, close() { this.open = false; }, terminate() { this.open = false; } });
+  g.handleConnection(ws, 'test');
+  ws.emit('message', Buffer.from(new Writer().u8(C.HELLO).u16(PROTOCOL_VERSION).str('').str('player').bytes()), true);
+  ws.emit('message', Buffer.from(new Writer().u8(C.BOTSKILL).u8(95).bytes()), true);
+  g.update();
+  assert.equal(g.botDifficulty, 0.3, 'unchanged');
+  assert.ok(ws.open, 'and the player stays connected');
+});
+
 test('structural support: unsupported blocks collapse', async () => {
   const { supportCosts, damageBox, KIND } = await import('../shared/map.js');
   const m = createMap(1337);
