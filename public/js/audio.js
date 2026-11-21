@@ -603,6 +603,10 @@ export class Audio {
     { idle: 620, red: 2500, gears: [2.6, 5.2, 8.6, 13], pulsesPerRev: 3, muffler: [340, 1500], body: 95, shelf: 150, gain: 0.42, drive: 1.8, sub: 0.3, cut: 44, growl: [250, 1.6], rasp: [950, 1.0], turbo: [900, 2100, 0.022] },
     // jeep: 4-cylinder turbo diesel, 5 gears
     { idle: 760, red: 3400, gears: [4.5, 8.5, 13.5, 19.5, 27], pulsesPerRev: 2, muffler: [440, 2300], body: 140, shelf: 190, gain: 0.4, drive: 1.4, sub: 0.3, cut: 58, growl: [340, 1.4], rasp: [1500, 0.9], turbo: [1500, 5200, 0.03] },
+    null, null,   // (the helicopter and the cable car have their own voices, or none)
+    // patrol boat: twin petrol outboards, high revving, a low range off the plane and a high one on it; the hull's
+    // hiss through the water rides the road layer
+    { idle: 850, red: 5600, gears: [7, 22], pulsesPerRev: 3, muffler: [620, 3400], body: 170, shelf: 230, gain: 0.38, drive: 1.2, sub: 0.2, cut: 66, growl: [420, 1.1], rasp: [2100, 0.75], turbo: [1500, 3000, 0] },
   ];
   _pulseBuffer(kind) {
     this._pulses ||= {};
@@ -778,8 +782,8 @@ export class Audio {
     e.pre.gain.setTargetAtTime(1.0 + L * D.drive, t, 0.05);
     e.intakeF.frequency.setTargetAtTime(500 + fire * 3, t, 0.05);
     e.intake.gain.setTargetAtTime(0.003 + L * 0.04 * (0.3 + rpmN), t, 0.08);
-    e.road.gain.setTargetAtTime(Math.min(1, v / 18) * (type === 1 ? 0.35 : 0.2), t, 0.15);
-    e.roadF.frequency.setTargetAtTime(160 + v * 12, t, 0.2);
+    e.road.gain.setTargetAtTime(Math.min(1, v / 18) * (type === 1 ? 0.35 : type === 4 ? 0.6 : 0.2), t, 0.15);
+    e.roadF.frequency.setTargetAtTime(type === 4 ? 420 + v * 40 : 160 + v * 12, t, 0.2);   // (a boat: the hull hissing through the water)
     if (e.clank) {
       e.clank.playbackRate.setTargetAtTime(Math.max(0.05, v * 2.2 / e.clankF0), t, 0.05);
       e.clankG.gain.setTargetAtTime(Math.min(1, v / 2.5) * 0.8, t, 0.1);   // (the knock buffer is quieter than the old pinged one)

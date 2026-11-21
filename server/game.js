@@ -4,7 +4,7 @@ import {
   TICK_RATE, DT, SNAPSHOT_EVERY, MAX_PLAYERS, LAG_COMP_MAX_TICKS, HISTORY_TICKS, START_TICKETS,
   RESPAWN_TIME, ROUND_END_TIME, PLAYER, WEAPONS, GRENADE, PROJ, FLAG, PROTOCOL_VERSION, BTN, BOOM, KW, CLASS, ABILITY, SQUAD_SPAWN, SQUAD_SIZE, SQUAD_NAMES, CALLOUT, SURFACE,
 } from '../shared/constants.js';
-import { createMap, supportCosts, damageBoxesInRadius, damageBox, destroyBox, settleStructures, resetMap, deformCrater, KIND, impactSurface, TOWER, towerFallDir, toppleTower, landTower, doorAt, doorUsable, setDoor, TOWER_TICKETS } from '../shared/map.js';
+import { createMap, WATER_LEVEL, supportCosts, damageBoxesInRadius, damageBox, destroyBox, settleStructures, resetMap, deformCrater, KIND, impactSurface, TOWER, towerFallDir, toppleTower, landTower, doorAt, doorUsable, setDoor, TOWER_TICKETS } from '../shared/map.js';
 import {
   createPlayerState, resetLoadout, stepPlayer, shotDirection, shotSeed, rayPlayer, weaponDamage, eyeHeight, playerHeight, stanceOf, inWire, WIRE,
 } from '../shared/sim.js';
@@ -51,7 +51,7 @@ class Player {
   get alive() { return this.s.alive === 1; }
 }
 
-const VMASS = [VT.TANK, VT.JEEP, VT.HELI, VT.GONDOLA].reduce((m, t) => { m[t] = t === VT.TANK ? 6 : t === VT.JEEP ? 1 : 2; return m; }, []);   // relative mass for shoving
+const VMASS = [VT.TANK, VT.JEEP, VT.HELI, VT.GONDOLA, VT.BOAT].reduce((m, t) => { m[t] = t === VT.TANK ? 6 : t === VT.JEEP ? 1 : 2; return m; }, []);   // relative mass for shoving
 
 export class Game {
   constructor({ seed = 1337, seeds = null, level, levels, mapRotation = false, maxPlayers = MAX_PLAYERS, bots = 12, log = console.log, dayMinutes = 24, startHour = 15.5, weather = 'dynamic', botDifficulty = 0.25, lockBotDifficulty = false } = {}) {
@@ -105,7 +105,8 @@ export class Game {
   }
 
   makeVehicle(id, sp) {
-    const v = createVehicle(id, sp.type, sp.team, sp.x, this.map.heightAt(sp.x, sp.z) + (sp.type === VT.HELI ? 0 : 0.05), sp.z, sp.yaw);
+    const g = this.map.heightAt(sp.x, sp.z), y = VDEF[sp.type].boat ? Math.max(WATER_LEVEL, g + VDEF[sp.type].draft) : g + (sp.type === VT.HELI ? 0 : 0.05);   // (a boat: afloat)
+    const v = createVehicle(id, sp.type, sp.team, sp.x, y, sp.z, sp.yaw);
     v.spawn = sp; v.occ = [-1, -1, -1, -1]; v.hist = new Float32Array(HISTORY_TICKS * VHIST);
     v.make = sp.team;   // the team it was built for: its model and paint, kept when the other side takes it (v.team follows the crew)
     v.stepTick = -99; v.respawnTick = 0; v.wreckUntil = 0; v.hidden = 0; v.lastDamageTick = -9999; v.lastAttacker = -1; v.emptySince = this.tick || 0;
@@ -648,8 +649,8 @@ export class Game {
       else if (!D.cable && this.tick - v.emptySince > 75 * TICK_RATE && Math.hypot(v.x - v.spawn.x, v.z - v.spawn.z) > 40) {
         this.vehicles[v.id] = this.makeVehicle(v.id, v.spawn); continue; // abandoned: return to depot
       }
-      // roadkill & pushing infantry
-      if (D.ground) {
+      // roadkill & pushing infantry (a boat runs down swimmers and shoves waders aside the same way)
+      if (D.ground || D.boat) {
         const sp = Math.hypot(v.vx, v.vz);
         const fx = -Math.sin(v.yaw), fz = -Math.cos(v.yaw);
         for (const p of this.players.values()) {
@@ -673,8 +674,8 @@ export class Game {
         if (o === v || !o.alive || o.id < v.id || D.cable) continue;
         const OD = VDEF[o.type];
         if (OD.cable) continue;
-        if (!OD.ground && !o.onGround) continue;
-        if (!D.ground && !v.onGround) continue;
+        if (!OD.ground && !OD.boat && !o.onGround) continue;
+        if (!D.ground && !D.boat && !v.onGround) continue;
         if (Math.abs(o.y - v.y) > 3 || Math.hypot(o.x - v.x, o.z - v.z) > (D.len || 9) + (OD.len || 9)) continue;
         const ca = D.circles || [0], cb = OD.circles || [0], ra = D.radius, rb = OD.radius;
         const ma = VMASS[v.type], mb = VMASS[o.type], wa = mb / (ma + mb), wb = ma / (ma + mb);
@@ -692,6 +693,11 @@ export class Game {
           }
         }
       }
+      // driven into deep water (the archipelago's sea): the engine floods - after two seconds under, it's lost
+      if (D.ground && !D.cable && WATER_LEVEL - v.y > (D.tracked ? 1.8 : 1.15)) {
+        v.flood = (v.flood || 0) + DT;
+        if (v.flood > 2) this.damageVehicle(v, D.hp * 0.6 * DT, this.players.get(v.lastAttacker) || null, KW.WORLD, true);
+      } else v.flood = 0;
       // burning wreck-in-progress & slow self repair
       if (v.hp < D.hp * 0.25) this.damageVehicle(v, D.hp * 0.03 * DT, this.players.get(v.lastAttacker) || null, KW.WRECK, true);
       else if (this.tick - v.lastDamageTick > 10 * TICK_RATE && v.hp < D.hp * 0.6) v.hp += D.hp * 0.02 * DT;
@@ -1421,11 +1427,11 @@ export class Game {
       const D = VDEF[v.type];
       let occ = 0;
       for (let i = 0; i < 4; i++) if (v.occ[i] >= 0) occ |= 1 << i;
-      c.u8(v.id).u8(v.type | (v.team << 2) | (v.alive << 3) | ((v.hp < D.hp * 0.3 ? 1 : 0) << 4) | (v.onGround << 5) | ((v.w[0].alt & 1) << 6) | ((v.make ?? v.team) << 7));
+      c.u8(v.id).u8((v.type & 3) | (v.team << 2) | (v.alive << 3) | ((v.hp < D.hp * 0.3 ? 1 : 0) << 4) | (v.onGround << 5) | ((v.w[0].alt & 1) << 6) | ((v.make ?? v.team) << 7));
       c.pos(v.x).pos(v.y).pos(v.z);
       c.u16(((wrapAngle(v.yaw) + Math.PI) / (Math.PI * 2)) * 65535).i8(v.pitch * 100).i8(v.roll * 100);
       c.u16(((wrapAngle(v.turret) + Math.PI) / (Math.PI * 2)) * 65535).i16(v.gun * 10000);
-      c.u8(Math.round(clamp(v.hp / D.hp, 0, 1) * 255)).u8(occ).i8(v.throttle * 127);
+      c.u8(Math.round(clamp(v.hp / D.hp, 0, 1) * 255)).u8(occ | ((v.type >> 2) << 4)).i8(v.throttle * 127);   // (occupancy bits 0-3; bit 4: the type's third bit)
       c.i16(v.vx * 64).i16(v.vy * 64).i16(v.vz * 64);
     }
     c.u8(this.projectiles.length);

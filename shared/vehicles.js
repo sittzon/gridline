@@ -4,7 +4,7 @@ import { BTN, PROJ, KW, BOOM } from './constants.js';
 import { clamp, wrapAngle, dirFromAngles, mulberry32, smoothstep } from './math.js';
 import { PLAY_BOUND, WATER_LEVEL, KIND, boxTop, ROAD_HALF, CABLE, cablePoint } from './map.js';
 
-export const VT = { TANK: 0, JEEP: 1, HELI: 2, GONDOLA: 3 };
+export const VT = { TANK: 0, JEEP: 1, HELI: 2, GONDOLA: 3, BOAT: 4 };
 
 // Vehicle weapons (ids index into VW)
 export const VW = [
@@ -55,6 +55,21 @@ export const VDEF = [
       { w: -1, pos: [0.5, 0.72, 0.35], exposed: true, cam: 'orbit' },
       { w: -1, pos: [-0.5, 0.72, -0.6], exposed: true, cam: 'orbit' },
       { w: -1, pos: [0.5, 0.72, -0.6], exposed: true, cam: 'orbit' },
+    ],
+  },
+  {
+    // a patrol boat (the archipelago; stepBoat): an 8 m rigid-hulled launch with a centre console, a machine gun on
+    // the bow and room for two aft. Origin: the waterline amidships (afloat, v.y is the sea's surface). It planes at
+    // speed (bow up), heels into its turns, runs aground in the shallows (and backs off them), and passes under a
+    // bridge's deck where there's headroom.
+    name: 'PB-8 PATROL BOAT', hp: 520, ground: false, boat: true, len: 8, circles: [-2.6, 0, 2.6], radius: 1.25,
+    maxSpeed: 19, reverse: 4, accel: 5, turn: 0.9, draft: 0.45,
+    half: [1.3, 0.9, 4.0], cy: 0.45, enterR: 4.6, respawn: 30,
+    seats: [
+      { w: -1, pos: [0, 1.4, 0.15], exposed: true, cam: 'orbit', sit: 0.95, stand: true },   // at the console's wheel, standing on the deck (0.45)
+      { w: 1, pos: [0, 1.35, 2.25], exposed: true, cam: 'gun', sit: 0.9 },          // the bow gun (its pivot 0.55 above, 0.7 ahead), standing
+      { w: -1, pos: [-0.72, 1.07, -1.7], exposed: true, cam: 'orbit' },             // aft, on the side benches
+      { w: -1, pos: [0.72, 1.07, -1.7], exposed: true, cam: 'orbit' },
     ],
   },
 ];
@@ -400,6 +415,76 @@ function stepGround(v, inp, map, dt, env, ev, driven) {
   else v.onGround = v.y - g < 0.05 ? 1 : 0;   // skimming the ground (a few cm over a facet edge): the wheels still steer and drive
 }
 
+// ---------- boats ----------
+// Afloat the hull sits at the surface (WATER_LEVEL): thrust along the keel, water drag, a keel that turns most of the
+// sideways slip into forward way (less at speed: it skids out in a hard turn), a rudder that bites with speed (and
+// the prop wash: a little turn even from a standstill). The bow rises as it comes onto the plane and settles off it;
+// the hull heels into a turn. Where the bottom comes up within the draft it's aground: dragged to a stop, carried
+// up on the beach by its own way, and only backing off (or the slope) gets it moving again. Box colliders as a
+// ground vehicle's circles - but a bridge's deck high enough overhead is passed under.
+const BOAT_HEAD = 1.6;   // headroom it needs under a deck (the console and a standing crew duck)
+function stepBoat(v, inp, map, dt, ev, driven) {
+  const D = VDEF[VT.BOAT];
+  let fx = -Math.sin(v.yaw), fz = -Math.cos(v.yaw), rx = Math.cos(v.yaw), rz = -Math.sin(v.yaw);
+  let f = v.vx * fx + v.vz * fz, l = v.vx * rx + v.vz * rz;
+  const thr = driven ? clamp(inp.mz, -1, 1) : 0, steer = driven ? clamp(-inp.mx, -1, 1) : 0;
+  const boost = driven && (inp.buttons & BTN.SPRINT) && thr > 0 ? 1.15 : 1;
+  const g0 = map.heightAt(v.x, v.z), gBow = map.heightAt(v.x + fx * D.len * 0.42, v.z + fz * D.len * 0.42);
+  const aground = Math.max(g0, gBow) > WATER_LEVEL - D.draft;
+  const target = thr >= 0 ? thr * D.maxSpeed * boost : thr * D.reverse;
+  if (!aground) {
+    f += clamp(target - f, -D.accel * dt * (thr === 0 ? 0.25 : 1), D.accel * dt);
+    f *= Math.exp(-dt * 0.12);
+    l *= Math.exp(-dt * (2.4 - 1.2 * smoothstep(6, 18, Math.abs(f))));
+  } else {
+    // run up on the bottom: hard drag; the prop still pulls it off astern (or ahead, if the bow is the deep end)
+    const deepAhead = gBow < g0;
+    const push = (thr < 0 || deepAhead) && g0 < WATER_LEVEL + 0.1 ? clamp(target - f, -3 * dt, 3 * dt) : 0;   // (while its middle is still in the water)
+    f = f * Math.exp(-dt * 2) + push;
+    l *= Math.exp(-dt * 5);
+  }
+  const rudder = (clamp(Math.abs(f) / 7, 0, 1) + (driven && thr !== 0 ? 0.25 : 0)) * (f < -0.3 ? -1 : 1);
+  if (!aground || Math.abs(f) > 0.5) v.yaw = wrapAngle(v.yaw + steer * D.turn * rudder * dt);
+  fx = -Math.sin(v.yaw); fz = -Math.cos(v.yaw); rx = Math.cos(v.yaw); rz = -Math.sin(v.yaw);
+  v.vx = fx * f + rx * l; v.vz = fz * f + rz * l;
+  v.throttle = thr;
+  // structures: the hull's circles against piers, jetties, rocks and walls (a bridge deck with headroom is skipped)
+  const prevX = v.x, prevZ = v.z;
+  v.x += v.vx * dt; v.z += v.vz * dt;
+  const r = D.radius;
+  for (const oz of D.circles) {
+    const cx = v.x + fx * oz, cz = v.z + fz * oz;
+    for (const b of map.queryBoxes(cx - r, v.y - 0.3, cz - r, cx + r, v.y + 1.2, cz + r, tmp).slice()) {
+      if (b.min[1] > v.y + BOAT_HEAD - 0.4 && b.kind === KIND.BRIDGE && !b.pier) continue;   // (overhead: under the deck)
+      const px = clamp(cx, b.min[0], b.max[0]), pz = clamp(cz, b.min[2], b.max[2]);
+      let dx = cx - px, dz = cz - pz, d = Math.hypot(dx, dz);
+      if (d >= r) continue;
+      if (d < 1e-6) { dx = cx - (b.min[0] + b.max[0]) / 2; dz = cz - (b.min[2] + b.max[2]) / 2; d = Math.hypot(dx, dz) || 1; }
+      const nx = dx / d, nz = dz / d, push = r - Math.min(d, r);
+      v.x += nx * push; v.z += nz * push;
+      const vn = v.vx * nx + v.vz * nz;
+      if (vn < 0) { v.vx -= vn * nx; v.vz -= vn * nz; ev.impact = Math.max(ev.impact, -vn); }
+    }
+  }
+  // dry land: the bow can ride up a beach only as far as the water's edge (a bank or rock stops it dead)
+  const gN = map.heightAt(v.x + fx * D.len * 0.5, v.z + fz * D.len * 0.5), gS = map.heightAt(v.x - fx * D.len * 0.5, v.z - fz * D.len * 0.5);
+  if (Math.max(gN, gS) > WATER_LEVEL + 0.35) {
+    const into = (gN > gS ? 1 : -1) * ((v.x - prevX) * fx + (v.z - prevZ) * fz);
+    if (into > 0) { v.x = prevX; v.z = prevZ; ev.impact = Math.max(ev.impact, Math.abs(f) * 0.6); v.vx = v.vz = 0; }
+  }
+  { const pb = map.playBound ?? PLAY_BOUND; v.x = clamp(v.x, -pb, pb); v.z = clamp(v.z, -pb, pb); }
+  // height and attitude: afloat at the surface, or resting on the bottom where it comes up within the draft
+  const g = map.heightAt(v.x, v.z), y = Math.max(WATER_LEVEL, g + D.draft);
+  v.vy = (y - v.y) / Math.max(dt, 1e-3) * 0.5;
+  v.y += (y - v.y) * Math.min(1, dt * 6);
+  v.onGround = aground ? 1 : 0;
+  const plane = smoothstep(4, 11, f) * (1 - smoothstep(15, 22, f));
+  const pitchT = aground ? clamp(Math.atan2(gN - gS, D.len), -0.25, 0.25) : 0.11 * plane + 0.03 * smoothstep(0, 4, f) - 0.02 * smoothstep(0, 3, -f);   // (bow up: positive)
+  const rollT = aground ? 0 : clamp(steer * rudder * Math.abs(f) * 0.012, -0.22, 0.22);   // (heeling into the turn: the inside low)
+  v.pitch += (pitchT - v.pitch) * Math.min(1, dt * 2.5);
+  v.roll += (rollT - v.roll) * Math.min(1, dt * 2.5);
+}
+
 // helicopter ceiling (m above the water): the play area peaks at ~44 m, so some 36 m over the highest hill and ~70 m
 // over most ground - high enough to clear everything, low enough to stay in the fight
 export const HELI_CEILING = 80;
@@ -526,6 +611,7 @@ export function stepVehicle(v, inp, map, dt, env, ev = newVehEvent()) {
   const i = inp || NEUTRAL;
   if (VDEF[v.type].cable) { gondolaPlace(v, map, dt); return ev; }
   if (VDEF[v.type].ground) stepGround(v, i, map, dt, env, ev, driven);
+  else if (VDEF[v.type].boat) stepBoat(v, i, map, dt, ev, driven);
   else stepHeli(v, i, map, dt, ev, driven);
   if (driven) stepSeat(v, 0, i, dt, ev);
   return ev;

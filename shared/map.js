@@ -21,6 +21,7 @@ export function impactSurface(box) {
     case KIND.GLASS: return SURFACE.GLASS;
     case KIND.BRIDGE: return box.surface === 'concrete' ? SURFACE.STONE : SURFACE.WOOD;
     case KIND.TRUNK: case KIND.CRATE: case KIND.FENCE: case KIND.SLAB: case KIND.DOOR: return SURFACE.WOOD;
+    case KIND.FLOOR: return box.surface === 'wood' ? SURFACE.WOOD : SURFACE.STONE;   // (a jetty's deck)
     case KIND.SANDBAG: return SURFACE.SOFT;
     case KIND.POLE: return box.prop === 'tpole' ? SURFACE.WOOD : SURFACE.METAL;
     case KIND.PROP: return box.hay ? SURFACE.SOFT : SURFACE.METAL;
@@ -183,6 +184,7 @@ export function createMap(source = 1337) {
   const layout = typeof source === 'object' ? source : levelDefinition(source);
   const { seed, river } = layout;
   const B = biome(layout.biome);   // what kind of land (shared/biomes.js): which settlements, trees, colours
+  const IS = B.terrain.islands || 0;   // an archipelago (no river: the sea between the islands)
   // the level's size and grid (these names shadow the module's standard ones for everything below): 2.5 m cells,
   // the play area 12 m inside the edge; MS = its size over the standard 400 (1 keeps the standard maps identical)
   const MAP_SIZE = layout.size ?? 400, MAP_RES = Math.round(MAP_SIZE / 2.5), CELL = MAP_SIZE / MAP_RES, HALF = MAP_SIZE / 2, PLAY_BOUND = HALF - 12;
@@ -199,6 +201,7 @@ export function createMap(source = 1337) {
   const branch = river.branch;
   const branchZ = (x) => branch.z + branch.wave * Math.sin(x * branch.freq + branch.phase);
   const riverDist = (x, z) => {
+    if (IS) return 999;
     let d = Math.abs(x - riverX(z)) / rw;
     if (branch && (x - riverX(z)) * branch.side > 0) d = Math.min(d, Math.abs(z - branchZ(x)) / (rw * branch.width));
     return d;
@@ -301,7 +304,83 @@ export function createMap(source = 1337) {
     const z = (dsr() * 2 - 1) * 90;
     return { x: riverX(z), z, r: 11 + dsr() * 5 };
   })();
+  // Island land (B.terrain.islands): open sea ~9-12 m deep with islands rising out of it - a home island under each
+  // HQ, the main island near the middle (the town's), and four to six islets with straits of 16-70 m between them
+  // and their neighbours (so every one is an island, and a bridge can reach it). Each has a ragged coast, a sand beach
+  // and a shallow shelf (wadeable to ~1.5 m) before the drop to the sea floor, and its land rises inland into hills.
+  // Between a few close neighbours a sandbar crosses the strait just under the surface, so infantry can wade over.
+  // No river, lakes or edge hills: the sea runs on past the map's edge. Own stream.
+  const isles = [], bars = [];
+  const SEA = -9;
+  if (IS) {
+    const isr = mulberry32((seed ^ 0x1b873593) >>> 0);
+    // (islands are ovals: rx, rz; r the larger. The main island lies long between the home islands, a strait each side)
+    for (const q of layout.hqs) { const r = (46 + isr() * 8) * MS; isles.push({ x: q.x * 0.93, z: q.z + (isr() - 0.5) * 24 * MS, rx: r, rz: r * (1 + isr() * 0.25), h: 7 + isr() * 6, ph: isr() * 6.283, home: true }); }
+    { const rx = (52 + isr() * 10) * MS; isles.push({ x: (isr() * 2 - 1) * 10 * MS, z: (isr() * 2 - 1) * 30 * MS, rx, rz: rx * (1.45 + isr() * 0.3), h: 13 + isr() * 12, ph: isr() * 6.283, main: true }); }
+    for (const o of isles) o.r = Math.max(o.rx, o.rz);
+    const gap = (o, x, z, r) => {   // sea between two coasts, roughly (allowing for the ragged edges)
+      const d = Math.hypot(o.x - x, o.z - z), ux = (x - o.x) / (d || 1), uz = (z - o.z) / (d || 1);
+      return d - (1 / Math.hypot(ux / o.rx, uz / o.rz) + r) * 1.18;
+    };
+    for (let i = 0, want = 4 + Math.floor(isr() * 3); i < 1200 && isles.length < 3 + want; i++) {
+      const r = (28 + isr() * 16) * MS, lim = HALF - 26 - r;
+      const x = (isr() * 2 - 1) * lim, z = (isr() * 2 - 1) * lim;
+      const gs = isles.map((o) => gap(o, x, z, r));
+      if (Math.min(...gs) < 16 * MS || Math.min(...gs) > 60 * MS) continue;
+      isles.push({ x, z, rx: r * (0.85 + isr() * 0.3), rz: r * (0.85 + isr() * 0.3), h: 5 + isr() * 10, ph: isr() * 6.283 });
+      isles[isles.length - 1].r = Math.max(isles[isles.length - 1].rx, isles[isles.length - 1].rz);
+    }
+    // the sandbars: across the narrowest straits (up to three, at most one per island pair)
+    const pairs = [];
+    for (let i = 0; i < isles.length; i++) for (let j = i + 1; j < isles.length; j++) {
+      const g = gap(isles[i], isles[j].x, isles[j].z, Math.min(isles[j].rx, isles[j].rz));
+      if (g < 45 * MS && !(isles[i].home && isles[j].home)) pairs.push([g + isr() * 20, i, j]);
+    }
+    pairs.sort((a, b) => a[0] - b[0]);
+    for (const [, i, j] of pairs.slice(0, 2 + Math.floor(isr() * 2))) bars.push({ a: isles[i], b: isles[j], w: (5 + isr() * 3) * MS, ph: isr() * 6.283 });
+  }
+  const isleDist = (o, x, z) => {   // distance from the island's middle in coast radii (1 at the waterline; a ragged coast)
+    const dx = x - o.x, dz = z - o.z, a = Math.atan2(dz, dx);
+    const wob = 1 + 0.12 * Math.sin(a * 2 + o.ph) + 0.08 * Math.sin(a * 5 - o.ph * 1.7) + 0.05 * Math.sin(a * 9 + o.ph * 3) + 0.24 * (fbm(x * 0.02 + o.ph, z * 0.02, seed + 71, 3) - 0.5);
+    return Math.hypot(dx / o.rx, dz / o.rz) / wob;
+  };
+  const islandsHeight = (x, z) => {
+    let h = SEA - 3 * fbm(x * 0.01, z * 0.01, seed + 75, 2);   // the sea floor
+    for (const o of isles) {
+      if (Math.abs(x - o.x) > o.r * 2.1 || Math.abs(z - o.z) > o.r * 2.1) continue;
+      const d = isleDist(o, x, z);
+      let y;
+      if (d >= 1.6) continue;
+      if (d >= 1.15) y = lerp(-1.6, SEA, smoothstep(1.15, 1.6, d));   // the shelf's edge, down to the sea floor
+      else if (d >= 1.0) y = lerp(0.25, -1.6, (d - 1) / 0.15);        // the shallows
+      else if (d >= 0.9) y = lerp(1.1, 0.25, (d - 0.9) / 0.1);        // the beach
+      else y = 1.1 + o.h * smoothstep(0.9, 0.3, d) * (0.5 + 0.7 * fbm(x * 0.014 + o.ph, z * 0.014 - o.ph, seed + 73, 3)) + (0.9 - d) * 2;   // the land, rising into hills inland
+      if (y > h) h = y;
+    }
+    for (const br of bars) {   // a sandbar: a wandering bank just under the surface from coast to coast
+      const ax = br.a.x, az = br.a.z, bx = br.b.x, bz = br.b.z, L = Math.hypot(bx - ax, bz - az);
+      const t = clamp(((x - ax) * (bx - ax) + (z - az) * (bz - az)) / (L * L), 0, 1);
+      const off = Math.sin(t * Math.PI) * Math.sin(t * 6 + br.ph) * 10 * MS;   // (it curves a little on its way across)
+      const px = ax + (bx - ax) * t - (bz - az) / L * off, pz = az + (bz - az) * t + (bx - ax) / L * off;
+      const d = Math.hypot(x - px, z - pz);
+      if (d > br.w + 14) continue;
+      const y = lerp(-0.45 + 0.25 * (fbm(x * 0.05, z * 0.05, seed + 77, 2) - 0.5), SEA, smoothstep(br.w, br.w + 14, d));
+      if (y > h) h = y;
+    }
+    return h;
+  };
+  const onIsland = (x, z, m = 0) => isles.some((o) => isleDist(o, x, z) < 1 - m / o.r);   // on land (m metres in from the coast)
   const rawHeight = (x, z) => {
+    if (IS) {   // the archipelago, with the usual small-scale bumps and broken ground on the land
+      let h = islandsHeight(x, z);
+      const land = smoothstep(0.6, 2.5, h);
+      if (land > 0) {
+        h += (fbm(x * 0.035, z * 0.035, seed + 7, 3) - 0.5) * 3 * land;
+        const broken = smoothstep(0.38, 0.72, fbm(x * 0.009 - 3.3, z * 0.009 + 8.6, seed + 29, 3));
+        h += (fbm(x * 0.09 + 2.2, z * 0.09 - 6.4, seed + 31, 2) - 0.5) * (0.35 + 1.5 * broken) * land;
+      }
+      return h;
+    }
     let h = (fbm(x * 0.0075 + 13.1, z * 0.0075 - 7.7, seed, 5) - 0.42) * 34 * relief * (AL ? 0.55 : DS ? 0.45 : 1) + 5;
     if (AL) h += alpineLift(x, z);
     if (DS) h += desertLift(x, z);
@@ -341,7 +420,39 @@ export function createMap(source = 1337) {
   };
 
   const hqs = layout.hqs.map((h) => ({ ...h }));
-  const flags = (layout.flags ?? placeFlags(seed, rawHeight, riverDist, rw, hqs, B.structures.town, DS ? desertSiteOk : onValleyFloor, MS)).map((f, id) => ({ ...f, id }));
+  // the archipelago's flags: the town on the main island, one on each islet with room for it (a smaller site, so
+  // its levelling stays on the land), then more on the main island and the home islands' far sides up to five.
+  // Lettered west to east. Own stream.
+  const islandFlags = () => {
+    const fr = mulberry32((seed ^ 0x3c6ef372) >>> 0), main = isles.find((o) => o.main);
+    const town = placeTown(seed, rawHeight, riverDist, rw, hqs, (x, z) => isleDist(main, x, z) < 1 - 18 / main.r, MS);
+    const pts = town ? [{ x: town.x, z: town.z, title: 'Town', town: true, inner: town.inner, outer: town.outer }] : [];
+    const siteOn = (o, inner) => {   // the best spot on island o: land all round its site, fairly level, clear of the HQs and other flags
+      let best = null, bs = -Infinity;
+      for (let i = 0; i < 400; i++) {
+        const a = fr() * 6.283, d = Math.sqrt(fr()) * o.r * 0.75, x = o.x + Math.cos(a) * d, z = o.z + Math.sin(a) * d, h = rawHeight(x, z);
+        if (Math.abs(x) > PLAY_BOUND - 30 || Math.abs(z) > PLAY_BOUND - 30 || h < 1.5) continue;
+        if (hqs.some((q) => Math.hypot(q.x - x, q.z - z) < 80 * MS) || pts.some((p) => Math.hypot(p.x - x, p.z - z) < p.outer + inner + 40 * MS)) continue;
+        let wet = 0, spread = 0;
+        for (let k = 0; k < 12; k++) for (const f of [0.5, 1]) {
+          const hh = rawHeight(x + Math.cos(k * 0.5236) * (inner + 9) * f, z + Math.sin(k * 0.5236) * (inner + 9) * f);
+          if (hh < 0.6) wet++;
+          spread = Math.max(spread, Math.abs(hh - h));
+        }
+        if (wet) continue;
+        const sc = -spread - Math.hypot(x - o.x, z - o.z) * 0.04 + fr() * 3;
+        if (sc > bs) { bs = sc; best = { x: Math.round(x), z: Math.round(z), title: '', inner, outer: inner + 11 }; }
+      }
+      return best;
+    };
+    for (const o of isles) if (!o.home && !o.main) { const p = siteOn(o, 17); if (p) pts.push(p); }
+    for (let k = 0; k < 3 && pts.length < 5; k++) { const p = siteOn(main, 24); if (p) pts.push(p); }
+    for (const o of isles) if (o.home && pts.length < 5) { const p = siteOn(o, 20); if (p) pts.push(p); }
+    // six at most: the ones furthest out go
+    const kept = pts.length > 6 ? [pts[0], ...pts.slice(1).sort((a, b) => Math.hypot(a.x, a.z) - Math.hypot(b.x, b.z)).slice(0, 5)] : pts;
+    return kept.sort((a, b) => a.x - b.x || a.z - b.z).map((p, i) => ({ approach: null, ...p, name: 'ABCDEF'[i] }));
+  };
+  const flags = (layout.flags ?? (IS ? islandFlags() : placeFlags(seed, rawHeight, riverDist, rw, hqs, B.structures.town, DS ? desertSiteOk : onValleyFloor, MS))).map((f, id) => ({ ...f, id }));
   // every map has a town, always a flag: the generated one placeTown chose, the one an authored level names, or failing
   // those the middle flag
   const townFlag = B.structures.town ? flags.find((f) => f.town) ?? flags.find((f) => f.name === layout.town) ?? flags[flags.length >> 1] : null;
@@ -421,9 +532,10 @@ export function createMap(source = 1337) {
 
   const finalHeight = (x, z) => {
     let h = rawHeight(x, z);
+    const keepSea = IS ? smoothstep(-0.4, 1.0, h) : 1;   // (an island's site never fills the sea round it)
     for (const s of sites) {
       const d = Math.hypot(x - s.x, z - s.z);
-      if (d < s.outer) h = lerp(h, s.y, smoothstep(s.outer, s.inner, d));
+      if (d < s.outer) h = lerp(h, s.y, smoothstep(s.outer, s.inner, d) * keepSea);
     }
     return h;
   };
@@ -626,7 +738,10 @@ export function createMap(source = 1337) {
       const k = t / (Math.PI / 4);
       TURN.push(t > 2.4 ? Infinity : 8 * k * k);   // 45 deg: 8 m, 90 deg: 32 m, a hairpin (135 deg): 72 m
     }
-    const hAt = new Float64Array(W * W).fill(NaN), H = (i, j) => { const o = j * W + i; if (hAt[o] !== hAt[o]) hAt[o] = heightAt(wx(i), wx(j)); return hAt[o]; };
+    // (the archipelago: water counts as level for the grade - a bridge carries the road over it - so the drop off a
+    // shelf to the sea floor isn't a cliff to route round; water's own cost still sends it the short way across)
+    const Hs = IS ? (x, z) => Math.max(0.3, heightAt(x, z)) : heightAt;
+    const hAt = new Float64Array(W * W).fill(NaN), H = (i, j) => { const o = j * W + i; if (hAt[o] !== hAt[o]) hAt[o] = Hs(wx(i), wx(j)); return hAt[o]; };
     const tollAt = new Float64Array(W * W).fill(-1);
     const toll = (i, j) => { const o = j * W + i; if (tollAt[o] < 0) tollAt[o] = 0.85 + 0.3 * fbm(wx(i) * 0.018 + 5.3, wx(j) * 0.018 - 2.1, seed + 77, 2); return tollAt[o]; };
     const NS = W * W * (D + 1), g = new Float64Array(NS).fill(Infinity), from = new Int32Array(NS).fill(-1), done = new Uint8Array(NS);
@@ -649,7 +764,7 @@ export function createMap(source = 1337) {
       }
       return top;
     };
-    const hEst = (i, j) => Math.sqrt((i - ti) * (i - ti) + (j - tj) * (j - tj)) * R * 0.85;
+    const hEst = (i, j) => Math.sqrt((i - ti) * (i - ti) + (j - tj) * (j - tj)) * R * (IS ? 2.2 : 0.85);   // (the archipelago: a greedier search - the sea's cost would otherwise have it flood both islands)
     const S = (sj * W + si) * (D + 1) + D;   // the start has no heading yet
     g[S] = 0; push(hEst(si, sj), S);
     let goal = -1;
@@ -665,10 +780,10 @@ export function createMap(source = 1337) {
         for (let e = 0; e < D; e++) {
           const ni = i + DIRS[e][0], nj = j + DIRS[e][1];
           if (ni < lo || nj < lo || ni > lim || nj > lim) { edge[o * D + e] = Infinity; continue; }
-          const h1 = H(ni, nj), hm = heightAt((wx(i) + wx(ni)) / 2, (wx(j) + wx(nj)) / 2), len = DLEN[e];
+          const h1 = H(ni, nj), hm = Hs((wx(i) + wx(ni)) / 2, (wx(j) + wx(nj)) / 2), len = DLEN[e];
           const gr = Math.max(Math.abs(hm - h0), Math.abs(h1 - hm)) / (len / 2);
           edge[o * D + e] = len * (1 + soft * (30 * gr * gr + (gr > 0.12 ? 60 * (gr - 0.12) : 0))) * toll(ni, nj);
-          edgeWet[o * D + e] = h1 < 0.5 || hm < 0.5 ? 1 : 0;
+          edgeWet[o * D + e] = h1 < 0.5 || hm < 0.5 ? (IS ? 2 : 1) : 0;
           edgeNet[o * D + e] = net[nj * W + ni] && net[o] ? 1 : 0;   // along a road already there: join it rather than run beside it
         }
       }
@@ -680,7 +795,7 @@ export function createMap(source = 1337) {
         const ni = i + DIRS[e][0], nj = j + DIRS[e][1], ns = (nj * W + ni) * (D + 1) + e;
         if (done[ns]) continue;
         let c = base + turn;   // in this order, as always: the factors below take the turn with them
-        if (edgeWet[o * D + e]) c *= 2;
+        if (edgeWet[o * D + e]) c *= edgeWet[o * D + e] === 2 ? 2.4 : 2;   // (open sea: dearer still, so the shortest strait is taken)
         if (edgeNet[o * D + e]) c *= 0.3;
         const ng = g[st] + c;
         if (ng < g[ns]) { g[ns] = ng; from[ns] = st; push(ng + hEst(ni, nj), ns); }
@@ -1413,8 +1528,9 @@ export function createMap(source = 1337) {
       for (const relax of [false, true]) {   // a crowded or wet half: try again with less room to spare
         let best = null, bestScore = -Infinity;
         for (let i = 0; i < 320; i++) {
-          const x = (tr() * 2 - 1) * 150, z = (tr() * 2 - 1) * 150, h = heightAt(x, z);
+          const x = (tr() * 2 - 1) * 150 * MS, z = (tr() * 2 - 1) * 150 * MS, h = heightAt(x, z);
           if (Math.hypot(x - own.x, z - own.z) > Math.hypot(x - foe.x, z - foe.z) - 30) continue;   // well inside its own half
+          if (IS && !isles.some((o) => o.home && Math.hypot(o.x - own.x, o.z - own.z) < 40 * MS && isleDist(o, x, z) < 0.8)) continue;   // (the archipelago: on its home island)
           if (h < 2 || riverDist(x, z) < (relax ? 18 : 26) || roadDist(x, z) < (relax ? 7 : 10) || overlaps(x - A, z - A, x + A, z + A, relax ? 2 : 4)) continue;
           if (flags.some((f) => Math.hypot(f.x - x, f.z - z) < (relax ? 40 : 50)) || hqs.some((q) => Math.hypot(q.x - x, q.z - z) < (relax ? 42 : 55))) continue;
           if (towers.some((t) => Math.hypot(t.x - x, t.z - z) < 90) || farms.some((fm) => Math.hypot(fm.x - x, fm.z - z) < fm.r + 30)) continue;
@@ -2219,6 +2335,58 @@ export function createMap(source = 1337) {
       }
     });
   }
+  // the archipelago's boats (type 4: VT.BOAT): each team's home island gets a timber jetty out into water deep enough
+  // to float them, a boat moored either side of its end, bows to the sea. The jetty runs along x or z (its deck is
+  // boxes) from the beach, on the side of the island facing the battle where there's room. Own stream.
+  const jetties = [];
+  if (IS) {
+    const jr = mulberry32((seed ^ 0x4f1bbcdc) >>> 0), DECK = 0.75, JW = 1.1;
+    hqs.forEach((h, team) => {
+      const home = isles.find((o) => o.home && Math.hypot(o.x - h.x, o.z - h.z) < 40 * MS);
+      if (!home) return;
+      let best = null, bs = -Infinity;
+      for (let k = 0; k < 72; k++) {
+        const a = k * Math.PI / 36 + jr() * 0.04, ca = Math.cos(a), sa = Math.sin(a);
+        let d = home.r * 0.4;
+        while (d < home.r * 1.8 && heightAt(home.x + ca * d, home.z + sa * d) > 0.7) d += 1;   // to the beach
+        const sx0 = home.x + ca * (d - 2), sz0 = home.z + sa * (d - 2);
+        const [ax, az] = Math.abs(ca) > Math.abs(sa) ? [Math.sign(ca), 0] : [0, Math.sign(sa)];   // the jetty's axis: the nearer of x or z
+        let L = 4;
+        while (L < 34 && heightAt(sx0 + ax * L, sz0 + az * L) > -2.4) L += 1;
+        if (L >= 34 || L < 8) continue;
+        const ex = sx0 + ax * L, ez = sz0 + az * L, px = -az, pz = ax;
+        // both berths: afloat along the boat's whole length, inside the bounds
+        let ok = true;
+        for (const sd of [-1, 1]) for (const t of [-4.2, -0.5, 3.2]) { const bx = ex + px * sd * 2.7 + ax * (t - 3), bz = ez + pz * sd * 2.7 + az * (t - 3); if (heightAt(bx, bz) > -1.0 || Math.abs(bx) > PLAY_BOUND - 6 || Math.abs(bz) > PLAY_BOUND - 6) ok = false; }
+        if (!ok || roadDist(sx0, sz0) < 8 || roadDist(ex, ez) < 14 || bridges.some((br) => segDist(ex, ez, br.a, br.b) < 22 || segDist(sx0, sz0, br.a, br.b) < 14)) continue;
+        const x0 = Math.min(sx0, ex) - (ax ? 0 : JW), x1 = Math.max(sx0, ex) + (ax ? 0 : JW), z0 = Math.min(sz0, ez) - (az ? 0 : JW), z1 = Math.max(sz0, ez) + (az ? 0 : JW);
+        if (overlaps(x0, z0, x1, z1, 2)) continue;
+        const toward = -(ca * Math.sign(h.x || 1)) * 0.7 + jr() * 0.6;   // facing the middle of the map
+        const score = toward - L * 0.02;
+        if (score > bs) { bs = score; best = { sx: sx0, sz: sz0, ex, ez, ax, az, L, x0, z0, x1, z1 }; }
+      }
+      if (!best) return;
+      const { sx, sz, ex, ez, ax, az, L } = best, px = -az, pz = ax;
+      // the deck in 2 m lengths (timber floor boxes), on pairs of posts down to the bottom, a bollard at each berth
+      const jt = { team, a: [sx, sz], b: [ex, ez], deck: [], posts: [] };
+      for (let u = 0; u < L; u += 2) {
+        const u1 = Math.min(L, u + 2), cx = sx + ax * (u + u1) / 2, cz = sz + az * (u + u1) / 2, hl = (u1 - u) / 2;
+        const id = addBox(cx - (ax ? hl : JW), DECK - 0.18, cz - (az ? hl : JW), cx + (ax ? hl : JW), DECK, cz + (az ? hl : JW), KIND.FLOOR, 0);
+        boxes[id].surface = 'wood'; jt.deck.push(id);
+        if (u % 4 === 0) for (const sd of [-1, 1]) {
+          const qx = cx + px * sd * (JW - 0.15), qz = cz + pz * sd * (JW - 0.15), g = heightAt(qx, qz);
+          if (g < DECK - 0.3) { const pid = addBox(qx - 0.13, g - 0.4, qz - 0.13, qx + 0.13, DECK - 0.18, qz + 0.13, KIND.LANDMARK, 0); boxes[pid].surface = 'post'; jt.posts.push(pid); }
+        }
+      }
+      for (const sd of [-1, 1]) {
+        const qx = ex - ax * 1.5 + px * sd * (JW - 0.2), qz = ez - az * 1.5 + pz * sd * (JW - 0.2);
+        const bid = addBox(qx - 0.12, DECK, qz - 0.12, qx + 0.12, DECK + 0.45, qz + 0.12, KIND.LANDMARK, 0); boxes[bid].surface = 'post';
+        vehicleSpawns.push({ team, type: 4, x: ex + px * sd * 2.7 - ax * 3, z: ez + pz * sd * 2.7 - az * 3, yaw: Math.atan2(-ax, -az), field: true });   // (field: no depot pad)
+      }
+      rects.push([best.x0 - 1, best.z0 - 1, best.x1 + 1, best.z1 + 1]);
+      jetties.push(jt);
+    });
+  }
   // the cable cars' cabins: two on each line, one per haul cable (type 3: VT.GONDOLA)
   cableLines.forEach((L, line) => { for (const track of [0, 1]) vehicleSpawns.push({ team: L.team, type: 3, x: L.lo.x, z: L.lo.z, yaw: L.yaw, line, track }); });
 
@@ -2812,6 +2980,17 @@ export function createMap(source = 1337) {
       plantTree(x, z, 5, 4.5 + pr() * 2.5, 3 + pr() * 1.4, pr()); n++;
     }
   }
+  // the archipelago (B.trees.coast): palms along the beaches, leaning out over the sand in loose groves. Own stream.
+  if (B.trees.coast) {
+    const cr = mulberry32((seed ^ 0x6b43a9b5) >>> 0);
+    const free = (x, z) => Math.abs(x) < PLAY_BOUND + 8 && Math.abs(z) < PLAY_BOUND + 8 && !overlaps(x - 1, z - 1, x + 1, z + 1, 1) && !nearRoad(x, z, 2.5) && !trees.some((t) => Math.abs(t.x - x) < 2.6 && Math.abs(t.z - z) < 2.6);
+    for (let k = 0, n = 0; k < 9000 * AREA && n < 170 * AREA; k++) {
+      const x = (cr() * 2 - 1) * (PLAY_BOUND + 8), z = (cr() * 2 - 1) * (PLAY_BOUND + 8), y = heightAt(x, z);
+      if (y < 0.7 || y > 3.2 || fbm(x * 0.03, z * 0.03, seed + 81, 2) < 0.42) continue;   // the beach and just above it, in groves
+      if (sites.some((st) => Math.hypot(x - st.x, z - st.z) < st.inner) || !free(x, z)) continue;
+      plantTree(x, z, 4, 7 + cr() * 6, 3 + cr() * 1.3, cr()); n++;
+    }
+  }
   let ttries = B.trees.palm ? Infinity : 0;
   while (trees.length < 1500 * AREA && ttries++ < 26000 * AREA) {   // (counts by area: a bigger level, as many trees to the hectare)
     const x = (rng() * 2 - 1) * (PLAY_BOUND + 10), z = (rng() * 2 - 1) * (PLAY_BOUND + 10);
@@ -3090,7 +3269,7 @@ export function createMap(source = 1337) {
     plots, farms: farms.filter((fm) => !fm.dropped).map((fm) => ({ x: fm.x, z: fm.z, flag: fm.flag ? fm.flag.id : -1 })),
     moveBox, cableLines, pistes, iceY, solidAt, oil, fort, radar,
     town: town && { flag: town.flag, x: town.x, z: town.z, r: town.r, streets: town.streets }, pavedDist,
-    boxes, buildings, flags, hqs, towers, dormant, fences, posts, trees, bushes, lamps, ammo, bagWalls, vehicleSpawns, roads, props, powerSpans, bridges, groundAt, vehOnly, alive, queryBoxes, raycast, visible, craters: [],
+    boxes, buildings, flags, hqs, towers, dormant, fences, posts, trees, bushes, lamps, ammo, bagWalls, vehicleSpawns, jetties, roads, props, powerSpans, bridges, groundAt, vehOnly, alive, queryBoxes, raycast, visible, craters: [],
   };
 }
 

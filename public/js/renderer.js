@@ -1167,7 +1167,7 @@ export class Renderer {
     if (this._palMap === this.map) return this._pal;
     const P = biome(this.map.biome).palette;
     const Bm = biome(this.map.biome);
-    this._pal = { ground: new Float32Array(['grassA', 'grassB', 'dry', 'dirt', 'rock', 'sand', 'standLush', 'standDry'].flatMap((k) => P[k])), blade: new Float32Array([...P.bladeBase, ...P.bladeTip]), snow: Bm.snow || 0, sand: Bm.sand || 0, grass: Bm.grass ?? 1, grassH: Bm.grassH ?? 1 };
+    this._pal = { ground: new Float32Array(['grassA', 'grassB', 'dry', 'dirt', 'rock', 'sand', 'standLush', 'standDry'].flatMap((k) => P[k])), blade: new Float32Array([...P.bladeBase, ...P.bladeTip]), snow: Bm.snow || 0, sand: Bm.sand || 0, sea: Bm.terrain?.islands ? 1 : 0, grass: Bm.grass ?? 1, grassH: Bm.grassH ?? 1 };
     this._palMap = this.map;
     return this._pal;
   }
@@ -1310,7 +1310,7 @@ export class Renderer {
       else if (b.kind === KIND.WALL && b.surface === 'fort') data.set([0.62, 0.48, 0.33, MAT.ADOBE], o);   // the fort's adobe
       else if (b.kind === KIND.WALL) { const c = b.color || [0.75, 0.72, 0.66]; const l = (c[0] + c[1] + c[2]) / 3; data[o] = (c[0] * 0.6 + l * 0.4) * 0.8; data[o + 1] = (c[1] * 0.6 + l * 0.4) * 0.78; data[o + 2] = (c[2] * 0.6 + l * 0.4) * 0.74; data[o + 3] = MAT.PLASTER; }
       else if (b.kind === KIND.LANDMARK) {
-        const material = { brick: [0.55, 0.27, 0.17, MAT.STONE], pale: [0.82, 0.78, 0.63, MAT.CONCRETE], metal: [0.2, 0.21, 0.21, MAT.METAL], pylon: [0.7, 0.48, 0.08, MAT.METAL], bull: [0.5, 0.09, 0.07, MAT.METAL], derrick: [0.5, 0.16, 0.08, MAT.METAL], pipe: [0.36, 0.34, 0.3, MAT.METAL], tank: [0.7, 0.68, 0.62, MAT.METAL], fort: [0.56, 0.44, 0.31, MAT.STONE], fortstep: [0.6, 0.48, 0.34, MAT.STONE] };   // fort: the ruined fortress's rubble and steps   // derrick / pipe: the oil field's   // pylon / bull: the cable car's painted steel
+        const material = { brick: [0.55, 0.27, 0.17, MAT.STONE], pale: [0.82, 0.78, 0.63, MAT.CONCRETE], metal: [0.2, 0.21, 0.21, MAT.METAL], pylon: [0.7, 0.48, 0.08, MAT.METAL], bull: [0.5, 0.09, 0.07, MAT.METAL], derrick: [0.5, 0.16, 0.08, MAT.METAL], pipe: [0.36, 0.34, 0.3, MAT.METAL], tank: [0.7, 0.68, 0.62, MAT.METAL], fort: [0.56, 0.44, 0.31, MAT.STONE], fortstep: [0.6, 0.48, 0.34, MAT.STONE], post: [0.27, 0.2, 0.14, MAT.TIMBER] };   // post: a jetty's piles and bollards   // fort: the ruined fortress's rubble and steps   // derrick / pipe: the oil field's   // pylon / bull: the cable car's painted steel
         data.set(material[b.surface] || [0.49, 0.47, 0.42, MAT.CONCRETE], o);
       }
       else if (b.prop && PROP_LOOK[b.prop]) { const look = PROP_LOOK[b.prop]; data.set([...look.cols[0], look.mat], o); }
@@ -2109,7 +2109,7 @@ export class Renderer {
     gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     P.water.use(); this.setCommon(P.water, this.viewProj);
     gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.heightTex);
-    P.water.i('uHeight', 1).f('uMapSize', MAP_SIZE).f('uHeightRes', MAP_RES);
+    P.water.i('uHeight', 1).f('uMapSize', MAP_SIZE).f('uHeightRes', MAP_RES).f('uSea', this.biomePal().sea);
     gl.bindVertexArray(this.water.vao); if (!sk.water) gl.drawArrays(gl.TRIANGLES, 0, this.water.count);
 
     // window glass: see-through, premultiplied blend, no depth writes

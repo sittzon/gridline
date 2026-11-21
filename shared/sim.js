@@ -1,7 +1,7 @@
 // Shared player simulation (movement + weapon state machine).
 // The server runs this authoritatively; the client runs the exact same code for prediction
 // and replays un-acknowledged inputs after each snapshot (reconciliation).
-import { PLAYER, BTN, WEAPONS, GRENADE, SWITCH_TIME, AMMO_CRATE, RIFLE_HANDLING } from './constants.js';
+import { PLAYER, BTN, WEAPONS, GRENADE, SWITCH_TIME, AMMO_CRATE, RIFLE_HANDLING, SWIM } from './constants.js';
 import { PLAY_BOUND, WATER_LEVEL, boxTop } from './map.js';
 import { clamp, mulberry32, dirFromAngles } from './math.js';
 
@@ -134,7 +134,8 @@ export function stepPlayer(s, inp, map, dt) {
   if (s.veh >= 0) { s.trigHeld = (b & BTN.FIRE) ? 1 : 0; s.gHeld = (b & BTN.GRENADE) ? 1 : 0; s.vx = s.vy = s.vz = 0; return ev; }
 
   // --- stance ---
-  const wantCrouch = (b & BTN.CROUCH) !== 0, wantProne = (b & BTN.PRONE) !== 0;
+  const swim = isSwimming(s, map);
+  const wantCrouch = (b & BTN.CROUCH) !== 0 && !swim, wantProne = (b & BTN.PRONE) !== 0;
   const deep = s.y < WATER_LEVEL - 0.25;
   if (wantProne && s.onGround && !deep) { s.prone = 1; s.crouch = 0; }
   else if (s.prone && (!wantProne || deep)) {
@@ -147,16 +148,17 @@ export function stepPlayer(s, inp, map, dt) {
     else if (s.crouch && !blocked(map, s.x, s.y + EPS, s.z, PLAYER.height)) s.crouch = 0;
   }
   const mx = clamp(inp.mx, -1, 1), mz = clamp(inp.mz, -1, 1);
-  s.ads = (b & BTN.ADS) && !s.switchT && WEAPONS[s.weapon].kind !== 'melee' ? 1 : 0;
+  s.ads = (b & BTN.ADS) && !s.switchT && !swim && WEAPONS[s.weapon].kind !== 'melee' ? 1 : 0;
   const wasSprinting = s.sprint;
-  s.sprint = (b & BTN.SPRINT) && mz > 0.3 && !s.crouch && !s.prone && !s.ads && !(b & BTN.FIRE) && s.reload <= 0 ? 1 : 0;
+  s.sprint = (b & BTN.SPRINT) && mz > 0.3 && !s.crouch && !s.prone && !s.ads && !swim && !(b & BTN.FIRE) && s.reload <= 0 ? 1 : 0;
 
   s.raise = wasSprinting && !s.sprint && s.weapon === 0 ? RIFLE_HANDLING.raise : Math.max(0, s.raise - dt);
 
   // --- horizontal movement ---
   let speed = s.prone ? PLAYER.proneSpeed : s.crouch ? PLAYER.crouchSpeed : s.ads ? PLAYER.adsSpeed : s.sprint ? PLAYER.sprint : PLAYER.walk;
   const inWater = s.y < WATER_LEVEL - 0.35;
-  if (inWater) speed *= 0.55;
+  if (swim) speed = PLAYER.walk * SWIM.speed;
+  else if (inWater) speed *= 0.55;
   const wired = s.onGround && inWire(s, map);
   if (wired) speed *= WIRE.slow;
   const sy = Math.sin(s.yaw), cy = Math.cos(s.yaw);
@@ -201,7 +203,9 @@ export function stepPlayer(s, inp, map, dt) {
     else if (s.vy > 0) { s.y = Math.min(s.y, bx.min[1] - h - EPS); s.vy = 0; }
   }
   const g = map.solidAt ? map.solidAt(s.x, s.z) : map.heightAt(s.x, s.z);   // (solidAt: the ground, or the ice on frozen water)
+  const float = WATER_LEVEL - SWIM.depth;   // deep water: he floats at the surface (and swims) instead of sinking to the bottom
   if (s.y <= g) { s.y = g; if (s.vy < 0) s.vy = 0; s.onGround = 1; }
+  else if (g < float && s.y <= float && !s.onGround) { s.y = float; if (s.vy < 0) s.vy = 0; s.onGround = 1; }
   else if (wasGround && s.vy <= 0 && !s.onGround) {
     // stick to the ground or a bridge deck walking downhill, unless standing on something else
     let deck = -Infinity, other = false;
@@ -211,7 +215,7 @@ export function stepPlayer(s, inp, map, dt) {
       if (t <= s.y + EPS && t > s.y - 0.45 && t > deck) deck = t;
     }
     if (deck > -Infinity) { s.y = Math.max(deck, g); s.vy = 0; s.onGround = 1; }
-    else if (!other && s.y - g < 0.4) { s.y = g; s.vy = 0; s.onGround = 1; }
+    else if (!other && s.y - g < 0.4) { s.y = Math.max(g, float); s.vy = 0; s.onGround = 1; }   // (wading out of his depth: afloat, not down the sea floor)
   }
   if (!s.onGround && s.vy <= 0) for (const bx of map.queryBoxes(s.x - r, s.y - 0.02, s.z - r, s.x + r, s.y, s.z + r, tmp)) {
     if (!bx.ramp || Math.abs(boxTop(bx, s.x, s.z) - s.y) < RAMP_TOL) { s.onGround = 1; break; }
@@ -252,7 +256,7 @@ export function stepPlayer(s, inp, map, dt) {
   if (Wc.kind === 'melee') {
     // knife: one stab per click, no ammo
     if (fire && !s.trigHeld && s.switchT <= 0 && s.cooldown <= 0) { s.cooldown = Wc.interval; ev.fired = wi; ev.spread = 0; }
-  } else if (fire && s.switchT <= 0 && s.raise <= 0 && s.reload <= 0 && s.cooldown <= 0) {
+  } else if (fire && !swim && s.switchT <= 0 && s.raise <= 0 && s.reload <= 0 && s.cooldown <= 0) {
     if (s.mag[wi] > 0) {
       if (Wc.auto || !s.trigHeld) {
         s.mag[wi]--;
@@ -272,11 +276,17 @@ export function stepPlayer(s, inp, map, dt) {
 
   if (s.nadeCd > 0) s.nadeCd -= dt;
   const gr = (b & BTN.GRENADE) !== 0;
-  if (gr && !s.gHeld && s.nadeCd <= 0 && s.grenades > 0 && s.switchT <= 0) {
+  if (gr && !s.gHeld && !swim && s.nadeCd <= 0 && s.grenades > 0 && s.switchT <= 0) {
     s.grenades--; s.nadeCd = GRENADE.cooldown; ev.threw = true;
   }
   s.gHeld = gr ? 1 : 0;
   return ev;
+}
+
+// swimming: afloat in water deeper than SWIM.depth (the surface holds him up there; see the vertical step)
+export function isSwimming(s, map) {
+  const g = map.solidAt ? map.solidAt(s.x, s.z) : map.heightAt(s.x, s.z);
+  return s.veh < 0 && g < WATER_LEVEL - SWIM.depth && s.y < WATER_LEVEL - SWIM.depth + 0.15;
 }
 
 // Deterministic spread: same seed on client & server => same bullet direction.

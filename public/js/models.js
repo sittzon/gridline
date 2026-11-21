@@ -352,6 +352,7 @@ export function writeVehicle(w, v) {
     mat4.compose(vSusp, 0, -0.6, 0, 0, 0, 0, 1, 1, 1);
     mulInto(vBody, vBody, vSusp);
   } else vBody.set(vRoot);
+  if (v.type === 4) { writeBoat(w, v, paint, A, band, dead); return; }
   if (MESH.tank_hull !== undefined) {
     if (v.type === 0) writeTankMesh(w, v, paint, A, band, dead);
     else if (v.type === 1) writeJeepMesh(w, v, paint, A, band, dead);
@@ -1028,6 +1029,38 @@ function writeJeepMesh(w, v, paint, A, band, dead) {
   w.box(vMg, 0, 0, 0, 1, 1, 1, GUN, MAT.METAL, M('_mg'));
   if (!FAR) w.box(vMg, 0, 0, 0, 1, 1, 1, dead ? DARK : CAN, metal, M('_mgbox'));
   if (K.shield) w.box(vMg, 0, 0, 0, 1, 1, 1, paint, A, lm('jeep_mgshield'));
+}
+
+// the patrol boat (the archipelago): where its bow gun pivots, its helm wheel sits and its outboards swing, in hull
+// space (main.js puts the crew's hands there). The gun is the jeep's.
+export const BOAT_MG = [0, 1.9, -2.95], BOAT_WHEEL = [0, 1.32, -0.62, 1.1];
+const COLLAR = [0.085, 0.087, 0.095], DECKC = [0.2, 0.2, 0.19], KITC = [0.5, 0.51, 0.49];
+function writeBoat(w, v, paint, A, band, dead) {
+  const R = vRoot, metal = dead ? A : MAT.METAL;
+  if (MESH.boat_hull === undefined) {   // (the models not loaded yet: a stand-in)
+    w.box(R, 0, 0.1, 0, 2.4, 0.9, 7.6, paint, A);
+    w.box(R, 0, 0.95, -0.8, 0.9, 0.9, 0.6, paint, A);
+    return;
+  }
+  w.box(R, 0, 0, 0, 1, 1, 1, paint, A, lm('boat_hull'));
+  w.box(R, 0, 0, 0, 1, 1, 1, dead ? DARK : COLLAR, dead ? A : MAT.RUBBER, lm('boat_collar'));
+  w.box(R, 0, 0, 0, 1, 1, 1, dead ? DARK : DECKC, dead ? A : MAT.RUBBER, lm('boat_deck'));
+  w.box(R, 0, 0, 0, 1, 1, 1, paint, A, lm('boat_console'));
+  w.box(R, 0, 0, 0, 1, 1, 1, dead ? DARK : GLASSC, dead ? A : MAT.GLASS, lm('boat_glass'));
+  w.box(R, 0, 0, 0, 1, 1, 1, dead ? DARK : KITC, dead ? A : MAT.PAINT, lm('boat_kit'), 0, 0, 0.35);
+  for (const sx of [-1, 1]) {
+    w.box(R, sx * 0.535, 0.85, -0.82, 0.012, 0.16, 0.42, dead ? DARK : band, dead ? A : MAT.CLOTH);   // team stripe on the console
+    joint(vPart, R, sx * 0.48, 0.55, 4.0, (v.steer || 0) * 0.6, 0, 0);   // the outboards swing with the helm
+    w.box(vPart, 0, 0, 0, 1, 1, 1, dead ? DARK : [0.06, 0.06, 0.065], dead ? A : MAT.PAINT, lm('boat_motor'), 0, 0, 0.2);
+  }
+  if (!dead && !FAR) {   // navigation lights on the T-top: red to port, green to starboard, white astern
+    w.box(R, -0.68, 2.42, -1.2, 0.05, 0.05, 0.07, [2.5, 0.15, 0.1], MAT.EMISSIVE, SPH);
+    w.box(R, 0.68, 2.42, -1.2, 0.05, 0.05, 0.07, [0.1, 2.2, 0.4], MAT.EMISSIVE, SPH);
+    w.box(R, 0, 2.5, 0.7, 0.05, 0.05, 0.05, v.lights ? LAMP : LENS, v.lights ? MAT.EMISSIVE : MAT.GLASS, SPH);
+  }
+  joint(vMg, R, BOAT_MG[0], BOAT_MG[1], BOAT_MG[2], (v.mgYaw ?? v.yaw) - v.yaw, v.mgPitch || 0, 0);
+  w.box(vMg, 0, 0, 0, 1, 1, 1, GUN, MAT.METAL, lm('jeep_mg'));
+  if (!FAR) w.box(vMg, 0, 0, 0, 1, 1, 1, dead ? DARK : CAN, metal, lm('jeep_mgbox'));
 }
 
 const HELIS = [{ p: 'heli', blades: 4, stripe: 0.952 }, { p: 'helib', blades: 5, stripe: 0.9 }];

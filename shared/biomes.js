@@ -3,8 +3,8 @@
 // weather, sound, vehicles and camouflage. A generated level's biome comes from its seed (biomeOf), like its name, so
 // server and clients agree without a word on the wire; an authored level names its own (levels.js: biome).
 //
-// Built: the European countryside, alpine winter and the desert. The others are listed with weight 0 (never picked)
-// and come in as they're implemented (see the biome plan): alpine summer; islands with boats later.
+// Built: the European countryside, alpine winter, the desert and the archipelago (islands). The others are listed with weight 0 (never picked)
+// and come in as they're implemented (see the biome plan): alpine summer.
 import { mulberry32 } from './math.js';
 
 export const BIOMES = {
@@ -65,6 +65,26 @@ export const BIOMES = {
   },
   // planned (weight 0 until built)
   alpineSummer: { key: 'alpineSummer', name: 'Alpine summer', weight: 0, planned: true },
+  // An archipelago in open sea: each HQ on a home island, a big main island with the town, smaller islets with the
+  // other flags, sandy beaches and shallow sandbars between some of them (wadeable), long road bridges across the
+  // straits. Deep water is swum; vehicles that drive into it flood. Broadleaf woods inland, pines on the heights,
+  // palms along the beaches. Each team keeps two patrol boats at a jetty on its home island (VT.BOAT).
+  islands: {
+    key: 'islands', name: 'Archipelago', weight: 1,
+    size: 600,                                               // room for the sea between the islands
+    structures: { town: true, farms: false, masts: true },
+    terrain: { islands: 1 },
+    trees: { pine: 0.18, pineHigh: 0.5, broadleaf: 0.92, coast: 1 },   // coast: palms along the beaches
+    snow: 0, grass: 0.85,
+    houses: { timber: 0, tints: [[0.9, 0.87, 0.8], [0.86, 0.8, 0.7], [0.78, 0.84, 0.86], [0.92, 0.84, 0.74], [0.84, 0.86, 0.8]] },   // lime-washed fishing village
+    palette: {
+      grassA: [0.07, 0.13, 0.04], grassB: [0.2, 0.25, 0.08],
+      dry: [0.36, 0.32, 0.17],
+      dirt: [0.33, 0.26, 0.17], rock: [0.33, 0.31, 0.28], sand: [0.62, 0.55, 0.42],   // pale beach sand
+      standLush: [0.08, 0.11, 0.04], standDry: [0.22, 0.2, 0.09],
+      bladeBase: [0.05, 0.08, 0.03], bladeTip: [0.19, 0.22, 0.08],
+    },
+  },
 };
 
 // a generated level's biome: a weighted pick from its seed (only biomes with weight > 0). Picked biome by biome in

@@ -1583,6 +1583,7 @@ in vec3 vWorld;
 uniform sampler2D uHeight;
 uniform float uMapSize;
 uniform float uHeightRes;
+uniform float uSea;   // open sea (the archipelago): clear salt water, turquoise over the sand, blue in the deep
 out vec4 outColor;
 // sum of wind-aligned travelling waves (analytic slopes) + fine noise chop
 vec2 waveSlope(vec2 p){
@@ -1656,9 +1657,9 @@ void main(){
   // banks and trees darken low reflections (cheap stand-in for reflected scenery)
   refl = mix(refl, (uAmbGnd + uAmbSky * 0.3) * 0.8, smoothstep(0.22, 0.0, rdir.y) * 0.7);
   // murky river body: absorbs with depth, brown-green silt
-  float murk = 1.0 - exp(-depth * 0.75);
-  vec3 shallow = mix(vec3(0.16, 0.17, 0.11), vec3(0.2, 0.16, 0.1), uRain * 0.6);
-  vec3 deep = vec3(0.015, 0.05, 0.045);
+  float murk = 1.0 - exp(-depth * mix(0.75, 0.32, uSea));
+  vec3 shallow = mix(mix(vec3(0.16, 0.17, 0.11), vec3(0.2, 0.16, 0.1), uRain * 0.6), mix(vec3(0.1, 0.3, 0.27), vec3(0.12, 0.2, 0.19), uRain * 0.6), uSea);
+  vec3 deep = mix(vec3(0.015, 0.05, 0.045), vec3(0.008, 0.04, 0.08), uSea);
   vec3 body = mix(shallow, deep, murk) * (uAmbSky * 1.4 + uSunColor * 0.25 * sh + uFlashAmb);
   // light scattering up through the face of waves toward the viewer
   float sss = pow(max(dot(-v, uSunDir) * 0.5 + 0.5, 0.0), 4.0) * max(g.x * uWind.x + g.y * uWind.y, 0.0) * 6.0;
@@ -1676,7 +1677,7 @@ void main(){
   float crest = smoothstep(0.08, 0.16, length(g)) * smoothstep(0.55, 0.75, fn) * smoothstep(6.0, 12.0, uWind.z);
   float foam = max(shore, crest);
   col = mix(col, vec3(0.62, 0.6, 0.53) * (uAmbSky * 1.5 + uSunColor * sh * 0.45), foam * 0.75);
-  float alpha = clamp(1.0 - exp(-depth * 1.6) + fres * 0.5 + foam * 0.6, 0.0, 0.97);
+  float alpha = clamp(1.0 - exp(-depth * mix(1.6, 0.7, uSea)) + fres * 0.5 + foam * 0.6, 0.0, 0.97);   // (clear sea: the sand shows through the shallows)
   outColor = vec4(fog(col, vWorld), alpha);
 }`;
 

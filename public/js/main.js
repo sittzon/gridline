@@ -2,7 +2,7 @@
 import { Renderer, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK, QUALITY, renderSize, deviceClass, resScale, presetDensity } from './renderer.js';
 import { Effects } from './particles.js';
 import { loadMeshes } from './meshes.js';
-import { RELOAD_KEYS, ShapeWriter, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh } from './models.js';
+import { RELOAD_KEYS, ShapeWriter, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh } from './models.js';
 import { loadCharacters, Rig, animate, armIK, writePalette, bonePos, WHEEL_GRIP } from './characters.js';
 import { Audio } from './audio.js';
 import { houseDetail } from './houses.js';
@@ -1456,6 +1456,7 @@ function onSnapshot(r) {
       turret: (r.u16() / 65535) * Math.PI * 2 - Math.PI, gun: r.i16() / 10000, hp: r.u8() / 255, occ: r.u8(), throttle: r.i8() / 127,
       vx: r.i16() / 64, vy: r.i16() / 64, vz: r.i16() / 64,
     };
+    v.type |= ((v.occ >> 4) & 1) << 2; v.occ &= 15;   // (the type's third bit rides in the occupancy byte)
     vehicles.set(id, v);
   }
   const projs = new Map();
@@ -2427,7 +2428,7 @@ function frame(now) {
     const up = map.raycast(eye[0], eye[1] + 0.1, eye[2], 0, 1, 0, 12, true);
     G.indoor = up.kind === 'box' && !inVeh;
   }
-  audio.setWeather(G.env.windSpeed * (snowing() ? 1.25 : sandy() ? 1.15 + G.env.rain * 0.9 : 1), snowing() || sandy() ? 0 : G.env.rain, G.indoor || (inVeh && inVeh.type !== VT.JEEP), G.env.time);   // snow falls silently; the wind carries it
+  audio.setWeather(G.env.windSpeed * (snowing() ? 1.25 : sandy() ? 1.15 + G.env.rain * 0.9 : 1), snowing() || sandy() ? 0 : G.env.rain, G.indoor || (inVeh && inVeh.type !== VT.JEEP && inVeh.type !== VT.BOAT), G.env.time);   // snow falls silently; the wind carries it
   weatherEffects(eye, dt);
   battleAmbience(eye, dt);
 
@@ -2555,7 +2556,7 @@ function frame(now) {
     fx.spawn({ x: eye[0] + Math.cos(a) * r, y: eye[1] - 0.5 - Math.random(), z: eye[2] + Math.sin(a) * r, vx: 0, vy: 0.9 + Math.random() * 0.6, vz: 0,
       type: 1, s0: 0.02 + Math.random() * 0.03, s1: 0.03, life: 2.5, c0: [0.6, 0.75, 0.7], a: 0.5, drag: 0.4 });
   }
-  const outside = !G.indoor && (!inVeh || inVeh.type === VT.JEEP);
+  const outside = !G.indoor && (!inVeh || inVeh.type === VT.JEEP || inVeh.type === VT.BOAT);
   { // rain on the lens: wets in about a second out in the rain (fewer drops looking down), dries over a few seconds
     const want = outside && G.alive && !snowing() && !sandy() ? G.env.rain * smoothstep(-0.7, 0.15, pitch) : 0;   // (snow doesn't run down the lens)
     G.lensWet = (G.lensWet || 0) + (want - (G.lensWet || 0)) * (1 - Math.exp(-dt * (want > (G.lensWet || 0) ? 1.5 : 0.35)));
@@ -2769,10 +2770,15 @@ function updateVehiclesRender(renderTick, dt) {
     }
     rv.steer += (clamp(wrapAngle(rv.yaw - prevYaw) / Math.max(dt, 1e-3) * 0.5, -0.5, 0.5) - rv.steer) * Math.min(1, dt * 8);
     if (rv.type === VT.HELI || rv.type === VT.GONDOLA) { rv.pitch = rv.pitchS; rv.roll = rv.rollS; }
+    else if (rv.type === VT.BOAT) {   // afloat: its own trim from the sim, plus a little swell (visual only, calmer under way)
+      const sw = rv.onGround ? 0 : (0.35 + G.env.windSpeed * 0.06) * (1 - 0.6 * Math.min(1, Math.hypot(rv.vx, rv.vz) / 10)), t = G.time + id * 1.7;
+      rv.pitch = rv.pitchS + Math.sin(t * 1.1) * 0.025 * sw; rv.roll = rv.rollS + Math.sin(t * 0.83 + 1) * 0.04 * sw;
+      rv.y += Math.sin(t * 1.3) * 0.06 * sw;
+    }
     else { const tl = groundTilt(map, rv, [0, 0]); rv.pitch = tl[0]; rv.roll = tl[1]; }
     const fwdSpeed = -Math.sin(rv.yaw) * rv.vx - Math.cos(rv.yaw) * rv.vz;
     rv.speed = Math.hypot(rv.vx, rv.vz);
-    if (rv.type !== VT.HELI && rv.type !== VT.GONDOLA) updateSuspension(rv, fwdSpeed, dt);
+    if (rv.type !== VT.HELI && rv.type !== VT.GONDOLA && rv.type !== VT.BOAT) updateSuspension(rv, fwdSpeed, dt);
     const spin = fwdSpeed * dt / (rv.type === VT.TANK ? 0.3 : 0.42) * -1;
     rv.wheel += spin;
     // jeep handbrake locks the rear wheels dead (our own Space as driver; other jeeps when they slide hard)
@@ -2873,7 +2879,7 @@ function writeRider(p, yaw, pitch) {
   const S = VDEF[rv.type].seats[p.seat];
   if (!S || !S.exposed) return;
   seatWorld(rv, p.seat, riderPos);
-  const standing = S.cam === 'gun';
+  const standing = S.cam === 'gun' || !!S.stand, gunning = S.cam === 'gun';   // (stand: a standing seat that isn't a gun - the boat's helm)
   const ro = G.roster.get(p.id);
   let wheel = null;
   if (rv.type === VT.JEEP && p.seat === 0) {       // the jeep's driver steers: hands at ten to two on the wheel
@@ -2886,6 +2892,13 @@ function writeRider(p, yaw, pitch) {
     mat4.compose(wheelM1, JEEP_MG[0], JEEP_MG[1], JEEP_MG[2], yaw - rv.yaw, pitch, 0, 1, 1, 1);
     mat4.multiply(wheelM, wheelM0, wheelM1);
     wheel = { m: wheelM, r: mat4.transformPoint(wheelM, 0.075, 0.02, 0.5, wheelR), l: mat4.transformPoint(wheelM, -0.075, 0.02, 0.5, wheelL) };
+  } else if (rv.type === VT.BOAT && p.seat <= 1) {   // the boat's helmsman on the wheel, its bow gunner on the gun's grips
+    mat4.compose(wheelM0, rv.x, rv.y, rv.z, rv.yaw, rv.pitch || 0, rv.roll || 0, 1, 1, 1);
+    if (p.seat === 0) mat4.compose(wheelM1, BOAT_WHEEL[0], BOAT_WHEEL[1], BOAT_WHEEL[2], 0, BOAT_WHEEL[3], -(rv.steer || 0) * 1.4, 1, 1, 1);
+    else mat4.compose(wheelM1, BOAT_MG[0], BOAT_MG[1], BOAT_MG[2], yaw - rv.yaw, pitch, 0, 1, 1, 1);
+    mat4.multiply(wheelM, wheelM0, wheelM1);
+    wheel = p.seat === 0 ? { m: wheelM, r: mat4.transformPoint(wheelM, 0.15, 0, 0.06, wheelR), l: mat4.transformPoint(wheelM, -0.15, 0, 0.06, wheelL) }
+      : { m: wheelM, r: mat4.transformPoint(wheelM, 0.075, 0.02, 0.5, wheelR), l: mat4.transformPoint(wheelM, -0.075, 0.02, 0.5, wheelL) };
   } else if (rv.type === VT.TANK && p.seat === 1) {   // the tank's loader mans the roof gun from the open hatch
     mat4.compose(wheelM0, rv.x, rv.y, rv.z, rv.yaw, rv.pitch || 0, rv.roll || 0, 1, 1, 1);
     mat4.compose(wheelM1, TANK_TURRET[0], TANK_TURRET[1], TANK_TURRET[2], rv.turret - rv.yaw, 0, 0, 1, 1, 1);
@@ -2897,7 +2910,7 @@ function writeRider(p, yaw, pitch) {
   }
   drawSoldier({
     wheel,
-    x: riderPos[0], y: riderPos[1] - (S.sit ?? (standing ? 1.5 : 0.27)), z: riderPos[2], yaw: standing ? yaw : rv.yaw, pitch: standing ? pitch : 0,
+    x: riderPos[0], y: riderPos[1] - (S.sit ?? (standing ? 1.5 : 0.27)), z: riderPos[2], yaw: gunning ? yaw : rv.yaw, pitch: gunning ? pitch : 0,
     crouch: 0, team: p.team ?? rv.team, walk: 0, speed: 0, dead: 0, weapon: 0, reload: 0, seated: !standing, cls: ro ? ro.cls : 0,
   }, 'rider' + p.id);
 }
@@ -3022,6 +3035,10 @@ function writeVehicles(dt, night, lights) {
         const sd = Math.random() < 0.5 ? -1 : 1;
         fx.skidDust(rv.x + rx * 0.95 * sd - fx2 * 1.3, rv.y, rv.z + rz * 0.95 * sd - fz2 * 1.3, rv.vx || 0, rv.vz || 0, rv.slip);
       }
+    } else if (rv.type === VT.BOAT && !rv.onGround && rv.speed > 1.5 && dist < 220) {   // the wake: bow spray and churn astern
+      const fx2 = -Math.sin(rv.yaw), fz2 = -Math.cos(rv.yaw), rx = Math.cos(rv.yaw), rz = -Math.sin(rv.yaw), k = clamp(rv.speed / 18, 0, 1);
+      for (let n = dt * (8 + 30 * k); n > 0; n--) if (n >= 1 || Math.random() < n)
+        fx.boatWake(rv.x + fx2 * (2.2 - k * 0.8), rv.z + fz2 * (2.2 - k * 0.8), rv.x - fx2 * 4.3, rv.z - fz2 * 4.3, rx, rz, rv.vx, rv.vz, k);
     } else if (rv.type === VT.HELI && rv.rotorSpeed > 10) {
       const g = Math.max(0, map.heightAt(rv.x, rv.z));
       const alt = rv.y - g;

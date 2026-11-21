@@ -278,6 +278,15 @@ export class Effects {
       this.spawn({ x, y: y + 0.2, z, vx: -vx * 0.1 + rnd(-0.5, 0.5), vy: rnd(0.3, 1.2), vz: -vz * 0.1 + rnd(-0.5, 0.5), type: P_TYPE.SMOKE, s0: heavy ? 0.8 : 0.5, s1: heavy ? 3.5 : 2.2, life: rnd(1.2, 2.4), c0: [0.48, 0.42, 0.32], a: 0.32, drag: 1.2 });
     }
   }
+  // a boat under way: spray thrown off the bow to either side (rx, rz: the hull's right), and white churn from the
+  // props astern that lies on the water and spreads (k: 0..1 with speed)
+  boatWake(bx, bz, sx, sz, rx, rz, vx, vz, k) {
+    for (const sd of [-1, 1]) if (Math.random() < 0.6 + k * 0.4) {
+      const out = rnd(1.5, 3.5) * (0.4 + k);
+      this.spawn({ x: bx + rx * sd * 0.9, y: 0.25, z: bz + rz * sd * 0.9, vx: vx * 0.55 + rx * sd * out, vy: rnd(1.2, 3) * (0.3 + k), vz: vz * 0.55 + rz * sd * out, type: P_TYPE.SMOKE, s0: 0.12, s1: 0.5 + k * 0.7, life: rnd(0.5, 0.9), c0: [0.82, 0.86, 0.87], a: 0.25 + k * 0.25, grav: -9, drag: 0.6 });
+    }
+    this.spawn({ x: sx + rnd(-0.6, 0.6), y: 0.08, z: sz + rnd(-0.6, 0.6), vx: rnd(-0.4, 0.4) + rx * rnd(-0.6, 0.6), vy: rnd(0.05, 0.3), vz: rnd(-0.4, 0.4) + rz * rnd(-0.6, 0.6), type: P_TYPE.SMOKE, s0: 0.5, s1: 1.3 + k * 1.5, life: rnd(1.6, 2.8), c0: [0.86, 0.9, 0.9], a: 0.12 + k * 0.14, drag: 1.5 });
+  }
   // a window pane bursting: glinting shards tumbling out and a puff of glitter
   glassShatter(b) {
     const cx = (b.min[0] + b.max[0]) / 2, cy = (b.min[1] + b.max[1]) / 2, cz = (b.min[2] + b.max[2]) / 2;

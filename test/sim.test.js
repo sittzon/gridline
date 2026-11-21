@@ -1162,7 +1162,7 @@ test('cable cars: one up to each mast, clear of the ground all the way, cabins t
 
 test('desert: dunes and buttes, a dry wadi with an oasis and no bridges, palms by the water, flat roofs, an oil field', async () => {
   const { biome } = await import('../shared/biomes.js');
-  for (const lvl of ['42', '99', '12', '5', '1337@desert']) {
+  for (const lvl of ['42@desert', '99', '12', '5@desert', '1337@desert']) {
     const m = createMap(/^\d+$/.test(lvl) ? Number(lvl) : lvl);
     assert.equal(m.biome, 'desert', `${lvl}: a desert`);
     assert.equal(m.bridges.length, 0, `${lvl}: the wadi is dry - roads cross it on the ground`);
@@ -1198,7 +1198,7 @@ test('desert: dunes and buttes, a dry wadi with an oasis and no bridges, palms b
 
 test('desert: a ruined fort and a radar station on their flags; a breach brings down the wall above it', async () => {
   const { destroyBox, settleStructures, supportCosts, KIND } = await import('../shared/map.js');
-  for (const lvl of [42, 99, 12, 5, 1]) {
+  for (const lvl of ['42@desert', 99, 12, '5@desert', '1@desert']) {
     const m = createMap(lvl);
     assert.ok(m.fort && m.flags[m.fort.flag].title === 'Fort', `${lvl}: a fort flag`);
     assert.ok(m.radar && m.radar.dome && m.radar.dish && m.flags[m.radar.flag].title === 'Radar', `${lvl}: a radar station`);
@@ -1215,7 +1215,7 @@ test('desert: a ruined fort and a radar station on their flags; a breach brings 
     assert.ok(Math.hypot(F.x - m.fort.x, F.z - m.fort.z) < 1);
   }
   // knock out the bottom course of a whole column: the courses and the merlon on it come down
-  const m = createMap(42);
+  const m = createMap('42@desert');
   const walls = m.boxes.filter((b) => b.surface === 'fort' && b.kind === KIND.WALL);
   const top = walls.filter((b) => b.max[1] - b.min[1] < 1 && b.max[1] > m.flags[m.fort.flag].y + 4)[0];   // a merlon
   const col = walls.filter((b) => Math.abs((b.min[0] + b.max[0]) / 2 - (top.min[0] + top.max[0]) / 2) < 1.1 && Math.abs((b.min[2] + b.max[2]) / 2 - (top.min[2] + top.max[2]) / 2) < 1.1).sort((a, b) => a.min[1] - b.min[1]);
@@ -1272,4 +1272,103 @@ test('levels choose their size: alpine winter 600 m with its HQs, flags and cabl
   const s = createPlayerState(); s.alive = 1; s.x = 280; s.z = 0; s.y = a.heightAt(280, 0) + 1;
   for (let i = 0; i < 240; i++) stepPlayer(s, { buttons: 0, weapon: 0, yaw: -Math.PI / 2, pitch: 0, mx: 0, mz: 1 }, a, 1 / 60);
   assert.ok(s.x > 189 && s.x <= 288, `held at 288, not 188 (${s.x.toFixed(1)})`);
+});
+
+test('archipelago: islands in open sea, flags and HQs on land, masts at home, every flag reached by road and bridge; deep water is swum', async () => {
+  const { createPlayerState, stepPlayer } = await import('../shared/sim.js');
+  const { SWIM, BTN } = await import('../shared/constants.js');
+  for (const lvl of [42, 133, 8, '1337@islands']) {
+    const m = createMap(lvl);
+    assert.equal(m.biome, 'islands', `${lvl}: an archipelago`);
+    assert.equal(m.size, 600);
+    let deep = 0, land = 0, n = 0, edgeWet = 0, edgeN = 0;
+    for (let x = -280; x <= 280; x += 8) for (let z = -280; z <= 280; z += 8) {
+      const h = m.heightAt(x, z); n++;
+      if (h < -5) deep++;
+      if (h > 0.5) land++;
+      if (Math.max(Math.abs(x), Math.abs(z)) > 270) { edgeN++; if (h < 0) edgeWet++; }
+    }
+    assert.ok(deep / n > 0.25 && land / n > 0.2, `${lvl}: sea and land (${(deep / n).toFixed(2)} deep, ${(land / n).toFixed(2)} land)`);
+    assert.ok(edgeWet / edgeN > 0.6, `${lvl}: open sea toward the edge, no edge hills (${(edgeWet / edgeN).toFixed(2)})`);
+    for (const q of m.hqs) assert.ok(m.heightAt(q.x, q.z) > 2, `${lvl}: HQ on land`);
+    assert.ok(m.flags.length >= 4 && m.flags.length <= 6, `${lvl}: ${m.flags.length} flags`);
+    assert.ok(m.flags.some((f) => f.town), `${lvl}: a town`);
+    for (const f of m.flags) for (let k = 0; k < 12; k++) assert.ok(m.heightAt(f.x + Math.cos(k * 0.52) * 14, f.z + Math.sin(k * 0.52) * 14) > 0.3, `${lvl}: flag ${f.name} on land`);
+    for (const t of m.towers) assert.ok(Math.hypot(t.x - m.hqs[t.team].x, t.z - m.hqs[t.team].z) < 110, `${lvl}: team ${t.team}'s mast on its home island`);
+    assert.ok(m.bridges.length >= 3, `${lvl}: bridges across the straits (${m.bridges.length})`);
+    for (const b of m.buildings) for (const [x, z] of [[b.x0, b.z0], [b.x1, b.z1], [b.x0, b.z1], [b.x1, b.z0]]) assert.ok(m.heightAt(x, z) > -0.5, `${lvl}: building ${b.id} on land`);
+    // the road network joins both HQs and every flag (over the bridges)
+    const up = {}, find = (a) => (up[a] === undefined || up[a] === a ? a : (up[a] = find(up[a])));
+    for (const r of m.roads) if (!r.infantry) up[find(r.from)] = find(r.to);
+    for (const name of ['H1', ...m.flags.map((f) => f.name)]) assert.equal(find(name), find('H0'), `${lvl}: ${name} reached by road from H0`);
+  }
+  // swimming: wade out from a beach into deep water - he floats with his head clear, slowly, and can't fire
+  const m = createMap(42);
+  let sx = null, sz = 0;
+  for (let x = 0; x < 290 && sx === null; x += 2) if (m.heightAt(x, 60) < -6) sx = x;
+  const s = createPlayerState(); s.alive = 1; s.x = sx; s.z = 60; s.y = -SWIM.depth;
+  const mag = s.mag[0];
+  for (let i = 0; i < 120; i++) stepPlayer(s, { buttons: BTN.FIRE | BTN.SPRINT, weapon: 0, yaw: -Math.PI / 2, pitch: 0, mx: 0, mz: 1 }, m, 1 / 60);
+  assert.ok(m.heightAt(s.x, s.z) < -3, 'still over deep water');
+  assert.ok(Math.abs(s.y - (-SWIM.depth)) < 0.05, `afloat at the surface (${s.y.toFixed(2)})`);
+  assert.equal(s.mag[0], mag, 'no firing while swimming');
+  assert.equal(s.sprint, 0, 'no sprinting');
+  assert.ok(Math.hypot(s.vx, s.vz) < 2.3, `swims slowly (${Math.hypot(s.vx, s.vz).toFixed(2)} m/s)`);
+  // wading in from a beach: down the shelf, then afloat once out of his depth (never down the sea floor)
+  const H = m.hqs[1];
+  let bx = H.x, bz = H.z;
+  while (m.heightAt(bx, bz) > 0.6 && bz < 290) bz += 1;
+  const w = createPlayerState(); w.alive = 1; w.x = bx; w.z = bz - 4; w.y = m.heightAt(w.x, w.z); w.onGround = 1;
+  let low = Infinity;
+  for (let i = 0; i < 60 * 14; i++) { stepPlayer(w, { buttons: 0, weapon: 0, yaw: Math.PI, pitch: 0, mx: 0, mz: 1 }, m, 1 / 60); low = Math.min(low, w.y); }
+  assert.ok(m.heightAt(w.x, w.z) < -SWIM.depth - 1, `out over deep water (${m.heightAt(w.x, w.z).toFixed(1)})`);
+  assert.ok(low > -SWIM.depth - 0.05, `never sank below the surface line (${low.toFixed(2)})`);
+});
+
+test('patrol boats: moored at each home jetty, plane at speed, heel into turns, run aground and back off, pass under bridges', async () => {
+  const { createVehicle, stepVehicle, VT, VDEF } = await import('../shared/vehicles.js');
+  const { WATER_LEVEL } = await import('../shared/map.js');
+  for (const lvl of [42, 133, 8]) {
+    const m = createMap(lvl);
+    assert.equal(m.jetties.length, 2, `${lvl}: a jetty on each home island`);
+    for (const team of [0, 1]) {
+      const boats = m.vehicleSpawns.filter((sp) => sp.type === VT.BOAT && sp.team === team);
+      assert.equal(boats.length, 2, `${lvl}: team ${team} two boats`);
+      for (const b of boats) {
+        assert.ok(Math.hypot(b.x - m.hqs[team].x, b.z - m.hqs[team].z) < 160, `${lvl}: moored at home`);
+        const fx = -Math.sin(b.yaw), fz = -Math.cos(b.yaw);
+        for (const t of [-4, 0, 4]) assert.ok(m.heightAt(b.x + fx * t, b.z + fz * t) < WATER_LEVEL - VDEF[VT.BOAT].draft - 0.4, `${lvl}: afloat along its length`);
+      }
+    }
+    assert.equal(m.vehicleSpawns.filter((sp) => sp.type === VT.BOAT).length, 0 + 4);
+  }
+  assert.equal(createMap(1337).vehicleSpawns.filter((sp) => sp.type === VT.BOAT).length, 0, 'no boats away from the archipelago');
+  // open water: up to speed on the plane, bow up; a hard turn heels it into the turn
+  const m = createMap(42), dt = 1 / 60;
+  const v = createVehicle(0, VT.BOAT, 0, 0, 0, -280, Math.PI / 2);
+  const go = (secs, inp) => { for (let i = 0; i < secs * 60; i++) stepVehicle(v, inp, m, dt, { wet: 0 }); };
+  go(5, { buttons: 0, mx: 0, mz: 1 });
+  assert.ok(Math.hypot(v.vx, v.vz) > 16 && v.pitch > 0.05 && Math.abs(v.y - WATER_LEVEL) < 0.05, `planing (${Math.hypot(v.vx, v.vz).toFixed(1)} m/s, bow ${v.pitch.toFixed(2)})`);
+  go(1, { buttons: 0, mx: 1, mz: 1 });
+  assert.ok(v.roll < -0.1, `heels into a right turn (${v.roll.toFixed(2)})`);
+  // head for a beach: it runs aground short of dry land, can't drive on, but backs off
+  const H = m.hqs[1];
+  let bz = H.z; while (m.heightAt(H.x, bz) > -3 && bz < 290) bz += 1;
+  const w = createVehicle(1, VT.BOAT, 1, H.x, 0, bz + 12, 0);   // bow toward the island (-z)
+  for (let i = 0; i < 60 * 12; i++) stepVehicle(w, { buttons: 0, mx: 0, mz: 1 }, m, dt, { wet: 0 });
+  assert.ok(w.onGround, 'aground');
+  assert.ok(m.heightAt(w.x, w.z) < WATER_LEVEL + 0.4, `stopped at the water's edge (${m.heightAt(w.x, w.z).toFixed(2)})`);
+  for (let i = 0; i < 60 * 8; i++) stepVehicle(w, { buttons: 0, mx: 0, mz: -1 }, m, dt, { wet: 0 });
+  assert.ok(!w.onGround, 'backed off into deep water');
+  // a bridge's deck overhead is passed under; its piers stop it
+  const br = m.bridges.find((b) => Math.min(...b.deck.map((id) => m.boxes[id].min[1])) > 1.5);
+  if (br) {
+    const mid = br.deck[br.deck.length >> 1], d = m.boxes[mid];
+    const cx = (d.min[0] + d.max[0]) / 2, cz = (d.min[2] + d.max[2]) / 2, along = d.alongX;
+    if (m.heightAt(cx, cz) < -2) {
+      const u = createVehicle(2, VT.BOAT, 0, cx + (along ? 0 : -20), 0, cz + (along ? -20 : 0), along ? Math.PI : -Math.PI / 2);   // across the bridge
+      for (let i = 0; i < 60 * 3; i++) stepVehicle(u, { buttons: 0, mx: 0, mz: 0.6 }, m, dt, { wet: 0 });
+      assert.ok(along ? u.z > cz + 5 : u.x > cx + 5, 'through under the deck');
+    }
+  }
 });

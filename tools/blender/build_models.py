@@ -257,7 +257,7 @@ def bake_ao(verts, idx, dist, strength):
 
 # Levels of detail: vehicles and weapons also export `<name>_l1` (mid distance) and `<name>_l2` (far, and what casts
 # shadows): the same parts welded and decimated. The game picks by distance (lm() in models.js).
-LOD_PREFIX = ('jeep', 'tank', 'heli', 'tyre', 'hub', 'rifle', 'launcher')
+LOD_PREFIX = ('jeep', 'tank', 'heli', 'boat', 'tyre', 'hub', 'rifle', 'launcher')
 LOD_RATIO = (0.3, 0.07)
 
 def lod_object(obs, ratio):
@@ -2510,6 +2510,95 @@ def build_station():
     part('cable_station_base', *base); part('cable_station', *wall); part('cable_station_roof', *roof); part('cable_station_trim', *trim); part('cable_station_glass', *glass)
     AO['cable_station'] = (0.8, 0.4); AO['cable_station_base'] = (0.8, 0.4)
 
+# ================================================================= PATROL BOAT (the archipelago)
+def build_boat():
+    """PB-8: an 8 m rigid-hulled patrol launch. One mesh per surface: hull (team paint: the deep-V hull from keel to
+    the sheer), collar (the dark grey inflatable tube round the gunwale), deck (non-slip dark grey: the deck plate,
+    the side benches aft, the bow step), console (team paint: the centre console and the gun pedestal's foot), glass
+    (the console's windscreen), kit (steel: the T-top arch with its lamps and aerials, grab rails, the bow rail,
+    cleats, the gun pedestal) and motor (one outboard, drawn twice, turned with the helm). The machine gun is the
+    jeep's (jeep_mg) on the pedestal. Game coordinates: -Z forward, the waterline y = 0, keel at -0.45, deck at 0.45;
+    bow tip z -4, transom z +3.8; the gun's pivot (0, 1.9, -2.95); the helm wheel (0, 1.32, -0.62), the motors' pivots
+    (+-0.48, 0.55, 4.0); benches aft at x +-0.72, top 0.8."""
+    H, CL, DK, CN, GL, K, MO = [], [], [], [], [], [], []
+    # hull: stations (z, keel y, half beam, sheer y); a V that sharpens toward the bow, the sheer sweeping up to it
+    ST = [(-4.0, 0.42, 0.04, 0.95), (-3.7, 0.12, 0.42, 0.88), (-3.2, -0.12, 0.78, 0.8), (-2.4, -0.32, 1.04, 0.72), (-1.4, -0.42, 1.16, 0.66),
+          (0.0, -0.45, 1.2, 0.62), (2.0, -0.44, 1.2, 0.6), (3.8, -0.4, 1.16, 0.6)]
+    def sec(k, hb, top):   # keel, chine, gunwale each side (the chine a deadrise of ~20 deg out from the keel)
+        cx, cy = hb * 0.84, k + hb * 0.84 * 0.36
+        return [(0.0, k), (cx, cy), (hb, cy + 0.06), (hb, top), (-hb, top), (-hb, cy + 0.06), (-cx, cy)]
+    hull = poly_loft([(z, sec(k, hb, top)) for z, k, hb, top in ST], 30, 'hull')
+    H.append(hull)
+    for sx in (-1, 1):   # spray rails: two strakes along each side of the bottom
+        for f in (0.38, 0.62):
+            pts = [(sx * hb * 0.84 * f, k + hb * 0.84 * 0.36 * f - 0.015, z) for z, k, hb, top in ST[1:]]
+            H.append(tube(pts, 0.025, N=4, flat=0.6))
+    # transom: a flat stern plate with a splash well
+    H.append(box((0, 0.1, 3.82), (2.3, 0.9, 0.06), 0.01))
+    # the collar: a tube round the gunwale from the transom to the bow and back
+    path = []
+    for z, k, hb, top in ST[::-1]:
+        path.append((hb + 0.13, top + 0.08, z + (0.25 if z > 3 else 0)))
+    path = path[:-1] + [(0.12, 1.0, -3.95)]
+    left = [(-x, y, z) for x, y, z in reversed(path)]
+    collar = path + left[1:]
+    radii = [0.27 if p[2] > -2.8 else 0.27 - (abs(p[2]) - 2.8) * 0.12 for p in collar]
+    CL.append(tube(collar, radii, N=14, cap=True, sharp=60))
+    for z in (-1.8, 0.2, 2.2):   # the collar's lifelines and rubbing strake
+        for sx in (-1, 1):
+            CL.append(box((sx * 1.36, 0.6, z), (0.03, 0.04, 1.5), 0.01))
+    # deck: a plate at 0.45 inside the collar, the bow step, side benches aft with a backrest on the collar
+    DK.append(poly_loft([(-3.3, [(-0.62, 0.42), (0.62, 0.42), (0.62, 0.47), (-0.62, 0.47)]), (-2.4, [(-0.95, 0.42), (0.95, 0.42), (0.95, 0.47), (-0.95, 0.47)]),
+                         (3.7, [(-1.08, 0.42), (1.08, 0.42), (1.08, 0.47), (-1.08, 0.47)])], 30, 'deck'))
+    DK.append(box((0, 0.62, -3.2), (1.0, 0.32, 0.9), 0.04))   # the bow step / locker the gunner stands behind
+    for sx in (-1, 1):
+        DK.append(box((sx * 0.75, 0.62, 1.7), (0.42, 0.3, 2.4), 0.04))
+        DK.append(box((sx * 0.75, 0.79, 1.7), (0.46, 0.06, 2.45), 0.03))   # cushion top
+    DK.append(box((0, 0.62, 3.35), (1.6, 0.3, 0.55), 0.04))                # the stern bench
+    # console: tapered box with a sloped dash, the windscreen on top, a grab rail round it
+    cons = poly_loft([(-1.1, [(-0.5, 0.45), (0.5, 0.45), (0.46, 1.08), (-0.46, 1.08)]), (-0.55, [(-0.52, 0.45), (0.52, 0.45), (0.5, 1.22), (-0.5, 1.22)])], 25, 'console')
+    modifier(cons, 'BEVEL', width=0.02, segments=2, limit_method='ANGLE', angle_limit=math.radians(30)); apply(cons); smooth(cons, 30)
+    CN.append(cons)
+    CN.append(box((0, 1.24, -0.62), (0.98, 0.05, 0.22), 0.015))            # the dash top
+    GL.append(box((0, 1.47, -0.86), (0.96, 0.46, 0.02), 0.01, rot=rot_x(-0.45)))   # windscreen
+    K.append(box((0, 1.72, -0.97), (1.0, 0.03, 0.03), 0.008))              # its frame
+    for sx in (-1, 1): K.append(cyl((sx * 0.49, 1.22, -0.72), (sx * 0.49, 1.72, -0.97), 0.015, None, 6))
+    K.append(cyl((0, 1.24, -0.58), (0, 1.32, -0.64), 0.03, None, 8))        # the wheel's column
+    K.append(at(torus((0, 0, 0), 0.17, 0.016, 20, 6), Matrix.Translation((0, 1.32, -0.62)) @ Matrix.Rotation(1.1, 4, 'X')))   # the wheel
+    K.append(box((0.25, 1.28, -0.66), (0.08, 0.1, 0.06), 0.01))            # throttle
+    # T-top arch over the helm: four posts, a frame, a canvas-coloured top plate (in kit), lamps, aerials
+    for sx in (-1, 1):
+        for z in (-1.15, 0.65):
+            K.append(cyl((sx * 0.62, 0.45, z), (sx * 0.62, 2.35, z), 0.028, None, 8))
+    K.append(box((0, 2.38, -0.25), (1.4, 0.05, 2.0), 0.02))
+    K.append(box((0, 2.44, -0.25), (1.2, 0.05, 1.8), 0.01))
+    K.append(cyl((0, 2.42, 0.4), (0, 3.6, 0.4), 0.015, 0.008, 6))           # whip aerial
+    K.append(box((0, 2.55, -0.9), (0.5, 0.1, 0.5), 0.03))                    # radar dome base
+    K.append(cyl((0, 2.6, -0.9), (0, 2.75, -0.9), 0.28, 0.22, 16))           # radar dome
+    K.append(cyl((0.45, 2.42, -1.2), (0.45, 2.55, -1.2), 0.06, None, 10))    # searchlight
+    # bow rail and cleats
+    for sx in (-1, 1):
+        K.append(bent([(sx * 0.12, 1.0, -3.85), (sx * 0.7, 1.15, -3.0), (sx * 0.95, 1.2, -2.2)], 0.022, N=6, round_=0.4))
+        K.append(cyl((sx * 0.95, 0.9, -2.2), (sx * 0.95, 1.2, -2.2), 0.02, None, 6))
+        for z in (-3.3, 3.5):
+            K.append(box((sx * 0.95, 0.9, z), (0.06, 0.05, 0.22), 0.01))
+    # the gun pedestal on the bow
+    K.append(cyl((0, 0.45, -2.95), (0, 1.72, -2.95), 0.07, 0.06, 10))
+    K.append(cyl((0, 1.72, -2.95), (0, 1.82, -2.95), 0.12, None, 12))
+    CN.append(cyl((0, 0.45, -2.95), (0, 0.6, -2.95), 0.24, 0.2, 14))        # its foot
+    part('boat_hull', *H); part('boat_collar', *CL); part('boat_deck', *DK); part('boat_console', *CN); part('boat_glass', *GL); part('boat_kit', *K)
+    AO['boat_hull'] = (0.6, 0.35); AO['boat_deck'] = (0.6, 0.45)
+    # the outboard: cowl, leg, cavitation plate, skeg, prop; origin at its pivot on the transom (0, 0.55, 4.0)
+    mo = [box((0, 0.42, 0.25), (0.42, 0.55, 0.6), 0.12)]                    # cowl
+    mo.append(box((0, 0.1, 0.2), (0.34, 0.12, 0.45), 0.04))
+    mo.append(box((0, -0.45, 0.18), (0.13, 1.0, 0.24), 0.03))               # leg
+    mo.append(box((0, -0.62, 0.15), (0.4, 0.03, 0.42), 0.01))               # cavitation plate
+    mo.append(box((0, -1.02, 0.22), (0.05, 0.16, 0.2), 0.01))               # skeg
+    mo.append(cyl((0, -0.86, 0.3), (0, -0.86, 0.42), 0.06, None, 10, sharp=60, name='hub'))
+    for k in range(3):
+        a = math.tau * k / 3; mo.append(box((math.cos(a) * 0.1, -0.86 + math.sin(a) * 0.1, 0.4), (0.06, 0.12, 0.02), 0.01, rot=rot_z(a)))
+    part('boat_motor', *mo)
+
 # ---------------------------------------------------------------- build everything
 ONLY = argv[argv.index('--only') + 1] if '--only' in argv else None      # e.g. --only jeep: build just that (preview only, nothing written)
 VAR = 'b' if '--b' in argv else ''      # with --only: preview the second team's variant
@@ -2535,12 +2624,14 @@ elif ONLY == 'cable':
     build_cablecar(); build_station()
 elif ONLY == 'fort':
     build_fort()
+elif ONLY == 'boat':
+    build_boat()
 else:
     build_head(); build_scarf(); build_helmet(); build_torso(); build_vest(); build_limbs(); build_boot(); build_hands()
     build_rifle(); build_launcher(); build_small_arms()
     build_tank(); build_wheels(); build_jeep(); build_heli()
     build_jeep_b(); build_tank_b(); build_heli_b()
-    build_props(); build_oilfield(); build_radar(); build_cablecar(); build_station(); build_fort()
+    build_props(); build_oilfield(); build_radar(); build_cablecar(); build_station(); build_fort(); build_boat()
     export()
 
 # ---------------------------------------------------------------- optional preview renders (workbench)
@@ -2593,6 +2684,9 @@ if PREVIEW:
                  ('fort_door', (0.32, 0.22, 0.13, 1), Matrix.Translation((-3, 0, 1.2)) @ Matrix.Rotation(-1.45, 4, 'Y')), ('fort_door_iron', (0.1, 0.1, 0.1, 1), Matrix.Translation((-3, 0, 1.2)) @ Matrix.Rotation(-1.45, 4, 'Y')),
                  ('fort_door', (0.32, 0.22, 0.13, 1), Matrix.Translation((3, 0, 1.2)) @ Matrix.Rotation(-1.69, 4, 'Y')), ('fort_door_iron', (0.1, 0.1, 0.1, 1), Matrix.Translation((3, 0, 1.2)) @ Matrix.Rotation(-1.69, 4, 'Y')),
                  ('fort_stairs', (0.55, 0.5, 0.44, 1), Matrix.Translation((8, 0, 0)))],
+        'boat': [('boat_hull', (0.19, 0.21, 0.15, 1), None), ('boat_collar', (0.12, 0.12, 0.13, 1), None), ('boat_deck', (0.3, 0.3, 0.3, 1), None),
+                 ('boat_console', (0.19, 0.21, 0.15, 1), None), ('boat_glass', (0.1, 0.13, 0.16, 1), None), ('boat_kit', (0.6, 0.6, 0.58, 1), None),
+                 ('boat_motor', (0.08, 0.08, 0.09, 1), Matrix.Translation((0.48, 0.55, 4.0))), ('boat_motor', (0.08, 0.08, 0.09, 1), Matrix.Translation((-0.48, 0.55, 4.0)))],
         'station': [('cable_station_base', (0.45, 0.44, 0.42, 1), None), ('cable_station', (0.46, 0.32, 0.2, 1), None), ('cable_station_roof', (0.22, 0.23, 0.24, 1), None),
                     ('cable_station_trim', (0.85, 0.84, 0.8, 1), None), ('cable_station_glass', (0.1, 0.13, 0.16, 1), None)],
         'cable': [('gondola_body', (0.62, 0.05, 0.04, 1), None), ('gondola_band', (0.85, 0.62, 0.05, 1), None), ('gondola_roof', (0.85, 0.85, 0.82, 1), None),
@@ -2614,7 +2708,7 @@ if PREVIEW:
         SCENE.render.resolution_x = SCENE.render.resolution_y = 1100
         for view, d, k in (('a', (-0.75, 0.4, -1.0), 1.0), ('b', (0.8, 0.3, 0.9), 1.0), ('close', (-0.6, 0.35, -1.0), 0.35)):
             for o in COL.objects: o.hide_render = o not in whole
-            d = Vector(d).normalized(); cc = c if view != 'close' else Vector((0, 2.2, 0)) if ONLY == 'cable' else Vector((0, 15, 0))
+            d = Vector(d).normalized(); cc = c if view != 'close' or ONLY == 'boat' else Vector((0, 2.2, 0)) if ONLY == 'cable' else Vector((0, 15, 0))
             cam.location = cc + d * r * 2.3 * k
             f = (cc - cam.location).normalized(); rt = f.cross(Vector((0, 1, 0))).normalized(); up = rt.cross(f)
             m = Matrix((rt, up, -f)).transposed().to_4x4(); m.translation = cam.location

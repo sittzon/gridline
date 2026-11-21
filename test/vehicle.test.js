@@ -17,10 +17,13 @@ class FakeWS extends EventEmitter {
   terminate() { this.open = false; }
 }
 
-test('tank driver prediction stays in lockstep with the server (100 ms latency)', () => {
-  // a map whose tank drives out over open ground: ramming a house is mispredicted by the latency of its destruction
-  // (the client hears of each fallen block 100 ms late), which isn't what this measures
-  const SEED = 2024;
+// a map whose tank drives out over open ground: ramming a house is mispredicted by the latency of its destruction
+// (the client hears of each fallen block 100 ms late), which isn't what this measures
+test('tank driver prediction stays in lockstep with the server (100 ms latency)', () => lockstep(2024, VT.TANK, 60));
+// the archipelago's patrol boat: afloat, planing, heeling and running aground, all predicted the same
+test('boat driver prediction stays in lockstep with the server (100 ms latency)', () => lockstep(42, VT.BOAT, 40));
+
+function lockstep(SEED, TYPE, minMoved) {
   const game = new Game({ seed: SEED, bots: 0, log: () => {}, weather: 'rain' });
   const ws = new FakeWS();
   game.handleConnection(ws, 'test');
@@ -32,8 +35,8 @@ test('tank driver prediction stays in lockstep with the server (100 ms latency)'
   const player = [...game.players.values()][0];
   for (let i = 0; i < 400 && !player.alive; i++) game.update();
   assert.ok(player.alive);
-  const tank = game.vehicles.find((v) => v.type === VT.TANK && v.team === player.team);
-  player.s.x = tank.x + 3; player.s.z = tank.z; player.s.y = game.map.heightAt(player.s.x, player.s.z);
+  const tank = game.vehicles.find((v) => v.type === TYPE && v.team === player.team);
+  player.s.x = tank.x + 3; player.s.z = tank.z; player.s.y = Math.max(game.map.heightAt(player.s.x, player.s.z), TYPE === VT.BOAT ? -1.3 : -99);   // (beside a boat: afloat)
 
   const map = createMap(SEED);
   const pred = createPlayerState(); let predVeh = null;
@@ -94,10 +97,10 @@ test('tank driver prediction stays in lockstep with the server (100 ms latency)'
   }
   const moved = Math.hypot(tank.x - tank.spawn.x, tank.z - tank.spawn.z);
   console.log({ inTank, snapsInTank, maxErr, moved: Math.round(moved), turret: tank.turret.toFixed(3), craters: game.map.craters.length, destroyed: game.destroyed.length });
-  assert.ok(inTank, 'player should have entered the tank');
-  assert.ok(moved > 60, 'tank should have driven');
+  assert.ok(inTank, 'player should have entered the vehicle');
+  assert.ok(moved > minMoved, `the vehicle should have driven (${moved.toFixed(0)} m)`);
   assert.ok(maxErr < 0.02, `vehicle prediction drifted by ${maxErr}`);
-});
+}
 
 test('helicopter fuel: burns in flight, an empty tank autorotates down, its own HQ refuels it', async () => {
   const { createVehicle, HELI_FUEL } = await import('../shared/vehicles.js');

@@ -47,7 +47,7 @@ export class BotBrain {
     if (Math.random() < 0.55) {
       const g = this.g, s = this.p.s;
       for (const v of g.vehicles) {
-        if (!v.alive || v.hidden || v.type === VT.HELI || v.type === VT.GONDOLA || v.occ[0] >= 0) continue;
+        if (!v.alive || v.hidden || v.type === VT.HELI || v.type === VT.GONDOLA || v.type === VT.BOAT || v.occ[0] >= 0) continue;   // (no boats: bots keep to the roads)
         if (v.team !== this.p.team && v.occ.some((o) => o >= 0)) continue;
         if (v.claim >= 0 && v.claim !== this.p.id && g.tick < v.claimUntil) continue;
         if (Math.hypot(v.x - s.x, v.z - s.z) > 40) continue;

@@ -95,7 +95,7 @@ function onMessage(r) {
     for (let i = 0; i < nv; i++) {
       const id = r.u8(), b = r.u8();
       const v = { id, type: b & 3, team: (b >> 2) & 1, alive: (b >> 3) & 1, burning: (b >> 4) & 1, x: r.pos(), y: r.pos(), z: r.pos() };
-      r.u16(); r.i8(); r.i8(); r.u16(); r.i16(); v.hp = r.u8() / 255; v.occ = r.u8(); r.i8(); r.i16(); r.i16(); r.i16();
+      r.u16(); r.i8(); r.i8(); r.u16(); r.i16(); v.hp = r.u8() / 255; v.occ = r.u8(); v.type |= ((v.occ >> 4) & 1) << 2; v.occ &= 15; r.i8(); r.i16(); r.i16(); r.i16();
       st.vehicles.push(v);
     }
     const npr = r.u8(); st.projs = [];
@@ -177,7 +177,7 @@ function frame() {
   st.map.flags.forEach((f, i) => { const s = st.flags[i] || { owner: -1, cap: 0 }; mark(f.x, f.z, f.name || 'ABCDE'[i], s.owner < 0 ? NEUTRAL : TEAM[s.owner], true, 5); });
   for (const pr of st.projs) mark(pr.x, pr.z, '·', YELLOW, false, 2);
   for (const v of st.vehicles) {
-    const ch = v.type === VT.TANK ? 'T' : v.type === VT.JEEP ? 'J' : 'H';
+    const ch = v.type === VT.TANK ? 'T' : v.type === VT.JEEP ? 'J' : v.type === VT.BOAT ? 'B' : v.type === VT.GONDOLA ? 'C' : 'H';
     if (!v.alive) mark(v.x, v.z, '×', [140, 60, 50], false, 3);
     else mark(v.x, v.z, ch, v.burning ? RED : (v.occ ? TEAM[v.team] : mix(TEAM[v.team], DIM, 0.6)), true, 6);
   }
