@@ -10,7 +10,9 @@ import { runBench } from './bench.js';
 import { Input, CONTROLS } from './input.js';
 import { Net } from './net.js';
 import { Hud, TEAM_CSS, gridRef, setKeyLabel, kbd } from './hud.js';
-import { CABLE, PIPE, createMap, resetMap, deformCrater, doorAt, setDoor, DOOR_W, DOOR_H, WATER_LEVEL, KIND, MAP_SIZE, PLAY_BOUND, impactSurface, ROAD_HALF, BRIDGE_HALF, TOWER, TOWER_FEET, TOWER_BREAKS, towerHalf, towerDirVec, towerLay, toppleTower, landTower, TOWER_TICKETS } from '/shared/map.js';
+import { CABLE, PIPE, createMap, resetMap, deformCrater, doorAt, setDoor, DOOR_W, DOOR_H, WATER_LEVEL, KIND,  impactSurface, ROAD_HALF, BRIDGE_HALF, TOWER, TOWER_FEET, TOWER_BREAKS, towerHalf, towerDirVec, towerLay, toppleTower, landTower, TOWER_TICKETS } from '/shared/map.js';
+// the current level's size and play bounds (levels can differ in size; set by initWorld)
+let MAP_SIZE = 400, PLAY_BOUND = 188;
 import { createPlayerState, copyPlayerState, stepPlayer, shotDirection, shotSeed, rayPlayer, eyeHeight } from '/shared/sim.js';
 import { readSelf, readEnv, readRosterEntry, quantizeInput, E, HIT } from '/shared/protocol.js';
 import { DT, TICK_RATE, WEAPONS, START_TICKETS, FLAG, PROJ, SNAPSHOT_EVERY, PLAYER, BOOM, KW, KW_NAMES, BTN, AMMO_CRATE, CLASS, CLASS_NAMES, ABILITY, GRENADE, CALLOUT, CALLOUT_LABELS, RIFLE_HANDLING, SURFACE, TEAM_NAMES } from '/shared/constants.js';
@@ -352,7 +354,7 @@ const net = new Net({
 });
 
 function depotPads() {
-  for (const sp of map.vehicleSpawns) if (sp.type !== VT.GONDOLA) renderer.splat(sp.x, sp.z, sp.type === VT.HELI ? 5.8 : sp.type === VT.TANK ? 5.5 : 4.1, sp.type === VT.HELI ? 5.8 : sp.type === VT.TANK ? 3.8 : 2.9, 0, 0, 0, 0.8);   // depots face along x   // no grass on the pads (drawn by the terrain shader)
+  for (const sp of map.vehicleSpawns) if (sp.type !== VT.GONDOLA && !sp.field) renderer.splat(sp.x, sp.z, sp.type === VT.HELI ? 5.8 : sp.type === VT.TANK ? 5.5 : 4.1, sp.type === VT.HELI ? 5.8 : sp.type === VT.TANK ? 3.8 : 2.9, 0, 0, 0, 0.8);   // depots face along x   // no grass on the pads (drawn by the terrain shader)
   for (const c of map.ammo) renderer.splat(c.x, c.z, 3.2, 3.2, 0, 0, 0, 0.75);
   for (const w of map.wires || []) renderer.splat(w.x, w.z, 2.9, 1.8, Math.atan2(w.uz, w.ux), 0, 0, 0.8);   // trampled strip: wire you can see before you walk into it
   // no grass growing up through building floors (rectangular rut-channel splat covers the footprint)
@@ -1098,6 +1100,7 @@ function resetWorldState() {
 function initWorld(level) {
   const first = !renderer;
   map = createMap(level);
+  MAP_SIZE = map.size; PLAY_BOUND = map.playBound;
   if (first) boot('map built');
   G.seed = map.seed;
   furniture = wireSpans = signs = null; shelvesChecked = false;

@@ -1092,12 +1092,13 @@ test('alpine winter: a valley between mountains, flags on its floor, a cable car
   assert.ok(speed('1337@alpineWinter') < speed(1337) * 0.7, 'deep snow slows a jeep');
 });
 
-test('alpine winter: frozen water carries soldiers, vehicles and bullets; fishing huts, a ski lodge and a cable car on every map', async () => {
+test('alpine winter: frozen water carries soldiers, vehicles and bullets (no buildings on it); a ski lodge and a cable car on every map', async () => {
   const { createPlayerState, stepPlayer } = await import('../shared/sim.js');
   for (const lvl of ['133@alpineWinter', '12@alpineWinter', '1337@alpineWinter']) {
     const m = createMap(lvl);
     assert.ok(m.cableLines.length === 2 && m.powerSpans.filter((s) => s.cable).length >= 2, `${lvl}: a cable car per team`);
     assert.ok(m.buildings.some((b) => b.lodge), `${lvl}: a ski lodge`);
+    for (const b of m.buildings) assert.ok(m.heightAt((b.x0 + b.x1) / 2, (b.z0 + b.z1) / 2) > 0.2, `${lvl}: no building out on the water`);
   }
   const m = createMap('133@alpineWinter');
   assert.equal(m.iceY, 0.02);
@@ -1235,4 +1236,40 @@ test('weather names follow the biome: a storm is a sandstorm in the desert, a bl
   assert.equal(skyWord(0, 0.2, 'desert'), 'CLEAR');
   assert.equal(presetWord('storm', 'desert'), 'sandstorm');
   assert.equal(presetWord('clear', 'desert'), 'clear');
+});
+
+test('levels choose their size: alpine winter 600 m with its HQs, flags and cable cars inside it; the others 400 m', async () => {
+  const { createPlayerState, stepPlayer } = await import('../shared/sim.js');
+  const a = createMap('133@alpineWinter'), c = createMap(1337);
+  assert.equal(c.size, 400); assert.equal(c.res, 160); assert.equal(c.playBound, 188);
+  assert.equal(a.size, 600); assert.equal(a.res, 240); assert.equal(a.playBound, 288);
+  assert.equal(a.heights.length, 241 * 241);
+  assert.ok(Math.abs(a.hqs[0].x) > 200, 'the HQs spread out with it');
+  for (const f of a.flags) assert.ok(Math.abs(f.x) < a.playBound && Math.abs(f.z) < a.playBound, `flag ${f.name} inside`);
+  let peak = 0;
+  for (let x = -280; x <= 280; x += 4) for (let z = -280; z <= 280; z += 4) peak = Math.max(peak, a.heightAt(x, z));
+  assert.ok(peak > 80, `ranges stand inside the level (${peak.toFixed(0)} m)`);
+  // more vehicles for more ground: a second tank and a third jeep in each depot, a jeep out by a building per team
+  for (const lvl of ['133@alpineWinter', '7@alpineWinter', '2024@alpineWinter']) {
+    const m = createMap(lvl);
+    for (const team of [0, 1]) {
+      const own = m.vehicleSpawns.filter((sp) => sp.team === team && sp.type !== 3);
+      assert.equal(own.filter((sp) => sp.type === 0).length, 2, `${lvl}: team ${team} two tanks`);
+      assert.equal(own.filter((sp) => sp.type === 1 && !sp.field).length, 3, `${lvl}: team ${team} three depot jeeps`);
+      const out = own.filter((sp) => sp.field);
+      assert.equal(out.length, 1, `${lvl}: team ${team} a jeep out by a building`);
+      const h = m.hqs[team], f = out[0];
+      assert.ok(Math.hypot(f.x - h.x, f.z - h.z) > 80, `${lvl}: well out from the HQ`);
+      assert.ok(m.buildings.some((b) => f.x > b.x0 - 6 && f.x < b.x1 + 6 && f.z > b.z0 - 6 && f.z < b.z1 + 6), `${lvl}: beside a building`);
+    }
+    for (let i = 0; i < m.vehicleSpawns.length; i++) for (let j = i + 1; j < m.vehicleSpawns.length; j++) {
+      const p = m.vehicleSpawns[i], q = m.vehicleSpawns[j];
+      if (p.type !== 3 && q.type !== 3) assert.ok(Math.hypot(p.x - q.x, p.z - q.z) > 8, `${lvl}: vehicles ${i} and ${j} apart`);
+    }
+  }
+  assert.equal(c.vehicleSpawns.filter((sp) => sp.type !== 3).length, 8, 'a standard level keeps its eight');
+  // a soldier walks to the bigger level's edge and stops at its play bound, not the standard one
+  const s = createPlayerState(); s.alive = 1; s.x = 280; s.z = 0; s.y = a.heightAt(280, 0) + 1;
+  for (let i = 0; i < 240; i++) stepPlayer(s, { buttons: 0, weapon: 0, yaw: -Math.PI / 2, pitch: 0, mx: 0, mz: 1 }, a, 1 / 60);
+  assert.ok(s.x > 189 && s.x <= 288, `held at 288, not 188 (${s.x.toFixed(1)})`);
 });

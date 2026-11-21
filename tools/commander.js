@@ -12,7 +12,7 @@
 //     kick <name | #id>                                    Tab completes names
 //     map <seed | level name | next>                       m lists hand-crafted levels, Tab completes their IDs
 //     reset                                                restart the current round on the same map (asks y/n)
-import { createMap, WATER_LEVEL, MAP_SIZE, ROAD_HALF } from '../shared/map.js';
+import { createMap, WATER_LEVEL, ROAD_HALF } from '../shared/map.js';
 import { C, S, Writer, Reader, readSelf, readEnv, readWelcome, readRosterEntry, SnapshotBaselines, ackMessage } from '../shared/protocol.js';
 import { PROTOCOL_VERSION, CLASS_NAMES } from '../shared/constants.js';
 import { createPlayerState } from '../shared/sim.js';
@@ -124,7 +124,7 @@ const mix = (a, b, t) => [a[0] + (b[0] - a[0]) * t | 0, a[1] + (b[1] - a[1]) * t
 
 // ---------------- the map background: one colour per half-cell pixel, rebuilt on resize / new map ----------------
 function buildBackground(N) {
-  const map = st.map, px = new Array(N * N), k = MAP_SIZE / N, half = MAP_SIZE / 2;
+  const map = st.map, MAP_SIZE = map.size, px = new Array(N * N), k = MAP_SIZE / N, half = MAP_SIZE / 2;
   const LO = [70, 92, 52], HI = [128, 118, 88], ROCK = [150, 146, 136], WATER = [38, 70, 96], SHORE = [150, 140, 105];
   let hmin = Infinity, hmax = -Infinity;
   for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const h = map.heightAt(i * k - half + k / 2, j * k - half + k / 2); if (h < hmin) hmin = h; if (h > hmax) hmax = h; }
@@ -170,7 +170,7 @@ function frame() {
   const key = `${st.map.level}:${N}:${st.trees}`;
   if (st.bgKey !== key) { st.bg = buildBackground(N); st.bgKey = key; }
   // overlay glyphs on the cell grid: [ch, colour, bold]
-  const cell = new Map(), half = MAP_SIZE / 2, k = MAP_SIZE / N;
+  const MAP_SIZE = st.map.size, cell = new Map(), half = MAP_SIZE / 2, k = MAP_SIZE / N;
   const at = (x, z) => { const i = Math.floor((x + half) / k), j = Math.floor((z + half) / k / 2); return i >= 0 && j >= 0 && i < N && j < mapRows ? j * N + i : -1; };
   const mark = (x, z, ch, c, bold = false, pri = 0) => { const id = at(x, z); if (id < 0) return; const o = cell.get(id); if (!o || o[3] <= pri) cell.set(id, [ch, c, bold, pri]); };
   for (const h of st.map.hqs || []) { mark(h.x - k, h.z, 'H', DIM, true, 1); mark(h.x + k, h.z, 'Q', DIM, true, 1); }

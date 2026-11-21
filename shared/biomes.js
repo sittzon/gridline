@@ -30,6 +30,7 @@ export const BIOMES = {
   // station. Deep snow off the ploughed roads slows vehicles (snow: how deep, 0-1); snowfall instead of rain.
   alpineWinter: {
     key: 'alpineWinter', name: 'Alpine winter', weight: 1,
+    size: 600,                                              // metres a side: room for the mountain ranges inside the battlefield (the others: 400)
     structures: { town: true, farms: false, masts: true, cableCar: true },
     terrain: { alpine: 1, riverWidth: 0.7 },
     trees: { pine: 0.86, pineHigh: 0.14, broadleaf: 0.86 },   // spruce, a few birches

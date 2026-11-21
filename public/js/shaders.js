@@ -210,13 +210,13 @@ uniform sampler2D uRoad;      // dirt roads: 1 - distance to centre line / 4 m
 uniform sampler2D uDetail;    // baked ground detail: rg normal, b tone, a stones
 uniform sampler2D uFields;    // baked map-wide noise fields (FIELDGEN_FS): meadow tone, dry grass, forest floor, worn earth
 uniform sampler2D uVeg;       // where the vegetation stands (bakeVegetation): r conifer canopy, g broadleaf canopy, b bushes
-uniform vec4 uPads[8];        // vehicle depots: x, z, yaw, type (0 tank, 1 jeep: asphalt bay; 2 helicopter: helipad)
+uniform vec4 uPads[12];        // vehicle depots: x, z, yaw, type (0 tank, 1 jeep: asphalt bay; 2 helicopter: helipad)
 uniform int uPadCount;
 #ifdef T_PADS
 // Depot pad decal at p: returns paint/surface colour in rgb and coverage in a
 vec4 depotPad(vec2 p, float n3, float tone){
   vec4 best = vec4(0.0);
-  for (int i = 0; i < 8; i++) {
+  for (int i = 0; i < 12; i++) {
     if (i >= uPadCount) break;
     vec4 P = uPads[i];
     vec2 d = p - P.xy;
@@ -274,7 +274,7 @@ void main(){
   float tone = mix(0.5, d1.b * 0.55 + d2.b * 0.45, dk);
   float stoneM = max(d1.a, d2.a * 0.8) * dk;
   vec2 guv = (p + uMapSize * 0.5) / uMapSize;
-  float gt = 1.0 / 1024.0;
+  float gt = 1.0 / float(textureSize(uGroundFx, 0).x);
   vec4 gfx = texture(uGroundFx, guv);
   vec4 fld = texture(uFields, guv);
   float gx = texture(uGroundFx, guv + vec2(gt, 0)).r - texture(uGroundFx, guv - vec2(gt, 0)).r;

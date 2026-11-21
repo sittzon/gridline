@@ -4,7 +4,7 @@ import {
   TICK_RATE, DT, SNAPSHOT_EVERY, MAX_PLAYERS, LAG_COMP_MAX_TICKS, HISTORY_TICKS, START_TICKETS,
   RESPAWN_TIME, ROUND_END_TIME, PLAYER, WEAPONS, GRENADE, PROJ, FLAG, PROTOCOL_VERSION, BTN, BOOM, KW, CLASS, ABILITY, SQUAD_SPAWN, SQUAD_SIZE, SQUAD_NAMES, CALLOUT, SURFACE,
 } from '../shared/constants.js';
-import { createMap, supportCosts, damageBoxesInRadius, damageBox, destroyBox, settleStructures, resetMap, deformCrater, KIND, PLAY_BOUND, impactSurface, TOWER, towerFallDir, toppleTower, landTower, doorAt, doorUsable, setDoor, TOWER_TICKETS } from '../shared/map.js';
+import { createMap, supportCosts, damageBoxesInRadius, damageBox, destroyBox, settleStructures, resetMap, deformCrater, KIND, impactSurface, TOWER, towerFallDir, toppleTower, landTower, doorAt, doorUsable, setDoor, TOWER_TICKETS } from '../shared/map.js';
 import {
   createPlayerState, resetLoadout, stepPlayer, shotDirection, shotSeed, rayPlayer, weaponDamage, eyeHeight, playerHeight, stanceOf, inWire, WIRE,
 } from '../shared/sim.js';
@@ -398,7 +398,7 @@ export class Game {
             (p.s.veh !== v.id && distToVehicle(v, p.s.x, p.s.y + 1, p.s.z) > ABILITY.radius)) return;
         ({ x, y, z } = v);
       } else if (kind === CALLOUT.DANGER) {
-        if (Math.abs(x) > PLAY_BOUND || Math.abs(z) > PLAY_BOUND || Math.hypot(x - p.s.x, z - p.s.z) > 205) return;
+        if (Math.abs(x) > this.map.playBound || Math.abs(z) > this.map.playBound || Math.hypot(x - p.s.x, z - p.s.z) > 205) return;
         y = this.map.heightAt(x, z);
       } else return;
     }
@@ -751,7 +751,7 @@ export class Game {
     v.vy -= (heli ? 13 : 18) * DT;
     const drag = 1 - DT * (heli ? 0.4 : 0.8);
     v.vx *= drag; v.vz *= drag;
-    v.x = clamp(v.x + v.vx * DT, -PLAY_BOUND, PLAY_BOUND); v.z = clamp(v.z + v.vz * DT, -PLAY_BOUND, PLAY_BOUND);
+    v.x = clamp(v.x + v.vx * DT, -this.map.playBound, this.map.playBound); v.z = clamp(v.z + v.vz * DT, -this.map.playBound, this.map.playBound);
     v.y += v.vy * DT;
     if (heli) { v.yaw = wrapAngle(v.yaw + DT * 2.6); v.roll += (0.5 - v.roll) * DT * 1.5; v.pitch += (-0.3 - v.pitch) * DT; }
     const g2 = this.map.groundAt(v.x, v.z, v.y + 0.5);
@@ -1002,7 +1002,7 @@ export class Game {
     let moved = 0;
     for (let s = 0.2; s <= want + 1e-6; s += 0.2) {
       const nx = cx + dx * s, nz = cz + dz * s, ny = this.map.heightAt(nx, nz);
-      if (Math.abs(nx) + hx > PLAY_BOUND - 2 || Math.abs(nz) + hz > PLAY_BOUND - 2 || ny < 0.2) break;
+      if (Math.abs(nx) + hx > this.map.playBound - 2 || Math.abs(nz) + hz > this.map.playBound - 2 || ny < 0.2) break;
       if (this.map.queryBoxes(nx - hx + 0.05, ny + 0.25, nz - hz + 0.05, nx + hx - 0.05, ny + (b.max[1] - b.min[1]), nz + hz - 0.05, tmp).some((o) => o !== b && o.kind !== KIND.FLOOR)) break;
       if ([...this.players.values()].some((p) => p.alive && p.s.veh < 0 && Math.abs(p.s.x - nx) < hx + 0.4 && Math.abs(p.s.z - nz) < hz + 0.4 && p.s.y < ny + 2.6)) break;
       moved = s;
@@ -1233,7 +1233,7 @@ export class Game {
       const ms = mate.s, sin = Math.sin(ms.yaw), cos = Math.cos(ms.yaw);
       for (const [back, side] of [[1.6, 0], [1.4, 1], [1.4, -1], [0.4, 1.4], [0.4, -1.4]]) {
         const x = ms.x + sin * back + cos * side, z = ms.z + cos * back - sin * side;
-        if (Math.abs(x) > PLAY_BOUND || Math.abs(z) > PLAY_BOUND) continue;
+        if (Math.abs(x) > this.map.playBound || Math.abs(z) > this.map.playBound) continue;
         // Probe the actual floor, including upstairs rooms and surviving bridge decks.
         const floor = this.map.raycast(x, ms.y + 0.55, z, 0, -1, 0, 1.5);
         const y = ms.y + 0.55 - floor.t;
@@ -1262,7 +1262,7 @@ export class Game {
     for (let i = 0; i < 36; i++) {
       const a = Math.random() * Math.PI * 2, r = (hq ? 3 : 5) + Math.random() * (hq ? 11 : 15);
       const x = pt.x + Math.cos(a) * r, z = pt.z + Math.sin(a) * r, y = this.map.heightAt(x, z);
-      if (y < -0.3 || Math.abs(x) > PLAY_BOUND || Math.abs(z) > PLAY_BOUND || this.map.queryBoxes(x - 0.5, y + 0.05, z - 0.5, x + 0.5, y + 1.9, z + 0.5, []).length) continue;
+      if (y < -0.3 || Math.abs(x) > this.map.playBound || Math.abs(z) > this.map.playBound || this.map.queryBoxes(x - 0.5, y + 0.05, z - 0.5, x + 0.5, y + 1.9, z + 0.5, []).length) continue;
       let near = Infinity, seen = 0;
       for (const e of enemies) {
         const s = e.s, d = Math.hypot(s.x - x, s.y - y, s.z - z);

@@ -7,7 +7,9 @@ import { BIOMES, biomeOf } from './biomes.js';
 const flag = (name, x, z, title = '', approach = null, inner = 29, outer = 42) => ({ name, x, z, title, approach, inner, outer });
 const road = (from, to, via, infantry = false) => ({ from, to, via, infantry });
 // Generated levels leave flags and roads null: createMap places the flags on the seed's dry land and links them.
+// A level's size: metres a side (a generated level's from its biome, an authored one's own; 400 unless it says).
 const seededLayout = {
+  size: 400,
   hqs: [{ x: -150, z: 0 }, { x: 150, z: 0 }],
   flags: null, roads: null,
   roadClearance: 0, junctions: {}, river: null,
@@ -16,7 +18,9 @@ const seededLayout = {
 
 // A generated level's water comes from its seed: where the main river runs and how it bends, how wide it is, and
 // how wet the land around it is (a "wet" seed gets a broader river, more ponds and often a tributary to one edge).
-function seededRiver(seed) {
+// (s: the level's size over 400 - every distance scaled up, the bends' frequencies down, so a big map's water is the
+// same shape, larger)
+function seededRiver(seed, s = 1) {
   const r = mulberry32((seed ^ 0x3c6ef372) >>> 0);
   r();
   const wet = r(), side = r() < 0.5 ? -1 : 1;
@@ -25,16 +29,21 @@ function seededRiver(seed) {
     const x = (r() * 2 - 1) * 140, z = (r() * 2 - 1) * 140, radius = 16 + r() * 22;
     if (Math.abs(x) > 95 && Math.abs(z) < 50 + radius) continue;   // keep the HQs dry
     if (lakes.some((l) => Math.hypot(l.x - x, l.z - z) < l.r + radius + 20)) continue;
-    lakes.push({ x: Math.round(x), z: Math.round(z), r: Math.round(radius), depth: 7 + r() * 7 });
+    lakes.push({ x: Math.round(x * s), z: Math.round(z * s), r: Math.round(radius * s), depth: 7 + r() * 7 });
   }
   return {
-    x: Math.round((r() - 0.5) * 70), wave: 5 + r() * 19, ripple: 2 + r() * 6,
-    freq: 0.009 + r() * 0.016, freq2: 0.034 + r() * 0.03, phase: r() * 6.283, phase2: r() * 6.283,
+    x: Math.round((r() - 0.5) * 70 * s), wave: (5 + r() * 19) * s, ripple: (2 + r() * 6) * s,
+    freq: (0.009 + r() * 0.016) / s, freq2: (0.034 + r() * 0.03) / s, phase: r() * 6.283, phase2: r() * 6.283,
     width: 0.6 + wet * 1.05,
-    fords: Array.from({ length: Math.floor(r() * 2.4) }, () => ({ z: Math.round((r() * 2 - 1) * 120), halfWidth: 4 + Math.round(r() * 3) })),
+    fords: Array.from({ length: Math.floor(r() * 2.4) }, () => ({ z: Math.round((r() * 2 - 1) * 120 * s), halfWidth: 4 + Math.round(r() * 3) })),
     lakes,
-    branch: r() < 0.15 + wet * 0.45 ? { side, z: (r() < 0.5 ? -1 : 1) * (62 + r() * 60), wave: 6 + r() * 14, freq: 0.012 + r() * 0.02, phase: r() * 6.283, width: 0.55 + r() * 0.3 } : null,
+    branch: r() < 0.15 + wet * 0.45 ? { side, z: (r() < 0.5 ? -1 : 1) * (62 + r() * 60) * s, wave: (6 + r() * 14) * s, freq: (0.012 + r() * 0.02) / s, phase: r() * 6.283, width: 0.55 + r() * 0.3 } : null,
   };
+}
+// a generated level of the given seed and biome, at the biome's size (HQs and water scaled to it)
+function seededLevel(key, seed, biomeKey) {
+  const size = BIOMES[biomeKey]?.size ?? 400, s = size / 400;
+  return { ...seededLayout, key, seed, name: mapName(seed), river: seededRiver(seed, s), biome: biomeKey, size, hqs: seededLayout.hqs.map((h) => ({ x: h.x * s, z: h.z * s })) };
 }
 
 // Parts use local centre X/Z, bottom Y, width/height/depth and a surface.
@@ -139,8 +148,8 @@ export function parseLevelKey(value) {
 export function levelDefinition(value) {
   const key = parseLevelKey(value);
   if (key === null) throw new Error(`Unknown battlefield "${value}"`);
-  if (typeof key === 'number') return { ...seededLayout, key, seed: key, name: mapName(key), river: seededRiver(key), biome: biomeOf(key) };
-  if (key.includes('@')) { const [n, b] = key.split('@'), seed = Number(n); return { ...seededLayout, key, seed, name: mapName(seed), river: seededRiver(seed), biome: b }; }
+  if (typeof key === 'number') return seededLevel(key, key, biomeOf(key));
+  if (key.includes('@')) { const [n, b] = key.split('@'); return seededLevel(key, Number(n), b); }
   return AUTHORED_LEVELS.find((level) => level.key === key);
 }
 

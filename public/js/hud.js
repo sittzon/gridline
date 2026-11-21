@@ -1,6 +1,8 @@
 // HUD: DOM widgets + 2D canvas overlays (flag markers, name tags, damage arcs, minimap, deploy map).
 import { biome } from '/shared/biomes.js';
-import { MAP_SIZE, MAP_RES, WATER_LEVEL, PLAY_BOUND } from '/shared/map.js';
+import { WATER_LEVEL } from '/shared/map.js';
+// the current level's size and grid (levels can differ in size; set by buildMapImage)
+let MAP_SIZE = 400, MAP_RES = 160, PLAY_BOUND = 188;
 import { FLAG, WEAPONS, TEAM_NAMES, KW_NAMES, SQUAD_SPAWN, SQUAD_SIZE, SQUAD_NAMES, CALLOUT, CALLOUT_LABELS } from '/shared/constants.js';
 import { VDEF } from '/shared/vehicles.js';
 
@@ -35,7 +37,7 @@ function mastIcon(ctx, x, y, h, col) {
   ctx.restore();
 }
 const SQUAD_COLOR = '#b6db85';
-const BIG_RANGE = 2 * PLAY_BOUND + 20;   // metres across the M map: the whole battlefield (the minimap shows 170)
+const bigRange = () => 2 * PLAY_BOUND + 20;   // metres across the M map: the whole battlefield (the minimap shows 170)
 const markColor = (kind) => kind === CALLOUT.DANGER ? '#ff9271' : SQUAD_COLOR;
 const NEUTRAL = '#d8d8d8';
 const ownerCss = (o) => (o < 0 ? NEUTRAL : TEAM_CSS[o]);
@@ -88,7 +90,8 @@ export class Hud {
   }
 
   buildMapImage(map) {
-    const N = MAP_RES + 1, S = 512;
+    MAP_SIZE = map.size; MAP_RES = map.res; PLAY_BOUND = map.playBound;
+    const N = MAP_RES + 1, S = Math.round(512 * MAP_SIZE / 400 / 16) * 16;   // (the same detail a metre on a bigger level)
     const c = document.createElement('canvas'); c.width = c.height = S;
     const g = c.getContext('2d');
     const img = g.createImageData(S, S), snow = (biome(map.biome).snow || 0) > 0, sand = (biome(map.biome).sand || 0) > 0;
@@ -467,8 +470,8 @@ export class Hud {
     const cv = el.querySelector('canvas'), dpr = Math.min(2, devicePixelRatio || 1);
     const W = Math.round(cv.clientWidth * dpr);
     if (cv.width !== W) { cv.width = cv.height = W; }
-    // the whole battlefield, north up, on a square sheet (BIG_RANGE metres across, centred on the map's middle)
-    const R = BIG_RANGE, cx0 = 0, cz0 = 0;
+    // the whole battlefield, north up, on a square sheet (bigRange() metres across, centred on the map's middle)
+    const R = bigRange(), cx0 = 0, cz0 = 0;
     const ctx = cv.getContext('2d'), k = W / R, P = (x, z) => [(x - cx0) * k + W / 2, (z - cz0) * k + W / 2], u = dpr;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, W, W);

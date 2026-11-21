@@ -331,7 +331,7 @@ function moveGround(v, map, dt, D, ev, speed) {
       v.vy = Math.max(v.vy, D.tracked ? 0.3 : 0.6);
     }
   }
-  v.x = clamp(v.x, -PLAY_BOUND, PLAY_BOUND); v.z = clamp(v.z, -PLAY_BOUND, PLAY_BOUND);
+  { const pb = map.playBound ?? PLAY_BOUND; v.x = clamp(v.x, -pb, pb); v.z = clamp(v.z, -pb, pb); }   // (the level's own size)
 }
 
 function stepGround(v, inp, map, dt, env, ev, driven) {
@@ -467,7 +467,7 @@ function stepHeli(v, inp, map, dt, ev, driven) {
     ev.impact = Math.max(ev.impact, -v.vy + Math.abs(v.pitch) * 20);
     v.y = g; if (v.vy < 0) v.vy = 0; v.vx *= 0.9; v.vz *= 0.9; v.onGround = 1;
   } else v.onGround = v.y - g < 0.05 ? 1 : 0;
-  v.x = clamp(v.x, -PLAY_BOUND, PLAY_BOUND); v.z = clamp(v.z, -PLAY_BOUND, PLAY_BOUND);
+  { const pb = map.playBound ?? PLAY_BOUND; v.x = clamp(v.x, -pb, pb); v.z = clamp(v.z, -pb, pb); }   // (the level's own size)
 }
 
 // A helicopter sitting on its skids is solid: a soldier on foot (s) is pushed out of its fuselage (the hull box at

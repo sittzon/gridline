@@ -5,12 +5,14 @@ import { levelDefinition } from './levels.js';
 import { buildTown, buildFarms } from './gen/countryside.js';
 import { biome } from './biomes.js';
 
+// The standard level size, and its grid. A level can be bigger (levels.js: size; the alpine biome's 600): its map
+// carries its own (map.size, res, cell, half, playBound), and createMap shadows these names with them.
 export const MAP_SIZE = 400;
 export const MAP_RES = 160;
 export const CELL = MAP_SIZE / MAP_RES;
 export const HALF = MAP_SIZE / 2;
 export const WATER_LEVEL = 0;
-export const PLAY_BOUND = 188;
+export const PLAY_BOUND = 188;   // (HALF - 12: inside the edge hills)
 
 export const KIND = { WALL: 0, ROOF: 1, CRATE: 2, SANDBAG: 3, LANDMARK: 4, TRUNK: 5, AMMO: 6, FLOOR: 7, SLAB: 8, POLE: 9, PROP: 10, BRIDGE: 11, GLASS: 12, FENCE: 13, DOOR: 14 };   // DOOR: a hinged door leaf's collider, live while it's shut (map.doors)   // FENCE: vehicle-only colliders (not in the spatial hash)
 export function impactSurface(box) {
@@ -83,7 +85,6 @@ export function towerLay(t, dir, y, out = [0, 0, 0, 0, 0], noGround = false) {
 // engine's sort algorithm, so server and client could build different maps)
 function shuffle(a, rnd) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); const t = a[i]; a[i] = a[j]; a[j] = t; } return a; }
 const HASH_CELL = 4;
-const HASH_DIM = Math.ceil(MAP_SIZE / HASH_CELL);
 
 function segDist(x, z, a, b) {
   const dx = b[0] - a[0], dz = b[1] - a[1], L2 = dx * dx + dz * dz || 1;
@@ -99,12 +100,12 @@ const CLASSIC_FLAGS = [[-100, -48], [-58, 66], [-6, -2], [72, -62], [104, 58]];
 // One flag is the town (placeTown): a wide dry site anywhere on the map clear of the HQs, picked first; the others
 // keep their distance from it.
 const TOWN_SIZES = [[44, 58], [38, 50], [32, 44]];   // levelled site [inner, outer] radius, biggest that fits
-function placeTown(seed, rawHeight, riverDist, riverWidth, hqs, siteOk = () => true) {
+function placeTown(seed, rawHeight, riverDist, riverWidth, hqs, siteOk = () => true, s = 1) {   // (s: the level's size over 400)
   const rng = mulberry32((seed ^ 0x6a09e667) >>> 0);
   for (const [inner, outer] of TOWN_SIZES) {
     let best = null, bestScore = Infinity;
     for (let i = 0; i < 600; i++) {
-      const x = (rng() * 2 - 1) * (160 - outer), z = (rng() * 2 - 1) * (160 - outer), h = rawHeight(x, z);   // the whole site inside the edge hills
+      const x = (rng() * 2 - 1) * (160 * s - outer), z = (rng() * 2 - 1) * (160 * s - outer), h = rawHeight(x, z);   // the whole site inside the edge hills
       if (h < 1.2 || hqs.some((q) => Math.hypot(x - q.x, z - q.z) < outer + 46) || !siteOk(x, z)) continue;
       if (riverDist(x, z) < 27 || riverDist(x, z) * riverWidth < Math.max(outer + 4, 20 * riverWidth + outer - 20)) continue;
       let wet = 0, spread = 0;   // dry all round, and not too steep a hill to level
@@ -124,9 +125,10 @@ function placeTown(seed, rawHeight, riverDist, riverWidth, hqs, siteOk = () => t
   }
   return null;
 }
-function placeFlags(seed, rawHeight, riverDist, riverWidth, hqs, withTown = true, siteOk = () => true) {
+function placeFlags(seed, rawHeight, riverDist, riverWidth, hqs, withTown = true, siteOk = () => true, s = 1) {
   const rng = mulberry32((seed ^ 0x51a6f1a9) >>> 0);
-  const town = withTown ? placeTown(seed, rawHeight, riverDist, riverWidth, hqs, siteOk) : null;   // (a biome without towns: none)
+  const town = withTown ? placeTown(seed, rawHeight, riverDist, riverWidth, hqs, siteOk, s) : null;
+  const gap = s > 1 ? FLAG_GAP * (1 + (s - 1) * 0.6) : FLAG_GAP;   // a bigger map: the flags spread out (a little less than it grows)   // (a biome without towns: none)
   const dry = (x, z) => {
     // a flag's levelled site reaches 42 m: keep it off the river's banks, or it would dam the water
     if (rawHeight(x, z) < 1.2 || riverDist(x, z) < 27 || riverDist(x, z) * riverWidth < Math.max(46, 20 * riverWidth + 22)) return false;
@@ -142,19 +144,19 @@ function placeFlags(seed, rawHeight, riverDist, riverWidth, hqs, withTown = true
     .map(([x, z, t], i) => (t ? { name: 'ABCDEF'[i], x, z, title: 'Town', approach: null, inner: t.inner, outer: t.outer, town: true }
       : { name: 'ABCDEF'[i], x, z, title: '', approach: null, inner: 29, outer: 42 }));
   for (let attempt = 0; attempt < 60; attempt++) {
-    const want = 4 + Math.floor(rng() * 2.6);   // 4, 5 or 6 (5 most often)
+    const want = s > 1 ? 5 + Math.floor(rng() * 1.6) : 4 + Math.floor(rng() * 2.6);   // 4, 5 or 6 (5 most often); a bigger map 5 or 6
     const pts = town ? [[town.x, town.z, town]] : [];
     for (let tries = 0; tries < 400 && pts.length < want; tries++) {
-      const x = (rng() * 2 - 1) * 128, z = (rng() * 2 - 1) * 126;
-      if (hqs.some((h) => Math.hypot(x - h.x, z - h.z) < 58)) continue;
-      if (town && Math.hypot(x - town.x, z - town.z) < Math.max(FLAG_GAP, town.outer + 30)) continue;
-      if (pts.some(([px, pz]) => Math.hypot(x - px, z - pz) < FLAG_GAP) || !siteOk(x, z)) continue;
+      const x = (rng() * 2 - 1) * 128 * s, z = (rng() * 2 - 1) * 126 * s;
+      if (hqs.some((h) => Math.hypot(x - h.x, z - h.z) < 58 * s)) continue;
+      if (town && Math.hypot(x - town.x, z - town.z) < Math.max(gap, town.outer + 30)) continue;
+      if (pts.some(([px, pz]) => Math.hypot(x - px, z - pz) < gap) || !siteOk(x, z)) continue;
       if (dry(x, z)) pts.push([x, z]);
     }
-    const west = pts.filter(([x]) => x < -30).length, east = pts.filter(([x]) => x > 30).length;
+    const west = pts.filter(([x]) => x < -30 * s).length, east = pts.filter(([x]) => x > 30 * s).length;
     if (pts.length === want && west >= 1 && east >= 1 && Math.abs(west - east) <= 2) return make(pts.map(([x, z, t]) => [Math.round(x), Math.round(z), t]));
   }
-  return make(CLASSIC_FLAGS.map((p) => [...p]));
+  return make(CLASSIC_FLAGS.map(([x, z]) => [Math.round(x * s), Math.round(z * s)]));
 }
 
 // Roads for generated flags: the relative neighbourhood graph of HQs and flags (an edge survives unless some third
@@ -181,6 +183,10 @@ export function createMap(source = 1337) {
   const layout = typeof source === 'object' ? source : levelDefinition(source);
   const { seed, river } = layout;
   const B = biome(layout.biome);   // what kind of land (shared/biomes.js): which settlements, trees, colours
+  // the level's size and grid (these names shadow the module's standard ones for everything below): 2.5 m cells,
+  // the play area 12 m inside the edge; MS = its size over the standard 400 (1 keeps the standard maps identical)
+  const MAP_SIZE = layout.size ?? 400, MAP_RES = Math.round(MAP_SIZE / 2.5), CELL = MAP_SIZE / MAP_RES, HALF = MAP_SIZE / 2, PLAY_BOUND = HALF - 12;
+  const MS = MAP_SIZE / 400, AREA = MS * MS, HASH_DIM = Math.ceil(MAP_SIZE / HASH_CELL);
   const rng = mulberry32(seed);
   const N = MAP_RES + 1;
   const heights = new Float32Array(N * N);
@@ -210,17 +216,37 @@ export function createMap(source = 1337) {
   // (onValleyFloor). Own stream for its shape.
   const AL = B.terrain.alpine || 0;
   const alr = mulberry32((seed ^ 0x3ad9e1c7) >>> 0);
-  const valleyA = (alr() < 0.5 ? -1 : 1) * (14 + alr() * 26), valleyPh = alr() * 6.283, valleyW = 46 + alr() * 14;
-  const valleyZ = (x) => valleyA * Math.sin(Math.PI * x / 150) + 9 * Math.cos(valleyPh) * Math.sin(2 * Math.PI * x / 150);   // 0 at both HQs (x = +-150)
-  const mountainMask = (x, z) => (AL ? smoothstep(valleyW, valleyW + 70, Math.abs(z - valleyZ(x))) : 0);
-  const onValleyFloor = (x, z) => !AL || mountainMask(x, z) < 0.04;
+  // (on a bigger level - MS > 1 - the valley winds wider and the ranges either side stand taller: room for them inside)
+  const valleyA = (alr() < 0.5 ? -1 : 1) * (14 + alr() * 26) * MS, valleyPh = alr() * 6.283, valleyW = (46 + alr() * 14) * MS, HQX = 150 * MS;
+  const valleyZ = (x) => valleyA * Math.sin(Math.PI * x / HQX) + 9 * MS * Math.cos(valleyPh) * Math.sin(2 * Math.PI * x / HQX);   // 0 at both HQs (x = +-HQX)
+  // the central range: down the middle of the valley between the HQs (fading out before them), the valley parting
+  // round it into two branches each as wide as the floor elsewhere - the side ranges stand back to make room - and a
+  // pass at each end of it where its crest drops low enough to cross. Own stream (after the valley's draws).
+  const ridgeL = (0.52 + alr() * 0.12) * HQX, ridgeW = (32 + alr() * 10) * MS;
+  const passes = [-ridgeL * (0.25 + alr() * 0.35), ridgeL * (0.25 + alr() * 0.35)];
+  const split = (x) => smoothstep(ridgeL + 45 * MS, ridgeL, Math.abs(x));   // 1 along the range, 0 at its ends
+  const floorW = (x) => valleyW + split(x) * ridgeW;                       // the valley's outer edge (each branch valleyW wide)
+  const mountainMask = (x, z) => (AL ? smoothstep(floorW(x), floorW(x) + 70 * MS, Math.abs(z - valleyZ(x))) : 0);
+  const ridgeMask = (x, z) => (AL ? split(x) * smoothstep(ridgeW, ridgeW * 0.25, Math.abs(z - valleyZ(x))) : 0);
+  const peakK = Math.pow(MS, 0.8);   // the peaks: ~75 m on a standard level, ~105 m at 600 m
+  const onValleyFloor = (x, z) => !AL || (mountainMask(x, z) < 0.04 && ridgeMask(x, z) < 0.04);
+  const bands = (lift, m) => {   // cliff bands: the higher slopes stepped into ledges and faces
+    const t = lift / 8, f = t - Math.floor(t);
+    return lerp(lift, 8 * (Math.floor(t) + smoothstep(0.3, 0.7, f)), smoothstep(0.25, 0.6, m) * 0.7);
+  };
   const alpineLift = (x, z) => {
+    let lift = 0;
     const m = mountainMask(x, z);
-    if (m <= 0) return 0;
-    const n = fbm(x * 0.012 + 3.7, z * 0.012 - 8.1, seed + 41, 4), ridged = 1 - Math.abs(2 * n - 1);
-    let lift = m * (24 + 52 * ridged * ridged) * AL;
-    const t = lift / 8, f = t - Math.floor(t);   // cliff bands: the higher slopes stepped into ledges and faces
-    lift = lerp(lift, 8 * (Math.floor(t) + smoothstep(0.3, 0.7, f)), smoothstep(0.25, 0.6, m) * 0.7);
+    if (m > 0) {
+      const n = fbm(x * 0.012 + 3.7, z * 0.012 - 8.1, seed + 41, 4), ridged = 1 - Math.abs(2 * n - 1);
+      lift += bands(m * (24 + 52 * ridged * ridged) * AL * peakK, m);
+    }
+    const r = ridgeMask(x, z);
+    if (r > 0) {
+      const n = fbm(x * 0.014 - 6.2, z * 0.014 + 2.9, seed + 43, 4), ridged = 1 - Math.abs(2 * n - 1);
+      const pass = 1 - 0.85 * Math.max(...passes.map((px) => Math.exp(-(((x - px) / (18 * MS)) ** 2))));
+      lift += bands(r * (20 + 58 * ridged * ridged) * AL * peakK * pass, r);
+    }
     return lift;
   };
   // Desert land (B.terrain.desert): a flatter basin where fields of dunes march across the wind (a long gentle windward
@@ -315,7 +341,7 @@ export function createMap(source = 1337) {
   };
 
   const hqs = layout.hqs.map((h) => ({ ...h }));
-  const flags = (layout.flags ?? placeFlags(seed, rawHeight, riverDist, rw, hqs, B.structures.town, DS ? desertSiteOk : onValleyFloor)).map((f, id) => ({ ...f, id }));
+  const flags = (layout.flags ?? placeFlags(seed, rawHeight, riverDist, rw, hqs, B.structures.town, DS ? desertSiteOk : onValleyFloor, MS)).map((f, id) => ({ ...f, id }));
   // every map has a town, always a flag: the generated one placeTown chose, the one an authored level names, or failing
   // those the middle flag
   const townFlag = B.structures.town ? flags.find((f) => f.town) ?? flags.find((f) => f.name === layout.town) ?? flags[flags.length >> 1] : null;
@@ -377,14 +403,14 @@ export function createMap(source = 1337) {
       const own = hqs[team], foe = hqs[1 - team];
       let best = null, bestScore = -Infinity;
       for (let i = 0; i < 900; i++) {
-        const x = (cr() * 2 - 1) * 140, z = (cr() * 2 - 1) * 165;
-        if (Math.hypot(x - own.x, z - own.z) > Math.hypot(x - foe.x, z - foe.z) - 40 || mountainMask(x, z) < 0.6) continue;
-        const off = Math.abs(z - valleyZ(x)) - valleyW;   // how far up the mountainside: keep the line within ~150 m
-        if (off > 125 || off < 55 || hqs.some((q) => Math.hypot(q.x - x, q.z - z) < 70) || summits.some((m) => Math.hypot(m.x - x, m.z - z) < 110)) continue;
+        const x = (cr() * 2 - 1) * 140 * MS, z = (cr() * 2 - 1) * 165 * MS;
+        if (Math.hypot(x - own.x, z - own.z) > Math.hypot(x - foe.x, z - foe.z) - 40 * MS || mountainMask(x, z) < 0.6) continue;
+        const off = Math.abs(z - valleyZ(x)) - floorW(x);   // how far up the mountainside: keep the line within ~150 m (x the level's scale)
+        if (off > 125 * MS || off < 55 * MS || hqs.some((q) => Math.hypot(q.x - x, q.z - z) < 70 * MS) || summits.some((m) => Math.hypot(m.x - x, m.z - z) < 110 * MS)) continue;
         const h = rawHeight(x, z);
         let spread = 0;
         for (let k = 0; k < 8; k++) spread = Math.max(spread, Math.abs(rawHeight(x + Math.cos(k * 0.785) * 18, z + Math.sin(k * 0.785) * 18) - h));
-        const score = h - spread * 2 + Math.min(off, 110) * 0.35 + cr() * 4;   // high, flat-topped, a good long ride up
+        const score = h - spread * 2 + Math.min(off, 110 * MS) * 0.35 / MS + cr() * 4;   // high, flat-topped, a good long ride up
         if (score > bestScore) { bestScore = score; best = { x: Math.round(x), z: Math.round(z), y: h, team }; }
       }
       if (best) { summits.push(best); sites.push({ x: best.x, z: best.z, y: best.y, inner: 30, outer: 44 }); }   // the pad: mast, top station and its platform (and the lodge)
@@ -547,6 +573,33 @@ export function createMap(source = 1337) {
       const spans = infantry ? [] : buildBridges(pts);
       roads.push({ from: a, to: b, pts, spans, infantry, bridges: bridges.slice(firstBridge) });
       for (const pt of pts) { const k = rgKey(pt[0], pt[1]); (roadGrid.get(k) || roadGrid.set(k, []).get(k)).push(pt); }
+    }
+    // alpine: more crossings over the gorge - up to three tracks straight across the river, each on its own bridge
+    // (rim to rim, earth ramps at the ends), where the rims stand at much the same height, at least 55 m from the
+    // road bridges and each other, valley floor at both ends preferred. Tracks (skipped by bot routing).
+    if (AL && !layout.roads) {
+      const gr = mulberry32((seed ^ 0x2f8a6c1d) >>> 0), taken = bridges.map((br) => (br.a[1] + br.b[1]) / 2), cands = [];
+      for (let z = -PLAY_BOUND + 36; z <= PLAY_BOUND - 36; z += 4) {
+        const rx = riverX(z);
+        if (heightAt(rx, z) > 0.3) continue;   // (no water here)
+        const hl = heightAt(rx - 30, z), hr = heightAt(rx + 30, z);
+        if (Math.abs(hl - hr) > 7 || Math.min(hl, hr) < 1) continue;
+        const floor = (onValleyFloor(rx - 40, z) ? 1 : 0) + (onValleyFloor(rx + 40, z) ? 1 : 0);
+        cands.push({ z, rx, score: floor * 10 - Math.abs(hl - hr) + gr() * 3 });
+      }
+      cands.sort((p, q) => q.score - p.score || p.z - q.z);
+      let added = 0;
+      for (const c of cands) {
+        if (added >= 3) break;
+        if (taken.some((tz) => Math.abs(tz - c.z) < 55)) continue;
+        const pts = [];
+        for (let x = c.rx - 38; x <= c.rx + 38 + 1e-6; x += 1) pts.push([x, c.z]);
+        const firstBridge = bridges.length, spans = buildBridges(pts);
+        if (bridges.length === firstBridge) continue;
+        roads.push({ from: 'gorge', to: 'gorge', pts, spans, infantry: false, track: true, bridges: bridges.slice(firstBridge) });
+        for (const pt of pts) { const k = rgKey(pt[0], pt[1]); (roadGrid.get(k) || roadGrid.set(k, []).get(k)).push(pt); }
+        taken.push(c.z); added++;
+      }
     }
   }
 
@@ -1814,21 +1867,6 @@ export function createMap(source = 1337) {
     return pts;
   };
   buildFarms(genCtx());   // (shared/gen/countryside.js)
-  // ---------- Fishing huts on the ice (winter) ----------
-  // a few timber huts out on the frozen river or lake, where it's wide enough to stand clear of the banks
-  if (iceY !== null) {
-    const fr = mulberry32((seed ^ 0x4bf6c7a1) >>> 0);
-    let huts = 0;
-    for (let t = 0; t < 600 && huts < 3; t++) {
-      const x = (fr() * 2 - 1) * 150, z = (fr() * 2 - 1) * 150, w = 6, d = 4 + 2 * Math.floor(fr() * 2);
-      const x0 = Math.round(x - w / 2), z0 = Math.round(z - d / 2);
-      let deep = true;
-      for (let a = -2; a <= w + 2 && deep; a += 2) for (let c = -2; c <= d + 2 && deep; c += 2) if (heightAt(x0 + a, z0 + c) > WATER_LEVEL - 0.5) deep = false;
-      if (!deep || overlaps(x0, z0, x0 + w, z0 + d, 6) || roadDist(x, z) < 8) continue;
-      placeHouse(x0, z0, w, d, iceY, { storeys: 1, cond: fr() < 0.5 ? 0 : 1, roof: 'gable', chimney: false, noPartition: true, tint: [0.4, 0.3, 0.2] });
-      huts++;
-    }
-  }
   // ---------- The cable cars (alpine) ----------
   // One line per team, from a valley station at the foot of the mountain up to the station beside the team's mast on
   // its summit (summits above). The stations are kept-up buildings with a bull wheel housing on the line side;
@@ -1877,7 +1915,7 @@ export function createMap(source = 1337) {
       // begins (or a little round it, if that spot is taken)
       const dir = Math.sign(valleyZ(m.x) - m.z) || 1;
       let edge = 30;
-      while (edge < 200 && !onValleyFloor(m.x, m.z + dir * edge)) edge += 2;
+      while (edge < 200 * MS && !onValleyFloor(m.x, m.z + dir * edge)) edge += 2;
       let lo = null, hi = null;
       for (const tol of [1.2, 2.4]) for (const dd of [10, 4, 16, 22, -2, 28, 34]) for (const ox of [0, 8, -8, 16, -16, 24, -24, 32, -32]) {   // (a rougher platform only if no level one)
         if (lo) break;
@@ -1889,7 +1927,8 @@ export function createMap(source = 1337) {
         const ly = heightAt(lx, lz);
         // a level platform where the cabins stop, across both tracks and a step beyond (riders board from the ground)
         let flat = true;
-        for (const along of [7, 9.4, 11.5, 13.5]) for (const o of [-4.2, -1.9, 0, 1.9, 4.2]) if (Math.abs(heightAt(lx + ux * along - uz * o, lz + uz * along + ux * o) - ly) > tol) flat = false;
+        // (ground may fall away under a rougher one, but never rise into the cabins' path: they wait ~1.9 m up)
+        for (const along of [7, 9.4, 11.5, 13.5]) for (const o of [-4.2, -1.9, 0, 1.9, 4.2]) { const d = heightAt(lx + ux * along - uz * o, lz + uz * along + ux * o) - ly; if (d > 1.2 || d < -tol) flat = false; }
         if (!flat) continue;
         lo = station(lx, lz, ly, lx + ux * 9, lz + uz * 9);
         hi = station(hx, hz, m.y, hx - ux * 9, hz - uz * 9);
@@ -1919,7 +1958,7 @@ export function createMap(source = 1337) {
         for (let d = 1.5; d < span - 1; d += 1.5) {
           const u = d / span, sv = a.s + d, [x, z] = at(sv), y = a.y + (c.y - a.y) * u - span * CABLE.sag * 4 * u * (1 - u) + 0.17;
           const need = CABLE.hang + lerp(0.5, 1.8, smoothstep(3, 16, Math.min(sv, total - sv)));
-          const v = groundAcross(x, z) + need - y;
+          const v = Math.max(groundAcross(x, z), groundAcross(x + ux * 1.15, z + uz * 1.15), groundAcross(x - ux * 1.15, z - uz * 1.15)) + need - y;   // (the cabin hangs level: its whole length, on a steep span too)
           if (v > w) { w = v; ws = sv; }
         }
         return [w, ws];
@@ -1942,11 +1981,18 @@ export function createMap(source = 1337) {
       const supports = [wheels[0], gantries[0]];
       const place = (a, c, depth) => {
         const span = c.s - a.s, [w, ws] = worst(a, c);
-        if ((w <= 0 && span <= 120) || depth > 9 || span < 16) { supports.push(c); return; }
+        // too close to a pylon to put another between (a cliff right beside it): raise that pylon instead - a higher
+        // support only lifts the cable on both sides
+        if (w > 0 && depth <= 16) {
+          const near = ws - a.s < c.s - ws ? a : c;
+          if (near.box === undefined && Math.abs(ws - near.s) < 8) { near.y += w + 0.3; place(a, c, depth + 1); return; }
+        }
+        if ((w <= 0 && span <= 120) || depth > 12 || span < 16) { supports.push(c); return; }
         const sv = w > 0 ? clamp(ws, a.s + 8, c.s - 8) : (a.s + c.s) / 2, [x, z] = at(sv), u = (sv - a.s) / span;
         let gf = -Infinity; for (const [ox, oz] of [[-1.3, -1.3], [1.3, -1.3], [-1.3, 1.3], [1.3, 1.3], [0, 0]]) gf = Math.max(gf, heightAt(x + ox, z + oz));
         const chord = a.y + (c.y - a.y) * u;
-        const y = Math.min(gf + 38, Math.max(gf + 9.5, groundAcross(x, z) + CABLE.hang + 2.2, chord + 0.3));
+        const gAlong = Math.max(groundAcross(x, z), groundAcross(x + ux * 1.15, z + uz * 1.15), groundAcross(x - ux * 1.15, z - uz * 1.15));
+        const y = Math.min(gf + 38 * peakK, Math.max(gf + 9.5, gAlong + CABLE.hang + 2.2, chord + 0.3));   // (taller pylons for taller mountains)
         const p = { x, z, y, s: sv, g: gf };
         place(a, p, depth + 1);
         place(p, c, depth + 1);
@@ -2120,6 +2166,59 @@ export function createMap(source = 1337) {
       rects.push([x - 4, z - 4, x + 4, z + 4]);
     }
   });
+  // Bigger levels: a second tank and a third jeep in each depot, and a jeep parked out by a building in each team's
+  // half, so the longer ground can be covered (own RNG; nothing on a standard 400 m level changes)
+  if (MS > 1) {
+    const vr = mulberry32((seed ^ 0x2c1b3c6d) >>> 0);
+    const free = (x, z, hx, hz) => {   // room for a vehicle: inside the bounds, level, dry, clear of blocks, roads, fields and other vehicles
+      if (Math.abs(x) > PLAY_BOUND - 10 || Math.abs(z) > PLAY_BOUND - 10 || inPlot(x, z, 3)) return false;
+      if (vehicleSpawns.some((sp) => Math.hypot(sp.x - x, sp.z - z) < 9) || overlaps(x - hx, z - hz, x + hx, z + hz, 0.5)) return false;
+      let lo = Infinity, hi = -Infinity;
+      for (const ox of [-hx, 0, hx]) for (const oz of [-hz, 0, hz]) { const y = heightAt(x + ox, z + oz); lo = Math.min(lo, y); hi = Math.max(hi, y); }
+      if (hi - lo > 0.8 || lo < 1 || riverDist(x, z) * rw < 6) return false;
+      return !boxes.some((b) => b.min[0] < x + hx + 1 && b.max[0] > x - hx - 1 && b.min[2] < z + hz + 1 && b.max[2] > z - hz - 1 && b.max[1] > lo + 0.1);
+    };
+    hqs.forEach((h, team) => {
+      const sgn = team === 0 ? 1 : -1;
+      // round the HQ inside its levelled yard, the depot's own slots first
+      for (const [type, slots] of [[0, [[-14, -13], [17, 3], [-17, -2], [2, 19], [-3, -19]]], [1, [[17, -5], [-12, 16], [18, 9], [-17, 6], [-10, -17]]]]) {
+        const ring = [];   // (else anywhere round the yard, 15-20 m out)
+        for (const r of [17, 20, 15]) for (let k = 0; k < 18; k++) ring.push([Math.cos(k * 0.349 + 0.17) * r, Math.sin(k * 0.349 + 0.17) * r]);
+        for (const [ox, oz] of [...slots, ...ring]) {
+          const x = h.x + ox * sgn, z = h.z + oz;
+          if (!free(x, z, 3.2, 3.2) || roadDist(x, z) < 3) continue;
+          vehicleSpawns.push({ team, type, x, z, yaw: team === 0 ? -Math.PI / 2 : Math.PI / 2 });
+          rects.push([x - 4, z - 4, x + 4, z + 4]);
+          break;
+        }
+      }
+    });
+    const span = Math.hypot(hqs[1].x - hqs[0].x, hqs[1].z - hqs[0].z);
+    hqs.forEach((h, team) => {
+      const foe = hqs[1 - team];
+      // a building in its own half, well out from the HQ: the nearest to 40% of the way across, so the jeep is a
+      // forward one
+      const cands = buildings.filter((b) => {
+        const cx = (b.x0 + b.x1) / 2, cz = (b.z0 + b.z1) / 2, d = Math.hypot(cx - h.x, cz - h.z);
+        return d > 80 * MS && d < Math.hypot(cx - foe.x, cz - foe.z) && !b.collapsed;
+      }).map((b) => ({ b, k: Math.abs(Math.hypot((b.x0 + b.x1) / 2 - h.x, (b.z0 + b.z1) / 2 - h.z) - span * 0.4) + vr() * 12 })).sort((a, c) => a.k - c.k);
+      for (const { b } of cands) {
+        const cx = (b.x0 + b.x1) / 2, cz = (b.z0 + b.z1) / 2;
+        // beside one of its walls, parked along it (yaw: 0 faces -z, -PI/2 faces +x)
+        const sides = [[cx, b.z0 - 3.6, Math.PI / 2], [cx, b.z1 + 3.6, -Math.PI / 2], [b.x0 - 3.6, cz, 0], [b.x1 + 3.6, cz, Math.PI]];
+        const off = Math.floor(vr() * 4);
+        let put = null;
+        for (let k = 0; k < 4 && !put; k++) {
+          const [x, z, yaw] = sides[(k + off) % 4], along = yaw === 0 || yaw === Math.PI;
+          if (free(x, z, along ? 1.3 : 2.6, along ? 2.6 : 1.3)) put = { x, z, yaw };
+        }
+        if (!put) continue;
+        vehicleSpawns.push({ team, type: 1, x: put.x, z: put.z, yaw: put.yaw, field: true });
+        rects.push([put.x - 3, put.z - 3, put.x + 3, put.z + 3]);
+        break;
+      }
+    });
+  }
   // the cable cars' cabins: two on each line, one per haul cable (type 3: VT.GONDOLA)
   cableLines.forEach((L, line) => { for (const track of [0, 1]) vehicleSpawns.push({ team: L.team, type: 3, x: L.lo.x, z: L.lo.z, yaw: L.yaw, line, track }); });
 
@@ -2714,7 +2813,7 @@ export function createMap(source = 1337) {
     }
   }
   let ttries = B.trees.palm ? Infinity : 0;
-  while (trees.length < 1500 && ttries++ < 26000) {
+  while (trees.length < 1500 * AREA && ttries++ < 26000 * AREA) {   // (counts by area: a bigger level, as many trees to the hectare)
     const x = (rng() * 2 - 1) * (PLAY_BOUND + 10), z = (rng() * 2 - 1) * (PLAY_BOUND + 10);
     const y = heightAt(x, z);
     if (y < 0.7) continue;
@@ -2734,8 +2833,8 @@ export function createMap(source = 1337) {
   // Bushes & undergrowth (visual only, provide concealment)
   const bushes = [];
   let btries = 0;
-  const bushMax = B.trees.palm ? 650 : 2200;   // desert: scattered thorn scrub, no undergrowth
-  while (bushes.length < bushMax && btries++ < 20000) {
+  const bushMax = (B.trees.palm ? 650 : 2200) * AREA;   // desert: scattered thorn scrub, no undergrowth
+  while (bushes.length < bushMax && btries++ < 20000 * AREA) {
     const x = (rng() * 2 - 1) * (PLAY_BOUND + 6), z = (rng() * 2 - 1) * (PLAY_BOUND + 6);
     const y = heightAt(x, z);
     if (y < 0.5) continue;
@@ -2813,14 +2912,14 @@ export function createMap(source = 1337) {
     const trunkNear = (x, z, r) => trees.some((t) => Math.abs(t.x - x) < r && Math.abs(t.z - z) < r && Math.hypot(t.x - x, t.z - z) < r);
     let ferns = 0;
     for (const t of trees) {
-      if (ferns >= 420 || nr() > 0.32) continue;
+      if (ferns >= 420 * AREA || nr() > 0.32) continue;
       for (let k = 0, n = 1 + Math.floor(nr() * 3); k < n; k++) {
         const a = nr() * 6.283, d = 0.9 + nr() * 2.2, x = t.x + Math.cos(a) * d, z = t.z + Math.sin(a) * d;
         if (!clear(x, z, 0.5)) continue;
         prop('fern', x, heightAt(x, z) - 0.03, z, nr() * 6.283, 0.75 + nr() * 0.55); ferns++;
       }
     }
-    for (let k = 0, tries = 0; k < 34 && tries < 3000; tries++) {   // fallen logs, in among the trees
+    for (let k = 0, tries = 0; k < 34 * AREA && tries < 3000 * AREA; tries++) {   // fallen logs, in among the trees
       const t = trees[Math.floor(nr() * trees.length)], a = nr() * 6.283, x = t.x + Math.cos(a) * (2.5 + nr() * 3), z = t.z + Math.sin(a) * (2.5 + nr() * 3);
       const alongX = nr() < 0.5, hx = alongX ? 2.1 : 0.32, hz = alongX ? 0.32 : 2.1;
       if (!clear(x, z, 2.2) || trunkNear(x, z, 2.6)) continue;
@@ -2829,7 +2928,7 @@ export function createMap(source = 1337) {
       prop('log', x, y0 - 0.06, z, (alongX ? 0 : Math.PI / 2) + (nr() < 0.5 ? 0 : Math.PI) + (nr() - 0.5) * 0.08, 1, [hx, hz, 0.5]);
       claim(x, z, hx, hz); k++;
     }
-    for (let k = 0, tries = 0; k < 40 && tries < 3000; tries++) {   // stumps where the wood thins out
+    for (let k = 0, tries = 0; k < 40 * AREA && tries < 3000 * AREA; tries++) {   // stumps where the wood thins out
       const t = trees[Math.floor(nr() * trees.length)], a = nr() * 6.283, x = t.x + Math.cos(a) * (4 + nr() * 6), z = t.z + Math.sin(a) * (4 + nr() * 6);
       if (!clear(x, z, 0.5) || trunkNear(x, z, 1.5)) continue;
       prop('stump', x, heightAt(x, z) - 0.05, z, nr() * 6.283, 0.8 + nr() * 0.5); k++;
@@ -2843,7 +2942,7 @@ export function createMap(source = 1337) {
     steep.sort((a, b) => b[0] - a[0]);
     let outcrops = 0;
     for (const [, x, z] of steep) {
-      if (outcrops >= 28) break;
+      if (outcrops >= 28 * AREA) break;
       if (!clear(x, z, 2.5) || trunkNear(x, z, 2.5)) continue;
       for (let k = 0, n = 2 + Math.floor(nr() * 3); k < n; k++) {
         const bx = x + (nr() - 0.5) * 3.2, bz = z + (nr() - 0.5) * 3.2, sc = 1.0 + nr() * 1.4;
@@ -2985,7 +3084,7 @@ export function createMap(source = 1337) {
   }
 
   return {
-    level: layout.key, name: layout.name, seed, biome: B.key, snowDepth: B.snow || 0, roadDist, routeVersion: 0, size: MAP_SIZE, res: MAP_RES, cell: CELL, heights, origHeights: heights.slice(), heightAt, normalAt,
+    level: layout.key, name: layout.name, seed, biome: B.key, snowDepth: B.snow || 0, roadDist, routeVersion: 0, size: MAP_SIZE, res: MAP_RES, cell: CELL, half: HALF, playBound: PLAY_BOUND, heights, origHeights: heights.slice(), heightAt, normalAt,
     doors,
     wires: props.filter((p) => p.t === 'wire').map((p) => ({ x: p.x, y: p.y, z: p.z, ux: Math.cos(p.yaw), uz: -Math.sin(p.yaw) })),
     plots, farms: farms.filter((fm) => !fm.dropped).map((fm) => ({ x: fm.x, z: fm.z, flag: fm.flag ? fm.flag.id : -1 })),
@@ -3072,7 +3171,11 @@ function buildSupport(map) {
     }
     const bld = b.building >= 0 ? map.buildings[b.building] : null;
     if (b.kind === KIND.ROOF || b.kind === KIND.SLAB) S.grounded[b.id] = 0;
-    else if (b.kind === KIND.BRIDGE) S.grounded[b.id] = b.min[1] <= map.heightAt((b.min[0] + b.max[0]) / 2, (b.min[2] + b.max[2]) / 2) + 0.15 ? 1 : 0;   // piers on the riverbed, deck ends on the banks
+    else if (b.kind === KIND.BRIDGE) {   // piers on the riverbed, deck ends on the banks (resting anywhere under the plank: a bank sloping away under it)
+      let g = -Infinity;
+      for (const fx of [0.1, 0.5, 0.9]) for (const fz of [0.1, 0.5, 0.9]) g = Math.max(g, map.heightAt(b.min[0] + (b.max[0] - b.min[0]) * fx, b.min[2] + (b.max[2] - b.min[2]) * fz));
+      S.grounded[b.id] = b.min[1] <= g + 0.15 ? 1 : 0;
+    }
     else if (bld) S.grounded[b.id] = b.min[1] <= bld.y0 + 0.01 ? 1 : 0;
     else S.grounded[b.id] = below ? 0 : 1;
     if (!b.destructible) S.grounded[b.id] = 1; // indestructible cover never falls
@@ -3152,6 +3255,7 @@ function checkCollapse(map, bi, out) {
 // Deform terrain with an explosion crater. Deterministic: server and clients apply the same
 // craters in the same order. Returns the modified grid rectangle [i0, j0, i1, j1] or null.
 export function deformCrater(map, x, z, radius, depth) {
+  const MAP_RES = map.res, CELL = map.cell, HALF = map.size / 2;   // (the level's grid)
   const N = MAP_RES + 1, H = map.heights;
   const i0 = Math.max(0, Math.floor((x - radius + HALF) / CELL)), i1 = Math.min(MAP_RES, Math.ceil((x + radius + HALF) / CELL));
   const j0 = Math.max(0, Math.floor((z - radius + HALF) / CELL)), j1 = Math.min(MAP_RES, Math.ceil((z + radius + HALF) / CELL));

@@ -183,8 +183,9 @@ export function stepPlayer(s, inp, map, dt) {
   moveAxis(s, map, 2, s.vz * dt, h, canStep);
   fencePush(s, map, h, px, pz);
   postPush(s, map, h);
-  s.x = clamp(s.x, -PLAY_BOUND, PLAY_BOUND);
-  s.z = clamp(s.z, -PLAY_BOUND, PLAY_BOUND);
+  const pb = map.playBound ?? PLAY_BOUND;   // (the level's own size)
+  s.x = clamp(s.x, -pb, pb);
+  s.z = clamp(s.z, -pb, pb);
 
   // --- vertical ---
   const prevVy = s.vy;

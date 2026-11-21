@@ -3,7 +3,9 @@
 // rain, deformable terrain with a ground-effects splat map (tracks, scorch, churned mud).
 import * as SH from './shaders.js';
 import { mat4, clamp, lerp, smoothstep } from '/shared/math.js';
-import { MAP_SIZE, MAP_RES, KIND, bagWallPoint } from '/shared/map.js';
+import { KIND, bagWallPoint } from '/shared/map.js';
+// the current level's size and grid (map.size, map.res: levels can differ in size); set when the map is
+let MAP_SIZE = 400, MAP_RES = 160;
 import { biome } from '/shared/biomes.js';
 
 export const BOX_STRIDE = 20;
@@ -16,7 +18,9 @@ export const SHAPE_COUNT = 5;
 // Blender-authored meshes (public/models) get shape ids after the primitives: MESH.helmet etc.
 export const MESH = {};
 const TREE_STRIDE = 8;
-const FX_SIZE = 1024;
+// map-wide textures keep their texels per metre on a level of another size (1024 at 400 m, 1536 at 600 m)
+const mapTex = (n) => Math.min(n * 2.5, Math.round(n * MAP_SIZE / 400 / 16) * 16);
+let FX_SIZE = 1024;
 const GRASS_TILE = 16;
 const GRASS_NEAR_FULL = 2.5;   // m: near-field tiles starting closer than this get the full 14-strand clumps
 const TERRAIN_CHUNK = 16;   // terrain cells per culling chunk side (40 m)
@@ -528,6 +532,7 @@ export class Renderer {
     if (!gl) throw new Error('WebGL2 is not supported on this device');
     this.gl = gl;
     this.map = map;
+    MAP_SIZE = map.size; MAP_RES = map.res; FX_SIZE = mapTex(1024);
     gl.getExtension('KHR_parallel_shader_compile');   // compile the programs side by side (Program.check)
     this.hdr = !!(gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float'));
     gl.getExtension('OES_texture_float_linear');
@@ -729,39 +734,7 @@ export class Renderer {
     const buf = (data, target = gl.ARRAY_BUFFER, usage = gl.STATIC_DRAW) => { const b = gl.createBuffer(); gl.bindBuffer(target, b); gl.bufferData(target, data, usage); return b; };
     const attr = (loc, size, stride, off, div = 0) => { gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, size, gl.FLOAT, false, stride, off); gl.vertexAttribDivisor(loc, div); };
 
-    // Terrain (dynamic: craters deform it)
-    const N = MAP_RES + 1;
-    this.terrainVerts = new Float32Array(N * N * 6);
-    this.writeTerrainVerts(0, 0, MAP_RES, MAP_RES);
-    // indices grouped in square chunks (row-major), so the main pass can draw just the chunks in the view frustum;
-    // neighbouring visible chunks of a row are contiguous and go out as one draw
-    const CH = TERRAIN_CHUNK, NC = Math.ceil(MAP_RES / CH);
-    const ti = new Uint32Array(MAP_RES * MAP_RES * 6);
-    let o = 0;
-    const chunks = [];
-    for (let cj = 0; cj < NC; cj++) for (let ci = 0; ci < NC; ci++) {
-      const off = o;
-      for (let j = cj * CH; j < Math.min(MAP_RES, (cj + 1) * CH); j++) for (let i = ci * CH; i < Math.min(MAP_RES, (ci + 1) * CH); i++) {
-        const v00 = j * N + i, v10 = v00 + 1, v01 = v00 + N, v11 = v01 + 1;
-        ti[o++] = v00; ti[o++] = v01; ti[o++] = v10;
-        ti[o++] = v11; ti[o++] = v10; ti[o++] = v01;
-      }
-      chunks.push({ ci, cj, off, count: o - off, x: 0, y: 0, z: 0, r: 0 });
-    }
-    this.terrain = { vao: mkVAO(), count: ti.length, chunks, NC };
-    this.terrainBounds(0, 0, NC - 1, NC - 1);
-    this.terrain.vb = buf(this.terrainVerts, gl.ARRAY_BUFFER, gl.DYNAMIC_DRAW); attr(0, 3, 24, 0); attr(1, 3, 24, 12);
-    buf(ti, gl.ELEMENT_ARRAY_BUFFER);
-    gl.bindVertexArray(null);
-
-    this.heightTex = gl.createTexture();
-    gl.bindTexture(gl.TEXTURE_2D, this.heightTex);
-    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R16F, N, N, 0, gl.RED, gl.FLOAT, map.heights);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    this.buildTerrain();
 
     const shapeBufs = SHAPE_GEOS.map((g) => { const geo = g(); return { vb: buf(geo.verts), ib: buf(geo.idx, gl.ELEMENT_ARRAY_BUFFER), count: geo.idx.length, stride: 24 }; });
     gl.vertexAttrib1f(7, 1.0); // primitives have no baked AO
@@ -972,7 +945,7 @@ export class Renderer {
   // (broadleaf and birch), b bushes. The terrain lays forest floor under it (needles, leaf litter, shade) and the
   // grass thins out beneath the trees.
   bakeVegetation() {
-    const gl = this.gl, S = 512, px = new Float32Array(S * S * 3), k = S / MAP_SIZE;
+    const gl = this.gl, S = mapTex(512), px = new Float32Array(S * S * 3), k = S / MAP_SIZE;
     const splat = (x, z, r, ch, w) => {
       const cx = (x + MAP_SIZE / 2) * k, cz = (z + MAP_SIZE / 2) * k, R = r * k;
       for (let j = Math.max(0, Math.floor(cz - R)); j <= Math.min(S - 1, Math.ceil(cz + R)); j++)
@@ -996,6 +969,16 @@ export class Renderer {
 
   setMap(map) {
     this.map = map;
+    const resized = map.size !== MAP_SIZE || map.res !== MAP_RES;
+    MAP_SIZE = map.size; MAP_RES = map.res;
+    if (resized) {   // a level of another size: its own terrain mesh and height texture, and map-wide textures to match
+      FX_SIZE = mapTex(1024);
+      this.buildTerrain();
+      const gl = this.gl;
+      gl.deleteTexture(this.vegTex); this.vegTex = null;
+      gl.deleteTexture(this.fieldTex); this.bakeTerrainFields();
+      gl.deleteTexture(this.fxTex); gl.deleteFramebuffer(this.fxFbo); this.createGroundFx();
+    }
     this.setFoliage();
     this.prepareProps();
     this.reserveInstances(this.glassSet, map.boxes.filter((b) => b.kind === KIND.GLASS).length);
@@ -1004,6 +987,50 @@ export class Renderer {
     this.createRoadTex();
     this.clearGroundFx();
     this.updateTerrain(null);
+  }
+
+  // the terrain mesh and height texture, for the current level's grid (rebuilt by setMap when a level of another
+  // size loads)
+  buildTerrain() {
+    const gl = this.gl, map = this.map;
+    const mkVAO = () => { const v = gl.createVertexArray(); gl.bindVertexArray(v); return v; };
+    const buf = (data, target = gl.ARRAY_BUFFER, usage = gl.STATIC_DRAW) => { const b = gl.createBuffer(); gl.bindBuffer(target, b); gl.bufferData(target, data, usage); return b; };
+    const attr = (loc, size, stride, off, div = 0) => { gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, size, gl.FLOAT, false, stride, off); gl.vertexAttribDivisor(loc, div); };
+    if (this.terrain) { gl.deleteVertexArray(this.terrain.vao); gl.deleteBuffer(this.terrain.vb); gl.deleteBuffer(this.terrain.ib); }
+    if (this.heightTex) gl.deleteTexture(this.heightTex);
+    // Terrain (dynamic: craters deform it)
+    const N = MAP_RES + 1;
+    this.terrainVerts = new Float32Array(N * N * 6);
+    this.writeTerrainVerts(0, 0, MAP_RES, MAP_RES);
+    // indices grouped in square chunks (row-major), so the main pass can draw just the chunks in the view frustum;
+    // neighbouring visible chunks of a row are contiguous and go out as one draw
+    const CH = TERRAIN_CHUNK, NC = Math.ceil(MAP_RES / CH);
+    const ti = new Uint32Array(MAP_RES * MAP_RES * 6);
+    let o = 0;
+    const chunks = [];
+    for (let cj = 0; cj < NC; cj++) for (let ci = 0; ci < NC; ci++) {
+      const off = o;
+      for (let j = cj * CH; j < Math.min(MAP_RES, (cj + 1) * CH); j++) for (let i = ci * CH; i < Math.min(MAP_RES, (ci + 1) * CH); i++) {
+        const v00 = j * N + i, v10 = v00 + 1, v01 = v00 + N, v11 = v01 + 1;
+        ti[o++] = v00; ti[o++] = v01; ti[o++] = v10;
+        ti[o++] = v11; ti[o++] = v10; ti[o++] = v01;
+      }
+      chunks.push({ ci, cj, off, count: o - off, x: 0, y: 0, z: 0, r: 0 });
+    }
+    this.terrain = { vao: mkVAO(), count: ti.length, chunks, NC };
+    this.terrainBounds(0, 0, NC - 1, NC - 1);
+    this.terrain.vb = buf(this.terrainVerts, gl.ARRAY_BUFFER, gl.DYNAMIC_DRAW); attr(0, 3, 24, 0); attr(1, 3, 24, 12);
+    this.terrain.ib = buf(ti, gl.ELEMENT_ARRAY_BUFFER);
+    gl.bindVertexArray(null);
+
+    this.heightTex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, this.heightTex);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R16F, N, N, 0, gl.RED, gl.FLOAT, map.heights);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   }
 
   writeTerrainVerts(i0, j0, i1, j1) {
@@ -1089,7 +1116,7 @@ export class Renderer {
   // The terrain's large-scale noise fields over the whole map (FIELDGEN_FS), baked once: four texture channels instead
   // of four fbm evaluations per terrain pixel
   bakeTerrainFields() {
-    const gl = this.gl, S = 1024;
+    const gl = this.gl, S = mapTex(1024);
     const prog = new Program(gl, SH.FS_TRI_VS, SH.FIELDGEN_FS);
     this.fieldTex = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, this.fieldTex);
@@ -1976,14 +2003,15 @@ export class Renderer {
     gl.enable(gl.CULL_FACE);
 
     if (!this.padData) {   // vehicle depots: (x, z, yaw, type) - asphalt bays, helipads (terrain decals)
-      this.padData = new Float32Array(32);
-      (this.map.vehicleSpawns || []).slice(0, 8).forEach((sp, i) => this.padData.set([sp.x, sp.z, sp.yaw, sp.type], i * 4));
-      this.padCount = Math.min(8, (this.map.vehicleSpawns || []).length);
+      this.padData = new Float32Array(48);   // (the HQ depots: up to 12 pads; the cable car cabins and the jeeps parked out by buildings have none)
+      const pads = (this.map.vehicleSpawns || []).filter((sp) => sp.type !== 3 && !sp.field).slice(0, 12);
+      pads.forEach((sp, i) => this.padData.set([sp.x, sp.z, sp.yaw, sp.type], i * 4));
+      this.padCount = pads.length;
       // the chunks a pad reaches (~7 m from its centre) are drawn with the pad variant
       const R = 8;
       for (const c of this.terrain.chunks) {
         const hw = (TERRAIN_CHUNK * MAP_SIZE) / MAP_RES / 2;
-        c.pads = (this.map.vehicleSpawns || []).slice(0, 8).some((sp) => Math.abs(sp.x - c.x) < hw + R && Math.abs(sp.z - c.z) < hw + R);
+        c.pads = pads.some((sp) => Math.abs(sp.x - c.x) < hw + R && Math.abs(sp.z - c.z) < hw + R);
       }
     }
     // puddles need standing water: smoothstep(0.35, 0.8, uWet) in the shader is zero below 0.35
