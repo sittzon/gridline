@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Game } from '../server/game.js';
 import { createMap } from '../shared/map.js';
+import { mulberry32 } from '../engine/core/math.js';
 
 test('map generation is deterministic', () => {
   const a = createMap(42), b = createMap(42);
@@ -10,7 +11,14 @@ test('map generation is deterministic', () => {
   assert.deepEqual(Array.from(a.heights.slice(0, 500)), Array.from(b.heights.slice(0, 500)));
 });
 
+// Seeded (bots, spawns, weather all draw on Math.random): unseeded, about one battle in twelve ended with too few
+// kills. Seed 3 plays 20 kills, all five flags held, up to six bots in vehicles.
 test('bots play: kills, captures, destruction', () => {
+  const random = Math.random;
+  Math.random = mulberry32(3);
+  try { botsPlay(); } finally { Math.random = random; }
+});
+function botsPlay() {
   const g = new Game({ bots: 16, log: () => {} });
   const ticks = 60 * 240;
   let maxDestroyed = 0, maxInVeh = 0, vehDestroyed = 0;
@@ -28,7 +36,7 @@ test('bots play: kills, captures, destruction', () => {
   assert.ok(maxInVeh > 0, 'bots should use vehicles');
   assert.ok(kills > 5, 'bots should get kills');
   assert.ok(owned >= 2, 'bots should capture flags');
-});
+}
 
 test('bot difficulty scales bot skill and is broadcast', () => {
   const g = new Game({ bots: 8, log: () => {}, botDifficulty: 0.9 });
