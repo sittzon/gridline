@@ -33,6 +33,9 @@ const BOT_NAMES = ['Viper', 'Rook', 'Atlas', 'Kestrel', 'Nomad', 'Grim', 'Hex', 
 const RIFLE_VS_VEH = [0.5, 6, 4]; // rifle bullet damage per vehicle type
 const VHIST = 6; // tick, x, y, z, yaw, turret
 
+// generated battlefields kept above the seed ceiling (SEED_MAX) because they're liked: 1337, the first default map
+export const KEPT_SEEDS = new Set([1337]);
+
 const SESSION_TYPES = { events: S.EVENTS, snapshot: S.SNAPSHOT, delta: S.DELTA };
 
 class Player {
@@ -103,22 +106,28 @@ export class Game {
   }
 
   get seed() { return this.map.seed; }
-  // a level the server may play: an authored one, or a generated one whose seed is within seedMax (if set)
+  // a level the server may play: an authored one, or a generated one whose seed is within seedMax (if set) or is
+  // one of the KEPT_SEEDS
   levelAllowed(key) {
     if (!this.seedMax) return true;
     const k = parseLevelKey(key);
     if (k === null) return false;
     const n = typeof k === 'number' ? k : k.includes('@') ? Number(k.split('@')[0]) : null;
-    return n === null || (n >= 1 && n <= this.seedMax);
+    return n === null || (n >= 1 && n <= this.seedMax) || KEPT_SEEDS.has(n);
   }
   get seeds() { return this.levels.map((key) => levelDefinition(key).seed); }
   get nextLevel() {
     if (this.pendingLevel != null) return this.pendingLevel;
     if (!this.mapRotation) return this.map.level;
-    // the next in the rotation, but a different biome where the rotation has one: each round a change of scenery
-    const n = this.levels.length, here = this.map.biome;
-    for (let k = 1; k < n; k++) { const key = this.levels[(this.levelIndex + k) % n]; if (levelBiome(key) !== here) return key; }
-    return this.levels[(this.levelIndex + 1) % n];   // (all one biome: just the next)
+    // The next in the rotation, but always another biome where the rotation has one: each round a change of scenery.
+    // If the next is the same land as this one, the nearest later level of another biome swaps places with it, so
+    // the one passed over comes up later instead of being skipped every time. (Idempotent: once swapped, the next
+    // is of another biome and nothing moves.)
+    const L = this.levels, n = L.length, here = this.map.biome, i = (this.levelIndex + 1) % n;
+    if (levelBiome(L[i]) === here) {
+      for (let k = 2; k < n; k++) { const j = (this.levelIndex + k) % n; if (levelBiome(L[j]) !== here) { [L[i], L[j]] = [L[j], L[i]]; break; } }
+    }
+    return L[i];   // (all one biome: just the next)
   }
 
   makeVehicle(id, sp) {

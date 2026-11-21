@@ -1499,6 +1499,23 @@ test('alpine summer: the winter\'s valley in green - open water, a treeline unde
   assert.ok(same / Math.ceil(w.heights.length / 97) > 0.9, 'the same land as the winter');
 });
 
+test('map rotation: a different biome every round, and no level passed over for good', () => {
+  const play = (seeds, rounds) => {
+    const g = new Game({ seed: seeds[0], seeds, seedMax: 100, mapRotation: true, bots: 0, log: () => {} });
+    const seq = [[g.map.level, g.map.biome]];
+    for (let r = 1; r < rounds; r++) { g.resetRound(); seq.push([g.map.level, g.map.biome]); }
+    return seq;
+  };
+  const def = play([1337, 18, 42, 99, 20], 7);   // the server's default rotation (DEFAULT_ROTATION in server/index.js)
+  assert.deepEqual(def.map(([l]) => l), [1337, 18, 42, 99, 20, 1337, 18]);
+  assert.deepEqual(def.slice(0, 5).map(([, b]) => b), ['countryside', 'alpineWinter', 'islands', 'desert', 'alpineSummer']);
+  // two countryside levels side by side (7, 3) and one alpine winter (18): the biome still changes every round, and
+  // 3 is played instead of skipped each time
+  const mixed = play([7, 3, 18], 9);
+  for (let i = 1; i < mixed.length; i++) assert.notEqual(mixed[i][1], mixed[i - 1][1], `round ${i}: ${mixed[i - 1][0]} -> ${mixed[i][0]}`);
+  assert.ok(mixed.some(([l]) => l === 3) && mixed.some(([l]) => l === 7), 'both countryside levels come up');
+});
+
 test('seed ceiling: with seedMax the rotation stays in 1..seedMax and higher seeds are refused; 0 lifts it', () => {
   const g = new Game({ seed: 7, seedMax: 100, mapRotation: true, bots: 0, log: () => {} });
   for (const key of g.levels) assert.ok(g.levelAllowed(key), `${key} in range`);
@@ -1507,7 +1524,11 @@ test('seed ceiling: with seedMax the rotation stays in 1..seedMax and higher see
   assert.equal(g.levelAllowed('133@alpineWinter'), false, 'a seed@biome key counts its seed');
   assert.equal(g.levelAllowed('99@alpineWinter'), true);
   assert.equal(g.levelAllowed('kiln-crossing'), true, 'authored levels always');
-  assert.throws(() => new Game({ seed: 1337, seedMax: 100, bots: 0, log: () => {} }), /SEED_MAX/);
+  assert.throws(() => new Game({ seed: 1338, seedMax: 100, bots: 0, log: () => {} }), /SEED_MAX/);
+  const kept = new Game({ seed: 1337, seedMax: 100, mapRotation: true, bots: 0, log: () => {} });
+  assert.equal(kept.levels[0], 1337, 'a kept seed (KEPT_SEEDS) starts despite the ceiling');
+  for (const key of kept.levels.slice(1)) assert.ok(typeof key !== 'number' || key <= 100, `the rest of its rotation folds into range (${key})`);
+  assert.equal(kept.levelAllowed(1337), true); assert.equal(kept.levelAllowed('1337@desert'), true);
   const big = new Game({ seed: 1337, seedMax: 5000, bots: 0, log: () => {} });
   assert.equal(big.map.seed, 1337, 'a higher ceiling lets it in');
   assert.ok(new Game({ seed: 1337, bots: 0, log: () => {} }).levelAllowed(4000000000), 'no ceiling: any seed');
