@@ -94,14 +94,16 @@ function drawSoldier(p, key) {
   if (!st) { st = {}; charState.set(key, st); }
   st.seen = G.time;
   const dead = p.dead || 0;
-  // Animation detail: a full skeleton (clips, IK, weapon) every frame only up close. Further off, or out of view
-  // (shadows only), every 2nd-4th frame, staggered between soldiers; in between, the last pose is carried along with
-  // the soldier. Out of view beyond the shadows, nothing at all. (14 soldiers fully animated were most of a phone's frame.)
+  // Animation detail (phones and tablets): a full skeleton (clips, IK, weapon) every frame only up close. Further off,
+  // or out of view (shadows only), every 2nd-4th frame, staggered between soldiers; in between, the last pose is
+  // carried along with the soldier. (14 soldiers fully animated were most of a phone's frame.) A desktop animates every
+  // soldier every frame - the reduced rates read as a stutter in the gaits. Out of view beyond the shadows, nothing
+  // at all, everywhere.
   const eye0 = G.camEye || [p.x, p.y, p.z], dist = Math.hypot(p.x - eye0[0], p.y - eye0[1], p.z - eye0[2]);
   const seen = !renderer || !renderer.planes || renderer.sphereVisible(p.x, p.y + 1, p.z, 2.5);
   if (!seen && dist > 90) return;
   const low = settings.quality === 'low';
-  const every = (dead > 0 && dead < 1) || dist < 14 ? 1 : !seen ? 4 : dist < (low ? 24 : 38) ? 2 : low ? 4 : 3;
+  const every = !input.isTouch || (dead > 0 && dead < 1) || dist < 14 ? 1 : !seen ? 4 : dist < (low ? 24 : 38) ? 2 : low ? 4 : 3;
   const dtF = G.frameDt || 0.016;
   st.dtAcc = (st.dtAcc || 0) + dtF;
   const state = `${def.name}|${dead >= 0.5}|${!!p.seated}|${!!p.wheel}|${p.weapon || 0}`;
