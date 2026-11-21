@@ -11,6 +11,7 @@ import { Input, CONTROLS } from './input.js';
 import { Net } from './net.js';
 import { InputQueue, absorbError, decayError } from '/engine/client/predict.js';
 import { EventTimeline } from '/engine/client/timeline.js';
+import { registerWorker, reloadForUpdate, installPrompt } from '/engine/client/pwa.js';
 import { Hud, TEAM_CSS, gridRef, setKeyLabel, kbd } from './hud.js';
 import { CABLE, PIPE, createMap, resetMap, deformCrater, doorAt, setDoor, DOOR_W, DOOR_H, WATER_LEVEL, KIND,  impactSurface, ROAD_HALF, BRIDGE_HALF, TOWER, TOWER_FEET, TOWER_BREAKS, towerHalf, towerDirVec, towerLay, toppleTower, landTower, TOWER_TICKETS } from '/shared/map.js';
 // the current level's size and play bounds (levels can differ in size; set by initWorld)
@@ -3979,47 +3980,21 @@ fetch('/api/status').then((r) => r.json()).then((s) => {
   if (G.round === null && typeof s.time === 'number') { G.menuHour = s.time; G.env.time = s.time; G.env.rain = rain; G.env.cloud = cloud; G.env.wet = rain; }
 }).catch(() => { $('#serverInfo').textContent = 'Server offline — retrying'; if (!map) initWorld(1337); });
 
-// The server runs a different protocol (a new build): fetch the new files and reload, by ourselves. The service worker
-// serves from its cache, so it's updated first (the new one installs, takes over, and its cache has the new build);
-// we reload once it has, or after a few seconds regardless. A client newer than the server (the server not restarted
-// yet) would reload for ever, so at most two tries a minute; then it says so and tries again in a while.
+// The server runs a different protocol (a new build): the engine updates the service worker and reloads onto the new
+// build (title screen or in game), at most two tries a minute so a client newer than its server doesn't loop.
 function protocolReload() {
-  let tries = [];
-  try { tries = JSON.parse(sessionStorage.getItem('gl.protoReload') || '[]').filter((t) => Date.now() - t < 60000); } catch {}
-  if (tries.length >= 2) {
-    hud.setConn('Server is on a different version — retrying shortly');
-    setTimeout(() => { try { sessionStorage.removeItem('gl.protoReload'); } catch {} location.reload(); }, 45000);
-    return false;
-  }
-  try { sessionStorage.setItem('gl.protoReload', JSON.stringify([...tries, Date.now()])); } catch {}
-  hud.setConn('Updating to the new version…');
-  if (G.inGame) hud.notice('UPDATING TO THE NEW VERSION', '#f2c14e', 6, 3);
-  let done = false;
-  const go = () => { if (!done) { done = true; location.reload(); } };
-  if ('serviceWorker' in navigator && navigator.serviceWorker.controller) {
-    navigator.serviceWorker.addEventListener('controllerchange', go);
-    navigator.serviceWorker.getRegistration().then(async (reg) => {
-      if (!reg) return go();
-      await reg.update();
-      if (!reg.installing && !reg.waiting) go();   // nothing new to install: the cache already has this build
-    }).catch(go);
-    setTimeout(go, 10000);   // (an install that hangs)
-  } else setTimeout(go, 300);
-  return true;
-}
-
-if ('serviceWorker' in navigator) {
-  const hadController = !!navigator.serviceWorker.controller;
-  navigator.serviceWorker.register('/sw.js').then((reg) => setInterval(() => reg.update().catch(() => {}), 5 * 60 * 1000)).catch(() => {});
-  navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (!hadController) return;
-    if (!G.inGame) location.reload();
-    else hud.notice('UPDATE READY — RELOAD AFTER THIS ROUND', '#f2c14e', 6, 3);
+  return reloadForUpdate({
+    key: 'gl.protoReload',
+    onLimit: () => hud.setConn('Server is on a different version — retrying shortly'),
+    onStart: () => { hud.setConn('Updating to the new version…'); if (G.inGame) hud.notice('UPDATING TO THE NEW VERSION', '#f2c14e', 6, 3); },
   });
 }
-let installEvt = null;
-addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvt = e; $('#install').hidden = false; });
-$('#install').addEventListener('click', async () => { if (!installEvt) return; installEvt.prompt(); installEvt = null; $('#install').hidden = true; });
+
+registerWorker({ onUpdate: () => { if (!G.inGame) location.reload(); else hud.notice('UPDATE READY — RELOAD AFTER THIS ROUND', '#f2c14e', 6, 3); } });
+installPrompt((prompt) => {
+  $('#install').hidden = false;
+  $('#install').onclick = () => { prompt(); $('#install').hidden = true; };
+});
 
 addEventListener('resize', () => renderer?.resize());
 // the frame loop starts at once; the refresh-rate probe runs alongside it (holding the loop back for its 16 refreshes

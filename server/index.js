@@ -53,7 +53,7 @@ const SECURITY_HEADERS = {
 const statics = createStaticHost({
   mounts: [['/engine/core/', join(ROOT, 'engine', 'core')], ['/engine/wire/', join(ROOT, 'engine', 'wire')], ['/engine/client/', join(ROOT, 'engine', 'client')], ['/shared/', join(ROOT, 'shared')], ['/', join(ROOT, 'public')]],
   dev: DEV, headers: SECURITY_HEADERS, log,
-  sw: { template: join(ROOT, 'engine', 'pwa', 'sw.js'), name: 'gridline' },
+  sw: { name: 'gridline', lazy: ['/models/'] },   // the model files download when the game asks for them
 });
 
 function adminCommand(c) {

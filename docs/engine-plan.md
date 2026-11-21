@@ -23,8 +23,8 @@ disk, the Dockerfile copies them, and nothing needs `npm install`. Engine fixes 
   - `engine/wire/delta.js`: `deltaEncode` / `deltaDecode` and `SnapshotBaselines`, which now takes the snapshot and
     delta message type bytes as options (`shared/protocol.js` subclasses it with Gridline's `S.SNAPSHOT` / `S.DELTA`).
   - `engine/core/math.js` (was `shared/math.js`): clamp/lerp, seeded RNG, noise, `mat4`, `rayAABB`.
-  - `engine/pwa/sw.js` (was `public/sw.js`): the service-worker template; the server injects `__NAME__`,
-    `__VERSION__` and `__ASSETS__`.
+  - `engine/pwa/sw.js` (was `public/sw.js`): the service-worker template; the server injects its config
+    (since Phase 3: name, version, assets, lazy and bypassed prefixes, shell).
 - **Generic, but tangled with game code:**
   - `Game.broadcast()` (`server/game.js`): per-client framing, delta against the acknowledged snapshot, the
     32-snapshot history and backpressure cut-offs are engine logic, interleaved with the soldier/vehicle encoding.
@@ -96,7 +96,13 @@ Each phase ends with `npm test` green, the fingerprint GOLDEN unchanged and byte
    `timeline.js` - `EventTimeline`. `reconcile()` itself stays in `main.js`: its vehicle, seat, death and spawn
    cases are Gridline's.)*
 3. **PWA and update flow.** Make the service worker and the version-mismatch reload configurable: asset list,
-   cache name, the URL prefixes it must not cache (`/ws`, `/api`).
+   cache name, the URL prefixes it must not cache (`/ws`, `/api`). *(done: the template takes one injected config - `name`, `version`,
+   `assets`, `lazy` (prefixes downloaded on first use, Gridline's `/models/`), `bypass` (default `/ws`, `/api`,
+   `/healthz`) and `shell` (`/index.html`) - from `createStaticHost`'s `sw` option, which defaults to the engine's own
+   template. `engine/client/pwa.js`: `registerWorker` (periodic update check, `onUpdate` when a deploy takes over an
+   open page), `reloadForUpdate` (update the worker, reload onto the new build, at most two tries a minute) and
+   `installPrompt`; `protocolReload` in `main.js` is now a call to it with Gridline's messages.
+   `test/engine-pwa.test.js` runs the generated worker.)*
 4. **Platform.** Input, audio core, mesh loader and devtools become engine code plus Gridline's settings
    (`CONTROLS`, sounds, `RELOAD_KEYS`).
 5. **Rendering infrastructure** (riskiest). Move `Program`, the registry and `startShaders` into the engine; the
@@ -142,6 +148,15 @@ Phase 2 (client netcode), against the same baseline:
 The live `remote+events` stage read 0.15-0.17 ms on the baseline and 0.18-0.23 ms on the branch, but the two
 battles were not the same (bots, events, frame counts) and the code that changed in that stage costs nanoseconds
 (the micro-benchmark), so that gap is the battles, not the engine.
+
+Phase 3 (PWA and update flow) changes no tick or frame code (the worker is built at startup, the update helpers run
+on a deploy); timed anyway, medians of 5 alternating `bench-server.js --ticks 6000` runs and 3 `bench-client.js` runs
+(the bench's default load, lighter than the table above):
+
+| | game.update() | broadcast / snapshot | p99 tick | `net.js` per snapshot |
+|---|---|---|---|---|
+| baseline `53901fe` | 0.0616 ms | 0.0985 ms | 0.269 ms | 2.30 µs |
+| Phase 3 | 0.0613 ms | 0.0982 ms | 0.269 ms | 2.31 µs |
 
 ## Risks
 

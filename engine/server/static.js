@@ -6,7 +6,8 @@
 // mtime); a large file is compressed in the background (zlib's thread pool) and served uncompressed meanwhile,
 // never on the thread a game loop shares.
 import { readFileSync, readdirSync, statSync, existsSync } from 'node:fs';
-import { join, extname, resolve, sep } from 'node:path';
+import { join, extname, resolve, sep, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { gzipSync, brotliCompressSync, gzip as gzipAsync, brotliCompress as brotliAsync, constants as zc } from 'node:zlib';
 import { createHash } from 'node:crypto';
 
@@ -15,14 +16,20 @@ export const MIME = {
   '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.svg': 'image/svg+xml',
   '.ico': 'image/x-icon', '.txt': 'text/plain; charset=utf-8', '.woff2': 'font/woff2', '.bin': 'application/octet-stream', '.webp': 'image/webp',
 };
+const SW_TEMPLATE = join(dirname(fileURLToPath(import.meta.url)), '..', 'pwa', 'sw.js');
 const COMPRESSIBLE = new Set(['.html', '.js', '.css', '.json', '.webmanifest', '.svg', '.txt', '.bin']);
 
 // mounts: [[urlPrefix, dir], ...], most specific first ('/' last)
-// sw: { template (file path), name (cache name prefix), path = '/sw.js' }: the template's __NAME__, __VERSION__ and
-//     __ASSETS__ are filled in; it is served with Service-Worker-Allowed: /
+// sw: the service worker built from a template (engine/pwa/sw.js unless `template` names another), served with
+//     Service-Worker-Allowed: / at `path`:
+//     { name (cache name prefix), path = '/sw.js', template, lazy = [] (URL prefixes downloaded on first use, not at
+//       install), bypass = ['/ws', '/api', '/healthz'] (URL prefixes the worker never answers), shell = '/index.html'
+//       (what navigations get) }
+//     The template's CONFIG placeholder becomes { name, version, assets, lazy, bypass, shell }.
 // headers: extra headers on every static response and 404 (security headers)
 export function createStaticHost({ mounts, dev = false, sw = null, headers = {}, log = console.log }) {
   const swPath = sw?.path || '/sw.js';
+  const swConf = sw && { template: SW_TEMPLATE, lazy: [], bypass: ['/ws', '/api', '/healthz'], shell: '/index.html', ...sw };
   const cache = new Map(), devCache = new Map();
 
   function loadFile(abs, compress = true) {
@@ -85,8 +92,9 @@ export function createStaticHost({ mounts, dev = false, sw = null, headers = {},
     const h = createHash('sha1');
     for (const u of assets) h.update(u + (dev ? statSync(files.get(u)).mtimeMs : cache.get(u).etag));
     const version = h.digest('hex').slice(0, 12);
-    const src = readFileSync(sw.template, 'utf8')
-      .replace('__NAME__', sw.name).replace('__VERSION__', version).replace('__ASSETS__', JSON.stringify(['/', ...assets]));
+    const { name, lazy, bypass, shell } = swConf;
+    const config = JSON.stringify({ name, version, assets: ['/', ...assets], lazy, bypass, shell });
+    const src = readFileSync(swConf.template, 'utf8').replace('__CONFIG__', () => config);
     const body = Buffer.from(src);
     return { body, type: MIME['.js'], etag: `"${version}"`, gz: gzipSync(body), br: brotliCompressSync(body) };
   }
