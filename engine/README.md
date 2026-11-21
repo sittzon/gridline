@@ -20,7 +20,8 @@ npm run arena          # the example game on http://localhost:8090 (PORT, BOTS)
   the snapshot format.
 - `server.js`: the authoritative game (60 Hz, 20 snapshots a second, bots) on the static host, WebSocket endpoint,
   snapshot sessions and loop.
-- `client/net.js`: `ArenaNet` (a `Connection`) and `ArenaClient`: prediction, reconciliation, the event timeline.
+- `client/net.js`: `ArenaNet` (a `Connection`) and `ArenaClient`: prediction, reconciliation, the event timeline,
+  per-player tracks (Arena uses interest management: far players are refreshed every 2nd / 3rd snapshot).
   It has no DOM, so `test/arena.test.js` runs it headless against a real server.
 - `public/main.js`: the page: `InputDevices` without pointer lock, interpolation, `AudioCore` sounds,
   `AdaptiveQuality`, the service worker and the reload onto a new version.
@@ -39,6 +40,7 @@ relative imports resolve the same in Node and the browser. Serve everything exce
   - `sockets.js`: `attachWebSockets(server, { path, allowedOrigins, maxPerIp, trustProxy, maxPayload, onConnection })`, with liveness pings.
   - `session.js`: `EventQueue`, `SnapshotSession` (per connection: events, then the snapshot as a delta against the newest one the client confirmed; backpressure: skips snapshots, then cuts), `createNetStats`.
   - `loop.js`: `startLoop({ rate, step, bytes, log })`: fixed steps, catch-up, timing; `stop()`.
+  - `interest.js` (opt-in): `Interest` (distance tiers: refresh every n snapshots), `RecordFrame` (the snapshot's entity records, written once and stamped with the tick their content last changed), `RecordView` (per client: fresh records where due, the confirmed snapshot's bytes elsewhere, so held entities cost nothing in the delta).
   - `static.js`: `createStaticHost({ mounts, dev, sw, headers, log })`: brotli / gzip, ETags, a dev mode that reads from disk, and the generated service worker (`sw: { name, path, template, lazy, bypass, shell }`).
   - `http.js`: `sendJson`, `fromLoopback`, `adminRoute` (loopback-only admin commands), `lanAddresses`.
 - `pwa/sw.js`: the service-worker template the host fills in (cache name, version = hash of every asset, the asset
@@ -48,6 +50,7 @@ relative imports resolve the same in Node and the browser. Serve everything exce
   - `snapshots.js`: `SnapshotBuffer` (in tick order; `sample(renderTick)` gives the pair to interpolate).
   - `predict.js`: `InputQueue` (unconfirmed inputs: `push`, `ack(seq)`, `replay(fn)`), `absorbError` / `decayError` (the visual offset that hides a correction).
   - `timeline.js`: `EventTimeline` (world events held until the interpolated timeline reaches them).
+  - `tracks.js`: `EntityTracks` and `sampleTick` (each entity interpolated between its own samples, for snapshots with interest management).
   - `pwa.js`: `registerWorker`, `reloadForUpdate` (update the worker and reload onto a new build; at most twice a minute), `installPrompt`.
 - `input/`: `devices.js` (`InputDevices`: keyboard, mouse with or without pointer lock, a game-drawn pointer, gamepad with Xbox / PlayStation names, touch stick and look drag) and `menu.js` (`PadMenu`, `VirtualCursor`: HTML menus worked by pad or by the captured mouse).
 - `audio/core.js`: `AudioCore`: master bus, compressor, `muffle()`, noise buffers, reverb, echo, the listener, `_chain` (a positional one-shot with distance low-pass, speed-of-sound delay and a voice limit), `_noise` / `_tone` / `_metal`, `_loop` / `_voiceOut`.
@@ -84,6 +87,11 @@ are rebuilt). Push what you decode with `pushSnapshot`, and draw others at `serv
   service worker.
 - **Two timelines.** World events (shots, explosions) go on the `EventTimeline` and play when the interpolated view
   reaches them, in step with the bodies drawn there. Personal events (your hits, your damage) play at once.
+- **Interest management is a trade.** It saves bandwidth but assembles the entity part of each snapshot per client
+  instead of once. Measured in Gridline (32 bots, 16 clients): 12-23% less per client for about 15% more server time
+  per tick, so Gridline doesn't use it. It pays where bandwidth is scarce or the world is large and crowded. A held
+  record must repeat the bytes of the snapshot the client *confirmed* (the delta's baseline); repeating what was last
+  sent saves nothing, because confirmations arrive a few snapshots late.
 - **Server authority.** The server decides outcomes (hits, damage, scores); the client only predicts its own
   movement and shows its own shots at once.
 

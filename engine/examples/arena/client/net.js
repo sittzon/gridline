@@ -3,8 +3,9 @@
 import { Connection } from '../../../client/connection.js';
 import { InputQueue, absorbError, decayError } from '../../../client/predict.js';
 import { EventTimeline } from '../../../client/timeline.js';
+import { EntityTracks } from '../../../client/tracks.js';
 import { Writer } from '../../../wire/codec.js';
-import { VERSION, TICK_MS, SNAPSHOT_EVERY, C, S, E, quantizeInput, writeInput, step, readSelf, readCommon } from '../shared/game.js';
+import { VERSION, TICK_MS, SNAPSHOT_EVERY, C, S, E, quantizeInput, writeInput, step, readSelf, readPlayers } from '../shared/game.js';
 
 export class ArenaNet extends Connection {
   constructor(handlers, opts = {}) {
@@ -36,6 +37,7 @@ export class ArenaNet extends Connection {
 //   input(raw)        once a tick: { mx, mz, aim, buttons } -> stepped at once, sent with the two before it
 //   snapshot (auto)   correct the prediction and replay what the server hasn't applied yet
 //   frame(dt)         decay the visual correction; draw the player at self + offset
+//   others(renderTick) the other players, each interpolated between its own samples (far ones arrive less often)
 export class ArenaClient {
   constructor({ url = null, name = 'Player', onEvent = null, onKick = null } = {}) {
     this.self = { x: 0, z: 0, aim: 0, alive: false };
@@ -43,6 +45,8 @@ export class ArenaClient {
     this.pending = new InputQueue(180);
     this.events = new EventTimeline({ lead: SNAPSHOT_EVERY, max: 200 });
     this.last = null;   // the newest snapshot: { tick, self, players }
+    this.tracks = new EntityTracks({ snapshotEvery: SNAPSHOT_EVERY });
+    this.fresh = 0; this.held = 0;   // records received fresh / repeated (interest management at work)
     this.snapshots = 0;
     this.net = new ArenaNet({
       welcome: (w) => { this.id = w.id; this.pending.clear(); },
@@ -65,7 +69,9 @@ export class ArenaClient {
     return i;
   }
   onSnapshot(r) {
-    const tick = r.u32(), me = readSelf(r), players = readCommon(r);
+    const tick = r.u32(), me = readSelf(r), players = readPlayers(r, tick);
+    for (const p of players.values()) { if (this.tracks.push(p.id, p.tick, p)) this.fresh++; else this.held++; }
+    this.tracks.retain(players);
     this.snapshots++;
     this.last = { tick, self: me, players };
     this.net.pushSnapshot(this.last);
@@ -79,4 +85,12 @@ export class ArenaClient {
     else this.offset[0] = this.offset[2] = 0;
   }
   frame(dt) { decayError(this.offset, Math.exp(-dt * 12)); }
+  *others(renderTick) {
+    if (!this.last) return;
+    for (const id of this.last.players.keys()) {
+      if (id === this.id) continue;
+      const s = this.tracks.sample(id, renderTick);
+      if (s) yield s;
+    }
+  }
 }

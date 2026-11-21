@@ -4,7 +4,7 @@
 import { clamp } from '../../../core/math.js';
 import { Writer } from '../../../wire/codec.js';
 
-export const VERSION = 1;          // bump on any change to the messages or to step(): an old client is told to reload
+export const VERSION = 2;          // bump on any change to the messages or to step(): an old client is told to reload
 export const TICK_RATE = 60, TICK_MS = 1000 / TICK_RATE, DT = 1 / TICK_RATE;
 export const SNAPSHOT_EVERY = 3;   // 20 snapshots a second
 
@@ -60,21 +60,23 @@ export function rayBlocks(x, z, aim, max = ARENA.range) {
   return best;
 }
 
-// Snapshot body. The receiving player's own part first (the last input the server applied and its exact position),
-// then everyone, quantised (the part shared by all clients, written once a snapshot).
+// Snapshot body: the receiving player's own part (the last input the server applied and its exact position), then
+// everyone, quantised. Each record carries a stamp (the low byte of the tick its content last changed): with interest
+// management a far player's record is repeated between refreshes (engine/server/interest.js) and the client interpolates each
+// player between its own samples (engine/client/tracks.js).
+export const INTEREST = [[10, 1], [20, 2], [Infinity, 3]];   // metres -> refreshed every n snapshots
 export function writeSelf(w, p) { w.u32(p.lastSeq).u8(p.id).f32(p.x).f32(p.z).u8(p.alive ? 1 : 0); }
 export function readSelf(r) { return { lastSeq: r.u32(), id: r.u8(), x: r.f32(), z: r.f32(), alive: !!r.u8() }; }
-export function writeCommon(players) {
-  const w = new Writer(64 + players.length * 16);
-  w.u8(players.length);
-  for (const p of players) w.u8(p.id).u8((p.alive ? 1 : 0) | (p.bot ? 2 : 0)).pos(p.x).pos(p.z).u16(Math.round(((p.aim % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI) / (2 * Math.PI) * 65535)).u8(Math.max(0, p.hp)).u16(p.score).str(p.name);
-  return w.bytes().slice();
+// (byte 2 is the stamp, the tick the record's content last changed: RecordFrame fills it in)
+export function writePlayer(w, p) {
+  w.u8(p.id).u8((p.alive ? 1 : 0) | (p.bot ? 2 : 0)).u8(0).pos(p.x).pos(p.z).u16(Math.round(((p.aim % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI) / (2 * Math.PI) * 65535)).u8(Math.max(0, p.hp)).u16(p.score).str(p.name);
 }
-export function readCommon(r) {
+// -> Map id -> { id, tick (its stamp's), alive, bot, x, z, aim, hp, score, name }
+export function readPlayers(r, snapTick) {
   const n = r.u8(), out = new Map();
   for (let i = 0; i < n; i++) {
-    const id = r.u8(), f = r.u8();
-    out.set(id, { id, alive: !!(f & 1), bot: !!(f & 2), x: r.pos(), z: r.pos(), aim: r.u16() / 65535 * 2 * Math.PI, hp: r.u8(), score: r.u16(), name: r.str() });
+    const id = r.u8(), f = r.u8(), low = r.u8();
+    out.set(id, { id, tick: snapTick - ((snapTick - low) & 255), alive: !!(f & 1), bot: !!(f & 2), x: r.pos(), z: r.pos(), aim: r.u16() / 65535 * 2 * Math.PI, hp: r.u8(), score: r.u16(), name: r.str() });
   }
   return out;
 }

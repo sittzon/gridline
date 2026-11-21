@@ -13,12 +13,14 @@ import { mulberry32, wrapAngle } from '../../core/math.js';
 import { createStaticHost } from '../../server/static.js';
 import { attachWebSockets } from '../../server/sockets.js';
 import { EventQueue, SnapshotSession, createNetStats } from '../../server/session.js';
+import { Interest, RecordFrame, RecordView } from '../../server/interest.js';
 import { startLoop } from '../../server/loop.js';
 import { sendJson } from '../../server/http.js';
-import { VERSION, TICK_RATE, SNAPSHOT_EVERY, C, S, E, BTN, ARENA, SPAWNS, step, rayBlocks, readInput, writeSelf, writeCommon } from './shared/game.js';
+import { VERSION, TICK_RATE, SNAPSHOT_EVERY, C, S, E, BTN, ARENA, SPAWNS, INTEREST, step, rayBlocks, readInput, writeSelf, writePlayer } from './shared/game.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url)), ENGINE = join(HERE, '..', '..');
 const TYPES = { events: S.EVENTS, snapshot: S.SNAPSHOT, delta: S.DELTA };
+const EMPTY = new Uint8Array(0);
 const BOT_NAMES = ['Ada', 'Bram', 'Cleo', 'Dag', 'Edda', 'Finn', 'Gro', 'Hal'];
 
 export class Arena {
@@ -26,12 +28,13 @@ export class Arena {
     this.rng = mulberry32(seed);
     this.tick = 0; this.players = new Map(); this.nextId = 1;
     this.events = new EventQueue(512); this.stats = createNetStats();
+    this.interest = new Interest({ tiers: INTEREST }); this.frame = new RecordFrame({ stampAt: 2 }); this.refreshed = 0; this.records = 0;
     for (let i = 0; i < bots; i++) this.add(BOT_NAMES[i % BOT_NAMES.length], null);
   }
   add(name, conn) {
     const id = this.nextId++;
     const p = { id, name, conn, bot: !conn, x: 0, z: 0, aim: 0, alive: false, hp: 0, score: 0, lastSeq: 0, cooldown: 0, respawn: 1, token: randomBytes(8).toString('hex'), events: new EventQueue(64) };
-    if (conn) p.session = new SnapshotSession(conn, { types: TYPES, stats: this.stats });
+    if (conn) { p.session = new SnapshotSession(conn, { types: TYPES, stats: this.stats }); p.view = new RecordView(); }
     this.players.set(id, p);
     return p;
   }
@@ -82,11 +85,19 @@ export class Arena {
     }
     if (this.tick % SNAPSHOT_EVERY === 0) this.broadcast();
   }
+  // Every client gets every player, the far ones refreshed less often (INTEREST): a held record repeats the bytes
+  // that client was sent last, so it costs next to nothing in the delta.
   broadcast() {
-    const list = [...this.players.values()], common = writeCommon(list);
+    const list = [...this.players.values()], frame = this.frame.begin(this.tick), tick = this.tick, snap = tick / SNAPSHOT_EVERY;
+    for (const p of list) frame.add(p.id, (w) => writePlayer(w, p));
     for (const p of list) {
       if (!p.session) continue;
-      p.session.flush(this.tick, this.events, p.events, (w) => writeSelf(w, p), common);
+      p.session.flush(tick, this.events, p.events, (w) => {
+        writeSelf(w, p);
+        w.u8(frame.count);
+        this.refreshed += p.view.write(w, frame, (id) => { const q = this.players.get(id); const dx = q.x - p.x, dz = q.z - p.z; return id === p.id || this.interest.dueSq(dx * dx + dz * dz, id, snap); }, tick, p.session.ackTick);
+        this.records += frame.count;
+      }, EMPTY);
     }
     this.events.reset();
   }
@@ -109,7 +120,7 @@ export class Arena {
         if (r.u8() !== VERSION) { conn.send(new Writer(32).u8(S.KICK).str('out of date').bytes()); return conn.close(4002, 'version'); }
         const token = r.str(), name = r.str().slice(0, 16) || 'Player';
         p = [...this.players.values()].find((q) => q.token === token && !q.bot) || null;
-        if (p) { p.conn = conn; p.session = new SnapshotSession(conn, { types: TYPES, stats: this.stats }); }   // a resume
+        if (p) { p.conn = conn; p.session = new SnapshotSession(conn, { types: TYPES, stats: this.stats }); p.view = new RecordView(); }   // a resume
         else p = this.add(name, conn);
         conn.send(new Writer(64).u8(S.WELCOME).u8(p.id).u32(this.tick).str(p.token).bytes());
       } catch { conn.close(4000, 'bad message'); }

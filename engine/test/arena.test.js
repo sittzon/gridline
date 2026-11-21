@@ -47,6 +47,8 @@ test('loopback: join, predict, deltas and events arrive, prediction ends on the 
     assert.ok(cl.net.offset !== null && Math.abs(cl.net.serverTick() - srv.game.tick) < 10, 'clock in sync with the server');
     assert.ok(seen.length > 0, 'world events (shots) arrive');
     assert.ok(cl.last.players.size >= 4, 'everyone in the snapshot');
+    assert.ok(cl.held > 0 && cl.fresh > 0, `far players are held between refreshes (${cl.fresh} fresh, ${cl.held} held)`);
+    assert.ok(srv.game.refreshed < srv.game.records, 'the server refreshes fewer records than it sends');
   } finally { cl.close(); await srv.close(); }
 });
 

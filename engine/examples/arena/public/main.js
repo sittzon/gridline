@@ -122,15 +122,10 @@ function draw(renderTick, dt) {
     g.strokeStyle = `rgba(242, 193, 78, ${1 - s.t / 0.15})`; g.lineWidth = Math.max(1, ppm * 0.06);
     g.beginPath(); g.moveTo(X(s.x), Y(s.z)); g.lineTo(X(s.x + Math.sin(s.aim) * s.dist), Y(s.z - Math.cos(s.aim) * s.dist)); g.stroke();
   }
-  // everyone else, interpolated between the two snapshots round renderTick
-  const pair = client.net.sample(renderTick);
-  if (pair) {
-    const [a, b, t] = pair;
-    for (const pa of a.players.values()) {
-      if (pa.id === client.id || !pa.alive) continue;
-      const pb = b.players.get(pa.id) || pa;
-      body(X(lerp(pa.x, pb.x, t)), Y(lerp(pa.z, pb.z, t)), lerpAngle(pa.aim, pb.aim, t), ppm, pa.bot ? '#c0564a' : '#d08a3c', pa.name, pa.hp);
-    }
+  // everyone else, each interpolated between its own samples (the far ones are refreshed less often)
+  for (const [pa, pb, t] of client.others(renderTick)) {
+    if (!pa.alive) continue;
+    body(X(lerp(pa.x, pb.x, t)), Y(lerp(pa.z, pb.z, t)), lerpAngle(pa.aim, pb.aim, t), ppm, pa.bot ? '#c0564a' : '#d08a3c', pa.name, pa.hp);
   }
   if (me.alive) body(W / 2, H / 2, aimNow(), ppm, '#7fb2d8', null, client.last?.players.get(client.id)?.hp ?? 100);
   const mine = client.last?.players.get(client.id);

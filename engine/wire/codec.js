@@ -26,6 +26,8 @@ export class Writer {
     if (b.length > 255) b = b.subarray(0, 255);
     this.u8(b.length); this.ensure(b.length); new Uint8Array(this.buf, this.o, b.length).set(b); this.o += b.length; return this;
   }
+  // append bytes as they are (a part shared between messages)
+  raw(u8) { this.ensure(u8.length); new Uint8Array(this.buf, this.o, u8.length).set(u8); this.o += u8.length; return this; }
   bytes() { return new Uint8Array(this.buf, 0, this.o); }
   reset() { this.o = 0; return this; }
 }

@@ -140,7 +140,11 @@ Each phase ends with `npm test` green, the fingerprint GOLDEN unchanged and byte
    re-adding it, `git subtree split --prefix engine --rejoin` gives the engine its own history (pushed to the
    repository at `../gridline-engine`) and records the join here, so `git subtree pull` / `push` work from then on.)*
 7. **Later, in the engine:** interest management and a WebTransport/UDP path (both on Gridline's roadmap), so
-   every game gets them.
+   every game gets them. *(interest management is in the engine and opt-in: `engine/server/interest.js` -
+   `Interest`, `RecordFrame`, `RecordView`; `engine/client/tracks.js` - `EntityTracks`, `sampleTick`;
+   `engine/test/interest.test.js`; Arena uses it. Gridline does not (see Timing): it cut bandwidth but cost server
+   time. Transport was left alone: Node 24 has no QUIC (`node:quic` isn't built in), so a WebTransport server
+   without dependencies isn't possible yet; WebRTC data channels need DTLS / SCTP / ICE, the same problem.)*
 
 ## Timing: the engine must not cost performance
 
@@ -219,6 +223,24 @@ draw counts per view on both), so the changed code was timed directly too, from 
 
 (A first pair taken on the branch straight after a bench read 0.227 / 0.148 ms against the baseline's 0.194 /
 0.122; repeated four times alternately, they were the same.)
+
+Phase 7 (interest management), tried in Gridline and measured against `main` (`5d1436b`) with
+`bench-server.js --ticks 6000 --bots 32`, alternating, medians. Bandwidth is now also reported averaged over every
+client (`kbAvgClientSec`), since client 0 alone may stay close to the fighting:
+
+| | `main` | tiers 160 / 320 m (every 1 / 2 / 3) | tiers 120 / 250 m (every 1 / 2 / 4) |
+|---|---|---|---|
+| KB/s per client (average) | 8.28 | 7.32 | 6.34 |
+| `game.update()` | 0.157 ms | 0.180 ms | 0.182 ms |
+| broadcast / snapshot | 0.16 ms | 0.23 ms | 0.23 ms |
+| p99 tick | 0.68 ms | 0.75 ms | 0.79 ms |
+
+The first design held records by repeating what each client was last sent: 28% of records held, bandwidth
+unchanged (the delta is against the snapshot the client confirmed, ~3 snapshots back, so the held bytes still
+differed). Holding the confirmed snapshot's bytes, with a stamp so the client ignores the older record, is what
+saves. The upper bound, nothing beyond 160 m ever refreshed, was 4.56 KB/s. The extra server time is the entity
+part of each snapshot assembled per client instead of once; with no wish for more server load, Gridline keeps the
+shared snapshot and the engine keeps interest management as an option.
 
 ## Risks
 

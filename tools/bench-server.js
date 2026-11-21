@@ -69,6 +69,10 @@ const out = {
   updateMs: +(total / TICKS).toFixed(4), broadcastMsPerSnapshot: +(bcast / (TICKS / 3)).toFixed(4),
   p99Ms: +per[Math.floor(per.length * 0.99)].toFixed(3), maxMs: +worst.toFixed(3),
   kbPerClientSec: +(conns[0].ws.bytes / 1024 / ((WARM + TICKS) / 60)).toFixed(2),
+  // the average over every player client (client 0 alone, above, may happen to stay close to the fighting)
+  kbAvgClientSec: +(conns.filter((c) => !c.viewer).reduce((a, c) => a + c.ws.bytes, 0) / CLIENTS / 1024 / ((WARM + TICKS) / 60)).toFixed(2),
+  // interest management (where the game has it): the share of soldier / vehicle records sent fresh, the rest held
+  ...(game.interestStats ? { freshShare: +(game.interestStats.fresh / Math.max(1, game.interestStats.records)).toFixed(3) } : {}),
 };
 if (process.argv.includes('--json')) console.log(JSON.stringify(out));
 else console.log(out);
