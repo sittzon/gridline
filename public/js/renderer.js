@@ -21,7 +21,8 @@ const TREE_STRIDE = 8;
 // map-wide textures keep their texels per metre on a level of another size (1024 at 400 m, 1536 at 600 m)
 const mapTex = (n) => Math.min(n * 2.5, Math.round(n * MAP_SIZE / 400 / 16) * 16);
 let FX_SIZE = 1024;
-const SHADOW_FADE = 0.8;   // seconds a re-cast shadow map takes to fade in over the previous one
+const SHADOW_FADE = 0.3;       // shortest fade of a re-cast shadow map in over the previous one (s): low sun, re-casting often
+const SHADOW_FADE_MAX = 1.6;   // longest: each fade lasts as long as the sun takes to move on a step, so they run into each other
 const GRASS_TILE = 16;
 const GRASS_NEAR_FULL = 2.5;   // m: near-field tiles starting closer than this get the full 14-strand clumps
 const TERRAIN_CHUNK = 16;   // terrain cells per culling chunk side (40 m)
@@ -1921,8 +1922,21 @@ export class Renderer {
     // the shadow camera only moves in coarse steps (sun direction quantised, centre snapped to 64 texels), so the
     // static casters can be rendered once into a cached depth map and reused until it moves or the world changes
     const L0 = this.shadowLight;
-    const turn = (this.relief || 0) >= 5 ? 0.02 : 0.006;   // re-cast for the sun every ~1.5 s of a 24-minute day (each fades in), relieved ~3x less often
-    if (!L0 || Math.abs(L0[0] - E.light[0]) + Math.abs(L0[1] - E.light[1]) + Math.abs(L0[2] - E.light[2]) > turn) this.shadowLight = [E.light[0], E.light[1], E.light[2]];
+    // re-cast for the sun when its shadows' edges would have moved about a blur width: a shadow's length goes as
+    // 1/sin^2 of the sun's height, so the step shrinks toward dusk and dawn (0.006 rad - every ~1.5 s of a 24-minute
+    // day - from ~30 degrees up, down to an eighth of that near the horizon), relieved ~3x less often. The next re-cast
+    // waits for the last fade to finish, and each fade lasts as long as the sun takes to move a step, so one runs
+    // straight into the next: the edges glide instead of standing still and then changing
+    const sunS = Math.max(0, E.light[1]);
+    const turn = ((this.relief || 0) >= 5 ? 0.02 : 0.006) * Math.min(1, Math.max(0.12, (sunS * sunS) / 0.25));
+    const faded = (this.shadowFade ?? 1) >= 1;
+    const moved = L0 ? Math.abs(L0[0] - E.light[0]) + Math.abs(L0[1] - E.light[1]) + Math.abs(L0[2] - E.light[2]) : 0;
+    if (!L0 || (faded && moved > turn)) {
+      // the next fade lasts as long as the sun takes to move a step at the rate it moved since the last re-cast
+      const dt = this.time - (this.shadowLightAt ?? -1e9);
+      this.shadowStepTime = moved > 0 && dt > 0 && dt < 30 ? (turn * dt) / moved : SHADOW_FADE_MAX;
+      this.shadowLight = [E.light[0], E.light[1], E.light[2]]; this.shadowLightAt = this.time;
+    }
     const D = this.shadowLight;
     mat4.lookAt(this.lightView, [D[0] * 320, D[1] * 320, D[2] * 320], [0, 0, 0], [0, 1, 0]);
     const cx = cam.pos[0] + fwd[0] * 35, cz = cam.pos[2] + fwd[2] * 35, cy = lerp(cam.pos[1], 4, this.overhead);
@@ -1939,7 +1953,9 @@ export class Renderer {
       if (this.shadowC && this.shadowLightKey && lightKey !== this.shadowLightKey) {
         [this.shadowStaticTex, this.shadowPrevStaticTex] = [this.shadowPrevStaticTex, this.shadowStaticTex];
         [this.shadowStaticFbo, this.shadowPrevStaticFbo] = [this.shadowPrevStaticFbo, this.shadowStaticFbo];
-        this.lightVPPrev.set(this.lightVP); this.shadowMatPrev.set(this.shadowMat); this.shadowFadeAt = this.time;
+        this.lightVPPrev.set(this.lightVP); this.shadowMatPrev.set(this.shadowMat);
+        this.shadowFadeLen = Math.min(SHADOW_FADE_MAX, Math.max(SHADOW_FADE, this.shadowStepTime ?? SHADOW_FADE_MAX));
+        this.shadowFadeAt = this.time;
       }
       this.shadowLightKey = lightKey;
       this.shadowKey = key; this.shadowStaticDirty = true; this.shadowMoved = true;
@@ -2017,7 +2033,7 @@ export class Renderer {
     this.drawFoliage(P.treeD);
     // fading from the previous light: its map gets this frame's moving casters too (so soldiers, vehicles and swaying
     // trees don't fade out and back), drawn with its camera over its static cache
-    this.shadowFade = this.shadowFadeAt < 0 ? 1 : Math.min(1, (this.time - this.shadowFadeAt) / SHADOW_FADE);
+    this.shadowFade = this.shadowFadeAt < 0 ? 1 : Math.min(1, (this.time - this.shadowFadeAt) / (this.shadowFadeLen || SHADOW_FADE));
     if (this.shadowFade < 1) {
       this.pmark('shadowFade');
       gl.activeTexture(gl.TEXTURE9); gl.bindTexture(gl.TEXTURE_2D, null); gl.activeTexture(gl.TEXTURE0);   // (not sampled while it's drawn into)
