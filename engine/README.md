@@ -1,37 +1,100 @@
-# Engine
+# fieldkit
 
-The reusable, game-independent part of Gridline: transport, wire codec, netcode, PWA delivery, input, audio,
-asset loading, devtools and rendering infrastructure. Plain ES modules, no dependencies, identical in Node and the browser where shared.
+An engine for browser multiplayer games: an authoritative Node server with delta snapshots, client-side prediction
+and interpolation, PWA delivery, input, audio and WebGL2 infrastructure. Plain ES modules and **no dependencies**:
+nothing to install, no bundler. The browser loads the modules as they are; the parts shared by server and client run
+identically in both. Node 20+ (22+ for a headless client, which uses Node's built-in `WebSocket`).
 
-- `core/` - math, seeded RNG, noise, `mat4`, ray tests (served at `/engine/core/`).
-- `wire/` - `codec.js` (`Writer` / `Reader`), `delta.js` (delta snapshots, `SnapshotBaselines`) (served at `/engine/wire/`).
-- `client/` - browser only (served at `/engine/client/`):
-  - `connection.js`: `Connection`, a resilient WebSocket session (reconnect with backoff, resume token, clock sync from ping/pong, jitter, delta snapshots rebuilt and confirmed). A game subclasses it with `hello()`, `readWelcome(r)`, `ackMessage(tick)`, `pingMessage()`, `message(type, r)`.
-  - `snapshots.js`: `SnapshotBuffer`, the snapshots an interpolating client renders between.
-  - `predict.js`: `InputQueue` (unconfirmed inputs, acked and replayed), `absorbError` / `decayError` (the visual offset that hides a correction).
-  - `timeline.js`: `EventTimeline`, world events held until the interpolated timeline reaches them.
-  - `pwa.js`: `registerWorker({ path, every, onUpdate })`, `reloadForUpdate({ key, maxTries, retryAfter, timeout, onStart, onLimit })` (update the service worker and reload onto a new build, a version mismatch's cure; capped per minute), `installPrompt(onAvailable)`.
-- `input/` - browser only (served at `/engine/input/`):
-  - `devices.js`: `InputDevices`, keyboard / mouse / pointer lock (with fallback) / game-drawn pointer (`startCursor`) / gamepad (dead zone, edges, menu directions repeating as `PadUp`..., Xbox or PlayStation naming in `PAD`) / touch stick and look drag, look angles with sensitivity and invert. `label(key)` gives a hint's key cap for the device in use from the game's `padForKey`. A game subclasses it and overrides `keyDown`, `buttonDown`, `wheel`, `unlocked`, `padGame`, `padGone`; it sets `onLockChange`, `onCursor`, `onDevice`, `lockBlocked`.
-  - `menu.js`: `PadMenu` (a highlight worked by pad through any HTML menu: buttons, selects, sliders, `.tabs`) and `VirtualCursor` (the game's pointer while the mouse stays captured: hover, click, slider drag, scroll; install `handle` as `onCursor`).
-- `audio/` - `core.js`: `AudioCore`, the WebAudio graph (master, compressor, `muffle()` low-pass, white and brown noise, outdoor reverb, slap-back echo), the listener, `_chain` (a positional one-shot: distance low-pass, speed-of-sound delay, reverb send, a voice limit that background sounds skip), `_noise` / `_tone` / `_metal`, `_loop` / `_voiceOut`. A game subclasses it (`ready()` runs once the graph is up). Renders into an `OfflineAudioContext` for checks without speakers (served at `/engine/audio/`).
-- `assets/` - `meshes.js`: `loadMeshes(base, pre)`, a mesh pack (manifest + one binary of interleaved pos/normal/ao vertices and u16 indices; detail levels as `_l1` / `_l2` meshes) (served at `/engine/assets/`).
-- `devtools/` - `profiler.js`: `FrameProfiler` (`frame`, `mark(stage)`, `run(seconds)`: ms per frame by stage, nearly free while off), `BootLog` (startup steps) (served at `/engine/devtools/`).
-- `gfx/` - WebGL2 infrastructure (served at `/engine/gfx/`):
-  - `program.js`: `Program` (compiled when made, checked on first use so the driver compiles programs side by side; cached uniform locations; `m4` / `v3` / `v4` / `v2` / `f` / `i` setters), `glContext(canvas, attrs)`, `makePrograms(gl, table, head)`, `startPrograms(canvas, table, { head })` at page load and `takeEarly(canvas)` in the renderer.
-  - `device.js`: `deviceClass()` (desktop / tablet / phone), `RES_TARGET` (the pixel budget per class), `resScale(mode, ...)` ('auto' aside: a percentage or a named resolution), `presetDensity(q)`, `renderSize(cw, ch, scale)`.
-  - `adaptive.js`: `AdaptiveQuality`, dynamic resolution plus a relief ladder of effect levels, steered to the frame-rate target (see its header for the policy and the renderer interface it drives).
-  - `cull.js`: `extractPlanes(viewProj, planes)`, `sphereVisible(planes, x, y, z, r)`, `buildCells(data, n, stride, cell)` and `cullCells(cells, src, dst, stride, visible)` for instanced static geometry.
-  - `gputimer.js`: `GpuTimer`, per-pass GPU timing where `EXT_disjoint_timer_query_webgl2` exists.
-  - `geometry.js`: unit primitives (pos3 normal3): cube, `lathe`, cylinder, sphere, capsule, dome, pillow.
-- `server/` - Node only, never served:
+It came out of [Gridline](#where-it-comes-from), a combined-arms shooter, and is used there as a git subtree.
+
+```sh
+npm test               # the engine's tests (node:test)
+npm run arena          # the example game on http://localhost:8090 (PORT, BOTS)
+```
+
+## The example: Arena
+
+`examples/arena/` is a small top-down shooter that uses nothing but fieldkit, and the place to start reading:
+
+- `shared/game.js`: what server and client both run: message types, input quantisation, the deterministic `step()`,
+  the snapshot format.
+- `server.js`: the authoritative game (60 Hz, 20 snapshots a second, bots) on the static host, WebSocket endpoint,
+  snapshot sessions and loop.
+- `client/net.js`: `ArenaNet` (a `Connection`) and `ArenaClient`: prediction, reconciliation, the event timeline.
+  It has no DOM, so `test/arena.test.js` runs it headless against a real server.
+- `public/main.js`: the page: `InputDevices` without pointer lock, interpolation, `AudioCore` sounds,
+  `AdaptiveQuality`, the service worker and the reload onto a new version.
+
+## Modules
+
+The URL tree mirrors the file tree (`/core/`, `/wire/`, `/client/`, ...; Gridline mounts them under `/engine/`), so
+relative imports resolve the same in Node and the browser. Serve everything except `server/`, `pwa/` and `test/`.
+
+- `core/math.js`: clamp / lerp / angles, `mulberry32` (seeded RNG), noise, `mat4`, `rayAABB`.
+- `wire/`: `codec.js` (`Writer` / `Reader`, big-endian, `pos()` at 1/64 m), `delta.js` (`deltaEncode` /
+  `deltaDecode`: XOR against a confirmed body with zero-run packing; `SnapshotBaselines`, which rebuilds the exact
+  full snapshot on the client).
+- `server/` (Node only):
   - `ws.js`: an RFC 6455 WebSocket server.
   - `sockets.js`: `attachWebSockets(server, { path, allowedOrigins, maxPerIp, trustProxy, maxPayload, onConnection })`, with liveness pings.
-  - `session.js`: `EventQueue`, `SnapshotSession` (per connection: events, then the snapshot as a delta against the newest one the client confirmed; backpressure), `createNetStats`.
-  - `loop.js`: `startLoop({ rate, step, bytes, log })`, a fixed-step loop with tick timing.
-  - `static.js`: `createStaticHost({ mounts, dev, sw, headers, log })`, compressed static hosting and the generated service worker (`sw: { name, path, template, lazy, bypass, shell }`).
-  - `http.js`: `sendJson`, `fromLoopback`, `adminRoute`, `lanAddresses`.
-- `pwa/` - `sw.js`, the service-worker template; the host injects one config (`name`, `version` = hash of the assets, `assets`, `lazy` prefixes cached on first use instead of at install, `bypass` prefixes never answered, default `/ws` `/api` `/healthz`, and the navigation `shell`). Never served as is.
+  - `session.js`: `EventQueue`, `SnapshotSession` (per connection: events, then the snapshot as a delta against the newest one the client confirmed; backpressure: skips snapshots, then cuts), `createNetStats`.
+  - `loop.js`: `startLoop({ rate, step, bytes, log })`: fixed steps, catch-up, timing; `stop()`.
+  - `static.js`: `createStaticHost({ mounts, dev, sw, headers, log })`: brotli / gzip, ETags, a dev mode that reads from disk, and the generated service worker (`sw: { name, path, template, lazy, bypass, shell }`).
+  - `http.js`: `sendJson`, `fromLoopback`, `adminRoute` (loopback-only admin commands), `lanAddresses`.
+- `pwa/sw.js`: the service-worker template the host fills in (cache name, version = hash of every asset, the asset
+  list, `lazy` prefixes cached on first use, `bypass` prefixes left to the network, the navigation `shell`).
+- `client/` (browser; `connection.js` also headless):
+  - `connection.js`: `Connection`: connect, reconnect with backoff, resume by token, clock sync from ping / pong, jitter, delta snapshots rebuilt and confirmed. `url` option for a headless client.
+  - `snapshots.js`: `SnapshotBuffer` (in tick order; `sample(renderTick)` gives the pair to interpolate).
+  - `predict.js`: `InputQueue` (unconfirmed inputs: `push`, `ack(seq)`, `replay(fn)`), `absorbError` / `decayError` (the visual offset that hides a correction).
+  - `timeline.js`: `EventTimeline` (world events held until the interpolated timeline reaches them).
+  - `pwa.js`: `registerWorker`, `reloadForUpdate` (update the worker and reload onto a new build; at most twice a minute), `installPrompt`.
+- `input/`: `devices.js` (`InputDevices`: keyboard, mouse with or without pointer lock, a game-drawn pointer, gamepad with Xbox / PlayStation names, touch stick and look drag) and `menu.js` (`PadMenu`, `VirtualCursor`: HTML menus worked by pad or by the captured mouse).
+- `audio/core.js`: `AudioCore`: master bus, compressor, `muffle()`, noise buffers, reverb, echo, the listener, `_chain` (a positional one-shot with distance low-pass, speed-of-sound delay and a voice limit), `_noise` / `_tone` / `_metal`, `_loop` / `_voiceOut`.
+- `gfx/`: `program.js` (`Program`, `makePrograms`, `startPrograms` at page load / `takeEarly`), `device.js` (device class, pixel budget, render size), `adaptive.js` (`AdaptiveQuality`), `cull.js` (frustum, `buildCells` / `cullCells`), `gputimer.js`, `geometry.js` (unit primitives).
+- `assets/meshes.js`: `loadMeshes`, a mesh pack (manifest + one binary; detail levels as `_l1` / `_l2`).
+- `devtools/profiler.js`: `FrameProfiler` (ms per frame by stage, free while off), `BootLog`.
 
-Nothing in here may import from `shared/`, `server/` or `public/`. The plan and the phases are in
-`docs/engine-plan.md`. This directory becomes its own repository and comes back as a git subtree at the same path.
+## Writing a game on it
+
+**Server.** Make an `http.Server`, hand requests to `createStaticHost(...).serve`, attach `attachWebSockets` and
+step your game with `startLoop`. Give each joined client a `SnapshotSession` with your three type bytes (events,
+snapshot, delta). Every snapshot interval, call `session.flush(tick, globalEvents, clientEvents, writeBody, common)`:
+`writeBody(w)` writes that client's own part (at least the last input sequence you applied), and `common` is the
+part shared by everyone, written once. When a client acks a tick, pass it to `session.ack(tick)`. Reset the global
+`EventQueue` after the loop.
+
+**Client.** Subclass `Connection` with your `hello()`, `readWelcome(r)` (returning `{ tick, token, ... }`),
+`ackMessage(tick)`, `pingMessage()` and `message(type, r)`. The server answers pings with
+`[pong type] f64 the ping's time, f64 its tick`. Its `snapshot(r)` handler gets every snapshot as a full one (deltas
+are rebuilt). Push what you decode with `pushSnapshot`, and draw others at `serverTick() - interpDelay()` from
+`sample()`.
+
+## Rules that keep it working
+
+- **Determinism.** Whatever moves predicted things (movement, collision) lives in shared code that both sides run on
+  the same inputs. Quantise inputs to their wire form (`quantizeInput`) before the client predicts with them. Keep
+  predicted state in a form the snapshot carries exactly (Arena keeps positions as float32 and sends f32). Never
+  iterate in an engine-dependent order (`sort(() => rng() - 0.5)` differs between V8 builds; shuffle with your RNG).
+- **Inputs carry their own time step.** The server applies each input as it arrives, in sequence order, with the
+  fixed `dt`, and reports the last one applied in the snapshot. The client acks the queue to it and replays the rest.
+- **Protocol versioning.** The hello carries a version. Bump it whenever the messages change, *or* when a change to
+  shared physics would make an old client predict differently (it would fight every snapshot). The server tells an
+  old client it is out of date, and the client calls `reloadForUpdate`, which fetches the new build through the
+  service worker.
+- **Two timelines.** World events (shots, explosions) go on the `EventTimeline` and play when the interpolated view
+  reaches them, in step with the bodies drawn there. Personal events (your hits, your damage) play at once.
+- **Server authority.** The server decides outcomes (hits, damage, scores); the client only predicts its own
+  movement and shows its own shots at once.
+
+## Where it comes from
+
+fieldkit was extracted from Gridline in phases, each timed against Gridline before the extraction so that the
+engine costs nothing at run time (Gridline's `docs/engine-plan.md`). There it lives at `engine/` as a git subtree:
+
+```sh
+git subtree pull --prefix engine <fieldkit repo> main    # bring engine changes into the game
+git subtree push --prefix engine <fieldkit repo> main    # send changes made in the game back
+```
+
+Nothing in here may import from the game that uses it.

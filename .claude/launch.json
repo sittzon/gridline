@@ -124,6 +124,18 @@
         "BOTS": "0"
       },
       "port": 8080
+    },
+    {
+      "name": "arena",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "engine/examples/arena/server.js"
+      ],
+      "env": {
+        "PORT": "8090",
+        "DEV": "1"
+      },
+      "port": 8090
     }
   ]
 }

@@ -9,9 +9,9 @@ runs the same in Node and the browser where it is shared code.
 
 ## Distribution: git subtree
 
-The engine lives in `engine/` in this repository until Phase 6, then moves to its own repository and comes back
-into Gridline as a **git subtree** at the same path (`git subtree add --prefix engine <engine-repo> main --squash`,
-updated with `git subtree pull`). The files stay ordinary files in the tree: the server serves them straight from
+The engine lives in `engine/` in this repository until Phase 6, then moves to its own repository and stays in
+Gridline as a **git subtree** at the same path: `git subtree split --prefix engine --rejoin` gives it its own history
+and marks the join, so it is updated with `git subtree pull --prefix engine <engine-repo> main`. The files stay ordinary files in the tree: the server serves them straight from
 disk, the Dockerfile copies them, and nothing needs `npm install`. Engine fixes made here go back with
 `git subtree push --prefix engine`.
 
@@ -128,7 +128,17 @@ Each phase ends with `npm test` green, the fingerprint GOLDEN unchanged and byte
 6. **Own repository and a proof game.** Split `engine/` out (`git subtree split --prefix engine`), add its own
    tests (loopback client/server, delta round-trips, prediction agreement on a toy sim), a small example game
    (e.g. a top-down arena) that uses nothing from Gridline, and docs: the hooks, plus the determinism and
-   protocol-versioning rules from CLAUDE.md made general. Re-add it here with `git subtree add`.
+   protocol-versioning rules from CLAUDE.md made general. Re-add it here with `git subtree add`. *(the engine is
+   named **fieldkit** (`engine/package.json`, `engine/README.md`: modules, how a game uses it, the rules). Its tests
+   moved to `engine/test/` (Gridline's `npm test` runs them too): the codec, delta packing and a `SnapshotSession`
+   feeding `SnapshotBaselines` through lost acks and baselines (`wire.test.js`); the example game end to end over a
+   real socket, with a headless client whose prediction must end exactly on the server's position (`arena.test.js`).
+   The proof game is `engine/examples/arena/` (`npm run arena` there, or the `arena` launch config), a top-down
+   shooter with bots that uses only fieldkit. It needed three small engine additions: `Connection` runs headless
+   (`url` option, no `sessionStorage` / page events needed), `InputDevices` works without pointer lock
+   (`pointerLock: false`, `pointer`), and `startLoop` returns `stop()`. Rather than removing `engine/` and
+   re-adding it, `git subtree split --prefix engine --rejoin` gives the engine its own history (pushed to the
+   repository at `../gridline-engine`) and records the join here, so `git subtree pull` / `push` work from then on.)*
 7. **Later, in the engine:** interest management and a WebTransport/UDP path (both on Gridline's roadmap), so
    every game gets them.
 

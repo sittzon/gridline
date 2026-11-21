@@ -1,0 +1,12 @@
+{
+  "name": "fieldkit",
+  "version": "0.1.0",
+  "description": "A zero-dependency engine for browser multiplayer games: authoritative server, delta snapshots, client prediction, PWA delivery, input, audio and WebGL2 infrastructure",
+  "type": "module",
+  "license": "MIT",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "arena": "node examples/arena/server.js"
+  }
+}

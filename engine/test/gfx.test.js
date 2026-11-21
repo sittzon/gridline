@@ -2,10 +2,10 @@
 // resolution budget, and the adaptive-quality controller (driven with made-up frame times).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mat4 } from '../engine/core/math.js';
-import { extractPlanes, sphereVisible, buildCells, cullCells } from '../engine/gfx/cull.js';
-import { renderSize, resScale } from '../engine/gfx/device.js';
-import { AdaptiveQuality } from '../engine/gfx/adaptive.js';
+import { mat4 } from '../core/math.js';
+import { extractPlanes, sphereVisible, buildCells, cullCells } from '../gfx/cull.js';
+import { renderSize, resScale } from '../gfx/device.js';
+import { AdaptiveQuality } from '../gfx/adaptive.js';
 
 // a camera at the origin looking down -Z, 90 degree fov
 function planes() {

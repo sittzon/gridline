@@ -40,14 +40,17 @@ export class InputDevices {
   //   touchLook   radians per pixel of a touch drag;   touchStick   stick radius in px;  touchMoveFrac  left share of the screen for the stick
   //   pitchLimit  the look's vertical clamp (radians)
   //   adsLook     { mouse, pad, touch }: how much aiming (adsAmount 0..1) slows each kind of look
+//   pointerLock false: a plain pointer (a top-down or menu-driven game): buttons and the wheel work without capture,
+//               and `pointer` { x, y } follows the mouse in client pixels instead of turning the look
   constructor(canvas, {
     padForKey = {}, sensKey = 'engine.sens', invertKey = 'engine.invert', preventKeys = ['Tab', 'Space', 'ArrowUp', 'ArrowDown'],
     mouseLook = 0.0022, padLook = 3.2, touchLook = 0.0055, touchStick = 55, touchMoveFrac = 0.42, pitchLimit = 1.45,
-    adsLook = { mouse: 0.45, pad: 0.5, touch: 0.5 },
+    adsLook = { mouse: 0.45, pad: 0.5, touch: 0.5 }, pointerLock = true,
   } = {}) {
     this.canvas = canvas;
     this.padForKey = padForKey;
-    this.opt = { mouseLook, padLook, touchLook, touchStick, touchMoveFrac, pitchLimit, adsLook };
+    this.opt = { mouseLook, padLook, touchLook, touchStick, touchMoveFrac, pitchLimit, adsLook, pointerLock };
+    this.pointer = { x: 0, y: 0 };
     this.keys = new Set();
     this.mouse = { l: false, r: false };
     this.yaw = 0; this.pitch = 0;
@@ -56,7 +59,7 @@ export class InputDevices {
     try { sens = localStorage.getItem(sensKey); inv = localStorage.getItem(invertKey); } catch { /* no storage */ }
     this.sens = Number(sens || 1);
     this.invertY = inv === '1';
-    this.locked = false;
+    this.locked = !pointerLock;   // without pointer lock there's no capture to wait for: input counts at once
     this.enabled = false;
     this.adsAmount = 0;
     this.pressed = new Set();
@@ -80,7 +83,7 @@ export class InputDevices {
     addEventListener('blur', () => { this.keys.clear(); this.mouse.l = this.mouse.r = false; });
     canvas.addEventListener('mousedown', (e) => {
       if (this.cursor && this.locked) { this.onCursor?.('down', this.cursor.x, this.cursor.y, e.button); return; }
-      if (!this.locked && !this.isTouch) { if (!this.lockBlocked?.()) this.requestLock(); return; }
+      if (pointerLock && !this.locked && !this.isTouch) { if (!this.lockBlocked?.()) this.requestLock(); return; }
       if (e.button === 0) this.mouse.l = true;
       if (e.button === 2) this.mouse.r = true;
       this.buttonDown(e);
@@ -95,6 +98,7 @@ export class InputDevices {
       if (this.locked) this.wheel(e.deltaY);
     }, { passive: true });
     addEventListener('mousemove', (e) => {
+      if (!pointerLock) { this.pointer.x = e.clientX; this.pointer.y = e.clientY; return; }
       // while a menu is open the mouse stays captured and moves the game's own pointer instead of the view
       // (re-capturing would make Safari show its "pointer is hidden" banner every time)
       if (this.cursor && this.locked) {
@@ -107,7 +111,7 @@ export class InputDevices {
       const s = this.opt.mouseLook * this.sens * (1 - this.adsAmount * this.opt.adsLook.mouse);
       this.addLook(e.movementX * s, e.movementY * s);
     });
-    document.addEventListener('pointerlockchange', () => {
+    if (pointerLock) document.addEventListener('pointerlockchange', () => {
       this.locked = document.pointerLockElement === canvas;
       if (!this.locked && this.cursor) this.stopCursor();   // Esc: the browser takes the mouse back; the real pointer takes over
       if (!this.locked) { this.unlockedAt = performance.now(); this.mouse.l = this.mouse.r = false; this.unlocked(); }

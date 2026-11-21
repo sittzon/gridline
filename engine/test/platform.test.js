@@ -1,8 +1,8 @@
 // The engine's platform helpers that run without a browser: the frame profiler, the boot log, the mesh-pack loader.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { FrameProfiler, BootLog } from '../engine/devtools/profiler.js';
-import { loadMeshes } from '../engine/assets/meshes.js';
+import { FrameProfiler, BootLog } from '../devtools/profiler.js';
+import { loadMeshes } from '../assets/meshes.js';
 
 test('frame profiler: off costs nothing and records nothing; on, stages per frame', async () => {
   const p = new FrameProfiler();

@@ -11,21 +11,25 @@
 // and handlers: status(state, attempt, delay), welcome(w), snapshot(r), disconnected(code).
 //
 // opts: { types: { welcome, snapshot, delta, pong }, tickMs, snapshotEvery (ticks between snapshots),
-//         tokenKey (sessionStorage key for the resume token), path = '/ws' }
+//         tokenKey (sessionStorage key for the resume token), path = '/ws', url (a full ws:// URL instead of this
+//         page's host + path: a headless client, a test) }
+// Outside a browser (Node 22+ has WebSocket) it runs without sessionStorage or page events: bots, load tests.
+const storage = { get: (k) => { try { return globalThis.sessionStorage?.getItem(k) || ''; } catch { return ''; } }, set: (k, v) => { try { globalThis.sessionStorage?.setItem(k, v); } catch { /* none */ } } };
+
 import { Reader } from '../wire/codec.js';
 import { SnapshotBaselines } from '../wire/delta.js';
 import { SnapshotBuffer } from './snapshots.js';
 
 export class Connection {
-  constructor(handlers, { types, tickMs, snapshotEvery, tokenKey, path = '/ws' }) {
-    this.types = types; this.tickMs = tickMs; this.snapshotEvery = snapshotEvery; this.tokenKey = tokenKey; this.path = path;
+  constructor(handlers, { types, tickMs, snapshotEvery, tokenKey, path = '/ws', url = null }) {
+    this.types = types; this.tickMs = tickMs; this.snapshotEvery = snapshotEvery; this.tokenKey = tokenKey; this.path = path; this.fixedUrl = url;
     this.baselines = new SnapshotBaselines({ keep: 64, snapshot: types.snapshot, delta: types.delta });
     this.buffer = new SnapshotBuffer();
     this.h = handlers;
     this.ws = null;
     this.state = 'idle'; // idle | connecting | open | reconnecting | fatal
     this.attempt = 0;
-    this.token = sessionStorage.getItem(tokenKey) || '';
+    this.token = storage.get(tokenKey);
     this.name = '';
     this.rtt = 0; this.jitter = 0;
     this.clockSamples = [];
@@ -33,15 +37,18 @@ export class Connection {
     this.lastSnapAt = 0; this.snapIntervals = [];
     this.bytesIn = 0; this.bytesOut = 0;
     this.pingTimer = null;
-    addEventListener('online', () => { if (this.state === 'reconnecting') this.connectNow(); });
-    document.addEventListener('visibilitychange', () => {
-      if (!document.hidden && this.state === 'reconnecting') this.connectNow();
-    });
+    if (typeof document !== 'undefined') {
+      addEventListener('online', () => { if (this.state === 'reconnecting') this.connectNow(); });
+      document.addEventListener('visibilitychange', () => {
+        if (!document.hidden && this.state === 'reconnecting') this.connectNow();
+      });
+    }
   }
 
   get snaps() { return this.buffer.list; }
 
   url() {
+    if (this.fixedUrl) return this.fixedUrl;
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
     return `${proto}//${location.host}${this.path}`;
   }
@@ -143,7 +150,7 @@ export class Connection {
       } else if (type === T.welcome) {
         const welcome = this.readWelcome(r);
         this.baselines.clear();
-        if (!this.spectate) { this.token = welcome.token; sessionStorage.setItem(this.tokenKey, this.token); }
+        if (!this.spectate) { this.token = welcome.token; storage.set(this.tokenKey, this.token); }
         this.state = 'open';
         const resumed = this.attempt > 0;
         this.attempt = 0;

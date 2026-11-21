@@ -2,9 +2,9 @@
 // interpolation buffer, and the event timeline.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { InputQueue, absorbError, decayError } from '../engine/client/predict.js';
-import { SnapshotBuffer } from '../engine/client/snapshots.js';
-import { EventTimeline } from '../engine/client/timeline.js';
+import { InputQueue, absorbError, decayError } from '../client/predict.js';
+import { SnapshotBuffer } from '../client/snapshots.js';
+import { EventTimeline } from '../client/timeline.js';
 
 test('input queue: keeps the newest, drops what the server confirmed, replays in order', () => {
   const q = new InputQueue(5);

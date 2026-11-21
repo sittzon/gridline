@@ -6,7 +6,7 @@ import { mkdtempSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import vm from 'node:vm';
-import { createStaticHost } from '../engine/server/static.js';
+import { createStaticHost } from '../server/static.js';
 
 function site() {
   const dir = mkdtempSync(join(tmpdir(), 'engine-pwa-'));

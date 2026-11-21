@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#14181c">
+  <title>Arena</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <style>
+    :root { color-scheme: dark; --bg: #14181c; --fg: #e8e4da; --dim: #8b9096; --act: #f2c14e; }
+    html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font: 14px/1.4 system-ui, sans-serif; overflow: hidden; touch-action: none; }
+    canvas { display: block; width: 100vw; height: 100vh; }
+    #hud { position: fixed; top: 10px; left: 12px; pointer-events: none; white-space: pre; font-variant-numeric: tabular-nums; }
+    #feed { position: fixed; top: 10px; right: 12px; text-align: right; pointer-events: none; color: var(--dim); }
+    #join { position: fixed; inset: 0; display: grid; place-items: center; background: #14181cdd; }
+    #join[hidden] { display: none; }
+    #join form { display: grid; gap: 10px; min-width: 240px; }
+    #join h1 { margin: 0 0 4px; font-size: 22px; letter-spacing: 0.08em; }
+    #join input, #join button { font: inherit; padding: 8px 10px; border-radius: 4px; border: 1px solid #3a4046; background: #1d2227; color: var(--fg); }
+    #join button { background: var(--act); color: #14181c; border: 0; font-weight: 600; cursor: pointer; }
+    #touch { display: none; } #touch.on { display: block; }
+    .stick { position: fixed; width: 110px; height: 110px; margin: -55px 0 0 -55px; border-radius: 50%; border: 2px solid #ffffff33; display: none; pointer-events: none; }
+    .stick.on { display: block; } .knob { position: absolute; left: 35px; top: 35px; width: 40px; height: 40px; border-radius: 50%; background: #ffffff44; }
+  </style>
+</head>
+<body>
+  <canvas id="view"></canvas>
+  <div id="hud"></div>
+  <div id="feed"></div>
+  <div id="touch"><div class="stick"><div class="knob"></div></div></div>
+  <div id="join"><form><h1>ARENA</h1><input id="name" maxlength="16" placeholder="Name" autocomplete="off"><button>Join</button>
+    <small style="color: var(--dim)">WASD or left stick to move · mouse or right stick to aim · click or RT to fire<br>Touch: left thumb moves, right thumb aims and fires</small></form></div>
+  <script type="module" src="/examples/arena/public/main.js"></script>
+</body>
+</html>
