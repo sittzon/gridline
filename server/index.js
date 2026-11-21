@@ -32,6 +32,7 @@ const game = new Game({
   mapRotation: env.MAP_ROTATION !== '0',
   maxPlayers: Number(env.MAX_PLAYERS || 32),
   bots: Number(env.BOTS ?? 16),
+  botFill: env.BOT_FILL !== '0',   // each level its own number of bots (big levels full, the rest half to full); BOT_FILL=0: BOTS everywhere
   dayMinutes: Number(env.DAY_MINUTES ?? 24),
   startHour: Number(env.START_HOUR ?? 15.5),
   weather: env.WEATHER || 'dynamic',

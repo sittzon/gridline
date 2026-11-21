@@ -1391,3 +1391,13 @@ test('patrol boats: moored at each home jetty, plane at speed, heel into turns, 
     }
   }
 });
+
+test('bot numbers per level: bigger levels fill to the player limit, standard ones half to full; BOTS=0 off', () => {
+  const max = 32;
+  for (const lvl of [42, '133@alpineWinter']) assert.equal(new Game({ level: lvl, bots: 16, botFill: true, log: () => {} }).botTarget, max, `${lvl}: full`);
+  const counts = [1337, 7, 2024, 99, 12, 'kiln-crossing'].map((lvl) => new Game({ level: lvl, bots: 16, botFill: true, log: () => {} }).botTarget);
+  for (const n of counts) assert.ok(n >= max / 2 && n <= max, `between half and full (${n})`);
+  assert.ok(new Set(counts).size > 2, `they vary (${counts})`);
+  assert.equal(new Game({ level: 42, bots: 0, botFill: true, log: () => {} }).botTarget, 0, 'BOTS=0: none');
+  assert.equal(new Game({ level: 42, bots: 10, log: () => {} }).botTarget, 10, 'without botFill: BOTS everywhere');
+});

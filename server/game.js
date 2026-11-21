@@ -13,7 +13,7 @@ import {
   rayVehicle, distToVehicle, toWorld, writeVehFull, heliPush, boatSolid,
 } from '../shared/vehicles.js';
 import { C, S, E, HIT, Writer, Reader, readInput, writeSelf, writeEnv, deltaEncode } from '../shared/protocol.js';
-import { clamp, dirFromAngles, wrapAngle } from '../shared/math.js';
+import { clamp, dirFromAngles, wrapAngle, mulberry32 } from '../shared/math.js';
 import { BotBrain } from './bots.js';
 import { Environment } from './environment.js';
 import { AUTHORED_LEVELS, levelDefinition } from '../shared/levels.js';
@@ -54,7 +54,7 @@ class Player {
 const VMASS = [VT.TANK, VT.JEEP, VT.HELI, VT.GONDOLA, VT.BOAT].reduce((m, t) => { m[t] = t === VT.TANK ? 6 : t === VT.JEEP ? 1 : 2; return m; }, []);   // relative mass for shoving
 
 export class Game {
-  constructor({ seed = 1337, seeds = null, level, levels, mapRotation = false, maxPlayers = MAX_PLAYERS, bots = 12, log = console.log, dayMinutes = 24, startHour = 15.5, weather = 'dynamic', botDifficulty = 0.25, lockBotDifficulty = false } = {}) {
+  constructor({ seed = 1337, seeds = null, level, levels, mapRotation = false, maxPlayers = MAX_PLAYERS, bots = 12, botFill = false, log = console.log, dayMinutes = 24, startHour = 15.5, weather = 'dynamic', botDifficulty = 0.25, lockBotDifficulty = false } = {}) {
     const first = levelDefinition(level ?? levels?.[0] ?? seed);
     const rotation = levels?.length ? levels : seeds?.length ? seeds : [first.key, ...AUTHORED_LEVELS.map((l) => l.key), (seed + 4211) >>> 0, (seed + 9173) >>> 0, (seed + 15017) >>> 0];
     this.levels = [...new Set(rotation.map((key) => levelDefinition(key).key))];
@@ -63,11 +63,12 @@ export class Game {
     this.round = 1;
     this.mapRotation = mapRotation;
     this.maxPlayers = Math.min(maxPlayers, MAX_PLAYERS);
-    this.botTarget = Math.min(bots, this.maxPlayers);
+    this.botsBase = bots; this.botFill = botFill;
     this.botDifficulty = Math.max(0, Math.min(1, botDifficulty));
     this.lockBotDifficulty = lockBotDifficulty;
     this.log = log;
     this.map = createMap(first);
+    this.botTarget = this.levelBots();
     this.spawnDeaths = new Map();
     this.env = new Environment({ dayMinutes, startHour, weather });
     this.env.dry = !!biome(this.map.biome).sand;   // the desert: storms bring sand, not rain (wet stays 0)
@@ -157,6 +158,19 @@ export class Game {
     if (p.conn) { try { p.conn.close(1000, 'removed'); } catch { /* ignore */ } }
   }
   humans() { let n = 0; for (const p of this.players.values()) if (!p.bot) n++; return n; }
+
+  // How many bots the level gets (botFill, the server's default): a bigger level (over 400 m) fills to the player
+  // limit; a standard one gets between half of it and all of it, drawn from the level's seed and the round, so the
+  // rotation varies. Humans take bots' places as they join (balanceBots). BOTS=0 keeps bots off; without botFill
+  // BOTS is the count everywhere.
+  levelBots() {
+    if (!this.botFill || !this.botsBase) return Math.min(this.botsBase, this.maxPlayers);
+    const max = this.maxPlayers;
+    if ((this.map.size ?? 400) > 400) return max;
+    const r = mulberry32(((this.map.seed >>> 0) ^ Math.imul(this.round, 0x9e3779b1)) >>> 0);
+    r();
+    return Math.round(max * (0.5 + 0.5 * r()));
+  }
 
   balanceBots() {
     const humans = this.humans();
@@ -1399,6 +1413,7 @@ export class Game {
       p.ev.reset(); p.evCount = 0;
     }
     this.vehicles = this.map.vehicleSpawns.map((sp, i) => this.makeVehicle(i, sp));
+    this.botTarget = this.levelBots(); this.balanceBots();   // (each level its own number of bots)
     this.evAll().u8(E.ROUND).u8(0).i8(-1);
     for (const p of [...this.players.values(), ...this.spectators]) if (p.conn?.open) this.sendWelcome(p);
     this.log(`[game] new round on ${this.map.name} (${next})`);
