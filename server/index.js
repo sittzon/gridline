@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { gzipSync, brotliCompressSync, gzip as gzipAsync, brotliCompress as brotliAsync, constants as zc } from 'node:zlib';
 import { createHash } from 'node:crypto';
 import { networkInterfaces } from 'node:os';
-import { acceptUpgrade } from './ws.js';
+import { acceptUpgrade } from '../engine/server/ws.js';
 import { Game } from './game.js';
 import { WEATHER_MODES } from './environment.js';
 import { TICK_RATE, botSkillName } from '../shared/constants.js';
@@ -48,7 +48,8 @@ const MIME = {
   '.ico': 'image/x-icon', '.txt': 'text/plain; charset=utf-8', '.woff2': 'font/woff2', '.bin': 'application/octet-stream', '.webp': 'image/webp',
 };
 const COMPRESSIBLE = new Set(['.html', '.js', '.css', '.json', '.webmanifest', '.svg', '.txt', '.bin']);
-const mounts = [['/shared/', join(ROOT, 'shared')], ['/', join(ROOT, 'public')]];
+// engine/: only the parts that run in the browser are served (engine/server and the engine/pwa template stay private)
+const mounts = [['/engine/core/', join(ROOT, 'engine', 'core')], ['/engine/wire/', join(ROOT, 'engine', 'wire')], ['/shared/', join(ROOT, 'shared')], ['/', join(ROOT, 'public')]];
 const cache = new Map();
 
 // Dev mode keeps what it compressed until the file changes (size and mtime), and compresses a large file in the
@@ -117,8 +118,8 @@ function buildServiceWorker() {
   const h = createHash('sha1');
   for (const u of assets) h.update(u + (DEV ? statSync(files.get(u)).mtimeMs : cache.get(u).etag));
   const version = h.digest('hex').slice(0, 12);
-  const src = readFileSync(join(ROOT, 'public', 'sw.js'), 'utf8')
-    .replace('__VERSION__', version).replace('__ASSETS__', JSON.stringify(['/', ...assets]));
+  const src = readFileSync(join(ROOT, 'engine', 'pwa', 'sw.js'), 'utf8')
+    .replace('__NAME__', 'gridline').replace('__VERSION__', version).replace('__ASSETS__', JSON.stringify(['/', ...assets]));
   const body = Buffer.from(src);
   return { body, type: MIME['.js'], etag: `"${version}"`, gz: gzipSync(body), br: brotliCompressSync(body) };
 }

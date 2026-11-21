@@ -1,6 +1,6 @@
 // Unified input: keyboard + mouse (pointer lock), touch (virtual sticks/buttons), gamepad.
 import { BTN } from '/shared/constants.js';
-import { clamp } from '/shared/math.js';
+import { clamp } from '/engine/core/math.js';
 
 // The controls sheet in the pause menu is generated from this table: keep it next to the bindings below.
 // Each row: [action, keyboard keys, gamepad buttons (standard mapping indices, PAD below; 'LS'/'RS' = the sticks)].

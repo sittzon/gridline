@@ -20,7 +20,7 @@ import {
   VT, VW, VDEF, copyVehicle, readVehFull, stepVehicle, stepSeat, newVehEvent, seatWorld, seatMuzzle, seatAim, shotSpread, TANK_MG_MIN_PITCH,
   groundTilt, rayVehicle, distToVehicle, toWorld, heliPush, boatSolid, HELI_FUEL,
 } from '/shared/vehicles.js';
-import { lerp, lerpAngle, clamp, mat4, wrapAngle, dirFromAngles, smoothstep } from '/shared/math.js';
+import { lerp, lerpAngle, clamp, mat4, wrapAngle, dirFromAngles, smoothstep } from '/engine/core/math.js';
 import { levelLabel } from '/shared/levels.js';
 import { biome, skyWord as biomeSkyWord } from '/shared/biomes.js';
 

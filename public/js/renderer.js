@@ -2,7 +2,7 @@
 // instanced structures/soldiers/vehicles/debris, culled leaf-card foliage, grass field, water,
 // rain, deformable terrain with a ground-effects splat map (tracks, scorch, churned mud).
 import * as SH from './shaders.js';
-import { mat4, clamp, lerp, smoothstep } from '/shared/math.js';
+import { mat4, clamp, lerp, smoothstep } from '/engine/core/math.js';
 import { KIND, bagWallPoint } from '/shared/map.js';
 // the current level's size and grid (map.size, map.res: levels can differ in size); set when the map is
 let MAP_SIZE = 400, MAP_RES = 160;

@@ -1,7 +1,7 @@
 // Deterministic vehicle simulation shared by server (authority) and client (driver prediction).
 // Local frame: x = right, y = up, z = forward. World: right = (cos yaw, 0, -sin yaw), fwd = (-sin yaw, 0, -cos yaw).
 import { BTN, PROJ, KW, BOOM } from './constants.js';
-import { clamp, wrapAngle, dirFromAngles, mulberry32, smoothstep } from './math.js';
+import { clamp, wrapAngle, dirFromAngles, mulberry32, smoothstep } from '../engine/core/math.js';
 import { PLAY_BOUND, WATER_LEVEL, KIND, boxTop, ROAD_HALF, CABLE, cablePoint } from './map.js';
 
 export const VT = { TANK: 0, JEEP: 1, HELI: 2, GONDOLA: 3, BOAT: 4 };

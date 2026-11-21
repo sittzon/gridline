@@ -3,7 +3,7 @@
 // and replays un-acknowledged inputs after each snapshot (reconciliation).
 import { PLAYER, BTN, WEAPONS, GRENADE, SWITCH_TIME, AMMO_CRATE, RIFLE_HANDLING, SWIM } from './constants.js';
 import { PLAY_BOUND, WATER_LEVEL, boxTop } from './map.js';
-import { clamp, mulberry32, dirFromAngles } from './math.js';
+import { clamp, mulberry32, dirFromAngles } from '../engine/core/math.js';
 
 export function createPlayerState() {
   return {

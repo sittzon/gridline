@@ -5,7 +5,7 @@
 //
 // Built: the European countryside, alpine winter, the desert, the archipelago (islands) and alpine summer. The others are listed with weight 0 (never picked)
 // and come in as they're implemented (see the biome plan).
-import { mulberry32 } from './math.js';
+import { mulberry32 } from '../engine/core/math.js';
 
 export const BIOMES = {
   countryside: {

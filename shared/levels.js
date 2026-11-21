@@ -1,5 +1,5 @@
 import { mapName, sheetLabel } from './names.js';
-import { mulberry32 } from './math.js';
+import { mulberry32 } from '../engine/core/math.js';
 import { BIOMES, biomeOf } from './biomes.js';
 
 // Both sources describe the same battlefield. Routes join named flags, HQs or junctions.

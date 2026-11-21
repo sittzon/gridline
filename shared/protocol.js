@@ -6,53 +6,11 @@ export const E = {
   VFIRE: 14, VDESTROY: 15, LIGHTNING: 16, VHIT: 17, BOTSKILL: 18, REVIVE: 19, TOPPLE: 20, DOOR: 21, SHOVE: 22, // SHOVE: u16 box, pos x0, pos y0, pos z0 (its new corner: a container a blast moved); DESTROY ids: bit 15 = fell (lost support); DOOR: u16 door, u8 open; DAMAGE: u8 attacker, u8 amount, pos x, pos z, u8 kind (KW)
 };
 export const HIT = { NONE: 0, TERRAIN: 1, BOX: 2, PLAYER: 3, WATER: 4 };
-export const POS_Q = 64; // position quantization (1/64 m)
-
-const enc = new TextEncoder();
-const dec = new TextDecoder();
-
-export class Writer {
-  constructor(size = 256) { this.buf = new ArrayBuffer(size); this.dv = new DataView(this.buf); this.o = 0; }
-  ensure(n) {
-    if (this.o + n <= this.buf.byteLength) return;
-    let s = this.buf.byteLength * 2; while (s < this.o + n) s *= 2;
-    const nb = new ArrayBuffer(s); new Uint8Array(nb).set(new Uint8Array(this.buf, 0, this.o));
-    this.buf = nb; this.dv = new DataView(nb);
-  }
-  u8(v) { this.ensure(1); this.dv.setUint8(this.o, v); this.o += 1; return this; }
-  i8(v) { this.ensure(1); this.dv.setInt8(this.o, Math.max(-128, Math.min(127, Math.round(v)))); this.o += 1; return this; }
-  u16(v) { this.ensure(2); this.dv.setUint16(this.o, Math.max(0, Math.min(65535, v | 0))); this.o += 2; return this; }
-  i16(v) { this.ensure(2); this.dv.setInt16(this.o, Math.max(-32768, Math.min(32767, Math.round(v)))); this.o += 2; return this; }
-  u32(v) { this.ensure(4); this.dv.setUint32(this.o, v >>> 0); this.o += 4; return this; }
-  f32(v) { this.ensure(4); this.dv.setFloat32(this.o, v); this.o += 4; return this; }
-  f64(v) { this.ensure(8); this.dv.setFloat64(this.o, v); this.o += 8; return this; }
-  pos(v) { return this.i16(v * POS_Q); }
-  str(s) {
-    let b = enc.encode(String(s ?? ''));
-    if (b.length > 255) b = b.subarray(0, 255);
-    this.u8(b.length); this.ensure(b.length); new Uint8Array(this.buf, this.o, b.length).set(b); this.o += b.length; return this;
-  }
-  bytes() { return new Uint8Array(this.buf, 0, this.o); }
-  reset() { this.o = 0; return this; }
-}
-
-export class Reader {
-  constructor(data) {
-    const u8 = data instanceof Uint8Array ? data : new Uint8Array(data);
-    this.dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength); this.u = u8; this.o = 0;
-  }
-  need(n) { if (this.o + n > this.dv.byteLength) throw new RangeError('truncated message'); }
-  get left() { return this.dv.byteLength - this.o; }
-  u8() { this.need(1); return this.dv.getUint8(this.o++); }
-  i8() { this.need(1); return this.dv.getInt8(this.o++); }
-  u16() { this.need(2); const v = this.dv.getUint16(this.o); this.o += 2; return v; }
-  i16() { this.need(2); const v = this.dv.getInt16(this.o); this.o += 2; return v; }
-  u32() { this.need(4); const v = this.dv.getUint32(this.o); this.o += 4; return v; }
-  f32() { this.need(4); const v = this.dv.getFloat32(this.o); this.o += 4; return v; }
-  f64() { this.need(8); const v = this.dv.getFloat64(this.o); this.o += 8; return v; }
-  pos() { return this.i16() / POS_Q; }
-  str() { const n = this.u8(); this.need(n); const s = dec.decode(this.u.subarray(this.o, this.o + n)); this.o += n; return s; }
-}
+// The byte codec and the delta packing are the engine's (engine/wire); this file is Gridline's protocol on top.
+export { POS_Q, Writer, Reader } from '../engine/wire/codec.js';
+export { deltaEncode, deltaDecode } from '../engine/wire/delta.js';
+import { Writer } from '../engine/wire/codec.js';
+import { SnapshotBaselines as Baselines } from '../engine/wire/delta.js';
 
 // ---- Input packing (shared so both ends agree) ----
 export function writeInput(w, inp) {
@@ -127,58 +85,8 @@ export function readRosterEntry(r) {
     ping: r.u16(), bot: r.u8(), cls: r.u8(), squad: r.u8() };
 }
 
-// ---------------- delta snapshots ----------------
-// A snapshot's body is everything after its type byte and tick. Most of it repeats from one snapshot to the next
-// (parked vehicles, flags, weather, players standing still), so once a client confirms a snapshot (C.ACK tick), the
-// server sends later ones as S.DELTA: u32 tick, u32 baseTick, then the body XORed against that confirmed body, with
-// the unchanged runs packed: u16 body length, then repeated [u8 zero-run][u8 n][n changed bytes]. The client rebuilds
-// the exact S.SNAPSHOT message, so everything that reads snapshots stays as it is. A client that never confirms keeps
-// getting full snapshots; one that loses its baselines confirms tick 0 and gets a full one next.
-export function deltaEncode(body, base) {
-  const n = body.length, out = new Uint8Array(4 + 3 * n);   // worst case: every segment a 2-byte header and 1 byte
-  let o = 0, i = 0;
-  out[o++] = n & 255; out[o++] = n >> 8;
-  const x = (k) => body[k] ^ (k < base.length ? base[k] : 0);
-  while (i < n) {
-    let z = 0;
-    while (i < n && z < 255 && x(i) === 0) { z++; i++; }
-    const at = o + 1; out[o] = z; o += 2;
-    let lit = 0;
-    // a literal run ends at two unchanged bytes in a row (a single one costs less inside the run than a new pair)
-    while (i < n && lit < 255 && !(x(i) === 0 && (i + 1 >= n || x(i + 1) === 0))) { out[o++] = x(i); i++; lit++; }
-    out[at] = lit;
-  }
-  return out.subarray(0, o);
-}
-export function deltaDecode(enc, base) {
-  const n = enc[0] | (enc[1] << 8), body = new Uint8Array(n);
-  let o = 2, i = 0;
-  while (i < n) {
-    const z = enc[o++], lit = enc[o++];
-    for (let k = 0; k < z; k++, i++) body[i] = i < base.length ? base[i] : 0;
-    for (let k = 0; k < lit; k++, i++) body[i] = enc[o++] ^ (i < base.length ? base[i] : 0);
-  }
-  return body;
-}
-// Client side: turn S.SNAPSHOT / S.DELTA bytes into the full S.SNAPSHOT message, remembering recent bodies as
-// baselines. Returns { tick, full } or null when a delta's baseline is gone (confirm tick 0 to get a full one).
-export class SnapshotBaselines {
-  constructor(keep = 64) { this.keep = keep; this.bodies = new Map(); }
-  clear() { this.bodies.clear(); }
-  expand(data) {
-    const u8 = data instanceof Uint8Array ? data : new Uint8Array(data), dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
-    const tick = dv.getUint32(1);   // (Writer is big-endian)
-    let body;
-    if (u8[0] === S.DELTA) {
-      const base = this.bodies.get(dv.getUint32(5));
-      if (!base) return null;
-      body = deltaDecode(u8.subarray(9), base);
-    } else body = u8.slice(5);
-    this.bodies.set(tick, body);
-    if (this.bodies.size > this.keep) this.bodies.delete(this.bodies.keys().next().value);
-    const full = new Uint8Array(5 + body.length);
-    full[0] = S.SNAPSHOT; full.set(u8.subarray(1, 5), 1); full.set(body, 5);
-    return { tick, full };
-  }
+// Client side: S.SNAPSHOT / S.DELTA bytes in, the full S.SNAPSHOT message out (engine/wire/delta.js).
+export class SnapshotBaselines extends Baselines {
+  constructor(keep = 64) { super({ keep, snapshot: S.SNAPSHOT, delta: S.DELTA }); }
 }
 export const ackMessage = (tick) => new Writer(5).u8(C.ACK).u32(tick).bytes();

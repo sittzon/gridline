@@ -1,7 +1,7 @@
 // European countryside: the town and the farms. The map generator (shared/map.js) calls these with its
 // context (ctx: the terrain, the roads and their spatial grid, placement checks, house builder, and the lists they
 // add to); they must stay deterministic and engine-independent like the rest of map generation.
-import { mulberry32, smoothstep, lerp, clamp, fbm } from '../math.js';
+import { mulberry32, smoothstep, lerp, clamp, fbm } from '../../engine/core/math.js';
 
 // The town: a village grown along its lanes rather than laid out: a paved square of overlapping round patches round
 // the flag, lanes winding out of it between the roads into town (themselves paved inside it), a back lane or two

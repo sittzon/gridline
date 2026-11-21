@@ -12,6 +12,7 @@ WORKDIR /app
 COPY package.json ./
 COPY server ./server
 COPY shared ./shared
+COPY engine ./engine
 COPY public ./public
 
 USER node

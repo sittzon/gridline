@@ -1,5 +1,5 @@
 // Shared level builder. Generated and authored layouts produce the same runtime map.
-import { fbm, mulberry32, smoothstep, lerp, clamp, rayAABB } from './math.js';
+import { fbm, mulberry32, smoothstep, lerp, clamp, rayAABB } from '../engine/core/math.js';
 import { FLAG, SURFACE } from './constants.js';
 import { levelDefinition } from './levels.js';
 import { buildTown, buildFarms } from './gen/countryside.js';

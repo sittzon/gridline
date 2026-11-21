@@ -13,7 +13,7 @@ import {
   rayVehicle, distToVehicle, toWorld, writeVehFull, heliPush, boatSolid,
 } from '../shared/vehicles.js';
 import { C, S, E, HIT, Writer, Reader, readInput, writeSelf, writeEnv, deltaEncode } from '../shared/protocol.js';
-import { clamp, dirFromAngles, wrapAngle, mulberry32 } from '../shared/math.js';
+import { clamp, dirFromAngles, wrapAngle, mulberry32 } from '../engine/core/math.js';
 import { BotBrain } from './bots.js';
 import { Environment } from './environment.js';
 import { AUTHORED_LEVELS, levelDefinition, parseLevelKey } from '../shared/levels.js';

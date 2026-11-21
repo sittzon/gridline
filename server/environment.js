@@ -1,6 +1,6 @@
 // Server-authoritative environment: day/night cycle, wind with gusts, weather fronts, lightning.
 // Every client renders from the same replicated state, so the battlefield looks identical for everyone.
-import { clamp } from '../shared/math.js';
+import { clamp } from '../engine/core/math.js';
 import { quantWet } from '../shared/protocol.js';
 
 const MODES = {

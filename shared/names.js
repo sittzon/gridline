@@ -1,6 +1,6 @@
 // Two-word battlefield names derived from the map seed ("1337 · LOW FRUIT"). Pure and deterministic,
 // so server, title screen and every client agree on what a seed is called.
-import { mulberry32 } from './math.js';
+import { mulberry32 } from '../engine/core/math.js';
 
 const FIRST = [
   'Low', 'High', 'Cold', 'Broken', 'Hollow', 'Iron', 'Silent', 'Red', 'Grey', 'Green', 'Black', 'Burnt',
