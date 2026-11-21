@@ -10,7 +10,7 @@ services:
       PORT: 8080
       BOTS: 16              # fill server up to this many soldiers with AI
       MAX_PLAYERS: 32
-      SEED: 1337            # map seed
+      SEED: 7            # map seed
       DAY_MINUTES: 24       # length of a full day/night cycle
       WEATHER: dynamic      # dynamic | clear | overcast | rain | storm
       MAX_CONN_PER_IP: 6

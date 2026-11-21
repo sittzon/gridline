@@ -6,7 +6,7 @@ ENV NODE_ENV=production \
     HOST=0.0.0.0 \
     BOTS=16 \
     MAX_PLAYERS=32 \
-    SEED=1337
+    SEED=7
 
 WORKDIR /app
 COPY package.json ./

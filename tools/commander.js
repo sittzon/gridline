@@ -130,6 +130,7 @@ const PALETTES = {
   countryside: { lo: [70, 92, 52], hi: [128, 118, 88], rock: [150, 146, 136], shallow: [38, 70, 96], deep: [20, 40, 60], shore: [150, 140, 105], tree: [34, 58, 30], road: [176, 156, 112], house: [168, 160, 150], ruin: [96, 90, 84] },
   alpineWinter: { lo: [214, 220, 228], hi: [240, 243, 248], rock: [112, 112, 116], shallow: [150, 172, 188], deep: [130, 156, 176], shore: [196, 204, 212], tree: [38, 56, 44], road: [176, 168, 152], house: [150, 108, 78], ruin: [96, 84, 76], steep: [0.7, 0.5], snow: true },
   desert: { lo: [206, 172, 120], hi: [186, 146, 98], rock: [150, 96, 64], shallow: [70, 120, 120], deep: [40, 80, 90], shore: [176, 150, 104], tree: [86, 110, 52], road: [214, 190, 146], house: [196, 166, 124], ruin: [140, 116, 90], steep: [0.7, 0.5] },
+  alpineSummer: { lo: [76, 112, 52], hi: [112, 126, 78], rock: [128, 126, 122], shallow: [70, 150, 160], deep: [30, 90, 110], shore: [150, 144, 120], tree: [26, 52, 30], road: [176, 156, 112], house: [150, 108, 78], ruin: [96, 84, 76], steep: [0.72, 0.52], snowLine: 62 },
   islands: { lo: [82, 118, 58], hi: [120, 128, 82], rock: [140, 136, 122], shallow: [62, 160, 168], deep: [18, 52, 96], shore: [222, 206, 158], tree: [30, 70, 34], road: [176, 156, 112], house: [226, 220, 206], ruin: [120, 112, 104], sea: true },
 };
 function buildBackground(N) {
@@ -149,7 +150,8 @@ function buildBackground(N) {
       const t = (h - Math.max(WATER_LEVEL, hmin)) / Math.max(1, hmax - Math.max(WATER_LEVEL, hmin));
       c = P.snow ? mix(P.lo, P.hi, t) : t < 0.7 ? mix(P.lo, P.hi, t / 0.7) : mix(P.hi, P.rock, (t - 0.7) / 0.3);   // (snow lies on the heights too: only the steep is rock)
       const n = map.normalAt ? map.normalAt(x, z) : null;   // hill shading from the north-west
-      if (n && P.steep) c = mix(c, P.rock, Math.max(0, Math.min(1, (P.steep[0] - n[1]) / (P.steep[0] - P.steep[1]))));   // cliffs and crags bare (snow and sand don't lie on them): steep [where it starts, where it's all rock] in normal y
+      if (n && P.steep) c = mix(c, P.rock, Math.max(0, Math.min(1, (P.steep[0] - n[1]) / (P.steep[0] - P.steep[1]))));
+      if (P.snowLine && h > P.snowLine && (!n || n[1] > 0.6)) c = mix(c, [236, 240, 246], Math.min(1, (h - P.snowLine) / 10));   // (summer: snow left on the high peaks)   // cliffs and crags bare (snow and sand don't lie on them): steep [where it starts, where it's all rock] in normal y
       if (n) { const sh = Math.max(P.snow ? 0.72 : 0.55, Math.min(P.snow ? 1.08 : 1.25, (P.snow ? 0.96 : 0.9) + (-n[0] * 0.6 - n[2] * 0.6) * (P.snow ? 0.9 : 1.4))); c = c.map((v) => Math.min(255, v * sh | 0)); }   // (softer on snow)
     }
     px[j * N + i] = c;
@@ -315,7 +317,7 @@ function cmdHint(line) {
   if (c === 'teams') return 'even the teams out: bots first, then the humans lowest on the scoreboard   (asks y/n)';
   if (c === 'team') return 'name or #id [north | south]: to the other side, or the one named   (Tab completes)';
   if (c === 'bots') return `difficulty 0-100 or ${BOT_SKILL_NAMES.map(([, n]) => n.toLowerCase()).join(' / ')}   (now ${st.stats?.botDifficulty ?? '?'}%)`;
-  if (c === 'map') return 'Hand-crafted · ' + (st.stats?.authoredLevels ?? AUTHORED_LEVELS).map((l) => l.name).join(' / ') + '   |   seed or next · Tab completes';
+  if (c === 'map') return 'Hand-crafted · ' + (st.stats?.authoredLevels ?? AUTHORED_LEVELS).map((l) => l.name).join(' / ') + `   |   seed${st.stats?.seedMax ? ` 1-${st.stats.seedMax}` : ''} or next · Tab completes`;
   if (c === 'reset') return 'start this round over on the same map   (asks y/n)';
   return 'time · weather · bots · kick · mute · team · teams · map · reset';
 }

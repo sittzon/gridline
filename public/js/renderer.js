@@ -1169,7 +1169,7 @@ export class Renderer {
     if (this._palMap === this.map) return this._pal;
     const P = biome(this.map.biome).palette;
     const Bm = biome(this.map.biome);
-    this._pal = { ground: new Float32Array(['grassA', 'grassB', 'dry', 'dirt', 'rock', 'sand', 'standLush', 'standDry'].flatMap((k) => P[k])), blade: new Float32Array([...P.bladeBase, ...P.bladeTip]), snow: Bm.snow || 0, sand: Bm.sand || 0, sea: Bm.terrain?.islands ? 1 : 0, grass: Bm.grass ?? 1, grassH: Bm.grassH ?? 1 };
+    this._pal = { ground: new Float32Array(['grassA', 'grassB', 'dry', 'dirt', 'rock', 'sand', 'standLush', 'standDry'].flatMap((k) => P[k])), blade: new Float32Array([...P.bladeBase, ...P.bladeTip]), snow: Bm.snow || 0, snowLine: Bm.snowLine || 0, sand: Bm.sand || 0, sea: Bm.water ?? (Bm.terrain?.islands ? 1 : 0), grass: Bm.grass ?? 1, grassH: Bm.grassH ?? 1 };
     this._palMap = this.map;
     return this._pal;
   }
@@ -1693,7 +1693,7 @@ export class Renderer {
       .v3('uSkyZen', E.zen).v3('uSkyHor', E.hor).v3('uSunGlow', E.glow).v3('uAmbSky', E.ambSky).v3('uAmbGnd', E.ambGnd).v3('uFlashAmb', E.flashAmb)
       .f('uNight', E.night).f('uCloud', E.cloud).f('uWet', E.wet).f('uRain', E.rain).v4('uWind', E.wind).v4('uDrift', this.drift || [0, 0, 0, 0])
       .f('uTime', this.time).m4('uShadowMat', this.shadowMat).f('uShadowTexel', 1 / this.shadowSize).f('uFogDensity', E.fog * (1 - Math.min(1, (this.overhead || 0) * 3) * 0.96)).f('uUnder', this.under || 0)
-      .i('uNumLights', this.numLights).f('uSnow', this.map ? this.biomePal().snow : 0).f('uSand', this.map ? this.biomePal().sand : 0);
+      .i('uNumLights', this.numLights).f('uSnow', this.map ? this.biomePal().snow : 0).f('uSnowLine', this.map ? this.biomePal().snowLine : 0).f('uSand', this.map ? this.biomePal().sand : 0);
     if (this.numLights) {
       gl.uniform4fv(p.u('uLightPos[0]'), this.lightPos); gl.uniform4fv(p.u('uLightCol[0]'), this.lightCol); gl.uniform4fv(p.u('uLightDir[0]'), this.lightDir);
       const lo = p.u('uLightOcc[0]'); if (lo) { gl.uniform4fv(lo, this.lightOcc); gl.uniform2fv(p.u('uLightOccTop[0]'), this.lightOccTop); }

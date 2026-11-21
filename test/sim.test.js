@@ -1087,7 +1087,7 @@ test('biomes: every generated level has one from its seed (only built ones are p
     assert.equal(k, biomeOf(seed), 'the same seed, the same biome');
     assert.ok(BIOMES[k] && BIOMES[k].weight > 0 && !BIOMES[k].planned, `${seed}: a built biome (${k})`);
   }
-  assert.equal(biome('alpineSummer').key, 'countryside', 'a planned biome falls back to the countryside until it is built');
+  assert.equal(biome('reserved').key, 'countryside', 'a planned biome falls back to the countryside until it is built');
   assert.equal(createMap(1337).biome, 'countryside');
   assert.equal(createMap('kiln-crossing').biome, 'countryside', 'an authored level names its own');
 });
@@ -1469,4 +1469,38 @@ test('commander moderation: mute a player\'s chat, move a player to a team, even
   assert.deepEqual(rb.counts, [2, 2], 'even again');
   assert.equal(rb.moved.length, 2);
   void E;
+});
+
+test('alpine summer: the winter\'s valley in green - open water, a treeline under the summer snow, cable cars, farms on the floor', async () => {
+  const { biome, biomeOf } = await import('../shared/biomes.js');
+  assert.equal(biomeOf(20), 'alpineSummer', 'a seed of its own (added at the end: no seed moved between the others)');
+  for (const lvl of [20, '133@alpineSummer', '1337@alpineSummer', '7@alpineSummer']) {
+    const m = createMap(lvl), B = biome(m.biome);
+    assert.equal(m.biome, 'alpineSummer');
+    assert.equal(m.size, 600);
+    assert.equal(m.iceY, null, `${lvl}: water, not ice`);
+    assert.equal(m.snowDepth, 0, `${lvl}: no deep snow to slow vehicles`);
+    assert.equal(m.cableLines.length, 2, `${lvl}: a cable car up to each mast`);
+    let peak = 0; for (const h of m.heights) peak = Math.max(peak, h);
+    assert.ok(peak > B.snowLine + 10, `${lvl}: peaks above the snow line (${peak.toFixed(0)} m)`);
+    assert.ok(Math.max(...m.trees.map((t) => t.y)) < B.snowLine, `${lvl}: no trees in the snow`);
+    for (const f of m.flags) assert.ok(f.y < 30, `${lvl}: flag ${f.name} on the valley floor`);
+  }
+  const w = createMap('133@alpineWinter'), s = createMap('133@alpineSummer');
+  let same = 0; for (let i = 0; i < w.heights.length; i += 97) if (Math.abs(w.heights[i] - s.heights[i]) < 0.01) same++;
+  assert.ok(same / Math.ceil(w.heights.length / 97) > 0.9, 'the same land as the winter');
+});
+
+test('seed ceiling: with seedMax the rotation stays in 1..seedMax and higher seeds are refused; 0 lifts it', () => {
+  const g = new Game({ seed: 7, seedMax: 100, mapRotation: true, bots: 0, log: () => {} });
+  for (const key of g.levels) assert.ok(g.levelAllowed(key), `${key} in range`);
+  assert.ok(g.levels.filter((k) => typeof k === 'number').every((n) => n >= 1 && n <= 100), `the made-up rotation is inside (${g.levels})`);
+  assert.equal(g.levelAllowed(101), false);
+  assert.equal(g.levelAllowed('133@alpineWinter'), false, 'a seed@biome key counts its seed');
+  assert.equal(g.levelAllowed('99@alpineWinter'), true);
+  assert.equal(g.levelAllowed('kiln-crossing'), true, 'authored levels always');
+  assert.throws(() => new Game({ seed: 1337, seedMax: 100, bots: 0, log: () => {} }), /SEED_MAX/);
+  const big = new Game({ seed: 1337, seedMax: 5000, bots: 0, log: () => {} });
+  assert.equal(big.map.seed, 1337, 'a higher ceiling lets it in');
+  assert.ok(new Game({ seed: 1337, bots: 0, log: () => {} }).levelAllowed(4000000000), 'no ceiling: any seed');
 });

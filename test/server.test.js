@@ -59,7 +59,7 @@ test('handshake, inputs acked, snapshot self-state, ping', async () => {
   const ws = await connect();
   const wm = await ws.next(S.WELCOME);
   const id = wm.r.u8(); const token = wm.r.str(); const seed = wm.r.u32();
-  assert.ok(token.length > 8); assert.equal(seed, 1337);
+  assert.ok(token.length > 8); assert.equal(seed, 7);   // (the server's default start: seed 7, inside SEED_MAX)
   // request spawn at HQ, then send inputs
   ws.send(new Writer().u8(C.SPAWN).u8(255).bytes());
   await new Promise((r) => setTimeout(r, 400));

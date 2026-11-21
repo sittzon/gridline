@@ -16,7 +16,7 @@ import { C, S, E, HIT, Writer, Reader, readInput, writeSelf, writeEnv, deltaEnco
 import { clamp, dirFromAngles, wrapAngle, mulberry32 } from '../shared/math.js';
 import { BotBrain } from './bots.js';
 import { Environment } from './environment.js';
-import { AUTHORED_LEVELS, levelDefinition } from '../shared/levels.js';
+import { AUTHORED_LEVELS, levelDefinition, parseLevelKey } from '../shared/levels.js';
 import { biome } from '../shared/biomes.js';
 const levelBiome = (key) => biome(levelDefinition(key).biome).key;
 import { randomBytes } from 'node:crypto';
@@ -54,9 +54,15 @@ class Player {
 const VMASS = [VT.TANK, VT.JEEP, VT.HELI, VT.GONDOLA, VT.BOAT].reduce((m, t) => { m[t] = t === VT.TANK ? 6 : t === VT.JEEP ? 1 : 2; return m; }, []);   // relative mass for shoving
 
 export class Game {
-  constructor({ seed = 1337, seeds = null, level, levels, mapRotation = false, maxPlayers = MAX_PLAYERS, bots = 12, botFill = false, log = console.log, dayMinutes = 24, startHour = 15.5, weather = 'dynamic', botDifficulty = 0.25 } = {}) {
+  constructor({ seed = 1337, seeds = null, level, levels, mapRotation = false, maxPlayers = MAX_PLAYERS, bots = 12, botFill = false, log = console.log, dayMinutes = 24, startHour = 15.5, weather = 'dynamic', botDifficulty = 0.25, seedMax = 0 } = {}) {
+    // seedMax (SEED_MAX on the server: 100 unless set): generated maps are seeds 1..seedMax, so the pool of
+    // battlefields stays one that can be known and looked after; 0 = any seed. The rotation the server makes up for
+    // itself stays inside it, and a seed above it is refused (the start, SEEDS / LEVELS, the commander's map command).
+    this.seedMax = seedMax > 0 ? Math.floor(seedMax) : 0;
+    const fold = (n) => (this.seedMax ? ((n - 1) % this.seedMax) + 1 : n >>> 0);
     const first = levelDefinition(level ?? levels?.[0] ?? seed);
-    const rotation = levels?.length ? levels : seeds?.length ? seeds : [first.key, ...AUTHORED_LEVELS.map((l) => l.key), (seed + 4211) >>> 0, (seed + 9173) >>> 0, (seed + 15017) >>> 0];
+    const rotation = levels?.length ? levels : seeds?.length ? seeds : [first.key, ...AUTHORED_LEVELS.map((l) => l.key), fold(seed + 4211), fold(seed + 9173), fold(seed + 15017)];
+    for (const key of [first.key, ...rotation]) if (!this.levelAllowed(key)) throw new Error(`battlefield ${key}: seeds go up to ${this.seedMax} (SEED_MAX)`);
     this.levels = [...new Set(rotation.map((key) => levelDefinition(key).key))];
     this.levelIndex = this.levels.indexOf(first.key);
     this.pendingLevel = null;
@@ -94,6 +100,14 @@ export class Game {
   }
 
   get seed() { return this.map.seed; }
+  // a level the server may play: an authored one, or a generated one whose seed is within seedMax (if set)
+  levelAllowed(key) {
+    if (!this.seedMax) return true;
+    const k = parseLevelKey(key);
+    if (k === null) return false;
+    const n = typeof k === 'number' ? k : k.includes('@') ? Number(k.split('@')[0]) : null;
+    return n === null || (n >= 1 && n <= this.seedMax);
+  }
   get seeds() { return this.levels.map((key) => levelDefinition(key).seed); }
   get nextLevel() {
     if (this.pendingLevel != null) return this.pendingLevel;

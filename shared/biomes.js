@@ -3,8 +3,8 @@
 // weather, sound, vehicles and camouflage. A generated level's biome comes from its seed (biomeOf), like its name, so
 // server and clients agree without a word on the wire; an authored level names its own (levels.js: biome).
 //
-// Built: the European countryside, alpine winter, the desert and the archipelago (islands). The others are listed with weight 0 (never picked)
-// and come in as they're implemented (see the biome plan): alpine summer.
+// Built: the European countryside, alpine winter, the desert, the archipelago (islands) and alpine summer. The others are listed with weight 0 (never picked)
+// and come in as they're implemented (see the biome plan).
 import { mulberry32 } from './math.js';
 
 export const BIOMES = {
@@ -64,7 +64,7 @@ export const BIOMES = {
     },
   },
   // planned (weight 0 until built)
-  alpineSummer: { key: 'alpineSummer', name: 'Alpine summer', weight: 0, planned: true },
+  reserved: { key: 'reserved', name: '(reserved)', weight: 0, planned: true },   // (holds the seed draw of a biome once planned here: removing it would move seeds between the built ones)
   // An archipelago in open sea: each HQ on a home island, a big main island with the town, smaller islets with the
   // other flags, sandy beaches and shallow sandbars between some of them (wadeable), long road bridges across the
   // straits. Deep water is swum; vehicles that drive into it flood. Broadleaf woods inland, pines on the heights,
@@ -83,6 +83,26 @@ export const BIOMES = {
       dirt: [0.33, 0.26, 0.17], rock: [0.33, 0.31, 0.28], sand: [0.62, 0.55, 0.42],   // pale beach sand
       standLush: [0.08, 0.11, 0.04], standDry: [0.22, 0.2, 0.09],
       bladeBase: [0.05, 0.08, 0.03], bladeTip: [0.19, 0.22, 0.08],
+    },
+  },
+  // The alpine valley in summer: the same land as the winter (a valley between mountains with a range down the
+  // middle, two passes, the gorge, cable cars up to each team's mast), but green - flowering hay meadows on the
+  // valley floor, spruce and larch forest up the slopes, bare grey rock and scree above, old snowfields left on the
+  // highest peaks (snowLine), clear turquoise lakes and a glacier-fed river, timbered chalets and hay farms.
+  alpineSummer: {
+    key: 'alpineSummer', name: 'Alpine summer', weight: 1,
+    size: 600,
+    structures: { town: true, farms: true, masts: true, cableCar: true },
+    terrain: { alpine: 1, riverWidth: 0.7 },   // (the winter's land: the same valley, ranges and gorge)
+    trees: { pine: 0.72, pineHigh: 0.24, broadleaf: 0.86 },   // spruce and larch, a few birches
+    snow: 0, snowLine: 62, grass: 1, grassH: 1.05, water: 0.55,   // snowLine: m above which the peaks keep snow; water: clear mountain water (0 murky .. 1 sea)
+    houses: { roofPitch: 0.5, timber: 0.85 },                // chalets
+    palette: {
+      grassA: [0.06, 0.13, 0.035], grassB: [0.2, 0.27, 0.07],   // lush alpine meadow
+      dry: [0.34, 0.31, 0.15],
+      dirt: [0.27, 0.22, 0.15], rock: [0.32, 0.32, 0.31], sand: [0.4, 0.38, 0.33],
+      standLush: [0.07, 0.12, 0.035], standDry: [0.21, 0.21, 0.08],
+      bladeBase: [0.04, 0.08, 0.025], bladeTip: [0.18, 0.25, 0.07],
     },
   },
 };

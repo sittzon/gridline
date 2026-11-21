@@ -476,6 +476,7 @@ export function createMap(source = 1337) {
     for (let i = 0; i < 1400 && farms.length < want + 1; i++) {   // one spare, in case a site's fields won't go
       const x = (farmR() * 2 - 1) * 150, z = (farmR() * 2 - 1) * 150, h = rawHeight(x, z);
       if (h < 1.2 || riverDist(x, z) * rw < 36 || fbm(x * 0.011, z * 0.011, seed + 99, 3) > 0.5) continue;
+      if (AL && [[0, 0], [45, 0], [-45, 0], [0, 45], [0, -45]].some(([ox, oz]) => !onValleyFloor(x + ox, z + oz))) continue;   // (alpine: out on the valley floor, clear of the mountains' feet - the cable cars' valley stations go there)
       if (flags.some((f) => Math.hypot(x - f.x, z - f.z) < (f.town ? f.outer + 40 : 58)) || hqs.some((q) => Math.hypot(x - q.x, z - q.z) < 68)) continue;
       if (farms.some((q) => Math.hypot(x - q.x, z - q.z) < 95)) continue;
       let spread = 0;
@@ -941,7 +942,8 @@ export function createMap(source = 1337) {
       const hAt = (k) => heightAt(pts[k][0], pts[k][1]);
       const prevEnd = spans.length ? spans[spans.length - 1][1] : 0;   // (never back over the bridge before it)
       while (i0 > prevEnd + 1 && i - i0 < 30 && (hAt(i0) < 1.0 || hAt(i0 - 1) > hAt(i0) + 0.3)) i0--;   // steeper than ~15%: still the ravine wall
-      while (i1 + 1 < pts.length && i1 - i < 50 && (hAt(i1) < 1.0 || hAt(i1 + 1) > hAt(i1) + 0.3)) i1++;
+      const wetEnd = i1;   // (the far bank's run-out counts from where the water ends: a long crossing doesn't use it up)
+      while (i1 + 1 < pts.length && i1 - wetEnd < 50 && (hAt(i1) < 1.0 || hAt(i1 + 1) > hAt(i1) + 0.3)) i1++;
       i = i1;
       const A = pts[i0], B = pts[i1], dx = B[0] - A[0], dz = B[1] - A[1], L = Math.hypot(dx, dz);
       if (L < 4) continue;
@@ -2107,7 +2109,10 @@ export function createMap(source = 1337) {
       let edge = 30;
       while (edge < 200 * MS && !onValleyFloor(m.x, m.z + dir * edge)) edge += 2;
       let lo = null, hi = null;
-      for (const tol of [1.2, 2.4]) for (const dd of [10, 4, 16, 22, -2, 28, 34]) for (const ox of [0, 8, -8, 16, -16, 24, -24, 32, -32]) {   // (a rougher platform only if no level one)
+      // (a rougher platform only if no level one; and only if neither fits, a wider ring of spots round the mountain's
+      // foot - a second pass, so the maps that found one in the first keep it where it was)
+      const wide = [[[10, 4, 16, 22, -2, 28, 34], [0, 8, -8, 16, -16, 24, -24, 32, -32]], [[40, 46, -8, 52, 58], [0, 12, -12, 24, -24, 36, -36, 48, -48, 60, -60]]];
+      for (const [dds, oxs] of wide) for (const tol of [1.2, 2.4]) for (const dd of dds) for (const ox of oxs) {
         if (lo) break;
         const lx = m.x + ox, lz = m.z + dir * (edge + dd);
         if (Math.abs(lx) > PLAY_BOUND - 12 || Math.abs(lz) > PLAY_BOUND - 12 || riverDist(lx, lz) * rw < 16 || heightAt(lx, lz) < 1.2) continue;
@@ -3088,6 +3093,7 @@ export function createMap(source = 1337) {
     const x = (rng() * 2 - 1) * (PLAY_BOUND + 10), z = (rng() * 2 - 1) * (PLAY_BOUND + 10);
     const y = heightAt(x, z);
     if (y < 0.7) continue;
+    if (AL && y > (B.snowLine ? B.snowLine - 10 : 60) + (fbm(x * 0.02, z * 0.02, seed + 91, 2) - 0.5) * 16) continue;   // (alpine: the treeline - bare rock and snow above it)
     if (sites.some((s) => Math.hypot(x - s.x, z - s.z) < s.inner + 4)) continue;
     if (overlaps(x - 1, z - 1, x + 1, z + 1, 1) || nearRoad(x, z, 2.5) || inPlot(x, z, 3) || onPiste(x, z, 2)) continue;
     // clustering: dense forests + sparse meadow trees

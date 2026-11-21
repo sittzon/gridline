@@ -21,6 +21,7 @@ uniform vec3 uCamPos;
 uniform float uTime;
 uniform float uNight, uCloud, uWet, uRain;
 uniform float uSnow;       // the biome's snow cover (0 none .. 1 deep winter): ground, roofs, crowns, ledges
+uniform float uSnowLine;   // summer: the height (m) above which the peaks keep their snow (0: none)
 uniform float uSand;       // the biome's sand (0 none .. 1 desert): drifted over the flat ground, on ledges and in the corners
 uniform vec4 uWind;        // dir.x, dir.z, speed, gust phase
 uniform vec4 uDrift;       // wind travel so far, integrated each frame from the eased wind: xy = dir * t, zw = dir * speed * t
@@ -379,7 +380,9 @@ void main(){
   // snow: lying on everything flat enough to hold it (none on the rock faces), in drifts, thinner under the trees;
   // trampled grey where the ground is churned. Roads and tracks are drawn over it below (ploughed: packed snow).
   float snowAmt = 0.0;
-  if (uSnow > 0.0) {
+  // (summer: the old snow left on the high peaks above uSnowLine, its edge ragged and reaching lower in the hollows)
+  float snowK = uSnowLine > 0.0 ? max(uSnow, smoothstep(uSnowLine, uSnowLine + 12.0, wp.y + (vnoise(p * 0.03 + 5.0) - 0.5) * 16.0 + (n2 - 0.5) * 6.0)) : uSnow;
+  if (snowK > 0.0) {
     // cover: thick in the hollows and broad drifts, scoured thin off exposed ground; where it gives out (steep ground,
     // rock, under the trees) the edge is crisp and ragged - snow lies or it doesn't, it doesn't fade to grey
     float hold = 1.0 - smoothstep(0.2, 0.42, slope + (n2 - 0.5) * 0.12);
@@ -391,7 +394,7 @@ void main(){
     float ledge = smoothstep(0.62, 0.8, vnoise(vec2(wp.y * 1.7 + vnoise(p * 0.2) * 3.0, (p.x + p.y) * 0.06)));
     float gully = smoothstep(0.66, 0.85, vnoise(vec2(dot(p, vec2(0.7, -0.7)) * 0.35, wp.y * 0.08) + 4.0));
     cov += steepK * (ledge * 0.55 + gully * 0.4) * (1.0 - smoothstep(0.3, 0.45, slope));
-    snowAmt = uSnow * smoothstep(0.42, 0.56, cov);
+    snowAmt = snowK * smoothstep(0.42, 0.56, cov);
     // colour: bright and clean, whiter on the drifts, a little dull and blue-grey in the hollows and old snow; the shade's
     // blue comes from the lighting (snowLit)
     vec3 snowCol = mix(vec3(0.5, 0.53, 0.58), vec3(0.62, 0.635, 0.66), smoothstep(0.25, 0.8, drift * 0.6 + vnoise(p * 0.21) * 0.4)) * (0.97 + 0.04 * n3);

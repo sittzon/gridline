@@ -11,7 +11,7 @@ import { createMap } from '../shared/map.js';
 const PORT = 19000 + Math.floor(Math.random() * 1000);
 let proc;
 before(async () => {
-  proc = spawn(process.execPath, ['server/index.js'], { env: { ...process.env, PORT: String(PORT), BOTS: '0' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  proc = spawn(process.execPath, ['server/index.js'], { env: { ...process.env, PORT: String(PORT), BOTS: '0', SEED: '1337', SEED_MAX: '0' }, stdio: ['ignore', 'pipe', 'pipe'] });
   await new Promise((res) => proc.stdout.on('data', (d) => { if (String(d).includes('listening')) res(); }));
 });
 after(() => proc.kill('SIGTERM'));

@@ -16,7 +16,8 @@ npm test                              # integration, prediction-determinism and 
 | `PORT` | 8080 | HTTP + WebSocket port |
 | `BOTS` | 16 | AI bots fill the server up to this many soldiers; they leave as humans join |
 | `MAX_PLAYERS` | 32 | Hard player cap |
-| `SEED` | 1337 | Procedural map seed |
+| `SEED` | 7 | Procedural map seed |
+| `SEED_MAX` | 100 | Generated maps are seeds 1–`SEED_MAX` (the rotation stays inside it; higher seeds are refused). `0` = any seed |
 | `MAX_CONN_PER_IP` | 6 | Connection flood limit |
 | `TRUST_PROXY` | – | `1` = use `X-Forwarded-For` when the server sits behind a reverse proxy |
 | `ALLOWED_ORIGINS` | – | Comma-separated whitelist of WebSocket origins |

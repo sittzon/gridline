@@ -65,7 +65,7 @@
       ],
       "env": {
         "DEV": "1",
-        "LEVEL": "133@alpineWinter",
+        "LEVEL": "18",
         "START_HOUR": "11",
         "DAY_MINUTES": "6000",
         "WEATHER": "clear",
@@ -100,6 +100,23 @@
       "env": {
         "DEV": "1",
         "LEVEL": "42",
+        "START_HOUR": "11",
+        "DAY_MINUTES": "6000",
+        "WEATHER": "clear",
+        "MAP_ROTATION": "0",
+        "BOTS": "0"
+      },
+      "port": 8080
+    },
+    {
+      "name": "gridline-alpine-summer",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "start"
+      ],
+      "env": {
+        "DEV": "1",
+        "LEVEL": "20",
         "START_HOUR": "11",
         "DAY_MINUTES": "6000",
         "WEATHER": "clear",

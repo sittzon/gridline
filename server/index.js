@@ -24,8 +24,9 @@ const TRUST_PROXY = env.TRUST_PROXY === '1';
 
 const log = (...a) => console.log(new Date().toISOString(), ...a);
 
-const game = new Game({
-  seed: Number(env.SEED || 1337),
+const game = (() => { try { return new Game({
+  seed: Number(env.SEED || 7),
+  seedMax: Number(env.SEED_MAX ?? 100),   // generated maps: seeds 1..SEED_MAX (0: any)
   seeds: env.SEEDS ? env.SEEDS.split(',').map(Number).filter(Number.isFinite) : null,
   level: env.LEVEL || undefined,
   levels: env.LEVELS?.split(',').map((s) => s.trim()).filter(Boolean),
@@ -38,7 +39,7 @@ const game = new Game({
   weather: env.WEATHER || 'dynamic',
   botDifficulty: Number(env.BOT_DIFFICULTY ?? 25) / 100,
   log,
-});
+}); } catch (e) { console.error(`gridline: ${e.message}`); process.exit(1); } })();   // (a seed above SEED_MAX, an unknown level)
 
 // ---------------- static files ----------------
 const MIME = {
@@ -173,6 +174,7 @@ function adminCommand(c) {
     const choice = c.level ?? c.seed;
     const key = parseLevelKey(choice);
     if (choice !== 'next' && key === null) return { ok: false, error: 'Choose a seed, a listed hand-crafted level, or next' };
+    if (choice !== 'next' && !game.levelAllowed(key)) return { ok: false, error: `seeds go up to ${game.seedMax} (SEED_MAX)` };
     game.endRound(key);
     return { ok: true, msg: `Next battlefield · ${levelDefinition(game.nextLevel).name} in ${Math.ceil(game.phaseTimer)} s` };
   }
@@ -220,7 +222,7 @@ const server = http.createServer((req, res) => {
     return res.end(JSON.stringify({ ...game.info(), ...liveStats, sockets: [...perIp.values()].reduce((a2, b) => a2 + b, 0), viewers: game.spectators.size,
       rssMB: Math.round(m.rss / 1048576), heapMB: Math.round(m.heapUsed / 1048576), seeds: game.seeds, nextSeed: levelDefinition(game.nextLevel).seed,
       levels: game.levels, nextLevel: game.nextLevel, authoredLevels: AUTHORED_LEVELS.map(({ key, name }) => ({ key, name })),
-      spawnDeaths: [...game.spawnDeaths.values()], lastRound: game.lastRound ?? null, botDifficulty: Math.round(game.botDifficulty * 100), muted: [...game.players.values()].filter((p) => p.muted).map((p) => p.id), protocol: game.info().version, env: game.env.admin(), lan: HOST === '127.0.0.1' || HOST === 'localhost' ? [] : lanAddresses() }));
+      spawnDeaths: [...game.spawnDeaths.values()], lastRound: game.lastRound ?? null, botDifficulty: Math.round(game.botDifficulty * 100), seedMax: game.seedMax, muted: [...game.players.values()].filter((p) => p.muted).map((p) => p.id), protocol: game.info().version, env: game.env.admin(), lan: HOST === '127.0.0.1' || HOST === 'localhost' ? [] : lanAddresses() }));
   }
   // admin commands from tools/commander.js. Loopback only, and never from a browser: a page can't send the custom
   // header without a CORS preflight (which gets no answer), and browsers always add Origin to a POST.
