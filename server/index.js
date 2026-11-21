@@ -11,6 +11,7 @@ import { Game } from './game.js';
 import { WEATHER_MODES } from './environment.js';
 import { TICK_RATE } from '../shared/constants.js';
 import { AUTHORED_LEVELS, levelDefinition, parseLevelKey } from '../shared/levels.js';
+import { presetWord } from '../shared/biomes.js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const env = process.env;
@@ -163,9 +164,10 @@ function adminCommand(c) {
     return { ok: true, msg: d > 0.01 ? `clock moving +${d.toFixed(1)} h, there in 30 s` : 'already there' };
   }
   if (c.cmd === 'weather') {
+    c.mode = { sandstorm: 'storm', blizzard: 'storm', snow: 'rain', sand: 'rain' }[String(c.mode).toLowerCase()] || c.mode;   // the biome's names for them
     if (!game.env.setWeather(String(c.mode), 30)) return { ok: false, error: `weather: ${WEATHER_MODES.join(' | ')}` };
-    log(`[admin] weather -> ${c.mode}`);
-    return { ok: true, msg: c.mode === 'dynamic' ? 'weather back to dynamic fronts' : `${c.mode} rolling in over ~30 s` };
+    log(`[admin] weather -> ${presetWord(c.mode, game.map.biome)}`);
+    return { ok: true, msg: c.mode === 'dynamic' ? 'weather back to dynamic fronts' : `${presetWord(c.mode, game.map.biome)} rolling in over ~30 s` };
   }
   if (c.cmd === 'map') {
     const choice = c.level ?? c.seed;

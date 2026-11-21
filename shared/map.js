@@ -40,6 +40,9 @@ export const BRIDGE_HALF = ROAD_HALF + 1.3;   // bridge deck half width: two lan
 // sagging sag x span at mid-span; the cabins' floors hang CABLE.hang under them. cablePoint: the centre of the cable
 // pair s metres (horizontal) from the valley wheel, at the drawn cable's height - what the cabins ride on.
 export const CABLE = { spread: 1.9, sag: 0.035, hang: 4.5 };
+// The oil field's pipes (desert; map.oil.pipes): radius, elbow bend radius, centre height above the ground, the least
+// riser (two elbows' worth) - the Blender fittings (tools/blender/build_models.py: PIPE_R, PIPE_B) are made to match.
+export const PIPE = { r: 0.17, bend: 0.4, lift: 0.55, riser: 0.9 };
 export function cablePoint(L, s, out = [0, 0, 0]) {
   const P = L.pts, C = L.cum;
   let i = 1;
@@ -1400,12 +1403,141 @@ export function createMap(source = 1337) {
 
   // the oil field's flag (B.structures.oilField): of the flags that aren't the town, the one nearest the middle of the
   // map - fought over - titled Oil Field; no houses on it (oil field below)
+  // ---------- The ruined fortress (desert) ----------
+  // Round the fort flag: a square of mud-brick curtain walls 32 m a side - destructible blocks in courses on their own
+  // (no building: each course rests on the one below, so a breach brings down what's above it), a wall walk with
+  // merlons along the outer edge, stairs up the inside face - four corner towers (two-storey houses, some roofless
+  // ruins), a gateway toward the map's middle and gaps wherever a road runs in. Long neglect: stretches worn down to a
+  // course or two, a breach or two in every side, rubble at their feet. map.fort: { x, z, half }. Own stream.
+  let fort = null;
+  function buildFort(f) {
+    const fr = mulberry32((seed ^ 0x1b873593) >>> 0), H = 16, T = 1.4, TW = 6, COL = 2, COURSE = [[0, 1.2], [1.2, 2.4], [2.4, 3.6]], TOP = 3.6;
+    const MUD = [0.66, 0.53, 0.38], paint = (id, surf) => { boxes[id].surface = surf; if (boxes[id].kind === KIND.WALL) boxes[id].span = 0; return id; };   // (span 0: a column comes down when its base goes - no arches over a breach)
+    fort = { x: f.x, z: f.z, half: H, flag: f.id };
+    const cx = Math.round(f.x), cz = Math.round(f.z);
+    // the corner towers
+    for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+      const x0 = sx < 0 ? cx - H : cx + H - TW, z0 = sz < 0 ? cz - H : cz + H - TW;
+      const doorWall = fr() < 0.5 ? (sz < 0 ? 1 : 0) : (sx < 0 ? 3 : 2);   // a door on one of its two inner sides
+      placeHouse(x0, z0, TW, TW, f.y, { storeys: 2, cond: fr() < 0.4 ? 2 : 1, roof: 'flat', doorWall, noPartition: true, chimney: false, tint: MUD, fort: true });
+      buildings[buildings.length - 1].fort = true;
+    }
+    // the gate: in the side facing the map's middle
+    const gateSide = Math.abs(f.x) > Math.abs(f.z) ? (f.x > 0 ? 0 : 1) : (f.z > 0 ? 2 : 3);   // 0 west 1 east 2 north 3 south
+    const sides = [   // [axis, fixed coordinate of the wall's outer face, inward sign]
+      ['z', cx - H, 1], ['z', cx + H, -1], ['x', cz - H, 1], ['x', cz + H, -1],
+    ];
+    const n = Math.round((2 * H - 2 * TW) / COL);
+    sides.forEach(([axis, c0, inward], si) => {
+      // course heights along this side: a random walk, worn down here and there, a breach or two right to the ground
+      const hts = [];
+      let h = 3;
+      for (let k = 0; k < n; k++) { const r = fr(); h = r < 0.62 ? 3 : r < 0.8 ? Math.max(1, h - 1) : r < 0.92 ? Math.max(0, h - 2) : h; hts.push(h); }
+      if (!hts.includes(0)) hts[1 + Math.floor(fr() * (n - 2))] = 0;
+      const gate = si === (gateSide === 0 ? 0 : gateSide === 1 ? 1 : gateSide === 2 ? 2 : 3);
+      const a0 = (axis === 'z' ? cz : cx) - H + TW;
+      const wl0 = Math.min(c0, c0 + inward * T), wl1 = Math.max(c0, c0 + inward * T);
+      const stairAt = 2 + Math.floor(fr() * (n - 6));   // the stairs: against the inner face where the wall is whole
+      for (let k = 0; k < n; k++) {
+        const u0 = a0 + k * COL, u1 = u0 + COL, um = (u0 + u1) / 2;
+        const [mx, mz] = axis === 'z' ? [(wl0 + wl1) / 2, um] : [um, (wl0 + wl1) / 2];
+        if (gate && (k === n / 2 - 1 || k === n / 2)) continue;   // the gateway (two columns)
+        if (nearRoad(mx, mz, 0.6)) continue;                       // where a road runs in
+        let ht = hts[k];
+        if (k >= stairAt && k < stairAt + 3) ht = 3;               // (the wall walk the stairs climb to is whole)
+        if (gate && (k === n / 2 - 2 || k === n / 2 + 1)) ht = 3;  // the gate piers stand
+        const g = Math.min(heightAt(mx, mz), f.y) - 0.35;
+        for (let r = 0; r < ht; r++) {
+          const ya = r === 0 ? g : f.y + COURSE[r][0], yb = f.y + COURSE[r][1];
+          paint(axis === 'z' ? addBox(wl0, ya, u0, wl1, yb, u1, KIND.WALL, 140, -1, MUD) : addBox(u0, ya, wl0, u1, yb, wl1, KIND.WALL, 140, -1, MUD), 'fort');
+        }
+        if (ht === 3 && fr() < 0.75) {   // a merlon on the outer edge of the wall walk
+          const o0 = Math.min(c0, c0 + inward * 0.55), o1 = Math.max(c0, c0 + inward * 0.55), m0 = u0 + 0.5, m1 = u1 - 0.5;
+          paint(axis === 'z' ? addBox(o0, f.y + TOP, m0, o1, f.y + TOP + 0.9, m1, KIND.WALL, 60, -1, MUD) : addBox(m0, f.y + TOP, o0, m1, f.y + TOP + 0.9, o1, KIND.WALL, 60, -1, MUD), 'fort');
+        }
+        if (ht === 0 || (ht === 1 && fr() < 0.5)) {   // rubble at the foot of a breach, spilling both ways
+          for (let j = 0; j < 3; j++) {
+            const off = (fr() - 0.3) * 3.2 * inward, al = um + (fr() - 0.5) * 1.6, s2 = 0.35 + fr() * 0.4;
+            const [rx, rz] = axis === 'z' ? [c0 + off, al] : [al, c0 + off], gy = heightAt(rx, rz);
+            paint(addBox(rx - s2, gy - 0.1, rz - s2, rx + s2, gy + s2 * 0.9, rz + s2, KIND.LANDMARK, 0), 'fort');
+          }
+        }
+      }
+      // the stairs up the inner face: nine steps along the wall to the walk
+      const iFace = c0 + inward * T, steps = 9, rise = TOP / steps, run = 0.62, s0 = a0 + stairAt * COL + 0.2;
+      for (let k = 0; k < steps; k++) {
+        const ua = s0 + k * run, ub = ua + run, v0 = Math.min(iFace, iFace + inward * 1.1), v1 = Math.max(iFace, iFace + inward * 1.1);
+        paint(axis === 'z' ? addBox(v0, f.y - 0.2, ua, v1, f.y + rise * (k + 1), ub, KIND.LANDMARK, 0) : addBox(ua, f.y - 0.2, v0, ub, f.y + rise * (k + 1), v1, KIND.LANDMARK, 0), 'fortstep');
+      }
+      const r0 = axis === 'z' ? [wl0 - 0.5, a0, wl1 + 0.5, a0 + n * COL] : [a0, wl0 - 0.5, a0 + n * COL, wl1 + 0.5];
+      rects.push(r0);
+    });
+    rects.push([cx - H - 0.5, cz - H - 0.5, cx - H + 0.5, cz + H + 0.5]);   // (keeps houses and props off the line of the walls)
+  }
+
+  // ---------- The radar station (desert) ----------
+  // On the radar flag: a radome - a white sphere on a concrete tower - and beside it a search radar's open lattice
+  // antenna turning on its mast (both drawn by the client: map.radar), a flat-roofed operations block and a generator
+  // shed, a ring of sandbags, aerials. Tower and mast are indestructible landmarks. Own stream.
+  let radar = null;
+  function buildRadar(f) {
+    const rr = mulberry32((seed ^ 0x2545f491) >>> 0), paint = (id, surf) => { boxes[id].surface = surf; return id; };
+    const a = rr() * Math.PI * 2, at = (ang, d) => [f.x + Math.cos(ang) * d, f.z + Math.sin(ang) * d];
+    const clear = (x0, z0, x1, z1, m = 1) => !overlaps(x0, z0, x1, z1, m) && !rectNearRoad(x0, z0, x1, z1, 0.8);
+    radar = { flag: f.id, dome: null, dish: null, aerials: [] };
+    // the radome tower, somewhere on the edge of the square
+    for (const da of [0, 0.7, -0.7, 1.4, -1.4, 2.1, -2.1, Math.PI]) {
+      const [x, z] = at(a + da, 17), A = 2.6, Ht = 11;
+      if (!clear(x - A - 1.5, z - A - 1.5, x + A + 1.5, z + A + 1.5)) continue;
+      const g = Math.min(heightAt(x - A, z - A), heightAt(x + A, z + A), f.y) - 0.3;
+      boxes[paint(addBox(x - A, g, z - A, x + A, f.y + Ht, z + A, KIND.LANDMARK, 0), 'pale')].ghost = true;   // the tower (the radar_tower model)
+      boxes[paint(addBox(x - A - 0.4, f.y + Ht, z - A - 0.4, x + A + 0.4, f.y + Ht + 0.4, z + A + 0.4, KIND.LANDMARK, 0), 'metal')].ghost = true;   // its gallery deck
+      const id = paint(addBox(x - 4.6, f.y + Ht + 0.4, z - 4.6, x + 4.6, f.y + Ht + 9.0, z + 4.6, KIND.LANDMARK, 0), 'pale');
+      boxes[id].ghost = true;   // (the radome: drawn as a sphere)
+      radar.dome = { x, z, y: f.y + Ht + 0.4, r: 4.6, base: f.y };
+      rects.push([x - A - 1.5, z - A - 1.5, x + A + 1.5, z + A + 1.5]);
+      break;
+    }
+    // the search radar mast, across the square
+    for (const da of [Math.PI, Math.PI + 0.7, Math.PI - 0.7, Math.PI + 1.4, Math.PI - 1.4, 1.6, -1.6]) {
+      const [x, z] = at(a + da, 15), A = 0.7, Hm = 7;
+      if (!clear(x - 3.5, z - 3.5, x + 3.5, z + 3.5)) continue;
+      const g = Math.min(heightAt(x, z), f.y) - 0.3;
+      paint(addBox(x - 1.6, g, z - 1.6, x + 1.6, f.y + 0.8, z + 1.6, KIND.LANDMARK, 0), 'pale');   // plinth
+      boxes[paint(addBox(x - A, f.y + 0.8, z - A, x + A, f.y + Hm, z + A, KIND.LANDMARK, 0), 'metal')].ghost = true;   // mast (the radar_mast model)
+      radar.dish = { x, z, y: f.y + Hm, ph: rr() * 6.283, base: f.y };
+      rects.push([x - 3.5, z - 3.5, x + 3.5, z + 3.5]);
+      break;
+    }
+    // the operations block and the generator shed
+    for (const [w, d, plan] of [[10, 6, { storeys: 1, cond: 0, roof: 'flat', noPartition: false, chimney: false, tint: [0.78, 0.74, 0.66] }], [4, 4, { storeys: 1, cond: 1, roof: 'flat', noPartition: true, chimney: false, tint: [0.6, 0.58, 0.52] }]]) {
+      for (let t = 0; t < 30; t++) {
+        const ang = rr() * Math.PI * 2, dist = 13 + rr() * 9, [cx, cz] = at(ang, dist), x0 = Math.round(cx - w / 2), z0 = Math.round(cz - d / 2);
+        if (Math.hypot(clamp(f.x, x0, x0 + w) - f.x, clamp(f.z, z0, z0 + d) - f.z) < 8 || !clear(x0, z0, x0 + w, z0 + d, 2)) continue;
+        if ([[x0, z0], [x0 + w, z0 + d], [x0, z0 + d], [x0 + w, z0]].some(([x, z]) => Math.hypot(x - f.x, z - f.z) > 27)) continue;
+        const fx = f.x - (x0 + w / 2), fz = f.z - (z0 + d / 2);
+        placeHouse(x0, z0, w, d, f.y, { ...plan, doorWall: Math.abs(fx) > Math.abs(fz) ? (fx > 0 ? 3 : 2) : (fz > 0 ? 1 : 0) });
+        break;
+      }
+    }
+    // aerials: thin masts with guy-wire look (just the mast)
+    for (let k = 0; k < 3; k++) {
+      const [x, z] = at(rr() * Math.PI * 2, 20 + rr() * 6);
+      if (!clear(x - 0.4, z - 0.4, x + 0.4, z + 0.4, 0.5)) continue;
+      const g = heightAt(x, z), h = 9 + rr() * 4;
+      boxes[paint(addBox(x - 0.09, g - 0.3, z - 0.09, x + 0.09, g + h, z + 0.09, KIND.LANDMARK, 0), 'metal')].ghost = true;   // (the radar_aerial model)
+      radar.aerials.push({ x, z, g, h });
+      rects.push([x - 0.6, z - 0.6, x + 0.6, z + 0.6]);
+    }
+  }
+
   // ---------- The oil field (desert) ----------
   // Round the oil flag: two derricks (steel lattice towers over a drilling floor), a tank farm of two storage tanks,
-  // pumpjacks nodding on the ground outside the flag's square, and pipelines on low trestles from every well to the
-  // tanks, plus the export line running out from the tanks across the map toward the nearest edge. All indestructible;
-  // the pipes are low cover (they pass under the roads). Tanks and pumpjacks are drawn by the client (map.oil); their
-  // colliders here. Own stream.
+  // pumpjacks nodding on the ground outside the flag's square, and a pipe network joining them: a flowline from every
+  // well and tank tees into one header that runs on out of the field as the export line toward the nearest edge.
+  // All indestructible; the pipes are low cover and dive under the roads. The client draws everything here from
+  // Blender models (map.oil: derricks, tanks, pumps, pipes - pipe paths of straight runs joined by 90-degree elbows,
+  // risers where the ground steps, a tee where a branch meets the header); the colliders are boxes. Own stream.
   let oil = null;
   function buildOil(f) {
     const orr = mulberry32((seed ^ 0x3c6ef372) >>> 0), paint = (id, surf) => { boxes[id].surface = surf; return id; };
@@ -1422,7 +1554,7 @@ export function createMap(source = 1337) {
     }
     const [tx, tz] = at(ta, 17), px = -Math.sin(ta), pz = Math.cos(ta);
     for (const k of [-1, 1]) {
-      const x = tx + px * k * 5.2, z = tz + pz * k * 5.2, r = 4, h = 7 + orr() * 1.5;
+      const x = tx + px * k * 5.2, z = tz + pz * k * 5.2, r = 4, h = 8; orr();   // (the model's size; the draw keeps the stream)
       if (!clear(x - r, z - r, x + r, z + r, 0.5)) continue;
       const y = Math.min(heightAt(x - r, z - r), heightAt(x + r, z + r), heightAt(x, z)) - 0.2, id = paint(addBox(x - r, y, z - r, x + r, y + h, z + r, KIND.LANDMARK, 0), 'tank');
       boxes[id].ghost = true;   // (drawn as a cylinder)
@@ -1432,7 +1564,7 @@ export function createMap(source = 1337) {
     const hub = oil.tanks.length ? [tx, tz] : [f.x, f.z];
     // the derricks: four corner legs stepping in as they rise, girts at each lift, a drilling floor with its doghouse, the crown block
     for (const da of [2.1, -2.1]) {
-      const H = 19 + orr() * 4, A = 2.6, jit = (orr() - 0.5) * 0.3;
+      const H = 21, A = 2.6; orr(); const jit = (orr() - 0.5) * 0.3;   // (H, A: the model's)
       let x = 0, z = 0, ok = false;
       for (const dd of [0, 0.4, -0.4, 0.8, -0.8, 1.2, -1.2]) for (const dist of [16, 20]) {
         if (ok) break;
@@ -1441,20 +1573,21 @@ export function createMap(source = 1337) {
       }
       if (!ok) continue;
       const g = Math.max(heightAt(x - A, z - A), heightAt(x + A, z + A), heightAt(x - A, z + A), heightAt(x + A, z - A));
-      addBox(x - A - 0.6, g - 1, z - A - 0.6, x + A + 0.6, g + 0.5, z + A + 0.6, KIND.LANDMARK, 0);   // the substructure's footing
+      addBox(x - A - 0.6, g - 1, z - A - 0.6, x + A + 0.6, g + 0.5, z + A + 0.6, KIND.LANDMARK, 0);   // the substructure's footing (drawn as a box)
+      const hide = (id) => { boxes[id].ghost = true; return id; };   // the rest: colliders under the derrick model
       const lifts = 5;
       for (let i = 0; i < lifts; i++) {
         const t0 = i / lifts, t1 = (i + 1) / lifts, y0 = g + 0.5 + (H - 0.5) * t0, y1 = g + 0.5 + (H - 0.5) * t1, hw = lerp(A, 0.55, (t0 + t1) / 2);
-        for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) paint(addBox(x + sx * hw - 0.16, y0, z + sz * hw - 0.16, x + sx * hw + 0.16, y1, z + sz * hw + 0.16, KIND.LANDMARK, 0), 'derrick');
+        for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) hide(paint(addBox(x + sx * hw - 0.16, y0, z + sz * hw - 0.16, x + sx * hw + 0.16, y1, z + sz * hw + 0.16, KIND.LANDMARK, 0), 'derrick'));
         const hg = lerp(A, 0.55, t1), w = 0.09;
-        paint(addBox(x - hg, y1 - 0.12, z - hg - w, x + hg, y1, z - hg + w, KIND.LANDMARK, 0), 'derrick');
-        paint(addBox(x - hg, y1 - 0.12, z + hg - w, x + hg, y1, z + hg + w, KIND.LANDMARK, 0), 'derrick');
-        paint(addBox(x - hg - w, y1 - 0.12, z - hg, x - hg + w, y1, z + hg, KIND.LANDMARK, 0), 'derrick');
-        paint(addBox(x + hg - w, y1 - 0.12, z - hg, x + hg + w, y1, z + hg, KIND.LANDMARK, 0), 'derrick');
+        hide(paint(addBox(x - hg, y1 - 0.12, z - hg - w, x + hg, y1, z - hg + w, KIND.LANDMARK, 0), 'derrick'));
+        hide(paint(addBox(x - hg, y1 - 0.12, z + hg - w, x + hg, y1, z + hg + w, KIND.LANDMARK, 0), 'derrick'));
+        hide(paint(addBox(x - hg - w, y1 - 0.12, z - hg, x - hg + w, y1, z + hg, KIND.LANDMARK, 0), 'derrick'));
+        hide(paint(addBox(x + hg - w, y1 - 0.12, z - hg, x + hg + w, y1, z + hg, KIND.LANDMARK, 0), 'derrick'));
       }
-      paint(addBox(x - A - 0.4, g + 3.6, z - A - 0.4, x + A + 0.4, g + 3.9, z + A + 0.4, KIND.LANDMARK, 0), 'metal');   // the drilling floor
-      paint(addBox(x + A - 0.2, g + 3.9, z - A - 0.4, x + A + 2.4, g + 6.3, z - A + 2.2, KIND.LANDMARK, 0), 'pale');   // the doghouse
-      paint(addBox(x - 0.8, g + H, z - 0.8, x + 0.8, g + H + 1.1, z + 0.8, KIND.LANDMARK, 0), 'derrick');   // crown block
+      hide(paint(addBox(x - A - 0.4, g + 3.6, z - A - 0.4, x + A + 0.4, g + 3.9, z + A + 0.4, KIND.LANDMARK, 0), 'metal'));   // the drilling floor
+      hide(paint(addBox(x + A - 0.2, g + 3.9, z - A - 0.4, x + A + 2.4, g + 6.3, z - A + 2.2, KIND.LANDMARK, 0), 'pale'));   // the doghouse
+      hide(paint(addBox(x - 0.8, g + H, z - 0.8, x + 0.8, g + H + 1.1, z + 0.8, KIND.LANDMARK, 0), 'derrick'));   // crown block
       oil.derricks.push({ x, z, y: g, h: H });
       rects.push([x - A - 1, z - A - 1, x + A + 1, z + A + 1]);
     }
@@ -1468,36 +1601,135 @@ export function createMap(source = 1337) {
       rects.push([x - 2.8, z - 2.8, x + 2.8, z + 2.8]);
       k++;
     }
-    // pipelines: axis-aligned runs on trestles, a box per 3 m stretch at that stretch's ground height; under the roads
-    const pipeRun = (x0, z0, x1, z1) => {
-      const L = Math.hypot(x1 - x0, z1 - z0), n = Math.max(1, Math.round(L / 3)), alongX = Math.abs(x1 - x0) > Math.abs(z1 - z0);
-      for (let i = 0; i < n; i++) {
-        const ax = lerp(x0, x1, i / n), az = lerp(z0, z1, i / n), bx = lerp(x0, x1, (i + 1) / n), bz = lerp(z0, z1, (i + 1) / n), mx = (ax + bx) / 2, mz = (az + bz) / 2;
-        if (Math.abs(mx) > PLAY_BOUND - 4 || Math.abs(mz) > PLAY_BOUND - 4) return;
-        if (nearRoad(mx, mz, 1.6) || overlaps(Math.min(ax, bx), Math.min(az, bz), Math.max(ax, bx), Math.max(az, bz), 0.3)) continue;
-        const g = Math.max(heightAt(ax, az), heightAt(bx, bz), heightAt(mx, mz), WATER_LEVEL + 0.3), y0 = g + 0.45, hw = 0.26;
-        const id = alongX ? addBox(Math.min(ax, bx), y0, mz - hw, Math.max(ax, bx), y0 + 0.52, mz + hw, KIND.LANDMARK, 0) : addBox(mx - hw, y0, Math.min(az, bz), mx + hw, y0 + 0.52, Math.max(az, bz), KIND.LANDMARK, 0);
-        paint(id, 'pipe');
-        if (i % 2 === 0) paint(addBox(mx - 0.12, Math.min(heightAt(mx, mz), g) - 0.3, mz - 0.12, mx + 0.12, y0, mz + 0.12, KIND.LANDMARK, 0), 'metal');   // trestle
-        oil.pipes.push(id);
+    // the pipe network. A path runs through an axis-aligned polyline at PIPE.lift above the highest ground under each
+    // 2 m step: it rises (or, by a metre or more, drops) in a vertical riser of at least PIPE.riser - two elbows
+    // apart - and dives under the roads it crosses. pts: the path's corners in 3D, every segment along x, y or z.
+    const pipePath = (P, endY = null) => {
+      const pts = [], need = (q0, q1) => {
+        if (nearRoad(q0[0], q0[1], 1.2) || nearRoad(q1[0], q1[1], 1.2)) return { y: Math.min(heightAt(q0[0], q0[1]), heightAt(q1[0], q1[1])) - 0.7, road: true };
+        let g = WATER_LEVEL + 0.2;
+        for (let t = 0; t <= 1.001; t += 0.25) g = Math.max(g, heightAt(lerp(q0[0], q1[0], t), lerp(q0[1], q1[1], t)));
+        return { y: g + PIPE.lift, road: false };
+      };
+      let cur = need(P[0], P[0]).y;
+      pts.push([P[0][0], cur, P[0][1]]);
+      for (let i = 1; i < P.length; i++) {
+        const A = P[i - 1], Bq = P[i], L = Math.hypot(Bq[0] - A[0], Bq[1] - A[1]), n = Math.max(1, Math.ceil(L / 2));
+        for (let k = 1; k <= n; k++) {
+          const q0 = [lerp(A[0], Bq[0], (k - 1) / n), lerp(A[1], Bq[1], (k - 1) / n)], q1 = [lerp(A[0], Bq[0], k / n), lerp(A[1], Bq[1], k / n)];
+          let { y, road } = need(q0, q1);
+          if (endY !== null && i === P.length - 1 && k === n) { y = endY; road = true; }   // meeting the header: at its height
+          let to = cur;
+          if (road ? Math.abs(y - cur) > 0.05 : y > cur + 0.02 || y < cur - 1.0) {
+            to = y;
+            if (Math.abs(to - cur) < PIPE.riser) to = road ? (to < cur ? cur - PIPE.riser : cur + PIPE.riser) : cur + Math.sign(to - cur) * PIPE.riser;
+            if (endY !== null && i === P.length - 1 && k === n) to = endY;
+          }
+          if (to !== cur) {
+            if (Math.abs(to - cur) < PIPE.riser && !(endY !== null && i === P.length - 1 && k === n)) to = cur;
+            else { pts.push([q0[0], cur, q0[1]], [q0[0], to, q0[1]]); cur = to; }
+          }
+        }
+        pts.push([Bq[0], cur, Bq[1]]);
       }
-      const hx0 = Math.min(x0, x1) - 0.3, hz0 = Math.min(z0, z1) - 0.3, hx1 = Math.max(x0, x1) + 0.3, hz1 = Math.max(z0, z1) + 0.3;
-      rects.push([hx0, hz0, hx1, hz1]);
+      if (endY !== null) {   // arriving within a hair of the header's height: exactly at it
+        const last = pts[pts.length - 1][1];
+        for (let k = pts.length - 1; k >= 0 && Math.abs(pts[k][1] - last) < 1e-9; k--) pts[k][1] = endY;
+      }
+      // tidy: drop repeats and straight-through points; then any riser too short for its two elbows (the step to meet
+      // the header, mostly) is levelled out by running the stretch before it at the height after it - which may leave
+      // the riser before that one short, so back along the path until none is (it may sink into the sand a little:
+      // pipes do)
+      const tidy = (pts) => {
+        const out = [];
+        for (const q of pts) {
+          const l = out[out.length - 1];
+          if (l && Math.abs(l[0] - q[0]) < 1e-6 && Math.abs(l[1] - q[1]) < 1e-6 && Math.abs(l[2] - q[2]) < 1e-6) continue;
+          if (out.length >= 2) {
+            const a = out[out.length - 2], d1 = [l[0] - a[0], l[1] - a[1], l[2] - a[2]], d2 = [q[0] - l[0], q[1] - l[1], q[2] - l[2]];
+            const c = [d1[1] * d2[2] - d1[2] * d2[1], d1[2] * d2[0] - d1[0] * d2[2], d1[0] * d2[1] - d1[1] * d2[0]];
+            if (Math.hypot(...c) < 1e-6 && d1[0] * d2[0] + d1[1] * d2[1] + d1[2] * d2[2] > 0) { out[out.length - 1] = q; continue; }
+          }
+          out.push(q);
+        }
+        return out;
+      };
+      let out = tidy(pts);
+      for (let guard = 0; guard < 40; guard++) {
+        let r = -1;
+        for (let k = out.length - 1; k >= 1; k--) {
+          const a = out[k - 1], c = out[k];
+          if (Math.abs(a[0] - c[0]) < 1e-6 && Math.abs(a[2] - c[2]) < 1e-6 && Math.abs(c[1] - a[1]) < PIPE.riser) { r = k; break; }
+        }
+        if (r < 0) break;
+        const y = out[r][1];
+        for (let k = r - 1; k >= 0; k--) { const was = out[k][1]; out[k][1] = y; if (k > 0 && Math.abs(out[k - 1][1] - was) > 1e-6) break; }
+        out = tidy(out);
+      }
+      return out;
     };
-    const lay = (x, z) => { pipeRun(x, z, hub[0], z); pipeRun(hub[0], z, hub[0], hub[1]); };   // along x, then z, to the tanks
-    for (const d of oil.derricks) lay(d.x + 3.6, d.z);
-    for (const pj of oil.pumps) lay(pj.x + 3.2, pj.z);
-    const ez = hub[1] >= 0 ? 1 : -1;   // the export line: on out toward the nearer edge
-    pipeRun(hub[0] + 4.6, hub[1] + ez * 4.6, hub[0] + 4.6, ez * (PLAY_BOUND - 6));
+    // colliders along a path: a box round every straight stretch that's out of the ground (indestructible, drawn by the client)
+    const pipeBoxes = (pts) => {
+      const R = PIPE.r + 0.04;
+      for (let i = 1; i < pts.length; i++) {
+        const a = pts[i - 1], c = pts[i], lo = [Math.min(a[0], c[0]) - R, Math.min(a[1], c[1]) - R, Math.min(a[2], c[2]) - R], hi = [Math.max(a[0], c[0]) + R, Math.max(a[1], c[1]) + R, Math.max(a[2], c[2]) + R];
+        if (hi[1] < heightAt((lo[0] + hi[0]) / 2, (lo[2] + hi[2]) / 2) + 0.05) continue;   // buried under a road
+        const id = paint(addBox(lo[0], lo[1], lo[2], hi[0], hi[1], hi[2], KIND.LANDMARK, 0), 'pipe');
+        boxes[id].ghost = true;
+        rects.push([lo[0] - 0.3, lo[2] - 0.3, hi[0] + 0.3, hi[2] + 0.3]);
+      }
+    };
+    // the sources: each derrick's floor edge, each pumpjack's flowline, each tank's foot
+    const src = [];
+    for (const d of oil.derricks) src.push([d.x + 3.6, d.z + 1.2]);
+    for (const pj of oil.pumps) { const c = Math.cos(pj.yaw), sn = Math.sin(pj.yaw); src.push([pj.x + c * 0.6 - sn * 2.4, pj.z - sn * 0.6 - c * 2.4]); }   // (the wellhead's tee: local (0.6, 2.4))
+    for (const t of oil.tanks) src.push([t.x + t.r + 0.6, t.z]);
+    // the header runs along z at the x (near the tanks) whose line the fewest things stand on, from the farthest
+    // source on the far side on out toward the nearer edge
+    const ez = hub[1] >= 0 ? 1 : -1, zEnd = ez * (PLAY_BOUND - 6);
+    const zFar = src.reduce((m, q) => { const z = Math.round(q[1] * 2) / 2 - ez * 1.5; return ez > 0 ? Math.min(m, z) : Math.max(m, z); }, hub[1] - ez * 6);   // (1.5 m past the farthest branch)
+    let hx = hub[0] + 9, best = Infinity;
+    for (const dx of [9, 12, -9, -12, 15, -15, 18]) {
+      const x = hub[0] + dx;
+      let hits = 0;
+      for (let z = Math.min(zFar, zEnd); z <= Math.max(zFar, zEnd); z += 2) if (overlaps(x - 0.5, z - 0.5, x + 0.5, z + 0.5, 0)) hits++;
+      if (hits < best) { best = hits; hx = x; }
+    }
+    hx = Math.round(hx * 2) / 2;
+    const header = pipePath([[hx, zFar], [hx, zEnd]]);
+    const headerY = (z) => {   // its height where a branch meets it (the stretch along z holding that z)
+      for (let i = 1; i < header.length; i++) {
+        const a = header[i - 1], c = header[i];
+        if (a[1] === c[1] && (z - a[2]) * (z - c[2]) <= 0) return a[1];
+      }
+      return header[0][1];
+    };
+    oil.pipes.push({ pts: header, cap: true });
+    for (const q of src) {
+      const z = Math.round(q[1] * 2) / 2;
+      if (Math.abs(q[0] - hx) < 1.5) continue;
+      const pts = pipePath([[q[0], z], [hx, z]], headerY(z));
+      oil.pipes.push({ pts, tee: true });
+    }
+    for (const pp of oil.pipes) pipeBoxes(pp.pts);
   }
   const oilFlag = B.structures.oilField && !layout.flags ? flags.filter((f) => !f.town && !f.farm).sort((a, c) => Math.abs(a.x) - Math.abs(c.x))[0] || null : null;
   if (oilFlag) { oilFlag.oil = true; oilFlag.title = 'Oil Field'; }
+  // the desert's other two landmarks on the flags still free: the radar station on the highest, the ruined fort on
+  // the next (fortress below)
+  if (B.structures.fort && !layout.flags) {
+    const free = flags.filter((f) => !f.town && !f.farm && !f.oil).sort((a, c) => c.y - a.y);
+    if (free[0]) { free[0].radar = true; free[0].title = 'Radar'; }
+    if (free[1]) { free[1].fort = true; free[1].title = 'Fort'; }
+  }
   for (const f of flags) {
     for (const b of layout.buildings || []) if (b.flag === f.name) placeHouse(b.x, b.z, b.w, b.d, f.y, b, b.annex);
     if (f.town) town = buildTown(genCtx(), f);   // (shared/gen/countryside.js)
     if (f.oil) buildOil(f);
+    if (f.fort) buildFort(f);
+    if (f.radar) buildRadar(f);
     let placed = 0, tries = 0;
-    const want = layout.buildings || f.town || f.farm || f.oil ? 0 : 3 + Math.floor(rng() * 2);   // a farm flag's buildings are the farm's (buildFarm)
+    const want = layout.buildings || f.town || f.farm || f.oil || f.fort || f.radar ? 0 : 3 + Math.floor(rng() * 2);   // a farm flag's buildings are the farm's (buildFarm)
     while (placed < want && tries++ < 200) {
       const ang = rng() * Math.PI * 2, dist = 12 + rng() * 11;
       let w = 6 + 2 * Math.floor(rng() * 3), d = 6 + 2 * Math.floor(rng() * 2);
@@ -1528,8 +1760,8 @@ export function createMap(source = 1337) {
       }
       continue;
     }
-    // sandbag arcs, curving round the flag
-    for (let s = 0; s < 3; s++) {
+    // sandbag arcs, curving round the flag (inside the fort: its walls are the cover)
+    for (let s = 0; s < (f.fort ? 1 : 3); s++) {
       const ang = rng() * Math.PI * 2, dist = 7 + rng() * 4, L = 3.5 + rng() * 3, R = 3.5 + rng() * 6;
       bagWall(f.x + Math.cos(ang) * dist, f.z + Math.sin(ang) * dist, f.y, ang, R, L, 70, rng());
     }
@@ -1627,11 +1859,12 @@ export function createMap(source = 1337) {
       // the bull wheel housing at each station: a post and the wheel housing over it, on the line's side
       const wheels = [lo, hi].map((st) => {
         const sgn = st === lo ? 1 : -1, wx = st.x + ux * sgn * 6.4, wz = st.z + uz * sgn * 6.4;
-        paint(addBox(wx - 0.35, st.y - 0.3, wz - 0.35, wx + 0.35, st.top + 0.3, wz + 0.35, KIND.LANDMARK, 0), 'pylon');
+        boxes[paint(addBox(wx - 0.35, st.y - 0.3, wz - 0.35, wx + 0.35, st.top + 0.3, wz + 0.35, KIND.LANDMARK, 0), 'pylon')].ghost = true;   // (the cable_bullwheel model)
         const hx = Math.abs(px) * 2.6 + Math.abs(ux) * 1.4, hz = Math.abs(pz) * 2.6 + Math.abs(uz) * 1.4;
         const box = paint(addBox(wx - hx, st.top + 0.3, wz - hz, wx + hx, st.top + 1.2, wz + hz, KIND.LANDMARK, 0), 'bull');
+        boxes[box].ghost = true;
         rects.push([wx - 3, wz - 3, wx + 3, wz + 3]);
-        return { x: wx, z: wz, y: st.top + 1.0, box, s: 0 };   // (a waiting cabin's floor ~1.9 m up)
+        return { x: wx, z: wz, y: st.top + 1.0, box, s: 0, base: st.y };   // (a waiting cabin's floor ~1.9 m up)
       });
       const total = Math.hypot(wheels[1].x - wheels[0].x, wheels[1].z - wheels[0].z);
       wheels[1].s = total;
@@ -1657,12 +1890,13 @@ export function createMap(source = 1337) {
         const [x, z] = at(sv), y = w.y, beam = y + 0.75;
         for (const o of [-3.8, 3.8]) {
           const qx = x + px * o, qz = z + pz * o;
-          paint(addBox(qx - 0.22, heightAt(qx, qz) - 0.3, qz - 0.22, qx + 0.22, beam, qz + 0.22, KIND.LANDMARK, 0), 'pylon');
+          boxes[paint(addBox(qx - 0.22, heightAt(qx, qz) - 0.3, qz - 0.22, qx + 0.22, beam, qz + 0.22, KIND.LANDMARK, 0), 'pylon')].ghost = true;
         }
         const ax = Math.abs(px) * 4.0 + Math.abs(pz) * 0.25, az = Math.abs(pz) * 4.0 + Math.abs(px) * 0.25;
         const box = paint(addBox(x - ax, beam, z - az, x + ax, beam + 0.4, z + az, KIND.LANDMARK, 0), 'pylon');
+        boxes[box].ghost = true;   // (the cable_gantry model; its posts drawn as rods)
         rects.push([x - 4.3, z - 4.3, x + 4.3, z + 4.3]);
-        return { x, z, y, s: sv, box };
+        return { x, z, y, s: sv, box, beam, posts: [-3.8, 3.8].map((o) => { const qx = x + px * o, qz = z + pz * o; return [qx, heightAt(qx, qz) - 0.3, qz]; }) };
       });
       const supports = [wheels[0], gantries[0]];
       const place = (a, c, depth) => {
@@ -1685,18 +1919,23 @@ export function createMap(source = 1337) {
         const g = p.g, top = y - 1.0;
         addBox(x - 1.3, gmin - 1, z - 1.3, x + 1.3, g + 0.6, z + 1.3, KIND.LANDMARK, 0);   // concrete footing
         const mid = g + 0.6 + (top - g - 0.6) * 0.45;
-        paint(addBox(x - 0.6, g + 0.6, z - 0.6, x + 0.6, mid, z + 0.6, KIND.LANDMARK, 0), 'pylon');   // the column, stepping in as it rises
-        paint(addBox(x - 0.42, mid, z - 0.42, x + 0.42, top, z + 0.42, KIND.LANDMARK, 0), 'pylon');
+        boxes[paint(addBox(x - 0.6, g + 0.6, z - 0.6, x + 0.6, mid, z + 0.6, KIND.LANDMARK, 0), 'pylon')].ghost = true;   // the column, stepping in as it rises (the cable_pylon model)
+        boxes[paint(addBox(x - 0.42, mid, z - 0.42, x + 0.42, top, z + 0.42, KIND.LANDMARK, 0), 'pylon')].ghost = true;
+        p.col = [g + 0.6, top];
         const ax = Math.abs(px) * 2.4 + Math.abs(pz) * 0.35, az = Math.abs(pz) * 2.4 + Math.abs(px) * 0.35;
-        p.box = paint(addBox(x - ax, top, z - az, x + ax, top + 0.7, z + az, KIND.LANDMARK, 0), 'pylon');   // crosshead
-        for (const kk of [-1, 1]) paint(addBox(x + px * kk * 1.9 - 0.5, top + 0.7, z + pz * kk * 1.9 - 0.5, x + px * kk * 1.9 + 0.5, y, z + pz * kk * 1.9 + 0.5, KIND.LANDMARK, 0), 'bull');   // sheave trains
+        p.box = paint(addBox(x - ax, top, z - az, x + ax, top + 0.7, z + az, KIND.LANDMARK, 0), 'pylon');   // crosshead (cable_crosshead)
+        boxes[p.box].ghost = true;
+        for (const kk of [-1, 1]) boxes[paint(addBox(x + px * kk * 1.9 - 0.5, top + 0.7, z + pz * kk * 1.9 - 0.5, x + px * kk * 1.9 + 0.5, y, z + pz * kk * 1.9 + 0.5, KIND.LANDMARK, 0), 'bull')].ghost = true;   // sheave trains (cable_sheaves)
         rects.push([x - 1.8, z - 1.8, x + 1.8, z + 1.8]);
       }
       for (let k = 1; k < supports.length; k++) {
         const a = supports[k - 1], c = supports[k];
         cableSpans.push({ a: [a.x, a.y, a.z, yaw, CABLE.spread], b: [c.x, c.y, c.z, yaw, CABLE.spread], boxes: [a.box, c.box], cable: true });
       }
-      cableLines.push({ team: m.team, pts: supports.map((q) => [q.x, q.y, q.z]), cum: supports.map((q) => q.s), len: total, yaw, right: [px, pz], lo: { x: lo.x, z: lo.z }, hi: { x: hi.x, z: hi.z, y: hi.y }, summit: m });
+      cableLines.push({ team: m.team, pts: supports.map((q) => [q.x, q.y, q.z]), cum: supports.map((q) => q.s), len: total, yaw, right: [px, pz], lo: { x: lo.x, z: lo.z }, hi: { x: hi.x, z: hi.z, y: hi.y }, summit: m,
+        // for the client's models: the pylons (column foot and top), the bull wheels, the hold-down gantries
+        pylons: supports.filter((q) => q.col).map((q) => ({ x: q.x, z: q.z, y0: q.col[0], y1: q.col[1] })), wheels: wheels.map((w) => ({ x: w.x, z: w.z, base: w.base })),
+        gantries: gantries.map((q) => ({ x: q.x, z: q.z, beam: q.beam, posts: q.posts })) });
       pistes.push({ pts: [[wheels[0].x, wheels[0].z], [wheels[1].x, wheels[1].z]], half: 6.5, cable: true });   // the cleared corridor
     }
   }
@@ -2709,7 +2948,7 @@ export function createMap(source = 1337) {
     doors,
     wires: props.filter((p) => p.t === 'wire').map((p) => ({ x: p.x, y: p.y, z: p.z, ux: Math.cos(p.yaw), uz: -Math.sin(p.yaw) })),
     plots, farms: farms.filter((fm) => !fm.dropped).map((fm) => ({ x: fm.x, z: fm.z, flag: fm.flag ? fm.flag.id : -1 })),
-    moveBox, cableLines, pistes, iceY, solidAt, oil,
+    moveBox, cableLines, pistes, iceY, solidAt, oil, fort, radar,
     town: town && { flag: town.flag, x: town.x, z: town.z, r: town.r, streets: town.streets }, pavedDist,
     boxes, buildings, flags, hqs, towers, dormant, fences, posts, trees, bushes, lamps, ammo, bagWalls, vehicleSpawns, roads, props, powerSpans, bridges, groundAt, vehOnly, alive, queryBoxes, raycast, visible, craters: [],
   };

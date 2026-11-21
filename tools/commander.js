@@ -18,6 +18,7 @@ import { PROTOCOL_VERSION, CLASS_NAMES } from '../shared/constants.js';
 import { createPlayerState } from '../shared/sim.js';
 import { VT } from '../shared/vehicles.js';
 import { AUTHORED_LEVELS, levelLabel, parseLevelKey } from '../shared/levels.js';
+import { skyWord, presetWord } from '../shared/biomes.js';
 
 const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : d; };
 const HOST = arg('--host', 'localhost:8080');
@@ -230,7 +231,7 @@ function sidebar(w, maxRows) {
   add(fg(TEXT) + (st.phase === 0 ? 'in progress' : `round over · ${st.winner === 0 ? 'NORTH' : st.winner === 1 ? 'SOUTH' : 'draw'} · next${st.nextLevel != null ? ` ${levelLabel(st.nextLevel)}` : ''} in ${Math.ceil(st.phaseTimer)} s`));
   if (ss?.nextLevel != null && ss.nextLevel !== st.map.level) add(fg(DIM) + `next map ${levelLabel(ss.nextLevel)}`);
   add(st.map.flags.map((f, i) => { const s = st.flags[i] || { owner: -1, cap: 0 }; return fg(s.owner < 0 ? NEUTRAL : TEAM[s.owner]) + '\x1b[1m' + (f.name || 'ABCDE'[i]) + '\x1b[22m' + (Math.abs(s.cap) > 0.02 && Math.abs(s.cap) < 0.98 ? fg(DIM) + `${Math.round(Math.abs(s.cap) * 100)}%` : ''); }).join(fg(DIM) + ' · '));
-  const sky = e.rain > 0.75 ? 'storm' : e.rain > 0.3 ? 'rain' : e.rain > 0.05 ? 'drizzle' : e.cloud > 0.7 ? 'overcast' : e.cloud > 0.4 ? 'cloudy' : 'clear';
+  const sky = skyWord(e.rain, e.cloud, st.map.biome).toLowerCase();   // (named for the biome: snow, sand)
   add(fg(TEXT) + `${String(Math.floor(e.time)).padStart(2, '0')}:${String(Math.floor((e.time % 1) * 60)).padStart(2, '0')} · ${sky} · wind ${Math.round(e.windSpeed)} m/s`);
   const A = ss?.env;
   if (A && (A.timeTarget !== null || A.weatherLeft > 0 || A.mode !== 'dynamic')) {
@@ -281,12 +282,12 @@ function paint(lines, rows) {
 
 // ---------------- commands ----------------
 const hhmm = (h) => `${String(Math.floor(h)).padStart(2, '0')}:${String(Math.round((h % 1) * 60) % 60).padStart(2, '0')}`;
-const CMDS = ['time', 'weather', 'kick', 'map', 'reset'], WEATHERS = ['clear', 'overcast', 'rain', 'storm', 'dynamic'];
+const CMDS = ['time', 'weather', 'kick', 'map', 'reset'], WEATHERS = ['clear', 'overcast', 'rain', 'storm', 'dynamic', 'sandstorm', 'blizzard'];   // (sandstorm / blizzard: storm, by the biome's name)
 const NAMED_HOURS = { dawn: 6, morning: 8.5, noon: 12, afternoon: 15, dusk: 19, evening: 20.5, night: 23, midnight: 0 };
 function cmdHint(line) {
   const [c] = line.trim().split(/\s+/);
   if (c === 'time') return '06:30 · 21.5 · dawn noon dusk night   (Enter run · Esc cancel)';
-  if (c === 'weather') return WEATHERS.join(' · ') + '   (Tab completes)';
+  if (c === 'weather') return ['clear', 'overcast', 'rain', 'storm', 'dynamic'].map((w) => { const n = presetWord(w, st.map?.biome); return n === w ? w : `${w} (${n})`; }).join(' · ') + '   (Tab completes)';
   if (c === 'kick') return 'name or #id   (Tab completes)';
   if (c === 'map') return 'Hand-crafted · ' + (st.stats?.authoredLevels ?? AUTHORED_LEVELS).map((l) => l.name).join(' / ') + '   |   seed or next · Tab completes';
   if (c === 'reset') return 'start this round over on the same map   (asks y/n)';

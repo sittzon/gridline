@@ -4,7 +4,7 @@ import {
   TICK_RATE, DT, SNAPSHOT_EVERY, MAX_PLAYERS, LAG_COMP_MAX_TICKS, HISTORY_TICKS, START_TICKETS,
   RESPAWN_TIME, ROUND_END_TIME, PLAYER, WEAPONS, GRENADE, PROJ, FLAG, PROTOCOL_VERSION, BTN, BOOM, KW, CLASS, ABILITY, SQUAD_SPAWN, SQUAD_SIZE, SQUAD_NAMES, CALLOUT, SURFACE,
 } from '../shared/constants.js';
-import { createMap, damageBoxesInRadius, damageBox, destroyBox, settleStructures, resetMap, deformCrater, KIND, PLAY_BOUND, impactSurface, TOWER, towerFallDir, toppleTower, landTower, doorAt, doorUsable, setDoor, TOWER_TICKETS } from '../shared/map.js';
+import { createMap, supportCosts, damageBoxesInRadius, damageBox, destroyBox, settleStructures, resetMap, deformCrater, KIND, PLAY_BOUND, impactSurface, TOWER, towerFallDir, toppleTower, landTower, doorAt, doorUsable, setDoor, TOWER_TICKETS } from '../shared/map.js';
 import {
   createPlayerState, resetLoadout, stepPlayer, shotDirection, shotSeed, rayPlayer, weaponDamage, eyeHeight, playerHeight, stanceOf, inWire, WIRE,
 } from '../shared/sim.js';
@@ -71,6 +71,7 @@ export class Game {
     this.spawnDeaths = new Map();
     this.env = new Environment({ dayMinutes, startHour, weather });
     this.env.dry = !!biome(this.map.biome).sand;   // the desert: storms bring sand, not rain (wet stays 0)
+    supportCosts(this.map);   // build the structural support graph on the intact map, before the first blast takes blocks out of it
     this.envPhys = this.env.physics();
     this.tick = 0;
     this.lastTickTime = performance.now();
@@ -1364,6 +1365,7 @@ export class Game {
     if (next !== this.map.level) this.map = createMap(next);
     else resetMap(this.map);
     this.env.dry = !!biome(this.map.biome).sand;
+    if (!this.map.support) supportCosts(this.map);
     const index = this.levels.indexOf(next);
     if (index >= 0) this.levelIndex = index;
     this.pendingLevel = null;
@@ -1486,7 +1488,7 @@ export class Game {
   info() {
     const e = this.env.state;
     return {
-      seed: this.seed, level: this.map.level, mapName: this.map.name, round: this.round, players: this.players.size, humans: this.humans(), tick: this.tick, tickets: this.tickets,
+      seed: this.seed, level: this.map.level, biome: this.map.biome, mapName: this.map.name, round: this.round, players: this.players.size, humans: this.humans(), tick: this.tick, tickets: this.tickets,
       flags: this.flags.map((f) => f.owner), uptime: Math.round(process.uptime()), version: PROTOCOL_VERSION,
       time: Math.round(e.time * 10) / 10, rain: Math.round(e.rain * 100) / 100, cloud: Math.round(e.cloud * 100) / 100, wind: Math.round(e.windSpeed * 10) / 10,
       vehicles: this.vehicles.filter((v) => v.alive).length,

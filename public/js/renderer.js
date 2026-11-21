@@ -1280,9 +1280,10 @@ export class Renderer {
       if (b.kind === KIND.WALL && bld && !b.chimney) data[n * BOX_STRIDE + 11] = ((bld.cond ?? 1) + 1) * 1000 + bld.y0 + (bld.barn ? 100000 : 0);   // condition + floor height for the wall shader (+100000: a barn's board cladding)
       if (b.kind === KIND.ROOF && bld) data[n * BOX_STRIDE + 11] = bld.cond ?? 1;
       if (b.chimney) data.set(b.cap ? [0.5, 0.48, 0.44, MAT.CONCRETE] : [0.5, 0.25, 0.16, MAT.STONE], o);   // brick stack, cast cap
+      else if (b.kind === KIND.WALL && b.surface === 'fort') data.set([0.58, 0.44, 0.3, MAT.PLASTER], o);   // the ruined fort's mud brick, unwashed
       else if (b.kind === KIND.WALL) { const c = b.color || [0.75, 0.72, 0.66]; const l = (c[0] + c[1] + c[2]) / 3; data[o] = (c[0] * 0.6 + l * 0.4) * 0.8; data[o + 1] = (c[1] * 0.6 + l * 0.4) * 0.78; data[o + 2] = (c[2] * 0.6 + l * 0.4) * 0.74; data[o + 3] = MAT.PLASTER; }
       else if (b.kind === KIND.LANDMARK) {
-        const material = { brick: [0.55, 0.27, 0.17, MAT.STONE], pale: [0.82, 0.78, 0.63, MAT.CONCRETE], metal: [0.2, 0.21, 0.21, MAT.METAL], pylon: [0.7, 0.48, 0.08, MAT.METAL], bull: [0.5, 0.09, 0.07, MAT.METAL], derrick: [0.5, 0.16, 0.08, MAT.METAL], pipe: [0.36, 0.34, 0.3, MAT.METAL], tank: [0.7, 0.68, 0.62, MAT.METAL] };   // derrick / pipe: the oil field's   // pylon / bull: the cable car's painted steel
+        const material = { brick: [0.55, 0.27, 0.17, MAT.STONE], pale: [0.82, 0.78, 0.63, MAT.CONCRETE], metal: [0.2, 0.21, 0.21, MAT.METAL], pylon: [0.7, 0.48, 0.08, MAT.METAL], bull: [0.5, 0.09, 0.07, MAT.METAL], derrick: [0.5, 0.16, 0.08, MAT.METAL], pipe: [0.36, 0.34, 0.3, MAT.METAL], tank: [0.7, 0.68, 0.62, MAT.METAL], fort: [0.56, 0.44, 0.31, MAT.STONE], fortstep: [0.6, 0.48, 0.34, MAT.STONE] };   // fort: the ruined fortress's rubble and steps   // derrick / pipe: the oil field's   // pylon / bull: the cable car's painted steel
         data.set(material[b.surface] || [0.49, 0.47, 0.42, MAT.CONCRETE], o);
       }
       else if (b.prop && PROP_LOOK[b.prop]) { const look = PROP_LOOK[b.prop]; data.set([...look.cols[0], look.mat], o); }
@@ -1372,7 +1373,9 @@ export class Renderer {
     const S = BOX_STRIDE, lv = this.lightView, [lx, ly, R] = this.shadowRect;
     const inside = (x, y, z, r) => Math.abs(lv[0] * x + lv[4] * y + lv[8] * z + lv[12] - lx) < R + r && Math.abs(lv[1] * x + lv[5] * y + lv[9] * z + lv[13] - ly) < R + r;
     if (this.staticChunks) {
-      const src = this.staticSorted, dst = this.staticShadowData || (this.staticShadowData = new Float32Array(src.length));
+      const src = this.staticSorted;
+      if (!this.staticShadowData || this.staticShadowData.length < src.length) this.staticShadowData = new Float32Array(src.length);   // (the static list can grow after the first frame)
+      const dst = this.staticShadowData;
       let k = 0;
       for (const c of this.staticChunks) if (inside(c.c[0], c.c[1], c.c[2], c.r)) { dst.set(src.subarray(c.off * S, (c.off + c.n) * S), k * S); k += c.n; }
       this.uploadInstances(this.staticShadowView, dst, k);

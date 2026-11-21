@@ -10,7 +10,7 @@ import { runBench } from './bench.js';
 import { Input, CONTROLS } from './input.js';
 import { Net } from './net.js';
 import { Hud, TEAM_CSS, gridRef, setKeyLabel, kbd } from './hud.js';
-import { CABLE, createMap, resetMap, deformCrater, doorAt, setDoor, DOOR_W, DOOR_H, WATER_LEVEL, KIND, MAP_SIZE, PLAY_BOUND, impactSurface, ROAD_HALF, BRIDGE_HALF, TOWER, TOWER_FEET, TOWER_BREAKS, towerHalf, towerDirVec, towerLay, toppleTower, landTower, TOWER_TICKETS } from '/shared/map.js';
+import { CABLE, PIPE, createMap, resetMap, deformCrater, doorAt, setDoor, DOOR_W, DOOR_H, WATER_LEVEL, KIND, MAP_SIZE, PLAY_BOUND, impactSurface, ROAD_HALF, BRIDGE_HALF, TOWER, TOWER_FEET, TOWER_BREAKS, towerHalf, towerDirVec, towerLay, toppleTower, landTower, TOWER_TICKETS } from '/shared/map.js';
 import { createPlayerState, copyPlayerState, stepPlayer, shotDirection, shotSeed, rayPlayer, eyeHeight } from '/shared/sim.js';
 import { readSelf, readEnv, readRosterEntry, quantizeInput, E, HIT } from '/shared/protocol.js';
 import { DT, TICK_RATE, WEAPONS, START_TICKETS, FLAG, PROJ, SNAPSHOT_EVERY, PLAYER, BOOM, KW, KW_NAMES, BTN, AMMO_CRATE, CLASS, CLASS_NAMES, ABILITY, GRENADE, CALLOUT, CALLOUT_LABELS, RIFLE_HANDLING, SURFACE, TEAM_NAMES } from '/shared/constants.js';
@@ -20,7 +20,7 @@ import {
 } from '/shared/vehicles.js';
 import { lerp, lerpAngle, clamp, mat4, wrapAngle, dirFromAngles, smoothstep } from '/shared/math.js';
 import { levelLabel } from '/shared/levels.js';
-import { biome } from '/shared/biomes.js';
+import { biome, skyWord as biomeSkyWord } from '/shared/biomes.js';
 
 const $ = (s) => document.querySelector(s);
 const canvas = $('#gl');
@@ -588,48 +588,142 @@ function drawWires(dt, eye) {
   }
 }
 
-// ---- the oil field (desert; map.oil): storage tanks (white-painted cylinders, a rust-streaked band, a low cone roof
-// with its rail and a ladder up the side) and pumpjacks nodding over their wellheads (the walking beam rocks on its
-// samson post, the cranks and counterweights turn behind, the horsehead lifts the polished rod in front)
-const oilM = mat4.create(), oilB = mat4.create();
-const TANK_W = [0.72, 0.7, 0.64], TANK_RUST = [0.42, 0.26, 0.16], PJ_COL = [0.55, 0.42, 0.1], PJ_DARK = [0.16, 0.16, 0.15];
+// ---- the oil field (desert; map.oil), from the Blender models (tools/blender/build_models.py: build_oilfield):
+// derricks, storage tanks, pumpjacks working their wells - the walking beam rocks on its samson post, driven by the
+// turning cranks through the pitman arms (the beam's angle solved so the arms keep their length), and the horsehead
+// lifts the polished rod - and the pipe network: straight runs joined by elbows, a tee where each branch meets the
+// header, flanges, a valve on each branch, support stands under the pipe where it clears the ground
+const oilM = mat4.create(), oilB = mat4.create(), oilC = mat4.create(), pipeM = new Float32Array(16);
+const OIL_STEEL = [0.5, 0.17, 0.09], OIL_DECK = [0.33, 0.33, 0.32], OIL_HOUSE = [0.74, 0.71, 0.62], TANK_W = [0.74, 0.72, 0.66], TANK_TRIM = [0.24, 0.24, 0.23];
+const PJ_COL = [0.62, 0.46, 0.08], PJ_DARK = [0.2, 0.2, 0.19], PJ_RED = [0.48, 0.11, 0.07], PIPE_COL = [0.42, 0.4, 0.36];
+const xformPt = (m, x, y, z) => [m[0] * x + m[4] * y + m[8] * z + m[12], m[1] * x + m[5] * y + m[9] * z + m[13], m[2] * x + m[6] * y + m[10] * z + m[14]];
+// a matrix from basis vectors (columns X, Y, Z) and an origin
+function basis(out, X, Y, Z, T) {
+  out[0] = X[0]; out[1] = X[1]; out[2] = X[2]; out[3] = 0; out[4] = Y[0]; out[5] = Y[1]; out[6] = Y[2]; out[7] = 0;
+  out[8] = Z[0]; out[9] = Z[1]; out[10] = Z[2]; out[11] = 0; out[12] = T[0]; out[13] = T[1]; out[14] = T[2]; out[15] = 1;
+  return out;
+}
+const cross3 = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const unit3 = (a) => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+// a frame whose Z runs along d (any X square to it)
+function along(d) { const Z = unit3(d), ref = Math.abs(Z[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0], X = unit3(cross3(ref, Z)); return [X, cross3(Z, X), Z]; }
+function rod(a, b, r, col, mat = MAT.METAL) {   // a cylinder from a to b
+  const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], L = Math.hypot(d[0], d[1], d[2]);
+  if (L < 1e-3) return;
+  const [X, Y, Z] = along(d);
+  basis(pipeM, X, Y, Z, [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2]);
+  dyn.box(pipeM, 0, 0, 0, r * 2, r * 2, L, col, mat, SHAPE.CYL);
+}
+function fitting(mesh, X, Z, T, col = PIPE_COL, sy = 1) {   // a pipe fitting with its local Z along Z and X along X
+  const Y = cross3(Z, X);
+  basis(pipeM, X, [Y[0] * sy, Y[1] * sy, Y[2] * sy], Z, T);
+  dyn.box(pipeM, 0, 0, 0, 1, 1, 1, col, MAT.METAL, mesh);
+}
+function drawPipes(eye) {
+  const B = PIPE.bend;
+  for (const pp of map.oil.pipes) {
+    const P = pp.pts, n = P.length;
+    for (let i = 1; i < n; i++) {
+      const a = P[i - 1], b = P[i], d = unit3([b[0] - a[0], b[1] - a[1], b[2] - a[2]]), L = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+      if (Math.hypot((a[0] + b[0]) / 2 - eye[0], (a[2] + b[2]) / 2 - eye[2]) > 260 + L / 2) continue;
+      const t0 = i > 1 ? B : 0, t1 = i < n - 1 ? B : pp.tee ? 0.42 : 0;
+      rod([a[0] + d[0] * t0, a[1] + d[1] * t0, a[2] + d[2] * t0], [b[0] - d[0] * t1, b[1] - d[1] * t1, b[2] - d[2] * t1], PIPE.r, PIPE_COL);
+      // flanges every 6 m; support stands every 4 m along level runs out of the ground; a valve near the header
+      const X0 = Math.abs(d[1]) > 0.5 ? [1, 0, 0] : [0, 1, 0];
+      for (let s = 6; s < L - 2; s += 6) fitting(MESH.pipe_flange, unit3(cross3(X0, d)), d, [a[0] + d[0] * s, a[1] + d[1] * s, a[2] + d[2] * s]);
+      if (Math.abs(d[1]) < 0.5) {
+        const side = [d[2], 0, -d[0]];   // (so the fittings' Y - bonnets, stands - points up)
+        for (let s = t0 + 1.2; s < L - t1 - 0.6; s += 4) {
+          const q = [a[0] + d[0] * s, a[1], a[2] + d[2] * s], g = map.heightAt(q[0], q[2]), h = q[1] - PIPE.r - g;
+          if (h > 0.12) fitting(MESH.pipe_support, side, d, [q[0], g - 0.05, q[2]], PIPE_COL, h + 0.05);
+        }
+        if (pp.tee && i === n - 1 && L > 3.2) { const s = L - 1.7; fitting(MESH.pipe_valve, side, d, [a[0] + d[0] * s, a[1], a[2] + d[2] * s], PJ_RED); }
+      }
+    }
+    for (let j = 1; j < n - 1; j++) {   // the elbows
+      const d1 = unit3([P[j][0] - P[j - 1][0], P[j][1] - P[j - 1][1], P[j][2] - P[j - 1][2]]), d2 = unit3([P[j + 1][0] - P[j][0], P[j + 1][1] - P[j][1], P[j + 1][2] - P[j][2]]);
+      if (Math.hypot(P[j][0] - eye[0], P[j][2] - eye[2]) > 260) continue;
+      fitting(MESH.pipe_elbow, d2, d1, P[j]);
+    }
+    const e = P[n - 1], f = P[n - 2], out = unit3([f[0] - e[0], f[1] - e[1], f[2] - e[2]]);
+    if (pp.tee) fitting(MESH.pipe_tee, out, [0, 0, 1], e);   // the branch meets the header (along z)
+    const s0 = P[0], s1 = P[1], din = unit3([s1[0] - s0[0], s1[1] - s0[1], s1[2] - s0[2]]), Xs = Math.abs(din[1]) > 0.5 ? [1, 0, 0] : [0, 1, 0];
+    fitting(MESH.pipe_flange, unit3(cross3(Xs, din)), din, s0);
+    if (pp.cap) rod([s0[0] - din[0] * 0.05, s0[1] - din[1] * 0.05, s0[2] - din[2] * 0.05], [s0[0] + din[0] * 0.03, s0[1] + din[1] * 0.03, s0[2] + din[2] * 0.03], PIPE.r + 0.08, PIPE_COL);   // blind flange
+  }
+}
 function drawOil(eye) {
   const O = map.oil;
-  if (!O) return;
+  if (!O || MESH.derrick === undefined) return;   // (until the models are in)
+  for (const d of O.derricks) {
+    if (Math.hypot(d.x - eye[0], d.z - eye[2]) > 600) continue;
+    mat4.compose(oilM, d.x, d.y, d.z, 0, 0, 0, 1, 1, 1);
+    dyn.box(oilM, 0, 0, 0, 1, 1, 1, OIL_STEEL, MAT.METAL, MESH.derrick);
+    dyn.box(oilM, 0, 0, 0, 1, 1, 1, OIL_DECK, MAT.METAL, MESH.derrick_deck);
+    dyn.box(oilM, 0, 0, 0, 1, 1, 1, OIL_HOUSE, MAT.PLASTER, MESH.derrick_house);
+  }
   for (const t of O.tanks) {
     if (Math.hypot(t.x - eye[0], t.z - eye[2]) > 520) continue;
-    mat4.compose(oilM, t.x, t.y, t.z, 0, -Math.PI / 2, 0, 1, 1, 1);
-    dyn.box(oilM, 0, 0, t.h / 2, t.r * 2, t.r * 2, t.h, TANK_W, MAT.METAL, SHAPE.CYL);
-    dyn.box(oilM, 0, 0, 1.0, t.r * 2.02, t.r * 2.02, 1.4, TANK_RUST, MAT.METAL, SHAPE.CYL);              // the rusty foot
-    dyn.box(oilM, 0, 0, t.h * 0.62, t.r * 2.02, t.r * 2.02, 0.35, [0.5, 0.18, 0.1], MAT.METAL, SHAPE.CYL);   // a red band
-    dyn.box(oilM, 0, 0, t.h - 0.05, t.r * 2, t.r * 2, 1.7, TANK_W, MAT.METAL, SHAPE.SPH);                   // the roof: a low cone (the cylinder's open top under it)
-    dyn.box(oilM, 0, 0, t.h + 0.55, t.r * 2.04, t.r * 2.04, 0.08, PJ_DARK, MAT.METAL, SHAPE.CYL);          // its rail
-    mat4.compose(oilM, t.x, t.y, t.z, 0, 0, 0, 1, 1, 1);
-    for (const k of [-0.25, 0.25]) dyn.box(oilM, t.r + 0.12, t.h / 2, k, 0.06, t.h, 0.06, PJ_DARK, MAT.METAL);   // the ladder's stiles
-    for (let y = 0.4; y < t.h; y += 0.45) dyn.box(oilM, t.r + 0.12, y, 0, 0.05, 0.05, 0.5, PJ_DARK, MAT.METAL);
+    mat4.compose(oilM, t.x, t.y + 0.2, t.z, 0, 0, 0, 1, 1, 1);
+    dyn.box(oilM, 0, 0, 0, 1, 1, 1, TANK_W, MAT.METAL, MESH.oil_tank);
+    dyn.box(oilM, 0, 0, 0, 1, 1, 1, TANK_TRIM, MAT.METAL, MESH.oil_tank_trim);
   }
   for (const pj of O.pumps) {
     if (Math.hypot(pj.x - eye[0], pj.z - eye[2]) > 380) continue;
-    const ang = G.time * 1.15 + pj.ph, rock = Math.sin(ang) * 0.3;
+    const ang = G.time * 1.15 + pj.ph;
     mat4.compose(oilM, pj.x, pj.y, pj.z, pj.yaw, 0, 0, 1, 1, 1);
-    dyn.box(oilM, 0, 0.15, 0, 1.3, 0.3, 4.8, [0.3, 0.29, 0.27], MAT.CONCRETE);            // the skid
-    for (const k of [-0.45, 0.45]) dyn.box(oilM, k, 1.7, 0, 0.18, 3.2, 0.25, PJ_COL, MAT.METAL);   // samson post legs
-    dyn.box(oilM, 0, 0.75, -1.9, 1.0, 0.9, 0.9, PJ_DARK, MAT.METAL);                       // gearbox
-    dyn.box(oilM, 0, 0.4, 2.3, 0.35, 0.5, 0.35, [0.4, 0.4, 0.38], MAT.METAL);              // wellhead
-    // cranks and counterweights turning at the back
+    dyn.box(oilM, 0, 0, 0, 1, 1, 1, [0.36, 0.35, 0.33], MAT.METAL, MESH.pumpjack_base);
+    dyn.box(oilM, 0, 0, 0, 1, 1, 1, PJ_COL, MAT.METAL, MESH.pumpjack_post);
+    // the cranks turn; the beam's angle is the one that keeps the pitman arms their length
+    const pins = [];
     for (const k of [-0.62, 0.62]) {
-      const cx = 0, cy = 0.95, cz = -1.9;
-      mat4.compose(oilB, ...toWorld(pj.x, pj.y, pj.z, pj.yaw, k, cy, cz, [0, 0, 0]), pj.yaw, ang, 0, 1, 1, 1);
-      dyn.box(oilB, 0, 0, -0.55, 0.14, 0.3, 1.3, PJ_DARK, MAT.METAL);
-      dyn.box(oilB, 0, 0, -1.05, 0.25, 0.75, 0.6, [0.5, 0.12, 0.08], MAT.METAL);
+      mat4.compose(oilC, ...xformPt(oilM, k, 0.95, -1.9), pj.yaw, ang, 0, 1, 1, 1);
+      dyn.box(oilC, 0, 0, 0, 1, 1, 1, PJ_RED, MAT.METAL, MESH.pumpjack_crank);
+      pins.push(xformPt(oilC, 0.06, 0, -0.85));
     }
-    // the walking beam on its bearing, the horsehead at the front
-    mat4.compose(oilB, ...toWorld(pj.x, pj.y, pj.z, pj.yaw, 0, 3.35, 0, [0, 0, 0]), pj.yaw, rock, 0, 1, 1, 1);
-    dyn.box(oilB, 0, 0, 0.2, 0.3, 0.4, 4.6, PJ_COL, MAT.METAL);
-    dyn.box(oilB, 0, -0.35, 2.4, 0.4, 1.3, 0.35, PJ_COL, MAT.METAL);
-    dyn.box(oilB, 0, -0.1, -2.1, 0.5, 0.3, 0.4, PJ_DARK, MAT.METAL);                       // equaliser
-    const hy = 3.35 + Math.sin(rock) * 2.4 - 0.9;                                           // the polished rod, up and down
-    dyn.box(oilM, 0, (hy + 0.65) / 2, 2.4, 0.05, Math.max(0.1, hy - 0.65), 0.05, [0.62, 0.62, 0.6], MAT.METAL);
+    const piv = xformPt(oilM, 0, 3.35, 0), eq = (th, k) => { mat4.compose(oilB, piv[0], piv[1], piv[2], pj.yaw, th, 0, 1, 1, 1); return xformPt(oilB, k, -0.18, -2.15); };
+    const Lp = 2.2, f = (th) => { const e = eq(th, 0.62), p = pins[1]; return Math.hypot(e[0] - p[0], e[1] - p[1], e[2] - p[2]) - Lp; };
+    let lo = -0.55, hi = 0.55, th = 0;
+    if (f(lo) * f(hi) < 0) { for (let it = 0; it < 18; it++) { th = (lo + hi) / 2; if (f(lo) * f(th) <= 0) hi = th; else lo = th; } }
+    mat4.compose(oilB, piv[0], piv[1], piv[2], pj.yaw, th, 0, 1, 1, 1);
+    dyn.box(oilB, 0, 0, 0, 1, 1, 1, PJ_COL, MAT.METAL, MESH.pumpjack_beam);
+    const bm = Float32Array.from(oilB);
+    [-0.62, 0.62].forEach((k, n) => rod(pins[n], xformPt(bm, k, -0.18, -2.15), 0.07, PJ_DARK));   // pitman arms
+    const head = xformPt(bm, 0, 0, 2.4), well = xformPt(oilM, 0, 1.25, 2.4);
+    rod([head[0], head[1] - 0.05, head[2]], well, 0.03, [0.66, 0.66, 0.64]);                        // bridle and polished rod
+  }
+  drawPipes(eye);
+}
+
+// ---- the radar station (desert; map.radar): the radome - a white geodesic-panelled sphere on its tower - and the
+// search radar's open antenna turning on its mast (a curved lattice reflector with its feed horn), a red beacon on top
+const radM = mat4.create();
+const RAD_CON = [0.66, 0.62, 0.55], RAD_TRIM = [0.22, 0.22, 0.21], RAD_DOME = [0.82, 0.82, 0.8], RAD_STEEL = [0.32, 0.33, 0.32], RAD_DISH = [0.66, 0.67, 0.64];
+function drawRadar(eye) {
+  const R = map.radar;
+  if (!R || MESH.radome === undefined) return;   // (until the models are in)
+  const D = R.dome;
+  if (D && Math.hypot(D.x - eye[0], D.z - eye[2]) < 700) {
+    mat4.compose(radM, D.x, D.base, D.z, 0, 0, 0, 1, 1, 1);
+    dyn.box(radM, 0, 0, 0, 1, 1, 1, RAD_CON, MAT.CONCRETE, MESH.radar_tower);
+    dyn.box(radM, 0, 0, 0, 1, 1, 1, RAD_TRIM, MAT.METAL, MESH.radar_trim);
+    dyn.box(radM, 0, 0, 0, 1, 1, 1, RAD_DOME, MAT.METAL, MESH.radome);
+    const on = Math.sin(G.time * 3) > 0.4 ? 1 : 0.15;
+    mat4.compose(radM, D.x, D.y + D.r * 1.85, D.z, 0, 0, 0, 1, 1, 1);
+    dyn.box(radM, 0, 0, 0, 0.3, 0.3, 0.3, [1.2 * on + 0.1, 0.08, 0.05], MAT.EMISSIVE);
+  }
+  const A = R.dish;
+  if (A && Math.hypot(A.x - eye[0], A.z - eye[2]) < 500) {
+    mat4.compose(radM, A.x, A.base, A.z, 0, 0, 0, 1, 1, 1);
+    dyn.box(radM, 0, 0, 0, 1, 1, 1, RAD_STEEL, MAT.METAL, MESH.radar_mast);
+    mat4.compose(radM, A.x, A.y, A.z, G.time * 0.8 + A.ph, 0, 0, 1, 1, 1);   // the head and antenna turn together
+    dyn.box(radM, 0, 0, 0, 1, 1, 1, RAD_TRIM, MAT.METAL, MESH.radar_head);
+    dyn.box(radM, 0, 0, 0, 1, 1, 1, RAD_DISH, MAT.METAL, MESH.radar_antenna);
+  }
+  for (const a of R.aerials || []) {
+    if (Math.hypot(a.x - eye[0], a.z - eye[2]) > 400) continue;
+    mat4.compose(radM, a.x, a.g, a.z, 0, 0, 0, 1, a.h / 10, 1);
+    dyn.box(radM, 0, 0, 0, 1, 1, 1, RAD_STEEL, MAT.METAL, MESH.radar_aerial);
   }
 }
 
@@ -641,41 +735,61 @@ function cableTop(rv) {
 // ---- the cable cars' cabins (alpine; vehicles, VT.GONDOLA): a red cabin with a yellow band and a white roof, open
 // windows all round (the riders sit in view), hung from its grip on the haul cable by a hanger that swings out round
 // the pylons' crossheads; a beacon on the roof, and a lamp inside after dark. Origin: the middle of its floor.
-const gondM = mat4.create();
+const gondM = mat4.create(), hangM = mat4.create(), cableM = mat4.create();
 const CAB_RED = [0.62, 0.05, 0.04], CAB_BAND = [0.85, 0.62, 0.05], CAB_ROOF = [0.82, 0.82, 0.8], CAB_DARK = [0.14, 0.14, 0.15];
+const CC_PAINT = [0.7, 0.48, 0.08], CC_RED = [0.5, 0.09, 0.07];
 function drawCabin(rv, eye, night, lights) {
   const d = Math.hypot(rv.x - eye[0], rv.y - eye[1], rv.z - eye[2]);
-  if (d > 650) return;
+  if (d > 650 || MESH.gondola_body === undefined) return;
   const sp = map.vehicleSpawns[rv.id], out = sp?.track ? 1 : -1;
   const moving = Math.hypot(rv.vx || 0, rv.vz || 0);
-  // a little sway on the cable: more while it's moving, a rock as it starts and stops
+  // a little sway on the cable: more while it's moving
   rv.swayT = (rv.swayT || 0) + 0.016 * (0.6 + moving * 0.1);
   const roll = Math.sin(rv.swayT * 1.4 + rv.id) * 0.012 * (0.4 + moving * 0.12), pitch = Math.sin(rv.swayT * 1.1 + rv.id * 2) * 0.01;
   mat4.compose(gondM, rv.x, rv.y, rv.z, rv.yaw, pitch, roll, 1, 1, 1);
-  const B = (x, y, z, sx, sy, sz, c, m = MAT.METAL) => dyn.box(gondM, x, y, z, sx, sy, sz, c, m);
-  B(0, 0.05, 0, 2.2, 0.1, 2.3, CAB_DARK);                                   // floor
-  for (const k of [-1, 1]) {
-    B(0, 0.55, k * 1.11, 2.2, 1.0, 0.08, CAB_RED);                          // lower panels, front and back
-    B(k * 1.06, 0.55, 0, 0.08, 1.0, 2.3, CAB_RED);                          // and the sides
-    B(0, 1.1, k * 1.13, 2.24, 0.1, 0.06, CAB_BAND);                         // the yellow band round it
-    B(k * 1.08, 1.1, 0, 0.06, 0.1, 2.34, CAB_BAND);
-    for (const j of [-1, 1]) B(k * 1.06, 1.6, j * 1.11, 0.12, 1.0, 0.12, CAB_RED);   // corner posts
-    B(0, 2.25, k * 1.11, 2.2, 0.3, 0.08, CAB_RED);                          // over the windows
-    B(k * 1.06, 2.25, 0, 0.08, 0.3, 2.3, CAB_RED);
-    B(0, 0.42, k > 0 ? 0.25 : -0.7, 2.0, 0.08, 0.42, CAB_DARK, MAT.WOOD);   // benches (the riders face uphill)
-  }
-  B(0, 2.46, 0, 2.34, 0.16, 2.44, CAB_ROOF);                                // roof
-  B(0, 2.6, 0, 0.9, 0.14, 0.9, CAB_DARK);                                   // the hanger's mount
-  // the hanger: out from the roof, up past the crosshead's end, and in over the cable to the grip
-  const top = CABLE.hang + 0.15;
-  B(out * 0.45, 2.7, 0, 0.9, 0.12, 0.16, CAB_DARK);
-  B(out * 0.9, (2.7 + top) / 2, 0, 0.14, top - 2.7, 0.16, CAB_DARK);
-  B(out * 0.45, top, 0, 0.9, 0.12, 0.16, CAB_DARK);
-  B(0, CABLE.hang + 0.05, 0, 0.28, 0.28, 0.9, CAB_DARK);                    // the grip on the cable
+  dyn.box(gondM, 0, 0, 0, 1, 1, 1, CAB_RED, MAT.METAL, MESH.gondola_body);
+  dyn.box(gondM, 0, 0, 0, 1, 1, 1, CAB_BAND, MAT.METAL, MESH.gondola_band);
+  dyn.box(gondM, 0, 0, 0, 1, 1, 1, CAB_ROOF, MAT.METAL, MESH.gondola_roof);
+  dyn.box(gondM, 0, 0, 0, 1, 1, 1, CAB_DARK, MAT.RUBBER, MESH.gondola_dark);
+  // the hanger reaches out away from the line's middle (the model reaches to +X: turned about Y for the other cable)
+  mat4.compose(hangM, rv.x, rv.y, rv.z, rv.yaw + (out > 0 ? 0 : Math.PI), 0, 0, 1, 1, 1);
+  dyn.box(hangM, 0, 0, 0, 1, 1, 1, CAB_DARK, MAT.METAL, MESH.gondola_hanger);
   // the beacon: steady by day, blinking after dark - easy to pick out against the snow
   const blink = night > 0.3 ? (Math.sin(G.time * 5 + rv.id) > 0.3 ? 1 : 0.15) : 0.8;
-  B(0, 2.78, 0.95, 0.18, 0.18, 0.18, [1.0 * blink + 0.1, 0.55 * blink + 0.05, 0.08], MAT.EMISSIVE);
+  dyn.box(gondM, 0, 2.86, 0.3, 0.18, 0.18, 0.18, [1.0 * blink + 0.1, 0.55 * blink + 0.05, 0.08], MAT.EMISSIVE);
   if (night > 0.4 && d < 200) { const p = toWorld(rv.x, rv.y, rv.z, rv.yaw, 0, 2.1, 0, [0, 0, 0]); lights.push({ x: p[0], y: p[1], z: p[2], r: 7, cr: 1, cg: 0.9, cb: 0.72, i: 1.2 }); }
+}
+// the cable cars' steelwork (map.cableLines): pylon columns stretched from their footings to the crossheads, the
+// crossheads and sheave trains across the line, the bull wheels at the stations, the hold-down gantries
+function drawCableCars(eye) {
+  if (!map.cableLines || MESH.cable_pylon === undefined) return;
+  map.cableLines.forEach((L, li) => {
+    // the rope's travel: how far along the line one of its cabins is (the bull wheels turn with it, still while the
+    // cabins wait at the stations)
+    let rope = 0;
+    for (const rv of G.vehicles.values()) if (rv.type === VT.GONDOLA && map.vehicleSpawns[rv.id]?.line === li) { rope = Math.hypot(rv.x - L.pts[0][0], rv.z - L.pts[0][2]); break; }
+    for (const p of L.pylons) {
+      if (Math.hypot(p.x - eye[0], p.z - eye[2]) > 600) continue;
+      mat4.compose(cableM, p.x, p.y0, p.z, L.yaw, 0, 0, 1, p.y1 - p.y0, 1);
+      dyn.box(cableM, 0, 0, 0, 1, 1, 1, CC_PAINT, MAT.METAL, MESH.cable_pylon);
+      mat4.compose(cableM, p.x, p.y1, p.z, L.yaw, 0, 0, 1, 1, 1);
+      dyn.box(cableM, 0, 0, 0, 1, 1, 1, CC_PAINT, MAT.METAL, MESH.cable_crosshead);
+      dyn.box(cableM, 0, 0, 0, 1, 1, 1, CC_RED, MAT.METAL, MESH.cable_sheaves);
+    }
+    for (const w of L.wheels) {
+      if (Math.hypot(w.x - eye[0], w.z - eye[2]) > 600) continue;
+      mat4.compose(cableM, w.x, w.base, w.z, L.yaw, 0, 0, 1, 1, 1);
+      dyn.box(cableM, 0, 0, 0, 1, 1, 1, CC_PAINT, MAT.METAL, MESH.cable_bullwheel_frame);
+      mat4.compose(cableM, w.x, w.base, w.z, rope / 1.9, 0, 0, 1, 1, 1);   // (the wheel turns with the rope)
+      dyn.box(cableM, 0, 0, 0, 1, 1, 1, CC_RED, MAT.METAL, MESH.cable_bullwheel);
+    }
+    for (const g of L.gantries) {
+      if (Math.hypot(g.x - eye[0], g.z - eye[2]) > 500) continue;
+      mat4.compose(cableM, g.x, g.beam, g.z, L.yaw, 0, 0, 1, 1, 1);
+      dyn.box(cableM, 0, 0, 0, 1, 1, 1, CC_PAINT, MAT.METAL, MESH.cable_gantry);
+      for (const q of g.posts) rod(q, [q[0], g.beam + 0.4, q[2]], 0.2, CC_PAINT);
+    }
+  });
 }
 
 // ---- shelves stand against a wall: when that wall is shot away, the shelf tips over backwards through the gap
@@ -2317,7 +2431,7 @@ function frame(now) {
   updateBirds(dt, eye); pm('w.birds');
   knockSigns(dt);
   updateToppling(dt); updateShoved(dt); pm('w.signs+toppling');
-  drawWires(dt, eye); drawPrints(eye); drawOil(eye); pm('w.wires');
+  drawWires(dt, eye); drawPrints(eye); drawOil(eye); drawRadar(eye); drawCableCars(eye); pm('w.wires');
   nudgeFurniture(dt, eye); pm('w.furniture');
   updateBanner(dt);
   driftLeaves(dt, eye);
@@ -3444,7 +3558,7 @@ function titleLine(dt) {
   const e = G.env, hh = `${String(Math.floor(e.time)).padStart(2, '0')}:${String(Math.floor((e.time % 1) * 60)).padStart(2, '0')}`;
   $('#mapLine').textContent = `SHEET ${levelLabel(map.level)} · ${hh} · ${skyWord(e.rain, e.cloud)} · WIND ${Math.round(e.windSpeed)} M/S`;
 }
-function skyWord(rain, cloud) { return rain > 0.75 ? 'STORM' : rain > 0.3 ? 'RAIN' : rain > 0.05 ? 'DRIZZLE' : cloud > 0.7 ? 'OVERCAST' : cloud > 0.4 ? 'CLOUDY' : 'CLEAR'; }
+function skyWord(rain, cloud, key = map?.biome) { return biomeSkyWord(rain, cloud, key); }   // (named for the biome: snow, sand)
 
 function overheadCam() {
   const W = Math.max(1, innerWidth), H = Math.max(1, innerHeight), land = W >= H;
@@ -3813,7 +3927,7 @@ fetch('/api/status').then((r) => r.json()).then((s) => {
   $('#serverInfo').textContent = `${s.humans} online · ${s.players} soldiers · ${s.vehicles} vehicles in battle`;
   const hh = typeof s.time === 'number' ? `${String(Math.floor(s.time)).padStart(2, '0')}:${String(Math.floor((s.time % 1) * 60)).padStart(2, '0')}` : '--:--';
   const rain = s.rain || 0, cloud = typeof s.cloud === 'number' ? s.cloud : rain > 0 ? 0.95 : 0.3;
-  const sky = skyWord(rain, cloud);
+  const sky = skyWord(rain, cloud, s.biome);
   const wind = typeof s.wind === 'number' ? ` · WIND ${Math.round(s.wind)} M/S` : '';
   $('#mapLine').textContent = `SHEET ${levelLabel(s.level ?? s.seed ?? 1337)} · ${hh} · ${sky}${wind}`;
   if (G.round === null && typeof s.time === 'number') { G.menuHour = s.time; G.env.time = s.time; G.env.rain = rain; G.env.cloud = cloud; G.env.wet = rain; }

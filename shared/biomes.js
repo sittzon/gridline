@@ -48,7 +48,7 @@ export const BIOMES = {
   // Palms by water and in town, thorn scrub elsewhere, sparse dry grass; sandstorms instead of rain.
   desert: {
     key: 'desert', name: 'Desert', weight: 1,
-    structures: { town: true, farms: false, masts: true, oilField: true },
+    structures: { town: true, farms: false, masts: true, oilField: true, fort: true },   // fort: the ruined fortress and the radar station
     terrain: { desert: 1, dry: 1 },
     trees: { pine: 0, pineHigh: 0, broadleaf: 1, palm: 1 },   // palms by the water and in town; acacia scrub (broadleaf) elsewhere
     snow: 0, grass: 0.3, sand: 1,
@@ -86,4 +86,18 @@ export function biomeOf(seed) {
 export function biome(key) {
   const b = BIOMES[key];
   return b && !b.planned ? b : BIOMES.countryside;
+}
+
+// What the weather is called on a biome: rain falls as snow in the winter (a blizzard at storm strength) and is
+// blown sand in the desert (a sandstorm). rain / cloud: the environment's 0..1 values. Upper case for the HUD.
+export function skyWord(rain, cloud, key) {
+  const b = biome(key);
+  if (b.sand) return rain > 0.75 ? 'SANDSTORM' : rain > 0.3 ? 'BLOWING SAND' : rain > 0.05 ? 'DUST' : cloud > 0.7 ? 'OVERCAST' : cloud > 0.4 ? 'CLOUDY' : 'CLEAR';
+  if (b.snow) return rain > 0.75 ? 'BLIZZARD' : rain > 0.3 ? 'SNOW' : rain > 0.05 ? 'LIGHT SNOW' : cloud > 0.7 ? 'OVERCAST' : cloud > 0.4 ? 'CLOUDY' : 'CLEAR';
+  return rain > 0.75 ? 'STORM' : rain > 0.3 ? 'RAIN' : rain > 0.05 ? 'DRIZZLE' : cloud > 0.7 ? 'OVERCAST' : cloud > 0.4 ? 'CLOUDY' : 'CLEAR';
+}
+// a weather preset's name on a biome (the admin and commander's clear / overcast / rain / storm)
+export function presetWord(mode, key) {
+  const b = biome(key), m = { rain: b.sand ? 'blowing sand' : b.snow ? 'snow' : 'rain', storm: b.sand ? 'sandstorm' : b.snow ? 'blizzard' : 'storm' };
+  return m[mode] || mode;
 }

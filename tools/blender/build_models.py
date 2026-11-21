@@ -2040,6 +2040,341 @@ def build_furniture():
     wi.append(box((0.3, 0.92, -0.05), (0.32, 0.04, 0.12), 0.006, rot=rot_y(0.4)))
     part('workbench_iron', *wi)
 
+# ================================================================= OIL FIELD (desert)
+# Drawn by the client from map.oil (drawOil in main.js); the colliders are boxes in shared/map.js (buildOil), so the
+# sizes here are the generator's: derrick A = 2.6 (base half width), H = 21 (legs from the 0.5 m footing to the crown),
+# drill floor 3.6-3.9, doghouse at x 2.4..5.0, z -3.0..-0.4; tank r 4, h 8; pumpjack bearing at (0, 3.35, 0) with the
+# horsehead toward +Z and the crank shaft at (0, 0.95, -1.9). Pipe fittings for pipe radius PIPE_R, elbow radius PIPE_B.
+PIPE_R, PIPE_B = 0.17, 0.4
+
+def bar(p0, p1, r, N=6):
+    return cyl(p0, p1, r, None, N, 40)
+
+def build_oilfield():
+    A, H, TOP = 2.6, 21.0, 0.55
+    lerp_ = lambda a, b, t: a + (b - a) * t
+    hw = lambda y: lerp_(A, TOP, (y - 0.5) / (H - 0.5))
+    steel, deck, house = [], [], []
+    # derrick: four legs, girts at five lifts, X-bracing on every face, the crown block and gin pole, the travelling
+    # block hanging on its lines
+    for sx, sz in ((-1, -1), (1, -1), (-1, 1), (1, 1)):
+        steel.append(bar((sx * A, 0.5, sz * A), (sx * TOP, H, sz * TOP), 0.14, 6))
+    lifts = [0.5 + (H - 0.5) * i / 6 for i in range(7)]
+    for i in range(1, 7):
+        y, h_ = lifts[i], hw(lifts[i])
+        for a, b in (((-1, -1), (1, -1)), ((1, -1), (1, 1)), ((1, 1), (-1, 1)), ((-1, 1), (-1, -1))):
+            steel.append(bar((a[0] * h_, y, a[1] * h_), (b[0] * h_, y, b[1] * h_), 0.075, 5))
+    for i in range(6):
+        y0, y1 = lifts[i], lifts[i + 1]; h0, h1 = hw(y0), hw(y1)
+        for a, b in (((-1, -1), (1, -1)), ((1, -1), (1, 1)), ((1, 1), (-1, 1)), ((-1, 1), (-1, -1))):
+            steel.append(bar((a[0] * h0, y0, a[1] * h0), (b[0] * h1, y1, b[1] * h1), 0.05, 4))
+            steel.append(bar((b[0] * h0, y0, b[1] * h0), (a[0] * h1, y1, a[1] * h1), 0.05, 4))
+    steel.append(box((0, H + 0.15, 0), (1.7, 0.3, 1.7), 0.02))                                   # water table
+    steel.append(box((0, H + 0.75, 0), (1.1, 0.9, 1.3), 0.03))                                   # crown block
+    for x in (-0.3, 0, 0.3): steel.append(cyl((x - 0.06, H + 0.8, 0), (x + 0.06, H + 0.8, 0), 0.45, None, 16))   # sheaves
+    for sx in (-1, 1): steel.append(bar((sx * 0.7, H + 0.3, 0.7), (0, H + 2.6, 0.7), 0.06))       # gin pole
+    steel.append(bar((0, H + 2.6, 0.7), (0, H + 2.6, -0.4), 0.06))
+    steel.append(box((0, 12.0, 0), (0.6, 1.3, 0.45), 0.04))                                     # travelling block
+    steel.append(cyl((0, 11.35, 0), (0, 10.6, 0), 0.12, 0.05, 8))                              # hook
+    for x in (-0.22, -0.07, 0.07, 0.22): steel.append(bar((x, H + 0.4, 0), (x * 0.6, 12.65, 0), 0.018, 4))   # the lines
+    # the drill floor and its substructure, railings, stairs down the side, the V-door catwalk out of the front
+    F = A + 0.4
+    deck.append(box((0, 3.75, 0), (2 * F, 0.3, 2 * F), 0.02))
+    for sx, sz in ((-1, -1), (1, -1), (-1, 1), (1, 1)):
+        deck.append(box((sx * (F - 0.2), 2.05, sz * (F - 0.2)), (0.35, 3.1, 0.35), 0.01))
+    for sx in (-1, 1):
+        deck.append(bar((sx * (F - 0.2), 0.5, -(F - 0.2)), (sx * (F - 0.2), 3.6, F - 0.2), 0.06, 4))
+        deck.append(bar((sx * (F - 0.2), 0.5, F - 0.2), (sx * (F - 0.2), 3.6, -(F - 0.2)), 0.06, 4))
+        deck.append(bar((-(F - 0.2), 0.5, sx * (F - 0.2)), (F - 0.2, 3.6, sx * (F - 0.2)), 0.06, 4))
+    for k in range(9):   # railing posts round three sides (the front left open for the V-door)
+        t = -F + k * (2 * F / 8)
+        for (x, z) in ((-F, t), (t, -F)):
+            deck.append(bar((x, 3.9, z), (x, 4.95, z), 0.03, 4))
+    for (a, b) in (((-F, 4.95, -F), (-F, 4.95, F)), ((-F, 4.95, -F), (F, 4.95, -F)), ((-F, 4.45, -F), (-F, 4.45, F)), ((-F, 4.45, -F), (F, 4.45, -F))):
+        deck.append(bar(a, b, 0.025, 4))
+    # stairs down the -X side, toward +Z
+    x0 = -F - 0.55
+    for side in (-0.45, 0.45):
+        deck.append(bar((x0 + side, 3.9, -0.6), (x0 + side, 0.0, 4.4), 0.05, 4))
+    for k in range(10):
+        t = (k + 0.5) / 10
+        deck.append(box((x0, 3.9 - 3.9 * t, -0.6 + 5.0 * t), (0.9, 0.05, 0.28)))
+    deck.append(bar((x0 - 0.5, 4.9, -0.6), (x0 - 0.5, 1.0, 4.4), 0.025, 4))
+    # V-door catwalk: a ramp from the front edge of the floor down to the pipe rack
+    L = 8.0
+    deck.append(box((0, 1.95, F + L / 2), (1.6, 0.12, math.hypot(L, 3.9)), 0.0, rot=rot_x(math.atan2(3.9, L))))
+    for sx in (-1, 1): deck.append(bar((sx * 0.8, 3.9, F), (sx * 0.8, 0.0, F + L), 0.06, 4))
+    # the doghouse on the floor's corner
+    house.append(box((3.7, 5.1, -1.7), (2.6, 2.4, 2.6), 0.03))
+    house.append(box((3.7, 6.38, -1.7), (2.9, 0.16, 2.9), 0.02))
+    deck.append(box((2.42, 4.95, -1.7), (0.06, 1.9, 0.9)))                                      # its door
+    deck.append(box((3.7, 5.5, -3.02), (1.1, 0.7, 0.06)))                                       # a window
+    part('derrick', *steel); part('derrick_deck', *deck); part('derrick_house', *house)
+    AO['derrick_deck'] = (0.6, 0.4); AO['derrick_house'] = (0.8, 0.35)
+
+    # pumpjack: concrete pad and skid, gearbox, motor and belt guard, wellhead; samson post; walking beam with the
+    # horsehead (its face an arc about the bearing, so the bridle hangs straight); crank arm with its counterweight
+    base = [box((0, 0.15, -0.2), (1.7, 0.3, 5.8), 0.02)]
+    for sx in (-1, 1): base.append(box((sx * 0.55, 0.42, -0.4), (0.14, 0.24, 4.6), 0.01))
+    base.append(box((0, 0.95, -1.9), (0.95, 1.0, 1.0), 0.06))                                  # gearbox
+    base.append(cyl((-0.55, 0.95, -1.9), (0.55, 0.95, -1.9), 0.11, None, 12))                   # crank shaft
+    base.append(cyl((-0.35, 0.72, -2.95), (0.35, 0.72, -2.95), 0.3, None, 16))                  # motor
+    base.append(box((0.62, 0.95, -2.4), (0.12, 0.6, 1.3), 0.03))                                # belt guard
+    base.append(cyl((0, 0.3, 2.4), (0, 0.75, 2.4), 0.2, None, 12))                              # wellhead: casing
+    base.append(cyl((0, 0.75, 2.4), (0, 0.85, 2.4), 0.3, None, 12))                             # flange
+    base.append(cyl((0, 0.85, 2.4), (0, 1.25, 2.4), 0.12, None, 10))                            # stuffing box
+    base.append(cyl((0, 0.6, 2.4), (0.55, 0.6, 2.4), 0.07, None, 8))                            # flowline tee
+    base.append(cyl((0.35, 0.6, 2.25), (0.35, 0.6, 2.55), 0.11, None, 8))                       # its valve
+    post = []
+    for sx in (-1, 1):
+        post.append(bar((sx * 0.6, 0.5, 0.6), (sx * 0.14, 3.2, 0.0), 0.09, 6))
+        post.append(bar((sx * 0.6, 0.5, -0.9), (sx * 0.14, 3.2, 0.0), 0.08, 6))
+        post.append(bar((sx * 0.45, 1.6, 0.38), (sx * 0.4, 1.6, -0.62), 0.04, 4))
+    post.append(bar((-0.42, 1.6, 0.38), (0.42, 1.6, 0.38), 0.04, 4))
+    post.append(box((0, 3.25, 0), (0.45, 0.25, 0.4), 0.03))                                    # saddle bearing
+    for k in range(5): post.append(box((0.62, 0.8 + k * 0.5, 0.45 - k * 0.09), (0.05, 0.04, 0.3)))   # ladder rungs
+    beam = [box((0, 0, 0.1), (0.24, 0.44, 4.4), 0.01)]
+    for y in (-0.21, 0.21): beam.append(box((0, y, 0.1), (0.36, 0.05, 4.4), 0.005))             # flanges
+    # the horsehead: a deep curved plate, its face an arc of radius 2.4 about the bearing
+    prof = [(2.4 * math.sin(math.radians(a)), 2.4 * math.cos(math.radians(a))) for a in range(-30, 16, 3)]
+    prof += [(0.2, 1.95), (-0.25, 1.95)]
+    beam.append(loft([[(x, y, z) for y, z in prof] for x in (-0.2, 0.2)], sharp=30, name='horsehead'))
+    beam.append(box((0, -0.18, -2.15), (1.4, 0.18, 0.3), 0.01))                                 # equaliser
+    beam.append(box((0, 0.12, -2.1), (0.3, 0.25, 0.4), 0.01))
+    crank = [box((0, 0, -0.5), (0.14, 0.32, 1.25), 0.02)]
+    crank.append(box((0, 0, -1.05), (0.24, 0.8, 0.62), 0.04))                                  # counterweight
+    crank.append(cyl((0, 0, -0.85), (0.12, 0, -0.85), 0.07, None, 8))                           # crank pin
+    part('pumpjack_base', *base); part('pumpjack_post', *post); part('pumpjack_beam', *beam); part('pumpjack_crank', *crank)
+    AO['pumpjack_base'] = (0.5, 0.4)
+
+    # storage tank (r 4, h 8): the shell with its wind girder and top angle, a low cone roof; the trim: a spiral
+    # stair up the side, the roof handrail, nozzles and a manway near the foot, a vent on the roof, the foundation ring
+    R, Ht = 4.0, 8.0
+    shell = [cyl((0, 0, 0), (0, Ht, 0), R, None, 48, 40)]
+    shell.append(cyl((0, Ht, 0), (0, Ht + 1.0, 0), R + 0.05, 0.4, 48, 30))                     # roof cone
+    for y in (Ht - 0.12, 6.3): shell.append(cyl((0, y - 0.07, 0), (0, y + 0.07, 0), R + 0.08, None, 48, 40))
+    trim = [cyl((0, -0.4, 0), (0, 0.12, 0), R + 0.35, None, 48, 40)]                           # foundation ring
+    a0, a1, rs = math.radians(-20), math.radians(160), R + 0.55
+    n = 26
+    for k in range(n):
+        t = (k + 0.5) / n; a = a0 + (a1 - a0) * t; y = Ht * t
+        trim.append(box((math.cos(a) * rs, y, math.sin(a) * rs), (0.9, 0.05, 0.3), rot=rot_y(-a)))
+    helix = lambda rr, dy=0.0: [(math.cos(a0 + (a1 - a0) * i / 24) * rr, Ht * i / 24 + dy, math.sin(a0 + (a1 - a0) * i / 24) * rr) for i in range(25)]
+    trim.append(tube(helix(R + 1.0, 1.0), 0.03, N=5))                                         # handrail
+    for i in range(0, 25, 3):
+        q = helix(R + 1.0)[i]; trim.append(bar(q, (q[0], q[1] + 1.0, q[2]), 0.025, 4))
+    trim.append(tube(helix(R + 0.1, -0.05), 0.04, N=5))                                       # inner stringer
+    trim.append(tube(helix(R + 1.0, -0.05), 0.04, N=5))                                       # outer stringer
+    ring_ = [(math.cos(math.tau * i / 40) * (R - 0.15), Ht + 1.0, math.sin(math.tau * i / 40) * (R - 0.15)) for i in range(41)]
+    trim.append(tube(ring_, 0.03, N=5))
+    for i in range(0, 40, 2):
+        q = ring_[i]; trim.append(bar((q[0], Ht + 0.05, q[2]), q, 0.02, 4))
+    for ang in (0.4, 1.9, 3.5):
+        trim.append(cyl((math.cos(ang) * (R - 0.1), 0.7, math.sin(ang) * (R - 0.1)), (math.cos(ang) * (R + 0.45), 0.7, math.sin(ang) * (R + 0.45)), 0.18, None, 12))
+        trim.append(cyl((math.cos(ang) * (R + 0.4), 0.7, math.sin(ang) * (R + 0.4)), (math.cos(ang) * (R + 0.5), 0.7, math.sin(ang) * (R + 0.5)), 0.3, None, 12))
+    trim.append(cyl((math.cos(5.2) * (R - 0.1), 1.0, math.sin(5.2) * (R - 0.1)), (math.cos(5.2) * (R + 0.2), 1.0, math.sin(5.2) * (R + 0.2)), 0.42, None, 16))   # manway
+    trim.append(cyl((0.8, Ht + 0.85, 0.5), (0.8, Ht + 1.5, 0.5), 0.2, None, 10))                # vent
+    trim.append(cyl((0.8, Ht + 1.5, 0.5), (0.8, Ht + 1.65, 0.5), 0.32, 0.05, 10))
+    part('oil_tank', *shell); part('oil_tank_trim', *trim)
+    AO['oil_tank_trim'] = (0.5, 0.35)
+
+    # pipe fittings (pipe radius PIPE_R): a long-radius elbow turning from travelling +Z (in at (0, 0, -B)) to +X (out
+    # at (B, 0, 0)) about the corner at the origin; a tee (run along Z, branch to +X); a flange; a gate valve with its
+    # handwheel up; a pipe support stand 1 m tall (scaled to fit) with a saddle under a pipe along Z
+    B, r = PIPE_B, PIPE_R
+    arcp = [(B - B * math.cos(t * math.pi / 2 / 12), 0, -B + B * math.sin(t * math.pi / 2 / 12)) for t in range(13)]
+    el = [tube(arcp, r, N=14, cap=False)]
+    el.append(cyl((0, 0, -B - 0.03), (0, 0, -B + 0.05), r + 0.07, None, 14))
+    el.append(cyl((B - 0.05, 0, 0), (B + 0.03, 0, 0), r + 0.07, None, 14))
+    part('pipe_elbow', *el)
+    tee = [cyl((0, 0, -0.42), (0, 0, 0.42), r + 0.02, None, 14), cyl((0, 0, 0), (0.42, 0, 0), r + 0.01, None, 14)]
+    for p0, p1 in (((0, 0, -0.45), (0, 0, -0.37)), ((0, 0, 0.37), (0, 0, 0.45)), ((0.37, 0, 0), (0.45, 0, 0))): tee.append(cyl(p0, p1, r + 0.08, None, 14))
+    part('pipe_tee', *tee)
+    fl = [cyl((0, 0, -0.045), (0, 0, 0.045), r + 0.08, None, 16)]
+    for k in range(8):
+        a = math.tau * k / 8; fl.append(cyl((math.cos(a) * (r + 0.05), math.sin(a) * (r + 0.05), -0.07), (math.cos(a) * (r + 0.05), math.sin(a) * (r + 0.05), 0.07), 0.018, None, 6))
+    part('pipe_flange', *fl)
+    va = [box((0, 0, 0), (0.42, 0.42, 0.5), 0.05)]
+    for z in (-0.28, 0.28): va.append(cyl((0, 0, z - 0.04), (0, 0, z + 0.04), r + 0.08, None, 14))
+    va.append(box((0, 0.42, 0), (0.24, 0.5, 0.24), 0.03))
+    va.append(cyl((0, 0.67, 0), (0, 1.0, 0), 0.025, None, 6))
+    va.append(at(torus((0, 0, 0.9), 0.22, 0.025, 20, 6), Matrix.Rotation(-math.pi / 2, 4, 'X')))
+    for k in range(4):
+        a = math.tau * k / 4; va.append(bar((0, 0.9, 0), (math.cos(a) * 0.22, 0.9, math.sin(a) * 0.22), 0.015, 4))
+    part('pipe_valve', *va)
+    sp = [box((0, 0.03, 0), (0.9, 0.06, 0.3)), box((0, 0.97, 0), (0.7, 0.06, 0.16))]
+    for sx in (-1, 1): sp.append(box((sx * 0.28, 0.5, 0), (0.07, 0.94, 0.12)))
+    sp.append(cyl((-0.15, 1.0, 0), (0.15, 1.0, 0), 0.04, None, 6))
+    part('pipe_support', *sp)
+
+# ================================================================= RADAR STATION (desert)
+# Drawn by drawRadar in main.js from map.radar; colliders in shared/map.js (buildRadar). Origins at the flag's level:
+# the tower 5.2 m square, its gallery deck at 11-11.4 (6 m square), the radome (r 4.6) centred 0.85 r above the deck;
+# the search radar's lattice mast from its plinth (0.8) to the turning head at 7; aerials 10 m tall (scaled to fit).
+def rrect(cx, cz, hx, hz, y, n=4.0, N=32):
+    return ring((cx, y, cz), hx, hz, n, N, 'y')
+
+def build_radar():
+    A, HT = 2.6, 11.0
+    con, trim, dome = [], [], []
+    con.append(box((0, 4.0, 0), (2 * A, 14.0, 2 * A), 0.04))                                  # the shaft (into the ground below the flag)
+    for sx, sz in ((-1, -1), (1, -1), (-1, 1), (1, 1)): con.append(box((sx * (A - 0.15), 4.0, sz * (A - 0.15)), (0.55, 14.0, 0.55), 0.03))   # corner piers
+    for y in (3.4, 7.2): con.append(box((0, y, 0), (2 * A + 0.25, 0.22, 2 * A + 0.25), 0.03))   # string courses
+    con.append(box((0, 10.75, 0), (2 * A + 0.4, 0.5, 2 * A + 0.4), 0.04))                       # the cornice under the deck
+    trim.append(box((0, 1.1, A + 0.03), (1.15, 2.2, 0.08), 0.01))                               # steel door
+    trim.append(box((0, 2.35, A + 0.08), (1.5, 0.12, 0.25), 0.01))                              # its hood
+    for y in (5.0, 8.6):
+        for sx in (-1, 1): trim.append(box((sx * 1.2, y, A + 0.03), (0.4, 0.9, 0.06)))          # slit windows
+    for y in (3.0, 6.0, 9.0): trim.append(box((A + 0.25, y, 1.4), (0.5, 0.7, 0.8), 0.02))       # equipment boxes on the side
+    for zc in (-0.25, 0.25): trim.append(bar((-A - 0.25, 0.0, zc), (-A - 0.25, 12.4, zc), 0.035, 5))   # the ladder up the back
+    for k in range(40): trim.append(bar((-A - 0.25, 0.3 + k * 0.29, -0.25), (-A - 0.25, 0.3 + k * 0.29, 0.25), 0.018, 4))
+    for k in range(9):                                                                         # its safety cage
+        y = 3.0 + k * 0.95
+        trim.append(tube([(-A, y, -0.45), (-A - 0.75, y, -0.45), (-A - 0.75, y, 0.45), (-A, y, 0.45)], 0.02, N=4, cap=False))
+    for x in (-A - 0.75,): trim.append(bar((x, 3.0, 0), (x, 10.6, 0), 0.02, 4))
+    D = A + 0.4
+    trim.append(box((0, 11.2, 0), (2 * D, 0.4, 2 * D), 0.02))                                  # the gallery deck
+    for k in range(13):
+        t = -D + k * (2 * D / 12)
+        for (x, z) in ((t, -D), (t, D), (-D, t), (D, t)): trim.append(bar((x, 11.4, z), (x, 12.45, z), 0.025, 4))
+    for y in (11.95, 12.45):
+        trim.append(tube([(-D, y, -D), (D, y, -D), (D, y, D), (-D, y, D), (-D, y, -D)], 0.025, N=4, cap=False))
+    trim.append(cyl((0, 11.4, 0), (0, 12.3, 0), 4.2, None, 40, 40))                           # the radome's equipment ring
+    # the radome: a geodesic sphere of flat panels with a seam between each
+    bm = bmesh.new()
+    bmesh.ops.create_icosphere(bm, subdivisions=3, radius=4.6)
+    bmesh.ops.inset_individual(bm, faces=bm.faces[:], thickness=0.035, depth=-0.012)
+    bmesh.ops.translate(bm, verts=bm.verts, vec=Vector((0, 11.4 + 0.85 * 4.6, 0)))
+    dome.append(smooth(obj_from_bm(bm, 'radome'), 5))
+    part('radar_tower', *con); part('radar_trim', *trim); part('radome', *dome)
+    AO['radar_tower'] = (1.2, 0.45); AO['radar_trim'] = (0.6, 0.35); AO['radome'] = (0.3, 0.25)
+
+    # the search radar: a four-legged lattice mast with a platform, the turning pedestal, and the antenna - an open
+    # curved reflector of slats on rails, its back truss and the feed horn out on a boom - tilted back 0.22 rad
+    m = []
+    for sx, sz in ((-1, -1), (1, -1), (-1, 1), (1, 1)): m.append(bar((sx * 0.75, 0.8, sz * 0.75), (sx * 0.45, 6.8, sz * 0.45), 0.06, 6))
+    lev = [0.8 + 6.0 * i / 4 for i in range(5)]
+    hwm = lambda y: 0.75 + (0.45 - 0.75) * (y - 0.8) / 6.0
+    for i in range(4):
+        y0, y1 = lev[i], lev[i + 1]; h0, h1 = hwm(y0), hwm(y1)
+        for a, b in (((-1, -1), (1, -1)), ((1, -1), (1, 1)), ((1, 1), (-1, 1)), ((-1, 1), (-1, -1))):
+            m.append(bar((a[0] * h1, y1, a[1] * h1), (b[0] * h1, y1, b[1] * h1), 0.035, 4))
+            m.append(bar((a[0] * h0, y0, a[1] * h0), (b[0] * h1, y1, b[1] * h1), 0.025, 4))
+    m.append(box((0, 6.9, 0), (2.0, 0.12, 2.0), 0.01))                                        # platform
+    for k in range(9):
+        t = -1.0 + k * 0.25
+        for (x, z) in ((t, -1.0), (t, 1.0), (-1.0, t), (1.0, t)): m.append(bar((x, 6.96, z), (x, 7.9, z), 0.018, 4))
+    m.append(tube([(-1, 7.9, -1), (1, 7.9, -1), (1, 7.9, 1), (-1, 7.9, 1), (-1, 7.9, -1)], 0.02, N=4, cap=False))
+    part('radar_mast', *m)
+    hd = [cyl((0, 0.0, 0), (0, 0.55, 0), 0.6, None, 24), cyl((0, 0.55, 0), (0, 0.7, 0), 0.45, None, 24)]
+    hd.append(box((0, 1.1, -0.35), (0.7, 0.8, 0.9), 0.04))                                    # drive housing
+    for sx in (-1, 1): hd.append(box((sx * 0.45, 1.35, 0.1), (0.12, 1.0, 0.25), 0.02))        # the yoke
+    part('radar_head', *hd)
+    ant = []
+    T = Matrix.Translation((0, 1.6, 0)) @ Matrix.Rotation(0.22, 4, 'X') @ Matrix.Translation((0, -1.6, 0))
+    bow = lambda x: 0.45 + x * x * 0.05
+    for i in range(-14, 15):                                                                    # slats
+        x = i * 0.21
+        ant.append(at(bar((x, 1.0, bow(x)), (x, 2.5, bow(x)), 0.022, 4), T))
+    for y in (1.0, 1.5, 2.0, 2.5):                                                               # rails
+        ant.append(at(tube([(i * 0.2, y, bow(i * 0.2) + 0.03) for i in range(-15, 16)], 0.03, N=4), T))
+    for i in range(-3, 4):                                                                       # back truss
+        x = i * 0.9
+        ant.append(at(bar((x, 1.0, bow(x) + 0.05), (x * 0.3, 1.6, 0.0), 0.03, 4), T))
+        ant.append(at(bar((x, 2.5, bow(x) + 0.05), (x * 0.3, 1.6, 0.0), 0.03, 4), T))
+    ant.append(at(cyl((-0.5, 1.6, 0), (0.5, 1.6, 0), 0.09, None, 10), T))                     # the elevation axle
+    ant.append(at(bar((0, 1.6, 0.4), (0, 1.75, -2.0), 0.05, 6), T))                           # feed boom
+    for sx in (-1, 1): ant.append(at(bar((sx * 1.2, 1.2, bow(1.2)), (0, 1.75, -1.9), 0.02, 4), T))
+    ant.append(at(box((0, 1.75, -2.15), (0.5, 0.36, 0.42), 0.03, fn=lambda x, y, z: (x * (1 + z), y * (1 + z), z)), T))   # feed horn
+    part('radar_antenna', *ant)
+    AO['radar_mast'] = (0.4, 0.3)
+    # an aerial: a guyed mast 10 m tall with dipoles near the top (drawn scaled to its height)
+    ae = [cyl((0, 0, 0), (0, 10, 0), 0.07, 0.04, 8), box((0, 0.04, 0), (0.5, 0.08, 0.5))]
+    for k in range(3):
+        a = math.tau * k / 3
+        ae.append(bar((0, 8.0, 0), (math.cos(a) * 4.0, 0.0, math.sin(a) * 4.0), 0.008, 3))   # guys
+        ae.append(box((math.cos(a) * 4.0, 0.05, math.sin(a) * 4.0), (0.25, 0.1, 0.25)))      # anchors
+    for y in (8.6, 9.2, 9.8): ae.append(bar((-0.7, y, 0), (0.7, y, 0), 0.02, 4))
+    part('radar_aerial', *ae)
+
+# ================================================================= CABLE CAR (alpine)
+# Drawn by main.js from map.cableLines (drawCabin, drawCableCar); colliders in shared/map.js (the cable cars). The
+# cabin's origin is the middle of its floor (2.2 x 2.3, 2.5 tall, the haul cable 4.5 above the floor); the hanger
+# reaches out along +X (drawn turned about Y for a cabin on the -X cable). A pylon's column is 1 m tall, drawn
+# stretched from its footing to the crosshead; the crosshead's origin is the column top, the cables 1.0 above it at
+# x = +-1.9 (CABLE.spread); the bull wheel stands on the station's ground, its rim 6.2 up with radius 1.9; the hold-down
+# gantry beam's origin is its underside, the cables 0.58 below it.
+def build_cablecar():
+    HX, HZ = 1.1, 1.15
+    body, band, roof, dark, hang = [], [], [], [], []
+    def shell(y0, y1, k0, k1, t=0.05):
+        ob = loft([rrect(0, 0, HX * k0, HZ * k0, y0, 5.0, 40), rrect(0, 0, HX * k1, HZ * k1, y1, 5.0, 40)], False, False, sharp=40)
+        return solidify(ob, t)
+    body.append(shell(0.08, 1.02, 0.92, 1.0))                                                   # the lower body, tapering in toward the floor
+    body.append(shell(2.1, 2.42, 1.0, 0.97))                                                    # the band over the windows
+    for sx, sz in ((-1, -1), (1, -1), (-1, 1), (1, 1)):                                         # corner posts
+        body.append(cyl((sx * HX * 0.84, 1.0, sz * HZ * 0.84), (sx * HX * 0.84, 2.12, sz * HZ * 0.84), 0.065, None, 10))   # (inside the rounded corner)
+    for sx in (-1, 1): body.append(cyl((sx * (HX - 0.03), 1.0, 0), (sx * (HX - 0.03), 2.12, 0), 0.04, None, 8))   # mullions
+    for sz in (-1, 1): body.append(cyl((0, 1.0, sz * (HZ - 0.03)), (0, 2.12, sz * (HZ - 0.03)), 0.04, None, 8))
+    band.append(shell(0.96, 1.1, 1.005, 1.005, 0.06))                                            # the yellow band
+    band.append(shell(0.08, 0.16, 0.925, 0.93, 0.06))
+    rf = loft([rrect(0, 0, HX * 0.99, HZ * 0.99, 2.42, 5.0, 40), rrect(0, 0, HX * 0.93, HZ * 0.93, 2.56, 5.0, 40), rrect(0, 0, HX * 0.6, HZ * 0.6, 2.66, 4.0, 40)], False, True, sharp=40)
+    roof.append(rf)
+    roof.append(box((0, 2.72, 0), (0.7, 0.12, 0.8), 0.04))                                     # roof unit
+    dark.append(box((0, 0.1, 0), (2 * HX * 0.8, 0.06, 2 * HZ * 0.8), 0.01))                    # floor
+    for zc in (0.25, -0.7):                                                                     # benches
+        dark.append(box((0, 0.42, zc), (1.75, 0.07, 0.42), 0.01)); dark.append(box((0, 0.21, zc - 0.15), (1.7, 0.38, 0.06)))
+        dark.append(box((0, 0.75, zc - 0.2), (1.8, 0.6, 0.05), 0.01))
+    for sz in (-1, 1): dark.append(box((0, 1.04, sz * HZ * 1.006), (2 * HX * 0.7, 0.03, 0.02)))   # window sill rubbers
+    for sx in (-1, 1): dark.append(box((sx * HX * 1.006, 1.04, 0), (0.02, 0.03, 2 * HZ * 0.7)))
+    part('gondola_body', *body); part('gondola_band', *band); part('gondola_roof', *roof); part('gondola_dark', *dark)
+    AO['gondola_body'] = (0.5, 0.4); AO['gondola_dark'] = (0.5, 0.45)
+    # the hanger: off the roof mount, out past the crossheads' ends, up, and in over the cable to the grip carriage
+    top = 4.5
+    hang.append(bent([(0, 2.7, 0), (0.9, 2.75, 0), (0.9, top + 0.42, 0), (0.12, top + 0.42, 0)], 0.075, N=10, round_=0.35))
+    hang.append(box((0, 2.75, 0), (0.5, 0.18, 0.5), 0.03))                                     # the mount
+    hang.append(box((0, top + 0.38, 0), (0.3, 0.16, 1.0), 0.03))                               # the carriage over the rope
+    for z in (-0.35, 0.35): hang.append(cyl((-0.08, top + 0.15, z), (0.08, top + 0.15, z), 0.13, None, 14))   # its wheels on the rope
+    hang.append(box((0.1, top + 0.15, 0), (0.08, 0.3, 0.9), 0.01))                             # the grip jaw
+    part('gondola_hanger', *hang)
+
+    # pylon: a tapering steel column with a flange ring at the foot (1 m tall: stretched to fit)
+    col = [cyl((0, 0, 0), (0, 1, 0), 0.62, 0.42, 20), cyl((0, 0, 0), (0, 0.02, 0), 0.85, None, 20)]
+    for sx in (-1, 1): col.append(cyl((sx * 0.2, 0.0, 0.58), (sx * 0.2, 1.0, 0.4), 0.025, None, 4))   # the ladder's rails
+    part('cable_pylon', *col)
+    # crosshead: a truss across the line, a catwalk and handrail along it, the sheave trains (rocker beams with four
+    # wheels each) the haul cables ride on at +-1.9
+    ch = [box((0, 0.05, 0), (5.0, 0.12, 0.5)), box((0, 0.65, 0), (5.0, 0.12, 0.5))]
+    for k in range(-5, 6):
+        x = k * 0.45; ch.append(bar((x, 0.05, 0), (x + 0.22, 0.65, 0), 0.03, 4))
+    ch.append(box((0, 0.3, 0), (1.0, 0.6, 0.8), 0.04))                                         # the head on the column
+    ch.append(box((0, 0.0, -0.6), (5.0, 0.04, 0.6)))                                            # catwalk
+    for k in range(-5, 6): ch.append(bar((k * 0.5, 0.0, -0.88), (k * 0.5, 1.0, -0.88), 0.02, 4))
+    ch.append(bar((-2.5, 1.0, -0.88), (2.5, 1.0, -0.88), 0.025, 4))
+    part('cable_crosshead', *ch)
+    sh = []
+    for sx in (-1.9, 1.9):
+        sh.append(box((sx, 0.78, 0), (0.18, 0.14, 1.2), 0.02))
+        for z in (-0.45, -0.15, 0.15, 0.45): sh.append(cyl((sx - 0.06, 0.92, z), (sx + 0.06, 0.92, z), 0.1, None, 12))
+    part('cable_sheaves', *sh)
+    # bull wheel: its column and the canopy roof over the wheel (frame), and the wheel - rim, hub, eight spokes
+    bf = [cyl((0, 0, 0), (0, 5.6, 0), 0.45, 0.38, 16), cyl((0, 0, 0), (0, 0.15, 0), 0.8, None, 16)]
+    for k in range(4):
+        a = math.tau * k / 4 + 0.39; bf.append(bar((math.cos(a) * 0.3, 5.0, math.sin(a) * 0.3), (math.cos(a) * 2.2, 7.15, math.sin(a) * 2.2), 0.05, 6))
+    bf.append(cyl((0, 7.1, 0), (0, 7.4, 0), 2.6, 1.2, 28))                                     # canopy
+    bf.append(cyl((0, 5.6, 0), (0, 7.2, 0), 0.25, None, 12))                                   # the axle post
+    bw = [at(torus((0, 0, 0), 1.9, 0.12, 40, 8), Matrix.Translation((0, 6.2, 0)) @ Matrix.Rotation(math.pi / 2, 4, 'X'))]
+    bw.append(cyl((0, 6.0, 0), (0, 6.4, 0), 0.45, None, 16))
+    for k in range(8):
+        a = math.tau * k / 8; bw.append(bar((math.cos(a) * 0.4, 6.2, math.sin(a) * 0.4), (math.cos(a) * 1.82, 6.2, math.sin(a) * 1.82), 0.05, 5))
+    part('cable_bullwheel_frame', *bf); part('cable_bullwheel', *bw)
+    # hold-down gantry beam (posts drawn as rods): a box girder across both tracks, a sheave pair pressing each cable
+    gb = [box((0, 0.2, 0), (8.0, 0.4, 0.45), 0.02)]
+    for sx in (-1.9, 1.9):
+        gb.append(box((sx, -0.15, 0), (0.16, 0.35, 0.9)))
+        for z in (-0.25, 0.25): gb.append(cyl((sx - 0.05, -0.32, z), (sx + 0.05, -0.32, z), 0.11, None, 12))
+    part('cable_gantry', *gb)
+
 # ---------------------------------------------------------------- build everything
 ONLY = argv[argv.index('--only') + 1] if '--only' in argv else None      # e.g. --only jeep: build just that (preview only, nothing written)
 VAR = 'b' if '--b' in argv else ''      # with --only: preview the second team's variant
@@ -2057,12 +2392,18 @@ elif ONLY == 'furniture':
     build_furniture()
 elif ONLY == 'nature':
     build_nature()
+elif ONLY == 'oil':
+    build_oilfield()
+elif ONLY == 'radar':
+    build_radar()
+elif ONLY == 'cable':
+    build_cablecar()
 else:
     build_head(); build_scarf(); build_helmet(); build_torso(); build_vest(); build_limbs(); build_boot(); build_hands()
     build_rifle(); build_launcher(); build_small_arms()
     build_tank(); build_wheels(); build_jeep(); build_heli()
     build_jeep_b(); build_tank_b(); build_heli_b()
-    build_props()
+    build_props(); build_oilfield(); build_radar(); build_cablecar()
     export()
 
 # ---------------------------------------------------------------- optional preview renders (workbench)
@@ -2103,6 +2444,39 @@ if PREVIEW:
                 SCENE.render.filepath = os.path.join(PREVIEW, f'arms_{tag}_{view}.png')
                 bpy.ops.render.render(write_still=True)
             for o in whole: bpy.data.objects.remove(o)
+        SCENE.display.shading.color_type = 'SINGLE'; SCENE.render.resolution_x = SCENE.render.resolution_y = 512
+        groups = {}
+    # assembled, coloured previews of the landmark sets (--only radar / cable / oil)
+    SETS = {
+        'radar': [('radar_tower', (0.5, 0.48, 0.44, 1), None), ('radar_trim', (0.2, 0.2, 0.2, 1), None), ('radome', (0.85, 0.85, 0.83, 1), None),
+                  ('radar_mast', (0.3, 0.31, 0.3, 1), Matrix.Translation((14, 0, 0))), ('radar_head', (0.25, 0.25, 0.25, 1), Matrix.Translation((14, 7, 0))),
+                  ('radar_antenna', (0.65, 0.66, 0.63, 1), Matrix.Translation((14, 7, 0))), ('radar_aerial', (0.3, 0.3, 0.3, 1), Matrix.Translation((-9, 0, 6)))],
+        'cable': [('gondola_body', (0.62, 0.05, 0.04, 1), None), ('gondola_band', (0.85, 0.62, 0.05, 1), None), ('gondola_roof', (0.85, 0.85, 0.82, 1), None),
+                  ('gondola_dark', (0.15, 0.15, 0.16, 1), None), ('gondola_hanger', (0.15, 0.15, 0.16, 1), None),
+                  ('cable_pylon', (0.7, 0.48, 0.08, 1), Matrix.Translation((6, 0, 0)) @ Matrix.Diagonal((1, 9, 1, 1))), ('cable_crosshead', (0.7, 0.48, 0.08, 1), Matrix.Translation((6, 9, 0))),
+                  ('cable_sheaves', (0.5, 0.09, 0.07, 1), Matrix.Translation((6, 9, 0))), ('cable_bullwheel_frame', (0.7, 0.48, 0.08, 1), Matrix.Translation((-6, 0, 0))),
+                  ('cable_bullwheel', (0.5, 0.09, 0.07, 1), Matrix.Translation((-6, 0, 0))), ('cable_gantry', (0.7, 0.48, 0.08, 1), Matrix.Translation((0, 6, 6)))],
+    }
+    if ONLY in SETS:
+        SCENE.display.shading.color_type = 'OBJECT'
+        whole = []
+        for name, col, M in SETS[ONLY]:
+            for o in MESHES[name]:
+                c_ = bpy.data.objects.new(o.name + '_i', o.data); COL.objects.link(c_); c_.matrix_world = M or Matrix.Identity(4); c_.color = col; whole.append(c_)
+        pts = [o.matrix_world @ Vector(c_) for o in whole for c_ in o.bound_box]
+        lo = Vector((min(q.x for q in pts), min(q.y for q in pts), min(q.z for q in pts))); hi = Vector((max(q.x for q in pts), max(q.y for q in pts), max(q.z for q in pts)))
+        c, r = (lo + hi) / 2, (hi - lo).length / 2
+        SCENE.render.resolution_x = SCENE.render.resolution_y = 1100
+        for view, d, k in (('a', (-0.75, 0.4, -1.0), 1.0), ('b', (0.8, 0.3, 0.9), 1.0), ('close', (-0.6, 0.35, -1.0), 0.35)):
+            for o in COL.objects: o.hide_render = o not in whole
+            d = Vector(d).normalized(); cc = c if view != 'close' else Vector((0, 2.2, 0)) if ONLY == 'cable' else Vector((0, 15, 0))
+            cam.location = cc + d * r * 2.3 * k
+            f = (cc - cam.location).normalized(); rt = f.cross(Vector((0, 1, 0))).normalized(); up = rt.cross(f)
+            m = Matrix((rt, up, -f)).transposed().to_4x4(); m.translation = cam.location
+            cam.matrix_world = m; cam.data.clip_start = 0.05; cam.data.clip_end = 300
+            SCENE.render.filepath = os.path.join(PREVIEW, f'{ONLY}_set_{view}.png')
+            bpy.ops.render.render(write_still=True)
+        for o in whole: bpy.data.objects.remove(o)
         SCENE.display.shading.color_type = 'SINGLE'; SCENE.render.resolution_x = SCENE.render.resolution_y = 512
         groups = {}
     HV = 'helib' if (ONLY == 'heli' and VAR) else 'heli'

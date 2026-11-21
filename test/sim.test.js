@@ -1171,9 +1171,63 @@ test('desert: dunes and buttes, a dry wadi with an oasis and no bridges, palms b
     assert.ok(high > 20, `${lvl}: buttes standing up out of the basin (${high})`);
     assert.ok(m.trees.filter((t) => t.type === 4).length > 30 && m.trees.every((t) => t.type === 4 || t.type === 5), `${lvl}: palms and acacias only`);
     for (const b of m.buildings) if (!b.lodge && b.cond !== 2) assert.ok(!b.gable, `${lvl}: flat roofs`);
-    assert.ok(m.oil && m.oil.derricks.length >= 1 && m.oil.pumps.length >= 2 && m.oil.pipes.length > 20, `${lvl}: an oil field`);
+    assert.ok(m.oil && m.oil.derricks.length >= 1 && m.oil.pumps.length >= 2 && m.oil.pipes.length >= 4, `${lvl}: an oil field`);
+    // its pipes: joined paths, every run along x, y or z, room for the elbows between bends, branches meeting the header level
+    const { PIPE } = await import('../shared/map.js');
+    const header = m.oil.pipes.find((p) => p.cap);
+    for (const pp of m.oil.pipes) {
+      const P = pp.pts;
+      for (let i = 1; i < P.length; i++) {
+        const d = [0, 1, 2].map((j) => P[i][j] - P[i - 1][j]);
+        assert.equal(d.filter((v) => Math.abs(v) > 1e-6).length, 1, `${lvl}: pipe runs along one axis`);
+        if (i > 1 && i < P.length - 1) assert.ok(Math.hypot(...d) >= 2 * PIPE.bend, `${lvl}: room for two elbows`);
+      }
+      if (pp.tee) {
+        const e = P[P.length - 1];
+        assert.ok(Math.abs(e[0] - header.pts[0][0]) < 1e-6, `${lvl}: a branch ends on the header's line`);
+        assert.ok(header.pts.some((q, k) => k > 0 && q[1] === e[1] && header.pts[k - 1][1] === e[1] && (e[2] - q[2]) * (e[2] - header.pts[k - 1][2]) <= 0), `${lvl}: and meets it level`);
+      }
+    }
+    assert.ok(m.boxes.filter((b) => b.surface === 'pipe').length > 10, `${lvl}: pipe colliders`);
     assert.equal(m.flags[m.oil.flag].title, 'Oil Field');
     for (const f of m.flags) assert.ok(Math.abs(m.heightAt(f.x, f.z) - f.y) < 1, `${lvl}: flag ${f.name} on its levelled ground`);
   }
   assert.ok(biome('desert').sand > 0);
+});
+
+test('desert: a ruined fort and a radar station on their flags; a breach brings down the wall above it', async () => {
+  const { destroyBox, settleStructures, supportCosts, KIND } = await import('../shared/map.js');
+  for (const lvl of [42, 99, 12, 5, 1]) {
+    const m = createMap(lvl);
+    assert.ok(m.fort && m.flags[m.fort.flag].title === 'Fort', `${lvl}: a fort flag`);
+    assert.ok(m.radar && m.radar.dome && m.radar.dish && m.flags[m.radar.flag].title === 'Radar', `${lvl}: a radar station`);
+    const walls = m.boxes.filter((b) => b.surface === 'fort' && b.kind === KIND.WALL);
+    assert.ok(walls.length > 80, `${lvl}: curtain walls (${walls.length} blocks)`);
+    assert.ok(m.boxes.filter((b) => b.surface === 'fortstep').length >= 36, `${lvl}: stairs up all four walls`);
+    assert.equal(m.buildings.filter((b) => b.fort).length, 4, `${lvl}: four corner towers`);
+    const F = m.flags[m.fort.flag];
+    assert.ok(Math.hypot(F.x - m.fort.x, F.z - m.fort.z) < 1);
+  }
+  // knock out the bottom course of a whole column: the courses and the merlon on it come down
+  const m = createMap(42);
+  const walls = m.boxes.filter((b) => b.surface === 'fort' && b.kind === KIND.WALL);
+  const top = walls.filter((b) => b.max[1] - b.min[1] < 1 && b.max[1] > m.flags[m.fort.flag].y + 4)[0];   // a merlon
+  const col = walls.filter((b) => Math.abs((b.min[0] + b.max[0]) / 2 - (top.min[0] + top.max[0]) / 2) < 1.1 && Math.abs((b.min[2] + b.max[2]) / 2 - (top.min[2] + top.max[2]) / 2) < 1.1).sort((a, b) => a.min[1] - b.min[1]);
+  supportCosts(m);   // (as the server does on loading a map: the support graph from the intact map)
+  const out = [];
+  destroyBox(m, col[0].id, out);
+  settleStructures(m, out);
+  assert.ok(!m.alive[top.id], 'the merlon fell with the column under it');
+  assert.ok(col.every((b) => !m.alive[b.id]), 'and the courses between');
+});
+
+test('weather names follow the biome: a storm is a sandstorm in the desert, a blizzard in the winter', async () => {
+  const { skyWord, presetWord } = await import('../shared/biomes.js');
+  assert.equal(skyWord(1, 1, 'desert'), 'SANDSTORM');
+  assert.equal(skyWord(0.5, 1, 'desert'), 'BLOWING SAND');
+  assert.equal(skyWord(1, 1, 'alpineWinter'), 'BLIZZARD');
+  assert.equal(skyWord(1, 1, 'countryside'), 'STORM');
+  assert.equal(skyWord(0, 0.2, 'desert'), 'CLEAR');
+  assert.equal(presetWord('storm', 'desert'), 'sandstorm');
+  assert.equal(presetWord('clear', 'desert'), 'clear');
 });
