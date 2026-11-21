@@ -51,7 +51,7 @@ const SECURITY_HEADERS = {
 // ---------------- static files ----------------
 // engine/: only the parts that run in the browser are served (engine/server and the engine/pwa template stay private)
 const statics = createStaticHost({
-  mounts: [['/engine/core/', join(ROOT, 'engine', 'core')], ['/engine/wire/', join(ROOT, 'engine', 'wire')], ['/shared/', join(ROOT, 'shared')], ['/', join(ROOT, 'public')]],
+  mounts: [['/engine/core/', join(ROOT, 'engine', 'core')], ['/engine/wire/', join(ROOT, 'engine', 'wire')], ['/engine/client/', join(ROOT, 'engine', 'client')], ['/shared/', join(ROOT, 'shared')], ['/', join(ROOT, 'public')]],
   dev: DEV, headers: SECURITY_HEADERS, log,
   sw: { template: join(ROOT, 'engine', 'pwa', 'sw.js'), name: 'gridline' },
 });

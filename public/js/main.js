@@ -9,6 +9,8 @@ import { houseDetail } from './houses.js';
 import { runBench } from './bench.js';
 import { Input, CONTROLS } from './input.js';
 import { Net } from './net.js';
+import { InputQueue, absorbError, decayError } from '/engine/client/predict.js';
+import { EventTimeline } from '/engine/client/timeline.js';
 import { Hud, TEAM_CSS, gridRef, setKeyLabel, kbd } from './hud.js';
 import { CABLE, PIPE, createMap, resetMap, deformCrater, doorAt, setDoor, DOOR_W, DOOR_H, WATER_LEVEL, KIND,  impactSurface, ROAD_HALF, BRIDGE_HALF, TOWER, TOWER_FEET, TOWER_BREAKS, towerHalf, towerDirVec, towerLay, toppleTower, landTower, TOWER_TICKETS } from '/shared/map.js';
 // the current level's size and play bounds (levels can differ in size; set by initWorld)
@@ -36,11 +38,11 @@ const G = {
   pred: createPlayerState(), prev: createPlayerState(), server: createPlayerState(),
   serverVeh: { w: [] }, predVeh: null, prevVeh: null, vehVisOff: [0, 0, 0],
   health: 100, respawn: 0, alive: false, deployRequested: false,
-  pending: [], outbox: [], seq: 0, acc: 0,
+  pending: new InputQueue(180), outbox: [], seq: 0, acc: 0,   // pending: inputs the server hasn't confirmed (replayed on each snapshot)
   visOff: [0, 0, 0],
   flags: [], tickets: [START_TICKETS, START_TICKETS], phase: 0, winner: -1, phaseTimer: 0,
   env: { time: 15.5, windDir: 0.6, windSpeed: 4, rain: 0, cloud: 0.3, wet: 0 },
-  roster: new Map(), remote: new Map(), vehicles: new Map(), events: [], projs: [],
+  roster: new Map(), remote: new Map(), vehicles: new Map(), events: new EventTimeline({ lead: SNAPSHOT_EVERY, max: 400 }), projs: [],   // events: world events waiting for the interpolated timeline
   visAlive: null, staticDirty: true, lampsOn: false,
   shake: 0, flash: 0, damageFx: 0, aberr: 0, lightning: 0, flickers: [],
   recoil: 0, recoilV: 0, swayX: 0, swayY: 0, bob: 0, bobAmt: 0, adsT: 0, crouchT: 0, lastStepDist: 0,
@@ -294,9 +296,9 @@ const net = new Net({
       t.anim = { dir, t0: landed ? -1e9 : G.time };
     });
     G.staticDirty = true;
-    G.pending.length = 0; G.outbox.length = 0;
+    G.pending.clear(); G.outbox.length = 0;
     G.seq = Math.max(G.seq, w.lastSeq);
-    G.events.length = 0;
+    G.events.clear();
     G.predVeh = null;
     if (!G.inGame) { G.flags.forEach((f) => { f.owner = -1; f.cap = 0; }); fx.clearDebris(); fx.free.push(...fx.p.splice(0)); }
     clearDecals();
@@ -333,7 +335,7 @@ const net = new Net({
     const label = mark.kind === CALLOUT.OBJECTIVE ? 'Objective ' + map.flags[mark.target].name : CALLOUT_LABELS[mark.kind];
     hud.notice((G.roster.get(mark.id)?.name || 'Squad') + ' · ' + label, '#b6db85', 2, 2);
   },
-  disconnected() { G.pending.length = 0; },
+  disconnected() { G.pending.clear(); },
   kicked(reason, retry) {
     if (/out of date/i.test(reason) && protocolReload()) return;   // a new build is up: fetch it and reload (title screen or in game)
     if (!G.inGame && net.spectate) { G.spectating = false; return; }   // the title screen just goes back to its own scenery
@@ -1509,7 +1511,7 @@ function replayInput(inp) {
 
 function reconcile(ack) {
   const s = G.server, p = G.pred;
-  while (G.pending.length && G.pending[0].seq <= ack) G.pending.shift();
+  G.pending.ack(ack);
   if (!s.alive) {
     if (p.alive) onSelfDeath();
     copyPlayerState(p, s); copyPlayerState(G.prev, s);
@@ -1536,7 +1538,7 @@ function reconcile(ack) {
     hud.showDeploy(false);
     if (input.cursor && !G.menuOpen) input.stopCursor();
     G.predVeh = null;
-    for (const inp of G.pending) replayInput(inp);
+    G.pending.replay(replayInput);
     copyPlayerState(G.prev, p);
     return;
   }
@@ -1554,19 +1556,17 @@ function reconcile(ack) {
     }
     else if (s.seat !== G.lastSeat) { hintUsed('seat'); G.lastSeat = s.seat; }
     else copyVehicle(G.predVeh, G.serverVeh);
-    for (const inp of G.pending) replayInput(inp);
+    G.pending.replay(replayInput);
     if (!fresh && s.seat === 0 && old) {
-      const ex = old[0] - G.predVeh.x, ey = old[1] - G.predVeh.y, ez = old[2] - G.predVeh.z, e = Math.hypot(ex, ey, ez);
-      if (e > 5) G.vehVisOff = [0, 0, 0]; else if (e > 1e-4) { G.vehVisOff[0] += ex; G.vehVisOff[1] += ey; G.vehVisOff[2] += ez; }
+      absorbError(G.vehVisOff, old[0] - G.predVeh.x, old[1] - G.predVeh.y, old[2] - G.predVeh.z, 5);
     }
     if (fresh) copyVehicle(G.prevVeh, G.predVeh);
   } else {
     G.predVeh = null; input.inVehicle = false;
-    for (const inp of G.pending) replayInput(inp);
+    G.pending.replay(replayInput);
     if (wasVeh >= 0) { G.visOff = [0, 0, 0]; copyPlayerState(G.prev, p); hintUsed('exit'); }
     else {
-      const ex = ox - p.x, ey = oy - p.y, ez = oz - p.z, e = Math.hypot(ex, ey, ez);
-      if (e > 4) G.visOff = [0, 0, 0]; else if (e > 1e-4) { G.visOff[0] += ex; G.visOff[1] += ey; G.visOff[2] += ez; }
+      absorbError(G.visOff, ox - p.x, oy - p.y, oz - p.z, 4);
     }
   }
   G.alive = true;
@@ -1702,7 +1702,7 @@ function onEvents(r) {
       case E.THROW: G.events.push({ tick, type, id: r.u8(), what: r.u8() }); break;
       case E.RESET: {
         if (map) resetWorldState();
-        G.events = G.events.filter((e) => e.type !== E.DESTROY && e.type !== E.EXPLODE);
+        G.events.remove((e) => e.type === E.DESTROY || e.type === E.EXPLODE);
         break;
       }
       default: console.warn('unknown event', type); return;
@@ -1722,8 +1722,7 @@ function onLightning(x, z, seed) {
 // play world events when the interpolated timeline reaches them (in sync with remote bodies)
 function processEvents(renderTick) {
   const stale = net.serverTick() - TICK_RATE;
-  while (G.events.length && (G.events[0].tick - SNAPSHOT_EVERY <= renderTick || G.events[0].tick < stale || G.events.length > 400)) {
-    const e = G.events.shift();
+  for (let e; (e = G.events.next(renderTick, stale));) {   // (a binding per event, as with the old const)
     if (e.type === E.SHOT) {
       if (e.id === G.myId) continue;
       const rp = G.remote.get(e.id);
@@ -1922,7 +1921,6 @@ function clientTick(renderTick) {
     else vev = stepSeat(G.predVeh, G.pred.seat, inp, DT, newVehEvent());
   }
   G.pending.push(inp);
-  if (G.pending.length > 180) G.pending.shift();
   G.outbox.push(inp);
   if (!G.pred.alive) return;
   if (vev) { if (vev.fired >= 0) onLocalVehicleFire(vev, inp); if (vev.crush.length) onLocalCrush(vev.crush, G.predVeh); }
@@ -2183,8 +2181,7 @@ function frame(now) {
     if (G.outbox.length) { if (!spectating) net.sendInputs(G.outbox); G.outbox.length = 0; }
   }
   pm('sim');
-  const k = Math.exp(-dt * 12);
-  for (let i = 0; i < 3; i++) { G.visOff[i] *= k; G.vehVisOff[i] *= Math.exp(-dt * 8); }
+  decayError(G.visOff, Math.exp(-dt * 12)); decayError(G.vehVisOff, Math.exp(-dt * 8));
 
   updateRemote(renderTick, dt);
   updateVehiclesRender(renderTick, dt);

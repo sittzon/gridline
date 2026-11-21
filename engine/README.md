@@ -5,6 +5,11 @@ rendering infrastructure. Plain ES modules, no dependencies, identical in Node a
 
 - `core/` - math, seeded RNG, noise, `mat4`, ray tests (served at `/engine/core/`).
 - `wire/` - `codec.js` (`Writer` / `Reader`), `delta.js` (delta snapshots, `SnapshotBaselines`) (served at `/engine/wire/`).
+- `client/` - browser only (served at `/engine/client/`):
+  - `connection.js`: `Connection`, a resilient WebSocket session (reconnect with backoff, resume token, clock sync from ping/pong, jitter, delta snapshots rebuilt and confirmed). A game subclasses it with `hello()`, `readWelcome(r)`, `ackMessage(tick)`, `pingMessage()`, `message(type, r)`.
+  - `snapshots.js`: `SnapshotBuffer`, the snapshots an interpolating client renders between.
+  - `predict.js`: `InputQueue` (unconfirmed inputs, acked and replayed), `absorbError` / `decayError` (the visual offset that hides a correction).
+  - `timeline.js`: `EventTimeline`, world events held until the interpolated timeline reaches them.
 - `server/` - Node only, never served:
   - `ws.js`: an RFC 6455 WebSocket server.
   - `sockets.js`: `attachWebSockets(server, { path, allowedOrigins, maxPerIp, trustProxy, maxPayload, onConnection })`, with liveness pings.

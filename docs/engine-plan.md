@@ -90,7 +90,11 @@ Each phase ends with `npm test` green, the fingerprint GOLDEN unchanged and byte
    `lanAddresses`. `test/wire.test.js` hashes everything the server sends in a seeded battle.)*
 2. **Client netcode.** `Net` becomes an engine `Connection` + `SnapshotBuffer`, with the game's senders moved
    out. Write a generic `Predictor` and `EventTimeline` and move `reconcile()` onto them (the vehicle becomes a
-   second predicted entity the game hands in). The sub-centimetre prediction tests are the guard.
+   second predicted entity the game hands in). The sub-centimetre prediction tests are the guard. *(done:
+   `engine/client/connection.js` - `Connection`, subclassed by Gridline's `Net` with its message formats and
+   senders; `snapshots.js` - `SnapshotBuffer`; `predict.js` - `InputQueue`, `absorbError`, `decayError`;
+   `timeline.js` - `EventTimeline`. `reconcile()` itself stays in `main.js`: its vehicle, seat, death and spawn
+   cases are Gridline's.)*
 3. **PWA and update flow.** Make the service worker and the version-mismatch reload configurable: asset list,
    cache name, the URL prefixes it must not cache (`/ws`, `/api`).
 4. **Platform.** Input, audio core, mesh loader and devtools become engine code plus Gridline's settings
@@ -115,8 +119,9 @@ that makes anything measurably slower (more than run-to-run noise, a few percent
 - **Server:** `node tools/bench-server.js --root <checkout> --ticks 6000 --bots 32` (`npm run bench`): a seeded
   battle with 16 connected clients that confirm snapshots like real ones, 16 bots and 4 viewers, stepped flat out;
   it reports ms per `game.update()`, ms per snapshot broadcast, the 99th percentile tick and KB/s per client.
-- **Client netcode** (Phases 2-3): the same recorded snapshot stream decoded and predicted on both checkouts, and
-  `await BF.prof(5)` in a live game (`sim` and `world` stages).
+- **Client netcode** (Phases 2-3): `node tools/bench-client.js --root <checkout>` feeds the same recorded server
+  stream through that checkout's `public/js/net.js` (delta rebuild, ack, clock and jitter, dispatch, the
+  interpolation buffer); and `await BF.prof(5)` in a live game with bots on both checkouts (`sim` stage).
 - **Rendering** (Phase 5): `await BF.bench()` on the `gridline-models` config, both checkouts served in turn on the
   same machine with the pane in view, plus `BF.prof`.
 
@@ -126,6 +131,17 @@ Results so far (Apple Silicon laptop, Node 22, medians of 7 alternating runs):
 |---|---|---|---|---|---|
 | baseline `53901fe` | 0.153 ms | 0.154 ms | 0.646 ms | 8.23 | 1.80 µs |
 | Phases 0-1 | 0.151 ms | 0.154 ms | 0.648 ms | 8.23 | 1.80 µs |
+
+Phase 2 (client netcode), against the same baseline:
+
+| | `net.js` per snapshot (`bench-client.js`, 2,635 messages, median of 7) | changed per-frame paths (Node micro-benchmark) | live `BF.prof` `sim` (16 bots, hidden pane, 3 x 5 s) |
+|---|---|---|---|
+| baseline `53901fe` | 2.34 µs | events 26.6 ns, inputs 43.1 ns, error offset 43.7 ns | 0.13-0.14 ms |
+| Phase 2 | 2.31 µs | events 28.7 ns, inputs 43.5 ns, error offset 44.0 ns | 0.09-0.14 ms |
+
+The live `remote+events` stage read 0.15-0.17 ms on the baseline and 0.18-0.23 ms on the branch, but the two
+battles were not the same (bots, events, frame counts) and the code that changed in that stage costs nanoseconds
+(the micro-benchmark), so that gap is the battles, not the engine.
 
 ## Risks
 
