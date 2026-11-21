@@ -529,15 +529,68 @@ class GpuTimer {
   }
 }
 
+// Every program the renderer uses: [vertex, fragment, defines]. They don't depend on the map, so startShaders()
+// hands them all to the driver at page load and they compile (side by side: KHR_parallel_shader_compile, checked on
+// first use in Program.check) while the socket opens and the map builds - on a phone's first visit, or after an
+// update, compiling them was seconds on the title screen's critical path. The Renderer takes them over.
+const SHADOW = '#define SHADOW 1\n';
+const PROGRAMS = {
+  // terrain variants: with the depot-pad decals (only the chunks round the bases) and/or rain puddles (wet weather)
+  terrain: [SH.TERRAIN_VS, SH.TERRAIN_FS],
+  terrainPads: [SH.TERRAIN_VS, SH.TERRAIN_FS, '#define T_PADS\n'],
+  terrainWet: [SH.TERRAIN_VS, SH.TERRAIN_FS, '#define T_PUDDLES\n'],
+  terrainWetPads: [SH.TERRAIN_VS, SH.TERRAIN_FS, '#define T_PADS\n#define T_PUDDLES\n'],
+  terrainLite: [SH.TERRAIN_VS, SH.TERRAIN_FS, '#define T_LITE\n'],            // relief: no noise extras, no puddles
+  terrainLitePads: [SH.TERRAIN_VS, SH.TERRAIN_FS, '#define T_LITE\n#define T_PADS\n'],
+  terrainD: [SH.TERRAIN_VS, SH.DEPTH_FS],
+  box: [SH.BOX_VS, SH.BOX_FS],
+  boxD: [SH.BOX_VS, SH.DEPTH_FS],
+  tree: [SH.TREE_VS, SH.TREE_FS],
+  treeD: [SH.TREE_VS, SH.TREE_FS, SHADOW],
+  grass: [SH.GRASS_VS, SH.GRASS_FS],
+  water: [SH.WATER_VS, SH.WATER_FS],
+  sky: [SH.SKY_VS, SH.SKY_FS],
+  clouds: [SH.FS_TRI_VS, SH.CLOUD_FS],
+  rain: [SH.RAIN_VS, SH.RAIN_FS],
+  part: [SH.PART_VS, SH.PART_FS],
+  splat: [SH.SPLAT_VS, SH.SPLAT_FS],
+  decal: [SH.DECAL_VS, SH.DECAL_FS],
+  down: [SH.FS_TRI_VS, SH.DOWN_FS],
+  up: [SH.FS_TRI_VS, SH.UP_FS],
+  comp: [SH.FS_TRI_VS, SH.COMPOSITE_FS],
+  rays: [SH.FS_TRI_VS, SH.RAYS_FS],
+  flag: [SH.FLAG_VS, SH.FLAG_FS],
+  flagD: [SH.FLAG_VS, SH.FLAG_FS, SHADOW],
+  leafGen: [SH.FS_TRI_VS, SH.LEAFGEN_FS],   // the bakes (deleted once used)
+  fieldGen: [SH.FS_TRI_VS, SH.FIELDGEN_FS],
+  groundGen: [SH.FS_TRI_VS, SH.GROUNDGEN_FS],
+  skin: [SH.SKIN_VS, SH.SKIN_FS],           // soldiers (used once the characters arrive)
+  skinD: [SH.SKIN_VS, SH.SKIN_DEPTH_FS],
+};
+const glContext = (canvas) => {
+  const gl = canvas.getContext('webgl2', { antialias: false, depth: true, stencil: false, alpha: false, powerPreference: 'high-performance', preserveDrawingBuffer: false });
+  if (gl) gl.getExtension('KHR_parallel_shader_compile');
+  return gl;
+};
+const makePrograms = (gl) => Object.fromEntries(Object.entries(PROGRAMS).map(([k, [vs, fs, d]]) => [k, new Program(gl, vs, fs, d)]));
+let earlyGL = null;
+export function startShaders(canvas) {
+  if (earlyGL) return;
+  const gl = glContext(canvas);
+  if (!gl) return;   // (the Renderer reports it)
+  earlyGL = { canvas, gl, programs: makePrograms(gl) };
+  gl.flush();
+}
+
 export class Renderer {
   constructor(canvas, map, qualityName = 'high', title = false) {
     this.canvas = canvas;
-    const gl = canvas.getContext('webgl2', { antialias: false, depth: true, stencil: false, alpha: false, powerPreference: 'high-performance', preserveDrawingBuffer: false });
+    const early = earlyGL?.canvas === canvas ? earlyGL : null; earlyGL = null;
+    const gl = early?.gl || glContext(canvas);
     if (!gl) throw new Error('WebGL2 is not supported on this device');
     this.gl = gl;
     this.map = map;
     MAP_SIZE = map.size; MAP_RES = map.res; FX_SIZE = mapTex(1024);
-    gl.getExtension('KHR_parallel_shader_compile');   // compile the programs side by side (Program.check)
     this.hdr = !!(gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float'));
     gl.getExtension('OES_texture_float_linear');
     this.maxSamples = gl.getParameter(gl.MAX_SAMPLES) || 0;
@@ -563,35 +616,7 @@ export class Renderer {
     this.splats = new Float32Array(4096 * 8); this.splatCount = 0;
     this.benders = new Float32Array(16);
 
-    const SHADOW = '#define SHADOW 1\n';
-    this.programs = {
-      // terrain variants: with the depot-pad decals (only the chunks round the bases) and/or rain puddles (wet weather)
-      terrain: new Program(gl, SH.TERRAIN_VS, SH.TERRAIN_FS),
-      terrainPads: new Program(gl, SH.TERRAIN_VS, SH.TERRAIN_FS, '#define T_PADS\n'),
-      terrainWet: new Program(gl, SH.TERRAIN_VS, SH.TERRAIN_FS, '#define T_PUDDLES\n'),
-      terrainWetPads: new Program(gl, SH.TERRAIN_VS, SH.TERRAIN_FS, '#define T_PADS\n#define T_PUDDLES\n'),
-      terrainLite: new Program(gl, SH.TERRAIN_VS, SH.TERRAIN_FS, '#define T_LITE\n'),            // relief: no noise extras, no puddles
-      terrainLitePads: new Program(gl, SH.TERRAIN_VS, SH.TERRAIN_FS, '#define T_LITE\n#define T_PADS\n'),
-      terrainD: new Program(gl, SH.TERRAIN_VS, SH.DEPTH_FS),
-      box: new Program(gl, SH.BOX_VS, SH.BOX_FS),
-      boxD: new Program(gl, SH.BOX_VS, SH.DEPTH_FS),
-      tree: new Program(gl, SH.TREE_VS, SH.TREE_FS),
-      treeD: new Program(gl, SH.TREE_VS, SH.TREE_FS, SHADOW),
-      grass: new Program(gl, SH.GRASS_VS, SH.GRASS_FS),
-      water: new Program(gl, SH.WATER_VS, SH.WATER_FS),
-      sky: new Program(gl, SH.SKY_VS, SH.SKY_FS),
-      clouds: new Program(gl, SH.FS_TRI_VS, SH.CLOUD_FS),
-      rain: new Program(gl, SH.RAIN_VS, SH.RAIN_FS),
-      part: new Program(gl, SH.PART_VS, SH.PART_FS),
-      splat: new Program(gl, SH.SPLAT_VS, SH.SPLAT_FS),
-      decal: new Program(gl, SH.DECAL_VS, SH.DECAL_FS),
-      down: new Program(gl, SH.FS_TRI_VS, SH.DOWN_FS),
-      up: new Program(gl, SH.FS_TRI_VS, SH.UP_FS),
-      comp: new Program(gl, SH.FS_TRI_VS, SH.COMPOSITE_FS),
-      rays: new Program(gl, SH.FS_TRI_VS, SH.RAYS_FS),
-      flag: new Program(gl, SH.FLAG_VS, SH.FLAG_FS),
-      flagD: new Program(gl, SH.FLAG_VS, SH.FLAG_FS, SHADOW),
-    };
+    this.programs = early?.programs || makePrograms(gl);
     this.buildGeometry();
     this.bakeLeafAtlas();
     this.bakeGroundDetail();
@@ -628,8 +653,8 @@ export class Renderer {
   // ---- skinned soldiers ----
   initCharacters(data) {
     const gl = this.gl;
-    this.programs.skin = new Program(gl, SH.SKIN_VS, SH.SKIN_FS);
-    this.programs.skinD = new Program(gl, SH.SKIN_VS, SH.SKIN_DEPTH_FS);
+    this.programs.skin ||= new Program(gl, SH.SKIN_VS, SH.SKIN_FS);
+    this.programs.skinD ||= new Program(gl, SH.SKIN_VS, SH.SKIN_DEPTH_FS);
     const aniso = gl.getExtension('EXT_texture_filter_anisotropic');
     const tex = (img, srgb) => {
       const t = gl.createTexture();
@@ -1101,7 +1126,7 @@ export class Renderer {
   // Procedural leaf/needle masks are expensive per pixel; bake them once into a mipmapped atlas.
   bakeLeafAtlas() {
     const gl = this.gl, W = 1024, H = 512;
-    const prog = new Program(gl, SH.FS_TRI_VS, SH.LEAFGEN_FS);
+    const prog = this.programs.leafGen; delete this.programs.leafGen;
     this.leafTex = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, this.leafTex);
     gl.texStorage2D(gl.TEXTURE_2D, Math.floor(Math.log2(W)) + 1, gl.RGBA8, W, H);
@@ -1126,7 +1151,7 @@ export class Renderer {
   // of four fbm evaluations per terrain pixel
   bakeTerrainFields() {
     const gl = this.gl, S = mapTex(1024);
-    const prog = new Program(gl, SH.FS_TRI_VS, SH.FIELDGEN_FS);
+    const prog = this.programs.fieldGen; delete this.programs.fieldGen;
     this.fieldTex = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, this.fieldTex);
     gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, S, S);
@@ -1145,7 +1170,7 @@ export class Renderer {
   // Tileable ground detail (normal, tone, stones), baked once; mipmapped + anisotropic for grazing views.
   bakeGroundDetail() {
     const gl = this.gl, S = 512;
-    const prog = new Program(gl, SH.FS_TRI_VS, SH.GROUNDGEN_FS);
+    const prog = this.programs.groundGen; delete this.programs.groundGen;
     this.detailTex = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, this.detailTex);
     gl.texStorage2D(gl.TEXTURE_2D, Math.floor(Math.log2(S)) + 1, gl.RGBA8, S, S);

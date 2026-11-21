@@ -1,5 +1,5 @@
 // Gridline client entry point.
-import { Renderer, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK, QUALITY, titlePreset, renderSize, deviceClass, resScale, presetDensity } from './renderer.js';
+import { Renderer, startShaders, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK, QUALITY, titlePreset, renderSize, deviceClass, resScale, presetDensity } from './renderer.js';
 import { Effects } from './particles.js';
 import { loadMeshes } from './meshes.js';
 import { RELOAD_KEYS, ShapeWriter, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh } from './models.js';
@@ -60,6 +60,8 @@ function writerFor(x, y, z, r) {
 const bootLog = [];
 const boot = (step) => { bootLog.push([step, Math.round(performance.now())]); };
 boot('main.js running');
+startShaders(canvas);   // the shaders compile while the socket opens and the map builds (the Renderer takes them over)
+boot('shaders started');
 // the big downloads (meshes ~4 MB, characters ~3 MB + textures) are requested now, alongside building the map and
 // compiling the shaders, not after them; they're only read and parsed once the world is up (streamDetail), so the
 // work doesn't hold up the welcome and the first frame
