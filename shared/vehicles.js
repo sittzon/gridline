@@ -303,7 +303,8 @@ function moveGround(v, map, dt, D, ev, speed) {
     const hits = map.queryBoxes(cx - r, v.y + 0.35, cz - r, cx + r, v.y + 2.2, cz + r, tmp).slice();
     for (const b of hits) {
       // a bridge deck edge within reach is a ramp, not a wall: the ground sampling (groundAt) lifts the hull onto it
-      if (b.kind === KIND.BRIDGE && !b.rail && !b.pier && b.max[1] <= v.y + 0.9) continue;
+      // (a steep deck's sections further along the hull circle stand higher: allowed for by how far ahead they are)
+      if (b.kind === KIND.BRIDGE && !b.rail && !b.pier && b.max[1] <= v.y + 0.9 + 0.3 * Math.max(0, ((b.min[0] + b.max[0]) / 2 - v.x) * fx + ((b.min[2] + b.max[2]) / 2 - v.z) * fz)) continue;
       const px = clamp(cx, b.min[0], b.max[0]), pz = clamp(cz, b.min[2], b.max[2]);
       let dx = cx - px, dz = cz - pz;
       let d = Math.hypot(dx, dz);

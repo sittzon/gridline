@@ -21,6 +21,7 @@ const TREE_STRIDE = 8;
 // map-wide textures keep their texels per metre on a level of another size (1024 at 400 m, 1536 at 600 m)
 const mapTex = (n) => Math.min(n * 2.5, Math.round(n * MAP_SIZE / 400 / 16) * 16);
 let FX_SIZE = 1024;
+const SHADOW_FADE = 0.8;   // seconds a re-cast shadow map takes to fade in over the previous one
 const GRASS_TILE = 16;
 const GRASS_NEAR_FULL = 2.5;   // m: near-field tiles starting closer than this get the full 14-strand clumps
 const TERRAIN_CHUNK = 16;   // terrain cells per culling chunk side (40 m)
@@ -548,6 +549,7 @@ export class Renderer {
     ];
     this.view = mat4.create(); this.proj = mat4.create(); this.viewProj = mat4.create(); this.invViewProj = mat4.create();
     this.lightView = mat4.create(); this.lightProj = mat4.create(); this.lightVP = mat4.create(); this.shadowMat = mat4.create();
+    this.lightVPPrev = mat4.create(); this.shadowMatPrev = mat4.create(); this.shadowFade = 1;   // the shadow map before the last re-cast, fading out
     this.vmProj = mat4.create(); this.vmViewProj = mat4.create();
     this.lightPos = new Float32Array(48); this.lightCol = new Float32Array(48); this.lightDir = new Float32Array(48);
     this.lightOcc = new Float32Array(96); this.lightOccTop = new Float32Array(24);
@@ -1564,6 +1566,21 @@ export class Renderer {
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.shadowStaticFbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, this.shadowStaticTex, 0);
     this.shadowStaticDirty = true;
+    // the previous shadow camera's maps (static cache and full), kept while a re-cast fades in over them
+    const depthTex = (filter, compare) => {
+      const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.texStorage2D(gl.TEXTURE_2D, 1, gl.DEPTH_COMPONENT24, size, size);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      if (compare) { gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_FUNC, gl.LEQUAL); }
+      const fb = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, t, 0);
+      return [t, fb];
+    };
+    if (this.shadowPrevTex) { gl.deleteTexture(this.shadowPrevTex); gl.deleteFramebuffer(this.shadowPrevFbo); gl.deleteTexture(this.shadowPrevStaticTex); gl.deleteFramebuffer(this.shadowPrevStaticFbo); }
+    [this.shadowPrevTex, this.shadowPrevFbo] = depthTex(gl.LINEAR, true);
+    [this.shadowPrevStaticTex, this.shadowPrevStaticFbo] = depthTex(gl.NEAREST, false);
+    this.shadowFade = 1; this.shadowFadeAt = -1;
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
 
@@ -1682,6 +1699,8 @@ export class Renderer {
       const lo = p.u('uLightOcc[0]'); if (lo) { gl.uniform4fv(lo, this.lightOcc); gl.uniform2fv(p.u('uLightOccTop[0]'), this.lightOccTop); }
     }
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.shadowTex); p.i('uShadow', 0);
+    p.f('uShadowFade', this.shadowFade ?? 1).m4('uShadowMatPrev', this.shadowMatPrev);
+    gl.activeTexture(gl.TEXTURE9); gl.bindTexture(gl.TEXTURE_2D, this.shadowPrevTex); p.i('uShadowPrev', 9); gl.activeTexture(gl.TEXTURE0);   // (always a shadow-compare texture there, faded in or not)
   }
 
   uploadInstances(target, data, count) {
@@ -1902,7 +1921,7 @@ export class Renderer {
     // the shadow camera only moves in coarse steps (sun direction quantised, centre snapped to 64 texels), so the
     // static casters can be rendered once into a cached depth map and reused until it moves or the world changes
     const L0 = this.shadowLight;
-    const turn = (this.relief || 0) >= 5 ? 0.02 : 0.002;   // relieved: re-cast for the sun's movement ten times less often
+    const turn = (this.relief || 0) >= 5 ? 0.02 : 0.006;   // re-cast for the sun every ~1.5 s of a 24-minute day (each fades in), relieved ~3x less often
     if (!L0 || Math.abs(L0[0] - E.light[0]) + Math.abs(L0[1] - E.light[1]) + Math.abs(L0[2] - E.light[2]) > turn) this.shadowLight = [E.light[0], E.light[1], E.light[2]];
     const D = this.shadowLight;
     mat4.lookAt(this.lightView, [D[0] * 320, D[1] * 320, D[2] * 320], [0, 0, 0], [0, 1, 0]);
@@ -1912,7 +1931,19 @@ export class Renderer {
     const texel = (2 * R) / this.shadowSize, snap = this.overhead > 0 ? texel : texel * 64;
     lx = Math.round(lx / snap) * snap; ly = Math.round(ly / snap) * snap;
     const key = `${lx.toFixed(3)},${ly.toFixed(3)},${R.toFixed(2)},${D.join(',')}`;
-    if (key !== this.shadowKey) { this.shadowKey = key; this.shadowStaticDirty = true; this.shadowMoved = true; }
+    if (key !== this.shadowKey) {
+      // a re-cast for the light itself (the sun moved on, or the view's reach changed) moves every shadow edge at once:
+      // keep the old maps and fade the new ones in over them (SHADOW_FADE s) instead of popping. The camera's snapping
+      // steps keep the texel grid where it was, so they change nothing to see and just re-cast.
+      const lightKey = `${R.toFixed(2)},${D.join(',')}`;
+      if (this.shadowC && this.shadowLightKey && lightKey !== this.shadowLightKey) {
+        [this.shadowStaticTex, this.shadowPrevStaticTex] = [this.shadowPrevStaticTex, this.shadowStaticTex];
+        [this.shadowStaticFbo, this.shadowPrevStaticFbo] = [this.shadowPrevStaticFbo, this.shadowStaticFbo];
+        this.lightVPPrev.set(this.lightVP); this.shadowMatPrev.set(this.shadowMat); this.shadowFadeAt = this.time;
+      }
+      this.shadowLightKey = lightKey;
+      this.shadowKey = key; this.shadowStaticDirty = true; this.shadowMoved = true;
+    }
     this.shadowRect = [lx, ly, R];
     mat4.ortho(this.lightProj, lx - R, lx + R, ly - R, ly + R, 1, 700);
     mat4.multiply(this.lightVP, this.lightProj, this.lightView);
@@ -1984,6 +2015,29 @@ export class Renderer {
     P.treeD.use().m4('uViewProj', this.lightVP).f('uTime', this.time).v4('uWind', E.wind).f('uWet', E.wet);
     { const lb = P.treeD.u('uBenders[0]'); if (lb) gl.uniform4fv(lb, this.benders); }
     this.drawFoliage(P.treeD);
+    // fading from the previous light: its map gets this frame's moving casters too (so soldiers, vehicles and swaying
+    // trees don't fade out and back), drawn with its camera over its static cache
+    this.shadowFade = this.shadowFadeAt < 0 ? 1 : Math.min(1, (this.time - this.shadowFadeAt) / SHADOW_FADE);
+    if (this.shadowFade < 1) {
+      this.pmark('shadowFade');
+      gl.activeTexture(gl.TEXTURE9); gl.bindTexture(gl.TEXTURE_2D, null); gl.activeTexture(gl.TEXTURE0);   // (not sampled while it's drawn into)
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.shadowPrevStaticFbo);
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.shadowPrevFbo);
+      gl.blitFramebuffer(0, 0, SS, SS, 0, 0, SS, SS, gl.DEPTH_BUFFER_BIT, gl.NEAREST);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.shadowPrevFbo);
+      const VP = this.lightVP; this.lightVP = this.lightVPPrev;
+      gl.enable(gl.CULL_FACE);
+      P.boxD.use().m4('uViewProj', this.lightVP);
+      this.drawShapesLow(P.boxD, this.dynShapes, this.dynShapesLow);
+      this.drawShapesLow(P.boxD, this.dynShadowShapes, this.dynShadowShapesLow);
+      this.drawCharacters(f.chars, true);
+      gl.disable(gl.CULL_FACE);
+      P.flagD.use().m4('uViewProj', this.lightVP);
+      this.drawFlagCloths(P.flagD, f.cloths);
+      P.treeD.use().m4('uViewProj', this.lightVP);
+      this.drawFoliage(P.treeD);
+      this.lightVP = VP;
+    }
     gl.disable(gl.POLYGON_OFFSET_FILL);
     gl.colorMask(true, true, true, true);
     }

@@ -18,7 +18,7 @@ import { PROTOCOL_VERSION, CLASS_NAMES } from '../shared/constants.js';
 import { createPlayerState } from '../shared/sim.js';
 import { VT } from '../shared/vehicles.js';
 import { AUTHORED_LEVELS, levelLabel, parseLevelKey } from '../shared/levels.js';
-import { skyWord, presetWord } from '../shared/biomes.js';
+import { skyWord, presetWord, biome } from '../shared/biomes.js';
 
 const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : d; };
 const HOST = arg('--host', 'localhost:8080');
@@ -123,35 +123,56 @@ const bgc = (c) => `\x1b[48;2;${c[0]};${c[1]};${c[2]}m`;
 const mix = (a, b, t) => [a[0] + (b[0] - a[0]) * t | 0, a[1] + (b[1] - a[1]) * t | 0, a[2] + (b[2] - a[2]) * t | 0];
 
 // ---------------- the map background: one colour per half-cell pixel, rebuilt on resize / new map ----------------
+// Each biome its own ground: low to high ground (lo, hi), steep rock, water shallow and deep, the shore, trees,
+// roads and houses - so the countryside reads green, the alpine winter white with grey crags and ice, the desert
+// sand with red buttes, the archipelago blue sea with turquoise shallows round sandy islands.
+const PALETTES = {
+  countryside: { lo: [70, 92, 52], hi: [128, 118, 88], rock: [150, 146, 136], shallow: [38, 70, 96], deep: [20, 40, 60], shore: [150, 140, 105], tree: [34, 58, 30], road: [176, 156, 112], house: [168, 160, 150], ruin: [96, 90, 84] },
+  alpineWinter: { lo: [214, 220, 228], hi: [240, 243, 248], rock: [112, 112, 116], shallow: [150, 172, 188], deep: [130, 156, 176], shore: [196, 204, 212], tree: [38, 56, 44], road: [176, 168, 152], house: [150, 108, 78], ruin: [96, 84, 76], steep: [0.7, 0.5], snow: true },
+  desert: { lo: [206, 172, 120], hi: [186, 146, 98], rock: [150, 96, 64], shallow: [70, 120, 120], deep: [40, 80, 90], shore: [176, 150, 104], tree: [86, 110, 52], road: [214, 190, 146], house: [196, 166, 124], ruin: [140, 116, 90], steep: [0.7, 0.5] },
+  islands: { lo: [82, 118, 58], hi: [120, 128, 82], rock: [140, 136, 122], shallow: [62, 160, 168], deep: [18, 52, 96], shore: [222, 206, 158], tree: [30, 70, 34], road: [176, 156, 112], house: [226, 220, 206], ruin: [120, 112, 104], sea: true },
+};
 function buildBackground(N) {
   const map = st.map, MAP_SIZE = map.size, px = new Array(N * N), k = MAP_SIZE / N, half = MAP_SIZE / 2;
-  const LO = [70, 92, 52], HI = [128, 118, 88], ROCK = [150, 146, 136], WATER = [38, 70, 96], SHORE = [150, 140, 105];
+  const P = PALETTES[biome(map.biome).key] || PALETTES.countryside;
+  const ice = map.iceY != null;   // frozen water: pale ice, not open water
   let hmin = Infinity, hmax = -Infinity;
   for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const h = map.heightAt(i * k - half + k / 2, j * k - half + k / 2); if (h < hmin) hmin = h; if (h > hmax) hmax = h; }
   for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
     const x = i * k - half + k / 2, z = j * k - half + k / 2, h = map.heightAt(x, z);
     let c;
-    if (h < WATER_LEVEL + 0.05) c = mix(WATER, [20, 40, 60], Math.min(1, (WATER_LEVEL - h) / 4));
-    else if (h < WATER_LEVEL + 0.6) c = SHORE;
+    if (h < WATER_LEVEL + 0.05) {
+      const d = WATER_LEVEL - h;
+      c = ice ? mix(P.shallow, P.deep, Math.min(1, d / 3)) : P.sea ? (d < 1.7 ? mix(P.shallow, mix(P.shallow, P.deep, 0.35), d / 1.7) : mix(mix(P.shallow, P.deep, 0.55), P.deep, Math.min(1, (d - 1.7) / 6))) : mix(P.shallow, P.deep, Math.min(1, d / 4));
+    } else if (h < WATER_LEVEL + 0.6) c = P.shore;
     else {
       const t = (h - Math.max(WATER_LEVEL, hmin)) / Math.max(1, hmax - Math.max(WATER_LEVEL, hmin));
-      c = t < 0.7 ? mix(LO, HI, t / 0.7) : mix(HI, ROCK, (t - 0.7) / 0.3);
+      c = P.snow ? mix(P.lo, P.hi, t) : t < 0.7 ? mix(P.lo, P.hi, t / 0.7) : mix(P.hi, P.rock, (t - 0.7) / 0.3);   // (snow lies on the heights too: only the steep is rock)
       const n = map.normalAt ? map.normalAt(x, z) : null;   // hill shading from the north-west
-      if (n) { const sh = Math.max(0.55, Math.min(1.25, 0.9 + (-n[0] * 0.6 - n[2] * 0.6) * 1.4)); c = c.map((v) => Math.min(255, v * sh | 0)); }
+      if (n && P.steep) c = mix(c, P.rock, Math.max(0, Math.min(1, (P.steep[0] - n[1]) / (P.steep[0] - P.steep[1]))));   // cliffs and crags bare (snow and sand don't lie on them): steep [where it starts, where it's all rock] in normal y
+      if (n) { const sh = Math.max(P.snow ? 0.72 : 0.55, Math.min(P.snow ? 1.08 : 1.25, (P.snow ? 0.96 : 0.9) + (-n[0] * 0.6 - n[2] * 0.6) * (P.snow ? 0.9 : 1.4))); c = c.map((v) => Math.min(255, v * sh | 0)); }   // (softer on snow)
     }
     px[j * N + i] = c;
   }
   const put = (x, z, c) => { const i = Math.floor((x + half) / k), j = Math.floor((z + half) / k); if (i >= 0 && j >= 0 && i < N && j < N) px[j * N + i] = c; };
-  if (st.trees) for (const t of map.trees) { const i = Math.floor((t.x + half) / k), j = Math.floor((t.z + half) / k); if (i >= 0 && j >= 0 && i < N && j < N) px[j * N + i] = mix(px[j * N + i], [34, 58, 30], 0.55); }
+  if (st.trees) for (const t of map.trees) { const i = Math.floor((t.x + half) / k), j = Math.floor((t.z + half) / k); if (i >= 0 && j >= 0 && i < N && j < N) px[j * N + i] = mix(px[j * N + i], P.tree, P.snow ? 0.4 : 0.55); }
   for (const r of map.roads) for (let s = 1; s < r.pts.length; s++) {   // roads, stamped along each segment
     const [ax, az] = r.pts[s - 1], [bx, bz] = r.pts[s], L = Math.hypot(bx - ax, bz - az), n = Math.max(1, Math.ceil(L / (k * 0.5)));
-    for (let q = 0; q <= n; q++) { const x = ax + (bx - ax) * q / n, z = az + (bz - az) * q / n; if (map.heightAt(x, z) >= WATER_LEVEL - 0.2 || k > ROAD_HALF) put(x, z, [176, 156, 112]); }
+    for (let q = 0; q <= n; q++) { const x = ax + (bx - ax) * q / n, z = az + (bz - az) * q / n; if (map.heightAt(x, z) >= WATER_LEVEL - 0.2 || k > ROAD_HALF) put(x, z, P.road); }
   }
   for (const br of map.bridges || []) for (const id of br.deck) {   // bridge decks (destroyed sections leave a gap)
     const b = map.boxes[id]; if (!b || !map.alive[id]) continue;
     for (let x = b.min[0]; x <= b.max[0]; x += k * 0.5) for (let z = b.min[2]; z <= b.max[2]; z += k * 0.5) put(x, z, [130, 100, 70]);
   }
-  for (const b of map.buildings) for (let x = b.x0; x <= b.x1; x += k * 0.5) for (let z = b.z0; z <= b.z1; z += k * 0.5) put(x, z, b.cond === 2 ? [96, 90, 84] : [168, 160, 150]);
+  for (const jt of map.jetties || []) for (const id of jt.deck) {   // the archipelago's jetties
+    const b = map.boxes[id];
+    for (let x = b.min[0]; x <= b.max[0]; x += k * 0.5) for (let z = b.min[2]; z <= b.max[2]; z += k * 0.5) put(x, z, [130, 100, 70]);
+  }
+  for (const L of map.cableLines || []) for (let s = 1; s < L.pts.length; s++) {   // the alpine cable cars' lines, dotted
+    const [ax, , az] = L.pts[s - 1], [bx, , bz] = L.pts[s], n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / k));
+    for (let q = 0; q <= n; q += 2) put(ax + (bx - ax) * q / n, az + (bz - az) * q / n, [214, 150, 40]);
+  }
+  for (const b of map.buildings) for (let x = b.x0; x <= b.x1; x += k * 0.5) for (let z = b.z0; z <= b.z1; z += k * 0.5) put(x, z, b.cond === 2 ? P.ruin : P.house);
   return px;
 }
 
@@ -223,7 +244,7 @@ function sidebar(w, maxRows) {
   const L = [], add = (s = '') => L.push(s + '\x1b[0m'), hdr = (s) => add(fg(YELLOW) + '\x1b[1m' + s + '\x1b[22m');
   const ss = st.stats, e = st.env;
   hdr(`GRIDLINE COMMANDER`);
-  add(fg(DIM) + `${levelLabel(st.map.level)} · ${st.conn}`);
+  add(fg(DIM) + `${levelLabel(st.map.level)} · ${biome(st.map.biome).name.toLowerCase()} · ${st.conn}`);
   add();
   hdr('BATTLE');
   const T = Math.max(1, st.tickets[0] + st.tickets[1]), bw = w - 14, nb = Math.round(bw * st.tickets[0] / T);

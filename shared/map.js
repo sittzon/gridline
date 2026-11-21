@@ -579,6 +579,11 @@ export function createMap(source = 1337) {
   const overlaps = (x0, z0, x1, z1, m) => rects.some((r) => x0 - m < r[2] && x1 + m > r[0] && z0 - m < r[3] && z1 + m > r[1]);
 
   const bridges = [];   // filled while the roads are laid out
+  const viaducts = [];   // [ax, az, bx, bz]: gaps a road was routed straight across, to be bridged (bridgeShortcut)
+  const onViaduct = (x, z, m = 0) => viaducts.some(([ax, az, bx, bz]) => {
+    const dx = bx - ax, dz = bz - az, L2 = dx * dx + dz * dz, t = ((x - ax) * dx + (z - az) * dz) / L2;
+    return t > 0.02 && t < 0.98 && Math.hypot(x - ax - dx * t, z - az - dz * t) < BRIDGE_HALF + m;
+  });
   // ---------- Dirt roads ----------
   // Curved tracks linking the HQs and flags (drawn by the terrain shader); buildings, trees and props keep off them.
   const prng = mulberry32((seed ^ 0x2f6e2b1) >>> 0);   // stream for roads, props & dressing
@@ -646,10 +651,52 @@ export function createMap(source = 1337) {
       planned.push(rest);
       return { name, pt: r.pts[i] };
     };
+    // A route that goes a long way round a gap - a gorge, a valley, a river or a strait it wouldn't cross - is given a
+    // bridge across it where that saves the most: two points on the route no more than BRIDGE_MAX apart (x the level's
+    // scale), their ground at much the same height (a deck no steeper than 12%), the ground between always below the
+    // deck line (no hill in the way) and well below it somewhere (or water), and clear of the levelled sites (a town
+    // sunk below the ground round it isn't a gap to bridge over). The road takes the straight line between
+    // them, and buildBridges bridges it - high over a ravine or low over a stream - on piers down to the ground. Up to
+    // two per route; only where it shortens the way by 50 m or more and by much of the span.
+    const BRIDGE_MAX = 85 * MS;
+    function bridgeShortcut(path) {
+      for (let pass = 0; pass < 2 && path.length > 4; pass++) {
+        const n = path.length, cum = [0];
+        for (let k = 1; k < n; k++) cum.push(cum[k - 1] + Math.hypot(path[k][0] - path[k - 1][0], path[k][1] - path[k - 1][1]));
+        if (cum[n - 1] < Math.hypot(path[n - 1][0] - path[0][0], path[n - 1][1] - path[0][1]) * 1.25 + 30) return path;   // (near enough straight already)
+        const hs = path.map(([x, z]) => heightAt(x, z));
+        let best = null, bestSave = 0;
+        for (let i = 0; i < n; i++) {
+          if (hs[i] < 1.0) continue;
+          for (let j = i + 4; j < n; j++) {
+            const S = Math.hypot(path[j][0] - path[i][0], path[j][1] - path[i][1]);
+            if (S > BRIDGE_MAX || S < 18 || hs[j] < 1.0 || Math.abs(hs[j] - hs[i]) > S * 0.12) continue;
+            const save = cum[j] - cum[i] - S;
+            if (save < Math.max(50, S * 0.8) || save <= bestSave) continue;
+            let deep = 0, wet = false, ok = true;
+            for (let d = 2.5; d < S - 2.5; d += 2.5) {
+              const t = d / S, x = path[i][0] + (path[j][0] - path[i][0]) * t, z = path[i][1] + (path[j][1] - path[i][1]) * t;
+              const g = heightAt(x, z), y = hs[i] + (hs[j] - hs[i]) * t;
+              if ((g > y - 0.4 && t > 0.1 && t < 0.9) || sites.some((st) => Math.hypot(x - st.x, z - st.z) < st.outer + 6)) { ok = false; break; }   // (and never over a town, a flag's square, an HQ or a farmyard)
+              if (g < 0.5) wet = true;
+              deep = Math.max(deep, y - Math.max(g, WATER_LEVEL));
+            }
+            if (!ok || (deep < 3 && !wet)) continue;
+            best = [i, j]; bestSave = save;
+          }
+        }
+        if (!best) return path;
+        const [i, j] = best, A = path[i], B = path[j], S = Math.hypot(B[0] - A[0], B[1] - A[1]), steps = Math.max(2, Math.round(S / 5)), mid = [];
+        for (let k = 1; k < steps; k++) mid.push([A[0] + (B[0] - A[0]) * k / steps, A[1] + (B[1] - A[1]) * k / steps]);
+        viaducts.push([A[0], A[1], B[0], B[1]]);
+        path = [...path.slice(0, i + 1), ...mid, ...path.slice(j)];
+      }
+      return path;
+    }
     for (const { from: a, to: b, via, infantry } of roadPlan) {
       const p = P[a], q = P[b], L = Math.hypot(q.x - p.x, q.z - p.z), nx = -(q.z - p.z) / L, nz = (q.x - p.x) / L;
       if (!via && !infantry) {   // follows the lie of the land, and joins the roads already there
-        const path = contourRoute(p.x, p.z, q.x, q.z, net);
+        const path = bridgeShortcut(contourRoute(p.x, p.z, q.x, q.z, net));   // (a long way round a gap: a bridge across it instead)
         if (!path.length) continue;
         path[0] = [p.x, p.z]; path[path.length - 1] = [q.x, q.z];
         const last = path.length - 1, pOn = onNet(path[0]), qOn = onNet(path[last]);
@@ -701,15 +748,40 @@ export function createMap(source = 1337) {
       }
       cands.sort((p, q) => q.score - p.score || p.z - q.z);
       let added = 0;
+      // each one joined to the road network at both ends by a track (a bridge always has roads to it); one that
+      // can't be reached within a sensible distance is left out
+      const network = roads.filter((r) => !r.infantry).flatMap((r) => r.pts);
+      const joinFrom = (x, z) => {
+        let best = null, bd = Infinity;
+        const side = Math.sign(x - riverX(z));   // (a road on this side of the river: not one back across it)
+        for (const q of network) { const d = Math.hypot(q[0] - x, q[1] - z); if (d < bd && Math.sign(q[0] - riverX(q[1])) === side && heightAt(q[0], q[1]) > 0.3) { bd = d; best = q; } }
+        if (!best || bd > 140 * MS) return null;
+        if (bd < 4) return [];
+        const path = contourRoute(x, z, best[0], best[1], new Uint8Array(net.length));
+        if (!path.length) return null;
+        path[0] = [x, z]; path[path.length - 1] = [best[0], best[1]];
+        let L = 0; for (let k = 1; k < path.length; k++) L += Math.hypot(path[k][0] - path[k - 1][0], path[k][1] - path[k - 1][1]);
+        if (L > bd * 2.6 + 30) return null;
+        for (const [px, pz] of path) if (heightAt(px, pz) < 0.3 && Math.hypot(px - x, pz - z) > 6) return null;   // (not across the river again)
+        return spline(path);
+      };
+      let tries = 0;
       for (const c of cands) {
-        if (added >= 3) break;
+        if (added >= 3 || tries >= 8) break;   // (each try is two route searches)
         if (taken.some((tz) => Math.abs(tz - c.z) < 55)) continue;
+        tries++;
+        const e0 = joinFrom(c.rx - 38, c.z), ends = [e0, e0 && joinFrom(c.rx + 38, c.z)];
+        if (!ends[0] || !ends[1]) continue;
         const pts = [];
         for (let x = c.rx - 38; x <= c.rx + 38 + 1e-6; x += 1) pts.push([x, c.z]);
         const firstBridge = bridges.length, spans = buildBridges(pts);
         if (bridges.length === firstBridge) continue;
         roads.push({ from: 'gorge', to: 'gorge', pts, spans, infantry: false, track: true, bridges: bridges.slice(firstBridge) });
         for (const pt of pts) { const k = rgKey(pt[0], pt[1]); (roadGrid.get(k) || roadGrid.set(k, []).get(k)).push(pt); }
+        for (const e of ends) if (e.length > 1) {
+          roads.push({ from: 'gorge', to: 'gorge', pts: e, spans: [], infantry: false, track: true, bridges: [] });
+          for (const pt of e) { const k = rgKey(pt[0], pt[1]); (roadGrid.get(k) || roadGrid.set(k, []).get(k)).push(pt); }
+        }
         taken.push(c.z); added++;
       }
     }
@@ -795,7 +867,7 @@ export function createMap(source = 1337) {
         const ni = i + DIRS[e][0], nj = j + DIRS[e][1], ns = (nj * W + ni) * (D + 1) + e;
         if (done[ns]) continue;
         let c = base + turn;   // in this order, as always: the factors below take the turn with them
-        if (edgeWet[o * D + e]) c *= edgeWet[o * D + e] === 2 ? 2.4 : 2;   // (open sea: dearer still, so the shortest strait is taken)
+        if (edgeWet[o * D + e]) c *= edgeWet[o * D + e] === 2 ? 2.4 : 12;   // water: crossed, not followed (a road along a river bed got bridged lengthwise); open sea 2.4x with the greedier search
         if (edgeNet[o * D + e]) c *= 0.3;
         const ng = g[st] + c;
         if (ng < g[ns]) { g[ns] = ng; from[ns] = st; push(ng + hEst(ni, nj), ns); }
@@ -827,7 +899,8 @@ export function createMap(source = 1337) {
       const n = pts.length, ground = pts.map(([x, z]) => heightAt(x, z));
       // pads and banks are pinned to the ground; the profile between pins follows the graded envelopes, then is
       // relaxed so a climb the grade can't absorb (pad to hilltop) is spread along the lane instead of piling up
-      const pinned = pts.map(([x, z], i) => ground[i] < 1.2 || free(x, z, ground[i]) < 0.5);
+      const via = pts.map(([x, z]) => onViaduct(x, z));   // (over a bridged gap: the deck carries it - no embankment down there)
+      const pinned = pts.map(([x, z], i) => ground[i] < 1.2 || free(x, z, ground[i]) < 0.5 || via[i]);
       const step = (i) => Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]) * maxGrade;
       const lo = ground.slice(), hi = ground.slice();
       for (let i = 1; i < n; i++) if (!pinned[i]) { lo[i] = Math.min(lo[i], lo[i - 1] + step(i)); hi[i] = Math.max(hi[i], hi[i - 1] - step(i)); }
@@ -835,7 +908,7 @@ export function createMap(source = 1337) {
       const prof = lo.map((h, i) => (h + hi[i]) / 2);
       for (let pass = 0; pass < 160; pass++) for (let i = 1; i < n - 1; i++) if (!pinned[i]) prof[i] = (prof[i - 1] + prof[i] * 2 + prof[i + 1]) / 4;
       for (let i = 0; i < n; i++) {
-        if (ground[i] < 1.2) continue;
+        if (ground[i] < 1.2 || via[i]) continue;
         const h = Math.max(prof[i], 0.8), shift = Math.abs(ground[i] - h);
         if (shift < 0.05) continue;
         const core = ROAD_HALF + 1, reach = core + 2 + shift * 2.4, [px, pz] = pts[i];   // banks about 1:2.4
@@ -858,7 +931,7 @@ export function createMap(source = 1337) {
   // sliced along the bridge's main axis so neighbours share faces and can hold each other up) on piers standing on
   // the riverbed. Vehicles drive on the decks (groundAt); knock out piers or sections and the spans drop.
   function buildBridges(pts) {
-    const wet = (q) => heightAt(q[0], q[1]) < 0.5, spans = [];
+    const wet = (q) => heightAt(q[0], q[1]) < 0.5 || onViaduct(q[0], q[1], 1), spans = [];   // (water, or a gap the route was given a bridge across)
     for (let i = 0; i < pts.length; i++) {
       if (!wet(pts[i])) continue;
       let i0 = i, i1 = i;
@@ -866,7 +939,8 @@ export function createMap(source = 1337) {
       // run out to the rim on each side: keep going while the ground still climbs, so a river in a ravine is
       // spanned top to top and the road never dips down to the water
       const hAt = (k) => heightAt(pts[k][0], pts[k][1]);
-      while (i0 > 0 && i - i0 < 30 && (hAt(i0) < 1.0 || hAt(i0 - 1) > hAt(i0) + 0.3)) i0--;   // steeper than ~15%: still the ravine wall
+      const prevEnd = spans.length ? spans[spans.length - 1][1] : 0;   // (never back over the bridge before it)
+      while (i0 > prevEnd + 1 && i - i0 < 30 && (hAt(i0) < 1.0 || hAt(i0 - 1) > hAt(i0) + 0.3)) i0--;   // steeper than ~15%: still the ravine wall
       while (i1 + 1 < pts.length && i1 - i < 50 && (hAt(i1) < 1.0 || hAt(i1 + 1) > hAt(i1) + 0.3)) i1++;
       i = i1;
       const A = pts[i0], B = pts[i1], dx = B[0] - A[0], dz = B[1] - A[1], L = Math.hypot(dx, dz);
@@ -916,7 +990,7 @@ export function createMap(source = 1337) {
         secs.push({ cx, cz, g: heightAt(cx, cz), low });
       }
       // a few piers (one per ~11 m, 2-4 a bridge) spread evenly over the gap, standing on the riverbed or the valley floor
-      const np = Math.max(2, Math.min(4, Math.round(L / 11)));
+      const np = Math.max(2, Math.min(12, Math.round(L / 11)));   // (a long viaduct: as many as it needs)
       for (let i = 0; i < np; i++) {
         const k = Math.round(((i + 1) / (np + 1)) * (n - 1)), s = secs[k];
         if (!(s.g + 0.15 < s.low - BRIDGE_DECK)) continue;   // on the bank: the ground carries it there
@@ -2335,37 +2409,39 @@ export function createMap(source = 1337) {
       }
     });
   }
-  // the archipelago's boats (type 4: VT.BOAT): each team's home island gets a timber jetty out into water deep enough
-  // to float them, a boat moored either side of its end, bows to the sea. The jetty runs along x or z (its deck is
-  // boxes) from the beach, on the side of the island facing the battle where there's room. Own stream.
+  // the archipelago's boats (type 4: VT.BOAT): timber jetties out into water deep enough to float them, boats moored
+  // at their ends, bows to the sea. Each team's home island gets one with a boat either side of its end, facing the
+  // battle; then each team gets two more with one boat each, spread round its half: on the main island's coast facing
+  // its home, and on the islet nearest the middle in its half, facing the main island (at least 70 m from any other
+  // jetty). A jetty runs along x or z (its deck is boxes) from the beach, where there's room. Own stream.
   const jetties = [];
   if (IS) {
     const jr = mulberry32((seed ^ 0x4f1bbcdc) >>> 0), DECK = 0.75, JW = 1.1;
-    hqs.forEach((h, team) => {
-      const home = isles.find((o) => o.home && Math.hypot(o.x - h.x, o.z - h.z) < 40 * MS);
-      if (!home) return;
+    // a jetty on island o for the team: the best spot round its coast by face(ca, sa) (+ a little chance), boats on
+    // `sides` of its end
+    const placeJetty = (o, team, sides, face, where = () => true, gap = 70 * MS) => {
       let best = null, bs = -Infinity;
       for (let k = 0; k < 72; k++) {
         const a = k * Math.PI / 36 + jr() * 0.04, ca = Math.cos(a), sa = Math.sin(a);
-        let d = home.r * 0.4;
-        while (d < home.r * 1.8 && heightAt(home.x + ca * d, home.z + sa * d) > 0.7) d += 1;   // to the beach
-        const sx0 = home.x + ca * (d - 2), sz0 = home.z + sa * (d - 2);
+        let d = o.r * 0.3;
+        while (d < o.r * 1.8 && heightAt(o.x + ca * d, o.z + sa * d) > 0.7) d += 1;   // to the beach
+        const sx0 = o.x + ca * (d - 2), sz0 = o.z + sa * (d - 2);
         const [ax, az] = Math.abs(ca) > Math.abs(sa) ? [Math.sign(ca), 0] : [0, Math.sign(sa)];   // the jetty's axis: the nearer of x or z
         let L = 4;
         while (L < 34 && heightAt(sx0 + ax * L, sz0 + az * L) > -2.4) L += 1;
         if (L >= 34 || L < 8) continue;
         const ex = sx0 + ax * L, ez = sz0 + az * L, px = -az, pz = ax;
-        // both berths: afloat along the boat's whole length, inside the bounds
+        // the berths: afloat along the boat's whole length, inside the bounds
         let ok = true;
-        for (const sd of [-1, 1]) for (const t of [-4.2, -0.5, 3.2]) { const bx = ex + px * sd * 2.7 + ax * (t - 3), bz = ez + pz * sd * 2.7 + az * (t - 3); if (heightAt(bx, bz) > -1.0 || Math.abs(bx) > PLAY_BOUND - 6 || Math.abs(bz) > PLAY_BOUND - 6) ok = false; }
+        for (const sd of sides) for (const t of [-4.2, -0.5, 3.2]) { const bx = ex + px * sd * 2.7 + ax * (t - 3), bz = ez + pz * sd * 2.7 + az * (t - 3); if (heightAt(bx, bz) > -1.0 || Math.abs(bx) > PLAY_BOUND - 6 || Math.abs(bz) > PLAY_BOUND - 6) ok = false; }
         if (!ok || roadDist(sx0, sz0) < 8 || roadDist(ex, ez) < 14 || bridges.some((br) => segDist(ex, ez, br.a, br.b) < 22 || segDist(sx0, sz0, br.a, br.b) < 14)) continue;
+        if (!where(ex, ez) || jetties.some((j) => Math.hypot(j.b[0] - ex, j.b[1] - ez) < gap) || sites.some((st) => Math.hypot(sx0 - st.x, sz0 - st.z) < st.inner)) continue;
         const x0 = Math.min(sx0, ex) - (ax ? 0 : JW), x1 = Math.max(sx0, ex) + (ax ? 0 : JW), z0 = Math.min(sz0, ez) - (az ? 0 : JW), z1 = Math.max(sz0, ez) + (az ? 0 : JW);
         if (overlaps(x0, z0, x1, z1, 2)) continue;
-        const toward = -(ca * Math.sign(h.x || 1)) * 0.7 + jr() * 0.6;   // facing the middle of the map
-        const score = toward - L * 0.02;
+        const score = face(ca, sa) * 0.7 + jr() * 0.6 - L * 0.02;
         if (score > bs) { bs = score; best = { sx: sx0, sz: sz0, ex, ez, ax, az, L, x0, z0, x1, z1 }; }
       }
-      if (!best) return;
+      if (!best) return false;
       const { sx, sz, ex, ez, ax, az, L } = best, px = -az, pz = ax;
       // the deck in 2 m lengths (timber floor boxes), on pairs of posts down to the bottom, a bollard at each berth
       const jt = { team, a: [sx, sz], b: [ex, ez], deck: [], posts: [] };
@@ -2378,13 +2454,29 @@ export function createMap(source = 1337) {
           if (g < DECK - 0.3) { const pid = addBox(qx - 0.13, g - 0.4, qz - 0.13, qx + 0.13, DECK - 0.18, qz + 0.13, KIND.LANDMARK, 0); boxes[pid].surface = 'post'; jt.posts.push(pid); }
         }
       }
-      for (const sd of [-1, 1]) {
+      for (const sd of sides) {
         const qx = ex - ax * 1.5 + px * sd * (JW - 0.2), qz = ez - az * 1.5 + pz * sd * (JW - 0.2);
         const bid = addBox(qx - 0.12, DECK, qz - 0.12, qx + 0.12, DECK + 0.45, qz + 0.12, KIND.LANDMARK, 0); boxes[bid].surface = 'post';
         vehicleSpawns.push({ team, type: 4, x: ex + px * sd * 2.7 - ax * 3, z: ez + pz * sd * 2.7 - az * 3, yaw: Math.atan2(-ax, -az), field: true });   // (field: no depot pad)
       }
       rects.push([best.x0 - 1, best.z0 - 1, best.x1 + 1, best.z1 + 1]);
       jetties.push(jt);
+      return true;
+    };
+    const main = isles.find((o) => o.main);
+    hqs.forEach((h, team) => {   // home: two boats, facing the middle of the map
+      const home = isles.find((o) => o.home && Math.hypot(o.x - h.x, o.z - h.z) < 40 * MS);
+      if (home) placeJetty(home, team, [-1, 1], (ca) => -ca * Math.sign(h.x || 1));
+    });
+    hqs.forEach((h, team) => {   // spread round its half: the main island's near coast, then islets from the middle out, two in all
+      const foe = hqs[1 - team], ownAt = (x, z) => Math.hypot(x - h.x, z - h.z) < Math.hypot(x - foe.x, z - foe.z) - 20 * MS;
+      let extra = main && placeJetty(main, team, [Math.sign(h.x || 1)], (ca) => ca * Math.sign(h.x || 1), ownAt) ? 1 : 0;
+      const islets = isles.filter((o) => !o.home && !o.main && ownAt(o.x, o.z)).sort((p, q) => Math.hypot(p.x, p.z) - Math.hypot(q.x, q.z));
+      for (const gap of [70 * MS, 40 * MS]) for (const o of [...islets, main].filter(Boolean)) {   // (then closer together, if it's still short)
+        if (extra >= 2) break;
+        const toMain = main && o !== main ? Math.atan2(main.z - o.z, main.x - o.x) : Math.atan2(h.z - o.z, h.x - o.x);
+        if (placeJetty(o, team, [1], (ca, sa) => ca * Math.cos(toMain) + sa * Math.sin(toMain), ownAt, gap)) extra++;
+      }
     });
   }
   // the cable cars' cabins: two on each line, one per haul cable (type 3: VT.GONDOLA)
@@ -3133,6 +3225,12 @@ export function createMap(source = 1337) {
     }
   }
 
+  // bridge piers reach the ground under them (a later bridge's end ramp can trim the bank an earlier pier stood on)
+  for (const br of bridges) for (const pid of br.piers) {
+    const b = boxes[pid], g = heightAt((b.min[0] + b.max[0]) / 2, (b.min[2] + b.max[2]) / 2) - 0.6;
+    if (g < b.min[1]) b.min[1] = g;
+  }
+
   // ---------- Spatial hash ----------
   const grid = new Array(HASH_DIM * HASH_DIM);
   for (let i = 0; i < grid.length; i++) grid[i] = [];
@@ -3269,7 +3367,7 @@ export function createMap(source = 1337) {
     plots, farms: farms.filter((fm) => !fm.dropped).map((fm) => ({ x: fm.x, z: fm.z, flag: fm.flag ? fm.flag.id : -1 })),
     moveBox, cableLines, pistes, iceY, solidAt, oil, fort, radar,
     town: town && { flag: town.flag, x: town.x, z: town.z, r: town.r, streets: town.streets }, pavedDist,
-    boxes, buildings, flags, hqs, towers, dormant, fences, posts, trees, bushes, lamps, ammo, bagWalls, vehicleSpawns, jetties, roads, props, powerSpans, bridges, groundAt, vehOnly, alive, queryBoxes, raycast, visible, craters: [],
+    boxes, buildings, flags, hqs, towers, dormant, fences, posts, trees, bushes, lamps, ammo, bagWalls, vehicleSpawns, jetties, viaducts, roads, props, powerSpans, bridges, groundAt, vehOnly, alive, queryBoxes, raycast, visible, craters: [],
   };
 }
 

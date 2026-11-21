@@ -188,9 +188,13 @@ test('jeep handbrake (Space): locks the rear, slides sideways, holds still when 
   const drive = (sp, n, buttons, mz, mx) => { const v = createVehicle(0, VT.JEEP, 0, sp.x, map.heightAt(sp.x, sp.z), sp.z, sp.yaw); for (let t = 0; t < n; t++) stepVehicle(v, { buttons, mz, mx, yaw: 0, pitch: 0 }, map, 1 / 60, env); return v; };
   const { newVehEvent } = await import('../shared/vehicles.js');
   // an open stretch where the jeep reaches top speed, with room to slide: nothing in the way of the handbrake turn
-  const clearSlide = (c) => { const v = drive(c, 180, 0, 1, 0); for (let t = 0; t < 36; t++) { const ev = newVehEvent(); stepVehicle(v, { buttons: BTN.JUMP, mz: 0, mx: 1, yaw: 0, pitch: 0 }, map, 1 / 60, env, ev); if (ev.impact > 0) return false; } return true; };
+  const clearSlide = (c) => {   // (and level: a slide up a bank stops short for reasons of its own)
+    const v = drive(c, 180, 0, 1, 0), y0 = v.y;
+    for (let t = 0; t < 36; t++) { const ev = newVehEvent(); stepVehicle(v, { buttons: BTN.JUMP, mz: 0, mx: 1, yaw: 0, pitch: 0 }, map, 1 / 60, env, ev); if (ev.impact > 0 || Math.abs(v.y - y0) > 1.0) return false; }
+    return true;
+  };
   let sp = null;
-  for (let i = 0; i < 400 && !sp; i++) { const c = { x: -150 + (i * 37.1) % 300, z: -150 + (i * 91.7) % 300, yaw: i * 0.7 }; const v = drive(c, 180, 0, 1, 0); if (Math.hypot(v.vx, v.vz) > 17 && clearSlide(c)) sp = c; }
+  for (let i = 0; i < 400 && !sp; i++) { const c = { x: -150 + (i * 37.1) % 300, z: -150 + (i * 91.7) % 300, yaw: i * 0.7 }; const v = drive(c, 180, 0, 1, 0); if (Math.hypot(v.vx, v.vz) > 18.5 && clearSlide(c)) sp = c; }   // (near top speed: level ground)
   assert.ok(sp, 'found open ground');
   const v = drive(sp, 180, 0, 1, 0);
   for (let t = 0; t < 36; t++) stepVehicle(v, { buttons: BTN.JUMP, mz: 0, mx: 1, yaw: 0, pitch: 0 }, map, 1 / 60, env);
@@ -563,15 +567,23 @@ test('driving through a fence smashes it and slows the vehicle; bullets pass, so
   // soldiers: walk square at a standing fence and stay on their side; a jump carries them over
   const { createPlayerState, stepPlayer } = await import('../shared/sim.js');
   const { BTN } = await import('../shared/constants.js');
-  const m2 = createMap(1337), f = m2.fences.find((q) => Math.abs(m2.heightAt(q.x + q.uz * 3, q.z - q.ux * 3) - q.y) < 0.3 && Math.abs(m2.heightAt(q.x - q.uz * 3, q.z + q.ux * 3) - q.y) < 0.3);
-  assert.ok(f, 'a fence on level ground');
-  const nx = f.uz, nz = -f.ux;   // the fence's normal
+  const m2 = createMap(1337);
+  let f = null, nx = 0, nz = 0;
   const cross = (jump) => {
     const s = createPlayerState(); s.alive = 1; s.x = f.x + nx * 3; s.z = f.z + nz * 3; s.y = m2.heightAt(s.x, s.z); s.onGround = 1;
     const yaw = Math.atan2(nx, nz);   // facing -n: toward the fence
     for (let i = 0; i < 120; i++) stepPlayer(s, { buttons: jump && i === 22 ? BTN.JUMP : 0, mx: 0, mz: 1, yaw, pitch: 0, weapon: 0 }, m2, 1 / 60);
     return (s.x - f.x) * nx + (s.z - f.z) * nz;   // which side it ended on
   };
+  // a fence on level ground with nothing else in the way either side (gone, a soldier walks straight through)
+  for (const q of m2.fences) {
+    if (!(Math.abs(m2.heightAt(q.x + q.uz * 3, q.z - q.ux * 3) - q.y) < 0.3 && Math.abs(m2.heightAt(q.x - q.uz * 3, q.z + q.ux * 3) - q.y) < 0.3)) continue;
+    f = q; nx = q.uz; nz = -q.ux;
+    m2.alive[q.boxId] = 0; const clear = cross(false) < 0; m2.alive[q.boxId] = 1;
+    if (clear) break;
+    f = null;
+  }
+  assert.ok(f, 'a fence on level ground');
   assert.ok(cross(false) > 0, 'walking: stopped by the fence');
   assert.ok(cross(true) < 0, 'jumping: over it');
   const hit = m2.raycast(f.x + nx * 3, f.y + 0.8, f.z + nz * 3, -nx, 0, -nz, 6);
@@ -1050,7 +1062,7 @@ test('three-storey houses: kept up, two flights one after the other take you to 
 test('map generation is unchanged by refactors: fingerprints of known maps', async () => {
   const { fingerprint } = await import('./fingerprint.js');
   // countryside maps as of the biome groundwork; refresh (node test/fingerprint.js) only for an intended change
-  const GOLDEN = { 1337: '11171862', '42@countryside': '612240ad', 7: 'adc5cc60', '99@countryside': '375ffa5b', 2024: 'e60e4851', 'kiln-crossing': 'e77ac49d' };   // (42 and 99 became desert seeds)
+  const GOLDEN = { 1337: '5306d5cf', '42@countryside': '87956a9a', 7: '6f076e82', '99@countryside': 'ac452ba2', 2024: 'e60e4851', 'kiln-crossing': 'e77ac49d' };   // (42 and 99 became other biomes' seeds; refreshed for bridge shortcuts and roads that cross water rather than follow it)
   for (const [k, v] of Object.entries(GOLDEN)) assert.equal(fingerprint(/^\d+$/.test(k) ? Number(k) : k), v, `map ${k}`);
 });
 
@@ -1160,12 +1172,15 @@ test('cable cars: one up to each mast, clear of the ground all the way, cabins t
   assert.ok(v.y > y0 + 20 && Math.abs(p.s.y - v.y) < 2, `rides up (${(v.y - y0).toFixed(1)} m)`);
 });
 
-test('desert: dunes and buttes, a dry wadi with an oasis and no bridges, palms by the water, flat roofs, an oil field', async () => {
+test('desert: dunes and buttes, a dry wadi with an oasis and no bridges over water, palms by the water, flat roofs, an oil field', async () => {
   const { biome } = await import('../shared/biomes.js');
   for (const lvl of ['42@desert', '99', '12', '5@desert', '1337@desert']) {
     const m = createMap(/^\d+$/.test(lvl) ? Number(lvl) : lvl);
     assert.equal(m.biome, 'desert', `${lvl}: a desert`);
-    assert.equal(m.bridges.length, 0, `${lvl}: the wadi is dry - roads cross it on the ground`);
+    for (const br of m.bridges) {   // the wadi is dry - roads cross it on the ground, unless a long way round earned a bridge across a gap
+      const mx = (br.a[0] + br.b[0]) / 2, mz = (br.a[1] + br.b[1]) / 2;
+      assert.ok(m.viaducts.some(([ax, az, bx, bz]) => Math.hypot((ax + bx) / 2 - mx, (az + bz) / 2 - mz) < 20), `${lvl}: a bridge only as a shortcut across a gap`);
+    }
     let wet = 0, high = 0;
     for (let x = -180; x <= 180; x += 3) for (let z = -180; z <= 180; z += 3) { const h = m.heightAt(x, z); if (h < 0) wet++; if (h > 22 && Math.max(Math.abs(x), Math.abs(z)) < 160) high++; }
     assert.ok(wet > 10 && wet < 400, `${lvl}: one oasis pond, not a river (${wet} wet samples)`);
@@ -1325,22 +1340,26 @@ test('archipelago: islands in open sea, flags and HQs on land, masts at home, ev
   assert.ok(low > -SWIM.depth - 0.05, `never sank below the surface line (${low.toFixed(2)})`);
 });
 
-test('patrol boats: moored at each home jetty, plane at speed, heel into turns, run aground and back off, pass under bridges', async () => {
+test('patrol boats: four a team at jetties round its half, plane at speed, heel into turns, run aground and back off, pass under bridges', async () => {
   const { createVehicle, stepVehicle, VT, VDEF } = await import('../shared/vehicles.js');
   const { WATER_LEVEL } = await import('../shared/map.js');
   for (const lvl of [42, 133, 8]) {
     const m = createMap(lvl);
-    assert.equal(m.jetties.length, 2, `${lvl}: a jetty on each home island`);
+    assert.ok(m.jetties.length >= 4, `${lvl}: jetties on the home islands and round each half (${m.jetties.length})`);
     for (const team of [0, 1]) {
-      const boats = m.vehicleSpawns.filter((sp) => sp.type === VT.BOAT && sp.team === team);
-      assert.equal(boats.length, 2, `${lvl}: team ${team} two boats`);
+      const boats = m.vehicleSpawns.filter((sp) => sp.type === VT.BOAT && sp.team === team), h = m.hqs[team], foe = m.hqs[1 - team];
+      assert.equal(boats.length, 4, `${lvl}: team ${team} four boats`);
+      assert.ok(boats.filter((b) => Math.hypot(b.x - h.x, b.z - h.z) < 160).length >= 2, `${lvl}: two moored at home`);
+      let spread = 0;
+      for (const a of boats) for (const b of boats) spread = Math.max(spread, Math.hypot(a.x - b.x, a.z - b.z));
+      assert.ok(spread > 120, `${lvl}: team ${team}'s boats spread round its half (${spread.toFixed(0)} m)`);
       for (const b of boats) {
-        assert.ok(Math.hypot(b.x - m.hqs[team].x, b.z - m.hqs[team].z) < 160, `${lvl}: moored at home`);
+        assert.ok(Math.hypot(b.x - h.x, b.z - h.z) < Math.hypot(b.x - foe.x, b.z - foe.z), `${lvl}: in its own half`);
         const fx = -Math.sin(b.yaw), fz = -Math.cos(b.yaw);
         for (const t of [-4, 0, 4]) assert.ok(m.heightAt(b.x + fx * t, b.z + fz * t) < WATER_LEVEL - VDEF[VT.BOAT].draft - 0.4, `${lvl}: afloat along its length`);
       }
     }
-    assert.equal(m.vehicleSpawns.filter((sp) => sp.type === VT.BOAT).length, 0 + 4);
+    assert.equal(m.vehicleSpawns.filter((sp) => sp.type === VT.BOAT).length, 8);
   }
   assert.equal(createMap(1337).vehicleSpawns.filter((sp) => sp.type === VT.BOAT).length, 0, 'no boats away from the archipelago');
   // open water: up to speed on the plane, bow up; a hard turn heels it into the turn

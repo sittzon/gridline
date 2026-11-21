@@ -27,6 +27,9 @@ uniform vec4 uDrift;       // wind travel so far, integrated each frame from the
                            // (never wind * uTime: every change of wind would jump everything it moves)
 uniform highp sampler2DShadow uShadow;
 uniform mat4 uShadowMat;
+uniform highp sampler2DShadow uShadowPrev;   // the map before the last re-cast (the sun moved on), fading out
+uniform mat4 uShadowMatPrev;
+uniform float uShadowFade;                   // 1: the current map alone; below, it is still fading in over the previous one
 uniform float uShadowTexel;
 uniform vec4 uLightPos[12];
 uniform vec4 uLightCol[12];
@@ -66,17 +69,22 @@ float cloudShadow(vec3 wp){
   float thr = mix(0.66, 0.36, uCloud);
   return 1.0 - smoothstep(thr, thr + 0.16, cl) * 0.72 * k;
 }
-float shadowMapAt(vec3 wp, vec3 n){
-  vec4 sc = uShadowMat * vec4(wp + n * 0.12, 1.0);
+float shadowTap(highp sampler2DShadow S, mat4 M, vec3 wp, vec3 n){
+  vec4 sc = M * vec4(wp + n * 0.12, 1.0);
   vec3 p = sc.xyz;
   if (p.x <= 0.0 || p.x >= 1.0 || p.y <= 0.0 || p.y >= 1.0 || p.z >= 1.0) return 1.0;
   float s = 0.0;
   float spread = 1.2 + uCloud * 2.5;
   for (int x = -1; x <= 1; x++) for (int y = -1; y <= 1; y++)
-    s += texture(uShadow, vec3(p.xy + vec2(x, y) * uShadowTexel * spread, p.z - 0.0006));
+    s += texture(S, vec3(p.xy + vec2(x, y) * uShadowTexel * spread, p.z - 0.0006));
   s /= 9.0;
   vec2 e = abs(p.xy - 0.5) * 2.0;
   return mix(s, 1.0, smoothstep(0.85, 1.0, max(e.x, e.y)));
+}
+float shadowMapAt(vec3 wp, vec3 n){
+  float s = shadowTap(uShadow, uShadowMat, wp, n);
+  if (uShadowFade < 1.0) s = mix(shadowTap(uShadowPrev, uShadowMatPrev, wp, n), s, smoothstep(0.0, 1.0, uShadowFade));   // a re-cast blending in, not popping
+  return s;
 }
 float shadowAt(vec3 wp, vec3 n){ return shadowMapAt(wp, n) * cloudShadow(wp); }
 // Spot lights have no shadow maps; instead the buildings their beam meets block them. A point is dark to the light
