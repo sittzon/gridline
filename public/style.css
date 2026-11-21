@@ -116,7 +116,7 @@ kbd.pad.face { border-radius: 50%; min-width: 1.75em; height: 1.75em; padding: 0
 #bigmap .sheet { position: absolute; left: calc(16px + var(--safe-l)); top: 14px;
   transform-origin: 0 0; transform: scale(var(--from, .2)); opacity: .4; transition: transform .22s cubic-bezier(.2, .7, .2, 1), opacity .16s; }
 #bigmap.open .sheet { transform: none; opacity: .9; }   /* the world shows through, just */
-#bigmap canvas { display: block; width: min(76vh, 70vw); height: min(76vh, 70vw); border-radius: 50%; }
+#bigmap canvas { display: block; width: min(80vh, 72vw); height: min(80vh, 72vw); border-radius: 10px; }
 #bigmap .foot { display: flex; justify-content: center; gap: 18px; margin-top: 8px; text-shadow: 0 1px 2px #000; font: 600 11px var(--mono); letter-spacing: .08em; color: var(--dim); }
 #minimap { position: absolute; left: calc(16px + var(--safe-l)); top: 14px; width: 150px; height: 150px; opacity: .9; }
 #killfeed { position: absolute; right: calc(12px + var(--safe-r)); top: 36px; display: flex; flex-direction: column; align-items: flex-end; gap: 3px; font-size: 13px; }

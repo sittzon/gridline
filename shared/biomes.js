@@ -34,6 +34,7 @@ export const BIOMES = {
     terrain: { alpine: 1, riverWidth: 0.7 },
     trees: { pine: 0.86, pineHigh: 0.14, broadleaf: 0.86 },   // spruce, a few birches
     snow: 1, grass: 0.1,                                    // snow cover; grass: the share of clumps poking through
+    grassH: 0.55,                                           // short: the straw barely clears the snow
     houses: { roofPitch: 0.55, timber: 0.85 },              // chalets: steep roofs, timbered upper storeys
     palette: {
       grassA: [0.07, 0.08, 0.05], grassB: [0.17, 0.16, 0.1],

@@ -131,6 +131,27 @@ vec3 shade(vec3 albedo, vec3 n, vec3 wp, float spec, float gloss, float ao){
   col += pointLights(albedo, n, wp);
   return col;
 }
+// Snow is translucent and crystalline: light scattered through the pack bleeds past the terminator and turns the
+// shade side sky-blue, while near the camera single crystals catch the sun as glints. lit: the shaded colour;
+// amt: how much of the surface is snow; p: world xz.
+vec3 snowLit(vec3 lit, vec3 albedo, vec3 n, vec3 wp, float amt, vec2 p){
+  if (amt <= 0.01) return lit;
+  float sh = shadowAt(wp, n), ndl = dot(n, uSunDir), sunK = clamp(ndl, 0.0, 1.0) * sh;
+  float wrap = max(0.0, clamp((ndl + 0.4) / 1.4, 0.0, 1.0) * sh - sunK);
+  lit += albedo * uSunColor * wrap * 0.3 * amt;                                                     // soft terminator
+  lit *= mix(vec3(1.0), vec3(0.8, 0.92, 1.17), (1.0 - sunK) * amt * 0.85);                          // blue in the shade
+  float camD = distance(uCamPos, wp);
+  if (camD < 30.0 && sh > 0.2) {                                                                    // glints
+    vec2 g = p * 46.0, id = floor(g);
+    if (hash12(id + 7.3) > 0.982) {
+      vec2 o = fract(g) - 0.5 - (hash22(id) - 0.5) * 0.6;
+      vec3 fn = normalize(vec3((hash12(id + 1.7) - 0.5) * 1.5, 1.0, (hash12(id + 4.1) - 0.5) * 1.5));
+      float glint = pow(max(dot(reflect(-uSunDir, fn), normalize(uCamPos - wp)), 0.0), 36.0);
+      lit += uSunColor * glint * (1.0 - smoothstep(0.04, 0.13, length(o))) * sh * amt * 4.0 * (1.0 - smoothstep(12.0, 30.0, camD));
+    }
+  }
+  return lit;
+}
 vec3 underFogColor(){ return vec3(0.03, 0.09, 0.08) * (uAmbSky * 1.4 + uSunColor * 0.18 + uFlashAmb); }
 vec3 fog(vec3 col, vec3 wp){
   vec3 dv = wp - uCamPos; float d = length(dv);
@@ -351,12 +372,32 @@ void main(){
   // trampled grey where the ground is churned. Roads and tracks are drawn over it below (ploughed: packed snow).
   float snowAmt = 0.0;
   if (uSnow > 0.0) {
+    // cover: thick in the hollows and broad drifts, scoured thin off exposed ground; where it gives out (steep ground,
+    // rock, under the trees) the edge is crisp and ragged - snow lies or it doesn't, it doesn't fade to grey
     float hold = 1.0 - smoothstep(0.2, 0.42, slope + (n2 - 0.5) * 0.12);
-    snowAmt = uSnow * clamp(hold * (0.8 + 0.35 * vnoise(p * 0.06 + 3.0)) - canopy * 0.25, 0.0, 1.0);
-    vec3 snowCol = mix(vec3(0.44, 0.47, 0.53), vec3(0.56, 0.58, 0.61), smoothstep(0.3, 0.8, vnoise(p * 0.21))) * (0.95 + 0.05 * n3);
+    float drift = vnoise(p * 0.035 + 11.0);
+    float cov = hold * (0.72 + 0.55 * drift) - canopy * 0.3;
+    cov += ((vnoise(p * 0.9 + 3.0) - 0.5) * 0.28 + (vnoise(p * 4.3) - 0.5) * 0.09) * (0.35 + 0.65 * hold);
+    // on the steep rock it lies on the ledges, in streaks along the contours, and fills the gullies down the fall line
+    float steepK = 1.0 - hold;
+    float ledge = smoothstep(0.62, 0.8, vnoise(vec2(wp.y * 1.7 + vnoise(p * 0.2) * 3.0, (p.x + p.y) * 0.06)));
+    float gully = smoothstep(0.66, 0.85, vnoise(vec2(dot(p, vec2(0.7, -0.7)) * 0.35, wp.y * 0.08) + 4.0));
+    cov += steepK * (ledge * 0.55 + gully * 0.4) * (1.0 - smoothstep(0.3, 0.45, slope));
+    snowAmt = uSnow * smoothstep(0.42, 0.56, cov);
+    // colour: bright and clean, whiter on the drifts, a little dull and blue-grey in the hollows and old snow; the shade's
+    // blue comes from the lighting (snowLit)
+    vec3 snowCol = mix(vec3(0.5, 0.53, 0.58), vec3(0.62, 0.635, 0.66), smoothstep(0.25, 0.8, drift * 0.6 + vnoise(p * 0.21) * 0.4)) * (0.97 + 0.04 * n3);
     snowCol = mix(snowCol, vec3(0.5, 0.49, 0.47), max(gfx.r, gfx.b) * 0.7);   // churned: grey slush
     col = mix(col, snowCol, snowAmt);
-    n = normalize(mix(n, vNormal, snowAmt * 0.7));   // soft and smooth over the bumps
+    // the surface: smooth over the ground's bumps, soft rolling drifts and, in patches, wind-cut ripples (sastrugi)
+    n = normalize(mix(n, vNormal, snowAmt * 0.85));
+#ifndef T_LITE
+    vec2 dg = vnoiseD(p * 0.09 + 5.0).yz;
+    vec2 wd = vec2(0.8, 0.6), wq = vec2(-0.6, 0.8);
+    float rip = sin(dot(p, wd) * 2.4 + vnoise(p * 0.35) * 7.0 + dot(p, wq) * 0.3) * smoothstep(0.45, 0.75, vnoise(p * 0.12 + 2.0));
+    n = normalize(n - vec3(dg.x, 0.0, dg.y) * 0.35 * snowAmt + vec3(wd.x, 0.0, wd.y) * rip * 0.12 * snowAmt * dk);
+    col *= 1.0 - snowAmt * (0.04 * smoothstep(0.4, 0.8, vnoise(p * 0.5 + 9.0)) - 0.03 * rip * dk);   // wind-packed crust and loose powder
+#endif
   }
   // sand: drifted over everything flat enough to hold it, thinning to the gravel hardpan in broad patches (where the
   // dry grass grows) and off the rock faces; paler on the crests, wind ripples across it near the camera
@@ -508,6 +549,7 @@ void main(){
   }
 #endif
   vec3 lit = shade(col, n, wp, spec, gloss, 1.0);
+  lit = snowLit(lit, col, n, wp, snowAmt, p);
   outColor = vec4(fog(lit, wp), 1.0);
 }`;
 
@@ -1165,10 +1207,15 @@ void main(){
   }
   // snow on the tops of things out in the open (roofs, wall tops, sandbags, crates, timber, stone, rock); not on
   // vehicles, soldiers, glass or lights
+  float snowUp = 0.0;
   if (uSnow > 0.0 && (mat == 0 || mat == 1 || mat == 2 || mat == 3 || mat == 8 || mat == 17 || mat == 18 || mat == 21 || mat == 24 || mat == 25 || mat == 26 || mat == 27)) {
-    float up = smoothstep(0.45, 0.8, n.y) * uSnow * (0.85 + 0.15 * vnoise(wp.xz * 1.3));
-    alb = mix(alb, vec3(0.54, 0.56, 0.6) * (0.94 + 0.06 * vnoise(wp.xz * 7.0)), up);
-    spec = mix(spec, 0.08, up); gloss = mix(gloss, 24.0, up);
+    // a crisp-edged cap of snow on what faces up (thinner, patchy, as the slope steepens), rounded off at the edges
+    float up = mat == 1 ? smoothstep(-0.4, -0.2, n.y)   // roofs (stepped boxes): an even layer, over the steps' risers too - all but the undersides
+                        : smoothstep(0.55, 0.85, n.y + (vnoise(wp.xz * 2.1) - 0.5) * 0.25);
+    snowUp = uSnow * smoothstep(0.3, 0.55, up * (0.8 + 0.3 * vnoise(wp.xz * 1.3)));
+    alb = mix(alb, vec3(0.6, 0.62, 0.65) * (0.96 + 0.05 * vnoise(wp.xz * 7.0)), snowUp);
+    n = normalize(mix(n, vec3(0.0, 1.0, 0.0), snowUp * 0.5));
+    spec = mix(spec, 0.06, snowUp); gloss = mix(gloss, 14.0, snowUp);
   }
   if (uSand > 0.0 && (mat == 0 || mat == 1 || mat == 3 || mat == 8 || mat == 17 || mat == 21 || mat == 24 || mat == 25 || mat == 26 || mat == 27)) {   // windblown sand on ledges, roofs and sills, patchy
     float up = smoothstep(0.55, 0.9, n.y) * uSand * smoothstep(0.35, 0.75, vnoise(wp.xz * 0.9)) * 0.55;
@@ -1180,6 +1227,7 @@ void main(){
   // baked occlusion: full on ambient, partial cavity darkening on everything
   ao *= vAO; alb *= 0.6 + 0.4 * vAO; spec *= vAO;
   vec3 col = shade(alb, n, wp, spec, gloss, ao);
+  col = snowLit(col, alb, n, wp, snowUp, wp.xz);
   outColor = vec4(fog(col, wp), 1.0);
 }`;
 
@@ -1358,6 +1406,7 @@ uniform vec4 uFlags[6];   // capture zones (x, z, owner, capture): maps have 4-6
 uniform vec4 uWind;
 uniform vec4 uBenders[4]; // x, z, radius, strength (helicopter downwash, vehicles)
 uniform float uGrassDens;  // the biome's grass density (1 the countryside)
+uniform float uGrassH;     // the biome's blade height (1 the countryside; winter: short straw through the snow)
 uniform vec2 uGrassWind;  // wave phase (integrated on the CPU, so a change of wind speed never jumps it), smoothed wind speed
 uniform vec4 uPlots[12];   // farm fields: (x, z, ux, uz along the long side), (half length, half width, crop, seed); half length 0 ends the list
 // the field at p: (along, across, crop + seed * 0.5, metres inside its edge: < 0 outside) and its long axis
@@ -1439,7 +1488,7 @@ void main(){
     vHue = hash12(cell + 13.1); }
   float kindH = vKind == 1 ? 1.6 : vKind == 2 ? 0.5 : vKind == 3 ? 1.1 : vKind == 4 ? 1.75 : 1.0, kindW = vKind == 1 ? 0.8 : vKind == 2 ? 1.7 : vKind == 4 ? 0.55 : 1.0;
   float sxz = (uNear > 0.5 ? 1.0 : scale) * kindW;
-  p *= vec3(1.0, 0.8 * (0.6 + r2 * 0.8), 1.0) * vec3(sxz, scale * kindH, sxz);
+  p *= vec3(1.0, 0.8 * (0.6 + r2 * 0.8), 1.0) * vec3(sxz, scale * kindH * uGrassH, sxz);
   // keep every blade at least ~1.1 px wide; the extra width is faded out via alpha-to-coverage
   float hwW = aHW * sxz;
   float px = distance(vec3(pos.x, h + p.y, pos.y), uCamPos) * uPxScale;

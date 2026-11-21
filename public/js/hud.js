@@ -1,6 +1,6 @@
 // HUD: DOM widgets + 2D canvas overlays (flag markers, name tags, damage arcs, minimap, deploy map).
 import { biome } from '/shared/biomes.js';
-import { MAP_SIZE, MAP_RES, WATER_LEVEL } from '/shared/map.js';
+import { MAP_SIZE, MAP_RES, WATER_LEVEL, PLAY_BOUND } from '/shared/map.js';
 import { FLAG, WEAPONS, TEAM_NAMES, KW_NAMES, SQUAD_SPAWN, SQUAD_SIZE, SQUAD_NAMES, CALLOUT, CALLOUT_LABELS } from '/shared/constants.js';
 import { VDEF } from '/shared/vehicles.js';
 
@@ -35,7 +35,7 @@ function mastIcon(ctx, x, y, h, col) {
   ctx.restore();
 }
 const SQUAD_COLOR = '#b6db85';
-const BIG_RANGE = 280;   // metres across the M map (the minimap shows 170)
+const BIG_RANGE = 2 * PLAY_BOUND + 20;   // metres across the M map: the whole battlefield (the minimap shows 170)
 const markColor = (kind) => kind === CALLOUT.DANGER ? '#ff9271' : SQUAD_COLOR;
 const NEUTRAL = '#d8d8d8';
 const ownerCss = (o) => (o < 0 ? NEUTRAL : TEAM_CSS[o]);
@@ -467,14 +467,14 @@ export class Hud {
     const cv = el.querySelector('canvas'), dpr = Math.min(2, devicePixelRatio || 1);
     const W = Math.round(cv.clientWidth * dpr);
     if (cv.width !== W) { cv.width = cv.height = W; }
-    // BIG_RANGE metres across, centred on us (in a disc, a centre held inside the battlefield could leave us outside it)
-    const R = BIG_RANGE, cx0 = g.pos[0], cz0 = g.pos[2];
+    // the whole battlefield, north up, on a square sheet (BIG_RANGE metres across, centred on the map's middle)
+    const R = BIG_RANGE, cx0 = 0, cz0 = 0;
     const ctx = cv.getContext('2d'), k = W / R, P = (x, z) => [(x - cx0) * k + W / 2, (z - cz0) * k + W / 2], u = dpr;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, W, W);
-    // a disc, like the minimap it opens out of
-    const rad = W / 2 - u;
-    ctx.save(); ctx.beginPath(); ctx.arc(W / 2, W / 2, rad, 0, 7); ctx.clip();
+    // a map sheet: a square with softened corners
+    const rad = W / 2 - u, cr = 10 * u;
+    ctx.save(); ctx.beginPath(); ctx.roundRect(u, u, W - 2 * u, W - 2 * u, cr); ctx.clip();
     ctx.fillStyle = '#0b0f0d'; ctx.fillRect(0, 0, W, W);
     { const [x0, y0] = P(-MAP_SIZE / 2, -MAP_SIZE / 2); ctx.drawImage(this.mapImg, x0, y0, MAP_SIZE * k, MAP_SIZE * k); }
     ctx.fillStyle = 'rgba(8,10,9,.18)'; ctx.fillRect(0, 0, W, W);
@@ -490,10 +490,9 @@ export class Hud {
       ctx.beginPath(); ctx.moveTo(a, 0); ctx.lineTo(a, W); ctx.moveTo(0, b); ctx.lineTo(W, b); ctx.stroke();
       if (v + 25 < MAP_SIZE / 2) {
         const [lx] = P(v + 25, 0), [, ly] = P(0, v + 25);
-        // references just inside the rim: columns along the top, rows down the left
-        const edge = (o) => W / 2 - Math.sqrt(Math.max(0, rad * rad - (o - W / 2) ** 2));
-        if (Math.abs(lx - W / 2) < rad - 22 * u) ctx.fillText(gridRef(v + 25, 0).slice(0, 2), lx, edge(lx) + 9 * u);
-        if (Math.abs(ly - W / 2) < rad - 22 * u) ctx.fillText(gridRef(0, v + 25).slice(2), edge(ly) + 10 * u, ly);
+        // references just inside the edge: columns along the top, rows down the left
+        if (lx > 22 * u && lx < W - 22 * u) ctx.fillText(gridRef(v + 25, 0).slice(0, 2), lx, 11 * u);
+        if (ly > 22 * u && ly < W - 22 * u) ctx.fillText(gridRef(0, v + 25).slice(2), 12 * u, ly);
       }
     }
     // capture zones
@@ -538,9 +537,9 @@ export class Hud {
     ctx.fillStyle = '#f2c14e'; ctx.strokeStyle = 'rgba(0,0,0,.85)'; ctx.lineWidth = 2 * u;
     ctx.beginPath(); ctx.moveTo(0, -13 * u); ctx.lineTo(8.5 * u, 8.5 * u); ctx.lineTo(0, 3.5 * u); ctx.lineTo(-8.5 * u, 8.5 * u); ctx.closePath(); ctx.fill(); ctx.stroke();
     ctx.restore();
-    ctx.restore();   // the disc clip
+    ctx.restore();   // the sheet clip
     ctx.strokeStyle = 'rgba(233,236,228,.35)'; ctx.lineWidth = 1.5 * u;
-    ctx.beginPath(); ctx.arc(W / 2, W / 2, rad - 0.5 * u, 0, 7); ctx.stroke();
+    ctx.beginPath(); ctx.roundRect(1.5 * u, 1.5 * u, W - 3 * u, W - 3 * u, cr); ctx.stroke();
     const ref = el.querySelector('.ref'), txt = `YOU · ${gridRef(g.pos[0], g.pos[2])}`;
     if (ref.textContent !== txt) ref.textContent = txt;
   }
