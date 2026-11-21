@@ -1,5 +1,5 @@
 // Gridline client entry point.
-import { Renderer, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK, QUALITY, renderSize, deviceClass, resScale, presetDensity } from './renderer.js';
+import { Renderer, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK, QUALITY, titlePreset, renderSize, deviceClass, resScale, presetDensity } from './renderer.js';
 import { Effects } from './particles.js';
 import { loadMeshes } from './meshes.js';
 import { RELOAD_KEYS, ShapeWriter, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh } from './models.js';
@@ -102,7 +102,7 @@ function drawSoldier(p, key) {
   const eye0 = G.camEye || [p.x, p.y, p.z], dist = Math.hypot(p.x - eye0[0], p.y - eye0[1], p.z - eye0[2]);
   const seen = !renderer || !renderer.planes || renderer.sphereVisible(p.x, p.y + 1, p.z, 2.5);
   if (!seen && dist > 90) return;
-  const low = settings.quality === 'low';
+  const low = viewQuality() === 'low';
   const every = !input.isTouch || (dead > 0 && dead < 1) || dist < 14 ? 1 : !seen ? 4 : dist < (low ? 24 : 38) ? 2 : low ? 4 : 3;
   const dtF = G.frameDt || 0.016;
   st.dtAcc = (st.dtAcc || 0) + dtF;
@@ -165,15 +165,17 @@ function carryPose(p, st, rig, def, dist) {
 const carryAim = new Float32Array(16);
 function pushSoldierRow(p, def, d) {
   // full detail only for the few soldiers right in front of the camera; the low preset never uses it
-  let lod = d < 7 ? 0 : d < (settings.quality === 'high' ? 34 : 24) ? 1 : 2;
-  if (lod === 0 && (settings.quality === 'low' || charFrame.full >= 2)) lod = 1;
+  let lod = d < 7 ? 0 : d < (viewQuality() === 'high' ? 34 : 24) ? 1 : 2;
+  if (lod === 0 && (viewQuality() === 'low' || charFrame.full >= 2)) lod = 1;
   if (lod === 0) charFrame.full++;
   if (window.BF?.forceLod != null) lod = window.BF.forceLod;
   charFrame.list.push({ cls: def.name, lod, row: charFrame.rows, team: p.team || 0, x: p.x, y: p.y, z: p.z });
   charFrame.rows++;
 }
 // vehicle mesh detail by distance (0 full, 1 mid, 2 far); the low preset steps down sooner
-const vehLod = (d) => { const k = settings.quality === 'low' ? 0.55 : settings.quality === 'medium' ? 0.8 : 1; return d < 16 * k ? 0 : d < 48 * k ? 1 : 2; };
+// the title screen draws lighter than the setting (titlePreset: low, medium on a desktop), soldiers and vehicles too
+const viewQuality = () => (G.inGame ? settings.quality : titlePreset(settings.quality));
+const vehLod = (d) => { const q = viewQuality(), k = q === 'low' ? 0.55 : q === 'medium' ? 0.8 : 1; return d < 16 * k ? 0 : d < 48 * k ? 1 : 2; };
 const VM_PARTS = new Float32Array(64 * 16);
 let vmPartCount = 0;
 const flagUniform = new Float32Array(24);   // up to 6 flags (map.js places 4-6); see uFlags in shaders.js
@@ -235,7 +237,7 @@ function applySettings() {
   localStorage.setItem('bf.quality', settings.quality); localStorage.setItem('bf.fov', settings.fov); localStorage.setItem('bf.vol', settings.volume);
   localStorage.setItem('bf.sens', input.sens); localStorage.setItem('bf.invert', input.invertY ? '1' : '0');
   audio.setVolume(settings.volume);
-  if (renderer && renderer.qualityName !== settings.quality) { renderer.setQuality(settings.quality); G.staticDirty = true; }   // static rebuild: sandbags are bags or boxes per preset
+  if (renderer && renderer.qualityName !== settings.quality) { renderer.setQuality(settings.quality, !G.inGame); G.staticDirty = true; }   // static rebuild: sandbags are bags or boxes per preset
 }
 
 const envPhys = () => ({ wet: G.env.wet });
@@ -1095,7 +1097,7 @@ function initWorld(level) {
   G.flags = map.flags.map(() => ({ owner: -1, cap: 0 }));
   try {
     if (renderer) renderer.setMap(map);
-    else { renderer = new Renderer(canvas, map, settings.quality); boot('renderer created (shaders compiled)'); requestAnimationFrame(streamDetail); }
+    else { renderer = new Renderer(canvas, map, settings.quality, !G.inGame); boot('renderer created (shaders compiled)'); requestAnimationFrame(streamDetail); }
   }
   catch (e) { $('#menuMsg').textContent = 'Graphics init failed: ' + e.message; throw e; }
   fx = new Effects(map);
@@ -2551,7 +2553,7 @@ function frame(now) {
   pm('viewmodel+lights');
   const perfT1 = performance.now();
   renderer.render({
-    time: G.time, dt, env: G.env, lightning: G.lightning, indoor: G.indoor, overhead: G.overhead || 0,
+    time: G.time, dt, env: G.env, lightning: G.lightning, indoor: G.indoor, overhead: G.overhead || 0, title: !G.inGame,
     grassCenter: inVeh ? [inVeh.x, inVeh.z] : null,   // dense grass around the vehicle, not the chase camera
     cam: { pos: eye, yaw, pitch, roll, fov, vmFov: 1.12 - G.adsT * 0.25 },
     dyn, dynShadow, vm, chars: charFrame,

@@ -95,6 +95,8 @@ export function renderSize(cw, ch, scale, cls = deviceClass()) {
   return [Math.max(64, Math.round(cw * k)), Math.max(64, Math.round(ch * k))];
 }
 
+// The title screen's preset: low on phones and tablets, medium on a desktop (never above the chosen one)
+export const titlePreset = (name) => (name === 'low' || deviceClass() !== 'desktop' ? 'low' : 'medium');
 export const QUALITY = {
   low: { scale: 0.7, msaa: 0, shadow: 1024, shadowEvery: 2, bags: 0, grass: 0, grassNear: 0, maxDpr: 1, bloomLevels: 4, rays: 20, rain: 1500, treeDist: 220, bushDist: 60, lodDist: 30, clouds: 512 },
   medium: { scale: 0.85, msaa: 2, shadow: 2048, grass: 120, grassNear: 80, maxDpr: 1.5, bloomLevels: 5, rays: 32, rain: 3000, treeDist: 320, bushDist: 100, lodDist: 45, clouds: 768 },
@@ -528,7 +530,7 @@ class GpuTimer {
 }
 
 export class Renderer {
-  constructor(canvas, map, qualityName = 'high') {
+  constructor(canvas, map, qualityName = 'high', title = false) {
     this.canvas = canvas;
     const gl = canvas.getContext('webgl2', { antialias: false, depth: true, stencil: false, alpha: false, powerPreference: 'high-performance', preserveDrawingBuffer: false });
     if (!gl) throw new Error('WebGL2 is not supported on this device');
@@ -596,7 +598,7 @@ export class Renderer {
     this.bakeTerrainFields();
     this.createGroundFx();
     this.createRoadTex();
-    this.setQuality(qualityName);
+    this.setQuality(qualityName, title);
   }
 
   // pass marker: GPU timer + triangle/draw counts per pass (perf overlay)
@@ -698,12 +700,14 @@ export class Renderer {
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, this.chars.nb * 3, fc.vm ? 64 : Math.min(64, fc.rows), gl.RGBA, gl.FLOAT, fc.palette);   // row 63: first-person arms
   }
 
-  setQuality(name) {
+  // title: start in the title screen's view (titlePreset), so the first shadow map and render targets are the small ones
+  setQuality(name, title = false) {
     this.qualityName = QUALITY[name] ? name : 'high';
     this.relief = 0;
-    this.q = { ...QUALITY[this.qualityName] };
+    this.viewPreset = title && titlePreset(this.qualityName) !== this.qualityName ? titlePreset(this.qualityName) : null;
+    this.q = { ...QUALITY[this.viewPreset || this.qualityName], bags: QUALITY[this.qualityName].bags };
     this.dynScale = 1;
-    this.nightShadow = false; this.viewPreset = null;
+    this.nightShadow = false;
     this.createShadowMap(this.q.shadow);
     this.resize(true);
   }
@@ -723,8 +727,10 @@ export class Renderer {
   // The deploy screen's overview of the battlefield is drawn one preset lighter (high -> medium, otherwise low): from
   // that height grass, MSAA and full resolution cost a lot and show little. Sandbag style stays the player's
   // (switching it would mean rebuilding the static world).
-  usePresetFor(overview) {
-    const view = overview ? (this.qualityName === 'high' ? 'medium' : 'low') : null;
+  // The title screen's view of the live battle is drawn light (titlePreset: low, medium on a desktop): it should come
+  // up fast and leave the device cool while the player sits in the menus.
+  usePresetFor(overview, title = false) {
+    const view = title ? (titlePreset(this.qualityName) === this.qualityName ? null : titlePreset(this.qualityName)) : overview ? (this.qualityName === 'high' ? 'medium' : 'low') : null;
     if (view === this.viewPreset) return;
     this.viewPreset = view;
     this.q = null; this.applyQuality();
@@ -1855,7 +1861,7 @@ export class Renderer {
 
   render(f) {
     const gl = this.gl, P = this.programs, benchT0 = this.benchSync ? performance.now() : 0;
-    this.usePresetFor((f.overhead || 0) > 0.98);
+    this.usePresetFor((f.overhead || 0) > 0.98, !!f.title);
     this.resize();
     this.time = f.time;
     this.under = f.post && f.post.underwater ? 1 : 0;
