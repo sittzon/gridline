@@ -938,10 +938,18 @@ export class Renderer {
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, j0, N, j1 - j0 + 1, gl.RED, gl.FLOAT, this.map.heights, j0 * N);
   }
 
+  // A bake's program, taken out of the table (it is freed after the bake). Compiled at page load with the rest; a
+  // second bake of the same kind (the terrain fields again for a level of another size) compiles it anew.
+  bakeProgram(name) {
+    const prog = this.programs[name] || makePrograms(this.gl, { [name]: PROGRAMS[name] }, SH.withHead)[name];
+    delete this.programs[name];
+    return prog;
+  }
+
   // Procedural leaf/needle masks are expensive per pixel; bake them once into a mipmapped atlas.
   bakeLeafAtlas() {
     const gl = this.gl, W = 1024, H = 512;
-    const prog = this.programs.leafGen; delete this.programs.leafGen;
+    const prog = this.bakeProgram('leafGen');
     this.leafTex = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, this.leafTex);
     gl.texStorage2D(gl.TEXTURE_2D, Math.floor(Math.log2(W)) + 1, gl.RGBA8, W, H);
@@ -966,7 +974,7 @@ export class Renderer {
   // of four fbm evaluations per terrain pixel
   bakeTerrainFields() {
     const gl = this.gl, S = mapTex(1024);
-    const prog = this.programs.fieldGen; delete this.programs.fieldGen;
+    const prog = this.bakeProgram('fieldGen');
     this.fieldTex = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, this.fieldTex);
     gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, S, S);
@@ -985,7 +993,7 @@ export class Renderer {
   // Tileable ground detail (normal, tone, stones), baked once; mipmapped + anisotropic for grazing views.
   bakeGroundDetail() {
     const gl = this.gl, S = 512;
-    const prog = this.programs.groundGen; delete this.programs.groundGen;
+    const prog = this.bakeProgram('groundGen');
     this.detailTex = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, this.detailTex);
     gl.texStorage2D(gl.TEXTURE_2D, Math.floor(Math.log2(S)) + 1, gl.RGBA8, S, S);
