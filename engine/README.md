@@ -1,7 +1,7 @@
 # Engine
 
 The reusable, game-independent part of Gridline: transport, wire codec, netcode, PWA delivery, input, audio,
-asset loading, devtools and (later) rendering infrastructure. Plain ES modules, no dependencies, identical in Node and the browser where shared.
+asset loading, devtools and rendering infrastructure. Plain ES modules, no dependencies, identical in Node and the browser where shared.
 
 - `core/` - math, seeded RNG, noise, `mat4`, ray tests (served at `/engine/core/`).
 - `wire/` - `codec.js` (`Writer` / `Reader`), `delta.js` (delta snapshots, `SnapshotBaselines`) (served at `/engine/wire/`).
@@ -17,6 +17,13 @@ asset loading, devtools and (later) rendering infrastructure. Plain ES modules, 
 - `audio/` - `core.js`: `AudioCore`, the WebAudio graph (master, compressor, `muffle()` low-pass, white and brown noise, outdoor reverb, slap-back echo), the listener, `_chain` (a positional one-shot: distance low-pass, speed-of-sound delay, reverb send, a voice limit that background sounds skip), `_noise` / `_tone` / `_metal`, `_loop` / `_voiceOut`. A game subclasses it (`ready()` runs once the graph is up). Renders into an `OfflineAudioContext` for checks without speakers (served at `/engine/audio/`).
 - `assets/` - `meshes.js`: `loadMeshes(base, pre)`, a mesh pack (manifest + one binary of interleaved pos/normal/ao vertices and u16 indices; detail levels as `_l1` / `_l2` meshes) (served at `/engine/assets/`).
 - `devtools/` - `profiler.js`: `FrameProfiler` (`frame`, `mark(stage)`, `run(seconds)`: ms per frame by stage, nearly free while off), `BootLog` (startup steps) (served at `/engine/devtools/`).
+- `gfx/` - WebGL2 infrastructure (served at `/engine/gfx/`):
+  - `program.js`: `Program` (compiled when made, checked on first use so the driver compiles programs side by side; cached uniform locations; `m4` / `v3` / `v4` / `v2` / `f` / `i` setters), `glContext(canvas, attrs)`, `makePrograms(gl, table, head)`, `startPrograms(canvas, table, { head })` at page load and `takeEarly(canvas)` in the renderer.
+  - `device.js`: `deviceClass()` (desktop / tablet / phone), `RES_TARGET` (the pixel budget per class), `resScale(mode, ...)` ('auto' aside: a percentage or a named resolution), `presetDensity(q)`, `renderSize(cw, ch, scale)`.
+  - `adaptive.js`: `AdaptiveQuality`, dynamic resolution plus a relief ladder of effect levels, steered to the frame-rate target (see its header for the policy and the renderer interface it drives).
+  - `cull.js`: `extractPlanes(viewProj, planes)`, `sphereVisible(planes, x, y, z, r)`, `buildCells(data, n, stride, cell)` and `cullCells(cells, src, dst, stride, visible)` for instanced static geometry.
+  - `gputimer.js`: `GpuTimer`, per-pass GPU timing where `EXT_disjoint_timer_query_webgl2` exists.
+  - `geometry.js`: unit primitives (pos3 normal3): cube, `lathe`, cylinder, sphere, capsule, dome, pillow.
 - `server/` - Node only, never served:
   - `ws.js`: an RFC 6455 WebSocket server.
   - `sockets.js`: `attachWebSockets(server, { path, allowedOrigins, maxPerIp, trustProxy, maxPayload, onConnection })`, with liveness pings.

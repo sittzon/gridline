@@ -14,6 +14,7 @@ import { EventTimeline } from '/engine/client/timeline.js';
 import { registerWorker, reloadForUpdate, installPrompt } from '/engine/client/pwa.js';
 import { PadMenu, VirtualCursor } from '/engine/input/menu.js';
 import { FrameProfiler, BootLog } from '/engine/devtools/profiler.js';
+import { AdaptiveQuality } from '/engine/gfx/adaptive.js';
 import { Hud, TEAM_CSS, gridRef, setKeyLabel, kbd } from './hud.js';
 import { CABLE, PIPE, createMap, resetMap, deformCrater, doorAt, setDoor, DOOR_W, DOOR_H, WATER_LEVEL, KIND,  impactSurface, ROAD_HALF, BRIDGE_HALF, TOWER, TOWER_FEET, TOWER_BREAKS, towerHalf, towerDirVec, towerLay, toppleTower, landTower, TOWER_TICKETS } from '/shared/map.js';
 // the current level's size and play bounds (levels can differ in size; set by initWorld)
@@ -3352,144 +3353,22 @@ function estimateSpreadPx(s, fov) {
 function avgFrame() { const f = G.frameTimes; return f.length ? f.reduce((a, b) => a + b) / f.length : 1 / 60; }
 
 // the frame-rate cap in force: the setting, or 30 when a touch device fell back to it (dynRes.fps30)
-function fpsCap() { return dynRes.fps30 ? 30 : settings.fpsCap; }
-// Dynamic resolution: steer the render scale so frames arrive at the target rate
-// (the frame-rate cap, or the display refresh when uncapped / when the display is slower).
-const dynRes = {
-  vsync: 1000 / 60, timer: 0, raws: [], lastRaf: 0, slowWindows: 0,
-  // display refresh interval. The browser never runs frames faster than the display refreshes, so the fastest steady
-  // frame intervals seen (the 10th percentile of each second or so) only ever over-estimate it: track their minimum.
-  // (Measured once at startup, while models load and shaders compile, it came out near 30 Hz - and auto resolution
-  // then only stepped in below ~27 fps whatever the frame-rate cap.)
-  probe(done) {
-    const t = []; let last = performance.now();
-    const step = (now) => { t.push(now - last); last = now; if (t.length < 16) requestAnimationFrame(step); else { t.sort((a, b) => a - b); this.vsync = Math.min(this.vsync, clamp(t[2], 4, 34)); done(); } };
-    requestAnimationFrame(step);
-  },
-  // every display refresh (before the frame-rate cap skips any): keep the refresh estimate honest
-  tick(now) {
-    const d = now - this.lastRaf; this.lastRaf = now;
-    if (d > 2 && d < 100) this.raws.push(d);
-    if (this.raws.length < 60) return;
-    const s = this.raws.sort((a, b) => a - b), p10 = clamp(s[6], 4, 34);
-    this.raws = [];
-    if (p10 < this.vsync) { this.vsync = p10; this.slowWindows = 0; }
-    // a window moved to a slower display: steady intervals well above the estimate, even at the lowest resolution
-    else if (p10 > this.vsync * 1.4 && renderer && renderer.dynScale <= 0.5 && ++this.slowWindows > 10) { this.vsync = p10; this.slowWindows = 0; }
-  },
-  fixed() { const c = renderer.canvas, d = presetDensity(renderer.q).dpr; return resScale(settings.resMode, Math.round(c.clientWidth * d), Math.round(c.clientHeight * d)); },
-  // Auto resolution searches for the highest scale that still holds the target frame rate (the cap, or the display
-  // refresh when uncapped). At the target, frame times sit exactly on it whatever the headroom, so it climbs - halving
-  // the distance to the last scale that missed (the ceiling), every couple of checks - and settles just under that.
-  // Missing the target, it drops straight to an estimate (pixel cost ~ scale^2) and lowers the ceiling there. Sat at
-  // the ceiling, it re-probes 5% higher: after 4 s, and twice as long after each probe that failed (up to 30 s) - quick
-  // to climb when a scene gets lighter, rarely dipping when it already sits at the edge. A step down that didn't
-  // make frames faster (the CPU, not the pixels, holds them back) is undone, and it doesn't go lower for a while -
-  // otherwise it would sink to the floor for nothing.
-  // When resolution can't do it - at the lowest scale and still slow, or a step down that bought nothing - the
-  // renderer's relief levels switch the dearest effects off one at a time (light shafts, MSAA, dense grass, shadow
-  // size: RELIEF in renderer.js), each given a few seconds to show before the next, and the resolution may climb
-  // again. Back at full resolution and holding, it tries one level less: after 15 s, twice as long after each try
-  // that missed (up to 2 min).
-  reset() {
-    Object.assign(this, { samples: [], works: [], up: null, cpuHoldUntil: 0, good: 0, ceil: 1, floor: 0.5, floorUntil: 0, down: null, probeWait: 4000, relaxAt: performance.now() + 4000, probing: false, timer: 0,
-      reliefAt: performance.now() + 3000, reliefWait: 15000, reliefTry: 0 });
-    G.frameTimes.length = 0;
-    if (renderer) { renderer.dynScale = settings.resMode === 'auto' ? 1 : this.fixed(); renderer.setRelief(0); }
-  },
-  // one relief level more: give the resolution its head again, since the frame just got cheaper
-  relieve(now) {
-    if (renderer.benchSync || now < this.reliefAt || !renderer.setRelief((renderer.relief || 0) + 1)) return false;
-    if (now - this.reliefTry < 6000) this.reliefWait = Math.min(120000, this.reliefWait * 2);   // the last try at one less didn't hold
-    this.reliefTry = 0;
-    this.reliefAt = now + 3000; this.ceil = 1; this.floorUntil = 0; this.down = null; this.good = 0;
-    return true;
-  },
-  update(dt, workMs = 0) {
-    G.frameTimes.push(dt); if (G.frameTimes.length > 45) G.frameTimes.shift();
-    if (settings.resMode !== 'auto') { const s = this.fixed(); if (Math.abs(renderer.dynScale - s) > 1e-4) renderer.dynScale = s; return; }
-    if (!this.samples) this.reset();
-    this.samples.push(dt); this.works.push(workMs / 1000);
-    this.timer += dt;
-    if (this.timer < 0.6 || this.samples.length < 24) return;
-    this.timer = 0;
-    const cap = fpsCap(), goal = Math.max(cap > 0 ? 1 / cap : 0, this.vsync / 1000), now = performance.now();
-    const a = this.samples.reduce((t, f) => t + Math.min(f, goal * 2), 0) / this.samples.length;   // one hitch counts as two frames at most
-    const w = this.works.reduce((t, f) => t + Math.min(f, goal * 2), 0) / this.works.length;           // the page's own (CPU) work per frame
-    this.samples = []; this.works = [];
-    // phones and tablets: when 60 stays out of reach (clearly below it for 15 s in a game), aim for a steady 30
-    // instead - capped, so it doesn't wander between 40 and 55 - and spend the spare time on resolution and effects.
-    // Kept for the session; changing the settings aims for 60 again.
-    if (input.isTouch && settings.fpsCap === 60 && !this.fps30 && G.inGame && G.alive && !renderer.benchSync) {
-      if (a > goal * 1.12) { this.slowSince ||= now; if (now - this.slowSince > 15000) {
-        // keep the quality it has and climb from there toward the new target (resetting would jump to full and stutter)
-        Object.assign(this, { fps30: true, up: null, down: null, good: 0, ceil: 1, floorUntil: 0, cpuHoldUntil: 0, probeWait: 4000, relaxAt: now, reliefAt: now, reliefWait: 6000, reliefTry: 0 });
-        G.netTextT = 0; return;
-      } }
-      else if (a < goal * 1.05) this.slowSince = 0;
-    }
-    const s = renderer.dynScale;
-    // margins: how far over budget counts as missing (4%), and how far under the scale that last missed it settles
-    // (8%): a little in hand, since a dip is felt more than a slightly softer image is seen
-    const miss = goal * 1.04, below = 0.08;
-    if (this.down) {   // the last step down: did it buy anything?
-      const d = this.down; this.down = null;
-      if (a > d.a * 0.95 && a > miss) {   // no: the pixels aren't the problem - put it back and stay there for now
-        renderer.dynScale = d.from; this.floor = d.from; this.floorUntil = now + 30000; this.ceil = Math.max(this.ceil, d.from);
-        if (!(w > a * 0.75)) this.relieve(now);   // lighter effects (less grass, foliage, shadow work) may help - unless it's the page's own work
-        return;
-      }
-    }
-    if (this.up) {   // the last step up (CPU-bound): did it cost frames? then back down, and stay there for a while
-      const u = this.up; this.up = null;
-      // ...counting only what the page's own work doesn't explain (a fight flaring up isn't the pixels' fault)
-      if ((a - u.a) - Math.max(0, w - u.w) > u.a * 0.06 && a > miss) {
-        if (u.fx !== undefined) renderer.setRelief(u.fx); else { renderer.dynScale = u.from; this.ceil = u.from; }
-        this.cpuHoldUntil = now + 20000; return;
-      }
-    }
-    // CPU-bound: the page's own work fills most of the frame, so fewer pixels can't make it faster - give the
-    // resolution back instead (a step at a time, undone if frames get slower)
-    const cpuBound = a > miss && w > a * 0.75;
-    if (cpuBound && now > this.cpuHoldUntil && !renderer.benchSync) {
-      if (s < 1) { this.up = { from: s, a, w }; this.down = null; this.good = 0; renderer.dynScale = Math.min(1, s + 0.06); return; }
-      if (renderer.relief > 0) { this.up = { fx: renderer.relief, a, w }; this.good = 0; renderer.setRelief(renderer.relief - 1); this.reliefAt = now; return; }   // then the effects
-    }
-    if (a > miss) {                                   // missing the target
-      // CPU-bound with nothing left to give back: fewer pixels won't help, so hold - but test a step down now and
-      // then, in case the GPU is the limit after all (a browser can make the page wait on it, which looks like work)
-      if (cpuBound && now < (this.cpuQuietUntil || 0)) return;
-      if (cpuBound) this.cpuQuietUntil = now + 20000;
-      this.good = 0; this.ceil = Math.min(this.ceil, s);
-      if (this.probing) { this.probeWait = Math.min(30000, this.probeWait * 2); this.probing = false; }   // that probe was a step too far
-      if (this.reliefTry && now - this.reliefTry < 6000) { this.relieve(now); return; }   // a level less was too much: straight back
-      // Phones and tablets: effects go before pixels - on a small screen a low resolution looks worst of all - so the
-      // lowest scale rises with how much is still left to switch off, and only the last relief step goes below half.
-      // Desktop: resolution first (down to half), then effects.
-      const r = renderer.relief || 0;
-      const byRelief = !input.isTouch ? (r >= 8 ? renderer.q.scaleFloor || 0.45 : 0.5) : r >= 8 ? renderer.q.scaleFloor || 0.45 : r >= 6 ? 0.6 : r >= 3 ? 0.72 : 0.85;
-      const floor = now < this.floorUntil ? Math.max(this.floor, byRelief) : byRelief;
-      if (s <= floor + 1e-3) { this.relieve(now); return; }
-      renderer.dynScale = Math.max(floor, Math.min(s - 0.03, s * Math.sqrt(goal / a) * 0.97));
-      this.down = { from: s, a };
-      this.relaxAt = now + this.probeWait;
-    } else if (a < goal * 1.04) {                            // holding it: climb toward the ceiling
-      const top = this.ceil < 1 ? this.ceil - below : 1;   // the margin is below a scale that missed; none below full
-      if (++this.good >= 2 && s < top - 0.015) {
-        renderer.dynScale = Math.min(top, s + Math.max(0.02, Math.min(0.1, (this.ceil - s) / 2)));
-        this.good = 0;
-      }
-      if (s >= top - 0.02 && this.ceil < 1 && now > this.relaxAt) {   // settled at the ceiling: probe above it
-        if (this.probing) this.probeWait = 4000;                // the last probe held: keep climbing at a brisk pace
-        this.ceil = Math.min(1, this.ceil + 0.05); this.probing = true; this.relaxAt = now + this.probeWait;
-      }
-      // full resolution and holding with effects off: try one level less
-      if (s >= 0.985 && (renderer.relief || 0) > 0 && now > this.reliefAt + this.reliefWait && !renderer.benchSync) {
-        renderer.setRelief(renderer.relief - 1); this.reliefTry = now; this.reliefAt = now;
-      }
-    } else this.good = 0;
-  },
-};
+function fpsCap() { return dynRes.cap(); }
+// Dynamic resolution and relief (engine/gfx/adaptive.js): the render scale, then RELIEF in renderer.js, steered so
+// frames arrive at the target rate. Phones and tablets: effects go before pixels - on a small screen a low resolution
+// looks worst of all - so the lowest scale rises with how much is still left to switch off, and only the last relief
+// step goes below half; there, when 60 stays out of reach in a game for 15 s, it falls back to a capped 30 for the
+// session (changing the settings aims for 60 again). Desktop: resolution first (down to half), then effects.
+const dynRes = new AdaptiveQuality({
+  target: () => renderer,
+  auto: () => settings.resMode === 'auto',
+  fixedScale: () => { const c = renderer.canvas, d = presetDensity(renderer.q).dpr; return resScale(settings.resMode, Math.round(c.clientWidth * d), Math.round(c.clientHeight * d)); },
+  capSetting: () => settings.fpsCap,
+  touch: input.isTouch,
+  floorFor: (r, q) => (!input.isTouch ? (r >= 8 ? q.scaleFloor || 0.45 : 0.5) : r >= 8 ? q.scaleFloor || 0.45 : r >= 6 ? 0.6 : r >= 3 ? 0.72 : 0.85),
+  fallback: { when: () => G.inGame && G.alive, cap: 30, after: 15000, onSwitch: () => { G.netTextT = 0; } },
+});
+G.frameTimes = dynRes.frameTimes;
 function adaptResolution(dt, workMs) { dynRes.update(dt, workMs); }
 
 // Browsers throttle pages to 30 fps in power-saving modes (Chrome's Energy Saver on battery, macOS Low Power Mode).

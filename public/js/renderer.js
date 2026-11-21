@@ -7,6 +7,12 @@ import { KIND, bagWallPoint } from '/shared/map.js';
 // the current level's size and grid (map.size, map.res: levels can differ in size); set when the map is
 let MAP_SIZE = 400, MAP_RES = 160;
 import { biome } from '/shared/biomes.js';
+import { Program, glContext, makePrograms, startPrograms, takeEarly } from '/engine/gfx/program.js';
+import { cubeGeometry, cylGeometry, sphereGeometry, capsuleGeometry, domeGeometry, pillowGeometry } from '/engine/gfx/geometry.js';
+import { GpuTimer } from '/engine/gfx/gputimer.js';
+import { extractPlanes, sphereVisible, buildCells, cullCells } from '/engine/gfx/cull.js';
+import { deviceClass, presetDensity, renderSize } from '/engine/gfx/device.js';
+export { RES_TARGET, deviceClass, resScale, presetDensity, renderSize } from '/engine/gfx/device.js';
 
 export const BOX_STRIDE = 20;
 export const PART_STRIDE = 16;
@@ -63,38 +69,6 @@ const TEAM_KIT = [
 ];
 export const DECAL_MAX = 512;   // bullet holes & scorch marks kept at once (oldest recycled)   // grass culling granularity (cells per tile side)
 
-// Render resolution. 100% is a fixed pixel budget for the kind of device - 2560x1440 on a desktop, 1920x1080 on a
-// tablet, 1280x720 on a phone - in the display's own shape: any aspect ratio (ultrawide, 4:3, a phone held upright)
-// gets the same pixel count, so a 4K display renders 1440p's worth and is upscaled. A display with fewer pixels
-// renders at its own size. The render-resolution setting (or the auto scale) and the quality preset's scale then
-// scale those dimensions.
-export const RES_TARGET = { desktop: [2560, 1440], tablet: [1920, 1080], phone: [1280, 720] };
-export function deviceClass() {
-  if (!matchMedia('(pointer: coarse)').matches) return 'desktop';   // primary pointer: touch laptops stay desktops
-  return Math.min(screen.width, screen.height) < 600 ? 'phone' : 'tablet';
-}
-// The render-resolution setting as a scale on the 100% size: a percentage, or a named resolution ('1080p': that
-// many pixels in the display's shape; never above 100%, never above the display)
-export function resScale(mode, cw, ch, cls = deviceClass()) {
-  const named = /^(\d+)p$/.exec(mode);
-  if (!named) return Number(mode) || 1;
-  const lines = Number(named[1]), [tw, th] = RES_TARGET[cls], D = cw * ch;
-  const full = Math.min(1, Math.sqrt((tw * th) / D)), want = Math.min(1, Math.sqrt((lines * lines * 16 / 9) / D));
-  return Math.min(1, want / full);
-}
-// render size for a canvas of cw x ch device pixels at a given scale
-// A preset's pixel density on this device: { dpr, scale }. Phones and tablets get at least 2x density at 0.85 scale
-// (the device class's pixel budget, RES_TARGET, still caps it): the low preset's 1x at 0.7 left a phone at ~0.7 pixel
-// per CSS pixel on a 3x screen - too soft to see by - and auto quality now trims effects before resolution there.
-export function presetDensity(q, cls = deviceClass()) {
-  const touch = cls !== 'desktop';
-  return { dpr: Math.min(window.devicePixelRatio || 1, touch ? Math.max(q.maxDpr, 2) : q.maxDpr), scale: touch ? Math.max(q.scale, 0.85) : q.scale };
-}
-export function renderSize(cw, ch, scale, cls = deviceClass()) {
-  const [tw, th] = RES_TARGET[cls], k = Math.min(1, Math.sqrt((tw * th) / (cw * ch))) * scale;
-  return [Math.max(64, Math.round(cw * k)), Math.max(64, Math.round(ch * k))];
-}
-
 // The title screen's preset: low on phones and tablets, medium on a desktop (never above the chosen one)
 export const titlePreset = (name) => (name === 'low' || deviceClass() !== 'desktop' ? 'low' : 'medium');
 export const QUALITY = {
@@ -142,129 +116,6 @@ function withRelief(base, level) {
   return q;
 }
 
-function compile(gl, type, src) {
-  const sh = gl.createShader(type);
-  gl.shaderSource(sh, src);
-  gl.compileShader(sh);
-  return sh;
-}
-function checkShader(gl, sh, src) {
-  if (gl.getShaderParameter(sh, gl.COMPILE_STATUS)) return;
-  const log = gl.getShaderInfoLog(sh);
-  console.error(log, '\n', src.split('\n').map((l, i) => `${i + 1}: ${l}`).join('\n'));
-  throw new Error('Shader compile failed: ' + log);
-}
-
-// Programs are compiled and linked as they're made, but checked only on first use: asking for the status at once
-// makes the driver finish each one before the next is even handed over, while checking later lets it work on them
-// all together (KHR_parallel_shader_compile, where offered) - the renderer's ~30 programs were a large part of startup.
-class Program {
-  constructor(gl, vs, fs, defines = '') {
-    this.gl = gl;
-    const p = gl.createProgram();
-    this.src = [SH.withHead(vs, defines), SH.withHead(fs, defines)];
-    this.sh = [compile(gl, gl.VERTEX_SHADER, this.src[0]), compile(gl, gl.FRAGMENT_SHADER, this.src[1])];
-    gl.attachShader(p, this.sh[0]); gl.attachShader(p, this.sh[1]);
-    gl.linkProgram(p);
-    this.p = p; this.checked = false;
-    this.loc = new Map();
-  }
-  check() {
-    if (this.checked) return;
-    const gl = this.gl;
-    if (!gl.getProgramParameter(this.p, gl.LINK_STATUS)) {
-      checkShader(gl, this.sh[0], this.src[0]); checkShader(gl, this.sh[1], this.src[1]);
-      throw new Error('Link failed: ' + gl.getProgramInfoLog(this.p));
-    }
-    this.checked = true; this.src = null;
-  }
-  use() { if (!this.checked) this.check(); this.gl.useProgram(this.p); return this; }
-  u(name) {
-    if (!this.checked) this.check();
-    let l = this.loc.get(name);
-    if (l === undefined) { l = this.gl.getUniformLocation(this.p, name); this.loc.set(name, l); }
-    return l;
-  }
-  m4(n, v) { const l = this.u(n); if (l) this.gl.uniformMatrix4fv(l, false, v); return this; }
-  v3(n, v) { const l = this.u(n); if (l) this.gl.uniform3fv(l, v); return this; }
-  v4(n, v) { const l = this.u(n); if (l) this.gl.uniform4fv(l, v); return this; }
-  v2(n, x, y) { const l = this.u(n); if (l) this.gl.uniform2f(l, x, y); return this; }
-  f(n, v) { const l = this.u(n); if (l) this.gl.uniform1f(l, v); return this; }
-  i(n, v) { const l = this.u(n); if (l) this.gl.uniform1i(l, v); return this; }
-}
-
-function cubeGeometry() {
-  const faces = [
-    [[1, 0, 0], [0, 0, -1], [0, 1, 0]], [[-1, 0, 0], [0, 0, 1], [0, 1, 0]],
-    [[0, 1, 0], [1, 0, 0], [0, 0, -1]], [[0, -1, 0], [1, 0, 0], [0, 0, 1]],
-    [[0, 0, 1], [1, 0, 0], [0, 1, 0]], [[0, 0, -1], [-1, 0, 0], [0, 1, 0]],
-  ];
-  const v = [], idx = [];
-  faces.forEach(([n, u, w], f) => {
-    for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
-      v.push((n[0] + u[0] * a + w[0] * b) * 0.5, (n[1] + u[1] * a + w[1] * b) * 0.5, (n[2] + u[2] * a + w[2] * b) * 0.5, n[0], n[1], n[2]);
-    }
-    const o = f * 4; idx.push(o, o + 1, o + 2, o, o + 2, o + 3);
-  });
-  return { verts: new Float32Array(v), idx: new Uint16Array(idx) };
-}
-
-// round primitives: vertex = pos3 normal3
-function lathe(profile, seg) {
-  // profile: [[r, z, nr, nz], ...] revolved around Z
-  const v = [], idx = [];
-  const rows = profile.length;
-  for (const [r, z, nr, nz] of profile) for (let i = 0; i <= seg; i++) {
-    const a = (i / seg) * Math.PI * 2, c = Math.cos(a), s = Math.sin(a);
-    v.push(c * r, s * r, z, c * nr, s * nr, nz);
-  }
-  for (let j = 0; j < rows - 1; j++) for (let i = 0; i < seg; i++) {
-    const a = j * (seg + 1) + i, b = a + seg + 1;
-    idx.push(a, a + 1, b, a + 1, b + 1, b);   // counter-clockwise seen from outside (front faces survive back-face culling)
-  }
-  return { verts: new Float32Array(v), idx: new Uint16Array(idx) };
-}
-function cylGeometry(seg = 12) {
-  return lathe([[0, -0.5, 0, -1], [0.5, -0.5, 0, -1], [0.5, -0.5, 1, 0], [0.5, 0.5, 1, 0], [0.5, 0.5, 0, 1], [0, 0.5, 0, 1]], seg);
-}
-function sphereGeometry(seg = 14, rings = 9) {
-  const p = [];
-  for (let j = 0; j <= rings; j++) { const t = -Math.PI / 2 + (j / rings) * Math.PI; p.push([Math.cos(t) * 0.5, Math.sin(t) * 0.5, Math.cos(t), Math.sin(t)]); }
-  return lathe(p, seg);
-}
-function capsuleGeometry(seg = 10, rings = 4) {
-  // straight middle from z=-0.25..0.25, squashed hemispheres to +-0.5
-  const p = [];
-  for (let j = 0; j <= rings; j++) { const t = -Math.PI / 2 + (j / rings) * (Math.PI / 2); p.push([Math.cos(t) * 0.5, -0.25 + Math.sin(t) * 0.25, Math.cos(t), Math.sin(t) * 0.5]); }
-  for (let j = 0; j <= rings; j++) { const t = (j / rings) * (Math.PI / 2); p.push([Math.cos(t) * 0.5, 0.25 + Math.sin(t) * 0.25, Math.cos(t), Math.sin(t) * 0.5]); }
-  return lathe(p, seg);
-}
-function domeGeometry(seg = 14, rings = 6) {
-  // hemisphere bulging toward +Z with a flat base at z=-0.5 (base radius 0.5, height 1)
-  const p = [[0, -0.5, 0, -1], [0.5, -0.5, 0, -1]];
-  for (let j = 0; j <= rings; j++) { const t = (j / rings) * (Math.PI / 2); p.push([Math.cos(t) * 0.5, -0.5 + Math.sin(t), Math.cos(t), Math.sin(t) * 0.5]); }
-  return lathe(p, seg);
-}
-// rounded-box "pillow" (superellipsoid) for individual sandbags: flat-ish faces, soft rounded edges, in a unit cube
-function pillowGeometry(seg = 12, rings = 8, e = 0.5) {
-  const verts = [], idx = [];
-  const sp = (c, k) => Math.sign(c) * Math.pow(Math.abs(c), k);
-  for (let j = 0; j <= rings; j++) {
-    const v = -Math.PI / 2 + (j / rings) * Math.PI;
-    for (let i = 0; i <= seg; i++) {
-      const u = (i / seg) * Math.PI * 2;
-      const x = 0.5 * sp(Math.cos(v), e) * sp(Math.cos(u), e), y = 0.5 * sp(Math.sin(v), e), z = 0.5 * sp(Math.cos(v), e) * sp(Math.sin(u), e);
-      const k = 2 / e - 1, g = (c) => Math.sign(c) * Math.pow(Math.abs(2 * c), k);   // gradient of |2x|^(2/e) + ...
-      let nx = g(x), ny = g(y), nz = g(z); const l = Math.hypot(nx, ny, nz) || 1;
-      verts.push(x, y, z, nx / l, ny / l, nz / l);
-    }
-  }
-  for (let j = 0; j < rings; j++) for (let i = 0; i < seg; i++) {
-    const a = j * (seg + 1) + i, b = a + seg + 1;
-    idx.push(a, b, a + 1, a + 1, b, b + 1);
-  }
-  return { verts: new Float32Array(verts), idx: new Uint16Array(idx) };
-}
 const SHAPE_GEOS = [cubeGeometry, () => cylGeometry(), () => sphereGeometry(), () => capsuleGeometry(), () => domeGeometry()];
 
 // ---------------- foliage geometry (reference trees in metres) ----------------
@@ -506,29 +357,6 @@ export function computeEnv(env, lightning = 0, sand = 0) {
   };
 }
 
-// Per-pass GPU timing (EXT_disjoint_timer_query_webgl2, where the browser exposes it). mark(name) closes the running
-// pass and opens the next; results arrive a few frames later and are smoothed into .ms[name].
-class GpuTimer {
-  constructor(gl) { this.gl = gl; this.ext = gl.getExtension('EXT_disjoint_timer_query_webgl2'); this.pending = []; this.cur = null; this.ms = {}; this.on = false; }
-  mark(name) {
-    if (!this.ext || !this.on) return;
-    const gl = this.gl;
-    if (this.cur) { gl.endQuery(this.ext.TIME_ELAPSED_EXT); this.pending.push(this.cur); this.cur = null; }
-    if (!name) return;
-    const q = gl.createQuery(); gl.beginQuery(this.ext.TIME_ELAPSED_EXT, q); this.cur = { q, name };
-  }
-  collect() {
-    if (!this.ext) return;
-    const gl = this.gl, disjoint = gl.getParameter(this.ext.GPU_DISJOINT_EXT);
-    while (this.pending.length && gl.getQueryParameter(this.pending[0].q, gl.QUERY_RESULT_AVAILABLE)) {
-      const { q, name } = this.pending.shift();
-      if (!disjoint) { const v = gl.getQueryParameter(q, gl.QUERY_RESULT) / 1e6; this.ms[name] = this.ms[name] === undefined ? v : this.ms[name] * 0.9 + v * 0.1; }
-      gl.deleteQuery(q);
-    }
-    if (this.pending.length > 60) { for (const p of this.pending.splice(0, 30)) gl.deleteQuery(p.q); }
-  }
-}
-
 // Every program the renderer uses: [vertex, fragment, defines]. They don't depend on the map, so startShaders()
 // hands them all to the driver at page load and they compile (side by side: KHR_parallel_shader_compile, checked on
 // first use in Program.check) while the socket opens and the map builds - on a phone's first visit, or after an
@@ -567,25 +395,12 @@ const PROGRAMS = {
   skin: [SH.SKIN_VS, SH.SKIN_FS],           // soldiers (used once the characters arrive)
   skinD: [SH.SKIN_VS, SH.SKIN_DEPTH_FS],
 };
-const glContext = (canvas) => {
-  const gl = canvas.getContext('webgl2', { antialias: false, depth: true, stencil: false, alpha: false, powerPreference: 'high-performance', preserveDrawingBuffer: false });
-  if (gl) gl.getExtension('KHR_parallel_shader_compile');
-  return gl;
-};
-const makePrograms = (gl) => Object.fromEntries(Object.entries(PROGRAMS).map(([k, [vs, fs, d]]) => [k, new Program(gl, vs, fs, d)]));
-let earlyGL = null;
-export function startShaders(canvas) {
-  if (earlyGL) return;
-  const gl = glContext(canvas);
-  if (!gl) return;   // (the Renderer reports it)
-  earlyGL = { canvas, gl, programs: makePrograms(gl) };
-  gl.flush();
-}
+export const startShaders = (canvas) => startPrograms(canvas, PROGRAMS, { head: SH.withHead });
 
 export class Renderer {
   constructor(canvas, map, qualityName = 'high', title = false) {
     this.canvas = canvas;
-    const early = earlyGL?.canvas === canvas ? earlyGL : null; earlyGL = null;
+    const early = takeEarly(canvas);
     const gl = early?.gl || glContext(canvas);
     if (!gl) throw new Error('WebGL2 is not supported on this device');
     this.gl = gl;
@@ -616,7 +431,7 @@ export class Renderer {
     this.splats = new Float32Array(4096 * 8); this.splatCount = 0;
     this.benders = new Float32Array(16);
 
-    this.programs = early?.programs || makePrograms(gl);
+    this.programs = early?.programs || makePrograms(gl, PROGRAMS, SH.withHead);
     this.buildGeometry();
     this.bakeLeafAtlas();
     this.bakeGroundDetail();
@@ -653,8 +468,8 @@ export class Renderer {
   // ---- skinned soldiers ----
   initCharacters(data) {
     const gl = this.gl;
-    this.programs.skin ||= new Program(gl, SH.SKIN_VS, SH.SKIN_FS);
-    this.programs.skinD ||= new Program(gl, SH.SKIN_VS, SH.SKIN_DEPTH_FS);
+    this.programs.skin ||= new Program(gl, SH.SKIN_VS, SH.SKIN_FS, '', SH.withHead);
+    this.programs.skinD ||= new Program(gl, SH.SKIN_VS, SH.SKIN_DEPTH_FS, '', SH.withHead);
     const aniso = gl.getExtension('EXT_texture_filter_anisotropic');
     const tex = (img, srgb) => {
       const t = gl.createTexture();
@@ -1362,24 +1177,8 @@ export class Renderer {
     this.reserveInstances(this.staticShadowView, n + extra.length);
     for (const e of extra) { data.set(e, n * BOX_STRIDE); n++; }
     // sort into 32 m cells so the frustum test (cullStatic) is per cell and each visible cell is one contiguous copy
-    { const CELL = 32, S = BOX_STRIDE, key = new Int32Array(n), order = new Uint32Array(n);
-      for (let i = 0; i < n; i++) { order[i] = i; key[i] = Math.floor(data[i * S + 14] / CELL) * 4096 + Math.floor(data[i * S + 12] / CELL); }
-      order.sort((a, b) => key[a] - key[b]);
-      const sorted = new Float32Array(n * S), chunks = [];
-      let c = null;
-      for (let j = 0; j < n; j++) {
-        const i = order[j], o = i * S;
-        sorted.set(data.subarray(o, o + S), j * S);
-        const x = data[o + 12], y = data[o + 13], z = data[o + 14];
-        const r = 0.5 * Math.hypot(Math.hypot(data[o], data[o + 1], data[o + 2]), Math.hypot(data[o + 4], data[o + 5], data[o + 6]), Math.hypot(data[o + 8], data[o + 9], data[o + 10]));
-        if (!c || c.key !== key[i]) { c = { key: key[i], off: j, n: 0, min: [x - r, y - r, z - r], max: [x + r, y + r, z + r] }; chunks.push(c); }
-        c.n++;
-        c.min[0] = Math.min(c.min[0], x - r); c.min[1] = Math.min(c.min[1], y - r); c.min[2] = Math.min(c.min[2], z - r);
-        c.max[0] = Math.max(c.max[0], x + r); c.max[1] = Math.max(c.max[1], y + r); c.max[2] = Math.max(c.max[2], z + r);
-      }
-      for (const k of chunks) { k.c = [(k.min[0] + k.max[0]) / 2, (k.min[1] + k.max[1]) / 2, (k.min[2] + k.max[2]) / 2]; k.r = Math.hypot(k.max[0] - k.min[0], k.max[1] - k.min[1], k.max[2] - k.min[2]) / 2; }
-      this.staticSorted = sorted; this.staticChunks = chunks; this.staticView = new Float32Array(n * S);
-      data.set(sorted.subarray(0, n * S)); }
+    { const { sorted, cells } = buildCells(data, n, BOX_STRIDE, 32);
+      this.staticSorted = sorted; this.staticChunks = cells; this.staticView = new Float32Array(n * BOX_STRIDE); }
     const gl = this.gl;
     this.bagCount = nb; this.staticDirtyCull = true;   // uploaded per frame by cullStatic
     this.uploadInstances(this.staticBagsAll, bags, nb); this.shadowStaticDirty = true;
@@ -1436,10 +1235,8 @@ export class Renderer {
     if (this.staticChunks) {
       const src = this.staticSorted;
       if (!this.staticShadowData || this.staticShadowData.length < src.length) this.staticShadowData = new Float32Array(src.length);   // (the static list can grow after the first frame)
-      const dst = this.staticShadowData;
-      let k = 0;
-      for (const c of this.staticChunks) if (inside(c.c[0], c.c[1], c.c[2], c.r)) { dst.set(src.subarray(c.off * S, (c.off + c.n) * S), k * S); k += c.n; }
-      this.uploadInstances(this.staticShadowView, dst, k);
+      const k = cullCells(this.staticChunks, src, this.staticShadowData, S, inside);
+      this.uploadInstances(this.staticShadowView, this.staticShadowData, k);
     }
     for (const [name, set] of Object.entries(this.propSets)) {
       if (NO_SHADOW.has(name) || !set.n) continue;
@@ -1479,15 +1276,9 @@ export class Renderer {
     this.uploadInstances(this.staticBags, hi, nh);
     this.uploadInstances(this.staticBagsLo, lo, nl);
     if (this.staticChunks) {   // buildings and other static boxes: whole 32 m cells, runs of visible cells copied at once
-      const src2 = this.staticSorted, dst = this.staticView;
-      let k = 0, run = -1, end = 0;
-      const flush = () => { if (run >= 0) { dst.set(src2.subarray(run * S, end * S), k * S); k += end - run; run = -1; } };
-      for (const c of this.staticChunks) {
-        if (!this.sphereVisible(c.c[0], c.c[1], c.c[2], c.r)) { flush(); continue; }
-        if (run >= 0 && c.off === end) end = c.off + c.n; else { flush(); run = c.off; end = c.off + c.n; }
-      }
-      flush();
-      this.uploadInstances(this.staticBoxesView, dst, k);
+      const P = this.planes;
+      const k = cullCells(this.staticChunks, this.staticSorted, this.staticView, S, (x, y, z, r) => sphereVisible(P, x, y, z, r));
+      this.uploadInstances(this.staticBoxesView, this.staticView, k);
     }
     for (const [name, set] of Object.entries(this.propSets)) {
       const maxD = PROP_DIST[name] || 220, r0 = (this.meshRadius[name] || 1) * 1.05;
@@ -1770,13 +1561,7 @@ export class Renderer {
   }
 
   // frustum planes from viewProj (Gribb-Hartmann), normalized
-  extractPlanes(m) {
-    const P = this.planes;
-    const rows = [[m[3] + m[0], m[7] + m[4], m[11] + m[8], m[15] + m[12]], [m[3] - m[0], m[7] - m[4], m[11] - m[8], m[15] - m[12]],
-      [m[3] + m[1], m[7] + m[5], m[11] + m[9], m[15] + m[13]], [m[3] - m[1], m[7] - m[5], m[11] - m[9], m[15] - m[13]],
-      [m[3] + m[2], m[7] + m[6], m[11] + m[10], m[15] + m[14]], [m[3] - m[2], m[7] - m[6], m[11] - m[10], m[15] - m[14]]];
-    rows.forEach((r, i) => { const l = Math.hypot(r[0], r[1], r[2]); P.set([r[0] / l, r[1] / l, r[2] / l, r[3] / l], i * 4); });
-  }
+  extractPlanes(m) { extractPlanes(m, this.planes); }
   // Grass grid (n x n cells around the centre) in tiles of GRASS_TILE cells: tiles outside the view frustum or beyond
   // the fade radius are skipped, and each row's visible run of tiles goes out as one instanced draw (uRect).
   // tiers by a tile's nearest distance: `layer` within midDist (or loDist without `mid`), `mid` to loDist, `lo` beyond
@@ -1833,11 +1618,7 @@ export class Renderer {
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, data, 0, this.decals.count * 12);
   }
 
-  sphereVisible(x, y, z, r) {
-    const P = this.planes;
-    for (let i = 0; i < 6; i++) if (P[i * 4] * x + P[i * 4 + 1] * y + P[i * 4 + 2] * z + P[i * 4 + 3] < -r) return false;
-    return true;
-  }
+  sphereVisible(x, y, z, r) { return sphereVisible(this.planes, x, y, z, r); }
 
   // fill foliage instance buffers; mode 'main' (frustum+distance, near/far LOD) or 'shadow' (LOD mesh around shadow centre)
   cullFoliage(mode, cx, cz, R) {

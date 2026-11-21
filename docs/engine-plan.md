@@ -114,7 +114,17 @@ Each phase ends with `npm test` green, the fingerprint GOLDEN unchanged and byte
 5. **Rendering infrastructure** (riskiest). Move `Program`, the registry and `startShaders` into the engine; the
    game registers its own programs. `dynRes` becomes `AdaptiveQuality` with the game's relief ladder. Cell
    culling and the fading shadow cache become utilities; Gridline's terrain/grass/foliage passes stay in the
-   game. Compare with `BF.bench` (`gridline-models` config) and the server's per-tick ms before and after.
+   game. Compare with `BF.bench` (`gridline-models` config) and the server's per-tick ms before and after. *(done:
+   `engine/gfx/program.js` - `Program` (a `head` function builds the full source; Gridline passes `withHead`),
+   `glContext`, `makePrograms`, `startPrograms` / `takeEarly` (the table compiles at page load; Gridline's `PROGRAMS`
+   stays in `renderer.js`); `device.js` - `RES_TARGET`, `deviceClass`, `resScale`, `presetDensity`, `renderSize`;
+   `gputimer.js` - `GpuTimer`; `geometry.js` - the unit primitives (cube, lathe, cylinder, sphere, capsule, dome,
+   pillow); `cull.js` - `extractPlanes`, `sphereVisible`, `buildCells` / `cullCells` (the 32 m static cells);
+   `adaptive.js` - `AdaptiveQuality`, which `dynRes` in `main.js` now is, with Gridline's floors per relief level and
+   the touch 30 fps fallback passed in. The relief ladder (`RELIEF`, `withRelief`) and the quality presets stay
+   Gridline's. The fading shadow cache is woven through `render()` (its passes, casters and textures) and stays
+   there: lifting it out needs the render graph a second game would bring, so it waits for Phase 6's proof game.
+   `test/engine-gfx.test.js`.)*
 6. **Own repository and a proof game.** Split `engine/` out (`git subtree split --prefix engine`), add its own
    tests (loopback client/server, delta round-trips, prediction agreement on a toy sim), a small example game
    (e.g. a top-down arena) that uses nothing from Gridline, and docs: the hooks, plus the determinism and
@@ -175,6 +185,30 @@ side by side (title screen, medians of 5 runs), and the marks in Node (medians o
 
 A live `BF.prof` comparison wasn't usable this time: the pane was hidden, so both tabs ran a handful of throttled
 frames a second.
+
+Phase 5 (rendering infrastructure), `BF.bench` on the `gridline-models` config, both checkouts served side by side
+(pane in view, seed 7), two runs each alternating; means at 1920x1080. `frame` is the whole frame to a readback
+(GPU-bound and clock-limited, see `bench.js`), `cpu` the JS side of `render()` - what this phase touched:
+
+| view | frame, baseline | frame, Phase 5 | `cpu`, baseline | `cpu`, Phase 5 |
+|---|---|---|---|---|
+| town | 11.82 ms | 11.67 ms | 0.64 ms | 0.62 ms |
+| indoor | 11.84 ms | 11.38 ms | 0.70 ms | 0.70 ms |
+| field | 11.55 ms | 11.66 ms | 0.64 ms | 0.70 ms |
+| forest | 11.59 ms | 11.29 ms | 0.67 ms | 0.69 ms |
+| high | 11.98 ms | 11.92 ms | 0.62 ms | 0.70 ms |
+
+The `cpu` runs spread more than they differ (branch run means 0.73 and 0.63 ms, baseline 0.72 and 0.58 ms; the same
+draw counts per view on both), so the changed code was timed directly too, from one fixed camera over the town
+(`BF.camOverride`), alternating, medians:
+
+| | `cullStatic` | `cullStaticShadow` | `updateStatic` (cells rebuilt) | `sphereVisible` per cell |
+|---|---|---|---|---|
+| baseline `53901fe` | 0.198 / 0.197 ms | 0.125 / 0.124 ms | 1.6-2.5 ms | 9 ns |
+| Phase 5 | 0.195 / 0.193 ms | 0.125 / 0.126 ms | 1.5-2.0 ms | 9 ns |
+
+(A first pair taken on the branch straight after a bench read 0.227 / 0.148 ms against the baseline's 0.194 /
+0.122; repeated four times alternately, they were the same.)
 
 ## Risks
 
