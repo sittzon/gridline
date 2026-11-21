@@ -260,7 +260,10 @@ body.chatting #gl { filter: brightness(.88); }
 #deathCard .by { font-size: 10px; letter-spacing: .36em; color: var(--dim); }
 #deathCard .who { font-size: 26px; font-weight: 800; letter-spacing: .08em; margin: 2px 0; }
 #deathCard .how { font-size: 12px; letter-spacing: .16em; color: var(--dim); }
-#scoreboard { position: fixed; top: 10vh; left: 50%; transform: translateX(-50%); display: flex; gap: 18px; background: var(--panel); border: 1px solid var(--line); padding: 18px; }
+#scoreboard { position: fixed; top: 10vh; left: 50%; transform: translateX(-50%); display: flex; flex-wrap: wrap; gap: 12px 18px; background: var(--panel); border: 1px solid var(--line); padding: 18px; }
+#scoreboard .sum { flex-basis: 100%; letter-spacing: .26em; font-size: 13px; color: var(--fg); }
+#scoreboard .sum small { font-size: 11px; letter-spacing: .2em; }
+#scoreboard h3 em { font-style: normal; font-size: 11px; font-weight: 400; letter-spacing: .15em; color: var(--dim); align-self: center; margin: 0 auto 0 12px; }
 #scoreboard .col { min-width: 330px; }
 #scoreboard h3 { margin: 0 0 8px; letter-spacing: .26em; display: flex; justify-content: space-between; }
 #scoreboard table { width: 100%; border-collapse: collapse; font-size: 14px; }

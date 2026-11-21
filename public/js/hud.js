@@ -768,9 +768,13 @@ export class Hud {
     const cols = [0, 1].map((t) => {
       const ps = [...g.roster.values()].filter((p) => p.team === t).sort((a, b) => b.score - a.score);
       const rows = ps.map((p) => `<tr class="${p.id === g.myId ? 'me' : ''}"><td>${esc(p.name)}${p.bot ? ' <small>BOT</small>' : ''}</td><td>${SQUAD_NAMES[p.squad] || '—'}</td><td>${p.score}</td><td>${p.kills}</td><td>${p.deaths}</td><td>${p.bot ? '—' : p.ping}</td></tr>`).join('');
-      return `<div class="col"><h3 style="color:${TEAM_CSS[t]}">${TEAM_NAMES[t]} <span>${g.tickets[t]}</span></h3><table><tr><th>Name</th><th>Squad</th><th>Score</th><th>K</th><th>D</th><th>Ping</th></tr>${rows}</table></div>`;
+      const humans = ps.filter((p) => !p.bot).length;
+      return `<div class="col"><h3 style="color:${TEAM_CSS[t]}">${TEAM_NAMES[t]} <em>${ps.length} ${ps.length === 1 ? 'player' : 'players'}${humans && humans < ps.length ? ` · ${humans} human` : ''}</em><span>${g.tickets[t]}</span></h3><table><tr><th>Name</th><th>Squad</th><th>Score</th><th>K</th><th>D</th><th>Ping</th></tr>${rows}</table></div>`;
     });
-    this.el.score.innerHTML = cols.join('');
+    // how many are in the battle: everyone, and of them people and bots
+    const all = [...g.roster.values()], humans = all.filter((p) => !p.bot).length, bots = all.length - humans;
+    const sum = `<div class="sum">${all.length} ${all.length === 1 ? 'PLAYER' : 'PLAYERS'} <small>· ${humans} ${humans === 1 ? 'HUMAN' : 'HUMANS'} · ${bots} ${bots === 1 ? 'BOT' : 'BOTS'}</small></div>`;
+    this.el.score.innerHTML = sum + cols.join('');
   }
 
   setConn(text) { this.el.conn.hidden = !text; if (text) this.el.conn.textContent = text; }
