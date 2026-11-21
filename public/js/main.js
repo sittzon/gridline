@@ -459,7 +459,8 @@ function screenFx(eye, fov, dt) {
   let n = 0;
   src.map((q) => [q, Math.hypot(q[0] - eye[0], q[1] - eye[1], q[2] - eye[2])]).filter(([, d]) => d < 140).sort((a, b) => a[1] - b[1]).slice(0, 6).forEach(([q, d]) => {
     const p = toScreen(q[0], q[1], q[2]); if (!p) return;
-    heatU.set([p[0], p[1], q[3] / (d * tf), q[4] * Math.min(1, 25 / Math.max(d, 1))], n++ * 4);
+    // stronger the closer you are: full at 25 m, still building as you walk up to it (~3.5x within a few metres)
+    heatU.set([p[0], p[1], q[3] / (d * tf), q[4] * Math.min(3.5, Math.pow(25 / Math.max(d, 1), 0.85))], n++ * 4);
   });
   // shockwaves expand at ~340 m/s for a third of a second
   let m = 0;
@@ -607,12 +608,12 @@ const cross3 = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], 
 const unit3 = (a) => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
 // a frame whose Z runs along d (any X square to it)
 function along(d) { const Z = unit3(d), ref = Math.abs(Z[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0], X = unit3(cross3(ref, Z)); return [X, cross3(Z, X), Z]; }
-function rod(a, b, r, col, mat = MAT.METAL) {   // a cylinder from a to b
+function rod(a, b, r, col, mat = MAT.METAL, wear = 0) {   // a cylinder from a to b (wear: MAT.PAINT's)
   const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], L = Math.hypot(d[0], d[1], d[2]);
   if (L < 1e-3) return;
   const [X, Y, Z] = along(d);
   basis(pipeM, X, Y, Z, [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2]);
-  dyn.box(pipeM, 0, 0, 0, r * 2, r * 2, L, col, mat, SHAPE.CYL);
+  dyn.box(pipeM, 0, 0, 0, r * 2, r * 2, L, col, mat, SHAPE.CYL, 0, 0, wear);
 }
 function fitting(mesh, X, Z, T, col = PIPE_COL, sy = 1) {   // a pipe fitting with its local Z along Z and X along X
   const Y = cross3(Z, X);
@@ -672,13 +673,14 @@ function drawOil(eye) {
     if (Math.hypot(pj.x - eye[0], pj.z - eye[2]) > 380) continue;
     const ang = G.time * 1.15 + pj.ph;
     mat4.compose(oilM, pj.x, pj.y, pj.z, pj.yaw, 0, 0, 1, 1, 1);
-    dyn.box(oilM, 0, 0, 0, 1, 1, 1, [0.36, 0.35, 0.33], MAT.METAL, MESH.pumpjack_base);
-    dyn.box(oilM, 0, 0, 0, 1, 1, 1, PJ_COL, MAT.METAL, MESH.pumpjack_post);
+    if (MESH.pumpjack_pad !== undefined) dyn.box(oilM, 0, 0, 0, 1, 1, 1, [0.52, 0.5, 0.46], MAT.CONCRETE, MESH.pumpjack_pad);
+    dyn.box(oilM, 0, 0, 0, 1, 1, 1, [0.4, 0.39, 0.36], MAT.PAINT, MESH.pumpjack_base, 0, 0, 0.8);
+    dyn.box(oilM, 0, 0, 0, 1, 1, 1, PJ_COL, MAT.PAINT, MESH.pumpjack_post, 0, 0, 0.7);
     // the cranks turn; the beam's angle is the one that keeps the pitman arms their length
     const pins = [];
     for (const k of [-0.62, 0.62]) {
       mat4.compose(oilC, ...xformPt(oilM, k, 0.95, -1.9), pj.yaw, ang, 0, 1, 1, 1);
-      dyn.box(oilC, 0, 0, 0, 1, 1, 1, PJ_RED, MAT.METAL, MESH.pumpjack_crank);
+      dyn.box(oilC, 0, 0, 0, 1, 1, 1, PJ_RED, MAT.PAINT, MESH.pumpjack_crank, 0, 0, 0.6);
       pins.push(xformPt(oilC, 0.06, 0, -0.85));
     }
     const piv = xformPt(oilM, 0, 3.35, 0), eq = (th, k) => { mat4.compose(oilB, piv[0], piv[1], piv[2], pj.yaw, th, 0, 1, 1, 1); return xformPt(oilB, k, -0.18, -2.15); };
@@ -686,9 +688,9 @@ function drawOil(eye) {
     let lo = -0.55, hi = 0.55, th = 0;
     if (f(lo) * f(hi) < 0) { for (let it = 0; it < 18; it++) { th = (lo + hi) / 2; if (f(lo) * f(th) <= 0) hi = th; else lo = th; } }
     mat4.compose(oilB, piv[0], piv[1], piv[2], pj.yaw, th, 0, 1, 1, 1);
-    dyn.box(oilB, 0, 0, 0, 1, 1, 1, PJ_COL, MAT.METAL, MESH.pumpjack_beam);
+    dyn.box(oilB, 0, 0, 0, 1, 1, 1, PJ_COL, MAT.PAINT, MESH.pumpjack_beam, 0, 0, 0.7);
     const bm = Float32Array.from(oilB);
-    [-0.62, 0.62].forEach((k, n) => rod(pins[n], xformPt(bm, k, -0.18, -2.15), 0.07, PJ_DARK));   // pitman arms
+    [-0.62, 0.62].forEach((k, n) => rod(pins[n], xformPt(bm, k, -0.18, -2.15), 0.07, PJ_DARK, MAT.PAINT, 0.6));   // pitman arms
     const head = xformPt(bm, 0, 0, 2.4), well = xformPt(oilM, 0, 1.25, 2.4);
     rod([head[0], head[1] - 0.05, head[2]], well, 0.03, [0.66, 0.66, 0.64]);                        // bridle and polished rod
   }
@@ -727,6 +729,33 @@ function drawRadar(eye) {
   }
 }
 
+// ---- the ruined fort (desert; map.fort): its round towers, gatehouses with their doors standing open, and the rock
+// stairs up the walls, from the Blender models (the curtain walls are the destructible blocks, in adobe)
+const fortM = mat4.create(), FORT_MUD = [0.62, 0.48, 0.33], FORT_WOOD = [0.24, 0.16, 0.1], FORT_DOOR = [0.34, 0.24, 0.15], FORT_IRON = [0.11, 0.1, 0.1], FORT_ROCK = [0.5, 0.41, 0.31];
+function drawFort(eye) {
+  const F = map.fort;
+  if (!F || MESH.fort_tower === undefined || Math.hypot(F.x - eye[0], F.z - eye[2]) > 650) return;
+  for (const t of F.towers) {
+    mat4.compose(fortM, t.x, t.y, t.z, t.yaw, 0, 0, 1, 1, 1);
+    dyn.box(fortM, 0, 0, 0, 1, 1, 1, FORT_MUD, MAT.ADOBE, MESH.fort_tower);
+    dyn.box(fortM, 0, 0, 0, 1, 1, 1, FORT_WOOD, MAT.WOOD, MESH.fort_timber);
+  }
+  for (const g of F.gates) {
+    mat4.compose(fortM, g.x, g.y, g.z, g.yaw, 0, 0, 1, 1, 1);
+    dyn.box(fortM, 0, 0, 0, 1, 1, 1, FORT_MUD, MAT.ADOBE, MESH.fort_gate);
+    dyn.box(fortM, 0, 0, 0, 1, 1, 1, FORT_WOOD, MAT.WOOD, MESH.fort_gate_timber);
+    for (const d of g.doors) {
+      mat4.compose(fortM, d.x, g.y, d.z, d.yaw, 0, 0, 1, 1, 1);
+      dyn.box(fortM, 0, 0, 0, 1, 1, 1, FORT_DOOR, MAT.WOOD, MESH.fort_door);
+      dyn.box(fortM, 0, 0, 0, 1, 1, 1, FORT_IRON, MAT.METAL, MESH.fort_door_iron);
+    }
+  }
+  for (const st of F.stairs) {
+    mat4.compose(fortM, st.x, st.y, st.z, st.yaw, 0, 0, 1, 1, 1);
+    dyn.box(fortM, 0, 0, 0, 1, 1, 1, FORT_ROCK, MAT.ROCK, MESH.fort_stairs);
+  }
+}
+
 // is cabin rv at (or nearer) its line's top station?
 function cableTop(rv) {
   const L = map.cableLines?.[map.vehicleSpawns[rv.id]?.line];
@@ -747,13 +776,13 @@ function drawCabin(rv, eye, night, lights) {
   rv.swayT = (rv.swayT || 0) + 0.016 * (0.6 + moving * 0.1);
   const roll = Math.sin(rv.swayT * 1.4 + rv.id) * 0.012 * (0.4 + moving * 0.12), pitch = Math.sin(rv.swayT * 1.1 + rv.id * 2) * 0.01;
   mat4.compose(gondM, rv.x, rv.y, rv.z, rv.yaw, pitch, roll, 1, 1, 1);
-  dyn.box(gondM, 0, 0, 0, 1, 1, 1, CAB_RED, MAT.METAL, MESH.gondola_body);
-  dyn.box(gondM, 0, 0, 0, 1, 1, 1, CAB_BAND, MAT.METAL, MESH.gondola_band);
-  dyn.box(gondM, 0, 0, 0, 1, 1, 1, CAB_ROOF, MAT.METAL, MESH.gondola_roof);
+  dyn.box(gondM, 0, 0, 0, 1, 1, 1, CAB_RED, MAT.PAINT, MESH.gondola_body, 0, 0, 0.12);
+  dyn.box(gondM, 0, 0, 0, 1, 1, 1, CAB_BAND, MAT.PAINT, MESH.gondola_band, 0, 0, 0.18);
+  dyn.box(gondM, 0, 0, 0, 1, 1, 1, CAB_ROOF, MAT.PAINT, MESH.gondola_roof, 0, 0, 0.1);
   dyn.box(gondM, 0, 0, 0, 1, 1, 1, CAB_DARK, MAT.RUBBER, MESH.gondola_dark);
   // the hanger reaches out away from the line's middle (the model reaches to +X: turned about Y for the other cable)
   mat4.compose(hangM, rv.x, rv.y, rv.z, rv.yaw + (out > 0 ? 0 : Math.PI), 0, 0, 1, 1, 1);
-  dyn.box(hangM, 0, 0, 0, 1, 1, 1, CAB_DARK, MAT.METAL, MESH.gondola_hanger);
+  dyn.box(hangM, 0, 0, 0, 1, 1, 1, CAB_DARK, MAT.PAINT, MESH.gondola_hanger, 0, 0, 0.35);
   // the beacon: steady by day, blinking after dark - easy to pick out against the snow
   const blink = night > 0.3 ? (Math.sin(G.time * 5 + rv.id) > 0.3 ? 1 : 0.15) : 0.8;
   dyn.box(gondM, 0, 2.86, 0.3, 0.18, 0.18, 0.18, [1.0 * blink + 0.1, 0.55 * blink + 0.05, 0.08], MAT.EMISSIVE);
@@ -771,23 +800,32 @@ function drawCableCars(eye) {
     for (const p of L.pylons) {
       if (Math.hypot(p.x - eye[0], p.z - eye[2]) > 600) continue;
       mat4.compose(cableM, p.x, p.y0, p.z, L.yaw, 0, 0, 1, p.y1 - p.y0, 1);
-      dyn.box(cableM, 0, 0, 0, 1, 1, 1, CC_PAINT, MAT.METAL, MESH.cable_pylon);
+      dyn.box(cableM, 0, 0, 0, 1, 1, 1, CC_PAINT, MAT.PAINT, MESH.cable_pylon, 0, 0, 0.45);
       mat4.compose(cableM, p.x, p.y1, p.z, L.yaw, 0, 0, 1, 1, 1);
-      dyn.box(cableM, 0, 0, 0, 1, 1, 1, CC_PAINT, MAT.METAL, MESH.cable_crosshead);
-      dyn.box(cableM, 0, 0, 0, 1, 1, 1, CC_RED, MAT.METAL, MESH.cable_sheaves);
+      dyn.box(cableM, 0, 0, 0, 1, 1, 1, CC_PAINT, MAT.PAINT, MESH.cable_crosshead, 0, 0, 0.45);
+      dyn.box(cableM, 0, 0, 0, 1, 1, 1, CC_RED, MAT.PAINT, MESH.cable_sheaves, 0, 0, 0.35);
     }
     for (const w of L.wheels) {
       if (Math.hypot(w.x - eye[0], w.z - eye[2]) > 600) continue;
       mat4.compose(cableM, w.x, w.base, w.z, L.yaw, 0, 0, 1, 1, 1);
-      dyn.box(cableM, 0, 0, 0, 1, 1, 1, CC_PAINT, MAT.METAL, MESH.cable_bullwheel_frame);
+      dyn.box(cableM, 0, 0, 0, 1, 1, 1, CC_PAINT, MAT.PAINT, MESH.cable_bullwheel_frame, 0, 0, 0.4);
       mat4.compose(cableM, w.x, w.base, w.z, rope / 1.9, 0, 0, 1, 1, 1);   // (the wheel turns with the rope)
-      dyn.box(cableM, 0, 0, 0, 1, 1, 1, CC_RED, MAT.METAL, MESH.cable_bullwheel);
+      dyn.box(cableM, 0, 0, 0, 1, 1, 1, CC_RED, MAT.PAINT, MESH.cable_bullwheel, 0, 0, 0.3);
+    }
+    for (const st of L.stations || []) {   // the stations: their own building
+      if (Math.hypot(st.x - eye[0], st.z - eye[2]) > 650 || MESH.cable_station === undefined) continue;
+      mat4.compose(cableM, st.x, st.y, st.z, st.yaw, 0, 0, 1, 1, 1);
+      dyn.box(cableM, 0, 0, 0, 1, 1, 1, [0.5, 0.49, 0.47], MAT.STONE, MESH.cable_station_base);
+      dyn.box(cableM, 0, 0, 0, 1, 1, 1, [0.46, 0.32, 0.2], MAT.TIMBER, MESH.cable_station);
+      dyn.box(cableM, 0, 0, 0, 1, 1, 1, [0.22, 0.23, 0.24], MAT.PAINT, MESH.cable_station_roof, 0, 0, 0.3);
+      dyn.box(cableM, 0, 0, 0, 1, 1, 1, [0.84, 0.83, 0.8], MAT.PAINT, MESH.cable_station_trim, 0, 0, 0.2);
+      dyn.box(cableM, 0, 0, 0, 1, 1, 1, [0.1, 0.12, 0.14], MAT.GLASS, MESH.cable_station_glass);
     }
     for (const g of L.gantries) {
       if (Math.hypot(g.x - eye[0], g.z - eye[2]) > 500) continue;
       mat4.compose(cableM, g.x, g.beam, g.z, L.yaw, 0, 0, 1, 1, 1);
-      dyn.box(cableM, 0, 0, 0, 1, 1, 1, CC_PAINT, MAT.METAL, MESH.cable_gantry);
-      for (const q of g.posts) rod(q, [q[0], g.beam + 0.4, q[2]], 0.2, CC_PAINT);
+      dyn.box(cableM, 0, 0, 0, 1, 1, 1, CC_PAINT, MAT.PAINT, MESH.cable_gantry, 0, 0, 0.45);
+      for (const q of g.posts) rod(q, [q[0], g.beam + 0.4, q[2]], 0.2, CC_PAINT, MAT.PAINT, 0.45);
     }
   });
 }
@@ -2431,7 +2469,7 @@ function frame(now) {
   updateBirds(dt, eye); pm('w.birds');
   knockSigns(dt);
   updateToppling(dt); updateShoved(dt); pm('w.signs+toppling');
-  drawWires(dt, eye); drawPrints(eye); drawOil(eye); drawRadar(eye); drawCableCars(eye); pm('w.wires');
+  drawWires(dt, eye); drawPrints(eye); drawOil(eye); drawRadar(eye); drawCableCars(eye); drawFort(eye); pm('w.wires');
   nudgeFurniture(dt, eye); pm('w.furniture');
   updateBanner(dt);
   driftLeaves(dt, eye);

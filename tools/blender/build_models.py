@@ -2114,7 +2114,8 @@ def build_oilfield():
 
     # pumpjack: concrete pad and skid, gearbox, motor and belt guard, wellhead; samson post; walking beam with the
     # horsehead (its face an arc about the bearing, so the bridle hangs straight); crank arm with its counterweight
-    base = [box((0, 0.15, -0.2), (1.7, 0.3, 5.8), 0.02)]
+    pad = [box((0, 0.15, -0.2), (1.7, 0.3, 5.8), 0.02)]                                        # the concrete pad (its own mesh: concrete, not paint)
+    base = []
     for sx in (-1, 1): base.append(box((sx * 0.55, 0.42, -0.4), (0.14, 0.24, 4.6), 0.01))
     base.append(box((0, 0.95, -1.9), (0.95, 1.0, 1.0), 0.06))                                  # gearbox
     base.append(cyl((-0.55, 0.95, -1.9), (0.55, 0.95, -1.9), 0.11, None, 12))                   # crank shaft
@@ -2144,7 +2145,7 @@ def build_oilfield():
     crank = [box((0, 0, -0.5), (0.14, 0.32, 1.25), 0.02)]
     crank.append(box((0, 0, -1.05), (0.24, 0.8, 0.62), 0.04))                                  # counterweight
     crank.append(cyl((0, 0, -0.85), (0.12, 0, -0.85), 0.07, None, 8))                           # crank pin
-    part('pumpjack_base', *base); part('pumpjack_post', *post); part('pumpjack_beam', *beam); part('pumpjack_crank', *crank)
+    part('pumpjack_pad', *pad); part('pumpjack_base', *base); part('pumpjack_post', *post); part('pumpjack_beam', *beam); part('pumpjack_crank', *crank)
     AO['pumpjack_base'] = (0.5, 0.4)
 
     # storage tank (r 4, h 8): the shell with its wind girder and top angle, a low cone roof; the trim: a spiral
@@ -2375,6 +2376,140 @@ def build_cablecar():
         for z in (-0.25, 0.25): gb.append(cyl((sx - 0.05, -0.32, z), (sx + 0.05, -0.32, z), 0.11, None, 12))
     part('cable_gantry', *gb)
 
+# ================================================================= RUINED FORT (desert)
+# Drawn by drawFort in main.js from map.fort; colliders in shared/map.js (buildFort). The curtain walls are the
+# destructible blocks themselves (adobe shading, MAT.ADOBE); these are the rest. Tower: round and battered, centred
+# 3 m in from the fort's corner, its top platform at 4.0 (a step up from the 3.6 m wall walk), merlons round its
+# outward quarter (local +X / +Z). Gatehouse: origin mid-opening at the wall's centre line, X along the wall, Z
+# inward; the opening 6 m (x +-3), pylons to x +-5, 2.4 deep, 6 m tall, a lintel from 4.8 over an arch. Door leaf:
+# hinge at the origin, 3 m along +X, 4.4 tall. Stairs: nine hewn steps up along +Z (run 0.62, rise 0.4), 1.1 wide.
+def build_fort():
+    rnd = random.Random(11)
+    adobe, timber, iron, rock = [], [], [], []
+    # tower
+    rings = [ring((0, y, 0), r, r, 2.0, 40, 'y', wobble=lambda t, y=y: 1 + 0.015 * math.sin(t * 5 + y)) for y, r in ((-1.5, 3.7), (0.0, 3.55), (2.0, 3.35), (4.0, 3.2))]
+    adobe.append(loft(rings, True, True, sharp=None, name='tower'))
+    adobe.append(cyl((0, 3.85, 0), (0, 4.05, 0), 3.25, None, 40))                                  # a lip round the top
+    for k, th in enumerate((0, 30, 60, 90)):                                                         # merlons on the outward quarter
+        a = math.radians(th + 3 * math.sin(k)); x, z = math.cos(a) * 2.95, math.sin(a) * 2.95
+        adobe.append(box((x, 4.55, z), (0.9, 1.1, 0.55), 0.05, rot=rot_y(-a + math.pi / 2)))
+    for th in (-20, 15, 45, 75, 110):                                                                # arrow slits (dark plates)
+        a = math.radians(th); r = 3.42
+        timber.append(box((math.cos(a) * r, 1.9, math.sin(a) * r), (0.13, 0.95, 0.04), rot=rot_y(-a + math.pi / 2)))
+    for k in range(14):                                                                              # vigas: the roof beams' ends
+        a = math.tau * k / 14
+        timber.append(cyl((math.cos(a) * 3.0, 3.55, math.sin(a) * 3.0), (math.cos(a) * 3.65, 3.5, math.sin(a) * 3.65), 0.085, None, 6))
+    part('fort_tower', *adobe); part('fort_timber', *timber)
+    AO['fort_tower'] = (1.0, 0.4)
+    # gatehouse: battered pylons with merlons, a lintel over an arch, timber beams, a carved stone sill
+    ga, gt = [], []
+    for sx in (-1, 1):
+        x0, x1 = 3.0 * sx, 5.0 * sx
+        cx = (x0 + x1) / 2
+        ga.append(box((cx, 2.25, 0), (2.0, 7.5, 2.4), 0.06, fn=lambda x, y, z: (x * (1.0 - (y + 0.5) * 0.08), y, z * (1.0 - (y + 0.5) * 0.08))))
+        for dz in (-0.75, 0.75): ga.append(box((cx, 6.4, dz), (1.4, 0.9, 0.5), 0.05))
+        gt.append(box((x0 + sx * 0.05, 2.1, 0), (0.12, 4.2, 2.45)))                                # door jamb post
+    prof = [(-3.0, 4.2)] + [(-3.0 + 6.0 * i / 16, 4.2 + 0.6 * math.sin(math.pi * i / 16)) for i in range(1, 16)] + [(3.0, 4.2), (3.0, 6.0), (-3.0, 6.0)]
+    ga.append(loft([[(x, y, z) for x, y in prof] for z in (-1.2, 1.2)], sharp=30, name='lintel'))
+    for k in range(4): ga.append(box((-2.25 + k * 1.5, 6.4, -0.75), (1.0, 0.9, 0.5), 0.05))     # merlons over the gate
+    gt.append(box((0, 4.15, 0), (6.4, 0.25, 2.5)))                                                  # the timber lintel beam
+    for k in range(7): gt.append(cyl((-3 + k, 5.6, -1.2), (-3 + k, 5.55, -1.7), 0.09, None, 6))   # vigas out of the face
+    rock.append(box((0, 0.05, 0), (6.0, 0.15, 2.4), 0.03))                                         # the worn sill
+    part('fort_gate', *ga); part('fort_gate_timber', *gt)
+    AO['fort_gate'] = (1.0, 0.4)
+    # a door leaf: vertical boards with gaps, two battens and a brace behind, strap hinges, stud rows, a ring pull
+    dw, dh, nb = 3.0, 4.4, 6
+    leaf, ir = [], []
+    for k in range(nb):
+        w = dw / nb
+        leaf.append(box((w * (k + 0.5), dh / 2 + rnd.uniform(-0.02, 0.02), 0), (w - 0.025, dh - rnd.uniform(0.0, 0.06), 0.12), 0.01))
+    for y in (0.8, 3.6): leaf.append(box((dw / 2, y, -0.1), (dw - 0.15, 0.22, 0.08), 0.01))     # battens (inner side)
+    L = math.hypot(dw - 0.3, 2.6)
+    leaf.append(box((dw / 2, 2.2, -0.1), (L, 0.2, 0.08), 0.01, rot=rot_z(math.atan2(2.6, dw - 0.3))))
+    for y in (0.8, 2.2, 3.6):
+        ir.append(box((1.0, y, 0.075), (2.0, 0.12, 0.025)))                                         # strap hinges
+        ir.append(cyl((0.0, y - 0.15, 0.0), (0.0, y + 0.15, 0.0), 0.06, None, 8))                  # hinge pins
+    for y in (0.4, 1.5, 2.9, 4.0):
+        for k in range(nb): ir.append(cyl((dw / nb * (k + 0.5), y, 0.06), (dw / nb * (k + 0.5), y, 0.1), 0.03, None, 6))   # studs
+    ir.append(at(torus((dw - 0.45, 1.5, 0.12), 0.12, 0.018, 16, 6), Matrix.Identity(4)))
+    part('fort_door', *leaf); part('fort_door_iron', *ir)
+    AO['fort_door'] = (0.3, 0.4)
+    # hewn rock stairs: each step two or three stones, a little uneven, worn down at the middle, on a rubble footing
+    st = []
+    for k in range(9):
+        z0, z1, top = k * 0.62, (k + 1) * 0.62, (k + 1) * 0.4
+        cuts = [-0.55] + sorted(rnd.uniform(-0.25, 0.25) for _ in range(rnd.choice((1, 2)))) + [0.55]
+        for a, b in zip(cuts, cuts[1:]):
+            h = top + rnd.uniform(-0.025, 0.02)
+            ob = box(((a + b) / 2, (h - 0.35 + h) / 2 - 0.0, (z0 + z1) / 2 + rnd.uniform(-0.02, 0.02)), (b - a - 0.02, 0.35, z1 - z0 - 0.015), 0.04, seg=2)
+            displace_noise(ob, 0.012, 9.0, seed=k * 7 + int(a * 100))
+            st.append(ob)
+        st.append(box((0, (top - 0.35) / 2 - 0.15, (z0 + z1) / 2), (1.06, max(0.1, top - 0.35 + 0.3), z1 - z0), 0.02))   # the rubble core under it
+    for k in range(9):                                                                               # the open side: coursed stones following the steps
+        for c in range(k + 1):
+            y0 = -0.2 + c * 0.4 if c else -0.2
+            ob = box((0.5 + rnd.uniform(-0.02, 0.03), y0 + 0.2 + (0.1 if c == 0 else 0), k * 0.62 + 0.31 + rnd.uniform(-0.03, 0.03)),
+                     (0.14 + rnd.uniform(0.0, 0.05), 0.38 + (0.2 if c == 0 else 0), 0.6 - rnd.uniform(0.0, 0.05)), 0.035)
+            displace_noise(ob, 0.012, 8.0, seed=100 + k * 10 + c); st.append(ob)
+    part('fort_stairs', *st)
+    AO['fort_stairs'] = (0.5, 0.45)
+
+# ================================================================= CABLE CAR STATION (alpine)
+# Its own building (map.cableLines[].stations; colliders in shared/map.js): 9 m square, origin at the middle of its
+# ground floor, local +Z toward the line (where the bull wheel stands). A stone plinth, larch-clad walls, windows, a
+# low gable roof with its ridge along Z, so the gable faces the line and the bull wheel's canopy clears it; a doorway
+# in each gable (the platform side +Z, the street side -Z), a sign board over the platform door.
+def build_station():
+    S, T, EAVE = 4.5, 0.4, 4.6
+    base, wall, roof, trim, glass = [], [], [], [], []
+    base.append(box((0, 0.2, 0), (2 * S + 0.15, 1.6, 2 * S + 0.15), 0.04))                         # stone plinth (the lower 1 m)
+    base.append(box((0, -0.55, 0), (2 * S + 0.3, 0.6, 2 * S + 0.3), 0.03))
+    for sz in (-1, 1): base.append(box((0, 0.1, sz * (S + 0.7)), (2.4, 0.8, 1.4), 0.03))           # the step up to each door (top at 0.5; the floor at 1.0)
+    # walls: four boards-clad panels above the plinth with door and window openings (a wall is boxes round its holes)
+    def panel(axis, c, holes):   # holes: list of (u0, u1, y0, y1)
+        us = sorted({-S, S} | {h[0] for h in holes} | {h[1] for h in holes})
+        for u0, u1 in zip(us, us[1:]):
+            ys = [1.0, EAVE]
+            hs = [h for h in holes if h[0] <= u0 + 1e-6 and h[1] >= u1 - 1e-6]
+            for h in hs: ys += [h[2], h[3]]
+            ys = sorted(set(ys))
+            for y0, y1 in zip(ys, ys[1:]):
+                if any(h[2] <= y0 + 1e-6 and h[3] >= y1 - 1e-6 for h in hs): continue
+                cu, su = (u0 + u1) / 2, u1 - u0
+                wall.append(box((cu, (y0 + y1) / 2, c) if axis == 'x' else (c, (y0 + y1) / 2, cu), (su, y1 - y0, T) if axis == 'x' else (T, y1 - y0, su)))
+    door, win = (-0.8, 0.8, 1.0, 3.3), [(-3.4, -1.9, 2.0, 3.4), (1.9, 3.4, 2.0, 3.4)]
+    panel('x', S - T / 2, [door] + win)                                                             # the platform gable (+Z)
+    panel('x', -S + T / 2, [door] + win)                                                            # the street gable (-Z)
+    panel('z', S - T / 2, [(-3.0, -1.2, 2.0, 3.4), (1.2, 3.0, 2.0, 3.4)])                           # the long sides
+    panel('z', -S + T / 2, [(-3.0, -1.2, 2.0, 3.4), (1.2, 3.0, 2.0, 3.4)])
+    # gable triangles over the eaves, boarded
+    for sz in (-1, 1):
+        tri = [(-S, EAVE), (S, EAVE), (0, EAVE + S * 0.47)]
+        wall.append(loft([[(x, y, sz * (S - T / 2) + d) for x, y in tri] for d in (-T / 2, T / 2)], sharp=30, name='gable'))
+    # the roof: two slopes with a deep overhang, a ridge cap; the platform end lower over the bull wheel's side
+    O = 1.0
+    for sx in (-1, 1):
+        roof.append(box((sx * (S + O) / 2, EAVE + (S + O) / 2 * 0.47 - 0.05, 0), (S + O + 0.1, 0.18, 2 * S + 1.2), 0.0, rot=rot_z(-sx * math.atan(0.47))))
+    roof.append(box((0, EAVE + S * 0.47 + 0.12, 0), (0.35, 0.18, 2 * S + 1.25), 0.03))
+    # trim: corner boards, window frames, doors, a sign board, the rope portal's frame on the platform gable
+    for sx in (-1, 1):
+        for sz in (-1, 1): trim.append(box((sx * (S - 0.05), (1.0 + EAVE) / 2, sz * (S - 0.05)), (0.22, EAVE - 1.0, 0.22)))
+    def frame(axis, c, u0, u1, y0, y1, out):
+        for (a, b, ya, yb) in ((u0 - 0.08, u0, y0, y1), (u1, u1 + 0.08, y0, y1), (u0 - 0.08, u1 + 0.08, y0 - 0.1, y0), (u0 - 0.08, u1 + 0.08, y1, y1 + 0.08)):
+            cu, su = (a + b) / 2, b - a
+            trim.append(box((cu, (ya + yb) / 2, c + out * 0.05) if axis == 'x' else (c + out * 0.05, (ya + yb) / 2, cu), (su, yb - ya, 0.1) if axis == 'x' else (0.1, yb - ya, su)))
+        g0 = box(((u0 + u1) / 2, (y0 + y1) / 2, c) if axis == 'x' else (c, (y0 + y1) / 2, (u0 + u1) / 2), (u1 - u0, y1 - y0, 0.04) if axis == 'x' else (0.04, y1 - y0, u1 - u0))
+        glass.append(g0)
+    for sz in (-1, 1):
+        for w in win: frame('x', sz * (S - T / 2), w[0], w[1], w[2], w[3], sz)
+    for sx in (-1, 1):
+        for w in ((-3.0, -1.2, 2.0, 3.4), (1.2, 3.0, 2.0, 3.4)): frame('z', sx * (S - T / 2), w[0], w[1], w[2], w[3], sx)
+    for sz in (-1, 1):
+        trim.append(box((0, 2.15, sz * (S - T / 2) + sz * 0.05), (1.9, 0.1, 0.1)))               # door heads
+        trim.append(box((0, 3.95, sz * (S + 0.05)), (3.6, 0.55, 0.08)))                           # sign boards
+    part('cable_station_base', *base); part('cable_station', *wall); part('cable_station_roof', *roof); part('cable_station_trim', *trim); part('cable_station_glass', *glass)
+    AO['cable_station'] = (0.8, 0.4); AO['cable_station_base'] = (0.8, 0.4)
+
 # ---------------------------------------------------------------- build everything
 ONLY = argv[argv.index('--only') + 1] if '--only' in argv else None      # e.g. --only jeep: build just that (preview only, nothing written)
 VAR = 'b' if '--b' in argv else ''      # with --only: preview the second team's variant
@@ -2397,13 +2532,15 @@ elif ONLY == 'oil':
 elif ONLY == 'radar':
     build_radar()
 elif ONLY == 'cable':
-    build_cablecar()
+    build_cablecar(); build_station()
+elif ONLY == 'fort':
+    build_fort()
 else:
     build_head(); build_scarf(); build_helmet(); build_torso(); build_vest(); build_limbs(); build_boot(); build_hands()
     build_rifle(); build_launcher(); build_small_arms()
     build_tank(); build_wheels(); build_jeep(); build_heli()
     build_jeep_b(); build_tank_b(); build_heli_b()
-    build_props(); build_oilfield(); build_radar(); build_cablecar()
+    build_props(); build_oilfield(); build_radar(); build_cablecar(); build_station(); build_fort()
     export()
 
 # ---------------------------------------------------------------- optional preview renders (workbench)
@@ -2451,12 +2588,20 @@ if PREVIEW:
         'radar': [('radar_tower', (0.5, 0.48, 0.44, 1), None), ('radar_trim', (0.2, 0.2, 0.2, 1), None), ('radome', (0.85, 0.85, 0.83, 1), None),
                   ('radar_mast', (0.3, 0.31, 0.3, 1), Matrix.Translation((14, 0, 0))), ('radar_head', (0.25, 0.25, 0.25, 1), Matrix.Translation((14, 7, 0))),
                   ('radar_antenna', (0.65, 0.66, 0.63, 1), Matrix.Translation((14, 7, 0))), ('radar_aerial', (0.3, 0.3, 0.3, 1), Matrix.Translation((-9, 0, 6)))],
+        'fort': [('fort_tower', (0.66, 0.53, 0.38, 1), Matrix.Translation((-9, 0, -9))), ('fort_timber', (0.2, 0.14, 0.09, 1), Matrix.Translation((-9, 0, -9))),
+                 ('fort_gate', (0.66, 0.53, 0.38, 1), None), ('fort_gate_timber', (0.2, 0.14, 0.09, 1), None),
+                 ('fort_door', (0.32, 0.22, 0.13, 1), Matrix.Translation((-3, 0, 1.2)) @ Matrix.Rotation(-1.45, 4, 'Y')), ('fort_door_iron', (0.1, 0.1, 0.1, 1), Matrix.Translation((-3, 0, 1.2)) @ Matrix.Rotation(-1.45, 4, 'Y')),
+                 ('fort_door', (0.32, 0.22, 0.13, 1), Matrix.Translation((3, 0, 1.2)) @ Matrix.Rotation(-1.69, 4, 'Y')), ('fort_door_iron', (0.1, 0.1, 0.1, 1), Matrix.Translation((3, 0, 1.2)) @ Matrix.Rotation(-1.69, 4, 'Y')),
+                 ('fort_stairs', (0.55, 0.5, 0.44, 1), Matrix.Translation((8, 0, 0)))],
+        'station': [('cable_station_base', (0.45, 0.44, 0.42, 1), None), ('cable_station', (0.46, 0.32, 0.2, 1), None), ('cable_station_roof', (0.22, 0.23, 0.24, 1), None),
+                    ('cable_station_trim', (0.85, 0.84, 0.8, 1), None), ('cable_station_glass', (0.1, 0.13, 0.16, 1), None)],
         'cable': [('gondola_body', (0.62, 0.05, 0.04, 1), None), ('gondola_band', (0.85, 0.62, 0.05, 1), None), ('gondola_roof', (0.85, 0.85, 0.82, 1), None),
                   ('gondola_dark', (0.15, 0.15, 0.16, 1), None), ('gondola_hanger', (0.15, 0.15, 0.16, 1), None),
                   ('cable_pylon', (0.7, 0.48, 0.08, 1), Matrix.Translation((6, 0, 0)) @ Matrix.Diagonal((1, 9, 1, 1))), ('cable_crosshead', (0.7, 0.48, 0.08, 1), Matrix.Translation((6, 9, 0))),
                   ('cable_sheaves', (0.5, 0.09, 0.07, 1), Matrix.Translation((6, 9, 0))), ('cable_bullwheel_frame', (0.7, 0.48, 0.08, 1), Matrix.Translation((-6, 0, 0))),
                   ('cable_bullwheel', (0.5, 0.09, 0.07, 1), Matrix.Translation((-6, 0, 0))), ('cable_gantry', (0.7, 0.48, 0.08, 1), Matrix.Translation((0, 6, 6)))],
     }
+    if ONLY == 'cable': SETS['cable'] = SETS['cable'] + [(n, c, (M or Matrix.Identity(4)) if False else Matrix.Translation((0, 0, -14)) @ (M or Matrix.Identity(4))) for n, c, M in SETS['station']]
     if ONLY in SETS:
         SCENE.display.shading.color_type = 'OBJECT'
         whole = []

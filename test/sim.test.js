@@ -1204,7 +1204,12 @@ test('desert: a ruined fort and a radar station on their flags; a breach brings 
     const walls = m.boxes.filter((b) => b.surface === 'fort' && b.kind === KIND.WALL);
     assert.ok(walls.length > 80, `${lvl}: curtain walls (${walls.length} blocks)`);
     assert.ok(m.boxes.filter((b) => b.surface === 'fortstep').length >= 36, `${lvl}: stairs up all four walls`);
-    assert.equal(m.buildings.filter((b) => b.fort).length, 4, `${lvl}: four corner towers`);
+    assert.equal(m.fort.towers.length, 4, `${lvl}: four corner towers`);
+    assert.equal(m.fort.gates.length, 2, `${lvl}: two gatehouses`);
+    assert.ok(m.fort.gates.every((g) => g.doors.length === 2), `${lvl}: each with its two doors`);
+    assert.equal(m.fort.stairs.length, 4, `${lvl}: stairs up every wall`);
+    // whole all the way round: every wall column but the gatehouses' has its three courses
+    assert.ok(walls.filter((b) => b.max[1] - b.min[1] >= 1.1).length >= 3 * (4 * 10 - 2 * 5), `${lvl}: the walls stand whole`);
     const F = m.flags[m.fort.flag];
     assert.ok(Math.hypot(F.x - m.fort.x, F.z - m.fort.z) < 1);
   }

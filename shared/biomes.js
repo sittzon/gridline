@@ -33,7 +33,7 @@ export const BIOMES = {
     structures: { town: true, farms: false, masts: true, cableCar: true },
     terrain: { alpine: 1, riverWidth: 0.7 },
     trees: { pine: 0.86, pineHigh: 0.14, broadleaf: 0.86 },   // spruce, a few birches
-    snow: 1, grass: 0.22,                                   // snow cover; grass: what pokes through (density)
+    snow: 1, grass: 0.1,                                    // snow cover; grass: the share of clumps poking through
     houses: { roofPitch: 0.55, timber: 0.85 },              // chalets: steep roofs, timbered upper storeys
     palette: {
       grassA: [0.07, 0.08, 0.05], grassB: [0.17, 0.16, 0.1],
@@ -51,7 +51,7 @@ export const BIOMES = {
     structures: { town: true, farms: false, masts: true, oilField: true, fort: true },   // fort: the ruined fortress and the radar station
     terrain: { desert: 1, dry: 1 },
     trees: { pine: 0, pineHigh: 0, broadleaf: 1, palm: 1 },   // palms by the water and in town; acacia scrub (broadleaf) elsewhere
-    snow: 0, grass: 0.3, sand: 1,
+    snow: 0, grass: 0.12, sand: 1,
     houses: { flat: 1, chimney: 0, timber: 0, tints: [[0.74, 0.6, 0.44], [0.8, 0.68, 0.52], [0.68, 0.54, 0.4], [0.84, 0.76, 0.62], [0.72, 0.62, 0.5]] },   // mud brick and lime plaster
     palette: {
       grassA: [0.2, 0.17, 0.08], grassB: [0.34, 0.28, 0.14],

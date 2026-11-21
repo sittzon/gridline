@@ -53,13 +53,14 @@ export class ShapeWriter {
   get cap() { return this.buckets[0].cap; }
   reset() { for (const b of this.buckets) b.n = 0; }
   // writes parent * T(ox,oy,oz) * S(sx,sy,sz); tx/ty taper the cross-section toward local +Z
-  box(parent, ox, oy, oz, sx, sy, sz, col, mat, shape = BOX, tx = 0, ty = 0) {
+  // info: a value for the material in the instance's iM2.w (MAT.PAINT: how worn the paint is, 0..1)
+  box(parent, ox, oy, oz, sx, sy, sz, col, mat, shape = BOX, tx = 0, ty = 0, info = 0) {
     const b = this.buckets[shape] || this.bucket(shape);
     if (b.n >= b.cap) return;
     mat4.compose(T, ox, oy, oz, 0, 0, 0, sx, sy, sz);
     const o = b.n * BOX_STRIDE;
     mulInto(A, parent, T);
-    A[3] = tx; A[7] = ty;
+    A[3] = tx; A[7] = ty; A[11] = info;
     b.data.set(A, o);
     b.data[o + 16] = col[0]; b.data[o + 17] = col[1]; b.data[o + 18] = col[2]; b.data[o + 19] = mat;
     b.n++;

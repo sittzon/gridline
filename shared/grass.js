@@ -4,6 +4,7 @@
 // the server (bots) knows where the long grass is. The hashes run in float32 like the GPU's, so the drifts land where
 // players see them. Standing wheat counts as the tallest cover there is.
 import { smoothstep, clamp } from './math.js';
+import { biome } from './biomes.js';
 
 const f = Math.fround;
 const fract = (v) => f(v - Math.floor(v));
@@ -44,6 +45,7 @@ export function grassCover(map, x, z) {
     const dx = t.x - x, dz = t.z - z;
     if (Math.abs(dx) < t.r && Math.abs(dz) < t.r && dx * dx + dz * dz < t.r * t.r) { k *= 0.3; break; }
   }
+  k *= biome(map.biome).grass ?? 1;   // the biome's grass: the desert's and the winter's thin cover hides little
   const meadow = smoothstep(0.30, 0.55, vnoise(x * 0.07, z * 0.07)) * 0.85 + 0.15;   // where the grass grows thick
   const tall = smoothstep(0.58, 0.8, vnoise(x * 0.035 + 23, z * 0.035 + 23));        // drifts of tall seed grass
   return clamp(smoothstep(0.35, 0.9, meadow) * (0.45 + 0.55 * tall) * k, 0, 1);

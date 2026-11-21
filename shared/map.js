@@ -1404,75 +1404,95 @@ export function createMap(source = 1337) {
   // the oil field's flag (B.structures.oilField): of the flags that aren't the town, the one nearest the middle of the
   // map - fought over - titled Oil Field; no houses on it (oil field below)
   // ---------- The ruined fortress (desert) ----------
-  // Round the fort flag: a square of mud-brick curtain walls 32 m a side - destructible blocks in courses on their own
-  // (no building: each course rests on the one below, so a breach brings down what's above it), a wall walk with
-  // merlons along the outer edge, stairs up the inside face - four corner towers (two-storey houses, some roofless
-  // ruins), a gateway toward the map's middle and gaps wherever a road runs in. Long neglect: stretches worn down to a
-  // course or two, a breach or two in every side, rubble at their feet. map.fort: { x, z, half }. Own stream.
+  // Round the fort flag, 32 m a side: adobe curtain walls, whole all the way round - destructible blocks in courses on
+  // their own (no building: each course rests on the one below; span 0, so a column comes down when its base goes) -
+  // with merlons along the outer edge of the wall walk (a few gone); a round tower at each corner whose top is a step
+  // up from the walk; two gatehouses where the roads come in (else facing the map's middle and the far side), each a
+  // pair of pylons and an arched lintel with its two big wooden doors standing open against the inside; hewn rock
+  // stairs up the inside of every wall. The client draws the towers, gatehouses, doors and stairs from Blender models
+  // (map.fort: towers, gates, stairs); their colliders here. Own stream.
   let fort = null;
   function buildFort(f) {
     const fr = mulberry32((seed ^ 0x1b873593) >>> 0), H = 16, T = 1.4, TW = 6, COL = 2, COURSE = [[0, 1.2], [1.2, 2.4], [2.4, 3.6]], TOP = 3.6;
-    const MUD = [0.66, 0.53, 0.38], paint = (id, surf) => { boxes[id].surface = surf; if (boxes[id].kind === KIND.WALL) boxes[id].span = 0; return id; };   // (span 0: a column comes down when its base goes - no arches over a breach)
-    fort = { x: f.x, z: f.z, half: H, flag: f.id };
+    const MUD = [0.66, 0.53, 0.38], paint = (id, surf) => { boxes[id].surface = surf; if (boxes[id].kind === KIND.WALL) boxes[id].span = 0; return id; };
+    const hide = (id) => { boxes[id].ghost = true; return id; };
     const cx = Math.round(f.x), cz = Math.round(f.z);
-    // the corner towers
+    fort = { x: cx, z: cz, half: H, flag: f.id, towers: [], gates: [], stairs: [] };
+    const n = Math.round((2 * H - 2 * TW) / COL);   // wall columns per side between the towers (10)
+    // the round corner towers: centred 3 m in from each corner, solid up to their platform at 4.0, merlons round the
+    // outward quarter (the model's local +X / +Z, turned to face out)
     for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
-      const x0 = sx < 0 ? cx - H : cx + H - TW, z0 = sz < 0 ? cz - H : cz + H - TW;
-      const doorWall = fr() < 0.5 ? (sz < 0 ? 1 : 0) : (sx < 0 ? 3 : 2);   // a door on one of its two inner sides
-      placeHouse(x0, z0, TW, TW, f.y, { storeys: 2, cond: fr() < 0.4 ? 2 : 1, roof: 'flat', doorWall, noPartition: true, chimney: false, tint: MUD, fort: true });
-      buildings[buildings.length - 1].fort = true;
+      const tx = cx + sx * (H - 3), tz = cz + sz * (H - 3), yaw = sx > 0 ? (sz > 0 ? 0 : Math.PI / 2) : (sz > 0 ? -Math.PI / 2 : Math.PI);
+      const g = Math.min(heightAt(tx - 3, tz - 3), heightAt(tx + 3, tz + 3), heightAt(tx - 3, tz + 3), heightAt(tx + 3, tz - 3), f.y) - 0.4;
+      for (const [hx, hz] of [[3.2, 1.6], [1.6, 3.2], [2.6, 2.6]]) hide(paint(addBox(tx - hx, g, tz - hz, tx + hx, f.y + 4.0, tz + hz, KIND.LANDMARK, 0), 'fort'));
+      const c = Math.cos(yaw), sn = Math.sin(yaw);
+      for (const th of [0, 30, 60, 90]) {
+        const a = th * Math.PI / 180, lx = Math.cos(a) * 2.95, lz = Math.sin(a) * 2.95, wx = tx + lx * c + lz * sn, wz = tz - lx * sn + lz * c;
+        hide(paint(addBox(wx - 0.4, f.y + 4.0, wz - 0.4, wx + 0.4, f.y + 5.1, wz + 0.4, KIND.LANDMARK, 0), 'fort'));
+      }
+      fort.towers.push({ x: tx, z: tz, y: f.y, yaw });
+      rects.push([tx - 3.8, tz - 3.8, tx + 3.8, tz + 3.8]);
     }
-    // the gate: in the side facing the map's middle
-    const gateSide = Math.abs(f.x) > Math.abs(f.z) ? (f.x > 0 ? 0 : 1) : (f.z > 0 ? 2 : 3);   // 0 west 1 east 2 north 3 south
-    const sides = [   // [axis, fixed coordinate of the wall's outer face, inward sign]
+    const sides = [   // [axis the wall runs along, fixed coordinate of its outer face, inward sign]
       ['z', cx - H, 1], ['z', cx + H, -1], ['x', cz - H, 1], ['x', cz + H, -1],
     ];
-    const n = Math.round((2 * H - 2 * TW) / COL);
+    const a0 = (axis) => (axis === 'z' ? cz : cx) - H + TW;
+    // the gates: on the sides the roads cross (at the crossing), else facing the map's middle and the far side
+    const gateAt = new Map();
     sides.forEach(([axis, c0, inward], si) => {
-      // course heights along this side: a random walk, worn down here and there, a breach or two right to the ground
-      const hts = [];
-      let h = 3;
-      for (let k = 0; k < n; k++) { const r = fr(); h = r < 0.62 ? 3 : r < 0.8 ? Math.max(1, h - 1) : r < 0.92 ? Math.max(0, h - 2) : h; hts.push(h); }
-      if (!hts.includes(0)) hts[1 + Math.floor(fr() * (n - 2))] = 0;
-      const gate = si === (gateSide === 0 ? 0 : gateSide === 1 ? 1 : gateSide === 2 ? 2 : 3);
-      const a0 = (axis === 'z' ? cz : cx) - H + TW;
-      const wl0 = Math.min(c0, c0 + inward * T), wl1 = Math.max(c0, c0 + inward * T);
-      const stairAt = 2 + Math.floor(fr() * (n - 6));   // the stairs: against the inner face where the wall is whole
-      for (let k = 0; k < n; k++) {
-        const u0 = a0 + k * COL, u1 = u0 + COL, um = (u0 + u1) / 2;
-        const [mx, mz] = axis === 'z' ? [(wl0 + wl1) / 2, um] : [um, (wl0 + wl1) / 2];
-        if (gate && (k === n / 2 - 1 || k === n / 2)) continue;   // the gateway (two columns)
-        if (nearRoad(mx, mz, 0.6)) continue;                       // where a road runs in
-        let ht = hts[k];
-        if (k >= stairAt && k < stairAt + 3) ht = 3;               // (the wall walk the stairs climb to is whole)
-        if (gate && (k === n / 2 - 2 || k === n / 2 + 1)) ht = 3;  // the gate piers stand
-        const g = Math.min(heightAt(mx, mz), f.y) - 0.35;
-        for (let r = 0; r < ht; r++) {
-          const ya = r === 0 ? g : f.y + COURSE[r][0], yb = f.y + COURSE[r][1];
-          paint(axis === 'z' ? addBox(wl0, ya, u0, wl1, yb, u1, KIND.WALL, 140, -1, MUD) : addBox(u0, ya, wl0, u1, yb, wl1, KIND.WALL, 140, -1, MUD), 'fort');
-        }
-        if (ht === 3 && fr() < 0.75) {   // a merlon on the outer edge of the wall walk
-          const o0 = Math.min(c0, c0 + inward * 0.55), o1 = Math.max(c0, c0 + inward * 0.55), m0 = u0 + 0.5, m1 = u1 - 0.5;
-          paint(axis === 'z' ? addBox(o0, f.y + TOP, m0, o1, f.y + TOP + 0.9, m1, KIND.WALL, 60, -1, MUD) : addBox(m0, f.y + TOP, o0, m1, f.y + TOP + 0.9, o1, KIND.WALL, 60, -1, MUD), 'fort');
-        }
-        if (ht === 0 || (ht === 1 && fr() < 0.5)) {   // rubble at the foot of a breach, spilling both ways
-          for (let j = 0; j < 3; j++) {
-            const off = (fr() - 0.3) * 3.2 * inward, al = um + (fr() - 0.5) * 1.6, s2 = 0.35 + fr() * 0.4;
-            const [rx, rz] = axis === 'z' ? [c0 + off, al] : [al, c0 + off], gy = heightAt(rx, rz);
-            paint(addBox(rx - s2, gy - 0.1, rz - s2, rx + s2, gy + s2 * 0.9, rz + s2, KIND.LANDMARK, 0), 'fort');
-          }
-        }
-      }
-      // the stairs up the inner face: nine steps along the wall to the walk
-      const iFace = c0 + inward * T, steps = 9, rise = TOP / steps, run = 0.62, s0 = a0 + stairAt * COL + 0.2;
-      for (let k = 0; k < steps; k++) {
-        const ua = s0 + k * run, ub = ua + run, v0 = Math.min(iFace, iFace + inward * 1.1), v1 = Math.max(iFace, iFace + inward * 1.1);
-        paint(axis === 'z' ? addBox(v0, f.y - 0.2, ua, v1, f.y + rise * (k + 1), ub, KIND.LANDMARK, 0) : addBox(ua, f.y - 0.2, v0, ub, f.y + rise * (k + 1), v1, KIND.LANDMARK, 0), 'fortstep');
-      }
-      const r0 = axis === 'z' ? [wl0 - 0.5, a0, wl1 + 0.5, a0 + n * COL] : [a0, wl0 - 0.5, a0 + n * COL, wl1 + 0.5];
-      rects.push(r0);
+      const hits = [];
+      for (let k = 2; k <= n - 3; k++) { const um = a0(axis) + (k + 0.5) * COL, v = c0 + inward * T / 2; if (nearRoad(axis === 'z' ? v : um, axis === 'z' ? um : v, 1.5)) hits.push(k); }
+      if (hits.length) gateAt.set(si, hits[hits.length >> 1]);
     });
-    rects.push([cx - H - 0.5, cz - H - 0.5, cx - H + 0.5, cz + H + 0.5]);   // (keeps houses and props off the line of the walls)
+    const order = [...gateAt.keys()].slice(0, 2);
+    const mid = Math.abs(f.x) > Math.abs(f.z) ? (f.x > 0 ? 0 : 1) : (f.z > 0 ? 2 : 3);
+    for (const si of [mid, mid ^ 1]) if (order.length < 2 && !order.includes(si)) order.push(si);
+    const gates = new Map(order.map((si) => [si, gateAt.get(si) ?? n / 2]));
+    sides.forEach(([axis, c0, inward], si) => {
+      const A0 = a0(axis), wl0 = Math.min(c0, c0 + inward * T), wl1 = Math.max(c0, c0 + inward * T), iFace = c0 + inward * T;
+      const kg = gates.get(si);
+      const P = (u, v) => (axis === 'z' ? [v, u] : [u, v]);   // (along, across) -> world x, z
+      const B = (u0, u1, v0, v1, y0, y1, kind, hp) => axis === 'z' ? addBox(Math.min(v0, v1), y0, Math.min(u0, u1), Math.max(v0, v1), y1, Math.max(u0, u1), kind, hp, -1, kind === KIND.WALL ? MUD : null)
+        : addBox(Math.min(u0, u1), y0, Math.min(v0, v1), Math.max(u0, u1), y1, Math.max(v0, v1), kind, hp, -1, kind === KIND.WALL ? MUD : null);
+      for (let k = 0; k < n; k++) {
+        if (kg !== undefined && k >= kg - 2 && k <= kg + 2) continue;   // the gatehouse
+        const u0 = A0 + k * COL - (k === 0 ? 1.2 : 0), u1 = A0 + (k + 1) * COL + (k === n - 1 ? 1.2 : 0), [mx, mz] = P((u0 + u1) / 2, (wl0 + wl1) / 2);   // (the end columns run on into the towers)
+        const g = Math.min(heightAt(mx, mz), f.y) - 0.35;
+        for (let r = 0; r < 3; r++) paint(B(u0, u1, wl0, wl1, r === 0 ? g : f.y + COURSE[r][0], f.y + COURSE[r][1], KIND.WALL, 140), 'fort');
+        if (fr() < 0.85) {   // a merlon on the outer edge of the walk (a few have crumbled away)
+          const m0 = A0 + k * COL + 0.5, m1 = A0 + (k + 1) * COL - 0.5;
+          paint(B(m0, m1, c0, c0 + inward * 0.55, f.y + TOP, f.y + TOP + 0.9, KIND.WALL, 60), 'fort');
+        }
+      }
+      if (kg !== undefined) {
+        // the gatehouse: two pylons over columns kg-2 and kg+2, a 6 m opening between them, the lintel over it
+        const g0 = A0 + (kg - 1) * COL, g1 = A0 + (kg + 2) * COL, um = (g0 + g1) / 2, vm = c0 + inward * T / 2;
+        const gy = Math.min(heightAt(...P(um, vm)), f.y) - 0.4;
+        for (const [p0, p1] of [[g0 - 2, g0], [g1, g1 + 2]]) hide(paint(B(p0, p1, c0 - inward * 0.5, iFace + inward * 0.5, gy, f.y + 6.0, KIND.LANDMARK, 0), 'fortgate'));
+        hide(paint(B(g0, g1, c0, iFace, f.y + 4.8, f.y + 6.0, KIND.LANDMARK, 0), 'fortgate'));
+        // the doors, standing open against the inside: thin colliders along the passage's sides
+        const nx = axis === 'z' ? inward : 0, nz = axis === 'z' ? 0 : inward, doors = [];
+        for (const hu of [g0, g1]) {
+          const du = hu + (hu === g0 ? 0.12 : -0.12);
+          hide(paint(B(du - 0.08, du + 0.08, iFace, iFace + inward * 3.0, f.y, f.y + 4.4, KIND.LANDMARK, 0), 'fortdoor'));
+          const [hx, hz] = P(hu + (hu === g0 ? 0.06 : -0.06), iFace);
+          doors.push({ x: hx, z: hz, yaw: Math.atan2(-nz, nx), side: hu === g0 ? -1 : 1 });   // the leaf's +X turned inward
+        }
+        const [gx, gz] = P(um, vm);
+        fort.gates.push({ x: gx, z: gz, y: f.y, yaw: Math.atan2(nx, nz), doors });
+      }
+      // the rock stairs up the inner face: nine steps along the wall, clear of the gatehouse
+      const free = [];
+      for (let k = 1; k + 3 <= n - 1; k++) if (kg === undefined || k + 3 < kg - 2 || k > kg + 2) free.push(k);
+      const ks = free[Math.floor(fr() * free.length)] ?? 1;
+      // (they climb whichever way along the wall puts the model's open side - its local +X - toward the fort's middle)
+      const steps = 9, rise = TOP / steps, run = 0.62, v0 = iFace, v1 = iFace + inward * 1.1, asc = axis === 'z' ? inward : -inward;
+      const s0 = asc > 0 ? A0 + ks * COL + 0.2 : A0 + ks * COL + 0.2 + steps * run;
+      for (let k = 0; k < steps; k++) hide(paint(B(s0 + asc * k * run, s0 + asc * (k + 1) * run, v0, v1, f.y - 0.2, f.y + rise * (k + 1), KIND.LANDMARK, 0), 'fortstep'));
+      const [sx_, sz_] = P(s0, (v0 + v1) / 2);
+      fort.stairs.push({ x: sx_, z: sz_, y: f.y, yaw: axis === 'z' ? (asc > 0 ? 0 : Math.PI) : (asc > 0 ? Math.PI / 2 : -Math.PI / 2) });
+      rects.push(axis === 'z' ? [wl0 - 0.5, A0 - 1.2, wl1 + 0.5, A0 + n * COL + 1.2] : [A0 - 1.2, wl0 - 0.5, A0 + n * COL + 1.2, wl1 + 0.5]);
+    });
   }
 
   // ---------- The radar station (desert) ----------
@@ -1822,12 +1842,33 @@ export function createMap(source = 1337) {
   const cableSpans = [], cableLines = [];
   const pistes = [];   // cleared swathes (the lines' corridors, the ski piste below): trees and bushes keep off them
   if (summits.length) {
-    const fits = (cx, cz) => { const x0 = Math.round(cx - 5), z0 = Math.round(cz - 4); return !overlaps(x0, z0, x0 + 10, z0 + 8, 0.8) && !rectNearRoad(x0, z0, x0 + 10, z0 + 8, 0.6); };
-    const station = (cx, cz, y, faceX, faceZ) => {   // 10 x 8, its door toward (faceX, faceZ)
-      const x0 = Math.round(cx - 5), z0 = Math.round(cz - 4);
-      const dx = faceX - (x0 + 5), dz = faceZ - (z0 + 4), doorWall = Math.abs(dx) > Math.abs(dz) ? (dx > 0 ? 3 : 2) : (dz > 0 ? 1 : 0);
-      placeHouse(x0, z0, 10, 8, y, { doorWall, cond: 0, storeys: 1, noPartition: true, chimney: false, roof: 'flat' });
-      return { x: x0 + 5, z: z0 + 4, y, top: y + 5.2, b: buildings[buildings.length - 1] };
+    const fits = (cx, cz) => { const x0 = cx - 4.5, z0 = cz - 4.5; return !overlaps(x0, z0, x0 + 9, z0 + 9, 0.8) && !rectNearRoad(x0, z0, x0 + 9, z0 + 9, 0.6); };
+    // a station: its own building (the cable_station model: 9 m square, a stone plinth to 1 m - the floor - with a step
+    // up at each door, larch walls to the eaves at 4.6, a low gable roof), its gable and platform door toward
+    // (faceX, faceZ), the street door opposite. Indestructible; the colliders under the model are boxes.
+    const stations = [];
+    const station = (cx, cz, y, faceX, faceZ) => {
+      const dx = faceX - cx, dz = faceZ - cz, yaw = Math.abs(dx) > Math.abs(dz) ? (dx > 0 ? Math.PI / 2 : -Math.PI / 2) : (dz > 0 ? 0 : Math.PI);
+      const c = Math.round(Math.cos(yaw)), sn = Math.round(Math.sin(yaw));
+      const L = (x0, x1, y0, y1, z0, z1, surf) => {   // a box in the station's frame (local +Z to the platform), turned to the world
+        const xs = [x0 * c + z0 * sn, x1 * c + z1 * sn, x0 * c + z1 * sn, x1 * c + z0 * sn], zs = [-x0 * sn + z0 * c, -x1 * sn + z1 * c, -x0 * sn + z1 * c, -x1 * sn + z0 * c];
+        const id = addBox(cx + Math.min(...xs), y + y0, cz + Math.min(...zs), cx + Math.max(...xs), y + y1, cz + Math.max(...zs), KIND.LANDMARK, 0);
+        boxes[id].surface = surf; boxes[id].ghost = true;
+        return id;
+      };
+      const S = 4.5, T = 0.4, E = 4.6, g = Math.min(heightAt(cx - S, cz - S), heightAt(cx + S, cz + S), heightAt(cx - S, cz + S), heightAt(cx + S, cz - S), y) - y - 0.3;
+      L(-S, S, g, 1.0, -S, S, 'stone');                                        // the plinth: the floor at 1 m
+      for (const sz of [-1, 1]) L(-1.2, 1.2, g, 0.5, sz > 0 ? S : -S - 1.4, sz > 0 ? S + 1.4 : -S, 'stone');   // the step up to each door
+      for (const sx of [-1, 1]) L(sx > 0 ? S - T : -S, sx > 0 ? S : -S + T, 1.0, E, -S, S, 'station');   // the long walls
+      for (const sz of [-1, 1]) {                                               // the gables, a doorway in each
+        const z0 = sz > 0 ? S - T : -S, z1 = sz > 0 ? S : -S + T;
+        L(-S + T, -0.8, 1.0, E, z0, z1, 'station'); L(0.8, S - T, 1.0, E, z0, z1, 'station'); L(-0.8, 0.8, 3.3, E, z0, z1, 'station');
+      }
+      const roof = L(-S - 0.5, S + 0.5, E, E + 0.4, -S - 0.5, S + 0.5, 'station');
+      L(-2.2, 2.2, E + 0.4, E + 1.7, -S, S, 'station');                         // under the ridge
+      stations.push({ x: cx, z: cz, y, yaw });
+      rects.push([cx - S - 1.5, cz - S - 1.5, cx + S + 1.5, cz + S + 1.5]);
+      return { x: cx, z: cz, y, top: y + 5.2, roof };
     };
     const paint = (id, surf) => { boxes[id].surface = surf; return id; };
     const LAT = [-3.1, -1.9, -0.8, 0, 0.8, 1.9, 3.1];   // across both tracks: the cabins hang 1.9 m out, 2.2 m wide
@@ -1935,7 +1976,7 @@ export function createMap(source = 1337) {
       cableLines.push({ team: m.team, pts: supports.map((q) => [q.x, q.y, q.z]), cum: supports.map((q) => q.s), len: total, yaw, right: [px, pz], lo: { x: lo.x, z: lo.z }, hi: { x: hi.x, z: hi.z, y: hi.y }, summit: m,
         // for the client's models: the pylons (column foot and top), the bull wheels, the hold-down gantries
         pylons: supports.filter((q) => q.col).map((q) => ({ x: q.x, z: q.z, y0: q.col[0], y1: q.col[1] })), wheels: wheels.map((w) => ({ x: w.x, z: w.z, base: w.base })),
-        gantries: gantries.map((q) => ({ x: q.x, z: q.z, beam: q.beam, posts: q.posts })) });
+        gantries: gantries.map((q) => ({ x: q.x, z: q.z, beam: q.beam, posts: q.posts })), stations: stations.splice(0) });
       pistes.push({ pts: [[wheels[0].x, wheels[0].z], [wheels[1].x, wheels[1].z]], half: 6.5, cable: true });   // the cleared corridor
     }
   }

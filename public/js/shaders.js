@@ -1056,6 +1056,44 @@ void main(){
       spec += algae * 0.25; gloss += algae * 30.0;
       ao *= 0.75 + 0.25 * smoothstep(-0.5, 2.0, wl);
     }
+  } else if (mat == 26) { // painted steel (cable cars, pumpjacks): enamel with a soft sheen, uneven where it was
+    // brushed, faded by the sun; chipped through to red-oxide primer and rust on the exposed parts, rust run-off down
+    // the upright faces, grime settled in the crevices (the baked occlusion). vInfo: how worn, 0 new .. 1 neglected
+    vec3 q = partCoord();
+    float wear = clamp(vInfo, 0.0, 1.0);
+    float lum = dot(alb, vec3(0.3, 0.55, 0.15));
+    alb *= 0.93 + 0.1 * vnoise(q.xz * 1.3 + q.y * 0.4) + 0.04 * vnoise(q.xy * 9.0);                       // brushed, uneven coats
+    alb = mix(alb, vec3(lum) * vec3(1.12, 1.06, 0.96) + 0.04, wear * 0.22 * smoothstep(0.0, 0.8, n.y + 0.4));   // sun-faded, most on top
+    float cav = 1.0 - smoothstep(0.45, 0.97, vAO);                                                      // crevices and undersides
+    float chipN = vnoise(q.xy * 3.0 + q.z * 2.0) * 0.35 + vnoise(q.zy * 16.0 + q.x * 5.0) * 0.35 + vnoise(q.xz * 41.0 + q.y * 7.0) * 0.3;   // clustered, small, ragged
+    float chip = smoothstep(0.8, 0.83, chipN + wear * 0.1 - cav * 0.25);
+    vec3 primer = mix(vec3(0.2, 0.12, 0.08), vec3(0.17, 0.17, 0.16), smoothstep(0.3, 0.7, vnoise(q.xy * 30.0)));   // dark rust and bare steel
+    alb = mix(alb, primer, chip);
+    alb *= mix(1.0, 0.7, smoothstep(0.015, 0.0, abs(chip - 0.5) - 0.44));                                // the chipped paint's lip
+    float upright = 1.0 - smoothstep(0.45, 0.8, an.y);
+    float runs = smoothstep(0.6, 0.93, vnoise(vec2((q.x + q.z) * 8.0, q.y * 0.55))) * smoothstep(0.35, 0.8, vnoise(vec2((q.x - q.z) * 1.7, q.y * 2.2 + 5.0)));
+    alb = mix(alb, vec3(0.3, 0.14, 0.06), runs * upright * wear * 0.6);                                // rust run-off
+    alb = mix(alb * mix(0.62, 1.0, 1.0 - cav), vec3(0.11, 0.09, 0.07), cav * (0.25 + wear * 0.35));       // grime in the crevices
+    spec = mix(mix(0.42, 0.16, wear), 0.04, max(chip, runs * upright * wear)); gloss = mix(mix(70.0, 28.0, wear), 10.0, chip);
+  } else if (mat == 27) { // adobe (the fort): a mud-plaster skin over coursed mud brick; rain has cut it into vertical
+    // gullies and worn it off in patches so the bricks show (their joints recessed), straw in the mud, hairline cracks, the tops bleached by the sun. World space, so the courses run on across blocks.
+    vec2 u = fuv;
+    vec2 bb = u / vec2(0.44, 0.13); bb.x += floor(bb.y) * 0.5;
+    vec2 bf = fract(bb), bid = floor(bb);
+    float joint = 1.0 - smoothstep(0.0, 0.07, min(min(bf.x, 1.0 - bf.x) * 3.4, min(bf.y, 1.0 - bf.y)));
+    float gully = smoothstep(0.55, 0.85, vnoise(vec2(u.x * 3.2, u.y * 0.35) + 9.0)) * (an.y < 0.5 ? 1.0 : 0.0);
+    float worn = clamp(smoothstep(0.58, 0.78, fbm2(u * 0.7 + 4.0)) + gully * 0.6, 0.0, 1.0) * (an.y < 0.5 ? 1.0 : 0.3);
+    vec3 skin = alb * (0.88 + 0.16 * vnoise(u * 2.2) + 0.06 * vnoise(u * 13.0));
+    skin = mix(skin, skin * vec3(0.84, 0.8, 0.76), gully * 0.7);                                       // the gullies' streaks
+    vec3 brick = alb * vec3(0.9, 0.8, 0.7) * (0.82 + 0.3 * hash12(bid)) * (0.9 + 0.15 * vnoise(u * 30.0));
+    brick = mix(brick, alb * 0.55, joint);                                                            // recessed joints
+    alb = mix(skin, brick, worn);
+    float crack = 1.0 - smoothstep(0.0, 0.015, abs(fbm2(u * 1.1 + 2.0) - 0.5));
+    alb = mix(alb, alb * 0.5, crack * 0.7 * (1.0 - worn));
+    alb = mix(alb, vec3(0.86, 0.78, 0.6), step(0.988, hash12(floor(u * 80.0))) * 0.6 * (1.0 - worn));   // straw
+    if (n.y > 0.6) alb = mix(alb, alb * 1.12 + 0.02, 0.6);                                            // sun-bleached tops
+    ao *= 1.0 - joint * worn * 0.35;
+    spec = 0.02; gloss = 8.0;
   } else if (mat == 25) { // bridge deck: cross planks with gaps, per-board tone, nails over the stringers, wheel-worn
     // tracks, silvered by the sun, mossy rotting ends. Local space: x across the bridge, y up, z along it.
     vec3 q = vLocal * vScale;
@@ -1127,12 +1165,12 @@ void main(){
   }
   // snow on the tops of things out in the open (roofs, wall tops, sandbags, crates, timber, stone, rock); not on
   // vehicles, soldiers, glass or lights
-  if (uSnow > 0.0 && (mat == 0 || mat == 1 || mat == 2 || mat == 3 || mat == 8 || mat == 17 || mat == 18 || mat == 21 || mat == 24 || mat == 25)) {
+  if (uSnow > 0.0 && (mat == 0 || mat == 1 || mat == 2 || mat == 3 || mat == 8 || mat == 17 || mat == 18 || mat == 21 || mat == 24 || mat == 25 || mat == 26 || mat == 27)) {
     float up = smoothstep(0.45, 0.8, n.y) * uSnow * (0.85 + 0.15 * vnoise(wp.xz * 1.3));
     alb = mix(alb, vec3(0.54, 0.56, 0.6) * (0.94 + 0.06 * vnoise(wp.xz * 7.0)), up);
     spec = mix(spec, 0.08, up); gloss = mix(gloss, 24.0, up);
   }
-  if (uSand > 0.0 && (mat == 0 || mat == 1 || mat == 3 || mat == 8 || mat == 17 || mat == 21 || mat == 24 || mat == 25)) {   // windblown sand on ledges, roofs and sills, patchy
+  if (uSand > 0.0 && (mat == 0 || mat == 1 || mat == 3 || mat == 8 || mat == 17 || mat == 21 || mat == 24 || mat == 25 || mat == 26 || mat == 27)) {   // windblown sand on ledges, roofs and sills, patchy
     float up = smoothstep(0.55, 0.9, n.y) * uSand * smoothstep(0.35, 0.75, vnoise(wp.xz * 0.9)) * 0.55;
     alb = mix(alb, vec3(0.6, 0.47, 0.3) * (0.9 + 0.15 * vnoise(wp.xz * 6.0)), up);
   }
@@ -1354,7 +1392,6 @@ void main(){
   float dens = meadow * smoothstep(0.6, 1.2, h) * (1.0 - max(max(gfx.r, gfx.g), gfx.b));
   dens *= 1.0 - smoothstep(0.55, 0.9, length(grad));   // none on the rock of steep slopes (tan 30-42 deg)
   for (int i = 0; i < 6; i++) dens *= smoothstep(24.0, 31.0, distance(pos, uFlags[i].xy));
-  dens *= uGrassDens;   // the biome's grass (winter: a little dead straw through the snow)
   vec2 fuv = (pos + uMapSize * 0.5) / uMapSize;
   vec4 veg = texture(uVeg, fuv);
   dens *= 1.0 - smoothstep(0.3, 0.8, max(veg.r, veg.g)) * 0.85;   // little grass under a canopy: the forest floor shows
@@ -1373,6 +1410,9 @@ void main(){
   float fade = (1.0 - ft * 0.4) * step(ft, hash12(cell + 63.1) * 0.999);
   float scale = (0.45 + r3 * 0.65) * fade * step(r3 * 0.6 + 0.2, dens + 0.3) * (0.7 + meadow * 0.5);
   if (uNear > 0.5) scale *= 0.85 + 0.3 * vnoise(pos * 1.7);
+  // the biome's grass: the share of clumps that grow at all, gathered into patches (winter: a little dead straw through
+  // the snow; the desert: tufts here and there). 1 in the countryside
+  if (uGrassDens < 0.999) scale *= step(hash12(cell + 91.7), uGrassDens * (0.25 + 1.5 * smoothstep(0.35, 0.75, vnoise(pos * 0.11 + 13.0))));
   scale *= 1.0 - smoothstep(0.45, 0.65, max(max(gfx.r, gfx.g), gfx.b));   // bare ground on churned earth, ruts, craters, crate pads
   { vec2 rs = texture(uRoad, (pos + uMapSize * 0.5) / uMapSize).rg; float rd = (1.0 - rs.r) * 4.0;   // roads: bare tracks, short grass on the crown
     scale *= max(smoothstep(1.4, 2.3, rd), (1.0 - smoothstep(0.2, 0.42, rd)) * 0.45);
@@ -2298,7 +2338,11 @@ void main(){
     if (hs.w <= 0.0) continue;
     vec2 d = (uv - hs.xy) * vec2(uAspect, 1.0);
     float k = hs.w * (1.0 - smoothstep(0.0, hs.z, length(d * vec2(1.0, 0.7)))) * smoothstep(-hs.z * 0.6, hs.z * 0.2, d.y);
-    if (k > 0.0) uv += (vec2(vn(uv * 60.0 + vec2(0.0, -uTime * 3.0)), vn(uv * 55.0 + vec2(7.0, -uTime * 2.6))) - 0.5) * 0.012 * k;
+    if (k > 0.0) {
+      uv += (vec2(vn(uv * 60.0 + vec2(0.0, -uTime * 3.0)), vn(uv * 55.0 + vec2(7.0, -uTime * 2.6))) - 0.5) * 0.012 * k;
+      // up close (strength past 1) a slower, larger wobble joins in: the air itself churning
+      if (hs.w > 1.0) uv += (vec2(vn(uv * 14.0 + vec2(3.0, -uTime * 1.7)), vn(uv * 12.0 + vec2(11.0, -uTime * 1.4))) - 0.5) * 0.008 * (k - smoothstep(0.0, 1.0, k)) ;
+    }
   }
   // shockwave rings: a thin refractive band pushing outward
   for (int i = 0; i < 3; i++) {
