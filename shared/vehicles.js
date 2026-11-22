@@ -1,6 +1,6 @@
 // Deterministic vehicle simulation shared by server (authority) and client (driver prediction).
 // Local frame: x = right, y = up, z = forward. World: right = (cos yaw, 0, -sin yaw), fwd = (-sin yaw, 0, -cos yaw).
-import { BTN, PROJ, KW, BOOM } from './constants.js';
+import { BTN, PROJ, KW, BOOM, PLAYER } from './constants.js';
 import { clamp, wrapAngle, dirFromAngles, mulberry32, smoothstep } from '../engine/core/math.js';
 import { PLAY_BOUND, WATER_LEVEL, KIND, boxTop, ROAD_HALF, CABLE, cablePoint } from './map.js';
 
@@ -554,6 +554,42 @@ function stepHeli(v, inp, map, dt, ev, driven) {
     v.y = g; if (v.vy < 0) v.vy = 0; v.vx *= 0.9; v.vz *= 0.9; v.onGround = 1;
   } else v.onGround = v.y - g < 0.05 ? 1 : 0;
   { const pb = map.playBound ?? PLAY_BOUND; v.x = clamp(v.x, -pb, pb); v.z = clamp(v.z, -pb, pb); }   // (the level's own size)
+}
+
+// A parked ground vehicle (tank, jeep) is solid to a soldier on foot, and that's predicted, so both sides must work
+// it out alike: right after each input's stepPlayer (never once a tick: a tick can hold two inputs or none), from
+// the vehicle's pose as the snapshot carries it (wirePose on the server, the newest snapshot's on the client). One
+// that's moving is the server's alone (updateVehicles): the client only knows where it was.
+const PARKED_SPEED = 0.5;   // m/s
+const PARKED_REACH = 6;     // m from its middle: past any hull
+export const isParked = (pose) => pose.vx * pose.vx + pose.vz * pose.vz < PARKED_SPEED * PARKED_SPEED;
+// what a client reads of a vehicle in a snapshot (broadcast in game.js, onSnapshot in main.js), to the bit
+export function wirePose(v) {
+  const i16 = (x) => (Math.max(-32768, Math.min(32767, Math.round(x * 64))) + 0) / 64;   // (+ 0: the wire has no -0)
+  const turn = Math.max(0, Math.min(65535, (((wrapAngle(v.yaw) + Math.PI) / (Math.PI * 2)) * 65535) | 0));
+  return { type: v.type, alive: v.alive, x: i16(v.x), y: i16(v.y), z: i16(v.z), yaw: (turn / 65535) * Math.PI * 2 - Math.PI, vx: i16(v.vx), vz: i16(v.vz) };
+}
+// Out to the nearest point outside the hull's circles, taken together: once out, a second push does nothing (going
+// out of one circle at a time could land inside the next, and the two sides would push a different number of times).
+export function parkedPush(s, pose) {
+  if (Math.abs(s.x - pose.x) >= PARKED_REACH || Math.abs(s.z - pose.z) >= PARKED_REACH) return false;   // (asked for every input: distance first)
+  if (!pose.alive || !VDEF[pose.type].ground || s.veh >= 0 || Math.abs(s.y - pose.y) > 2.5 || !isParked(pose)) return false;
+  const D = VDEF[pose.type], C = D.circles, R = D.radius + PLAYER.radius;
+  const fx = -Math.sin(pose.yaw), fz = -Math.cos(pose.yaw), rx = -fz, rz = fx;
+  const ox = s.x - pose.x, oz = s.z - pose.z, lx = ox * rx + oz * rz, lz = ox * fx + oz * fz;
+  let i = 0;
+  for (let k = 1; k < C.length; k++) if (Math.abs(lz - C[k]) < Math.abs(lz - C[i])) i = k;   // the nearest circle is the deepest
+  const dz = lz - C[i], d = Math.hypot(lx, dz);
+  if (d >= R - 1e-9) return false;
+  let nx = d > 1e-6 ? lx * R / d : R, nz = d > 1e-6 ? dz * R / d : 0;
+  const next = C[i + Math.sign(nz)];
+  if (nz && next !== undefined) {
+    const mid = Math.abs(next - C[i]) / 2;
+    if (Math.abs(nz) > mid && mid < R) { nx = (lx < 0 ? -1 : 1) * Math.sqrt(R * R - mid * mid); nz = Math.sign(nz) * mid; }   // the notch between two circles
+  }
+  const mx = nx - lx, mz = C[i] + nz - lz;
+  s.x += rx * mx + fx * mz; s.z += rz * mx + fz * mz;
+  return true;
 }
 
 // A helicopter sitting on its skids is solid: a soldier on foot (s) is pushed out of its fuselage (the hull box at

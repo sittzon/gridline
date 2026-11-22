@@ -762,6 +762,7 @@ export class Renderer {
         set.all = this.makeBoxSet(cap, MESH[name]);
       }
       set.data = new Float32Array(cap * BOX_STRIDE);
+      set.cull = set.shCull = null;   // the culled lists are the data's size: made again at the new one (a next round's map with more of this prop overran them)
     }
   }
 

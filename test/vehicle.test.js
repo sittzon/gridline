@@ -5,10 +5,11 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { Game } from '../server/game.js';
 import { C, S, Writer, Reader, writeInput, readSelf, quantizeInput, readEnv } from '../shared/protocol.js';
-import { PROTOCOL_VERSION, DT, BTN } from '../shared/constants.js';
+import { PROTOCOL_VERSION, DT, BTN, PLAYER } from '../shared/constants.js';
 import { createPlayerState, copyPlayerState, stepPlayer } from '../shared/sim.js';
-import { VT, copyVehicle, readVehFull, stepVehicle, stepSeat, newVehEvent } from '../shared/vehicles.js';
+import { VT, VDEF, parkedPush, wirePose, copyVehicle, readVehFull, stepVehicle, stepSeat, newVehEvent } from '../shared/vehicles.js';
 import { createMap, deformCrater } from '../shared/map.js';
+import { snapshotVehicles } from './snapshot.js';
 
 class FakeWS extends EventEmitter {
   constructor() { super(); this.open = true; this.bufferedAmount = 0; this.out = []; }
@@ -145,4 +146,96 @@ test('a landed helicopter is solid to soldiers on foot', async () => {
   assert.ok(!heliPush(s, v), 'and now clear of the fuselage');
   v.onGround = 0; s.x = 0; s.z = 0;
   assert.ok(!heliPush(s, v), 'a hovering one is not in the way on foot');
+});
+
+test('walking into parked tanks and jeeps is predicted exactly (100 ms latency, inputs in bursts)', () => {
+  let touched = 0, worst = 0, checked = 0;
+  for (const level of ['east-glen', 18]) {
+    const game = new Game({ level, bots: 0, log: () => {}, weather: 'clear' }), map = createMap(level), ws = new FakeWS();
+    game.handleConnection(ws, 'test');
+    const recv = (bytes) => ws.emit('message', Buffer.from(bytes), true);
+    recv(new Writer().u8(C.HELLO).u16(PROTOCOL_VERSION).str('').str('walker').bytes());
+    recv(new Writer().u8(C.MAP).str(game.mapFile.hash).bytes());
+    recv(new Writer().u8(C.SPAWN).u8(255).bytes());
+    const player = [...game.players.values()][0];
+    for (let i = 0; i < 400 && !player.alive; i++) game.update();
+    for (let i = 0; i < 120; i++) game.update();
+    let seq = 0;
+    for (const v of game.vehicles.filter((q) => VDEF[q.type].ground && !VDEF[q.type].cable)) {
+      for (let k = 0; k < 10; k++) {
+        const a = k * 0.6283 + 0.2, off = (k % 5 - 2) * 0.8;   // at it square and askew, then along it
+        Object.assign(player.s, { x: v.x + Math.cos(a) * 4.4 - Math.sin(a) * off, z: v.z + Math.sin(a) * 4.4 + Math.cos(a) * off, vx: 0, vy: 0, vz: 0 });
+        player.s.y = game.map.heightAt(player.s.x, player.s.z); player.inputs.length = 0; player.health = 100;
+        const pred = createPlayerState(); copyPlayerState(pred, player.s);
+        let latest = game.vehicles.filter((q) => !q.hidden).map((q) => ({ id: q.id, ...wirePose(q) }));
+        const push = (s) => { for (const q of latest) if (parkedPush(s, q)) touched++; };
+        const pending = [], up = [], down = [];
+        ws.out.length = 0;
+        for (let t = 0; t < 130; t++) {
+          const inp = quantizeInput({ seq: ++seq, buttons: k % 3 === 0 ? BTN.SPRINT : 0, yaw: Math.atan2(Math.cos(a), Math.sin(a)) + (t > 70 ? 0.9 : 0), pitch: 0, mx: 0, mz: 1, weapon: 0, renderTick: game.tick - 6 });
+          stepPlayer(pred, inp, map, DT); push(pred);
+          pending.push(inp);
+          const w = new Writer(); w.u8(C.INPUT).u8(1); writeInput(w, inp);
+          up.push([t + 6 + (t % 2), w.bytes()]);   // two in one tick, none in the next
+          while (up.length && up[0][0] <= t) recv(up.shift()[1]);
+          game.update();
+          for (const m of ws.out.splice(0)) down.push([t + 6, m]);
+          while (down.length && down[0][0] <= t) {
+            const u = down.shift()[1];
+            if (u[0] !== S.SNAPSHOT) continue;   // (no acks: every snapshot comes in full)
+            const r = new Reader(u); r.u8(); r.u32();
+            const ack = r.u32(); r.u8();
+            const s = createPlayerState(); readSelf(r, s);
+            if (!s.alive || ack <= seq - 130) continue;
+            latest = snapshotVehicles(r);
+            if (t % 30 === 0) for (const q of latest) {
+              const { vx, vz, x, y, z, yaw } = wirePose(game.vehicles[q.id]);
+              if (VDEF[q.type].ground) assert.deepEqual({ x: q.x, y: q.y, z: q.z, yaw: q.yaw, vx: q.vx, vz: q.vz }, { x, y, z, yaw, vx, vz }, 'wirePose is what the wire has');
+            }
+            while (pending.length && pending[0].seq <= ack) pending.shift();
+            for (const i of pending) { stepPlayer(s, i, map, DT); push(s); }
+            worst = Math.max(worst, Math.hypot(s.x - pred.x, s.z - pred.z));
+            checked++;
+            copyPlayerState(pred, s);
+          }
+        }
+      }
+    }
+  }
+  assert.ok(touched > 2000 && checked > 1000, `it did walk into them (${touched} pushes, ${checked} snapshots)`);
+  assert.ok(worst < 0.001, `corrected by ${worst} m`);
+});
+
+test('a parked hull pushes to its outside, once', () => {
+  for (const type of [VT.TANK, VT.JEEP]) {
+    const D = VDEF[type], R = D.radius + PLAYER.radius, pose = { type, alive: 1, x: 120, y: 5, z: -80, yaw: 0, vx: 0, vz: 0 };
+    for (let lx = -2.4; lx <= 2.4; lx += 0.13) for (let lz = -4.6; lz <= 4.6; lz += 0.13) {
+      const at = (s) => D.circles.map((c) => Math.hypot(s.x - pose.x, s.z - (pose.z - c)));
+      const s = Object.assign(createPlayerState(), { x: pose.x + lx, y: 5, z: pose.z - lz });
+      const was = Math.min(...at(s)) < R - 1e-9, pushed = parkedPush(s, pose);
+      assert.equal(pushed, was, `${lx}, ${lz}: pushed only from inside`);
+      assert.ok(Math.min(...at(s)) >= R - 1e-6, `${lx}, ${lz}: out of every circle`);
+      assert.ok(!parkedPush(s, pose), `${lx}, ${lz}: and a second push does nothing`);
+    }
+  }
+});
+
+test('a moving jeep still runs enemies down and shoves friends aside', () => {
+  for (const enemy of [true, false]) {
+    const game = new Game({ level: 'east-glen', bots: 0, log: () => {}, weather: 'clear' });
+    const v = game.vehicles.find((q) => q.type === VT.JEEP);
+    const p = game.addPlayer('walker', 't1'), d = game.addPlayer('driver', 't2');
+    game.spawn(p, 255); game.spawn(d, 255);
+    d.team = v.team; p.team = enemy ? 1 - v.team : v.team;
+    v.occ[0] = d.id; d.s.veh = v.id; d.s.seat = 0; v.stepTick = game.tick;
+    v.vx = -Math.sin(v.yaw) * 8; v.vz = -Math.cos(v.yaw) * 8;
+    p.s.x = v.x - Math.sin(v.yaw) * 1.5; p.s.z = v.z - Math.cos(v.yaw) * 1.5; p.s.y = v.y;
+    game.findParked();
+    game.updateVehicles();
+    if (enemy) assert.ok(!p.alive, 'run down');
+    else {
+      assert.ok(p.alive, 'not a friend');
+      assert.ok(Math.hypot(p.s.x - (v.x - Math.sin(v.yaw)), p.s.z - (v.z - Math.cos(v.yaw))) >= VDEF[v.type].radius + PLAYER.radius - 0.05, 'shoved out');
+    }
+  }
 });

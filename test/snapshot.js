@@ -1,0 +1,25 @@
+import assert from 'node:assert/strict';
+import { readEnv } from '../shared/protocol.js';
+
+// the server's vehicles as a snapshot carries them (r: just past readSelf of a soldier on foot): what a test client
+// needs to predict walking round them (parkedPush)
+export function snapshotVehicles(r) {
+  r.u16(); r.u16();
+  const phase = r.u8(); r.i8(); r.u16();
+  assert.equal(phase, 0);
+  readEnv(r, {});
+  const flags = r.u8();
+  for (let i = 0; i < flags * 2; i++) r.u8();
+  const players = r.u8();
+  for (let i = 0; i < players * 17; i++) r.u8();
+  const out = [];
+  for (let i = r.u8(); i > 0; i--) {
+    const id = r.u8(), b = r.u8(), x = r.pos(), y = r.pos(), z = r.pos(), yaw = (r.u16() / 65535) * Math.PI * 2 - Math.PI;
+    r.i8(); r.i8(); r.u16(); r.i16(); r.u8();
+    const type = (b & 3) | (((r.u8() >> 4) & 1) << 2);
+    r.i8();
+    const vx = r.i16() / 64; r.i16();
+    out.push({ id, type, alive: (b >> 3) & 1, x, y, z, yaw, vx, vz: r.i16() / 64 });
+  }
+  return out;
+}

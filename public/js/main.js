@@ -24,7 +24,7 @@ import { readSelf, readEnv, readRosterEntry, quantizeInput, E, HIT } from '/shar
 import { botSkillName, DT, TICK_RATE, WEAPONS, START_TICKETS, FLAG, PROJ, SNAPSHOT_EVERY, PLAYER, BOOM, KW, KW_NAMES, BTN, AMMO_CRATE, CLASS, CLASS_NAMES, ABILITY, GRENADE, CALLOUT, CALLOUT_LABELS, RIFLE_HANDLING, SURFACE, TEAM_NAMES } from '/shared/constants.js';
 import {
   VT, VW, VDEF, copyVehicle, readVehFull, stepVehicle, stepSeat, newVehEvent, seatWorld, seatMuzzle, seatAim, shotSpread, TANK_MG_MIN_PITCH,
-  groundTilt, rayVehicle, distToVehicle, toWorld, heliPush, boatSolid, HELI_FUEL,
+  groundTilt, rayVehicle, distToVehicle, toWorld, heliPush, boatSolid, parkedPush, HELI_FUEL,
 } from '/shared/vehicles.js';
 import { lerp, lerpAngle, clamp, mat4, wrapAngle, dirFromAngles, smoothstep } from '/engine/core/math.js';
 import { levelLabel } from '/shared/levels.js';
@@ -1504,8 +1504,11 @@ function drawPrints(eye) {
   }
 }
 
-function heliPushPred(p) {
+function solidVehiclesPred(p) {
   if (p.veh >= 0 || !p.alive) return;
+  // parked tanks and jeeps: exactly as the server does it, from the newest snapshot's pose (not the drawn one, which is interpolated)
+  const latest = net.snaps[net.snaps.length - 1];
+  if (latest) for (const v of latest.vehicles.values()) parkedPush(p, v);
   for (const rv of G.vehicles.values()) {
     if (rv.type === VT.HELI) heliPush(p, rv, PLAYER.radius, PLAYER.height);
     else if (rv.type === VT.BOAT) boatSolid(p, rv, PLAYER.radius, PLAYER.height, DT);   // (its deck to stand on, its hull to bump into)
@@ -1515,7 +1518,7 @@ function heliPushPred(p) {
 function replayInput(inp) {
   const p = G.pred;
   stepPlayer(p, inp, map, DT);
-  heliPushPred(p);
+  solidVehiclesPred(p);
   if (p.veh >= 0 && G.predVeh) {
     if (p.seat === 0) stepVehicle(G.predVeh, inp, map, DT, envPhys());
     else stepSeat(G.predVeh, p.seat, inp, DT, newVehEvent());
@@ -1923,7 +1926,7 @@ function clientTick(renderTick) {
   const inp = quantizeInput({ seq: ++G.seq, buttons, yaw: input.yaw, pitch: input.pitch, mx: frozen ? 0 : smp.mx, mz: frozen ? 0 : smp.mz, weapon: input.weapon, renderTick });
   copyPlayerState(G.prev, G.pred);
   const ev = stepPlayer(G.pred, inp, map, DT);
-  heliPushPred(G.pred);
+  solidVehiclesPred(G.pred);
   let vev = null;
   if (G.cannonCycle !== null && G.cannonCycle !== undefined) {
     if (G.pred.veh !== G.cannonCycle || G.pred.seat !== 0 || !G.pred.alive) G.cannonCycle = null;

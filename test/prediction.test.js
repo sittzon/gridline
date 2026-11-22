@@ -8,6 +8,8 @@ import { PROTOCOL_VERSION, DT, BTN } from '../shared/constants.js';
 import { createPlayerState, copyPlayerState, stepPlayer } from '../shared/sim.js';
 import { liveMap } from '../shared/map.js';
 import { decodeMap } from '../shared/mapfile.js';
+import { parkedPush } from '../shared/vehicles.js';
+import { snapshotVehicles } from './snapshot.js';
 
 const PORT = 19000 + Math.floor(Math.random() * 1000);
 let proc;
@@ -22,7 +24,9 @@ test('prediction + reconciliation converges to server state', async () => {
   const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws`);
   ws.binaryType = 'arraybuffer';
   const snaps = [];
-  let resolveSnap;
+  let resolveSnap, vehicles = [];
+  // as the client predicts: the step, then out of any parked vehicle (the spawn is at random round the HQ's depot)
+  const step = (s, inp) => { stepPlayer(s, inp, map, DT); for (const v of vehicles) parkedPush(s, v); };
   ws.onmessage = (e) => {
     const r = new Reader(e.data); const t = r.u8();
     if (t === S.MAP) {
@@ -34,7 +38,7 @@ test('prediction + reconciliation converges to server state', async () => {
       });
       return;
     }
-    if (t === S.SNAPSHOT) { const tick = r.u32(), ack = r.u32(); r.u8(); const s = createPlayerState(); readSelf(r, s); snaps.push({ tick, ack, s }); resolveSnap?.(); }
+    if (t === S.SNAPSHOT) { const tick = r.u32(), ack = r.u32(); r.u8(); const s = createPlayerState(); readSelf(r, s); if (s.veh < 0) vehicles = snapshotVehicles(r); snaps.push({ tick, ack, s }); resolveSnap?.(); }
   };
   await new Promise((r) => (ws.onopen = r));
   ws.send(new Writer().u8(C.HELLO).u16(PROTOCOL_VERSION).str('').str('pred').bytes());
@@ -51,7 +55,7 @@ test('prediction + reconciliation converges to server state', async () => {
       seq: ++seq, buttons: (i % 50 === 10 ? BTN.JUMP : 0) | (i > 120 ? BTN.SPRINT : 0) | (i > 200 ? BTN.FIRE : 0),
       yaw: -Math.PI / 2 + Math.sin(i * 0.03) * 0.8, pitch: 0.05, mx: i % 90 < 45 ? 0.3 : -0.3, mz: 1, weapon: 0, renderTick: 0,
     });
-    stepPlayer(pred, inp, map, DT);
+    step(pred, inp);
     pending.push(inp);
     const w = new Writer(); w.u8(C.INPUT).u8(1); writeInput(w, inp); ws.send(w.bytes());
     if (i % 4 === 3) await new Promise((r) => setTimeout(r, 66));
@@ -61,7 +65,7 @@ test('prediction + reconciliation converges to server state', async () => {
       if (!sn.s.alive) continue;
       while (pending.length && pending[0].seq <= sn.ack) pending.shift();
       const re = createPlayerState(); copyPlayerState(re, sn.s);
-      for (const p of pending) stepPlayer(re, p, map, DT);
+      for (const p of pending) step(re, p);
       maxErr = Math.max(maxErr, Math.hypot(re.x - pred.x, re.y - pred.y, re.z - pred.z));
       copyPlayerState(pred, re);
     }
