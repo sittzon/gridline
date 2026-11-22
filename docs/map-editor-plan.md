@@ -1,7 +1,8 @@
 # Map editor: investigation and plan
 
 Status: investigated and decided, 2026-11-22. Phase 0 (the security fixes) is done and the house-editing spike has
-passed (`tools/editor/spike/`). The engine bug it found is fixed on main (`95091e3`), which is also most of phases 1-2.
+passed (`tools/editor/spike/`). The engine bug it found is fixed on main (`95091e3`), which is also most of phases 1-2. Phase 2 (saved maps as
+levels) is built: `maps/README.md`.
 Measured on `a11298d` plus the East Glen respawn work since committed as `1d06c30`.
 Figures come from throwaway scripts on a copy of that tree (Apple M1 Pro, Node 24).
 
@@ -77,7 +78,8 @@ A was chosen and is done, and what it built is the editor's foundation:
   nothing until the client has it.
 - Checked in Node, Chromium and JavaScriptCore on all 103 maps, and live in Chromium and WebKit.
 
-What's left of phases 1-2 is saved maps as levels: file keys, `maps/` on disk, validation at start, the Dockerfile.
+The rest of phases 1-2, saved maps as levels (file keys, `maps/` on disk, validation at start, the Dockerfile), is
+built: `server/library.js`, `server/mapcheck.js`, `tools/save-map.js`. The image itself hasn't been built with it.
 
 ## Answers
 
@@ -336,13 +338,13 @@ Days are rough estimates for one developer, not measurements.
 |---|---|---|--:|
 | 0 | Crash fixes, admin token | done | - |
 | 1 | Split `createMap` into generate and runtime; `.glmap` read and write | done (`95091e3`) | - |
-| 2 | Saved maps as levels: file keys, load and validate at start, Dockerfile (serving and the handshake are done) | a saved map in the rotation, predicted exactly | 1-2 |
+| 2 | Saved maps as levels: file keys, load and validate at start, Dockerfile | done: a saved map in the rotation, predicted exactly (`test/savedmaps.test.js`, `test/prediction.test.js`) | - |
 | 3 | Local 3D editor: camera, picking, gizmos, seed init, save and load, flags, HQs, spawns, validator, playtest | a seed edited in 3D, saved and played; parity with the game's view | 6-8 |
 | 4 | Objects: houses (from the spike), the other builders, catalogue | deleting any object changes nothing else | 6-9 |
 | 5 | Terrain brushes, roads, bridges, bot paths and overlays | a new road with a bridge, driven by bots | 6-9 |
 | 6 | Scatter brush, multi-select, undo and workflow polish | a map made start to finish in the editor | 3-5 |
 
-About 22-33 days remain (rows 2-6). Phases 2-3 (7-10) already give a useful editor for layout and gameplay points.
+About 21-31 days remain (rows 3-6). Phase 3 (6-8) already gives a useful editor for layout and gameplay points.
 The risk left is phase 4's other structures (oil field, fort, cable cars, bridges): only houses have been tried.
 
 ## Not verified

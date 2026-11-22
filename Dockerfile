@@ -14,6 +14,7 @@ COPY server ./server
 COPY shared ./shared
 COPY engine ./engine
 COPY public ./public
+COPY maps ./maps
 
 USER node
 EXPOSE 8080

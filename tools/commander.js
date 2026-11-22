@@ -340,7 +340,7 @@ function cmdHint(line) {
   if (c === 'teams') return 'even the teams out: bots first, then the humans lowest on the scoreboard   (asks y/n)';
   if (c === 'team') return 'name or #id [north | south]: to the other side, or the one named   (Tab completes)';
   if (c === 'bots') return `difficulty 0-100 or ${BOT_SKILL_NAMES.map(([, n]) => n.toLowerCase()).join(' / ')}   (now ${st.stats?.botDifficulty ?? '?'}%)`;
-  if (c === 'map') return 'Hand-crafted · ' + (st.stats?.authoredLevels ?? AUTHORED_LEVELS).map((l) => l.name).join(' / ') + `   |   seed${st.stats?.seedMax ? ` 1-${st.stats.seedMax}` : ''} or next · Tab completes`;
+  if (c === 'map') return 'Hand-crafted · ' + (st.stats?.authoredLevels ?? AUTHORED_LEVELS).map((l) => l.name).join(' / ') + (st.stats?.savedMaps?.length ? ` · saved ${st.stats.savedMaps.map((l) => l.key).join(' / ')}` : '') + `   |   seed${st.stats?.seedMax ? ` 1-${st.stats.seedMax}` : ''} or next · Tab completes`;
   if (c === 'reset') return 'start this round over on the same map   (asks y/n)';
   return 'time · weather · bots · kick · mute · team · teams · map · reset';
 }
@@ -353,7 +353,7 @@ function completions(line) {
   if (parts[0] === 'kick' || parts[0] === 'mute' || (parts[0] === 'team' && parts.length === 2)) return [...st.roster.values()].filter((p) => parts[0] !== 'mute' || !p.bot).map((p) => p.name).filter((n) => n.toLowerCase().startsWith(last));
   if (parts[0] === 'team') return ['north', 'south'].filter((x) => x.startsWith(last));
   if (parts[0] === 'map') {
-    const levels = st.stats?.authoredLevels ?? AUTHORED_LEVELS;
+    const levels = [...(st.stats?.authoredLevels ?? AUTHORED_LEVELS), ...(st.stats?.savedMaps ?? [])];
     return [...new Set([...levels.map((l) => l.key), 'next', ...(st.stats?.levels || []).map(String)])].filter((x) => x.startsWith(last));
   }
   return [];

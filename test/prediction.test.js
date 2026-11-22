@@ -3,6 +3,10 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { saveLevel } from '../tools/save-map.js';
 import { C, S, Writer, Reader, writeInput, readSelf, quantizeInput, readMapOffer, mapReady, mapPath } from '../shared/protocol.js';
 import { PROTOCOL_VERSION, DT, BTN } from '../shared/constants.js';
 import { createPlayerState, copyPlayerState, stepPlayer } from '../shared/sim.js';
@@ -11,15 +15,23 @@ import { decodeMap } from '../shared/mapfile.js';
 import { parkedPush } from '../shared/vehicles.js';
 import { snapshotVehicles } from './snapshot.js';
 
-const PORT = 19000 + Math.floor(Math.random() * 1000);
-let proc;
+const BASE = 19000 + Math.floor(Math.random() * 990), procs = [];
+// the same land twice: generated, and saved as a map file
+const SERVERS = [{ what: 'a generated map', env: { SEED: '1337', SEED_MAX: '0' } }, { what: 'a saved map', env: { LEVELS: 'map:proving-ground,7' } }];
+let dir;
 before(async () => {
-  proc = spawn(process.execPath, ['server/index.js'], { env: { ...process.env, PORT: String(PORT), BOTS: '0', SEED: '1337', SEED_MAX: '0', ADMIN_TOKEN: 'prediction-test-only-token' }, stdio: ['ignore', 'pipe', 'pipe'] });
-  await new Promise((res) => proc.stdout.on('data', (d) => { if (String(d).includes('listening')) res(); }));
+  dir = mkdtempSync(join(tmpdir(), 'gridline-prediction-'));
+  writeFileSync(join(dir, 'proving-ground.glmap'), saveLevel('1337', 'proving-ground').bytes);
+  await Promise.all(SERVERS.map(({ env }, i) => {
+    const proc = spawn(process.execPath, ['server/index.js'], { env: { ...process.env, PORT: String(BASE + i), HOST: '127.0.0.1', BOTS: '0', BOT_FILL: '0', MAPS_DIR: dir, ADMIN_TOKEN: 'prediction-test-only-token', ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+    procs.push(proc);
+    return new Promise((res, rej) => { proc.stdout.on('data', (d) => { if (String(d).includes('listening')) res(); }); proc.on('exit', (c) => rej(new Error(`server exited ${c}`))); });
+  }));
 });
-after(() => proc.kill('SIGTERM'));
+after(() => { for (const proc of procs) proc.kill('SIGTERM'); rmSync(dir, { recursive: true, force: true }); });
 
-test('prediction + reconciliation converges to server state', async () => {
+for (const [n, { what, env }] of SERVERS.entries()) test(`prediction + reconciliation converges to server state on ${what}`, async () => {
+  const PORT = BASE + n;
   let map = null;   // the server's, from its file: what a client predicts on
   const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws`);
   ws.binaryType = 'arraybuffer';
@@ -33,6 +45,7 @@ test('prediction + reconciliation converges to server state', async () => {
       const { hash } = readMapOffer(r);
       fetch(`http://127.0.0.1:${PORT}${mapPath(hash)}`).then((res) => res.arrayBuffer()).then((b) => {
         map = liveMap(decodeMap(b));
+        if (env.LEVELS) assert.equal(map.level, 'map:proving-ground');
         ws.send(mapReady(hash));
         ws.send(new Writer().u8(C.SPAWN).u8(255).bytes());
       });

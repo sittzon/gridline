@@ -1,0 +1,268 @@
+// Is this a map the game can play, all round and every round? A saved map (maps/*.glmap) is data from a file: it may
+// be hand-made, damaged or someone else's, and what's in it indexes arrays, sizes loops and is written into the HUD
+// and the commander's terminal. So the schema is closed: every field is known, every number has a range, every id
+// points at something, every string is from a set or a pattern. Checked once, before the server listens.
+//
+// A new field in generateMap's data goes into the schema too (test/savedmaps.test.js saves a map of every biome).
+import { liveMap, supportCosts, KIND, TOWER_BREAKS } from '../shared/map.js';
+import { BIOMES } from '../shared/biomes.js';
+import { FLAG } from '../shared/constants.js';
+import { VT } from '../shared/vehicles.js';
+import { SAVED_VERSION, savedMapName } from '../shared/levels.js';
+import { routeToFlag } from './routes.js';
+
+// the limits the game has (docs/map-editor-plan.md says where each comes from)
+export const LIMITS = { boxes: 32767, vehicles: 254, flags: 6, pads: 12, plots: 6, sandbags: 4000, size: [400, 1000] };
+const DENSE = { cellEntries: 300000, boxesInACell: 1200, roadPointsInACell: 600 };   // stock maxima: 19079, 113, 48
+const SURFACES = ['brick', 'bull', 'concrete', 'derrick', 'fort', 'fortdoor', 'fortgate', 'fortstep', 'metal', 'pale', 'pipe', 'post', 'pylon', 'station', 'stone', 'tank', 'wood'];
+const PROPS = ['armchair', 'barrel', 'bed', 'car_wreck', 'chair', 'container', 'crate', 'dresser', 'fence', 'fern', 'hay', 'hedgehog', 'log', 'picture', 'rock_a', 'rock_b', 'rock_c',
+  'rubble', 'rug', 'sacks', 'shelf', 'sign', 'sofa', 'stove', 'stump', 'table', 'tpole', 'wardrobe', 'well', 'wire', 'workbench'];
+const TITLE = /^(?:[\p{L}\p{N}](?:[\p{L}\p{N} .-]{0,30}[\p{L}\p{N}.])?)?$/u;   // no markup, no control characters
+const ROAD_END = /^~?[A-Za-z0-9]{1,24}$/;
+
+// what's wrong, and where
+class Wrong extends Error {
+  constructor(what) { super(what); this.what = what; this.at = []; }
+  toString() { return `${this.at.reverse().join('').replace(/^\./, '') || 'the map'}: ${this.what}`; }
+}
+const no = (what) => { throw new Wrong(what); };
+const shown = (v) => (typeof v === 'string' ? JSON.stringify(v.slice(0, 40)) : typeof v === 'number' ? String(v) : v === null ? 'null' : Array.isArray(v) ? 'a list' : typeof v);
+
+// ---- the schema's words
+const num = (lo, hi) => (v) => { if (typeof v !== 'number' || !(v >= lo && v <= hi)) no(`${shown(v)} is not a number from ${lo} to ${hi}`); };
+const int = (lo, hi) => (v) => { if (!Number.isInteger(v) || v < lo || v > hi) no(`${shown(v)} is not a whole number from ${lo} to ${hi}`); };
+const is = (want) => (v) => { if (v !== want) no(`${shown(v)} should be ${shown(want)}`); };
+const bool = (v) => { if (v !== true && v !== false) no(`${shown(v)} is not true or false`); };
+const oneOf = (list) => { const set = new Set(list); return (v) => { if (!set.has(v)) no(`${shown(v)} is not one it knows`); }; };
+const text = (re) => (v) => { if (typeof v !== 'string' || !re.test(v)) no(`${shown(v)} is not text it takes`); };
+const maybe = (t) => (v) => { if (v !== null) t(v); };
+function list(item, lo, hi) {
+  return (v) => {
+    if (!Array.isArray(v) || v.length < lo || v.length > hi) no(`not a list of ${lo} to ${hi}`);
+    for (let i = 0; i < v.length; i++) {
+      try { item(v[i]); } catch (e) { if (e instanceof Wrong) e.at.push(`[${i}]`); throw e; }
+    }
+  };
+}
+function tuple(...items) {
+  return (v) => {
+    if (!Array.isArray(v) || v.length !== items.length) no(`not a list of ${items.length}`);
+    for (let i = 0; i < items.length; i++) {
+      try { items[i](v[i]); } catch (e) { if (e instanceof Wrong) e.at.push(`[${i}]`); throw e; }
+    }
+  };
+}
+// fields it must have, fields it may have, and no others
+function obj(must, may = {}) {
+  const known = new Map([...Object.entries(must), ...Object.entries(may)]), needed = Object.keys(must);
+  return (v) => {
+    if (!v || typeof v !== 'object' || Array.isArray(v) || ArrayBuffer.isView(v)) no(`${shown(v)} is not an object`);
+    for (const k of needed) if (!Object.hasOwn(v, k)) no(`"${k}" is missing`);
+    for (const k of Object.keys(v)) {
+      const t = known.get(k);
+      if (!t) no(`unknown field ${shown(k)}`);
+      try { t(v[k]); } catch (e) { if (e instanceof Wrong) e.at.push(`.${k}`); throw e; }
+    }
+  };
+}
+
+// the size and the counts come first: everything else is measured by them
+function schemaFor(D) {
+  const [least, most] = LIMITS.size;
+  if (!D || typeof D !== 'object') no('not a map');
+  if (!Number.isInteger(D.size) || D.size < least || D.size > most || D.size % 5) no(`size: ${shown(D.size)} is not ${least} to ${most} m in steps of 5`);
+  for (const k of ['boxes', 'buildings', 'props', 'flags', 'bagWalls', 'cableLines', 'towers', 'plots', 'farms', 'bridges']) if (!Array.isArray(D[k])) no(`${k}: not a list`);
+
+  const count = (k) => D[k].length;
+  const C = num(-(D.size / 2 + 60), D.size / 2 + 60), Y = num(-100, 500), M = num(0, 200), ANG = num(-60, 60), UNIT = num(-1.0001, 1.0001), FRAC = num(0, 1), DIR = oneOf([-1, 1]), AXIS = oneOf(['x', 'z']);
+  const B = int(0, count('boxes') - 1), B_ = int(-1, count('boxes') - 1), Bs = (lo, hi) => list(B, lo, hi), flag = int(0, count('flags') - 1);
+  const P2 = tuple(C, C), P3 = tuple(C, Y, C), RGB = tuple(num(0, 4), num(0, 4), num(0, 4)), RECT = tuple(C, C, C, C), WALL = int(0, 3);
+  const spot = { x: C, y: Y, z: C }, N = D.size / 2.5 + 1;
+  const bridge = obj({ a: P2, b: P2, deck: Bs(2, 1000), piers: Bs(0, 64), tops: list(Y, 2, 1000), edge: list(Y, 3, 1001), concrete: bool });
+  const stair = obj({ along: AXIS, up: DIR, s0: C, run: num(0.1, 2), rise: num(0.05, 2), steps: int(1, 24), vWall: C, vOpen: C, y: Y, ids: Bs(1, 24), floor: int(0, 1), rect: RECT });
+  const seconds = tuple(num(1, 300), num(1, 300));
+  let yes = null;
+  const propObj = (v) => { yes ||= new Set(D.props); if (!yes.has(v)) no('not one of the map’s props'); };
+
+  return obj({
+    saved: obj({ version: is(SAVED_VERSION), respawn: maybe(obj({ lead: num(1, 1000) }, { tank: seconds, jeep: seconds, heli: seconds, boat: seconds })) }),
+    level: text(/^map:/), name: text(TITLE), seed: int(0, 0xffffffff),
+    biome: oneOf(Object.values(BIOMES).filter((b) => !b.planned).map((b) => b.key)),
+    snowDepth: FRAC, size: is(D.size), res: is(D.size / 2.5), cell: is(2.5), half: is(D.size / 2), playBound: is(D.size / 2 - 12),
+    heights: (v) => {
+      if (!(v instanceof Float32Array) || v.length !== N * N) no(`not ${N * N} heights`);
+      for (let i = 0; i < v.length; i++) if (!(v[i] >= -100 && v[i] <= 400)) no(`height ${i}: ${v[i]} is not from -100 to 400`);
+    },
+    iceY: maybe(num(0, 0.1)),
+    boxes: list(obj({
+      id: B, min: P3, max: P3, kind: int(0, Math.max(...Object.values(KIND))), hp: num(0, 10000), maxHp: num(0, 10000), destructible: bool,
+      building: int(-1, count('buildings') - 1), color: maybe(RGB),
+    }, {
+      u: P2, alongX: bool, k: int(0, 2000), span: int(0, 250), rail: bool, rails: Bs(2, 2), pier: bool, carries: Bs(0, 4),
+      ramp: obj({ alongX: bool, ua: C, ub: C, ya: Y, yb: Y }),
+      rocketOnly: bool, tower: int(0, count('towers') - 1), foot: int(0, 3), ghost: bool, surface: oneOf(SURFACES), frameAxis: AXIS, sillId: B_, lintelId: B_,
+      stair: bool, inner: bool, flue: bool, chimney: bool, cap: bool, breast: bool, post: bool, divider: bool, bagWall: int(0, count('bagWalls') - 1),
+      prop: oneOf(PROPS), propObj, barrel: bool, shove: bool, sign: bool, hay: bool,
+    }), 1, LIMITS.boxes),
+    buildings: list(obj({
+      id: int(0, count('buildings') - 1), topIds: Bs(0, 400), roofIds: Bs(0, 1000), wallIds: Bs(1, 2000), slabIds: Bs(0, 500), stairIds: Bs(0, 100),
+      collapsed: is(false), x0: C, z0: C, x1: C, z1: C, y0: Y, cond: int(0, 2), storeys: int(1, 3), doorWalls: tuple(int(-1, 3), int(-1, 3)), t: num(0.1, 1), tint: RGB,
+      rooms: list(obj({ x0: C, z0: C, x1: C, z1: C, floor: int(0, 2) }, { kind: oneOf(['kitchen', 'living', 'bed', 'cottage', 'store']) }), 0, 16),
+      look: obj({ shutters: int(-1, 4), timber: bool, quoins: bool, canopy: bool, annex: bool, hall: bool }, { awning: int(0, 3), barn: bool, mud: bool }),
+    }, {
+      winSpans: list(tuple(WALL, C, C, oneOf([1, 4, 7])), 0, 200), doorSpans: list(tuple(WALL, C, C), 0, 16), barnDoor: tuple(WALL, C, C),
+      glassIds: Bs(0, 200), breastIds: Bs(0, 32), stackIds: Bs(0, 32), postIds: Bs(0, 64), dividerIds: Bs(0, 64), floorId: B, thresholdId: B,
+      gables: list(obj({ lo: B, hi: B, u0: C, u1: C, end: int(-1, 1) }), 1, 64),
+      gable: obj({ alongX: bool, c: C, span: num(1, 60), rise: num(0.2, 12), y: Y, a0: C, a1: C, colour: int(0, 2) }, { hip: bool }),
+      stair, stair2: maybe(stair), stairRect: RECT, stairRect2: maybe(RECT), stairWall: WALL,
+      partition: obj({ alongX: bool, c: C, a0: C, a1: C, d0: C, d1: C, y: Y, ids: Bs(0, 64), jambs: Bs(0, 2), lintel: B_, h: num(0.2, 12) }),
+      chimney: obj({ ...spot, id: B }),
+      hearth: obj({ kind: oneOf(['inside', 'outside']), wi: WALL, u: C, face: C, inward: DIR, y: Y, ids: Bs(1, 32) }),
+      shop: WALL, barn: bool, lodge: bool,
+    }), 0, 600),
+    doors: list(obj({ id: int(0, 4000), boxId: B, building: int(0, count('buildings') - 1), axis: AXIS, a0: C, a1: C, c: C, y: Y, inward: DIR, jambs: Bs(0, 8), open: is(false) }), 0, 1500),
+    flags: list(obj({
+      id: flag, name: oneOf([...'ABCDEF']), title: text(TITLE), ...spot, inner: num(0, 120), outer: num(0, 160), radius: is(FLAG.radius), approach: maybe(P2), baseId: B, poleId: B,
+    }, { town: bool, farm: bool, oil: bool, fort: bool, radar: bool }), 1, LIMITS.flags),
+    hqs: list(obj(spot), 2, 2),
+    towers: list(obj({
+      ...spot, team: int(0, 1), feet: Bs(4, 4), parts: Bs(1, 40), fallen: list(Bs(0, 100), 8, 8),
+      lay: list(list(obj({ y0: M, y1: M, along: num(-100, 100), lat: num(-50, 50), tw: num(-3.2, 3.2), g: list(Y, 2, 100) }), TOWER_BREAKS.length - 1, TOWER_BREAKS.length - 1), 8, 8),
+      dir: is(-1), landed: is(false), firstLost: is(-1),
+    }), 0, 4),
+    dormant: Bs(0, 3000), vehOnly: Bs(0, 4000),
+    fences: list(obj({ ...spot, ux: UNIT, uz: UNIT, boxId: B }), 0, 3000),
+    posts: list(obj({ ...spot, boxId: B }), 0, 1000),
+    wires: list(obj({ ...spot, ux: UNIT, uz: UNIT }), 0, 2000),
+    trees: list(obj({ ...spot, h: num(0.5, 40), r: num(0.1, 12), type: int(0, 5), seed: FRAC, boxId: B }), 0, 12000),
+    bushes: list(obj({ ...spot, h: num(0.1, 8), r: num(0.1, 8), type: is(3), seed: FRAC }), 0, 20000),
+    lamps: list(obj({ kind: oneOf(['post', 'street', 'wall', 'room']), ...spot, ax: UNIT, az: UNIT, boxId: B }, { size: num(0, 2000) }), 0, 2000),
+    ammo: list(obj({ ...spot, boxId: B }), 0, 200),
+    bagWalls: list(obj({
+      ox: num(-D.size, D.size), oz: num(-D.size, D.size), y: Y, R: num(0.5, 60), a0: ANG, L: num(0.1, 60), wob: FRAC, ph: num(-1000, 1000),
+      segs: list(obj({ id: B, s0: M, s1: M, courses: int(1, 8) }), 1, 100),
+    }), 0, 1000),
+    vehicleSpawns: list(obj({ team: int(0, 1), type: oneOf(Object.values(VT)), x: C, z: C, yaw: ANG }, { field: bool, line: int(0, count('cableLines') - 1), track: int(0, 1) }), 0, LIMITS.vehicles),
+    jetties: list(obj({ team: int(0, 1), a: P2, b: P2, deck: Bs(1, 100), posts: Bs(0, 100) }), 0, 32),
+    viaducts: list(tuple(C, C, C, C), 0, 100),
+    roads: list(obj({ from: text(ROAD_END), to: text(ROAD_END), pts: list(P2, 2, 3000), spans: list(tuple(int(0, 2999), int(0, 2999)), 0, 100), infantry: bool, bridges: list(bridge, 0, 100) }, { track: bool, ring: bool }), 0, 300),
+    bridges: list(bridge, 0, 100),
+    roadPts: list(P2, 0, 60000),
+    props: list(obj({ t: oneOf(PROPS), ...spot, yaw: ANG, s: num(0.05, 8), boxId: B_, support: B_ }, { postId: B, tilt: num(-3.2, 3.2), pivot: num(-2, 2) }), 0, 20000),
+    powerSpans: list(obj({ a: tuple(C, Y, C, ANG, num(0, 5)), b: tuple(C, Y, C, ANG, num(0, 5)), boxes: Bs(2, 2) }, { into: int(0, count('buildings') - 1), town: bool, cable: bool }), 0, 3000),
+    plots: list(obj({ x: C, z: C, ux: UNIT, uz: UNIT, hx: num(1, 120), hz: num(1, 120), crop: int(0, 3), fence: int(0, 2), farm: int(0, 64), seed: FRAC }), 0, LIMITS.plots),
+    farms: list(obj({ x: C, z: C, flag: int(-1, count('flags') - 1) }), 0, 64),
+    town: maybe(obj({ flag, x: C, z: C, r: num(1, 200), streets: list(obj({ pts: list(P2, 1, 500), half: num(0.1, 60) }), 0, 100) })),
+    pistes: list(obj({ pts: list(P2, 2, 500), half: num(0.5, 50) }, { cable: bool }), 0, 32),
+    cableLines: list(obj({
+      team: int(0, 1), pts: list(P3, 2, 64), cum: list(num(-10, 2000), 2, 64), len: num(20, 2000), yaw: ANG, right: tuple(UNIT, UNIT),
+      lo: obj({ x: C, z: C }), hi: obj(spot), summit: obj({ ...spot, team: int(0, 1) }),
+      pylons: list(obj({ x: C, z: C, y0: Y, y1: Y }), 0, 64), wheels: list(obj({ x: C, z: C, base: Y }), 2, 2),
+      gantries: list(obj({ x: C, z: C, beam: Y, posts: list(P3, 2, 2) }), 2, 2), stations: list(obj({ ...spot, yaw: ANG }), 2, 2),
+    }), 0, 4),
+    oil: maybe(obj({
+      flag, tanks: list(obj({ ...spot, r: num(0.5, 20), h: num(0.5, 30) }), 0, 16), pumps: list(obj({ ...spot, yaw: ANG, ph: ANG }), 0, 16),
+      derricks: list(obj({ ...spot, h: num(1, 80) }), 0, 16), pipes: list(obj({ pts: list(P3, 1, 500) }, { cap: bool, tee: bool }), 0, 64),
+    })),
+    fort: maybe(obj({
+      x: C, z: C, half: num(4, 60), flag, towers: list(obj({ ...spot, yaw: ANG }), 0, 8), stairs: list(obj({ ...spot, yaw: ANG }), 0, 16),
+      gates: list(obj({ ...spot, yaw: ANG, doors: list(obj({ x: C, z: C, yaw: ANG, side: DIR }), 0, 4) }), 0, 8),
+    })),
+    radar: maybe(obj({
+      flag, dome: maybe(obj({ ...spot, r: num(0.5, 20), base: Y })), dish: maybe(obj({ ...spot, ph: ANG, base: Y })),
+      aerials: list(obj({ x: C, z: C, g: Y, h: num(0.5, 60) }), 0, 16),
+    })),
+  });
+}
+
+// what the types can't say: things that must agree with each other
+function agree(D, key) {
+  if (D.level !== key) no(`level: the file says ${shown(D.level)}, its name says "${key}"`);
+  if (D.name !== savedMapName(key)) no(`name: "${savedMapName(key)}" is the name that goes with ${key}`);
+  let bags = 0, entries = 0;
+  const cells = new Map(), half = D.half;
+  for (let i = 0; i < D.boxes.length; i++) {
+    const b = D.boxes[i], at = `boxes[${i}]`;
+    if (b.id !== i) no(`${at}.id: should be ${i}`);
+    for (let k = 0; k < 3; k++) if (!(b.max[k] >= b.min[k]) || b.max[k] - b.min[k] > (k === 1 ? 200 : 140)) no(`${at}: its corners are the wrong way round or too far apart`);
+    if (b.hp !== b.maxHp || b.destructible !== b.hp > 0) no(`${at}: hp, maxHp and destructible don’t agree`);
+    if (b.propObj && b.propObj.boxId !== i) no(`${at}.propObj: another box’s prop`);
+    if (b.kind === KIND.SANDBAG) bags++;
+    if (b.kind === KIND.GLASS && !b.frameAxis) no(`${at}: glass needs its frameAxis`);
+    if (b.bagWall !== undefined && !D.bagWalls[b.bagWall].segs.some((s) => s.id === i)) no(`${at}.bagWall: that wall doesn’t have it`);
+    for (let x = Math.floor((b.min[0] + half) / 4); x <= Math.floor((b.max[0] + half) / 4); x++) for (let z = Math.floor((b.min[2] + half) / 4); z <= Math.floor((b.max[2] + half) / 4); z++) {
+      const c = x * 4096 + z, n = (cells.get(c) || 0) + 1;
+      cells.set(c, n);
+      if (n > DENSE.boxesInACell || ++entries > DENSE.cellEntries) no(`${at}: too many boxes on top of each other to play`);
+    }
+  }
+  if (bags > LIMITS.sandbags) no(`boxes: ${bags} sandbags, the renderer draws ${LIMITS.sandbags}`);
+  D.buildings.forEach((b, i) => {
+    const at = `buildings[${i}]`;
+    if (b.id !== i) no(`${at}.id: should be ${i}`);
+    if (!b.gable !== !b.gables) no(`${at}: gable and gables go together`);
+    for (const s of [b.stair, b.stair2]) if (s && s.steps !== s.ids.length) no(`${at}: a stair has a box a step`);
+    if (b.storeys > 1 && !b.barn && b.stair && !b.stairRect) no(`${at}: a stair needs its stairRect`);
+  });
+  D.doors.forEach((d, i) => { if (d.id !== i) no(`doors[${i}].id: should be ${i}`); });
+  D.flags.forEach((f, i) => { if (f.id !== i || f.name !== 'ABCDEF'[i]) no(`flags[${i}]: should be flag ${'ABCDEF'[i]}, id ${i}`); });
+  D.props.forEach((p, i) => { if (p.boxId >= 0 && D.boxes[p.boxId].propObj && D.boxes[p.boxId].propObj !== p) no(`props[${i}].boxId: another prop’s box`); });
+  D.towers.forEach((t, i) => t.feet.forEach((id, k) => {
+    if (D.boxes[id].tower !== i || D.boxes[id].foot !== k) no(`towers[${i}].feet[${k}]: that box isn’t this foot`);
+  }));
+  const own = new Set(D.bridges);
+  D.bridges.forEach((br, i) => {
+    if (br.tops.length !== br.deck.length || br.edge.length !== br.deck.length + 1) no(`bridges[${i}]: a top a section, and an edge more`);
+    if (br.a[0] === br.b[0] && br.a[1] === br.b[1]) no(`bridges[${i}]: no length`);
+    for (const id of br.deck) { const b = D.boxes[id]; if (!b.ramp || !b.u || b.alongX === undefined || b.ramp.ua === b.ramp.ub) no(`bridges[${i}]: box ${id} is no deck section`); }
+  });
+  D.roads.forEach((r, i) => {
+    if (r.spans.length !== r.bridges.length) no(`roads[${i}]: a bridge a span`);
+    for (const br of r.bridges) if (!own.has(br)) no(`roads[${i}].bridges: not one of the map’s bridges`);
+    for (const [a, b] of r.spans) if (a >= b || b >= r.pts.length) no(`roads[${i}].spans: outside the road`);
+  });
+  D.cableLines.forEach((L, i) => {
+    if (L.cum.length !== L.pts.length) no(`cableLines[${i}]: a distance a support`);
+    for (let k = 1; k < L.cum.length; k++) if (!(L.cum[k] > L.cum[k - 1])) no(`cableLines[${i}].cum: must grow along the line`);
+  });
+  let pads = 0;
+  D.vehicleSpawns.forEach((v, i) => {
+    const cabin = v.type === VT.GONDOLA;
+    if (cabin && (v.line === undefined || v.track === undefined)) no(`vehicleSpawns[${i}]: a cabin needs its line and track`);
+    if (!cabin && !v.field) pads++;
+  });
+  if (pads > LIMITS.pads) no(`vehicleSpawns: ${pads} depot pads, the ground has ${LIMITS.pads}`);
+  const near = new Map();
+  for (const [x, z] of D.roadPts) {
+    const c = Math.floor(x / 8) * 4096 + Math.floor(z / 8), n = (near.get(c) || 0) + 1;
+    near.set(c, n);
+    if (n > DENSE.roadPointsInACell) no('roadPts: too many on top of each other to play');
+  }
+}
+
+// and what only the live map shows: it stands up, and bots find their way
+function plays(fresh) {
+  const m = liveMap(fresh), cost = supportCosts(m);
+  for (const id of m.support.ids) if (m.alive[id] && cost[id] === 255) no(`boxes[${id}]: nothing holds it up (it would fall at the first blast)`);
+  m.hqs.forEach((h, team) => {
+    for (const f of m.flags) for (const driving of [true, false]) {
+      if (!routeToFlag(m, h.x, h.z, f, driving)) no(`roads: bots can’t ${driving ? 'drive' : 'walk'} from team ${team}’s HQ to flag ${f.name}`);
+    }
+  });
+}
+
+// what's said about a file goes to a terminal and may quote it (a string of its own, JSON.parse's message)
+const printable = (s) => String(s).replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, '?').slice(0, 300);
+
+// null, or what's wrong. decode() gives the file's data afresh each time (a live map writes into its own).
+export function checkMap(decode, key) {
+  try {
+    const D = decode();
+    schemaFor(D)(D);
+    agree(D, key);
+    plays(decode());
+    return null;
+  } catch (e) {
+    return printable(e instanceof Wrong ? e.toString() : `can’t be read (${e.message})`);
+  }
+}

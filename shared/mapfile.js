@@ -135,7 +135,7 @@ export function decodeMap(input) {
   if (dv.getUint32(0) !== MAGIC) throw new Error('map file: not a map');
   let o = 8;
   const take = (n) => {
-    if (o + n > u.length) throw new Error('map file: truncated');
+    if (!Number.isSafeInteger(n) || n < 0 || o + n > u.length) throw new Error('map file: truncated');
     o += n;
     return u.subarray(o - n, o);
   };
@@ -149,6 +149,7 @@ export function decodeMap(input) {
   const byName = new Map(list.map((s) => [s.name, s]));
   const shapes = H.shapes.map((ids) => {
     const keys = ids.map((i) => H.strings[i]);
+    if (keys.some((k) => typeof k !== 'string' || k === '__proto__') || new Set(keys).size !== keys.length) throw new Error('map file: bad field names');
     return { keys, streams: keys.map((k) => byName.get(k)) };
   });
   const seen = [];

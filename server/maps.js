@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { promisify } from 'node:util';
 import { brotliCompress, gzip, constants as zc } from 'node:zlib';
 import { generateMap, liveMap } from '../shared/map.js';
-import { encodeMap } from '../shared/mapfile.js';
+import { encodeMap, decodeMap } from '../shared/mapfile.js';
 
 const KEEP = 3;   // the map in play and the ones just before it (a download may still be running at a round change)
 const ROUTE = /^\/maps\/([0-9a-f]{24})\.glmap$/;
@@ -20,12 +20,17 @@ export class MapFiles {
   // a level built: its live map for the server and its file for the clients, taken before play can write into it
   build(level) {
     const data = generateMap(level), bytes = encodeMap(data);
+    return { map: liveMap(data), file: this.keep(bytes) };
+  }
+  // a saved map (server/library.js): the file is the map, sent on as it is
+  open(bytes) { return { map: liveMap(decodeMap(bytes)), file: this.keep(bytes) }; }
+  keep(bytes) {
     const file = { hash: createHash('sha256').update(bytes).digest('hex').slice(0, 24), size: bytes.length, bytes, packed: {} };
     const kept = this.files.get(file.hash);   // the same map again: its compressed copies still hold
     this.files.delete(file.hash);
     this.files.set(file.hash, kept || file);
     if (this.files.size > KEEP) this.files.delete(this.files.keys().next().value);
-    return { map: liveMap(data), file: kept || file };
+    return kept || file;
   }
 
   // answers a request under /maps/

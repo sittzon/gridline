@@ -1,0 +1,175 @@
+// Saved maps: what save-map writes is what's played, bit for bit, and a file that isn't such a map never gets in.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync, readFileSync, mkdirSync, truncateSync, readdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { saveLevel } from '../tools/save-map.js';
+import { checkMap } from '../server/mapcheck.js';
+import { loadSavedMaps, MAX_FILE } from '../server/library.js';
+import { Game } from '../server/game.js';
+import { generateMap } from '../shared/map.js';
+import { encodeMap, decodeMap } from '../shared/mapfile.js';
+import { levelDefinition, levelLabel, parseLevelKey, savedMapName } from '../shared/levels.js';
+
+let dir;
+before(() => { dir = mkdtempSync(join(tmpdir(), 'gridline-maps-')); });
+after(() => rmSync(dir, { recursive: true, force: true }));
+
+// every biome and both hand-crafted levels
+const LEVELS = ['east-glen', 'kiln-crossing', '18', '42', '99', '20', '1337'];
+const saved = new Map();
+const save = (level, slug = 'probe') => saved.get(level + slug) ?? saved.set(level + slug, saveLevel(level, slug)).get(level + slug);
+const put = (slug, bytes) => writeFileSync(join(dir, `${slug}.glmap`), bytes);
+const quiet = { dir: undefined, log: () => {} };
+const load = (...keys) => loadSavedMaps(keys, { ...quiet, dir });
+
+test('a saved map is the generated map, with only its key, name and rules of its own', () => {
+  for (const level of LEVELS) {
+    const D = decodeMap(save(level).bytes), layout = levelDefinition(level), want = generateMap(layout);
+    assert.deepEqual(D.saved, { version: 1, respawn: layout.respawn ?? null }, level);
+    assert.equal(D.level, 'map:probe'); assert.equal(D.name, 'Probe');
+    delete D.saved; D.level = want.level; D.name = want.name;
+    assert.ok(Buffer.compare(encodeMap(D), encodeMap(want)) === 0, `${level}: the rest, bit for bit`);
+  }
+});
+
+test('keys: map:<slug> and nothing that could be a path or markup', () => {
+  assert.equal(parseLevelKey(' MAP:South-Gate '), 'map:south-gate');
+  assert.equal(levelLabel('map:south-gate'), 'SOUTH GATE');
+  assert.equal(savedMapName('map:a'), 'A');
+  for (const bad of ['map:', 'map:-a', 'map:a-', 'map:../index', 'map:a/b', 'map:a.b', 'map:<b>', 'map:a b', `map:${'a'.repeat(41)}`]) assert.equal(parseLevelKey(bad), null, bad);
+  assert.throws(() => levelDefinition('map:south-gate'), /saved map/);
+});
+
+test('every field of every kind of map refuses what it isn’t', () => {
+  const wrong = [['NaN', NaN], ['markup', '<img src=x onerror=1>'], ['object', {}], ['far off', -1e9]], tried = new Set(), through = [];
+  for (const level of LEVELS) {
+    const { bytes } = save(level), paths = [];
+    const seen = new Set();   // one place for each field, however many boxes have it
+    (function walk(v, at, name) {
+      if (at.length && !tried.has(name)) { tried.add(name); paths.push([at, name]); }
+      if (!v || typeof v !== 'object' || seen.has(v)) return;
+      seen.add(v);
+      if (ArrayBuffer.isView(v)) return;
+      for (const k of Object.keys(v)) walk(v[k], [...at, k], Array.isArray(v) ? `${name}[]` : `${name}.${k}`);
+    })(decodeMap(bytes), [], '');
+    for (const [at, name] of paths) for (const [what, value] of wrong) {
+      const decode = () => {
+        const D = decodeMap(bytes);
+        let o = D;
+        for (const k of at.slice(0, -1)) o = o[k];
+        o[at.at(-1)] = value;
+        return D;
+      };
+      if (checkMap(decode, 'map:probe') === null) through.push(`${level} ${name}: ${what}`);
+    }
+  }
+  assert.ok(tried.size > 200, `${tried.size} fields`);
+  assert.deepEqual(through, []);
+});
+
+test('what types can’t say is refused too', () => {
+  const { bytes } = save('1337');
+  const cases = {
+    'another key': (D) => { D.level = 'map:other'; },
+    'another name': (D) => { D.name = 'Other'; },
+    'a field it doesn’t know': (D) => { D.boxes[0].extra = 1; },
+    'ids out of order': (D) => { D.boxes[1].id = 0; },
+    'a box inside out': (D) => { [D.boxes[0].min, D.boxes[0].max] = [D.boxes[0].max, D.boxes[0].min]; },
+    'a road’s own copy of a bridge': (D) => { const r = D.roads.find((q) => q.bridges.length); r.bridges[0] = structuredClone(r.bridges[0]); },
+    'too many depot pads': (D) => { const v = D.vehicleSpawns.find((q) => !q.field); while (D.vehicleSpawns.filter((q) => !q.field).length < 13) D.vehicleSpawns.push({ ...v }); },
+    'a NaN height': (D) => { D.heights[1000] = NaN; },
+    'no roads for the bots': (D) => { D.roads = []; },
+    'nothing under a block': (D) => {
+      const b = D.boxes.find((q) => q.destructible && q.building >= 0 && D.buildings[q.building].wallIds.includes(q.id));
+      b.min[1] += 60; b.max[1] += 60;
+    },
+  };
+  for (const [what, change] of Object.entries(cases)) {
+    assert.ok(checkMap(() => { const D = decodeMap(bytes); change(D); return D; }, 'map:probe'), what);
+  }
+});
+
+test('a bad file stops the load, saying which, and can’t write to the terminal', () => {
+  const { bytes } = save('1337');
+  assert.throws(() => load('map:nowhere'), /map:nowhere.*no such file/);
+  put('short', bytes.slice(0, bytes.length >> 1));
+  assert.throws(() => load('map:short'), /map:short.*truncated/);
+  put('renamed', bytes);
+  assert.throws(() => load('map:renamed'), /map:renamed.*level/);
+  put('huge', new Uint8Array(0));
+  truncateSync(join(dir, 'huge.glmap'), MAX_FILE + 1);
+  assert.throws(() => load('map:huge'), /over 12 MB/);
+  mkdirSync(join(dir, 'folder.glmap'));
+  assert.throws(() => load('map:folder'), /not a file/);
+
+  // a header and a field name that try to write escape codes into the log
+  const header = Buffer.from('\u001b]0;owned\u0007\u009b2J'), file = Buffer.alloc(8 + header.length);
+  file.writeUInt32BE(0x474c4d50, 0); file.writeUInt32BE(header.length, 4); header.copy(file, 8);
+  for (const wrong of [checkMap(() => decodeMap(file), 'map:probe'),
+    checkMap(() => ({ ...decodeMap(bytes), ['\u009b2J\u001b[31m']: 1 }), 'map:probe')]) {
+    assert.ok(wrong);
+    assert.doesNotMatch(wrong, /[\p{Cc}\p{Cf}]/u);
+  }
+
+  put('proto', encodeMap(JSON.parse('{"__proto__":{"polluted":1}}')));
+  assert.throws(() => load('map:proto'), /bad field names/);
+  assert.equal({}.polluted, undefined);
+  assert.equal(load('east-glen', '18', 'map:../../package').size, 0, 'only map:<slug> keys reach the disk');
+});
+
+test('in a rotation: served as saved, never generated, its own rules, pristine every round', () => {
+  const a = save('east-glen', 'first-light'), b = save('42', 'far-shore');
+  put('first-light', a.bytes); put('far-shore', b.bytes);
+  const savedMaps = load('map:first-light', ' map:far-shore ');
+  const game = new Game({ levels: ['map:first-light', 'map:far-shore', 7], savedMaps, seedMax: 100, mapRotation: true, bots: 0, log: () => {} });
+  let built = 0;
+  const build = game.maps.build.bind(game.maps);
+  game.maps.build = (level) => { built++; return build(level); };
+  const playing = (s) => {
+    assert.equal(game.map.level, s.key); assert.equal(game.map.name, s.name);
+    assert.ok(Buffer.compare(game.maps.files.get(game.mapFile.hash).bytes, s.bytes) === 0, `${s.key}: the file as saved`);
+  };
+  playing(a);
+  assert.deepEqual(game.respawnRule, levelDefinition('east-glen').respawn);
+  const hp = game.map.boxes[0].hp, ground = game.map.heights.slice();
+  game.map.boxes[0].hp = hp - 1; game.map.heights[0] += 1;
+  assert.equal(game.nextLevel, 'map:far-shore');
+  game.endRound(); game.resetRound();
+  playing(b);
+  assert.equal(game.respawnRule, undefined);
+  game.endRound('map:first-light'); game.resetRound();
+  playing(a);
+  assert.equal(game.map.boxes[0].hp, hp); assert.deepEqual(game.map.heights, ground);
+  assert.equal(built, 0, 'nothing was generated');
+  assert.equal(game.levelAllowed('map:unknown'), false);
+  assert.throws(() => game.endRound('map:unknown'), /not loaded/);
+});
+
+test('the server won’t start on a bad saved map', () => {
+  put('broken', Buffer.from('not a map at all'));
+  for (const key of ['map:broken', 'map:absent']) {
+    const r = spawnSync(process.execPath, ['server/index.js'], { encoding: 'utf8', timeout: 15000,
+      env: { ...process.env, PORT: '0', HOST: '127.0.0.1', BOTS: '0', LEVELS: key, MAPS_DIR: dir, ADMIN_TOKEN: 'savedmaps-test-only-token-0123' } });
+    assert.equal(r.status, 1, key);
+    assert.ok(r.stderr.includes(key), r.stderr);
+    assert.doesNotMatch(r.stdout, /listening/);
+  }
+});
+
+test('save-map: writes a loadable file, never over one unless told, and takes no half-given option', () => {
+  const out = join(dir, 'cli'), run = (...args) => spawnSync(process.execPath, ['tools/save-map.js', ...args], { encoding: 'utf8', timeout: 30000 });
+  assert.equal(run('7', 'seven', '--dir', out).status, 0);
+  const first = readFileSync(join(out, 'seven.glmap'));
+  assert.equal(loadSavedMaps(['map:seven'], { ...quiet, dir: out }).get('map:seven').name, 'Seven');
+  const again = run('18', 'seven', '--dir', out);
+  assert.equal(again.status, 1); assert.match(again.stderr, /already there/);
+  assert.deepEqual(readFileSync(join(out, 'seven.glmap')), first);
+  assert.equal(run('18', 'seven', '--dir', out, '--force').status, 0);
+  assert.notDeepEqual(readFileSync(join(out, 'seven.glmap')), first);
+  assert.deepEqual(readdirSync(out), ['seven.glmap'], 'no temporary left');
+  for (const args of [['7', 'x', '--dir'], ['7', 'x', '--dir', '--force'], ['7']]) assert.equal(run(...args).status, 2, args.join(' '));
+  for (const args of [['7', 'Bad Slug', '--dir', out], ['nowhere', 'x', '--dir', out], ['map:seven', 'x', '--dir', out]]) assert.equal(run(...args).status, 1, args.join(' '));
+});

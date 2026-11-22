@@ -17,10 +17,9 @@ import { clamp, dirFromAngles, wrapAngle, mulberry32 } from '../engine/core/math
 import { EventQueue, SnapshotSession, createNetStats } from '../engine/server/session.js';
 import { BotBrain } from './bots.js';
 import { Environment } from './environment.js';
-import { AUTHORED_LEVELS, levelDefinition, parseLevelKey } from '../shared/levels.js';
+import { AUTHORED_LEVELS, levelDefinition, parseLevelKey, isSavedMap } from '../shared/levels.js';
 import { MapFiles } from './maps.js';
 import { biome } from '../shared/biomes.js';
-const levelBiome = (key) => biome(levelDefinition(key).biome).key;
 import { randomBytes } from 'node:crypto';
 
 const MAX_SPECTATORS = 32;
@@ -64,16 +63,17 @@ const VT_KEY = Object.fromEntries(Object.entries(VT).map(([name, type]) => [type
 const VMASS = [VT.TANK, VT.JEEP, VT.HELI, VT.GONDOLA, VT.BOAT].reduce((m, t) => { m[t] = t === VT.TANK ? 6 : t === VT.JEEP ? 1 : 2; return m; }, []);   // relative mass for shoving
 
 export class Game {
-  constructor({ seed = 1337, seeds = null, level, levels, mapRotation = false, maxPlayers = MAX_PLAYERS, bots = 12, botFill = false, log = console.log, dayMinutes = 24, startHour = 15.5, weather = 'dynamic', botDifficulty = 0.25, seedMax = 0 } = {}) {
+  constructor({ seed = 1337, seeds = null, level, levels, mapRotation = false, maxPlayers = MAX_PLAYERS, bots = 12, botFill = false, log = console.log, dayMinutes = 24, startHour = 15.5, weather = 'dynamic', botDifficulty = 0.25, seedMax = 0, savedMaps = new Map() } = {}) {
     // seedMax (SEED_MAX on the server: 100 unless set): generated maps are seeds 1..seedMax, so the pool of
     // battlefields stays one that can be known and looked after; 0 = any seed. The rotation the server makes up for
     // itself stays inside it, and a seed above it is refused (the start, SEEDS / LEVELS, the commander's map command).
     this.seedMax = seedMax > 0 ? Math.floor(seedMax) : 0;
     const fold = (n) => (this.seedMax ? ((n - 1) % this.seedMax) + 1 : n >>> 0);
-    const first = levelDefinition(level ?? levels?.[0] ?? seed);
+    this.savedMaps = savedMaps;   // key -> a saved map, checked (server/library.js)
+    const first = this.levelInfo(level ?? levels?.[0] ?? seed);
     const rotation = levels?.length ? levels : seeds?.length ? seeds : [first.key, ...AUTHORED_LEVELS.map((l) => l.key), fold(seed + 4211), fold(seed + 9173), fold(seed + 15017)];
-    for (const key of [first.key, ...rotation]) if (!this.levelAllowed(key)) throw new Error(`battlefield ${key}: seeds go up to ${this.seedMax} (SEED_MAX)`);
-    this.levels = [...new Set(rotation.map((key) => levelDefinition(key).key))];
+    for (const key of [first.key, ...rotation]) if (!this.levelAllowed(key) && !isSavedMap(parseLevelKey(key))) throw new Error(`battlefield ${key}: seeds go up to ${this.seedMax} (SEED_MAX)`);
+    this.levels = [...new Set(rotation.map((key) => this.levelInfo(key).key))];
     this.levelIndex = this.levels.indexOf(first.key);
     this.pendingLevel = null;
     this.round = 1;
@@ -83,7 +83,7 @@ export class Game {
     this.botDifficulty = Math.max(0, Math.min(1, botDifficulty));
     this.log = log;
     this.maps = new MapFiles();   // what this server built, as the clients get it (server/maps.js)
-    this.loadMap(first);
+    this.loadMap(first.key);
     this.respawnRule = first.respawn;   // the level's own vehicle respawn times, if it has any (respawnDelay)
     this.botTarget = this.levelBots();
     this.spawnDeaths = new Map();
@@ -114,21 +114,30 @@ export class Game {
 
   get seed() { return this.map.seed; }
   // generation happens here and nowhere else in a game: clients play on this map's file, never on one of their own
-  loadMap(level) {
-    const { map, file } = this.maps.build(level);
+  loadMap(key) {
+    const level = this.levelInfo(key), { map, file } = level.bytes ? this.maps.open(level.bytes) : this.maps.build(level);
     this.map = map; this.mapFile = file;
     this.cratersSent = 0;
   }
   // a level the server may play: an authored one, or a generated one whose seed is within seedMax (if set) or is
   // one of the KEPT_SEEDS
   levelAllowed(key) {
-    if (!this.seedMax) return true;
     const k = parseLevelKey(key);
+    if (isSavedMap(k)) return this.savedMaps.has(k);
+    if (!this.seedMax) return true;
     if (k === null) return false;
     const n = typeof k === 'number' ? k : k.includes('@') ? Number(k.split('@')[0]) : null;
     return n === null || (n >= 1 && n <= this.seedMax) || KEPT_SEEDS.has(n);
   }
-  get seeds() { return this.levels.map((key) => levelDefinition(key).seed); }
+  get seeds() { return this.levels.map((key) => this.levelInfo(key).seed); }
+  // what the server knows of a level without building it: its definition, or the saved map that was loaded
+  levelInfo(value) {
+    const key = parseLevelKey(value);
+    if (!isSavedMap(key)) return levelDefinition(value);
+    const saved = this.savedMaps.get(key);
+    if (!saved) throw new Error(`${key}: not loaded (only the saved maps named in LEVEL / LEVELS are)`);
+    return saved;
+  }
   get nextLevel() {
     if (this.pendingLevel != null) return this.pendingLevel;
     if (!this.mapRotation) return this.map.level;
@@ -137,8 +146,9 @@ export class Game {
     // the one passed over comes up later instead of being skipped every time. (Idempotent: once swapped, the next
     // is of another biome and nothing moves.)
     const L = this.levels, n = L.length, here = this.map.biome, i = (this.levelIndex + 1) % n;
-    if (levelBiome(L[i]) === here) {
-      for (let k = 2; k < n; k++) { const j = (this.levelIndex + k) % n; if (levelBiome(L[j]) !== here) { [L[i], L[j]] = [L[j], L[i]]; break; } }
+    const landOf = (key) => biome(this.levelInfo(key).biome).key;
+    if (landOf(L[i]) === here) {
+      for (let k = 2; k < n; k++) { const j = (this.levelIndex + k) % n; if (landOf(L[j]) !== here) { [L[i], L[j]] = [L[j], L[i]]; break; } }
     }
     return L[i];   // (all one biome: just the next)
   }
@@ -1486,7 +1496,7 @@ export class Game {
   // Admin (tools/commander.js): end the round now - the usual round-end card (winner on tickets, or a draw) - and,
   // with nextSeed, start the next round on that map instead of the rotation's next one.
   endRound(level = null) {
-    this.pendingLevel = level === null ? null : levelDefinition(level).key;
+    this.pendingLevel = level === null ? null : this.levelInfo(level).key;
     if (this.phase !== 0) { this.phaseTimer = Math.min(this.phaseTimer, ROUND_END_TIME); return; }   // already over: the pick applies
     this.phase = 1;
     this.winner = this.tickets[0] > this.tickets[1] ? 0 : this.tickets[1] > this.tickets[0] ? 1 : 2;   // 2 = draw
@@ -1507,7 +1517,7 @@ export class Game {
     const next = this.nextLevel;
     this.lastRound = { level: this.map.level, round: this.round, spawnDeaths: [...this.spawnDeaths.values()] };
     if (this.spawnDeaths.size) this.log('[playtest] ' + JSON.stringify(this.lastRound));
-    if (next !== this.map.level) { this.loadMap(next); this.respawnRule = levelDefinition(next).respawn; }
+    if (next !== this.map.level) { this.loadMap(next); this.respawnRule = this.levelInfo(next).respawn; }
     else resetMap(this.map);
     this.env.dry = !!biome(this.map.biome).sand;
     if (!this.map.support) supportCosts(this.map);
@@ -1544,7 +1554,7 @@ export class Game {
     const c = this.common.reset();
     c.u16(this.tickets[0]).u16(this.tickets[1]).u8(this.phase).i8(this.winner).u16(Math.ceil(this.phaseTimer * 10));
     if (this.phase === 1) {   // round over: name the next battlefield (seed, plus the key of an authored level)
-      const next = levelDefinition(this.nextLevel);
+      const next = this.levelInfo(this.nextLevel);
       c.u32(next.seed).str(typeof next.key === 'string' ? next.key : '');
     }
     writeEnv(c, { ...this.env.state, wet: this.envPhys.wet });

@@ -180,12 +180,21 @@ const eastGlen = {
 
 export const AUTHORED_LEVELS = [kilnCrossing, eastGlen];
 
+// Saved maps (maps/<slug>.glmap, server/library.js): the key is map:<slug> and the name follows the slug, so anyone
+// can label one from its key alone (the round-end card names the next map before anyone has its file).
+export const SAVED_VERSION = 1;   // of what a saved map's data holds; raise it with a migration, or old files stop loading
+const SAVED_KEY = /^map:[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/;
+export const isSavedMap = (key) => typeof key === 'string' && SAVED_KEY.test(key);
+export const savedMapName = (key) => key.slice(4).split('-').filter(Boolean).map((w) => w[0].toUpperCase() + w.slice(1)).join(' ');
+
 // Canonical keys keep a terrain seed and an authored level using that seed distinguishable on the wire.
 // A level key: a seed (its biome from the seed), "seed@biome" (that seed's land in the named biome, e.g.
-// "1337@alpineWinter": for map rotation lists, the commander and testing), or an authored level's key or name.
+// "1337@alpineWinter": for map rotation lists, the commander and testing), an authored level's key or name, or a
+// saved map's key.
 export function parseLevelKey(value) {
   const text = String(value ?? '').trim().toLowerCase();
   if (/^\d+$/.test(text) && Number(text) <= 0xffffffff) return Number(text);
+  if (isSavedMap(text)) return text;
   const at = /^(\d+)@([a-z]+)$/.exec(text);
   if (at && Number(at[1]) <= 0xffffffff) {
     const b = Object.values(BIOMES).find((q) => q.key.toLowerCase() === at[2] && !q.planned);
@@ -197,12 +206,14 @@ export function parseLevelKey(value) {
 export function levelDefinition(value) {
   const key = parseLevelKey(value);
   if (key === null) throw new Error(`Unknown battlefield "${value}"`);
+  if (isSavedMap(key)) throw new Error(`${key} is a saved map: it has no definition, only its file`);
   if (typeof key === 'number') return seededLevel(key, key, biomeOf(key));
   if (key.includes('@')) { const [n, b] = key.split('@'); return seededLevel(key, Number(n), b); }
   return AUTHORED_LEVELS.find((level) => level.key === key);
 }
 
 export function levelLabel(key) {
+  if (isSavedMap(key)) return savedMapName(key).toUpperCase();
   const level = levelDefinition(key);
   if (typeof level.key === 'number') return sheetLabel(level.seed);
   if (level.key.includes('@')) return `${sheetLabel(level.seed)} · ${BIOMES[level.biome].name.toUpperCase()}`;

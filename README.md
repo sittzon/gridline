@@ -17,6 +17,8 @@ npm test                              # integration, prediction-determinism and 
 | `BOTS` | 16 | AI bots fill the server up to this many soldiers; they leave as humans join |
 | `MAX_PLAYERS` | 32 | Hard player cap |
 | `SEED` | 7 | Procedural map seed |
+| `LEVELS` | – | The rotation, comma-separated: seeds, `seed@biome`, hand-crafted levels, saved maps (`map:<slug>`). `LEVEL` picks where it starts |
+| `MAPS_DIR` | `maps/` | Where saved maps are read from (`maps/<slug>.glmap`, made with `npm run save-map -- <level> <slug>`). Only those in the rotation are loaded, and each is checked before the server listens |
 | `SEED_MAX` | 100 | Generated maps are seeds 1–`SEED_MAX` (the rotation stays inside it; higher seeds are refused). `0` = any seed |
 | `MAX_CONN_PER_IP` | 6 | Connection flood limit |
 | `TRUST_PROXY` | – | `1` = use `X-Forwarded-For` when the server sits behind a reverse proxy |
