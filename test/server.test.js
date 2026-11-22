@@ -2,6 +2,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { connect as tcpConnect } from 'node:net';
 import { C, S, Writer, Reader, writeInput, readSelf } from '../shared/protocol.js';
 import { PROTOCOL_VERSION } from '../shared/constants.js';
 import { createPlayerState } from '../shared/sim.js';
@@ -53,6 +54,19 @@ test('static files and health endpoint', async () => {
   assert.equal(sh.status, 200);
   const bad = await fetch(`http://127.0.0.1:${PORT}/../server/index.js`);
   assert.equal(bad.status, 404);
+});
+
+test('malformed requests and reset upgrades leave the server up', async () => {
+  const upgrade = 'Connection: Upgrade\r\nUpgrade: websocket\r\n';
+  for (const [target, headers, reset] of [['//', '', false], ['//', upgrade, false], ['/elsewhere', upgrade, true]]) {
+    await new Promise((done) => {
+      const s = tcpConnect(PORT, '127.0.0.1', () => s.write(`GET ${target} HTTP/1.1\r\nHost: x\r\n${headers}\r\n`, () => { if (reset) s.resetAndDestroy(); }));
+      s.on('data', () => s.destroy()); s.on('error', () => {}); s.on('close', done);
+      s.setTimeout(2000, () => s.destroy());
+    });
+    await new Promise((r) => setTimeout(r, 100));
+    assert.equal((await fetch(`http://127.0.0.1:${PORT}/healthz`)).status, 200, `still up after ${target}`);
+  }
 });
 
 test('handshake, inputs acked, snapshot self-state, ping', async () => {

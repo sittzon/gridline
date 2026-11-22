@@ -6,6 +6,11 @@ export function sendJson(res, status, data, headers = {}) {
   res.end(JSON.stringify(data));
 }
 
+// the request target's path, or null when it doesn't parse as a URL (GET //): anyone can send one, so answer 400
+export function requestPath(req) {
+  try { return new URL(req.url, 'http://x').pathname; } catch { return null; }
+}
+
 // a request from this machine, addressed to it by a loopback name, and not relayed by a proxy
 export function fromLoopback(req) {
   const a = req.socket.remoteAddress || '', host = (req.headers.host || '').replace(/:\d+$/, '');

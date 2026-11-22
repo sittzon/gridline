@@ -15,7 +15,7 @@ import { attachWebSockets } from '../../server/sockets.js';
 import { EventQueue, SnapshotSession, createNetStats } from '../../server/session.js';
 import { Interest, RecordFrame, RecordView } from '../../server/interest.js';
 import { startLoop } from '../../server/loop.js';
-import { sendJson } from '../../server/http.js';
+import { sendJson, requestPath } from '../../server/http.js';
 import { VERSION, TICK_RATE, SNAPSHOT_EVERY, C, S, E, BTN, ARENA, SPAWNS, INTEREST, step, rayBlocks, readInput, writeSelf, writePlayer } from './shared/game.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url)), ENGINE = join(HERE, '..', '..');
@@ -139,7 +139,8 @@ export function createArenaServer({ port = 8090, bots = 3, seed = 1, log = () =>
     sw: { name: 'arena', bypass: ['/ws', '/api'] },
   });
   const server = http.createServer((req, res) => {
-    const { pathname } = new URL(req.url, 'http://x');
+    const pathname = requestPath(req);
+    if (pathname === null) { res.writeHead(400); return res.end(); }
     if (pathname === '/api/stats') return sendJson(res, 200, { tick: game.tick, players: game.players.size, ...game.stats, loop: loop.live() });
     statics.serve(req, res, pathname);
   });

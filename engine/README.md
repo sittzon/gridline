@@ -42,7 +42,7 @@ relative imports resolve the same in Node and the browser. Serve everything exce
   - `loop.js`: `startLoop({ rate, step, bytes, log })`: fixed steps, catch-up, timing; `stop()`.
   - `interest.js` (opt-in): `Interest` (distance tiers: refresh every n snapshots), `RecordFrame` (the snapshot's entity records, written once and stamped with the tick their content last changed), `RecordView` (per client: fresh records where due, the confirmed snapshot's bytes elsewhere, so held entities cost nothing in the delta).
   - `static.js`: `createStaticHost({ mounts, dev, sw, headers, log })`: brotli / gzip, ETags, a dev mode that reads from disk, and the generated service worker (`sw: { name, path, template, lazy, bypass, shell }`).
-  - `http.js`: `sendJson`, `fromLoopback`, `adminRoute` (loopback-only admin commands), `lanAddresses`.
+  - `http.js`: `sendJson`, `requestPath` (null for a target that doesn't parse: answer 400), `fromLoopback`, `adminRoute` (loopback-only admin commands), `lanAddresses`.
 - `pwa/sw.js`: the service-worker template the host fills in (cache name, version = hash of every asset, the asset
   list, `lazy` prefixes cached on first use, `bypass` prefixes left to the network, the navigation `shell`).
 - `client/` (browser; `connection.js` also headless):
