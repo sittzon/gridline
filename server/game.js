@@ -10,7 +10,7 @@ import {
 } from '../shared/sim.js';
 import {
   VT, VW, VDEF, createVehicle, stepVehicle, gondolaCycle, gondolaPlace, stepSeat, newVehEvent, seatWorld, seatMuzzle, seatAim, shotSpread,
-  rayVehicle, distToVehicle, toWorld, writeVehFull, heliPush, boatSolid,
+  rayVehicle, distToVehicle, toWorld, writeVehFull, heliPush, boatSolid, parkedPush, isParked, wirePose,
 } from '../shared/vehicles.js';
 import { C, S, E, HIT, Writer, Reader, readInput, writeSelf, writeEnv } from '../shared/protocol.js';
 import { clamp, dirFromAngles, wrapAngle, mulberry32 } from '../engine/core/math.js';
@@ -106,6 +106,7 @@ export class Game {
     this.destroyed = [];
     this.vehicles = this.map.vehicleSpawns.map((sp, i) => this.makeVehicle(i, sp));
     this.events = new EventQueue(1024);   // events for everyone
+    this.parked = []; this.parkedIds = new Uint8Array(256);   // this tick's parked tanks and jeeps (findParked)
     this.common = new Writer(4096);
     this.stats = createNetStats();
     this.balanceBots();
@@ -542,6 +543,7 @@ export class Game {
     const strike = this.env.update(DT);
     if (strike) this.evAll().u8(E.LIGHTNING).pos(strike.x).pos(strike.z).u8(strike.seed);
     this.updateTowers();
+    this.findParked();
 
     if (this.tick % TICK_RATE === 0) for (const v of this.spectators) v.msgBudget = 200;
     for (const p of this.players.values()) {
@@ -624,6 +626,7 @@ export class Game {
     }
     const ev = stepPlayer(s, inp, this.map, DT);
     if (!s.alive) return;
+    for (let i = 0; i < this.parked.length; i++) parkedPush(s, this.parked[i]);   // predicted: here, per input
     if (ev.landed > 13 && !p.safeFall) this.damage(p, (ev.landed - 13) * 9, null, KW.WORLD, false);
     if (ev.landed) p.safeFall = false;
     if (ev.fired >= 0) this.fire(p, inp, ev.fired, ev.spread);
@@ -730,6 +733,17 @@ export class Game {
     }
   }
 
+  // The parked tanks and jeeps, posed as the last tick left them: what the newest snapshot a client can have says of
+  // them. Found once a tick, before any input, and both halves of the push go by it (parkedPush, updateVehicles).
+  findParked() {
+    this.parked.length = 0; this.parkedIds.fill(0);
+    for (const v of this.vehicles) {
+      if (!v.alive || !VDEF[v.type].ground) continue;
+      const pose = wirePose(v);
+      if (isParked(pose)) { this.parked.push(pose); this.parkedIds[v.id] = 1; }
+    }
+  }
+
   updateVehicles() {
     const map = this.map;
     for (const v of this.vehicles) {
@@ -763,7 +777,7 @@ export class Game {
           if (sp > 4 && driver && p.team !== v.team && p.s.y < v.y + 0.2 && Math.hypot(p.s.x - v.x, p.s.z - v.z) < 4.6 && distToVehicle(v, p.s.x, p.s.y + 0.9, p.s.z) < PLAYER.radius) { this.damage(p, 300, driver, KW.ROADKILL, false); continue; }
           boatSolid(p.s, v, PLAYER.radius, PLAYER.height, DT);
         }
-      } else if (D.ground) {   // roadkill & pushing infantry
+      } else if (D.ground && !this.parkedIds[v.id]) {   // roadkill & pushing infantry (a parked one pushes in processInput: parkedPush)
         const sp = Math.hypot(v.vx, v.vz);
         const fx = -Math.sin(v.yaw), fz = -Math.cos(v.yaw);
         for (const p of this.players.values()) {
@@ -778,7 +792,7 @@ export class Game {
             break;
           }
         }
-      } else if (v.onGround) {   // a landed helicopter is solid to soldiers on foot
+      } else if (!D.ground && v.onGround) {   // a landed helicopter is solid to soldiers on foot
         for (const p of this.players.values()) if (p.alive && p.s.veh < 0) heliPush(p.s, v, PLAYER.radius, PLAYER.height);
       }
       // vehicle vs vehicle: the same chain of hull circles used against walls (jeep 2, tank 3), so long hulls can't
