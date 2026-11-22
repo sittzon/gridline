@@ -1,0 +1,18 @@
+/* SPIKE: the editor over the game's view, in the game's own field-map tokens */
+#menu, #hud, #deploy, #conn, #pause, #touch, #unlockHint, canvas#overlay { display: none !important; }
+#ed-view { position: fixed; inset: 0; z-index: 900; touch-action: none; }
+#ed-lines { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 901; pointer-events: none; fill: none; }
+#ed-lines path { stroke-width: 1.5; }
+#ed-lines .hover { stroke: var(--dim); }
+#ed-lines .pick { stroke: var(--accent); stroke-width: 2; }
+#ed-lines .bad { stroke: var(--danger); stroke-width: 2; }
+#ed-panel { position: fixed; left: 14px; top: 14px; width: 224px; z-index: 902; padding: 12px 14px; }
+#ed-panel h1 { margin: 0; font-size: 18px; letter-spacing: .12em; font-weight: 600; }
+#ed-panel .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+#ed-panel button { background: var(--panel-2); color: var(--accent); border: 1px solid var(--line); padding: 5px 4px; font-size: 12px; }
+#ed-panel button.on { background: var(--accent); color: var(--ink); }
+#ed-panel button:disabled { color: var(--faint); cursor: default; }
+#ed-panel .info { font: 11px/1.5 var(--mono); color: var(--dim); min-height: 34px; white-space: pre-line; }
+#ed-panel .keys { font-size: 11px; line-height: 1.7; color: var(--dim); }
+#ed-note { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 902; padding: 8px 16px; font-size: 14px; pointer-events: none; }
+#ed-note.bad { color: var(--danger); }

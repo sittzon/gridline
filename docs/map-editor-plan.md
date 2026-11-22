@@ -1,6 +1,7 @@
 # Map editor: investigation and plan
 
-Status: investigated and decided, 2026-11-22. Phase 0 (the security fixes) is done; the editor itself isn't built.
+Status: investigated and decided, 2026-11-22. Phase 0 (the security fixes) is done and the house-editing spike has
+passed (`tools/editor/spike/`). **It found a bug in today's game: engines build different maps** (next but one section).
 Measured on `a11298d` plus the East Glen respawn work since committed as `1d06c30`.
 Figures come from throwaway scripts on a copy of that tree (Apple M1 Pro, Node 24).
 
@@ -11,6 +12,64 @@ Figures come from throwaway scripts on a copy of that tree (Apple M1 Pro, Node 2
 3. **For now: 6 flags, 2 teams, 90 degree rotation** for buildings and solid props. To be revisited after the first version.
 4. **A 3D editor in the browser**, from its first version. The terminal command only starts its local server.
 5. **All editor work is on the `level-editor` branch.**
+
+## The spike
+
+Question: can one object of a generated map be edited with nothing else changing? **Yes, for houses.**
+
+The model is simpler than planned: an untouched **base** (the generated map, each part tagged with its house) plus
+**edits** `{ at: { id: pose }, gone: [id], added: [house] }`. `compile` gives what the game loads. Undo is the previous
+edits and moving back is exact.
+
+| Test | Result |
+|---|---|
+| Delete each house of all 103 maps | 3462 deletions, no broken reference; every 4th checked for support, none falls |
+| Delete, everything else compared | 329 of 329 identical |
+| Move and turn | 318 moved with nothing changed over 14 m away; 11 refused (ground won't level) |
+| A turned house in play | 24840 rays, 1439 walks, 414 blasts: no difference (walks at 90 / 270 against z-first physics, see below) |
+| Catalogue | 8 kinds in 5 biomes, built by the unchanged generator, all standing |
+| Bots on edited maps | 2 minutes on each biome, flags taken on all five |
+| 3D in Chromium, five biomes | pick, drag, turn, delete, place, undo and redo by real input events, 60 fps |
+| Drawn, instance by instance | deleting repaints nothing else; a moved house is drawn as itself |
+| An edit to the screen | 39-82 ms median whole-map rebuild, no GL objects leaked over 60 edits |
+| Saved base + edits compiled in browser and Node | the same bytes |
+
+What it taught:
+
+- Looks derived from an index or a position have to travel with the object: floor tiles (house index), door colour
+  (door id), sandbag jitter (box id), shutters and braces (position). Without that, one deletion repainted 19-35
+  instances elsewhere.
+- Furniture, lamps, doors and wires can be assigned to their house from the finished map: no generator change.
+- The catalogue doesn't need `makeBuilding` lifted out: build on a blank level and lift the house out (about 50 ms).
+- `renderer.js` and `main.js` can host the editor with a few lines of hooks: no `world.js` extraction first.
+- A whole rebuild is fine per edit but too slow for brushes: terrain strokes need `updateTerrain(rect)`.
+- The game must get a copy of the data: the renderer writes into what it's given.
+- Player physics resolves x before z, so at corners a house turned 90 degrees slides a little differently. Existing
+  behaviour, harmless.
+
+## Engines build different maps (a bug in today's game)
+
+`Math.hypot`, `sin`, `cos` and `atan2` round differently between engines, and generation branches on the results.
+Measured on unmodified code at `f0b1b4b`, all 103 maps, on one arm64 Mac:
+
+| | Really different (over 0.1 mm) |
+|---|--:|
+| Node 24 (the server) and Chromium 156 | **39 of 103** |
+| Node 24 and JavaScriptCore (Safari's engine) | **39 of 103** |
+| Chromium and JavaScriptCore | 18 of 103 |
+
+- East Glen in JavaScriptCore has 41 houses and 7704 boxes against the server's 40 and 7630, with ground up to 1 m
+  different; 31% of the server's box ids name another block there, and destruction is sent by id.
+- South Gate (18) has a signpost and its collider 12 m away in both browsers' engines.
+- The tests can't see it: both sides of every one run in Node.
+- Cause proven: with those functions replaced by portable ones, all three engines build 103 of 103 bit for bit alike.
+
+| Fix | Keeps today's maps | Cost |
+|---|---|---|
+| **A. The server sends the map it built** (phases 1-2, for every level) | yes, exactly | about 6-8 days; a 0.5-0.9 MB download a map; protocol bump |
+| B. Portable maths in generation | **no: 66 of 103 change, East Glen's layout among them** | about a day; GOLDEN refresh; protocol bump |
+
+A is recommended: it is the editor's own foundation, and B would move a hand-balanced layout.
 
 ## Answers
 
@@ -115,11 +174,14 @@ gameplay  hqs, flags, spawns, masts, ammo
 scatter   trees, bushes, small props
 ```
 
+- **Two files:** the editor's project (base + edits, as in the spike) and the compiled map the game loads. The sketch
+  above is their content together.
 - **The game only loads** `final` and the parts, and never runs the generator for a saved map.
 - **The editor runs builders** for the object being edited, with that object's own seed.
 - **Object ids are stable in the editor.** Dense box, door and vehicle ids are assigned on save, in file order, so
   server and client agree.
-- **Seeded levels stay keys**, with no download and their fingerprints untouched. Saving one makes a `.glmap`.
+- **Seeded levels can't safely stay keys** (engines build them differently, above): under fix A the server sends those
+  too. Their fingerprints stay untouched. Saving one makes a `.glmap`.
 - **East Glen and Kiln Crossing** can stay in `levels.js` and be opened like a seed.
 
 ## Requirements
@@ -141,7 +203,7 @@ moving that road restores its old corridor to natural before grading the new one
 
 | Group | Available today | Work to make it placeable |
 |---|---|---|
-| Houses | 1-3 storeys, three conditions, roofs, annex, shop, hall, barn, lodge | lift `makeBuilding` out of `createMap` with its own seed |
+| Houses | 1-3 storeys, three conditions, roofs, annex, shop, hall, barn, lodge | proven by the spike: built on a blank level and lifted out |
 | Interiors | partitions, hearth, furniture by room kind, lamps | furnishing per building; single pieces as overrides |
 | Settlements | town with streets, farm with fields | stamps that expand into ordinary objects |
 | Desert | oil field (derrick, tank, pumpjack, pipes), radar, fort | lift the builders; arrays instead of one of each |
@@ -254,9 +316,10 @@ For a remote machine: `ssh -L` to the editor's port. No extra feature is needed.
   download must queue and replay **in order**, or craters and destruction desync. Prefetch at the round-end card.
 - **Commander:** fetch the file where it calls `createMap(welcome.level)`.
 - **Docker:** `COPY maps`.
-- **Editor rendering:** `renderer.js` is reusable, but much of the world is drawn in `main.js` (`buildExtraStatic`,
-  bridges, oil, radar, fort, cable cars, wires), which can't be imported without starting the game. That moves to
-  `public/js/world.js` at the start of phase 3, as the editor is 3D from its first version.
+- **Editor rendering:** the game's client with a hook to load a map (proven by the spike). The editor's own code stays
+  in `tools/editor/` and is never served by the game.
+- **Looks from indices:** floor tiles, door colour, sandbag jitter and house trim read from the object (spike's
+  `patches.js`).
 
 ## Phases
 
@@ -267,19 +330,21 @@ Days are rough estimates for one developer, not measurements.
 | 0 | Crash fixes, admin token | done | - |
 | 1 | Split `createMap` into generate and runtime; `.glmap` read and write | fingerprints and wire GOLDEN unchanged, 103-map round trip | 3-4 |
 | 2 | Serve and load saved maps in server, client, commander | prediction tests on a saved map; a join during download stays in sync | 3-4 |
-| 3 | Local 3D editor: `world.js`, camera, picking, gizmos, seed init, save and load, flags, HQs, spawns, validator, playtest | a seed edited in 3D, saved and played; parity with the game's view | 8-10 |
-| 4 | Objects: lift the builders, catalogue, place, move, delete | deleting a house changes nothing else | 8-12 |
+| 3 | Local 3D editor: camera, picking, gizmos, seed init, save and load, flags, HQs, spawns, validator, playtest | a seed edited in 3D, saved and played; parity with the game's view | 6-8 |
+| 4 | Objects: houses (from the spike), the other builders, catalogue | deleting any object changes nothing else | 6-9 |
 | 5 | Terrain brushes, roads, bridges, bot paths and overlays | a new road with a bridge, driven by bots | 6-9 |
 | 6 | Scatter brush, multi-select, undo and workflow polish | a map made start to finish in the editor | 3-5 |
 
-About 31-44 days remain. Phases 1-3 (14-18) already give a useful editor for layout and gameplay points. Phase 4 is
-the riskiest: the builders share closures and random streams inside the 3600-line `map.js`.
+About 27-39 days remain (rows 1-6). Phases 1-3 (12-16) already give a useful editor for layout and gameplay points,
+and phases 1-2 are also fix A for the engine bug. The risk left is phase 4's other structures (oil field, fort, cable
+cars, bridges): only houses have been tried.
 
 ## Not verified
 
-- Anything in a browser: load time of a saved map, editor frame rate, phones.
-- Grouping a generated map's parts into objects, and editing a saved map. The prototype proved lossless save and
-  load, not editing. This is phase 4's risk, worth a one-day spike on houses before committing to it.
+- Safari and Firefox themselves, phones, x86 servers and the Docker image's Node 22. JavaScriptCore was run from
+  macOS's `jsc`; the engine bug's effect in a live Safari game was inferred, not played.
+- Editing anything but houses, and saving: the spike writes no file.
+- Download and load time of a saved map over a network.
 - The proxy finding and its fix against real nginx, and the admin secret inside Docker.
 - A full security review. Only what bears on editor exposure was looked at.
 
