@@ -9,6 +9,7 @@ import { PROTOCOL_VERSION, DT, BTN, PLAYER } from '../shared/constants.js';
 import { createPlayerState, copyPlayerState, stepPlayer } from '../shared/sim.js';
 import { VT, VDEF, parkedPush, wirePose, copyVehicle, readVehFull, stepVehicle, stepSeat, newVehEvent } from '../shared/vehicles.js';
 import { createMap, deformCrater } from '../shared/map.js';
+import { snapshotVehicles } from './snapshot.js';
 
 class FakeWS extends EventEmitter {
   constructor() { super(); this.open = true; this.bufferedAmount = 0; this.out = []; }
@@ -146,28 +147,6 @@ test('a landed helicopter is solid to soldiers on foot', async () => {
   v.onGround = 0; s.x = 0; s.z = 0;
   assert.ok(!heliPush(s, v), 'a hovering one is not in the way on foot');
 });
-
-// the server's vehicles as a snapshot carries them
-function snapshotVehicles(r) {
-  r.u16(); r.u16();
-  const phase = r.u8(); r.i8(); r.u16();
-  assert.equal(phase, 0);
-  readEnv(r, {});
-  const flags = r.u8();
-  for (let i = 0; i < flags * 2; i++) r.u8();
-  const players = r.u8();
-  for (let i = 0; i < players * 17; i++) r.u8();
-  const out = [];
-  for (let i = r.u8(); i > 0; i--) {
-    const id = r.u8(), b = r.u8(), x = r.pos(), y = r.pos(), z = r.pos(), yaw = (r.u16() / 65535) * Math.PI * 2 - Math.PI;
-    r.i8(); r.i8(); r.u16(); r.i16(); r.u8();
-    const type = (b & 3) | (((r.u8() >> 4) & 1) << 2);
-    r.i8();
-    const vx = r.i16() / 64; r.i16();
-    out.push({ id, type, alive: (b >> 3) & 1, x, y, z, yaw, vx, vz: r.i16() / 64 });
-  }
-  return out;
-}
 
 test('walking into parked tanks and jeeps is predicted exactly (100 ms latency, inputs in bursts)', () => {
   let touched = 0, worst = 0, checked = 0;
