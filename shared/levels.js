@@ -129,7 +129,52 @@ const kilnCrossing = {
   landmarks: [chimney(K.C.x + 12, K.C.z - 14), raceWall(-5, 28, 6), raceWall(5, 36, 7), raceWall(14, 28, 8), raceWall(23, 36, 6)],
 };
 
-export const AUTHORED_LEVELS = [kilnCrossing];
+// East Glen: seed 1337's glen by hand - the same river, fords and land. The flags are mirrored pairs (A/D, B/E: as
+// far from their own HQ) round a bridgehead on the river, midway between the HQs. Three bridges alternate with the
+// two fords, each square to the grid where the banks stand about level: four via points on one z hold each straight.
+const G = {
+  A: { x: -70, z: -60 }, B: { x: -95, z: 100 }, C: { x: 0, z: 0 }, D: { x: 70, z: -60 }, E: { x: 95, z: 100 },
+};
+// x/z offsets are the building's northwest corner relative to its flag.
+const glenHouse = (f, dx, dz, w, d, storeys, cond) => ({ flag: f, x: G[f].x + dx, z: G[f].z + dz, w, d, storeys, cond });
+const eastGlen = {
+  key: 'east-glen', name: 'East Glen', seed: 1337, biome: 'countryside',
+  hqs: [{ x: -150, z: 0 }, { x: 150, z: 0 }],
+  flags: [
+    flag('A', G.A.x, G.A.z, 'Town', null, 44, 58),
+    flag('B', G.B.x, G.B.z, 'West Meadow'),
+    flag('C', G.C.x, G.C.z, 'Bridgehead', null, 14, 24),   // a small pad: it mustn't fill the river
+    flag('D', G.D.x, G.D.z, 'North Bank'),
+    flag('E', G.E.x, G.E.z, 'East Meadow'),
+  ],
+  town: 'A',
+  roadClearance: 0, junctions: { West: { x: -64, z: -26 }, Bridge: { x: 0, z: -28 }, East: { x: 64, z: -26 } }, towers: null,
+  river: seededRiver(1337),
+  roads: [
+    road('H0', 'A', [[-130, -28], [-100, -52]]), road('H1', 'D', [[130, -26], [100, -52]]),
+    road('H0', 'B', [[-140, 40], [-124, 78]]), road('H1', 'E', [[140, 40], [124, 78]]),
+    // the main road mirrors itself up to the middle bridge, so both teams drive about as far to C
+    road('H0', 'West', [[-114, -10], [-82, -22]]), road('H1', 'East', [[114, -10], [82, -22]]),
+    road('West', 'A', [[-70, -42]]), road('East', 'D', [[70, -42]]),
+    road('West', 'Bridge', [[-40, -27], [-16, -28]]), road('Bridge', 'C', [[-1, -14]]),
+    road('B', 'C', [[-60, 60], [-24, 30]]), road('East', 'E', [[72, 20], [84, 62]]),
+    road('Bridge', 'East', [[8, -28], [44, -28], [56, -28]]),                                              // middle bridge
+    road('A', 'D', [[-66, -96], [-44, -112], [-28, -112], [-16, -112], [26, -112], [38, -112], [58, -100]]),   // north bridge
+    road('B', 'E', [[-56, 98], [-30, 88], [-4, 80], [6, 80], [40, 80], [52, 80], [72, 90]]),                 // south bridge
+  ],
+  buildings: [
+    glenHouse('B', -14, -23, 10, 8, 2, 0), glenHouse('B', 17, -14, 8, 8, 1, 1),
+    glenHouse('B', -19, 9, 8, 10, 1, 0), glenHouse('B', 9, 11, 10, 6, 1, 2),
+    glenHouse('C', -13, -4, 6, 6, 1, 1),
+    glenHouse('D', 8, -18, 10, 8, 2, 0), glenHouse('D', -17, -19, 8, 8, 2, 1),
+    glenHouse('D', 11, 9, 8, 10, 1, 0), glenHouse('D', -19, 11, 10, 6, 1, 2),
+    glenHouse('E', 4, -23, 10, 8, 2, 0), glenHouse('E', -20, -22, 8, 8, 1, 1),
+    glenHouse('E', 11, 9, 8, 10, 1, 0), glenHouse('E', -19, 11, 10, 6, 1, 2),
+  ],
+  cover: null, landmarks: [],
+};
+
+export const AUTHORED_LEVELS = [kilnCrossing, eastGlen];
 
 // Canonical keys keep a terrain seed and an authored level using that seed distinguishable on the wire.
 // A level key: a seed (its biome from the seed), "seed@biome" (that seed's land in the named biome, e.g.

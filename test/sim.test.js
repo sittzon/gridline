@@ -1084,7 +1084,7 @@ test('three-storey houses: kept up, two flights one after the other take you to 
 test('map generation is unchanged by refactors: fingerprints of known maps', async () => {
   const { fingerprint } = await import('./fingerprint.js');
   // countryside maps as of the biome groundwork; refresh (node test/fingerprint.js) only for an intended change
-  const GOLDEN = { 1337: '5306d5cf', '42@countryside': '87956a9a', 7: '6f076e82', '99@countryside': 'ac452ba2', 2024: 'e60e4851', 'kiln-crossing': 'e77ac49d' };   // (42 and 99 became other biomes' seeds; refreshed for bridge shortcuts and roads that cross water rather than follow it)
+  const GOLDEN = { 1337: '5306d5cf', '42@countryside': '87956a9a', 7: '6f076e82', '99@countryside': 'ac452ba2', 2024: 'e60e4851', 'kiln-crossing': 'e77ac49d', 'east-glen': '7a9d3cdf' };   // (42 and 99 became other biomes' seeds; refreshed for bridge shortcuts and roads that cross water rather than follow it)
   for (const [k, v] of Object.entries(GOLDEN)) assert.equal(fingerprint(/^\d+$/.test(k) ? Number(k) : k), v, `map ${k}`);
 });
 
@@ -1501,13 +1501,13 @@ test('alpine summer: the winter\'s valley in green - open water, a treeline unde
 
 test('map rotation: a different biome every round, and no level passed over for good', () => {
   const play = (seeds, rounds) => {
-    const g = new Game({ seed: seeds[0], seeds, seedMax: 100, mapRotation: true, bots: 0, log: () => {} });
+    const g = new Game({ levels: seeds, seedMax: 100, mapRotation: true, bots: 0, log: () => {} });
     const seq = [[g.map.level, g.map.biome]];
     for (let r = 1; r < rounds; r++) { g.resetRound(); seq.push([g.map.level, g.map.biome]); }
     return seq;
   };
-  const def = play([1337, 18, 42, 99, 20], 7);   // the server's default rotation (DEFAULT_ROTATION in server/index.js)
-  assert.deepEqual(def.map(([l]) => l), [1337, 18, 42, 99, 20, 1337, 18]);
+  const def = play(['east-glen', 18, 42, 99, 20], 7);   // the server's default rotation (DEFAULT_ROTATION in server/index.js)
+  assert.deepEqual(def.map(([l]) => l), ['east-glen', 18, 42, 99, 20, 'east-glen', 18]);
   assert.deepEqual(def.slice(0, 5).map(([, b]) => b), ['countryside', 'alpineWinter', 'islands', 'desert', 'alpineSummer']);
   // two countryside levels side by side (7, 3) and one alpine winter (18): the biome still changes every round, and
   // 3 is played instead of skipped each time
@@ -1532,4 +1532,36 @@ test('seed ceiling: with seedMax the rotation stays in 1..seedMax and higher see
   const big = new Game({ seed: 1337, seedMax: 5000, bots: 0, log: () => {} });
   assert.equal(big.map.seed, 1337, 'a higher ceiling lets it in');
   assert.ok(new Game({ seed: 1337, bots: 0, log: () => {} }).levelAllowed(4000000000), 'no ceiling: any seed');
+});
+
+test('East Glen: mirrored flags round a bridgehead as far by road from both HQs, three straight gentle bridges', async () => {
+  const { supportCosts } = await import('../shared/map.js');
+  const { routeToFlag } = await import('../server/routes.js');
+  const { createVehicle, stepVehicle, VT, newVehEvent } = await import('../shared/vehicles.js');
+  const m = createMap('east-glen'), [H0, H1] = m.hqs, by = Object.fromEntries(m.flags.map((f) => [f.name, f]));
+  const road = (h, f) => {
+    const p = routeToFlag(m, h.x, h.z, f, true);
+    assert.ok(p, `${f.name} is reached by road`);
+    return p.slice(1).reduce((s, q, i) => s + Math.hypot(q[0] - p[i][0], q[1] - p[i][1]), 0);
+  };
+  for (const [west, east] of [['A', 'D'], ['B', 'E'], ['C', 'C']]) {
+    for (const [near, far] of [[H0, H1], [H1, H0]]) {
+      const own = road(near, by[near === H0 ? west : east]), other = road(far, by[near === H0 ? east : west]);
+      assert.ok(Math.abs(own - other) < 5, `${west}/${east}: ${own.toFixed(1)} m against ${other.toFixed(1)} m`);
+    }
+  }
+  const cost = supportCosts(m);
+  for (const id of m.support.ids) assert.notEqual(cost[id], 255, `block ${id} is supported`);
+  assert.equal(m.bridges.length, 3);
+  for (const br of m.bridges) {
+    const [ax, az] = br.a, [bx, bz] = br.b, L = Math.abs(bx - ax), sec = L / br.deck.length;
+    assert.ok(Math.abs(bz - az) < 0.3, `the bridge at z ${az.toFixed(0)} runs straight along x`);
+    for (let k = 1; k < br.edge.length; k++) assert.ok(Math.abs(br.edge[k] - br.edge[k - 1]) / sec < 0.08, `the bridge at z ${az.toFixed(0)} is under 8%`);
+    for (const type of [VT.TANK, VT.JEEP]) for (const dir of [1, -1]) {
+      const from = dir > 0 ? Math.min(ax, bx) : Math.max(ax, bx), x = from - dir * 9, yaw = dir > 0 ? -Math.PI / 2 : Math.PI / 2;
+      const v = createVehicle(0, type, 0, x, m.groundAt(x, az, 50), az, yaw);
+      for (let i = 0; i < 1500 && (v.x - from) * dir < L + 6; i++) stepVehicle(v, { buttons: 0, mx: 0, mz: 1, yaw, pitch: 0 }, m, 1 / 60, { wet: 0 }, newVehEvent());
+      assert.ok((v.x - from) * dir >= L + 6, `vehicle ${type} crosses at z ${az.toFixed(0)}, direction ${dir}`);
+    }
+  }
 });

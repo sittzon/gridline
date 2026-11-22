@@ -22,17 +22,18 @@ const ALLOWED_ORIGINS = (env.ALLOWED_ORIGINS || '').split(',').map((s) => s.trim
 const TRUST_PROXY = env.TRUST_PROXY === '1';
 
 const log = (...a) => console.log(new Date().toISOString(), ...a);
-// The default rotation, a different land each round: 1337 East Glen (countryside), 18 South Gate (alpine winter),
-// 42 Quiet Bend (archipelago), 99 Copper Pines (desert), 20 Bitter Saddle (alpine summer).
-const DEFAULT_ROTATION = [1337, 18, 42, 99, 20];
+// The default rotation, a different land each round: East Glen (countryside: seed 1337 by hand, levels.js), 18 South
+// Gate (alpine winter), 42 Quiet Bend (archipelago), 99 Copper Pines (desert), 20 Bitter Saddle (alpine summer).
+const DEFAULT_ROTATION = ['east-glen', 18, 42, 99, 20];
+const defaultRotation = env.SEED || env.SEEDS || env.LEVEL || env.LEVELS ? null : DEFAULT_ROTATION;
 
 const game = (() => { try { return new Game({
   seed: Number(env.SEED || 1337),   // the first battlefield (1337: above SEED_MAX, kept by KEPT_SEEDS in game.js)
   seedMax: Number(env.SEED_MAX ?? 100),   // generated maps: seeds 1..SEED_MAX (0: any)
   // the rotation: SEEDS, or (with no SEED / LEVEL(S) to start from either) the default round of landscapes
-  seeds: env.SEEDS ? env.SEEDS.split(',').map(Number).filter(Number.isFinite) : env.SEED || env.LEVEL || env.LEVELS ? null : DEFAULT_ROTATION,
+  seeds: env.SEEDS ? env.SEEDS.split(',').map(Number).filter(Number.isFinite) : null,
   level: env.LEVEL || undefined,
-  levels: env.LEVELS?.split(',').map((s) => s.trim()).filter(Boolean),
+  levels: env.LEVELS?.split(',').map((s) => s.trim()).filter(Boolean) ?? defaultRotation,
   mapRotation: env.MAP_ROTATION !== '0',
   maxPlayers: Number(env.MAX_PLAYERS || 32),
   bots: Number(env.BOTS ?? 16),
