@@ -1,51 +1,10 @@
-// SPIKE. The few changes the game will need for saved, edited maps, applied to the source as it's loaded (by the spike's
-// server and its Node hook) so that no game file changes until the real phase does them. An anchor that has moved is
-// an error, never a silent no-op.
+// SPIKE. The few client changes the editor needs, applied to the source as the spike's server sends it, so that no game
+// file changes until the real phase does them. An anchor that has moved is an error, never a silent no-op.
 const once = (src, from, to, n = 1) => {
   const got = src.split(from).length - 1;
   if (got !== n) throw new Error(`spike patch: ${got} of ${n} "${from.slice(0, 70)}"`);
   return src.split(from).join(to);
 };
-const cut = (src, a, b, from = 0) => {
-  const i = src.indexOf(a, from), j = src.indexOf(b, i + a.length);
-  if (i < 0 || j < 0) throw new Error(`spike patch: no "${a.slice(0, 70)}"`);
-  return src.slice(i, j);
-};
-
-// phase 1's split, by text: generation hands over its data (roadPts: the road-distance index, which map.roads alone
-// doesn't give), and thaw() makes a live map from such data without generating
-function map(src) {
-  const at = src.indexOf('export function createMap');
-  const heights = cut(src, '  const heightAt = (x, z) => {', '  // ---------- Structures', at);
-  const runtime = cut(src, '  // ---------- Spatial hash', '  return {\n    level: layout.key', at);
-  src = once(src, '  return {\n    level: layout.key', '  return {\n    roadPts: [...roadGrid.values()].flat(),\n    level: layout.key');
-  return `${src}
-export function thaw(D) {
-  const MAP_RES = D.res, CELL = D.cell, HALF = D.half, HASH_DIM = Math.ceil(D.size / HASH_CELL), N = MAP_RES + 1;
-  const B = biome(D.biome), { boxes, dormant, bridges, heights } = D;
-${heights}
-${runtime}
-  const index = new Map(), key = (cx, cz) => (cx + 64) * 256 + cz + 64;
-  for (const p of D.roadPts) { const k = key(Math.floor(p[0] / 8), Math.floor(p[1] / 8)); (index.get(k) || index.set(k, []).get(k)).push(p); }
-  const roadDist = (x, z) => {
-    let best = Infinity; const cx = Math.floor(x / 8), cz = Math.floor(z / 8);
-    for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) { const cell = index.get(key(cx + a, cz + b)); if (cell) for (const q of cell) best = Math.min(best, Math.hypot(q[0] - x, q[1] - z)); }
-    return best;
-  };
-  const streets = D.town?.streets || [];
-  const pavedDist = (x, z) => {
-    let best = Infinity;
-    for (const st of streets) {
-      const P = st.pts; let d = P.length === 1 ? Math.hypot(x - P[0][0], z - P[0][1]) : Infinity;
-      for (let i = 1; i < P.length; i++) d = Math.min(d, segDist(x, z, P[i - 1], P[i]));
-      best = Math.min(best, d - st.half);
-    }
-    return best;
-  };
-  return { ...D, origHeights: heights.slice(), craters: [], alive, heightAt, normalAt, solidAt, roadDist, pavedDist, moveBox, queryBoxes, raycast, visible, groundAt };
-}
-`;
-}
 
 // looks that came from an index, which shifts when something before it is deleted: the object carries them instead
 const renderer = (src) => once(once(src,
@@ -73,10 +32,10 @@ export function houseDetail(map) {
 }
 
 function main(src) {
-  src = once(src, '  map = createMap(level);\n  MAP_SIZE', '  map = level?.heightAt ? level : createMap(level);\n  MAP_SIZE');
+  src = once(src, '  map = file ? liveMap(decodeMap(file.bytes)) : createMap(level);', '  map = level?.heightAt ? level : file ? liveMap(decodeMap(file.bytes)) : createMap(level);');
   src = once(src, "$('#sheetName').textContent = `SHEET ${levelLabel(level)}`;", "$('#sheetName').textContent = `SHEET ${levelLabel(map.level)}`;");
   // the editor holds the world: a reconnect's welcome mustn't put the generated one back
-  src = once(src, '    if (!map || newRound) initWorld(w.level);\n    else resetWorldState();', '    if (!map) initWorld(w.level);');
+  src = once(src, '    if (!map || newRound) initWorld(w.level, w.map);\n    else resetWorldState();', '    if (!map) initWorld(w.level, w.map);');
   src = once(src, 'DOOR_COLS[d.id % DOOR_COLS.length]', 'DOOR_COLS[(d.col ?? d.id) % DOOR_COLS.length]');
   src = once(src, 'registerWorker({ onUpdate', 'if (false) registerWorker({ onUpdate');   // no worker over an editor
   // a door turned so that its hinge is at the high end of its wall span
@@ -92,4 +51,4 @@ window.SPIKE = {
 `;
 }
 
-export const PATCHES = { '/shared/map.js': map, '/js/renderer.js': renderer, '/js/houses.js': houses, '/js/main.js': main };
+export const PATCHES = { '/js/renderer.js': renderer, '/js/houses.js': houses, '/js/main.js': main };

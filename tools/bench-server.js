@@ -37,6 +37,7 @@ for (let i = 0; i < CLIENTS + VIEWERS; i++) {
   const ws = new FakeWS(), viewer = i >= CLIENTS;
   game.handleConnection(ws, 'bench' + i);
   ws.recv(new P.Writer().u8(P.C.HELLO).u16(PROTOCOL_VERSION).str('').str(viewer ? '' : 'p' + i).u8(viewer ? 1 : 0).bytes());
+  if (game.mapFile) ws.recv(P.mapReady(game.mapFile.hash));   // (an older checkout, --root, has no handshake)
   if (!viewer) ws.recv(new P.Writer().u8(P.C.SPAWN).u8(255).u8(0).bytes());
   conns.push({ ws, viewer, seq: 0, k: i });
 }

@@ -3,10 +3,11 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { C, S, Writer, Reader, writeInput, readSelf, quantizeInput } from '../shared/protocol.js';
+import { C, S, Writer, Reader, writeInput, readSelf, quantizeInput, readMapOffer, mapReady, mapPath } from '../shared/protocol.js';
 import { PROTOCOL_VERSION, DT, BTN } from '../shared/constants.js';
 import { createPlayerState, copyPlayerState, stepPlayer } from '../shared/sim.js';
-import { createMap } from '../shared/map.js';
+import { liveMap } from '../shared/map.js';
+import { decodeMap } from '../shared/mapfile.js';
 
 const PORT = 19000 + Math.floor(Math.random() * 1000);
 let proc;
@@ -17,18 +18,26 @@ before(async () => {
 after(() => proc.kill('SIGTERM'));
 
 test('prediction + reconciliation converges to server state', async () => {
-  const map = createMap(1337);
+  let map = null;   // the server's, from its file: what a client predicts on
   const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws`);
   ws.binaryType = 'arraybuffer';
   const snaps = [];
   let resolveSnap;
   ws.onmessage = (e) => {
     const r = new Reader(e.data); const t = r.u8();
+    if (t === S.MAP) {
+      const { hash } = readMapOffer(r);
+      fetch(`http://127.0.0.1:${PORT}${mapPath(hash)}`).then((res) => res.arrayBuffer()).then((b) => {
+        map = liveMap(decodeMap(b));
+        ws.send(mapReady(hash));
+        ws.send(new Writer().u8(C.SPAWN).u8(255).bytes());
+      });
+      return;
+    }
     if (t === S.SNAPSHOT) { const tick = r.u32(), ack = r.u32(); r.u8(); const s = createPlayerState(); readSelf(r, s); snaps.push({ tick, ack, s }); resolveSnap?.(); }
   };
   await new Promise((r) => (ws.onopen = r));
   ws.send(new Writer().u8(C.HELLO).u16(PROTOCOL_VERSION).str('').str('pred').bytes());
-  ws.send(new Writer().u8(C.SPAWN).u8(255).bytes());
   const waitAlive = async () => { for (;;) { await new Promise((r) => (resolveSnap = r)); const l = snaps[snaps.length - 1]; if (l.s.alive) return l; } };
   const spawnSnap = await waitAlive();
 

@@ -57,6 +57,7 @@ test('bot difficulty is the commander\'s: a player\'s old difficulty message cha
   const ws = Object.assign(new EventEmitter(), { open: true, bufferedAmount: 0, send() {}, close() { this.open = false; }, terminate() { this.open = false; } });
   g.handleConnection(ws, 'test');
   ws.emit('message', Buffer.from(new Writer().u8(C.HELLO).u16(PROTOCOL_VERSION).str('').str('player').bytes()), true);
+  ws.emit('message', Buffer.from(new Writer().u8(C.MAP).str(g.mapFile.hash).bytes()), true);
   ws.emit('message', Buffer.from(new Writer().u8(C.BOTSKILL).u8(95).bytes()), true);
   g.update();
   assert.equal(g.botDifficulty, 0.3, 'unchanged');
@@ -690,6 +691,7 @@ test('delta snapshots rebuild exactly and cut snapshot bandwidth', async () => {
     },
   };
   p = g.attach(ws, 'tok', 'tester', '127.0.0.1');
+  g.confirmMap(p, g.mapFile.hash);
   for (let i = 0; i < 60 * 20; i++) g.update();
   assert.equal(mismatches, 0, 'every rebuilt snapshot matches what the server sent, byte for byte');
   assert.ok(delta > full * 10, `nearly all snapshots go as deltas (${delta} deltas, ${full} full)`);
@@ -1452,6 +1454,7 @@ test('commander moderation: mute a player\'s chat, move a player to a team, even
     const ws = Object.assign(new EventEmitter(), { open: true, bufferedAmount: 0, send() {}, close() { this.open = false; }, terminate() { this.open = false; } });
     g.handleConnection(ws, 'test-' + name);
     ws.emit('message', Buffer.from(new Writer().u8(C.HELLO).u16(PROTOCOL_VERSION).str('').str(name).bytes()), true);
+    ws.emit('message', Buffer.from(new Writer().u8(C.MAP).str(g.mapFile.hash).bytes()), true);
     return { ws, p: [...g.players.values()].find((q) => q.name === name) };
   };
   const a = join('Alpha'), b = join('Bravo');

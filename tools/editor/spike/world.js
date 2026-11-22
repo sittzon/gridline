@@ -3,13 +3,13 @@
 //   edits  { at: { uid: { dx, dz, turns } }, gone: [uid], added: [a house from the catalogue] }
 // compile(base, edits) gives the data the game loads. Nothing is generated again, so an edit can only change what
 // compile says it changes; undo is the previous edits; moving back is exact.
-import { thaw, createMap, ROAD_HALF, KIND } from '../../../shared/map.js';
+import { liveMap, createMap, ROAD_HALF, KIND } from '../../../shared/map.js';
 import { mapRefs } from './refs.js';
 import { buildingTo, boxTo, doorTo, propTo, lampTo, rect } from './transform.js';
 
 const FURNITURE = new Set(['bed', 'wardrobe', 'shelf', 'dresser', 'stove', 'sofa', 'armchair', 'workbench', 'crate', 'sacks', 'table', 'chair', 'rug', 'picture', 'rubble']);
 const SCATTER = new Set(['fern', 'log', 'stump', 'rock_a', 'rock_b', 'rock_c']);   // makes way for a house
-const RUNTIME = new Set(['alive', 'origHeights', 'craters', 'support', '_houseDetail']);   // (wires are kept, not worked out again: their sines differ between engines)
+const RUNTIME = new Set(['alive', 'origHeights', 'craters', 'support', '_houseDetail', 'routeVersion', 'hash']);   // (wires are kept, not worked out again: their sines differ between engines)
 const RING = 6;   // metres out from a placed house over which the ground is blended back
 export const NO_EDITS = Object.freeze({ at: {}, gone: [], added: [] });
 
@@ -236,7 +236,7 @@ export function load(data) {
   const D = structuredClone(data);
   D.heights = Float32Array.from(data.heights);
   for (const p of D.props) if (p.boxId >= 0) D.boxes[p.boxId].propObj = p;
-  return thaw(D);
+  return liveMap(D);
 }
 export const toText = (data) => JSON.stringify({ ...data, heights: Array.from(data.heights) });
 export const fromText = (text) => { const D = JSON.parse(text); D.heights = Float32Array.from(D.heights); return D; };

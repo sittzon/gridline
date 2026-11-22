@@ -1,5 +1,5 @@
 // SPIKE. The question: can one object of a generated map be edited and nothing else change?
-//   node --import ./tools/editor/spike/hooks.js --test tools/editor/spike/spike.test.js
+//   node --test tools/editor/spike/spike.test.js
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';

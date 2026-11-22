@@ -2,7 +2,8 @@
 // turns gestures into edits. Every edit compiles and loads the whole map again (world.js): no incremental paths.
 import { importMap, compile, load, objects, placer, poseOf, buildHouse, CATALOGUE, NO_EDITS } from '/spike/world.js';
 import { rect } from '/spike/transform.js';
-import { createMap } from '/shared/map.js';
+import { liveMap } from '/shared/map.js';
+import { decodeMap } from '/shared/mapfile.js';
 
 const el = (tag, props = {}, parent = document.body) => parent.appendChild(Object.assign(document.createElement(tag), props));
 const until = (cond) => new Promise((done) => { const t = setInterval(() => { if (cond()) { clearInterval(t); done(); } }, 100); });
@@ -30,7 +31,7 @@ function say(text, bad = false) {
 
 await until(() => window.BF?.map && window.BF.renderer && window.SPIKE);
 const { BF, SPIKE } = window, renderer = BF.renderer;
-const base = importMap(createMap(BF.map.level));
+const base = importMap(liveMap(decodeMap(BF.net.files.get(BF.map.hash))));   // the server's map, not this engine's
 
 // ---------------- state: the edits are the whole document ----------------
 let edits = NO_EDITS, map, objs, may, timing = {};

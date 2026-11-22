@@ -16,7 +16,7 @@ import { PATCHES } from './patches.js';
 const HERE = dirname(fileURLToPath(import.meta.url)), ROOT = resolve(HERE, '../../..');
 const PORT = Number(process.env.PORT || 8091);
 const HOSTS = new Set([`localhost:${PORT}`, `127.0.0.1:${PORT}`]);
-const FILES = { '/shared/map.js': 'shared/map.js', '/js/renderer.js': 'public/js/renderer.js', '/js/houses.js': 'public/js/houses.js', '/js/main.js': 'public/js/main.js' };
+const FILES = { '/js/renderer.js': 'public/js/renderer.js', '/js/houses.js': 'public/js/houses.js', '/js/main.js': 'public/js/main.js' };
 const OWN = new Set(['world.js', 'refs.js', 'transform.js', 'editor.js', 'editor.css']);
 
 // the game's renderer needs a world clock and weather: a battle with nobody in it, watched as the title screen does
@@ -37,6 +37,7 @@ const server = http.createServer((req, res) => {
         .replace('<script type="module" src="/js/main.js"></script>', '<script type="module" src="/js/main.js"></script>\n<script type="module" src="/spike/editor.js"></script>'));
     }
     if (path === '/api/status') return sendJson(res, 200, game.info());   // the page under the editor asks for it
+    if (path.startsWith('/maps/')) return game.maps.serve(req, res, path);   // the map it built: the editor's base
     if (Object.hasOwn(PATCHES, path)) return send('text/javascript; charset=utf-8', PATCHES[path](readFileSync(join(ROOT, FILES[path]), 'utf8')));
     if (path.startsWith('/spike/')) {
       const name = path.slice(7);

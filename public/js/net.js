@@ -1,8 +1,15 @@
 // Gridline's connection to its server: the engine's session (engine/client/connection.js: reconnect, resume, clock
 // sync, delta snapshots, the interpolation buffer) with Gridline's message formats and senders on top.
+//
+// The map handshake is here too: the server names the map it built (S.MAP), this downloads that file (or has it
+// already) and confirms (C.MAP), and only then come WELCOME and the world. The client never generates the map.
 import { Connection } from '/engine/client/connection.js';
-import { C, S, Writer, writeInput, readWelcome, ackMessage } from '/shared/protocol.js';
+import { C, S, Writer, writeInput, readWelcome, ackMessage, readMapOffer, mapReady, mapPath } from '/shared/protocol.js';
 import { PROTOCOL_VERSION, TICK_RATE, SNAPSHOT_EVERY } from '/shared/constants.js';
+
+const KEEP_MAPS = 2;       // files kept in memory: the title screen's is the join's, a round restarts on the same one
+const STALL_MS = 15000;    // a download with nothing arriving for this long is started over
+const RETRY_MS = [1000, 2000, 4000, 8000];
 
 export class Net extends Connection {
   constructor(handlers) {
@@ -11,15 +18,24 @@ export class Net extends Connection {
       tickMs: 1000 / TICK_RATE, snapshotEvery: SNAPSHOT_EVERY, tokenKey: 'bf.token',
     });
     this.name = 'Soldier';
+    this.files = new Map();        // hash -> the file's bytes
+    this.downloads = new Map();    // hash -> the download under way (the title screen's and the join's are one)
+    this.offer = null;             // the map the server named last
+    this.loading = false;          // between S.MAP and WELCOME: the world stands still
   }
 
   // ---- the engine's hooks: Gridline's message formats
   hello() { return new Writer(64).u8(C.HELLO).u16(PROTOCOL_VERSION).str(this.spectate ? '' : this.token).str(this.name).u8(this.spectate ? 1 : 0).bytes(); }
-  readWelcome(r) { return readWelcome(r); }
+  readWelcome(r) {
+    this.loading = false;
+    const { hash } = this.offer;
+    return { ...readWelcome(r), map: { hash, bytes: this.files.get(hash) } };
+  }
   ackMessage(tick) { return ackMessage(tick); }
   pingMessage() { return new Writer(16).u8(C.PING).f64(performance.now()).u16(Math.round(this.rtt)).bytes(); }
   message(type, r) {
     switch (type) {
+      case S.MAP: this.takeMap(readMapOffer(r)); break;
       case S.EVENTS: this.h.events(r); break;
       case S.CALLOUT:
         this.h.callout({ id: r.u8(), team: r.u8(), squad: r.u8(), kind: r.u8(), target: r.u8(),
@@ -34,6 +50,64 @@ export class Net extends Connection {
         break;
       }
     }
+  }
+
+  // ---- the map
+  async takeMap(offer) {
+    const ws = this.ws;
+    this.offer = offer; this.loading = true;
+    const wanted = () => this.offer === offer && this.ws === ws;   // not overtaken by a round change or a new socket
+    for (let fails = 0; !this.files.has(offer.hash); fails++) {
+      try {
+        await this.download(offer);
+      } catch (e) {
+        if (!wanted()) return;
+        console.warn(`[net] map download failed: ${e.message}`);
+        this.h.mapLoading?.(0, true);
+        await new Promise((done) => setTimeout(done, RETRY_MS[Math.min(fails, RETRY_MS.length - 1)]));
+      }
+      if (!wanted()) return;
+    }
+    const bytes = this.files.get(offer.hash);
+    this.files.delete(offer.hash); this.files.set(offer.hash, bytes);   // the newest
+    while (this.files.size > KEEP_MAPS) this.files.delete(this.files.keys().next().value);
+    if (ws?.readyState === 1) ws.send(mapReady(offer.hash));   // straight to the socket: the session only opens at WELCOME
+  }
+  download(offer) {
+    let job = this.downloads.get(offer.hash);
+    if (!job) {
+      job = this.fetchMap(offer).finally(() => this.downloads.delete(offer.hash));
+      this.downloads.set(offer.hash, job);
+    }
+    return job;
+  }
+  async fetchMap({ hash, size }) {
+    const stop = new AbortController();
+    let timer = setTimeout(() => stop.abort(), STALL_MS);
+    const report = (done) => { if (this.offer?.hash === hash) this.h.mapLoading?.(done / size, false); };
+    try {
+      report(0);
+      const res = await fetch(mapPath(hash), { signal: stop.signal });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const out = new Uint8Array(size);
+      let n = 0;
+      const add = (part) => {
+        if (n + part.length > size) throw new Error('longer than the server said');
+        out.set(part, n); n += part.length;
+        report(n);
+      };
+      if (res.body?.getReader) {
+        const reader = res.body.getReader();
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          clearTimeout(timer); timer = setTimeout(() => stop.abort(), STALL_MS);
+          add(value);
+        }
+      } else add(new Uint8Array(await res.arrayBuffer()));   // (no streamed bodies: no progress either)
+      if (n !== size) throw new Error('cut short');
+      this.files.set(hash, out);
+    } finally { clearTimeout(timer); }
   }
 
   // ---- what the client says

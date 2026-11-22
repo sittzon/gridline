@@ -1,4 +1,10 @@
-// Shared level builder. Generated and authored layouts produce the same runtime map.
+// Shared level builder. Generated and authored layouts produce the same runtime map, in two steps:
+//   generateMap(level)  the map as plain data. The server's alone in a game: engines round Math.hypot, sin, cos and
+//                       atan2 differently and generation branches on the results, so two engines given the same seed
+//                       can build different maps (other boxes, other ids, other ground).
+//   liveMap(data)       that data as a live map: the spatial hash, queries, raycasts. Both sides run it, the client on
+//                       the very data the server built (shared/mapfile.js, server/maps.js).
+// createMap(level) is the two together: tests and tools, where one engine plays both sides.
 import { fbm, mulberry32, smoothstep, lerp, clamp, rayAABB } from '../engine/core/math.js';
 import { FLAG, SURFACE } from './constants.js';
 import { levelDefinition } from './levels.js';
@@ -180,7 +186,59 @@ function planRoads(flags, hqs) {
   return roads;
 }
 
-export function createMap(source = 1337) {
+// A map's queries over its data. Generation reads them while it builds, the live map afterwards: the same code.
+function groundOf(heights, MAP_SIZE, MAP_RES, iceY) {
+  const N = MAP_RES + 1, CELL = MAP_SIZE / MAP_RES, HALF = MAP_SIZE / 2;
+  const heightAt = (x, z) => {
+    const gx = clamp((x + HALF) / CELL, 0, MAP_RES - 1e-4), gz = clamp((z + HALF) / CELL, 0, MAP_RES - 1e-4);
+    const i = Math.floor(gx), j = Math.floor(gz);
+    const fx = gx - i, fz = gz - j;
+    const h00 = heights[j * N + i], h10 = heights[j * N + i + 1];
+    const h01 = heights[(j + 1) * N + i], h11 = heights[(j + 1) * N + i + 1];
+    if (fx + fz <= 1) return h00 + (h10 - h00) * fx + (h01 - h00) * fz;
+    return h11 + (h01 - h11) * (1 - fx) + (h10 - h11) * (1 - fz);
+  };
+  const solidAt = (x, z) => { const h = heightAt(x, z); return iceY !== null && h < iceY ? iceY : h; };
+  const normalAt = (x, z, out = [0, 1, 0]) => {
+    const e = CELL * 0.5;
+    const dx = heightAt(x + e, z) - heightAt(x - e, z);
+    const dz = heightAt(x, z + e) - heightAt(x, z - e);
+    const l = Math.hypot(dx, 2 * e, dz);
+    out[0] = -dx / l; out[1] = (2 * e) / l; out[2] = -dz / l;
+    return out;
+  };
+  return { heightAt, solidAt, normalAt };
+}
+// metres to the nearest sample point in roadGrid (8 m cells; filled as generation lays roads and streets)
+function roadDistIn(roadGrid) {
+  return (x, z) => {
+    let best = Infinity;
+    const cx = Math.floor(x / 8), cz = Math.floor(z / 8);
+    for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+      const cell = roadGrid.get((cx + dx + 64) * 256 + cz + dz + 64);
+      if (cell) for (const q of cell) { const d = Math.hypot(q[0] - x, q[1] - z); if (d < best) best = d; }
+    }
+    return best;
+  };
+}
+// metres to the town's paving (streets: filled as the town is built)
+function pavedDistIn(streets) {
+  return (x, z) => {
+    let best = Infinity;
+    for (const st of streets) {
+      const P = st.pts;
+      let d = P.length === 1 ? Math.hypot(x - P[0][0], z - P[0][1]) : Infinity;
+      for (let i = 1; i < P.length; i++) d = Math.min(d, segDist(x, z, P[i - 1], P[i]));
+      best = Math.min(best, d - st.half);
+    }
+    return best;
+  };
+}
+
+export function createMap(source = 1337) { return liveMap(generateMap(source)); }
+
+// The map as data: plain values, arrays and objects only, nothing live (shared/mapfile.js refuses anything else).
+export function generateMap(source = 1337) {
   const layout = typeof source === 'object' ? source : levelDefinition(source);
   const { seed, river } = layout;
   const B = biome(layout.biome);   // what kind of land (shared/biomes.js): which settlements, trees, colours
@@ -545,26 +603,9 @@ export function createMap(source = 1337) {
     heights[j * N + i] = finalHeight(-HALF + i * CELL, -HALF + j * CELL);
   }
 
-  const heightAt = (x, z) => {
-    const gx = clamp((x + HALF) / CELL, 0, MAP_RES - 1e-4), gz = clamp((z + HALF) / CELL, 0, MAP_RES - 1e-4);
-    const i = Math.floor(gx), j = Math.floor(gz);
-    const fx = gx - i, fz = gz - j;
-    const h00 = heights[j * N + i], h10 = heights[j * N + i + 1];
-    const h01 = heights[(j + 1) * N + i], h11 = heights[(j + 1) * N + i + 1];
-    if (fx + fz <= 1) return h00 + (h10 - h00) * fx + (h01 - h00) * fz;
-    return h11 + (h01 - h11) * (1 - fx) + (h10 - h11) * (1 - fz);
-  };
   // frozen water (a winter biome): an ice sheet just over the water level that soldiers, vehicles and bullets meet
   const iceY = (B.snow || 0) > 0 ? WATER_LEVEL + 0.02 : null;
-  const solidAt = (x, z) => { const h = heightAt(x, z); return iceY !== null && h < iceY ? iceY : h; };
-  const normalAt = (x, z, out = [0, 1, 0]) => {
-    const e = CELL * 0.5;
-    const dx = heightAt(x + e, z) - heightAt(x - e, z);
-    const dz = heightAt(x, z + e) - heightAt(x, z - e);
-    const l = Math.hypot(dx, 2 * e, dz);
-    out[0] = -dx / l; out[1] = (2 * e) / l; out[2] = -dz / l;
-    return out;
-  };
+  const { heightAt, solidAt, normalAt } = groundOf(heights, MAP_SIZE, MAP_RES, iceY);
 
   // ---------- Structures ----------
   const boxes = [];
@@ -591,15 +632,7 @@ export function createMap(source = 1337) {
   const roads = [];
   const roadGrid = new Map();   // 8 m cells -> sample points, for fast distance queries
   const rgKey = (x, z) => (Math.floor(x / 8) + 64) * 256 + Math.floor(z / 8) + 64;
-  const roadDist = (x, z) => {
-    let best = Infinity;
-    const cx = Math.floor(x / 8), cz = Math.floor(z / 8);
-    for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
-      const cell = roadGrid.get((cx + dx + 64) * 256 + cz + dz + 64);
-      if (cell) for (const q of cell) { const d = Math.hypot(q[0] - x, q[1] - z); if (d < best) best = d; }
-    }
-    return best;
-  };
+  const roadDist = roadDistIn(roadGrid);
   const nearRoad = (x, z, m) => roadDist(x, z) < ROAD_HALF + m;
   const rectNearRoad = (x0, z0, x1, z1, m) => {
     for (let x = x0; x <= x1 + 0.01; x += Math.max(1, (x1 - x0) / 4)) for (let z = z0; z <= z1 + 0.01; z += Math.max(1, (z1 - z0) / 4)) if (nearRoad(x, z, m)) return true;
@@ -1627,16 +1660,7 @@ export function createMap(source = 1337) {
   // streets: { pts, half } paved polylines (a single point is a round patch of the square). Own stream.
   const streets = [];
   let town = null;
-  const pavedDist = (x, z) => {
-    let best = Infinity;
-    for (const st of streets) {
-      const P = st.pts;
-      let d = P.length === 1 ? Math.hypot(x - P[0][0], z - P[0][1]) : Infinity;
-      for (let i = 1; i < P.length; i++) d = Math.min(d, segDist(x, z, P[i - 1], P[i]));
-      best = Math.min(best, d - st.half);
-    }
-    return best;
-  };
+  const pavedDist = pavedDistIn(streets);
   // what the settlement builders (shared/gen/*.js) work with; names declared further down are read lazily
   function genCtx() {
     return {
@@ -3237,6 +3261,29 @@ export function createMap(source = 1337) {
     if (g < b.min[1]) b.min[1] = g;
   }
 
+  return {
+    level: layout.key, name: layout.name, seed, biome: B.key, snowDepth: B.snow || 0, size: MAP_SIZE, res: MAP_RES, cell: CELL, half: HALF, playBound: PLAY_BOUND, heights, iceY,
+    doors,
+    wires: props.filter((p) => p.t === 'wire').map((p) => ({ x: p.x, y: p.y, z: p.z, ux: Math.cos(p.yaw), uz: -Math.sin(p.yaw) })),
+    plots, farms: farms.filter((fm) => !fm.dropped).map((fm) => ({ x: fm.x, z: fm.z, flag: fm.flag ? fm.flag.id : -1 })),
+    cableLines, pistes, oil, fort, radar,
+    town: town && { flag: town.flag, x: town.x, z: town.z, r: town.r, streets: town.streets },
+    // the road-distance index's points: more than the roads' (a town's square and streets are in it too), and physics reads it
+    roadPts: [...roadGrid.values()].flat(),
+    boxes, buildings, flags, hqs, towers, dormant, fences, posts, trees, bushes, lamps, ammo, bagWalls, vehicleSpawns, jetties, viaducts, roads, props, powerSpans, bridges, vehOnly,
+  };
+}
+
+// A live map over generateMap's data, which becomes the map's own (play writes into it: craters, shoved boxes, hp).
+export function liveMap(data) {
+  const { boxes, dormant, bridges, heights, iceY } = data;
+  const HALF = data.half, HASH_DIM = Math.ceil(data.size / HASH_CELL);
+  const { heightAt, solidAt, normalAt } = groundOf(heights, data.size, data.res, iceY);
+  const roadGrid = new Map();
+  for (const p of data.roadPts) {
+    const k = (Math.floor(p[0] / 8) + 64) * 256 + Math.floor(p[1] / 8) + 64;
+    (roadGrid.get(k) || roadGrid.set(k, []).get(k)).push(p);
+  }
   // ---------- Spatial hash ----------
   const grid = new Array(HASH_DIM * HASH_DIM);
   for (let i = 0; i < grid.length; i++) grid[i] = [];
@@ -3366,14 +3413,17 @@ export function createMap(source = 1337) {
     return g;
   }
 
+  // one literal, every field named: an object put together key by key is slower to read in the sim's hot loops
+  // (a new field of generateMap's goes here too: test/maps.test.js)
   return {
-    level: layout.key, name: layout.name, seed, biome: B.key, snowDepth: B.snow || 0, roadDist, routeVersion: 0, size: MAP_SIZE, res: MAP_RES, cell: CELL, half: HALF, playBound: PLAY_BOUND, heights, origHeights: heights.slice(), heightAt, normalAt,
-    doors,
-    wires: props.filter((p) => p.t === 'wire').map((p) => ({ x: p.x, y: p.y, z: p.z, ux: Math.cos(p.yaw), uz: -Math.sin(p.yaw) })),
-    plots, farms: farms.filter((fm) => !fm.dropped).map((fm) => ({ x: fm.x, z: fm.z, flag: fm.flag ? fm.flag.id : -1 })),
-    moveBox, cableLines, pistes, iceY, solidAt, oil, fort, radar,
-    town: town && { flag: town.flag, x: town.x, z: town.z, r: town.r, streets: town.streets }, pavedDist,
-    boxes, buildings, flags, hqs, towers, dormant, fences, posts, trees, bushes, lamps, ammo, bagWalls, vehicleSpawns, jetties, viaducts, roads, props, powerSpans, bridges, groundAt, vehOnly, alive, queryBoxes, raycast, visible, craters: [],
+    level: data.level, name: data.name, seed: data.seed, biome: data.biome, snowDepth: data.snowDepth, roadDist: roadDistIn(roadGrid), routeVersion: 0, size: data.size, res: data.res, cell: data.cell, half: HALF, playBound: data.playBound, heights, origHeights: heights.slice(), heightAt, normalAt,
+    doors: data.doors,
+    wires: data.wires,
+    plots: data.plots, farms: data.farms,
+    moveBox, cableLines: data.cableLines, pistes: data.pistes, iceY, solidAt, oil: data.oil, fort: data.fort, radar: data.radar,
+    town: data.town, pavedDist: pavedDistIn(data.town?.streets || []),
+    boxes, buildings: data.buildings, flags: data.flags, hqs: data.hqs, towers: data.towers, dormant, fences: data.fences, posts: data.posts, trees: data.trees, bushes: data.bushes, lamps: data.lamps, ammo: data.ammo, bagWalls: data.bagWalls, vehicleSpawns: data.vehicleSpawns, jetties: data.jetties, viaducts: data.viaducts, roads: data.roads, props: data.props, powerSpans: data.powerSpans, bridges, groundAt, vehOnly: data.vehOnly, alive, queryBoxes, raycast, visible, craters: [],
+    roadPts: data.roadPts,
   };
 }
 

@@ -41,6 +41,7 @@ const game = new Game({ seed: 7, bots: 31, log: () => {} });
 game.handleConnection(ws, 'bench');
 const recv = (bytes) => ws.emit('message', Buffer.from(bytes), true);
 recv(new P.Writer().u8(P.C.HELLO).u16(PROTOCOL_VERSION).str('').str('bench').u8(0).bytes());
+if (game.mapFile) recv(P.mapReady(game.mapFile.hash));
 recv(new P.Writer().u8(P.C.SPAWN).u8(255).u8(0).bytes());
 let seq = 0;
 for (let t = 0; t < TICKS; t++) {
@@ -71,7 +72,7 @@ for (let k = 0; k < REPS; k++) {
   snaps = 0;
   for (const b of buffers) {
     const ty = new Uint8Array(b)[0];
-    if (ty === S.WELCOME) continue;   // (the handshake starts ping timers: not part of the steady state)
+    if (ty === S.WELCOME || ty === S.MAP) continue;   // (the handshake downloads and starts ping timers: not part of the steady state)
     net.onMessage(b);
     if (ty === S.SNAPSHOT || ty === S.DELTA) { snaps++; const s = net.snaps; if (s.length) net.sample(s[s.length - 1].tick - 4.5); }
   }

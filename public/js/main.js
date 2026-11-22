@@ -16,7 +16,7 @@ import { PadMenu, VirtualCursor } from '/engine/input/menu.js';
 import { FrameProfiler, BootLog } from '/engine/devtools/profiler.js';
 import { AdaptiveQuality } from '/engine/gfx/adaptive.js';
 import { Hud, TEAM_CSS, gridRef, setKeyLabel, kbd } from './hud.js';
-import { CABLE, PIPE, createMap, resetMap, deformCrater, doorAt, setDoor, DOOR_W, DOOR_H, WATER_LEVEL, KIND,  impactSurface, ROAD_HALF, BRIDGE_HALF, TOWER, TOWER_FEET, TOWER_BREAKS, towerHalf, towerDirVec, towerLay, toppleTower, landTower, TOWER_TICKETS } from '/shared/map.js';
+import { CABLE, PIPE, createMap, liveMap, resetMap, deformCrater, doorAt, setDoor, DOOR_W, DOOR_H, WATER_LEVEL, KIND,  impactSurface, ROAD_HALF, BRIDGE_HALF, TOWER, TOWER_FEET, TOWER_BREAKS, towerHalf, towerDirVec, towerLay, toppleTower, landTower, TOWER_TICKETS } from '/shared/map.js';
 // the current level's size and play bounds (levels can differ in size; set by initWorld)
 let MAP_SIZE = 400, PLAY_BOUND = 188;
 import { createPlayerState, copyPlayerState, stepPlayer, shotDirection, shotSeed, rayPlayer, eyeHeight } from '/shared/sim.js';
@@ -28,6 +28,7 @@ import {
 } from '/shared/vehicles.js';
 import { lerp, lerpAngle, clamp, mat4, wrapAngle, dirFromAngles, smoothstep } from '/engine/core/math.js';
 import { levelLabel } from '/shared/levels.js';
+import { decodeMap } from '/shared/mapfile.js';
 import { biome, skyWord as biomeSkyWord } from '/shared/biomes.js';
 
 const $ = (s) => document.querySelector(s);
@@ -259,8 +260,8 @@ const net = new Net({
   },
   welcome(w) {
     if (!map) boot('welcome received');
-    const newRound = G.round !== w.round || map?.level !== w.level;
-    if (!map || newRound) initWorld(w.level);
+    const newRound = G.round !== w.round || map?.hash !== w.map.hash;   // (by what the map is: a restarted server may build another under the same key)
+    if (!map || newRound) initWorld(w.level, w.map);
     else resetWorldState();
     if (newRound || G.myId !== w.id) {
       G.pred = createPlayerState(); G.prev = createPlayerState(); G.server = createPlayerState();
@@ -340,6 +341,11 @@ const net = new Net({
     hud.notice((G.roster.get(mark.id)?.name || 'Squad') + ' · ' + label, '#b6db85', 2, 2);
   },
   disconnected() { G.pending.clear(); },
+  mapLoading(done, failed) {   // the server's map on its way (net.js): nothing is streamed until it's here
+    const text = failed ? 'Battlefield download failed: retrying…' : `Loading battlefield… ${Math.floor(done * 100)}%`;
+    hud.setConn(text);
+    if (!G.inGame && !net.spectate) $('#menuMsg').textContent = text;   // Deploy was pressed
+  },
   kicked(reason, retry) {
     if (/out of date/i.test(reason) && protocolReload()) return;   // a new build is up: fetch it and reload (title screen or in game)
     if (!G.inGame && net.spectate) { G.spectating = false; return; }   // the title screen just goes back to its own scenery
@@ -1092,9 +1098,12 @@ function resetWorldState() {
   G.staticDirty = true;
 }
 
-function initWorld(level) {
+// file: the map the server built, as it sent it. Without one (the title screen's scenery while the server's offline)
+// the level is generated here, and nothing is ever played on that.
+function initWorld(level, file = null) {
   const first = !renderer;
-  map = createMap(level);
+  map = file ? liveMap(decodeMap(file.bytes)) : createMap(level);
+  map.hash = file?.hash ?? null;
   MAP_SIZE = map.size; PLAY_BOUND = map.playBound;
   if (first) boot('map built');
   G.seed = map.seed;
@@ -2170,7 +2179,7 @@ function frame(now) {
   prof.frame(perfT0);
 
   const renderTick = net.serverTick() - net.interpDelay();
-  if (net.state === 'open') {
+  if (net.state === 'open' && !net.loading) {   // (not while the next round's map downloads: the server isn't listening)
     G.acc += dt;
     if (G.acc > 0.25) G.acc = 0.25;
     while (G.acc >= DT) { G.acc -= DT; clientTick(renderTick); }

@@ -1,7 +1,7 @@
 # Map editor: investigation and plan
 
 Status: investigated and decided, 2026-11-22. Phase 0 (the security fixes) is done and the house-editing spike has
-passed (`tools/editor/spike/`). **It found a bug in today's game: engines build different maps** (next but one section).
+passed (`tools/editor/spike/`). The engine bug it found is fixed on main (`95091e3`), which is also most of phases 1-2.
 Measured on `a11298d` plus the East Glen respawn work since committed as `1d06c30`.
 Figures come from throwaway scripts on a copy of that tree (Apple M1 Pro, Node 24).
 
@@ -47,7 +47,7 @@ What it taught:
 - Player physics resolves x before z, so at corners a house turned 90 degrees slides a little differently. Existing
   behaviour, harmless.
 
-## Engines build different maps (a bug in today's game)
+## Engines built different maps (fixed: `95091e3`, protocol 72)
 
 `Math.hypot`, `sin`, `cos` and `atan2` round differently between engines, and generation branches on the results.
 Measured on unmodified code at `f0b1b4b`, all 103 maps, on one arm64 Mac:
@@ -69,7 +69,15 @@ Measured on unmodified code at `f0b1b4b`, all 103 maps, on one arm64 Mac:
 | **A. The server sends the map it built** (phases 1-2, for every level) | yes, exactly | about 6-8 days; a 0.5-0.9 MB download a map; protocol bump |
 | B. Portable maths in generation | **no: 66 of 103 change, East Glen's layout among them** | about a day; GOLDEN refresh; protocol bump |
 
-A is recommended: it is the editor's own foundation, and B would move a hand-balanced layout.
+A was chosen and is done, and what it built is the editor's foundation:
+
+- `generateMap` -> data, `liveMap(data)` -> the live map (`shared/map.js`); `createMap` is both.
+- `shared/mapfile.js`: the lossless file. 226-735 KB over HTTPS (brotli), about 730 KB median with gzip.
+- `server/maps.js` serves what the server built at `/maps/<hash>.glmap`. The handshake (`S.MAP` / `C.MAP`) streams
+  nothing until the client has it.
+- Checked in Node, Chromium and JavaScriptCore on all 103 maps, and live in Chromium and WebKit.
+
+What's left of phases 1-2 is saved maps as levels: file keys, `maps/` on disk, validation at start, the Dockerfile.
 
 ## Answers
 
@@ -160,7 +168,7 @@ data alone.
 adds street points to its index only. It drives deep-snow physics and grass concealment, so the first attempt differed
 on all 103 maps. The file must store that index's points.
 
-Proposed `.glmap`: a small header, a JSON manifest and typed-array sections.
+The compiled map's format exists (`shared/mapfile.js`: any plain data, exactly). The project's content:
 
 ```
 header    magic, format version, content hash
@@ -307,15 +315,14 @@ For a remote machine: `ssh -L` to the editor's port. No extra feature is needed.
 
 ## Changes to the game
 
-- **Server:** load and validate the rotation's files before listening. `parseLevelKey`, `levelDefinition` and
-  `levelLabel` learn file keys through a registry. This also helps the round change: `createMap` runs on the loop's
-  thread (`game.js:1470`), up to 1 s today against about 13 ms for a saved map.
-- **Serving:** `GET /maps/<key>.<hash>.glmap`, immutable, rotation maps only, bypassed by the service worker.
-- **Protocol:** WELCOME and the next-level announcement carry the hash. Bump `PROTOCOL_VERSION`.
-- **Client:** `initWorld` (`main.js:1095`) is synchronous and becomes asynchronous. Messages arriving during the
-  download must queue and replay **in order**, or craters and destruction desync. Prefetch at the round-end card.
-- **Commander:** fetch the file where it calls `createMap(welcome.level)`.
-- **Docker:** `COPY maps`.
+- **Done on main (`95091e3`):** serving by content hash, the handshake, client and commander playing on the file,
+  the service worker bypass. (The client doesn't queue messages while it downloads, as first planned here: the server
+  sends none, and WELCOME then states the world as it is.)
+- **Server, left:** load and validate the rotation's files before listening. `parseLevelKey`, `levelDefinition` and
+  `levelLabel` learn file keys through a registry (a client needs the name and biome of one, for the labels).
+- **Round change:** generation still runs on the loop's thread, up to 1 s; a saved map only decodes (about 11 ms).
+  Every client then downloads at once: offering the next map at the round-end card would spread that out.
+- **Docker, left:** `COPY maps`.
 - **Editor rendering:** the game's client with a hook to load a map (proven by the spike). The editor's own code stays
   in `tools/editor/` and is never served by the game.
 - **Looks from indices:** floor tiles, door colour, sandbag jitter and house trim read from the object (spike's
@@ -328,16 +335,15 @@ Days are rough estimates for one developer, not measurements.
 | Phase | Content | Done when | Days |
 |---|---|---|--:|
 | 0 | Crash fixes, admin token | done | - |
-| 1 | Split `createMap` into generate and runtime; `.glmap` read and write | fingerprints and wire GOLDEN unchanged, 103-map round trip | 3-4 |
-| 2 | Serve and load saved maps in server, client, commander | prediction tests on a saved map; a join during download stays in sync | 3-4 |
+| 1 | Split `createMap` into generate and runtime; `.glmap` read and write | done (`95091e3`) | - |
+| 2 | Saved maps as levels: file keys, load and validate at start, Dockerfile (serving and the handshake are done) | a saved map in the rotation, predicted exactly | 1-2 |
 | 3 | Local 3D editor: camera, picking, gizmos, seed init, save and load, flags, HQs, spawns, validator, playtest | a seed edited in 3D, saved and played; parity with the game's view | 6-8 |
 | 4 | Objects: houses (from the spike), the other builders, catalogue | deleting any object changes nothing else | 6-9 |
 | 5 | Terrain brushes, roads, bridges, bot paths and overlays | a new road with a bridge, driven by bots | 6-9 |
 | 6 | Scatter brush, multi-select, undo and workflow polish | a map made start to finish in the editor | 3-5 |
 
-About 27-39 days remain (rows 1-6). Phases 1-3 (12-16) already give a useful editor for layout and gameplay points,
-and phases 1-2 are also fix A for the engine bug. The risk left is phase 4's other structures (oil field, fort, cable
-cars, bridges): only houses have been tried.
+About 22-33 days remain (rows 2-6). Phases 2-3 (7-10) already give a useful editor for layout and gameplay points.
+The risk left is phase 4's other structures (oil field, fort, cable cars, bridges): only houses have been tried.
 
 ## Not verified
 

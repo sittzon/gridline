@@ -27,13 +27,16 @@ npm test                              # integration, prediction-determinism and 
 | `ADMIN_TOKEN` | – | The secret for the commander's admin commands and stats, 16+ characters. Unset: the server makes `.admin-token` in the checkout and the commander reads it. In the read-only container admin is off unless this is set. Through an SSH tunnel, give the commander the server's |
 | `BOT_DIFFICULTY` | 25 | Starting bot skill, 0–100 (reaction time, aim error, awareness). Changed only from the terminal commander (`npm run commander`, key `b`) |
 
+Each client downloads the map the server built at `/maps/` (about 0.2–0.7 MB compressed, once per map), so a proxy must pass that path through like the rest.
+
 For TLS, put the container behind any reverse proxy (Caddy, Traefik, nginx) with WebSocket upgrade enabled on `/ws`. Service workers and installing the PWA require HTTPS, except on localhost.
 
 ## Architecture
 
 ```
-shared/   runs identically on server and client
-  map.js        deterministic terrain, river and flags; ~1,500 destructible blocks; spatial hash; raycasts
+shared/   runs identically on server and client (map generation: the server alone)
+  map.js        seeded terrain, river and flags; ~1,500 destructible blocks; spatial hash; raycasts
+  mapfile.js    the map file: clients download the map the server built (engines don't all generate the same one)
   sim.js        player movement and weapon state machine (used for authority and for prediction)
   vehicles.js   tank / jeep / helicopter physics, seats and weapons (authority + driver prediction)
   protocol.js   compact binary protocol (quantized positions, input packing)

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Gridline commander: a terminal view of a running server — the map with every soldier, vehicle and flag, the
 // battle state, rosters and live server stats. Zero dependencies: it connects as a title-screen viewer (no slot,
-// no team; the server already streams to those), rebuilds the active battlefield with shared/map.js, and redraws a
+// no team; the server already streams to those), draws the battlefield from the map file the server built, and redraws a
 // few times a second, rewriting only the terminal lines that changed.
 //
 //   node tools/commander.js [--host localhost:8080] [--fps 4]      (or: npm run commander)
@@ -12,8 +12,9 @@
 //     kick <name | #id>                                    Tab completes names
 //     map <seed | level name | next>                       m lists hand-crafted levels, Tab completes their IDs
 //     reset                                                restart the current round on the same map (asks y/n)
-import { createMap, WATER_LEVEL, ROAD_HALF } from '../shared/map.js';
-import { C, S, Writer, Reader, readSelf, readEnv, readWelcome, readRosterEntry, SnapshotBaselines, ackMessage } from '../shared/protocol.js';
+import { liveMap, WATER_LEVEL, ROAD_HALF } from '../shared/map.js';
+import { decodeMap } from '../shared/mapfile.js';
+import { C, S, Writer, Reader, readSelf, readEnv, readWelcome, readRosterEntry, SnapshotBaselines, ackMessage, readMapOffer, mapReady, mapPath } from '../shared/protocol.js';
 import { PROTOCOL_VERSION, CLASS_NAMES, BOT_SKILL_NAMES, botSkillName } from '../shared/constants.js';
 import { createPlayerState } from '../shared/sim.js';
 import { VT } from '../shared/vehicles.js';
@@ -68,12 +69,30 @@ function connect() {
   ws.onclose = () => { clearInterval(ws.pinger); st.conn = 'offline — retrying'; setTimeout(connect, 2000); };
   ws.onerror = () => {};
 }
+// the map the server built (S.MAP): fetched, kept for the round, confirmed; then it streams
+let mapFile = null;
+async function takeMap(sock, { hash }) {
+  try {
+    if (mapFile?.hash !== hash) {
+      st.conn = 'loading the map';
+      const res = await fetch(`http://${HOST}${mapPath(hash)}`, { signal: AbortSignal.timeout(30000) });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      if (sock !== ws) return;
+      mapFile = { hash, bytes };
+    }
+    if (sock === ws && sock.readyState === 1) sock.send(mapReady(hash));
+  } catch {
+    if (sock === ws) sock.close();   // reconnects, and is told again which map
+  }
+}
 const self = createPlayerState();
 function onMessage(r) {
   const type = r.u8();
-  if (type === S.WELCOME) {
+  if (type === S.MAP) takeMap(ws, readMapOffer(r));
+  else if (type === S.WELCOME) {
     const welcome = readWelcome(r);
-    st.map = createMap(welcome.level);
+    st.map = liveMap(decodeMap(mapFile.bytes));
     st.env = welcome.env;
     for (const id of welcome.destroyed) st.map.alive[id] = 0;
     st.bgKey = '';
