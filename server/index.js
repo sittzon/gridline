@@ -61,7 +61,7 @@ const SECURITY_HEADERS = {
 const statics = createStaticHost({
   mounts: [...['core', 'wire', 'client', 'input', 'audio', 'assets', 'devtools', 'gfx'].map((d) => [`/engine/${d}/`, join(ROOT, 'engine', d)]), ['/shared/', join(ROOT, 'shared')], ['/', join(ROOT, 'public')]],
   dev: DEV, headers: SECURITY_HEADERS, log,
-  sw: { name: 'gridline', lazy: ['/models/'] },   // the model files download when the game asks for them
+  sw: { name: 'gridline', lazy: ['/models/'], bypass: ['/ws', '/api', '/healthz', '/maps/'] },   // the model files download when the game asks for them; maps are the network's and the HTTP cache's
 });
 
 function adminCommand(c) {
@@ -132,6 +132,7 @@ const server = http.createServer((req, res) => {
   // admin commands from tools/commander.js (loopback, the secret, never from a browser: engine/server/http.js)
   if (pathname === '/api/admin') return adminRoute(req, res, { ...admin, handle: adminCommand });
   if (pathname === '/api/status') return sendJson(res, 200, game.info(), SECURITY_HEADERS);
+  if (pathname.startsWith('/maps/')) return game.maps.serve(req, res, pathname, SECURITY_HEADERS);   // the map it built (server/maps.js)
   statics.serve(req, res, pathname);
 });
 

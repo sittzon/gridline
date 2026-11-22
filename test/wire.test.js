@@ -2,12 +2,13 @@
 // both confirming snapshots with a lag (so most go as deltas) and one stalling for a while (backpressure: events
 // still go, snapshots are skipped). Everything sent to them is hashed. Refactoring the server's networking
 // (engine/server) must keep the hash; refresh GOLDEN only for an intended change to what is sent.
+// (S.MAP, the map handshake, is left out of the hash: test/maps.test.js has that.)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { createHash } from 'node:crypto';
 import { Game } from '../server/game.js';
-import { C, S, Writer, Reader, writeInput, quantizeInput, SnapshotBaselines, ackMessage } from '../shared/protocol.js';
+import { C, S, Writer, Reader, writeInput, quantizeInput, SnapshotBaselines, ackMessage, mapReady } from '../shared/protocol.js';
 import { PROTOCOL_VERSION, BTN } from '../shared/constants.js';
 import { mulberry32 } from '../engine/core/math.js';
 
@@ -18,6 +19,7 @@ class FakeWS extends EventEmitter {
   send(b) {
     const u = new Uint8Array(b);
     this.n++;
+    if (u[0] === S.MAP) return;
     if (u[0] === S.WELCOME) { const t = u.slice(); t.fill(0, 3, 3 + t[2]); this.hash.update(t); }   // (the session token is random)
     else this.hash.update(u);
     if (u[0] === S.SNAPSHOT || u[0] === S.DELTA) { const x = this.baselines.expand(u); if (x) this.acks.push(x.tick); }
@@ -37,6 +39,7 @@ test('the server sends the same bytes (wire stream fingerprint)', () => {
     game.handleConnection(player, 'a'); game.handleConnection(viewer, 'b');
     player.recv(new Writer().u8(C.HELLO).u16(PROTOCOL_VERSION).str('').str('tester').u8(0).bytes());
     viewer.recv(new Writer().u8(C.HELLO).u16(PROTOCOL_VERSION).str('').str('').u8(1).bytes());
+    player.recv(mapReady(game.mapFile.hash)); viewer.recv(mapReady(game.mapFile.hash));
     player.recv(new Writer().u8(C.SPAWN).u8(255).u8(0).bytes());
     let seq = 0;
     for (let t = 0; t < 60 * 40; t++) {

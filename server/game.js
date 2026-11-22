@@ -4,7 +4,7 @@ import {
   TICK_RATE, DT, SNAPSHOT_EVERY, MAX_PLAYERS, LAG_COMP_MAX_TICKS, HISTORY_TICKS, START_TICKETS,
   RESPAWN_TIME, ROUND_END_TIME, PLAYER, WEAPONS, GRENADE, PROJ, FLAG, PROTOCOL_VERSION, BTN, BOOM, KW, CLASS, ABILITY, SQUAD_SPAWN, SQUAD_SIZE, SQUAD_NAMES, CALLOUT, SURFACE, TEAM_NAMES,
 } from '../shared/constants.js';
-import { createMap, WATER_LEVEL, supportCosts, damageBoxesInRadius, damageBox, destroyBox, settleStructures, resetMap, deformCrater, KIND, impactSurface, TOWER, towerFallDir, toppleTower, landTower, doorAt, doorUsable, setDoor, TOWER_TICKETS } from '../shared/map.js';
+import { WATER_LEVEL, supportCosts, damageBoxesInRadius, damageBox, destroyBox, settleStructures, resetMap, deformCrater, KIND, impactSurface, TOWER, towerFallDir, toppleTower, landTower, doorAt, doorUsable, setDoor, TOWER_TICKETS } from '../shared/map.js';
 import {
   createPlayerState, resetLoadout, stepPlayer, shotDirection, shotSeed, rayPlayer, weaponDamage, eyeHeight, playerHeight, stanceOf, inWire, WIRE,
 } from '../shared/sim.js';
@@ -18,6 +18,7 @@ import { EventQueue, SnapshotSession, createNetStats } from '../engine/server/se
 import { BotBrain } from './bots.js';
 import { Environment } from './environment.js';
 import { AUTHORED_LEVELS, levelDefinition, parseLevelKey } from '../shared/levels.js';
+import { MapFiles } from './maps.js';
 import { biome } from '../shared/biomes.js';
 const levelBiome = (key) => biome(levelDefinition(key).biome).key;
 import { randomBytes } from 'node:crypto';
@@ -42,6 +43,8 @@ class Player {
   constructor(id, name, team, token) {
     this.id = id; this.name = name; this.team = team; this.token = token;
     this.conn = null; this.bot = null;
+    this.ready = false;   // its client has this map (C.MAP): until then it's sent no world and says nothing about one
+    this.skipEvents = null;   // queued world events its WELCOME already held (sendWelcome)
     this.s = createPlayerState();
     this.health = 0; this.lastDamageTick = -9999; this.respawnTick = 0; this.spawnChoice = -1;
     this.cls = CLASS.RIFLEMAN; this.deathTick = -9999; this.deathPos = null; this.healAcc = 0;
@@ -79,7 +82,8 @@ export class Game {
     this.botsBase = bots; this.botFill = botFill;
     this.botDifficulty = Math.max(0, Math.min(1, botDifficulty));
     this.log = log;
-    this.map = createMap(first);
+    this.maps = new MapFiles();   // what this server built, as the clients get it (server/maps.js)
+    this.loadMap(first);
     this.respawnRule = first.respawn;   // the level's own vehicle respawn times, if it has any (respawnDelay)
     this.botTarget = this.levelBots();
     this.spawnDeaths = new Map();
@@ -108,6 +112,12 @@ export class Game {
   }
 
   get seed() { return this.map.seed; }
+  // generation happens here and nowhere else in a game: clients play on this map's file, never on one of their own
+  loadMap(level) {
+    const { map, file } = this.maps.build(level);
+    this.map = map; this.mapFile = file;
+    this.cratersSent = 0;
+  }
   // a level the server may play: an authored one, or a generated one whose seed is within seedMax (if set) or is
   // one of the KEPT_SEEDS
   levelAllowed(key) {
@@ -246,7 +256,9 @@ export class Game {
           return;
         }
         if (--player.msgBudget < 0) { this.log(`[net] rate limit kick ${player.name} (${ip})`); return ws.close(4008, 'rate limit'); }
+        if (type === C.MAP) { if (player.conn === ws) this.confirmMap(player, r.str()); return; }   // (not from a socket a resume replaced)
         if (player.spectator) { if (type === C.PING || type === C.ACK) this.onMessage(player, type, r); return; }   // a viewer can only ping (and confirm snapshots)
+        if (!player.ready && type !== C.PING) return;   // until it has the map, whatever it says is about another world
         this.onMessage(player, type, r);
       } catch (e) {
         this.log(`[net] bad message from ${player ? player.name : ip}: ${e.message}`);
@@ -350,7 +362,7 @@ export class Game {
     p.conn = ws;
     p.disconnectedAt = 0;
     p.inputs.length = 0;
-    this.sendWelcome(p);
+    this.sendMap(p);
     return p;
   }
 
@@ -361,12 +373,26 @@ export class Game {
     const p = new Player(255, '', 0, '');
     p.spectator = true; p.conn = ws; p.respawnTick = this.tick;
     this.spectators.add(p);
-    this.sendWelcome(p);
+    this.sendMap(p);
     return p;
+  }
+
+  // the first half of a join or a new round: which map this is. Nothing of the world follows until it's confirmed.
+  sendMap(p) {
+    p.ready = false; p.skipEvents = null;
+    p.conn.send(new Writer(40).u8(S.MAP).str(this.mapFile.hash).u32(this.mapFile.size).bytes());
+  }
+  confirmMap(p, hash) {
+    if (p.ready || !p.conn || hash !== this.mapFile.hash) return;   // (a stale one: the round moved on meanwhile)
+    p.ready = true;
+    this.sendWelcome(p);
   }
 
   sendWelcome(p) {
     const ws = p.conn;
+    // craters since the last broadcast are in this welcome and still queued as events; a crater applied twice digs
+    // twice. So this client skips what's queued so far (the rest of it - destruction, doors, shoves - is in here too).
+    p.skipEvents = this.map.craters.length > this.cratersSent ? { n: this.events.n, at: this.events.bytes().length } : null;
     p.session = new SnapshotSession(ws, { types: SESSION_TYPES, stats: this.stats });   // the client starts over: full snapshots until it confirms one
     const craters = this.map.craters;
     const w = new Writer(512 + this.destroyed.length * 2 + craters.length * 6);
@@ -489,7 +515,7 @@ export class Game {
     p.callout = { kind, target, expires, packet };
     p.nextMarkTick = this.tick + TICK_RATE;
     for (const q of this.players.values()) if (q.team === p.team && q.squad === p.squad) {
-      if (q.conn?.open) q.conn.send(packet);
+      if (q.ready && q.conn?.open) q.conn.send(packet);
       if (q.bot && kind === CALLOUT.OBJECTIVE) q.bot.nextGoalTick = 0;
     }
   }
@@ -1467,7 +1493,7 @@ export class Game {
     const next = this.nextLevel;
     this.lastRound = { level: this.map.level, round: this.round, spawnDeaths: [...this.spawnDeaths.values()] };
     if (this.spawnDeaths.size) this.log('[playtest] ' + JSON.stringify(this.lastRound));
-    if (next !== this.map.level) { this.map = createMap(next); this.respawnRule = levelDefinition(next).respawn; }
+    if (next !== this.map.level) { this.loadMap(next); this.respawnRule = levelDefinition(next).respawn; }
     else resetMap(this.map);
     this.env.dry = !!biome(this.map.biome).sand;
     if (!this.map.support) supportCosts(this.map);
@@ -1480,6 +1506,7 @@ export class Game {
     // Events queued since the last snapshot refer to the previous world's box and vehicle IDs.
     this.events.reset();
     this.destroyed.length = 0;
+    this.cratersSent = 0;
     this.projectiles.length = 0;
     this.flags = this.map.flags.map(() => ({ owner: -1, cap: 0 }));
     this.tickets = [START_TICKETS, START_TICKETS];
@@ -1493,7 +1520,7 @@ export class Game {
     this.vehicles = this.map.vehicleSpawns.map((sp, i) => this.makeVehicle(i, sp));
     this.botTarget = this.levelBots(); this.balanceBots();   // (each level its own number of bots)
     this.evAll().u8(E.ROUND).u8(0).i8(-1);
-    for (const p of [...this.players.values(), ...this.spectators]) if (p.conn?.open) this.sendWelcome(p);
+    for (const p of [...this.players.values(), ...this.spectators]) if (p.conn?.open) this.sendMap(p);
     this.log(`[game] new round on ${this.map.name} (${next})`);
   }
 
@@ -1540,18 +1567,25 @@ export class Game {
 
     // each client: the events since the last snapshot, then the snapshot (as a delta when it confirmed one)
     for (const p of [...this.players.values(), ...this.spectators]) {
-      if (!p.conn) { p.events.reset(); continue; }
-      p.session.flush(this.tick, this.events, p.events, (w) => {
+      if (!p.conn || !p.ready) { p.events.reset(); continue; }
+      let world = this.events;
+      if (p.skipEvents) {
+        const { n, at } = p.skipEvents;
+        world = { n: this.events.n - n, bytes: () => this.events.bytes().subarray(at) };
+        p.skipEvents = null;
+      }
+      p.session.flush(this.tick, world, p.events, (w) => {
         w.u32(p.lastSeq).u8(p.id);
         writeSelf(w, p.s, p.health, (p.respawnTick - this.tick) / TICK_RATE);
         if (p.s.veh >= 0) writeVehFull(w, this.vehicles[p.s.veh]);
       }, common);
     }
     this.events.reset();
+    this.cratersSent = this.map.craters.length;
   }
 
   sendRoster(target) {
-    if (!target.conn) return;
+    if (!target.conn || !target.ready) return;
     const w = new Writer(64 * this.players.size + 8);
     w.u8(S.ROSTER).u8(this.players.size);
     for (const p of this.players.values()) {

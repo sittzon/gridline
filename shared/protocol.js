@@ -1,6 +1,10 @@
 // Compact binary protocol. Every message starts with a u8 type.
-export const C = { HELLO: 1, INPUT: 2, PING: 3, SPAWN: 4, CHAT: 6, TEAM: 7, BOTSKILL: 8, SQUAD: 9, CALLOUT: 10, ACK: 11 };
-export const S = { WELCOME: 1, SNAPSHOT: 2, EVENTS: 3, PONG: 4, ROSTER: 5, KICK: 6, CALLOUT: 7, DELTA: 8 };
+export const C = { HELLO: 1, INPUT: 2, PING: 3, SPAWN: 4, CHAT: 6, TEAM: 7, BOTSKILL: 8, SQUAD: 9, CALLOUT: 10, ACK: 11, MAP: 12 };
+export const S = { WELCOME: 1, SNAPSHOT: 2, EVENTS: 3, PONG: 4, ROSTER: 5, KICK: 6, CALLOUT: 7, DELTA: 8, MAP: 9 };
+// The map handshake. After HELLO, and at every new round, the server names the map it built (S.MAP: str hash, u32
+// bytes; the file is GET /maps/<hash>.glmap) and sends no world until the client confirms that it has it (C.MAP: str
+// hash). Then WELCOME, with the world as it is by then, and the stream.
+export const mapPath = (hash) => `/maps/${hash}.glmap`;
 export const E = {
   SHOT: 1, KILL: 2, HIT: 3, DAMAGE: 4, EXPLODE: 5, DESTROY: 6, FLAG: 7, ROUND: 8, CHAT: 10, THROW: 12, RESET: 13,
   VFIRE: 14, VDESTROY: 15, LIGHTNING: 16, VHIT: 17, BOTSKILL: 18, REVIVE: 19, TOPPLE: 20, DOOR: 21, SHOVE: 22, // SHOVE: u16 box, pos x0, pos y0, pos z0 (its new corner: a container a blast moved); DESTROY ids: bit 15 = fell (lost support); DOOR: u16 door, u8 open; DAMAGE: u8 attacker, u8 amount, pos x, pos z, u8 kind (KW)
@@ -84,6 +88,9 @@ export function readRosterEntry(r) {
   return { id: r.u8(), team: r.u8(), name: r.str(), kills: r.u16(), deaths: r.u16(), score: r.i16(),
     ping: r.u16(), bot: r.u8(), cls: r.u8(), squad: r.u8() };
 }
+
+export const readMapOffer = (r) => ({ hash: r.str(), size: r.u32() });
+export const mapReady = (hash) => new Writer(32).u8(C.MAP).str(hash).bytes();
 
 // Client side: S.SNAPSHOT / S.DELTA bytes in, the full S.SNAPSHOT message out (engine/wire/delta.js).
 export class SnapshotBaselines extends Baselines {

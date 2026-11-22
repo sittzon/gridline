@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { connect as tcpConnect } from 'node:net';
 import { randomBytes } from 'node:crypto';
-import { C, S, Writer, Reader, writeInput, readSelf } from '../shared/protocol.js';
+import { C, S, Writer, Reader, writeInput, readSelf, readMapOffer, mapReady } from '../shared/protocol.js';
 import { PROTOCOL_VERSION } from '../shared/constants.js';
 import { createPlayerState } from '../shared/sim.js';
 
@@ -29,6 +29,7 @@ function connect(token = '', name = 'Tester', flags = 0) {
     const waiters = [];
     ws.onmessage = (e) => {
       const r = new Reader(e.data); const type = r.u8();
+      if (type === S.MAP) { ws.send(mapReady(readMapOffer(r).hash)); return; }   // (the map itself: test/maps.test.js)
       const m = { type, r };
       const i = waiters.findIndex((w) => w.type === type);
       if (i >= 0) waiters.splice(i, 1)[0].res(m); else msgs.push(m);

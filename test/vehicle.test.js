@@ -31,6 +31,7 @@ function lockstep(SEED, TYPE, minMoved) {
   const LAT = 6;
   const sendNow = (bytes) => ws.emit('message', Buffer.from(bytes), true);
   sendNow(new Writer().u8(C.HELLO).u16(PROTOCOL_VERSION).str('').str('driver').bytes());
+  sendNow(new Writer().u8(C.MAP).str(game.mapFile.hash).bytes());
   sendNow(new Writer().u8(C.SPAWN).u8(255).bytes());
   const player = [...game.players.values()][0];
   for (let i = 0; i < 400 && !player.alive; i++) game.update();
@@ -38,7 +39,7 @@ function lockstep(SEED, TYPE, minMoved) {
   const tank = game.vehicles.find((v) => v.type === TYPE && v.team === player.team);
   player.s.x = tank.x + 3; player.s.z = tank.z; player.s.y = Math.max(game.map.heightAt(player.s.x, player.s.z), TYPE === VT.BOAT ? -1.3 : -99);   // (beside a boat: afloat)
 
-  const map = createMap(SEED);
+  const map = createMap(SEED);   // (both sides are Node here, so this is the server's map)
   const pred = createPlayerState(); let predVeh = null;
   const pending = [];
   let seq = 0, maxErr = 0, inTank = false, snapsInTank = 0;
