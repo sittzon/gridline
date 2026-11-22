@@ -3,15 +3,17 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { connect as tcpConnect } from 'node:net';
+import { randomBytes } from 'node:crypto';
 import { C, S, Writer, Reader, writeInput, readSelf } from '../shared/protocol.js';
 import { PROTOCOL_VERSION } from '../shared/constants.js';
 import { createPlayerState } from '../shared/sim.js';
 
 const PORT = 18000 + Math.floor(Math.random() * 1000);
+const ADMIN_TOKEN = randomBytes(24).toString('base64url');
 let proc;
 
 before(async () => {
-  proc = spawn(process.execPath, ['server/index.js'], { env: { ...process.env, PORT: String(PORT), BOTS: '6' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  proc = spawn(process.execPath, ['server/index.js'], { env: { ...process.env, PORT: String(PORT), BOTS: '6', ADMIN_TOKEN }, stdio: ['ignore', 'pipe', 'pipe'] });
   await new Promise((res, rej) => {
     proc.stdout.on('data', (d) => { if (String(d).includes('listening')) res(); });
     proc.on('exit', (c) => rej(new Error('server exited ' + c)));
@@ -66,6 +68,24 @@ test('malformed requests and reset upgrades leave the server up', async () => {
     });
     await new Promise((r) => setTimeout(r, 100));
     assert.equal((await fetch(`http://127.0.0.1:${PORT}/healthz`)).status, 200, `still up after ${target}`);
+  }
+});
+
+test('admin and stats need the secret, whatever the address says', async () => {
+  const base = `http://127.0.0.1:${PORT}`, key = (v) => ({ 'X-Gridline-Admin': v });
+  const admin = async (headers) => (await fetch(`${base}/api/admin`, { method: 'POST', headers, body: JSON.stringify({ cmd: 'weather', mode: 'dynamic' }) })).status;
+  const stats = async (headers) => (await fetch(`${base}/api/stats`, { headers })).status;
+  // what a same-host proxy that rewrites Host passes on from anyone: a loopback address, a loopback Host
+  for (const headers of [{}, key('1'), key('x'.repeat(ADMIN_TOKEN.length)), key(ADMIN_TOKEN + 'x')]) {
+    assert.equal(await admin(headers), 404);
+    assert.equal(await stats(headers), 404);
+  }
+  assert.equal(await admin(key(ADMIN_TOKEN)), 200);
+  assert.equal(await stats(key(ADMIN_TOKEN)), 200);
+  // the secret alone isn't enough either: not through a proxy that says so, not from a page
+  for (const extra of [{ 'X-Forwarded-For': '203.0.113.9' }, { Origin: base }]) {
+    assert.equal(await admin({ ...key(ADMIN_TOKEN), ...extra }), 404);
+    assert.equal(await stats({ ...key(ADMIN_TOKEN), ...extra }), 404);
   }
 });
 

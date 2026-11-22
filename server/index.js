@@ -5,8 +5,9 @@ import { fileURLToPath } from 'node:url';
 import { createStaticHost } from '../engine/server/static.js';
 import { attachWebSockets } from '../engine/server/sockets.js';
 import { startLoop } from '../engine/server/loop.js';
-import { sendJson, requestPath, fromLoopback, adminRoute, lanAddresses } from '../engine/server/http.js';
+import { sendJson, requestPath, fromLocalTool, adminRoute, lanAddresses } from '../engine/server/http.js';
 import { Game } from './game.js';
+import { ensureAdminToken } from './admin-token.js';
 import { WEATHER_MODES } from './environment.js';
 import { TICK_RATE, botSkillName } from '../shared/constants.js';
 import { AUTHORED_LEVELS, levelDefinition, parseLevelKey } from '../shared/levels.js';
@@ -44,6 +45,8 @@ const game = (() => { try { return new Game({
   botDifficulty: Number(env.BOT_DIFFICULTY ?? 25) / 100,
   log,
 }); } catch (e) { console.error(`gridline: ${e.message}`); process.exit(1); } })();   // (a seed above SEED_MAX, an unknown level)
+
+const admin = (() => { try { return { header: 'x-gridline-admin', token: ensureAdminToken({ env, log }) }; } catch (e) { console.error(`gridline: ${e.message}`); process.exit(1); } })();
 
 const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
@@ -117,17 +120,17 @@ const server = http.createServer((req, res) => {
   const pathname = requestPath(req);
   if (pathname === null) { res.writeHead(400); return res.end(); }
   if (pathname === '/healthz') return sendJson(res, 200, { ok: true, ...game.info() });
-  // live server stats for tools/commander.js: loopback only, and never through a proxy
+  // live server stats for tools/commander.js: loopback and the admin secret
   if (pathname === '/api/stats') {
-    if (!fromLoopback(req)) { res.writeHead(404); return res.end(); }
+    if (!fromLocalTool(req, admin)) { res.writeHead(404); return res.end(); }
     const m = process.memoryUsage();
     return sendJson(res, 200, { ...game.info(), ...loop.live(), sockets: sockets.count(), viewers: game.spectators.size,
       rssMB: Math.round(m.rss / 1048576), heapMB: Math.round(m.heapUsed / 1048576), seeds: game.seeds, nextSeed: levelDefinition(game.nextLevel).seed,
       levels: game.levels, nextLevel: game.nextLevel, authoredLevels: AUTHORED_LEVELS.map(({ key, name }) => ({ key, name })),
       spawnDeaths: [...game.spawnDeaths.values()], lastRound: game.lastRound ?? null, botDifficulty: Math.round(game.botDifficulty * 100), seedMax: game.seedMax, muted: [...game.players.values()].filter((p) => p.muted).map((p) => p.id), protocol: game.info().version, env: game.env.admin(), lan: HOST === '127.0.0.1' || HOST === 'localhost' ? [] : lanAddresses(PORT) });
   }
-  // admin commands from tools/commander.js (loopback only, never from a browser: engine/server/http.js)
-  if (pathname === '/api/admin') return adminRoute(req, res, { header: 'x-gridline-admin', handle: adminCommand });
+  // admin commands from tools/commander.js (loopback, the secret, never from a browser: engine/server/http.js)
+  if (pathname === '/api/admin') return adminRoute(req, res, { ...admin, handle: adminCommand });
   if (pathname === '/api/status') return sendJson(res, 200, game.info(), SECURITY_HEADERS);
   statics.serve(req, res, pathname);
 });

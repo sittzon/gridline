@@ -6,7 +6,7 @@
 //
 //   node tools/commander.js [--host localhost:8080] [--fps 4]      (or: npm run commander)
 //   keys: t time · w weather · k kick · m map · r reset · : any command · n names · f trees · q quit
-//   commands (sent to the server's loopback-only /api/admin):
+//   commands (sent to the server's loopback-only /api/admin, with the secret from .admin-token or ADMIN_TOKEN):
 //     time <06:30 | 21.5 | dawn | noon | dusk | night>   clock eases forward to it over 30 s
 //     weather <clear | overcast | rain | storm | dynamic>  blends in over ~30 s
 //     kick <name | #id>                                    Tab completes names
@@ -19,11 +19,15 @@ import { createPlayerState } from '../shared/sim.js';
 import { VT } from '../shared/vehicles.js';
 import { AUTHORED_LEVELS, levelLabel, parseLevelKey } from '../shared/levels.js';
 import { skyWord, presetWord, biome } from '../shared/biomes.js';
+import { readAdminToken } from '../server/admin-token.js';
 
 const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : d; };
 const HOST = arg('--host', 'localhost:8080');
 const FPS = Math.max(1, Math.min(15, Number(arg('--fps', 4))));
 const out = process.stdout;
+const LOCAL = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(HOST);
+// the admin secret's header: read each time (the server may make it after the commander starts), only ever sent to this machine
+const adminHeaders = () => { const t = LOCAL && readAdminToken(); return t ? { 'X-Gridline-Admin': t } : {}; };
 if (!out.isTTY) { console.error('commander needs a terminal'); process.exit(1); }
 
 // ---------------- state ----------------
@@ -110,7 +114,7 @@ function onMessage(r) {
   }
 }
 async function pollStats() {
-  try { st.stats = await (await fetch(`http://${HOST}/api/stats`, { signal: AbortSignal.timeout(1500) })).json(); }
+  try { st.stats = await (await fetch(`http://${HOST}/api/stats`, { headers: adminHeaders(), redirect: 'error', signal: AbortSignal.timeout(1500) })).json(); }
   catch { st.stats = null; }
 }
 setInterval(() => { st.snapRate = st.snaps / 2; st.snaps = 0; st.kbs = st.bytes / 1024 / 2; st.bytes = 0; pollStats(); }, 2000);
@@ -276,7 +280,7 @@ function sidebar(w, maxRows) {
     add(fg(TEXT) + `humans ${ss.humans} · soldiers ${ss.players} · viewers ${ss.viewers} · sockets ${ss.sockets}`);
     if (ss.botDifficulty != null) add(fg(TEXT) + `bot difficulty ${botSkillName(ss.botDifficulty)} · ${ss.botDifficulty}%`);
     add(fg(TEXT) + `vehicles ${ss.vehicles} · protocol ${ss.protocol}`);
-  } else add(fg(DIM) + '/api/stats unavailable (localhost only)');
+  } else add(fg(DIM) + '/api/stats unavailable (localhost + secret)');
   add(fg(DIM) + `this view: ${st.snapRate.toFixed(0)} snap/s · ${st.kbs.toFixed(1)} KB/s`);
   add();
   const per = Math.max(2, Math.floor((maxRows - L.length) / 2) - 3);   // roster rows that fit, per team
@@ -398,8 +402,8 @@ async function runCommand(line) {
 }
 async function send(body) {
   try {
-    const r = await fetch(`http://${HOST}/api/admin`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Gridline-Admin': '1' }, body: JSON.stringify(body), signal: AbortSignal.timeout(2000) });
-    const j = await r.json().catch(() => ({ ok: false, error: `HTTP ${r.status}` }));
+    const r = await fetch(`http://${HOST}/api/admin`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...adminHeaders() }, redirect: 'error', body: JSON.stringify(body), signal: AbortSignal.timeout(2000) });
+    const j = await r.json().catch(() => ({ ok: false, error: r.status === 404 ? 'refused: localhost only, and the admin secret must match (.admin-token or ADMIN_TOKEN)' : `HTTP ${r.status}` }));
     say(j.ok ? j.msg : j.error, j.ok);
     pollStats();
   } catch (e) { say(`server unreachable: ${e.message}`, false); }

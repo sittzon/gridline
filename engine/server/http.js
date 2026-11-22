@@ -1,5 +1,6 @@
 // Small HTTP helpers for a game server: JSON replies, loopback-only routes, a local admin endpoint, LAN addresses.
 import { networkInterfaces } from 'node:os';
+import { timingSafeEqual } from 'node:crypto';
 
 export function sendJson(res, status, data, headers = {}) {
   res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...headers });
@@ -17,11 +18,19 @@ export function fromLoopback(req) {
   return !req.headers['x-forwarded-for'] && (a === '127.0.0.1' || a === '::1' || a === '::ffff:127.0.0.1') && ['localhost', '127.0.0.1', '[::1]'].includes(host);
 }
 
-// An admin command endpoint for local tools: loopback only, POST only, and never from a browser - a page can't send
-// the custom header without a CORS preflight (which gets no answer), and browsers always add Origin to a POST.
+// A local tool that has the secret. fromLoopback alone doesn't show that: a proxy on this machine that rewrites Host
+// and adds no X-Forwarded-For passes it for anyone. So the request must also carry the secret in `header`, and have
+// no Origin (never from a browser page). No secret: nobody is let in.
+export function fromLocalTool(req, { header, token }) {
+  if (!token || !fromLoopback(req) || req.headers.origin) return false;
+  const given = Buffer.from(String(req.headers[header.toLowerCase()] ?? '')), want = Buffer.from(token);
+  return given.length === want.length && timingSafeEqual(given, want);
+}
+
+// An admin command endpoint for local tools: POST only, fromLocalTool only.
 // handle(command) returns { ok, ... }; a thrown error becomes { ok: false, error }. Anything else gets a bare 404.
-export function adminRoute(req, res, { header, handle }) {
-  if (!fromLoopback(req) || req.method !== 'POST' || req.headers.origin || req.headers[header] !== '1') { res.writeHead(404); return res.end(); }
+export function adminRoute(req, res, { header, token, handle }) {
+  if (req.method !== 'POST' || !fromLocalTool(req, { header, token })) { res.writeHead(404); return res.end(); }
   let body = '';
   req.on('data', (d) => { body += d; if (body.length > 4096) req.destroy(); });
   req.on('end', () => {

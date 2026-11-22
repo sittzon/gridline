@@ -24,6 +24,7 @@ npm test                              # integration, prediction-determinism and 
 | `DAY_MINUTES` | 24 | Real-time minutes per full day/night cycle (`0` freezes time) |
 | `START_HOUR` | 15.5 | Time of day when the server boots |
 | `WEATHER` | dynamic | `dynamic` (fronts roll through), `clear`, `overcast`, `rain` or `storm` |
+| `ADMIN_TOKEN` | – | The secret for the commander's admin commands and stats, 16+ characters. Unset: the server makes `.admin-token` in the checkout and the commander reads it. In the read-only container admin is off unless this is set. Through an SSH tunnel, give the commander the server's |
 | `BOT_DIFFICULTY` | 25 | Starting bot skill, 0–100 (reaction time, aim error, awareness). Changed only from the terminal commander (`npm run commander`, key `b`) |
 
 For TLS, put the container behind any reverse proxy (Caddy, Traefik, nginx) with WebSocket upgrade enabled on `/ws`. Service workers and installing the PWA require HTTPS, except on localhost.
