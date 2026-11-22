@@ -57,6 +57,7 @@ class Player {
   get alive() { return this.s.alive === 1; }
 }
 
+const VT_KEY = Object.fromEntries(Object.entries(VT).map(([name, type]) => [type, name.toLowerCase()]));   // a vehicle type's name in levels.js
 const VMASS = [VT.TANK, VT.JEEP, VT.HELI, VT.GONDOLA, VT.BOAT].reduce((m, t) => { m[t] = t === VT.TANK ? 6 : t === VT.JEEP ? 1 : 2; return m; }, []);   // relative mass for shoving
 
 export class Game {
@@ -79,6 +80,7 @@ export class Game {
     this.botDifficulty = Math.max(0, Math.min(1, botDifficulty));
     this.log = log;
     this.map = createMap(first);
+    this.respawnRule = first.respawn;   // the level's own vehicle respawn times, if it has any (respawnDelay)
     this.botTarget = this.levelBots();
     this.spawnDeaths = new Map();
     this.env = new Environment({ dayMinutes, startHour, weather });
@@ -135,7 +137,7 @@ export class Game {
     const v = createVehicle(id, sp.type, sp.team, sp.x, y, sp.z, sp.yaw);
     v.spawn = sp; v.occ = [-1, -1, -1, -1]; v.hist = new Float32Array(HISTORY_TICKS * VHIST);
     v.make = sp.team;   // the team it was built for: its model and paint, kept when the other side takes it (v.team follows the crew)
-    v.stepTick = -99; v.respawnTick = 0; v.wreckUntil = 0; v.hidden = 0; v.lastDamageTick = -9999; v.lastAttacker = -1; v.emptySince = this.tick || 0;
+    v.stepTick = -99; v.wreckTick = 0; v.wreckUntil = 0; v.hidden = 0; v.lastDamageTick = -9999; v.lastAttacker = -1; v.emptySince = this.tick || 0;
     v.claim = -1; v.claimUntil = 0;
     if (VDEF[sp.type].cable) {   // a cable car cabin: where the timetable has it now (the other cable's half a cycle on)
       const L = this.map.cableLines[sp.line], c = gondolaCycle(L);
@@ -709,7 +711,7 @@ export class Game {
       if (!v.alive) {
         if (!v.hidden) this.stepWreck(v);
         if (!v.hidden && this.tick >= v.wreckUntil) v.hidden = 1;
-        if (this.tick >= v.respawnTick) this.vehicles[v.id] = this.makeVehicle(v.id, v.spawn);
+        if (this.tick >= v.wreckTick + this.respawnDelay(v) * TICK_RATE) this.vehicles[v.id] = this.makeVehicle(v.id, v.spawn);
         continue;
       }
       const driver = v.occ[0] >= 0 ? this.players.get(v.occ[0]) : null;
@@ -820,10 +822,22 @@ export class Game {
     if (v.hp <= 0) this.destroyVehicle(v, attacker);
   }
 
+  // seconds a wrecked vehicle takes to be back at its depot, as the tickets stand right now: the type's own time, or
+  // on a level with a `respawn` rule (levels.js) eased from it toward the rule's short time as that depot's team falls
+  // behind and toward its long one as it pulls ahead (a captured vehicle still counts as its depot's). Asked every
+  // tick while the wreck waits, so a turn in the battle counts at once, and the long time is the most it ever waits.
+  respawnDelay(v) {
+    const R = this.respawnRule, usual = VDEF[v.type].respawn, range = R?.[VT_KEY[v.type]];
+    if (!range) return usual;
+    const team = v.spawn.team, k = clamp((this.tickets[team] - this.tickets[1 - team]) / R.lead, -1, 1);
+    return k < 0 ? usual + (range[0] - usual) * -k : usual + (range[1] - usual) * k;
+  }
+
   destroyVehicle(v, attacker) {
     v.alive = 0; v.hp = 0; v.wreckLanded = false; v.crashBy = attacker ? attacker.id : -1;
-    v.respawnTick = this.tick + VDEF[v.type].respawn * TICK_RATE;
-    v.wreckUntil = v.respawnTick;   // the burnt-out wreck stays until the vehicle respawns (its fire burns in it)
+    v.wreckTick = this.tick;
+    // the burnt-out wreck (its fire burns in it) stays until the vehicle respawns, but no longer than the type's own time
+    v.wreckUntil = this.tick + VDEF[v.type].respawn * TICK_RATE;
     this.evAll().u8(E.VDESTROY).u8(v.id).u8(attacker ? attacker.id : 255);
     for (let i = 0; i < 4; i++) {
       const p = v.occ[i] >= 0 && this.players.get(v.occ[i]);
@@ -1453,7 +1467,7 @@ export class Game {
     const next = this.nextLevel;
     this.lastRound = { level: this.map.level, round: this.round, spawnDeaths: [...this.spawnDeaths.values()] };
     if (this.spawnDeaths.size) this.log('[playtest] ' + JSON.stringify(this.lastRound));
-    if (next !== this.map.level) this.map = createMap(next);
+    if (next !== this.map.level) { this.map = createMap(next); this.respawnRule = levelDefinition(next).respawn; }
     else resetMap(this.map);
     this.env.dry = !!biome(this.map.biome).sand;
     if (!this.map.support) supportCosts(this.map);

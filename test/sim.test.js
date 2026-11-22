@@ -1565,3 +1565,39 @@ test('East Glen: mirrored flags round a bridgehead as far by road from both HQs,
     }
   }
 });
+
+test('level balance: wrecked vehicles come back sooner for the side behind on tickets, later for the leader, the same for both', async () => {
+  const { VT, VDEF } = await import('../shared/vehicles.js');
+  const { TICK_RATE } = await import('../shared/constants.js');
+  const g = new Game({ levels: ['east-glen', 18], mapRotation: true, bots: 0, log: () => {} });
+  const tank = (team) => g.vehicles.find((v) => v.type === VT.TANK && v.spawn.team === team);
+  const usual = VDEF[VT.TANK].respawn, wait = (tickets) => { g.tickets = tickets; return [0, 1].map((team) => g.respawnDelay(tank(team))); };
+  assert.deepEqual(wait([200, 200]), [usual, usual], 'level on tickets: the usual time');
+  assert.deepEqual(wait([100, 200]), [15, 90]);
+  assert.deepEqual(wait([200, 100]), [90, 15], 'the same rule whichever side leads');
+  assert.deepEqual(wait([200, 150]), [67.5, 30], 'eased by the size of the lead');
+  assert.deepEqual(wait([250, 1]), [90, 15], 'never longer, however big the lead');
+  g.vehicles.forEach((v) => { if (v.type !== VT.GONDOLA) assert.ok(g.respawnDelay(v) <= 90, 'no vehicle waits over 90 s'); });
+
+  const run = (secs) => { for (let i = 0; i < secs * TICK_RATE; i++) g.update(); };
+  g.tickets = [200, 100];
+  const { id } = tank(0);
+  tank(0).team = 1;   // captured: still the western depot's
+  g.destroyVehicle(g.vehicles[id], null);
+  run(usual + 1);
+  assert.ok(!g.vehicles[id].alive && g.vehicles[id].hidden, 'the leader still waits, its wreck cleared at the usual time');
+  g.tickets = [100, 200];
+  run(0.1);
+  assert.ok(g.vehicles[id].alive, 'fallen behind while waiting: back at once');
+  g.tickets = [200, 100];
+  g.destroyVehicle(g.vehicles[id], null);
+  run(89);
+  assert.ok(!g.vehicles[id].alive);
+  run(2);
+  assert.ok(g.vehicles[id].alive, 'the leader has it back after 90 s');
+
+  g.resetRound();
+  assert.deepEqual(wait([250, 1]), [usual, usual], 'a level without the rule keeps the usual times');
+  g.resetRound();
+  assert.deepEqual(wait([250, 1]), [90, 15], 'and the rule returns with East Glen');
+});

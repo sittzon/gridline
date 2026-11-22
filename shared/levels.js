@@ -139,6 +139,10 @@ const G = {
 const glenHouse = (f, dx, dz, w, d, storeys, cond) => ({ flag: f, x: G[f].x + dx, z: G[f].z + dz, w, d, storeys, cond });
 const eastGlen = {
   key: 'east-glen', name: 'East Glen', seed: 1337, biome: 'countryside',
+  // Balance is tuned here, never by the layout, and the same for both teams: seconds until a wrecked vehicle is back,
+  // [its depot's team `lead` or more tickets behind, that many ahead]. Level on tickets: the type's usual time. A long
+  // ramp on purpose: full effect from a small lead punished whoever was briefly ahead early in the round.
+  respawn: { lead: 100, tank: [15, 90], jeep: [10, 30], heli: [30, 75] },
   hqs: [{ x: -150, z: 0 }, { x: 150, z: 0 }],
   flags: [
     flag('A', G.A.x, G.A.z, 'Town', null, 44, 58),
