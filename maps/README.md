@@ -9,9 +9,11 @@ it again, so it stays as it is when the generator changes.
     MAPS_DIR=/somewhere/else LEVELS=map:south-gate npm start       # files from another directory
 
 - The level key is `map:<slug>`; the name shown follows the slug (`south-gate`: South Gate).
-- Only maps named in `LEVEL` / `LEVELS` are loaded. Each is checked before the server listens (`server/mapcheck.js`)
-  and one that fails stops the start, saying what is wrong and where.
-- The commander's `map` command can go to any of the loaded ones.
+- Maps named in `LEVEL` / `LEVELS` are loaded and checked before the server listens (`server/mapcheck.js`); one that
+  fails stops the start, saying what is wrong and where.
+- The commander's `map` command plays any map in this directory, by its file name (`map south-gate`, Tab completes;
+  `map:south-gate` works too). The file is read and checked then, every time, so a map just saved again in the
+  editor is the one played, even if it's the map being played now. One that fails is refused, saying why.
 - `<slug>.glproject` beside a map is the level editor's, to edit it again; the game never reads it, and the Docker
   image leaves it out.
 - The Docker image copies this directory. Files here are never served as files: clients get the map in play only,

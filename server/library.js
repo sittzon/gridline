@@ -1,11 +1,13 @@
-// The saved maps this server may play (maps/<slug>.glmap, level key map:<slug>): only those its rotation names, read
-// and checked (mapcheck.js) before it listens and kept as bytes. A bad one stops the start, as an unknown level
-// does, rather than the round it would have been.
-import { readFileSync, statSync } from 'node:fs';
+// The saved maps this server plays (maps/<slug>.glmap, level key map:<slug>): those its rotation names, read and
+// checked (mapcheck.js) before it listens and kept as bytes; a bad one stops the start, as an unknown level does. Any
+// other in the directory is read and checked when the commander's map command asks for it (readSavedMap), afresh
+// each time, so a map just saved again in the editor is the one that's played.
+import { readFileSync, statSync, readdirSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { decodeMap } from '../shared/mapfile.js';
-import { parseLevelKey, isSavedMap } from '../shared/levels.js';
+import { parseLevelKey, isSavedMap, savedMapName } from '../shared/levels.js';
 import { checkMap } from './mapcheck.js';
 
 export const MAPS_DIR = fileURLToPath(new URL('../maps', import.meta.url));
@@ -15,20 +17,30 @@ export const mapFileOf = (key, dir = MAPS_DIR) => join(dir, `${key.slice(4)}.glm
 // keys: the rotation's, any kind. Map of key -> { key, name, seed, biome, respawn, bytes }
 export function loadSavedMaps(keys, { dir = MAPS_DIR, log = console.log } = {}) {
   const out = new Map();
-  for (const key of new Set(keys.map(parseLevelKey).filter(isSavedMap))) {
-    const file = mapFileOf(key, dir);
-    let bytes;
-    try {
-      const st = statSync(file);
-      if (!st.isFile()) throw new Error('not a file');
-      if (st.size > MAX_FILE) throw new Error(`over ${MAX_FILE / 1048576} MB`);
-      bytes = new Uint8Array(readFileSync(file));
-    } catch (e) { throw new Error(`${key}: can’t read ${file} (${e.code === 'ENOENT' ? 'no such file' : e.message})`); }
-    const t = performance.now(), wrong = checkMap(() => decodeMap(bytes), key);
-    if (wrong) throw new Error(`${key}: ${file} is not a map it can play: ${wrong}`);
-    const { name, seed, biome, saved } = decodeMap(bytes);
-    out.set(key, { key, name, seed, biome, respawn: saved.respawn ?? undefined, bytes });
-    log(`[maps] ${key} (${name}, ${biome}) checked in ${Math.round(performance.now() - t)} ms`);
-  }
+  for (const key of new Set(keys.map(parseLevelKey).filter(isSavedMap))) out.set(key, readSavedMap(key, { dir, log }));
   return out;
+}
+
+// one saved map, read and checked now: { key, name, seed, biome, respawn, bytes, hash }, or an Error saying why not
+export function readSavedMap(key, { dir = MAPS_DIR, log = console.log } = {}) {
+  const file = mapFileOf(key, dir);
+  let bytes;
+  try {
+    const st = statSync(file);
+    if (!st.isFile()) throw new Error('not a file');
+    if (st.size > MAX_FILE) throw new Error(`over ${MAX_FILE / 1048576} MB`);
+    bytes = new Uint8Array(readFileSync(file));
+  } catch (e) { throw new Error(`${key}: can’t read ${file} (${e.code === 'ENOENT' ? 'no such file' : e.message})`); }
+  const t = performance.now(), wrong = checkMap(() => decodeMap(bytes), key);
+  if (wrong) throw new Error(`${key}: ${file} is not a map it can play: ${wrong}`);
+  const { name, seed, biome, saved } = decodeMap(bytes);
+  log(`[maps] ${key} (${name}, ${biome}) checked in ${Math.round(performance.now() - t)} ms`);
+  return { key, name, seed, biome, respawn: saved.respawn ?? undefined, bytes, hash: createHash('sha256').update(bytes).digest('hex').slice(0, 24) };
+}
+
+// the saved maps in the directory, by name only (each is checked when it's chosen)
+export function savedMapsIn(dir = MAPS_DIR) {
+  try {
+    return readdirSync(dir).filter((f) => f.endsWith('.glmap') && isSavedMap(`map:${f.slice(0, -6)}`)).sort().map((f) => ({ key: `map:${f.slice(0, -6)}`, name: savedMapName(`map:${f.slice(0, -6)}`) }));
+  } catch { return []; }
 }

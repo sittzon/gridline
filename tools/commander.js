@@ -340,7 +340,7 @@ function cmdHint(line) {
   if (c === 'teams') return 'even the teams out: bots first, then the humans lowest on the scoreboard   (asks y/n)';
   if (c === 'team') return 'name or #id [north | south]: to the other side, or the one named   (Tab completes)';
   if (c === 'bots') return `difficulty 0-100 or ${BOT_SKILL_NAMES.map(([, n]) => n.toLowerCase()).join(' / ')}   (now ${st.stats?.botDifficulty ?? '?'}%)`;
-  if (c === 'map') return 'Hand-crafted · ' + (st.stats?.authoredLevels ?? AUTHORED_LEVELS).map((l) => l.name).join(' / ') + (st.stats?.savedMaps?.length ? ` · saved ${st.stats.savedMaps.map((l) => l.key).join(' / ')}` : '') + `   |   seed${st.stats?.seedMax ? ` 1-${st.stats.seedMax}` : ''} or next · Tab completes`;
+  if (c === 'map') return 'Hand-crafted · ' + (st.stats?.authoredLevels ?? AUTHORED_LEVELS).map((l) => l.name).join(' / ') + (st.stats?.savedMaps?.length ? ` · saved ${st.stats.savedMaps.map((l) => l.key.slice(4)).join(' / ')}` : '') + `   |   seed${st.stats?.seedMax ? ` 1-${st.stats.seedMax}` : ''} or next · Tab completes`;
   if (c === 'reset') return 'start this round over on the same map   (asks y/n)';
   return 'time · weather · bots · kick · mute · team · teams · map · reset';
 }
@@ -354,7 +354,8 @@ function completions(line) {
   if (parts[0] === 'team') return ['north', 'south'].filter((x) => x.startsWith(last));
   if (parts[0] === 'map') {
     const levels = [...(st.stats?.authoredLevels ?? AUTHORED_LEVELS), ...(st.stats?.savedMaps ?? [])];
-    return [...new Set([...levels.map((l) => l.key), 'next', ...(st.stats?.levels || []).map(String)])].filter((x) => x.startsWith(last));
+    const files = (st.stats?.savedMaps ?? []).map((l) => l.key.slice(4)).filter((s) => parseLevelKey(s) === null);   // (a saved map by its file name, unless that name is another level's)
+    return [...new Set([...levels.map((l) => l.key), ...files, 'next', ...(st.stats?.levels || []).map(String)])].filter((x) => x.startsWith(last));
   }
   return [];
 }
@@ -408,7 +409,8 @@ async function runCommand(line) {
     st.confirm = { text: 'Even the teams out now? Bots move first, then the humans lowest on the scoreboard (y/n)', body: { cmd: 'teams' } };
     return;
   } else if (c === 'map') {
-    const level = arg.toLowerCase() === 'next' ? 'next' : parseLevelKey(arg);
+    const bare = (st.stats?.savedMaps ?? []).find((l) => l.key === `map:${arg.trim().toLowerCase()}`)?.key;   // a saved map by its file name alone
+    const level = arg.toLowerCase() === 'next' ? 'next' : parseLevelKey(arg) ?? bare ?? null;
     if (level === null) return say(cmdHint('map'), false);
     const label = level === 'next' ? 'the next map in the rotation' : levelLabel(level);
     st.confirm = { text: `End the round now and go to ${label}? (y/n)`, body: { cmd: 'map', level } };

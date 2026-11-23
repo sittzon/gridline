@@ -11,7 +11,7 @@ import { ensureAdminToken } from './admin-token.js';
 import { WEATHER_MODES } from './environment.js';
 import { TICK_RATE, botSkillName } from '../shared/constants.js';
 import { AUTHORED_LEVELS, parseLevelKey, isSavedMap } from '../shared/levels.js';
-import { loadSavedMaps, MAPS_DIR } from './library.js';
+import { loadSavedMaps, readSavedMap, savedMapsIn, MAPS_DIR } from './library.js';
 import { presetWord } from '../shared/biomes.js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -29,6 +29,7 @@ const log = (...a) => console.log(new Date().toISOString(), ...a);
 const DEFAULT_ROTATION = ['east-glen', 18, 42, 99, 20];
 const defaultRotation = env.SEED || env.SEEDS || env.LEVEL || env.LEVELS ? null : DEFAULT_ROTATION;
 
+const mapsDir = env.MAPS_DIR || MAPS_DIR;   // saved maps (maps/<slug>.glmap): the rotation's, and any the commander picks
 const game = (() => { try { return new Game({
   seed: Number(env.SEED || 1337),   // the first battlefield (1337: above SEED_MAX, kept by KEPT_SEEDS in game.js)
   seedMax: Number(env.SEED_MAX ?? 100),   // generated maps: seeds 1..SEED_MAX (0: any)
@@ -36,7 +37,7 @@ const game = (() => { try { return new Game({
   seeds: env.SEEDS ? env.SEEDS.split(',').map(Number).filter(Number.isFinite) : null,
   level: env.LEVEL || undefined,
   levels: env.LEVELS?.split(',').map((s) => s.trim()).filter(Boolean) ?? defaultRotation,
-  savedMaps: loadSavedMaps([env.LEVEL, ...(env.LEVELS?.split(',') ?? [])].filter(Boolean), { dir: env.MAPS_DIR || MAPS_DIR, log }),   // map:<slug> (maps/, server/library.js)
+  savedMaps: loadSavedMaps([env.LEVEL, ...(env.LEVELS?.split(',') ?? [])].filter(Boolean), { dir: mapsDir, log }),   // map:<slug> (maps/, server/library.js)
   mapRotation: env.MAP_ROTATION !== '0',
   maxPlayers: Number(env.MAX_PLAYERS || 32),
   bots: Number(env.BOTS ?? 16),
@@ -82,9 +83,14 @@ function adminCommand(c) {
   }
   if (c.cmd === 'map') {
     const choice = c.level ?? c.seed;
-    const key = parseLevelKey(choice);
-    if (choice !== 'next' && key === null) return { ok: false, error: 'Choose a seed, a listed hand-crafted level, or next' };
-    if (choice !== 'next' && !game.levelAllowed(key)) return { ok: false, error: isSavedMap(key) ? `${key} isn’t loaded: start the server with it in LEVELS` : `seeds go up to ${game.seedMax} (SEED_MAX)` };
+    let key = parseLevelKey(choice);
+    if (key === null && isSavedMap(`map:${String(choice ?? '').trim().toLowerCase()}`)) key = `map:${String(choice).trim().toLowerCase()}`;   // a saved map by its file name alone
+    if (choice !== 'next' && key === null) return { ok: false, error: 'Choose a seed, a listed hand-crafted level, a saved map, or next' };
+    if (isSavedMap(key)) {   // read and checked now, so the file as it is on disk is the one played
+      try { game.savedMaps.set(key, readSavedMap(key, { dir: mapsDir, log })); }
+      catch (e) { return { ok: false, error: e.message.replace(mapsDir, 'maps') }; }
+    }
+    if (choice !== 'next' && !game.levelAllowed(key)) return { ok: false, error: isSavedMap(key) ? `${key} can’t be played` : `seeds go up to ${game.seedMax} (SEED_MAX)` };
     game.endRound(key);
     return { ok: true, msg: `Next battlefield · ${game.levelInfo(game.nextLevel).name} in ${Math.ceil(game.phaseTimer)} s` };
   }
@@ -128,7 +134,7 @@ const server = http.createServer((req, res) => {
     const m = process.memoryUsage();
     return sendJson(res, 200, { ...game.info(), ...loop.live(), sockets: sockets.count(), viewers: game.spectators.size,
       rssMB: Math.round(m.rss / 1048576), heapMB: Math.round(m.heapUsed / 1048576), seeds: game.seeds, nextSeed: game.levelInfo(game.nextLevel).seed,
-      levels: game.levels, nextLevel: game.nextLevel, authoredLevels: AUTHORED_LEVELS.map(({ key, name }) => ({ key, name })), savedMaps: [...game.savedMaps.values()].map(({ key, name }) => ({ key, name })),
+      levels: game.levels, nextLevel: game.nextLevel, authoredLevels: AUTHORED_LEVELS.map(({ key, name }) => ({ key, name })), savedMaps: [...new Map([...game.savedMaps.values(), ...savedMapsIn(mapsDir)].map(({ key, name }) => [key, { key, name }])).values()],
       spawnDeaths: [...game.spawnDeaths.values()], lastRound: game.lastRound ?? null, botDifficulty: Math.round(game.botDifficulty * 100), seedMax: game.seedMax, muted: [...game.players.values()].filter((p) => p.muted).map((p) => p.id), protocol: game.info().version, env: game.env.admin(), lan: HOST === '127.0.0.1' || HOST === 'localhost' ? [] : lanAddresses(PORT) });
   }
   // admin commands from tools/commander.js (loopback, the secret, never from a browser: engine/server/http.js)

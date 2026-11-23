@@ -1517,7 +1517,8 @@ export class Game {
     const next = this.nextLevel;
     this.lastRound = { level: this.map.level, round: this.round, spawnDeaths: [...this.spawnDeaths.values()] };
     if (this.spawnDeaths.size) this.log('[playtest] ' + JSON.stringify(this.lastRound));
-    if (next !== this.map.level) { this.loadMap(next); this.respawnRule = this.levelInfo(next).respawn; }
+    const fresh = this.levelInfo(next).hash;   // (a saved map read again: saved anew since this round began)
+    if (next !== this.map.level || (fresh && fresh !== this.mapFile.hash)) { this.loadMap(next); this.respawnRule = this.levelInfo(next).respawn; }
     else resetMap(this.map);
     this.env.dry = !!biome(this.map.biome).sand;
     if (!this.map.support) supportCosts(this.map);

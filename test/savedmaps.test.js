@@ -173,3 +173,35 @@ test('save-map: writes a loadable file, never over one unless told, and takes no
   for (const args of [['7', 'x', '--dir'], ['7', 'x', '--dir', '--force'], ['7']]) assert.equal(run(...args).status, 2, args.join(' '));
   for (const args of [['7', 'Bad Slug', '--dir', out], ['nowhere', 'x', '--dir', out], ['map:seven', 'x', '--dir', out]]) assert.equal(run(...args).status, 1, args.join(' '));
 });
+
+test('the commander picks any saved map, as it is on disk now', async () => {
+  const { spawn } = await import('node:child_process');
+  const port = 21000 + Math.floor(Math.random() * 900), token = 'savedmaps-commander-test-token', maps = join(dir, 'picked');
+  mkdirSync(maps, { recursive: true });
+  const proc = spawn(process.execPath, ['server/index.js'], { env: { ...process.env, PORT: String(port), HOST: '127.0.0.1', DEV: '1', BOTS: '0', LEVELS: 'east-glen', MAPS_DIR: maps, ADMIN_TOKEN: token }, stdio: ['ignore', 'pipe', 'pipe'] });
+  try {
+    await new Promise((res, rej) => { proc.stdout.on('data', (d) => { if (String(d).includes('listening')) res(); }); proc.on('exit', (c) => rej(new Error(`server exited ${c}`))); });
+    const admin = async (body) => (await fetch(`http://127.0.0.1:${port}/api/admin`, { method: 'POST', headers: { 'X-Gridline-Admin': token }, body: JSON.stringify(body) })).json();
+    const stats = async () => (await fetch(`http://127.0.0.1:${port}/api/stats`, { headers: { 'X-Gridline-Admin': token } })).json();
+    // saved after the server started, never named in LEVELS
+    writeFileSync(join(maps, 'late-arrival.glmap'), save('18', 'late-arrival').bytes);
+    writeFileSync(join(maps, 'broken.glmap'), Buffer.from('not a map'));
+    assert.deepEqual((await stats()).savedMaps.map((m) => m.key).sort(), ['map:broken', 'map:late-arrival'], 'listed for the commander');
+    const bad = await admin({ cmd: 'map', level: 'map:broken' });
+    assert.equal(bad.ok, false); assert.match(bad.error, /map:broken.*not a map it can play|can’t be read/);
+    assert.doesNotMatch(bad.error, new RegExp(maps.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), 'no paths of this machine in the reply');
+    const ok = await admin({ cmd: 'map', level: 'late-arrival' });   // by its file name alone
+    assert.equal(ok.ok, true, ok.error);
+    assert.equal((await stats()).nextLevel, 'map:late-arrival');
+  } finally { proc.kill('SIGTERM'); }
+});
+
+test('a saved map saved again is played as it is now, even on itself', () => {
+  const key = 'map:again', a = save('7', 'again'), b = save('8', 'again');
+  const game = new Game({ levels: [key], savedMaps: new Map([[key, { key, name: 'Again', seed: 7, biome: decodeMap(a.bytes).biome, bytes: a.bytes, hash: 'a'.repeat(24) }]]), bots: 0, log: () => {} });
+  const first = game.mapFile.hash;
+  game.savedMaps.set(key, { key, name: 'Again', seed: 8, biome: decodeMap(b.bytes).biome, bytes: b.bytes, hash: 'b'.repeat(24) });
+  game.endRound(key); game.resetRound();
+  assert.notEqual(game.mapFile.hash, first, 'the new file');
+  assert.ok(Buffer.compare(Buffer.from(game.maps.files.get(game.mapFile.hash).bytes), Buffer.from(b.bytes)) === 0);
+});
