@@ -31,6 +31,7 @@ import { Playtest } from './playtest.js';
 import { CATALOGUE } from './houses.js';
 import { trial } from './trial.js';
 import { BRUSHES } from './roads.js';
+import { PAINTS } from './paint.js';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url)), HERE = fileURLToPath(new URL('.', import.meta.url));
 export const TOKEN_HEADER = 'x-gridline-editor';
@@ -81,7 +82,7 @@ export async function createEditor({ port = 8092, host = '127.0.0.1', dir = MAPS
     state: () => state(),
     objects: () => ({ ok: true, hash: game.mapFile.hash, ...doc.built.owners }),
     catalog: () => ({
-      ok: true, brushes: BRUSHES, houses: Object.entries(CATALOGUE).map(([key, c]) => ({ key, name: c.name, w: c.w, d: c.d })), maps: doc.list(), levels: AUTHORED_LEVELS.map(({ key, name }) => ({ key, name })), limits: LIMITS,
+      ok: true, brushes: BRUSHES, paints: PAINTS, houses: Object.entries(CATALOGUE).map(([key, c]) => ({ key, name: c.name, w: c.w, d: c.d })), maps: doc.list(), levels: AUTHORED_LEVELS.map(({ key, name }) => ({ key, name })), limits: LIMITS,
       biomes: Object.values(BIOMES).filter((b) => !b.planned).map((b) => ({ key: b.key, name: b.name, size: b.size ?? 400 })),
     }),
   };

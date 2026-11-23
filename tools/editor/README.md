@@ -32,11 +32,13 @@ From another machine: `ssh -L 8092:127.0.0.1:8092 that-host`.
 | Road | click its points, Enter: a Catmull-Rom line through them, graded like the generator's (13%), bridged where it crosses water (the generator's bridge builder, rewritten over map data), joined to a road it starts or ends on (that road is split there) or to a flag whose square it reaches. Its points drag; the map's own roads can be taken away (their bridges with them). A flag left without a road is joined to the nearest |
 | Bot path | a road nobody sees (`road.path`): bots route along it, nothing is drawn or graded |
 | Test with bots | a 3-minute battle of 16 bots on the map as it is, in a worker thread (a second or two): where they got stuck, which flags they took, which bridges were driven over (`trial.js`). Show the bots' routes draws each HQ's way to each flag |
+| Trees, bushes, props | put down one at a time, scattered with a brush (seeded by the stroke: the same stroke gives the same trees), or erased (one kind, or every kind). Each is the generator's own: a tree's trunk collider as it makes one, a prop copied from one it placed, collider and all (`paint.js`). Painted things are erased with the eraser, not picked |
+| Several at once | Shift-click picks several objects; Del takes them all away and a drag moves them all, as one step for undo (`batch`) |
 | Any object | taken away whole (Del) and put back by undo: houses, trees, bushes, props, lamps, sandbags, wire, fields, masts, jetties, crate stacks and landmarks, the oil field, fort, radar station and each cable car (`objects.js`). What isn't one: flags and HQs with their crates and sandbags, and bridges (roads, phase 5) |
 
 Removed things stay as dead, buried boxes (`map.dormant`) so no other box's id moves (looks hang off ids). Buildings and doors after a removed one keep the look their old place gave them (`b.tiles`, `d.col`).
 
-**Keys:** drag to move (Shift: finer), the arrows of the handle for one axis, the white knob to turn a vehicle;
+**Keys:** Shift-click picks several; drag to move (Shift: finer), the arrows of the handle for one axis, the white knob to turn a vehicle;
 right-drag looks, Alt-drag or the middle button orbits; W A S D Q E fly; arrow keys nudge 1 m, R turns 15 degrees,
 H sends home, Del removes, F frames; Cmd/Ctrl Z undo (Shift: redo), Cmd/Ctrl S save. Click the overview to jump.
 
@@ -53,8 +55,19 @@ saved for it), and stops with the editor however that ends (`watchdog.js`).
 | `things.js` | everything else that moves, and how (`MOVES`) |
 | `roads.js` | brushes, the road line, bridges and grading |
 | `trial.js` | Test with bots |
+| `paint.js` | trees, bushes and props put down, scattered and erased |
 | `refs.js` | every field that holds a box or building id |
 | `playtest.js`, `watchdog.js` | Play it |
 | `client.js`, `view.js`, `editor.css` | the page: panel, handles, camera, overview |
 
 Tests: `test/editor.test.js` (in `npm test`). The house-moving spike that preceded it is in `spike/`.
+
+## Not done
+
+- Re-routing a map's own road (it can be taken away and drawn again; the old road's graded ground stays), and a
+  "follow the land" mode for new roads (they go straight through their points).
+- Moving masts and cable cars, fields and pistes (they can be taken away).
+- Picking a painted tree or prop on its own (the eraser takes them away).
+- Placing new oil fields, forts, radar stations, cable cars and jetties (the generator's builders for them need its
+  whole map; a catalogue of them would be lifted out the way houses are).
+- Touch input.

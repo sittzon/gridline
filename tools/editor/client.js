@@ -63,7 +63,7 @@ function say(text, bad = false, choices = null) {
 
 // ---------------- the document, as the server has it ----------------
 let S = null, catalog = null, view = null, picked = null, hover = null, drag = null, placing = null, camDrag = null, team = 0, objs = null;
-let brush = null, drawing = null, stuck = [];
+let brush = null, drawing = null, stuck = [], group = [];
 const objIndex = (uid) => objs?.uids.indexOf(uid) ?? -1;
 const roadOf = (id) => objs?.roads.find((r) => r.id === id) ?? null;
 const has = (p) => !!p && (p.kind === 'road' ? !!roadOf(p.uid) : p.kind === 'object' ? objIndex(p.uid) >= 0 : p.i < S[`${p.kind}s`].length);
@@ -193,16 +193,29 @@ const routesIn = el('input', { id: 'ed-routes', type: 'checkbox', onchange() { t
 el('label', { className: 'check' }, roadBox, [routesIn, 'Show the bots’ routes']);
 button('Test with bots', runTrial, roadBox, 'ed-trial');
 const trialOut = el('div', { id: 'ed-trial-out', className: 'info' }, roadBox);
+const paintBox = section('Trees and props');
+const paintIn = el('select', { id: 'ed-paint' }), paintRow = el('div', { className: 'grid' });
+paintBox.append(paintIn, paintRow);
+button('Place one', () => { cancel(); placing = { kind: 'paint', what: paintIn.value, turns: 0, at: null, why: null }; refresh(); }, paintRow, 'ed-paint-put');
+button('Scatter', () => startBrush('scatter'), paintRow, 'ed-paint-scatter');
+button('Erase', () => startBrush('erase'), paintRow, 'ed-paint-erase');
+const eraseAll = el('input', { id: 'ed-erase-all', type: 'checkbox' });
+row(paintBox, el('span', { className: 'info', textContent: 'per 100 m²' }), el('input', { id: 'ed-density', type: 'number', min: 0.05, max: 30, step: 0.5, value: 2 }));
+el('label', { className: 'check' }, paintBox, [eraseAll, 'Erase every kind']);
+function fillPaints() {
+  if (paintIn.options.length || !catalog?.paints) return;
+  for (const p of catalog.paints) el('option', { value: p.key, textContent: p.name }, paintIn);
+}
 const pickBox = section('Selected');
 const undoBtn = button('Undo', () => step('undo'), histRow, 'ed-undo'), redoBtn = button('Redo', () => step('redo'), histRow, 'ed-redo');
 const help = el('details', { className: 'keys' }, panel);
 el('summary', { textContent: 'Keys' }, help);
-for (const line of ['Click anything to pick it · Del takes it away', 'Drag: move (Shift: fine) · arrows on it: one axis', 'Houses move by metres, R turns a quarter; the oil field, fort, radar and jetties by 2.5 m', 'Right-drag: look · Alt-drag or middle: orbit', 'W A S D fly · Q E down, up · Shift faster', 'Wheel: forward · F frame · click the overview to jump',
+for (const line of ['Click anything to pick it · Del takes it away', 'Shift-click: several; Del or a drag acts on them all', 'Drag: move (Shift: fine) · arrows on it: one axis', 'Houses move by metres, R turns a quarter; the oil field, fort, radar and jetties by 2.5 m', 'Right-drag: look · Alt-drag or middle: orbit', 'W A S D fly · Q E down, up · Shift faster', 'Wheel: forward · F frame · click the overview to jump',
   'Arrow keys nudge 1 m · R turn (Shift: back)', 'H home · Del remove · Esc cancel', 'Ctrl/Cmd Z undo, Shift redo · Ctrl/Cmd S save', 'Ground: pick a brush, drag on the land', 'Roads: click points, Enter finishes, Backspace takes one off']) el('div', { textContent: line }, help);
 
 function fillOpen() {
   if (!catalog?.ok) return;
-  fillHouses();
+  fillHouses(); fillPaints();
   openIn.replaceChildren(el('option', { value: '', textContent: 'open…' }));
   for (const slug of catalog.maps) el('option', { value: `slug:${slug}`, textContent: slug }, openIn);
   for (const l of catalog.levels) el('option', { value: `level:${l.key}`, textContent: `${l.name} (hand-crafted)` }, openIn);
@@ -226,6 +239,9 @@ function refresh() {
   playLink.hidden = !S.playing;
   if (S.playing) { playLink.href = S.playing; playLink.textContent = `Game running: ${S.playing}`; }
   for (const [k, b] of brushes) b.classList.toggle('on', brush?.tool === k);
+  document.querySelector('#ed-paint-scatter')?.classList.toggle('on', brush?.tool === 'scatter');
+  document.querySelector('#ed-paint-erase')?.classList.toggle('on', brush?.tool === 'erase');
+  document.querySelector('#ed-paint-put')?.classList.toggle('on', placing?.kind === 'paint');
   for (const [k, b] of placeBtns) b.classList.toggle('on', !!placing && (placing.kind === 'flag' ? k === 'flag' : placing.kind === 'house' ? k === `house:${placing.house}` : k === placing.type));
   fillPicked();
 }
@@ -288,7 +304,7 @@ function fillPicked() {
 // ---------------- doing things ----------------
 const atOf = (p) => itemOf(p)?.at ?? { dx: 0, dz: 0, turns: 0 };
 function turn(by) {
-  if (placing?.kind === 'house') { placing.turns = (placing.turns + (by > 0 ? 1 : 3)) % 4; return aimPlacing(); }
+  if (placing?.kind === 'house' || placing?.kind === 'paint') { placing.turns = (placing.turns + (by > 0 ? 1 : 3)) % 4; return aimPlacing(); }
   if (picked?.kind === 'object') { const p = picked; return edit(() => { const o = itemOf(p); return o?.move?.turns && { do: 'move', kind: 'object', uid: p.uid, ...o.at, turns: (o.at.turns + (by > 0 ? 1 : 3)) % 4 }; }); }
   if (placing?.kind === 'spawn') { placing.yaw = (placing.yaw ?? yawFor(team)) + by * TURN; return aimPlacing(); }
   if (picked?.kind !== 'spawn') return;
@@ -301,6 +317,7 @@ function nudge(dx, dz) {
   edit(() => { const o = itemOf(p); return o && { do: 'move', kind: p.kind, i: p.i, x: o.x + dx, z: o.z + dz }; });
 }
 function remove() {
+  if (group.length > 1) { const uids = group.slice(); group = []; return edit({ do: 'batch', kind: 'batch', ops: uids.map((uid) => ({ do: 'remove', kind: 'object', uid })) }, null); }
   if (picked?.kind === 'road') return edit({ do: 'remove', kind: 'road', uid: picked.uid }, null);
   if (picked?.kind === 'object') return edit({ do: 'remove', kind: 'object', uid: picked.uid }, null);
   if (picked && picked.kind !== 'hq') edit({ do: 'remove', kind: picked.kind, i: picked.i }, null);
@@ -338,6 +355,7 @@ function startPlacing(what) {
 }
 function placingOp() {
   const { kind, type, at } = placing, op = { do: 'add', kind, x: at[0], z: at[1] };
+  if (kind === 'paint') return { do: 'put', kind: 'paint', what: placing.what, x: at[0], z: at[1], turns: placing.turns };
   if (kind === 'house') return { ...op, house: placing.house, turns: placing.turns };
   if (kind === 'spawn') { op.type = type; op.team = team; if (placing.yaw !== null) op.yaw = wrap(placing.yaw); }
   return op;
@@ -361,7 +379,12 @@ function runTrial() {
     trialOut.textContent = `${out.seconds} s of battle: stuck ${Math.round(out.stuckShare * 100)}% of the time (the red marks), flags taken ${out.flagsTaken.join(' / ')} of ${out.flags}, ${bridges} of ${out.bridges.length} bridges driven over`;
   });
 }
-const brushOp = () => ({ do: 'stroke', kind: 'ground', tool: brush.tool, pts: brush.pts, r: Number(document.querySelector('#ed-brush-r').value) || 12, amount: Number(document.querySelector('#ed-brush-a').value) || 2 });
+const brushOp = () => {
+  const r = Number(document.querySelector('#ed-brush-r').value) || 12;
+  if (brush.tool === 'scatter') return { do: 'scatter', kind: 'paint', what: paintIn.value, pts: brush.pts, r, density: Number(document.querySelector('#ed-density').value) || 2 };
+  if (brush.tool === 'erase') return { do: 'erase', kind: 'paint', what: eraseAll.checked ? 'all' : paintIn.value, pts: brush.pts, r };
+  return { do: 'stroke', kind: 'ground', tool: brush.tool, pts: brush.pts, r, amount: Number(document.querySelector('#ed-brush-a').value) || 2 };
+};
 function cancel() {
   if (placing || drag || drawing) say('');
   placing = null; drag = null; wanted = null; brush = null; drawing = null;
@@ -402,6 +425,7 @@ function houseAt(o, at) {
 }
 function shapeOf(kind, x, z, o) {
   if (kind === 'object') return o.move && drag?.house ? houseAt(o, drag.house) : boxPath(o.b);
+  if (kind === 'paint') return ringPath(x, z, 1.2, 12);
   if (kind === 'house') { const odd = o.turns % 2, w = (odd ? o.d : o.w) / 2, d = (odd ? o.w : o.d) / 2, y = groundY(x, z); return boxPath([x - w, y, z - d, x + w, y + 3 * (o.storeys ?? 1), z + d]); }
   if (kind === 'flag') return ringPath(x, z, 12);
   if (kind === 'hq') return ringPath(x, z, 20);
@@ -424,6 +448,7 @@ function draw() {
   if (!S || !view.map) return;
   const rings = [], lines = [], knobs = [];
   gizmo = [];
+  for (const uid of group) { const k = objIndex(uid); if (k >= 0 && !same({ kind: 'object', uid }, picked)) rings.push([boxPath(objs.info[k].b), 'pick']); }
   if (hover && hover.kind !== 'road' && !drag && !placing && has(hover) && !same(hover, picked)) {
     const o = itemOf(hover);
     rings.push([shapeOf(hover.kind, o.x, o.z, o), 'hover']);
@@ -547,12 +572,19 @@ surface.addEventListener('pointerdown', (e) => {
     placing.at = [round(at[0] / SNAP) * SNAP, round(at[2] / SNAP) * SNAP];
     const was = placing, op = placingOp();
     edit(op, (out) => {
-      if (placing === was) { placing = null; say(''); }
-      return op.kind === 'house' ? null : { kind: op.kind, i: out[`${op.kind}s`].length - 1 };
+      if (placing === was && was.kind !== 'paint') { placing = null; say(''); }   // (one tree after another: the tool stays)
+      return op.kind === 'house' || op.kind === 'paint' ? null : { kind: op.kind, i: out[`${op.kind}s`].length - 1 };
     });
     return;
   }
-  const g = picked && gizmoAt(x, y), p = g ? picked : pickAt(x, y);
+  const g = picked && !e.shiftKey && gizmoAt(x, y), p = g ? picked : pickAt(x, y);   // (Shift-click picks, never grabs a handle)
+  if (e.shiftKey && !g && p?.kind === 'object') {   // Shift-click: one more (or one fewer) in the group
+    if (picked?.kind === 'object' && !group.includes(picked.uid)) group.push(picked.uid);
+    const at = group.indexOf(p.uid);
+    if (at >= 0) group.splice(at, 1); else group.push(p.uid);
+    picked = group.length ? { kind: 'object', uid: group.at(-1) } : null; refresh(); return;
+  }
+  if (!g && !(p?.kind === 'object' && group.includes(p.uid))) group = [];
   picked = p;
   refresh();
   if (!p || p.kind === 'road' || itemOf(p).type === 3 || (p.kind === 'object' && !itemOf(p).move)) return;
@@ -621,7 +653,17 @@ surface.addEventListener('pointerup', () => {
   if (!d.moved) return;
   say('');
   const { kind, i } = d.p;
-  if (d.house) { const o = itemOf(d.p); if (o && (d.house.dx !== o.at.dx || d.house.dz !== o.at.dz)) edit({ do: 'move', kind: 'object', uid: d.p.uid, ...d.house }); return; }
+  if (d.house) {
+    const o = itemOf(d.p);
+    if (!o || (d.house.dx === o.at.dx && d.house.dz === o.at.dz)) return;
+    if (group.length > 1 && group.includes(d.p.uid)) {   // the whole group, each by the same distance in its own steps
+      const ddx = d.house.dx - o.at.dx, ddz = d.house.dz - o.at.dz;
+      const ops = group.map((uid) => objs.info[objIndex(uid)]).filter((q) => q?.move).map((q) => { const k = q.move.step; return { do: 'move', kind: 'object', uid: q.uid, ...q.at, dx: Math.round((q.at.dx + ddx) / k) * k, dz: Math.round((q.at.dz + ddz) / k) * k }; });
+      return edit({ do: 'batch', kind: 'batch', ops });
+    }
+    edit({ do: 'move', kind: 'object', uid: d.p.uid, ...d.house });
+    return;
+  }
   if (d.axis === 'turn') { if (d.yaw !== d.yaw0) edit({ do: 'turn', kind, i, yaw: d.yaw }); }
   else if (d.at[0] !== d.from[0] || d.at[1] !== d.from[1]) edit({ do: 'move', kind, i, x: d.at[0], z: d.at[1] });
 });
@@ -651,7 +693,7 @@ addEventListener('keydown', (e) => {
   else if (e.code === 'KeyF' && picked) view.frame(posOf(picked));
   else if (e.code === 'KeyH') goHome();
   else if (e.code === 'Delete' || e.code === 'Backspace') remove();
-  else if (e.code === 'Escape') { if (placing || drag) cancel(); else { picked = null; say(''); refresh(); } }
+  else if (e.code === 'Escape') { if (placing || drag || brush || drawing) cancel(); else { picked = null; group = []; say(''); refresh(); } }
   else if (picked && e.code.startsWith('Arrow')) {
     // along whichever world axis is nearest the screen's
     const q = round(view.yaw / (PI / 2)), fx = -round(sin(q * PI / 2)), fz = -round(cos(q * PI / 2));
@@ -723,4 +765,4 @@ else {
   if (S.note) say(S.note, true);
 }
 // for scripted checks
-window.ED = { view, pick(p) { picked = p; refresh(); }, get state() { return S; }, get objects() { return objs; }, get picked() { return picked; }, get labels() { return labels; }, get gizmo() { return gizmo; }, get busy() { return queue; } };
+window.ED = { view, get group() { return group; }, get brush() { return brush; }, get placing() { return placing; }, pick(p) { picked = p; refresh(); }, get state() { return S; }, get objects() { return objs; }, get picked() { return picked; }, get labels() { return labels; }, get gizmo() { return gizmo; }, get busy() { return queue; } };

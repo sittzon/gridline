@@ -18,6 +18,7 @@ import { objectsOf, takeAway } from './objects.js';
 import { placeHouses, catalogueHouse, shapeOf, CATALOGUE } from './houses.js';
 import { mapRefs } from './refs.js';
 import { moveThings, MOVES } from './things.js';
+import { applyPaint, paintable } from './paint.js';
 
 export const YARD = { inner: 20, outer: 32, clear: 26 };          // an HQ's levelled yard (as generated)
 export const PAD = { inner: FLAG.radius, outer: 22, clear: FLAG.radius };  // a flag's, where it's asked to level the ground
@@ -73,7 +74,7 @@ export function openBase(bytes) {
   const objects = objectsOf(D, { boxes: fixed });
   for (const o of objects.list) if (o.kind === 'house') o.shape = shapeOf(o.lists.buildings.map((i) => D.buildings[i]), o.boxes.map((id) => D.boxes[id]));
   const edits = Object.freeze({
-    gone: [], at: {}, added: [], strokes: [], roads: [], cut: [],
+    gone: [], at: {}, added: [], strokes: [], roads: [], cut: [], paint: [],
     flags: D.flags.map((f, i) => ({ from: i, x: f.x, z: f.z, title: f.title, level: false })),
     hqs: D.hqs.map((h) => ({ x: h.x, z: h.z })),
     spawns: D.vehicleSpawns.map((v, i) => ({ from: i, type: v.type, team: v.team, x: v.x, z: v.z, yaw: v.yaw, field: !!v.field })),
@@ -91,8 +92,27 @@ function home(origin, x, z) {
 // op: { do, kind: 'flag' | 'hq' | 'spawn', i, ... }
 //   move x z · turn yaw · home · remove · add x z (type team yaw) · set (title, level | type, team, field)
 export function applyOp(base, edits, op) {
-  if (!op || typeof op !== 'object' || !(Object.hasOwn(listOf, op.kind) || (op.kind === 'house' && op.do === 'add') || op.kind === 'ground' || op.kind === 'road')) refuse('no such thing to edit');
+  if (!op || typeof op !== 'object' || !(Object.hasOwn(listOf, op.kind) || (op.kind === 'house' && op.do === 'add') || op.kind === 'ground' || op.kind === 'road' || op.kind === 'paint' || op.kind === 'batch')) refuse('no such thing to edit');
   const { kind } = op, key = listOf[kind] ?? 'added', list = (edits[key] ?? []).slice(), next = { ...edits, [key]: list };
+  if (op?.kind === 'batch' && op.do === 'batch') {   // several at once, one step for undo
+    if (!Array.isArray(op.ops) || !op.ops.length || op.ops.length > 300) refuse('a batch is 1 to 300 operations');
+    return op.ops.reduce((e, o) => (o?.kind === 'batch' ? refuse('a batch inside a batch') : applyOp(base, e, o)), edits);
+  }
+  if (op?.kind === 'paint') {   // put one down · scatter with a brush · erase
+    if (edits.paint.length >= 3000) refuse('3000 strokes of paint is all a map takes');
+    const what = op.what, seed = (Math.imul(edits.paint.length + 1, 2654435761) ^ base.seed) >>> 0;
+    if (!(paintable(what) || (op.do === 'erase' && what === 'all'))) refuse('not something that can be painted');
+    const pts = () => {
+      if (!Array.isArray(op.pts) || op.pts.length < 1 || op.pts.length > 200) refuse('a stroke is 1 to 200 points');
+      return op.pts.map((p) => [number(p?.[0], 'x'), number(p?.[1], 'z')]);
+    };
+    let s;
+    if (op.do === 'put') s = { kind: 'put', what, x: number(op.x, 'x'), z: number(op.z, 'z'), turns: [0, 1, 2, 3].includes(op.turns) ? op.turns : 0, seed };
+    else if (op.do === 'scatter') s = { kind: 'scatter', what, pts: pts(), r: number(op.r, 'radius', 2, 60), density: number(op.density, 'density', 0.05, 30), seed };
+    else if (op.do === 'erase') s = { kind: 'erase', what, pts: pts(), r: number(op.r, 'radius', 1, 60) };
+    else refuse('no such operation');
+    return { ...edits, paint: [...edits.paint, s] };
+  }
   if (op?.kind === 'ground' && op.do === 'stroke') {   // a brush stroke
     if (!BRUSHES.includes(op.tool)) refuse('no such brush');
     if (!Array.isArray(op.pts) || op.pts.length < 1 || op.pts.length > 200) refuse('a stroke is 1 to 200 points');
@@ -518,6 +538,7 @@ export function compile(base, edits) {
   for (const i of away.drop.ammo) lostAmmo.add(i);
   away.apply();
   if (lostAmmo.size) D.ammo = D.ammo.filter((_, i) => !lostAmmo.has(i));
+  applyPaint(D, edits.paint, { bury, roadDist: liveRoads(D, base).roadDist, ground: (x, z) => sample(D, D.heights, x, z), standing: () => D.boxes.filter((b) => !dead.has(b.id) && !bury.has(b.id)) });
   // a box knows its prop as that very object, whatever was copied on the way
   const propOf = new Map(D.props.filter((p) => p.boxId >= 0).map((p) => [p.boxId, p]));
   for (const b of D.boxes) {
@@ -735,6 +756,13 @@ export function readEdits(base, v) {
   const flagFrom = source('flag'), spawnFrom = source('spawn');
   const gone = new Set(), named = new Set();
   const edits = {
+    paint: list('paint', 0, 3000, (s) => {
+      const op = s?.kind === 'put' ? { do: 'put', kind: 'paint', what: s.what, x: s.x, z: s.z, turns: s.turns } : s?.kind === 'scatter' ? { do: 'scatter', kind: 'paint', what: s.what, pts: s.pts, r: s.r, density: s.density } : s?.kind === 'erase' ? { do: 'erase', kind: 'paint', what: s.what, pts: s.pts, r: s.r } : null;
+      if (!op) refuse('paint: not a stroke of paint');
+      const got = applyOp(base, { ...base.edits, paint: [] }, op).paint[0];
+      if (s.seed !== undefined) { if (!Number.isInteger(s.seed) || s.seed < 0 || s.seed > 0xffffffff) refuse('paint: a seed that isn’t one'); got.seed = s.seed; }
+      return got;
+    }),
     strokes: list('strokes', 0, 5000, (s) => applyOp(base, { ...base.edits, strokes: [] }, { do: 'stroke', kind: 'ground', ...s }).strokes[0]),
     roads: list('roads', 0, 100, (r) => {
       if (!/^road:\d{1,6}$/.test(r?.uid) || named.has(r.uid)) refuse('roads: a new road that isn’t one');

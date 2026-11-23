@@ -367,3 +367,47 @@ test('ground and roads: brushes, a bridged road bots drive over, bot paths, road
   assert.equal(withPath.roads.at(-1).path, true);
   assert.equal(withPath.roadPts.length, B.roadPts.length);
 });
+
+// ---- phase 6: a map made start to finish in the editor
+test('a map made start to finish: every kind of edit, saved, and played by bots', async () => {
+  const dir6 = join(dir, 'finish'), doc = new Doc(dir6);
+  doc.open({ seed: 31, biome: 'desert', size: 500 });
+  const tried = [];
+  // the first of these the model takes, for each kind of edit
+  const one = (what, ops) => {
+    for (const op of ops) {
+      if (doc.preview(op)) continue;
+      doc.edit(op); tried.push(what); return true;
+    }
+    return false;
+  };
+  const ring = (p, radii, make) => radii.flatMap((r) => Array.from({ length: 12 }, (_, k) => make(Math.round(p.x + Math.cos(k * 0.52) * r), Math.round(p.z + Math.sin(k * 0.52) * r))));
+  const S = () => doc.state(), O = doc.base.objects.list, f0 = S().flags[0], f1 = S().flags[1];
+  one('move a flag', ring(f0, [14, 20, 28], (x, z) => ({ do: 'move', kind: 'flag', i: 0, x, z })));
+  one('add a flag', ring({ x: 0, z: 0 }, [40, 60, 80, 100], (x, z) => ({ do: 'add', kind: 'flag', x, z }))) || one('take a flag away', [{ do: 'remove', kind: 'flag', i: S().flags.length - 1 }]);
+  one('move an HQ', ring(S().hqs[0], [6, 10, 14], (x, z) => ({ do: 'move', kind: 'hq', i: 0, x, z })));
+  one('add a jeep', ring(S().hqs[1], [34, 40, 48], (x, z) => ({ do: 'add', kind: 'spawn', type: 1, team: 1, x, z })));
+  one('take a house away', O.filter((o) => o.kind === 'house').map((o) => ({ do: 'remove', kind: 'object', uid: o.uid })));
+  one('place a house', ring(f1, [30, 40, 55, 70], (x, z) => ({ do: 'add', kind: 'house', house: 'cottage', x, z, turns: 1 })));
+  one('move a house', O.filter((o) => o.kind === 'house').flatMap((o) => [[6, 0], [0, 6], [-6, 0]].map(([dx, dz]) => ({ do: 'move', kind: 'object', uid: o.uid, dx, dz, turns: 1 }))));
+  one('move a tree', O.filter((o) => o.kind === 'tree').slice(0, 20).map((o) => ({ do: 'move', kind: 'object', uid: o.uid, dx: 2, dz: 1.5, turns: 0 })));
+  one('move a structure with its ground', O.filter((o) => ['radar', 'fort', 'oil', 'jetty'].includes(o.kind)).flatMap((o) => [20, 30, 40, 55, 70].flatMap((d) => [[d, 0], [0, d], [-d, 0], [0, -d]]).map(([dx, dz]) => ({ do: 'move', kind: 'object', uid: o.uid, dx, dz, turns: 0 }))));
+  one('raise the ground', ring(f1, [40, 60], (x, z) => ({ do: 'stroke', kind: 'ground', tool: 'raise', pts: [[x, z], [x + 10, z]], r: 10, amount: 2 })));
+  one('a new road', ring(f0, [40, 55, 70], (x, z) => ({ do: 'add', kind: 'road', ctrl: [[x, z], [x + 25, z + 10], [x + 50, z]] })));
+  one('a bot path', [{ do: 'add', kind: 'road', path: true, ctrl: [[f1.x + 20, f1.z], [f1.x + 50, f1.z + 20]] }]);
+  one('scatter trees', ring(f1, [50, 70, 90], (x, z) => ({ do: 'scatter', kind: 'paint', what: 'tree:4', pts: [[x, z]], r: 15, density: 2 })));
+  one('put a barrel down', ring(f0, [20, 25, 30], (x, z) => ({ do: 'put', kind: 'paint', what: 'barrel', x, z })));
+  one('erase', [{ do: 'erase', kind: 'paint', what: 'bush', pts: [[0, 0]], r: 20 }]);
+  assert.ok(tried.length >= 15, `every kind: ${tried.join(', ')}`);
+  assert.equal(S().wrong, null, 'the game can play it');
+  doc.save('made-here');
+  // a server takes it, and bots play it
+  const saved = loadSavedMaps(['map:made-here'], { dir: dir6, log: () => {} }), key = 'map:made-here';
+  const game = new Game({ levels: [key], savedMaps: saved, bots: 12, log: () => {} });
+  for (let t = 0; t < 1200; t++) game.update();
+  assert.ok([...game.players.values()].some((p) => p.alive), 'bots deploy and fight on it');
+  // and it opens again as it was
+  const again = new Doc(dir6);
+  again.open({ slug: 'made-here' });
+  assert.ok(same(again.built.bytes, doc.built.bytes) && !again.note, 'opened again, the same map, from its project');
+});
