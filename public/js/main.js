@@ -2319,7 +2319,11 @@ function frame(now) {
   input.pollGamepad(dt);
   if (input.device === 'pad') {   // the pad works whichever menu is up
     if (G.menuOpen) padMenu.update($('#pause .panel'), $('#resume'));
-    else if (!G.inGame && !$('#menu').hidden) padMenu.update($('#menu .panel'), $('#play'));
+    else if (!G.inGame && !$('#menu').hidden) {   // the title: Menu / Options deploys, Y opens or folds the settings
+      if (input.consume('KeyP') && !$('#play').disabled) $('#play').click();
+      if (input.consume('PadY')) { const d = $('#settings'); d.open = !d.open; padMenu.setFocus(d.querySelector('summary')); }
+      padMenu.update($('#menu .panel'), $('#play'));
+    }
     else padMenu.update(null);
   }
   if (!G.inGame && !spectating) { renderMenu(dt); input.endFrame(); return; }
@@ -3866,6 +3870,8 @@ function padCaps() {
     el.innerHTML = el.dataset.pad.split(',').map((i) => padCap(Number(i))).join('') + ' ';
     el.append(el.dataset.text);
   }
+  // the title's legend: how the pad works the menu
+  if (pad) $('#padLegend').innerHTML = `<span>${padCap(12)}${padCap(13)} move</span><span>${padCap(0)} select</span><span>${padCap(1)} back</span>`;
 }
 function refreshKeyHints() {
   padCaps();

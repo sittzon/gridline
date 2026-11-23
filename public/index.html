@@ -74,6 +74,7 @@
   <div id="scoreboard" hidden></div>
   <div id="roundEnd" hidden></div>
   <div id="conn" hidden></div>
+  <div id="padShield"></div>
   <div id="rotate">TURN YOUR PHONE<br>TO LANDSCAPE</div>
   <div id="fatal" hidden><div class="panel reg small"><h2>GRAPHICS</h2><p></p><button id="fatalReload" class="primary">RELOAD</button></div></div>
   <div id="unlockHint" hidden>Click to resume · <b>P</b> menu</div>
@@ -97,10 +98,11 @@
     </div>
     <div class="panel reg">
       <label>Callsign<input id="name" maxlength="16" autocomplete="nickname" spellcheck="false"></label>
-      <button id="play" class="primary">DEPLOY</button>
+      <button id="play" class="primary" data-pad="9">DEPLOY</button>
       <div id="menuMsg"></div>
+      <div id="padLegend" class="padOnly"></div>
       <details id="settings">
-        <summary>Settings</summary>
+        <summary data-pad="3">Settings</summary>
         <div class="sect">Graphics</div>
         <label>Quality
           <select id="quality"><option value="auto">Auto</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select>

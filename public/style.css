@@ -78,6 +78,10 @@ kbd.pad.face { border-radius: 50%; min-width: 1.75em; height: 1.75em; padding: 0
 #pause #settings { border-top: 0; padding-top: 0; }
 #settings summary { cursor: pointer; letter-spacing: .16em; font-size: 12px; color: var(--dim); text-transform: uppercase; }
 #menuMsg { min-height: 1.2em; font-size: 13px; color: var(--accent); }
+.padOnly { display: none !important; }
+body.pad .padOnly { display: flex !important; }
+#padLegend { gap: 16px; justify-content: center; font-size: 12px; letter-spacing: .1em; color: var(--dim); }
+#padLegend span { display: inline-flex; gap: 5px; align-items: center; }
 #serverInfo { font-size: 12px; color: var(--dim); letter-spacing: .06em; }
 #settings .val { color: var(--fg); letter-spacing: .06em; text-transform: none; }
 #settings select { font-size: 15px; padding: 8px 10px; }
@@ -339,6 +343,10 @@ body:has(#menu:not([hidden])) #touch, body:has(#deploy:not([hidden])) #touch { d
 /* a controller in use (body.pad, set in main.js padCaps): no mouse pointer, the browser's or the game's; moving the mouse brings it back */
 body.pad, body.pad * { cursor: none !important; }
 body.pad #vcursor { display: none; }
+/* a browser only redraws a still pointer when what's under it changes: a cover over the page while the pad is in use
+   (desktop only) hides it at once; the first mouse move ends pad mode and takes the cover away */
+#padShield { display: none; }
+@media (pointer: fine) { body.pad #padShield { display: block; position: fixed; inset: 0; z-index: 1000; cursor: none; background: transparent; } }
 /* gamepad focus in menus: the control the pad's A button would press */
 .pfocus { outline: 2px solid var(--accent); outline-offset: -2px; }   /* inside the edge: scrolling lists clip anything outside */
 .primary.pfocus { outline-color: var(--fg); }
