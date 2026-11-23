@@ -3442,8 +3442,9 @@ function onSpawned() {
   hud.deathCard(null);
   if (G.toldTeam !== G.team) { G.toldTeam = G.team; hud.notice(`YOU FIGHT FOR ${TEAM_NAMES[G.team]}`, TEAM_CSS[G.team], 3, 2); }   // first deploy, and after a team switch
   let n = 0; try { n = Number(localStorage.getItem('gl.coach')) || 0; localStorage.setItem('gl.coach', String(n + 1)); } catch { n = 99; }
-  if (n >= 3 || input.isTouch) return;
-  const items = [[['Z'], 'Prone'], [['C'], 'Crouch'], [['G'], 'Grenade'], [['Q'], 'Swap weapon'], [['P'], 'Menu & controls']];
+  if (n >= 3) return;
+  const items = input.coarse && input.device !== 'pad' ? [[['Z'], 'Prone'], [['M'], 'Map'], [['Tab'], 'Scores'], [['B'], 'Mark']]   // touch: what the buttons don't say
+    : [[['Z'], 'Prone'], [['C'], 'Crouch'], [['G'], 'Grenade'], [['Q'], 'Swap weapon'], [['P'], 'Menu & controls']];
   hud.coach(items, 7);
 }
 
@@ -3683,7 +3684,8 @@ function handleUiKeys() {
   }
   // F on foot toggles the flashlight (in a vehicle F switches seat)
   if (input.consume('KeyF') && G.alive && G.pred.veh < 0 && document.activeElement !== chat) G.flashToggle = true;
-  if (input.consume('Tab') || input.keys.has('Tab')) { G.scoreHeld = true; hud.showScore(true, G); }
+  if (!G.alive) input.touch.score = false;   // (the touch toggle: closed when the deploy screen takes over)
+  if (input.consume('Tab') || input.keys.has('Tab') || input.touch.score) { G.scoreHeld = true; hud.showScore(true, G); }
   else if (G.scoreHeld) { G.scoreHeld = false; hud.showScore(false, G); }
   if (!hud.el.deploy.hidden) input.consume('Enter');   // on the deploy screen Enter deploys; it must not also open chat
   if (input.consume('Enter') && document.activeElement !== chat && hud.el.deploy.hidden) {   // on the deploy screen Enter deploys (keydown handler below)

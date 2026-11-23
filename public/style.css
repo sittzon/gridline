@@ -319,14 +319,16 @@ body:has(#menu:not([hidden])) #touch, body:has(#deploy:not([hidden])) #touch { d
   #minimap { width: 112px; height: 112px; }
   #health { font-size: 22px; } #health .bar { width: 100px; }
   #teamChip { bottom: calc(48px + var(--safe-b)); font-size: 10px; }
-  #ammo { right: auto; left: 50%; transform: translateX(-50%); bottom: calc(8px + var(--safe-b)); text-align: center; } #ammo .mag { font-size: 26px; }
+  #ammo { right: auto; left: calc(14px + var(--safe-l)); bottom: calc(66px + var(--safe-b)); text-align: left; padding: 4px 30px 4px 10px; background: linear-gradient(to right, rgba(6, 9, 7, .5), transparent); } #ammo .mag { font-size: 26px; } #ammo .wname { font-size: 10px; }   /* above the health block, clear of the button rows */
+  #teamChip { display: none; }
   #killfeed { font-size: 11px; top: 32px; }
   #netinfo { font-size: 11px; padding: 2px 7px; } #killfeed div:nth-child(n+4) { display: none; }
   #notice { font-size: 15px; }
   #tickets .t { min-width: 100px; font-size: 18px; } #tickets .bar { width: 54px; }
-  #chat, #coach { display: none; }
+  #chat { display: none; }
+  #coach { top: calc(64px + var(--safe-t, 0px)); bottom: auto; font-size: 11px; gap: 12px; }   /* clear of the buttons */
   #vehHud { top: 130px; bottom: auto; width: 200px; }
-  #prompt kbd { display: none; }
+  #prompt kbd, #coach kbd { font-size: 10px; letter-spacing: .06em; }   /* the touch button's own label (input.label) */
   .primary kbd { display: none; }
 }
 
@@ -343,6 +345,15 @@ body:has(#menu:not([hidden])) #touch, body:has(#deploy:not([hidden])) #touch { d
 
 #touch .b-menu { left: calc(16px + var(--safe-l)); top: 136px; width: 40px; height: 40px; font-size: 13px; letter-spacing: 0; }   /* under the minimap: the pause menu and its settings */
 body:has(#pause:not([hidden])) #touch { display: none; }
+#touch .b-light { left: calc(16px + var(--safe-l)); top: 184px; width: 40px; height: 40px; font-size: 9px; letter-spacing: 0; }
+#touch.veh .b-light { display: none; }   /* in a vehicle F switches seat: the swap button does that */
+#touch .b-map { left: calc(16px + var(--safe-l)); top: 14px; width: 112px; height: 112px; border-radius: 8px; border: 0; background: none; }   /* over the minimap: tap for the big map */
+#touch .b-score { left: 50%; top: 4px; margin-left: -120px; width: 240px; height: 44px; border-radius: 0; border: 0; background: none; }   /* over the tickets: tap for the scoreboard */
+#touch .b-map.down, #touch .b-score.down { background: none; }
+@media (orientation: portrait) and (pointer: coarse) {   /* the controls are laid out for landscape */
+  body:has(#touch.on):not(:has(#menu:not([hidden]))) #rotate { display: grid; }
+}
+#rotate { display: none; position: fixed; inset: 0; z-index: 30; place-items: center; background: rgba(5, 7, 6, .92); color: var(--fg); font-size: 15px; letter-spacing: .2em; text-align: center; padding: 24px; }
 #touch .b-ping, #touch .b-aid { width: 48px; height: 48px; bottom: calc(94px + var(--safe-b)); }
 #touch .b-ping { right: calc(212px + var(--safe-r)); }
 #touch .b-aid { right: calc(268px + var(--safe-r)); }

@@ -18,8 +18,9 @@ export const CONTROLS = [
 ];
 // which pad button does what a keyboard key does, for hint key caps (E: use, F in a vehicle: seat, ...)
 const PAD_FOR_KEY = { Space: 0, C: 1, Ctrl: 1, R: 2, Q: 3, 1: 3, 2: 3, 3: 3, E: 4, G: 5, RMB: 6, LMB: 7, Tab: 8, P: 9, Esc: 9, Shift: 10, Z: 11, F: 13, Enter: 0 };
-// touch equivalents for prompt key caps
-export const TOUCH_LABEL = { E: 'USE', R: 'R', G: 'G', Space: 'JUMP', F: 'USE' };
+// touch equivalents for hint key caps: the label of the button that does it
+const TOUCH_LABEL = { E: 'USE', R: 'R', G: 'G', Space: 'JUMP', C: 'CRCH', Ctrl: 'CRCH', Z: 'hold CRCH', Q: '⇄', 1: '⇄', 2: '⇄', 3: '⇄', B: 'PING', H: 'AID', M: 'MAP', Tab: 'SCORE', P: 'II', Esc: 'II', LMB: 'FIRE', RMB: 'AIM', Enter: 'DEPLOY' };
+const touchLabel = (key, inVehicle) => (key === 'F' ? (inVehicle ? 'SEAT' : 'LAMP') : TOUCH_LABEL[key]);
 
 export class Input extends InputDevices {
   constructor(canvas, touchRoot) {
@@ -38,6 +39,7 @@ export class Input extends InputDevices {
     let tr = null; try { tr = localStorage.getItem('gl.toggleRun'); } catch { /* no storage */ }
     this.toggleRun = tr === '1';
     this.runLatch = false;
+    this.coarse = matchMedia('(pointer: coarse)').matches;
     if (this.isTouch) this.setupTouch(touchRoot);
   }
 
@@ -61,19 +63,60 @@ export class Input extends InputDevices {
   // the virtual stick and look drag are the engine's; the buttons are Gridline's
   setupTouch(root) {
     super.setupTouch(root);
-    const btn = (sel, key) => {
+    this.touchRoot = root;
+    Object.assign(this.touch, { seat: false, score: false });
+    const on = (sel, down, up) => {
       const el = root.querySelector(sel);
-      if (!el) return;
-      el.addEventListener('touchstart', (e) => { e.preventDefault(); this.touch[key] = true; el.classList.add('down'); if (key === 'weapon') this.weapon = (this.weapon + 1) % 3; if (key === 'crouch' && !this.inVehicle) this.crouchToggle = !this.crouchToggle; if (key === 'reload') this.pressed.add('KeyR'); if (key === 'grenade') this.pressed.add('KeyG'); if (key === 'ads' && this.toggleAim) this.adsLatch = !this.adsLatch; if (key === 'fire') this.startTouchLook(e); }, { passive: false });   // the fire button doubles as a look pad
-      const up = (e) => { e.preventDefault(); this.touch[key] = false; el.classList.remove('down'); };
-      el.addEventListener('touchend', up); el.addEventListener('touchcancel', up);
+      if (!el) return null;
+      el.addEventListener('touchstart', (e) => { e.preventDefault(); el.classList.add('down'); down(e); }, { passive: false });
+      const end = (e) => { e.preventDefault(); el.classList.remove('down'); up?.(e); };
+      el.addEventListener('touchend', end); el.addEventListener('touchcancel', end);
+      return el;
     };
-    this.adsBtn = root.querySelector('.b-ads');
-    btn('.b-fire', 'fire'); btn('.b-ads', 'ads'); btn('.b-jump', 'jump'); btn('.b-crouch', 'crouch');
-    btn('.b-reload', 'reload'); btn('.b-nade', 'grenade'); btn('.b-weapon', 'weapon'); btn('.b-use', 'use');
-    for (const [selector, code] of [['.b-ping', 'KeyB'], ['.b-aid', 'KeyH'], ['.b-menu', 'KeyP']]) {
-      root.querySelector(selector).addEventListener('pointerdown', (e) => { e.preventDefault(); this.pressed.add(code); });
+    const hold = (sel, key, extra) => on(sel, (e) => { this.touch[key] = true; extra?.(e); }, () => { this.touch[key] = false; });
+    hold('.b-fire', 'fire', (e) => this.startTouchLook(e));   // the fire button doubles as a look pad
+    this.adsBtn = hold('.b-ads', 'ads', () => { if (this.toggleAim) this.adsLatch = !this.adsLatch; });
+    hold('.b-jump', 'jump');
+    hold('.b-reload', 'reload', () => this.pressed.add('KeyR'));
+    hold('.b-nade', 'grenade', () => this.pressed.add('KeyG'));
+    hold('.b-use', 'use');
+    // crouch: a tap crouches or stands, held for a moment goes prone (or gets up from it); in a helicopter, held: descend
+    let proneTimer = 0;
+    this.crouchBtn = on('.b-crouch', () => {
+      this.touch.crouch = true;
+      if (this.inVehicle) return;
+      clearTimeout(proneTimer);
+      proneTimer = setTimeout(() => { proneTimer = 0; if (this.inVehicle) return; this.proneToggle = !this.proneToggle; this.crouchToggle = false; this.runLatch = false; navigator.vibrate?.(15); }, 380);
+    }, () => {
+      this.touch.crouch = false;
+      if (!proneTimer) return;   // the hold went prone already
+      clearTimeout(proneTimer); proneTimer = 0;
+      if (!this.inVehicle) { this.crouchToggle = this.proneToggle ? true : !this.crouchToggle; this.proneToggle = false; this.runLatch = false; }   // (from prone, a tap crouches, as C does)
+    });
+    // weapon swap on foot, switch seat in a vehicle
+    this.weaponBtn = on('.b-weapon', () => { if (this.inVehicle) this.touch.seat = true; else this.weapon = (this.weapon + 1) % 3; }, () => { this.touch.seat = false; });
+    for (const [selector, code] of [['.b-ping', 'KeyB'], ['.b-aid', 'KeyH'], ['.b-menu', 'KeyP'], ['.b-light', 'KeyF'], ['.b-map', 'KeyM']]) {
+      root.querySelector(selector)?.addEventListener('pointerdown', (e) => { e.preventDefault(); this.pressed.add(code); });
     }
+    root.querySelector('.b-score')?.addEventListener('pointerdown', (e) => { e.preventDefault(); this.touch.score = !this.touch.score; });
+  }
+  // the touch buttons that change with what the soldier is doing (labels written only on a change)
+  touchState() {
+    const st = this.inVehicle ? 'v' : this.proneToggle ? 'p' : this.crouchToggle ? 'c' : 's';
+    if (st === this.touchSt) return;
+    this.touchSt = st;
+    this.touchRoot.classList.toggle('veh', st === 'v');
+    this.crouchBtn.textContent = st === 'p' ? 'PRONE' : st === 'v' ? 'DOWN' : 'CRCH';
+    this.crouchBtn.classList.toggle('latched', st === 'p' || st === 'c');
+    this.weaponBtn.textContent = st === 'v' ? 'SEAT' : '⇄';
+  }
+  // key caps on a touch screen name the button that does it
+  label(key) {
+    if (this.coarse && this.device !== 'pad') {
+      const t = touchLabel(key, this.inVehicle);
+      if (t) return { text: t, pad: false };
+    }
+    return super.label(key);
   }
 
   padGone() { if (this.keys.has('PadTab')) { this.keys.delete('PadTab'); this.keys.delete('Tab'); } }
@@ -128,6 +171,7 @@ export class Input extends InputDevices {
       if (t.reload) buttons |= BTN.RELOAD;
       if (t.grenade) buttons |= BTN.GRENADE;
       if (t.use) buttons |= BTN.USE;
+      if (t.seat) buttons |= BTN.SEAT;
       if (this.inVehicle && t.crouch) buttons |= BTN.CROUCH;
       // gamepad
       if (this.gp.mx || this.gp.mz) { mx = this.gp.mx; mz = this.gp.mz; }
@@ -141,6 +185,7 @@ export class Input extends InputDevices {
       if (buttons & BTN.JUMP) { if (this.proneToggle) buttons &= ~BTN.JUMP; this.proneToggle = false; }   // jump gets you up from prone
     }
     if (this.adsBtn) this.adsBtn.classList.toggle('latched', this.toggleAim && this.adsLatch);
+    if (this.touchRoot) this.touchState();
     const l = Math.hypot(mx, mz);
     if (l > 1) { mx /= l; mz /= l; }
     return { mx, mz, buttons };
