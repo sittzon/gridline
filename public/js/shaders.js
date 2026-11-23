@@ -38,6 +38,11 @@ uniform vec4 uLightDir[12]; // spot direction + cos cutoff (w < -1.5 => point li
 uniform vec4 uLightOcc[24];  // per light, up to two buildings in its beam: footprint x0, z0, x1, z1 (x0 > x1: none)
 uniform vec2 uLightOccTop[12]; // ...and their roof heights
 uniform int uNumLights;
+// which lights reach where: an 8x8 grid of cells round the camera (the edge cells stand for everything past them), each
+// a bit mask of the lights whose reach touches it, so a pixel visits only its cell's lights (most pixels: none).
+// Looping over every slot was the dearest part of the night - more than the lighting itself
+uniform highp uvec4 uLightGrid[16];   // cell (x, z) = component (z * 8 + x) & 3 of entry (z * 8 + x) >> 2
+uniform vec3 uLightGridO;             // the grid's corner x, z, and 1 / cell size
 uniform float uFogDensity;
 uniform float uUnder;      // 1 when the camera is below the water surface
 const float WATER_Y = 0.0;
@@ -103,11 +108,21 @@ float footprintBlocks(vec3 L, vec3 P, vec4 b, float top){
 }
 vec3 pointLights(vec3 albedo, vec3 n, vec3 wp){
   vec3 acc = vec3(0);
+  if (uNumLights == 0) return acc;
+  ivec2 gc = clamp(ivec2(floor((wp.xz - uLightGridO.xy) * uLightGridO.z)), ivec2(0), ivec2(7));
+  int gk = gc.y * 8 + gc.x;
+  uvec4 g4 = uLightGrid[gk >> 2]; int gq = gk & 3;
+  uint m = gq < 2 ? (gq == 0 ? g4.x : g4.y) : (gq == 2 ? g4.z : g4.w);   // (selects: a vector indexed by a varying is lowered to a switch)
+  if (uLightGridO.z <= 0.0) m = 4095u;   // (no grid: every light)
+  if (m == 0u) return acc;
   for (int i = 0; i < 12; i++){
-    if (i >= uNumLights) break;
-    vec3 L = uLightPos[i].xyz - wp; float d = length(L);
+    if (i >= uNumLights || (m >> uint(i)) == 0u) break;
+    if (((m >> uint(i)) & 1u) == 0u) continue;
+    vec3 L = uLightPos[i].xyz - wp; float d2 = dot(L, L), r = uLightPos[i].w;
+    if (d2 >= r * r) continue;
+    float d = sqrt(d2);
     vec3 l = L / max(d, 1e-3);
-    float att = clamp(1.0 - d / uLightPos[i].w, 0.0, 1.0); att *= att;
+    float att = clamp(1.0 - d / r, 0.0, 1.0); att *= att;
     vec4 sd = uLightDir[i];
     if (sd.w > -1.5) {
       att *= smoothstep(sd.w, sd.w + 0.1, dot(-l, sd.xyz));

@@ -142,6 +142,24 @@
         "DEV": "1"
       },
       "port": 8090
+    },
+    {
+      "name": "gridline-night-storm",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "start"
+      ],
+      "env": {
+        "DEV": "1",
+        "LEVEL": "east-glen",
+        "START_HOUR": "23",
+        "DAY_MINUTES": "6000",
+        "WEATHER": "storm",
+        "MAP_ROTATION": "0",
+        "PORT": "8081",
+        "HTTPS_PORT": "8444"
+      },
+      "port": 8081
     }
   ]
 }

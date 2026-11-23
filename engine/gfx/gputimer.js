@@ -10,7 +10,7 @@ export class GpuTimer {
     const q = gl.createQuery(); gl.beginQuery(this.ext.TIME_ELAPSED_EXT, q); this.cur = { q, name };
   }
   collect() {
-    if (!this.ext) return;
+    if (!this.ext || (!this.on && !this.pending.length)) return;   // (off: no query to the GPU process every frame)
     const gl = this.gl, disjoint = gl.getParameter(this.ext.GPU_DISJOINT_EXT);
     while (this.pending.length && gl.getQueryParameter(this.pending[0].q, gl.QUERY_RESULT_AVAILABLE)) {
       const { q, name } = this.pending.shift();

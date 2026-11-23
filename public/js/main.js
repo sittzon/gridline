@@ -6,7 +6,7 @@ import { RELOAD_KEYS, ShapeWriter, writeSoldier, writeViewModel, vmMuzzle, soldi
 import { loadCharacters, Rig, animate, armIK, writePalette, bonePos, WHEEL_GRIP } from './characters.js';
 import { Audio } from './audio.js';
 import { houseDetail } from './houses.js';
-import { runBench, runStepBench } from './bench.js';
+import { runBench, runStepBench, runReport } from './bench.js';
 import { Input, CONTROLS } from './input.js';
 import { Net } from './net.js';
 import { InputQueue, absorbError, decayError } from '/engine/client/predict.js';
@@ -307,6 +307,9 @@ function applySettings(changed = null) {
 for (const id of Object.keys(SAVE)) $('#' + id).addEventListener('change', () => applySettings(id));
 
 const envPhys = () => ({ wet: G.env.wet });
+// what is drawn: the server's environment, or BF.env({ time, rain, cloud, wet }) over it (dev: compare night and storm
+// with a clear day on the same views; physics keeps the server's wetness)
+const visEnv = () => (G.envOverride ? { ...G.env, ...G.envOverride } : G.env);
 
 // ---------------- networking ----------------
 const net = new Net({
@@ -2352,7 +2355,7 @@ function frame(now) {
   updateLightning(dt);
   pm('remote+events');
   const night = renderer.E.night;
-  const lampsOn = night > 0.35 || G.env.cloud > 0.9 && G.env.rain > 0.5;
+  const ve = visEnv(), lampsOn = night > 0.35 || ve.cloud > 0.9 && ve.rain > 0.5;
   if (lampsOn !== G.lampsOn) { G.lampsOn = lampsOn; G.staticDirty = true; }
   if (G.staticDirty && shelvesChecked) checkShelves(false);
   syncDecals();
@@ -2713,14 +2716,14 @@ function frame(now) {
   }
   const outside = !G.indoor && (!inVeh || inVeh.type === VT.JEEP || inVeh.type === VT.BOAT);
   { // rain on the lens: wets in about a second out in the rain (fewer drops looking down), dries over a few seconds
-    const want = outside && G.alive && !snowing() && !sandy() ? G.env.rain * smoothstep(-0.7, 0.15, pitch) : 0;   // (snow doesn't run down the lens)
+    const want = outside && G.alive && !snowing() && !sandy() ? visEnv().rain * smoothstep(-0.7, 0.15, pitch) : 0;   // (snow doesn't run down the lens)
     G.lensWet = (G.lensWet || 0) + (want - (G.lensWet || 0)) * (1 - Math.exp(-dt * (want > (G.lensWet || 0) ? 1.5 : 0.35)));
   }
   screenFx(eye, fov, dt);
   pm('viewmodel+lights');
   const perfT1 = performance.now();
   renderer.render({
-    time: G.time, dt, env: G.env, lightning: G.lightning, indoor: G.indoor, overhead: G.overhead || 0, title: !G.inGame,
+    time: G.time, dt, env: visEnv(), lightning: G.lightning, indoor: G.indoor, overhead: G.overhead || 0, title: !G.inGame,
     grassCenter: inVeh ? [inVeh.x, inVeh.z] : null,   // dense grass around the vehicle, not the chase camera
     cam: { pos: eye, yaw, pitch, roll, fov, vmFov: 1.12 - G.adsT * 0.25 },
     dyn, dynShadow, vm, chars: charFrame,
@@ -2795,7 +2798,7 @@ function updateLightning(dt) {
 }
 
 function weatherEffects(eye, dt) {
-  const rain = G.env.rain;
+  const rain = visEnv().rain;
   if (rain > 0.05 && !G.indoor) {
     const n = Math.min(12, rain * 220 * dt);
     for (let i = 0; i < n; i++) {
@@ -4046,7 +4049,15 @@ setInterval(() => { if (settingsEl.open) $('#autoInfo').textContent = autoSummar
 // the frame loop starts at once (the governor's pacer learns the refresh from its first second of frames)
 boot('frame loop starts'); lastFrame = performance.now(); requestAnimationFrame(frame);
 
-window.BF = { get governor() { return gov; }, get extras() { return extras; }, cpu(level) { if (level !== undefined) cpu.set(level); return cpu.level; }, reloadKeys: RELOAD_KEYS, boot: bootLog, prof: profile, get quality() { return autoSummary(); }, bench(opts) { return runBench({ G, map, renderer, done: () => gov?.apply(gov.state) }, opts); },
+window.BF = { get governor() { return gov; }, get extras() { return extras; }, cpu(level) { if (level !== undefined) cpu.set(level); return cpu.level; }, reloadKeys: RELOAD_KEYS, boot: bootLog, prof: profile, get quality() { return autoSummary(); },
+  // BF.env({ time: 12, rain: 0, cloud: 0.2 }): draw that time and weather over the server's (dev; BF.env() hands it back)
+  env(o) { G.envOverride = o || null; return visEnv(); },
+  // BF.report(): a performance report from this machine (bench.js), copied to the clipboard to send
+  report(opts) {
+    return runReport({ G, renderer, gov, cpuLevel: () => cpu.level, profile, setEnv: (o) => { G.envOverride = o || null; },
+      step: () => { renderer.setStep('high', 0); renderer.resize(); }, done: () => gov?.apply(gov.state) }, opts);
+  },
+  bench(opts) { return runBench({ G, map, renderer, done: () => gov?.apply(gov.state) }, opts); },
   // BF.benchSteps(): what each of this device's GPU steps costs (quality-steps.js), and the steps that buy nothing
   benchSteps(opts) {
     const steps = GPU_STEPS[deviceClass()].steps;

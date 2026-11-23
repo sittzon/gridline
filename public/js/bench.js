@@ -28,8 +28,10 @@
 // ('composite2', reported as `composite`: the extra time is its cost). Also switchable, not run by default:
 // 'grassNear' (the dense near layer alone), 'viewmodel', 'terrainShade' (terrain drawn with a trivial shader:
 // what its pixel shading costs) and 'terrainWetSwap' (the terrain with or
-// without its puddle code, whichever the weather doesn't call for: what the split saves).
-export const BENCH_PASSES = ['shadow', 'terrain', 'static', 'props', 'dynamic', 'chars', 'foliage', 'grass', 'clouds', 'sky', 'water', 'post', 'composite2'];
+// without its puddle code, whichever the weather doesn't call for: what the split saves), 'lights' (no point or spot
+// lights), 'lightGridOff' (every pixel visits every light: the light grid's saving, as a negative cost) and
+// 'cellOrder' (the building cells in map order instead of nearest first: likewise).
+export const BENCH_PASSES = ['shadow', 'terrain', 'static', 'props', 'dynamic', 'chars', 'foliage', 'grass', 'clouds', 'sky', 'water', 'particles', 'rain', 'post', 'composite2'];
 
 export function benchViews(map) {
   const ground = (x, z) => Math.max(map.heightAt(x, z), 0);
@@ -151,4 +153,73 @@ export async function runStepBench({ G, map, renderer, steps, apply, done }, opt
   console.log(`BF.benchSteps (${view.name}): frame ms per GPU step, best first; steps no cheaper than the one above: ${flat.join(', ') || 'none'}`);
   console.table(Object.fromEntries(rows.map((r) => [r.step, { def: r.def, size: r.size, frame: r.frame }])));
   return { rows, flat, order };
+}
+
+// A performance report from the player's own machine (BF.report(), once deployed; stand still where it runs slow, the
+// pane in view): what the machine is, what the governor chose and why, the CPU per stage as played, and frames timed
+// from this view - as the governor has it, then at the high preset and 1920x1080 for a clear noon and a night storm
+// (BF.env), each with every pass switched off in turn - so two machines, or two weathers, can be compared pass by
+// pass. Two entries are optimisations switched off rather than passes: lightGridOff (every pixel visits every light)
+// and cellOrder (the building cells in map order, not nearest first) - negative costs, what each saves here.
+// Takes about a minute; returns the report and copies it as JSON to the clipboard where the page may.
+export const REPORT_PASSES = ['lights', 'lightGridOff', 'cellOrder', 'shadow', 'terrain', 'static', 'props', 'foliage', 'grass', 'chars', 'particles', 'rain', 'water', 'sky', 'clouds', 'post'];
+export const REPORT_ENVS = { day: { time: 12, rain: 0, cloud: 0.2, wet: 0 }, nightStorm: { time: 23, rain: 1, cloud: 1, wet: 1 } };
+
+// frames timed at the view as it is: one row per environment, the frame and each pass's cost (round-robin as above)
+export function measureHere({ G, renderer, setEnv }, envs, passes, frames, warm) {
+  const run = async (env) => {
+    setEnv(env);
+    const configs = [null, ...passes], n = configs.length + (configs.length % 2 ? 0 : 1), samples = configs.map(() => []), cpu = [];
+    let i = -warm, last = null;
+    await new Promise((resolve) => {
+      G.benchHook = (ms) => {
+        if (i >= 0 && last !== null && last < configs.length) samples[last].push(ms);
+        if (i >= 0 && last === 0) cpu.push(renderer.benchCpuMs);
+        const k = i >= 0 ? i % n : 0;
+        last = i >= 0 ? k : null;
+        renderer.skip = configs[k] ? { [configs[k]]: true } : {};
+        if (++i >= n * frames) { G.benchHook = null; resolve(); }
+      };
+    });
+    const t = samples.map(mean80), row = { frame: r2(t[0]), cpu: r2(mean80(cpu)), size: `${renderer.w}x${renderer.h}`, lights: renderer.numLights, cost: {} };
+    passes.forEach((p, k) => { row.cost[p] = r2(t[0] - t[k + 1]); });
+    return row;
+  };
+  return (async () => { const out = {}; for (const [name, env] of Object.entries(envs)) out[name] = await run(env); return out; })();
+}
+
+export async function runReport({ G, renderer, gov, cpuLevel, profile, setEnv, step, done }, opts = {}) {
+  if (!G.inGame) throw new Error('deploy first: the report times the in-game view');
+  const BF = window.BF, gl = renderer.gl, dbg = gl.getExtension('WEBGL_debug_renderer_info');
+  const log = (s) => console.log(`BF.report: ${s}`);
+  const report = {
+    when: new Date().toISOString(),
+    browser: navigator.userAgent,
+    gpu: dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER),
+    cores: navigator.hardwareConcurrency, memory: navigator.deviceMemory,
+    screen: { css: [innerWidth, innerHeight], dpr: devicePixelRatio, refreshMs: r2(gov?.pacer?.vsync || 0) },
+    quality: BF.quality, governor: gov && { ...gov.state, log: gov.log.slice(-25) },
+    render: { size: `${renderer.w}x${renderer.h}`, preset: renderer.qualityName, step: renderer.stepPreset, relief: renderer.relief || 0, cpu: cpuLevel(), msaa: renderer.q.msaa, shadow: renderer.q.shadow },
+    env: { ...G.env }, lights: renderer.numLights,
+  };
+  log('CPU per stage as played (4 s)...');
+  report.cpuAsPlayed = await profile(4);
+  const c = renderer.cam, saved = { cam: BF.camOverride, size: renderer.benchSize };
+  BF.camOverride = c && { pos: [...c.pos], yaw: c.yaw, pitch: c.pitch };
+  renderer.benchSync = true; renderer.skip = {};
+  try {
+    log('frames as the governor has them...');
+    report.asChosen = (await measureHere({ G, renderer, setEnv }, { current: null }, [], opts.frames || 30, 20)).current;
+    log('high preset at 1920x1080, clear noon and night storm, pass by pass...');
+    step();
+    renderer.benchSize = [1920, 1080];
+    report.high1080 = await measureHere({ G, renderer, setEnv }, REPORT_ENVS, REPORT_PASSES, opts.frames || 16, 30);
+  } finally {
+    G.benchHook = null; renderer.skip = {}; renderer.benchSync = false; renderer.benchSize = saved.size; BF.camOverride = saved.cam; setEnv(null);
+    done?.();
+  }
+  const json = JSON.stringify(report);
+  try { await navigator.clipboard.writeText(json); log('copied to the clipboard as JSON'); } catch { log('(could not copy: copy(JSON.stringify(r)) in the console)'); }
+  console.table(Object.fromEntries(Object.entries(report.high1080).map(([k, r]) => [k, { frame: r.frame, cpu: r.cpu, lights: r.lights, ...r.cost }])));
+  return report;
 }

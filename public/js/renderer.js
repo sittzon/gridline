@@ -68,6 +68,7 @@ const TEAM_KIT = [
   { cloth: new Float32Array([0.2, 0.23, 0.16]), gear: new Float32Array([0.17, 0.19, 0.13]), band: new Float32Array([0.18, 0.3, 0.45]) },
   { cloth: new Float32Array([0.43, 0.36, 0.25]), gear: new Float32Array([0.36, 0.3, 0.2]), band: new Float32Array([0.5, 0.26, 0.12]) },
 ];
+const LIGHT_CELL = 16;   // the light grid's cell (m): 8 a side, 128 m round the camera (24 m cost ~0.5 ms more in a town at night)
 export const DECAL_MAX = 512;   // bullet holes & scorch marks kept at once (oldest recycled)   // grass culling granularity (cells per tile side)
 
 // The title screen's preset: low on phones and tablets, medium on a desktop (never above the chosen one)
@@ -428,6 +429,7 @@ export class Renderer {
     this.vmProj = mat4.create(); this.vmViewProj = mat4.create();
     this.lightPos = new Float32Array(48); this.lightCol = new Float32Array(48); this.lightDir = new Float32Array(48);
     this.lightOcc = new Float32Array(96); this.lightOccTop = new Float32Array(24);
+    this.lightGrid = new Uint32Array(64); this.lightGridO = new Float32Array(3);   // which lights reach which cell (uLightGrid)
     this.planes = new Float32Array(24);
     this.stats = { draws: 0, tris: 0 };
     this.gpu = new GpuTimer(gl);
@@ -1325,7 +1327,8 @@ export class Renderer {
     const cp = this.camPos, S = BOX_STRIDE, AROUND = 1.5;   // only what the view frustum sees (the cached shadow map has its own full lists)
     const moved = !this.cullAt || Math.hypot(cp[0] - this.cullAt[0], cp[1] - this.cullAt[1], cp[2] - this.cullAt[2]) > 0.75 ||
       Math.abs(this.view[2] - this.cullAt[3]) + Math.abs(this.view[6] - this.cullAt[4]) + Math.abs(this.view[10] - this.cullAt[5]) > 0.03;
-    if (!moved && !this.staticDirtyCull) return;
+    if (!moved && !this.staticDirtyCull && !!this.skip?.cellOrder === !!this.cullSkip) return;
+    this.cullSkip = !!this.skip?.cellOrder;
     this.cullAt = [cp[0], cp[1], cp[2], this.view[2], this.view[6], this.view[10]];
     this.staticDirtyCull = false;
     const BAG_NEAR = this.qualityName === 'low' ? 0 : this.qualityName === 'medium' ? 28 : 40;
@@ -1345,8 +1348,12 @@ export class Renderer {
     this.uploadInstances(this.staticBags, hi, nh);
     this.uploadInstances(this.staticBagsLo, lo, nl);
     if (this.staticChunks) {   // buildings and other static boxes: whole 32 m cells, runs of visible cells copied at once
-      const P = this.planes;
-      const k = cullCells(this.staticChunks, this.staticSorted, this.staticView, S, (x, y, z, r) => sphereVisible(P, x, y, z, r));
+      // nearest cells first: a town's walls then hide what stands behind them from the box shader (early depth
+      // test) instead of being drawn over it (at 1080p in East Glen's town at night the static pass was ~8 ms)
+      const P = this.planes, d2 = (c) => (c.c[0] - cp[0]) ** 2 + (c.c[2] - cp[2]) ** 2;
+      if (this.cellOrderOf !== this.staticChunks) { this.cellOrderOf = this.staticChunks; this.cellOrder = this.staticChunks.slice(); }
+      const cells = this.skip?.cellOrder ? this.staticChunks : this.cellOrder.sort((a, b) => d2(a) - d2(b));
+      const k = cullCells(cells, this.staticSorted, this.staticView, S, (x, y, z, r) => sphereVisible(P, x, y, z, r));
       this.uploadInstances(this.staticBoxesView, this.staticView, k);
     }
     for (const [name, set] of Object.entries(this.propSets)) {
@@ -1612,6 +1619,7 @@ export class Renderer {
     if (this.numLights) {
       gl.uniform4fv(p.u('uLightPos[0]'), this.lightPos); gl.uniform4fv(p.u('uLightCol[0]'), this.lightCol); gl.uniform4fv(p.u('uLightDir[0]'), this.lightDir);
       const lo = p.u('uLightOcc[0]'); if (lo) { gl.uniform4fv(lo, this.lightOcc); gl.uniform2fv(p.u('uLightOccTop[0]'), this.lightOccTop); }
+      gl.uniform4uiv(p.u('uLightGrid[0]'), this.lightGrid); p.v3('uLightGridO', this.lightGridO);
     }
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.shadowTex); p.i('uShadow', 0);
     p.f('uShadowFade', this.shadowFade ?? 1).m4('uShadowMatPrev', this.shadowMatPrev);
@@ -1780,7 +1788,7 @@ export class Renderer {
     }
     this.stats.draws = 0; this.stats.tris = 0; if (this.syncProbe) this.syncFrame = {};   // this frame's synced pass times
     this.gpu.collect();
-    const cam = f.cam;
+    const cam = f.cam; this.cam = cam;   // (BF.report: the view as drawn)
     this.camPos = new Float32Array(cam.pos);
     const aspect = this.w / this.h;
     const cp = Math.cos(cam.pitch), fwd = [-Math.sin(cam.yaw) * cp, Math.sin(cam.pitch), -Math.cos(cam.yaw) * cp];
@@ -1874,7 +1882,7 @@ export class Renderer {
 
     // lights (point + spot)
     const lights = f.lights || [];
-    this.numLights = Math.min(12, lights.length);
+    this.numLights = sk.lights ? 0 : Math.min(12, lights.length);   // (BF.bench 'lights': what the point lights cost)
     this.lightPos.fill(0); this.lightCol.fill(0); this.lightDir.fill(0);
     for (let i = 0; i < 24; i++) this.lightOcc.set([1, 1, 0, 0], i * 4);   // x0 > x1: no blocker
     for (let i = 0; i < this.numLights; i++) {
@@ -1883,6 +1891,20 @@ export class Renderer {
       this.lightCol.set([L.cr * L.i, L.cg * L.i, L.cb * L.i, 0], i * 4);
       if (L.dir) this.lightDir.set([L.dir[0], L.dir[1], L.dir[2], L.cos], i * 4); else this.lightDir[i * 4 + 3] = -2;
       (L.occ || []).slice(0, 2).forEach((o, k) => { this.lightOcc.set([o[0], o[1], o[2], o[3]], (i * 2 + k) * 4); this.lightOccTop[i * 2 + k] = o[4]; });
+    }
+    { // the light grid (uLightGrid in COMMON): 8x8 cells of LIGHT_CELL m round the camera; a light sets its bit in every
+      // cell its reach touches (clamped to the grid, so the edge cells hold what reaches past them)
+      const C = LIGHT_CELL, gx = Math.floor(cam.pos[0] / C) * C - 4 * C, gz = Math.floor(cam.pos[2] / C) * C - 4 * C, G = this.lightGrid;
+      G.fill(0); this.lightGridO[0] = gx; this.lightGridO[1] = gz; this.lightGridO[2] = sk.lightGridOff ? 0 : 1 / C;   // (lightGridOff: BF.bench, what the grid saves)
+      const cell = (v) => Math.min(7, Math.max(0, Math.floor(v / C)));
+      for (let i = 0; i < this.numLights; i++) {
+        let x = this.lightPos[i * 4] - gx, z = this.lightPos[i * 4 + 2] - gz, r = this.lightPos[i * 4 + 3];
+        const L = lights[i];
+        if (L.dir && L.cos > 0.25) {   // a spot: its cone (to its reach) lies within r * sqrt(1.25 - cos) of the cone's middle
+          x += L.dir[0] * r * 0.5; z += L.dir[2] * r * 0.5; r *= Math.sqrt(1.25 - L.cos);
+        }
+        for (let cz = cell(z - r); cz <= cell(z + r); cz++) for (let cx = cell(x - r); cx <= cell(x + r); cx++) G[cz * 8 + cx] |= 1 << i;
+      }
     }
 
     // f.dyn / f.vm: { buckets: [{ data, n }] } per SHAPE
@@ -2094,7 +2116,7 @@ export class Renderer {
       gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     }
     this.pmark('particles');
-    if (f.parts.count) {
+    if (f.parts.count && !sk.particles) {
       const pc = Math.min(f.parts.count, this.parts.capacity);
       gl.bindBuffer(gl.ARRAY_BUFFER, this.parts.ib);
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, f.parts.data, 0, pc * PART_STRIDE);
@@ -2107,7 +2129,7 @@ export class Renderer {
     }
 
     // rain streaks
-    if (E.rain > 0.02) {
+    if (E.rain > 0.02 && !sk.rain) {
       const drops = Math.round(this.q.rain * Math.min(1, E.rain * 1.3));
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
       P.rain.use().m4('uViewProj', this.viewProj).v3('uCamPos', this.camPos).f('uTime', this.time).v4('uWind', E.wind)
