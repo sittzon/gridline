@@ -300,6 +300,7 @@ body.dead #crosshair, body.dead #minimap, body.dead #health, body.dead #ammo, bo
 /* ---------- touch controls ---------- */
 #touch { display: none; }
 #touch.on { display: block; }
+#touch.on.pad { display: none; }   /* a controller in use (a touch brings the overlay back) */
 body:has(#menu:not([hidden])) #touch, body:has(#deploy:not([hidden])) #touch { display: none; }
 #touch .stick { position: fixed; width: 120px; height: 120px; margin: -60px 0 0 -60px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, .25); background: rgba(255, 255, 255, .05); opacity: 0; pointer-events: none; transition: opacity .1s; }
 #touch .stick.on { opacity: 1; }

@@ -65,6 +65,8 @@ export class Input extends InputDevices {
     super.setupTouch(root);
     this.touchRoot = root;
     Object.assign(this.touch, { seat: false, score: false });
+    // a controller in use hides the overlay (touchState); touching the screen brings it back
+    addEventListener('touchstart', () => this.leavePad(), { capture: true, passive: true });
     const on = (sel, down, up) => {
       const el = root.querySelector(sel);
       if (!el) return null;
@@ -102,6 +104,8 @@ export class Input extends InputDevices {
   }
   // the touch buttons that change with what the soldier is doing (labels written only on a change)
   touchState() {
+    const pad = this.device === 'pad';
+    if (pad !== this.touchPad) { this.touchPad = pad; this.touchRoot.classList.toggle('pad', pad); }
     const st = this.inVehicle ? 'v' : this.proneToggle ? 'p' : this.crouchToggle ? 'c' : 's';
     if (st === this.touchSt) return;
     this.touchSt = st;
@@ -119,7 +123,12 @@ export class Input extends InputDevices {
     return super.label(key);
   }
 
-  padGone() { if (this.keys.has('PadTab')) { this.keys.delete('PadTab'); this.keys.delete('Tab'); } }
+  padGone() {
+    if (this.keys.has('PadTab')) { this.keys.delete('PadTab'); this.keys.delete('Tab'); }
+    if (this.isTouch) this.leavePad();   // unplugged: back to the touch controls
+  }
+  // on a touch screen, off the pad: the touch overlay and its button names again
+  leavePad() { if (this.device === 'pad') { this.device = 'kbm'; this.onDevice?.(this.device); } }
   padGame(g, b, edge) {
     if (edge(14)) this.pressed.add(b(6) ? 'KeyH' : 'KeyB');
     if (b(7)) this.gp.buttons |= BTN.FIRE;
