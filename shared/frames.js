@@ -89,3 +89,16 @@ export function frameBuilding(data, bi, f) {
   return fr;
 }
 const wrapAngle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+
+// a drawn instance (column-major 4x4, its spare w slots kept) carried from a frame into the world, in place
+export function matrixToWorld(a, f, o = 0) {
+  for (const k of [0, 4, 8]) { const x = a[o + k], z = a[o + k + 2]; a[o + k] = f.c * x - f.s * z; a[o + k + 2] = f.s * x + f.c * z; }
+  const x = a[o + 12], z = a[o + 14];
+  a[o + 12] = toWorldX(f, x, z); a[o + 14] = toWorldZ(f, x, z);
+  return a;
+}
+// The box shader lays a turned building's patterns along its walls: its instances carry the frame's turn in the
+// fraction of their material number (|code| <= 0.24, so rounding still gives the material; BOX_FS reads it back).
+export const turnCode = (f) => Math.atan2(f.s, f.c) / Math.PI * 0.24;
+// a whole box instance (matrix, then colour and material at 16..19) carried into the world and marked as turned
+export function turnInstance(a, f) { matrixToWorld(a, f); a[19] += turnCode(f); return a; }

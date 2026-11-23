@@ -10,6 +10,7 @@ import { MAT, BOX_STRIDE } from './renderer.js';
 import { mat4 } from '/engine/core/math.js';
 import { DOOR_W, DOOR_H } from '/shared/map.js';
 import { inverse, buildingTo, doorTo, boxTo, matrixTo } from '/shared/placed.js';
+import { turnInstance } from '/shared/frames.js';
 
 const ROWS = [[0, 1.0], [1.0, 2.2], [2.2, 3.2], [3.2, 4.2], [4.2, 5.4], [5.4, 6.4], [6.4, 7.4], [7.4, 8.6], [8.6, 9.6]];
 const SHUTTER_COLS = [[0.17, 0.3, 0.2], [0.17, 0.26, 0.38], [0.36, 0.23, 0.13], [0.36, 0.4, 0.34], [0.45, 0.15, 0.1]];
@@ -320,8 +321,15 @@ function houseDetailAt(map) {
 // stands and whichever way it faces.
 export function houseDetail(map) {
   if (map._houseDetail) return map._houseDetail;
-  const out = houseDetailAt({ buildings: map.buildings.filter((b) => !b.placed), doors: map.doors, boxes: map.boxes });
+  const out = houseDetailAt({ buildings: map.buildings.filter((b) => !b.placed && b.fr === undefined), doors: map.doors, boxes: map.boxes });
   for (const b of map.buildings) {
+    if (b.fr !== undefined) {   // turned to any angle (shared/frames.js): built in its own frame from its local boxes, then carried out
+      const f = map.frames[b.fr], boxes = {};
+      for (const box of map.boxes) if (box.building === b.id) boxes[box.id] = { ...box, min: box.lmin, max: box.lmax };
+      const local = { buildings: [b], doors: map.doors.filter((d) => d.building === b.id), boxes };
+      for (const d of houseDetailAt(local)) out.push({ deps: d.deps, a: turnInstance(Float32Array.from(d.a), f) });
+      continue;
+    }
     if (!b.placed) continue;
     const back = inverse(b.placed), boxes = {};
     for (const box of map.boxes) if (box.building === b.id) boxes[box.id] = boxTo(box, back);

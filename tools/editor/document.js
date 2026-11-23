@@ -217,11 +217,11 @@ function ownersOf(base, edits, D) {
   for (const o of info) {
     if (o.kind !== 'house') continue;
     const added = edits.added.find((a) => a.uid === o.uid), base0 = base.objects.byUid.get(o.uid)?.shape;
-    o.at = added?.at ?? edits.at[o.uid] ?? { dx: 0, dz: 0, turns: 0 };
+    o.at = added?.at ?? edits.at[o.uid] ?? { dx: 0, dz: 0, deg: 0 };
     const part = !base0 && added && catalogueHouse(added.house, added.seed, D.biome), home = base0 ?? (part && shapeOf(part.buildings, part.boxes));   // (one placed here: as the catalogue builds it)
     if (home) { o.pivot = [home.px, home.pz]; o.home = home.bounds; }
     else { o.pivot = null; }
-    o.move = { step: 1, turns: true };
+    o.move = { step: 1, turns: true, free: true };   // (free: any angle, in whole degrees - the others turn by quarters)
   }
   for (const o of info) {   // everything else that moves: its step, whether it turns, where it was
     const b = base.objects.byUid.get(o.uid), rule = b && MOVES[b.kind];

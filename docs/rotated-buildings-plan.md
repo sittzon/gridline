@@ -102,7 +102,7 @@ rotated.
 
 ## Order of work
 
-Status (2026-11-23): phases 1 and 2 are done (`shared/frames.js`, `test/frames.test.js`, `PROTOCOL_VERSION` 77).
+Status (2026-11-23): all five phases are done (phases 1-2: `shared/frames.js`, `test/frames.test.js`, `PROTOCOL_VERSION` 77; 3-5: the server's doors, the client's drawing, the editor's frames and free knob). Left as planned: other turnable objects (props, crates) still turn by quarters, and power lines ending on a moved house still come down.
 Decided: free angles with 15-degree snapping (Shift: 1 degree); quarter turns become ordinary frames.
 On the way, two choices the plan left open: a framed box's `min` / `max` are its world bounding box (the local box
 is `lmin` / `lmax`), so the ~170 places that read `min` / `max` for roughly where a box is keep working; and a framed

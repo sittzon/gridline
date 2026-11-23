@@ -4,7 +4,7 @@ import {
   TICK_RATE, DT, SNAPSHOT_EVERY, MAX_PLAYERS, LAG_COMP_MAX_TICKS, HISTORY_TICKS, START_TICKETS,
   RESPAWN_TIME, ROUND_END_TIME, PLAYER, WEAPONS, GRENADE, PROJ, FLAG, PROTOCOL_VERSION, BTN, BOOM, KW, CLASS, ABILITY, SQUAD_SPAWN, SQUAD_SIZE, SQUAD_NAMES, CALLOUT, SURFACE, TEAM_NAMES,
 } from '../shared/constants.js';
-import { WATER_LEVEL, supportCosts, damageBoxesInRadius, damageBox, destroyBox, settleStructures, resetMap, deformCrater, KIND, impactSurface, TOWER, towerFallDir, toppleTower, landTower, doorAt, doorUsable, setDoor, TOWER_TICKETS } from '../shared/map.js';
+import { WATER_LEVEL, supportCosts, damageBoxesInRadius, damageBox, destroyBox, settleStructures, resetMap, deformCrater, KIND, impactSurface, TOWER, towerFallDir, toppleTower, landTower, doorAt, doorMid, doorUsable, setDoor, TOWER_TICKETS } from '../shared/map.js';
 import {
   createPlayerState, resetLoadout, stepPlayer, shotDirection, shotSeed, rayPlayer, weaponDamage, eyeHeight, playerHeight, stanceOf, inWire, WIRE,
 } from '../shared/sim.js';
@@ -1274,7 +1274,10 @@ export class Game {
       for (const q of this.players.values()) {
         if (!q.alive || q.s.veh >= 0) continue;
         const r = PLAYER.radius;
-        if (q.s.x + r > b.min[0] && q.s.x - r < b.max[0] && q.s.z + r > b.min[2] && q.s.z - r < b.max[2] && q.s.y < b.max[1] && q.s.y + PLAYER.height > b.min[1]) return true;
+        if (!(q.s.x + r > b.min[0] && q.s.x - r < b.max[0] && q.s.z + r > b.min[2] && q.s.z - r < b.max[2] && q.s.y < b.max[1] && q.s.y + PLAYER.height > b.min[1])) continue;
+        if (b.fr === undefined) return true;
+        const [nx, nz] = this.map.nearestXZ(b, q.s.x, q.s.z, [0, 0]);   // a turned house's door: the leaf itself, not its world bounds
+        if ((nx - q.s.x) ** 2 + (nz - q.s.z) ** 2 < r * r) return true;
       }
     }
     this.swingDoor(d, !d.open);
@@ -1290,7 +1293,7 @@ export class Game {
       if (!p.bot || !p.alive || p.s.veh >= 0) continue;
       for (const d of this.map.doors) {
         if (d.open || !this.map.alive[d.boxId]) continue;
-        const cx = d.axis === 'x' ? (d.a0 + d.a1) / 2 : d.c, cz = d.axis === 'x' ? d.c : (d.a0 + d.a1) / 2;
+        const [cx, cz] = doorMid(this.map, d);
         if (Math.abs(p.s.x - cx) < 1.3 && Math.abs(p.s.z - cz) < 1.3 && Math.abs(p.s.y - d.y) < 1.5 && doorUsable(this.map, d)) this.swingDoor(d, true);
       }
     }

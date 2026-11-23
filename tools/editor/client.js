@@ -1,7 +1,7 @@
 // The editor's page, over the game's own page: the game's client draws the map this editor's server sends it; this
 // flies the camera, turns gestures into operations and asks the server to carry them out.
 import { View } from '/editor/view.js';
-import { rect } from '/shared/placed.js';
+import { frameAbout, toWorldX, toWorldZ } from '/shared/frames.js';
 
 const { PI, sin, cos, abs, hypot, atan2, round } = Math;
 const TYPES = [[0, 'Tank', 3.3, 1.75], [1, 'Jeep', 2.2, 1], [2, 'Helicopter', 4.4, 1.3], [4, 'Boat', 4, 1.3], [3, 'Cable car', 1.15, 1.1]];
@@ -176,7 +176,7 @@ placeBox.append(teamIn);
 const houseShelf = el('div', { className: 'grid' }, section('Houses'));
 function fillHouses() {
   if (houseShelf.childElementCount || !catalog?.houses) return;
-  for (const h of catalog.houses) placeBtns.set(`house:${h.key}`, button(h.name, () => startPlacing({ kind: 'house', house: h.key, w: h.w, d: h.d, turns: 0 }), houseShelf, `ed-house-${h.key}`));
+  for (const h of catalog.houses) placeBtns.set(`house:${h.key}`, button(h.name, () => startPlacing({ kind: 'house', house: h.key, w: h.w, d: h.d, deg: 0 }), houseShelf, `ed-house-${h.key}`));
 }
 
 const groundBox = section('Ground');
@@ -210,7 +210,7 @@ const pickBox = section('Selected');
 const undoBtn = button('Undo', () => step('undo'), histRow, 'ed-undo'), redoBtn = button('Redo', () => step('redo'), histRow, 'ed-redo');
 const help = el('details', { className: 'keys' }, panel);
 el('summary', { textContent: 'Keys' }, help);
-for (const line of ['Right-click anything to pick it · Del takes it away', 'Shift-right-click: several; Del or a right-drag acts on them all', 'Right-drag: move (Shift: fine) · arrows on it: one axis · white knob: turn', 'Houses move by metres, R turns a quarter; the oil field, fort, radar and jetties by 2.5 m', 'Left-drag: look · Alt-left-drag or middle: orbit', 'W A S D fly · Q E down, up · Shift faster', 'Wheel: forward · F frame · click the overview to jump',
+for (const line of ['Right-click anything to pick it · Del takes it away', 'Shift-right-click: several; Del or a right-drag acts on them all', 'Right-drag: move (Shift: fine) · arrows on it: one axis · white knob: turn (a house: 15°, Shift 1°)', 'Houses move by metres, R turns a quarter; the oil field, fort, radar and jetties by 2.5 m', 'Left-drag: look · Alt-left-drag or middle: orbit', 'W A S D fly · Q E down, up · Shift faster', 'Wheel: forward · F frame · click the overview to jump',
   'Arrow keys nudge 1 m · R turn (Shift: back)', 'H home · Del remove · Esc cancel', 'Ctrl/Cmd Z undo, Shift redo · Ctrl/Cmd S save', 'Ground: pick a brush, right-drag on the land', 'Roads: right-click points, Enter finishes, Backspace takes one off']) el('div', { textContent: line }, help);
 
 function fillOpen() {
@@ -263,7 +263,7 @@ function fillPicked() {
     el('div', { className: 'info', textContent: o.uid }, pickBox);
     const acts = el('div', { className: 'grid' }, pickBox);
     if (o.move?.turns) button('Turn', () => turn(1), acts, 'ed-turn');
-    if (o.at && (o.at.dx || o.at.dz || o.at.turns)) button('Send home', goHome, acts, 'ed-home');
+    if (o.at && (o.at.dx || o.at.dz || o.at.turns || o.at.deg)) button('Send home', goHome, acts, 'ed-home');
     if (!o.move) el('div', { className: 'info', textContent: 'stays where it is: it can be taken away' }, pickBox);
     button('Frame', () => view.frame(posOf(picked), 30 + (o.b[3] - o.b[0])), acts, 'ed-frame');
     button('Remove', remove, acts, 'ed-remove');
@@ -303,9 +303,16 @@ function fillPicked() {
 
 // ---------------- doing things ----------------
 const atOf = (p) => itemOf(p)?.at ?? { dx: 0, dz: 0, turns: 0 };
+// a house turns to any angle in whole degrees (at.deg); R and the Turn button turn it a quarter, its knob freely
+const degOf = (at) => at?.deg ?? (at?.turns ?? 0) * 90;
+const quarter = (deg, by) => (((Math.round(deg / 90) + (by > 0 ? 1 : -1)) * 90) % 360 + 360) % 360;
 function turn(by) {
-  if (placing?.kind === 'house' || placing?.kind === 'paint') { placing.turns = (placing.turns + (by > 0 ? 1 : 3)) % 4; return aimPlacing(); }
-  if (picked?.kind === 'object') { const p = picked; return edit(() => { const o = itemOf(p); return o?.move?.turns && { do: 'move', kind: 'object', uid: p.uid, ...o.at, turns: (o.at.turns + (by > 0 ? 1 : 3)) % 4 }; }); }
+  if (placing?.kind === 'house') { placing.deg = quarter(placing.deg, by); return aimPlacing(); }
+  if (placing?.kind === 'paint') { placing.turns = (placing.turns + (by > 0 ? 1 : 3)) % 4; return aimPlacing(); }
+  if (picked?.kind === 'object') {
+    const p = picked;
+    return edit(() => { const o = itemOf(p); if (!o?.move?.turns) return null; return o.move.free ? { do: 'move', kind: 'object', uid: p.uid, ...o.at, deg: quarter(degOf(o.at), by) } : { do: 'move', kind: 'object', uid: p.uid, ...o.at, turns: (o.at.turns + (by > 0 ? 1 : 3)) % 4 }; });
+  }
   if (placing?.kind === 'spawn') { placing.yaw = (placing.yaw ?? yawFor(team)) + by * TURN; return aimPlacing(); }
   if (picked?.kind !== 'spawn') return;
   const p = picked;
@@ -323,7 +330,7 @@ function remove() {
   if (picked && picked.kind !== 'hq') edit({ do: 'remove', kind: picked.kind, i: picked.i }, null);
 }
 function goHome() {
-  if (picked?.kind === 'object') return edit({ do: 'move', kind: 'object', uid: picked.uid, dx: 0, dz: 0, turns: 0 });
+  if (picked?.kind === 'object') return edit({ do: 'move', kind: 'object', uid: picked.uid, dx: 0, dz: 0, turns: 0, deg: 0 });
   if (picked) edit({ do: 'home', kind: picked.kind, i: picked.i });
 }
 const wrap = (a) => atan2(sin(a), cos(a));
@@ -356,7 +363,7 @@ function startPlacing(what) {
 function placingOp() {
   const { kind, type, at } = placing, op = { do: 'add', kind, x: at[0], z: at[1] };
   if (kind === 'paint') return { do: 'put', kind: 'paint', what: placing.what, x: at[0], z: at[1], turns: placing.turns };
-  if (kind === 'house') return { ...op, house: placing.house, turns: placing.turns };
+  if (kind === 'house') return { ...op, house: placing.house, deg: placing.deg };
   if (kind === 'spawn') { op.type = type; op.team = team; if (placing.yaw !== null) op.yaw = wrap(placing.yaw); }
   return op;
 }
@@ -416,17 +423,31 @@ function boxPath([x0, y0, z0, x1, y1, z1]) {
   for (const [a, b] of [[0, 1], [1, 2], [2, 3], [3, 0], [4, 5], [5, 6], [6, 7], [7, 4], [0, 4], [1, 5], [2, 6], [3, 7]]) if (c[a] && c[b]) d += `M${c[a].x.toFixed(1)} ${c[a].y.toFixed(1)}L${c[b].x.toFixed(1)} ${c[b].y.toFixed(1)}`;
   return d;
 }
-// a house at another pose: its home footprint carried there (shared/placed.js)
-function houseAt(o, at) {
+// a box standing on a footprint of four world corners, its twelve edges on screen
+function quadPath(q, y0, y1) {
+  const c = [...q.map(([x, z]) => view.project(x, y0, z)), ...q.map(([x, z]) => view.project(x, y1, z))];
+  let d = '';
+  for (const [a, b] of [[0, 1], [1, 2], [2, 3], [3, 0], [4, 5], [5, 6], [6, 7], [7, 4], [0, 4], [1, 5], [2, 6], [3, 7]]) if (c[a] && c[b]) d += `M${c[a].x.toFixed(1)} ${c[a].y.toFixed(1)}L${c[b].x.toFixed(1)} ${c[b].y.toFixed(1)}`;
+  return d;
+}
+// a footprint turned by deg about (px, pz), then shifted: its corners (shared/frames.js, as the server places it)
+function turnedRect(r, deg, px, pz, dx, dz) {
+  const f = frameAbout(deg * PI / 180, px, pz, dx, dz);
+  return [[r[0], r[1]], [r[2], r[1]], [r[2], r[3]], [r[0], r[3]]].map(([x, z]) => [toWorldX(f, x, z), toWorldZ(f, x, z)]);
+}
+// an object where it is: its box, or a house turned off the axes as it stands
+const objectPath = (o) => (o.pivot && degOf(o.at) % 90 ? houseAt(o, o.at, o.b[1]) : boxPath(o.b));
+// a house (or a turnable thing) at another pose: its home footprint carried there
+function houseAt(o, at, y0) {
   if (!o.pivot) return boxPath(o.b);
-  const now = rect([o.home[0], o.home[1], o.home[2], o.home[3]], { turns: at.turns, px: o.pivot[0], pz: o.pivot[1], dx: at.dx, dz: at.dz });
-  const y = groundY((now[0] + now[2]) / 2, (now[1] + now[3]) / 2), h = o.b[4] - o.b[1];
-  return boxPath([now[0], y, now[1], now[2], y + h, now[3]]);
+  const q = turnedRect(o.home, degOf(at), o.pivot[0], o.pivot[1], at.dx, at.dz);
+  const y = y0 ?? groundY((q[0][0] + q[2][0]) / 2, (q[0][1] + q[2][1]) / 2), h = o.b[4] - o.b[1];
+  return quadPath(q, y, y + h);
 }
 function shapeOf(kind, x, z, o) {
-  if (kind === 'object') return o.move && drag?.house ? houseAt(o, drag.house) : boxPath(o.b);
+  if (kind === 'object') return o.move && drag?.house ? houseAt(o, drag.house) : objectPath(o);
   if (kind === 'paint') return ringPath(x, z, 1.2, 12);
-  if (kind === 'house') { const odd = o.turns % 2, w = (odd ? o.d : o.w) / 2, d = (odd ? o.w : o.d) / 2, y = groundY(x, z); return boxPath([x - w, y, z - d, x + w, y + 3 * (o.storeys ?? 1), z + d]); }
+  if (kind === 'house') { const y = groundY(x, z); return quadPath(turnedRect([x - o.w / 2, z - o.d / 2, x + o.w / 2, z + o.d / 2], o.deg ?? 0, x, z, 0, 0), y, y + 3 * (o.storeys ?? 1)); }
   if (kind === 'flag') return ringPath(x, z, 12);
   if (kind === 'hq') return ringPath(x, z, 20);
   return hullPath(x, z, o.yaw, o.type);
@@ -448,12 +469,12 @@ function draw() {
   if (!S || !view.map) return;
   const rings = [], lines = [], knobs = [];
   gizmo = [];
-  for (const uid of group) { const k = objIndex(uid); if (k >= 0 && !same({ kind: 'object', uid }, picked)) rings.push([boxPath(objs.info[k].b), 'pick']); }
+  for (const uid of group) { const k = objIndex(uid); if (k >= 0 && !same({ kind: 'object', uid }, picked)) rings.push([objectPath(objs.info[k]), 'pick']); }
   if (hover && hover.kind !== 'road' && !drag && !placing && has(hover) && !same(hover, picked)) {
     const o = itemOf(hover);
     rings.push([shapeOf(hover.kind, o.x, o.z, o), 'hover']);
   }
-  if (placing?.at) rings.push([shapeOf(placing.kind, placing.at[0], placing.at[1], { yaw: placing.yaw ?? yawFor(team), type: placing.type, w: placing.w, d: placing.d, turns: placing.turns }), placing.why ? 'bad' : 'pick']);
+  if (placing?.at) rings.push([shapeOf(placing.kind, placing.at[0], placing.at[1], { yaw: placing.yaw ?? yawFor(team), type: placing.type, w: placing.w, d: placing.d, deg: placing.deg, turns: placing.turns }), placing.why ? 'bad' : 'pick']);
   else if (drag?.moved && has(drag.p)) {
     const o = itemOf(drag.p);
     rings.push([shapeOf(drag.p.kind, drag.at[0], drag.at[1], { ...o, yaw: drag.yaw }), drag.why ? 'bad' : 'pick']);
@@ -474,8 +495,8 @@ function draw() {
         const e = view.project(x - sin(o.yaw) * L * 1.4, y + 0.3, z - cos(o.yaw) * L * 1.4);
         if (e) { lines.push([c, e, 'turner']); knobs.push([e, 'turner']); gizmo.unshift({ axis: 'turn', a: e, b: e }); }
       }
-      if (picked.kind === 'object' && o.move?.turns) {   // a quarter turn at a time: the white knob points where the house's front (-z at home) faces
-        const a = o.at.turns * PI / 2, e = view.project(x - sin(a) * L * 1.4, y + 0.3, z - cos(a) * L * 1.4);
+      if (picked.kind === 'object' && o.move?.turns) {   // the white knob points where its front (-z at home) faces: a house any way, the rest by quarters
+        const a = degOf(o.at) * PI / 180, e = view.project(x - sin(a) * L * 1.4, y + 0.3, z - cos(a) * L * 1.4);
         if (e) { lines.push([c, e, 'turner']); knobs.push([e, 'turner']); gizmo.unshift({ axis: 'turn', a: e, b: e }); }
       }
     }
@@ -629,10 +650,11 @@ surface.addEventListener('pointermove', (e) => {
   if (drag.axis === 'turn') {
     const dx = to[0] - drag.from[0], dz = to[2] - drag.from[1];
     if (abs(dx) + abs(dz) < 0.2) return;
-    if (drag.house) {   // a building: whole quarter turns about its pivot
-      const turns = ((round(atan2(-dx, -dz) / (PI / 2)) % 4) + 4) % 4;
-      if (drag.moved && turns === drag.house.turns) return;
-      drag.moved = true; drag.house = { ...drag.house, turns };
+    if (drag.house) {   // a house: any angle, snapping to 15 degrees (Shift: 1); a turnable thing: quarter turns
+      const free = itemOf(drag.p).move.free, step = free ? (e.shiftKey ? 1 : 15) : 90;
+      const deg = ((round(atan2(-dx, -dz) * 180 / PI / step) * step) % 360 + 360) % 360, next = free ? { deg } : { turns: deg / 90 };
+      if (drag.moved && (free ? deg === degOf(drag.house) : next.turns === drag.house.turns)) return;
+      drag.moved = true; drag.house = { ...drag.house, ...next };
       return ask(drag, { do: 'move', kind: 'object', uid: drag.p.uid, ...drag.house });
     }
     const by = wrap(atan2(-dx, -dz) - drag.yaw0), yaw = e.shiftKey ? wrap(drag.yaw0 + by) : wrap(drag.yaw0 + round(by / TURN) * TURN);
@@ -665,7 +687,7 @@ surface.addEventListener('pointerup', () => {
   const { kind, i } = d.p;
   if (d.house) {
     const o = itemOf(d.p);
-    if (!o || (d.house.dx === o.at.dx && d.house.dz === o.at.dz && d.house.turns === o.at.turns)) return;
+    if (!o || (d.house.dx === o.at.dx && d.house.dz === o.at.dz && d.house.turns === o.at.turns && d.house.deg === o.at.deg)) return;
     if (group.length > 1 && group.includes(d.p.uid) && d.axis !== 'turn') {   // the whole group, each by the same distance in its own steps
       const ddx = d.house.dx - o.at.dx, ddz = d.house.dz - o.at.dz;
       const ops = group.map((uid) => objs.info[objIndex(uid)]).filter((q) => q?.move).map((q) => { const k = q.move.step; return { do: 'move', kind: 'object', uid: q.uid, ...q.at, dx: Math.round((q.at.dx + ddx) / k) * k, dz: Math.round((q.at.dz + ddz) / k) * k }; });

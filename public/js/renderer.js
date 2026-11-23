@@ -4,6 +4,7 @@
 import * as SH from './shaders.js';
 import { mat4, clamp, lerp, smoothstep } from '/engine/core/math.js';
 import { KIND, bagWallPoint } from '/shared/map.js';
+import { matrixToWorld, turnCode } from '/shared/frames.js';
 // the current level's size and grid (map.size, map.res: levels can differ in size); set when the map is
 let MAP_SIZE = 400, MAP_RES = 160;
 import { biome } from '/shared/biomes.js';
@@ -1213,9 +1214,11 @@ export class Renderer {
   // A box's look, once: 0 drawn elsewhere (or not at all), 1 a box instance in L.inst, 2 sandbags (L.bags), 3 glass
   boxLook(b, L) {
     const S = BOX_STRIDE, m = this.lookM || (this.lookM = mat4.create()), map = this.map;
+    const f = b.fr === undefined ? null : map.frames[b.fr], lo = f ? b.lmin : b.min, hi = f ? b.lmax : b.max;   // a turned building's box: its own box, turned (shared/frames.js)
     if (b.kind === KIND.GLASS) {
-      mat4.compose(m, (b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2, 0, 0, 0, b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]);
-      L.inst.set(m, b.id * S); L.inst.set([0.55, 0.62, 0.6, MAT.WINDOW], b.id * S + 16);
+      mat4.compose(m, (lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2, 0, 0, 0, hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]);
+      if (f) matrixToWorld(m, f);
+      L.inst.set(m, b.id * S); L.inst.set([0.55, 0.62, 0.6, MAT.WINDOW + (f ? turnCode(f) : 0)], b.id * S + 16);
       return 3;
     }
     if (b.ghost || b.stair || b.sign || b.kind === KIND.DOOR || b.kind === KIND.TRUNK || (b.kind === KIND.POLE && !b.prop) || (b.prop && this.propSets[b.prop]) || b.kind === KIND.BRIDGE) return 0;   // trees, lamps, poles, props, signposts' post colliders, bridges (decks, rails, trestle piers): drawn elsewhere
@@ -1227,8 +1230,9 @@ export class Renderer {
     }
     const data = L.inst, n = b.id;
     {
-      const sx = b.max[0] - b.min[0], sy = b.max[1] - b.min[1], sz = b.max[2] - b.min[2];
-      mat4.compose(m, (b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2, 0, 0, 0, sx, sy, sz);
+      const sx = hi[0] - lo[0], sy = hi[1] - lo[1], sz = hi[2] - lo[2];
+      mat4.compose(m, (lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2, 0, 0, 0, sx, sy, sz);
+      if (f) matrixToWorld(m, f);
       data.set(m, n * BOX_STRIDE);
       const o = n * BOX_STRIDE + 16;
       const bld = b.building >= 0 ? map.buildings[b.building] : null;
@@ -1249,6 +1253,7 @@ export class Renderer {
       else if (b.kind === KIND.SLAB || (b.kind === KIND.FLOOR && b.min[1] > bld?.y0)) { data[o] = 0.34; data[o + 1] = 0.25; data[o + 2] = 0.16; data[o + 3] = MAT.FLOOR; data[n * BOX_STRIDE + 11] = 2; }   // upper floor & stairs: timber
       else if (b.kind === KIND.FLOOR) { const tiles = bld?.tiles ?? (!bld?.barn && (b.building * 7919 % 3) === 0); data[o] = tiles ? 0.42 : 0.36; data[o + 1] = tiles ? 0.4 : 0.27; data[o + 2] = tiles ? 0.36 : 0.18; data[o + 3] = MAT.FLOOR; data[n * BOX_STRIDE + 11] = tiles ? 1 : 0; }
       else { data[o] = 0.56; data[o + 1] = 0.5; data[o + 2] = 0.35; data[o + 3] = MAT.SANDBAG; }
+      if (f) data[o + 3] += turnCode(f);   // (its patterns along its own walls: BOX_FS)
     }
     return 1;
   }

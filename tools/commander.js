@@ -14,6 +14,7 @@
 //     reset                                                restart the current round on the same map (asks y/n)
 import { liveMap, WATER_LEVEL, ROAD_HALF } from '../shared/map.js';
 import { decodeMap } from '../shared/mapfile.js';
+import { toWorldX, toWorldZ } from '../shared/frames.js';
 import { C, S, Writer, Reader, readSelf, readEnv, readWelcome, readRosterEntry, SnapshotBaselines, ackMessage, readMapOffer, mapReady, mapPath } from '../shared/protocol.js';
 import { PROTOCOL_VERSION, CLASS_NAMES, BOT_SKILL_NAMES, botSkillName } from '../shared/constants.js';
 import { createPlayerState } from '../shared/sim.js';
@@ -197,7 +198,10 @@ function buildBackground(N) {
     const [ax, , az] = L.pts[s - 1], [bx, , bz] = L.pts[s], n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / k));
     for (let q = 0; q <= n; q += 2) put(ax + (bx - ax) * q / n, az + (bz - az) * q / n, [214, 150, 40]);
   }
-  for (const b of map.buildings) for (let x = b.x0; x <= b.x1; x += k * 0.5) for (let z = b.z0; z <= b.z1; z += k * 0.5) put(x, z, b.cond === 2 ? P.ruin : P.house);
+  for (const b of map.buildings) {   // (a turned house: its footprint stepped through in its own frame, shared/frames.js)
+    const f = b.fr === undefined ? null : map.frames[b.fr];
+    for (let x = b.x0; x <= b.x1; x += k * 0.5) for (let z = b.z0; z <= b.z1; z += k * 0.5) put(f ? toWorldX(f, x, z) : x, f ? toWorldZ(f, x, z) : z, b.cond === 2 ? P.ruin : P.house);
+  }
   return px;
 }
 

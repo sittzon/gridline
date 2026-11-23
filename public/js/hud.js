@@ -1,6 +1,7 @@
 // HUD: DOM widgets + 2D canvas overlays (flag markers, name tags, damage arcs, minimap, deploy map).
 import { biome } from '/shared/biomes.js';
 import { WATER_LEVEL } from '/shared/map.js';
+import { toWorldX, toWorldZ } from '/shared/frames.js';
 // the current level's size and grid (levels can differ in size; set by buildMapImage)
 let MAP_SIZE = 400, MAP_RES = 160, PLAY_BOUND = 188;
 import { FLAG, WEAPONS, TEAM_NAMES, KW_NAMES, SQUAD_SPAWN, SQUAD_SIZE, SQUAD_NAMES, CALLOUT, CALLOUT_LABELS } from '/shared/constants.js';
@@ -132,7 +133,13 @@ export class Hud {
     }
     // buildings
     g.fillStyle = 'rgba(30,28,26,0.9)';
-    for (const b of map.buildings) g.fillRect((b.x0 / MAP_SIZE + 0.5) * S, (b.z0 / MAP_SIZE + 0.5) * S, ((b.x1 - b.x0) / MAP_SIZE) * S, ((b.z1 - b.z0) / MAP_SIZE) * S);
+    for (const b of map.buildings) {
+      if (b.fr === undefined) { g.fillRect((b.x0 / MAP_SIZE + 0.5) * S, (b.z0 / MAP_SIZE + 0.5) * S, ((b.x1 - b.x0) / MAP_SIZE) * S, ((b.z1 - b.z0) / MAP_SIZE) * S); continue; }
+      const f = map.frames[b.fr], X = (v) => (v / MAP_SIZE + 0.5) * S;   // a turned house (shared/frames.js): its footprint's corners
+      g.beginPath();
+      for (const [x, z] of [[b.x0, b.z0], [b.x1, b.z0], [b.x1, b.z1], [b.x0, b.z1]]) g.lineTo(X(toWorldX(f, x, z)), X(toWorldZ(f, x, z)));
+      g.closePath(); g.fill();
+    }
     this.mapImg = c;
     void N;
   }

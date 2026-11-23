@@ -1,9 +1,11 @@
-// Houses moved, turned and placed: a rigid move by whole quarter turns (shared/placed.js), onto ground levelled
-// under it and blended back over RING metres; trees and scatter under it make way, the rest round it follows the
-// ground. A new house is one the unchanged generator built alone on an empty level, lifted out.
+// Houses moved, turned and placed: a rigid move to any angle about its pivot, then a shift - the house keeps the
+// boxes and metadata it was built with and is given a frame (shared/frames.js) - onto ground levelled under it and
+// blended back over RING metres; trees and scatter under it make way, the rest round it follows the ground. A new
+// house is one the unchanged generator built alone on an empty level, lifted out.
 import { generateMap, KIND, ROAD_HALF } from '../../shared/map.js';
 import { mapRefs } from './refs.js';
-import { boxTo, buildingTo, doorTo, propTo, lampTo, rect } from '../../shared/placed.js';
+import { boxTo, buildingTo, doorTo, propTo, lampTo } from '../../shared/placed.js';
+import { frameAbout, worldBounds, toWorldX, toWorldZ, toLocalX, toLocalZ } from '../../shared/frames.js';
 
 export const RING = 6;
 const SCATTER = new Set(['fern', 'log', 'stump', 'rock_a', 'rock_b', 'rock_c']);
@@ -50,7 +52,26 @@ const grow = (r, m) => [r[0] - m, r[1] - m, r[2] + m, r[3] + m];
 const meets = (a, b) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
 const within = (r, x, z) => x >= r[0] && x <= r[2] && z >= r[1] && z <= r[3];
 const boxRect = (b) => [b.min[0], b.min[2], b.max[0], b.max[2]];
-export const poseOf = (o, at, dy = 0) => ({ turns: at?.turns ?? 0, px: o.px, pz: o.pz, dx: at?.dx ?? 0, dy, dz: at?.dz ?? 0 });
+// a house's pose: { dx, dz, deg } (whole degrees of yaw; a quarter turn is 90, as shared/placed.js's turns), as a frame
+export const degOf = (at) => at?.deg ?? (at?.turns ?? 0) * 90;
+export const frameOf = (o, at) => frameAbout(degOf(at) * Math.PI / 180, o.px, o.pz, at?.dx ?? 0, at?.dz ?? 0);
+
+// a footprint (a rect in the house's own coordinates) where its frame puts it: corners, world bounds, and points
+const corners = (f, r) => [[r[0], r[1]], [r[2], r[1]], [r[2], r[3]], [r[0], r[3]]].map(([x, z]) => [toWorldX(f, x, z), toWorldZ(f, x, z)]);
+const cornersOf = (r) => [[r[0], r[1]], [r[2], r[1]], [r[2], r[3]], [r[0], r[3]]];
+function boundsOf(pts) { const xs = pts.map((p) => p[0]), zs = pts.map((p) => p[1]); return [Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs)]; }
+const gap = (f, r, x, z) => { const lx = toLocalX(f, x, z), lz = toLocalZ(f, x, z); return Math.max(r[0] - lx, 0, lx - r[2], r[1] - lz, lz - r[3]); };   // how far outside (along its axes)
+// do two convex quads (world corners) overlap? separating axes, the edges of both
+function quadsMeet(A, B) {
+  for (const Q of [A, B]) for (let i = 0; i < 4; i++) {
+    const [ax, az] = Q[i], [bx, bz] = Q[(i + 1) % 4], nx = az - bz, nz = bx - ax;
+    let a0 = Infinity, a1 = -Infinity, b0 = Infinity, b1 = -Infinity;
+    for (const [x, z] of A) { const d = x * nx + z * nz; a0 = Math.min(a0, d); a1 = Math.max(a1, d); }
+    for (const [x, z] of B) { const d = x * nx + z * nz; b0 = Math.min(b0, d); b1 = Math.max(b1, d); }
+    if (a1 <= b0 || b1 <= a0) return false;
+  }
+  return true;
+}
 
 // where a house is, as an object: its wings, the box round all of it, and the whole-metre pivot it turns about
 export function shapeOf(buildings, boxes) {
@@ -88,9 +109,12 @@ export function placeHouses(D, moves, { away, live, spawns, refuse, isHouseBox }
   const { bury, drop } = away;
   const H0 = D.heights.slice(), G0 = grid(D, H0), G1 = grid(D, D.heights);
   const placed = moves.map((m) => {
-    const T = poseOf(m.o, m.at);
-    return { ...m, T, rects: m.o.rects.map((r) => rect(r, T)), bounds: rect(m.o.bounds, T) };
+    const f = frameOf(m.o, m.at);
+    return { ...m, f, bounds: boundsOf(corners(f, m.o.bounds)) };
   });
+  // the grid vertices under a footprint (within a cell of it, as G.verts takes a rect), and its sample points
+  const vertsOf = (G, f, r, fn) => G.verts(boundsOf(corners(f, grow(r, D.cell))), (k, x, z) => { if (gap(f, r, x, z) < D.cell) fn(k, x, z); });
+  const samplesOf = (f, r, fn) => samples(r, (x, z) => fn(toWorldX(f, x, z), toWorldZ(f, x, z)));
   const moving = new Set(placed.flatMap((p) => p.boxes));
   const treeBox = new Set(D.trees.map((t) => t.boxId)), dormant = new Set(D.dormant);
   const scatterBox = new Set([...treeBox, ...D.props.filter((p) => p.support < 0 && SCATTER.has(p.t) && p.boxId >= 0).map((p) => p.boxId)]);
@@ -98,14 +122,15 @@ export function placeHouses(D, moves, { away, live, spawns, refuse, isHouseBox }
 
   // may it stand there?
   for (const p of placed) {
-    const clear = grow(p.bounds, 0.4), what = p.label.toLowerCase();
+    const clearQ = corners(p.f, grow(p.o.bounds, 0.4)), clear = boundsOf(clearQ), what = p.label.toLowerCase();
     if (p.bounds.some((v) => Math.abs(v) > D.playBound - 2)) refuse(`${what}: outside the battlefield`);
-    for (const q of placed) if (q !== p && q.rects.some((r) => meets(grow(r, 0.4), p.bounds))) refuse(`${what}: another building is there`);
-    const hit = standing.find((b) => meets(boxRect(b), clear) && b.max[1] > G0.at((b.min[0] + b.max[0]) / 2, (b.min[2] + b.max[2]) / 2) + 0.05);
+    const own = corners(p.f, p.o.bounds);
+    for (const q of placed) if (q !== p && q.o.rects.some((r) => quadsMeet(corners(q.f, grow(r, 0.4)), own))) refuse(`${what}: another building is there`);
+    const hit = standing.find((b) => meets(boxRect(b), clear) && quadsMeet(cornersOf(boxRect(b)), clearQ) && b.max[1] > G0.at((b.min[0] + b.max[0]) / 2, (b.min[2] + b.max[2]) / 2) + 0.05);
     if (hit) refuse(`${what}: ${isHouseBox(hit.id) ? 'another building' : 'something'} stands there`);
-    if (spawns.some((v) => v.type !== 3 && meets(grow([v.x, v.z, v.x, v.z], 3.5), clear))) refuse(`${what}: a vehicle is parked there`);
+    if (spawns.some((v) => v.type !== 3 && gap(p.f, p.o.bounds, v.x, v.z) < 3.9)) refuse(`${what}: a vehicle is parked there`);
     let lo = Infinity, hi = -Infinity, road = false, field = false;
-    for (const w of p.rects) samples(w, (x, z) => {
+    for (const w of p.o.rects) samplesOf(p.f, w, (x, z) => {
       const h = G0.at(x, z);
       lo = Math.min(lo, h); hi = Math.max(hi, h);
       road ||= live.roadDist(x, z) < ROAD_HALF + 0.2 || live.pavedDist(x, z) < 0;
@@ -122,15 +147,15 @@ export function placeHouses(D, moves, { away, live, spawns, refuse, isHouseBox }
   for (const p of placed) {
     const area = grow(p.bounds, RING + D.cell), pinned = new Set();
     for (const b of standing) if (meets(boxRect(b), area)) G0.verts(boxRect(b), (k) => pinned.add(k));
-    for (const q of placed) if (q !== p) for (const r of q.rects) G0.verts(r, (k) => pinned.add(k));
+    for (const q of placed) if (q !== p) for (const r of q.o.rects) vertsOf(G0, q.f, r, (k) => pinned.add(k));
     let sum = 0, n = 0, all = 0, na = 0;
-    for (const r of p.rects) G0.verts(r, (k) => { all += H0[k]; na++; if (pinned.has(k)) { sum += H0[k]; n++; } });
+    for (const r of p.o.rects) vertsOf(G0, p.f, r, (k) => { all += H0[k]; na++; if (pinned.has(k)) { sum += H0[k]; n++; } });
     p.y = n ? sum / n : all / na;   // beside something standing: at its level
-    p.T.dy = p.y - p.o.y0;
+    p.dy = p.y - p.o.y0;
     G0.verts(area, (k, x, z) => {
       if (pinned.has(k)) return;
       let d = Infinity;
-      for (const r of p.rects) d = Math.min(d, Math.max(r[0] - x, 0, x - r[2], r[1] - z, z - r[3]));
+      for (const r of p.o.rects) d = Math.min(d, gap(p.f, r, x, z));
       if (d >= D.cell + RING) return;
       const t = Math.min(1, Math.max(0, (d - D.cell) / RING)), w = 1 - t * t * (3 - 2 * t);
       D.heights[k] += (p.y - D.heights[k]) * w;
@@ -138,10 +163,10 @@ export function placeHouses(D, moves, { away, live, spawns, refuse, isHouseBox }
   }
 
   // scatter under one makes way; round it, it follows the ground
-  const cover = placed.map((p) => grow(p.bounds, 0.8)), near = placed.map((p) => grow(p.bounds, RING + D.cell * 2));
+  const near = placed.map((p) => grow(p.bounds, RING + D.cell * 2));
   const lift = new Map();
   const settle = (k, e, ids) => {
-    if (cover.some((r) => within(r, e.x, e.z))) { drop[k].add(e.i); for (const id of ids) bury.add(id); return; }
+    if (placed.some((p) => gap(p.f, p.o.bounds, e.x, e.z) <= 0.8)) { drop[k].add(e.i); for (const id of ids) bury.add(id); return; }
     if (!near.some((r) => within(r, e.x, e.z))) return;
     const dy = G1.at(e.x, e.z) - G0.at(e.x, e.z);
     if (!dy) return;
@@ -152,19 +177,28 @@ export function placeHouses(D, moves, { away, live, spawns, refuse, isHouseBox }
   D.bushes.forEach((b, i) => { if (!drop.bushes.has(i)) settle('bushes', Object.assign(b, { i }), []); delete b.i; });
   D.props.forEach((p, i) => { if (!drop.props.has(i) && p.support < 0 && SCATTER.has(p.t)) settle('props', Object.assign(p, { i }), p.boxId >= 0 ? [p.boxId] : []); delete p.i; });
 
-  // the houses themselves, where they're put
+  // the houses themselves, where they're put: lifted onto their ground (shared/placed.js with no turn), the rest by
+  // the frame - its own boxes and metadata framed, props and lamps (and a collider no building owns) carried out
   for (const p of placed) {
-    const T = p.T;
-    for (const id of p.boxes) D.boxes[id] = boxTo(D.boxes[id], T);
-    for (const i of p.buildings) D.buildings[i] = { ...buildingTo(D.buildings[i], T), placed: { ...T } };
-    for (const i of p.doors) D.doors[i] = doorTo(D.doors[i], T);
+    const T = { turns: 0, px: 0, pz: 0, dx: 0, dz: 0, dy: p.dy }, f = p.f, fr = (D.frames ||= []).push(f) - 1;
+    for (const id of p.boxes) {
+      const b = boxTo(D.boxes[id], T);
+      if (b.building >= 0) { b.fr = fr; b.lmin = b.min; b.lmax = b.max; }
+      [b.min, b.max] = worldBounds(f, b.min, b.max);
+      D.boxes[id] = b;
+    }
+    for (const i of p.buildings) { const { placed: _, ...b } = buildingTo(D.buildings[i], T); D.buildings[i] = { ...b, fr }; }
+    for (const i of p.doors) D.doors[i] = { ...doorTo(D.doors[i], T), fr };
     for (const i of p.props) {
-      const was = D.props[i];
-      D.props[i] = propTo(was, T);
+      const was = D.props[i], q = propTo(was, T);
+      D.props[i] = { ...q, x: toWorldX(f, q.x, q.z), z: toWorldZ(f, q.x, q.z), yaw: Math.atan2(Math.sin(q.yaw + f.yaw), Math.cos(q.yaw + f.yaw)) };
       const b = was.boxId >= 0 && D.boxes[was.boxId];
       if (b && b.propObj === was) b.propObj = D.props[i];   // a box knows its prop as that very object
     }
-    for (const i of p.lamps) D.lamps[i] = lampTo(D.lamps[i], T);
+    for (const i of p.lamps) {
+      const l = lampTo(D.lamps[i], T);
+      D.lamps[i] = { ...l, x: toWorldX(f, l.x, l.z), z: toWorldZ(f, l.x, l.z), ax: f.c * l.ax - f.s * l.az, az: f.s * l.ax + f.c * l.az };
+    }
   }
   // a wire hung on a house that has moved comes down
   D.powerSpans = D.powerSpans.filter((s) => !s.boxes.some((id) => moving.has(id)));
@@ -172,7 +206,7 @@ export function placeHouses(D, moves, { away, live, spawns, refuse, isHouseBox }
   const G2 = grid(D, D.heights);
   for (const p of placed) {
     let hi = -Infinity, lo = Infinity;
-    for (const r of p.rects) samples(r, (x, z) => { const h = G2.at(x, z) - p.y; hi = Math.max(hi, h); lo = Math.min(lo, h); });
+    for (const r of p.o.rects) samplesOf(p.f, r, (x, z) => { const h = G2.at(x, z) - p.y; hi = Math.max(hi, h); lo = Math.min(lo, h); });
     if (hi > 0.06 || lo < -0.25) refuse(`${p.label.toLowerCase()}: the ground can’t be levelled this close to what stands beside it`);
   }
 }

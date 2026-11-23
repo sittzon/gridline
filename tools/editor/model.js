@@ -145,19 +145,19 @@ export function applyOp(base, edits, op) {
     if (!Object.hasOwn(CATALOGUE, op.house)) refuse('no such house in the catalogue');
     const n = edits.added.reduce((m, a) => Math.max(m, Number(a.uid.slice(6)) + 1), 0), seed = (Math.imul(n + 1, 2654435761) ^ base.seed) >>> 0;
     const s = shapeOf(catalogueHouse(op.house, seed, base.biome).buildings, catalogueHouse(op.house, seed, base.biome).boxes);
-    const at = pose(Math.round(number(op.x, 'x') - s.px), Math.round(number(op.z, 'z') - s.pz), op.turns ?? 0);
+    const at = pose(Math.round(number(op.x, 'x') - s.px), Math.round(number(op.z, 'z') - s.pz), degOf(op));
     return { ...edits, added: [...edits.added, { uid: `added:${n}`, house: op.house, seed, at }] };
   }
-  if (kind === 'object') {   // remove: taken away whole · restore: put back as it was · move: a house, in whole metres and quarter turns
+  if (kind === 'object') {   // remove: taken away whole · restore: put back as it was · move: a house, in whole metres and degrees
     const added = edits.added.findIndex((a) => a.uid === op.uid), o = base.objects.byUid.get(op.uid), at = list.indexOf(op.uid);
     if (!o && added < 0) refuse('no such object');
     if (op.do === 'move') {
       if (added < 0 && o.kind !== 'house' && !MOVES[o.kind]) refuse(`a ${o.label.toLowerCase()} stays where it is (it can be taken away)`);
       if (at >= 0) refuse('it’s gone');
-      const to = added >= 0 || o.kind === 'house' ? pose(op.dx, op.dz, op.turns) : poseOf(o.kind, op.dx, op.dz, op.turns);
+      const to = added >= 0 || o.kind === 'house' ? pose(op.dx, op.dz, degOf(op)) : poseOf(o.kind, op.dx, op.dz, op.turns);
       if (added >= 0) return { ...edits, added: edits.added.map((a, i) => (i === added ? { ...a, at: to } : a)) };
       const moved = { ...edits.at };
-      if (to.dx || to.dz || to.turns) moved[op.uid] = to; else delete moved[op.uid];   // home: not an edit
+      if (to.dx || to.dz || to.turns || to.deg) moved[op.uid] = to; else delete moved[op.uid];   // home: not an edit
       return { ...edits, at: moved };
     }
     if (added >= 0) { if (op.do !== 'remove') refuse('no such operation'); return { ...edits, added: edits.added.filter((_, i) => i !== added) }; }
@@ -239,9 +239,14 @@ function poseOf(kind, dx, dz, turns = 0) {
   if (![0, 1, 2, 3].includes(turns) || (turns && !turnable)) refuse('it doesn’t turn');
   return { dx: Math.round(dx / step) * step, dz: Math.round(dz / step) * step, turns };
 }
-function pose(dx, dz, turns) {
-  if (![dx, dz].every((v) => Number.isInteger(v) && Math.abs(v) <= 2000) || ![0, 1, 2, 3].includes(turns)) refuse('a house moves by whole metres and quarter turns');
-  return { dx, dz, turns };
+// a house: whole metres and whole degrees of turn (0..359); a pose from before any angle (turns: quarter turns) is read as 90 a turn
+function pose(dx, dz, deg) {
+  if (![dx, dz].every((v) => Number.isInteger(v) && Math.abs(v) <= 2000) || !Number.isInteger(deg)) refuse('a house moves by whole metres and turns by whole degrees');
+  return { dx, dz, deg: ((deg % 360) + 360) % 360 };
+}
+function degOf(p) {
+  if (p?.turns !== undefined && p?.deg === undefined) { if (![0, 1, 2, 3].includes(p.turns)) refuse('a house turns by whole degrees'); return p.turns * 90; }
+  return p?.deg ?? 0;
 }
 
 // ---------------- the ground ----------------
@@ -776,14 +781,14 @@ export function readEdits(base, v) {
       for (const [uid, p] of Object.entries(v.at)) {
         const kind = base.objects.byUid.get(uid)?.kind;
         if (kind !== 'house' && !MOVES[kind]) refuse('at: not something of the base’s that moves');
-        out[uid] = kind === 'house' ? pose(p?.dx, p?.dz, p?.turns) : poseOf(kind, p?.dx, p?.dz, p?.turns);
+        out[uid] = kind === 'house' ? pose(p?.dx, p?.dz, degOf(p)) : poseOf(kind, p?.dx, p?.dz, p?.turns);
       }
       return out;
     })(),
     added: list('added', 0, 500, (a) => {
       if (!/^added:\d{1,6}$/.test(a?.uid) || named.has(a.uid) || !Object.hasOwn(CATALOGUE, a.house) || !Number.isInteger(a.seed) || a.seed < 0 || a.seed > 0xffffffff) refuse('added: not a house from the catalogue');
       named.add(a.uid);
-      return { uid: a.uid, house: a.house, seed: a.seed, at: pose(a.at?.dx, a.at?.dz, a.at?.turns) };
+      return { uid: a.uid, house: a.house, seed: a.seed, at: pose(a.at?.dx, a.at?.dz, degOf(a.at)) };
     }),
     gone: list('gone', 0, 1e6, (uid) => {
       if (typeof uid !== 'string' || !base.objects.byUid.has(uid) || gone.has(uid)) refuse('gone: not an object of the base’s, or twice');

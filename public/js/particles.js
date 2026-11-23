@@ -178,9 +178,9 @@ export class Effects {
   }
 
   // A block that lost its support: falls intact (tipping a little), then shatters where it lands.
-  fallBlock(b, blast) {
+  fallBlock(b, blast, yaw = 0) {   // yaw: a turned building's (shared/frames.js), whose block keeps its own size
     const cx = (b.min[0] + b.max[0]) / 2, cy = (b.min[1] + b.max[1]) / 2, cz = (b.min[2] + b.max[2]) / 2;
-    const sx = b.max[0] - b.min[0], sy = b.max[1] - b.min[1], sz = b.max[2] - b.min[2];
+    const lo = b.lmin || b.min, hi = b.lmax || b.max, sx = hi[0] - lo[0], sy = hi[1] - lo[1], sz = hi[2] - lo[2];
     const bridge = b.kind === 11;   // KIND.BRIDGE: plank deck sections and railings
     const col = bridge ? (b.surface === 'concrete' ? [0.5, 0.49, 0.46] : [0.34, 0.26, 0.18]) : b.kind === 1 ? [0.38, 0.2, 0.15] : b.kind === 2 ? [0.5, 0.36, 0.2] : b.kind === 3 ? [0.56, 0.5, 0.35] : (b.color || [0.75, 0.72, 0.66]);
     const mat = bridge ? (b.surface === 'concrete' ? MAT.CONCRETE : MAT.TIMBER) : b.kind === 2 ? MAT.WOOD : b.kind === 3 ? MAT.SANDBAG : b.kind === 1 ? MAT.ROOF : MAT.PLASTER;
@@ -188,7 +188,7 @@ export class Effects {
     if (blast) { const dx = cx - blast[0], dz = cz - blast[1], l = Math.hypot(dx, dz) || 1; if (l < 20) { px = dx / l * (1.2 - l / 20); pz = dz / l * (1.2 - l / 20); } }
     if (this.debris.length >= this.maxDebris) this.debris.shift();
     this.debris.push({ x: cx, y: cy, z: cz, vx: px + rnd(-0.3, 0.3), vy: rnd(-0.5, 0), vz: pz + rnd(-0.3, 0.3), sx, sy, sz, color: col, mat, life: 30, max: 30,
-      yaw: 0, pitch: 0, roll: 0, wy: rnd(-0.4, 0.4), wp: rnd(-1.4, 1.4), wr: rnd(-1.4, 1.4), rest: false, falling: true, kind: b.kind });
+      yaw, pitch: 0, roll: 0, wy: rnd(-0.4, 0.4), wp: rnd(-1.4, 1.4), wr: rnd(-1.4, 1.4), rest: false, falling: true, kind: b.kind });
   }
 
   destroyBlock(b) {

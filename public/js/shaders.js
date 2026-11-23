@@ -641,11 +641,18 @@ float stencil(vec2 uv, vec2 org, float h, float n, float seed){
   if (c.x > 2.5) return 0.0;                                           // spacing column
   return step(0.42, hash12(vec2(gi * 7.0 + c.x, c.y + seed * 3.1)));
 }
-// face tangent frame for an axis-aligned box face (matches fuv)
+// A turned building (shared/frames.js) lays its patterns along its own walls: its instances carry the frame's turn
+// in the fraction of the material number (TURN_CODE in renderer.js), and the faces, fuv and bump tangents below
+// are taken in its frame - (c, s): frame = (c x + s z, c z - s x) - while lighting stays in the world.
+vec2 gTurn = vec2(1.0, 0.0);
+vec3 toFrame(vec3 v){ return vec3(gTurn.x * v.x + gTurn.y * v.z, v.y, gTurn.x * v.z - gTurn.y * v.x); }
+vec3 fromFrame(vec3 v){ return vec3(gTurn.x * v.x - gTurn.y * v.z, v.y, gTurn.y * v.x + gTurn.x * v.z); }
+// face tangent frame for an axis-aligned box face (matches fuv), in the world
 void faceFrame(vec3 an, out vec3 T, out vec3 B){
   if (an.x > 0.5) { T = vec3(0, 0, 1); B = vec3(0, 1, 0); }
   else if (an.y > 0.5) { T = vec3(1, 0, 0); B = vec3(0, 0, 1); }
   else { T = vec3(1, 0, 0); B = vec3(0, 1, 0); }
+  T = fromFrame(T); B = fromFrame(B);
 }
 vec3 bump(vec3 n, vec3 an, float h0, float hu, float hv, float e, float k){
   vec3 T, B; faceFrame(an, T, B);
@@ -655,10 +662,13 @@ void main(){
   vec3 n = dot(vNormal, vNormal) > 1e-12 ? normalize(vNormal) : vec3(0.0, 1.0, 0.0);
   vec3 wp = vWorld;
   int mat = int(vColor.a + 0.5);
+  float turn = (vColor.a - float(mat)) * (3.14159265 / 0.24);
+  if (turn != 0.0) gTurn = vec2(cos(turn), sin(turn));
+  vec3 pn = toFrame(n), pw = toFrame(wp);   // the face and position its patterns are laid on (the world, but for a turned building)
   vec3 alb = vColor.rgb;
   float spec = 0.05, gloss = 24.0, ao = 1.0, wetK = 1.0;
-  vec3 an = abs(n);
-  vec2 fuv = an.x > 0.5 ? wp.zy : an.y > 0.5 ? wp.xz : wp.xy;
+  vec3 an = abs(pn);
+  vec2 fuv = an.x > 0.5 ? pw.zy : an.y > 0.5 ? pw.xz : pw.xy;
   vec3 ls = vLocal * vScale;
   vec2 luv = an.x > 0.5 ? ls.zy : an.y > 0.5 ? ls.xz : ls.xy;
   vec2 lsz = an.x > 0.5 ? vScale.zy : an.y > 0.5 ? vScale.xz : vScale.xy;
@@ -720,7 +730,7 @@ void main(){
       float gap = 1.0 - smoothstep(0.0, 0.07, min(bu, 1.0 - bu));
       alb = mix(wood, vec3(0.05, 0.04, 0.03), gap * 0.85);
       alb = mix(alb, vec3(0.04, 0.035, 0.03), pock);   // bullet holes through the boards
-      vec3 bn = an.x > 0.5 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);                                             // across the boards
+      vec3 bn = fromFrame(an.x > 0.5 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0));                                             // across the boards
       n = normalize(vNormal + bn * (bu - 0.5) * 0.25 * (1.0 - gap));
       ao = 1.0 - gap * 0.4; spec = 0.03; gloss = 12.0;
     }
@@ -914,7 +924,7 @@ void main(){
   } else if (mat == 23) { // window glass (blended pass, premultiplied): sky reflection rising toward grazing angles,
     // a faint green-grey tint, grime gathered toward the corners and lower edge, rain streaks
     vec3 q = vLocal - 0.5;                                   // -0.5..0.5 over the pane
-    vec2 pu = vec2(abs(n.x) > abs(n.z) ? q.z : q.x, q.y);
+    vec2 pu = vec2(abs(pn.x) > abs(pn.z) ? q.z : q.x, q.y);
     vec3 v = normalize(uCamPos - wp);
     vec3 gn = normalize(n + (vec3(vnoise(wp.xy * 3.0), 0.0, vnoise(wp.zy * 3.0)) - 0.5) * 0.04);   // old, slightly wavy panes
     float fres = 0.06 + 0.94 * pow(1.0 - abs(dot(gn, v)), 5.0);
@@ -941,7 +951,7 @@ void main(){
     alb *= 0.85 + 0.15 * smoothstep(0.0, 0.01, abs(fract((q.x + 0.5) / 0.042) - 0.5) - 0.44);
     spec = 0.05 + band * 0.25; gloss = 18.0;
   } else if (mat == 21) { // fieldstone masonry: irregular courses of stones in dark mortar, moss creeping up from the base
-    vec2 su = an.y > 0.5 ? wp.xz : (abs(n.x) > abs(n.z) ? wp.zy : wp.xy);
+    vec2 su = an.y > 0.5 ? pw.xz : (abs(pn.x) > abs(pn.z) ? pw.zy : pw.xy);
     float row = floor(su.y / 0.17);
     vec2 g = vec2(su.x / (0.26 + 0.08 * hash12(vec2(row, 2.0))) + hash12(vec2(row, 7.0)) * 3.0, su.y / 0.17);
     vec2 sid = floor(g), sf = fract(g);
@@ -1185,7 +1195,7 @@ void main(){
       alb *= (0.55 + 0.2 * vnoise(fuv * vec2(1.0, 18.0))) * mix(1.0, 0.6, j);
       spec = 0.02;
     } else if (n.y > 0.5) {
-      vec2 u = wp.xz;
+      vec2 u = pw.xz;
       if (vInfo > 0.5) {
         vec2 t = u / 0.33; vec2 tid = floor(t), tf = fract(t);
         float grout = 1.0 - smoothstep(0.0, 0.04, min(min(tf.x, tf.y), min(1.0 - tf.x, 1.0 - tf.y)));

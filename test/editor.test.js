@@ -287,8 +287,28 @@ test('houses: moved, turned and placed from the catalogue; home is home', async 
   }
   const out = built(base, e, key);
   assert.equal(checkMap(() => decodeMap(out), key), null);
-  const moved = decodeMap(out).buildings.find((b) => b.placed);
-  assert.ok(moved, 'the house knows how it was placed (its trim is carried: public/js/houses.js)');
+  const M = decodeMap(out), moved = M.buildings.find((b) => b.fr !== undefined);
+  assert.ok(moved && M.frames[moved.fr], 'the moved house has its frame (shared/frames.js: its trim is built at home and carried)');
+  assert.ok(M.boxes.filter((b) => b.building === moved.id).every((b) => b.fr === moved.fr && b.lmin), 'its boxes are in its frame');
+  // any angle, in whole degrees: the frame turns that far, and the game can play it
+  let angled = 0;
+  for (const deg of [30, 37]) {
+    let turned = null;
+    for (const [dx, dz] of [[0, 0], [6, 0], [0, 6], [-6, 0], [0, -6], [10, 10]]) {
+      const next = applyOp(base, base.edits, { do: 'move', kind: 'object', uid: house.uid, dx, dz, deg });
+      if (!refused(() => compile(base, next))) { turned = next; break; }
+    }
+    if (!turned) continue;
+    const T = decodeMap(built(base, turned, key)), f = T.frames[T.buildings.find((b) => b.fr !== undefined).fr];
+    assert.ok(Math.abs(f.yaw - deg * Math.PI / 180) < 1e-12, `${deg} degrees`);
+    assert.equal(checkMap(() => decodeMap(built(base, turned, key)), key), null, `${deg} degrees: the game can play it`);
+    angled++;
+  }
+  assert.ok(angled > 0, 'turned to an angle somewhere');
+  assert.throws(() => applyOp(base, base.edits, { do: 'move', kind: 'object', uid: house.uid, dx: 0, dz: 0, deg: 12.5 }), /whole degrees/);
+  // a project from before any angle: its quarter turns read as 90 degrees each
+  const old = structuredClone(e); old.at[house.uid] = { dx: old.at[house.uid].dx, dz: old.at[house.uid].dz, turns: old.at[house.uid].deg / 90 };
+  if (Number.isInteger(old.at[house.uid].turns)) assert.deepEqual(readEdits(base, old).at[house.uid], e.at[house.uid]);
   assert.ok(same(built(base, applyOp(base, e, { do: 'move', kind: 'object', uid: house.uid, dx: 0, dz: 0, turns: 0 })), bytes), 'home');
   assert.throws(() => applyOp(base, base.edits, { do: 'move', kind: 'object', uid: house.uid, dx: 0.5, dz: 0, turns: 0 }), /whole metres/);
   // one of every catalogue house, somewhere it fits

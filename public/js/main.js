@@ -16,7 +16,8 @@ import { PadMenu, VirtualCursor } from '/engine/input/menu.js';
 import { FrameProfiler, BootLog } from '/engine/devtools/profiler.js';
 import { QualityGovernor, deviceProfile, gpuName } from '/engine/quality/index.js';
 import { Hud, TEAM_CSS, gridRef, setKeyLabel, kbd } from './hud.js';
-import { CABLE, PIPE, createMap, liveMap, resetMap, deformCrater, doorAt, setDoor, DOOR_W, DOOR_H, WATER_LEVEL, KIND,  impactSurface, ROAD_HALF, BRIDGE_HALF, TOWER, TOWER_FEET, TOWER_BREAKS, towerHalf, towerDirVec, towerLay, toppleTower, landTower, TOWER_TICKETS } from '/shared/map.js';
+import { CABLE, PIPE, createMap, liveMap, resetMap, deformCrater, doorAt, doorMid as mapDoorMid, setDoor, DOOR_W, DOOR_H, WATER_LEVEL, KIND,  impactSurface, ROAD_HALF, BRIDGE_HALF, TOWER, TOWER_FEET, TOWER_BREAKS, towerHalf, towerDirVec, towerLay, toppleTower, landTower, TOWER_TICKETS } from '/shared/map.js';
+import { toWorldX, toWorldZ, toLocalX, toLocalZ, turnInstance } from '/shared/frames.js';
 // the current level's size and play bounds (levels can differ in size; set by initWorld)
 let MAP_SIZE = 400, PLAY_BOUND = 188;
 import { createPlayerState, copyPlayerState, stepPlayer, shotDirection, shotSeed, rayPlayer, eyeHeight } from '/shared/sim.js';
@@ -395,7 +396,10 @@ function depotPads() {
   for (const c of map.ammo) renderer.splat(c.x, c.z, 3.2, 3.2, 0, 0, 0, 0.75);
   for (const w of map.wires || []) renderer.splat(w.x, w.z, 2.9, 1.8, Math.atan2(w.uz, w.ux), 0, 0, 0.8);   // trampled strip: wire you can see before you walk into it
   // no grass growing up through building floors (rectangular rut-channel splat covers the footprint)
-  for (const b of map.buildings) if (b.floorId !== undefined) renderer.splat((b.x0 + b.x1) / 2, (b.z0 + b.z1) / 2, (b.x1 - b.x0) * 0.62, (b.z1 - b.z0) * 0.62, 0, 0.85, 0, 0);
+  for (const b of map.buildings) if (b.floorId !== undefined) {
+    const f = b.fr === undefined ? null : map.frames[b.fr], cx = (b.x0 + b.x1) / 2, cz = (b.z0 + b.z1) / 2;   // (a turned house: its floor turned with it)
+    renderer.splat(f ? toWorldX(f, cx, cz) : cx, f ? toWorldZ(f, cx, cz) : cz, (b.x1 - b.x0) * 0.62, (b.z1 - b.z0) * 0.62, f ? Math.atan2(f.s, f.c) : 0, 0.85, 0, 0);
+  }
   for (const b of map.buildings) if (b.thresholdId !== undefined) {   // the doorway joining a house and its annex
     const t = map.boxes[b.thresholdId];
     renderer.splat((t.min[0] + t.max[0]) / 2, (t.min[2] + t.max[2]) / 2, 2.2, 2.2, 0, 0.85, 0, 0);
@@ -450,7 +454,7 @@ function battleScars() {
   plumes = []; hulks = []; flyProps = [];
   const fuel = [];
   for (const p of map.props) if (p.t === 'car_wreck' || p.t === 'rubble') fuel.push([p.x, p.y + (p.t === 'car_wreck' ? 0.7 : 0.3), p.z, p.t === 'car_wreck' ? 0.8 : 0.6]);
-  for (const b of map.buildings) if (b.cond === 2) fuel.push([(b.x0 + b.x1) / 2, b.y0 + 0.2, (b.z0 + b.z1) / 2, 0.75]);
+  for (const b of map.buildings) if (b.cond === 2) { const f = b.fr === undefined ? null : map.frames[b.fr], cx = (b.x0 + b.x1) / 2, cz = (b.z0 + b.z1) / 2; fuel.push([f ? toWorldX(f, cx, cz) : cx, b.y0 + 0.2, f ? toWorldZ(f, cx, cz) : cz, 0.75]); }
   for (let tries = 0, made = 0; made < 3 && fuel.length && tries < 60; tries++) {
     const [x, y, z, k] = fuel.splice(Math.floor(rnd() * fuel.length), 1)[0];
     if (!onLand(x, z)) continue;
@@ -1192,6 +1196,8 @@ function buildExtraStatic() {
 }
 function defineExtraSources(src, A, push) {
   const m = mat4.create();
+  // a turned building's pieces (shared/frames.js): drawn in its own frame from its local boxes, then carried out
+  const turned = (fr, fn) => (fr === undefined ? fn : () => { const items = extras.cur.items, k = items.length, f = map.frames[fr]; fn(); for (let i = k; i < items.length; i++) turnInstance(items[i], f); });
   const add = (x, y, z, sx, sy, sz, col, mat) => { const a = new Float32Array(BOX_STRIDE); mat4.compose(m, x, y, z, 0, 0, 0, sx, sy, sz); a.set(m); a.set([...col, mat], 16); push(a); };
   // bridges: each deck section (an axis-aligned collider) is drawn as a plank slab turned to the bridge's heading,
   // with handrails and posts; a destroyed section takes its slab and rail with it
@@ -1259,7 +1265,7 @@ function defineExtraSources(src, A, push) {
   // staircases: the step colliders are solid blocks; what's drawn is a joinery staircase over them - oak treads with
   // a nosing, recessed painted risers, a panelled side under the flight, a sloped stringer, handrail on balusters
   // and a newel post
-  for (const b of map.buildings) for (const st of [b.stair, b.stair2]) if (st) src(() => {   // (a three-storey house has a second flight)
+  for (const b of map.buildings) for (const st of [b.stair, b.stair2]) if (st) src(turned(b.fr, () => {   // (a three-storey house has a second flight)
     const W = (u, v) => (st.along === 'x' ? [u, v] : [v, u]);
     const box3 = (u0, u1, y0, y1, v0, v1, col, mat) => { const [xa, za] = W(Math.min(u0, u1), Math.min(v0, v1)), [xb, zb] = W(Math.max(u0, u1), Math.max(v0, v1)); add((xa + xb) / 2, (y0 + y1) / 2, (za + zb) / 2, xb - xa, y1 - y0, zb - za, col, mat); };
     const vo = st.vOpen, vw = st.vWall, inward = Math.sign(vo - vw), oak = [0.38, 0.26, 0.15], paint = [0.78, 0.75, 0.68], dark = [0.3, 0.21, 0.13];
@@ -1287,12 +1293,12 @@ function defineExtraSources(src, A, push) {
       box3(u - 0.02, u + 0.02, topAt(k), yt, vo - inward * 0.07, vo - inward * 0.03, paint, MAT.TIMBER);
     }
     if (alive(0)) box3(uAt(0) - st.up * 0.12, uAt(0) - st.up * 0.02, st.y, st.y + st.rise + 1.05, vo - inward * 0.11, vo + inward * 0.0, dark, MAT.TIMBER);   // newel post
-  });
+  }));
   // pitched roofs: each 2 m section is a roof prism (a box tapered to the ridge) over its two invisible colliders,
   // overhanging the walls a little, with plastered gable triangles at the ends. A section that lost its upper course
   // shows the lower half as a truncated prism; one that lost the lower course has fallen in.
   const ROOF_COLS = [[0.47, 0.22, 0.15], [0.25, 0.26, 0.29], [0.36, 0.26, 0.19]];
-  for (const b of map.buildings) if (b.gable) src(() => {
+  for (const b of map.buildings) if (b.gable) src(turned(b.fr, () => {
     const g = b.gable;
     const yaw = g.alongX ? Math.PI / 2 : 0, col = ROOF_COLS[g.colour], wallCol = b.tint || [0.75, 0.72, 0.66];
     const at = (u, v) => (g.alongX ? [u, v] : [v, u]);
@@ -1322,12 +1328,13 @@ function defineExtraSources(src, A, push) {
         prism(u, 0.4, g.y - 0.02, g.span - 0.02, h, full ? 1 : 0.5, wallCol.map((c) => c * 0.8), MAT.PLASTER, ((b.cond ?? 1) + 1) * 1000 + b.y0);
       }
     }
-  });
+  }));
   // window frames in glazed (kept-up) houses: casing all round plus a cross bar; they stay when the pane is shot out
-  for (const b of map.boxes) if (b.kind === KIND.GLASS) src(() => {
+  for (const b of map.boxes) if (b.kind === KIND.GLASS) src(turned(b.fr, () => {
     if (b.sillId >= 0 && !A(b.sillId)) return;
-    const cx = (b.min[0] + b.max[0]) / 2, cy = (b.min[1] + b.max[1]) / 2, cz = (b.min[2] + b.max[2]) / 2;
-    const along = b.frameAxis === 'x', L = along ? b.max[0] - b.min[0] : b.max[2] - b.min[2], H = b.max[1] - b.min[1], T = 0.07, D = 0.16;
+    const lo = b.lmin || b.min, hi = b.lmax || b.max;   // (a turned house's pane: its own box)
+    const cx = (lo[0] + hi[0]) / 2, cy = (lo[1] + hi[1]) / 2, cz = (lo[2] + hi[2]) / 2;
+    const along = b.frameAxis === 'x', L = along ? hi[0] - lo[0] : hi[2] - lo[2], H = hi[1] - lo[1], T = 0.07, D = 0.16;
     const col = [0.82, 0.8, 0.74];
     const bar = (ox, oy, lx, ly) => add(cx + (along ? ox : 0), cy + oy, cz + (along ? 0 : ox), along ? lx : D, ly, along ? D : lx, col, MAT.TIMBER);
     // arched head: the opening's top corners are filled in with wall in thin courses, under an elliptical arch of
@@ -1362,9 +1369,9 @@ function defineExtraSources(src, A, push) {
       bar(-L / 2 + T / 2, -H / 2 + jh / 2, T, jh); bar(L / 2 - T / 2, -H / 2 + jh / 2, T, jh);
     }
     bar(0, 0, T * 0.8, H); bar(0, Math.min(H * 0.08, spring - 0.05), L, T * 0.8);       // mullion & transom
-  });
+  }));
   // door casings: a timber frame round each doorway on both faces, standing while the jambs do
-  for (const d of map.doors) src(() => {
+  for (const d of map.doors) src(turned(d.fr, () => {
     if (!d.jambs.every(A)) return;
     const ax = d.axis === 'x', m0 = (d.a0 + d.a1) / 2, top = d.y - 0.05 + DOOR_H, col = [0.78, 0.75, 0.68];
     const put = (u, v, y, lu, lv, ly) => add(ax ? u : v, y, ax ? v : u, ax ? lu : lv, ly, ax ? lv : lu, col, MAT.TIMBER);
@@ -1374,7 +1381,7 @@ function defineExtraSources(src, A, push) {
       for (const e of [d.a0 - 0.05, d.a1 + 0.05]) put(e, v, d.y - 0.05 + DOOR_H / 2, 0.1, 0.03, DOOR_H);   // sides
     }
     put(m0, d.c, d.y - 0.02, DOOR_W, 0.44, 0.06);                                        // threshold
-  });
+  }));
   // house trim inside and out (houses.js): each piece stands while the blocks it hangs off do
   for (const d of houseDetail(map)) src(() => { if (d.deps.every(A)) push(d.a); });
   // ammo crates: lid seam, latches, carry handles, stencil band, and a small case stacked on top
@@ -1459,6 +1466,15 @@ function beamBlockers(L) {
     const bi = hit.box ? hit.box.building : -1;
     if (bi === undefined || bi < 0) continue;
     const b = map.buildings[bi];
+    if (b.fr !== undefined) {   // a turned house (shared/frames.js): blocks with the world bounds of its footprint, damaged or not
+      const f = map.frames[b.fr], lx = toLocalX(f, L.x, L.z), lz = toLocalZ(f, L.x, L.z);
+      if (lx > b.x0 && lx < b.x1 && lz > b.z0 && lz < b.z1) continue;
+      if (out.some((o) => o.bi === bi)) continue;
+      const xs = [], zs = [];
+      for (const [x, z] of [[b.x0, b.z0], [b.x1, b.z0], [b.x1, b.z1], [b.x0, b.z1]]) { xs.push(toWorldX(f, x, z)); zs.push(toWorldZ(f, x, z)); }
+      out.push(Object.assign([Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs), beamTop(b)], { bi, t: hit.t }));
+      continue;
+    }
     if (L.x > b.x0 && L.x < b.x1 && L.z > b.z0 && L.z < b.z1) continue;
     if (!houseDamaged(b)) {
       if (out.some((o) => o.bi === bi)) continue;
@@ -1921,7 +1937,7 @@ function processEvents(renderTick) {
           for (const v of G.vehicles.values()) { const d = Math.hypot(v.x - bx, v.z - bz); if (v.alive && d < best && Math.hypot(v.vx || 0, v.vz || 0) > 1) { best = d; veh = v; } }
           if (veh) { fx.sandbagBurst(b, veh.vx, veh.vz, veh.type === VT.TANK); cx += bx; cy += b.min[1]; cz += bz; n++; G.staticDirty = true; continue; }
         }
-        if (e.fell && e.fell.has(id)) { fx.fallBlock(b, G.lastBlast); continue; } // lost support: drops intact, breaks on landing
+        if (e.fell && e.fell.has(id)) { fx.fallBlock(b, G.lastBlast, b.fr === undefined ? 0 : map.frames[b.fr].yaw); continue; } // lost support: drops intact, breaks on landing
         fx.destroyBlock(b);
         cx += bx; cy += b.min[1]; cz += bz; n++;
       }
@@ -3131,7 +3147,7 @@ function writeProjectiles(dt) {
 // ---- doors: painted plank leaves that swing ~95 degrees into the house on their hinge (eased, ~0.45 s) ----
 const DOOR_COLS = [[0.17, 0.25, 0.18], [0.36, 0.14, 0.1], [0.3, 0.21, 0.13], [0.22, 0.27, 0.31], [0.42, 0.36, 0.26]];
 const doorM = mat4.create();
-function doorMid(d) { const m = (d.a0 + d.a1) / 2; return d.axis === 'x' ? [m, d.y + 1, d.c] : [d.c, d.y + 1, m]; }
+function doorMid(d) { const [x, z] = mapDoorMid(map, d); return [x, d.y + 1, z]; }   // (in the world: a turned house's door through its frame)
 function doorFrameUp(d) { return G.visAlive[d.boxId] && d.jambs.every((id) => G.visAlive[id]); }
 function writeDoors(dt, eye) {
   for (const d of map.doors) {
@@ -3148,8 +3164,9 @@ function writeDoors(dt, eye) {
       d.sgn = (-Math.sin(y0) * nx - Math.cos(y0) * nz) >= 0 ? 1 : -1;
     }
     const e = d.ang * d.ang * (3 - 2 * d.ang), yaw = y0 + d.sgn * e * 1.66;
-    const hx = d.axis === 'x' ? hinge : d.c, hz = d.axis === 'x' ? d.c : hinge;
-    mat4.compose(doorM, hx, d.y, hz, yaw, 0, 0, 1, 1, 1);
+    let hx = d.axis === 'x' ? hinge : d.c, hz = d.axis === 'x' ? d.c : hinge, turn = 0;
+    if (d.fr !== undefined) { const f = map.frames[d.fr]; [hx, hz] = [toWorldX(f, hx, hz), toWorldZ(f, hx, hz)]; turn = f.yaw; }   // a turned house's door: hinge and swing in its frame
+    mat4.compose(doorM, hx, d.y, hz, yaw + turn, 0, 0, 1, 1, 1);
     const W = DOOR_W - 0.05, H = DOOR_H - 0.12, col = DOOR_COLS[(d.col ?? d.id) % DOOR_COLS.length];   // (col: a door that kept its colour when one before it was taken away)
     const dark = [col[0] * 0.72, col[1] * 0.72, col[2] * 0.72];
     out.box(doorM, W / 2, H / 2, 0, W, H, 0.055, col, MAT.TIMBER);                                      // planked leaf
