@@ -29,6 +29,7 @@ import {
 import { lerp, lerpAngle, clamp, mat4, wrapAngle, dirFromAngles, smoothstep } from '/engine/core/math.js';
 import { levelLabel } from '/shared/levels.js';
 import { decodeMap } from '/shared/mapfile.js';
+import { CpuDetail } from './detail.js';
 import { biome, skyWord as biomeSkyWord } from '/shared/biomes.js';
 
 const $ = (s) => document.querySelector(s);
@@ -76,6 +77,9 @@ const prefetch = (f) => { const p = fetch('/models/' + f); p.catch(() => {}); re
 const detailFiles = { meshes: { json: prefetch('models.json'), bin: prefetch('models.bin') }, chars: { json: prefetch('characters.json'), bin: prefetch('characters.bin') } };
 let CHARS = null;
 const charFrame = { list: [], rows: 0, palette: null };
+// CPU detail (detail.js): C0 on a desktop, C3 on a phone or tablet; BF.cpu(level) sets it by hand (the governor of a
+// later phase will move it)
+const cpu = new CpuDetail(input.isTouch ? 3 : 0);
 async function streamDetail() {
   // The world, controls and deployment are already live when either download starts.
   const gear = loadMeshes(undefined, detailFiles.meshes).then(async (meshes) => {
@@ -103,21 +107,23 @@ function drawSoldier(p, key) {
   if (!st) { st = {}; charState.set(key, st); }
   st.seen = G.time;
   const dead = p.dead || 0;
-  // Animation detail (phones and tablets): a full skeleton (clips, IK, weapon) every frame only up close. Further off,
-  // or out of view (shadows only), every 2nd-4th frame, staggered between soldiers; in between, the last pose is
-  // carried along with the soldier. (14 soldiers fully animated were most of a phone's frame.) A desktop animates every
-  // soldier every frame - the reduced rates read as a stutter in the gaits. Out of view beyond the shadows, nothing
-  // at all, everywhere.
+  // Animation detail (the CPU level, detail.js): a full skeleton (clips, IK, weapon) at the full rate up close; further
+  // off, or out of view (shadows only), a few times a second, staggered between soldiers, and in between the last
+  // pose carried along with the soldier. (14 soldiers fully animated were most of a phone's frame; on a desktop the
+  // reduced rates read as a stutter in the gaits, so C0 animates every soldier every frame.) A dying soldier always
+  // animates every frame. Out of view beyond the shadows' reach, nothing at all.
   const eye0 = G.camEye || [p.x, p.y, p.z], dist = Math.hypot(p.x - eye0[0], p.y - eye0[1], p.z - eye0[2]);
   const seen = !renderer || !renderer.planes || renderer.sphereVisible(p.x, p.y + 1, p.z, 2.5);
-  if (!seen && dist > 90) return;
-  const low = viewQuality() === 'low';
-  const every = !input.isTouch || (dead > 0 && dead < 1) || dist < 14 ? 1 : !seen ? 4 : dist < (low ? 24 : 38) ? 2 : low ? 4 : 3;
+  if (!seen && dist > cpu.c.shadowCast) return;
+  const iv = dead > 0 && dead < 1 ? 0 : cpu.animInterval(dist, seen, charFrame.fullRate);
+  if (iv === 0 && seen && dist < cpu.c.anim.near) charFrame.fullRate++;
   const dtF = G.frameDt || 0.016;
   st.dtAcc = (st.dtAcc || 0) + dtF;
   const state = `${def.name}|${dead >= 0.5}|${!!p.seated}|${!!p.wheel}|${p.weapon || 0}`;
-  const fresh = !st.pal || st.state !== state || every === 1 || (G.frame + (st.phase ??= (charState.size * 7) % 4)) % every === 0;
+  st.due ??= G.time + ((charState.size * 0.37) % 1) * iv;   // (staggered: each soldier's first update somewhere in its interval)
+  const fresh = !st.pal || st.state !== state || iv === 0 || G.time >= st.due - 0.002;
   if (!fresh) { carryPose(p, st, rig, def, dist); return; }
+  st.due = G.time + iv;
   st.state = state;
   const animDt = st.dtAcc; st.dtAcc = 0;
   const recoil = p.shotAt ? Math.max(0, 1 - (G.time - p.shotAt) / 0.14) ** 2 : 0;   // a kick on every shot, gone in a few frames
@@ -174,7 +180,8 @@ function carryPose(p, st, rig, def, dist) {
 const carryAim = new Float32Array(16);
 function pushSoldierRow(p, def, d) {
   // full detail only for the few soldiers right in front of the camera; the low preset never uses it
-  let lod = d < 7 ? 0 : d < (viewQuality() === 'high' ? 34 : 24) ? 1 : 2;
+  const k = cpu.c.lodK;
+  let lod = d < 7 * k ? 0 : d < (viewQuality() === 'high' ? 34 : 24) * k ? 1 : 2;
   if (lod === 0 && (viewQuality() === 'low' || charFrame.full >= 2)) lod = 1;
   if (lod === 0) charFrame.full++;
   if (window.BF?.forceLod != null) lod = window.BF.forceLod;
@@ -184,7 +191,7 @@ function pushSoldierRow(p, def, d) {
 // vehicle mesh detail by distance (0 full, 1 mid, 2 far); the low preset steps down sooner
 // the title screen draws lighter than the setting (titlePreset: low, medium on a desktop), soldiers and vehicles too
 const viewQuality = () => (G.inGame ? settings.quality : titlePreset(settings.quality));
-const vehLod = (d) => { const q = viewQuality(), k = q === 'low' ? 0.55 : q === 'medium' ? 0.8 : 1; return d < 16 * k ? 0 : d < 48 * k ? 1 : 2; };
+const vehLod = (d) => { const q = viewQuality(), k = (q === 'low' ? 0.55 : q === 'medium' ? 0.8 : 1) * cpu.c.lodK; return d < 16 * k ? 0 : d < 48 * k ? 1 : 2; };
 const VM_PARTS = new Float32Array(64 * 16);
 let vmPartCount = 0;
 const flagUniform = new Float32Array(24);   // up to 6 flags (map.js places 4-6); see uFlags in shaders.js
@@ -588,7 +595,7 @@ function drawWires(dt, eye) {
   for (const sp of wireSpans) {
     if (!G.visAlive[sp.boxes[0]] || !G.visAlive[sp.boxes[1]]) continue;   // a felled pole or a shot-away wall drops its spans
     const mx = (sp.a[0] + sp.b[0]) / 2, mz = (sp.a[2] + sp.b[2]) / 2;
-    if (Math.hypot(mx - eye[0], mz - eye[2]) > (sp.cable ? 420 : 170)) continue;   // the cable car's haul cables carry far
+    if (Math.hypot(mx - eye[0], mz - eye[2]) > (sp.cable ? 420 : 170 * cpu.c.dressK)) continue;   // the cable car's haul cables carry far
     for (const k of wireKicks) { const d = Math.hypot(k.x - mx, k.z - mz); if (d < 45) sp.kick = Math.max(sp.kick, k.k * (1 - d / 45)); }
     let heli = 0;
     for (const v of G.vehicles.values()) if (v.type === VT.HELI && v.rotorSpeed > 10) { const d = Math.hypot(v.x - mx, v.z - mz), alt = v.y - sp.a[1]; if (d < 30 && alt < 25) heli = Math.max(heli, (1 - d / 30) * (1 - Math.max(0, alt) / 25)); }
@@ -1149,23 +1156,49 @@ function initWorld(level, file = null) {
 }
 
 // static decor: flag poles/bases and town lamp posts (lamps glow at night)
+// The static pieces drawn over the colliders (bridge decks and trestles, staircases, roofs, window and door frames,
+// house trim, ammo crates, lamps), as sources: each source draws one thing and reads which boxes still stand through
+// A(id), so a rebuild runs again only the sources whose boxes changed since the last one (a destroyed block re-ran
+// every source on the map: ~6 ms of a ~9 ms rebuild). Lamp sources also run again when the lamps go on or off.
+const extras = { map: null, srcs: [], byBox: new Map(), vis: null, lampsOn: null, cur: null };
+const extraA = (id) => {   // does box id stand? (and the running source depends on it)
+  const cur = extras.cur;
+  if (!cur.deps.has(id)) { cur.deps.add(id); let l = extras.byBox.get(id); if (!l) extras.byBox.set(id, l = []); l.push(cur); }
+  return G.visAlive[id];
+};
+const extraPush = (a) => extras.cur.items.push(a);
 function buildExtraStatic() {
-  const m = mat4.create();
+  const A = extraA, push = extraPush;
+  const run = (s) => { extras.cur = s; s.items.length = 0; s.fn(); extras.cur = null; };
+  if (extras.map !== map || !extras.vis || extras.vis.length !== G.visAlive.length) {
+    Object.assign(extras, { map, srcs: [], byBox: new Map(), vis: G.visAlive.slice(), lampsOn: G.lampsOn });
+    defineExtraSources((fn, lamp = false) => extras.srcs.push({ fn, lamp, deps: new Set(), items: [] }), A, push);
+    for (const s of extras.srcs) run(s);
+  } else {
+    const dirty = new Set(), vis = extras.vis;
+    for (let i = 0; i < vis.length; i++) if (vis[i] !== G.visAlive[i]) { vis[i] = G.visAlive[i]; for (const s of extras.byBox.get(i) || []) dirty.add(s); }
+    if (extras.lampsOn !== G.lampsOn) { extras.lampsOn = G.lampsOn; for (const s of extras.srcs) if (s.lamp) dirty.add(s); }
+    for (const s of dirty) run(s);
+  }
   extraStatic = [];
-  const add = (x, y, z, sx, sy, sz, col, mat) => { const a = new Float32Array(BOX_STRIDE); mat4.compose(m, x, y, z, 0, 0, 0, sx, sy, sz); a.set(m); a.set([...col, mat], 16); extraStatic.push(a); };
+  for (const s of extras.srcs) for (const a of s.items) extraStatic.push(a);
+}
+function defineExtraSources(src, A, push) {
+  const m = mat4.create();
+  const add = (x, y, z, sx, sy, sz, col, mat) => { const a = new Float32Array(BOX_STRIDE); mat4.compose(m, x, y, z, 0, 0, 0, sx, sy, sz); a.set(m); a.set([...col, mat], 16); push(a); };
   // bridges: each deck section (an axis-aligned collider) is drawn as a plank slab turned to the bridge's heading,
   // with handrails and posts; a destroyed section takes its slab and rail with it
-  for (const br of map.bridges || []) {
+  for (const br of map.bridges || []) src(() => {
     const dx = br.b[0] - br.a[0], dz = br.b[1] - br.a[1], yaw = Math.atan2(-dx, -dz), L = Math.hypot(dx, dz);
     const rx = Math.cos(yaw), rz = -Math.sin(yaw), w = 2 * (BRIDGE_HALF - 0.05);
     const seg = L / br.deck.length;
     br.deck.forEach((id, k) => {
-      if (!G.visAlive[id]) return;
+      if (!A(id)) return;
       const b = map.boxes[id], c = b.alongX ? [b.u[0], b.u[1]] : [b.u[1], b.u[0]];
       // the section is a ramp from its A-side edge height to its B-side one (b.ramp): the slab lies on that slope
       const R = b.ramp, yMid = (R.ya + R.yb) / 2, pitch = Math.atan2(R.yb - R.ya, seg);
       // info (vInfo): the deck's distance along the bridge, so its planks run on across sections; 3 = bridge timber
-      const put = (ox, y, sx, sy, sz, col, mat, p = pitch, info = 3) => { const a2 = new Float32Array(BOX_STRIDE); mat4.compose(m, c[0] + rx * ox, y, c[1] + rz * ox, yaw, p, 0, sx, sy, sz); a2.set(m); a2[11] = info; a2.set([...col, mat], 16); extraStatic.push(a2); };
+      const put = (ox, y, sx, sy, sz, col, mat, p = pitch, info = 3) => { const a2 = new Float32Array(BOX_STRIDE); mat4.compose(m, c[0] + rx * ox, y, c[1] + rz * ox, yaw, p, 0, sx, sy, sz); a2.set(m); a2[11] = info; a2.set([...col, mat], 16); push(a2); };
       const len = (seg + 0.02) / Math.cos(pitch);
       if (br.concrete) {   // a cast slab on two box girders, solid parapets with a steel rail along the top
         put(0, yMid - 0.15 / Math.cos(pitch), w + 0.3, 0.3, len, [0.5, 0.49, 0.46], MAT.CONCRETE, pitch, 0);
@@ -1177,7 +1210,7 @@ function buildExtraStatic() {
       for (const sd of [-1, 1]) {
         // each side's rail is drawn while its collider stands (which side is which depends on the heading)
         const rid = b.rails && b.rails.find((r) => { const rb = map.boxes[r], mx = (rb.min[0] + rb.max[0]) / 2 - c[0], mz = (rb.min[2] + rb.max[2]) / 2 - c[1]; return (mx * rx + mz * rz) * sd > 0; });
-        if (rid !== undefined && !G.visAlive[rid]) continue;
+        if (rid !== undefined && !A(rid)) continue;
         if (br.concrete) {
           put(sd * (w / 2 - 0.05), yMid + 0.4, 0.26, 0.8, len + 0.01, [0.53, 0.52, 0.49], MAT.CONCRETE, pitch, 0);   // parapet
           put(sd * (w / 2 - 0.05), yMid + 0.86, 0.08, 0.06, len + 0.02, [0.3, 0.32, 0.3], MAT.METAL, pitch, 0);      // rail
@@ -1190,14 +1223,14 @@ function buildExtraStatic() {
     // piers: the collider is one slab; what's drawn is a timber trestle on a stone footing - three posts, X-bracing
     // between the outer ones, a cap beam the width of the deck with knee braces out to its ends
     const across = (o, y, along, cx, cz) => [cx + rx * o + (dx / L) * along, y, cz + rz * o + (dz / L) * along];
-    const timber = (p0, p1, th, col) => { const a2 = new Float32Array(BOX_STRIDE); beamMatrix(p0, p1, th, th); a2.set(segM); a2[3] = a2[7] = 0; a2[11] = 3; a2.set([...col, MAT.TIMBER], 16); extraStatic.push(a2); };
+    const timber = (p0, p1, th, col) => { const a2 = new Float32Array(BOX_STRIDE); beamMatrix(p0, p1, th, th); a2.set(segM); a2[3] = a2[7] = 0; a2[11] = 3; a2.set([...col, MAT.TIMBER], 16); push(a2); };
     for (const pid of br.piers) {
-      if (!G.visAlive[pid]) continue;
+      if (!A(pid)) continue;
       const p = map.boxes[pid], cx = (p.min[0] + p.max[0]) / 2, cz = (p.min[2] + p.max[2]) / 2, y0 = p.min[1], y1 = p.max[1];
       const foot = Math.max(y0 + 0.5, WATER_LEVEL + 0.45);
-      { const a2 = new Float32Array(BOX_STRIDE); mat4.compose(m, cx, (y0 + foot) / 2, cz, yaw, 0, 0, 2.7, foot - y0, 1.3); a2.set(m); a2.set([0.42, 0.42, 0.38, MAT.STONE], 16); extraStatic.push(a2); }
+      { const a2 = new Float32Array(BOX_STRIDE); mat4.compose(m, cx, (y0 + foot) / 2, cz, yaw, 0, 0, 2.7, foot - y0, 1.3); a2.set(m); a2.set([0.42, 0.42, 0.38, MAT.STONE], 16); push(a2); }
       if (br.concrete) {   // two cast columns under a cap beam the width of the deck, chamfered by a narrower top course
-        const conc = (p0, p1, tx, tz, col) => { const a2 = new Float32Array(BOX_STRIDE); beamMatrix(p0, p1, tx, tz); a2.set(segM); a2[3] = a2[7] = 0; a2.set([...col, MAT.CONCRETE], 16); extraStatic.push(a2); };
+        const conc = (p0, p1, tx, tz, col) => { const a2 = new Float32Array(BOX_STRIDE); beamMatrix(p0, p1, tx, tz); a2.set(segM); a2[3] = a2[7] = 0; a2.set([...col, MAT.CONCRETE], 16); push(a2); };
         for (const o of [-0.8, 0.8]) conc(across(o, foot - 0.1, 0, cx, cz), across(o, y1 - 0.75, 0, cx, cz), 0.7, 0.7, [0.47, 0.46, 0.43]);
         conc(across(-w / 2 + 0.2, y1 - 0.45, 0, cx, cz), across(w / 2 - 0.2, y1 - 0.45, 0, cx, cz), 0.6, 1.0, [0.5, 0.49, 0.46]);
         conc(across(-1.4, y1 - 0.85, 0, cx, cz), across(1.4, y1 - 0.85, 0, cx, cz), 0.25, 0.85, [0.47, 0.46, 0.43]);
@@ -1214,26 +1247,25 @@ function buildExtraStatic() {
       timber(across(-w / 2, y1 - 0.15, 0, cx, cz), across(w / 2, y1 - 0.15, 0, cx, cz), 0.32, dark);                            // cap beam
       if (y1 - foot > 2.4) for (const sd of [-1, 1]) timber(across(sd * 0.95, y1 - 1.9, 0, cx, cz), across(sd * (w / 2 - 0.3), y1 - 0.3, 0, cx, cz), 0.16, mid);   // knee braces
     }
-  }
+  });
   // (telephone wires are drawn per frame so they can sway: see drawWires)
   // staircases: the step colliders are solid blocks; what's drawn is a joinery staircase over them - oak treads with
   // a nosing, recessed painted risers, a panelled side under the flight, a sloped stringer, handrail on balusters
   // and a newel post
-  for (const b of map.buildings) for (const st of [b.stair, b.stair2]) {   // (a three-storey house has a second flight)
-    if (!st) continue;
+  for (const b of map.buildings) for (const st of [b.stair, b.stair2]) if (st) src(() => {   // (a three-storey house has a second flight)
     const W = (u, v) => (st.along === 'x' ? [u, v] : [v, u]);
     const box3 = (u0, u1, y0, y1, v0, v1, col, mat) => { const [xa, za] = W(Math.min(u0, u1), Math.min(v0, v1)), [xb, zb] = W(Math.max(u0, u1), Math.max(v0, v1)); add((xa + xb) / 2, (y0 + y1) / 2, (za + zb) / 2, xb - xa, y1 - y0, zb - za, col, mat); };
     const vo = st.vOpen, vw = st.vWall, inward = Math.sign(vo - vw), oak = [0.38, 0.26, 0.15], paint = [0.78, 0.75, 0.68], dark = [0.3, 0.21, 0.13];
     const uAt = (k) => st.s0 + st.up * k * st.run, topAt = (k) => st.y + st.rise * (k + 1);
     // each step is its own destructible collider: a blown-out step takes its tread, riser, side panel, stringer and
     // handrail piece and baluster with it; neighbours get an end board so the flight never shows a hollow inside
-    const alive = (k) => k >= 0 && k < st.steps && (!(st.ids || b.stairIds) || G.visAlive[(st.ids || b.stairIds)[k]]);
+    const alive = (k) => k >= 0 && k < st.steps && (!(st.ids || b.stairIds) || A((st.ids || b.stairIds)[k]));
     const pitch = Math.atan2(st.rise, st.run), seg = Math.hypot(st.run, st.rise) + 0.02;
     const [dx, dz] = W(st.up, 0), yaw = Math.atan2(-dx, -dz);
     const sloped = (k, v, yOff, sy, sz, col) => {   // a piece of the line through the nosings, over step k
       const um = uAt(k) + st.up * st.run / 2, [x, z] = W(um, v), a2 = new Float32Array(BOX_STRIDE);
       mat4.compose(m, x, st.y + st.rise + (k + 0.5) * st.rise + yOff, z, yaw, pitch, 0, sz, sy, seg);
-      a2.set(m); a2.set([...col, MAT.TIMBER], 16); extraStatic.push(a2);
+      a2.set(m); a2.set([...col, MAT.TIMBER], 16); push(a2);
     };
     for (let k = 0; k < st.steps; k++) {
       if (!alive(k)) continue;
@@ -1248,33 +1280,33 @@ function buildExtraStatic() {
       box3(u - 0.02, u + 0.02, topAt(k), yt, vo - inward * 0.07, vo - inward * 0.03, paint, MAT.TIMBER);
     }
     if (alive(0)) box3(uAt(0) - st.up * 0.12, uAt(0) - st.up * 0.02, st.y, st.y + st.rise + 1.05, vo - inward * 0.11, vo + inward * 0.0, dark, MAT.TIMBER);   // newel post
-  }
+  });
   // pitched roofs: each 2 m section is a roof prism (a box tapered to the ridge) over its two invisible colliders,
   // overhanging the walls a little, with plastered gable triangles at the ends. A section that lost its upper course
   // shows the lower half as a truncated prism; one that lost the lower course has fallen in.
   const ROOF_COLS = [[0.47, 0.22, 0.15], [0.25, 0.26, 0.29], [0.36, 0.26, 0.19]];
-  for (const b of map.buildings) {
-    const g = b.gable; if (!g) continue;
+  for (const b of map.buildings) if (b.gable) src(() => {
+    const g = b.gable;
     const yaw = g.alongX ? Math.PI / 2 : 0, col = ROOF_COLS[g.colour], wallCol = b.tint || [0.75, 0.72, 0.66];
     const at = (u, v) => (g.alongX ? [u, v] : [v, u]);
     const prism = (u, len, y, width, h, taper, colour, mat, info) => {
       const [x, z] = at(u, g.c), a2 = new Float32Array(BOX_STRIDE);
       mat4.compose(m, x, y + h / 2, z, yaw, -Math.PI / 2, 0, width, len, h);
-      a2.set(m); a2[3] = taper; a2[11] = info; a2.set([...colour, mat], 16); extraStatic.push(a2);
+      a2.set(m); a2[3] = taper; a2[11] = info; a2.set([...colour, mat], 16); push(a2);
     };
     // hipped roofs: the ridge prism stops half a span short of each end, where a pyramid over the end square slopes
     // the roof down on all four sides (its inner half lies hidden inside the prism)
     const hipLo = g.hip ? g.a0 + g.span / 2 : -Infinity, hipHi = g.hip ? g.a1 - g.span / 2 : Infinity;
     if (g.hip) for (const [uc, ua, ub] of [[hipLo, g.a0, g.a0 + g.span], [hipHi, g.a1 - g.span, g.a1]]) {
       const under = b.gables.filter((s) => s.u1 > ua + 0.01 && s.u0 < ub - 0.01);
-      if (!under.every((s) => G.visAlive[s.lo])) continue;
-      const full = under.every((s) => G.visAlive[s.hi]), h = full ? g.rise : g.rise / 2, [x, z] = at(uc, g.c), a2 = new Float32Array(BOX_STRIDE);
+      if (!under.every((s) => A(s.lo))) continue;
+      const full = under.every((s) => A(s.hi)), h = full ? g.rise : g.rise / 2, [x, z] = at(uc, g.c), a2 = new Float32Array(BOX_STRIDE);
       mat4.compose(m, x, g.y - 0.02 + (h + 0.12) / 2, z, yaw, -Math.PI / 2, 0, g.span + 0.7, g.span + 0.7, h + 0.12);
-      a2.set(m); a2[3] = full ? 1 : 0.5; a2[7] = full ? 1 : 0.5; a2[11] = b.cond ?? 1; a2.set([...col, MAT.ROOF], 16); extraStatic.push(a2);
+      a2.set(m); a2[3] = full ? 1 : 0.5; a2[7] = full ? 1 : 0.5; a2[11] = b.cond ?? 1; a2.set([...col, MAT.ROOF], 16); push(a2);
     }
     for (const s of b.gables) {
-      if (!G.visAlive[s.lo]) continue;
-      const full = G.visAlive[s.hi], over = s.end && !g.hip ? 0.3 : 0;
+      if (!A(s.lo)) continue;
+      const full = A(s.hi), over = s.end && !g.hip ? 0.3 : 0;
       const u0 = Math.max(hipLo, s.u0 - (s.end < 0 ? over : 0)), u1 = Math.min(hipHi, s.u1 + (s.end > 0 ? over : 0));
       const h = full ? g.rise : g.rise / 2;
       if (u1 - u0 > 0.01) prism((u0 + u1) / 2, u1 - u0 + 0.02, g.y - 0.02, g.span + 0.7, h + 0.12, full ? 1 : 0.5, col, MAT.ROOF, b.cond ?? 1);
@@ -1283,17 +1315,17 @@ function buildExtraStatic() {
         prism(u, 0.4, g.y - 0.02, g.span - 0.02, h, full ? 1 : 0.5, wallCol.map((c) => c * 0.8), MAT.PLASTER, ((b.cond ?? 1) + 1) * 1000 + b.y0);
       }
     }
-  }
+  });
   // window frames in glazed (kept-up) houses: casing all round plus a cross bar; they stay when the pane is shot out
-  for (const b of map.boxes) {
-    if (b.kind !== KIND.GLASS || (b.sillId >= 0 && !G.visAlive[b.sillId])) continue;
+  for (const b of map.boxes) if (b.kind === KIND.GLASS) src(() => {
+    if (b.sillId >= 0 && !A(b.sillId)) return;
     const cx = (b.min[0] + b.max[0]) / 2, cy = (b.min[1] + b.max[1]) / 2, cz = (b.min[2] + b.max[2]) / 2;
     const along = b.frameAxis === 'x', L = along ? b.max[0] - b.min[0] : b.max[2] - b.min[2], H = b.max[1] - b.min[1], T = 0.07, D = 0.16;
     const col = [0.82, 0.8, 0.74];
     const bar = (ox, oy, lx, ly) => add(cx + (along ? ox : 0), cy + oy, cz + (along ? 0 : ox), along ? lx : D, ly, along ? D : lx, col, MAT.TIMBER);
     // arched head: the opening's top corners are filled in with wall in thin courses, under an elliptical arch of
     // rise ra, and the frame follows the curve (drawn while the lintel above stands)
-    const arched = b.lintelId >= 0 && G.visAlive[b.lintelId], ra = Math.min(0.5, L * 0.42), spring = H / 2 - ra;
+    const arched = b.lintelId >= 0 && A(b.lintelId), ra = Math.min(0.5, L * 0.42), spring = H / 2 - ra;
     bar(0, -H / 2 + T / 2, L, T);                                                        // sill
     if (!arched) { bar(0, H / 2 - T / 2, L, T); bar(-L / 2 + T / 2, 0, T, H); bar(L / 2 - T / 2, 0, T, H); }
     else {
@@ -1306,27 +1338,27 @@ function buildExtraStatic() {
         for (const sd of [-1, 1]) {
           const ox = sd * (L / 2 - fill / 2), a2 = new Float32Array(BOX_STRIDE);
           mat4.compose(m, cx + (along ? ox : 0), cy + spring + (h0 + h1) / 2, cz + (along ? 0 : ox), 0, 0, 0, along ? fill : 0.42, h1 - h0 + 0.004, along ? 0.42 : fill);
-          a2.set(m); a2[11] = info; a2.set([...wallCol, MAT.PLASTER], 16); extraStatic.push(a2);
+          a2.set(m); a2[11] = info; a2.set([...wallCol, MAT.PLASTER], 16); push(a2);
         }
       }
       const pt = (u) => { const ang = Math.PI * u, x = -Math.cos(ang) * (L / 2 - T / 2), y = spring + Math.sin(ang) * (ra - T / 2); return [cx + (along ? x : 0), cy + y, cz + (along ? 0 : x)]; };
-      for (let i = 0; i < 10; i++) { const a2 = new Float32Array(BOX_STRIDE); beamMatrix(pt(i / 10), pt((i + 1) / 10), 0.11, 0.11); a2.set(segM); a2[3] = a2[7] = 0; a2.set([...col, MAT.TIMBER], 16); extraStatic.push(a2); }
+      for (let i = 0; i < 10; i++) { const a2 = new Float32Array(BOX_STRIDE); beamMatrix(pt(i / 10), pt((i + 1) / 10), 0.11, 0.11); a2.set(segM); a2[3] = a2[7] = 0; a2.set([...col, MAT.TIMBER], 16); push(a2); }
       // a moulded surround in the house's own render on both faces of the wall, following the arch down to the
       // springing: a shade lighter than the wall, like a painted architrave (not a brick arch on a plaster house)
       const nrm = along ? [0, 0, 1] : [1, 0, 0], arc = (u, sd) => { const ang = Math.PI * u, x = -Math.cos(ang) * (L / 2 + 0.05), y = spring + Math.sin(ang) * (ra + 0.05);
         return [cx + (along ? x : 0) + nrm[0] * sd * 0.215, cy + y, cz + (along ? 0 : x) + nrm[2] * sd * 0.215]; };
       for (const sd of [-1, 1]) for (let i = 0; i < 28; i++) {
         const a2 = new Float32Array(BOX_STRIDE); beamMatrix(arc(i / 28, sd), arc((i + 1) / 28, sd), 0.05, 0.16, nrm); a2.set(segM); a2[3] = a2[7] = 0;
-        a2[11] = 1000 + (bld?.y0 ?? 0); a2.set([Math.min(1, wallCol[0] * 1.18), Math.min(1, wallCol[1] * 1.18), Math.min(1, wallCol[2] * 1.18), MAT.PLASTER], 16); extraStatic.push(a2);
+        a2[11] = 1000 + (bld?.y0 ?? 0); a2.set([Math.min(1, wallCol[0] * 1.18), Math.min(1, wallCol[1] * 1.18), Math.min(1, wallCol[2] * 1.18), MAT.PLASTER], 16); push(a2);
       }
       const jh = spring + H / 2;                                                          // jambs up to the springing
       bar(-L / 2 + T / 2, -H / 2 + jh / 2, T, jh); bar(L / 2 - T / 2, -H / 2 + jh / 2, T, jh);
     }
     bar(0, 0, T * 0.8, H); bar(0, Math.min(H * 0.08, spring - 0.05), L, T * 0.8);       // mullion & transom
-  }
+  });
   // door casings: a timber frame round each doorway on both faces, standing while the jambs do
-  for (const d of map.doors) {
-    if (!d.jambs.every((id) => G.visAlive[id])) continue;
+  for (const d of map.doors) src(() => {
+    if (!d.jambs.every(A)) return;
     const ax = d.axis === 'x', m0 = (d.a0 + d.a1) / 2, top = d.y - 0.05 + DOOR_H, col = [0.78, 0.75, 0.68];
     const put = (u, v, y, lu, lv, ly) => add(ax ? u : v, y, ax ? v : u, ax ? lu : lv, ly, ax ? lv : lu, col, MAT.TIMBER);
     for (const sd of [-1, 1]) {
@@ -1335,11 +1367,11 @@ function buildExtraStatic() {
       for (const e of [d.a0 - 0.05, d.a1 + 0.05]) put(e, v, d.y - 0.05 + DOOR_H / 2, 0.1, 0.03, DOOR_H);   // sides
     }
     put(m0, d.c, d.y - 0.02, DOOR_W, 0.44, 0.06);                                        // threshold
-  }
+  });
   // house trim inside and out (houses.js): each piece stands while the blocks it hangs off do
-  for (const d of houseDetail(map)) if (d.deps.every((id) => G.visAlive[id])) extraStatic.push(d.a);
+  for (const d of houseDetail(map)) src(() => { if (d.deps.every(A)) push(d.a); });
   // ammo crates: lid seam, latches, carry handles, stencil band, and a small case stacked on top
-  for (const a of map.ammo) {
+  src(() => { for (const a of map.ammo) {
     const b = map.boxes[a.boxId], sx = b.max[0] - b.min[0], sz = b.max[2] - b.min[2], top = b.max[1];
     const long = sx > sz;
     add(a.x, top - 0.12, a.z, sx + 0.012, 0.02, sz + 0.012, [0.12, 0.13, 0.09], MAT.METAL);
@@ -1349,10 +1381,10 @@ function buildExtraStatic() {
       add(a.x + (long ? sd * (sx / 2 + 0.02) : 0), top - 0.2, a.z + (long ? 0 : sd * (sz / 2 + 0.02)), long ? 0.03 : 0.18, 0.03, long ? 0.18 : 0.03, [0.1, 0.1, 0.09], MAT.METAL);
     }
     add(a.x + (long ? 0.15 : 0.02), top + 0.13, a.z + (long ? 0.02 : 0.15), long ? 0.45 : 0.3, 0.26, long ? 0.3 : 0.45, [0.22, 0.25, 0.16], MAT.AMMO);
-  }
+  } });
   const glow = (c) => (G.lampsOn ? c : [0.35, 0.33, 0.3]), glowM = () => (G.lampsOn ? MAT.EMISSIVE : MAT.METAL), iron = [0.12, 0.12, 0.12];
-  for (const l of map.lamps) {
-    if (!map.alive[l.boxId]) continue;
+  for (const l of map.lamps) src(() => {   // (lit or not: re-run when the lamps go on or off)
+    A(l.boxId); if (!map.alive[l.boxId]) return;
     const at = lampHead(l);
     if (l.kind === 'post') {
       add(l.x, l.y + 2.1, l.z, 0.14, 4.2, 0.14, iron, MAT.METAL);
@@ -1361,7 +1393,7 @@ function buildExtraStatic() {
     } else if (l.kind === 'street') {   // tall post, a swan-neck arm out over the road, a flat lantern
       add(l.x, l.y + 0.35, l.z, 0.3, 0.7, 0.3, [0.32, 0.31, 0.29], MAT.CONCRETE);
       add(l.x, l.y + 2.7, l.z, 0.15, 5.4, 0.15, [0.17, 0.2, 0.18], MAT.METAL);
-      const a2 = new Float32Array(BOX_STRIDE); beamMatrix([l.x, l.y + 5.3, l.z], [at[0], at[1] + 0.35, at[2]], 0.08, 0.08); a2.set(segM); a2[3] = a2[7] = 0; a2.set([0.17, 0.2, 0.18, MAT.METAL], 16); extraStatic.push(a2);
+      const a2 = new Float32Array(BOX_STRIDE); beamMatrix([l.x, l.y + 5.3, l.z], [at[0], at[1] + 0.35, at[2]], 0.08, 0.08); a2.set(segM); a2[3] = a2[7] = 0; a2.set([0.17, 0.2, 0.18, MAT.METAL], 16); push(a2);
       add(at[0], at[1] + 0.3, at[2], 0.5, 0.14, 0.32, [0.15, 0.17, 0.15], MAT.METAL);
       add(at[0], at[1] + 0.2, at[2], 0.4, 0.06, 0.24, glow([3.2, 3.05, 2.6]), glowM());
     } else if (l.kind === 'wall') {   // bracket lamp beside the door
@@ -1373,7 +1405,7 @@ function buildExtraStatic() {
       add(l.x, l.y + 0.06, l.z, 0.36, 0.08, 0.36, [0.62, 0.6, 0.52], MAT.METAL);
       add(l.x, l.y - 0.04, l.z, 0.12, 0.12, 0.12, glow([2.2, 1.9, 0.75]), glowM());
     }
-  }
+  }, true);
 }
 
 // Spot lights (headlights, the searchlight, the flashlight) have no shadows: the renderer blocks each with up to two
@@ -2223,7 +2255,8 @@ function frame(now) {
   if (lampsOn !== G.lampsOn) { G.lampsOn = lampsOn; G.staticDirty = true; }
   if (G.staticDirty && shelvesChecked) checkShelves(false);
   syncDecals();
-  if (G.staticDirty) { buildExtraStatic(); renderer.updateStatic(G.visAlive, extraStatic); G.staticDirty = false; }
+  pm('lamps+decals');
+  if (G.staticDirty) { buildExtraStatic(); pm('static.extra'); renderer.updateStatic(G.visAlive, extraStatic); G.staticDirty = false; pm('static.update'); }
 
   const s = G.pred;
   const inVeh = s.veh >= 0 && G.alive && myVehicleRender();
@@ -2452,7 +2485,7 @@ function frame(now) {
   pm('camera+fx');
   // ---- dynamic instances ----
   dyn.reset(); dynShadow.reset();
-  charFrame.list.length = 0; charFrame.rows = 0; charFrame.full = 0; charFrame.vm = null; G.frameDt = dt;
+  charFrame.list.length = 0; charFrame.rows = 0; charFrame.full = 0; charFrame.fullRate = 0; charFrame.vm = null; G.frameDt = dt;
   const others = [];
   for (const p of G.remote.values()) {
     if (p.id === G.myId) continue;
@@ -2487,13 +2520,14 @@ function frame(now) {
   writeFlags();
   writeDoors(dt, eye);
   writeTowers(eye); pm('w.flags+doors+towers');
-  updateBirds(dt, eye); pm('w.birds');
+  if (cpu.c.dressing) updateBirds(dt, eye);
+  pm('w.birds');
   knockSigns(dt);
   updateToppling(dt); updateShoved(dt); pm('w.signs+toppling');
   drawWires(dt, eye); drawPrints(eye); drawOil(eye); drawRadar(eye); drawCableCars(eye); drawFort(eye); pm('w.wires');
   nudgeFurniture(dt, eye); pm('w.furniture');
   updateBanner(dt);
-  driftLeaves(dt, eye);
+  if (cpu.c.dressing) driftLeaves(dt, eye);
   updateLooseProps(dt); drawLooseProps(); pm('w.leaves+loose');
   dyn.n = fx.writeDebris(dyn.data, dyn.n, dyn.cap);
 
@@ -2523,7 +2557,7 @@ function frame(now) {
   }
 
   pm('v.rest');
-  fx.density = renderer.q.smokeK ?? 1;
+  fx.density = renderer.q.smokeK ?? 1; fx.ambient = cpu.c.ambient; fx.budget = Math.round(fx.max * cpu.c.budget);
   fx.update(dt, renderer.E.wind);
   pm('v.particles');
   // falling building blocks that hit the ground
@@ -2625,7 +2659,7 @@ function frame(now) {
   for (const pr of G.projs) if (pr.type === PROJ.GRENADE) grenades.push(pr);
   const vehList = [...G.vehicles.values()];
   hud.drawOverlay({ ...G, map, pos: eye, yaw, others, grenades, dt, vehiclesList: vehList, aimMarker: inVeh ? aimMarker(inVeh) : null }, renderer);
-  hud.drawMinimap({ ...G, map, pos: eye, yaw, others, vehiclesList: vehList });
+  if (cpu.due('minimap', cpu.c.miniHz, dt)) hud.drawMinimap({ ...G, map, pos: eye, yaw, others, vehiclesList: vehList });
   // the M map marks us where we are and the way we face: in a vehicle that's the vehicle, not the (chase) camera
   if (G.mapOpen) hud.drawBigMap({ ...G, map, pos: inVeh ? [inVeh.x, inVeh.y, inVeh.z] : eye, yaw: inVeh ? inVeh.yaw : yaw, others, vehiclesList: vehList });
   if (!hud.el.deploy.hidden) {
@@ -3829,5 +3863,5 @@ boot('frame-rate probe starts');
 dynRes.probe(() => boot('frame-rate probe done'));
 boot('frame loop starts'); lastFrame = performance.now(); requestAnimationFrame(frame);
 
-window.BF = { reloadKeys: RELOAD_KEYS, boot: bootLog, prof: profile, get dynRes() { return dynRes; }, bench(opts) { return runBench({ G, map, renderer, done: () => dynRes.reset() }, opts); }, G, net, input, hud, birds, chars: { get CHARS() { return CHARS; }, charRigs, charState, charFrame }, get renderer() { return renderer; }, get map() { return map; }, get fx() { return fx; }, previewDeath(killer = -1) { G.killer = killer; onSelfDeath(); G.deathPreview = 4.5 + DEATH_EXTRA; },
+window.BF = { get extras() { return extras; }, cpu(level) { if (level !== undefined) cpu.set(level); return cpu.level; }, reloadKeys: RELOAD_KEYS, boot: bootLog, prof: profile, get dynRes() { return dynRes; }, bench(opts) { return runBench({ G, map, renderer, done: () => dynRes.reset() }, opts); }, G, net, input, hud, birds, chars: { get CHARS() { return CHARS; }, charRigs, charState, charFrame }, get renderer() { return renderer; }, get map() { return map; }, get fx() { return fx; }, previewDeath(killer = -1) { G.killer = killer; onSelfDeath(); G.deathPreview = 4.5 + DEATH_EXTRA; },
   previewMast(i = 0, dir = 3) { const t = map.towers[i]; if (!t) return 'no mast'; t.anim = { dir, t0: G.time, preview: true }; audio.mastSnap([t.x, t.y + 2, t.z]); return `falling for ${TOWER.fall} s`; } };   // previewDeath: play the death cam locally; previewMast: play a mast's fall and collapse (visual only)

@@ -18,22 +18,27 @@ export function sphereVisible(P, x, y, z, r) {
 // 12-14) into square cells of `cell` metres on x/z. data is reordered in place (cell by cell); the cells come back
 // with their run of instances (off, n) and a bounding sphere (c, r) round the instances' own bounding spheres.
 export function buildCells(data, n, stride, cell = 32) {
-  const S = stride, key = new Int32Array(n), order = new Uint32Array(n);
-  for (let i = 0; i < n; i++) { order[i] = i; key[i] = Math.floor(data[i * S + 14] / cell) * 4096 + Math.floor(data[i * S + 12] / cell); }
-  order.sort((a, b) => key[a] - key[b]);
-  const sorted = new Float32Array(n * S), cells = [];
-  let c = null;
-  for (let j = 0; j < n; j++) {
-    const i = order[j], o = i * S;
-    sorted.set(data.subarray(o, o + S), j * S);
-    const x = data[o + 12], y = data[o + 13], z = data[o + 14];
-    const r = 0.5 * Math.hypot(Math.hypot(data[o], data[o + 1], data[o + 2]), Math.hypot(data[o + 4], data[o + 5], data[o + 6]), Math.hypot(data[o + 8], data[o + 9], data[o + 10]));
-    if (!c || c.key !== key[i]) { c = { key: key[i], off: j, n: 0, min: [x - r, y - r, z - r], max: [x + r, y + r, z + r] }; cells.push(c); }
-    c.n++;
-    c.min[0] = Math.min(c.min[0], x - r); c.min[1] = Math.min(c.min[1], y - r); c.min[2] = Math.min(c.min[2], z - r);
-    c.max[0] = Math.max(c.max[0], x + r); c.max[1] = Math.max(c.max[1], y + r); c.max[2] = Math.max(c.max[2], z + r);
+  // a bucket sort: there are few cells and many instances (a comparison sort over 30k instances was most of a
+  // static rebuild); stable, so instances keep their order within a cell
+  const S = stride, key = new Int32Array(n), slot = new Int32Array(n), index = new Map(), counts = [];
+  for (let i = 0; i < n; i++) {
+    const k = key[i] = Math.floor(data[i * S + 14] / cell) * 4096 + Math.floor(data[i * S + 12] / cell);
+    let c = index.get(k); if (c === undefined) { c = counts.length; index.set(k, c); counts.push(0); }
+    slot[i] = c; counts[c]++;
   }
-  for (const k of cells) { k.c = [(k.min[0] + k.max[0]) / 2, (k.min[1] + k.max[1]) / 2, (k.min[2] + k.max[2]) / 2]; k.r = Math.hypot(k.max[0] - k.min[0], k.max[1] - k.min[1], k.max[2] - k.min[2]) / 2; }
+  const order = [...index.keys()].sort((a, b) => a - b), rank = new Int32Array(counts.length), cells = [], next = new Int32Array(counts.length);
+  let off = 0;
+  for (const k of order) { const c = index.get(k); rank[c] = cells.length; next[c] = off; cells.push({ key: k, off, n: counts[c], min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] }); off += counts[c]; }
+  const sorted = new Float32Array(n * S), len = (a, b, c) => Math.sqrt(a * a + b * b + c * c);
+  for (let i = 0; i < n; i++) {
+    const c = slot[i], o = i * S, d = next[c]++ * S, b = cells[rank[c]];
+    for (let q = 0; q < S; q++) sorted[d + q] = data[o + q];
+    const x = data[o + 12], y = data[o + 13], z = data[o + 14];
+    const r = 0.5 * len(len(data[o], data[o + 1], data[o + 2]), len(data[o + 4], data[o + 5], data[o + 6]), len(data[o + 8], data[o + 9], data[o + 10]));
+    if (x - r < b.min[0]) b.min[0] = x - r; if (y - r < b.min[1]) b.min[1] = y - r; if (z - r < b.min[2]) b.min[2] = z - r;
+    if (x + r > b.max[0]) b.max[0] = x + r; if (y + r > b.max[1]) b.max[1] = y + r; if (z + r > b.max[2]) b.max[2] = z + r;
+  }
+  for (const k of cells) { k.c = [(k.min[0] + k.max[0]) / 2, (k.min[1] + k.max[1]) / 2, (k.min[2] + k.max[2]) / 2]; k.r = len(k.max[0] - k.min[0], k.max[1] - k.min[1], k.max[2] - k.min[2]) / 2; }
   data.set(sorted.subarray(0, n * S));
   return { sorted, cells };
 }

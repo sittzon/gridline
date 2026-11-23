@@ -3,8 +3,8 @@
 Goal: the best picture at the highest steady frame rate, with nothing for the player to set. On phones frame rate and
 resolution come before effects. Any dial can be pinned by hand. The controller lives in fieldkit.
 
-Status: investigation and plan, against `95091e3` (2026-11-22). Phase 1 is implemented on branch `adaptive-phase1`
-(2026-11-23); the later phases are not.
+Status: investigation and plan, against `95091e3` (2026-11-22). Phases 1 and 2 are implemented on branch
+`adaptive-phase1` (2026-11-23); the later phases are not.
 
 ## Summary
 
@@ -130,16 +130,19 @@ Measured per frame on the M1 Pro, ~4 ms in total on the desktop path and ~2.3 ms
 
 The desktop and phone columns are different moments and views, but the soldier row shows what a CPU dial can buy.
 
-CPU detail levels, each including the ones before:
+CPU detail levels, each including the ones before (as built in Phase 2, `public/js/detail.js`; rates in Hz):
 
 | Level | Change |
 |---|---|
-| C0 | Everything every frame |
-| C1 | Minimap and world dressing at 30 Hz, out-of-view animation 15 Hz |
-| C2 | Distant animation 30 Hz, ambient particles 70%, foliage cull every other frame |
-| C3 | Today's touch animation rates, minimap 15 Hz, shadow casters nearer |
-| C4 | Only the nearest six rigs at full rate, particle budget halved, mesh detail one band nearer |
-| C5 | Survival: distant animation 10 Hz, no ambient dressing |
+| C0 | Everything every frame (desktop default) |
+| C1 | Out-of-view animation 15 Hz, minimap 30 Hz |
+| C2 | Animation beyond 38 m 30 Hz, minimap 20 Hz, ambient particles 70% |
+| C3 | Today's touch rates at their cheapest: full within 14 m, 15 Hz to 24 m, 7.5 Hz beyond and out of view; minimap 15 Hz; out-of-view shadow casters to 60 m (touch default) |
+| C4 | Only the nearest six rigs at the full rate, ambient 50%, smoke and dust budget halved, mesh detail and wires a band nearer |
+| C5 | Survival: 10 Hz near, 5 Hz beyond, casters to 40 m, minimap 10 Hz, no ambient particles, birds or leaves |
+
+Foliage culling every other frame was dropped: measured at 0.3 ms with its shadow pass, it isn't worth stale culling
+while turning.
 
 Never a dial: simulation and prediction at 60 Hz, input, camera, the player's own weapon, networking, whether a soldier
 or vehicle is drawn at all.

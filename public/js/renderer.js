@@ -1151,19 +1151,68 @@ export class Renderer {
   }
   resetTrees() { for (const f of this.foliage) for (const t of f.list) { t.fall = 0; t.fallTarget = 0; } this.falling.clear(); }
 
+  // The static world as instance lists: buildings and other boxes sorted into 32 m cells (cullStatic draws the cells
+  // in view, cullStaticShadow those under the shadow camera), sandbags, glass, props. Called on every change to what
+  // stands (destruction, lamps): each box's instance is worked out once and kept (boxLooks), so a rebuild is copies,
+  // the cell sort and the uploads.
   updateStatic(visible, extra = []) {
-    const map = this.map;
-    const data = new Float32Array((map.boxes.length + extra.length) * BOX_STRIDE);
+    const map = this.map, S = BOX_STRIDE, bagsOn = this.q.bags !== 0;
+    let L = this.boxLooks;
+    const props = Object.keys(this.propSets).length;   // (until the prop meshes arrive, a container is drawn as a box)
+    if (!L || L.map !== map || L.bagsOn !== bagsOn || L.props !== props || L.kind.length !== map.boxes.length) {
+      L = this.boxLooks = { map, bagsOn, props, kind: new Uint8Array(map.boxes.length), inst: new Float32Array(map.boxes.length * S), bags: new Map() };
+      L.kind.fill(255);   // not worked out yet
+    }
+    const need = map.boxes.length + extra.length;
+    if (!this.staticData || this.staticData.length < need * S) this.staticData = new Float32Array(Math.ceil(need * 1.1) * S);
+    const data = this.staticData;
     let n = 0;
-    const m = mat4.create();
-    const bags = this.bagData || (this.bagData = new Float32Array(this.staticBags.capacity * BOX_STRIDE));
+    const bags = this.bagData || (this.bagData = new Float32Array(this.staticBags.capacity * S));
     let nb = 0;
-    const glass = this.glassData || (this.glassData = new Float32Array(this.glassSet.capacity * BOX_STRIDE));
+    const glass = this.glassData || (this.glassData = new Float32Array(this.glassSet.capacity * S));
     let ng = 0;
     for (const b of map.boxes) {
-      if (b.kind === KIND.GLASS) { if (visible[b.id] && ng < this.glassSet.capacity) { mat4.compose(m, (b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2, 0, 0, 0, b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]); glass.set(m, ng * BOX_STRIDE); glass.set([0.55, 0.62, 0.6, MAT.WINDOW], ng * BOX_STRIDE + 16); ng++; } continue; }
-      if (b.ghost || b.stair || b.sign || b.kind === KIND.DOOR || b.kind === KIND.TRUNK || (b.kind === KIND.POLE && !b.prop) || (b.prop && this.propSets[b.prop]) || b.kind === KIND.BRIDGE || !visible[b.id]) continue;   // trees, lamps, poles, props, signposts' post colliders, bridges (decks, rails, trestle piers): drawn elsewhere
-      if (b.kind === KIND.SANDBAG && this.q.bags !== 0) { nb = this.writeBags(b, bags, nb, m); continue; }   // low preset: plain boxes
+      if (!visible[b.id]) continue;
+      let k = L.kind[b.id];
+      if (k === 1 && (Math.abs(L.inst[b.id * S + 12] - (b.min[0] + b.max[0]) / 2) > 1e-3 || Math.abs(L.inst[b.id * S + 14] - (b.min[2] + b.max[2]) / 2) > 1e-3 || Math.abs(L.inst[b.id * S + 13] - (b.min[1] + b.max[1]) / 2) > 1e-3)) k = 255;   // moved (map.moveBox)
+      if (k === 255) k = L.kind[b.id] = this.boxLook(b, L);
+      if (k === 0) continue;
+      const src = k === 3 ? null : L.inst, o = b.id * S;
+      if (k === 1) { for (let q = 0; q < S; q++) data[n * S + q] = src[o + q]; n++; }
+      else if (k === 2) { const bg = L.bags.get(b.id), c = Math.min(bg.length / S, this.staticBags.capacity - nb); bags.set(c < bg.length / S ? bg.subarray(0, c * S) : bg, nb * S); nb += c; }
+      else if (ng < this.glassSet.capacity) { for (let q = 0; q < S; q++) glass[ng * S + q] = L.inst[o + q]; ng++; }
+    }
+    this.reserveInstances(this.staticBoxes, n + extra.length);
+    this.reserveInstances(this.staticBoxesView, n + extra.length);
+    this.reserveInstances(this.staticShadowView, n + extra.length);
+    for (const e of extra) { data.set(e, n * S); n++; }
+    // sort into 32 m cells so the frustum test (cullStatic) is per cell and each visible cell is one contiguous copy
+    { const { sorted, cells } = buildCells(data, n, S, 32);
+      this.staticSorted = sorted; this.staticChunks = cells;
+      if (!this.staticView || this.staticView.length < n * S) this.staticView = new Float32Array(Math.ceil(n * 1.1) * S); }
+    this.bagCount = nb; this.staticDirtyCull = true;   // uploaded per frame by cullStatic
+    this.uploadInstances(this.staticBagsAll, bags, nb); this.shadowStaticDirty = true;
+    this.uploadInstances(this.glassSet, glass, ng);
+    this.writeProps(visible);
+    this.staticBoxes.count = n;   // (the full list isn't drawn: the views made from staticSorted are)
+  }
+  // A box's look, once: 0 drawn elsewhere (or not at all), 1 a box instance in L.inst, 2 sandbags (L.bags), 3 glass
+  boxLook(b, L) {
+    const S = BOX_STRIDE, m = this.lookM || (this.lookM = mat4.create()), map = this.map;
+    if (b.kind === KIND.GLASS) {
+      mat4.compose(m, (b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2, 0, 0, 0, b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]);
+      L.inst.set(m, b.id * S); L.inst.set([0.55, 0.62, 0.6, MAT.WINDOW], b.id * S + 16);
+      return 3;
+    }
+    if (b.ghost || b.stair || b.sign || b.kind === KIND.DOOR || b.kind === KIND.TRUNK || (b.kind === KIND.POLE && !b.prop) || (b.prop && this.propSets[b.prop]) || b.kind === KIND.BRIDGE) return 0;   // trees, lamps, poles, props, signposts' post colliders, bridges (decks, rails, trestle piers): drawn elsewhere
+    if (b.kind === KIND.SANDBAG && L.bagsOn) {   // low preset: plain boxes
+      const tmp = this.bagTmp || (this.bagTmp = new Float32Array(this.staticBags.capacity * S));
+      const c = this.writeBags(b, tmp, 0, m);
+      L.bags.set(b.id, tmp.slice(0, c * S));
+      return 2;
+    }
+    const data = L.inst, n = b.id;
+    {
       const sx = b.max[0] - b.min[0], sy = b.max[1] - b.min[1], sz = b.max[2] - b.min[2];
       mat4.compose(m, (b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2, 0, 0, 0, sx, sy, sz);
       data.set(m, n * BOX_STRIDE);
@@ -1186,23 +1235,8 @@ export class Renderer {
       else if (b.kind === KIND.SLAB || (b.kind === KIND.FLOOR && b.min[1] > bld?.y0)) { data[o] = 0.34; data[o + 1] = 0.25; data[o + 2] = 0.16; data[o + 3] = MAT.FLOOR; data[n * BOX_STRIDE + 11] = 2; }   // upper floor & stairs: timber
       else if (b.kind === KIND.FLOOR) { const tiles = bld?.tiles ?? (!bld?.barn && (b.building * 7919 % 3) === 0); data[o] = tiles ? 0.42 : 0.36; data[o + 1] = tiles ? 0.4 : 0.27; data[o + 2] = tiles ? 0.36 : 0.18; data[o + 3] = MAT.FLOOR; data[n * BOX_STRIDE + 11] = tiles ? 1 : 0; }
       else { data[o] = 0.56; data[o + 1] = 0.5; data[o + 2] = 0.35; data[o + 3] = MAT.SANDBAG; }
-      n++;
     }
-    this.reserveInstances(this.staticBoxes, n + extra.length);
-    this.reserveInstances(this.staticBoxesView, n + extra.length);
-    this.reserveInstances(this.staticShadowView, n + extra.length);
-    for (const e of extra) { data.set(e, n * BOX_STRIDE); n++; }
-    // sort into 32 m cells so the frustum test (cullStatic) is per cell and each visible cell is one contiguous copy
-    { const { sorted, cells } = buildCells(data, n, BOX_STRIDE, 32);
-      this.staticSorted = sorted; this.staticChunks = cells; this.staticView = new Float32Array(n * BOX_STRIDE); }
-    const gl = this.gl;
-    this.bagCount = nb; this.staticDirtyCull = true;   // uploaded per frame by cullStatic
-    this.uploadInstances(this.staticBagsAll, bags, nb); this.shadowStaticDirty = true;
-    this.uploadInstances(this.glassSet, glass, ng);
-    this.writeProps(visible);
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.staticBoxes.ib);
-    gl.bufferSubData(gl.ARRAY_BUFFER, 0, data, 0, n * BOX_STRIDE);
-    this.staticBoxes.count = n;
+    return 1;
   }
 
   // world props -> per-mesh instance lists (also called on its own when furniture gets nudged)
