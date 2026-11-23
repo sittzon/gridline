@@ -64,7 +64,7 @@ export class Input extends InputDevices {
     this.adsBtn = root.querySelector('.b-ads');
     btn('.b-fire', 'fire'); btn('.b-ads', 'ads'); btn('.b-jump', 'jump'); btn('.b-crouch', 'crouch');
     btn('.b-reload', 'reload'); btn('.b-nade', 'grenade'); btn('.b-weapon', 'weapon'); btn('.b-use', 'use');
-    for (const [selector, code] of [['.b-ping', 'KeyB'], ['.b-aid', 'KeyH']]) {
+    for (const [selector, code] of [['.b-ping', 'KeyB'], ['.b-aid', 'KeyH'], ['.b-menu', 'KeyP']]) {
       root.querySelector(selector).addEventListener('pointerdown', (e) => { e.preventDefault(); this.pressed.add(code); });
     }
   }

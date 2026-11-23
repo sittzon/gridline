@@ -336,6 +336,8 @@ body:has(#menu:not([hidden])) #touch, body:has(#deploy:not([hidden])) #touch { d
 #pause .tabs button.vhover { color: var(--fg); }
 #settings label.vhover { color: var(--fg); }
 
+#touch .b-menu { left: calc(16px + var(--safe-l)); top: 136px; width: 40px; height: 40px; font-size: 13px; letter-spacing: 0; }   /* under the minimap: the pause menu and its settings */
+body:has(#pause:not([hidden])) #touch { display: none; }
 #touch .b-ping, #touch .b-aid { width: 48px; height: 48px; bottom: calc(94px + var(--safe-b)); }
 #touch .b-ping { right: calc(212px + var(--safe-r)); }
 #touch .b-aid { right: calc(268px + var(--safe-r)); }

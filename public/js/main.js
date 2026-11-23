@@ -198,9 +198,16 @@ const settings = {
   fov: Number(localStorage.getItem('bf.fov') || 78),
   volume: Number(localStorage.getItem('bf.vol') ?? 0.8),
   // 30, 40 (desktop) or 60, never above. 40 rather than 45: every third refresh of a 120 Hz display, so evenly
-  // paced there, and halfway between 30 and 60 in frame time (25 ms). Default 40 on desktop, 30 on phones and
-  // tablets; gl.fpsCap is a new key, so an old saved value (bf.fpsCap) doesn't mask the new default
-  fpsCap: ((v) => (v === 30 || v === 60 || (v === 40 && !input.isTouch) ? v : input.isTouch ? 30 : 40))(Number(localStorage.getItem('gl.fpsCap'))),
+  // paced there, and halfway between 30 and 60 in frame time (25 ms). Default 60 on desktop (where 60 stays out of
+  // reach, dynRes falls back to an even divisor of the refresh), 30 on phones and tablets. gl.fps is written only
+  // when the player picks one; gl.fpsCap was written on every join, so only a value other than its old default
+  // (30 touch, 40 desktop) was a choice
+  fpsCap: ((v, old) => {
+    const ok = (f) => f === 30 || f === 60 || (f === 40 && !input.isTouch);
+    if (ok(v)) return v;
+    if (ok(old) && old !== (input.isTouch ? 30 : 40)) return old;
+    return input.isTouch ? 30 : 60;
+  })(Number(localStorage.getItem('gl.fps')), Number(localStorage.getItem('gl.fpsCap'))),
   resMode: localStorage.getItem('bf.resMode') || 'auto',
 };
 $('#name').value = settings.name;
@@ -213,12 +220,18 @@ $('#toggleAim').checked = input.toggleAim;
 if (input.isTouch) $('#fpsCap option[value="40"]')?.remove();   // phones and tablets: 30 or 60 (and the automatic 30 fallback)
 $('#fpsCap').value = String(settings.fpsCap);
 $('#resMode').value = settings.resMode;
+// The resolution setting as the scale on the preset's own 100%: a percentage as it is, a named resolution ('1080p')
+// that many lines whatever the preset's scale (the renderer multiplies by it)
+function modeScale(mode, q, cw, ch) {
+  const s = resScale(mode, cw, ch);
+  return /p$/.test(mode) ? s / presetDensity(q).scale : s;
+}
 // the render-resolution choices name the size they render at on this display (100% = the device's pixel budget)
 function resLabels() {
-  const { dpr, scale } = presetDensity(QUALITY[settings.quality] || QUALITY.high);
+  const q = QUALITY[settings.quality] || QUALITY.high, { dpr, scale } = presetDensity(q);
   const cw = Math.round(innerWidth * dpr), ch = Math.round(innerHeight * dpr), at = (s) => renderSize(cw, ch, scale * s).join('×');
   for (const o of $('#resMode').options) {
-    const s = resScale(o.value, cw, ch);
+    const s = modeScale(o.value, q, cw, ch);
     o.textContent = o.value === 'auto' ? `Auto (hold frame rate) · up to ${at(1)}` : /p$/.test(o.value) ? `${o.value} · ${at(s)}` : `${Math.round(s * 100)}% · ${at(s)}`;
   }
   $('#resMode').title = `100% is ${deviceClass() === 'phone' ? '720p' : deviceClass() === 'tablet' ? '1080p' : '1440p'}'s worth of pixels on this ${deviceClass()}, or the display's own size if smaller`;
@@ -233,21 +246,30 @@ function placeSettings(inPause) {
   if (settingsEl.parentElement !== host) { if (inPause) host.appendChild(settingsEl); else host.insertBefore(settingsEl, $('#install')); }
   if (inPause) settingsEl.open = true;
 }
-function applySettings() {
+// What each control saves when the player changes it. Nothing is saved unless changed, so a saved value is a choice
+// (and a new default reaches everyone who never made one).
+const SAVE = {
+  quality: () => localStorage.setItem('bf.quality', settings.quality), fpsCap: () => localStorage.setItem('gl.fps', settings.fpsCap),
+  resMode: () => localStorage.setItem('bf.resMode', settings.resMode), fov: () => localStorage.setItem('bf.fov', settings.fov),
+  vol: () => localStorage.setItem('bf.vol', settings.volume), sens: () => localStorage.setItem('bf.sens', input.sens),
+  invert: () => localStorage.setItem('bf.invert', input.invertY ? '1' : '0'), toggleAim: () => localStorage.setItem('gl.toggleAim', input.toggleAim ? '1' : '0'),
+};
+// changed: the control the player just changed (null: read them all, save nothing)
+function applySettings(changed = null) {
   settings.quality = $('#quality').value; settings.fov = Number($('#fov').value); settings.volume = Number($('#vol').value);
   settings.fpsCap = Number($('#fpsCap').value); settings.resMode = $('#resMode').value;
   resLabels();
-  localStorage.setItem('gl.fpsCap', settings.fpsCap); localStorage.setItem('bf.resMode', settings.resMode);
-  dynRes.fps30 = false; dynRes.slowSince = 0;   // new settings: aim for what they say again
-  dynRes.reset();
+  if (changed === 'quality' || changed === 'fpsCap' || changed === 'resMode') {   // new graphics settings: aim for what they say again
+    dynRes.fellBack = 0; dynRes.slowSince = 0;
+    dynRes.reset();
+  }
   input.sens = Number($('#sens').value); input.invertY = $('#invert').checked;
   if (input.toggleAim !== $('#toggleAim').checked) { input.toggleAim = $('#toggleAim').checked; input.adsLatch = false; }
-  localStorage.setItem('gl.toggleAim', input.toggleAim ? '1' : '0');
-  localStorage.setItem('bf.quality', settings.quality); localStorage.setItem('bf.fov', settings.fov); localStorage.setItem('bf.vol', settings.volume);
-  localStorage.setItem('bf.sens', input.sens); localStorage.setItem('bf.invert', input.invertY ? '1' : '0');
+  SAVE[changed]?.();
   audio.setVolume(settings.volume);
   if (renderer && renderer.qualityName !== settings.quality) { renderer.setQuality(settings.quality, !G.inGame); G.staticDirty = true; }   // static rebuild: sandbags are bags or boxes per preset
 }
+for (const id of Object.keys(SAVE)) $('#' + id).addEventListener('change', () => applySettings(id));
 
 const envPhys = () => ({ wet: G.env.wet });
 
@@ -2578,7 +2600,6 @@ function frame(now) {
   if (G.mapImageDue) { G.mapImageDue = false; setTimeout(() => hud.buildMapImage(map), 0); }
   perfOverlay(dt, perfT1 - perfT0, performance.now() - perfT1);
   if (G.benchHook) G.benchHook(performance.now() - perfT1);   // BF.bench(): one sample per rendered frame
-  watchBrowserCap(dt, performance.now() - perfT0);
   if (spectating) { titleLine(dt); adaptResolution(dt, performance.now() - perfT0); input.endFrame(); return; }   // title screen: no HUD
 
   for (const [id, mark] of G.marks) {
@@ -2597,7 +2618,7 @@ function frame(now) {
     G.netTextT = 0.5;
     const hh = Math.floor(G.env.time), mm = Math.floor((G.env.time % 1) * 60);
     const wx = G.env.rain > 0.75 ? '⛈' : G.env.rain > 0.1 ? '🌧' : G.env.cloud > 0.7 ? '☁' : night > 0.5 ? '☾' : '☀';
-    G.netText = `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')} ${wx}  ·  wind ${Math.round(G.env.windSpeed)} m/s  ·  ping ${Math.round(net.rtt)} ms  ·  ${Math.round(1 / avgFrame())} fps${renderer.dynScale < 1 ? `  ·  res ${Math.round(renderer.dynScale * 100)}%` : ''}${renderer.relief ? `  ·  fx −${renderer.relief}` : ''}${dynRes.fps30 ? '  ·  30 fps target' : ''}`;
+    G.netText = `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')} ${wx}  ·  wind ${Math.round(G.env.windSpeed)} m/s  ·  ping ${Math.round(net.rtt)} ms  ·  ${Math.round(1 / avgFrame())} fps${renderer.dynScale < 1 ? `  ·  res ${Math.round(renderer.dynScale * 100)}%` : ''}${renderer.relief ? `  ·  fx −${renderer.relief}` : ''}${dynRes.fellBack ? `  ·  ${dynRes.fellBack} fps target` : ''}`;
   }
   hud.update({ ...G, self: s, dt, spreadPx, ads: G.adsT, capture, startTickets: START_TICKETS, netText: G.netText || '', vehicle: inVeh ? vehicleHudInfo(inVeh) : null, prompt: promptText(s, inVeh) });
   const grenades = [];
@@ -2616,7 +2637,7 @@ function frame(now) {
   if ((input.locked && !input.cursor && performance.now() - (G.menuAt || 0) > 500) || !G.alive) { if (G.menuOpen) closeMenu(true); }   // re-captured (clicked back in) or died
   if (G.deadCls !== !G.alive) { G.deadCls = !G.alive; document.body.classList.toggle('dead', !G.alive); }   // hides the aiming HUD for the death cam & deploy view
   const freeMouse = !input.isTouch && input.device !== 'pad' && !input.locked && G.alive && document.activeElement !== hud.el.chatInput;
-  const wantPause = G.menuOpen && G.alive && !input.isTouch && document.activeElement !== hud.el.chatInput && (!input.locked || !!input.cursor);
+  const wantPause = G.menuOpen && G.alive && document.activeElement !== hud.el.chatInput && (!input.locked || !!input.cursor);
   if (pauseEl.hidden === wantPause) { pauseEl.hidden = !wantPause; placeSettings(wantPause); }
   const wantHint = freeMouse && !G.menuOpen && hud.el.deploy.hidden;
   if (unlockHint.hidden === wantHint) unlockHint.hidden = !wantHint;
@@ -3364,44 +3385,37 @@ function estimateSpreadPx(s, fov) {
 
 function avgFrame() { const f = G.frameTimes; return f.length ? f.reduce((a, b) => a + b) / f.length : 1 / 60; }
 
-// the frame-rate cap in force: the setting, or 30 when a touch device fell back to it (dynRes.fps30)
+// the frame-rate cap in force: the setting, or the lower rate dynRes fell back to (dynRes.fellBack)
 function fpsCap() { return dynRes.cap(); }
 // Dynamic resolution and relief (engine/gfx/adaptive.js): the render scale, then RELIEF in renderer.js, steered so
 // frames arrive at the target rate. Phones and tablets: effects go before pixels - on a small screen a low resolution
 // looks worst of all - so the lowest scale rises with how much is still left to switch off, and only the last relief
-// step goes below half; there, when 60 stays out of reach in a game for 15 s, it falls back to a capped 30 for the
-// session (changing the settings aims for 60 again). Desktop: resolution first (down to half), then effects.
+// step goes below half. Desktop: resolution first (down to half), then effects. Both: when 60 stays out of reach
+// in a game for 15 s, it falls back for the session to the fastest even divisor of the refresh below 60 (60 Hz: 30,
+// 120 Hz: 40); changing the graphics settings aims for 60 again. A browser's own limit (power saving) is found and
+// taken as the refresh rather than stripping the picture (onExternal).
 const dynRes = new AdaptiveQuality({
   target: () => renderer,
   auto: () => settings.resMode === 'auto',
-  fixedScale: () => { const c = renderer.canvas, d = presetDensity(renderer.q).dpr; return resScale(settings.resMode, Math.round(c.clientWidth * d), Math.round(c.clientHeight * d)); },
+  fixedScale: () => { const c = renderer.canvas, d = presetDensity(renderer.q).dpr; return modeScale(settings.resMode, renderer.q, Math.round(c.clientWidth * d), Math.round(c.clientHeight * d)); },
   capSetting: () => settings.fpsCap,
   touch: input.isTouch,
   floorFor: (r, q) => (!input.isTouch ? (r >= 8 ? q.scaleFloor || 0.45 : 0.5) : r >= 8 ? q.scaleFloor || 0.45 : r >= 6 ? 0.6 : r >= 3 ? 0.72 : 0.85),
-  fallback: { when: () => G.inGame && G.alive, cap: 30, after: 15000, onSwitch: () => { G.netTextT = 0; } },
+  fallback: { when: () => G.inGame && G.alive, after: 15000, onSwitch: () => { G.netTextT = 0; } },
+  // Browsers throttle pages to 30 fps in power-saving modes (Chrome's Energy Saver on battery, macOS and iOS Low
+  // Power Mode): say so once, rather than leaving the player to blame the graphics settings (lowering them can't help)
+  onExternal: (fps) => {
+    if (!fps || browserCapShown || !G.inGame) return;
+    browserCapShown = true;
+    hud.notice(`FRAME RATE CAPPED AT ${fps} BY THE BROWSER · POWER SAVING / BATTERY MODE`, '#f2c14e', 6, 1);
+  },
 });
+let browserCapShown = false;
 G.frameTimes = dynRes.frameTimes;
 // The deploy screen holds the render scale and relief it came in with: the overview costs nothing like the game,
 // so auto resolution kept stepping there, and each canvas resize could show as a black frame (some window sizes
 // only, where the search never settled).
 function adaptResolution(dt, workMs) { if (G.inGame && !hud.el.deploy.hidden) dynRes.hold(dt); else dynRes.update(dt, workMs); }
-
-// Browsers throttle pages to 30 fps in power-saving modes (Chrome's Energy Saver on battery, macOS Low Power Mode).
-// That shows as frames arriving at a steady ~33 ms while our own frame work takes a fraction of it: say so once,
-// rather than leaving the player to blame the graphics settings (lowering them can't help).
-const capWatch = { n: 0, hits: 0, work: 0, shown: false };
-function watchBrowserCap(dt, workMs) {
-  if (capWatch.shown || !G.inGame || fpsCap() === 30) return;
-  capWatch.n++; capWatch.work = capWatch.work * 0.95 + workMs * 0.05;
-  if (Math.abs(dt * 1000 - 33.33) < 1.2) capWatch.hits++;
-  if (capWatch.n < 240) return;
-  const steady = capWatch.hits / capWatch.n > 0.85, light = capWatch.work < 12;
-  capWatch.n = 0; capWatch.hits = 0;
-  if (steady && light) {
-    capWatch.shown = true;
-    hud.notice('FRAME RATE CAPPED AT 30 BY THE BROWSER · POWER SAVING / BATTERY MODE', '#f2c14e', 6, 1);
-  }
-}
 
 // ---- dev performance overlay (F3): frame/CPU/GPU timings per pass, draw calls, triangles, instance counts ----
 // F3 toggles it; on a phone (no F3) open the page with ?perf in the address
@@ -3433,7 +3447,7 @@ function perfOverlay(dt, simMs, submitMs) {
     `CPU  game+build ${perf.sim.toFixed(2)} ms   render submit ${perf.sub.toFixed(2)} ms`,
     g.ext ? `GPU  ${gms.map(([k, v]) => `${k} ${v.toFixed(2)}`).join('  ')}   = ${gms.reduce((a, [, v]) => a + v, 0).toFixed(2)} ms${gms.reduce((a, [, v]) => a + v, 0) > avg * 1.2 ? '  (unreliable here: exceeds frame time)' : ''}` : 'GPU  timer queries unavailable in this browser',
     renderer.syncProbe ? `GPU (synced) ${Object.entries(renderer.syncMs).map(([k, v]) => `${k} ${v.toFixed(2)}`).join('  ')}   = ${Object.values(renderer.syncMs).reduce((a, b) => a + b, 0).toFixed(2)} ms` : 'GPU (synced): BF.renderer.syncProbe = true',
-    capWatch.shown ? 'browser caps frames at 30 fps (power saving)' : '',
+    `refresh ${(1000 / dynRes.vsync).toFixed(0)} Hz   cap ${fpsCap()}${dynRes.fellBack ? ' (fell back)' : ''}${dynRes.ext ? `   browser caps frames at ${Math.round(1 / dynRes.ext)} fps (power saving)` : ''}`,
     `draws ${st.draws}   tris ${(st.tris / 1e6).toFixed(2)} M   render ${renderer.w}x${renderer.h} (${Math.round(renderer.dynScale * 100)}%)   fx -${renderer.relief || 0}   shadow cache redraws/s ${perfShadowRate()}`,
     `tris/pass  ${Object.entries(renderer.passStats).filter(([, v]) => v.tris > 500).map(([k, v]) => `${k} ${(v.tris / 1e3).toFixed(0)}k`).join('  ')}   soldiers ${charFrame.rows}`,
     'startup  ' + bootLog.filter(([k]) => k !== 'main.js running').map(([k, t]) => `${k.replace(/ \(.*\)/, '')} ${(t / 1000).toFixed(1)}s`).join('  '),
@@ -3582,7 +3596,7 @@ function handleUiKeys() {
   }
   // Esc only frees the mouse (the browser owns that key while captured); P, or Esc again once free, opens the menu
   const escMenu = input.consume('Escape') && !input.locked && performance.now() - input.unlockedAt > 250;
-  if ((input.consume('KeyP') || escMenu) && document.activeElement !== chat && G.alive && !input.isTouch) {
+  if ((input.consume('KeyP') || escMenu) && document.activeElement !== chat && G.alive) {
     if (G.menuOpen) closeMenu();
     else openMenu();
   }
@@ -3674,6 +3688,7 @@ for (const b of document.querySelectorAll('#pause .tabs button')) b.addEventList
   for (const t of document.querySelectorAll('#pause .tab')) t.hidden = t.dataset.tab !== b.dataset.tab;
 });
 $('#resume').addEventListener('click', () => closeMenu());
+if (input.isTouch) $('#pause .tabs button[data-tab="settings"]').click();   // a touch screen has no keys to list: settings first
 // The pause menu keeps the mouse captured when it can: P opens it with the game's own pointer, so going back to the
 // fight needs no new pointer-lock request (Safari shows a "pointer is hidden" banner on every request). Only Esc,
 // which the browser owns, hands the real pointer back.

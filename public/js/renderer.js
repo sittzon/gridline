@@ -558,9 +558,15 @@ export class Renderer {
     if (!prev || prev.shadow !== this.q.shadow) this.createShadowMap(this.nightShadow ? Math.max(512, this.q.shadow >> 1) : this.q.shadow);
     if (!prev || prev.msaa !== this.q.msaa || prev.bloomLevels !== this.q.bloomLevels) this.resize(true);
   }
+  // a level that changes nothing on this preset (the low one has no MSAA or dense grass to give up) is passed over
+  // in the direction of travel: false when there's nothing to change that way
   setRelief(level) {
+    const cur = this.relief || 0, dir = Math.sign(level - cur), base = QUALITY[this.viewPreset || this.qualityName];
     level = Math.max(0, Math.min(RELIEF.length - 1, level));
-    if (level === (this.relief || 0)) return false;
+    if (level === cur) return false;
+    const same = (l) => JSON.stringify(withRelief(base, l)) === JSON.stringify(withRelief(base, cur));
+    while (same(level) && level + dir >= 0 && level + dir < RELIEF.length) level += dir;
+    if (same(level)) return false;
     this.relief = level; this.applyQuality();
     return true;
   }
