@@ -1,6 +1,7 @@
 // Gridline's controls on the engine's devices (engine/input/devices.js: keyboard, mouse and pointer lock, the
 // game-drawn pointer, gamepad, the touch stick and look drag): the bindings, the touch buttons, and the input frame.
 import { BTN } from '/shared/constants.js';
+import { VT } from '/shared/vehicles.js';
 import { InputDevices, PAD } from '/engine/input/devices.js';
 export { PAD };
 
@@ -10,14 +11,14 @@ export const CONTROLS = [
   ['On foot', [
     ['Move', ['W', 'A', 'S', 'D'], ['L-stick']], ['Look', ['Mouse'], ['R-stick']], ['Sprint', ['Shift'], [10]], ['Jump', ['Space'], [0]], ['Crouch', ['C', 'Ctrl'], [1]], ['Prone', ['Z'], [11]],
     ['Fire', ['LMB'], [7]], ['Aim down sights', ['RMB'], [6]], ['Reload', ['R'], [2]], ['Grenade', ['G'], [5]],
-    ['Rifle · launcher · knife', ['1', '2', '3'], [3]], ['Swap rifle / launcher', ['Q'], [3]], ['Enter vehicle · revive', ['E'], [4]], ['Flashlight', ['F'], [15]],
+    ['Rifle · launcher · knife', ['1', '2', '3'], [3]], ['Swap rifle / launcher', ['Q'], [3]], ['Enter vehicle · revive', ['E'], [3, 4]], ['Flashlight', ['F'], [15]],
   ]],
-  ['In a vehicle', [['Exit', ['E'], [4]], ['Switch seat', ['F'], [13]], ['Handbrake (jeep)', ['Space'], [0]], ['Climb · descend (helicopter)', ['Space', 'Ctrl'], [0, 1]]]],
+  ['In a vehicle', [['Exit', ['E'], [3]], ['Switch seat', ['F'], [13]], ['Throttle · brake and reverse (jeep)', ['W', 'S'], [7, 6]], ['Handbrake (jeep)', ['Space'], [0]], ['Climb · descend (helicopter)', ['Space', 'Ctrl'], [0, 1]]]],
   ['Squad', [['Mark objective or danger', ['B', 'MMB'], [14]], ['Request repair or revive', ['H'], [6, 14]]]],
   ['Battle', [['Scoreboard', ['Tab'], [8]], ['Map', ['M'], []], ['Chat', ['Enter'], []], ['Free the mouse', ['Esc'], []], ['This menu', ['P'], [9]], ['Performance overlay', ['F3'], []]]],
 ];
 // which pad button does what a keyboard key does, for hint key caps (E: use, F in a vehicle: seat, ...)
-const PAD_FOR_KEY = { Space: 0, C: 1, Ctrl: 1, R: 2, Q: 3, 1: 3, 2: 3, 3: 3, E: 4, G: 5, RMB: 6, LMB: 7, Tab: 8, P: 9, Esc: 9, Shift: 10, Z: 11, F: 13, Enter: 0 };
+const PAD_FOR_KEY = { Space: 0, C: 1, Ctrl: 1, R: 2, Q: 3, 1: 3, 2: 3, 3: 3, E: 3, G: 5, RMB: 6, LMB: 7, Tab: 8, P: 9, Esc: 9, Shift: 10, Z: 11, F: 13, Enter: 0 };
 // touch equivalents for hint key caps: the label of the button that does it
 const TOUCH_LABEL = { E: 'USE', R: 'R', G: 'G', Space: 'JUMP', C: 'CRCH', Ctrl: 'CRCH', Z: 'hold CRCH', Q: '⇄', 1: '⇄', 2: '⇄', 3: '⇄', B: 'PING', H: 'AID', M: 'MAP', Tab: 'SCORE', P: 'II', Esc: 'II', LMB: 'FIRE', RMB: 'AIM', Enter: 'DEPLOY' };
 const touchLabel = (key, inVehicle) => (key === 'F' ? (inVehicle ? 'SEAT' : 'LAMP') : TOUCH_LABEL[key]);
@@ -130,15 +131,27 @@ export class Input extends InputDevices {
   // on a touch screen, off the pad: the touch overlay and its button names again
   leavePad() { if (this.device === 'pad') { this.device = 'kbm'; this.onDevice?.(this.device); } }
   padGame(g, b, edge) {
+    // driving a jeep (driveType, set by main.js): RT is the throttle and LT brakes and reverses, analog, as in a racing
+    // game (the left stick still steers, and drives while the triggers rest). The jeep's driver has no gun.
+    const drive = this.driveType === VT.JEEP;
+    if (drive) {
+      const val = (i) => g.buttons[i]?.value ?? (b(i) ? 1 : 0), t = val(7) - val(6);
+      if (Math.abs(t) > 0.05) this.gp.mz = t;
+    }
     if (edge(14)) this.pressed.add(b(6) ? 'KeyH' : 'KeyB');
-    if (b(7)) this.gp.buttons |= BTN.FIRE;
-    if (b(6)) this.gp.buttons |= BTN.ADS;
+    if (b(7) && !drive) this.gp.buttons |= BTN.FIRE;
+    if (b(6) && !drive) this.gp.buttons |= BTN.ADS;
     if (b(0)) this.gp.buttons |= BTN.JUMP;
     if (b(2)) this.gp.buttons |= BTN.RELOAD;
     if (this.toggleRun) { if (edge(10)) this.runLatch = !this.runLatch; }                  // L3: run on/off
     else if (b(10)) this.gp.buttons |= BTN.SPRINT;
     if (b(5)) this.gp.buttons |= BTN.GRENADE;
+    // Y: in and out of vehicles, doors and revive where there's one to use (useTarget, from the prompt line, or in a
+    // vehicle), else the weapon swap. LB and D-pad up always use.
+    const yUses = this.inVehicle || this.useTarget;
     if (b(12) || b(4)) this.gp.buttons |= BTN.USE;
+    if (b(3) && (yUses || this.yUse)) { this.gp.buttons |= BTN.USE; this.yUse = true; }   // (held: stays use until let go)
+    else this.yUse = false;
     if (b(13)) this.gp.buttons |= BTN.SEAT;
     if (this.inVehicle) { if (b(1)) this.gp.buttons |= BTN.CROUCH; }   // helicopter: hold to descend
     else {
@@ -146,7 +159,8 @@ export class Input extends InputDevices {
       if (edge(11)) { this.proneToggle = !this.proneToggle; this.crouchToggle = false; this.runLatch = false; }   // RS click: prone on/off, like Z
       if (edge(15)) this.pressed.add('KeyF');                                              // D-pad right: flashlight
     }
-    if (edge(3)) this.weapon = (this.weapon + 1) % 3;
+    if (edge(3) && !yUses) this.weapon = (this.weapon + 1) % 3;   // Y: rifle, launcher, knife
+    if (edge(2)) this.pressed.add('PadX');   // (the deploy screen: request revive)
     if (b(8)) { this.keys.add('Tab'); this.keys.add('PadTab'); }                           // View held: scoreboard
     else if (this.keys.has('PadTab')) { this.keys.delete('PadTab'); this.keys.delete('Tab'); }
   }

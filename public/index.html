@@ -54,16 +54,16 @@
     <canvas id="deployMap"></canvas>
     <div class="panel reg">
       <div id="sheetName"></div>
-      <header><h2>DEPLOY</h2><span id="teamTag"></span><button id="teamSwitch" class="ghost">Switch team</button><button id="deployMenu" class="ghost" aria-label="Menu and settings">Menu</button></header>
-      <div class="squadRow"><label for="squadPick">Squad</label><select id="squadPick"></select><button id="requestRevive" class="ghost" hidden>Request revive</button></div>
-      <div class="sect">Class</div>
+      <header><h2>DEPLOY</h2><span id="teamTag"></span><button id="teamSwitch" class="ghost" data-pad="3">Switch team</button><button id="deployMenu" class="ghost" aria-label="Menu and settings" data-pad="9">Menu</button></header>
+      <div class="squadRow"><label for="squadPick" data-pad="15">Squad</label><select id="squadPick"></select><button id="requestRevive" class="ghost" data-pad="2" hidden>Request revive</button></div>
+      <div class="sect" data-pad="4,5">Class</div>
       <div id="classPick">
         <button data-cls="0">RIFLEMAN</button>
         <button data-cls="1">MEDIC</button>
         <button data-cls="2">ENGINEER</button>
       </div>
       <p id="classRole"></p>
-      <div class="sect">Spawn point</div>
+      <div class="sect" data-pad="12,13">Spawn point</div>
       <div id="spawnList" role="listbox"></div>
       <div class="info"></div>
       <button id="deployBtn" class="primary">DEPLOY <kbd>Enter</kbd></button>
@@ -80,8 +80,8 @@
   <div id="pause" hidden>
     <div class="panel reg small">
       <h2>PAUSED</h2>
-      <button id="resume" class="primary">RESUME</button>
-      <nav class="tabs"><button data-tab="controls" class="on">Controls</button><button data-tab="settings">Settings</button></nav>
+      <button id="resume" class="primary" data-pad="1">RESUME</button>
+      <nav class="tabs"><button data-tab="controls" class="on" data-pad="4">Controls</button><button data-tab="settings" data-pad="5">Settings</button></nav>
       <div id="controlsSheet" class="tab" data-tab="controls"></div>
       <div id="pauseSettings" class="tab" data-tab="settings" hidden></div>
       <button id="leave" class="ghost">Leave battle</button>

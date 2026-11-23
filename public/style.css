@@ -330,15 +330,21 @@ body:has(#menu:not([hidden])) #touch, body:has(#deploy:not([hidden])) #touch { d
   #coach { top: calc(64px + var(--safe-t, 0px)); bottom: auto; font-size: 11px; gap: 12px; }   /* clear of the buttons */
   #vehHud { top: 130px; bottom: auto; width: 200px; }
   #prompt kbd, #coach kbd { font-size: 10px; letter-spacing: .06em; }   /* the touch button's own label (input.label) */
-  .primary kbd { display: none; }
+  body:not(.pad) .primary kbd { display: none; }   /* (a controller on a phone: its buttons shown) */
 }
 
 /* the game's own pointer in menus opened while the mouse stays captured (no pointer-lock banners on resume) */
 #vcursor { position: fixed; left: 0; top: 0; width: 18px; height: 24px; margin: -1px 0 0 -1px; pointer-events: none; z-index: 100;
   background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 24'%3E%3Cpath d='M1 1v19l5-5 3.5 7.5 3-1.4L9 13.8h7z' fill='%23e9ece4' stroke='%230b0f0d' stroke-width='1.4' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat; will-change: transform; }
+/* a controller in use (body.pad, set in main.js padCaps): no mouse pointer, the browser's or the game's; moving the mouse brings it back */
+body.pad, body.pad * { cursor: none !important; }
+body.pad #vcursor { display: none; }
 /* gamepad focus in menus: the control the pad's A button would press */
 .pfocus { outline: 2px solid var(--accent); outline-offset: -2px; }   /* inside the edge: scrolling lists clip anything outside */
 .primary.pfocus { outline-color: var(--fg); }
+/* fields keep their own outline off (#menu input, #settings select): the pad's highlight must still show */
+input.pfocus, select.pfocus { outline: 2px solid var(--accent) !important; outline-offset: 2px; border-color: var(--accent) !important; }
+label:has(> .pfocus) { color: var(--fg) !important; }
 .ghost.vhover { border-color: var(--fg); }
 .primary.vhover { filter: brightness(1.08); }
 #pause .tabs button.vhover { color: var(--fg); }

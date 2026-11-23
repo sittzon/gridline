@@ -1663,7 +1663,7 @@ function reconcile(ack) {
     const fresh = !G.predVeh || wasVeh !== s.veh;
     const old = G.predVeh ? [G.predVeh.x, G.predVeh.y, G.predVeh.z] : null;
     if (fresh) {
-      G.predVeh = copyVehicle({}, G.serverVeh); G.prevVeh = copyVehicle({}, G.serverVeh); G.vehVisOff = [0, 0, 0]; input.inVehicle = true; G.lastSeat = s.seat;
+      G.predVeh = copyVehicle({}, G.serverVeh); G.prevVeh = copyVehicle({}, G.serverVeh); G.vehVisOff = [0, 0, 0]; input.inVehicle = true; input.adsLatch = false; G.lastSeat = s.seat;
       // climbed in from on foot: look where the vehicle points (the enter animation turns the view there too), so
       // the mouse/stick starts from the vehicle's heading instead of wherever the soldier was facing
       if (wasVeh < 0) { hintUsed('enter'); input.yaw = G.serverVeh.yaw; input.pitch = G.serverVeh.type === VT.HELI ? -0.05 : -0.08; }
@@ -2017,6 +2017,7 @@ function clientTick(renderTick) {
   // Zeroing the sent input keeps prediction exact; the server just sees a driver who isn't pressing anything yet.
   const frozen = document.activeElement === hud.el.chatInput || (G.camTrans?.kind === 'enter' && G.pred.veh >= 0);
   const buttons = G.phase !== 0 || frozen ? 0 : smp.buttons;
+  G.aimHeld = !!(buttons & BTN.ADS);   // (in a tank: the view zooms)
   // dry rifle: pulling the trigger with nothing left in it (or in reserve) draws the knife. Not the launcher: an
   // empty launcher stays in hand (switching is the player's call)
   { const s0 = G.pred, w0 = input.weapon;
@@ -2259,6 +2260,7 @@ function frame(now) {
   G.frame++;
   const spectating = !G.inGame && G.spectating && net.state !== 'idle' && (net.snaps.length > 1 || !!G.snapA);   // title screen watching the live battle (keeps rolling while Deploy reconnects)
   input.blockGame = G.menuOpen || !G.inGame;   // a menu (pause or title) has the pad, not the soldier
+  input.driveType = G.alive && G.predVeh && G.pred.seat === 0 ? G.predVeh.type : -1;   // (a pad drives a jeep on the triggers)
   input.pollGamepad(dt);
   if (input.device === 'pad') {   // the pad works whichever menu is up
     if (G.menuOpen) padMenu.update($('#pause .panel'), $('#resume'));
@@ -2463,6 +2465,9 @@ function frame(now) {
   const fovBase = (settings.fov * Math.PI) / 180;
   let fov = lerp(fovBase, s.weapon === 0 ? fovBase * 0.62 : fovBase * 0.8, G.adsT) * (1 + 0.06 * G.sprintT);
   if (inVeh && VDEF[inVeh.type].seats[s.seat].cam === 'chin') fov = fovBase * 0.85;
+  // in a tank, aim zooms the view a little (the cannon and the roof gun alike); eased, visual only
+  G.vehZoomT = (G.vehZoomT || 0) + ((inVeh && inVeh.type === VT.TANK && G.aimHeld ? 1 : 0) - (G.vehZoomT || 0)) * Math.min(1, dt * 10);
+  if (G.vehZoomT > 0.001) fov *= lerp(1, 0.72, G.vehZoomT);
   if (deathFov) fov = deathFov;
   if (spawnK < 1) fov = lerp(OVERHEAD_FOV, fov, spawnK);
   // ---- entering / leaving a vehicle: the camera climbs in or out, then fades through black (~1 s, local only) ----
@@ -2691,7 +2696,9 @@ function frame(now) {
     const wx = G.env.rain > 0.75 ? '⛈' : G.env.rain > 0.1 ? '🌧' : G.env.cloud > 0.7 ? '☁' : night > 0.5 ? '☾' : '☀';
     G.netText = `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')} ${wx}  ·  wind ${Math.round(G.env.windSpeed)} m/s  ·  ping ${Math.round(net.rtt)} ms  ·  ${Math.round(1 / avgFrame())} fps  ·  ${renderer.w}×${renderer.h}${renderer.relief ? `  ·  fx −${renderer.relief}` : ''}${cpu.level ? `  ·  C${cpu.level}` : ''}`;
   }
-  hud.update({ ...G, self: s, dt, spreadPx, ads: G.adsT, capture, startTickets: START_TICKETS, netText: G.netText || '', vehicle: inVeh ? vehicleHudInfo(inVeh) : null, prompt: promptText(s, inVeh) });
+  const prompt = promptText(s, inVeh);
+  input.useTarget = prompt.some((a) => a.key === 'E');   // (a pad's Y uses it instead of swapping weapons)
+  hud.update({ ...G, self: s, dt, spreadPx, ads: G.adsT, capture, startTickets: START_TICKETS, netText: G.netText || '', vehicle: inVeh ? vehicleHudInfo(inVeh) : null, prompt });
   const grenades = [];
   for (const pr of G.projs) if (pr.type === PROJ.GRENADE) grenades.push(pr);
   const vehList = [...G.vehicles.values()];
@@ -3710,6 +3717,7 @@ function handleUiKeys() {
       if (select.options.length) { select.selectedIndex = (select.selectedIndex + 1) % select.options.length; net.sendSquad(Number(select.value)); }
     }
     if (input.consume('PadY')) net.sendTeam(1 - G.team);
+    if (input.consume('PadX') && canRequestRevive()) requestAid();
   }
   // Esc only frees the mouse (the browser owns that key while captured); P, or Esc again once free, opens the menu
   const escMenu = input.consume('Escape') && !input.locked && performance.now() - input.unlockedAt > 250;
@@ -3792,7 +3800,20 @@ function controlsSheet() {
     .filter((r) => !pad || (r[2] && r[2].length))
     .map(([what, keys, padb]) => `<div class="row"><span>${what}</span><span class="keys">${pad ? padb.map((b) => cap(input.padLabel(b), true, typeof b === 'number' && b < 4)).join('') : keys.map((k) => cap(k)).join('')}</span></div>`).join('')).join('');
 }
+// a controller in use: the menu controls carry the pad button that works them (data-pad: button indices)
+const padCap = (i) => `<kbd class="pad${i < 4 ? ' face' : ''}">${input.padLabel(i)}</kbd>`;
+function padCaps() {
+  const pad = input.device === 'pad';
+  document.body.classList.toggle('pad', pad);
+  for (const el of document.querySelectorAll('[data-pad]')) {
+    el.dataset.text ??= el.textContent;
+    if (!pad) { el.textContent = el.dataset.text; continue; }
+    el.innerHTML = el.dataset.pad.split(',').map((i) => padCap(Number(i))).join('') + ' ';
+    el.append(el.dataset.text);
+  }
+}
 function refreshKeyHints() {
+  padCaps();
   controlsSheet();
   hud.el.deployBtn.innerHTML = `DEPLOY ${kbd('Enter')}`;
   pickClass(settings.cls);
