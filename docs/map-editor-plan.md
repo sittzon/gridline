@@ -360,11 +360,11 @@ Days are rough estimates for one developer, not measurements.
 | 1 | Split `createMap` into generate and runtime; `.glmap` read and write | done (`95091e3`) | - |
 | 2 | Saved maps as levels: file keys, load and validate at start, Dockerfile | done: a saved map in the rotation, predicted exactly (`test/savedmaps.test.js`, `test/prediction.test.js`) | - |
 | 3 | Local 3D editor: camera, picking, gizmos, seed init, save and load, flags, HQs, spawns, validator, playtest | done: a seed edited in 3D, saved and played; parity with the game's view (`tools/editor/`, `test/editor.test.js`) | - |
-| 4 | Objects: houses (from the spike), the other builders, catalogue | deleting any object changes nothing else | 6-9 |
+| 4 | Objects: houses (from the spike), the other builders, catalogue | partly done: any object can be taken away and nothing else changes (all 103 maps); houses move, turn and come from a catalogue. Left: moving the other builders' structures (oil field, fort, radar, cable cars, masts, jetties) and single props, which still can only be taken away | 3-5 |
 | 5 | Terrain brushes, roads, bridges, bot paths and overlays | a new road with a bridge, driven by bots | 6-9 |
 | 6 | Scatter brush, multi-select, undo and workflow polish | a map made start to finish in the editor | 3-5 |
 
-About 15-23 days remain (rows 4-6).
+About 12-19 days remain (rows 4-6).
 The risk left is phase 4's other structures (oil field, fort, cable cars, bridges): only houses have been tried.
 
 ## Not verified

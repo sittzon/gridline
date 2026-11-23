@@ -3087,15 +3087,15 @@ function writeDoors(dt, eye) {
     const [mx, my, mz] = doorMid(d);
     if (Math.hypot(mx - eye[0], mz - eye[2]) > 110) continue;
     const out = writerFor(mx, my, mz, 1.3); if (!out) continue;
-    const dx = d.axis === 'x' ? 1 : 0, dz = d.axis === 'x' ? 0 : 1, y0 = Math.atan2(-dz, dx);
+    const dx = d.axis === 'x' ? 1 : 0, dz = d.axis === 'x' ? 0 : 1, y0 = Math.atan2(-dz, dx) + (d.hingeHi ? Math.PI : 0), hinge = d.hingeHi ? d.a1 - 0.02 : d.a0 + 0.02;   // (hingeHi: a door turned with its house, hinged at the high end)
     if (d.sgn === undefined) {   // which way round the hinge is into the house
       const nx = d.axis === 'x' ? 0 : d.inward, nz = d.axis === 'x' ? d.inward : 0;
       d.sgn = (-Math.sin(y0) * nx - Math.cos(y0) * nz) >= 0 ? 1 : -1;
     }
     const e = d.ang * d.ang * (3 - 2 * d.ang), yaw = y0 + d.sgn * e * 1.66;
-    const hx = d.axis === 'x' ? d.a0 + 0.02 : d.c, hz = d.axis === 'x' ? d.c : d.a0 + 0.02;
+    const hx = d.axis === 'x' ? hinge : d.c, hz = d.axis === 'x' ? d.c : hinge;
     mat4.compose(doorM, hx, d.y, hz, yaw, 0, 0, 1, 1, 1);
-    const W = DOOR_W - 0.05, H = DOOR_H - 0.12, col = DOOR_COLS[d.id % DOOR_COLS.length];
+    const W = DOOR_W - 0.05, H = DOOR_H - 0.12, col = DOOR_COLS[(d.col ?? d.id) % DOOR_COLS.length];   // (col: a door that kept its colour when one before it was taken away)
     const dark = [col[0] * 0.72, col[1] * 0.72, col[2] * 0.72];
     out.box(doorM, W / 2, H / 2, 0, W, H, 0.055, col, MAT.TIMBER);                                      // planked leaf
     for (const sd of [-1, 1]) {

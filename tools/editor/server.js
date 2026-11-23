@@ -28,6 +28,7 @@ import { LIMITS } from '../../server/mapcheck.js';
 import { Doc, Conflict } from './document.js';
 import { Refused } from './model.js';
 import { Playtest } from './playtest.js';
+import { CATALOGUE } from './houses.js';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url)), HERE = fileURLToPath(new URL('.', import.meta.url));
 export const TOKEN_HEADER = 'x-gridline-editor';
@@ -76,8 +77,9 @@ export async function createEditor({ port = 8092, host = '127.0.0.1', dir = MAPS
   const state = (more = {}) => ({ ok: true, ...doc.state(), hash: game.mapFile.hash, round: game.round, playing: play.url, ...more });
   const reads = {
     state: () => state(),
+    objects: () => ({ ok: true, hash: game.mapFile.hash, ...doc.built.owners }),
     catalog: () => ({
-      ok: true, maps: doc.list(), levels: AUTHORED_LEVELS.map(({ key, name }) => ({ key, name })), limits: LIMITS,
+      ok: true, houses: Object.entries(CATALOGUE).map(([key, c]) => ({ key, name: c.name, w: c.w, d: c.d })), maps: doc.list(), levels: AUTHORED_LEVELS.map(({ key, name }) => ({ key, name })), limits: LIMITS,
       biomes: Object.values(BIOMES).filter((b) => !b.planned).map((b) => ({ key: b.key, name: b.name, size: b.size ?? 400 })),
     }),
   };

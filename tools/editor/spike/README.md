@@ -4,6 +4,10 @@ A throwaway that answers one question: can one object of a generated map be edit
 (Yes: `docs/map-editor-plan.md`, "The spike".) It changes no game file: `patches.js` patches three client modules in
 memory as the server sends them. Its base is the map file the server built. It saves nothing.
 
+Superseded by the editor itself (`tools/editor/`, `npm run editor`), which carries over its model, transforms and the
+game changes in `patches.js` (now in the game: placed houses' trim, door hinges and colours, floor tiles). Its server no
+longer starts, since those patches' anchors have changed; its tests still run.
+
     node tools/editor/spike/server.js [level]        # then http://localhost:8091 (PORT); level: east-glen, 18, 42@desert ...
     node --test tools/editor/spike/spike.test.js    # about 4 min
 

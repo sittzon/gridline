@@ -111,7 +111,7 @@ export class View {
   }
   // the first solid thing under the pointer
   hit(cx, cy) {
-    const d = this.ray(cx, cy), hit = this.map.raycast(...this.pos, ...d, 900, true);
+    const d = this.ray(cx, cy), hit = this.map.raycast(...this.pos, ...d, 900);   // (trunks too: a tree can be picked)
     return hit.kind ? { box: hit.box, at: this.pos.map((v, i) => v + d[i] * hit.t) } : null;
   }
   project(x, y, z) { return this.BF.renderer.project(x, y, z, {}); }

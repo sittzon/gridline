@@ -8,11 +8,14 @@
 //
 // Box ids never move, because looks hang off them (sandbag bulges, tiles): a removed box stays as a dead, buried
 // one in map.dormant and new ones go at the end.
-import { KIND, ROAD_HALF } from '../../shared/map.js';
+import { KIND, ROAD_HALF, liveMap } from '../../shared/map.js';
 import { decodeMap } from '../../shared/mapfile.js';
 import { FLAG } from '../../shared/constants.js';
 import { VT, VDEF } from '../../shared/vehicles.js';
 import { LIMITS, TITLE } from '../../server/mapcheck.js';
+import { objectsOf, takeAway } from './objects.js';
+import { placeHouses, catalogueHouse, shapeOf, CATALOGUE } from './houses.js';
+import { mapRefs } from './refs.js';
 
 export const YARD = { inner: 20, outer: 32, clear: 26 };          // an HQ's levelled yard (as generated)
 export const PAD = { inner: FLAG.radius, outer: 22, clear: FLAG.radius };  // a flag's, where it's asked to level the ground
@@ -21,9 +24,12 @@ const DEPOT = 30;          // a vehicle parked this near its HQ goes along when 
 const HOME = 0.05;         // dropped this near where it came from, it's home: exactly
 const NEAR_NODE = FLAG.radius;   // moved no further than this, a flag keeps its road
 const SCATTER = new Set(['fern', 'log', 'stump', 'rock_a', 'rock_b', 'rock_c']);
+const UNLINKED = new Set(['fence', 'tpole']);   // props whose box doesn't point back at them
 const WHAT = { flag: 'flag', hq: 'HQ', spawn: 'vehicle' };
 
 export class Refused extends Error {}
+// which object a list entry came from (a symbol: the map file never sees it)
+export const OWNER = Symbol('owner');
 const refuse = (why) => { throw new Refused(why); };
 const d2 = (ax, az, bx, bz) => (ax - bx) ** 2 + (az - bz) ** 2;
 const dist = (ax, az, bx, bz) => Math.sqrt(d2(ax, az, bx, bz));
@@ -59,16 +65,22 @@ export function openBase(bytes) {
     ammo: crates(h, 10.8),
   }));
   const flag = D.flags.map((f) => ({ ammo: crates(f, 11.8) }));
+  // what's edited as a gameplay point or a road, not taken away as an object
+  const fixed = new Set([...D.flags.flatMap((f) => [f.baseId, f.poleId]), ...[...hq, ...flag].flatMap((g) => g.ammo.map((i) => D.ammo[i].boxId)),
+    ...hq.flatMap((g) => g.bags.flatMap((w) => D.bagWalls[w].segs.map((s) => s.id))), ...D.bridges.flatMap((br) => [...br.deck, ...br.piers, ...br.deck.flatMap((id) => D.boxes[id].rails ?? [])])]);
+  const objects = objectsOf(D, { boxes: fixed });
+  for (const o of objects.list) if (o.kind === 'house') o.shape = shapeOf(o.lists.buildings.map((i) => D.buildings[i]), o.boxes.map((id) => D.boxes[id]));
   const edits = Object.freeze({
+    gone: [], at: {}, added: [],
     flags: D.flags.map((f, i) => ({ from: i, x: f.x, z: f.z, title: f.title, level: false })),
     hqs: D.hqs.map((h) => ({ x: h.x, z: h.z })),
     spawns: D.vehicleSpawns.map((v, i) => ({ from: i, type: v.type, team: v.team, x: v.x, z: v.z, yaw: v.yaw, field: !!v.field })),
   });
-  return { bytes, hq, flag, edits, at: { flag: edits.flags, hq: edits.hqs, spawn: edits.spawns }, half: D.half };
+  return { bytes, hq, flag, edits, objects, live: liveMap(decodeMap(bytes)), biome: D.biome, seed: D.seed, boxCount: D.boxes.length, at: { flag: edits.flags, hq: edits.hqs, spawn: edits.spawns }, half: D.half };
 }
 
 // ---------------- operations ----------------
-const listOf = { flag: 'flags', hq: 'hqs', spawn: 'spawns' };
+const listOf = { flag: 'flags', hq: 'hqs', spawn: 'spawns', object: 'gone' };
 const number = (v, what, lo = -1000, hi = 1000) => (typeof v === 'number' && v >= lo && v <= hi ? v : refuse(`${what}: not a number from ${lo} to ${hi}`));
 function home(origin, x, z) {
   return origin && Math.abs(x - origin.x) < HOME && Math.abs(z - origin.z) < HOME ? [origin.x, origin.z] : [x, z];
@@ -77,8 +89,32 @@ function home(origin, x, z) {
 // op: { do, kind: 'flag' | 'hq' | 'spawn', i, ... }
 //   move x z · turn yaw · home · remove · add x z (type team yaw) · set (title, level | type, team, field)
 export function applyOp(base, edits, op) {
-  if (!op || typeof op !== 'object' || !Object.hasOwn(listOf, op.kind)) refuse('no such thing to edit');
-  const { kind } = op, key = listOf[kind], list = edits[key].slice(), next = { ...edits, [key]: list };
+  if (!op || typeof op !== 'object' || !(Object.hasOwn(listOf, op.kind) || (op.kind === 'house' && op.do === 'add'))) refuse('no such thing to edit');
+  const { kind } = op, key = listOf[kind] ?? 'added', list = edits[key].slice(), next = { ...edits, [key]: list };
+  if (kind === 'house' && op.do === 'add') {   // from the catalogue
+    if (!Object.hasOwn(CATALOGUE, op.house)) refuse('no such house in the catalogue');
+    const n = edits.added.reduce((m, a) => Math.max(m, Number(a.uid.slice(6)) + 1), 0), seed = (Math.imul(n + 1, 2654435761) ^ base.seed) >>> 0;
+    const s = shapeOf(catalogueHouse(op.house, seed, base.biome).buildings, catalogueHouse(op.house, seed, base.biome).boxes);
+    const at = pose(Math.round(number(op.x, 'x') - s.px), Math.round(number(op.z, 'z') - s.pz), op.turns ?? 0);
+    return { ...edits, added: [...edits.added, { uid: `added:${n}`, house: op.house, seed, at }] };
+  }
+  if (kind === 'object') {   // remove: taken away whole · restore: put back as it was · move: a house, in whole metres and quarter turns
+    const added = edits.added.findIndex((a) => a.uid === op.uid), o = base.objects.byUid.get(op.uid), at = list.indexOf(op.uid);
+    if (!o && added < 0) refuse('no such object');
+    if (op.do === 'move') {
+      if (added < 0 && o.kind !== 'house') refuse('only houses move yet');
+      if (at >= 0) refuse('it’s gone');
+      const to = pose(op.dx, op.dz, op.turns);
+      if (added >= 0) return { ...edits, added: edits.added.map((a, i) => (i === added ? { ...a, at: to } : a)) };
+      const moved = { ...edits.at };
+      if (to.dx || to.dz || to.turns) moved[op.uid] = to; else delete moved[op.uid];   // home: not an edit
+      return { ...edits, at: moved };
+    }
+    if (added >= 0) { if (op.do !== 'remove') refuse('no such operation'); return { ...edits, added: edits.added.filter((_, i) => i !== added) }; }
+    if (op.do === 'remove') { if (at >= 0) refuse('it’s gone already'); list.push(op.uid); const moved = { ...edits.at }; delete moved[op.uid]; next.at = moved; return next; }
+    if (op.do === 'restore') { if (at < 0) refuse('it’s still there'); list.splice(at, 1); return next; }
+    return refuse('no such operation');
+  }
   if (op.do === 'add') {
     const x = number(op.x, 'x'), z = number(op.z, 'z');
     if (kind === 'hq') refuse('a map has two HQs');
@@ -146,6 +182,11 @@ export function applyOp(base, edits, op) {
   return refuse('no such operation');
 }
 
+function pose(dx, dz, turns) {
+  if (![dx, dz].every((v) => Number.isInteger(v) && Math.abs(v) <= 2000) || ![0, 1, 2, 3].includes(turns)) refuse('a house moves by whole metres and quarter turns');
+  return { dx, dz, turns };
+}
+
 // ---------------- the ground ----------------
 function ground(D, H) {
   const N = D.res + 1, C = D.cell, half = D.half, cl = (v) => Math.max(0, Math.min(D.res, v));
@@ -187,7 +228,9 @@ function blocker(D, b) {
 // isn't judged (stock maps have their oddities), only what's placed and what it lands on.
 export function compile(base, edits) {
   const D = decodeMap(base.bytes), G0 = ground(D, D.heights.slice()), G = ground(D, D.heights);
-  const dead = new Set(D.dormant), bury = new Set();
+  const dead = new Set(D.dormant), away = takeAway(D, base.objects, edits.gone), bury = new Set(away.bury);
+  for (const k of ['bushes', 'props', 'wires', 'plots']) D[k].forEach((e, i) => { e[OWNER] = base.objects.of[k][i]; });
+  houses(D, base, edits, away);
   const changed = { flags: [], hqs: [] };
   edits.hqs.forEach((h, i) => { const o = base.at.hq[i]; if (h.x !== o.x || h.z !== o.z) changed.hqs.push({ ...h, i, old: D.hqs[i] }); });
   edits.flags.forEach((f, i) => {
@@ -432,14 +475,45 @@ export function compile(base, edits) {
   for (const k of ['oil', 'radar']) if (D[k]) { const o = D.flags[D[k].flag]; D[k].flag = still(D[k].flag, o.x, o.z); }
   for (const fm of D.farms) if (fm.flag >= 0) fm.flag = now.get(fm.flag) ?? -1;
   D.flags = flags;
+  for (const i of away.drop.ammo) lostAmmo.add(i);
+  away.apply();
   if (lostAmmo.size) D.ammo = D.ammo.filter((_, i) => !lostAmmo.has(i));
-  for (const id of bury) {
-    if (dead.has(id)) continue;
+  // a box knows its prop as that very object, whatever was copied on the way
+  const propOf = new Map(D.props.filter((p) => p.boxId >= 0).map((p) => [p.boxId, p]));
+  for (const b of D.boxes) {
+    if (propOf.has(b.id) && !UNLINKED.has(propOf.get(b.id).t)) b.propObj = propOf.get(b.id);   // (as the generator links them)
+    else delete b.propObj;
+  }
+  for (const id of bury) {   // dead, buried, and still holding its id
     D.boxes[id] = { id, min: [0, -99, 0], max: [0.01, -98.99, 0.01], kind: KIND.POLE, hp: 0, maxHp: 0, destructible: false, building: -1, color: null };
-    D.dormant.push(id);
+    if (!dead.has(id)) D.dormant.push(id);
   }
   return D;
 }
+
+// moved houses, and the catalogue's put down: their parts appended after everything the base has, ids and all
+function houses(D, base, edits, away) {
+  const moves = [];
+  for (const [uid, at] of Object.entries(edits.at)) {
+    const o = base.objects.byUid.get(uid), L = o.lists;
+    moves.push({ uid, label: o.label, o: o.shape, at, boxes: o.boxes, buildings: L.buildings, doors: L.doors ?? [], props: L.props ?? [], lamps: L.lamps ?? [] });
+  }
+  for (const a of edits.added) {
+    const part = catalogueHouse(a.house, a.seed, D.biome), b0 = D.boxes.length, h0 = D.buildings.length, n = { doors: D.doors.length, props: D.props.length, lamps: D.lamps.length };
+    const R = mapRefs({ ...EMPTY, boxes: part.boxes, buildings: part.buildings, doors: part.doors, props: part.props, lamps: part.lamps }, (id) => id + b0, (id) => id + h0);
+    for (const b of R.boxes) { b[OWNER] = a.uid; D.boxes.push(b); }
+    D.buildings.push(...R.buildings);
+    R.doors.forEach((d, i) => { d.col = (a.seed + i) % 6; D.doors.push(d); });   // (its doors' colours its own, not its place in the list's)
+    for (const p of R.props) { p[OWNER] = a.uid; D.props.push(p); }
+    D.lamps.push(...R.lamps);
+    const span = (k, m) => Array.from({ length: m }, (_, i) => n[k] + i);
+    moves.push({ uid: a.uid, label: CATALOGUE[a.house].name, o: shapeOf(part.buildings, part.boxes), at: a.at, boxes: R.boxes.map((b) => b.id), buildings: R.buildings.map((b) => b.id),
+      doors: span('doors', R.doors.length), props: span('props', R.props.length), lamps: span('lamps', R.lamps.length) });
+  }
+  D.doors.forEach((d, i) => { d.id = i; });
+  placeHouses(D, moves, { away, live: base.live, spawns: edits.spawns, refuse, isHouseBox: (id) => id >= base.boxCount || base.objects.list[base.objects.ofBox[id]]?.kind === 'house' });
+}
+const EMPTY = Object.freeze({ trees: [], fences: [], posts: [], ammo: [], flags: [], towers: [], bagWalls: [], bridges: [], roads: [], jetties: [], dormant: [], vehOnly: [], powerSpans: [] });
 
 // Bots route to the road node named for the flag (server/routes.js). A flag that moved, or is new, takes that name
 // to the nearest point of a road to drive on, which is split there as the generator splits one at a junction; the
@@ -513,7 +587,24 @@ export function readEdits(base, v) {
     };
   };
   const flagFrom = source('flag'), spawnFrom = source('spawn');
+  const gone = new Set(), named = new Set();
   const edits = {
+    at: (() => {
+      if (!v?.at || typeof v.at !== 'object' || Array.isArray(v.at)) refuse('at: not a table');
+      const out = {};
+      for (const [uid, p] of Object.entries(v.at)) { if (base.objects.byUid.get(uid)?.kind !== 'house') refuse('at: not a house of the base’s'); out[uid] = pose(p?.dx, p?.dz, p?.turns); }
+      return out;
+    })(),
+    added: list('added', 0, 500, (a) => {
+      if (!/^added:\d{1,6}$/.test(a?.uid) || named.has(a.uid) || !Object.hasOwn(CATALOGUE, a.house) || !Number.isInteger(a.seed) || a.seed < 0 || a.seed > 0xffffffff) refuse('added: not a house from the catalogue');
+      named.add(a.uid);
+      return { uid: a.uid, house: a.house, seed: a.seed, at: pose(a.at?.dx, a.at?.dz, a.at?.turns) };
+    }),
+    gone: list('gone', 0, 1e6, (uid) => {
+      if (typeof uid !== 'string' || !base.objects.byUid.has(uid) || gone.has(uid)) refuse('gone: not an object of the base’s, or twice');
+      gone.add(uid);
+      return uid;
+    }),
     flags: list('flags', 1, LIMITS.flags, (f) => {
       if (typeof f?.title !== 'string' || !TITLE.test(f.title) || typeof f.level !== 'boolean') refuse('flags: a title or pad that isn’t one');
       return { from: flagFrom(f.from), ...at(f), title: f.title, level: f.level };

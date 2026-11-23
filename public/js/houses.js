@@ -9,6 +9,7 @@
 import { MAT, BOX_STRIDE } from './renderer.js';
 import { mat4 } from '/engine/core/math.js';
 import { DOOR_W, DOOR_H } from '/shared/map.js';
+import { inverse, buildingTo, doorTo, boxTo, matrixTo } from '/shared/placed.js';
 
 const ROWS = [[0, 1.0], [1.0, 2.2], [2.2, 3.2], [3.2, 4.2], [4.2, 5.4], [5.4, 6.4], [6.4, 7.4], [7.4, 8.6], [8.6, 9.6]];
 const SHUTTER_COLS = [[0.17, 0.3, 0.2], [0.17, 0.26, 0.38], [0.36, 0.23, 0.13], [0.36, 0.4, 0.34], [0.45, 0.15, 0.1]];
@@ -16,8 +17,7 @@ const STONE = [0.42, 0.4, 0.37], DRESSED = [0.66, 0.63, 0.56], TIMBER_DARK = [0.
 const IRON = [0.24, 0.25, 0.24];
 const EPS = 1e-3;
 
-export function houseDetail(map) {
-  if (map._houseDetail) return map._houseDetail;
+function houseDetailAt(map) {
   const out = [], m = mat4.create(), seg = new Float32Array(16);
   const put = (deps, x, y, z, sx, sy, sz, col, mat, info = 0) => {
     const a = new Float32Array(BOX_STRIDE); mat4.compose(m, x, y, z, 0, 0, 0, sx, sy, sz); a.set(m); a[11] = info; a.set([...col, mat], 16);
@@ -312,6 +312,21 @@ export function houseDetail(map) {
       }
     }
   }
-  map._houseDetail = out;
   return out;
+}
+
+// Trim is seeded by absolute position and built along +x / +z, so a house the level editor moved or turned
+// (b.placed: shared/placed.js) gets the trim of where it came from, carried with it: it looks the same wherever it
+// stands and whichever way it faces.
+export function houseDetail(map) {
+  if (map._houseDetail) return map._houseDetail;
+  const out = houseDetailAt({ buildings: map.buildings.filter((b) => !b.placed), doors: map.doors, boxes: map.boxes });
+  for (const b of map.buildings) {
+    if (!b.placed) continue;
+    const back = inverse(b.placed), boxes = {};
+    for (const box of map.boxes) if (box.building === b.id) boxes[box.id] = boxTo(box, back);
+    const local = { buildings: [buildingTo(b, back)], doors: map.doors.filter((d) => d.building === b.id).map((d) => doorTo(d, back)), boxes };
+    for (const d of houseDetailAt(local)) out.push({ deps: d.deps, a: matrixTo(d.a, b.placed, MAT.PLASTER) });
+  }
+  return (map._houseDetail = out);
 }

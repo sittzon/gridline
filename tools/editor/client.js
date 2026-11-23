@@ -1,6 +1,7 @@
 // The editor's page, over the game's own page: the game's client draws the map this editor's server sends it; this
 // flies the camera, turns gestures into operations and asks the server to carry them out.
 import { View } from '/editor/view.js';
+import { rect } from '/shared/placed.js';
 
 const { PI, sin, cos, abs, hypot, atan2, round } = Math;
 const TYPES = [[0, 'Tank', 3.3, 1.75], [1, 'Jeep', 2.2, 1], [2, 'Helicopter', 4.4, 1.3], [4, 'Boat', 4, 1.3], [3, 'Cable car', 1.15, 1.1]];
@@ -61,17 +62,28 @@ function say(text, bad = false, choices = null) {
 }
 
 // ---------------- the document, as the server has it ----------------
-let S = null, catalog = null, view = null, picked = null, hover = null, drag = null, placing = null, camDrag = null, team = 0;
-const has = (p) => !!p && p.i < S[`${p.kind}s`].length;
-const itemOf = (p) => (has(p) ? S[`${p.kind}s`][p.i] : null);
+let S = null, catalog = null, view = null, picked = null, hover = null, drag = null, placing = null, camDrag = null, team = 0, objs = null;
+const objIndex = (uid) => objs?.uids.indexOf(uid) ?? -1;
+const has = (p) => !!p && (p.kind === 'object' ? objIndex(p.uid) >= 0 : p.i < S[`${p.kind}s`].length);
+const itemOf = (p) => (!has(p) ? null : p.kind === 'object' ? objs.info[objIndex(p.uid)] : S[`${p.kind}s`][p.i]);
 const groundY = (x, z) => Math.max(0, view.map.heightAt(x, z));
-const posOf = (p) => { const o = itemOf(p); return [o.x, o.y ?? groundY(o.x, o.z), o.z]; };
+const posOf = (p) => {
+  const o = itemOf(p);
+  if (p.kind === 'object') { const b = o.b, x = (b[0] + b[3]) / 2, z = (b[2] + b[5]) / 2; return [x, Math.max(b[1], groundY(x, z)), z]; }
+  return [o.x, o.y ?? groundY(o.x, o.z), o.z];
+};
 
+async function objectsFor(hash) {
+  if (objs?.hash === hash) return;
+  const out = await call('objects');
+  if (out.ok && out.hash === S?.hash) { objs = out; if (picked && !has(picked)) picked = null; refresh(); }
+}
 function adopt(next, pick = picked) {
   const newSlug = !S || next.slug !== S.slug;
   S = next;
+  if (objs?.hash !== S.hash) objectsFor(S.hash);
   if (newSlug) slugIn.value = S.slug ?? '';
-  picked = has(pick) ? pick : null;
+  picked = pick?.kind === 'object' || has(pick) ? pick : null;   // (an object's list comes after)
   hover = null;
   refresh();
 }
@@ -159,16 +171,22 @@ const placeBtns = new Map(), shelf = el('div', { className: 'grid' }, placeBox);
 placeBtns.set('flag', button('Flag', () => startPlacing({ kind: 'flag' }), shelf, 'ed-place-flag'));
 for (const [type, name] of TYPES) if (type !== 3) placeBtns.set(type, button(name, () => startPlacing({ kind: 'spawn', type }), shelf, `ed-place-${type}`));
 placeBox.append(teamIn);
+const houseShelf = el('div', { className: 'grid' }, section('Houses'));
+function fillHouses() {
+  if (houseShelf.childElementCount || !catalog?.houses) return;
+  for (const h of catalog.houses) placeBtns.set(`house:${h.key}`, button(h.name, () => startPlacing({ kind: 'house', house: h.key, w: h.w, d: h.d, turns: 0 }), houseShelf, `ed-house-${h.key}`));
+}
 
 const pickBox = section('Selected');
 const undoBtn = button('Undo', () => step('undo'), histRow, 'ed-undo'), redoBtn = button('Redo', () => step('redo'), histRow, 'ed-redo');
 const help = el('details', { className: 'keys' }, panel);
 el('summary', { textContent: 'Keys' }, help);
-for (const line of ['Drag: move (Shift: fine) · arrows on it: one axis', 'Right-drag: look · Alt-drag or middle: orbit', 'W A S D fly · Q E down, up · Shift faster', 'Wheel: forward · F frame · click the overview to jump',
+for (const line of ['Click anything to pick it · Del takes it away', 'Drag: move (Shift: fine) · arrows on it: one axis', 'Houses move by metres, R turns a quarter', 'Right-drag: look · Alt-drag or middle: orbit', 'W A S D fly · Q E down, up · Shift faster', 'Wheel: forward · F frame · click the overview to jump',
   'Arrow keys nudge 1 m · R turn (Shift: back)', 'H home · Del remove · Esc cancel', 'Ctrl/Cmd Z undo, Shift redo · Ctrl/Cmd S save']) el('div', { textContent: line }, help);
 
 function fillOpen() {
   if (!catalog?.ok) return;
+  fillHouses();
   openIn.replaceChildren(el('option', { value: '', textContent: 'open…' }));
   for (const slug of catalog.maps) el('option', { value: `slug:${slug}`, textContent: slug }, openIn);
   for (const l of catalog.levels) el('option', { value: `level:${l.key}`, textContent: `${l.name} (hand-crafted)` }, openIn);
@@ -191,7 +209,7 @@ function refresh() {
   stopBtn.disabled = !S.playing;
   playLink.hidden = !S.playing;
   if (S.playing) { playLink.href = S.playing; playLink.textContent = `Game running: ${S.playing}`; }
-  for (const [k, b] of placeBtns) b.classList.toggle('on', !!placing && (placing.kind === 'flag' ? k === 'flag' : k === placing.type));
+  for (const [k, b] of placeBtns) b.classList.toggle('on', !!placing && (placing.kind === 'flag' ? k === 'flag' : placing.kind === 'house' ? k === `house:${placing.house}` : k === placing.type));
   fillPicked();
 }
 function fillPicked() {
@@ -199,8 +217,17 @@ function fillPicked() {
   const o = itemOf(picked);
   if (!o) { el('div', { className: 'info', textContent: placing ? 'click the ground to place it' : 'nothing selected' }, pickBox); return; }
   const { kind, i } = picked, set = (more) => edit({ do: 'set', kind, i, ...more });
-  const what = kind === 'flag' ? `Flag ${o.letter}` : kind === 'hq' ? `${TEAMS[i]}’s HQ` : `${TEAMS[o.team]}’s ${TYPE.get(o.type).name.toLowerCase()}`;
-  el('div', { id: 'ed-what', className: 'what', textContent: what }, pickBox);
+  const what = kind === 'object' ? '' : kind === 'flag' ? `Flag ${o.letter}` : kind === 'hq' ? `${TEAMS[i]}’s HQ` : `${TEAMS[o.team]}’s ${TYPE.get(o.type).name.toLowerCase()}`;
+  if (kind !== 'object') el('div', { id: 'ed-what', className: 'what', textContent: what }, pickBox);
+  if (kind === 'object') {
+    el('div', { id: 'ed-what', className: 'what', textContent: o.label }, pickBox);
+    el('div', { className: 'info', textContent: o.uid }, pickBox);
+    const acts = el('div', { className: 'grid' }, pickBox);
+    if (o.kind === 'house') { button('Turn', () => turn(1), acts, 'ed-turn'); if (o.at.dx || o.at.dz || o.at.turns) button('Send home', goHome, acts, 'ed-home'); }
+    button('Frame', () => view.frame(posOf(picked), 30 + (o.b[3] - o.b[0])), acts, 'ed-frame');
+    button('Remove', remove, acts, 'ed-remove');
+    return;
+  }
   el('div', { className: 'info', textContent: `x ${o.x.toFixed(2)}  z ${o.z.toFixed(2)}` }, pickBox);
   const check = (id, text, checked, onto) => {
     const input = el('input', { id, type: 'checkbox', checked, onchange() { this.blur(); onto(this.checked); } });
@@ -234,7 +261,10 @@ function fillPicked() {
 }
 
 // ---------------- doing things ----------------
+const atOf = (p) => itemOf(p)?.at ?? { dx: 0, dz: 0, turns: 0 };
 function turn(by) {
+  if (placing?.kind === 'house') { placing.turns = (placing.turns + (by > 0 ? 1 : 3)) % 4; return aimPlacing(); }
+  if (picked?.kind === 'object') { const p = picked; return edit(() => { const o = itemOf(p); return o?.kind === 'house' && { do: 'move', kind: 'object', uid: p.uid, ...o.at, turns: (o.at.turns + (by > 0 ? 1 : 3)) % 4 }; }); }
   if (placing?.kind === 'spawn') { placing.yaw = (placing.yaw ?? yawFor(team)) + by * TURN; return aimPlacing(); }
   if (picked?.kind !== 'spawn') return;
   const p = picked;
@@ -242,10 +272,17 @@ function turn(by) {
 }
 function nudge(dx, dz) {
   const p = picked;
+  if (p?.kind === 'object') return edit(() => { const o = itemOf(p); return o?.kind === 'house' && { do: 'move', kind: 'object', uid: p.uid, ...o.at, dx: o.at.dx + dx, dz: o.at.dz + dz }; });
   edit(() => { const o = itemOf(p); return o && { do: 'move', kind: p.kind, i: p.i, x: o.x + dx, z: o.z + dz }; });
 }
-function remove() { if (picked && picked.kind !== 'hq') edit({ do: 'remove', kind: picked.kind, i: picked.i }, null); }
-function goHome() { if (picked) edit({ do: 'home', kind: picked.kind, i: picked.i }); }
+function remove() {
+  if (picked?.kind === 'object') return edit({ do: 'remove', kind: 'object', uid: picked.uid }, null);
+  if (picked && picked.kind !== 'hq') edit({ do: 'remove', kind: picked.kind, i: picked.i }, null);
+}
+function goHome() {
+  if (picked?.kind === 'object') return edit({ do: 'move', kind: 'object', uid: picked.uid, dx: 0, dz: 0, turns: 0 });
+  if (picked) edit({ do: 'home', kind: picked.kind, i: picked.i });
+}
 const wrap = (a) => atan2(sin(a), cos(a));
 const yawFor = (t) => (t === 0 ? -PI / 2 : PI / 2);
 
@@ -275,6 +312,7 @@ function startPlacing(what) {
 }
 function placingOp() {
   const { kind, type, at } = placing, op = { do: 'add', kind, x: at[0], z: at[1] };
+  if (kind === 'house') return { ...op, house: placing.house, turns: placing.turns };
   if (kind === 'spawn') { op.type = type; op.team = team; if (placing.yaw !== null) op.yaw = wrap(placing.yaw); }
   return op;
 }
@@ -303,7 +341,22 @@ function hullPath(x, z, yaw, type) {
   const pts = [[long, wide], [long + 1.4, 0], [long, -wide], [-long, -wide], [-long, wide]].map(([f, s]) => view.project(x + fx * f - fz * s, y, z + fz * f + fx * s));
   return pts.every(Boolean) ? `${pts.map((p, k) => `${k ? 'L' : 'M'}${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join('')}Z` : '';
 }
+// a box's twelve edges, on screen
+function boxPath([x0, y0, z0, x1, y1, z1]) {
+  const c = [[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1], [x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [x0, y1, z1]].map((p) => view.project(...p));
+  let d = '';
+  for (const [a, b] of [[0, 1], [1, 2], [2, 3], [3, 0], [4, 5], [5, 6], [6, 7], [7, 4], [0, 4], [1, 5], [2, 6], [3, 7]]) if (c[a] && c[b]) d += `M${c[a].x.toFixed(1)} ${c[a].y.toFixed(1)}L${c[b].x.toFixed(1)} ${c[b].y.toFixed(1)}`;
+  return d;
+}
+// a house at another pose: its home footprint carried there (shared/placed.js)
+function houseAt(o, at) {
+  if (!o.pivot) return boxPath(o.b);
+  const now = rect([o.home[0], o.home[1], o.home[2], o.home[3]], { turns: at.turns, px: o.pivot[0], pz: o.pivot[1], dx: at.dx, dz: at.dz });
+  return boxPath([now[0], o.b[1], now[1], now[2], o.b[4], now[3]]);
+}
 function shapeOf(kind, x, z, o) {
+  if (kind === 'object') return o.kind === 'house' && drag ? houseAt(o, drag.house) : boxPath(o.b);
+  if (kind === 'house') { const odd = o.turns % 2, w = (odd ? o.d : o.w) / 2, d = (odd ? o.w : o.d) / 2, y = groundY(x, z); return boxPath([x - w, y, z - d, x + w, y + 3 * (o.storeys ?? 1), z + d]); }
   if (kind === 'flag') return ringPath(x, z, 12);
   if (kind === 'hq') return ringPath(x, z, 20);
   return hullPath(x, z, o.yaw, o.type);
@@ -329,14 +382,14 @@ function draw() {
     const o = itemOf(hover);
     rings.push([shapeOf(hover.kind, o.x, o.z, o), 'hover']);
   }
-  if (placing?.at) rings.push([shapeOf(placing.kind, placing.at[0], placing.at[1], { yaw: placing.yaw ?? yawFor(team), type: placing.type }), placing.why ? 'bad' : 'pick']);
+  if (placing?.at) rings.push([shapeOf(placing.kind, placing.at[0], placing.at[1], { yaw: placing.yaw ?? yawFor(team), type: placing.type, w: placing.w, d: placing.d, turns: placing.turns }), placing.why ? 'bad' : 'pick']);
   else if (drag?.moved && has(drag.p)) {
     const o = itemOf(drag.p);
     rings.push([shapeOf(drag.p.kind, drag.at[0], drag.at[1], { ...o, yaw: drag.yaw }), drag.why ? 'bad' : 'pick']);
   } else if (picked && has(picked)) {
     const o = itemOf(picked), [x, y, z] = posOf(picked), c = view.project(x, y + 0.3, z);
     rings.push([shapeOf(picked.kind, x, z, o), 'pick']);
-    if (c && o.type !== 3) {
+    if (c && o.type !== 3 && (picked.kind !== 'object' || o.kind === 'house')) {
       const L = hypot(x - view.pos[0], y - view.pos[1], z - view.pos[2]) * 0.14;
       for (const axis of [0, 2]) {
         const e = view.project(x + (axis === 0 ? L : 0), y + 0.3, z + (axis === 2 ? L : 0));
@@ -363,7 +416,7 @@ function draw() {
   }));
   drawOverviewMarks();
 }
-const same = (a, b) => !!a && !!b && a.kind === b.kind && a.i === b.i;
+const same = (a, b) => !!a && !!b && a.kind === b.kind && a.i === b.i && a.uid === b.uid;
 
 function gizmoAt(x, y) {
   for (const g of gizmo) {
@@ -383,6 +436,10 @@ function pickAt(x, y) {
     const i = view.map.flags.findIndex((f) => f.poleId === hit.box.id || f.baseId === hit.box.id);
     if (i >= 0 && i < S.flags.length) return { kind: 'flag', i };
   }
+  if (hit?.box && objs && objs.boxes[hit.box.id] >= 0) {
+    const k = objs.boxes[hit.box.id];
+    if (!S.flags.some((f) => hypot(f.x - hit.at[0], f.z - hit.at[2]) < 2)) return { kind: 'object', uid: objs.uids[k] };
+  }
   const at = hit?.at ?? view.ground(x, y);
   if (!at) return null;
   const within = (list, r) => list.findIndex((o) => hypot(o.x - at[0], o.z - at[2]) < r);
@@ -391,7 +448,15 @@ function pickAt(x, y) {
   const f = within(S.flags, 2.5);
   if (f >= 0) return { kind: 'flag', i: f };
   const h = within(S.hqs, 4);
-  return h >= 0 ? { kind: 'hq', i: h } : null;
+  if (h >= 0) return { kind: 'hq', i: h };
+  // what has no box: bushes, ferns, wire, fields
+  if (!objs) return null;
+  const m = view.map;
+  let own = -1, ownD = 2.2;
+  const near = (list, owners, r) => list.forEach((e, i) => { const d = hypot(e.x - at[0], e.z - at[2]) - r(e); if (owners[i] >= 0 && d < ownD) { ownD = d; own = owners[i]; } });
+  near(m.bushes, objs.bushes, (e) => e.r * 0.7); near(m.props, objs.props, () => 0.3); near(m.wires, objs.wires, () => 1.5);
+  if (own < 0) m.plots.forEach((q, i) => { const a = at[0] - q.x, b = at[2] - q.z; if (objs.plots[i] >= 0 && Math.abs(a * q.ux + b * q.uz) < q.hx && Math.abs(b * q.ux - a * q.uz) < q.hz) own = objs.plots[i]; });
+  return own >= 0 ? { kind: "object", uid: objs.uids[own] } : null;
 }
 
 // ---------------- pointer ----------------
@@ -415,16 +480,16 @@ surface.addEventListener('pointerdown', (e) => {
     const was = placing, op = placingOp();
     edit(op, (out) => {
       if (placing === was) { placing = null; say(''); }
-      return { kind: op.kind, i: out[`${op.kind}s`].length - 1 };
+      return op.kind === 'house' ? null : { kind: op.kind, i: out[`${op.kind}s`].length - 1 };
     });
     return;
   }
   const g = picked && gizmoAt(x, y), p = g ? picked : pickAt(x, y);
   picked = p;
   refresh();
-  if (!p || itemOf(p).type === 3) return;
-  const o = itemOf(p), py = posOf(p)[1], grab = view.plane(x, y, py);
-  drag = { p, axis: g ? g.axis : 1, x, y, py, grab, from: [o.x, o.z], at: [o.x, o.z], yaw: o.yaw, yaw0: o.yaw, moved: false, why: null };
+  if (!p || itemOf(p).type === 3 || (p.kind === 'object' && itemOf(p).kind !== 'house')) return;
+  const o = itemOf(p), py = posOf(p)[1], grab = view.plane(x, y, py), c = posOf(p);
+  drag = { house: p.kind === 'object' ? { ...o.at } : null, p, axis: g ? g.axis : 1, x, y, py, grab, from: [o.x ?? c[0], o.z ?? c[2]], at: [o.x ?? c[0], o.z ?? c[2]], yaw: o.yaw, yaw0: o.yaw, moved: false, why: null };
 });
 surface.addEventListener('pointermove', (e) => {
   if (!S || !view) return;
@@ -455,10 +520,15 @@ surface.addEventListener('pointermove', (e) => {
     ask(drag, { do: 'turn', kind, i, yaw });
     return;
   }
-  const grid = e.shiftKey ? FINE : SNAP, snap = (v) => round(v / grid) * grid;
+  const grid = e.shiftKey && !drag.house ? FINE : SNAP, snap = (v) => round(v / grid) * grid;
   const at = [drag.axis === 2 ? drag.from[0] : drag.from[0] + snap(to[0] - drag.grab[0]), drag.axis === 0 ? drag.from[1] : drag.from[1] + snap(to[2] - drag.grab[2])];
   if (drag.moved && at[0] === drag.at[0] && at[1] === drag.at[1]) return;
   drag.moved = true; drag.at = at;
+  if (drag.house) {
+    const o = itemOf(drag.p);
+    drag.house = { ...o.at, dx: o.at.dx + round(at[0] - drag.from[0]), dz: o.at.dz + round(at[1] - drag.from[1]) };
+    return ask(drag, { do: 'move', kind: 'object', uid: drag.p.uid, ...drag.house });
+  }
   ask(drag, { do: 'move', kind, i, x: at[0], z: at[1] });
 });
 surface.addEventListener('pointerup', () => {
@@ -469,6 +539,7 @@ surface.addEventListener('pointerup', () => {
   if (!d.moved) return;
   say('');
   const { kind, i } = d.p;
+  if (d.house) { const o = itemOf(d.p); if (o && (d.house.dx !== o.at.dx || d.house.dz !== o.at.dz)) edit({ do: 'move', kind: 'object', uid: d.p.uid, ...d.house }); return; }
   if (d.axis === 'turn') { if (d.yaw !== d.yaw0) edit({ do: 'turn', kind, i, yaw: d.yaw }); }
   else if (d.at[0] !== d.from[0] || d.at[1] !== d.from[1]) edit({ do: 'move', kind, i, x: d.at[0], z: d.at[1] });
 });
@@ -567,4 +638,4 @@ else {
   if (S.note) say(S.note, true);
 }
 // for scripted checks
-window.ED = { view, get state() { return S; }, get picked() { return picked; }, get labels() { return labels; }, get gizmo() { return gizmo; }, get busy() { return queue; } };
+window.ED = { view, get state() { return S; }, get objects() { return objs; }, get picked() { return picked; }, get labels() { return labels; }, get gizmo() { return gizmo; }, get busy() { return queue; } };

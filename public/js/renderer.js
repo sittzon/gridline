@@ -1177,7 +1177,7 @@ export class Renderer {
       else if (b.kind === KIND.BRIDGE) { data[o] = 0.3; data[o + 1] = 0.22; data[o + 2] = 0.15; data[o + 3] = MAT.TIMBER; }   // pier
       else if (b.kind === KIND.AMMO) { data[o] = 0.21; data[o + 1] = 0.24; data[o + 2] = 0.15; data[o + 3] = MAT.AMMO; }
       else if (b.kind === KIND.SLAB || (b.kind === KIND.FLOOR && b.min[1] > bld?.y0)) { data[o] = 0.34; data[o + 1] = 0.25; data[o + 2] = 0.16; data[o + 3] = MAT.FLOOR; data[n * BOX_STRIDE + 11] = 2; }   // upper floor & stairs: timber
-      else if (b.kind === KIND.FLOOR) { const tiles = !bld?.barn && (b.building * 7919 % 3) === 0; data[o] = tiles ? 0.42 : 0.36; data[o + 1] = tiles ? 0.4 : 0.27; data[o + 2] = tiles ? 0.36 : 0.18; data[o + 3] = MAT.FLOOR; data[n * BOX_STRIDE + 11] = tiles ? 1 : 0; }
+      else if (b.kind === KIND.FLOOR) { const tiles = bld?.tiles ?? (!bld?.barn && (b.building * 7919 % 3) === 0); data[o] = tiles ? 0.42 : 0.36; data[o + 1] = tiles ? 0.4 : 0.27; data[o + 2] = tiles ? 0.36 : 0.18; data[o + 3] = MAT.FLOOR; data[n * BOX_STRIDE + 11] = tiles ? 1 : 0; }
       else { data[o] = 0.56; data[o + 1] = 0.5; data[o + 2] = 0.35; data[o + 3] = MAT.SANDBAG; }
       n++;
     }

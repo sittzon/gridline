@@ -10,7 +10,8 @@ import { BIOMES, biomeOf } from '../../shared/biomes.js';
 import { AUTHORED_LEVELS, SAVED_VERSION, parseLevelKey, levelDefinition, isSavedMap, savedMapName, seededLevel } from '../../shared/levels.js';
 import { checkMap, LIMITS } from '../../server/mapcheck.js';
 import { mapFileOf, MAX_FILE } from '../../server/library.js';
-import { openBase, applyOp, compile, readEdits, Refused } from './model.js';
+import { openBase, applyOp, compile, readEdits, Refused, OWNER } from './model.js';
+import { CATALOGUE } from './houses.js';
 
 const PROJECT = { format: 'gridline-project', version: 1 };
 const UNTITLED = 'map:untitled';
@@ -110,8 +111,8 @@ export class Doc {
     this.rev++;
   }
   build(base, edits, key, respawn) {
-    const bytes = sealed(compile(base, edits), key, respawn);
-    return { bytes, data: decodeMap(bytes), wrong: checkMap(() => decodeMap(bytes), key) };
+    const D = compile(base, edits), owners = ownersOf(base, edits, D), bytes = sealed(D, key, respawn);
+    return { bytes, data: decodeMap(bytes), owners, wrong: checkMap(() => decodeMap(bytes), key) };
   }
 
   // would it go there? nothing changes
@@ -172,13 +173,52 @@ export class Doc {
     const D = this.built.data, e = this.edits;
     const added = (p) => p.from < 0;
     return {
-      rev: this.rev, key: this.key, slug: this.slug, name: D.name, biome: D.biome, size: D.size, half: D.half, playBound: D.playBound,
+      rev: this.rev, key: this.key, slug: this.slug, gone: e.gone.length, moved: Object.keys(e.at).length, added: e.added.length, name: D.name, biome: D.biome, size: D.size, half: D.half, playBound: D.playBound,
       origin: this.origin, note: this.note, wrong: this.built.wrong, dirty: this.dirty, canUndo: this.past.length > 0, canRedo: this.future.length > 0,
       flags: D.flags.map((f, i) => ({ letter: f.name, title: f.title, x: f.x, y: f.y, z: f.z, level: e.flags[i].level, added: added(e.flags[i]) })),
       hqs: D.hqs.map(({ x, y, z }) => ({ x, y, z })),
       spawns: e.spawns.map((v) => ({ type: v.type, team: v.team, x: v.x, z: v.z, yaw: v.yaw, field: v.field, added: added(v) })),
     };
   }
+}
+
+// which object each box and list entry of the compiled map is, and where each object is now: what the page picks by
+function ownersOf(base, edits, D) {
+  const uids = [], index = new Map(), info = [];
+  const idOf = (uid) => {
+    if (uid === undefined || uid === null) return -1;
+    if (!index.has(uid)) {
+      index.set(uid, uids.length); uids.push(uid);
+      const o = base.objects.byUid.get(uid), added = edits.added.find((a) => a.uid === uid);
+      info.push({ uid, kind: o?.kind ?? 'house', label: o?.label ?? CATALOGUE[added.house].name, b: [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity] });
+    }
+    return index.get(uid);
+  };
+  const grow = (k, x0, y0, z0, x1, y1, z1) => { const b = info[k].b; b[0] = Math.min(b[0], x0); b[1] = Math.min(b[1], y0); b[2] = Math.min(b[2], z0); b[3] = Math.max(b[3], x1); b[4] = Math.max(b[4], y1); b[5] = Math.max(b[5], z1); };
+  const tomb = (b) => b.min[1] === -99 && b.max[1] === -98.99;
+  const boxes = D.boxes.map((b, id) => {
+    if (tomb(b)) return -1;
+    const k = idOf(id < base.boxCount ? base.objects.list[base.objects.ofBox[id]]?.uid : b[OWNER]);
+    if (k >= 0) grow(k, ...b.min, ...b.max);
+    return k;
+  });
+  const lists = {};
+  for (const name of ['bushes', 'props', 'wires', 'plots']) {
+    lists[name] = D[name].map((e) => {
+      const own = e[OWNER], k = idOf(typeof own === 'number' ? base.objects.list[own]?.uid : own);
+      if (k >= 0) { const r = name === 'plots' ? Math.hypot(e.hx, e.hz) : name === 'wires' ? 2 : (e.r ?? 0.4); grow(k, e.x - r, e.y ?? 0, e.z - r, e.x + r, (e.y ?? 0) + (e.h ?? 1), e.z + r); }
+      return k;
+    });
+  }
+  // a house's pivot and pose, for an outline that follows a drag before the server has the move
+  for (const o of info) {
+    if (o.kind !== 'house') continue;
+    const added = edits.added.find((a) => a.uid === o.uid), base0 = base.objects.byUid.get(o.uid)?.shape;
+    o.at = added?.at ?? edits.at[o.uid] ?? { dx: 0, dz: 0, turns: 0 };
+    if (base0) { o.pivot = [base0.px, base0.pz]; o.home = base0.bounds; }
+    else { o.pivot = null; }
+  }
+  return { uids, info, boxes, ...lists };
 }
 
 function readOrigin(o) {

@@ -232,3 +232,67 @@ test('playtest: a game on the map as it is, gone when the editor is', async () =
   for (let i = 0; i < 40 && !gone; i++) { await new Promise((r) => setTimeout(r, 150)); gone = await fetch(`${url}api/status`).then(() => false, () => true); }
   assert.ok(gone, 'the playtest server outlived its editor');
 });
+
+// ---- phase 4: objects
+test('objects: everything belongs to one, and taking one away leaves the rest as it was', async () => {
+  for (const level of ['east-glen', '42@desert', '18']) {
+    const { bytes, key } = saveLevel(level, 'probe'), base = openBase(bytes), B = decodeMap(bytes), O = base.objects;
+    const kinds = new Set(O.list.map((o) => o.kind));
+    for (const k of ['house', 'tree', 'bush', 'prop', 'mast', 'structure']) assert.ok(kinds.has(k), `${level}: ${k}s`);
+    // one of each kind, taken away and put back
+    for (const kind of kinds) {
+      const o = O.list.find((q) => q.kind === kind), e = applyOp(base, base.edits, { do: 'remove', kind: 'object', uid: o.uid });
+      const D = compile(base, e); D.level = key;
+      const u = encodeMap(D);
+      assert.equal(checkMap(() => decodeMap(u), key), null, `${level}: ${o.uid} taken away, and the game can play it`);
+      const mine = new Set(o.boxes), left = decodeMap(u);
+      for (const b of B.boxes) {
+        if (mine.has(b.id)) assert.equal(left.boxes[b.id].min[1], -99, `${level} ${o.uid}: its box ${b.id} is buried`);
+        else assert.deepEqual([left.boxes[b.id].min, left.boxes[b.id].max], [b.min, b.max], `${level} ${o.uid}: box ${b.id} is where it was`);
+      }
+      assert.ok(same(Buffer.from(left.heights.buffer), Buffer.from(B.heights.buffer)), `${level} ${o.uid}: the ground`);
+      assert.ok(same(built(base, applyOp(base, e, { do: 'restore', kind: 'object', uid: o.uid }), B.level), bytes), `${level} ${o.uid}: put back`);
+    }
+    // a house taken away: the floors and doors after it keep their looks
+    const houses = O.list.filter((q) => q.kind === 'house');
+    const D = compile(base, applyOp(base, base.edits, { do: 'remove', kind: 'object', uid: houses[0].uid }));
+    for (const b of D.buildings) {
+      const was = B.buildings.find((q) => q.x0 === b.x0 && q.z0 === b.z0 && q.y0 === b.y0);
+      assert.equal(b.tiles ?? (!b.barn && b.id * 7919 % 3 === 0), !was.barn && was.id * 7919 % 3 === 0, `${level}: a floor's tiles`);
+    }
+    for (const d of D.doors) assert.equal((d.col ?? d.id) % 6, B.doors.find((q) => q.a0 === d.a0 && q.c === d.c && q.y === d.y).id % 6, `${level}: a door's colour`);
+  }
+});
+
+test('houses: moved, turned and placed from the catalogue; home is home', async () => {
+  const { CATALOGUE } = await import('../tools/editor/houses.js');
+  const { bytes, key } = saveLevel('east-glen', 'probe'), base = openBase(bytes);
+  const house = base.objects.list.find((o) => o.kind === 'house' && [[6, 0, 1], [0, 6, 1], [-6, 0, 2], [0, -6, 3], [8, 8, 0]].some(([dx, dz, turns]) => !refused(() => compile(base, applyOp(base, base.edits, { do: 'move', kind: 'object', uid: o.uid, dx, dz, turns })))));
+  assert.ok(house, 'a house that may move');
+  let e = null;
+  for (const [dx, dz, turns] of [[6, 0, 1], [0, 6, 1], [-6, 0, 2], [0, -6, 3], [8, 8, 0]]) {
+    const next = applyOp(base, base.edits, { do: 'move', kind: 'object', uid: house.uid, dx, dz, turns });
+    if (!refused(() => compile(base, next))) { e = next; break; }
+  }
+  const out = built(base, e, key);
+  assert.equal(checkMap(() => decodeMap(out), key), null);
+  const moved = decodeMap(out).buildings.find((b) => b.placed);
+  assert.ok(moved, 'the house knows how it was placed (its trim is carried: public/js/houses.js)');
+  assert.ok(same(built(base, applyOp(base, e, { do: 'move', kind: 'object', uid: house.uid, dx: 0, dz: 0, turns: 0 })), bytes), 'home');
+  assert.throws(() => applyOp(base, base.edits, { do: 'move', kind: 'object', uid: house.uid, dx: 0.5, dz: 0, turns: 0 }), /whole metres/);
+  assert.throws(() => applyOp(base, base.edits, { do: 'move', kind: 'object', uid: base.objects.list.find((o) => o.kind === 'tree').uid, dx: 1, dz: 0, turns: 0 }), /only houses/);
+  // one of every catalogue house, somewhere it fits
+  const f = base.edits.flags[0];
+  for (const kind of Object.keys(CATALOGUE)) {
+    let placed = null;
+    for (let r = 30; r < 140 && !placed; r += 10) for (let k = 0; k < 12 && !placed; k++) {
+      const next = applyOp(base, base.edits, { do: 'add', kind: 'house', house: kind, x: f.x + Math.cos(k * 0.52) * r, z: f.z + Math.sin(k * 0.52) * r, turns: k % 4 });
+      if (!refused(() => compile(base, next))) placed = next;
+    }
+    assert.ok(placed, `${kind}: somewhere`);
+    const u = built(base, placed, key);
+    assert.equal(checkMap(() => decodeMap(u), key), null, `${kind}: the game can play it`);
+    assert.deepEqual(readEdits(base, structuredClone(placed)), placed, `${kind}: a project can hold it`);
+  }
+});
+const refused = (fn) => { try { fn(); return false; } catch (e) { if (e instanceof Refused) return true; throw e; } };

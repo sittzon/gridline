@@ -2,7 +2,7 @@
 
     npm run editor [-- <level>]      # then open the link it prints; level: a seed, seed@biome, east-glen, map:<slug>
 
-A 3D editor for a map's gameplay points: flags, the two HQs and vehicle spawns. It runs on this machine only
+A 3D editor for a map: its gameplay points (flags, the two HQs, vehicle spawns) and everything on it as objects (houses moved, turned and placed from a catalogue; anything taken away). It runs on this machine only
 (127.0.0.1, `PORT` default 8092, a key per launch in the link's `#`), writes only `maps/<slug>.glmap` and
 `.glproject` (`MAPS_DIR` moves them), and is no part of the game server: the Docker image doesn't have it.
 From another machine: `ssh -L 8092:127.0.0.1:8092 that-host`.
@@ -23,8 +23,11 @@ From another machine: `ssh -L 8092:127.0.0.1:8092 that-host`.
 | HQ | moves with its sandbags, crates and depot onto a levelled yard; trees there are cleared |
 | Vehicle | tank, jeep, helicopter or boat for either team, any heading; a painted pad in the depot (12 at most) |
 | Cable car cabins | go with their line and can't be moved |
+| House | moved by whole metres, turned by quarter turns, onto ground levelled under it; trees and scatter under it make way; its trim and doors go with it (`b.placed`, `shared/placed.js`) |
+| Catalogue house | cottage, town house, three storeys, house with annex, shop, hall, barn, ruin: built alone by the generator and lifted out (`houses.js`) |
+| Any object | taken away whole (Del) and put back by undo: houses, trees, bushes, props, lamps, sandbags, wire, fields, masts, jetties, crate stacks and landmarks, the oil field, fort, radar station and each cable car (`objects.js`). What isn't one: flags and HQs with their crates and sandbags, and bridges (roads, phase 5) |
 
-Removed things stay as dead, buried boxes (`map.dormant`) so no other box's id moves (looks hang off ids).
+Removed things stay as dead, buried boxes (`map.dormant`) so no other box's id moves (looks hang off ids). Buildings and doors after a removed one keep the look their old place gave them (`b.tiles`, `d.col`).
 
 **Keys:** drag to move (Shift: finer), the arrows of the handle for one axis, the white knob to turn a vehicle;
 right-drag looks, Alt-drag or the middle button orbits; W A S D Q E fly; arrow keys nudge 1 m, R turns 15 degrees,
@@ -38,6 +41,9 @@ saved for it), and stops with the editor however that ends (`watchdog.js`).
 | `server.js` | the process: guarded HTTP API, the empty battle, the game's page with the editor added |
 | `document.js` | open, edit, undo, save (`.glmap` for the game, `.glproject` to edit again; a project that no longer compiles to its map isn't used) |
 | `model.js` | operations and `compile`: the edits applied to the base |
+| `objects.js` | every box and list entry's object, and taking objects away |
+| `houses.js` | houses moved, turned and placed; the catalogue |
+| `refs.js` | every field that holds a box or building id |
 | `playtest.js`, `watchdog.js` | Play it |
 | `client.js`, `view.js`, `editor.css` | the page: panel, handles, camera, overview |
 

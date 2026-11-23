@@ -110,6 +110,7 @@ function schemaFor(D) {
       rooms: list(obj({ x0: C, z0: C, x1: C, z1: C, floor: int(0, 2) }, { kind: oneOf(['kitchen', 'living', 'bed', 'cottage', 'store']) }), 0, 16),
       look: obj({ shutters: int(-1, 4), timber: bool, quoins: bool, canopy: bool, annex: bool, hall: bool }, { awning: int(0, 3), barn: bool, mud: bool }),
     }, {
+      tiles: bool, placed: obj({ turns: int(0, 3), px: C, pz: C, dx: num(-2000, 2000), dy: num(-500, 500), dz: num(-2000, 2000) }),
       winSpans: list(tuple(WALL, C, C, oneOf([1, 4, 7])), 0, 200), doorSpans: list(tuple(WALL, C, C), 0, 16), barnDoor: tuple(WALL, C, C),
       glassIds: Bs(0, 200), breastIds: Bs(0, 32), stackIds: Bs(0, 32), postIds: Bs(0, 64), dividerIds: Bs(0, 64), floorId: B, thresholdId: B,
       gables: list(obj({ lo: B, hi: B, u0: C, u1: C, end: int(-1, 1) }), 1, 64),
@@ -120,7 +121,7 @@ function schemaFor(D) {
       hearth: obj({ kind: oneOf(['inside', 'outside']), wi: WALL, u: C, face: C, inward: DIR, y: Y, ids: Bs(1, 32) }),
       shop: WALL, barn: bool, lodge: bool,
     }), 0, 600),
-    doors: list(obj({ id: int(0, 4000), boxId: B, building: int(0, count('buildings') - 1), axis: AXIS, a0: C, a1: C, c: C, y: Y, inward: DIR, jambs: Bs(0, 8), open: is(false) }), 0, 1500),
+    doors: list(obj({ id: int(0, 4000), boxId: B, building: int(0, count('buildings') - 1), axis: AXIS, a0: C, a1: C, c: C, y: Y, inward: DIR, jambs: Bs(0, 8), open: is(false) }, { col: int(0, 4000), hingeHi: bool }), 0, 1500),
     flags: list(obj({
       id: flag, name: oneOf([...'ABCDEF']), title: text(TITLE), ...spot, inner: num(0, 120), outer: num(0, 160), radius: is(FLAG.radius), approach: maybe(P2), baseId: B, poleId: B,
     }, { town: bool, farm: bool, oil: bool, fort: bool, radar: bool }), 1, LIMITS.flags),
