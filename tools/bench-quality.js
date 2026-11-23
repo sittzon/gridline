@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-// Quality governor bench: engine/quality/governor.js against today's controller (engine/gfx/adaptive.js) on modelled
+// Quality governor bench: engine/quality/governor.js against the controller shipped before it (tools/quality-baseline/) on modelled
 // devices (engine/quality/sim.js). Checks Phase 3's done criteria (docs/adaptive-plan.md) and prints a table.
 //   node tools/bench-quality.js [--devices 400] [--secs 180] [--root <checkout>]
-// --root: take the engine (governor and today's controller) from another checkout, to compare.
+// --root: take the governor from another checkout, to compare.
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -14,7 +14,7 @@ const clock = { now: 0 };
 performance.now = () => clock.now;   // both controllers read the sim's clock
 const { play, rng, governorController } = await imp('engine/quality/sim.js');
 const { QualityGovernor } = await imp('engine/quality/governor.js');
-const { AdaptiveQuality } = await imp('engine/gfx/adaptive.js');
+const { AdaptiveQuality } = await import(new URL('./quality-baseline/adaptive.js', import.meta.url).href);
 
 // today's controller with Gridline's floors, fallback and frame gate (main.js), at a given cap
 function today(D, cap) {

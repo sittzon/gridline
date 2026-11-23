@@ -101,14 +101,18 @@
         <summary>Settings</summary>
         <div class="sect">Graphics</div>
         <label>Quality
-          <select id="quality"><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select>
+          <select id="quality"><option value="auto">Auto</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select>
         </label>
-        <label>Frame rate limit
-          <select id="fpsCap"><option value="30">30 fps</option><option value="40">40 fps</option><option value="60">60 fps</option></select>
+        <label>Frame rate
+          <select id="fpsCap"><option value="auto">Auto</option><option value="30">30 fps</option><option value="40">40 fps</option><option value="60">60 fps</option></select>
         </label>
         <label>Render resolution
-          <select id="resMode"><option value="auto">Auto (hold frame rate)</option><option value="1">100%</option><option value="0.85">85%</option><option value="1080p">1080p</option><option value="0.7">70%</option><option value="0.5">50%</option></select>
+          <select id="resMode"><option value="auto">Auto</option><option value="1">100%</option><option value="0.85">85%</option><option value="1080p">1080p</option><option value="0.7">70%</option><option value="0.5">50%</option></select>
         </label>
+        <label id="preferRow">Auto prefers
+          <select id="prefer"><option value="balanced">Balance</option><option value="smooth">Smoothness</option><option value="sharp">Sharpness</option><option value="battery">Battery</option></select>
+        </label>
+        <div id="autoInfo" class="note"></div>
         <label>Field of view <input id="fov" type="range" min="60" max="100" step="1"></label>
         <div class="sect">Controls</div>
         <label>Mouse sensitivity <input id="sens" type="range" min="0.2" max="3" step="0.05"></label>

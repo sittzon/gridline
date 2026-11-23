@@ -63,6 +63,13 @@ export class QualityGovernor {
     this.changedAt = this.now;
     this.apply(this.state);
   }
+  // a new step list (the player pinned or freed a dial): the same place in it, proportionally, and fresh judgement
+  setPolicy(P) {
+    const was = this.P.steps.length > 1 ? this.g / (this.P.steps.length - 1) : 0;
+    this.P = P; this.g = Math.round(was * Math.max(0, P.steps.length - 1));
+    this.trial = null; this.probe = null; this.wait = {}; this.next = {}; this.why = 'settings changed';
+    this.applyPins(); this.restart(); this.push('policy');
+  }
   fail(key) { this.wait[key] = Math.min(180000, (this.wait[key] || 5000) * 2); this.next[key] = this.now + this.wait[key]; }
   can(key) { return this.now >= (this.next[key] || 0); }
   restart(windows = 1) { this.meter.clear(); this.good = 0; this.settle = windows; }

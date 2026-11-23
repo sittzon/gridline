@@ -1,5 +1,5 @@
 // Gridline client entry point.
-import { Renderer, startShaders, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK, QUALITY, withRelief, titlePreset, renderSize, deviceClass, resScale, presetDensity } from './renderer.js';
+import { Renderer, startShaders, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK, QUALITY, withRelief, titlePreset, renderSize, deviceClass, resScale } from './renderer.js';
 import { Effects } from './particles.js';
 import { loadMeshes } from '/engine/assets/meshes.js';
 import { RELOAD_KEYS, ShapeWriter, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh } from './models.js';
@@ -14,7 +14,6 @@ import { EventTimeline } from '/engine/client/timeline.js';
 import { registerWorker, reloadForUpdate, installPrompt } from '/engine/client/pwa.js';
 import { PadMenu, VirtualCursor } from '/engine/input/menu.js';
 import { FrameProfiler, BootLog } from '/engine/devtools/profiler.js';
-import { AdaptiveQuality } from '/engine/gfx/adaptive.js';
 import { QualityGovernor, deviceProfile, gpuName } from '/engine/quality/index.js';
 import { Hud, TEAM_CSS, gridRef, setKeyLabel, kbd } from './hud.js';
 import { CABLE, PIPE, createMap, liveMap, resetMap, deformCrater, doorAt, setDoor, DOOR_W, DOOR_H, WATER_LEVEL, KIND,  impactSurface, ROAD_HALF, BRIDGE_HALF, TOWER, TOWER_FEET, TOWER_BREAKS, towerHalf, towerDirVec, towerLay, toppleTower, landTower, TOWER_TICKETS } from '/shared/map.js';
@@ -203,45 +202,48 @@ let extraStatic = [];
 // ---------------- settings ----------------
 const settings = {
   name: localStorage.getItem('bf.name') || `Recruit${Math.floor(Math.random() * 900 + 100)}`,
-  quality: localStorage.getItem('bf.quality') || (input.isTouch ? 'low' : 'high'),
+  // Graphics, frame rate and resolution are Auto unless the player pinned one (gl.auto.*, written only when that
+  // control is changed; the old bf.quality / gl.fps / bf.resMode were written on every join, so they say nothing
+  // and are not read). quality is then the renderer's base preset: the one pinned, or for Auto the device's (its
+  // sandbag style; the governor's steps carry their own preset)
+  gfx: ['auto', 'low', 'medium', 'high'].includes(localStorage.getItem('gl.auto.gfx')) ? localStorage.getItem('gl.auto.gfx') : 'auto',
+  quality: 'high',
   fov: Number(localStorage.getItem('bf.fov') || 78),
   volume: Number(localStorage.getItem('bf.vol') ?? 0.8),
-  // 30, 40 (desktop) or 60, never above. 40 rather than 45: every third refresh of a 120 Hz display, so evenly
-  // paced there, and halfway between 30 and 60 in frame time (25 ms). Default 60 on desktop (where 60 stays out of
-  // reach, dynRes falls back to an even divisor of the refresh), 30 on phones and tablets. gl.fps is written only
-  // when the player picks one; gl.fpsCap was written on every join, so only a value other than its old default
-  // (30 touch, 40 desktop) was a choice
-  fpsCap: ((v, old) => {
-    const ok = (f) => f === 30 || f === 60 || (f === 40 && !input.isTouch);
-    if (ok(v)) return v;
-    if (ok(old) && old !== (input.isTouch ? 30 : 40)) return old;
-    return input.isTouch ? 30 : 60;
-  })(Number(localStorage.getItem('gl.fps')), Number(localStorage.getItem('gl.fpsCap'))),
-  resMode: localStorage.getItem('bf.resMode') || 'auto',
+  // Auto (the governor: the fastest even divisor of the refresh it holds, at most 60), or pinned at 30, 40 (desktop:
+  // every third refresh of 120 Hz, halfway to 60 in frame time) or 60
+  fpsCap: ((v) => (v === '30' || v === '60' || (v === '40' && !input.isTouch) ? Number(v) : 'auto'))(localStorage.getItem('gl.auto.fps')),
+  resMode: localStorage.getItem('gl.auto.res') || 'auto',
+  // what Auto leans to: balanced, smooth (frame rate first), sharp (resolution first), battery (30 fps, lighter)
+  prefer: ['balanced', 'smooth', 'sharp', 'battery'].includes(localStorage.getItem('gl.auto.prefer')) ? localStorage.getItem('gl.auto.prefer') : 'balanced',
 };
+settings.quality = settings.gfx === 'auto' ? (input.isTouch ? 'low' : 'high') : settings.gfx;
 $('#name').value = settings.name;
-$('#quality').value = settings.quality;
+$('#quality').value = settings.gfx;
+$('#prefer').value = settings.prefer;
 $('#sens').value = input.sens;
 $('#fov').value = settings.fov;
 $('#vol').value = settings.volume;
 $('#invert').checked = input.invertY;
 $('#toggleAim').checked = input.toggleAim;
-if (input.isTouch) $('#fpsCap option[value="40"]')?.remove();   // phones and tablets: 30 or 60 (and the automatic 30 fallback)
+if (input.isTouch) $('#fpsCap option[value="40"]')?.remove();   // phones and tablets: 30 or 60 (Auto picks between them)
 $('#fpsCap').value = String(settings.fpsCap);
 $('#resMode').value = settings.resMode;
-// The resolution setting as the scale on the preset's own 100%: a percentage as it is, a named resolution ('1080p')
-// that many lines whatever the preset's scale (the renderer multiplies by it)
-function modeScale(mode, q, cw, ch) {
-  const s = resScale(mode, cw, ch);
-  return /p$/.test(mode) ? s / presetDensity(q).scale : s;
+// The resolution setting as an absolute render scale (renderer.absScale: the device class's pixel budget at up to 2
+// device pixels per CSS pixel): a percentage of that budget, or a named resolution ('1080p': that many lines, in the
+// display's shape)
+const absDpr = () => Math.min(window.devicePixelRatio || 1, 2);
+function modeScale(mode) {
+  const d = absDpr();
+  return resScale(mode, Math.round(innerWidth * d), Math.round(innerHeight * d));
 }
 // the render-resolution choices name the size they render at on this display (100% = the device's pixel budget)
 function resLabels() {
-  const q = QUALITY[settings.quality] || QUALITY.high, { dpr, scale } = presetDensity(q);
-  const cw = Math.round(innerWidth * dpr), ch = Math.round(innerHeight * dpr), at = (s) => renderSize(cw, ch, scale * s).join('×');
+  const d = absDpr(), cw = Math.round(innerWidth * d), ch = Math.round(innerHeight * d), at = (s) => renderSize(cw, ch, s).join('×');
+  const top = Math.max(...GPU_STEPS[deviceClass()].steps.map((st) => st[0]));
   for (const o of $('#resMode').options) {
-    const s = modeScale(o.value, q, cw, ch);
-    o.textContent = o.value === 'auto' ? `Auto (hold frame rate) · up to ${at(1)}` : /p$/.test(o.value) ? `${o.value} · ${at(s)}` : `${Math.round(s * 100)}% · ${at(s)}`;
+    const s = modeScale(o.value);
+    o.textContent = o.value === 'auto' ? `Auto · up to ${at(top)}` : /p$/.test(o.value) ? `${o.value} · ${at(s)}` : `${Math.round(s * 100)}% · ${at(s)}`;
   }
   $('#resMode').title = `100% is ${deviceClass() === 'phone' ? '720p' : deviceClass() === 'tablet' ? '1080p' : '1440p'}'s worth of pixels on this ${deviceClass()}, or the display's own size if smaller`;
 }
@@ -258,26 +260,25 @@ function placeSettings(inPause) {
 // What each control saves when the player changes it. Nothing is saved unless changed, so a saved value is a choice
 // (and a new default reaches everyone who never made one).
 const SAVE = {
-  quality: () => localStorage.setItem('bf.quality', settings.quality), fpsCap: () => localStorage.setItem('gl.fps', settings.fpsCap),
-  resMode: () => localStorage.setItem('bf.resMode', settings.resMode), fov: () => localStorage.setItem('bf.fov', settings.fov),
+  quality: () => localStorage.setItem('gl.auto.gfx', settings.gfx), fpsCap: () => localStorage.setItem('gl.auto.fps', String(settings.fpsCap)),
+  resMode: () => localStorage.setItem('gl.auto.res', settings.resMode), prefer: () => localStorage.setItem('gl.auto.prefer', settings.prefer), fov: () => localStorage.setItem('bf.fov', settings.fov),
   vol: () => localStorage.setItem('bf.vol', settings.volume), sens: () => localStorage.setItem('bf.sens', input.sens),
   invert: () => localStorage.setItem('bf.invert', input.invertY ? '1' : '0'), toggleAim: () => localStorage.setItem('gl.toggleAim', input.toggleAim ? '1' : '0'),
 };
 // changed: the control the player just changed (null: read them all, save nothing)
 function applySettings(changed = null) {
-  settings.quality = $('#quality').value; settings.fov = Number($('#fov').value); settings.volume = Number($('#vol').value);
-  settings.fpsCap = Number($('#fpsCap').value); settings.resMode = $('#resMode').value;
+  settings.gfx = $('#quality').value; settings.fov = Number($('#fov').value); settings.volume = Number($('#vol').value);
+  settings.quality = settings.gfx === 'auto' ? (input.isTouch ? 'low' : 'high') : settings.gfx;
+  settings.fpsCap = $('#fpsCap').value === 'auto' ? 'auto' : Number($('#fpsCap').value); settings.resMode = $('#resMode').value; settings.prefer = $('#prefer').value;
   resLabels();
-  if (changed === 'quality' || changed === 'fpsCap' || changed === 'resMode') {   // new graphics settings: aim for what they say again
-    dynRes.fellBack = 0; dynRes.slowSince = 0;
-    dynRes.reset();
-  }
+  $('#preferRow').hidden = settings.gfx !== 'auto' && settings.fpsCap !== 'auto' && settings.resMode !== 'auto';   // (nothing left to prefer)
   input.sens = Number($('#sens').value); input.invertY = $('#invert').checked;
   if (input.toggleAim !== $('#toggleAim').checked) { input.toggleAim = $('#toggleAim').checked; input.adsLatch = false; }
   SAVE[changed]?.();
   audio.setVolume(settings.volume);
   if (renderer && renderer.qualityName !== settings.quality) { renderer.setQuality(settings.quality, !G.inGame); G.staticDirty = true; }   // static rebuild: sandbags are bags or boxes per preset
-  if (govLive && gov && changed) gov.apply(gov.state);   // (the governor's step over whatever that reset)
+  if (gov && ['quality', 'fpsCap', 'resMode', 'prefer'].includes(changed)) { const P = gpuPolicy(); renderer.maxScale = Math.max(...P.steps.map((st) => st[0])); gov.setPolicy(P); }   // (and its step over whatever setQuality reset)
+  else if (gov && changed) gov.apply(gov.state);
 }
 for (const id of Object.keys(SAVE)) $('#' + id).addEventListener('change', () => applySettings(id));
 
@@ -2205,23 +2206,13 @@ const prof = new FrameProfiler();
 function pm(label) { if (prof.on) prof.mark(label); }
 const profile = (seconds = 5) => prof.run(seconds, { start: (acc) => { renderer.prof = acc; }, stop: () => { renderer.prof = null; } });
 
-let frameDue = 0;
 function frame(now) {
   requestAnimationFrame(frame);
   const raw = now - lastFrame;
-  dynRes.tick(now);
-  if (renderer && !gov && govMode) startGovernor();
+  if (renderer && !gov) startGovernor();
   gov?.tick(now);
-  // frame-rate cap: skip display refreshes that arrive before the next frame is due. Due times accumulate (one
-  // interval after the last due time, not after the last frame), so a cap the display rate doesn't divide still
-  // averages out: 40 on a 60 Hz display draws two refreshes in three (on 120 Hz, every third: evenly paced).
-  const cap = fpsCap();
-  if (govLive && gov) { if (!gov.shouldDraw(now)) return; }
-  else if (cap > 0) {
-    const iv = 1000 / cap;
-    if (now < frameDue - 1.5) return;
-    frameDue = now - frameDue > iv ? now + iv : frameDue + iv;   // fell behind (a hitch, a hidden tab): start afresh
-  }
+  // frame pacing: the governor skips refreshes to hold its frame rate (an even divisor of the refresh)
+  if (gov && !gov.shouldDraw(now)) return;
   const dt = Math.min(0.1, raw / 1000);
   lastFrame = now;
   if (!map) return;
@@ -2658,7 +2649,7 @@ function frame(now) {
     G.netTextT = 0.5;
     const hh = Math.floor(G.env.time), mm = Math.floor((G.env.time % 1) * 60);
     const wx = G.env.rain > 0.75 ? '⛈' : G.env.rain > 0.1 ? '🌧' : G.env.cloud > 0.7 ? '☁' : night > 0.5 ? '☾' : '☀';
-    G.netText = `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')} ${wx}  ·  wind ${Math.round(G.env.windSpeed)} m/s  ·  ping ${Math.round(net.rtt)} ms  ·  ${Math.round(1 / avgFrame())} fps${renderer.dynScale < 1 ? `  ·  res ${Math.round(renderer.dynScale * 100)}%` : ''}${renderer.relief ? `  ·  fx −${renderer.relief}` : ''}${dynRes.fellBack ? `  ·  ${dynRes.fellBack} fps target` : ''}${govLive && gov ? `  ·  C${cpu.level}  ·  auto: ${gov.why}` : ''}`;
+    G.netText = `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')} ${wx}  ·  wind ${Math.round(G.env.windSpeed)} m/s  ·  ping ${Math.round(net.rtt)} ms  ·  ${Math.round(1 / avgFrame())} fps  ·  ${renderer.w}×${renderer.h}${renderer.relief ? `  ·  fx −${renderer.relief}` : ''}${cpu.level ? `  ·  C${cpu.level}` : ''}`;
   }
   hud.update({ ...G, self: s, dt, spreadPx, ads: G.adsT, capture, startTickets: START_TICKETS, netText: G.netText || '', vehicle: inVeh ? vehicleHudInfo(inVeh) : null, prompt: promptText(s, inVeh) });
   const grenades = [];
@@ -3423,74 +3414,79 @@ function estimateSpreadPx(s, fov) {
   return (sp / Math.tan(fov / 2)) * (canvas.clientHeight / 2);
 }
 
-function avgFrame() { const f = G.frameTimes; return f.length ? f.reduce((a, b) => a + b) / f.length : 1 / 60; }
+// the frame rate over the last 45 frames (the readouts)
+const frameTimes = [];
+function avgFrame() { return frameTimes.length ? frameTimes.reduce((a, b) => a + b) / frameTimes.length : 1 / 60; }
+G.frameTimes = frameTimes;
+// the frame rate the governor paces to (60 until it exists)
+function fpsCap() { return gov ? gov.fps : 60; }
 
-// the frame-rate cap in force: the setting, or the lower rate dynRes fell back to (dynRes.fellBack)
-function fpsCap() { return govLive && gov ? gov.fps : dynRes.cap(); }
-// Dynamic resolution and relief (engine/gfx/adaptive.js): the render scale, then RELIEF in renderer.js, steered so
-// frames arrive at the target rate. Phones and tablets: effects go before pixels - on a small screen a low resolution
-// looks worst of all - so the lowest scale rises with how much is still left to switch off, and only the last relief
-// step goes below half. Desktop: resolution first (down to half), then effects. Both: when 60 stays out of reach
-// in a game for 15 s, it falls back for the session to the fastest even divisor of the refresh below 60 (60 Hz: 30,
-// 120 Hz: 40); changing the graphics settings aims for 60 again. A browser's own limit (power saving) is found and
-// taken as the refresh rather than stripping the picture (onExternal).
-const dynRes = new AdaptiveQuality({
-  target: () => renderer,
-  auto: () => settings.resMode === 'auto',
-  fixedScale: () => { const c = renderer.canvas, d = presetDensity(renderer.q).dpr; return modeScale(settings.resMode, renderer.q, Math.round(c.clientWidth * d), Math.round(c.clientHeight * d)); },
-  capSetting: () => settings.fpsCap,
-  touch: input.isTouch,
-  floorFor: (r, q) => (!input.isTouch ? (r >= 8 ? q.scaleFloor || 0.45 : 0.5) : r >= 8 ? q.scaleFloor || 0.45 : r >= 6 ? 0.6 : r >= 3 ? 0.72 : 0.85),
-  fallback: { when: () => G.inGame && G.alive, after: 15000, onSwitch: () => { G.netTextT = 0; } },
-  // Browsers throttle pages to 30 fps in power-saving modes (Chrome's Energy Saver on battery, macOS and iOS Low
-  // Power Mode): say so once, rather than leaving the player to blame the graphics settings (lowering them can't help)
-  onExternal: (fps) => {
-    if (!fps || browserCapShown || !G.inGame) return;
-    browserCapShown = true;
-    hud.notice(`FRAME RATE CAPPED AT ${fps} BY THE BROWSER · POWER SAVING / BATTERY MODE`, '#f2c14e', 6, 1);
-  },
-});
-let browserCapShown = false;
-G.frameTimes = dynRes.frameTimes;
-// The deploy screen holds the render scale and relief it came in with: the overview costs nothing like the game,
-// so auto resolution kept stepping there, and each canvas resize could show as a black frame (some window sizes
-// only, where the search never settled).
-function adaptResolution(dt, workMs) {
-  if (gov) gov.frame(dt * 1000, workMs, { hold: !G.inGame || !hud.el.deploy.hidden || G.mapOpen || G.menuOpen || document.hidden || !!renderer.benchSync });
-  if (govLive && gov) { dynRes.hold(dt); return; }   // (dynRes only keeps the frame times the fps readout averages)
-  if (G.inGame && !hud.el.deploy.hidden) dynRes.hold(dt); else dynRes.update(dt, workMs);
-}
-
-// The quality governor (engine/quality/, docs/adaptive-plan.md Phase 3) on trial. ?perf runs it in shadow: it decides
-// and logs (BF.governor.log, the perf overlay) and changes nothing, the frame rate pinned to the cap in force so its
-// readings mean something - what it would do from here, not a closed loop. ?quality=2 runs it live in place of
-// dynRes and the frame-rate cap: it paces frames to a divisor of the refresh and walks the absolute GPU steps of
-// quality-steps.js (render scale, preset and relief, whatever the player's preset) and the CPU levels (cpu,
-// detail.js). A frame rate the player chose (gl.fps, below 60) is pinned; a fixed render resolution keeps its scale
-// (the steps then only move the effects). Steps up that reallocate wait for a safe moment (dead, a menu, the map).
-// Its settled state is kept per device in gl.quality.
-const govParam = new URLSearchParams(location.search), govLive = govParam.get('quality') === '2', govMode = govLive || govParam.has('perf');
-let gov = null;
-function startGovernor() {
-  const chosenFps = () => { const v = Number(localStorage.getItem('gl.fps')); return v && v < 60 ? v : null; };
-  const cls = deviceClass(), P = { ...GPU_STEPS[cls] }, look = ([, preset, relief]) => withRelief(QUALITY[preset], relief);
+// ---- quality: the governor (engine/quality/, docs/adaptive-plan.md) ----
+// Three tracks: the frame rate (an even divisor of the refresh, at most 60), the CPU level (cpu, detail.js) and a GPU
+// step (quality-steps.js: render scale, preset and relief). It finds what limits the frame and moves only that,
+// every step up a trial; holds on the title, deploy, map and menus (and while a benchmark runs); climbs into steps
+// that reallocate only at safe moments; finds a browser's own frame limit (power saving) and keeps the picture; and
+// keeps where it settled per device in gl.quality (the next session starts a step below). A pinned dial never moves:
+// a chosen preset leaves it the resolution, a chosen resolution the effects, a chosen frame rate the rest. "Auto
+// prefers" shapes the step list (gpuPolicy). ?perf shows its state and last decisions.
+let gov = null, browserCapShown = false;
+// the GPU steps for the settings: the device class's list, with what the player pinned taken out of it
+function gpuPolicy() {
+  const base = GPU_STEPS[deviceClass()], fit = (i, from, to) => Math.round(i * Math.max(0, to - 1) / Math.max(1, from - 1));
+  let steps = base.steps;
+  if (settings.gfx !== 'auto') {   // effects pinned: the preset as chosen, the resolution steps only
+    steps = [...new Set(base.steps.map((st) => st[0]))].map((sc) => [sc, settings.gfx, 0]);
+  }
+  if (settings.resMode !== 'auto') {   // resolution pinned: its scale, the effect steps only (each once)
+    const sc = modeScale(settings.resMode), seen = new Set();
+    steps = steps.filter(([, p, r]) => !seen.has(p + r) && seen.add(p + r)).map(([, p, r]) => [sc, p, r]);
+  }
+  const n = steps.length, P = { steps, keep: fit(base.keep, base.steps.length, n), trial: fit(base.trial, base.steps.length, n), start: fit(base.start, base.steps.length, n) };
+  if (settings.prefer === 'smooth') P.keep = n - 1;                                  // any step before the frame rate drops
+  if (settings.prefer === 'sharp') P.keep = Math.min(P.keep, fit(Math.round(base.steps.length * 0.45), base.steps.length, n));   // a lower rate sooner
+  if (settings.prefer === 'battery') {                                               // no better than the middle of the list
+    const mid = Math.floor(n / 2);
+    P.steps = steps.slice(mid); P.keep = P.steps.length - 1; P.trial = 0; P.start = 0;
+  }
+  P.trial = Math.min(P.trial, P.keep); P.start = Math.min(P.start, P.keep);
+  const look = ([, preset, relief]) => withRelief(QUALITY[preset], relief);
   // going up to step i reallocates if its MSAA, bloom levels or shadow map size differ from the step below
   P.alloc = P.steps.map((st, i) => { const a = look(st), b = P.steps[i + 1] && look(P.steps[i + 1]); return !!b && (a.msaa !== b.msaa || a.bloomLevels !== b.bloomLevels || a.shadow !== b.shadow); });
-  if (govLive) renderer.maxScale = Math.max(...P.steps.map((st) => st[0]));
+  return P;
+}
+function startGovernor() {
+  const policy = gpuPolicy();
+  renderer.maxScale = Math.max(...policy.steps.map((st) => st[0]));   // (the targets' size: the top step's)
   gov = new QualityGovernor({
-    device: cls, policy: P, cpuLevels: 5, maxFps: 60,
+    device: deviceClass(), policy, cpuLevels: 5, maxFps: 60,
     safe: () => !G.alive || !hud.el.deploy.hidden || G.mapOpen || G.menuOpen,
-    pins: () => (govLive ? { fps: chosenFps() } : { fps: dynRes.cap() }),
-    profile: govLive ? deviceProfile({ storage: localStorage, key: 'gl.quality', id: `${deviceClass()}|${gpuName(renderer.gl)}|${PROTOCOL_VERSION}` }) : null,
-    onExternal: (fps) => dynRes.onExternal?.(fps),
+    pins: () => ({ fps: settings.fpsCap !== 'auto' ? settings.fpsCap : settings.prefer === 'battery' ? 30 : null }),
+    profile: deviceProfile({ storage: localStorage, key: 'gl.quality', id: `${deviceClass()}|${gpuName(renderer.gl)}|${PROTOCOL_VERSION}|${settings.prefer}` }),
+    // Browsers throttle pages to 30 fps in power-saving modes (Chrome's Energy Saver on battery, macOS and iOS Low
+    // Power Mode): say so once, rather than leaving the player to blame the graphics settings (lowering them can't help)
+    onExternal: (fps) => {
+      if (!fps || browserCapShown || !G.inGame) return;
+      browserCapShown = true;
+      hud.notice(`FRAME RATE CAPPED AT ${fps} BY THE BROWSER · POWER SAVING / BATTERY MODE`, '#f2c14e', 6, 1);
+    },
     apply: ({ gpu: [scale, preset, relief], cpu: level }) => {
-      if (!govLive || renderer.benchSync) return;   // (a benchmark owns the renderer; its done() hands back)
-      if (settings.resMode === 'auto') renderer.absScale = scale;
-      else { renderer.absScale = null; renderer.dynScale = dynRes.fixedScale(); }
+      if (renderer.benchSync) return;   // (a benchmark owns the renderer; its done() hands back)
+      renderer.absScale = scale;
       renderer.setStep(preset, relief);
       cpu.set(level);
     },
   });
+}
+// after each drawn frame
+function adaptResolution(dt, workMs) {
+  frameTimes.push(dt); if (frameTimes.length > 45) frameTimes.shift();
+  gov?.frame(dt * 1000, workMs, { hold: !G.inGame || !hud.el.deploy.hidden || G.mapOpen || G.menuOpen || document.hidden || !!renderer.benchSync });
+}
+// what Auto chose, for the settings panel: "60 fps · 1412×653 · limited by the GPU"
+function autoSummary() {
+  if (!gov || !renderer) return '';
+  const w = gov.why, limit = gov.pacer.limit ? `the browser limits it to ${Math.round(1000 / gov.pacer.limit)} fps (power saving)` : /cpu/.test(w) ? 'limited by the CPU' : /gpu|floor/.test(w) ? 'limited by the GPU' : gov.g === 0 && gov.k === 0 ? 'nothing holds it back' : 'settling';
+  return `Auto: ${Math.round(gov.fps)} fps · ${renderer.w}×${renderer.h} · ${limit}`;
 }
 
 // ---- dev performance overlay (F3): frame/CPU/GPU timings per pass, draw calls, triangles, instance counts ----
@@ -3523,8 +3519,8 @@ function perfOverlay(dt, simMs, submitMs) {
     `CPU  game+build ${perf.sim.toFixed(2)} ms   render submit ${perf.sub.toFixed(2)} ms`,
     g.ext ? `GPU  ${gms.map(([k, v]) => `${k} ${v.toFixed(2)}`).join('  ')}   = ${gms.reduce((a, [, v]) => a + v, 0).toFixed(2)} ms${gms.reduce((a, [, v]) => a + v, 0) > avg * 1.2 ? '  (unreliable here: exceeds frame time)' : ''}` : 'GPU  timer queries unavailable in this browser',
     renderer.syncProbe ? `GPU (synced) ${Object.entries(renderer.syncMs).map(([k, v]) => `${k} ${v.toFixed(2)}`).join('  ')}   = ${Object.values(renderer.syncMs).reduce((a, b) => a + b, 0).toFixed(2)} ms` : 'GPU (synced): BF.renderer.syncProbe = true',
-    gov ? `governor (${govLive ? 'live' : 'shadow'})  ${Math.round(gov.fps)} fps  step ${gov.g} [${gov.P.steps[gov.g]}]  C${gov.c}  ${gov.why}   last: ${gov.log.slice(-3).map((l) => l.what).join(', ')}` : '',
-    `refresh ${(1000 / dynRes.vsync).toFixed(0)} Hz   cap ${fpsCap()}${dynRes.fellBack ? ' (fell back)' : ''}${dynRes.ext ? `   browser caps frames at ${Math.round(1 / dynRes.ext)} fps (power saving)` : ''}`,
+    gov ? `governor  ${Math.round(gov.fps)} fps  step ${gov.g} [${gov.P.steps[gov.g]}]  C${gov.c}  ${gov.why}   last: ${gov.log.slice(-3).map((l) => l.what).join(', ')}` : '',
+    gov ? `refresh ${(1000 / gov.pacer.vsync).toFixed(0)} Hz   tiers ${gov.pacer.tiers().map(Math.round).join('/')}${gov.pacer.limit ? `   browser caps frames at ${Math.round(1000 / gov.pacer.limit)} fps (power saving)` : ''}` : '',
     `draws ${st.draws}   tris ${(st.tris / 1e6).toFixed(2)} M   render ${renderer.w}x${renderer.h} (${Math.round(renderer.dynScale * 100)}%)   fx -${renderer.relief || 0}   shadow cache redraws/s ${perfShadowRate()}`,
     `tris/pass  ${Object.entries(renderer.passStats).filter(([, v]) => v.tris > 500).map(([k, v]) => `${k} ${(v.tris / 1e3).toFixed(0)}k`).join('  ')}   soldiers ${charFrame.rows}`,
     'startup  ' + bootLog.filter(([k]) => k !== 'main.js running').map(([k, t]) => `${k.replace(/ \(.*\)/, '')} ${(t / 1000).toFixed(1)}s`).join('  '),
@@ -3899,20 +3895,18 @@ installPrompt((prompt) => {
 });
 
 addEventListener('resize', () => renderer?.resize());
-// the frame loop starts at once; the refresh-rate probe runs alongside it (holding the loop back for its 16 refreshes
-// cost a phone seconds: the refreshes barely tick while the models are being installed). dynRes.tick keeps the
-// estimate honest from then on anyway.
-boot('frame-rate probe starts');
-dynRes.probe(() => boot('frame-rate probe done'));
+// what Auto chose, kept up to date under the graphics settings while they're open
+setInterval(() => { if (settingsEl.open) $('#autoInfo').textContent = autoSummary(); }, 500);
+// the frame loop starts at once (the governor's pacer learns the refresh from its first second of frames)
 boot('frame loop starts'); lastFrame = performance.now(); requestAnimationFrame(frame);
 
-window.BF = { get governor() { return gov; }, get extras() { return extras; }, cpu(level) { if (level !== undefined) cpu.set(level); return cpu.level; }, reloadKeys: RELOAD_KEYS, boot: bootLog, prof: profile, get dynRes() { return dynRes; }, bench(opts) { return runBench({ G, map, renderer, done: () => dynRes.reset() }, opts); },
+window.BF = { get governor() { return gov; }, get extras() { return extras; }, cpu(level) { if (level !== undefined) cpu.set(level); return cpu.level; }, reloadKeys: RELOAD_KEYS, boot: bootLog, prof: profile, get quality() { return autoSummary(); }, bench(opts) { return runBench({ G, map, renderer, done: () => gov?.apply(gov.state) }, opts); },
   // BF.benchSteps(): what each of this device's GPU steps costs (quality-steps.js), and the steps that buy nothing
   benchSteps(opts) {
     const steps = GPU_STEPS[deviceClass()].steps;
     return runStepBench({ G, map, renderer, steps, ...opts,
       apply: ([scale, preset, relief]) => { renderer.maxScale = Math.max(...steps.map((x) => x[0])); renderer.absScale = scale; renderer.setStep(preset, relief); renderer.resize(); },
-      done: () => { if (govLive && gov) gov.apply(gov.state); else { renderer.absScale = null; renderer.maxScale = 1; renderer.setStep(null, 0); dynRes.reset(); } },
+      done: () => gov?.apply(gov.state),
     }, opts);
   }, G, net, input, hud, birds, chars: { get CHARS() { return CHARS; }, charRigs, charState, charFrame }, get renderer() { return renderer; }, get map() { return map; }, get fx() { return fx; }, previewDeath(killer = -1) { G.killer = killer; onSelfDeath(); G.deathPreview = 4.5 + DEATH_EXTRA; },
   previewMast(i = 0, dir = 3) { const t = map.towers[i]; if (!t) return 'no mast'; t.anim = { dir, t0: G.time, preview: true }; audio.mastSnap([t.x, t.y + 2, t.z]); return `falling for ${TOWER.fall} s`; } };   // previewDeath: play the death cam locally; previewMast: play a mast's fall and collapse (visual only)

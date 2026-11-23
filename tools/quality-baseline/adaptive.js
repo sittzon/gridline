@@ -1,3 +1,6 @@
+// Frozen for tools/bench-quality.js: the adaptive-quality controller Gridline shipped before the governor (the
+// engine's gfx/adaptive.js until adaptive-plan Phase 5), kept only as the bench's 'today' baseline. Not served.
+
 // Adaptive quality: steers a renderer's resolution scale, and a ladder of effect "relief" levels on top of its
 // preset, so frames arrive at the target rate (the frame-rate cap, or the display refresh when uncapped or slower).
 //

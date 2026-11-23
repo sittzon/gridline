@@ -72,6 +72,8 @@ kbd.pad.face { border-radius: 50%; min-width: 1.75em; height: 1.75em; padding: 0
 #settings { text-align: left; border-top: 1px solid var(--line); padding-top: 10px; }
 #settings > label + label { margin-top: 12px; }
 #settings .sect { margin-top: 16px; }
+#autoInfo { font-size: 12px; color: var(--dim); letter-spacing: .03em; line-height: 1.4; }   /* what Auto chose: "60 fps · 1412×653 · limited by the CPU" */
+#autoInfo:empty, #preferRow[hidden] { display: none; }
 #pause #settings summary { display: none; }
 #pause #settings { border-top: 0; padding-top: 0; }
 #settings summary { cursor: pointer; letter-spacing: .16em; font-size: 12px; color: var(--dim); text-transform: uppercase; }
