@@ -33,6 +33,11 @@ export class Input extends InputDevices {
     let ta = null; try { ta = localStorage.getItem('gl.toggleAim'); } catch { /* no storage */ }
     this.toggleAim = ta === null ? true : ta === '1';
     this.adsLatch = false;
+    // run mode: hold or toggle (off by default: Shift and L3 are held); the latch is dropped by stopping, aiming,
+    // firing, crouching, going prone or getting in a vehicle, so the next press of W walks
+    let tr = null; try { tr = localStorage.getItem('gl.toggleRun'); } catch { /* no storage */ }
+    this.toggleRun = tr === '1';
+    this.runLatch = false;
     if (this.isTouch) this.setupTouch(touchRoot);
   }
 
@@ -41,15 +46,17 @@ export class Input extends InputDevices {
     if (e.code === 'Digit2') this.weapon = 1;
     if (e.code === 'Digit3' || e.code === 'KeyV') this.weapon = 2;
     if (e.code === 'KeyQ') this.weapon = this.weapon === 0 ? 1 : 0;
-    if (e.code === 'KeyC' && !this.inVehicle) { this.crouchToggle = !this.crouchToggle; this.proneToggle = false; }
-    if (e.code === 'KeyZ' && !this.inVehicle) { this.proneToggle = !this.proneToggle; this.crouchToggle = false; }
+    if ((e.code === 'ShiftLeft' || e.code === 'ShiftRight') && this.toggleRun && !e.repeat) this.runLatch = !this.runLatch;
+    if (e.code === 'KeyC' && !this.inVehicle) { this.crouchToggle = !this.crouchToggle; this.proneToggle = false; this.runLatch = false; }
+    if (e.code === 'KeyZ' && !this.inVehicle) { this.proneToggle = !this.proneToggle; this.crouchToggle = false; this.runLatch = false; }
+    if (e.code === 'ControlLeft') this.runLatch = false;
   }
   buttonDown(e) {
     if (e.button === 1) { e.preventDefault(); this.pressed.add('KeyB'); }
     if (e.button === 2 && this.toggleAim) this.adsLatch = !this.adsLatch;
   }
   wheel(dy) { this.weapon = (this.weapon + (dy < 0 ? 2 : 1)) % 3; }
-  unlocked() { if (!this.isTouch) this.adsLatch = false; }
+  unlocked() { if (!this.isTouch) { this.adsLatch = false; this.runLatch = false; } }
 
   // the virtual stick and look drag are the engine's; the buttons are Gridline's
   setupTouch(root) {
@@ -76,14 +83,15 @@ export class Input extends InputDevices {
     if (b(6)) this.gp.buttons |= BTN.ADS;
     if (b(0)) this.gp.buttons |= BTN.JUMP;
     if (b(2)) this.gp.buttons |= BTN.RELOAD;
-    if (b(10)) this.gp.buttons |= BTN.SPRINT;
+    if (this.toggleRun) { if (edge(10)) this.runLatch = !this.runLatch; }                  // L3: run on/off
+    else if (b(10)) this.gp.buttons |= BTN.SPRINT;
     if (b(5)) this.gp.buttons |= BTN.GRENADE;
     if (b(12) || b(4)) this.gp.buttons |= BTN.USE;
     if (b(13)) this.gp.buttons |= BTN.SEAT;
     if (this.inVehicle) { if (b(1)) this.gp.buttons |= BTN.CROUCH; }   // helicopter: hold to descend
     else {
-      if (edge(1)) { this.crouchToggle = !this.crouchToggle; this.proneToggle = false; }   // B: crouch on/off, like C
-      if (edge(11)) { this.proneToggle = !this.proneToggle; this.crouchToggle = false; }   // RS click: prone on/off, like Z
+      if (edge(1)) { this.crouchToggle = !this.crouchToggle; this.proneToggle = false; this.runLatch = false; }   // B: crouch on/off, like C
+      if (edge(11)) { this.proneToggle = !this.proneToggle; this.crouchToggle = false; this.runLatch = false; }   // RS click: prone on/off, like Z
       if (edge(15)) this.pressed.add('KeyF');                                              // D-pad right: flashlight
     }
     if (edge(3)) this.weapon = (this.weapon + 1) % 3;
@@ -101,7 +109,7 @@ export class Input extends InputDevices {
       if (k.has('KeyD') || k.has('ArrowRight')) mx += 1;
       if (k.has('KeyA') || k.has('ArrowLeft')) mx -= 1;
       if (k.has('Space')) buttons |= BTN.JUMP;
-      if (k.has('ShiftLeft') || k.has('ShiftRight')) buttons |= BTN.SPRINT;
+      if (!this.toggleRun && (k.has('ShiftLeft') || k.has('ShiftRight'))) buttons |= BTN.SPRINT;
       if (k.has('ControlLeft') || this.crouchToggle) buttons |= BTN.CROUCH;
       if (this.proneToggle) buttons |= BTN.PRONE;
       if (this.mouse.l && this.locked) buttons |= BTN.FIRE;
@@ -124,6 +132,9 @@ export class Input extends InputDevices {
       // gamepad
       if (this.gp.mx || this.gp.mz) { mx = this.gp.mx; mz = this.gp.mz; }
       buttons |= this.gp.buttons;
+      // toggled run: held until the soldier stops, aims, fires, crouches, goes prone or gets in a vehicle
+      if (this.runLatch && (this.inVehicle || (!mx && !mz) || (buttons & (BTN.ADS | BTN.FIRE | BTN.CROUCH | BTN.PRONE)))) this.runLatch = false;
+      if (this.runLatch) buttons |= BTN.SPRINT;
       // run gets you up from prone or a crouch (toggled or held); the sim stands up where there's room overhead
       if ((buttons & BTN.SPRINT) && !this.inVehicle) { this.crouchToggle = false; this.proneToggle = false; buttons &= ~(BTN.CROUCH | BTN.PRONE); }
       if (buttons & BTN.CROUCH) this.crouchToggle = this.crouchToggle && !(buttons & BTN.JUMP);

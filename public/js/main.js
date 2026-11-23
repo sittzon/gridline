@@ -226,6 +226,7 @@ $('#fov').value = settings.fov;
 $('#vol').value = settings.volume;
 $('#invert').checked = input.invertY;
 $('#toggleAim').checked = input.toggleAim;
+$('#toggleRun').checked = input.toggleRun;
 if (input.isTouch) $('#fpsCap option[value="40"]')?.remove();   // phones and tablets: 30 or 60 (Auto picks between them)
 $('#fpsCap').value = String(settings.fpsCap);
 $('#resMode').value = settings.resMode;
@@ -264,6 +265,7 @@ const SAVE = {
   resMode: () => localStorage.setItem('gl.auto.res', settings.resMode), prefer: () => localStorage.setItem('gl.auto.prefer', settings.prefer), fov: () => localStorage.setItem('bf.fov', settings.fov),
   vol: () => localStorage.setItem('bf.vol', settings.volume), sens: () => localStorage.setItem('bf.sens', input.sens),
   invert: () => localStorage.setItem('bf.invert', input.invertY ? '1' : '0'), toggleAim: () => localStorage.setItem('gl.toggleAim', input.toggleAim ? '1' : '0'),
+  toggleRun: () => localStorage.setItem('gl.toggleRun', input.toggleRun ? '1' : '0'),
 };
 // changed: the control the player just changed (null: read them all, save nothing)
 function applySettings(changed = null) {
@@ -274,6 +276,7 @@ function applySettings(changed = null) {
   $('#preferRow').hidden = settings.gfx !== 'auto' && settings.fpsCap !== 'auto' && settings.resMode !== 'auto';   // (nothing left to prefer)
   input.sens = Number($('#sens').value); input.invertY = $('#invert').checked;
   if (input.toggleAim !== $('#toggleAim').checked) { input.toggleAim = $('#toggleAim').checked; input.adsLatch = false; }
+  if (input.toggleRun !== $('#toggleRun').checked) { input.toggleRun = $('#toggleRun').checked; input.runLatch = false; }
   SAVE[changed]?.();
   audio.setVolume(settings.volume);
   if (renderer && renderer.qualityName !== settings.quality) { renderer.setQuality(settings.quality, !G.inGame); G.staticDirty = true; }   // static rebuild: sandbags are bags or boxes per preset
