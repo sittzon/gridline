@@ -207,3 +207,23 @@ test('a saved map saved again is played as it is now, even on itself', () => {
   assert.notEqual(game.mapFile.hash, first, 'the new file');
   assert.ok(Buffer.compare(Buffer.from(game.maps.files.get(game.mapFile.hash).bytes), Buffer.from(b.bytes)) === 0);
 });
+
+test('the commander’s reset reads the saved map being played again', async () => {
+  const { spawn } = await import('node:child_process');
+  const port = 21000 + Math.floor(Math.random() * 900), token = 'savedmaps-reset-test-token-0123', maps = join(dir, 'reset');
+  mkdirSync(maps, { recursive: true });
+  writeFileSync(join(maps, 'edited.glmap'), save('18', 'edited').bytes);
+  const proc = spawn(process.execPath, ['server/index.js'], { env: { ...process.env, PORT: String(port), HOST: '127.0.0.1', DEV: '1', BOTS: '0', LEVELS: 'map:edited', MAPS_DIR: maps, ADMIN_TOKEN: token }, stdio: ['ignore', 'pipe', 'pipe'] });
+  try {
+    await new Promise((res, rej) => { proc.stdout.on('data', (d) => { if (String(d).includes('listening')) res(); }); proc.on('exit', (c) => rej(new Error(`server exited ${c}`))); });
+    const admin = async (body) => (await fetch(`http://127.0.0.1:${port}/api/admin`, { method: 'POST', headers: { 'X-Gridline-Admin': token }, body: JSON.stringify(body) })).json();
+    const same = await admin({ cmd: 'reset' });
+    assert.equal(same.ok, true, same.error); assert.doesNotMatch(same.msg, /reloaded/, 'unchanged on disk: the same map');
+    writeFileSync(join(maps, 'edited.glmap'), save('7', 'edited').bytes);   // saved again in the editor
+    const fresh = await admin({ cmd: 'reset' });
+    assert.equal(fresh.ok, true, fresh.error); assert.match(fresh.msg, /reloaded/);
+    writeFileSync(join(maps, 'edited.glmap'), Buffer.from('not a map'));
+    const bad = await admin({ cmd: 'reset' });
+    assert.equal(bad.ok, false, 'a broken file is refused and the round goes on');
+  } finally { proc.kill('SIGTERM'); }
+});

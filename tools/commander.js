@@ -341,7 +341,7 @@ function cmdHint(line) {
   if (c === 'team') return 'name or #id [north | south]: to the other side, or the one named   (Tab completes)';
   if (c === 'bots') return `difficulty 0-100 or ${BOT_SKILL_NAMES.map(([, n]) => n.toLowerCase()).join(' / ')}   (now ${st.stats?.botDifficulty ?? '?'}%)`;
   if (c === 'map') return 'Hand-crafted · ' + (st.stats?.authoredLevels ?? AUTHORED_LEVELS).map((l) => l.name).join(' / ') + (st.stats?.savedMaps?.length ? ` · saved ${st.stats.savedMaps.map((l) => l.key.slice(4)).join(' / ')}` : '') + `   |   seed${st.stats?.seedMax ? ` 1-${st.stats.seedMax}` : ''} or next · Tab completes`;
-  if (c === 'reset') return 'start this round over on the same map   (asks y/n)';
+  if (c === 'reset') return 'start this round over on the same map, a saved one read from disk again   (asks y/n)';
   return 'time · weather · bots · kick · mute · team · teams · map · reset';
 }
 function completions(line) {

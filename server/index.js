@@ -95,8 +95,14 @@ function adminCommand(c) {
     return { ok: true, msg: `Next battlefield · ${game.levelInfo(game.nextLevel).name} in ${Math.ceil(game.phaseTimer)} s` };
   }
   if (c.cmd === 'reset') {
+    const key = game.map.level;
+    if (isSavedMap(key)) {   // read again, so edits saved in the editor since the round began are played (resetRound loads it when its hash changed)
+      try { game.savedMaps.set(key, readSavedMap(key, { dir: mapsDir, log })); }
+      catch (e) { return { ok: false, error: e.message.replace(mapsDir, 'maps') }; }
+    }
+    const before = game.mapFile.hash;
     game.restartRound();
-    return { ok: true, msg: `Round restarted on ${game.map.name}` };
+    return { ok: true, msg: `Round restarted on ${game.map.name}${game.mapFile.hash !== before ? ' (map reloaded from disk)' : ''}` };
   }
   if (c.cmd === 'bots') {
     const v = Number(c.difficulty);
