@@ -31,6 +31,9 @@ export const PAD = {
   ps: ['✕', '○', '□', '△', 'L1', 'R1', 'L2', 'R2', 'Create', 'Options', 'L3', 'R3', '↑', '↓', '←', '→'],
 };
 
+// keys a focused menu control uses for itself
+const NAV_KEYS = new Set(['Tab', 'Space', 'Enter', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
+
 export class InputDevices {
   // canvas: what pointer lock captures. Options:
   //   padForKey   { keyCap: pad button index }: hints show the pad button doing what the key does while a pad is used
@@ -74,6 +77,10 @@ export class InputDevices {
 
     addEventListener('keydown', (e) => {
       if (e.target instanceof HTMLInputElement) return;
+      // a focused menu control (button, select) keeps its own keys while the pointer is free:
+      // Tab moves focus, Space/Enter press, arrows change a select. Locked, the game owns them
+      // (a Deploy button still focused after its click must not be pressed again by a jump).
+      if (!this.locked && NAV_KEYS.has(e.code) && e.target instanceof Element && e.target.closest('button, select, textarea, a[href], [tabindex]')) return;
       if (preventKeys.includes(e.code)) e.preventDefault();
       if (!this.keys.has(e.code)) this.pressed.add(e.code);
       this.keys.add(e.code);

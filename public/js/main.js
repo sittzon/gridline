@@ -66,12 +66,32 @@ function writerFor(x, y, z, r) {
   const e = G.camEye || [x, y, z];
   return Math.hypot(x - e[0], z - e[2]) < 90 ? dynShadow : null;
 }
+// During the round-end card the server names the next map's file once it's built (/api/status next): fetch it then,
+// so the new round starts from a map already here, not from a download after the card.
+let nextPollAt = 0;
+function prefetchNextMap() {
+  if (G.nextPrefetched || performance.now() < nextPollAt) return;
+  nextPollAt = performance.now() + 2000;
+  fetch('/api/status', { cache: 'no-store' }).then((r) => r.json())
+    .then((s) => { if (s.next && G.phase === 1 && !G.nextPrefetched) { G.nextPrefetched = true; net.prefetchMap(s.next); } })
+    .catch(() => {});
+}
 // startup timeline (BF.boot): ms since the page started, per step - to see what the title screen waits on
 const bootLog = new BootLog();
 const boot = (step) => bootLog.step(step);
 boot('main.js running');
 startShaders(canvas);   // the shaders compile while the socket opens and the map builds (the Renderer takes them over)
 boot('shaders started');
+// no WebGL2, or a lost context (a phone backgrounding the tab, a GPU reset): say so and offer a reload, never a black
+// screen or an endless "Connecting…". A restored context reloads by itself (the renderer isn't rebuilt in place).
+function graphicsFailed(msg) {
+  const el = $('#fatal'); el.querySelector('p').textContent = msg; el.hidden = false;
+  $('#play').disabled = true;
+}
+$('#fatalReload').addEventListener('click', () => location.reload());
+if (!canvas.getContext('webgl2')) graphicsFailed('This browser or device can’t run WebGL2, which Gridline needs. Try an up-to-date Chrome, Edge, Firefox or Safari.');
+canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); graphicsFailed('The graphics were reset by the device.'); });
+canvas.addEventListener('webglcontextrestored', () => location.reload());
 // the big downloads (meshes ~4 MB, characters ~3 MB + textures) are requested now, alongside building the map and
 // compiling the shaders, not after them; they're only read and parsed once the world is up (streamDetail), so the
 // work doesn't hold up the welcome and the first frame
@@ -1156,7 +1176,7 @@ function initWorld(level, file = null) {
     if (renderer) renderer.setMap(map);
     else { renderer = new Renderer(canvas, map, settings.quality, !G.inGame); boot('renderer created (shaders compiled)'); requestAnimationFrame(streamDetail); }
   }
-  catch (e) { $('#menuMsg').textContent = 'Graphics init failed: ' + e.message; throw e; }
+  catch (e) { graphicsFailed('Graphics init failed: ' + e.message); throw e; }
   fx = new Effects(map);
   depotPads();
   G.mapImageDue = true;   // the minimap / deploy-map image: built just after the first frame, not before it
@@ -1513,6 +1533,7 @@ function onSnapshot(r) {
   G.tickets[0] = r.u16(); G.tickets[1] = r.u16();
   G.phase = r.u8(); G.winner = r.i8(); G.phaseTimer = r.u16() / 10;
   if (G.phase === 1) { const seed = r.u32(); G.nextLevel = r.str() || seed; } else G.nextLevel = null;
+  if (G.phase === 1) prefetchNextMap(); else G.nextPrefetched = false;
   readEnv(r, G.env);
   const nf = r.u8();
   for (let i = 0; i < nf; i++) { const o = r.i8(), c = r.i8() / 127; if (G.flags[i]) { G.flags[i].owner = o >= 3 ? o - 4 : o; G.flags[i].contested = o >= 3; G.flags[i].cap = c; } }
@@ -2684,10 +2705,10 @@ function frame(now) {
     if (input.locked && !input.cursor && !G.deployRequested) input.startCursor(innerWidth / 2, innerHeight / 2);   // captured: the game's pointer works the map
   }
   hud.roundEnd(G.phase === 1 ? G.winner : -1, G.team, G.phaseTimer, G.roster, map.name.toUpperCase(), nextLevelLabel());
-  if ((input.locked && !input.cursor && performance.now() - (G.menuAt || 0) > 500) || !G.alive) { if (G.menuOpen) closeMenu(true); }   // re-captured (clicked back in) or died
+  if (input.locked && !input.cursor && performance.now() - (G.menuAt || 0) > 500) { if (G.menuOpen) closeMenu(true); }   // re-captured (clicked back in); dying leaves an open menu open
   if (G.deadCls !== !G.alive) { G.deadCls = !G.alive; document.body.classList.toggle('dead', !G.alive); }   // hides the aiming HUD for the death cam & deploy view
   const freeMouse = !input.isTouch && input.device !== 'pad' && !input.locked && G.alive && document.activeElement !== hud.el.chatInput;
-  const wantPause = G.menuOpen && G.alive && document.activeElement !== hud.el.chatInput && (!input.locked || !!input.cursor);
+  const wantPause = G.menuOpen && G.inGame && document.activeElement !== hud.el.chatInput && (!input.locked || !!input.cursor);
   if (pauseEl.hidden === wantPause) { pauseEl.hidden = !wantPause; placeSettings(wantPause); }
   const wantHint = freeMouse && !G.menuOpen && hud.el.deploy.hidden;
   if (unlockHint.hidden === wantHint) unlockHint.hidden = !wantHint;
@@ -3673,7 +3694,7 @@ function handleUiKeys() {
   if (G.mapOpen && (!G.alive || G.menuOpen || !G.inGame)) G.mapOpen = false;
   hud.showBigMap(G.mapOpen, `${kbd('M')} CLOSE`);
   // deploy screen on a pad: D-pad picks the spawn point, bumpers the class, A deploys
-  if (!hud.el.deploy.hidden) {
+  if (!hud.el.deploy.hidden && !G.menuOpen) {
     const up = input.consume('PadUp'), down = input.consume('PadDown');
     if (up || down) {
       const ids = hud.spawnOptions({ ...G, map }).map((p) => p.id), k = ids.indexOf(hud.selectedSpawn);
@@ -3690,7 +3711,7 @@ function handleUiKeys() {
   }
   // Esc only frees the mouse (the browser owns that key while captured); P, or Esc again once free, opens the menu
   const escMenu = input.consume('Escape') && !input.locked && performance.now() - input.unlockedAt > 250;
-  if ((input.consume('KeyP') || escMenu) && document.activeElement !== chat && G.alive) {
+  if ((input.consume('KeyP') || escMenu) && document.activeElement !== chat && G.inGame) {   // alive or dead: settings and Leave are there on the deploy screen too
     if (G.menuOpen) closeMenu();
     else openMenu();
   }
@@ -3714,6 +3735,7 @@ hud.el.deployBtn.addEventListener('click', () => {
 $('#requestRevive').addEventListener('click', requestAid);
 $('#squadPick').addEventListener('change', (e) => net.sendSquad(Number(e.target.value)));
 $('#teamSwitch').addEventListener('click', () => net.sendTeam(1 - G.team));
+$('#deployMenu').addEventListener('click', () => { if (!G.menuOpen) openMenu(); });   // settings and Leave from the deploy screen (touch has no P)
 // class picker on the deploy screen (remembered between sessions)
 const CLASS_ROLE = [
   '<b>RIFLEMAN</b> · rifle, launcher, grenades. Squadmates near you are kept supplied with ammo.',
@@ -3744,7 +3766,7 @@ function updateBanner(dt) { if (bannerT > 0 && (bannerT -= dt) <= 0) $('#killBan
 // Enter on the deploy screen = Deploy (handled in the key event itself, so it still counts as a gesture for pointer lock)
 addEventListener('keydown', (e) => {
   if (e.code !== 'Enter' && e.code !== 'NumpadEnter') return;
-  if (!G.inGame || hud.el.deploy.hidden || G.deployRequested || e.target instanceof HTMLInputElement) return;
+  if (!G.inGame || G.menuOpen || hud.el.deploy.hidden || G.deployRequested || e.target instanceof HTMLInputElement) return;
   e.preventDefault();
   hud.el.deployBtn.click();
   // swallow the press here: on a fast connection the spawn (which hides this screen) can land before the next frame,

@@ -1493,18 +1493,37 @@ export class Game {
     this.winner = this.tickets[0] <= 0 ? 1 : 0;
     this.phaseTimer = ROUND_END_TIME;
     this.evAll().u8(E.ROUND).u8(1).i8(this.winner);
+    this.prepareNext();
     this.log(`[game] round over, winner team ${this.winner}`);
+  }
+
+  // While the round-end card is up: build the next map in a worker (a round change then only decodes it) so its
+  // file can be offered to the clients ahead of the change (info().next, fetched by the client during the card).
+  prepareNext() {
+    try {
+      const next = this.nextLevel, info = this.levelInfo(next);
+      if (!info.bytes) this.maps.prebuild(info);
+    } catch (e) { this.log(`[game] next map not prepared: ${e.message}`); }
+  }
+  // the file of the next map, once it's ready (round over only)
+  nextFile() {
+    if (this.phase !== 1) return null;
+    const next = this.nextLevel, info = this.levelInfo(next);
+    if (next === this.map.level && !(info.hash && info.hash !== this.mapFile.hash)) return null;   // the same map: the clients have it
+    const file = info.bytes ? this.maps.keep(info.bytes) : this.maps.fileFor(info.key);
+    return file && { hash: file.hash, size: file.size };
   }
 
   // Admin (tools/commander.js): end the round now - the usual round-end card (winner on tickets, or a draw) - and,
   // with nextSeed, start the next round on that map instead of the rotation's next one.
   endRound(level = null) {
     this.pendingLevel = level === null ? null : this.levelInfo(level).key;
-    if (this.phase !== 0) { this.phaseTimer = Math.min(this.phaseTimer, ROUND_END_TIME); return; }   // already over: the pick applies
+    if (this.phase !== 0) { this.phaseTimer = Math.min(this.phaseTimer, ROUND_END_TIME); this.prepareNext(); return; }   // already over: the pick applies
     this.phase = 1;
     this.winner = this.tickets[0] > this.tickets[1] ? 0 : this.tickets[1] > this.tickets[0] ? 1 : 2;   // 2 = draw
     this.phaseTimer = ROUND_END_TIME;
     this.evAll().u8(E.ROUND).u8(1).i8(this.winner);
+    this.prepareNext();
     this.log(`[admin] round ended, next map ${this.nextLevel}`);
   }
 
@@ -1628,7 +1647,7 @@ export class Game {
       seed: this.seed, level: this.map.level, biome: this.map.biome, mapName: this.map.name, round: this.round, players: this.players.size, humans: this.humans(), tick: this.tick, tickets: this.tickets,
       flags: this.flags.map((f) => f.owner), uptime: Math.round(process.uptime()), version: PROTOCOL_VERSION,
       time: Math.round(e.time * 10) / 10, rain: Math.round(e.rain * 100) / 100, cloud: Math.round(e.cloud * 100) / 100, wind: Math.round(e.windSpeed * 10) / 10,
-      vehicles: this.vehicles.filter((v) => v.alive).length,
+      vehicles: this.vehicles.filter((v) => v.alive).length, next: this.nextFile(),
     };
   }
 }

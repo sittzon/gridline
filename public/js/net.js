@@ -73,6 +73,9 @@ export class Net extends Connection {
     while (this.files.size > KEEP_MAPS) this.files.delete(this.files.keys().next().value);
     if (ws?.readyState === 1) ws.send(mapReady(offer.hash));   // straight to the socket: the session only opens at WELCOME
   }
+  // a map named ahead of its round (the next battlefield, during the round-end card): downloaded quietly, so the
+  // round change finds it here and only builds the world
+  prefetchMap(offer) { if (offer?.hash && !this.files.has(offer.hash)) this.download(offer).catch(() => {}); }
   download(offer) {
     let job = this.downloads.get(offer.hash);
     if (!job) {

@@ -2,11 +2,13 @@
 // named by what's in them, so a cached copy is never out of date. Only maps the server built are here: the route
 // reads no disk and takes nothing from the request but which of them.
 import { createHash } from 'node:crypto';
+import { Worker } from 'node:worker_threads';
 import { promisify } from 'node:util';
 import { brotliCompress, gzip, constants as zc } from 'node:zlib';
 import { generateMap, liveMap } from '../shared/map.js';
 import { encodeMap, decodeMap } from '../shared/mapfile.js';
 
+const BUILT = 8;   // levels' encoded maps kept by key: one played before is decoded (~20 ms), not generated again
 const KEEP = 3;   // the map in play and the ones just before it (a download may still be running at a round change)
 const ROUTE = /^\/maps\/([0-9a-f]{24})\.glmap$/;
 const PACK = {   // off the loop's thread; browsers only offer brotli over HTTPS, so a game on the LAN gets gzip
@@ -15,12 +17,47 @@ const PACK = {   // off the loop's thread; browsers only offer brotli over HTTPS
 };
 
 export class MapFiles {
-  constructor() { this.files = new Map(); }
+  constructor() { this.files = new Map(); this.built = new Map(); this.jobs = new Map(); }
 
-  // a level built: its live map for the server and its file for the clients, taken before play can write into it
+  // a level built: its live map for the server and its file for the clients, taken before play can write into it.
+  // Built before (or by prebuild): decoded from its bytes, a fresh copy, as the clients do.
   build(level) {
-    const data = generateMap(level), bytes = encodeMap(data);
-    return { map: liveMap(data), file: this.keep(bytes) };
+    const known = this.built.get(level.key);
+    if (known) return this.open(known.bytes);
+    const data = generateMap(level), out = encodeMap(data);
+    return { map: liveMap(data), file: this.remember(level.key, out) };
+  }
+  // build a level in a worker thread, so a round change finds it done (no stall on the loop) and its file can be
+  // offered to the clients while the round-end card is up (fileFor). A build still running at the change is not
+  // waited for: build() then generates it on the spot, as before.
+  prebuild(level) {
+    const key = level.key;
+    if (this.built.has(key) || this.jobs.has(key)) return;
+    let w;
+    try { w = new Worker(new URL('./map-worker.js', import.meta.url), { workerData: { key } }); } catch { return; }
+    w.unref();
+    this.jobs.set(key, w);
+    const done = () => { this.jobs.delete(key); };
+    w.once('message', (bytes) => {
+      done();
+      if (this.built.has(key)) return;
+      const file = this.remember(key, bytes);
+      if (!file.packed.br) { const job = file.packed.br = PACK.br(file.bytes); job.catch(() => { if (file.packed.br === job) file.packed.br = null; }); }   // compressed before the clients ask
+    });
+    w.once('error', done);
+    w.once('exit', done);
+  }
+  // the file of a level already built (null while it builds, or if it isn't)
+  fileFor(key) {
+    const known = this.built.get(key);
+    if (!known) return null;
+    return this.files.get(known.hash) || this.keep(known.bytes);
+  }
+  remember(key, bytes) {
+    const file = this.keep(bytes);
+    this.built.delete(key); this.built.set(key, { bytes, hash: file.hash });
+    if (this.built.size > BUILT) this.built.delete(this.built.keys().next().value);
+    return file;
   }
   // a saved map (server/library.js): the file is the map, sent on as it is
   open(bytes) { return { map: liveMap(decodeMap(bytes)), file: this.keep(bytes) }; }

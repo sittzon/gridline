@@ -54,7 +54,7 @@
     <canvas id="deployMap"></canvas>
     <div class="panel reg">
       <div id="sheetName"></div>
-      <header><h2>DEPLOY</h2><span id="teamTag"></span><button id="teamSwitch" class="ghost">Switch team</button></header>
+      <header><h2>DEPLOY</h2><span id="teamTag"></span><button id="teamSwitch" class="ghost">Switch team</button><button id="deployMenu" class="ghost" aria-label="Menu and settings">Menu</button></header>
       <div class="squadRow"><label for="squadPick">Squad</label><select id="squadPick"></select><button id="requestRevive" class="ghost" hidden>Request revive</button></div>
       <div class="sect">Class</div>
       <div id="classPick">
@@ -74,6 +74,7 @@
   <div id="scoreboard" hidden></div>
   <div id="roundEnd" hidden></div>
   <div id="conn" hidden></div>
+  <div id="fatal" hidden><div class="panel reg small"><h2>GRAPHICS</h2><p></p><button id="fatalReload" class="primary">RELOAD</button></div></div>
   <div id="unlockHint" hidden>Click to resume · <b>P</b> menu</div>
   <div id="pause" hidden>
     <div class="panel reg small">

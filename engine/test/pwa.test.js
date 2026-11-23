@@ -64,3 +64,38 @@ test('service worker: defaults (bypass /ws, /api, /healthz; shell /index.html) a
     assert.notEqual(make().etag, a.etag, 'a changed file: a new version');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('service worker: lazy files live in their own cache, kept across versions while their tag holds', async () => {
+  const dir = site();
+  try {
+    const make = () => createStaticHost({ mounts: [['/', dir]], log: () => {}, sw: { name: 'toy', lazy: ['/big/'] } }).resolve('/sw.js');
+    const conf = (sw) => JSON.parse(sw.body.toString().match(/= (\{"name".*\});/)[1]);
+    const a = conf(make());
+    assert.deepEqual(Object.keys(a.tags), ['/big/blob.bin'], 'a tag for each lazy file only');
+    writeFileSync(join(dir, 'app.js'), 'export const x = 3;');
+    const b = conf(make());
+    assert.notEqual(b.version, a.version, 'a new version');
+    assert.equal(b.tags['/big/blob.bin'], a.tags['/big/blob.bin'], 'an unchanged lazy file keeps its tag');
+    writeFileSync(join(dir, 'big', 'blob.bin'), 'y'.repeat(100));
+    assert.notEqual(conf(make()).tags['/big/blob.bin'], a.tags['/big/blob.bin'], 'a changed lazy file gets a new tag');
+
+    // the worker: a lazy fetch goes to `toy-lazy` under path + tag; activate keeps that cache and prunes stale keys
+    const stores = new Map(), opened = [], deleted = [];
+    const store = (n) => stores.get(n) || stores.set(n, { entries: new Map(), match: async function (k) { return this.entries.get(k) || null; }, put: function (k, r) { this.entries.set(k, r); }, addAll: async () => {}, keys: async function () { return [...this.entries.keys()].map((k) => ({ url: 'https://game.test' + k })); }, delete: async function (r) { this.entries.delete(new URL(r.url).pathname + new URL(r.url).search); } }).get(n);
+    store('toy-lazy').entries.set('/big/old.bin?v=dead', {});
+    const listeners = {};
+    const ctx = {
+      self: { addEventListener: (t, f) => { listeners[t] = f; }, skipWaiting: () => {}, clients: { claim: async () => {} } },
+      caches: { open: async (n) => { opened.push(n); return store(n); }, keys: async () => [...stores.keys(), 'toy-old'], delete: async (k) => { deleted.push(k); } },
+      location: { origin: 'https://game.test' }, URL, Response: class { constructor(b, o) { this.status = o?.status; } },
+      fetch: async () => ({ ok: true, status: 200, clone() { return this; } }),
+    };
+    vm.runInNewContext(make().body.toString(), ctx);
+    let p; listeners.activate({ waitUntil: (x) => { p = x; } }); await p;
+    assert.ok(deleted.includes('toy-old') && !deleted.includes('toy-lazy'), 'old versions go, the lazy cache stays');
+    assert.equal(store('toy-lazy').entries.size, 0, 'a lazy file no longer named is pruned');
+    listeners.fetch({ request: { method: 'GET', url: 'https://game.test/big/blob.bin', mode: 'cors' }, respondWith: (x) => { p = x; } }); await p;
+    const tag = conf(make()).tags['/big/blob.bin'];
+    assert.ok(store('toy-lazy').entries.has(`/big/blob.bin?v=${tag}`), 'stored under its tag');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

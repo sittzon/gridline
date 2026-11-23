@@ -25,7 +25,8 @@ const COMPRESSIBLE = new Set(['.html', '.js', '.css', '.json', '.webmanifest', '
 //     { name (cache name prefix), path = '/sw.js', template, lazy = [] (URL prefixes downloaded on first use, not at
 //       install), bypass = ['/ws', '/api', '/healthz'] (URL prefixes the worker never answers), shell = '/index.html'
 //       (what navigations get) }
-//     The template's CONFIG placeholder becomes { name, version, assets, lazy, bypass, shell }.
+//     The template's CONFIG placeholder becomes { name, version, assets, lazy, bypass, shell, tags } (tags: a content
+//     tag per lazy file, which the worker keeps in a cache of their own that survives a new version).
 // headers: extra headers on every static response and 404 (security headers)
 export function createStaticHost({ mounts, dev = false, sw = null, headers = {}, log = console.log }) {
   const swPath = sw?.path || '/sw.js';
@@ -93,7 +94,11 @@ export function createStaticHost({ mounts, dev = false, sw = null, headers = {},
     for (const u of assets) h.update(u + (dev ? statSync(files.get(u)).mtimeMs : cache.get(u).etag));
     const version = h.digest('hex').slice(0, 12);
     const { name, lazy, bypass, shell } = swConf;
-    const config = JSON.stringify({ name, version, assets: ['/', ...assets], lazy, bypass, shell });
+    // the lazy files' own tags: they live in a cache that outlives the version, so a deploy re-downloads only the
+    // big files that changed, not every one of them
+    const tags = {};
+    for (const u of assets) if (lazy.some((p) => u.startsWith(p))) tags[u] = createHash('sha1').update(String(dev ? statSync(files.get(u)).mtimeMs : cache.get(u).etag)).digest('hex').slice(0, 12);
+    const config = JSON.stringify({ name, version, assets: ['/', ...assets], lazy, bypass, shell, tags });
     const src = readFileSync(swConf.template, 'utf8').replace('__CONFIG__', () => config);
     const body = Buffer.from(src);
     return { body, type: MIME['.js'], etag: `"${version}"`, gz: gzipSync(body), br: brotliCompressSync(body) };
