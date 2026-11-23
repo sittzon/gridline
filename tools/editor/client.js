@@ -210,7 +210,7 @@ const pickBox = section('Selected');
 const undoBtn = button('Undo', () => step('undo'), histRow, 'ed-undo'), redoBtn = button('Redo', () => step('redo'), histRow, 'ed-redo');
 const help = el('details', { className: 'keys' }, panel);
 el('summary', { textContent: 'Keys' }, help);
-for (const line of ['Right-click anything to pick it · Del takes it away', 'Shift-right-click: several; Del or a right-drag acts on them all', 'Right-drag: move (Shift: fine) · arrows on it: one axis', 'Houses move by metres, R turns a quarter; the oil field, fort, radar and jetties by 2.5 m', 'Left-drag: look · Alt-left-drag or middle: orbit', 'W A S D fly · Q E down, up · Shift faster', 'Wheel: forward · F frame · click the overview to jump',
+for (const line of ['Right-click anything to pick it · Del takes it away', 'Shift-right-click: several; Del or a right-drag acts on them all', 'Right-drag: move (Shift: fine) · arrows on it: one axis · white knob: turn', 'Houses move by metres, R turns a quarter; the oil field, fort, radar and jetties by 2.5 m', 'Left-drag: look · Alt-left-drag or middle: orbit', 'W A S D fly · Q E down, up · Shift faster', 'Wheel: forward · F frame · click the overview to jump',
   'Arrow keys nudge 1 m · R turn (Shift: back)', 'H home · Del remove · Esc cancel', 'Ctrl/Cmd Z undo, Shift redo · Ctrl/Cmd S save', 'Ground: pick a brush, right-drag on the land', 'Roads: right-click points, Enter finishes, Backspace takes one off']) el('div', { textContent: line }, help);
 
 function fillOpen() {
@@ -474,6 +474,10 @@ function draw() {
         const e = view.project(x - sin(o.yaw) * L * 1.4, y + 0.3, z - cos(o.yaw) * L * 1.4);
         if (e) { lines.push([c, e, 'turner']); knobs.push([e, 'turner']); gizmo.unshift({ axis: 'turn', a: e, b: e }); }
       }
+      if (picked.kind === 'object' && o.move?.turns) {   // a quarter turn at a time: the white knob points where the house's front (-z at home) faces
+        const a = o.at.turns * PI / 2, e = view.project(x - sin(a) * L * 1.4, y + 0.3, z - cos(a) * L * 1.4);
+        if (e) { lines.push([c, e, 'turner']); knobs.push([e, 'turner']); gizmo.unshift({ axis: 'turn', a: e, b: e }); }
+      }
     }
   }
   const line = (pts, y = 0.3) => { let d = '', pen = false; for (const [x, z] of pts) { const p = view.project(x, groundY(x, z) + y, z); if (p) d += `${pen ? 'L' : 'M'}${p.x.toFixed(1)} ${p.y.toFixed(1)}`; pen = !!p; } return d; };
@@ -625,6 +629,12 @@ surface.addEventListener('pointermove', (e) => {
   if (drag.axis === 'turn') {
     const dx = to[0] - drag.from[0], dz = to[2] - drag.from[1];
     if (abs(dx) + abs(dz) < 0.2) return;
+    if (drag.house) {   // a building: whole quarter turns about its pivot
+      const turns = ((round(atan2(-dx, -dz) / (PI / 2)) % 4) + 4) % 4;
+      if (drag.moved && turns === drag.house.turns) return;
+      drag.moved = true; drag.house = { ...drag.house, turns };
+      return ask(drag, { do: 'move', kind: 'object', uid: drag.p.uid, ...drag.house });
+    }
     const by = wrap(atan2(-dx, -dz) - drag.yaw0), yaw = e.shiftKey ? wrap(drag.yaw0 + by) : wrap(drag.yaw0 + round(by / TURN) * TURN);
     if (drag.moved && yaw === drag.yaw) return;
     drag.moved = true; drag.yaw = yaw;
@@ -655,8 +665,8 @@ surface.addEventListener('pointerup', () => {
   const { kind, i } = d.p;
   if (d.house) {
     const o = itemOf(d.p);
-    if (!o || (d.house.dx === o.at.dx && d.house.dz === o.at.dz)) return;
-    if (group.length > 1 && group.includes(d.p.uid)) {   // the whole group, each by the same distance in its own steps
+    if (!o || (d.house.dx === o.at.dx && d.house.dz === o.at.dz && d.house.turns === o.at.turns)) return;
+    if (group.length > 1 && group.includes(d.p.uid) && d.axis !== 'turn') {   // the whole group, each by the same distance in its own steps
       const ddx = d.house.dx - o.at.dx, ddz = d.house.dz - o.at.dz;
       const ops = group.map((uid) => objs.info[objIndex(uid)]).filter((q) => q?.move).map((q) => { const k = q.move.step; return { do: 'move', kind: 'object', uid: q.uid, ...q.at, dx: Math.round((q.at.dx + ddx) / k) * k, dz: Math.round((q.at.dz + ddz) / k) * k }; });
       return edit({ do: 'batch', kind: 'batch', ops });
