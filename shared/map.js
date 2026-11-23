@@ -10,6 +10,7 @@ import { FLAG, SURFACE } from './constants.js';
 import { levelDefinition } from './levels.js';
 import { buildTown, buildFarms } from './gen/countryside.js';
 import { biome } from './biomes.js';
+import { framedOverlaps, nearestXZ, toLocalX, toLocalZ, toWorldX, toWorldZ } from './frames.js';
 
 // The standard level size, and its grid. A level can be bigger (levels.js: size; the alpine biome's 600): its map
 // carries its own (map.size, res, cell, half, playBound), and createMap shadows these names with them.
@@ -92,6 +93,7 @@ export function towerLay(t, dir, y, out = [0, 0, 0, 0, 0], noGround = false) {
 // engine's sort algorithm, so server and client could build different maps)
 function shuffle(a, rnd) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); const t = a[i]; a[i] = a[j]; a[j] = t; } return a; }
 const HASH_CELL = 4;
+const NO_FRAMES = Object.freeze([]);
 
 function segDist(x, z, a, b) {
   const dx = b[0] - a[0], dz = b[1] - a[1], L2 = dx * dx + dz * dz || 1;
@@ -3277,6 +3279,7 @@ export function generateMap(source = 1337) {
 // A live map over generateMap's data, which becomes the map's own (play writes into it: craters, shoved boxes, hp).
 export function liveMap(data) {
   const { boxes, dormant, bridges, heights, iceY } = data;
+  const frames = data.frames || NO_FRAMES;   // buildings turned to any angle (shared/frames.js); generated maps have none
   const HALF = data.half, HASH_DIM = Math.ceil(data.size / HASH_CELL);
   const { heightAt, solidAt, normalAt } = groundOf(heights, data.size, data.res, iceY);
   const roadGrid = new Map();
@@ -3322,7 +3325,8 @@ export function liveMap(data) {
         if (stamp[id] === stampId || !alive[id]) continue;
         stamp[id] = stampId;
         const b = boxes[id];
-        if (b.min[0] < maxx && b.max[0] > minx && b.min[1] < maxy && b.max[1] > miny && b.min[2] < maxz && b.max[2] > minz) out.push(b);
+        if (b.min[0] < maxx && b.max[0] > minx && b.min[1] < maxy && b.max[1] > miny && b.min[2] < maxz && b.max[2] > minz
+          && (b.fr === undefined || framedOverlaps(frames[b.fr], b, minx, minz, maxx, maxz))) out.push(b);
       }
     }
     return out;
@@ -3350,7 +3354,13 @@ export function liveMap(data) {
         stamp[id] = stampId;
         const b = boxes[id];
         if (ignoreTrunks && b.kind === KIND.TRUNK) continue;
-        let t = rayAABB(ox, oy, oz, dx, dy, dz, b.min[0], b.min[1], b.min[2], b.max[0], b.max[1], b.max[2], res.t, tmpN);
+        let t;
+        if (b.fr === undefined) t = rayAABB(ox, oy, oz, dx, dy, dz, b.min[0], b.min[1], b.min[2], b.max[0], b.max[1], b.max[2], res.t, tmpN);
+        else {   // a framed box: the ray into its frame (a turn keeps t), the normal back out
+          const f = frames[b.fr];
+          t = rayAABB(toLocalX(f, ox, oz), oy, toLocalZ(f, ox, oz), f.c * dx + f.s * dz, dy, f.c * dz - f.s * dx, b.lmin[0], b.lmin[1], b.lmin[2], b.lmax[0], b.lmax[1], b.lmax[2], res.t, tmpN);
+          if (t >= 0) { const nx = tmpN[0], nz = tmpN[2]; tmpN[0] = f.c * nx - f.s * nz; tmpN[2] = f.s * nx + f.c * nz; }
+        }
         if (t >= 0 && b.ramp) {   // a deck ramp: entering through the air above its slope, find where the ray meets the slope
           const R = b.ramp, sl = (R.yb - R.ya) / (R.ub - R.ua), da = R.alongX ? dx : dz;
           const f0 = oy + dy * t - boxTop(b, ox + dx * t, oz + dz * t), rate = dy - sl * da;
@@ -3422,6 +3432,7 @@ export function liveMap(data) {
     plots: data.plots, farms: data.farms,
     moveBox, cableLines: data.cableLines, pistes: data.pistes, iceY, solidAt, oil: data.oil, fort: data.fort, radar: data.radar,
     town: data.town, pavedDist: pavedDistIn(data.town?.streets || []),
+    frames: data.frames, nearestXZ: (b, x, z, out) => nearestXZ(frames, b, x, z, out),
     boxes, buildings: data.buildings, flags: data.flags, hqs: data.hqs, towers: data.towers, dormant, fences: data.fences, posts: data.posts, trees: data.trees, bushes: data.bushes, lamps: data.lamps, ammo: data.ammo, bagWalls: data.bagWalls, vehicleSpawns: data.vehicleSpawns, jetties: data.jetties, viaducts: data.viaducts, roads: data.roads, props: data.props, powerSpans: data.powerSpans, bridges, groundAt, vehOnly: data.vehOnly, alive, queryBoxes, raycast, visible, craters: [],
     roadPts: data.roadPts,
   };
@@ -3439,12 +3450,13 @@ export function boxTop(b, x, z) {
   return R.ya + (R.yb - R.ya) * t;
 }
 
+const nearTmp = [0, 0];
 export function damageBoxesInRadius(map, x, y, z, radius, dmg, out = []) {
   const near = map.queryBoxes(x - radius, y - radius, z - radius, x + radius, y + radius, z + radius, []);
   const touched = new Set();
   for (const b of near) {
     if (!b.destructible) continue;
-    const cx = clamp(x, b.min[0], b.max[0]), cy = clamp(y, b.min[1], b.max[1]), cz = clamp(z, b.min[2], b.max[2]);
+    const [cx, cz] = map.nearestXZ(b, x, z, nearTmp), cy = clamp(y, b.min[1], b.max[1]);
     const d = Math.hypot(cx - x, cy - y, cz - z);
     if (d > radius) continue;
     b.hp -= dmg * (1 - (d / radius) * 0.7);
@@ -3498,7 +3510,9 @@ function buildSupport(map) {
       if (o.id === b.id || !STRUCT.has(o.kind)) continue;
       if (b.building >= 0 && o.building >= 0 && o.building !== b.building) continue;   // an annex doesn't hold up the house it joins
       if (!!b.flue !== !!o.flue) continue;   // a chimney breast or outside stack stands on its own: it neither holds up the house nor leans on it
-      const ox = ov(b.min[0], b.max[0], o.min[0], o.max[0]), oz = ov(b.min[2], b.max[2], o.min[2], o.max[2]), oy = ov(b.min[1], b.max[1], o.min[1], o.max[1]);
+      if (o.fr !== b.fr) continue;   // a turned building's blocks bear only on each other (shared/frames.js): compared in its own frame
+      const bm = b.lmin || b.min, bM = b.lmax || b.max, om = o.lmin || o.min, oM = o.lmax || o.max;
+      const ox = ov(bm[0], bM[0], om[0], oM[0]), oz = ov(bm[2], bM[2], om[2], oM[2]), oy = ov(bm[1], bM[1], om[1], oM[1]);
       if (Math.abs(o.max[1] - b.min[1]) < eps && ox > 0.05 && oz > 0.05) { S.above[o.id].push(b.id); below = true; }      // b rests on o
       else if (oy > 0.1 && ((Math.abs(ox) < eps && oz > 0.05) || (Math.abs(oz) < eps && ox > 0.05))) S.side[b.id].push(o.id); // touching faces
     }
@@ -3598,7 +3612,10 @@ export function deformCrater(map, x, z, radius, depth) {
     const d = Math.hypot(vx - x, vz - z) / radius;
     if (d >= 1.25) continue;
     // keep building foundations intact
-    if (map.buildings.some((b) => vx > b.x0 - 1.5 && vx < b.x1 + 1.5 && vz > b.z0 - 1.5 && vz < b.z1 + 1.5)) continue;
+    if (map.buildings.some((b) => {
+      const f = b.fr === undefined ? null : map.frames[b.fr], x = f ? toLocalX(f, vx, vz) : vx, z = f ? toLocalZ(f, vx, vz) : vz;   // (a framed one: in its own frame)
+      return x > b.x0 - 1.5 && x < b.x1 + 1.5 && z > b.z0 - 1.5 && z < b.z1 + 1.5;
+    })) continue;
     const k = j * N + i;
     let dh;
     if (d < 1) { const t = 1 - d * d; dh = -depth * t * t; }
@@ -3631,13 +3648,20 @@ export function doorAt(map, s) {
   let best = null, bd = 1.9;
   const fx = -Math.sin(s.yaw), fz = -Math.cos(s.yaw);
   for (const d of map.doors || []) {
-    const cx = d.axis === 'x' ? (d.a0 + d.a1) / 2 : d.c, cz = d.axis === 'x' ? d.c : (d.a0 + d.a1) / 2;
+    const [cx, cz] = doorMid(map, d);
     const dx = cx - s.x, dz = cz - s.z, dist = Math.hypot(dx, dz);
     if (dist >= bd || Math.abs(s.y - d.y) > 1.2 || !doorUsable(map, d)) continue;
     if (dist > 0.7 && (dx * fx + dz * fz) / dist < 0.2) continue;
     best = d; bd = dist;
   }
   return best;
+}
+// a door's middle at the floor, in the world
+export function doorMid(map, d) {
+  const lx = d.axis === 'x' ? (d.a0 + d.a1) / 2 : d.c, lz = d.axis === 'x' ? d.c : (d.a0 + d.a1) / 2;
+  if (d.fr === undefined) return [lx, lz];
+  const f = map.frames[d.fr];
+  return [toWorldX(f, lx, lz), toWorldZ(f, lx, lz)];
 }
 export function setDoor(map, d, open) {
   d.open = !!open;

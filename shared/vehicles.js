@@ -277,7 +277,7 @@ export function distToVehicle(v, x, y, z) {
 }
 
 // ---------- simulation ----------
-const tmp = [];
+const tmp = [], near = [0, 0];
 const NEUTRAL = { buttons: 0, mx: 0, mz: 0, yaw: 0, pitch: 0 };
 
 function crushable(D, b) {
@@ -305,7 +305,7 @@ function moveGround(v, map, dt, D, ev, speed) {
       // a bridge deck edge within reach is a ramp, not a wall: the ground sampling (groundAt) lifts the hull onto it
       // (a steep deck's sections further along the hull circle stand higher: allowed for by how far ahead they are)
       if (b.kind === KIND.BRIDGE && !b.rail && !b.pier && b.max[1] <= v.y + 0.9 + 0.3 * Math.max(0, ((b.min[0] + b.max[0]) / 2 - v.x) * fx + ((b.min[2] + b.max[2]) / 2 - v.z) * fz)) continue;
-      const px = clamp(cx, b.min[0], b.max[0]), pz = clamp(cz, b.min[2], b.max[2]);
+      const [px, pz] = map.nearestXZ ? map.nearestXZ(b, cx, cz, near) : [clamp(cx, b.min[0], b.max[0]), clamp(cz, b.min[2], b.max[2])];   // (a turned building's box: shared/frames.js)
       let dx = cx - px, dz = cz - pz;
       let d = Math.hypot(dx, dz);
       if (d >= r) continue;
@@ -457,7 +457,7 @@ function stepBoat(v, inp, map, dt, ev, driven) {
     const cx = v.x + fx * oz, cz = v.z + fz * oz;
     for (const b of map.queryBoxes(cx - r, v.y - 0.3, cz - r, cx + r, v.y + 1.2, cz + r, tmp).slice()) {
       if (b.min[1] > v.y + BOAT_HEAD - 0.4 && b.kind === KIND.BRIDGE && !b.pier) continue;   // (overhead: under the deck)
-      const px = clamp(cx, b.min[0], b.max[0]), pz = clamp(cz, b.min[2], b.max[2]);
+      const [px, pz] = map.nearestXZ ? map.nearestXZ(b, cx, cz, near) : [clamp(cx, b.min[0], b.max[0]), clamp(cz, b.min[2], b.max[2])];   // (a turned building's box: shared/frames.js)
       let dx = cx - px, dz = cz - pz, d = Math.hypot(dx, dz);
       if (d >= r) continue;
       if (d < 1e-6) { dx = cx - (b.min[0] + b.max[0]) / 2; dz = cz - (b.min[2] + b.max[2]) / 2; d = Math.hypot(dx, dz) || 1; }
@@ -537,9 +537,9 @@ function stepHeli(v, inp, map, dt, ev, driven) {
   let deck = -Infinity;
   for (const b of hits) {
     // below the skids: only the skids can meet it, so it's something to land on (within the skids' reach), not a wall
-    const qx = clamp(v.x, b.min[0], b.max[0]), qz = clamp(v.z, b.min[2], b.max[2]), t = boxTop(b, qx, qz);
+    const [qx, qz] = map.nearestXZ ? map.nearestXZ(b, v.x, v.z, near) : [clamp(v.x, b.min[0], b.max[0]), clamp(v.z, b.min[2], b.max[2])], t = boxTop(b, qx, qz);
     if (t <= v.y + 0.5) { if (Math.hypot(qx - v.x, qz - v.z) < 1.2 && t > deck) deck = t; continue; }
-    const px = clamp(v.x, b.min[0], b.max[0]), py = clamp(cy, b.min[1], b.max[1]), pz = clamp(v.z, b.min[2], b.max[2]);
+    const px = qx, py = clamp(cy, b.min[1], b.max[1]), pz = qz;
     let dx = v.x - px, dy = cy - py, dz = v.z - pz;
     const d = Math.hypot(dx, dy, dz);
     if (d >= r || d < 1e-6) continue;

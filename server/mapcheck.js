@@ -10,6 +10,7 @@ import { FLAG } from '../shared/constants.js';
 import { VT } from '../shared/vehicles.js';
 import { SAVED_VERSION, savedMapName } from '../shared/levels.js';
 import { routeToFlag } from './routes.js';
+import { worldBounds } from '../shared/frames.js';
 
 // the limits the game has (docs/map-editor-plan.md says where each comes from)
 export const LIMITS = { boxes: 32767, vehicles: 254, flags: 6, pads: 12, plots: 6, sandbags: 4000, size: [400, 1000] };
@@ -78,6 +79,7 @@ function schemaFor(D) {
   const B = int(0, count('boxes') - 1), B_ = int(-1, count('boxes') - 1), Bs = (lo, hi) => list(B, lo, hi), flag = int(0, count('flags') - 1);
   const P2 = tuple(C, C), P3 = tuple(C, Y, C), RGB = tuple(num(0, 4), num(0, 4), num(0, 4)), RECT = tuple(C, C, C, C), WALL = int(0, 3);
   const spot = { x: C, y: Y, z: C }, N = D.size / 2.5 + 1;
+  const FR = int(0, (Array.isArray(D.frames) ? D.frames.length : 0) - 1);   // a turned building's frame (shared/frames.js)
   const bridge = obj({ a: P2, b: P2, deck: Bs(2, 1000), piers: Bs(0, 64), tops: list(Y, 2, 1000), edge: list(Y, 3, 1001), concrete: bool });
   const stair = obj({ along: AXIS, up: DIR, s0: C, run: num(0.1, 2), rise: num(0.05, 2), steps: int(1, 24), vWall: C, vOpen: C, y: Y, ids: Bs(1, 24), floor: int(0, 1), rect: RECT });
   const seconds = tuple(num(1, 300), num(1, 300));
@@ -102,7 +104,7 @@ function schemaFor(D) {
       ramp: obj({ alongX: bool, ua: C, ub: C, ya: Y, yb: Y }),
       rocketOnly: bool, tower: int(0, count('towers') - 1), foot: int(0, 3), ghost: bool, surface: oneOf(SURFACES), frameAxis: AXIS, sillId: B_, lintelId: B_,
       stair: bool, inner: bool, flue: bool, chimney: bool, cap: bool, breast: bool, post: bool, divider: bool, bagWall: int(0, count('bagWalls') - 1),
-      prop: oneOf(PROPS), propObj, barrel: bool, shove: bool, sign: bool, hay: bool,
+      prop: oneOf(PROPS), propObj, barrel: bool, shove: bool, sign: bool, hay: bool, fr: FR, lmin: P3, lmax: P3,
     }), 1, LIMITS.boxes),
     buildings: list(obj({
       id: int(0, count('buildings') - 1), topIds: Bs(0, 400), roofIds: Bs(0, 1000), wallIds: Bs(1, 2000), slabIds: Bs(0, 500), stairIds: Bs(0, 100),
@@ -119,9 +121,9 @@ function schemaFor(D) {
       partition: obj({ alongX: bool, c: C, a0: C, a1: C, d0: C, d1: C, y: Y, ids: Bs(0, 64), jambs: Bs(0, 2), lintel: B_, h: num(0.2, 12) }),
       chimney: obj({ ...spot, id: B }),
       hearth: obj({ kind: oneOf(['inside', 'outside']), wi: WALL, u: C, face: C, inward: DIR, y: Y, ids: Bs(1, 32) }),
-      shop: WALL, barn: bool, lodge: bool,
+      shop: WALL, barn: bool, lodge: bool, fr: FR,
     }), 0, 600),
-    doors: list(obj({ id: int(0, 4000), boxId: B, building: int(0, count('buildings') - 1), axis: AXIS, a0: C, a1: C, c: C, y: Y, inward: DIR, jambs: Bs(0, 8), open: is(false) }, { col: int(0, 4000), hingeHi: bool }), 0, 1500),
+    doors: list(obj({ id: int(0, 4000), boxId: B, building: int(0, count('buildings') - 1), axis: AXIS, a0: C, a1: C, c: C, y: Y, inward: DIR, jambs: Bs(0, 8), open: is(false) }, { col: int(0, 4000), hingeHi: bool, fr: FR }), 0, 1500),
     flags: list(obj({
       id: flag, name: oneOf([...'ABCDEF']), title: text(TITLE), ...spot, inner: num(0, 120), outer: num(0, 160), radius: is(FLAG.radius), approach: maybe(P2), baseId: B, poleId: B,
     }, { town: bool, farm: bool, oil: bool, fort: bool, radar: bool }), 1, LIMITS.flags),
@@ -173,6 +175,8 @@ function schemaFor(D) {
       flag, dome: maybe(obj({ ...spot, r: num(0.5, 20), base: Y })), dish: maybe(obj({ ...spot, ph: ANG, base: Y })),
       aerials: list(obj({ x: C, z: C, g: Y, h: num(0.5, 60) }), 0, 16),
     })),
+  }, {
+    frames: list(obj({ ox: num(-2 * D.size, 2 * D.size), oz: num(-2 * D.size, 2 * D.size), c: UNIT, s: UNIT, yaw: num(-7, 7) }), 0, 600),
   });
 }
 
@@ -205,7 +209,21 @@ function agree(D, key) {
     for (const s of [b.stair, b.stair2]) if (s && s.steps !== s.ids.length) no(`${at}: a stair has a box a step`);
     if (b.storeys > 1 && !b.barn && b.stair && !b.stairRect) no(`${at}: a stair needs its stairRect`);
   });
-  D.doors.forEach((d, i) => { if (d.id !== i) no(`doors[${i}].id: should be ${i}`); });
+  D.doors.forEach((d, i) => {
+    if (d.id !== i) no(`doors[${i}].id: should be ${i}`);
+    if (d.fr !== D.buildings[d.building].fr) no(`doors[${i}].fr: not its building’s frame`);
+  });
+  (D.frames || []).forEach((f, i) => { if (!(Math.abs(f.c * f.c + f.s * f.s - 1) < 1e-9)) no(`frames[${i}]: c and s are no turn`); });
+  D.boxes.forEach((b, i) => {   // a turned building's boxes: all of them in its frame, their world bounds the frame's
+    const at = `boxes[${i}]`, bld = b.building >= 0 ? D.buildings[b.building] : null;
+    if ((b.fr !== undefined) !== (b.lmin !== undefined) || (b.lmin !== undefined) !== (b.lmax !== undefined)) no(`${at}: fr, lmin and lmax go together`);
+    if (b.fr !== (bld ? bld.fr : undefined)) no(`${at}.fr: not its building’s frame`);
+    if (b.fr === undefined) return;
+    if (b.ramp || b.shove || b.propObj || b.tower !== undefined) no(`${at}: a box that moves, ramps or falls as a mast can’t be turned`);
+    for (let k = 0; k < 3; k++) if (!(b.lmax[k] >= b.lmin[k])) no(`${at}: its local corners are the wrong way round`);
+    const [lo, hi] = worldBounds(D.frames[b.fr], b.lmin, b.lmax);
+    for (let k = 0; k < 3; k++) if (!(Math.abs(lo[k] - b.min[k]) < 1e-6 && Math.abs(hi[k] - b.max[k]) < 1e-6)) no(`${at}: min and max aren’t its world bounds`);
+  });
   D.flags.forEach((f, i) => { if (f.id !== i || f.name !== 'ABCDEF'[i]) no(`flags[${i}]: should be flag ${'ABCDEF'[i]}, id ${i}`); });
   D.props.forEach((p, i) => { if (p.boxId >= 0 && D.boxes[p.boxId].propObj && D.boxes[p.boxId].propObj !== p) no(`props[${i}].boxId: another prop’s box`); });
   D.towers.forEach((t, i) => t.feet.forEach((id, k) => {

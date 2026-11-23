@@ -4,6 +4,7 @@
 import { PLAYER, BTN, WEAPONS, GRENADE, SWITCH_TIME, AMMO_CRATE, RIFLE_HANDLING, SWIM } from './constants.js';
 import { PLAY_BOUND, WATER_LEVEL, boxTop } from './map.js';
 import { clamp, mulberry32, dirFromAngles } from '../engine/core/math.js';
+import { toLocalX, toLocalZ, toWorldX, toWorldZ } from './frames.js';
 
 export function createPlayerState() {
   return {
@@ -42,17 +43,47 @@ const EPS = 1e-4;
 // a ramp (bridge deck) only blocks below its sloped top; standing on it is not being inside it
 const RAMP_TOL = 0.03;
 const solid = (b, x, y, z) => !b.ramp || y < boxTop(b, x, z) - RAMP_TOL;
+// Against a turned building's box (shared/frames.js) a soldier is the circle of his radius, not the square the box
+// query takes: the square's corners would catch on a slanted wall. Every test below that meets boxes asks this too.
+const nq = [0, 0];
+function touches(map, b, x, z) {
+  if (b.fr === undefined) return true;
+  map.nearestXZ(b, x, z, nq);
+  const dx = nq[0] - x, dz = nq[1] - z;
+  return dx * dx + dz * dz < PLAYER.radius * PLAYER.radius;
+}
 function blocked(map, x, y, z, h) {
   const r = PLAYER.radius;
-  for (const b of map.queryBoxes(x - r, y, z - r, x + r, y + h, z + r, tmp)) if (solid(b, x, y, z)) return true;
+  for (const b of map.queryBoxes(x - r, y, z - r, x + r, y + h, z + r, tmp)) if (solid(b, x, y, z) && touches(map, b, x, z)) return true;
   return false;
+}
+// out of a turned box: the circle to its radius off the nearest point of the box (from inside: across the nearest
+// face), and only the speed going into the wall is lost, so he slides along it
+function pushOut(s, map, b, r) {
+  const f = map.frames[b.fr], lx = toLocalX(f, s.x, s.z), lz = toLocalZ(f, s.x, s.z);
+  const qx = clamp(lx, b.lmin[0], b.lmax[0]), qz = clamp(lz, b.lmin[2], b.lmax[2]);
+  let nx = lx - qx, nz = lz - qz, ox, oz;
+  const d2 = nx * nx + nz * nz;
+  if (d2 > 0) {
+    const d = Math.sqrt(d2);
+    if (d >= r) return;
+    nx /= d; nz /= d; ox = qx + nx * (r + EPS); oz = qz + nz * (r + EPS);
+  } else {
+    const e0 = lx - b.lmin[0], e1 = b.lmax[0] - lx, e2 = lz - b.lmin[2], e3 = b.lmax[2] - lz, m = Math.min(e0, e1, e2, e3);
+    nx = 0; nz = 0; ox = lx; oz = lz;
+    if (m === e0) { nx = -1; ox = b.lmin[0] - r - EPS; } else if (m === e1) { nx = 1; ox = b.lmax[0] + r + EPS; }
+    else if (m === e2) { nz = -1; oz = b.lmin[2] - r - EPS; } else { nz = 1; oz = b.lmax[2] + r + EPS; }
+  }
+  s.x = toWorldX(f, ox, oz); s.z = toWorldZ(f, ox, oz);
+  const wx = f.c * nx - f.s * nz, wz = f.s * nx + f.c * nz, vn = s.vx * wx + s.vz * wz;
+  if (vn < 0) { s.vx -= vn * wx; s.vz -= vn * wz; }
 }
 
 function moveAxis(s, map, axis, delta, h, allowStep) {
   if (delta === 0) return;
   const r = PLAYER.radius;
   if (axis === 0) s.x += delta; else s.z += delta;
-  const hits = map.queryBoxes(s.x - r, s.y + EPS, s.z - r, s.x + r, s.y + h, s.z + r, tmp).filter((b) => solid(b, s.x, s.y, s.z));
+  const hits = map.queryBoxes(s.x - r, s.y + EPS, s.z - r, s.x + r, s.y + h, s.z + r, tmp).filter((b) => solid(b, s.x, s.y, s.z) && touches(map, b, s.x, s.z));
   if (!hits.length) return;
   // Try step-up over low obstacles (crates, rubble, stairs); up a ramp this lifts onto its slope every tick
   if (allowStep) {
@@ -60,14 +91,18 @@ function moveAxis(s, map, axis, delta, h, allowStep) {
     for (const b of hits) top = Math.max(top, boxTop(b, s.x, s.z));
     if (top - s.y <= PLAYER.stepHeight && !blocked(map, s.x, top + EPS, s.z, h)) { s.y = top; return; }
   }
+  let square = false;
   for (const b of hits) {
+    if (b.fr !== undefined) continue;
+    square = true;
     if (axis === 0) {
       if (delta > 0) s.x = Math.min(s.x, b.min[0] - r - EPS); else s.x = Math.max(s.x, b.max[0] + r + EPS);
     } else {
       if (delta > 0) s.z = Math.min(s.z, b.min[2] - r - EPS); else s.z = Math.max(s.z, b.max[2] + r + EPS);
     }
   }
-  if (axis === 0) s.vx = 0; else s.vz = 0;
+  if (square) { if (axis === 0) s.vx = 0; else s.vz = 0; }
+  for (const b of hits) if (b.fr !== undefined) pushOut(s, map, b, r);
 }
 
 // Fences stop soldiers on foot: each is a 3 m run of rails at its real angle (the AABB collider is the vehicles'
@@ -196,6 +231,7 @@ export function stepPlayer(s, inp, map, dt) {
   const r = PLAYER.radius;
   const hits = map.queryBoxes(s.x - r, s.y, s.z - r, s.x + r, s.y + h, s.z + r, tmp);
   for (const bx of hits) {
+    if (!touches(map, bx, s.x, s.z)) continue;
     const top = boxTop(bx, s.x, s.z);
     if (bx.ramp && s.y >= top - RAMP_TOL && s.vy <= 0) { if (s.y - top <= RAMP_TOL) { s.y = top; s.vy = 0; s.onGround = 1; } continue; }   // on (or just above) the deck
     if (bx.ramp && s.y >= top) continue;
@@ -210,7 +246,7 @@ export function stepPlayer(s, inp, map, dt) {
     // stick to the ground or a bridge deck walking downhill, unless standing on something else
     let deck = -Infinity, other = false;
     for (const bx of map.queryBoxes(s.x - r, s.y - 0.45, s.z - r, s.x + r, s.y, s.z + r, tmp)) {
-      if (!bx.ramp) { other = true; continue; }
+      if (!bx.ramp) { if (touches(map, bx, s.x, s.z)) other = true; continue; }
       const t = boxTop(bx, s.x, s.z);
       if (t <= s.y + EPS && t > s.y - 0.45 && t > deck) deck = t;
     }
@@ -218,7 +254,7 @@ export function stepPlayer(s, inp, map, dt) {
     else if (!other && s.y - g < 0.4) { s.y = Math.max(g, float); s.vy = 0; s.onGround = 1; }   // (wading out of his depth: afloat, not down the sea floor)
   }
   if (!s.onGround && s.vy <= 0) for (const bx of map.queryBoxes(s.x - r, s.y - 0.02, s.z - r, s.x + r, s.y, s.z + r, tmp)) {
-    if (!bx.ramp || Math.abs(boxTop(bx, s.x, s.z) - s.y) < RAMP_TOL) { s.onGround = 1; break; }
+    if ((!bx.ramp && touches(map, bx, s.x, s.z)) || (bx.ramp && Math.abs(boxTop(bx, s.x, s.z) - s.y) < RAMP_TOL)) { s.onGround = 1; break; }
   }
   if (s.onGround && !wasGround) ev.landed = -prevVy;
 
