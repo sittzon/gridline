@@ -13,6 +13,7 @@
     "commander": "node tools/commander.js",
     "editor": "node tools/editor/server.js",
     "save-map": "node tools/save-map.js",
-    "bench": "node tools/bench-server.js"
+    "bench": "node tools/bench-server.js",
+    "bench-quality": "node tools/bench-quality.js"
   }
 }

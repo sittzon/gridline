@@ -61,7 +61,7 @@ const SECURITY_HEADERS = {
 // ---------------- static files ----------------
 // engine/: only the parts that run in the browser are served (engine/server and the engine/pwa template stay private)
 const statics = createStaticHost({
-  mounts: [...['core', 'wire', 'client', 'input', 'audio', 'assets', 'devtools', 'gfx'].map((d) => [`/engine/${d}/`, join(ROOT, 'engine', d)]), ['/shared/', join(ROOT, 'shared')], ['/', join(ROOT, 'public')]],
+  mounts: [...['core', 'wire', 'client', 'input', 'audio', 'assets', 'devtools', 'gfx', 'quality'].map((d) => [`/engine/${d}/`, join(ROOT, 'engine', d)]), ['/shared/', join(ROOT, 'shared')], ['/', join(ROOT, 'public')]],
   dev: DEV, headers: SECURITY_HEADERS, log,
   sw: { name: 'gridline', lazy: ['/models/'], bypass: ['/ws', '/api', '/healthz', '/maps/'] },   // the model files download when the game asks for them; maps are the network's and the HTTP cache's
 });

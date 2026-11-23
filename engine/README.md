@@ -24,7 +24,8 @@ npm run arena          # the example game on http://localhost:8090 (PORT, BOTS)
   per-player tracks (Arena uses interest management: far players are refreshed every 2nd / 3rd snapshot).
   It has no DOM, so `test/arena.test.js` runs it headless against a real server.
 - `public/main.js`: the page: `InputDevices` without pointer lock, interpolation, `AudioCore` sounds,
-  `AdaptiveQuality`, the service worker and the reload onto a new version.
+  the quality governor (frame-rate tier and resolution: `engine/quality/` with a four-step policy and no CPU levels),
+  the service worker and the reload onto a new version.
 
 ## Modules
 
@@ -55,6 +56,14 @@ relative imports resolve the same in Node and the browser. Serve everything exce
 - `input/`: `devices.js` (`InputDevices`: keyboard, mouse with or without pointer lock, a game-drawn pointer, gamepad with Xbox / PlayStation names, touch stick and look drag) and `menu.js` (`PadMenu`, `VirtualCursor`: HTML menus worked by pad or by the captured mouse).
 - `audio/core.js`: `AudioCore`: master bus, compressor, `muffle()`, noise buffers, reverb, echo, the listener, `_chain` (a positional one-shot with distance low-pass, speed-of-sound delay and a voice limit), `_noise` / `_tone` / `_metal`, `_loop` / `_voiceOut`.
 - `gfx/`: `program.js` (`Program`, `makePrograms`, `startPrograms` at page load / `takeEarly`), `device.js` (device class, pixel budget, render size), `adaptive.js` (`AdaptiveQuality`), `cull.js` (frustum, `buildCells` / `cullCells`), `gputimer.js`, `geometry.js` (unit primitives).
+- `quality/`: the quality governor (`index.js` exports it all). `governor.js` `QualityGovernor`: three tracks - the
+  frame-rate tier, a CPU level (the game's, 0..cpuLevels), a GPU step (the policy's list of [scale, effect level]) - moved
+  one at a time by what limits the frame, each step up a trial with backoff; holds, pins, an outside-limit probe;
+  `apply(state)` is the game's. `pacer.js` `Pacer` (refresh estimate, even tiers, the frame gate), `meter.js` (pressure
+  windows: late share, never a mean), `policy.js` (default step lists per device class), `profile.js` (the settled state
+  per device, `gpuName`), `trace.js` (`TraceRecorder`, `replay`), `sim.js` (a modelled device for tests and benches).
+  Use: `tick(now)` every rAF, `if (!shouldDraw(now)) return`, then `frame(dt, work, { hold })` after the frame.
+  `gfx/adaptive.js` `AdaptiveQuality` stays until both games have moved.
 - `assets/meshes.js`: `loadMeshes`, a mesh pack (manifest + one binary; detail levels as `_l1` / `_l2`).
 - `devtools/profiler.js`: `FrameProfiler` (ms per frame by stage, free while off), `BootLog`.
 

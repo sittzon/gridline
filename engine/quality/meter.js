@@ -1,0 +1,35 @@
+// Frame timing windows for the governor: frames gathered over at least half a second, summed up as pressure (the
+// share of frames that missed their slot), never a mean - a mean can't tell one long frame from many slightly long
+// ones. An isolated hitch (one long frame) shows as one late frame, and only frames late again and again, in a
+// short window or across the last few, count as pressure.
+
+const quantile = (a, p) => { const s = [...a].sort((x, y) => x - y); return s[Math.min(s.length - 1, Math.floor(s.length * p))]; };
+
+export class Meter {
+  constructor({ windowMs = 500, minFrames = 10, history = 8 } = {}) {
+    Object.assign(this, { windowMs, minFrames, history });
+    this.frames = []; this.t0 = 0; this.hist = [];
+  }
+  clear() { this.frames = []; this.hist = []; }
+  // one drawn frame: dt the interval since the last drawn one (ms), work the page's own work in it (ms)
+  push(now, dt, work) {
+    if (!this.frames.length && !this.t0) this.t0 = now;
+    this.frames.push([dt, work]);
+  }
+  // a window's summary once it's complete, else null. slot: the frame interval aimed for (ms); vsync: the refresh
+  // interval
+  take(now, slot, vsync) {
+    if (now - this.t0 < this.windowMs || this.frames.length < this.minFrames) return null;
+    const W = this.frames; this.frames = []; this.t0 = now;
+    // (late by over a third of a refresh, or of the slot if the refresh is thought slower than it: an estimate can run
+    // a multiple of the real one until the pacer sees through it)
+    const n = W.length, late = W.filter((f) => f[0] > slot + Math.min(vsync, slot) * 0.35).length;
+    const mid = quantile(W.map((f) => f[0]), 0.5), work = quantile(W.map((f) => f[1]), 0.7);
+    const steady = W.filter((f) => Math.abs(f[0] - mid) < Math.max(2, mid * 0.04)).length / n;
+    this.hist.push([late, n]); if (this.hist.length > this.history) this.hist.shift();
+    const L = this.hist.reduce((a, h) => [a[0] + h[0], a[1] + h[1]], [0, 0]);
+    // pressure: now (over 22% late, at least three frames) or over the last few windows (over 6%, at least five)
+    const fast = late >= 3 && late / n > 0.22, slow = this.hist.length >= 4 && L[0] >= 5 && L[0] / L[1] > 0.06;
+    return { n, late, share: late / n, longShare: L[1] ? L[0] / L[1] : 0, fast, slow, miss: fast || slow, mid, work, steady, frames: W };
+  }
+}

@@ -133,7 +133,7 @@ export function createArenaServer({ port = 8090, bots = 3, seed = 1, log = () =>
   const game = new Arena({ bots, seed });
   const statics = createStaticHost({
     // the URL tree mirrors the file tree, so the same relative imports work in Node and in the browser
-    mounts: [...['core', 'wire', 'client', 'input', 'audio', 'gfx', 'devtools'].map((d) => [`/${d}/`, join(ENGINE, d)]),
+    mounts: [...['core', 'wire', 'client', 'input', 'audio', 'gfx', 'quality', 'devtools'].map((d) => [`/${d}/`, join(ENGINE, d)]),
       ...['shared', 'client', 'public'].map((d) => [`/examples/arena/${d}/`, join(HERE, d)]), ['/', join(HERE, 'public')]],
     dev: !!process.env.DEV, log,
     sw: { name: 'arena', bypass: ['/ws', '/api'] },

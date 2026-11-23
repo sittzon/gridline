@@ -1,12 +1,13 @@
 // Arena in the browser: fieldkit's input devices (keyboard, mouse without pointer lock, gamepad, touch), the
 // predicted player from client/net.js, others interpolated from snapshots, shots played on the interpolated timeline,
-// synthesised sound on AudioCore, adaptive resolution, and the PWA worker with the version-mismatch reload.
+// synthesised sound on AudioCore, the quality governor (frame rate and resolution), and the PWA worker with the
+// version-mismatch reload.
 import { ArenaClient } from '../client/net.js';
 import { InputDevices } from '../../../input/devices.js';
 import { AudioCore } from '../../../audio/core.js';
 import { registerWorker, reloadForUpdate } from '../../../client/pwa.js';
-import { AdaptiveQuality } from '../../../gfx/adaptive.js';
-import { renderSize } from '../../../gfx/device.js';
+import { QualityGovernor, deviceProfile } from '../../../quality/index.js';
+import { renderSize, deviceClass } from '../../../gfx/device.js';
 import { FrameProfiler } from '../../../devtools/profiler.js';
 import { lerp, lerpAngle } from '../../../core/math.js';
 import { TICK_MS, SNAPSHOT_EVERY, E, BTN, ARENA, BLOCKS, rayBlocks } from '../shared/game.js';
@@ -54,9 +55,15 @@ $('#join form').addEventListener('submit', (ev) => {
 });
 registerWorker({ onUpdate: () => { if (client.net.state !== 'open') location.reload(); } });
 
-// ---- resolution: the canvas renders at the engine's pixel budget times the adaptive scale ----
-const view = { dynScale: 1, relief: 0, q: {}, setRelief: () => false, canvas };
-const quality = new AdaptiveQuality({ target: () => view, auto: () => true, fixedScale: () => 1, capSetting: () => 60 });
+// ---- quality: the canvas renders at the engine's pixel budget times the governor's scale. Arena's only GPU track is
+// resolution (no effects, no CPU levels), and the governor paces frames to an even divisor of the refresh ----
+const view = { dynScale: 1 };
+const quality = new QualityGovernor({
+  device: deviceClass(),
+  policy: { steps: [[1, 0], [0.85, 0], [0.7, 0], [0.5, 0]], keep: 2, trial: 1, start: 0 },
+  profile: deviceProfile({ storage: localStorage, key: 'arena.quality', id: deviceClass() }),
+  apply: ({ gpu }) => { view.dynScale = gpu[0]; },
+});
 function resize() {
   const d = devicePixelRatio || 1, [w, h] = renderSize(Math.round(innerWidth * d), Math.round(innerHeight * d), view.dynScale);
   if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
@@ -75,8 +82,10 @@ function aimNow() {
 }
 function frame(now) {
   requestAnimationFrame(frame);
-  const dt = Math.min(0.1, (now - last) / 1000); last = now;
-  quality.tick(now); prof.frame(now);
+  quality.tick(now);
+  if (!quality.shouldDraw(now)) return;
+  const raw = now - last, dt = Math.min(0.1, raw / 1000); last = now;
+  prof.frame(now);
   input.pollGamepad(dt);
   // fixed 60 Hz input ticks, whatever the display rate
   acc += dt * 1000;
@@ -102,7 +111,7 @@ function frame(now) {
   resize();
   draw(renderTick, dt);
   prof.mark('draw');
-  quality.update(dt, performance.now() - now);
+  quality.frame(raw, performance.now() - now, { hold: document.hidden });
   input.endFrame();
 }
 
@@ -139,5 +148,4 @@ function body(x, y, aim, ppm, color, name, hp) {
   g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.sin(aim) * r * 1.6, y - Math.cos(aim) * r * 1.6); g.stroke();
   if (name) { g.fillStyle = '#8b9096'; g.font = `${Math.round(ppm * 0.4)}px system-ui`; g.textAlign = 'center'; g.fillText(`${name} ${hp}`, x, y - r - ppm * 0.25); }
 }
-quality.probe(() => {});
-requestAnimationFrame(frame);
+requestAnimationFrame(frame);   // (the governor's pacer learns the refresh from the first second of frames)

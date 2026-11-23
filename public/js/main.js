@@ -15,13 +15,14 @@ import { registerWorker, reloadForUpdate, installPrompt } from '/engine/client/p
 import { PadMenu, VirtualCursor } from '/engine/input/menu.js';
 import { FrameProfiler, BootLog } from '/engine/devtools/profiler.js';
 import { AdaptiveQuality } from '/engine/gfx/adaptive.js';
+import { QualityGovernor, deviceProfile, gpuName } from '/engine/quality/index.js';
 import { Hud, TEAM_CSS, gridRef, setKeyLabel, kbd } from './hud.js';
 import { CABLE, PIPE, createMap, liveMap, resetMap, deformCrater, doorAt, setDoor, DOOR_W, DOOR_H, WATER_LEVEL, KIND,  impactSurface, ROAD_HALF, BRIDGE_HALF, TOWER, TOWER_FEET, TOWER_BREAKS, towerHalf, towerDirVec, towerLay, toppleTower, landTower, TOWER_TICKETS } from '/shared/map.js';
 // the current level's size and play bounds (levels can differ in size; set by initWorld)
 let MAP_SIZE = 400, PLAY_BOUND = 188;
 import { createPlayerState, copyPlayerState, stepPlayer, shotDirection, shotSeed, rayPlayer, eyeHeight } from '/shared/sim.js';
 import { readSelf, readEnv, readRosterEntry, quantizeInput, E, HIT } from '/shared/protocol.js';
-import { botSkillName, DT, TICK_RATE, WEAPONS, START_TICKETS, FLAG, PROJ, SNAPSHOT_EVERY, PLAYER, BOOM, KW, KW_NAMES, BTN, AMMO_CRATE, CLASS, CLASS_NAMES, ABILITY, GRENADE, CALLOUT, CALLOUT_LABELS, RIFLE_HANDLING, SURFACE, TEAM_NAMES } from '/shared/constants.js';
+import { PROTOCOL_VERSION, botSkillName, DT, TICK_RATE, WEAPONS, START_TICKETS, FLAG, PROJ, SNAPSHOT_EVERY, PLAYER, BOOM, KW, KW_NAMES, BTN, AMMO_CRATE, CLASS, CLASS_NAMES, ABILITY, GRENADE, CALLOUT, CALLOUT_LABELS, RIFLE_HANDLING, SURFACE, TEAM_NAMES } from '/shared/constants.js';
 import {
   VT, VW, VDEF, copyVehicle, readVehFull, stepVehicle, stepSeat, newVehEvent, seatWorld, seatMuzzle, seatAim, shotSpread, TANK_MG_MIN_PITCH,
   groundTilt, rayVehicle, distToVehicle, toWorld, heliPush, boatSolid, parkedPush, HELI_FUEL,
@@ -2207,11 +2208,14 @@ function frame(now) {
   requestAnimationFrame(frame);
   const raw = now - lastFrame;
   dynRes.tick(now);
+  if (renderer && !gov && govMode) startGovernor();
+  gov?.tick(now);
   // frame-rate cap: skip display refreshes that arrive before the next frame is due. Due times accumulate (one
   // interval after the last due time, not after the last frame), so a cap the display rate doesn't divide still
   // averages out: 40 on a 60 Hz display draws two refreshes in three (on 120 Hz, every third: evenly paced).
   const cap = fpsCap();
-  if (cap > 0) {
+  if (govLive && gov) { if (!gov.shouldDraw(now)) return; }
+  else if (cap > 0) {
     const iv = 1000 / cap;
     if (now < frameDue - 1.5) return;
     frameDue = now - frameDue > iv ? now + iv : frameDue + iv;   // fell behind (a hitch, a hidden tab): start afresh
@@ -2652,7 +2656,7 @@ function frame(now) {
     G.netTextT = 0.5;
     const hh = Math.floor(G.env.time), mm = Math.floor((G.env.time % 1) * 60);
     const wx = G.env.rain > 0.75 ? '⛈' : G.env.rain > 0.1 ? '🌧' : G.env.cloud > 0.7 ? '☁' : night > 0.5 ? '☾' : '☀';
-    G.netText = `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')} ${wx}  ·  wind ${Math.round(G.env.windSpeed)} m/s  ·  ping ${Math.round(net.rtt)} ms  ·  ${Math.round(1 / avgFrame())} fps${renderer.dynScale < 1 ? `  ·  res ${Math.round(renderer.dynScale * 100)}%` : ''}${renderer.relief ? `  ·  fx −${renderer.relief}` : ''}${dynRes.fellBack ? `  ·  ${dynRes.fellBack} fps target` : ''}`;
+    G.netText = `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')} ${wx}  ·  wind ${Math.round(G.env.windSpeed)} m/s  ·  ping ${Math.round(net.rtt)} ms  ·  ${Math.round(1 / avgFrame())} fps${renderer.dynScale < 1 ? `  ·  res ${Math.round(renderer.dynScale * 100)}%` : ''}${renderer.relief ? `  ·  fx −${renderer.relief}` : ''}${dynRes.fellBack ? `  ·  ${dynRes.fellBack} fps target` : ''}${govLive && gov ? `  ·  C${cpu.level}  ·  auto: ${gov.why}` : ''}`;
   }
   hud.update({ ...G, self: s, dt, spreadPx, ads: G.adsT, capture, startTickets: START_TICKETS, netText: G.netText || '', vehicle: inVeh ? vehicleHudInfo(inVeh) : null, prompt: promptText(s, inVeh) });
   const grenades = [];
@@ -3420,7 +3424,7 @@ function estimateSpreadPx(s, fov) {
 function avgFrame() { const f = G.frameTimes; return f.length ? f.reduce((a, b) => a + b) / f.length : 1 / 60; }
 
 // the frame-rate cap in force: the setting, or the lower rate dynRes fell back to (dynRes.fellBack)
-function fpsCap() { return dynRes.cap(); }
+function fpsCap() { return govLive && gov ? gov.fps : dynRes.cap(); }
 // Dynamic resolution and relief (engine/gfx/adaptive.js): the render scale, then RELIEF in renderer.js, steered so
 // frames arrive at the target rate. Phones and tablets: effects go before pixels - on a small screen a low resolution
 // looks worst of all - so the lowest scale rises with how much is still left to switch off, and only the last relief
@@ -3449,7 +3453,36 @@ G.frameTimes = dynRes.frameTimes;
 // The deploy screen holds the render scale and relief it came in with: the overview costs nothing like the game,
 // so auto resolution kept stepping there, and each canvas resize could show as a black frame (some window sizes
 // only, where the search never settled).
-function adaptResolution(dt, workMs) { if (G.inGame && !hud.el.deploy.hidden) dynRes.hold(dt); else dynRes.update(dt, workMs); }
+function adaptResolution(dt, workMs) {
+  if (gov) gov.frame(dt * 1000, workMs, { hold: !G.inGame || !hud.el.deploy.hidden || G.mapOpen || G.menuOpen || document.hidden || !!renderer.benchSync });
+  if (govLive && gov) { dynRes.hold(dt); return; }   // (dynRes only keeps the frame times the fps readout averages)
+  if (G.inGame && !hud.el.deploy.hidden) dynRes.hold(dt); else dynRes.update(dt, workMs);
+}
+
+// The quality governor (engine/quality/, docs/adaptive-plan.md Phase 3) on trial. ?perf runs it in shadow: it decides
+// and logs (BF.governor.log, the perf overlay) and changes nothing, the frame rate pinned to the cap in force so its
+// readings mean something - what it would do from here, not a closed loop. ?quality=2 runs it live in place of
+// dynRes and the frame-rate cap: it paces frames to a divisor of the refresh and sets the render scale, the relief
+// level and the CPU level (cpu, detail.js). A frame rate the player chose (gl.fps, below 60) is pinned; a fixed
+// render resolution keeps its scale (the governor's steps then only move the effects). Its settled state is kept per
+// device in gl.quality.
+const govParam = new URLSearchParams(location.search), govLive = govParam.get('quality') === '2', govMode = govLive || govParam.has('perf');
+let gov = null;
+function startGovernor() {
+  const chosenFps = () => { const v = Number(localStorage.getItem('gl.fps')); return v && v < 60 ? v : null; };
+  gov = new QualityGovernor({
+    device: deviceClass(), cpuLevels: 5, maxFps: 60,
+    pins: () => (govLive ? { fps: chosenFps() } : { fps: dynRes.cap() }),
+    profile: govLive ? deviceProfile({ storage: localStorage, key: 'gl.quality', id: `${deviceClass()}|${gpuName(renderer.gl)}|${PROTOCOL_VERSION}` }) : null,
+    onExternal: (fps) => dynRes.onExternal?.(fps),
+    apply: ({ gpu: [scale, relief], cpu: level }) => {
+      if (!govLive) return;
+      renderer.dynScale = settings.resMode === 'auto' ? scale : dynRes.fixedScale();
+      renderer.setRelief(relief);
+      cpu.set(level);
+    },
+  });
+}
 
 // ---- dev performance overlay (F3): frame/CPU/GPU timings per pass, draw calls, triangles, instance counts ----
 // F3 toggles it; on a phone (no F3) open the page with ?perf in the address
@@ -3481,6 +3514,7 @@ function perfOverlay(dt, simMs, submitMs) {
     `CPU  game+build ${perf.sim.toFixed(2)} ms   render submit ${perf.sub.toFixed(2)} ms`,
     g.ext ? `GPU  ${gms.map(([k, v]) => `${k} ${v.toFixed(2)}`).join('  ')}   = ${gms.reduce((a, [, v]) => a + v, 0).toFixed(2)} ms${gms.reduce((a, [, v]) => a + v, 0) > avg * 1.2 ? '  (unreliable here: exceeds frame time)' : ''}` : 'GPU  timer queries unavailable in this browser',
     renderer.syncProbe ? `GPU (synced) ${Object.entries(renderer.syncMs).map(([k, v]) => `${k} ${v.toFixed(2)}`).join('  ')}   = ${Object.values(renderer.syncMs).reduce((a, b) => a + b, 0).toFixed(2)} ms` : 'GPU (synced): BF.renderer.syncProbe = true',
+    gov ? `governor (${govLive ? 'live' : 'shadow'})  ${Math.round(gov.fps)} fps  step ${gov.g} [${gov.P.steps[gov.g]}]  C${gov.c}  ${gov.why}   last: ${gov.log.slice(-3).map((l) => l.what).join(', ')}` : '',
     `refresh ${(1000 / dynRes.vsync).toFixed(0)} Hz   cap ${fpsCap()}${dynRes.fellBack ? ' (fell back)' : ''}${dynRes.ext ? `   browser caps frames at ${Math.round(1 / dynRes.ext)} fps (power saving)` : ''}`,
     `draws ${st.draws}   tris ${(st.tris / 1e6).toFixed(2)} M   render ${renderer.w}x${renderer.h} (${Math.round(renderer.dynScale * 100)}%)   fx -${renderer.relief || 0}   shadow cache redraws/s ${perfShadowRate()}`,
     `tris/pass  ${Object.entries(renderer.passStats).filter(([, v]) => v.tris > 500).map(([k, v]) => `${k} ${(v.tris / 1e3).toFixed(0)}k`).join('  ')}   soldiers ${charFrame.rows}`,
@@ -3863,5 +3897,5 @@ boot('frame-rate probe starts');
 dynRes.probe(() => boot('frame-rate probe done'));
 boot('frame loop starts'); lastFrame = performance.now(); requestAnimationFrame(frame);
 
-window.BF = { get extras() { return extras; }, cpu(level) { if (level !== undefined) cpu.set(level); return cpu.level; }, reloadKeys: RELOAD_KEYS, boot: bootLog, prof: profile, get dynRes() { return dynRes; }, bench(opts) { return runBench({ G, map, renderer, done: () => dynRes.reset() }, opts); }, G, net, input, hud, birds, chars: { get CHARS() { return CHARS; }, charRigs, charState, charFrame }, get renderer() { return renderer; }, get map() { return map; }, get fx() { return fx; }, previewDeath(killer = -1) { G.killer = killer; onSelfDeath(); G.deathPreview = 4.5 + DEATH_EXTRA; },
+window.BF = { get governor() { return gov; }, get extras() { return extras; }, cpu(level) { if (level !== undefined) cpu.set(level); return cpu.level; }, reloadKeys: RELOAD_KEYS, boot: bootLog, prof: profile, get dynRes() { return dynRes; }, bench(opts) { return runBench({ G, map, renderer, done: () => dynRes.reset() }, opts); }, G, net, input, hud, birds, chars: { get CHARS() { return CHARS; }, charRigs, charState, charFrame }, get renderer() { return renderer; }, get map() { return map; }, get fx() { return fx; }, previewDeath(killer = -1) { G.killer = killer; onSelfDeath(); G.deathPreview = 4.5 + DEATH_EXTRA; },
   previewMast(i = 0, dir = 3) { const t = map.towers[i]; if (!t) return 'no mast'; t.anim = { dir, t0: G.time, preview: true }; audio.mastSnap([t.x, t.y + 2, t.z]); return `falling for ${TOWER.fall} s`; } };   // previewDeath: play the death cam locally; previewMast: play a mast's fall and collapse (visual only)
