@@ -1691,10 +1691,13 @@ function reconcile(ack) {
     copyPlayerState(p, s); copyPlayerState(G.prev, s);
     input.yaw = G.team === 0 ? -Math.PI / 2 : Math.PI / 2; input.pitch = 0;
     G.visOff = [0, 0, 0];
+    // a fresh soldier stands up, hip-firing, rifle in hand: no stance, run or aim toggle carried over from the last life,
+    // and no weapon choice either (the server deployed it with the rifle; the old choice would switch straight back).
+    // A revived soldier keeps the weapon it fell with.
+    if (!G.revived) input.weapon = 0;
+    input.crouchToggle = input.proneToggle = input.adsLatch = input.runLatch = false; input.mouse.r = false;
     G.alive = true; G.deployRequested = false; G.deathCam = 0; G.spawnT = G.revived ? SPAWN_DUR : 0;   // starts the drop from the overview (not after a revive)
     G.revived = false;
-    // a fresh soldier stands up, hip-firing: no crouch/prone toggle or aim latch carried over from the last life
-    input.crouchToggle = input.proneToggle = input.adsLatch = false; input.mouse.r = false;
     G.adsT = G.adsV = G.aimRecovery = 0;
     onSpawned();
     // the flag we picked was lost before we dropped in: the server used the nearest base we still hold
