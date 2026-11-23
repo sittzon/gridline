@@ -11,7 +11,7 @@ import { AUTHORED_LEVELS, SAVED_VERSION, parseLevelKey, levelDefinition, isSaved
 import { checkMap, LIMITS } from '../../server/mapcheck.js';
 import { mapFileOf, MAX_FILE } from '../../server/library.js';
 import { openBase, applyOp, compile, readEdits, Refused, OWNER } from './model.js';
-import { CATALOGUE } from './houses.js';
+import { CATALOGUE, catalogueHouse, shapeOf } from './houses.js';
 import { MOVES, pivotOf } from './things.js';
 import { liveMap } from '../../shared/map.js';
 import { routeToFlag } from '../../server/routes.js';
@@ -218,7 +218,8 @@ function ownersOf(base, edits, D) {
     if (o.kind !== 'house') continue;
     const added = edits.added.find((a) => a.uid === o.uid), base0 = base.objects.byUid.get(o.uid)?.shape;
     o.at = added?.at ?? edits.at[o.uid] ?? { dx: 0, dz: 0, turns: 0 };
-    if (base0) { o.pivot = [base0.px, base0.pz]; o.home = base0.bounds; }
+    const part = !base0 && added && catalogueHouse(added.house, added.seed, D.biome), home = base0 ?? (part && shapeOf(part.buildings, part.boxes));   // (one placed here: as the catalogue builds it)
+    if (home) { o.pivot = [home.px, home.pz]; o.home = home.bounds; }
     else { o.pivot = null; }
     o.move = { step: 1, turns: true };
   }
