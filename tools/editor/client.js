@@ -1,0 +1,570 @@
+// The editor's page, over the game's own page: the game's client draws the map this editor's server sends it; this
+// flies the camera, turns gestures into operations and asks the server to carry them out.
+import { View } from '/editor/view.js';
+
+const { PI, sin, cos, abs, hypot, atan2, round } = Math;
+const TYPES = [[0, 'Tank', 3.3, 1.75], [1, 'Jeep', 2.2, 1], [2, 'Helicopter', 4.4, 1.3], [4, 'Boat', 4, 1.3], [3, 'Cable car', 1.15, 1.1]];
+const TYPE = new Map(TYPES.map(([t, name, long, wide]) => [t, { name, long, wide }]));
+const TEAMS = ['North', 'South'];
+const SNAP = 1, FINE = 0.1, TURN = PI / 12;
+// the overview's land, low and high (the game's own map image isn't built for a map nobody plays)
+const LAND = { countryside: [[74, 92, 58], [150, 150, 124]], alpineWinter: [[196, 202, 206], [236, 240, 244]], desert: [[170, 142, 98], [206, 170, 126]],
+  islands: [[112, 120, 74], [160, 156, 124]], alpineSummer: [[70, 98, 52], [172, 172, 160]] };
+
+const el = (tag, props = {}, parent = null, children = []) => {
+  const e = Object.assign(document.createElement(tag), props);
+  e.append(...children);
+  parent?.append(e);
+  return e;
+};
+const svg = (tag, attrs = {}, parent = null) => {
+  const e = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  parent?.append(e);
+  return e;
+};
+const until = (cond) => new Promise((done) => { const t = setInterval(() => { if (cond()) { clearInterval(t); done(); } }, 100); });
+
+// ---------------- the key ----------------
+const inUrl = location.hash.slice(1);
+if (inUrl) { sessionStorage.setItem('gl.editor', inUrl); history.replaceState(null, '', location.pathname); }
+const token = sessionStorage.getItem('gl.editor') || '';
+
+async function call(name, body) {
+  let r, out;
+  try {
+    r = await fetch(`/editor/api/${name}`, body === undefined ? { headers: { 'X-Gridline-Editor': token } }
+      : { method: 'POST', headers: { 'X-Gridline-Editor': token, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    out = await r.json().catch(() => null);
+  } catch { return { ok: false, error: 'the editor’s server isn’t answering: is it still running?' }; }
+  if (r.status === 403) return { ok: false, error: 'this tab hasn’t got the editor’s key: open the link it printed when it started' };
+  return out ?? { ok: false, error: `the editor answered ${r.status}` };
+}
+
+// ---------------- the page ----------------
+const surface = el('div', { id: 'ed-view' }, document.body);
+const marks = svg('svg', { id: 'ed-marks' }, document.body);
+const panel = el('div', { id: 'ed-panel', className: 'reg' }, document.body);
+const title = el('h1', { textContent: 'LOADING…' }, panel);
+const status = el('div', { className: 'status' }, panel);
+const histRow = el('div', { className: 'row hist' }, panel);
+const section = (name) => { el('div', { className: 'sect', textContent: name }, panel); return el('div', { className: 'body' }, panel); };
+const button = (text, onclick, parent, id = '') => el('button', { id, textContent: text, type: 'button', onclick(e) { this.blur(); onclick(e); } }, parent);
+const note = el('div', { id: 'ed-note', className: 'reg', hidden: true }, document.body);
+let noteTimer = 0;
+function say(text, bad = false, choices = null) {
+  note.replaceChildren(el('span', { textContent: text }));
+  for (const [label, fn] of choices || []) button(label, () => { say(''); fn?.(); }, note);
+  note.classList.toggle('bad', bad); note.classList.toggle('ask', !!choices); note.hidden = !text;
+  clearTimeout(noteTimer);
+  if (text && !choices) noteTimer = setTimeout(() => { note.hidden = true; }, 4000);
+}
+
+// ---------------- the document, as the server has it ----------------
+let S = null, catalog = null, view = null, picked = null, hover = null, drag = null, placing = null, camDrag = null, team = 0;
+const has = (p) => !!p && p.i < S[`${p.kind}s`].length;
+const itemOf = (p) => (has(p) ? S[`${p.kind}s`][p.i] : null);
+const groundY = (x, z) => Math.max(0, view.map.heightAt(x, z));
+const posOf = (p) => { const o = itemOf(p); return [o.x, o.y ?? groundY(o.x, o.z), o.z]; };
+
+function adopt(next, pick = picked) {
+  const newSlug = !S || next.slug !== S.slug;
+  S = next;
+  if (newSlug) slugIn.value = S.slug ?? '';
+  picked = has(pick) ? pick : null;
+  hover = null;
+  refresh();
+}
+// one at a time and each on what the last made
+let queue = Promise.resolve();
+const serial = (fn) => (queue = queue.then(fn).catch((e) => say(`the editor failed: ${e.message}`, true)));
+function edit(make, pick) {
+  return serial(async () => {
+    const op = typeof make === 'function' ? make() : make;
+    if (!op) return;
+    const out = await call('edit', { rev: S.rev, op });
+    if (out.ok) return adopt(out, typeof pick === 'function' ? pick(out) : pick === undefined ? picked : pick);
+    if (out.code === 'stale') adopt(out.state);
+    say(out.error, true);
+  });
+}
+function step(name, body = {}) {
+  return serial(async () => {
+    const out = await call(name, { rev: S.rev, ...body });
+    if (out.ok) adopt(out);
+    else { if (out.code === 'stale') adopt(out.state); say(out.error, true); }
+  });
+}
+function open(what, discard = false) {
+  return serial(async () => {
+    say('Building the land…');
+    const out = await call('open', { what, discard });
+    if (out.code === 'unsaved') return say('There are changes that aren’t saved.', true, [['Discard them', () => open(what, true)], ['Keep editing', null]]);
+    if (!out.ok) return say(out.error, true);
+    cancel();
+    adopt(out, null);
+    say(out.note, !!out.note);
+    catalog = await call('catalog'); fillOpen();
+    await until(() => window.BF.map?.hash === S.hash);
+    overlook();
+  });
+}
+function save(replace = null) {
+  return serial(async () => {
+    const slug = slugIn.value.trim();
+    const out = await call('save', { rev: S.rev, slug, replace });
+    if (out.code === 'exists') return say(`${out.error}. Replace it?`, true, [['Replace it', () => save(out.replace)], ['Cancel', null]]);
+    if (!out.ok) return say(out.error, true);
+    adopt(out);
+    catalog = await call('catalog'); fillOpen();
+    say(`Saved maps/${slug}.glmap. A server plays it with LEVELS=map:${slug}`);
+  });
+}
+function play() {
+  return serial(async () => {
+    say('Starting a game on it…');
+    const out = await call('play', { rev: S.rev });
+    if (!out.ok) return say(out.error, true);
+    adopt(out);
+    say('The game is running on it: the link is in the panel.');
+    window.open(out.playing, 'gridline-playtest', 'noopener');
+  });
+}
+
+// ---------------- panel ----------------
+const mapBox = section('Map');
+const row = (parent, ...children) => el('div', { className: 'row' }, parent, children);
+const seedIn = el('input', { id: 'ed-seed', type: 'number', min: 0, placeholder: 'seed', value: '1' });
+const biomeIn = el('select', { id: 'ed-biome' }), sizeIn = el('select', { id: 'ed-size' });
+row(mapBox, seedIn, biomeIn, sizeIn);
+button('New from seed', () => {
+  if (!/^\d+$/.test(seedIn.value.trim())) return say('A seed is a whole number from 0', true);
+  open({ seed: Number(seedIn.value), ...(biomeIn.value && { biome: biomeIn.value }), ...(sizeIn.value && { size: Number(sizeIn.value) }) });
+}, mapBox, 'ed-new');
+const openIn = el('select', { id: 'ed-open' });
+const openRow = row(mapBox, openIn);
+button('Open', () => { const [kind, v] = openIn.value.split(':'); if (v) open({ [kind]: v }); }, openRow, 'ed-open-go');
+const slugIn = el('input', { id: 'ed-slug', placeholder: 'file-name', maxLength: 40, spellcheck: false });
+const saveRow = row(mapBox, slugIn);
+button('Save', () => save(), saveRow, 'ed-save');
+const playRow = row(mapBox);
+button('Play it', play, playRow, 'ed-play');
+const stopBtn = button('Stop', () => step('stop'), playRow, 'ed-stop');
+const playLink = el('a', { id: 'ed-play-link', target: 'gridline-playtest', rel: 'noopener' }, mapBox);
+
+const placeBox = section('Place');
+const teamIn = el('select', { id: 'ed-team', onchange: () => { team = Number(teamIn.value); aimPlacing(); } });
+TEAMS.forEach((name, v) => el('option', { value: v, textContent: `${name}’s vehicles` }, teamIn));
+const placeBtns = new Map(), shelf = el('div', { className: 'grid' }, placeBox);
+placeBtns.set('flag', button('Flag', () => startPlacing({ kind: 'flag' }), shelf, 'ed-place-flag'));
+for (const [type, name] of TYPES) if (type !== 3) placeBtns.set(type, button(name, () => startPlacing({ kind: 'spawn', type }), shelf, `ed-place-${type}`));
+placeBox.append(teamIn);
+
+const pickBox = section('Selected');
+const undoBtn = button('Undo', () => step('undo'), histRow, 'ed-undo'), redoBtn = button('Redo', () => step('redo'), histRow, 'ed-redo');
+const help = el('details', { className: 'keys' }, panel);
+el('summary', { textContent: 'Keys' }, help);
+for (const line of ['Drag: move (Shift: fine) · arrows on it: one axis', 'Right-drag: look · Alt-drag or middle: orbit', 'W A S D fly · Q E down, up · Shift faster', 'Wheel: forward · F frame · click the overview to jump',
+  'Arrow keys nudge 1 m · R turn (Shift: back)', 'H home · Del remove · Esc cancel', 'Ctrl/Cmd Z undo, Shift redo · Ctrl/Cmd S save']) el('div', { textContent: line }, help);
+
+function fillOpen() {
+  if (!catalog?.ok) return;
+  openIn.replaceChildren(el('option', { value: '', textContent: 'open…' }));
+  for (const slug of catalog.maps) el('option', { value: `slug:${slug}`, textContent: slug }, openIn);
+  for (const l of catalog.levels) el('option', { value: `level:${l.key}`, textContent: `${l.name} (hand-crafted)` }, openIn);
+  if (biomeIn.options.length) return;
+  el('option', { value: '', textContent: 'seed’s biome' }, biomeIn);
+  for (const b of catalog.biomes) el('option', { value: b.key, textContent: b.name }, biomeIn);
+  el('option', { value: '', textContent: 'its size' }, sizeIn);
+  const [lo, hi] = catalog.limits.size;
+  for (let s = lo; s <= hi; s += 100) el('option', { value: s, textContent: `${s} m` }, sizeIn);
+}
+function refresh() {
+  if (!S) return;
+  title.textContent = S.name.toUpperCase();
+  const pads = S.spawns.filter((v) => v.type !== 3 && !v.field).length;
+  status.replaceChildren(
+    el('div', { className: S.dirty ? 'changed' : '', textContent: `${S.dirty ? 'not saved · ' : ''}${S.biome} · ${S.size} m` }),
+    el('div', { textContent: `flags ${S.flags.length}/${catalog?.limits?.flags ?? ''} · pads ${pads}/${catalog?.limits?.pads ?? ''} · vehicles ${S.spawns.length}` }));
+  if (S.wrong) el('div', { id: 'ed-wrong', className: 'wrong', textContent: `Can’t be saved or played: ${S.wrong}` }, status);
+  undoBtn.disabled = !S.canUndo; redoBtn.disabled = !S.canRedo;
+  stopBtn.disabled = !S.playing;
+  playLink.hidden = !S.playing;
+  if (S.playing) { playLink.href = S.playing; playLink.textContent = `Game running: ${S.playing}`; }
+  for (const [k, b] of placeBtns) b.classList.toggle('on', !!placing && (placing.kind === 'flag' ? k === 'flag' : k === placing.type));
+  fillPicked();
+}
+function fillPicked() {
+  pickBox.replaceChildren();
+  const o = itemOf(picked);
+  if (!o) { el('div', { className: 'info', textContent: placing ? 'click the ground to place it' : 'nothing selected' }, pickBox); return; }
+  const { kind, i } = picked, set = (more) => edit({ do: 'set', kind, i, ...more });
+  const what = kind === 'flag' ? `Flag ${o.letter}` : kind === 'hq' ? `${TEAMS[i]}’s HQ` : `${TEAMS[o.team]}’s ${TYPE.get(o.type).name.toLowerCase()}`;
+  el('div', { id: 'ed-what', className: 'what', textContent: what }, pickBox);
+  el('div', { className: 'info', textContent: `x ${o.x.toFixed(2)}  z ${o.z.toFixed(2)}` }, pickBox);
+  const check = (id, text, checked, onto) => {
+    const input = el('input', { id, type: 'checkbox', checked, onchange() { this.blur(); onto(this.checked); } });
+    el('label', { className: 'check' }, pickBox, [input, text]);
+  };
+  const choose = (id, options, value, onto) => {
+    const sel = el('select', { id, onchange() { this.blur(); onto(Number(this.value)); } });
+    for (const [v, text] of options) el('option', { value: v, textContent: text }, sel);
+    sel.value = value;
+    return sel;
+  };
+  const acts = el('div', { className: 'grid' });
+  if (kind === 'flag') {
+    el('input', { id: 'ed-title', value: o.title, placeholder: 'title', maxLength: 32, onchange() { this.blur(); set({ title: this.value.trim() }); } }, pickBox);
+    check('ed-level', 'Level the ground round it', o.level, (level) => set({ level }));
+  } else if (kind === 'hq') {
+    el('div', { className: 'info', textContent: 'moves with its sandbags, crates and depot, onto levelled ground' }, pickBox);
+  } else if (o.type === 3) {
+    el('div', { className: 'info', textContent: 'a cable car’s cabin goes with its line' }, pickBox);
+    return;
+  } else {
+    row(pickBox, choose('ed-v-team', TEAMS.map((n, v) => [v, n]), o.team, (v) => set({ team: v })),
+      choose('ed-v-type', TYPES.filter(([t]) => t !== 3).map(([t, n]) => [t, n]), o.type, (v) => set({ type: v })));
+    if (o.type !== 4) check('ed-pad', 'Painted pad', !o.field, (on) => set({ field: !on }));
+    button('Turn', () => turn(1), acts, 'ed-turn');
+  }
+  button('Frame', () => view.frame(posOf(picked)), acts, 'ed-frame');
+  if (!o.added) button('Send home', goHome, acts, 'ed-home');
+  if (kind !== 'hq') button('Remove', remove, acts, 'ed-remove');
+  pickBox.append(acts);
+}
+
+// ---------------- doing things ----------------
+function turn(by) {
+  if (placing?.kind === 'spawn') { placing.yaw = (placing.yaw ?? yawFor(team)) + by * TURN; return aimPlacing(); }
+  if (picked?.kind !== 'spawn') return;
+  const p = picked;
+  edit(() => (has(p) ? { do: 'turn', kind: 'spawn', i: p.i, yaw: wrap(itemOf(p).yaw + by * TURN) } : null));
+}
+function nudge(dx, dz) {
+  const p = picked;
+  edit(() => { const o = itemOf(p); return o && { do: 'move', kind: p.kind, i: p.i, x: o.x + dx, z: o.z + dz }; });
+}
+function remove() { if (picked && picked.kind !== 'hq') edit({ do: 'remove', kind: picked.kind, i: picked.i }, null); }
+function goHome() { if (picked) edit({ do: 'home', kind: picked.kind, i: picked.i }); }
+const wrap = (a) => atan2(sin(a), cos(a));
+const yawFor = (t) => (t === 0 ? -PI / 2 : PI / 2);
+
+// is it allowed there? the server says, for the newest place asked about
+let asking = false, wanted = null;
+async function ask(target, op) {
+  wanted = { target, op };
+  if (asking) return;
+  asking = true;
+  while (wanted) {
+    const w = wanted;
+    wanted = null;
+    const out = await call('preview', { rev: S.rev, op: w.op });
+    if ((drag === w.target || placing === w.target) && !wanted) {
+      w.target.why = out.ok ? out.why : out.error;
+      say(w.target.why || '', !!w.target.why);
+    }
+  }
+  asking = false;
+}
+
+function startPlacing(what) {
+  cancel();
+  placing = { ...what, yaw: null, at: null, why: null };
+  picked = null;
+  refresh();
+}
+function placingOp() {
+  const { kind, type, at } = placing, op = { do: 'add', kind, x: at[0], z: at[1] };
+  if (kind === 'spawn') { op.type = type; op.team = team; if (placing.yaw !== null) op.yaw = wrap(placing.yaw); }
+  return op;
+}
+function aimPlacing() { if (placing?.at) ask(placing, placingOp()); }
+function cancel() {
+  if (placing || drag) say('');
+  placing = null; drag = null; wanted = null;
+  refresh();
+}
+
+// ---------------- what's drawn over the game ----------------
+const layer = { rings: svg('g', {}, marks), gizmo: svg('g', {}, marks), labels: svg('g', {}, marks) };
+let gizmo = [];
+
+function ringPath(x, z, r, n = 40) {
+  let d = '', pen = false;
+  for (let i = 0; i <= n; i++) {
+    const a = i / n * 2 * PI, wx = x + cos(a) * r, wz = z + sin(a) * r, p = view.project(wx, groundY(wx, wz) + 0.15, wz);
+    if (p) d += `${pen ? 'L' : 'M'}${p.x.toFixed(1)} ${p.y.toFixed(1)}`;
+    pen = !!p;
+  }
+  return d;
+}
+function hullPath(x, z, yaw, type) {
+  const { long, wide } = TYPE.get(type), fx = -sin(yaw), fz = -cos(yaw), y = groundY(x, z) + 0.2;
+  const pts = [[long, wide], [long + 1.4, 0], [long, -wide], [-long, -wide], [-long, wide]].map(([f, s]) => view.project(x + fx * f - fz * s, y, z + fz * f + fx * s));
+  return pts.every(Boolean) ? `${pts.map((p, k) => `${k ? 'L' : 'M'}${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join('')}Z` : '';
+}
+function shapeOf(kind, x, z, o) {
+  if (kind === 'flag') return ringPath(x, z, 12);
+  if (kind === 'hq') return ringPath(x, z, 20);
+  return hullPath(x, z, o.yaw, o.type);
+}
+function anchors() {
+  const out = [];
+  const add = (kind, i, x, y, z, text, cls) => {
+    const p = view.project(x, y, z);
+    if (p && p.x > -20 && p.y > -20 && p.x < innerWidth + 20 && p.y < innerHeight + 20) out.push({ kind, i, p, text, cls, far: hypot(x - view.pos[0], z - view.pos[2]) });
+  };
+  S.flags.forEach((f, i) => add('flag', i, f.x, f.y + 9.6, f.z, `${f.letter}${f.title ? ` ${f.title}` : ''}`, 'flag'));
+  S.hqs.forEach((h, i) => add('hq', i, h.x, h.y + 4, h.z, `${TEAMS[i]} HQ`, `t${i}`));
+  S.spawns.forEach((v, i) => { if (v.type !== 3) add('spawn', i, v.x, groundY(v.x, v.z) + 3.2, v.z, TYPE.get(v.type).name, `t${v.team} small`); });
+  return out.sort((a, b) => b.far - a.far);
+}
+
+let labels = [];
+function draw() {
+  if (!S || !view.map) return;
+  const rings = [], lines = [], knobs = [];
+  gizmo = [];
+  if (hover && !drag && !placing && has(hover) && !same(hover, picked)) {
+    const o = itemOf(hover);
+    rings.push([shapeOf(hover.kind, o.x, o.z, o), 'hover']);
+  }
+  if (placing?.at) rings.push([shapeOf(placing.kind, placing.at[0], placing.at[1], { yaw: placing.yaw ?? yawFor(team), type: placing.type }), placing.why ? 'bad' : 'pick']);
+  else if (drag?.moved && has(drag.p)) {
+    const o = itemOf(drag.p);
+    rings.push([shapeOf(drag.p.kind, drag.at[0], drag.at[1], { ...o, yaw: drag.yaw }), drag.why ? 'bad' : 'pick']);
+  } else if (picked && has(picked)) {
+    const o = itemOf(picked), [x, y, z] = posOf(picked), c = view.project(x, y + 0.3, z);
+    rings.push([shapeOf(picked.kind, x, z, o), 'pick']);
+    if (c && o.type !== 3) {
+      const L = hypot(x - view.pos[0], y - view.pos[1], z - view.pos[2]) * 0.14;
+      for (const axis of [0, 2]) {
+        const e = view.project(x + (axis === 0 ? L : 0), y + 0.3, z + (axis === 2 ? L : 0));
+        if (!e) continue;
+        lines.push([c, e, axis === 0 ? 'ax' : 'az']); knobs.push([e, axis === 0 ? 'ax' : 'az']);
+        gizmo.push({ axis, a: c, b: e });
+      }
+      knobs.push([c, 'mid']);
+      gizmo.unshift({ axis: 1, a: c, b: c });
+      if (picked.kind === 'spawn') {
+        const e = view.project(x - sin(o.yaw) * L * 1.4, y + 0.3, z - cos(o.yaw) * L * 1.4);
+        if (e) { lines.push([c, e, 'turner']); knobs.push([e, 'turner']); gizmo.unshift({ axis: 'turn', a: e, b: e }); }
+      }
+    }
+  }
+  labels = anchors();
+  layer.rings.replaceChildren(...rings.map(([d, cls]) => svg('path', { d, class: cls })));
+  layer.gizmo.replaceChildren(...lines.map(([a, b, cls]) => svg('line', { x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: cls })),
+    ...knobs.map(([p, cls]) => svg('circle', { cx: p.x, cy: p.y, r: cls === 'mid' ? 5 : 7, class: cls })));
+  layer.labels.replaceChildren(...labels.map((l) => {
+    const t = svg('text', { x: l.p.x, y: l.p.y, class: `${l.cls}${same(l, picked) ? ' on' : ''}` });
+    t.textContent = l.text;
+    return t;
+  }));
+  drawOverviewMarks();
+}
+const same = (a, b) => !!a && !!b && a.kind === b.kind && a.i === b.i;
+
+function gizmoAt(x, y) {
+  for (const g of gizmo) {
+    const dx = g.b.x - g.a.x, dy = g.b.y - g.a.y, L = dx * dx + dy * dy;
+    // an axis is taken by its outer part: the middle is free movement
+    const t = L ? Math.max(0.3, Math.min(1, ((x - g.a.x) * dx + (y - g.a.y) * dy) / L)) : 0;
+    if (hypot(g.a.x + dx * t - x, g.a.y + dy * t - y) < 11) return g;
+  }
+  return null;
+}
+function pickAt(x, y) {
+  let best = null, bestD = 22;
+  for (const l of labels) { const d = hypot(l.p.x - x, (l.p.y - 4 - y) * 1.6); if (d <= bestD) { best = l; bestD = d; } }
+  if (best) return { kind: best.kind, i: best.i };
+  const hit = view.hit(x, y);
+  if (hit?.box) {
+    const i = view.map.flags.findIndex((f) => f.poleId === hit.box.id || f.baseId === hit.box.id);
+    if (i >= 0 && i < S.flags.length) return { kind: 'flag', i };
+  }
+  const at = hit?.at ?? view.ground(x, y);
+  if (!at) return null;
+  const within = (list, r) => list.findIndex((o) => hypot(o.x - at[0], o.z - at[2]) < r);
+  const s = S.spawns.findIndex((v) => v.type !== 3 && hypot(v.x - at[0], v.z - at[2]) < TYPE.get(v.type).long);
+  if (s >= 0) return { kind: 'spawn', i: s };
+  const f = within(S.flags, 2.5);
+  if (f >= 0) return { kind: 'flag', i: f };
+  const h = within(S.hqs, 4);
+  return h >= 0 ? { kind: 'hq', i: h } : null;
+}
+
+// ---------------- pointer ----------------
+function orbitPoint() {
+  if (picked && has(picked)) return posOf(picked);
+  return view.ground(innerWidth / 2, innerHeight / 2) ?? view.pos.map((v, i) => v + view.forward()[i] * 50);
+}
+surface.addEventListener('contextmenu', (e) => e.preventDefault());
+surface.addEventListener('pointerdown', (e) => {
+  if (!S || !view) return;
+  document.activeElement?.blur?.();
+  try { surface.setPointerCapture(e.pointerId); } catch { /* a scripted pointer */ }
+  const { clientX: x, clientY: y } = e;
+  if (e.button === 2) { camDrag = { x, y, round: null }; return; }
+  if (e.button === 1 || (e.button === 0 && e.altKey)) { e.preventDefault(); camDrag = { x, y, round: orbitPoint() }; return; }
+  if (e.button !== 0) return;
+  if (placing) {
+    const at = view.ground(x, y);
+    if (!at) return;
+    placing.at = [round(at[0] / SNAP) * SNAP, round(at[2] / SNAP) * SNAP];
+    const was = placing, op = placingOp();
+    edit(op, (out) => {
+      if (placing === was) { placing = null; say(''); }
+      return { kind: op.kind, i: out[`${op.kind}s`].length - 1 };
+    });
+    return;
+  }
+  const g = picked && gizmoAt(x, y), p = g ? picked : pickAt(x, y);
+  picked = p;
+  refresh();
+  if (!p || itemOf(p).type === 3) return;
+  const o = itemOf(p), py = posOf(p)[1], grab = view.plane(x, y, py);
+  drag = { p, axis: g ? g.axis : 1, x, y, py, grab, from: [o.x, o.z], at: [o.x, o.z], yaw: o.yaw, yaw0: o.yaw, moved: false, why: null };
+});
+surface.addEventListener('pointermove', (e) => {
+  if (!S || !view) return;
+  const { clientX: x, clientY: y } = e;
+  if (camDrag) {
+    if (camDrag.round) view.orbit(camDrag.round, x - camDrag.x, y - camDrag.y); else view.look(x - camDrag.x, y - camDrag.y);
+    camDrag.x = x; camDrag.y = y;
+    return;
+  }
+  if (placing) {
+    const at = view.ground(x, y);
+    if (!at) return;
+    const next = [round(at[0] / SNAP) * SNAP, round(at[2] / SNAP) * SNAP];
+    if (!placing.at || next[0] !== placing.at[0] || next[1] !== placing.at[1]) { placing.at = next; aimPlacing(); }
+    return;
+  }
+  if (!drag) { hover = pickAt(x, y); return; }
+  if (!drag.moved && hypot(x - drag.x, y - drag.y) < 4) return;
+  const to = view.plane(x, y, drag.py);
+  if (!to || !drag.grab) return;
+  const { kind, i } = drag.p;
+  if (drag.axis === 'turn') {
+    const dx = to[0] - drag.from[0], dz = to[2] - drag.from[1];
+    if (abs(dx) + abs(dz) < 0.2) return;
+    const by = wrap(atan2(-dx, -dz) - drag.yaw0), yaw = e.shiftKey ? wrap(drag.yaw0 + by) : wrap(drag.yaw0 + round(by / TURN) * TURN);
+    if (drag.moved && yaw === drag.yaw) return;
+    drag.moved = true; drag.yaw = yaw;
+    ask(drag, { do: 'turn', kind, i, yaw });
+    return;
+  }
+  const grid = e.shiftKey ? FINE : SNAP, snap = (v) => round(v / grid) * grid;
+  const at = [drag.axis === 2 ? drag.from[0] : drag.from[0] + snap(to[0] - drag.grab[0]), drag.axis === 0 ? drag.from[1] : drag.from[1] + snap(to[2] - drag.grab[2])];
+  if (drag.moved && at[0] === drag.at[0] && at[1] === drag.at[1]) return;
+  drag.moved = true; drag.at = at;
+  ask(drag, { do: 'move', kind, i, x: at[0], z: at[1] });
+});
+surface.addEventListener('pointerup', () => {
+  camDrag = null;
+  if (!drag) return;
+  const d = drag;
+  drag = null; wanted = null;
+  if (!d.moved) return;
+  say('');
+  const { kind, i } = d.p;
+  if (d.axis === 'turn') { if (d.yaw !== d.yaw0) edit({ do: 'turn', kind, i, yaw: d.yaw }); }
+  else if (d.at[0] !== d.from[0] || d.at[1] !== d.from[1]) edit({ do: 'move', kind, i, x: d.at[0], z: d.at[1] });
+});
+surface.addEventListener('pointercancel', () => { camDrag = null; drag = null; });
+surface.addEventListener('wheel', (e) => { e.preventDefault(); view?.dolly(e.clientX, e.clientY, -e.deltaY * 0.05); }, { passive: false });
+
+// ---------------- keys: none of them reach the game ----------------
+addEventListener('keydown', (e) => {
+  e.stopImmediatePropagation();
+  const mod = e.metaKey || e.ctrlKey;
+  if (mod && e.code === 'KeyS') { e.preventDefault(); if (S) { if (slugIn.value.trim()) save(); else slugIn.focus(); } return; }
+  if (e.target.closest?.('input, select, textarea')) {
+    if (e.code === 'Escape') e.target.blur();
+    else if (e.code === 'Enter') { if (e.target === slugIn) save(); else e.target.blur(); }
+    return;
+  }
+  if (!S || !view) return;
+  if (mod && e.code === 'KeyZ') { e.preventDefault(); return void step(e.shiftKey ? 'redo' : 'undo'); }
+  if (mod) return;
+  if (/^(Arrow|Tab$|Space$|Backspace$)/.test(e.code)) e.preventDefault();
+  view.held.add(e.code);
+  if (e.repeat) return;
+  if (e.code === 'KeyR') turn(e.shiftKey ? -1 : 1);
+  else if (e.code === 'KeyF' && picked) view.frame(posOf(picked));
+  else if (e.code === 'KeyH') goHome();
+  else if (e.code === 'Delete' || e.code === 'Backspace') remove();
+  else if (e.code === 'Escape') { if (placing || drag) cancel(); else { picked = null; say(''); refresh(); } }
+  else if (picked && e.code.startsWith('Arrow')) {
+    // along whichever world axis is nearest the screen's
+    const q = round(view.yaw / (PI / 2)), fx = -round(sin(q * PI / 2)), fz = -round(cos(q * PI / 2));
+    const [dx, dz] = { ArrowUp: [fx, fz], ArrowDown: [-fx, -fz], ArrowRight: [-fz, fx], ArrowLeft: [fz, -fx] }[e.code];
+    nudge(dx * SNAP, dz * SNAP);
+  }
+}, true);
+addEventListener('keyup', (e) => { e.stopImmediatePropagation(); view?.held.delete(e.code); }, true);
+addEventListener('blur', () => { view?.held.clear(); camDrag = null; });
+addEventListener('beforeunload', (e) => { if (S?.dirty) e.preventDefault(); });
+
+// ---------------- the overview ----------------
+const over = el('div', { id: 'ed-overview', className: 'reg' }, document.body);
+const overLand = el('canvas', { width: 220, height: 220 }, over), overMarks = el('canvas', { width: 220, height: 220 }, over);
+let overHash = '';
+function drawOverview(m) {
+  overHash = m.hash;
+  const W = overLand.width, g = overLand.getContext('2d'), img = g.createImageData(W, W), step = m.size / W;
+  for (let j = 0; j < W; j++) for (let i = 0; i < W; i++) {
+    const x = -m.half + (i + 0.5) * step, z = -m.half + (j + 0.5) * step, h = m.heightAt(x, z);
+    const shade = Math.max(-28, Math.min(28, (h - m.heightAt(x + step, z + step)) * 14)), up = Math.min(1, Math.max(0, h) / 50);
+    const [lo, hi] = LAND[m.biome] ?? LAND.countryside, wet = h < 0 && m.biome !== 'desert';
+    const c = wet ? (m.iceY !== null ? [150, 176, 190] : [52, 82, 100]) : lo.map((v, k) => v + (hi[k] - v) * up + shade);
+    img.data.set([...c, 255], (j * W + i) * 4);
+  }
+  g.putImageData(img, 0, 0);
+  g.fillStyle = '#c9b58c';
+  for (const r of m.roads) for (const [x, z] of r.pts) g.fillRect((x + m.half) / step - 0.5, (z + m.half) / step - 0.5, 1.2, 1.2);
+  g.fillStyle = '#2b2a26';
+  for (const b of m.buildings) g.fillRect((b.x0 + m.half) / step, (b.z0 + m.half) / step, Math.max(1.5, (b.x1 - b.x0) / step), Math.max(1.5, (b.z1 - b.z0) / step));
+}
+function drawOverviewMarks() {
+  const m = view.map;
+  if (m.hash !== overHash) drawOverview(m);
+  const g = overMarks.getContext('2d'), W = overMarks.width, css = getComputedStyle(document.documentElement);
+  const P = (x, z) => [(x + m.half) / m.size * W, (z + m.half) / m.size * W];
+  g.clearRect(0, 0, W, W);
+  g.font = 'bold 11px monospace'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillStyle = '#fff';
+  for (const f of S.flags) g.fillText(f.letter, ...P(f.x, f.z));
+  S.hqs.forEach((h, i) => { const [x, z] = P(h.x, h.z); g.fillStyle = i ? '#e0704f' : '#58a6e0'; g.fillRect(x - 4, z - 4, 8, 8); });
+  const [x, z] = P(view.pos[0], view.pos[2]), fx = -sin(view.yaw), fz = -cos(view.yaw);
+  g.fillStyle = css.getPropertyValue('--accent').trim() || '#f2c14e';
+  g.beginPath(); g.moveTo(x + fx * 9, z + fz * 9); g.lineTo(x - fz * 4, z + fx * 4); g.lineTo(x + fz * 4, z - fx * 4); g.fill();
+}
+over.addEventListener('pointerdown', (e) => {
+  if (!view?.map) return;
+  const r = overMarks.getBoundingClientRect(), m = view.map;
+  const x = (e.clientX - r.left) / r.width * m.size - m.half, z = (e.clientY - r.top) / r.height * m.size - m.half;
+  view.frame([x, groundY(x, z), z], 70);
+});
+
+function overlook() {
+  const m = view.map, f = m.flags.find((q) => q.town) ?? m.flags[0];
+  view.frame([f.x, f.y, f.z], 60);
+}
+
+// ---------------- start ----------------
+await until(() => window.BF?.map?.hash && window.BF.renderer);
+view = new View(window.BF);
+const [first, cat] = await Promise.all([call('state'), call('catalog')]);
+if (!first.ok) { title.textContent = 'NO KEY'; say(first.error, true, [['OK', null]]); }
+else {
+  catalog = cat; fillOpen();
+  adopt(first);
+  await until(() => window.BF.map.hash === S.hash);
+  overlook();
+  view.drawn = draw;
+  if (S.note) say(S.note, true);
+}
+// for scripted checks
+window.ED = { view, get state() { return S; }, get picked() { return picked; }, get labels() { return labels; }, get gizmo() { return gizmo; }, get busy() { return queue; } };

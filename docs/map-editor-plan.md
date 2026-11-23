@@ -198,7 +198,7 @@ scatter   trees, bushes, small props
 
 ### Init from seed, save and load
 
-Pick seed, biome and size, generate in a Worker (0.2-1.05 s), then edit the snapshot. "Regenerate" replaces the
+Pick seed, biome and size, generate in the editor's own process (0.1-1 s; not in the browser, whose engine would build another map), then edit the snapshot. "Regenerate" replaces the
 document and says so. Save validates, writes atomically and refuses to overwrite a file changed on disk since it was
 opened. Undo is a command stack in the client.
 
@@ -330,6 +330,26 @@ For a remote machine: `ssh -L` to the editor's port. No extra feature is needed.
 - **Looks from indices:** floor tiles, door colour, sandbag jitter and house trim read from the object (spike's
   `patches.js`).
 
+## Phase 3 as built
+
+Some of the plan above changed once it was built:
+
+- **The view is the game's client, unpatched.** The editor's process plays an empty battle on the map being edited, and
+  the page is the game's own client watching it. An edit reaches it as a new round (the map handshake), so it draws
+  exactly what a player would see: measured against a plain game server on the same saved map and camera, the
+  difference is within the game's own frame-to-frame motion (cloth, the radar dish). The spike's patches stay
+  unneeded until phase 4 moves boxes that looks hang off.
+- **Compile in Node only,** for every edit (about 0.1 s including the full check). The browser sends operations.
+- **Ids never move:** a removed flag's boxes stay as dead, buried ones in `map.dormant`; new ones go at the end.
+- **Bots' roads:** a moved or new flag takes its letter to the nearest road point that vehicles use; the road is split
+  there as the generator splits one at a junction (no point moves, so nothing is drawn differently), and the node it
+  left stays a nameless junction. A flag moved within its own radius keeps its node.
+- **Playtest from a temporary directory:** Play doesn't save; the child server ends with the editor even when that
+  is killed outright (its stdin is the editor's pipe).
+- Tested on all 103 stock maps (no edit leaves a map the game can't play, a point sent home gives the base back byte
+  for byte) and driven by real input in Chromium and by pointer events in WebKit in all five biomes, through to a
+  soldier deploying on the saved map.
+
 ## Phases
 
 Days are rough estimates for one developer, not measurements.
@@ -339,12 +359,12 @@ Days are rough estimates for one developer, not measurements.
 | 0 | Crash fixes, admin token | done | - |
 | 1 | Split `createMap` into generate and runtime; `.glmap` read and write | done (`95091e3`) | - |
 | 2 | Saved maps as levels: file keys, load and validate at start, Dockerfile | done: a saved map in the rotation, predicted exactly (`test/savedmaps.test.js`, `test/prediction.test.js`) | - |
-| 3 | Local 3D editor: camera, picking, gizmos, seed init, save and load, flags, HQs, spawns, validator, playtest | a seed edited in 3D, saved and played; parity with the game's view | 6-8 |
+| 3 | Local 3D editor: camera, picking, gizmos, seed init, save and load, flags, HQs, spawns, validator, playtest | done: a seed edited in 3D, saved and played; parity with the game's view (`tools/editor/`, `test/editor.test.js`) | - |
 | 4 | Objects: houses (from the spike), the other builders, catalogue | deleting any object changes nothing else | 6-9 |
 | 5 | Terrain brushes, roads, bridges, bot paths and overlays | a new road with a bridge, driven by bots | 6-9 |
 | 6 | Scatter brush, multi-select, undo and workflow polish | a map made start to finish in the editor | 3-5 |
 
-About 21-31 days remain (rows 3-6). Phase 3 (6-8) already gives a useful editor for layout and gameplay points.
+About 15-23 days remain (rows 4-6).
 The risk left is phase 4's other structures (oil field, fort, cable cars, bridges): only houses have been tried.
 
 ## Not verified

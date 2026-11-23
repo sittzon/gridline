@@ -41,8 +41,9 @@ function seededRiver(seed, s = 1) {
   };
 }
 // a generated level of the given seed and biome, at the biome's size (HQs and water scaled to it)
-function seededLevel(key, seed, biomeKey) {
-  const size = BIOMES[biomeKey]?.size ?? 400, s = size / 400;
+// size: the biome's own unless the level editor asks for another (tools/editor/document.js)
+export function seededLevel(key, seed, biomeKey, size = BIOMES[biomeKey]?.size ?? 400) {
+  const s = size / 400;
   return { ...seededLayout, key, seed, name: mapName(seed), river: seededRiver(seed, s), biome: biomeKey, size, hqs: seededLayout.hqs.map((h) => ({ x: h.x * s, z: h.z * s })) };
 }
 

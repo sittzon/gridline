@@ -1,0 +1,44 @@
+# Level editor
+
+    npm run editor [-- <level>]      # then open the link it prints; level: a seed, seed@biome, east-glen, map:<slug>
+
+A 3D editor for a map's gameplay points: flags, the two HQs and vehicle spawns. It runs on this machine only
+(127.0.0.1, `PORT` default 8092, a key per launch in the link's `#`), writes only `maps/<slug>.glmap` and
+`.glproject` (`MAPS_DIR` moves them), and is no part of the game server: the Docker image doesn't have it.
+From another machine: `ssh -L 8092:127.0.0.1:8092 that-host`.
+
+- **What you see is the game.** This process plays an empty battle on the map being edited, and the page is the game's
+  own client watching it, as its title screen does. After each edit it is sent the new map as at a new round. The
+  editor only adds its panel, labels and handles.
+- **Nothing is generated again.** A map is a base (a seed's land, a hand-crafted level or a saved map) and the edits.
+  Each edit compiles the whole map from the two (`model.js`, about 0.1 s with the check): an edit changes what it says
+  and nothing else, undo is the edits before, and a point sent home gives the base's bytes back exactly. The browser
+  never works out a map (CLAUDE.md, "The map is the server's").
+- **The game's limits hold at every step.** Each map is checked as a saved map is (`server/mapcheck.js`); one that
+  fails is shown in red and can't be saved or played.
+
+| Thing | What it does |
+|---|---|
+| Flag | moves with its pole, plinth and two ammo crates; optional levelled pad; a title; the bots' road joins it at the nearest road point (the road is split there, as the generator does at a junction; nothing is drawn differently) |
+| HQ | moves with its sandbags, crates and depot onto a levelled yard; trees there are cleared |
+| Vehicle | tank, jeep, helicopter or boat for either team, any heading; a painted pad in the depot (12 at most) |
+| Cable car cabins | go with their line and can't be moved |
+
+Removed things stay as dead, buried boxes (`map.dormant`) so no other box's id moves (looks hang off ids).
+
+**Keys:** drag to move (Shift: finer), the arrows of the handle for one axis, the white knob to turn a vehicle;
+right-drag looks, Alt-drag or the middle button orbits; W A S D Q E fly; arrow keys nudge 1 m, R turns 15 degrees,
+H sends home, Del removes, F frames; Cmd/Ctrl Z undo (Shift: redo), Cmd/Ctrl S save. Click the overview to jump.
+
+**Play it** starts a normal game server on 127.0.0.1 with the map as it is (from a temporary directory: nothing is
+saved for it), and stops with the editor however that ends (`watchdog.js`).
+
+| File | |
+|---|---|
+| `server.js` | the process: guarded HTTP API, the empty battle, the game's page with the editor added |
+| `document.js` | open, edit, undo, save (`.glmap` for the game, `.glproject` to edit again; a project that no longer compiles to its map isn't used) |
+| `model.js` | operations and `compile`: the edits applied to the base |
+| `playtest.js`, `watchdog.js` | Play it |
+| `client.js`, `view.js`, `editor.css` | the page: panel, handles, camera, overview |
+
+Tests: `test/editor.test.js` (in `npm test`). The house-moving spike that preceded it is in `spike/`.

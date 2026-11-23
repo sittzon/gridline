@@ -1,0 +1,531 @@
+// What the editor edits: a base map, never changed, and the edits - all of the gameplay points as they are now
+// (flags, HQs, vehicle spawns), each naming the one in the base it came from. compile() makes the map the game plays
+// from the two. Nothing is generated again, so an edit changes what compile says and nothing else, undo is the
+// edits before, and a point moved back home gives the base's bytes again.
+//
+// Node only: the browser sends operations and is sent maps, and works out no map of its own (maths rounds
+// differently in each engine: CLAUDE.md, "The map is the server's").
+//
+// Box ids never move, because looks hang off them (sandbag bulges, tiles): a removed box stays as a dead, buried
+// one in map.dormant and new ones go at the end.
+import { KIND, ROAD_HALF } from '../../shared/map.js';
+import { decodeMap } from '../../shared/mapfile.js';
+import { FLAG } from '../../shared/constants.js';
+import { VT, VDEF } from '../../shared/vehicles.js';
+import { LIMITS, TITLE } from '../../server/mapcheck.js';
+
+export const YARD = { inner: 20, outer: 32, clear: 26 };          // an HQ's levelled yard (as generated)
+export const PAD = { inner: FLAG.radius, outer: 22, clear: FLAG.radius };  // a flag's, where it's asked to level the ground
+const LETTERS = 'ABCDEF';
+const DEPOT = 30;          // a vehicle parked this near its HQ goes along when the HQ moves
+const HOME = 0.05;         // dropped this near where it came from, it's home: exactly
+const NEAR_NODE = FLAG.radius;   // moved no further than this, a flag keeps its road
+const SCATTER = new Set(['fern', 'log', 'stump', 'rock_a', 'rock_b', 'rock_c']);
+const WHAT = { flag: 'flag', hq: 'HQ', spawn: 'vehicle' };
+
+export class Refused extends Error {}
+const refuse = (why) => { throw new Refused(why); };
+const d2 = (ax, az, bx, bz) => (ax - bx) ** 2 + (az - bz) ** 2;
+const dist = (ax, az, bx, bz) => Math.sqrt(d2(ax, az, bx, bz));
+// a rectangle on the ground: centre, half extents, turned by yaw (a vehicle's: yaw 0 faces -z)
+const rectOf = (x, z, hw, hl, yaw = 0) => ({ x, z, ax: [Math.cos(yaw), -Math.sin(yaw)], az: [Math.sin(yaw), Math.cos(yaw)], hw, hl });
+const boxRect = (b, m = 0) => rectOf((b.min[0] + b.max[0]) / 2, (b.min[2] + b.max[2]) / 2, (b.max[0] - b.min[0]) / 2 + m, (b.max[2] - b.min[2]) / 2 + m);
+// separating axes: the two rectangles' own
+function overlap(p, q) {
+  const dx = q.x - p.x, dz = q.z - p.z;
+  for (const [u, v] of [p.ax, p.az, q.ax, q.az]) {
+    const reach = (r) => r.hw * Math.abs(r.ax[0] * u + r.ax[1] * v) + r.hl * Math.abs(r.az[0] * u + r.az[1] * v);
+    if (Math.abs(dx * u + dz * v) >= reach(p) + reach(q)) return false;
+  }
+  return true;
+}
+const inCircle = (b, x, z, r) => d2(Math.max(b.min[0], Math.min(x, b.max[0])), Math.max(b.min[2], Math.min(z, b.max[2])), x, z) < r * r;
+
+// ---------------- the base ----------------
+export function openBase(bytes) {
+  const D = decodeMap(bytes), taken = new Set();
+  const crates = (p, reach) => {
+    const mine = D.ammo.map((a, i) => [i, dist(a.x, a.z, p.x, p.z)])
+      .filter(([i, d]) => !taken.has(i) && d < reach && Math.abs(D.ammo[i].y - p.y) < 4).sort((a, b) => a[1] - b[1]).slice(0, 2).map(([i]) => i);
+    for (const i of mine) taken.add(i);
+    return mine;
+  };
+  // what moves with an HQ: the sandbags round its yard and its crates
+  const hq = D.hqs.map((h) => ({
+    bags: D.bagWalls.map((w, i) => [w, i]).filter(([w]) => Math.abs(w.y - h.y) < 0.3 && w.segs.every(({ id }) => {
+      const b = D.boxes[id];
+      return d2((b.min[0] + b.max[0]) / 2, (b.min[2] + b.max[2]) / 2, h.x, h.z) < (YARD.inner - 0.5) ** 2;
+    })).map(([, i]) => i),
+    ammo: crates(h, 10.8),
+  }));
+  const flag = D.flags.map((f) => ({ ammo: crates(f, 11.8) }));
+  const edits = Object.freeze({
+    flags: D.flags.map((f, i) => ({ from: i, x: f.x, z: f.z, title: f.title, level: false })),
+    hqs: D.hqs.map((h) => ({ x: h.x, z: h.z })),
+    spawns: D.vehicleSpawns.map((v, i) => ({ from: i, type: v.type, team: v.team, x: v.x, z: v.z, yaw: v.yaw, field: !!v.field })),
+  });
+  return { bytes, hq, flag, edits, at: { flag: edits.flags, hq: edits.hqs, spawn: edits.spawns }, half: D.half };
+}
+
+// ---------------- operations ----------------
+const listOf = { flag: 'flags', hq: 'hqs', spawn: 'spawns' };
+const number = (v, what, lo = -1000, hi = 1000) => (typeof v === 'number' && v >= lo && v <= hi ? v : refuse(`${what}: not a number from ${lo} to ${hi}`));
+function home(origin, x, z) {
+  return origin && Math.abs(x - origin.x) < HOME && Math.abs(z - origin.z) < HOME ? [origin.x, origin.z] : [x, z];
+}
+
+// op: { do, kind: 'flag' | 'hq' | 'spawn', i, ... }
+//   move x z · turn yaw · home · remove · add x z (type team yaw) · set (title, level | type, team, field)
+export function applyOp(base, edits, op) {
+  if (!op || typeof op !== 'object' || !Object.hasOwn(listOf, op.kind)) refuse('no such thing to edit');
+  const { kind } = op, key = listOf[kind], list = edits[key].slice(), next = { ...edits, [key]: list };
+  if (op.do === 'add') {
+    const x = number(op.x, 'x'), z = number(op.z, 'z');
+    if (kind === 'hq') refuse('a map has two HQs');
+    if (kind === 'flag') {
+      if (list.length >= LIMITS.flags) refuse(`a map takes ${LIMITS.flags} flags`);
+      list.push({ from: -1, x, z, title: '', level: false });
+      return next;
+    }
+    if (![VT.TANK, VT.JEEP, VT.HELI, VT.BOAT].includes(op.type)) refuse('not a vehicle that can be placed');
+    if (op.team !== 0 && op.team !== 1) refuse('team: 0 or 1');
+    if (list.length >= LIMITS.vehicles) refuse(`a map takes ${LIMITS.vehicles} vehicles`);
+    const own = edits.hqs[op.team];
+    const yaw = op.yaw === undefined ? (op.team === 0 ? -Math.PI / 2 : Math.PI / 2) : number(op.yaw, 'yaw', -50, 50);
+    // in the depot it gets a painted pad, out on the land none (as the generator does it)
+    list.push({ from: -1, type: op.type, team: op.team, x, z, yaw, field: op.type === VT.BOAT || dist(x, z, own.x, own.z) > DEPOT });
+    return next;
+  }
+  const i = op.i;
+  if (!Number.isInteger(i) || i < 0 || i >= list.length) refuse(`no ${WHAT[kind]} ${i}`);
+  const was = list[i], origin = kind === 'hq' ? base.at.hq[i] : was.from >= 0 ? base.at[kind][was.from] : null;
+  if (kind === 'spawn' && was.type === VT.GONDOLA) refuse('a cable car’s cabins go with its line');
+  if (op.do === 'remove') {
+    if (kind === 'hq') refuse('a map has two HQs');
+    if (kind === 'flag' && list.length === 1) refuse('a map needs a flag');
+    list.splice(i, 1);
+    return next;
+  }
+  if (op.do === 'home' && !origin) refuse('it was added here: there’s nowhere to send it back to');
+  if (op.do === 'move' || op.do === 'home') {
+    const [x, z] = op.do === 'home' ? [origin.x, origin.z] : home(origin, number(op.x, 'x'), number(op.z, 'z'));
+    if (op.do === 'home' && kind !== 'hq') { list[i] = { ...origin }; return next; }
+    list[i] = { ...was, x, z };
+    if (kind === 'hq') {   // its depot goes along
+      const dx = x - was.x, dz = z - was.z;
+      next.spawns = edits.spawns.map((v) => {
+        if (v.team !== i || v.field || v.type === VT.GONDOLA || v.type === VT.BOAT || dist(v.x, v.z, was.x, was.z) > DEPOT) return v;
+        const [vx, vz] = home(v.from >= 0 ? base.at.spawn[v.from] : null, v.x + dx, v.z + dz);
+        return { ...v, x: vx, z: vz };
+      });
+    }
+    return next;
+  }
+  if (op.do === 'turn' && kind === 'spawn') {
+    let yaw = number(op.yaw, 'yaw', -50, 50);
+    if (origin) { const r = (yaw - origin.yaw) / (2 * Math.PI); if (Math.abs(r - Math.round(r)) < 1e-4) yaw = origin.yaw; }
+    list[i] = { ...was, yaw };
+    return next;
+  }
+  if (op.do === 'set') {
+    const set = { ...was };
+    for (const [k, v] of Object.entries(op)) {
+      if (k === 'do' || k === 'kind' || k === 'i') continue;
+      if (kind === 'flag' && k === 'title') { if (typeof v !== 'string' || !TITLE.test(v)) refuse('a title is up to 32 letters, digits, spaces, dots and dashes'); }
+      else if (kind === 'flag' && k === 'level') { if (typeof v !== 'boolean') refuse('level: true or false'); }
+      else if (kind === 'spawn' && k === 'team') { if (v !== 0 && v !== 1) refuse('team: 0 or 1'); }
+      else if (kind === 'spawn' && k === 'field') { if (typeof v !== 'boolean') refuse('field: true or false'); }
+      else if (kind === 'spawn' && k === 'type') { if (![VT.TANK, VT.JEEP, VT.HELI, VT.BOAT].includes(v)) refuse('not a vehicle that can be placed'); }
+      else refuse(`a ${WHAT[kind]} has no ${String(k).slice(0, 20)} to set`);
+      set[k] = v;
+    }
+    if (kind === 'spawn' && set.type === VT.BOAT) set.field = true;
+    list[i] = set;
+    return next;
+  }
+  return refuse('no such operation');
+}
+
+// ---------------- the ground ----------------
+function ground(D, H) {
+  const N = D.res + 1, C = D.cell, half = D.half, cl = (v) => Math.max(0, Math.min(D.res, v));
+  return {
+    // as the game's heightAt: each cell two triangles
+    at(x, z) {
+      const gx = Math.max(0, Math.min(D.res - 1e-4, (x + half) / C)), gz = Math.max(0, Math.min(D.res - 1e-4, (z + half) / C));
+      const i = Math.floor(gx), j = Math.floor(gz), fx = gx - i, fz = gz - j;
+      const a = H[j * N + i], b = H[j * N + i + 1], c = H[(j + 1) * N + i], d = H[(j + 1) * N + i + 1];
+      return fx + fz <= 1 ? a + (b - a) * fx + (c - a) * fz : d + (c - d) * (1 - fx) + (b - d) * (1 - fz);
+    },
+    verts(x0, z0, x1, z1, fn) {
+      for (let j = cl(Math.floor((z0 + half) / C)); j <= cl(Math.ceil((z1 + half) / C)); j++)
+        for (let i = cl(Math.floor((x0 + half) / C)); i <= cl(Math.ceil((x1 + half) / C)); i++) fn(j * N + i, -half + i * C, -half + j * C);
+    },
+  };
+}
+
+function inField(D, x, z) {
+  return D.plots.some((p) => {
+    const a = x - p.x, b = z - p.z;
+    return Math.abs(a * p.ux + b * p.uz) < p.hx && Math.abs(b * p.ux - a * p.uz) < p.hz;
+  });
+}
+function blocker(D, b) {
+  if (b.building >= 0) return 'a building';
+  if (b.kind === KIND.BRIDGE) return 'a bridge';
+  if (b.tower !== undefined) return 'a radio mast';
+  if (b.kind === KIND.SANDBAG) return 'sandbags';
+  if (b.kind === KIND.AMMO) return 'an ammo crate';
+  if (b.kind === KIND.TRUNK) return 'a tree or a post';
+  if (b.kind === KIND.POLE) return 'a flagpole';
+  if (b.prop) return `a ${b.prop.replace(/_.*/, '')}`;
+  return 'something solid';
+}
+
+// ---------------- compile ----------------
+// The map the edits make, or Refused: the first thing placed that can't stand where it is. What was never touched
+// isn't judged (stock maps have their oddities), only what's placed and what it lands on.
+export function compile(base, edits) {
+  const D = decodeMap(base.bytes), G0 = ground(D, D.heights.slice()), G = ground(D, D.heights);
+  const dead = new Set(D.dormant), bury = new Set();
+  const changed = { flags: [], hqs: [] };
+  edits.hqs.forEach((h, i) => { const o = base.at.hq[i]; if (h.x !== o.x || h.z !== o.z) changed.hqs.push({ ...h, i, old: D.hqs[i] }); });
+  edits.flags.forEach((f, i) => {
+    const o = f.from >= 0 ? base.at.flag[f.from] : null, moved = !o || f.x !== o.x || f.z !== o.z;
+    if (moved || f.level) changed.flags.push({ ...f, i, moved, old: o && D.flags[f.from] });
+  });
+  const name = (f) => `flag ${LETTERS[f.i]}`, inside = (p, m) => Math.abs(p.x) <= D.playBound - m && Math.abs(p.z) <= D.playBound - m;
+
+  // -- may the points be there at all
+  for (const h of changed.hqs) {
+    if (!inside(h, YARD.inner + 4)) refuse('the HQ’s yard would leave the battlefield');
+    if (edits.hqs.some((q, i) => i !== h.i && d2(q.x, q.z, h.x, h.z) < 100 * 100)) refuse('the HQs would be within 100 m of each other');
+    if (edits.flags.some((f) => d2(f.x, f.z, h.x, h.z) < (YARD.inner + FLAG.radius) ** 2)) refuse('too near a flag');
+  }
+  for (const f of changed.flags) {
+    if (!inside(f, FLAG.radius)) refuse(`${name(f)}: outside the battlefield`);
+    if (edits.flags.some((q, i) => i !== f.i && d2(q.x, q.z, f.x, f.z) < (2 * FLAG.radius) ** 2)) refuse(`${name(f)}: its circle would overlap another flag’s`);
+    if (edits.hqs.some((h) => d2(h.x, h.z, f.x, f.z) < (YARD.inner + FLAG.radius) ** 2)) refuse(`${name(f)}: too near an HQ`);
+  }
+
+  // -- whose boxes go along with what's moved (they neither block it nor hold the ground down)
+  const along = new Set(), kept = new Set(edits.flags.map((f) => f.from));
+  for (const h of changed.hqs) {
+    for (const w of base.hq[h.i].bags) for (const s of D.bagWalls[w].segs) along.add(s.id);
+    for (const a of base.hq[h.i].ammo) along.add(D.ammo[a].boxId);
+  }
+  for (const f of changed.flags) {
+    if (!f.old) continue;
+    along.add(f.old.baseId); along.add(f.old.poleId);
+    for (const a of base.flag[f.from].ammo) along.add(D.ammo[a].boxId);
+  }
+  const lostAmmo = new Set();
+  D.flags.forEach((f, i) => {   // a flag taken away takes its pole and crates
+    if (kept.has(i)) return;
+    bury.add(f.baseId); bury.add(f.poleId);
+    for (const a of base.flag[i].ammo) { lostAmmo.add(a); bury.add(D.ammo[a].boxId); }
+  });
+  const standing = (b) => !dead.has(b.id) && !bury.has(b.id) && !along.has(b.id);
+
+  // -- levelled ground: under a moved HQ, and a flag that asks for it
+  const sites = [
+    ...changed.hqs.map((h) => ({ x: h.x, z: h.z, ...YARD, of: h, what: 'the yard' })),
+    ...changed.flags.filter((f) => f.level).map((f) => ({ x: f.x, z: f.z, ...PAD, of: f, what: `${name(f)}’s pad` })),
+  ];
+  const scatterProp = (p) => p.support < 0 && SCATTER.has(p.t);
+  if (sites.length) {
+    // what follows the ground rather than holding it
+    const loose = [];
+    const follows = (e, ids) => loose.push({ e, ids: ids.filter((id) => id >= 0) });
+    for (const t of D.trees) follows(t, [t.boxId]);
+    for (const b of D.bushes) follows(b, []);
+    for (const l of D.lamps) if (l.kind === 'post' || l.kind === 'street') follows(l, [l.boxId]);
+    for (const p of D.props) if (p.support < 0 && !(p.boxId >= 0 && D.boxes[p.boxId].building >= 0)) follows(p, [p.boxId, p.postId ?? -1]);
+    for (const p of [...D.fences, ...D.posts]) follows(p, [p.boxId]);
+    for (const w of D.wires) follows(w, []);
+    for (const a of D.ammo) follows(a, [a.boxId]);
+    const soft = new Set(loose.flatMap((q) => q.ids));
+    sites.forEach((s, k) => {
+      for (const q of sites.slice(0, k)) if (d2(q.x, q.z, s.x, s.z) < (q.inner + s.inner) ** 2) refuse(`${s.what} overlaps another`);
+      s.y = G0.at(s.x, s.z);
+      const R = s.outer + D.cell, r = s.inner;
+      let lo = Infinity, hi = -Infinity;
+      G0.verts(s.x - r, s.z - r, s.x + r, s.z + r, (n, x, z) => {
+        if (d2(x, z, s.x, s.z) > r * r) return;
+        const h = G0.at(x, z);
+        lo = Math.min(lo, h); hi = Math.max(hi, h);
+        if (inField(D, x, z)) refuse(`${s.what} would be in a field`);
+      });
+      if (lo < 0.5) refuse(`${s.what} would be in water`);
+      if (hi - lo > 8) refuse(`too steep to level for ${s.what}`);
+      const pinned = new Set();
+      for (const b of D.boxes) {
+        if (!standing(b) || soft.has(b.id) || !inCircle(b, s.x, s.z, R)) continue;
+        if (inCircle(b, s.x, s.z, r)) refuse(`${s.what}: ${blocker(D, b)} in the way`);
+        G0.verts(b.min[0], b.min[2], b.max[0], b.max[2], (n) => pinned.add(n));
+      }
+      G0.verts(s.x - R, s.z - R, s.x + R, s.z + R, (n, x, z) => {
+        if (pinned.has(n)) return;
+        const t = Math.max(0, Math.min(1, (dist(x, z, s.x, s.z) - r) / (s.outer - r))), w = 1 - t * t * (3 - 2 * t);
+        if (w > 0) D.heights[n] += (s.y - D.heights[n]) * w;
+      });
+    });
+    const lifted = new Map(), gone = new Set(), scatter = new Set([...D.trees, ...D.bushes, ...D.props.filter(scatterProp)]);
+    for (const { e, ids } of loose) {
+      if (ids.some((id) => along.has(id) || bury.has(id))) continue;
+      const s = sites.find((q) => d2(e.x, e.z, q.x, q.z) < (q.outer + D.cell * 2) ** 2);
+      if (!s) continue;
+      if (scatter.has(e) && d2(e.x, e.z, s.x, s.z) < s.clear * s.clear) {   // cleared (an HQ's to where its depot parks)
+        gone.add(e);
+        for (const id of ids) bury.add(id);
+        continue;
+      }
+      const dy = G.at(e.x, e.z) - G0.at(e.x, e.z);
+      if (!dy) continue;
+      e.y += dy;
+      for (const id of ids) {
+        if (lifted.has(id)) continue;   // a fence is both a fence and a prop
+        lifted.set(id, dy);
+        D.boxes[id].min[1] += dy; D.boxes[id].max[1] += dy;
+      }
+    }
+    if (lifted.size) for (const s of D.powerSpans) {
+      if (lifted.has(s.boxes[0])) s.a[1] += lifted.get(s.boxes[0]);
+      if (lifted.has(s.boxes[1])) s.b[1] += lifted.get(s.boxes[1]);
+    }
+    if (gone.size) for (const k of ['trees', 'bushes', 'props']) D[k] = D[k].filter((e) => !gone.has(e));
+  }
+
+  // -- what's in the way of something w x d, standing on the ground there
+  const inWay = (x, z, hx, hz, water = false, r = rectOf(x, z, hx, hz)) => {
+    const y = water ? Math.max(0, G.at(x, z)) : G.at(x, z), ex = Math.max(hx, hz) * 1.5;
+    return D.boxes.find((b) => standing(b) && b.min[0] < x + ex && b.max[0] > x - ex && b.min[2] < z + ex && b.max[2] > z - ex && b.max[1] > y + 0.25 && b.min[1] < y + 2.5 && overlap(r, boxRect(b)));
+  };
+  const roadNear = (x, z, m) => D.roadPts.some(([rx, rz]) => d2(rx, rz, x, z) < m * m);
+
+  // -- the HQs
+  for (const h of changed.hqs) {
+    const site = sites.find((s) => s.of === h), H = D.hqs[h.i];
+    const dx = h.x - H.x, dy = site.y - H.y, dz = h.z - H.z;
+    const shift = (b) => { for (const v of [b.min, b.max]) { v[0] += dx; v[1] += dy; v[2] += dz; } };
+    for (const i of base.hq[h.i].bags) {
+      const w = D.bagWalls[i];
+      w.ox += dx; w.oz += dz; w.y += dy;
+      for (const s of w.segs) shift(D.boxes[s.id]);
+    }
+    for (const i of base.hq[h.i].ammo) { const a = D.ammo[i]; a.x += dx; a.y += dy; a.z += dz; shift(D.boxes[a.boxId]); }
+    H.x = h.x; H.z = h.z; H.y = site.y;
+  }
+
+  // -- the flags: pole and plinth where they're put
+  const ids = [], addBox = (min, max, kind) => {
+    const id = D.boxes.length;
+    D.boxes.push({ id, min, max, kind, hp: 0, maxHp: 0, destructible: false, building: -1, color: null });
+    ids.push(id);
+    return id;
+  };
+  const flags = edits.flags.map((f) => (f.from >= 0 ? D.flags[f.from] : null)), placedFlags = [];
+  for (const f of changed.flags) {
+    const site = sites.find((s) => s.of === f), y = site ? site.y : G.at(f.x, f.z);
+    let lo = y, hi = y;
+    for (const ox of [-0.72, 0.72]) for (const oz of [-0.72, 0.72]) { const h = G.at(f.x + ox, f.z + oz); lo = Math.min(lo, h); hi = Math.max(hi, h); }
+    if (lo < 0.3) refuse(`${name(f)}: in water`);
+    if (hi > y + 0.45 || lo < y - 2) refuse(`${name(f)}: too steep (or level the ground)`);
+    if (f.moved && inField(D, f.x, f.z)) refuse(`${name(f)}: in a field`);
+    const hit = inWay(f.x, f.z, 0.9, 0.9);
+    if (hit) refuse(`${name(f)}: ${blocker(D, hit)} in the way`);
+    const base0 = [[f.x - 0.72, y - 3, f.z - 0.72], [f.x + 0.72, y + 0.5, f.z + 0.72]], pole = [[f.x - 0.08, y + 0.5, f.z - 0.08], [f.x + 0.08, y + 8.6, f.z + 0.08]];
+    let out = flags[f.i];
+    if (out) {
+      [out.baseId, out.poleId].forEach((id, k) => { [D.boxes[id].min, D.boxes[id].max] = k ? pole : base0; });
+      out.x = f.x; out.z = f.z; out.y = y;
+    } else {
+      out = { id: f.i, name: LETTERS[f.i], title: f.title, x: f.x, z: f.z, y, inner: PAD.inner, outer: PAD.outer, radius: FLAG.radius, approach: null,
+        baseId: addBox(...base0, KIND.POLE), poleId: addBox(...pole, KIND.POLE) };
+      flags[f.i] = out;
+    }
+    along.delete(out.baseId); along.delete(out.poleId);
+    placedFlags.push({ f, out });
+  }
+  for (const { f, out } of placedFlags) {   // two crates each, where there's room
+    const own = f.from >= 0 ? base.flag[f.from].ammo : [], was = f.old && base.at.flag[f.from];
+    const todo = own.map((i) => ({ a: D.ammo[i], first: [D.ammo[i].x - was.x, D.ammo[i].z - was.z] }));
+    if (f.from < 0) todo.push({ a: null, first: null }, { a: null, first: null });
+    todo.forEach(({ a, first }, k) => {
+      const b = a && D.boxes[a.boxId], alongX = b ? b.max[0] - b.min[0] > b.max[2] - b.min[2] : k === 0;
+      const hx = alongX ? 0.5 : 0.3, hz = alongX ? 0.3 : 0.5, tries = first ? [first] : [];
+      for (const r of [7, 9, 5.5, 11]) for (let n = 0; n < 16; n++) {
+        const t = ((n * 5 + k * 8) % 16) * Math.PI / 8;
+        tries.push([Math.cos(t) * r, Math.sin(t) * r]);
+      }
+      for (const [ox, oz] of tries) {
+        const x = out.x + ox, z = out.z + oz, hs = [[-hx, -hz], [hx, -hz], [-hx, hz], [hx, hz]].map(([p, q]) => G.at(x + p, z + q)), y = Math.min(...hs);
+        const stays = first && ox === first[0] && oz === first[1] && !f.moved;
+        if (!stays && (y < 0.3 || Math.max(...hs) - y > 0.4 || inWay(x, z, hx + 0.5, hz + 0.5) || roadNear(x, z, ROAD_HALF) || inField(D, x, z))) continue;
+        const min = [x - hx, y, z - hz], max = [x + hx, y + 0.55, z + hz];
+        if (a) { a.x = x; a.y = y; a.z = z; b.min = min; b.max = max; along.delete(b.id); } else D.ammo.push({ x, y, z, boxId: addBox(min, max, KIND.AMMO) });
+        return;
+      }
+      refuse(`${name(f)}: no room for its ammo crates`);
+    });
+  }
+  for (const h of changed.hqs) for (const i of base.hq[h.i].ammo) along.delete(D.ammo[i].boxId);
+  for (const h of changed.hqs) for (const i of base.hq[h.i].bags) for (const s of D.bagWalls[i].segs) along.delete(s.id);
+
+  // -- soldiers can deploy at what moved (server/game.js spawnSpot's rings)
+  for (const [p, r0, r1, what] of [...changed.hqs.map((h) => [h, 3, 14, 'the HQ']), ...changed.flags.map((f) => [f, 5, 20, name(f)])]) {
+    let free = 0;
+    for (let n = 0; n < 36; n++) {
+      const a = n * Math.PI / 18, r = r0 + ((n * 7) % 12) / 11 * (r1 - r0), x = p.x + Math.cos(a) * r, z = p.z + Math.sin(a) * r;
+      if (G.at(x, z) >= -0.3 && Math.abs(x) <= D.playBound && Math.abs(z) <= D.playBound && !inWay(x, z, 0.5, 0.5)) free++;
+    }
+    if (free < 8) refuse(`${what}: too little room for soldiers to deploy`);
+  }
+
+  // -- vehicles
+  const hull = (v, m = 0) => rectOf(v.x, v.z, VDEF[v.type].half[0] + m, VDEF[v.type].half[2] + m, v.yaw);
+  const moved = edits.spawns.map((v) => {
+    const o = v.from >= 0 ? base.at.spawn[v.from] : null;
+    return { v, o, placed: !o || v.x !== o.x || v.z !== o.z || v.yaw !== o.yaw || v.type !== o.type };
+  });
+  let pads = 0;
+  for (const { v } of moved) if (v.type !== VT.GONDOLA && !v.field) pads++;
+  if (pads > LIMITS.pads) refuse(`${LIMITS.pads} painted pads are all the ground has: turn one's pad off`);
+  moved.forEach(({ v, o, placed }, i) => {
+    if (!placed) return;
+    const def = VDEF[v.type], what = def.name.toLowerCase(), r = hull(v), reach = Math.abs(r.ax[0]) * r.hw + Math.abs(r.az[0]) * r.hl;
+    // a depot vehicle that went along with its HQ stands on that yard as it stood on the old one
+    const carried = o && v.type === o.type && v.yaw === o.yaw && changed.hqs.some((h) => h.i === v.team && dist(v.x - h.x, v.z - h.z, o.x - base.at.hq[h.i].x, o.z - base.at.hq[h.i].z) < HOME);
+    if (!inside(v, reach)) refuse(`${what}: outside the battlefield`);
+    let lo = Infinity, hi = -Infinity;
+    const [wide, , long] = def.half, c = Math.cos(v.yaw), n = Math.sin(v.yaw);   // the ground under the hull itself, not under the box round it
+    for (const a of [-long, 0, long]) for (const b of [-wide, 0, wide]) { const h = G.at(v.x - n * a + c * b, v.z - c * a - n * b); lo = Math.min(lo, h); hi = Math.max(hi, h); }
+    if (def.boat) {
+      if (hi > -(def.draft + 0.15)) refuse(`${what}: not enough water to float it`);
+    } else {
+      if (lo < 0.3) refuse(`${what}: in water`);
+      if (hi - lo > (v.type === VT.HELI ? 1.2 : 1.6) && !carried) refuse(`${what}: too steep`);
+    }
+    const hit = inWay(v.x, v.z, r.hw + 0.2, r.hl + 0.2, !!def.boat, hull(v, 0.2));
+    if (hit && !(carried && hit.kind === KIND.SANDBAG)) refuse(`${what}: ${blocker(D, hit)} in the way`);
+    moved.forEach(({ v: q }, k) => {
+      if (k === i || q.type === VT.GONDOLA) return;
+      if (overlap(hull(v, 0.4), hull(q))) refuse(`${what}: another vehicle is parked there`);
+    });
+  });
+  D.vehicleSpawns = moved.map(({ v }) => {
+    const out = v.from >= 0 ? { ...D.vehicleSpawns[v.from] } : {};
+    out.team = v.team; out.type = v.type; out.x = v.x; out.z = v.z; out.yaw = v.yaw;
+    if (v.field) out.field = true; else if (out.field) delete out.field;
+    return out;
+  });
+
+  relink(D, base, edits, flags);
+
+  // -- lists and references
+  const now = new Map(edits.flags.map((f, i) => [f.from, i]));
+  flags.forEach((f, i) => { f.id = i; f.name = LETTERS[i]; f.title = edits.flags[i].title; });
+  // a landmark names the flag it was built round (nothing in play reads it): the nearest, if that's been taken away
+  const still = (id, x, z) => now.get(id) ?? flags.reduce((b, f, i) => (d2(f.x, f.z, x, z) < d2(flags[b].x, flags[b].z, x, z) ? i : b), 0);
+  if (D.town) D.town.flag = still(D.town.flag, D.town.x, D.town.z);
+  if (D.fort) D.fort.flag = still(D.fort.flag, D.fort.x, D.fort.z);
+  for (const k of ['oil', 'radar']) if (D[k]) { const o = D.flags[D[k].flag]; D[k].flag = still(D[k].flag, o.x, o.z); }
+  for (const fm of D.farms) if (fm.flag >= 0) fm.flag = now.get(fm.flag) ?? -1;
+  D.flags = flags;
+  if (lostAmmo.size) D.ammo = D.ammo.filter((_, i) => !lostAmmo.has(i));
+  for (const id of bury) {
+    if (dead.has(id)) continue;
+    D.boxes[id] = { id, min: [0, -99, 0], max: [0.01, -98.99, 0.01], kind: KIND.POLE, hp: 0, maxHp: 0, destructible: false, building: -1, color: null };
+    D.dormant.push(id);
+  }
+  return D;
+}
+
+// Bots route to the road node named for the flag (server/routes.js). A flag that moved, or is new, takes that name
+// to the nearest point of a road to drive on, which is split there as the generator splits one at a junction; the
+// node it left stays a junction. The roads' points don't change, so nothing is drawn any differently.
+function relink(D, base, edits, flags) {
+  const keep = new Map(), seeking = [];
+  edits.flags.forEach((f, i) => {
+    const o = f.from >= 0 ? base.at.flag[f.from] : null;
+    if (o && d2(f.x, f.z, o.x, o.z) <= NEAR_NODE * NEAR_NODE) keep.set(LETTERS[f.from], LETTERS[i]);
+    else seeking.push(i);
+  });
+  if (seeking.length || keep.size !== base.at.flag.length || [...keep].some(([a, b]) => a !== b)) {
+    const used = new Set(D.roads.flatMap((r) => [r.from, r.to]));
+    let n = 0;
+    const left = new Map();
+    const rename = (name) => {
+      if (!LETTERS.includes(name) || name.length !== 1) return name;
+      if (keep.has(name)) return keep.get(name);
+      if (!left.has(name)) {
+        while (used.has(`~X${n}`)) n++;
+        used.add(`~X${n}`);
+        left.set(name, `~X${n}`);
+      }
+      return left.get(name);
+    };
+    for (const r of D.roads) { r.from = rename(r.from); r.to = rename(r.to); }
+  }
+  for (const i of seeking) {
+    const f = flags[i];
+    let best = null, bestD = Infinity;
+    for (const r of D.roads) {
+      if (r.track || r.infantry) continue;
+      for (let k = 0; k < r.pts.length; k++) {
+        const d = d2(r.pts[k][0], r.pts[k][1], f.x, f.z);
+        if (d >= bestD) continue;
+        if (k === 0 || k === r.pts.length - 1) {
+          const end = k ? r.to : r.from;
+          if (end.length === 1 && LETTERS.includes(end)) continue;   // another flag's
+        } else if (r.spans.some(([a, b]) => k >= a && k <= b)) continue;
+        best = { r, k }; bestD = d;
+      }
+    }
+    if (!best) refuse(`flag ${LETTERS[i]}: no road for bots to reach it by`);
+    const { r, k } = best, letter = LETTERS[i];
+    f.approach = r.pts[k].slice();
+    if (k === 0 || k === r.pts.length - 1) {
+      const node = k ? r.to : r.from;
+      for (const q of D.roads) { if (q.from === node) q.from = letter; if (q.to === node) q.to = letter; }
+      continue;
+    }
+    const head = { ...r, to: letter, pts: r.pts.slice(0, k + 1), spans: [], bridges: [] };
+    const tail = { ...r, from: letter, pts: r.pts.slice(k), spans: [], bridges: [] };
+    r.spans.forEach(([a, b], j) => {
+      if (b < k) { head.spans.push([a, b]); head.bridges.push(r.bridges[j]); } else { tail.spans.push([a - k, b - k]); tail.bridges.push(r.bridges[j]); }
+    });
+    D.roads.splice(D.roads.indexOf(r), 1, head, tail);
+  }
+}
+
+// Edits read back from a project file, which is a file like any other: only what applyOp could have made.
+export function readEdits(base, v) {
+  const list = (k, lo, hi, item) => (Array.isArray(v?.[k]) && v[k].length >= lo && v[k].length <= hi ? v[k].map(item) : refuse(`${k}: not a list of ${lo} to ${hi}`));
+  const at = (p) => ({ x: number(p?.x, 'x'), z: number(p?.z, 'z') });
+  const source = (kind) => {
+    const seen = new Set();
+    return (from) => {
+      if (from === -1) return from;
+      if (!Number.isInteger(from) || from < 0 || from >= base.at[kind].length || seen.has(from)) refuse(`${WHAT[kind]}: not one of the base’s`);
+      seen.add(from);
+      return from;
+    };
+  };
+  const flagFrom = source('flag'), spawnFrom = source('spawn');
+  const edits = {
+    flags: list('flags', 1, LIMITS.flags, (f) => {
+      if (typeof f?.title !== 'string' || !TITLE.test(f.title) || typeof f.level !== 'boolean') refuse('flags: a title or pad that isn’t one');
+      return { from: flagFrom(f.from), ...at(f), title: f.title, level: f.level };
+    }),
+    hqs: list('hqs', 2, 2, at),
+    spawns: list('spawns', 0, LIMITS.vehicles, (s) => {
+      if (!Object.values(VT).includes(s?.type) || (s.team !== 0 && s.team !== 1) || typeof s.field !== 'boolean') refuse('spawns: a vehicle that isn’t one');
+      return { from: spawnFrom(s.from), type: s.type, team: s.team, ...at(s), yaw: number(s.yaw, 'yaw', -50, 50), field: s.field };
+    }),
+  };
+  // the cabins are their lines': exactly the base's
+  const cabins = (all) => JSON.stringify(all.filter((s) => s.type === VT.GONDOLA));
+  if (cabins(edits.spawns) !== cabins(base.at.spawn)) refuse('spawns: the cable cars’ cabins aren’t the base’s');
+  return edits;
+}

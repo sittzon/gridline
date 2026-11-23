@@ -17,7 +17,7 @@ const DENSE = { cellEntries: 300000, boxesInACell: 1200, roadPointsInACell: 600 
 const SURFACES = ['brick', 'bull', 'concrete', 'derrick', 'fort', 'fortdoor', 'fortgate', 'fortstep', 'metal', 'pale', 'pipe', 'post', 'pylon', 'station', 'stone', 'tank', 'wood'];
 const PROPS = ['armchair', 'barrel', 'bed', 'car_wreck', 'chair', 'container', 'crate', 'dresser', 'fence', 'fern', 'hay', 'hedgehog', 'log', 'picture', 'rock_a', 'rock_b', 'rock_c',
   'rubble', 'rug', 'sacks', 'shelf', 'sign', 'sofa', 'stove', 'stump', 'table', 'tpole', 'wardrobe', 'well', 'wire', 'workbench'];
-const TITLE = /^(?:[\p{L}\p{N}](?:[\p{L}\p{N} .-]{0,30}[\p{L}\p{N}.])?)?$/u;   // no markup, no control characters
+export const TITLE = /^(?:[\p{L}\p{N}](?:[\p{L}\p{N} .-]{0,30}[\p{L}\p{N}.])?)?$/u;   // no markup, no control characters
 const ROAD_END = /^~?[A-Za-z0-9]{1,24}$/;
 
 // what's wrong, and where

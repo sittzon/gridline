@@ -1,0 +1,46 @@
+/* The level editor over the game's view, in the game's own field-map tokens. The game's page under it only draws. */
+#menu, #hud, #deploy, #conn, #pause, #touch, #unlockHint, #bigmap, canvas#overlay { display: none !important; }
+#ed-view { position: fixed; inset: 0; z-index: 900; touch-action: none; }
+#ed-marks { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 901; pointer-events: none; overflow: hidden; }
+#ed-marks path { fill: none; stroke-width: 1.5; }
+#ed-marks path.hover { stroke: var(--dim); }
+#ed-marks path.pick { stroke: var(--accent); stroke-width: 2; }
+#ed-marks path.bad { stroke: var(--danger); stroke-width: 2.5; }
+#ed-marks line { stroke-width: 3; }
+#ed-marks line.ax { stroke: #e08a5a; }
+#ed-marks line.az { stroke: #67b0e8; }
+#ed-marks circle { stroke: rgba(0, 0, 0, 0.6); stroke-width: 1; }
+#ed-marks circle.ax { fill: #e08a5a; }
+#ed-marks circle.az { fill: #67b0e8; }
+#ed-marks circle.mid { fill: var(--accent); }
+#ed-marks line.turner { stroke: #fff; stroke-width: 1; stroke-dasharray: 3 3; }
+#ed-marks circle.turner { fill: #fff; }
+#ed-marks text { font: 600 12px var(--mono); text-anchor: middle; fill: #fff; stroke: rgba(0, 0, 0, 0.75); stroke-width: 3px; paint-order: stroke; }
+#ed-marks text.small { font-size: 10px; }
+#ed-marks text.t0 { fill: #8cc8f2; }
+#ed-marks text.t1 { fill: #f0a58a; }
+#ed-marks text.on { fill: var(--accent); }
+#ed-panel { position: fixed; left: 12px; top: 12px; width: 268px; max-height: calc(100% - 24px); overflow-y: auto; z-index: 902; padding: 12px 14px; box-sizing: border-box; }
+#ed-panel h1 { margin: 0; font-size: 18px; letter-spacing: .12em; font-weight: 600; overflow-wrap: anywhere; }
+#ed-panel .status, #ed-panel .info, #ed-panel .keys { font: 11px/1.5 var(--mono); color: var(--dim); }
+#ed-panel .status .changed, #ed-panel .what { color: var(--accent); }
+#ed-panel .status .wrong { color: var(--danger); }
+#ed-panel .body { display: flex; flex-direction: column; gap: 4px; }
+#ed-panel .row { display: flex; gap: 4px; }
+#ed-panel .row > * { flex: 1; min-width: 0; }
+#ed-panel .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+#ed-panel input, #ed-panel select, #ed-panel button, #ed-note button { background: var(--panel-2); color: inherit; border: 1px solid var(--line); padding: 4px; font-size: 12px; min-width: 0; box-sizing: border-box; }
+#ed-panel button, #ed-note button { color: var(--accent); }
+#ed-panel button.on { background: var(--accent); color: var(--ink); }
+#ed-panel button:disabled { color: var(--faint); cursor: default; }
+#ed-panel .check { display: flex; align-items: center; gap: 6px; font-size: 12px; }
+#ed-panel a { color: var(--accent); font: 11px/1.5 var(--mono); overflow-wrap: anywhere; }
+#ed-panel [hidden] { display: none; }
+#ed-panel .keys, #ed-panel .hist { margin-top: 6px; }
+#ed-note { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 903; max-width: 70%; padding: 8px 16px; font-size: 14px; pointer-events: none; }
+#ed-note[hidden] { display: none; }
+#ed-note.bad span { color: var(--danger); }
+#ed-note.ask { pointer-events: auto; }
+#ed-note button { margin-left: 10px; }
+#ed-overview { position: fixed; right: 12px; bottom: 12px; width: 220px; height: 220px; z-index: 902; cursor: crosshair; padding: 0; }
+#ed-overview canvas { position: absolute; inset: 0; width: 100%; height: 100%; }

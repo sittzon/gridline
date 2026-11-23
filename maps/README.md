@@ -4,6 +4,7 @@ A saved map is a finished map in a file (`<slug>.glmap`): the server plays exact
 it again, so it stays as it is when the generator changes.
 
     npm run save-map -- 18 south-gate                              # a seed, seed@biome or hand-crafted level, as a file
+    npm run editor -- 18                                           # or edited in 3D first (tools/editor/README.md)
     LEVELS=map:south-gate,east-glen npm start                      # in the rotation
     MAPS_DIR=/somewhere/else LEVELS=map:south-gate npm start       # files from another directory
 
@@ -11,5 +12,7 @@ it again, so it stays as it is when the generator changes.
 - Only maps named in `LEVEL` / `LEVELS` are loaded. Each is checked before the server listens (`server/mapcheck.js`)
   and one that fails stops the start, saying what is wrong and where.
 - The commander's `map` command can go to any of the loaded ones.
+- `<slug>.glproject` beside a map is the level editor's, to edit it again; the game never reads it, and the Docker
+  image leaves it out.
 - The Docker image copies this directory. Files here are never served as files: clients get the map in play only,
   by content hash, like every other map.

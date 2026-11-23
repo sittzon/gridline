@@ -1,0 +1,234 @@
+// The level editor (tools/editor/): edits that change only what they say, a document that saves only what the game
+// can play and never over something it didn't mean to, and a local server that nobody else can drive.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdtempSync, rmSync, readFileSync, writeFileSync, readdirSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { connect } from 'node:net';
+import { request } from 'node:http';
+import { saveLevel } from '../tools/save-map.js';
+import { openBase, applyOp, compile, readEdits, Refused } from '../tools/editor/model.js';
+import { Doc, projectFileOf } from '../tools/editor/document.js';
+import { createEditor, TOKEN_HEADER } from '../tools/editor/server.js';
+import { checkMap } from '../server/mapcheck.js';
+import { loadSavedMaps } from '../server/library.js';
+import { Game } from '../server/game.js';
+import { encodeMap, decodeMap } from '../shared/mapfile.js';
+import { VT } from '../shared/vehicles.js';
+
+let dir;
+before(() => { dir = mkdtempSync(join(tmpdir(), 'gridline-editor-')); });
+after(() => rmSync(dir, { recursive: true, force: true }));
+const same = (a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)) === 0;
+const built = (base, edits, key = 'map:probe') => { const D = compile(base, edits); D.level = key; D.name = 'Probe'; return encodeMap(D); };
+
+// the first op of a kind that the model takes, looking outwards from a point
+function find(base, edits, make, p, radii = [16, 24, 32, 44, 60, 80]) {
+  for (const r of radii) for (let k = 0; k < 16; k++) {
+    const a = k * Math.PI / 8, op = make(Math.round(p.x + Math.cos(a) * r), Math.round(p.z + Math.sin(a) * r));
+    try { const next = applyOp(base, edits, op); compile(base, next); return { op, next }; } catch (e) { if (!(e instanceof Refused)) throw e; }
+  }
+  return null;
+}
+
+test('edits: nothing touched is the base exactly, every edit plays, and home is home', () => {
+  for (const level of ['east-glen', 'kiln-crossing', '18', '42', '99', '20']) {
+    const { bytes, key } = saveLevel(level, 'probe'), base = openBase(bytes);
+    assert.ok(same(built(base, base.edits), bytes), `${level}: untouched`);
+    let e = base.edits;
+    const steps = [
+      ['move a flag', (x, z) => ({ do: 'move', kind: 'flag', i: 0, x, z }), e.flags[0]],
+      ['move an HQ', (x, z) => ({ do: 'move', kind: 'hq', i: 1, x, z }), e.hqs[1]],
+      ['add a flag', (x, z) => (e.flags.length < 6 ? { do: 'add', kind: 'flag', x, z } : { do: 'remove', kind: 'flag', i: 1 }), e.flags[2]],
+      ['add a jeep', (x, z) => ({ do: 'add', kind: 'spawn', type: VT.JEEP, team: 0, x, z }), e.hqs[0]],
+    ];
+    for (const [what, make, near] of steps) {
+      const got = find(base, e, make, near);
+      assert.ok(got, `${level}: ${what} somewhere`);
+      const out = built(base, got.next, key);
+      assert.equal(checkMap(() => decodeMap(out), key), null, `${level}: ${what}, and the game can play it`);
+      if (got.op.do === 'move') {
+        const back = applyOp(base, got.next, { do: 'home', kind: got.op.kind, i: got.op.i });
+        assert.ok(same(built(base, back), built(base, e)), `${level}: ${what} and back`);
+      }
+      e = got.next;
+    }
+    e = applyOp(base, e, { do: 'remove', kind: 'flag', i: 0 });
+    const out = built(base, e, key);
+    assert.equal(checkMap(() => decodeMap(out), key), null, `${level}: a flag taken away`);
+    // and a battle runs on it
+    const game = new Game({ levels: [key], savedMaps: loadSavedMaps([], { log: () => {} }).set(key, { key, name: 'Probe', seed: 1, biome: decodeMap(out).biome, bytes: out }), bots: 10, log: () => {} });
+    for (let t = 0; t < 600; t++) game.update();
+    assert.ok([...game.players.values()].some((p) => p.alive), `${level}: bots deploy and live`);
+  }
+});
+
+test('edits: what the model refuses, and what a project file can’t smuggle in', () => {
+  const { bytes } = saveLevel('east-glen', 'probe'), base = openBase(bytes), e = base.edits;
+  const no = (op, why) => assert.throws(() => compile(base, applyOp(base, e, op)), (err) => err instanceof Refused && why.test(err.message), JSON.stringify(op));
+  const [a, b] = e.flags;
+  no({ do: 'move', kind: 'flag', i: 0, x: b.x + 3, z: b.z }, /overlap another flag/);
+  no({ do: 'move', kind: 'flag', i: 0, x: 999, z: 0 }, /outside|number/);
+  no({ do: 'move', kind: 'hq', i: 0, x: e.hqs[1].x - 20, z: e.hqs[1].z }, /within 100 m/);
+  no({ do: 'remove', kind: 'hq', i: 0 }, /two HQs/);
+  no({ do: 'set', kind: 'flag', i: 0, title: '<img src=x>' }, /title/);
+  no({ do: 'set', kind: 'flag', i: 0, colour: 'red' }, /no colour/);
+  no({ do: 'add', kind: 'spawn', type: VT.GONDOLA, team: 0, x: 0, z: 0 }, /can be placed/);
+  no({ do: 'move', kind: 'flag', i: 0, x: NaN, z: 0 }, /number/);
+  no({ do: 'add', kind: 'spawn', type: VT.TANK, team: 0, x: a.x, z: a.z }, /in the way|steep|water/);
+  let six = e;
+  for (let i = six.flags.length; i < 6; i++) six = applyOp(base, six, { do: 'add', kind: 'flag', x: 0, z: i });
+  assert.throws(() => applyOp(base, six, { do: 'add', kind: 'flag', x: 0, z: 0 }), /6 flags/);
+
+  assert.deepEqual(readEdits(base, structuredClone(e)), e);
+  for (const [what, spoil] of [
+    ['a base flag twice', (q) => { q.flags[1].from = q.flags[0].from; }],
+    ['a base flag that isn’t', (q) => { q.flags[0].from = 99; }],
+    ['three HQs', (q) => { q.hqs.push({ x: 0, z: 0 }); }],
+    ['a NaN', (q) => { q.spawns[0].x = NaN; }],
+    ['markup', (q) => { q.flags[0].title = '<b>'; }],
+    ['seven flags', (q) => { while (q.flags.length < 7) q.flags.push({ from: -1, x: 0, z: 0, title: '', level: false }); }],
+    ['no list', (q) => { q.spawns = {}; }],
+  ]) {
+    const q = structuredClone(e);
+    spoil(q);
+    assert.throws(() => readEdits(base, q), Refused, what);
+  }
+  const islands = openBase(saveLevel('18', 'probe').bytes), q = structuredClone(islands.edits);
+  q.spawns.find((s) => s.type === VT.GONDOLA).x += 5;
+  assert.throws(() => readEdits(islands, q), /cable cars/);
+});
+
+test('document: saved as the game plays it, and never over what it didn’t mean to', () => {
+  const doc = new Doc(join(dir, 'doc'));
+  doc.open({ seed: 7, biome: 'desert', size: 500 });
+  assert.equal(doc.state().size, 500);
+  assert.throws(() => doc.save('Bad Name'), /file name/);
+  const hq = doc.state().hqs[0];
+  doc.edit({ do: 'move', kind: 'hq', i: 0, x: hq.x + 6, z: hq.z });
+  assert.ok(doc.dirty);
+  assert.throws(() => doc.open({ seed: 8 }), (e) => e.code === 'unsaved');
+  const first = readFileSync(doc.save('dune-sea'));
+  assert.ok(!doc.dirty);
+  assert.equal(loadSavedMaps(['map:dune-sea'], { dir: join(dir, 'doc'), log: () => {} }).get('map:dune-sea').name, 'Dune Sea');
+  assert.deepEqual(readdirSync(join(dir, 'doc')).sort(), ['dune-sea.glmap', 'dune-sea.glproject'], 'nothing else written');
+
+  doc.undo(); doc.redo();
+  doc.edit({ do: 'move', kind: 'hq', i: 0, x: hq.x + 7, z: hq.z });
+  assert.ok(!same(readFileSync(doc.save('dune-sea')), first), 'its own file, saved again');
+  const other = new Doc(join(dir, 'doc'));
+  other.open({ seed: 9 });
+  const clash = (() => { try { other.save('dune-sea'); } catch (e) { return e; } })();
+  assert.equal(clash.code, 'exists', 'another map of that name');
+  other.save('dune-sea', { replace: clash.more.replace });
+  doc.edit({ do: 'home', kind: 'hq', i: 0 });
+  assert.equal((() => { try { doc.save('dune-sea'); } catch (e) { return e.code; } })(), 'exists', 'changed on disk since it was opened');
+
+  // opened again: from the project, edits and all; a project that no longer makes the map: from the map
+  const back = new Doc(join(dir, 'doc'));
+  back.open({ slug: 'dune-sea' });
+  assert.equal(back.state().biome, decodeMap(readFileSync(join(dir, 'doc/dune-sea.glmap'))).biome);
+  assert.ok(back.past.length === 0 && !back.note);
+  const proj = projectFileOf('map:dune-sea', join(dir, 'doc'));
+  writeFileSync(proj, encodeMap({ format: 'gridline-project', version: 1, origin: null, base: decodeMap(saveLevel('3', 'x').bytes), edits: openBase(saveLevel('3', 'x').bytes).edits }));
+  back.open({ slug: 'dune-sea' });
+  assert.match(back.note, /no longer makes the map/);
+  assert.ok(same(back.built.bytes, readFileSync(join(dir, 'doc/dune-sea.glmap'))), 'the saved map is the starting point');
+  writeFileSync(proj, 'junk');
+  back.open({ slug: 'dune-sea' });
+  assert.match(back.note, /wasn’t used/);
+
+  // what the game couldn't play isn't saved
+  const lost = new Doc(join(dir, 'doc'));
+  lost.open({ level: 'east-glen' });
+  lost.base.bytes = (() => { const D = decodeMap(lost.base.bytes); D.roads = []; return encodeMap(D); })();
+  lost.take(lost.edits);
+  assert.ok(lost.state().wrong);
+  assert.throws(() => lost.save('no-roads'), /can’t be saved/);
+  assert.ok(!existsSync(join(dir, 'doc/no-roads.glmap')));
+});
+
+// ---- the server, as a browser or anyone else on this machine sees it
+let E;
+const call = (path, { method = 'GET', headers = {}, body } = {}) => new Promise((resolve, reject) => {
+  const q = request({ host: '127.0.0.1', port: E.port, path, method, headers: { host: `127.0.0.1:${E.port}`, ...headers } }, (r) => {
+    const parts = []; r.on('data', (d) => parts.push(d)); r.on('end', () => resolve({ status: r.statusCode, headers: r.headers, text: Buffer.concat(parts).toString() }));
+  });
+  q.on('error', reject);
+  q.end(body);
+});
+const json = (body, more = {}) => ({ method: 'POST', body: JSON.stringify(body), headers: { [TOKEN_HEADER]: E.token, origin: E.origin, 'content-type': 'application/json', ...more } });
+
+test('server: 127.0.0.1 only, the key, the exact host and origin', async () => {
+  await assert.rejects(createEditor({ host: '0.0.0.0', port: 0, dir }), /127\.0\.0\.1 only/);
+  E = await createEditor({ port: 0, dir: join(dir, 'served'), level: '42', log: () => {} });
+  try {
+    const page = await call('/');
+    assert.equal(page.status, 200);
+    assert.match(page.text, /\/editor\/client\.js/);
+    assert.match(page.headers['content-security-policy'], /frame-ancestors 'none'/);
+    assert.equal((await call('/sw.js')).status, 404, 'no service worker over an editor');
+    const state = JSON.parse((await call('/editor/api/state', { headers: { [TOKEN_HEADER]: E.token } })).text);
+    assert.equal(state.ok, true);
+    for (const [what, opts] of [
+      ['no key', { headers: {} }], ['a wrong key', { headers: { [TOKEN_HEADER]: E.token.slice(1) + 'x' } }],
+      ['another host', { headers: { [TOKEN_HEADER]: E.token, host: 'evil.example' } }],
+      ['a rebound name', { headers: { [TOKEN_HEADER]: E.token, host: `evil.example:${E.port}` } }],
+      ['through a proxy', { headers: { [TOKEN_HEADER]: E.token, 'x-forwarded-for': '203.0.113.9' } }],
+      ['another page', { headers: { [TOKEN_HEADER]: E.token, origin: 'http://evil.example' } }],
+    ]) assert.equal((await call('/editor/api/state', opts)).status, 403, what);
+    const at = [5, -5, 8, -8, 12].map((d) => ({ do: 'move', kind: 'hq', i: 0, x: state.hqs[0].x + d, z: state.hqs[0].z })).find((o) => !E.doc.preview(o));
+    assert.ok(at, 'somewhere the HQ may go');
+    const op = { rev: state.rev, op: at };
+    for (const [what, opts] of [
+      ['a write without an origin', { method: 'POST', body: JSON.stringify(op), headers: { [TOKEN_HEADER]: E.token, 'content-type': 'application/json' } }],
+      ['a form post', json(op, { 'content-type': 'text/plain' })],
+      ['another origin', json(op, { origin: `http://localhost:${E.port + 1}` })],
+    ]) assert.equal((await call('/editor/api/edit', opts)).status, 403, what);
+    assert.equal(E.doc.rev, state.rev, 'nothing changed');
+    assert.equal((await call('/editor/api/edit', json({ rev: state.rev, op: { do: 'move', kind: 'hq', i: 0, x: 'x'.repeat(20000) } }))).status, 422, 'too much at once');
+    assert.equal((await call('/editor/api/nothing', json({}))).status, 404);
+    const stale = await call('/editor/api/edit', json({ ...op, rev: state.rev - 1 }));
+    assert.equal(stale.status, 409);
+    const ok = await call('/editor/api/edit', json(op));
+    assert.equal(ok.status, 200);
+    assert.equal(JSON.parse(ok.text).hash, E.game.mapFile.hash, 'the view is sent the edited map');
+    for (const slug of ['../escape', 'a/b', 'x.glmap', '']) assert.equal((await call('/editor/api/save', json({ rev: E.doc.rev, slug }))).status, 422, slug);
+    assert.equal((await call('/editor/api/save', json({ rev: E.doc.rev, slug: 'ok-map' }))).status, 200);
+    assert.deepEqual(readdirSync(join(dir, 'served')).sort(), ['ok-map.glmap', 'ok-map.glproject']);
+    // a page elsewhere can't open the battle's socket either
+    const upgrade = (origin) => new Promise((resolve) => {
+      const s = connect(E.port, '127.0.0.1', () => s.write(`GET /ws HTTP/1.1\r\nHost: 127.0.0.1:${E.port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n${origin ? `Origin: ${origin}\r\n` : ''}\r\n`));
+      s.once('data', (d) => { resolve(String(d).split('\r\n')[0]); s.destroy(); });
+    });
+    assert.match(await upgrade('http://evil.example'), / 403 /);
+    assert.match(await upgrade(null), / 403 /);
+    assert.match(await upgrade(E.origin), / 101 /);
+  } finally { await E.close(); }
+});
+
+test('playtest: a game on the map as it is, gone when the editor is', async () => {
+  E = await createEditor({ port: 0, dir: join(dir, 'play'), level: 'east-glen', log: () => {} });
+  try {
+    const url = E.play.url ?? await E.play.start(E.doc.key, E.doc.built.bytes);
+    const status = await (await fetch(`${url}api/status`)).json();
+    assert.equal(status.level, 'map:untitled');
+    assert.ok(!existsSync(join(dir, 'play')), 'nothing saved to play it');
+    E.play.stop();
+    await new Promise((r) => setTimeout(r, 600));
+    await assert.rejects(fetch(`${url}api/status`));
+  } finally { await E.close(); }
+  // an editor killed outright takes its game with it
+  const child = spawn(process.execPath, ['--input-type=module', '-e', `
+    const { createEditor } = await import(${JSON.stringify(new URL('../tools/editor/server.js', import.meta.url).href)});
+    const E = await createEditor({ port: 0, dir: ${JSON.stringify(join(dir, 'kill'))}, level: '42', log: () => {} });
+    console.log(await E.play.start(E.doc.key, E.doc.built.bytes));`], { stdio: ['ignore', 'pipe', 'inherit'] });
+  const url = await new Promise((resolve) => child.stdout.on('data', (d) => { const m = /http:\S+/.exec(String(d)); if (m) resolve(m[0]); }));
+  assert.equal((await fetch(`${url}api/status`)).status, 200);
+  child.kill('SIGKILL');
+  let gone = false;
+  for (let i = 0; i < 40 && !gone; i++) { await new Promise((r) => setTimeout(r, 150)); gone = await fetch(`${url}api/status`).then(() => false, () => true); }
+  assert.ok(gone, 'the playtest server outlived its editor');
+});
