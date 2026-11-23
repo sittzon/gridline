@@ -33,6 +33,8 @@ Each client downloads the map the server built at `/maps/` (about 0.2–0.7 MB c
 
 For TLS, put the container behind any reverse proxy (Caddy, Traefik, nginx) with WebSocket upgrade enabled on `/ws`. Service workers and installing the PWA require HTTPS, except on localhost.
 
+On a LAN the server can serve HTTPS itself: set `TLS_CERT` and `TLS_KEY` (PEM files) and it also listens on `HTTPS_PORT` (default 8443), printing the LAN addresses to open; plain HTTP stays on `PORT`. The certificate must be one the playing device trusts, or the browser won't install the app or run its service worker. With [mkcert](https://github.com/FiloSottile/mkcert): `mkcert -install`, then `mkcert -cert-file cert.pem -key-file key.pem localhost 192.168.1.20` (your machine's LAN address), then `TLS_CERT=cert.pem TLS_KEY=key.pem npm start`; on another device, install mkcert's root CA (`mkcert -CAROOT`) first. Where installing a CA is awkward (a TV box), Chrome's `chrome://flags/#unsafely-treat-insecure-origin-as-secure` with `http://<LAN address>:8080` makes plain HTTP count as secure on that device.
+
 ## Architecture
 
 ```

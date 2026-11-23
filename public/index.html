@@ -118,6 +118,7 @@
         </label>
         <div id="autoInfo" class="note"></div>
         <label>Field of view <input id="fov" type="range" min="60" max="100" step="1"></label>
+        <label class="row" id="fsRow"><input id="fullscreen" type="checkbox"> Fullscreen (again on every Deploy)</label>
         <div class="sect">Controls</div>
         <label>Mouse sensitivity <input id="sens" type="range" min="0.2" max="3" step="0.05"></label>
         <label class="row"><input id="invert" type="checkbox"> Invert Y</label>
@@ -127,6 +128,7 @@
         <label>Volume <input id="vol" type="range" min="0" max="1" step="0.05"></label>
       </details>
       <button id="install" class="ghost" hidden>Install app</button>
+      <div id="installNote" hidden>Installing as an app needs the game opened over HTTPS.</div>
       <div id="serverInfo"></div>
     </div>
   </div>

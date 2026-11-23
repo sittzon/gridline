@@ -1,5 +1,7 @@
 // Gridline server entry: static PWA hosting + WebSocket game endpoint + fixed-rate game loop.
 import http from 'node:http';
+import https from 'node:https';
+import { readFileSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createStaticHost } from '../engine/server/static.js';
@@ -22,6 +24,11 @@ const DEV = env.DEV === '1';
 const MAX_CONN_PER_IP = Number(env.MAX_CONN_PER_IP || 6);
 const ALLOWED_ORIGINS = (env.ALLOWED_ORIGINS || '').split(',').map((s) => s.trim()).filter(Boolean);
 const TRUST_PROXY = env.TRUST_PROXY === '1';
+// HTTPS beside HTTP: TLS_CERT and TLS_KEY (PEM files, e.g. from mkcert) also serve the game on HTTPS_PORT. Browsers
+// only install the app and run its service worker over HTTPS (or on localhost), so a game on the LAN needs this to be
+// installable. Plain HTTP stays on PORT (the commander, tests, localhost).
+const TLS = env.TLS_CERT || env.TLS_KEY ? { cert: env.TLS_CERT, key: env.TLS_KEY } : null;
+const HTTPS_PORT = Number(env.HTTPS_PORT || 8443);
 
 const log = (...a) => console.log(new Date().toISOString(), ...a);
 // The default rotation, a different land each round: East Glen (countryside: seed 1337 by hand, levels.js), 18 South
@@ -130,7 +137,7 @@ function adminCommand(c) {
   return { ok: false, error: 'unknown command' };
 }
 
-const server = http.createServer((req, res) => {
+function handleRequest(req, res) {
   const pathname = requestPath(req);
   if (pathname === null) { res.writeHead(400); return res.end(); }
   if (pathname === '/healthz') return sendJson(res, 200, { ok: true, ...game.info() });
@@ -148,13 +155,22 @@ const server = http.createServer((req, res) => {
   if (pathname === '/api/status') return sendJson(res, 200, game.info(), SECURITY_HEADERS);
   if (pathname.startsWith('/maps/')) return game.maps.serve(req, res, pathname, SECURITY_HEADERS);   // the map it built (server/maps.js)
   statics.serve(req, res, pathname);
-});
+}
+const server = http.createServer(handleRequest);
+let tlsServer = null;
+if (TLS) {
+  if (!TLS.cert || !TLS.key) { console.error('gridline: TLS_CERT and TLS_KEY go together (PEM files)'); process.exit(1); }
+  try { tlsServer = https.createServer({ cert: readFileSync(TLS.cert), key: readFileSync(TLS.key) }, handleRequest); }
+  catch (e) { console.error(`gridline: TLS: ${e.message}`); process.exit(1); }
+}
 
 // ---------------- websocket ----------------
-const sockets = attachWebSockets(server, {
+const wsOptions = {
   path: '/ws', allowedOrigins: ALLOWED_ORIGINS, maxPerIp: MAX_CONN_PER_IP, trustProxy: TRUST_PROXY, maxPayload: 16 * 1024,
   onConnection: (ws, ip) => game.handleConnection(ws, ip),
-});
+};
+const endpoints = [attachWebSockets(server, wsOptions), ...(tlsServer ? [attachWebSockets(tlsServer, wsOptions)] : [])];
+const sockets = { count: () => endpoints.reduce((n, e) => n + e.count(), 0) };
 
 // ---------------- fixed-step game loop ----------------
 const loop = startLoop({ rate: TICK_RATE, step: () => game.update(), bytes: () => game.stats.bytesTotal, log });
@@ -166,11 +182,12 @@ setInterval(() => {
 }, 60000).unref();
 
 server.listen(PORT, HOST, () => log(`[http] Gridline listening on http://${HOST}:${PORT}`));
+tlsServer?.listen(HTTPS_PORT, HOST, () => log(`[http] and on https://${HOST}:${HTTPS_PORT} (installable on the LAN: ${lanAddresses(HTTPS_PORT).map((a) => a.url.replace('http:', 'https:')).join(', ') || 'no LAN address'})`));
 
 function shutdown(sig) {
   log(`[sys] ${sig} received, shutting down`);
   for (const p of game.players.values()) if (p.conn) game.sendKick(p.conn, 'Server restarting — reconnecting shortly');
-  server.close();
+  server.close(); tlsServer?.close();
   setTimeout(() => process.exit(0), 300).unref();
 }
 process.on('SIGTERM', () => shutdown('SIGTERM'));

@@ -3924,9 +3924,7 @@ async function start() {
   applySettings();
   $('#play').disabled = true;
   $('#menuMsg').textContent = 'Connecting…';
-  if (input.isTouch) {   // best effort, and never in the way of connecting (some browsers leave the promise pending)
-    try { document.documentElement.requestFullscreen?.()?.then(() => screen.orientation?.lock?.('landscape')).catch(() => {}); } catch { /* optional */ }
-  }
+  if (fsWant && !document.fullscreenElement) enterFullscreen();   // best effort, never in the way of connecting
   G.spectating = false;
   net.connect(name);
   setTimeout(() => { $('#play').disabled = false; }, 2000);
@@ -4019,6 +4017,24 @@ function protocolReload() {
 }
 
 registerWorker({ onUpdate: () => { if (!G.inGame) location.reload(); else hud.notice('UPDATE READY — RELOAD AFTER THIS ROUND', '#f2c14e', 6, 3); } });
+// not a secure context (plain HTTP from another machine): the browser will never offer to install, so say why
+if (!isSecureContext) $('#installNote').hidden = false;
+// fullscreen: a setting that follows the page's real state (Esc leaves it too) and, once chosen, comes back on every
+// Deploy (a browser only enters fullscreen on a click or tap)
+const fsBox = $('#fullscreen');
+let fsWant = input.isTouch; try { const v = localStorage.getItem('gl.fullscreen'); if (v !== null) fsWant = v === '1'; } catch { /* no storage */ }   // (touch screens: on unless turned off)
+const syncFs = () => { fsBox.checked = !!document.fullscreenElement; };
+function enterFullscreen() {
+  try { document.documentElement.requestFullscreen?.()?.then(() => { if (input.isTouch) screen.orientation?.lock?.('landscape')?.catch(() => {}); }).catch(syncFs); } catch { syncFs(); }
+  setTimeout(syncFs, 1500);   // (some browsers leave a refused request pending: the box shows what really happened)
+}
+if (!document.fullscreenEnabled) $('#fsRow').hidden = true;
+document.addEventListener('fullscreenchange', syncFs); syncFs();
+fsBox.addEventListener('change', () => {
+  fsWant = fsBox.checked;
+  try { localStorage.setItem('gl.fullscreen', fsWant ? '1' : '0'); } catch { /* no storage */ }
+  if (fsWant) enterFullscreen(); else if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+});
 installPrompt((prompt) => {
   $('#install').hidden = false;
   $('#install').onclick = () => { prompt(); $('#install').hidden = true; };
