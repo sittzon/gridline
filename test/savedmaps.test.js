@@ -193,6 +193,8 @@ test('the commander picks any saved map, as it is on disk now', async () => {
     const ok = await admin({ cmd: 'map', level: 'late-arrival' });   // by its file name alone
     assert.equal(ok.ok, true, ok.error);
     assert.equal((await stats()).nextLevel, 'map:late-arrival');
+    const next = await admin({ cmd: 'map', level: 'next' });   // never read as a saved map called next
+    assert.equal(next.ok, true, next.error);
   } finally { proc.kill('SIGTERM'); }
 });
 
