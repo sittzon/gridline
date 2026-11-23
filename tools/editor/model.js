@@ -285,7 +285,7 @@ function blocker(D, b) {
 // isn't judged (stock maps have their oddities), only what's placed and what it lands on.
 export function compile(base, edits) {
   const D = decodeMap(base.bytes), G0 = ground(D, D.heights.slice()), G = ground(D, D.heights);
-  const dead = new Set(D.dormant), away = takeAway(D, base.objects, edits.gone), bury = new Set(away.bury);
+  const dead = new Set(D.dormant), away = takeAway(D, base.objects, edits.gone), bury = away.bury;   // one set: new roads, moved houses and things bury into away.bury too
   for (const k of ['bushes', 'props', 'wires', 'plots']) D[k].forEach((e, i) => { e[OWNER] = base.objects.of[k][i]; });
   D.roads.forEach((r, i) => { r[OWNER] = `base:${i}`; });   // (a split road's halves keep it: a spread copies symbols)
   groundAndRoads(D, base, edits, away);

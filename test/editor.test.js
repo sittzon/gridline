@@ -375,6 +375,22 @@ test('ground and roads: brushes, a bridged road bots drive over, bot paths, road
   assert.equal(withPath.roadPts.length, B.roadPts.length);
 });
 
+test('a new road through trees takes their trunks too: no collider is left where nothing is drawn', () => {
+  const { bytes, key } = saveLevel('east-glen', 'trunks'), base = openBase(bytes), B = decodeMap(bytes);
+  const orphans = (D) => { const dead = new Set(D.dormant), owned = new Set([...D.trees, ...D.lamps].map((e) => e.boxId)); return D.boxes.filter((b) => b.kind === 5 && !dead.has(b.id) && !owned.has(b.id)).length; };
+  assert.equal(orphans(B), 0);
+  let D = null;
+  for (const t of B.trees) {   // the first straight road through a tree the model takes
+    try { D = compile(base, applyOp(base, base.edits, { do: 'add', kind: 'road', ctrl: [[t.x - 20, t.z], [t.x + 20, t.z]] })); } catch (err) { if (!(err instanceof Refused)) throw err; continue; }
+    if (D.trees.length < B.trees.length) break;
+    D = null;
+  }
+  assert.ok(D, 'a road that cleared trees');
+  D.level = key;
+  assert.equal(checkMap(() => decodeMap(encodeMap(D)), key), null);
+  assert.equal(orphans(D), 0, 'every trunk left standing belongs to a tree or a lamp post');
+});
+
 // ---- phase 6: a map made start to finish in the editor
 test('a map made start to finish: every kind of edit, saved, and played by bots', async () => {
   const dir6 = join(dir, 'finish'), doc = new Doc(dir6);
