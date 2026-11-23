@@ -181,7 +181,7 @@ const pickBox = section('Selected');
 const undoBtn = button('Undo', () => step('undo'), histRow, 'ed-undo'), redoBtn = button('Redo', () => step('redo'), histRow, 'ed-redo');
 const help = el('details', { className: 'keys' }, panel);
 el('summary', { textContent: 'Keys' }, help);
-for (const line of ['Click anything to pick it · Del takes it away', 'Drag: move (Shift: fine) · arrows on it: one axis', 'Houses move by metres, R turns a quarter', 'Right-drag: look · Alt-drag or middle: orbit', 'W A S D fly · Q E down, up · Shift faster', 'Wheel: forward · F frame · click the overview to jump',
+for (const line of ['Click anything to pick it · Del takes it away', 'Drag: move (Shift: fine) · arrows on it: one axis', 'Houses move by metres, R turns a quarter; the oil field, fort, radar and jetties by 2.5 m', 'Right-drag: look · Alt-drag or middle: orbit', 'W A S D fly · Q E down, up · Shift faster', 'Wheel: forward · F frame · click the overview to jump',
   'Arrow keys nudge 1 m · R turn (Shift: back)', 'H home · Del remove · Esc cancel', 'Ctrl/Cmd Z undo, Shift redo · Ctrl/Cmd S save']) el('div', { textContent: line }, help);
 
 function fillOpen() {
@@ -223,7 +223,9 @@ function fillPicked() {
     el('div', { id: 'ed-what', className: 'what', textContent: o.label }, pickBox);
     el('div', { className: 'info', textContent: o.uid }, pickBox);
     const acts = el('div', { className: 'grid' }, pickBox);
-    if (o.kind === 'house') { button('Turn', () => turn(1), acts, 'ed-turn'); if (o.at.dx || o.at.dz || o.at.turns) button('Send home', goHome, acts, 'ed-home'); }
+    if (o.move?.turns) button('Turn', () => turn(1), acts, 'ed-turn');
+    if (o.at && (o.at.dx || o.at.dz || o.at.turns)) button('Send home', goHome, acts, 'ed-home');
+    if (!o.move) el('div', { className: 'info', textContent: 'stays where it is: it can be taken away' }, pickBox);
     button('Frame', () => view.frame(posOf(picked), 30 + (o.b[3] - o.b[0])), acts, 'ed-frame');
     button('Remove', remove, acts, 'ed-remove');
     return;
@@ -264,7 +266,7 @@ function fillPicked() {
 const atOf = (p) => itemOf(p)?.at ?? { dx: 0, dz: 0, turns: 0 };
 function turn(by) {
   if (placing?.kind === 'house') { placing.turns = (placing.turns + (by > 0 ? 1 : 3)) % 4; return aimPlacing(); }
-  if (picked?.kind === 'object') { const p = picked; return edit(() => { const o = itemOf(p); return o?.kind === 'house' && { do: 'move', kind: 'object', uid: p.uid, ...o.at, turns: (o.at.turns + (by > 0 ? 1 : 3)) % 4 }; }); }
+  if (picked?.kind === 'object') { const p = picked; return edit(() => { const o = itemOf(p); return o?.move?.turns && { do: 'move', kind: 'object', uid: p.uid, ...o.at, turns: (o.at.turns + (by > 0 ? 1 : 3)) % 4 }; }); }
   if (placing?.kind === 'spawn') { placing.yaw = (placing.yaw ?? yawFor(team)) + by * TURN; return aimPlacing(); }
   if (picked?.kind !== 'spawn') return;
   const p = picked;
@@ -272,7 +274,7 @@ function turn(by) {
 }
 function nudge(dx, dz) {
   const p = picked;
-  if (p?.kind === 'object') return edit(() => { const o = itemOf(p); return o?.kind === 'house' && { do: 'move', kind: 'object', uid: p.uid, ...o.at, dx: o.at.dx + dx, dz: o.at.dz + dz }; });
+  if (p?.kind === 'object') return edit(() => { const o = itemOf(p), k = Math.max(1, o?.move?.step ?? 1); return o?.move && { do: 'move', kind: 'object', uid: p.uid, ...o.at, dx: o.at.dx + dx * k, dz: o.at.dz + dz * k }; });
   edit(() => { const o = itemOf(p); return o && { do: 'move', kind: p.kind, i: p.i, x: o.x + dx, z: o.z + dz }; });
 }
 function remove() {
@@ -352,10 +354,11 @@ function boxPath([x0, y0, z0, x1, y1, z1]) {
 function houseAt(o, at) {
   if (!o.pivot) return boxPath(o.b);
   const now = rect([o.home[0], o.home[1], o.home[2], o.home[3]], { turns: at.turns, px: o.pivot[0], pz: o.pivot[1], dx: at.dx, dz: at.dz });
-  return boxPath([now[0], o.b[1], now[1], now[2], o.b[4], now[3]]);
+  const y = groundY((now[0] + now[2]) / 2, (now[1] + now[3]) / 2), h = o.b[4] - o.b[1];
+  return boxPath([now[0], y, now[1], now[2], y + h, now[3]]);
 }
 function shapeOf(kind, x, z, o) {
-  if (kind === 'object') return o.kind === 'house' && drag ? houseAt(o, drag.house) : boxPath(o.b);
+  if (kind === 'object') return o.move && drag?.house ? houseAt(o, drag.house) : boxPath(o.b);
   if (kind === 'house') { const odd = o.turns % 2, w = (odd ? o.d : o.w) / 2, d = (odd ? o.w : o.d) / 2, y = groundY(x, z); return boxPath([x - w, y, z - d, x + w, y + 3 * (o.storeys ?? 1), z + d]); }
   if (kind === 'flag') return ringPath(x, z, 12);
   if (kind === 'hq') return ringPath(x, z, 20);
@@ -389,7 +392,7 @@ function draw() {
   } else if (picked && has(picked)) {
     const o = itemOf(picked), [x, y, z] = posOf(picked), c = view.project(x, y + 0.3, z);
     rings.push([shapeOf(picked.kind, x, z, o), 'pick']);
-    if (c && o.type !== 3 && (picked.kind !== 'object' || o.kind === 'house')) {
+    if (c && o.type !== 3 && (picked.kind !== 'object' || o.move)) {
       const L = hypot(x - view.pos[0], y - view.pos[1], z - view.pos[2]) * 0.14;
       for (const axis of [0, 2]) {
         const e = view.project(x + (axis === 0 ? L : 0), y + 0.3, z + (axis === 2 ? L : 0));
@@ -487,7 +490,7 @@ surface.addEventListener('pointerdown', (e) => {
   const g = picked && gizmoAt(x, y), p = g ? picked : pickAt(x, y);
   picked = p;
   refresh();
-  if (!p || itemOf(p).type === 3 || (p.kind === 'object' && itemOf(p).kind !== 'house')) return;
+  if (!p || itemOf(p).type === 3 || (p.kind === 'object' && !itemOf(p).move)) return;
   const o = itemOf(p), py = posOf(p)[1], grab = view.plane(x, y, py), c = posOf(p);
   drag = { house: p.kind === 'object' ? { ...o.at } : null, p, axis: g ? g.axis : 1, x, y, py, grab, from: [o.x ?? c[0], o.z ?? c[2]], at: [o.x ?? c[0], o.z ?? c[2]], yaw: o.yaw, yaw0: o.yaw, moved: false, why: null };
 });
@@ -520,13 +523,14 @@ surface.addEventListener('pointermove', (e) => {
     ask(drag, { do: 'turn', kind, i, yaw });
     return;
   }
-  const grid = e.shiftKey && !drag.house ? FINE : SNAP, snap = (v) => round(v / grid) * grid;
+  const step = drag.house ? itemOf(drag.p).move.step : 0, grid = drag.house ? (e.shiftKey ? step : Math.max(step, SNAP)) : e.shiftKey ? FINE : SNAP, snap = (v) => round(v / grid) * grid;
   const at = [drag.axis === 2 ? drag.from[0] : drag.from[0] + snap(to[0] - drag.grab[0]), drag.axis === 0 ? drag.from[1] : drag.from[1] + snap(to[2] - drag.grab[2])];
   if (drag.moved && at[0] === drag.at[0] && at[1] === drag.at[1]) return;
   drag.moved = true; drag.at = at;
   if (drag.house) {
     const o = itemOf(drag.p);
-    drag.house = { ...o.at, dx: o.at.dx + round(at[0] - drag.from[0]), dz: o.at.dz + round(at[1] - drag.from[1]) };
+    const k = o.move.step, q = (v) => round(v / k) * k;
+    drag.house = { ...o.at, dx: q(o.at.dx + snap(at[0] - drag.from[0])), dz: q(o.at.dz + snap(at[1] - drag.from[1])) };
     return ask(drag, { do: 'move', kind: 'object', uid: drag.p.uid, ...drag.house });
   }
   ask(drag, { do: 'move', kind, i, x: at[0], z: at[1] });
@@ -638,4 +642,4 @@ else {
   if (S.note) say(S.note, true);
 }
 // for scripted checks
-window.ED = { view, get state() { return S; }, get objects() { return objs; }, get picked() { return picked; }, get labels() { return labels; }, get gizmo() { return gizmo; }, get busy() { return queue; } };
+window.ED = { view, pick(p) { picked = p; refresh(); }, get state() { return S; }, get objects() { return objs; }, get picked() { return picked; }, get labels() { return labels; }, get gizmo() { return gizmo; }, get busy() { return queue; } };

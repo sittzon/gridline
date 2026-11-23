@@ -280,7 +280,6 @@ test('houses: moved, turned and placed from the catalogue; home is home', async 
   assert.ok(moved, 'the house knows how it was placed (its trim is carried: public/js/houses.js)');
   assert.ok(same(built(base, applyOp(base, e, { do: 'move', kind: 'object', uid: house.uid, dx: 0, dz: 0, turns: 0 })), bytes), 'home');
   assert.throws(() => applyOp(base, base.edits, { do: 'move', kind: 'object', uid: house.uid, dx: 0.5, dz: 0, turns: 0 }), /whole metres/);
-  assert.throws(() => applyOp(base, base.edits, { do: 'move', kind: 'object', uid: base.objects.list.find((o) => o.kind === 'tree').uid, dx: 1, dz: 0, turns: 0 }), /only houses/);
   // one of every catalogue house, somewhere it fits
   const f = base.edits.flags[0];
   for (const kind of Object.keys(CATALOGUE)) {
@@ -296,3 +295,37 @@ test('houses: moved, turned and placed from the catalogue; home is home', async 
   }
 });
 const refused = (fn) => { try { fn(); return false; } catch (e) { if (e instanceof Refused) return true; throw e; } };
+
+test('things: what moves, by its own steps; what carries its ground; what stays', async () => {
+  const { MOVES } = await import('../tools/editor/things.js');
+  const { bytes, key } = saveLevel('42@desert', 'probe'), base = openBase(bytes), B = decodeMap(bytes);
+  for (const kind of ['tree', 'bush', 'prop', 'lamp', 'bags', 'structure', 'fort', 'radar']) {
+    const rule = MOVES[kind];
+    let moved = null;
+    for (const o of base.objects.list.filter((q) => q.kind === kind).slice(0, 6)) {
+      for (const d of rule.carry ? [20, 30, 40, 55, 70, 85, 100] : [2, 3, 5, 8]) for (const [dx, dz] of [[d, 0], [0, d], [-d, 0], [0, -d]]) {
+        if (moved) break;
+        const e = applyOp(base, base.edits, { do: 'move', kind: 'object', uid: o.uid, dx: Math.round(dx / rule.step) * rule.step, dz: Math.round(dz / rule.step) * rule.step, turns: 0 });
+        if (!refused(() => compile(base, e))) moved = { o, e };
+      }
+      if (moved) break;
+    }
+    assert.ok(moved, `${kind}: somewhere it may go`);
+    const { o, e } = moved, D = compile(base, e); D.level = key;
+    const u = encodeMap(D), M = decodeMap(u);
+    assert.equal(checkMap(() => decodeMap(u), key), null, `${kind}: the game can play it`);
+    if (rule.carry) {   // the ground it stands on came with it: each box as high above it as before
+      const at = e.at[o.uid], ground = (m, x, z) => { const g = m.res, c = m.cell, i = Math.round((x + m.half) / c), j = Math.round((z + m.half) / c); return m.heights[j * (g + 1) + i]; };
+      for (const id of o.boxes.slice(0, 40)) {
+        const b = B.boxes[id], c = M.boxes[id], x = (b.min[0] + b.max[0]) / 2, z = (b.min[2] + b.max[2]) / 2;
+        assert.equal(c.min[1] - ground(M, x + at.dx, z + at.dz), b.min[1] - ground(B, x, z), `${kind}: box ${id} on its own ground`);
+      }
+    }
+    assert.ok(same(built(base, applyOp(base, e, { do: 'move', kind: 'object', uid: o.uid, dx: 0, dz: 0, turns: 0 }), B.level), bytes), `${kind}: home`);
+  }
+  const fort = base.objects.list.find((o) => o.kind === 'fort');
+  assert.ok(fort.boxes.some((id) => B.boxes[id].kind !== 4), 'the fort’s curtain walls are the fort’s');
+  assert.throws(() => applyOp(base, base.edits, { do: 'move', kind: 'object', uid: fort.uid, dx: 1, dz: 0, turns: 0 }), /steps of 2.5/);
+  assert.throws(() => applyOp(base, base.edits, { do: 'move', kind: 'object', uid: base.objects.list.find((o) => o.kind === 'tree').uid, dx: 1, dz: 0, turns: 1 }), /doesn’t turn/);
+  assert.throws(() => applyOp(base, base.edits, { do: 'move', kind: 'object', uid: base.objects.list.find((o) => o.kind === 'mast').uid, dx: 5, dz: 0, turns: 0 }), /stays where it is/);
+});

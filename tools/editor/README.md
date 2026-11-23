@@ -25,6 +25,9 @@ From another machine: `ssh -L 8092:127.0.0.1:8092 that-host`.
 | Cable car cabins | go with their line and can't be moved |
 | House | moved by whole metres, turned by quarter turns, onto ground levelled under it; trees and scatter under it make way; its trim and doors go with it (`b.placed`, `shared/placed.js`) |
 | Catalogue house | cottage, town house, three storeys, house with annex, shop, hall, barn, ruin: built alone by the generator and lifted out (`houses.js`) |
+| Small things | trees, bushes, props, lamps, sandbags, wire, crate stacks and landmarks move freely (0.25 m steps) and settle on the ground where they land; those with box colliders turn by quarter turns (`things.js`) |
+| Oil field, fort, radar station, jetty | move in whole 2.5 m cells, taking the ground they stand on with them, copied cell for cell and blended in over 6 m; the land they leave stays as it was. The oil field's export pipeline makes it up to 190 m long, so it fits in few places |
+| Masts, cable cars, fields, pistes | stay where they are (a mast's fall paths and a cable car's pylon clearances were worked out over the land round them); they can be taken away |
 | Any object | taken away whole (Del) and put back by undo: houses, trees, bushes, props, lamps, sandbags, wire, fields, masts, jetties, crate stacks and landmarks, the oil field, fort, radar station and each cable car (`objects.js`). What isn't one: flags and HQs with their crates and sandbags, and bridges (roads, phase 5) |
 
 Removed things stay as dead, buried boxes (`map.dormant`) so no other box's id moves (looks hang off ids). Buildings and doors after a removed one keep the look their old place gave them (`b.tiles`, `d.col`).
@@ -43,6 +46,7 @@ saved for it), and stops with the editor however that ends (`watchdog.js`).
 | `model.js` | operations and `compile`: the edits applied to the base |
 | `objects.js` | every box and list entry's object, and taking objects away |
 | `houses.js` | houses moved, turned and placed; the catalogue |
+| `things.js` | everything else that moves, and how (`MOVES`) |
 | `refs.js` | every field that holds a box or building id |
 | `playtest.js`, `watchdog.js` | Play it |
 | `client.js`, `view.js`, `editor.css` | the page: panel, handles, camera, overview |

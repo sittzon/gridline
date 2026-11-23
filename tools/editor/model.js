@@ -16,6 +16,7 @@ import { LIMITS, TITLE } from '../../server/mapcheck.js';
 import { objectsOf, takeAway } from './objects.js';
 import { placeHouses, catalogueHouse, shapeOf, CATALOGUE } from './houses.js';
 import { mapRefs } from './refs.js';
+import { moveThings, MOVES } from './things.js';
 
 export const YARD = { inner: 20, outer: 32, clear: 26 };          // an HQ's levelled yard (as generated)
 export const PAD = { inner: FLAG.radius, outer: 22, clear: FLAG.radius };  // a flag's, where it's asked to level the ground
@@ -102,9 +103,9 @@ export function applyOp(base, edits, op) {
     const added = edits.added.findIndex((a) => a.uid === op.uid), o = base.objects.byUid.get(op.uid), at = list.indexOf(op.uid);
     if (!o && added < 0) refuse('no such object');
     if (op.do === 'move') {
-      if (added < 0 && o.kind !== 'house') refuse('only houses move yet');
+      if (added < 0 && o.kind !== 'house' && !MOVES[o.kind]) refuse(`a ${o.label.toLowerCase()} stays where it is (it can be taken away)`);
       if (at >= 0) refuse('it’s gone');
-      const to = pose(op.dx, op.dz, op.turns);
+      const to = added >= 0 || o.kind === 'house' ? pose(op.dx, op.dz, op.turns) : poseOf(o.kind, op.dx, op.dz, op.turns);
       if (added >= 0) return { ...edits, added: edits.added.map((a, i) => (i === added ? { ...a, at: to } : a)) };
       const moved = { ...edits.at };
       if (to.dx || to.dz || to.turns) moved[op.uid] = to; else delete moved[op.uid];   // home: not an edit
@@ -182,6 +183,13 @@ export function applyOp(base, edits, op) {
   return refuse('no such operation');
 }
 
+// a thing that isn't a house: by its kind's step, and turned only if it can be (things.js MOVES)
+function poseOf(kind, dx, dz, turns = 0) {
+  const { step, turns: turnable } = MOVES[kind], on = (v) => typeof v === 'number' && Math.abs(v) <= 2000 && Math.abs(v / step - Math.round(v / step)) < 1e-9;
+  if (!on(dx) || !on(dz)) refuse(`it moves in steps of ${step} m`);
+  if (![0, 1, 2, 3].includes(turns) || (turns && !turnable)) refuse('it doesn’t turn');
+  return { dx: Math.round(dx / step) * step, dz: Math.round(dz / step) * step, turns };
+}
 function pose(dx, dz, turns) {
   if (![dx, dz].every((v) => Number.isInteger(v) && Math.abs(v) <= 2000) || ![0, 1, 2, 3].includes(turns)) refuse('a house moves by whole metres and quarter turns');
   return { dx, dz, turns };
@@ -496,6 +504,7 @@ function houses(D, base, edits, away) {
   const moves = [];
   for (const [uid, at] of Object.entries(edits.at)) {
     const o = base.objects.byUid.get(uid), L = o.lists;
+    if (o.kind !== 'house') continue;
     moves.push({ uid, label: o.label, o: o.shape, at, boxes: o.boxes, buildings: L.buildings, doors: L.doors ?? [], props: L.props ?? [], lamps: L.lamps ?? [] });
   }
   for (const a of edits.added) {
@@ -512,6 +521,8 @@ function houses(D, base, edits, away) {
   }
   D.doors.forEach((d, i) => { d.id = i; });
   placeHouses(D, moves, { away, live: base.live, spawns: edits.spawns, refuse, isHouseBox: (id) => id >= base.boxCount || base.objects.list[base.objects.ofBox[id]]?.kind === 'house' });
+  const things = Object.entries(edits.at).map(([uid, at]) => ({ o: base.objects.byUid.get(uid), at })).filter(({ o }) => o.kind !== 'house');
+  moveThings(D, things, { away, live: base.live, refuse, H0: D.heights.slice() });
 }
 const EMPTY = Object.freeze({ trees: [], fences: [], posts: [], ammo: [], flags: [], towers: [], bagWalls: [], bridges: [], roads: [], jetties: [], dormant: [], vehOnly: [], powerSpans: [] });
 
@@ -592,7 +603,11 @@ export function readEdits(base, v) {
     at: (() => {
       if (!v?.at || typeof v.at !== 'object' || Array.isArray(v.at)) refuse('at: not a table');
       const out = {};
-      for (const [uid, p] of Object.entries(v.at)) { if (base.objects.byUid.get(uid)?.kind !== 'house') refuse('at: not a house of the base’s'); out[uid] = pose(p?.dx, p?.dz, p?.turns); }
+      for (const [uid, p] of Object.entries(v.at)) {
+        const kind = base.objects.byUid.get(uid)?.kind;
+        if (kind !== 'house' && !MOVES[kind]) refuse('at: not something of the base’s that moves');
+        out[uid] = kind === 'house' ? pose(p?.dx, p?.dz, p?.turns) : poseOf(kind, p?.dx, p?.dz, p?.turns);
+      }
       return out;
     })(),
     added: list('added', 0, 500, (a) => {

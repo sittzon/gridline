@@ -48,7 +48,7 @@ export function objectsOf(D, fixed) {
   D.jetties.forEach((j, i) => { const o = make('jetty', 'Jetty'); entry(o, 'jetties', i); for (const id of [...j.deck, ...j.posts]) box(o, id); });
 
   // the desert's and the mountains' structures, whole
-  const near = (o, test) => { for (const b of D.boxes) if (ofBox[b.id] < 0 && !keep.has(b.id) && b.building < 0 && b.tower === undefined && b.kind === KIND.LANDMARK && test((b.min[0] + b.max[0]) / 2, (b.min[2] + b.max[2]) / 2)) box(o, b.id); };
+  const near = (o, test) => { for (const b of D.boxes) if (ofBox[b.id] < 0 && !keep.has(b.id) && b.building < 0 && b.tower === undefined && (b.kind === KIND.LANDMARK || /^fort/.test(b.surface ?? '')) && test((b.min[0] + b.max[0]) / 2, (b.min[2] + b.max[2]) / 2)) box(o, b.id); };
   if (D.oil) {
     const o = make('oil', 'Oil field'), O = D.oil, pts = [...O.derricks, ...O.tanks, ...O.pumps].map((p) => [p.x, p.z, 10]).concat(O.pipes.flatMap((p) => p.pts.map(([x, , z]) => [x, z, 2])));
     near(o, (x, z) => pts.some(([px, pz, r]) => d2(x, z, px, pz) < r * r));
