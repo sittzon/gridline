@@ -37,6 +37,7 @@ export function grassCover(map, x, z) {
   if (k <= 0.01) return 0;
   if (map.pavedDist && map.town && Math.hypot(x - map.town.x, z - map.town.z) < map.town.r + 4 && map.pavedDist(x, z) < 0.6) return 0;
   for (const r of map.roads || []) {                                                  // tracks: bare
+    if (r.path) continue;
     if (r.infantry) continue;
     for (let i = 0; i < r.pts.length; i += 2) { const q = r.pts[i]; if (Math.abs(q[0] - x) < 2.6 && Math.abs(q[1] - z) < 2.6 && Math.hypot(q[0] - x, q[1] - z) < 2.4) return 0; }
   }

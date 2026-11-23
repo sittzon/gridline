@@ -210,7 +210,7 @@ function groundOf(heights, MAP_SIZE, MAP_RES, iceY) {
   return { heightAt, solidAt, normalAt };
 }
 // metres to the nearest sample point in roadGrid (8 m cells; filled as generation lays roads and streets)
-function roadDistIn(roadGrid) {
+export function roadDistIn(roadGrid) {
   return (x, z) => {
     let best = Infinity;
     const cx = Math.floor(x / 8), cz = Math.floor(z / 8);

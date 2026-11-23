@@ -63,9 +63,11 @@ function say(text, bad = false, choices = null) {
 
 // ---------------- the document, as the server has it ----------------
 let S = null, catalog = null, view = null, picked = null, hover = null, drag = null, placing = null, camDrag = null, team = 0, objs = null;
+let brush = null, drawing = null, stuck = [];
 const objIndex = (uid) => objs?.uids.indexOf(uid) ?? -1;
-const has = (p) => !!p && (p.kind === 'object' ? objIndex(p.uid) >= 0 : p.i < S[`${p.kind}s`].length);
-const itemOf = (p) => (!has(p) ? null : p.kind === 'object' ? objs.info[objIndex(p.uid)] : S[`${p.kind}s`][p.i]);
+const roadOf = (id) => objs?.roads.find((r) => r.id === id) ?? null;
+const has = (p) => !!p && (p.kind === 'road' ? !!roadOf(p.uid) : p.kind === 'object' ? objIndex(p.uid) >= 0 : p.i < S[`${p.kind}s`].length);
+const itemOf = (p) => (!has(p) ? null : p.kind === 'road' ? roadOf(p.uid) : p.kind === 'object' ? objs.info[objIndex(p.uid)] : S[`${p.kind}s`][p.i]);
 const groundY = (x, z) => Math.max(0, view.map.heightAt(x, z));
 const posOf = (p) => {
   const o = itemOf(p);
@@ -83,7 +85,7 @@ function adopt(next, pick = picked) {
   S = next;
   if (objs?.hash !== S.hash) objectsFor(S.hash);
   if (newSlug) slugIn.value = S.slug ?? '';
-  picked = pick?.kind === 'object' || has(pick) ? pick : null;   // (an object's list comes after)
+  picked = pick?.kind === 'object' || pick?.kind === 'road' || has(pick) ? pick : null;   // (an object's list comes after)
   hover = null;
   refresh();
 }
@@ -177,12 +179,26 @@ function fillHouses() {
   for (const h of catalog.houses) placeBtns.set(`house:${h.key}`, button(h.name, () => startPlacing({ kind: 'house', house: h.key, w: h.w, d: h.d, turns: 0 }), houseShelf, `ed-house-${h.key}`));
 }
 
+const groundBox = section('Ground');
+const brushRow = el('div', { className: 'grid' }, groundBox);
+const brushes = new Map();
+for (const tool of ['raise', 'lower', 'smooth', 'flatten', 'restore']) brushes.set(tool, button(tool[0].toUpperCase() + tool.slice(1), () => startBrush(tool), brushRow, `ed-brush-${tool}`));
+const sizeRow = row(groundBox, el('span', { className: 'info', textContent: 'size' }), el('input', { id: 'ed-brush-r', type: 'number', min: 2, max: 60, value: 12 }),
+  el('span', { className: 'info', textContent: 'strength' }), el('input', { id: 'ed-brush-a', type: 'number', min: 0.05, max: 20, step: 0.5, value: 2 }));
+const roadBox = section('Roads');
+const roadRow = el('div', { className: 'grid' }, roadBox);
+button('New road', () => startRoad(false), roadRow, 'ed-road');
+button('New bot path', () => startRoad(true), roadRow, 'ed-path');
+const routesIn = el('input', { id: 'ed-routes', type: 'checkbox', onchange() { this.blur(); refresh(); } });
+el('label', { className: 'check' }, roadBox, [routesIn, 'Show the bots’ routes']);
+button('Test with bots', runTrial, roadBox, 'ed-trial');
+const trialOut = el('div', { id: 'ed-trial-out', className: 'info' }, roadBox);
 const pickBox = section('Selected');
 const undoBtn = button('Undo', () => step('undo'), histRow, 'ed-undo'), redoBtn = button('Redo', () => step('redo'), histRow, 'ed-redo');
 const help = el('details', { className: 'keys' }, panel);
 el('summary', { textContent: 'Keys' }, help);
 for (const line of ['Click anything to pick it · Del takes it away', 'Drag: move (Shift: fine) · arrows on it: one axis', 'Houses move by metres, R turns a quarter; the oil field, fort, radar and jetties by 2.5 m', 'Right-drag: look · Alt-drag or middle: orbit', 'W A S D fly · Q E down, up · Shift faster', 'Wheel: forward · F frame · click the overview to jump',
-  'Arrow keys nudge 1 m · R turn (Shift: back)', 'H home · Del remove · Esc cancel', 'Ctrl/Cmd Z undo, Shift redo · Ctrl/Cmd S save']) el('div', { textContent: line }, help);
+  'Arrow keys nudge 1 m · R turn (Shift: back)', 'H home · Del remove · Esc cancel', 'Ctrl/Cmd Z undo, Shift redo · Ctrl/Cmd S save', 'Ground: pick a brush, drag on the land', 'Roads: click points, Enter finishes, Backspace takes one off']) el('div', { textContent: line }, help);
 
 function fillOpen() {
   if (!catalog?.ok) return;
@@ -209,6 +225,7 @@ function refresh() {
   stopBtn.disabled = !S.playing;
   playLink.hidden = !S.playing;
   if (S.playing) { playLink.href = S.playing; playLink.textContent = `Game running: ${S.playing}`; }
+  for (const [k, b] of brushes) b.classList.toggle('on', brush?.tool === k);
   for (const [k, b] of placeBtns) b.classList.toggle('on', !!placing && (placing.kind === 'flag' ? k === 'flag' : placing.kind === 'house' ? k === `house:${placing.house}` : k === placing.type));
   fillPicked();
 }
@@ -217,8 +234,14 @@ function fillPicked() {
   const o = itemOf(picked);
   if (!o) { el('div', { className: 'info', textContent: placing ? 'click the ground to place it' : 'nothing selected' }, pickBox); return; }
   const { kind, i } = picked, set = (more) => edit({ do: 'set', kind, i, ...more });
-  const what = kind === 'object' ? '' : kind === 'flag' ? `Flag ${o.letter}` : kind === 'hq' ? `${TEAMS[i]}’s HQ` : `${TEAMS[o.team]}’s ${TYPE.get(o.type).name.toLowerCase()}`;
+  const what = kind === 'object' || kind === 'road' ? '' : kind === 'flag' ? `Flag ${o.letter}` : kind === 'hq' ? `${TEAMS[i]}’s HQ` : `${TEAMS[o.team]}’s ${TYPE.get(o.type).name.toLowerCase()}`;
   if (kind !== 'object') el('div', { id: 'ed-what', className: 'what', textContent: what }, pickBox);
+  if (kind === 'road') {
+    el('div', { id: 'ed-what', className: 'what', textContent: o.path ? 'Bot path' : o.track ? 'Track' : o.infantry ? 'Footpath' : 'Road' }, pickBox);
+    el('div', { className: 'info', textContent: o.ctrl ? 'new: drag its points' : 'the map’s own' }, pickBox);
+    button('Remove', remove, el('div', { className: 'grid' }, pickBox), 'ed-remove');
+    return;
+  }
   if (kind === 'object') {
     el('div', { id: 'ed-what', className: 'what', textContent: o.label }, pickBox);
     el('div', { className: 'info', textContent: o.uid }, pickBox);
@@ -278,6 +301,7 @@ function nudge(dx, dz) {
   edit(() => { const o = itemOf(p); return o && { do: 'move', kind: p.kind, i: p.i, x: o.x + dx, z: o.z + dz }; });
 }
 function remove() {
+  if (picked?.kind === 'road') return edit({ do: 'remove', kind: 'road', uid: picked.uid }, null);
   if (picked?.kind === 'object') return edit({ do: 'remove', kind: 'object', uid: picked.uid }, null);
   if (picked && picked.kind !== 'hq') edit({ do: 'remove', kind: picked.kind, i: picked.i }, null);
 }
@@ -319,9 +343,28 @@ function placingOp() {
   return op;
 }
 function aimPlacing() { if (placing?.at) ask(placing, placingOp()); }
+function startBrush(tool) { cancel(); brush = { tool, at: null, pts: null }; picked = null; refresh(); }
+function startRoad(path) { cancel(); drawing = { path, ctrl: [], at: null }; picked = null; say(path ? 'Click the ground for each point of the path; Enter to finish' : 'Click the ground for each point of the road; Enter to finish', false); refresh(); }
+function finishRoad() {
+  const d = drawing;
+  if (!d || d.ctrl.length < 2) return say('A road needs at least two points', true);
+  drawing = null;
+  edit({ do: 'add', kind: 'road', ctrl: d.ctrl, path: d.path }, null);
+}
+function runTrial() {
+  return serial(async () => {
+    trialOut.textContent = 'Bots are playing it (about ten seconds)…';
+    const out = await call('trial', { rev: S.rev });
+    if (!out.ok) { trialOut.textContent = ''; return say(out.error, true); }
+    stuck = out.stuck;
+    const bridges = out.bridges.filter((b) => b.vehicleSeconds > 0).length;
+    trialOut.textContent = `${out.seconds} s of battle: stuck ${Math.round(out.stuckShare * 100)}% of the time (the red marks), flags taken ${out.flagsTaken.join(' / ')} of ${out.flags}, ${bridges} of ${out.bridges.length} bridges driven over`;
+  });
+}
+const brushOp = () => ({ do: 'stroke', kind: 'ground', tool: brush.tool, pts: brush.pts, r: Number(document.querySelector('#ed-brush-r').value) || 12, amount: Number(document.querySelector('#ed-brush-a').value) || 2 });
 function cancel() {
-  if (placing || drag) say('');
-  placing = null; drag = null; wanted = null;
+  if (placing || drag || drawing) say('');
+  placing = null; drag = null; wanted = null; brush = null; drawing = null;
   refresh();
 }
 
@@ -381,7 +424,7 @@ function draw() {
   if (!S || !view.map) return;
   const rings = [], lines = [], knobs = [];
   gizmo = [];
-  if (hover && !drag && !placing && has(hover) && !same(hover, picked)) {
+  if (hover && hover.kind !== 'road' && !drag && !placing && has(hover) && !same(hover, picked)) {
     const o = itemOf(hover);
     rings.push([shapeOf(hover.kind, o.x, o.z, o), 'hover']);
   }
@@ -389,7 +432,7 @@ function draw() {
   else if (drag?.moved && has(drag.p)) {
     const o = itemOf(drag.p);
     rings.push([shapeOf(drag.p.kind, drag.at[0], drag.at[1], { ...o, yaw: drag.yaw }), drag.why ? 'bad' : 'pick']);
-  } else if (picked && has(picked)) {
+  } else if (picked && picked.kind !== 'road' && has(picked)) {
     const o = itemOf(picked), [x, y, z] = posOf(picked), c = view.project(x, y + 0.3, z);
     rings.push([shapeOf(picked.kind, x, z, o), 'pick']);
     if (c && o.type !== 3 && (picked.kind !== 'object' || o.move)) {
@@ -408,10 +451,20 @@ function draw() {
       }
     }
   }
+  const line = (pts, y = 0.3) => { let d = '', pen = false; for (const [x, z] of pts) { const p = view.project(x, groundY(x, z) + y, z); if (p) d += `${pen ? 'L' : 'M'}${p.x.toFixed(1)} ${p.y.toFixed(1)}`; pen = !!p; } return d; };
+  if (objs?.roads) {
+    for (const r of objs.roads) if (r.path || same(picked, { kind: 'road', uid: r.id }) || same(hover, { kind: 'road', uid: r.id })) rings.push([line(r.pts), same(picked, { kind: 'road', uid: r.id }) ? 'pick road' : r.path ? 'path' : 'hover']);
+    if (routesIn.checked) for (const q of objs.routes) if (q.pts) rings.push([line(q.pts, 0.6 + q.team * 0.3), `route t${q.team}`]);
+    const p = picked?.kind === 'road' && roadOf(picked.uid);
+    if (p?.ctrl) p.ctrl.forEach(([x, z], k) => { const c = view.project(x, groundY(x, z) + 0.3, z); if (c) { knobs.push([c, 'ctrl']); gizmo.push({ axis: 'ctrl', k, a: c, b: c }); } });
+  }
+  for (const [x, z] of stuck) { const c = view.project(x, groundY(x, z) + 0.5, z); if (c) knobs.push([c, 'stuck']); }
+  if (brush?.at) rings.push([ringPath(brush.at[0], brush.at[1], Number(document.querySelector('#ed-brush-r').value) || 12), 'brush']);
+  if (drawing) { const pts = drawing.at ? [...drawing.ctrl, drawing.at] : drawing.ctrl; rings.push([line(pts), 'pick']); for (const [x, z] of drawing.ctrl) { const c = view.project(x, groundY(x, z) + 0.3, z); if (c) knobs.push([c, 'ctrl']); } }
   labels = anchors();
   layer.rings.replaceChildren(...rings.map(([d, cls]) => svg('path', { d, class: cls })));
   layer.gizmo.replaceChildren(...lines.map(([a, b, cls]) => svg('line', { x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: cls })),
-    ...knobs.map(([p, cls]) => svg('circle', { cx: p.x, cy: p.y, r: cls === 'mid' ? 5 : 7, class: cls })));
+    ...knobs.map(([p, cls]) => svg('circle', { cx: p.x, cy: p.y, r: cls === 'mid' ? 5 : cls === 'stuck' ? 3.5 : 7, class: cls })));
   layer.labels.replaceChildren(...labels.map((l) => {
     const t = svg('text', { x: l.p.x, y: l.p.y, class: `${l.cls}${same(l, picked) ? ' on' : ''}` });
     t.textContent = l.text;
@@ -459,7 +512,15 @@ function pickAt(x, y) {
   const near = (list, owners, r) => list.forEach((e, i) => { const d = hypot(e.x - at[0], e.z - at[2]) - r(e); if (owners[i] >= 0 && d < ownD) { ownD = d; own = owners[i]; } });
   near(m.bushes, objs.bushes, (e) => e.r * 0.7); near(m.props, objs.props, () => 0.3); near(m.wires, objs.wires, () => 1.5);
   if (own < 0) m.plots.forEach((q, i) => { const a = at[0] - q.x, b = at[2] - q.z; if (objs.plots[i] >= 0 && Math.abs(a * q.ux + b * q.uz) < q.hx && Math.abs(b * q.ux - a * q.uz) < q.hz) own = objs.plots[i]; });
-  return own >= 0 ? { kind: "object", uid: objs.uids[own] } : null;
+  if (own >= 0) return { kind: 'object', uid: objs.uids[own] };
+  // a road: near enough its line
+  let road = null, rd = 3;
+  for (const r of objs.roads) for (let k = 1; k < r.pts.length; k++) {
+    const [ax, az] = r.pts[k - 1], [bx, bz] = r.pts[k], dx = bx - ax, dz = bz - az, L = dx * dx + dz * dz || 1;
+    const t = Math.max(0, Math.min(1, ((at[0] - ax) * dx + (at[2] - az) * dz) / L)), d = hypot(ax + dx * t - at[0], az + dz * t - at[2]);
+    if (d < rd) { rd = d; road = r.id; }
+  }
+  return road ? { kind: 'road', uid: road } : null;
 }
 
 // ---------------- pointer ----------------
@@ -476,6 +537,10 @@ surface.addEventListener('pointerdown', (e) => {
   if (e.button === 2) { camDrag = { x, y, round: null }; return; }
   if (e.button === 1 || (e.button === 0 && e.altKey)) { e.preventDefault(); camDrag = { x, y, round: orbitPoint() }; return; }
   if (e.button !== 0) return;
+  if (brush) { const at = view.ground(x, y); if (at) { brush.pts = [[at[0], at[2]]]; brush.at = [at[0], at[2]]; } return; }
+  if (drawing) { const at = view.ground(x, y); if (at) drawing.ctrl.push([round(at[0]), round(at[2])]); return; }
+  const cg = picked?.kind === 'road' && gizmoAt(x, y);
+  if (cg?.axis === 'ctrl') { drag = { road: picked.uid, k: cg.k, ctrl: roadOf(picked.uid).ctrl.map((p) => p.slice()), moved: false, x, y }; return; }
   if (placing) {
     const at = view.ground(x, y);
     if (!at) return;
@@ -490,7 +555,7 @@ surface.addEventListener('pointerdown', (e) => {
   const g = picked && gizmoAt(x, y), p = g ? picked : pickAt(x, y);
   picked = p;
   refresh();
-  if (!p || itemOf(p).type === 3 || (p.kind === 'object' && !itemOf(p).move)) return;
+  if (!p || p.kind === 'road' || itemOf(p).type === 3 || (p.kind === 'object' && !itemOf(p).move)) return;
   const o = itemOf(p), py = posOf(p)[1], grab = view.plane(x, y, py), c = posOf(p);
   drag = { house: p.kind === 'object' ? { ...o.at } : null, p, axis: g ? g.axis : 1, x, y, py, grab, from: [o.x ?? c[0], o.z ?? c[2]], at: [o.x ?? c[0], o.z ?? c[2]], yaw: o.yaw, yaw0: o.yaw, moved: false, why: null };
 });
@@ -500,6 +565,17 @@ surface.addEventListener('pointermove', (e) => {
   if (camDrag) {
     if (camDrag.round) view.orbit(camDrag.round, x - camDrag.x, y - camDrag.y); else view.look(x - camDrag.x, y - camDrag.y);
     camDrag.x = x; camDrag.y = y;
+    return;
+  }
+  if (brush || drawing) {
+    const at = view.ground(x, y);
+    if (brush && at) { brush.at = [at[0], at[2]]; if (brush.pts && e.buttons & 1) { const l = brush.pts.at(-1); if (hypot(at[0] - l[0], at[2] - l[1]) > 2 && brush.pts.length < 200) brush.pts.push([at[0], at[2]]); } }
+    if (drawing && at) drawing.at = [round(at[0]), round(at[2])];
+    return;
+  }
+  if (drag?.road) {
+    const at = view.ground(x, y);
+    if (at && hypot(x - drag.x, y - drag.y) > 3) { drag.moved = true; drag.ctrl[drag.k] = [round(at[0]), round(at[2])]; ask(drag, { do: 'set', kind: 'road', uid: drag.road, ctrl: drag.ctrl }); }
     return;
   }
   if (placing) {
@@ -537,6 +613,8 @@ surface.addEventListener('pointermove', (e) => {
 });
 surface.addEventListener('pointerup', () => {
   camDrag = null;
+  if (brush?.pts) { const op = brushOp(); brush.pts = null; edit(op); return; }
+  if (drag?.road) { const d = drag; drag = null; if (d.moved) edit({ do: 'set', kind: 'road', uid: d.road, ctrl: d.ctrl }); return; }
   if (!drag) return;
   const d = drag;
   drag = null; wanted = null;
@@ -558,6 +636,7 @@ addEventListener('keydown', (e) => {
   if (e.target.closest?.('input, select, textarea')) {
     if (e.code === 'Escape') e.target.blur();
     else if (e.code === 'Enter') { if (e.target === slugIn) save(); else e.target.blur(); }
+    if (e.code === 'Escape' || e.code === 'Enter') return;
     return;
   }
   if (!S || !view) return;
@@ -566,6 +645,8 @@ addEventListener('keydown', (e) => {
   if (/^(Arrow|Tab$|Space$|Backspace$)/.test(e.code)) e.preventDefault();
   view.held.add(e.code);
   if (e.repeat) return;
+  if (drawing && (e.code === 'Enter' || e.code === 'NumpadEnter')) return finishRoad();
+  if (drawing && e.code === 'Backspace') { drawing.ctrl.pop(); return; }
   if (e.code === 'KeyR') turn(e.shiftKey ? -1 : 1);
   else if (e.code === 'KeyF' && picked) view.frame(posOf(picked));
   else if (e.code === 'KeyH') goHome();

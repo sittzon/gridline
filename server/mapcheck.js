@@ -146,7 +146,7 @@ function schemaFor(D) {
     vehicleSpawns: list(obj({ team: int(0, 1), type: oneOf(Object.values(VT)), x: C, z: C, yaw: ANG }, { field: bool, line: int(0, count('cableLines') - 1), track: int(0, 1) }), 0, LIMITS.vehicles),
     jetties: list(obj({ team: int(0, 1), a: P2, b: P2, deck: Bs(1, 100), posts: Bs(0, 100) }), 0, 32),
     viaducts: list(tuple(C, C, C, C), 0, 100),
-    roads: list(obj({ from: text(ROAD_END), to: text(ROAD_END), pts: list(P2, 2, 3000), spans: list(tuple(int(0, 2999), int(0, 2999)), 0, 100), infantry: bool, bridges: list(bridge, 0, 100) }, { track: bool, ring: bool }), 0, 300),
+    roads: list(obj({ from: text(ROAD_END), to: text(ROAD_END), pts: list(P2, 2, 3000), spans: list(tuple(int(0, 2999), int(0, 2999)), 0, 100), infantry: bool, bridges: list(bridge, 0, 100) }, { track: bool, ring: bool, path: bool }), 0, 300),
     bridges: list(bridge, 0, 100),
     roadPts: list(P2, 0, 60000),
     props: list(obj({ t: oneOf(PROPS), ...spot, yaw: ANG, s: num(0.05, 8), boxId: B_, support: B_ }, { postId: B, tilt: num(-3.2, 3.2), pivot: num(-2, 2) }), 0, 20000),

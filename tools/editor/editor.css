@@ -13,6 +13,14 @@
 #ed-marks circle.ax { fill: #e08a5a; }
 #ed-marks circle.az { fill: #67b0e8; }
 #ed-marks circle.mid { fill: var(--accent); }
+#ed-marks circle.ctrl { fill: #fff; }
+#ed-marks circle.stuck { fill: var(--danger); }
+#ed-marks path.road { stroke-width: 4; }
+#ed-marks path.path { stroke: #c9b58c; stroke-dasharray: 6 5; }
+#ed-marks path.route { stroke-width: 3; stroke-dasharray: 8 5; opacity: 0.9; }
+#ed-marks path.route.t0 { stroke: #8cc8f2; }
+#ed-marks path.route.t1 { stroke: #f0a58a; }
+#ed-marks path.brush { stroke: #fff; stroke-dasharray: 4 4; }
 #ed-marks line.turner { stroke: #fff; stroke-width: 1; stroke-dasharray: 3 3; }
 #ed-marks circle.turner { fill: #fff; }
 #ed-marks text { font: 600 12px var(--mono); text-anchor: middle; fill: #fff; stroke: rgba(0, 0, 0, 0.75); stroke-width: 3px; paint-order: stroke; }

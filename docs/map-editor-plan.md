@@ -361,10 +361,10 @@ Days are rough estimates for one developer, not measurements.
 | 2 | Saved maps as levels: file keys, load and validate at start, Dockerfile | done: a saved map in the rotation, predicted exactly (`test/savedmaps.test.js`, `test/prediction.test.js`) | - |
 | 3 | Local 3D editor: camera, picking, gizmos, seed init, save and load, flags, HQs, spawns, validator, playtest | done: a seed edited in 3D, saved and played; parity with the game's view (`tools/editor/`, `test/editor.test.js`) | - |
 | 4 | Objects: houses (from the spike), the other builders, catalogue | done: any object can be taken away and nothing else changes; houses move, turn and come from a catalogue of eight; small things move and settle; the oil field, fort, radar and jetties move with their ground. Masts and cable cars stay put (their fall paths and clearances belong to the land round them) | - |
-| 5 | Terrain brushes, roads, bridges, bot paths and overlays | a new road with a bridge, driven by bots | 6-9 |
+| 5 | Terrain brushes, roads, bridges, bot paths and overlays | done: on East Glen and Kiln Crossing with every road across the river taken away, a new road bridged across it carries the bots' vehicles (`test/editor.test.js`). Existing roads can't be re-routed yet, only taken away and drawn anew | - |
 | 6 | Scatter brush, multi-select, undo and workflow polish | a map made start to finish in the editor | 3-5 |
 
-About 9-14 days remain (rows 5-6). Placing new props, trees and the other builders' structures from a catalogue belongs with the scatter brush (phase 6).
+About 3-5 days remain (row 6). Placing new props, trees and the other builders' structures from a catalogue belongs with the scatter brush (phase 6).
 The risk left is phase 4's other structures (oil field, fort, cable cars, bridges): only houses have been tried.
 
 ## Not verified

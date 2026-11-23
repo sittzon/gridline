@@ -13,6 +13,8 @@ import { mapFileOf, MAX_FILE } from '../../server/library.js';
 import { openBase, applyOp, compile, readEdits, Refused, OWNER } from './model.js';
 import { CATALOGUE } from './houses.js';
 import { MOVES, pivotOf } from './things.js';
+import { liveMap } from '../../shared/map.js';
+import { routeToFlag } from '../../server/routes.js';
 
 const PROJECT = { format: 'gridline-project', version: 1 };
 const UNTITLED = 'map:untitled';
@@ -226,7 +228,12 @@ function ownersOf(base, edits, D) {
     o.move = { step: rule.step, turns: !!rule.turns }; o.at = edits.at[o.uid] ?? { dx: 0, dz: 0, turns: 0 };
     o.pivot = pivotOf(b, rule.step); o.home = [b.x0, b.z0, b.x1, b.z1];
   }
-  return { uids, info, boxes, ...lists };
+  // the roads, and the way bots go from each HQ to each flag, driving
+  const m = liveMap(decodeMap(encodeMap(D)));
+  const roads = D.roads.map((r) => ({ id: r[OWNER], pts: r.pts.filter((_, k) => k % 2 === 0 || k === r.pts.length - 1), path: !!r.path, infantry: !!r.infantry, track: !!r.track, ctrl: edits.roads.find((q) => q.uid === r[OWNER])?.ctrl ?? null }));
+  const routes = [];
+  m.hqs.forEach((h, team) => m.flags.forEach((f, i) => { const pts = routeToFlag(m, h.x, h.z, f, true); routes.push({ team, flag: i, pts: pts ? [[h.x, h.z], ...pts, [f.x, f.z]] : null }); }));
+  return { uids, info, boxes, ...lists, roads, routes };
 }
 
 function readOrigin(o) {

@@ -28,6 +28,10 @@ From another machine: `ssh -L 8092:127.0.0.1:8092 that-host`.
 | Small things | trees, bushes, props, lamps, sandbags, wire, crate stacks and landmarks move freely (0.25 m steps) and settle on the ground where they land; those with box colliders turn by quarter turns (`things.js`) |
 | Oil field, fort, radar station, jetty | move in whole 2.5 m cells, taking the ground they stand on with them, copied cell for cell and blended in over 6 m; the land they leave stays as it was. The oil field's export pipeline makes it up to 190 m long, so it fits in few places |
 | Masts, cable cars, fields, pistes | stay where they are (a mast's fall paths and a cable car's pylon clearances were worked out over the land round them); they can be taken away |
+| Ground | brushes: raise, lower (below 0 is water: the sea is one plane), smooth, flatten, restore (back to the base's ground). What stands holds the ground under it, and the roads keep theirs; trees and scatter follow the ground (`roads.js`) |
+| Road | click its points, Enter: a Catmull-Rom line through them, graded like the generator's (13%), bridged where it crosses water (the generator's bridge builder, rewritten over map data), joined to a road it starts or ends on (that road is split there) or to a flag whose square it reaches. Its points drag; the map's own roads can be taken away (their bridges with them). A flag left without a road is joined to the nearest |
+| Bot path | a road nobody sees (`road.path`): bots route along it, nothing is drawn or graded |
+| Test with bots | a 3-minute battle of 16 bots on the map as it is, in a worker thread (a second or two): where they got stuck, which flags they took, which bridges were driven over (`trial.js`). Show the bots' routes draws each HQ's way to each flag |
 | Any object | taken away whole (Del) and put back by undo: houses, trees, bushes, props, lamps, sandbags, wire, fields, masts, jetties, crate stacks and landmarks, the oil field, fort, radar station and each cable car (`objects.js`). What isn't one: flags and HQs with their crates and sandbags, and bridges (roads, phase 5) |
 
 Removed things stay as dead, buried boxes (`map.dormant`) so no other box's id moves (looks hang off ids). Buildings and doors after a removed one keep the look their old place gave them (`b.tiles`, `d.col`).
@@ -47,6 +51,8 @@ saved for it), and stops with the editor however that ends (`watchdog.js`).
 | `objects.js` | every box and list entry's object, and taking objects away |
 | `houses.js` | houses moved, turned and placed; the catalogue |
 | `things.js` | everything else that moves, and how (`MOVES`) |
+| `roads.js` | brushes, the road line, bridges and grading |
+| `trial.js` | Test with bots |
 | `refs.js` | every field that holds a box or building id |
 | `playtest.js`, `watchdog.js` | Play it |
 | `client.js`, `view.js`, `editor.css` | the page: panel, handles, camera, overview |

@@ -143,7 +143,11 @@ test('document: saved as the game plays it, and never over what it didn’t mean
   // what the game couldn't play isn't saved
   const lost = new Doc(join(dir, 'doc'));
   lost.open({ level: 'east-glen' });
-  lost.base.bytes = (() => { const D = decodeMap(lost.base.bytes); D.roads = []; return encodeMap(D); })();
+  lost.base.bytes = (() => {   // a wall block lifted off what holds it up
+    const D = decodeMap(lost.base.bytes), b = D.boxes.find((q) => q.destructible && q.building >= 0 && D.buildings[q.building].wallIds.includes(q.id));
+    b.min[1] += 60; b.max[1] += 60;
+    return encodeMap(D);
+  })();
   lost.take(lost.edits);
   assert.ok(lost.state().wrong);
   assert.throws(() => lost.save('no-roads'), /can’t be saved/);
@@ -328,4 +332,38 @@ test('things: what moves, by its own steps; what carries its ground; what stays'
   assert.throws(() => applyOp(base, base.edits, { do: 'move', kind: 'object', uid: fort.uid, dx: 1, dz: 0, turns: 0 }), /steps of 2.5/);
   assert.throws(() => applyOp(base, base.edits, { do: 'move', kind: 'object', uid: base.objects.list.find((o) => o.kind === 'tree').uid, dx: 1, dz: 0, turns: 1 }), /doesn’t turn/);
   assert.throws(() => applyOp(base, base.edits, { do: 'move', kind: 'object', uid: base.objects.list.find((o) => o.kind === 'mast').uid, dx: 5, dz: 0, turns: 0 }), /stays where it is/);
+});
+
+// ---- phase 5: the ground and roads
+test('ground and roads: brushes, a bridged road bots drive over, bot paths, roads taken away', async () => {
+  const { trial } = await import('../tools/editor/trial.js');
+  const { liveMap } = await import('../shared/map.js');
+  const { bytes, key } = saveLevel('east-glen', 'probe'), base = openBase(bytes), B = decodeMap(bytes), live = liveMap(decodeMap(bytes));
+  const playable = (e) => { const D = compile(base, e); D.level = key; const u = encodeMap(D); assert.equal(checkMap(() => decodeMap(u), key), null); return u; };
+  const f = B.flags[0];
+  for (const tool of ['raise', 'lower', 'smooth', 'flatten', 'restore']) playable(applyOp(base, base.edits, { do: 'stroke', kind: 'ground', tool, pts: [[f.x + 30, f.z], [f.x + 40, f.z + 5]], r: 12, amount: 3 }));
+  assert.throws(() => applyOp(base, base.edits, { do: 'stroke', kind: 'ground', tool: 'dig', pts: [[0, 0]], r: 5, amount: 1 }), /no such brush/);
+  // every road across the river taken away; one new road across it, bridged, joining the banks' roads
+  const crossing = B.roads.map((r, i) => [r, i]).filter(([r]) => r.spans.length || r.pts.some(([x, z]) => live.heightAt(x, z) < 0.6)).map(([, i]) => i);
+  let e = base.edits;
+  for (const i of crossing) e = applyOp(base, e, { do: 'remove', kind: 'road', uid: `base:${i}` });
+  const kept = B.roads.filter((r, i) => !crossing.includes(i) && !r.track && !r.infantry).flatMap((r) => r.pts.filter((_, k) => k % 3 === 0));
+  const wet = (a, b) => { let n = 0; for (let t = 0.04; t < 0.96; t += 0.02) if (live.heightAt(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t) < 0.3) n++; return n; };
+  const pairs = [];
+  for (const p of kept) for (const q of kept) { const d = Math.hypot(p[0] - q[0], p[1] - q[1]); if (d > 35 && d < 110 && wet(p, q) >= 3) pairs.push([p, q, d]); }
+  pairs.sort((x, y) => x[2] - y[2]);
+  let made = null;
+  for (const [p, q] of pairs.slice(0, 200)) {
+    const next = applyOp(base, e, { do: 'add', kind: 'road', ctrl: [p, q] });
+    try { const D = compile(base, next); D.level = key; const u = encodeMap(D); if (!checkMap(() => decodeMap(u), key)) { made = u; break; } } catch (err) { if (!(err instanceof Refused)) throw err; }
+  }
+  assert.ok(made, 'a new road across the river that bots can route over');
+  const M = decodeMap(made);
+  assert.equal(M.bridges.length, 1, 'its own bridge, the only one left');
+  const out = await trial(made, key, { seconds: 240, bots: 16 });
+  assert.ok(out.bridges[0].vehicleSeconds > 0, `bots drive over it (${out.bridges[0].vehicleSeconds} vehicle-seconds)`);
+  // a bot path: routed along, not drawn, not a road on the ground
+  const withPath = decodeMap(playable(applyOp(base, base.edits, { do: 'add', kind: 'road', path: true, ctrl: [[f.x + 20, f.z + 20], [f.x + 60, f.z + 40]] })));
+  assert.equal(withPath.roads.at(-1).path, true);
+  assert.equal(withPath.roadPts.length, B.roadPts.length);
 });

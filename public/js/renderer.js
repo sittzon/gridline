@@ -1057,7 +1057,7 @@ export class Renderer {
     };
     if (town) {
       for (const st of town.streets) pave(st.pts, st.half);
-      for (const r of this.map.roads || []) if (!r.infantry) {   // the roads through town are paved where they're in it
+      for (const r of this.map.roads || []) if (!r.infantry && !r.path) {   // the roads through town are paved where they're in it
         let run = [];
         for (const q of [...r.pts, null]) {
           if (q && Math.hypot(q[0] - town.x, q[1] - town.z) < town.r) { run.push(q); continue; }
@@ -1066,6 +1066,7 @@ export class Renderer {
       }
     }
     for (const r of this.map.roads || []) {
+      if (r.path) continue;   // a bot path: routed along, never drawn
       for (let i = 0; i + 1 < r.pts.length; i++) {
         if ((r.spans || []).some(([a0, a1]) => i >= a0 && i < a1)) continue;   // carried by a bridge: nothing painted on the ground below
         const [ax, az] = r.pts[i], [bx, bz] = r.pts[i + 1], dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz || 1;

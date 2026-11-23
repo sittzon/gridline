@@ -483,7 +483,7 @@ export class Hud {
     ctx.fillStyle = 'rgba(8,10,9,.18)'; ctx.fillRect(0, 0, W, W);
     // roads
     ctx.strokeStyle = 'rgba(214,196,150,.55)'; ctx.lineWidth = 2.2 * u; ctx.lineCap = ctx.lineJoin = 'round';
-    for (const r of g.map.roads || []) { ctx.beginPath(); r.pts.forEach((q, i) => { const [x, y] = P(q[0], q[1]); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }); ctx.stroke(); }
+    for (const r of g.map.roads || []) { if (r.path) continue; ctx.beginPath(); r.pts.forEach((q, i) => { const [x, y] = P(q[0], q[1]); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }); ctx.stroke(); }
     (g.map.cableLines || []).forEach((L, li) => cableLine(ctx, P(L.lo.x, L.lo.z), P(L.hi.x, L.hi.z), TEAM_CSS[L.team], 2.4 * u, cabinsOf(g, li).map((v) => P(v.x, v.z))));
     // grid and references
     ctx.strokeStyle = 'rgba(233,236,228,.12)'; ctx.lineWidth = 1;
