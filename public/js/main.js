@@ -956,6 +956,61 @@ function knockPole(b, v = null) {
   fx.impact(p.x, p.y + 0.4, p.z, 0, 1, 0, 2, [0.3, 0.22, 0.14]);
   audio.crumble([p.x, p.y + 0.5, p.z]);
 }
+// a lamp post or street lamp run down by a tank (or blown over): it topples away from whatever hit it, the way it was
+// going, and lies where it fell, its lamp dark. Drawn here each frame (a few boxes each); the standing one is gone
+// from the static extras (its source reads visAlive).
+const lampsDown = new Map();
+const lampM = mat4.create(), lampR = mat4.create(), lampY = mat4.create();
+function knockLamp(boxId, v = null) {
+  const l = map.lamps.find((q) => q.boxId === boxId && (q.kind === 'post' || q.kind === 'street'));
+  if (!l || lampsDown.has(boxId)) return;
+  if (!v) { let bd = 9; for (const rv of G.vehicles.values()) { const d = Math.hypot(rv.x - l.x, rv.z - l.z); if (d < bd) { bd = d; v = rv; } } }
+  let dx, dz;
+  if (v) { const vx = v.vx ?? 0, vz = v.vz ?? 0, sp = Math.hypot(vx, vz); if (sp > 0.5) { dx = vx / sp; dz = vz / sp; } else { dx = -Math.sin(v.yaw); dz = -Math.cos(v.yaw); } }
+  else if (G.lastBlast) { const ex = l.x - G.lastBlast[0], ez = l.z - G.lastBlast[1], e = Math.hypot(ex, ez) || 1; dx = ex / e; dz = ez / e; }
+  else { const a = boxId * 2.399; dx = Math.sin(a); dz = Math.cos(a); }
+  lampsDown.set(boxId, { l, dx, dz, phi: 0.03, w: v ? 0.9 : 1.4, landed: false });
+  fx.impact(l.x, l.y + 0.5, l.z, 0, 1, 0, 2, [0.35, 0.35, 0.33]);
+  audio.impact([l.x, l.y + 1, l.z], 0);
+}
+function drawFallenLamps(dt) {
+  if (!lampsDown.size) return;
+  const iron = [0.12, 0.12, 0.12], green = [0.17, 0.2, 0.18], dark = [0.3, 0.29, 0.26];
+  for (const f of lampsDown.values()) {
+    const l = f.l, top = l.kind === 'street' ? 5.4 : 4.2, rest = Math.PI / 2 - 0.05;
+    if (!f.landed) {   // a tipped pole: gravity pulls harder the further it leans
+      f.w += dt * (2.6 * Math.sin(f.phi) + 0.4); f.phi += f.w * dt;
+      if (f.phi >= rest) {
+        f.phi = rest; f.landed = true;
+        const hx = l.x + f.dx * top, hz = l.z + f.dz * top;
+        fx.impact(hx, l.y + 0.2, hz, 0, 1, 0, 3, [0.4, 0.37, 0.3]);
+        audio.glass([hx, l.y + 0.3, hz]);
+      }
+    }
+    // the fall: a turn of phi about the horizontal axis k = up x d (it takes up toward d), about the post's foot
+    const kx = f.dz, kz = -f.dx, c = Math.cos(f.phi), s = Math.sin(f.phi), t = 1 - c;
+    const R = lampR;
+    R[0] = c + t * kx * kx; R[1] = s * kz;  R[2] = t * kx * kz;     R[3] = 0;
+    R[4] = -s * kz;         R[5] = c;       R[6] = s * kx;          R[7] = 0;
+    R[8] = t * kx * kz;     R[9] = -s * kx; R[10] = c + t * kz * kz; R[11] = 0;
+    R[12] = l.x; R[13] = l.y; R[14] = l.z; R[15] = 1;
+    mat4.compose(lampY, 0, 0, 0, Math.atan2(l.ax, l.az), 0, 0, 1, 1, 1);   // the lamp's own facing: local +z toward (ax, az)
+    mat4.multiply(lampM, R, lampY);
+    const w = writerFor(l.x + f.dx * top * 0.5, l.y + 1, l.z + f.dz * top * 0.5, top * 0.6);
+    if (!w) continue;
+    if (l.kind === 'post') {
+      w.box(lampM, 0, 2.1, 0, 0.14, 4.2, 0.14, iron, MAT.METAL);
+      w.box(lampM, 0, 4.15, 0.35, 0.1, 0.1, 0.8, iron, MAT.METAL);
+      w.box(lampM, 0, 4.05, 0.7, 0.3, 0.12, 0.3, dark, MAT.METAL);
+    } else {
+      w.box(lampM, 0, 0.35, 0, 0.3, 0.7, 0.3, [0.32, 0.31, 0.29], MAT.CONCRETE);
+      w.box(lampM, 0, 2.7, 0, 0.15, 5.4, 0.15, green, MAT.METAL);
+      w.box(lampM, 0, 5.36, 0.75, 0.08, 0.08, 1.5, green, MAT.METAL);
+      w.box(lampM, 0, 5.4, 1.5, 0.32, 0.14, 0.5, [0.15, 0.17, 0.15], MAT.METAL);
+      w.box(lampM, 0, 5.3, 1.5, 0.24, 0.06, 0.4, dark, MAT.METAL);
+    }
+  }
+}
 function knockSigns(dt) {
   if (!signsFalling.size) return;
   for (const sg of signsFalling) {
@@ -1168,7 +1223,7 @@ function initWorld(level, file = null) {
   if (first) boot('map built');
   G.seed = map.seed;
   furniture = wireSpans = signs = null; shelvesChecked = false;
-  toppling.clear(); signsFalling.clear(); birds.flocks.length = 0;
+  toppling.clear(); signsFalling.clear(); lampsDown.clear(); birds.flocks.length = 0;
   $('#sheetName').textContent = `SHEET ${levelLabel(level)}`;
   G.visAlive = map.alive.slice();
   G.flags = map.flags.map(() => ({ owner: -1, cap: 0 }));
@@ -1418,7 +1473,7 @@ function defineExtraSources(src, A, push) {
   } });
   const glow = (c) => (G.lampsOn ? c : [0.35, 0.33, 0.3]), glowM = () => (G.lampsOn ? MAT.EMISSIVE : MAT.METAL), iron = [0.12, 0.12, 0.12];
   for (const l of map.lamps) src(() => {   // (lit or not: re-run when the lamps go on or off)
-    A(l.boxId); if (!map.alive[l.boxId]) return;
+    if (!A(l.boxId)) return;   // (as this client sees it: the driver who ran it down sees it gone at once; knockLamp draws it falling)
     const at = lampHead(l);
     if (l.kind === 'post') {
       add(l.x, l.y + 2.1, l.z, 0.14, 4.2, 0.14, iron, MAT.METAL);
@@ -1940,7 +1995,7 @@ function processEvents(renderTick) {
           let best = 8;
           for (const v of G.vehicles.values()) { const d = Math.hypot(v.x - bx, v.z - bz); if (d < best) { best = d; dir = v.yaw + Math.PI; } }
           if (best >= 8 && G.lastBlast) dir = Math.atan2(bx - G.lastBlast[0], bz - G.lastBlast[1]);
-          if (!renderer.fellTree(id, dir, false, best < 8 ? 1.1 : 1.6)) G.staticDirty = true; // lamp post
+          if (!renderer.fellTree(id, dir, false, best < 8 ? 1.1 : 1.6)) { G.staticDirty = true; knockLamp(id); } // lamp post
           fx.impact(bx, b.min[1] + 0.5, bz, 0, 1, 0, 2, [0.3, 0.22, 0.14]);
           continue;
         }
@@ -2054,7 +2109,7 @@ function onLocalCrush(ids, v) {
     if (b.barrel || b.hay) { launchProp(b, v.vx, v.vz); continue; }
     if (b.kind === KIND.SANDBAG) { fx.sandbagBurst(b, v.vx, v.vz, v.type === VT.TANK); audio.crumble([(b.min[0] + b.max[0]) / 2, b.min[1], (b.min[2] + b.max[2]) / 2]); G.staticDirty = true; continue; }
     if (b.kind === KIND.TRUNK) {
-      if (!renderer.fellTree(id, v.yaw + Math.PI, false, 1.1)) G.staticDirty = true;
+      if (!renderer.fellTree(id, v.yaw + Math.PI, false, 1.1)) { G.staticDirty = true; knockLamp(id, v); }
       fx.impact((b.min[0] + b.max[0]) / 2, b.min[1] + 0.5, (b.min[2] + b.max[2]) / 2, 0, 1, 0, 2, [0.3, 0.22, 0.14]);
     } else { fx.destroyBlock(b); audio.crumble([(b.min[0] + b.max[0]) / 2, b.min[1], (b.min[2] + b.max[2]) / 2]); G.staticDirty = true; }
   }
@@ -2564,7 +2619,7 @@ function frame(now) {
   writeTowers(eye); pm('w.flags+doors+towers');
   if (cpu.c.dressing) updateBirds(dt, eye);
   pm('w.birds');
-  knockSigns(dt);
+  knockSigns(dt); drawFallenLamps(dt);
   updateToppling(dt); updateShoved(dt); pm('w.signs+toppling');
   drawWires(dt, eye); drawPrints(eye); drawOil(eye); drawRadar(eye); drawCableCars(eye); drawFort(eye); pm('w.wires');
   nudgeFurniture(dt, eye); pm('w.furniture');
@@ -2622,7 +2677,7 @@ function frame(now) {
     lights.push({ x: eye[0] + d[0] * 0.9 + Math.cos(yaw) * 0.15, y: eye[1] + d[1] * 0.9 - 0.15, z: eye[2] + d[2] * 0.9 - Math.sin(yaw) * 0.15, r: 32, cr: 1, cg: 0.95, cb: 0.85, i: 2.0 * Math.max(night, 0.6), dir: d, cos: 0.9, keep: true });
   }
   if (G.lampsOn) for (const l of map.lamps) {
-    if (!map.alive[l.boxId]) continue;
+    if (!G.visAlive[l.boxId]) continue;   // (goes dark as the post goes down, as this client sees it)
     const at = lampHead(l), L = LAMP_LIGHT[l.kind];
     const k = l.size ? clamp(Math.sqrt(l.size / 20), 0.7, 1.6) : 1;   // a room's light fills the room: reach and brightness with its size (20 m2 = 1)
     lights.push({ x: at[0], y: at[1] - 0.15, z: at[2], r: L[0] * k, cr: 1, cg: L[2], cb: L[3], i: L[1] * Math.sqrt(k) });

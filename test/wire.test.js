@@ -12,7 +12,7 @@ import { C, S, Writer, Reader, writeInput, quantizeInput, SnapshotBaselines, ack
 import { PROTOCOL_VERSION, BTN } from '../shared/constants.js';
 import { mulberry32 } from '../engine/core/math.js';
 
-const GOLDEN = 'c2d71c690a7d5da1faba9557efefb988de84d256';
+const GOLDEN = 'd0c1fc3a45ee1b7c86299685a897391e6dfe9350';   // (78: a lamp post costs a tank little speed)
 
 class FakeWS extends EventEmitter {
   constructor(hash) { super(); this.open = true; this.bufferedAmount = 0; this.hash = hash; this.baselines = new SnapshotBaselines(); this.acks = []; this.n = 0; }

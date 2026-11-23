@@ -314,9 +314,10 @@ function moveGround(v, map, dt, D, ev, speed) {
           (v.crushed || (v.crushed = new Set())).add(b.id);
           ev.crush.push(b.id);
           // running something over costs speed and bumps the hull up
-          const keep = b.barrel ? 0.95 : b.hay ? (D.crush >= 2 ? 0.93 : 0.8) : b.kind === KIND.TRUNK || b.prop === 'tpole' ? 0.72 : b.kind === KIND.CRATE ? 0.88 : b.kind === KIND.SANDBAG ? (D.crush >= 2 ? 0.9 : 0.7) : 0.62;
+          const lamp = b.kind === KIND.TRUNK && b.max[0] - b.min[0] < 0.3;   // a lamp post (0.14-0.16 m; tree trunks are 0.5): a thin steel tube, not a trunk
+          const keep = b.barrel ? 0.95 : b.hay ? (D.crush >= 2 ? 0.93 : 0.8) : lamp ? 0.94 : b.kind === KIND.TRUNK || b.prop === 'tpole' ? 0.72 : b.kind === KIND.CRATE ? 0.88 : b.kind === KIND.SANDBAG ? (D.crush >= 2 ? 0.9 : 0.7) : 0.62;
           v.vx *= keep; v.vz *= keep;
-          if (!b.barrel && !b.hay) v.vy = Math.max(v.vy, b.kind === KIND.TRUNK || b.prop === 'tpole' ? 1.6 : 0.8);
+          if (!b.barrel && !b.hay) v.vy = Math.max(v.vy, lamp ? 0.3 : b.kind === KIND.TRUNK || b.prop === 'tpole' ? 1.6 : 0.8);
         }
         continue;
       }
