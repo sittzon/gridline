@@ -72,7 +72,7 @@ export async function createEditor({ port = 8092, host = '127.0.0.1', dir = MAPS
   };
 
   const statics = createStaticHost({
-    mounts: [...['core', 'wire', 'client', 'input', 'audio', 'assets', 'devtools', 'gfx'].map((d) => [`/engine/${d}/`, join(ROOT, 'engine', d)]), ['/shared/', join(ROOT, 'shared')], ['/', join(ROOT, 'public')]],
+    mounts: [...['core', 'wire', 'client', 'input', 'audio', 'assets', 'devtools', 'gfx', 'quality'].map((d) => [`/engine/${d}/`, join(ROOT, 'engine', d)]), ['/shared/', join(ROOT, 'shared')], ['/', join(ROOT, 'public')]],
     dev: true, headers: HEADERS, log: () => {},   // no service worker: it would serve yesterday's editor
   });
   let hosts, origins;
