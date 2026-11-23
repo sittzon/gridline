@@ -70,6 +70,7 @@ const TEAM_KIT = [
 export const DECAL_MAX = 512;   // bullet holes & scorch marks kept at once (oldest recycled)   // grass culling granularity (cells per tile side)
 
 // The title screen's preset: low on phones and tablets, medium on a desktop (never above the chosen one)
+const RANK = { low: 0, medium: 1, high: 2 };
 export const titlePreset = (name) => (name === 'low' || deviceClass() !== 'desktop' ? 'low' : 'medium');
 export const QUALITY = {
   low: { scale: 0.7, msaa: 0, shadow: 1024, shadowEvery: 2, bags: 0, grass: 0, grassNear: 0, maxDpr: 1, bloomLevels: 4, rays: 20, rain: 1500, treeDist: 220, bushDist: 60, lodDist: 30, clouds: 512 },
@@ -585,9 +586,11 @@ export class Renderer {
   // that height grass, MSAA and full resolution cost a lot and show little. Sandbag style stays the player's
   // (switching it would mean rebuilding the static world).
   // The title screen's view of the live battle is drawn light (titlePreset: low, medium on a desktop): it should come
-  // up fast and leave the device cool while the player sits in the menus.
+  // up fast and leave the device cool while the player sits in the menus. Under the governor's steps it is the lighter
+  // of that and the step's preset, so a step down on the title is one there too.
   usePresetFor(overview, title = false) {
-    const view = title ? (titlePreset(this.qualityName) === this.qualityName ? null : titlePreset(this.qualityName)) : overview ? (this.qualityName === 'high' ? 'medium' : 'low') : null;
+    const own = this.stepPreset || this.qualityName, light = (a, b) => (RANK[a] <= RANK[b] ? a : b);
+    const view = title ? (light(titlePreset(this.qualityName), own) === own ? null : titlePreset(this.qualityName)) : overview ? (this.qualityName === 'high' ? 'medium' : 'low') : null;
     if (view === this.viewPreset) return;
     this.viewPreset = view;
     this.q = null; this.applyQuality();

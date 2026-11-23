@@ -3477,10 +3477,11 @@ function startGovernor() {
     },
   });
 }
-// after each drawn frame
+// after each drawn frame, in game or on the title screen watching the battle (a live view like any other: the
+// governor adapts it too, so a slow title steps down rather than sitting at its first step)
 function adaptResolution(dt, workMs) {
   frameTimes.push(dt); if (frameTimes.length > 45) frameTimes.shift();
-  gov?.frame(dt * 1000, workMs, { hold: !G.inGame || !hud.el.deploy.hidden || G.mapOpen || G.menuOpen || document.hidden || !!renderer.benchSync });
+  gov?.frame(dt * 1000, workMs, { hold: !hud.el.deploy.hidden || G.mapOpen || G.menuOpen || document.hidden || !!renderer.benchSync });
 }
 // what Auto chose, for the settings panel: "60 fps · 1412×653 · limited by the GPU"
 function autoSummary() {
