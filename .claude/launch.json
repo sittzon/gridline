@@ -2,6 +2,12 @@
   "version": "0.0.1",
   "configurations": [
     {
+      "name": "editor",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["run", "editor"],
+      "port": 8092
+    },
+    {
       "name": "gridline",
       "runtimeExecutable": "npm",
       "runtimeArgs": [
