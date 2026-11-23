@@ -92,7 +92,7 @@ export const RELIEF = [
   { grassK: 0, lodK: 0.45, treeK: 0.5, cloudsMax: 256, bloomDrop: 1, partCap: 0.2, smokeK: 0.4 },   // 7: no grass blades, low-card trees early, the coarsest clouds, smaller and thinner smoke
   { scaleFloor: 0.45 },                                                         // 8: let the render resolution go below 60% (dynRes: effects go first)
 ];
-function withRelief(base, level) {
+export function withRelief(base, level) {
   const q = { ...base }, even = (v) => Math.max(0, Math.round(v / 2) * 2);
   for (let i = 1; i <= level && i < RELIEF.length; i++) {
     const r = RELIEF[i];
@@ -545,7 +545,7 @@ export class Renderer {
     this.qualityName = QUALITY[name] ? name : 'high';
     this.relief = 0;
     this.viewPreset = title && titlePreset(this.qualityName) !== this.qualityName ? titlePreset(this.qualityName) : null;
-    this.q = { ...QUALITY[this.viewPreset || this.qualityName], bags: QUALITY[this.qualityName].bags };
+    this.q = { ...QUALITY[this.viewPreset || this.stepPreset || this.qualityName], bags: QUALITY[this.qualityName].bags };
     this.dynScale = 1;
     this.nightShadow = false;
     this.createShadowMap(this.q.shadow);
@@ -554,20 +554,29 @@ export class Renderer {
   // the preset in use (the chosen one, or the overview's) with the current relief level on top
   applyQuality() {
     const prev = this.q;
-    this.q = { ...withRelief(QUALITY[this.viewPreset || this.qualityName], this.relief || 0), bags: QUALITY[this.qualityName].bags };
+    this.q = { ...withRelief(QUALITY[this.viewPreset || this.stepPreset || this.qualityName], this.relief || 0), bags: QUALITY[this.qualityName].bags };
     if (!prev || prev.shadow !== this.q.shadow) this.createShadowMap(this.nightShadow ? Math.max(512, this.q.shadow >> 1) : this.q.shadow);
     if (!prev || prev.msaa !== this.q.msaa || prev.bloomLevels !== this.q.bloomLevels) this.resize(true);
   }
   // a level that changes nothing on this preset (the low one has no MSAA or dense grass to give up) is passed over
   // in the direction of travel: false when there's nothing to change that way
   setRelief(level) {
-    const cur = this.relief || 0, dir = Math.sign(level - cur), base = QUALITY[this.viewPreset || this.qualityName];
+    const cur = this.relief || 0, dir = Math.sign(level - cur), base = QUALITY[this.viewPreset || this.stepPreset || this.qualityName];
     level = Math.max(0, Math.min(RELIEF.length - 1, level));
     if (level === cur) return false;
     const same = (l) => JSON.stringify(withRelief(base, l)) === JSON.stringify(withRelief(base, cur));
     while (same(level) && level + dir >= 0 && level + dir < RELIEF.length) level += dir;
     if (same(level)) return false;
     this.relief = level; this.applyQuality();
+    return true;
+  }
+  // An absolute GPU step (the quality governor, quality-steps.js): the effects as a preset and a relief level on it, in
+  // place of the player's preset (whose sandbag style stays); null preset hands back to the player's. The render
+  // scale goes with it as absScale (resize). false when nothing changed.
+  setStep(preset, relief) {
+    if ((preset || null) === (this.stepPreset || null) && relief === (this.relief || 0)) return false;
+    this.stepPreset = preset || null; this.relief = relief;
+    this.applyQuality();
     return true;
   }
   // The deploy screen's overview of the battlefield is drawn one preset lighter (high -> medium, otherwise low): from
@@ -1468,17 +1477,27 @@ export class Renderer {
     return t;
   }
 
+  // Render size. The targets (and the canvas) are allocated at the largest size the resolution can reach (the
+  // preset's 100%, or maxScale above it), and a frame renders into their lower-left w x h: a resolution step moves
+  // the viewport and the canvas's CSS transform, which scales that part over the window, and allocates nothing (it
+  // reallocated every target and the canvas: ~4 ms, then a slow first frame). The canvas stays at the render
+  // resolution's scale, not the display's: at full device resolution a lowered render scale saved nothing (the final
+  // pass and the browser presenting a full-size retina canvas cost more than the scene passes together).
   resize(force = false) {
     const gl = this.gl, q = this.q;
-    const { dpr, scale } = presetDensity(q);
+    // absScale (the governor's absolute steps): the device class's pixel budget at up to 2 device pixels per CSS
+    // pixel, whatever the preset; maxScale the largest it will ask for. Otherwise the preset's density and scale
+    // times dynScale (auto resolution).
+    const abs = this.absScale != null, { dpr, scale } = abs ? { dpr: Math.min(window.devicePixelRatio || 1, 2), scale: 1 } : presetDensity(q);
     const cw = Math.max(1, Math.round(this.canvas.clientWidth * dpr)), ch = Math.max(1, Math.round(this.canvas.clientHeight * dpr));
-    const [w, h] = this.benchSize || renderSize(cw, ch, scale * this.dynScale);   // benchSize: a fixed size for BF.bench()
-    // The canvas itself is sized to the render resolution (CSS stretches it over the window). Kept at full device
-    // resolution, a lowered render scale saved nothing: the final pass and the browser presenting a full-size
-    // (retina) canvas every frame cost more than all the scene passes together.
-    if (!force && w === this.w && h === this.h && w === this.canvas.width && h === this.canvas.height) return;
-    this.canvas.width = w; this.canvas.height = h;
-    this.w = w; this.h = h;
+    const [w, h] = this.benchSize || renderSize(cw, ch, scale * (abs ? this.absScale : this.dynScale));   // benchSize: a fixed size for BF.bench()
+    const [W, H] = this.benchSize || renderSize(cw, ch, scale * Math.max(abs ? this.absScale : Math.max(1, this.dynScale), this.maxScale || 1));
+    if (!force && W === this.W && H === this.H && W === this.canvas.width && H === this.canvas.height) { this.setView(w, h); return; }
+    this.canvas.width = W; this.canvas.height = H;
+    this.W = W; this.H = H;
+    this.setView(w, h);
+    this.reallocs = (this.reallocs || 0) + 1;
+    const w0 = w, h0 = h; { const w = W, h = H;   // (allocated at the largest size)
     if (this.sceneTex) { gl.deleteTexture(this.sceneTex); this.sceneTex = null; }
     for (const k of ['msColor', 'msDepth', 'depthRb']) if (this[k]) { gl.deleteRenderbuffer(this[k]); this[k] = null; }
     for (const k of ['sceneFbo', 'msFbo']) if (this[k]) { gl.deleteFramebuffer(this[k]); this[k] = null; }
@@ -1530,9 +1549,22 @@ export class Renderer {
       const rw = Math.max(4, w >> 2), rh = Math.max(4, h >> 2), tex = this.colorTex(rw, rh), fbo = gl.createFramebuffer();
       gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
-      this.rays = { tex, fbo, w: rw, h: rh };
+      this.rays = { tex, fbo, W: rw, H: rh };
     }
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    }
+    for (const b of this.bloom) { b.W = b.w; b.H = b.h; }
+    this.setView(w0, h0);
+  }
+  // the part of the targets a frame fills (w x h of W x H), its bloom levels and shafts, and the canvas transform
+  // that shows just that part over the window
+  setView(w, h) {
+    this.w = w; this.h = h;
+    let bw = w >> 1, bh = h >> 1;
+    for (const b of this.bloom || []) { b.w = Math.max(1, bw); b.h = Math.max(1, bh); bw >>= 1; bh >>= 1; }
+    if (this.rays) { this.rays.w = Math.max(4, w >> 2); this.rays.h = Math.max(4, h >> 2); }
+    const t = w === this.W && h === this.H ? '' : `scale(${this.W / w}, ${this.H / h})`;
+    if (t !== this.viewTransform) { this.viewTransform = t; this.canvas.style.transformOrigin = '0 100%'; this.canvas.style.transform = t; }
   }
 
   // The cloud dome (CLOUD_FS): a square texture of sky directions, ray-marched a quarter at a time (one band of rows a
@@ -2127,14 +2159,14 @@ export class Renderer {
     this.pmark('post');
     gl.bindVertexArray(this.fsTri);
     P.down.use();
-    let src = this.sceneTex, sw = this.w, shh = this.h;
+    let src = this.sceneTex, sw = this.w, shh = this.h, sW = this.W, sH = this.H;
     if (!sk.post) this.bloom.forEach((b, i) => {
       gl.bindFramebuffer(gl.FRAMEBUFFER, b.fbo);
       gl.viewport(0, 0, b.w, b.h);
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, src);
-      P.down.i('uTex', 0).v2('uTexel', 1 / sw, 1 / shh).f('uPrefilter', i === 0 ? 1 : 0).f('uThreshold', (this.hdr ? 2.4 : 0.85) / Math.max(0.35, E.exposure)); // only emitters/sky/fire bloom, never lit surfaces
+      P.down.i('uTex', 0).v2('uTexel', 1 / sw, 1 / shh).v2('uScale', sw / sW, shh / sH).f('uPrefilter', i === 0 ? 1 : 0).f('uThreshold', (this.hdr ? 2.4 : 0.85) / Math.max(0.35, E.exposure)); // only emitters/sky/fire bloom, never lit surfaces
       gl.drawArrays(gl.TRIANGLES, 0, 3);
-      src = b.tex; sw = b.w; shh = b.h;
+      src = b.tex; sw = b.w; shh = b.h; sW = b.W; sH = b.H;
     });
     P.up.use();
     gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
@@ -2143,7 +2175,7 @@ export class Renderer {
       gl.bindFramebuffer(gl.FRAMEBUFFER, b.fbo);
       gl.viewport(0, 0, b.w, b.h);
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, s.tex);
-      P.up.i('uTex', 0).v2('uTexel', 1 / s.w, 1 / s.h);
+      P.up.i('uTex', 0).v2('uTexel', 1 / s.w, 1 / s.h).v2('uScale', s.w / s.W, s.h / s.H);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     }
     gl.disable(gl.BLEND);
@@ -2169,7 +2201,7 @@ export class Renderer {
       gl.viewport(0, 0, this.rays.w, this.rays.h);
       P.rays.use();
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.sceneTex);
-      P.rays.i('uScene', 0).v2('uSun', su, sv).f('uAspect', this.w / this.h).i('uSamples', this.q.rays);
+      P.rays.i('uScene', 0).v2('uScale', this.w / this.W, this.h / this.H).v2('uSun', su, sv).f('uAspect', this.w / this.h).i('uSamples', this.q.rays);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     }
     // warm, long shafts at a low sun; thicker in hazy, dusty air
@@ -2181,7 +2213,7 @@ export class Renderer {
 
     // ---- composite ----
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+    gl.viewport(0, 0, this.w, this.h);   // (the canvas's lower-left part: its transform shows just that)
     P.comp.use();
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.sceneTex);
     gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.bloom.length ? this.bloom[0].tex : this.sceneTex);
@@ -2190,7 +2222,9 @@ export class Renderer {
       .f('uExposure', this.hdr ? E.exposure : Math.min(1.6, E.exposure * 1.2)).f('uDamage', post.damage).f('uAberration', post.aberration).f('uTime', this.time)
       .f('uHealth', post.health).f('uFlash', post.flash).f('uUnderwater', post.underwater ? 1 : 0)
       .f('uRainLens', post.rainLens || 0).f('uNight', E.night).f('uFade', post.fade || 0).f('uUnderDepth', post.underDepth || 0)
-      .f('uSuppress', post.suppress || 0).f('uAspect', this.canvas.width / this.canvas.height).f('uMini', post.mini || 0);
+      .f('uSuppress', post.suppress || 0).f('uAspect', this.w / this.h).f('uMini', post.mini || 0);
+    const b0 = this.bloom[0] || { w: this.w, h: this.h, W: this.W, H: this.H }, vp = (w, h, W, H) => [w / W, h / H, 1 - 0.5 / w, 1 - 0.5 / h];
+    P.comp.v4('uSceneVp', vp(this.w, this.h, this.W, this.H)).v4('uBloomVp', vp(b0.w, b0.h, b0.W, b0.H)).v4('uRaysVp', vp(this.rays.w, this.rays.h, this.rays.W, this.rays.H));
     gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, this.rays.tex);
     P.comp.i('uRays', 2).v3('uRayCol', rayK > 0.01 ? rayCol : [0, 0, 0]).v4('uSunFlare', [su, sv, fk, 0]).v2('uTexel', 1 / this.w, 1 / this.h).f('uSharpen', sharpen);
     gl.uniform4fv(P.comp.u('uHeat[0]'), post.heat || ZERO24); gl.uniform4fv(P.comp.u('uShock[0]'), post.shocks || ZERO12);

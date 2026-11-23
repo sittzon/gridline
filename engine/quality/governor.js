@@ -15,7 +15,8 @@
 // Holds (a menu, a map, a loading screen) drop the frames and wait a second after. Pinned tracks never move.
 // The settled state is saved per device (profile) and the next session starts a step below it.
 //
-// The game supplies the tracks' meaning: apply({ fps, gpu: steps[i], gpuIndex, cpu }) runs on every change.
+// The game supplies the tracks' meaning: apply({ fps, gpu: steps[i], gpuIndex, cpu }) runs on every change. A policy
+// may mark steps that allocate (P.alloc[i]); climbing into one waits for safe().
 
 import { Pacer } from './pacer.js';
 import { Meter } from './meter.js';
@@ -23,9 +24,9 @@ import { policyFor } from './policy.js';
 
 export class QualityGovernor {
   constructor({ device = 'desktop', policy = null, cpuLevels = 0, cpuGain = 0.08, maxFps = 60, minFps = 29.5, pins = () => ({}),
-    apply = () => {}, onExternal = null, profile = null, now = () => performance.now(), pacer = null } = {}) {
+    apply = () => {}, onExternal = null, profile = null, now = () => performance.now(), pacer = null, safe = () => true } = {}) {
     this.P = policy || policyFor(device);
-    Object.assign(this, { device, cpuMax: cpuLevels, cpuGain, pins, apply, onExternal, profile, clock: now });
+    Object.assign(this, { device, cpuMax: cpuLevels, cpuGain, pins, apply, onExternal, profile, clock: now, safe });
     this.pacer = pacer || new Pacer({ maxFps, minFps });
     this.meter = new Meter();
     this.k = 0;                  // the tier: index into pacer.tiers()
@@ -172,6 +173,8 @@ export class QualityGovernor {
       }
     }
     if (pins.cpu == null && this.c > 0 && w.work * (1 + this.cpuGain) < slot * 0.78 && this.can('c' + this.c)) return begin('c' + this.c, 2, 'cpu headroom', () => this.c--);
-    if (pins.gpu == null && this.g > 0 && this.can('g' + this.g)) return begin('g' + this.g, 2, 'gpu headroom', () => this.g--);
+    // (a step up that reallocates - P.alloc[i]: going to step i allocates buffers, a long frame - waits for a moment
+    // the game says is safe: dead, a menu, the map)
+    if (pins.gpu == null && this.g > 0 && this.can('g' + this.g) && (!this.P.alloc?.[this.g - 1] || this.safe())) return begin('g' + this.g, 2, 'gpu headroom', () => this.g--);
   }
 }

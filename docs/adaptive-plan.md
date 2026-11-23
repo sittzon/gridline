@@ -3,8 +3,9 @@
 Goal: the best picture at the highest steady frame rate, with nothing for the player to set. On phones frame rate and
 resolution come before effects. Any dial can be pinned by hand. The controller lives in fieldkit.
 
-Status: investigation and plan, against `95091e3` (2026-11-22). Phases 1-3 are implemented on branch
-`adaptive-phase1` (2026-11-23); Phases 0, 4 and 5 are not.
+Status: investigation and plan, against `95091e3` (2026-11-22). Phases 1-4 are implemented on branch
+`adaptive-phase1` (2026-11-23); Phases 0 and 5 are not. Phase 4's steps are ordered by this plan, not yet by cost
+measured on each device class (`BF.benchSteps()` measures it).
 
 ## Summary
 

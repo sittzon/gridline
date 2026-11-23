@@ -125,3 +125,30 @@ export async function runBench({ G, map, renderer, done }, opts = {}) {
   if (sizes.length > 1) console.table(Object.fromEntries(views.map((v) => [v.name, Object.fromEntries(rows.filter((r) => r.view === v.name).flatMap((r) => [[r.size, r.frame], [r.size + ' cpu', r.cpu]]))])));
   return rows;
 }
+
+// GPU step costs (the quality governor's steps, quality-steps.js): BF.benchSteps() puts each step in turn - at the
+// device's own render size for it, not a fixed one - and times frames as above, from one view. A step that costs as
+// much as the one above it (or more) buys nothing for what it takes away: those are listed, with the steps sorted by
+// measured cost (stably, so equal ones keep their order), which is the order this device would want. Steps that
+// reallocate are given their warm-up frames like any other.
+export async function runStepBench({ G, map, renderer, steps, apply, done }, opts = {}) {
+  const frames = opts.frames || 30, warm = opts.warm || 20;
+  if (!G.inGame) throw new Error('deploy first: the benchmark renders the in-game view');
+  const BF = window.BF, saved = { cam: BF.camOverride }, all = benchViews(map), view = all.find((v) => v.name === (opts.view || 'town')) || all[0];
+  const time = () => new Promise((resolve) => { const t = []; let i = -warm; G.benchHook = (ms) => { if (i++ >= 0) t.push(ms); if (t.length >= frames) { G.benchHook = null; resolve(mean80(t)); } }; });
+  const rows = [];
+  renderer.benchSync = true; BF.camOverride = view.cam;
+  try {
+    for (const [i, st] of steps.entries()) {
+      apply(st);
+      const ms = await time();
+      rows.push({ step: i, def: st.join(' '), size: `${renderer.w}x${renderer.h}`, frame: r2(ms) });
+      opts.progress?.(rows.at(-1));
+    }
+  } finally { G.benchHook = null; BF.camOverride = saved.cam; renderer.benchSync = false; done?.(); }
+  const flat = rows.filter((r, i) => i > 0 && r.frame >= rows[i - 1].frame * 0.98).map((r) => r.step);
+  const order = [...rows].sort((a, b) => b.frame - a.frame || a.step - b.step).map((r) => r.step);
+  console.log(`BF.benchSteps (${view.name}): frame ms per GPU step, best first; steps no cheaper than the one above: ${flat.join(', ') || 'none'}`);
+  console.table(Object.fromEntries(rows.map((r) => [r.step, { def: r.def, size: r.size, frame: r.frame }])));
+  return { rows, flat, order };
+}

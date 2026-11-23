@@ -2241,13 +2241,17 @@ layout(location=0) in vec2 aPos;
 out vec2 vUV;
 void main(){ vUV = aPos * 0.5 + 0.5; gl_Position = vec4(aPos, 0.0, 1.0); }`;
 
+// The render targets are allocated at the largest size in use and a frame fills only their lower-left part (a
+// resolution step allocates nothing): uScale is that part's share of the texture, uTexel one texel of it in its own
+// uv, and reads are clamped inside it so nothing beyond (an older, larger frame) bleeds in.
 export const DOWN_FS = /* glsl */ `
 in vec2 vUV;
 uniform sampler2D uTex;
 uniform vec2 uTexel;
+uniform vec2 uScale;
 uniform float uPrefilter; uniform float uThreshold;
 out vec4 o;
-vec3 s(vec2 off){ return texture(uTex, vUV + off * uTexel).rgb; }
+vec3 s(vec2 off){ return texture(uTex, clamp(vUV + off * uTexel, uTexel * 0.5, 1.0 - uTexel * 0.5) * uScale).rgb; }
 void main(){
   vec3 a = s(vec2(-2, 2)), b = s(vec2(0, 2)), c = s(vec2(2, 2));
   vec3 d = s(vec2(-2, 0)), e = s(vec2(0, 0)), f = s(vec2(2, 0));
@@ -2275,18 +2279,20 @@ export const UP_FS = /* glsl */ `
 in vec2 vUV;
 uniform sampler2D uTex;
 uniform vec2 uTexel;
+uniform vec2 uScale;   // (as in DOWN_FS)
 out vec4 o;
+vec3 t(vec2 off){ return texture(uTex, clamp(vUV + off * uTexel, uTexel * 0.5, 1.0 - uTexel * 0.5) * uScale).rgb; }
 void main(){
   vec3 c = vec3(0);
-  c += texture(uTex, vUV + vec2(-1, -1) * uTexel).rgb * 1.0;
-  c += texture(uTex, vUV + vec2(0, -1) * uTexel).rgb * 2.0;
-  c += texture(uTex, vUV + vec2(1, -1) * uTexel).rgb * 1.0;
-  c += texture(uTex, vUV + vec2(-1, 0) * uTexel).rgb * 2.0;
-  c += texture(uTex, vUV).rgb * 4.0;
-  c += texture(uTex, vUV + vec2(1, 0) * uTexel).rgb * 2.0;
-  c += texture(uTex, vUV + vec2(-1, 1) * uTexel).rgb * 1.0;
-  c += texture(uTex, vUV + vec2(0, 1) * uTexel).rgb * 2.0;
-  c += texture(uTex, vUV + vec2(1, 1) * uTexel).rgb * 1.0;
+  c += t(vec2(-1, -1)) * 1.0;
+  c += t(vec2(0, -1)) * 2.0;
+  c += t(vec2(1, -1)) * 1.0;
+  c += t(vec2(-1, 0)) * 2.0;
+  c += t(vec2(0, 0)) * 4.0;
+  c += t(vec2(1, 0)) * 2.0;
+  c += t(vec2(-1, 1)) * 1.0;
+  c += t(vec2(0, 1)) * 2.0;
+  c += t(vec2(1, 1)) * 1.0;
   o = vec4(c / 16.0, 1.0);
 }`;
 
@@ -2297,6 +2303,7 @@ void main(){
 export const RAYS_FS = /* glsl */ `
 in vec2 vUV;
 uniform sampler2D uScene;
+uniform vec2 uScale;    // the scene's share of its texture (as in DOWN_FS)
 uniform vec2 uSun;      // sun position in screen uv (may lie off screen)
 uniform float uAspect;
 uniform int uSamples;
@@ -2312,7 +2319,7 @@ void main(){
   for (int i = 0; i < 64; i++) {
     if (i >= uSamples) break;
     vec2 q = uv;
-    float open = 1.0 - texture(uScene, clamp(q, vec2(0.001), vec2(0.999))).a;
+    float open = 1.0 - texture(uScene, clamp(q, vec2(0.001), vec2(0.999)) * uScale).a;
     vec2 s = (q - uSun) * vec2(uAspect, 1.0);
     float glow = exp(-dot(s, s) * 5.0) + exp(-dot(s, s) * 60.0) * 1.5;
     acc += open * glow * w; wsum += w;
@@ -2349,6 +2356,11 @@ uniform vec4 uSunFlare;    // sun screen uv, flare strength, 0
 uniform vec2 uTexel;       // 1 / render size
 uniform float uSharpen;    // contrast-adaptive sharpening amount (more at reduced render resolution)
 out vec4 o;
+// each target's share of its texture and the furthest uv inside it (see DOWN_FS): reads stay in the part drawn
+uniform vec4 uSceneVp, uBloomVp, uRaysVp;   // xy: scale, zw: the clamp (1 - half a texel)
+vec4 tScene(vec2 u){ return texture(uScene, clamp(u, 1.0 - uSceneVp.zw, uSceneVp.zw) * uSceneVp.xy); }
+vec4 tBloom(vec2 u){ return texture(uBloom, clamp(u, 1.0 - uBloomVp.zw, uBloomVp.zw) * uBloomVp.xy); }
+vec4 tRays(vec2 u){ return texture(uRays, clamp(u, 1.0 - uRaysVp.zw, uRaysVp.zw) * uRaysVp.xy); }
 vec3 aces(vec3 x){ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
 float h(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * .1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
 // Rain on the lens. Beads: splashes that appear at random and shrink as they dry. Runners: a few bigger drops that
@@ -2420,9 +2432,9 @@ void main(){
   vec2 dc = uv - 0.5;
   float ab = uAberration * dot(dc, dc);
   vec3 c;
-  c.r = texture(uScene, uv - dc * ab).r;
-  c.g = texture(uScene, uv).g;
-  c.b = texture(uScene, uv + dc * ab).b;
+  c.r = tScene(uv - dc * ab).r;
+  c.g = tScene(uv).g;
+  c.b = tScene(uv + dc * ab).b;
   c = max(c, vec3(0.0));                 // never feed negative colour to the tone curve
   if (lensRim + lensGlint > 0.0) {         // raindrops: a darker rim, and a glint as bright as the scene around it allows
     float lum = dot(c, vec3(0.3, 0.55, 0.15));
@@ -2431,8 +2443,8 @@ void main(){
   if (uSharpen > 0.0) {
     // contrast-adaptive sharpening: a negative-lobe cross, weaker where local contrast is already high, clamped to the
     // neighbourhood so edges never ring. Recovers detail lost to a reduced render resolution and the resolve.
-    vec3 nN = max(texture(uScene, uv + vec2(0.0, uTexel.y)).rgb, 0.0), nS = max(texture(uScene, uv - vec2(0.0, uTexel.y)).rgb, 0.0);
-    vec3 nE = max(texture(uScene, uv + vec2(uTexel.x, 0.0)).rgb, 0.0), nW = max(texture(uScene, uv - vec2(uTexel.x, 0.0)).rgb, 0.0);
+    vec3 nN = max(tScene(uv + vec2(0.0, uTexel.y)).rgb, 0.0), nS = max(tScene(uv - vec2(0.0, uTexel.y)).rgb, 0.0);
+    vec3 nE = max(tScene(uv + vec2(uTexel.x, 0.0)).rgb, 0.0), nW = max(tScene(uv - vec2(uTexel.x, 0.0)).rgb, 0.0);
     vec3 mn = min(c, min(min(nN, nS), min(nE, nW))), mx = max(c, max(max(nN, nS), max(nE, nW)));
     float lmx = dot(mx, vec3(0.2126, 0.7152, 0.0722)), lmn = dot(mn, vec3(0.2126, 0.7152, 0.0722));
     float amp = clamp(min(lmn, 2.0 * max(lmx, 1e-4) - lmx) / max(lmx, 1e-4), 0.0, 1.0);   // 1 in flat areas, 0 at hard edges
@@ -2441,14 +2453,14 @@ void main(){
   }
   if (uRayCol.r + uRayCol.g + uRayCol.b > 0.0) {
     // shafts, slightly blurred on the way up from their low resolution
-    float r = texture(uRays, vUV).r * 0.5 + (texture(uRays, vUV + uTexel * vec2(2.5, 1.5)).r + texture(uRays, vUV - uTexel * vec2(2.5, 1.5)).r) * 0.25;
+    float r = tRays(vUV).r * 0.5 + (tRays(vUV + uTexel * vec2(2.5, 1.5)).r + tRays(vUV - uTexel * vec2(2.5, 1.5)).r) * 0.25;
     // only as strong as the sun is visible: behind a tree or a wall there's no burst out of the leaf gaps round it.
     // A ring of taps round the sun's disc (the same for every pixel, so they hit the cache); off screen it can't be told
     vec2 sp = uSunFlare.xy;
     float sv = 1.0;
     if (sp.x > 0.0 && sp.x < 1.0 && sp.y > 0.0 && sp.y < 1.0) {
-      sv = 1.0 - texture(uScene, sp).a;
-      for (int i = 0; i < 8; i++) { float a = float(i) * 0.7854; sv += 1.0 - texture(uScene, clamp(sp + vec2(cos(a) / uAspect, sin(a)) * 0.022, vec2(0.001), vec2(0.999))).a; }
+      sv = 1.0 - tScene(sp).a;
+      for (int i = 0; i < 8; i++) { float a = float(i) * 0.7854; sv += 1.0 - tScene(clamp(sp + vec2(cos(a) / uAspect, sin(a)) * 0.022, vec2(0.001), vec2(0.999))).a; }
       sv = smoothstep(0.08, 0.55, sv / 9.0);
     }
     c += uRayCol * r * sv;
@@ -2458,7 +2470,7 @@ void main(){
     vec2 sp = uSunFlare.xy, toC = 0.5 - sp;
     // how much of the sun is in open sky (a tree or wall in front of it kills the flare)
     float vis = 0.0;
-    for (int i = 0; i < 5; i++) { vec2 o5 = vec2(float(i % 3) - 1.0, float(i / 3) * 2.0 - 1.0) * 0.006; vis += 1.0 - texture(uScene, sp + o5 * vec2(1.0 / uAspect, 1.0)).a; }
+    for (int i = 0; i < 5; i++) { vec2 o5 = vec2(float(i % 3) - 1.0, float(i / 3) * 2.0 - 1.0) * 0.006; vis += 1.0 - tScene(sp + o5 * vec2(1.0 / uAspect, 1.0)).a; }
     vis = clamp(vis / 5.0, 0.0, 1.0); vis *= vis;
     vec2 q = (uv - sp) * vec2(uAspect, 1.0);
     vec3 fl = vec3(1.0, 0.85, 0.7) * exp(-abs(q.y) * 220.0) * exp(-abs(q.x) * 3.5) * 0.6;
@@ -2479,24 +2491,24 @@ void main(){
       vec3 acc = c; float rr = k * 0.024;
       for (int i = 0; i < 16; i++) {
         float fi = float(i), a = fi * 2.39996, d = sqrt((fi + 0.5) / 16.0) * rr;
-        acc += max(texture(uScene, uv + vec2(cos(a) / uAspect, sin(a)) * d).rgb, vec3(0.0));
+        acc += max(tScene(uv + vec2(cos(a) / uAspect, sin(a)) * d).rgb, vec3(0.0));
       }
       c = acc / 17.0;
     }
   }
-  c += max(texture(uBloom, uv).rgb, vec3(0.0)) * uBloomStrength;
+  c += max(tBloom(uv).rgb, vec3(0.0)) * uBloomStrength;
   c *= uExposure;
   c += vec3(1.0, 0.9, 0.8) * uFlash;
   if (uUnderwater > 0.5) {
     // soft focus, light shafts from the surface, darker with depth
-    vec3 soft = (texture(uScene, uv + vec2(0.003, 0.0)).rgb + texture(uScene, uv - vec2(0.003, 0.0)).rgb + texture(uScene, uv + vec2(0.0, 0.003)).rgb + texture(uScene, uv - vec2(0.0, 0.003)).rgb) * 0.25 * uExposure;
+    vec3 soft = (tScene(uv + vec2(0.003, 0.0)).rgb + tScene(uv - vec2(0.003, 0.0)).rgb + tScene(uv + vec2(0.0, 0.003)).rgb + tScene(uv - vec2(0.0, 0.003)).rgb) * 0.25 * uExposure;
     c = mix(c, soft, 0.6);
     float shafts = vn(vec2(uv.x * 9.0 + (uv.y - 1.0) * 2.5 + uTime * 0.15, uTime * 0.25)) * vn(vec2(uv.x * 23.0 + uv.y * 4.0 - uTime * 0.2, 3.0));
     c += vec3(0.25, 0.45, 0.38) * pow(shafts, 2.0) * smoothstep(0.2, 1.0, uv.y) * exp(-uUnderDepth * 0.35) * 0.6 * uExposure;
     c *= mix(0.55, 1.0, exp(-uUnderDepth * 0.25));
   }
   // lens dirt lit up by bright sources (bloom)
-  vec3 bl = texture(uBloom, uv).rgb * uExposure;
+  vec3 bl = tBloom(uv).rgb * uExposure;
   float dirt = smoothstep(0.55, 0.85, vn(uv * vec2(5.0, 3.2))) * 0.6 + smoothstep(0.7, 0.95, vn(uv * 17.0 + 3.0)) * 0.5;
   c += bl * dirt * uBloomStrength * 3.0;
   c = aces(c);

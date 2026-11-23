@@ -28,7 +28,8 @@ export function presetDensity(q, cls = deviceClass(), { touchDpr = 2, touchScale
 }
 // render size for a canvas of cw x ch device pixels at a given scale
 export function renderSize(cw, ch, scale, cls = deviceClass(), targets = RES_TARGET) {
-  const [tw, th] = targets[cls], k = Math.min(1, Math.sqrt((tw * th) / (cw * ch))) * scale;
+  // (a scale above 1 may pass the budget, never the canvas's own size)
+  const [tw, th] = targets[cls], k = Math.min(1, Math.min(1, Math.sqrt((tw * th) / (cw * ch))) * scale);
   return [Math.max(64, Math.round(cw * k)), Math.max(64, Math.round(ch * k))];
 }
 

@@ -1,12 +1,12 @@
 // Gridline client entry point.
-import { Renderer, startShaders, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK, QUALITY, titlePreset, renderSize, deviceClass, resScale, presetDensity } from './renderer.js';
+import { Renderer, startShaders, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK, QUALITY, withRelief, titlePreset, renderSize, deviceClass, resScale, presetDensity } from './renderer.js';
 import { Effects } from './particles.js';
 import { loadMeshes } from '/engine/assets/meshes.js';
 import { RELOAD_KEYS, ShapeWriter, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh } from './models.js';
 import { loadCharacters, Rig, animate, armIK, writePalette, bonePos, WHEEL_GRIP } from './characters.js';
 import { Audio } from './audio.js';
 import { houseDetail } from './houses.js';
-import { runBench } from './bench.js';
+import { runBench, runStepBench } from './bench.js';
 import { Input, CONTROLS } from './input.js';
 import { Net } from './net.js';
 import { InputQueue, absorbError, decayError } from '/engine/client/predict.js';
@@ -31,6 +31,7 @@ import { lerp, lerpAngle, clamp, mat4, wrapAngle, dirFromAngles, smoothstep } fr
 import { levelLabel } from '/shared/levels.js';
 import { decodeMap } from '/shared/mapfile.js';
 import { CpuDetail } from './detail.js';
+import { GPU_STEPS } from './quality-steps.js';
 import { biome, skyWord as biomeSkyWord } from '/shared/biomes.js';
 
 const $ = (s) => document.querySelector(s);
@@ -191,7 +192,7 @@ function pushSoldierRow(p, def, d) {
 }
 // vehicle mesh detail by distance (0 full, 1 mid, 2 far); the low preset steps down sooner
 // the title screen draws lighter than the setting (titlePreset: low, medium on a desktop), soldiers and vehicles too
-const viewQuality = () => (G.inGame ? settings.quality : titlePreset(settings.quality));
+const viewQuality = () => (G.inGame ? renderer?.stepPreset || settings.quality : titlePreset(settings.quality));
 const vehLod = (d) => { const q = viewQuality(), k = (q === 'low' ? 0.55 : q === 'medium' ? 0.8 : 1) * cpu.c.lodK; return d < 16 * k ? 0 : d < 48 * k ? 1 : 2; };
 const VM_PARTS = new Float32Array(64 * 16);
 let vmPartCount = 0;
@@ -276,6 +277,7 @@ function applySettings(changed = null) {
   SAVE[changed]?.();
   audio.setVolume(settings.volume);
   if (renderer && renderer.qualityName !== settings.quality) { renderer.setQuality(settings.quality, !G.inGame); G.staticDirty = true; }   // static rebuild: sandbags are bags or boxes per preset
+  if (govLive && gov && changed) gov.apply(gov.state);   // (the governor's step over whatever that reset)
 }
 for (const id of Object.keys(SAVE)) $('#' + id).addEventListener('change', () => applySettings(id));
 
@@ -3462,23 +3464,30 @@ function adaptResolution(dt, workMs) {
 // The quality governor (engine/quality/, docs/adaptive-plan.md Phase 3) on trial. ?perf runs it in shadow: it decides
 // and logs (BF.governor.log, the perf overlay) and changes nothing, the frame rate pinned to the cap in force so its
 // readings mean something - what it would do from here, not a closed loop. ?quality=2 runs it live in place of
-// dynRes and the frame-rate cap: it paces frames to a divisor of the refresh and sets the render scale, the relief
-// level and the CPU level (cpu, detail.js). A frame rate the player chose (gl.fps, below 60) is pinned; a fixed
-// render resolution keeps its scale (the governor's steps then only move the effects). Its settled state is kept per
-// device in gl.quality.
+// dynRes and the frame-rate cap: it paces frames to a divisor of the refresh and walks the absolute GPU steps of
+// quality-steps.js (render scale, preset and relief, whatever the player's preset) and the CPU levels (cpu,
+// detail.js). A frame rate the player chose (gl.fps, below 60) is pinned; a fixed render resolution keeps its scale
+// (the steps then only move the effects). Steps up that reallocate wait for a safe moment (dead, a menu, the map).
+// Its settled state is kept per device in gl.quality.
 const govParam = new URLSearchParams(location.search), govLive = govParam.get('quality') === '2', govMode = govLive || govParam.has('perf');
 let gov = null;
 function startGovernor() {
   const chosenFps = () => { const v = Number(localStorage.getItem('gl.fps')); return v && v < 60 ? v : null; };
+  const cls = deviceClass(), P = { ...GPU_STEPS[cls] }, look = ([, preset, relief]) => withRelief(QUALITY[preset], relief);
+  // going up to step i reallocates if its MSAA, bloom levels or shadow map size differ from the step below
+  P.alloc = P.steps.map((st, i) => { const a = look(st), b = P.steps[i + 1] && look(P.steps[i + 1]); return !!b && (a.msaa !== b.msaa || a.bloomLevels !== b.bloomLevels || a.shadow !== b.shadow); });
+  if (govLive) renderer.maxScale = Math.max(...P.steps.map((st) => st[0]));
   gov = new QualityGovernor({
-    device: deviceClass(), cpuLevels: 5, maxFps: 60,
+    device: cls, policy: P, cpuLevels: 5, maxFps: 60,
+    safe: () => !G.alive || !hud.el.deploy.hidden || G.mapOpen || G.menuOpen,
     pins: () => (govLive ? { fps: chosenFps() } : { fps: dynRes.cap() }),
     profile: govLive ? deviceProfile({ storage: localStorage, key: 'gl.quality', id: `${deviceClass()}|${gpuName(renderer.gl)}|${PROTOCOL_VERSION}` }) : null,
     onExternal: (fps) => dynRes.onExternal?.(fps),
-    apply: ({ gpu: [scale, relief], cpu: level }) => {
-      if (!govLive) return;
-      renderer.dynScale = settings.resMode === 'auto' ? scale : dynRes.fixedScale();
-      renderer.setRelief(relief);
+    apply: ({ gpu: [scale, preset, relief], cpu: level }) => {
+      if (!govLive || renderer.benchSync) return;   // (a benchmark owns the renderer; its done() hands back)
+      if (settings.resMode === 'auto') renderer.absScale = scale;
+      else { renderer.absScale = null; renderer.dynScale = dynRes.fixedScale(); }
+      renderer.setStep(preset, relief);
       cpu.set(level);
     },
   });
@@ -3897,5 +3906,13 @@ boot('frame-rate probe starts');
 dynRes.probe(() => boot('frame-rate probe done'));
 boot('frame loop starts'); lastFrame = performance.now(); requestAnimationFrame(frame);
 
-window.BF = { get governor() { return gov; }, get extras() { return extras; }, cpu(level) { if (level !== undefined) cpu.set(level); return cpu.level; }, reloadKeys: RELOAD_KEYS, boot: bootLog, prof: profile, get dynRes() { return dynRes; }, bench(opts) { return runBench({ G, map, renderer, done: () => dynRes.reset() }, opts); }, G, net, input, hud, birds, chars: { get CHARS() { return CHARS; }, charRigs, charState, charFrame }, get renderer() { return renderer; }, get map() { return map; }, get fx() { return fx; }, previewDeath(killer = -1) { G.killer = killer; onSelfDeath(); G.deathPreview = 4.5 + DEATH_EXTRA; },
+window.BF = { get governor() { return gov; }, get extras() { return extras; }, cpu(level) { if (level !== undefined) cpu.set(level); return cpu.level; }, reloadKeys: RELOAD_KEYS, boot: bootLog, prof: profile, get dynRes() { return dynRes; }, bench(opts) { return runBench({ G, map, renderer, done: () => dynRes.reset() }, opts); },
+  // BF.benchSteps(): what each of this device's GPU steps costs (quality-steps.js), and the steps that buy nothing
+  benchSteps(opts) {
+    const steps = GPU_STEPS[deviceClass()].steps;
+    return runStepBench({ G, map, renderer, steps, ...opts,
+      apply: ([scale, preset, relief]) => { renderer.maxScale = Math.max(...steps.map((x) => x[0])); renderer.absScale = scale; renderer.setStep(preset, relief); renderer.resize(); },
+      done: () => { if (govLive && gov) gov.apply(gov.state); else { renderer.absScale = null; renderer.maxScale = 1; renderer.setStep(null, 0); dynRes.reset(); } },
+    }, opts);
+  }, G, net, input, hud, birds, chars: { get CHARS() { return CHARS; }, charRigs, charState, charFrame }, get renderer() { return renderer; }, get map() { return map; }, get fx() { return fx; }, previewDeath(killer = -1) { G.killer = killer; onSelfDeath(); G.deathPreview = 4.5 + DEATH_EXTRA; },
   previewMast(i = 0, dir = 3) { const t = map.towers[i]; if (!t) return 'no mast'; t.anim = { dir, t0: G.time, preview: true }; audio.mastSnap([t.x, t.y + 2, t.z]); return `falling for ${TOWER.fall} s`; } };   // previewDeath: play the death cam locally; previewMast: play a mast's fall and collapse (visual only)
