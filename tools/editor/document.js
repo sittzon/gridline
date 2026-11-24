@@ -10,7 +10,7 @@ import { BIOMES, biomeOf } from '../../shared/biomes.js';
 import { AUTHORED_LEVELS, SAVED_VERSION, parseLevelKey, levelDefinition, isSavedMap, savedMapName, seededLevel } from '../../shared/levels.js';
 import { checkMap, LIMITS } from '../../server/mapcheck.js';
 import { mapFileOf, MAX_FILE } from '../../server/library.js';
-import { openBase, applyOp, compile, readEdits, Refused, OWNER, roadFit } from './model.js';
+import { openBase, applyOp, compile, readEdits, Refused, OWNER, roadFit, streetFit } from './model.js';
 import { CATALOGUE, catalogueHouse, shapeOf } from './houses.js';
 import { MOVES, pivotOf } from './things.js';
 import { liveMap } from '../../shared/map.js';
@@ -234,6 +234,11 @@ function ownersOf(base, edits, D) {
   // a map's own road: the points it's edited by (its first drag makes it a new road), or why it can't be
   const baseFit = (id) => { const k = /^base:(\d+)$/.exec(id)?.[1]; if (k === undefined) return {}; const f = roadFit(base, Number(k)); return typeof f === 'string' ? { fixed: f } : { fit: f }; };
   const roads = D.roads.map((r) => ({ id: r[OWNER], pts: r.pts.filter((_, k) => k % 2 === 0 || k === r.pts.length - 1), path: !!r.path, infantry: !!r.infantry, track: !!r.track, ctrl: edits.roads.find((q) => q.uid === r[OWNER])?.ctrl ?? null, ...baseFit(r[OWNER]) }));
+  // the town's streets, listed with the roads (picked, taken away and reshaped the same way): street: true, half its width
+  for (const st of D.town?.streets ?? []) {
+    const id = st[OWNER], k = /^town:(\d+)$/.exec(id)?.[1], f = k === undefined ? null : streetFit(base, Number(k));
+    roads.push({ id, pts: st.pts, street: true, half: st.half, ctrl: edits.streets.find((q) => q.uid === id)?.ctrl ?? null, ...(f === null ? {} : typeof f === 'string' ? { fixed: f } : { fit: f }) });
+  }
   const routes = [];
   m.hqs.forEach((h, team) => m.flags.forEach((f, i) => { const pts = routeToFlag(m, h.x, h.z, f, true); routes.push({ team, flag: i, pts: pts ? [[h.x, h.z], ...pts, [f.x, f.z]] : null }); }));
   return { uids, info, boxes, ...lists, roads, routes };

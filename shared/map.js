@@ -226,7 +226,7 @@ export function roadDistIn(roadGrid) {
   };
 }
 // metres to the town's paving (streets: filled as the town is built)
-function pavedDistIn(streets) {
+export function pavedDistIn(streets) {
   return (x, z) => {
     let best = Infinity;
     for (const st of streets) {

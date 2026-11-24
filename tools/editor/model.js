@@ -8,7 +8,7 @@
 //
 // Box ids never move, because looks hang off them (sandbag bulges, tiles): a removed box stays as a dead, buried
 // one in map.dormant and new ones go at the end.
-import { KIND, ROAD_HALF, liveMap, roadDistIn } from '../../shared/map.js';
+import { KIND, ROAD_HALF, liveMap, roadDistIn, pavedDistIn } from '../../shared/map.js';
 import { BRUSHES, pins, stroke, spline, bridgesOn, grade } from './roads.js';
 import { decodeMap } from '../../shared/mapfile.js';
 import { FLAG } from '../../shared/constants.js';
@@ -74,12 +74,12 @@ export function openBase(bytes) {
   const objects = objectsOf(D, { boxes: fixed });
   for (const o of objects.list) if (o.kind === 'house') o.shape = shapeOf(o.lists.buildings.map((i) => D.buildings[i]), o.boxes.map((id) => D.boxes[id]));
   const edits = Object.freeze({
-    gone: [], at: {}, added: [], strokes: [], roads: [], cut: [], paint: [],
+    gone: [], at: {}, added: [], strokes: [], roads: [], cut: [], paint: [], streets: [], unpave: [],
     flags: D.flags.map((f, i) => ({ from: i, x: f.x, z: f.z, title: f.title, level: false })),
     hqs: D.hqs.map((h) => ({ x: h.x, z: h.z })),
     spawns: D.vehicleSpawns.map((v, i) => ({ from: i, type: v.type, team: v.team, x: v.x, z: v.z, yaw: v.yaw, field: !!v.field })),
   });
-  return { bytes, hq, flag, edits, objects, roadCount: D.roads.length, live: liveMap(decodeMap(bytes)), biome: D.biome, seed: D.seed, boxCount: D.boxes.length, at: { flag: edits.flags, hq: edits.hqs, spawn: edits.spawns }, half: D.half };
+  return { bytes, hq, flag, edits, objects, roadCount: D.roads.length, streetCount: D.town?.streets.length ?? 0, live: liveMap(decodeMap(bytes)), biome: D.biome, seed: D.seed, boxCount: D.boxes.length, at: { flag: edits.flags, hq: edits.hqs, spawn: edits.spawns }, half: D.half };
 }
 
 // ---------------- operations ----------------
@@ -92,6 +92,7 @@ function home(origin, x, z) {
 // op: { do, kind: 'flag' | 'hq' | 'spawn', i, ... }
 //   move x z · turn yaw · home · remove · add x z (type team yaw) · set (title, level | type, team, field)
 export function applyOp(base, edits, op) {
+  if (op?.kind === 'road' && WAYS.has(op.do) && !op.path && !op.as) return clearWay(base, edits, applyOp(base, edits, { ...op, as: 'laid' }));
   if (!op || typeof op !== 'object' || !(Object.hasOwn(listOf, op.kind) || (op.kind === 'house' && op.do === 'add') || op.kind === 'ground' || op.kind === 'road' || op.kind === 'paint' || op.kind === 'batch')) refuse('no such thing to edit');
   const { kind } = op, key = listOf[kind] ?? 'added', list = (edits[key] ?? []).slice(), next = { ...edits, [key]: list };
   if (op?.kind === 'batch' && op.do === 'batch') {   // several at once, one step for undo
@@ -120,6 +121,7 @@ export function applyOp(base, edits, op) {
     if (edits.strokes.length >= 5000) refuse('5000 strokes is all a map takes');
     return { ...edits, strokes: [...edits.strokes, { tool: op.tool, pts, r: number(op.r, 'radius', 2, 60), amount: number(op.amount, 'amount', 0.05, 20) }] };
   }
+  if (op?.kind === 'road' && (op.street === true || /^(street|town):/.test(op.uid ?? ''))) return streetOp(base, edits, op);
   if (op?.kind === 'road') {   // add · set (new control points) · remove
     const ctrl = () => {
       if (!Array.isArray(op.ctrl) || op.ctrl.length < 2 || op.ctrl.length > 60) refuse('a road is 2 to 60 points');
@@ -285,8 +287,11 @@ function inField(D, x, z) {
     return Math.abs(a * p.ux + b * p.uz) < p.hx && Math.abs(b * p.ux - a * p.uz) < p.hz;
   });
 }
-function blocker(D, b) {
+function blocker(D, b, objects) {
   if (b.building >= 0) return 'a building';
+  const o = objects && b.id < objects.ofBox.length && objects.ofBox[b.id] >= 0 ? objects.list[objects.ofBox[b.id]] : null;
+  if (o?.special) return `the ${o.label.toLowerCase()}`;
+  if (o && ['structure', 'jetty', 'cable'].includes(o.kind)) return `${o.kind === 'cable' ? 'the ' : o.label.endsWith('s') ? '' : 'a '}${o.label.toLowerCase()} (${Math.round(Math.max(o.x1 - o.x0, o.z1 - o.z0))} m)`;
   if (b.kind === KIND.BRIDGE) return 'a bridge';
   if (b.tower !== undefined) return 'a radio mast';
   if (b.kind === KIND.SANDBAG) return 'sandbags';
@@ -306,6 +311,7 @@ export function compile(base, edits) {
   for (const k of ['bushes', 'props', 'wires', 'plots']) D[k].forEach((e, i) => { e[OWNER] = base.objects.of[k][i]; });
   D.roads.forEach((r, i) => { r[OWNER] = `base:${i}`; });   // (a split road's halves keep it: a spread copies symbols)
   groundAndRoads(D, base, edits, away);
+  paving(D, base, edits, away);
   const live = liveRoads(D, base);
   houses(D, { ...base, live }, edits, away);
   const changed = { flags: [], hqs: [] };
@@ -453,7 +459,7 @@ export function compile(base, edits) {
     if (hi > y + 0.45 || lo < y - 2) refuse(`${name(f)}: too steep (or level the ground)`);
     if (f.moved && inField(D, f.x, f.z)) refuse(`${name(f)}: in a field`);
     const hit = inWay(f.x, f.z, 0.9, 0.9);
-    if (hit) refuse(`${name(f)}: ${blocker(D, hit)} in the way`);
+    if (hit) refuse(`${name(f)}: ${blocker(D, hit, base.objects)} in the way`);
     const base0 = [[f.x - 0.72, y - 3, f.z - 0.72], [f.x + 0.72, y + 0.5, f.z + 0.72]], pole = [[f.x - 0.08, y + 0.5, f.z - 0.08], [f.x + 0.08, y + 8.6, f.z + 0.08]];
     let out = flags[f.i];
     if (out) {
@@ -527,7 +533,7 @@ export function compile(base, edits) {
       if (hi - lo > (v.type === VT.HELI ? 1.2 : 1.6) && !carried) refuse(`${what}: too steep`);
     }
     const hit = inWay(v.x, v.z, r.hw + 0.2, r.hl + 0.2, !!def.boat, hull(v, 0.2));
-    if (hit && !(carried && hit.kind === KIND.SANDBAG)) refuse(`${what}: ${blocker(D, hit)} in the way`);
+    if (hit && !(carried && hit.kind === KIND.SANDBAG)) refuse(`${what}: ${blocker(D, hit, base.objects)} in the way`);
     moved.forEach(({ v: q }, k) => {
       if (k === i || q.type === VT.GONDOLA) return;
       if (overlap(hull(v, 0.4), hull(q))) refuse(`${what}: another vehicle is parked there`);
@@ -573,7 +579,7 @@ export function compile(base, edits) {
 function liveRoads(D, base) {
   const grid = new Map();
   for (const p of D.roadPts) { const k = (Math.floor(p[0] / 8) + 64) * 256 + Math.floor(p[1] / 8) + 64; (grid.get(k) || grid.set(k, []).get(k)).push(p); }
-  return { roadDist: roadDistIn(grid), pavedDist: base.live.pavedDist };
+  return { roadDist: roadDistIn(grid), pavedDist: pavedDistIn(D.town?.streets ?? []) };
 }
 
 // roads taken away, brush strokes, new roads and bot paths: before anything else is placed, so it stands on them
@@ -591,7 +597,8 @@ function groundAndRoads(D, base, edits, away) {
   }
   if (!edits.strokes.length && !edits.roads.length) return;
   const dormant = new Set(D.dormant), scatterBox = new Set([...D.trees.map((t) => t.boxId), ...D.props.filter((p) => p.support < 0 && SCATTER.has(p.t)).map((p) => p.boxId)]);
-  const standing = D.boxes.filter((b) => !dormant.has(b.id) && !bury.has(b.id) && !scatterBox.has(b.id));
+  const aside = new Set(Object.keys(edits.at).flatMap((uid) => { const o = base.objects.byUid.get(uid); return o && o.kind !== 'house' ? o.boxes : []; }));
+  const standing = D.boxes.filter((b) => !dormant.has(b.id) && !bury.has(b.id) && !scatterBox.has(b.id) && !aside.has(b.id));
   const H0 = D.heights.slice();
   if (edits.strokes.length) {
     const held = pins(D, standing), natural = decodeMap(base.bytes).heights;
@@ -641,7 +648,7 @@ function groundAndRoads(D, base, edits, away) {
       const passed = new Set(r.base === undefined ? [] : base.live.roads[r.base].pts.flatMap(([x, z]) => standing.filter(hits(x, z, 1.5))));
       const hitAt = (x, z) => standing.find((b) => !passed.has(b) && hits(x, z)(b));
       const square = (x, z) => D.flags.some((f) => Math.hypot(f.x - x, f.z - z) < f.radius + 2) || D.hqs.some((h) => Math.hypot(h.x - x, h.z - z) < 20);   // open ground: a road runs into it
-      for (const [x, z] of pts) { if (square(x, z)) continue; const hit = hitAt(x, z); if (hit) refuse(`${name}: ${blocker(D, hit)} in the way`); }
+      for (const [x, z] of pts) { if (square(x, z)) continue; const hit = hitAt(x, z); if (hit) refuse(`${name}: ${blocker(D, hit, base.objects)} in the way`); }
       try { ({ spans, bridges } = bridgesOn(D, pts, addBox)); } catch (e) { refuse(`${name}: ${e.message}`); }
       grade(D, pts, spans, sites);
       const clear = (k, list, idOf) => list.forEach((e, i) => { if (!away.drop[k].has(i) && pts.some(([x, z]) => Math.abs(e.x - x) < ROAD_HALF + 1 && Math.abs(e.z - z) < ROAD_HALF + 1)) { away.drop[k].add(i); const id = idOf(e); if (id >= 0) bury.add(id); } });
@@ -671,8 +678,106 @@ function groundAndRoads(D, base, edits, away) {
   follow(D.wires, 'wires', () => []);
   follow(D.props.filter((p) => p.support < 0 && SCATTER.has(p.t)), 'none', (p) => [p.boxId]);
 }
-// a map's own road's points to edit it by, fitted to its line (worked out once per base), or why it can't be edited
 const FITS = new WeakMap();
+
+// What's small and stands in the way of a road or street laid or reshaped (crates, barrels, lamp posts, sandbags,
+// car wrecks: no house, nothing bigger than SMALL a side) moves out of it as part of the same edit: pushed square off
+// the line until it's clear (a move in edits.at the user can see and drag on), or taken away when there's no room
+// within PUSH. A fence is cut instead (the pieces the road crosses go: a gap). Trees, bushes and scatter the compile clears as it always did.
+const WAYS = new Set(['add', 'set', 'adopt']), SMALL = 8, PUSH = 8;
+function clearWay(base, before, edits) {
+  const ways = [...edits.roads.filter((r) => !r.path && !before.roads.includes(r)).map((r) => ({ pts: spline(r.ctrl), half: ROAD_HALF })),
+    ...edits.streets.filter((q) => !before.streets.includes(q)).map((q) => ({ pts: spline(q.ctrl), half: q.half }))];
+  if (!ways.length) return edits;
+  const segDist = (x, z, P) => {
+    let best = Infinity;
+    for (let i = 1; i < P.length; i++) {
+      const [ax, az] = P[i - 1], dx = P[i][0] - ax, dz = P[i][1] - az, L = dx * dx + dz * dz || 1, t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / L));
+      best = Math.min(best, Math.hypot(ax + dx * t - x, az + dz * t - z));
+    }
+    return best;
+  };
+  const others = [...edits.roads.filter((r) => !r.path).map((r) => ({ pts: spline(r.ctrl), half: ROAD_HALF })), ...edits.streets.map((q) => ({ pts: spline(q.ctrl), half: q.half }))];
+  const gone = new Set(edits.gone), at = { ...edits.at }, cut = new Set();
+  const moved = new Set(Object.keys(at)), dormant = new Set(base.live.dormant ?? []);
+  const B = base.live.boxes, ofBox = base.objects.ofBox, list = base.objects.list;
+  const small = (o) => ['prop', 'lamp', 'bags', 'structure'].includes(o.kind) && o.x1 - o.x0 <= SMALL && o.z1 - o.z0 <= SMALL && o.boxes.length
+    && !(o.kind === 'prop' && (o.lists.props ?? []).every((i) => SCATTER.has(base.live.props[i].t)));
+  // where it would stand, clear of every road and of what stands (its own boxes and whatever has moved aside)
+  const free = (o, cx, cz, rx, rz) => {
+    for (const w of others) if (segDist(cx, cz, w.pts) < w.half + 0.5 + Math.hypot(rx, rz)) return false;
+    if (base.live.roadDist(cx, cz) < ROAD_HALF + 0.5 + Math.max(rx, rz)) return false;
+    if (base.live.heightAt(cx, cz) < 0.4) return false;
+    for (const b of B) {
+      if (dormant.has(b.id)) continue;
+      const k = ofBox[b.id], q = k >= 0 ? list[k] : null;
+      if (q === o || (q && (gone.has(q.uid) || moved.has(q.uid)))) continue;
+      if (b.min[0] < cx + rx + 0.3 && b.max[0] > cx - rx - 0.3 && b.min[2] < cz + rz + 0.3 && b.max[2] > cz - rz - 0.3) return false;
+    }
+    return Math.abs(cx) < base.live.playBound - rx - 2 && Math.abs(cz) < base.live.playBound - rz - 2;
+  };
+  for (const o of list) {
+    if (gone.has(o.uid) || !small(o)) continue;
+    const a = at[o.uid] ?? { dx: 0, dz: 0, turns: 0 }, odd = (a.turns ?? 0) % 2;
+    const rx = (odd ? o.z1 - o.z0 : o.x1 - o.x0) / 2, rz = (odd ? o.x1 - o.x0 : o.z1 - o.z0) / 2;
+    const cx = (o.x0 + o.x1) / 2 + a.dx, cz = (o.z0 + o.z1) / 2 + a.dz;
+    const w = ways.find((q) => q.pts.some(([x, z]) => Math.abs(x - cx) < q.half + rx && Math.abs(z - cz) < q.half + rz));
+    if (!w) continue;
+    // square off the line at its nearest point, its own side first
+    let n = null, nd = Infinity;
+    for (let i = 1; i < w.pts.length; i++) {
+      const [ax, az] = w.pts[i - 1], dx = w.pts[i][0] - ax, dz = w.pts[i][1] - az, L = dx * dx + dz * dz || 1, t = Math.max(0, Math.min(1, ((cx - ax) * dx + (cz - az) * dz) / L));
+      const d = Math.hypot(ax + dx * t - cx, az + dz * t - cz);
+      if (d < nd) { nd = d; const l = Math.sqrt(L), side = (cx - ax) * -dz + (cz - az) * dx >= 0 ? 1 : -1; n = [-dz / l * side, dx / l * side]; }
+    }
+    let to = null;
+    const fence = !!(o.lists.fences ?? o.lists.posts);   // a fence: the road goes through, a gap where it crosses
+    for (const sgn of fence ? [] : [1, -1]) {
+      for (let d = 0.25; d <= PUSH && !to; d += 0.25) {
+        const x = cx + n[0] * sgn * d, z = cz + n[1] * sgn * d;
+        if (segDist(x, z, w.pts) >= w.half + 0.5 + Math.hypot(rx, rz) && free(o, x, z, rx, rz)) to = [Math.round((x - cx) * 4) / 4, Math.round((z - cz) * 4) / 4];
+      }
+      if (to) break;
+    }
+    if (to) { at[o.uid] = { ...a, dx: Math.round((a.dx + to[0]) * 4) / 4, dz: Math.round((a.dz + to[1]) * 4) / 4 }; moved.add(o.uid); }
+    else { gone.add(o.uid); delete at[o.uid]; cut.add(o.uid); }
+  }
+  return { ...edits, at, gone: [...gone] };
+}
+
+// The town's paving: its own streets (town:i, the square's round patches among them) taken away (unpave) or taken
+// over through points fitted to their line (adopt), and new streets laid (street:n, { ctrl, half }): paved lanes, not
+// roads (bots don't route along them; a road through town is paved where it's in it anyway).
+function streetOp(base, edits, op) {
+  const ctrl = () => {
+    if (!Array.isArray(op.ctrl) || op.ctrl.length < 2 || op.ctrl.length > 60) refuse('a street is 2 to 60 points');
+    return op.ctrl.map((p) => [number(p?.[0], 'x'), number(p?.[1], 'z')]);
+  };
+  const mine = edits.streets.findIndex((q) => q.uid === op.uid), k = /^town:(\d+)$/.exec(op.uid ?? '')?.[1];
+  const theirs = () => { if (k === undefined || Number(k) >= base.streetCount || edits.unpave.includes(Number(k))) refuse('no such street'); return Number(k); };
+  const fresh = () => {
+    if (!base.live.town) refuse('this map has no town for a street');
+    if (edits.streets.length >= 60) refuse('60 new streets is all a map takes');
+    return `street:${edits.streets.reduce((m, q) => Math.max(m, Number(q.uid.slice(7)) + 1), 0)}`;
+  };
+  if (op.do === 'add') return { ...edits, streets: [...edits.streets, { uid: fresh(), ctrl: ctrl(), half: op.half === undefined ? 2 : number(op.half, 'half its width', 1, 6), ...(op.base === undefined ? {} : { base: Number.isInteger(op.base) && op.base >= 0 && op.base < base.streetCount ? op.base : refuse('a street of the town’s that isn’t one') }) }] };
+  if (op.do === 'set') { if (mine < 0) refuse('no such street'); return { ...edits, streets: edits.streets.map((q, i) => (i === mine ? { ...q, ctrl: ctrl() } : q)) }; }
+  if (op.do === 'remove') return mine >= 0 ? { ...edits, streets: edits.streets.filter((_, i) => i !== mine) } : { ...edits, unpave: [...edits.unpave, theirs()] };
+  if (op.do === 'adopt') {
+    const i = theirs(), fit = streetFit(base, i);
+    if (typeof fit === 'string') refuse(fit);
+    const st = base.live.town.streets[i];
+    return { ...edits, unpave: [...edits.unpave, i], streets: [...edits.streets, { uid: fresh(), ctrl: op.ctrl === undefined ? fit.map((p) => p.slice()) : ctrl(), half: st.half, base: i }] };
+  }
+  return refuse('no such operation');
+}
+export function streetFit(base, i) {
+  const fits = FITS.get(base) ?? FITS.set(base, new Map()).get(base), key = `town:${i}`;
+  if (!fits.has(key)) { const st = base.live.town.streets[i]; fits.set(key, st.pts.length < 2 ? 'a patch of the square’s paving: it can be taken away' : fitCtrl(st.pts)); }
+  return fits.get(key);
+}
+
+// a map's own road's points to edit it by, fitted to its line (worked out once per base), or why it can't be edited
 export function roadFit(base, i) {
   const fits = FITS.get(base) ?? FITS.set(base, new Map()).get(base);
   if (!fits.has(i)) {
@@ -707,6 +812,42 @@ function fitCtrl(pts) {
   let c = ctrl();
   while (c.length > 60) c = c.filter((_, i) => i % 2 === 0 || i === c.length - 1);
   return c;
+}
+// the town's streets: those taken away go (their points out of the road-distance index), new ones are laid along
+// their spline, keeping clear of what stands and clearing trees, bushes and scatter as a road does
+function paving(D, base, edits, away) {
+  if (!D.town) return;
+  D.town.streets.forEach((st, i) => { st[OWNER] = `town:${i}`; });
+  if (!edits.unpave.length && !edits.streets.length) return;
+  const { bury } = away, gone = new Set(edits.unpave.map((i) => D.town.streets[i]));
+  if (gone.size) {
+    const kept = new Set(D.town.streets.filter((st) => !gone.has(st)).flatMap((st) => st.pts.map((p) => p.join())));
+    const lose = new Set([...gone].flatMap((st) => st.pts.map((p) => p.join())).filter((k) => !kept.has(k)));
+    D.roadPts = D.roadPts.filter((p) => !lose.has(p.join()));
+    D.town.streets = D.town.streets.filter((st) => !gone.has(st));
+  }
+  const dormant = new Set(D.dormant), scatterBox = new Set([...D.trees.map((t) => t.boxId), ...D.props.filter((p) => p.support < 0 && SCATTER.has(p.t)).map((p) => p.boxId)]);
+  const aside = new Set(Object.keys(edits.at).flatMap((uid) => { const o = base.objects.byUid.get(uid); return o && o.kind !== 'house' ? o.boxes : []; }));
+  const standing = D.boxes.filter((b) => !dormant.has(b.id) && !bury.has(b.id) && !scatterBox.has(b.id) && b.kind !== KIND.BRIDGE && !aside.has(b.id));
+  const town = D.town, ground = (x, z) => sample(D, D.heights, x, z);
+  const hits = (x, z, h) => (b) => b.min[0] < x + h && b.max[0] > x - h && b.min[2] < z + h && b.max[2] > z - h && b.max[1] > ground(x, z) + 0.2;
+  for (const s of edits.streets) {
+    const name = `new street ${s.uid.slice(7)}`, pts = spline(s.ctrl), h = s.half;
+    if (pts.some(([x, z]) => Math.hypot(x - town.x, z - town.z) > town.r + 6)) refuse(`${name}: it leaves the town (a road goes further)`);
+    if (D.town.streets.length >= 100) refuse('100 streets is all a town takes');
+    // a town street taken over: what its old line already ran past isn't in its way
+    const passed = new Set(s.base === undefined ? [] : base.live.town.streets[s.base].pts.flatMap(([x, z]) => standing.filter(hits(x, z, h + 1.5))));
+    for (const [x, z] of pts) { const hit = standing.find((b) => !passed.has(b) && hits(x, z, h)(b)); if (hit) refuse(`${name}: ${blocker(D, hit, base.objects)} in the way`); }
+    const near = (ex, ez) => pts.some(([x, z]) => Math.abs(ex - x) < h + 1 && Math.abs(ez - z) < h + 1);
+    const clear = (k, list, idOf) => list.forEach((e, i) => { if (!away.drop[k].has(i) && near(e.x, e.z)) { away.drop[k].add(i); const id = idOf(e); if (id >= 0) bury.add(id); } });
+    clear('trees', D.trees, (t) => t.boxId);
+    clear('bushes', D.bushes, () => -1);
+    D.props.forEach((p, i) => { if (p.support < 0 && SCATTER.has(p.t) && !away.drop.props.has(i) && near(p.x, p.z)) { away.drop.props.add(i); if (p.boxId >= 0) bury.add(p.boxId); } });
+    const st = { pts: pts.map(([x, z]) => [Math.round(x * 100) / 100, Math.round(z * 100) / 100]), half: h };
+    st[OWNER] = s.uid;
+    D.town.streets.push(st);
+    D.roadPts.push(...st.pts.map((p) => p.slice()));
+  }
 }
 function sample(D, H, x, z) {
   const N = D.res + 1, C = D.cell, half = D.half;
@@ -831,6 +972,12 @@ export function readEdits(base, v) {
       named.add(r.uid);
       return { ...applyOp(base, { ...base.edits, roads: [] }, { do: 'add', kind: 'road', ctrl: r.ctrl, path: r.path, infantry: r.infantry, track: r.track, base: r.base }).roads[0], uid: r.uid };
     }),
+    streets: v?.streets === undefined ? [] : list('streets', 0, 60, (q) => {
+      if (!/^street:\d{1,6}$/.test(q?.uid) || named.has(q.uid)) refuse('streets: a new street that isn’t one');
+      named.add(q.uid);
+      return { ...streetOp(base, { ...base.edits, streets: [] }, { do: 'add', kind: 'road', street: true, ctrl: q.ctrl, half: q.half, base: q.base }).streets[0], uid: q.uid };
+    }),
+    unpave: v?.unpave === undefined ? [] : list('unpave', 0, 100, (i) => { if (!Number.isInteger(i) || i < 0 || i >= base.streetCount || named.has(`unpave${i}`)) refuse('unpave: not a street of the town’s, or twice'); named.add(`unpave${i}`); return i; }),
     cut: list('cut', 0, 1000, (i) => { if (!Number.isInteger(i) || i < 0 || i >= base.roadCount || named.has(`cut${i}`)) refuse('cut: not a road of the base’s, or twice'); named.add(`cut${i}`); return i; }),
     at: (() => {
       if (!v?.at || typeof v.at !== 'object' || Array.isArray(v.at)) refuse('at: not a table');

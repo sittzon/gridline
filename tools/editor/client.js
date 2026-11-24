@@ -190,6 +190,8 @@ const roadBox = section('Roads');
 const roadRow = el('div', { className: 'grid' }, roadBox);
 button('New road', () => startRoad(false), roadRow, 'ed-road');
 button('New bot path', () => startRoad(true), roadRow, 'ed-path');
+button('New street', () => startRoad('street'), roadRow, 'ed-street');
+row(roadBox, el('span', { className: 'info', textContent: 'street width' }), el('input', { id: 'ed-street-w', type: 'number', min: 2, max: 12, step: 0.5, value: 4 }));
 const routesIn = el('input', { id: 'ed-routes', type: 'checkbox', onchange() { this.blur(); refresh(); } });
 el('label', { className: 'check' }, roadBox, [routesIn, 'Show the bots’ routes']);
 button('Test with bots', runTrial, roadBox, 'ed-trial');
@@ -212,7 +214,7 @@ const undoBtn = button('Undo', () => step('undo'), histRow, 'ed-undo'), redoBtn 
 const help = el('details', { className: 'keys' }, panel);
 el('summary', { textContent: 'Keys' }, help);
 for (const line of ['Click anything to pick it · Del takes it away', 'Shift-click: several; Del or a drag acts on them all', 'Drag: move (Shift: fine) · arrows on it: one axis · white knob: turn (a house: 15°, Shift 1°)', 'Houses move by metres, R turns a quarter; the oil field, fort, radar and jetties by 2.5 m', 'Right-drag: look · Alt-drag or middle: orbit', 'W A S D fly · Q E down, up · Shift faster', 'Wheel: forward · F frame · click the overview to jump',
-  'Arrow keys nudge 1 m · R turn (Shift: back)', 'H home · Del remove · Esc cancel', 'Ctrl/Cmd Z undo, Shift redo · Ctrl/Cmd S save', 'Ground: pick a brush, drag on the land', 'Roads: click points, Enter finishes, Backspace takes one off']) el('div', { textContent: line }, help);
+  'Arrow keys nudge 1 m · R turn (Shift: back)', 'H home · Del remove · Esc cancel', 'Ctrl/Cmd Z undo, Shift redo · Ctrl/Cmd S save', 'Ground: pick a brush, drag on the land', 'Roads and streets: click points, Enter finishes, Backspace takes one off']) el('div', { textContent: line }, help);
 
 function fillOpen() {
   if (!catalog?.ok) return;
@@ -254,7 +256,7 @@ function fillPicked() {
   const what = kind === 'object' || kind === 'road' ? '' : kind === 'flag' ? `Flag ${o.letter}` : kind === 'hq' ? `${TEAMS[i]}’s HQ` : `${TEAMS[o.team]}’s ${TYPE.get(o.type).name.toLowerCase()}`;
   if (kind !== 'object') el('div', { id: 'ed-what', className: 'what', textContent: what }, pickBox);
   if (kind === 'road') {
-    el('div', { id: 'ed-what', className: 'what', textContent: o.path ? 'Bot path' : o.track ? 'Track' : o.infantry ? 'Footpath' : 'Road' }, pickBox);
+    el('div', { id: 'ed-what', className: 'what', textContent: o.street ? (o.pts.length < 2 ? 'Paving of the square' : 'Street') : o.path ? 'Bot path' : o.track ? 'Track' : o.infantry ? 'Footpath' : 'Road' }, pickBox);
     el('div', { className: 'info', textContent: o.ctrl || o.fit ? 'drag its points' : o.fixed ?? 'the map’s own' }, pickBox);
     button('Remove', remove, el('div', { className: 'grid' }, pickBox), 'ed-remove');
     return;
@@ -371,17 +373,23 @@ function placingOp() {
 function aimPlacing() { if (placing?.at) ask(placing, placingOp()); }
 function startBrush(tool) { cancel(); brush = { tool, at: null, pts: null }; picked = null; refresh(); }
 // a road's points moved: a new road's set again; a map's own becomes a new road through them (its first drag)
-function roadOp(d) { return { do: d.road.startsWith('base:') ? 'adopt' : 'set', kind: 'road', uid: d.road, ctrl: d.ctrl }; }
+// (a town street: the same, as street:n)
+function roadOp(d) { return { do: /^(base|town):/.test(d.road) ? 'adopt' : 'set', kind: 'road', uid: d.road, ctrl: d.ctrl }; }
 function roadPick(d) {
-  if (!d.road.startsWith('base:')) return undefined;
-  const n = objs.roads.reduce((m, r) => (/^road:\d+$/.test(r.id) ? Math.max(m, Number(r.id.slice(5)) + 1) : m), 0);
-  return { kind: 'road', uid: `road:${n}` };
+  const stem = d.road.startsWith('base:') ? 'road' : d.road.startsWith('town:') ? 'street' : null;
+  if (!stem) return undefined;
+  const re = new RegExp(`^${stem}:(\\d+)$`), n = objs.roads.reduce((m, r) => (re.test(r.id) ? Math.max(m, Number(re.exec(r.id)[1]) + 1) : m), 0);
+  return { kind: 'road', uid: `${stem}:${n}` };
 }
-function startRoad(path) { cancel(); drawing = { path, ctrl: [], at: null }; picked = null; say(path ? 'Click the ground for each point of the path; Enter to finish' : 'Click the ground for each point of the road; Enter to finish', false); refresh(); }
+function startRoad(mode) {   // false: a road · true: a bot path · 'street': a paved street in the town
+  cancel(); drawing = { path: mode === true, street: mode === 'street', ctrl: [], at: null }; picked = null;
+  say(`Click the ground for each point of the ${mode === 'street' ? 'street (inside the town)' : mode ? 'path' : 'road'}; Enter to finish`, false); refresh();
+}
 function finishRoad() {
   const d = drawing;
-  if (!d || d.ctrl.length < 2) return say('A road needs at least two points', true);
-  drawing = null;
+  if (!d || d.ctrl.length < 2) return say(`A ${d?.street ? 'street' : 'road'} needs at least two points`, true);
+  drawing = null; say('');
+  if (d.street) return edit({ do: 'add', kind: 'road', street: true, ctrl: d.ctrl, half: (Number(document.querySelector('#ed-street-w').value) || 4) / 2 }, null);
   edit({ do: 'add', kind: 'road', ctrl: d.ctrl, path: d.path }, null);
 }
 function runTrial() {
@@ -511,7 +519,7 @@ function draw() {
   }
   const line = (pts, y = 0.3) => { let d = '', pen = false; for (const [x, z] of pts) { const p = view.project(x, groundY(x, z) + y, z); if (p) d += `${pen ? 'L' : 'M'}${p.x.toFixed(1)} ${p.y.toFixed(1)}`; pen = !!p; } return d; };
   if (objs?.roads) {
-    for (const r of objs.roads) if (r.path || same(picked, { kind: 'road', uid: r.id }) || same(hover, { kind: 'road', uid: r.id })) rings.push([line(r.pts), same(picked, { kind: 'road', uid: r.id }) ? (drag?.road === r.id && drag.moved ? 'hover road' : 'pick road') : r.path ? 'path' : 'hover']);
+    for (const r of objs.roads) if (r.path || same(picked, { kind: 'road', uid: r.id }) || same(hover, { kind: 'road', uid: r.id })) rings.push([r.pts.length === 1 ? ringPath(r.pts[0][0], r.pts[0][1], r.half) : line(r.pts), same(picked, { kind: 'road', uid: r.id }) ? (drag?.road === r.id && drag.moved ? 'hover road' : 'pick road') : r.path ? 'path' : 'hover']);
     if (routesIn.checked) for (const q of objs.routes) if (q.pts) rings.push([line(q.pts, 0.6 + q.team * 0.3), `route t${q.team}`]);
     const p = picked?.kind === 'road' && roadOf(picked.uid), dragged = drag?.road && drag.moved && drag.road === picked?.uid;
     if (dragged) rings.push([line(spline(drag.ctrl)), drag.why ? 'bad road' : 'pick road']);   // where it will run (the old line stays under it)
@@ -573,11 +581,15 @@ function pickAt(x, y) {
   if (own < 0) m.plots.forEach((q, i) => { const a = at[0] - q.x, b = at[2] - q.z; if (objs.plots[i] >= 0 && Math.abs(a * q.ux + b * q.uz) < q.hx && Math.abs(b * q.ux - a * q.uz) < q.hz) own = objs.plots[i]; });
   if (own >= 0) return { kind: 'object', uid: objs.uids[own] };
   // a road: near enough its line
-  let road = null, rd = 3;
-  for (const r of objs.roads) for (let k = 1; k < r.pts.length; k++) {
-    const [ax, az] = r.pts[k - 1], [bx, bz] = r.pts[k], dx = bx - ax, dz = bz - az, L = dx * dx + dz * dz || 1;
-    const t = Math.max(0, Math.min(1, ((at[0] - ax) * dx + (at[2] - az) * dz) / L)), d = hypot(ax + dx * t - at[0], az + dz * t - at[2]);
-    if (d < rd) { rd = d; road = r.id; }
+  let road = null, rd = 3;   // (a street: from its kerb, so a wide one or the square's paving is picked anywhere on it)
+  for (const r of objs.roads) {
+    const off = r.street ? r.half - 2 : 0;
+    if (r.pts.length === 1) { const d = hypot(r.pts[0][0] - at[0], r.pts[0][1] - at[2]) - off; if (d < rd) { rd = d; road = r.id; } }
+    for (let k = 1; k < r.pts.length; k++) {
+      const [ax, az] = r.pts[k - 1], [bx, bz] = r.pts[k], dx = bx - ax, dz = bz - az, L = dx * dx + dz * dz || 1;
+      const t = Math.max(0, Math.min(1, ((at[0] - ax) * dx + (at[2] - az) * dz) / L)), d = hypot(ax + dx * t - at[0], az + dz * t - at[2]) - off;
+      if (d < rd) { rd = d; road = r.id; }
+    }
   }
   return road ? { kind: 'road', uid: road } : null;
 }

@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { connect } from 'node:net';
 import { request } from 'node:http';
 import { saveLevel } from '../tools/save-map.js';
-import { openBase, applyOp, compile, readEdits, Refused, roadFit } from '../tools/editor/model.js';
+import { openBase, applyOp, compile, readEdits, Refused, roadFit, streetFit } from '../tools/editor/model.js';
 import { Doc, projectFileOf } from '../tools/editor/document.js';
 import { createEditor, TOKEN_HEADER } from '../tools/editor/server.js';
 import { checkMap } from '../server/mapcheck.js';
@@ -424,6 +424,53 @@ test('a map’s own road made editable: the same line and junctions, then its po
   assert.match(roadFit(A, g), /gorge/);
   assert.throws(() => applyOp(A, A.edits, { do: 'adopt', kind: 'road', uid: `base:${g}` }), /gorge/);
   assert.throws(() => applyOp(base, e, { do: 'adopt', kind: 'road', uid: `base:${i}` }), /no such road/);
+});
+
+test('the town’s streets: taken away, reshaped by their points, new ones laid; projects keep them', () => {
+  const { bytes, key } = saveLevel('east-glen', 'streets'), base = openBase(bytes), B = decodeMap(bytes), T = B.town;
+  const playable = (e) => { const D = compile(base, e); D.level = key; const u = encodeMap(D); assert.equal(checkMap(() => decodeMap(u), key), null); return decodeMap(u); };
+  const lane = T.streets.findIndex((st) => st.pts.length > 4), patch = T.streets.findIndex((st) => st.pts.length === 1);
+  for (const i of [lane, patch]) {   // taken away: its paving and its points in the road-distance index go
+    const M = playable(applyOp(base, base.edits, { do: 'remove', kind: 'road', uid: `town:${i}` }));
+    assert.equal(M.town.streets.length, T.streets.length - 1);
+    assert.ok(M.roadPts.length < B.roadPts.length);
+  }
+  assert.match(streetFit(base, patch), /square/);
+  const fit = streetFit(base, lane), k = fit.length >> 1, moved = fit.map((p, j) => (j === k ? [p[0] + 1.5, p[1] + 1.5] : p.slice()));
+  let e = applyOp(base, base.edits, { do: 'adopt', kind: 'road', uid: `town:${lane}`, ctrl: moved });   // its first drag
+  assert.deepEqual([e.unpave, e.streets[0].uid, e.streets[0].half], [[lane], 'street:0', T.streets[lane].half]);
+  const M = playable(e), st = M.town.streets.at(-1);
+  assert.ok(st.pts.some((q) => Math.hypot(q[0] - moved[k][0], q[1] - moved[k][1]) < 0.5), 'it runs through the dragged point');
+  for (const p of T.streets[lane].pts.slice(0, -1)) assert.ok(Math.min(...st.pts.map((q) => Math.hypot(q[0] - p[0], q[1] - p[1]))) < 2.5, 'and keeps to its line elsewhere');
+  // a new street in the town; one that leaves it is refused
+  e = applyOp(base, e, { do: 'add', kind: 'road', street: true, ctrl: [[T.x - 10, T.z + T.r - 8], [T.x + 10, T.z + T.r - 8]], half: 2.5 });
+  assert.equal(playable(e).town.streets.length, T.streets.length + 1);
+  assert.deepEqual(readEdits(base, structuredClone(e)), e);
+  assert.throws(() => compile(base, applyOp(base, base.edits, { do: 'add', kind: 'road', street: true, ctrl: [[T.x, T.z], [T.x + T.r + 30, T.z]] })), /leaves the town/);
+  const old = structuredClone(base.edits); delete old.streets; delete old.unpave;   // a project from before streets
+  assert.deepEqual(readEdits(base, old), base.edits);
+});
+
+test('small things in a new road’s or street’s way move aside (fences get a gap); big ones still refuse', () => {
+  const { bytes, key } = saveLevel('east-glen', 'way'), base = openBase(bytes), B = decodeMap(bytes);
+  const playable = (e) => { const D = compile(base, e); D.level = key; const u = encodeMap(D); assert.equal(checkMap(() => decodeMap(u), key), null); return decodeMap(u); };
+  const of = (kind, label) => base.objects.list.filter((o) => o.kind === kind && (!label || label.test(o.label)) && o.boxes.length);
+  const across = (o) => { const x = (o.x0 + o.x1) / 2, z = (o.z0 + o.z1) / 2; return [[x - 25, z + 0.3], [x + 25, z - 0.3]]; };
+  for (const [kind, label] of [['prop', /Crate|Barrel|Hedgehog|Car/], ['bags', null], ['lamp', null], ['prop', /Fence/]]) {
+    let done = false;
+    for (const o of of(kind, label)) {   // the first that sits where a straight road could otherwise go
+      if (!base.live.flags.every((f) => Math.hypot(f.x - (o.x0 + o.x1) / 2, f.z - (o.z0 + o.z1) / 2) > 30)) continue;
+      let e;
+      try { e = applyOp(base, base.edits, { do: 'add', kind: 'road', ctrl: across(o) }); playable(e); } catch (err) { if (!(err instanceof Refused)) throw err; continue; }
+      assert.ok(e.at[o.uid] || e.gone.includes(o.uid), `${o.label}: out of the way`);
+      if (/Fence/.test(o.label)) assert.ok(e.gone.includes(o.uid), 'a fence is cut, not shoved');
+      assert.throws(() => compile(base, applyOp(base, base.edits, { do: 'add', kind: 'road', ctrl: across(o), as: 'laid' })), Refused, `${o.label}: it was in the way`);
+      done = true; break;
+    }
+    assert.ok(done, `a ${label ?? kind} to lay a road through`);
+  }
+  const house = of('house')[3];   // a building still refuses
+  assert.throws(() => compile(base, applyOp(base, base.edits, { do: 'add', kind: 'road', ctrl: across(house) })), /a building in the way/);
 });
 
 test('a new road through trees takes their trunks too: no collider is left where nothing is drawn', () => {
