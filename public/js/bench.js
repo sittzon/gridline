@@ -30,7 +30,9 @@
 // what its pixel shading costs) and 'terrainWetSwap' (the terrain with or
 // without its puddle code, whichever the weather doesn't call for: what the split saves), 'lights' (no point or spot
 // lights), 'lightGridOff' (every pixel visits every light: the light grid's saving, as a negative cost) and
-// 'cellOrder' (the building cells in map order instead of nearest first: likewise).
+// 'cellOrder' (the building cells in map order instead of nearest first: likewise), 'noPrepass' (no depth pre-pass
+// for the buildings: likewise) and 'staticShade' (the buildings drawn with a trivial shader: what their pixel shading
+// costs).
 export const BENCH_PASSES = ['shadow', 'terrain', 'static', 'props', 'dynamic', 'chars', 'foliage', 'grass', 'clouds', 'sky', 'water', 'particles', 'rain', 'post', 'composite2'];
 
 export function benchViews(map) {

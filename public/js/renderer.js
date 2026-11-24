@@ -2039,6 +2039,17 @@ export class Renderer {
     gl.viewport(0, 0, this.w, this.h);
     gl.clearColor(0.5, 0.6, 0.7, 1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    // Depth first: the buildings drawn once with a shader that writes only depth, before anything is shaded - each
+    // pixel then runs the costly material shader for the one surface it shows: not for every floor, partition and
+    // roof layer behind a wall (they were shaded and then covered: in a town street the buildings' pass cost several
+    // times its pixels), nor for the ground behind the houses
+    if (!sk.static && !sk.staticShade && !sk.noPrepass && this.staticBoxesView.count) {
+      this.pmark('prepass');
+      gl.colorMask(false, false, false, false);
+      P.boxD.use().m4('uViewProj', this.viewProj).f('uSway', 0); this.drawBoxes(P.boxD, this.staticBoxesView);
+      gl.colorMask(true, true, true, true);
+      this.pmark('terrain');
+    }
     gl.enable(gl.CULL_FACE);
 
     if (!this.padData) {   // vehicle depots: (x, z, yaw, type) - asphalt bays, helipads (terrain decals)
@@ -2074,8 +2085,10 @@ export class Renderer {
     }
 
     this.pmark('static');
-    P.box.use(); this.setCommon(P.box, this.viewProj);
-    if (!sk.static) { this.drawBoxes(P.box, this.staticBoxesView); this.drawBoxes(P.box, this.staticBags); this.drawBoxes(P.box, this.staticBagsLo); }
+    P.box.use(); this.setCommon(P.box, this.viewProj); P.box.f('uSway', 0);
+    if (sk.staticShade) {   // BF.bench 'staticShade': the same boxes with a trivial shader (what their pixel shading costs)
+      P.boxD.use().m4('uViewProj', this.viewProj); this.drawBoxes(P.boxD, this.staticBoxesView); P.box.use();
+    } else if (!sk.static) { this.drawBoxes(P.box, this.staticBoxesView); this.drawBoxes(P.box, this.staticBags); this.drawBoxes(P.box, this.staticBagsLo); }
     if (!sk.props) {
       for (const name in this.propSets) { P.box.f('uSway', name === 'fern' ? 1 : 0); this.drawBoxes(P.box, this.propSets[name]); }
       P.box.f('uSway', 0);
