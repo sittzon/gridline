@@ -36,7 +36,7 @@ import { PAINTS } from './paint.js';
 const ROOT = fileURLToPath(new URL('../..', import.meta.url)), HERE = fileURLToPath(new URL('.', import.meta.url));
 export const TOKEN_HEADER = 'x-gridline-editor';
 const BODY_MAX = 16 * 1024;
-const PAGE = new Map([['client.js', 'text/javascript; charset=utf-8'], ['view.js', 'text/javascript; charset=utf-8'], ['editor.css', 'text/css; charset=utf-8']]);
+const PAGE = new Map([['client.js', 'text/javascript; charset=utf-8'], ['view.js', 'text/javascript; charset=utf-8'], ['spline.js', 'text/javascript; charset=utf-8'], ['editor.css', 'text/css; charset=utf-8']]);
 const HEADERS = {
   'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Cross-Origin-Opener-Policy': 'same-origin', 'X-Frame-Options': 'DENY',
   'Content-Security-Policy': "default-src 'self'; connect-src 'self' ws:; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; worker-src 'self'; frame-ancestors 'none'",

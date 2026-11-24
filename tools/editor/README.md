@@ -29,7 +29,7 @@ From another machine: `ssh -L 8092:127.0.0.1:8092 that-host`.
 | Oil field, fort, radar station, jetty | move in whole 2.5 m cells, taking the ground they stand on with them, copied cell for cell and blended in over 6 m; the land they leave stays as it was. The oil field's export pipeline makes it up to 190 m long, so it fits in few places |
 | Masts, cable cars, fields, pistes | stay where they are (a mast's fall paths and a cable car's pylon clearances were worked out over the land round them); they can be taken away |
 | Ground | brushes: raise, lower (below 0 is water: the sea is one plane), smooth, flatten, restore (back to the base's ground). What stands holds the ground under it (bridges too); a brush over a road reshapes the road with it; trees and scatter follow the ground (`roads.js`) |
-| Road | click its points, Enter: a Catmull-Rom line through them, graded like the generator's (13%), bridged where it crosses water (the generator's bridge builder, rewritten over map data), joined to a road it starts or ends on (that road is split there) or to a flag whose square it reaches. Its points drag; the map's own roads can be taken away (their bridges with them), or made editable (Edit points: taken away and drawn again as a new road through points fitted to the old line, its ends kept on their junctions or flags; what the old line ran past doesn't count as in its way; not the alpine gorge's tracks, nor a bridge over dry ground). A flag left without a road is joined to the nearest |
+| Road | click its points, Enter: a Catmull-Rom line through them, graded like the generator's (13%), bridged where it crosses water (the generator's bridge builder, rewritten over map data), joined to a road it starts or ends on (that road is split there) or to a flag whose square it reaches. Its points drag; the map's own roads can be taken away (their bridges with them), or edited by their points too (picked, they show points fitted to their line; the first drag takes the road away and draws it again as a new road through them, its ends kept on their junctions or flags; what the old line ran past doesn't count as in its way; not the alpine gorge's tracks, nor a bridge over dry ground). A flag left without a road is joined to the nearest |
 | Bot path | a road nobody sees (`road.path`): bots route along it, nothing is drawn or graded |
 | Test with bots | a 3-minute battle of 16 bots on the map as it is, in a worker thread (a second or two): where they got stuck, which flags they took, which bridges were driven over (`trial.js`). Show the bots' routes draws each HQ's way to each flag |
 | Trees, bushes, props | put down one at a time, scattered with a brush (seeded by the stroke: the same stroke gives the same trees), or erased (one kind, or every kind). Each is the generator's own: a tree's trunk collider as it makes one, a prop copied from one it placed, collider and all (`paint.js`). Painted things are erased with the eraser, not picked |
@@ -64,7 +64,7 @@ Tests: `test/editor.test.js` (in `npm test`). The house-moving spike that preced
 
 ## Not done
 
-- When a map's own road is moved off its line (Edit points), its old graded ground stays; and a "follow the land"
+- When a map's own road is moved off its line, its old graded ground stays; and a "follow the land"
   mode for new roads (they go straight through their points).
 - Moving masts and cable cars, fields and pistes (they can be taken away).
 - Picking a painted tree or prop on its own (the eraser takes them away).

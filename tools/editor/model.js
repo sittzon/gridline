@@ -133,15 +133,14 @@ export function applyOp(base, edits, op) {
       return { ...edits, roads: [...edits.roads, { uid: `road:${n}`, ctrl: ctrl(), ...flagsOf() }] };
     }
     const mine = edits.roads.findIndex((r) => r.uid === op.uid);
-    if (op.do === 'adopt') {   // a map's own road made one of the new ones: taken away, and drawn again through points fitted to its line
-      const k = /^base:(\d+)$/.exec(op.uid)?.[1], r = k === undefined ? null : base.live.roads[Number(k)];
-      if (!r || Number(k) >= base.roadCount || edits.cut.includes(Number(k))) refuse('no such road');
-      if (r.path) refuse('a bot path of the map’s own: take it away and draw it again');
-      if (r.from === 'gorge') refuse('the gorge’s tracks go with its bridges: they stay as they are (they can be taken away)');
+    if (op.do === 'adopt') {   // a map's own road made one of the new ones: taken away, and drawn again through points fitted to its line (or the ones given: its first drag)
+      const k = /^base:(\d+)$/.exec(op.uid)?.[1];
+      if (k === undefined || Number(k) >= base.roadCount || edits.cut.includes(Number(k))) refuse('no such road');
+      const fit = roadFit(base, Number(k));
+      if (typeof fit === 'string') refuse(fit);
       if (edits.roads.length >= 100) refuse('100 new roads is all a map takes');
-      if (r.spans.some(([a, b]) => base.live.heightAt(...r.pts[(a + b) >> 1]) >= 0.5)) refuse('its bridge crosses dry ground, and a new road only bridges water: it stays as it is');
-      const n = edits.roads.reduce((m, q) => Math.max(m, Number(q.uid.slice(5)) + 1), 0);
-      const road = { uid: `road:${n}`, ctrl: fitCtrl(r.pts), path: false, infantry: !!r.infantry, base: Number(k) };
+      const r = base.live.roads[Number(k)], n = edits.roads.reduce((m, q) => Math.max(m, Number(q.uid.slice(5)) + 1), 0);
+      const road = { uid: `road:${n}`, ctrl: op.ctrl === undefined ? fit.map((p) => p.slice()) : ctrl(), path: false, infantry: !!r.infantry, base: Number(k) };
       if (r.track) road.track = true;
       return { ...edits, cut: [...edits.cut, Number(k)], roads: [...edits.roads, road] };
     }
@@ -672,6 +671,20 @@ function groundAndRoads(D, base, edits, away) {
   follow(D.wires, 'wires', () => []);
   follow(D.props.filter((p) => p.support < 0 && SCATTER.has(p.t)), 'none', (p) => [p.boxId]);
 }
+// a map's own road's points to edit it by, fitted to its line (worked out once per base), or why it can't be edited
+const FITS = new WeakMap();
+export function roadFit(base, i) {
+  const fits = FITS.get(base) ?? FITS.set(base, new Map()).get(base);
+  if (!fits.has(i)) {
+    const r = base.live.roads[i];
+    fits.set(i, r.path ? 'a bot path of the map’s own: take it away and draw it again'
+      : r.from === 'gorge' ? 'the gorge’s tracks go with its bridges: they stay as they are (they can be taken away)'
+        : r.spans.some(([a, b]) => base.live.heightAt(...r.pts[(a + b) >> 1]) >= 0.5) ? 'its bridge crosses dry ground, and a new road only bridges water: it stays as it is'
+          : fitCtrl(r.pts));
+  }
+  return fits.get(i);
+}
+
 // control points for a line of road points: from a coarse Douglas-Peucker cut, the point the spline misses most is
 // added until it keeps within 0.75 m of the line (at most 60)
 function fitCtrl(pts) {

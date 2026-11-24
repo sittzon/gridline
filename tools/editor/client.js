@@ -1,6 +1,7 @@
 // The editor's page, over the game's own page: the game's client draws the map this editor's server sends it; this
 // flies the camera, turns gestures into operations and asks the server to carry them out.
 import { View } from '/editor/view.js';
+import { spline } from '/editor/spline.js';
 import { frameAbout, toWorldX, toWorldZ } from '/shared/frames.js';
 
 const { PI, sin, cos, abs, hypot, atan2, round } = Math;
@@ -254,10 +255,8 @@ function fillPicked() {
   if (kind !== 'object') el('div', { id: 'ed-what', className: 'what', textContent: what }, pickBox);
   if (kind === 'road') {
     el('div', { id: 'ed-what', className: 'what', textContent: o.path ? 'Bot path' : o.track ? 'Track' : o.infantry ? 'Footpath' : 'Road' }, pickBox);
-    el('div', { className: 'info', textContent: o.ctrl ? 'drag its points' : 'the map’s own' }, pickBox);
-    const acts = el('div', { className: 'grid' }, pickBox);
-    if (!o.ctrl && !o.path) button('Edit points', adoptRoad, acts, 'ed-adopt');
-    button('Remove', remove, acts, 'ed-remove');
+    el('div', { className: 'info', textContent: o.ctrl || o.fit ? 'drag its points' : o.fixed ?? 'the map’s own' }, pickBox);
+    button('Remove', remove, el('div', { className: 'grid' }, pickBox), 'ed-remove');
     return;
   }
   if (kind === 'object') {
@@ -371,10 +370,12 @@ function placingOp() {
 }
 function aimPlacing() { if (placing?.at) ask(placing, placingOp()); }
 function startBrush(tool) { cancel(); brush = { tool, at: null, pts: null }; picked = null; refresh(); }
-// a map's own road, made one with points to drag (the server fits them to its line)
-function adoptRoad() {
-  const uid = picked.uid, n = objs.roads.reduce((m, r) => (/^road:\d+$/.test(r.id) ? Math.max(m, Number(r.id.slice(5)) + 1) : m), 0);
-  edit({ do: 'adopt', kind: 'road', uid }, { kind: 'road', uid: `road:${n}` });
+// a road's points moved: a new road's set again; a map's own becomes a new road through them (its first drag)
+function roadOp(d) { return { do: d.road.startsWith('base:') ? 'adopt' : 'set', kind: 'road', uid: d.road, ctrl: d.ctrl }; }
+function roadPick(d) {
+  if (!d.road.startsWith('base:')) return undefined;
+  const n = objs.roads.reduce((m, r) => (/^road:\d+$/.test(r.id) ? Math.max(m, Number(r.id.slice(5)) + 1) : m), 0);
+  return { kind: 'road', uid: `road:${n}` };
 }
 function startRoad(path) { cancel(); drawing = { path, ctrl: [], at: null }; picked = null; say(path ? 'Click the ground for each point of the path; Enter to finish' : 'Click the ground for each point of the road; Enter to finish', false); refresh(); }
 function finishRoad() {
@@ -510,10 +511,11 @@ function draw() {
   }
   const line = (pts, y = 0.3) => { let d = '', pen = false; for (const [x, z] of pts) { const p = view.project(x, groundY(x, z) + y, z); if (p) d += `${pen ? 'L' : 'M'}${p.x.toFixed(1)} ${p.y.toFixed(1)}`; pen = !!p; } return d; };
   if (objs?.roads) {
-    for (const r of objs.roads) if (r.path || same(picked, { kind: 'road', uid: r.id }) || same(hover, { kind: 'road', uid: r.id })) rings.push([line(r.pts), same(picked, { kind: 'road', uid: r.id }) ? 'pick road' : r.path ? 'path' : 'hover']);
+    for (const r of objs.roads) if (r.path || same(picked, { kind: 'road', uid: r.id }) || same(hover, { kind: 'road', uid: r.id })) rings.push([line(r.pts), same(picked, { kind: 'road', uid: r.id }) ? (drag?.road === r.id && drag.moved ? 'hover road' : 'pick road') : r.path ? 'path' : 'hover']);
     if (routesIn.checked) for (const q of objs.routes) if (q.pts) rings.push([line(q.pts, 0.6 + q.team * 0.3), `route t${q.team}`]);
-    const p = picked?.kind === 'road' && roadOf(picked.uid);
-    if (p?.ctrl) p.ctrl.forEach(([x, z], k) => { const c = view.project(x, groundY(x, z) + 0.3, z); if (c) { knobs.push([c, 'ctrl']); gizmo.push({ axis: 'ctrl', k, a: c, b: c }); } });
+    const p = picked?.kind === 'road' && roadOf(picked.uid), dragged = drag?.road && drag.moved && drag.road === picked?.uid;
+    if (dragged) rings.push([line(spline(drag.ctrl)), drag.why ? 'bad road' : 'pick road']);   // where it will run (the old line stays under it)
+    if (p?.ctrl || p?.fit) (dragged ? drag.ctrl : p.ctrl ?? p.fit).forEach(([x, z], k) => { const c = view.project(x, groundY(x, z) + 0.3, z); if (c) { knobs.push([c, 'ctrl']); gizmo.push({ axis: 'ctrl', k, a: c, b: c }); } });
   }
   for (const [x, z] of stuck) { const c = view.project(x, groundY(x, z) + 0.5, z); if (c) knobs.push([c, 'stuck']); }
   if (brush?.at) rings.push([ringPath(brush.at[0], brush.at[1], Number(document.querySelector('#ed-brush-r').value) || 12), 'brush']);
@@ -597,7 +599,7 @@ surface.addEventListener('pointerdown', (e) => {
   if (brush) { const at = view.ground(x, y); if (at) { brush.pts = [[at[0], at[2]]]; brush.at = [at[0], at[2]]; } return; }
   if (drawing) { const at = view.ground(x, y); if (at) drawing.ctrl.push([round(at[0]), round(at[2])]); return; }
   const cg = picked?.kind === 'road' && gizmoAt(x, y);
-  if (cg?.axis === 'ctrl') { drag = { road: picked.uid, k: cg.k, ctrl: roadOf(picked.uid).ctrl.map((p) => p.slice()), moved: false, x, y }; return; }
+  if (cg?.axis === 'ctrl') { const r = roadOf(picked.uid); drag = { road: picked.uid, k: cg.k, ctrl: (r.ctrl ?? r.fit).map((p) => p.slice()), moved: false, x, y }; return; }
   if (placing) {
     const at = view.ground(x, y);
     if (!at) return;
@@ -639,7 +641,7 @@ surface.addEventListener('pointermove', (e) => {
   }
   if (drag?.road) {
     const at = view.ground(x, y);
-    if (at && hypot(x - drag.x, y - drag.y) > 3) { drag.moved = true; drag.ctrl[drag.k] = [round(at[0]), round(at[2])]; ask(drag, { do: 'set', kind: 'road', uid: drag.road, ctrl: drag.ctrl }); }
+    if (at && hypot(x - drag.x, y - drag.y) > 3) { drag.moved = true; drag.ctrl[drag.k] = [round(at[0]), round(at[2])]; ask(drag, roadOp(drag)); }
     return;
   }
   if (placing) {
@@ -685,7 +687,7 @@ surface.addEventListener('pointermove', (e) => {
 surface.addEventListener('pointerup', () => {
   camDrag = null;
   if (brush?.pts) { const op = brushOp(); brush.pts = null; edit(op); return; }
-  if (drag?.road) { const d = drag; drag = null; if (d.moved) edit({ do: 'set', kind: 'road', uid: d.road, ctrl: d.ctrl }); return; }
+  if (drag?.road) { const d = drag; drag = null; if (d.moved) edit(roadOp(d), roadPick(d)); return; }
   if (!drag) return;
   const d = drag;
   drag = null; wanted = null;

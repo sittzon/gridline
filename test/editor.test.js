@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { connect } from 'node:net';
 import { request } from 'node:http';
 import { saveLevel } from '../tools/save-map.js';
-import { openBase, applyOp, compile, readEdits, Refused } from '../tools/editor/model.js';
+import { openBase, applyOp, compile, readEdits, Refused, roadFit } from '../tools/editor/model.js';
 import { Doc, projectFileOf } from '../tools/editor/document.js';
 import { createEditor, TOKEN_HEADER } from '../tools/editor/server.js';
 import { checkMap } from '../server/mapcheck.js';
@@ -411,13 +411,18 @@ test('a map’s own road made editable: the same line and junctions, then its po
     for (const p of o.pts) assert.ok(Math.min(...r.pts.map((q) => Math.hypot(q[0] - p[0], q[1] - p[1]))) < 1, `road ${i}: on its old line`);
     assert.deepEqual(readEdits(base, structuredClone(e)), e);
   });
-  const i = B.roads.findIndex((o) => !o.track && !o.spans.length && o.pts.length > 40);
-  let e = applyOp(base, base.edits, { do: 'adopt', kind: 'road', uid: `base:${i}` });
-  const mine = e.roads.at(-1), ctrl = mine.ctrl.map((p) => p.slice()), k = ctrl.length >> 1;
-  ctrl[k] = [ctrl[k][0] + 6, ctrl[k][1] + 6];
+  const i = B.roads.findIndex((o) => !o.track && !o.spans.length && o.pts.length > 40), move = (c, k) => c.map((p, j) => (j === k ? [p[0] + 6, p[1] + 6] : p.slice()));
+  const fit = roadFit(base, i), k = fit.length >> 1, first = move(fit, k);   // the first drag: taken over with its points as dragged
+  let e = applyOp(base, base.edits, { do: 'adopt', kind: 'road', uid: `base:${i}`, ctrl: first });
+  const mine = e.roads.at(-1), runs = (r, p) => r.pts.some((q) => Math.hypot(q[0] - p[0], q[1] - p[1]) < 0.5);
+  assert.deepEqual(mine.ctrl, first);
+  assert.ok(runs(playable(e).roads.at(-1), first[k]), 'it runs through the dragged point');
+  const ctrl = move(mine.ctrl, k - 3);   // and after it, as any new road
   e = applyOp(base, e, { do: 'set', kind: 'road', uid: mine.uid, ctrl });
-  const r = playable(e).roads.at(-1);
-  assert.ok(r.pts.some((q) => Math.hypot(q[0] - ctrl[k][0], q[1] - ctrl[k][1]) < 0.5), 'it runs through the moved point');
+  assert.ok(runs(playable(e).roads.at(-1), ctrl[k - 3]), 'it runs through the moved point');
+  const alp = saveLevel('18', 'adopt-alpine'), A = openBase(alp.bytes), g = decodeMap(alp.bytes).roads.findIndex((o) => o.from === 'gorge');   // what stays as it is says why
+  assert.match(roadFit(A, g), /gorge/);
+  assert.throws(() => applyOp(A, A.edits, { do: 'adopt', kind: 'road', uid: `base:${g}` }), /gorge/);
   assert.throws(() => applyOp(base, e, { do: 'adopt', kind: 'road', uid: `base:${i}` }), /no such road/);
 });
 
