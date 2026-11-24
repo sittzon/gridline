@@ -23,6 +23,11 @@ import { biome } from '../shared/biomes.js';
 import { randomBytes } from 'node:crypto';
 
 const MAX_SPECTATORS = 32;
+// Message flood guard, a token bucket per connection: MSG_RATE a second, saving up to MSG_BURST. A client sends about
+// 85 a second (inputs once a frame, snapshot confirmations, pings); a phone whose Wi-Fi uplink stalls for a few
+// seconds (say while it downloads the next map at round end) delivers that backlog at once, which a flat 200 per
+// clock second kicked. A real flood is still cut off within seconds.
+const MSG_RATE = 200, MSG_BURST = 1000;
 // spawning: keep this far from enemies (m) and out of sight of those within `seen`; a squadmate is only spawnable
 // with no enemy within mateNear and none within mateSeen able to see them
 const SPAWN_SAFE = { near: 25, seen: 110, mateNear: 20, mateSeen: 60 };   // title-screen viewers watching the battle
@@ -54,7 +59,7 @@ class Player {
     this.kills = 0; this.deaths = 0; this.score = 0; this.ping = 0;
     this.lastFireTick = -9999; this.disconnectedAt = 0; this.safeFall = false;
     this.events = new EventQueue(256);   // events for this player alone (engine/server/session.js)
-    this.msgBudget = 200; this.chatBudget = 3;
+    this.msgBudget = MSG_BURST; this.chatBudget = 3;
   }
   get alive() { return this.s.alive === 1; }
 }
@@ -253,6 +258,7 @@ export class Game {
   handleConnection(ws, ip) {
     let player = null;
     const helloTimer = setTimeout(() => { if (!player) ws.close(4000, 'handshake timeout'); }, 5000);
+    let flooded = false;
     ws.on('message', (data, binary) => {
       if (!binary) return ws.close(1003, 'binary only');
       try {
@@ -266,7 +272,10 @@ export class Game {
           clearTimeout(helloTimer);
           return;
         }
-        if (--player.msgBudget < 0) { this.log(`[net] rate limit kick ${player.name} (${ip})`); return ws.close(4008, 'rate limit'); }
+        if (--player.msgBudget < 0) {
+          if (!flooded) { flooded = true; this.log(`[net] rate limit kick ${player.name} (${ip})`); }   // (once: the rest of the burst arrives after the close)
+          return ws.close(4008, 'rate limit');
+        }
         if (type === C.MAP) { if (player.conn === ws) this.confirmMap(player, r.str()); return; }   // (not from a socket a resume replaced)
         if (player.spectator) { if (type === C.PING || type === C.ACK) this.onMessage(player, type, r); return; }   // a viewer can only ping (and confirm snapshots)
         if (!player.ready && type !== C.PING) return;   // until it has the map, whatever it says is about another world
@@ -555,7 +564,7 @@ export class Game {
     this.updateTowers();
     this.findParked();
 
-    if (this.tick % TICK_RATE === 0) for (const v of this.spectators) v.msgBudget = 200;
+    for (const v of this.spectators) v.msgBudget = Math.min(MSG_BURST, v.msgBudget + MSG_RATE / TICK_RATE);
     for (const p of this.players.values()) {
       if (!p.bot && !p.conn && p.disconnectedAt && now - p.disconnectedAt > 30000) {
         this.log(`[net] ${p.name} timed out`);
@@ -564,7 +573,8 @@ export class Game {
         this.balanceBots();
         continue;
       }
-      if (this.tick % TICK_RATE === 0) { p.msgBudget = 200; p.chatBudget = Math.min(3, p.chatBudget + 1); }
+      p.msgBudget = Math.min(MSG_BURST, p.msgBudget + MSG_RATE / TICK_RATE);
+      if (this.tick % TICK_RATE === 0) p.chatBudget = Math.min(3, p.chatBudget + 1);
       if (p.bot) p.bot.think();
 
       p.tokens = Math.min(p.tokens + 1, 6);

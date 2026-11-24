@@ -64,6 +64,28 @@ test('bot difficulty is the commander\'s: a player\'s old difficulty message cha
   assert.ok(ws.open, 'and the player stays connected');
 });
 
+// A phone whose Wi-Fi uplink stalls delivers seconds of normal traffic at once (seen at round end, while it fetched the
+// next map): that must pass. A client that keeps flooding is still cut off, and the kick is logged once.
+test('message flood guard: a delayed backlog passes, a sustained flood is kicked', async () => {
+  const { EventEmitter } = await import('node:events');
+  const { C, Writer } = await import('../shared/protocol.js');
+  const { PROTOCOL_VERSION } = await import('../shared/constants.js');
+  const logs = [];
+  const g = new Game({ bots: 0, log: (m) => logs.push(m) });
+  const ws = Object.assign(new EventEmitter(), { open: true, bufferedAmount: 0, send() {}, close() { this.open = false; }, terminate() { this.open = false; } });
+  g.handleConnection(ws, 'test');
+  const send = (bytes) => ws.emit('message', Buffer.from(bytes), true);
+  send(new Writer().u8(C.HELLO).u16(PROTOCOL_VERSION).str('').str('phone').bytes());
+  send(new Writer().u8(C.MAP).str(g.mapFile.hash).bytes());
+  const ping = new Writer().u8(C.PING).f64(0).u16(30).bytes();
+  for (let i = 0; i < 60 * 3; i++) g.update();
+  for (let i = 0; i < 600; i++) send(ping);   // ~7 s of a normal client's traffic, arriving together
+  assert.ok(ws.open, 'a backlog arriving at once is let through');
+  for (let s = 0; s < 10 && ws.open; s++) { for (let i = 0; i < 400; i++) send(ping); for (let i = 0; i < 60; i++) g.update(); }   // 400 a second, kept up
+  assert.ok(!ws.open, 'a sustained flood is kicked');
+  assert.equal(logs.filter((m) => m.includes('rate limit kick')).length, 1, 'and logged once');
+});
+
 test('structural support: unsupported blocks collapse', async () => {
   const { supportCosts, damageBox, KIND } = await import('../shared/map.js');
   const m = createMap(1337);
