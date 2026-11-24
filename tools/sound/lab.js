@@ -76,11 +76,18 @@ function statsTable(cur, base) {
   return `<table class="stats"><tr><th></th><td class="dim">now</td><td class="dim">base</td><td></td></tr>${rows}</table><div class="bands">${bands}</div>${warn}`;
 }
 
+// changed: rendered since the baseline was kept (a kept baseline is a copy of the render, same timestamp)
+const changed = (id) => !!state.current[id] && state.current[id].rendered !== state.baseline[id]?.rendered;
+// heard: the note was left on this very render
+const heard = (id) => (state.notes[id]?.version ?? -1) === state.current[id]?.version;
+let onlyChanged = false;
+
 function card(s) {
   const cur = state.current[s.id], base = state.baseline[s.id], note = state.notes[s.id] || {}, v = cur?.version ?? 0;
+  const tag = changed(s.id) ? (heard(s.id) ? '<span class="tag heard">changed · noted</span>' : `<span class="tag new">changed${note.at ? ' since your note' : ''}</span>`) : '';
   const bust = cur ? `?v=${encodeURIComponent(cur.rendered)}` : '', bbust = base ? `?v=${encodeURIComponent(base.rendered)}` : '';
-  return `<section class="card" id="c-${s.id}">
-    <header><h3>${s.id}</h3><span class="dim">${esc(s.desc)} · ${s.secs} s${cur ? ` · render ${v}` : ''}</span>
+  return `<section class="card${changed(s.id) ? ' changed' : ''}" id="c-${s.id}">
+    <header><h3>${s.id}</h3>${tag}<span class="dim">${esc(s.desc)} · ${s.secs} s${cur ? ` · render ${v}` : ''}</span>
       <span class="acts"><button data-render="${s.id}">Render</button><button data-keep="${s.id}" ${cur ? '' : 'disabled'}>Keep as baseline</button></span></header>
     <div class="row">
       <div class="players">
@@ -103,8 +110,11 @@ function card(s) {
 
 function draw() {
   const open = new Set([...document.querySelectorAll('details[open]')].map((d) => d.closest('.card').id));
-  const groups = [...new Set(SCENES.map((s) => s.group))];
-  $('#scenes').innerHTML = groups.map((g) => `<h2>${g}</h2>${SCENES.filter((s) => s.group === g).map(card).join('')}`).join('');
+  const shown = SCENES.filter((s) => !onlyChanged || changed(s.id)), n = SCENES.filter((s) => changed(s.id)).length;
+  $('#onlyChanged').textContent = onlyChanged ? 'Show all' : `Show changed only (${n})`;
+  const groups = [...new Set(shown.map((s) => s.group))];
+  $('#scenes').innerHTML = shown.length ? groups.map((g) => `<h2>${g}</h2>${shown.filter((s) => s.group === g).map(card).join('')}`).join('')
+    : '<p class="dim">Nothing changed since the baseline.</p>';
   for (const id of open) $(`#${id} details`)?.setAttribute('open', '');
 }
 
@@ -126,6 +136,7 @@ document.addEventListener('click', async (e) => {
   const b = e.target.closest('button');
   if (!b) return;
   if (b.id === 'all') return render(SCENES.map((s) => s.id));
+  if (b.id === 'onlyChanged') { onlyChanged = !onlyChanged; return draw(); }
   if (b.id === 'keepAll') { if (confirm('Replace the whole baseline with the current renders?')) { await fetch('/api/baseline', { method: 'POST' }); await refresh(); } return; }
   if (b.dataset.render) return render([b.dataset.render]);
   if (b.dataset.keep) { await fetch(`/api/baseline?scene=${b.dataset.keep}`, { method: 'POST' }); return refresh(); }
@@ -137,6 +148,7 @@ document.addEventListener('click', async (e) => {
 });
 
 await refresh();
+if (SCENES.some((x) => changed(x.id))) { onlyChanged = true; draw(); }   // open on what there is to hear
 const want = new URLSearchParams(location.search).get('render');
 if (want) await render(want === 'all' ? SCENES.map((s) => s.id) : want.split(',').filter((id) => SCENES.some((s) => s.id === id)));
 window.labDone = true;

@@ -10,11 +10,25 @@ export class Audio extends AudioCore {
     this.muffle(on ? 420 : 20000, on ? 0.04 : 0.12);
     if (on) this.splash(null);
   }
+  // something going into the water: a low plunk as the cavity it punches closes (a sine bending sharply up), the
+  // churning wash (overlapping grains of low-passed noise, never a steady hiss), a few gloopy bubbles and drops
+  // falling back
   splash(pos) {
-    const c = this._chain(pos, 0.5, 60);
+    const c = this._chain(pos, 0.7, 60);
     if (!c) return;
-    this._noise(c.out, c.when, 0.5, { type: 'lowpass', freq: 1400, sweepTo: 300, gain: 0.8, attack: 0.01, decay: 0.5 });
-    this._noise(c.out, c.when + 0.05, 0.9, { type: 'bandpass', freq: 600, q: 2, gain: 0.25, decay: 0.9, buffer: this.brown });
+    const o = c.out, t = c.when;
+    this._noise(o, t, 0.04, { type: 'lowpass', freq: 1500, gain: 0.8, attack: 0.002, decay: 0.04 });
+    this._noise(o, t, 0.2, { type: 'lowpass', freq: 350, gain: 0.7, attack: 0.004, decay: 0.2, buffer: this.brown });
+    this._tone(o, t + 0.03, 0.09, 170, 520, 0.35);
+    for (let i = 0; i < 22; i++) {
+      const w = t + 0.01 + 0.6 * Math.pow(Math.random(), 1.5), k = 1 - (w - t) / 0.7, d = 0.04 + Math.random() * 0.05;
+      this._noise(o, w, d, { type: 'lowpass', freq: 700 + Math.random() * 1500, q: 1.5, gain: (0.25 + Math.random() * 0.35) * k + 0.05, attack: d * 0.3, decay: d });
+    }
+    for (let i = 0; i < 6; i++) {
+      const w = t + 0.08 + Math.random() * 0.45, f = 140 + Math.random() * 300;
+      this._tone(o, w, 0.05 + Math.random() * 0.04, f, f * (1.8 + Math.random()), 0.12 + Math.random() * 0.1);
+    }
+    for (let i = 0; i < 8; i++) this._noise(o, t + 0.3 + Math.random() * 0.6, 0.02, { type: 'lowpass', freq: 1800 + Math.random() * 1500, gain: 0.06 + Math.random() * 0.06 });
   }
 
   _loud(k = 1) { if (this.ctx) this.lastLoud = Math.max(this.lastLoud || 0, this.ctx.currentTime + 4 * k); }   // birds go quiet after gunfire
@@ -116,37 +130,75 @@ export class Audio extends AudioCore {
     else if (kind === 4) this._noise(c.out, c.when, 0.25, { type: 'lowpass', freq: 1500, gain: 0.5, decay: 0.25 });
     else this._noise(c.out, c.when, 0.07, { type: 'lowpass', freq: 900, gain: 0.6, decay: 0.07 });
   }
-  // a door: latch click, a short hinge creak, and on shutting a wooden thud into the frame
+  // a door: the handle's click and the bolt drawing (a dull clack, not a ring), the hinge creaking as it swings (a
+  // pitched, gliding stick-slip squeak), and on shutting a wooden thud into the frame with the latch catching
   door(pos, open) {
-    const c = this._chain(pos, 0.5, 45);
+    const c = this._chain(pos, 0.55, 45);
     if (!c) return;
-    this._metal(c.out, c.when, [2400, 3700], 0.035, 0.35);                                                   // latch
-    const f = 520 + Math.random() * 160, t = c.when + (open ? 0.03 : 0);
-    this._noise(c.out, t, 0.32, { freq: f, q: 9, gain: 0.5, attack: 0.04, decay: 0.32, sweepTo: f * (open ? 1.35 : 0.8) });   // creak
+    const o = c.out, t = c.when, k = 0.85 + Math.random() * 0.3;
+    this._noise(o, t, 0.018, { freq: 1700, q: 1.6, gain: 0.9, decay: 0.018 });
+    this._noise(o, t + 0.035, 0.025, { freq: 1100, q: 1.4, gain: 0.6, decay: 0.025 });
+    this._metal(o, t + 0.035, [1350, 2150], 0.04, 0.06);
+    this._creak(o, t + (open ? 0.08 : 0), open ? 0.6 : 0.42, { rate0: (open ? 300 : 430) * k, rate1: (open ? 520 : 260) * k, res: [420 * k, 950 * k, 1900 * k], q: 4, jitter: 0.06, gain: 3.2 });
     if (!open) {
-      const th = c.when + 0.34;
-      this._noise(c.out, th, 0.12, { type: 'lowpass', freq: 900, sweepTo: 250, gain: 1.4 });
-      this._tone(c.out, th, 0.09, 140, 90, 0.5, 'triangle');
-      this._metal(c.out, th + 0.005, [1900, 2850], 0.05, 0.3);
+      const th = t + 0.44;
+      this._noise(o, th, 0.12, { type: 'lowpass', freq: 700, sweepTo: 200, gain: 1.3 });
+      this._tone(o, th, 0.1, 120, 75, 0.5, 'triangle');
+      this._noise(o, th + 0.006, 0.02, { freq: 1900, q: 2, gain: 0.6 });
     }
   }
+  // something creaking: stick-slip, a train of small ticks whose rate (the pitch) glides from rate0 to rate1 with a
+  // little wander and jitter, in uneven bursts as it sticks and slips, rung through the material's resonances (res,
+  // bandpasses of Q q), swelling and dying over dur. Fast (hundreds a second) is a hinge's squeak; slow (tens) is a
+  // groan or a croak.
+  _creak(dst, when, dur, { rate0 = 300, rate1 = 450, res = [450, 1000], q = 5, gain = 1, jitter = 0.06 } = {}) {
+    const ctx = this.ctx, sr = ctx.sampleRate, n = Math.round(dur * sr), buf = ctx.createBuffer(1, n, sr), d = buf.getChannelData(0);
+    let wander = 1, burst = 1, nextBurst = 0;
+    for (let tt = 0; tt < dur;) {
+      const u = tt / dur, i0 = Math.round(tt * sr);
+      if (tt >= nextBurst) { burst = 0.35 + 0.65 * Math.random(); nextBurst = tt + 0.03 + Math.random() * 0.06; }
+      wander += (1 - wander) * 0.02 + (Math.random() - 0.5) * 0.02;
+      const amp = Math.pow(Math.sin(Math.PI * Math.min(1, u * 1.1)), 0.6) * burst;
+      for (let k = 0; k < 40 && i0 + k < n; k++) d[i0 + k] += (k === 0 ? 1 : (Math.random() * 2 - 1) * 0.3) * amp * Math.exp(-k / 6);
+      tt += (1 / (rate0 * Math.pow(rate1 / rate0, u) * wander)) * (1 + jitter * (Math.random() * 2 - 1));
+    }
+    const src = ctx.createBufferSource(); src.buffer = buf;
+    const g = ctx.createGain(); g.gain.value = gain;
+    res.forEach((f, i) => {
+      const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = f; bp.Q.value = q;
+      const bg = ctx.createGain(); bg.gain.value = 1 / (1 + i * 0.7);
+      src.connect(bp).connect(bg).connect(g);
+    });
+    g.connect(dst); src.start(when);
+  }
+  // masonry coming down: the break, then chunks hitting and tumbling (thick at first, thinning out) over the weight
+  // landing, and grit trickling after
   crumble(pos) {
     const c = this._chain(pos, 1.0, 250);
     if (!c) return;
-    this._noise(c.out, c.when, 1.0, { type: 'lowpass', freq: 1800, sweepTo: 300, gain: 0.8, decay: 1.0, buffer: this.brown, rate: 1.5 });
-    this._noise(c.out, c.when + 0.08, 0.6, { freq: 3000, q: 0.4, gain: 0.15, decay: 0.6 });
+    const o = c.out, t = c.when;
+    this._noise(o, t, 0.06, { freq: 1400, q: 0.6, gain: 0.9, attack: 0.001, decay: 0.06 });
+    this._noise(o, t, 0.8, { type: 'lowpass', freq: 300, gain: 0.6, attack: 0.03, decay: 0.8, buffer: this.brown });
+    for (let i = 0; i < 16; i++) {
+      const w = t + 0.02 + 1.1 * Math.pow(Math.random(), 2), k = 1 - (w - t) / 1.3;
+      if (Math.random() < 0.4) {
+        const f = 90 + Math.random() * 120;
+        this._noise(o, w, 0.07, { type: 'lowpass', freq: 900 + Math.random() * 700, gain: 0.7 * k + 0.1 });
+        this._tone(o, w, 0.08, f, f * 0.7, 0.35 * k + 0.05, 'triangle');
+      } else this._noise(o, w, 0.02 + Math.random() * 0.03, { freq: 1800 + Math.random() * 2500, q: 1.5 + Math.random() * 2, gain: 0.35 * k + 0.08 });
+    }
+    for (let i = 0; i < 8; i++) this._noise(o, t + 0.3 + Math.random() * 1.2, 0.012, { freq: 3000 + Math.random() * 3000, q: 2, gain: 0.08 });
   }
-  // a radio mast under strain as it leans: a slow, low groan of steel with a stick-slip creak over it, sometimes a
-  // bolt shearing with a ping (k: 0..1 how far over it is)
+  // a radio mast under strain as it leans: the steel's slow, low stick-slip groan (tens of ticks a second rung
+  // through the lattice's low resonances) with a higher creak over it, sometimes a bolt shearing with a short ping
+  // (k: 0..1 how far over it is)
   mastGroan(pos, k = 0) {
     const c = this._chain(pos, 0.9, 700, 0.4);
     if (!c) return;
-    const f = 60 + Math.random() * 40, dur = 1.2 + Math.random() * 1.2;
-    const bp = this.ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 320 + Math.random() * 260; bp.Q.value = 2.5;
-    bp.connect(c.out);
-    this._tone(bp, c.when, dur, f * (1.15 + k * 0.3), f, 0.5 + k * 0.4, 'sawtooth');
-    this._noise(c.out, c.when + 0.1, dur * 0.8, { freq: 700 + Math.random() * 500, q: 4, gain: 0.12 + k * 0.1, attack: 0.3, decay: dur * 0.8 });
-    if (Math.random() < 0.35 + k * 0.4) this._metal(c.out, c.when + Math.random() * dur, [1650 + Math.random() * 300, 2700, 4100], 0.4, 0.1);
+    const dur = 1.2 + Math.random() * 1.2, r = 0.85 + Math.random() * 0.3;
+    this._creak(c.out, c.when, dur, { rate0: (45 + k * 20) * r, rate1: 30 * r, res: [170 * r, 380 * r, 820 * r], q: 3, jitter: 0.3, gain: 2.2 + k * 1.5 });
+    this._creak(c.out, c.when + 0.15, dur * 0.7, { rate0: 140 * r, rate1: 210 * r, res: [700 * r, 1500 * r], q: 5, jitter: 0.15, gain: 0.5 + k * 0.4 });
+    if (Math.random() < 0.35 + k * 0.4) this._metal(c.out, c.when + Math.random() * dur, [1650 + Math.random() * 300, 2700, 4100], 0.1, 0.08);
   }
   // the moment it goes: concrete cracking under the lost fundaments, bolts shearing, the steel starting to groan
   mastSnap(pos) {
@@ -155,9 +207,12 @@ export class Audio extends AudioCore {
     this._loud(1);
     this._noise(c.out, c.when, 0.9, { type: 'lowpass', freq: 2400, sweepTo: 200, gain: 2.0, decay: 0.9, buffer: this.brown, rate: 1.6 });
     this._noise(c.out, c.when, 0.25, { freq: 2600, q: 0.7, gain: 0.5, decay: 0.25 });
-    for (let i = 0; i < 6; i++) this._metal(c.out, c.when + 0.04 + Math.random() * 0.5, [1500 + Math.random() * 900, 2700 + Math.random() * 500, 4300], 0.5, 0.16);
-    const bp = this.ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 380; bp.Q.value = 2; bp.connect(c.out);
-    this._tone(bp, c.when + 0.2, 2.6, 95, 62, 0.9, 'sawtooth');
+    for (let i = 0; i < 6; i++) {
+      const w = c.when + 0.04 + Math.random() * 0.5;
+      this._noise(c.out, w, 0.02, { freq: 2200 + Math.random() * 1500, q: 2, gain: 0.4 });
+      this._metal(c.out, w, [1500 + Math.random() * 900, 2700 + Math.random() * 500], 0.08, 0.1);
+    }
+    this._creak(c.out, c.when + 0.2, 2.2, { rate0: 60, rate1: 35, res: [160, 360, 760], q: 3, jitter: 0.3, gain: 3 });
   }
   // ...and the crash when it comes down, as big as it looks: the ground blow and a sub-bass thump, each section of the
   // lattice slamming down in turn from the base out to the tip, a long screech of tearing steel, debris rattling and
@@ -190,47 +245,81 @@ export class Audio extends AudioCore {
       const cc = p ? this._chain([p[0], p[1] + 1, p[2]], 1.8, 2500, 1) : c;
       if (!cc) continue;
       this._noise(cc.out, w, 0.9, { type: 'lowpass', freq: 900, sweepTo: 120, gain: 1.3 * k, decay: 0.9, buffer: this.brown, rate: 1.4 });
-      this._metal(cc.out, w, [140 + Math.random() * 50, 390 + Math.random() * 80, 720, 1190, 1870].map((f) => f * (0.9 + Math.random() * 0.2)), 1.8, 0.45 * k);
+      this._metal(cc.out, w, [140 + Math.random() * 50, 390 + Math.random() * 80, 720, 1190, 1870].map((f) => f * (0.9 + Math.random() * 0.2)), 0.5, 0.3 * k);
     }
     for (let k = 0; k < 2; k++) {                                                                // the wreck settling: a sag and a last slam
       const w = t + 2.2 + k * 1.6 + Math.random() * 0.6;
-      this._metal(c.out, w, [180 + Math.random() * 60, 470, 860, 1400].map((f) => f * (0.9 + Math.random() * 0.2)), 1.4, 0.28);
+      this._noise(c.out, w, 0.08, { freq: 500 + Math.random() * 400, q: 1.5, gain: 0.6 });                     // a dull clank, no ring
       this._noise(c.out, w, 0.7, { type: 'lowpass', freq: 700, sweepTo: 120, gain: 0.7, decay: 0.7, buffer: this.brown, rate: 1.3 });
     }
     for (let i = 0; i < 40; i++) {                                                               // debris raining down and settling
       const w = t + 0.4 + 6 * Math.pow(Math.random(), 1.6);
-      if (Math.random() < 0.5) this._metal(c.out, w, [900 + Math.random() * 2400, 2600 + Math.random() * 1800], 0.25 + Math.random() * 0.4, 0.05 + Math.random() * 0.08);
-      else this._noise(c.out, w, 0.15, { freq: 1500 + Math.random() * 2000, q: 1, gain: 0.08 + Math.random() * 0.1, decay: 0.15 });
+      this._noise(c.out, w, 0.03 + Math.random() * 0.1, { freq: 900 + Math.random() * 2500, q: 1 + Math.random() * 1.5, gain: 0.08 + Math.random() * 0.12 });   // (noise only: rung tones here were a chime)
     }
   }
-  // a round passing close: the snap of its shock wave, then the thin zip falling away
+  // a round passing close: a soft snap of its shock wave, then a whoosh that falls in pitch as it goes by (Doppler)
+  // and moves across from one ear to the other
   whiz(pos) {
     this.duckWeather();
-    const c = this._chain(pos, 0.4, 20, 0, true);
+    const c = this._chain(pos, 0.45, 20, 0, true);
     if (!c) return;
-    this._noise(c.out, c.when, 0.014, { type: 'highpass', freq: 3000, gain: 1.4, attack: 0.0003, decay: 0.014 });
-    this._noise(c.out, c.when + 0.004, 0.16, { freq: 4000, q: 3, gain: 1.6, attack: 0.02, decay: 0.16, sweepTo: 1500 });
+    const t = c.when, s = Math.random() < 0.5 ? 1 : -1;
+    const o = this.ctx.createStereoPanner();
+    o.pan.setValueAtTime(-0.7 * s, t); o.pan.linearRampToValueAtTime(0.7 * s, t + 0.3);
+    o.connect(c.out);
+    this._noise(o, t, 0.012, { type: 'highpass', freq: 3500, gain: 0.7, attack: 0.0003, decay: 0.012 });
+    this._noise(o, t, 0.32, { freq: 3200, q: 1.6, sweepTo: 650, gain: 1.4, attack: 0.09, decay: 0.32 });
+    this._noise(o, t + 0.02, 0.3, { type: 'lowpass', freq: 900, sweepTo: 300, gain: 0.5, attack: 0.08, decay: 0.3 });
   }
+  // a hit landing, as if heard from where it struck: the distant smack of a round into a body (a short, dull mid
+  // slap and a little weight under it, softened by the distance). A head: a sharper crack off the helmet. A kill:
+  // the body's heavier slump after it (killSting adds the whoosh).
   hit(head, kill) {
-    const c = this._chain(null, 0.35);
+    const c = this._chain(null, 0.9);
     if (!c) return;
-    this._tone(c.out, c.when, 0.05, head ? 2600 : 1800, head ? 2400 : 1600, 0.5, 'triangle');
-    if (kill) this._tone(c.out, c.when + 0.07, 0.12, 900, 700, 0.5, 'triangle');
+    const o = c.out, t = c.when, r = 0.9 + Math.random() * 0.2;
+    this._noise(o, t, 0.03, { freq: 750 * r, q: 1.3, gain: 1.2, attack: 0.001, decay: 0.03 });
+    this._noise(o, t, 0.05, { type: 'lowpass', freq: 400 * r, gain: 0.6, decay: 0.05, buffer: this.brown });
+    this._noise(o, t, 0.006, { type: 'bandpass', freq: 2200, q: 1, gain: 0.3, decay: 0.006 });
+    if (head) {
+      this._noise(o, t, 0.015, { freq: 1900 * r, q: 2.5, gain: 0.9, decay: 0.015 });
+      this._metal(o, t + 0.001, [1900 * r, 3050 * r], 0.035, 0.035);
+    }
+    if (kill) this._noise(o, t + 0.07, 0.12, { type: 'lowpass', freq: 500, gain: 0.5, attack: 0.01, decay: 0.12, buffer: this.brown });
   }
-  // breaking glass: a bright crack and a shower of high tinkles
+  // breaking glass: the pane flexing and cracking, the frame taking the blow and a crunch as it gives way, a dense
+  // shower of shards (narrow noise bands, not pure tones: tones alone sound like a cricket) thinning out, and the
+  // bigger pieces landing a moment later
   glass(pos) {
-    const c = this._chain(pos, 0.55);
+    const c = this._chain(pos, 0.6);
     if (!c) return;
-    this._tone(c.out, c.when, 0.05, 3200, 1800, 0.5, 'square');
-    for (let i = 0; i < 6; i++) { const f = 2600 + Math.random() * 3200; this._tone(c.out, c.when + 0.03 + Math.random() * 0.35, 0.04 + Math.random() * 0.05, f, f * 0.96, 0.18, 'triangle'); }
+    const o = c.out, t = c.when;
+    this._noise(o, t, 0.035, { type: 'highpass', freq: 1500, gain: 1.1, attack: 0.0005, decay: 0.035 });
+    this._tone(o, t, 0.05, 230, 140, 0.3, 'triangle');
+    this._noise(o, t, 0.07, { freq: 500, q: 0.9, gain: 1.0, decay: 0.07 });
+    this._noise(o, t, 0.05, { type: 'lowpass', freq: 350, gain: 0.6, decay: 0.05, buffer: this.brown });
+    for (let i = 0; i < 14; i++) {
+      const w = t + 0.12 * Math.random();
+      this._noise(o, w, 0.03, { freq: 700 + Math.random() * 1500, q: 2.5, gain: 0.7 + Math.random() * 0.5, decay: 0.03 });
+    }
+    for (let i = 0; i < 30; i++) {
+      const w = t + 0.005 + 0.45 * Math.pow(Math.random(), 1.8), d = 0.02 + Math.random() * 0.05;
+      this._noise(o, w, d, { freq: 1300 + Math.random() * 4700, q: 6 + Math.random() * 8, gain: 0.45 + Math.random() * 0.5, decay: d });
+    }
+    for (let i = 0; i < 6; i++) {
+      const w = t + 0.25 + Math.random() * 0.5, f = 800 + Math.random() * 1300;
+      this._noise(o, w, 0.03, { freq: f, q: 2, gain: 0.45 });
+      this._metal(o, w, [f * 1.6, f * 2.35], 0.06, 0.06);
+    }
   }
-  // kill confirmed: a short rising sting, one note higher per multi-kill step, brighter for headshots
+  // kill confirmed: a short, soft low whoosh - a breath out, felt more than heard; a streak makes it a little
+  // longer and fuller, a headshot a little airier
   killSting(multi = 1, head = false) {
-    const c = this._chain(null, 0.28);
+    const c = this._chain(null, 0.3);
     if (!c) return;
-    const base = 520 * Math.pow(1.19, Math.min(4, multi) - 1);
-    this._tone(c.out, c.when + 0.02, 0.08, base, base, 0.45, 'square');
-    this._tone(c.out, c.when + 0.1, 0.16, base * 1.5, base * (head ? 1.62 : 1.5), 0.4, 'triangle');
+    const o = c.out, t = c.when + 0.1, m = Math.min(4, multi) - 1, d = 0.45 + m * 0.06;
+    this._noise(o, t, d, { freq: 420, q: 0.7, sweepTo: 170, gain: 0.9 + m * 0.15, attack: 0.12, decay: d, buffer: this.brown });
+    this._noise(o, t, d, { type: 'lowpass', freq: 900, sweepTo: 300, gain: 0.25 + (head ? 0.15 : 0), attack: 0.1, decay: d });
   }
   hurt(angle = null, armor = false) {
     this.duckWeather();
@@ -246,27 +335,43 @@ export class Audio extends AudioCore {
     if (!c) return;
     this._noise(c.out, c.when, 0.03, { freq: f, q: 3, gain: 1, decay: 0.03 });
   }
-  // magazine change: release and the empty sliding out, the fresh one seated, the bolt sent home
+  // magazine change, kept light and crisp: the catch clicking and the empty scraping out; the fresh one sliding in
+  // and seating with a sharp click-clack; the charging handle drawn back and the bolt snapping home
   reload(stage) {
-    const c = this._chain(null, 0.34);
+    const c = this._chain(null, 0.8);
     if (!c) return;
     const o = c.out, t = c.when;
     if (stage === 'release') {
-      this._noise(o, t, 0.03, { freq: 2200, q: 3, gain: 0.9 });
-      this._noise(o, t + 0.03, 0.18, { freq: 1500, q: 1.5, sweepTo: 600, gain: 0.25 });
+      this._noise(o, t, 0.015, { freq: 2600, q: 2.2, gain: 0.9 });
+      for (let i = 0; i < 6; i++) this._noise(o, t + 0.03 + i * 0.022, 0.025, { freq: 1700 - i * 90, q: 2.4, gain: 0.25 - i * 0.025 });
+      this._noise(o, t + 0.03, 0.14, { freq: 1500, q: 1.2, sweepTo: 900, gain: 0.18 });
     } else if (stage === 'seat') {
-      this._tone(o, t, 0.09, 360, 140, 0.65, 'triangle');
-      this._noise(o, t + 0.01, 0.04, { freq: 1700, q: 3, gain: 0.8 });
+      this._noise(o, t, 0.06, { freq: 1300, q: 1.2, sweepTo: 1900, gain: 0.2, attack: 0.04 });
+      const s = t + 0.06;
+      this._noise(o, s, 0.012, { freq: 2800, q: 2.5, gain: 1.0 });
+      this._noise(o, s + 0.004, 0.025, { freq: 1500, q: 1.8, gain: 0.55 });
+      this._metal(o, s + 0.004, [2100, 3300], 0.04, 0.06);
+      this._noise(o, s + 0.045, 0.01, { freq: 3200, q: 3, gain: 0.45 });
     } else {
-      this._noise(o, t, 0.055, { freq: 900, q: 1.2, gain: 0.7 });
-      this._metal(o, t, [1900, 3100], 0.12, 0.16);
+      this._noise(o, t, 0.06, { freq: 1300, q: 1.6, sweepTo: 2200, gain: 0.3, attack: 0.01 });
+      this._noise(o, t + 0.06, 0.012, { freq: 2600, q: 2.5, gain: 0.6 });
+      const s = t + 0.12;
+      this._noise(o, s, 0.015, { freq: 2600, q: 1.8, gain: 1.0 });
+      this._noise(o, s, 0.03, { freq: 1200, q: 1.2, gain: 0.4 });
+      this._metal(o, s + 0.002, [1900, 3000, 4300], 0.08, 0.12);
     }
   }
+  // the tank gun loaded: the breech block slamming shut - a heavy clank with weight under it and low, dense steel
+  // ringing briefly
   breechReady() {
-    const c = this._chain(null, 0.45);
+    const c = this._chain(null, 0.5);
     if (!c) return;
-    this._tone(c.out, c.when, 0.12, 160, 95, 0.9, 'triangle');
-    this._metal(c.out, c.when + 0.035, [660, 1130], 0.13, 0.55);
+    const o = c.out, t = c.when;
+    this._noise(o, t, 0.03, { freq: 1500, q: 1.2, gain: 0.8, decay: 0.03 });
+    this._kick(o, t, { f0: 140, f1: 70, f2: 55, drop: 0.025, hold: 0.015, dur: 0.25, gain: 0.7, drive: 1.6 });
+    this._noise(o, t, 0.18, { type: 'lowpass', freq: 450, gain: 0.9, decay: 0.18, buffer: this.brown });
+    this._noise(o, t + 0.005, 0.06, { freq: 650, q: 1.3, gain: 0.8, decay: 0.06 });
+    this._metal(o, t + 0.004, [235, 410, 655, 980, 1470], 0.38, 0.4);
   }
   duckWeather() {
     if (!this.weatherGain) return;
@@ -470,9 +575,11 @@ export class Audio extends AudioCore {
       this._metal(o, t + 0.14, [310, 517, 843, 1290], 0.32, 0.3);                                             // breech opens, the case drops
       this._noise(o, t + 0.14, 0.09, { type: 'lowpass', freq: 900, gain: 0.5, decay: 0.09, buffer: this.brown });
       this._noise(o, t + 0.22, 0.9, { type: 'bandpass', freq: 2600, q: 0.6, gain: 0.07, attack: 0.1, decay: 0.9 });   // fume extractor
-      this._noise(o, t + 0.95, 1.25, { type: 'bandpass', freq: 720, q: 3, gain: 0.11, attack: 0.15, decay: 1.25 });   // loader: servo...
-      this._tone(o, t + 0.95, 1.2, 150, 235, 0.05, 'sawtooth');
-      this._metal(o, t + 2.2, [240, 410, 690], 0.26, 0.26);                                                    // ...ram home, breech shut
+      this._noise(o, t + 0.9, 0.35, { freq: 1700, q: 1.8, gain: 0.06, attack: 0.05, decay: 0.35 });                  // loader: a round drawn from the rack...
+      this._metal(o, t + 1.25, [520, 870, 1340], 0.12, 0.08);                                                  // ...knocking on the tray
+      this._noise(o, t + 1.25, 0.08, { type: 'lowpass', freq: 500, gain: 0.35, decay: 0.08, buffer: this.brown });
+      this._noise(o, t + 1.6, 0.55, { freq: 900, q: 1.2, sweepTo: 600, gain: 0.07, attack: 0.15, decay: 0.55 });    // pushed up to the breech
+      this._metal(o, t + 2.2, [240, 410, 690], 0.26, 0.26);                                                    // ram home, breech shut
       this._noise(o, t + 2.2, 0.1, { type: 'lowpass', freq: 600, gain: 0.6, decay: 0.1, buffer: this.brown });
     }
   }

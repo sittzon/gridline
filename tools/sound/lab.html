@@ -38,6 +38,10 @@
   .pics { display: flex; gap: 12px; flex-wrap: wrap; }
   .pics figure { margin: 6px 0; flex: 1 1 560px; }
   .pics img { width: 100%; display: block; }
+  .card.changed { border-color: #6b5a22; }
+  .tag { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; padding: 1px 6px; border-radius: 3px; }
+  .tag.new { background: var(--act); color: #14171a; }
+  .tag.heard { border: 1px solid var(--dim); color: var(--dim); }
   figcaption { color: var(--dim); font-size: 12px; }
 </style>
 </head>
@@ -45,6 +49,7 @@
 <div class="top">
   <h1>Gridline sound lab</h1>
   <button id="all">Render all</button>
+  <button id="onlyChanged">Show changed only</button>
   <button id="keepAll">Keep all as baseline</button>
   <label class="dim">seed <input id="seed" type="number" value="1" min="1" style="width:5em"></label>
   <span id="status" class="dim"></span>
