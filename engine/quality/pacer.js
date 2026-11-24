@@ -20,7 +20,7 @@ export class Pacer {
   constructor({ maxFps = 60, minFps = 29.5, vsync = 1000 / 60 } = {}) {
     Object.assign(this, { maxFps, minFps, vsync });
     this.limit = 0;   // an outside limit's frame interval (ms), 0: none
-    this.raws = []; this.last = 0; this.slowerSeen = 0; this.due = 0;
+    this.raws = []; this.last = 0; this.slowerSeen = 0; this.muchSlower = 0; this.due = 0;
   }
   // the interval frames can come at: the refresh, or the outside limit
   get interval() { return Math.max(this.vsync, this.limit); }
@@ -60,6 +60,16 @@ export class Pacer {
     if (est < this.vsync * 0.97) { this.vsync = est; this.slowerSeen = 0; return moved || 'faster'; }
     if (est > this.vsync * 1.03 && est < this.vsync * 1.4) { if (++this.slowerSeen >= 3) { this.vsync = est; this.slowerSeen = 0; return moved || 'faster'; } }
     else this.slowerSeen = 0;
+    // A whole multiple slower (2x-4x), steady, window after window (~8 s): the estimate was a glitch - a burst of quick
+    // callbacks (a reload, the page shown again) read a 120 Hz display as 240 Hz, and taken at once by the rule above it
+    // stayed for the session, every tier between 60 and 30 then unholdable (on the real refresh their frames come 2 and
+    // 3 refreshes apart). Only whole multiples: a GPU-bound pace is steady too but seldom one; if it is, the cost is
+    // the tiers in between until frames come faster again, which the first rule takes at once.
+    const ratio = est / this.vsync, whole = Math.round(ratio);
+    const steady = s[6] >= est * 0.94 && s[45] <= est * 1.06;
+    if (!this.limit && whole >= 2 && whole <= 4 && Math.abs(ratio - whole) < whole * 0.03 && steady) {
+      if (++this.muchSlower >= 8) { this.vsync = est; this.muchSlower = 0; return moved || 'faster'; }
+    } else this.muchSlower = 0;
     return moved;
   }
   // should this refresh draw a frame, to hold `fps`? Due times accumulate (one interval after the last due time),

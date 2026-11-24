@@ -1344,7 +1344,7 @@ function buildExtraStatic() {
     if (extras.lampsOn !== G.lampsOn) { extras.lampsOn = G.lampsOn; for (const s of extras.srcs) if (s.lamp) dirty.add(s); }
     for (const s of dirty) run(s);
   }
-  extraStatic = [];
+  extraStatic.length = 0;   // (the same list refilled: the renderer reads it in updateStatic and keeps none of it)
   for (const s of extras.srcs) for (const a of s.items) extraStatic.push(a);
 }
 function defineExtraSources(src, A, push) {

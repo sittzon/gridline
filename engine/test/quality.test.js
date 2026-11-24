@@ -33,6 +33,19 @@ test('pacer: a jittery 120 Hz display reads as 120 Hz and keeps 60 fps; a refres
   assert.equal(Math.round(q.tiers()[0]), 60, 'the cap, not 42');
 });
 
+test('pacer: a 120 Hz display once read as 240 Hz comes back to 120 Hz; a busy thread on a 240 Hz one keeps it', () => {
+  const p = new Pacer({ vsync: 1000 / 240 });   // (a burst of quick callbacks was taken as the refresh)
+  let t = 0;
+  const steady = [8.3, 8.4, 8.3, 8.2, 8.3, 8.4, 8.3, 8.5, 8.3, 8.1];   // the intervals the display then gave
+  for (let i = 0; i < 60 * 9; i++) { t += steady[i % steady.length]; p.tick(t); }
+  assert.equal(Math.round(1000 / p.vsync), 120);
+  assert.deepEqual(p.tiers().map(Math.round), [60, 40, 30]);
+  const b = new Pacer({ vsync: 1000 / 240 });   // a real 240 Hz display, the thread busy for 2 or 3 refreshes a frame
+  t = 0;
+  for (let i = 0; i < 60 * 9; i++) { t += (i % 3 ? 2 : 3) * (1000 / 240); b.tick(t); }
+  assert.equal(Math.round(1000 / b.vsync), 240);
+});
+
 test('governor: settles, and an isolated hitch changes nothing', () => {
   clock.now = 0; const calm = run(phone, gov({ device: 'phone' }));
   let next = 2;

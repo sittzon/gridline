@@ -66,7 +66,6 @@ export function dirFromAngles(yaw, pitch, out = [0, 0, 0]) {
 }
 
 // ---- mat4 (column-major, Float32Array) ----
-const MUL_TMP = new Float32Array(16);
 export const mat4 = {
   create() { const m = new Float32Array(16); m[0] = m[5] = m[10] = m[15] = 1; return m; },
   identity(m) { m.fill(0); m[0] = m[5] = m[10] = m[15] = 1; return m; },
@@ -97,12 +96,18 @@ export const mat4 = {
     m[15] = 1;
     return m;
   },
+  // out = a * b, alias-safe (out may be a or b): a held in locals, each column of b read before it is written. The same
+  // sums in the same order as before, with no scratch matrix and no copy (thousands a frame: skeletons, joints)
   multiply(out, a, b) {
-    const r = MUL_TMP;   // one scratch matrix, not a new one per call (thousands a frame: the garbage made Safari stall); out may be a or b
-    for (let c = 0; c < 4; c++) for (let rr = 0; rr < 4; rr++) {
-      r[c * 4 + rr] = a[rr] * b[c * 4] + a[4 + rr] * b[c * 4 + 1] + a[8 + rr] * b[c * 4 + 2] + a[12 + rr] * b[c * 4 + 3];
+    const a00 = a[0], a01 = a[1], a02 = a[2], a03 = a[3], a10 = a[4], a11 = a[5], a12 = a[6], a13 = a[7];
+    const a20 = a[8], a21 = a[9], a22 = a[10], a23 = a[11], a30 = a[12], a31 = a[13], a32 = a[14], a33 = a[15];
+    for (let c = 0; c < 16; c += 4) {
+      const b0 = b[c], b1 = b[c + 1], b2 = b[c + 2], b3 = b[c + 3];
+      out[c] = a00 * b0 + a10 * b1 + a20 * b2 + a30 * b3;
+      out[c + 1] = a01 * b0 + a11 * b1 + a21 * b2 + a31 * b3;
+      out[c + 2] = a02 * b0 + a12 * b1 + a22 * b2 + a32 * b3;
+      out[c + 3] = a03 * b0 + a13 * b1 + a23 * b2 + a33 * b3;
     }
-    out.set(r);
     return out;
   },
   invert(out, m) {

@@ -145,6 +145,8 @@ export class Rig {
     this.loc[o] = r[0] * x + r[1] * y + r[2] * z; this.loc[o + 1] = r[3] * x + r[4] * y + r[5] * z; this.loc[o + 2] = r[6] * x + r[7] * y + r[8] * z;
   }
 }
+const NO_FACE = Object.freeze({});
+const FACE_SIDES = ['l', 'r'].map((s) => ({ eye: 'eye_' + s, lidUp: 'lid_up_' + s, lidLo: 'lid_lo_' + s, brow: 'brow_' + s, mouth: 'mouth_' + s, cheek: 'cheek_' + s }));
 const FACE_BONES = ['jaw', 'lip_up', 'mouth_l', 'mouth_r', 'cheek_l', 'cheek_r', 'eye_l', 'eye_r', 'lid_up_l', 'lid_up_r', 'lid_lo_l', 'lid_lo_r', 'brow_l', 'brow_r'];
 
 // the face: blinks, darting eyes, a shooter's squint, open-mouthed breathing after a run, a slack jaw in death.
@@ -171,7 +173,7 @@ function animateFace(rig, p, st, dt) {
   F.exert = Math.max(0, Math.min(1, F.exert + dt * (p.sprint ? 0.25 : (p.speed || 0) > 4 ? 0.06 : -0.14)));
   F.breath += dt * (2.2 + F.exert * 5.5);
   const pant = F.exert * (0.5 + 0.5 * Math.sin(F.breath));
-  const o = p.face || {};
+  const o = p.face || NO_FACE;
   const aim = (st.aimT || 0) * alive;
   const blink = o.blink ?? Math.max(bl * alive, dead * 0.72);
   const squintL = o.squint ?? Math.max(aim * 0.7, F.exert * 0.12), squintR = o.squint ?? Math.max(aim * 0.22, F.exert * 0.12);
@@ -179,17 +181,18 @@ function animateFace(rig, p, st, dt) {
   const gx = o.gazeX ?? F.gx, gy = o.gazeY ?? (F.gy + dead * 0.25);
   const brow = o.brow ?? (aim * 0.8 + F.exert * 0.4 - (1 - aim) * Math.max(0, F.gy) * 2.5 * alive);
   const snarl = o.snarl ?? (aim * 0.25 + pant * 0.35);
-  for (const s of ['l', 'r']) {
-    const cl = Math.min(1, blink + (s === 'l' ? squintL : squintR));
-    rig.faceRot('eye_' + s, 0, 1, 0, 0);
+  for (let k = 0; k < 2; k++) {   // (the bones' names from a table: no strings put together per soldier per frame)
+    const N = FACE_SIDES[k], left = k === 0, sq = left ? squintL : squintR;
+    const cl = Math.min(1, blink + sq);
+    rig.faceRot(N.eye, 0, 1, 0, 0);
     // eye: yaw about up, then pitch about right (small angles: compose as one axis-angle)
     const ay = -gx, ap = gy, an = Math.hypot(ay, ap);
-    if (an > 1e-4) rig.faceRot('eye_' + s, ap / an, ay / an, 0, an);
-    rig.faceRot('lid_up_' + s, 1, 0, 0, -(cl * 0.52 - gy * 0.5));
-    rig.faceRot('lid_lo_' + s, 1, 0, 0, cl * 0.16 + (s === 'l' ? squintL : squintR) * 0.1);
-    rig.faceMove('brow_' + s, (s === 'l' ? 1 : -1) * brow * 0.0012, -brow * 0.0035, 0);
-    rig.faceMove('mouth_' + s, (s === 'l' ? -1 : 1) * snarl * 0.002, snarl * 0.003 - jaw * 0.004, 0);
-    rig.faceMove('cheek_' + s, 0, (snarl * 0.5 + (s === 'l' ? squintL : squintR)) * 0.003, 0);
+    if (an > 1e-4) rig.faceRot(N.eye, ap / an, ay / an, 0, an);
+    rig.faceRot(N.lidUp, 1, 0, 0, -(cl * 0.52 - gy * 0.5));
+    rig.faceRot(N.lidLo, 1, 0, 0, cl * 0.16 + sq * 0.1);
+    rig.faceMove(N.brow, (left ? 1 : -1) * brow * 0.0012, -brow * 0.0035, 0);
+    rig.faceMove(N.mouth, (left ? -1 : 1) * snarl * 0.002, snarl * 0.003 - jaw * 0.004, 0);
+    rig.faceMove(N.cheek, 0, (snarl * 0.5 + sq) * 0.003, 0);
   }
   rig.faceRot('jaw', 1, 0, 0, -jaw * 0.42);
   rig.faceMove('lip_up', 0, snarl * 0.0022, 0);
@@ -293,8 +296,8 @@ export function animate(rig, p, st, dt, aimOut) {
   sampleInto(rig, sit, still(sit), st.sitT * alive, null);
   if (dead > 0) sampleInto(rig, st.deathClip || C.death, Math.min(1, st.deadT / 0.95), dead, null);
   // fingers: grip pose on top of everything (weights there are zero in every other clip)
-  if (!rig.fingerMask) rig.fingerMask = rig.def.bones.map((b) => /^(index|middle|ring|pinky|thumb)/.test(b.name));
-  for (let i = 0; i < nb; i++) if (rig.fingerMask[i]) { rig.loc[i * 3] = rig.loc[i * 3 + 1] = rig.loc[i * 3 + 2] = 0; rig.rot.fill(0, i * 4, i * 4 + 4); }
+  if (!rig.fingerMask) { rig.fingerMask = rig.def.bones.map((b) => /^(index|middle|ring|pinky|thumb)/.test(b.name)); rig.fingers = Int16Array.from(rig.fingerMask.flatMap((f, i) => (f ? [i] : []))); }
+  for (let k = 0, F = rig.fingers; k < F.length; k++) { const i = F[k], a = i * 3, b = i * 4; rig.loc[a] = rig.loc[a + 1] = rig.loc[a + 2] = 0; rig.rot[b] = rig.rot[b + 1] = rig.rot[b + 2] = rig.rot[b + 3] = 0; }
   sampleInto(rig, C.grip, 0, 1, rig.fingerMask);
   // normalise quats (bones no clip touched stay at identity)
   for (let i = 0, R = rig.rot; i < nb; i++) {
@@ -346,7 +349,7 @@ function preRotateWorld(rig, i, ax, ay, az, ang) {
   _r[12] = _r[13] = _r[14] = 0; _r[15] = 1;
   const px = W[12], py = W[13], pz = W[14];
   W[12] = W[13] = W[14] = 0;
-  mul(_w, _r, W); W.set(_w);
+  mul(W, _r, W);   // (in place: mat4.multiply is alias-safe)
   W[12] = px; W[13] = py; W[14] = pz;
 }
 
@@ -462,14 +465,17 @@ export function bonePos(rig, name) { return pos(rig.world[rig.index[name]]); }
 export function boneMat(rig, name) { return rig.world[rig.index[name]]; }
 
 // skinning palette: per bone the top 3 rows of world * invBind (12 floats) into out at offset
-export function writePalette(rig, out, off) {
-  const bones = rig.def.bones, m = _w;
+export function writePalette(rig, out, off) {   // (straight into out: only the 12 products kept, row by row)
+  const bones = rig.def.bones;
   for (let i = 0; i < rig.nb; i++) {
-    mul(m, rig.world[i], bones[i].invBind);
-    const o = off + i * 12;
-    out[o] = m[0]; out[o + 1] = m[4]; out[o + 2] = m[8]; out[o + 3] = m[12];
-    out[o + 4] = m[1]; out[o + 5] = m[5]; out[o + 6] = m[9]; out[o + 7] = m[13];
-    out[o + 8] = m[2]; out[o + 9] = m[6]; out[o + 10] = m[10]; out[o + 11] = m[14];
+    const W = rig.world[i], B = bones[i].invBind, o = off + i * 12;
+    for (let r = 0; r < 3; r++) {
+      const w0 = W[r], w1 = W[4 + r], w2 = W[8 + r], w3 = W[12 + r], q = o + r * 4;
+      out[q] = w0 * B[0] + w1 * B[1] + w2 * B[2] + w3 * B[3];
+      out[q + 1] = w0 * B[4] + w1 * B[5] + w2 * B[6] + w3 * B[7];
+      out[q + 2] = w0 * B[8] + w1 * B[9] + w2 * B[10] + w3 * B[11];
+      out[q + 3] = w0 * B[12] + w1 * B[13] + w2 * B[14] + w3 * B[15];
+    }
   }
 }
 export { xf };

@@ -1207,7 +1207,8 @@ export class Renderer {
     this.reserveInstances(this.staticShadowView, n + extra.length);
     for (const e of extra) { data.set(e, n * S); n++; }
     // sort into 32 m cells so the frustum test (cullStatic) is per cell and each visible cell is one contiguous copy
-    { const { sorted, cells } = buildCells(data, n, S, 32);
+    { if (!this.sortedBuf || this.sortedBuf.length < n * S) this.sortedBuf = new Float32Array(Math.ceil(n * 1.1) * S);   // (kept: sorted into, not made anew per rebuild)
+      const { sorted, cells } = buildCells(data, n, S, 32, this.sortedBuf);
       this.staticSorted = sorted; this.staticChunks = cells;
       if (!this.staticView || this.staticView.length < n * S) this.staticView = new Float32Array(Math.ceil(n * 1.1) * S); }
     this.bagCount = nb; this.staticDirtyCull = true;   // uploaded per frame by cullStatic
@@ -1604,7 +1605,10 @@ export class Renderer {
     gl.bindFramebuffer(gl.FRAMEBUFFER, D.fbo);
     gl.viewport(0, 0, size, size);
     gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
-    if (!D.full) { const h = Math.ceil(size / 4); gl.enable(gl.SCISSOR_TEST); gl.scissor(0, D.band * h, size, h); D.band = (D.band + 1) % 4; }
+    // a band of it a frame: a quarter, an eighth on the small domes (the low preset and the lighter relief steps -
+    // phones: the dome's ray march was a tenth of their frame, and clouds drift too slowly to show the slower refresh)
+    const bands = size <= 512 ? 8 : 4;
+    if (!D.full) { const h = Math.ceil(size / bands); gl.enable(gl.SCISSOR_TEST); gl.scissor(0, (D.band % bands) * h, size, h); D.band = (D.band + 1) % bands; }
     P.clouds.use(); this.setCommon(P.clouds, this.viewProj);
     gl.bindVertexArray(this.fsTri); gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.disable(gl.SCISSOR_TEST); gl.enable(gl.DEPTH_TEST);
