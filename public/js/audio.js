@@ -33,10 +33,11 @@ export class Audio extends AudioCore {
     if (weapon === 1) {
       this._noise(o, t, 0.05, { type: 'highpass', freq: 2500, gain: 0.9, attack: 0.0005, decay: 0.05 });              // crack
       this._noise(o, t, 0.07, { freq: 700, q: 0.5, gain: 0.8, decay: 0.07 });                                          // ignition
-      this._tone(o, t, 0.7, 64, 30, 1.2);                                                                              // sub drop
-      this._tone(o, t, 0.28, 120, 46, 0.8, 'triangle');                                                                // punch
-      this._noise(o, t, 0.32, { freq: 210, q: 0.7, gain: 1.6, attack: 0.003, decay: 0.32 });                           // body
-      this._noise(o, t, 0.9, { type: 'lowpass', freq: 200, gain: 1.5, attack: 0.004, decay: 0.9, buffer: this.brown }); // boom
+      this._kick(o, t, { f0: 170, f1: 55, f2: 46, drop: 0.04, hold: 0.07, dur: 0.6, gain: 1.3, drive: 2.2 });          // the kick in the chest
+      this._kick(o, t, { f0: 75, f1: 58, f2: 40, drop: 0.05, hold: 0.14, dur: 0.95, gain: 0.8, drive: 1.3 });          // sub push (not below ~40 Hz: lower only eats headroom)
+      this._tone(o, t, 0.28, 120, 46, 0.6, 'triangle');                                                                // punch
+      this._noise(o, t, 0.32, { freq: 210, q: 0.7, gain: 1.3, attack: 0.003, decay: 0.32 });                           // body
+      this._noise(o, t + 0.02, 0.9, { type: 'lowpass', freq: 200, gain: 1.1, attack: 0.02, decay: 0.9, buffer: this.brown }); // boom (after the kick's attack)
       this._noise(o, t, 1.0, { type: 'lowpass', freq: 2600, sweepTo: 220, gain: 0.95, attack: 0.004, decay: 1.0 });    // back-blast
       this._noise(o, t + 0.04, 0.7, { freq: 1100, q: 0.45, sweepTo: 1700, gain: 0.16, attack: 0.06, decay: 0.7 });    // the rocket leaving
       this._noise(o, t + 0.08, 1.6, { type: 'lowpass', freq: 260, sweepTo: 90, gain: 0.7, attack: 0.08, decay: 1.6, buffer: this.brown });   // rumble
@@ -56,6 +57,30 @@ export class Audio extends AudioCore {
         this._tone(o, t0 + 0.07 + Math.random() * 0.05, 0.03, f * 0.86, f * 0.84, 0.02, 'triangle');
       }
     }
+  }
+
+  // a kick in the chest, the way a kick drum does it: a sine whose pitch falls fast from f0 to f1 over `drop` seconds,
+  // then sags to f2 while it dies over dur; through a soft clipper (drive) whose harmonics let small speakers carry it.
+  // It holds full level for `hold` seconds, falls to a quarter over the next 0.12 s and dies by dur: a plain
+  // exponential fade to silence over the whole length is down 20 dB within 0.1 s, too short to feel.
+  _kick(dst, when, { f0 = 160, f1 = 55, f2 = 45, drop = 0.04, hold = 0.06, dur = 0.5, gain = 1, drive = 2 }) {
+    const ctx = this.ctx;
+    const o = ctx.createOscillator(); o.type = 'sine';
+    o.frequency.setValueAtTime(f0, when);
+    o.frequency.exponentialRampToValueAtTime(f1, when + drop);
+    o.frequency.exponentialRampToValueAtTime(f2, when + dur);
+    const g = ctx.createGain();                     // envelope, peaking at 1: the clipper's full range
+    g.gain.setValueAtTime(0.0001, when);
+    g.gain.exponentialRampToValueAtTime(1, when + 0.002);
+    g.gain.setValueAtTime(1, when + hold);
+    g.gain.exponentialRampToValueAtTime(0.25, when + hold + 0.12);
+    g.gain.exponentialRampToValueAtTime(0.0001, when + dur);
+    const sh = ctx.createWaveShaper();
+    this._kickCurves ||= {};
+    sh.curve = this._kickCurves[drive] ||= Float32Array.from({ length: 1024 }, (_, i) => { const x = i / 511.5 - 1; return Math.tanh(drive * x) / Math.tanh(drive); });
+    const out = ctx.createGain(); out.gain.value = gain;
+    o.connect(g).connect(sh).connect(out).connect(dst);
+    o.start(when); o.stop(when + dur + 0.05);
   }
 
   // knife swing (whoosh), plus a thud / scrape if it connected
