@@ -32,6 +32,7 @@ uniform highp sampler2DShadow uShadowPrev;   // the map before the last re-cast 
 uniform mat4 uShadowMatPrev;
 uniform float uShadowFade;                   // 1: the current map alone; below, it is still fading in over the previous one
 uniform float uShadowTexel;
+uniform float uShadowSoft;                   // 1: a 4x4 PCF kernel (smoother edges) instead of 3x3
 uniform vec4 uLightPos[12];
 uniform vec4 uLightCol[12];
 uniform vec4 uLightDir[12]; // spot direction + cos cutoff (w < -1.5 => point light)
@@ -81,9 +82,15 @@ float shadowTap(highp sampler2DShadow S, mat4 M, vec3 wp, vec3 n){
   if (p.x <= 0.0 || p.x >= 1.0 || p.y <= 0.0 || p.y >= 1.0 || p.z >= 1.0) return 1.0;
   float s = 0.0;
   float spread = 1.2 + uCloud * 2.5;
-  for (int x = -1; x <= 1; x++) for (int y = -1; y <= 1; y++)
-    s += texture(S, vec3(p.xy + vec2(x, y) * uShadowTexel * spread, p.z - 0.0006));
-  s /= 9.0;
+  if (uShadowSoft > 0.5) {
+    for (int x = 0; x < 4; x++) for (int y = 0; y < 4; y++)
+      s += texture(S, vec3(p.xy + (vec2(x, y) - 1.5) * (uShadowTexel * spread * 0.75), p.z - 0.0006));
+    s /= 16.0;
+  } else {
+    for (int x = -1; x <= 1; x++) for (int y = -1; y <= 1; y++)
+      s += texture(S, vec3(p.xy + vec2(x, y) * uShadowTexel * spread, p.z - 0.0006));
+    s /= 9.0;
+  }
   vec2 e = abs(p.xy - 0.5) * 2.0;
   return mix(s, 1.0, smoothstep(0.85, 1.0, max(e.x, e.y)));
 }

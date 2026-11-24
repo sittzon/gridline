@@ -29,6 +29,9 @@ const TREE_STRIDE = 8;
 // map-wide textures keep their texels per metre on a level of another size (1024 at 400 m, 1536 at 600 m)
 const mapTex = (n) => Math.min(n * 2.5, Math.round(n * MAP_SIZE / 400 / 16) * 16);
 let FX_SIZE = 1024;
+// ground FX (ruts, scorch, churn) at 400 m: 0.2 m texels on a desktop (cost nothing measurable over 1024: BF.bench),
+// 0.4 m on phones and tablets (16 MB of memory saved)
+const fxBase = () => (deviceClass() === 'desktop' ? 2048 : 1024);
 const SHADOW_FADE = 0.3;       // shortest fade of a re-cast shadow map in over the previous one (s): low sun, re-casting often
 const SHADOW_FADE_MAX = 1.6;   // longest: each fade lasts as long as the sun takes to move on a step, so they run into each other
 const GRASS_TILE = 16;
@@ -79,8 +82,8 @@ const RANK = { low: 0, medium: 1, high: 2 };
 export const titlePreset = (name) => (name === 'low' || deviceClass() !== 'desktop' ? 'low' : 'medium');
 export const QUALITY = {
   low: { scale: 0.7, msaa: 0, shadow: 1024, shadowEvery: 2, bags: 0, grass: 0, grassNear: 0, maxDpr: 1, bloomLevels: 4, rays: 20, rain: 1500, treeDist: 220, bushDist: 60, lodDist: 30, clouds: 512, lights: 6 },   // lights: point and spot lights at once (each pixel near them looks them up: the night's dearest work on a phone)
-  medium: { scale: 0.85, msaa: 2, shadow: 2048, grass: 120, grassNear: 80, maxDpr: 1.5, bloomLevels: 5, rays: 32, rain: 3000, treeDist: 320, bushDist: 100, lodDist: 45, clouds: 768 },
-  high: { scale: 1.0, msaa: 4, shadow: 2048, grass: 190, grassNear: 120, maxDpr: 2, bloomLevels: 6, rays: 44, rain: 6000, treeDist: 420, bushDist: 150, lodDist: 65, clouds: 1024 },
+  medium: { scale: 0.85, msaa: 2, shadow: 2048, softShadow: true, grass: 120, grassNear: 80, maxDpr: 1.5, bloomLevels: 5, rays: 32, rain: 3000, treeDist: 320, bushDist: 100, lodDist: 45, clouds: 768 },
+  high: { scale: 1.0, msaa: 4, shadow: 2048, softShadow: true, grass: 190, grassNear: 120, maxDpr: 2, bloomLevels: 6, rays: 44, rain: 6000, treeDist: 420, bushDist: 150, lodDist: 65, clouds: 1024 },
 };
 
 // Relief: with auto resolution, when even the lowest render scale can't hold the frame rate (or lowering it didn't
@@ -91,7 +94,7 @@ export const RELIEF = [
   { rays: 0, bloomDrop: 1 },                                                    // 1: no light shafts, one bloom level less
   { msaaMax: 2, shadowEvery: 2, grassNearK: 0.65 },                             // 2: 2x MSAA, shadows every other frame, a smaller dense grass field
   { msaaMax: 0, grassNearK: 0, grassK: 0.8, bushK: 0.7, lodK: 0.7, partCap: 0.3 },   // 3: no MSAA, no dense near grass, nearer foliage detail, no screen-filling smoke
-  { shadowMax: 1024, grassK: 0.6, treeK: 0.75 },                                // 4: half-size shadow map, a smaller grass field, nearer tree cut-off
+  { shadowMax: 1024, softShadow: false, grassK: 0.6, treeK: 0.75 },            // 4: half-size shadow map, 3x3 shadow filter, a smaller grass field, nearer tree cut-off
   // the steps below are what the low preset (phones) still pays for: the steps above barely touch it
   { terrainLite: true, cloudsMax: 384, rainK: 0.5, smokeK: 0.6 },              // 5: lite terrain shading, a coarser cloud dome, half the rain, less smoke
   { shadowMax: 512, shadowEvery: 3, bushK: 0.5, treeK: 0.6, grassK: 0.35 },     // 6: small shadow map every third frame, foliage nearer still
@@ -109,6 +112,7 @@ export function withRelief(base, level) {
     if (r.msaaMax !== undefined) q.msaa = Math.min(q.msaa, r.msaaMax);
     if (r.shadowEvery) q.shadowEvery = Math.max(q.shadowEvery || 1, r.shadowEvery);
     if (r.shadowMax) q.shadow = Math.min(q.shadow, r.shadowMax);
+    if (r.softShadow === false) q.softShadow = false;
     if (r.grassNearK !== undefined) q.grassNear = even(base.grassNear * r.grassNearK);
     if (r.grassK !== undefined) q.grass = even(base.grass * r.grassK);
     if (r.bushK) q.bushDist = base.bushDist * r.bushK;
@@ -413,7 +417,7 @@ export class Renderer {
     if (!gl) throw new Error('WebGL2 is not supported on this device');
     this.gl = gl;
     this.map = map;
-    MAP_SIZE = map.size; MAP_RES = map.res; FX_SIZE = mapTex(1024);
+    MAP_SIZE = map.size; MAP_RES = map.res; FX_SIZE = mapTex(fxBase());
     this.hdr = !!(gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float'));
     gl.getExtension('OES_texture_float_linear');
     this.maxSamples = gl.getParameter(gl.MAX_SAMPLES) || 0;
@@ -488,7 +492,7 @@ export class Renderer {
       gl.generateMipmap(gl.TEXTURE_2D);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-      if (aniso) gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, 4);
+      (this.anisoTex ||= []).push(t);
       return t;
     };
     const classes = {};
@@ -511,6 +515,7 @@ export class Renderer {
       const arms = c.arms && c.arms.count ? mkLod(c.arms, lods[0].vb) : null;   // first-person arms share LOD0's vertices
       classes[name] = { lods, arms, albedo: tex(c.albedo, true), normal: tex(c.normal, false) };
     }
+    this.setAniso();
     this.chars = { classes, nb: data.nb, rows: 64 };
     this.boneTex = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, this.boneTex);
@@ -852,7 +857,7 @@ export class Renderer {
     const resized = map.size !== MAP_SIZE || map.res !== MAP_RES;
     MAP_SIZE = map.size; MAP_RES = map.res;
     if (resized) {   // a level of another size: its own terrain mesh and height texture, and map-wide textures to match
-      FX_SIZE = mapTex(1024);
+      FX_SIZE = mapTex(fxBase());
       this.buildTerrain();
       const gl = this.gl;
       gl.deleteTexture(this.vegTex); this.vegTex = null;
@@ -999,6 +1004,7 @@ export class Renderer {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    (this.anisoTex ||= []).push(this.leafTex);
   }
 
   // The terrain's large-scale noise fields over the whole map (FIELDGEN_FS), baked once: four texture channels instead
@@ -1043,8 +1049,16 @@ export class Renderer {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
-    const aniso = gl.getExtension('EXT_texture_filter_anisotropic');
-    if (aniso) gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(8, gl.getParameter(aniso.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
+    (this.anisoTex ||= []).push(this.detailTex);
+    this.setAniso();
+  }
+  // 16x anisotropic filtering on the mipmapped textures seen at grazing angles (ground detail, soldiers, leaves): no
+  // measurable cost over 8x (BF.bench, M1 Pro), and the ground and uniforms stay sharp further out
+  setAniso(n = 16) {
+    const gl = this.gl, ext = gl.getExtension('EXT_texture_filter_anisotropic');
+    if (!ext) return;
+    const a = Math.min(n, gl.getParameter(ext.MAX_TEXTURE_MAX_ANISOTROPY_EXT));
+    for (const t of this.anisoTex || []) { gl.bindTexture(gl.TEXTURE_2D, t); gl.texParameterf(gl.TEXTURE_2D, ext.TEXTURE_MAX_ANISOTROPY_EXT, a); }
   }
 
   // ---------------- ground FX (tracks / scorch / churn) ----------------
@@ -1661,7 +1675,7 @@ export class Renderer {
     p.v3('uSunDir', E.light).v3('uCelestial', E.sun).v3('uSunColor', E.sunColor).v3('uCamPos', this.camPos)
       .v3('uSkyZen', E.zen).v3('uSkyHor', E.hor).v3('uSunGlow', E.glow).v3('uAmbSky', E.ambSky).v3('uAmbGnd', E.ambGnd).v3('uFlashAmb', E.flashAmb)
       .f('uNight', E.night).f('uCloud', E.cloud).f('uWet', E.wet).f('uRain', E.rain).v4('uWind', E.wind).v4('uDrift', this.drift || [0, 0, 0, 0])
-      .f('uTime', this.time).m4('uShadowMat', this.shadowMat).f('uShadowTexel', 1 / this.shadowSize).f('uFogDensity', E.fog * (1 - Math.min(1, (this.overhead || 0) * 3) * 0.96)).f('uUnder', this.under || 0)
+      .f('uTime', this.time).m4('uShadowMat', this.shadowMat).f('uShadowTexel', 1 / this.shadowSize).f('uShadowSoft', this.q.softShadow ? 1 : 0).f('uFogDensity', E.fog * (1 - Math.min(1, (this.overhead || 0) * 3) * 0.96)).f('uUnder', this.under || 0)
       .i('uNumLights', this.numLights).f('uSnow', this.map ? this.biomePal().snow : 0).f('uSnowLine', this.map ? this.biomePal().snowLine : 0).f('uSand', this.map ? this.biomePal().sand : 0);
     if (this.numLights) {
       gl.uniform4fv(p.u('uLightPos[0]'), this.lightPos); gl.uniform4fv(p.u('uLightCol[0]'), this.lightCol); gl.uniform4fv(p.u('uLightDir[0]'), this.lightDir);
