@@ -369,6 +369,11 @@ test('ground and roads: brushes, a bridged road bots drive over, bot paths, road
   const playable = (e) => { const D = compile(base, e); D.level = key; const u = encodeMap(D); assert.equal(checkMap(() => decodeMap(u), key), null); return u; };
   const f = B.flags[0];
   for (const tool of ['raise', 'lower', 'smooth', 'flatten', 'restore']) playable(applyOp(base, base.edits, { do: 'stroke', kind: 'ground', tool, pts: [[f.x + 30, f.z], [f.x + 40, f.z + 5]], r: 12, amount: 3 }));
+  {  // a brush over a road moves the ground under it (the road is painted on the ground)
+    const r = B.roads.find((q) => !q.track && !q.path && !q.spans.length && q.pts.length > 20), [x, z] = r.pts[Math.floor(r.pts.length / 2)];
+    const D = decodeMap(playable(applyOp(base, base.edits, { do: 'stroke', kind: 'ground', tool: 'raise', pts: [[x, z]], r: 10, amount: 3 })));
+    assert.ok(liveMap(D).heightAt(x, z) > live.heightAt(x, z) + 1, 'the road is raised with the ground');
+  }
   assert.throws(() => applyOp(base, base.edits, { do: 'stroke', kind: 'ground', tool: 'dig', pts: [[0, 0]], r: 5, amount: 1 }), /no such brush/);
   // every road across the river taken away; one new road across it, bridged, joining the banks' roads
   const crossing = B.roads.map((r, i) => [r, i]).filter(([r]) => r.spans.length || r.pts.some(([x, z]) => live.heightAt(x, z) < 0.6)).map(([, i]) => i);
@@ -393,6 +398,27 @@ test('ground and roads: brushes, a bridged road bots drive over, bot paths, road
   const withPath = decodeMap(playable(applyOp(base, base.edits, { do: 'add', kind: 'road', path: true, ctrl: [[f.x + 20, f.z + 20], [f.x + 60, f.z + 40]] })));
   assert.equal(withPath.roads.at(-1).path, true);
   assert.equal(withPath.roadPts.length, B.roadPts.length);
+});
+
+test('a map’s own road made editable: the same line and junctions, then its points move', () => {
+  const { bytes, key } = saveLevel('east-glen', 'adopt'), base = openBase(bytes), B = decodeMap(bytes);
+  const playable = (e) => { const D = compile(base, e); D.level = key; const u = encodeMap(D); assert.equal(checkMap(() => decodeMap(u), key), null); return decodeMap(u); };
+  B.roads.forEach((o, i) => {   // every road of East Glen: the same line within a metre, the same ends
+    const e = applyOp(base, base.edits, { do: 'adopt', kind: 'road', uid: `base:${i}` }), M = playable(e), r = M.roads.at(-1);
+    assert.deepEqual(e.cut, [i]);
+    assert.equal(M.roads.length, B.roads.length);
+    assert.deepEqual([r.from, r.to, !!r.track, !!r.infantry], [o.from, o.to, !!o.track, !!o.infantry], `road ${i}: its ends and kind`);
+    for (const p of o.pts) assert.ok(Math.min(...r.pts.map((q) => Math.hypot(q[0] - p[0], q[1] - p[1]))) < 1, `road ${i}: on its old line`);
+    assert.deepEqual(readEdits(base, structuredClone(e)), e);
+  });
+  const i = B.roads.findIndex((o) => !o.track && !o.spans.length && o.pts.length > 40);
+  let e = applyOp(base, base.edits, { do: 'adopt', kind: 'road', uid: `base:${i}` });
+  const mine = e.roads.at(-1), ctrl = mine.ctrl.map((p) => p.slice()), k = ctrl.length >> 1;
+  ctrl[k] = [ctrl[k][0] + 6, ctrl[k][1] + 6];
+  e = applyOp(base, e, { do: 'set', kind: 'road', uid: mine.uid, ctrl });
+  const r = playable(e).roads.at(-1);
+  assert.ok(r.pts.some((q) => Math.hypot(q[0] - ctrl[k][0], q[1] - ctrl[k][1]) < 0.5), 'it runs through the moved point');
+  assert.throws(() => applyOp(base, e, { do: 'adopt', kind: 'road', uid: `base:${i}` }), /no such road/);
 });
 
 test('a new road through trees takes their trunks too: no collider is left where nothing is drawn', () => {

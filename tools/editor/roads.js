@@ -25,13 +25,13 @@ function ground(D) {
   };
 }
 
-// vertices that hold: under what stands (but scatter, which follows), and under the roads
-export function pins(D, standing, roadPts) {
+// vertices that hold: under what stands (but scatter, which follows). Roads don't hold theirs: the road is painted on
+// the ground, so a brush over it reshapes the road with it (a bridge is boxes, so its deck and piers still hold).
+export function pins(D, standing) {
   const g = ground(D), out = new Uint8Array(D.heights.length);
   for (const b of standing) g.each((b.min[0] + b.max[0]) / 2, (b.min[2] + b.max[2]) / 2, Math.max(b.max[0] - b.min[0], b.max[2] - b.min[2]) / 2 + g.C, (k, x, z) => {
     if (x >= b.min[0] - g.C && x <= b.max[0] + g.C && z >= b.min[2] - g.C && z <= b.max[2] + g.C) out[k] = 1;
   });
-  for (const [x, z] of roadPts) g.each(x, z, ROAD_HALF + 1, (k, vx, vz) => { if ((vx - x) ** 2 + (vz - z) ** 2 < (ROAD_HALF + 1) ** 2) out[k] = 1; });
   return out;
 }
 

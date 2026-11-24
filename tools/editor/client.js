@@ -254,8 +254,10 @@ function fillPicked() {
   if (kind !== 'object') el('div', { id: 'ed-what', className: 'what', textContent: what }, pickBox);
   if (kind === 'road') {
     el('div', { id: 'ed-what', className: 'what', textContent: o.path ? 'Bot path' : o.track ? 'Track' : o.infantry ? 'Footpath' : 'Road' }, pickBox);
-    el('div', { className: 'info', textContent: o.ctrl ? 'new: right-drag its points' : 'the map’s own' }, pickBox);
-    button('Remove', remove, el('div', { className: 'grid' }, pickBox), 'ed-remove');
+    el('div', { className: 'info', textContent: o.ctrl ? 'right-drag its points' : 'the map’s own' }, pickBox);
+    const acts = el('div', { className: 'grid' }, pickBox);
+    if (!o.ctrl && !o.path) button('Edit points', adoptRoad, acts, 'ed-adopt');
+    button('Remove', remove, acts, 'ed-remove');
     return;
   }
   if (kind === 'object') {
@@ -369,6 +371,11 @@ function placingOp() {
 }
 function aimPlacing() { if (placing?.at) ask(placing, placingOp()); }
 function startBrush(tool) { cancel(); brush = { tool, at: null, pts: null }; picked = null; refresh(); }
+// a map's own road, made one with points to drag (the server fits them to its line)
+function adoptRoad() {
+  const uid = picked.uid, n = objs.roads.reduce((m, r) => (/^road:\d+$/.test(r.id) ? Math.max(m, Number(r.id.slice(5)) + 1) : m), 0);
+  edit({ do: 'adopt', kind: 'road', uid }, { kind: 'road', uid: `road:${n}` });
+}
 function startRoad(path) { cancel(); drawing = { path, ctrl: [], at: null }; picked = null; say(path ? 'Right-click the ground for each point of the path; Enter to finish' : 'Right-click the ground for each point of the road; Enter to finish', false); refresh(); }
 function finishRoad() {
   const d = drawing;

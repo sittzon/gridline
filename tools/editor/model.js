@@ -125,13 +125,26 @@ export function applyOp(base, edits, op) {
       if (!Array.isArray(op.ctrl) || op.ctrl.length < 2 || op.ctrl.length > 60) refuse('a road is 2 to 60 points');
       return op.ctrl.map((p) => [number(p?.[0], 'x'), number(p?.[1], 'z')]);
     };
-    const flagsOf = () => ({ path: op.path === true, infantry: op.infantry === true });
+    const was = () => (op.base === undefined ? {} : Number.isInteger(op.base) && op.base >= 0 && op.base < base.roadCount ? { base: op.base } : refuse('a road of the base’s that isn’t one'));
+    const flagsOf = () => ({ path: op.path === true, infantry: op.infantry === true, ...(op.track === true ? { track: true } : {}), ...was() });
     if (op.do === 'add') {
       const n = edits.roads.reduce((m, r) => Math.max(m, Number(r.uid.slice(5)) + 1), 0);
       if (edits.roads.length >= 100) refuse('100 new roads is all a map takes');
       return { ...edits, roads: [...edits.roads, { uid: `road:${n}`, ctrl: ctrl(), ...flagsOf() }] };
     }
     const mine = edits.roads.findIndex((r) => r.uid === op.uid);
+    if (op.do === 'adopt') {   // a map's own road made one of the new ones: taken away, and drawn again through points fitted to its line
+      const k = /^base:(\d+)$/.exec(op.uid)?.[1], r = k === undefined ? null : base.live.roads[Number(k)];
+      if (!r || Number(k) >= base.roadCount || edits.cut.includes(Number(k))) refuse('no such road');
+      if (r.path) refuse('a bot path of the map’s own: take it away and draw it again');
+      if (r.from === 'gorge') refuse('the gorge’s tracks go with its bridges: they stay as they are (they can be taken away)');
+      if (edits.roads.length >= 100) refuse('100 new roads is all a map takes');
+      if (r.spans.some(([a, b]) => base.live.heightAt(...r.pts[(a + b) >> 1]) >= 0.5)) refuse('its bridge crosses dry ground, and a new road only bridges water: it stays as it is');
+      const n = edits.roads.reduce((m, q) => Math.max(m, Number(q.uid.slice(5)) + 1), 0);
+      const road = { uid: `road:${n}`, ctrl: fitCtrl(r.pts), path: false, infantry: !!r.infantry, base: Number(k) };
+      if (r.track) road.track = true;
+      return { ...edits, cut: [...edits.cut, Number(k)], roads: [...edits.roads, road] };
+    }
     if (op.do === 'set') { if (mine < 0) refuse('only a new road’s points can be moved'); return { ...edits, roads: edits.roads.map((r, i) => (i === mine ? { ...r, ctrl: ctrl() } : r)) }; }
     if (op.do === 'remove') {
       if (mine >= 0) return { ...edits, roads: edits.roads.filter((_, i) => i !== mine) };
@@ -582,7 +595,7 @@ function groundAndRoads(D, base, edits, away) {
   const standing = D.boxes.filter((b) => !dormant.has(b.id) && !bury.has(b.id) && !scatterBox.has(b.id));
   const H0 = D.heights.slice();
   if (edits.strokes.length) {
-    const held = pins(D, standing, D.roadPts), natural = decodeMap(base.bytes).heights;
+    const held = pins(D, standing), natural = decodeMap(base.bytes).heights;
     for (const s of edits.strokes) stroke(D, s, natural, held);
   }
   let n = 0;
@@ -598,7 +611,11 @@ function groundAndRoads(D, base, edits, away) {
     const name = `new road ${r.uid.slice(5)}`, pts = spline(r.ctrl);
     if (pts.some(([x, z]) => Math.abs(x) > D.playBound || Math.abs(z) > D.playBound)) refuse(`${name}: it leaves the battlefield`);
     // its ends: at a flag (its square), on a road (that road is split there and they share the junction), or loose
+    const was = r.base === undefined ? null : base.live.roads[r.base];
     const ends = [0, pts.length - 1].map((k) => {
+      // a map's own road keeps an end that hasn't moved as it was: its junction, its flag, or (a track's) loose on a road
+      const old = was && (k ? was.pts.at(-1) : was.pts[0]);
+      if (old && Math.hypot(old[0] - pts[k][0], old[1] - pts[k][1]) < 0.05) { pts[k] = old.slice(); used.add(k ? was.to : was.from); return k ? was.to : was.from; }
       const [x, z] = pts[k], flag = D.flags.findIndex((f) => Math.hypot(f.x - x, f.z - z) < f.radius + 4);
       if (flag >= 0) return D.flags[flag].name;
       let best = null, bd = 10;
@@ -620,7 +637,10 @@ function groundAndRoads(D, base, edits, away) {
     let spans = [], bridges = [];
     if (!r.path) {
       // a real road: nothing solid in its way but what it crosses by bridge, bridges over the water, graded
-      const hitAt = (x, z) => standing.find((b) => b.kind !== KIND.BRIDGE && b.min[0] < x + ROAD_HALF && b.max[0] > x - ROAD_HALF && b.min[2] < z + ROAD_HALF && b.max[2] > z - ROAD_HALF && b.max[1] > base.live.heightAt(x, z) + 0.2);
+      const hits = (x, z, m = 0) => (b) => b.kind !== KIND.BRIDGE && b.min[0] < x + ROAD_HALF + m && b.max[0] > x - ROAD_HALF - m && b.min[2] < z + ROAD_HALF + m && b.max[2] > z - ROAD_HALF - m && b.max[1] > base.live.heightAt(x, z) + 0.2;
+      // a map's own road drawn again: what its old line already ran past (fences along it, a car parked on it) isn't in its way
+      const passed = new Set(r.base === undefined ? [] : base.live.roads[r.base].pts.flatMap(([x, z]) => standing.filter(hits(x, z, 1.5))));
+      const hitAt = (x, z) => standing.find((b) => !passed.has(b) && hits(x, z)(b));
       const square = (x, z) => D.flags.some((f) => Math.hypot(f.x - x, f.z - z) < f.radius + 2) || D.hqs.some((h) => Math.hypot(h.x - x, h.z - z) < 20);   // open ground: a road runs into it
       for (const [x, z] of pts) { if (square(x, z)) continue; const hit = hitAt(x, z); if (hit) refuse(`${name}: ${blocker(D, hit)} in the way`); }
       try { ({ spans, bridges } = bridgesOn(D, pts, addBox)); } catch (e) { refuse(`${name}: ${e.message}`); }
@@ -632,6 +652,7 @@ function groundAndRoads(D, base, edits, away) {
       D.roadPts.push(...pts.map((p) => p.slice()));
     }
     const road = { from: ends[0], to: ends[1], pts, spans, infantry: r.infantry, bridges };
+    if (r.track) road.track = true;
     if (r.path) road.path = true;
     road[OWNER] = r.uid;
     D.roads.push(road);
@@ -650,6 +671,29 @@ function groundAndRoads(D, base, edits, away) {
   follow(D.bushes, 'bushes', () => []);
   follow(D.wires, 'wires', () => []);
   follow(D.props.filter((p) => p.support < 0 && SCATTER.has(p.t)), 'none', (p) => [p.boxId]);
+}
+// control points for a line of road points: from a coarse Douglas-Peucker cut, the point the spline misses most is
+// added until it keeps within 0.75 m of the line (at most 60)
+function fitCtrl(pts) {
+  const keep = new Uint8Array(pts.length); keep[0] = keep[pts.length - 1] = 1;
+  const go = (a, b) => {
+    let far = -1, fd = 3;
+    const [ax, az] = pts[a], dx = pts[b][0] - ax, dz = pts[b][1] - az, L = Math.hypot(dx, dz) || 1;
+    for (let i = a + 1; i < b; i++) { const d = Math.abs((pts[i][0] - ax) * dz - (pts[i][1] - az) * dx) / L; if (d > fd) { fd = d; far = i; } }
+    if (far >= 0) { keep[far] = 1; go(a, far); go(far, b); }
+  };
+  go(0, pts.length - 1);
+  const ctrl = () => pts.filter((_, i) => keep[i]).map(([x, z]) => [Math.round(x * 100) / 100, Math.round(z * 100) / 100]);
+  for (let n = keep.reduce((m, k) => m + k, 0); n < 60; n++) {
+    const line = spline(ctrl());
+    let worst = -1, wd = 0.75;
+    pts.forEach(([x, z], i) => { if (keep[i]) return; let d = Infinity; for (const q of line) d = Math.min(d, (q[0] - x) ** 2 + (q[1] - z) ** 2); if (d > wd * wd) { wd = Math.sqrt(d); worst = i; } });
+    if (worst < 0) break;
+    keep[worst] = 1;
+  }
+  let c = ctrl();
+  while (c.length > 60) c = c.filter((_, i) => i % 2 === 0 || i === c.length - 1);
+  return c;
 }
 function sample(D, H, x, z) {
   const N = D.res + 1, C = D.cell, half = D.half;
@@ -772,7 +816,7 @@ export function readEdits(base, v) {
     roads: list('roads', 0, 100, (r) => {
       if (!/^road:\d{1,6}$/.test(r?.uid) || named.has(r.uid)) refuse('roads: a new road that isn’t one');
       named.add(r.uid);
-      return { ...applyOp(base, { ...base.edits, roads: [] }, { do: 'add', kind: 'road', ctrl: r.ctrl, path: r.path, infantry: r.infantry }).roads[0], uid: r.uid };
+      return { ...applyOp(base, { ...base.edits, roads: [] }, { do: 'add', kind: 'road', ctrl: r.ctrl, path: r.path, infantry: r.infantry, track: r.track, base: r.base }).roads[0], uid: r.uid };
     }),
     cut: list('cut', 0, 1000, (i) => { if (!Number.isInteger(i) || i < 0 || i >= base.roadCount || named.has(`cut${i}`)) refuse('cut: not a road of the base’s, or twice'); named.add(`cut${i}`); return i; }),
     at: (() => {
