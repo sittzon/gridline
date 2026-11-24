@@ -179,6 +179,15 @@
         "HTTPS_PORT": "8445"
       },
       "port": 8082
+    },
+    {
+      "name": "sound-lab",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "run",
+        "sound-lab"
+      ],
+      "port": 8093
     }
   ]
 }

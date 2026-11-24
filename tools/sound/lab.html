@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Gridline sound lab</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { color-scheme: dark; --bg: #14171a; --card: #1c2024; --line: #2c3238; --ink: #dfe4e8; --dim: #8a949c; --act: #f2c84b; --up: #ff9a7a; --down: #8fd3ff; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.4 system-ui, sans-serif; }
+  .top { position: sticky; top: 0; z-index: 2; display: flex; gap: 12px; align-items: center; padding: 10px 20px; background: #101315; border-bottom: 1px solid var(--line); }
+  .top h1 { font-size: 16px; margin: 0 12px 0 0; }
+  main { padding: 0 20px 40px; max-width: 1400px; }
+  h2 { text-transform: uppercase; letter-spacing: .08em; font-size: 12px; color: var(--dim); margin: 28px 0 8px; }
+  button { background: #2a3036; color: var(--ink); border: 1px solid #3a4148; border-radius: 4px; padding: 4px 10px; font: inherit; cursor: pointer; }
+  button:hover:not(:disabled) { border-color: var(--act); color: var(--act); }
+  button:disabled { opacity: .4; cursor: default; }
+  input, select, textarea { background: #101315; color: var(--ink); border: 1px solid var(--line); border-radius: 4px; font: inherit; padding: 3px 6px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 10px 14px; margin: 8px 0; }
+  .card header { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+  .card h3 { margin: 0; font-size: 14px; font-family: ui-monospace, monospace; }
+  .acts { margin-left: auto; display: flex; gap: 6px; }
+  .row { display: flex; gap: 20px; margin-top: 8px; flex-wrap: wrap; }
+  .players { flex: 1 1 420px; display: flex; flex-direction: column; gap: 6px; }
+  .players label { display: flex; gap: 8px; align-items: center; color: var(--dim); }
+  audio { height: 32px; flex: 1; }
+  .note { display: flex; gap: 6px; flex-wrap: wrap; align-items: flex-start; }
+  .note textarea { flex: 1 1 260px; height: 40px; }
+  .nums { display: flex; gap: 16px; }
+  .stats th { text-align: left; font-weight: normal; color: var(--dim); padding-right: 10px; }
+  .stats td { text-align: right; padding: 0 6px; font-variant-numeric: tabular-nums; }
+  .up { color: var(--up); } .down { color: var(--down); }
+  .bands { display: flex; gap: 3px; align-items: flex-end; height: 110px; padding-bottom: 16px; }
+  .band { width: 20px; height: 100%; position: relative; display: flex; align-items: flex-end; }
+  .band i { display: block; width: 100%; background: #4e7a96; border-radius: 2px 2px 0 0; }
+  .band span { position: absolute; bottom: -16px; left: -4px; font-size: 10px; color: var(--dim); }
+  .dim { color: var(--dim); } .warn { color: var(--up); }
+  details summary { cursor: pointer; color: var(--dim); margin-top: 8px; }
+  .pics { display: flex; gap: 12px; flex-wrap: wrap; }
+  .pics figure { margin: 6px 0; flex: 1 1 560px; }
+  .pics img { width: 100%; display: block; }
+  figcaption { color: var(--dim); font-size: 12px; }
+</style>
+</head>
+<body>
+<div class="top">
+  <h1>Gridline sound lab</h1>
+  <button id="all">Render all</button>
+  <button id="keepAll">Keep all as baseline</button>
+  <label class="dim">seed <input id="seed" type="number" value="1" min="1" style="width:5em"></label>
+  <span id="status" class="dim"></span>
+</div>
+<main id="scenes"></main>
+<script type="module" src="/lab/lab.js"></script>
+</body>
+</html>
