@@ -214,12 +214,17 @@ function agree(D, key) {
     if (d.fr !== D.buildings[d.building].fr) no(`doors[${i}].fr: not its building’s frame`);
   });
   (D.frames || []).forEach((f, i) => { if (!(Math.abs(f.c * f.c + f.s * f.s - 1) < 1e-9)) no(`frames[${i}]: c and s are no turn`); });
+  const frameUsers = new Int32Array((D.frames || []).length);
+  for (const b of D.boxes) if (b.fr >= 0 && b.fr < frameUsers.length) frameUsers[b.fr]++;
+  for (const b of D.buildings) if (b.fr >= 0 && b.fr < frameUsers.length) frameUsers[b.fr] += 2;
   D.boxes.forEach((b, i) => {   // a turned building's boxes: all of them in its frame, their world bounds the frame's
     const at = `boxes[${i}]`, bld = b.building >= 0 ? D.buildings[b.building] : null;
     if ((b.fr !== undefined) !== (b.lmin !== undefined) || (b.lmin !== undefined) !== (b.lmax !== undefined)) no(`${at}: fr, lmin and lmax go together`);
-    if (b.fr !== (bld ? bld.fr : undefined)) no(`${at}.fr: not its building’s frame`);
+    const own = !bld && b.prop === 'container';   // a container turned to any angle: a frame of its own (shoved by blasts, moveBox carries it)
+    if (b.fr !== (bld ? bld.fr : undefined) && !(own && b.fr !== undefined)) no(`${at}.fr: not its building’s frame`);
     if (b.fr === undefined) return;
-    if (b.ramp || b.shove || b.propObj || b.tower !== undefined) no(`${at}: a box that moves, ramps or falls as a mast can’t be turned`);
+    if (own) { if (frameUsers[b.fr] !== 1) no(`${at}.fr: a container’s frame is its own`); }
+    else if (b.ramp || b.shove || b.propObj || b.tower !== undefined) no(`${at}: a box that moves, ramps or falls as a mast can’t be turned`);
     for (let k = 0; k < 3; k++) if (!(b.lmax[k] >= b.lmin[k])) no(`${at}: its local corners are the wrong way round`);
     const [lo, hi] = worldBounds(D.frames[b.fr], b.lmin, b.lmax);
     for (let k = 0; k < 3; k++) if (!(Math.abs(lo[k] - b.min[k]) < 1e-6 && Math.abs(hi[k] - b.max[k]) < 1e-6)) no(`${at}: min and max aren’t its world bounds`);

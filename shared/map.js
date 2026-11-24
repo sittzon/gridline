@@ -3318,6 +3318,12 @@ export function liveMap(data) {
       const cell = grid[gz * HASH_DIM + gx], k = cell.indexOf(id); if (k >= 0) cell.splice(k, 1);
     }
     const sx = b.max[0] - b.min[0], sy = b.max[1] - b.min[1], sz = b.max[2] - b.min[2];
+    if (b.fr !== undefined) {   // a container turned to any angle (the level editor): its own frame goes along, worked out from where it stood
+      const f = frames[b.fr];
+      if (!b.frHome) b.frHome = [f.ox, f.oz, b.lmin[1], b.lmax[1]];
+      const dx = x0 - b.home[0], dy = y0 - b.home[1], dz = z0 - b.home[2];
+      f.ox = b.frHome[0] + dx; f.oz = b.frHome[1] + dz; b.lmin = [b.lmin[0], b.frHome[2] + dy, b.lmin[2]]; b.lmax = [b.lmax[0], b.frHome[3] + dy, b.lmax[2]];
+    }
     b.min = [x0, y0, z0]; b.max = [x0 + sx, y0 + sy, z0 + sz];
     for (let gz = cellOf(b.min[2]); gz <= cellOf(b.max[2]); gz++) for (let gx = cellOf(b.min[0]); gx <= cellOf(b.max[0]); gx++) grid[gz * HASH_DIM + gx].push(id);
     if (b.propObj) { b.propObj.x = x0 + sx / 2; b.propObj.z = z0 + sz / 2; b.propObj.y = y0 - (b.propBase || 0); }

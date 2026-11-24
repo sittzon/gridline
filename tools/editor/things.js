@@ -4,6 +4,7 @@
 // worked out over the land round them. A wire hung on something moved comes down.
 import { ROAD_HALF, KIND } from '../../shared/map.js';
 import { boxTo, propTo, lampTo, point } from '../../shared/placed.js';
+import { frameAbout, worldBounds, toWorldX, toWorldZ } from '../../shared/frames.js';
 
 const CELL = 2.5;
 // how each kind moves: step (metres), turns (quarter turns: things with axis-aligned colliders), carry (its ground)
@@ -37,6 +38,11 @@ function grid(D, H) {
 }
 
 // D: the map being compiled, after houses. moves: [{ o: the base object, at }]. Mutates D.
+// a box turned by a placed thing's frame: its own box (lifted by dy) kept local, its world bounds worked out
+function framed(b, p) {
+  const lmin = [b.min[0], b.min[1] + p.T.dy, b.min[2]], lmax = [b.max[0], b.max[1] + p.T.dy, b.max[2]], [min, max] = worldBounds(p.f, lmin, lmax);
+  return { ...b, lmin, lmax, min, max };
+}
 export function moveThings(D, moves, { away, live, refuse, H0 }) {
   if (!moves.length) return;
   const { bury, drop } = away, G0 = grid(D, H0), G = grid(D, D.heights);
@@ -48,9 +54,12 @@ export function moveThings(D, moves, { away, live, refuse, H0 }) {
 
   for (const { o, at } of moves) {
     const rule = MOVES[o.kind], [px, pz] = pivotOf(o, rule.step), what = o.label.toLowerCase();
-    const T = { turns: at.turns, px, pz, dx: at.dx, dz: at.dz, dy: 0 };
+    // a container turns to any angle (at.deg): a quarter turn is a turn as for the rest, anything between gets a frame
+    const deg = at.deg ?? (at.turns ?? 0) * 90, quarter = deg % 90 === 0;
+    const T = { turns: quarter ? deg / 90 : 0, px, pz, dx: quarter ? at.dx : 0, dz: quarter ? at.dz : 0, dy: 0 };
+    const f = quarter ? null : frameAbout(deg * Math.PI / 180, px, pz, at.dx, at.dz);
     const home = [o.x0, o.z0, o.x1, o.z1], [a, b] = point(home[0], home[1], T), [c, d] = point(home[2], home[3], T);
-    const r = [Math.min(a, c), Math.min(b, d), Math.max(a, c), Math.max(b, d)];
+    const r = f ? (([lo, hi]) => [lo[0], lo[2], hi[0], hi[2]])(worldBounds(f, [home[0], 0, home[1]], [home[2], 0, home[3]])) : [Math.min(a, c), Math.min(b, d), Math.max(a, c), Math.max(b, d)];
     if (r.some((v) => Math.abs(v) > D.playBound - 1)) refuse(`${what}: outside the battlefield`);
     const cx = (o.x0 + o.x1) / 2, cz = (o.z0 + o.z1) / 2;
 
@@ -76,13 +85,13 @@ export function moveThings(D, moves, { away, live, refuse, H0 }) {
       if (!['wire', 'lamp'].includes(o.kind) && live.roadDist(cx + at.dx, cz + at.dz) < ROAD_HALF) refuse(`${what}: on a road`);
       if (live.pavedDist(cx + at.dx, cz + at.dz) < -0.5 && o.kind === 'tree') refuse(`${what}: on paving`);
     }
-    placed.push({ o, T, r, carry: !!rule.carry });
+    placed.push({ o, T, r, f, carry: !!rule.carry });
   }
 
   // nothing solid where something solid now stands (scatter under the moved structures makes way)
   for (const p of placed) {
     for (const id of p.o.boxes) {
-      const b = boxTo(D.boxes[id], p.T), rb = [b.min[0] + 0.02, b.min[2] + 0.02, b.max[0] - 0.02, b.max[2] - 0.02];
+      const b = p.f ? framed(D.boxes[id], p) : boxTo(D.boxes[id], p.T), rb = [b.min[0] + 0.02, b.min[2] + 0.02, b.max[0] - 0.02, b.max[2] - 0.02];
       const hit = standing.find((q) => (p.carry ? !scatter.has(q.id) : true) && q.kind !== KIND.FENCE && meets([q.min[0], q.min[2], q.max[0], q.max[2]], rb) && q.max[1] > b.min[1] + 0.05 && q.min[1] < b.max[1] - 0.05);
       if (hit) refuse(`${p.o.label.toLowerCase()}: ${hit.building >= 0 ? 'a building' : hit.kind === KIND.TRUNK ? 'a tree or a post' : 'something'} is in the way`);
     }
@@ -114,7 +123,19 @@ export function moveThings(D, moves, { away, live, refuse, H0 }) {
   }
 
   // carried
-  for (const { o, T } of placed) {
+  for (const p of placed) {
+    const { o, T, f } = p;
+    if (f) {   // turned off the quarters: its box framed (a frame of its own), its prop carried out by the frame
+      const fr = (D.frames ||= []).push(f) - 1;
+      for (const id of o.boxes) D.boxes[id] = { ...framed(D.boxes[id], p), fr };
+      for (const i of o.lists.props ?? []) {
+        const was = D.props[i], q = { ...was, x: toWorldX(f, was.x, was.z), y: was.y + T.dy, z: toWorldZ(f, was.x, was.z), yaw: Math.atan2(Math.sin(was.yaw + f.yaw), Math.cos(was.yaw + f.yaw)) };
+        D.props[i] = q;
+        const b = was.boxId >= 0 && D.boxes[was.boxId];
+        if (b && b.propObj === was) b.propObj = q;   // a box knows its prop as that very object
+      }
+      continue;
+    }
     const L = o.lists, mv = (e) => { const [x, z] = point(e.x, e.z, T); e.x = x; e.z = z; if (e.y !== undefined) e.y += T.dy; };
     for (const id of o.boxes) D.boxes[id] = boxTo(D.boxes[id], T);
     for (const i of L.trees ?? []) mv(D.trees[i]);
@@ -122,7 +143,7 @@ export function moveThings(D, moves, { away, live, refuse, H0 }) {
     for (const i of L.ammo ?? []) mv(D.ammo[i]);
     for (const i of L.posts ?? []) mv(D.posts[i]);
     for (const k of ['fences', 'wires']) for (const i of L[k] ?? []) { const e = D[k][i]; mv(e); [e.ux, e.uz] = spin(e.ux, e.uz, T.turns); }
-    for (const i of L.props ?? []) { const was = D.props[i]; D.props[i] = propTo(was, T); }
+    for (const i of L.props ?? []) { const was = D.props[i]; D.props[i] = propTo(was, T); const b = was.boxId >= 0 && D.boxes[was.boxId]; if (b && b.propObj === was) b.propObj = D.props[i]; }
     for (const i of L.lamps ?? []) D.lamps[i] = lampTo(D.lamps[i], T);
     for (const i of L.bagWalls ?? []) { const w = D.bagWalls[i]; [w.ox, w.oz] = point(w.ox, w.oz, T); w.y += T.dy; }
     for (const i of L.jetties ?? []) { const j = D.jetties[i]; j.a = point(...j.a, T); j.b = point(...j.b, T); }

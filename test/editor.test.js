@@ -473,6 +473,36 @@ test('small things in a new road’s or street’s way move aside (fences get a 
   assert.throws(() => compile(base, applyOp(base, base.edits, { do: 'add', kind: 'road', ctrl: across(house) })), /a building in the way/);
 });
 
+test('a container turns to any angle: its box framed, the game plays it, and a blast still shoves it', async () => {
+  const { liveMap } = await import('../shared/map.js');
+  const { toLocalX, toLocalZ } = await import('../shared/frames.js');
+  const { bytes, key } = saveLevel('east-glen', 'container'), base = openBase(bytes);
+  const c = base.objects.list.find((o) => o.free);
+  assert.ok(c, 'East Glen has a container');
+  const i = c.lists.props[0], id = c.boxes[0], B = decodeMap(bytes), yaw0 = B.props[i].yaw;
+  assert.throws(() => applyOp(base, base.edits, { do: 'move', kind: 'object', uid: c.uid, dx: 0, dz: 0, deg: 30.5 }), /whole degrees/);
+  const e = applyOp(base, base.edits, { do: 'move', kind: 'object', uid: c.uid, dx: 0, dz: 0, deg: 30 });
+  assert.deepEqual(e.at[c.uid], { dx: 0, dz: 0, deg: 30 });
+  assert.deepEqual(readEdits(base, structuredClone(e)), e);
+  const D = compile(base, e); D.level = key; const u = encodeMap(D);
+  assert.equal(checkMap(() => decodeMap(u), key), null);
+  const M = decodeMap(u), b = M.boxes[id], f = M.frames[b.fr], p = M.props[i];
+  assert.ok(Math.abs(f.yaw - Math.PI / 6) < 1e-9 && b.lmin && b.lmax, 'its box in a frame of its own');
+  assert.ok(Math.abs(Math.atan2(Math.sin(p.yaw - yaw0 - Math.PI / 6), Math.cos(p.yaw - yaw0 - Math.PI / 6))) < 1e-9, 'the prop turned with it');
+  // in play: something at the box's corner on the world axes is outside it, the frame's corner inside; and moveBox carries the frame
+  const L = liveMap(decodeMap(u)), lb = L.boxes[id], lf = L.frames[lb.fr], inside = (x, z) => { const lx = toLocalX(lf, x, z), lz = toLocalZ(lf, x, z); return lx > lb.lmin[0] && lx < lb.lmax[0] && lz > lb.lmin[2] && lz < lb.lmax[2]; };
+  const cx = (lb.min[0] + lb.max[0]) / 2, cz = (lb.min[2] + lb.max[2]) / 2;
+  assert.ok(inside(cx, cz) && !inside(lb.min[0] + 0.05, lb.min[2] + 0.05), 'it meets things as turned');
+  const home = lb.min.slice(), ox = lf.ox;
+  L.moveBox(id, home[0] + 2, home[1], home[2]);
+  assert.ok(Math.abs(lf.ox - ox - 2) < 1e-12 && inside(cx + 2, cz), 'shoved, its frame goes along');
+  L.moveBox(id, home[0], home[1], home[2]);
+  assert.equal(lf.ox, ox, 'and back exactly');
+  // a quarter turn stays a plain turn (no frame)
+  const q = compile(base, applyOp(base, base.edits, { do: 'move', kind: 'object', uid: c.uid, dx: 0, dz: 0, deg: 90 }));
+  assert.equal(q.boxes[id].fr, undefined);
+});
+
 test('a new road through trees takes their trunks too: no collider is left where nothing is drawn', () => {
   const { bytes, key } = saveLevel('east-glen', 'trunks'), base = openBase(bytes), B = decodeMap(bytes);
   const orphans = (D) => { const dead = new Set(D.dormant), owned = new Set([...D.trees, ...D.lamps].map((e) => e.boxId)); return D.boxes.filter((b) => b.kind === 5 && !dead.has(b.id) && !owned.has(b.id)).length; };

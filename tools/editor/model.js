@@ -168,7 +168,7 @@ export function applyOp(base, edits, op) {
     if (op.do === 'move') {
       if (added < 0 && o.kind !== 'house' && !MOVES[o.kind]) refuse(`a ${o.label.toLowerCase()} stays where it is (it can be taken away)`);
       if (at >= 0) refuse('it’s gone');
-      const to = added >= 0 || o.kind === 'house' ? pose(op.dx, op.dz, degOf(op)) : poseOf(o.kind, op.dx, op.dz, op.turns);
+      const to = added >= 0 || o.kind === 'house' ? pose(op.dx, op.dz, degOf(op)) : poseOf(o.kind, op.dx, op.dz, op.turns, o.free ? op.deg ?? (op.turns ?? 0) * 90 : undefined);
       if (added >= 0) return { ...edits, added: edits.added.map((a, i) => (i === added ? { ...a, at: to } : a)) };
       const moved = { ...edits.at };
       if (to.dx || to.dz || to.turns || to.deg) moved[op.uid] = to; else delete moved[op.uid];   // home: not an edit
@@ -247,9 +247,11 @@ export function applyOp(base, edits, op) {
 }
 
 // a thing that isn't a house: by its kind's step, and turned only if it can be (things.js MOVES)
-function poseOf(kind, dx, dz, turns = 0) {
+// (deg: one that turns to any angle, a container: whole degrees instead of quarter turns)
+function poseOf(kind, dx, dz, turns = 0, deg) {
   const { step, turns: turnable } = MOVES[kind], on = (v) => typeof v === 'number' && Math.abs(v) <= 2000 && Math.abs(v / step - Math.round(v / step)) < 1e-9;
   if (!on(dx) || !on(dz)) refuse(`it moves in steps of ${step} m`);
+  if (deg !== undefined) { if (!Number.isInteger(deg)) refuse('it turns by whole degrees'); return { dx: Math.round(dx / step) * step, dz: Math.round(dz / step) * step, deg: ((deg % 360) + 360) % 360 }; }
   if (![0, 1, 2, 3].includes(turns) || (turns && !turnable)) refuse('it doesn’t turn');
   return { dx: Math.round(dx / step) * step, dz: Math.round(dz / step) * step, turns };
 }
@@ -718,8 +720,9 @@ function clearWay(base, before, edits) {
   };
   for (const o of list) {
     if (gone.has(o.uid) || !small(o)) continue;
-    const a = at[o.uid] ?? { dx: 0, dz: 0, turns: 0 }, odd = (a.turns ?? 0) % 2;
-    const rx = (odd ? o.z1 - o.z0 : o.x1 - o.x0) / 2, rz = (odd ? o.x1 - o.x0 : o.z1 - o.z0) / 2;
+    const a = at[o.uid] ?? { dx: 0, dz: 0, turns: 0 }, deg = a.deg ?? (a.turns ?? 0) * 90, odd = Math.round(deg / 90) % 2;
+    let rx = (odd ? o.z1 - o.z0 : o.x1 - o.x0) / 2, rz = (odd ? o.x1 - o.x0 : o.z1 - o.z0) / 2;
+    if (deg % 90) rx = rz = Math.hypot(rx, rz);   // turned off the quarters: its reach every way
     const cx = (o.x0 + o.x1) / 2 + a.dx, cz = (o.z0 + o.z1) / 2 + a.dz;
     const w = ways.find((q) => q.pts.some(([x, z]) => Math.abs(x - cx) < q.half + rx && Math.abs(z - cz) < q.half + rz));
     if (!w) continue;
@@ -985,7 +988,8 @@ export function readEdits(base, v) {
       for (const [uid, p] of Object.entries(v.at)) {
         const kind = base.objects.byUid.get(uid)?.kind;
         if (kind !== 'house' && !MOVES[kind]) refuse('at: not something of the base’s that moves');
-        out[uid] = kind === 'house' ? pose(p?.dx, p?.dz, degOf(p)) : poseOf(kind, p?.dx, p?.dz, p?.turns);
+        const o = base.objects.byUid.get(uid);
+        out[uid] = kind === 'house' ? pose(p?.dx, p?.dz, degOf(p)) : poseOf(kind, p?.dx, p?.dz, p?.turns, o.free ? p?.deg ?? (p?.turns ?? 0) * 90 : undefined);
       }
       return out;
     })(),

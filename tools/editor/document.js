@@ -226,7 +226,7 @@ function ownersOf(base, edits, D) {
   for (const o of info) {   // everything else that moves: its step, whether it turns, where it was
     const b = base.objects.byUid.get(o.uid), rule = b && MOVES[b.kind];
     if (!rule) continue;
-    o.move = { step: rule.step, turns: !!rule.turns }; o.at = edits.at[o.uid] ?? { dx: 0, dz: 0, turns: 0 };
+    o.move = { step: rule.step, turns: !!rule.turns, free: !!b.free }; o.at = edits.at[o.uid] ?? (b.free ? { dx: 0, dz: 0, deg: 0 } : { dx: 0, dz: 0, turns: 0 });
     o.pivot = pivotOf(b, rule.step); o.home = [b.x0, b.z0, b.x1, b.z1];
   }
   // the roads, and the way bots go from each HQ to each flag, driving
