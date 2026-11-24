@@ -210,8 +210,8 @@ const pickBox = section('Selected');
 const undoBtn = button('Undo', () => step('undo'), histRow, 'ed-undo'), redoBtn = button('Redo', () => step('redo'), histRow, 'ed-redo');
 const help = el('details', { className: 'keys' }, panel);
 el('summary', { textContent: 'Keys' }, help);
-for (const line of ['Right-click anything to pick it · Del takes it away', 'Shift-right-click: several; Del or a right-drag acts on them all', 'Right-drag: move (Shift: fine) · arrows on it: one axis · white knob: turn (a house: 15°, Shift 1°)', 'Houses move by metres, R turns a quarter; the oil field, fort, radar and jetties by 2.5 m', 'Left-drag: look · Alt-left-drag or middle: orbit', 'W A S D fly · Q E down, up · Shift faster', 'Wheel: forward · F frame · click the overview to jump',
-  'Arrow keys nudge 1 m · R turn (Shift: back)', 'H home · Del remove · Esc cancel', 'Ctrl/Cmd Z undo, Shift redo · Ctrl/Cmd S save', 'Ground: pick a brush, right-drag on the land', 'Roads: right-click points, Enter finishes, Backspace takes one off']) el('div', { textContent: line }, help);
+for (const line of ['Click anything to pick it · Del takes it away', 'Shift-click: several; Del or a drag acts on them all', 'Drag: move (Shift: fine) · arrows on it: one axis · white knob: turn (a house: 15°, Shift 1°)', 'Houses move by metres, R turns a quarter; the oil field, fort, radar and jetties by 2.5 m', 'Right-drag: look · Alt-drag or middle: orbit', 'W A S D fly · Q E down, up · Shift faster', 'Wheel: forward · F frame · click the overview to jump',
+  'Arrow keys nudge 1 m · R turn (Shift: back)', 'H home · Del remove · Esc cancel', 'Ctrl/Cmd Z undo, Shift redo · Ctrl/Cmd S save', 'Ground: pick a brush, drag on the land', 'Roads: click points, Enter finishes, Backspace takes one off']) el('div', { textContent: line }, help);
 
 function fillOpen() {
   if (!catalog?.ok) return;
@@ -248,13 +248,13 @@ function refresh() {
 function fillPicked() {
   pickBox.replaceChildren();
   const o = itemOf(picked);
-  if (!o) { el('div', { className: 'info', textContent: placing ? 'right-click the ground to place it' : 'nothing selected' }, pickBox); return; }
+  if (!o) { el('div', { className: 'info', textContent: placing ? 'click the ground to place it' : 'nothing selected' }, pickBox); return; }
   const { kind, i } = picked, set = (more) => edit({ do: 'set', kind, i, ...more });
   const what = kind === 'object' || kind === 'road' ? '' : kind === 'flag' ? `Flag ${o.letter}` : kind === 'hq' ? `${TEAMS[i]}’s HQ` : `${TEAMS[o.team]}’s ${TYPE.get(o.type).name.toLowerCase()}`;
   if (kind !== 'object') el('div', { id: 'ed-what', className: 'what', textContent: what }, pickBox);
   if (kind === 'road') {
     el('div', { id: 'ed-what', className: 'what', textContent: o.path ? 'Bot path' : o.track ? 'Track' : o.infantry ? 'Footpath' : 'Road' }, pickBox);
-    el('div', { className: 'info', textContent: o.ctrl ? 'right-drag its points' : 'the map’s own' }, pickBox);
+    el('div', { className: 'info', textContent: o.ctrl ? 'drag its points' : 'the map’s own' }, pickBox);
     const acts = el('div', { className: 'grid' }, pickBox);
     if (!o.ctrl && !o.path) button('Edit points', adoptRoad, acts, 'ed-adopt');
     button('Remove', remove, acts, 'ed-remove');
@@ -376,7 +376,7 @@ function adoptRoad() {
   const uid = picked.uid, n = objs.roads.reduce((m, r) => (/^road:\d+$/.test(r.id) ? Math.max(m, Number(r.id.slice(5)) + 1) : m), 0);
   edit({ do: 'adopt', kind: 'road', uid }, { kind: 'road', uid: `road:${n}` });
 }
-function startRoad(path) { cancel(); drawing = { path, ctrl: [], at: null }; picked = null; say(path ? 'Right-click the ground for each point of the path; Enter to finish' : 'Right-click the ground for each point of the road; Enter to finish', false); refresh(); }
+function startRoad(path) { cancel(); drawing = { path, ctrl: [], at: null }; picked = null; say(path ? 'Click the ground for each point of the path; Enter to finish' : 'Click the ground for each point of the road; Enter to finish', false); refresh(); }
 function finishRoad() {
   const d = drawing;
   if (!d || d.ctrl.length < 2) return say('A road needs at least two points', true);
@@ -591,9 +591,9 @@ surface.addEventListener('pointerdown', (e) => {
   document.activeElement?.blur?.();
   try { surface.setPointerCapture(e.pointerId); } catch { /* a scripted pointer */ }
   const { clientX: x, clientY: y } = e;
+  if (e.button === 2) { camDrag = { x, y, round: null }; return; }   // right looks, left picks, drags and places
   if (e.button === 1 || (e.button === 0 && e.altKey)) { e.preventDefault(); camDrag = { x, y, round: orbitPoint() }; return; }
-  if (e.button === 0) { camDrag = { x, y, round: null }; return; }   // left looks, right picks, drags and places
-  if (e.button !== 2) return;
+  if (e.button !== 0) return;
   if (brush) { const at = view.ground(x, y); if (at) { brush.pts = [[at[0], at[2]]]; brush.at = [at[0], at[2]]; } return; }
   if (drawing) { const at = view.ground(x, y); if (at) drawing.ctrl.push([round(at[0]), round(at[2])]); return; }
   const cg = picked?.kind === 'road' && gizmoAt(x, y);
@@ -633,7 +633,7 @@ surface.addEventListener('pointermove', (e) => {
   }
   if (brush || drawing) {
     const at = view.ground(x, y);
-    if (brush && at) { brush.at = [at[0], at[2]]; if (brush.pts && e.buttons & 2) { const l = brush.pts.at(-1); if (hypot(at[0] - l[0], at[2] - l[1]) > 2 && brush.pts.length < 200) brush.pts.push([at[0], at[2]]); } }
+    if (brush && at) { brush.at = [at[0], at[2]]; if (brush.pts && e.buttons & 1) { const l = brush.pts.at(-1); if (hypot(at[0] - l[0], at[2] - l[1]) > 2 && brush.pts.length < 200) brush.pts.push([at[0], at[2]]); } }
     if (drawing && at) drawing.at = [round(at[0]), round(at[2])];
     return;
   }

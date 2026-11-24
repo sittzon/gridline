@@ -38,8 +38,8 @@ From another machine: `ssh -L 8092:127.0.0.1:8092 that-host`.
 
 Removed things stay as dead, buried boxes (`map.dormant`) so no other box's id moves (looks hang off ids). Buildings and doors after a removed one keep the look their old place gave them (`b.tiles`, `d.col`).
 
-**Mouse and keys:** left-drag looks, Alt-left-drag or the middle button orbits; the right button picks, places, paints and drags (Shift-right-click picks several; drag to move (Shift: finer), the arrows of the handle for one axis, the white knob to turn a vehicle, or a house to any angle - snapping to 15 degrees, Shift: 1 - and smaller things a quarter turn at a time);
-W A S D Q E fly; arrow keys nudge 1 m, R turns 15 degrees,
+**Mouse and keys:** the left button picks, places, paints and drags (Shift-click picks several; drag to move (Shift: finer), the arrows of the handle for one axis, the white knob to turn a vehicle, or a house to any angle - snapping to 15 degrees, Shift: 1 - and smaller things a quarter turn at a time);
+right-drag looks, Alt-drag or the middle button orbits; W A S D Q E fly; arrow keys nudge 1 m, R turns 15 degrees,
 H sends home, Del removes, F frames; Cmd/Ctrl Z undo (Shift: redo), Cmd/Ctrl S save. Click the overview to jump.
 
 **Play it** starts a normal game server on 127.0.0.1 with the map as it is (from a temporary directory: nothing is
