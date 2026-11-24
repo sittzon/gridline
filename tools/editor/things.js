@@ -1,8 +1,11 @@
 // Everything but houses moved: small things settle on the ground where they're put; the oil field, fort, radar
 // station and jetties take the ground they stand on with them, copied cell for cell (so they move in whole cells),
-// and the land they leave stays as it is. Masts and cable cars don't move: their fall paths and pylon clearances were
-// worked out over the land round them. A wire hung on something moved comes down.
-import { ROAD_HALF, KIND } from '../../shared/map.js';
+// and the land they leave stays as it is. A radio mast is built again where it's put (its feet on the ground there,
+// its eight fall paths draped over the ground they'd land on, the same boxes); a field is data (its rectangle moved and
+// turned, the ground under it as it is). Cable cars don't move: their pylon clearances were worked out over the land
+// round them. Containers, car wrecks, sandbags and fields turn to any angle (at.deg); the rest by quarters.
+// A wire hung on something moved comes down.
+import { ROAD_HALF, KIND, TOWER, TOWER_FEET, WATER_LEVEL, towerLay, towerHalf, bagWallPoint } from '../../shared/map.js';
 import { boxTo, propTo, lampTo, point } from '../../shared/placed.js';
 import { frameAbout, worldBounds, toWorldX, toWorldZ } from '../../shared/frames.js';
 
@@ -11,6 +14,7 @@ const CELL = 2.5;
 export const MOVES = {
   tree: { step: 0.25 }, bush: { step: 0.25 }, wire: { step: 0.25 }, lamp: { step: 0.25 },
   prop: { step: 0.25, turns: true }, structure: { step: 0.25, turns: true }, bags: { step: 0.25 },
+  mast: { step: 0.25 }, field: { step: 0.25 },
   oil: { step: CELL, carry: true }, fort: { step: CELL, carry: true }, radar: { step: CELL, carry: true }, jetty: { step: CELL, carry: true },
 };
 const RING = 6, MARGIN = 4;
@@ -38,6 +42,48 @@ function grid(D, H) {
 }
 
 // D: the map being compiled, after houses. moves: [{ o: the base object, at }]. Mutates D.
+// A radio mast built again with its middle at (x, z): the same boxes (feet, lattice, the eight fall paths) in the same
+// order as shared/map.js buildTower lays them, on the ground there. Returns { t, boxes: id -> box, feet }.
+function mastAt(D, ti, x, z, G) {
+  const t0 = D.towers[ti], A = TOWER.half, dx = x - t0.x, dz = z - t0.z, boxes = new Map();
+  const ground = TOWER_FEET.map(([sx, sz]) => G.at(x + sx * A, z + sz * A)), base = Math.max(...ground, G.at(x, z)) + 0.9, dy = base - t0.y;
+  const t = { ...t0, x, z, y: base, lay: t0.lay.map((secs) => secs.map((s) => ({ ...s, g: [] }))) };
+  TOWER_FEET.forEach(([sx, sz], k) => {
+    const fx = x + sx * A, fz = z + sz * A, b = D.boxes[t.feet[k]];
+    boxes.set(b.id, { ...b, min: [fx - 0.85, ground[k] - 0.6, fz - 0.85], max: [fx + 0.85, base, fz + 0.85] });
+  });
+  for (const id of t.parts) { const b = D.boxes[id]; boxes.set(id, { ...b, min: [b.min[0] + dx, b.min[1] + dy, b.min[2] + dz], max: [b.max[0] + dx, b.max[1] + dy, b.max[2] + dz] }); }
+  const p = [0, 0, 0, 0, 0];
+  t.lay.forEach((secs, dir) => {
+    const ids = t.fallen[dir];
+    let j = 0;
+    for (const s of secs) {
+      for (let u = 0; u <= s.y1 - s.y0 + 0.25; u += 0.5) { towerLay(t, dir, s.y0 + Math.min(u, s.y1 - s.y0 - 1e-3), p, true); s.g.push(Math.max(G.at(p[0], p[1]), WATER_LEVEL - 0.8)); }
+      for (let u = TOWER.seg / 2; u < s.y1 - s.y0; u += TOWER.seg) {
+        const y = s.y0 + u, hw = Math.max(0.3, towerHalf(y)), h = hw * 0.95 + 0.3, b = D.boxes[ids[j++]];
+        towerLay(t, dir, y, p);
+        boxes.set(b.id, { ...b, min: [p[0] - h, p[2] - 0.3, p[1] - h], max: [p[0] + h, p[2] + 2 * hw, p[1] + h] });
+      }
+    }
+  });
+  return { t, boxes, feet: new Set(t.feet) };
+}
+// A sandbag wall turned by deg about (px, pz) and moved by at: its arc turned (bagWallPoint draws the bags along it)
+// and each segment's box worked out round its stretch of the arc again, as shared/map.js bagWall does
+function bagsAt(D, wi, deg, px, pz, at, dy) {
+  const w0 = D.bagWalls[wi], phi = -deg * Math.PI / 180, c = Math.cos(phi), s = Math.sin(phi), boxes = new Map();
+  const w = { ...w0, ox: px + c * (w0.ox - px) - s * (w0.oz - pz) + at.dx, oz: pz + s * (w0.ox - px) + c * (w0.oz - pz) + at.dz, a0: w0.a0 + phi, y: w0.y + dy };
+  for (const g of w.segs) {
+    let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+    for (const t of [0, 0.5, 1]) for (const off of [-0.3, 0.3]) {
+      const [x, z] = bagWallPoint(w, g.s0 + t * (g.s1 - g.s0), off);
+      x0 = Math.min(x0, x); z0 = Math.min(z0, z); x1 = Math.max(x1, x); z1 = Math.max(z1, z);
+    }
+    const b = D.boxes[g.id];
+    boxes.set(g.id, { ...b, min: [x0, b.min[1] + dy, z0], max: [x1, b.max[1] + dy, z1] });
+  }
+  return { w, boxes };
+}
 // a box turned by a placed thing's frame: its own box (lifted by dy) kept local, its world bounds worked out
 function framed(b, p) {
   const lmin = [b.min[0], b.min[1] + p.T.dy, b.min[2]], lmax = [b.max[0], b.max[1] + p.T.dy, b.max[2]], [min, max] = worldBounds(p.f, lmin, lmax);
@@ -53,15 +99,19 @@ export function moveThings(D, moves, { away, live, refuse, H0 }) {
   const placed = [];
 
   for (const { o, at } of moves) {
-    const rule = MOVES[o.kind], [px, pz] = pivotOf(o, rule.step), what = o.label.toLowerCase();
+    const rule = MOVES[o.kind], what = o.label.toLowerCase(), plot = o.kind === 'field' ? D.plots[o.lists.plots[0]] : null;
+    const [px, pz] = plot ? [plot.x, plot.z] : pivotOf(o, rule.step);   // (a field turns about its own middle)
     // a container turns to any angle (at.deg): a quarter turn is a turn as for the rest, anything between gets a frame
     const deg = at.deg ?? (at.turns ?? 0) * 90, quarter = deg % 90 === 0;
     const T = { turns: quarter ? deg / 90 : 0, px, pz, dx: quarter ? at.dx : 0, dz: quarter ? at.dz : 0, dy: 0 };
-    const f = quarter ? null : frameAbout(deg * Math.PI / 180, px, pz, at.dx, at.dz);
+    const f = quarter || o.kind !== 'prop' ? null : frameAbout(deg * Math.PI / 180, px, pz, at.dx, at.dz);   // (sandbags and fields turn as data)
+    const spin = !quarter || o.kind === 'bags' || o.kind === 'field' ? deg : 0;   // turned by its own data, not by the quarter-turn path
+    if (spin) { T.turns = 0; T.dx = at.dx; T.dz = at.dz; }
     const home = [o.x0, o.z0, o.x1, o.z1], [a, b] = point(home[0], home[1], T), [c, d] = point(home[2], home[3], T);
     const r = f ? (([lo, hi]) => [lo[0], lo[2], hi[0], hi[2]])(worldBounds(f, [home[0], 0, home[1]], [home[2], 0, home[3]])) : [Math.min(a, c), Math.min(b, d), Math.max(a, c), Math.max(b, d)];
     if (r.some((v) => Math.abs(v) > D.playBound - 1)) refuse(`${what}: outside the battlefield`);
-    const cx = (o.x0 + o.x1) / 2, cz = (o.z0 + o.z1) / 2;
+    const mt = o.kind === 'mast' ? D.towers[o.lists.towers[0]] : null;   // (a mast: its middle, not the reach of its fall paths)
+    const cx = mt ? mt.x : (o.x0 + o.x1) / 2, cz = mt ? mt.z : (o.z0 + o.z1) / 2;
 
     if (rule.carry) {
       // the ground under it, and a margin, copied whole cells across; blended back over RING
@@ -82,16 +132,20 @@ export function moveThings(D, moves, { away, live, refuse, H0 }) {
     } else {
       T.dy = G0.at(cx + at.dx, cz + at.dz) - G0.at(cx, cz);
       if (G0.at(cx + at.dx, cz + at.dz) < 0.3) refuse(`${what}: in the water`);
-      if (!['wire', 'lamp'].includes(o.kind) && live.roadDist(cx + at.dx, cz + at.dz) < ROAD_HALF) refuse(`${what}: on a road`);
+      if (!['wire', 'lamp', 'field'].includes(o.kind) && live.roadDist(cx + at.dx, cz + at.dz) < ROAD_HALF) refuse(`${what}: on a road`);
       if (live.pavedDist(cx + at.dx, cz + at.dz) < -0.5 && o.kind === 'tree') refuse(`${what}: on paving`);
     }
-    placed.push({ o, T, r, f, carry: !!rule.carry });
+    const p = { o, T, r, f, carry: !!rule.carry, deg: spin, px, pz };
+    if (o.kind === 'mast') p.mast = mastAt(D, o.lists.towers[0], cx + at.dx, cz + at.dz, G);
+    if (o.kind === 'bags' && spin) p.bags = bagsAt(D, o.lists.bagWalls[0], spin, px, pz, at, T.dy);
+    placed.push(p);
   }
 
   // nothing solid where something solid now stands (scatter under the moved structures makes way)
   for (const p of placed) {
     for (const id of p.o.boxes) {
-      const b = p.f ? framed(D.boxes[id], p) : boxTo(D.boxes[id], p.T), rb = [b.min[0] + 0.02, b.min[2] + 0.02, b.max[0] - 0.02, b.max[2] - 0.02];
+      if (p.mast && !p.mast.feet.has(id)) continue;   // (a mast: its feet; the lattice stands above, its fall paths lie dormant)
+      const b = p.mast?.boxes.get(id) ?? p.bags?.boxes.get(id) ?? (p.f ? framed(D.boxes[id], p) : boxTo(D.boxes[id], p.T)), rb = [b.min[0] + 0.02, b.min[2] + 0.02, b.max[0] - 0.02, b.max[2] - 0.02];
       const hit = standing.find((q) => (p.carry ? !scatter.has(q.id) : true) && q.kind !== KIND.FENCE && meets([q.min[0], q.min[2], q.max[0], q.max[2]], rb) && q.max[1] > b.min[1] + 0.05 && q.min[1] < b.max[1] - 0.05);
       if (hit) refuse(`${p.o.label.toLowerCase()}: ${hit.building >= 0 ? 'a building' : hit.kind === KIND.TRUNK ? 'a tree or a post' : 'something'} is in the way`);
     }
@@ -125,6 +179,14 @@ export function moveThings(D, moves, { away, live, refuse, H0 }) {
   // carried
   for (const p of placed) {
     const { o, T, f } = p;
+    if (p.mast) { for (const [id, b] of p.mast.boxes) D.boxes[id] = b; D.towers[o.lists.towers[0]] = p.mast.t; continue; }
+    if (p.bags) { for (const [id, b] of p.bags.boxes) D.boxes[id] = b; D.bagWalls[o.lists.bagWalls[0]] = p.bags.w; continue; }
+    if (o.kind === 'field') {   // its rectangle moved and turned about its middle
+      const i = o.lists.plots[0], q = D.plots[i], yaw = p.deg * Math.PI / 180, c = Math.cos(yaw), s = -Math.sin(yaw);
+      D.plots[i] = Object.assign(Object.create(Object.getPrototypeOf(q)), q, { x: q.x + T.dx, z: q.z + T.dz, ux: c * q.ux - s * q.uz, uz: s * q.ux + c * q.uz });
+      for (const k of Object.getOwnPropertySymbols(q)) D.plots[i][k] = q[k];
+      continue;
+    }
     if (f) {   // turned off the quarters: its box framed (a frame of its own), its prop carried out by the frame
       const fr = (D.frames ||= []).push(f) - 1;
       for (const id of o.boxes) D.boxes[id] = { ...framed(D.boxes[id], p), fr };

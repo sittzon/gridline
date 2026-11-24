@@ -168,6 +168,7 @@ export function applyOp(base, edits, op) {
     if (op.do === 'move') {
       if (added < 0 && o.kind !== 'house' && !MOVES[o.kind]) refuse(`a ${o.label.toLowerCase()} stays where it is (it can be taken away)`);
       if (at >= 0) refuse('it’s gone');
+      if (added < 0 && o.kind !== 'house' && !o.free && op.deg) refuse('it doesn’t turn');
       const to = added >= 0 || o.kind === 'house' ? pose(op.dx, op.dz, degOf(op)) : poseOf(o.kind, op.dx, op.dz, op.turns, o.free ? op.deg ?? (op.turns ?? 0) * 90 : undefined);
       if (added >= 0) return { ...edits, added: edits.added.map((a, i) => (i === added ? { ...a, at: to } : a)) };
       const moved = { ...edits.at };
@@ -720,7 +721,7 @@ function clearWay(base, before, edits) {
   };
   for (const o of list) {
     if (gone.has(o.uid) || !small(o)) continue;
-    const a = at[o.uid] ?? { dx: 0, dz: 0, turns: 0 }, deg = a.deg ?? (a.turns ?? 0) * 90, odd = Math.round(deg / 90) % 2;
+    const a = at[o.uid] ?? (o.free ? { dx: 0, dz: 0, deg: 0 } : { dx: 0, dz: 0, turns: 0 }), deg = a.deg ?? (a.turns ?? 0) * 90, odd = Math.round(deg / 90) % 2;
     let rx = (odd ? o.z1 - o.z0 : o.x1 - o.x0) / 2, rz = (odd ? o.x1 - o.x0 : o.z1 - o.z0) / 2;
     if (deg % 90) rx = rz = Math.hypot(rx, rz);   // turned off the quarters: its reach every way
     const cx = (o.x0 + o.x1) / 2 + a.dx, cz = (o.z0 + o.z1) / 2 + a.dz;

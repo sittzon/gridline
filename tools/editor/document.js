@@ -198,11 +198,11 @@ function ownersOf(base, edits, D) {
     return index.get(uid);
   };
   const grow = (k, x0, y0, z0, x1, y1, z1) => { const b = info[k].b; b[0] = Math.min(b[0], x0); b[1] = Math.min(b[1], y0); b[2] = Math.min(b[2], z0); b[3] = Math.max(b[3], x1); b[4] = Math.max(b[4], y1); b[5] = Math.max(b[5], z1); };
-  const tomb = (b) => b.min[1] === -99 && b.max[1] === -98.99;
+  const tomb = (b) => b.min[1] === -99 && b.max[1] === -98.99, dormant = new Set(D.dormant);
   const boxes = D.boxes.map((b, id) => {
     if (tomb(b)) return -1;
     const k = idOf(id < base.boxCount ? base.objects.list[base.objects.ofBox[id]]?.uid : b[OWNER]);
-    if (k >= 0) grow(k, ...b.min, ...b.max);
+    if (k >= 0 && !dormant.has(id)) grow(k, ...b.min, ...b.max);   // (a mast's fall paths lie dormant: not its outline)
     return k;
   });
   const lists = {};
@@ -226,8 +226,13 @@ function ownersOf(base, edits, D) {
   for (const o of info) {   // everything else that moves: its step, whether it turns, where it was
     const b = base.objects.byUid.get(o.uid), rule = b && MOVES[b.kind];
     if (!rule) continue;
-    o.move = { step: rule.step, turns: !!rule.turns, free: !!b.free }; o.at = edits.at[o.uid] ?? (b.free ? { dx: 0, dz: 0, deg: 0 } : { dx: 0, dz: 0, turns: 0 });
+    o.move = { step: rule.step, turns: !!rule.turns || !!b.free, free: !!b.free }; o.at = edits.at[o.uid] ?? (b.free ? { dx: 0, dz: 0, deg: 0 } : { dx: 0, dz: 0, turns: 0 });
     o.pivot = pivotOf(b, rule.step); o.home = [b.x0, b.z0, b.x1, b.z1];
+    if (b.kind === 'field') {   // its own rectangle, turned about its middle (deg0: how it lies at home)
+      const p = base.live.plots[b.lists.plots[0]];
+      o.pivot = [p.x, p.z]; o.home = [p.x - p.hx, p.z - p.hz, p.x + p.hx, p.z + p.hz]; o.deg0 = Math.atan2(-p.uz, p.ux) * 180 / Math.PI;
+    }
+    if (b.kind === 'mast') { const t = base.live.towers[b.lists.towers[0]], r = 4.7; o.pivot = [t.x, t.z]; o.home = [t.x - r, t.z - r, t.x + r, t.z + r]; }
   }
   // the roads, and the way bots go from each HQ to each flag, driving
   const m = liveMap(decodeMap(encodeMap(D)));

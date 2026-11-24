@@ -220,7 +220,7 @@ function agree(D, key) {
   D.boxes.forEach((b, i) => {   // a turned building's boxes: all of them in its frame, their world bounds the frame's
     const at = `boxes[${i}]`, bld = b.building >= 0 ? D.buildings[b.building] : null;
     if ((b.fr !== undefined) !== (b.lmin !== undefined) || (b.lmin !== undefined) !== (b.lmax !== undefined)) no(`${at}: fr, lmin and lmax go together`);
-    const own = !bld && b.prop === 'container';   // a container turned to any angle: a frame of its own (shoved by blasts, moveBox carries it)
+    const own = !bld && (b.prop === 'container' || b.prop === 'car_wreck');   // turned to any angle in the editor: a frame of its own (a container shoved by blasts: moveBox carries it)
     if (b.fr !== (bld ? bld.fr : undefined) && !(own && b.fr !== undefined)) no(`${at}.fr: not its building’s frame`);
     if (b.fr === undefined) return;
     if (own) { if (frameUsers[b.fr] !== 1) no(`${at}.fr: a container’s frame is its own`); }

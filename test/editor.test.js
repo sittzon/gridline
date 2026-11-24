@@ -358,7 +358,8 @@ test('things: what moves, by its own steps; what carries its ground; what stays'
   assert.ok(fort.boxes.some((id) => B.boxes[id].kind !== 4), 'the fort’s curtain walls are the fort’s');
   assert.throws(() => applyOp(base, base.edits, { do: 'move', kind: 'object', uid: fort.uid, dx: 1, dz: 0, turns: 0 }), /steps of 2.5/);
   assert.throws(() => applyOp(base, base.edits, { do: 'move', kind: 'object', uid: base.objects.list.find((o) => o.kind === 'tree').uid, dx: 1, dz: 0, turns: 1 }), /doesn’t turn/);
-  assert.throws(() => applyOp(base, base.edits, { do: 'move', kind: 'object', uid: base.objects.list.find((o) => o.kind === 'mast').uid, dx: 5, dz: 0, turns: 0 }), /stays where it is/);
+  const alpine = openBase(saveLevel('18', 'probe-alpine').bytes);   // what stays: a cable car (masts move now)
+  assert.throws(() => applyOp(alpine, alpine.edits, { do: 'move', kind: 'object', uid: alpine.objects.list.find((o) => o.kind === 'cable').uid, dx: 5, dz: 0, turns: 0 }), /stays where it is/);
 });
 
 // ---- phase 5: the ground and roads
@@ -477,7 +478,7 @@ test('a container turns to any angle: its box framed, the game plays it, and a b
   const { liveMap } = await import('../shared/map.js');
   const { toLocalX, toLocalZ } = await import('../shared/frames.js');
   const { bytes, key } = saveLevel('east-glen', 'container'), base = openBase(bytes);
-  const c = base.objects.list.find((o) => o.free);
+  const c = base.objects.list.find((o) => o.free && o.label === 'Container');
   assert.ok(c, 'East Glen has a container');
   const i = c.lists.props[0], id = c.boxes[0], B = decodeMap(bytes), yaw0 = B.props[i].yaw;
   assert.throws(() => applyOp(base, base.edits, { do: 'move', kind: 'object', uid: c.uid, dx: 0, dz: 0, deg: 30.5 }), /whole degrees/);
@@ -501,6 +502,44 @@ test('a container turns to any angle: its box framed, the game plays it, and a b
   // a quarter turn stays a plain turn (no frame)
   const q = compile(base, applyOp(base, base.edits, { do: 'move', kind: 'object', uid: c.uid, dx: 0, dz: 0, deg: 90 }));
   assert.equal(q.boxes[id].fr, undefined);
+});
+
+test('masts move; fields move and turn; sandbags and car wrecks turn to any angle', async () => {
+  const { liveMap, bagWallPoint, TOWER } = await import('../shared/map.js');
+  const { bytes, key } = saveLevel('east-glen', 'moves'), base = openBase(bytes), B = decodeMap(bytes);
+  const playable = (e) => { const D = compile(base, e); D.level = key; const u = encodeMap(D); assert.equal(checkMap(() => decodeMap(u), key), null); return decodeMap(u); };
+  const move = (o, m) => applyOp(base, base.edits, { do: 'move', kind: 'object', uid: o.uid, ...m });
+  // a mast, 10 m along: its feet, lattice and every fall path on the ground there
+  const mast = base.objects.list.find((o) => o.kind === 'mast'), ti = mast.lists.towers[0], t0 = B.towers[ti];
+  let M = playable(move(mast, { dx: 10, dz: 0 }));
+  const L = liveMap(M), t = M.towers[ti];
+  assert.equal(t.x, t0.x + 10);
+  for (const id of t.feet) assert.ok(Math.abs(M.boxes[id].max[1] - t.y) < 1e-9 && M.boxes[id].min[1] < L.heightAt((M.boxes[id].min[0] + M.boxes[id].max[0]) / 2, (M.boxes[id].min[2] + M.boxes[id].max[2]) / 2), 'its feet stand on the ground there');
+  assert.ok(Math.abs(M.boxes[t.parts.at(-1)].min[1] - (t.y + TOWER.height)) < 1e-6, 'the antenna on top of it');
+  for (const ids of t.fallen) for (const id of ids) {
+    const b = M.boxes[id], g = L.heightAt((b.min[0] + b.max[0]) / 2, (b.min[2] + b.max[2]) / 2);
+    assert.ok(Math.abs(b.min[1] + 0.3 - Math.max(g, -0.8)) < 0.6, 'a fall path lies on the ground it lands on');
+  }
+  // a field: moved and turned about its middle
+  const field = base.objects.list.find((o) => o.kind === 'field'), fi = field.lists.plots[0], p0 = B.plots[fi];
+  M = playable(move(field, { dx: 5, dz: 3, deg: 25 }));
+  const p = M.plots[fi], a = Math.atan2(p.uz, p.ux) - Math.atan2(p0.uz, p0.ux);
+  assert.deepEqual([p.x, p.z], [p0.x + 5, p0.z + 3]);
+  assert.ok(Math.abs(Math.atan2(Math.sin(a + 25 * Math.PI / 180), Math.cos(a + 25 * Math.PI / 180))) < 1e-9, 'turned by 25 degrees, as a house turns');
+  // sandbags: the arc turned, each segment's box round its stretch of it
+  const bags = base.objects.list.filter((o) => o.kind === 'bags').find((o) => { try { playable(move(o, { dx: 0, dz: 0, deg: 35 })); return true; } catch (e) { if (e instanceof Refused) return false; throw e; } });
+  M = playable(move(bags, { dx: 0, dz: 0, deg: 35 }));
+  const w = M.bagWalls[bags.lists.bagWalls[0]];
+  for (const g of w.segs) {
+    const [x, z] = bagWallPoint(w, (g.s0 + g.s1) / 2, 0), b = M.boxes[g.id];
+    assert.ok(x > b.min[0] && x < b.max[0] && z > b.min[2] && z < b.max[2], 'its box round its stretch of the turned arc');
+  }
+  assert.ok(Math.abs(w.a0 - B.bagWalls[bags.lists.bagWalls[0]].a0 + 35 * Math.PI / 180) < 1e-9);
+  // a car wreck: framed like a container
+  const car = base.objects.list.find((o) => o.free && o.kind === 'prop' && /Car/.test(o.label));
+  M = playable(move(car, { dx: 0, dz: 0, deg: 35 }));
+  assert.ok(M.boxes[car.boxes[0]].fr !== undefined, 'its box in a frame of its own');
+  assert.throws(() => move(mast, { dx: 0, dz: 0, deg: 30 }), Refused, 'a mast doesn’t turn');
 });
 
 test('a new road through trees takes their trunks too: no collider is left where nothing is drawn', () => {

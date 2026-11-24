@@ -452,11 +452,11 @@ function turnedRect(r, deg, px, pz, dx, dz) {
   return [[r[0], r[1]], [r[2], r[1]], [r[2], r[3]], [r[0], r[3]]].map(([x, z]) => [toWorldX(f, x, z), toWorldZ(f, x, z)]);
 }
 // an object where it is: its box, or a house turned off the axes as it stands
-const objectPath = (o) => (o.pivot && degOf(o.at) % 90 ? houseAt(o, o.at, o.b[1]) : boxPath(o.b));
+const objectPath = (o) => (o.pivot && (degOf(o.at) % 90 || o.deg0 !== undefined) ? houseAt(o, o.at, o.b[1]) : boxPath(o.b));
 // a house (or a turnable thing) at another pose: its home footprint carried there
 function houseAt(o, at, y0) {
   if (!o.pivot) return boxPath(o.b);
-  const q = turnedRect(o.home, degOf(at), o.pivot[0], o.pivot[1], at.dx, at.dz);
+  const q = turnedRect(o.home, degOf(at) + (o.deg0 ?? 0), o.pivot[0], o.pivot[1], at.dx, at.dz);   // (deg0: a field lies turned at home)
   const y = y0 ?? groundY((q[0][0] + q[2][0]) / 2, (q[0][1] + q[2][1]) / 2), h = o.b[4] - o.b[1];
   return quadPath(q, y, y + h);
 }
