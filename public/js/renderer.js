@@ -469,7 +469,8 @@ export class Renderer {
       if (cur) this.prof.set('r.' + cur.name, (this.prof.get('r.' + cur.name) || 0) + now - this._pmCpu);
       this._pmCpu = now;
     }
-    this._pm = name ? { name, tris: st.tris, draws: st.draws } : null;
+    if (name) { const pm = (this._pmObj ||= { name: '', tris: 0, draws: 0 }); pm.name = name; pm.tris = st.tris; pm.draws = st.draws; this._pm = pm; }   // (one object, reused: ~15 marks a frame)
+    else this._pm = null;
     this.gpu.mark(name);
   }
 
@@ -1739,7 +1740,14 @@ export class Renderer {
       let nn = 0, nf = 0;
       const maxD = (f.type === 3 ? (mode === 'shadow' ? 45 : this.q.bushDist) : this.q.treeDist) * (1 + this.overhead * 1.5);
       const lodD = f.type === 3 ? lodDist * 0.5 : lodDist;
-      for (const t of f.list) {
+      const cells = f.cellsOf === f.list ? f.cells : this.foliageCells(f);
+      for (const C of cells) {
+      // a whole cell out of reach or out of view: none of its trees (each tree is still tested on its own below)
+      if (mode === 'main') {
+        if (Math.hypot(C.x - cam[0], C.z - cam[2]) > maxD + C.r) continue;
+        if (!this.sphereVisible(C.x, C.y, C.z, C.r)) continue;
+      } else if (Math.abs(C.x - cx) > R + C.r || Math.abs(C.z - cz) > R + C.r) continue;
+      for (const t of C.list) {
         const hh = t.h * 0.55;
         let toNear = false;
         if (mode === 'main') {
@@ -1756,9 +1764,27 @@ export class Renderer {
         D[o] = t.x; D[o + 1] = t.y - 0.2; D[o + 2] = t.z; D[o + 3] = t.seed;
         D[o + 4] = t.sy; D[o + 5] = t.sxz; D[o + 6] = t.fall; D[o + 7] = t.fallDir;
       }
+      }
       near.count = nn; far.count = nf;
       for (const m of f.meshes) if (m.count) { gl.bindBuffer(gl.ARRAY_BUFFER, m.ib); gl.bufferSubData(gl.ARRAY_BUFFER, 0, m.data, 0, m.count * TREE_STRIDE); }
     }
+  }
+  // A foliage group's trees in 32 m cells, each with a bounding sphere round its trees (a fallen tree reaches its
+  // height out along the ground: the sphere takes that in), so culling tests a cell before its trees: worked out once
+  // per map (the list is made anew with each map)
+  foliageCells(f) {
+    const byKey = new Map();
+    for (const t of f.list) {
+      const k = Math.floor(t.z / 32) * 4096 + Math.floor(t.x / 32);
+      let c = byKey.get(k); if (!c) byKey.set(k, c = { list: [], x0: Infinity, x1: -Infinity, y0: Infinity, y1: -Infinity, z0: Infinity, z1: -Infinity });
+      const e = t.h + t.r;
+      c.list.push(t);
+      c.x0 = Math.min(c.x0, t.x - e); c.x1 = Math.max(c.x1, t.x + e); c.z0 = Math.min(c.z0, t.z - e); c.z1 = Math.max(c.z1, t.z + e);
+      c.y0 = Math.min(c.y0, t.y - 1); c.y1 = Math.max(c.y1, t.y + t.h + t.r);
+    }
+    f.cells = [...byKey.values()].map((c) => ({ list: c.list, x: (c.x0 + c.x1) / 2, y: (c.y0 + c.y1) / 2, z: (c.z0 + c.z1) / 2, r: Math.hypot(c.x1 - c.x0, c.y1 - c.y0, c.z1 - c.z0) / 2 }));
+    f.cellsOf = f.list;
+    return f.cells;
   }
   drawFoliage(p) {
     const gl = this.gl;
@@ -1777,6 +1803,7 @@ export class Renderer {
 
   render(f) {
     const gl = this.gl, P = this.programs, benchT0 = this.benchSync ? performance.now() : 0;
+    this.stats.draws = 0; this.stats.tris = 0; this.pmark('setup');   // (BF.prof: r.setup - environment, culling, lights, uploads, up to the shadow pass)
     this.usePresetFor((f.overhead || 0) > 0.98, !!f.title);
     this.resize();
     this.time = f.time;

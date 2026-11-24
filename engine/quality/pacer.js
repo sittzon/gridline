@@ -28,7 +28,14 @@ export class Pacer {
   // so a 61 Hz display still offers 60) down to minFps; at least one
   tiers() {
     const hz = 1000 / this.interval, out = [];
-    for (let k = 1; k < 12; k++) { const f = hz / k; if (f > this.maxFps * 1.04) continue; if (f < this.minFps && out.length) break; out.push(f); }
+    for (let k = 1; k < 12; k++) {
+      const f = hz / k;
+      // a hair over the cap (a refresh measured a little fast, an odd rate): the cap itself, which the gate's
+      // accumulating due times hold on average, rather than losing it to the next divisor down
+      if (f > this.maxFps * 1.04) { if (f <= this.maxFps * 1.12 && !out.length) out.push(this.maxFps); continue; }
+      if (f < this.minFps && out.length) break;
+      out.push(f);
+    }
     return out;
   }
   // every refresh, before the gate: 'faster' | 'lifted' when the estimate moved (the tiers changed), else null
@@ -37,7 +44,11 @@ export class Pacer {
     if (d > 2 && d < 100) this.raws.push(d);
     if (this.raws.length < 60) return null;
     const s = this.raws.sort((a, b) => a - b);
-    let est = snapRefresh(s[15]);
+    // the low quarter (a busy thread makes intervals long, never short), then the middle of the intervals clustered
+    // round it: refresh timestamps jitter (a ProMotion display, Safari's coarse timers), and the quarter alone sat a
+    // jitter below the real refresh - 7.9 ms on a 120 Hz display, outside the snap, and the pace lost its 60 fps
+    const lo = s[15], near = s.filter((d) => d > lo * 0.85 && d < lo * 1.25);
+    let est = snapRefresh(near.length >= 8 ? near[near.length >> 1] : lo);
     // A busy main thread never sees two refreshes in a row, so the low intervals can be two refreshes long: on a
     // 120 Hz display 16.7 and 25 ms, read as 60 Hz. Intervals that aren't multiples of the estimate (25 of 16.7) give
     // it away: take the slowest refresh that most of them are multiples of.

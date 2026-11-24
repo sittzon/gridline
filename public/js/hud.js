@@ -90,6 +90,11 @@ export class Hud {
     this.cache[key] = value;
     if (prop === 'width') el.style.width = value; else el[prop] = value;
   }
+  // the same for a style property, a class and `hidden`, remembered on the element: update() runs every frame, and a
+  // write to the page - even of the value it already has - is work the browser does
+  sty(el, prop, v) { const c = (el._sty ||= {}); if (c[prop] !== v) { c[prop] = v; el.style[prop] = v; } }
+  cls(el, name, on) { const c = (el._cls ||= {}); if (c[name] !== on) { c[name] = on; el.classList.toggle(name, on); } }
+  hide(el, on) { if (el._hid !== on) { el._hid = on; el.hidden = on; } }
 
   buildMapImage(map) {
     MAP_SIZE = map.size; MAP_RES = map.res; PLAY_BOUND = map.playBound;
@@ -180,12 +185,12 @@ export class Hud {
     }
     this.set('b0', e.b0, `${(g.tickets[0] / g.startTickets) * 100}%`, 'width');
     this.set('b1', e.b1, `${(g.tickets[1] / g.startTickets) * 100}%`, 'width');
-    g.flags.forEach((f, i) => {
-      const el = this.flagEls[i];
-      if (!el) return;
-      const k = `f${i}`, v = `${f.owner}|${Math.round(f.cap * 20)}`;
-      if (this.cache[k] !== v) {
-        this.cache[k] = v;
+    for (let i = 0; i < g.flags.length; i++) {
+      const f = g.flags[i], el = this.flagEls[i];
+      if (!el) continue;
+      const v = (f.owner + 2) * 100 + Math.round(f.cap * 20) + 50;   // (owner and capture in twentieths, as one number)
+      if (el._v !== v) {
+        el._v = v;
         el.style.borderColor = ownerCss(f.owner);
         el.style.color = ownerCss(f.owner);
         const pc = Math.abs(f.cap) * 100, col = f.cap > 0 ? TEAM_CSS[1] : TEAM_CSS[0];
@@ -197,15 +202,15 @@ export class Hud {
       if (hot !== el._hot) { el._hot = hot; el.classList.toggle('hot', hot); }
       const here = !!g.capture && g.capture.id === el.textContent;
       if (here !== el._here) { el._here = here; el.classList.toggle('here', here); }
-    });
+    }
     // health & ammo: full-strength while something changes (or is low), faded back otherwise
     const hp = Math.max(0, g.health), now = g.time || 0;
     this.set('hp', e.hp, `${hp}%`, 'width');
     this.set('hpn', e.hpNum, String(hp));
-    e.hp.style.background = hp < 35 ? 'var(--danger)' : 'var(--fg)';
+    this.sty(e.hp, 'background', hp < 35 ? 'var(--danger)' : 'var(--fg)');
     if (hp !== this.vitals.hp.v) { this.vitals.hp.v = hp; this.vitals.hp.t = now; }
     const hpIdle = hp >= 100 && now - this.vitals.hp.t > 3;
-    e.health.classList.toggle('idle', hpIdle); e.health.classList.toggle('low', hp < 35);
+    this.cls(e.health, 'idle', hpIdle); this.cls(e.health, 'low', hp < 35);
     const s = g.self, W = WEAPONS[s.weapon];
     const melee = W.kind === 'melee';
     this.set('mag', e.mag, melee ? '—' : String(s.mag[s.weapon]));
@@ -217,7 +222,7 @@ export class Hud {
     const ammoKey = `${s.weapon}|${s.mag[s.weapon]}|${s.reserve[s.weapon]}|${s.grenades}|${s.reload > 0}`;
     if (ammoKey !== this.vitals.ammo.v) { this.vitals.ammo.v = ammoKey; this.vitals.ammo.t = now; }
     const ammoIdle = !lowAmmo && now - this.vitals.ammo.t > 4;
-    e.ammo.classList.toggle('idle', ammoIdle); e.ammo.classList.toggle('low', lowAmmo);
+    this.cls(e.ammo, 'idle', ammoIdle); this.cls(e.ammo, 'low', lowAmmo);
     const lastText = W.mag === 1 ? 'LAST ROCKET' : 'LAST MAGAZINE';
     this.set('rl', e.reload, s.reload > 0 ? 'RELOADING' : !lowAmmo ? '' : s.reserve[s.weapon] > 0 ? `${kbd('R')} RELOAD`
       : mag > 0 ? `${lastText} · FIND AN AMMO CRATE` : `NO AMMO · ${kbd('3')} KNIFE · FIND AN AMMO CRATE`, 'innerHTML');
@@ -227,42 +232,42 @@ export class Hud {
       this.cache.spread = spread;
       e.cross.style.setProperty('--gap', `${spread}px`);
     }
-    e.cross.style.opacity = g.ads > 0.5 ? (s.weapon === 0 ? 0 : 0.5) : 1;
+    this.sty(e.cross, 'opacity', g.ads > 0.5 ? (s.weapon === 0 ? '0' : '0.5') : '1');
     // hitmarker
-    if (this.hitT > 0) { this.hitT -= g.dt; e.hit.style.opacity = Math.min(1, this.hitT * 5); } else e.hit.style.opacity = 0;
+    if (this.hitT > 0) { this.hitT -= g.dt; this.sty(e.hit, 'opacity', String(Math.min(1, this.hitT * 5))); } else this.sty(e.hit, 'opacity', '0');
     if (this.noticeT > 0) {
       this.noticeT -= g.dt;
       if (this.noticeT <= 0) { e.notice.classList.remove('on'); this.noticePrio = -1; if (this.noticeQ.length) { this.noticeQ.sort((a, b) => b[3] - a[3]); this.notice(...this.noticeQ.shift()); } }
     }
     // capture
     if (g.capture) {
-      e.cap.hidden = false;
+      this.hide(e.cap, false);
       const c = g.capture;
       const mine = c.cap * (g.team === 1 ? 1 : -1);
       this.set('capl', e.capLabel, c.owner === g.team ? `DEFENDING ${c.name}` : c.contested ? `CONTESTED ${c.name}` : `CAPTURING ${c.name}`);
-      e.capBar.style.width = `${Math.abs(c.cap) * 100}%`;
-      e.capBar.style.background = mine >= 0 ? TEAM_CSS[g.team] : TEAM_CSS[1 - g.team];
-    } else e.cap.hidden = true;
+      this.sty(e.capBar, 'width', `${Math.abs(c.cap) * 100}%`);
+      this.sty(e.capBar, 'background', mine >= 0 ? TEAM_CSS[g.team] : TEAM_CSS[1 - g.team]);
+    } else this.hide(e.cap, true);
     // vehicle panel
     const V = g.vehicle;
-    e.veh.hidden = !V;
-    e.health.hidden = !!V; e.ammo.hidden = !!V;
+    this.hide(e.veh, !V);
+    this.hide(e.health, !!V); this.hide(e.ammo, !!V);
     if (V) {
       this.set('vn', e.vehName, V.name);
       this.set('vhp', e.vehHp, `${Math.round(V.hp * 100)}%`, 'width');
-      e.vehHp.style.background = V.hp < 0.3 ? '#ff4a3a' : '#e8eef2';
+      this.sty(e.vehHp, 'background', V.hp < 0.3 ? '#ff4a3a' : '#e8eef2');
       // helicopter fuel: the gauge, and a warning as it runs low and when it's gone
-      e.vehFuel.hidden = V.fuel === null;
+      this.hide(e.vehFuel, V.fuel === null);
       if (V.fuel !== null) {
         this.set('vfuel', e.vehFuelBar, `${Math.round(V.fuel * 100)}%`, 'width');
-        e.vehFuelBar.style.background = V.fuel < 0.2 ? '#ff4a3a' : V.fuel < 0.4 ? '#f2c14e' : '#e8eef2';
+        this.sty(e.vehFuelBar, 'background', V.fuel < 0.2 ? '#ff4a3a' : V.fuel < 0.4 ? '#f2c14e' : '#e8eef2');
         const lvl = V.fuel <= 0 ? 2 : V.fuel < 0.2 ? 1 : 0;
         if (lvl > (this.fuelWarn ?? 0)) this.notice(lvl === 2 ? 'ENGINE OUT · NO FUEL' : 'LOW FUEL · RETURN TO BASE', '#ff4a3a', lvl === 2 ? 3 : 2.5, 2);
         this.fuelWarn = lvl;
       } else this.fuelWarn = 0;
       this.set('vw', e.vehW, V.weapon);
       this.set('va', e.vehAmmo, V.ammo);
-      e.vehBar.style.width = `${Math.round(V.bar * 100)}%`; e.vehBar.style.background = V.barCol;
+      this.sty(e.vehBar, 'width', `${Math.round(V.bar * 100)}%`); this.sty(e.vehBar, 'background', V.barCol);
       this.set('vs', e.vehSeats, V.seats.map((q, i) => `<span class="${q === 2 ? 'me' : q ? 'taken' : ''}">${V.cable ? 'SEAT ' + (i + 1) : i === 0 ? 'DRIVE' : i === 1 ? 'GUN' : 'SEAT ' + (i + 1)}</span>`).join(''), 'innerHTML');
     }
     // the prompt line: [{ key, text, known }] actions available right now, or { info } for a status note
@@ -787,8 +792,8 @@ export class Hud {
 
   setConn(text) { this.el.conn.hidden = !text; if (text) this.el.conn.textContent = text; }
   roundEnd(winner, myTeam, timer, roster, mapName, nextName = '') {
-    if (winner < 0) { this.el.round.hidden = true; this.cache.round = ''; return; }
-    this.el.round.hidden = false;
+    if (winner < 0) { this.hide(this.el.round, true); this.cache.round = ''; return; }
+    this.hide(this.el.round, false);
     const win = winner === myTeam, draw = winner === 2;   // 2: the round was called with the tickets level
     const ps = [...(roster ? roster.values() : [])];
     const best = (f) => ps.reduce((a, p) => (!a || f(p) > f(a) ? p : a), null);

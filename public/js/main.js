@@ -1301,7 +1301,7 @@ function initWorld(level, file = null) {
   if (first) boot('map built');
   G.seed = map.seed;
   furniture = wireSpans = signs = null; shelvesChecked = false;
-  toppling.clear(); signsFalling.clear(); lampsDown.clear(); birds.flocks.length = 0; instCache.clear(); craterPts.length = 0;
+  toppling.clear(); signsFalling.clear(); lampsDown.clear(); birds.flocks.length = 0; instCache.clear(); craterPts.length = 0; beamCache.length = 0;
   $('#sheetName').textContent = `SHEET ${levelLabel(level)}`;
   G.visAlive = map.alive.slice();
   G.flags = map.flags.map(() => ({ owner: -1, cap: 0 }));
@@ -1638,6 +1638,21 @@ function beamBlockers(L) {
     }
   }
   return out.sort((p, q) => p.t - q.t).slice(0, 2);
+}
+// The same, kept a moment: a spot light within 0.4 m and ~2 degrees of one worked out in the last quarter second
+// gets that answer (5 raycasts a light a frame otherwise: the flashlight, two per vehicle with its lights on). A
+// building shot away shows in its beam within the quarter second.
+const beamCache = [];
+function beamBlockersCached(L) {
+  const d = L.dir;
+  for (const c of beamCache) {
+    if (G.time - c.at < 0.25 && G.time >= c.at && Math.abs(c.x - L.x) < 0.4 && Math.abs(c.y - L.y) < 0.4 && Math.abs(c.z - L.z) < 0.4 &&
+      c.dx * d[0] + c.dy * d[1] + c.dz * d[2] > 0.9994 * Math.hypot(d[0], d[1], d[2])) return c.occ;
+  }
+  const occ = beamBlockers(L), l = Math.hypot(d[0], d[1], d[2]) || 1;
+  beamCache.push({ x: L.x, y: L.y, z: L.z, dx: d[0] / l, dy: d[1] / l, dz: d[2] / l, at: G.time, occ });
+  if (beamCache.length > 8) beamCache.shift();
+  return occ;
 }
 // Where a lamp's light is: the head of a post or street light (on its arm), a wall lamp, a room's bulb
 // [reach (m), strength, green, blue]: house lamps are dim, warm incandescent bulbs - a glow that falls off across the
@@ -2785,7 +2800,7 @@ function frame(now) {
   const lampsLit = rest.slice(0, lampBudget);
   for (const L of lampsLit) L.i *= smoothstep(0, 8, cut - L.d);
   const allLights = [...kept, ...dynLights, ...lampsLit.filter((L) => L.i > 0.002)].slice(0, 12);
-  for (const L of allLights) if (L.dir) L.occ = beamBlockers(L);
+  for (const L of allLights) if (L.dir) L.occ = beamBlockersCached(L);
   pm('v.lights');
 
   const underwater = eye[1] < WATER_LEVEL - 0.05 && map.heightAt(eye[0], eye[2]) < WATER_LEVEL;
@@ -2857,7 +2872,7 @@ function frame(now) {
     hud.drawDeploy(hudView('deploy', { map, others }), renderer);
     if (input.locked && !input.cursor && !G.deployRequested) input.startCursor(innerWidth / 2, innerHeight / 2);   // captured: the game's pointer works the map
   }
-  hud.roundEnd(G.phase === 1 ? G.winner : -1, G.team, G.phaseTimer, G.roster, map.name.toUpperCase(), nextLevelLabel());
+  if (G.phase === 1) hud.roundEnd(G.winner, G.team, G.phaseTimer, G.roster, map.name.toUpperCase(), nextLevelLabel()); else hud.roundEnd(-1);   // (the labels only while the card is up)
   if (input.locked && !input.cursor && performance.now() - (G.menuAt || 0) > 500) { if (G.menuOpen) closeMenu(true); }   // re-captured (clicked back in); dying leaves an open menu open
   if (G.deadCls !== !G.alive) { G.deadCls = !G.alive; document.body.classList.toggle('dead', !G.alive); }   // hides the aiming HUD for the death cam & deploy view
   const freeMouse = !input.isTouch && input.device !== 'pad' && !input.locked && G.alive && document.activeElement !== hud.el.chatInput;
@@ -2929,16 +2944,17 @@ function renderMenu(dt) {
   });
 }
 
+let remoteStamp = 0;
 function updateRemote(renderTick, dt) {
   const smp = net.sample(renderTick);
   if (!smp) return;
   const [a, b, t] = smp;
-  const seen = new Set();
+  const stamp = (remoteStamp = (remoteStamp + 1) % 1e9);   // (which players this frame saw: a stamp on each, not a new Set)
   for (const [id, pa] of a.players) {
     const pb = b.players.get(id) || pa;
-    seen.add(id);
     let r = G.remote.get(id);
     if (!r) { r = { id, walk: Math.random() * 6, speed: 0, spotted: 0, deadAt: 0, x: pa.x, y: pa.y, z: pa.z, alive: pa.alive }; G.remote.set(id, r); }
+    r.seenStamp = stamp;
     const teleport = Math.hypot(pb.x - pa.x, pb.z - pa.z) > 8 || pa.alive !== pb.alive || pa.veh !== pb.veh;
     const tt = teleport ? (t < 0.5 ? 0 : 1) : t;
     const nx = lerp(pa.x, pb.x, tt), ny = lerp(pa.y, pb.y, tt), nz = lerp(pa.z, pb.z, tt);
@@ -2968,7 +2984,7 @@ function updateRemote(renderTick, dt) {
       }
     }
   }
-  for (const id of G.remote.keys()) if (!seen.has(id)) G.remote.delete(id);
+  for (const [id, r] of G.remote) if (r.seenStamp !== stamp) G.remote.delete(id);
   G.projs = [];
   for (const [id, pa] of a.projs) {
     const pb = b.projs.get(id);
@@ -2980,15 +2996,16 @@ function updateRemote(renderTick, dt) {
   G.snapA = a; G.snapB = b; G.snapT = t;
 }
 
+let vehStamp = 0;
 function updateVehiclesRender(renderTick, dt) {
   const a = G.snapA, b = G.snapB, t = G.snapT;
   if (!a) return;
-  const seen = new Set();
+  const stamp = (vehStamp = (vehStamp + 1) % 1e9);   // (which vehicles this frame saw: a stamp on each, not a new Set a frame)
   for (const [id, va] of a.vehicles) {
     const vb = b.vehicles.get(id) || va;
-    seen.add(id);
     let rv = G.vehicles.get(id);
     if (!rv || rv.type !== va.type) { rv = { id, wheel: 0, rotor: 0, rotorSpeed: 0, recoil: 0, spotted: 0, lastSplat: null, steer: 0 }; G.vehicles.set(id, rv); }
+    rv.seenStamp = stamp;
     const jump = Math.hypot(vb.x - va.x, vb.z - va.z) > 25 || va.alive !== vb.alive;
     const tt = jump ? (t < 0.5 ? 0 : 1) : t;
     // respawned in the same snapshot its wreck went: leave the hulk (rv still holds last frame's wreck pose)
@@ -2999,7 +3016,7 @@ function updateVehiclesRender(renderTick, dt) {
     rv.vx = lerp(va.vx, vb.vx, tt); rv.vy = lerp(va.vy, vb.vy, tt); rv.vz = lerp(va.vz, vb.vz, tt);
     rv.pitchS = lerp(va.pitch, vb.pitch, tt); rv.rollS = lerp(va.roll, vb.roll, tt);
     const src = tt < 0.5 ? va : vb;
-    Object.assign(rv, { type: src.type, team: src.team, make: src.make, alive: src.alive, burning: src.burning, onGround: src.onGround, hp: src.hp, occ: src.occ, throttle: src.throttle });
+    rv.type = src.type; rv.team = src.team; rv.make = src.make; rv.alive = src.alive; rv.burning = src.burning; rv.onGround = src.onGround; rv.hp = src.hp; rv.occ = src.occ; rv.throttle = src.throttle;
     // own vehicle as driver: render the predicted state (no interpolation delay)
     if (G.pred.veh === id && G.pred.seat === 0 && G.predVeh && G.alive) {
       const al = clamp(G.acc / DT, 0, 1), P = G.prevVeh, Q = G.predVeh, o = G.vehVisOff;
@@ -3015,7 +3032,14 @@ function updateVehiclesRender(renderTick, dt) {
       rv.pitch = rv.pitchS + Math.sin(t * 1.1) * 0.025 * sw; rv.roll = rv.rollS + Math.sin(t * 0.83 + 1) * 0.04 * sw;
       rv.bob = Math.sin(t * 1.3) * 0.06 * sw;   // (drawn only: the deck soldiers stand on stays at the sim's height)
     }
-    else { const tl = groundTilt(map, rv, [0, 0]); rv.pitch = tl[0]; rv.roll = tl[1]; }
+    else {   // the ground's tilt under it (four ground samples): again only when it has moved (most stand parked) or a crater landed
+      const tk = rv.tiltAt || (rv.tiltAt = [NaN, 0, 0, -1, 0, 0, 0, 0, 0, -1]);
+      if (tk[0] !== rv.x || tk[1] !== rv.z || tk[2] !== rv.yaw || tk[3] !== (G.craterSeq || 0) || tk[6] !== rv.y || tk[7] !== rv.onGround || tk[8] !== rv.vy || tk[9] !== rv.type) {
+        tk[0] = rv.x; tk[1] = rv.z; tk[2] = rv.yaw; tk[3] = G.craterSeq || 0; tk[6] = rv.y; tk[7] = rv.onGround; tk[8] = rv.vy; tk[9] = rv.type;
+        const tl = groundTilt(map, rv, rv.tilt || (rv.tilt = [0, 0])); tk[4] = tl[0]; tk[5] = tl[1];
+      }
+      rv.pitch = tk[4]; rv.roll = tk[5];
+    }
     const fwdSpeed = -Math.sin(rv.yaw) * rv.vx - Math.cos(rv.yaw) * rv.vz;
     rv.speed = Math.hypot(rv.vx, rv.vz);
     if (rv.type !== VT.HELI && rv.type !== VT.GONDOLA && rv.type !== VT.BOAT) updateSuspension(rv, fwdSpeed, dt);
@@ -3033,7 +3057,7 @@ function updateVehiclesRender(renderTick, dt) {
     if (rv.spotted > 0) rv.spotted -= dt;
     rv.occupied = rv.occ !== 0;
   }
-  for (const [id, rv] of G.vehicles) if (!seen.has(id)) { if (!rv.alive) leaveHulk(rv); G.vehicles.delete(id); }   // wreck hidden ahead of the respawn
+  for (const [id, rv] of G.vehicles) if (rv.seenStamp !== stamp) { if (!rv.alive) leaveHulk(rv); G.vehicles.delete(id); }   // wreck hidden ahead of the respawn
   // riders' exposure for local hit prediction
   for (const p of G.remote.values()) {
     if (p.veh < 0) { p.exposed = false; continue; }

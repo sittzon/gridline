@@ -21,6 +21,18 @@ test('pacer: tiers are whole divisors of the refresh, and a busy thread does not
   assert.deepEqual(p.tiers().map(Math.round), [30], 'an outside limit');
 });
 
+test('pacer: a jittery 120 Hz display reads as 120 Hz and keeps 60 fps; a refresh read a hair fast still offers 60', () => {
+  // the intervals a ProMotion display gave in a browser: mostly 8.0-8.5 ms, a tail either side (the low quarter: 7.9 ms)
+  const J = [8.3, 8.4, 8.3, 8.2, 8.0, 7.9, 8.4, 8.3, 10.2, 8.1, 6.7, 9.6, 8.5, 8.3, 7.3, 8.4, 6.9, 8.3, 10.0, 8.4];
+  const p = new Pacer();
+  let t = 0;
+  for (let i = 0; i < 240; i++) { t += J[i % J.length]; p.tick(t); }
+  assert.equal(Math.round(1000 / p.vsync), 120);
+  assert.deepEqual(p.tiers().map(Math.round), [60, 40, 30]);
+  const q = new Pacer({ vsync: 7.9 });   // (as it was measured before: 126.6 Hz, whose divisors are 63, 42 and 32)
+  assert.equal(Math.round(q.tiers()[0]), 60, 'the cap, not 42');
+});
+
 test('governor: settles, and an isolated hitch changes nothing', () => {
   clock.now = 0; const calm = run(phone, gov({ device: 'phone' }));
   let next = 2;
