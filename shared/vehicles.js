@@ -281,6 +281,7 @@ const tmp = [], near = [0, 0];
 const NEUTRAL = { buttons: 0, mx: 0, mz: 0, yaw: 0, pitch: 0 };
 
 function crushable(D, b) {
+  if (b.surface === 'pipe' && b.rocketOnly) return D.crush >= 2;   // the oil field's pipework: a tank drives through it (a jeep stops against it)
   if (b.kind === KIND.BRIDGE || b.rocketOnly) return false;   // mast fundaments: explosives only. Decks are driven on, piers and railings hold: only explosives take a bridge down
   if (b.barrel || b.hay) return true;   // oil barrels and hay bales: anything on wheels or tracks knocks them loose
   if (b.prop === 'tpole') return D.crush >= 2;   // a tank snaps a telephone pole like a tree (a jeep stops against it)
@@ -316,9 +317,9 @@ function moveGround(v, map, dt, D, ev, speed) {
           ev.crush.push(b.id);
           // running something over costs speed and bumps the hull up
           const lamp = b.kind === KIND.TRUNK && b.max[0] - b.min[0] < 0.3;   // a lamp post (0.14-0.16 m; tree trunks are 0.5): a thin steel tube, not a trunk
-          const keep = b.barrel ? 0.95 : b.hay ? (D.crush >= 2 ? 0.93 : 0.8) : lamp ? 0.94 : b.kind === KIND.TRUNK || b.prop === 'tpole' ? 0.72 : b.kind === KIND.CRATE ? 0.88 : b.kind === KIND.SANDBAG ? (D.crush >= 2 ? 0.9 : 0.7) : 0.62;
+          const keep = b.barrel ? 0.95 : b.hay ? (D.crush >= 2 ? 0.93 : 0.8) : lamp ? 0.94 : b.surface === 'pipe' ? 0.9 : b.kind === KIND.TRUNK || b.prop === 'tpole' ? 0.72 : b.kind === KIND.CRATE ? 0.88 : b.kind === KIND.SANDBAG ? (D.crush >= 2 ? 0.9 : 0.7) : 0.62;
           v.vx *= keep; v.vz *= keep;
-          if (!b.barrel && !b.hay) v.vy = Math.max(v.vy, lamp ? 0.3 : b.kind === KIND.TRUNK || b.prop === 'tpole' ? 1.6 : 0.8);
+          if (!b.barrel && !b.hay) v.vy = Math.max(v.vy, lamp ? 0.3 : b.surface === 'pipe' ? 0.5 : b.kind === KIND.TRUNK || b.prop === 'tpole' ? 1.6 : 0.8);
         }
         continue;
       }

@@ -1235,6 +1235,34 @@ test('desert: dunes and buttes, a dry wadi with an oasis and no bridges over wat
   assert.ok(biome('desert').sand > 0);
 });
 
+test('desert: the oil field pipes break to explosives and tanks, never to bullets or jeeps', async () => {
+  const { createVehicle, stepVehicle, VT, newVehEvent } = await import('../shared/vehicles.js');
+  const { damageBoxesInRadius, damageBox, resetMap, PIPE } = await import('../shared/map.js');
+  const m = createMap('42@desert');
+  const pieces = m.boxes.filter((b) => b.surface === 'pipe');
+  assert.ok(pieces.length > 20 && pieces.every((b) => b.rocketOnly && b.destructible && b.hp === PIPE.hp), 'pipe pieces: explosives only');
+  // a level piece along x, out of the ground, with open ground either side of it in z
+  const p = pieces.find((b) => b.max[0] - b.min[0] > 2 && b.max[2] - b.min[2] < 0.5 && b.min[1] > m.heightAt((b.min[0] + b.max[0]) / 2, b.min[2]) - 0.2
+    && m.queryBoxes(b.min[0] - 3, b.min[1] - 2, b.min[2] - 10, b.max[0] + 3, b.max[1] + 4, b.max[2] + 10, []).every((o) => o.surface === 'pipe'));
+  assert.ok(p, 'a level pipe piece in the open');
+  const x = (p.min[0] + p.max[0]) / 2, z = p.min[2] - 8;
+  assert.equal(damageBox(m, p.id, 1e6).length, 0, 'a bullet does nothing');
+  for (const type of [VT.JEEP, VT.TANK]) {
+    resetMap(m);
+    const v = createVehicle(0, type, 0, x, m.groundAt(x, z, 50), z, Math.PI);   // facing +z, across the pipe
+    let crushed = false;
+    for (let i = 0; i < 60 * 6; i++) {
+      const ev = stepVehicle(v, { buttons: 0, mx: 0, mz: 1, yaw: Math.PI, pitch: 0 }, m, 1 / 60, { wet: 0 }, newVehEvent());
+      for (const id of ev.crush) if (id === p.id) { crushed = true; m.alive[id] = 0; }
+    }
+    if (type === VT.TANK) assert.ok(crushed && v.z > p.max[2] + 2, `the tank drives through the pipe (${v.z.toFixed(1)})`);
+    else assert.ok(!crushed && v.z < p.min[2], `the jeep stops against it (${v.z.toFixed(1)})`);
+  }
+  resetMap(m);
+  const out = damageBoxesInRadius(m, (p.min[0] + p.max[0]) / 2, p.max[1], (p.min[2] + p.max[2]) / 2, 4.2, 260);
+  assert.ok(out.includes(p.id) && out.every((id) => m.boxes[id].surface === 'pipe'), 'a rocket breaks the pipe where it bursts');
+});
+
 test('desert: a ruined fort and a radar station on their flags; a breach brings down the wall above it', async () => {
   const { destroyBox, settleStructures, supportCosts, KIND } = await import('../shared/map.js');
   for (const lvl of ['42@desert', 99, 12, '5@desert', '1@desert']) {

@@ -51,8 +51,10 @@ export const BRIDGE_HALF = ROAD_HALF + 1.3;   // bridge deck half width: two lan
 // pair s metres (horizontal) from the valley wheel, at the drawn cable's height - what the cabins ride on.
 export const CABLE = { spread: 1.9, sag: 0.035, hang: 4.5 };
 // The oil field's pipes (desert; map.oil.pipes): radius, elbow bend radius, centre height above the ground, the least
-// riser (two elbows' worth) - the Blender fittings (tools/blender/build_models.py: PIPE_R, PIPE_B) are made to match.
-export const PIPE = { r: 0.17, bend: 0.4, lift: 0.55, riser: 0.9 };
+// riser (two elbows' worth) - the Blender fittings (tools/blender/build_models.py: PIPE_R, PIPE_B) are made to match;
+// piece: the most a collider runs along a level stretch, hp: each piece's (explosives only - a rocket or shell breaks
+// about 2.5 m either side of where it bursts - or a tank driving through; bullets and jeeps can't)
+export const PIPE = { r: 0.17, bend: 0.4, lift: 0.55, riser: 0.9, piece: 3, hp: 150 };
 export function cablePoint(L, s, out = [0, 0, 0]) {
   const P = L.pts, C = L.cum;
   let i = 1;
@@ -1826,7 +1828,7 @@ export function generateMap(source = 1337) {
   // Round the oil flag: two derricks (steel lattice towers over a drilling floor), a tank farm of two storage tanks,
   // pumpjacks nodding on the ground outside the flag's square, and a pipe network joining them: a flowline from every
   // well and tank tees into one header that runs on out of the field as the export line toward the nearest edge.
-  // All indestructible; the pipes are low cover and dive under the roads. The client draws everything here from
+  // All indestructible but the pipes: low cover that dives under the roads, broken by explosives and tanks. The client draws everything here from
   // Blender models (map.oil: derricks, tanks, pumps, pipes - pipe paths of straight runs joined by 90-degree elbows,
   // risers where the ground steps, a tee where a branch meets the header); the colliders are boxes. Own stream.
   let oil = null;
@@ -1959,14 +1961,23 @@ export function generateMap(source = 1337) {
       }
       return out;
     };
-    // colliders along a path: a box round every straight stretch that's out of the ground (indestructible, drawn by the client)
+    // colliders along a path: boxes round every straight stretch that's out of the ground, a level one cut into pieces
+    // of at most PIPE.piece (drawn by the client, which leaves a gap where a piece is gone). Explosives break them
+    // (rocketOnly: no bullet does) and tanks drive through (crushable in vehicles.js)
     const pipeBoxes = (pts) => {
       const R = PIPE.r + 0.04;
       for (let i = 1; i < pts.length; i++) {
         const a = pts[i - 1], c = pts[i], lo = [Math.min(a[0], c[0]) - R, Math.min(a[1], c[1]) - R, Math.min(a[2], c[2]) - R], hi = [Math.max(a[0], c[0]) + R, Math.max(a[1], c[1]) + R, Math.max(a[2], c[2]) + R];
         if (hi[1] < heightAt((lo[0] + hi[0]) / 2, (lo[2] + hi[2]) / 2) + 0.05) continue;   // buried under a road
-        const id = paint(addBox(lo[0], lo[1], lo[2], hi[0], hi[1], hi[2], KIND.LANDMARK, 0), 'pipe');
-        boxes[id].ghost = true;
+        const ax = Math.abs(c[0] - a[0]) > 1e-6 ? 0 : Math.abs(c[2] - a[2]) > 1e-6 ? 2 : 1, len = Math.abs(c[ax] - a[ax]);
+        const n = ax === 1 ? 1 : Math.max(1, Math.ceil(len / PIPE.piece)), u0 = Math.min(a[ax], c[ax]);
+        for (let k = 0; k < n; k++) {
+          const l = lo.slice(), h = hi.slice();
+          if (k > 0) l[ax] = u0 + (len * k) / n;
+          if (k < n - 1) h[ax] = u0 + (len * (k + 1)) / n;
+          const id = paint(addBox(l[0], l[1], l[2], h[0], h[1], h[2], KIND.LANDMARK, PIPE.hp), 'pipe');
+          boxes[id].ghost = true; boxes[id].rocketOnly = true;
+        }
         rects.push([lo[0] - 0.3, lo[2] - 0.3, hi[0] + 0.3, hi[2] + 0.3]);
       }
     };

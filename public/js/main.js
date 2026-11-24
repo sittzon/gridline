@@ -736,44 +736,123 @@ function fitting(mesh, X, Z, T, col = PIPE_COL, sy = 1) {   // a pipe fitting wi
   basis(pipeM, X, [Y[0] * sy, Y[1] * sy, Y[2] * sy], Z, T);
   dyn.box(pipeM, 0, 0, 0, 1, 1, 1, col, MAT.METAL, mesh);
 }
-function drawPipes(eye) {
-  const B = PIPE.bend;
+// The pipes' colliders (shared/map.js pipeBoxes): a level stretch in pieces of at most PIPE.piece, a riser in one.
+// Per path and stretch, its pieces as intervals [s0, s1] along it from its first point (worked out once a map); where
+// one is gone (a rocket, a shell, a tank driven through) the pipe is drawn with a gap there, torn at the ends.
+let pipeSegs = null, pipeIds = null;
+function pipePieces() {
+  if (pipeSegs) return pipeSegs;
+  pipeSegs = []; pipeIds = [];
+  const R = PIPE.r + 0.04, all = map.boxes.filter((bx) => bx.surface === 'pipe' && bx.rocketOnly);   // (standing or not: map.queryBoxes sees only the standing)
   for (const pp of map.oil.pipes) {
-    const P = pp.pts, n = P.length;
+    const P = pp.pts, segs = [];
+    for (let i = 1; i < P.length; i++) {
+      const a = P[i - 1], b = P[i], ax = Math.abs(b[0] - a[0]) > 1e-6 ? 0 : Math.abs(b[2] - a[2]) > 1e-6 ? 2 : 1, sg = b[ax] > a[ax] ? 1 : -1, L = Math.abs(b[ax] - a[ax]);
+      const pcs = [];
+      for (const bx of all) {
+        if (bx.max[0] < Math.min(a[0], b[0]) - R - 1e-3 || bx.min[0] > Math.max(a[0], b[0]) + R + 1e-3 || bx.max[2] < Math.min(a[2], b[2]) - R - 1e-3 || bx.min[2] > Math.max(a[2], b[2]) + R + 1e-3 || bx.max[1] < Math.min(a[1], b[1]) - R - 1e-3 || bx.min[1] > Math.max(a[1], b[1]) + R + 1e-3) continue;
+        let on = true;   // its cross-section centred on this stretch's line
+        for (let k = 0; k < 3; k++) if (k !== ax && Math.abs((bx.min[k] + bx.max[k]) / 2 - a[k]) > 1e-3) on = false;
+        if (!on) continue;
+        const u0 = (bx.min[ax] - a[ax]) * sg, u1 = (bx.max[ax] - a[ax]) * sg, s0 = Math.max(0, Math.min(u0, u1)), s1 = Math.min(L, Math.max(u0, u1));
+        if (s1 - s0 > 0.05) { pcs.push({ id: bx.id, s0, s1 }); pipeIds.push(bx.id); }
+      }
+      pcs.sort((p, r) => p.s0 - r.s0);
+      segs.push(pcs);
+    }
+    pipeSegs.push(segs);
+  }
+  pipeIds = [...new Set(pipeIds)];
+  return pipeSegs;
+}
+// which pipe pieces are gone, as a cache key for the pipework
+function pipeKey() {
+  if (!map.oil) return 0;
+  pipePieces();
+  let n = 0, h = 0;
+  for (const id of pipeIds) if (!G.visAlive[id]) { n++; h = (h * 31 + id) >>> 0; }
+  return n ? `${n}.${h}` : 0;
+}
+// is the stretch's pipe there at s along it (a stretch with no colliders - buried under a road - always is)
+function pipeThere(pcs, s) {
+  if (!pcs.length) return true;
+  for (const p of pcs) if (s >= p.s0 - 1e-4 && s <= p.s1 + 1e-4) return !!G.visAlive[p.id];
+  return true;
+}
+// the stretch's intervals still standing, as [from, to, torn at from, torn at to]
+function pipeRuns(pcs, L) {
+  if (!pcs.length || pcs.every((p) => G.visAlive[p.id])) return [[0, L, false, false]];
+  const out = [];
+  let cur = null;
+  for (const p of pcs) {
+    if (G.visAlive[p.id]) { if (cur) cur[1] = p.s1; else cur = [p === pcs[0] ? 0 : p.s0, p.s1, p !== pcs[0], false]; }
+    else if (cur) { cur[3] = true; out.push(cur); cur = null; }
+  }
+  if (cur) { cur[1] = L; out.push(cur); }
+  return out;
+}
+const PIPE_TORN = [0.1, 0.09, 0.08];
+function drawPipes(eye) {
+  const B = PIPE.bend, segs = pipePieces();
+  map.oil.pipes.forEach((pp, pi) => {
+    const P = pp.pts, n = P.length, S = segs[pi];
     for (let i = 1; i < n; i++) {
-      const a = P[i - 1], b = P[i], d = unit3([b[0] - a[0], b[1] - a[1], b[2] - a[2]]), L = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+      const a = P[i - 1], b = P[i], d = unit3([b[0] - a[0], b[1] - a[1], b[2] - a[2]]), L = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]), pcs = S[i - 1];
       if (Math.hypot((a[0] + b[0]) / 2 - eye[0], (a[2] + b[2]) / 2 - eye[2]) > 260 + L / 2) continue;
-      const t0 = i > 1 ? B : 0, t1 = i < n - 1 ? B : pp.tee ? 0.42 : 0;
-      rod([a[0] + d[0] * t0, a[1] + d[1] * t0, a[2] + d[2] * t0], [b[0] - d[0] * t1, b[1] - d[1] * t1, b[2] - d[2] * t1], PIPE.r, PIPE_COL);
+      const t0 = i > 1 ? B : 0, t1 = i < n - 1 ? B : pp.tee ? 0.42 : 0, at = (s) => [a[0] + d[0] * s, a[1] + d[1] * s, a[2] + d[2] * s];
+      for (const [r0, r1, torn0, torn1] of pipeRuns(pcs, L)) {   // the pipe, with a gap where a piece is gone
+        const u0 = Math.max(t0, r0 + (torn0 ? 0.08 : 0)), u1 = Math.min(L - t1, r1 - (torn1 ? 0.08 : 0));
+        if (u1 - u0 < 0.05) continue;
+        rod(at(u0), at(u1), PIPE.r, PIPE_COL);
+        if (torn0) rod(at(u0 - 0.05), at(u0 + 0.04), PIPE.r + 0.015, PIPE_TORN);   // the torn end, blackened
+        if (torn1) rod(at(u1 - 0.04), at(u1 + 0.05), PIPE.r + 0.015, PIPE_TORN);
+      }
       // flanges every 6 m; support stands every 4 m along level runs out of the ground; a valve near the header
       const X0 = Math.abs(d[1]) > 0.5 ? [1, 0, 0] : [0, 1, 0];
-      for (let s = 6; s < L - 2; s += 6) fitting(MESH.pipe_flange, unit3(cross3(X0, d)), d, [a[0] + d[0] * s, a[1] + d[1] * s, a[2] + d[2] * s]);
+      for (let s = 6; s < L - 2; s += 6) if (pipeThere(pcs, s)) fitting(MESH.pipe_flange, unit3(cross3(X0, d)), d, at(s));
       if (Math.abs(d[1]) < 0.5) {
         const side = [d[2], 0, -d[0]];   // (so the fittings' Y - bonnets, stands - points up)
         for (let s = t0 + 1.2; s < L - t1 - 0.6; s += 4) {
           const q = [a[0] + d[0] * s, a[1], a[2] + d[2] * s], g = map.heightAt(q[0], q[2]), h = q[1] - PIPE.r - g;
-          if (h > 0.12) fitting(MESH.pipe_support, side, d, [q[0], g - 0.05, q[2]], PIPE_COL, h + 0.05);
+          if (h > 0.12 && pipeThere(pcs, s)) fitting(MESH.pipe_support, side, d, [q[0], g - 0.05, q[2]], PIPE_COL, h + 0.05);
         }
-        if (pp.tee && i === n - 1 && L > 3.2) { const s = L - 1.7; fitting(MESH.pipe_valve, side, d, [a[0] + d[0] * s, a[1], a[2] + d[2] * s], PJ_RED); }
+        if (pp.tee && i === n - 1 && L > 3.2 && pipeThere(pcs, L - 1.7)) { const s = L - 1.7; fitting(MESH.pipe_valve, side, d, [a[0] + d[0] * s, a[1], a[2] + d[2] * s], PJ_RED); }
       }
     }
-    for (let j = 1; j < n - 1; j++) {   // the elbows
+    for (let j = 1; j < n - 1; j++) {   // the elbows (gone with both pieces that meet there)
       const d1 = unit3([P[j][0] - P[j - 1][0], P[j][1] - P[j - 1][1], P[j][2] - P[j - 1][2]]), d2 = unit3([P[j + 1][0] - P[j][0], P[j + 1][1] - P[j][1], P[j + 1][2] - P[j][2]]);
       if (Math.hypot(P[j][0] - eye[0], P[j][2] - eye[2]) > 260) continue;
+      const Lj = Math.hypot(P[j][0] - P[j - 1][0], P[j][1] - P[j - 1][1], P[j][2] - P[j - 1][2]);
+      if (!pipeThere(S[j - 1], Lj) && !pipeThere(S[j], 0)) continue;
       fitting(MESH.pipe_elbow, d2, d1, P[j]);
     }
     const e = P[n - 1], f = P[n - 2], out = unit3([f[0] - e[0], f[1] - e[1], f[2] - e[2]]);
     if (pp.tee) fitting(MESH.pipe_tee, out, [0, 0, 1], e);   // the branch meets the header (along z)
     const s0 = P[0], s1 = P[1], din = unit3([s1[0] - s0[0], s1[1] - s0[1], s1[2] - s0[2]]), Xs = Math.abs(din[1]) > 0.5 ? [1, 0, 0] : [0, 1, 0];
+    if (!pipeThere(S[0], 0)) return;
     fitting(MESH.pipe_flange, unit3(cross3(Xs, din)), din, s0);
     if (pp.cap) rod([s0[0] - din[0] * 0.05, s0[1] - din[1] * 0.05, s0[2] - din[2] * 0.05], [s0[0] + din[0] * 0.03, s0[1] + din[1] * 0.03, s0[2] + din[2] * 0.03], PIPE.r + 0.08, PIPE_COL);   // blind flange
+  });
+}
+// a pipe piece breaks: torn steel thrown off, a spurt of black crude, sparks and a clang; blown apart by a blast
+// (not run over), the spilt oil may catch and smoke a while
+function pipeBurst(b, v = null, fire = false) {
+  const x = (b.min[0] + b.max[0]) / 2, y = (b.min[1] + b.max[1]) / 2, z = (b.min[2] + b.max[2]) / 2;
+  const vx = v ? v.vx || 0 : 0, vz = v ? v.vz || 0 : 0;
+  for (let k = 0; k < 4; k++) {
+    const u = Math.random(), px = b.min[0] + (b.max[0] - b.min[0]) * u, pz = b.min[2] + (b.max[2] - b.min[2]) * u;
+    fx.chunk(px, y, pz, vx * 0.5 + (Math.random() - 0.5) * 4, 1.5 + Math.random() * 3, vz * 0.5 + (Math.random() - 0.5) * 4, 0.3, 0.3, 0.5 + Math.random() * 0.7, PIPE_COL, MAT.METAL, 8 + Math.random() * 4);
   }
+  fx.impact(x, y, z, 0, 1, 0, 2, [0.06, 0.05, 0.04]);   // crude
+  fx.impact(x, y, z, 0, 1, 0, 2, [0.1, 0.09, 0.07], SURFACE.METAL);
+  audio.impact([x, y, z], 2, SURFACE.METAL);
+  if (fire && map.heightAt(x, z) > WATER_LEVEL + 0.1) addPlume(x, map.heightAt(x, z) + 0.2, z, 20 + Math.random() * 20, 0.45);
 }
 function drawOil(eye) {
   const O = map.oil;
   if (!O || MESH.derrick === undefined) return;   // (until the models are in)
   const of = map.flags.find((f) => f.id === O.flag) || map.flags[0];   // (the field lies round its flag: within 150 m)
-  cachedDraw('oil', `${eyeCell(eye)}|${cratersNear(of.x, of.z, 150)}`, dyn, () => drawOilStill(O, eye));   // derricks, tanks, pumpjack frames, pipework (its stands reach the ground: again after a crater)
+  cachedDraw('oil', `${eyeCell(eye)}|${cratersNear(of.x, of.z, 150)}|${pipeKey()}`, dyn, () => drawOilStill(O, eye));   // derricks, tanks, pumpjack frames, pipework (its stands reach the ground: again after a crater; and when a pipe piece goes)
   for (const pj of O.pumps) {   // the pumpjacks' moving parts
     if (Math.hypot(pj.x - eye[0], pj.z - eye[2]) > 380) continue;
     const ang = G.time * 1.15 + pj.ph;
@@ -1301,7 +1380,7 @@ function initWorld(level, file = null) {
   MAP_SIZE = map.size; PLAY_BOUND = map.playBound;
   if (first) boot('map built');
   G.seed = map.seed;
-  furniture = wireSpans = signs = null; shelvesChecked = false;
+  furniture = wireSpans = signs = pipeSegs = null; shelvesChecked = false;
   toppling.clear(); signsFalling.clear(); lampsDown.clear(); birds.flocks.length = 0; instCache.clear(); craterPts.length = 0; beamCache.length = 0;
   $('#sheetName').textContent = `SHEET ${levelLabel(level)}`;
   G.visAlive = map.alive.slice();
@@ -2080,6 +2159,7 @@ function processEvents(renderTick) {
       }
     } else if (e.type === E.DESTROY) {
       for (const id of e.ids) mastAlert(map.boxes[id], true);
+      let pipeFire = false;
       let cx = 0, cy = 0, cz = 0, n = 0;
       for (const id of e.ids) {
         if (!G.visAlive[id]) continue;
@@ -2099,6 +2179,7 @@ function processEvents(renderTick) {
         if (b.kind === KIND.GLASS) { fx.glassShatter(b); audio.glass([bx, (b.min[1] + b.max[1]) / 2, bz]); continue; }   // a pane bursts
         if (b.sign) { knockSign(b); continue; }                                                                          // signpost run down
         if (b.prop === 'tpole') { knockPole(b); continue; }                                                             // telephone pole felled
+        if (b.surface === 'pipe') { const veh = [...G.vehicles.values()].find((rv) => rv.type === VT.TANK && Math.hypot(rv.x - bx, rv.z - bz) < 6); pipeBurst(b, veh, !veh && !pipeFire); pipeFire = pipeFire || !veh; continue; }   // a pipe broken: run over, or blown apart (one fire an event)
         if (b.kind === KIND.FENCE) { fenceSmashed(b); G.staticDirty = true; continue; }                                 // driven through
         if (b.barrel || b.hay) {   // knocked loose by a vehicle (the nearest moving one), or burst by a blast
           let veh = null, best = 6;
@@ -2202,6 +2283,7 @@ function onLocalCrush(ids, v) {
     G.visAlive[id] = 0;
     if (b.sign) { knockSign(b, v); continue; }
     if (b.prop === 'tpole') { knockPole(b, v); continue; }
+    if (b.surface === 'pipe') { pipeBurst(b, v); continue; }
     if (b.kind === KIND.FENCE) { fenceSmashed(b, v); G.staticDirty = true; continue; }
     if (b.barrel || b.hay) { launchProp(b, v.vx, v.vz); continue; }
     if (b.kind === KIND.SANDBAG) { fx.sandbagBurst(b, v.vx, v.vz, v.type === VT.TANK); audio.crumble([(b.min[0] + b.max[0]) / 2, b.min[1], (b.min[2] + b.max[2]) / 2]); G.staticDirty = true; continue; }
