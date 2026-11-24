@@ -1,6 +1,6 @@
 // Gridline client entry point.
 import { Renderer, startShaders, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK, QUALITY, withRelief, titlePreset, renderSize, deviceClass, resScale } from './renderer.js';
-import { Effects } from './particles.js';
+import { Effects, LEAF, LEAF_COLS } from './particles.js';
 import { loadMeshes } from '/engine/assets/meshes.js';
 import { RELOAD_KEYS, ShapeWriter, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh } from './models.js';
 import { loadCharacters, Rig, animate, armIK, writePalette, bonePos, boneMat, WHEEL_GRIP } from './characters.js';
@@ -1339,19 +1339,26 @@ function fx_impactSign(sg) {   // splinters where the post snaps
 }
 
 let leafAcc = 0;
+// leaves shed by the broadleaf and birch crowns near the viewer: a few drifting down on a calm day, a stream torn off
+// and carried away in a storm (the leaf particle rides the wind like the storm debris, flutters down when it's calm)
 function driftLeaves(dt, eye) {
-  if ((leafAcc += dt * (2 + G.env.windSpeed * 0.25)) < 1) return;
-  leafAcc -= 1;
-  for (const f of renderer.foliage) {
-    if (f.type !== 1 && f.type !== 2) continue;   // broadleaf & birch shed leaves
+  const ws = G.env.windSpeed, storm = clamp((ws - 7.5) / 4.5, 0, 1);
+  leafAcc += dt * (2 + ws * 0.25 + storm * 30) * fx.ambient;
+  const wx = Math.cos(G.env.windDir), wz = Math.sin(G.env.windDir);
+  for (let guard = 0; leafAcc >= 1 && guard < 8; guard++) {
+    leafAcc -= 1;
+    const F = renderer.foliage, n1 = F[1].list.length, n2 = F[2].list.length;   // (foliage is indexed by tree type)
+    if (!n1 && !n2) return;
+    const f = Math.random() * (n1 + n2) < n1 ? F[1] : F[2];
     for (let tries = 0; tries < 6; tries++) {
       const t = f.list[Math.floor(Math.random() * f.list.length)];
-      if (!t || t.fall || Math.hypot(t.x - eye[0], t.z - eye[2]) > 28) continue;
-      const a = Math.random() * 6.283, rr = Math.random() * (t.r || 2);
-      const wx = Math.cos(G.env.windDir) * G.env.windSpeed * 0.12, wz = Math.sin(G.env.windDir) * G.env.windSpeed * 0.12;
-      const c = f.type === 2 ? [0.62, 0.55, 0.2] : [0.32 + Math.random() * 0.2, 0.3, 0.1];
-      fx.spawn({ x: t.x + Math.cos(a) * rr, y: t.y + t.h * (0.55 + Math.random() * 0.3), z: t.z + Math.sin(a) * rr, vx: wx, vy: -0.6, vz: wz, type: 0, s0: 0.05, s1: 0.05, life: 6 + Math.random() * 4, c0: c, a: 0.95, drag: 1.8, grav: -1.2, rv: (Math.random() - 0.5) * 8 });   // flutters down at ~0.7 m/s
-      return;
+      if (!t || t.fall || Math.hypot(t.x - eye[0], t.z - eye[2]) > 28 + storm * 12) continue;
+      const a = Math.random() * 6.283, rr = Math.random() * (t.r || 2), v = ws * (0.12 + storm * 0.5);
+      const c = Math.random() < storm * 0.5 ? [0.16 + Math.random() * 0.1, 0.24 + Math.random() * 0.06, 0.07]   // torn off green
+        : f.type === 2 ? [0.62, 0.55, 0.2] : LEAF_COLS[Math.floor(Math.random() * LEAF_COLS.length)];
+      fx.spawn({ x: t.x + Math.cos(a) * rr, y: t.y + t.h * (0.55 + Math.random() * 0.3), z: t.z + Math.sin(a) * rr, vx: wx * v, vy: -0.6, vz: wz * v,
+        type: LEAF, s0: 0.06 + Math.random() * 0.04, life: 6 + Math.random() * 4, c0: c, a: 1, grav: -1.2, rv: (Math.random() - 0.5) * 10 });
+      break;
     }
   }
 }

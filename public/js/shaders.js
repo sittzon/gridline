@@ -378,6 +378,26 @@ void main(){
       col = mix(col, fcol, (1.0 - smoothstep(0.07, 0.15, length(fo))) * fz);
     }
   }
+  // fallen leaves: single leaves lying about, thick under broadleaves, a few blown out over the open grass; only near
+  // enough to see (2 layers of 25 cm cells, a leaf ~12 cm long in some of them, faded out before they'd shimmer)
+  float laa = max(length(fwidth(p * 4.0)), 1e-4);   // (taken outside the branches: derivatives need uniform control flow)
+  float lz = (broad * 0.85 + 0.1 * (1.0 - canopy)) * (1.0 - uSand) * (1.0 - bare) * (1.0 - smoothstep(14.0, 30.0, camD));
+  if (lz > 0.01) {
+    for (int k = 0; k < 2; k++) {
+      vec2 lc = p * 4.0 + float(k) * vec2(0.37, 0.61), lid = floor(lc) + float(k) * 17.0;
+      float lh = hash12(lid + 11.7);
+      if (lh > lz * 0.75) continue;
+      vec2 hr = hash22(lid + 2.9);
+      float ang = hr.x * 6.2831, ca = cos(ang), sa = sin(ang);
+      vec2 lo = mat2(ca, -sa, sa, ca) * (fract(lc) - 0.5 - (hr - 0.5) * 0.35);
+      float yy = lo.y / 0.24, hw = 0.12 * (1.0 - yy * yy) * (1.0 + 0.25 * yy);
+      float m = smoothstep(-laa, laa, hw - abs(lo.x)) * step(abs(yy), 1.0) * (1.0 - smoothstep(0.06, 0.12, laa));
+      float ci = fract(lh * 7.31 + hr.y * 3.7);
+      vec3 lcol = ci < 0.3 ? vec3(0.36, 0.22, 0.09) : ci < 0.55 ? vec3(0.55, 0.4, 0.12) : ci < 0.75 ? vec3(0.5, 0.2, 0.07) : ci < 0.88 ? vec3(0.3, 0.2, 0.1) : vec3(0.24, 0.27, 0.08);
+      lcol *= (0.8 + 0.5 * hr.y) * (1.0 - 0.25 * smoothstep(0.03, 0.0, abs(lo.x)));   // darker midrib
+      col = mix(col, lcol, m * smoothstep(0.0, 0.25, lz));
+    }
+  }
 #endif
   // sward: where grass grows (the same density the grass layer uses), the ground takes the colour of a dense stand
   // seen from above, so that where only the sparse far blades are drawn it doesn't read as pale earth - and the dense
@@ -1948,12 +1968,19 @@ void main(){
   if (r > 1.0) discard;
   int type = int(vParam.x + 0.5);
   float a;
-  if (type == 4) {
-    // ragged scrap, solid; lit like a thin card turning toward and away from the sun
-    float e = max(abs(vUV.x), abs(vUV.y)) + (vnoise(vUV * 2.5 + vParam.z * 37.0) - 0.5) * 0.5;
-    a = smoothstep(0.82, 0.62, e) * vColor.a;
-    if (a < 0.02) discard;
+  if (type == 4 || type == 5) {
+    // ragged scrap (4) or a leaf (5: pointed oval with a stalk and a darker midrib), solid; lit like a thin card
+    // turning toward and away from the sun
     vec3 col = vColor.rgb * (0.75 + 0.25 * vnoise(vUV * 6.0 + vParam.z * 9.0));
+    if (type == 5) {
+      float y = vUV.y * 1.15 + 0.1, hw = 0.5 * (1.0 - y * y) * (1.0 + 0.25 * y);
+      a = max(smoothstep(0.0, 0.08, hw - abs(vUV.x)) * step(abs(y), 1.0), step(abs(vUV.x), 0.05) * step(-1.0, vUV.y) * step(vUV.y, -0.75)) * vColor.a;
+      col *= 1.0 - 0.3 * smoothstep(0.06, 0.0, abs(vUV.x));
+    } else {
+      float e = max(abs(vUV.x), abs(vUV.y)) + (vnoise(vUV * 2.5 + vParam.z * 37.0) - 0.5) * 0.5;
+      a = smoothstep(0.82, 0.62, e) * vColor.a;
+    }
+    if (a < 0.02) discard;
     float face = 0.45 + 0.55 * abs(vTumble);
     vec3 lit = col * (uAmbSky * 1.6 + uSunColor * 0.55 * face * shadowAt(vWorld, vec3(0, 1, 0)) + uFlashAmb) + pointLights(col, vec3(0, 1, 0), vWorld) * 0.8;
     outColor = vec4(fog(lit, vWorld) * a, a);

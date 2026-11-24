@@ -4,7 +4,10 @@ import { SURFACE } from '/shared/constants.js';
 import { PART_STRIDE, BOX_STRIDE, MAT } from './renderer.js';
 import { mat4 } from '/engine/core/math.js';
 
-const P_TYPE = { SMOKE: 0, GLOW: 1, STAR: 2, STREAK: 3, FLAKE: 4 };   // FLAKE: a tumbling scrap (leaf, paper, grit) carried by the wind
+const P_TYPE = { SMOKE: 0, GLOW: 1, STAR: 2, STREAK: 3, FLAKE: 4, LEAF: 5 };   // FLAKE: a tumbling scrap (paper, grit) carried by the wind; LEAF: the same, leaf-shaped
+export const LEAF = P_TYPE.LEAF;
+// fallen-leaf colours: dead brown, ochre, rust, faded green
+export const LEAF_COLS = [[0.36, 0.22, 0.09], [0.55, 0.4, 0.12], [0.5, 0.2, 0.07], [0.24, 0.27, 0.08], [0.3, 0.2, 0.1]];
 const rnd = (a, b) => a + Math.random() * (b - a);
 
 const WHITE = [1, 1, 1];
@@ -400,7 +403,7 @@ export class Effects {
   windDebris(dt, eye, wind, k, rain) {
     if (k <= 0) return;
     const ws = wind[2], dx = wind[0], dz = wind[1];
-    let n = k * 55 * dt * this.ambient; this._wdAcc = (this._wdAcc || 0) + n - Math.floor(n); n = Math.floor(n);
+    let n = k * 80 * dt * this.ambient; this._wdAcc = (this._wdAcc || 0) + n - Math.floor(n); n = Math.floor(n);
     if (this._wdAcc >= 1) { n++; this._wdAcc -= 1; }
     for (let i = 0; i < n; i++) {
       const along = rnd(-28, 16), across = rnd(-20, 20);
@@ -411,17 +414,18 @@ export class Effects {
       const y = Math.max(g, 0) + (lo ? rnd(0.05, 1.5) : rnd(1.5, 9));
       const v = ws * rnd(0.6, 1.05);
       let o;
-      if (r < 0.5) {        // leaves: green, olive and dead brown
-        const c = Math.random() < 0.5 ? [rnd(0.16, 0.26), rnd(0.2, 0.28), 0.07] : [rnd(0.32, 0.45), rnd(0.24, 0.3), rnd(0.1, 0.14)];
-        o = { s0: rnd(0.05, 0.09), c0: c, grav: -1.6, life: rnd(4, 7) };
-      } else if (r < 0.57) { // paper and cloth scraps
+      let type = P_TYPE.FLAKE;
+      if (r < 0.6) {        // leaves: fresh green torn off and autumn ones swept up off the ground
+        const c = Math.random() < 0.35 ? [rnd(0.16, 0.26), rnd(0.22, 0.3), 0.07] : LEAF_COLS[Math.floor(Math.random() * LEAF_COLS.length)];
+        o = { s0: rnd(0.07, 0.12), c0: c, grav: -1.6, life: rnd(5, 8) }; type = P_TYPE.LEAF;
+      } else if (r < 0.66) { // paper and cloth scraps
         const t = rnd(0.62, 0.8);
         o = { s0: rnd(0.09, 0.17), c0: [t, t * 0.97, t * 0.88], grav: -1.1, life: rnd(4, 8) };
       } else {              // grit and twigs: small, dark, quick to fall
         const t = rnd(0.16, 0.3);
         o = { s0: rnd(0.025, 0.05), c0: [t, t * 0.85, t * 0.65], grav: -4, life: rnd(2, 4) };
       }
-      this.spawn({ x, y, z, vx: dx * v, vy: rnd(-0.5, 1.5), vz: dz * v, type: P_TYPE.FLAKE, a: 1, rv: rnd(-14, 14), ...o, s1: o.s0 });
+      this.spawn({ x, y, z, vx: dx * v, vy: rnd(-0.5, 1.5), vz: dz * v, type, a: 1, rv: rnd(-14, 14), ...o, s1: o.s0 });
     }
     if (rain > 0.3 && Math.random() < k * rain * dt * 5) {   // wind-driven spray sheets
       const along = rnd(-35, -10), across = rnd(-20, 20);
@@ -442,7 +446,7 @@ export class Effects {
       const q = this.p[i];
       q.life += dt;
       if (q.life >= q.max) { q.gone = true; gone++; this.free.push(q); continue; }
-      if (q.type === P_TYPE.FLAKE) {
+      if (q.type === P_TYPE.FLAKE || q.type === P_TYPE.LEAF) {
         // carried by a gusty, swirling wind; settles, skids along the ground and gets picked up again
         const ph = q.seed * 6.283;
         const gust = 0.75 + 0.35 * Math.sin(T * 0.9 + q.x * 0.05 + ph) * Math.sin(T * 0.37 + q.z * 0.04);
@@ -534,7 +538,7 @@ export class Effects {
       D[o + 3] = q.s0 + (q.s1 - q.s0) * (q.type === P_TYPE.SMOKE ? 1 - (1 - t) * (1 - t) : t);
       D[o + 4] = q.c0[0] + (q.c1[0] - q.c0[0]) * t; D[o + 5] = q.c0[1] + (q.c1[1] - q.c0[1]) * t; D[o + 6] = q.c0[2] + (q.c1[2] - q.c0[2]) * t;
       let a = q.a0 * (1 - t);
-      if (q.type === P_TYPE.FLAKE) a = q.a0 * Math.min(1, (1 - t) * 5, t * 12);
+      if (q.type === P_TYPE.FLAKE || q.type === P_TYPE.LEAF) a = q.a0 * Math.min(1, (1 - t) * 5, t * 12);
       else if (q.type === P_TYPE.SMOKE) a = q.a0 * Math.min(1, t / Math.max(0.02, q.fadeIn || 0.08)) * (1 - t) * (1 - t * 0.3);
       D[o + 7] = a;
       D[o + 8] = q.vx; D[o + 9] = q.vy; D[o + 10] = q.vz; D[o + 11] = q.stretch;

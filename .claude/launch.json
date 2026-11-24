@@ -160,6 +160,25 @@
         "HTTPS_PORT": "8444"
       },
       "port": 8081
+    },
+    {
+      "name": "gridline-storm",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "start"
+      ],
+      "env": {
+        "DEV": "1",
+        "LEVEL": "east-glen",
+        "START_HOUR": "14",
+        "DAY_MINUTES": "6000",
+        "WEATHER": "storm",
+        "MAP_ROTATION": "0",
+        "BOTS": "0",
+        "PORT": "8082",
+        "HTTPS_PORT": "8445"
+      },
+      "port": 8082
     }
   ]
 }
