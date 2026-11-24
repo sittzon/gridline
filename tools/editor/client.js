@@ -46,12 +46,66 @@ async function call(name, body) {
 // ---------------- the page ----------------
 const surface = el('div', { id: 'ed-view' }, document.body);
 const marks = svg('svg', { id: 'ed-marks' }, document.body);
+// The panel: a rail of tabs down its left edge, one drawer of tools open beside it (each tab a colour from a
+// survey map's legend), the map's name and state above. What's picked has a card of its own on the right.
+const ICON = {   // 24 x 24 line pictograms
+  map: 'M3 6.5 9 4l6 2.5L21 4v13.5L15 20l-6-2.5L3 20Z M9 4v13.5 M15 6.5V20',
+  battle: 'M6 21V3.5 M6 4h11l-2.5 4L17 12H6',
+  buildings: 'M3 11.5 12 4l9 7.5 M5.5 10v10h13V10 M10 20v-5.5h4V20',
+  ground: 'M2 19c3.5-6 6.5-10 10-10s6.5 4 10 10 M6.5 19c1.8-3 3.6-5 5.5-5s3.7 2 5.5 5 M10.5 19c.5-1 1-1.5 1.5-1.5s1 .5 1.5 1.5',
+  roads: 'M8 21c1-6 2.5-12 3.2-18 M16 21c-1-6-2.5-12-3.2-18 M12 19.5v-2.5 M12 13.5v-2 M12 8v-1.5',
+  nature: 'M12 2.5 17.5 11h-3.5l4.5 7h-13l4.5-7H6.5Z M12 18v3.5',
+  keys: 'M3 7h18v11H3Z M6.5 10.5h1 M10 10.5h1 M13.5 10.5h1 M17 10.5h1 M8 14.5h8',
+  undo: 'M9 14 4 9l5-5 M4 9h10.5a5.5 5.5 0 0 1 0 11H11',
+  redo: 'M15 14l5-5-5-5 M20 9H9.5a5.5 5.5 0 0 0 0 11H13',
+  raise: 'M2 20c5 0 6-7 10-7s5 7 10 7 M12 3.5v6.5 M9 6.5l3-3 3 3',
+  lower: 'M2 13c5 0 6 7 10 7s5-7 10-7 M12 3.5V10 M9 7l3 3 3-3',
+  smooth: 'M2 15c1.5-3.5 3-3.5 4.5 0s3 3.5 4.5 0 M13 15h9 M16 11l2.5 4-2.5 4',
+  flatten: 'M2 19c3 0 4-7 7-7h6c3 0 4 7 7 7 M9 8h6',
+  restore: 'M4 12a8 8 0 1 0 2.5-5.8 M4 3.5v5h5',
+  road: 'M5 21c1.5-6 3-12 4-18 M19 21c-1.5-6-3-12-4-18 M12 20v-3 M12 13.5v-2.5 M12 7.5V6',
+  street: 'M4 20 7 4h10l3 16Z M5.5 12h13 M8.5 4l-.8 16 M15.5 4l.8 16',
+  path: 'M4 20c2-1 3-3 4-5 M10 11.5c1-2 2.5-4 4.5-5 M17 5.5c1-.5 2-.8 3-1',
+  place: 'M12 21s-6-6.2-6-11a6 6 0 1 1 12 0c0 4.8-6 11-6 11Z M12 12.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5',
+  scatter: 'M5 7h.01 M10 5h.01 M15 8h.01 M19 5h.01 M7 12h.01 M13 13h.01 M18 12h.01 M5 18h.01 M10 17h.01 M16 18h.01',
+  erase: 'M15 4l5 5-9.5 9.5H6L3.5 16Z M9 10l5 5 M6 18.5h14',
+};
+const icon = (name, parent = null) => { const s = svg('svg', { viewBox: '0 0 24 24', class: 'ico', 'aria-hidden': 'true' }, parent); svg('path', { d: ICON[name] }, s); return s; };
 const panel = el('div', { id: 'ed-panel', className: 'reg' }, document.body);
-const title = el('h1', { textContent: 'LOADING…' }, panel);
-const status = el('div', { className: 'status' }, panel);
-const histRow = el('div', { className: 'row hist' }, panel);
-const section = (name) => { el('div', { className: 'sect', textContent: name }, panel); return el('div', { className: 'body' }, panel); };
-const button = (text, onclick, parent, id = '') => el('button', { id, textContent: text, type: 'button', onclick(e) { this.blur(); onclick(e); } }, parent);
+const rail = el('nav', { className: 'rail', 'aria-label': 'Tools' }, panel), sheet = el('div', { className: 'sheet' }, panel);
+const head = el('header', { className: 'head' }, sheet);
+const title = el('h1', { textContent: 'LOADING…' }, head);
+const status = el('div', { className: 'status' }, head);
+const histRow = el('div', { className: 'hist' }, head);
+const button = (text, onclick, parent, id = '', cls = '') => el('button', { id, className: cls, textContent: text, type: 'button', onclick(e) { this.blur(); onclick(e); } }, parent);
+// a tool with its picture (an icon name, or an image URL that may come later), its name under it
+const tile = (text, onclick, parent, id, pic) => {
+  const b = el('button', { id, className: 'tile', type: 'button', title: text, onclick(e) { this.blur(); onclick(e); } }, parent);
+  const frame = el('span', { className: 'pic' }, b);
+  if (typeof pic === 'string' && ICON[pic]) icon(pic, frame);
+  else if (pic) Promise.resolve(pic).then((url) => { if (url) el('img', { src: url, alt: '' }, frame); });
+  el('span', { className: 'name', textContent: text }, b);
+  return b;
+};
+const drawers = new Map(), tabs = new Map();
+const TABS = [['map', 'Map'], ['battle', 'Battle'], ['buildings', 'Buildings'], ['ground', 'Ground'], ['roads', 'Roads'], ['nature', 'Nature']];
+function drawer(key, name, hint) {
+  const t = el('button', { className: 'tab', type: 'button', title: `${name} (key ${TABS.findIndex(([k]) => k === key) + 1})`, onclick() { this.blur(); openTab(key); } }, rail);
+  t.dataset.tab = key; icon(key, t); el('span', { textContent: TABS.find(([k]) => k === key)[1] }, t);
+  const d = el('section', { className: 'drawer', hidden: true }, sheet);
+  d.dataset.tab = key;
+  el('h2', { textContent: name }, d);
+  if (hint) el('p', { className: 'hint', textContent: hint }, d);
+  tabs.set(key, t); drawers.set(key, d);
+  return d;
+}
+function openTab(key) {
+  for (const [k, d] of drawers) d.hidden = k !== key;
+  for (const [k, t] of tabs) t.classList.toggle('on', k === key);
+  panel.dataset.tab = key;
+  sessionStorage.setItem('gl.editor.tab', key);
+}
+const inspect = el('aside', { id: 'ed-inspect', className: 'reg', hidden: true }, document.body);
 const note = el('div', { id: 'ed-note', className: 'reg', hidden: true }, document.body);
 let noteTimer = 0;
 function say(text, bad = false, choices = null) {
@@ -147,74 +201,112 @@ function play() {
 }
 
 // ---------------- panel ----------------
-const mapBox = section('Map');
 const row = (parent, ...children) => el('div', { className: 'row' }, parent, children);
+const slider = (parent, id, label, min, max, step, value, unit = '') => {
+  const out = el('output', { textContent: `${value}${unit}` }), input = el('input', { id, type: 'range', min, max, step, value, oninput() { out.textContent = `${this.value}${unit}`; } });
+  el('label', { className: 'slider' }, parent, [el('span', { textContent: label }), input, out]);
+  return input;
+};
+const thumbs = import('/editor/thumbs.js');   // (drawn in the page once the game's meshes are in)
+const pic = (fn) => thumbs.then((T) => fn(T)).catch(() => null);
+
+const mapBox = drawer('map', 'Map', 'Start from a seed, open a saved map, save, or play it.');
 const seedIn = el('input', { id: 'ed-seed', type: 'number', min: 0, placeholder: 'seed', value: '1' });
 const biomeIn = el('select', { id: 'ed-biome' }), sizeIn = el('select', { id: 'ed-size' });
 row(mapBox, seedIn, biomeIn, sizeIn);
-button('New from seed', () => {
+button('New map from seed', () => {
   if (!/^\d+$/.test(seedIn.value.trim())) return say('A seed is a whole number from 0', true);
   open({ seed: Number(seedIn.value), ...(biomeIn.value && { biome: biomeIn.value }), ...(sizeIn.value && { size: Number(sizeIn.value) }) });
-}, mapBox, 'ed-new');
+}, mapBox, 'ed-new', 'wide');
 const openIn = el('select', { id: 'ed-open' });
 const openRow = row(mapBox, openIn);
 button('Open', () => { const [kind, v] = openIn.value.split(':'); if (v) open({ [kind]: v }); }, openRow, 'ed-open-go');
-const slugIn = el('input', { id: 'ed-slug', placeholder: 'file-name', maxLength: 40, spellcheck: false });
+el('div', { className: 'rule' }, mapBox);
+const slugIn = el('input', { id: 'ed-slug', placeholder: 'file name', maxLength: 40, spellcheck: false });
 const saveRow = row(mapBox, slugIn);
-button('Save', () => save(), saveRow, 'ed-save');
+button('Save', () => save(), saveRow, 'ed-save', 'primary');
 const playRow = row(mapBox);
-button('Play it', play, playRow, 'ed-play');
-const stopBtn = button('Stop', () => step('stop'), playRow, 'ed-stop');
+button('Play it', play, playRow, 'ed-play', 'primary');
+const stopBtn = button('Stop the game', () => step('stop'), playRow, 'ed-stop');
 const playLink = el('a', { id: 'ed-play-link', target: 'gridline-playtest', rel: 'noopener' }, mapBox);
 
-const placeBox = section('Place');
-const teamIn = el('select', { id: 'ed-team', onchange: () => { team = Number(teamIn.value); aimPlacing(); } });
+const placeBox = drawer('battle', 'Battle', 'Flags and vehicles. Pick one, then click the ground.');
+const teamIn = el('select', { id: 'ed-team', hidden: true, onchange: () => { team = Number(teamIn.value); aimPlacing(); } });
 TEAMS.forEach((name, v) => el('option', { value: v, textContent: `${name}’s vehicles` }, teamIn));
-const placeBtns = new Map(), shelf = el('div', { className: 'grid' }, placeBox);
-placeBtns.set('flag', button('Flag', () => startPlacing({ kind: 'flag' }), shelf, 'ed-place-flag'));
-for (const [type, name] of TYPES) if (type !== 3) placeBtns.set(type, button(name, () => startPlacing({ kind: 'spawn', type }), shelf, `ed-place-${type}`));
+const sides = el('div', { className: 'sides', role: 'radiogroup', 'aria-label': 'Vehicles for' }, placeBox);
+el('span', { textContent: 'Vehicles for' }, sides);
+const sideBtns = TEAMS.map((name, v) => button(name, () => { teamIn.value = v; team = v; teamIn.onchange(); showSide(); }, sides, `ed-side-${v}`, `side t${v}`));
+const placeBtns = new Map(), shelf = el('div', { className: 'tiles' }, placeBox);
+placeBtns.set('flag', tile('Flag', () => startPlacing({ kind: 'flag' }), shelf, 'ed-place-flag', pic((T) => T.thumb('flag', T.flagParts()))));
+const vehicleTiles = [];
+for (const [type, name] of TYPES) if (type !== 3) { const b = tile(name, () => startPlacing({ kind: 'spawn', type }), shelf, `ed-place-${type}`); placeBtns.set(type, b); vehicleTiles.push([type, b]); }
 placeBox.append(teamIn);
-const houseShelf = el('div', { className: 'grid' }, section('Houses'));
+function showSide() {   // the vehicles as that side's own models
+  sideBtns.forEach((b, v) => b.classList.toggle('on', v === team));
+  for (const [type, b] of vehicleTiles) {
+    const frame = b.querySelector('.pic'), want = `${type}:${team}`;
+    frame.dataset.want = want;
+    pic((T) => T.thumb(`veh:${want}`, T.vehicleParts(type, team))).then((url) => { if (url && frame.dataset.want === want) frame.replaceChildren(el('img', { src: url, alt: '' })); });
+  }
+}
+showSide();
+const houseShelf = el('div', { className: 'tiles' }, drawer('buildings', 'Buildings', 'Pick a house, then click the ground. Turn it with R or its white knob.'));
 function fillHouses() {
   if (houseShelf.childElementCount || !catalog?.houses) return;
-  for (const h of catalog.houses) placeBtns.set(`house:${h.key}`, button(h.name, () => startPlacing({ kind: 'house', house: h.key, w: h.w, d: h.d, deg: 0 }), houseShelf, `ed-house-${h.key}`));
+  for (const h of catalog.houses) placeBtns.set(`house:${h.key}`, tile(h.name, () => startPlacing({ kind: 'house', house: h.key, w: h.w, d: h.d, deg: 0 }), houseShelf, `ed-house-${h.key}`, h.boxes && pic((T) => T.thumb(`house:${h.key}`, T.houseParts(h.boxes, h.barn), { yaw: 0.7, pitch: 0.55 }))));
 }
 
-const groundBox = section('Ground');
-const brushRow = el('div', { className: 'grid' }, groundBox);
+const groundBox = drawer('ground', 'Ground', 'Pick a brush and drag on the land.');
+const brushRow = el('div', { className: 'tiles tools' }, groundBox);
 const brushes = new Map();
-for (const tool of ['raise', 'lower', 'smooth', 'flatten', 'restore']) brushes.set(tool, button(tool[0].toUpperCase() + tool.slice(1), () => startBrush(tool), brushRow, `ed-brush-${tool}`));
-const sizeRow = row(groundBox, el('span', { className: 'info', textContent: 'size' }), el('input', { id: 'ed-brush-r', type: 'number', min: 2, max: 60, value: 12 }),
-  el('span', { className: 'info', textContent: 'strength' }), el('input', { id: 'ed-brush-a', type: 'number', min: 0.05, max: 20, step: 0.5, value: 2 }));
-const roadBox = section('Roads');
-const roadRow = el('div', { className: 'grid' }, roadBox);
-button('New road', () => startRoad(false), roadRow, 'ed-road');
-button('New bot path', () => startRoad(true), roadRow, 'ed-path');
-button('New street', () => startRoad('street'), roadRow, 'ed-street');
-row(roadBox, el('span', { className: 'info', textContent: 'street width' }), el('input', { id: 'ed-street-w', type: 'number', min: 2, max: 12, step: 0.5, value: 4 }));
+for (const tool of ['raise', 'lower', 'smooth', 'flatten', 'restore']) brushes.set(tool, tile(tool[0].toUpperCase() + tool.slice(1), () => startBrush(tool), brushRow, `ed-brush-${tool}`, tool));
+slider(groundBox, 'ed-brush-r', 'Size', 2, 60, 1, 12, ' m');
+slider(groundBox, 'ed-brush-a', 'Strength', 0.5, 20, 0.5, 2);
+
+const roadBox = drawer('roads', 'Roads', 'Click points along the way, Enter to finish. Drag a road’s points to reshape it.');
+const roadRow = el('div', { className: 'tiles tools' }, roadBox);
+tile('Road', () => startRoad(false), roadRow, 'ed-road', 'road');
+tile('Street', () => startRoad('street'), roadRow, 'ed-street', 'street');
+tile('Bot path', () => startRoad(true), roadRow, 'ed-path', 'path');
+slider(roadBox, 'ed-street-w', 'Street width', 2, 12, 0.5, 4, ' m');
+el('div', { className: 'rule' }, roadBox);
 const routesIn = el('input', { id: 'ed-routes', type: 'checkbox', onchange() { this.blur(); refresh(); } });
 el('label', { className: 'check' }, roadBox, [routesIn, 'Show the bots’ routes']);
-button('Test with bots', runTrial, roadBox, 'ed-trial');
+button('Test with bots', runTrial, roadBox, 'ed-trial', 'wide');
 const trialOut = el('div', { id: 'ed-trial-out', className: 'info' }, roadBox);
-const paintBox = section('Trees and props');
-const paintIn = el('select', { id: 'ed-paint' }), paintRow = el('div', { className: 'grid' });
-paintBox.append(paintIn, paintRow);
-button('Place one', () => { cancel(); placing = { kind: 'paint', what: paintIn.value, turns: 0, at: null, why: null }; refresh(); }, paintRow, 'ed-paint-put');
-button('Scatter', () => startBrush('scatter'), paintRow, 'ed-paint-scatter');
-button('Erase', () => startBrush('erase'), paintRow, 'ed-paint-erase');
+
+const paintBox = drawer('nature', 'Nature and props', 'Click a picture to put one down, or scatter and erase with a brush.');
+const paintIn = el('select', { id: 'ed-paint', hidden: true });
+const paintRow = el('div', { className: 'tiles tools' }, paintBox);
+tile('Put one', () => { cancel(); placing = { kind: 'paint', what: paintIn.value, turns: 0, at: null, why: null }; refresh(); }, paintRow, 'ed-paint-put', 'place');
+tile('Scatter', () => startBrush('scatter'), paintRow, 'ed-paint-scatter', 'scatter');
+tile('Erase', () => startBrush('erase'), paintRow, 'ed-paint-erase', 'erase');
+slider(paintBox, 'ed-paint-r', 'Brush', 1, 60, 1, 12, ' m');
+slider(paintBox, 'ed-density', 'Per 100 m²', 0.5, 30, 0.5, 2);
 const eraseAll = el('input', { id: 'ed-erase-all', type: 'checkbox' });
-row(paintBox, el('span', { className: 'info', textContent: 'per 100 m²' }), el('input', { id: 'ed-density', type: 'number', min: 0.05, max: 30, step: 0.5, value: 2 }));
 el('label', { className: 'check' }, paintBox, [eraseAll, 'Erase every kind']);
+const paintShelf = el('div', { className: 'tiles kinds' }, paintBox);
+paintBox.append(paintIn);
+const paintTiles = new Map();
 function fillPaints() {
   if (paintIn.options.length || !catalog?.paints) return;
-  for (const p of catalog.paints) el('option', { value: p.key, textContent: p.name }, paintIn);
+  for (const p of catalog.paints) {
+    el('option', { value: p.key, textContent: p.name }, paintIn);
+    paintTiles.set(p.key, tile(p.name, () => { paintIn.value = p.key; if (!brush) { cancel(); placing = { kind: 'paint', what: p.key, turns: 0, at: null, why: null }; } refresh(); }, paintShelf, `ed-kind-${p.key.replace(':', '-')}`, pic((T) => T.thumb(`paint:${p.key}`, T.paintParts(p.key)))));
+  }
 }
-const pickBox = section('Selected');
-const undoBtn = button('Undo', () => step('undo'), histRow, 'ed-undo'), redoBtn = button('Redo', () => step('redo'), histRow, 'ed-redo');
-const help = el('details', { className: 'keys' }, panel);
-el('summary', { textContent: 'Keys' }, help);
-for (const line of ['Click anything to pick it · Del takes it away', 'Shift-click: several; Del or a drag acts on them all', 'Drag: move (Shift: fine) · arrows on it: one axis · white knob: turn (a house: 15°, Shift 1°)', 'Houses move by metres, R turns a quarter; the oil field, fort, radar and jetties by 2.5 m', 'Right-drag: look · Alt-drag or middle: orbit', 'W A S D fly · Q E down, up · Shift faster', 'Wheel: forward · F frame · click the overview to jump',
-  'Arrow keys nudge 1 m · R turn (Shift: back)', 'H home · Del remove · Esc cancel', 'Ctrl/Cmd Z undo, Shift redo · Ctrl/Cmd S save', 'Ground: pick a brush, drag on the land', 'Roads and streets: click points, Enter finishes, Backspace takes one off']) el('div', { textContent: line }, help);
+const pickBox = el('div', { className: 'body' }, inspect);
+const undoBtn = el('button', { id: 'ed-undo', type: 'button', title: 'Undo (Ctrl/Cmd Z)', onclick() { this.blur(); step('undo'); } }, histRow), redoBtn = el('button', { id: 'ed-redo', type: 'button', title: 'Redo (Shift Ctrl/Cmd Z)', onclick() { this.blur(); step('redo'); } }, histRow);
+icon('undo', undoBtn); el('span', { textContent: 'Undo' }, undoBtn); icon('redo', redoBtn); el('span', { textContent: 'Redo' }, redoBtn);
+const keysTab = el('button', { className: 'tab keys', type: 'button', title: 'Mouse and keys', onclick() { this.blur(); help.hidden = !help.hidden; this.classList.toggle('on', !help.hidden); } }, rail);
+icon('keys', keysTab); el('span', { textContent: 'Keys' }, keysTab);
+const help = el('div', { id: 'ed-keys', className: 'reg', hidden: true }, document.body);
+el('h2', { textContent: 'Mouse and keys' }, help);
+for (const [k, v] of [['Click', 'pick anything · Shift-click: several'], ['Drag', 'move it (Shift: fine) · its arrows: one axis'], ['White knob', 'turn (15°, Shift 1°) · R a quarter, Shift R back'],
+  ['Right-drag', 'look · Alt-drag or middle button: orbit'], ['W A S D', 'fly · Q E down, up · Shift faster'], ['Wheel', 'forward · F frames what’s picked'], ['Arrows', 'nudge 1 m'],
+  ['H', 'send home'], ['Del', 'take it away'], ['Esc', 'cancel, or drop the pick'], ['Ctrl/Cmd Z', 'undo · with Shift, redo'], ['Ctrl/Cmd S', 'save'], ['1 – 6', 'the tool tabs'],
+  ['Roads', 'click points, Enter to finish, Backspace takes one off']]) el('div', { className: 'key' }, help, [el('b', { textContent: k }), el('span', { textContent: v })]);
+openTab(sessionStorage.getItem('gl.editor.tab') ?? 'battle');
 
 function fillOpen() {
   if (!catalog?.ok) return;
@@ -245,13 +337,16 @@ function refresh() {
   document.querySelector('#ed-paint-scatter')?.classList.toggle('on', brush?.tool === 'scatter');
   document.querySelector('#ed-paint-erase')?.classList.toggle('on', brush?.tool === 'erase');
   document.querySelector('#ed-paint-put')?.classList.toggle('on', placing?.kind === 'paint');
+  for (const [k, b] of paintTiles) b.classList.toggle('chosen', k === paintIn.value);
+  for (const id of ['ed-road', 'ed-street', 'ed-path']) document.getElementById(id)?.classList.toggle('on', !!drawing && (id === 'ed-street' ? drawing.street : id === 'ed-path' ? drawing.path && !drawing.street : !drawing.path && !drawing.street));
   for (const [k, b] of placeBtns) b.classList.toggle('on', !!placing && (placing.kind === 'flag' ? k === 'flag' : placing.kind === 'house' ? k === `house:${placing.house}` : k === placing.type));
   fillPicked();
 }
 function fillPicked() {
   pickBox.replaceChildren();
   const o = itemOf(picked);
-  if (!o) { el('div', { className: 'info', textContent: placing ? 'click the ground to place it' : 'nothing selected' }, pickBox); return; }
+  inspect.hidden = !o && !placing && !drawing;
+  if (!o) { el('div', { className: 'info', textContent: drawing ? 'click the ground for each point, Enter to finish' : 'click the ground to place it' }, pickBox); return; }
   const { kind, i } = picked, set = (more) => edit({ do: 'set', kind, i, ...more });
   const what = kind === 'object' || kind === 'road' ? '' : kind === 'flag' ? `Flag ${o.letter}` : kind === 'hq' ? `${TEAMS[i]}’s HQ` : `${TEAMS[o.team]}’s ${TYPE.get(o.type).name.toLowerCase()}`;
   if (kind !== 'object') el('div', { id: 'ed-what', className: 'what', textContent: what }, pickBox);
@@ -371,6 +466,7 @@ function placingOp() {
   return op;
 }
 function aimPlacing() { if (placing?.at) ask(placing, placingOp()); }
+function brushR() { return Number(document.querySelector(brush?.tool === 'scatter' || brush?.tool === 'erase' ? '#ed-paint-r' : '#ed-brush-r').value) || 12; }
 function startBrush(tool) { cancel(); brush = { tool, at: null, pts: null }; picked = null; refresh(); }
 // a road's points moved: a new road's set again; a map's own becomes a new road through them (its first drag)
 // (a town street: the same, as street:n)
@@ -403,7 +499,7 @@ function runTrial() {
   });
 }
 const brushOp = () => {
-  const r = Number(document.querySelector('#ed-brush-r').value) || 12;
+  const r = brushR();
   if (brush.tool === 'scatter') return { do: 'scatter', kind: 'paint', what: paintIn.value, pts: brush.pts, r, density: Number(document.querySelector('#ed-density').value) || 2 };
   if (brush.tool === 'erase') return { do: 'erase', kind: 'paint', what: eraseAll.checked ? 'all' : paintIn.value, pts: brush.pts, r };
   return { do: 'stroke', kind: 'ground', tool: brush.tool, pts: brush.pts, r, amount: Number(document.querySelector('#ed-brush-a').value) || 2 };
@@ -526,7 +622,7 @@ function draw() {
     if (p?.ctrl || p?.fit) (dragged ? drag.ctrl : p.ctrl ?? p.fit).forEach(([x, z], k) => { const c = view.project(x, groundY(x, z) + 0.3, z); if (c) { knobs.push([c, 'ctrl']); gizmo.push({ axis: 'ctrl', k, a: c, b: c }); } });
   }
   for (const [x, z] of stuck) { const c = view.project(x, groundY(x, z) + 0.5, z); if (c) knobs.push([c, 'stuck']); }
-  if (brush?.at) rings.push([ringPath(brush.at[0], brush.at[1], Number(document.querySelector('#ed-brush-r').value) || 12), 'brush']);
+  if (brush?.at) rings.push([ringPath(brush.at[0], brush.at[1], brushR()), 'brush']);
   if (drawing) { const pts = drawing.at ? [...drawing.ctrl, drawing.at] : drawing.ctrl; rings.push([line(pts), 'pick']); for (const [x, z] of drawing.ctrl) { const c = view.project(x, groundY(x, z) + 0.3, z); if (c) knobs.push([c, 'ctrl']); } }
   labels = anchors();
   layer.rings.replaceChildren(...rings.map(([d, cls]) => svg('path', { d, class: cls })));
@@ -742,6 +838,7 @@ addEventListener('keydown', (e) => {
   if (e.repeat) return;
   if (drawing && (e.code === 'Enter' || e.code === 'NumpadEnter')) return finishRoad();
   if (drawing && e.code === 'Backspace') { drawing.ctrl.pop(); return; }
+  if (/^Digit[1-6]$/.test(e.code) && !mod) return openTab(TABS[Number(e.code.slice(5)) - 1][0]);
   if (e.code === 'KeyR') turn(e.shiftKey ? -1 : 1);
   else if (e.code === 'KeyF' && picked) view.frame(posOf(picked));
   else if (e.code === 'KeyH') goHome();

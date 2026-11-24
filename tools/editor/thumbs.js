@@ -1,0 +1,193 @@
+// Thumbnails for the editor's shelves, drawn in the page from what the game itself draws: the props', vehicles' and
+// boats' Blender meshes (models.bin, the game's own pack), a catalogue house's boxes, and for trees, bushes and the
+// flag a few plain shapes. One small WebGL2 canvas, a three-quarter view from the south-east, daylight with the
+// meshes' baked occlusion; each picture is drawn once and kept as an image URL.
+import { loadMeshes } from '/engine/assets/meshes.js';
+import { KIND } from '/shared/map.js';
+
+const SIZE = 144;
+const VS = `#version 300 es
+layout(location = 0) in vec3 aPos; layout(location = 1) in vec3 aNor; layout(location = 2) in float aAo;
+uniform mat4 uM, uVP; uniform mat3 uN;
+out vec3 vN; out float vAo; out float vY;
+void main() { vec4 w = uM * vec4(aPos, 1.0); vN = normalize(uN * aNor); vAo = aAo; vY = w.y; gl_Position = uVP * w; }`;
+const FS = `#version 300 es
+precision highp float;
+in vec3 vN; in float vAo; in float vY; uniform vec3 uC; out vec4 o;
+void main() {
+  vec3 n = normalize(vN), sun = normalize(vec3(-0.45, 0.8, 0.4));
+  float d = max(dot(n, sun), 0.0), sky = 0.5 + 0.5 * n.y;
+  vec3 c = uC * (0.30 * sky + 0.85 * d) * mix(0.55, 1.0, vAo) + uC * 0.06 * max(-n.y, 0.0);
+  o = vec4(pow(c, vec3(1.0 / 1.15)), 1.0);
+}`;
+
+let gl = null, prog = null, loc = null, meshes = null, meshesP = null;
+const geo = new Map();   // name -> { vao, count, min, max }
+const cache = new Map();
+
+function context() {
+  if (gl) return gl;
+  const c = document.createElement('canvas');
+  c.width = c.height = SIZE;
+  gl = c.getContext('webgl2', { alpha: true, premultipliedAlpha: false, preserveDrawingBuffer: true, antialias: true });
+  const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; };
+  prog = gl.createProgram();
+  gl.attachShader(prog, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FS)); gl.linkProgram(prog);
+  loc = { M: gl.getUniformLocation(prog, 'uM'), VP: gl.getUniformLocation(prog, 'uVP'), N: gl.getUniformLocation(prog, 'uN'), C: gl.getUniformLocation(prog, 'uC') };
+  return gl;
+}
+// a mesh into a vertex array: interleaved f32 [pos3 normal3 ao1] and u16 (or u32) indices, as the game's pack has them
+function upload(name, verts, idx, min, max) {
+  const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
+  const vb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vb); gl.bufferData(gl.ARRAY_BUFFER, verts, gl.STATIC_DRAW);
+  for (const [i, n, o] of [[0, 3, 0], [1, 3, 12], [2, 1, 24]]) { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, n, gl.FLOAT, false, 28, o); }
+  const ib = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.STATIC_DRAW);
+  gl.bindVertexArray(null);
+  const g = { vao, count: idx.length, type: idx instanceof Uint32Array ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT, min, max };
+  geo.set(name, g);
+  return g;
+}
+// plain shapes, unit sized round the origin: a box, a cylinder and a cone (y up), a sphere
+function shape(name) {
+  if (geo.has(name)) return geo.get(name);
+  const V = [], I = [], vert = (p, n, ao = 1) => { V.push(...p, ...n, ao); return V.length / 7 - 1; };
+  if (name === '#box') {
+    for (const [n, u, v] of [[[1, 0, 0], [0, 1, 0], [0, 0, 1]], [[-1, 0, 0], [0, 0, 1], [0, 1, 0]], [[0, 1, 0], [0, 0, 1], [1, 0, 0]], [[0, -1, 0], [1, 0, 0], [0, 0, 1]], [[0, 0, 1], [1, 0, 0], [0, 1, 0]], [[0, 0, -1], [0, 1, 0], [1, 0, 0]]]) {
+      const c = (a, b) => [0, 1, 2].map((k) => n[k] * 0.5 + u[k] * a * 0.5 + v[k] * b * 0.5), s = V.length / 7;
+      vert(c(-1, -1), n); vert(c(1, -1), n); vert(c(1, 1), n); vert(c(-1, 1), n);
+      I.push(s, s + 1, s + 2, s, s + 2, s + 3);
+    }
+  } else if (name === '#cyl' || name === '#cone') {
+    const N = 18, top = name === '#cone' ? 0 : 0.5;
+    for (let i = 0; i <= N; i++) {
+      const a = (i / N) * Math.PI * 2, x = Math.cos(a), z = Math.sin(a), ny = name === '#cone' ? 0.45 : 0;
+      vert([x * 0.5, -0.5, z * 0.5], [x, ny, z], 0.75); vert([x * top, 0.5, z * top], [x, ny, z], 1);
+      if (i) { const s = V.length / 7 - 4; I.push(s, s + 2, s + 1, s + 1, s + 2, s + 3); }
+    }
+    const b = vert([0, -0.5, 0], [0, -1, 0]);
+    for (let i = 0; i < N; i++) { const a0 = (i / N) * Math.PI * 2, a1 = ((i + 1) / N) * Math.PI * 2; const p = vert([Math.cos(a0) * 0.5, -0.5, Math.sin(a0) * 0.5], [0, -1, 0]), q = vert([Math.cos(a1) * 0.5, -0.5, Math.sin(a1) * 0.5], [0, -1, 0]); I.push(b, q, p); }
+    if (name === '#cyl') { const t = vert([0, 0.5, 0], [0, 1, 0]); for (let i = 0; i < N; i++) { const a0 = (i / N) * Math.PI * 2, a1 = ((i + 1) / N) * Math.PI * 2; const p = vert([Math.cos(a0) * 0.5, 0.5, Math.sin(a0) * 0.5], [0, 1, 0]), q = vert([Math.cos(a1) * 0.5, 0.5, Math.sin(a1) * 0.5], [0, 1, 0]); I.push(t, p, q); } }
+  } else {   // '#ball'
+    const R = 12, C = 18;
+    for (let j = 0; j <= R; j++) for (let i = 0; i <= C; i++) {
+      const th = (j / R) * Math.PI, ph = (i / C) * Math.PI * 2, n = [Math.sin(th) * Math.cos(ph), Math.cos(th), Math.sin(th) * Math.sin(ph)];
+      vert(n.map((v) => v * 0.5), n, 0.7 + 0.3 * (n[1] * 0.5 + 0.5));
+      if (i && j) { const s = V.length / 7 - 1; I.push(s - C - 2, s - 1, s - C - 1, s - C - 1, s - 1, s); }
+    }
+  }
+  return upload(name, new Float32Array(V), new Uint16Array(I), [-0.5, -0.5, -0.5], [0.5, 0.5, 0.5]);
+}
+async function mesh(name) {
+  if (name.startsWith('#')) return shape(name);
+  if (geo.has(name)) return geo.get(name);
+  meshesP ||= loadMeshes('/models/');
+  meshes ||= await meshesP;
+  const m = meshes[name];
+  if (!m) return null;
+  return upload(name, m.verts, m.idx, m.min, m.max);
+}
+
+// a part: { m: mesh or #shape, t: [x, y, z], s: [x, y, z] (scale), yaw, pitch (radians), c: [r, g, b] }
+function model(p) {
+  const s = p.s ?? [1, 1, 1], cy = Math.cos(p.yaw ?? 0), sy = Math.sin(p.yaw ?? 0), cp = Math.cos(p.pitch ?? 0), sp = Math.sin(p.pitch ?? 0), t = p.t ?? [0, 0, 0];
+  // R = Ry(yaw) * Rx(pitch), then scale: columns
+  const R = [[cy, 0, -sy], [sy * sp, cp, cy * sp], [sy * cp, -sp, cy * cp]];
+  return [R[0][0] * s[0], R[0][1] * s[0], R[0][2] * s[0], 0, R[1][0] * s[1], R[1][1] * s[1], R[1][2] * s[1], 0, R[2][0] * s[2], R[2][1] * s[2], R[2][2] * s[2], 0, t[0], t[1], t[2], 1];
+}
+const apply = (M, p) => [M[0] * p[0] + M[4] * p[1] + M[8] * p[2] + M[12], M[1] * p[0] + M[5] * p[1] + M[9] * p[2] + M[13], M[2] * p[0] + M[6] * p[1] + M[10] * p[2] + M[14]];
+function normalMat(M) {   // inverse transpose of the upper 3x3
+  const a = M[0], b = M[1], c = M[2], d = M[4], e = M[5], f = M[6], g = M[8], h = M[9], i = M[10];
+  const A = e * i - f * h, B = -(d * i - f * g), C = d * h - e * g, det = a * A + b * B + c * C || 1;
+  return [A / det, B / det, C / det, -(b * i - c * h) / det, (a * i - c * g) / det, -(a * h - b * g) / det, (b * f - c * e) / det, -(a * f - c * d) / det, (a * e - b * d) / det];
+}
+
+// The picture of a list of parts, fitted to the frame. key: what it's kept under.
+export async function thumb(key, parts, { yaw = 0.62, pitch = 0.5, pad = 1.08 } = {}) {
+  if (cache.has(key)) return cache.get(key);
+  const job = (async () => {
+    context();
+    const items = [];
+    for (const p of parts) { const g = await mesh(p.m); if (g) items.push({ g, M: model(p), c: p.c ?? [0.6, 0.6, 0.6] }); }
+    if (!items.length) return null;
+    // the view: turned by yaw, tipped by pitch, orthographic, fitted to the corners of every part
+    const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
+    const V = (q) => { const x = cy * q[0] - sy * q[2], z = sy * q[0] + cy * q[2]; return [x, cp * q[1] - sp * z, sp * q[1] + cp * z]; };
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+    for (const { g, M } of items) for (let k = 0; k < 8; k++) {
+      const q = V(apply(M, [k & 1 ? g.max[0] : g.min[0], k & 2 ? g.max[1] : g.min[1], k & 4 ? g.max[2] : g.min[2]]));
+      x0 = Math.min(x0, q[0]); x1 = Math.max(x1, q[0]); y0 = Math.min(y0, q[1]); y1 = Math.max(y1, q[1]); z0 = Math.min(z0, q[2]); z1 = Math.max(z1, q[2]);
+    }
+    const half = Math.max(x1 - x0, y1 - y0) / 2 * pad, mx = (x0 + x1) / 2, my = (y0 + y1) / 2, dz = Math.max(1e-3, z1 - z0);
+    // clip = P * V: x' = (x - mx) / half, y' = (y - my) / half, depth from z
+    const VP = new Float32Array(16), col = (q) => V(q);
+    const ex = col([1, 0, 0]), ey = col([0, 1, 0]), ez = col([0, 0, 1]);
+    for (let k = 0; k < 3; k++) { const e = [ex, ey, ez][k]; VP[k * 4] = e[0] / half; VP[k * 4 + 1] = e[1] / half; VP[k * 4 + 2] = -(e[2] - 0) * 2 / (dz + 2); }
+    VP[12] = -mx / half; VP[13] = -my / half; VP[14] = ((z0 + z1) / 2) * 2 / (dz + 2); VP[15] = 1;
+    gl.viewport(0, 0, SIZE, SIZE);
+    gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.enable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE);
+    gl.useProgram(prog);
+    gl.uniformMatrix4fv(loc.VP, false, VP);
+    for (const { g, M, c } of items) {
+      gl.uniformMatrix4fv(loc.M, false, new Float32Array(M));
+      gl.uniformMatrix3fv(loc.N, false, new Float32Array(normalMat(M)));
+      gl.uniform3fv(loc.C, c);
+      gl.bindVertexArray(g.vao);
+      gl.drawElements(gl.TRIANGLES, g.count, g.type, 0);
+    }
+    gl.bindVertexArray(null);
+    return gl.canvas.toDataURL('image/png');
+  })();
+  cache.set(key, job);
+  return job;
+}
+
+// ---------------- what each thing looks like ----------------
+const OLIVE = [0.36, 0.40, 0.25], OLIVE_B = [0.52, 0.45, 0.30], DARK = [0.16, 0.17, 0.15], RUBBER = [0.12, 0.12, 0.12], GLASS = [0.25, 0.33, 0.38], STEEL = [0.42, 0.43, 0.42];
+const P = (m, c, t, s, yaw, pitch) => ({ m, c, t, s, yaw, pitch });
+const wheel = (m, x, y, z, d, w, c) => P(m, c, [x, y, z], [d, d, w], Math.PI / 2);
+export function vehicleParts(type, team) {
+  const b = team === 1, paint = b ? OLIVE_B : OLIVE;
+  if (type === 0) {   // tank: hull, turret on its ring, road wheels
+    const p = b ? 'tankb' : 'tank', parts = [P(`${p}_hull`, paint), P(`${p}_hull_gear`, DARK), P(`${p}_turret`, paint, [0, 1.48, -0.1]), P(`${p}_turret_gear`, DARK, [0, 1.48, -0.1]), P(`${p}_mantlet`, DARK, [0, 1.48, -0.1]), P(`${p}_barrel`, STEEL, [0, 1.48, -0.1])];
+    for (const sx of [-1, 1]) for (let k = 0; k < 7; k++) parts.push(wheel('tank_wheel', sx * 1.45, 0.38, -2.45 + k * 0.82, 0.66, 0.5, DARK));
+    for (const sx of [-1, 1]) parts.push(P('#box', RUBBER, [sx * 1.45, 0.5, 0], [0.55, 0.85, 6.3]));
+    return parts;
+  }
+  if (type === 1) {   // jeep
+    const p = b ? 'jeepb' : 'jeep', parts = [P(`${p}_body`, paint), P(`${p}_chassis`, DARK), P(`${p}_seats`, DARK), P(`${p}_glass`, GLASS), P(`${p}_kit`, DARK)];
+    for (const [sx, sz] of [[-1, -1.38], [1, -1.38], [-1, 1.35], [1, 1.35]]) parts.push(wheel('tyre', sx * 0.98, 0.43, sz, 0.86, 0.34, RUBBER));
+    return parts;
+  }
+  if (type === 2) { const p = b ? 'helib' : 'heli'; return [P(`${p}_body`, paint), P(`${p}_gear`, DARK), P(`${p}_glass`, GLASS)]; }
+  return [P('boat_hull', b ? [0.58, 0.35, 0.22] : [0.25, 0.38, 0.52]), P('boat_collar', DARK), P('boat_deck', [0.55, 0.52, 0.45]), P('boat_console', [0.8, 0.8, 0.76]), P('boat_kit', DARK)];
+}
+const PROP = {
+  barrel: [P('barrel', [0.30, 0.38, 0.52])], car_wreck: [P('car_wreck', [0.45, 0.30, 0.20])], hedgehog: [P('hedgehog', [0.30, 0.29, 0.26])],
+  container: [P('container', [0.24, 0.42, 0.52])], hay: [P('hay', [0.78, 0.66, 0.38])], rock_a: [P('rock_a', [0.55, 0.54, 0.50])],
+  rock_b: [P('rock_b', [0.52, 0.51, 0.47])], rock_c: [P('rock_c', [0.55, 0.54, 0.50])], log: [P('log', [0.42, 0.31, 0.20])],
+  stump: [P('stump', [0.45, 0.33, 0.22])], fern: [P('fern', [0.30, 0.48, 0.22])],
+  well: [P('well', [0.60, 0.57, 0.52]), P('well_wood', [0.42, 0.30, 0.19]), P('well_water', [0.2, 0.3, 0.35])],
+};
+const TRUNK = [0.36, 0.26, 0.18], PINE = [0.18, 0.34, 0.20], LEAF = [0.30, 0.48, 0.22];
+const TREE = {
+  0: [P('#cyl', TRUNK, [0, 1.5, 0], [0.5, 3, 0.5]), P('#cone', PINE, [0, 3.5, 0], [4.2, 4, 4.2]), P('#cone', PINE, [0, 5.6, 0], [3.2, 3.4, 3.2]), P('#cone', PINE, [0, 7.5, 0], [2.0, 2.8, 2.0])],
+  1: [P('#cyl', TRUNK, [0, 1.8, 0], [0.6, 3.6, 0.6]), P('#ball', LEAF, [0, 5.2, 0], [5, 4.4, 5]), P('#ball', LEAF, [1.4, 4.4, 0.6], [3.2, 3, 3.2]), P('#ball', LEAF, [-1.2, 4.6, -0.8], [3, 2.8, 3])],
+  2: [P('#cyl', [0.88, 0.86, 0.80], [0, 2.6, 0], [0.4, 5.2, 0.4]), P('#ball', [0.48, 0.62, 0.28], [0, 6.2, 0], [3, 4.4, 3]), P('#ball', [0.48, 0.62, 0.28], [0.6, 5, 0.3], [2, 2.6, 2])],
+  4: [P('#cyl', [0.50, 0.40, 0.28], [0.4, 3, 0], [0.45, 6.2, 0.45], 0, 0, ), ...[0, 1, 2, 3, 4, 5].map((k) => P('#ball', [0.32, 0.50, 0.22], [0.8 + Math.cos(k) * 1.6, 6.1, Math.sin(k) * 1.6], [3.4, 0.5, 1.1], -k, 0.35))],
+  5: [P('#cyl', [0.42, 0.32, 0.22], [0, 1.6, 0], [0.45, 3.2, 0.45]), P('#ball', [0.44, 0.52, 0.26], [0, 3.8, 0], [6.4, 1.4, 6.4])],
+};
+export function paintParts(key) {
+  if (key === 'bush') return [P('#ball', LEAF, [0, 0.6, 0], [2, 1.4, 2]), P('#ball', LEAF, [0.9, 0.5, 0.4], [1.4, 1.1, 1.4]), P('#ball', [0.26, 0.42, 0.2], [-0.7, 0.45, -0.3], [1.3, 1, 1.3])];
+  if (key.startsWith('tree:')) return TREE[Number(key.slice(5))] ?? TREE[1];
+  return PROP[key] ?? [P('#box', [0.5, 0.5, 0.5])];
+}
+export function flagParts() {
+  return [P('#box', [0.55, 0.53, 0.48], [0, 0.2, 0], [3, 0.4, 3]), P('#cyl', [0.75, 0.75, 0.72], [0, 4.4, 0], [0.16, 8, 0.16]), P('#box', [0.95, 0.76, 0.31], [0, 7.4, 1.0], [0.06, 1.2, 2.0])];
+}
+// a catalogue house from its boxes (the server's catalogue sends them: [x0, y0, z0, x1, y1, z1, kind])
+const WALL = [0.84, 0.80, 0.72], ROOF = [0.62, 0.30, 0.22];
+export function houseParts(boxes, barn) {
+  const tint = (k) => (k === KIND.ROOF ? (barn ? [0.40, 0.38, 0.36] : ROOF) : k === KIND.GLASS ? GLASS : k === KIND.DOOR ? [0.36, 0.25, 0.16] : barn ? [0.58, 0.24, 0.18] : WALL);
+  return boxes.map(([x0, y0, z0, x1, y1, z1, k]) => P('#box', tint(k), [(x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2], [x1 - x0, y1 - y0, z1 - z0]));
+}

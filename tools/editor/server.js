@@ -28,7 +28,7 @@ import { LIMITS } from '../../server/mapcheck.js';
 import { Doc, Conflict } from './document.js';
 import { Refused } from './model.js';
 import { Playtest } from './playtest.js';
-import { CATALOGUE } from './houses.js';
+import { CATALOGUE, catalogueHouse } from './houses.js';
 import { trial } from './trial.js';
 import { BRUSHES } from './roads.js';
 import { PAINTS } from './paint.js';
@@ -36,7 +36,18 @@ import { PAINTS } from './paint.js';
 const ROOT = fileURLToPath(new URL('../..', import.meta.url)), HERE = fileURLToPath(new URL('.', import.meta.url));
 export const TOKEN_HEADER = 'x-gridline-editor';
 const BODY_MAX = 16 * 1024;
-const PAGE = new Map([['client.js', 'text/javascript; charset=utf-8'], ['view.js', 'text/javascript; charset=utf-8'], ['spline.js', 'text/javascript; charset=utf-8'], ['editor.css', 'text/css; charset=utf-8']]);
+const PAGE = new Map([['client.js', 'text/javascript; charset=utf-8'], ['view.js', 'text/javascript; charset=utf-8'], ['thumbs.js', 'text/javascript; charset=utf-8'], ['spline.js', 'text/javascript; charset=utf-8'], ['editor.css', 'text/css; charset=utf-8']]);
+// a catalogue house's boxes, for its thumbnail on the shelf (the page draws them): [x0, y0, z0, x1, y1, z1, kind], round its middle
+const boxesOf = new Map();
+function houseBoxes(key) {
+  if (!boxesOf.has(key)) {
+    const { boxes } = catalogueHouse(key, 1, 'countryside'), live = boxes.filter((b) => b.min[1] > -50);
+    const cx = (Math.min(...live.map((b) => b.min[0])) + Math.max(...live.map((b) => b.max[0]))) / 2, cz = (Math.min(...live.map((b) => b.min[2])) + Math.max(...live.map((b) => b.max[2]))) / 2, y = Math.min(...live.map((b) => b.min[1]));
+    const r = (v) => Math.round(v * 100) / 100;
+    boxesOf.set(key, live.map((b) => [r(b.min[0] - cx), r(b.min[1] - y), r(b.min[2] - cz), r(b.max[0] - cx), r(b.max[1] - y), r(b.max[2] - cz), b.kind]));
+  }
+  return boxesOf.get(key);
+}
 const HEADERS = {
   'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Cross-Origin-Opener-Policy': 'same-origin', 'X-Frame-Options': 'DENY',
   'Content-Security-Policy': "default-src 'self'; connect-src 'self' ws:; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; worker-src 'self'; frame-ancestors 'none'",
@@ -82,7 +93,7 @@ export async function createEditor({ port = 8092, host = '127.0.0.1', dir = MAPS
     state: () => state(),
     objects: () => ({ ok: true, hash: game.mapFile.hash, ...doc.built.owners }),
     catalog: () => ({
-      ok: true, brushes: BRUSHES, paints: PAINTS, houses: Object.entries(CATALOGUE).map(([key, c]) => ({ key, name: c.name, w: c.w, d: c.d })), maps: doc.list(), levels: AUTHORED_LEVELS.map(({ key, name }) => ({ key, name })), limits: LIMITS,
+      ok: true, brushes: BRUSHES, paints: PAINTS, houses: Object.entries(CATALOGUE).map(([key, c]) => ({ key, name: c.name, w: c.w, d: c.d, barn: !!c.barn, boxes: houseBoxes(key) })), maps: doc.list(), levels: AUTHORED_LEVELS.map(({ key, name }) => ({ key, name })), limits: LIMITS,
       biomes: Object.values(BIOMES).filter((b) => !b.planned).map((b) => ({ key: b.key, name: b.name, size: b.size ?? 400 })),
     }),
   };
