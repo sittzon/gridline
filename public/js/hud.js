@@ -405,7 +405,7 @@ export class Hud {
       ctx.globalAlpha = friendly ? Math.max(0.3, 1 - dist / 220) : Math.min(1, v.spotted);
       ctx.strokeStyle = friendly ? TEAM_CSS[g.team] : '#ff3b30'; ctx.lineWidth = 2;
       ctx.strokeRect(pt.x - 7, pt.y - 5, 14, 10);
-      if (friendly && dist < 80) { ctx.fillStyle = TEAM_CSS[g.team]; ctx.font = '600 10px system-ui'; ctx.fillText(['TANK', 'JEEP', 'HELI'][v.type], pt.x, pt.y - 12); }
+      if (friendly && dist < 80) { ctx.fillStyle = TEAM_CSS[g.team]; ctx.font = '600 10px system-ui'; ctx.fillText(['TANK', 'JEEP', 'HELI', 'CABLE CAR', 'BOAT'][v.type], pt.x, pt.y - 12); }
     }
     ctx.globalAlpha = 1;
     if (g.aimMarker && renderer.project(g.aimMarker[0], g.aimMarker[1], g.aimMarker[2], pt)) {

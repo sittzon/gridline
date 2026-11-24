@@ -2022,7 +2022,7 @@ function onEvents(r) {
         const vid = r.u8(), att = r.u8();
         const a = G.roster.get(att);
         G.events.push({ tick, type, vid });
-        if (a) hud.chat(null, 0, `${a.name} destroyed a ${['tank', 'jeep', 'helicopter'][G.vehicles.get(vid)?.type ?? 0]}`);
+        if (a) hud.chat(null, 0, `${a.name} destroyed a ${['tank', 'jeep', 'helicopter', 'cable car', 'boat'][G.vehicles.get(vid)?.type ?? 0]}`);
         break;
       }
       case E.BOTSKILL: {
