@@ -68,6 +68,7 @@ const TEAM_KIT = [
   { cloth: new Float32Array([0.2, 0.23, 0.16]), gear: new Float32Array([0.17, 0.19, 0.13]), band: new Float32Array([0.18, 0.3, 0.45]) },
   { cloth: new Float32Array([0.43, 0.36, 0.25]), gear: new Float32Array([0.36, 0.3, 0.2]), band: new Float32Array([0.5, 0.26, 0.12]) },
 ];
+const SHADOW_BIAS = new Float32Array([0.5, 0, 0, 0, 0, 0.5, 0, 0, 0, 0, 0.5, 0, 0.5, 0.5, 0.5, 1]);   // clip space to shadow-map texture space
 const LIGHT_CELL = 16;   // the light grid's cell (m): 8 a side, 128 m round the camera (24 m cost ~0.5 ms more in a town at night)
 export const DECAL_MAX = 512;   // bullet holes & scorch marks kept at once (oldest recycled)   // grass culling granularity (cells per tile side)
 
@@ -1789,7 +1790,7 @@ export class Renderer {
     this.stats.draws = 0; this.stats.tris = 0; if (this.syncProbe) this.syncFrame = {};   // this frame's synced pass times
     this.gpu.collect();
     const cam = f.cam; this.cam = cam;   // (BF.report: the view as drawn)
-    this.camPos = new Float32Array(cam.pos);
+    (this.camPos ||= new Float32Array(3)).set(cam.pos);   // (the frame's arrays are reused, not made anew: garbage a frame adds up on a phone)
     const aspect = this.w / this.h;
     const cp = Math.cos(cam.pitch), fwd = [-Math.sin(cam.yaw) * cp, Math.sin(cam.pitch), -Math.cos(cam.yaw) * cp];
     const at = [cam.pos[0] + fwd[0], cam.pos[1] + fwd[1], cam.pos[2] + fwd[2]];
@@ -1801,8 +1802,8 @@ export class Renderer {
     mat4.invert(this.invViewProj, this.viewProj);
     this.extractPlanes(this.viewProj);
     this.cullStatic();
-    this.camRight = new Float32Array([this.view[0], this.view[4], this.view[8]]);
-    this.camUp = new Float32Array([this.view[1], this.view[5], this.view[9]]);
+    const cr = (this.camRight ||= new Float32Array(3)), cu = (this.camUp ||= new Float32Array(3));
+    cr[0] = this.view[0]; cr[1] = this.view[4]; cr[2] = this.view[8]; cu[0] = this.view[1]; cu[1] = this.view[5]; cu[2] = this.view[9];
 
     // animate felled trees
     // toppling rod about its base: angular accel = 3g/(2L) * sin(angle); a small bounce on impact
@@ -1875,7 +1876,7 @@ export class Renderer {
     this.shadowRect = [lx, ly, R];
     mat4.ortho(this.lightProj, lx - R, lx + R, ly - R, ly + R, 1, 700);
     mat4.multiply(this.lightVP, this.lightProj, this.lightView);
-    const bias = new Float32Array([0.5, 0, 0, 0, 0, 0.5, 0, 0, 0, 0, 0.5, 0, 0.5, 0.5, 0.5, 1]);
+    const bias = SHADOW_BIAS;
     mat4.multiply(this.shadowMat, bias, this.lightVP);
     this.shadowC = [cx, cz, R];
     }
@@ -1884,13 +1885,14 @@ export class Renderer {
     const lights = f.lights || [];
     this.numLights = sk.lights ? 0 : Math.min(12, lights.length);   // (BF.bench 'lights': what the point lights cost)
     this.lightPos.fill(0); this.lightCol.fill(0); this.lightDir.fill(0);
-    for (let i = 0; i < 24; i++) this.lightOcc.set([1, 1, 0, 0], i * 4);   // x0 > x1: no blocker
+    for (let i = 0; i < 24; i++) { const o = i * 4; this.lightOcc[o] = 1; this.lightOcc[o + 1] = 1; this.lightOcc[o + 2] = 0; this.lightOcc[o + 3] = 0; }   // x0 > x1: no blocker
     for (let i = 0; i < this.numLights; i++) {
       const L = lights[i];
-      this.lightPos.set([L.x, L.y, L.z, L.r], i * 4);
-      this.lightCol.set([L.cr * L.i, L.cg * L.i, L.cb * L.i, 0], i * 4);
-      if (L.dir) this.lightDir.set([L.dir[0], L.dir[1], L.dir[2], L.cos], i * 4); else this.lightDir[i * 4 + 3] = -2;
-      (L.occ || []).slice(0, 2).forEach((o, k) => { this.lightOcc.set([o[0], o[1], o[2], o[3]], (i * 2 + k) * 4); this.lightOccTop[i * 2 + k] = o[4]; });
+      const o = i * 4, lp = this.lightPos, lc = this.lightCol, ld = this.lightDir;
+      lp[o] = L.x; lp[o + 1] = L.y; lp[o + 2] = L.z; lp[o + 3] = L.r;
+      lc[o] = L.cr * L.i; lc[o + 1] = L.cg * L.i; lc[o + 2] = L.cb * L.i; lc[o + 3] = 0;
+      if (L.dir) { ld[o] = L.dir[0]; ld[o + 1] = L.dir[1]; ld[o + 2] = L.dir[2]; ld[o + 3] = L.cos; } else ld[o + 3] = -2;
+      if (L.occ) for (let k = 0; k < Math.min(2, L.occ.length); k++) { const b = L.occ[k], q = (i * 2 + k) * 4; for (let j = 0; j < 4; j++) this.lightOcc[q + j] = b[j]; this.lightOccTop[i * 2 + k] = b[4]; }
     }
     { // the light grid (uLightGrid in COMMON): 8x8 cells of LIGHT_CELL m round the camera; a light sets its bit in every
       // cell its reach touches (clamped to the grid, so the edge cells hold what reaches past them)
@@ -1938,7 +1940,7 @@ export class Renderer {
       this.cullStaticShadow();
       this.drawBoxes(P.boxD, this.staticShadowView);
       this.drawBoxes(P.boxD, this.staticBagsAll);
-      for (const [name, set] of Object.entries(this.propSets)) if (set.sh && !NO_SHADOW.has(name)) this.drawBoxes(P.boxD, set.sh);
+      for (const name in this.propSets) { const set = this.propSets[name]; if (set.sh && !NO_SHADOW.has(name)) this.drawBoxes(P.boxD, set.sh); }
     }
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.shadowStaticFbo);
     gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.shadowFbo);
@@ -2034,7 +2036,7 @@ export class Renderer {
     P.box.use(); this.setCommon(P.box, this.viewProj);
     if (!sk.static) { this.drawBoxes(P.box, this.staticBoxesView); this.drawBoxes(P.box, this.staticBags); this.drawBoxes(P.box, this.staticBagsLo); }
     if (!sk.props) {
-      for (const [name, set] of Object.entries(this.propSets)) { P.box.f('uSway', name === 'fern' ? 1 : 0); this.drawBoxes(P.box, set); }
+      for (const name in this.propSets) { P.box.f('uSway', name === 'fern' ? 1 : 0); this.drawBoxes(P.box, this.propSets[name]); }
       P.box.f('uSway', 0);
     }
     this.pmark('dynamic');

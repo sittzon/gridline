@@ -66,6 +66,7 @@ export function dirFromAngles(yaw, pitch, out = [0, 0, 0]) {
 }
 
 // ---- mat4 (column-major, Float32Array) ----
+const MUL_TMP = new Float32Array(16);
 export const mat4 = {
   create() { const m = new Float32Array(16); m[0] = m[5] = m[10] = m[15] = 1; return m; },
   identity(m) { m.fill(0); m[0] = m[5] = m[10] = m[15] = 1; return m; },
@@ -97,7 +98,7 @@ export const mat4 = {
     return m;
   },
   multiply(out, a, b) {
-    const r = new Float32Array(16);
+    const r = MUL_TMP;   // one scratch matrix, not a new one per call (thousands a frame: the garbage made Safari stall); out may be a or b
     for (let c = 0; c < 4; c++) for (let rr = 0; rr < 4; rr++) {
       r[c * 4 + rr] = a[rr] * b[c * 4] + a[4 + rr] * b[c * 4 + 1] + a[8 + rr] * b[c * 4 + 2] + a[12 + rr] * b[c * 4 + 3];
     }

@@ -223,3 +223,47 @@ export async function runReport({ G, renderer, gov, cpuLevel, profile, setEnv, s
   console.table(Object.fromEntries(Object.entries(report.high1080).map(([k, r]) => [k, { frame: r.frame, cpu: r.cpu, lights: r.lights, ...r.cost }])));
   return report;
 }
+
+// A watch over time (BF.watch(), then play; BF.watch.stop() ends it): every `every` seconds a sample of the frame rate,
+// the CPU per stage (3 s of BF.prof), the GPU per pass (the GPU timer, on while watching, where the browser has it;
+// trustworthy on Windows, not on Macs, where ANGLE/Metal misreads it), the JS heap and what the world has gathered (particles, debris, decals,
+// destroyed blocks, soldiers, vehicles), with the round and the governor's state. For a slowdown that builds over
+// minutes: which of these grows with it. stop() copies the samples as JSON to the clipboard where the page may.
+export function runWatch({ G, renderer, gov, fx, map, profile, quality }, { every = 10 } = {}) {
+  const samples = [], t0 = performance.now(), gpuWas = renderer.gpu.on;
+  renderer.gpu.on = true;
+  let busy = false;
+  const sample = async () => {
+    if (busy || document.hidden) return;
+    busy = true;
+    try {
+      const p = await profile(3), cpu = Object.entries(p.msPerFrame);
+      const gpu = Object.entries(renderer.gpu.ms || {}).sort((a, b) => b[1] - a[1]);
+      samples.push({
+        t: Math.round((performance.now() - t0) / 1000), fps: r2(p.frames / 3), inGame: !!G.inGame, alive: !!G.alive,
+        round: G.round, tickets: [...G.tickets], hour: r2(G.env.time), rain: r2(G.env.rain),
+        cpuMs: r2(cpu.reduce((a, [, v]) => a + v, 0)), cpuTop: cpu.slice(0, 5).map(([k, v]) => `${k} ${v}`).join(', '), cpuWorst: p.worstFrame,
+        gpuMs: gpu.length ? r2(gpu.reduce((a, [, v]) => a + v, 0)) : null, gpuTop: gpu.slice(0, 6).map(([k, v]) => `${k} ${r2(v)}`).join(', '),
+        heapMB: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1e6) : null,
+        size: `${renderer.w}x${renderer.h}`, quality: quality(), gov: gov && { fps: r2(gov.fps), gpu: gov.g, cpu: gov.c, why: gov.why },
+        world: { particles: fx.count, debris: fx.debris?.length ?? 0, decals: renderer.decals?.count ?? 0, splats: renderer.splatCount ?? 0,
+          destroyed: G.visAlive ? G.visAlive.reduce((a, v) => a + (v ? 0 : 1), 0) : 0, falling: renderer.falling?.size ?? 0,
+          soldiers: G.remote.size, vehicles: G.vehicles.size, events: G.events?.length ?? G.events?.queue?.length ?? null, lights: renderer.numLights, staticBoxes: renderer.staticBoxesView?.count ?? 0 },
+      });
+      const s = samples.at(-1);
+      console.log(`BF.watch ${s.t}s: ${s.fps} fps, cpu ${s.cpuMs} ms (${s.cpuTop}), gpu ${s.gpuMs ?? '-'} ms (${s.gpuTop}), heap ${s.heapMB} MB`);
+    } finally { busy = false; }
+  };
+  const timer = setInterval(sample, every * 1000);
+  sample();
+  return {
+    samples,
+    async stop() {
+      clearInterval(timer); renderer.gpu.on = gpuWas;
+      const json = JSON.stringify({ browser: navigator.userAgent, gpu: (() => { const gl = renderer.gl, d = gl.getExtension('WEBGL_debug_renderer_info'); return d ? gl.getParameter(d.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER); })(), refreshMs: r2(gov?.pacer?.vsync || 0), samples });
+      try { await navigator.clipboard.writeText(json); console.log(`BF.watch: ${samples.length} samples copied to the clipboard as JSON`); } catch { console.log('BF.watch: (could not copy: copy(JSON.stringify(BF.watch.last.samples)) in the console)'); }
+      console.table(samples.map((s) => ({ t: s.t, fps: s.fps, cpu: s.cpuMs, gpu: s.gpuMs, heap: s.heapMB, destroyed: s.world.destroyed, particles: s.world.particles, round: s.round })));
+      return samples;
+    },
+  };
+}

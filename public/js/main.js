@@ -6,7 +6,7 @@ import { RELOAD_KEYS, ShapeWriter, writeSoldier, writeViewModel, vmMuzzle, soldi
 import { loadCharacters, Rig, animate, armIK, writePalette, bonePos, WHEEL_GRIP } from './characters.js';
 import { Audio } from './audio.js';
 import { houseDetail } from './houses.js';
-import { runBench, runStepBench, runReport } from './bench.js';
+import { runBench, runStepBench, runReport, runWatch } from './bench.js';
 import { Input, CONTROLS } from './input.js';
 import { Net } from './net.js';
 import { InputQueue, absorbError, decayError } from '/engine/client/predict.js';
@@ -66,6 +66,41 @@ function writerFor(x, y, z, r) {
   const e = G.camEye || [x, y, z];
   return Math.hypot(x - e[0], z - e[2]) < 90 ? dynShadow : null;
 }
+// Instance caches: what only changes now and then (flag poles, masts at rest, the fort, the oil field's pipework and
+// tanks, cable-car steelwork, doors at rest) is worked out once and then copied into the frame's writer while its key
+// holds - a block copy instead of hundreds of matrix products and short-lived arrays a frame (a phone's CPU, and the
+// garbage collector). The key names everything the instances depend on: a state, a distance band, the craters
+// (G.craterSeq) for what lies on the ground. key null: draw it directly and drop the cache (it's moving).
+const instCache = new Map();
+function cachedDraw(id, key, w, fn) {
+  if (key === null) { instCache.delete(id); fn(w); return; }
+  const c = instCache.get(id);
+  if (c && c.key === key) {
+    for (const [k, d] of c.parts) {
+      const b = w.bucket(k), n = d.length / BOX_STRIDE;
+      if (b.n + n > b.cap) continue;
+      b.data.set(d, b.n * BOX_STRIDE); b.n += n;
+    }
+    return;
+  }
+  const before = w.buckets.map((b) => b.n);
+  fn(w);
+  const parts = [];
+  w.buckets.forEach((b, k) => { const n0 = before[k] ?? 0; if (b.n > n0) parts.push([k, b.data.slice(n0 * BOX_STRIDE, b.n * BOX_STRIDE)]); });
+  instCache.set(id, { key, parts });
+}
+// craters so far (x, z, radius), for the keys of what lies on the ground: cratersNear counts those that reach within
+// r of a point, so a crater elsewhere on the map doesn't redo it
+const craterPts = [];
+function noteCrater(x, z, r) { craterPts.push(x, z, r); G.craterSeq = (G.craterSeq || 0) + 1; }
+function cratersNear(x, z, r) {
+  let n = 0;
+  for (let i = 0; i < craterPts.length; i += 3) { const R = r + craterPts[i + 2]; if ((craterPts[i] - x) ** 2 + (craterPts[i + 1] - z) ** 2 < R * R) n++; }
+  return n;
+}
+// the camera's cell, for the key of a group whose pieces each have their own draw distance: the group is cut again
+// when the camera moves into another cell (the cut-offs move in steps of `step` m)
+const eyeCell = (eye, step = 16) => `${Math.round(eye[0] / step)},${Math.round(eye[2] / step)}`;
 // During the round-end card the server names the next map's file once it's built (/api/status next): fetch it then,
 // so the new round starts from a map already here, not from a download after the card.
 let nextPollAt = 0;
@@ -340,7 +375,7 @@ const net = new Net({
     G.roster.clear(); G.marks.clear(); G.squad = -1;
     Object.assign(G.env, w.env);
     for (const [x, z, r, d] of w.craters) {
-      deformCrater(map, x, z, r, d);
+      deformCrater(map, x, z, r, d); noteCrater(x, z, r);
       renderer.splat(x, z, r * 1.25, r * 1.25, 0, 0, 0.85, 0); renderer.splat(x, z, r, r, 0, 0, 0, 0.9);
     }
     if (w.craters.length) renderer.updateTerrain(null);
@@ -615,7 +650,7 @@ function nudgeFurniture(dt, eye) {
 }
 
 // ---- telephone wires: sagging spans that sway in the wind, whip under a helicopter's downwash and swing from blasts ----
-const wireKicks = [];   // { x, z, t, k } recent explosions
+const wireKicks = [], wireHelis = [];   // { x, z, t, k } recent explosions
 let wireSpans = null;
 const wireM = mat4.create(), WIRE_COL = [0.05, 0.05, 0.05];
 function drawWires(dt, eye) {
@@ -626,30 +661,35 @@ function drawWires(dt, eye) {
   }
   for (let i = wireKicks.length - 1; i >= 0; i--) if ((wireKicks[i].t += dt) > 0.2) wireKicks.splice(i, 1);
   const wind = (G.env.windSpeed || 0) * (0.5 + G.env.rain * 0.8);
+  wireHelis.length = 0;   // helicopters with their rotors up to speed (their downwash shakes the wires), once a frame
+  for (const v of G.vehicles.values()) if (v.type === VT.HELI && v.rotorSpeed > 10) wireHelis.push(v);
   for (const sp of wireSpans) {
     if (!G.visAlive[sp.boxes[0]] || !G.visAlive[sp.boxes[1]]) continue;   // a felled pole or a shot-away wall drops its spans
     const mx = (sp.a[0] + sp.b[0]) / 2, mz = (sp.a[2] + sp.b[2]) / 2;
     if (Math.hypot(mx - eye[0], mz - eye[2]) > (sp.cable ? 420 : 170 * cpu.c.dressK)) continue;   // the cable car's haul cables carry far
     for (const k of wireKicks) { const d = Math.hypot(k.x - mx, k.z - mz); if (d < 45) sp.kick = Math.max(sp.kick, k.k * (1 - d / 45)); }
     let heli = 0;
-    for (const v of G.vehicles.values()) if (v.type === VT.HELI && v.rotorSpeed > 10) { const d = Math.hypot(v.x - mx, v.z - mz), alt = v.y - sp.a[1]; if (d < 30 && alt < 25) heli = Math.max(heli, (1 - d / 30) * (1 - Math.max(0, alt) / 25)); }
+    for (const v of wireHelis) { const d = Math.hypot(v.x - mx, v.z - mz), alt = v.y - sp.a[1]; if (d < 30 && alt < 25) heli = Math.max(heli, (1 - d / 30) * (1 - Math.max(0, alt) / 25)); }
     sp.kick *= Math.exp(-dt * 0.9);
     const amp = sp.cable ? 0 : 0.012 * wind + heli * 0.6 + sp.kick * 0.9;   // (the haul cables are taut under their cabins)
     const span = Math.hypot(sp.b[0] - sp.a[0], sp.b[2] - sp.a[2]), sag = span * 0.035;
+    // out of view: none (near ones still cast their shadows); each segment's points are worked out in place, not as
+    // new arrays (hundreds of spans, 16 segments each, every frame)
+    const out = writerFor(mx, (sp.a[1] + sp.b[1]) / 2, mz, span / 2 + 1); if (!out) continue;
     const nx = -(sp.b[2] - sp.a[2]) / span, nz = (sp.b[0] - sp.a[0]) / span;   // sideways, across the line
-    for (const side of [-1, 1]) {   // two wires, spread by each end's crossarm (0.55 m) or wall insulators
+    for (let side = -1; side <= 1; side += 2) {   // two wires, spread by each end's crossarm (0.55 m) or wall insulators
       const sa = side * (sp.a[4] ?? 0.55), sb = side * (sp.b[4] ?? 0.55);
-      const p0 = [sp.a[0] + Math.cos(sp.a[3]) * sa, sp.a[1] + 0.17, sp.a[2] - Math.sin(sp.a[3]) * sa];
-      const p1 = [sp.b[0] + Math.cos(sp.b[3]) * sb, sp.b[1] + 0.17, sp.b[2] - Math.sin(sp.b[3]) * sb];
+      const x0 = sp.a[0] + Math.cos(sp.a[3]) * sa, y0 = sp.a[1] + 0.17, z0 = sp.a[2] - Math.sin(sp.a[3]) * sa;
+      const x1 = sp.b[0] + Math.cos(sp.b[3]) * sb, y1 = sp.b[1] + 0.17, z1 = sp.b[2] - Math.sin(sp.b[3]) * sb;
       const swing = Math.sin(G.time * (1.2 + heli * 6) + sp.ph + side) * amp + Math.sin(G.time * 3.1 + sp.ph * 2) * amp * 0.25;
-      let prev = p0;
+      let px = x0, py = y0, pz = z0;
       for (let k = 1; k <= 8; k++) {
         const t = k / 8, shape = 4 * t * (1 - t);
-        const cur = [p0[0] + (p1[0] - p0[0]) * t + nx * swing * shape, p0[1] + (p1[1] - p0[1]) * t - (sag + Math.abs(swing) * 0.3) * shape, p0[2] + (p1[2] - p0[2]) * t + nz * swing * shape];
-        const dx = cur[0] - prev[0], dy = cur[1] - prev[1], dz = cur[2] - prev[2], L = Math.hypot(dx, dy, dz);
-        mat4.compose(wireM, (cur[0] + prev[0]) / 2, (cur[1] + prev[1]) / 2, (cur[2] + prev[2]) / 2, Math.atan2(-dx, -dz), Math.atan2(dy, Math.hypot(dx, dz)), 0, 1, 1, 1);
-        dyn.box(wireM, 0, 0, 0, sp.cable ? 0.04 : 0.018, sp.cable ? 0.04 : 0.018, L, WIRE_COL, MAT.METAL);
-        prev = cur;
+        const cx = x0 + (x1 - x0) * t + nx * swing * shape, cy = y0 + (y1 - y0) * t - (sag + Math.abs(swing) * 0.3) * shape, cz = z0 + (z1 - z0) * t + nz * swing * shape;
+        const dx = cx - px, dy = cy - py, dz = cz - pz, L = Math.hypot(dx, dy, dz);
+        mat4.compose(wireM, (cx + px) / 2, (cy + py) / 2, (cz + pz) / 2, Math.atan2(-dx, -dz), Math.atan2(dy, Math.hypot(dx, dz)), 0, 1, 1, 1);
+        out.box(wireM, 0, 0, 0, sp.cable ? 0.04 : 0.018, sp.cable ? 0.04 : 0.018, L, WIRE_COL, MAT.METAL);
+        px = cx; py = cy; pz = cz;
       }
     }
   }
@@ -722,26 +762,12 @@ function drawPipes(eye) {
 function drawOil(eye) {
   const O = map.oil;
   if (!O || MESH.derrick === undefined) return;   // (until the models are in)
-  for (const d of O.derricks) {
-    if (Math.hypot(d.x - eye[0], d.z - eye[2]) > 600) continue;
-    mat4.compose(oilM, d.x, d.y, d.z, 0, 0, 0, 1, 1, 1);
-    dyn.box(oilM, 0, 0, 0, 1, 1, 1, OIL_STEEL, MAT.METAL, MESH.derrick);
-    dyn.box(oilM, 0, 0, 0, 1, 1, 1, OIL_DECK, MAT.METAL, MESH.derrick_deck);
-    dyn.box(oilM, 0, 0, 0, 1, 1, 1, OIL_HOUSE, MAT.PLASTER, MESH.derrick_house);
-  }
-  for (const t of O.tanks) {
-    if (Math.hypot(t.x - eye[0], t.z - eye[2]) > 520) continue;
-    mat4.compose(oilM, t.x, t.y + 0.2, t.z, 0, 0, 0, 1, 1, 1);
-    dyn.box(oilM, 0, 0, 0, 1, 1, 1, TANK_W, MAT.METAL, MESH.oil_tank);
-    dyn.box(oilM, 0, 0, 0, 1, 1, 1, TANK_TRIM, MAT.METAL, MESH.oil_tank_trim);
-  }
-  for (const pj of O.pumps) {
+  const of = map.flags.find((f) => f.id === O.flag) || map.flags[0];   // (the field lies round its flag: within 150 m)
+  cachedDraw('oil', `${eyeCell(eye)}|${cratersNear(of.x, of.z, 150)}`, dyn, () => drawOilStill(O, eye));   // derricks, tanks, pumpjack frames, pipework (its stands reach the ground: again after a crater)
+  for (const pj of O.pumps) {   // the pumpjacks' moving parts
     if (Math.hypot(pj.x - eye[0], pj.z - eye[2]) > 380) continue;
     const ang = G.time * 1.15 + pj.ph;
     mat4.compose(oilM, pj.x, pj.y, pj.z, pj.yaw, 0, 0, 1, 1, 1);
-    if (MESH.pumpjack_pad !== undefined) dyn.box(oilM, 0, 0, 0, 1, 1, 1, [0.52, 0.5, 0.46], MAT.CONCRETE, MESH.pumpjack_pad);
-    dyn.box(oilM, 0, 0, 0, 1, 1, 1, [0.4, 0.39, 0.36], MAT.PAINT, MESH.pumpjack_base, 0, 0, 0.8);
-    dyn.box(oilM, 0, 0, 0, 1, 1, 1, PJ_COL, MAT.PAINT, MESH.pumpjack_post, 0, 0, 0.7);
     // the cranks turn; the beam's angle is the one that keeps the pitman arms their length
     const pins = [];
     for (const k of [-0.62, 0.62]) {
@@ -760,6 +786,29 @@ function drawOil(eye) {
     const head = xformPt(bm, 0, 0, 2.4), well = xformPt(oilM, 0, 1.25, 2.4);
     rod([head[0], head[1] - 0.05, head[2]], well, 0.03, [0.66, 0.66, 0.64]);                        // bridle and polished rod
   }
+}
+// what of the oil field stands still, within each piece's draw distance from `eye`
+function drawOilStill(O, eye) {
+  for (const d of O.derricks) {
+    if (Math.hypot(d.x - eye[0], d.z - eye[2]) > 600) continue;
+    mat4.compose(oilM, d.x, d.y, d.z, 0, 0, 0, 1, 1, 1);
+    dyn.box(oilM, 0, 0, 0, 1, 1, 1, OIL_STEEL, MAT.METAL, MESH.derrick);
+    dyn.box(oilM, 0, 0, 0, 1, 1, 1, OIL_DECK, MAT.METAL, MESH.derrick_deck);
+    dyn.box(oilM, 0, 0, 0, 1, 1, 1, OIL_HOUSE, MAT.PLASTER, MESH.derrick_house);
+  }
+  for (const t of O.tanks) {
+    if (Math.hypot(t.x - eye[0], t.z - eye[2]) > 520) continue;
+    mat4.compose(oilM, t.x, t.y + 0.2, t.z, 0, 0, 0, 1, 1, 1);
+    dyn.box(oilM, 0, 0, 0, 1, 1, 1, TANK_W, MAT.METAL, MESH.oil_tank);
+    dyn.box(oilM, 0, 0, 0, 1, 1, 1, TANK_TRIM, MAT.METAL, MESH.oil_tank_trim);
+  }
+  for (const pj of O.pumps) {
+    if (Math.hypot(pj.x - eye[0], pj.z - eye[2]) > 380) continue;
+    mat4.compose(oilM, pj.x, pj.y, pj.z, pj.yaw, 0, 0, 1, 1, 1);
+    if (MESH.pumpjack_pad !== undefined) dyn.box(oilM, 0, 0, 0, 1, 1, 1, [0.52, 0.5, 0.46], MAT.CONCRETE, MESH.pumpjack_pad);
+    dyn.box(oilM, 0, 0, 0, 1, 1, 1, [0.4, 0.39, 0.36], MAT.PAINT, MESH.pumpjack_base, 0, 0, 0.8);
+    dyn.box(oilM, 0, 0, 0, 1, 1, 1, PJ_COL, MAT.PAINT, MESH.pumpjack_post, 0, 0, 0.7);
+  }
   drawPipes(eye);
 }
 
@@ -770,23 +819,31 @@ const RAD_CON = [0.66, 0.62, 0.55], RAD_TRIM = [0.22, 0.22, 0.21], RAD_DOME = [0
 function drawRadar(eye) {
   const R = map.radar;
   if (!R || MESH.radome === undefined) return;   // (until the models are in)
+  cachedDraw('radar', eyeCell(eye), dyn, () => drawRadarStill(R, eye));   // tower, radome, mast, aerials
   const D = R.dome;
   if (D && Math.hypot(D.x - eye[0], D.z - eye[2]) < 700) {
-    mat4.compose(radM, D.x, D.base, D.z, 0, 0, 0, 1, 1, 1);
-    dyn.box(radM, 0, 0, 0, 1, 1, 1, RAD_CON, MAT.CONCRETE, MESH.radar_tower);
-    dyn.box(radM, 0, 0, 0, 1, 1, 1, RAD_TRIM, MAT.METAL, MESH.radar_trim);
-    dyn.box(radM, 0, 0, 0, 1, 1, 1, RAD_DOME, MAT.METAL, MESH.radome);
     const on = Math.sin(G.time * 3) > 0.4 ? 1 : 0.15;
     mat4.compose(radM, D.x, D.y + D.r * 1.85, D.z, 0, 0, 0, 1, 1, 1);
     dyn.box(radM, 0, 0, 0, 0.3, 0.3, 0.3, [1.2 * on + 0.1, 0.08, 0.05], MAT.EMISSIVE);
   }
   const A = R.dish;
   if (A && Math.hypot(A.x - eye[0], A.z - eye[2]) < 500) {
-    mat4.compose(radM, A.x, A.base, A.z, 0, 0, 0, 1, 1, 1);
-    dyn.box(radM, 0, 0, 0, 1, 1, 1, RAD_STEEL, MAT.METAL, MESH.radar_mast);
     mat4.compose(radM, A.x, A.y, A.z, G.time * 0.8 + A.ph, 0, 0, 1, 1, 1);   // the head and antenna turn together
     dyn.box(radM, 0, 0, 0, 1, 1, 1, RAD_TRIM, MAT.METAL, MESH.radar_head);
     dyn.box(radM, 0, 0, 0, 1, 1, 1, RAD_DISH, MAT.METAL, MESH.radar_antenna);
+  }
+}
+function drawRadarStill(R, eye) {
+  const D = R.dome, A = R.dish;
+  if (D && Math.hypot(D.x - eye[0], D.z - eye[2]) < 700) {
+    mat4.compose(radM, D.x, D.base, D.z, 0, 0, 0, 1, 1, 1);
+    dyn.box(radM, 0, 0, 0, 1, 1, 1, RAD_CON, MAT.CONCRETE, MESH.radar_tower);
+    dyn.box(radM, 0, 0, 0, 1, 1, 1, RAD_TRIM, MAT.METAL, MESH.radar_trim);
+    dyn.box(radM, 0, 0, 0, 1, 1, 1, RAD_DOME, MAT.METAL, MESH.radome);
+  }
+  if (A && Math.hypot(A.x - eye[0], A.z - eye[2]) < 500) {
+    mat4.compose(radM, A.x, A.base, A.z, 0, 0, 0, 1, 1, 1);
+    dyn.box(radM, 0, 0, 0, 1, 1, 1, RAD_STEEL, MAT.METAL, MESH.radar_mast);
   }
   for (const a of R.aerials || []) {
     if (Math.hypot(a.x - eye[0], a.z - eye[2]) > 400) continue;
@@ -801,6 +858,9 @@ const fortM = mat4.create(), FORT_MUD = [0.62, 0.48, 0.33], FORT_WOOD = [0.24, 0
 function drawFort(eye) {
   const F = map.fort;
   if (!F || MESH.fort_tower === undefined || Math.hypot(F.x - eye[0], F.z - eye[2]) > 650) return;
+  cachedDraw('fort', 'f', dyn, () => drawFortParts(F));   // (nothing of it moves)
+}
+function drawFortParts(F) {
   for (const t of F.towers) {
     mat4.compose(fortM, t.x, t.y, t.z, t.yaw, 0, 0, 1, 1, 1);
     dyn.box(fortM, 0, 0, 0, 1, 1, 1, FORT_MUD, MAT.ADOBE, MESH.fort_tower);
@@ -863,37 +923,43 @@ function drawCableCars(eye) {
     // cabins wait at the stations)
     let rope = 0;
     for (const rv of G.vehicles.values()) if (rv.type === VT.GONDOLA && map.vehicleSpawns[rv.id]?.line === li) { rope = Math.hypot(rv.x - L.pts[0][0], rv.z - L.pts[0][2]); break; }
-    for (const p of L.pylons) {
-      if (Math.hypot(p.x - eye[0], p.z - eye[2]) > 600) continue;
-      mat4.compose(cableM, p.x, p.y0, p.z, L.yaw, 0, 0, 1, p.y1 - p.y0, 1);
-      dyn.box(cableM, 0, 0, 0, 1, 1, 1, CC_PAINT, MAT.PAINT, MESH.cable_pylon, 0, 0, 0.45);
-      mat4.compose(cableM, p.x, p.y1, p.z, L.yaw, 0, 0, 1, 1, 1);
-      dyn.box(cableM, 0, 0, 0, 1, 1, 1, CC_PAINT, MAT.PAINT, MESH.cable_crosshead, 0, 0, 0.45);
-      dyn.box(cableM, 0, 0, 0, 1, 1, 1, CC_RED, MAT.PAINT, MESH.cable_sheaves, 0, 0, 0.35);
-    }
-    for (const w of L.wheels) {
+    cachedDraw('cable' + li, eyeCell(eye), dyn, () => drawCableStill(L, eye));   // pylons, wheel frames, stations, gantries
+    for (const w of L.wheels) {   // the bull wheels turn with the rope
       if (Math.hypot(w.x - eye[0], w.z - eye[2]) > 600) continue;
-      mat4.compose(cableM, w.x, w.base, w.z, L.yaw, 0, 0, 1, 1, 1);
-      dyn.box(cableM, 0, 0, 0, 1, 1, 1, CC_PAINT, MAT.PAINT, MESH.cable_bullwheel_frame, 0, 0, 0.4);
-      mat4.compose(cableM, w.x, w.base, w.z, rope / 1.9, 0, 0, 1, 1, 1);   // (the wheel turns with the rope)
+      mat4.compose(cableM, w.x, w.base, w.z, rope / 1.9, 0, 0, 1, 1, 1);
       dyn.box(cableM, 0, 0, 0, 1, 1, 1, CC_RED, MAT.PAINT, MESH.cable_bullwheel, 0, 0, 0.3);
     }
-    for (const st of L.stations || []) {   // the stations: their own building
-      if (Math.hypot(st.x - eye[0], st.z - eye[2]) > 650 || MESH.cable_station === undefined) continue;
-      mat4.compose(cableM, st.x, st.y, st.z, st.yaw, 0, 0, 1, 1, 1);
-      dyn.box(cableM, 0, 0, 0, 1, 1, 1, [0.5, 0.49, 0.47], MAT.STONE, MESH.cable_station_base);
-      dyn.box(cableM, 0, 0, 0, 1, 1, 1, [0.46, 0.32, 0.2], MAT.TIMBER, MESH.cable_station);
-      dyn.box(cableM, 0, 0, 0, 1, 1, 1, [0.22, 0.23, 0.24], MAT.PAINT, MESH.cable_station_roof, 0, 0, 0.3);
-      dyn.box(cableM, 0, 0, 0, 1, 1, 1, [0.84, 0.83, 0.8], MAT.PAINT, MESH.cable_station_trim, 0, 0, 0.2);
-      dyn.box(cableM, 0, 0, 0, 1, 1, 1, [0.1, 0.12, 0.14], MAT.GLASS, MESH.cable_station_glass);
-    }
-    for (const g of L.gantries) {
-      if (Math.hypot(g.x - eye[0], g.z - eye[2]) > 500) continue;
-      mat4.compose(cableM, g.x, g.beam, g.z, L.yaw, 0, 0, 1, 1, 1);
-      dyn.box(cableM, 0, 0, 0, 1, 1, 1, CC_PAINT, MAT.PAINT, MESH.cable_gantry, 0, 0, 0.45);
-      for (const q of g.posts) rod(q, [q[0], g.beam + 0.4, q[2]], 0.2, CC_PAINT, MAT.PAINT, 0.45);
-    }
   });
+}
+function drawCableStill(L, eye) {   // what of a cable car line stands still, within each piece's draw distance
+  for (const p of L.pylons) {
+    if (Math.hypot(p.x - eye[0], p.z - eye[2]) > 600) continue;
+    mat4.compose(cableM, p.x, p.y0, p.z, L.yaw, 0, 0, 1, p.y1 - p.y0, 1);
+    dyn.box(cableM, 0, 0, 0, 1, 1, 1, CC_PAINT, MAT.PAINT, MESH.cable_pylon, 0, 0, 0.45);
+    mat4.compose(cableM, p.x, p.y1, p.z, L.yaw, 0, 0, 1, 1, 1);
+    dyn.box(cableM, 0, 0, 0, 1, 1, 1, CC_PAINT, MAT.PAINT, MESH.cable_crosshead, 0, 0, 0.45);
+    dyn.box(cableM, 0, 0, 0, 1, 1, 1, CC_RED, MAT.PAINT, MESH.cable_sheaves, 0, 0, 0.35);
+  }
+  for (const w of L.wheels) {
+    if (Math.hypot(w.x - eye[0], w.z - eye[2]) > 600) continue;
+    mat4.compose(cableM, w.x, w.base, w.z, L.yaw, 0, 0, 1, 1, 1);
+    dyn.box(cableM, 0, 0, 0, 1, 1, 1, CC_PAINT, MAT.PAINT, MESH.cable_bullwheel_frame, 0, 0, 0.4);
+  }
+  for (const st of L.stations || []) {   // the stations: their own building
+    if (Math.hypot(st.x - eye[0], st.z - eye[2]) > 650 || MESH.cable_station === undefined) continue;
+    mat4.compose(cableM, st.x, st.y, st.z, st.yaw, 0, 0, 1, 1, 1);
+    dyn.box(cableM, 0, 0, 0, 1, 1, 1, [0.5, 0.49, 0.47], MAT.STONE, MESH.cable_station_base);
+    dyn.box(cableM, 0, 0, 0, 1, 1, 1, [0.46, 0.32, 0.2], MAT.TIMBER, MESH.cable_station);
+    dyn.box(cableM, 0, 0, 0, 1, 1, 1, [0.22, 0.23, 0.24], MAT.PAINT, MESH.cable_station_roof, 0, 0, 0.3);
+    dyn.box(cableM, 0, 0, 0, 1, 1, 1, [0.84, 0.83, 0.8], MAT.PAINT, MESH.cable_station_trim, 0, 0, 0.2);
+    dyn.box(cableM, 0, 0, 0, 1, 1, 1, [0.1, 0.12, 0.14], MAT.GLASS, MESH.cable_station_glass);
+  }
+  for (const g of L.gantries) {
+    if (Math.hypot(g.x - eye[0], g.z - eye[2]) > 500) continue;
+    mat4.compose(cableM, g.x, g.beam, g.z, L.yaw, 0, 0, 1, 1, 1);
+    dyn.box(cableM, 0, 0, 0, 1, 1, 1, CC_PAINT, MAT.PAINT, MESH.cable_gantry, 0, 0, 0.45);
+    for (const q of g.posts) rod(q, [q[0], g.beam + 0.4, q[2]], 0.2, CC_PAINT, MAT.PAINT, 0.45);
+  }
 }
 
 // ---- shelves stand against a wall: when that wall is shot away, the shelf tips over backwards through the gap
@@ -1226,7 +1292,7 @@ function initWorld(level, file = null) {
   if (first) boot('map built');
   G.seed = map.seed;
   furniture = wireSpans = signs = null; shelvesChecked = false;
-  toppling.clear(); signsFalling.clear(); lampsDown.clear(); birds.flocks.length = 0;
+  toppling.clear(); signsFalling.clear(); lampsDown.clear(); birds.flocks.length = 0; instCache.clear(); craterPts.length = 0;
   $('#sheetName').textContent = `SHEET ${levelLabel(level)}`;
   G.visAlive = map.alive.slice();
   G.flags = map.flags.map(() => ({ owner: -1, cap: 0 }));
@@ -1815,7 +1881,7 @@ function onEvents(r) {
       case E.EXPLODE: {
         const e = { tick, type, t: r.u8(), x: r.pos(), y: r.pos(), z: r.pos(), cr: r.u8() / 20, cd: r.u8() / 100 };
         // terrain deformation is physics: apply immediately, in server order
-        if (e.cr > 0 && map) e.rect = deformCrater(map, e.x, e.z, e.cr, e.cd);
+        if (e.cr > 0 && map) { e.rect = deformCrater(map, e.x, e.z, e.cr, e.cd); noteCrater(e.x, e.z, e.cr); }
         G.events.push(e);
         break;
       }
@@ -3251,29 +3317,32 @@ function writeDoors(dt, eye) {
     const [mx, my, mz] = doorMid(d);
     if (Math.hypot(mx - eye[0], mz - eye[2]) > 110) continue;
     const out = writerFor(mx, my, mz, 1.3); if (!out) continue;
-    const dx = d.axis === 'x' ? 1 : 0, dz = d.axis === 'x' ? 0 : 1, y0 = Math.atan2(-dz, dx) + (d.hingeHi ? Math.PI : 0), hinge = d.hingeHi ? d.a1 - 0.02 : d.a0 + 0.02;   // (hingeHi: a door turned with its house, hinged at the high end)
-    if (d.sgn === undefined) {   // which way round the hinge is into the house
-      const nx = d.axis === 'x' ? 0 : d.inward, nz = d.axis === 'x' ? d.inward : 0;
-      d.sgn = (-Math.sin(y0) * nx - Math.cos(y0) * nz) >= 0 ? 1 : -1;
-    }
-    const e = d.ang * d.ang * (3 - 2 * d.ang), yaw = y0 + d.sgn * e * 1.66;
-    let hx = d.axis === 'x' ? hinge : d.c, hz = d.axis === 'x' ? d.c : hinge, turn = 0;
-    if (d.fr !== undefined) { const f = map.frames[d.fr]; [hx, hz] = [toWorldX(f, hx, hz), toWorldZ(f, hx, hz)]; turn = f.yaw; }   // a turned house's door: hinge and swing in its frame
-    mat4.compose(doorM, hx, d.y, hz, yaw + turn, 0, 0, 1, 1, 1);
-    const W = DOOR_W - 0.05, H = DOOR_H - 0.12, col = DOOR_COLS[(d.col ?? d.id) % DOOR_COLS.length];   // (col: a door that kept its colour when one before it was taken away)
-    const dark = [col[0] * 0.72, col[1] * 0.72, col[2] * 0.72];
-    out.box(doorM, W / 2, H / 2, 0, W, H, 0.055, col, MAT.TIMBER);                                      // planked leaf
-    for (const sd of [-1, 1]) {
-      for (const [py, ph] of [[H * 0.27, H * 0.36], [H * 0.72, H * 0.38]]) out.box(doorM, W / 2, py, sd * 0.031, W * 0.68, ph, 0.012, dark, MAT.TIMBER);   // panels
-      out.box(doorM, W - 0.1, H * 0.47, sd * 0.045, 0.025, 0.025, 0.04, [0.6, 0.52, 0.3], MAT.METAL);   // knob
-    }
-    for (const hy of [0.25, H - 0.25]) out.box(doorM, 0.012, hy, 0, 0.03, 0.12, 0.07, [0.1, 0.1, 0.1], MAT.METAL);   // hinges
+    cachedDraw('door' + d.id, d.ang === want ? d.ang : null, out, (out) => drawDoor(d, out));   // (at rest: cached; swinging: live)
   }
+}
+function drawDoor(d, out) {   // a door's leaf, panels, knob and hinges at its current swing
+  const dx = d.axis === 'x' ? 1 : 0, dz = d.axis === 'x' ? 0 : 1, y0 = Math.atan2(-dz, dx) + (d.hingeHi ? Math.PI : 0), hinge = d.hingeHi ? d.a1 - 0.02 : d.a0 + 0.02;   // (hingeHi: a door turned with its house, hinged at the high end)
+  if (d.sgn === undefined) {   // which way round the hinge is into the house
+    const nx = d.axis === 'x' ? 0 : d.inward, nz = d.axis === 'x' ? d.inward : 0;
+    d.sgn = (-Math.sin(y0) * nx - Math.cos(y0) * nz) >= 0 ? 1 : -1;
+  }
+  const e = d.ang * d.ang * (3 - 2 * d.ang), yaw = y0 + d.sgn * e * 1.66;
+  let hx = d.axis === 'x' ? hinge : d.c, hz = d.axis === 'x' ? d.c : hinge, turn = 0;
+  if (d.fr !== undefined) { const f = map.frames[d.fr]; [hx, hz] = [toWorldX(f, hx, hz), toWorldZ(f, hx, hz)]; turn = f.yaw; }   // a turned house's door: hinge and swing in its frame
+  mat4.compose(doorM, hx, d.y, hz, yaw + turn, 0, 0, 1, 1, 1);
+  const W = DOOR_W - 0.05, H = DOOR_H - 0.12, col = DOOR_COLS[(d.col ?? d.id) % DOOR_COLS.length];   // (col: a door that kept its colour when one before it was taken away)
+  const dark = [col[0] * 0.72, col[1] * 0.72, col[2] * 0.72];
+  out.box(doorM, W / 2, H / 2, 0, W, H, 0.055, col, MAT.TIMBER);                                      // planked leaf
+  for (const sd of [-1, 1]) {
+    for (const [py, ph] of [[H * 0.27, H * 0.36], [H * 0.72, H * 0.38]]) out.box(doorM, W / 2, py, sd * 0.031, W * 0.68, ph, 0.012, dark, MAT.TIMBER);   // panels
+    out.box(doorM, W - 0.1, H * 0.47, sd * 0.045, 0.025, 0.025, 0.04, [0.6, 0.52, 0.3], MAT.METAL);   // knob
+  }
+  for (const hy of [0.25, H - 0.25]) out.box(doorM, 0.012, hy, 0, 0.03, 0.12, 0.07, [0.1, 0.1, 0.1], MAT.METAL);   // hinges
 }
 
 // flags stream downwind; taut in strong wind, lazily waving in calm air
 // capture-point flags: steel pole, plinth and halyard as instances; the cloth is drawn by the renderer
-const flagCloths = [];
+const flagCloths = [], flagBeacon = [];
 const FLAG_COL = [[0.13, 0.27, 0.56], [0.72, 0.27, 0.07], [0.74, 0.72, 0.66]];
 const BEACON_COL = [[0.25, 0.55, 1.0], [1.0, 0.42, 0.12], [0.9, 0.88, 0.8]];
 const flagWatch = [];   // per flag: last capture value and when it last moved (a moving value = contested)
@@ -3293,22 +3362,27 @@ function writeFlags() {
     const side = st.cap < -0.004 ? 0 : st.cap > 0.004 ? 1 : -1;
     const hgt = side < 0 ? 4.6 : 4 + Math.abs(st.cap) * 3.4;
     const top = f.y + hgt + 0.55;
-    // plinth & pole: the concrete footing runs ~3 m into the ground, so craters at the flag expose it instead of leaving it floating
-    mat4.compose(tmpM, f.x, f.y, f.z, 0, -Math.PI / 2, 0, 1, 1, 1);
-    dyn.box(tmpM, 0, 0, -1.35, 1.7, 1.7, 3.3, [0.42, 0.41, 0.38], MAT.CONCRETE, SHAPE.CYL);
-    dyn.box(tmpM, 0, 0, 0.37, 0.9, 0.9, 0.25, [0.38, 0.37, 0.35], MAT.CONCRETE, SHAPE.CYL);
-    dyn.box(tmpM, 0, 0, 4.47, 0.13, 0.13, 8.2, [0.5, 0.5, 0.5], MAT.METAL, SHAPE.CYL, 0.35, 0.35);
-    dyn.box(tmpM, 0.09, 0, 1.42, 0.04, 0.12, 0.04, [0.2, 0.2, 0.2], MAT.METAL);                    // cleat
+    // plinth & pole (cached: they never change): the concrete footing runs ~3 m into the ground, so craters at the flag
+    // expose it instead of leaving it floating
+    cachedDraw('flag' + i, 'pole', dyn, (w) => {
+      mat4.compose(tmpM, f.x, f.y, f.z, 0, -Math.PI / 2, 0, 1, 1, 1);
+      w.box(tmpM, 0, 0, -1.35, 1.7, 1.7, 3.3, [0.42, 0.41, 0.38], MAT.CONCRETE, SHAPE.CYL);
+      w.box(tmpM, 0, 0, 0.37, 0.9, 0.9, 0.25, [0.38, 0.37, 0.35], MAT.CONCRETE, SHAPE.CYL);
+      w.box(tmpM, 0, 0, 4.47, 0.13, 0.13, 8.2, [0.5, 0.5, 0.5], MAT.METAL, SHAPE.CYL, 0.35, 0.35);
+      w.box(tmpM, 0.09, 0, 1.42, 0.04, 0.12, 0.04, [0.2, 0.2, 0.2], MAT.METAL);                    // cleat
+      w.box(tmpM, 0, 0, 8.75, 0.3, 0.3, 0.06, [0.25, 0.25, 0.24], MAT.METAL, SHAPE.CYL);           // lamp cap
+      w.box(tmpM, 0, 0, 8.47, 0.28, 0.28, 0.05, [0.25, 0.25, 0.24], MAT.METAL, SHAPE.CYL);         // lamp base
+      // halyard: from the cleat up the pole, past the flag to the top
+      mat4.compose(tmpM, f.x + 0.07, f.y + 4.4, f.z, 0, 0, 0, 1, 1, 1);
+      w.box(tmpM, 0, 0, 0, 0.012, 8.1, 0.012, [0.75, 0.72, 0.65], MAT.CLOTH);
+    });
     // beacon at the masthead in the holder's colour: a steady glow, flashing while the point is contested
-    const bc = BEACON_COL[st.owner >= 0 ? st.owner : 2], bk = (st.owner >= 0 ? 0.75 : 0.35) + pulse * 2.2;
-    dyn.box(tmpM, 0, 0, 8.6, 0.24, 0.24, 0.22, [bc[0] * bk, bc[1] * bk, bc[2] * bk], MAT.EMISSIVE, SHAPE.CYL);
-    dyn.box(tmpM, 0, 0, 8.75, 0.3, 0.3, 0.06, [0.25, 0.25, 0.24], MAT.METAL, SHAPE.CYL);           // lamp cap
-    dyn.box(tmpM, 0, 0, 8.47, 0.28, 0.28, 0.05, [0.25, 0.25, 0.24], MAT.METAL, SHAPE.CYL);         // lamp base
+    mat4.compose(tmpM, f.x, f.y, f.z, 0, -Math.PI / 2, 0, 1, 1, 1);
+    const bc = BEACON_COL[st.owner >= 0 ? st.owner : 2], bk = (st.owner >= 0 ? 0.75 : 0.35) + pulse * 2.2, bcol = flagBeacon[i] || (flagBeacon[i] = [0, 0, 0]);
+    bcol[0] = bc[0] * bk; bcol[1] = bc[1] * bk; bcol[2] = bc[2] * bk;
+    dyn.box(tmpM, 0, 0, 8.6, 0.24, 0.24, 0.22, bcol, MAT.EMISSIVE, SHAPE.CYL);
     // a coloured collar at head height marks the holder up close
     dyn.box(tmpM, 0, 0, 1.9, 0.17, 0.17, 0.35, FLAG_COL[st.owner >= 0 ? st.owner : 2], MAT.METAL, SHAPE.CYL);
-    // halyard: from the cleat up the pole, past the flag to the top
-    mat4.compose(tmpM, f.x + 0.07, f.y + 4.4, f.z, 0, 0, 0, 1, 1, 1);
-    dyn.box(tmpM, 0, 0, 0, 0.012, 8.1, 0.012, [0.75, 0.72, 0.65], MAT.CLOTH);
     flagCloths.push({ x: f.x + wx * 0.07, y: top, z: f.z + wz * 0.07, dir: [wx, wz], wind: ws, col: FLAG_COL[side >= 0 ? side : 2], emblem: side + 1,
       letter: 'ABCDEF'.indexOf(f.name), pulse, phase: i * 1.7 });
   });
@@ -3362,26 +3436,31 @@ function writeTowers(eye) {
     }
     if (an?.preview && age >= TOWER.fall && !an.landed) { an.landed = true; mastLanded(t); }   // BF.previewMast: no server event to land it
     const far = Math.hypot(t.x - eye[0], t.z - eye[2]) > 150;
-    const step = 2.5;
-    for (let y0 = 0; y0 < TOWER.height - 0.01; y0 += step) {
-      // lying: the top of a panel belongs to its own section (a break starts the next one), and legs bend half way
-      const y1 = Math.min(TOWER.height, y0 + step), yb = lying ? y1 - 1e-3 : y1, ym = (y0 + yb) / 2, col = Math.floor(y0 / 5) % 2 ? MAST_WHITE : mc;
-      const broken = lying && TOWER_BREAKS.includes(y1);
-      for (let k = 0; k < 4; k++) {
-        if (lying) { beam(at(k, y0, mastA), at(k, ym, mastB), 0.17, col); beam(at(k, ym, mastA), at(k, yb, mastB), 0.17, col); }   // leg
-        else beam(at(k, y0, mastA), at(k, yb, mastB), 0.17, col);
-        beam(at(k, y0, mastA), at(k + 1, y0, mastB), 0.09, col);                    // ring
-        if (broken) beam(at(k, yb, mastA), at(k + 1, yb, mastB), 0.09, col);        // the torn end of a section
-        if (far) continue;
-        beam(at(k, y0, mastA), at(k + 1, yb, mastB), 0.06, col);                    // cross bracing
-        beam(at(k + 1, y0, mastA), at(k, yb, mastB), 0.06, col);
+    // the lattice: cached standing, and lying where it fell (draped over the ground: again after a crater); live only
+    // while it falls
+    const latKey = !an ? `stand|${far}` : lying ? `lying|${far}|${cratersNear(t.x, t.z, TOWER.mast + 4)}` : null;
+    cachedDraw(`mast${t.x},${t.z}`, latKey, dyn, () => {
+      const step = 2.5;
+      for (let y0 = 0; y0 < TOWER.height - 0.01; y0 += step) {
+        // lying: the top of a panel belongs to its own section (a break starts the next one), and legs bend half way
+        const y1 = Math.min(TOWER.height, y0 + step), yb = lying ? y1 - 1e-3 : y1, ym = (y0 + yb) / 2, col = Math.floor(y0 / 5) % 2 ? MAST_WHITE : mc;
+        const broken = lying && TOWER_BREAKS.includes(y1);
+        for (let k = 0; k < 4; k++) {
+          if (lying) { beam(at(k, y0, mastA), at(k, ym, mastB), 0.17, col); beam(at(k, ym, mastA), at(k, yb, mastB), 0.17, col); }   // leg
+          else beam(at(k, y0, mastA), at(k, yb, mastB), 0.17, col);
+          beam(at(k, y0, mastA), at(k + 1, y0, mastB), 0.09, col);                    // ring
+          if (broken) beam(at(k, yb, mastA), at(k + 1, yb, mastB), 0.09, col);        // the torn end of a section
+          if (far) continue;
+          beam(at(k, y0, mastA), at(k + 1, yb, mastB), 0.06, col);                    // cross bracing
+          beam(at(k + 1, y0, mastA), at(k, yb, mastB), 0.06, col);
+        }
       }
-    }
-    for (let k = 0; k < 4; k++) beam(at(k, TOWER.height, mastA), at(k + 1, TOWER.height, mastB), 0.12, mc);
-    beam(place(0, TOWER.height, 0, mastA), place(0, 37, 0, mastB), 0.22, MAST_WHITE);   // antenna
-    beam(place(0, 37, 0, mastA), place(0, TOWER.mast - 0.01, 0, mastB), 0.16, mc);
-    if (lying) beam(place(0, TOWER.mast - 0.4, 0, mastA), place(0, TOWER.mast - 0.01, 0, mastB), 0.3, [0.35, 0.08, 0.06]);   // the beacon, out
-    else {
+      for (let k = 0; k < 4; k++) beam(at(k, TOWER.height, mastA), at(k + 1, TOWER.height, mastB), 0.12, mc);
+      beam(place(0, TOWER.height, 0, mastA), place(0, 37, 0, mastB), 0.22, MAST_WHITE);   // antenna
+      beam(place(0, 37, 0, mastA), place(0, TOWER.mast - 0.01, 0, mastB), 0.16, mc);
+      if (lying) beam(place(0, TOWER.mast - 0.4, 0, mastA), place(0, TOWER.mast - 0.01, 0, mastB), 0.3, [0.35, 0.08, 0.06]);   // the beacon, out
+    });
+    if (!lying) {
       // beacon in the team's colour, flashing fast once a fundament is gone (it's in danger)
       const hurt = t.feet.some((id) => !G.visAlive[id]), bc = BEACON_COL[t.team] || [1, 0.12, 0.08];
       const k = hurt ? (Math.sin(G.time * 12) > 0 ? 2.6 : 0.4) : 1.2 + 0.4 * Math.sin(G.time * 2);
@@ -4057,6 +4136,14 @@ window.BF = { get governor() { return gov; }, get extras() { return extras; }, c
     return runReport({ G, renderer, gov, cpuLevel: () => cpu.level, profile, setEnv: (o) => { G.envOverride = o || null; },
       step: () => { renderer.setStep('high', 0); renderer.resize(); }, done: () => gov?.apply(gov.state) }, opts);
   },
+  // BF.watch(): samples every 10 s while you play (fps, CPU per stage, GPU per pass, heap, what the world has gathered);
+  // BF.watch.stop() ends it and copies the samples
+  watch: Object.assign((opts) => {
+    if (window.BF.watch.last?.running) return 'already watching: BF.watch.stop() first';
+    const w = runWatch({ G, renderer, gov, fx, map, profile, quality: autoSummary }, opts);
+    window.BF.watch.last = { ...w, running: true };
+    return 'watching: play on, then BF.watch.stop()';
+  }, { stop() { const w = window.BF.watch.last; if (!w?.running) return 'not watching'; w.running = false; return w.stop(); } }),
   bench(opts) { return runBench({ G, map, renderer, done: () => gov?.apply(gov.state) }, opts); },
   // BF.benchSteps(): what each of this device's GPU steps costs (quality-steps.js), and the steps that buy nothing
   benchSteps(opts) {
