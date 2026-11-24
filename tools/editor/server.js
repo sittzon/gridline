@@ -200,7 +200,9 @@ if (import.meta.main ?? process.argv[1]?.endsWith('server.js')) {
       port: Number(process.env.PORT || 8092), dir: process.env.MAPS_DIR || MAPS_DIR, level,
       host: !process.env.HOST || process.env.HOST === 'localhost' ? '127.0.0.1' : process.env.HOST,
     });
-    console.log(`Gridline level editor (this machine only)\n\n  ${editor.url}\n\nThe part after # is this launch's key: open that link, not just the address. Ctrl-C stops it.`);
+    // An OSC 8 hyperlink, so the whole link (key included) is one click in a terminal that knows them.
+    const link = process.stdout.isTTY && !process.env.NO_COLOR ? `\x1b]8;;${editor.url}\x1b\\${editor.url}\x1b]8;;\x1b\\` : editor.url;
+    console.log(`Gridline level editor (this machine only)\n\n  ${link}\n\nThe part after # is this launch's key: open that link, not just the address. Ctrl-C stops it.`);
     const end = () => { editor.play.stop(); process.exit(0); };
     process.on('SIGINT', end); process.on('SIGTERM', end);
     process.on('exit', () => editor.play.stop());
