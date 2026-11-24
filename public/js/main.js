@@ -251,7 +251,7 @@ function pushSoldierRow(p, def, d) {
 }
 // vehicle mesh detail by distance (0 full, 1 mid, 2 far); the low preset steps down sooner
 // the title screen draws lighter than the setting (titlePreset: low, medium on a desktop), soldiers and vehicles too
-const viewQuality = () => (G.inGame ? renderer?.stepPreset || settings.quality : titlePreset(settings.quality));
+const viewQuality = () => (G.inGame || settings.gfx !== 'auto' ? renderer?.stepPreset || settings.quality : titlePreset(settings.quality));   // (a preset picked by hand shows on the title too)
 const vehLod = (d) => { const q = viewQuality(), k = (q === 'low' ? 0.55 : q === 'medium' ? 0.8 : 1) * cpu.c.lodK; return d < 16 * k ? 0 : d < 48 * k ? 1 : 2; };
 const VM_PARTS = new Float32Array(64 * 16);
 let vmPartCount = 0;
@@ -339,6 +339,7 @@ function applySettings(changed = null) {
   if (input.toggleRun !== $('#toggleRun').checked) { input.toggleRun = $('#toggleRun').checked; input.runLatch = false; }
   SAVE[changed]?.();
   audio.setVolume(settings.volume);
+  if (renderer) renderer.titleLight = settings.gfx === 'auto';   // (the title's light view is Auto's; a preset picked by hand shows there as chosen)
   if (renderer && renderer.qualityName !== settings.quality) { renderer.setQuality(settings.quality, !G.inGame); G.staticDirty = true; }   // static rebuild: sandbags are bags or boxes per preset
   if (gov && ['quality', 'fpsCap', 'resMode', 'prefer'].includes(changed)) { const P = gpuPolicy(); renderer.maxScale = Math.max(...P.steps.map((st) => st[0])); gov.setPolicy(P); }   // (and its step over whatever setQuality reset)
   else if (gov && changed) gov.apply(gov.state);
@@ -1307,7 +1308,7 @@ function initWorld(level, file = null) {
   G.flags = map.flags.map(() => ({ owner: -1, cap: 0 }));
   try {
     if (renderer) renderer.setMap(map);
-    else { renderer = new Renderer(canvas, map, settings.quality, !G.inGame); boot('renderer created (shaders compiled)'); requestAnimationFrame(streamDetail); }
+    else { renderer = new Renderer(canvas, map, settings.quality, !G.inGame && settings.gfx === 'auto'); renderer.titleLight = settings.gfx === 'auto'; boot('renderer created (shaders compiled)'); requestAnimationFrame(streamDetail); }
   }
   catch (e) { graphicsFailed('Graphics init failed: ' + e.message); throw e; }
   fx = new Effects(map);
@@ -4062,38 +4063,59 @@ async function start() {
 // title backdrop: the battlefield's own contour lines (from the seed's terrain) over the live view, with a grid
 // Title-screen contours of the current map. They drift: the levels creep slowly uphill (wrapping after five steps, so
 // the heavier index contours never jump) and a slow swell moves across the field, so the lines slide and reshape.
-// Heights are sampled once per map; a redraw is a few milliseconds, done ~7 times a second while the menu shows.
-const contourField = { map: null, h: null, N: 120 };
+// Heights are sampled once per map; a redraw (one pass over the cells, two strokes) is ~1-2 ms on a laptop, done ~7
+// times a second while the menu shows: on a phone the old one, a pass per level, came round as a hitch every redraw.
+const contourField = { map: null, h: null, s: null, N: 120 };
 function drawContours(time = performance.now() / 1000) {
   const cv = $('#contours');
   if (!map || !cv || $('#menu').hidden) return;
-  const dpr = Math.min(2, devicePixelRatio || 1), W = innerWidth, H = innerHeight;
+  const dpr = Math.min(input.isTouch ? 1.5 : 2, devicePixelRatio || 1), W = innerWidth, H = innerHeight;   // (faint lines: a phone's 3x buys nothing)
   if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
   const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
-  const N = contourField.N, side = Math.max(W, H) * 1.05, ox = W * 0.02, oy = (H - side) / 2, cell = side / N;
+  const N = contourField.N, N1 = N + 1, side = Math.max(W, H) * 1.05, ox = W * 0.02, oy = (H - side) / 2, cell = side / N;
   if (contourField.map !== map) {
-    contourField.map = map; contourField.h = new Float32Array((N + 1) * (N + 1));
-    for (let j = 0; j <= N; j++) for (let i = 0; i <= N; i++) contourField.h[j * (N + 1) + i] = map.heightAt((i / N - 0.5) * MAP_SIZE, (j / N - 0.5) * MAP_SIZE);
+    contourField.map = map; contourField.h = new Float32Array(N1 * N1); contourField.s = new Float32Array(N1 * N1);
+    for (let j = 0; j <= N; j++) for (let i = 0; i <= N; i++) contourField.h[j * N1 + i] = map.heightAt((i / N - 0.5) * MAP_SIZE, (j / N - 0.5) * MAP_SIZE);
   }
   const still = contourMotion.reduce, t = still ? 0 : time;
-  const h = still ? contourField.h : contourField.h.map((v, n) => {
-    const x = (n % (N + 1)) / N, z = Math.floor(n / (N + 1)) / N;
-    return v + 1.3 * Math.sin(x * 9.0 + t * 0.11) * Math.cos(z * 7.0 - t * 0.08) + 0.8 * Math.sin((x + z) * 13.0 - t * 0.06);
-  });
-  const drift = (t * 0.18) % 12.5;
-  // marching squares, one level at a time; every fifth level is an index contour
-  const fade = g.createLinearGradient(0, 0, W, 0); fade.addColorStop(0, 'rgba(233,236,228,1)'); fade.addColorStop(0.75, 'rgba(233,236,228,0.15)'); fade.addColorStop(1, 'rgba(233,236,228,0)');
-  for (let L = 1 - 12.5 + drift, k = 0; L < 62; L += 2.5, k++) {
-    g.beginPath();
-    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
-      const a = h[j * (N + 1) + i], b = h[j * (N + 1) + i + 1], c = h[(j + 1) * (N + 1) + i + 1], d = h[(j + 1) * (N + 1) + i];
-      const pts = [];
-      const e = (p, q, x0, y0, x1, y1) => { if ((p < L) !== (q < L)) { const t = (L - p) / (q - p); pts.push([x0 + (x1 - x0) * t, y0 + (y1 - y0) * t]); } };
-      e(a, b, i, j, i + 1, j); e(b, c, i + 1, j, i + 1, j + 1); e(c, d, i + 1, j + 1, i, j + 1); e(d, a, i, j + 1, i, j);
-      for (let m = 0; m + 1 < pts.length; m += 2) { g.moveTo(ox + pts[m][0] * cell, oy + pts[m][1] * cell); g.lineTo(ox + pts[m + 1][0] * cell, oy + pts[m + 1][1] * cell); }
+  let h = contourField.h;
+  if (!still) {   // the swell, into a kept buffer (its waves are separable: the trig per row and column, not per point)
+    const s = contourField.s, base = contourField.h, cw = contourField.cw || (contourField.cw = new Float32Array(N1 * 6));
+    for (let i = 0; i <= N; i++) {
+      const x = i / N;
+      cw[i] = Math.sin(x * 9.0 + t * 0.11); cw[N1 + i] = Math.sin(x * 13.0); cw[2 * N1 + i] = Math.cos(x * 13.0);
+      cw[3 * N1 + i] = Math.cos(x * 7.0 - t * 0.08); cw[4 * N1 + i] = Math.sin(x * 13.0 - t * 0.06); cw[5 * N1 + i] = Math.cos(x * 13.0 - t * 0.06);
     }
-    g.strokeStyle = fade; g.globalAlpha = k % 5 === 0 ? 0.24 : 0.1; g.lineWidth = k % 5 === 0 ? 1.2 : 0.8; g.stroke();
+    for (let j = 0, n = 0; j <= N; j++) {
+      const cz = 1.3 * cw[3 * N1 + j], sz = cw[4 * N1 + j], ccz = cw[5 * N1 + j];
+      for (let i = 0; i <= N; i++, n++) s[n] = base[n] + cw[i] * cz + 0.8 * (cw[N1 + i] * ccz + cw[2 * N1 + i] * sz);   // sin(a + b) = sin a cos b + cos a sin b
+    }
+    h = s;
   }
+  const drift = (t * 0.18) % 12.5, L0 = drift - 11.5, STEP = 2.5, KMAX = Math.ceil((62 - L0) / STEP) - 1;   // levels L0 + 2.5 k below 62; every fifth an index contour
+  // marching squares in one pass over the cells: each cell visits only the levels between its lowest and highest
+  // corner, and the segments go into two paths (index and minor), two strokes in all
+  const fade = g.createLinearGradient(0, 0, W, 0); fade.addColorStop(0, 'rgba(233,236,228,1)'); fade.addColorStop(0.75, 'rgba(233,236,228,0.15)'); fade.addColorStop(1, 'rgba(233,236,228,0)');
+  const paths = [new Path2D(), new Path2D()];
+  let L = 0, path = null, m = 0, px = 0, py = 0;
+  // crossings in edge order a-b, b-c, c-d, d-a, joined in pairs (as before)
+  const e = (p, q, x0, y0, x1, y1) => {
+    if ((p < L) === (q < L)) return;
+    const f = (L - p) / (q - p), x = ox + (x0 + (x1 - x0) * f) * cell, y = oy + (y0 + (y1 - y0) * f) * cell;
+    if (m++ & 1) { path.moveTo(px, py); path.lineTo(x, y); } else { px = x; py = y; }
+  };
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+    const n = j * N1 + i, a = h[n], b = h[n + 1], c = h[n + N1 + 1], d = h[n + N1];
+    const mn = Math.min(a, b, c, d), mx = Math.max(a, b, c, d);
+    const k0 = Math.max(0, Math.ceil((mn - L0) / STEP)), k1 = Math.min(KMAX, Math.floor((mx - L0) / STEP));
+    for (let k = k0; k <= k1; k++) {
+      L = L0 + k * STEP; path = paths[k % 5 === 0 ? 0 : 1]; m = 0;
+      e(a, b, i, j, i + 1, j); e(b, c, i + 1, j, i + 1, j + 1); e(c, d, i + 1, j + 1, i, j + 1); e(d, a, i, j + 1, i, j);
+    }
+  }
+  g.strokeStyle = fade;
+  g.globalAlpha = 0.24; g.lineWidth = 1.2; g.stroke(paths[0]);
+  g.globalAlpha = 0.1; g.lineWidth = 0.8; g.stroke(paths[1]);
   // 100 m grid with references
   g.globalAlpha = 0.12; g.strokeStyle = fade; g.lineWidth = 1; g.beginPath();
   for (let v = 0; v <= MAP_SIZE; v += 100) { const p = (v / MAP_SIZE) * side; g.moveTo(ox + p, oy); g.lineTo(ox + p, oy + side); g.moveTo(ox, oy + p); g.lineTo(ox + side, oy + p); }

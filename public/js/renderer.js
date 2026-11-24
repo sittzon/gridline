@@ -554,7 +554,7 @@ export class Renderer {
   setQuality(name, title = false) {
     this.qualityName = QUALITY[name] ? name : 'high';
     this.relief = 0;
-    this.viewPreset = title && titlePreset(this.qualityName) !== this.qualityName ? titlePreset(this.qualityName) : null;
+    this.viewPreset = title && this.titleLight && titlePreset(this.qualityName) !== this.qualityName ? titlePreset(this.qualityName) : null;
     this.q = { ...QUALITY[this.viewPreset || this.stepPreset || this.qualityName], bags: QUALITY[this.qualityName].bags };
     this.dynScale = 1;
     this.nightShadow = false;
@@ -594,8 +594,11 @@ export class Renderer {
   // (switching it would mean rebuilding the static world).
   // The title screen's view of the live battle is drawn light (titlePreset: low, medium on a desktop): it should come
   // up fast and leave the device cool while the player sits in the menus. Under the governor's steps it is the lighter
-  // of that and the step's preset, so a step down on the title is one there too.
+  // of that and the step's preset, so a step down on the title is one there too. Only under Auto (titleLight, set by
+  // main.js): a preset the player picked by hand is drawn on the title as chosen, so they see what they picked.
+  titleLight = true;
   usePresetFor(overview, title = false) {
+    title = title && this.titleLight;
     const own = this.stepPreset || this.qualityName, light = (a, b) => (RANK[a] <= RANK[b] ? a : b);
     const view = title ? (light(titlePreset(this.qualityName), own) === own ? null : titlePreset(this.qualityName)) : overview ? (this.qualityName === 'high' ? 'medium' : 'low') : null;
     if (view === this.viewPreset) return;
