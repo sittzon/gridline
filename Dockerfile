@@ -15,6 +15,8 @@ COPY shared ./shared
 COPY engine ./engine
 COPY public ./public
 COPY maps ./maps
+# performance telemetry (server/telemetry.js) is written here: a volume in docker-compose.yml (the root is read-only)
+RUN mkdir -p /app/telemetry && chown node /app/telemetry
 
 USER node
 EXPOSE 8080

@@ -7,6 +7,7 @@ import { loadCharacters, Rig, animate, armIK, writePalette, bonePos, boneMat, WH
 import { Audio } from './audio.js';
 import { houseDetail } from './houses.js';
 import { runBench, runStepBench, runReport, runWatch } from './bench.js';
+import { startTelemetry, telemetryWanted } from './telemetry.js';
 import { cssSize } from './layout.js';
 import { Input, CONTROLS } from './input.js';
 import { Net } from './net.js';
@@ -126,7 +127,7 @@ function graphicsFailed(msg) {
 }
 $('#fatalReload').addEventListener('click', () => location.reload());
 if (!canvas.getContext('webgl2')) graphicsFailed('This browser or device can’t run WebGL2, which Gridline needs. Try an up-to-date Chrome, Edge, Firefox or Safari.');
-canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); graphicsFailed('The graphics were reset by the device.'); });
+canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); telemetry?.event('contextLost', { inGame: !!G.inGame, size: renderer ? `${renderer.w}x${renderer.h}` : null }); graphicsFailed('The graphics were reset by the device.'); });
 canvas.addEventListener('webglcontextrestored', () => location.reload());
 // the big downloads (meshes ~4 MB, characters ~3 MB + textures) are requested now, alongside building the map and
 // compiling the shaders, not after them; they're only read and parsed once the world is up (streamDetail), so the
@@ -452,6 +453,7 @@ const net = new Net({
     if (!G.inGame && !net.spectate) $('#menuMsg').textContent = text;   // Deploy was pressed
   },
   kicked(reason, retry) {
+    telemetry?.event('kicked', { reason: String(reason).slice(0, 80), retry: !!retry });
     if (/out of date/i.test(reason) && protocolReload()) return;   // a new build is up: fetch it and reload (title screen or in game)
     if (!G.inGame && net.spectate) { G.spectating = false; return; }   // the title screen just goes back to its own scenery
     hud.setConn(reason);
@@ -2497,6 +2499,7 @@ function frame(now) {
   if (gov && !gov.shouldDraw(now)) return;
   const dt = Math.min(0.1, raw / 1000);
   lastFrame = now;
+  telemetry?.frame(raw);
   if (!map) return;
   G.frame++;
   const spectating = !G.inGame && G.spectating && net.state !== 'idle' && (net.snaps.length > 1 || !!G.snapA);   // title screen watching the live battle (keeps rolling while Deploy reconnects)
@@ -2911,7 +2914,7 @@ function frame(now) {
   pm('viewmodel+lights');
   const perfT1 = performance.now();
   renderer.render({
-    time: G.time, dt, env: visEnv(), lightning: G.lightning, indoor: G.indoor, overhead: G.overhead || 0, title: !G.inGame,
+    time: G.time, dt, env: visEnv(), lightning: G.lightning, indoor: G.indoor, overhead: G.overhead || 0, title: !G.inGame && !G.benching,
     grassCenter: inVeh ? [inVeh.x, inVeh.z] : null,   // dense grass around the vehicle, not the chase camera
     cam: { pos: eye, yaw, pitch, roll, fov, vmFov: 1.12 - G.adsT * 0.25 },
     dyn, dynShadow, vm, chars: charFrame,
@@ -4285,13 +4288,96 @@ setInterval(() => { if (settingsEl.open) $('#autoInfo').textContent = autoSummar
 // the frame loop starts at once (the governor's pacer learns the refresh from its first second of frames)
 boot('frame loop starts'); lastFrame = performance.now(); requestAnimationFrame(frame);
 
-window.BF = { get governor() { return gov; }, get extras() { return extras; }, cpu(level) { if (level !== undefined) cpu.set(level); return cpu.level; }, reloadKeys: RELOAD_KEYS, boot: bootLog, prof: profile, get quality() { return autoSummary(); },
+// performance telemetry from this device to the server, outside the game protocol (telemetry.js, server/telemetry.js;
+// ?telemetry=0 turns it off here, TELEMETRY=0 on the server for everyone)
+var telemetry = telemetryWanted() ? startTelemetry({
+  ready: () => !!(renderer && map && fx && gov), busy: () => prof.on || !!G.benchHook || !!G.benching || !!window.BF?.camOverride || !!window.BF?.watch?.last?.running,
+  renderer: () => renderer, gov: () => gov, cpuLevel: () => cpu.level, gpuName: () => (renderer ? gpuName(renderer.gl) : ''), deviceClass, protocol: PROTOCOL_VERSION,
+  watch: () => ({ G, renderer, gov, fx, profile, quality: autoSummary }),
+  mode: () => (G.benching || G.benchHook ? 'bench' : G.inGame ? (G.alive ? 'play' : 'deploy') : 'title'),
+  net: () => ({ state: net.state, rtt: Math.round(net.rtt), jitter: Math.round(net.jitter || 0), interpMs: Math.round(net.interpDelay() * DT * 1000), level: map?.level ?? null }),
+}, /[?&]telemetry=fast\b/.test(location.search) ? { every: 6, sendEvery: 12 } : undefined) : null;   // (fast: to try it out)
+
+// ---------------- benchmarks ----------------
+// BF.bench / BF.benchSteps from the console, and the title screen's Benchmark button (Settings), which runs them on
+// the live battle the title watches (drawn at the player's own preset while it runs, not the title's light one), hides
+// the menu, shows its progress in a corner and its results after; the results go to the server as telemetry marked
+// as a benchmark (telemetry.js bench), apart from the samples of play.
+const benchViewsHere = (opts = {}) => runBench({ G, map, renderer, done: () => gov?.apply(gov.state) }, opts);
+function benchStepsHere(opts = {}) {
+  const steps = GPU_STEPS[deviceClass()].steps;
+  return runStepBench({ G, map, renderer, steps, ...opts,
+    apply: ([scale, preset, relief]) => { renderer.maxScale = Math.max(...steps.map((x) => x[0])); renderer.absScale = scale; renderer.setStep(preset, relief); renderer.resize(); },
+    done: () => gov?.apply(gov.state),
+  }, opts);
+}
+const benchContext = () => ({ where: G.inGame ? 'game' : 'title', level: map?.level ?? null, quality: autoSummary(), size: renderer ? `${renderer.w}x${renderer.h}` : null, preset: renderer?.qualityName, cpuLevel: cpu.level });
+const BENCH_SUITES = {
+  quick: { views: { sizes: [[1920, 1080], [960, 540]], passes: [], frames: 30 }, steps: { frames: 20, warm: 15 } },
+  full: { views: {}, steps: {} },
+};
+let benchAbort = null;
+const titleLive = () => G.spectating && net.state === 'open' && !net.loading && (net.snaps.length > 1 || !!G.snapA);
+async function runBenchSuite(kind = 'quick') {
+  const box = $('#benchBox'), msg = $('#benchMsg'), out = $('#benchOut');
+  if (benchAbort || !renderer || !map) return;
+  if (!G.inGame && !titleLive()) { $('#benchNote').textContent = 'The benchmark runs on the live battle: waiting for the server…'; return; }
+  const suite = BENCH_SUITES[kind] || BENCH_SUITES.quick, title = !G.inGame, signal = (benchAbort = new AbortController()).signal;
+  const hidden = { menu: $('#menu').hidden, pause: $('#pause').hidden };
+  $('#menu').hidden = true; $('#pause').hidden = true;
+  G.benching = true;
+  $('#benchClose').onclick = null; $('#benchNote').textContent = '';
+  box.hidden = false; box.classList.add('running'); out.textContent = ''; $('#benchCopy').hidden = true; $('#benchClose').textContent = 'Cancel';
+  const say = (t) => { msg.textContent = t; };
+  const result = { source: 'button', kind, ...benchContext() };
+  try {
+    say('Views…');
+    result.views = await benchViewsHere({ ...suite.views, title, signal, progress: (r) => say(`${r.view} · ${r.size} · ${r.frame} ms`) });
+    say('Quality steps…');
+    const st = await benchStepsHere({ ...suite.steps, title, signal, progress: (r) => say(`step ${r.step} · ${r.size} · ${r.frame} ms`) });
+    result.steps = st;
+    telemetry?.bench(result);
+    box.classList.remove('running');
+    say(`Done${telemetry ? ' · sent to the server' : ''}`);
+    out.innerHTML = benchTable(result);
+    $('#benchCopy').hidden = false; $('#benchClose').textContent = 'Close';
+    $('#benchCopy').onclick = () => navigator.clipboard?.writeText(JSON.stringify(result)).then(() => say('Copied as JSON'), () => say('Could not copy'));
+  } catch (e) {
+    box.classList.remove('running');
+    say(e.message === 'cancelled' ? 'Cancelled' : `Stopped: ${e.message}`);
+    $('#benchClose').textContent = 'Close';
+  } finally {
+    G.benching = false; benchAbort = null;
+    $('#benchClose').onclick = () => { box.hidden = true; $('#menu').hidden = hidden.menu || G.inGame; $('#pause').hidden = hidden.pause; };
+  }
+}
+function benchTable(r) {
+  const esc = (v) => String(v).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
+  const sizes = [...new Set(r.views.map((v) => v.size))], names = [...new Set(r.views.map((v) => v.view))];
+  const costs = (v) => Object.entries(v.cost || {}).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, ms]) => `${k} ${ms}`).join(', ');
+  const full = r.views.some((v) => Object.keys(v.cost || {}).length);
+  let h = `<table><tr><th>View</th>${sizes.map((z) => `<th>${esc(z)}</th>`).join('')}${full ? '<th>Dearest passes</th>' : ''}</tr>`;
+  for (const n of names) {
+    const rows = r.views.filter((v) => v.view === n);
+    h += `<tr><td>${esc(n)}</td>${sizes.map((z) => { const v = rows.find((x) => x.size === z); return `<td>${v ? `${v.frame} ms` : '-'}</td>`; }).join('')}${full ? `<td>${esc(costs(rows[0]))}</td>` : ''}</tr>`;
+  }
+  h += '</table><table><tr><th>Step</th><th>Size</th><th>Frame</th></tr>';
+  for (const s of r.steps.rows) h += `<tr${r.steps.flat.includes(s.step) ? ' class="flat"' : ''}><td>${s.step} · ${esc(s.def)}</td><td>${esc(s.size)}</td><td>${s.frame} ms</td></tr>`;
+  return h + `</table>${r.steps.flat.length ? `<div class="note">Steps no cheaper than the one above: ${r.steps.flat.join(', ')}</div>` : ''}`;
+}
+$('#benchRun').addEventListener('click', () => runBenchSuite($('#benchKind').value));
+$('#benchClose').addEventListener('click', () => benchAbort?.abort());
+
+window.BF = { get governor() { return gov; },
+  // BF.telemetry: what this device sends the server (telemetry.js); .status(), .flush(), .off()
+  telemetry: { status: () => telemetry?.status() ?? { on: false }, flush: () => telemetry?.flush(), off() { try { localStorage.setItem('gl.telemetry', '0'); } catch { /* blocked */ } return telemetry ? telemetry.stop('turned off on this device') : 'telemetry off'; } }, get extras() { return extras; }, cpu(level) { if (level !== undefined) cpu.set(level); return cpu.level; }, reloadKeys: RELOAD_KEYS, boot: bootLog, prof: profile, get quality() { return autoSummary(); },
   // BF.env({ time: 12, rain: 0, cloud: 0.2 }): draw that time and weather over the server's (dev; BF.env() hands it back)
   env(o) { G.envOverride = o || null; return visEnv(); },
   // BF.report(): a performance report from this machine (bench.js), copied to the clipboard to send
   report(opts) {
     return runReport({ G, renderer, gov, cpuLevel: () => cpu.level, profile, setEnv: (o) => { G.envOverride = o || null; },
-      step: () => { renderer.setStep('high', 0); renderer.resize(); }, done: () => gov?.apply(gov.state) }, opts);
+      step: () => { renderer.setStep('high', 0); renderer.resize(); }, done: () => gov?.apply(gov.state) }, opts)
+      .then((report) => { telemetry?.bench({ source: 'console', kind: 'report', report }); return report; });
   },
   // BF.watch(): samples every 10 s while you play (fps, CPU per stage, GPU per pass, heap, what the world has gathered);
   // BF.watch.stop() ends it and copies the samples
@@ -4301,13 +4387,7 @@ window.BF = { get governor() { return gov; }, get extras() { return extras; }, c
     window.BF.watch.last = { ...w, running: true };
     return 'watching: play on, then BF.watch.stop()';
   }, { stop() { const w = window.BF.watch.last; if (!w?.running) return 'not watching'; w.running = false; return w.stop(); } }),
-  bench(opts) { return runBench({ G, map, renderer, done: () => gov?.apply(gov.state) }, opts); },
+  bench(opts) { return benchViewsHere(opts).then((rows) => { telemetry?.bench({ source: 'console', kind: 'views', ...benchContext(), views: rows }); return rows; }); },
   // BF.benchSteps(): what each of this device's GPU steps costs (quality-steps.js), and the steps that buy nothing
-  benchSteps(opts) {
-    const steps = GPU_STEPS[deviceClass()].steps;
-    return runStepBench({ G, map, renderer, steps, ...opts,
-      apply: ([scale, preset, relief]) => { renderer.maxScale = Math.max(...steps.map((x) => x[0])); renderer.absScale = scale; renderer.setStep(preset, relief); renderer.resize(); },
-      done: () => gov?.apply(gov.state),
-    }, opts);
-  }, G, net, input, hud, birds, chars: { get CHARS() { return CHARS; }, charRigs, charState, charFrame }, get renderer() { return renderer; }, get map() { return map; }, get fx() { return fx; }, previewDeath(killer = -1) { G.killer = killer; onSelfDeath(); G.deathPreview = 4.5 + DEATH_EXTRA; },
+  benchSteps(opts) { return benchStepsHere(opts).then((r) => { telemetry?.bench({ source: 'console', kind: 'steps', ...benchContext(), steps: r }); return r; }); }, G, net, input, hud, birds, chars: { get CHARS() { return CHARS; }, charRigs, charState, charFrame }, get renderer() { return renderer; }, get map() { return map; }, get fx() { return fx; }, previewDeath(killer = -1) { G.killer = killer; onSelfDeath(); G.deathPreview = 4.5 + DEATH_EXTRA; },
   previewMast(i = 0, dir = 3) { const t = map.towers[i]; if (!t) return 'no mast'; t.anim = { dir, t0: G.time, preview: true }; audio.mastSnap([t.x, t.y + 2, t.z]); return `falling for ${TOWER.fall} s`; } };   // previewDeath: play the death cam locally; previewMast: play a mast's fall and collapse (visual only)

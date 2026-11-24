@@ -1,0 +1,123 @@
+// Performance telemetry from every device that plays, sent outside the game protocol (plain HTTPS POSTs to
+// /api/telemetry, server/telemetry.js), so it can't disturb the game's socket and reaches the server even when the
+// socket is the problem. Every `every` seconds while the page is in view it takes a watch sample (bench.js: CPU per
+// stage, GPU per pass where the browser times it, the world, the governor) plus the frame-time distribution of the
+// window before it (from the frame loop: p50 / p95 / p99, hitches) and long tasks where the browser reports them;
+// batches go every `sendEvery` seconds and when the page is hidden or closed (sendBeacon). Anonymous: a random id per
+// page load, no player name. Off on this device with ?telemetry=0 (kept, gl.telemetry; ?telemetry=1 turns it back on)
+// or BF.telemetry.off(); benchmark results go as batches of their own (kind 'bench'), each sample says what the
+// player was doing (mode: play, deploy, title); off for everyone with TELEMETRY=0 on the server (it answers 404 and the client stops).
+import { watchSample } from './bench.js';
+
+const URL_ = '/api/telemetry', KEY = 'gl.telemetry', MAX_PENDING = 30, BIN_MAX = 200;   // frame-time bins of 1 ms, 0..199, and over
+
+export function telemetryWanted(search = location.search, storage = localStorage) {
+  const q = new URLSearchParams(search).get('telemetry');
+  try { if (q === '0') storage.setItem(KEY, '0'); else if (q === '1') storage.removeItem(KEY); } catch { /* blocked */ }
+  try { return storage.getItem(KEY) !== '0'; } catch { return true; }
+}
+
+// p-th percentile (0..1) of a histogram of whole milliseconds
+function pct(bins, n, p) {
+  const want = Math.ceil(n * p);
+  let c = 0;
+  for (let i = 0; i < bins.length; i++) { c += bins[i]; if (c >= want) return i; }
+  return bins.length;
+}
+
+export function startTelemetry(ctx, { every = 20, sendEvery = 60, seconds = 3 } = {}) {
+  const session = [...crypto.getRandomValues(new Uint8Array(8))].map((b) => b.toString(16).padStart(2, '0')).join('');
+  const t0 = performance.now();
+  const bins = new Uint16Array(BIN_MAX + 1);
+  let frames = 0, sumMs = 0, maxMs = 0, hitches = 0, pending = [], events = [], busy = false, stopped = false, sent = 0, lastSend = 0, failures = 0;
+  let longTasks = 0, longMs = 0;
+  try {
+    new PerformanceObserver((l) => { for (const e of l.getEntries()) { longTasks++; longMs += e.duration; } }).observe({ type: 'longtask', buffered: false });
+  } catch { /* Safari, Firefox: no long tasks */ }
+
+  const device = () => ({
+    ua: navigator.userAgent, gpu: ctx.gpuName(), cls: ctx.deviceClass(), dpr: devicePixelRatio, css: [innerWidth, innerHeight],
+    screen: [screen.width, screen.height], cores: navigator.hardwareConcurrency ?? null, memory: navigator.deviceMemory ?? null,
+    touch: navigator.maxTouchPoints || 0, standalone: matchMedia('(display-mode: standalone)').matches || !!navigator.standalone,
+    refreshMs: Math.round((ctx.gov()?.pacer?.vsync || 0) * 100) / 100, protocol: ctx.protocol,
+  });
+  const takeFrames = () => {
+    const out = frames ? { n: frames, fps: Math.round(frames * 10000 / sumMs) / 10, p50: pct(bins, frames, 0.5), p95: pct(bins, frames, 0.95), p99: pct(bins, frames, 0.99), max: Math.round(maxMs), hitches } : null;
+    bins.fill(0); frames = 0; sumMs = 0; maxMs = 0; hitches = 0;
+    return out;
+  };
+
+  const send = (beacon = false) => {
+    if (stopped || (!pending.length && !events.length)) return;
+    const batch = { session, kind: 'samples', t: Math.round((performance.now() - t0) / 1000), device: device(), samples: pending.splice(0, 40), events: events.splice(0, 40) };
+    if (!batch.events.length) delete batch.events;
+    const body = JSON.stringify(batch);
+    sent++; lastSend = performance.now();
+    if (beacon && navigator.sendBeacon?.(URL_, new Blob([body], { type: 'application/json' }))) return;
+    fetch(URL_, { method: 'POST', body, keepalive: body.length < 60000, headers: { 'Content-Type': 'application/json' } }).then((r) => {
+      if (r.status === 404) stop('the server has telemetry off');
+      else if (!r.ok && r.status !== 429 && r.status !== 400) throw new Error(r.status);
+      else failures = 0;
+    }).catch(() => {   // offline or the server restarting: keep them for the next batch (the newest, up to a limit)
+      if (++failures > 5) return;
+      pending.unshift(...batch.samples); pending = pending.slice(-MAX_PENDING);
+      if (batch.events) events.unshift(...batch.events);
+    });
+  };
+
+  const sample = async () => {
+    // not while hidden (no frames), and never over someone's own profiling or a benchmark (they share the profiler)
+    if (stopped || busy || document.hidden || !ctx.ready() || ctx.busy()) { takeFrames(); return; }
+    busy = true;
+    const r = ctx.renderer(), gpuWas = r.gpu.on;
+    if (!gpuWas && r.gpu.ext) { r.gpu.ms = {}; r.gpu.on = true; }   // (where the browser has the timer: not Safari)
+    const lt = longTasks, lm = longMs;
+    try {
+      const s = await watchSample(ctx.watch(), seconds);
+      pending.push({
+        t: Math.round((performance.now() - t0) / 1000), mode: ctx.mode(), ...s, frames: takeFrames(),
+        longTasks: longTasks - lt, longTaskMs: Math.round(longMs - lm), cpuLevel: ctx.cpuLevel(), preset: r.qualityName, relief: r.relief || 0,
+        net: ctx.net(), visible: document.visibilityState,
+      });
+      if (pending.length > MAX_PENDING) pending.shift();
+    } catch { /* a map change mid-sample: skip it */ }
+    finally { if (!gpuWas) r.gpu.on = false; busy = false; }
+    if (performance.now() - lastSend > sendEvery * 1000) send();
+  };
+
+  const timer = setInterval(sample, every * 1000);
+  const onHide = () => { if (document.visibilityState === 'hidden') send(true); };
+  addEventListener('visibilitychange', onHide);
+  addEventListener('pagehide', () => send(true));
+  function stop(why) {
+    stopped = true; clearInterval(timer); removeEventListener('visibilitychange', onHide);
+    return `telemetry off${why ? `: ${why}` : ''}`;
+  }
+
+  return {
+    // every drawn frame's interval (ms since the last drawn frame)
+    frame(ms) {
+      if (ms <= 0 || ms > 1000) return;   // (the first frame after a hidden page)
+      bins[Math.min(BIN_MAX, ms | 0)]++; frames++; sumMs += ms;
+      if (ms > maxMs) maxMs = ms;
+      if (ms > 50) hitches++;
+    },
+    // something worth knowing at once (graphics lost, a kick): sent straight away, a page may not survive it
+    event(kind, info = {}) {
+      if (stopped) return;
+      events.push({ t: Math.round((performance.now() - t0) / 1000), kind, ...info });
+      send(true);
+    },
+    // a benchmark's results (the title's Benchmark button, BF.bench / benchSteps / report): a batch of its own, kind
+    // 'bench', never mixed with the samples of play (which pause while a benchmark runs)
+    bench(result) {
+      if (stopped) return;
+      const body = JSON.stringify({ session, kind: 'bench', t: Math.round((performance.now() - t0) / 1000), device: device(), bench: result });
+      if (body.length > 60000) return;
+      fetch(URL_, { method: 'POST', body, keepalive: true, headers: { 'Content-Type': 'application/json' } }).catch(() => {});
+    },
+    status: () => ({ on: !stopped, session, pending: pending.length, sent, every, sendEvery }),
+    flush: () => send(),
+    stop,
+  };
+}

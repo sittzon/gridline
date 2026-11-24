@@ -15,6 +15,7 @@ import { TICK_RATE, botSkillName } from '../shared/constants.js';
 import { AUTHORED_LEVELS, parseLevelKey, isSavedMap } from '../shared/levels.js';
 import { loadSavedMaps, readSavedMap, savedMapsIn, MAPS_DIR } from './library.js';
 import { presetWord } from '../shared/biomes.js';
+import { createTelemetry } from './telemetry.js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const env = process.env;
@@ -72,6 +73,14 @@ const statics = createStaticHost({
   mounts: [...['core', 'wire', 'client', 'input', 'audio', 'assets', 'devtools', 'gfx', 'quality'].map((d) => [`/engine/${d}/`, join(ROOT, 'engine', d)]), ['/shared/', join(ROOT, 'shared')], ['/', join(ROOT, 'public')]],
   dev: DEV, headers: SECURITY_HEADERS, log,
   sw: { name: 'gridline', lazy: ['/models/'], bypass: ['/ws', '/api', '/healthz', '/maps/'] },   // the model files download when the game asks for them; maps are the network's and the HTTP cache's
+});
+
+// performance samples and benchmark results from players' devices (public/js/telemetry.js), outside the game protocol:
+// one JSON line per batch in telemetry/<day>.jsonl (TELEMETRY=0 turns it off, TELEMETRY_DIR moves it; npm run telemetry)
+const telemetry = createTelemetry({
+  dir: env.TELEMETRY_DIR || join(ROOT, 'telemetry'), enabled: env.TELEMETRY !== '0', log,
+  level: () => ({ key: game.map.level, name: game.map.name, humans: game.humans(), players: game.players.size }),
+  ipOf: (req) => (TRUST_PROXY && String(req.headers['x-forwarded-for'] || '').split(',')[0].trim()) || req.socket.remoteAddress || '',
 });
 
 function adminCommand(c) {
@@ -152,6 +161,7 @@ function handleRequest(req, res) {
   }
   // admin commands from tools/commander.js (loopback, the secret, never from a browser: engine/server/http.js)
   if (pathname === '/api/admin') return adminRoute(req, res, { ...admin, handle: adminCommand });
+  if (pathname === '/api/telemetry') return telemetry.route(req, res);
   if (pathname === '/api/status') return sendJson(res, 200, game.info(), SECURITY_HEADERS);
   if (pathname.startsWith('/maps/')) return game.maps.serve(req, res, pathname, SECURITY_HEADERS);   // the map it built (server/maps.js)
   statics.serve(req, res, pathname);

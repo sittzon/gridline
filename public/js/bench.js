@@ -84,16 +84,17 @@ export async function runBench({ G, map, renderer, done }, opts = {}) {
   const sizes = opts.sizes || [[1920, 1080], [960, 540]], frames = opts.frames || 40, warm = opts.warm || 15;
   const passes = opts.passes || BENCH_PASSES;
   const all = benchViews(map), views = opts.views ? all.filter((v) => opts.views.includes(v.name)) : all;
-  if (!G.inGame) throw new Error('deploy first: the benchmark renders the in-game view');
+  if (!G.inGame && !opts.title) throw new Error('deploy first: the benchmark renders the in-game view');   // (title: the title screen's live view, run from its Benchmark button)
   const BF = window.BF, saved = { cam: BF.camOverride, size: renderer.benchSize };
   // Round-robin: frame i renders configuration i % n (0 = everything on, k = pass k off), so slow drift (clocks,
   // heat, the display) lands on every configuration alike instead of on whichever block ran at the time. The cycle
   // length is kept odd so work done every other frame (shadows) is spread over all of them too.
-  const measure = (configs) => new Promise((resolve) => {
+  const measure = (configs) => new Promise((resolve, reject) => {
     const n = configs.length + (configs.length % 2 ? 0 : 1), samples = configs.map(() => []), cpu = [];
     let i = -warm, last = null;
     renderer.skip = {};
     G.benchHook = (ms) => {
+      if (opts.signal?.aborted) { G.benchHook = null; renderer.skip = {}; return reject(new Error('cancelled')); }
       if (i >= 0 && last !== null && last < configs.length) samples[last].push(ms);
       if (i >= 0 && last === 0) cpu.push(renderer.benchCpuMs);
       if (last === 0) counts = { draws: renderer.stats.draws, tris: renderer.stats.tris };   // as drawn with everything on
@@ -137,9 +138,9 @@ export async function runBench({ G, map, renderer, done }, opts = {}) {
 // reallocate are given their warm-up frames like any other.
 export async function runStepBench({ G, map, renderer, steps, apply, done }, opts = {}) {
   const frames = opts.frames || 30, warm = opts.warm || 20;
-  if (!G.inGame) throw new Error('deploy first: the benchmark renders the in-game view');
+  if (!G.inGame && !opts.title) throw new Error('deploy first: the benchmark renders the in-game view');   // (title: the title screen's live view, run from its Benchmark button)
   const BF = window.BF, saved = { cam: BF.camOverride }, all = benchViews(map), view = all.find((v) => v.name === (opts.view || 'town')) || all[0];
-  const time = () => new Promise((resolve) => { const t = []; let i = -warm; G.benchHook = (ms) => { if (i++ >= 0) t.push(ms); if (t.length >= frames) { G.benchHook = null; resolve(mean80(t)); } }; });
+  const time = () => new Promise((resolve, reject) => { const t = []; let i = -warm; G.benchHook = (ms) => { if (opts.signal?.aborted) { G.benchHook = null; return reject(new Error('cancelled')); } if (i++ >= 0) t.push(ms); if (t.length >= frames) { G.benchHook = null; resolve(mean80(t)); } }; });
   const rows = [];
   renderer.benchSync = true; BF.camOverride = view.cam;
   try {
@@ -231,7 +232,26 @@ export async function runReport({ G, renderer, gov, cpuLevel, profile, setEnv, s
 // trustworthy on Windows, not on Macs, where ANGLE/Metal misreads it), the JS heap and what the world has gathered (particles, debris, decals,
 // destroyed blocks, soldiers, vehicles), with the round and the governor's state. For a slowdown that builds over
 // minutes: which of these grows with it. stop() copies the samples as JSON to the clipboard where the page may.
-export function runWatch({ G, renderer, gov, fx, map, profile, quality }, { every = 10 } = {}) {
+// one watch sample: `seconds` of BF.prof as played, with the GPU per pass (if the timer is on), heap, world and state
+// (also what telemetry.js sends)
+export async function watchSample({ G, renderer, gov, fx, profile, quality }, seconds = 3) {
+  const p = await profile(seconds), cpu = Object.entries(p.msPerFrame);
+  const gpu = Object.entries(renderer.gpu.ms || {}).sort((a, b) => b[1] - a[1]);
+  return {
+    fps: r2(p.frames / seconds), inGame: !!G.inGame, alive: !!G.alive,
+    round: G.round, tickets: [...G.tickets], hour: r2(G.env.time), rain: r2(G.env.rain),
+    cpuMs: r2(cpu.reduce((a, [, v]) => a + v, 0)), cpuTop: cpu.slice(0, 5).map(([k, v]) => `${k} ${v}`).join(', '), cpuWorst: p.worstFrame,
+    gpuMs: gpu.length ? r2(gpu.reduce((a, [, v]) => a + v, 0)) : null, gpuTop: gpu.slice(0, 6).map(([k, v]) => `${k} ${r2(v)}`).join(', '),
+    heapMB: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1e6) : null,
+    size: `${renderer.w}x${renderer.h}`, quality: quality(), gov: gov && { fps: r2(gov.fps), gpu: gov.g, cpu: gov.c, why: gov.why },
+    world: { particles: fx.count, debris: fx.debris?.length ?? 0, decals: renderer.decals?.count ?? 0, splats: renderer.splatCount ?? 0,
+      destroyed: G.visAlive ? G.visAlive.reduce((a, v) => a + (v ? 0 : 1), 0) : 0, falling: renderer.falling?.size ?? 0,
+      soldiers: G.remote.size, vehicles: G.vehicles.size, events: G.events?.length ?? G.events?.queue?.length ?? null, lights: renderer.numLights, staticBoxes: renderer.staticBoxesView?.count ?? 0 },
+    msPerFrame: p.msPerFrame,
+  };
+}
+
+export function runWatch({ G, renderer, gov, fx, profile, quality }, { every = 10 } = {}) {
   const samples = [], t0 = performance.now(), gpuWas = renderer.gpu.on;
   renderer.gpu.on = true;
   let busy = false;
@@ -239,19 +259,7 @@ export function runWatch({ G, renderer, gov, fx, map, profile, quality }, { ever
     if (busy || document.hidden) return;
     busy = true;
     try {
-      const p = await profile(3), cpu = Object.entries(p.msPerFrame);
-      const gpu = Object.entries(renderer.gpu.ms || {}).sort((a, b) => b[1] - a[1]);
-      samples.push({
-        t: Math.round((performance.now() - t0) / 1000), fps: r2(p.frames / 3), inGame: !!G.inGame, alive: !!G.alive,
-        round: G.round, tickets: [...G.tickets], hour: r2(G.env.time), rain: r2(G.env.rain),
-        cpuMs: r2(cpu.reduce((a, [, v]) => a + v, 0)), cpuTop: cpu.slice(0, 5).map(([k, v]) => `${k} ${v}`).join(', '), cpuWorst: p.worstFrame,
-        gpuMs: gpu.length ? r2(gpu.reduce((a, [, v]) => a + v, 0)) : null, gpuTop: gpu.slice(0, 6).map(([k, v]) => `${k} ${r2(v)}`).join(', '),
-        heapMB: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1e6) : null,
-        size: `${renderer.w}x${renderer.h}`, quality: quality(), gov: gov && { fps: r2(gov.fps), gpu: gov.g, cpu: gov.c, why: gov.why },
-        world: { particles: fx.count, debris: fx.debris?.length ?? 0, decals: renderer.decals?.count ?? 0, splats: renderer.splatCount ?? 0,
-          destroyed: G.visAlive ? G.visAlive.reduce((a, v) => a + (v ? 0 : 1), 0) : 0, falling: renderer.falling?.size ?? 0,
-          soldiers: G.remote.size, vehicles: G.vehicles.size, events: G.events?.length ?? G.events?.queue?.length ?? null, lights: renderer.numLights, staticBoxes: renderer.staticBoxesView?.count ?? 0 },
-      });
+      samples.push({ t: Math.round((performance.now() - t0) / 1000), ...await watchSample({ G, renderer, gov, fx, profile, quality }, 3) });
       const s = samples.at(-1);
       console.log(`BF.watch ${s.t}s: ${s.fps} fps, cpu ${s.cpuMs} ms (${s.cpuTop}), gpu ${s.gpuMs ?? '-'} ms (${s.gpuTop}), heap ${s.heapMB} MB`);
     } finally { busy = false; }

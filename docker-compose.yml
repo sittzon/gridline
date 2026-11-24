@@ -17,9 +17,14 @@ services:
       # TRUST_PROXY: "1"    # set when behind a reverse proxy (uses X-Forwarded-For)
       # ALLOWED_ORIGINS: "https://gridline.example.com"
     read_only: true
+    volumes:
+      - telemetry:/app/telemetry   # device performance samples (server/telemetry.js; TELEMETRY: "0" turns them off)
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     deploy:
       resources:
         limits:
           memory: 256M
+
+volumes:
+  telemetry:

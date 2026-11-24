@@ -77,6 +77,7 @@
   <div id="padShield"></div>
   <div id="rotate">TURN YOUR PHONE<br>TO LANDSCAPE</div>
   <div id="fatal" hidden><div class="panel reg small"><h2>GRAPHICS</h2><p></p><button id="fatalReload" class="primary">RELOAD</button></div></div>
+  <div id="benchBox" hidden><div class="panel reg small"><h2>BENCHMARK</h2><p id="benchMsg"></p><div id="benchOut"></div><div class="benchBtns"><button id="benchCopy" class="ghost" hidden>Copy results</button><button id="benchClose" class="primary">Cancel</button></div></div></div>
   <div id="unlockHint" hidden>Click to resume · <b>P</b> menu</div>
   <div id="pause" hidden>
     <div class="panel reg small">
@@ -117,6 +118,8 @@
           <select id="prefer"><option value="balanced">Balance</option><option value="smooth">Smoothness</option><option value="sharp">Sharpness</option><option value="battery">Battery</option></select>
         </label>
         <div id="autoInfo" class="note"></div>
+        <div class="benchRow"><select id="benchKind" aria-label="Benchmark"><option value="quick">Benchmark · quick (~1 min)</option><option value="full">Benchmark · full (~5 min)</option></select><button id="benchRun" class="ghost">Run</button></div>
+        <div id="benchNote" class="note"></div>
         <label>Field of view <input id="fov" type="range" min="60" max="100" step="1"></label>
         <label class="row" id="fsRow"><input id="fullscreen" type="checkbox"> Fullscreen (again on every Deploy)</label>
         <div class="sect">Controls</div>

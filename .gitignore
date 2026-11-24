@@ -3,3 +3,4 @@ screenshots
 .DS_Store
 .admin-token
 tools/sound/out
+telemetry
