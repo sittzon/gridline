@@ -19,6 +19,7 @@ export class AudioCore {
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC && !offlineCtx) { this.enabled = false; return; }
     const ctx = this.ctx = offlineCtx || new AC({ latencyHint: 'interactive' });
+    this._levelSet = false;   // (a new context: its listener is set level again)
     this.offline = !!offlineCtx;
     this.master = ctx.createGain(); this.master.gain.value = this.volume;
     const comp = ctx.createDynamicsCompressor();
@@ -84,8 +85,8 @@ export class AudioCore {
     const fx = -Math.sin(yaw), fz = -Math.cos(yaw);
     if (L.positionX) {
       L.positionX.setValueAtTime(x, t); L.positionY.setValueAtTime(y, t); L.positionZ.setValueAtTime(z, t);
-      L.forwardX.setValueAtTime(fx, t); L.forwardY.setValueAtTime(0, t); L.forwardZ.setValueAtTime(fz, t);
-      L.upX.setValueAtTime(0, t); L.upY.setValueAtTime(1, t); L.upZ.setValueAtTime(0, t);
+      L.forwardX.setValueAtTime(fx, t); L.forwardZ.setValueAtTime(fz, t);
+      if (!this._levelSet) { this._levelSet = true; L.forwardY.setValueAtTime(0, t); L.upX.setValueAtTime(0, t); L.upY.setValueAtTime(1, t); L.upZ.setValueAtTime(0, t); }   // (level and upright: once, not every frame)
     } else { L.setPosition(x, y, z); L.setOrientation(fx, 0, fz, 0, 1, 0); }
   }
 

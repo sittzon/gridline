@@ -278,7 +278,7 @@ export class Audio extends AudioCore {
     const lfo = ctx.createOscillator(); lfo.frequency.value = 0.09;
     const lg = ctx.createGain(); lg.gain.value = 120;
     lfo.connect(lg).connect(f.frequency); lfo.start();
-    this.wind = { f, g };
+    this.wind = { f, g }; this._wxWind = undefined;   // (new nodes: setWeather sets them whatever it set before)
     // rain
     const rs = ctx.createBufferSource(); rs.buffer = this.noise; rs.loop = true;
     const rf = ctx.createBiquadFilter(); rf.type = 'lowpass'; rf.frequency.value = 3500;
@@ -399,6 +399,9 @@ export class Audio extends AudioCore {
     if (!this.wind) return;
     const t = this.ctx.currentTime;
     if (this._live()) { this._ambientTick(Math.min(0.2, t - (this._ambT ?? t)), windSpeed, rain, indoor, hour); this._ambT = t; }
+    // (the targets only when they change: wind steps a few times a minute, rain and indoors now and then)
+    if (windSpeed === this._wxWind && rain === this._wxRain && indoor === this._wxIn) return;
+    this._wxWind = windSpeed; this._wxRain = rain; this._wxIn = indoor;
     this.wind.g.gain.setTargetAtTime(0.025 + Math.min(25, windSpeed) * 0.009, t, 0.5);
     this.wind.f.frequency.setTargetAtTime(220 + windSpeed * 35, t, 0.5);
     this.rainNode.rg.gain.setTargetAtTime(rain * 0.32, t, 0.5);
@@ -588,6 +591,8 @@ export class Audio extends AudioCore {
   // tyres sliding over dirt (jeep handbrake turns): one positional voice for the loudest slide nearby; level 0..1
   skid(pos, level) {
     if (!this._live() || !this.master) return;
+    if (level <= 0 && this._skidQuiet) return;   // (asked every frame; nothing to change while nothing skids)
+    this._skidQuiet = level <= 0;
     const ctx = this.ctx, t = ctx.currentTime;
     if (!this.skidNode) {
       const src = ctx.createBufferSource(); src.buffer = this.noise; src.loop = true;

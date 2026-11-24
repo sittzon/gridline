@@ -1,5 +1,6 @@
 // HUD: DOM widgets + 2D canvas overlays (flag markers, name tags, damage arcs, minimap, deploy map).
 import { biome } from '/shared/biomes.js';
+import { cssSize } from './layout.js';
 import { WATER_LEVEL } from '/shared/map.js';
 import { toWorldX, toWorldZ } from '/shared/frames.js';
 // the current level's size and grid (levels can differ in size; set by buildMapImage)
@@ -337,7 +338,7 @@ export class Hud {
   drawOverlay(g, renderer) {
     const cv = this.el.overlay, ctx = this.overlayCtx;
     const dpr = Math.min(devicePixelRatio || 1, 2);
-    const W = cv.clientWidth, H = cv.clientHeight;
+    const cs = cssSize(cv), W = cs.w, H = cs.h;   // (not cv.clientWidth: a layout in the middle of the frame)
     if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, W, H);
@@ -475,7 +476,7 @@ export class Hud {
   drawBigMap(g) {
     const el = this.el.bigmap; if (!el || el.hidden || !this.mapImg) return;
     const cv = el.querySelector('canvas'), dpr = Math.min(2, devicePixelRatio || 1);
-    const W = Math.round(cv.clientWidth * dpr);
+    const W = Math.round(cssSize(cv).w * dpr);
     if (cv.width !== W) { cv.width = cv.height = W; }
     // the whole battlefield, north up, on a square sheet (bigRange() metres across, centred on the map's middle)
     const R = bigRange(), cx0 = 0, cz0 = 0;
@@ -636,7 +637,7 @@ export class Hud {
   // markers projected over the live overhead view of the battlefield (main.js frames it with overheadCam)
   drawDeploy(g, renderer) {
     const cv = this.el.deployMap, ctx = this.deployCtx;
-    const dpr = Math.min(2, devicePixelRatio || 1), W = cv.clientWidth, H = cv.clientHeight;
+    const dpr = Math.min(2, devicePixelRatio || 1), cs = cssSize(cv), W = cs.w, H = cs.h;
     if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, W, H);

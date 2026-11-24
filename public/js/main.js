@@ -3,10 +3,11 @@ import { Renderer, startShaders, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_L
 import { Effects } from './particles.js';
 import { loadMeshes } from '/engine/assets/meshes.js';
 import { RELOAD_KEYS, ShapeWriter, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh } from './models.js';
-import { loadCharacters, Rig, animate, armIK, writePalette, bonePos, WHEEL_GRIP } from './characters.js';
+import { loadCharacters, Rig, animate, armIK, writePalette, bonePos, boneMat, WHEEL_GRIP } from './characters.js';
 import { Audio } from './audio.js';
 import { houseDetail } from './houses.js';
 import { runBench, runStepBench, runReport, runWatch } from './bench.js';
+import { cssSize } from './layout.js';
 import { Input, CONTROLS } from './input.js';
 import { Net } from './net.js';
 import { InputQueue, absorbError, decayError } from '/engine/client/predict.js';
@@ -153,12 +154,12 @@ async function streamDetail() {
     CHARS = characters;
   } catch (error) { console.warn('Optional battlefield models unavailable', error); }
 }
-const charState = new Map(), charRigs = {};
+const charState = new Map(), charRigs = {}, soldierArgs = new WeakMap();
 const aimM = mat4.create();
 function drawSoldier(p, key) {
   if (!CHARS || charFrame.rows >= 63 || window.BF?.primitiveSoldiers) return writeSoldier(dyn, p);   // row 63: first-person arms
-  const cname = (CLASS_NAMES[p.cls ?? 0] || 'RIFLEMAN').toLowerCase();
-  const def = CHARS.classes[cname] || CHARS.classes.rifleman || Object.values(CHARS.classes)[0];
+  const cls = p.cls ?? 0;
+  const def = classDefs[cls] || (classDefs[cls] = CHARS.classes[(CLASS_NAMES[cls] || 'RIFLEMAN').toLowerCase()] || CHARS.classes.rifleman || Object.values(CHARS.classes)[0]);
   const rig = charRigs[def.name] || (charRigs[def.name] = new Rig(def, CHARS));
   let st = charState.get(key);
   if (!st) { st = {}; charState.set(key, st); }
@@ -176,23 +177,24 @@ function drawSoldier(p, key) {
   if (iv === 0 && seen && dist < cpu.c.anim.near) charFrame.fullRate++;
   const dtF = G.frameDt || 0.016;
   st.dtAcc = (st.dtAcc || 0) + dtF;
-  const state = `${def.name}|${dead >= 0.5}|${!!p.seated}|${!!p.wheel}|${p.weapon || 0}`;
+  const state = (dead >= 0.5 ? 1 : 0) | (p.seated ? 2 : 0) | (p.wheel ? 4 : 0) | ((p.weapon || 0) << 3);   // (with the class: st.def)
   st.due ??= G.time + ((charState.size * 0.37) % 1) * iv;   // (staggered: each soldier's first update somewhere in its interval)
-  const fresh = !st.pal || st.state !== state || iv === 0 || G.time >= st.due - 0.002;
+  const fresh = !st.pal || st.state !== state || st.def !== def || iv === 0 || G.time >= st.due - 0.002;
   if (!fresh) { carryPose(p, st, rig, def, dist); return; }
   st.due = G.time + iv;
-  st.state = state;
+  st.state = state; st.def = def;
   const animDt = st.dtAcc; st.dtAcc = 0;
   const recoil = p.shotAt ? Math.max(0, 1 - (G.time - p.shotAt) / 0.14) ** 2 : 0;   // a kick on every shot, gone in a few frames
-  animate(rig, {
-    x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch || 0, speed: p.speed || 0, vx: p.vx || 0, vz: p.vz || 0, vy: p.vy || 0,
-    crouch: p.crouch, prone: p.prone, ads: p.ads && !p.reload, sprint: p.sprint || (p.speed || 0) > 6.6, dead, seated: p.seated, airborne: ((p.vy || 0) > 2.6 || (p.vy || 0) < -3.2) && !p.seated,
-    drive: !!p.wheel && !!p.seated, recoil, deathVar: typeof p.id === 'number' ? (p.id + Math.floor((p.deadAt || 0) * 7)) % 3 : undefined, face: p.face,
-  }, st, animDt);
+  const A = animArgs;   // (one object for every soldier, every field set each time: animate keeps none of it)
+  A.x = p.x; A.y = p.y; A.z = p.z; A.yaw = p.yaw; A.pitch = p.pitch || 0; A.speed = p.speed || 0; A.vx = p.vx || 0; A.vz = p.vz || 0; A.vy = p.vy || 0;
+  A.crouch = p.crouch; A.prone = p.prone; A.ads = p.ads && !p.reload; A.sprint = p.sprint || (p.speed || 0) > 6.6; A.dead = dead; A.seated = p.seated;
+  A.airborne = ((p.vy || 0) > 2.6 || (p.vy || 0) < -3.2) && !p.seated; A.drive = !!p.wheel && !!p.seated; A.recoil = recoil;
+  A.deathVar = typeof p.id === 'number' ? (p.id + Math.floor((p.deadAt || 0) * 7)) % 3 : undefined; A.face = p.face;
+  animate(rig, A, st, animDt);
   if (p.wheel && dead < 0.5) armIK(rig, p.wheel.m, p.wheel.m, p.wheel.r, p.wheel.l, WHEEL_GRIP);   // driving: both hands on the wheel, rifle stowed
   else if (dead < 0.5) {
     // weapon on an aim frame between the shoulders; arms reach it by IK
-    const L = bonePos(rig, 'upperarm_l'), R = bonePos(rig, 'upperarm_r');
+    const Lm = boneMat(rig, 'upperarm_l'), Rm = boneMat(rig, 'upperarm_r'), mx = (Lm[12] + Rm[12]) / 2, my = (Lm[13] + Rm[13]) / 2, mz = (Lm[14] + Rm[14]) / 2;
     const run = (p.sprint || (p.speed || 0) > 6.6) && !p.ads ? 1 : 0;
     st.runT = (st.runT || 0) + (run - (st.runT || 0)) * Math.min(1, animDt * 8);
     // a rifle reload plays out in full (reloadPose): timed from when this soldier's reload flag came on
@@ -200,14 +202,13 @@ function drawSoldier(p, key) {
     if (p.reload && (p.weapon || 0) === 0) { if (!st.reloadT0) st.reloadT0 = G.time; reloadP = clamp((G.time - st.reloadT0) / WEAPONS[0].reload, 0, 1); } else st.reloadT0 = 0;
     if (p.reloadAt !== undefined) reloadP = p.reloadAt;   // dev (BF.debugSoldiers): a reload frozen at that point
     const reloadDip = reloadP >= 0 ? 0.3 : p.reload ? 0.5 : 0;
-    if (p.seated) mat4.compose(aimM, (L[0] + R[0]) / 2 + Math.cos(p.yaw) * 0.06, (L[1] + R[1]) / 2 - 0.36, (L[2] + R[2]) / 2 - Math.sin(p.yaw) * 0.06, p.yaw + 0.3, 1.05, 0.15, 1, 1, 1);   // riding: rifle upright between the knees
+    if (p.seated) mat4.compose(aimM, mx + Math.cos(p.yaw) * 0.06, my - 0.36, mz - Math.sin(p.yaw) * 0.06, p.yaw + 0.3, 1.05, 0.15, 1, 1, 1);   // riding: rifle upright between the knees
     else {
       const kb = recoil * 0.035, sy = Math.sin(p.yaw), cy = Math.cos(p.yaw);
-      mat4.compose(aimM, (L[0] + R[0]) / 2 + sy * kb, (L[1] + R[1]) / 2 + 0.035, (L[2] + R[2]) / 2 + cy * kb, p.yaw + st.runT * 0.45, (p.pitch || 0) - reloadDip - st.runT * 0.75 + recoil * 0.03, 0, 1, 1, 1);
+      mat4.compose(aimM, mx + sy * kb, my + 0.035, mz + cy * kb, p.yaw + st.runT * 0.45, (p.pitch || 0) - reloadDip - st.runT * 0.75 + recoil * 0.03, 0, 1, 1, 1);
     }
-    const ce = G.camEye || [p.x, p.y, p.z];
-    const ww = writerFor(p.x, p.y + 1, p.z, 1.2), wd = Math.hypot(p.x - ce[0], p.y - ce[1], p.z - ce[2]);
-    const hw = writeHeldWeapon(ww || dynShadow, aimM, { ...p, reloadP, far: !ww || ww === dynShadow || wd > 30, mid: wd > 9 });
+    const ww = writerFor(p.x, p.y + 1, p.z, 1.2);
+    const hw = writeHeldWeapon(ww || dynShadow, aimM, heldArgs(p, reloadP, !ww || ww === dynShadow || dist > 30, dist > 9));
     armIK(rig, hw.grip, hw.fore, hw.wristR, hw.wristL);
     (st.aim ||= new Float32Array(16)).set(aimM); st.armed = true;
   } else st.armed = false;
@@ -216,10 +217,9 @@ function drawSoldier(p, key) {
     for (const W of rig.world) far = Math.max(far, Math.hypot(W[12] - p.x, W[13] - p.y, W[14] - p.z));
     if (far > 2.6) (window.BF.charWarn ||= []).push({ key, far: +far.toFixed(2), speed: p.speed, crouch: p.crouch, prone: p.prone, dead, seated: p.seated, vy: p.vy });
   }
-  writePalette(rig, charFrame.palette, charFrame.rows * CHARS.nb * 12);
-  { const o = charFrame.rows * CHARS.nb * 12, len = CHARS.nb * 12;   // kept for the frames in between
-    (st.pal && st.pal.length === len ? st.pal : (st.pal = new Float32Array(len))).set(charFrame.palette.subarray(o, o + len));
-    st.at = [p.x, p.y, p.z]; }
+  { const len = CHARS.nb * 12, pal = st.pal && st.pal.length === len ? st.pal : (st.pal = new Float32Array(len));   // kept for the frames in between
+    writePalette(rig, pal, 0); charFrame.palette.set(pal, charFrame.rows * len);
+    const at = (st.at ||= [0, 0, 0]); at[0] = p.x; at[1] = p.y; at[2] = p.z; }
   pushSoldierRow(p, def, dist);
 }
 // a frame between full updates: the last skinning palette and weapon frame, moved by how far the soldier has gone
@@ -230,19 +230,23 @@ function carryPose(p, st, rig, def, dist) {
   if (st.armed && p.weapon !== undefined) {
     const m = carryAim; m.set(st.aim); m[12] += dx; m[13] += dy; m[14] += dz;
     const ww = writerFor(p.x, p.y + 1, p.z, 1.2);
-    writeHeldWeapon(ww || dynShadow, m, { ...p, far: !ww || ww === dynShadow || dist > 30, mid: dist > 9 });
+    writeHeldWeapon(ww || dynShadow, m, heldArgs(p, -1, !ww || ww === dynShadow || dist > 30, dist > 9));   // (no reload pose between full updates, as before)
   }
   pushSoldierRow(p, def, dist);
 }
-const carryAim = new Float32Array(16);
+const carryAim = new Float32Array(16), rowPool = [], classDefs = [], animArgs = {}, heldArg = {};
+// writeHeldWeapon's few inputs, in one object reused (it keeps none of it)
+function heldArgs(p, reloadP, far, mid) { const h = heldArg; h.weapon = p.weapon; h.stabT = p.stabT; h.reload = p.reload; h.reloadP = reloadP; h.far = far; h.mid = mid; return h; }
 function pushSoldierRow(p, def, d) {
   // full detail only for the few soldiers right in front of the camera; the low preset never uses it
-  const k = cpu.c.lodK;
-  let lod = d < 7 * k ? 0 : d < (viewQuality() === 'high' ? 34 : 24) * k ? 1 : 2;
-  if (lod === 0 && (viewQuality() === 'low' || charFrame.full >= 2)) lod = 1;
+  const k = cpu.c.lodK, vq = viewQuality();
+  let lod = d < 7 * k ? 0 : d < (vq === 'high' ? 34 : 24) * k ? 1 : 2;
+  if (lod === 0 && (vq === 'low' || charFrame.full >= 2)) lod = 1;
   if (lod === 0) charFrame.full++;
   if (window.BF?.forceLod != null) lod = window.BF.forceLod;
-  charFrame.list.push({ cls: def.name, lod, row: charFrame.rows, team: p.team || 0, x: p.x, y: p.y, z: p.z });
+  const e = rowPool[charFrame.list.length] || (rowPool[charFrame.list.length] = {});   // (the renderer reads the list this frame)
+  e.cls = def.name; e.lod = lod; e.row = charFrame.rows; e.team = p.team || 0; e.x = p.x; e.y = p.y; e.z = p.z;
+  charFrame.list.push(e);
   charFrame.rows++;
 }
 // vehicle mesh detail by distance (0 full, 1 mid, 2 far); the low preset steps down sooner
@@ -344,6 +348,11 @@ for (const id of Object.keys(SAVE)) $('#' + id).addEventListener('change', () =>
 const envPhys = () => ({ wet: G.env.wet });
 // what is drawn: the server's environment, or BF.env({ time, rain, cloud, wet }) over it (dev: compare night and storm
 // with a clear day on the same views; physics keeps the server's wetness)
+// What the HUD is handed each frame: the game state with a few extras over it. A copy of G ({ ...G, ... }: well over
+// a hundred fields) was made 3-5 times a frame; a view per call has G as its prototype, so reads fall through to the
+// live state and only the extras are set (the HUD keeps none of it). One view per call: their extras differ.
+const hudViews = {};
+function hudView(name, extras) { return Object.assign(hudViews[name] ||= Object.create(G), extras); }
 const visEnv = () => (G.envOverride ? { ...G.env, ...G.envOverride } : G.env);
 
 // ---------------- networking ----------------
@@ -547,7 +556,7 @@ function battleAmbience(eye, dt) {
 const heatU = new Float32Array(24), shockU = new Float32Array(12), projTmp = { x: 0, y: 0, d: 0 };
 function screenFx(eye, fov, dt) {
   heatU.fill(0); shockU.fill(0);
-  const W = renderer.canvas.clientWidth || 1, H = renderer.canvas.clientHeight || 1, tf = 2 * Math.tan(fov / 2);
+  const cs = cssSize(renderer.canvas), W = cs.w || 1, H = cs.h || 1, tf = 2 * Math.tan(fov / 2);
   const toScreen = (x, y, z) => renderer.project(x, y, z, projTmp) ? [projTmp.x / W, 1 - projTmp.y / H, projTmp.d] : null;
   // heat sources: burning plumes, burning vehicles, fresh blasts, running tank engines; nearest few win
   const src = [];
@@ -2673,7 +2682,9 @@ function frame(now) {
     // helicopter) drops to whatever is below it here, client-side
     let by = p.y;
     if (!p.alive) { by = fallingBody(p, dt); } else p.body = null;
-    drawSoldier({ ...p, y: by, dead, cls: ro ? ro.cls : 0, far: Math.hypot(p.x - eye[0], p.z - eye[2]) > 55 }, p.id);
+    const a = soldierArgs.get(p) || (soldierArgs.set(p, {}), soldierArgs.get(p));   // (each player's own: no field carried over from another)
+    Object.assign(a, p); a.y = by; a.dead = dead; a.cls = ro ? ro.cls : 0; a.far = Math.hypot(p.x - eye[0], p.z - eye[2]) > 55;
+    drawSoldier(a, p.id);
   }
   // dev hook: BF.debugSoldiers / BF.debugVehicles render posed models (used for model work)
   if (window.BF?.debugSoldiers) window.BF.debugSoldiers.forEach((d, i) => drawSoldier(d, 'dbg' + i));
@@ -2754,9 +2765,13 @@ function frame(now) {
   }
   if (G.lampsOn) for (const l of map.lamps) {
     if (!G.visAlive[l.boxId]) continue;   // (goes dark as the post goes down, as this client sees it)
-    const at = lampHead(l), L = LAMP_LIGHT[l.kind];
-    const k = l.size ? clamp(Math.sqrt(l.size / 20), 0.7, 1.6) : 1;   // a room's light fills the room: reach and brightness with its size (20 m2 = 1)
-    lights.push({ x: at[0], y: at[1] - 0.15, z: at[2], r: L[0] * k, cr: 1, cg: L[2], cb: L[3], i: L[1] * Math.sqrt(k) });
+    let o = l._light;   // (a standing lamp's light never moves: made once, its strength reset each frame - the fade below scales it)
+    if (!o) {
+      const at = lampHead(l), L = LAMP_LIGHT[l.kind];
+      const k = l.size ? clamp(Math.sqrt(l.size / 20), 0.7, 1.6) : 1;   // a room's light fills the room: reach and brightness with its size (20 m2 = 1)
+      o = l._light = { x: at[0], y: at[1] - 0.15, z: at[2], r: L[0] * k, cr: 1, cg: L[2], cb: L[3], i: 0, i0: L[1] * Math.sqrt(k) };
+    }
+    o.i = o.i0; lights.push(o);
   }
   // 12 light slots: kept lights (the flashlight), up to 4 short-lived ones (muzzle flashes, blasts) and a fixed budget
   // of the nearest lamps. The lamp budget never shrinks when a gun fires, and lamps fade out as they near the edge
@@ -2829,17 +2844,17 @@ function frame(now) {
   }
   const prompt = promptText(s, inVeh);
   input.useTarget = prompt.some((a) => a.key === 'E');   // (a pad's Y uses it instead of swapping weapons)
-  hud.update({ ...G, self: s, dt, spreadPx, ads: G.adsT, capture, startTickets: START_TICKETS, netText: G.netText || '', vehicle: inVeh ? vehicleHudInfo(inVeh) : null, prompt });
+  hud.update(hudView('update', { self: s, dt, spreadPx, ads: G.adsT, capture, startTickets: START_TICKETS, netText: G.netText || '', vehicle: inVeh ? vehicleHudInfo(inVeh) : null, prompt }));
   const grenades = [];
   for (const pr of G.projs) if (pr.type === PROJ.GRENADE) grenades.push(pr);
   const vehList = [...G.vehicles.values()];
-  hud.drawOverlay({ ...G, map, pos: eye, yaw, others, grenades, dt, vehiclesList: vehList, aimMarker: inVeh ? aimMarker(inVeh) : null }, renderer);
-  if (cpu.due('minimap', cpu.c.miniHz, dt)) hud.drawMinimap({ ...G, map, pos: eye, yaw, others, vehiclesList: vehList });
+  hud.drawOverlay(hudView('overlay', { map, pos: eye, yaw, others, grenades, dt, vehiclesList: vehList, aimMarker: inVeh ? aimMarker(inVeh) : null }), renderer);
+  if (cpu.due('minimap', cpu.c.miniHz, dt)) hud.drawMinimap(hudView('minimap', { map, pos: eye, yaw, others, vehiclesList: vehList }));
   // the M map marks us where we are and the way we face: in a vehicle that's the vehicle, not the (chase) camera
-  if (G.mapOpen) hud.drawBigMap({ ...G, map, pos: inVeh ? [inVeh.x, inVeh.y, inVeh.z] : eye, yaw: inVeh ? inVeh.yaw : yaw, others, vehiclesList: vehList });
+  if (G.mapOpen) hud.drawBigMap(hudView('bigmap', { map, pos: inVeh ? [inVeh.x, inVeh.y, inVeh.z] : eye, yaw: inVeh ? inVeh.yaw : yaw, others, vehiclesList: vehList }));
   if (!hud.el.deploy.hidden) {
     $('#requestRevive').hidden = !canRequestRevive();
-    hud.drawDeploy({ ...G, map, others }, renderer);
+    hud.drawDeploy(hudView('deploy', { map, others }), renderer);
     if (input.locked && !input.cursor && !G.deployRequested) input.startCursor(innerWidth / 2, innerHeight / 2);   // captured: the game's pointer works the map
   }
   hud.roundEnd(G.phase === 1 ? G.winner : -1, G.team, G.phaseTimer, G.roster, map.name.toUpperCase(), nextLevelLabel());
@@ -3307,17 +3322,16 @@ function writeProjectiles(dt) {
 const DOOR_COLS = [[0.17, 0.25, 0.18], [0.36, 0.14, 0.1], [0.3, 0.21, 0.13], [0.22, 0.27, 0.31], [0.42, 0.36, 0.26]];
 const doorM = mat4.create();
 function doorMid(d) { const [x, z] = mapDoorMid(map, d); return [x, d.y + 1, z]; }   // (in the world: a turned house's door through its frame)
-function doorFrameUp(d) { return G.visAlive[d.boxId] && d.jambs.every((id) => G.visAlive[id]); }
+function doorFrameUp(d) { if (!G.visAlive[d.boxId]) return false; for (const id of d.jambs) if (!G.visAlive[id]) return false; return true; }
 function writeDoors(dt, eye) {
   for (const d of map.doors) {
     const want = d.open ? 1 : 0;
     d.ang = d.ang ?? want;
     if (d.ang !== want) d.ang = want > d.ang ? Math.min(1, d.ang + dt / 0.45) : Math.max(0, d.ang - dt / 0.45);
-    if (!doorFrameUp(d)) continue;
-    const [mx, my, mz] = doorMid(d);
-    if (Math.hypot(mx - eye[0], mz - eye[2]) > 110) continue;
-    const out = writerFor(mx, my, mz, 1.3); if (!out) continue;
-    cachedDraw('door' + d.id, d.ang === want ? d.ang : null, out, (out) => drawDoor(d, out));   // (at rest: cached; swinging: live)
+    const m = d._mid || (d._mid = doorMid(d));   // (doors don't move: their middle once; the distance before anything else)
+    if (Math.hypot(m[0] - eye[0], m[2] - eye[2]) > 110 || !doorFrameUp(d)) continue;
+    const out = writerFor(m[0], m[1], m[2], 1.3); if (!out) continue;
+    cachedDraw(d._cid ||= 'door' + d.id, d.ang === want ? d.ang : null, out, d._draw ||= (out) => drawDoor(d, out));   // (at rest: cached; swinging: live)
   }
 }
 function drawDoor(d, out) {   // a door's leaf, panels, knob and hinges at its current swing
@@ -3548,8 +3562,14 @@ function aimMarker(rv) {
 
 // ---- prompts & hints ----
 // A hint "retires" once the player has used it a few times: it stays as a compact key + verb, dimmed.
-const hintCount = (id) => { try { return Number(localStorage.getItem('gl.hint.' + id)) || 0; } catch { return 99; } };
-function hintUsed(id) { try { localStorage.setItem('gl.hint.' + id, String(hintCount(id) + 1)); } catch { /* no storage */ } }
+// (counts read from storage once each, then kept: promptText asks every frame, and a storage read is synchronous)
+const hintCounts = new Map();
+const hintCount = (id) => {
+  let n = hintCounts.get(id);
+  if (n === undefined) { try { n = Number(localStorage.getItem('gl.hint.' + id)) || 0; } catch { n = 99; } hintCounts.set(id, n); }
+  return n;
+};
+function hintUsed(id) { const n = hintCount(id) + 1; hintCounts.set(id, n); try { localStorage.setItem('gl.hint.' + id, String(n)); } catch { /* no storage */ } }
 const act = (key, text, id) => ({ key, text, known: id ? hintCount(id) >= 3 : false });
 
 function promptText(s, inVeh) {
@@ -3604,7 +3624,7 @@ function estimateSpreadPx(s, fov) {
   const hs = Math.hypot(s.vx, s.vz) / PLAYER.walk;
   let sp = (s.ads ? W.spreadAds : W.spreadHip) + Math.min(1, hs) * W.spreadMove * (s.ads ? 0.4 : 1) + s.bloom + (s.onGround ? 0 : 0.04);
   if (s.crouch) sp *= 0.75;
-  return (sp / Math.tan(fov / 2)) * (canvas.clientHeight / 2);
+  return (sp / Math.tan(fov / 2)) * (cssSize(canvas).h / 2);
 }
 
 // the frame rate over the last 45 frames (the readouts)

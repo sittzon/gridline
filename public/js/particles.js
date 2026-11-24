@@ -7,6 +7,7 @@ import { mat4 } from '/engine/core/math.js';
 const P_TYPE = { SMOKE: 0, GLOW: 1, STAR: 2, STREAK: 3, FLAKE: 4 };   // FLAKE: a tumbling scrap (leaf, paper, grit) carried by the wind
 const rnd = (a, b) => a + Math.random() * (b - a);
 
+const WHITE = [1, 1, 1];
 export class Effects {
   constructor(map, max = 5000, maxDebris = 700) {
     this.landed = []; // falling blocks that hit the ground this frame (main.js plays sound/shake)
@@ -39,7 +40,9 @@ export class Effects {
     q.vx = o.vx || 0; q.vy = o.vy || 0; q.vz = o.vz || 0;
     q.life = 0; q.max = o.life || 1; q.gone = false;
     q.s0 = o.s0 ?? 1; q.s1 = o.s1 ?? q.s0;
-    q.c0 = o.c0 || [1, 1, 1]; q.c1 = o.c1 || q.c0;
+    // (colours copied into the particle's own arrays: it keeps nothing of the caller's, so callers may pass constants)
+    const c0 = o.c0 || WHITE, c1 = o.c1 || c0, a = q.c0, b = q.c1 !== a ? q.c1 : (q.c1 = [1, 1, 1]);
+    a[0] = c0[0]; a[1] = c0[1]; a[2] = c0[2]; b[0] = c1[0]; b[1] = c1[1]; b[2] = c1[2];
     q.a0 = o.a ?? 1; q.type = o.type || 0; q.add = o.add ? 1 : 0;
     q.rot = o.rot ?? Math.random() * 6.28; q.rv = o.rv ?? rnd(-1, 1);
     q.drag = o.drag || 0; q.grav = o.grav || 0; q.seed = Math.random(); q.stretch = o.stretch || 0; q.fadeIn = o.fadeIn || 0;

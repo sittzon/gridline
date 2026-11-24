@@ -1,6 +1,7 @@
 // WebGL2 renderer: dynamic sun/moon with shadows, HDR + MSAA, bloom, ACES, procedural materials,
 // instanced structures/soldiers/vehicles/debris, culled leaf-card foliage, grass field, water,
 // rain, deformable terrain with a ground-effects splat map (tracks, scorch, churned mud).
+import { cssSize } from './layout.js';
 import * as SH from './shaders.js';
 import { mat4, clamp, lerp, smoothstep } from '/engine/core/math.js';
 import { KIND, bagWallPoint } from '/shared/map.js';
@@ -1507,7 +1508,7 @@ export class Renderer {
     // pixel, whatever the preset; maxScale the largest it will ask for. Otherwise the preset's density and scale
     // times dynScale (auto resolution).
     const abs = this.absScale != null, { dpr, scale } = abs ? { dpr: Math.min(window.devicePixelRatio || 1, 2), scale: 1 } : presetDensity(q);
-    const cw = Math.max(1, Math.round(this.canvas.clientWidth * dpr)), ch = Math.max(1, Math.round(this.canvas.clientHeight * dpr));
+    const cs = cssSize(this.canvas), cw = Math.max(1, Math.round(cs.w * dpr)), ch = Math.max(1, Math.round(cs.h * dpr));
     const [w, h] = this.benchSize || renderSize(cw, ch, scale * (abs ? this.absScale : this.dynScale));   // benchSize: a fixed size for BF.bench()
     const [W, H] = this.benchSize || renderSize(cw, ch, scale * Math.max(abs ? this.absScale : Math.max(1, this.dynScale), this.maxScale || 1));
     if (!force && W === this.W && H === this.H && W === this.canvas.width && H === this.canvas.height) { this.setView(w, h); return; }
@@ -1610,9 +1611,16 @@ export class Renderer {
   }
 
   // ---------------- per-frame ----------------
+  // The uniforms every world shader shares. They hold for the whole frame, and uniforms are the program's own state,
+  // so a program already given them this frame for this view keeps them: only uViewProj goes again (a pass may
+  // have drawn its shadows with the light's) and the shadow textures are bound (texture units are shared by all).
+  // (~12 calls a frame, ~40 uniform uploads each: the bulk of them repeats.)
   setCommon(p, viewProj) {
     const gl = this.gl, E = this.E;
-    p.m4('uViewProj', viewProj).v3('uSunDir', E.light).v3('uCelestial', E.sun).v3('uSunColor', E.sunColor).v3('uCamPos', this.camPos)
+    p.m4('uViewProj', viewProj);
+    if (p._commonFrame !== this.frameNo || p._commonVP !== viewProj) {
+    p._commonFrame = this.frameNo; p._commonVP = viewProj;
+    p.v3('uSunDir', E.light).v3('uCelestial', E.sun).v3('uSunColor', E.sunColor).v3('uCamPos', this.camPos)
       .v3('uSkyZen', E.zen).v3('uSkyHor', E.hor).v3('uSunGlow', E.glow).v3('uAmbSky', E.ambSky).v3('uAmbGnd', E.ambGnd).v3('uFlashAmb', E.flashAmb)
       .f('uNight', E.night).f('uCloud', E.cloud).f('uWet', E.wet).f('uRain', E.rain).v4('uWind', E.wind).v4('uDrift', this.drift || [0, 0, 0, 0])
       .f('uTime', this.time).m4('uShadowMat', this.shadowMat).f('uShadowTexel', 1 / this.shadowSize).f('uFogDensity', E.fog * (1 - Math.min(1, (this.overhead || 0) * 3) * 0.96)).f('uUnder', this.under || 0)
@@ -1622,9 +1630,10 @@ export class Renderer {
       const lo = p.u('uLightOcc[0]'); if (lo) { gl.uniform4fv(lo, this.lightOcc); gl.uniform2fv(p.u('uLightOccTop[0]'), this.lightOccTop); }
       gl.uniform4uiv(p.u('uLightGrid[0]'), this.lightGrid); p.v3('uLightGridO', this.lightGridO);
     }
-    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.shadowTex); p.i('uShadow', 0);
-    p.f('uShadowFade', this.shadowFade ?? 1).m4('uShadowMatPrev', this.shadowMatPrev);
-    gl.activeTexture(gl.TEXTURE9); gl.bindTexture(gl.TEXTURE_2D, this.shadowPrevTex); p.i('uShadowPrev', 9); gl.activeTexture(gl.TEXTURE0);   // (always a shadow-compare texture there, faded in or not)
+    p.i('uShadow', 0).i('uShadowPrev', 9).f('uShadowFade', this.shadowFade ?? 1).m4('uShadowMatPrev', this.shadowMatPrev);
+    }
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.shadowTex);
+    gl.activeTexture(gl.TEXTURE9); gl.bindTexture(gl.TEXTURE_2D, this.shadowPrevTex); gl.activeTexture(gl.TEXTURE0);   // (always a shadow-compare texture there, faded in or not)
   }
 
   uploadInstances(target, data, count) {
@@ -1688,7 +1697,7 @@ export class Renderer {
               // slopes never pop in and out at the screen edges
               const hm = this.map.heightAt(mx, mz);
               let lo_ = hm, hi = hm;
-              for (const [ox, oz] of [[-half, -half], [half, -half], [-half, half], [half, half]]) { const y = this.map.heightAt(mx + ox, mz + oz); if (y < lo_) lo_ = y; if (y > hi) hi = y; }
+              for (let c = 0; c < 4; c++) { const y = this.map.heightAt(mx + (c & 1 ? half : -half), mz + (c & 2 ? half : -half)); if (y < lo_) lo_ = y; if (y > hi) hi = y; }   // (the corners, no arrays: ~1000 tiles a frame)
               const vy = (hi - lo_) * 0.5 + 0.7;
               vis = this.sphereVisible(mx, (lo_ + hi) * 0.5 + 0.5, mz, Math.hypot(half * 1.42, vy) + 0.5);
             }
@@ -1927,8 +1936,9 @@ export class Renderer {
     gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK);
     gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(2.0, 4.0);
     // terrain, buildings, bags, props: only when the shadow camera moved (at once) or the world changed (craters,
-    // destruction: relieved, at most twice a second - in a busy fight that's otherwise most frames)
-    if (this.shadowStaticDirty && (this.shadowMoved || (this.relief || 0) < 5 || this.time - (this.shadowStaticAt || -1) > 0.5)) {
+    // destruction: at most every 0.15 s, relieved twice a second - in a busy fight that's otherwise most frames, a
+    // full redraw of every building, the terrain and props under the light each time: the frames that hitched)
+    if (this.shadowStaticDirty && (this.shadowMoved || this.time - (this.shadowStaticAt || -1) > ((this.relief || 0) < 5 ? 0.15 : 0.5))) {
       this.shadowStaticDirty = false; this.shadowMoved = false; this.shadowStaticAt = this.time;
       this.stats.shadowStatic = (this.stats.shadowStatic || 0) + 1;
       this.pmark('shadowStatic');
@@ -2242,7 +2252,7 @@ export class Renderer {
     const rk = rayK * 0.32 * (1 + smoothstep(0.003, 0.01, E.fog) * 0.6) * (1 + smoothstep(0.35, 0.05, S[1]) * 0.5);
     const rayCol = [E.sunColor[0] * rk, E.sunColor[1] * rk, E.sunColor[2] * rk];
     const fk = flareK * (this.hdr ? 1 : 0.6) * (1 - E.night);
-    const upscale = this.w / Math.max(1, this.canvas.clientWidth * (window.devicePixelRatio || 1));
+    const upscale = this.w / Math.max(1, cssSize(this.canvas).w * (window.devicePixelRatio || 1));
     const sharpen = clamp(0.35 + (1 - upscale) * 1.4, 0.35, 0.9);
 
     // ---- composite ----
@@ -2278,8 +2288,9 @@ export class Renderer {
     const cy = m[1] * x + m[5] * y + m[9] * z + m[13];
     const cw = m[3] * x + m[7] * y + m[11] * z + m[15];
     if (cw <= 0.05) return null;
-    out.x = (cx / cw * 0.5 + 0.5) * this.canvas.clientWidth;
-    out.y = (1 - (cy / cw * 0.5 + 0.5)) * this.canvas.clientHeight;
+    const cs = cssSize(this.canvas);   // (not clientWidth: project() runs for every marker, after the HUD has written styles)
+    out.x = (cx / cw * 0.5 + 0.5) * cs.w;
+    out.y = (1 - (cy / cw * 0.5 + 0.5)) * cs.h;
     out.d = cw;
     return out;
   }
