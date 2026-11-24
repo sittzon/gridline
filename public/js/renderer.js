@@ -5,7 +5,7 @@ import { cssSize } from './layout.js';
 import * as SH from './shaders.js';
 import { mat4, clamp, lerp, smoothstep } from '/engine/core/math.js';
 import { KIND, bagWallPoint } from '/shared/map.js';
-import { matrixToWorld, turnCode } from '/shared/frames.js';
+import { matrixToWorld, turnCode, toLocalX, toLocalZ } from '/shared/frames.js';
 // the current level's size and grid (map.size, map.res: levels can differ in size); set when the map is
 let MAP_SIZE = 400, MAP_RES = 160;
 import { biome } from '/shared/biomes.js';
@@ -70,6 +70,7 @@ const TEAM_KIT = [
   { cloth: new Float32Array([0.43, 0.36, 0.25]), gear: new Float32Array([0.36, 0.3, 0.2]), band: new Float32Array([0.5, 0.26, 0.12]) },
 ];
 const SHADOW_BIAS = new Float32Array([0.5, 0, 0, 0, 0, 0.5, 0, 0, 0, 0, 0.5, 0, 0.5, 0.5, 0.5, 1]);   // clip space to shadow-map texture space
+const INTERIOR_DIST = 30;   // furniture inside a whole house is drawn within this of the camera (or with the camera in that house)
 const LIGHT_CELL = 16;   // the light grid's cell (m): 8 a side, 128 m round the camera (24 m cost ~0.5 ms more in a town at night)
 export const DECAL_MAX = 512;   // bullet holes & scorch marks kept at once (oldest recycled)   // grass culling granularity (cells per tile side)
 
@@ -77,7 +78,7 @@ export const DECAL_MAX = 512;   // bullet holes & scorch marks kept at once (old
 const RANK = { low: 0, medium: 1, high: 2 };
 export const titlePreset = (name) => (name === 'low' || deviceClass() !== 'desktop' ? 'low' : 'medium');
 export const QUALITY = {
-  low: { scale: 0.7, msaa: 0, shadow: 1024, shadowEvery: 2, bags: 0, grass: 0, grassNear: 0, maxDpr: 1, bloomLevels: 4, rays: 20, rain: 1500, treeDist: 220, bushDist: 60, lodDist: 30, clouds: 512 },
+  low: { scale: 0.7, msaa: 0, shadow: 1024, shadowEvery: 2, bags: 0, grass: 0, grassNear: 0, maxDpr: 1, bloomLevels: 4, rays: 20, rain: 1500, treeDist: 220, bushDist: 60, lodDist: 30, clouds: 512, lights: 6 },   // lights: point and spot lights at once (each pixel near them looks them up: the night's dearest work on a phone)
   medium: { scale: 0.85, msaa: 2, shadow: 2048, grass: 120, grassNear: 80, maxDpr: 1.5, bloomLevels: 5, rays: 32, rain: 3000, treeDist: 320, bushDist: 100, lodDist: 45, clouds: 768 },
   high: { scale: 1.0, msaa: 4, shadow: 2048, grass: 190, grassNear: 120, maxDpr: 2, bloomLevels: 6, rays: 44, rain: 6000, treeDist: 420, bushDist: 150, lodDist: 65, clouds: 1024 },
 };
@@ -1265,6 +1266,24 @@ export class Renderer {
   }
 
   // world props -> per-mesh instance lists (also called on its own when furniture gets nudged)
+  // The house a prop stands in (its index in map.buildings), or -1: worked out once per prop (props carry no link to
+  // their house; a turned house is tested in its own frame)
+  buildingAt(x, y, z) {
+    const bs = this.map.buildings || [];
+    for (let i = 0; i < bs.length; i++) {
+      const b = bs[i];
+      let lx = x, lz = z;
+      if (b.fr !== undefined) { const f = this.map.frames[b.fr]; lx = toLocalX(f, x, z); lz = toLocalZ(f, x, z); }
+      if (lx > b.x0 + 0.15 && lx < b.x1 - 0.15 && lz > b.z0 + 0.15 && lz < b.z1 - 0.15 && y > b.y0 - 0.6) return i;
+    }
+    return -1;
+  }
+  propBuilding(p) {
+    const C = this.propBld && this.propBld.map === this.map ? this.propBld : (this.propBld = { map: this.map, of: new WeakMap() });
+    let v = C.of.get(p);
+    if (v === undefined) { v = this.buildingAt(p.x, p.y, p.z); C.of.set(p, v); }
+    return v;
+  }
   writeProps(visible) {
     const m = this.propM || (this.propM = mat4.create());
     this.propVis = visible;
@@ -1283,8 +1302,10 @@ export class Renderer {
       } else mat4.compose(m, p.x, p.y, p.z, p.yaw, 0, 0, p.s, p.s, p.s);
       if (p.h === undefined) p.h = Math.abs(Math.sin(p.x * 12.9898 + p.z * 78.233)) * 43758.5453 % 1;   // fixed per prop, even if it is moved
       const h = p.h;
+      const bi = this.propBuilding(p);
       const write = (name, col, mat) => {
         const set = this.propSets[name]; if (!set || set.n >= set.capacity) return;
+        (set.bld ||= new Int16Array(set.capacity))[set.n] = bi;   // (its house, for culling the furniture from far outside)
         const o = set.n * BOX_STRIDE; set.data.set(m, o);
         const k = 0.85 + h * 0.3;
         if (mat === 24) set.data[o + 11] = h;   // per-instance seed for the container's markings (vInfo)
@@ -1293,6 +1314,9 @@ export class Renderer {
       write(p.t, look.cols[Math.floor(h * look.cols.length)], look.mat);
       for (const [name, col, mat] of look.with || []) write(name, col, mat);
     }
+    // which houses stand whole: a ruin, or a house with a wall shot away, shows its rooms from anywhere
+    const bs = this.map.buildings || [], intact = this.bldIntact && this.bldIntact.length === bs.length ? this.bldIntact : (this.bldIntact = new Uint8Array(bs.length));
+    bs.forEach((b, i) => { intact[i] = b.cond !== 2 && !b.collapsed && (b.wallIds || []).every((id) => visible[id]) ? 1 : 0; });
     this.staticDirtyCull = true;   // uploaded per frame by cullStatic
     for (const set of Object.values(this.propSets)) this.uploadInstances(set.all, set.data, set.n);
     this.shadowStaticDirty = true;
@@ -1331,8 +1355,9 @@ export class Renderer {
     const cp = this.camPos, S = BOX_STRIDE, AROUND = 1.5;   // only what the view frustum sees (the cached shadow map has its own full lists)
     const moved = !this.cullAt || Math.hypot(cp[0] - this.cullAt[0], cp[1] - this.cullAt[1], cp[2] - this.cullAt[2]) > 0.75 ||
       Math.abs(this.view[2] - this.cullAt[3]) + Math.abs(this.view[6] - this.cullAt[4]) + Math.abs(this.view[10] - this.cullAt[5]) > 0.03;
-    if (!moved && !this.staticDirtyCull && !!this.skip?.cellOrder === !!this.cullSkip) return;
-    this.cullSkip = !!this.skip?.cellOrder;
+    const skipKey = (this.skip?.cellOrder ? 1 : 0) | (this.skip?.interiors ? 2 : 0);   // (BF.bench switches that change the cull)
+    if (!moved && !this.staticDirtyCull && skipKey === this.cullSkip) return;
+    this.cullSkip = skipKey;
     this.cullAt = [cp[0], cp[1], cp[2], this.view[2], this.view[6], this.view[10]];
     this.staticDirtyCull = false;
     const BAG_NEAR = this.qualityName === 'low' ? 0 : this.qualityName === 'medium' ? 28 : 40;
@@ -1360,6 +1385,9 @@ export class Renderer {
       const k = cullCells(cells, this.staticSorted, this.staticView, S, (x, y, z, r) => sphereVisible(P, x, y, z, r));
       this.uploadInstances(this.staticBoxesView, this.staticView, k);
     }
+    // the house the camera is in (its furniture is always drawn); furniture in a whole house more than INTERIOR_DIST
+    // off isn't: from outside it shows at most through a window
+    const camB = this.buildingAt(cp[0], cp[1], cp[2]), intact = this.bldIntact;
     for (const [name, set] of Object.entries(this.propSets)) {
       const maxD = PROP_DIST[name] || 220, r0 = (this.meshRadius[name] || 1) * 1.05;
       const out = set.cull || (set.cull = new Float32Array(set.data.length));
@@ -1369,6 +1397,8 @@ export class Renderer {
         const sc = Math.hypot(set.data[o], set.data[o + 1], set.data[o + 2]);
         const d = Math.hypot(x - cp[0], y - cp[1], z - cp[2]);
         if (d > maxD + r0 * sc) continue;
+        const bi = set.bld ? set.bld[i] : -1;
+        if (bi >= 0 && bi !== camB && d > INTERIOR_DIST && intact && intact[bi] && !this.skip?.interiors) continue;
         if (d > AROUND && !this.sphereVisible(x, y, z, r0 * sc)) continue;
         out.set(set.data.subarray(o, o + S), k * S); k++;
       }

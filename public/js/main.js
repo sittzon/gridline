@@ -2788,18 +2788,20 @@ function frame(now) {
     }
     o.i = o.i0; lights.push(o);
   }
-  // 12 light slots: kept lights (the flashlight), up to 4 short-lived ones (muzzle flashes, blasts) and a fixed budget
+  // 12 light slots (6 on the low preset): kept lights (the flashlight), up to 4 (2) short-lived ones (muzzle flashes, blasts) and a fixed budget
   // of the nearest lamps. The lamp budget never shrinks when a gun fires, and lamps fade out as they near the edge
   // of it (the distance of the first lamp left out), so no light pops on and off as you move or shoot.
-  const kept = lights.filter((L) => L.keep), dynLights = fx.lights.slice(-4);
-  const lampBudget = 12 - kept.length - 4;
+  // (the low preset takes 6 in all - phones: the flashlight, the two newest flashes and the nearest lamps)
+  const cap = renderer.q.lights || 12, dynN = cap >= 12 ? 4 : 2;
+  const kept = lights.filter((L) => L.keep), dynLights = fx.lights.slice(-dynN);
+  const lampBudget = Math.max(0, cap - kept.length - dynN);
   const rest = lights.filter((L) => !L.keep);
   for (const L of rest) L.d = Math.hypot(L.x - eye[0], L.z - eye[2]);
   rest.sort((a, b) => a.d - b.d);
   const cut = rest.length > lampBudget ? rest[lampBudget].d : Infinity;
   const lampsLit = rest.slice(0, lampBudget);
   for (const L of lampsLit) L.i *= smoothstep(0, 8, cut - L.d);
-  const allLights = [...kept, ...dynLights, ...lampsLit.filter((L) => L.i > 0.002)].slice(0, 12);
+  const allLights = [...kept, ...dynLights, ...lampsLit.filter((L) => L.i > 0.002)].slice(0, cap);
   for (const L of allLights) if (L.dir) L.occ = beamBlockersCached(L);
   pm('v.lights');
 
