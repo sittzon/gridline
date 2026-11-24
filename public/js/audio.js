@@ -27,13 +27,19 @@ export class Audio extends AudioCore {
     if (!c) return;
     this._loud();
     const o = c.out, t = c.when, r = 0.94 + Math.random() * 0.12, near = Math.max(0, 1 - c.d / 130);
+    // launcher: a blast more than a shot - a broadband crack, then the back-blast's pressure wave in the chest (a
+    // long sub drop, a punchy low-mid body, brown-noise boom), the motor's roar falling away, and a rumble after.
+    // The rocket leaving is broad and quiet: a narrow resonant sweep there made the whole thing sound like a tube.
     if (weapon === 1) {
-      this._noise(o, t, 0.06, { freq: 1200, q: 0.8, gain: 1.0, decay: 0.06 });                                         // ignition pop
-      this._noise(o, t, 1.1, { type: 'lowpass', freq: 3000, sweepTo: 250, gain: 1.0, attack: 0.004, decay: 1.1 });     // back-blast
-      this._noise(o, t + 0.03, 0.8, { freq: 900, q: 1.2, sweepTo: 2400, gain: 0.45, attack: 0.08, decay: 0.8 });       // the rocket leaving
-      this._noise(o, t, 0.18, { type: 'highpass', freq: 3500, gain: 0.4, decay: 0.18 });
-      this._tone(o, t, 0.4, 100, 30, 0.9);
-      this._noise(o, t + 0.05, 1.3, { type: 'lowpass', freq: 300, gain: 0.5, attack: 0.05, decay: 1.3, buffer: this.brown });
+      this._noise(o, t, 0.05, { type: 'highpass', freq: 2500, gain: 0.9, attack: 0.0005, decay: 0.05 });              // crack
+      this._noise(o, t, 0.07, { freq: 700, q: 0.5, gain: 0.8, decay: 0.07 });                                          // ignition
+      this._tone(o, t, 0.7, 64, 30, 1.2);                                                                              // sub drop
+      this._tone(o, t, 0.28, 120, 46, 0.8, 'triangle');                                                                // punch
+      this._noise(o, t, 0.32, { freq: 210, q: 0.7, gain: 1.6, attack: 0.003, decay: 0.32 });                           // body
+      this._noise(o, t, 0.9, { type: 'lowpass', freq: 200, gain: 1.5, attack: 0.004, decay: 0.9, buffer: this.brown }); // boom
+      this._noise(o, t, 1.0, { type: 'lowpass', freq: 2600, sweepTo: 220, gain: 0.95, attack: 0.004, decay: 1.0 });    // back-blast
+      this._noise(o, t + 0.04, 0.7, { freq: 1100, q: 0.45, sweepTo: 1700, gain: 0.16, attack: 0.06, decay: 0.7 });    // the rocket leaving
+      this._noise(o, t + 0.08, 1.6, { type: 'lowpass', freq: 260, sweepTo: 90, gain: 0.7, attack: 0.08, decay: 1.6, buffer: this.brown });   // rumble
       return;
     }
     if (near > 0) this._noise(o, t, 0.02, { type: 'highpass', freq: 3200 * r, gain: (local ? 1.5 : 1.3) * (0.3 + 0.7 * near), attack: 0.0004, decay: 0.02 });
