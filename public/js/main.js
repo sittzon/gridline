@@ -326,7 +326,10 @@ addEventListener('resize', resLabels);
 const settingsEl = $('#settings');
 function placeSettings(inPause) {
   const host = inPause ? $('#pauseSettings') : $('#menu .panel');
-  if (settingsEl.parentElement !== host) { if (inPause) host.appendChild(settingsEl); else host.insertBefore(settingsEl, $('#install')); }
+  if (settingsEl.parentElement !== host) {
+    if (inPause) { settingsEl._titleOpen = settingsEl._target ?? settingsEl.open; host.appendChild(settingsEl); }   // (the title's fold remembered: the pause menu opens it)
+    else { host.insertBefore(settingsEl, $('#install')); settingsEl.open = !!settingsEl._titleOpen; }   // back on the title as it was there
+  }
   if (inPause) { settingsEl._anim?.cancel(); settingsEl._target = undefined; settingsEl.open = true; }
 }
 // The title's settings unfold and fold quickly instead of jumping (the summary's click, the pad's Y): the panel's

@@ -252,7 +252,7 @@ body.chatting #gl { filter: brightness(.88); }
 #deploy:not([hidden]), #lobby:not([hidden]) { animation: deployIn .6s ease-out; }
 @keyframes deployIn { from { opacity: 0; } }
 #deploy .panel, #lobby .panel { position: absolute; right: calc(16px + var(--safe-r, 0px)); top: 50%; transform: translateY(-50%); width: min(330px, 38vw); max-height: 94vh; max-height: 94dvh; overflow: auto; overscroll-behavior: contain; touch-action: pan-y; text-align: left; display: flex; flex-direction: column; }
-@media (orientation: portrait) { #deploy .panel, #lobby .panel { right: 50%; top: auto; bottom: 12px; transform: translateX(50%); width: min(440px, 94vw); max-height: 54vh; padding: 16px; } #deploy .sect { margin: 9px 0 5px; } #spawnList { max-height: 17vh; } #classRole { min-height: 0; } }
+@media (orientation: portrait) { #deploy .panel, #lobby .panel { right: 50%; top: auto; bottom: 12px; transform: translateX(50%); width: min(440px, 94vw); max-height: 54vh; padding: 16px; } #deploy .sect { margin: 9px 0 5px; } #spawnList { height: 17vh; } #classRole { min-height: 0; } }
 #deploy header, #lobby header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 #sheetName, #lobbySheet { font: 11px/1.4 var(--mono); color: var(--faint); letter-spacing: .08em; margin-bottom: 4px; }
 #teamTag { letter-spacing: .3em; font-weight: 700; flex: 1; }
@@ -266,7 +266,7 @@ body.chatting #gl { filter: brightness(.88); }
 #classPick button.on { border-color: var(--accent); background: rgba(242, 193, 78, .13); color: var(--accent); }
 #classRole { margin: 7px 0 0; font-size: 12px; color: var(--dim); line-height: 1.45; min-height: 2.9em; }
 #classRole b { color: var(--fg); font-weight: 700; letter-spacing: .08em; }
-#spawnList { display: flex; flex-direction: column; gap: 3px; max-height: 26vh; overflow: auto; }
+#spawnList { display: flex; flex-direction: column; gap: 3px; height: clamp(150px, 26vh, 260px); overflow: auto; }   /* (a steady height: spawn points come and go as flags change hands, and the panel below mustn't jump) */
 #spawnList button { display: flex; align-items: center; gap: 10px; background: var(--panel-2); border: 1px solid transparent; color: var(--fg); padding: 6px 9px; font: 13px var(--font); letter-spacing: .06em; text-align: left; border-radius: 2px; }
 #spawnList button .sym { width: 20px; height: 20px; display: grid; place-items: center; font-weight: 800; font-size: 11px; border: 2px solid currentColor; border-radius: 2px; flex: none; }
 #spawnList button .sym.mate { border-radius: 50%; border-width: 1px; }
@@ -278,7 +278,7 @@ body.chatting #gl { filter: brightness(.88); }
 #deploy .dacts { display: flex; gap: 6px; margin: 10px 0 2px; }
 #deploy .dacts button { flex: 1; min-width: 0; padding: 6px 4px; font-size: 11px; letter-spacing: .1em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #requestRevive { margin-top: 6px; }
-#spawnList button { min-height: 34px; }
+#spawnList button { min-height: 34px; flex: none; }   /* (many points scroll; they never squash) */
 /* the lobby (public/js/lobby.js): the deploy screen's layout, a list of matches in place of the spawn points */
 #lobbyMap { cursor: default; }
 /* switching the watched match: the old view (#lobbySwap, captured) is pushed out by the new one (main.js pushLobby) */
@@ -344,7 +344,7 @@ button.danger { color: var(--danger); border-color: rgba(255, 74, 58, .5); }
   #deploy .sect { margin: 6px 0 4px; }
   #deploy .info, #lobby .info { margin: 5px 0; font-size: 12px; }
   #matchList { max-height: none; flex: 1 1 auto; min-height: 44px; }
-  #spawnList { max-height: none; flex: 1 1 auto; min-height: 76px; overflow: auto; }   /* (two rows at least: the rest of the panel's height goes to it) */
+  #spawnList { height: auto; max-height: none; flex: 1 1 0; min-height: 76px; overflow: auto; }   /* (two rows at least: the rest of the panel's height goes to it) */
   #deploy .dacts { margin: 6px 0 0; } #deploy .dacts button { padding: 4px; font-size: 10px; }
   #deploy .squadRow { margin: 6px 0 2px; }
   #matchLine { margin-bottom: 2px; }
