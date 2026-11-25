@@ -6,7 +6,8 @@ import { EventEmitter } from 'node:events';
 import { Lobby } from '../server/lobby.js';
 import { Game } from '../server/game.js';
 import { MapFiles } from '../server/maps.js';
-import { C, S, JOIN, Writer, Reader, writeJoin, readMatch, mapReady } from '../shared/protocol.js';
+import { C, S, JOIN, Writer, Reader, writeJoin, readMatch, readRosterEntry, mapReady } from '../shared/protocol.js';
+import { sanitizeName } from '../server/game.js';
 import { parseRules } from '../server/rules.js';
 import { PROTOCOL_VERSION } from '../shared/constants.js';
 
@@ -225,4 +226,105 @@ test('series: a Game with no lobby starts a new series; the snapshot carries it'
   assert.equal(g.matchWinner, 0);
   for (let i = 0; i < 60 * 16 && g.phase === 1; i++) g.update();
   assert.deepEqual(g.series, [0, 0]); assert.equal(g.matchWinner, -1);
+});
+
+// ---- the match commander (server/commands.js, step 5)
+const helloFlags = (name, join, flags) => writeJoin(new Writer().u8(C.HELLO).u16(PROTOCOL_VERSION).str('').str(name).u8(flags), join).bytes();
+async function made(lobby, rules = '{"maps":[9],"bots":"none"}', name = 'Ann') {
+  const ws = connect(lobby, name, { kind: JOIN.CREATE, rules });
+  await settled(ws);
+  const match = lobby.matches.get(readMatch(ws.last(S.MATCH)).id);
+  ws.recv(mapReady(match.game.mapFile.hash));
+  return { ws, match, g: match.game };
+}
+async function joinAs(lobby, match, name, ip, flags = 0) {
+  const ws = new FakeWS();
+  lobby.handleConnection(ws, ip);
+  ws.recv(helloFlags(name, { kind: JOIN.ID, id: match.id }, flags));
+  await settled(ws);
+  ws.recv(mapReady(match.game.mapFile.hash));
+  return ws;
+}
+const cmd = (ws, c) => ws.recv(new Writer().u8(C.CMD).str(JSON.stringify(c)).bytes());
+const pl = (g, name) => [...g.players.values()].find((p) => p.name === name);
+const rosterOf = (ws) => { const r = ws.last(S.ROSTER), n = r.u8(), out = []; for (let i = 0; i < n; i++) out.push(readRosterEntry(r)); return out; };
+
+test('commander: names can’t carry the mark; the maker commands, marked in the roster; not from a touch screen', async () => {
+  assert.equal(sanitizeName('Bob [CMD]'), 'Bob'); assert.equal(sanitizeName('A[C[cmd]MD]'), 'A'); assert.equal(sanitizeName('Rook[2]'), 'Rook[2]');
+  const lobby = server();
+  const { ws, g } = await made(lobby);
+  assert.equal(g.commander, pl(g, 'Ann').id);
+  g.update();
+  const me = rosterOf(ws).find((p) => p.base === 'Ann');
+  assert.ok(me.cmd); assert.equal(me.name, 'Ann [CMD]');
+  const tap = new FakeWS();
+  lobby.handleConnection(tap, 't');
+  tap.recv(helloFlags('Tap', { kind: JOIN.CREATE, rules: '{"maps":[9]}' }, 2));
+  await settled(tap);
+  assert.match(kickOf(tap), /keyboard and mouse/);
+});
+
+test('commander: commands work for the commander alone; a kick keeps them out', async () => {
+  const lobby = server();
+  const { ws, g } = await made(lobby);
+  const bo = await joinAs(lobby, lobby.matches.get([...lobby.matches.keys()].at(-1)), 'Bo', 'b');
+  cmd(bo, { cmd: 'time', hour: 6 });
+  assert.equal(g.env.admin().timeTarget, null, 'not from a player');
+  cmd(ws, { cmd: 'time', hour: 6 });
+  assert.equal(g.env.admin().timeTarget, 6, 'from the commander');
+  cmd(ws, { cmd: 'reset' });
+  const round = g.round;
+  for (const s of [ws, bo]) s.recv(mapReady(g.mapFile.hash));   // (a restart: the clients confirm the map again)
+  cmd(ws, { cmd: 'reset' });
+  assert.equal(g.round, round, 'a second restart within 30 s is refused');
+  const boId = pl(g, 'Bo').id, token = pl(g, 'Bo').token;
+  cmd(ws, { cmd: 'kick', id: boId });
+  assert.ok(!g.players.has(boId));
+  const back = new FakeWS();
+  lobby.handleConnection(back, 'b');
+  back.recv(writeJoin(new Writer().u8(C.HELLO).u16(PROTOCOL_VERSION).str(token).str('Bo').u8(0), { kind: JOIN.ID, id: [...lobby.matches.keys()].at(-1) }).bytes());
+  await settled(back);
+  assert.match(kickOf(back), /removed from this match/, 'kicked by the commander: not back in');
+  cmd(ws, { cmd: 'private' });
+  const m = readMatch(ws.last(S.MATCH));
+  assert.ok(!m.public && /^[A-Z2-9]{4}$/.test(m.code), 'made private: everyone in it told its code');
+});
+
+test('commander: when the commander leaves, command is offered by join order, then the match ends', async () => {
+  const lobby = server();
+  const { ws, match, g } = await made(lobby);
+  const bo = await joinAs(lobby, match, 'Bo', 'b');
+  await joinAs(lobby, match, 'Tap', 't', 2);   // a touch screen: never offered
+  const cy = await joinAs(lobby, match, 'Cy', 'c');
+  g.removePlayer(pl(g, 'Ann'));
+  lobby.update();
+  assert.equal(g.commander, -1);
+  assert.ok(bo.last(S.OFFER).u8() > 0, 'Bo first (joined first)');
+  bo.recv(new Writer().u8(C.OFFER).u8(0).bytes());   // declines
+  assert.ok(cy.last(S.OFFER).u8() > 0, 'then Cy');
+  for (let i = 0; i < 20 * 60 + 2; i++) lobby.update();   // Cy lets it run out
+  assert.ok(cy.last(S.OFFER).u8() > 0, 'the second in line (Cy) is asked once more');
+  cy.recv(new Writer().u8(C.OFFER).u8(1).bytes());
+  assert.equal(g.commander, pl(g, 'Cy').id, 'Cy takes it');
+  g.removePlayer(pl(g, 'Cy'));
+  lobby.update();
+  assert.ok(bo.last(S.OFFER).u8() > 0, 'Bo, the only one left');
+  bo.recv(new Writer().u8(C.OFFER).u8(0).bytes());
+  assert.ok(!lobby.matches.has(match.id), 'nobody took command (no second in line to ask again): the match is over');
+  assert.match(bo.last(S.KICK).str(), /No one took command/);
+});
+
+test('commander: handing command on is the other player’s choice', async () => {
+  const lobby = server();
+  const { ws, match, g } = await made(lobby);
+  const bo = await joinAs(lobby, match, 'Bo', 'b');
+  cmd(ws, { cmd: 'handover', id: pl(g, 'Bo').id });
+  bo.recv(new Writer().u8(C.OFFER).u8(0).bytes());
+  assert.equal(g.commander, pl(g, 'Ann').id, 'declined: it stays');
+  assert.ok(lobby.matches.has(match.id));
+  cmd(ws, { cmd: 'handover', id: pl(g, 'Bo').id });
+  bo.recv(new Writer().u8(C.OFFER).u8(1).bytes());
+  assert.equal(g.commander, pl(g, 'Bo').id);
+  cmd(ws, { cmd: 'time', hour: 3 });
+  assert.notEqual(g.env.admin().timeTarget, 3, 'Ann no longer commands');
 });

@@ -14,6 +14,7 @@
 //     reset                                                restart the current round on the same map (asks y/n)
 //     matches · end · create [private] [maps a,b,c] [bots none|fill|N]   the server's matches (server/lobby.js): list
 //                                                          them, end the one watched (asks y/n), make one
+//     commander <name | #id>                               make a player the match commander (a player-made match)
 //   Every command goes to the match watched (--match, or [ ]; the first house match by default).
 import { liveMap, WATER_LEVEL, ROAD_HALF } from '../shared/map.js';
 import { decodeMap } from '../shared/mapfile.js';
@@ -301,6 +302,8 @@ function sidebar(w, maxRows) {
   add(fg(DIM) + `${levelLabel(st.map.level)} · ${biome(st.map.biome).name.toLowerCase()} · ${st.conn}`);
   const ms = ss?.matches ?? [];
   if (st.match) add(fg(TEXT) + `match #${st.match.id} ${st.match.name}` + fg(DIM) + (st.match.house ? ' · house' : st.match.public ? ' · public' : ` · private ` + fg(YELLOW) + st.match.code));
+  const here = ms.find((m) => m.id === st.match?.id);
+  if (here && !here.house) add(fg(DIM) + 'commander ' + (here.commander ? fg(YELLOW) + here.commander + ' [CMD]' : fg(RED) + 'none (offering)'));
   if (ms.length > 1) {
     for (const m of ms.slice(0, 6)) add((m.id === st.match?.id ? fg(YELLOW) + '▸' : fg(DIM) + ' ') + fg(TEXT) + `#${String(m.id).padEnd(3)}` + fg(DIM) + `${m.name.slice(0, 16).padEnd(17)}${m.humans}+${m.bots}/${m.maxPlayers} ${levelLabel(m.level).slice(0, 12)}${m.public ? '' : ' ' + m.code}`);
     if (ms.length > 6) add(fg(DIM) + `+${ms.length - 6} more · [ ] to switch`);
@@ -365,7 +368,7 @@ function paint(lines, rows) {
 
 // ---------------- commands ----------------
 const hhmm = (h) => `${String(Math.floor(h)).padStart(2, '0')}:${String(Math.round((h % 1) * 60) % 60).padStart(2, '0')}`;
-const CMDS = ['time', 'weather', 'bots', 'kick', 'mute', 'team', 'teams', 'map', 'reset', 'matches', 'end', 'create'], WEATHERS = ['clear', 'overcast', 'rain', 'storm', 'dynamic', 'sandstorm', 'blizzard'];   // (sandstorm / blizzard: storm, by the biome's name)
+const CMDS = ['time', 'weather', 'bots', 'kick', 'mute', 'team', 'teams', 'map', 'reset', 'matches', 'end', 'create', 'commander'], WEATHERS = ['clear', 'overcast', 'rain', 'storm', 'dynamic', 'sandstorm', 'blizzard'];   // (sandstorm / blizzard: storm, by the biome's name)
 const NAMED_HOURS = { dawn: 6, morning: 8.5, noon: 12, afternoon: 15, dusk: 19, evening: 20.5, night: 23, midnight: 0 };
 function cmdHint(line) {
   const [c] = line.trim().split(/\s+/);
@@ -379,6 +382,7 @@ function cmdHint(line) {
   if (c === 'map') return 'Hand-crafted · ' + (st.stats?.authoredLevels ?? AUTHORED_LEVELS).map((l) => l.name).join(' / ') + (st.stats?.savedMaps?.length ? ` · saved ${st.stats.savedMaps.map((l) => l.key.slice(4)).join(' / ')}` : '') + `   |   seed${st.stats?.seedMax ? ` 1-${st.stats.seedMax}` : ''} or next · Tab completes`;
   if (c === 'reset') return 'start this round over on the same map, a saved one read from disk again   (asks y/n)';
   if (c === 'matches') return 'list the server’s matches';
+  if (c === 'commander') return 'name or #id: the match commander of the match watched (a player-made match; not a bot, not on a touch screen)   (Tab completes)';
   if (c === 'end') return 'end the match watched: everyone in it goes back to the title   (asks y/n)';
   if (c === 'create') return '[private] [maps east-glen,18,42] [bots none | fill | 0-31]: a new match (private: its code shows here)';
   return 'time · weather · bots · kick · mute · team · teams · map · reset · matches · end · create';
@@ -389,7 +393,7 @@ function completions(line) {
   if (parts[0] === 'weather') return WEATHERS.filter((x) => x.startsWith(last));
   if (parts[0] === 'time') return Object.keys(NAMED_HOURS).filter((x) => x.startsWith(last));
   if (parts[0] === 'bots') return BOT_SKILL_NAMES.map(([, n]) => n.toLowerCase()).filter((x) => x.startsWith(last));
-  if (parts[0] === 'kick' || parts[0] === 'mute' || (parts[0] === 'team' && parts.length === 2)) return [...st.roster.values()].filter((p) => parts[0] !== 'mute' || !p.bot).map((p) => p.name).filter((n) => n.toLowerCase().startsWith(last));
+  if (parts[0] === 'kick' || parts[0] === 'mute' || parts[0] === 'commander' || (parts[0] === 'team' && parts.length === 2)) return [...st.roster.values()].filter((p) => parts[0] !== 'mute' || !p.bot).map((p) => p.name).filter((n) => n.toLowerCase().startsWith(last));
   if (parts[0] === 'team') return ['north', 'south'].filter((x) => x.startsWith(last));
   if (parts[0] === 'map') {
     const levels = [...(st.stats?.authoredLevels ?? AUTHORED_LEVELS), ...(st.stats?.savedMaps ?? [])];
@@ -437,6 +441,11 @@ async function runCommand(line) {
     const v = named >= 0 ? Math.round(((named ? BOT_SKILL_NAMES[named - 1][0] : 0) + Math.min(100, BOT_SKILL_NAMES[named][0])) / 2) : Number(a.replace('%', ''));
     if (!a || !Number.isFinite(v) || v < 0 || v > 100) return say(cmdHint('bots'), false);
     body = { cmd: 'bots', difficulty: v };
+  } else if (c === 'commander') {   // (server/commands.js handover: the admin's sets it at once)
+    const p = findPlayer(arg.trim());
+    if (typeof p === 'string') return say(`commander: ${p}`, false);
+    if (!p) return say('commander: no such player', false);
+    body = { cmd: 'handover', id: p.id };
   } else if (c === 'kick' || c === 'mute' || c === 'team') {
     let who = arg, team;
     if (c === 'team') { const m = /\s+(north|south)$/i.exec(arg); if (m) { team = m[1].toLowerCase() === 'south' ? 1 : 0; who = arg.slice(0, m.index); } }

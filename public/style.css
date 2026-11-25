@@ -269,6 +269,7 @@ body.chatting #gl { filter: brightness(.88); }
 #matchList button { display: grid; grid-template-columns: 1fr auto; gap: 1px 10px; background: var(--panel-2); border: 1px solid transparent; color: var(--fg); padding: 7px 9px; font: 13px var(--font); letter-spacing: .04em; text-align: left; border-radius: 2px; }
 #matchList button.on { border-color: var(--accent); background: rgba(242, 193, 78, .1); }
 #matchList button.full { opacity: .6; }
+#matchList .mname small.cmd { font-weight: 400; color: var(--accent); font-size: 11px; }
 #matchList .mname { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #matchList .mtag { color: var(--dim); font: 11px var(--mono); text-align: right; }
 #matchList .mmap { color: var(--faint); font: 11px var(--mono); letter-spacing: .06em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -287,6 +288,24 @@ body.chatting #gl { filter: brightness(.88); }
 #cmMapList small { color: var(--faint); }
 .seedRow { display: flex; gap: 8px; margin-top: 6px; } .seedRow input { width: 7em; }
 #lobbyInfo.bad { color: var(--danger); }
+/* the match commander: the offer of command, and the pause menu's Match tab */
+#offer { position: fixed; top: 86px; left: 50%; transform: translateX(-50%); text-align: center; padding: 14px 22px; min-width: min(380px, 92vw); z-index: 30; }
+#offer .by { font-size: 10px; letter-spacing: .36em; color: var(--accent); }
+#offer .why { margin: 6px 0 10px; font-size: 14px; }
+#offer .acts { display: flex; gap: 8px; justify-content: center; }
+#offer .left { margin-top: 8px; font: 11px var(--mono); color: var(--dim); }
+#matchSheet .note { font-size: 12px; color: var(--dim); margin: 0 0 6px; }
+#matchSheet .mrow { display: flex; align-items: center; gap: 8px; margin: 5px 0; }
+#matchSheet .mrow label { width: 5.5em; font-size: 12px; color: var(--dim); }
+#matchSheet .mrow select, #matchSheet .mrow input[type=range] { flex: 1; min-width: 0; color: var(--fg); background: var(--panel-2); border: 1px solid var(--line); padding: 4px; }
+#matchSheet .mrow.end { justify-content: flex-end; margin-top: 12px; }
+#mcName { flex: 1; font: 12px var(--mono); color: var(--fg); letter-spacing: .06em; }
+#mcPlayers { display: flex; flex-direction: column; gap: 2px; }
+#mcPlayers .pl { display: flex; align-items: center; gap: 6px; padding: 3px 0; border-bottom: 1px solid rgba(233, 236, 228, .06); font-size: 13px; }
+#mcPlayers .pl .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#mcPlayers .pl button { padding: 2px 7px; font-size: 11px; }
+#mcPlayers .pl small { color: var(--faint); }
+button.danger { color: var(--danger); border-color: rgba(255, 74, 58, .5); }
 #matchLine { display: flex; align-items: center; gap: 8px; font: 11px/1.4 var(--mono); color: var(--dim); letter-spacing: .08em; margin-bottom: 6px; }
 #matchLine[hidden] { display: none; }
 #matchLine .what { flex: 1; } #matchLine b { color: var(--accent); letter-spacing: .25em; }

@@ -24,10 +24,11 @@ export class Net extends Connection {
     this.loading = false;          // between S.MAP and WELCOME: the world stands still
     this.join = null;              // which match to join (shared/protocol.js JOIN; null: the house match)
     this.match = null;             // the match the server put us in (S.MATCH)
+    this.touch = false;            // a touch screen (HELLO's flag: no match command on one)
   }
 
   // ---- the engine's hooks: Gridline's message formats
-  hello() { return writeJoin(new Writer(1200).u8(C.HELLO).u16(PROTOCOL_VERSION).str(this.spectate ? '' : this.token).str(this.name).u8(this.spectate ? 1 : 0), this.join).bytes(); }
+  hello() { return writeJoin(new Writer(1200).u8(C.HELLO).u16(PROTOCOL_VERSION).str(this.spectate ? '' : this.token).str(this.name).u8((this.spectate ? 1 : 0) | (this.touch ? 2 : 0)), this.join).bytes(); }
   readWelcome(r) {
     this.loading = false;
     const { hash } = this.offer;
@@ -38,6 +39,7 @@ export class Net extends Connection {
   message(type, r) {
     switch (type) {
       case S.MATCH: this.match = readMatch(r); this.h.match?.(this.match); break;
+      case S.OFFER: { const secs = r.u8(); this.h.offer?.(secs, r.str()); break; }
       case S.MAP: this.takeMap(readMapOffer(r)); break;
       case S.EVENTS: this.h.events(r); break;
       case S.CALLOUT:
@@ -145,6 +147,8 @@ export class Net extends Connection {
     }
   }
   sendSpawn(point, cls = 0) { this.send(new Writer(4).u8(C.SPAWN).u8(point).u8(cls).bytes()); }
+  sendCmd(command) { this.send(new Writer(600).u8(C.CMD).str(JSON.stringify(command)).bytes()); }   // the match commander's (server/commands.js)
+  sendOffer(yes) { this.send(new Writer(4).u8(C.OFFER).u8(yes ? 1 : 0).bytes()); }
   sendChat(text) { this.send(new Writer(130).u8(C.CHAT).str(text).bytes()); }
   sendTeam(team) { this.send(new Writer(4).u8(C.TEAM).u8(team).bytes()); }
   sendSquad(squad) { this.send(new Writer(2).u8(C.SQUAD).u8(squad).bytes()); }

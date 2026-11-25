@@ -10,12 +10,11 @@ import { startLoop } from '../fieldkit/server/loop.js';
 import { sendJson, requestPath, fromLocalTool, adminRoute, lanAddresses } from '../fieldkit/server/http.js';
 import { Game } from './game.js';
 import { Lobby } from './lobby.js';
+import { runCommand } from './commands.js';
 import { ensureAdminToken } from './admin-token.js';
-import { WEATHER_MODES } from './environment.js';
-import { TICK_RATE, botSkillName } from '../shared/constants.js';
-import { AUTHORED_LEVELS, parseLevelKey, isSavedMap } from '../shared/levels.js';
+import { TICK_RATE } from '../shared/constants.js';
+import { AUTHORED_LEVELS } from '../shared/levels.js';
 import { loadSavedMaps, readSavedMap, savedMapsIn, MAPS_DIR } from './library.js';
-import { presetWord } from '../shared/biomes.js';
 import { createTelemetry } from './telemetry.js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -107,68 +106,7 @@ function adminCommand(c) {
   }
   return matchCommand(m.game, c);
 }
-function matchCommand(game, c) {
-  if (c.cmd === 'time') {
-    const h = Number(c.hour);
-    if (!Number.isFinite(h) || h < 0 || h >= 24) return { ok: false, error: 'hour must be 0-24' };
-    const d = game.env.setTime(h, 30);
-    log(`[admin] time -> ${h.toFixed(2)} (+${d.toFixed(2)} h over 30 s)`);
-    return { ok: true, msg: d > 0.01 ? `clock moving +${d.toFixed(1)} h, there in 30 s` : 'already there' };
-  }
-  if (c.cmd === 'weather') {
-    c.mode = { sandstorm: 'storm', blizzard: 'storm', snow: 'rain', sand: 'rain' }[String(c.mode).toLowerCase()] || c.mode;   // the biome's names for them
-    if (!game.env.setWeather(String(c.mode), 30)) return { ok: false, error: `weather: ${WEATHER_MODES.join(' | ')}` };
-    log(`[admin] weather -> ${presetWord(c.mode, game.map.biome)}`);
-    return { ok: true, msg: c.mode === 'dynamic' ? 'weather back to dynamic fronts' : `${presetWord(c.mode, game.map.biome)} rolling in over ~30 s` };
-  }
-  if (c.cmd === 'map') {
-    const choice = String(c.level ?? c.seed ?? '').trim().toLowerCase() === 'next' ? 'next' : c.level ?? c.seed;
-    let key = parseLevelKey(choice);
-    if (key === null && choice !== 'next' && isSavedMap(`map:${String(choice ?? '').trim().toLowerCase()}`)) key = `map:${String(choice).trim().toLowerCase()}`;   // a saved map by its file name alone
-    if (choice !== 'next' && key === null) return { ok: false, error: 'Choose a seed, a listed hand-crafted level, a saved map, or next' };
-    if (isSavedMap(key)) {   // read and checked now, so the file as it is on disk is the one played
-      try { game.savedMaps.set(key, readSavedMap(key, { dir: mapsDir, log })); }
-      catch (e) { return { ok: false, error: e.message.replace(mapsDir, 'maps') }; }
-    }
-    if (choice !== 'next' && !game.levelAllowed(key)) return { ok: false, error: isSavedMap(key) ? `${key} can’t be played` : `seeds go up to ${game.seedMax} (SEED_MAX)` };
-    game.endRound(key);
-    return { ok: true, msg: `Next battlefield · ${game.levelInfo(game.nextLevel).name} in ${Math.ceil(game.phaseTimer)} s` };
-  }
-  if (c.cmd === 'reset') {
-    const key = game.map.level;
-    if (isSavedMap(key)) {   // read again, so edits saved in the editor since the round began are played (resetRound loads it when its hash changed)
-      try { game.savedMaps.set(key, readSavedMap(key, { dir: mapsDir, log })); }
-      catch (e) { return { ok: false, error: e.message.replace(mapsDir, 'maps') }; }
-    }
-    const before = game.mapFile.hash;
-    game.restartRound();
-    return { ok: true, msg: `Round restarted on ${game.map.name}${game.mapFile.hash !== before ? ' (map reloaded from disk)' : ''}` };
-  }
-  if (c.cmd === 'bots') {
-    const v = Number(c.difficulty);
-    if (!Number.isFinite(v) || v < 0 || v > 100) return { ok: false, error: 'bots: difficulty 0-100' };
-    game.setBotDifficulty(Math.round(v) / 100);
-    log(`[admin] bot difficulty -> ${Math.round(v)}%`);
-    return { ok: true, msg: `bots now ${botSkillName(Math.round(v))} (${Math.round(v)}%)` };
-  }
-  if (c.cmd === 'mute') {
-    const r = game.mute(Number(c.id), c.on === undefined ? null : !!c.on);
-    return r ? { ok: true, msg: `${r.name} ${r.muted ? 'muted' : 'unmuted'}` } : { ok: false, error: 'no such player (bots have nothing to say)' };
-  }
-  if (c.cmd === 'team') {
-    const r = game.moveToTeam(Number(c.id), c.team === undefined ? null : Number(c.team));
-    return r ? { ok: true, msg: r.moved ? `${r.name} moved to ${r.team ? 'SOUTH' : 'NORTH'}` : `${r.name} is already ${r.team ? 'SOUTH' : 'NORTH'}` } : { ok: false, error: 'no such player' };
-  }
-  if (c.cmd === 'teams') {
-    const r = game.rebalanceTeams();
-    return { ok: true, msg: `teams ${r.counts[0]} / ${r.counts[1]}${r.moved.length ? ` · moved ${r.moved.join(', ')}` : ' · no humans moved'}` };
-  }
-  if (c.cmd === 'kick') {
-    const name = game.kick(Number(c.id), c.reason ? String(c.reason).slice(0, 80) : undefined);
-    return name ? { ok: true, msg: `kicked ${name}` } : { ok: false, error: 'no such player' };
-  }
-  return { ok: false, error: 'unknown command' };
-}
+function matchCommand(game, c) { return runCommand(game, c, { admin: true, log, mapsDir, readSavedMap }); }   // (server/commands.js: the match commander's too)
 
 function handleRequest(req, res) {
   const pathname = requestPath(req);

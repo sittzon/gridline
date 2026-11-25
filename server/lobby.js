@@ -16,7 +16,7 @@ import { randomInt } from 'node:crypto';
 import { MapFiles } from './maps.js';
 import { Game, sanitizeName } from './game.js';
 import { parseRules, gameOptions, rulesBots } from './rules.js';
-import { C, S, Writer, Reader, readHello, JOIN, MATCH_FLAG } from '../shared/protocol.js';
+import { C, S, Writer, Reader, readHello, JOIN, MATCH_FLAG, HELLO_FLAG } from '../shared/protocol.js';
 import { PROTOCOL_VERSION, TEAM_NAMES } from '../shared/constants.js';
 import { levelDefinition, parseLevelKey, isSavedMap, AUTHORED_LEVELS } from '../shared/levels.js';
 
@@ -64,6 +64,15 @@ export class Lobby {
     };
     this.matches.set(id, match);
     game.onMatchOver = (w) => this.end(match, `${TEAM_NAMES[w]} won the match ${game.series[w]}–${game.series[1 - w]}`);   // after the match-won card: everyone back to the title
+    if (!house) {   // a player-made match has a match commander (server/commands.js): the lobby's part of their commands
+      game.commandable = true;
+      game.onNoCommander = () => this.end(match, 'No one took command: the match is over');
+      game.matchHooks = {
+        setPublic: (on) => { match.public = on; if (!on && !match.code) match.code = this.newCode(); if (on) match.code = null; this.announce(match); return match.code; },
+        newCode: () => { if (match.public) return null; match.code = this.newCode(); this.announce(match); return match.code; },
+        end: (reason) => this.end(match, reason),
+      };
+    }
     return match;
   }
 
@@ -227,6 +236,7 @@ export class Lobby {
         if (!match) { this.wrongCode(ip); return this.kick(ws, 'No match with that code'); }
       } else if (join.kind === JOIN.CREATE) {
         if (viewer) return this.kick(ws, 'Viewers can’t make a match');
+        if (h.flags & HELLO_FLAG.TOUCH) return this.kick(ws, 'Making a match needs a keyboard and mouse: its commander runs it from there');
         if (this.humans() >= this.caps.humans) return this.kick(ws, 'Server is full');
         const made = await this.createFromRules(join.rules, { ip, name: h.name });
         if (!made.ok) return this.kick(ws, made.error);
@@ -240,9 +250,18 @@ export class Lobby {
   }
 
   enter(match, ws, ip, hello, creator = false) {
+    ws.send(this.matchMessage(match, creator));
+    const p = match.game.handleConnection(ws, ip, hello);
+    if (creator && p && match.game.canCommand(p)) match.game.setCommander(p);   // whoever made the match commands it
+  }
+  matchMessage(match, creator = false) {
     const flags = (match.public ? MATCH_FLAG.PUBLIC : 0) | (match.house ? MATCH_FLAG.HOUSE : 0) | (creator ? MATCH_FLAG.CREATOR : 0);
-    ws.send(new Writer(64).u8(S.MATCH).u16(match.id).u8(flags).str(match.code ?? '').str(match.name).bytes());
-    match.game.handleConnection(ws, ip, hello);
+    return new Writer(64).u8(S.MATCH).u16(match.id).u8(flags).str(match.code ?? '').str(match.name).bytes();
+  }
+  // everyone in a match told again what it is (made public or private, a new code)
+  announce(match) {
+    const g = match.game, bytes = this.matchMessage(match);
+    for (const p of [...g.players.values(), ...g.spectators]) if (p.conn) { try { p.conn.send(bytes); } catch { /* socket gone */ } }
   }
 
   wrongCode(ip) {
@@ -263,7 +282,7 @@ export class Lobby {
     return {
       id: m.id, name: m.name, public: m.public, house: m.house, ...(secret ? { code: m.code, ip: m.ip } : {}),
       level: info.level, mapName: info.mapName, biome: info.biome, round: info.round, phase: g.phase, tickets: info.tickets,
-      roundsToWin: g.roundsToWin || null, series: g.series, humans: info.humans, players: info.players, bots: info.players - info.humans, maxPlayers: g.maxPlayers,
+      roundsToWin: g.roundsToWin || null, series: g.series, commander: g.commander >= 0 ? g.players.get(g.commander)?.name ?? null : null, humans: info.humans, players: info.players, bots: info.players - info.humans, maxPlayers: g.maxPlayers,
       time: info.time, rain: info.rain, cloud: info.cloud, created: m.created,
     };
   }

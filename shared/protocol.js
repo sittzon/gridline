@@ -1,6 +1,11 @@
 // Compact binary protocol. Every message starts with a u8 type.
-export const C = { HELLO: 1, INPUT: 2, PING: 3, SPAWN: 4, CHAT: 6, TEAM: 7, BOTSKILL: 8, SQUAD: 9, CALLOUT: 10, ACK: 11, MAP: 12 };
-export const S = { WELCOME: 1, SNAPSHOT: 2, EVENTS: 3, PONG: 4, ROSTER: 5, KICK: 6, CALLOUT: 7, DELTA: 8, MAP: 9, MATCH: 10 };
+export const C = { HELLO: 1, INPUT: 2, PING: 3, SPAWN: 4, CHAT: 6, TEAM: 7, BOTSKILL: 8, SQUAD: 9, CALLOUT: 10, ACK: 11, MAP: 12, CMD: 13, OFFER: 14 };
+// The match commander (server/commands.js): C.CMD str JSON command ({ cmd, ... }, as the admin route takes them; the
+// answer comes back as a chat line to them alone). S.OFFER u8 seconds to answer (0: the offer is gone), str why;
+// C.OFFER u8 1 accept / 0 decline. The roster's flags byte: bit 0 a bot, bit 1 the match commander. C.HELLO's flags:
+// bit 0 a viewer, bit 1 a touch screen (no commander on one).
+export const HELLO_FLAG = { VIEWER: 1, TOUCH: 2 };
+export const S = { WELCOME: 1, SNAPSHOT: 2, EVENTS: 3, PONG: 4, ROSTER: 5, KICK: 6, CALLOUT: 7, DELTA: 8, MAP: 9, MATCH: 10, OFFER: 11 };
 // Which match (server/lobby.js, docs/multi-match-plan.md). C.HELLO is u16 version, str token, str name, u8 flags
 // (bit 0: a viewer), then what to join: u8 JOIN kind and its argument (none for HOUSE; u16 id; str code; str rules
 // as JSON for CREATE). A hello without it joins the house match, and a resume token finds its own match whatever
@@ -118,9 +123,11 @@ export function readWelcome(r) {
   return { id, token, seed, level, round, tick, team, lastSeq, env, craters, destroyed, towers, botSkill, botSkillLocked, openDoors, shoved, brokenLamps, burning, burnt };
 }
 
+// (name: as shown, with the match commander's " [CMD]"; base: as the player chose it)
 export function readRosterEntry(r) {
-  return { id: r.u8(), team: r.u8(), name: r.str(), kills: r.u16(), deaths: r.u16(), score: r.i16(),
-    ping: r.u16(), bot: r.u8(), cls: r.u8(), squad: r.u8() };
+  const id = r.u8(), team = r.u8(), base = r.str(), kills = r.u16(), deaths = r.u16(), score = r.i16(), ping = r.u16(), f = r.u8();
+  const cmd = (f >> 1) & 1;
+  return { id, team, name: cmd ? `${base} [CMD]` : base, base, kills, deaths, score, ping, bot: f & 1, cmd, cls: r.u8(), squad: r.u8() };
 }
 
 export const readMapOffer = (r) => ({ hash: r.str(), size: r.u32() });

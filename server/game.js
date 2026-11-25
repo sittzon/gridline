@@ -16,6 +16,7 @@ import { C, S, E, HIT, Writer, Reader, readInput, readHello, writeSelf, writeEnv
 import { clamp, dirFromAngles, wrapAngle, mulberry32 } from '../fieldkit/core/math.js';
 import { EventQueue, SnapshotSession, createNetStats } from '../fieldkit/server/session.js';
 import { BotBrain } from './bots.js';
+import { runCommand } from './commands.js';
 import { Environment } from './environment.js';
 import { Wildfire, FIRE } from './wildfire.js';
 import { AUTHORED_LEVELS, levelDefinition, parseLevelKey, isSavedMap } from '../shared/levels.js';
@@ -29,6 +30,7 @@ const MAX_SPECTATORS = 32;
 // seconds (say while it downloads the next map at round end) delivers that backlog at once, which a flat 200 per
 // clock second kicked. A real flood is still cut off within seconds.
 const MSG_RATE = 200, MSG_BURST = 1000;
+const OFFER_SECS = 20;   // a player offered match command has this long to answer
 // spawning: keep this far from enemies (m) and out of sight of those within `seen`; a squadmate is only spawnable
 // with no enemy within mateNear and none within mateSeen able to see them
 const SPAWN_SAFE = { near: 25, seen: 110, mateNear: 20, mateSeen: 60 };   // title-screen viewers watching the battle
@@ -61,6 +63,7 @@ class Player {
     this.lastFireTick = -9999; this.disconnectedAt = 0; this.safeFall = false;
     this.events = new EventQueue(256);   // events for this player alone (fieldkit/server/session.js)
     this.msgBudget = MSG_BURST; this.chatBudget = 3;
+    this.joinedAt = Date.now(); this.touch = false; this.ip = '';   // (the match commander's queue: join order, no touch screens)
   }
   get alive() { return this.s.alive === 1; }
 }
@@ -90,7 +93,11 @@ export class Game {
     // a player-made match's series (server/rules.js): rounds won per team; the first to roundsToWin wins the match,
     // and after its card the match is over (onMatchOver: the lobby ends it). 0: no series (house matches, tests)
     this.roundsToWin = Math.max(0, Math.min(5, roundsToWin | 0));
-    this.series = [0, 0]; this.matchWinner = -1; this.onMatchOver = null; this.matchDone = false;   // a match's own bot count (server/rules.js): that many bots whoever joins, until the match is full
+    this.series = [0, 0]; this.matchWinner = -1; this.onMatchOver = null; this.matchDone = false;
+    // the match commander (server/commands.js; player-made matches only: the lobby sets commandable and matchHooks)
+    this.commandable = false; this.commander = -1; this.commandOffer = null; this.handoverDue = false;
+    this.matchHooks = null; this.onNoCommander = null; this.heavyAt = 0;
+    this.bans = { tokens: new Set(), ips: new Map() };   // kicked by the commander: the token for the match's life, the address a while   // a match's own bot count (server/rules.js): that many bots whoever joins, until the match is full
     this.botDifficulty = Math.max(0, Math.min(1, botDifficulty));
     this.log = log;
     this.maps = maps || new MapFiles();   // what this server built, as the clients get it (server/maps.js; one store for every match: server/lobby.js)
@@ -219,6 +226,9 @@ export class Game {
   removePlayer(p) {
     this.leaveVehicle(p, false);
     this.players.delete(p.id);
+    if (p.id === this.commander) { this.commander = -1; this.handoverDue = true; this.rosterDirty = true; }   // (update starts the offers)
+    const o = this.commandOffer;
+    if (o && o.queue[o.idx] === p.id) o.until = 0;   // the one being offered left: the next at once
     if (p.conn) { try { p.conn.close(1000, 'removed'); } catch { /* ignore */ } }
   }
   humans() { let n = 0; for (const p of this.players.values()) if (!p.bot) n++; return n; }
@@ -308,8 +318,9 @@ export class Game {
       }
     });
     if (hello) player = this.admit(ws, ip, hello);
+    return player;
   }
-  admit(ws, ip, hello) { return hello.flags & 1 ? this.attachSpectator(ws, ip) : this.attach(ws, hello.token, hello.name, ip); }
+  admit(ws, ip, hello) { return hello.flags & 1 ? this.attachSpectator(ws, ip) : this.attach(ws, hello.token, hello.name, ip, !!(hello.flags & 2)); }
   // the human this resume token belongs to, if they're in this match (server/lobby.js: a reload lands back in it)
   hasToken(token) {
     if (!token) return false;
@@ -319,9 +330,10 @@ export class Game {
 
   // Admin (tools/commander.js): remove a player. A human gets a message and lands back on the title screen (they can
   // deploy again); a bot is replaced by a fresh one when the teams are rebalanced.
-  kick(id, reason = 'Kicked by server admin') {
+  kick(id, reason = 'Kicked by server admin', { ban = false } = {}) {
     const p = this.players.get(id);
     if (!p) return null;
+    if (ban) { if (p.token) this.bans.tokens.add(p.token); if (p.ip) this.bans.ips.set(p.ip, Date.now() + 10 * 60000); }   // (the address only a while: others may share it)
     if (p.conn) { const ws = p.conn; p.conn = null; try { this.sendKick(ws, reason); } catch { /* socket gone */ } }
     this.removePlayer(p);
     this.log(`[admin] kicked ${p.name}${p.bot ? ' (bot)' : ''}`);
@@ -334,12 +346,12 @@ export class Game {
   // the commander's moderation (server/index.js /api/admin): mute a player's chat (on, off, or toggle), move a player
   // to a team whatever the balance (the other one by default; a soldier on the field dies and redeploys there), and
   // even the teams out - bots first, then the humans lowest on the scoreboard, until they're within one
-  mute(id, on = null) {
+  mute(id, on = null, by = 'the server admin') {
     const p = this.players.get(id);
     if (!p || p.bot) return null;
     p.muted = on === null ? !p.muted : !!on;
     this.log(`[admin] ${p.muted ? 'muted' : 'unmuted'} ${p.name}`);
-    if (p.conn) this.evTo(p).u8(E.CHAT).u8(255).str(p.muted ? 'You are muted by the server admin' : 'You can chat again');
+    if (p.conn) this.evTo(p).u8(E.CHAT).u8(255).str(p.muted ? `You are muted by ${by}` : 'You can chat again');
     return { name: p.name, muted: p.muted };
   }
   movePlayer(p, team) {
@@ -380,7 +392,7 @@ export class Game {
     setTimeout(() => ws.close(4003, 'kicked'), 50);
   }
 
-  attach(ws, token, rawName, ip) {
+  attach(ws, token, rawName, ip, touch = false) {
     const name = sanitizeName(rawName) || 'Soldier';
     let p = null;
     if (token) for (const q of this.players.values()) if (!q.bot && q.token === token) { p = q; break; }
@@ -389,6 +401,7 @@ export class Game {
       p.name = name;
       this.log(`[net] ${name} resumed session (${ip})`);
     } else {
+      if ((token && this.bans.tokens.has(token)) || (this.bans.ips.get(ip) ?? 0) > Date.now()) { this.sendKick(ws, 'You were removed from this match'); return null; }
       if (this.humans() >= this.maxPlayers) { this.sendKick(ws, 'Server is full'); return null; }
       if (this.allocId() < 0) {
         const bot = [...this.players.values()].find((q) => q.bot);
@@ -399,10 +412,15 @@ export class Game {
       this.balanceBots();
       this.log(`[net] ${name} joined as #${p.id} team ${p.team} (${ip})`);
       this.chat(-1, `${name} joined ${p.team === 0 ? 'NORTH' : 'SOUTH'}`);
+      p.fresh = true;
     }
     p.conn = ws;
     p.disconnectedAt = 0;
     p.inputs.length = 0;
+    p.touch = touch; p.ip = ip;
+    const o = this.commandOffer;
+    if (p.fresh && o && !o.voluntary && this.canCommand(p)) o.queue.push(p.id);   // command going round: the newcomer is last in line
+    p.fresh = false;
     this.sendMap(p);
     return p;
   }
@@ -529,6 +547,16 @@ export class Game {
       }
       case C.CALLOUT: this.markSquad(p, r.u8(), r.u8(), r.pos(), r.pos()); break;
       case C.BOTSKILL: r.u8(); break;   // (an old client's difficulty slider: bot difficulty is the commander's now)
+      case C.CMD: {   // the match commander's command (server/commands.js); the answer goes to them alone, the deed to everyone
+        const text = r.str();
+        if (text.length > 512) throw new Error('command too long');
+        let c; try { c = JSON.parse(text); } catch { c = null; }
+        const res = c && typeof c === 'object' ? runCommand(this, c, { by: p, log: this.log }) : { ok: false, error: 'unreadable command' };
+        if (p.conn) this.evTo(p).u8(E.CHAT).u8(255).str(res.ok ? `✓ ${res.msg}` : `✗ ${res.error}`);
+        if (res.ok && res.say) this.chat(-1, `${p.name} [CMD] ${res.say}`);
+        break;
+      }
+      case C.OFFER: this.answerOffer(p, r.u8() === 1); break;
       default: throw new Error('unknown message');
     }
   }
@@ -651,6 +679,7 @@ export class Game {
       if (!p.alive && this.phase === 0 && this.tick >= p.respawnTick && p.spawnChoice >= 0) this.spawn(p, p.spawnChoice);
     }
 
+    this.updateHandover();
     this.updateVehicles();
     this.updateAbilities();
     if (this.tick % 6 === 0) this.botDoors();
@@ -1721,9 +1750,79 @@ export class Game {
     const w = new Writer(64 * this.players.size + 8);
     w.u8(S.ROSTER).u8(this.players.size);
     for (const p of this.players.values()) {
-      w.u8(p.id).u8(p.team).str(p.name).u16(p.kills).u16(p.deaths).i16(p.score).u16(p.bot ? 0 : p.ping).u8(p.bot ? 1 : 0).u8(p.cls).u8(p.squad);
+      w.u8(p.id).u8(p.team).str(p.name).u16(p.kills).u16(p.deaths).i16(p.score).u16(p.bot ? 0 : p.ping).u8((p.bot ? 1 : 0) | (p.id === this.commander ? 2 : 0)).u8(p.cls).u8(p.squad);   // (bit 1: the match commander)
     }
     target.conn.send(w.bytes());
+  }
+
+  // ---------------- the match commander ----------------
+  // Who may command: a human, not on a touch screen (the commander's tab needs a pointer and keys), connected.
+  canCommand(p) { return !!p && !p.bot && !p.spectator && !p.touch && !!p.conn; }
+  setCommander(p) {
+    const was = this.commander;
+    this.commander = p ? p.id : -1; this.commandOffer = null; this.handoverDue = false; this.rosterDirty = true;
+    if (p && p.id !== was) { this.chat(-1, `${p.name} is now the match commander`); this.log(`[cmd] ${p.name} is the match commander`); }
+  }
+  // offer command to the players in queue, in turn (each OFFER_SECS to answer). voluntary: the commander handing it
+  // on (no answer: they keep it); otherwise the commander has gone, and after the whole queue the second in line is
+  // asked once more, then the match ends (onNoCommander)
+  offerCommand(queue, { voluntary = false } = {}) {
+    if (this.commandOffer) this.sendOffer(this.commandOffer.queue[this.commandOffer.idx], 0);
+    this.commandOffer = { queue, idx: -1, until: 0, voluntary, repeated: false };
+    this.nextOffer();
+  }
+  nextOffer() {
+    const o = this.commandOffer;
+    for (;;) {
+      o.idx++;
+      if (o.idx >= o.queue.length) {
+        const second = o.queue[1];
+        if (o.voluntary || o.repeated || second === undefined || !this.canCommand(this.players.get(second))) return this.noCommander();
+        o.repeated = true; o.queue.push(second); o.idx--;   // once more to the second in line (the loop's next step is them)
+        continue;
+      }
+      const p = this.players.get(o.queue[o.idx]);
+      if (!this.canCommand(p)) continue;
+      o.until = this.tick + OFFER_SECS * TICK_RATE;
+      this.sendOffer(p.id, OFFER_SECS);
+      if (!o.voluntary) this.chat(-1, `Match command offered to ${p.name}`);
+      return;
+    }
+  }
+  noCommander() {
+    const o = this.commandOffer;
+    this.commandOffer = null;
+    if (o?.voluntary) { this.chat(-1, 'Command stays where it was'); return; }
+    this.log('[cmd] nobody took command');
+    if (this.onNoCommander) this.onNoCommander();
+  }
+  sendOffer(id, secs) {
+    const p = this.players.get(id);
+    if (p?.conn) p.conn.send(new Writer(48).u8(S.OFFER).u8(secs).str(this.commandOffer?.voluntary ? 'The match commander hands command to you' : 'The match commander has left').bytes());
+  }
+  answerOffer(p, yes) {
+    const o = this.commandOffer;
+    if (!o || o.queue[o.idx] !== p.id) return;
+    if (yes && this.canCommand(p)) { this.sendOffer(p.id, 0); this.setCommander(p); return; }
+    this.sendOffer(p.id, 0);
+    if (!o.voluntary) this.chat(-1, `${p.name} declined command`);
+    this.nextOffer();
+  }
+  updateHandover() {
+    if (!this.commandable) return;
+    if (this.handoverDue) {   // the commander has gone (after the reconnect grace): ask the others, by join order
+      this.handoverDue = false;
+      const queue = [...this.players.values()].filter((q) => this.canCommand(q)).sort((a, b) => a.joinedAt - b.joinedAt).map((q) => q.id);
+      this.chat(-1, 'The match commander has left');
+      this.offerCommand(queue);
+      return;
+    }
+    const o = this.commandOffer;
+    if (o && this.tick >= o.until) {
+      const p = this.players.get(o.queue[o.idx]);
+      if (p) this.sendOffer(p.id, 0);
+      this.nextOffer();
+    }
   }
 
   // the match is over (server/lobby.js): everyone in it gets the reason and goes back to the title; its map files
@@ -1751,5 +1850,8 @@ export class Game {
 }
 
 export function sanitizeName(n) {
-  return String(n || '').replace(/[^\p{L}\p{N} _\-.\[\]]/gu, '').trim().slice(0, 16);
+  // ([CMD] is the match commander's mark, drawn by the client from the roster: nobody can wear it in their name)
+  let s = String(n || '').replace(/[^\p{L}\p{N} _\-.\[\]]/gu, '');
+  for (let i = 0; i < 8 && /\[\s*c\s*m\s*d\s*\]/i.test(s); i++) s = s.replace(/\[\s*c\s*m\s*d\s*\]/gi, '');   // ([C[CMD]MD] too)
+  return s.replace(/\s+/g, ' ').trim().slice(0, 16);
 }

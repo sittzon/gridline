@@ -48,6 +48,7 @@
   <link rel="modulepreload" href="/js/audio.js">
   <link rel="modulepreload" href="/js/bench.js">
   <link rel="modulepreload" href="/js/characters.js">
+  <link rel="modulepreload" href="/js/command.js">
   <link rel="modulepreload" href="/js/detail.js">
   <link rel="modulepreload" href="/js/houses.js">
   <link rel="modulepreload" href="/js/hud.js">
@@ -154,6 +155,7 @@
     </div>
   </div>
 
+  <div id="offer" class="panel reg" hidden><div class="by">MATCH COMMAND</div><div class="why"></div><div class="acts"><button id="offerYes" class="primary">ACCEPT <kbd>Y</kbd></button><button id="offerNo" class="ghost">Decline <kbd>N</kbd></button></div><div class="left"></div></div>
   <div id="watchBar" class="reg" hidden><div class="by">SPECTATING</div><div class="who"></div><div class="acts"><button id="watchPrev" class="ghost" aria-label="Previous"></button><button id="watchBack" class="primary"></button><button id="watchNext" class="ghost" aria-label="Next"></button></div></div>
   <div id="deathCard" hidden><div class="by"></div><div class="who"></div><div class="how"></div></div>
   <div id="scoreboard" hidden></div>
@@ -168,8 +170,22 @@
     <div class="panel reg small">
       <h2>PAUSED</h2>
       <button id="resume" class="primary" data-pad="1">RESUME</button>
-      <nav class="tabs"><button data-tab="controls" data-pad="4">Controls</button><button data-tab="settings" class="on" data-pad="5">Settings</button></nav>
+      <nav class="tabs"><button data-tab="controls" data-pad="4">Controls</button><button data-tab="settings" class="on" data-pad="5">Settings</button><button data-tab="match" id="matchTabBtn" hidden>Match</button></nav>
       <div id="controlsSheet" class="tab" data-tab="controls" hidden></div>
+      <div id="matchSheet" class="tab" data-tab="match" hidden>
+        <p class="note">You command this match. Everything you do here is announced in chat; <b>/help</b> in chat lists the same commands.</p>
+        <div class="sect">Match</div>
+        <div class="mrow"><span id="mcName"></span><button id="mcVis" class="ghost"></button><button id="mcCode" class="ghost">New code</button></div>
+        <div class="sect">Battlefield</div>
+        <div class="mrow"><label for="mcTime">Time</label><select id="mcTime"><option value="6">Dawn 06:00</option><option value="9">Morning 09:00</option><option value="12">Noon 12:00</option><option value="15.5">Afternoon 15:30</option><option value="19">Dusk 19:00</option><option value="23">Night 23:00</option></select><button id="mcTimeGo" class="ghost">Set</button></div>
+        <div class="mrow"><label for="mcWeather">Weather</label><select id="mcWeather"><option value="clear">Clear</option><option value="overcast">Overcast</option><option value="rain">Rain</option><option value="storm">Storm</option><option value="dynamic">Changing</option></select><button id="mcWeatherGo" class="ghost">Set</button></div>
+        <div class="mrow"><label for="mcSkill">Bot skill</label><input id="mcSkill" type="range" min="0" max="100" step="5" value="25"><button id="mcSkillGo" class="ghost">Set</button></div>
+        <div class="mrow"><label for="mcMap">Map</label><select id="mcMap"><option value="next">Next in rotation</option></select><button id="mcMapGo" class="ghost">Go</button></div>
+        <div class="mrow"><button id="mcReset" class="ghost">Restart round</button><button id="mcTeams" class="ghost">Even teams</button></div>
+        <div class="sect">Players</div>
+        <div id="mcPlayers"></div>
+        <div class="mrow end"><button id="mcEnd" class="ghost danger">End match</button></div>
+      </div>
       <div id="pauseSettings" class="tab" data-tab="settings"></div>
       <button id="leave" class="ghost">Leave battle</button>
     </div>

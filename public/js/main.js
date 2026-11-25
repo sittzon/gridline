@@ -13,6 +13,7 @@ import { cssSize } from './layout.js';
 import { Input, CONTROLS } from './input.js';
 import { Net } from './net.js';
 import { LobbyScreen } from './lobby.js';
+import { CommandUi } from './command.js';
 import { InputQueue, absorbError, decayError } from '/fieldkit/client/predict.js';
 import { EventTimeline } from '/fieldkit/client/timeline.js';
 import { registerWorker, reloadForUpdate, installPrompt } from '/fieldkit/client/pwa.js';
@@ -495,6 +496,7 @@ const net = new Net({
     }
     if (G.inGame) hud.updateSquads(G);
     if (G.scoreHeld) hud.showScore(true, G);
+    command.update();   // (the Match tab: only the match commander's)
   },
   callout(mark) {
     if (!G.inGame || mark.team !== G.team || mark.squad !== G.squad) return;
@@ -503,6 +505,7 @@ const net = new Net({
     hud.notice((G.roster.get(mark.id)?.name || 'Squad') + ' · ' + label, '#b6db85', 2, 2);
   },
   disconnected() { G.pending.clear(); },
+  offer(secs, why) { if (G.inGame) command.offer(secs, why); },   // (S.OFFER: the match commander left, or hands it on: command.js's card)
   match(m) {   // the match this socket is in (S.MATCH): a viewer's is the one the lobby and the title watch
     // a reconnect (or the title after Leave battle) goes back to this match: never "create" again, nor a code typed
     net.join = m.public ? { kind: JOIN.ID, id: m.id } : { kind: JOIN.CODE, code: m.code };
@@ -4337,6 +4340,10 @@ function pingAtAim() {
 
 function handleUiKeys() {
   const chat = hud.el.chatInput;
+  if (command.offering && document.activeElement !== chat) {   // command offered: Y takes it, N passes it on
+    if (input.consume('KeyY')) command.answer(true);
+    else if (input.consume('KeyN')) command.answer(false);
+  }
   { // typing: the box comes forward, the view softens (style.css). Only touched when it changes: a class write on
     // <body> every frame - even a no-op one - can make Safari restyle the whole page each frame
     const typing = document.activeElement === chat && !chat.hidden;
@@ -4390,7 +4397,7 @@ function handleUiKeys() {
 }
 hud.el.chatInput.addEventListener('keydown', (e) => {
   if (e.key === 'Enter') {
-    const v = e.target.value.trim(); if (v) net.sendChat(v);
+    const v = e.target.value.trim(); if (v && !command.chat(v)) net.sendChat(v);   // ("/...": a match command, command.js)
     e.target.value = ''; e.target.blur(); e.target.hidden = true; if (!input.locked) input.requestLock();
   } else if (e.key === 'Escape') { e.target.value = ''; e.target.blur(); e.target.hidden = true; }
   e.stopPropagation();
@@ -4545,6 +4552,7 @@ input.onCursor = new VirtualCursor().handle;
 input.lockBlocked = () => G.inGame && !G.deployRequested && (!G.alive || !hud.el.deploy.hidden);
 // everything the game puts on screen taken down: Leave battle, and a match over (or a kick) that sends us to the title
 function clearGameScreen() {
+  command.offer(0);
   G.menuOpen = false; pauseEl.hidden = true; placeSettings(false); unlockHint.hidden = true;
   if (input.cursor) input.stopCursor();
   document.exitPointerLock?.();
@@ -4637,6 +4645,10 @@ function closeLobby(joined = false) {
   if (!joined) { $('#menu').hidden = false; $('#menuMsg').textContent = ''; }
 }
 $('#matchesBtn').addEventListener('click', openLobby);
+// the match commander (command.js): the Match tab, chat commands, the offer of command
+const command = new CommandUi({ net, G, hud });
+net.touch = !!input.isTouch;   // (HELLO's touch flag: a touch screen can't command a match, so it can't make one)
+if (input.isTouch) { $('#createBox').hidden = true; $('#createBox').insertAdjacentHTML('afterend', '<p class="note">Making a match needs a keyboard and mouse: its commander runs it from there.</p>'); }
 // the lobby's flight: from the title's shot up to the overview on the deploy dive's log curve (k 0 -> 1)
 function lobbyFlight(c, k) {
   const sm = (a, b, x) => { const u = clamp((x - a) / (b - a), 0, 1); return u * u * u * (u * (u * 6 - 15) + 10); };
