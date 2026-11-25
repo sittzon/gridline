@@ -1,5 +1,5 @@
 // Compact binary protocol. Every message starts with a u8 type.
-export const C = { HELLO: 1, INPUT: 2, PING: 3, SPAWN: 4, CHAT: 6, TEAM: 7, BOTSKILL: 8, SQUAD: 9, CALLOUT: 10, ACK: 11, MAP: 12, CMD: 13, OFFER: 14 };
+export const C = { HELLO: 1, INPUT: 2, PING: 3, SPAWN: 4, CHAT: 6, TEAM: 7, BOTSKILL: 8, SQUAD: 9, CALLOUT: 10, ACK: 11, MAP: 12, CMD: 13, OFFER: 14, VOTE: 15 };   // VOTE: u8 the map voted for (the snapshot's vote, in order)
 // The match commander (server/commands.js): C.CMD str JSON command ({ cmd, ... }, as the admin route takes them; the
 // answer comes back as a chat line to them alone). S.OFFER u8 seconds to answer (0: the offer is gone), str why;
 // C.OFFER u8 1 accept / 0 decline. The roster's flags byte: bit 0 a bot, bit 1 the match commander. C.HELLO's flags:

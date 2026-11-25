@@ -126,7 +126,12 @@ function onMessage(r) {
     r.u32(); r.u32(); r.u8();
     readSelf(r, self);   // a viewer's own state: always dead, never in a vehicle
     st.tickets = [r.u16(), r.u16()]; st.phase = r.u8(); st.winner = r.i8(); st.phaseTimer = r.u16() / 10;
-    if (st.phase === 1) { const seed = r.u32(); st.nextLevel = r.str() || seed; } else st.nextLevel = null;
+    st.vote = null;
+    if (st.phase === 1) {
+      const seed = r.u32(); st.nextLevel = r.str() || seed;
+      const n = r.u8();   // the next-map vote
+      if (n) { const options = []; for (let i = 0; i < n; i++) { const sd = r.u32(); options.push({ level: r.str() || sd, votes: r.u8() }); } st.vote = { options, open: r.u8() }; }
+    } else st.nextLevel = null;
     st.roundsToWin = r.u8(); st.series = [r.u8(), r.u8()];   // a match's series (0: none)
     readEnv(r, st.env);
     const nf = r.u8(); st.flags = [];
@@ -312,6 +317,7 @@ function sidebar(w, maxRows) {
   hdr('BATTLE');
   const T = Math.max(1, st.tickets[0] + st.tickets[1]), bw = w - 14, nb = Math.round(bw * st.tickets[0] / T);
   add(fg(NORTH) + `NORTH ${String(st.tickets[0]).padStart(3)} ` + bgc(NORTH) + ' '.repeat(nb) + bgc(SOUTH) + ' '.repeat(bw - nb) + '\x1b[49m' + fg(SOUTH) + ` ${st.tickets[1]}`);
+  if (st.vote) add(fg(DIM) + (st.vote.open ? 'vote ' : 'voted ') + st.vote.options.map((o) => fg(TEXT) + levelLabel(o.level).slice(0, 14) + fg(YELLOW) + ` ${o.votes}`).join(fg(DIM) + ' · '));
   if (st.roundsToWin) add(fg(TEXT) + 'series ' + fg(NORTH) + st.series[0] + fg(DIM) + ' – ' + fg(SOUTH) + st.series[1] + fg(DIM) + ` · first to ${st.roundsToWin}`);
   add(fg(TEXT) + (st.phase === 0 ? 'in progress' : `round over · ${st.winner === 0 ? 'NORTH' : st.winner === 1 ? 'SOUTH' : 'draw'} · next${st.nextLevel != null ? ` ${levelLabel(st.nextLevel)}` : ''} in ${Math.ceil(st.phaseTimer)} s`));
   if (ss?.nextLevel != null && ss.nextLevel !== st.map.level) add(fg(DIM) + `next map ${levelLabel(ss.nextLevel)}`);

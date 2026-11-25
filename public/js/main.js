@@ -114,8 +114,9 @@ let nextPollAt = 0;
 function prefetchNextMap() {
   if (G.nextPrefetched || performance.now() < nextPollAt) return;
   nextPollAt = performance.now() + 2000;
-  fetch('/api/status', { cache: 'no-store' }).then((r) => r.json())
-    .then((s) => { if (s.next && G.phase === 1 && !G.nextPrefetched) { G.nextPrefetched = true; net.prefetchMap(s.next); } })
+  const m = net.match, q = m ? `?match=${m.id}${m.code ? `&code=${encodeURIComponent(m.code)}` : ''}` : '';   // (this match's next map, not the house match's)
+  fetch(`/api/status${q}`, { cache: 'no-store' }).then((r) => r.json())
+    .then((s) => { if (s.next && G.phase === 1 && !G.nextPrefetched && (!G.vote || !G.vote.open)) { G.nextPrefetched = true; net.prefetchMap(s.next); } })
     .catch(() => {});
 }
 // startup timeline (BF.boot): ms since the page started, per step - to see what the title screen waits on
@@ -1940,7 +1941,19 @@ function onSnapshot(r) {
   G.health = info.health; G.respawn = info.respawn;
   G.tickets[0] = r.u16(); G.tickets[1] = r.u16();
   G.phase = r.u8(); G.winner = r.i8(); G.phaseTimer = r.u16() / 10;
-  if (G.phase === 1) { const seed = r.u32(); G.nextLevel = r.str() || seed; } else G.nextLevel = null;
+  if (G.phase === 1) {
+    const seed = r.u32(), next = r.str() || seed;
+    if (next !== G.nextLevel) G.nextPrefetched = false;   // (the vote moved it: fetch that one)
+    G.nextLevel = next;
+    const n = r.u8();   // the next-map vote (server/game.js startVote): its maps and votes, open or closed
+    if (n) {
+      const v = G.vote ||= { options: [], open: 0, mine: -1, round: G.round };
+      if (v.round !== G.round) { v.mine = -1; v.round = G.round; }
+      v.options.length = n;
+      for (let i = 0; i < n; i++) { const sd = r.u32(), key = r.str() || sd; v.options[i] = { level: key, votes: r.u8() }; }
+      v.open = r.u8();
+    } else G.vote = null;
+  } else { G.nextLevel = null; G.vote = null; }
   G.roundsToWin = r.u8(); G.series[0] = r.u8(); G.series[1] = r.u8();   // a match's series (0 rounds to win: none)
   G.matchWon = G.roundsToWin && G.phase === 1 && G.winner >= 0 && G.winner < 2 && G.series[G.winner] >= G.roundsToWin ? 1 : 0;
   if (G.phase === 1 && !G.matchWon) prefetchNextMap(); else G.nextPrefetched = false;
@@ -3272,13 +3285,16 @@ function frameBody(now) {
     if (input.locked && !input.cursor && !G.deployRequested) input.startCursor(innerWidth / 2, innerHeight / 2);   // captured: the game's pointer works the map
   }
   watchBar();
-  if (G.phase === 1) hud.roundEnd(G.winner, G.team, G.phaseTimer, G.roster, map.name.toUpperCase(), nextLevelLabel(), G.roundsToWin ? { to: G.roundsToWin, wins: G.series, over: !!G.matchWon } : null); else hud.roundEnd(-1);   // (the labels only while the card is up)
+  if (G.phase === 1) {
+    if (G.vote?.open && !G.chatting) for (let i = 0; i < G.vote.options.length; i++) if (input.consume(`Digit${i + 1}`)) castVote(i);   // 1 / 2 / 3 vote on the card
+    hud.roundEnd(G.winner, G.team, G.phaseTimer, G.roster, map.name.toUpperCase(), nextLevelLabel(), G.roundsToWin ? { to: G.roundsToWin, wins: G.series, over: !!G.matchWon } : null, G.vote ? voteView() : null);
+  } else hud.roundEnd(-1);   // (the labels only while the card is up)
   if (input.locked && !input.cursor && performance.now() - (G.menuAt || 0) > 500) { if (G.menuOpen) closeMenu(true); }   // re-captured (clicked back in); dying leaves an open menu open
   if (G.deadCls !== !G.alive) { G.deadCls = !G.alive; document.body.classList.toggle('dead', !G.alive); }   // hides the aiming HUD for the death cam & deploy view
   const freeMouse = !input.isTouch && input.device !== 'pad' && !input.locked && G.alive && document.activeElement !== hud.el.chatInput;
   const wantPause = G.menuOpen && G.inGame && document.activeElement !== hud.el.chatInput && (!input.locked || !!input.cursor);
   if (pauseEl.hidden === wantPause) { pauseEl.hidden = !wantPause; placeSettings(wantPause); }
-  const wantHint = freeMouse && !G.menuOpen && hud.el.deploy.hidden;
+  const wantHint = freeMouse && !G.menuOpen && hud.el.deploy.hidden && G.phase !== 1;   // (not over the round-end card: its vote buttons are there)
   if (unlockHint.hidden === wantHint) unlockHint.hidden = !wantHint;
   audio.pruneEngines(G.frame);
   adaptResolution(dt, performance.now() - perfT0);
@@ -4660,6 +4676,13 @@ function lobbyFlight(c, k) {
     overhead: Math.max(c.overhead || 0, clamp(alt / 400, 0, 1)),
   };
 }
+// the next-map vote on the round-end card: a key or a click casts (or changes) our vote
+function castVote(i) { if (!G.vote?.open) return; G.vote.mine = i; net.sendVote(i); }
+function voteView() {
+  const v = G.vote, label = (k) => { try { return levelLabel(k); } catch { return String(k); } };
+  return { open: !!v.open, mine: v.mine, options: v.options.map((o) => ({ name: label(o.level), votes: o.votes })), left: Math.max(0, Math.ceil(G.phaseTimer - 5)) };
+}
+hud.onVote = castVote;
 // the deploy screen's line about the match we're in: its name, and a private one's code to pass on
 function matchLine(m) {
   const el = $('#matchLine'), show = !!m && !m.house;

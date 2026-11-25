@@ -126,7 +126,13 @@ function handleRequest(req, res) {
   // admin commands from tools/commander.js (loopback, the secret, never from a browser: fieldkit/server/http.js)
   if (pathname === '/api/admin') return adminRoute(req, res, { ...admin, handle: adminCommand });
   if (pathname === '/api/telemetry') return telemetry.route(req, res);
-  if (pathname === '/api/status') return sendJson(res, 200, game.info(), SECURITY_HEADERS);
+  if (pathname === '/api/status') {   // the house match, or ?match=<id> (a private one with &code=): the next map a client fetches during the round-end card
+    const q = new URL(req.url, 'http://x').searchParams, id = q.get('match');
+    if (!id) return sendJson(res, 200, game.info(), SECURITY_HEADERS);
+    const m = lobby.matches.get(Number(id));
+    if (!m || (!m.public && String(q.get('code') || '').toUpperCase() !== m.code)) return sendJson(res, 404, { error: 'no such match' }, SECURITY_HEADERS);
+    return sendJson(res, 200, m.game.info(), SECURITY_HEADERS);
+  }
   if (pathname === '/api/matches') return sendJson(res, 200, { matches: lobby.list(), ...lobby.levelChoices() }, SECURITY_HEADERS);   // the public ones, for the title's list (no codes), and the maps a match can be made on
   if (pathname.startsWith('/maps/')) return lobby.maps.serve(req, res, pathname, SECURITY_HEADERS);   // the map it built (server/maps.js)
   statics.serve(req, res, pathname);

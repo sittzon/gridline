@@ -328,3 +328,54 @@ test('commander: handing command on is the other player’s choice', async () =>
   cmd(ws, { cmd: 'time', hour: 3 });
   assert.notEqual(g.env.admin().timeTarget, 3, 'Ann no longer commands');
 });
+
+// ---- the next-map vote on the round-end card (step 6)
+function voters(g, names) {
+  return names.map((n) => {
+    const ws = new FakeWS();
+    g.handleConnection(ws, n);
+    ws.recv(hello(n)); ws.recv(mapReady(g.mapFile.hash));
+    return ws;
+  });
+}
+const vote = (ws, i) => ws.recv(new Writer().u8(C.VOTE).u8(i).bytes());
+const toEnd = (g) => { for (let i = 0; i < 60 * 16 && g.phase === 1; i++) g.update(); };
+
+test('vote: the rotation’s next and other maps; the most votes win when it closes', () => {
+  const g = new Game({ levels: [9, 11, 13, 15], mapRotation: true, bots: 0, log: quiet });
+  const [a, b, c] = voters(g, ['A', 'B', 'C']);
+  const next = g.nextLevel;
+  g.tickets[1] = 0; g.checkRoundEnd();
+  const opts = g.vote.options;
+  assert.equal(opts[0], next, 'the rotation’s next first');
+  assert.ok(opts.length >= 2 && opts.length <= 3 && !opts.includes(g.map.level), 'up to three, not the map just played');
+  vote(a, 1); vote(b, 1); vote(c, 0); vote(c, 1);   // C changes their mind
+  assert.deepEqual(g.voteCounts().slice(0, 2), [0, 3]);
+  for (let i = 0; i < 60 * 11 && g.vote.open; i++) g.update();
+  assert.ok(!g.vote.open, 'closed before the card ends');
+  assert.ok(g.phaseTimer > 4, 'with a few seconds of the card left');
+  vote(a, 0);
+  assert.equal(g.voteCounts()[1], 3, 'no votes once it’s closed');
+  toEnd(g);
+  assert.equal(g.map.level, opts[1], 'the next round is on the map voted for');
+});
+
+test('vote: none or a tie keeps the rotation; a named map means no vote', () => {
+  const g = new Game({ levels: [9, 11, 13], mapRotation: true, bots: 0, log: quiet });
+  const [a, b] = voters(g, ['A', 'B']);
+  g.tickets[1] = 0; g.checkRoundEnd();
+  const next = g.vote.options[0];
+  vote(a, 1); vote(b, 0);
+  toEnd(g);
+  assert.equal(g.map.level, next, 'a tie: the rotation’s next');
+  g.endRound(13);
+  assert.equal(g.vote, null, 'the admin named the map');
+  toEnd(g);
+  g.tickets[1] = 0; g.checkRoundEnd();
+  assert.ok(g.vote);
+  g.endRound(9);
+  assert.equal(g.vote, null, 'a map named during the card ends the vote');
+  const one = new Game({ levels: [9], bots: 0, log: quiet });
+  one.tickets[1] = 0; one.checkRoundEnd();
+  assert.equal(one.vote, null, 'one map, nothing to vote on');
+});

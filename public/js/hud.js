@@ -815,6 +815,15 @@ export class Hud {
   }
 
   setConn(text) { this.el.conn.hidden = !text; if (text) this.el.conn.textContent = text; }
+  voteHtml(v, nextName, timer) {
+    const total = v.options.reduce((n, o) => n + o.votes, 0);
+    const opts = v.options.map((o, i) => {
+      const won = !v.open && o.name === nextName;
+      return `<button data-vote="${i}" class="${i === v.mine ? 'mine' : ''}${won ? ' won' : ''}"${v.open ? '' : ' disabled'}>${v.open ? kbd(String(i + 1)) : ''}<span>${esc(o.name)}</span><b>${o.votes}</b><i style="width:${total ? (o.votes / total) * 100 : 0}%"></i></button>`;
+    }).join('');
+    const head = v.open ? `VOTE FOR THE NEXT BATTLEFIELD · ${v.left} S` : `NEXT BATTLEFIELD${nextName ? ` <b>${esc(nextName)}</b>` : ''} IN ${Math.ceil(timer)} S`;
+    return `<div class="vote"><div class="next">${head}</div><div class="opts">${opts}</div></div>`;
+  }
   // a match's series under the ticket bar: a pip per round to win, filled for the rounds each side has won
   seriesBar(to, wins) {
     const el = this.el.series ||= $('#series');
@@ -827,7 +836,8 @@ export class Hud {
     el.innerHTML = `${pips(0)}<span>FIRST TO ${to}</span>${pips(1)}`;
   }
   // series: { to, wins, over } in a match with rounds to win (over: this round won the match)
-  roundEnd(winner, myTeam, timer, roster, mapName, nextName = '', series = null) {
+  // vote: { open, mine, options: [{ name, votes }], left } - the next-map vote (1 / 2 / 3, or a click: onVote)
+  roundEnd(winner, myTeam, timer, roster, mapName, nextName = '', series = null, vote = null) {
     if (winner < 0) { this.hide(this.el.round, true); this.cache.round = ''; return; }
     this.hide(this.el.round, false);
     const win = winner === myTeam, draw = winner === 2;   // 2: the round was called with the tickets level
@@ -841,7 +851,13 @@ export class Hud {
     const tally = series ? `<div class="series"><span class="n">NORTH</span><b class="n">${series.wins[0]}</b>–<b class="s">${series.wins[1]}</b><span class="s">SOUTH</span>${over ? '' : ` · FIRST TO ${series.to}`}</div>` : '';
     const html = `<div class="res">${res}</div><div class="sub">${sub}</div>${tally}`
       + `<div class="hl">${card('MVP', mvp, mvp ? `${mvp.score} pts` : '')}${card('TOP FRAGGER', frag, frag ? `${frag.kills} kills` : '')}${card('BEST K/D', kd, kd ? `${kd.kills}/${kd.deaths}` : '')}</div>`
-      + (over ? `<div class="next">BACK TO THE LOBBY IN ${Math.ceil(timer)} S</div>` : `<div class="next">NEXT BATTLEFIELD${nextName ? ` <b>${esc(nextName)}</b>` : ''} IN ${Math.ceil(timer)} S</div>`);
+      + (over ? `<div class="next">BACK TO THE LOBBY IN ${Math.ceil(timer)} S</div>`
+        : vote ? this.voteHtml(vote, nextName, timer)
+        : `<div class="next">NEXT BATTLEFIELD${nextName ? ` <b>${esc(nextName)}</b>` : ''} IN ${Math.ceil(timer)} S</div>`);
+    if (!this.voteBound) {   // (the card is rewritten as it changes: one listener on it)
+      this.voteBound = true;
+      this.el.round.addEventListener('click', (e) => { const b = e.target.closest('[data-vote]'); if (b) this.onVote?.(Number(b.dataset.vote)); });
+    }
     this.set('round', this.el.round, html, 'innerHTML');
     this.el.round.className = `panel reg ${draw ? 'draw' : win ? 'win' : 'lose'}${over ? ' match' : ''}`;
   }

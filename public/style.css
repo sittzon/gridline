@@ -113,6 +113,16 @@ body.pad .padOnly { display: flex !important; }
 #roundEnd .series { margin-top: 10px; font: 700 13px var(--font); letter-spacing: .24em; color: var(--dim); }
 #roundEnd .series b { font-size: 20px; margin: 0 6px; } #roundEnd .series .n { color: var(--north); } #roundEnd .series .s { color: var(--south); }
 #roundEnd.match .res { font-size: 52px; }
+/* the next-map vote on the round-end card */
+#roundEnd .vote .opts { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 6px; margin-top: 10px; }
+#roundEnd .vote button { position: relative; overflow: hidden; display: flex; align-items: center; gap: 8px; padding: 8px 10px; background: var(--panel-2); border: 1px solid var(--line); color: var(--fg); font: 700 12px var(--font); letter-spacing: .08em; text-align: left; }
+#roundEnd .vote button span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#roundEnd .vote button b { font-size: 15px; }
+#roundEnd .vote button i { position: absolute; left: 0; bottom: 0; height: 3px; background: var(--accent); transition: width .3s; }
+#roundEnd .vote button.mine { border-color: var(--accent); background: rgba(242, 193, 78, .12); }
+#roundEnd .vote button.won { border-color: var(--accent); color: var(--accent); }
+#roundEnd .vote button[disabled] { cursor: default; }
+#roundEnd .vote button[disabled]:not(.won) { opacity: .55; }
 #tickets .t0 .tn { right: 0; }
 #tickets .t1 .tn { left: 0; }
 #tickets .t.mine .tn { opacity: 1; }

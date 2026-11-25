@@ -148,6 +148,7 @@ export class Net extends Connection {
   }
   sendSpawn(point, cls = 0) { this.send(new Writer(4).u8(C.SPAWN).u8(point).u8(cls).bytes()); }
   sendCmd(command) { this.send(new Writer(600).u8(C.CMD).str(JSON.stringify(command)).bytes()); }   // the match commander's (server/commands.js)
+  sendVote(i) { this.send(new Writer(4).u8(C.VOTE).u8(i).bytes()); }   // the next map, on the round-end card
   sendOffer(yes) { this.send(new Writer(4).u8(C.OFFER).u8(yes ? 1 : 0).bytes()); }
   sendChat(text) { this.send(new Writer(130).u8(C.CHAT).str(text).bytes()); }
   sendTeam(team) { this.send(new Writer(4).u8(C.TEAM).u8(team).bytes()); }

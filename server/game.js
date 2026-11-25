@@ -30,7 +30,8 @@ const MAX_SPECTATORS = 32;
 // seconds (say while it downloads the next map at round end) delivers that backlog at once, which a flat 200 per
 // clock second kicked. A real flood is still cut off within seconds.
 const MSG_RATE = 200, MSG_BURST = 1000;
-const OFFER_SECS = 20;   // a player offered match command has this long to answer
+const OFFER_SECS = 20;
+const VOTE = { options: 3, closeAt: 5 };   // the next-map vote: up to this many maps, closed this many seconds before the round-end card ends   // a player offered match command has this long to answer
 // spawning: keep this far from enemies (m) and out of sight of those within `seen`; a squadmate is only spawnable
 // with no enemy within mateNear and none within mateSeen able to see them
 const SPAWN_SAFE = { near: 25, seen: 110, mateNear: 20, mateSeen: 60 };   // title-screen viewers watching the battle
@@ -97,6 +98,7 @@ export class Game {
     // the match commander (server/commands.js; player-made matches only: the lobby sets commandable and matchHooks)
     this.commandable = false; this.commander = -1; this.commandOffer = null; this.handoverDue = false;
     this.matchHooks = null; this.onNoCommander = null; this.heavyAt = 0;
+    this.vote = null;   // the next-map vote on the round-end card: { options: [level keys], votes: Map(player id -> option), open }
     this.bans = { tokens: new Set(), ips: new Map() };   // kicked by the commander: the token for the match's life, the address a while   // a match's own bot count (server/rules.js): that many bots whoever joins, until the match is full
     this.botDifficulty = Math.max(0, Math.min(1, botDifficulty));
     this.log = log;
@@ -227,6 +229,7 @@ export class Game {
     this.leaveVehicle(p, false);
     this.players.delete(p.id);
     if (p.id === this.commander) { this.commander = -1; this.handoverDue = true; this.rosterDirty = true; }   // (update starts the offers)
+    this.vote?.votes.delete(p.id);
     const o = this.commandOffer;
     if (o && o.queue[o.idx] === p.id) o.until = 0;   // the one being offered left: the next at once
     if (p.conn) { try { p.conn.close(1000, 'removed'); } catch { /* ignore */ } }
@@ -557,6 +560,7 @@ export class Game {
         break;
       }
       case C.OFFER: this.answerOffer(p, r.u8() === 1); break;
+      case C.VOTE: { const i = r.u8(); if (this.vote?.open && i < this.vote.options.length) this.vote.votes.set(p.id, i); break; }   // (one each; a change replaces it)
       default: throw new Error('unknown message');
     }
   }
@@ -692,6 +696,7 @@ export class Game {
 
     this.updateProjectiles();
     if (this.phase === 0) this.updateFlags();
+    else if (this.vote?.open && this.phaseTimer - DT <= VOTE.closeAt) { this.phaseTimer -= DT; this.closeVote(); }
     else if ((this.phaseTimer -= DT) <= 0) {
       if (this.matchWinner < 0) this.resetRound();
       else if (this.onMatchOver) { if (!this.matchDone) { this.matchDone = true; this.onMatchOver(this.matchWinner); } }
@@ -1604,7 +1609,7 @@ export class Game {
     this.phaseTimer = ROUND_END_TIME;
     if (this.roundsToWin && ++this.series[this.winner] >= this.roundsToWin) this.matchWinner = this.winner;   // (a round the admin calls doesn't count: endRound)
     this.evAll().u8(E.ROUND).u8(1).i8(this.winner);
-    if (this.matchWinner < 0) this.prepareNext();
+    if (this.matchWinner < 0) { this.startVote(); this.prepareNext(); }
     this.log(`[game] round over, winner team ${this.winner}`);
   }
 
@@ -1629,11 +1634,13 @@ export class Game {
   // with nextSeed, start the next round on that map instead of the rotation's next one.
   endRound(level = null) {
     this.pendingLevel = level === null ? null : this.levelInfo(level).key;
+    if (level !== null) this.vote = null;   // a map named: no vote
     if (this.phase !== 0) { this.phaseTimer = Math.min(this.phaseTimer, ROUND_END_TIME); this.prepareNext(); return; }   // already over: the pick applies
     this.phase = 1;
     this.winner = this.tickets[0] > this.tickets[1] ? 0 : this.tickets[1] > this.tickets[0] ? 1 : 2;   // 2 = draw
     this.phaseTimer = ROUND_END_TIME;
     this.evAll().u8(E.ROUND).u8(1).i8(this.winner);
+    if (level === null) this.startVote();
     this.prepareNext();
     this.log(`[admin] round ended, next map ${this.nextLevel}`);
   }
@@ -1647,6 +1654,7 @@ export class Game {
   }
 
   resetRound() {
+    this.vote = null;
     const next = this.nextLevel;
     this.lastRound = { level: this.map.level, round: this.round, spawnDeaths: [...this.spawnDeaths.values()] };
     if (this.spawnDeaths.size) this.log('[playtest] ' + JSON.stringify(this.lastRound));
@@ -1692,6 +1700,13 @@ export class Game {
     if (this.phase === 1) {   // round over: name the next battlefield (seed, plus the key of an authored level)
       const next = this.levelInfo(this.nextLevel);
       c.u32(next.seed).str(typeof next.key === 'string' ? next.key : '');
+      const v = this.vote;   // the vote: its maps with their votes, and whether it's still open
+      c.u8(v ? v.options.length : 0);
+      if (v) {
+        const counts = this.voteCounts();
+        v.options.forEach((key, i) => { const l = this.levelInfo(key); c.u32(l.seed).str(typeof l.key === 'string' ? l.key : '').u8(counts[i]); });
+        c.u8(v.open ? 1 : 0);
+      }
     }
     c.u8(this.roundsToWin).u8(this.series[0]).u8(this.series[1]);   // the series (0 rounds to win: none)
     writeEnv(c, { ...this.env.state, wet: this.envPhys.wet });
@@ -1753,6 +1768,41 @@ export class Game {
       w.u8(p.id).u8(p.team).str(p.name).u16(p.kills).u16(p.deaths).i16(p.score).u16(p.bot ? 0 : p.ping).u8((p.bot ? 1 : 0) | (p.id === this.commander ? 2 : 0)).u8(p.cls).u8(p.squad);   // (bit 1: the match commander)
     }
     target.conn.send(w.bytes());
+  }
+
+  // ---------------- the next-map vote ----------------
+  // On the round-end card the players vote on the next map: the rotation's next, and up to two more of the match's
+  // own maps (not the one just played; other lands first). It closes VOTE.closeAt s before the card ends: the most
+  // votes win, a tie or no votes the rotation's next. A map named by the admin or the commander means no vote.
+  startVote() {
+    this.vote = null;
+    if (!this.mapRotation || this.pendingLevel != null) return;
+    const next = this.nextLevel, here = this.map.level, land = (k) => biome(this.levelInfo(k).biome).key;
+    const rest = [...new Set(this.levels)].filter((k) => k !== next && k !== here);
+    if (!rest.length) return;
+    const picks = [next], lands = new Set([land(next), this.map.biome && biome(this.map.biome).key]);
+    for (const pass of [0, 1]) for (const k of rest) {   // other lands first, then whatever is left
+      if (picks.length >= VOTE.options) break;
+      if (picks.includes(k) || (pass === 0 && lands.has(land(k)))) continue;
+      picks.push(k); lands.add(land(k));
+    }
+    this.vote = { options: picks, votes: new Map(), open: true };
+  }
+  voteCounts() {
+    const n = new Array(this.vote.options.length).fill(0);
+    for (const [id, i] of this.vote.votes) if (this.players.has(id)) n[i]++;
+    return n;
+  }
+  closeVote() {
+    const v = this.vote;
+    v.open = false;
+    const n = this.voteCounts();
+    let best = 0;
+    for (let i = 1; i < n.length; i++) if (n[i] > n[best]) best = i;
+    const key = v.options[best];
+    if (key !== this.nextLevel) { this.pendingLevel = key; this.prepareNext(); }   // (built in a worker in the card's last seconds)
+    if (v.votes.size) this.chat(-1, `Next battlefield by vote: ${this.levelInfo(key).name}${n[best] ? ` (${n[best]} of ${v.votes.size})` : ''}`);
+    this.log(`[vote] next ${key} · ${v.options.map((k, i) => `${k}:${n[i]}`).join(' ')}`);
   }
 
   // ---------------- the match commander ----------------
