@@ -107,14 +107,16 @@ and animation rates on frame counts, so going from 30 to 60 also doubles that wo
 
 ### Frame rate
 
-60, 40 and 30 on any display that can show 60; below that, whole divisors of the measured refresh. 40 is even on
-120 Hz and alternates one and two refreshes on 60 Hz (judged on time by the meter while the pairs keep two slots);
-45, 36 and 48 are never offered: a refresh misread as 90 Hz in Safari held a 60 Hz display at an uneven 45.
+Only whole divisors of the measured refresh, so pacing is even. It all rests on the refresh estimate: a 60 Hz display
+misread as 90 Hz (Safari) held 45, which alternates one and two refreshes. The pacer fits the frame times to each
+common rate's grid (`fitRefresh` in `pacer.js`) and only takes a faster refresh when three windows agree.
 
 | Refresh | Tiers |
 |---|---|
-| 60, 90, 120, 144 | 60, 40, 30 (phones and tablets: 60, 30 where 40 isn't even) |
-| 50 | 50 |
+| 60 | 60, 30 |
+| 90 | 45, 30 (90 if allowed) |
+| 120 | 60, 40, 30 (120 if allowed) |
+| 144 | 48, 36 (72 and 144 if allowed) |
 | Externally limited to 30 | 30 |
 
 ### CPU (new)

@@ -23,7 +23,8 @@ export class Meter {
     const W = this.frames; this.frames = []; this.t0 = now;
     // (late by over a third of a refresh, or of the slot if the refresh is thought slower than it: an estimate can run
     // a multiple of the real one until the pacer sees through it)
-    // A slot the refresh doesn't divide (40 fps on 60 Hz: 25 ms) is held by alternating one and two refreshes (17, 33),
+    // A slot the refresh doesn't divide (the cap a hair under the refresh, a pinned rate; 40 fps on 60 Hz: 25 ms) is
+    // held by alternating one and two refreshes (17, 33),
     // so there a frame is late when it overruns the refreshes its slot rounds up to, or with the one before it overruns
     // two slots (33 + 33 at 40 fps: the pace has fallen to 30).
     const tol = Math.min(vsync, slot) * 0.35, k = slot / vsync, even = Math.abs(k - Math.round(k)) < 0.05;

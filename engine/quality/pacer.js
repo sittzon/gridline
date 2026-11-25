@@ -1,19 +1,21 @@
 // Frame pacing: the display's refresh, the frame rates that pace evenly on it (whole divisors), and the gate that
 // skips refreshes to hold one of them. No DOM: the times are passed in (ms, as requestAnimationFrame gives them).
 //
-// Refresh: a low percentile (p25) of the intervals between refreshes over ~60 of them, snapped to the nearest common
-// rate when it's within 5% of one. A faster refresh is taken at once; a slightly slower one (an estimate taken too
-// low) once three windows in a row agree. Intervals that aren't whole multiples of the estimate mean it's a multiple of
-// the real refresh (below). A much slower one is never taken from timings alone - a slow GPU makes
-// refreshes look slow too: an outside limit (a browser's power saving) is set by the governor after a probe
-// (limit), and lifted here when refreshes come faster again.
+// Refresh: first the grid fit (fitRefresh): requestAnimationFrame's times sit on the display's refresh grid, whatever
+// number of refreshes a busy thread or GPU skips, so the window's timestamps are tested against each common rate from
+// 48 Hz up, and the slowest grid that holds nearly as many of them as the best one is the refresh. 60 Hz times never
+// fit a 90 Hz grid (they fall on two phases of it), and a thread busy for 2 and 3 refreshes of a 120 Hz display fits
+// 120, not 60. Only when no grid holds them (a variable refresh, an odd rate, times far off their refresh) the
+// interval method: a low percentile (p25) of the intervals over ~60 of them, snapped to the nearest common rate when
+// it's within 5% of one, and intervals that aren't whole multiples of it mean it's a multiple of the real refresh.
+// Either way a faster refresh is taken once three windows in a row agree (one window taken at once read a 60 Hz
+// display as 90 Hz in Safari and held a storm at an uneven 45 fps); a slightly slower one (an estimate taken too low),
+// or a common rate slower by a ratio that isn't whole (90 back to 60), after three. A much slower one is never taken
+// from timings alone - a slow GPU makes refreshes look slow too: an outside limit (a browser's power saving) is set by
+// the governor after a probe (limit), and lifted here when refreshes come faster again.
 //
-// Tiers: on a display that can show the cap (60 Hz or faster) the frame rates are a fixed ladder - 60, 40, 30 - whatever
-// the refresh: 40 paces evenly on 120 Hz and alternates one and two refreshes on 60 Hz, which is still acceptable on a
-// desktop (`uneven`: false keeps the ladder to the rates the refresh divides, plus the cap - phones: 60 and 30 on 60 Hz),
-// where the divisors of a refresh read wrong (90 Hz for a 60 Hz display in Safari) offered 45 and 36: uneven on the
-// real one, and nothing a player should be held at. Below the cap (a 50 Hz display, an outside limit) the tiers are
-// the refresh's whole divisors.
+// Tiers: the refresh's whole divisors from the cap down (60 Hz: 60, 30; 120 Hz: 60, 40, 30; 144 Hz: 48, 36), so every
+// frame is the same number of refreshes long.
 
 const RATES = [30, 48, 50, 60, 72, 75, 90, 100, 120, 144, 165, 180, 240];
 export function snapRefresh(ms) {
@@ -23,24 +25,71 @@ export function snapRefresh(ms) {
   return best;
 }
 
+// The refresh interval (ms) whose grid the timestamps sit on, or 0 if none does. A grid holds the times when nearly
+// all of their phases on it fall inside one window (its densest, round the circle), less what chance would put there
+// (random times fill the window's share of the interval). Of the grids that hold them, the slowest: a slower grid's
+// points are on every faster grid that divides it, so the slowest is the refresh.
+//  1. Strict: a window of 20% of the interval (2 ms at least), within 0.05 of the best grid, which must hold 70%.
+//     A thread busy for 2 and 3 refreshes of a 120 Hz display (16.7 and 25 ms) fits 120, not 60.
+//  2. Late callbacks: a callback is only ever late, never early. Late by a fixed few ms (a thread or GPU busy at the
+//     refresh), 60 Hz times sit on two phases a third of the interval apart - which a 180 Hz grid holds strictly. So
+//     each slower common rate the strict grid divides (180: 90, 60) is tried: if the times use only a run of the
+//     strict grid's steps within it, starting on time and spanning at most 40% of its interval, never all of them,
+//     the slower one is the refresh and the rest is lateness (on a real 180 Hz display a busy thread lands on every
+//     step in turn). 60 Hz times use both of a 90 Hz grid's halves, so they never read as 90.
+//  3. No strict grid (callbacks late by anything up to several ms): the same test with a window of 40%.
+const FIT_RATES = RATES.filter((hz) => hz >= 48);
+function holds(stamps, P, frac) {
+  const n = stamps.length, t0 = stamps[0], w = Math.max(2, P * frac), ph = stamps.map((t) => ((t - t0) % P + P) % P).sort((a, b) => a - b);
+  let most = 0, at = 0;   // the densest window [ph[i], ph[i] + w), round the circle
+  for (let i = 0, j = 0; i < n; i++) {
+    if (j < i) j = i;
+    while (j < i + n && (ph[j % n] + (j >= n ? P : 0)) - ph[i] < w) j++;
+    if (j - i > most) { most = j - i; at = ph[i]; }
+  }
+  const chance = w / P;
+  return { P, score: (most / n - chance) / (1 - chance), at };
+}
+function slowest(stamps, frac) {
+  const fits = FIT_RATES.map((hz) => holds(stamps, 1000 / hz, frac)), best = Math.max(...fits.map((f) => f.score));
+  if (best < 0.7) return null;
+  return fits.filter((f) => f.score >= best - 0.05).reduce((a, f) => (!a || f.P > a.P ? f : a), null);
+}
+export function fitRefresh(stamps) {
+  if (stamps.length < 30) return 0;
+  const strict = slowest(stamps, 0.2);
+  if (!strict) { const loose = slowest(stamps, 0.4); return loose ? loose.P : 0; }
+  const F = strict.P, t0 = stamps[0], n = stamps.length;
+  let out = F;
+  for (const k of [2, 3, 4, 5]) {   // the slower common rates F divides
+    const S = F * k;
+    if (!FIT_RATES.some((hz) => Math.abs(1000 / hz - S) < 0.02)) continue;
+    const use = new Array(k).fill(0);
+    for (const t of stamps) use[Math.round((((t - t0 - strict.at) % S + S) % S) / F) % k]++;
+    const on = use.map((c) => c >= n * 0.08);
+    if (on.every(Boolean)) continue;
+    // the steps used are one run round the circle: from its first (on time) to its last (the latest callbacks)
+    const first = on.findIndex((v, i) => v && !on[(i + k - 1) % k]);
+    let len = 0; while (len < k && on[(first + len) % k]) len++;
+    if (on.filter(Boolean).length === len && (len - 1) * F <= S * 0.4 + 0.5) out = S;
+  }
+  return out;
+}
+
 export class Pacer {
-  constructor({ maxFps = 60, minFps = 29.5, vsync = 1000 / 60, ladder = [60, 40, 30], uneven = true } = {}) {
-    Object.assign(this, { maxFps, minFps, vsync, uneven });
-    this.ladder = ladder.filter((f) => f <= maxFps && f >= minFps);
-    if (!this.ladder.includes(maxFps)) this.ladder.unshift(maxFps);
+  constructor({ maxFps = 60, minFps = 29.5, vsync = 1000 / 60 } = {}) {
+    Object.assign(this, { maxFps, minFps, vsync });
     this.limit = 0;   // an outside limit's frame interval (ms), 0: none
-    this.raws = []; this.last = 0; this.slowerSeen = 0; this.fasterSeen = 0; this.fasterEst = 0; this.muchSlower = 0; this.due = 0;
+    this.fitted = false;   // the last window's estimate came from the grid fit
+    this.window = [];      // the last window's intervals in order (ms, for telemetry)
+    this.stamps = []; this.raws = []; this.last = 0; this.slowerSeen = 0; this.fasterSeen = 0; this.fasterEst = 0; this.muchSlower = 0; this.due = 0;
   }
   // the interval frames can come at: the refresh, or the outside limit
   get interval() { return Math.max(this.vsync, this.limit); }
-  // the frame rates to hold, fastest first: the ladder where the refresh reaches the cap (a hair under counts: a
-  // refresh measured a little slow), else whole divisors of the refresh down to minFps; at least one
+  // the frame rates that pace evenly, fastest first: whole divisors of the refresh from maxFps (a hair over counts,
+  // so a 61 Hz display still offers 60) down to minFps; at least one
   tiers() {
     const hz = 1000 / this.interval, out = [];
-    if (hz >= this.maxFps * 0.96) {
-      const even = (f) => { const k = hz / f; return Math.abs(k - Math.round(k)) < 0.04 * Math.round(k); };
-      return this.ladder.filter((f) => this.uneven || f === this.maxFps || even(f));
-    }
     for (let k = 1; k < 12; k++) {
       const f = hz / k;
       // a hair over the cap (a refresh measured a little fast, an odd rate): the cap itself, which the gate's
@@ -54,8 +103,11 @@ export class Pacer {
   // every refresh, before the gate: 'faster' | 'lifted' when the estimate moved (the tiers changed), else null
   tick(now) {
     const d = now - this.last; this.last = now;
-    if (d > 2 && d < 100) this.raws.push(d);
+    if (d > 2 && d < 100) { this.raws.push(d); this.stamps.push(now); } else this.stamps = [now];   // (a gap: the grid fit starts afresh)
     if (this.raws.length < 60) return null;
+    this.window = this.raws.slice();
+    const fit = fitRefresh(this.stamps);
+    this.stamps = [now];
     const s = this.raws.sort((a, b) => a - b);
     // the low quarter (a busy thread makes intervals long, never short), then the middle of the intervals clustered
     // round it: refresh timestamps jitter (a ProMotion display, Safari's coarse timers), and the quarter alone sat a
@@ -67,9 +119,12 @@ export class Pacer {
     // it away: take the slowest refresh that most of them are multiples of.
     const off = (v) => s.filter((d) => { const m = d / v; return Math.abs(m - Math.round(m)) * v > Math.max(1.2, v * 0.12); }).length / s.length;
     if (off(est) > 0.1) for (const k of [2, 3, 4]) { const v = snapRefresh(est / k); if (v >= 4 && off(v) <= 0.1) { est = v; break; } }
+    // (an outside limit is lifted only by intervals that come faster: 30 fps times sit on the 60 Hz grid too)
+    const byIntervals = est;
+    this.fitted = !!fit; if (fit) est = fit;
     this.raws = [];
     let moved = null;
-    if (this.limit && est < this.limit * 0.8) { this.limit = 0; moved = 'lifted'; }
+    if (this.limit && byIntervals < this.limit * 0.8) { this.limit = 0; moved = 'lifted'; }
     // Faster: once three windows in a row agree on it. Taken from one window, a jittery one (Safari's timestamps while
     // the GPU is busy) read a 60 Hz display as 90 Hz, and nothing below brought it back.
     if (est < this.vsync * 0.97) {
@@ -84,9 +139,9 @@ export class Pacer {
     // Slower, a little (an estimate taken too low): three windows in a row. Slower by a ratio that isn't whole and
     // steady (90 Hz read for a 60 Hz display: 1.5x): the old estimate can't be the refresh - real intervals are whole
     // refreshes - so the same three windows; only to a common display rate of 48 Hz or more, which a busy GPU's pace
-    // seldom is (a slow GPU makes refreshes look slow too).
+    // seldom is (a slow GPU makes refreshes look slow too), and steady or fitted to its grid.
     const common = est <= 1000 / 48 + 0.01 && RATES.some((hz) => Math.abs(est - 1000 / hz) < 0.01);
-    if (ratio > 1.03 && (ratio < 1.4 || (!isWhole && common && ratio <= 4.2 && steady))) { if (++this.slowerSeen >= 3) { this.vsync = est; this.slowerSeen = 0; this.muchSlower = 0; return moved || 'faster'; } }
+    if (ratio > 1.03 && (ratio < 1.4 || (!isWhole && common && ratio <= 4.2 && (steady || this.fitted)))) { if (++this.slowerSeen >= 3) { this.vsync = est; this.slowerSeen = 0; this.muchSlower = 0; return moved || 'faster'; } }
     else this.slowerSeen = 0;
     // A whole multiple slower (2x-4x), steady, window after window (~8 s): the estimate was a glitch - a burst of quick
     // callbacks (a reload, the page shown again) read a 120 Hz display as 240 Hz, and taken by the rule above it

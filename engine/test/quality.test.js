@@ -1,7 +1,7 @@
 // The quality governor (engine/quality/) on modelled devices (sim.js) and recorded traces
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { QualityGovernor, Pacer, Meter, deviceProfile, TraceRecorder, replay } from '../quality/index.js';
+import { QualityGovernor, Pacer, Meter, fitRefresh, deviceProfile, TraceRecorder, replay } from '../quality/index.js';
 import { play, governorController } from '../quality/sim.js';
 
 const clock = { now: 0 };
@@ -10,31 +10,60 @@ const run = (D, G, secs = 120, watch) => { clock.now = 0; return play(D, governo
 // a phone that has to give up some effects to hold 60
 const phone = { cls: 'phone', hz: 60, out: 0.5, cpu: () => 7, gpu: (s, e) => 6 + 15 * s * s - 0.6 * e };
 
-test('pacer: tiers are 60, 40 and 30 on a display that shows 60, divisors below it; a busy thread does not hide a 120 Hz display', () => {
+test('pacer: tiers are whole divisors of the refresh, and a busy thread does not hide a 120 Hz display', () => {
   const p = new Pacer();
-  assert.deepEqual(p.tiers().map(Math.round), [60, 40, 30]);
+  assert.deepEqual(p.tiers().map(Math.round), [60, 30]);
   let t = 0;
-  for (let i = 0; i < 180; i++) { t += i % 2 ? 1000 / 60 : 1000 / 40; p.tick(t); }   // 16.7 and 25 ms: two and three refreshes
+  for (let i = 0; i < 240; i++) { t += i % 2 ? 1000 / 60 : 1000 / 40; p.tick(t); }   // 16.7 and 25 ms: two and three refreshes
   assert.equal(Math.round(1000 / p.vsync), 120);
   assert.deepEqual(p.tiers().map(Math.round), [60, 40, 30]);
-  for (const hz of [90, 72, 144]) assert.deepEqual(new Pacer({ vsync: 1000 / hz }).tiers().map(Math.round), [60, 40, 30], `${hz} Hz: never 45, 36 or 48`);
+  assert.deepEqual(new Pacer({ vsync: 1000 / 144 }).tiers().map(Math.round), [48, 36], '144 Hz');
   assert.deepEqual(new Pacer({ vsync: 1000 / 50 }).tiers().map(Math.round), [50], 'a 50 Hz display');
-  assert.deepEqual(new Pacer({ uneven: false }).tiers().map(Math.round), [60, 30], 'a phone on 60 Hz: the even tiers');
-  assert.deepEqual(new Pacer({ uneven: false, vsync: 1000 / 120 }).tiers().map(Math.round), [60, 40, 30], 'a phone on 120 Hz');
   p.limit = 1000 / 30;
   assert.deepEqual(p.tiers().map(Math.round), [30], 'an outside limit');
 });
 
-test('pacer: one jittery fast window is not taken as the refresh, and a 60 Hz display read as 90 Hz comes back', () => {
+// a display's refresh times, with a frame callback late by up to `late` ms and a busy thread skipping refreshes
+// (skip(i): how many refreshes the i-th interval spans); seeded, so the tests are fixed
+function stamps(hz, n, { late = 1, skip = () => 1, seed = 7 } = {}) {
+  let r = seed; const rnd = () => ((r = (r * 16807) % 2147483647) / 2147483647);
+  const out = []; let k = 0;
+  for (let i = 0; i < n; i++) { k += skip(i, rnd); out.push(k * 1000 / hz + rnd() * late); }
+  return out;
+}
+
+test('pacer: the grid fit finds the refresh through late callbacks and skipped refreshes', () => {
+  const hzOf = (ts) => Math.round(1000 / fitRefresh(ts));
+  for (const hz of [48, 50, 60, 72, 75, 90, 100, 120, 144, 165, 240]) assert.equal(hzOf(stamps(hz, 61)), hz, `${hz} Hz`);
+  // 60 Hz with the GPU busy: one and two refreshes a frame, callbacks late by up to 3 ms - never 90 or 120
+  assert.equal(hzOf(stamps(60, 61, { late: 3, skip: (i, r) => (r() < 0.5 ? 1 : 2) })), 60);
+  assert.equal(hzOf(stamps(60, 61, { late: 3, skip: (i) => (i % 3 ? 1 : 2) })), 60);
+  // 120 Hz, the thread busy for 2 and 3 refreshes: 120, not 60
+  assert.equal(hzOf(stamps(120, 61, { skip: (i) => (i % 2 ? 2 : 3) })), 120);
+  // 144 Hz busy for 3 refreshes a frame (48 fps): 144 or 48 can't be told apart, and the fit says 48 - the rate it
+  // can't be faster than is taken only with frames that come faster (the pacer's rules); never something between
+  assert.ok([48, 144].includes(hzOf(stamps(144, 61, { skip: () => 3 }))));
+  // 60 Hz with callbacks either on time or a fixed few ms late (on a finer grid they'd sit strictly): still 60
+  for (const lateMs of [4, 5.5]) {
+    let r = 99; const rnd = () => ((r = (r * 16807) % 2147483647) / 2147483647);
+    const ts = []; let k = 0;
+    for (let i = 0; i < 61; i++) { k += rnd() < 0.4 ? 2 : 1; ts.push(k * 1000 / 60 + (rnd() < 0.5 ? lateMs + rnd() : rnd() * 0.5)); }
+    assert.equal(hzOf(ts), 60, `${lateMs} ms late`);
+  }
+  // times that sit on no grid: nothing
+  let t = 0; const odd = []; for (let i = 0; i < 61; i++) odd.push(t += 11 + (i * 7919 % 13));
+  assert.equal(fitRefresh(odd), 0);
+});
+
+test('pacer: Safari-like windows on 60 Hz never move it to 90 Hz, and a 60 Hz display read as 90 Hz comes back', () => {
   const p = new Pacer();
-  let t = 0;
-  for (let i = 0; i < 60; i++) { t += i % 2 ? 1000 / 90 : 2000 / 90; p.tick(t); }   // one window of 11 / 22 ms
-  for (let i = 0; i < 120; i++) { t += 1000 / 60; p.tick(t); }
+  const ts = stamps(60, 60 * 20, { late: 4, skip: (i, r) => (r() < 0.6 ? 1 : 2) });
+  for (const t of ts) p.tick(t);
   assert.equal(Math.round(1000 / p.vsync), 60);
   const q = new Pacer({ vsync: 1000 / 90 });   // (as Safari's timestamps once had it)
-  t = 0;
-  for (let i = 0; i < 60 * 3; i++) { t += 1000 / 60 + (i % 3 - 1) * 0.3; q.tick(t); }
+  for (const t of stamps(60, 60 * 4, { late: 4, skip: (i, r) => (r() < 0.6 ? 1 : 2) })) q.tick(t);
   assert.equal(Math.round(1000 / q.vsync), 60);
+  assert.deepEqual(q.tiers().map(Math.round), [60, 30]);
 });
 
 test('meter: 40 fps on 60 Hz alternating one and two refreshes is on time; every frame two refreshes is late', () => {
