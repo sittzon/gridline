@@ -1,5 +1,5 @@
 // Gridline client entry point.
-import { Renderer, startShaders, timePrograms, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK, QUALITY, withRelief, titlePreset, renderSize, deviceClass, resScale } from './renderer.js';
+import { Renderer, startShaders, shadersSettled, fxBase, timePrograms, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK, QUALITY, withRelief, titlePreset, renderSize, deviceClass, resScale } from './renderer.js';
 import { Effects, LEAF, LEAF_COLS } from './particles.js';
 import { loadMeshes } from '/fieldkit/assets/meshes.js';
 import { RELOAD_KEYS, ShapeWriter, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh } from './models.js';
@@ -151,11 +151,14 @@ async function streamDetail() {
   });
   try {
     const [, characters] = await Promise.all([gear, loadCharacters(undefined, detailFiles.chars).then((c) => { boot('characters downloaded'); return c; })]);
-    renderer.initCharacters(characters);
+    await renderer.initCharacters(characters);
     boot('characters installed');
     charFrame.palette = new Float32Array(64 * characters.nb * 12);
     CHARS = characters;
   } catch (error) { console.warn('Optional battlefield models unavailable', error); }
+  // the startup timeline, once a page load (npm run telemetry prints it as 'startup', per device; warm = from the
+  // service worker's cache)
+  telemetry?.event('boot', { warm: !!navigator.serviceWorker?.controller, steps: Object.fromEntries(bootLog.map(([k, t]) => [k.replace(/ \(.*\)/, ''), t])), firstFrame: G.firstStages });
 }
 const charState = new Map(), charRigs = {}, soldierArgs = new WeakMap();
 const aimM = mat4.create();
@@ -383,7 +386,27 @@ function hudView(name, extras) { return Object.assign(hudViews[name] ||= Object.
 const visEnv = () => (G.envOverride ? { ...G.env, ...G.envOverride } : G.env);
 
 // ---------------- networking ----------------
+// The road texture (roadtex.js) is painted in a worker as soon as a map file arrives, while the shaders compile, so
+// the renderer finds it done (or under way: Renderer.roadJob) instead of painting it on the main thread
+const roadJobs = new Map();   // map hash -> a promise of { S, v }
+let roadWorker;
+function startRoadJob(hash, bytes) {
+  if (!hash || !bytes || roadJobs.has(hash) || typeof Worker === 'undefined') return;
+  try { roadWorker ||= new Worker('/js/roadtex-worker.js', { type: 'module' }); } catch { return; }
+  while (roadJobs.size >= 2) roadJobs.delete(roadJobs.keys().next().value);
+  roadJobs.set(hash, new Promise((done) => {
+    const take = ({ data }) => { if (data.id !== hash) return; roadWorker.removeEventListener('message', take); done(data.error ? null : data); };
+    roadWorker.addEventListener('message', take);
+    roadWorker.addEventListener('error', () => done(null), { once: true });   // (no module workers: the renderer paints it)
+    roadWorker.postMessage({ id: hash, bytes, base: fxBase() });
+  }));
+}
+Renderer.roadJob = (m, S) => roadJobs.get(m.hash)?.then((r) => (r && r.S === S ? r.v : null)) ?? null;
 const net = new Net({
+  mapArrived: startRoadJob,
+  // the first world waits for the shaders (see shadersSettled): the socket and the map download go on meanwhile, the
+  // menu stays live, and the renderer then starts without stalling behind the compiles
+  mapHold: () => (renderer ? null : shadersSettled().then(() => { if (!bootLog.has('shaders compiled')) boot('shaders compiled'); })),
   status(state, attempt) {
     if (state === 'open') { hud.setConn(''); if (!bootLog.has('socket open')) boot('socket open'); }
     else if (state === 'reconnecting') hud.setConn(`Connection lost — reconnecting${attempt > 1 ? ` (attempt ${attempt})` : ''}…`);
@@ -2707,6 +2730,14 @@ function frameBody(now) {
     }
     else padMenu.update(null);
   }
+  // the title waits for the shaders without freezing: a frame that used a program still compiling would block the page
+  // (menu, typing, the contours) until the driver finished it; until then nothing is drawn but the menu. So with the
+  // road texture still in its worker: the land without roads isn't shown first
+  if (!G.inGame && (!renderer.programsReady() || renderer.roadPending)) { input.endFrame(); return; }
+  if (!G.shadersReady) { G.shadersReady = true; boot('shaders ready'); }
+  if (!G.firstFrame && !G.firstProf) {   // the first frame drawn, stage by stage (the boot telemetry's firstFrame): what it costs a phone
+    prof.acc.clear(); prof.max.clear(); prof.on = true; prof.t = performance.now(); renderer.prof = prof.acc; G.firstProf = 1;
+  } else if (G.firstProf === 1 && !G.firstFrame) { prof.acc.clear(); prof.t = performance.now(); }   // (a frame that drew nothing: start again)
   if (!G.inGame && !spectating) {
     // between connections after a live view (Deploy pressed, or the viewer coming back after Leave battle): hold the
     // last frame rather than flash the offline scenery
@@ -3170,7 +3201,13 @@ function frameBody(now) {
   // shaders not yet drawn with, drawn once off live play (renderer.prewarm), so play never meets one for the first time
   if (!(G.inGame && G.alive && !G.menuOpen) && !G.benchHook && !G.benching) renderer.prewarm();   // (cheap once all are warm: programs made later, the soldiers', join the list)
   pm('render');
-  if (!G.firstFrame) { G.firstFrame = true; boot('first frame rendered'); }
+  if (!G.firstFrame) {
+    G.firstFrame = true; boot('first frame rendered');
+    if (G.firstProf === 1) {
+      pm('rest'); G.firstProf = 2; prof.on = false; renderer.prof = null;
+      G.firstStages = Object.fromEntries([...prof.acc].filter(([, v]) => v >= 0.5).sort((a, b) => b[1] - a[1]).slice(0, 16).map(([k, v]) => [k, Math.round(v * 10) / 10]));
+    }
+  }
   if (G.mapImageDue) { G.mapImageDue = false; note('map image'); setTimeout(() => hud.buildMapImage(map), 0); }
   perfOverlay(dt, perfT1 - perfT0, performance.now() - perfT1);
   if (G.benchHook) G.benchHook((performance.now() - perfT1) / repeat);   // BF.bench(): one sample per rendered frame (back to back: the mean of its frames)
@@ -4628,8 +4665,9 @@ document.addEventListener('visibilitychange', () => {   // a background tab does
   if (document.hidden && G.spectating) { G.spectating = false; net.close(); }
   else if (!document.hidden && net.state === 'idle') startSpectating();
 });
+net.adoptEarly(self.GL_EARLY);   // (the map file early.js has been fetching since the page's head)
 startSpectating();
-fetch('/api/status').then((r) => r.json()).then((s) => {
+(self.GL_EARLY?.status ?? fetch('/api/status').then((r) => r.json())).then((s) => {
   $('#serverInfo').textContent = `${s.humans} online · ${s.players} soldiers · ${s.vehicles} vehicles in battle`;
   const hh = typeof s.time === 'number' ? `${String(Math.floor(s.time)).padStart(2, '0')}:${String(Math.floor((s.time % 1) * 60)).padStart(2, '0')}` : '--:--';
   const rain = s.rain || 0, cloud = typeof s.cloud === 'number' ? s.cloud : rain > 0 ? 0.95 : 0.3;

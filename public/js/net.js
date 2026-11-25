@@ -68,10 +68,28 @@ export class Net extends Connection {
       }
       if (!wanted()) return;
     }
+    // the page may hold its world back a moment more (main.js: the shaders still compiling - building the renderer
+    // meanwhile would freeze the page behind them); the server sends nothing of the world until the confirmation
+    this.h.mapArrived?.(offer.hash, this.files.get(offer.hash));   // (the page can start on it: main.js paints its road texture in a worker)
+    if (this.h.mapHold) { await this.h.mapHold(); if (!wanted()) return; }
     const bytes = this.files.get(offer.hash);
     this.files.delete(offer.hash); this.files.set(offer.hash, bytes);   // the newest
     while (this.files.size > KEEP_MAPS) this.files.delete(this.files.keys().next().value);
     if (ws?.readyState === 1) ws.send(mapReady(offer.hash));   // straight to the socket: the session only opens at WELCOME
+  }
+  // the map public/js/early.js began fetching before the modules loaded (the one the server's status named): taken as
+  // that map's download, so the handshake's S.MAP finds it here or under way. A failed or short early fetch falls
+  // back to the usual download at once.
+  adoptEarly(early) {
+    early?.status?.then((s) => {
+      const m = s?.map;
+      if (!m?.hash || !(m.size > 0) || this.files.has(m.hash) || this.downloads.has(m.hash)) return;
+      const job = early.map
+        .then((f) => (f?.hash === m.hash && f.bytes.length === m.size ? this.files.set(m.hash, f.bytes) : this.fetchMap(m)))
+        .finally(() => this.downloads.delete(m.hash));
+      job.catch(() => {});
+      this.downloads.set(m.hash, job);
+    }).catch(() => {});
   }
   // a map named ahead of its round (the next battlefield, during the round-end card): downloaded quietly, so the
   // round change finds it here and only builds the world

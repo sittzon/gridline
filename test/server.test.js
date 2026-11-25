@@ -158,3 +158,10 @@ test('version mismatch is rejected with KICK', async () => {
   assert.equal(msg.u8(), S.KICK);
   assert.match(msg.str(), /out of date/);
 });
+
+test('status names the map played now, and its file is that size (public/js/early.js fetches it ahead)', async () => {
+  const s = await (await fetch(`http://127.0.0.1:${PORT}/api/status`)).json();
+  assert.match(s.map.hash, /^[0-9a-f]+$/);
+  const bytes = new Uint8Array(await (await fetch(`http://127.0.0.1:${PORT}/maps/${s.map.hash}.glmap`)).arrayBuffer());
+  assert.equal(bytes.length, s.map.size);
+});

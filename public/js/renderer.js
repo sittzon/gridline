@@ -3,13 +3,14 @@
 // rain, deformable terrain with a ground-effects splat map (tracks, scorch, churned mud).
 import { cssSize } from './layout.js';
 import * as SH from './shaders.js';
+import { paintRoads, roadKey } from './roadtex.js';
 import { mat4, clamp, lerp, smoothstep } from '/fieldkit/core/math.js';
 import { KIND, bagWallPoint } from '/shared/map.js';
 import { matrixToWorld, turnCode, toLocalX, toLocalZ } from '/shared/frames.js';
 // the current level's size and grid (map.size, map.res: levels can differ in size); set when the map is
 let MAP_SIZE = 400, MAP_RES = 160;
 import { biome } from '/shared/biomes.js';
-import { Program, glContext, makePrograms, startPrograms, takeEarly } from '/fieldkit/gfx/program.js';
+import { Program, glContext, makePrograms, startPrograms, takeEarly, programsReady, whenEarlyReady } from '/fieldkit/gfx/program.js';
 import { cubeGeometry, cylGeometry, sphereGeometry, capsuleGeometry, domeGeometry, pillowGeometry } from '/fieldkit/gfx/geometry.js';
 import { GpuTimer } from '/fieldkit/gfx/gputimer.js';
 import { extractPlanes, sphereVisible, buildCells, cullCells } from '/fieldkit/gfx/cull.js';
@@ -31,7 +32,7 @@ const mapTex = (n) => Math.min(n * 2.5, Math.round(n * MAP_SIZE / 400 / 16) * 16
 let FX_SIZE = 1024;
 // ground FX (ruts, scorch, churn) at 400 m: 0.2 m texels on a desktop (cost nothing measurable over 1024: BF.bench),
 // 0.4 m on phones and tablets (16 MB of memory saved)
-const fxBase = () => (deviceClass() === 'desktop' ? 2048 : 1024);
+export const fxBase = () => (deviceClass() === 'desktop' ? 2048 : 1024);   // (main.js asks a road texture of this base: roadtex.js roadTexSize)
 const SHADOW_FADE = 0.3;       // shortest fade of a re-cast shadow map in over the previous one (s): low sun, re-casting often
 const SHADOW_FADE_MAX = 1.6;   // longest: each fade lasts as long as the sun takes to move on a step, so they run into each other
 const GRASS_TILE = 16;
@@ -374,7 +375,12 @@ export function computeEnv(env, lightning = 0, sand = 0) {
 // first use in Program.check) while the socket opens and the map builds - on a phone's first visit, or after an
 // update, compiling them was seconds on the title screen's critical path. The Renderer takes them over.
 const SHADOW = '#define SHADOW 1\n';
-const PROGRAMS = {
+export const PROGRAMS = {
+  // the bakes first (deleted once used): the Renderer's constructor runs them, so it waits for these alone - a driver
+  // that compiles in the order handed over (one at a time) would otherwise make it wait for every program before them
+  leafGen: [SH.FS_TRI_VS, SH.LEAFGEN_FS],
+  fieldGen: [SH.FS_TRI_VS, SH.FIELDGEN_FS],
+  groundGen: [SH.FS_TRI_VS, SH.GROUNDGEN_FS],
   // terrain variants: with the depot-pad decals (only the chunks round the bases) and/or rain puddles (wet weather)
   terrain: [SH.TERRAIN_VS, SH.TERRAIN_FS],
   terrainPads: [SH.TERRAIN_VS, SH.TERRAIN_FS, '#define T_PADS\n'],
@@ -404,13 +410,11 @@ const PROGRAMS = {
   sunVis: [SH.FS_TRI_VS, SH.SUNVIS_FS],
   flag: [SH.FLAG_VS, SH.FLAG_FS],
   flagD: [SH.FLAG_VS, SH.FLAG_FS, SHADOW],
-  leafGen: [SH.FS_TRI_VS, SH.LEAFGEN_FS],   // the bakes (deleted once used)
-  fieldGen: [SH.FS_TRI_VS, SH.FIELDGEN_FS],
-  groundGen: [SH.FS_TRI_VS, SH.GROUNDGEN_FS],
   skin: [SH.SKIN_VS, SH.SKIN_FS],           // soldiers (used once the characters arrive)
   skinD: [SH.SKIN_VS, SH.SKIN_DEPTH_FS],
 };
 export const startShaders = (canvas) => startPrograms(canvas, PROGRAMS, { head: SH.withHead });
+export { whenEarlyReady as shadersSettled };   // (the early table compiled: main.js holds the world's start until then)
 
 // BF.shaderTimes(): every program compiled, linked and drawn once on its own, in a context of its own, timed to a
 // readback - which programs a driver is slow on (ANGLE on Direct3D compiles HLSL at link and again at first draw).
@@ -486,6 +490,10 @@ export class Renderer {
     this.setQuality(qualityName, title);
   }
 
+  // every program the driver was handed has compiled (Program.ready): the title holds its first frame until then
+  // instead of freezing in it, so the menu stays live while a phone compiles
+  programsReady() { return this._allReady ||= programsReady(this.programs); }
+
   // pass marker: GPU timer + triangle/draw counts per pass (perf overlay)
   pmark(name) {
     if (this.syncProbe) {   // dev: drain the GPU at every pass boundary (1x1 readback) so the time between marks is that pass
@@ -512,8 +520,11 @@ export class Renderer {
   }
 
   // ---- skinned soldiers ----
-  initCharacters(data) {
+  // async: each class's buffers and textures go up in a frame of their own (a texture upload with its mipmaps is
+  // tens of ms on a phone; all at once froze the title for a moment); the soldiers draw once every class is in
+  async initCharacters(data) {
     const gl = this.gl;
+    const breath = () => new Promise(requestAnimationFrame);
     this.programs.skin ||= new Program(gl, SH.SKIN_VS, SH.SKIN_FS, '', SH.withHead);
     this.programs.skinD ||= new Program(gl, SH.SKIN_VS, SH.SKIN_DEPTH_FS, '', SH.withHead);
     this.programs.skin.name ||= 'skin'; this.programs.skinD.name ||= 'skinD';
@@ -546,7 +557,11 @@ export class Renderer {
       };
       const lods = c.lods.map((l) => mkLod(l));
       const arms = c.arms && c.arms.count ? mkLod(c.arms, lods[0].vb) : null;   // first-person arms share LOD0's vertices
-      classes[name] = { lods, arms, albedo: tex(c.albedo, true), normal: tex(c.normal, false) };
+      await breath();
+      const albedo = tex(c.albedo, true);
+      await breath();
+      classes[name] = { lods, arms, albedo, normal: tex(c.normal, false) };
+      await breath();
     }
     this.setAniso();
     this.chars = { classes, nb: data.nb, rows: 64 };
@@ -1183,64 +1198,34 @@ export class Renderer {
     return this._edTex;
   }
 
+  // the road texture (roadtex.js): painted in a worker when the page has one under way for this map
+  // (Renderer.roadJob(map, S) -> a promise of the texels, or null), else here. roadPending while it's out: the title
+  // holds its first frame until the roads are in rather than show them popping in
   createRoadTex() {
-    const gl = this.gl, S = FX_SIZE, px = MAP_SIZE / S;
-    const town = this.map.town;
-    // the same roads and streets as the texture has (a new round on the same map, an editor's edit that left them):
-    // nothing to paint (~90 ms on an M1 Pro for East Glen)
-    const key = JSON.stringify([S, MAP_SIZE, town && [town.x, town.z, town.r, town.streets], (this.map.roads || []).map((r) => [r.pts, r.spans, !!r.infantry, !!r.path])]);
+    const S = FX_SIZE, key = roadKey(this.map, S);
     if (this.roadTex && key === this.roadTexKey) return;
     this.roadTexKey = key;
-    const v = new Uint8Array(S * S * 2);
-    const pave = (pts, half) => {   // a polyline (or a round patch) into the paved channel
-      const segs = pts.length === 1 ? [[pts[0], pts[0]]] : pts.slice(1).map((q, i) => [pts[i], q]);
-      for (const [[ax, az], [bx, bz]] of segs) {
-        const dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz || 1, m = half + 2.2;
-        const i0 = Math.max(0, Math.floor((Math.min(ax, bx) - m + MAP_SIZE / 2) / px)), i1 = Math.min(S - 1, Math.ceil((Math.max(ax, bx) + m + MAP_SIZE / 2) / px));
-        const j0 = Math.max(0, Math.floor((Math.min(az, bz) - m + MAP_SIZE / 2) / px)), j1 = Math.min(S - 1, Math.ceil((Math.max(az, bz) + m + MAP_SIZE / 2) / px));
-        for (let j = j0; j <= j1; j++) for (let ii = i0; ii <= i1; ii++) {
-          const x = (ii + 0.5) * px - MAP_SIZE / 2, z = (j + 0.5) * px - MAP_SIZE / 2;
-          const t = clamp(((x - ax) * dx + (z - az) * dz) / l2, 0, 1), ex = x - ax - dx * t, ez = z - az - dz * t, d = Math.sqrt(ex * ex + ez * ez) - half;
-          const val = Math.round(255 * clamp(1 - (d + 2) / 4, 0, 1)), o = (j * S + ii) * 2 + 1;
-          if (val > v[o]) v[o] = val;
-        }
-      }
-    };
-    if (town) {
-      for (const st of town.streets) pave(st.pts, st.half);
-      for (const r of this.map.roads || []) if (!r.infantry && !r.path) {   // the roads through town are paved where they're in it
-        let run = [];
-        for (const q of [...r.pts, null]) {
-          if (q && Math.hypot(q[0] - town.x, q[1] - town.z) < town.r) { run.push(q); continue; }
-          if (run.length) pave(run, 2.4); run = [];
-        }
-      }
-    }
-    const tr2 = town && town.r > 9 ? (town.r - 9) ** 2 : -1;
-    for (const r of this.map.roads || []) {
-      if (r.path) continue;   // a bot path: routed along, never drawn
-      for (let i = 0; i + 1 < r.pts.length; i++) {
-        if ((r.spans || []).some(([a0, a1]) => i >= a0 && i < a1)) continue;   // carried by a bridge: nothing painted on the ground below
-        const [ax, az] = r.pts[i], [bx, bz] = r.pts[i + 1], dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz || 1;
-        const i0 = Math.max(0, Math.floor((Math.min(ax, bx) - 4 + MAP_SIZE / 2) / px)), i1 = Math.min(S - 1, Math.ceil((Math.max(ax, bx) + 4 + MAP_SIZE / 2) / px));
-        const j0 = Math.max(0, Math.floor((Math.min(az, bz) - 4 + MAP_SIZE / 2) / px)), j1 = Math.min(S - 1, Math.ceil((Math.max(az, bz) + 4 + MAP_SIZE / 2) / px));
-        for (let j = j0; j <= j1; j++) for (let ii = i0; ii <= i1; ii++) {
-          const x = (ii + 0.5) * px - MAP_SIZE / 2, z = (j + 0.5) * px - MAP_SIZE / 2;
-          const t = clamp(((x - ax) * dx + (z - az) * dz) / l2, 0, 1), ex = x - ax - dx * t, ez = z - az - dz * t, d = Math.sqrt(ex * ex + ez * ez);
-          if (town && (x - town.x) ** 2 + (z - town.z) ** 2 < tr2) continue;   // paved there (the dirt shows through where the setts give out)
-          const val = Math.round(255 * Math.max(0, 1 - d / (r.infantry ? 1.8 : 4)));
-          if (val > v[(j * S + ii) * 2]) v[(j * S + ii) * 2] = val;
-        }
-      }
-    }
+    const job = Renderer.roadJob?.(this.map, S);
+    if (!job) { this.uploadRoadTex(paintRoads(this.map, S), S); return; }
+    this.roadPending = true;
+    this.uploadRoadTex(null, S);   // (a texture to bind meanwhile: no roads)
+    job.then((v) => v, () => null).then((v) => {
+      if (this.roadTexKey !== key) return;   // (overtaken by another map)
+      this.uploadRoadTex(v && v.length === S * S * 2 ? v : paintRoads(this.map, S), S);
+      this.roadPending = false;
+    });
+  }
+  uploadRoadTex(v, S) {
+    const gl = this.gl, prev = this.roadTex ? gl.getParameter(gl.TEXTURE_BINDING_2D) : null;   // (it may arrive between frames: leave the unit as it was)
     this.roadTex ||= gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, this.roadTex);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG8, S, S, 0, gl.RG, gl.UNSIGNED_BYTE, v);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG8, S, S, 0, gl.RG, gl.UNSIGNED_BYTE, v || new Uint8Array(S * S * 2));
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    if (prev) gl.bindTexture(gl.TEXTURE_2D, prev);
   }
 
   createGroundFx() {

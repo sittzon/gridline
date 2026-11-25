@@ -98,6 +98,12 @@ const summary = [...groups.values()].map((g) => {
       .map(([k, l]) => ({ k, n: l.length, ms: median(l.map((x) => x.ms)), cpu: median(l.map((x) => x.cpu)) })),
     benches: g.benches,
     events: Object.entries(g.events.reduce((a, e) => ({ ...a, [e.kind]: (a[e.kind] || 0) + 1 }), {})),
+    // the startup timeline (main.js 'boot' events): the median ms since page start of each step, cold and warm loads apart
+    startup: ['cold', 'warm'].map((w) => {
+      const l = g.events.filter((e) => e.kind === 'boot' && e.steps && !!e.warm === (w === 'warm'));
+      const keys = [...new Set(l.flatMap((e) => Object.keys(e.steps)))];
+      return { w, n: l.length, steps: keys.map((k) => [k, median(l.map((e) => e.steps[k]).filter((v) => v != null))]).sort((a, b) => a[1] - b[1]) };
+    }).filter((x) => x.n),
   };
 }).sort((a, b) => b.playing - a.playing);
 
@@ -158,6 +164,7 @@ for (const d of summary) {
   if (d.probe != null || d.power.length) console.log(`  throttling   CPU probe ${d.probe != null ? `${r1(d.probe)} ms (fastest ${r1(d.probeMin)}, slowest ${r1(d.probeMax)}: a slower machine takes longer)` : '-'}${d.power.length ? ` · ${d.power.map(([k, n]) => `${k} ${n}`).join(', ')} samples` : ''}`);
   if (Object.keys(d.rebuilds).length) console.log(`  rebuilds     ${Object.entries(d.rebuilds).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${n}`).join(' · ')}`);
   if (Object.keys(d.rebuild).length) console.log(`  rebuild      worst frame's static rebuild: ${Object.entries(d.rebuild).map(([k, v]) => `${k.slice(7)} ${r1(v)}`).join('  ')} ms (median of windows)`);
+  for (const st of d.startup) console.log(`  startup      ${st.w} (${st.n}×): ${st.steps.map(([k, ms]) => `${k} ${ms}`).join(' · ')}   (ms since page start, median)`);
   if (d.events.length) console.log(`  events       ${d.events.map(([k, n]) => `${k} ×${n}`).join('  ')}`);
   for (const b of d.benches) printBench(b);
   console.log('');

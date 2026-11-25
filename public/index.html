@@ -13,6 +13,61 @@
   <link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="/icons/icon-192.png">
   <link rel="stylesheet" href="/style.css">
+  <script src="/js/early.js"></script>
+  <!-- the whole module graph at once (node tools/preload-list.js --write; test/startup.test.js checks it) -->
+  <link rel="modulepreload" href="/fieldkit/client/snapshots.js">
+  <link rel="modulepreload" href="/fieldkit/audio/core.js">
+  <link rel="modulepreload" href="/fieldkit/client/connection.js">
+  <link rel="modulepreload" href="/fieldkit/gfx/cull.js">
+  <link rel="modulepreload" href="/fieldkit/gfx/device.js">
+  <link rel="modulepreload" href="/fieldkit/gfx/geometry.js">
+  <link rel="modulepreload" href="/fieldkit/gfx/gputimer.js">
+  <link rel="modulepreload" href="/fieldkit/input/devices.js">
+  <link rel="modulepreload" href="/fieldkit/quality/governor.js">
+  <link rel="modulepreload" href="/fieldkit/quality/meter.js">
+  <link rel="modulepreload" href="/fieldkit/quality/pacer.js">
+  <link rel="modulepreload" href="/fieldkit/quality/policy.js">
+  <link rel="modulepreload" href="/fieldkit/quality/profile.js">
+  <link rel="modulepreload" href="/fieldkit/quality/trace.js">
+  <link rel="modulepreload" href="/fieldkit/wire/codec.js">
+  <link rel="modulepreload" href="/fieldkit/wire/delta.js">
+  <link rel="modulepreload" href="/js/roadtex.js">
+  <link rel="modulepreload" href="/js/shaders.js">
+  <link rel="modulepreload" href="/shared/gen/countryside.js">
+  <link rel="modulepreload" href="/shared/names.js">
+  <link rel="modulepreload" href="/shared/placed.js">
+  <link rel="modulepreload" href="/fieldkit/assets/meshes.js">
+  <link rel="modulepreload" href="/fieldkit/client/predict.js">
+  <link rel="modulepreload" href="/fieldkit/client/pwa.js">
+  <link rel="modulepreload" href="/fieldkit/client/timeline.js">
+  <link rel="modulepreload" href="/fieldkit/core/math.js">
+  <link rel="modulepreload" href="/fieldkit/devtools/profiler.js">
+  <link rel="modulepreload" href="/fieldkit/gfx/program.js">
+  <link rel="modulepreload" href="/fieldkit/input/menu.js">
+  <link rel="modulepreload" href="/fieldkit/quality/index.js">
+  <link rel="modulepreload" href="/js/audio.js">
+  <link rel="modulepreload" href="/js/bench.js">
+  <link rel="modulepreload" href="/js/characters.js">
+  <link rel="modulepreload" href="/js/detail.js">
+  <link rel="modulepreload" href="/js/houses.js">
+  <link rel="modulepreload" href="/js/hud.js">
+  <link rel="modulepreload" href="/js/input.js">
+  <link rel="modulepreload" href="/js/layout.js">
+  <link rel="modulepreload" href="/js/models.js">
+  <link rel="modulepreload" href="/js/net.js">
+  <link rel="modulepreload" href="/js/particles.js">
+  <link rel="modulepreload" href="/js/quality-steps.js">
+  <link rel="modulepreload" href="/js/renderer.js">
+  <link rel="modulepreload" href="/js/telemetry.js">
+  <link rel="modulepreload" href="/shared/biomes.js">
+  <link rel="modulepreload" href="/shared/constants.js">
+  <link rel="modulepreload" href="/shared/frames.js">
+  <link rel="modulepreload" href="/shared/levels.js">
+  <link rel="modulepreload" href="/shared/map.js">
+  <link rel="modulepreload" href="/shared/mapfile.js">
+  <link rel="modulepreload" href="/shared/protocol.js">
+  <link rel="modulepreload" href="/shared/sim.js">
+  <link rel="modulepreload" href="/shared/vehicles.js">
 </head>
 <body>
   <canvas id="gl"></canvas>

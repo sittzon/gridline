@@ -1711,6 +1711,7 @@ export class Game {
       flags: this.flags.map((f) => f.owner), uptime: Math.round(process.uptime()), version: PROTOCOL_VERSION,
       time: Math.round(e.time * 10) / 10, rain: Math.round(e.rain * 100) / 100, cloud: Math.round(e.cloud * 100) / 100, wind: Math.round(e.windSpeed * 10) / 10,
       vehicles: this.vehicles.filter((v) => v.alive).length, next: this.nextFile(),
+      map: this.mapFile && { hash: this.mapFile.hash, size: this.mapFile.size },   // the map file played now: a page fetches it while its scripts load (public/js/early.js)
     };
   }
 }

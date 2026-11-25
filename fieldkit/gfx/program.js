@@ -39,6 +39,14 @@ export class Program {
     }
     this.checked = true; this.src = null;
   }
+  // whether the driver has finished compiling and linking it (KHR_parallel_shader_compile; without the extension a
+  // program counts as ready: using it just waits for it). A frame that would use one not ready yet blocks until it is,
+  // so a page can draw something lighter meanwhile and keep its menus and input live.
+  ready() {
+    if (this.checked) return true;
+    const ext = (this.ksc ??= this.gl.getExtension('KHR_parallel_shader_compile') || false);
+    return !ext || !!this.gl.getProgramParameter(this.p, ext.COMPLETION_STATUS_KHR);
+  }
   use() {
     if (!this.used) { this.used = true; Program.onFirstUse?.(this); }   // (a game can note it: a first draw is when a driver may build the pipeline)
     if (!this.checked) this.check(); this.gl.useProgram(this.p); return this;
@@ -79,5 +87,19 @@ export function startPrograms(canvas, table, { head, attrs } = {}) {
   if (!gl) return;   // (the renderer reports it)
   early = { canvas, gl, programs: makePrograms(gl, table, head) };
   gl.flush();
+}
+// every program of a table ready (Program.ready): a page can hold its first frame until then rather than freeze in it
+export function programsReady(programs) {
+  for (const k in programs) if (programs[k] && !programs[k].ready()) return false;
+  return true;
+}
+// the early table compiled (true with nothing started, or once the renderer took it over). Until then a synchronous
+// call on the context (getParameter, a readback, the first texture uploads) waits behind every compile queued: a page
+// can hold back whatever starts its renderer until this, and keep its main thread free meanwhile.
+export function earlyReady() { return !early || programsReady(early.programs); }
+// resolves once earlyReady(), checked every few ms (timers, not frames: a page may be hidden), or after maxMs anyway
+export function whenEarlyReady(maxMs = 4000) {
+  const t0 = performance.now();
+  return new Promise((done) => { const poll = () => (earlyReady() || performance.now() - t0 > maxMs ? done() : setTimeout(poll, 8)); poll(); });
 }
 export function takeEarly(canvas) { const e = early?.canvas === canvas ? early : null; early = null; return e; }
