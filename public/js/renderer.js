@@ -465,6 +465,9 @@ export class Renderer {
     this.planes = new Float32Array(24);
     this.stats = { draws: 0, tris: 0 };
     this.gpu = new GpuTimer(gl);
+    // the weapon's depth pre-pass (render, 'viewmodel'): for GPUs that shade every covered pixel (Intel, AMD, NVIDIA);
+    // Apple's (Macs, iPhones) skip hidden pixels already, and there it only cost ~0.6 ms more (M1 Pro, 1080p)
+    this.vmPrepass = (() => { try { const e = gl.getExtension('WEBGL_debug_renderer_info'); return !/apple/i.test(String(gl.getParameter(e ? e.UNMASKED_RENDERER_WEBGL : gl.RENDERER))); } catch { return true; } })();
     this.passStats = {}; this.syncMs = {};
     this.splats = new Float32Array(4096 * 8); this.splatCount = 0;
     this.benders = new Float32Array(16);
@@ -1237,9 +1240,16 @@ export class Renderer {
     const map = this.map, S = BOX_STRIDE, bagsOn = this.q.bags !== 0;
     let L = this.boxLooks;
     const props = Object.keys(this.propSets).length;   // (until the prop meshes arrive, a container is drawn as a box)
-    if (!L || L.map !== map || L.bagsOn !== bagsOn || L.props !== props || L.kind.length !== map.boxes.length) {
+    if (!L || L.map !== map || L.kind.length !== map.boxes.length) {
       L = this.boxLooks = { map, bagsOn, props, kind: new Uint8Array(map.boxes.length), inst: new Float32Array(map.boxes.length * S), bags: new Map() };
       L.kind.fill(255);   // not worked out yet
+    } else if (L.bagsOn !== bagsOn || L.props !== props) {
+      // the sandbag style (per preset: the title's and play's can differ) or the prop meshes arriving change only the
+      // sandbag boxes' and prop boxes' looks: those are worked out again, not all ~30k (that was a 0.6-0.75 s freeze
+      // on joining, on a ThinkPad and an iPhone)
+      for (const b of map.boxes) if (b.kind === KIND.SANDBAG || b.prop) { L.kind[b.id] = 255; L.bags.delete(b.id); }
+      L.bagsOn = bagsOn; L.props = props;
+      if (this.slots) this.slots.L = null;   // (patchStatic: the slots were for the old looks)
     }
     const need = map.boxes.length + extra.length;
     if (!this.staticData || this.staticData.length < need * S) this.staticData = new Float32Array(Math.ceil(need * 1.1) * S);
@@ -2376,6 +2386,16 @@ export class Renderer {
       mat4.perspective(this.vmProj, cam.vmFov || 0.95, aspect, 0.01, 10);
       mat4.multiply(this.vmViewProj, this.vmProj, this.view);
       gl.enable(gl.CULL_FACE);
+      // a depth pre-pass for the weapon, as for the buildings (BOX_VS is invariant, so both passes land on the same
+      // depth): its parts overlap, and each covered pixel ran the full material and every light - at night in town
+      // on Intel integrated graphics the pass took 7-10 ms against 2-3 by day. Not on Apple GPUs (vmPrepass); skip
+      // 'vmNoPrepass' leaves it out to compare. The picture is the same either way (checked: no difference past noise)
+      const vmPre = this.vmPrepass && !sk.vmNoPrepass;
+      if (vmPre) {
+        gl.colorMask(false, false, false, false);
+        P.boxD.use().m4('uViewProj', this.vmViewProj).f('uSway', 0); this.drawShapes(P.boxD, this.vmShapes);
+        gl.colorMask(true, true, true, true);   // (the scene's depth test is LEQUAL: the shading pass passes on equal depth)
+      }
       P.box.use(); this.setCommon(P.box, this.vmViewProj);
       this.drawShapes(P.box, this.vmShapes);
       const fv = f.chars && f.chars.vm, C = fv && this.chars && this.chars.classes[fv.cls];

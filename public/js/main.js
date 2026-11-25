@@ -2525,6 +2525,7 @@ function frame(now) {
   try { frameBody(now); } finally { telemetry?.work(performance.now() - t0, t0 - now); }
 }
 function frameBody(now) {
+  if (prof.on) prof.t = performance.now();   // (every frame restarts the profiler's clock, the menu's too: a mark there - the static rebuild's - mustn't count the time since the last game frame; prof.frame() below counts the frame)
   const raw = now - lastFrame;
   if (renderer && !gov) startGovernor();
   gov?.tick(now);
