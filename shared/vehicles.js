@@ -230,6 +230,7 @@ export function shotSpread(dir, spread, seed, out = dir) {
 }
 
 // Visual hull tilt for ground vehicles from terrain under the chassis
+const tiltTmp = [0, 0, 0, 0];
 export function groundTilt(map, v, out = [0, 0]) {
   const D = VDEF[v.type];
   if (!D.ground) { out[0] = v.pitch; out[1] = v.roll; return out; }
@@ -238,8 +239,15 @@ export function groundTilt(map, v, out = [0, 0]) {
   const gy = v.y + 0.5;   // bridge decks count as ground (groundAt)
   const hf = map.groundAt(v.x + fx * L, v.z + fz * L, gy), hb = map.groundAt(v.x - fx * L, v.z - fz * L, gy);
   const hr = map.groundAt(v.x + rx * W, v.z + rz * W, gy), hl = map.groundAt(v.x - rx * W, v.z - rz * W, gy);
-  out[0] = v.onGround ? Math.atan2(hf - hb, 2 * L) : clamp(v.vy * 0.03, -0.4, 0.4);
-  out[1] = v.onGround ? Math.atan2(hr - hl, 2 * W) : 0; // positive = right side raised (matches mat4.compose roll)
+  // a tank over a log or a boulder: each corner lifted by what's under that quarter of its tracks
+  const q = D.tracked ? trackSupport(map, v, tiltTmp) : null;
+  let dp = 0, dr = 0;
+  if (q) {
+    const fr = Math.max(0, q[0] - hf), fl = Math.max(0, q[1] - hf), rr = Math.max(0, q[2] - hb), rl = Math.max(0, q[3] - hb);
+    dp = (fr + fl - rr - rl) * 0.5; dr = (fr + rr - fl - rl) * 0.5;
+  }
+  out[0] = v.onGround ? Math.atan2(hf - hb + dp, 2 * L) : clamp(v.vy * 0.03, -0.4, 0.4);
+  out[1] = v.onGround ? Math.atan2(hr - hl + dr, 2 * W) : 0; // positive = right side raised (matches mat4.compose roll)
   return out;
 }
 
@@ -290,6 +298,54 @@ function crushable(D, b) {
   return false;
 }
 
+// ---- a tank climbs logs and boulders ----
+// They stay solid (it rides up over them, never through), but stop it no more than a kerb would: the tracks' sloped
+// ends ramp onto them (CLIMB_RAMP: the last stretch of the hull lifts less, CLIMB_SLOPE per metre further out, so the
+// climb starts gently), and the hull rests on its four corners: each the higher of the ground and whatever is under
+// that quarter of the tracks, the hull's middle on the higher diagonal pair (one end on a log: halfway up; a rock
+// under one track: tipped onto it).
+const CLIMB_RAMP = 1.5, CLIMB_SLOPE = 1.0, CLIMB_MAX = 1.8, CLIMB_REACH = 0.3;
+// a log or a boulder standing at most CLIMB_MAX over the ground it lies on (its own ground, not the tank's: up on one
+// rock, a taller one beside it is no nearer to climbable); anything taller stays a wall
+const climbable = (b, map) => b.kind === KIND.PROP && (b.prop === 'log' || (b.prop !== undefined && b.prop.startsWith('rock_')))
+  && b.max[1] - map.heightAt((b.min[0] + b.max[0]) * 0.5, (b.min[2] + b.max[2]) * 0.5) <= CLIMB_MAX;
+const tmpC = [];
+// what lies under the tracks: [front right, front left, rear right, rear left] obstacle heights (-Infinity: none),
+// for a tracked vehicle; null when nothing is under it
+export function trackSupport(map, v, out = [0, 0, 0, 0]) {
+  const D = VDEF[v.type];
+  if (!D.tracked) return null;
+  const L = D.len * 0.5, W = D.half[0], reach = L + CLIMB_REACH;
+  const fx = -Math.sin(v.yaw), fz = -Math.cos(v.yaw), rx = Math.cos(v.yaw), rz = -Math.sin(v.yaw);
+  const ex = Math.abs(fx) * reach + Math.abs(rx) * W, ez = Math.abs(fz) * reach + Math.abs(rz) * W;
+  const hits = map.queryBoxes(v.x - ex, v.y - 3, v.z - ez, v.x + ex, v.y + CLIMB_MAX + 0.5, v.z + ez, tmpC);
+  let any = false;
+  out[0] = out[1] = out[2] = out[3] = -Infinity;
+  for (const b of hits) {
+    if (!climbable(b, map)) continue;
+    // the box against the hull's axes: along (t) and across (u), as intervals about the hull's middle
+    const cx = (b.min[0] + b.max[0]) * 0.5 - v.x, cz = (b.min[2] + b.max[2]) * 0.5 - v.z, hx = (b.max[0] - b.min[0]) * 0.5, hz = (b.max[2] - b.min[2]) * 0.5;
+    const tc = cx * fx + cz * fz, te = hx * Math.abs(fx) + hz * Math.abs(fz), uc = cx * rx + cz * rz, ue = hx * Math.abs(rx) + hz * Math.abs(rz);
+    const t0 = tc - te, t1 = tc + te, u0 = uc - ue, u1 = uc + ue;
+    if (t1 <= -reach || t0 >= reach || u1 <= -W || u0 >= W) continue;
+    const top = b.max[1];
+    const front = t1 > 0 ? top - CLIMB_SLOPE * Math.max(0, Math.max(t0, 0) - (L - CLIMB_RAMP)) : -Infinity;
+    const rear = t0 < 0 ? top - CLIMB_SLOPE * Math.max(0, -Math.min(t1, 0) - (L - CLIMB_RAMP)) : -Infinity;
+    if (u1 > 0) { if (front > out[0]) out[0] = front; if (rear > out[2]) out[2] = rear; }
+    if (u0 < 0) { if (front > out[1]) out[1] = front; if (rear > out[3]) out[3] = rear; }
+    any = true;
+  }
+  return any ? out : null;
+}
+// the hull's height over ground g with what's under its tracks (g itself when nothing is)
+const supTmp = [0, 0, 0, 0];
+function trackRest(map, v, g) {
+  const q = trackSupport(map, v, supTmp);
+  if (!q) return g;
+  const fr = Math.max(g, q[0]), fl = Math.max(g, q[1]), rr = Math.max(g, q[2]), rl = Math.max(g, q[3]);
+  return Math.max((fr + rl) * 0.5, (fl + rr) * 0.5);
+}
+
 // jeep vertical: how much of the ground's rise the hull keeps (over a crest it carries on up), and how much of a
 // hard landing's speed (relative to the ground) comes back as a bounce
 const CARRY = 0.85, BOUNCE = 0.25;
@@ -304,6 +360,7 @@ function moveGround(v, map, dt, D, ev, speed) {
     const hits = map.queryBoxes(cx - r, v.y + 0.35, cz - r, cx + r, v.y + 2.2, cz + r, tmp).slice();
     for (const b of hits) {
       if (b.kind === KIND.AMMO) continue;   // ammo crates: tanks and jeeps drive over them (low, and a resupply point, not an obstacle)
+      if (D.tracked && climbable(b, map)) continue;   // logs and boulders: a tank climbs them (trackRest)
       // a bridge deck edge within reach is a ramp, not a wall: the ground sampling (groundAt) lifts the hull onto it
       // (a steep deck's sections further along the hull circle stand higher: allowed for by how far ahead they are)
       if (b.kind === KIND.BRIDGE && !b.rail && !b.pier && b.max[1] <= v.y + 0.9 + 0.3 * Math.max(0, ((b.min[0] + b.max[0]) / 2 - v.x) * fx + ((b.min[2] + b.max[2]) / 2 - v.z) * fz)) continue;
@@ -363,7 +420,10 @@ function stepGround(v, inp, map, dt, env, ev, driven) {
   // deep snow (a winter biome: map.snowDepth) drags at the wheels and tracks off the ploughed roads: a jeep much
   // slower and sluggish, a tank less so; on a road (or just off its edge) none of it
   const snow = map.snowDepth ? map.snowDepth * smoothstep(ROAD_HALF + 0.4, ROAD_HALF + 2.5, map.roadDist(v.x, v.z)) : 0;
-  const vmax = D.maxSpeed * boost * (inWater ? 0.45 : 1) * (1 - env.wet * D.mudLoss) * (1 - snow * (D.tracked ? 0.25 : 0.45));
+  // a tank climbing a log or a boulder (its hull lifted off the ground by them): slower and sluggish while it's on them
+  let climb = 0;
+  if (D.tracked && v.onGround) { const g0 = map.groundAt(v.x, v.z, v.y + 0.5); climb = clamp((trackRest(map, v, g0) - g0) / 0.4, 0, 1); }
+  const vmax = D.maxSpeed * boost * (inWater ? 0.45 : 1) * (1 - env.wet * D.mudLoss) * (1 - snow * (D.tracked ? 0.25 : 0.45)) * (1 - 0.45 * climb);
   const target = thr >= 0 ? thr * vmax : thr * D.reverse;
   // handbrake (Space, wheeled vehicles): rear wheels lock - no drive, hard drag, little side grip, and the body
   // swings round without dragging its momentum along, so the jeep slides and the tail steps out
@@ -371,7 +431,7 @@ function stepGround(v, inp, map, dt, env, ev, driven) {
   if (v.onGround) {
     if (hb) { const a = D.brake * 0.4 * dt; f -= clamp(f, -a, a); }
     else if (thr !== 0) {
-      const a = (Math.abs(f) > 0.5 && Math.sign(target) !== Math.sign(f) ? D.brake : D.accel * (1 - snow * (D.tracked ? 0.2 : 0.4))) * dt;
+      const a = (Math.abs(f) > 0.5 && Math.sign(target) !== Math.sign(f) ? D.brake : D.accel * (1 - snow * (D.tracked ? 0.2 : 0.4)) * (1 - 0.4 * climb)) * dt;
       f += clamp(target - f, -a, a);
     } else f *= Math.exp(-dt * 1.3);
     const L = D.len * 0.5;
@@ -398,7 +458,7 @@ function stepGround(v, inp, map, dt, env, ev, driven) {
   v.vy += -18 * dt;
   moveGround(v, map, dt, D, ev, f);
   v.y += v.vy * dt;
-  const g = D.tracked ? map.groundAt(v.x, v.z, v.y + 0.5) : axles(v.y + 0.5);
+  const g = D.tracked ? trackRest(map, v, map.groundAt(v.x, v.z, v.y + 0.5)) : axles(v.y + 0.5);
   if (D.tracked) {   // a tank is heavy and low: it stays on the ground
     if (v.y <= g) { if (v.vy < -9) ev.impact = Math.max(ev.impact, -v.vy * 0.6); v.y = g; v.vy = 0; v.onGround = 1; }
     else if (v.onGround && v.vy <= 0 && v.y - g < 0.35) { v.y = g; v.vy = 0; }
