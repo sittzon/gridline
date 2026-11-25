@@ -1,0 +1,197 @@
+# Several matches on one server: investigation and plan
+
+Status: investigation only, nothing built yet (2026-11-25).
+
+## What is asked
+
+- One server hosts several matches at once. The title screen lists the running matches; a player joins one or creates one.
+- Public or private matches. A private match is joined with a 4-character code and is not listed.
+- How a match picks its maps: random, or a list the creator chooses (authored levels, saved maps or seeds). The number of rounds a team must win to win the match. Bonus: players vote on the next map on the round-end card.
+- Bots: none, a fixed number, or enough to fill the open places.
+- At least one open public match always runs.
+- Whoever creates a match is its **match commander**, shown as `<nick> [CMD]`. They get some of the terminal commander's commands (time, weather, reset, kick, ...). When they leave, the role is offered to the remaining players in join order, each with a time limit. If nobody accepts, the match ends. Bots can never be commander, and neither can a player on a touch device.
+
+## Where the code stands
+
+The good news: almost nothing is global. `Game` (`server/game.js`) owns its map, players, vehicles, environment, wildfire, event queue and stats. `shared/` has no module-level state that changes (`createMap` shadows `MAP_SIZE` etc. in a local scope), and `server/routes.js` keys its road graphs by map in a `WeakMap`. Five `Game`s side by side in one process ran fine in the measurement below. **A match is a `Game`.** What assumes there is only one sits round the edges:
+
+| Where | Assumes one game |
+|---|---|
+| `server/index.js` | `const game`: the loop's `step`, `/api/status`, `/api/stats`, `/api/admin`, `/healthz`, telemetry's `level()`, the WebSocket's `onConnection`, shutdown |
+| `Game` constructor | builds its first map **synchronously** on the calling thread (`loadMap` -> `maps.build`): 260-710 ms. Fine at start-up, a stall for every match on a server that is already running |
+| `MapFiles` (`server/maps.js`) | one per `Game`, and `/maps/<hash>.glmap` is served from that one. It keeps the 3 newest files (`KEEP`): with several matches sharing a store, one match's round change could drop a file another match's clients are still downloading |
+| `fieldkit/server/loop.js` | one `step()` wrapped in one `try`: an exception in one match's update would skip every match after it in that tick |
+| `handleConnection` / `attach` | the HELLO goes straight into this game; a resume token is looked up in this game's players only |
+| `public/js/early.js`, title (`startSpectating`, `#serverInfo`, `#mapLine`) | `/api/status` is "the" battle: the map to preload, the line on the title, the battle the title watches |
+| `tools/commander.js` | one `/api/stats`, one viewer socket, commands with no match named |
+| `sanitizeName` | allows `[` and `]`: anyone can already call themselves `Bob [CMD]` |
+
+## Measured cost of a match
+
+On this machine (10 cores), `npm run bench -- --ticks 1800 --bots 32` (one match, 32 players, 16 confirming clients, 4 viewers):
+
+- `game.update()` 0.14 ms a tick, a snapshot broadcast 0.15 ms (every third tick), p99 tick 0.63 ms, max 1.25 ms. The budget at 60 Hz is 16.7 ms.
+- Bandwidth: **8.5 KB/s per client**, so ~270 KB/s (~2.2 Mbit/s) for a full 32-player match.
+
+Five `Game`s in one process (East Glen, 18, 42, 99, 20, 24 bots each, no clients):
+
+- Heap: ~10 MB per standard map, ~12 MB per 600 m map (51 MB for all five).
+- Building the map: 260-710 ms each, on the calling thread.
+- All five ticking: 0.72 ms per tick in total.
+
+So the CPU of one Node thread is not the limit for a handful of matches: on paper ~30-50 full matches fit in a tick, though bot fights, destruction and fires make some ticks costlier (a building's collapse and `settleStructures` are the spikes to watch). In practice the limits are, in order: **upload bandwidth** (ten full matches ~2.7 MB/s, ~22 Mbit/s), **map builds** (must stay off the loop's thread), the **p99 of the sum** of all the matches' ticks, then memory. A server cap is needed anyway (below), starting low (e.g. 8 matches, 128 humans) and raised after measuring with `bench-server` extended to N matches.
+
+If one thread ever is not enough, matches can move into `worker_threads` (a match per worker; the main thread keeps the sockets and passes bytes both ways). The `Game` doesn't change for that, so it can wait until the numbers ask for it.
+
+## Proposed design
+
+### Server: a `Lobby` over the matches
+
+A new `server/lobby.js` owns the matches and everything shared between them:
+
+```
+Lobby
+  matches: Map<matchId, Match>        Match = { id, code|null, public, name, created, game: Game, rules, commander, ... }
+  maps: MapFiles                      one store for all matches; serves /maps/<hash>.glmap
+  tokens: Map<token, matchId>         resume tokens -> the match the player is in
+  update()                            each match's game.update() in its own try/catch
+  handleConnection(ws, ip)            reads HELLO, finds or creates the match, hands the socket to its Game
+  list()                              public matches for the title (/api/matches)
+  ensurePublic()                      keeps the house match running (below)
+```
+
+- **One loop, every match in it:** `startLoop({ step: () => lobby.update() })`. Each match is updated in its own `try`; a match that throws a few times in a row is ended (its players get a kick message and go back to the title), the rest carry on. Each `Game` keeps its own `stats`; `loop.live()` stays per process, and `lobby` sums the bytes.
+- **Map building off the thread:** `new Game()` takes an already-built map. Creating a match first runs `maps.prebuild(level)` (the worker in `server/map-worker.js`, as round changes do now) and only then makes the `Game`; until it's ready the match shows as "preparing" in the list and the creator waits on a progress card. The start-up house match may keep building synchronously.
+- **One `MapFiles` for all:** the `/maps/` route is the lobby's. `KEEP` becomes "every file a match is playing or has just played" (a reference count per match, plus a short grace after a round change) rather than the 3 newest. The `built` cache (8 levels' bytes) is shared too, so two matches on East Glen build it once.
+- **Ids stay per match.** Player ids (u8), vehicle and box ids are per `Game`, as now; nothing on the wire names a match after the handshake.
+- **Chat, events, rosters, callouts, the bot brain:** already per `Game`. Nothing crosses matches.
+
+### The house match: "at least one open public match"
+
+Recommendation: the server always runs one **house match** that nobody owns: no match commander, the server's own rules (today's `DEFAULT_ROTATION`, bots filling, `BOT_DIFFICULTY`), and only the terminal commander can change it. `ensurePublic()` (every few seconds) starts another house match when the last public one with room is full or has ended. Why not let the player-made public match count: its commander could kick everyone, make it private, or leave and end it, and the server would briefly have no open match; a house match can't be taken over.
+
+An empty player-made match ends after a while (no humans for 2 minutes; bots alone don't keep it alive). An empty house match beyond the first stops too, and the first one could drop its bots while no human is in it and no one watches (saves CPU on an idle server).
+
+### Joining: the handshake
+
+Today: socket -> `C.HELLO(version, token, name, flags)` -> `S.MAP` -> `C.MAP` -> `WELCOME`.
+
+New: `C.HELLO` gains what to join (bump `PROTOCOL_VERSION`):
+
+- `join <matchId>` (from the list), `join <code>` (private), `create <rules>`, or nothing (the house match: what an old flow, the tests and `bench-server` do).
+- the `flags` byte grows: bit 0 viewer (as now), bit 1 the client says it is a touch device (see "touch rule" below).
+
+The server answers `S.MATCH` (match id, code if you created a private one or joined by code, the match's name and rules, whether you are its commander) and then the usual `S.MAP` handshake inside that match. A failed join (no such code, full, ended, banned) is an `S.KICK` with the reason, as "Server is full" is now. Resume: the token alone finds the match (`lobby.tokens`), so a reload lands back in the same match within the 30 s grace.
+
+The match list is plain HTTP, `GET /api/matches` (public matches only: id, name, map, biome, round, score and rounds to win, humans / bots / max, time and weather, whether you can join), polled every few seconds while the title is up. It is the only new HTTP route a browser can reach, and it reveals nothing that the title doesn't already show today.
+
+Creating goes over the socket, not over HTTP: the WebSocket endpoint already has the origin check and the per-IP connection limit, and the request then belongs to the connection that becomes the commander.
+
+### Title screen
+
+- A **match list** panel in the menu (a `.reg` panel, yellow for what can be pressed): map, biome, players, round score, a JOIN button per row; a "join with code" field (4 characters, upper-cased, the ambiguous ones taken out); "Create match".
+- **Create match** form: public / private; maps: random, or a list (authored levels, saved maps the server has loaded, seeds 1-`SEED_MAX`; an "add" picker, drag to reorder); rounds to win (1-5); bots: none / count / fill; bot difficulty; max players (up to 32); optionally starting time and weather. Default everything so that "Create" alone starts a sensible match.
+- **What the title watches:** today a viewer connection watches the one battle. With a list it could watch the selected row (a viewer HELLO with a match id): moving through the list changes the battle behind the menu. Viewers of private matches are refused.
+- `early.js`: `/api/status` keeps describing the house match, so the first paint is as fast as now; the map preload stays a guess that is right whenever the player joins the house match.
+- Deploy screen and HUD: the match's name and code (for private ones: a "copy code" button, shown to everyone in the match, since the point is to pass it on), the series score ("NORTH 2 - 1 SOUTH · first to 3").
+
+### Match rules on the server
+
+`Game` today takes `levels`, `mapRotation`, `bots`, `botFill`, `botDifficulty`, `maxPlayers`, `weather`, `startHour` once, from the env. A match passes them from its rules instead, checked by the server:
+
+- **Maps:** `random` draws from the allowed pool (seeds 1-`SEED_MAX`, the authored levels, saved maps the server has loaded) with `nextLevel`'s different-biome rule; `list` uses the given keys as `levels` with `mapRotation` on. Every key goes through `levelAllowed` and `parseLevelKey`; saved maps only from the server's library as loaded (a match commander never makes the server read a file).
+- **Rounds to win:** new `Game` fields `roundsToWin` and `seriesWins = [0, 0]`. `checkRoundEnd` adds the round to the series; when a team reaches `roundsToWin`, the card says the match is won (`E.ROUND` with a "match over" value), and after it the match ends: players go back to the title with the result (or, simpler, the series starts again on the next map: worth asking, see open questions). Draws (`winner === 2`, from an ended round) don't count.
+- **Bots:** `none` = `bots: 0`; `count` = `botFill: false, bots: n`; `fill` = `botFill` with the target at `maxPlayers`. `balanceBots` already lets humans take bots' places.
+
+### Map voting on the round-end card (bonus)
+
+- At the round's end the server picks the candidates: 3 (or 4) levels from the match's pool, the rotation's next always among them, the map just played left out, at most one per biome where it can.
+- They go out in the snapshot's common part while `phase === 1` (it already carries the next map's seed and key), with the vote counts. `C.VOTE (index)` from a player, one vote each, changes allowed; bots don't vote.
+- The vote closes 5 s before the card ends (`ROUND_END_TIME` is 15 s; it may need to grow to 20). Highest count wins, ties to the rotation's next.
+- **The map build is the catch:** `prepareNext` builds the next map in a worker as the card opens and `info().next` lets clients download it during the card. With a vote, either build all candidates (3 workers x 0.3-0.7 s CPU, each round, each match), or build only once the vote closes and accept a short wait at the change. Recommended: build the rotation's next at once (as now) and the vote's winner if it is another; a big map then appears a moment late, which `MapFiles.build` already copes with.
+- The commander can override the vote (`map <key>`): it simply sets `pendingLevel`, as the terminal commander's `map` does.
+
+### The match commander
+
+**Showing it:** the role is a bit in the roster (`S.ROSTER`, a flags byte that already holds the bot bit), and the client draws the `[CMD]` suffix. It is never part of the name: `sanitizeName` should take `[CMD]` (in any case, with any spacing) out of every player's name, so nobody can pass for one. Protocol bump.
+
+**What a match commander may do** (a new `C.CMD` message carrying the same JSON-ish commands as `/api/admin`, through one shared command function so the terminal and the game can't drift apart):
+
+| Command | Match commander | Terminal (server admin) |
+|---|---|---|
+| time, weather | yes | yes |
+| reset round, next map / end round | yes, limited (one every 30 s) | yes |
+| map `<key>` | from the match's pool / allowed list only | any allowed, saved maps read from disk |
+| kick | yes, with a ban from **this match** for its lifetime (token and IP), a few per minute at most | yes |
+| mute, move to team, rebalance | yes | yes |
+| bot difficulty, bot count | yes | yes |
+| public / private, new code | yes | yes |
+| hand over the role | yes, to a chosen eligible player | can set any eligible player as commander |
+| end match | yes | yes, any match |
+| anything about the server (other matches, SEED_MAX, files on disk, stats) | no | yes |
+
+The menu for it: a "Match" tab in the pause menu (it already has a game-drawn pointer and gamepad support), plus `/time 06:30`-style chat commands for keyboard players. Every command is checked on the server against `player === match.commander`; the client's tab is only a view. Each command is announced in chat ("Bob [CMD] set the weather to storm"), as the terminal's bot difficulty already is, so the match can see what the commander does.
+
+**Bot difficulty is server-wide today** (`game.setBotDifficulty`, only the terminal). Per match is natural now, since each `Game` has its own `botDifficulty`.
+
+**Handover when the commander leaves:**
+
+1. The commander's socket closes: nothing happens for the reconnect grace (30 s now, `disconnectedAt`), since a reload or a short drop must not cost the role. Commands are unavailable meanwhile. Leaving with "Leave battle" starts the handover at once.
+2. The queue: humans in the match by join time (`p.joinedAt`, a new field), skipping bots, touch devices and anyone who already declined this time round.
+3. The first gets an offer (`S.OFFER`: a card "You've been offered match command - ACCEPT / DECLINE", 20 s). Accept: they're commander, everyone is told. Decline or time out: the next in line.
+4. After the whole queue has passed: one more offer to the player who was second in line (as asked; see open questions). Still nobody: the match ends with a notice ("No one took command - the match is over"), and everyone goes back to the title, where the house match is one click away.
+
+Edge cases: the player being offered leaves -> next at once; a new player joins mid-handover -> goes to the end of the queue; the old commander comes back during the offers -> recommend they get it back only if nobody has accepted yet; nobody eligible at all (only touch players, or only bots left) -> the match ends after the grace. That last one is harsh for a match full of phone players; see open questions.
+
+**The touch rule** is a client claim: the browser says whether it is a touch device (`input.isTouch`), and a player can lie (a desktop browser with touch emulation, or a modified client). That's acceptable as long as the rule is about the controls (the commander tab needs a pointer and a keyboard), not about security: nothing a commander can do is unsafe for the server, only for that match.
+
+### The terminal commander (`tools/commander.js`)
+
+- `/api/stats` grows a `matches` array (id, public, code, name, commander, humans, bots, map, round, series score, bytes out, avg tick) and takes `?match=<id>` for the full per-match detail it gives now. `/api/admin` commands take a `match` field (default: the house match), so the current tool keeps working on the house match unchanged.
+- The tool gets `--match <id|code>`, a key to cycle matches (the viewer socket reconnects with a viewer HELLO for that match), and a matches pane in the sidebar (the server's totals: matches, humans, bots, out KB/s, tick ms and budget %).
+- New admin commands: `matches` (list), `end <match>`, `commander <match> <player>`, `create <rules>` (a house match with given rules), `caps` (show / set `MAX_MATCHES`, `MAX_HUMANS`).
+- It stays the superuser: it can act on any match, a match commander can't stop it, and it doesn't count as anybody's commander. The two names will be confused: in the game the role should be called **match commander**; in the docs and the terminal's own help the tool could be called the **server console** (the npm script name can stay).
+
+## Server integrity and security
+
+- **Caps, all env vars:** `MAX_MATCHES` (8 to start), `MAX_HUMANS` across all matches, `MAX_BOTS` across all matches (bots are the CPU), a per-IP limit on matches created (1 open match per IP, 3 created per 10 minutes), a minimum time between a commander's heavy commands (reset, map change: each costs a map build or a world reset). `MAX_PLAYERS` stays the per-match ceiling. Refusals are a kick-message on the create, as "Server is full" is.
+- **Map builds are the expensive thing a player can now trigger.** One match creation or map change = one worker running 0.3-0.7 s of CPU. Cap the builds running at once (e.g. 2, queued), cap per-IP creation, and cache by key (already done: `built`, shared across matches).
+- **Private codes:** 4 characters from a 31-character alphabet (no 0/O, 1/I/L) is ~920,000 codes; with at most 8 matches, a guesser hits one with probability ~1 in 100,000 per try. Fine if tries are limited: a failed code costs the IP its socket and counts against a per-IP limit (e.g. 10 a minute, then refused for 10 minutes). Codes are random (`crypto.randomInt`), never reused while the match runs, not in `/api/matches`, not in `/api/status`, not in telemetry, and private matches refuse viewers. A commander can roll a new code if it leaks.
+- **A match commander's powers stay inside their match.** Every command checks the match the player is in; nothing reads files; map keys only from the allowed pool; no free text reaches the log or other matches except chat.
+- **Match names:** simplest and safest is no free text: "Bob's match" from the creator's sanitised name (already 16 characters of letters, numbers, `_-.[]`). Free-text names would need the same sanitising and would be a new place for abuse in a public list.
+- **Kicks and rejoining:** a kick from a match bans the token and the IP from it for its lifetime. IP bans hit everyone behind the same NAT (a LAN party, a school): a trade-off to accept or soften (token only, IP for a few minutes).
+- **Spoofing the role:** `[CMD]` comes from the roster bit, and names can't contain it (above).
+- **Isolation of failures:** each match's update in its own `try`; a match that keeps throwing is ended alone. A crash of the whole process now ends every match at once, so `shutdown` should tell each match's players, as it does now for one.
+- **Telemetry:** `level()` describes one game; with matches it should report the match the client is in. Telemetry is posted over HTTP outside the socket, so the client would send its match id with the batch, or the field is dropped. Never the private code.
+- **What doesn't change:** origin check and per-IP connection limit on the socket, the message rate limit per player (`msgBudget`), the admin routes (loopback, secret, no Origin), the map file route (only maps the server built).
+
+## Other effects and risks
+
+- **Protocol:** HELLO, `S.MATCH`, `S.OFFER`, `C.CMD`, `C.VOTE`, `C.OFFER` (accept/decline), the roster's commander bit, the snapshot's vote counts. One `PROTOCOL_VERSION` bump for all of it; old clients reload as now. The wire fingerprint (`test/wire.test.js`) changes with the roster: refresh its GOLDEN once, intentionally. The map fingerprint (`test/fingerprint.js`) doesn't change.
+- **Tests that start the server** assume one battle and an old HELLO: an empty "what to join" must keep meaning the house match.
+- **Bench tools:** `bench-server` should get `--matches N` so the cost of N matches together (and the p99 of their sum) is measured before raising `MAX_MATCHES`.
+- **Bot difficulty in `/api/stats` and chat** is a single number today; per match now.
+- **Map rotation env vars** (`SEEDS`, `LEVELS`, `MAP_ROTATION`) become the house match's rules.
+- **The editor's game server** (`npm run editor`, "Play") and the `gridline-*` launch configs run a single quiet battle: they keep doing that through the house match.
+- **The title's preloaded map** (`early.js`) is a guess at the house match: joining another match downloads its map after the handshake, as a round change does now (a few hundred KB, compressed).
+- **Phones:** another panel on the title costs nothing at play time. The list polls `/api/matches` only while the title is up.
+
+## Open questions for the decision
+
+1. **After the match is won:** back to the title for everyone, or a new series on the next map with the same commander and players?
+2. **Handover's last offer:** "repeated to the second in line once more": second in line of the original queue (the first person who was offered after the commander), or the next one after the last refusal? The plan reads it as the person who was offered second.
+3. **A match with no eligible player** (only touch players): end it as the rule says, or let it carry on without a commander?
+4. **Does a returning commander get the role back** if they come back after the grace, while the offers are still going round?
+5. **House match count:** one always, plus as many as needed to keep one with room? Or exactly one?
+6. **Commander kicks:** a ban for the match's lifetime, or a few minutes?
+
+## Order of work
+
+1. **Lobby with one match**, no visible change: `server/lobby.js`, one shared `MapFiles` with per-match retention, the loop's per-match `try`, the `Game` taking a pre-built map, HELLO's "what to join" (empty = house match). `npm test` and both benches must match today's numbers.
+2. **Several matches, created over the socket:** rules, caps, `/api/matches`, `S.MATCH`, private codes; `bench-server --matches N`. Terminal tool: `--match`, the matches pane, `match` on admin commands.
+3. **Title screen:** list, join by code, create form, watching the selected match.
+4. **Series:** rounds to win, series score on the HUD and the round-end card, the end of a match.
+5. **Match commander:** roster bit and the `[CMD]` suffix, name sanitising, `C.CMD` through the shared command function, the pause menu's Match tab, announcements, per-match bans; handover with offers.
+6. **Map voting** on the round-end card.
+
+Steps 1-2 are the risky part (the server's shape); 3-6 build on them and can go one at a time.
