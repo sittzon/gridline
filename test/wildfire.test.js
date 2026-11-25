@@ -7,7 +7,7 @@ import { Game } from '../server/game.js';
 import { Wildfire, FIRE } from '../server/wildfire.js';
 import { createMap } from '../shared/map.js';
 import { C, S, Writer, Reader, readWelcome, mapReady } from '../shared/protocol.js';
-import { PROTOCOL_VERSION, KW } from '../shared/constants.js';
+import { PROTOCOL_VERSION, KW, BOOM } from '../shared/constants.js';
 import { mulberry32 } from '../engine/core/math.js';
 
 const map = createMap(1337);
@@ -42,6 +42,26 @@ test('fire spreads to neighbouring foliage, faster dry than soaked, and burns ou
   for (let i = 0; i < 12; i++) { dry += run(0, i); wet += run(1, i); }
   assert.ok(dry > 12 * 3, `a dry fire spreads (${dry / 12} burnt on average)`);
   assert.ok(wet < dry, `rain holds it back (${wet / 12} soaked against ${dry / 12} dry)`);
+});
+
+test('rockets, grenades and shells sometimes set a tree beside them alight; bigger blasts more often, rain less', () => {
+  const t = map.trees[200];
+  const wf = new Wildfire(map);
+  const rate = (boom, wet = 0, dx = 0.2) => {
+    let n = 0;
+    for (let i = 0; i < 2000; i++) {
+      wf.rng = mulberry32(i);
+      const lit = wf.blast(t.x + dx, t.y + 1, t.z, boom, wet);
+      if (lit) { n++; lit.state = 0; wf.burning.length = 0; }
+    }
+    return n / 2000;
+  };
+  const g = rate(BOOM.GRENADE), r = rate(BOOM.ROCKET), sh = rate(BOOM.SHELL);
+  assert.ok(g > 0.01 && g < r && r < sh && sh < 0.15, `grenade ${g}, rocket ${r}, shell ${sh}`);
+  assert.ok(rate(BOOM.SHELL, 1) < sh * 0.6, 'soaked: much less often');
+  assert.equal(rate(BOOM.SHELL, 0, 12), 0, 'out of reach: never');
+  assert.equal(rate(BOOM.VEHICLE), 0, 'only the blast types FIRE.blast lists');
+  assert.equal(new Wildfire(map).blast(t.x, t.y + t.h + 8, t.z, BOOM.SHELL), null, 'high above the crown: never');
 });
 
 test('a burning tree that is knocked down goes out; a fallen one never catches', () => {

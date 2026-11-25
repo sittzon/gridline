@@ -561,6 +561,13 @@ export class Game {
     this.log(`[bots] difficulty ${Math.round(d * 100)}%${by ? ` (set by ${by.name})` : ''}`);
   }
 
+  // what the wildfire burns in: the weather, with a winter level's snow-laden boughs as good as soaked
+  fireEnv() {
+    const s = this.env.state, F = this._fireEnv || (this._fireEnv = { wet: 0, windDir: 0, windSpeed: 0 });
+    F.wet = biome(this.map.biome).snow ? Math.max(s.wet, 0.8) : s.wet; F.windDir = s.windDir; F.windSpeed = s.windSpeed;
+    return F;
+  }
+
   // ---------------- events ----------------
   evAll() { return this.events.push(); }
   evTo(p) { return p.events.push(); }
@@ -577,7 +584,7 @@ export class Game {
       this.evAll().u8(E.LIGHTNING).pos(at.x).pos(at.z).u8(strike.seed);
       this.wildfire.kindle(at.hit);   // and may set it alight
     }
-    this.wildfire.update(DT, this.env.state);
+    this.wildfire.update(DT, this.fireEnv());
     this.updateTowers();
     this.findParked();
 
@@ -1185,6 +1192,7 @@ export class Game {
       for (const b of this.map.queryBoxes(x - tr, y - 3, z - tr, x + tr, y + 3, z + tr, [])) if (b.kind === KIND.TRUNK || b.prop === 'tpole') destroyBox(this.map, b.id, out);
     }
     if (out.length) this.onDestroyed(out);
+    this.wildfire.blast(x, y, z, boom, this.fireEnv().wet);   // a tree or bush beside it may catch fire (server/wildfire.js)
     // the blast wave breaks the lamps' glass round it (one behind a wall too: a rocket's shock is no ray)
     const lamps = this.map.lamps || [], LR = Math.max(2.5, blockRadius * 1.3);
     for (let i = 0; i < lamps.length; i++) {
