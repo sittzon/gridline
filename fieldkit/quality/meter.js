@@ -23,13 +23,18 @@ export class Meter {
     const W = this.frames; this.frames = []; this.t0 = now;
     // (late by over a third of a refresh, or of the slot if the refresh is thought slower than it: an estimate can run
     // a multiple of the real one until the pacer sees through it)
-    // A slot the refresh doesn't divide (the cap a hair under the refresh, a pinned rate; 40 fps on 60 Hz: 25 ms) is
-    // held by alternating one and two refreshes (17, 33),
-    // so there a frame is late when it overruns the refreshes its slot rounds up to, or with the one before it overruns
-    // two slots (33 + 33 at 40 fps: the pace has fallen to 30).
+    // Uneven ratios can legitimately have several long intervals in a row (60 fps at 165 Hz). Check for drift over
+    // the window, allowing one refresh of phase error. Count intervals that exceed even the longest intended gap
+    // individually so one hitch can't look like a sustained drop.
     const tol = Math.min(vsync, slot) * 0.35, k = slot / vsync, even = Math.abs(k - Math.round(k)) < 0.05;
     const one = even ? slot + tol : Math.ceil(k) * vsync + tol;
-    const n = W.length, late = W.filter((f, i) => f[0] > one || (!even && i > 0 && f[0] + W[i - 1][0] > 2 * slot + tol)).length;
+    const n = W.length;
+    let late = 0, drift = 0;
+    for (const [dt] of W) {
+      if (dt > one) late++;
+      else if (!even) drift += dt - slot;
+    }
+    if (!even && drift > vsync + tol) late = Math.max(late, Math.round(drift / slot));
     const mid = quantile(W.map((f) => f[0]), 0.5), work = quantile(W.map((f) => f[1]), 0.7);
     const steady = W.filter((f) => Math.abs(f[0] - mid) < Math.max(2, mid * 0.04)).length / n;
     this.hist.push([late, n]); if (this.hist.length > this.history) this.hist.shift();

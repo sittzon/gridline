@@ -15,7 +15,7 @@ const intelDesktop = gpuStepsFor('desktop', intelRenderer);
 
 for (const [cls, P] of Object.entries({ ...GPU_STEPS, intelDesktop })) {
   test(`quality steps (${cls}): every step changes something, the list only gets lighter`, () => {
-    const look = ([res, preset, relief]) => JSON.stringify({ ...withRelief(QUALITY[preset], relief), res });
+    const look = ([res, preset, relief, terrainLite]) => JSON.stringify({ ...withRelief(QUALITY[preset], relief, terrainLite), res });
     for (let i = 1; i < P.steps.length; i++) {
       assert.notEqual(look(P.steps[i]), look(P.steps[i - 1]), `step ${i} is the same as ${i - 1}`);
       assert.ok(P.steps[i][0] <= P.steps[i - 1][0], `step ${i} renders more pixels than ${i - 1}`);
@@ -25,7 +25,7 @@ for (const [cls, P] of Object.entries({ ...GPU_STEPS, intelDesktop })) {
   });
 
   test(`quality steps (${cls}): Auto can select each lite shader at a fixed resolution`, () => {
-    const effects = P.steps.map(([, preset, relief]) => withRelief(QUALITY[preset], relief));
+    const effects = P.steps.map(([, preset, relief, terrainLite]) => withRelief(QUALITY[preset], relief, terrainLite));
     assert.ok(!effects[0].compositeLite && !effects[0].terrainLite);
     assert.ok(effects.every((q) => !q.compositeLite || q.terrainLite), 'keep sharpening until at least the lite terrain step');
     for (const shader of ['compositeLite', 'terrainLite']) {
@@ -36,6 +36,18 @@ for (const [cls, P] of Object.entries({ ...GPU_STEPS, intelDesktop })) {
     }
   });
 }
+
+test('desktop Auto can try lite terrain at 80% before cutting resolution or weather quality', () => {
+  for (const P of [GPU_STEPS.desktop, intelDesktop]) {
+    const i = P.steps.findIndex(([, , , terrainLite]) => terrainLite);
+    const [scale, preset, relief, lite] = P.steps[i];
+    assert.equal(scale, 0.8);
+    assert.deepEqual(P.steps[i - 1], [scale, preset, relief]);
+    assert.deepEqual(withRelief(QUALITY[preset], relief, lite), { ...withRelief(QUALITY[preset], relief), terrainLite: true });
+    assert.ok(P.steps[i + 1][0] < scale);
+    assert.ok(P.start < i);
+  }
+});
 
 test('Intel D3D11 desktop Auto reaches zero MSAA and drops near grass before 80% scale', () => {
   const firstLight = (p) => p.steps.findIndex(([, preset, relief]) => {

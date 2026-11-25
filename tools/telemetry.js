@@ -64,8 +64,12 @@ const summary = [...groups.values()].map((g) => {
   const inGame = g.samples.filter(inPlay), play = inGame.length ? inGame : g.samples, cpu = new Map(), gpu = new Map(), quality = new Map(), refresh = new Map();
   for (const s of play) {
     for (const [k, v] of Object.entries(s.msPerFrame || {})) (cpu.get(k) || cpu.set(k, []).get(k)).push(v);
-    for (const part of String(s.gpuTop || '').split(', ').filter(Boolean)) { const m = /^(.*) ([\d.]+)$/.exec(part); if (m) (gpu.get(m[1]) || gpu.set(m[1], []).get(m[1])).push(Number(m[2])); }
-    const q = `${s.size} ${s.preset ?? ''}${s.relief ? ` -${s.relief}` : ''} C${s.cpuLevel ?? '?'} @${s.gov?.fps ?? '?'}`;
+    const passes = s.gpuPassMs ? Object.entries(s.gpuPassMs) : String(s.gpuTop || '').split(', ').flatMap((part) => {
+      const m = /^(.*) ([\d.]+)$/.exec(part);
+      return m ? [[m[1], Number(m[2])]] : [];
+    });
+    for (const [name, ms] of passes) (gpu.get(name) || gpu.set(name, []).get(name)).push(ms);
+    const q = `${s.size} ${s.preset ?? ''}${s.relief ? ` -${s.relief}` : ''}${s.terrainLite && s.relief < 5 ? ' lite terrain' : ''} C${s.cpuLevel ?? '?'} @${s.gov?.fps ?? '?'}`;
     quality.set(q, (quality.get(q) || 0) + 1);
     if (s.gov?.hz) { const h = `${Math.round(s.gov.hz)} Hz${s.gov.limit ? ` (limit ${Math.round(s.gov.limit)})` : ''}`; refresh.set(h, (refresh.get(h) || 0) + 1); }
   }

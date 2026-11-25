@@ -107,16 +107,19 @@ and animation rates on frame counts, so going from 30 to 60 also doubles that wo
 
 ### Frame rate
 
-Only whole divisors of the measured refresh, so pacing is even. It all rests on the refresh estimate: a 60 Hz display
-misread as 90 Hz (Safari) held 45, which alternates one and two refreshes. The pacer fits the frame times to each
-common rate's grid (`fitRefresh` in `pacer.js`) and only takes a faster refresh when three windows agree.
+The fallback tiers are whole divisors of the measured refresh. Desktop Auto can also try 60 fps between divisors.
+On these displays the draw intervals span different numbers of refreshes. The meter checks for drift over the
+window, so the intended cadence does not trigger a quality reduction. The pacer fits timestamps to refresh grids
+(`fitRefresh` in `pacer.js`) and only takes a faster refresh when three windows agree.
 
-| Refresh | Tiers |
+| Refresh | Desktop tiers |
 |---|---|
 | 60 | 60, 30 |
-| 90 | 45, 30 (90 if allowed) |
-| 120 | 60, 40, 30 (120 if allowed) |
-| 144 | 48, 36 (72 and 144 if allowed) |
+| 90 | 60, 45, 30 |
+| 100 | 60, 50, 33⅓ |
+| 120 | 60, 40, 30 |
+| 144 | 60, 48, 36 |
+| 165 | 60, 55, 41¼, 33 |
 | Externally limited to 30 | 30 |
 
 ### CPU (new)

@@ -14,8 +14,8 @@
 // from timings alone - a slow GPU makes refreshes look slow too: an outside limit (a browser's power saving) is set by
 // the governor after a probe (limit), and lifted here when refreshes come faster again.
 //
-// Tiers: the refresh's whole divisors from the cap down (60 Hz: 60, 30; 120 Hz: 60, 40, 30; 144 Hz: 48, 36), so every
-// frame is the same number of refreshes long.
+// Tiers: the refresh's whole divisors from the cap down. A game can also offer the cap itself on a faster display
+// where it falls between divisors. The gate then alternates intervals to hold that rate on average.
 
 const RATES = [30, 48, 50, 60, 72, 75, 90, 100, 120, 144, 165, 180, 240];
 export function snapRefresh(ms) {
@@ -77,8 +77,8 @@ export function fitRefresh(stamps) {
 }
 
 export class Pacer {
-  constructor({ maxFps = 60, minFps = 29.5, vsync = 1000 / 60 } = {}) {
-    Object.assign(this, { maxFps, minFps, vsync });
+  constructor({ maxFps = 60, minFps = 29.5, vsync = 1000 / 60, fractionalCap = false } = {}) {
+    Object.assign(this, { maxFps, minFps, vsync, fractionalCap });
     this.limit = 0;   // an outside limit's frame interval (ms), 0: none
     this.fitted = false;   // the last window's estimate came from the grid fit
     this.window = [];      // the last window's intervals in order (ms, for telemetry)
@@ -98,6 +98,7 @@ export class Pacer {
       if (f < this.minFps && out.length) break;
       out.push(f);
     }
+    if (this.fractionalCap && hz > this.maxFps && out[0] < this.maxFps - 0.05) out.unshift(this.maxFps);
     return out;
   }
   // every refresh, before the gate: 'faster' | 'lifted' when the estimate moved (the tiers changed), else null

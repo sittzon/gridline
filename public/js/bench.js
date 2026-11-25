@@ -222,7 +222,7 @@ export async function runStepBench({ G, map, renderer, steps, apply, done }, opt
 // pass. Two entries are optimisations switched off rather than passes: lightGridOff (every pixel visits every light)
 // and cellOrder (the building cells in map order, not nearest first) - negative costs, what each saves here.
 // Takes about a minute; returns the report and copies it as JSON to the clipboard where the page may.
-export const REPORT_PASSES = ['lights', 'lightGridOff', 'cellOrder', 'shadow', 'terrain', 'static', 'props', 'foliage', 'grass', 'chars', 'particles', 'rain', 'water', 'sky', 'clouds', 'post'];
+export const REPORT_PASSES = ['lights', 'lightGridOff', 'cellOrder', 'shadow', 'terrain', 'static', 'props', 'vehicles', 'chars', 'decals', 'foliage', 'grass', 'particles', 'rain', 'water', 'sky', 'clouds', 'post'];
 export const REPORT_ENVS = { day: { time: 12, rain: 0, cloud: 0.2, wet: 0 }, nightStorm: { time: 23, rain: 1, cloud: 1, wet: 1 } };
 
 // frames timed at the view as it is: one row per environment, the frame and each pass's cost (round-robin as above)
@@ -260,7 +260,7 @@ export async function runReport({ G, renderer, gov, cpuLevel, profile, setEnv, s
     cores: navigator.hardwareConcurrency, memory: navigator.deviceMemory,
     screen: { css: [innerWidth, innerHeight], dpr: devicePixelRatio, refreshMs: r2(gov?.pacer?.vsync || 0) },
     quality: BF.quality, governor: gov && { ...gov.state, log: gov.log.slice(-25) },
-    render: { size: `${renderer.w}x${renderer.h}`, preset: renderer.qualityName, step: renderer.stepPreset, relief: renderer.relief || 0, cpu: cpuLevel(), msaa: renderer.q.msaa, shadow: renderer.q.shadow },
+    render: { size: `${renderer.w}x${renderer.h}`, preset: renderer.qualityName, step: renderer.stepPreset, relief: renderer.relief || 0, terrainLite: !!renderer.q.terrainLite, cpu: cpuLevel(), msaa: renderer.q.msaa, shadow: renderer.q.shadow },
     env: { ...G.env }, lights: renderer.numLights,
   };
   log('CPU per stage as played (4 s)...');
@@ -321,7 +321,9 @@ export async function watchSample({ G, renderer, gov, fx, profile, quality }, se
     round: G.round, tickets: [...G.tickets], hour: r2(G.env.time), rain: r2(G.env.rain),
     cpuMs: r2(cpu.reduce((a, [, v]) => a + v, 0)), cpuTop: cpu.slice(0, 5).map(([k, v]) => `${k} ${v}`).join(', '), cpuWorst: p.worstFrame,
     gpuMs: gpu.length ? r2(gpu.reduce((a, [, v]) => a + v, 0)) : null, gpuTop: gpu.slice(0, 6).map(([k, v]) => `${k} ${r2(v)}`).join(', '),
+    ...(gpu.length ? { gpuPassMs: Object.fromEntries(gpu.map(([name, ms]) => [name, r2(ms)])) } : {}),
     heapMB: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1e6) : null,
+    terrainLite: !!renderer.q.terrainLite,
     size: `${renderer.w}x${renderer.h}`, quality: quality(), gov: gov && { fps: r2(gov.fps), gpu: gov.g, cpu: gov.c, why: gov.why, hz: r2(1000 / gov.pacer.vsync), limit: gov.pacer.limit ? r2(1000 / gov.pacer.limit) : 0, fit: gov.pacer.fitted, iv: gov.pacer.window.map((d) => Math.round(d * 10) / 10) },   // (hz: the pacer's refresh estimate; limit: an outside limit's fps; fit: from the grid fit; iv: its last window's refresh intervals, in order)
     world: { particles: fx.count, weatherParticles: fx.weatherCount, weatherParticleLimit: fx.weatherBudget,
       debris: fx.debris?.length ?? 0, decals: renderer.decals?.count ?? 0, splats: renderer.splatCount ?? 0,

@@ -23,6 +23,36 @@ test('pacer: tiers are whole divisors of the refresh, and a busy thread does not
   assert.deepEqual(p.tiers().map(Math.round), [30], 'an outside limit');
 });
 
+test('pacer: a desktop can hold 60 between whole divisors and retain the even fallback', () => {
+  for (const [hz, fallback] of [[100, 50], [144, 48], [165, 55]]) {
+    const vsync = 1000 / hz, slot = 1000 / 60;
+    const p = new Pacer({ vsync, fractionalCap: true });
+    const m = new Meter();
+    assert.deepEqual(p.tiers().slice(0, 2).map(Math.round), [60, fallback]);
+    let frames = 0, last = 0;
+    for (let i = 0; i < hz * 6; i++) {
+      const now = 1000 + i * vsync;
+      if (!p.gate(now, p.tiers()[0])) continue;
+      if (frames++) m.push(now, now - last, 4);
+      last = now;
+      const w = m.take(now, slot, vsync);
+      if (w) assert.equal(w.late, 0, `ordinary cadence at ${hz} Hz`);
+    }
+    assert.equal(frames, 360);
+    p.limit = 1000 / 30;
+    assert.deepEqual(p.tiers().map(Math.round), [30], 'browser cap still wins');
+
+    const stalled = new Meter();
+    for (let i = 1; i <= fallback * 6; i++) {
+      stalled.push(i * 1000 / fallback, 1000 / fallback, 4);
+      stalled.take(i * 1000 / fallback, slot, vsync);
+    }
+    const pressure = stalled.hist.reduce((n, [late]) => n + late, 0);
+    assert.ok(pressure >= 5, `the even ${fallback} fps rate misses the 60 fps target`);
+  }
+  assert.equal(new Pacer({ vsync: 1000 / 120, fractionalCap: true }).tiers().length, 3, '60 is already even');
+});
+
 // a display's refresh times, with a frame callback late by up to `late` ms and a busy thread skipping refreshes
 // (skip(i): how many refreshes the i-th interval spans); seeded, so the tests are fixed
 function stamps(hz, n, { late = 1, skip = () => 1, seed = 7 } = {}) {

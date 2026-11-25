@@ -106,8 +106,9 @@ export const RELIEF = [
   // step see soldiers it hides from everyone else - a gameplay floor, docs/adaptive-plan.md decision 2)
   { scaleFloor: 0.45 },                                                         // 8: let the render resolution go below 60% (dynRes: effects go first)
 ];
-export function withRelief(base, level) {
+export function withRelief(base, level, terrainLite = false) {
   const q = { ...base }, even = (v) => Math.max(0, Math.round(v / 2) * 2);
+  if (terrainLite) q.terrainLite = true;
   for (let i = 1; i <= level && i < RELIEF.length; i++) {
     const r = RELIEF[i];
     if (r.rays !== undefined) q.rays = r.rays;
@@ -631,7 +632,7 @@ export class Renderer {
   // the preset in use (the chosen one, or the overview's) with the current relief level on top
   applyQuality() {
     const prev = this.q;
-    this.q = { ...withRelief(QUALITY[this.viewPreset || this.stepPreset || this.qualityName], this.relief || 0), bags: QUALITY[this.qualityName].bags };
+    this.q = { ...withRelief(QUALITY[this.viewPreset || this.stepPreset || this.qualityName], this.relief || 0, this.stepTerrainLite), bags: QUALITY[this.qualityName].bags };
     if (!prev || prev.shadow !== this.q.shadow) this.createShadowMap(this.nightShadow ? Math.max(512, this.q.shadow >> 1) : this.q.shadow);
     if (!prev || prev.msaa !== this.q.msaa) this.resize();
   }
@@ -641,7 +642,7 @@ export class Renderer {
     const cur = this.relief || 0, dir = Math.sign(level - cur), base = QUALITY[this.viewPreset || this.stepPreset || this.qualityName];
     level = Math.max(0, Math.min(RELIEF.length - 1, level));
     if (level === cur) return false;
-    const same = (l) => JSON.stringify(withRelief(base, l)) === JSON.stringify(withRelief(base, cur));
+    const same = (l) => JSON.stringify(withRelief(base, l, this.stepTerrainLite)) === JSON.stringify(withRelief(base, cur, this.stepTerrainLite));
     while (same(level) && level + dir >= 0 && level + dir < RELIEF.length) level += dir;
     if (same(level)) return false;
     this.relief = level; this.applyQuality();
@@ -650,9 +651,9 @@ export class Renderer {
   // An absolute GPU step (the quality governor, quality-steps.js): the effects as a preset and a relief level on it, in
   // place of the player's preset (whose sandbag style stays); null preset hands back to the player's. The render
   // scale goes with it as absScale (resize). false when nothing changed.
-  setStep(preset, relief) {
-    if ((preset || null) === (this.stepPreset || null) && relief === (this.relief || 0)) return false;
-    this.stepPreset = preset || null; this.relief = relief;
+  setStep(preset, relief, terrainLite = false) {
+    if ((preset || null) === (this.stepPreset || null) && relief === (this.relief || 0) && terrainLite === !!this.stepTerrainLite) return false;
+    this.stepPreset = preset || null; this.relief = relief; this.stepTerrainLite = terrainLite;
     this.applyQuality();
     return true;
   }
@@ -2340,13 +2341,16 @@ export class Renderer {
     }
     this.pmark('dynamic');
     if (!sk.dynamic) this.drawShapes(P.box, this.dynShapes);
+    this.pmark('chars');
     if (!sk.chars) this.drawCharacters(f.chars, false);
 
+    this.pmark('flagCloths');
     gl.disable(gl.CULL_FACE);
     P.flag.use(); this.setCommon(P.flag, this.viewProj);
     this.drawFlagCloths(P.flag, f.cloths);
     // decals on structures (multiplicative, no depth writes)
-    if (this.decals.count) {
+    this.pmark('decals');
+    if (this.decals.count && !sk.decals) {
       gl.disable(gl.CULL_FACE);
       gl.depthMask(false); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(-2, -4);
       gl.enable(gl.BLEND); gl.blendFunc(gl.DST_COLOR, gl.ZERO);

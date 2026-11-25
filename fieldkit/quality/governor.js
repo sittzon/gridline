@@ -23,11 +23,11 @@ import { Meter } from './meter.js';
 import { policyFor } from './policy.js';
 
 export class QualityGovernor {
-  constructor({ device = 'desktop', policy = null, cpuLevels = 0, cpuGain = 0.08, maxFps = 60, minFps = 29.5, pins = () => ({}),
+  constructor({ device = 'desktop', policy = null, cpuLevels = 0, cpuGain = 0.08, maxFps = 60, minFps = 29.5, fractionalCap = false, pins = () => ({}),
     apply = () => {}, onExternal = null, profile = null, now = () => performance.now(), pacer = null, safe = () => true } = {}) {
     this.P = policy || policyFor(device);
     Object.assign(this, { device, cpuMax: cpuLevels, cpuGain, pins, apply, onExternal, profile, clock: now, safe });
-    this.pacer = pacer || new Pacer({ maxFps, minFps });
+    this.pacer = pacer || new Pacer({ maxFps, minFps, fractionalCap });
     this.meter = new Meter();
     this.k = 0;                  // the tier: index into pacer.tiers()
     this.g = this.P.start ?? 0;  // the GPU step: index into P.steps (0 the best)

@@ -2101,6 +2101,7 @@ void main(){
   a *= vColor.a;
   col = vColor.rgb;
   }
+  if (a <= 0.0) discard;   // transparent texels contribute nothing with premultiplied blending
   if (!card && vParam.w > 0.5) outColor = vec4(col * a, 0.0);
   else {
     // smoke/dust are lit by the environment (dark at night, flashes with lightning & fire)

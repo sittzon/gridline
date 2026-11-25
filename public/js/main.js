@@ -1104,7 +1104,7 @@ function cableTop(rv) {
 const gondM = mat4.create(), hangM = mat4.create(), cableM = mat4.create();
 const CAB_RED = [0.62, 0.05, 0.04], CAB_BAND = [0.85, 0.62, 0.05], CAB_ROOF = [0.82, 0.82, 0.8], CAB_DARK = [0.14, 0.14, 0.15];
 const CC_PAINT = [0.7, 0.48, 0.08], CC_RED = [0.5, 0.09, 0.07];
-function drawCabin(rv, eye, night, lights, keep) {
+function drawCabin(rv, eye, night, lights, keep, writer) {
   const d = Math.hypot(rv.x - eye[0], rv.y - eye[1], rv.z - eye[2]);
   if (d > 650 || MESH.gondola_body === undefined) return;
   const sp = map.vehicleSpawns[rv.id], out = sp?.track ? 1 : -1;
@@ -1113,16 +1113,16 @@ function drawCabin(rv, eye, night, lights, keep) {
   rv.swayT = (rv.swayT || 0) + 0.016 * (0.6 + moving * 0.1);
   const roll = Math.sin(rv.swayT * 1.4 + rv.id) * 0.012 * (0.4 + moving * 0.12), pitch = Math.sin(rv.swayT * 1.1 + rv.id * 2) * 0.01;
   mat4.compose(gondM, rv.x, rv.y, rv.z, rv.yaw, pitch, roll, 1, 1, 1);
-  dyn.box(gondM, 0, 0, 0, 1, 1, 1, CAB_RED, MAT.PAINT, MESH.gondola_body, 0, 0, 0.12);
-  dyn.box(gondM, 0, 0, 0, 1, 1, 1, CAB_BAND, MAT.PAINT, MESH.gondola_band, 0, 0, 0.18);
-  dyn.box(gondM, 0, 0, 0, 1, 1, 1, CAB_ROOF, MAT.PAINT, MESH.gondola_roof, 0, 0, 0.1);
-  dyn.box(gondM, 0, 0, 0, 1, 1, 1, CAB_DARK, MAT.RUBBER, MESH.gondola_dark);
+  writer?.box(gondM, 0, 0, 0, 1, 1, 1, CAB_RED, MAT.PAINT, MESH.gondola_body, 0, 0, 0.12);
+  writer?.box(gondM, 0, 0, 0, 1, 1, 1, CAB_BAND, MAT.PAINT, MESH.gondola_band, 0, 0, 0.18);
+  writer?.box(gondM, 0, 0, 0, 1, 1, 1, CAB_ROOF, MAT.PAINT, MESH.gondola_roof, 0, 0, 0.1);
+  writer?.box(gondM, 0, 0, 0, 1, 1, 1, CAB_DARK, MAT.RUBBER, MESH.gondola_dark);
   // the hanger reaches out away from the line's middle (the model reaches to +X: turned about Y for the other cable)
   mat4.compose(hangM, rv.x, rv.y, rv.z, rv.yaw + (out > 0 ? 0 : Math.PI), 0, 0, 1, 1, 1);
-  dyn.box(hangM, 0, 0, 0, 1, 1, 1, CAB_DARK, MAT.PAINT, MESH.gondola_hanger, 0, 0, 0.35);
+  writer?.box(hangM, 0, 0, 0, 1, 1, 1, CAB_DARK, MAT.PAINT, MESH.gondola_hanger, 0, 0, 0.35);
   // the beacon: steady by day, blinking after dark - easy to pick out against the snow
   const blink = night > 0.3 ? (Math.sin(G.time * 5 + rv.id) > 0.3 ? 1 : 0.15) : 0.8;
-  dyn.box(gondM, 0, 2.86, 0.3, 0.18, 0.18, 0.18, [1.0 * blink + 0.1, 0.55 * blink + 0.05, 0.08], MAT.EMISSIVE);
+  writer?.box(gondM, 0, 2.86, 0.3, 0.18, 0.18, 0.18, [1.0 * blink + 0.1, 0.55 * blink + 0.05, 0.08], MAT.EMISSIVE);
   if (night > 0.4 && d < 200) { const p = toWorld(rv.x, rv.y, rv.z, rv.yaw, 0, 2.1, 0, [0, 0, 0]); lights.push({ x: p[0], y: p[1], z: p[2], r: 7, cr: 1, cg: 0.9, cb: 0.72, i: 1.2, keep }); }
 }
 // the cable cars' steelwork (map.cableLines): pylon columns stretched from their footings to the crossheads, the
@@ -3551,6 +3551,7 @@ function writeRider(p, yaw, pitch) {
 const tmpM = mat4.create();
 function writeVehicles(dt, night, lights, occupiedVehicle) {
   const skidBest = { k: 0, pos: null, level: 0 };
+  const draw = !renderer.skip?.vehicles;   // BF.bench: measure vehicle geometry and its shadows separately from its lights and effects
   benders.fill(0);
   let nb = 0;
   const eye = G.camEye || [0, 0, 0];
@@ -3558,13 +3559,13 @@ function writeVehicles(dt, night, lights, occupiedVehicle) {
     const h = hulks[i];
     if (G.time > h.until) { hulks.splice(i, 1); continue; }
     { const d = Math.hypot(h.v.x - eye[0], h.v.y - eye[1], h.v.z - eye[2]); h.v.lod = vehLod(d); h.v.far = h.v.lod >= 2; }
-    const vw = writerFor(h.v.x, h.v.y + 1.5, h.v.z, h.v.type === VT.HELI ? 8 : 4.5);
+    const vw = draw && writerFor(h.v.x, h.v.y + 1.5, h.v.z, h.v.type === VT.HELI ? 8 : 4.5);
     if (vw) writeVehicle(vw, h.v);
   }
   for (const rv of G.vehicles.values()) {
     const D = VDEF[rv.type];
     const keep = rv === occupiedVehicle;
-    if (D.cable) { drawCabin(rv, eye, night, lights, keep); continue; }
+    if (D.cable) { drawCabin(rv, eye, night, lights, keep, draw ? dyn : null); continue; }
     // gunner aim for the mounted MG
     const gunSeat = rv.type === VT.HELI ? 1 : 1;
     let gunner = null;
@@ -3575,7 +3576,7 @@ function writeVehicles(dt, night, lights, occupiedVehicle) {
     rv.mgPitch = gunner ? (rv.type === VT.TANK ? Math.max(gunner.pitch, TANK_MG_MIN_PITCH) : gunner.pitch) : (rv.type === VT.HELI ? -0.2 : 0);
     rv.lights = night > 0.4 && (rv.occ & 1);
     { const d = Math.hypot(rv.x - eye[0], rv.y - eye[1], rv.z - eye[2]); rv.lod = vehLod(d); rv.far = rv.lod >= 2; }
-    const vw = writerFor(rv.x, rv.y + 1.5, rv.z, rv.type === VT.HELI ? 8 : 4.5);
+    const vw = draw && writerFor(rv.x, rv.y + 1.5, rv.z, rv.type === VT.HELI ? 8 : 4.5);
     if (vw) writeVehicle(vw, rv);
     pm('vehicles.draw');
     const dist = Math.hypot(rv.x - eye[0], rv.z - eye[2]);
@@ -4029,7 +4030,7 @@ G.frameTimes = frameTimes;
 function fpsCap() { return gov ? gov.fps : 60; }
 
 // ---- quality: the governor (fieldkit/quality/, docs/adaptive-plan.md) ----
-// Three tracks: the frame rate (an even divisor of the refresh, at most 60), the CPU level (cpu, detail.js) and a GPU
+// Three tracks: the frame rate (up to 60, with even divisors as fallbacks), the CPU level (cpu, detail.js) and a GPU
 // step (quality-steps.js: render scale, preset and relief). It finds what limits the frame and moves only that,
 // every step up a trial; holds on the title, deploy, map and menus (and while a benchmark runs); climbs into steps
 // that reallocate only at safe moments; finds a browser's own frame limit (power saving) and keeps the picture; and
@@ -4046,7 +4047,10 @@ function gpuPolicy() {
   }
   if (settings.resMode !== 'auto') {   // resolution pinned: its scale, the effect steps only (each once)
     const sc = modeScale(settings.resMode), seen = new Set();
-    steps = steps.filter(([, p, r]) => !seen.has(p + r) && seen.add(p + r)).map(([, p, r]) => [sc, p, r]);
+    steps = steps.map(([, ...effects]) => [sc, ...effects]).filter((step) => {
+      const key = step.join(' ');
+      return !seen.has(key) && seen.add(key);
+    });
   }
   const n = steps.length, P = { steps, keep: fit(base.keep, base.steps.length, n), trial: fit(base.trial, base.steps.length, n), start: fit(base.start, base.steps.length, n) };
   if (settings.gfx === 'auto' && settings.resMode === 'auto' && base.cpuAtGpuFloor) P.cpuAtGpuFloor = base.cpuAtGpuFloor;
@@ -4057,7 +4061,7 @@ function gpuPolicy() {
     P.steps = steps.slice(mid); P.keep = P.steps.length - 1; P.trial = 0; P.start = 0;
   }
   P.trial = Math.min(P.trial, P.keep); P.start = Math.min(P.start, P.keep);
-  const look = ([, preset, relief]) => withRelief(QUALITY[preset], relief);
+  const look = ([, preset, relief, terrainLite]) => withRelief(QUALITY[preset], relief, terrainLite);
   // Bloom levels already have targets. Upgrades that change MSAA or shadow size still need a safe moment.
   P.alloc = P.steps.map((st, i) => {
     const a = look(st), b = P.steps[i + 1] && look(P.steps[i + 1]);
@@ -4067,13 +4071,13 @@ function gpuPolicy() {
 }
 function startGovernor() {
   qualityGpuName = gpuName(renderer.gl);
-  const policy = gpuPolicy();
+  const policy = gpuPolicy(), device = deviceClass();
   renderer.maxScale = Math.max(...policy.steps.map((st) => st[0]));   // (the targets' size: the top step's)
   gov = new QualityGovernor({
-    device: deviceClass(), policy, cpuLevels: 5, maxFps: 60,
+    device, policy, cpuLevels: 5, maxFps: 60, fractionalCap: device === 'desktop',
     safe: () => !G.alive || !hud.el.deploy.hidden || G.mapOpen || G.menuOpen,
     pins: () => ({ fps: settings.fpsCap !== 'auto' ? settings.fpsCap : settings.prefer === 'battery' ? 30 : null }),
-    profile: deviceProfile({ storage: localStorage, key: 'gl.quality', id: `${deviceClass()}|${qualityGpuName}|${PROTOCOL_VERSION}|${settings.prefer}` }),
+    profile: deviceProfile({ storage: localStorage, key: 'gl.quality', id: `${device}|${qualityGpuName}|${PROTOCOL_VERSION}|${settings.prefer}` }),
     // Browsers throttle pages to 30 fps in power-saving modes (Chrome's Energy Saver on battery, macOS and iOS Low
     // Power Mode): say so once, rather than leaving the player to blame the graphics settings (lowering them can't help)
     onExternal: (fps) => {
@@ -4081,10 +4085,10 @@ function startGovernor() {
       browserCapShown = true;
       hud.notice(`FRAME RATE CAPPED AT ${fps} BY THE BROWSER · POWER SAVING / BATTERY MODE`, '#f2c14e', 6, 1);
     },
-    apply: ({ gpu: [scale, preset, relief], cpu: level }) => {
+    apply: ({ gpu: [scale, preset, relief, terrainLite], cpu: level }) => {
       if (renderer.benchSync) return;   // (a benchmark owns the renderer; its done() hands back)
       renderer.absScale = scale;
-      renderer.setStep(preset, relief);
+      renderer.setStep(preset, relief, terrainLite);
       cpu.set(level);
     },
   });
@@ -4739,7 +4743,7 @@ function benchStepsHere(opts = {}) {
   const steps = gpuStepsFor(deviceClass(), qualityGpuName).steps;
   return runStepBench({ G, map, renderer, steps, ...opts,
     // fit: the targets allocated at this step's own size (maxScale its scale), not the top step's
-    apply: ([scale, preset, relief], fit = false) => { renderer.maxScale = fit ? scale : Math.max(...steps.map((x) => x[0])); renderer.absScale = scale; renderer.setStep(preset, relief); renderer.resize(); },
+    apply: ([scale, preset, relief, terrainLite], fit = false) => { renderer.maxScale = fit ? scale : Math.max(...steps.map((x) => x[0])); renderer.absScale = scale; renderer.setStep(preset, relief, terrainLite); renderer.resize(); },
     done: () => { if (gov) renderer.maxScale = Math.max(...gpuPolicy().steps.map((st) => st[0])); gov?.apply(gov.state); renderer.resize(); },   // (the targets' size as the governor has it)
   }, opts);
 }
