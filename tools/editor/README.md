@@ -54,7 +54,7 @@ Removed things stay as dead, buried boxes (`map.dormant`) so no other box's id m
 
 **The panel:** a rail of tabs down its left edge (keys 1-6: Map, Battle, Buildings, Ground, Roads, Nature), one drawer open at a time, each in a colour from a survey map's legend; placeable things are picture tiles (`thumbs.js`). What's picked has its own card on the right; Keys opens the controls.
 
-**Tools stay on** until Esc, their button clicked again, or another tool: a flag, vehicle, house or tree after another, road after road, sight lines from one point after another (the button shows it's on).
+**Tools stay on** until Esc, their button clicked again, or another tool: a flag, vehicle, house or tree after another, road after road, sight lines from one point after another (its button shows it's on; whichever drawer is open, a line under the map's name names the tool - a click on it ends it - and a dot marks its tab).
 
 **Mouse and keys:** the left button picks, places, paints and drags (Shift-click picks several; drag to move (Shift: finer), the arrows of the handle for one axis, the white knob to turn a vehicle, or a house to any angle - snapping to 15 degrees, Shift: 1 - and smaller things a quarter turn at a time);
 right-drag looks, Alt-drag or the middle button orbits; W A S D Q E fly; arrow keys nudge 1 m, R turns 15 degrees,

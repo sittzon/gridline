@@ -81,6 +81,8 @@ const head = el('header', { className: 'head' }, sheet);
 const title = el('h1', { textContent: 'LOADING…' }, head);
 const status = el('div', { className: 'status' }, head);
 const histRow = el('div', { className: 'hist' }, head);
+// the tool that's on, whichever drawer is open: its name (a click, or Esc, ends it), and a mark on its tab
+const toolChip = el('button', { id: 'ed-tool', type: 'button', hidden: true, title: 'The tool that’s on: click (or Esc) to end it', onclick() { this.blur(); cancel(); } }, head);
 const button = (text, onclick, parent, id = '', cls = '') => el('button', { id, className: cls, textContent: text, type: 'button', onclick(e) { this.blur(); onclick(e); } }, parent);
 // a tool with its picture (an icon name, or an image URL that may come later), its name under it
 const tile = (text, onclick, parent, id, pic) => {
@@ -174,7 +176,6 @@ function checkSoon() {
 // one at a time and each on what the last made
 let queue = Promise.resolve();
 const serial = (fn) => (queue = queue.then(fn).catch((e) => say(`the editor failed: ${e.message}`, true)));
-const sendEdit = (...a) => edit(...a);
 function edit(make, pick) {
   return serial(async () => {
     const op = typeof make === 'function' ? make() : make;
@@ -447,7 +448,25 @@ function refresh() {
   for (const [k, b] of paintTiles) b.classList.toggle('chosen', k === paintIn.value);
   for (const id of ['ed-road', 'ed-street', 'ed-path']) document.getElementById(id)?.classList.toggle('on', !!drawing && (id === 'ed-street' ? drawing.street : id === 'ed-path' ? drawing.path && !drawing.street : !drawing.path && !drawing.street));
   for (const [k, b] of placeBtns) b.classList.toggle('on', !!placing && (placing.kind === 'flag' ? k === 'flag' : placing.kind === 'house' ? k === `house:${placing.house}` : k === placing.type));
+  const tool = toolOn();
+  toolChip.hidden = !tool;
+  if (tool) toolChip.textContent = `${tool.name} · Esc ends`;
+  for (const [k, t] of tabs) t.classList.toggle('tooled', tool?.tab === k);
   fillPicked();
+}
+// which tool is on, in which tab, by what name
+function toolOn() {
+  const cap = (t) => t[0].toUpperCase() + t.slice(1);
+  const kindName = (key) => catalog?.paints?.find((p) => p.key === key)?.name ?? key;
+  if (brush) return brush.tool === 'scatter' || brush.tool === 'erase' ? { tab: 'nature', name: `${cap(brush.tool)} ${brush.tool === 'erase' && eraseAll.checked ? 'every kind' : kindName(paintIn.value).toLowerCase()}` } : { tab: 'ground', name: `${cap(brush.tool)} brush` };
+  if (placing) {
+    if (placing.kind === 'paint') return { tab: 'nature', name: `Put down: ${kindName(placing.what).toLowerCase()}` };
+    if (placing.kind === 'house') return { tab: 'buildings', name: `Put down: ${(catalog?.houses?.find((h) => h.key === placing.house)?.name ?? 'house').toLowerCase()}` };
+    return { tab: 'battle', name: `Put down: ${placing.kind === 'flag' ? 'flag' : `${TYPE.get(placing.type)?.name.toLowerCase()} for ${TEAMS[team]}`}` };
+  }
+  if (drawing) return { tab: 'roads', name: `Draw a ${drawing.street ? 'street' : drawing.path ? 'bot path' : 'road'}` };
+  if (survey) return { tab: 'battle', name: survey.kind === 'measure' ? 'Measure' : 'Sight lines' };
+  return null;
 }
 function fillPicked() {
   pickBox.replaceChildren();
@@ -572,9 +591,9 @@ async function ask(target, op) {
 // Every tool stays on until Esc, its button clicked again, or another tool: one flag, house or tree after another,
 // road after road, sight lines from one point after another.
 function startPlacing(what) {
-  const same = placing && placing.kind === what.kind && placing.type === what.type && placing.house === what.house;
+  const again = placing && placing.kind === what.kind && placing.type === what.type && placing.house === what.house;
   cancel();
-  if (same) return;
+  if (again) return;
   placing = { ...what, yaw: null, at: null, why: null };
   picked = null;
   refresh();
@@ -1237,7 +1256,7 @@ surface.addEventListener('pointerup', (e) => {
   if (!d.moved) return unpreview();
   // an edit shows its own map; anything else ends the drag's
   let sent = false;
-  const edit = (...a) => { sent = true; previewing = false; return sendEdit(...a); };
+  const editDrag = (...a) => { sent = true; previewing = false; return edit(...a); };
   try {
     say('');
     const { kind, i } = d.p;
@@ -1245,13 +1264,13 @@ surface.addEventListener('pointerup', (e) => {
       const o = itemOf(d.p);
       if (!o || (d.house.dx === o.at.dx && d.house.dz === o.at.dz && d.house.turns === o.at.turns && d.house.deg === o.at.deg)) return;
       if (group.length > 1 && group.includes(d.p.uid) && d.axis !== 'turn') {   // the whole group, each by the same distance in its own steps
-        return edit(groupMove(d, o));
+        return editDrag(groupMove(d, o));
       }
-      edit({ do: 'move', kind: 'object', uid: d.p.uid, ...d.house });
+      editDrag({ do: 'move', kind: 'object', uid: d.p.uid, ...d.house });
       return;
     }
-    if (d.axis === 'turn') { if (d.yaw !== d.yaw0) edit({ do: 'turn', kind, i, yaw: d.yaw }); }
-    else if (d.at[0] !== d.from[0] || d.at[1] !== d.from[1]) edit({ do: 'move', kind, i, x: d.at[0], z: d.at[1] });
+    if (d.axis === 'turn') { if (d.yaw !== d.yaw0) editDrag({ do: 'turn', kind, i, yaw: d.yaw }); }
+    else if (d.at[0] !== d.from[0] || d.at[1] !== d.from[1]) editDrag({ do: 'move', kind, i, x: d.at[0], z: d.at[1] });
   } finally { if (!sent) unpreview(); }
 });
 surface.addEventListener('pointercancel', (e) => { fingers.delete(e.pointerId); if (!fingers.size) pinch = null; camDrag = null; band = null; if (drag) unpreview(); drag = null; });
