@@ -1,5 +1,5 @@
 // Gridline client entry point.
-import { Renderer, startShaders, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK, QUALITY, withRelief, titlePreset, renderSize, deviceClass, resScale } from './renderer.js';
+import { Renderer, startShaders, timePrograms, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK, QUALITY, withRelief, titlePreset, renderSize, deviceClass, resScale } from './renderer.js';
 import { Effects, LEAF, LEAF_COLS } from './particles.js';
 import { loadMeshes } from '/engine/assets/meshes.js';
 import { RELOAD_KEYS, ShapeWriter, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh } from './models.js';
@@ -45,6 +45,7 @@ let renderer = null, fx = null, map = null;
 
 const G = {
   myId: -1, team: 0, squad: -1, marks: new Map(), seed: 0, round: null,
+  rebuilds: {},   // static rebuilds since telemetry last looked: { patched: n, <why a full one ran>: n }
   pred: createPlayerState(), prev: createPlayerState(), server: createPlayerState(),
   serverVeh: { w: [] }, predVeh: null, prevVeh: null, vehVisOff: [0, 0, 0],
   health: 100, respawn: 0, alive: false, deployRequested: false,
@@ -145,7 +146,7 @@ async function streamDetail() {
     boot('meshes downloaded');
     await renderer.installMeshes(meshes);
     boot('meshes installed');
-    G.staticDirty = true; G.staticFull = true;
+    G.staticDirty = true; G.staticFull = 'meshes';
   });
   try {
     const [, characters] = await Promise.all([gear, loadCharacters(undefined, detailFiles.chars).then((c) => { boot('characters downloaded'); return c; })]);
@@ -341,7 +342,7 @@ function applySettings(changed = null) {
   SAVE[changed]?.();
   audio.setVolume(settings.volume);
   if (renderer) renderer.titleLight = settings.gfx === 'auto';   // (the title's light view is Auto's; a preset picked by hand shows there as chosen)
-  if (renderer && renderer.qualityName !== settings.quality) { renderer.setQuality(settings.quality, !G.inGame); G.staticDirty = true; G.staticFull = true; }   // static rebuild: sandbags are bags or boxes per preset
+  if (renderer && renderer.qualityName !== settings.quality) { renderer.setQuality(settings.quality, !G.inGame); G.staticDirty = true; G.staticFull = 'quality'; }   // static rebuild: sandbags are bags or boxes per preset
   if (gov && ['quality', 'fpsCap', 'resMode', 'prefer'].includes(changed)) { const P = gpuPolicy(); renderer.maxScale = Math.max(...P.steps.map((st) => st[0])); gov.setPolicy(P); }   // (and its step over whatever setQuality reset)
   else if (gov && changed) gov.apply(gov.state);
 }
@@ -406,7 +407,7 @@ const net = new Net({
       toppleTower(map, t, dir); if (landed) landTower(map, t);
       t.anim = { dir, t0: landed ? -1e9 : G.time };
     });
-    G.staticDirty = true; G.staticFull = true;   // (the world as the welcome states it: rebuilt in full)
+    G.staticDirty = true; G.staticFull = 'welcome';   // (the world as the welcome states it: rebuilt in full)
     G.pending.clear(); G.outbox.length = 0;
     G.seq = Math.max(G.seq, w.lastSeq);
     G.events.clear();
@@ -1191,7 +1192,7 @@ function shoveProp(id, x0, y0, z0) {
   const b = map.boxes[id], p = b.propObj;
   const from = p ? [p.x, p.y, p.z] : null;   // where it's drawn now (mid-slide, if it was already moving)
   map.moveBox(id, x0, y0, z0);
-  G.staticFull = true;   // (a box moved: the static instances are rebuilt in full, not patched)
+  G.staticFull = 'shoved';   // (a box moved: the static instances are rebuilt in full, not patched)
   if (!p) return;
   const to = [p.x, p.y, p.z], dist = Math.hypot(to[0] - from[0], to[2] - from[2]);
   const prev = shoved.findIndex((sv) => sv.p === p); if (prev >= 0) shoved.splice(prev, 1);
@@ -1378,7 +1379,7 @@ function resetWorldState() {
   renderer.resetTrees();
   renderer.updateTerrain(null);
   fx.clearDebris();
-  G.staticDirty = true; G.staticFull = true;
+  G.staticDirty = true; G.staticFull = 'reset';
 }
 
 // file: the map the server built, as it sent it. Without one (the title screen's scenery while the server's offline)
@@ -1453,7 +1454,11 @@ const extraGroups = () => extras.srcs.map((s) => s.items.length);
 function updateStatic() {
   const ch = buildExtraStatic(); pm('static.extra');
   const patched = !G.staticFull && !ch.full && renderer.patchStatic(G.visAlive, ch.boxes, ch.srcs.map((g) => ({ g, items: extras.srcs[g].items })));
-  if (!patched) { renderer.updateStatic(G.visAlive, extraStaticList(), extraGroups()); pm('static.update'); }
+  if (!patched) {
+    renderer.updateStatic(G.visAlive, extraStaticList(), extraGroups()); pm('static.update');
+    const why = G.staticFull || (ch.full ? 'new map' : renderer.patchFail || 'unknown');   // (telemetry: why a full rebuild ran)
+    G.rebuilds[why] = (G.rebuilds[why] || 0) + 1;
+  } else G.rebuilds.patched = (G.rebuilds.patched || 0) + 1;
   G.staticDirty = false; G.staticFull = false;
 }
 function defineExtraSources(src, A, push) {
@@ -2511,8 +2516,15 @@ const prof = new FrameProfiler();
 function pm(label) { if (prof.on) prof.mark(label); }
 const profile = (seconds = 5) => prof.run(seconds, { start: (acc) => { renderer.prof = acc; }, stop: () => { renderer.prof = null; } });
 
+// each frame's own work (the callback from start to end) and how late it started after the frame's timestamp, for
+// telemetry: beside the interval between frames they say whether a slow frame is this page's work or a wait on the
+// browser and the GPU
 function frame(now) {
   requestAnimationFrame(frame);
+  const t0 = performance.now();
+  try { frameBody(now); } finally { telemetry?.work(performance.now() - t0, t0 - now); }
+}
+function frameBody(now) {
   const raw = now - lastFrame;
   if (renderer && !gov) startGovernor();
   gov?.tick(now);
@@ -4327,6 +4339,7 @@ var telemetry = telemetryWanted() ? startTelemetry({
   renderer: () => renderer, gov: () => gov, cpuLevel: () => cpu.level, gpuName: () => (renderer ? gpuName(renderer.gl) : ''), deviceClass, protocol: PROTOCOL_VERSION,
   watch: () => ({ G, renderer, gov, fx, profile, quality: autoSummary }),
   mode: () => (G.benching || G.benchHook ? 'bench' : G.inGame ? (G.alive ? 'play' : 'deploy') : 'title'),
+  rebuilds: () => { const r = G.rebuilds; G.rebuilds = {}; return r; },
   net: () => ({ state: net.state, rtt: Math.round(net.rtt), jitter: Math.round(net.jitter || 0), interpMs: Math.round(net.interpDelay() * DT * 1000), level: map?.level ?? null }),
 }, /[?&]telemetry=fast\b/.test(location.search) ? { every: 6, sendEvery: 12 } : undefined) : null;   // (fast: to try it out)
 
@@ -4464,7 +4477,7 @@ $('#benchClose').addEventListener('click', () => benchAbort?.abort());
 
 window.BF = { get governor() { return gov; },
   // BF.telemetry: what this device sends the server (telemetry.js); .status(), .flush(), .off()
-  telemetry: { status: () => telemetry?.status() ?? { on: false }, flush: () => telemetry?.flush(), off() { try { localStorage.setItem('gl.telemetry', '0'); } catch { /* blocked */ } return telemetry ? telemetry.stop('turned off on this device') : 'telemetry off'; } }, get extras() { return extras; }, cpu(level) { if (level !== undefined) cpu.set(level); return cpu.level; }, reloadKeys: RELOAD_KEYS, boot: bootLog, prof: profile, get quality() { return autoSummary(); },
+  telemetry: { status: () => telemetry?.status() ?? { on: false }, flush: () => telemetry?.flush(), off() { try { localStorage.setItem('gl.telemetry', '0'); } catch { /* blocked */ } return telemetry ? telemetry.stop('turned off on this device') : 'telemetry off'; } }, get extras() { return extras; }, cpu(level) { if (level !== undefined) cpu.set(level); return cpu.level; }, reloadKeys: RELOAD_KEYS, boot: bootLog, prof: profile, shaderTimes: timePrograms, get quality() { return autoSummary(); },
   // BF.env({ time: 12, rain: 0, cloud: 0.2 }): draw that time and weather over the server's (dev; BF.env() hands it back)
   env(o) { G.envOverride = o || null; return visEnv(); },
   // BF.report(): a performance report from this machine (bench.js), copied to the clipboard to send

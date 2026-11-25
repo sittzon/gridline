@@ -29,6 +29,10 @@ export function startTelemetry(ctx, { every = 20, sendEvery = 60, seconds = 3 } 
   const session = [...crypto.getRandomValues(new Uint8Array(8))].map((b) => b.toString(16).padStart(2, '0')).join('');
   const t0 = performance.now();
   const bins = new Uint16Array(BIN_MAX + 1);
+  // each drawn frame's own work (the frame callback, start to end) and how late the callback started after the frame's
+  // timestamp: beside the intervals they say whether a slow frame is the page's own work or a wait on the browser
+  const wbins = new Uint16Array(BIN_MAX + 1), lbins = new Uint16Array(BIN_MAX + 1);
+  let wn = 0, wsum = 0, wmax = 0, wlong = 0, lsum = 0, drawn = false;
   let frames = 0, sumMs = 0, maxMs = 0, hitches = 0, pending = [], events = [], busy = false, stopped = false, sent = 0, lastSend = 0, failures = 0;
   let longTasks = 0, longMs = 0;
   try {
@@ -43,7 +47,11 @@ export function startTelemetry(ctx, { every = 20, sendEvery = 60, seconds = 3 } 
   });
   const takeFrames = () => {
     const out = frames ? { n: frames, fps: Math.round(frames * 10000 / sumMs) / 10, p50: pct(bins, frames, 0.5), p95: pct(bins, frames, 0.95), p99: pct(bins, frames, 0.99), max: Math.round(maxMs), hitches } : null;
+    // work: ms of the page's own per drawn frame (mean, p50 / p95 / max, how many over 50 ms: hitches that are ours);
+    // late: how long after the frame's timestamp the callback got to run (the main thread busy with something else)
+    if (out && wn) out.work = { mean: Math.round(wsum / wn * 10) / 10, p50: pct(wbins, wn, 0.5), p95: pct(wbins, wn, 0.95), max: Math.round(wmax), over50: wlong, late: Math.round(lsum / wn * 10) / 10, lateP95: pct(lbins, wn, 0.95) };
     bins.fill(0); frames = 0; sumMs = 0; maxMs = 0; hitches = 0;
+    wbins.fill(0); lbins.fill(0); wn = 0; wsum = 0; wmax = 0; wlong = 0; lsum = 0;
     return out;
   };
 
@@ -76,7 +84,7 @@ export function startTelemetry(ctx, { every = 20, sendEvery = 60, seconds = 3 } 
       const s = await watchSample(ctx.watch(), seconds);
       pending.push({
         t: Math.round((performance.now() - t0) / 1000), mode: ctx.mode(), ...s, frames: takeFrames(),
-        longTasks: longTasks - lt, longTaskMs: Math.round(longMs - lm), cpuLevel: ctx.cpuLevel(), preset: r.qualityName, relief: r.relief || 0,
+        longTasks: longTasks - lt, longTaskMs: Math.round(longMs - lm), cpuLevel: ctx.cpuLevel(), preset: r.qualityName, relief: r.relief || 0, rebuilds: ctx.rebuilds?.(),
         net: ctx.net(), visible: document.visibilityState,
       });
       if (pending.length > MAX_PENDING) pending.shift();
@@ -101,6 +109,14 @@ export function startTelemetry(ctx, { every = 20, sendEvery = 60, seconds = 3 } 
       bins[Math.min(BIN_MAX, ms | 0)]++; frames++; sumMs += ms;
       if (ms > maxMs) maxMs = ms;
       if (ms > 50) hitches++;
+      drawn = true;
+    },
+    // the frame callback's own time and how late it started (main.js frame()); only for callbacks that drew
+    work(ms, late) {
+      if (!drawn) return;
+      drawn = false;
+      wbins[Math.min(BIN_MAX, ms | 0)]++; wn++; wsum += ms; if (ms > wmax) wmax = ms; if (ms > 50) wlong++;
+      const l = Math.max(0, late); lbins[Math.min(BIN_MAX, l | 0)]++; lsum += l;
     },
     // something worth knowing at once (graphics lost, a kick): sent straight away, a page may not survive it
     event(kind, info = {}) {

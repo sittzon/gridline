@@ -409,6 +409,31 @@ const PROGRAMS = {
 };
 export const startShaders = (canvas) => startPrograms(canvas, PROGRAMS, { head: SH.withHead });
 
+// BF.shaderTimes(): every program compiled, linked and drawn once on its own, in a context of its own, timed to a
+// readback - which programs a driver is slow on (ANGLE on Direct3D compiles HLSL at link and again at first draw).
+// Each one blocks the page while it compiles.
+export async function timePrograms(names = Object.keys(PROGRAMS)) {
+  const canvas = document.createElement('canvas'); canvas.width = canvas.height = 4;
+  const gl = canvas.getContext('webgl2', { antialias: false, powerPreference: 'high-performance' });
+  if (!gl) return null;
+  const px = new Uint8Array(4), out = {};
+  for (const name of names) {
+    await new Promise((r) => setTimeout(r, 0));
+    const [vs, fs, d] = PROGRAMS[name];
+    const t0 = performance.now();
+    const p = new Program(gl, vs, fs, d, SH.withHead);
+    let ok = true;
+    try { p.check(); } catch { ok = false; }
+    const t1 = performance.now();
+    if (ok) { gl.useProgram(p.p); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); }
+    const t2 = performance.now();
+    out[name] = { link: Math.round(t1 - t0), draw: Math.round(t2 - t1), ...(ok ? {} : { failed: true }) };
+    gl.deleteProgram(p.p); gl.deleteShader(p.sh[0]); gl.deleteShader(p.sh[1]);
+  }
+  gl.getExtension('WEBGL_lose_context')?.loseContext();
+  return out;
+}
+
 export class Renderer {
   constructor(canvas, map, qualityName = 'high', title = false) {
     this.canvas = canvas;
@@ -1279,34 +1304,36 @@ export class Renderer {
   // frustum test sees). Containers shoved by blasts move: the caller rebuilds in full for those (G.staticFull).
   patchStatic(visible, ids, srcs) {
     const map = this.map, S = BOX_STRIDE, L = this.boxLooks, sl = this.slots, sorted = this.staticSorted, cells = this.staticChunks;
-    if (!L || !sl || !sorted || sl.L !== L || sl.map !== map || L.map !== map || L.bagsOn !== (this.q.bags !== 0) || L.props !== Object.keys(this.propSets).length) return false;
-    if (srcs.length && !sl.src) return false;
+    const fail = (why) => { this.patchFail = why; return false; };   // (why it couldn't: main.js counts them for telemetry)
+    if (!L || !sl || !sorted || sl.L !== L || sl.map !== map || L.map !== map) return fail('no slots');
+    if (L.bagsOn !== (this.q.bags !== 0) || L.props !== Object.keys(this.propSets).length) return fail('looks changed');
+    if (srcs.length && !sl.src) return fail('no source slots');
     const hide = (arr, s) => { const o = s * S; arr[o] = arr[o + 1] = arr[o + 2] = arr[o + 4] = arr[o + 5] = arr[o + 6] = arr[o + 8] = arr[o + 9] = arr[o + 10] = 0; };
     // first, whether every group's new items fit their slots (nothing is changed before that's known)
     for (const { g, items } of srcs) {
       const slots = sl.src[g];
-      if (!slots || items.length > slots.length) return false;
+      if (!slots || items.length > slots.length) return fail('source grew');
       for (let j = 0; j < items.length; j++) {
         const a = items[j], c = cells[sl.cellOf[slots[j]]], x = a[12], y = a[13], z = a[14];
         const r = 0.5 * Math.sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2] + a[4] * a[4] + a[5] * a[5] + a[6] * a[6] + a[8] * a[8] + a[9] * a[9] + a[10] * a[10]);
-        if (Math.hypot(x - c.c[0], y - c.c[1], z - c.c[2]) + r > c.r + 1e-3) return false;
+        if (Math.hypot(x - c.c[0], y - c.c[1], z - c.c[2]) + r > c.r + 1e-3) return fail('left its cell');
       }
     }
     for (const id of ids) {
       const on = !!visible[id], k = L.kind[id];
-      if (k === 255) { if (on) return false; continue; }   // (never looked at: it wasn't in view at the last full rebuild)
+      if (k === 255) { if (on) return fail('unseen box back'); continue; }   // (never looked at: it wasn't in view at the last full rebuild)
       if (k === 1) {
         const s = sl.box[id];
-        if (s < 0) { if (on) return false; continue; }
+        if (s < 0) { if (on) return fail('box back without slot'); continue; }
         if (on) sorted.set(L.inst.subarray(id * S, id * S + S), s * S); else hide(sorted, s);
       } else if (k === 2) {
         const off = sl.bagOff[id], len = sl.bagLen[id];
-        if (off < 0) { if (on) return false; continue; }
+        if (off < 0) { if (on) return fail('sandbags back without slot'); continue; }
         if (on) this.bagData.set(L.bags.get(id).subarray(0, len * S), off * S); else for (let q = 0; q < len; q++) hide(this.bagData, off + q);
         this.bagsPatched = true;
       } else if (k === 3) {
         const g = sl.glass[id];
-        if (g < 0) { if (on) return false; continue; }
+        if (g < 0) { if (on) return fail('glass back without slot'); continue; }
         if (on) this.glassData.set(L.inst.subarray(id * S, id * S + S), g * S); else hide(this.glassData, g);
         this.glassPatched = true;
       }

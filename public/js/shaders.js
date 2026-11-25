@@ -146,8 +146,11 @@ float caustics(vec3 wp){
   float c = vnoise(p * 2.7 + vec2(-t * 0.9, t * 0.4));
   return pow(max(0.0, 1.0 - abs(a - b) * 3.2), 5.0) + pow(max(0.0, 1.0 - abs(b - c) * 3.5), 6.0) * 0.6;
 }
-vec3 shade(vec3 albedo, vec3 n, vec3 wp, float spec, float gloss, float ao){
-  float sh = shadowAt(wp, n);
+// shadeSh / snowLitSh take the sun's shadow (shadowAt) already looked up: a shader that lights a pixel more than
+// once, or on more than one branch, looks it up once. Direct3D's compiler (ANGLE on Windows) inlines every call and
+// unrolls every shadow tap, so each shadowAt in a shader is ~50 shadow samples more for it to compile: BOX_FS with
+// six of them took over a minute to compile there.
+vec3 sunLit(vec3 albedo, vec3 n, vec3 wp, float spec, float gloss, float ao, float sh){   // shadeSh without the point lights
   float ndl = max(dot(n, uSunDir), 0.0);
   vec3 amb = (mix(uAmbGnd, uAmbSky, n.y * 0.5 + 0.5) + uFlashAmb) * ao;
   if (wp.y < WATER_Y + 0.02) {   // submerged: light fades with depth and is focused into caustics
@@ -159,15 +162,16 @@ vec3 shade(vec3 albedo, vec3 n, vec3 wp, float spec, float gloss, float ao){
   vec3 col = albedo * (amb + uSunColor * ndl * sh);
   vec3 v = normalize(uCamPos - wp); vec3 h = normalize(v + uSunDir);
   col += uSunColor * pow(max(dot(n, h), 0.0), gloss) * spec * sh * ndl;
-  col += pointLights(albedo, n, wp);
   return col;
 }
+vec3 shadeSh(vec3 albedo, vec3 n, vec3 wp, float spec, float gloss, float ao, float sh){ return sunLit(albedo, n, wp, spec, gloss, ao, sh) + pointLights(albedo, n, wp); }
+vec3 shade(vec3 albedo, vec3 n, vec3 wp, float spec, float gloss, float ao){ return shadeSh(albedo, n, wp, spec, gloss, ao, shadowAt(wp, n)); }
 // Snow is translucent and crystalline: light scattered through the pack bleeds past the terminator and turns the
 // shade side sky-blue, while near the camera single crystals catch the sun as glints. lit: the shaded colour;
 // amt: how much of the surface is snow; p: world xz.
-vec3 snowLit(vec3 lit, vec3 albedo, vec3 n, vec3 wp, float amt, vec2 p){
+vec3 snowLitSh(vec3 lit, vec3 albedo, vec3 n, vec3 wp, float amt, vec2 p, float sh){
   if (amt <= 0.01) return lit;
-  float sh = shadowAt(wp, n), ndl = dot(n, uSunDir), sunK = clamp(ndl, 0.0, 1.0) * sh;
+  float ndl = dot(n, uSunDir), sunK = clamp(ndl, 0.0, 1.0) * sh;
   float wrap = max(0.0, clamp((ndl + 0.4) / 1.4, 0.0, 1.0) * sh - sunK);
   lit += albedo * uSunColor * wrap * 0.3 * amt;                                                     // soft terminator
   lit *= mix(vec3(1.0), vec3(0.8, 0.92, 1.17), (1.0 - sunK) * amt * 0.85);                          // blue in the shade
@@ -183,6 +187,7 @@ vec3 snowLit(vec3 lit, vec3 albedo, vec3 n, vec3 wp, float amt, vec2 p){
   }
   return lit;
 }
+vec3 snowLit(vec3 lit, vec3 albedo, vec3 n, vec3 wp, float amt, vec2 p){ return amt <= 0.01 ? lit : snowLitSh(lit, albedo, n, wp, amt, p, shadowAt(wp, n)); }
 vec3 underFogColor(){ return vec3(0.03, 0.09, 0.08) * (uAmbSky * 1.4 + uSunColor * 0.18 + uFlashAmb); }
 vec3 fog(vec3 col, vec3 wp){
   vec3 dv = wp - uCamPos; float d = length(dv);
@@ -568,7 +573,9 @@ void main(){
   float porous = max(max(max(dirtAmt, town), churn), field) * (1.0 - pad.a * 0.8) * (1.0 - paved * 0.75);
   spec += paved * 0.05; gloss += paved * 24.0;
   wetten(col, spec, gloss, uWet * (0.55 + 0.45 * porous));
+  float sun = shadowAt(wp, n);   // (looked up once, lit once: a puddle only changes what's lit)
 #ifdef T_PUDDLES
+  vec3 pudRefl = vec3(0.0); float pudK = 0.0, pudCrest = 0.0;
   float puddle = smoothstep(0.62, 0.72, vnoise(p * 0.22) * 0.7 + churn * 0.5 * (1.0 - pad.a) + town * 0.2 + rut * 0.35 * vnoise(p * 0.9)) * smoothstep(0.08, 0.0, slope) * smoothstep(0.35, 0.8, uWet);
   if (puddle > 0.0) {
     vec3 v = normalize(uCamPos - wp);
@@ -594,15 +601,18 @@ void main(){
     float fr = 0.25 + 0.75 * pow(1.0 - max(dot(pn, v), 0.0), 4.0);
     col = mix(col, col * 0.4, puddle);
     n = normalize(mix(n, pn, puddle));
-    vec3 lit = shade(col, n, wp, 0.9, 120.0, 1.0);
-    lit = mix(lit, refl, puddle * fr * 0.85);
-    lit += (uAmbSky * 0.5 + uSunColor * 0.1) * crest * puddle * 0.35;   // ring crests catch the light even under a flat grey sky
-    outColor = vec4(fog(lit, wp), 1.0);
-    return;
+    spec = 0.9; gloss = 120.0;
+    pudRefl = refl; pudK = puddle * fr * 0.85; pudCrest = crest * puddle * 0.35;
   }
 #endif
-  vec3 lit = shade(col, n, wp, spec, gloss, 1.0);
-  lit = snowLit(lit, col, n, wp, snowAmt, p);
+  vec3 lit = shadeSh(col, n, wp, spec, gloss, 1.0, sun);
+#ifdef T_PUDDLES
+  if (puddle > 0.0) {
+    lit = mix(lit, pudRefl, pudK);
+    lit += (uAmbSky * 0.5 + uSunColor * 0.1) * pudCrest;   // ring crests catch the light even under a flat grey sky
+  } else
+#endif
+  lit = snowLitSh(lit, col, n, wp, snowAmt, p, sun);
   outColor = vec4(fog(lit, wp), 1.0);
 }`;
 
@@ -705,6 +715,10 @@ void main(){
   vec3 n = dot(vNormal, vNormal) > 1e-12 ? normalize(vNormal) : vec3(0.0, 1.0, 0.0);
   vec3 wp = vWorld;
   int mat = int(vColor.a + 0.5);
+  float sun = shadowAt(wp, n);   // once for every branch below (the face's normal: it only sets the bias)
+  // one way out, so fog, the sun and the point lights are compiled once (Direct3D inlines every call): a branch that
+  // isn't lit like the rest sets outC / outA (alpha, premultiplied) and skips the common lighting
+  vec3 outC = vec3(0.0), emit = vec3(0.0); float outA = -1.0;
   float turn = (vColor.a - float(mat)) * (3.14159265 / 0.24);
   if (turn != 0.0) gTurn = vec2(cos(turn), sin(turn));
   vec3 pn = toFrame(n), pw = toFrame(wp);   // the face and position its patterns are laid on (the world, but for a turned building)
@@ -894,7 +908,7 @@ void main(){
     alb = mix(alb, vec3(0.2, 0.15, 0.1), smoothstep(0.6, 0.9, vnoise(q.zy * 6.0 + 3.0)) * 0.5);
     spec = 0.12; gloss = 22.0;
   } else if (mat == 7) {
-    outColor = vec4(fog(alb * 3.0, wp), 1.0); return;
+    outC = alb * 3.0; outA = 1.0;
   } else if (mat == 8) { // cast concrete: pores, form-board lines, cracks, water stains
     alb *= 0.8 + 0.25 * vnoise(fuv * 6.0) + 0.06 * vnoise(fuv * 45.0);
     alb *= 1.0 - 0.12 * step(0.96, fract(fuv.y * 3.3));                                 // formwork seams
@@ -926,7 +940,7 @@ void main(){
     float fr = 0.1 + 0.9 * pow(1.0 - max(dot(n, v), 0.0), 3.0);
     vec3 refl = skyColor(reflect(-v, n));
     vec3 c = mix(vec3(0.02, 0.03, 0.04), refl, fr * 0.8) + uSunColor * pow(max(dot(n, normalize(v + uSunDir)), 0.0), 200.0) * 2.0;
-    outColor = vec4(fog(c, wp), 1.0); return;
+    outC = c; outA = 1.0;
   } else if (mat == 12) { // camouflage fabric (uniforms): two-tone disruptive blotches, weave, mud
     vec3 q = partCoord() * 6.0;
     float n1 = vnoise(q.xy + q.z * 0.7), n2 = vnoise(q.zy * 1.3 + 5.0 + q.x * 0.5), n3 = vnoise(q.xz * 1.7 + 11.0);
@@ -972,14 +986,14 @@ void main(){
     vec3 gn = normalize(n + (vec3(vnoise(wp.xy * 3.0), 0.0, vnoise(wp.zy * 3.0)) - 0.5) * 0.04);   // old, slightly wavy panes
     float fres = 0.06 + 0.94 * pow(1.0 - abs(dot(gn, v)), 5.0);
     vec3 rdir = reflect(-v, gn * sign(dot(gn, v)));
-    vec3 refl = skyColor(rdir) * (0.55 + 0.45 * shadowAt(wp, gn));
+    vec3 refl = skyColor(rdir) * (0.55 + 0.45 * sun);
     float edge = max(abs(pu.x), abs(pu.y)) * 2.0;
     float grime = smoothstep(0.55, 1.0, edge) * 0.5 + smoothstep(0.1, -0.5, pu.y) * 0.25 + smoothstep(0.6, 0.85, vnoise(vec2(pu.x * 30.0, pu.y * 3.0) + wp.xz)) * 0.15 * (0.4 + uWet);
     vec3 dirt = vec3(0.24, 0.22, 0.19) * (uAmbSky * 1.3 + uSunColor * 0.25);
     float a = clamp(0.12 + fres * 0.75 + grime * 0.5, 0.0, 0.92);
     vec3 col = refl * fres + vec3(0.03, 0.045, 0.04) * (uAmbSky + uSunColor * 0.2) + dirt * grime;
-    col += uSunColor * pow(max(dot(rdir, uSunDir), 0.0), 400.0) * 8.0 * shadowAt(wp, gn);   // glint
-    outColor = vec4(fog(col, wp) * a, a); return;
+    col += uSunColor * pow(max(dot(rdir, uSunDir), 0.0), 400.0) * 8.0 * sun;   // glint
+    outC = col; outA = a;
   } else if (mat == 22) { // books: each spine its own cloth/leather colour, gilt bands, worn edges, dusty tops
     vec3 q = vLocal - 0.5;                                   // mesh space: x along the shelf, y up
     float row = floor((q.y - 0.06) / 0.455);
@@ -1022,14 +1036,14 @@ void main(){
     }
     vec3 wn = normalize(vec3(-g.x, 1.0, -g.y));
     vec3 v = normalize(uCamPos - wp);
-    float sh = shadowAt(wp, vec3(0.0, 1.0, 0.0));
+    float sh = sun;
     float fres = 0.22 + 0.78 * pow(1.0 - max(dot(wn, v), 0.0), 5.0);   // still water mirrors even when seen from above
     vec3 rdir = reflect(-v, wn);
     vec3 refl = mix((uAmbGnd + uAmbSky * 0.3) * 0.35, skyColor(rdir), smoothstep(0.75, 0.95, rdir.y));   // shaft walls in the reflection
     vec3 body = vec3(0.035, 0.085, 0.075) * (uAmbSky * 1.4 + uSunColor * 0.2 * sh + uFlashAmb);
     vec3 col = mix(body, refl, fres);
     col += uSunColor * pow(max(dot(rdir, uSunDir), 0.0), 300.0) * 6.0 * sh;                              // sun glint
-    outColor = vec4(fog(col, wp), 1.0); return;
+    outC = col; outA = 1.0;
   } else if (mat == 19) { // burnt-out car: fire-blackened steel, grey-white ash on the upper panels, blotchy orange
     // rust with drip streaks, a band of blistered original paint low on the doors, flaking edges, mud splashed up
     vec2 su = an.y > 0.5 ? wp.xz : (abs(n.x) > abs(n.z) ? wp.zy : wp.xy);    // surface coords for this face
@@ -1267,8 +1281,9 @@ void main(){
   } else if (mat == 11) { // charred wreck
     alb = vec3(0.05, 0.045, 0.04) * (0.6 + 0.8 * vnoise(fuv * 3.0));
     float ember = smoothstep(0.82, 0.9, vnoise(fuv * 2.0 + uTime * 0.2));
-    outColor = vec4(fog(shade(alb, n, wp, 0.02, 8.0, 1.0) + vec3(2.5, 0.6, 0.1) * ember * 0.6, wp), 1.0); return;
+    spec = 0.02; gloss = 8.0; ao = 1.0; emit = vec3(2.5, 0.6, 0.1) * ember * 0.6;   // (lit below, as it is: no wet, no occlusion)
   }
+  if (outA < 0.0) {
   // snow on the tops of things out in the open (roofs, wall tops, sandbags, crates, timber, stone, rock); not on
   // vehicles, soldiers, glass or lights
   float snowUp = 0.0;
@@ -1285,14 +1300,15 @@ void main(){
     float up = smoothstep(0.55, 0.9, n.y) * uSand * smoothstep(0.35, 0.75, vnoise(wp.xz * 0.9)) * 0.55;
     alb = mix(alb, vec3(0.6, 0.47, 0.3) * (0.9 + 0.15 * vnoise(wp.xz * 6.0)), up);
   }
-  if (an.y > 0.5 && n.y > 0.0 || mat == 0 || mat == 9 || mat == 12 || mat == 4) wetten(alb, spec, gloss, uWet * wetK * 0.8);
+  if (mat != 11 && (an.y > 0.5 && n.y > 0.0 || mat == 0 || mat == 9 || mat == 12 || mat == 4)) wetten(alb, spec, gloss, uWet * wetK * 0.8);
   if (mat == 3) { spec = min(spec, 0.05); gloss = min(gloss, 10.0); }   // burlap soaks up rain: darker, never shiny
   if (mat == 18 && !(vInfo > 2.5 && vInfo < 3.5)) { spec = min(spec, 0.1); gloss = min(gloss, 16.0); }   // bark and weathered wood: a damp sheen at most (bridge timber may stay slick)
   // baked occlusion: full on ambient, partial cavity darkening on everything
-  ao *= vAO; alb *= 0.6 + 0.4 * vAO; spec *= vAO;
-  vec3 col = shade(alb, n, wp, spec, gloss, ao);
-  col = snowLit(col, alb, n, wp, snowUp, wp.xz);
-  outColor = vec4(fog(col, wp), 1.0);
+  if (mat != 11) { ao *= vAO; alb *= 0.6 + 0.4 * vAO; spec *= vAO; }
+  vec3 col = shadeSh(alb, n, wp, spec, gloss, ao, sun) + emit;
+  outC = snowLitSh(col, alb, n, wp, snowUp, wp.xz, sun); outA = 1.0;
+  }
+  outColor = vec4(fog(outC, wp) * outA, outA);
 }`;
 
 // ---------------- Foliage: trees & bushes with procedural leaf cards ----------------
@@ -1672,16 +1688,18 @@ vec2 waveSlope(vec2 p){
 }
 void main(){
   vec2 p = vWorld.xz;
+  // one way out, one shadow lookup, one point-light loop (Direct3D inlines every call: each copy is compiled again)
+  float sh = shadowAt(vWorld, vec3(0, 1, 0));
+  vec3 outC, plAlb = vec3(0.0), plN = vec3(0.0, 1.0, 0.0); float outA = 1.0, plK = 0.0;
   if (uSnow > 0.0) {   // frozen: grey-blue ice with snow drifted over it in patches, cracks, a dull sheen
     float drift = smoothstep(0.42, 0.72, vnoise(p * 0.09) + vnoise(p * 0.6) * 0.25) * uSnow;
     float crack = max(1.0 - smoothstep(0.0, 0.02, abs(vnoise(p * 0.35) - 0.5)), (1.0 - smoothstep(0.0, 0.015, abs(vnoise(p * 1.1 + 7.0) - 0.5))) * 0.6);
     vec3 ice = mix(vec3(0.24, 0.32, 0.37), vec3(0.34, 0.42, 0.46), vnoise(p * 0.2)) * (0.9 + 0.15 * vnoise(p * 3.0));
     ice = mix(ice, ice * 0.55, crack * (1.0 - drift) * 0.7);
     ice = mix(ice, vec3(0.5, 0.52, 0.56), drift);
-    vec3 lit = shade(ice, vec3(0.0, 1.0, 0.0), vWorld, mix(0.35, 0.06, drift), mix(90.0, 20.0, drift), 1.0);
-    outColor = vec4(fog(lit, vWorld), 1.0);
-    return;
-  }
+    outC = sunLit(ice, vec3(0.0, 1.0, 0.0), vWorld, mix(0.35, 0.06, drift), mix(90.0, 20.0, drift), 1.0, sh);
+    plAlb = ice; plK = 1.0;
+  } else {
   vec2 g = waveSlope(p);
   // raindrop ripples
   if (uRain > 0.01) {
@@ -1695,7 +1713,6 @@ void main(){
   }
   vec3 n = normalize(vec3(-g.x, 1.0, -g.y));
   vec3 v = normalize(uCamPos - vWorld);
-  float sh = shadowAt(vWorld, vec3(0, 1, 0));
   vec2 huv = ((p + uMapSize * 0.5) / uMapSize * uHeightRes + 0.5) / (uHeightRes + 1.0);
   float ground = texture(uHeight, clamp(huv, 0.0, 1.0)).r;
   float depth = max(0.0, vWorld.y - ground);
@@ -1710,9 +1727,8 @@ void main(){
       float edge = smoothstep(0.0, 0.25, -v.y - 0.66);
       col = mix(underFogColor() * 1.6, sky * vec3(0.7, 0.9, 0.85), edge);
     } else col = underFogColor() * 0.9;    // mirror of the murky depths
-    outColor = vec4(fog(col, vWorld), 1.0);
-    return;
-  }
+    outC = col;
+  } else {
 
   // ---- seen from above ----
   float fres = 0.02 + 0.98 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
@@ -1734,7 +1750,7 @@ void main(){
   float nh = max(dot(n, h), 0.0);
   float sparkle = step(0.985, hash12(floor(p * 18.0) + floor(uTime * 12.0)));
   col += uSunColor * (pow(nh, 700.0) * 6.0 + pow(nh, 90.0) * 0.25 + pow(nh, 300.0) * sparkle * 4.0) * sh;
-  col += pointLights(vec3(0.5), n, vWorld) * 0.35;
+  plAlb = vec3(0.5 * 0.35); plN = n; plK = 1.0;   // (the lamps on the water: added below, over the foam)
   // shoreline & crest foam, dirty and broken up
   float fn = vnoise(p * 2.4 + vec2(uTime * 0.3, -uTime * 0.2)) * 0.6 + vnoise(p * 7.0 - uTime * 0.5) * 0.4;
   float shore = smoothstep(0.45, 0.0, depth) * smoothstep(0.42, 0.68, fn + 0.25 * sin(depth * 18.0 - uTime * 2.0));
@@ -1742,7 +1758,11 @@ void main(){
   float foam = max(shore, crest);
   col = mix(col, vec3(0.62, 0.6, 0.53) * (uAmbSky * 1.5 + uSunColor * sh * 0.45), foam * 0.75);
   float alpha = clamp(1.0 - exp(-depth * mix(1.6, 0.7, uSea)) + fres * 0.5 + foam * 0.6, 0.0, 0.97);   // (clear sea: the sand shows through the shallows)
-  outColor = vec4(fog(col, vWorld), alpha);
+  outC = col; outA = alpha;
+  }
+  }
+  if (plK > 0.0) outC += pointLights(plAlb, plN, vWorld);
+  outColor = vec4(fog(outC, vWorld), outA);
 }`;
 
 // ---------------- Cloud dome ----------------
@@ -1967,11 +1987,13 @@ void main(){
   float r = length(vUV);
   if (r > 1.0) discard;
   int type = int(vParam.x + 0.5);
-  float a;
-  if (type == 4 || type == 5) {
+  // one exit, so the point-light loop is compiled once (Direct3D inlines every call)
+  float a, sunK = 0.45, ambK = 2.0; vec3 col;
+  bool card = type == 4 || type == 5;
+  if (card) {
     // ragged scrap (4) or a leaf (5: pointed oval with a stalk and a darker midrib), solid; lit like a thin card
     // turning toward and away from the sun
-    vec3 col = vColor.rgb * (0.75 + 0.25 * vnoise(vUV * 6.0 + vParam.z * 9.0));
+    col = vColor.rgb * (0.75 + 0.25 * vnoise(vUV * 6.0 + vParam.z * 9.0));
     if (type == 5) {
       float y = vUV.y * 1.15 + 0.1, hw = 0.5 * (1.0 - y * y) * (1.0 + 0.25 * y);
       a = max(smoothstep(0.0, 0.08, hw - abs(vUV.x)) * step(abs(y), 1.0), step(abs(vUV.x), 0.05) * step(-1.0, vUV.y) * step(vUV.y, -0.75)) * vColor.a;
@@ -1982,10 +2004,8 @@ void main(){
     }
     if (a < 0.02) discard;
     float face = 0.45 + 0.55 * abs(vTumble);
-    vec3 lit = col * (uAmbSky * 1.6 + uSunColor * 0.55 * face * shadowAt(vWorld, vec3(0, 1, 0)) + uFlashAmb) + pointLights(col, vec3(0, 1, 0), vWorld) * 0.8;
-    outColor = vec4(fog(lit, vWorld) * a, a);
-    return;
-  }
+    sunK = 0.55 * face * shadowAt(vWorld, vec3(0, 1, 0)); ambK = 1.6;
+  } else {
   if (type == 0) {
     float n = vnoise(vUV * 2.2 + vParam.z * 13.0) * 0.6 + vnoise(vUV * 5.0 - vParam.z * 7.0) * 0.4;
     a = smoothstep(1.0, 0.25, r + (n - 0.5) * 0.7);
@@ -1999,11 +2019,12 @@ void main(){
     a = smoothstep(1.0, 0.0, abs(vUV.x)) * smoothstep(1.0, 0.6, abs(vUV.y));
   }
   a *= vColor.a;
-  vec3 col = vColor.rgb;
-  if (vParam.w > 0.5) outColor = vec4(col * a, 0.0);
+  col = vColor.rgb;
+  }
+  if (!card && vParam.w > 0.5) outColor = vec4(col * a, 0.0);
   else {
     // smoke/dust are lit by the environment (dark at night, flashes with lightning & fire)
-    vec3 lit = col * (uAmbSky * 2.0 + uSunColor * 0.45 + uFlashAmb) + pointLights(col, vec3(0, 1, 0), vWorld) * 0.8;
+    vec3 lit = col * (uAmbSky * ambK + uSunColor * sunK + uFlashAmb) + pointLights(col, vec3(0, 1, 0), vWorld) * 0.8;
     outColor = vec4(fog(lit, vWorld) * a, a);
   }
 }`;
@@ -2270,9 +2291,9 @@ void main(){
   vec3 n = normalize(gl_FrontFacing ? vNormal : -vNormal);
   float crease = gl_FrontFacing ? vCrease : -vCrease;
   float ao = clamp(1.0 - max(crease, 0.0) * 0.55, 0.45, 1.0);
-  vec3 col = shade(alb, n, vWorld, 0.04, 10.0, ao);
-  vec3 v = normalize(uCamPos - vWorld);
   float sh = shadowAt(vWorld, n);
+  vec3 col = shadeSh(alb, n, vWorld, 0.04, 10.0, ao, sh);
+  vec3 v = normalize(uCamPos - vWorld);
   // light through the cloth when backlit, and a soft fabric sheen at grazing angles
   col += alb * uSunColor * max(dot(-n, uSunDir), 0.0) * 0.45 * sh;
   col += alb * uSunColor * pow(1.0 - abs(dot(n, v)), 3.0) * 0.18 * sh * max(dot(n, uSunDir) + 0.3, 0.0);

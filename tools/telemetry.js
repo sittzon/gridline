@@ -81,6 +81,11 @@ const summary = [...groups.values()].map((g) => {
     quality: [...quality].sort((a, b) => b[1] - a[1]).slice(0, 3), why: mode(play.map((s) => s.gov?.why).filter(Boolean)),
     // the worst frame's static rebuild, part by part (renderer.updateStatic's marks), median over the windows that had one
     rebuild: Object.fromEntries(['static.extra', 'static.patch', 'static.boxes', 'static.cells', 'static.upload', 'static.props', 'static.update'].map((k) => [k, median(play.map((s) => s.cpuWorst?.[k]).filter((v) => v != null))]).filter(([, v]) => v != null)),
+    // the page's own work per drawn frame against the interval (frames.work, telemetry.js): what's left is waiting
+    work: median(play.map((s) => s.frames?.work?.mean).filter((v) => v != null)), workP95: median(play.map((s) => s.frames?.work?.p95).filter((v) => v != null)),
+    late: median(play.map((s) => s.frames?.work?.late).filter((v) => v != null)),
+    oursPerMin: mins && play.some((s) => s.frames?.work) ? play.reduce((a, s) => a + (s.frames?.work?.over50 || 0), 0) / mins : null,
+    rebuilds: play.reduce((a, s) => { for (const [k, n] of Object.entries(s.rebuilds || {})) a[k] = (a[k] || 0) + n; return a; }, {}),
     benches: g.benches,
     events: Object.entries(g.events.reduce((a, e) => ({ ...a, [e.kind]: (a[e.kind] || 0) + 1 }), {})),
   };
@@ -123,6 +128,8 @@ for (const d of summary) {
   if (d.renderTop.length) console.log(`  render CPU   ${d.renderTop.map(([k, v]) => `${k.slice(2)} ${r1(v)}`).join('  ')}`);
   if (d.gpuTop.length) console.log(`  GPU passes   ${d.gpuTop.map(([k, v]) => `${k} ${r1(v)}`).join('  ')}`);
   console.log(`  Auto chose   ${d.quality.map(([q, n]) => `${q} (${n})`).join(' · ')}${d.why ? ` · limited by ${d.why}` : ''}`);
+  if (d.work != null) console.log(`  frame work   the page's own ${r1(d.work)} ms a frame (p95 ${d.workP95}), started ${r1(d.late)} ms late; ${r1(d.oursPerMin)} of the ${r1(d.hitchesPerMin)} hitches/min are its own work over 50 ms - the rest of each frame is waiting on the browser and GPU`);
+  if (Object.keys(d.rebuilds).length) console.log(`  rebuilds     ${Object.entries(d.rebuilds).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${n}`).join(' · ')}`);
   if (Object.keys(d.rebuild).length) console.log(`  rebuild      worst frame's static rebuild: ${Object.entries(d.rebuild).map(([k, v]) => `${k.slice(7)} ${r1(v)}`).join('  ')} ms (median of windows)`);
   if (d.events.length) console.log(`  events       ${d.events.map(([k, n]) => `${k} ×${n}`).join('  ')}`);
   for (const b of d.benches) printBench(b);
