@@ -2079,7 +2079,10 @@ export class Renderer {
     const up = [Math.sin(cam.roll || 0) * Math.cos(cam.yaw), Math.cos(cam.roll || 0), -Math.sin(cam.roll || 0) * Math.sin(cam.yaw)];
     mat4.lookAt(this.view, cam.pos, at, up);
     const ov = this.overhead = f.overhead || 0;   // 0..1: high battlefield overview (death cam / deploy screen)
-    mat4.perspective(this.proj, cam.fov, aspect, 0.06 + ov * 25, 1500);
+    // far: 1500 m, or past the whole battlefield from the overview (a narrow portrait screen puts that camera far higher
+    // to fit the map across it: a 600 m level from ~1.9 km up lost everything but its hilltops beyond 1500)
+    const far = ov > 0 ? Math.max(1500, cam.pos[1] + MAP_SIZE * 1.5) : 1500;
+    mat4.perspective(this.proj, cam.fov, aspect, 0.06 + ov * 25, far);
     mat4.multiply(this.viewProj, this.proj, this.view);
     mat4.invert(this.invViewProj, this.viewProj);
     this.extractPlanes(this.viewProj);

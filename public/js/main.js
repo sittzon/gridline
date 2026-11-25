@@ -475,7 +475,9 @@ const net = new Net({
     G.inGame = true;
     // from the title's view of the battle: fly up from its last shot to the overview, then the deploy screen
     const tc = G.titleCam; G.titleCam = null;
-    G.fromTitle = tc && tc.map === map && performance.now() - tc.at < 1500 && !G.pred.alive ? { cam: tc, k: 0 } : null;
+    // (not from the lobby: its camera is at the overview already, and the flight - made for a shot near the ground -
+    // would hold the overview's fog at ground level all the way: the map washed out to white)
+    G.fromTitle = tc && tc.map === map && performance.now() - tc.at < 1500 && !G.pred.alive && !(tc.overhead > 0.5) ? { cam: tc, k: 0 } : null;
     if (!G.pred.alive && !G.fromTitle) hud.showDeploy(true);
     $('#menu').hidden = true; endLobbySwap(); closeLobby(true);
     hud.show(true);
@@ -3224,7 +3226,7 @@ function frameBody(now) {
     post: {
       underDepth: underwater ? WATER_LEVEL - eye[1] : 0, fade: camFade, damage: G.damageFx * 0.8, aberration: G.aberr * 0.06 + G.damageFx * 0.02, flash: G.flash, underwater,
       health: G.alive ? G.health / 100 : G.deathCam ? Math.min(1, (G.overhead || 0) * 2.5) : 1, rainLens: G.lensWet,
-      suppress: G.alive ? G.suppress : 0, heat: heatU, shocks: shockU, mini: spectating && !window.BF?.camOverride ? 1 : 0, grain: settings.grain ? 1 : 0,
+      suppress: G.alive ? G.suppress : 0, heat: heatU, shocks: shockU, mini: spectating && !window.BF?.camOverride ? 1 - smoothstep(0, 1, G.lobbyK || 0) : 0,   // (the title's tilt-shift, faded out on the way up to the lobby's map) grain: settings.grain ? 1 : 0,
     },
   };
   // a benchmark's back-to-back frames (renderer.benchRepeat, bench.js): the same frame drawn that many times in a row
