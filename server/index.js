@@ -189,7 +189,7 @@ function handleRequest(req, res) {
   if (pathname === '/api/admin') return adminRoute(req, res, { ...admin, handle: adminCommand });
   if (pathname === '/api/telemetry') return telemetry.route(req, res);
   if (pathname === '/api/status') return sendJson(res, 200, game.info(), SECURITY_HEADERS);
-  if (pathname === '/api/matches') return sendJson(res, 200, { matches: lobby.list() }, SECURITY_HEADERS);   // the public ones, for the title's list (no codes)
+  if (pathname === '/api/matches') return sendJson(res, 200, { matches: lobby.list(), ...lobby.levelChoices() }, SECURITY_HEADERS);   // the public ones, for the title's list (no codes), and the maps a match can be made on
   if (pathname.startsWith('/maps/')) return lobby.maps.serve(req, res, pathname, SECURITY_HEADERS);   // the map it built (server/maps.js)
   statics.serve(req, res, pathname);
 }

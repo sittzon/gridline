@@ -12,6 +12,7 @@ import { startTelemetry, telemetryWanted } from './telemetry.js';
 import { cssSize } from './layout.js';
 import { Input, CONTROLS } from './input.js';
 import { Net } from './net.js';
+import { LobbyScreen } from './lobby.js';
 import { InputQueue, absorbError, decayError } from '/fieldkit/client/predict.js';
 import { EventTimeline } from '/fieldkit/client/timeline.js';
 import { registerWorker, reloadForUpdate, installPrompt } from '/fieldkit/client/pwa.js';
@@ -25,7 +26,7 @@ import { toWorldX, toWorldZ, toLocalX, toLocalZ, turnInstance } from '/shared/fr
 // the current level's size and play bounds (levels can differ in size; set by initWorld)
 let MAP_SIZE = 400, PLAY_BOUND = 188;
 import { createPlayerState, copyPlayerState, stepPlayer, shotDirection, shotSeed, rayPlayer, eyeHeight } from '/shared/sim.js';
-import { readSelf, readEnv, readRosterEntry, quantizeInput, E, HIT } from '/shared/protocol.js';
+import { readSelf, readEnv, readRosterEntry, quantizeInput, E, HIT, JOIN } from '/shared/protocol.js';
 import { PROTOCOL_VERSION, botSkillName, DT, TICK_RATE, WEAPONS, START_TICKETS, FLAG, PROJ, SNAPSHOT_EVERY, PLAYER, BOOM, KW, KW_NAMES, BTN, AMMO_CRATE, CLASS, CLASS_NAMES, ABILITY, GRENADE, CALLOUT, CALLOUT_LABELS, RIFLE_HANDLING, SURFACE, TEAM_NAMES } from '/shared/constants.js';
 import {
   VT, VW, VDEF, copyVehicle, readVehFull, stepVehicle, stepSeat, newVehEvent, seatWorld, seatMuzzle, seatAim, shotSpread, TANK_MG_MIN_PITCH,
@@ -473,7 +474,7 @@ const net = new Net({
     const tc = G.titleCam; G.titleCam = null;
     G.fromTitle = tc && tc.map === map && performance.now() - tc.at < 1500 && !G.pred.alive ? { cam: tc, k: 0 } : null;
     if (!G.pred.alive && !G.fromTitle) hud.showDeploy(true);
-    $('#menu').hidden = true;
+    $('#menu').hidden = true; closeLobby(true);
     hud.show(true);
     if (!newRound && !w.resumed && G.alive) hud.notice(`JOINED ${G.team === 0 ? 'NORTH' : 'SOUTH'}`, TEAM_CSS[G.team], 2.5, 1);
   },
@@ -502,6 +503,13 @@ const net = new Net({
     hud.notice((G.roster.get(mark.id)?.name || 'Squad') + ' · ' + label, '#b6db85', 2, 2);
   },
   disconnected() { G.pending.clear(); },
+  match(m) {   // the match this socket is in (S.MATCH): a viewer's is the one the lobby and the title watch
+    // a reconnect (or the title after Leave battle) goes back to this match: never "create" again, nor a code typed
+    net.join = m.public ? { kind: JOIN.ID, id: m.id } : { kind: JOIN.CODE, code: m.code };
+    if (net.spectate) G.watchJoin = net.join;
+    else matchLine(m);
+    if (lobby?.isOpen) lobby.render();
+  },
   mapLoading(done, failed) {   // the server's map on its way (net.js): nothing is streamed until it's here
     const text = failed ? 'Battlefield download failed: retrying…' : `Loading battlefield… ${Math.floor(done * 100)}%`;
     hud.setConn(text);
@@ -510,7 +518,17 @@ const net = new Net({
   kicked(reason, retry) {
     telemetry?.event('kicked', { reason: String(reason).slice(0, 80), retry: !!retry });
     if (/out of date/i.test(reason) && protocolReload()) return;   // a new build is up: fetch it and reload (title screen or in game)
-    if (!G.inGame && net.spectate) { G.spectating = false; return; }   // the title screen just goes back to its own scenery
+    if (!G.inGame && net.spectate) {   // the viewer: the title just goes back to its own scenery; if the match it watched is over, it watches the house match
+      G.spectating = false;
+      if (lobby.isOpen) lobby.message(reason, true);
+      if (net.join) { net.join = null; G.watchJoin = null; setTimeout(() => { if (!G.inGame && net.state === 'fatal') { net.close(); startSpectating(); } }, 300); }
+      return;
+    }
+    if (!G.inGame && lobby.isOpen && !retry) {   // a join from the lobby refused (a wrong code, full, a match that couldn't be made): stay, and watch on
+      lobby.message(reason, true); hud.setConn(''); $('#play').disabled = false;
+      net.join = G.watchJoin; net.close(); startSpectating();
+      return;
+    }
     hud.setConn(reason);
     if (!retry) { $('#menu').hidden = false; $('#menuMsg').textContent = reason; hud.show(false); G.inGame = false; document.exitPointerLock?.(); }
   },
@@ -2729,6 +2747,7 @@ function frameBody(now) {
       if (input.consume('PadY')) { toggleSettings(); padMenu.setFocus(settingsEl.querySelector('summary')); }
       padMenu.update($('#menu .panel'), $('#play'));
     }
+    else if (!G.inGame && lobby.isOpen) padMenu.update($('#lobby .panel'), $('#lobbyJoin'));
     else padMenu.update(null);
   }
   // the title waits for the shaders without freezing: a frame that used a program still compiling would block the page
@@ -2932,6 +2951,8 @@ function frameBody(now) {
   if (spectating) {
     let c = spectateCam(dt);
     if (G.toTitle) c = leaveFlight(c, dt);   // Leave battle: from the game's last view to the title's
+    G.lobbyK = clamp((G.lobbyK || 0) + (lobby.isOpen ? dt : -dt) / LOBBY_DUR, 0, 1);
+    if (G.lobbyK > 0) c = lobbyFlight(c, G.lobbyK);   // the lobby: up to the overview the deploy screen has
     eye = c.pos; yaw = c.yaw; pitch = c.pitch; roll = 0; deathFov = c.fov; G.overhead = c.overhead || 0; G.titleCam = { ...c, at: performance.now(), map };   // (kept: Deploy flies on from this shot)
   }   // (kept: Deploy flies on from this shot)
   { // spectating, or the camera flying between screens: no soldier to steer, so no touch controls (style.css)
@@ -3200,6 +3221,11 @@ function frameBody(now) {
   if (G.mapImageDue) { G.mapImageDue = false; note('map image'); setTimeout(() => hud.buildMapImage(map), 0); }
   perfOverlay(dt, perfT1 - perfT0, performance.now() - perfT1);
   if (G.benchHook) G.benchHook((performance.now() - perfT1) / repeat);   // BF.bench(): one sample per rendered frame (back to back: the mean of its frames)
+  if (spectating && lobby.isOpen) {   // the lobby's map sheet over the watched match, faded in as the camera arrives
+    const k = clamp((G.lobbyK - 0.6) / 0.4, 0, 1);
+    if (lobbyMap.style.opacity !== String(k)) lobbyMap.style.opacity = String(k);
+    if (k > 0) hud.drawLobby(lobbyMap, hudView('lobby', { map, others, vehiclesList: [...G.vehicles.values()] }), renderer);
+  }
   if (spectating) { titleLine(dt); adaptResolution(dt, performance.now() - perfT0); input.endFrame(); return; }   // title screen: no HUD
 
   for (const [id, mark] of G.marks) {
@@ -4149,7 +4175,7 @@ function perfOverlay(dt, simMs, submitMs) {
 
 // Near top-down camera framing the whole battlefield inside the screen area the deploy panel leaves free
 // (panel on the right in landscape, along the bottom in portrait). hud.drawDeploy projects its markers over it.
-const OVERHEAD_FOV = 0.7, OVERHEAD_PITCH = -1.48, SPAWN_DUR = 1.4, WATCH_DUR = 2.2, TITLE_DUR = 2.4;
+const OVERHEAD_FOV = 0.7, OVERHEAD_PITCH = -1.48, SPAWN_DUR = 1.4, WATCH_DUR = 2.2, TITLE_DUR = 2.4, LOBBY_DUR = 1.6;
 // ---- title screen: a slow orbiting camera on whoever is in the thick of it; moves on to a new subject every ~10 s,
 // gliding there (eased in and out: focus, orbit and angle blend from the old shot, rising over the land on a long move).
 // With nobody in the battle (no bots, no players) it tours the towns instead: one flag after another.
@@ -4567,6 +4593,61 @@ addEventListener('keydown', (e) => {
   e.preventDefault();
   $('#play').click();
 });
+addEventListener('keydown', (e) => {   // the lobby: Enter joins the match picked, Esc goes back to the title
+  if (G.inGame || !lobby.isOpen || e.repeat) return;
+  const t = e.target, typing = t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement || t instanceof HTMLButtonElement || t?.closest?.('summary, a');
+  if (e.key === 'Escape') { e.preventDefault(); closeLobby(); return; }
+  if ((e.code === 'Enter' || e.code === 'NumpadEnter') && !typing && !$('#lobbyJoin').disabled) { e.preventDefault(); $('#lobbyJoin').click(); }
+});
+
+// ---- the lobby (lobby.js): the matches on the server, drawn like the deploy screen over the watched match ----
+const lobbyMap = $('#lobbyMap');
+const lobby = new LobbyScreen({
+  watched: () => (net.spectate ? net.match : null),
+  watch(id) {   // the title's viewer watches this match now (its map comes in as at a round change)
+    if (G.inGame) return;
+    net.join = { kind: JOIN.ID, id };
+    if (G.spectating && G.snapA) G.holdView = performance.now();   // the last frame stays up while the next match's map loads
+    G.spectating = true;
+    net.connect('', true);
+  },
+  deploy(join) { net.join = join; start(); },
+  back: () => closeLobby(),
+});
+function openLobby() {
+  if (G.inGame || lobby.isOpen) return;
+  $('#menu').hidden = true;
+  lobby.open();
+}
+function closeLobby(joined = false) {
+  if (!lobby.isOpen) return;
+  lobby.close();
+  if (!joined) { $('#menu').hidden = false; $('#menuMsg').textContent = ''; }
+}
+$('#matchesBtn').addEventListener('click', openLobby);
+// the lobby's flight: from the title's shot up to the overview on the deploy dive's log curve (k 0 -> 1)
+function lobbyFlight(c, k) {
+  const sm = (a, b, x) => { const u = clamp((x - a) / (b - a), 0, 1); return u * u * u * (u * (u * 6 - 15) + 10); };
+  const hi = overheadCam(), u = sm(0, 1, 1 - k), a0 = Math.max(1, hi.pos[1] - c.pos[1]), K = 6;   // u: 1 at the title's shot, 0 at the overview
+  const alt = Math.pow(a0 + K, 1 - u) * Math.pow(K, u) - K, f = alt / a0;
+  return {
+    pos: [c.pos[0] + (hi.pos[0] - c.pos[0]) * f, c.pos[1] + alt, c.pos[2] + (hi.pos[2] - c.pos[2]) * f],
+    yaw: lerpAngle(hi.yaw, c.yaw, sm(0.3, 0.95, u)), pitch: lerp(hi.pitch, c.pitch, sm(0.45, 1, u)), fov: lerp(hi.fov, c.fov, sm(0.2, 0.9, u)),
+    overhead: Math.max(c.overhead || 0, clamp(alt / 400, 0, 1)),
+  };
+}
+// the deploy screen's line about the match we're in: its name, and a private one's code to pass on
+function matchLine(m) {
+  const el = $('#matchLine'), show = !!m && !m.house;
+  el.hidden = !show;
+  if (!show) return;
+  el.querySelector('.what').innerHTML = `${hudEsc(m.name.toUpperCase())}${m.code ? ` · CODE <b>${hudEsc(m.code)}</b>` : ' · PUBLIC'}`;
+  const copy = $('#copyCode');
+  copy.hidden = !m.code || !navigator.clipboard;
+  copy.onclick = () => navigator.clipboard?.writeText(m.code).then(() => { copy.textContent = 'Copied'; setTimeout(() => { copy.textContent = 'Copy code'; }, 1500); }, () => {});
+}
+const hudEsc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+
 async function start() {
   const name = $('#name').value.trim().slice(0, 16) || settings.name;
   localStorage.setItem('bf.name', name);

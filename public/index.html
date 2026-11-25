@@ -54,6 +54,7 @@
   <link rel="modulepreload" href="/js/input.js">
   <link rel="modulepreload" href="/js/layout.js">
   <link rel="modulepreload" href="/js/lights.js">
+  <link rel="modulepreload" href="/js/lobby.js">
   <link rel="modulepreload" href="/js/models.js">
   <link rel="modulepreload" href="/js/net.js">
   <link rel="modulepreload" href="/js/particles.js">
@@ -110,6 +111,7 @@
     <canvas id="deployMap"></canvas>
     <div class="panel reg">
       <div id="sheetName"></div>
+      <div id="matchLine" hidden><span class="what"></span><button id="copyCode" class="ghost" hidden>Copy code</button></div>
       <header><h2>DEPLOY</h2><span id="teamTag"></span><button id="teamSwitch" class="ghost" data-pad="3">Switch team</button><button id="deployMenu" class="ghost" aria-label="Menu and settings" data-pad="9">Menu</button><button id="spectateBtn" class="ghost" aria-label="Watch the battle">Spectate</button></header>
       <div class="squadRow"><label for="squadPick" data-pad="15">Squad</label><select id="squadPick"></select><button id="requestRevive" class="ghost" data-pad="2" hidden>Request revive</button></div>
       <div class="sect" data-pad="4,5">Class</div>
@@ -123,6 +125,31 @@
       <div id="spawnList" role="listbox"></div>
       <div class="info"></div>
       <button id="deployBtn" class="primary">DEPLOY <kbd>Enter</kbd></button>
+    </div>
+  </div>
+
+  <div id="lobby" hidden>
+    <canvas id="lobbyMap"></canvas>
+    <div class="panel reg">
+      <div id="lobbySheet"></div>
+      <header><h2>MATCHES</h2><span id="lobbyCount"></span><button id="lobbyBack" class="ghost" data-pad="1">Back</button></header>
+      <div id="matchList" role="listbox"></div>
+      <div class="codeRow"><label for="joinCode">Private match</label><input id="joinCode" maxlength="4" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="CODE" aria-label="Private match code"><button id="joinCodeBtn" class="ghost">Join</button></div>
+      <details id="createBox">
+        <summary data-pad="3">Create a match</summary>
+        <div class="form">
+          <label>Visibility<select id="cmPublic"><option value="1">Public: in this list</option><option value="0">Private: joined by code</option></select></label>
+          <label>Maps<select id="cmMaps"><option value="random">Random</option><option value="list">Chosen</option></select></label>
+          <div id="cmMapList" hidden><div class="maps"></div><div class="seedRow"><input id="cmSeed" type="number" min="1" placeholder="Seed" aria-label="Seed"><button id="cmAddSeed" class="ghost">Add seed</button></div></div>
+          <label>Rounds to win<select id="cmRounds"><option>1</option><option selected>2</option><option>3</option><option>4</option><option>5</option></select></label>
+          <label>Bots<select id="cmBots"><option value="fill">Fill open places</option><option value="none">None</option><option value="4">4</option><option value="8">8</option><option value="16">16</option><option value="24">24</option></select></label>
+          <label>Bot skill <input id="cmSkill" type="range" min="0" max="100" step="5" value="25"></label>
+          <label>Players<select id="cmPlayers"><option>8</option><option>16</option><option>24</option><option selected>32</option></select></label>
+          <button id="cmCreate" class="primary">CREATE AND DEPLOY</button>
+        </div>
+      </details>
+      <div class="info" id="lobbyInfo"></div>
+      <button id="lobbyJoin" class="primary">JOIN <kbd>Enter</kbd></button>
     </div>
   </div>
 
@@ -157,6 +184,7 @@
     <div class="panel reg">
       <label>Callsign<input id="name" maxlength="16" autocomplete="nickname" spellcheck="false"></label>
       <button id="play" class="primary" data-pad="9">DEPLOY</button>
+      <button id="matchesBtn" class="ghost" data-pad="2">Matches</button>
       <div id="menuMsg"></div>
       <div id="padLegend" class="padOnly"></div>
       <details id="settings">

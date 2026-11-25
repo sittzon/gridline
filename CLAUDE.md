@@ -41,6 +41,7 @@ Gridline is a browser multiplayer shooter in the style of Battlefield, delivered
   - `main.js`: prediction and reconciliation, interpolation, event timeline, cameras.
   - `renderer.js` and `shaders.js`: WebGL2 pipeline.
   - `houses.js`: house trim drawn with the static boxes (plinth, quoins, cornice or parapet, shutters, sills, door canopies, gutters, half-timbering; skirting, joists and the partition doorway inside); each piece lists the colliders it hangs off and goes with them.
+  - `lobby.js`: the title's lobby (`docs/multi-match-plan.md` step 3): `LobbyScreen`, the matches from `/api/matches`, a private code, the create form; laid out as the deploy screen, the camera up at `overheadCam` (`lobbyFlight` in `main.js`) and `hud.drawLobby` (the shared `hud.drawSheet`) over the match being watched. Picking a match makes the title's viewer watch it (`net.join`); `S.MATCH` keeps `net.join` on the match the socket is in.
   - `particles.js`, `models.js` (soldiers, weapons and vehicles: Blender meshes + primitives on a joint hierarchy, arm IK), `audio.js` (procedural WebAudio on the engine's `AudioCore`), `hud.js`, `input.js`, `net.js`.
 
 ## Invariants (don't break these)

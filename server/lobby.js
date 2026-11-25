@@ -18,7 +18,7 @@ import { Game, sanitizeName } from './game.js';
 import { parseRules, gameOptions, rulesBots } from './rules.js';
 import { C, S, Writer, Reader, readHello, JOIN, MATCH_FLAG } from '../shared/protocol.js';
 import { PROTOCOL_VERSION } from '../shared/constants.js';
-import { levelDefinition, parseLevelKey, isSavedMap } from '../shared/levels.js';
+import { levelDefinition, parseLevelKey, isSavedMap, AUTHORED_LEVELS } from '../shared/levels.js';
 
 const FAULTS = { limit: 5, window: 10000 };   // a (non-house) match whose update throws this often in this many ms is ended
 export const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';   // no 0/O, 1/I/L: read out and typed without mistakes
@@ -267,6 +267,14 @@ export class Lobby {
     };
   }
   list() { return [...this.matches.values()].filter((m) => m.public).map((m) => this.summary(m)); }
+  // the maps a match can be made on, for the title's create form: the house rotation, the authored levels and the
+  // saved maps loaded (any seed up to seedMax is allowed too)
+  levelChoices() {
+    const g = this.house?.game;
+    if (!g) return { levels: [], seedMax: 0 };
+    const keys = [...new Set([...g.levels, ...AUTHORED_LEVELS.map((l) => l.key), ...g.savedMaps.keys()])];
+    return { levels: keys.map((k) => { const i = g.levelInfo(k); return { key: i.key, name: i.name, biome: i.biome }; }), seedMax: g.seedMax };
+  }
 
   // everyone, every match: a server shutting down
   closeAll(reason) { for (const m of [...this.matches.values()]) { this.matches.delete(m.id); m.game.close(reason); } }

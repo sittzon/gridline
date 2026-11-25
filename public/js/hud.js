@@ -639,9 +639,10 @@ export class Hud {
   // ------- deploy screen -------
   // release the mouse so the spawn map can be clicked (the deploy button re-captures it)
   showDeploy(on) { this.el.deploy.hidden = !on; if (on) $('#deathCard').hidden = true; }   // the mouse stays captured: main.js shows the game's pointer
-  // markers projected over the live overhead view of the battlefield (main.js frames it with overheadCam)
-  drawDeploy(g, renderer) {
-    const cv = this.el.deployMap, ctx = this.deployCtx;
+  // the map sheet over the live overhead view (main.js overheadCam): the land beyond the edge darkened, the 100 m grid
+  // with its references, cable cars, capture zones, masts and HQs. viewTeam: whose side the masts are named from
+  // (null: neither, the lobby's). The deploy screen and the lobby draw it.
+  drawSheet(cv, ctx, g, renderer, viewTeam) {
     const dpr = Math.min(2, devicePixelRatio || 1), cs = cssSize(cv), W = cs.w, H = cs.h;
     if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -671,9 +672,6 @@ export class Hud {
         }
       }
     }
-    const pts = this.spawnOptions(g);
-    if (!pts.some((p) => p.id === this.selectedSpawn)) this.selectedSpawn = this.nearestSpawn(g, g.deathPos);
-    this.spawnListDom(g, pts);
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     for (const L of g.map.cableLines || []) {   // the cable cars
       const a = P(L.lo.x, L.pts[0][1] - 5, L.lo.z), b = P(L.hi.x, L.hi.y, L.hi.z);
@@ -697,7 +695,7 @@ export class Hud {
       const down = t.dir >= 0, col = down ? '#888' : TEAM_CSS[t.team];
       mastIcon(ctx, c.x, c.y, 11, col);
       ctx.font = '700 10px system-ui'; ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,.7)';
-      const label = down ? 'MAST DOWN' : t.team === g.team ? 'OUR MAST · GUARD' : 'ENEMY MAST';
+      const label = down ? 'MAST DOWN' : viewTeam == null ? `${TEAM_NAMES[t.team]} MAST` : t.team === viewTeam ? 'OUR MAST · GUARD' : 'ENEMY MAST';
       ctx.strokeText(label, c.x, c.y + 18); ctx.fillStyle = col; ctx.fillText(label, c.x, c.y + 18);
     }
     g.map.hqs.forEach((hq, t) => {
@@ -706,6 +704,31 @@ export class Hud {
       ctx.fillRect(c.x - 11, c.y - 11, 22, 22); ctx.strokeRect(c.x - 11, c.y - 11, 22, 22);
       ctx.font = '800 10px system-ui'; ctx.fillStyle = '#000'; ctx.fillText('HQ', c.x, c.y + 0.5);
     });
+    return { ctx, P, pxPerM };
+  }
+  // the lobby (public/js/lobby.js): the watched match's sheet with everyone on it, both sides, and its vehicles
+  drawLobby(cv, g, renderer) {
+    const { ctx, P } = this.drawSheet(cv, this.lobbyCtx ||= cv.getContext('2d'), g, renderer, null);
+    for (const v of g.vehiclesList) {
+      if (!v.alive) continue;
+      const c = P(v.x, v.y, v.z); if (!c) continue;
+      ctx.fillStyle = TEAM_CSS[v.team]; ctx.strokeStyle = 'rgba(0,0,0,.7)'; ctx.lineWidth = 1.5;
+      ctx.fillRect(c.x - 4.5, c.y - 4.5, 9, 9); ctx.strokeRect(c.x - 4.5, c.y - 4.5, 9, 9);
+    }
+    for (const p of g.others) {
+      if (!p.alive || p.veh >= 0) continue;
+      const c = P(p.x, p.y, p.z); if (!c) continue;
+      ctx.fillStyle = TEAM_CSS[p.team]; ctx.strokeStyle = 'rgba(0,0,0,.7)'; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.arc(c.x, c.y, 3, 0, 7); ctx.fill(); ctx.stroke();
+    }
+  }
+  // markers projected over the live overhead view of the battlefield (main.js frames it with overheadCam)
+  drawDeploy(g, renderer) {
+    const { ctx, P, pxPerM } = this.drawSheet(this.el.deployMap, this.deployCtx, g, renderer, g.team);
+    const pts = this.spawnOptions(g);
+    if (!pts.some((p) => p.id === this.selectedSpawn)) this.selectedSpawn = this.nearestSpawn(g, g.deathPos);
+    this.spawnListDom(g, pts);
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     // teammates
     for (const p of g.others) {
       if (!p.alive || p.team !== g.team) continue;

@@ -1,6 +1,6 @@
 # Several matches on one server: investigation and plan
 
-Status: steps 1-2 built (2026-11-25): the server runs several matches (`server/lobby.js`), made and joined over the socket, listed at `/api/matches`, watched and run from the terminal commander. No title-screen UI yet (step 3): the game joins the house match as before. Steps 3-6 to do.
+Status: steps 1-3 built (2026-11-25): the server runs several matches (`server/lobby.js`), made and joined over the socket, listed at `/api/matches`, run from the terminal commander, and picked, joined by code or made from the title's lobby (`public/js/lobby.js`). Steps 4-6 to do.
 
 ## What is asked
 
@@ -199,7 +199,12 @@ Edge cases: the player being offered leaves -> next at once; a new player joins 
    - `bench-server --matches N`: four full matches cost four times one (0.55 ms a tick together, 0.14 ms each, p99 2.0 ms; 93 MB heap).
    - Tests: `test/lobby.test.js` (rules, private codes, resume, joining by id, the limits, empty matches ending, a second house match when the first is full). Checked in the browser: the title watches and Deploy joins the house match as before.
    - Not yet: a match's `roundsToWin` does nothing until step 4; the address limits treat a LAN party behind one address as one player.
-3. **Title screen:** list, join by code, create form, watching the selected match.
+3. **Title screen: the lobby** (done):
+   - `MATCHES` on the title opens `#lobby`, laid out as the deploy screen (shares its CSS): the camera flies up from the title's shot to `overheadCam` on the deploy dive's curve (`lobbyFlight`, `G.lobbyK`, `LOBBY_DUR` 1.6 s; back down on Back or Esc), and `hud.drawLobby` draws the map sheet over the watched match (`hud.drawSheet`, now shared with `drawDeploy`: edge, grid, cable cars, flags, masts named by team, HQs) with both sides' soldiers and vehicles, faded in as the camera arrives.
+   - The panel (`public/js/lobby.js`, `LobbyScreen`): the public matches from `/api/matches` every 3 s (name, humans / max and bots, map and biome, tickets or ROUND OVER; a private match being watched is listed too, with its code); picking one makes the title's viewer watch it (`net.join`, `net.connect('', true)`: its map comes in as at a round change, the last frame held meanwhile); JOIN (Enter) deploys into it - its map is already loaded. A private code field (4 characters, upper-cased as typed). "Create a match": visibility, maps random or chosen (the house rotation, authored and saved maps from `/api/matches` `levels`, plus any seed), rounds to win, bots, bot skill, players; CREATE AND DEPLOY.
+   - `S.MATCH` (`net.match`, `h.match` in `main.js`) sets `net.join` to the match the socket is in (by id, or a private one by code), so a reconnect or the title after Leave battle goes back to it, never "create" again. The deploy screen names a player-made match (`#matchLine`), a private one with its code and Copy code.
+   - Refusals (wrong code, full, "you already have a match open", a match that couldn't be made) show in the lobby, which watches on; a viewer whose match ends goes back to the house match.
+   - Checked in the browser: list, switching the watched match (East Glen to the archipelago), a wrong code, joining a private match by code, making a match from the form (private, chosen maps plus a seed, 4 bots), leaving and watching it again, portrait layout. Not checked: a gamepad (`padMenu` works the panel, as the title's).
 4. **Series:** rounds to win, series score on the HUD and the round-end card, the end of a match.
 5. **Match commander:** roster bit and the `[CMD]` suffix, name sanitising, `C.CMD` through the shared command function, the pause menu's Match tab, announcements, per-match bans; handover with offers.
 6. **Map voting** on the round-end card.
