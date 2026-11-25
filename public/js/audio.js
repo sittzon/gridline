@@ -312,6 +312,24 @@ export class Audio extends AudioCore {
       this._metal(o, w, [f * 1.6, f * 2.35], 0.06, 0.06);
     }
   }
+  // a lamp shot out: a small, bright pop of thin glass (the bulb or lantern pane, not a window: no frame giving
+  // way, no crunch), a light tinkle of shards and a couple of bits landing below
+  lampBreak(pos) {
+    const c = this._chain(pos, 0.35);
+    if (!c) return;
+    const o = c.out, t = c.when;
+    this._noise(o, t, 0.02, { type: 'highpass', freq: 2500, gain: 0.9, attack: 0.0005, decay: 0.02 });
+    this._noise(o, t, 0.03, { freq: 1200, q: 1.2, gain: 0.5, decay: 0.03 });
+    for (let i = 0; i < 12; i++) {
+      const w = t + 0.004 + 0.22 * Math.pow(Math.random(), 1.6), d = 0.015 + Math.random() * 0.035;
+      this._noise(o, w, d, { freq: 2200 + Math.random() * 5000, q: 7 + Math.random() * 8, gain: 0.3 + Math.random() * 0.35, decay: d });
+    }
+    for (let i = 0; i < 3; i++) {
+      const w = t + 0.3 + Math.random() * 0.35, f = 1400 + Math.random() * 1600;
+      this._noise(o, w, 0.02, { freq: f, q: 3, gain: 0.25 });
+      this._metal(o, w, [f * 1.6, f * 2.35], 0.04, 0.035);
+    }
+  }
   // kill confirmed: a short, soft low whoosh - a breath out, felt more than heard; a streak makes it a little
   // longer and fuller, a headshot a little airier
   killSting(multi = 1, head = false) {

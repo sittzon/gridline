@@ -12,7 +12,7 @@ import { C, S, Writer, Reader, writeInput, quantizeInput, SnapshotBaselines, ack
 import { PROTOCOL_VERSION, BTN } from '../shared/constants.js';
 import { mulberry32 } from '../engine/core/math.js';
 
-const GOLDEN = '2b850110757a67eb92f3042bda0dc83405ee3a75';   // (79: vehicles pass over ammo crates)
+const GOLDEN = 'ba94b9ba3ea801040f1eb6c7939027e1d736f8a2';   // (81: lamps break when shot or blasted: E.LAMP, broken lamps in WELCOME)
 
 class FakeWS extends EventEmitter {
   constructor(hash) { super(); this.open = true; this.bufferedAmount = 0; this.hash = hash; this.baselines = new SnapshotBaselines(); this.acks = []; this.n = 0; }

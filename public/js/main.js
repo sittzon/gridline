@@ -19,7 +19,7 @@ import { FrameProfiler, BootLog } from '/engine/devtools/profiler.js';
 import { Program } from '/engine/gfx/program.js';
 import { QualityGovernor, deviceProfile, gpuName } from '/engine/quality/index.js';
 import { Hud, TEAM_CSS, gridRef, setKeyLabel, kbd } from './hud.js';
-import { CABLE, PIPE, createMap, liveMap, resetMap, deformCrater, doorAt, doorMid as mapDoorMid, setDoor, DOOR_W, DOOR_H, WATER_LEVEL, KIND,  impactSurface, ROAD_HALF, BRIDGE_HALF, TOWER, TOWER_FEET, TOWER_BREAKS, towerHalf, towerDirVec, towerLay, toppleTower, landTower, TOWER_TICKETS } from '/shared/map.js';
+import { CABLE, PIPE, createMap, liveMap, resetMap, deformCrater, doorAt, doorMid as mapDoorMid, setDoor, DOOR_W, DOOR_H, WATER_LEVEL, KIND,  impactSurface, ROAD_HALF, BRIDGE_HALF, TOWER, TOWER_FEET, TOWER_BREAKS, towerHalf, towerDirVec, towerLay, toppleTower, landTower, TOWER_TICKETS, lampHead } from '/shared/map.js';
 import { toWorldX, toWorldZ, toLocalX, toLocalZ, turnInstance } from '/shared/frames.js';
 // the current level's size and play bounds (levels can differ in size; set by initWorld)
 let MAP_SIZE = 400, PLAY_BOUND = 188;
@@ -55,7 +55,7 @@ const G = {
   flags: [], tickets: [START_TICKETS, START_TICKETS], phase: 0, winner: -1, phaseTimer: 0,
   env: { time: 15.5, windDir: 0.6, windSpeed: 4, rain: 0, cloud: 0.3, wet: 0 },
   roster: new Map(), remote: new Map(), vehicles: new Map(), events: new EventTimeline({ lead: SNAPSHOT_EVERY, max: 400 }), projs: [],   // events: world events waiting for the interpolated timeline
-  visAlive: null, staticDirty: true, lampsOn: false,
+  visAlive: null, staticDirty: true, lampsOn: false, lampsBroken: new Set(),   // (lamps shot out: indices into map.lamps)
   shake: 0, flash: 0, damageFx: 0, aberr: 0, lightning: 0, flickers: [],
   recoil: 0, recoilV: 0, swayX: 0, swayY: 0, bob: 0, bobAmt: 0, adsT: 0, crouchT: 0, lastStepDist: 0,
   time: 0, deathCam: 0, spawnT: 99, killer: -1, streak: 0, lastKillT: -99, multi: 0, revived: false, suppress: 0, shocks: [], heat: [], inGame: false, scoreHeld: false, frame: 0, menuOpen: false,
@@ -404,6 +404,7 @@ const net = new Net({
     }
     for (const di of w.openDoors || []) { const d = map.doors[di]; if (d) { setDoor(map, d, true); d.ang = 1; } }
     for (const [id, x0, y0, z0] of w.shoved || []) if (map.boxes[id]) map.moveBox(id, x0, y0, z0);   // containers blasts have moved
+    G.lampsBroken.clear(); for (const i of w.brokenLamps || []) if (map.lamps[i]) G.lampsBroken.add(i);   // lamps already shot out
     renderer.refreshProps?.();
     w.towers.forEach(({ dir, landed }, i) => {   // masts already down (or coming down) when we arrive
       const t = map.towers[i]; if (!t || dir < 0) return;
@@ -1148,7 +1149,7 @@ function drawFallenLamps(dt) {
         f.phi = rest; f.landed = true;
         const hx = l.x + f.dx * top, hz = l.z + f.dz * top;
         fx.impact(hx, l.y + 0.2, hz, 0, 1, 0, 3, [0.4, 0.37, 0.3]);
-        audio.glass([hx, l.y + 0.3, hz]);
+        if (!G.lampsBroken.has(map.lamps.indexOf(l))) audio.glass([hx, l.y + 0.3, hz]);   // (a lamp shot out has no glass left to break)
       }
     }
     // the fall: a turn of phi about the horizontal axis k = up x d (it takes up toward d), about the post's foot
@@ -1382,6 +1383,7 @@ function resetWorldState() {
   renderer.resetTrees();
   renderer.updateTerrain(null);
   fx.clearDebris();
+  G.lampsBroken.clear();
   G.staticDirty = true; G.staticFull = 'reset';
 }
 
@@ -1395,7 +1397,7 @@ function initWorld(level, file = null) {
   if (first) boot('map built');
   G.seed = map.seed;
   furniture = wireSpans = signs = pipeSegs = null; shelvesChecked = false;
-  toppling.clear(); signsFalling.clear(); lampsDown.clear(); birds.flocks.length = 0; instCache.clear(); craterPts.length = 0; beamCache.length = 0;
+  toppling.clear(); signsFalling.clear(); lampsDown.clear(); G.lampsBroken.clear(); birds.flocks.length = 0; instCache.clear(); craterPts.length = 0; beamCache.length = 0;
   $('#sheetName').textContent = `SHEET ${levelLabel(level)}`;
   G.visAlive = map.alive.slice();
   G.flags = map.flags.map(() => ({ owner: -1, cap: 0 }));
@@ -1418,7 +1420,7 @@ function initWorld(level, file = null) {
 // house trim, ammo crates, lamps), as sources: each source draws one thing and reads which boxes still stand through
 // A(id), so a rebuild runs again only the sources whose boxes changed since the last one (a destroyed block re-ran
 // every source on the map: ~6 ms of a ~9 ms rebuild). Lamp sources also run again when the lamps go on or off.
-const extras = { map: null, srcs: [], byBox: new Map(), vis: null, lampsOn: null, cur: null };
+const extras = { map: null, srcs: [], byBox: new Map(), vis: null, lampsOn: null, cur: null, lampSrc: [], redo: new Set() };   // (lampSrc: each lamp's source; redo: lamps shot out since)
 const extraA = (id) => {   // does box id stand? (and the running source depends on it)
   const cur = extras.cur;
   if (!cur.deps.has(id)) { cur.deps.add(id); let l = extras.byBox.get(id); if (!l) extras.byBox.set(id, l = []); l.push(cur); }
@@ -1431,14 +1433,17 @@ function buildExtraStatic() {
   const A = extraA, push = extraPush, changed = { full: false, boxes: [], srcs: [] };
   const run = (s) => { extras.cur = s; s.items.length = 0; s.fn(); extras.cur = null; };
   if (extras.map !== map || !extras.vis || extras.vis.length !== G.visAlive.length) {
-    Object.assign(extras, { map, srcs: [], byBox: new Map(), vis: G.visAlive.slice(), lampsOn: G.lampsOn });
-    defineExtraSources((fn, lamp = false) => extras.srcs.push({ fn, lamp, deps: new Set(), items: [] }), A, push);
+    Object.assign(extras, { map, srcs: [], byBox: new Map(), vis: G.visAlive.slice(), lampsOn: G.lampsOn, lampSrc: [] });
+    extras.redo.clear();
+    defineExtraSources((fn, lamp = false) => { const s = { fn, lamp, deps: new Set(), items: [] }; extras.srcs.push(s); return s; }, A, push);
     for (const s of extras.srcs) run(s);
     changed.full = true;
   } else {
     const dirty = new Set(), vis = extras.vis;
     for (let i = 0; i < vis.length; i++) if (vis[i] !== G.visAlive[i]) { vis[i] = G.visAlive[i]; changed.boxes.push(i); for (const s of extras.byBox.get(i) || []) dirty.add(s); }
     if (extras.lampsOn !== G.lampsOn) { extras.lampsOn = G.lampsOn; for (const s of extras.srcs) if (s.lamp) dirty.add(s); }
+    for (const i of extras.redo) if (extras.lampSrc[i]) dirty.add(extras.lampSrc[i]);
+    extras.redo.clear();
     for (const s of dirty) run(s);
     for (const s of dirty) changed.srcs.push(extras.srcs.indexOf(s));
   }
@@ -1666,10 +1671,11 @@ function defineExtraSources(src, A, push) {
     }
     add(a.x + (long ? 0.15 : 0.02), top + 0.13, a.z + (long ? 0.02 : 0.15), long ? 0.45 : 0.3, 0.26, long ? 0.3 : 0.45, [0.22, 0.25, 0.16], MAT.AMMO);
   } });
-  const glow = (c) => (G.lampsOn ? c : [0.35, 0.33, 0.3]), glowM = () => (G.lampsOn ? MAT.EMISSIVE : MAT.METAL), iron = [0.12, 0.12, 0.12];
-  for (const l of map.lamps) src(() => {   // (lit or not: re-run when the lamps go on or off)
+  const glowLit = (c) => (G.lampsOn ? c : [0.35, 0.33, 0.3]), glowLitM = () => (G.lampsOn ? MAT.EMISSIVE : MAT.METAL), iron = [0.12, 0.12, 0.12];
+  map.lamps.forEach((l, li) => extras.lampSrc[li] = src(() => {   // (lit or not: re-run when the lamps go on or off, or it's shot out)
     if (!A(l.boxId)) return;   // (as this client sees it: the driver who ran it down sees it gone at once; knockLamp draws it falling)
-    const at = lampHead(l);
+    const at = lampHead(l), out = G.lampsBroken.has(li);
+    const glow = (c) => (out ? [0.06, 0.06, 0.055] : glowLit(c)), glowM = () => (out ? MAT.METAL : glowLitM());   // shot out: an empty, sooty socket
     if (l.kind === 'post') {
       add(l.x, l.y + 2.1, l.z, 0.14, 4.2, 0.14, iron, MAT.METAL);
       add(l.x, l.y + 4.15, l.z + 0.35, 0.1, 0.1, 0.8, iron, MAT.METAL);
@@ -1687,9 +1693,9 @@ function defineExtraSources(src, A, push) {
     } else {   // room: cord from the ceiling, an enamel shade, the bulb
       add(l.x, l.y + 0.33, l.z, 0.015, 0.55, 0.015, [0.1, 0.1, 0.1], MAT.CLOTH);
       add(l.x, l.y + 0.06, l.z, 0.36, 0.08, 0.36, [0.62, 0.6, 0.52], MAT.METAL);
-      add(l.x, l.y - 0.04, l.z, 0.12, 0.12, 0.12, glow([2.2, 1.9, 0.75]), glowM());
+      add(l.x, l.y - 0.04, l.z, out ? 0.05 : 0.12, out ? 0.05 : 0.12, out ? 0.05 : 0.12, glow([2.2, 1.9, 0.75]), glowM());
     }
-  }, true);
+  }, true));
 }
 
 // Spot lights (headlights, the searchlight, the flashlight) have no shadows: the renderer blocks each with up to two
@@ -1771,16 +1777,9 @@ function beamBlockersCached(L) {
   if (beamCache.length > 8) beamCache.shift();
   return occ;
 }
-// Where a lamp's light is: the head of a post or street light (on its arm), a wall lamp, a room's bulb
-// [reach (m), strength, green, blue]: house lamps are dim, warm incandescent bulbs - a glow that falls off across the
+// A lamp's light (where it is: lampHead in shared/map.js): [reach (m), strength, green, blue]: house lamps are dim, warm incandescent bulbs - a glow that falls off across the
 // room, not a floodlight
 const LAMP_LIGHT = { post: [17, 2.6, 0.9, 0.74], street: [20, 2.8, 0.93, 0.82], wall: [7.5, 0.95, 0.86, 0.42], room: [5.5, 0.72, 0.84, 0.4] };   // houses: warm yellow; street lights: near white
-function lampHead(l) {
-  if (l.kind === 'post') return [l.x, l.y + 3.9, l.z + 0.7];
-  if (l.kind === 'street') return [l.x + l.ax * 1.5, l.y + 5.1, l.z + l.az * 1.5];
-  if (l.kind === 'wall') return [l.x + l.ax * 0.18, l.y, l.z + l.az * 0.18];
-  return [l.x, l.y, l.z];
-}
 
 // The round-end card's next battlefield: "KILN CROSSING", or "4211 · HIDDEN MILL" for a generated one.
 function nextLevelLabel() {
@@ -2038,6 +2037,10 @@ function onEvents(r) {
         if (d) { setDoor(map, d, open); audio.door(doorMid(d), open); }
         break;
       }
+      case E.LAMP: {   // a lamp's glass shot out: it goes dark, with a tinkle, on the interpolated timeline
+        G.events.push({ tick, type, i: r.u16() });
+        break;
+      }
       case E.SHOVE: {   // a container a blast moved: its collider at once, the prop slides there over half a second
         const id = r.u16(), x0 = r.pos(), y0 = r.pos(), z0 = r.pos();
         if (map && map.boxes[id]) shoveProp(id, x0, y0, z0);
@@ -2195,6 +2198,16 @@ function processEvents(renderTick) {
         if (G.alive && d < 30) G.suppress = Math.min(1, G.suppress + (1 - d / 30) * 0.7);
         if (d < 160) G.shocks.push({ x: e.x, y: e.y + 1, z: e.z, t: 0, k: e.t === BOOM.GRENADE ? 0.6 : 1 });
         G.heat.push({ x: e.x, y: e.y + 1.5, z: e.z, r: 4, t: 0, life: 2.2 });
+      }
+    } else if (e.type === E.LAMP) {
+      const l = map.lamps[e.i];
+      if (!l || G.lampsBroken.has(e.i)) continue;
+      G.lampsBroken.add(e.i);
+      extras.redo.add(e.i); G.staticDirty = true;   // (its source drawn again, the glass dark)
+      if (G.visAlive[l.boxId]) {
+        const h = lampHead(l), g = l.kind === 'post' ? 0.15 : l.kind === 'street' ? 0.2 : 0;
+        fx.lampShatter(h[0], h[1] + g, h[2], G.lampsOn);
+        audio.lampBreak([h[0], h[1] + g, h[2]]);
       }
     } else if (e.type === E.DESTROY) {
       for (const id of e.ids) mastAlert(map.boxes[id], true);
@@ -2927,8 +2940,9 @@ function frameBody(now) {
     // weapon light: origin just past the muzzle so it lights the world, not the viewmodel
     lights.push({ x: eye[0] + d[0] * 0.9 + Math.cos(yaw) * 0.15, y: eye[1] + d[1] * 0.9 - 0.15, z: eye[2] + d[2] * 0.9 - Math.sin(yaw) * 0.15, r: 32, cr: 1, cg: 0.95, cb: 0.85, i: 2.0 * Math.max(night, 0.6), dir: d, cos: 0.9, keep: true });
   }
-  if (G.lampsOn) for (const l of map.lamps) {
-    if (!G.visAlive[l.boxId]) continue;   // (goes dark as the post goes down, as this client sees it)
+  if (G.lampsOn) for (let li = 0; li < map.lamps.length; li++) {
+    const l = map.lamps[li];
+    if (!G.visAlive[l.boxId] || G.lampsBroken.has(li)) continue;   // (goes dark as the post goes down, as this client sees it, or when shot out)
     let o = l._light;   // (a standing lamp's light never moves: made once, its strength reset each frame - the fade below scales it)
     if (!o) {
       const at = lampHead(l), L = LAMP_LIGHT[l.kind];

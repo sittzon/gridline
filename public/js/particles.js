@@ -307,6 +307,15 @@ export class Effects {
     }
     for (let i = 0; i < 10; i++) this.spawn({ x: cx + (Math.random() - 0.5) * sx, y: cy + (Math.random() - 0.5) * sy, z: cz + (Math.random() - 0.5) * sz, vx: rnd(-0.8, 0.8), vy: rnd(-1.5, 0.3), vz: rnd(-0.8, 0.8), type: P_TYPE.STAR, add: 1, s0: 0.05, s1: 0.02, life: rnd(0.2, 0.5), c0: [2, 2.2, 2.2], grav: -6 });
   }
+  // a lamp's glass shot out: a few small shards dropping from it, a glitter, and (lit) the filament's last spark
+  lampShatter(x, y, z, lit) {
+    for (let i = 0; i < 7; i++) {
+      const s = rnd(0.02, 0.05);
+      this.chunk(x + rnd(-0.1, 0.1), y + rnd(-0.06, 0.06), z + rnd(-0.1, 0.1), rnd(-1, 1), rnd(-0.6, 0.8), rnd(-1, 1), s, s * rnd(0.6, 1.2), 0.006, [0.6, 0.7, 0.68], MAT.METAL, rnd(1.2, 2.4));
+    }
+    for (let i = 0; i < 6; i++) this.spawn({ x: x + rnd(-0.1, 0.1), y, z: z + rnd(-0.1, 0.1), vx: rnd(-0.7, 0.7), vy: rnd(-1.2, 0.4), vz: rnd(-0.7, 0.7), type: P_TYPE.STAR, add: 1, s0: 0.04, s1: 0.015, life: rnd(0.2, 0.45), c0: [2, 2.2, 2.2], grav: -6 });
+    if (lit) for (let i = 0; i < 5; i++) this.spawn({ x, y, z, vx: rnd(-2, 2), vy: rnd(-0.5, 1.5), vz: rnd(-2, 2), type: P_TYPE.STAR, add: 1, s0: 0.05, s1: 0.01, life: rnd(0.15, 0.35), c0: [3, 2.4, 1.2], grav: -9 });
+  }
   // ground-hugging dust ring pushed out by a blast wave
   blastRing(x, y, z, k = 1) {
     const n = Math.round(18 * k);

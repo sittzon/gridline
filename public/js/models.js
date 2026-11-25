@@ -920,7 +920,10 @@ function trackLinks(w, parent, TRACK_PATH, x, s, col, mat) {
     if (g.line) { z = g.p0[0] + (g.p1[0] - g.p0[0]) * t; y = g.p0[1] + (g.p1[1] - g.p0[1]) * t; psi = g.psi; }
     else { psi = g.pin + (g.pout - g.pin) * t; z = g.c[0] + g.c[2] * Math.sin(psi); y = g.c[1] - g.c[2] * Math.cos(psi); }
     joint(vSub, parent, x, y, z, 0, -psi, 0);
-    w.box(vSub, 0, 0, 0, 1, 1, 1, col, mat, lm('tank_link'));
+    // neighbouring links overlap round the wheels with their sides in one plane, which z-fights: every other link is
+    // a few millimetres wider (and the odd one out of an odd count halfway), so no two neighbours share a side plane
+    const wx = (i & 1) ? 1.012 : (i === TRACK_PATH.count - 1 && i > 0) ? 1.006 : 1;
+    w.box(vSub, 0, 0, 0, wx, 1, 1, col, mat, lm('tank_link'));
   }
 }
 function tankWheel(w, parent, x, y, z, side, spin, dia, width, steel, steelM, rubber, rubberM, name) {

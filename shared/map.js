@@ -3645,6 +3645,38 @@ export function deformCrater(map, x, z, radius, depth) {
 }
 
 // Reset destruction state (new round)
+// Where a lamp's light is: the head of a post or street light (on its arm), a wall lamp, a room's bulb
+export function lampHead(l) {
+  if (l.kind === 'post') return [l.x, l.y + 3.9, l.z + 0.7];
+  if (l.kind === 'street') return [l.x + l.ax * 1.5, l.y + 5.1, l.z + l.az * 1.5];
+  if (l.kind === 'wall') return [l.x + l.ax * 0.18, l.y, l.z + l.az * 0.18];
+  return [l.x, l.y, l.z];
+}
+// A lamp's glass, the part a bullet breaks: [dy from the head, half sizes x y z] (the client draws it there, main.js)
+const LAMP_GLASS = { post: [0.15, 0.17, 0.08, 0.17], street: [0.24, 0.25, 0.1, 0.16], wall: [0, 0.08, 0.1, 0.08], room: [-0.02, 0.18, 0.1, 0.18] };
+// The nearest lamp whose glass the ray from o along unit d meets within maxT, as its index in map.lamps (-1: none).
+// Lamps already broken (skip: a Set of indices) and lamps whose box is gone are passed through. No trig: the same
+// answer on any engine.
+export function rayLamp(map, ox, oy, oz, dx, dy, dz, maxT, skip = null) {
+  let best = -1, bestT = maxT;
+  const lamps = map.lamps || [];
+  for (let i = 0; i < lamps.length; i++) {
+    const l = lamps[i];
+    if (skip?.has(i) || !map.alive[l.boxId]) continue;
+    const g = LAMP_GLASS[l.kind] || LAMP_GLASS.room, k = l.kind;   // (lampHead, inline: no array a lamp a shot, nothing kept on the map's data)
+    const cx = k === 'street' ? l.x + l.ax * 1.5 : k === 'wall' ? l.x + l.ax * 0.18 : l.x;
+    const cy = (k === 'post' ? l.y + 3.9 : k === 'street' ? l.y + 5.1 : l.y) + g[0];
+    const cz = k === 'post' ? l.z + 0.7 : k === 'street' ? l.z + l.az * 1.5 : k === 'wall' ? l.z + l.az * 0.18 : l.z;
+    const px = cx - ox, py = cy - oy, pz = cz - oz, along = px * dx + py * dy + pz * dz;   // cheap reject: off the ray by more than the glass
+    if (along < -0.5 || along > bestT + 0.5) continue;
+    const qx = px - dx * along, qy = py - dy * along, qz = pz - dz * along;
+    if (qx * qx + qy * qy + qz * qz > 0.25) continue;
+    const t = rayAABB(ox, oy, oz, dx, dy, dz, cx - g[1], cy - g[2], cz - g[3], cx + g[1], cy + g[2], cz + g[3], bestT);
+    if (t >= 0 && t < bestT) { bestT = t; best = i; }
+  }
+  return best;
+}
+
 export function resetMap(map) {
   map.routeVersion++;
   map.heights.set(map.origHeights);

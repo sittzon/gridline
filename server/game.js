@@ -4,7 +4,7 @@ import {
   TICK_RATE, DT, SNAPSHOT_EVERY, MAX_PLAYERS, LAG_COMP_MAX_TICKS, HISTORY_TICKS, START_TICKETS,
   RESPAWN_TIME, ROUND_END_TIME, PLAYER, WEAPONS, GRENADE, PROJ, FLAG, PROTOCOL_VERSION, BTN, BOOM, KW, CLASS, ABILITY, SQUAD_SPAWN, SQUAD_SIZE, SQUAD_NAMES, CALLOUT, SURFACE, TEAM_NAMES,
 } from '../shared/constants.js';
-import { WATER_LEVEL, supportCosts, damageBoxesInRadius, damageBox, destroyBox, settleStructures, resetMap, deformCrater, KIND, impactSurface, TOWER, towerFallDir, toppleTower, landTower, doorAt, doorMid, doorUsable, setDoor, TOWER_TICKETS } from '../shared/map.js';
+import { WATER_LEVEL, supportCosts, damageBoxesInRadius, damageBox, destroyBox, settleStructures, resetMap, deformCrater, KIND, impactSurface, TOWER, towerFallDir, toppleTower, landTower, doorAt, doorMid, doorUsable, setDoor, TOWER_TICKETS, rayLamp, lampHead } from '../shared/map.js';
 import {
   createPlayerState, resetLoadout, stepPlayer, shotDirection, shotSeed, rayPlayer, weaponDamage, eyeHeight, playerHeight, stanceOf, inWire, WIRE,
 } from '../shared/sim.js';
@@ -109,6 +109,7 @@ export class Game {
     this.phaseTimer = 0;
     this.winner = -1;
     this.destroyed = [];
+    this.lampsBroken = new Set();   // indices into map.lamps whose glass a shot or a blast broke (dark until the round ends)
     this.vehicles = this.map.vehicleSpawns.map((sp, i) => this.makeVehicle(i, sp));
     this.events = new EventQueue(1024);   // events for everyone
     this.parked = []; this.parkedIds = new Uint8Array(256);   // this tick's parked tanks and jeeps (findParked)
@@ -433,6 +434,8 @@ export class Game {
     const shoved = this.map.boxes.filter((b) => b.home);
     w.ensure(2 + shoved.length * 8); w.u16(shoved.length);
     for (const b of shoved) w.u16(b.id).pos(b.min[0]).pos(b.min[1]).pos(b.min[2]);
+    w.ensure(2 + this.lampsBroken.size * 2); w.u16(this.lampsBroken.size);
+    for (const i of this.lampsBroken) w.u16(i);
     ws.send(w.bytes());
     this.sendRoster(p);
     this.sendSquadMarks(p);
@@ -948,6 +951,7 @@ export class Game {
     }
     shotSpread(dir, W.spread, shotSeed(p.id, inp.seq));
     const res = this.traceShot(p, m, dir, W.range, rt, v.id);
+    this.shootLamps(m, dir, res.t);
     if (res.victim) this.damage(res.victim, weaponDamage({ dmgNear: W.dmg, dmgFar: W.dmg * 0.7, nearRange: 30, farRange: 120, headMul: 1.6 }, res.t, res.head), p, W.kw, res.head);
     else if (res.vehicle) this.damageVehicle(res.vehicle, W.vehDmg * (res.rear ? 1.5 : 1), p, W.kw);
     else if (res.box && res.box.destructible) { const out = damageBox(this.map, res.box.id, W.blockDmg); if (out.length) this.onDestroyed(out); }
@@ -963,6 +967,17 @@ export class Game {
       const t = Math.max(0, Math.min(1, ((qx - ax) * dx + (qy - ay) * dy + (qz - az) * dz) / L2));
       if (Math.hypot(ax + dx * t - qx, ay + dy * t - qy, az + dz * t - qz) < 2.5) q.bot.underFire(p);
     }
+  }
+
+  // A bullet breaks the first lamp's glass on its way (o along unit dir, up to t: where it hit), and flies on
+  shootLamps(o, dir, t) {
+    const i = rayLamp(this.map, o[0], o[1], o[2], dir[0], dir[1], dir[2], t, this.lampsBroken);
+    if (i >= 0) this.breakLamp(i);
+  }
+  breakLamp(i) {
+    if (this.lampsBroken.has(i)) return;
+    this.lampsBroken.add(i);
+    this.evAll().u8(E.LAMP).u16(i);
   }
 
   // Shared hitscan trace: world, then lag-compensated players and vehicles
@@ -1035,6 +1050,7 @@ export class Game {
     }
     const rt = p.bot ? this.tick : clamp(inp.renderTick, this.tick - LAG_COMP_MAX_TICKS, this.tick);
     const res = this.traceShot(p, [ex, ey, ez], dir, W.range, rt);
+    this.shootLamps([ex, ey, ez], dir, res.t);
     this.nearMisses(p, ex, ey, ez, res.x, res.y, res.z);
     if (res.victim) this.damage(res.victim, weaponDamage(W, res.t, res.head), p, wi, res.head);
     else if (res.vehicle) this.damageVehicle(res.vehicle, RIFLE_VS_VEH[res.vehicle.type], p, wi);
@@ -1149,6 +1165,13 @@ export class Game {
       for (const b of this.map.queryBoxes(x - tr, y - 3, z - tr, x + tr, y + 3, z + tr, [])) if (b.kind === KIND.TRUNK || b.prop === 'tpole') destroyBox(this.map, b.id, out);
     }
     if (out.length) this.onDestroyed(out);
+    // the blast wave breaks the lamps' glass round it (one behind a wall too: a rocket's shock is no ray)
+    const lamps = this.map.lamps || [], LR = Math.max(2.5, blockRadius * 1.3);
+    for (let i = 0; i < lamps.length; i++) {
+      if (this.lampsBroken.has(i) || !this.map.alive[lamps[i].boxId]) continue;
+      const h = lampHead(lamps[i]);
+      if ((h[0] - x) ** 2 + (h[1] - y) ** 2 + (h[2] - z) ** 2 < LR * LR) this.breakLamp(i);
+    }
     // containers: too tough to blow apart, but a blast shoves them along the ground
     const SR = boom === BOOM.GRENADE ? 6 : 9;
     for (const b of this.map.queryBoxes(x - SR, y - 4, z - SR, x + SR, y + 4, z + SR, [])) if (b.shove) this.shoveBox(b, x, z, boom);
@@ -1563,6 +1586,7 @@ export class Game {
     // Events queued since the last snapshot refer to the previous world's box and vehicle IDs.
     this.events.reset();
     this.destroyed.length = 0;
+    this.lampsBroken.clear();
     this.cratersSent = 0;
     this.projectiles.length = 0;
     this.flags = this.map.flags.map(() => ({ owner: -1, cap: 0 }));
