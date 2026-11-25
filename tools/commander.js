@@ -4,18 +4,21 @@
 // no team; the server already streams to those), draws the battlefield from the map file the server built, and redraws a
 // few times a second, rewriting only the terminal lines that changed.
 //
-//   node tools/commander.js [--host localhost:8080] [--fps 4]      (or: npm run commander)
-//   keys: t time · w weather · k kick · m map · r reset · : any command · n names · f trees · q quit
+//   node tools/commander.js [--host localhost:8080] [--fps 4] [--match <id | code>]      (or: npm run commander)
+//   keys: t time · w weather · k kick · m map · r reset · [ ] previous / next match · : any command · n names · f trees · q quit
 //   commands (sent to the server's loopback-only /api/admin, with the secret from .admin-token or ADMIN_TOKEN):
 //     time <06:30 | 21.5 | dawn | noon | dusk | night>   clock eases forward to it over 30 s
 //     weather <clear | overcast | rain | storm | dynamic>  blends in over ~30 s
 //     kick <name | #id>                                    Tab completes names
 //     map <seed | level name | next>                       m lists hand-crafted levels, Tab completes their IDs
 //     reset                                                restart the current round on the same map (asks y/n)
+//     matches · end · create [private] [maps a,b,c] [bots none|fill|N]   the server's matches (server/lobby.js): list
+//                                                          them, end the one watched (asks y/n), make one
+//   Every command goes to the match watched (--match, or [ ]; the first house match by default).
 import { liveMap, WATER_LEVEL, ROAD_HALF } from '../shared/map.js';
 import { decodeMap } from '../shared/mapfile.js';
 import { toWorldX, toWorldZ } from '../shared/frames.js';
-import { C, S, Writer, Reader, readSelf, readEnv, readWelcome, readRosterEntry, SnapshotBaselines, ackMessage, readMapOffer, mapReady, mapPath } from '../shared/protocol.js';
+import { C, S, JOIN, Writer, Reader, writeJoin, readMatch, readSelf, readEnv, readWelcome, readRosterEntry, SnapshotBaselines, ackMessage, readMapOffer, mapReady, mapPath } from '../shared/protocol.js';
 import { PROTOCOL_VERSION, CLASS_NAMES, BOT_SKILL_NAMES, botSkillName } from '../shared/constants.js';
 import { createPlayerState } from '../shared/sim.js';
 import { VT } from '../shared/vehicles.js';
@@ -26,6 +29,7 @@ import { readAdminToken } from '../server/admin-token.js';
 const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : d; };
 const HOST = arg('--host', 'localhost:8080');
 const FPS = Math.max(1, Math.min(15, Number(arg('--fps', 4))));
+const MATCH_ARG = arg('--match', null);   // a match id, or a private match's code
 const out = process.stdout;
 const LOCAL = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(HOST);
 // the admin secret's header: read each time (the server may make it after the commander starts), only ever sent to this machine
@@ -38,6 +42,7 @@ const st = {
   players: new Map(), vehicles: [], projs: [], flags: [], tickets: [0, 0], phase: 0, winner: -1, phaseTimer: 0,
   env: { time: 0, windSpeed: 0, rain: 0, cloud: 0 }, roster: new Map(), stats: null, snaps: 0, snapRate: 0, bytes: 0, kbs: 0,
   names: true, trees: true, lastSnapAt: 0,
+  matchId: MATCH_ARG && /^\d+$/.test(MATCH_ARG) ? Number(MATCH_ARG) : null, matchCode: MATCH_ARG && !/^\d+$/.test(MATCH_ARG) ? MATCH_ARG.toUpperCase() : null, match: null,
   cmd: null, msg: null, confirm: null,   // confirm: { text, body } waiting for y/n   // command line being typed; last result { text, ok, until }
 };
 
@@ -48,7 +53,7 @@ function connect() {
   try { ws = new WebSocket(`ws://${HOST}/ws`); } catch { return setTimeout(connect, 2000); }
   ws.binaryType = 'arraybuffer';
   ws.onopen = () => {
-    ws.send(new Writer(32).u8(C.HELLO).u16(PROTOCOL_VERSION).str('').str('').u8(1).bytes());
+    ws.send(writeJoin(new Writer(32).u8(C.HELLO).u16(PROTOCOL_VERSION).str('').str('').u8(1), joinFor()).bytes());
     ws.pinger = setInterval(() => { try { ws.send(new Writer(16).u8(C.PING).f64(performance.now()).u16(0).bytes()); } catch { /* closing */ } }, 2000);
   };
   const baselines = new SnapshotBaselines();
@@ -67,8 +72,25 @@ function connect() {
       onMessage(new Reader(data));
     } catch { /* skip a bad frame */ }
   };
-  ws.onclose = () => { clearInterval(ws.pinger); st.conn = 'offline — retrying'; setTimeout(connect, 2000); };
+  ws.onclose = () => { clearInterval(ws.pinger); if (ws.switching) return connect(); st.conn = 'offline — retrying'; setTimeout(connect, 2000); };
   ws.onerror = () => {};
+}
+// which match to watch: a private one by its code (the stats name it: the admin sees codes), a public one by its id
+function joinFor() {
+  if (st.matchCode) return { kind: JOIN.CODE, code: st.matchCode };
+  if (st.matchId === null) return { kind: JOIN.HOUSE };
+  const m = st.stats?.matches?.find((x) => x.id === st.matchId);
+  return m && !m.public && m.code ? { kind: JOIN.CODE, code: m.code } : { kind: JOIN.ID, id: st.matchId };
+}
+// watch another match: [ and ] step through them by id
+function switchMatch(dir) {
+  const list = (st.stats?.matches ?? []).map((m) => m.id).sort((a, b) => a - b);
+  if (list.length < 2) return say('only one match is running', false);
+  const here = list.indexOf(st.match?.id ?? st.matchId ?? list[0]);
+  st.matchId = list[(here + dir + list.length) % list.length]; st.matchCode = null;
+  st.map = null; st.roster = new Map(); st.players = new Map(); st.vehicles = []; st.conn = 'switching match';
+  pollStats();
+  if (ws) { ws.switching = true; ws.close(); }
 }
 // the map the server built (S.MAP): fetched, kept for the round, confirmed; then it streams
 let mapFile = null;
@@ -90,7 +112,8 @@ async function takeMap(sock, { hash }) {
 const self = createPlayerState();
 function onMessage(r) {
   const type = r.u8();
-  if (type === S.MAP) takeMap(ws, readMapOffer(r));
+  if (type === S.MATCH) { st.match = readMatch(r); st.matchId = st.match.id; st.matchCode = null; }
+  else if (type === S.MAP) takeMap(ws, readMapOffer(r));
   else if (type === S.WELCOME) {
     const welcome = readWelcome(r);
     st.map = liveMap(decodeMap(mapFile.bytes));
@@ -131,10 +154,11 @@ function onMessage(r) {
     st.roster = m;
   } else if (type === S.KICK) {
     st.conn = `kicked: ${r.str()}`;
+    st.matchId = null; st.matchCode = null; st.match = null;   // (that match is gone, or the code was wrong: back to the house match)
   }
 }
 async function pollStats() {
-  try { st.stats = await (await fetch(`http://${HOST}/api/stats`, { headers: adminHeaders(), redirect: 'error', signal: AbortSignal.timeout(1500) })).json(); }
+  try { st.stats = await (await fetch(`http://${HOST}/api/stats${st.matchId !== null ? `?match=${st.matchId}` : ''}`, { headers: adminHeaders(), redirect: 'error', signal: AbortSignal.timeout(1500) })).json(); }
   catch { st.stats = null; }
 }
 setInterval(() => { st.snapRate = st.snaps / 2; st.snaps = 0; st.kbs = st.bytes / 1024 / 2; st.bytes = 0; pollStats(); }, 2000);
@@ -263,7 +287,7 @@ function frame() {
   if (st.confirm) lines.push(fg(YELLOW) + '\x1b[1m ' + st.confirm.text + '\x1b[22m' + '\x1b[0m');
   else if (st.cmd !== null) lines.push(fg(YELLOW) + ' › ' + fg(TEXT) + st.cmd + '\x1b[7m \x1b[27m' + fg(DIM) + '   ' + cmdHint(st.cmd) + '\x1b[0m');
   else {   // keys first (they matter most), then the legend if there's room
-    const keys = [['t', 'time'], ['w', 'weather'], ['b', 'bots'], ['k', 'kick'], ['m', 'map'], ['r', 'reset'], [':', 'cmd'], ['n', 'names'], ['f', 'trees'], ['q', 'quit']];
+    const keys = [['t', 'time'], ['w', 'weather'], ['b', 'bots'], ['k', 'kick'], ['m', 'map'], ['r', 'reset'], ['[ ]', 'match'], [':', 'cmd'], ['n', 'names'], ['f', 'trees'], ['q', 'quit']];
     const plain = ' ' + keys.map(([a, b]) => `${a} ${b}`).join('  '), legend = '   ● soldier ✦ firing T J H vehicles × wreck';
     lines.push(' ' + keys.map(([a, b]) => fg(YELLOW) + a + fg(DIM) + ' ' + b).join('  ') + fg(DIM) + (plain.length + legend.length <= cols ? legend : '') + '\x1b[0m');
   }
@@ -274,6 +298,12 @@ function sidebar(w, maxRows) {
   const ss = st.stats, e = st.env;
   hdr(`GRIDLINE COMMANDER`);
   add(fg(DIM) + `${levelLabel(st.map.level)} · ${biome(st.map.biome).name.toLowerCase()} · ${st.conn}`);
+  const ms = ss?.matches ?? [];
+  if (st.match) add(fg(TEXT) + `match #${st.match.id} ${st.match.name}` + fg(DIM) + (st.match.house ? ' · house' : st.match.public ? ' · public' : ` · private ` + fg(YELLOW) + st.match.code));
+  if (ms.length > 1) {
+    for (const m of ms.slice(0, 6)) add((m.id === st.match?.id ? fg(YELLOW) + '▸' : fg(DIM) + ' ') + fg(TEXT) + `#${String(m.id).padEnd(3)}` + fg(DIM) + `${m.name.slice(0, 16).padEnd(17)}${m.humans}+${m.bots}/${m.maxPlayers} ${levelLabel(m.level).slice(0, 12)}${m.public ? '' : ' ' + m.code}`);
+    if (ms.length > 6) add(fg(DIM) + `+${ms.length - 6} more · [ ] to switch`);
+  }
   add();
   hdr('BATTLE');
   const T = Math.max(1, st.tickets[0] + st.tickets[1]), bw = w - 14, nb = Math.round(bw * st.tickets[0] / T);
@@ -333,7 +363,7 @@ function paint(lines, rows) {
 
 // ---------------- commands ----------------
 const hhmm = (h) => `${String(Math.floor(h)).padStart(2, '0')}:${String(Math.round((h % 1) * 60) % 60).padStart(2, '0')}`;
-const CMDS = ['time', 'weather', 'bots', 'kick', 'mute', 'team', 'teams', 'map', 'reset'], WEATHERS = ['clear', 'overcast', 'rain', 'storm', 'dynamic', 'sandstorm', 'blizzard'];   // (sandstorm / blizzard: storm, by the biome's name)
+const CMDS = ['time', 'weather', 'bots', 'kick', 'mute', 'team', 'teams', 'map', 'reset', 'matches', 'end', 'create'], WEATHERS = ['clear', 'overcast', 'rain', 'storm', 'dynamic', 'sandstorm', 'blizzard'];   // (sandstorm / blizzard: storm, by the biome's name)
 const NAMED_HOURS = { dawn: 6, morning: 8.5, noon: 12, afternoon: 15, dusk: 19, evening: 20.5, night: 23, midnight: 0 };
 function cmdHint(line) {
   const [c] = line.trim().split(/\s+/);
@@ -346,7 +376,10 @@ function cmdHint(line) {
   if (c === 'bots') return `difficulty 0-100 or ${BOT_SKILL_NAMES.map(([, n]) => n.toLowerCase()).join(' / ')}   (now ${st.stats?.botDifficulty ?? '?'}%)`;
   if (c === 'map') return 'Hand-crafted · ' + (st.stats?.authoredLevels ?? AUTHORED_LEVELS).map((l) => l.name).join(' / ') + (st.stats?.savedMaps?.length ? ` · saved ${st.stats.savedMaps.map((l) => l.key.slice(4)).join(' / ')}` : '') + `   |   seed${st.stats?.seedMax ? ` 1-${st.stats.seedMax}` : ''} or next · Tab completes`;
   if (c === 'reset') return 'start this round over on the same map, a saved one read from disk again   (asks y/n)';
-  return 'time · weather · bots · kick · mute · team · teams · map · reset';
+  if (c === 'matches') return 'list the server’s matches';
+  if (c === 'end') return 'end the match watched: everyone in it goes back to the title   (asks y/n)';
+  if (c === 'create') return '[private] [maps east-glen,18,42] [bots none | fill | 0-31]: a new match (private: its code shows here)';
+  return 'time · weather · bots · kick · mute · team · teams · map · reset · matches · end · create';
 }
 function completions(line) {
   const parts = line.split(' '), last = parts[parts.length - 1].toLowerCase();
@@ -422,12 +455,26 @@ async function runCommand(line) {
   } else if (c === 'reset') {
     st.confirm = { text: `Restart the round now on ${st.map ? levelLabel(st.map.level) : 'this map'}? Tickets, flags and destruction reset (y/n)`, body: { cmd: 'reset' } };
     return;
-  } else return say(`unknown command "${c}" — time · weather · bots · kick · mute · team · teams · map · reset`, false);
+  } else if (c === 'matches') {
+    const ms = st.stats?.matches ?? [];
+    return say(ms.map((m) => `#${m.id} ${m.name} ${m.humans}+${m.bots}/${m.maxPlayers}${m.public ? '' : ` code ${m.code}`}`).join(' · ') || 'no stats yet', true);
+  } else if (c === 'end') {
+    const m = st.match;
+    if (!m) return say('end: no match watched', false);
+    st.confirm = { text: `End match #${m.id} ${m.name} now? Everyone in it goes back to the title (y/n)`, body: { cmd: 'end' } };
+    return;
+  } else if (c === 'create') {
+    const words = rest.map((x) => x.toLowerCase()), rules = { public: !words.includes('private') };
+    const mi = words.indexOf('maps'), bi = words.indexOf('bots');
+    if (mi >= 0 && words[mi + 1]) rules.maps = words[mi + 1].split(',').filter(Boolean).map((k) => (/^\d+$/.test(k) ? Number(k) : k));
+    if (bi >= 0 && words[bi + 1]) rules.bots = /^\d+$/.test(words[bi + 1]) ? Number(words[bi + 1]) : words[bi + 1];
+    body = { cmd: 'create', rules };
+  } else return say(`unknown command "${c}" — time · weather · bots · kick · mute · team · teams · map · reset · matches · end · create`, false);
   return send(body);
 }
 async function send(body) {
   try {
-    const r = await fetch(`http://${HOST}/api/admin`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...adminHeaders() }, redirect: 'error', body: JSON.stringify(body), signal: AbortSignal.timeout(2000) });
+    const r = await fetch(`http://${HOST}/api/admin`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...adminHeaders() }, redirect: 'error', body: JSON.stringify({ ...body, ...(st.match ? { match: st.match.id } : {}) }), signal: AbortSignal.timeout(body.cmd === 'create' ? 30000 : 2000) });
     const j = await r.json().catch(() => ({ ok: false, error: r.status === 404 ? 'refused: localhost only, and the admin secret must match (.admin-token or ADMIN_TOKEN)' : `HTTP ${r.status}` }));
     say(j.ok ? j.msg : j.error, j.ok);
     pollStats();
@@ -458,6 +505,8 @@ if (process.stdin.isTTY) {
     if (c === 'b') st.cmd = 'bots ';
     if (c === 'm') st.cmd = 'map ';
     if (c === 'r') runCommand('reset');
+    if (c === '[') switchMatch(-1);
+    if (c === ']') switchMatch(1);
     if (c === ':' || c === '\r') st.cmd = '';
     frame();
   });

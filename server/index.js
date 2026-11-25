@@ -39,11 +39,9 @@ const DEFAULT_ROTATION = ['east-glen', 18, 42, 99, 20];
 const defaultRotation = env.SEED || env.SEEDS || env.LEVEL || env.LEVELS ? null : DEFAULT_ROTATION;
 
 const mapsDir = env.MAPS_DIR || MAPS_DIR;   // saved maps (maps/<slug>.glmap): the rotation's, and any the commander picks
-// the matches this server runs (server/lobby.js). The house match comes from the env vars, is built here before the
-// server listens, and is the battle the admin routes, the commander and /api/status speak of (`game` below).
-const lobby = new Lobby({ log });
-const game = (() => { try { return new Game({
-  maps: lobby.maps,
+// the matches this server runs (server/lobby.js). House matches come from the env vars; the first is built here before
+// the server listens and is the battle /api/status speaks of, and the admin routes' when they name no match (`game`).
+const houseOptions = (() => { try { return {
   seed: Number(env.SEED || 1337),   // the first battlefield (1337: above SEED_MAX, kept by KEPT_SEEDS in game.js)
   seedMax: Number(env.SEED_MAX ?? 100),   // generated maps: seeds 1..SEED_MAX (0: any)
   // the rotation: SEEDS, or (with no SEED / LEVEL(S) to start from either) the default round of landscapes
@@ -60,7 +58,11 @@ const game = (() => { try { return new Game({
   weather: env.WEATHER || 'dynamic',
   botDifficulty: Number(env.BOT_DIFFICULTY ?? 25) / 100,
   log,
-}); } catch (e) { console.error(`gridline: ${e.message}`); process.exit(1); } })();   // (a seed above SEED_MAX, an unknown level)
+}; } catch (e) { console.error(`gridline: ${e.message}`); process.exit(1); } })();
+const cap = (name) => (env[name] !== undefined && Number.isFinite(Number(env[name])) ? Number(env[name]) : undefined);
+const caps = Object.fromEntries(Object.entries({ matches: cap('MAX_MATCHES'), humans: cap('MAX_HUMANS'), bots: cap('MAX_BOTS') }).filter(([, v]) => v !== undefined));
+const lobby = new Lobby({ log, caps, house: houseOptions });
+const game = (() => { try { return new Game({ ...houseOptions, maps: lobby.maps }); } catch (e) { console.error(`gridline: ${e.message}`); process.exit(1); } })();   // (a seed above SEED_MAX, an unknown level)
 lobby.add(game, { house: true });
 
 const admin = (() => { try { return { header: 'x-gridline-admin', token: ensureAdminToken({ env, log }) }; } catch (e) { console.error(`gridline: ${e.message}`); process.exit(1); } })();
@@ -89,7 +91,23 @@ const telemetry = createTelemetry({
   ipOf: (req) => (TRUST_PROXY && String(req.headers['x-forwarded-for'] || '').split(',')[0].trim()) || req.socket.remoteAddress || '',
 });
 
+// admin commands (tools/commander.js): to a match (c.match: its id; the first house match without one), or about
+// the matches themselves
 function adminCommand(c) {
+  if (c.cmd === 'matches') return { ok: true, matches: [...lobby.matches.values()].map((m) => lobby.summary(m, true)) };
+  if (c.cmd === 'create') {   // a player-made match's rules (server/rules.js), outside the per-address limits; nobody owns it
+    return lobby.createFromRules(c.rules ?? {}).then((r) => (r.ok ? { ok: true, msg: `match #${r.match.id} made${r.match.code ? ` · code ${r.match.code}` : ' · public'}`, id: r.match.id, code: r.match.code } : r));
+  }
+  const m = c.match == null || c.match === '' ? lobby.house : lobby.matches.get(Number(c.match));
+  if (!m) return { ok: false, error: `no match #${c.match}` };
+  if (c.cmd === 'end') {
+    if (m === lobby.house) return { ok: false, error: 'the first house match keeps running (reset or map instead)' };
+    lobby.end(m, c.reason ? String(c.reason).slice(0, 80) : 'The match was ended by the server admin');
+    return { ok: true, msg: `match #${m.id} ended` };
+  }
+  return matchCommand(m.game, c);
+}
+function matchCommand(game, c) {
   if (c.cmd === 'time') {
     const h = Number(c.hour);
     if (!Number.isFinite(h) || h < 0 || h >= 24) return { ok: false, error: 'hour must be 0-24' };
@@ -159,8 +177,10 @@ function handleRequest(req, res) {
   // live server stats for tools/commander.js: loopback and the admin secret
   if (pathname === '/api/stats') {
     if (!fromLocalTool(req, admin)) { res.writeHead(404); return res.end(); }
-    const m = process.memoryUsage();
-    return sendJson(res, 200, { ...game.info(), ...loop.live(), matches: lobby.matches.size, sockets: sockets.count(), viewers: game.spectators.size,
+    const id = new URL(req.url, 'http://x').searchParams.get('match'), match = id ? lobby.matches.get(Number(id)) : lobby.house;
+    if (!match) return sendJson(res, 404, { error: `no match #${id}` });
+    const game = match.game, m = process.memoryUsage();
+    return sendJson(res, 200, { ...game.info(), ...loop.live(), match: lobby.summary(match, true), matches: [...lobby.matches.values()].map((x) => lobby.summary(x, true)), lobbyHumans: lobby.humans(), sockets: sockets.count(), viewers: game.spectators.size,
       rssMB: Math.round(m.rss / 1048576), heapMB: Math.round(m.heapUsed / 1048576), seeds: game.seeds, nextSeed: game.levelInfo(game.nextLevel).seed,
       levels: game.levels, nextLevel: game.nextLevel, authoredLevels: AUTHORED_LEVELS.map(({ key, name }) => ({ key, name })), savedMaps: [...new Map([...game.savedMaps.values(), ...savedMapsIn(mapsDir)].map(({ key, name }) => [key, { key, name }])).values()],
       spawnDeaths: [...game.spawnDeaths.values()], lastRound: game.lastRound ?? null, botDifficulty: Math.round(game.botDifficulty * 100), seedMax: game.seedMax, muted: [...game.players.values()].filter((p) => p.muted).map((p) => p.id), protocol: game.info().version, env: game.env.admin(), lan: HOST === '127.0.0.1' || HOST === 'localhost' ? [] : lanAddresses(PORT) });
@@ -169,6 +189,7 @@ function handleRequest(req, res) {
   if (pathname === '/api/admin') return adminRoute(req, res, { ...admin, handle: adminCommand });
   if (pathname === '/api/telemetry') return telemetry.route(req, res);
   if (pathname === '/api/status') return sendJson(res, 200, game.info(), SECURITY_HEADERS);
+  if (pathname === '/api/matches') return sendJson(res, 200, { matches: lobby.list() }, SECURITY_HEADERS);   // the public ones, for the title's list (no codes)
   if (pathname.startsWith('/maps/')) return lobby.maps.serve(req, res, pathname, SECURITY_HEADERS);   // the map it built (server/maps.js)
   statics.serve(req, res, pathname);
 }

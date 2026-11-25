@@ -4,7 +4,7 @@
 // The map handshake is here too: the server names the map it built (S.MAP), this downloads that file (or has it
 // already) and confirms (C.MAP), and only then come WELCOME and the world. The client never generates the map.
 import { Connection } from '/fieldkit/client/connection.js';
-import { C, S, Writer, writeInput, readWelcome, ackMessage, readMapOffer, mapReady, mapPath } from '/shared/protocol.js';
+import { C, S, Writer, writeInput, writeJoin, readMatch, readWelcome, ackMessage, readMapOffer, mapReady, mapPath } from '/shared/protocol.js';
 import { PROTOCOL_VERSION, TICK_RATE, SNAPSHOT_EVERY } from '/shared/constants.js';
 
 const KEEP_MAPS = 2;       // files kept in memory: the title screen's is the join's, a round restarts on the same one
@@ -22,10 +22,12 @@ export class Net extends Connection {
     this.downloads = new Map();    // hash -> the download under way (the title screen's and the join's are one)
     this.offer = null;             // the map the server named last
     this.loading = false;          // between S.MAP and WELCOME: the world stands still
+    this.join = null;              // which match to join (shared/protocol.js JOIN; null: the house match)
+    this.match = null;             // the match the server put us in (S.MATCH)
   }
 
   // ---- the engine's hooks: Gridline's message formats
-  hello() { return new Writer(64).u8(C.HELLO).u16(PROTOCOL_VERSION).str(this.spectate ? '' : this.token).str(this.name).u8(this.spectate ? 1 : 0).bytes(); }
+  hello() { return writeJoin(new Writer(1200).u8(C.HELLO).u16(PROTOCOL_VERSION).str(this.spectate ? '' : this.token).str(this.name).u8(this.spectate ? 1 : 0), this.join).bytes(); }
   readWelcome(r) {
     this.loading = false;
     const { hash } = this.offer;
@@ -35,6 +37,7 @@ export class Net extends Connection {
   pingMessage() { return new Writer(16).u8(C.PING).f64(performance.now()).u16(Math.round(this.rtt)).bytes(); }
   message(type, r) {
     switch (type) {
+      case S.MATCH: this.match = readMatch(r); this.h.match?.(this.match); break;
       case S.MAP: this.takeMap(readMapOffer(r)); break;
       case S.EVENTS: this.h.events(r); break;
       case S.CALLOUT:

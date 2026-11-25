@@ -12,7 +12,7 @@ import {
   VT, VW, VDEF, createVehicle, stepVehicle, gondolaCycle, gondolaPlace, stepSeat, newVehEvent, seatWorld, seatMuzzle, seatAim, shotSpread,
   rayVehicle, distToVehicle, toWorld, writeVehFull, heliPush, boatSolid, parkedPush, isParked, wirePose,
 } from '../shared/vehicles.js';
-import { C, S, E, HIT, Writer, Reader, readInput, writeSelf, writeEnv } from '../shared/protocol.js';
+import { C, S, E, HIT, Writer, Reader, readInput, readHello, writeSelf, writeEnv } from '../shared/protocol.js';
 import { clamp, dirFromAngles, wrapAngle, mulberry32 } from '../fieldkit/core/math.js';
 import { EventQueue, SnapshotSession, createNetStats } from '../fieldkit/server/session.js';
 import { BotBrain } from './bots.js';
@@ -69,7 +69,7 @@ const VT_KEY = Object.fromEntries(Object.entries(VT).map(([name, type]) => [type
 const VMASS = [VT.TANK, VT.JEEP, VT.HELI, VT.GONDOLA, VT.BOAT].reduce((m, t) => { m[t] = t === VT.TANK ? 6 : t === VT.JEEP ? 1 : 2; return m; }, []);   // relative mass for shoving
 
 export class Game {
-  constructor({ seed = 1337, seeds = null, level, levels, mapRotation = false, maxPlayers = MAX_PLAYERS, bots = 12, botFill = false, log = console.log, dayMinutes = 24, startHour = 15.5, weather = 'dynamic', botDifficulty = 0.25, seedMax = 0, savedMaps = new Map(), maps = null } = {}) {
+  constructor({ seed = 1337, seeds = null, level, levels, mapRotation = false, maxPlayers = MAX_PLAYERS, bots = 12, botFill = false, log = console.log, dayMinutes = 24, startHour = 15.5, weather = 'dynamic', botDifficulty = 0.25, seedMax = 0, savedMaps = new Map(), maps = null, botsFixed = false } = {}) {
     // seedMax (SEED_MAX on the server: 100 unless set): generated maps are seeds 1..seedMax, so the pool of
     // battlefields stays one that can be known and looked after; 0 = any seed. The rotation the server makes up for
     // itself stays inside it, and a seed above it is refused (the start, SEEDS / LEVELS, the commander's map command).
@@ -86,6 +86,7 @@ export class Game {
     this.mapRotation = mapRotation;
     this.maxPlayers = Math.min(maxPlayers, MAX_PLAYERS);
     this.botsBase = bots; this.botFill = botFill;
+    this.botsFixed = botsFixed;   // a match's own bot count (server/rules.js): that many bots whoever joins, until the match is full
     this.botDifficulty = Math.max(0, Math.min(1, botDifficulty));
     this.log = log;
     this.maps = maps || new MapFiles();   // what this server built, as the clients get it (server/maps.js; one store for every match: server/lobby.js)
@@ -234,7 +235,7 @@ export class Game {
   balanceBots() {
     const humans = this.humans();
     let bots = [...this.players.values()].filter((p) => p.bot);
-    const want = Math.max(0, Math.min(this.botTarget - humans, this.maxPlayers - humans));
+    const want = Math.max(0, Math.min(this.botsFixed ? this.botTarget : this.botTarget - humans, this.maxPlayers - humans));
     while (bots.length > want) {
       const c = this.teamCounts();
       const team = c[0] > c[1] ? 0 : 1;
@@ -261,9 +262,11 @@ export class Game {
   }
 
   // ---------------- connection protocol ----------------
-  handleConnection(ws, ip) {
+  // A socket for this match. hello: its C.HELLO already read (server/lobby.js read it to choose the match); without
+  // one, the socket's first message must be it (tests and tools that talk to a Game directly).
+  handleConnection(ws, ip, hello = null) {
     let player = null;
-    const helloTimer = setTimeout(() => { if (!player) ws.close(4000, 'handshake timeout'); }, 5000);
+    const helloTimer = hello ? null : setTimeout(() => { if (!player) ws.close(4000, 'handshake timeout'); }, 5000);
     let flooded = false;
     ws.on('message', (data, binary) => {
       if (!binary) return ws.close(1003, 'binary only');
@@ -272,9 +275,9 @@ export class Game {
         const type = r.u8();
         if (!player) {
           if (type !== C.HELLO) return ws.close(4001, 'expected hello');
-          const ver = r.u16(), token = r.str(), rawName = r.str(), flags = r.left ? r.u8() : 0;
-          if (ver !== PROTOCOL_VERSION) { this.sendKick(ws, 'Client out of date — reload the page'); return; }
-          player = flags & 1 ? this.attachSpectator(ws, ip) : this.attach(ws, token, rawName, ip);
+          const h = readHello(r);
+          if (h.version !== PROTOCOL_VERSION) { this.sendKick(ws, 'Client out of date — reload the page'); return; }
+          player = this.admit(ws, ip, h);
           clearTimeout(helloTimer);
           return;
         }
@@ -300,6 +303,14 @@ export class Game {
         this.log(`[net] ${player.name} disconnected (grace period)`);
       }
     });
+    if (hello) player = this.admit(ws, ip, hello);
+  }
+  admit(ws, ip, hello) { return hello.flags & 1 ? this.attachSpectator(ws, ip) : this.attach(ws, hello.token, hello.name, ip); }
+  // the human this resume token belongs to, if they're in this match (server/lobby.js: a reload lands back in it)
+  hasToken(token) {
+    if (!token) return false;
+    for (const q of this.players.values()) if (!q.bot && q.token === token) return true;
+    return false;
   }
 
   // Admin (tools/commander.js): remove a player. A human gets a message and lands back on the title screen (they can
@@ -1729,6 +1740,6 @@ export class Game {
   }
 }
 
-function sanitizeName(n) {
+export function sanitizeName(n) {
   return String(n || '').replace(/[^\p{L}\p{N} _\-.\[\]]/gu, '').trim().slice(0, 16);
 }

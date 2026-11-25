@@ -28,14 +28,14 @@ export function fromLocalTool(req, { header, token }) {
 }
 
 // An admin command endpoint for local tools: POST only, fromLocalTool only.
-// handle(command) returns { ok, ... }; a thrown error becomes { ok: false, error }. Anything else gets a bare 404.
+// handle(command) returns { ok, ... } (or a promise of it); a thrown error becomes { ok: false, error }. Anything else gets a bare 404.
 export function adminRoute(req, res, { header, token, handle }) {
   if (req.method !== 'POST' || !fromLocalTool(req, { header, token })) { res.writeHead(404); return res.end(); }
   let body = '';
   req.on('data', (d) => { body += d; if (body.length > 4096) req.destroy(); });
-  req.on('end', () => {
+  req.on('end', async () => {   // (handle may return a promise)
     let out;
-    try { out = handle(JSON.parse(body || '{}')); } catch (e) { out = { ok: false, error: String(e.message || e) }; }
+    try { out = await handle(JSON.parse(body || '{}')); } catch (e) { out = { ok: false, error: String(e.message || e) }; }
     sendJson(res, out.ok ? 200 : 400, out);
   });
 }

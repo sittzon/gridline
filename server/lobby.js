@@ -2,47 +2,136 @@
 // players, bots, events, chat and rosters are its alone, and nothing on the wire names a match once a client is in
 // one. What they share lives here: one store of map files (server/maps.js: the /maps/ route serves any match's file,
 // and a level two matches play is built once), the fixed-step loop (update: every match, each on its own so one
-// match's error doesn't stop the others) and the sockets (handleConnection).
+// match's error doesn't stop the others) and the sockets (handleConnection reads C.HELLO and puts the socket in the
+// match it asks for: shared/protocol.js JOIN).
 //
-// The house match is the server's own: started from the env vars, owned by nobody and never ended here, so there is
-// always one battle to join. Until matches can be created (the plan's step 2), it is the only one, and every
-// connection goes to it.
+// House matches are the server's own: made from the env vars, owned by nobody, always public. The first is never
+// ended, and another is started whenever every house match is full, so there is always an open public battle; one
+// beyond the first ends once it has had no humans for a while. Player-made matches (JOIN.CREATE, server/rules.js) are
+// public or private (joined with a 4-character code, never listed) and end once nobody has been in them for a while.
+//
+// Limits (caps): matches running, humans across all matches, the bots every match wants added up, map builds under
+// way at once; per address, one player-made match open and a few made in a while, and a few wrong codes a minute.
+import { randomInt } from 'node:crypto';
 import { MapFiles } from './maps.js';
-import { Game } from './game.js';
+import { Game, sanitizeName } from './game.js';
+import { parseRules, gameOptions, rulesBots } from './rules.js';
+import { C, S, Writer, Reader, readHello, JOIN, MATCH_FLAG } from '../shared/protocol.js';
+import { PROTOCOL_VERSION } from '../shared/constants.js';
 import { levelDefinition, parseLevelKey, isSavedMap } from '../shared/levels.js';
 
 const FAULTS = { limit: 5, window: 10000 };   // a (non-house) match whose update throws this often in this many ms is ended
+export const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';   // no 0/O, 1/I/L: read out and typed without mistakes
+export const DEFAULT_CAPS = {
+  matches: 8,          // matches running, house matches included
+  humans: 128,         // humans across every match
+  bots: 128,           // what every match's bot target adds up to (bots are the server's CPU)
+  builds: 2,           // matches being made (a map build each) at once
+  emptyMs: 120000,     // a player-made match (or a house match beyond the first) with no humans this long ends
+  perIp: 1,            // player-made matches open per address
+  createsPerIp: 3, createWindow: 600000,   // matches made per address in this many ms
+  codeFails: 10, codeWindow: 60000, codeBlock: 600000,   // wrong codes per address a minute, then refused this long
+};
+const SWEEP_TICKS = 60;
 
 export class Lobby {
-  constructor({ maps = new MapFiles(), log = console.log } = {}) {
+  constructor({ maps = new MapFiles(), log = console.log, caps = {}, house = null } = {}) {
     this.maps = maps;
     this.log = log;
-    this.matches = new Map();   // id -> { id, game, house, created, faults }
+    this.caps = { ...DEFAULT_CAPS, ...caps };
+    this.houseOptions = house;   // the Game options a house match is made from (another is started when they're full)
+    this.matches = new Map();    // id -> match (see add)
     this.nextId = 1;
-    this.bytesEnded = 0;   // what ended matches sent, so the total never goes back
+    this.bytesEnded = 0;         // what ended matches sent, so the total never goes back
+    this.building = 0;           // matches being made
+    this.houseStarting = false;
+    this.ticks = 0;
+    this.created = new Map();    // address -> times it made a match
+    this.codeFails = new Map();  // address -> times of wrong codes; blocked: address -> until
+    this.blocked = new Map();
   }
 
   // a running Game as a match of this lobby (it must use the lobby's map store)
-  add(game, { house = false } = {}) {
+  add(game, { house = false, isPublic = true, code = null, rules = null, name = null, ip = null } = {}) {
     if (game.maps !== this.maps) throw new Error('a match plays from the lobby’s map store');
-    const match = { id: this.nextId++, game, house, created: Date.now(), faults: [] };
-    this.matches.set(match.id, match);
+    const id = this.nextId++;
+    if (!isPublic && !code) code = this.newCode();
+    const houses = [...this.matches.values()].filter((m) => m.house).length;
+    const match = {
+      id, game, house, public: house || isPublic, code: house || isPublic ? null : code, rules,
+      name: name || (house ? (houses ? `Open battle ${houses + 1}` : 'Open battle') : `Match ${id}`),
+      ip, created: Date.now(), faults: [], emptySince: 0,
+    };
+    this.matches.set(id, match);
     return match;
   }
 
   // a new match: its first map built in a worker first, so starting it doesn't stall the matches already playing
   // (the Game constructor then only decodes it). options are the Game constructor's.
-  async create(options = {}, { house = false } = {}) {
+  async create(options = {}, meta = {}) {
     const first = options.level ?? options.levels?.[0] ?? options.seed ?? 1337;
     if (!isSavedMap(parseLevelKey(first))) {   // (a saved map is a file already: nothing to build)
       let level = null;
       try { level = levelDefinition(first); } catch { /* the constructor says what's wrong with it */ }
       if (level) await this.maps.prepare(level);
     }
-    return this.add(new Game({ ...options, log: options.log ?? this.log, maps: this.maps }), { house });
+    return this.add(new Game({ ...options, log: options.log ?? this.log, maps: this.maps }), meta);
+  }
+
+  // a player-made match from its rules (JSON text, or an object from the admin route). ip: who asked (null: the
+  // admin, outside the per-address limits). -> { ok, match } | { ok: false, error }
+  async createFromRules(text, { ip = null, name = '' } = {}) {
+    const house = this.house;
+    if (!house) return { ok: false, error: 'The server has no battle running' };
+    const parsed = parseRules(text, this.levelView());
+    if (!parsed.ok) return parsed;
+    const r = parsed.rules, now = Date.now(), c = this.caps;
+    if (this.matches.size + this.building >= c.matches) return { ok: false, error: 'The server runs as many matches as it can: join one' };
+    if (this.building >= c.builds) return { ok: false, error: 'The server is busy making matches: try again in a moment' };
+    if (this.botsWanted() + rulesBots(r) > c.bots) return { ok: false, error: 'Too many bots on the server: try fewer, or none' };
+    if (ip !== null) {
+      if ([...this.matches.values()].filter((m) => m.ip === ip).length >= c.perIp) return { ok: false, error: 'You already have a match open' };
+      const times = (this.created.get(ip) || []).filter((t) => now - t < c.createWindow);
+      if (times.length >= c.createsPerIp) return { ok: false, error: 'Too many matches made: try again later' };
+      times.push(now); this.created.set(ip, times);
+    }
+    const who = sanitizeName(name);
+    this.building++;
+    try {
+      const base = this.houseOptions ?? { seedMax: house.game.seedMax, savedMaps: house.game.savedMaps, dayMinutes: 24, startHour: 15.5 };
+      const match = await this.create(gameOptions(r, base), {
+        isPublic: r.public, rules: r, ip, name: who ? `${who}’s match` : null,
+      });
+      this.log(`[lobby] match #${match.id} made${ip ? ` by ${who || 'Soldier'} (${ip})` : ' by the admin'}: ${match.public ? 'public' : 'private'}, ${r.levels.length} map${r.levels.length > 1 ? 's' : ''}, bots ${r.bots}`);
+      return { ok: true, match };
+    } catch (e) {
+      return { ok: false, error: `Match not made: ${e.message}` };
+    } finally { this.building--; }
+  }
+
+  // what this server plays, as the house match knows it (seed ceiling, saved maps): for checking rules
+  levelView() {
+    const g = this.house.game;
+    return { allowed: (k) => g.levelAllowed(k), info: (k) => g.levelInfo(k), seedMax: g.seedMax, saved: [...g.savedMaps.keys()] };
   }
 
   get house() { for (const m of this.matches.values()) if (m.house) return m; return null; }
+  byCode(code) { for (const m of this.matches.values()) if (m.code === code) return m; return null; }
+  newCode() {
+    for (;;) {
+      let code = '';
+      for (let i = 0; i < 4; i++) code += CODE_CHARS[randomInt(CODE_CHARS.length)];
+      if (!this.byCode(code)) return code;
+    }
+  }
+  humans() { let n = 0; for (const m of this.matches.values()) n += m.game.humans(); return n; }
+  botsWanted() { let n = 0; for (const m of this.matches.values()) n += m.game.botTarget ?? 0; return n; }
+  // the house match a new player goes to: the first with room
+  openHouse() {
+    let first = null;
+    for (const m of this.matches.values()) if (m.house) { first ??= m; if (m.game.humans() < m.game.maxPlayers) return m; }
+    return first;
+  }
 
   // end a match: its players and viewers get the reason and go back to the title
   end(match, reason) {
@@ -65,14 +154,119 @@ export class Lobby {
         if (match.faults.push(now) >= FAULTS.limit) this.end(match, 'The match stopped on a server error');
       }
     }
+    if (++this.ticks % SWEEP_TICKS === 0) this.sweep();
   }
 
-  // a new socket: for now always the house match (joining a match by id or code comes with HELLO's new field)
-  handleConnection(ws, ip) {
-    const match = this.house;
-    if (!match) { try { ws.close(1013, 'no match'); } catch { /* ignore */ } return; }
-    match.game.handleConnection(ws, ip);
+  // once a second: empty matches end, and a house match is started when every one is full
+  sweep(now = Date.now()) {
+    const first = this.house;
+    for (const m of [...this.matches.values()]) {
+      if (m === first) continue;
+      if (m.game.humans() > 0) { m.emptySince = 0; continue; }
+      m.emptySince ||= now;
+      if (now - m.emptySince >= this.caps.emptyMs) this.end(m, 'The match ended: nobody was left in it');
+    }
+    for (const [ip, until] of this.blocked) if (until <= now) this.blocked.delete(ip);
+    for (const [ip, t] of this.codeFails) if (!t.some((x) => now - x < this.caps.codeWindow)) this.codeFails.delete(ip);
+    for (const [ip, t] of this.created) if (!t.some((x) => now - x < this.caps.createWindow)) this.created.delete(ip);
+    this.ensureHouse();
   }
+  ensureHouse() {
+    if (!this.houseOptions || this.houseStarting) return;
+    const houses = [...this.matches.values()].filter((m) => m.house);
+    if (houses.some((m) => m.game.humans() < m.game.maxPlayers)) return;
+    if (this.matches.size + this.building >= this.caps.matches) return;
+    this.houseStarting = true;
+    this.create({ ...this.houseOptions }, { house: true })
+      .then((m) => this.log(`[lobby] house match #${m.id} started: the others are full`))
+      .catch((e) => this.log(`[lobby] house match not started: ${e.message}`))
+      .finally(() => { this.houseStarting = false; });
+  }
+
+  // ---------------- sockets ----------------
+  // A new socket: its C.HELLO says which match (shared/protocol.js JOIN); a resume token finds the match its player
+  // is in. Anything before the hello but a hello closes it, as a Game did.
+  handleConnection(ws, ip) {
+    let done = false;
+    const timer = setTimeout(() => { if (!done) ws.close(4000, 'handshake timeout'); }, 5000);
+    const first = (data, binary) => {
+      if (done) return;
+      done = true; clearTimeout(timer);
+      ws.off('message', first);
+      if (!binary) return ws.close(1003, 'binary only');
+      let hello;
+      try {
+        const r = new Reader(data);
+        if (r.u8() !== C.HELLO) return ws.close(4001, 'expected hello');
+        hello = readHello(r);
+      } catch (e) { this.log(`[net] bad hello from ${ip}: ${e.message}`); return ws.close(4002, 'bad message'); }
+      this.route(ws, ip, hello).catch((e) => { this.log(`[lobby] join failed (${ip}): ${e.message}`); this.kick(ws, 'Could not join the match'); });
+    };
+    ws.on('message', first);
+    ws.on('close', () => clearTimeout(timer));
+  }
+
+  async route(ws, ip, h) {
+    if (h.version !== PROTOCOL_VERSION) return this.kick(ws, 'Client out of date — reload the page');
+    const viewer = !!(h.flags & 1), { join } = h;
+    let match = null, creator = false;
+    // a reload or a dropped connection: back to the match the player is in (unless they asked for another)
+    if (!viewer && h.token) for (const m of this.matches.values()) if (m.game.hasToken(h.token)) { match = m; break; }
+    const named = join.kind === JOIN.ID ? this.matches.get(join.id) : join.kind === JOIN.CODE ? 'code' : null;
+    if (match && (join.kind === JOIN.CREATE || (named && named !== match && !(named === 'code' && match.code === normCode(join.code))))) match = null;
+    const resume = !!match;
+    if (!match) {
+      if (join.kind === JOIN.HOUSE) match = this.openHouse();
+      else if (join.kind === JOIN.ID) {
+        match = this.matches.get(join.id);
+        if (!match || !match.public) return this.kick(ws, 'That match is over');
+      } else if (join.kind === JOIN.CODE) {
+        if (this.blocked.has(ip)) return this.kick(ws, 'Too many wrong codes: try again later');
+        match = this.byCode(normCode(join.code));
+        if (!match) { this.wrongCode(ip); return this.kick(ws, 'No match with that code'); }
+      } else if (join.kind === JOIN.CREATE) {
+        if (viewer) return this.kick(ws, 'Viewers can’t make a match');
+        if (this.humans() >= this.caps.humans) return this.kick(ws, 'Server is full');
+        const made = await this.createFromRules(join.rules, { ip, name: h.name });
+        if (!made.ok) return this.kick(ws, made.error);
+        if (!ws.open) return;   // gone while it was made: the empty match ends by itself
+        match = made.match; creator = true;
+      }
+    }
+    if (!match) return this.kick(ws, 'No battle is running');
+    if (!viewer && !resume && this.humans() >= this.caps.humans) return this.kick(ws, 'Server is full');
+    this.enter(match, ws, ip, h, creator);
+  }
+
+  enter(match, ws, ip, hello, creator = false) {
+    const flags = (match.public ? MATCH_FLAG.PUBLIC : 0) | (match.house ? MATCH_FLAG.HOUSE : 0) | (creator ? MATCH_FLAG.CREATOR : 0);
+    ws.send(new Writer(64).u8(S.MATCH).u16(match.id).u8(flags).str(match.code ?? '').str(match.name).bytes());
+    match.game.handleConnection(ws, ip, hello);
+  }
+
+  wrongCode(ip) {
+    const now = Date.now(), t = (this.codeFails.get(ip) || []).filter((x) => now - x < this.caps.codeWindow);
+    t.push(now); this.codeFails.set(ip, t);
+    if (t.length >= this.caps.codeFails) { this.blocked.set(ip, now + this.caps.codeBlock); this.log(`[lobby] ${ip}: too many wrong codes, refused for a while`); }
+  }
+
+  kick(ws, reason) {
+    try { ws.send(new Writer(64).u8(S.KICK).str(reason).bytes()); } catch { /* socket gone */ }
+    setTimeout(() => { try { ws.close(4003, 'kicked'); } catch { /* ignore */ } }, 50);
+  }
+
+  // ---------------- views ----------------
+  // a match as the title's list shows it (secret: with its code, for the admin only)
+  summary(m, secret = false) {
+    const g = m.game, info = g.info();
+    return {
+      id: m.id, name: m.name, public: m.public, house: m.house, ...(secret ? { code: m.code, ip: m.ip } : {}),
+      level: info.level, mapName: info.mapName, biome: info.biome, round: info.round, phase: g.phase, tickets: info.tickets,
+      roundsToWin: m.rules?.roundsToWin ?? null, humans: info.humans, players: info.players, bots: info.players - info.humans, maxPlayers: g.maxPlayers,
+      time: info.time, rain: info.rain, cloud: info.cloud, created: m.created,
+    };
+  }
+  list() { return [...this.matches.values()].filter((m) => m.public).map((m) => this.summary(m)); }
 
   // everyone, every match: a server shutting down
   closeAll(reason) { for (const m of [...this.matches.values()]) { this.matches.delete(m.id); m.game.close(reason); } }
@@ -80,3 +274,5 @@ export class Lobby {
   // bytes sent by every match so far (the loop's out KB/s)
   bytesTotal() { let n = this.bytesEnded; for (const m of this.matches.values()) n += m.game.stats.bytesTotal; return n; }
 }
+
+const normCode = (s) => String(s ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);

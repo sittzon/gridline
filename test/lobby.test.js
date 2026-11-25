@@ -6,7 +6,8 @@ import { EventEmitter } from 'node:events';
 import { Lobby } from '../server/lobby.js';
 import { Game } from '../server/game.js';
 import { MapFiles } from '../server/maps.js';
-import { C, S, Writer, Reader, mapReady } from '../shared/protocol.js';
+import { C, S, JOIN, Writer, Reader, writeJoin, readMatch, mapReady } from '../shared/protocol.js';
+import { parseRules } from '../server/rules.js';
 import { PROTOCOL_VERSION } from '../shared/constants.js';
 
 const quiet = () => {};
@@ -20,6 +21,21 @@ class FakeWS extends EventEmitter {
   last(type) { const u = this.got.filter((m) => m[0] === type).at(-1); if (!u) return null; const r = new Reader(u); r.u8(); return r; }
 }
 const hello = (name) => new Writer().u8(C.HELLO).u16(PROTOCOL_VERSION).str('').str(name).u8(name ? 0 : 1).bytes();
+const helloJoin = (name, join, token = '') => writeJoin(new Writer().u8(C.HELLO).u16(PROTOCOL_VERSION).str(token).str(name).u8(name ? 0 : 1), join).bytes();
+const until = async (ok, ms = 20000) => { const t = Date.now(); while (!ok()) { if (Date.now() - t > ms) throw new Error('timed out'); await new Promise((r) => setTimeout(r, 10)); } };
+function server(caps = {}) {
+  const lobby = new Lobby({ log: quiet, caps });
+  lobby.add(new Game({ seed: 7, bots: 0, maps: lobby.maps, seedMax: 100, log: quiet }), { house: true });
+  return lobby;
+}
+function connect(lobby, name, join, ip = 'a', token = '') {
+  const ws = new FakeWS();
+  lobby.handleConnection(ws, ip);
+  ws.recv(helloJoin(name, join, token));
+  return ws;
+}
+const settled = (ws) => until(() => ws.last(S.MATCH) || ws.last(S.KICK));
+const kickOf = (ws) => ws.last(S.KICK)?.str() ?? null;
 
 test('lobby: every socket goes to the house match', () => {
   const lobby = new Lobby({ log: quiet });
@@ -81,4 +97,99 @@ test('lobby: a failing match is ended alone; the house match keeps going', () =>
   house.game.update = () => { throw new Error('boom'); };
   for (let i = 0; i < 10; i++) lobby.update();
   assert.ok(lobby.matches.has(house.id), 'the house match is never ended for it');
+});
+
+test('rules: a closed schema, only maps this server plays', () => {
+  const lobby = server(), view = lobby.levelView();
+  assert.equal(parseRules('{"colour":"red"}', view).ok, false, 'unknown settings refused');
+  assert.equal(parseRules('{"maps":[101]}', view).ok, false, 'a seed above SEED_MAX');
+  assert.equal(parseRules('{"maps":["map:nowhere"]}', view).ok, false, 'a saved map the server hasn’t loaded');
+  assert.equal(parseRules('{"bots":40}', view).ok, false);
+  assert.equal(parseRules('x'.repeat(2000), view).ok, false, 'too long');
+  const r = parseRules('{"maps":["east-glen",18],"bots":6,"public":false}', view);
+  assert.ok(r.ok); assert.deepEqual(r.rules.levels, ['east-glen', 18]);
+  const random = parseRules('{}', view).rules;
+  assert.ok(random.levels.length > 1 && random.levels.every((k) => view.allowed(k)), 'a random rotation within what’s allowed');
+});
+
+test('lobby: a private match is made over the socket and joined with its code; it isn’t listed', async () => {
+  const lobby = server();
+  const a = connect(lobby, 'Ann', { kind: JOIN.CREATE, rules: JSON.stringify({ public: false, maps: [9], bots: 2 }) });
+  await settled(a);
+  const m = readMatch(a.last(S.MATCH));
+  assert.ok(m.creator && !m.public && /^[A-Z2-9]{4}$/.test(m.code), 'the creator gets its code');
+  assert.equal(m.name, 'Ann’s match');
+  const match = lobby.matches.get(m.id);
+  assert.equal(match.game.humans(), 1);
+  assert.equal([...match.game.players.values()].filter((p) => p.bot).length, 2, 'the bots asked for');
+  assert.ok(!lobby.list().some((x) => x.id === m.id), 'private matches are not listed');
+  const b = connect(lobby, 'Bo', { kind: JOIN.CODE, code: m.code.toLowerCase() }, 'b');
+  await settled(b);
+  assert.equal(readMatch(b.last(S.MATCH)).id, m.id, 'in by its code');
+  assert.equal(match.game.humans(), 2);
+  assert.equal([...match.game.players.values()].filter((p) => p.bot).length, 2, 'a fixed bot count stays as humans join');
+  const c = connect(lobby, 'Cy', { kind: JOIN.ID, id: m.id }, 'c');
+  await settled(c);
+  assert.match(kickOf(c), /over/, 'not by its id');
+});
+
+test('lobby: a resume token finds its match; a public match is joined by id', async () => {
+  const lobby = server();
+  const a = connect(lobby, 'Ann', { kind: JOIN.CREATE, rules: '{"maps":[9],"bots":"none"}' });
+  await settled(a);
+  const id = readMatch(a.last(S.MATCH)).id, game = lobby.matches.get(id).game;
+  assert.ok(lobby.list().some((x) => x.id === id), 'listed');
+  const token = [...game.players.values()][0].token;
+  a.emit('close');
+  const back = connect(lobby, 'Ann', { kind: JOIN.HOUSE }, 'a', token);
+  await settled(back);
+  assert.equal(readMatch(back.last(S.MATCH)).id, id, 'a reload lands back in the same match');
+  assert.equal(game.humans(), 1, 'as the same soldier');
+  const b = connect(lobby, 'Bo', { kind: JOIN.ID, id }, 'b');
+  await settled(b);
+  assert.equal(game.humans(), 2);
+});
+
+test('lobby: limits on making matches and guessing codes', async () => {
+  const lobby = server({ matches: 3, codeFails: 3 });
+  const a = connect(lobby, 'Ann', { kind: JOIN.CREATE, rules: '{"maps":[9],"bots":"none"}' });
+  await settled(a);
+  const again = connect(lobby, 'Ann', { kind: JOIN.CREATE, rules: '{"maps":[9],"bots":"none"}' });
+  await settled(again);
+  assert.match(kickOf(again), /already have a match/, 'one open match per address');
+  const b = connect(lobby, 'Bo', { kind: JOIN.CREATE, rules: '{"maps":[9],"bots":"none"}' }, 'b');
+  await settled(b);
+  const c = connect(lobby, 'Cy', { kind: JOIN.CREATE, rules: '{"maps":[9],"bots":"none"}' }, 'c');
+  await settled(c);
+  assert.match(kickOf(c), /as many matches/, 'the server’s match cap');
+  const bad = connect(lobby, 'Cy', { kind: JOIN.CREATE, rules: '{"maps":[9999]}' }, 'd');
+  await settled(bad);
+  assert.match(kickOf(bad), /Not a map/);
+  for (let i = 0; i < 3; i++) { const g = connect(lobby, 'Eve', { kind: JOIN.CODE, code: 'ZZZZ' }, 'e'); await settled(g); assert.match(kickOf(g), /No match/); }
+  const late = connect(lobby, 'Eve', { kind: JOIN.CODE, code: 'ZZZZ' }, 'e');
+  await settled(late);
+  assert.match(kickOf(late), /Too many wrong codes/, 'guessing is cut off');
+});
+
+test('lobby: empty matches end; a full house match gets another beside it', async () => {
+  const lobby = new Lobby({ log: quiet, house: { seed: 7, bots: 0, maxPlayers: 1, log: quiet } });
+  const house = await lobby.create({ seed: 7, bots: 0, maxPlayers: 1 }, { house: true });
+  const a = connect(lobby, 'Ann', { kind: JOIN.CREATE, rules: '{"maps":[9],"bots":"none"}' });
+  await settled(a);
+  const made = lobby.matches.get(readMatch(a.last(S.MATCH)).id);
+  const h = connect(lobby, 'Hal', { kind: JOIN.HOUSE }, 'h');
+  await settled(h);
+  assert.equal(readMatch(h.last(S.MATCH)).id, house.id);
+  lobby.sweep();
+  await until(() => [...lobby.matches.values()].filter((m) => m.house).length === 2);
+  const h2 = connect(lobby, 'Ivy', { kind: JOIN.HOUSE }, 'i');
+  await settled(h2);
+  assert.notEqual(readMatch(h2.last(S.MATCH)).id, house.id, 'the next player goes to the one with room');
+  made.game.kick([...made.game.players.keys()][0]);
+  const t = Date.now();
+  lobby.sweep(t);
+  assert.ok(lobby.matches.has(made.id), 'not at once');
+  lobby.sweep(t + lobby.caps.emptyMs);
+  assert.ok(!lobby.matches.has(made.id), 'ended once nobody has been in it a while');
+  assert.ok(lobby.matches.has(house.id), 'the first house match never ends');
 });

@@ -2,7 +2,9 @@
 // title-screen viewers) stepped as fast as it goes, timing game.update() and the snapshot broadcast inside it.
 // Runs on any checkout (it only needs server/game.js and shared/protocol.js), so a branch can be compared with an
 // older commit checked out beside it (git worktree):
-//   node tools/bench-server.js [--root dir] [--ticks 3000] [--clients 16] [--viewers 4] [--bots 16] [--json]
+//   node tools/bench-server.js [--root dir] [--ticks 3000] [--clients 16] [--viewers 4] [--bots 16] [--matches 1] [--json]
+// --matches N: N such battles side by side in one process (server/lobby.js: one loop, one map store), each with its own
+// clients; the times are then for all of them together per tick (what the loop's budget sees), plus the mean per match.
 // Each run is one process; compare medians of several runs, alternating the two checkouts.
 import { EventEmitter } from 'node:events';
 import { resolve } from 'node:path';
@@ -10,7 +12,7 @@ import { pathToFileURL } from 'node:url';
 
 const arg = (k, d) => { const i = process.argv.indexOf('--' + k); return i > 0 ? process.argv[i + 1] : d; };
 const root = resolve(arg('root', resolve(import.meta.dirname, '..')));
-const TICKS = Number(arg('ticks', 3000)), WARM = 600, CLIENTS = Number(arg('clients', 16)), VIEWERS = Number(arg('viewers', 4)), BOTS = Number(arg('bots', 16));
+const TICKS = Number(arg('ticks', 3000)), WARM = 600, CLIENTS = Number(arg('clients', 16)), VIEWERS = Number(arg('viewers', 4)), BOTS = Number(arg('bots', 16)), MATCHES = Math.max(1, Number(arg('matches', 1)));
 const { Game } = await import(pathToFileURL(resolve(root, 'server/game.js')).href);
 const P = await import(pathToFileURL(resolve(root, 'shared/protocol.js')).href);
 const { PROTOCOL_VERSION, BTN } = await import(pathToFileURL(resolve(root, 'shared/constants.js')).href);
@@ -31,26 +33,32 @@ class FakeWS extends EventEmitter {
   recv(bytes) { this.emit('message', Buffer.from(bytes), true); }
 }
 
-const game = new Game({ seed: 7, bots: BOTS, maxPlayers: 32, log: () => {} });
-const conns = [];
-for (let i = 0; i < CLIENTS + VIEWERS; i++) {
-  const ws = new FakeWS(), viewer = i >= CLIENTS;
-  game.handleConnection(ws, 'bench' + i);
-  ws.recv(new P.Writer().u8(P.C.HELLO).u16(PROTOCOL_VERSION).str('').str(viewer ? '' : 'p' + i).u8(viewer ? 1 : 0).bytes());
-  if (game.mapFile) ws.recv(P.mapReady(game.mapFile.hash));   // (an older checkout, --root, has no handshake)
-  if (!viewer) ws.recv(new P.Writer().u8(P.C.SPAWN).u8(255).u8(0).bytes());
-  conns.push({ ws, viewer, seq: 0, k: i });
-}
-
-// time the broadcast inside update()
+let maps = null;   // one map store for every battle, as the lobby has (a checkout from before it has none)
+try { maps = new (await import(pathToFileURL(resolve(root, 'server/maps.js')).href)).MapFiles(); } catch { /* none */ }
 let bcast = 0;
-const orig = game.broadcast;
-game.broadcast = function () { const t = performance.now(); orig.call(this); bcast += performance.now() - t; };
+function battle() {
+  const game = new Game({ seed: 7, bots: BOTS, maxPlayers: 32, log: () => {}, ...(maps && MATCHES > 1 ? { maps } : {}) });
+  const conns = [];
+  for (let i = 0; i < CLIENTS + VIEWERS; i++) {
+    const ws = new FakeWS(), viewer = i >= CLIENTS;
+    game.handleConnection(ws, 'bench' + i);
+    ws.recv(new P.Writer().u8(P.C.HELLO).u16(PROTOCOL_VERSION).str('').str(viewer ? '' : 'p' + i).u8(viewer ? 1 : 0).bytes());
+    if (game.mapFile) ws.recv(P.mapReady(game.mapFile.hash));   // (an older checkout, --root, has no handshake)
+    if (!viewer) ws.recv(new P.Writer().u8(P.C.SPAWN).u8(255).u8(0).bytes());
+    conns.push({ ws, viewer, seq: 0, k: i });
+  }
+  // time the broadcast inside update()
+  const orig = game.broadcast;
+  game.broadcast = function () { const t = performance.now(); orig.call(this); bcast += performance.now() - t; };
+  return { game, conns };
+}
+const battles = Array.from({ length: MATCHES }, battle);
+const { game, conns } = battles[0];
 
 let total = 0, worst = 0;
 const per = [];
 for (let t = 0; t < WARM + TICKS; t++) {
-  for (const c of conns) {
+  for (const { game, conns } of battles) for (const c of conns) {
     if (!c.viewer && t % 2 === c.k % 2) {
       const inp = P.quantizeInput({ seq: ++c.seq, buttons: ((t + c.k * 37) % 300 > 250 ? BTN.FIRE : 0) | BTN.SPRINT, yaw: Math.sin(t * 0.004 + c.k) * 3, pitch: 0.05,
         mx: Math.sin(t * 0.011 + c.k), mz: 1, weapon: 0, renderTick: game.tick - 6 });
@@ -60,17 +68,18 @@ for (let t = 0; t < WARM + TICKS; t++) {
   }
   if (t === WARM) { bcast = 0; }
   const t0 = performance.now();
-  game.update();
+  for (const { game } of battles) game.update();
   const d = performance.now() - t0;
   if (t >= WARM) { total += d; per.push(d); if (d > worst) worst = d; }
 }
 per.sort((x, y) => x - y);
 const out = {
-  root, ticks: TICKS, players: game.players.size, viewers: game.spectators.size,
-  updateMs: +(total / TICKS).toFixed(4), broadcastMsPerSnapshot: +(bcast / (TICKS / 3)).toFixed(4),
+  root, ticks: TICKS, players: game.players.size, viewers: game.spectators.size, ...(MATCHES > 1 ? { matches: MATCHES } : {}),
+  updateMs: +(total / TICKS).toFixed(4), broadcastMsPerSnapshot: +(bcast / (TICKS / 3)).toFixed(4),   // (all matches' broadcasts in a snapshot tick)
   p99Ms: +per[Math.floor(per.length * 0.99)].toFixed(3), maxMs: +worst.toFixed(3),
   kbPerClientSec: +(conns[0].ws.bytes / 1024 / ((WARM + TICKS) / 60)).toFixed(2),
   // the average over every player client (client 0 alone, above, may happen to stay close to the fighting)
+  ...(MATCHES > 1 ? { updateMsPerMatch: +(total / TICKS / MATCHES).toFixed(4), heapMB: Math.round(process.memoryUsage().heapUsed / 1048576) } : {}),
   kbAvgClientSec: +(conns.filter((c) => !c.viewer).reduce((a, c) => a + c.ws.bytes, 0) / CLIENTS / 1024 / ((WARM + TICKS) / 60)).toFixed(2),
   // interest management (where the game has it): the share of soldier / vehicle records sent fresh, the rest held
   ...(game.interestStats ? { freshShare: +(game.interestStats.fresh / Math.max(1, game.interestStats.records)).toFixed(3) } : {}),
