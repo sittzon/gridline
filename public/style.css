@@ -273,6 +273,12 @@ body.chatting #gl { filter: brightness(.88); }
 #spawnList button .ref { margin-left: auto; color: var(--faint); font: 11px var(--mono); }
 #spawnList button.on { border-color: var(--accent); background: rgba(242, 193, 78, .1); }
 #deployBtn { margin-top: 2px; }
+/* the deploy panel: the spawn points first (the choice made every time), then class, then squad; the screen's own
+   buttons in one compact row under the title */
+#deploy .dacts { display: flex; gap: 6px; margin: 10px 0 2px; }
+#deploy .dacts button { flex: 1; min-width: 0; padding: 6px 4px; font-size: 11px; letter-spacing: .1em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#requestRevive { margin-top: 6px; }
+#spawnList button { min-height: 34px; }
 /* the lobby (public/js/lobby.js): the deploy screen's layout, a list of matches in place of the spawn points */
 #lobbyMap { cursor: default; }
 /* switching the watched match: the old view (#lobbySwap, captured) is pushed out by the new one (main.js pushLobby) */
@@ -338,7 +344,10 @@ button.danger { color: var(--danger); border-color: rgba(255, 74, 58, .5); }
   #deploy .sect { margin: 6px 0 4px; }
   #deploy .info, #lobby .info { margin: 5px 0; font-size: 12px; }
   #matchList { max-height: none; flex: 1 1 auto; min-height: 44px; }
-  #spawnList { max-height: none; flex: 1 1 auto; min-height: 44px; overflow: auto; }
+  #spawnList { max-height: none; flex: 1 1 auto; min-height: 76px; overflow: auto; }   /* (two rows at least: the rest of the panel's height goes to it) */
+  #deploy .dacts { margin: 6px 0 0; } #deploy .dacts button { padding: 4px; font-size: 10px; }
+  #deploy .squadRow { margin: 6px 0 2px; }
+  #matchLine { margin-bottom: 2px; }
   #classPick button { padding-top: 6px; padding-bottom: 6px; }
 }
 #watchBar { position: fixed; left: 50%; bottom: calc(5vh + var(--safe-b, 0px)); transform: translateX(-50%); text-align: center; padding: 10px 22px 12px; background: rgba(8, 11, 9, .7); border-top: 2px solid var(--accent, #f2c14e); min-width: 240px; }

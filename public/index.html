@@ -114,8 +114,11 @@
     <div class="panel reg">
       <div id="sheetName"></div>
       <div id="matchLine" hidden><span class="what"></span><button id="copyCode" class="ghost" hidden>Copy code</button></div>
-      <header><h2>DEPLOY</h2><span id="teamTag"></span><button id="teamSwitch" class="ghost" data-pad="3">Switch team</button><button id="deployMenu" class="ghost" aria-label="Menu and settings" data-pad="9">Menu</button><button id="spectateBtn" class="ghost" aria-label="Watch the battle">Spectate</button></header>
-      <div class="squadRow"><label for="squadPick" data-pad="15">Squad</label><select id="squadPick"></select><button id="requestRevive" class="ghost" data-pad="2" hidden>Request revive</button></div>
+      <header><h2>DEPLOY</h2><span id="teamTag"></span></header>
+      <div class="dacts"><button id="teamSwitch" class="ghost" data-pad="3">Switch team</button><button id="deployMenu" class="ghost" aria-label="Menu and settings" data-pad="9">Menu</button><button id="spectateBtn" class="ghost" aria-label="Watch the battle">Spectate</button></div>
+      <button id="requestRevive" class="ghost" data-pad="2" hidden>Request revive</button>
+      <div class="sect" data-pad="12,13">Spawn point</div>
+      <div id="spawnList" role="listbox"></div>
       <div class="sect" data-pad="4,5">Class</div>
       <div id="classPick">
         <button data-cls="0">RIFLEMAN</button>
@@ -123,8 +126,7 @@
         <button data-cls="2">ENGINEER</button>
       </div>
       <p id="classRole"></p>
-      <div class="sect" data-pad="12,13">Spawn point</div>
-      <div id="spawnList" role="listbox"></div>
+      <div class="squadRow"><label for="squadPick" data-pad="15">Squad</label><select id="squadPick"></select></div>
       <div class="info"></div>
       <button id="deployBtn" class="primary">DEPLOY <kbd>Enter</kbd></button>
     </div>
