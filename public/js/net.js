@@ -24,11 +24,10 @@ export class Net extends Connection {
     this.loading = false;          // between S.MAP and WELCOME: the world stands still
     this.join = null;              // which match to join (shared/protocol.js JOIN; null: the house match)
     this.match = null;             // the match the server put us in (S.MATCH)
-    this.touch = false;            // a touch screen (HELLO's flag: no match command on one)
   }
 
   // ---- the engine's hooks: Gridline's message formats
-  hello() { return writeJoin(new Writer(1200).u8(C.HELLO).u16(PROTOCOL_VERSION).str(this.spectate ? '' : this.token).str(this.name).u8((this.spectate ? 1 : 0) | (this.touch ? 2 : 0)), this.join).bytes(); }
+  hello() { return writeJoin(new Writer(1200).u8(C.HELLO).u16(PROTOCOL_VERSION).str(this.spectate ? '' : this.token).str(this.name).u8(this.spectate ? 1 : 0), this.join).bytes(); }
   readWelcome(r) {
     this.loading = false;
     const { hash } = this.offer;

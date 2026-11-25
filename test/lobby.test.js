@@ -249,7 +249,7 @@ const cmd = (ws, c) => ws.recv(new Writer().u8(C.CMD).str(JSON.stringify(c)).byt
 const pl = (g, name) => [...g.players.values()].find((p) => p.name === name);
 const rosterOf = (ws) => { const r = ws.last(S.ROSTER), n = r.u8(), out = []; for (let i = 0; i < n; i++) out.push(readRosterEntry(r)); return out; };
 
-test('commander: names can’t carry the mark; the maker commands, marked in the roster; not from a touch screen', async () => {
+test('commander: names can’t carry the mark; the maker commands, marked in the roster, on any device', async () => {
   assert.equal(sanitizeName('Bob [CMD]'), 'Bob'); assert.equal(sanitizeName('A[C[cmd]MD]'), 'A'); assert.equal(sanitizeName('Rook[2]'), 'Rook[2]');
   const lobby = server();
   const { ws, g } = await made(lobby);
@@ -259,9 +259,10 @@ test('commander: names can’t carry the mark; the maker commands, marked in the
   assert.ok(me.cmd); assert.equal(me.name, 'Ann [CMD]');
   const tap = new FakeWS();
   lobby.handleConnection(tap, 't');
-  tap.recv(helloFlags('Tap', { kind: JOIN.CREATE, rules: '{"maps":[9]}' }, 2));
+  tap.recv(helloFlags('Tap', { kind: JOIN.CREATE, rules: '{"maps":[9]}' }, 2));   // (a phone's old touch flag: ignored now)
   await settled(tap);
-  assert.match(kickOf(tap), /keyboard and mouse/);
+  const mine = lobby.matches.get(readMatch(tap.last(S.MATCH)).id).game;
+  assert.equal(mine.commander, pl(mine, 'Tap').id, 'a phone commands the match it made');
 });
 
 test('commander: commands work for the commander alone; a kick keeps them out', async () => {
@@ -294,7 +295,6 @@ test('commander: when the commander leaves, command is offered by join order, th
   const lobby = server();
   const { ws, match, g } = await made(lobby);
   const bo = await joinAs(lobby, match, 'Bo', 'b');
-  await joinAs(lobby, match, 'Tap', 't', 2);   // a touch screen: never offered
   const cy = await joinAs(lobby, match, 'Cy', 'c');
   g.removePlayer(pl(g, 'Ann'));
   lobby.update();

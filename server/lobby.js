@@ -16,7 +16,7 @@ import { randomInt } from 'node:crypto';
 import { MapFiles } from './maps.js';
 import { Game, sanitizeName } from './game.js';
 import { parseRules, gameOptions, rulesBots } from './rules.js';
-import { C, S, Writer, Reader, readHello, JOIN, MATCH_FLAG, HELLO_FLAG } from '../shared/protocol.js';
+import { C, S, Writer, Reader, readHello, JOIN, MATCH_FLAG } from '../shared/protocol.js';
 import { PROTOCOL_VERSION, TEAM_NAMES } from '../shared/constants.js';
 import { levelDefinition, parseLevelKey, isSavedMap, AUTHORED_LEVELS } from '../shared/levels.js';
 
@@ -236,7 +236,6 @@ export class Lobby {
         if (!match) { this.wrongCode(ip); return this.kick(ws, 'No match with that code'); }
       } else if (join.kind === JOIN.CREATE) {
         if (viewer) return this.kick(ws, 'Viewers can’t make a match');
-        if (h.flags & HELLO_FLAG.TOUCH) return this.kick(ws, 'Making a match needs a keyboard and mouse: its commander runs it from there');
         if (this.humans() >= this.caps.humans) return this.kick(ws, 'Server is full');
         const made = await this.createFromRules(join.rules, { ip, name: h.name });
         if (!made.ok) return this.kick(ws, made.error);

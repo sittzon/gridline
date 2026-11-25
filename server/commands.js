@@ -119,7 +119,7 @@ export function runCommand(game, c, ctx = {}) {
     }
     if (cmd === 'handover') {
       const p = game.players.get(Number(c.id));
-      if (!p || !game.canCommand(p)) return { ok: false, error: 'They can’t take command (a bot, or on a touch screen)' };
+      if (!p || !game.canCommand(p)) return { ok: false, error: 'They can’t take command (a bot, or not connected)' };
       if (admin) { game.setCommander(p); return { ok: true, msg: `${p.name} is the match commander` }; }
       if (p === by) return { ok: false, error: 'You are the match commander' };
       game.offerCommand([p.id], { voluntary: true });

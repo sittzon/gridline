@@ -412,6 +412,7 @@ const net = new Net({
   mapHold: () => (renderer ? null : shadersSettled().then(() => { if (!bootLog.has('shaders compiled')) boot('shaders compiled'); })),
   status(state, attempt) {
     if (state === 'open') { hud.setConn(''); if (!bootLog.has('socket open')) boot('socket open'); }
+    else if (state === 'connecting' && net.spectate && !G.inGame) return;   // the title's own viewer opening (the lobby switching matches): nothing to say; a lost server still is
     else if (state === 'reconnecting') hud.setConn(`Connection lost — reconnecting${attempt > 1 ? ` (attempt ${attempt})` : ''}…`);
     else if (state === 'connecting') hud.setConn('Connecting…');
   },
@@ -516,7 +517,7 @@ const net = new Net({
   },
   mapLoading(done, failed) {   // the server's map on its way (net.js): nothing is streamed until it's here
     const text = failed ? 'Battlefield download failed: retrying…' : `Loading battlefield… ${Math.floor(done * 100)}%`;
-    hud.setConn(text);
+    if (!(net.spectate && lobby.isOpen && !failed)) hud.setConn(text);   // (the lobby's row says LOADING already)
     if (!G.inGame && !net.spectate) $('#menuMsg').textContent = text;   // Deploy was pressed
   },
   kicked(reason, retry) {
@@ -4621,8 +4622,8 @@ function leaveFlight(c, dt) {
 $('#leave').addEventListener('click', leaveBattle);
 if (input.isTouch) input.enabled = true;
 
-$('#play').addEventListener('click', start);
-$('#name').addEventListener('keydown', (e) => { if (e.key === 'Enter') start(); });
+$('#play').addEventListener('click', openLobby);   // the title's DEPLOY: to the lobby, where a match is picked and joined (start)
+$('#name').addEventListener('keydown', (e) => { if (e.key === 'Enter') openLobby(); });
 // Enter anywhere on the title deploys (as the Deploy button), unless a control that takes Enter itself has the focus
 addEventListener('keydown', (e) => {
   if ((e.code !== 'Enter' && e.code !== 'NumpadEnter') || e.repeat || G.inGame || $('#menu').hidden || $('#play').disabled) return;
@@ -4657,11 +4658,8 @@ function closeLobby(joined = false) {
   lobby.close();
   if (!joined) { $('#menu').hidden = false; $('#menuMsg').textContent = ''; }
 }
-$('#matchesBtn').addEventListener('click', openLobby);
 // the match commander (command.js): the Match tab, chat commands, the offer of command
 const command = new CommandUi({ net, G, hud });
-net.touch = !!input.isTouch;   // (HELLO's touch flag: a touch screen can't command a match, so it can't make one)
-if (input.isTouch) { $('#createBox').hidden = true; $('#createBox').insertAdjacentHTML('afterend', '<p class="note">Making a match needs a keyboard and mouse: its commander runs it from there.</p>'); }
 // Switching the watched match (the lobby's list): the match on screen plays on while the picked one's map file
 // downloads and its road texture is painted in the worker; then the frame on screen is captured (#lobbySwap, the map
 // sheet over it), the viewer connection moves to the new match behind it, and once the new battlefield has drawn a few

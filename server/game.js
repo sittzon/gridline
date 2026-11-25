@@ -64,7 +64,7 @@ class Player {
     this.lastFireTick = -9999; this.disconnectedAt = 0; this.safeFall = false;
     this.events = new EventQueue(256);   // events for this player alone (fieldkit/server/session.js)
     this.msgBudget = MSG_BURST; this.chatBudget = 3;
-    this.joinedAt = Date.now(); this.touch = false; this.ip = '';   // (the match commander's queue: join order, no touch screens)
+    this.joinedAt = Date.now(); this.ip = '';   // (the match commander's queue goes by join order)
   }
   get alive() { return this.s.alive === 1; }
 }
@@ -323,7 +323,7 @@ export class Game {
     if (hello) player = this.admit(ws, ip, hello);
     return player;
   }
-  admit(ws, ip, hello) { return hello.flags & 1 ? this.attachSpectator(ws, ip) : this.attach(ws, hello.token, hello.name, ip, !!(hello.flags & 2)); }
+  admit(ws, ip, hello) { return hello.flags & 1 ? this.attachSpectator(ws, ip) : this.attach(ws, hello.token, hello.name, ip); }
   // the human this resume token belongs to, if they're in this match (server/lobby.js: a reload lands back in it)
   hasToken(token) {
     if (!token) return false;
@@ -395,7 +395,7 @@ export class Game {
     setTimeout(() => ws.close(4003, 'kicked'), 50);
   }
 
-  attach(ws, token, rawName, ip, touch = false) {
+  attach(ws, token, rawName, ip) {
     const name = sanitizeName(rawName) || 'Soldier';
     let p = null;
     if (token) for (const q of this.players.values()) if (!q.bot && q.token === token) { p = q; break; }
@@ -420,7 +420,7 @@ export class Game {
     p.conn = ws;
     p.disconnectedAt = 0;
     p.inputs.length = 0;
-    p.touch = touch; p.ip = ip;
+    p.ip = ip;
     const o = this.commandOffer;
     if (p.fresh && o && !o.voluntary && this.canCommand(p)) o.queue.push(p.id);   // command going round: the newcomer is last in line
     p.fresh = false;
@@ -1806,8 +1806,8 @@ export class Game {
   }
 
   // ---------------- the match commander ----------------
-  // Who may command: a human, not on a touch screen (the commander's tab needs a pointer and keys), connected.
-  canCommand(p) { return !!p && !p.bot && !p.spectator && !p.touch && !!p.conn; }
+  // Who may command: a connected human (on any device: the Match tab is in the pause menu, which touch screens open too).
+  canCommand(p) { return !!p && !p.bot && !p.spectator && !!p.conn; }
   setCommander(p) {
     const was = this.commander;
     this.commander = p ? p.id : -1; this.commandOffer = null; this.handoverDue = false; this.rosterDirty = true;
