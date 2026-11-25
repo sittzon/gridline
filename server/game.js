@@ -17,6 +17,7 @@ import { clamp, dirFromAngles, wrapAngle, mulberry32 } from '../engine/core/math
 import { EventQueue, SnapshotSession, createNetStats } from '../engine/server/session.js';
 import { BotBrain } from './bots.js';
 import { Environment } from './environment.js';
+import { Wildfire, FIRE } from './wildfire.js';
 import { AUTHORED_LEVELS, levelDefinition, parseLevelKey, isSavedMap } from '../shared/levels.js';
 import { MapFiles } from './maps.js';
 import { biome } from '../shared/biomes.js';
@@ -110,6 +111,9 @@ export class Game {
     this.winner = -1;
     this.destroyed = [];
     this.lampsBroken = new Set();   // indices into map.lamps whose glass a shot or a blast broke (dark until the round ends)
+    this.wildfire = new Wildfire(this.map);   // trees and bushes lightning set alight, and the fire spreading (server/wildfire.js)
+    this.wildfire.onIgnite = (it) => this.evAll().u8(E.BURN).u8(it.kind | 2).u16(it.i).u8(it.dur);
+    this.wildfire.onBurnt = (it) => this.evAll().u8(E.BURN).u8(it.kind | 4).u16(it.i).u8(it.dur);
     this.vehicles = this.map.vehicleSpawns.map((sp, i) => this.makeVehicle(i, sp));
     this.events = new EventQueue(1024);   // events for everyone
     this.parked = []; this.parkedIds = new Uint8Array(256);   // this tick's parked tanks and jeeps (findParked)
@@ -436,6 +440,11 @@ export class Game {
     for (const b of shoved) w.u16(b.id).pos(b.min[0]).pos(b.min[1]).pos(b.min[2]);
     w.ensure(2 + this.lampsBroken.size * 2); w.u16(this.lampsBroken.size);
     for (const i of this.lampsBroken) w.u16(i);
+    const { burning, burnt } = this.wildfire.state();
+    w.ensure(4 + burning.length * 5 + burnt.length * 3); w.u16(burning.length);
+    for (const f of burning) w.u8(f.kind).u16(f.i).u8(f.dur).u8(Math.min(255, Math.floor(f.age)));
+    w.u16(burnt.length);
+    for (const f of burnt) w.u8(f.kind).u16(f.i);
     ws.send(w.bytes());
     this.sendRoster(p);
     this.sendSquadMarks(p);
@@ -563,7 +572,12 @@ export class Game {
     this.lastTickTime = performance.now();
     const now = Date.now();
     const strike = this.env.update(DT);
-    if (strike) this.evAll().u8(E.LIGHTNING).pos(strike.x).pos(strike.z).u8(strike.seed);
+    if (strike) {   // (the environment's strikes cover +-190 m: spread over the level's own size)
+      const k = this.map.half / 200, at = this.wildfire.strike(strike.x * k, strike.z * k);   // it lands on a tall tree near it
+      this.evAll().u8(E.LIGHTNING).pos(at.x).pos(at.z).u8(strike.seed);
+      this.wildfire.kindle(at.hit);   // and may set it alight
+    }
+    this.wildfire.update(DT, this.env.state);
     this.updateTowers();
     this.findParked();
 
@@ -601,6 +615,12 @@ export class Game {
         p.wireCut = (p.wireCut || 0) + WIRE.dps * Math.min(1, 0.25 + sp / 1.75) * DT;
         if (p.wireCut >= 3) { p.wireCut -= 3; this.damage(p, 3, null, KW.WORLD, false); }
       } else p.wireCut = 0;
+      // fire burns whoever stands in it or under a burning crown; in 3 hp bites
+      const heat = p.alive && p.s.veh < 0 && this.phase === 0 && this.wildfire.burning.length ? this.wildfire.heatAt(p.s.x, p.s.y, p.s.z) : 0;
+      if (heat > 0) {
+        p.burn = (p.burn || 0) + FIRE.dps * heat * DT;
+        if (p.burn >= 3) { p.burn -= 3; this.damage(p, 3, null, KW.FIRE, false); }
+      } else p.burn = 0;
       const running = p.s.sprint && Math.hypot(p.s.vx, p.s.vz) > PLAYER.walk * 1.05;   // no catching your breath at a run
       if (p.alive && !running && p.health < PLAYER.maxHealth && this.tick - p.lastDamageTick > PLAYER.regenDelay * TICK_RATE) {
         p.health = Math.min(PLAYER.maxHealth, p.health + PLAYER.regenRate * DT);
@@ -1587,6 +1607,7 @@ export class Game {
     this.events.reset();
     this.destroyed.length = 0;
     this.lampsBroken.clear();
+    this.wildfire.reset(this.map);
     this.cratersSent = 0;
     this.projectiles.length = 0;
     this.flags = this.map.flags.map(() => ({ owner: -1, cap: 0 }));

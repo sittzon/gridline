@@ -322,7 +322,7 @@ export async function watchSample({ G, renderer, gov, fx, profile, quality }, se
     cpuMs: r2(cpu.reduce((a, [, v]) => a + v, 0)), cpuTop: cpu.slice(0, 5).map(([k, v]) => `${k} ${v}`).join(', '), cpuWorst: p.worstFrame,
     gpuMs: gpu.length ? r2(gpu.reduce((a, [, v]) => a + v, 0)) : null, gpuTop: gpu.slice(0, 6).map(([k, v]) => `${k} ${r2(v)}`).join(', '),
     heapMB: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1e6) : null,
-    size: `${renderer.w}x${renderer.h}`, quality: quality(), gov: gov && { fps: r2(gov.fps), gpu: gov.g, cpu: gov.c, why: gov.why },
+    size: `${renderer.w}x${renderer.h}`, quality: quality(), gov: gov && { fps: r2(gov.fps), gpu: gov.g, cpu: gov.c, why: gov.why, hz: r2(1000 / gov.pacer.vsync), limit: gov.pacer.limit ? r2(1000 / gov.pacer.limit) : 0 },   // (hz: the pacer's refresh estimate; limit: an outside limit's fps)
     world: { particles: fx.count, debris: fx.debris?.length ?? 0, decals: renderer.decals?.count ?? 0, splats: renderer.splatCount ?? 0,
       destroyed: G.visAlive ? G.visAlive.reduce((a, v) => a + (v ? 0 : 1), 0) : 0, falling: renderer.falling?.size ?? 0,
       soldiers: G.remote.size, vehicles: G.vehicles.size, events: G.events?.length ?? G.events?.queue?.length ?? null, lights: renderer.numLights, staticBoxes: renderer.staticBoxesView?.count ?? 0 },

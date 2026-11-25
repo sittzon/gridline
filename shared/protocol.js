@@ -7,7 +7,7 @@ export const S = { WELCOME: 1, SNAPSHOT: 2, EVENTS: 3, PONG: 4, ROSTER: 5, KICK:
 export const mapPath = (hash) => `/maps/${hash}.glmap`;
 export const E = {
   SHOT: 1, KILL: 2, HIT: 3, DAMAGE: 4, EXPLODE: 5, DESTROY: 6, FLAG: 7, ROUND: 8, CHAT: 10, THROW: 12, RESET: 13,
-  VFIRE: 14, VDESTROY: 15, LIGHTNING: 16, VHIT: 17, BOTSKILL: 18, REVIVE: 19, TOPPLE: 20, DOOR: 21, SHOVE: 22, LAMP: 23, // LAMP: u16 lamp (its index in map.lamps: a shot or blast broke its glass); SHOVE: u16 box, pos x0, pos y0, pos z0 (its new corner: a container a blast moved); DESTROY ids: bit 15 = fell (lost support); DOOR: u16 door, u8 open; DAMAGE: u8 attacker, u8 amount, pos x, pos z, u8 kind (KW)
+  VFIRE: 14, VDESTROY: 15, LIGHTNING: 16, VHIT: 17, BOTSKILL: 18, REVIVE: 19, TOPPLE: 20, DOOR: 21, SHOVE: 22, LAMP: 23, BURN: 24, // BURN: u8 what (bit 0: 0 a tree, 1 a bush; bits 1-2: 1 caught fire, 2 burnt out), u16 its index in map.trees / map.bushes, u8 burn time (s); LAMP: u16 lamp (its index in map.lamps: a shot or blast broke its glass); SHOVE: u16 box, pos x0, pos y0, pos z0 (its new corner: a container a blast moved); DESTROY ids: bit 15 = fell (lost support); DOOR: u16 door, u8 open; DAMAGE: u8 attacker, u8 amount, pos x, pos z, u8 kind (KW)
 };
 export const HIT = { NONE: 0, TERRAIN: 1, BOX: 2, PLAYER: 3, WATER: 4 };
 // The byte codec and the delta packing are the engine's (engine/wire); this file is Gridline's protocol on top.
@@ -82,7 +82,10 @@ export function readWelcome(r) {
   const openDoors = Array.from({ length: r.u16() }, () => r.u16());
   const shoved = Array.from({ length: r.u16() }, () => [r.u16(), r.pos(), r.pos(), r.pos()]);   // boxes blasts have moved: id, new corner
   const brokenLamps = Array.from({ length: r.u16() }, () => r.u16());   // lamps already shot out (indices into map.lamps)
-  return { id, token, seed, level, round, tick, team, lastSeq, env, craters, destroyed, towers, botSkill, botSkillLocked, openDoors, shoved, brokenLamps };
+  // trees and bushes alight (what, index, burn time, seconds burnt so far) and burnt out (what, index); what: 0 tree, 1 bush
+  const burning = Array.from({ length: r.u16() }, () => ({ kind: r.u8(), i: r.u16(), dur: r.u8(), age: r.u8() }));
+  const burnt = Array.from({ length: r.u16() }, () => ({ kind: r.u8(), i: r.u16() }));
+  return { id, token, seed, level, round, tick, team, lastSeq, env, craters, destroyed, towers, botSkill, botSkillLocked, openDoors, shoved, brokenLamps, burning, burnt };
 }
 
 export function readRosterEntry(r) {

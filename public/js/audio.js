@@ -330,6 +330,24 @@ export class Audio extends AudioCore {
       this._metal(o, w, [f * 1.6, f * 2.35], 0.04, 0.035);
     }
   }
+  // a burning tree or bush (k: how fiercely, 0..1), played every half second or so while it's near: a breath of
+  // low roar under a scatter of dry pops and sap spits. Background (amb): it never takes a voice from the fighting.
+  fireCrackle(pos, k = 1) {
+    const c = this._chain(pos, 0.35 + 0.35 * k, 90, 0, true);
+    if (!c) return;
+    const o = c.out, t = c.when;
+    this._noise(o, t, 0.9, { type: 'lowpass', freq: 260 + 160 * k, gain: 0.5 * k, attack: 0.25, decay: 0.9, buffer: this.brown });
+    this._noise(o, t, 0.8, { freq: 900, q: 0.5, gain: 0.08 * k, attack: 0.3, decay: 0.8 });
+    const pops = 2 + Math.floor(Math.random() * 6 * k);
+    for (let i = 0; i < pops; i++) {
+      const w = t + Math.random() * 0.8, d = 0.006 + Math.random() * 0.02;
+      this._noise(o, w, d, { freq: 1200 + Math.random() * 3800, q: 1.5 + Math.random() * 3, gain: 0.35 + Math.random() * 0.5, attack: 0.0005, decay: d });
+    }
+    if (Math.random() < 0.25 * k) {   // a knot bursting
+      const w = t + Math.random() * 0.6;
+      this._noise(o, w, 0.04, { freq: 600 + Math.random() * 500, q: 1, gain: 0.7, attack: 0.0005, decay: 0.04 });
+    }
+  }
   // kill confirmed: a short, soft low whoosh - a breath out, felt more than heard; a streak makes it a little
   // longer and fuller, a headshot a little airier
   killSting(multi = 1, head = false) {

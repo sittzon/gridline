@@ -382,8 +382,17 @@ export class BotBrain {
     }
     if (s.veh >= 0) return this.thinkVehicle();
     if (g.tick < this.suppressedUntil) return this.thinkSuppressed();
-    if (g.tick < this.holdFireUntil + TICK_RATE) this.reactUntil = Math.max(this.reactUntil, this.holdFireUntil);  // re-acquire after breaking off
     const turnRate = (1.8 + this.skill * 5.2) / TICK_RATE;
+    // in or at the edge of a fire (burning bushes, a burning tree overhead): get out of it first, whatever else
+    if (g.wildfire.burning.length && g.tick % 10 === p.id % 10) {
+      const f = g.wildfire.nearestBurning(s.x, s.z, 2.5);
+      if (f) { this.fleeFireUntil = g.tick + TICK_RATE * 1.4; this.fleeYaw = Math.atan2(-(s.x - f.x), -(s.z - f.z)); }
+    }
+    if (g.tick < (this.fleeFireUntil || 0)) {
+      this.yaw += clamp(wrapAngle(this.fleeYaw - this.yaw), -turnRate * 2, turnRate * 2);
+      return this.push(BTN.SPRINT | this.use(false), 0, 1);
+    }
+    if (g.tick < this.holdFireUntil + TICK_RATE) this.reactUntil = Math.max(this.reactUntil, this.holdFireUntil);  // re-acquire after breaking off
 
     // walking to a vehicle we want
     if (this.wantVeh) {

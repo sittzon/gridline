@@ -7,6 +7,13 @@
 // the real refresh (below). A much slower one is never taken from timings alone - a slow GPU makes
 // refreshes look slow too: an outside limit (a browser's power saving) is set by the governor after a probe
 // (limit), and lifted here when refreshes come faster again.
+//
+// Tiers: on a display that can show the cap (60 Hz or faster) the frame rates are a fixed ladder - 60, 40, 30 - whatever
+// the refresh: 40 paces evenly on 120 Hz and alternates one and two refreshes on 60 Hz, which is still acceptable on a
+// desktop (`uneven`: false keeps the ladder to the rates the refresh divides, plus the cap - phones: 60 and 30 on 60 Hz),
+// where the divisors of a refresh read wrong (90 Hz for a 60 Hz display in Safari) offered 45 and 36: uneven on the
+// real one, and nothing a player should be held at. Below the cap (a 50 Hz display, an outside limit) the tiers are
+// the refresh's whole divisors.
 
 const RATES = [30, 48, 50, 60, 72, 75, 90, 100, 120, 144, 165, 180, 240];
 export function snapRefresh(ms) {
@@ -17,17 +24,23 @@ export function snapRefresh(ms) {
 }
 
 export class Pacer {
-  constructor({ maxFps = 60, minFps = 29.5, vsync = 1000 / 60 } = {}) {
-    Object.assign(this, { maxFps, minFps, vsync });
+  constructor({ maxFps = 60, minFps = 29.5, vsync = 1000 / 60, ladder = [60, 40, 30], uneven = true } = {}) {
+    Object.assign(this, { maxFps, minFps, vsync, uneven });
+    this.ladder = ladder.filter((f) => f <= maxFps && f >= minFps);
+    if (!this.ladder.includes(maxFps)) this.ladder.unshift(maxFps);
     this.limit = 0;   // an outside limit's frame interval (ms), 0: none
-    this.raws = []; this.last = 0; this.slowerSeen = 0; this.muchSlower = 0; this.due = 0;
+    this.raws = []; this.last = 0; this.slowerSeen = 0; this.fasterSeen = 0; this.fasterEst = 0; this.muchSlower = 0; this.due = 0;
   }
   // the interval frames can come at: the refresh, or the outside limit
   get interval() { return Math.max(this.vsync, this.limit); }
-  // the frame rates that pace evenly, fastest first: whole divisors of the refresh from maxFps (a hair over counts,
-  // so a 61 Hz display still offers 60) down to minFps; at least one
+  // the frame rates to hold, fastest first: the ladder where the refresh reaches the cap (a hair under counts: a
+  // refresh measured a little slow), else whole divisors of the refresh down to minFps; at least one
   tiers() {
     const hz = 1000 / this.interval, out = [];
+    if (hz >= this.maxFps * 0.96) {
+      const even = (f) => { const k = hz / f; return Math.abs(k - Math.round(k)) < 0.04 * Math.round(k); };
+      return this.ladder.filter((f) => this.uneven || f === this.maxFps || even(f));
+    }
     for (let k = 1; k < 12; k++) {
       const f = hz / k;
       // a hair over the cap (a refresh measured a little fast, an odd rate): the cap itself, which the gate's
@@ -57,17 +70,30 @@ export class Pacer {
     this.raws = [];
     let moved = null;
     if (this.limit && est < this.limit * 0.8) { this.limit = 0; moved = 'lifted'; }
-    if (est < this.vsync * 0.97) { this.vsync = est; this.slowerSeen = 0; return moved || 'faster'; }
-    if (est > this.vsync * 1.03 && est < this.vsync * 1.4) { if (++this.slowerSeen >= 3) { this.vsync = est; this.slowerSeen = 0; return moved || 'faster'; } }
+    // Faster: once three windows in a row agree on it. Taken from one window, a jittery one (Safari's timestamps while
+    // the GPU is busy) read a 60 Hz display as 90 Hz, and nothing below brought it back.
+    if (est < this.vsync * 0.97) {
+      this.fasterSeen = this.fasterEst && Math.abs(est / this.fasterEst - 1) < 0.03 ? this.fasterSeen + 1 : 1;
+      this.fasterEst = est; this.slowerSeen = 0; this.muchSlower = 0;
+      if (this.fasterSeen >= 3) { this.vsync = est; this.fasterSeen = 0; this.fasterEst = 0; return moved || 'faster'; }
+      return moved;
+    }
+    this.fasterSeen = 0; this.fasterEst = 0;
+    const ratio = est / this.vsync, whole = Math.round(ratio), isWhole = whole >= 2 && Math.abs(ratio - whole) < whole * 0.03;
+    const steady = s[6] >= est * 0.94 && s[45] <= est * 1.06;
+    // Slower, a little (an estimate taken too low): three windows in a row. Slower by a ratio that isn't whole and
+    // steady (90 Hz read for a 60 Hz display: 1.5x): the old estimate can't be the refresh - real intervals are whole
+    // refreshes - so the same three windows; only to a common display rate of 48 Hz or more, which a busy GPU's pace
+    // seldom is (a slow GPU makes refreshes look slow too).
+    const common = est <= 1000 / 48 + 0.01 && RATES.some((hz) => Math.abs(est - 1000 / hz) < 0.01);
+    if (ratio > 1.03 && (ratio < 1.4 || (!isWhole && common && ratio <= 4.2 && steady))) { if (++this.slowerSeen >= 3) { this.vsync = est; this.slowerSeen = 0; this.muchSlower = 0; return moved || 'faster'; } }
     else this.slowerSeen = 0;
     // A whole multiple slower (2x-4x), steady, window after window (~8 s): the estimate was a glitch - a burst of quick
-    // callbacks (a reload, the page shown again) read a 120 Hz display as 240 Hz, and taken at once by the rule above it
+    // callbacks (a reload, the page shown again) read a 120 Hz display as 240 Hz, and taken by the rule above it
     // stayed for the session, every tier between 60 and 30 then unholdable (on the real refresh their frames come 2 and
     // 3 refreshes apart). Only whole multiples: a GPU-bound pace is steady too but seldom one; if it is, the cost is
-    // the tiers in between until frames come faster again, which the first rule takes at once.
-    const ratio = est / this.vsync, whole = Math.round(ratio);
-    const steady = s[6] >= est * 0.94 && s[45] <= est * 1.06;
-    if (!this.limit && whole >= 2 && whole <= 4 && Math.abs(ratio - whole) < whole * 0.03 && steady) {
+    // the tiers in between until frames come faster again, which the first rule takes in three windows.
+    if (!this.limit && isWhole && whole <= 4 && steady) {
       if (++this.muchSlower >= 8) { this.vsync = est; this.muchSlower = 0; return moved || 'faster'; }
     } else this.muchSlower = 0;
     return moved;

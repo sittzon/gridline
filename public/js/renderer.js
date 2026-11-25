@@ -899,7 +899,7 @@ export class Renderer {
         const ref = FOLIAGE_REF[t.type];
         t.sy = t.h / ref.h;
         t.sxz = t.sy * clamp(t.r / ref.r / t.sy, 0.75, 1.3);
-        t.fall = t.fallTarget = t.fallDir = 0;
+        t.fall = t.fallTarget = t.fallDir = 0; t.burn = 0;
       }
       for (const mesh of meshes) {
         mesh.count = 0;
@@ -1274,7 +1274,7 @@ export class Renderer {
     if (instant) t.fall = t.fallTarget; else this.falling.add(t);
     return true;
   }
-  resetTrees() { for (const f of this.foliage) for (const t of f.list) { t.fall = 0; t.fallTarget = 0; } this.falling.clear(); }
+  resetTrees() { for (const f of this.foliage) for (const t of f.list) { t.fall = 0; t.fallTarget = 0; t.burn = 0; t.fire = null; } this.falling.clear(); }
 
   // The static world as instance lists: buildings and other boxes sorted into 32 m cells (cullStatic draws the cells
   // in view, cullStaticShadow those under the shadow camera), sandbags, glass, props. Called on every change to what
@@ -1992,7 +1992,7 @@ export class Renderer {
         }
         const m = toNear ? near : far;
         const D = m.data, o = (toNear ? nn++ : nf++) * TREE_STRIDE;
-        D[o] = t.x; D[o + 1] = t.y - 0.2; D[o + 2] = t.z; D[o + 3] = t.seed;
+        D[o] = t.x; D[o + 1] = t.y - 0.2; D[o + 2] = t.z; D[o + 3] = t.seed + Math.round((t.burn || 0) * 15);   // (how burnt, in whole steps over the seed's fraction: TREE_VS)
         D[o + 4] = t.sy; D[o + 5] = t.sxz; D[o + 6] = t.fall; D[o + 7] = t.fallDir;
       }
       }

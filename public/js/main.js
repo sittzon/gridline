@@ -426,6 +426,8 @@ const net = new Net({
     for (const di of w.openDoors || []) { const d = map.doors[di]; if (d) { setDoor(map, d, true); d.ang = 1; } }
     for (const [id, x0, y0, z0] of w.shoved || []) if (map.boxes[id]) map.moveBox(id, x0, y0, z0);   // containers blasts have moved
     G.lampsBroken.clear(); for (const i of w.brokenLamps || []) if (map.lamps[i]) G.lampsBroken.add(i);   // lamps already shot out
+    for (const f of w.burnt || []) charred(f.kind, f.i);                     // trees and bushes the fire has been through
+    for (const f of w.burning || []) catchFire(f.kind, f.i, f.dur, f.age);   // and those burning now
     renderer.refreshProps?.();
     w.towers.forEach(({ dir, landed }, i) => {   // masts already down (or coming down) when we arrive
       const t = map.towers[i]; if (!t || dir < 0) return;
@@ -581,6 +583,70 @@ function battleAmbience(eye, dt) {
     if (d < 260 && fire > 0) fx.fire(s.x, s.y + 0.3, s.z, s.k * fire, dt, d < 90);
   }
 }
+// ---- wildfire (server/wildfire.js): lightning sets trees and bushes alight and the fire creeps on through them ----
+// The server says when each catches (E.BURN, with its burn time) and goes out; the client plays the flames, smoke,
+// firelight and crackle from that, chars the ground under it and burns the foliage away (t.burn 0..1: the leaves
+// brown, thin and drop, the bark blackens: renderer.cullFoliage packs it into the instance for TREE_VS).
+const burns = [];   // trees and bushes alight, or gone out and still smoking: each carries .fire = { kind, t0, dur, out, heat, puff, crack }
+const fuelOf = (kind, i) => (kind === 0 ? map.trees : map.bushes)[i];
+// heat 0..1 over a burn's life, as server/wildfire.js has it: catching over the first 15%, full to 60%, dying down
+const fireHeat = (age, dur) => (age < 0 || age >= dur ? 0 : age / dur < 0.15 ? age / dur / 0.15 : age / dur < 0.6 ? 1 : 1 - (age / dur - 0.6) / 0.4);
+function scorchUnder(t, kind) { renderer.splat(t.x, t.z, t.r * (kind === 0 ? 1.1 : 1.2), t.r * (kind === 0 ? 1.1 : 1.2), (t.seed || 0) * 6.28, 0, 0.75, 0.2); }
+function catchFire(kind, i, dur, age = 0) {
+  const t = fuelOf(kind, i);
+  if (!t || t.fire) return;
+  t.fire = { kind, t0: G.time - age, dur, out: 0, heat: 0, puff: 0, crack: Math.random() };
+  t.burn = Math.max(t.burn || 0, Math.min(1, age / dur * 1.15));
+  burns.push(t);
+  scorchUnder(t, kind);
+}
+function burnOut(kind, i) {
+  const t = fuelOf(kind, i);
+  if (!t) return;
+  if (!t.fire) return charred(kind, i);
+  t.fire.out = G.time;
+}
+function charred(kind, i) {   // burnt out before we came: black and bare, the ground scorched, no smoke left
+  const t = fuelOf(kind, i);
+  if (!t) return;
+  t.burn = 1;
+  scorchUnder(t, kind);
+}
+function wildfire(eye, dt) {
+  let lights = 0, sounds = 0;
+  for (let n = burns.length - 1; n >= 0; n--) {
+    const t = burns[n], f = t.fire, age = G.time - f.t0, tree = f.kind === 0;
+    f.heat = f.out ? 0 : fireHeat(age, f.dur);
+    // charring follows the flames (a little ahead: the leaves are gone before the fire dies down)
+    t.burn = f.out ? Math.min(1, (t.burn || 0) + dt * 0.5) : Math.max(t.burn || 0, Math.min(1, age / f.dur * 1.15));
+    const since = f.out ? G.time - f.out : age - f.dur, smoke = since <= 0 ? 1 : 1 - since / 25;   // smouldering ~25 s after
+    if (smoke <= 0 && t.burn >= 1) { burns.splice(n, 1); t.fire = null; continue; }
+    const d = Math.hypot(t.x - eye[0], t.z - eye[2]);
+    if (d > 480) continue;
+    // smoke: grey-white from green wood (thicker the more is alight), drifting thinner after it's out
+    const sk = Math.max(f.heat, smoke * 0.35) * (tree ? 1 : 0.5);
+    if ((f.puff += dt * (tree ? 2 : 1.2) * sk) >= 1) {
+      f.puff -= 1;
+      const g = 0.12 + Math.random() * 0.08, top = t.y + (tree ? t.h * (0.6 + Math.random() * 0.3) : t.h);
+      fx.spawn({ x: t.x + (Math.random() - 0.5) * t.r, y: top, z: t.z + (Math.random() - 0.5) * t.r, vx: (Math.random() - 0.5) * 0.6, vy: 1.8 + Math.random() * 1.6, vz: (Math.random() - 0.5) * 0.6,
+        type: 0, s0: (tree ? 2 : 1.2), s1: (tree ? 10 + Math.random() * 6 : 5 + Math.random() * 3), life: 14 + Math.random() * 8, c0: [g, g * 0.97, g * 0.93], c1: [g * 2.6, g * 2.55, g * 2.5], a: 0.5 * Math.max(0.3, sk), drag: 0.15, fadeIn: 0.1 });
+    }
+    if (f.heat <= 0.02 || d > 260) continue;
+    const light = d < 90 && lights < 3;
+    if (light) lights++;
+    if (tree) {   // a crown fire: flames all through the boughs, from low in the crown to its tip (a palm's at the top), and the foot of the trunk
+      const k = f.heat * (t.type === 0 ? 2.1 : 1.8), n = d < 120 ? 7 : 3, low = t.type === 4 ? 0.8 : 0.3, crownR = t.type === 4 ? t.r * 0.5 : t.r * 0.6;
+      for (let j = 0; j < n; j++) {
+        const u = (j + 0.5) / n, a = (t.seed || 0) * 20 + j * 2.4, rr = crownR * (1 - u * (t.type === 0 ? 0.75 : 0.35)) * (0.4 + 0.6 * ((j * 0.618) % 1));
+        fx.fire(t.x + Math.cos(a) * rr, t.y + t.h * (low + (0.92 - low) * u), t.z + Math.sin(a) * rr, k * (1 - 0.35 * u) * (n === 3 ? 1.3 : 1), dt, light && j === 1);
+      }
+      if (f.heat > 0.4) fx.fire(t.x, t.y + 0.1, t.z, 0.5 * f.heat, dt, false);
+    } else fx.fire(t.x, t.y + t.h * 0.25, t.z, 0.6 * f.heat * Math.min(1.3, t.r), dt, light);
+    // crackle and roar: the nearest few, now and then
+    if (d < 70 && sounds < 3 && (f.crack -= dt * (1.5 + 2.5 * f.heat)) <= 0) { f.crack = 0.4 + Math.random() * 0.8; sounds++; audio.fireCrackle([t.x, t.y + (tree ? t.h * 0.5 : 0.5), t.z], f.heat * (tree ? 1 : 0.6)); }
+  }
+}
+
 // ---- screen-space heat shimmer & shockwaves for the composite pass ----
 const heatU = new Float32Array(24), shockU = new Float32Array(12), projTmp = { x: 0, y: 0, d: 0 };
 function screenFx(eye, fov, dt) {
@@ -589,6 +655,7 @@ function screenFx(eye, fov, dt) {
   const toScreen = (x, y, z) => renderer.project(x, y, z, projTmp) ? [projTmp.x / W, 1 - projTmp.y / H, projTmp.d] : null;
   // heat sources: burning plumes, burning vehicles, fresh blasts, running tank engines; nearest few win
   const src = [];
+  for (const t of burns) if (t.fire.heat > 0.05) src.push([t.x, t.y + (t.fire.kind === 0 ? t.h * 0.6 : t.h * 0.5), t.z, t.fire.kind === 0 ? 4 : 2.5, t.fire.heat]);
   for (const p of plumes) { const age = G.time - p.t0; const fire = age < 3 ? age / 3 : 1 - clamp((age - p.dur * 0.6) / (p.dur * 0.4), 0, 1); if (fire > 0.05) src.push([p.x, p.y + 2.5, p.z, 3.5 * p.k, fire]); }
   for (const rv of G.vehicles.values()) {
     if (rv.burning && rv.alive) src.push([rv.x, rv.y + 2.6, rv.z, 2.5, 0.8]);
@@ -1405,6 +1472,7 @@ function resetWorldState() {
   renderer.updateTerrain(null);
   fx.clearDebris();
   G.lampsBroken.clear();
+  burns.length = 0;   // (renderer.resetTrees above took the charring off)
   G.staticDirty = true; G.staticFull = 'reset';
 }
 
@@ -1418,7 +1486,7 @@ function initWorld(level, file = null) {
   if (first) boot('map built');
   G.seed = map.seed;
   furniture = wireSpans = signs = pipeSegs = null; shelvesChecked = false;
-  toppling.clear(); signsFalling.clear(); lampsDown.clear(); G.lampsBroken.clear(); birds.flocks.length = 0; instCache.clear(); craterPts.length = 0; beamCache.length = 0;
+  toppling.clear(); signsFalling.clear(); lampsDown.clear(); G.lampsBroken.clear(); burns.length = 0; birds.flocks.length = 0; instCache.clear(); craterPts.length = 0; beamCache.length = 0;
   $('#sheetName').textContent = `SHEET ${levelLabel(level)}`;
   G.visAlive = map.alive.slice();
   G.flags = map.flags.map(() => ({ owner: -1, cap: 0 }));
@@ -2058,6 +2126,11 @@ function onEvents(r) {
         if (d) { setDoor(map, d, open); audio.door(doorMid(d), open); }
         break;
       }
+      case E.BURN: {   // a tree or bush caught fire, or burnt out: on the interpolated timeline (the bolt that lit it is too)
+        const what = r.u8(), i = r.u16(), dur = r.u8();
+        G.events.push({ tick, type, kind: what & 1, i, dur, out: (what >> 1) === 2 });
+        break;
+      }
       case E.LAMP: {   // a lamp's glass shot out: it goes dark, with a tinkle, on the interpolated timeline
         G.events.push({ tick, type, i: r.u16() });
         break;
@@ -2220,6 +2293,8 @@ function processEvents(renderTick) {
         if (d < 160) G.shocks.push({ x: e.x, y: e.y + 1, z: e.z, t: 0, k: e.t === BOOM.GRENADE ? 0.6 : 1 });
         G.heat.push({ x: e.x, y: e.y + 1.5, z: e.z, r: 4, t: 0, life: 2.2 });
       }
+    } else if (e.type === E.BURN) {
+      if (e.out) burnOut(e.kind, e.i); else catchFire(e.kind, e.i, e.dur, 0);
     } else if (e.type === E.LAMP) {
       const l = map.lamps[e.i];
       if (!l || G.lampsBroken.has(e.i)) continue;
@@ -2882,6 +2957,7 @@ function frameBody(now) {
   audio.setWeather(G.env.windSpeed * (snowing() ? 1.25 : sandy() ? 1.15 + G.env.rain * 0.9 : 1), snowing() || sandy() ? 0 : G.env.rain, G.indoor || (inVeh && inVeh.type !== VT.JEEP && inVeh.type !== VT.BOAT), G.env.time);   // snow falls silently; the wind carries it
   weatherEffects(eye, dt);
   battleAmbience(eye, dt);
+  wildfire(eye, dt);
 
   pm('camera+fx');
   // ---- dynamic instances ----

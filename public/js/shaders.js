@@ -1318,30 +1318,31 @@ layout(location=0) in vec3 aPos;
 layout(location=1) in vec3 aNormal;
 layout(location=2) in vec2 aUV;
 layout(location=3) in vec2 aPart;    // part, ao
-layout(location=4) in vec4 iPos;     // x,y,z,seed
+layout(location=4) in vec4 iPos;     // x,y,z, seed (fraction) + how burnt (whole part: 0..15, wildfire in main.js)
 layout(location=5) in vec4 iScale;   // uniform scale, xz scale, fall angle, fall dir
 uniform mat4 uViewProj;
 uniform float uTime;
 uniform vec4 uWind;
 uniform vec4 uBenders[4]; // x, z, radius, strength: helicopter rotor downwash
-centroid out vec3 vWorld; centroid out vec3 vNormal; centroid out vec2 vUV; out float vPart; out float vSeed; centroid out float vAO;
+centroid out vec3 vWorld; centroid out vec3 vNormal; centroid out vec2 vUV; out float vPart; out float vSeed; centroid out float vAO; out float vBurn;
 invariant gl_Position;   // (the foliage's depth pre-pass and its shading pass must put every pixel at the same depth)
 void main(){
+  float seed = fract(iPos.w), burn = floor(iPos.w) / 15.0;
   vec3 p = aPos * vec3(iScale.y, iScale.x, iScale.y);
   vec3 n = aNormal;
   float h = max(aPos.y, 0.0) * iScale.x;
   // hierarchical wind: whole-tree bend + gust sway + leaf flutter
   float ws = uWind.z;
-  float t = uTime + iPos.w * 37.0;
+  float t = uTime + seed * 37.0;
   float bend = h * h * 0.0012 * ws * (1.0 + 0.35 * sin(t * 0.6 + uWind.w));
   float sway = h * h * 0.0009 * (0.4 + ws * 0.12) * sin(t * 1.4);
   p.xz += uWind.xy * bend + vec2(sway, sway * 0.6);
-  p.xz += h * 0.035 * vec2(sin(iPos.w * 91.0), cos(iPos.w * 57.0));     // each tree leans its own way a little
+  p.xz += h * 0.035 * vec2(sin(seed * 91.0), cos(seed * 57.0));     // each tree leans its own way a little
   if (aPart.x > 0.5 && aPart.x < 2.5) {
     float fl = sin(t * (5.0 + ws * 0.5) + dot(aPos, vec3(7.0, 5.0, 11.0))) * (0.01 + ws * 0.006);
     p += n * fl * iScale.x;
   }
-  float c = cos(iPos.w * 30.0), s = sin(iPos.w * 30.0);
+  float c = cos(seed * 30.0), s = sin(seed * 30.0);
   p.xz = mat2(c, -s, s, c) * p.xz; n.xz = mat2(c, -s, s, c) * n.xz;
   // rotor downwash: a low helicopter pushes the crowns away from it and buffets them (the trunk base stays put)
   if (iScale.z <= 0.0) for (int i = 0; i < 4; i++) {
@@ -1351,7 +1352,7 @@ void main(){
     if (l > r) continue;
     float k = B.w * smoothstep(r, r * 0.15, l);
     vec2 dir = l > 0.1 ? d / l : vec2(1.0, 0.0);
-    float buf = 0.75 + 0.25 * sin(uTime * 9.0 + iPos.w * 50.0) + 0.15 * sin(uTime * 23.0 + aPos.y);
+    float buf = 0.75 + 0.25 * sin(uTime * 9.0 + seed * 50.0) + 0.15 * sin(uTime * 23.0 + aPos.y);
     p.xz += dir * h * h * 0.0055 * k * buf;
     p += n * sin(uTime * 17.0 + dot(aPos, vec3(9.0, 7.0, 13.0))) * 0.03 * k * step(0.5, aPart.x);   // leaves thrash
   }
@@ -1363,13 +1364,13 @@ void main(){
     p = p * ca + cross(axis, p) * sa + axis * dot(axis, p) * (1.0 - ca);
     n = n * ca + cross(axis, n) * sa + axis * dot(axis, n) * (1.0 - ca);
   }
-  vWorld = iPos.xyz + p; vNormal = n; vUV = aUV; vPart = aPart.x; vSeed = iPos.w; vAO = aPart.y;
+  vWorld = iPos.xyz + p; vNormal = n; vUV = aUV; vPart = aPart.x; vSeed = seed; vAO = aPart.y; vBurn = burn;
   gl_Position = uViewProj * vec4(vWorld, 1.0);
 }`;
 
 export const TREE_FS = /* glsl */ `
 ${COMMON}
-centroid in vec3 vWorld; centroid in vec3 vNormal; centroid in vec2 vUV; in float vPart; in float vSeed; centroid in float vAO;
+centroid in vec3 vWorld; centroid in vec3 vNormal; centroid in vec2 vUV; in float vPart; in float vSeed; centroid in float vAO; in float vBurn;
 uniform vec3 uLeafColor;
 uniform vec3 uLeafColor2;
 out vec4 outColor;
@@ -1413,6 +1414,9 @@ void main(){
     rough = 0.6;
   } else {
     alpha = foliageMask(vUV, vPart < 1.5 ? 0.0 : 1.0, tint);
+    // burning away: card by card the leaves wither and drop (a burnt-out tree stands bare)
+    float card = fract(sin(dot(floor(vNormal * 5.0), vec3(12.9, 78.2, 37.7)) + vSeed * 17.0) * 43758.5);
+    alpha *= step(vBurn * 1.08, card * 0.92 + 0.04) * step(vBurn, 0.97);
 #ifdef SHADOW
     if (alpha < 0.5) discard;
     outColor = vec4(1); return;
@@ -1422,6 +1426,7 @@ void main(){
     outColor = vec4(1.0, 1.0, 1.0, clamp((alpha - 0.35) / 0.3, 0.0, 1.0)); return;
 #endif
     alb = mix(uLeafColor, uLeafColor2, tint) * (0.75 + 0.5 * vSeed);
+    alb = mix(alb, vec3(0.2, 0.11, 0.05), smoothstep(0.0, 0.5, vBurn));   // scorched brown before they go
     alb = mix(alb, alb * vec3(1.25, 1.05, 0.55), smoothstep(0.75, 1.0, tint) * 0.5); // sun-bleached leaves
     if (vPart > 1.5) {
       // needles: brown and thin near the trunk, fresh pale growth at the tips of the spray
@@ -1438,6 +1443,12 @@ void main(){
 #if defined(SHADOW) || defined(PREPASS)
   outColor = vec4(1); return;
 #endif
+  if (vPart < 0.5 || vPart > 2.5) {   // bark blackened by the fire: charcoal, cracked into a grid, from the foot up
+    float ch = smoothstep(0.0, 0.6, vBurn) * (1.0 - smoothstep(vBurn * 0.9, vBurn * 1.3 + 0.1, vUV.y * 0.8));
+    float crack = smoothstep(0.35, 0.5, vnoise(vUV * vec2(30.0, 60.0)));
+    alb = mix(alb, vec3(0.025, 0.022, 0.02) + vec3(0.05) * crack, ch);
+    barkH = mix(barkH, crack, ch);
+  }
 #ifndef AFTER_PRE   // (after the pre-pass the depth test is EQUAL: what it discarded never passes, and without a discard
   if (alpha < 0.35) discard;   // here the GPU can skip every leaf hidden behind a nearer one before shading it)
 #endif

@@ -61,12 +61,13 @@ for (const b of batches) {
 }
 
 const summary = [...groups.values()].map((g) => {
-  const inGame = g.samples.filter(inPlay), play = inGame.length ? inGame : g.samples, cpu = new Map(), gpu = new Map(), quality = new Map();
+  const inGame = g.samples.filter(inPlay), play = inGame.length ? inGame : g.samples, cpu = new Map(), gpu = new Map(), quality = new Map(), refresh = new Map();
   for (const s of play) {
     for (const [k, v] of Object.entries(s.msPerFrame || {})) (cpu.get(k) || cpu.set(k, []).get(k)).push(v);
     for (const part of String(s.gpuTop || '').split(', ').filter(Boolean)) { const m = /^(.*) ([\d.]+)$/.exec(part); if (m) (gpu.get(m[1]) || gpu.set(m[1], []).get(m[1])).push(Number(m[2])); }
     const q = `${s.size} ${s.preset ?? ''}${s.relief ? ` -${s.relief}` : ''} C${s.cpuLevel ?? '?'} @${s.gov?.fps ?? '?'}`;
     quality.set(q, (quality.get(q) || 0) + 1);
+    if (s.gov?.hz) { const h = `${Math.round(s.gov.hz)} Hz${s.gov.limit ? ` (limit ${Math.round(s.gov.limit)})` : ''}`; refresh.set(h, (refresh.get(h) || 0) + 1); }
   }
   const top = (m, n) => [...m].map(([k, v]) => [k, median(v)]).filter(([k]) => !k.startsWith('r.')).sort((a, b) => b[1] - a[1]).slice(0, n);
   const topR = (m, n) => [...m].map(([k, v]) => [k, median(v)]).filter(([k]) => k.startsWith('r.')).sort((a, b) => b[1] - a[1]).slice(0, n);
@@ -80,6 +81,7 @@ const summary = [...groups.values()].map((g) => {
     cpuMs: median(play.map((s) => s.cpuMs)), cpuTop: top(cpu, 6), renderTop: topR(cpu, 6), gpuTop: top(gpu, 6),
     heapMB: median(play.map((s) => s.heapMB).filter((v) => v != null)), longTasksPerMin: mins ? play.reduce((a, s) => a + (s.longTasks || 0), 0) / mins : null,
     quality: [...quality].sort((a, b) => b[1] - a[1]).slice(0, 3), why: mode(play.map((s) => s.gov?.why).filter(Boolean)),
+    refresh: [...refresh].sort((a, b) => b[1] - a[1]),   // the pacer's refresh estimate (gov.hz) over the windows
     // the worst frame's static rebuild, part by part (renderer.updateStatic's marks), median over the windows that had one
     rebuild: Object.fromEntries(['static.extra', 'static.patch', 'static.boxes', 'static.cells', 'static.upload', 'static.props', 'static.update'].map((k) => [k, median(play.map((s) => s.cpuWorst?.[k]).filter((v) => v != null))]).filter(([, v]) => v != null)),
     // the page's own work per drawn frame against the interval (frames.work, telemetry.js): what's left is waiting
@@ -141,6 +143,7 @@ for (const d of summary) {
   if (d.renderTop.length) console.log(`  render CPU   ${d.renderTop.map(([k, v]) => `${k.slice(2)} ${r1(v)}`).join('  ')}`);
   if (d.gpuTop.length) console.log(`  GPU passes   ${d.gpuTop.map(([k, v]) => `${k} ${r1(v)}`).join('  ')}`);
   console.log(`  Auto chose   ${d.quality.map(([q, n]) => `${q} (${n})`).join(' · ')}${d.why ? ` · limited by ${d.why}` : ''}`);
+  if (d.refresh.length) console.log(`  refresh      ${d.refresh.map(([h, n]) => `${h} (${n})`).join(' · ')}   (the pacer's estimate; more than one: it moved)`);
   if (d.work != null) console.log(`  frame work   the page's own ${r1(d.work)} ms a frame (p95 ${d.workP95}), started ${r1(d.late)} ms late; ${r1(d.oursPerMin)} of the ${r1(d.hitchesPerMin)} hitches/min are its own work over 50 ms - the rest of each frame is waiting on the browser and GPU`);
   if (d.gpuProbes.length) console.log(`  GPU frame    ${d.gpuProbes.map((p) => `${p.k}: ${r1(p.ms)} ms (cpu ${r1(p.cpu)}, ${p.n}×)`).join(' · ')}   (frames back to back, waited for: no GPU timer here)`);
   if (d.hitchLog.length) {   // the hitch log: what the frames over 100 ms (and the frame before each) did

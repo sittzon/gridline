@@ -59,7 +59,7 @@ relative imports resolve the same in Node and the browser. Serve everything exce
 - `quality/`: the quality governor (`index.js` exports it all). `governor.js` `QualityGovernor`: three tracks - the
   frame-rate tier, a CPU level (the game's, 0..cpuLevels), a GPU step (the policy's list of [scale, effect level]) - moved
   one at a time by what limits the frame, each step up a trial with backoff; holds, pins, an outside-limit probe;
-  `apply(state)` is the game's. `pacer.js` `Pacer` (refresh estimate, even tiers, the frame gate), `meter.js` (pressure
+  `apply(state)` is the game's. `pacer.js` `Pacer` (refresh estimate, the tiers - 60/40/30 on a display that shows 60, whole divisors below - and the frame gate), `meter.js` (pressure
   windows: late share, never a mean), `policy.js` (default step lists per device class), `profile.js` (the settled state
   per device, `gpuName`), `trace.js` (`TraceRecorder`, `replay`), `sim.js` (a modelled device for tests and benches).
   Use: `tick(now)` every rAF, `if (!shouldDraw(now)) return`, then `frame(dt, work, { hold })` after the frame.

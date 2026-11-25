@@ -23,7 +23,12 @@ export class Meter {
     const W = this.frames; this.frames = []; this.t0 = now;
     // (late by over a third of a refresh, or of the slot if the refresh is thought slower than it: an estimate can run
     // a multiple of the real one until the pacer sees through it)
-    const n = W.length, late = W.filter((f) => f[0] > slot + Math.min(vsync, slot) * 0.35).length;
+    // A slot the refresh doesn't divide (40 fps on 60 Hz: 25 ms) is held by alternating one and two refreshes (17, 33),
+    // so there a frame is late when it overruns the refreshes its slot rounds up to, or with the one before it overruns
+    // two slots (33 + 33 at 40 fps: the pace has fallen to 30).
+    const tol = Math.min(vsync, slot) * 0.35, k = slot / vsync, even = Math.abs(k - Math.round(k)) < 0.05;
+    const one = even ? slot + tol : Math.ceil(k) * vsync + tol;
+    const n = W.length, late = W.filter((f, i) => f[0] > one || (!even && i > 0 && f[0] + W[i - 1][0] > 2 * slot + tol)).length;
     const mid = quantile(W.map((f) => f[0]), 0.5), work = quantile(W.map((f) => f[1]), 0.7);
     const steady = W.filter((f) => Math.abs(f[0] - mid) < Math.max(2, mid * 0.04)).length / n;
     this.hist.push([late, n]); if (this.hist.length > this.history) this.hist.shift();

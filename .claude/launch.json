@@ -4,7 +4,10 @@
     {
       "name": "editor",
       "runtimeExecutable": "npm",
-      "runtimeArgs": ["run", "editor"],
+      "runtimeArgs": [
+        "run",
+        "editor"
+      ],
       "port": 8092
     },
     {
@@ -188,6 +191,25 @@
         "sound-lab"
       ],
       "port": 8093
+    },
+    {
+      "name": "gridline-wildfire",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "start"
+      ],
+      "env": {
+        "DEV": "1",
+        "LEVEL": "east-glen",
+        "START_HOUR": "14",
+        "DAY_MINUTES": "6000",
+        "WEATHER": "storm",
+        "MAP_ROTATION": "0",
+        "BOTS": "0",
+        "PORT": "8083",
+        "HTTPS_PORT": "8446"
+      },
+      "port": 8083
     }
   ]
 }
