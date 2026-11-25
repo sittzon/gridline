@@ -24,12 +24,12 @@ npm run arena          # the example game on http://localhost:8090 (PORT, BOTS)
   per-player tracks (Arena uses interest management: far players are refreshed every 2nd / 3rd snapshot).
   It has no DOM, so `test/arena.test.js` runs it headless against a real server.
 - `public/main.js`: the page: `InputDevices` without pointer lock, interpolation, `AudioCore` sounds,
-  the quality governor (frame-rate tier and resolution: `engine/quality/` with a four-step policy and no CPU levels),
+  the quality governor (frame-rate tier and resolution: `fieldkit/quality/` with a four-step policy and no CPU levels),
   the service worker and the reload onto a new version.
 
 ## Modules
 
-The URL tree mirrors the file tree (`/core/`, `/wire/`, `/client/`, ...; Gridline mounts them under `/engine/`), so
+The URL tree mirrors the file tree (`/core/`, `/wire/`, `/client/`, ...; Gridline mounts them under `/fieldkit/`), so
 relative imports resolve the same in Node and the browser. Serve everything except `server/`, `pwa/` and `test/`.
 
 - `core/math.js`: clamp / lerp / angles, `mulberry32` (seeded RNG), noise, `mat4`, `rayAABB`.
@@ -107,11 +107,11 @@ are rebuilt). Push what you decode with `pushSnapshot`, and draw others at `serv
 ## Where it comes from
 
 fieldkit was extracted from Gridline in phases, each timed against Gridline before the extraction so that the
-engine costs nothing at run time (Gridline's `docs/engine-plan.md`). There it lives at `engine/` as a git subtree:
+engine costs nothing at run time (Gridline's `docs/engine-plan.md`). There it lives at `fieldkit/` as a git subtree:
 
 ```sh
-git subtree pull --prefix engine <fieldkit repo> main    # bring engine changes into the game
-git subtree push --prefix engine <fieldkit repo> main    # send changes made in the game back
+git subtree pull --prefix fieldkit <fieldkit repo> main    # bring engine changes into the game
+git subtree push --prefix fieldkit <fieldkit repo> main    # send changes made in the game back
 ```
 
 Nothing in here may import from the game that uses it.

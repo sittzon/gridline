@@ -4,7 +4,7 @@
 // Wire shapes (the game picks the type bytes):
 //   events:   u8 eventsType, u32 tick, u16 count, then the global queue's bytes, then the client's own
 //   snapshot: u8 snapshotType, u32 tick, then the body (the game's per-client part, then the part shared by all)
-//   delta:    u8 deltaType, u32 tick, u32 baseTick, then deltaEncode(body, base body) (engine/wire/delta.js)
+//   delta:    u8 deltaType, u32 tick, u32 baseTick, then deltaEncode(body, base body) (fieldkit/wire/delta.js)
 import { Writer } from '../wire/codec.js';
 import { deltaEncode } from '../wire/delta.js';
 
@@ -22,7 +22,7 @@ export const createNetStats = () => ({ bytesOut: 0, bytesTotal: 0, bytesFull: 0,
 const DEFAULTS = { keep: 32, dropAt: 4 * 1024 * 1024, skipAt: 256 * 1024 };
 
 // One per connection (a reconnect gets a new one, so it starts with full snapshots).
-//   conn: { open, bufferedAmount, send(bytes), terminate() } (engine/server/ws.js)
+//   conn: { open, bufferedAmount, send(bytes), terminate() } (fieldkit/server/ws.js)
 //   types: { events, snapshot, delta } message type bytes
 //   dropAt: unsent bytes at which the connection is cut; skipAt: at which snapshots are skipped (events still go)
 export class SnapshotSession {

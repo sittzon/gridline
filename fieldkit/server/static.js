@@ -20,7 +20,7 @@ const SW_TEMPLATE = join(dirname(fileURLToPath(import.meta.url)), '..', 'pwa', '
 const COMPRESSIBLE = new Set(['.html', '.js', '.css', '.json', '.webmanifest', '.svg', '.txt', '.bin']);
 
 // mounts: [[urlPrefix, dir], ...], most specific first ('/' last)
-// sw: the service worker built from a template (engine/pwa/sw.js unless `template` names another), served with
+// sw: the service worker built from a template (fieldkit/pwa/sw.js unless `template` names another), served with
 //     Service-Worker-Allowed: / at `path`:
 //     { name (cache name prefix), path = '/sw.js', template, lazy = [] (URL prefixes downloaded on first use, not at
 //       install), bypass = ['/ws', '/api', '/healthz'] (URL prefixes the worker never answers), shell = '/index.html'

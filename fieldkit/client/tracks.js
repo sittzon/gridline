@@ -1,4 +1,4 @@
-// Per-entity interpolation for snapshots with interest management (engine/server/interest.js): far entities are
+// Per-entity interpolation for snapshots with interest management (fieldkit/server/interest.js): far entities are
 // refreshed only every few snapshots, so each entity is interpolated between its own samples rather than between
 // neighbouring snapshots. Each record carries a stamp, the tick its content last changed; a held record (repeated
 // from an older snapshot) or one that didn't change carries an old stamp and adds nothing (the entity is drawn where

@@ -1,6 +1,6 @@
 // A resilient WebSocket session to an authoritative server: connect, auto-reconnect with backoff (sooner when the
 // browser comes back online or the tab is shown), session resume by token, clock synchronisation from ping/pong,
-// snapshot jitter tracking, and delta snapshots rebuilt and confirmed (engine/wire/delta.js).
+// snapshot jitter tracking, and delta snapshots rebuilt and confirmed (fieldkit/wire/delta.js).
 //
 // A game subclasses it and supplies its message formats:
 //   hello()              bytes of the first message (version, token, name, ...)

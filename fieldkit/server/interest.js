@@ -1,6 +1,6 @@
 // Interest management: each client gets every entity, but the ones far from it are refreshed less often. Between
 // refreshes the client is sent the entity's bytes from the snapshot it last confirmed - the baseline its delta is
-// taken against (engine/server/session.js) - so a held entity XORs to nothing and costs nothing on the wire, and the
+// taken against (fieldkit/server/session.js) - so a held entity XORs to nothing and costs nothing on the wire, and the
 // snapshot's layout never shifts.
 //
 //   const interest = new Interest({ tiers: [[160, 1], [320, 2], [Infinity, 3]] });   // metres -> every n snapshots
@@ -13,7 +13,7 @@
 // content last changed. A held record carries its older stamp, so the client can tell it from a newer one it already
 // has; an entity that doesn't change keeps its stamp, so even fresh its record repeats byte for byte. The stamp is
 // renewed every `restamp` ticks, which keeps it unambiguous (with up to `keep` snapshots of baselines). The client
-// recovers the full tick with sampleTick() (engine/client/tracks.js) and interpolates each entity between its own
+// recovers the full tick with sampleTick() (fieldkit/client/tracks.js) and interpolates each entity between its own
 // samples. Ids are 0..maxId-1. The fresh records are written once per snapshot and shared by all clients.
 import { Writer } from '../wire/codec.js';
 

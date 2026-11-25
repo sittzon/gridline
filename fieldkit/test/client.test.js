@@ -1,4 +1,4 @@
-// The engine's client-side helpers (engine/client): the input queue and error smoothing used by prediction, the
+// The engine's client-side helpers (fieldkit/client): the input queue and error smoothing used by prediction, the
 // interpolation buffer, and the event timeline.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

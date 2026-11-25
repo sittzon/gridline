@@ -62,8 +62,8 @@ export function rayBlocks(x, z, aim, max = ARENA.range) {
 
 // Snapshot body: the receiving player's own part (the last input the server applied and its exact position), then
 // everyone, quantised. Each record carries a stamp (the low byte of the tick its content last changed): with interest
-// management a far player's record is repeated between refreshes (engine/server/interest.js) and the client interpolates each
-// player between its own samples (engine/client/tracks.js).
+// management a far player's record is repeated between refreshes (fieldkit/server/interest.js) and the client interpolates each
+// player between its own samples (fieldkit/client/tracks.js).
 export const INTEREST = [[10, 1], [20, 2], [Infinity, 3]];   // metres -> refreshed every n snapshots
 export function writeSelf(w, p) { w.u32(p.lastSeq).u8(p.id).f32(p.x).f32(p.z).u8(p.alive ? 1 : 0); }
 export function readSelf(r) { return { lastSeq: r.u32(), id: r.u8(), x: r.f32(), z: r.f32(), alive: !!r.u8() }; }

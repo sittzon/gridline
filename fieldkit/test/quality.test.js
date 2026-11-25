@@ -1,4 +1,4 @@
-// The quality governor (engine/quality/) on modelled devices (sim.js) and recorded traces
+// The quality governor (fieldkit/quality/) on modelled devices (sim.js) and recorded traces
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { QualityGovernor, Pacer, Meter, fitRefresh, deviceProfile, TraceRecorder, replay } from '../quality/index.js';
