@@ -54,7 +54,7 @@
     <canvas id="deployMap"></canvas>
     <div class="panel reg">
       <div id="sheetName"></div>
-      <header><h2>DEPLOY</h2><span id="teamTag"></span><button id="teamSwitch" class="ghost" data-pad="3">Switch team</button><button id="deployMenu" class="ghost" aria-label="Menu and settings" data-pad="9">Menu</button></header>
+      <header><h2>DEPLOY</h2><span id="teamTag"></span><button id="teamSwitch" class="ghost" data-pad="3">Switch team</button><button id="deployMenu" class="ghost" aria-label="Menu and settings" data-pad="9">Menu</button><button id="spectateBtn" class="ghost" aria-label="Watch the battle">Spectate</button></header>
       <div class="squadRow"><label for="squadPick" data-pad="15">Squad</label><select id="squadPick"></select><button id="requestRevive" class="ghost" data-pad="2" hidden>Request revive</button></div>
       <div class="sect" data-pad="4,5">Class</div>
       <div id="classPick">
@@ -70,6 +70,7 @@
     </div>
   </div>
 
+  <div id="watchBar" class="reg" hidden><div class="by">SPECTATING</div><div class="who"></div><div class="acts"><button id="watchPrev" class="ghost" aria-label="Previous"></button><button id="watchBack" class="primary"></button><button id="watchNext" class="ghost" aria-label="Next"></button></div></div>
   <div id="deathCard" hidden><div class="by"></div><div class="who"></div><div class="how"></div></div>
   <div id="scoreboard" hidden></div>
   <div id="roundEnd" hidden></div>

@@ -266,6 +266,11 @@ body.chatting #gl { filter: brightness(.88); }
   #spawnList { max-height: none; flex: 1 1 auto; min-height: 44px; overflow: auto; }
   #classPick button { padding-top: 6px; padding-bottom: 6px; }
 }
+#watchBar { position: fixed; left: 50%; bottom: calc(5vh + var(--safe-b, 0px)); transform: translateX(-50%); text-align: center; padding: 10px 22px 12px; background: rgba(8, 11, 9, .7); border-top: 2px solid var(--accent, #f2c14e); min-width: 240px; }
+#watchBar .by { font-size: 10px; letter-spacing: .36em; color: var(--dim); }
+#watchBar .acts { display: flex; gap: 8px; justify-content: center; align-items: stretch; }
+#watchBar .acts .ghost { min-width: 64px; white-space: nowrap; }
+#watchBar .who { font-size: 20px; font-weight: 800; letter-spacing: .08em; margin: 2px 0 8px; }
 #deathCard { position: fixed; left: 50%; bottom: 13vh; transform: translateX(-50%); text-align: center; padding: 12px 26px; background: rgba(8, 11, 9, .7); border-top: 2px solid var(--danger); min-width: 260px; }
 #deathCard .by { font-size: 10px; letter-spacing: .36em; color: var(--dim); }
 #deathCard .who { font-size: 26px; font-weight: 800; letter-spacing: .08em; margin: 2px 0; }
@@ -380,6 +385,7 @@ label:has(> .pfocus) { color: var(--fg) !important; }
 
 #touch .b-menu { left: calc(16px + var(--safe-l)); top: 136px; width: 40px; height: 40px; font-size: 13px; letter-spacing: 0; }   /* under the minimap: the pause menu and its settings */
 body:has(#pause:not([hidden])) #touch { display: none; }
+body.camAway #touch { display: none; }   /* spectating, or the camera flying between screens */
 #touch .b-light { left: calc(16px + var(--safe-l)); top: 184px; width: 40px; height: 40px; font-size: 9px; letter-spacing: 0; }
 #touch.veh .b-light { display: none; }   /* in a vehicle F switches seat: the swap button does that */
 #touch .b-map { left: calc(16px + var(--safe-l)); top: 14px; width: 112px; height: 112px; border-radius: 8px; border: 0; background: none; }   /* over the minimap: tap for the big map */

@@ -391,6 +391,7 @@ const net = new Net({
   },
   welcome(w) {
     if (!map) boot('welcome received');
+    const keepSpec = w.spectate && G.holdView ? G.spec : null;   // after Leave battle: the title watches on from the shot it flew to
     const newRound = G.round !== w.round || map?.hash !== w.map.hash;   // (by what the map is: a restarted server may build another under the same key)
     if (!map || newRound) initWorld(w.level, w.map);
     else resetWorldState();
@@ -407,7 +408,7 @@ const net = new Net({
       hud.roundEnd(-1); charState.clear();
     }
     G.round = w.round; G.myId = w.id; G.team = w.team;
-    G.snapA = G.snapB = G.spec = null; G.remote.clear(); G.vehicles.clear(); G.projs.length = 0;
+    endWatch(); G.snapA = G.snapB = G.spec = null; G.remote.clear(); G.vehicles.clear(); G.projs.length = 0;
     G.roster.clear(); G.marks.clear(); G.squad = -1;
     Object.assign(G.env, w.env);
     for (const [x, z, r, d] of w.craters) {
@@ -442,10 +443,13 @@ const net = new Net({
     if (!G.inGame) { G.flags.forEach((f) => { f.owner = -1; f.cap = 0; }); fx.clearDebris(); fx.free.push(...fx.p.splice(0)); }
     clearDecals();
     G.deathCam = 0;
-    if (w.spectate) { G.spectating = true; G.spec = null; return; }   // title screen: watch, stay on the menu
-    G.spectating = false;
+    if (w.spectate) { G.spectating = true; G.spec = newRound ? null : keepSpec; G.viewerBack = !!G.holdView; return; }   // title screen: watch, stay on the menu
+    G.spectating = false; G.holdView = 0;
     G.inGame = true;
-    if (!G.pred.alive) hud.showDeploy(true);
+    // from the title's view of the battle: fly up from its last shot to the overview, then the deploy screen
+    const tc = G.titleCam; G.titleCam = null;
+    G.fromTitle = tc && tc.map === map && performance.now() - tc.at < 1500 && !G.pred.alive ? { cam: tc, k: 0 } : null;
+    if (!G.pred.alive && !G.fromTitle) hud.showDeploy(true);
     $('#menu').hidden = true;
     hud.show(true);
     if (!newRound && !w.resumed && G.alive) hud.notice(`JOINED ${G.team === 0 ? 'NORTH' : 'SOUTH'}`, TEAM_CSS[G.team], 2.5, 1);
@@ -1995,6 +1999,7 @@ function reconcile(ack) {
     // A revived soldier keeps the weapon it fell with.
     if (!G.revived) input.weapon = 0;
     input.crouchToggle = input.proneToggle = input.adsLatch = input.runLatch = false; input.mouse.r = false;
+    endWatch();
     G.alive = true; G.deployRequested = false; G.deathCam = 0; G.spawnT = G.revived ? SPAWN_DUR : 0;   // starts the drop from the overview (not after a revive)
     G.revived = false;
     G.adsT = G.adsV = G.aimRecovery = 0;
@@ -2689,6 +2694,7 @@ function frameBody(now) {
   if (!map) return;
   G.frame++;
   const spectating = !G.inGame && G.spectating && net.state !== 'idle' && (net.snaps.length > 1 || !!G.snapA);   // title screen watching the live battle (keeps rolling while Deploy reconnects)
+  if (G.toTitle) G.alive = false;   // Leave battle: the soldier's snapshots still say alive until the socket goes; out of play all the same (no rifle, no vitals)
   input.blockGame = G.menuOpen || !G.inGame;   // a menu (pause or title) has the pad, not the soldier
   input.driveType = G.alive && G.predVeh && G.pred.seat === 0 ? G.predVeh.type : -1;   // (a pad drives a jeep on the triggers)
   input.pollGamepad(dt);
@@ -2701,7 +2707,13 @@ function frameBody(now) {
     }
     else padMenu.update(null);
   }
-  if (!G.inGame && !spectating) { renderMenu(dt); input.endFrame(); return; }
+  if (!G.inGame && !spectating) {
+    // between connections after a live view (Deploy pressed, or the viewer coming back after Leave battle): hold the
+    // last frame rather than flash the offline scenery
+    if (G.holdView && performance.now() - G.holdView < 8000 && net.state !== 'idle') { input.endFrame(); return; }
+    renderMenu(dt); input.endFrame(); return;
+  }
+  if (spectating && G.holdView && G.viewerBack && G.snapA) G.holdView = G.viewerBack = 0;   // the viewer's world is up again
   G.time += dt;
   input.adsAmount = G.adsT;
   if (!spectating) handleUiKeys();
@@ -2859,7 +2871,41 @@ function frameBody(now) {
     const S = inVeh.susp;
     if (S && inVeh.type === VT.JEEP) { eye = [eye[0], eye[1] + S.h * 0.7, eye[2]]; pitch += S.p * 0.35; roll += S.r * 0.4; }
   }
-  if (spectating) { const c = spectateCam(dt); eye = c.pos; yaw = c.yaw; pitch = c.pitch; roll = 0; deathFov = c.fov; G.overhead = 0; }
+  // ---- just joined from the title screen: rise from the title's last shot to the overview (the watch flight's curve, backwards) ----
+  if (!G.alive && G.inGame && G.fromTitle) {
+    const T = G.fromTitle, c = T.cam;
+    T.k = Math.min(1, T.k + dt / TITLE_DUR);
+    const sm = (a, b, x) => { const u = clamp((x - a) / (b - a), 0, 1); return u * u * u * (u * (u * 6 - 15) + 10); };
+    const u = sm(0, 1, 1 - T.k), hi = eye, a0 = Math.max(1, hi[1] - c.pos[1]), K = 6;   // u: 1 at the title's shot, 0 at the overview
+    const alt = Math.pow(a0 + K, 1 - u) * Math.pow(K, u) - K, f = alt / a0;
+    eye = [c.pos[0] + (hi[0] - c.pos[0]) * f, c.pos[1] + alt, c.pos[2] + (hi[2] - c.pos[2]) * f];
+    yaw = lerpAngle(yaw, c.yaw, sm(0.3, 0.95, u)); pitch = lerp(pitch, c.pitch, sm(0.45, 1, u));
+    deathFov = lerp(deathFov || c.fov, c.fov, sm(0.2, 0.9, u));
+    G.overhead = Math.min(G.overhead, clamp(alt / 400, 0, 1));
+    if (T.k >= 1) { G.fromTitle = null; if (!G.deployRequested && !G.watching) hud.showDeploy(true); }   // over the overview: the deploy screen
+  } else G.fromTitle = null;
+  // ---- dead, spectating from the deploy screen: fly from the overview down to the spectator camera and back ----
+  // (the deploy dive's curve: altitude falls along a log curve, the ground point closing in with it)
+  if (!G.alive && G.inGame && (G.watching || G.watchK > 0)) {
+    G.watchK = clamp((G.watchK || 0) + (G.watching ? dt : -dt) / WATCH_DUR, 0, 1);
+    const c = spectateCam(dt, G.team), sm = (a, b, x) => { const u = clamp((x - a) / (b - a), 0, 1); return u * u * u * (u * (u * 6 - 15) + 10); };
+    const u = sm(0, 1, G.watchK), hi = eye, a0 = Math.max(1, hi[1] - c.pos[1]), K = 6;
+    const alt = Math.pow(a0 + K, 1 - u) * Math.pow(K, u) - K, f = alt / a0;   // a0 -> 0, f 1 -> 0
+    eye = [c.pos[0] + (hi[0] - c.pos[0]) * f, c.pos[1] + alt, c.pos[2] + (hi[2] - c.pos[2]) * f];
+    yaw = lerpAngle(yaw, c.yaw, sm(0.3, 0.95, u)); pitch = lerp(pitch, c.pitch, sm(0.45, 1, u)); roll *= 1 - u;
+    deathFov = lerp(deathFov || (settings.fov * Math.PI) / 180, c.fov, sm(0.2, 0.9, u));
+    G.overhead = Math.min(G.overhead, clamp(alt / 400, 0, 1));
+    if (!G.watching && G.watchK === 0) hud.showDeploy(true);   // back over the overview: the deploy screen again
+  }
+  if (spectating) {
+    let c = spectateCam(dt);
+    if (G.toTitle) c = leaveFlight(c, dt);   // Leave battle: from the game's last view to the title's
+    eye = c.pos; yaw = c.yaw; pitch = c.pitch; roll = 0; deathFov = c.fov; G.overhead = c.overhead || 0; G.titleCam = { ...c, at: performance.now(), map };   // (kept: Deploy flies on from this shot)
+  }   // (kept: Deploy flies on from this shot)
+  { // spectating, or the camera flying between screens: no soldier to steer, so no touch controls (style.css)
+    const away = !!(G.watching || G.watchK > 0 || G.fromTitle || G.toTitle);
+    if (away !== G.awayCls) { G.awayCls = away; document.body.classList.toggle('camAway', away); }
+  }
   // ---- deploy: dive from the battlefield overview down to the spawn point and into the soldier's eyes ----
   // One eased progress value drives everything (zero speed at both ends). Altitude falls along a log curve, so the
   // apparent speed stays even from 500 m down to head height, and the camera closes in on the spawn point in step
@@ -3013,7 +3059,7 @@ function frameBody(now) {
   pm('world');
   // ---- viewmodel ----
   vm.reset(); vmPartCount = 0;
-  if (G.alive && !inVeh && !window.BF?.camOverride && !G.camTrans && G.spawnT >= SPAWN_DUR * 0.9) {
+  if (G.alive && G.inGame && !inVeh && !window.BF?.camOverride && !G.camTrans && G.spawnT >= SPAWN_DUR * 0.9) {
     const W = WEAPONS[s.weapon];
     const reloadP = window.BF?.reloadAt ?? (s.reload > 0 ? 1 - s.reload / W.reload : -1);   // BF.reloadAt (dev): pose the reload at that point
     const vmIn = {
@@ -3053,7 +3099,7 @@ function frameBody(now) {
   if (autoLight !== G.flashAuto) { G.flashAuto = autoLight; G.flashUser = null; }
   if (G.flashToggle) { G.flashToggle = false; G.flashUser = !(G.flashUser ?? autoLight); audio.click(G.flashUser ? 2600 : 1900, 0.25); }
   const flashlightOn = G.flashUser ?? autoLight;
-  if ((G.alive && !inVeh && flashlightOn) || G.benchFlash) {   // (benchFlash: the Benchmark's lamps phase, from its camera)
+  if ((G.alive && G.inGame && !inVeh && flashlightOn) || G.benchFlash) {   // (benchFlash: the Benchmark's lamps phase, from its camera)
     const cp = Math.cos(pitch), d = [-Math.sin(yaw) * cp, Math.sin(pitch), -Math.cos(yaw) * cp];
     // weapon light: origin just past the muzzle so it lights the world, not the viewmodel
     lights.push({ x: eye[0] + d[0] * 0.9 + Math.cos(yaw) * 0.15, y: eye[1] + d[1] * 0.9 - 0.15, z: eye[2] + d[2] * 0.9 - Math.sin(yaw) * 0.15, r: 32, cr: 1, cg: 0.95, cb: 0.85, i: 2.0 * Math.max(night, 0.6), dir: d, cos: 0.9, keep: true });
@@ -3099,6 +3145,7 @@ function frameBody(now) {
     G.lensWet = (G.lensWet || 0) + (want - (G.lensWet || 0)) * (1 - Math.exp(-dt * (want > (G.lensWet || 0) ? 1.5 : 0.35)));
   }
   screenFx(eye, fov, dt);
+  if (G.inGame) G.gameCam = { pos: eye.slice(), yaw, pitch, fov };   // (Leave battle flies on from this view)
   pm('viewmodel+lights');
   const perfT1 = performance.now();
   const frameArgs = {
@@ -3162,6 +3209,7 @@ function frameBody(now) {
     hud.drawDeploy(hudView('deploy', { map, others }), renderer);
     if (input.locked && !input.cursor && !G.deployRequested) input.startCursor(innerWidth / 2, innerHeight / 2);   // captured: the game's pointer works the map
   }
+  watchBar();
   if (G.phase === 1) hud.roundEnd(G.winner, G.team, G.phaseTimer, G.roster, map.name.toUpperCase(), nextLevelLabel()); else hud.roundEnd(-1);   // (the labels only while the card is up)
   if (input.locked && !input.cursor && performance.now() - (G.menuAt || 0) > 500) { if (G.menuOpen) closeMenu(true); }   // re-captured (clicked back in); dying leaves an open menu open
   if (G.deadCls !== !G.alive) { G.deadCls = !G.alive; document.body.classList.toggle('dead', !G.alive); }   // hides the aiming HUD for the death cam & deploy view
@@ -4061,44 +4109,101 @@ function perfOverlay(dt, simMs, submitMs) {
 
 // Near top-down camera framing the whole battlefield inside the screen area the deploy panel leaves free
 // (panel on the right in landscape, along the bottom in portrait). hud.drawDeploy projects its markers over it.
-const OVERHEAD_FOV = 0.7, OVERHEAD_PITCH = -1.48, SPAWN_DUR = 1.4;
-// ---- title screen: a slow orbiting camera on whoever is in the thick of it; cuts to a new subject every ~10 s ----
+const OVERHEAD_FOV = 0.7, OVERHEAD_PITCH = -1.48, SPAWN_DUR = 1.4, WATCH_DUR = 2.2, TITLE_DUR = 2.4;
+// ---- title screen: a slow orbiting camera on whoever is in the thick of it; moves on to a new subject every ~10 s,
+// gliding there (eased in and out: focus, orbit and angle blend from the old shot, rising over the land on a long move).
 // With nobody in the battle (no bots, no players) it tours the towns instead: one flag after another.
-function spectateCam(dt) {
-  const S = G.spec || (G.spec = { id: null, kind: 'p', t: 99, ang: Math.random() * 6.28, fx: 0, fy: 0, fz: 0, dir: 1 });
+const SPEC_ORBIT = { f: [58, 26, 7], v: [52, 22, 3], p: [34, 14.5, 2.5] };   // radius, height, look-at lift: pulled back, looking down at a shallow angle
+function specOrbit(fx, fy, fz, ang, [rad, up, look], lift, search) {
+  const tgt = [fx, fy + look, fz];
+  // the first angle from this one round the orbit with the subject in plain view (walls, trees and hills in the way)
+  for (let i = 0; i < (search ? 6 : 1); i++) {
+    const a = ang + i * 1.05, x = fx + Math.sin(a) * rad, z = fz + Math.cos(a) * rad;
+    const y = Math.max(fy + up + lift, map.heightAt(x, z) + 4.5);   // well clear of the grass on a slope
+    const dx = tgt[0] - x, dy = tgt[1] - y, dz = tgt[2] - z, l = Math.hypot(dx, dy, dz);
+    if (!search || map.raycast(x, y, z, dx / l, dy / l, dz / l, l - 1.5).kind == null) return { pos: [x, y, z], tgt, ang: a, clear: true };   // raycast always returns a hit record; kind null = clear
+  }
+  const x = fx + Math.sin(ang) * rad, z = fz + Math.cos(ang) * rad;
+  return { pos: [x, Math.max(fy + up + lift, map.heightAt(x, z) + 4.5), z], tgt, ang, clear: false };
+}
+function spectateCam(dt, team = null) {   // (team: in game, a dead player watches their own side only)
+  const S = G.spec || (G.spec = { id: null, kind: 'p', t: 99, ang: Math.random() * 6.28, fx: 0, fy: 0, fz: 0, dir: 1, from: null, b: 0, dur: 1, hi: 0, blocked: 0 });
   S.t += dt;
   const subject = () => S.kind === 'v' ? G.vehicles.get(S.id) : S.kind === 'f' ? (map.flags[S.id] && { ...map.flags[S.id], alive: 1, veh: -1 }) : G.remote.get(S.id);
   let sub = S.id !== null ? subject() : null;
-  if (!sub || !sub.alive || S.t > 11 || (S.kind === 'p' && sub.veh >= 0)) {
-    // pick: soldiers that have been shooting rank first, then crewed vehicles, then anyone alive
+  const lost = !sub || !sub.alive || (S.kind === 'p' && sub.veh >= 0);
+  if (lost || (S.t > 11 && !S.held) || S.step) {
+    // every subject on show: soldiers on foot, crewed vehicles; with nobody in the battle, the towns
     const cands = [];
-    for (const r of G.remote.values()) if (r.alive && r.veh < 0 && r.id !== S.id) cands.push({ id: r.id, kind: 'p', w: 1 + (r.spotted > 0.3 ? 4 : 0) + Math.random() });
-    for (const v of G.vehicles.values()) if (v.alive && v.occ && v.id !== S.id) cands.push({ id: v.id, kind: 'v', w: 2.5 + Math.random() });
-    if (!cands.length) map.flags.forEach((f, i) => { if (!(S.kind === 'f' && S.id === i)) cands.push({ id: i, kind: 'f', w: Math.random() }); });   // an empty battle: the towns
-    cands.sort((a, b) => b.w - a.w);
+    for (const r of G.remote.values()) if (r.alive && r.veh < 0 && (team == null || r.team === team)) cands.push({ id: r.id, kind: 'p', w: 1 + (r.spotted > 0.3 ? 4 : 0) + Math.random() });
+    for (const v of G.vehicles.values()) if (v.alive && v.occ && (team == null || v.team === team)) cands.push({ id: v.id, kind: 'v', w: 2.5 + Math.random() });
+    if (!cands.length) map.flags.forEach((f, i) => cands.push({ id: i, kind: 'f', w: Math.random() }));
+    const cur = cands.findIndex((c) => c.kind === S.kind && c.id === S.id);
+    if (S.step) {
+      // previous / next (the spectator's A / D): a fixed order, soldiers then vehicles by id, from the one on screen;
+      // a subject picked by hand is held until it's lost
+      cands.sort((x, y) => (x.kind > y.kind) - (x.kind < y.kind) || x.id - y.id);
+      const i = cands.findIndex((c) => c.kind === S.kind && c.id === S.id), n = cands.length;
+      const k = i < 0 ? (S.step > 0 ? 0 : n - 1) : (i + S.step + n) % n;
+      cands.unshift(cands[k]); S.held = true;
+      if (i === k) cands.length = 0;   // the only one: stay
+    } else {
+      // on its own: soldiers that have been shooting rank first, then crewed vehicles, then anyone alive
+      if (cur >= 0) cands.splice(cur, 1);
+      cands.sort((x, y) => y.w - x.w); S.held = false;
+    }
+    S.step = 0;
     const pick = cands[0];
     if (pick) {
-      S.id = pick.id; S.kind = pick.kind; S.t = 0; S.ang = Math.random() * 6.28; S.dir = Math.random() < 0.5 ? -1 : 1;
+      // glide from the shot on screen now (none on the first pick: start there)
+      const was = S.id !== null && S.last ? { ...S.last } : null;
+      S.id = pick.id; S.kind = pick.kind; S.dir = Math.random() < 0.5 ? -1 : 1;
       sub = subject(); S.fx = sub.x; S.fy = sub.y; S.fz = sub.z;
+      // the new shot's angle: clear of walls and hills where it arrives, and not far round from the way the camera faces now
+      S.ang = specOrbit(S.fx, S.fy, S.fz, was ? Math.atan2(was.fx - S.fx, was.fz - S.fz) + (Math.random() - 0.5) * 1.6 : Math.random() * 6.28, SPEC_ORBIT[S.kind], 0, true).ang;
+      S.from = was; S.b = 0;
+      const d = was ? Math.hypot(S.fx - was.fx, S.fz - was.fz) : 0;
+      S.dur = clamp(1.6 + d / 70, 2, 5.5);   // a longer move takes longer
+      S.t = was ? -S.dur : 0;                // the new subject keeps its full time on screen after arriving
     }
   }
-  if (!sub) { const oc = overheadCam(); return oc; }
+  if (!sub) { S.last = null; return overheadCam(); }
   const k = 1 - Math.exp(-dt * 3);
   S.fx += (sub.x - S.fx) * k; S.fy += (sub.y - S.fy) * k; S.fz += (sub.z - S.fz) * k;
   S.ang += dt * 0.07 * S.dir;
-  const veh = S.kind === 'v', town = S.kind === 'f';
-  const rad = town ? 58 : veh ? 52 : 34, up = town ? 26 : veh ? 22 : 14.5, look = town ? 7 : veh ? 3 : 2.5;   // pulled back, looking down at a shallow angle: the battle and the land beyond it
-  const tgt = [S.fx, S.fy + look, S.fz];
-  // swing the orbit until the subject is in plain view (walls, trees and hills in the way)
-  let pos = null;
-  for (let i = 0; i < 6 && !pos; i++) {
-    const a = S.ang + i * 1.05, x = S.fx + Math.sin(a) * rad, z = S.fz + Math.cos(a) * rad;
-    const y = Math.max(S.fy + up, map.heightAt(x, z) + 4.5);   // well clear of the grass on a slope
-    const dx = tgt[0] - x, dy = tgt[1] - y, dz = tgt[2] - z, l = Math.hypot(dx, dy, dz);
-    if (map.raycast(x, y, z, dx / l, dy / l, dz / l, l - 1.5).kind == null) { pos = [x, y, z]; if (i) S.ang = a; }   // raycast always returns a hit record; kind null = clear
+  let fx = S.fx, fy = S.fy, fz = S.fz, ang = S.ang, orbit = SPEC_ORBIT[S.kind], lift = 0, gliding = false;
+  if (S.from) {
+    S.b += dt / S.dur;
+    if (S.b >= 1) S.from = null;
+    else {
+      const F = S.from, e = smoothstep(0, 1, S.b);
+      // the old orbit keeps turning as it lets go. The way round is fixed when the glide starts: the shortest way,
+      // asked again every frame, flips sides when the two orbits turning apart pass half a turn
+      if (F.dA == null) F.dA = wrapAngle(S.ang - F.ang);
+      F.ang += dt * 0.07 * F.dir; F.dA += dt * 0.07 * (S.dir - F.dir);
+      fx = lerp(F.fx, S.fx, e); fy = lerp(F.fy, S.fy, e); fz = lerp(F.fz, S.fz, e);
+      ang = F.ang + F.dA * e;
+      orbit = orbit.map((v, i) => lerp(F.orbit[i], v, e));
+      lift = lerp(F.lift || 0, 0, e) + Math.sin(Math.PI * e) * Math.min(45, Math.hypot(S.fx - F.fx, S.fz - F.fz) * 0.18);   // up and over on a long move (from wherever a glide cut short had got to)
+      gliding = true;
+    }
   }
-  if (!pos) { const a = S.ang, x = S.fx + Math.sin(a) * rad, z = S.fz + Math.cos(a) * rad; pos = [x, Math.max(S.fy + up * 2, map.heightAt(x, z) + 6), z]; }
-  const dx = tgt[0] - pos[0], dz = tgt[2] - pos[2];
+  // gliding: one fixed angle (a search would flick between angles from frame to frame); the end angle was picked clear.
+  // Held on a subject, the view is checked every frame, but never jumps: something in the way for a moment (a passing
+  // tree) is sat out, then the orbit swings round to the clear angle as a glide of its own, and with no angle clear at
+  // all the camera rises above the clutter, easing up and back down
+  const o = specOrbit(fx, fy, fz, ang, orbit, lift + S.hi, !gliding);
+  if (!gliding) {
+    S.blocked = o.ang !== ang || !o.clear ? S.blocked + dt : 0;
+    if (S.blocked > 0.35 && o.clear) {
+      S.from = { fx, fy, fz, ang, orbit, dir: S.dir, lift }; S.b = 0; S.ang = o.ang; S.blocked = 0;
+      S.dur = clamp(1.2 + Math.abs(wrapAngle(o.ang - ang)) * 0.9, 1.5, 4);
+    }
+  }
+  S.hi += ((!gliding && S.blocked > 0.35 && !o.clear ? orbit[1] : 0) - S.hi) * (1 - Math.exp(-dt * 0.8));
+  const shot = !gliding && o.ang !== ang ? specOrbit(fx, fy, fz, ang, orbit, lift + S.hi, false) : o;   // until it swings: the current angle
+  S.last = { fx, fy, fz, ang, orbit, dir: S.dir, lift };
+  const { pos, tgt } = shot, dx = tgt[0] - pos[0], dz = tgt[2] - pos[2];
   return { pos, yaw: Math.atan2(-dx, -dz), pitch: Math.atan2(tgt[1] - pos[1], Math.hypot(dx, dz)), fov: 0.95 };
 }
 // the title line follows the live weather while the battle is on screen
@@ -4178,7 +4283,12 @@ function handleUiKeys() {
     chat.hidden = false; chat.focus();   // the mouse stays captured: releasing it would bring back Safari's pointer banner on the re-lock
   }
   // M: the map sheet while alive (toggle), the deploy screen while dead
-  if (input.consume('KeyM') && document.activeElement !== chat) { if (!G.alive) hud.showDeploy(true); else G.mapOpen = !G.mapOpen; }
+  if (input.consume('KeyM') && document.activeElement !== chat) { if (G.watching) stopWatch(); else if (!G.alive) hud.showDeploy(true); else G.mapOpen = !G.mapOpen; }
+  if (G.watching && !G.menuOpen && (input.consume('PadB') || input.consume('PadA'))) stopWatch();
+  if (G.watching && !G.menuOpen && document.activeElement !== chat) {   // previous / next subject
+    if (input.consume('KeyA') | input.consume('ArrowLeft') | input.consume('PadLeft') | input.consume('PadLB')) stepWatch(-1);
+    if (input.consume('KeyD') | input.consume('ArrowRight') | input.consume('PadRight') | input.consume('PadRB')) stepWatch(1);
+  }
   if (G.mapOpen && (!G.alive || G.menuOpen || !G.inGame)) G.mapOpen = false;
   hud.showBigMap(G.mapOpen, `${kbd('M')} CLOSE`);
   // deploy screen on a pad: D-pad picks the spawn point, bumpers the class, A deploys
@@ -4224,7 +4334,39 @@ hud.el.deployBtn.addEventListener('click', () => {
 $('#requestRevive').addEventListener('click', requestAid);
 $('#squadPick').addEventListener('change', (e) => net.sendSquad(Number(e.target.value)));
 $('#teamSwitch').addEventListener('click', () => net.sendTeam(1 - G.team));
-$('#deployMenu').addEventListener('click', () => { if (!G.menuOpen) openMenu(); });   // settings and Leave from the deploy screen (touch has no P)
+$('#deployMenu').addEventListener('click', () => { if (!G.menuOpen) openMenu(); });
+// Spectate: leave the deploy screen to watch our side fight (the camera flies down from the overview); M, the bar's
+// button or a pad's A / B flies back up to it
+function startWatch() {
+  if (G.alive || !G.inGame || G.deployRequested || G.watching) return;
+  if (!(G.watchK > 0)) G.spec = null;   // a fresh subject (not the title's last shot); mid-flight back, keep the one on screen
+  G.watching = true; hud.showDeploy(false);
+}
+function stopWatch() { if (G.watching) { G.watching = false; $('#watchBar').hidden = true; } }
+function endWatch() { G.watching = false; G.watchK = 0; $('#watchBar').hidden = true; }   // alive again, a new round, left
+$('#spectateBtn').addEventListener('click', startWatch);
+$('#watchBack').addEventListener('click', stopWatch);
+function stepWatch(dir) { if (G.watching && G.spec) G.spec.step = dir; }
+$('#watchPrev').addEventListener('click', () => stepWatch(-1));
+$('#watchNext').addEventListener('click', () => stepWatch(1));
+// the bar: who we're watching, and the way back
+function watchBar() {
+  const el = $('#watchBar'), on = G.watching && !G.alive && G.inGame;
+  if (el.hidden === on) el.hidden = !on;
+  if (!on) return;
+  const S = G.spec, v = S && S.kind === 'v' ? G.vehicles.get(S.id) : null;
+  const who = !S ? '' : S.kind === 'p' ? (G.roster.get(S.id)?.name || 'SOLDIER') : v ? VDEF[v.type].name : map.flags[S.id]?.name || '';
+  if (G.watchWho !== who) { G.watchWho = who; el.querySelector('.who').textContent = who.toUpperCase(); }
+  // prev / next: A and D on a keyboard, the D-pad on a controller (its own glyphs), just the arrows on a touch screen
+  const pad = input.device === 'pad', touch = input.coarse && !pad;
+  const back = touch ? 'DEPLOY SCREEN' : pad ? `DEPLOY SCREEN <kbd class="pad face">${input.padLabel(1)}</kbd>` : `DEPLOY SCREEN ${kbd('M')}`;   // (a touch screen's cap for M would read MAP; a pad goes back with B)
+  const cap = (k, b) => touch ? '' : pad ? ` <kbd class="pad">${input.padLabel(b)}</kbd>` : ` ${kbd(k)}`;
+  const steps = `◀${cap('A', 14)}|${cap('D', 15)} ▶`;
+  if (G.watchBack !== back + steps) {
+    G.watchBack = back + steps; $('#watchBack').innerHTML = back;
+    const [l, r] = steps.split('|'); $('#watchPrev').innerHTML = l; $('#watchNext').innerHTML = r;
+  }
+}   // settings and Leave from the deploy screen (touch has no P)
 // class picker on the deploy screen (remembered between sessions)
 const CLASS_ROLE = [
   '<b>RIFLEMAN</b> · rifle, launcher, grenades. Squadmates near you are kept supplied with ammo.',
@@ -4329,11 +4471,63 @@ function closeMenu(silent = false) {
 // ---- the game's pointer: moves with the captured mouse, clicks / drags / scrolls whatever is under it ----
 input.onCursor = new VirtualCursor().handle;
 input.lockBlocked = () => G.inGame && !G.deployRequested && (!G.alive || !hud.el.deploy.hidden);
-$('#leave').addEventListener('click', () => location.reload());
+// Leave battle: back to the title without a reload. The soldier stands still (no more inputs) while the camera flies
+// from the game's view to the title's view of the battle, then the title menu comes up and the connection becomes a
+// viewer's (the server keeps the soldier for its grace period, as a reload did)
+function leaveBattle() {
+  if (!G.inGame) return;
+  G.menuOpen = false; pauseEl.hidden = true; placeSettings(false); unlockHint.hidden = true;
+  if (input.cursor) input.stopCursor();
+  document.exitPointerLock?.();
+  hud.show(false); hud.showDeploy(false); endWatch();
+  { const o = hud.el.overlay, c = hud.overlayCtx; c.save(); c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, o.width, o.height); c.restore(); }   // the markers over the world (flags, squad, pings): drawn by the game's HUD, which stops here hud.deathCard(null); $('#deathCard').hidden = true;
+  G.mapOpen = false; hud.showBigMap(false, ''); G.scoreHeld = false; hud.showScore(false, G); hud.roundEnd(-1);
+  hud.el.chatInput.hidden = true; hud.el.chatInput.blur();
+  G.deadCls = false; document.body.classList.remove('dead', 'chatting'); G.chatting = false;
+  G.fromTitle = null; G.alive = false; G.deathCam = 0; G.deployRequested = false;
+  G.inGame = false; G.spectating = true; G.spec = null;
+  G.toTitle = G.gameCam ? { cam: G.gameCam, k: 0 } : null;
+  if (!G.toTitle) finishLeave();
+}
+function finishLeave() {
+  G.toTitle = null;
+  $('#menu').hidden = false; $('#menuMsg').textContent = '';
+  G.holdView = performance.now();
+  net.connect('', true);
+}
+// the flight: a high view (the deploy overview) comes down on the deploy dive's log curve, a low one (the soldier's
+// eyes) rises in an arc; eased in and out either way
+function leaveFlight(c, dt) {
+  const T = G.toTitle, a = T.cam;
+  T.k = Math.min(1, T.k + dt / TITLE_DUR);
+  const sm = (x0, x1, x) => { const u = clamp((x - x0) / (x1 - x0), 0, 1); return u * u * u * (u * (u * 6 - 15) + 10); };
+  const e = sm(0, 1, T.k), a0 = a.pos[1] - c.pos[1];
+  let pos, ov = 0;
+  if (a0 > 40) {   // from high above: the dive
+    const K = 6, alt = Math.pow(a0 + K, 1 - e) * Math.pow(K, e) - K, f = alt / a0;
+    pos = [c.pos[0] + (a.pos[0] - c.pos[0]) * f, c.pos[1] + alt, c.pos[2] + (a.pos[2] - c.pos[2]) * f];
+    ov = clamp(alt / 400, 0, 1);
+  } else {         // from the ground: up and over
+    const d = Math.hypot(c.pos[0] - a.pos[0], c.pos[2] - a.pos[2]);
+    pos = [lerp(a.pos[0], c.pos[0], e), lerp(a.pos[1], c.pos[1], e) + Math.sin(Math.PI * e) * Math.min(40, d * 0.2), lerp(a.pos[2], c.pos[2], e)];
+  }
+  const out = { pos, yaw: lerpAngle(a.yaw, c.yaw, sm(0.1, 0.9, T.k)), pitch: lerp(a.pitch, c.pitch, sm(0.1, 0.9, T.k)), fov: lerp(a.fov, c.fov, e), overhead: ov };
+  if (T.k >= 1) finishLeave();
+  return out;
+}
+$('#leave').addEventListener('click', leaveBattle);
 if (input.isTouch) input.enabled = true;
 
 $('#play').addEventListener('click', start);
 $('#name').addEventListener('keydown', (e) => { if (e.key === 'Enter') start(); });
+// Enter anywhere on the title deploys (as the Deploy button), unless a control that takes Enter itself has the focus
+addEventListener('keydown', (e) => {
+  if ((e.code !== 'Enter' && e.code !== 'NumpadEnter') || e.repeat || G.inGame || $('#menu').hidden || $('#play').disabled) return;
+  const t = e.target;
+  if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement || t instanceof HTMLButtonElement || t?.closest?.('summary, a')) return;
+  e.preventDefault();
+  $('#play').click();
+});
 async function start() {
   const name = $('#name').value.trim().slice(0, 16) || settings.name;
   localStorage.setItem('bf.name', name);
@@ -4342,6 +4536,7 @@ async function start() {
   $('#play').disabled = true;
   $('#menuMsg').textContent = 'Connecting…';
   if (fsWant && !document.fullscreenElement) enterFullscreen();   // best effort, never in the way of connecting
+  if (G.spectating && G.snapA) G.holdView = performance.now();   // the title was live: keep its last frame up while Deploy connects
   G.spectating = false;
   net.connect(name);
   setTimeout(() => { $('#play').disabled = false; }, 2000);
