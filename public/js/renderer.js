@@ -387,6 +387,8 @@ const PROGRAMS = {
   boxD: [SH.BOX_VS, SH.DEPTH_FS],
   tree: [SH.TREE_VS, SH.TREE_FS],
   treeD: [SH.TREE_VS, SH.TREE_FS, SHADOW],
+  treePre: [SH.TREE_VS, SH.TREE_FS, '#define PREPASS\n'],     // the foliage's depth pre-pass, and its shading pass after it
+  treeEq: [SH.TREE_VS, SH.TREE_FS, '#define AFTER_PRE\n'],
   grass: [SH.GRASS_VS, SH.GRASS_FS],
   water: [SH.WATER_VS, SH.WATER_FS],
   sky: [SH.SKY_VS, SH.SKY_FS],
@@ -399,6 +401,7 @@ const PROGRAMS = {
   up: [SH.FS_TRI_VS, SH.UP_FS],
   comp: [SH.FS_TRI_VS, SH.COMPOSITE_FS],
   rays: [SH.FS_TRI_VS, SH.RAYS_FS],
+  sunVis: [SH.FS_TRI_VS, SH.SUNVIS_FS],
   flag: [SH.FLAG_VS, SH.FLAG_FS],
   flagD: [SH.FLAG_VS, SH.FLAG_FS, SHADOW],
   leafGen: [SH.FS_TRI_VS, SH.LEAFGEN_FS],   // the bakes (deleted once used)
@@ -512,6 +515,7 @@ export class Renderer {
     const gl = this.gl;
     this.programs.skin ||= new Program(gl, SH.SKIN_VS, SH.SKIN_FS, '', SH.withHead);
     this.programs.skinD ||= new Program(gl, SH.SKIN_VS, SH.SKIN_DEPTH_FS, '', SH.withHead);
+    this.programs.skin.name ||= 'skin'; this.programs.skinD.name ||= 'skinD';
     const aniso = gl.getExtension('EXT_texture_filter_anisotropic');
     const tex = (img, srgb) => {
       const t = gl.createTexture();
@@ -2110,8 +2114,9 @@ export class Renderer {
       const o = i * 4, lp = this.lightPos, lc = this.lightCol, ld = this.lightDir;
       lp[o] = L.x; lp[o + 1] = L.y; lp[o + 2] = L.z; lp[o + 3] = L.r;
       lc[o] = L.cr * L.i; lc[o + 1] = L.cg * L.i; lc[o + 2] = L.cb * L.i; lc[o + 3] = 0;
-      if (L.dir) { ld[o] = L.dir[0]; ld[o + 1] = L.dir[1]; ld[o + 2] = L.dir[2]; ld[o + 3] = L.cos; } else ld[o + 3] = -2;
-      if (L.occ) for (let k = 0; k < Math.min(2, L.occ.length); k++) { const b = L.occ[k], q = (i * 2 + k) * 4; for (let j = 0; j < 4; j++) this.lightOcc[q + j] = b[j]; this.lightOccTop[i * 2 + k] = b[4]; }
+      if (L.dir && !sk.spotCone) { ld[o] = L.dir[0];   // (BF.bench 'spotCone': spot lights drawn as point lights)
+        ld[o + 1] = L.dir[1]; ld[o + 2] = L.dir[2]; ld[o + 3] = L.cos; } else ld[o + 3] = -2;
+      if (L.occ && !sk.lightOcc) for (let k = 0; k < Math.min(2, L.occ.length); k++) { const b = L.occ[k], q = (i * 2 + k) * 4; for (let j = 0; j < 4; j++) this.lightOcc[q + j] = b[j]; this.lightOccTop[i * 2 + k] = b[4]; }
     }
     { // the light grid (uLightGrid in COMMON): 8x8 cells of LIGHT_CELL m round the camera; a light sets its bit in every
       // cell its reach touches (clamped to the grid, so the edge cells hold what reaches past them)
@@ -2121,7 +2126,7 @@ export class Renderer {
       for (let i = 0; i < this.numLights; i++) {
         let x = this.lightPos[i * 4] - gx, z = this.lightPos[i * 4 + 2] - gz, r = this.lightPos[i * 4 + 3];
         const L = lights[i];
-        if (L.dir && L.cos > 0.25) {   // a spot: its cone (to its reach) lies within r * sqrt(1.25 - cos) of the cone's middle
+        if (L.dir && L.cos > 0.25 && !sk.spotCone) {   // a spot: its cone (to its reach) lies within r * sqrt(1.25 - cos) of the cone's middle
           x += L.dir[0] * r * 0.5; z += L.dir[2] * r * 0.5; r *= Math.sqrt(1.25 - L.cos);
         }
         for (let cz = cell(z - r); cz <= cell(z + r); cz++) for (let cx = cell(x - r); cx <= cell(x + r); cx++) G[cz * 8 + cx] |= 1 << i;
@@ -2293,9 +2298,25 @@ export class Renderer {
     this.pmark('foliage');
     this.cullFoliage('main');
     if (this.samples > 1) gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE);
-    P.tree.use(); this.setCommon(P.tree, this.viewProj);
-    gl.uniform4fv(P.tree.u('uBenders[0]'), this.benders);
-    if (!sk.foliage) this.drawFoliage(P.tree);
+    // A depth pre-pass, then the shading pass at EQUAL depth: leaf cards discard their cut-outs, and a shader that may
+    // discard keeps the GPU from skipping hidden pixels, so every card behind another was shaded in full (the shadow
+    // taps, the lights, fog) - an Intel laptop's dearest pass in a forest. Not on Apple GPUs (vmPrepass: they skip
+    // hidden pixels themselves; there the pre-pass cost ~0.7 ms more in the forest, M1 Pro 1080p). BF.bench
+    // 'foliagePre' draws it without (its cost: what the pre-pass saves).
+    const pre = this.vmPrepass && !sk.foliagePre;
+    if (!sk.foliage && pre) {
+      gl.colorMask(false, false, false, false);
+      P.treePre.use(); this.setCommon(P.treePre, this.viewProj);
+      gl.uniform4fv(P.treePre.u('uBenders[0]'), this.benders);
+      this.drawFoliage(P.treePre);
+      gl.colorMask(true, true, true, true);
+      gl.depthFunc(gl.EQUAL); gl.depthMask(false);
+    }
+    const PF = pre ? P.treeEq : P.tree;
+    PF.use(); this.setCommon(PF, this.viewProj);
+    gl.uniform4fv(PF.u('uBenders[0]'), this.benders);
+    if (!sk.foliage) this.drawFoliage(PF);
+    gl.depthFunc(gl.LEQUAL); gl.depthMask(true);
     gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
 
     this.pmark('grass');
@@ -2485,6 +2506,21 @@ export class Renderer {
     const rk = rayK * 0.32 * (1 + smoothstep(0.003, 0.01, E.fog) * 0.6) * (1 + smoothstep(0.35, 0.05, S[1]) * 0.5);
     const rayCol = [E.sunColor[0] * rk, E.sunColor[1] * rk, E.sunColor[2] * rk];
     const fk = flareK * (this.hdr ? 1 : 0.6) * (1 - E.night);
+    // how much of the sun shows, once for the frame (SUNVIS_FS), for the shafts and the flare
+    if (!this.sunVis) {
+      const tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tex); gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, 1, 1);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      const fbo = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+      this.sunVis = { tex, fbo };
+    }
+    if (rayK > 0.01 || fk > 0) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.sunVis.fbo);
+      gl.viewport(0, 0, 1, 1);
+      P.sunVis.use();
+      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.sceneTex);
+      P.sunVis.i('uScene', 0).v4('uSceneVp', [this.w / this.W, this.h / this.H, 1 - 0.5 / this.w, 1 - 0.5 / this.h]).v2('uSun', su, sv).f('uAspect', this.w / this.h);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    }
     const upscale = this.w / Math.max(1, cssSize(this.canvas).w * (window.devicePixelRatio || 1));
     const sharpen = clamp(0.35 + (1 - upscale) * 1.4, 0.35, 0.9);
 
@@ -2499,11 +2535,12 @@ export class Renderer {
       .f('uExposure', this.hdr ? E.exposure : Math.min(1.6, E.exposure * 1.2)).f('uDamage', post.damage).f('uAberration', post.aberration).f('uTime', this.time)
       .f('uHealth', post.health).f('uFlash', post.flash).f('uUnderwater', post.underwater ? 1 : 0)
       .f('uRainLens', post.rainLens || 0).f('uNight', E.night).f('uFade', post.fade || 0).f('uUnderDepth', post.underDepth || 0)
-      .f('uSuppress', post.suppress || 0).f('uAspect', this.w / this.h).f('uMini', post.mini || 0);
+      .f('uSuppress', post.suppress || 0).f('uAspect', this.w / this.h).f('uMini', post.mini || 0).f('uGrain', post.grain ?? 1);
     const b0 = this.bloom[0] || { w: this.w, h: this.h, W: this.W, H: this.H }, vp = (w, h, W, H) => [w / W, h / H, 1 - 0.5 / w, 1 - 0.5 / h];
     P.comp.v4('uSceneVp', vp(this.w, this.h, this.W, this.H)).v4('uBloomVp', vp(b0.w, b0.h, b0.W, b0.H)).v4('uRaysVp', vp(this.rays.w, this.rays.h, this.rays.W, this.rays.H));
     gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, this.rays.tex);
-    P.comp.i('uRays', 2).v3('uRayCol', rayK > 0.01 ? rayCol : [0, 0, 0]).v4('uSunFlare', [su, sv, fk, 0]).v2('uTexel', 1 / this.w, 1 / this.h).f('uSharpen', sharpen);
+    gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, this.sunVis.tex);
+    P.comp.i('uSunVis', 3).i('uRays', 2).v3('uRayCol', rayK > 0.01 ? rayCol : [0, 0, 0]).v4('uSunFlare', [su, sv, fk, 0]).v2('uTexel', 1 / this.w, 1 / this.h).f('uSharpen', sharpen);
     gl.uniform4fv(P.comp.u('uHeat[0]'), post.heat || ZERO24); gl.uniform4fv(P.comp.u('uShock[0]'), post.shocks || ZERO12);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     if (sk.composite2) gl.drawArrays(gl.TRIANGLES, 0, 3);   // BF.bench(): drawn twice, the difference is its cost (it can't be left out: it's what the readback waits on)

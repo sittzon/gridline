@@ -32,18 +32,39 @@ export function startTelemetry(ctx, { every = 20, sendEvery = 60, seconds = 3 } 
   // each drawn frame's own work (the frame callback, start to end) and how late the callback started after the frame's
   // timestamp: beside the intervals they say whether a slow frame is the page's own work or a wait on the browser
   const wbins = new Uint16Array(BIN_MAX + 1), lbins = new Uint16Array(BIN_MAX + 1);
-  let wn = 0, wsum = 0, wmax = 0, wlong = 0, lsum = 0, drawn = false;
+  let wn = 0, wsum = 0, wmax = 0, wlong = 0, lsum = 0, drawn = false, lastIv = 0;
+  // the hitch log: each frame over 100 ms (or 50 ms of the page's own work), with what it and the frame before did
+  // (main.js frameNotes) - sent with the next batch, at most HITCH_MAX a batch
+  let hitchLog = [];
+  const HITCH_MAX = 20;
   let frames = 0, sumMs = 0, maxMs = 0, hitches = 0, pending = [], events = [], busy = false, stopped = false, sent = 0, lastSend = 0, failures = 0;
   let longTasks = 0, longMs = 0;
   try {
     new PerformanceObserver((l) => { for (const e of l.getEntries()) { longTasks++; longMs += e.duration; } }).observe({ type: 'longtask', buffered: false });
   } catch { /* Safari, Firefox: no long tasks */ }
 
+  // power: the battery's charge and whether it's charging (the Battery Status API: Chrome and Edge, and only on a
+  // secure page - a LAN game over plain http has none: 'insecure'); a laptop slowing down on battery or as it heats
+  // showed as a 3-4x slower benchmark minutes apart. cpuProbe: a fixed piece of arithmetic timed with every sample
+  // (ms, best of three): it grows when the machine throttles, whatever the reason and whatever the browser.
+  let battery = null;
+  const batteryWhy = !isSecureContext ? 'insecure' : !navigator.getBattery ? 'unsupported' : null;
+  if (!batteryWhy) navigator.getBattery().then((b) => { battery = b; }, () => {});
+  const power = () => (battery ? { charging: battery.charging, level: Math.round(battery.level * 100) } : { none: batteryWhy || 'unavailable' });
+  const cpuProbe = () => {
+    let best = Infinity, x = 1;
+    for (let k = 0; k < 3; k++) {
+      const t = performance.now();
+      for (let i = 0; i < 400000; i++) x = (Math.imul(x, 1664525) + 1013904223) | 0;
+      best = Math.min(best, performance.now() - t);
+    }
+    return x === 0.5 ? -1 : Math.round(best * 100) / 100;   // (x read, so the loop isn't dropped)
+  };
   const device = () => ({
     ua: navigator.userAgent, gpu: ctx.gpuName(), cls: ctx.deviceClass(), dpr: devicePixelRatio, css: [innerWidth, innerHeight],
     screen: [screen.width, screen.height], cores: navigator.hardwareConcurrency ?? null, memory: navigator.deviceMemory ?? null,
     touch: navigator.maxTouchPoints || 0, standalone: matchMedia('(display-mode: standalone)').matches || !!navigator.standalone,
-    refreshMs: Math.round((ctx.gov()?.pacer?.vsync || 0) * 100) / 100, protocol: ctx.protocol,
+    refreshMs: Math.round((ctx.gov()?.pacer?.vsync || 0) * 100) / 100, protocol: ctx.protocol, power: power(),
   });
   const takeFrames = () => {
     const out = frames ? { n: frames, fps: Math.round(frames * 10000 / sumMs) / 10, p50: pct(bins, frames, 0.5), p95: pct(bins, frames, 0.95), p99: pct(bins, frames, 0.99), max: Math.round(maxMs), hitches } : null;
@@ -56,9 +77,10 @@ export function startTelemetry(ctx, { every = 20, sendEvery = 60, seconds = 3 } 
   };
 
   const send = (beacon = false) => {
-    if (stopped || (!pending.length && !events.length)) return;
-    const batch = { session, kind: 'samples', t: Math.round((performance.now() - t0) / 1000), device: device(), samples: pending.splice(0, 40), events: events.splice(0, 40) };
+    if (stopped || (!pending.length && !events.length && !hitchLog.length)) return;
+    const batch = { session, kind: 'samples', t: Math.round((performance.now() - t0) / 1000), device: device(), samples: pending.splice(0, 40), events: events.splice(0, 40), hitches: hitchLog.splice(0) };
     if (!batch.events.length) delete batch.events;
+    if (!batch.hitches.length) delete batch.hitches;
     const body = JSON.stringify(batch);
     sent++; lastSend = performance.now();
     if (beacon && navigator.sendBeacon?.(URL_, new Blob([body], { type: 'application/json' }))) return;
@@ -85,7 +107,7 @@ export function startTelemetry(ctx, { every = 20, sendEvery = 60, seconds = 3 } 
       pending.push({
         t: Math.round((performance.now() - t0) / 1000), mode: ctx.mode(), ...s, frames: takeFrames(),
         longTasks: longTasks - lt, longTaskMs: Math.round(longMs - lm), cpuLevel: ctx.cpuLevel(), preset: r.qualityName, relief: r.relief || 0, rebuilds: ctx.rebuilds?.(),
-        net: ctx.net(), visible: document.visibilityState,
+        net: ctx.net(), visible: document.visibilityState, power: power(), cpuProbe: cpuProbe(),
       });
       if (pending.length > MAX_PENDING) pending.shift();
     } catch { /* a map change mid-sample: skip it */ }
@@ -109,13 +131,16 @@ export function startTelemetry(ctx, { every = 20, sendEvery = 60, seconds = 3 } 
       bins[Math.min(BIN_MAX, ms | 0)]++; frames++; sumMs += ms;
       if (ms > maxMs) maxMs = ms;
       if (ms > 50) hitches++;
-      drawn = true;
+      drawn = true; lastIv = ms;
     },
     // the frame callback's own time and how late it started (main.js frame()); only for callbacks that drew
     work(ms, late) {
       if (!drawn) return;
       drawn = false;
       wbins[Math.min(BIN_MAX, ms | 0)]++; wn++; wsum += ms; if (ms > wmax) wmax = ms; if (ms > 50) wlong++;
+      if ((lastIv > 100 || ms > 50) && hitchLog.length < HITCH_MAX && !stopped && !ctx.busy()) {
+        hitchLog.push({ t: Math.round((performance.now() - t0) / 100) / 10, interval: Math.round(lastIv), work: Math.round(ms * 10) / 10, late: Math.round(late), mode: ctx.mode(), ...(ctx.notes?.() || {}) });
+      }
       const l = Math.max(0, late); lbins[Math.min(BIN_MAX, l | 0)]++; lsum += l;
     },
     // something worth knowing at once (graphics lost, a kick): sent straight away, a page may not survive it

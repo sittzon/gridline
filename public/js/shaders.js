@@ -1325,6 +1325,7 @@ uniform float uTime;
 uniform vec4 uWind;
 uniform vec4 uBenders[4]; // x, z, radius, strength: helicopter rotor downwash
 centroid out vec3 vWorld; centroid out vec3 vNormal; centroid out vec2 vUV; out float vPart; out float vSeed; centroid out float vAO;
+invariant gl_Position;   // (the foliage's depth pre-pass and its shading pass must put every pixel at the same depth)
 void main(){
   vec3 p = aPos * vec3(iScale.y, iScale.x, iScale.y);
   vec3 n = aNormal;
@@ -1416,6 +1417,10 @@ void main(){
     if (alpha < 0.5) discard;
     outColor = vec4(1); return;
 #endif
+#ifdef PREPASS   // the depth pre-pass (renderer: treePre): only where the shading pass would draw, at the same coverage
+    if (alpha < 0.35) discard;
+    outColor = vec4(1.0, 1.0, 1.0, clamp((alpha - 0.35) / 0.3, 0.0, 1.0)); return;
+#endif
     alb = mix(uLeafColor, uLeafColor2, tint) * (0.75 + 0.5 * vSeed);
     alb = mix(alb, alb * vec3(1.25, 1.05, 0.55), smoothstep(0.75, 1.0, tint) * 0.5); // sun-bleached leaves
     if (vPart > 1.5) {
@@ -1430,10 +1435,12 @@ void main(){
       alb *= mix(0.72, 1.0, vAO);
     }
   }
-#ifdef SHADOW
+#if defined(SHADOW) || defined(PREPASS)
   outColor = vec4(1); return;
 #endif
-  if (alpha < 0.35) discard;
+#ifndef AFTER_PRE   // (after the pre-pass the depth test is EQUAL: what it discarded never passes, and without a discard
+  if (alpha < 0.35) discard;   // here the GPU can skip every leaf hidden behind a nearer one before shading it)
+#endif
   float spec = 0.03, gloss = 10.0;
   if (uSnow > 0.0 && vPart > 0.5) alb = mix(alb, vec3(0.5, 0.52, 0.56), uSnow * smoothstep(0.25, 0.85, n.y) * 0.6);   // snow on the boughs
   wetten(alb, spec, gloss, uWet * 0.6);
@@ -2410,9 +2417,37 @@ void main(){
   o = vec4(acc / wsum, 0.0, 0.0, 1.0);
 }`;
 
+// How much of the sun shows, for the light shafts (r) and the lens flare (g): a ring of taps round the sun's disc in
+// the scene's alpha (the open-sky mask), worked out once a frame into a 1x1 target (renderer.sunVis) - the same for
+// every pixel, it was 14 scene reads a pixel in the composite, the dearest part of a frame on an Intel laptop.
+export const SUNVIS_FS = /* glsl */ `
+uniform sampler2D uScene;
+uniform vec4 uSceneVp;
+uniform vec2 uSun;      // the sun in screen uv
+uniform float uAspect;
+out vec4 o;
+vec4 tScene(vec2 u){ return texture(uScene, clamp(u, 1.0 - uSceneVp.zw, uSceneVp.zw) * uSceneVp.xy); }
+void main(){
+  vec2 sp = uSun;
+  // shafts: only as strong as the sun is visible (behind a tree or a wall there's no burst out of the leaf gaps round
+  // it); off screen it can't be told
+  float sv = 1.0;
+  if (sp.x > 0.0 && sp.x < 1.0 && sp.y > 0.0 && sp.y < 1.0) {
+    sv = 1.0 - tScene(sp).a;
+    for (int i = 0; i < 8; i++) { float a = float(i) * 0.7854; sv += 1.0 - tScene(clamp(sp + vec2(cos(a) / uAspect, sin(a)) * 0.022, vec2(0.001), vec2(0.999))).a; }
+    sv = smoothstep(0.08, 0.55, sv / 9.0);
+  }
+  // flare: how much of the sun is in open sky (a tree or wall in front of it kills it)
+  float vis = 0.0;
+  for (int i = 0; i < 5; i++) { vec2 o5 = vec2(float(i % 3) - 1.0, float(i / 3) * 2.0 - 1.0) * 0.006; vis += 1.0 - tScene(sp + o5 * vec2(1.0 / uAspect, 1.0)).a; }
+  vis = clamp(vis / 5.0, 0.0, 1.0);
+  o = vec4(sv, vis * vis, 0.0, 1.0);
+}`;
+
 export const COMPOSITE_FS = /* glsl */ `
 in vec2 vUV;
 uniform sampler2D uScene;
+uniform sampler2D uSunVis;   // 1x1: r how much of the sun the shafts see, g the flare (SUNVIS_FS)
 uniform sampler2D uBloom;
 uniform float uBloomStrength;
 uniform float uExposure;
@@ -2427,6 +2462,7 @@ uniform float uNight;
 uniform float uFade;   // 0..1 fade to black (vehicle enter/exit)
 uniform float uUnderDepth; // camera depth below the surface (m)
 uniform float uSuppress;   // 0..1 under fire: tunnel vision, drained colour, soft edges
+uniform float uGrain;      // film grain: 1 on, 0 off (Settings > Graphics, gl.grain)
 uniform vec4 uHeat[6];     // heat shimmer: screen uv.xy, radius (in screen heights), strength
 uniform vec4 uShock[3];    // blast shockwaves: screen uv.xy, ring radius (screen heights), strength
 uniform float uAspect;
@@ -2512,10 +2548,8 @@ void main(){
   if (uRainLens > 0.01) { vec2 o; lensDrops(vUV, uRainLens, uTime, o, lensRim, lensGlint); uv += o; }
   vec2 dc = uv - 0.5;
   float ab = uAberration * dot(dc, dc);
-  vec3 c;
-  c.r = tScene(uv - dc * ab).r;
-  c.g = tScene(uv).g;
-  c.b = tScene(uv + dc * ab).b;
+  vec3 c = tScene(uv).rgb;
+  if (uAberration > 0.0) { c.r = tScene(uv - dc * ab).r; c.b = tScene(uv + dc * ab).b; }   // (zero but after a hit or a blast: one read, not three)
   c = max(c, vec3(0.0));                 // never feed negative colour to the tone curve
   if (lensRim + lensGlint > 0.0) {         // raindrops: a darker rim, and a glint as bright as the scene around it allows
     float lum = dot(c, vec3(0.3, 0.55, 0.15));
@@ -2535,24 +2569,12 @@ void main(){
   if (uRayCol.r + uRayCol.g + uRayCol.b > 0.0) {
     // shafts, slightly blurred on the way up from their low resolution
     float r = tRays(vUV).r * 0.5 + (tRays(vUV + uTexel * vec2(2.5, 1.5)).r + tRays(vUV - uTexel * vec2(2.5, 1.5)).r) * 0.25;
-    // only as strong as the sun is visible: behind a tree or a wall there's no burst out of the leaf gaps round it.
-    // A ring of taps round the sun's disc (the same for every pixel, so they hit the cache); off screen it can't be told
-    vec2 sp = uSunFlare.xy;
-    float sv = 1.0;
-    if (sp.x > 0.0 && sp.x < 1.0 && sp.y > 0.0 && sp.y < 1.0) {
-      sv = 1.0 - tScene(sp).a;
-      for (int i = 0; i < 8; i++) { float a = float(i) * 0.7854; sv += 1.0 - tScene(clamp(sp + vec2(cos(a) / uAspect, sin(a)) * 0.022, vec2(0.001), vec2(0.999))).a; }
-      sv = smoothstep(0.08, 0.55, sv / 9.0);
-    }
-    c += uRayCol * r * sv;
+    c += uRayCol * r * texture(uSunVis, vec2(0.5)).r;   // only as strong as the sun is visible (SUNVIS_FS)
   }
   if (uSunFlare.z > 0.0) {
     // lens flare: a soft anamorphic streak through the sun and a few ghosts mirrored across the centre
     vec2 sp = uSunFlare.xy, toC = 0.5 - sp;
-    // how much of the sun is in open sky (a tree or wall in front of it kills the flare)
-    float vis = 0.0;
-    for (int i = 0; i < 5; i++) { vec2 o5 = vec2(float(i % 3) - 1.0, float(i / 3) * 2.0 - 1.0) * 0.006; vis += 1.0 - tScene(sp + o5 * vec2(1.0 / uAspect, 1.0)).a; }
-    vis = clamp(vis / 5.0, 0.0, 1.0); vis *= vis;
+    float vis = texture(uSunVis, vec2(0.5)).g;   // how much of the sun is in open sky (SUNVIS_FS)
     vec2 q = (uv - sp) * vec2(uAspect, 1.0);
     vec3 fl = vec3(1.0, 0.85, 0.7) * exp(-abs(q.y) * 220.0) * exp(-abs(q.x) * 3.5) * 0.6;
     fl += vec3(1.0, 0.9, 0.75) * exp(-dot(q, q) * 90.0) * 0.35;
@@ -2624,8 +2646,10 @@ void main(){
   c = pow(c, vec3(1.0 / 2.2));
   // film grain: coarse + fine, strongest in the mid-tones
   float gl = dot(c, vec3(0.33));
-  float grain = (h(floor(gl_FragCoord.xy / 1.5) + fract(uTime * 7.0) * 113.0) - 0.5) * 0.7 + (h(gl_FragCoord.xy + fract(uTime) * 100.0) - 0.5) * 0.5;
-  c += grain * (0.045 + uNight * 0.03) * (0.4 + 0.6 * gl * (1.0 - gl) * 4.0);
+  if (uGrain > 0.0) {
+    float grain = (h(floor(gl_FragCoord.xy / 1.5) + fract(uTime * 7.0) * 113.0) - 0.5) * 0.7 + (h(gl_FragCoord.xy + fract(uTime) * 100.0) - 0.5) * 0.5;
+    c += grain * (0.045 + uNight * 0.03) * (0.4 + 0.6 * gl * (1.0 - gl) * 4.0) * uGrain;
+  }
   c *= 1.0 - clamp(uFade, 0.0, 1.0);
   o = vec4(c, 1.0);
 }`;

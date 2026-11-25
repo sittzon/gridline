@@ -16,6 +16,7 @@ export function checkShader(gl, sh, src) {
 // Programs are compiled and linked as they're made, but checked only on first use: asking for the status at once
 // makes the driver finish each one before the next is even handed over, while checking later lets it work on them
 // all together (KHR_parallel_shader_compile, where offered) - Gridline's ~30 programs were a large part of startup.
+// Program.onFirstUse(program): called the first time a program is used (program.name: its key in a makePrograms table)
 export class Program {
   // head(src, defines): the full source (a shared #version / precision / common block, then the defines); by default
   // just the defines in front
@@ -38,7 +39,10 @@ export class Program {
     }
     this.checked = true; this.src = null;
   }
-  use() { if (!this.checked) this.check(); this.gl.useProgram(this.p); return this; }
+  use() {
+    if (!this.used) { this.used = true; Program.onFirstUse?.(this); }   // (a game can note it: a first draw is when a driver may build the pipeline)
+    if (!this.checked) this.check(); this.gl.useProgram(this.p); return this;
+  }
   u(name) {
     if (!this.checked) this.check();
     let l = this.loc.get(name);
@@ -63,7 +67,7 @@ export function glContext(canvas, attrs = {}) {
 
 // table: { name: [vertexSrc, fragmentSrc, defines?] } -> { name: Program }
 export function makePrograms(gl, table, head) {
-  return Object.fromEntries(Object.entries(table).map(([k, [vs, fs, d]]) => [k, new Program(gl, vs, fs, d, head)]));
+  return Object.fromEntries(Object.entries(table).map(([k, [vs, fs, d]]) => { const p = new Program(gl, vs, fs, d, head); p.name = k; return [k, p]; }));
 }
 
 // Hand a program table to the driver at page load (before the socket opens, the map builds, ...) so it compiles

@@ -19,7 +19,8 @@ export function checkBatch(b) {
   if (b.kind !== undefined && b.kind !== 'samples') return 'bad kind';
   if (!Array.isArray(b.samples) || b.samples.length > MAX_SAMPLES) return 'bad samples';
   if (b.events !== undefined && (!Array.isArray(b.events) || b.events.length > MAX_SAMPLES)) return 'bad events';
-  if (!b.samples.length && !b.events?.length) return 'empty';
+  if (b.hitches !== undefined && (!Array.isArray(b.hitches) || b.hitches.length > MAX_SAMPLES)) return 'bad hitches';   // (the hitch log: frames over 100 ms with what they did)
+  if (!b.samples.length && !b.events?.length && !b.hitches?.length) return 'empty';
   return null;
 }
 

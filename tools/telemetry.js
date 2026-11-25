@@ -48,11 +48,12 @@ for (const b of batches) {
   if (levelFilter && !String(b.level?.key ?? '').toLowerCase().includes(levelFilter)) continue;
   const name = deviceName(b.device || {});
   if (devFilter && !name.toLowerCase().includes(devFilter)) continue;
-  const g = groups.get(name) || { name, sessions: new Set(), samples: [], events: [], benches: [] };
+  const g = groups.get(name) || { name, sessions: new Set(), samples: [], events: [], benches: [], hitches: [] };
   groups.set(name, g);
   g.sessions.add(b.session);
-  if (b.kind === 'bench') { g.benches.push({ at: b.at, level: b.level?.key, ...b.bench }); continue; }
+  if (b.kind === 'bench') { g.benches.push({ at: b.at, level: b.level?.key, power: b.device?.power, ...b.bench }); continue; }
   for (const e of b.events || []) g.events.push(e);
+  for (const h of b.hitches || []) g.hitches.push({ at: b.at, ...h });
   for (const s of b.samples || []) {
     g.samples.push(s);
     if (inPlay(s) && s.frames) slow.push({ name, level: s.net?.level ?? b.level?.key, s });
@@ -85,15 +86,22 @@ const summary = [...groups.values()].map((g) => {
     work: median(play.map((s) => s.frames?.work?.mean).filter((v) => v != null)), workP95: median(play.map((s) => s.frames?.work?.p95).filter((v) => v != null)),
     late: median(play.map((s) => s.frames?.work?.late).filter((v) => v != null)),
     oursPerMin: mins && play.some((s) => s.frames?.work) ? play.reduce((a, s) => a + (s.frames?.work?.over50 || 0), 0) / mins : null,
+    // throttling: the fixed CPU probe's time (ms; it grows as the machine slows down) and the power source, over the samples
+    probe: median(play.map((s) => s.cpuProbe).filter((v) => v > 0)), probeMin: Math.min(...play.map((s) => s.cpuProbe).filter((v) => v > 0)), probeMax: Math.max(...play.map((s) => s.cpuProbe).filter((v) => v > 0)),
+    power: Object.entries(play.reduce((a, s) => { if (s.power) { const k = s.power.none ? `unknown (${s.power.none})` : s.power.charging ? 'charging' : 'on battery'; a[k] = (a[k] || 0) + 1; } return a; }, {})),
     rebuilds: play.reduce((a, s) => { for (const [k, n] of Object.entries(s.rebuilds || {})) a[k] = (a[k] || 0) + n; return a; }, {}),
+    hitchLog: g.hitches,
     benches: g.benches,
     events: Object.entries(g.events.reduce((a, e) => ({ ...a, [e.kind]: (a[e.kind] || 0) + 1 }), {})),
   };
 }).sort((a, b) => b.playing - a.playing);
 
+// power as a sample or batch has it (telemetry.js): 'battery 54%', 'charging 80%', or why the browser didn't say
+const pw = (p) => (!p ? '' : p.none ? `power ? (${p.none})` : `${p.charging ? 'charging' : 'battery'} ${p.level}%`);
+
 // a benchmark's results (the title's Benchmark button, or BF.bench / benchSteps / report from the console)
 function printBench(b) {
-  console.log(`  benchmark    ${b.at?.slice(0, 16).replace('T', ' ')} · ${b.source}${b.kind ? ` ${b.kind}` : ''}${b.repeat > 1 ? ` · back to back ×${b.repeat}` : ' · one frame at a time'}${b.frozen ? ' · battle frozen' : ''}${b.secs ? ` · took ${Math.round(b.secs / 6) / 10} min` : ''} · ${b.where ?? ''} ${b.level ?? ''} · ${b.quality ?? ''}`);
+  console.log(`  benchmark    ${b.at?.slice(0, 16).replace('T', ' ')} · ${b.source}${b.kind ? ` ${b.kind}` : ''}${b.repeat > 1 ? ` · back to back ×${b.repeat}` : ' · one frame at a time'}${b.frozen ? ' · battle frozen' : ''}${b.secs ? ` · took ${Math.round(b.secs / 6) / 10} min` : ''} · ${b.where ?? ''} ${b.level ?? ''} · ${b.quality ?? ''}${b.power ? ` · ${pw(b.power)}` : ''}`);
   const views = b.views || [], sizes = [...new Set(views.map((v) => v.size))];
   for (const z of sizes) console.log(`    ${z.padEnd(10)} ${views.filter((v) => v.size === z).map((v) => `${v.view} ${v.frame} ms${Object.keys(v.cost || {}).length ? ` (${Object.entries(v.cost).filter(([k]) => !SUB.includes(k)).sort((x, y) => y[1] - x[1]).slice(0, 3).map(([k, ms]) => `${k} ${ms}`).join(', ')})` : ''}`).join('  ')}`);
   if (views.some((v) => v.split)) console.log(`    split      ${views.filter((v) => v.split).map((v) => `${v.view}${sizes.length > 1 ? `@${v.size}` : ''}: terrain ${v.split.terrain?.geometry ?? '-'} tri + ${v.split.terrain?.shading ?? '-'} px, buildings ${v.split.static?.geometry ?? '-'} tri + ${v.split.static?.shading ?? '-'} px`).join('  ')}   (ms)`);
@@ -107,11 +115,13 @@ function printBench(b) {
     const m = (z, k) => { const f = views.filter((v) => v.size === z && v.floor).map((v) => v.floor[k]); return f.length ? r1(f.reduce((a, c) => a + c, 0) / f.length) : '-'; };
     console.log(`    floor      ${sizes.map((z) => `${z}: nothing ${m(z, 'all')} ms, +shadow ${m(z, 'shadow')}, +clouds ${m(z, 'clouds')}`).join('  ·  ')}`);
   }
+  if (views.some((v) => v.cost?.foliagePre !== undefined)) console.log(`    trees pre  ${views.filter((v) => v.cost?.foliagePre !== undefined).map((v) => `${v.view}@${v.size} ${r1(-v.cost.foliagePre)}`).join('  ')}   (ms the trees' depth pre-pass saves)`);
   if (views.some((v) => v.moving !== undefined)) console.log(`    moving     ${views.filter((v) => v.moving !== undefined).map((v) => `${v.view}@${v.size} +${v.moving}`).join('  ')}   (ms a moving camera adds: static cull + uploads every frame)`);
   if (views.some((v) => v.soldiers)) console.log(`    soldiers   ${views.filter((v) => v.soldiers).map((v) => `${v.view}@${v.size}: pass ${v.soldiers.pass ?? '-'}, no shading -${v.soldiers.charsShade ?? '-'}, lowest LOD -${v.soldiers.charsLow ?? '-'}, culled -${v.soldiers.charsCull ?? '-'}, bones kept -${v.soldiers.bonesOnce ?? '-'}`).join('  ')}   (ms saved)`);
   if (b.steps?.rows) console.log(`    steps      ${b.steps.rows.map((r) => `${r.step}:${r.frame}`).join(' ')}${b.steps.flat?.length ? ` · no cheaper than the one above: ${b.steps.flat.join(', ')}` : ''}`);
   if (b.steps?.rows?.some((r) => r.fit !== undefined)) console.log(`    fitted     ${b.steps.rows.map((r) => `${r.step}:${r.fit ?? '-'}`).join(' ')}   (targets at the step's own size; above: at ${b.steps.rows[0].alloc})`);
   for (const [view, st] of Object.entries(b.stepsBy || {}).slice(1)) console.log(`    ${('steps ' + view).padEnd(10)} ${st.rows.map((r) => `${r.step}:${r.frame}`).join(' ')}${st.rows.some((r) => r.fit !== undefined) ? `   fitted ${st.rows.map((r) => `${r.step}:${r.fit ?? '-'}`).join(' ')}` : ''}`);
+  for (const [when, rows] of Object.entries(b.lights || {})) console.log(`    ${('lamps ' + when).padEnd(10)} ${rows.map((v) => `${v.view} ${v.frame} ms, ${v.lights} lights: buildings ${v.cost.static}, vehicles/props ${v.cost.dynamic}, all lights ${v.cost.lights}, spot blockers ${v.cost.lightOcc}, spot cones ${v.cost.spotCone ?? '-'}, grid saves ${r1(-v.cost.lightGridOff)}`).join('  ')}   (ms)`);
   if (b.report?.high1080) console.log(`    report     ${Object.entries(b.report.high1080).map(([k, r]) => `${k} ${r.frame} ms`).join('  ')}`);
 }
 
@@ -129,6 +139,16 @@ for (const d of summary) {
   if (d.gpuTop.length) console.log(`  GPU passes   ${d.gpuTop.map(([k, v]) => `${k} ${r1(v)}`).join('  ')}`);
   console.log(`  Auto chose   ${d.quality.map(([q, n]) => `${q} (${n})`).join(' · ')}${d.why ? ` · limited by ${d.why}` : ''}`);
   if (d.work != null) console.log(`  frame work   the page's own ${r1(d.work)} ms a frame (p95 ${d.workP95}), started ${r1(d.late)} ms late; ${r1(d.oursPerMin)} of the ${r1(d.hitchesPerMin)} hitches/min are its own work over 50 ms - the rest of each frame is waiting on the browser and GPU`);
+  if (d.hitchLog.length) {   // the hitch log: what the frames over 100 ms (and the frame before each) did
+    const both = (h) => ({ ...h.before, ...h.now }), count = {};
+    for (const h of d.hitchLog) for (const k of Object.keys(both(h))) count[k] = (count[k] || 0) + 1;
+    console.log(`  hitch log    ${d.hitchLog.length} frames over 100 ms; around them: ${Object.entries(count).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([k, n]) => `${k} ${n}`).join(' · ') || 'nothing noted'}`);
+    for (const h of [...d.hitchLog].sort((a, b) => b.interval - a.interval).slice(0, 5)) {
+      const fmt = (o) => Object.entries(o || {}).map(([k, n]) => (n > 1 ? `${k} ×${n}` : k)).join(', ') || '-';
+      console.log(`    ${h.at?.slice(11, 19)} +${h.t}s ${h.mode}: ${h.interval} ms (own work ${h.work}, late ${h.late}) · this frame: ${fmt(h.now)} · before: ${fmt(h.before)}`);
+    }
+  }
+  if (d.probe != null || d.power.length) console.log(`  throttling   CPU probe ${d.probe != null ? `${r1(d.probe)} ms (fastest ${r1(d.probeMin)}, slowest ${r1(d.probeMax)}: a slower machine takes longer)` : '-'}${d.power.length ? ` · ${d.power.map(([k, n]) => `${k} ${n}`).join(', ')} samples` : ''}`);
   if (Object.keys(d.rebuilds).length) console.log(`  rebuilds     ${Object.entries(d.rebuilds).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${n}`).join(' · ')}`);
   if (Object.keys(d.rebuild).length) console.log(`  rebuild      worst frame's static rebuild: ${Object.entries(d.rebuild).map(([k, v]) => `${k.slice(7)} ${r1(v)}`).join('  ')} ms (median of windows)`);
   if (d.events.length) console.log(`  events       ${d.events.map(([k, n]) => `${k} ×${n}`).join('  ')}`);
@@ -138,5 +158,5 @@ for (const d of summary) {
 const worst = slow.sort((a, b) => b.s.frames.p95 - a.s.frames.p95).slice(0, 10);
 if (worst.length) {
   console.log('Slowest windows in game (frame p95):');
-  for (const { name, level, s } of worst) console.log(`  ${s.frames.p95} ms p95, ${s.frames.fps ?? s.fps} fps · ${level ?? '?'} ${r1(s.hour)}h rain ${s.rain} · ${s.world?.soldiers} soldiers, ${s.world?.particles} particles, ${s.world?.lights} lights, ${s.world?.destroyed} destroyed · ${s.cpuTop} · ${name}`);
+  for (const { name, level, s } of worst) console.log(`  ${s.frames.p95} ms p95, ${s.frames.fps ?? s.fps} fps · ${level ?? '?'} ${r1(s.hour)}h rain ${s.rain} · ${s.world?.soldiers} soldiers, ${s.world?.particles} particles, ${s.world?.lights} lights, ${s.world?.destroyed} destroyed${s.cpuProbe ? ` · probe ${s.cpuProbe} ms` : ''}${s.power ? ` · ${pw(s.power)}` : ''} · ${s.cpuTop} · ${name}`);
 }

@@ -6,7 +6,7 @@ import { RELOAD_KEYS, ShapeWriter, writeSoldier, writeViewModel, vmMuzzle, soldi
 import { loadCharacters, Rig, animate, armIK, writePalette, bonePos, boneMat, WHEEL_GRIP } from './characters.js';
 import { Audio } from './audio.js';
 import { houseDetail } from './houses.js';
-import { runBench, runStepBench, runReport, runWatch, BENCH_PASSES, SUB_TESTS, SOLDIER_TESTS } from './bench.js';
+import { runBench, runStepBench, runReport, runLightTest, runWatch, LIGHT_PASSES, LIGHT_ENVS, BENCH_PASSES, SUB_TESTS, SOLDIER_TESTS } from './bench.js';
 import { startTelemetry, telemetryWanted } from './telemetry.js';
 import { cssSize } from './layout.js';
 import { Input, CONTROLS } from './input.js';
@@ -16,6 +16,7 @@ import { EventTimeline } from '/engine/client/timeline.js';
 import { registerWorker, reloadForUpdate, installPrompt } from '/engine/client/pwa.js';
 import { PadMenu, VirtualCursor } from '/engine/input/menu.js';
 import { FrameProfiler, BootLog } from '/engine/devtools/profiler.js';
+import { Program } from '/engine/gfx/program.js';
 import { QualityGovernor, deviceProfile, gpuName } from '/engine/quality/index.js';
 import { Hud, TEAM_CSS, gridRef, setKeyLabel, kbd } from './hud.js';
 import { CABLE, PIPE, createMap, liveMap, resetMap, deformCrater, doorAt, doorMid as mapDoorMid, setDoor, DOOR_W, DOOR_H, WATER_LEVEL, KIND,  impactSurface, ROAD_HALF, BRIDGE_HALF, TOWER, TOWER_FEET, TOWER_BREAKS, towerHalf, towerDirVec, towerLay, toppleTower, landTower, TOWER_TICKETS } from '/shared/map.js';
@@ -272,6 +273,7 @@ const settings = {
   quality: 'high',
   fov: Number(localStorage.getItem('bf.fov') || 78),
   volume: Number(localStorage.getItem('bf.vol') ?? 0.8),
+  grain: localStorage.getItem('gl.grain') !== '0',   // film grain in the final image (on unless switched off)
   // Auto (the governor: the fastest even divisor of the refresh it holds, at most 60), or pinned at 30, 40 (desktop:
   // every third refresh of 120 Hz, halfway to 60 in frame time) or 60
   fpsCap: ((v) => (v === '30' || v === '60' || (v === '40' && !input.isTouch) ? Number(v) : 'auto'))(localStorage.getItem('gl.auto.fps')),
@@ -289,6 +291,7 @@ $('#vol').value = settings.volume;
 $('#invert').checked = input.invertY;
 $('#toggleAim').checked = input.toggleAim;
 $('#toggleRun').checked = input.toggleRun;
+$('#grain').checked = settings.grain;
 if (input.isTouch) $('#fpsCap option[value="40"]')?.remove();   // phones and tablets: 30 or 60 (Auto picks between them)
 $('#fpsCap').value = String(settings.fpsCap);
 $('#resMode').value = settings.resMode;
@@ -327,11 +330,11 @@ const SAVE = {
   resMode: () => localStorage.setItem('gl.auto.res', settings.resMode), prefer: () => localStorage.setItem('gl.auto.prefer', settings.prefer), fov: () => localStorage.setItem('bf.fov', settings.fov),
   vol: () => localStorage.setItem('bf.vol', settings.volume), sens: () => localStorage.setItem('bf.sens', input.sens),
   invert: () => localStorage.setItem('bf.invert', input.invertY ? '1' : '0'), toggleAim: () => localStorage.setItem('gl.toggleAim', input.toggleAim ? '1' : '0'),
-  toggleRun: () => localStorage.setItem('gl.toggleRun', input.toggleRun ? '1' : '0'),
+  toggleRun: () => localStorage.setItem('gl.toggleRun', input.toggleRun ? '1' : '0'), grain: () => localStorage.setItem('gl.grain', settings.grain ? '1' : '0'),
 };
 // changed: the control the player just changed (null: read them all, save nothing)
 function applySettings(changed = null) {
-  settings.gfx = $('#quality').value; settings.fov = Number($('#fov').value); settings.volume = Number($('#vol').value);
+  settings.gfx = $('#quality').value; settings.fov = Number($('#fov').value); settings.volume = Number($('#vol').value); settings.grain = $('#grain').checked;
   settings.quality = settings.gfx === 'auto' ? (input.isTouch ? 'low' : 'high') : settings.gfx;
   settings.fpsCap = $('#fpsCap').value === 'auto' ? 'auto' : Number($('#fpsCap').value); settings.resMode = $('#resMode').value; settings.prefer = $('#prefer').value;
   resLabels();
@@ -1457,8 +1460,8 @@ function updateStatic() {
   if (!patched) {
     renderer.updateStatic(G.visAlive, extraStaticList(), extraGroups()); pm('static.update');
     const why = G.staticFull || (ch.full ? 'new map' : renderer.patchFail || 'unknown');   // (telemetry: why a full rebuild ran)
-    G.rebuilds[why] = (G.rebuilds[why] || 0) + 1;
-  } else G.rebuilds.patched = (G.rebuilds.patched || 0) + 1;
+    G.rebuilds[why] = (G.rebuilds[why] || 0) + 1; note('static rebuild: ' + why);
+  } else { G.rebuilds.patched = (G.rebuilds.patched || 0) + 1; note('static patch'); }
   G.staticDirty = false; G.staticFull = false;
 }
 function defineExtraSources(src, A, push) {
@@ -2103,6 +2106,7 @@ function onLightning(x, z, seed) {
 function processEvents(renderTick) {
   const stale = net.serverTick() - TICK_RATE;
   for (let e; (e = G.events.next(renderTick, stale));) {   // (a binding per event, as with the old const)
+    note(EVENT_NAME[e.type] || 'event');
     if (e.type === E.SHOT) {
       if (e.id === G.myId) continue;
       const rp = G.remote.get(e.id);
@@ -2516,13 +2520,25 @@ const prof = new FrameProfiler();
 function pm(label) { if (prof.on) prof.mark(label); }
 const profile = (seconds = 5) => prof.run(seconds, { start: (acc) => { renderer.prof = acc; }, stop: () => { renderer.prof = null; } });
 
+// What each frame did, for telemetry's hitch log: a frame over 100 ms is sent with its own notes and the frame
+// before's (a long gap is usually the previous frame's GPU work or a task between them): world events played,
+// static patch or full rebuild, first use of a shader program, render targets reallocated, a burst of particles.
+const frameNotes = { cur: new Map(), prev: new Map(), parts: 0, reallocs: 0 };
+function note(k, n = 1) { frameNotes.cur.set(k, (frameNotes.cur.get(k) || 0) + n); }
+const EVENT_NAME = Object.fromEntries(Object.entries(E).map(([k, v]) => [v, k.toLowerCase()]));
+Program.onFirstUse = (p) => note('first use: ' + (p.name || 'program'));
 // each frame's own work (the callback from start to end) and how late it started after the frame's timestamp, for
 // telemetry: beside the interval between frames they say whether a slow frame is this page's work or a wait on the
 // browser and the GPU
 function frame(now) {
   requestAnimationFrame(frame);
   const t0 = performance.now();
-  try { frameBody(now); } finally { telemetry?.work(performance.now() - t0, t0 - now); }
+  { const n = frameNotes; [n.prev, n.cur] = [n.cur, n.prev]; n.cur.clear(); }
+  try { frameBody(now); } finally {
+    if (renderer && renderer.reallocs !== frameNotes.reallocs) { note('render targets reallocated'); frameNotes.reallocs = renderer.reallocs; }
+    if (fx) { const d = fx.count - frameNotes.parts; if (d > 150) note('particles +', d); frameNotes.parts = fx.count; }
+    telemetry?.work(performance.now() - t0, t0 - now);
+  }
 }
 function frameBody(now) {
   if (prof.on) prof.t = performance.now();   // (every frame restarts the profiler's clock, the menu's too: a mark there - the static rebuild's - mustn't count the time since the last game frame; prof.frame() below counts the frame)
@@ -2906,7 +2922,7 @@ function frameBody(now) {
   if (autoLight !== G.flashAuto) { G.flashAuto = autoLight; G.flashUser = null; }
   if (G.flashToggle) { G.flashToggle = false; G.flashUser = !(G.flashUser ?? autoLight); audio.click(G.flashUser ? 2600 : 1900, 0.25); }
   const flashlightOn = G.flashUser ?? autoLight;
-  if (G.alive && !inVeh && flashlightOn) {
+  if ((G.alive && !inVeh && flashlightOn) || G.benchFlash) {   // (benchFlash: the Benchmark's lamps phase, from its camera)
     const cp = Math.cos(pitch), d = [-Math.sin(yaw) * cp, Math.sin(pitch), -Math.cos(yaw) * cp];
     // weapon light: origin just past the muzzle so it lights the world, not the viewmodel
     lights.push({ x: eye[0] + d[0] * 0.9 + Math.cos(yaw) * 0.15, y: eye[1] + d[1] * 0.9 - 0.15, z: eye[2] + d[2] * 0.9 - Math.sin(yaw) * 0.15, r: 32, cr: 1, cg: 0.95, cb: 0.85, i: 2.0 * Math.max(night, 0.6), dir: d, cos: 0.9, keep: true });
@@ -2964,7 +2980,7 @@ function frameBody(now) {
     post: {
       underDepth: underwater ? WATER_LEVEL - eye[1] : 0, fade: camFade, damage: G.damageFx * 0.8, aberration: G.aberr * 0.06 + G.damageFx * 0.02, flash: G.flash, underwater,
       health: G.alive ? G.health / 100 : G.deathCam ? Math.min(1, (G.overhead || 0) * 2.5) : 1, rainLens: G.lensWet,
-      suppress: G.alive ? G.suppress : 0, heat: heatU, shocks: shockU, mini: spectating && !window.BF?.camOverride ? 1 : 0,
+      suppress: G.alive ? G.suppress : 0, heat: heatU, shocks: shockU, mini: spectating && !window.BF?.camOverride ? 1 : 0, grain: settings.grain ? 1 : 0,
     },
   };
   // a benchmark's back-to-back frames (renderer.benchRepeat, bench.js): the same frame drawn that many times in a row
@@ -2974,7 +2990,7 @@ function frameBody(now) {
   renderer.benchHold = false;
   pm('render');
   if (!G.firstFrame) { G.firstFrame = true; boot('first frame rendered'); }
-  if (G.mapImageDue) { G.mapImageDue = false; setTimeout(() => hud.buildMapImage(map), 0); }
+  if (G.mapImageDue) { G.mapImageDue = false; note('map image'); setTimeout(() => hud.buildMapImage(map), 0); }
   perfOverlay(dt, perfT1 - perfT0, performance.now() - perfT1);
   if (G.benchHook) G.benchHook((performance.now() - perfT1) / repeat);   // BF.bench(): one sample per rendered frame (back to back: the mean of its frames)
   if (spectating) { titleLine(dt); adaptResolution(dt, performance.now() - perfT0); input.endFrame(); return; }   // title screen: no HUD
@@ -3080,7 +3096,7 @@ function renderMenu(dt) {
     time: G.time, dt, env: G.env, cam: { pos: eye, yaw, pitch, roll: 0, fov: 1.0 },
     dyn, vm: { buckets: [] }, vmParts: { data: VM_PARTS, count: 0 },
     parts: { data: fx.data, count: fx.count }, lights: fx.lights.slice(-12), flags: flagUniform, benders, cloths: flagCloths,
-    post: { damage: 0, aberration: 0, flash: 0, health: 1, underwater: false },
+    post: { damage: 0, aberration: 0, flash: 0, health: 1, underwater: false, grain: settings.grain ? 1 : 0 },
   });
 }
 
@@ -3663,6 +3679,7 @@ function mastAlert(b, lost) {
   else if (lost) hud.notice(`ENEMY MAST DAMAGED · ONE MORE FUNDAMENT · ${where}`, TEAM_CSS[G.team], 3, 2);
 }
 function mastLanded(t) {
+  note('mast landed');
   if (!t.anim) { if (t.dir < 0) return; t.anim = { dir: t.dir, t0: G.time - TOWER.fall }; }
   const dir = t.anim.dir, [dx, dz] = towerDirVec(dir), pts = [], heads = [];
   for (let y = 1.25; y < TOWER.mast; y += 2.5) {   // every panel of the broken, draped mast
@@ -4341,6 +4358,7 @@ var telemetry = telemetryWanted() ? startTelemetry({
   watch: () => ({ G, renderer, gov, fx, profile, quality: autoSummary }),
   mode: () => (G.benching || G.benchHook ? 'bench' : G.inGame ? (G.alive ? 'play' : 'deploy') : 'title'),
   rebuilds: () => { const r = G.rebuilds; G.rebuilds = {}; return r; },
+  notes: () => ({ now: Object.fromEntries(frameNotes.cur), before: Object.fromEntries(frameNotes.prev) }),
   net: () => ({ state: net.state, rtt: Math.round(net.rtt), jitter: Math.round(net.jitter || 0), interpMs: Math.round(net.interpDelay() * DT * 1000), level: map?.level ?? null }),
 }, /[?&]telemetry=fast\b/.test(location.search) ? { every: 6, sendEvery: 12 } : undefined) : null;   // (fast: to try it out)
 
@@ -4361,10 +4379,13 @@ function benchStepsHere(opts = {}) {
 const benchContext = () => ({ where: G.inGame ? 'game' : 'title', level: map?.level ?? null, quality: autoSummary(), size: renderer ? `${renderer.w}x${renderer.h}` : null, preset: renderer?.qualityName, cpuLevel: cpu.level });
 const BENCH_SUITES = {
   // repeat: each sample 4 frames back to back (bench.js), with fewer samples so a run takes about as long as before
-  quick: { views: { sizes: [[1920, 1080], [960, 540]], passes: [], repeat: 4, frames: 10, warm: 4 }, steps: { repeat: 4, frames: 6, warm: 4 } },
+  quick: { views: { sizes: [[1920, 1080], [960, 540]], passes: [], repeat: 4, frames: 10, warm: 4 }, steps: { repeat: 4, frames: 6, warm: 4 },
+    // lamps: the town by day and at night with the lights' parts off one by one (result.lights, bench.js LIGHT_PASSES)
+    lights: { views: ['town'], sizes: [[1280, 720]], passes: LIGHT_PASSES, repeat: 2, frames: 6, warm: 6 } },
   // full: the sub-tests too (bench.js SUB_TESTS: terrain and buildings' shading, the soldier tests), and the steps in
   // the field view as well as town (the town is the cheapest view: trees and soldiers make the others dearer)
-  full: { views: { floor: true, allSizes: true, passes: [...BENCH_PASSES, ...SUB_TESTS, 'recull'], repeat: 4, frames: 12, warm: 4 }, steps: { fit: true, repeat: 4, frames: 8, warm: 5 }, stepViews: ['town', 'field'] },   // fit: each step also with targets allocated at its own size
+  full: { views: { floor: true, allSizes: true, passes: [...BENCH_PASSES, ...SUB_TESTS, 'recull'], repeat: 4, frames: 12, warm: 4 }, steps: { fit: true, repeat: 4, frames: 8, warm: 5 }, stepViews: ['town', 'field'],
+    lights: { views: ['town', 'indoor'], sizes: [[1280, 720]], passes: LIGHT_PASSES, repeat: 4, frames: 8, warm: 6 } },   // fit: each step also with targets allocated at its own size
 };
 let benchAbort = null;
 const titleLive = () => G.spectating && net.state === 'open' && !net.loading && (net.snaps.length > 1 || !!G.snapA);
@@ -4395,6 +4416,16 @@ async function runBenchSuite(kind = 'quick') {
       st.view = view;
       result.steps ||= st;
       (result.stepsBy ||= {})[view] = st;
+    }
+    if (suite.lights) {   // the lamps: the same view by day and at night (drawn over the server's hour, as BF.env does)
+      const envWas = G.envOverride;
+      try {
+        for (const [when, { env, flash }] of Object.entries(LIGHT_ENVS)) {
+          G.envOverride = env; G.benchFlash = !!flash;
+          const rows = await benchViewsHere({ ...suite.lights, title, signal, start: (v) => say(`Measuring the lamps · ${when} · ${v.view}`) });
+          (result.lights ||= {})[when] = rows.map((r) => ({ ...r, lights: renderer.numLights }));
+        }
+      } finally { G.envOverride = envWas; G.benchFlash = false; }
     }
     result.secs = Math.round((performance.now() - t0) / 1000);
     try { localStorage.setItem(`gl.benchSecs.${kind}`, String(result.secs)); } catch { /* blocked */ }
@@ -4438,6 +4469,11 @@ function benchTable(r) {
     h += `</table><table><tr><th>View</th><th>Terrain triangles</th><th>Terrain shading</th><th>Building triangles</th><th>Building shading</th></tr>`;
     for (const v of r.views.filter((x) => x.split)) h += `<tr><td>${esc(v.view)} · ${esc(v.size)}</td><td>${ms(v.split.terrain?.geometry)}</td><td>${ms(v.split.terrain?.shading)}</td><td>${ms(v.split.static?.geometry)}</td><td>${ms(v.split.static?.shading)}</td></tr>`;
   }
+  // the trees' depth pre-pass: what it saves (the frame drawn without it, less the frame with it)
+  if (r.views.some((v) => v.cost?.foliagePre !== undefined)) {
+    h += `</table><table><tr><th>Tree pre-pass saves</th>${sizes.map((z) => `<th>${esc(z)}</th>`).join('')}</tr>`;
+    for (const n of names) h += `<tr><td>${esc(n)}</td>${sizes.map((z) => { const v = r.views.find((x) => x.view === n && x.size === z); return `<td>${v?.cost?.foliagePre !== undefined ? `${Math.round(-v.cost.foliagePre * 100) / 100} ms` : '-'}</td>`; }).join('')}</tr>`;
+  }
   // a moving camera: what culling and uploading the buildings, sandbags and props again every frame adds
   if (r.views.some((v) => v.moving !== undefined)) {
     h += `</table><table><tr><th>Moving camera adds</th>${sizes.map((z) => `<th>${esc(z)}</th>`).join('')}</tr>`;
@@ -4456,6 +4492,12 @@ function benchTable(r) {
       const at = (z) => { const v = r.views.filter((x) => x.size === z && x.floor).map((x) => x.floor[k]); return v.length ? `${Math.round(v.reduce((a, b) => a + b, 0) / v.length * 10) / 10} ms` : '-'; };
       h += `<tr><td>${label}</td>${sizes.map((z) => `<td>${at(z)}</td>`).join('')}</tr>`;
     }
+  }
+  // the lamps: day against night, and what each part of the lights costs at night
+  if (r.lights?.night) {
+    const ms = (v) => (v === undefined ? '-' : `${v} ms`);
+    h += `</table><table><tr><th>Lamps</th><th>Frame</th><th>Buildings</th><th>Vehicles, props</th><th>All lights</th><th>Spot blockers</th><th>Spot cones</th><th>Light grid saves</th></tr>`;
+    for (const [when, rows] of Object.entries(r.lights)) for (const v of rows) h += `<tr><td>${esc(v.view)} · ${when}</td><td>${ms(v.frame)}</td><td>${ms(v.cost.static)}</td><td>${ms(v.cost.dynamic)}</td><td>${ms(v.cost.lights)}</td><td>${ms(v.cost.lightOcc)}</td><td>${ms(v.cost.spotCone)}</td><td>${ms(v.cost.lightGridOff === undefined ? undefined : Math.round(-v.cost.lightGridOff * 100) / 100)}</td></tr>`;
   }
   const fit = r.steps.rows.some((s) => s.fit !== undefined), by = r.stepsBy ? Object.entries(r.stepsBy) : [[null, r.steps]];
   h += `</table><table><tr><th>Step</th><th>Size</th>${by.map(([v]) => `<th>${v ? esc(v) : 'Frame'}</th>${fit ? `<th>${v ? 'fitted' : 'Fitted'}</th>` : ''}`).join('')}</tr>`;
@@ -4481,6 +4523,8 @@ window.BF = { get governor() { return gov; },
   telemetry: { status: () => telemetry?.status() ?? { on: false }, flush: () => telemetry?.flush(), off() { try { localStorage.setItem('gl.telemetry', '0'); } catch { /* blocked */ } return telemetry ? telemetry.stop('turned off on this device') : 'telemetry off'; } }, get extras() { return extras; }, cpu(level) { if (level !== undefined) cpu.set(level); return cpu.level; }, reloadKeys: RELOAD_KEYS, boot: bootLog, prof: profile, shaderTimes: timePrograms, get quality() { return autoSummary(); },
   // BF.env({ time: 12, rain: 0, cloud: 0.2 }): draw that time and weather over the server's (dev; BF.env() hands it back)
   env(o) { G.envOverride = o || null; return visEnv(); },
+  // BF.lightTest(): what the lights cost here and now (bench.js; at night, standing where it's slow); sent as telemetry
+  lightTest(opts) { return runLightTest({ G, renderer }, opts).then((r) => { telemetry?.bench({ source: 'console', kind: 'lights', result: r }); return r; }); },
   // BF.report(): a performance report from this machine (bench.js), copied to the clipboard to send
   report(opts) {
     return runReport({ G, renderer, gov, cpuLevel: () => cpu.level, profile, setEnv: (o) => { G.envOverride = o || null; },

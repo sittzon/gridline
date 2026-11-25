@@ -39,7 +39,7 @@ export const BENCH_PASSES = ['shadow', 'terrain', 'static', 'props', 'dynamic', 
 // triangles, a trivial shader), and for the soldiers charsShade (skinned the same, not shaded), charsLow (all at the
 // lowest LOD), charsCull (back faces culled) and bonesOnce (the bone texture not uploaded again). Kept apart from the
 // passes in sums and lists (row.split, row.soldiers).
-export const SUB_TESTS = ['terrainShade', 'staticShade', 'charsShade', 'charsLow', 'charsCull', 'bonesOnce'];
+export const SUB_TESTS = ['terrainShade', 'staticShade', 'charsShade', 'charsLow', 'charsCull', 'bonesOnce', 'foliagePre'];   // foliagePre: the trees drawn without their depth pre-pass (its cost: what the pre-pass saves)
 export const SOLDIER_TESTS = ['charsShade', 'charsLow', 'charsCull', 'bonesOnce'];
 // 'recull' (row.moving): the buildings, sandbags and props culled and uploaded again every frame, as when the camera
 // moves; a frozen benchmark camera otherwise keeps them as they were, so play paid for something the frames here didn't
@@ -283,6 +283,27 @@ export async function runReport({ G, renderer, gov, cpuLevel, profile, setEnv, s
   try { await navigator.clipboard.writeText(json); log('copied to the clipboard as JSON'); } catch { log('(could not copy: copy(JSON.stringify(r)) in the console)'); }
   console.table(Object.fromEntries(Object.entries(report.high1080).map(([k, r]) => [k, { frame: r.frame, cpu: r.cpu, lights: r.lights, ...r.cost }])));
   return report;
+}
+
+// BF.lightTest(): what the point and spot lights cost at this view, as it is now (a slow night on one machine):
+// the frame with them all off ('lights'), with every light for every pixel ('lightGridOff', negative: what the grid
+// saves), with spot lights not blocked by buildings ('lightOcc'), and the box-shaded passes off one by one
+export const LIGHT_PASSES = ['lights', 'lightGridOff', 'lightOcc', 'spotCone', 'static', 'dynamic', 'viewmodel'];
+// the Benchmark's lamps phase (main.js runBenchSuite): the town view at a clear noon and a clear night, the lights'
+// parts switched off one by one - the night's extra cost on one device (Intel on Direct3D: 3-6x the day's frame).
+// flash: the player's flashlight from the camera as well (main.js G.benchFlash), a spot over the whole view - the lamps
+// alone cost the ThinkPad next to nothing
+const NIGHT = { time: 22.5, rain: 0, cloud: 0.2, wet: 0 };
+export const LIGHT_ENVS = { day: { env: { time: 12, rain: 0, cloud: 0.2, wet: 0 } }, night: { env: NIGHT }, flashlight: { env: NIGHT, flash: true } };
+export async function runLightTest({ G, renderer }, opts = {}) {
+  if (G.benchHook) throw new Error('a benchmark is already running');
+  const BF = window.BF, c = renderer.cam, saved = BF.camOverride;
+  BF.camOverride = c && { pos: [...c.pos], yaw: c.yaw, pitch: c.pitch };
+  renderer.benchSync = true; renderer.skip = {};
+  try {
+    const row = (await measureHere({ G, renderer, setEnv: () => {} }, { here: null }, LIGHT_PASSES, opts.frames || 20, 15)).here;
+    return { night: Math.round((renderer.E?.night ?? 0) * 100) / 100, preset: renderer.qualityName, relief: renderer.relief || 0, ...row };
+  } finally { G.benchHook = null; renderer.skip = {}; renderer.benchSync = false; BF.camOverride = saved; }
 }
 
 // A watch over time (BF.watch(), then play; BF.watch.stop() ends it): every `every` seconds a sample of the frame rate,
