@@ -30,7 +30,7 @@ From another machine: `ssh -L 8092:127.0.0.1:8092 that-host`.
 | Cable car cabins | go with their line and can't be moved |
 | House | moved by whole metres, turned by quarter turns, onto ground levelled under it; trees and scatter under it make way; its trim and doors go with it (`b.placed`, `shared/placed.js`) |
 | Catalogue house | cottage, town house, three storeys, house with annex, shop, hall, barn, ruin: built alone by the generator and lifted out (`houses.js`) |
-| Small things | trees, bushes, props, lamps, sandbags, wire, crate stacks and landmarks move freely (0.25 m steps) and settle on the ground where they land; those with box colliders turn by quarter turns (`things.js`) |
+| Small things | trees, bushes, props, lamps, sandbags, wire, crate stacks and landmarks move freely (0.25 m steps) and settle on the ground where they land; those with box colliders turn by quarter turns (`things.js`). Foliage and stones (trees, bushes, ferns, logs, stumps, rocks) give way to anything else moved onto them - a mast clears the square between its feet - and to a building moved over ones put down by hand (`paint.js`) |
 | Oil field, fort, radar station, jetty | move in whole 2.5 m cells, taking the ground they stand on with them, copied cell for cell and blended in over 6 m; the land they leave stays as it was. The oil field's export pipeline makes it up to 190 m long, so it fits in few places |
 | Masts, fields | a mast moves (built again where it's put: its feet on the ground there, its eight fall paths draped over the ground they'd land on, the same boxes; `mastAt` in `things.js`); a field moves and turns to any angle about its middle (its rectangle is data; the ground under it stays as it is) |
 | Cable cars, pistes | stay where they are (a cable car's pylon clearances were worked out over the land round it); they can be taken away |
@@ -53,6 +53,8 @@ From another machine: `ssh -L 8092:127.0.0.1:8092 that-host`.
 Removed things stay as dead, buried boxes (`map.dormant`) so no other box's id moves (looks hang off ids). Buildings and doors after a removed one keep the look their old place gave them (`b.tiles`, `d.col`).
 
 **The panel:** a rail of tabs down its left edge (keys 1-6: Map, Battle, Buildings, Ground, Roads, Nature), one drawer open at a time, each in a colour from a survey map's legend; placeable things are picture tiles (`thumbs.js`). What's picked has its own card on the right; Keys opens the controls.
+
+**Tools stay on** until Esc, their button clicked again, or another tool: a flag, vehicle, house or tree after another, road after road, sight lines from one point after another (the button shows it's on).
 
 **Mouse and keys:** the left button picks, places, paints and drags (Shift-click picks several; drag to move (Shift: finer), the arrows of the handle for one axis, the white knob to turn a vehicle, or a house to any angle - snapping to 15 degrees, Shift: 1 - and smaller things a quarter turn at a time);
 right-drag looks, Alt-drag or the middle button orbits; W A S D Q E fly; arrow keys nudge 1 m, R turns 15 degrees,

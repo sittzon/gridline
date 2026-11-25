@@ -117,6 +117,7 @@
 #ed-panel .tile.on, #ed-panel .tile.chosen { border-color: var(--hue); background: color-mix(in srgb, var(--hue) 13%, transparent); }
 #ed-panel .tile.on::after { content: ""; position: absolute; top: -1px; right: -1px; border: 7px solid var(--hue); border-left-color: transparent; border-bottom-color: transparent; border-top-right-radius: 3px; }
 #ed-panel .tile.on .name { color: var(--hue); }
+#ed-panel button.on:not(.tile):not(.tab) { color: #0b0f0d; background: var(--hue); border-color: var(--hue); }   /* a tool that stays on (Measure, Sight lines) */
 #ed-panel .tiles.kinds { margin-top: 2px; }
 
 /* the side the vehicles are for: the teams' own colours */

@@ -94,7 +94,10 @@ export function moveThings(D, moves, { away, live, refuse, H0 }) {
   const { bury, drop } = away, G0 = grid(D, H0), G = grid(D, D.heights);
   const moving = new Set(moves.flatMap(({ o }) => o.boxes));
   const dormant = new Set(D.dormant), trunk = new Set(D.trees.map((t) => t.boxId));
-  const scatter = new Set([...trunk, ...D.props.filter((p) => p.support < 0 && ['fern', 'log', 'stump', 'rock_a', 'rock_b', 'rock_c'].includes(p.t) && p.boxId >= 0).map((p) => p.boxId)]);
+  const SCATTER = ['fern', 'log', 'stump', 'rock_a', 'rock_b', 'rock_c'];
+  const scatter = new Set([...trunk, ...D.props.filter((p) => p.support < 0 && SCATTER.includes(p.t) && p.boxId >= 0).map((p) => p.boxId)]);
+  // foliage and stones (trees, bushes, ferns, logs, stumps, rocks) give way to anything else moved onto them
+  const foliage = (o) => o.kind === 'tree' || o.kind === 'bush' || (o.kind === 'prop' && (o.lists.props ?? []).every((i) => SCATTER.includes(D.props[i]?.t)));
   const standing = D.boxes.filter((b) => !moving.has(b.id) && !bury.has(b.id) && !dormant.has(b.id));
   const placed = [];
 
@@ -146,8 +149,18 @@ export function moveThings(D, moves, { away, live, refuse, H0 }) {
     for (const id of p.o.boxes) {
       if (p.mast && !p.mast.feet.has(id)) continue;   // (a mast: its feet; the lattice stands above, its fall paths lie dormant)
       const b = p.mast?.boxes.get(id) ?? p.bags?.boxes.get(id) ?? (p.f ? framed(D.boxes[id], p) : boxTo(D.boxes[id], p.T)), rb = [b.min[0] + 0.02, b.min[2] + 0.02, b.max[0] - 0.02, b.max[2] - 0.02];
-      const hit = standing.find((q) => (p.carry ? !scatter.has(q.id) : true) && q.kind !== KIND.FENCE && meets([q.min[0], q.min[2], q.max[0], q.max[2]], rb) && q.max[1] > b.min[1] + 0.05 && q.min[1] < b.max[1] - 0.05);
+      const over = (q) => meets([q.min[0], q.min[2], q.max[0], q.max[2]], rb) && q.max[1] > b.min[1] + 0.05 && q.min[1] < b.max[1] - 0.05;
+      const yields = p.carry || !foliage(p.o);
+      const hit = standing.find((q) => !(yields && scatter.has(q.id)) && !bury.has(q.id) && q.kind !== KIND.FENCE && over(q));
       if (hit) refuse(`${p.o.label.toLowerCase()}: ${hit.building >= 0 ? 'a building' : hit.kind === KIND.TRUNK ? 'a tree or a post' : 'something'} is in the way`);
+      if (yields && !p.carry) (p.under ??= []).push(rb);   // (what's under it makes way, below)
+    }
+    if (p.mast && p.under) p.under = [[Math.min(...p.under.map((q) => q[0])), Math.min(...p.under.map((q) => q[1])), Math.max(...p.under.map((q) => q[2])), Math.max(...p.under.map((q) => q[3]))]];   // (a mast: the whole square between its feet)
+    if (p.under) {   // foliage and stones under a mast, a lamp, a crate...: taken away
+      const on = (x, z, m) => p.under.some((q) => x > q[0] - m && x < q[2] + m && z > q[1] - m && z < q[3] + m);
+      D.trees.forEach((t, i) => { if (!drop.trees.has(i) && !moving.has(t.boxId) && on(t.x, t.z, 0.4)) { drop.trees.add(i); bury.add(t.boxId); } });
+      D.bushes.forEach((u, i) => { if (!drop.bushes.has(i) && on(u.x, u.z, 0.3)) drop.bushes.add(i); });
+      D.props.forEach((q, i) => { if (!drop.props.has(i) && q.support < 0 && SCATTER.includes(q.t) && !moving.has(q.boxId) && on(q.x, q.z, 0.3)) { drop.props.add(i); if (q.boxId >= 0) bury.add(q.boxId); } });
     }
     if (p.carry) {   // trees and scatter where it lands make way
       const zone = grow(p.r, 1);

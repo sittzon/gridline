@@ -278,8 +278,7 @@ button('Sight lines', () => startSurvey('sight'), surveyRow, 'ed-sight');
 const sightRow = row(placeBox);
 const eyeIn = el('select', { id: 'ed-eye', title: 'the eye the sight lines are seen from', onchange() { this.blur(); if (sight) sightFrom(sight.at); } }, sightRow);
 for (const [v, t] of [[1.6, 'Seen standing'], [1.0, 'Seen crouched'], [0.35, 'Seen lying down']]) el('option', { value: v, textContent: t }, eyeIn);
-const clearSight = button('Clear', () => { sight = null; overlayOf.sight = 0; setOverlay(); refresh(); }, sightRow, 'ed-sight-clear');
-el('p', { className: 'hint', textContent: 'Sight lines: pink is seen from the eye (a soldier’s chest, within 250 m, past the ground and what’s built; trees and grass don’t count), dark is hidden.' }, placeBox);
+el('p', { className: 'hint', textContent: 'Sight lines (on until Esc or clicked again): click where the eye is; pink is seen from it (a soldier’s chest, within 250 m, past the ground and what’s built; trees and grass don’t count), dark is hidden.' }, placeBox);
 const distOut = el('div', { id: 'ed-dists', className: 'info' }, placeBox);
 // balance, by parameters (never the layout): how long a wrecked vehicle takes to come back, following the score
 // (levels.js respawn), and bots playing it
@@ -384,7 +383,7 @@ function fillPaints() {
   if (paintIn.options.length || !catalog?.paints) return;
   for (const p of catalog.paints) {
     el('option', { value: p.key, textContent: p.name }, paintIn);
-    paintTiles.set(p.key, tile(p.name, () => { paintIn.value = p.key; if (!brush) { cancel(); placing = { kind: 'paint', what: p.key, turns: 0, at: null, why: null }; } refresh(); }, paintShelf, `ed-kind-${p.key.replace(':', '-')}`, pic((T) => T.thumb(`paint:${p.key}`, T.paintParts(p.key)))));
+    paintTiles.set(p.key, tile(p.name, () => { const again = placing?.kind === 'paint' && placing.what === p.key; paintIn.value = p.key; if (!brush) { cancel(); if (!again) placing = { kind: 'paint', what: p.key, turns: 0, at: null, why: null }; } refresh(); }, paintShelf, `ed-kind-${p.key.replace(':', '-')}`, pic((T) => T.thumb(`paint:${p.key}`, T.paintParts(p.key)))));
   }
 }
 const pickBox = el('div', { className: 'body' }, inspect);
@@ -435,7 +434,8 @@ function refresh() {
     el('div', { textContent: `flags ${S.flags.length}/${catalog?.limits?.flags ?? ''} · pads ${pads}/${catalog?.limits?.pads ?? ''} · vehicles ${S.spawns.length}` }));
   if (S.wrong) el('div', { id: 'ed-wrong', className: 'wrong', textContent: `Can’t be saved or played: ${S.wrong}` }, status);
   undoBtn.disabled = !S.canUndo; redoBtn.disabled = !S.canRedo; showHistory();
-  clearSight.disabled = !sight;
+  document.getElementById('ed-measure')?.classList.toggle('on', survey?.kind === 'measure');
+  document.getElementById('ed-sight')?.classList.toggle('on', survey?.kind === 'sight');
   showDistances(); showRespawn();
   stopBtn.disabled = !S.playing;
   playLink.hidden = !S.playing;
@@ -569,8 +569,12 @@ async function ask(target, op) {
   asking = false;
 }
 
+// Every tool stays on until Esc, its button clicked again, or another tool: one flag, house or tree after another,
+// road after road, sight lines from one point after another.
 function startPlacing(what) {
+  const same = placing && placing.kind === what.kind && placing.type === what.type && placing.house === what.house;
   cancel();
+  if (same) return;
   placing = { ...what, yaw: null, at: null, why: null };
   picked = null;
   refresh();
@@ -589,9 +593,11 @@ function resizeBrush(by) {   // [ ] and Alt-wheel: about a tenth at a time
   input.dispatchEvent(new Event('input'));
 }
 function startSurvey(kind) {
+  const again = survey?.kind === kind;
   cancel(); picked = null;
+  if (again) return;
   survey = { kind, pts: [], at: null };
-  say(kind === 'measure' ? 'Click the ground for each point; Backspace takes one off, Esc ends' : 'Click where the eye is', false); refresh();
+  say(kind === 'measure' ? 'Click the ground for each point; Backspace takes one off, Esc ends' : 'Click where the eye is (again to move it); Esc ends', false); refresh();
 }
 // what can be seen from a point: every grid point within SIGHT_R, at a soldier's chest (1 m up), past the ground and
 // what's built (not foliage or grass), from the eye chosen; worked out a few rows a frame, drawn by the terrain shader
@@ -628,7 +634,7 @@ function showDistances() {
   }));
 }
 function brushR() { return Number(document.querySelector(brush?.tool === 'scatter' || brush?.tool === 'erase' ? '#ed-paint-r' : '#ed-brush-r').value) || 12; }
-function startBrush(tool) { cancel(); brush = { tool, at: null, pts: null }; picked = null; if (tool === 'restore') baseGround(); refresh(); }
+function startBrush(tool) { const again = brush?.tool === tool; cancel(); if (again) return; brush = { tool, at: null, pts: null }; picked = null; if (tool === 'restore') baseGround(); refresh(); }
 const groundTool = () => brush && brush.tool !== 'scatter' && brush.tool !== 'erase';
 // a road's points moved: a new road's set again; a map's own becomes a new road through them (its first drag)
 // (a town street: the same, as street:n)
@@ -640,13 +646,16 @@ function roadPick(d) {
   return { kind: 'road', uid: `${stem}:${n}` };
 }
 function startRoad(mode) {   // false: a road · true: a bot path · 'street': a paved street in the town
-  cancel(); drawing = { path: mode === true, street: mode === 'street', ctrl: [], at: null }; picked = null;
+  const again = !!drawing && drawing.street === (mode === 'street') && drawing.path === (mode === true);
+  cancel();
+  if (again) return; drawing = { path: mode === true, street: mode === 'street', ctrl: [], at: null }; picked = null;
   say(`Click the ground for each point of the ${mode === 'street' ? 'street (inside the town)' : mode ? 'path' : 'road'}; Enter to finish`, false); refresh();
 }
 function finishRoad() {
   const d = drawing;
   if (!d || d.ctrl.length < 2) return say(`A ${d?.street ? 'street' : 'road'} needs at least two points`, true);
-  drawing = null; say('');
+  drawing = { ...d, ctrl: [], at: null };   // (the next one)
+  say(`Click the ground for each point of the next ${d.street ? 'street' : d.path ? 'path' : 'road'}; Esc ends`, false);
   if (d.street) return edit({ do: 'add', kind: 'road', street: true, ctrl: d.ctrl, half: (Number(document.querySelector('#ed-street-w').value) || 4) / 2 }, null);
   edit({ do: 'add', kind: 'road', ctrl: d.ctrl, path: d.path, ...(followIn2.checked && { follow: true }) }, null);
 }
@@ -802,6 +811,7 @@ function sendStrokes(ops) {
 function cancel() {
   if (placing || drag || drawing || survey) say('');
   if (drag) unpreview();
+  if (survey?.kind === 'sight' || sight) { sight = null; overlayOf.sight = 0; setOverlay(); }
   placing = null; drag = null; wanted = null; brush = null; drawing = null; survey = null;
   refresh();
 }
@@ -1107,7 +1117,7 @@ surface.addEventListener('pointerdown', (e) => {
     const at = view.ground(x, y);
     if (!at) return;
     if (survey.kind === 'measure') { survey.pts.push([at[0], at[2]]); return; }
-    sightFrom([at[0], at[2]]); survey = null; say(''); refresh(); return;
+    sightFrom([at[0], at[2]]); return;
   }
   const cg = picked?.kind === 'road' && gizmoAt(x, y);
   if (cg?.axis === 'ctrl') { const r = roadOf(picked.uid); drag = { road: picked.uid, k: cg.k, ctrl: (r.ctrl ?? r.fit).map((p) => p.slice()), moved: false, x, y }; return; }
@@ -1117,7 +1127,6 @@ surface.addEventListener('pointerdown', (e) => {
     placing.at = [round(at[0] / SNAP) * SNAP, round(at[2] / SNAP) * SNAP];
     const was = placing, op = placingOp();
     edit(op, (out) => {
-      if (placing === was && was.kind !== 'paint') { placing = null; say(''); }   // (one tree after another: the tool stays)
       return op.kind === 'house' || op.kind === 'paint' ? null : { kind: op.kind, i: out[`${op.kind}s`].length - 1 };
     });
     return;
@@ -1278,7 +1287,7 @@ addEventListener('keydown', (e) => {
   else if (e.code === 'KeyF' && picked) view.frame(posOf(picked));
   else if (e.code === 'KeyH') goHome();
   else if (e.code === 'Delete' || e.code === 'Backspace') remove();
-  else if (e.code === 'Escape') { if (placing || drag || brush || drawing || survey) cancel(); else { picked = null; group = []; say(''); refresh(); } }
+  else if (e.code === 'Escape') { if (placing || drag || brush || drawing || survey || sight) cancel(); else { picked = null; group = []; say(''); refresh(); } }
   else if (picked && e.code.startsWith('Arrow')) {
     // along whichever world axis is nearest the screen's
     const q = round(view.yaw / (PI / 2)), fx = -round(sin(q * PI / 2)), fz = -round(cos(q * PI / 2));

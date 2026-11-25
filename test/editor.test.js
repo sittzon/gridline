@@ -689,3 +689,29 @@ test('a road that follows the land: routed once as it is laid, through more poin
   assert.equal(checkMap(() => decodeMap(u), key), null);
   assert.deepEqual(readEdits(base, structuredClone(e)).roads.at(-1).ctrl, r.ctrl, 'a project keeps its points');
 });
+
+test('foliage and stones give way: a mast moved onto a tree clears it; a house over a tree put down by hand', () => {
+  const d = new Doc(join(dir, 'yield')); d.open({ level: 'east-glen' });
+  const D = d.built.data, mast = d.built.owners.info.find((o) => o?.kind === 'mast'), mt = D.towers[0];
+  let moved = 0;
+  for (const t of D.trees.filter((q) => Math.hypot(q.x - mt.x, q.z - mt.z) < 90).slice(0, 12)) {
+    try { d.edit({ do: 'move', kind: 'object', uid: mast.uid, dx: Math.round((t.x - mt.x) * 4) / 4, dz: Math.round((t.z - mt.z) * 4) / 4 }); } catch (e) { if (e instanceof Refused) continue; throw e; }
+    moved++;
+    assert.ok(!d.built.data.trees.some((q) => Math.hypot(q.x - t.x, q.z - t.z) < 0.01), 'the tree under the mast is gone');
+    assert.equal(d.built.wrong, null);
+    d.undo();
+  }
+  assert.ok(moved >= 8, `${moved} of 12 moves onto a tree went through`);
+  const house = d.built.owners.info.find((o) => o?.kind === 'house'), hx = (house.b[0] + house.b[3]) / 2, hz = (house.b[2] + house.b[5]) / 2;
+  let done = false;
+  for (const [ox, oz] of [[30, 0], [-30, 0], [0, 30], [0, -30], [40, 20], [-40, -20], [20, 40]]) {
+    try {
+      d.edit({ do: 'put', kind: 'paint', what: 'tree:1', x: hx + ox, z: hz + oz });
+      const n = d.built.data.trees.length;
+      d.edit({ do: 'move', kind: 'object', uid: house.uid, dx: ox, dz: oz });
+      assert.equal(d.built.data.trees.length, n - 1, 'the tree put down there gave way');
+      done = true; break;
+    } catch (e) { if (!(e instanceof Refused)) throw e; while (d.past.length) d.undo(); }
+  }
+  assert.ok(done, 'a place for the house');
+});

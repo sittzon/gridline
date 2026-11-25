@@ -37,12 +37,16 @@ export const paintable = (key) => KEYS.has(key);
 
 // D: the map, at the end of compile (lists filtered). paint: [{ kind: put | scatter | erase, ... }] in order.
 // ctx: { bury, roadDist, addBox(min, max, fields) }
+const GIVES_WAY = (what) => what.startsWith('tree:') || ['bush', 'fern', 'log', 'stump', 'rock_a', 'rock_b', 'rock_c'].includes(what);
 export function applyPaint(D, paint, { bury, roadDist, ground, standing }) {
   if (!paint.length) return;
   // what stands, on a 4 m grid, to keep new things off it
   const cells = new Map(), key = (x, z) => `${Math.floor(x / 4)},${Math.floor(z / 4)}`;
   const mark = (b) => { for (let x = Math.floor(b.min[0] / 4); x <= Math.floor(b.max[0] / 4); x++) for (let z = Math.floor(b.min[2] / 4); z <= Math.floor(b.max[2] / 4); z++) { const k = `${x},${z}`; (cells.get(k) || cells.set(k, []).get(k)).push(b); } };
   for (const b of standing()) mark(b);
+  // (what's built or moved there, not other foliage or stones)
+  const soft = new Set([...D.trees.map((t) => t.boxId), ...D.props.filter((p) => p.support < 0 && GIVES_WAY(p.t)).map((p) => p.boxId)]);
+  const clearOfBuilt = (x, z, r) => !(cells.get(key(x, z)) ?? []).some((b) => b.kind !== KIND.TRUNK && !soft.has(b.id) && x > b.min[0] - r && x < b.max[0] + r && z > b.min[2] - r && z < b.max[2] + r);
   const clear = (x, z, r) => !(cells.get(key(x, z)) ?? []).some((b) => x > b.min[0] - r && x < b.max[0] + r && z > b.min[2] - r && z < b.max[2] + r);
   const addBox = (min, max, fields) => { const b = { id: D.boxes.length, min, max, hp: 0, maxHp: 0, destructible: false, building: -1, color: null, ...fields }; D.boxes.push(b); mark(b); return b; };
 
@@ -71,6 +75,7 @@ export function applyPaint(D, paint, { bury, roadDist, ground, standing }) {
       for (const k of Object.keys(b)) if (b[k] === undefined) delete b[k];
       if (b.surface === undefined) delete b.surface;
       p.boxId = b.id;
+      if (GIVES_WAY(what)) soft.add(b.id);
     }
     D.props.push(p);
   }
@@ -83,7 +88,10 @@ export function applyPaint(D, paint, { bury, roadDist, ground, standing }) {
   };
 
   for (const s of paint) {
-    if (s.kind === 'put') { put(s.what, s.x, s.z, mulberry32(s.seed), s.turns ?? 0); continue; }
+    if (s.kind === 'put') {   // (foliage and stones put down where something has since been moved give way to it)
+      if (GIVES_WAY(s.what) && !clearOfBuilt(s.x, s.z, s.what.startsWith('tree:') ? 0.4 : 0.2)) continue;
+      put(s.what, s.x, s.z, mulberry32(s.seed), s.turns ?? 0); continue;
+    }
     if (s.kind === 'erase') {
       const near = (e) => s.pts.some(([x, z]) => (e.x - x) ** 2 + (e.z - z) ** 2 < s.r * s.r);
       if (s.what === 'all' || s.what.startsWith('tree:')) D.trees = D.trees.filter((t) => { if (!near(t) || (s.what !== 'all' && s.what !== `tree:${t.type}`)) return true; bury.add(t.boxId); return false; });

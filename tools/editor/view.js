@@ -12,7 +12,12 @@ export class View {
     const renderer = BF.renderer, render = renderer.render.bind(renderer);
     renderer.render = (f) => {
       f.title = false;         // the player's own preset, not the title screen's lighter one
-      this.fov = f.cam.fov;
+      // Between a new map and its first snapshots (every edit, and every step of a drag) the game isn't watching yet:
+      // it draws its menu flyover (renderMenu, round a flag, not reading BF.camOverride) or its overhead view
+      // (overview mode, its own field of view and near plane). Every frame is drawn from the editor's camera.
+      const o = BF.camOverride, ours = !!o && f.cam.pos[0] === o.pos[0] && f.cam.pos[1] === o.pos[1] && f.cam.pos[2] === o.pos[2];   // (the game's own frame took the override)
+      if (f.overhead > 0 || !ours) { f.overhead = 0; f.cam = { ...f.cam, pos: this.pos.slice(), yaw: this.yaw, pitch: this.pitch, roll: 0, fov: this.fov }; }
+      else this.fov = f.cam.fov;
       render(f);
       this.drawn();
     };
