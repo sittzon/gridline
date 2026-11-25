@@ -1,6 +1,6 @@
 # Several matches on one server: investigation and plan
 
-Status: investigation only, nothing built yet (2026-11-25).
+Status: step 1 built (2026-11-25): `server/lobby.js` runs the house match as the only one; nothing visible changed and the protocol is the same. Steps 2-6 to do.
 
 ## What is asked
 
@@ -89,6 +89,7 @@ Creating goes over the socket, not over HTTP: the WebSocket endpoint already has
 
 ### Title screen
 
+- **The lobby is drawn like the deploy screen:** the map of the selected match from above, as the deploy map shows it, with the list and the controls round it. Picking a match and joining it is then the same view the camera already flies down from into the battle (`spectateCam`, `G.watchK`), so a later step can zoom from the lobby's overview straight down onto that match's battlefield instead of cutting to it.
 - A **match list** panel in the menu (a `.reg` panel, yellow for what can be pressed): map, biome, players, round score, a JOIN button per row; a "join with code" field (4 characters, upper-cased, the ambiguous ones taken out); "Create match".
 - **Create match** form: public / private; maps: random, or a list (authored levels, saved maps the server has loaded, seeds 1-`SEED_MAX`; an "add" picker, drag to reorder); rounds to win (1-5); bots: none / count / fill; bot difficulty; max players (up to 32); optionally starting time and weather. Default everything so that "Create" alone starts a sensible match.
 - **What the title watches:** today a viewer connection watches the one battle. With a list it could watch the selected row (a viewer HELLO with a match id): moving through the list changes the battle behind the menu. Viewers of private matches are refused.
@@ -187,8 +188,8 @@ Edge cases: the player being offered leaves -> next at once; a new player joins 
 
 ## Order of work
 
-1. **Lobby with one match**, no visible change: `server/lobby.js`, one shared `MapFiles` with per-match retention, the loop's per-match `try`, the `Game` taking a pre-built map, HELLO's "what to join" (empty = house match). `npm test` and both benches must match today's numbers.
-2. **Several matches, created over the socket:** rules, caps, `/api/matches`, `S.MATCH`, private codes; `bench-server --matches N`. Terminal tool: `--match`, the matches pane, `match` on admin commands.
+1. **Lobby with one match** (done), no visible change: `server/lobby.js` (`Lobby`: `add`, `create` - the first map built in a worker via `MapFiles.prepare`, then only decoded - `end`, `update` with a `try` per match and a non-house match ended after 5 errors in 10 s, `handleConnection` to the house match, `closeAll`, `bytesTotal`); one `MapFiles` for every match (`Game`'s `maps` option; each `Game` holds this round's and last round's file, `hold` / `release`, and the 3 newest unheld files stay too); `Game.close(reason)`. `server/index.js` routes the loop, the socket, `/maps/` and shutdown through the lobby; the admin routes, `/api/status` and the commander still speak of the house match (`/api/stats` adds `matches`). Tests: `test/lobby.test.js`. `npm test` passes (wire fingerprint unchanged); `bench-server` as before (update 0.13 ms, snapshot 0.14 ms, 8.5 KB/s a client). HELLO's "what to join" moved to step 2: until there is something to join it would only be a protocol bump.
+2. **Several matches, created over the socket:** HELLO's "what to join" (empty = house match), rules, caps, `/api/matches`, `S.MATCH`, private codes; `bench-server --matches N`. Terminal tool: `--match`, the matches pane, `match` on admin commands.
 3. **Title screen:** list, join by code, create form, watching the selected match.
 4. **Series:** rounds to win, series score on the HUD and the round-end card, the end of a match.
 5. **Match commander:** roster bit and the `[CMD]` suffix, name sanitising, `C.CMD` through the shared command function, the pause menu's Match tab, announcements, per-match bans; handover with offers.

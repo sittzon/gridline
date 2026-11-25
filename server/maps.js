@@ -9,7 +9,7 @@ import { generateMap, liveMap } from '../shared/map.js';
 import { encodeMap, decodeMap } from '../shared/mapfile.js';
 
 const BUILT = 8;   // levels' encoded maps kept by key: one played before is decoded (~20 ms), not generated again
-const KEEP = 3;   // the map in play and the ones just before it (a download may still be running at a round change)
+const KEEP = 3;   // files no match holds, kept as well, newest first (a download may still be running after a round change)
 const ROUTE = /^\/maps\/([0-9a-f]{24})\.glmap$/;
 const PACK = {   // off the loop's thread; browsers only offer brotli over HTTPS, so a game on the LAN gets gzip
   br: (b) => promisify(brotliCompress)(b, { params: { [zc.BROTLI_PARAM_QUALITY]: 5, [zc.BROTLI_PARAM_SIZE_HINT]: b.length } }),
@@ -17,7 +17,18 @@ const PACK = {   // off the loop's thread; browsers only offer brotli over HTTPS
 };
 
 export class MapFiles {
-  constructor() { this.files = new Map(); this.built = new Map(); this.jobs = new Map(); }
+  // One store for every match on the server (server/lobby.js): the /maps/ route serves any match's file. Each match
+  // holds the files it plays and has just played (hold), so another match's round change can't drop a file whose
+  // download is still running; beyond those, the KEEP newest stay.
+  constructor() { this.files = new Map(); this.built = new Map(); this.jobs = new Map(); this.holds = new Map(); }
+
+  hold(owner, hashes) { this.holds.set(owner, new Set(hashes.filter(Boolean))); this.trim(); }
+  release(owner) { if (this.holds.delete(owner)) this.trim(); }
+  held(hash) { for (const s of this.holds.values()) if (s.has(hash)) return true; return false; }
+  trim() {
+    let loose = 0;
+    for (const hash of [...this.files.keys()].reverse()) if (!this.held(hash) && ++loose > KEEP) this.files.delete(hash);
+  }
 
   // a level built: its live map for the server and its file for the clients, taken before play can write into it.
   // Built before (or by prebuild): decoded from its bytes, a fresh copy, as the clients do.
@@ -36,16 +47,26 @@ export class MapFiles {
     let w;
     try { w = new Worker(new URL('./map-worker.js', import.meta.url), { workerData: { key } }); } catch { return; }
     w.unref();
-    this.jobs.set(key, w);
-    const done = () => { this.jobs.delete(key); };
+    let finish;
+    const job = { worker: w, ready: new Promise((r) => { finish = r; }) };
+    this.jobs.set(key, job);
+    const done = () => { if (this.jobs.get(key) === job) this.jobs.delete(key); finish(this.built.has(key)); };
     w.once('message', (bytes) => {
+      if (!this.built.has(key)) {
+        const file = this.remember(key, bytes);
+        if (!file.packed.br) { const br = file.packed.br = PACK.br(file.bytes); br.catch(() => { if (file.packed.br === br) file.packed.br = null; }); }   // compressed before the clients ask
+      }
       done();
-      if (this.built.has(key)) return;
-      const file = this.remember(key, bytes);
-      if (!file.packed.br) { const job = file.packed.br = PACK.br(file.bytes); job.catch(() => { if (file.packed.br === job) file.packed.br = null; }); }   // compressed before the clients ask
     });
     w.once('error', done);
     w.once('exit', done);
+  }
+  // a level built off the loop's thread before a match starts on it (server/lobby.js): resolves true once build()
+  // will only decode it, false if the worker couldn't (build() then generates it on the spot)
+  prepare(level) {
+    if (level.bytes || this.built.has(level.key)) return Promise.resolve(true);
+    this.prebuild(level);
+    return this.jobs.get(level.key)?.ready ?? Promise.resolve(false);
   }
   // the file of a level already built (null while it builds, or if it isn't)
   fileFor(key) {
@@ -66,7 +87,7 @@ export class MapFiles {
     const kept = this.files.get(file.hash);   // the same map again: its compressed copies still hold
     this.files.delete(file.hash);
     this.files.set(file.hash, kept || file);
-    if (this.files.size > KEEP) this.files.delete(this.files.keys().next().value);
+    this.trim();
     return kept || file;
   }
 

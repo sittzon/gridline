@@ -69,7 +69,7 @@ const VT_KEY = Object.fromEntries(Object.entries(VT).map(([name, type]) => [type
 const VMASS = [VT.TANK, VT.JEEP, VT.HELI, VT.GONDOLA, VT.BOAT].reduce((m, t) => { m[t] = t === VT.TANK ? 6 : t === VT.JEEP ? 1 : 2; return m; }, []);   // relative mass for shoving
 
 export class Game {
-  constructor({ seed = 1337, seeds = null, level, levels, mapRotation = false, maxPlayers = MAX_PLAYERS, bots = 12, botFill = false, log = console.log, dayMinutes = 24, startHour = 15.5, weather = 'dynamic', botDifficulty = 0.25, seedMax = 0, savedMaps = new Map() } = {}) {
+  constructor({ seed = 1337, seeds = null, level, levels, mapRotation = false, maxPlayers = MAX_PLAYERS, bots = 12, botFill = false, log = console.log, dayMinutes = 24, startHour = 15.5, weather = 'dynamic', botDifficulty = 0.25, seedMax = 0, savedMaps = new Map(), maps = null } = {}) {
     // seedMax (SEED_MAX on the server: 100 unless set): generated maps are seeds 1..seedMax, so the pool of
     // battlefields stays one that can be known and looked after; 0 = any seed. The rotation the server makes up for
     // itself stays inside it, and a seed above it is refused (the start, SEEDS / LEVELS, the commander's map command).
@@ -88,7 +88,7 @@ export class Game {
     this.botsBase = bots; this.botFill = botFill;
     this.botDifficulty = Math.max(0, Math.min(1, botDifficulty));
     this.log = log;
-    this.maps = new MapFiles();   // what this server built, as the clients get it (server/maps.js)
+    this.maps = maps || new MapFiles();   // what this server built, as the clients get it (server/maps.js; one store for every match: server/lobby.js)
     this.loadMap(first.key);
     this.respawnRule = first.respawn;   // the level's own vehicle respawn times, if it has any (respawnDelay)
     this.botTarget = this.levelBots();
@@ -126,6 +126,7 @@ export class Game {
   // generation happens here and nowhere else in a game: clients play on this map's file, never on one of their own
   loadMap(key) {
     const level = this.levelInfo(key), { map, file } = level.bytes ? this.maps.open(level.bytes) : this.maps.build(level);
+    this.maps.hold(this, [this.mapFile?.hash, file.hash]);   // this round's file and the last one's (a download may still be running)
     this.map = map; this.mapFile = file;
     this.cratersSent = 0;
   }
@@ -1702,6 +1703,18 @@ export class Game {
       w.u8(p.id).u8(p.team).str(p.name).u16(p.kills).u16(p.deaths).i16(p.score).u16(p.bot ? 0 : p.ping).u8(p.bot ? 1 : 0).u8(p.cls).u8(p.squad);
     }
     target.conn.send(w.bytes());
+  }
+
+  // the match is over (server/lobby.js): everyone in it gets the reason and goes back to the title; its map files
+  // are let go
+  close(reason = 'The match has ended') {
+    for (const p of [...this.players.values(), ...this.spectators]) {
+      if (!p.conn) continue;
+      const ws = p.conn; p.conn = null;
+      try { this.sendKick(ws, reason); } catch { /* socket gone */ }
+    }
+    this.players.clear(); this.spectators.clear();
+    this.maps.release(this);
   }
 
   info() {

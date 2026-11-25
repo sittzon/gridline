@@ -9,6 +9,7 @@ import { attachWebSockets } from '../fieldkit/server/sockets.js';
 import { startLoop } from '../fieldkit/server/loop.js';
 import { sendJson, requestPath, fromLocalTool, adminRoute, lanAddresses } from '../fieldkit/server/http.js';
 import { Game } from './game.js';
+import { Lobby } from './lobby.js';
 import { ensureAdminToken } from './admin-token.js';
 import { WEATHER_MODES } from './environment.js';
 import { TICK_RATE, botSkillName } from '../shared/constants.js';
@@ -38,7 +39,11 @@ const DEFAULT_ROTATION = ['east-glen', 18, 42, 99, 20];
 const defaultRotation = env.SEED || env.SEEDS || env.LEVEL || env.LEVELS ? null : DEFAULT_ROTATION;
 
 const mapsDir = env.MAPS_DIR || MAPS_DIR;   // saved maps (maps/<slug>.glmap): the rotation's, and any the commander picks
+// the matches this server runs (server/lobby.js). The house match comes from the env vars, is built here before the
+// server listens, and is the battle the admin routes, the commander and /api/status speak of (`game` below).
+const lobby = new Lobby({ log });
 const game = (() => { try { return new Game({
+  maps: lobby.maps,
   seed: Number(env.SEED || 1337),   // the first battlefield (1337: above SEED_MAX, kept by KEPT_SEEDS in game.js)
   seedMax: Number(env.SEED_MAX ?? 100),   // generated maps: seeds 1..SEED_MAX (0: any)
   // the rotation: SEEDS, or (with no SEED / LEVEL(S) to start from either) the default round of landscapes
@@ -56,6 +61,7 @@ const game = (() => { try { return new Game({
   botDifficulty: Number(env.BOT_DIFFICULTY ?? 25) / 100,
   log,
 }); } catch (e) { console.error(`gridline: ${e.message}`); process.exit(1); } })();   // (a seed above SEED_MAX, an unknown level)
+lobby.add(game, { house: true });
 
 const admin = (() => { try { return { header: 'x-gridline-admin', token: ensureAdminToken({ env, log }) }; } catch (e) { console.error(`gridline: ${e.message}`); process.exit(1); } })();
 
@@ -154,7 +160,7 @@ function handleRequest(req, res) {
   if (pathname === '/api/stats') {
     if (!fromLocalTool(req, admin)) { res.writeHead(404); return res.end(); }
     const m = process.memoryUsage();
-    return sendJson(res, 200, { ...game.info(), ...loop.live(), sockets: sockets.count(), viewers: game.spectators.size,
+    return sendJson(res, 200, { ...game.info(), ...loop.live(), matches: lobby.matches.size, sockets: sockets.count(), viewers: game.spectators.size,
       rssMB: Math.round(m.rss / 1048576), heapMB: Math.round(m.heapUsed / 1048576), seeds: game.seeds, nextSeed: game.levelInfo(game.nextLevel).seed,
       levels: game.levels, nextLevel: game.nextLevel, authoredLevels: AUTHORED_LEVELS.map(({ key, name }) => ({ key, name })), savedMaps: [...new Map([...game.savedMaps.values(), ...savedMapsIn(mapsDir)].map(({ key, name }) => [key, { key, name }])).values()],
       spawnDeaths: [...game.spawnDeaths.values()], lastRound: game.lastRound ?? null, botDifficulty: Math.round(game.botDifficulty * 100), seedMax: game.seedMax, muted: [...game.players.values()].filter((p) => p.muted).map((p) => p.id), protocol: game.info().version, env: game.env.admin(), lan: HOST === '127.0.0.1' || HOST === 'localhost' ? [] : lanAddresses(PORT) });
@@ -163,7 +169,7 @@ function handleRequest(req, res) {
   if (pathname === '/api/admin') return adminRoute(req, res, { ...admin, handle: adminCommand });
   if (pathname === '/api/telemetry') return telemetry.route(req, res);
   if (pathname === '/api/status') return sendJson(res, 200, game.info(), SECURITY_HEADERS);
-  if (pathname.startsWith('/maps/')) return game.maps.serve(req, res, pathname, SECURITY_HEADERS);   // the map it built (server/maps.js)
+  if (pathname.startsWith('/maps/')) return lobby.maps.serve(req, res, pathname, SECURITY_HEADERS);   // the map it built (server/maps.js)
   statics.serve(req, res, pathname);
 }
 const server = http.createServer(handleRequest);
@@ -177,17 +183,17 @@ if (TLS) {
 // ---------------- websocket ----------------
 const wsOptions = {
   path: '/ws', allowedOrigins: ALLOWED_ORIGINS, maxPerIp: MAX_CONN_PER_IP, trustProxy: TRUST_PROXY, maxPayload: 16 * 1024,
-  onConnection: (ws, ip) => game.handleConnection(ws, ip),
+  onConnection: (ws, ip) => lobby.handleConnection(ws, ip),
 };
 const endpoints = [attachWebSockets(server, wsOptions), ...(tlsServer ? [attachWebSockets(tlsServer, wsOptions)] : [])];
 const sockets = { count: () => endpoints.reduce((n, e) => n + e.count(), 0) };
 
 // ---------------- fixed-step game loop ----------------
-const loop = startLoop({ rate: TICK_RATE, step: () => game.update(), bytes: () => game.stats.bytesTotal, log });
+const loop = startLoop({ rate: TICK_RATE, step: () => lobby.update(), bytes: () => lobby.bytesTotal(), log });
 
 setInterval(() => {
   const i = game.info();
-  log(`[stats] players=${i.players} humans=${i.humans} tick=${i.tick} time=${i.time}h rain=${i.rain} vehicles=${i.vehicles} avgTick=${loop.takeAverage().toFixed(2)}ms out=${(game.stats.bytesOut / 1024 / 60).toFixed(1)}KB/s${game.stats.bytesFull ? ` (snapshots ${Math.round(100 - game.stats.bytesSnap / game.stats.bytesFull * 100)}% smaller as deltas)` : ''} tickets=${i.tickets.join('/')}`);
+  log(`[stats] matches=${lobby.matches.size} players=${i.players} humans=${i.humans} tick=${i.tick} time=${i.time}h rain=${i.rain} vehicles=${i.vehicles} avgTick=${loop.takeAverage().toFixed(2)}ms out=${(game.stats.bytesOut / 1024 / 60).toFixed(1)}KB/s${game.stats.bytesFull ? ` (snapshots ${Math.round(100 - game.stats.bytesSnap / game.stats.bytesFull * 100)}% smaller as deltas)` : ''} tickets=${i.tickets.join('/')}`);
   game.stats.bytesOut = 0; game.stats.bytesFull = 0; game.stats.bytesSnap = 0;
 }, 60000).unref();
 
@@ -196,7 +202,7 @@ tlsServer?.listen(HTTPS_PORT, HOST, () => log(`[http] and on https://${HOST}:${H
 
 function shutdown(sig) {
   log(`[sys] ${sig} received, shutting down`);
-  for (const p of game.players.values()) if (p.conn) game.sendKick(p.conn, 'Server restarting — reconnecting shortly');
+  lobby.closeAll('Server restarting — reconnecting shortly');
   server.close(); tlsServer?.close();
   setTimeout(() => process.exit(0), 300).unref();
 }
