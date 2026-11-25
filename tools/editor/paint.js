@@ -3,7 +3,7 @@
 // (its collider, its scale), so the game sees nothing it hasn't seen. Scattering is seeded by the stroke, so the same
 // stroke always gives the same trees.
 import { generateMap, KIND } from '../../shared/map.js';
-import { mulberry32 } from '../../engine/core/math.js';
+import { mulberry32 } from '../../fieldkit/core/math.js';
 import { levelDefinition } from '../../shared/levels.js';
 
 const TREES = ['Pine', 'Broadleaf', 'Birch', null, 'Palm', 'Acacia'];

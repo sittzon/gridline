@@ -4,10 +4,10 @@ import https from 'node:https';
 import { readFileSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createStaticHost } from '../engine/server/static.js';
-import { attachWebSockets } from '../engine/server/sockets.js';
-import { startLoop } from '../engine/server/loop.js';
-import { sendJson, requestPath, fromLocalTool, adminRoute, lanAddresses } from '../engine/server/http.js';
+import { createStaticHost } from '../fieldkit/server/static.js';
+import { attachWebSockets } from '../fieldkit/server/sockets.js';
+import { startLoop } from '../fieldkit/server/loop.js';
+import { sendJson, requestPath, fromLocalTool, adminRoute, lanAddresses } from '../fieldkit/server/http.js';
 import { Game } from './game.js';
 import { ensureAdminToken } from './admin-token.js';
 import { WEATHER_MODES } from './environment.js';
@@ -68,9 +68,9 @@ const SECURITY_HEADERS = {
 };
 
 // ---------------- static files ----------------
-// engine/: only the parts that run in the browser are served (engine/server and the engine/pwa template stay private)
+// fieldkit/: only the parts that run in the browser are served (fieldkit/server and the fieldkit/pwa template stay private)
 const statics = createStaticHost({
-  mounts: [...['core', 'wire', 'client', 'input', 'audio', 'assets', 'devtools', 'gfx', 'quality'].map((d) => [`/engine/${d}/`, join(ROOT, 'engine', d)]), ['/shared/', join(ROOT, 'shared')], ['/', join(ROOT, 'public')]],
+  mounts: [...['core', 'wire', 'client', 'input', 'audio', 'assets', 'devtools', 'gfx', 'quality'].map((d) => [`/fieldkit/${d}/`, join(ROOT, 'fieldkit', d)]), ['/shared/', join(ROOT, 'shared')], ['/', join(ROOT, 'public')]],
   dev: DEV, headers: SECURITY_HEADERS, log,
   sw: { name: 'gridline', lazy: ['/models/'], bypass: ['/ws', '/api', '/healthz', '/maps/'] },   // the model files download when the game asks for them; maps are the network's and the HTTP cache's
 });
@@ -159,7 +159,7 @@ function handleRequest(req, res) {
       levels: game.levels, nextLevel: game.nextLevel, authoredLevels: AUTHORED_LEVELS.map(({ key, name }) => ({ key, name })), savedMaps: [...new Map([...game.savedMaps.values(), ...savedMapsIn(mapsDir)].map(({ key, name }) => [key, { key, name }])).values()],
       spawnDeaths: [...game.spawnDeaths.values()], lastRound: game.lastRound ?? null, botDifficulty: Math.round(game.botDifficulty * 100), seedMax: game.seedMax, muted: [...game.players.values()].filter((p) => p.muted).map((p) => p.id), protocol: game.info().version, env: game.env.admin(), lan: HOST === '127.0.0.1' || HOST === 'localhost' ? [] : lanAddresses(PORT) });
   }
-  // admin commands from tools/commander.js (loopback, the secret, never from a browser: engine/server/http.js)
+  // admin commands from tools/commander.js (loopback, the secret, never from a browser: fieldkit/server/http.js)
   if (pathname === '/api/admin') return adminRoute(req, res, { ...admin, handle: adminCommand });
   if (pathname === '/api/telemetry') return telemetry.route(req, res);
   if (pathname === '/api/status') return sendJson(res, 200, game.info(), SECURITY_HEADERS);

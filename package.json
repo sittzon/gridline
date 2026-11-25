@@ -9,7 +9,7 @@
   "scripts": {
     "start": "node server/index.js",
     "dev": "node --watch server/index.js",
-    "test": "node --test test/*.test.js engine/test/*.test.js",
+    "test": "node --test test/*.test.js fieldkit/test/*.test.js",
     "commander": "node tools/commander.js",
     "editor": "node tools/editor/server.js",
     "save-map": "node tools/save-map.js",

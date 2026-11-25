@@ -1,4 +1,4 @@
-// Gridline's GPU steps for the quality governor (engine/quality/governor.js), best first, per device class. A step is
+// Gridline's GPU steps for the quality governor (fieldkit/quality/governor.js), best first, per device class. A step is
 // absolute: [scale, preset, relief] - the render scale in units of the device class's pixel budget (RES_TARGET, at
 // up to 2 device pixels per CSS pixel; above 1 a phone renders past today's 100%, up to its native resolution at
 // 2x), and the effects as a preset with a relief level on it (renderer.js QUALITY, RELIEF). The player's own preset

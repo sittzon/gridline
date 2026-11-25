@@ -2,7 +2,7 @@
 // boats' Blender meshes (models.bin, the game's own pack), a catalogue house's boxes, and for trees, bushes and the
 // flag a few plain shapes. One small WebGL2 canvas, a three-quarter view from the south-east, daylight with the
 // meshes' baked occlusion; each picture is drawn once and kept as an image URL.
-import { loadMeshes } from '/engine/assets/meshes.js';
+import { loadMeshes } from '/fieldkit/assets/meshes.js';
 import { KIND } from '/shared/map.js';
 
 const SIZE = 144;

@@ -1,7 +1,7 @@
 // The server's wire stream, byte for byte: a seeded battle with bots, one player and one title-screen viewer,
 // both confirming snapshots with a lag (so most go as deltas) and one stalling for a while (backpressure: events
 // still go, snapshots are skipped). Everything sent to them is hashed. Refactoring the server's networking
-// (engine/server) must keep the hash; refresh GOLDEN only for an intended change to what is sent.
+// (fieldkit/server) must keep the hash; refresh GOLDEN only for an intended change to what is sent.
 // (S.MAP, the map handshake, is left out of the hash: test/maps.test.js has that.)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -10,7 +10,7 @@ import { createHash } from 'node:crypto';
 import { Game } from '../server/game.js';
 import { C, S, Writer, Reader, writeInput, quantizeInput, SnapshotBaselines, ackMessage, mapReady } from '../shared/protocol.js';
 import { PROTOCOL_VERSION, BTN } from '../shared/constants.js';
-import { mulberry32 } from '../engine/core/math.js';
+import { mulberry32 } from '../fieldkit/core/math.js';
 
 const GOLDEN = '2ecdb632620c71000c7dcd21e254620eea9bf5de';   // (82: lightning lands on trees and may set them alight, fire spreads: E.BURN, what's burning and burnt in WELCOME)
 

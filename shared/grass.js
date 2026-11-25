@@ -3,7 +3,7 @@
 // flag squares, paving, ploughed fields, under the trees, in craters, on rock and at the waterline), recomputed here so
 // the server (bots) knows where the long grass is. The hashes run in float32 like the GPU's, so the drifts land where
 // players see them. Standing wheat counts as the tallest cover there is.
-import { smoothstep, clamp } from '../engine/core/math.js';
+import { smoothstep, clamp } from '../fieldkit/core/math.js';
 import { biome } from './biomes.js';
 
 const f = Math.fround;

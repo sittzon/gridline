@@ -1,8 +1,8 @@
-// Gridline's controls on the engine's devices (engine/input/devices.js: keyboard, mouse and pointer lock, the
+// Gridline's controls on the engine's devices (fieldkit/input/devices.js: keyboard, mouse and pointer lock, the
 // game-drawn pointer, gamepad, the touch stick and look drag): the bindings, the touch buttons, and the input frame.
 import { BTN } from '/shared/constants.js';
 import { VT } from '/shared/vehicles.js';
-import { InputDevices, PAD } from '/engine/input/devices.js';
+import { InputDevices, PAD } from '/fieldkit/input/devices.js';
 export { PAD };
 
 // The controls sheet in the pause menu is generated from this table: keep it next to the bindings below.

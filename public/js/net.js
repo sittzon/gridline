@@ -1,9 +1,9 @@
-// Gridline's connection to its server: the engine's session (engine/client/connection.js: reconnect, resume, clock
+// Gridline's connection to its server: the engine's session (fieldkit/client/connection.js: reconnect, resume, clock
 // sync, delta snapshots, the interpolation buffer) with Gridline's message formats and senders on top.
 //
 // The map handshake is here too: the server names the map it built (S.MAP), this downloads that file (or has it
 // already) and confirms (C.MAP), and only then come WELCOME and the world. The client never generates the map.
-import { Connection } from '/engine/client/connection.js';
+import { Connection } from '/fieldkit/client/connection.js';
 import { C, S, Writer, writeInput, readWelcome, ackMessage, readMapOffer, mapReady, mapPath } from '/shared/protocol.js';
 import { PROTOCOL_VERSION, TICK_RATE, SNAPSHOT_EVERY } from '/shared/constants.js';
 

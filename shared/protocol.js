@@ -10,11 +10,11 @@ export const E = {
   VFIRE: 14, VDESTROY: 15, LIGHTNING: 16, VHIT: 17, BOTSKILL: 18, REVIVE: 19, TOPPLE: 20, DOOR: 21, SHOVE: 22, LAMP: 23, BURN: 24, // BURN: u8 what (bit 0: 0 a tree, 1 a bush; bits 1-2: 1 caught fire, 2 burnt out), u16 its index in map.trees / map.bushes, u8 burn time (s); LAMP: u16 lamp (its index in map.lamps: a shot or blast broke its glass); SHOVE: u16 box, pos x0, pos y0, pos z0 (its new corner: a container a blast moved); DESTROY ids: bit 15 = fell (lost support); DOOR: u16 door, u8 open; DAMAGE: u8 attacker, u8 amount, pos x, pos z, u8 kind (KW)
 };
 export const HIT = { NONE: 0, TERRAIN: 1, BOX: 2, PLAYER: 3, WATER: 4 };
-// The byte codec and the delta packing are the engine's (engine/wire); this file is Gridline's protocol on top.
-export { POS_Q, Writer, Reader } from '../engine/wire/codec.js';
-export { deltaEncode, deltaDecode } from '../engine/wire/delta.js';
-import { Writer } from '../engine/wire/codec.js';
-import { SnapshotBaselines as Baselines } from '../engine/wire/delta.js';
+// The byte codec and the delta packing are the engine's (fieldkit/wire); this file is Gridline's protocol on top.
+export { POS_Q, Writer, Reader } from '../fieldkit/wire/codec.js';
+export { deltaEncode, deltaDecode } from '../fieldkit/wire/delta.js';
+import { Writer } from '../fieldkit/wire/codec.js';
+import { SnapshotBaselines as Baselines } from '../fieldkit/wire/delta.js';
 
 // ---- Input packing (shared so both ends agree) ----
 export function writeInput(w, inp) {
@@ -96,7 +96,7 @@ export function readRosterEntry(r) {
 export const readMapOffer = (r) => ({ hash: r.str(), size: r.u32() });
 export const mapReady = (hash) => new Writer(32).u8(C.MAP).str(hash).bytes();
 
-// Client side: S.SNAPSHOT / S.DELTA bytes in, the full S.SNAPSHOT message out (engine/wire/delta.js).
+// Client side: S.SNAPSHOT / S.DELTA bytes in, the full S.SNAPSHOT message out (fieldkit/wire/delta.js).
 export class SnapshotBaselines extends Baselines {
   constructor(keep = 64) { super({ keep, snapshot: S.SNAPSHOT, delta: S.DELTA }); }
 }

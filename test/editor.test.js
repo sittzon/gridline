@@ -175,12 +175,12 @@ test('server: 127.0.0.1 only, the key, the exact host and origin', async () => {
     assert.match(page.headers['content-security-policy'], /frame-ancestors 'none'/);
     assert.equal((await call('/sw.js')).status, 404, 'no service worker over an editor');
     // every engine module the game client and the editor's own client import is served (a missing mount hangs on Loading)
-    const engineImports = new Set();
+    const fieldkitImports = new Set();
     for (const d of ['public/js', 'tools/editor', 'shared']) for (const f of readdirSync(new URL(`../${d}`, import.meta.url))) {
-      if (f.endsWith('.js')) for (const m of readFileSync(new URL(`../${d}/${f}`, import.meta.url), 'utf8').matchAll(/from '(\/engine\/[^']+)'/g)) engineImports.add(m[1]);
+      if (f.endsWith('.js')) for (const m of readFileSync(new URL(`../${d}/${f}`, import.meta.url), 'utf8').matchAll(/from '(\/fieldkit\/[^']+)'/g)) fieldkitImports.add(m[1]);
     }
-    assert.ok(engineImports.has('/engine/quality/index.js'));
-    for (const p of engineImports) assert.equal((await call(p)).status, 200, p);
+    assert.ok(fieldkitImports.has('/fieldkit/quality/index.js'));
+    for (const p of fieldkitImports) assert.equal((await call(p)).status, 200, p);
     const state = JSON.parse((await call('/editor/api/state', { headers: { [TOKEN_HEADER]: E.token } })).text);
     assert.equal(state.ok, true);
     for (const [what, opts] of [

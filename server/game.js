@@ -13,8 +13,8 @@ import {
   rayVehicle, distToVehicle, toWorld, writeVehFull, heliPush, boatSolid, parkedPush, isParked, wirePose,
 } from '../shared/vehicles.js';
 import { C, S, E, HIT, Writer, Reader, readInput, writeSelf, writeEnv } from '../shared/protocol.js';
-import { clamp, dirFromAngles, wrapAngle, mulberry32 } from '../engine/core/math.js';
-import { EventQueue, SnapshotSession, createNetStats } from '../engine/server/session.js';
+import { clamp, dirFromAngles, wrapAngle, mulberry32 } from '../fieldkit/core/math.js';
+import { EventQueue, SnapshotSession, createNetStats } from '../fieldkit/server/session.js';
 import { BotBrain } from './bots.js';
 import { Environment } from './environment.js';
 import { Wildfire, FIRE } from './wildfire.js';
@@ -59,7 +59,7 @@ class Player {
     this.hist = new Float32Array(HISTORY_TICKS * 6);
     this.kills = 0; this.deaths = 0; this.score = 0; this.ping = 0;
     this.lastFireTick = -9999; this.disconnectedAt = 0; this.safeFall = false;
-    this.events = new EventQueue(256);   // events for this player alone (engine/server/session.js)
+    this.events = new EventQueue(256);   // events for this player alone (fieldkit/server/session.js)
     this.msgBudget = MSG_BURST; this.chatBudget = 3;
   }
   get alive() { return this.s.alive === 1; }

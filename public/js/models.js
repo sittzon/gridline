@@ -2,7 +2,7 @@
 // spheres, capsules, domes; optionally tapered), with walk/crouch/aim/death animation and 2-bone arm IK.
 import { BOX_STRIDE, MAT, SHAPE, MESH } from './renderer.js';
 import { rifleMagazineDrop } from '/shared/constants.js';
-import { mat4 } from '/engine/core/math.js';
+import { mat4 } from '/fieldkit/core/math.js';
 
 const { BOX, CYL, SPH, CAP, DOME } = SHAPE;
 const HALF_PI = Math.PI / 2;

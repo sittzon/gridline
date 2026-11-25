@@ -5,7 +5,7 @@
 //   liveMap(data)       that data as a live map: the spatial hash, queries, raycasts. Both sides run it, the client on
 //                       the very data the server built (shared/mapfile.js, server/maps.js).
 // createMap(level) is the two together: tests and tools, where one engine plays both sides.
-import { fbm, mulberry32, smoothstep, lerp, clamp, rayAABB } from '../engine/core/math.js';
+import { fbm, mulberry32, smoothstep, lerp, clamp, rayAABB } from '../fieldkit/core/math.js';
 import { FLAG, SURFACE } from './constants.js';
 import { levelDefinition } from './levels.js';
 import { buildTown, buildFarms } from './gen/countryside.js';

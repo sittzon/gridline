@@ -248,7 +248,7 @@ desktop. Use the title screen's live battle for CPU and refresh only, settle in 
 ## Fieldkit
 
 ```
-engine/quality/
+fieldkit/quality/
   meter.js      timings -> windows; no DOM, the clock is passed in
   classify.js   window -> state
   governor.js   tracks, trials, backoff, pins, holds
@@ -256,7 +256,7 @@ engine/quality/
   pacer.js      refresh estimate and frame gate (now half in main.js, half in adaptive.js)
   profile.js    save and restore through a storage adapter
   trace.js      record and replay for tests and bug reports
-engine/gfx/
+fieldkit/gfx/
   targets.js    render targets at the maximum size, drawn through a viewport
 ```
 
@@ -359,7 +359,7 @@ over 4 ms in a frame.
 
 ### Phase 3: the governor in fieldkit (medium)
 
-- `engine/quality/` with synthetic and trace tests. Arena moves first.
+- `fieldkit/quality/` with synthetic and trace tests. Arena moves first.
 - Gridline runs it in shadow (decides, logs, changes nothing) behind `?perf`, then behind `?quality=2`.
 
 Done when, on the bench: isolated hitches change nothing, an external cap costs no quality after the probe, at most

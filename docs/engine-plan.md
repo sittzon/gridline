@@ -9,21 +9,21 @@ runs the same in Node and the browser where it is shared code.
 
 ## Distribution: git subtree
 
-The engine lives in `engine/` in this repository until Phase 6, then moves to its own repository and stays in
-Gridline as a **git subtree** at the same path: `git subtree split --prefix engine --rejoin` gives it its own history
-and marks the join, so it is updated with `git subtree pull --prefix engine <engine-repo> main`. The files stay ordinary files in the tree: the server serves them straight from
+The engine lives in `fieldkit/` in this repository until Phase 6, then moves to its own repository and stays in
+Gridline as a **git subtree** at the same path: `git subtree split --prefix fieldkit --rejoin` gives it its own history
+and marks the join, so it is updated with `git subtree pull --prefix fieldkit <engine-repo> main`. The files stay ordinary files in the tree: the server serves them straight from
 disk, the Dockerfile copies them, and nothing needs `npm install`. Engine fixes made here go back with
-`git subtree push --prefix engine`.
+`git subtree push --prefix fieldkit`.
 
 ## What is generic today
 
 - **Already generic** (Phase 0 moves these):
-  - `engine/server/ws.js` (was `server/ws.js`): RFC 6455.
-  - `engine/wire/codec.js`: `Writer` / `Reader` / `POS_Q` (was in `shared/protocol.js`).
-  - `engine/wire/delta.js`: `deltaEncode` / `deltaDecode` and `SnapshotBaselines`, which now takes the snapshot and
+  - `fieldkit/server/ws.js` (was `server/ws.js`): RFC 6455.
+  - `fieldkit/wire/codec.js`: `Writer` / `Reader` / `POS_Q` (was in `shared/protocol.js`).
+  - `fieldkit/wire/delta.js`: `deltaEncode` / `deltaDecode` and `SnapshotBaselines`, which now takes the snapshot and
     delta message type bytes as options (`shared/protocol.js` subclasses it with Gridline's `S.SNAPSHOT` / `S.DELTA`).
-  - `engine/core/math.js` (was `shared/math.js`): clamp/lerp, seeded RNG, noise, `mat4`, `rayAABB`.
-  - `engine/pwa/sw.js` (was `public/sw.js`): the service-worker template; the server injects its config
+  - `fieldkit/core/math.js` (was `shared/math.js`): clamp/lerp, seeded RNG, noise, `mat4`, `rayAABB`.
+  - `fieldkit/pwa/sw.js` (was `public/sw.js`): the service-worker template; the server injects its config
     (since Phase 3: name, version, assets, lazy and bypassed prefixes, shell).
 - **Generic, but tangled with game code:**
   - `Game.broadcast()` (`server/game.js`): per-client framing, delta against the acknowledged snapshot, the
@@ -47,7 +47,7 @@ disk, the Dockerfile copies them, and nothing needs `npm install`. Engine fixes 
 ## Target layout
 
 ```
-engine/
+fieldkit/
   core/      math, seeded RNG, shuffle(a, rng), determinism hash (fingerprint helper)
   wire/      Writer/Reader, quantisers, delta codec, SnapshotBaselines, message-id registry, version handshake
   server/    ws.js, fixed-step loop, Session (per client: acks, baselines, backpressure, event queues),
@@ -63,8 +63,8 @@ engine/
   devtools/  profiler, bench harness, perf overlay, terminal commander framework (viewer slot, admin API)
 ```
 
-Only the browser-facing directories are served (`/engine/core/`, `/engine/wire/`, later `client/`, `gfx/`, ...);
-`engine/server/` and the `engine/pwa/` template are never served.
+Only the browser-facing directories are served (`/fieldkit/core/`, `/fieldkit/wire/`, later `client/`, `gfx/`, ...);
+`fieldkit/server/` and the `fieldkit/pwa/` template are never served.
 
 ### The game/engine seam
 
@@ -80,18 +80,18 @@ Hand-written hooks, no schema reflection, so the hot paths stay as fast as today
 Each phase ends with `npm test` green, the fingerprint GOLDEN unchanged and byte-identical wire traffic, so no
 `PROTOCOL_VERSION` bump.
 
-0. **In-repo move.** Create `engine/`, serve its browser parts, move the modules that are already generic
+0. **In-repo move.** Create `fieldkit/`, serve its browser parts, move the modules that are already generic
    (above) without changing what they do, point imports at the new paths. *(done)*
 1. **Server and transport.** Split `server/index.js` into engine host + loop and a thin Gridline entry. Pull the
    framing/delta/backpressure/event plumbing out of `Game.broadcast()` into a per-client `Session`, so the game
    only writes its payloads. Add a recorded-snapshot-stream test that checks the bytes before and after. *(done:
-   `engine/server/session.js` - `EventQueue`, `SnapshotSession`, `createNetStats`; `static.js` - `createStaticHost`;
+   `fieldkit/server/session.js` - `EventQueue`, `SnapshotSession`, `createNetStats`; `static.js` - `createStaticHost`;
    `sockets.js` - `attachWebSockets`; `loop.js` - `startLoop`; `http.js` - `sendJson`, `fromLoopback`, `adminRoute`,
    `lanAddresses`. `test/wire.test.js` hashes everything the server sends in a seeded battle.)*
 2. **Client netcode.** `Net` becomes an engine `Connection` + `SnapshotBuffer`, with the game's senders moved
    out. Write a generic `Predictor` and `EventTimeline` and move `reconcile()` onto them (the vehicle becomes a
    second predicted entity the game hands in). The sub-centimetre prediction tests are the guard. *(done:
-   `engine/client/connection.js` - `Connection`, subclassed by Gridline's `Net` with its message formats and
+   `fieldkit/client/connection.js` - `Connection`, subclassed by Gridline's `Net` with its message formats and
    senders; `snapshots.js` - `SnapshotBuffer`; `predict.js` - `InputQueue`, `absorbError`, `decayError`;
    `timeline.js` - `EventTimeline`. `reconcile()` itself stays in `main.js`: its vehicle, seat, death and spawn
    cases are Gridline's.)*
@@ -99,15 +99,15 @@ Each phase ends with `npm test` green, the fingerprint GOLDEN unchanged and byte
    cache name, the URL prefixes it must not cache (`/ws`, `/api`). *(done: the template takes one injected config - `name`, `version`,
    `assets`, `lazy` (prefixes downloaded on first use, Gridline's `/models/`), `bypass` (default `/ws`, `/api`,
    `/healthz`) and `shell` (`/index.html`) - from `createStaticHost`'s `sw` option, which defaults to the engine's own
-   template. `engine/client/pwa.js`: `registerWorker` (periodic update check, `onUpdate` when a deploy takes over an
+   template. `fieldkit/client/pwa.js`: `registerWorker` (periodic update check, `onUpdate` when a deploy takes over an
    open page), `reloadForUpdate` (update the worker, reload onto the new build, at most two tries a minute) and
    `installPrompt`; `protocolReload` in `main.js` is now a call to it with Gridline's messages.
    `test/engine-pwa.test.js` runs the generated worker.)*
 4. **Platform.** Input, audio core, mesh loader and devtools become engine code plus Gridline's settings
-   (`CONTROLS`, sounds, `RELOAD_KEYS`). *(done: `engine/input/devices.js` - `InputDevices`, subclassed by Gridline's `Input`
+   (`CONTROLS`, sounds, `RELOAD_KEYS`). *(done: `fieldkit/input/devices.js` - `InputDevices`, subclassed by Gridline's `Input`
    with its bindings, touch buttons and the input frame (`sample()`); `menu.js` - `PadMenu`, `VirtualCursor`;
-   `engine/audio/core.js` - `AudioCore`, subclassed by Gridline's `Audio` with every sound; `engine/assets/meshes.js`
-   - `loadMeshes` (was `public/js/meshes.js`); `engine/devtools/profiler.js` - `FrameProfiler` (behind `BF.prof`),
+   `fieldkit/audio/core.js` - `AudioCore`, subclassed by Gridline's `Audio` with every sound; `fieldkit/assets/meshes.js`
+   - `loadMeshes` (was `public/js/meshes.js`); `fieldkit/devtools/profiler.js` - `FrameProfiler` (behind `BF.prof`),
    `BootLog` (`BF.boot`). Staying in the game: `bench.js` (its views come from Gridline's map), the perf overlay
    (Gridline's readouts) and the terminal commander, whose generic part (a viewer connection, the admin API) is a
    Phase 6 candidate. `test/engine-platform.test.js`.)*
@@ -115,7 +115,7 @@ Each phase ends with `npm test` green, the fingerprint GOLDEN unchanged and byte
    game registers its own programs. `dynRes` becomes `AdaptiveQuality` with the game's relief ladder. Cell
    culling and the fading shadow cache become utilities; Gridline's terrain/grass/foliage passes stay in the
    game. Compare with `BF.bench` (`gridline-models` config) and the server's per-tick ms before and after. *(done:
-   `engine/gfx/program.js` - `Program` (a `head` function builds the full source; Gridline passes `withHead`),
+   `fieldkit/gfx/program.js` - `Program` (a `head` function builds the full source; Gridline passes `withHead`),
    `glContext`, `makePrograms`, `startPrograms` / `takeEarly` (the table compiles at page load; Gridline's `PROGRAMS`
    stays in `renderer.js`); `device.js` - `RES_TARGET`, `deviceClass`, `resScale`, `presetDensity`, `renderSize`;
    `gputimer.js` - `GpuTimer`; `geometry.js` - the unit primitives (cube, lathe, cylinder, sphere, capsule, dome,
@@ -125,24 +125,24 @@ Each phase ends with `npm test` green, the fingerprint GOLDEN unchanged and byte
    Gridline's. The fading shadow cache is woven through `render()` (its passes, casters and textures) and stays
    there: lifting it out needs the render graph a second game would bring, so it waits for Phase 6's proof game.
    `test/engine-gfx.test.js`.)*
-6. **Own repository and a proof game.** Split `engine/` out (`git subtree split --prefix engine`), add its own
+6. **Own repository and a proof game.** Split `fieldkit/` out (`git subtree split --prefix fieldkit`), add its own
    tests (loopback client/server, delta round-trips, prediction agreement on a toy sim), a small example game
    (e.g. a top-down arena) that uses nothing from Gridline, and docs: the hooks, plus the determinism and
    protocol-versioning rules from CLAUDE.md made general. Re-add it here with `git subtree add`. *(the engine is
-   named **fieldkit** (`engine/package.json`, `engine/README.md`: modules, how a game uses it, the rules). Its tests
-   moved to `engine/test/` (Gridline's `npm test` runs them too): the codec, delta packing and a `SnapshotSession`
+   named **fieldkit** (`fieldkit/package.json`, `fieldkit/README.md`: modules, how a game uses it, the rules). Its tests
+   moved to `fieldkit/test/` (Gridline's `npm test` runs them too): the codec, delta packing and a `SnapshotSession`
    feeding `SnapshotBaselines` through lost acks and baselines (`wire.test.js`); the example game end to end over a
    real socket, with a headless client whose prediction must end exactly on the server's position (`arena.test.js`).
-   The proof game is `engine/examples/arena/` (`npm run arena` there, or the `arena` launch config), a top-down
+   The proof game is `fieldkit/examples/arena/` (`npm run arena` there, or the `arena` launch config), a top-down
    shooter with bots that uses only fieldkit. It needed three small engine additions: `Connection` runs headless
    (`url` option, no `sessionStorage` / page events needed), `InputDevices` works without pointer lock
-   (`pointerLock: false`, `pointer`), and `startLoop` returns `stop()`. Rather than removing `engine/` and
-   re-adding it, `git subtree split --prefix engine --rejoin` gives the engine its own history (pushed to the
+   (`pointerLock: false`, `pointer`), and `startLoop` returns `stop()`. Rather than removing `fieldkit/` and
+   re-adding it, `git subtree split --prefix fieldkit --rejoin` gives the engine its own history (pushed to the
    repository at `../gridline-engine`) and records the join here, so `git subtree pull` / `push` work from then on.)*
 7. **Later, in the engine:** interest management and a WebTransport/UDP path (both on Gridline's roadmap), so
-   every game gets them. *(interest management is in the engine and opt-in: `engine/server/interest.js` -
-   `Interest`, `RecordFrame`, `RecordView`; `engine/client/tracks.js` - `EntityTracks`, `sampleTick`;
-   `engine/test/interest.test.js`; Arena uses it. Gridline does not (see Timing): it cut bandwidth but cost server
+   every game gets them. *(interest management is in the engine and opt-in: `fieldkit/server/interest.js` -
+   `Interest`, `RecordFrame`, `RecordView`; `fieldkit/client/tracks.js` - `EntityTracks`, `sampleTick`;
+   `fieldkit/test/interest.test.js`; Arena uses it. Gridline does not (see Timing): it cut bandwidth but cost server
    time. Transport was left alone: Node 24 has no QUIC (`node:quic` isn't built in), so a WebTransport server
    without dependencies isn't possible yet; WebRTC data channels need DTLS / SCTP / ICE, the same problem.)*
 

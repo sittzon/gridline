@@ -1,7 +1,7 @@
-// Gridline's sounds, synthesised on the engine's audio core (engine/audio/core.js: the graph, the voice limit and the
+// Gridline's sounds, synthesised on the engine's audio core (fieldkit/audio/core.js: the graph, the voice limit and the
 // positional chains): gunfire, explosions, impacts, UI, footsteps, engines, weather and ambience.
 import { SURFACE } from '/shared/constants.js';
-import { AudioCore } from '/engine/audio/core.js';
+import { AudioCore } from '/fieldkit/audio/core.js';
 export class Audio extends AudioCore {
   ready() { this.startAmbience(); }
   setUnderwater(on) {

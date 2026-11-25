@@ -2,7 +2,7 @@ import { SURFACE } from '/shared/constants.js';
 // CPU particle + rigid debris simulation with effect recipes (muzzle flashes, tracers,
 // impacts, explosions, destruction). Output: packed instance arrays for the renderer.
 import { PART_STRIDE, BOX_STRIDE, MAT } from './renderer.js';
-import { mat4 } from '/engine/core/math.js';
+import { mat4 } from '/fieldkit/core/math.js';
 
 const P_TYPE = { SMOKE: 0, GLOW: 1, STAR: 2, STREAK: 3, FLAKE: 4, LEAF: 5 };   // FLAKE: a tumbling scrap (paper, grit) carried by the wind; LEAF: the same, leaf-shaped
 export const LEAF = P_TYPE.LEAF;

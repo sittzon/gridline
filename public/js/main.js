@@ -1,7 +1,7 @@
 // Gridline client entry point.
 import { Renderer, startShaders, timePrograms, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK, QUALITY, withRelief, titlePreset, renderSize, deviceClass, resScale } from './renderer.js';
 import { Effects, LEAF, LEAF_COLS } from './particles.js';
-import { loadMeshes } from '/engine/assets/meshes.js';
+import { loadMeshes } from '/fieldkit/assets/meshes.js';
 import { RELOAD_KEYS, ShapeWriter, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh } from './models.js';
 import { loadCharacters, Rig, animate, armIK, writePalette, bonePos, boneMat, WHEEL_GRIP } from './characters.js';
 import { Audio } from './audio.js';
@@ -11,13 +11,13 @@ import { startTelemetry, telemetryWanted } from './telemetry.js';
 import { cssSize } from './layout.js';
 import { Input, CONTROLS } from './input.js';
 import { Net } from './net.js';
-import { InputQueue, absorbError, decayError } from '/engine/client/predict.js';
-import { EventTimeline } from '/engine/client/timeline.js';
-import { registerWorker, reloadForUpdate, installPrompt } from '/engine/client/pwa.js';
-import { PadMenu, VirtualCursor } from '/engine/input/menu.js';
-import { FrameProfiler, BootLog } from '/engine/devtools/profiler.js';
-import { Program } from '/engine/gfx/program.js';
-import { QualityGovernor, deviceProfile, gpuName } from '/engine/quality/index.js';
+import { InputQueue, absorbError, decayError } from '/fieldkit/client/predict.js';
+import { EventTimeline } from '/fieldkit/client/timeline.js';
+import { registerWorker, reloadForUpdate, installPrompt } from '/fieldkit/client/pwa.js';
+import { PadMenu, VirtualCursor } from '/fieldkit/input/menu.js';
+import { FrameProfiler, BootLog } from '/fieldkit/devtools/profiler.js';
+import { Program } from '/fieldkit/gfx/program.js';
+import { QualityGovernor, deviceProfile, gpuName } from '/fieldkit/quality/index.js';
 import { Hud, TEAM_CSS, gridRef, setKeyLabel, kbd } from './hud.js';
 import { CABLE, PIPE, createMap, liveMap, resetMap, deformCrater, doorAt, doorMid as mapDoorMid, setDoor, DOOR_W, DOOR_H, WATER_LEVEL, KIND,  impactSurface, ROAD_HALF, BRIDGE_HALF, TOWER, TOWER_FEET, TOWER_BREAKS, towerHalf, towerDirVec, towerLay, toppleTower, landTower, TOWER_TICKETS, lampHead } from '/shared/map.js';
 import { toWorldX, toWorldZ, toLocalX, toLocalZ, turnInstance } from '/shared/frames.js';
@@ -30,7 +30,7 @@ import {
   VT, VW, VDEF, copyVehicle, readVehFull, stepVehicle, stepSeat, newVehEvent, seatWorld, seatMuzzle, seatAim, shotSpread, TANK_MG_MIN_PITCH,
   groundTilt, rayVehicle, distToVehicle, toWorld, heliPush, boatSolid, parkedPush, HELI_FUEL,
 } from '/shared/vehicles.js';
-import { lerp, lerpAngle, clamp, mat4, wrapAngle, dirFromAngles, smoothstep } from '/engine/core/math.js';
+import { lerp, lerpAngle, clamp, mat4, wrapAngle, dirFromAngles, smoothstep } from '/fieldkit/core/math.js';
 import { levelLabel } from '/shared/levels.js';
 import { decodeMap } from '/shared/mapfile.js';
 import { CpuDetail } from './detail.js';
@@ -3949,7 +3949,7 @@ G.frameTimes = frameTimes;
 // the frame rate the governor paces to (60 until it exists)
 function fpsCap() { return gov ? gov.fps : 60; }
 
-// ---- quality: the governor (engine/quality/, docs/adaptive-plan.md) ----
+// ---- quality: the governor (fieldkit/quality/, docs/adaptive-plan.md) ----
 // Three tracks: the frame rate (an even divisor of the refresh, at most 60), the CPU level (cpu, detail.js) and a GPU
 // step (quality-steps.js: render scale, preset and relief). It finds what limits the frame and moves only that,
 // every step up a trial; holds on the title, deploy, map and menus (and while a benchmark runs); climbs into steps

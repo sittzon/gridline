@@ -7,7 +7,7 @@
 //   2. hips turn toward the direction of travel (backpedal plays the gait in reverse), the spine counter-turns
 //   3. aim: pitch spread over the spine and neck; an aim stance blends in while aiming down sights
 //   4. both arms reach the weapon by 2-bone IK (hands match the grip orientation), fingers take the grip clip
-import { mat4 } from '/engine/core/math.js';
+import { mat4 } from '/fieldkit/core/math.js';
 
 // pre: responses already requested ({ json, bin }: fetch promises), so the download can start before the parsing
 export async function loadCharacters(base = '/models/', pre = null) {

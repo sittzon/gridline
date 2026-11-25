@@ -3,18 +3,18 @@
 // rain, deformable terrain with a ground-effects splat map (tracks, scorch, churned mud).
 import { cssSize } from './layout.js';
 import * as SH from './shaders.js';
-import { mat4, clamp, lerp, smoothstep } from '/engine/core/math.js';
+import { mat4, clamp, lerp, smoothstep } from '/fieldkit/core/math.js';
 import { KIND, bagWallPoint } from '/shared/map.js';
 import { matrixToWorld, turnCode, toLocalX, toLocalZ } from '/shared/frames.js';
 // the current level's size and grid (map.size, map.res: levels can differ in size); set when the map is
 let MAP_SIZE = 400, MAP_RES = 160;
 import { biome } from '/shared/biomes.js';
-import { Program, glContext, makePrograms, startPrograms, takeEarly } from '/engine/gfx/program.js';
-import { cubeGeometry, cylGeometry, sphereGeometry, capsuleGeometry, domeGeometry, pillowGeometry } from '/engine/gfx/geometry.js';
-import { GpuTimer } from '/engine/gfx/gputimer.js';
-import { extractPlanes, sphereVisible, buildCells, cullCells } from '/engine/gfx/cull.js';
-import { deviceClass, presetDensity, renderSize } from '/engine/gfx/device.js';
-export { RES_TARGET, deviceClass, resScale, presetDensity, renderSize } from '/engine/gfx/device.js';
+import { Program, glContext, makePrograms, startPrograms, takeEarly } from '/fieldkit/gfx/program.js';
+import { cubeGeometry, cylGeometry, sphereGeometry, capsuleGeometry, domeGeometry, pillowGeometry } from '/fieldkit/gfx/geometry.js';
+import { GpuTimer } from '/fieldkit/gfx/gputimer.js';
+import { extractPlanes, sphereVisible, buildCells, cullCells } from '/fieldkit/gfx/cull.js';
+import { deviceClass, presetDensity, renderSize } from '/fieldkit/gfx/device.js';
+export { RES_TARGET, deviceClass, resScale, presetDensity, renderSize } from '/fieldkit/gfx/device.js';
 
 export const BOX_STRIDE = 20;
 export const PART_STRIDE = 16;

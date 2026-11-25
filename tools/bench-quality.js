@@ -1,19 +1,22 @@
 #!/usr/bin/env node
-// Quality governor bench: engine/quality/governor.js against the controller shipped before it (tools/quality-baseline/) on modelled
-// devices (engine/quality/sim.js). Checks Phase 3's done criteria (docs/adaptive-plan.md) and prints a table.
+// Quality governor bench: fieldkit/quality/governor.js against the controller shipped before it (tools/quality-baseline/) on modelled
+// devices (fieldkit/quality/sim.js). Checks Phase 3's done criteria (docs/adaptive-plan.md) and prints a table.
 //   node tools/bench-quality.js [--devices 400] [--secs 180] [--root <checkout>]
 // --root: take the governor from another checkout, to compare.
+import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const arg = (k, d) => { const i = process.argv.indexOf('--' + k); return i > 0 ? process.argv[i + 1] : d; };
 const root = path.resolve(arg('root', path.join(path.dirname(new URL(import.meta.url).pathname), '..')));
 const N = Number(arg('devices', 400)), SECS = Number(arg('secs', 180));
-const imp = (p) => import(pathToFileURL(path.join(root, p)).href);
+// (a checkout from before the rename has the engine at engine/)
+const fk = fs.existsSync(path.join(root, 'fieldkit')) ? 'fieldkit/' : 'engine/';
+const imp = (p) => import(pathToFileURL(path.join(root, p.replace(/^fieldkit\//, fk))).href);
 const clock = { now: 0 };
 performance.now = () => clock.now;   // both controllers read the sim's clock
-const { play, rng, governorController } = await imp('engine/quality/sim.js');
-const { QualityGovernor } = await imp('engine/quality/governor.js');
+const { play, rng, governorController } = await imp('fieldkit/quality/sim.js');
+const { QualityGovernor } = await imp('fieldkit/quality/governor.js');
 const { AdaptiveQuality } = await import(new URL('./quality-baseline/adaptive.js', import.meta.url).href);
 
 // today's controller with Gridline's floors, fallback and frame gate (main.js), at a given cap

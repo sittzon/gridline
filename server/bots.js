@@ -5,7 +5,7 @@ import { BTN, TICK_RATE, FLAG, WEAPONS, CALLOUT } from '../shared/constants.js';
 import { KIND } from '../shared/map.js';
 import { eyeHeight } from '../shared/sim.js';
 import { VT, VDEF, seatWorld } from '../shared/vehicles.js';
-import { wrapAngle, clamp } from '../engine/core/math.js';
+import { wrapAngle, clamp } from '../fieldkit/core/math.js';
 import { routeToFlag } from './routes.js';
 // where a bot looks for a soldier's body: chest high standing, lower crouched, just off the ground prone
 const bodyY = (st) => (st.prone ? 0.35 : st.crouch ? 0.9 : 1.3);

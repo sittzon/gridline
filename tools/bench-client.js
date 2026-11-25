@@ -4,7 +4,7 @@
 // compared with an older commit checked out beside it (git worktree):
 //   node tools/bench-client.js [--root dir] [--ticks 6000] [--reps 15] [--json]
 // The browser-only globals net.js touches (sessionStorage, document, addEventListener) are stubbed, and its
-// absolute imports (/shared/, /engine/, /js/) are mapped onto the checkout.
+// absolute imports (/shared/, /fieldkit/, /js/) are mapped onto the checkout.
 import { register } from 'node:module';
 import { EventEmitter } from 'node:events';
 import { resolve } from 'node:path';
@@ -19,7 +19,8 @@ const url = (r, p) => pathToFileURL(resolve(r, p)).href;
 register('data:text/javascript,' + encodeURIComponent(`
   const ROOT = ${JSON.stringify(pathToFileURL(root + '/').href)};
   export async function resolve(spec, ctx, next) {
-    for (const [p, d] of [['/shared/', 'shared/'], ['/engine/', 'engine/'], ['/js/', 'public/js/']])
+    // (a checkout from before the rename has the engine at engine/, imported as /engine/)
+    for (const [p, d] of [['/shared/', 'shared/'], ['/fieldkit/', 'fieldkit/'], ['/engine/', 'engine/'], ['/js/', 'public/js/']])
       if (spec.startsWith(p)) return { url: ROOT + d + spec.slice(p.length), shortCircuit: true };
     return next(spec, ctx);
   }`));

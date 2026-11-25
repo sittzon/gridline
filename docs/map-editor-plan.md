@@ -376,5 +376,5 @@ The risk left is phase 4's other structures (oil field, fort, cable cars, bridge
 - The proxy finding and its fix against real nginx, and the admin secret inside Docker.
 - A full security review. Only what bears on editor exposure was looked at.
 
-`npm test` note: `engine/test/arena.test.js` ("still alive, bots rarely win in 3 s") failed in three full runs during
+`npm test` note: `fieldkit/test/arena.test.js` ("still alive, bots rarely win in 3 s") failed in three full runs during
 the investigation and passed in three others and whenever it was run alone. It's flaky under load; not fixed.

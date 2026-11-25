@@ -138,7 +138,7 @@
       "name": "arena",
       "runtimeExecutable": "node",
       "runtimeArgs": [
-        "engine/examples/arena/server.js"
+        "fieldkit/examples/arena/server.js"
       ],
       "env": {
         "PORT": "8090",

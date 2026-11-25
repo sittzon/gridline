@@ -2,7 +2,7 @@
 // roads taken away. The bridge builder and the grader are the generator's (shared/map.js buildBridges, gradeRoads)
 // rewritten over map data, so a new bridge is the same thing to the game as a generated one.
 import { KIND, ROAD_HALF, BRIDGE_HALF, BRIDGE_CLEAR, BRIDGE_DECK } from '../../shared/map.js';
-import { smoothstep, lerp } from '../../engine/core/math.js';
+import { smoothstep, lerp } from '../../fieldkit/core/math.js';
 
 export const BRUSHES = ['raise', 'lower', 'smooth', 'flatten', 'restore'];
 const MAX_GRADE = 0.13;

@@ -8,7 +8,7 @@
 // from the strike and a little less likely to pass it on, so a fire burns out a patch of woodland, not the map.
 // Soldiers on foot in or under the flames get burnt (KW.FIRE).
 
-import { clamp } from '../engine/core/math.js';
+import { clamp } from '../fieldkit/core/math.js';
 import { BOOM } from '../shared/constants.js';
 
 export const FIRE = {

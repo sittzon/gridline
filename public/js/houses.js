@@ -7,7 +7,7 @@
 // shutters at the windows, a tiled canopy and a doorstep at the doors, gutters and downpipes on pitched roofs.
 // Inside: skirting boards, ceiling joists, and a casing round the doorway in the partition wall.
 import { MAT, BOX_STRIDE } from './renderer.js';
-import { mat4 } from '/engine/core/math.js';
+import { mat4 } from '/fieldkit/core/math.js';
 import { DOOR_W, DOOR_H } from '/shared/map.js';
 import { inverse, buildingTo, doorTo, boxTo, matrixTo } from '/shared/placed.js';
 import { turnInstance } from '/shared/frames.js';

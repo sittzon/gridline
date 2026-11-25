@@ -8,7 +8,7 @@ import { Wildfire, FIRE } from '../server/wildfire.js';
 import { createMap } from '../shared/map.js';
 import { C, S, Writer, Reader, readWelcome, mapReady } from '../shared/protocol.js';
 import { PROTOCOL_VERSION, KW, BOOM } from '../shared/constants.js';
-import { mulberry32 } from '../engine/core/math.js';
+import { mulberry32 } from '../fieldkit/core/math.js';
 
 const map = createMap(1337);
 const still = { wet: 0, windDir: 0, windSpeed: 0 };

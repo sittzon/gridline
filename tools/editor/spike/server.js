@@ -5,10 +5,10 @@ import http from 'node:http';
 import { readFileSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createStaticHost } from '../../../engine/server/static.js';
-import { attachWebSockets } from '../../../engine/server/sockets.js';
-import { startLoop } from '../../../engine/server/loop.js';
-import { requestPath, sendJson } from '../../../engine/server/http.js';
+import { createStaticHost } from '../../../fieldkit/server/static.js';
+import { attachWebSockets } from '../../../fieldkit/server/sockets.js';
+import { startLoop } from '../../../fieldkit/server/loop.js';
+import { requestPath, sendJson } from '../../../fieldkit/server/http.js';
 import { Game } from '../../../server/game.js';
 import { TICK_RATE } from '../../../shared/constants.js';
 import { PATCHES } from './patches.js';
@@ -22,7 +22,7 @@ const OWN = new Set(['world.js', 'refs.js', 'transform.js', 'editor.js', 'editor
 // the game's renderer needs a world clock and weather: a battle with nobody in it, watched as the title screen does
 const game = new Game({ level: process.argv[2] || 'east-glen', bots: 0, weather: 'clear', startHour: 11, dayMinutes: 0, log: () => {} });
 const statics = createStaticHost({
-  mounts: [...['core', 'wire', 'client', 'input', 'audio', 'assets', 'devtools', 'gfx'].map((d) => [`/engine/${d}/`, join(ROOT, 'engine', d)]), ['/shared/', join(ROOT, 'shared')], ['/', join(ROOT, 'public')]],
+  mounts: [...['core', 'wire', 'client', 'input', 'audio', 'assets', 'devtools', 'gfx'].map((d) => [`/fieldkit/${d}/`, join(ROOT, 'fieldkit', d)]), ['/shared/', join(ROOT, 'shared')], ['/', join(ROOT, 'public')]],
   dev: true, log: () => {},   // no service worker: it would serve yesterday's editor
 });
 

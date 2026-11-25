@@ -11,7 +11,7 @@ import { analyze, readWav, encodeWav16 } from './analyze.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url)), ROOT = join(HERE, '..', '..'), OUT = join(HERE, 'out');
 const PORT = +(process.env.PORT || 8093);
-const MOUNTS = [['/lab/', HERE], ['/js/', join(ROOT, 'public', 'js')], ['/shared/', join(ROOT, 'shared')], ['/engine/', join(ROOT, 'engine')], ['/out/', OUT]];
+const MOUNTS = [['/lab/', HERE], ['/js/', join(ROOT, 'public', 'js')], ['/shared/', join(ROOT, 'shared')], ['/fieldkit/', join(ROOT, 'fieldkit')], ['/out/', OUT]];
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png', '.wav': 'audio/wav' };
 const NAME = /^[\w.-]{1,80}$/, SETS = ['current', 'baseline'];
 

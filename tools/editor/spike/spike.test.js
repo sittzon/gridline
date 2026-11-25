@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { isDeepStrictEqual } from 'node:util';
 import { createMap, supportCosts, damageBoxesInRadius, setDoor, KIND } from '../../../shared/map.js';
 import { createPlayerState, stepPlayer } from '../../../shared/sim.js';
-import { mulberry32 } from '../../../engine/core/math.js';
+import { mulberry32 } from '../../../fieldkit/core/math.js';
 import { BIOMES } from '../../../shared/biomes.js';
 import { Game } from '../../../server/game.js';
 import { importMap, compile, load, toText, fromText, objects, placer, poseOf, buildHouse, CATALOGUE, NO_EDITS } from './world.js';

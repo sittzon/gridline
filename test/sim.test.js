@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Game } from '../server/game.js';
 import { createMap } from '../shared/map.js';
-import { mulberry32 } from '../engine/core/math.js';
+import { mulberry32 } from '../fieldkit/core/math.js';
 
 test('map generation is deterministic', () => {
   const a = createMap(42), b = createMap(42);
