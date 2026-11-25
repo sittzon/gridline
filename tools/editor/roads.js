@@ -3,58 +3,10 @@
 // rewritten over map data, so a new bridge is the same thing to the game as a generated one.
 import { KIND, ROAD_HALF, BRIDGE_HALF, BRIDGE_CLEAR, BRIDGE_DECK } from '../../shared/map.js';
 import { smoothstep, lerp } from '../../fieldkit/core/math.js';
+import { ground } from './brush.js';
 
-export const BRUSHES = ['raise', 'lower', 'smooth', 'flatten', 'restore'];
+export { BRUSHES, pins, stroke } from './brush.js';
 const MAX_GRADE = 0.13;
-
-function ground(D) {
-  const N = D.res + 1, C = D.cell, half = D.half, H = D.heights;
-  return {
-    N, C, half,
-    at(x, z) {
-      const gx = Math.max(0, Math.min(D.res - 1e-4, (x + half) / C)), gz = Math.max(0, Math.min(D.res - 1e-4, (z + half) / C));
-      const i = Math.floor(gx), j = Math.floor(gz), fx = gx - i, fz = gz - j;
-      const a = H[j * N + i], b = H[j * N + i + 1], c = H[(j + 1) * N + i], d = H[(j + 1) * N + i + 1];
-      return fx + fz <= 1 ? a + (b - a) * fx + (c - a) * fz : d + (c - d) * (1 - fx) + (b - d) * (1 - fz);
-    },
-    each(x, z, R, fn) {
-      const i0 = Math.max(0, Math.floor((x - R + half) / C)), i1 = Math.min(D.res, Math.ceil((x + R + half) / C));
-      const j0 = Math.max(0, Math.floor((z - R + half) / C)), j1 = Math.min(D.res, Math.ceil((z + R + half) / C));
-      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) fn(j * N + i, -half + i * C, -half + j * C, i, j);
-    },
-  };
-}
-
-// vertices that hold: under what stands (but scatter, which follows). Roads don't hold theirs: the road is painted on
-// the ground, so a brush over it reshapes the road with it (a bridge is boxes, so its deck and piers still hold).
-export function pins(D, standing) {
-  const g = ground(D), out = new Uint8Array(D.heights.length);
-  for (const b of standing) g.each((b.min[0] + b.max[0]) / 2, (b.min[2] + b.max[2]) / 2, Math.max(b.max[0] - b.min[0], b.max[2] - b.min[2]) / 2 + g.C, (k, x, z) => {
-    if (x >= b.min[0] - g.C && x <= b.max[0] + g.C && z >= b.min[2] - g.C && z <= b.max[2] + g.C) out[k] = 1;
-  });
-  return out;
-}
-
-// one brush stroke: { tool, pts: [[x, z]...], r, amount }. base: the base's ground, for restore.
-export function stroke(D, s, base, pinned) {
-  const g = ground(D), H = D.heights, w = new Float32Array(H.length);
-  for (const [px, pz] of s.pts) g.each(px, pz, s.r, (k, x, z) => { if (!pinned[k]) w[k] = Math.max(w[k], smoothstep(s.r, s.r * 0.35, Math.hypot(x - px, z - pz))); });
-  const target = s.tool === 'flatten' ? g.at(s.pts[0][0], s.pts[0][1]) : 0, before = H.slice();
-  for (let k = 0; k < H.length; k++) {
-    if (!w[k]) continue;
-    if (s.tool === 'raise') H[k] += s.amount * w[k];
-    else if (s.tool === 'lower') H[k] -= s.amount * w[k];
-    else if (s.tool === 'flatten') H[k] += (target - H[k]) * w[k];
-    else if (s.tool === 'restore') H[k] += (base[k] - H[k]) * w[k];
-    else if (s.tool === 'smooth') {
-      const N = g.N, i = k % N, j = (k - i) / N;
-      let sum = 0, n = 0;
-      for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) { const a = i + di, b = j + dj; if (a >= 0 && b >= 0 && a < N && b < N) { sum += before[b * N + a]; n++; } }
-      H[k] += (sum / n - H[k]) * w[k] * Math.min(1, s.amount / 4);
-    }
-    H[k] = Math.max(-40, Math.min(300, H[k]));
-  }
-}
 
 export { spline } from './spline.js';   // (the client draws a dragged road with it too)
 

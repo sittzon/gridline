@@ -21,6 +21,7 @@ import { moveThings, MOVES } from './things.js';
 import { applyPaint, paintable } from './paint.js';
 
 export const YARD = { inner: 20, outer: 32, clear: 26 };          // an HQ's levelled yard (as generated)
+const STROKES = 20000;   // a held brush dabs ten times a second, each dab a stroke
 export const PAD = { inner: FLAG.radius, outer: 22, clear: FLAG.radius };  // a flag's, where it's asked to level the ground
 const LETTERS = 'ABCDEF';
 const DEPOT = 30;          // a vehicle parked this near its HQ goes along when the HQ moves
@@ -118,8 +119,9 @@ export function applyOp(base, edits, op) {
     if (!BRUSHES.includes(op.tool)) refuse('no such brush');
     if (!Array.isArray(op.pts) || op.pts.length < 1 || op.pts.length > 200) refuse('a stroke is 1 to 200 points');
     const pts = op.pts.map((p) => [number(p?.[0], 'x'), number(p?.[1], 'z')]);
-    if (edits.strokes.length >= 5000) refuse('5000 strokes is all a map takes');
-    return { ...edits, strokes: [...edits.strokes, { tool: op.tool, pts, r: number(op.r, 'radius', 2, 60), amount: number(op.amount, 'amount', 0.05, 20) }] };
+    if (edits.strokes.length >= STROKES) refuse(`${STROKES} strokes is all a map takes`);
+    const level = op.tool === 'flatten' && op.level !== undefined ? { level: number(op.level, 'level', -40, 300) } : {};   // (a held flatten: the height it went down at)
+    return { ...edits, strokes: [...edits.strokes, { tool: op.tool, pts, r: number(op.r, 'radius', 2, 60), amount: number(op.amount, 'amount', 0.05, 20), ...level }] };
   }
   if (op?.kind === 'road' && (op.street === true || /^(street|town):/.test(op.uid ?? ''))) return streetOp(base, edits, op);
   if (op?.kind === 'road') {   // add · set (new control points) · remove
@@ -970,7 +972,7 @@ export function readEdits(base, v) {
       if (s.seed !== undefined) { if (!Number.isInteger(s.seed) || s.seed < 0 || s.seed > 0xffffffff) refuse('paint: a seed that isn’t one'); got.seed = s.seed; }
       return got;
     }),
-    strokes: list('strokes', 0, 5000, (s) => applyOp(base, { ...base.edits, strokes: [] }, { do: 'stroke', kind: 'ground', ...s }).strokes[0]),
+    strokes: list('strokes', 0, STROKES, (s) => applyOp(base, { ...base.edits, strokes: [] }, { do: 'stroke', kind: 'ground', ...s }).strokes[0]),
     roads: list('roads', 0, 100, (r) => {
       if (!/^road:\d{1,6}$/.test(r?.uid) || named.has(r.uid)) refuse('roads: a new road that isn’t one');
       named.add(r.uid);

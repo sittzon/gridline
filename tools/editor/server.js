@@ -23,6 +23,7 @@ import { Game } from '../../server/game.js';
 import { MAPS_DIR } from '../../server/library.js';
 import { TICK_RATE } from '../../shared/constants.js';
 import { BIOMES } from '../../shared/biomes.js';
+import { decodeMap } from '../../shared/mapfile.js';
 import { AUTHORED_LEVELS, parseLevelKey, isSavedMap } from '../../shared/levels.js';
 import { LIMITS } from '../../server/mapcheck.js';
 import { Doc, Conflict } from './document.js';
@@ -36,7 +37,7 @@ import { PAINTS } from './paint.js';
 const ROOT = fileURLToPath(new URL('../..', import.meta.url)), HERE = fileURLToPath(new URL('.', import.meta.url));
 export const TOKEN_HEADER = 'x-gridline-editor';
 const BODY_MAX = 16 * 1024;
-const PAGE = new Map([['client.js', 'text/javascript; charset=utf-8'], ['view.js', 'text/javascript; charset=utf-8'], ['thumbs.js', 'text/javascript; charset=utf-8'], ['spline.js', 'text/javascript; charset=utf-8'], ['editor.css', 'text/css; charset=utf-8']]);
+const PAGE = new Map([['client.js', 'text/javascript; charset=utf-8'], ['view.js', 'text/javascript; charset=utf-8'], ['thumbs.js', 'text/javascript; charset=utf-8'], ['spline.js', 'text/javascript; charset=utf-8'], ['brush.js', 'text/javascript; charset=utf-8'], ['editor.css', 'text/css; charset=utf-8']]);
 // a catalogue house's boxes, for its thumbnail on the shelf (the page draws them): [x0, y0, z0, x1, y1, z1, kind], round its middle
 const boxesOf = new Map();
 function houseBoxes(key) {
@@ -88,10 +89,16 @@ export async function createEditor({ port = 8092, host = '127.0.0.1', dir = MAPS
   });
   let hosts, origins;
 
+  let baseFor = null, baseHeights = null;
+  const baseGround = () => {
+    if (baseFor !== doc.base) { const H = Float32Array.from(decodeMap(doc.base.bytes).heights); baseHeights = Buffer.from(H.buffer).toString('base64'); baseFor = doc.base; }
+    return baseHeights;
+  };
   const state = (more = {}) => ({ ok: true, ...doc.state(), hash: game.mapFile.hash, round: game.round, playing: play.url, ...more });
   const reads = {
     state: () => state(),
     objects: () => ({ ok: true, hash: game.mapFile.hash, ...doc.built.owners }),
+    ground: () => ({ ok: true, hash: game.mapFile.hash, heights: baseGround() }),   // the base's heights, for the page's restore brush
     catalog: () => ({
       ok: true, brushes: BRUSHES, paints: PAINTS, houses: Object.entries(CATALOGUE).map(([key, c]) => ({ key, name: c.name, w: c.w, d: c.d, barn: !!c.barn, boxes: houseBoxes(key) })), maps: doc.list(), levels: AUTHORED_LEVELS.map(({ key, name }) => ({ key, name })), limits: LIMITS,
       biomes: Object.values(BIOMES).filter((b) => !b.planned).map((b) => ({ key: b.key, name: b.name, size: b.size ?? 400 })),

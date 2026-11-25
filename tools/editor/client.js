@@ -2,6 +2,7 @@
 // flies the camera, turns gestures into operations and asks the server to carry them out.
 import { View } from '/editor/view.js';
 import { spline } from '/editor/spline.js';
+import { strokeOn, pins } from '/editor/brush.js';
 import { frameAbout, toWorldX, toWorldZ } from '/shared/frames.js';
 
 const { PI, sin, cos, abs, hypot, atan2, round } = Math;
@@ -467,7 +468,8 @@ function placingOp() {
 }
 function aimPlacing() { if (placing?.at) ask(placing, placingOp()); }
 function brushR() { return Number(document.querySelector(brush?.tool === 'scatter' || brush?.tool === 'erase' ? '#ed-paint-r' : '#ed-brush-r').value) || 12; }
-function startBrush(tool) { cancel(); brush = { tool, at: null, pts: null }; picked = null; refresh(); }
+function startBrush(tool) { cancel(); brush = { tool, at: null, pts: null }; picked = null; if (tool === 'restore') baseGround(); refresh(); }
+const groundTool = () => brush && brush.tool !== 'scatter' && brush.tool !== 'erase';
 // a road's points moved: a new road's set again; a map's own becomes a new road through them (its first drag)
 // (a town street: the same, as street:n)
 function roadOp(d) { return { do: /^(base|town):/.test(d.road) ? 'adopt' : 'set', kind: 'road', uid: d.road, ctrl: d.ctrl }; }
@@ -502,8 +504,116 @@ const brushOp = () => {
   const r = brushR();
   if (brush.tool === 'scatter') return { do: 'scatter', kind: 'paint', what: paintIn.value, pts: brush.pts, r, density: Number(document.querySelector('#ed-density').value) || 2 };
   if (brush.tool === 'erase') return { do: 'erase', kind: 'paint', what: eraseAll.checked ? 'all' : paintIn.value, pts: brush.pts, r };
-  return { do: 'stroke', kind: 'ground', tool: brush.tool, pts: brush.pts, r, amount: Number(document.querySelector('#ed-brush-a').value) || 2 };
+  return null;
 };
+
+// ---------------- the ground brush, at once ----------------
+// A ground brush is drawn into the page's own copy of the map as it goes (brush.js, the same code the editor's process
+// compiles it with), so nothing waits for the server: the drag is one stroke, as it always was, and holding the button
+// still keeps dabbing where it is (REPEAT_AFTER, then every DAB ms, at REPEAT of the strength: raise and lower climb
+// steadily, flatten, smooth and restore keep spreading). Let go and it's sent as one step for undo (a batch). The
+// server's map replaces the page's copy when it comes; what it hasn't got yet (a stroke still on its way, the one under
+// way) is drawn again on top of it. Only a preview: trees don't follow and the road texture isn't redrawn until then.
+const DAB = 100, REPEAT_AFTER = 250, REPEAT = 0.2, STILL = 0.5, SPACING = 2, BATCH = 300;
+let held = null;                 // the stroke under the button: { s (the path stroke), seen, last, moved, repeats: [{ at, amount }], timer }
+let sentStrokes = [];            // strokes let go of but not yet in the map shown: { ops, answered }
+let shownMap = null, fresh = null, pinned = null, baseH = null, baseHFor = null, onTop = false;
+function baseGround() {
+  if (baseH && baseHFor === S?.origin) return;
+  const want = S?.origin;
+  call('ground').then((out) => {
+    if (!out.ok || want !== S?.origin) return;
+    const b = atob(out.heights), u = new Uint8Array(b.length);
+    for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i);
+    baseH = new Float32Array(u.buffer); baseHFor = want;
+  });
+}
+function pinsOf(m) {   // what holds the ground under it (the server works these out from the map it compiles: near enough)
+  const scatter = new Set([...m.trees.map((t) => t.boxId), ...m.props.filter((p) => p.support < 0 && ['fern', 'log', 'stump', 'rock_a', 'rock_b', 'rock_c'].includes(p.t)).map((p) => p.boxId)]);
+  return pins(m, m.boxes.filter((b) => m.alive[b.id] && !scatter.has(b.id)));
+}
+function dab(m, op, pts, seen) {
+  if (op.tool === 'restore' && (!baseH || baseH.length !== m.heights.length)) return null;   // (its ground hasn't come yet: the server's map will show it)
+  pinned ??= pinsOf(m);
+  return strokeOn(m, op, pts, seen, baseH, pinned);
+}
+function terrainChanged(rect) {
+  const r = window.BF.renderer;
+  if (r.map === view.map) r.updateTerrain(rect);
+}
+// the map shown changed, or a stroke sent was answered: the server's ground, and on it what it hasn't got yet
+function syncGround() {
+  const m = view?.map;
+  if (!m?.heights) return;
+  let redo = false;
+  if (m !== shownMap) { shownMap = m; fresh = m.heights.slice(); pinned = null; onTop = false; redo = true; }
+  const k = m.hash === S?.hash ? sentStrokes.findLastIndex((h) => h.answered) : -1;   // (answered and the newest map shown: in it, or undone since)
+  if (k >= 0) { sentStrokes = sentStrokes.slice(k + 1); redo = true; }
+  if (!redo || (!onTop && !sentStrokes.length && !held)) return;
+  m.heights.set(fresh); onTop = false;
+  const ops = sentStrokes.flatMap((h) => h.ops);
+  for (const op of ops) dab(m, op, op.pts, new Map());
+  if (held) {   // the one under way: its path (keeping its weights for the points to come), then its dabs
+    held.seen = new Map();
+    dab(m, held.s, held.s.pts, held.seen);
+    for (const d of held.repeats) dab(m, { ...held.s, amount: d.amount }, [d.at], new Map());
+  }
+  onTop = ops.length > 0 || !!held;
+  terrainChanged(null);
+}
+function heldOps() {
+  const h = held, ops = [];
+  for (let i = 0; i < h.s.pts.length; i += 200) ops.push({ ...h.s, pts: h.s.pts.slice(i, i + 200) });
+  // dabs where it was held still: one stroke each (raise and lower add up, so one spot's run is one stroke, up to 20)
+  for (const d of h.repeats) {
+    const last = ops.at(-1);
+    if ((h.s.tool === 'raise' || h.s.tool === 'lower') && last?.repeat && last.pts[0] === d.at && last.amount + d.amount <= 20) last.amount = Math.round((last.amount + d.amount) * 1000) / 1000;
+    else ops.push({ ...h.s, pts: [d.at], amount: d.amount, repeat: true });
+  }
+  return ops.map(({ repeat, ...op }) => op);
+}
+function holdDown(at) {
+  syncGround();
+  const m = view.map, tool = brush.tool, amount = Number(document.querySelector('#ed-brush-a').value) || 2;
+  const s = { do: 'stroke', kind: 'ground', tool, pts: [at], r: brushR(), amount, ...(tool === 'flatten' && { level: Math.round(m.heightAt(at[0], at[1]) * 1000) / 1000 }) };
+  held = { s, seen: new Map(), last: at, moved: performance.now(), repeats: [], timer: setInterval(holdTick, DAB) };
+  layDown([at]);
+}
+function layDown(pts) {   // more of the path
+  const rect = dab(view.map, held.s, pts, held.seen);
+  if (rect) { onTop = true; terrainChanged(rect); }
+}
+function holdMove(at) {
+  const l = held.last, d = hypot(at[0] - l[0], at[1] - l[1]);
+  if (d > STILL) held.moved = performance.now();
+  if (d > SPACING && held.s.pts.length < 2000) { held.s.pts.push(at); held.last = at; layDown([at]); }
+}
+function holdTick() {
+  if (!held) return;
+  const now = performance.now();
+  if (now - held.moved < REPEAT_AFTER) return;
+  const at = brush?.at;
+  if (at && hypot(at[0] - held.last[0], at[1] - held.last[1]) > STILL) { held.s.pts.push(at); held.last = at; layDown([at]); }   // (crept a little: there)
+  if (held.repeats.length >= 3000) return;
+  const amount = Math.max(0.05, Math.round(held.s.amount * REPEAT * 1000) / 1000), d = { at: held.last, amount };
+  held.repeats.push(d);
+  const rect = dab(view.map, { ...held.s, amount }, [d.at], new Map());
+  if (rect) { onTop = true; terrainChanged(rect); }
+}
+function holdUp() {
+  const h = held, ops = heldOps();
+  clearInterval(h.timer); held = null;
+  const entry = { ops, answered: false };
+  sentStrokes.push(entry);
+  for (let i = 0; i < ops.length; i += BATCH) {
+    const part = ops.slice(i, i + BATCH), last = i + BATCH >= ops.length;
+    edit(part.length === 1 ? part[0] : { do: 'batch', kind: 'batch', ops: part }).then(() => {
+      if (!last) return;
+      entry.answered = true;   // (failed or not: the state now is the server's, and the newest map shows it)
+      syncGround();
+    });
+  }
+}
 function cancel() {
   if (placing || drag || drawing) say('');
   placing = null; drag = null; wanted = null; brush = null; drawing = null;
@@ -579,6 +689,7 @@ function anchors() {
 let labels = [];
 function draw() {
   if (!S || !view.map) return;
+  syncGround();
   const rings = [], lines = [], knobs = [];
   gizmo = [];
   for (const uid of group) { const k = objIndex(uid); if (k >= 0 && !same({ kind: 'object', uid }, picked)) rings.push([objectPath(objs.info[k]), 'pick']); }
@@ -704,7 +815,7 @@ surface.addEventListener('pointerdown', (e) => {
   if (e.button === 2) { camDrag = { x, y, round: null }; return; }   // right looks, left picks, drags and places
   if (e.button === 1 || (e.button === 0 && e.altKey)) { e.preventDefault(); camDrag = { x, y, round: orbitPoint() }; return; }
   if (e.button !== 0) return;
-  if (brush) { const at = view.ground(x, y); if (at) { brush.pts = [[at[0], at[2]]]; brush.at = [at[0], at[2]]; } return; }
+  if (brush) { const at = view.ground(x, y); if (at) { brush.at = [at[0], at[2]]; if (groundTool()) holdDown(brush.at); else brush.pts = [[at[0], at[2]]]; } return; }
   if (drawing) { const at = view.ground(x, y); if (at) drawing.ctrl.push([round(at[0]), round(at[2])]); return; }
   const cg = picked?.kind === 'road' && gizmoAt(x, y);
   if (cg?.axis === 'ctrl') { const r = roadOf(picked.uid); drag = { road: picked.uid, k: cg.k, ctrl: (r.ctrl ?? r.fit).map((p) => p.slice()), moved: false, x, y }; return; }
@@ -743,7 +854,7 @@ surface.addEventListener('pointermove', (e) => {
   }
   if (brush || drawing) {
     const at = view.ground(x, y);
-    if (brush && at) { brush.at = [at[0], at[2]]; if (brush.pts && e.buttons & 1) { const l = brush.pts.at(-1); if (hypot(at[0] - l[0], at[2] - l[1]) > 2 && brush.pts.length < 200) brush.pts.push([at[0], at[2]]); } }
+    if (brush && at) { brush.at = [at[0], at[2]]; if (held && e.buttons & 1) holdMove(brush.at); else if (brush.pts && e.buttons & 1) { const l = brush.pts.at(-1); if (hypot(at[0] - l[0], at[2] - l[1]) > 2 && brush.pts.length < 200) brush.pts.push([at[0], at[2]]); } }
     if (drawing && at) drawing.at = [round(at[0]), round(at[2])];
     return;
   }
@@ -792,8 +903,10 @@ surface.addEventListener('pointermove', (e) => {
   }
   ask(drag, { do: 'move', kind, i, x: at[0], z: at[1] });
 });
+surface.addEventListener('pointercancel', () => { if (held) holdUp(); });
 surface.addEventListener('pointerup', () => {
   camDrag = null;
+  if (held) return holdUp();
   if (brush?.pts) { const op = brushOp(); brush.pts = null; edit(op); return; }
   if (drag?.road) { const d = drag; drag = null; if (d.moved) edit(roadOp(d), roadPick(d)); return; }
   if (!drag) return;
