@@ -54,7 +54,7 @@ const G = {
   health: 100, respawn: 0, alive: false, deployRequested: false,
   pending: new InputQueue(180), outbox: [], seq: 0, acc: 0,   // pending: inputs the server hasn't confirmed (replayed on each snapshot)
   visOff: [0, 0, 0],
-  flags: [], tickets: [START_TICKETS, START_TICKETS], phase: 0, winner: -1, phaseTimer: 0,
+  flags: [], tickets: [START_TICKETS, START_TICKETS], phase: 0, winner: -1, phaseTimer: 0, roundsToWin: 0, series: [0, 0], matchWon: 0,
   env: { time: 15.5, windDir: 0.6, windSpeed: 4, rain: 0, cloud: 0.3, wet: 0 },
   roster: new Map(), remote: new Map(), vehicles: new Map(), events: new EventTimeline({ lead: SNAPSHOT_EVERY, max: 400 }), projs: [],   // events: world events waiting for the interpolated timeline
   visAlive: null, staticDirty: true, lampsOn: false, lampsBroken: new Set(),   // (lamps shot out: indices into map.lamps)
@@ -530,7 +530,12 @@ const net = new Net({
       return;
     }
     hud.setConn(reason);
-    if (!retry) { $('#menu').hidden = false; $('#menuMsg').textContent = reason; hud.show(false); G.inGame = false; document.exitPointerLock?.(); }
+    if (!retry) {
+      const was = G.inGame;
+      if (was) clearGameScreen();
+      $('#menu').hidden = false; $('#menuMsg').textContent = reason; hud.show(false); G.inGame = false; G.alive = false; G.deployRequested = false; document.exitPointerLock?.();
+      if (was) { net.join = null; setTimeout(() => { if (!G.inGame && net.state === 'fatal') { hud.setConn(''); net.close(); startSpectating(); } }, 300); }   // the title watches the open battle again
+    }
   },
 });
 
@@ -1933,7 +1938,9 @@ function onSnapshot(r) {
   G.tickets[0] = r.u16(); G.tickets[1] = r.u16();
   G.phase = r.u8(); G.winner = r.i8(); G.phaseTimer = r.u16() / 10;
   if (G.phase === 1) { const seed = r.u32(); G.nextLevel = r.str() || seed; } else G.nextLevel = null;
-  if (G.phase === 1) prefetchNextMap(); else G.nextPrefetched = false;
+  G.roundsToWin = r.u8(); G.series[0] = r.u8(); G.series[1] = r.u8();   // a match's series (0 rounds to win: none)
+  G.matchWon = G.roundsToWin && G.phase === 1 && G.winner >= 0 && G.winner < 2 && G.series[G.winner] >= G.roundsToWin ? 1 : 0;
+  if (G.phase === 1 && !G.matchWon) prefetchNextMap(); else G.nextPrefetched = false;
   readEnv(r, G.env);
   const nf = r.u8();
   for (let i = 0; i < nf; i++) { const o = r.i8(), c = r.i8() / 127; if (G.flags[i]) { G.flags[i].owner = o >= 3 ? o - 4 : o; G.flags[i].contested = o >= 3; G.flags[i].cap = c; } }
@@ -3262,7 +3269,7 @@ function frameBody(now) {
     if (input.locked && !input.cursor && !G.deployRequested) input.startCursor(innerWidth / 2, innerHeight / 2);   // captured: the game's pointer works the map
   }
   watchBar();
-  if (G.phase === 1) hud.roundEnd(G.winner, G.team, G.phaseTimer, G.roster, map.name.toUpperCase(), nextLevelLabel()); else hud.roundEnd(-1);   // (the labels only while the card is up)
+  if (G.phase === 1) hud.roundEnd(G.winner, G.team, G.phaseTimer, G.roster, map.name.toUpperCase(), nextLevelLabel(), G.roundsToWin ? { to: G.roundsToWin, wins: G.series, over: !!G.matchWon } : null); else hud.roundEnd(-1);   // (the labels only while the card is up)
   if (input.locked && !input.cursor && performance.now() - (G.menuAt || 0) > 500) { if (G.menuOpen) closeMenu(true); }   // re-captured (clicked back in); dying leaves an open menu open
   if (G.deadCls !== !G.alive) { G.deadCls = !G.alive; document.body.classList.toggle('dead', !G.alive); }   // hides the aiming HUD for the death cam & deploy view
   const freeMouse = !input.isTouch && input.device !== 'pad' && !input.locked && G.alive && document.activeElement !== hud.el.chatInput;
@@ -4536,19 +4543,24 @@ function closeMenu(silent = false) {
 // ---- the game's pointer: moves with the captured mouse, clicks / drags / scrolls whatever is under it ----
 input.onCursor = new VirtualCursor().handle;
 input.lockBlocked = () => G.inGame && !G.deployRequested && (!G.alive || !hud.el.deploy.hidden);
+// everything the game puts on screen taken down: Leave battle, and a match over (or a kick) that sends us to the title
+function clearGameScreen() {
+  G.menuOpen = false; pauseEl.hidden = true; placeSettings(false); unlockHint.hidden = true;
+  if (input.cursor) input.stopCursor();
+  document.exitPointerLock?.();
+  hud.show(false); hud.showDeploy(false); endWatch();
+  { const o = hud.el.overlay, c = hud.overlayCtx; c.save(); c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, o.width, o.height); c.restore(); }   // the markers over the world (flags, squad, pings): drawn by the game's HUD, which stops here
+  hud.deathCard(null); $('#deathCard').hidden = true;
+  G.mapOpen = false; hud.showBigMap(false, ''); G.scoreHeld = false; hud.showScore(false, G); hud.roundEnd(-1);
+  hud.el.chatInput.hidden = true; hud.el.chatInput.blur();
+  G.deadCls = false; document.body.classList.remove('dead', 'chatting', 'camAway'); G.awayCls = false; G.chatting = false;
+}
 // Leave battle: back to the title without a reload. The soldier stands still (no more inputs) while the camera flies
 // from the game's view to the title's view of the battle, then the title menu comes up and the connection becomes a
 // viewer's (the server keeps the soldier for its grace period, as a reload did)
 function leaveBattle() {
   if (!G.inGame) return;
-  G.menuOpen = false; pauseEl.hidden = true; placeSettings(false); unlockHint.hidden = true;
-  if (input.cursor) input.stopCursor();
-  document.exitPointerLock?.();
-  hud.show(false); hud.showDeploy(false); endWatch();
-  { const o = hud.el.overlay, c = hud.overlayCtx; c.save(); c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, o.width, o.height); c.restore(); }   // the markers over the world (flags, squad, pings): drawn by the game's HUD, which stops here hud.deathCard(null); $('#deathCard').hidden = true;
-  G.mapOpen = false; hud.showBigMap(false, ''); G.scoreHeld = false; hud.showScore(false, G); hud.roundEnd(-1);
-  hud.el.chatInput.hidden = true; hud.el.chatInput.blur();
-  G.deadCls = false; document.body.classList.remove('dead', 'chatting'); G.chatting = false;
+  clearGameScreen();
   G.fromTitle = null; G.alive = false; G.deathCam = 0; G.deployRequested = false;
   G.inGame = false; G.spectating = true; G.spec = null;
   G.toTitle = G.gameCam ? { cam: G.gameCam, k: 0 } : null;

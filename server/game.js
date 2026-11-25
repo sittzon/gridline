@@ -69,7 +69,7 @@ const VT_KEY = Object.fromEntries(Object.entries(VT).map(([name, type]) => [type
 const VMASS = [VT.TANK, VT.JEEP, VT.HELI, VT.GONDOLA, VT.BOAT].reduce((m, t) => { m[t] = t === VT.TANK ? 6 : t === VT.JEEP ? 1 : 2; return m; }, []);   // relative mass for shoving
 
 export class Game {
-  constructor({ seed = 1337, seeds = null, level, levels, mapRotation = false, maxPlayers = MAX_PLAYERS, bots = 12, botFill = false, log = console.log, dayMinutes = 24, startHour = 15.5, weather = 'dynamic', botDifficulty = 0.25, seedMax = 0, savedMaps = new Map(), maps = null, botsFixed = false } = {}) {
+  constructor({ seed = 1337, seeds = null, level, levels, mapRotation = false, maxPlayers = MAX_PLAYERS, bots = 12, botFill = false, log = console.log, dayMinutes = 24, startHour = 15.5, weather = 'dynamic', botDifficulty = 0.25, seedMax = 0, savedMaps = new Map(), maps = null, botsFixed = false, roundsToWin = 0 } = {}) {
     // seedMax (SEED_MAX on the server: 100 unless set): generated maps are seeds 1..seedMax, so the pool of
     // battlefields stays one that can be known and looked after; 0 = any seed. The rotation the server makes up for
     // itself stays inside it, and a seed above it is refused (the start, SEEDS / LEVELS, the commander's map command).
@@ -86,7 +86,11 @@ export class Game {
     this.mapRotation = mapRotation;
     this.maxPlayers = Math.min(maxPlayers, MAX_PLAYERS);
     this.botsBase = bots; this.botFill = botFill;
-    this.botsFixed = botsFixed;   // a match's own bot count (server/rules.js): that many bots whoever joins, until the match is full
+    this.botsFixed = botsFixed;
+    // a player-made match's series (server/rules.js): rounds won per team; the first to roundsToWin wins the match,
+    // and after its card the match is over (onMatchOver: the lobby ends it). 0: no series (house matches, tests)
+    this.roundsToWin = Math.max(0, Math.min(5, roundsToWin | 0));
+    this.series = [0, 0]; this.matchWinner = -1; this.onMatchOver = null; this.matchDone = false;   // a match's own bot count (server/rules.js): that many bots whoever joins, until the match is full
     this.botDifficulty = Math.max(0, Math.min(1, botDifficulty));
     this.log = log;
     this.maps = maps || new MapFiles();   // what this server built, as the clients get it (server/maps.js; one store for every match: server/lobby.js)
@@ -659,7 +663,11 @@ export class Game {
 
     this.updateProjectiles();
     if (this.phase === 0) this.updateFlags();
-    else if ((this.phaseTimer -= DT) <= 0) this.resetRound();
+    else if ((this.phaseTimer -= DT) <= 0) {
+      if (this.matchWinner < 0) this.resetRound();
+      else if (this.onMatchOver) { if (!this.matchDone) { this.matchDone = true; this.onMatchOver(this.matchWinner); } }
+      else { this.series = [0, 0]; this.matchWinner = -1; this.resetRound(); }   // (no lobby to end it: a new series)
+    }
 
     if (this.tick % SNAPSHOT_EVERY === 0) this.broadcast();
     if (this.tick % TICK_RATE === 0 || this.rosterDirty) { this.rosterDirty = false; for (const p of this.players.values()) this.sendRoster(p); for (const v of this.spectators) this.sendRoster(v); }
@@ -1565,8 +1573,9 @@ export class Game {
     this.phase = 1;
     this.winner = this.tickets[0] <= 0 ? 1 : 0;
     this.phaseTimer = ROUND_END_TIME;
+    if (this.roundsToWin && ++this.series[this.winner] >= this.roundsToWin) this.matchWinner = this.winner;   // (a round the admin calls doesn't count: endRound)
     this.evAll().u8(E.ROUND).u8(1).i8(this.winner);
-    this.prepareNext();
+    if (this.matchWinner < 0) this.prepareNext();
     this.log(`[game] round over, winner team ${this.winner}`);
   }
 
@@ -1655,6 +1664,7 @@ export class Game {
       const next = this.levelInfo(this.nextLevel);
       c.u32(next.seed).str(typeof next.key === 'string' ? next.key : '');
     }
+    c.u8(this.roundsToWin).u8(this.series[0]).u8(this.series[1]);   // the series (0 rounds to win: none)
     writeEnv(c, { ...this.env.state, wet: this.envPhys.wet });
     c.u8(this.flags.length);
     this.flags.forEach((f, i) => c.i8(f.owner + (f.owner >= 0 && this.contested(i) ? 4 : 0)).i8(f.cap * 127));   // owner + 4: an enemy is on it (no spawning there)
@@ -1734,7 +1744,7 @@ export class Game {
       seed: this.seed, level: this.map.level, biome: this.map.biome, mapName: this.map.name, round: this.round, players: this.players.size, humans: this.humans(), tick: this.tick, tickets: this.tickets,
       flags: this.flags.map((f) => f.owner), uptime: Math.round(process.uptime()), version: PROTOCOL_VERSION,
       time: Math.round(e.time * 10) / 10, rain: Math.round(e.rain * 100) / 100, cloud: Math.round(e.cloud * 100) / 100, wind: Math.round(e.windSpeed * 10) / 10,
-      vehicles: this.vehicles.filter((v) => v.alive).length, next: this.nextFile(),
+      vehicles: this.vehicles.filter((v) => v.alive).length, next: this.matchWinner < 0 ? this.nextFile() : null, roundsToWin: this.roundsToWin, series: this.series,
       map: this.mapFile && { hash: this.mapFile.hash, size: this.mapFile.size },   // the map file played now: a page fetches it while its scripts load (public/js/early.js)
     };
   }

@@ -17,7 +17,7 @@ import { MapFiles } from './maps.js';
 import { Game, sanitizeName } from './game.js';
 import { parseRules, gameOptions, rulesBots } from './rules.js';
 import { C, S, Writer, Reader, readHello, JOIN, MATCH_FLAG } from '../shared/protocol.js';
-import { PROTOCOL_VERSION } from '../shared/constants.js';
+import { PROTOCOL_VERSION, TEAM_NAMES } from '../shared/constants.js';
 import { levelDefinition, parseLevelKey, isSavedMap, AUTHORED_LEVELS } from '../shared/levels.js';
 
 const FAULTS = { limit: 5, window: 10000 };   // a (non-house) match whose update throws this often in this many ms is ended
@@ -63,6 +63,7 @@ export class Lobby {
       ip, created: Date.now(), faults: [], emptySince: 0,
     };
     this.matches.set(id, match);
+    game.onMatchOver = (w) => this.end(match, `${TEAM_NAMES[w]} won the match ${game.series[w]}–${game.series[1 - w]}`);   // after the match-won card: everyone back to the title
     return match;
   }
 
@@ -262,7 +263,7 @@ export class Lobby {
     return {
       id: m.id, name: m.name, public: m.public, house: m.house, ...(secret ? { code: m.code, ip: m.ip } : {}),
       level: info.level, mapName: info.mapName, biome: info.biome, round: info.round, phase: g.phase, tickets: info.tickets,
-      roundsToWin: m.rules?.roundsToWin ?? null, humans: info.humans, players: info.players, bots: info.players - info.humans, maxPlayers: g.maxPlayers,
+      roundsToWin: g.roundsToWin || null, series: g.series, humans: info.humans, players: info.players, bots: info.players - info.humans, maxPlayers: g.maxPlayers,
       time: info.time, rain: info.rain, cloud: info.cloud, created: m.created,
     };
   }

@@ -7,6 +7,7 @@ export function snapshotVehicles(r) {
   r.u16(); r.u16();
   const phase = r.u8(); r.i8(); r.u16();
   assert.equal(phase, 0);
+  r.u8(); r.u8(); r.u8();   // the series
   readEnv(r, {});
   const flags = r.u8();
   for (let i = 0; i < flags * 2; i++) r.u8();

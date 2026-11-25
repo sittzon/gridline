@@ -104,6 +104,15 @@ body.pad .padOnly { display: flex !important; }
 /* which side you're on: team names under the scores, yours marked YOU and underlined */
 #tickets .t { position: relative; }
 #tickets .tn { position: absolute; top: 100%; margin-top: 3px; font-size: 10px; letter-spacing: .16em; opacity: .7; white-space: nowrap; }
+/* a match's series (rounds won, first to N) under the ticket bar */
+#series { position: absolute; top: 50px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; font: 700 10px var(--font); letter-spacing: .2em; color: var(--dim); white-space: nowrap; }
+#series[hidden] { display: none; }
+#series .pips { display: flex; gap: 3px; } #series .pips i { width: 8px; height: 8px; border: 1.5px solid currentColor; border-radius: 50%; }
+#series .pips i.on { background: currentColor; }
+#series .p0 { color: var(--north); } #series .p1 { color: var(--south); }
+#roundEnd .series { margin-top: 10px; font: 700 13px var(--font); letter-spacing: .24em; color: var(--dim); }
+#roundEnd .series b { font-size: 20px; margin: 0 6px; } #roundEnd .series .n { color: var(--north); } #roundEnd .series .s { color: var(--south); }
+#roundEnd.match .res { font-size: 52px; }
 #tickets .t0 .tn { right: 0; }
 #tickets .t1 .tn { left: 0; }
 #tickets .t.mine .tn { opacity: 1; }

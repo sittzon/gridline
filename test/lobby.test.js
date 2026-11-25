@@ -193,3 +193,36 @@ test('lobby: empty matches end; a full house match gets another beside it', asyn
   assert.ok(!lobby.matches.has(made.id), 'ended once nobody has been in it a while');
   assert.ok(lobby.matches.has(house.id), 'the first house match never ends');
 });
+
+test('series: a match is won at its rounds to win, and the lobby ends it after the card', async () => {
+  const lobby = server();
+  const a = connect(lobby, 'Ann', { kind: JOIN.CREATE, rules: '{"maps":[9,11],"bots":"none","roundsToWin":2}' });
+  await settled(a);
+  const match = lobby.matches.get(readMatch(a.last(S.MATCH)).id), g = match.game;
+  a.recv(mapReady(g.mapFile.hash));
+  const winRound = (team) => {
+    g.tickets[1 - team] = 0; g.checkRoundEnd();
+    assert.equal(g.phase, 1);
+    for (let i = 0; i < 60 * 16 && g.phase === 1 && lobby.matches.has(match.id); i++) lobby.update();
+  };
+  winRound(0);
+  assert.deepEqual(g.series, [1, 0]); assert.equal(g.matchWinner, -1);
+  assert.equal(g.phase, 0, 'a new round after the card');
+  winRound(1);
+  assert.deepEqual(g.series, [1, 1]);
+  g.endRound();   // the admin calls a round: it doesn't count
+  for (let i = 0; i < 60 * 16 && g.phase === 1; i++) lobby.update();
+  assert.deepEqual(g.series, [1, 1]);
+  winRound(0);
+  assert.equal(g.matchWinner, 0);
+  assert.ok(!lobby.matches.has(match.id), 'the match is over');
+  assert.match(a.last(S.KICK).str(), /NORTH won the match 2–1/);
+});
+
+test('series: a Game with no lobby starts a new series; the snapshot carries it', () => {
+  const g = new Game({ seed: 7, bots: 0, roundsToWin: 1, log: quiet });
+  g.tickets[1] = 0; g.checkRoundEnd();
+  assert.equal(g.matchWinner, 0);
+  for (let i = 0; i < 60 * 16 && g.phase === 1; i++) g.update();
+  assert.deepEqual(g.series, [0, 0]); assert.equal(g.matchWinner, -1);
+});

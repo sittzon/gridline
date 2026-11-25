@@ -1,6 +1,6 @@
 # Several matches on one server: investigation and plan
 
-Status: steps 1-3 built (2026-11-25): the server runs several matches (`server/lobby.js`), made and joined over the socket, listed at `/api/matches`, run from the terminal commander, and picked, joined by code or made from the title's lobby (`public/js/lobby.js`). Steps 4-6 to do.
+Status: steps 1-4 built (2026-11-25): several matches (`server/lobby.js`), made and joined over the socket, listed at `/api/matches`, run from the terminal commander, picked, joined by code or made from the title's lobby (`public/js/lobby.js`), and player-made matches played as a series to a number of rounds won. Steps 5-6 to do.
 
 ## What is asked
 
@@ -205,7 +205,12 @@ Edge cases: the player being offered leaves -> next at once; a new player joins 
    - `S.MATCH` (`net.match`, `h.match` in `main.js`) sets `net.join` to the match the socket is in (by id, or a private one by code), so a reconnect or the title after Leave battle goes back to it, never "create" again. The deploy screen names a player-made match (`#matchLine`), a private one with its code and Copy code.
    - Refusals (wrong code, full, "you already have a match open", a match that couldn't be made) show in the lobby, which watches on; a viewer whose match ends goes back to the house match.
    - Checked in the browser: list, switching the watched match (East Glen to the archipelago), a wrong code, joining a private match by code, making a match from the form (private, chosen maps plus a seed, 4 bots), leaving and watching it again, portrait layout. Not checked: a gamepad (`padMenu` works the panel, as the title's).
-4. **Series:** rounds to win, series score on the HUD and the round-end card, the end of a match.
+4. **Series** (done; `PROTOCOL_VERSION` 85). Open question 1 decided: when a team wins the match, everyone goes back to the title (the match ends); a new series would keep a match running with nobody choosing to stay.
+   - Server (`Game`'s `roundsToWin`, from the rules; 0 for house matches, which rotate as before): `checkRoundEnd` adds the round to `series`; at `roundsToWin` the round's winner is `matchWinner`, the next map isn't built, and when the card's time is up `onMatchOver(winner)` runs once (`matchDone`): the lobby ends the match with "NORTH won the match 2–1". A round the admin calls (`endRound`) or restarts never counts. A `Game` with no lobby (tests) starts a new series instead.
+   - Wire: the snapshot's common part carries `u8 roundsToWin, u8 series[0], u8 series[1]` after the round state (a viewer or a player joining mid-series has it at once). The wire fingerprint changed by exactly these bytes (checked by taking them out: the old hash came back) and its GOLDEN was refreshed.
+   - Client: `G.roundsToWin`, `G.series`, `G.matchWon`; a pip per round under the ticket bar (`#series`, `hud.seriesBar`: FIRST TO N, filled per round won); the round-end card shows the tally, and a match-winning round says MATCH WON / MATCH LOST and BACK TO THE LOBBY IN N S. A kick in game that won't be retried (the match over, the admin) takes down the game screen (`clearGameScreen`, shared with Leave battle) and the title watches the open battle again.
+   - Elsewhere: `/api/matches` and the lobby list show `2–1 of 3`; the commander's sidebar shows the series.
+   - Tests: `test/lobby.test.js` (a series won 2–1 with an admin-called round in between that doesn't count, the match ended and its player told; a `Game` alone starting over). Checked in the browser: the pips in a match, both cards, the title after the match ends.
 5. **Match commander:** roster bit and the `[CMD]` suffix, name sanitising, `C.CMD` through the shared command function, the pause menu's Match tab, announcements, per-match bans; handover with offers.
 6. **Map voting** on the round-end card.
 

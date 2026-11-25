@@ -178,6 +178,7 @@ export class Hud {
     const e = this.el;
     // tickets
     this.set('t0', e.t0, String(g.tickets[0])); this.set('t1', e.t1, String(g.tickets[1]));
+    this.seriesBar(g.roundsToWin, g.series);
     if (this.myTeam !== g.team) {   // which side is yours: marked on the scores, and named by your health
       this.myTeam = g.team;
       e.tt0.classList.toggle('mine', g.team === 0); e.tt1.classList.toggle('mine', g.team === 1);
@@ -814,7 +815,19 @@ export class Hud {
   }
 
   setConn(text) { this.el.conn.hidden = !text; if (text) this.el.conn.textContent = text; }
-  roundEnd(winner, myTeam, timer, roster, mapName, nextName = '') {
+  // a match's series under the ticket bar: a pip per round to win, filled for the rounds each side has won
+  seriesBar(to, wins) {
+    const el = this.el.series ||= $('#series');
+    const key = to ? `${to}:${wins[0]}:${wins[1]}` : '';
+    if (this.cache.series === key) return;
+    this.cache.series = key;
+    el.hidden = !to;
+    if (!to) return;
+    const pips = (t) => `<span class="pips p${t}">${Array.from({ length: to }, (_, i) => `<i class="${i < wins[t] ? 'on' : ''}"></i>`).join('')}</span>`;
+    el.innerHTML = `${pips(0)}<span>FIRST TO ${to}</span>${pips(1)}`;
+  }
+  // series: { to, wins, over } in a match with rounds to win (over: this round won the match)
+  roundEnd(winner, myTeam, timer, roster, mapName, nextName = '', series = null) {
     if (winner < 0) { this.hide(this.el.round, true); this.cache.round = ''; return; }
     this.hide(this.el.round, false);
     const win = winner === myTeam, draw = winner === 2;   // 2: the round was called with the tickets level
@@ -822,10 +835,14 @@ export class Hud {
     const best = (f) => ps.reduce((a, p) => (!a || f(p) > f(a) ? p : a), null);
     const mvp = best((p) => p.score), frag = best((p) => p.kills), kd = best((p) => (p.kills + 1) / (p.deaths + 1));
     const card = (t, p, v) => `<div><small>${t}</small><b style="color:${p ? TEAM_CSS[p.team] : '#fff'}">${esc(p ? p.name : '—')}</b><span>${v}</span></div>`;
-    const html = `<div class="res">${draw ? 'DRAW' : win ? 'VICTORY' : 'DEFEAT'}</div><div class="sub">${draw ? `NO SIDE HOLDS ${esc(mapName || 'THE FIELD')}` : `${TEAM_NAMES[winner]} HOLDS ${esc(mapName || 'THE FIELD')}`}</div>`
+    const over = !!series?.over;
+    const res = over ? (win ? 'MATCH WON' : 'MATCH LOST') : draw ? 'DRAW' : win ? 'VICTORY' : 'DEFEAT';
+    const sub = over ? `${TEAM_NAMES[winner]} WINS THE MATCH` : draw ? `NO SIDE HOLDS ${esc(mapName || 'THE FIELD')}` : `${TEAM_NAMES[winner]} HOLDS ${esc(mapName || 'THE FIELD')}`;
+    const tally = series ? `<div class="series"><span class="n">NORTH</span><b class="n">${series.wins[0]}</b>–<b class="s">${series.wins[1]}</b><span class="s">SOUTH</span>${over ? '' : ` · FIRST TO ${series.to}`}</div>` : '';
+    const html = `<div class="res">${res}</div><div class="sub">${sub}</div>${tally}`
       + `<div class="hl">${card('MVP', mvp, mvp ? `${mvp.score} pts` : '')}${card('TOP FRAGGER', frag, frag ? `${frag.kills} kills` : '')}${card('BEST K/D', kd, kd ? `${kd.kills}/${kd.deaths}` : '')}</div>`
-      + `<div class="next">NEXT BATTLEFIELD${nextName ? ` <b>${esc(nextName)}</b>` : ''} IN ${Math.ceil(timer)} S</div>`;
+      + (over ? `<div class="next">BACK TO THE LOBBY IN ${Math.ceil(timer)} S</div>` : `<div class="next">NEXT BATTLEFIELD${nextName ? ` <b>${esc(nextName)}</b>` : ''} IN ${Math.ceil(timer)} S</div>`);
     this.set('round', this.el.round, html, 'innerHTML');
-    this.el.round.className = `panel reg ${draw ? 'draw' : win ? 'win' : 'lose'}`;
+    this.el.round.className = `panel reg ${draw ? 'draw' : win ? 'win' : 'lose'}${over ? ' match' : ''}`;
   }
 }
