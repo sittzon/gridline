@@ -48,6 +48,8 @@ export class QualityGovernor {
   get now() { return this.clock(); }
   get fps() { return this.pacer.tiers()[Math.min(this.k, this.pacer.tiers().length - 1)]; }
   get slot() { return 1000 / this.fps; }
+  // A game may reserve CPU headroom at minimum graphics detail. The temporary GPU probe changes graphics alone.
+  get cpuFloor() { return (this.probe?.g ?? this.g) === this.P.steps.length - 1 ? Math.min(this.cpuMax, this.P.cpuAtGpuFloor ?? 0) : 0; }
   get state() { return { fps: this.fps, gpuIndex: this.g, gpu: this.P.steps[this.g], cpu: this.c, why: this.why, ext: this.pacer.limit ? 1000 / this.pacer.limit : 0 }; }
   nearestTier(fps) { const T = this.pacer.tiers(); return T.reduce((b, f, i) => (Math.abs(f - fps) < Math.abs(T[b] - fps) ? i : b), 0); }
   applyPins() {
@@ -58,6 +60,8 @@ export class QualityGovernor {
     return p;
   }
   push(what) {
+    const floor = this.cpuFloor;
+    if (this.c < floor && this.pins()?.cpu == null) this.c = floor;
     this.log.push({ t: Math.round(this.now), what, why: this.why, fps: Math.round(this.fps * 10) / 10, gpu: this.g, cpu: this.c });
     if (this.log.length > 60) this.log.shift();
     this.changedAt = this.now;
@@ -179,7 +183,7 @@ export class QualityGovernor {
         });
       }
     }
-    if (pins.cpu == null && this.c > 0 && w.work * (1 + this.cpuGain) < slot * 0.78 && this.can('c' + this.c)) return begin('c' + this.c, 2, 'cpu headroom', () => this.c--);
+    if (pins.cpu == null && this.c > this.cpuFloor && w.work * (1 + this.cpuGain) < slot * 0.78 && this.can('c' + this.c)) return begin('c' + this.c, 2, 'cpu headroom', () => this.c--);
     // (a step up that reallocates - P.alloc[i]: going to step i allocates buffers, a long frame - waits for a moment
     // the game says is safe: dead, a menu, the map)
     if (pins.gpu == null && this.g > 0 && this.can('g' + this.g) && (!this.P.alloc?.[this.g - 1] || this.safe())) return begin('g' + this.g, 2, 'gpu headroom', () => this.g--);

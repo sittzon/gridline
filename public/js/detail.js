@@ -24,6 +24,16 @@ export const CPU_LEVELS = [
   { anim: { near: 10, mid: 24, midHz: 10, farHz: 5, outHz: 5 }, fullRigs: 4, shadowCast: 40, miniHz: 10, ambient: 0, budget: 0.35, lodK: 0.6, dressK: 0.6, dressing: false },
 ];
 
+// Keep each rig on its own phase when a pose is forced early or a frame is late.
+export function soldierPoseDue(state, now, interval) {
+  if (!interval) { state.poseInterval = 0; return true; }
+  const tick = Math.floor((now + 0.002) / interval - state.posePhase);
+  const due = state.poseInterval === interval && tick > state.poseTick;
+  state.poseInterval = interval;
+  state.poseTick = tick;
+  return due;
+}
+
 export class CpuDetail {
   constructor(level = 0) { this.timers = new Map(); this.set(level); }
   set(level) {

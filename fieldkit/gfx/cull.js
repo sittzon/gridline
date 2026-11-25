@@ -15,6 +15,40 @@ export function sphereVisible(P, x, y, z, r) {
 }
 
 const GRID_N = 128, GRID_HALF = 64, CELL_OF = new Int32Array(GRID_N * GRID_N).fill(-1);   // (buildCells' table: -1 between calls)
+
+function instanceRadius(data, o) {
+  const ax = data[o], ay = data[o + 1], az = data[o + 2];
+  const bx = data[o + 4], by = data[o + 5], bz = data[o + 6];
+  const cx = data[o + 8], cy = data[o + 9], cz = data[o + 10];
+  return 0.5 * Math.sqrt(ax * ax + ay * ay + az * az + bx * bx + by * by + bz * bz + cx * cx + cy * cy + cz * cz);
+}
+
+function includeInstance(cell, data, o) {
+  const x = data[o + 12], y = data[o + 13], z = data[o + 14], r = instanceRadius(data, o);
+  if (x - r < cell.min[0]) cell.min[0] = x - r; if (y - r < cell.min[1]) cell.min[1] = y - r; if (z - r < cell.min[2]) cell.min[2] = z - r;
+  if (x + r > cell.max[0]) cell.max[0] = x + r; if (y + r > cell.max[1]) cell.max[1] = y + r; if (z + r > cell.max[2]) cell.max[2] = z + r;
+}
+
+function finishCellBounds(cell) {
+  const { min, max } = cell;
+  cell.c = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2];
+  const dx = max[0] - min[0], dy = max[1] - min[1], dz = max[2] - min[2];
+  cell.r = Math.sqrt(dx * dx + dy * dy + dz * dz) / 2;
+}
+
+export function cellContainsInstance(cell, instance) {
+  const [x, y, z] = cell.c;
+  return Math.hypot(instance[12] - x, instance[13] - y, instance[14] - z) + instanceRadius(instance, 0) <= cell.r + 1e-3;
+}
+
+// Refresh one cell's culling sphere after its existing slots have been patched.
+export function refitCellBounds(cell, data, stride) {
+  cell.min.fill(Infinity);
+  cell.max.fill(-Infinity);
+  for (let i = cell.off; i < cell.off + cell.n; i++) includeInstance(cell, data, i * stride);
+  finishCellBounds(cell);
+}
+
 // Sort `n` instances of `stride` floats (a column-major 4x4 transform first: axes at 0-2, 4-6, 8-10, translation at
 // 12-14) into square cells of `cell` metres on x/z. data is reordered in place (cell by cell); the cells come back
 // with their run of instances (off, n) and a bounding sphere (c, r) round the instances' own bounding spheres.
@@ -45,18 +79,14 @@ export function buildCells(data, n, stride, cell = 32, out = null, perm = null) 
   const order = keys.map((_, c) => c).sort((a, b) => keys[a] - keys[b]), rank = new Int32Array(counts.length), cells = [], next = new Int32Array(counts.length);
   let off = 0;
   for (const c of order) { rank[c] = cells.length; next[c] = off; cells.push({ key: keys[c], off, n: counts[c], min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] }); off += counts[c]; }
-  const sorted = out || new Float32Array(n * S), len = (a, b, c) => Math.sqrt(a * a + b * b + c * c);
+  const sorted = out || new Float32Array(n * S);
   for (let i = 0; i < n; i++) {
     const c = slot[i], o = i * S, di = next[c]++, d = di * S, b = cells[rank[c]];
     if (perm) perm[i] = di;
     for (let q = 0; q < S; q++) sorted[d + q] = data[o + q];
-    const x = data[o + 12], y = data[o + 13], z = data[o + 14];
-    const a0 = data[o], a1 = data[o + 1], a2 = data[o + 2], b0 = data[o + 4], b1 = data[o + 5], b2 = data[o + 6], c0 = data[o + 8], c1 = data[o + 9], c2 = data[o + 10];
-    const r = 0.5 * Math.sqrt(a0 * a0 + a1 * a1 + a2 * a2 + b0 * b0 + b1 * b1 + b2 * b2 + c0 * c0 + c1 * c1 + c2 * c2);   // (half the box's diagonal: one root)
-    if (x - r < b.min[0]) b.min[0] = x - r; if (y - r < b.min[1]) b.min[1] = y - r; if (z - r < b.min[2]) b.min[2] = z - r;
-    if (x + r > b.max[0]) b.max[0] = x + r; if (y + r > b.max[1]) b.max[1] = y + r; if (z + r > b.max[2]) b.max[2] = z + r;
+    includeInstance(b, data, o);
   }
-  for (const k of cells) { k.c = [(k.min[0] + k.max[0]) / 2, (k.min[1] + k.max[1]) / 2, (k.min[2] + k.max[2]) / 2]; k.r = len(k.max[0] - k.min[0], k.max[1] - k.min[1], k.max[2] - k.min[2]) / 2; }
+  for (const k of cells) finishCellBounds(k);
   if (!out) data.set(sorted.subarray(0, n * S));
   return { sorted, cells };
 }

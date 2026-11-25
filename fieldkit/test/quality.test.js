@@ -146,6 +146,36 @@ test('governor: pinned tracks never move', () => {
   assert.equal(G.g, 0);
 });
 
+test('governor: minimum graphics can reserve CPU headroom until graphics recover', () => {
+  const policy = { steps: [[1, 0], [0.5, 1]], keep: 1, trial: 0, start: 0, cpuAtGpuFloor: 3 };
+  const G = gov({ device: 'phone', policy });
+  const quiet = { work: 4, late: 0, n: 30, longShare: 0 };
+  G.decide({ miss: true, work: 4, share: 0.7 }, 0);
+  assert.deepEqual([G.g, G.c], [1, 3]);
+  G.next.g1 = Infinity;
+  for (let n = 1; n <= 6; n++) G.decide(quiet, n * 1000);
+  assert.deepEqual([G.g, G.c, G.trial], [1, 3, null]);
+  G.next.g1 = 0;
+  for (let n = 7; n <= 12; n++) G.decide(quiet, n * 1000);
+  assert.equal(G.g, 0);
+  assert.ok(G.c < 3);
+
+  const pinned = gov({ device: 'phone', policy: { ...policy, start: 1 }, pins: () => ({ cpu: 0 }) });
+  assert.equal(pinned.c, 0);
+});
+
+test('governor: the outside-limit probe leaves CPU detail alone', () => {
+  const policy = { steps: [[1, 0], [0.5, 1]], keep: 1, trial: 0, start: 0, cpuAtGpuFloor: 3 };
+  for (const [start, cpu, floor] of [[0, 2, 0], [1, 3, 3]]) {
+    const G = gov({ device: 'phone', policy: { ...policy, start } });
+    G.decide({ miss: true, work: 4, mid: 33, steady: 1, share: 1 }, 0);
+    assert.ok(G.probe);
+    assert.deepEqual([G.g, G.c, G.cpuFloor], [1, cpu, floor]);
+    G.decide({ mid: 33 }, 1000);
+    assert.deepEqual([G.g, G.c, G.cpuFloor], [start, cpu, floor]);
+  }
+});
+
 test('governor: held frames are not judged', () => {
   const G = gov({ device: 'phone' }), g0 = G.g;
   clock.now = 0;

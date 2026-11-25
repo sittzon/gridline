@@ -1,7 +1,7 @@
 // CPU detail levels (public/js/detail.js): rates in Hz, each level no richer than the one before
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { CPU_LEVELS, CpuDetail } from '../public/js/detail.js';
+import { CPU_LEVELS, CpuDetail, soldierPoseDue } from '../public/js/detail.js';
 
 test('cpu detail: each level does no more work than the one before', () => {
   const hz = (v) => (v > 0 ? v : 1000);   // 0 = every frame
@@ -35,4 +35,28 @@ test('cpu detail: a rate in Hz holds whatever the frame rate', () => {
     assert.ok(Math.abs(runs / 10 - 15) <= 0.5, `${fps} fps: ${runs / 10} Hz`);
   }
   assert.ok(new CpuDetail().due('y', 0, 1 / 60), 'every frame');
+});
+
+test('soldier poses keep their update phases after a shared spawn', () => {
+  const soldiers = Array.from({ length: 24 }, (_, i) => ({ posePhase: ((i + 1) * 0.37) % 1, updates: 0 }));
+  for (let frame = 0; frame < 150; frame++) {
+    const updates = soldiers.filter((s) => soldierPoseDue(s, frame / 30, 1 / 5));
+    for (const s of updates) s.updates++;
+    if (frame === 0) assert.equal(updates.length, 0); // the caller renders missing poses immediately
+    else assert.ok(updates.length <= 5, `${updates.length} pose updates on frame ${frame}`);
+  }
+  assert.ok(soldiers.every((s) => s.updates >= 24 && s.updates <= 25));
+});
+
+test('soldier poses skip missed updates and switch between full and reduced rates', () => {
+  const s = { posePhase: 0.25 };
+  assert.equal(soldierPoseDue(s, 1, 0.2), false);
+  assert.equal(soldierPoseDue(s, 1.02, 0.2), false);
+  assert.equal(soldierPoseDue(s, 1.37, 0.2), true);
+  assert.equal(soldierPoseDue(s, 1.37, 0.2), false);
+  assert.equal(soldierPoseDue(s, 1.4, 0.2), false);
+  assert.equal(soldierPoseDue(s, 1.41, 0), true);
+  assert.equal(soldierPoseDue(s, 1.42, 0), true);
+  assert.equal(soldierPoseDue(s, 1.43, 0.2), false);
+  assert.equal(soldierPoseDue(s, 1.45, 0.2), true);
 });

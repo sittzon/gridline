@@ -6,6 +6,7 @@ import { RELOAD_KEYS, ShapeWriter, writeSoldier, writeViewModel, vmMuzzle, soldi
 import { loadCharacters, Rig, animate, armIK, writePalette, bonePos, boneMat, WHEEL_GRIP } from './characters.js';
 import { Audio } from './audio.js';
 import { houseDetail } from './houses.js';
+import { selectLights } from './lights.js';
 import { runBench, runStepBench, runReport, runLightTest, runWatch, LIGHT_PASSES, LIGHT_ENVS, BENCH_PASSES, SUB_TESTS, SOLDIER_TESTS } from './bench.js';
 import { startTelemetry, telemetryWanted } from './telemetry.js';
 import { cssSize } from './layout.js';
@@ -33,8 +34,8 @@ import {
 import { lerp, lerpAngle, clamp, mat4, wrapAngle, dirFromAngles, smoothstep } from '/fieldkit/core/math.js';
 import { levelLabel } from '/shared/levels.js';
 import { decodeMap } from '/shared/mapfile.js';
-import { CpuDetail } from './detail.js';
-import { GPU_STEPS } from './quality-steps.js';
+import { CpuDetail, soldierPoseDue } from './detail.js';
+import { gpuStepsFor } from './quality-steps.js';
 import { biome, skyWord as biomeSkyWord } from '/shared/biomes.js';
 
 const $ = (s) => document.querySelector(s);
@@ -168,7 +169,7 @@ function drawSoldier(p, key) {
   const def = classDefs[cls] || (classDefs[cls] = CHARS.classes[(CLASS_NAMES[cls] || 'RIFLEMAN').toLowerCase()] || CHARS.classes.rifleman || Object.values(CHARS.classes)[0]);
   const rig = charRigs[def.name] || (charRigs[def.name] = new Rig(def, CHARS));
   let st = charState.get(key);
-  if (!st) { st = {}; charState.set(key, st); }
+  if (!st) { st = { posePhase: ((charState.size + 1) * 0.37) % 1 }; charState.set(key, st); }
   st.seen = G.time;
   const dead = p.dead || 0;
   // Animation detail (the CPU level, detail.js): a full skeleton (clips, IK, weapon) at the full rate up close; further
@@ -184,10 +185,9 @@ function drawSoldier(p, key) {
   const dtF = G.frameDt || 0.016;
   st.dtAcc = (st.dtAcc || 0) + dtF;
   const state = (dead >= 0.5 ? 1 : 0) | (p.seated ? 2 : 0) | (p.wheel ? 4 : 0) | ((p.weapon || 0) << 3);   // (with the class: st.def)
-  st.due ??= G.time + ((charState.size * 0.37) % 1) * iv;   // (staggered: each soldier's first update somewhere in its interval)
-  const fresh = !st.pal || st.state !== state || st.def !== def || iv === 0 || G.time >= st.due - 0.002;
+  const due = soldierPoseDue(st, G.time, iv);
+  const fresh = due || !st.pal || st.state !== state || st.def !== def;
   if (!fresh) { carryPose(p, st, rig, def, dist); return; }
-  st.due = G.time + iv;
   st.state = state; st.def = def;
   const animDt = st.dtAcc; st.dtAcc = 0;
   const recoil = p.shotAt ? Math.max(0, 1 - (G.time - p.shotAt) / 0.14) ** 2 : 0;   // a kick on every shot, gone in a few frames
@@ -309,7 +309,7 @@ function modeScale(mode) {
 // the render-resolution choices name the size they render at on this display (100% = the device's pixel budget)
 function resLabels() {
   const d = absDpr(), cw = Math.round(innerWidth * d), ch = Math.round(innerHeight * d), at = (s) => renderSize(cw, ch, s).join('×');
-  const top = Math.max(...GPU_STEPS[deviceClass()].steps.map((st) => st[0]));
+  const top = Math.max(...gpuStepsFor(deviceClass()).steps.map((st) => st[0]));
   for (const o of $('#resMode').options) {
     const s = modeScale(o.value);
     o.textContent = o.value === 'auto' ? `Auto · up to ${at(top)}` : /p$/.test(o.value) ? `${o.value} · ${at(s)}` : `${Math.round(s * 100)}% · ${at(s)}`;
@@ -463,7 +463,7 @@ const net = new Net({
     G.seq = Math.max(G.seq, w.lastSeq);
     G.events.clear();
     G.predVeh = null;
-    if (!G.inGame) { G.flags.forEach((f) => { f.owner = -1; f.cap = 0; }); fx.clearDebris(); fx.free.push(...fx.p.splice(0)); }
+    if (!G.inGame) { G.flags.forEach((f) => { f.owner = -1; f.cap = 0; }); fx.clearDebris(); fx.clearParticles(); }
     clearDecals();
     G.deathCam = 0;
     if (w.spectate) { G.spectating = true; G.spec = newRound ? null : keepSpec; G.viewerBack = !!G.holdView; return; }   // title screen: watch, stay on the menu
@@ -1104,7 +1104,7 @@ function cableTop(rv) {
 const gondM = mat4.create(), hangM = mat4.create(), cableM = mat4.create();
 const CAB_RED = [0.62, 0.05, 0.04], CAB_BAND = [0.85, 0.62, 0.05], CAB_ROOF = [0.82, 0.82, 0.8], CAB_DARK = [0.14, 0.14, 0.15];
 const CC_PAINT = [0.7, 0.48, 0.08], CC_RED = [0.5, 0.09, 0.07];
-function drawCabin(rv, eye, night, lights) {
+function drawCabin(rv, eye, night, lights, keep) {
   const d = Math.hypot(rv.x - eye[0], rv.y - eye[1], rv.z - eye[2]);
   if (d > 650 || MESH.gondola_body === undefined) return;
   const sp = map.vehicleSpawns[rv.id], out = sp?.track ? 1 : -1;
@@ -1123,7 +1123,7 @@ function drawCabin(rv, eye, night, lights) {
   // the beacon: steady by day, blinking after dark - easy to pick out against the snow
   const blink = night > 0.3 ? (Math.sin(G.time * 5 + rv.id) > 0.3 ? 1 : 0.15) : 0.8;
   dyn.box(gondM, 0, 2.86, 0.3, 0.18, 0.18, 0.18, [1.0 * blink + 0.1, 0.55 * blink + 0.05, 0.08], MAT.EMISSIVE);
-  if (night > 0.4 && d < 200) { const p = toWorld(rv.x, rv.y, rv.z, rv.yaw, 0, 2.1, 0, [0, 0, 0]); lights.push({ x: p[0], y: p[1], z: p[2], r: 7, cr: 1, cg: 0.9, cb: 0.72, i: 1.2 }); }
+  if (night > 0.4 && d < 200) { const p = toWorld(rv.x, rv.y, rv.z, rv.yaw, 0, 2.1, 0, [0, 0, 0]); lights.push({ x: p[0], y: p[1], z: p[2], r: 7, cr: 1, cg: 0.9, cb: 0.72, i: 1.2, keep }); }
 }
 // the cable cars' steelwork (map.cableLines): pylon columns stretched from their footings to the crossheads, the
 // crossheads and sheave trains across the line, the bull wheels at the stations, the hold-down gantries
@@ -1468,7 +1468,7 @@ function driftLeaves(dt, eye) {
   const ws = G.env.windSpeed, storm = clamp((ws - 7.5) / 4.5, 0, 1);
   leafAcc += dt * (2 + ws * 0.25 + storm * 30) * fx.ambient;
   const wx = Math.cos(G.env.windDir), wz = Math.sin(G.env.windDir);
-  for (let guard = 0; leafAcc >= 1 && guard < 8; guard++) {
+  for (let guard = 0; leafAcc >= 1 && guard < 8 && fx.weatherSlots > 0; guard++) {
     leafAcc -= 1;
     const F = renderer.foliage, n1 = F[1].list.length, n2 = F[2].list.length;   // (foliage is indexed by tree type)
     if (!n1 && !n2) return;
@@ -1480,10 +1480,11 @@ function driftLeaves(dt, eye) {
       const c = Math.random() < storm * 0.5 ? [0.16 + Math.random() * 0.1, 0.24 + Math.random() * 0.06, 0.07]   // torn off green
         : f.type === 2 ? [0.62, 0.55, 0.2] : LEAF_COLS[Math.floor(Math.random() * LEAF_COLS.length)];
       fx.spawn({ x: t.x + Math.cos(a) * rr, y: t.y + t.h * (0.55 + Math.random() * 0.3), z: t.z + Math.sin(a) * rr, vx: wx * v, vy: -0.6, vz: wz * v,
-        type: LEAF, s0: 0.06 + Math.random() * 0.04, life: 6 + Math.random() * 4, c0: c, a: 1, grav: -1.2, rv: (Math.random() - 0.5) * 10 });
+        type: LEAF, s0: 0.06 + Math.random() * 0.04, life: 6 + Math.random() * 4, c0: c, a: 1, grav: -1.2, rv: (Math.random() - 0.5) * 10, weather: true });
       break;
     }
   }
+  leafAcc %= 1;   // drop missed emissions when the weather budget is full
 }
 
 function resetWorldState() {
@@ -3070,7 +3071,7 @@ function frameBody(now) {
   }
   pm('soldiers');
   const lights = [];
-  writeVehicles(dt, night, lights);
+  writeVehicles(dt, night, lights, inVeh);
   pm('vehicles');
   writeProjectiles(dt); pm('w.projectiles');
   writeFlags();
@@ -3113,7 +3114,7 @@ function frameBody(now) {
   }
 
   pm('v.rest');
-  fx.density = renderer.q.smokeK ?? 1; fx.ambient = cpu.c.ambient; fx.budget = Math.round(fx.max * cpu.c.budget);
+  fx.density = renderer.q.smokeK ?? 1; fx.budget = Math.round(fx.max * cpu.c.budget);
   fx.update(dt, renderer.E.wind);
   pm('v.particles');
   // falling building blocks that hit the ground
@@ -3124,7 +3125,8 @@ function frameBody(now) {
   }
   for (let i = 0; i < 6; i++) { const f = map.flags[i]; flagUniform.set(f ? [f.x, f.z, G.flags[i].owner, G.flags[i].cap] : [1e5, 1e5, -1, 0], i * 4); }   // unused slots far off the map, not at its centre
 
-  // ---- lights: dynamic first, then nearest lamps / headlights / flashlight ----
+  // ---- lights: player's beam, flashes, then lamps and other vehicle lights ----
+  const cam = { pos: eye, yaw, pitch, roll, fov, vmFov: 1.12 - G.adsT * 0.25 };
   // flashlight: automatic at dusk/dawn; F toggles it any time (the manual choice lasts until the next dusk or dawn)
   const autoLight = night > 0.45;
   if (autoLight !== G.flashAuto) { G.flashAuto = autoLight; G.flashUser = null; }
@@ -3138,28 +3140,15 @@ function frameBody(now) {
   if (G.lampsOn) for (let li = 0; li < map.lamps.length; li++) {
     const l = map.lamps[li];
     if (!G.visAlive[l.boxId] || G.lampsBroken.has(li)) continue;   // (goes dark as the post goes down, as this client sees it, or when shot out)
-    let o = l._light;   // (a standing lamp's light never moves: made once, its strength reset each frame - the fade below scales it)
+    let o = l._light;   // a standing lamp never moves, and the selector fades from its original strength
     if (!o) {
       const at = lampHead(l), L = LAMP_LIGHT[l.kind];
       const k = l.size ? clamp(Math.sqrt(l.size / 20), 0.7, 1.6) : 1;   // a room's light fills the room: reach and brightness with its size (20 m2 = 1)
       o = l._light = { x: at[0], y: at[1] - 0.15, z: at[2], r: L[0] * k, cr: 1, cg: L[2], cb: L[3], i: 0, i0: L[1] * Math.sqrt(k) };
     }
-    o.i = o.i0; lights.push(o);
+    lights.push(o);
   }
-  // 12 light slots (6 on the low preset): kept lights (the flashlight), up to 4 (2) short-lived ones (muzzle flashes, blasts) and a fixed budget
-  // of the nearest lamps. The lamp budget never shrinks when a gun fires, and lamps fade out as they near the edge
-  // of it (the distance of the first lamp left out), so no light pops on and off as you move or shoot.
-  // (the low preset takes 6 in all - phones: the flashlight, the two newest flashes and the nearest lamps)
-  const cap = renderer.q.lights || 12, dynN = cap >= 12 ? 4 : 2;
-  const kept = lights.filter((L) => L.keep), dynLights = fx.lights.slice(-dynN);
-  const lampBudget = Math.max(0, cap - kept.length - dynN);
-  const rest = lights.filter((L) => !L.keep);
-  for (const L of rest) L.d = Math.hypot(L.x - eye[0], L.z - eye[2]);
-  rest.sort((a, b) => a.d - b.d);
-  const cut = rest.length > lampBudget ? rest[lampBudget].d : Infinity;
-  const lampsLit = rest.slice(0, lampBudget);
-  for (const L of lampsLit) L.i *= smoothstep(0, 8, cut - L.d);
-  const allLights = [...kept, ...dynLights, ...lampsLit.filter((L) => L.i > 0.002)].slice(0, cap);
+  const allLights = selectLights(lights, fx.lights, renderer.q.lights || 12, cam, renderer.w / renderer.h);
   for (const L of allLights) if (L.dir) L.occ = beamBlockersCached(L);
   pm('v.lights');
 
@@ -3182,7 +3171,7 @@ function frameBody(now) {
   const frameArgs = {
     time: G.time, dt, env: visEnv(), lightning: G.lightning, indoor: G.indoor, overhead: G.overhead || 0, title: !G.inGame && !G.benching,
     grassCenter: inVeh ? [inVeh.x, inVeh.z] : null,   // dense grass around the vehicle, not the chase camera
-    cam: { pos: eye, yaw, pitch, roll, fov, vmFov: 1.12 - G.adsT * 0.25 },
+    cam,
     dyn, dynShadow, vm, chars: charFrame,
     vmParts: { data: VM_PARTS, count: vmPartCount },
     parts: { data: fx.data, count: fx.count },
@@ -3269,9 +3258,13 @@ function updateLightning(dt) {
 }
 
 function weatherEffects(eye, dt) {
+  const limited = (gov?.cpuFloor ?? 0) > 0;
+  fx.weatherBudget = limited ? 72 : fx.max;
+  fx.ambient = Math.min(cpu.c.ambient, limited ? 0.35 : 1);
+  if (!fx.ambient || !fx.weatherSlots) return;
   const rain = visEnv().rain;
   if (rain > 0.05 && !G.indoor) {
-    const n = Math.min(12, rain * 220 * dt);
+    const n = Math.min(12, rain * 220 * dt, fx.weatherSlots);
     for (let i = 0; i < n; i++) {
       const a = Math.random() * Math.PI * 2, r = 1.5 + Math.random() * 12;
       const x = eye[0] + Math.cos(a) * r, z = eye[2] + Math.sin(a) * r;
@@ -3282,10 +3275,10 @@ function weatherEffects(eye, dt) {
   }
   // blowing dust & leaves in strong wind
   const w = G.env.windSpeed;
-  if (w > 9 && G.env.wet < 0.3 && Math.random() < (w - 9) * dt * 2) {
+  if (w > 9 && G.env.wet < 0.3 && fx.weatherSlots > 0 && Math.random() < (w - 9) * dt * 2 * fx.ambient) {
     const wx = Math.cos(G.env.windDir), wz = Math.sin(G.env.windDir);
     const x = eye[0] - wx * 15 + (Math.random() - 0.5) * 30, z = eye[2] - wz * 15 + (Math.random() - 0.5) * 30;
-    fx.spawn({ x, y: map.heightAt(x, z) + 0.3, z, vx: wx * w, vy: 0.5, vz: wz * w, type: 0, s0: 1, s1: 4, life: 3, c0: [0.5, 0.45, 0.35], a: 0.12, drag: 0.2 });
+    fx.spawn({ x, y: map.heightAt(x, z) + 0.3, z, vx: wx * w, vy: 0.5, vz: wz * w, type: 0, s0: 1, s1: 4, life: 3, c0: [0.5, 0.45, 0.35], a: 0.12, drag: 0.2, weather: true });
   }
   // storms: leaves, scraps and grit tumbling past on the wind (fewer on the low preset)
   fx.windDebris(dt, eye, renderer.E.wind, clamp((w - 7.5) / 4.5, 0, 1) * Math.min(1, renderer.q.rain / 3000), G.env.rain);
@@ -3556,7 +3549,7 @@ function writeRider(p, yaw, pitch) {
 }
 
 const tmpM = mat4.create();
-function writeVehicles(dt, night, lights) {
+function writeVehicles(dt, night, lights, occupiedVehicle) {
   const skidBest = { k: 0, pos: null, level: 0 };
   benders.fill(0);
   let nb = 0;
@@ -3570,7 +3563,8 @@ function writeVehicles(dt, night, lights) {
   }
   for (const rv of G.vehicles.values()) {
     const D = VDEF[rv.type];
-    if (D.cable) { drawCabin(rv, eye, night, lights); continue; }
+    const keep = rv === occupiedVehicle;
+    if (D.cable) { drawCabin(rv, eye, night, lights, keep); continue; }
     // gunner aim for the mounted MG
     const gunSeat = rv.type === VT.HELI ? 1 : 1;
     let gunner = null;
@@ -3614,14 +3608,14 @@ function writeVehicles(dt, night, lights) {
       if (rv.type === VT.HELI) {
         const p = toWorld(rv.x, rv.y, rv.z, rv.yaw, 0, 0.8, 3.6, [0, 0, 0]);
         const dir = [fx_ * 0.6, -0.8, fz * 0.6], l = Math.hypot(...dir);
-        lights.push({ x: p[0], y: p[1], z: p[2], r: 70, cr: 1, cg: 0.93, cb: 0.8, i: 5, dir: dir.map((c) => c / l), cos: 0.9 });
+        lights.push({ x: p[0], y: p[1], z: p[2], r: 70, cr: 1, cg: 0.93, cb: 0.8, i: 5, dir: dir.map((c) => c / l), cos: 0.9, keep });
       } else {
         // one cone per headlamp (positions match the vehicle models), toed out slightly
         const [side, up, fwd] = rv.type === VT.TANK ? [1.25, 1.28, 3.3] : [0.62, 1.12, 2.32];
         for (const sd of [-1, 1]) {
           const p = toWorld(rv.x, rv.y, rv.z, rv.yaw, side * sd, up, fwd, [0, 0, 0]);
           const dir = [fx_ + rx * sd * 0.08, -0.12, fz + rz * sd * 0.08], l = Math.hypot(...dir);
-          lights.push({ x: p[0], y: p[1], z: p[2], r: 45, cr: 1, cg: 0.93, cb: 0.8, i: 3.2, dir: dir.map((c) => c / l), cos: 0.84 });
+          lights.push({ x: p[0], y: p[1], z: p[2], r: 45, cr: 1, cg: 0.93, cb: 0.8, i: 3.2, dir: dir.map((c) => c / l), cos: 0.84, keep });
         }
       }
     }
@@ -4042,10 +4036,10 @@ function fpsCap() { return gov ? gov.fps : 60; }
 // keeps where it settled per device in gl.quality (the next session starts a step below). A pinned dial never moves:
 // a chosen preset leaves it the resolution, a chosen resolution the effects, a chosen frame rate the rest. "Auto
 // prefers" shapes the step list (gpuPolicy). ?perf shows its state and last decisions.
-let gov = null, browserCapShown = false;
+let gov = null, browserCapShown = false, qualityGpuName = '';
 // the GPU steps for the settings: the device class's list, with what the player pinned taken out of it
 function gpuPolicy() {
-  const base = GPU_STEPS[deviceClass()], fit = (i, from, to) => Math.round(i * Math.max(0, to - 1) / Math.max(1, from - 1));
+  const base = gpuStepsFor(deviceClass(), qualityGpuName), fit = (i, from, to) => Math.round(i * Math.max(0, to - 1) / Math.max(1, from - 1));
   let steps = base.steps;
   if (settings.gfx !== 'auto') {   // effects pinned: the preset as chosen, the resolution steps only
     steps = [...new Set(base.steps.map((st) => st[0]))].map((sc) => [sc, settings.gfx, 0]);
@@ -4055,6 +4049,7 @@ function gpuPolicy() {
     steps = steps.filter(([, p, r]) => !seen.has(p + r) && seen.add(p + r)).map(([, p, r]) => [sc, p, r]);
   }
   const n = steps.length, P = { steps, keep: fit(base.keep, base.steps.length, n), trial: fit(base.trial, base.steps.length, n), start: fit(base.start, base.steps.length, n) };
+  if (settings.gfx === 'auto' && settings.resMode === 'auto' && base.cpuAtGpuFloor) P.cpuAtGpuFloor = base.cpuAtGpuFloor;
   if (settings.prefer === 'smooth') P.keep = n - 1;                                  // any step before the frame rate drops
   if (settings.prefer === 'sharp') P.keep = Math.min(P.keep, fit(Math.round(base.steps.length * 0.45), base.steps.length, n));   // a lower rate sooner
   if (settings.prefer === 'battery') {                                               // no better than the middle of the list
@@ -4063,18 +4058,22 @@ function gpuPolicy() {
   }
   P.trial = Math.min(P.trial, P.keep); P.start = Math.min(P.start, P.keep);
   const look = ([, preset, relief]) => withRelief(QUALITY[preset], relief);
-  // going up to step i reallocates if its MSAA, bloom levels or shadow map size differ from the step below
-  P.alloc = P.steps.map((st, i) => { const a = look(st), b = P.steps[i + 1] && look(P.steps[i + 1]); return !!b && (a.msaa !== b.msaa || a.bloomLevels !== b.bloomLevels || a.shadow !== b.shadow); });
+  // Bloom levels already have targets. Upgrades that change MSAA or shadow size still need a safe moment.
+  P.alloc = P.steps.map((st, i) => {
+    const a = look(st), b = P.steps[i + 1] && look(P.steps[i + 1]);
+    return !!b && (Math.min(a.msaa, renderer.maxSamples) !== Math.min(b.msaa, renderer.maxSamples) || a.shadow !== b.shadow);
+  });
   return P;
 }
 function startGovernor() {
+  qualityGpuName = gpuName(renderer.gl);
   const policy = gpuPolicy();
   renderer.maxScale = Math.max(...policy.steps.map((st) => st[0]));   // (the targets' size: the top step's)
   gov = new QualityGovernor({
     device: deviceClass(), policy, cpuLevels: 5, maxFps: 60,
     safe: () => !G.alive || !hud.el.deploy.hidden || G.mapOpen || G.menuOpen,
     pins: () => ({ fps: settings.fpsCap !== 'auto' ? settings.fpsCap : settings.prefer === 'battery' ? 30 : null }),
-    profile: deviceProfile({ storage: localStorage, key: 'gl.quality', id: `${deviceClass()}|${gpuName(renderer.gl)}|${PROTOCOL_VERSION}|${settings.prefer}` }),
+    profile: deviceProfile({ storage: localStorage, key: 'gl.quality', id: `${deviceClass()}|${qualityGpuName}|${PROTOCOL_VERSION}|${settings.prefer}` }),
     // Browsers throttle pages to 30 fps in power-saving modes (Chrome's Energy Saver on battery, macOS and iOS Low
     // Power Mode): say so once, rather than leaving the player to blame the graphics settings (lowering them can't help)
     onExternal: (fps) => {
@@ -4737,7 +4736,7 @@ var telemetry = telemetryWanted() ? startTelemetry({
 // as a benchmark (telemetry.js bench), apart from the samples of play.
 const benchViewsHere = (opts = {}) => runBench({ G, map, renderer, done: () => gov?.apply(gov.state) }, opts);
 function benchStepsHere(opts = {}) {
-  const steps = GPU_STEPS[deviceClass()].steps;
+  const steps = gpuStepsFor(deviceClass(), qualityGpuName).steps;
   return runStepBench({ G, map, renderer, steps, ...opts,
     // fit: the targets allocated at this step's own size (maxScale its scale), not the top step's
     apply: ([scale, preset, relief], fit = false) => { renderer.maxScale = fit ? scale : Math.max(...steps.map((x) => x[0])); renderer.absScale = scale; renderer.setStep(preset, relief); renderer.resize(); },

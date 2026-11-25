@@ -11,7 +11,7 @@
 // the cheap-to-lose effects, more resolution, MSAA, the rest, then half.
 //
 // keep: the worst step allowed before the frame rate drops a tier; trial: where a faster rate is tried and a slower
-// one starts; start: a first run's step. Steps whose upgrade reallocates (MSAA, bloom levels, shadow map size) are
+// one starts; start: a first run's step. Steps whose upgrade reallocates (MSAA or shadow map size) are
 // found by the game (allocates) and only climbed into at safe moments.
 const PHONE = [
   [1.2, 'medium', 0], [1.2, 'medium', 3], [1.2, 'low', 0], [1.0, 'low', 0], [1.0, 'low', 4],
@@ -22,7 +22,17 @@ const DESKTOP = [
   [0.7, 'high', 4], [0.7, 'high', 5], [0.62, 'high', 5], [0.62, 'high', 6], [0.62, 'high', 7], [0.55, 'high', 7], [0.5, 'high', 8],
 ];
 export const GPU_STEPS = {
-  phone: { steps: PHONE, keep: 8, trial: 5, start: 6 },
+  phone: { steps: PHONE, keep: 8, trial: 5, start: 6, cpuAtGpuFloor: 3 },
   tablet: { steps: PHONE, keep: 8, trial: 5, start: 5 },
   desktop: { steps: DESKTOP, keep: 12, trial: 6, start: 4 },
 };
+
+// Intel integrated graphics on D3D11 benefit from giving up MSAA and dense near grass before dropping to 80%.
+const INTEL_D3D11 = { ...GPU_STEPS.desktop, start: 5, steps: [
+  ...DESKTOP.slice(0, 3), [0.9, 'high', 2], [0.9, 'high', 3], ...DESKTOP.slice(5),
+] };
+
+export function gpuStepsFor(device, renderer = '') {
+  if (device === 'desktop' && /\bIntel\b.*\bDirect3D11\b/i.test(renderer) && !/\b(?:Arc|SwiftShader)\b/i.test(renderer)) return INTEL_D3D11;
+  return GPU_STEPS[device];
+}

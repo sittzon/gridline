@@ -4,6 +4,7 @@
 import { cssSize } from './layout.js';
 import * as SH from './shaders.js';
 import { paintRoads, roadKey } from './roadtex.js';
+import { stampLightGrid } from './lights.js';
 import { mat4, clamp, lerp, smoothstep } from '/fieldkit/core/math.js';
 import { KIND, bagWallPoint } from '/shared/map.js';
 import { matrixToWorld, turnCode, toLocalX, toLocalZ } from '/shared/frames.js';
@@ -13,7 +14,7 @@ import { biome } from '/shared/biomes.js';
 import { Program, glContext, makePrograms, startPrograms, takeEarly, programsReady, whenEarlyReady } from '/fieldkit/gfx/program.js';
 import { cubeGeometry, cylGeometry, sphereGeometry, capsuleGeometry, domeGeometry, pillowGeometry } from '/fieldkit/gfx/geometry.js';
 import { GpuTimer } from '/fieldkit/gfx/gputimer.js';
-import { extractPlanes, sphereVisible, buildCells, cullCells } from '/fieldkit/gfx/cull.js';
+import { extractPlanes, sphereVisible, buildCells, cullCells, cellContainsInstance, refitCellBounds } from '/fieldkit/gfx/cull.js';
 import { deviceClass, presetDensity, renderSize } from '/fieldkit/gfx/device.js';
 export { RES_TARGET, deviceClass, resScale, presetDensity, renderSize } from '/fieldkit/gfx/device.js';
 
@@ -86,6 +87,7 @@ export const QUALITY = {
   medium: { scale: 0.85, msaa: 2, shadow: 2048, softShadow: true, grass: 120, grassNear: 80, maxDpr: 1.5, bloomLevels: 5, rays: 32, rain: 3000, treeDist: 320, bushDist: 100, lodDist: 45, clouds: 768 },
   high: { scale: 1.0, msaa: 4, shadow: 2048, softShadow: true, grass: 190, grassNear: 120, maxDpr: 2, bloomLevels: 6, rays: 44, rain: 6000, treeDist: 420, bushDist: 150, lodDist: 65, clouds: 1024 },
 };
+const MAX_BLOOM_LEVELS = Math.max(...Object.values(QUALITY).map((q) => q.bloomLevels));
 
 // Relief: with auto resolution, when even the lowest render scale can't hold the frame rate (or lowering it didn't
 // help: the CPU or the geometry holds frames back), the dearest effects go step by step on top of the chosen preset,
@@ -95,10 +97,10 @@ export const RELIEF = [
   { rays: 0, bloomDrop: 1 },                                                    // 1: no light shafts, one bloom level less
   { msaaMax: 2, shadowEvery: 2, grassNearK: 0.65 },                             // 2: 2x MSAA, shadows every other frame, a smaller dense grass field
   { msaaMax: 0, grassNearK: 0, grassK: 0.8, bushK: 0.7, lodK: 0.7, partCap: 0.3 },   // 3: no MSAA, no dense near grass, nearer foliage detail, no screen-filling smoke
-  { shadowMax: 1024, softShadow: false, grassK: 0.6, treeK: 0.75 },            // 4: half-size shadow map, 3x3 shadow filter, a smaller grass field, nearer tree cut-off
-  // the steps below are what the low preset (phones) still pays for: the steps above barely touch it
+  { shadowMax: 1024, softShadow: false, grassK: 0.6, treeK: 0.75 },   // 4: cheaper shadows, nearer grass and trees
+  // Further reductions to terrain and weather effects, including on the low preset.
   { terrainLite: true, cloudsMax: 384, rainK: 0.5, smokeK: 0.6 },              // 5: lite terrain shading, a coarser cloud dome, half the rain, less smoke
-  { shadowMax: 512, shadowEvery: 3, bushK: 0.5, treeK: 0.6, grassK: 0.35 },     // 6: small shadow map every third frame, foliage nearer still
+  { shadowMax: 512, shadowEvery: 3, bushK: 0.5, treeK: 0.6, grassK: 0.35, compositeLite: true },     // 6: smaller shadows every third frame, nearer foliage, simpler composite
   { grassK: 0, lodK: 0.45, treeK: 0.5, cloudsMax: 256, bloomDrop: 1 },        // 7: no grass blades, low-card trees early, the coarsest clouds
   // (smoke keeps level 5's density and level 3's size cap from here down: thinner smoke would let a player on a light
   // step see soldiers it hides from everyone else - a gameplay floor, docs/adaptive-plan.md decision 2)
@@ -119,6 +121,7 @@ export function withRelief(base, level) {
     if (r.bushK) q.bushDist = base.bushDist * r.bushK;
     if (r.lodK) q.lodDist = base.lodDist * r.lodK;
     if (r.treeK) q.treeDist = base.treeDist * r.treeK;
+    if (r.compositeLite) q.compositeLite = true;
     if (r.terrainLite) q.terrainLite = true;
     if (r.cloudsMax) q.clouds = Math.min(q.clouds, r.cloudsMax);
     if (r.rainK) q.rain = Math.round(base.rain * r.rainK);
@@ -386,7 +389,7 @@ export const PROGRAMS = {
   terrainPads: [SH.TERRAIN_VS, SH.TERRAIN_FS, '#define T_PADS\n'],
   terrainWet: [SH.TERRAIN_VS, SH.TERRAIN_FS, '#define T_PUDDLES\n'],
   terrainWetPads: [SH.TERRAIN_VS, SH.TERRAIN_FS, '#define T_PADS\n#define T_PUDDLES\n'],
-  terrainLite: [SH.TERRAIN_VS, SH.TERRAIN_FS, '#define T_LITE\n'],            // relief: no noise extras, no puddles
+  terrainLite: [SH.TERRAIN_VS, SH.TERRAIN_FS, '#define T_LITE\n'],            // relief: simpler ground, flat puddles near the camera
   terrainLitePads: [SH.TERRAIN_VS, SH.TERRAIN_FS, '#define T_LITE\n#define T_PADS\n'],
   terrainD: [SH.TERRAIN_VS, SH.DEPTH_FS],
   box: [SH.BOX_VS, SH.BOX_FS],
@@ -622,15 +625,15 @@ export class Renderer {
     this.q = { ...QUALITY[this.viewPreset || this.stepPreset || this.qualityName], bags: QUALITY[this.qualityName].bags };
     this.dynScale = 1;
     this.nightShadow = false;
-    this.createShadowMap(this.q.shadow);
-    this.resize(true);
+    if (this.shadowSize !== this.q.shadow) this.createShadowMap(this.q.shadow);
+    this.resize();
   }
   // the preset in use (the chosen one, or the overview's) with the current relief level on top
   applyQuality() {
     const prev = this.q;
     this.q = { ...withRelief(QUALITY[this.viewPreset || this.stepPreset || this.qualityName], this.relief || 0), bags: QUALITY[this.qualityName].bags };
     if (!prev || prev.shadow !== this.q.shadow) this.createShadowMap(this.nightShadow ? Math.max(512, this.q.shadow >> 1) : this.q.shadow);
-    if (!prev || prev.msaa !== this.q.msaa || prev.bloomLevels !== this.q.bloomLevels) this.resize(true);
+    if (!prev || prev.msaa !== this.q.msaa) this.resize();
   }
   // a level that changes nothing on this preset (the low one has no MSAA or dense grass to give up) is passed over
   // in the direction of travel: false when there's nothing to change that way
@@ -667,7 +670,7 @@ export class Renderer {
     const view = title ? (light(titlePreset(this.qualityName), own) === own ? null : titlePreset(this.qualityName)) : overview ? (this.qualityName === 'high' ? 'medium' : 'low') : null;
     if (view === this.viewPreset) return;
     this.viewPreset = view;
-    this.q = null; this.applyQuality();
+    this.applyQuality();
   }
 
   // A program never drawn with yet, drawn with once now into a 1x1 corner of the scene target (cleared by the next
@@ -1362,10 +1365,9 @@ export class Renderer {
   // After a destruction: only what changed, in place. `ids` are the boxes whose visibility changed, `srcs` the extra
   // groups that were worked out again ({ g, items }). A box that went is flattened in its slot (its basis zeroed,
   // its position kept: the vertex shader puts every corner on one point, so it draws nothing), one that came back is
-  // copied in from its look; a group's new items take its old slots, the rest flattened. Returns false - and the
-  // caller rebuilds in full - whenever that can't be done exactly: the looks or the map changed, a box with no slot
-  // came into view, a group grew, or a new item would poke out of its slot's cell (the cell's sphere is what the
-  // frustum test sees). Containers shoved by blasts move: the caller rebuilds in full for those (G.staticFull).
+  // copied in from its look; a group's new items take its old slots, the rest flattened. If an item extends beyond
+  // its slot's culling sphere, refit that cell in place for both the camera and shadow culls. A new map, changed
+  // looks, or geometry that needs more slots still requires a full rebuild.
   patchStatic(visible, ids, srcs) {
     const map = this.map, S = BOX_STRIDE, L = this.boxLooks, sl = this.slots, sorted = this.staticSorted, cells = this.staticChunks;
     const fail = (why) => { this.patchFail = why; return false; };   // (why it couldn't: main.js counts them for telemetry)
@@ -1373,14 +1375,13 @@ export class Renderer {
     if (L.bagsOn !== (this.q.bags !== 0) || L.props !== Object.keys(this.propSets).length) return fail('looks changed');
     if (srcs.length && !sl.src) return fail('no source slots');
     const hide = (arr, s) => { const o = s * S; arr[o] = arr[o + 1] = arr[o + 2] = arr[o + 4] = arr[o + 5] = arr[o + 6] = arr[o + 8] = arr[o + 9] = arr[o + 10] = 0; };
-    // first, whether every group's new items fit their slots (nothing is changed before that's known)
+    const refit = new Set();
     for (const { g, items } of srcs) {
       const slots = sl.src[g];
       if (!slots || items.length > slots.length) return fail('source grew');
-      for (let j = 0; j < items.length; j++) {
-        const a = items[j], c = cells[sl.cellOf[slots[j]]], x = a[12], y = a[13], z = a[14];
-        const r = 0.5 * Math.sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2] + a[4] * a[4] + a[5] * a[5] + a[6] * a[6] + a[8] * a[8] + a[9] * a[9] + a[10] * a[10]);
-        if (Math.hypot(x - c.c[0], y - c.c[1], z - c.c[2]) + r > c.r + 1e-3) return fail('left its cell');
+      for (let j = 0; j < slots.length; j++) {
+        const cell = cells[sl.cellOf[slots[j]]];
+        if (cell.refitted || (j < items.length && !cellContainsInstance(cell, items[j]))) refit.add(cell);
       }
     }
     for (const id of ids) {
@@ -1390,6 +1391,8 @@ export class Renderer {
         const s = sl.box[id];
         if (s < 0) { if (on) return fail('box back without slot'); continue; }
         if (on) sorted.set(L.inst.subarray(id * S, id * S + S), s * S); else hide(sorted, s);
+        const cell = cells[sl.cellOf[s]];
+        if (cell.refitted) refit.add(cell);
       } else if (k === 2) {
         const off = sl.bagOff[id], len = sl.bagLen[id];
         if (off < 0) { if (on) return fail('sandbags back without slot'); continue; }
@@ -1406,6 +1409,10 @@ export class Renderer {
     for (const { g, items } of srcs) {
       const slots = sl.src[g];
       for (let j = 0; j < slots.length; j++) { if (j < items.length) sorted.set(items[j], slots[j] * S); else hide(sorted, slots[j]); }
+    }
+    for (const cell of refit) {
+      refitCellBounds(cell, sorted, S);
+      cell.refitted = true;   // refresh these bounds if the group shifts or shrinks again
     }
     this.stageMark?.('static.patch');
     this.staticDirtyCull = true; this.shadowStaticDirty = true;   // the views are copied from staticSorted again; the cached shadow map re-cast
@@ -1739,6 +1746,7 @@ export class Renderer {
   // pass and the browser presenting a full-size retina canvas cost more than the scene passes together).
   resize(force = false) {
     const gl = this.gl, q = this.q;
+    const samples = Math.min(q.msaa, this.maxSamples);
     // absScale (the governor's absolute steps): the device class's pixel budget at up to 2 device pixels per CSS
     // pixel, whatever the preset; maxScale the largest it will ask for. Otherwise the preset's density and scale
     // times dynScale (auto resolution).
@@ -1746,7 +1754,7 @@ export class Renderer {
     const cs = cssSize(this.canvas), cw = Math.max(1, Math.round(cs.w * dpr)), ch = Math.max(1, Math.round(cs.h * dpr));
     const [w, h] = this.benchSize || renderSize(cw, ch, scale * (abs ? this.absScale : this.dynScale));   // benchSize: a fixed size for BF.bench()
     const [W, H] = this.benchSize || renderSize(cw, ch, scale * Math.max(abs ? this.absScale : Math.max(1, this.dynScale), this.maxScale || 1));
-    if (!force && W === this.W && H === this.H && W === this.canvas.width && H === this.canvas.height) { this.setView(w, h); return; }
+    if (!force && samples === this.samples && W === this.W && H === this.H && W === this.canvas.width && H === this.canvas.height) { this.setView(w, h); return; }
     this.canvas.width = W; this.canvas.height = H;
     this.W = W; this.H = H;
     this.setView(w, h);
@@ -1762,7 +1770,6 @@ export class Renderer {
     this.sceneFbo = gl.createFramebuffer();
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.sceneFbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.sceneTex, 0);
-    const samples = Math.min(q.msaa, this.maxSamples);
     this.samples = samples;
     if (samples > 1) {
       this.msFbo = gl.createFramebuffer();
@@ -1790,9 +1797,10 @@ export class Renderer {
       console.warn('HDR framebuffer unsupported, falling back to LDR');
       this.hdr = false; return this.resize(true);
     }
+    // Allocate the complete pyramid with the scene. Quality steps only change how many levels are drawn.
     this.bloom = [];
     let bw = w >> 1, bh = h >> 1;
-    for (let i = 0; i < q.bloomLevels && bw >= 4 && bh >= 4; i++) {
+    for (let i = 0; i < MAX_BLOOM_LEVELS && bw >= 4 && bh >= 4; i++) {
       const tex = this.colorTex(bw, bh), fbo = gl.createFramebuffer();
       gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
@@ -2172,14 +2180,13 @@ export class Renderer {
       // cell its reach touches (clamped to the grid, so the edge cells hold what reaches past them)
       const C = LIGHT_CELL, gx = Math.floor(cam.pos[0] / C) * C - 4 * C, gz = Math.floor(cam.pos[2] / C) * C - 4 * C, G = this.lightGrid;
       G.fill(0); this.lightGridO[0] = gx; this.lightGridO[1] = gz; this.lightGridO[2] = sk.lightGridOff ? 0 : 1 / C;   // (lightGridOff: BF.bench, what the grid saves)
-      const cell = (v) => Math.min(7, Math.max(0, Math.floor(v / C)));
       for (let i = 0; i < this.numLights; i++) {
         let x = this.lightPos[i * 4] - gx, z = this.lightPos[i * 4 + 2] - gz, r = this.lightPos[i * 4 + 3];
         const L = lights[i];
         if (L.dir && L.cos > 0.25 && !sk.spotCone) {   // a spot: its cone (to its reach) lies within r * sqrt(1.25 - cos) of the cone's middle
           x += L.dir[0] * r * 0.5; z += L.dir[2] * r * 0.5; r *= Math.sqrt(1.25 - L.cos);
         }
-        for (let cz = cell(z - r); cz <= cell(z + r); cz++) for (let cx = cell(x - r); cx <= cell(x + r); cx++) G[cz * 8 + cx] |= 1 << i;
+        stampLightGrid(G, 1 << i, x, z, r, C);
       }
     }
 
@@ -2300,10 +2307,12 @@ export class Renderer {
     }
     // puddles need standing water: smoothstep(0.35, 0.8, uWet) in the shader is zero below 0.35
     const wet = (E.wet > 0.35 && !this.biomePal().snow) !== !!sk.terrainWetSwap;   // (no rain puddles on snow)   // BF.bench 'terrainWetSwap': the other variant, to compare
+    const lite = !!this.q.terrainLite !== !!sk.terrainLiteSwap;
     if (sk.terrainShade) { P.terrainD.use().m4('uViewProj', this.viewProj); gl.bindVertexArray(this.terrain.vao); if (!sk.terrain) this.drawTerrainChunks(null); }   // BF.bench: same triangles, trivial shading
     else for (const pads of [false, true]) {
-      const PT = this.q.terrainLite ? (pads ? P.terrainLitePads : P.terrainLite) : pads ? (wet ? P.terrainWetPads : P.terrainPads) : (wet ? P.terrainWet : P.terrain);
+      const PT = lite ? (pads ? P.terrainLitePads : P.terrainLite) : pads ? (wet ? P.terrainWetPads : P.terrainPads) : (wet ? P.terrainWet : P.terrain);
       PT.use(); this.setCommon(PT, this.viewProj);
+      if (lite) PT.i('uLitePuddles', wet ? 1 : 0);
       gl.uniform4fv(PT.u('uFlags[0]'), f.flags);
       { const t = this.map.town; gl.uniform3f(PT.u('uTown'), t ? t.x : 0, t ? t.z : 0, t ? t.r : 0); }
       gl.uniform4fv(PT.u('uPlots[0]'), this.plotData());
@@ -2507,20 +2516,22 @@ export class Renderer {
 
     // ---- bloom ----
     this.pmark('post');
+    const bloomLevels = Math.min(this.bloom.length, this.q.bloomLevels);
     gl.bindVertexArray(this.fsTri);
     P.down.use();
     let src = this.sceneTex, sw = this.w, shh = this.h, sW = this.W, sH = this.H;
-    if (!sk.post) this.bloom.forEach((b, i) => {
+    if (!sk.post) for (let i = 0; i < bloomLevels; i++) {
+      const b = this.bloom[i];
       gl.bindFramebuffer(gl.FRAMEBUFFER, b.fbo);
       gl.viewport(0, 0, b.w, b.h);
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, src);
       P.down.i('uTex', 0).v2('uTexel', 1 / sw, 1 / shh).v2('uScale', sw / sW, shh / sH).f('uPrefilter', i === 0 ? 1 : 0).f('uThreshold', (this.hdr ? 2.4 : 0.85) / Math.max(0.35, E.exposure)); // only emitters/sky/fire bloom, never lit surfaces
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       src = b.tex; sw = b.w; shh = b.h; sW = b.W; sH = b.H;
-    });
+    }
     P.up.use();
     gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
-    for (let i = sk.post ? -1 : this.bloom.length - 2; i >= 0; i--) {
+    for (let i = sk.post ? -1 : bloomLevels - 2; i >= 0; i--) {
       const b = this.bloom[i], s = this.bloom[i + 1];
       gl.bindFramebuffer(gl.FRAMEBUFFER, b.fbo);
       gl.viewport(0, 0, b.w, b.h);
@@ -2581,14 +2592,16 @@ export class Renderer {
     gl.viewport(0, 0, this.w, this.h);   // (the canvas's lower-left part: its transform shows just that)
     P.comp.use();
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.sceneTex);
-    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.bloom.length ? this.bloom[0].tex : this.sceneTex);
+    const bloom = bloomLevels ? this.bloom[0] : null;
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, bloom?.tex || this.sceneTex);
     const post = f.post;
-    P.comp.i('uScene', 0).i('uBloom', 1).f('uBloomStrength', this.bloom.length ? (this.hdr ? 0.11 : 0.25) : 0)
+    const compositeLite = !!this.q.compositeLite !== !!sk.compositeLiteSwap;
+    P.comp.i('uScene', 0).i('uBloom', 1).f('uBloomStrength', bloom ? (this.hdr ? 0.11 : 0.25) : 0).i('uCompositeLite', compositeLite ? 1 : 0)
       .f('uExposure', this.hdr ? E.exposure : Math.min(1.6, E.exposure * 1.2)).f('uDamage', post.damage).f('uAberration', post.aberration).f('uTime', this.time)
       .f('uHealth', post.health).f('uFlash', post.flash).f('uUnderwater', post.underwater ? 1 : 0)
       .f('uRainLens', post.rainLens || 0).f('uNight', E.night).f('uFade', post.fade || 0).f('uUnderDepth', post.underDepth || 0)
       .f('uSuppress', post.suppress || 0).f('uAspect', this.w / this.h).f('uMini', post.mini || 0).f('uGrain', post.grain ?? 1);
-    const b0 = this.bloom[0] || { w: this.w, h: this.h, W: this.W, H: this.H }, vp = (w, h, W, H) => [w / W, h / H, 1 - 0.5 / w, 1 - 0.5 / h];
+    const b0 = bloom || { w: this.w, h: this.h, W: this.W, H: this.H }, vp = (w, h, W, H) => [w / W, h / H, 1 - 0.5 / w, 1 - 0.5 / h];
     P.comp.v4('uSceneVp', vp(this.w, this.h, this.W, this.H)).v4('uBloomVp', vp(b0.w, b0.h, b0.W, b0.H)).v4('uRaysVp', vp(this.rays.w, this.rays.h, this.rays.W, this.rays.H));
     gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, this.rays.tex);
     gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, this.sunVis.tex);

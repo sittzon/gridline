@@ -250,6 +250,15 @@ uniform sampler2D uFields;    // baked map-wide noise fields (FIELDGEN_FS): mead
 uniform sampler2D uVeg;       // where the vegetation stands (bakeVegetation): r conifer canopy, g broadleaf canopy, b bushes
 uniform vec4 uPads[12];        // vehicle depots: x, z, yaw, type (0 tank, 1 jeep: asphalt bay; 2 helicopter: helipad)
 uniform int uPadCount;
+#ifdef T_LITE
+uniform bool uLitePuddles;
+#endif
+#if defined(T_PUDDLES) || defined(T_LITE)
+float puddleCoverage(vec2 p, float churn, float pad, float town, float rut, float slope) {
+  float pool = vnoise(p * 0.22) * 0.7 + churn * 0.5 * (1.0 - pad) + town * 0.2 + rut * 0.35 * vnoise(p * 0.9);
+  return smoothstep(0.62, 0.72, pool) * smoothstep(0.08, 0.0, slope) * smoothstep(0.35, 0.8, uWet);
+}
+#endif
 #ifdef T_PADS
 // Depot pad decal at p: returns paint/surface colour in rgb and coverage in a
 vec4 depotPad(vec2 p, float n3, float tone){
@@ -336,22 +345,22 @@ void main(){
   float tone = mix(0.5, d1.b * 0.55 + d2.b * 0.45, dk);
   float stoneM = max(d1.a, d2.a * 0.8) * dk;
   vec2 guv = (p + uMapSize * 0.5) / uMapSize;
-  float gt = 1.0 / float(textureSize(uGroundFx, 0).x);
   vec4 gfx = texture(uGroundFx, guv);
   vec4 fld = texture(uFields, guv);
+#ifdef T_LITE
+  vec3 n = normalize(vNormal + vec3(dn.x, 0.0, dn.y) * 0.9 * dk);
+#else
+  // Only the full shader embosses the ruts. Both variants sample their colour above.
+  float gt = 1.0 / float(textureSize(uGroundFx, 0).x);
   float gx = texture(uGroundFx, guv + vec2(gt, 0)).r - texture(uGroundFx, guv - vec2(gt, 0)).r;
   float gz = texture(uGroundFx, guv + vec2(0, gt)).r - texture(uGroundFx, guv - vec2(0, gt)).r;
-  float e = 0.15;
-#ifdef T_LITE
-  vec2 hg = vec2(0.0);
-#else
-  vec2 hg = vnoiseD(p * 1.3).yz * (1.3 * e);   // the slope of the bump noise over e metres (one lookup, not three)
-#endif
+  vec2 hg = vnoiseD(p * 1.3).yz * (1.3 * 0.15);
   vec3 n = normalize(vNormal + vec3(-hg.x, 0.0, -hg.y) * 0.9 + vec3(gx, 0.0, gz) * 3.0 + vec3(dn.x, 0.0, dn.y) * 0.9 * dk);
+#endif
   float steep = 1.0 - vNormal.y;   // 0.13 ~ 30 deg, 0.26 ~ 42 deg
 #ifndef T_LITE
   { // steep ground is rock: coarse ledges and knobs in its relief, faded out with distance like the fine bump
-    float rk = smoothstep(0.1, 0.24, steep) * (1.0 - smoothstep(60.0, 160.0, distance(uCamPos, wp)));
+    float rk = smoothstep(0.1, 0.24, steep) * (1.0 - smoothstep(60.0, 160.0, camD));
     if (rk > 0.0) { vec2 rg = vnoiseD(p * 0.55 + vec2(wp.y * 0.35, 0.0)).yz * 0.55; n = normalize(n + vec3(-rg.x, 0.0, -rg.y) * rk); }
   }
 #endif
@@ -502,8 +511,11 @@ void main(){
   // dirt roads: packed earth & gravel, two wheel ruts, a grassy crown, ragged verges
   vec2 roadS = texture(uRoad, guv).rg;
   float rd = (1.0 - roadS.r) * 4.0;
-  float road = 1.0 - smoothstep(1.55, 2.25, rd + (vnoise(p * 1.1) - 0.5) * 0.5);
-  road *= smoothstep(-0.1, 0.35, wp.y);   // no track painted on the riverbed under a bridge
+  float road = 0.0;
+  // Verge noise can move the road edge by at most 0.25 m.
+  if (rd < 2.5 && wp.y > -0.1) {
+    road = (1.0 - smoothstep(1.55, 2.25, rd + (vnoise(p * 1.1) - 0.5) * 0.5)) * smoothstep(-0.1, 0.35, wp.y);
+  }
   float rut = (1.0 - smoothstep(0.12, 0.36, abs(rd - 0.88))) * road;
   if (road > 0.0) {
     vec3 earth = vec3(0.37, 0.32, 0.25) * (0.82 + 0.3 * n3 + 0.12 * tone);
@@ -560,9 +572,11 @@ void main(){
   float paved = 1.0 - smoothstep(1.92, 2.08, pd);
   // toward the edge of town the setts give out raggedly into the gravel of the track running on (patches, then
   // scattered stones)
-  float townEdge = smoothstep(uTown.z, uTown.z - 8.0, distance(p, uTown.xy));
-  paved *= smoothstep(0.0, 0.18, townEdge * 1.5 - 0.35 - 0.5 * vnoise(p * 0.9) - 0.25 * hash12(floor(p / vec2(0.26, 0.18))));
   vec2 sq = p / vec2(0.26, 0.18);
+  if (paved > 0.0) {
+    float townEdge = smoothstep(uTown.z, uTown.z - 8.0, distance(p, uTown.xy));
+    paved *= smoothstep(0.0, 0.18, townEdge * 1.5 - 0.35 - 0.5 * vnoise(p * 0.9) - 0.25 * hash12(floor(sq)));
+  }
   float aa = clamp(length(fwidth(sq)) * 1.6, 0.0, 1.0);   // joints fade out where a pixel holds several setts (outside the branch: derivatives)
   if (paved > 0.0) {
     vec2 q = sq;
@@ -583,8 +597,7 @@ void main(){
     n = normalize(mix(n, vNormal, paved * 0.8));
   }
   // vehicle depot pads (asphalt bays, helipads): flat, sealed surfaces
-  // vehicle depot pads and rain puddles are compiled in only where they can show (T_PADS: the terrain chunks round
-  // the bases; T_PUDDLES: wet weather). Left in everywhere, their code alone slows every terrain pixel.
+  // Compile pad decals for chunks near bases, and the full puddle effect for wet weather.
 #ifdef T_PADS
   vec4 pad = depotPad(p, n3, tone);
 #else
@@ -600,11 +613,21 @@ void main(){
   spec += paved * 0.05; gloss += paved * 24.0;
   wetten(col, spec, gloss, uWet * (0.55 + 0.45 * porous));
   float sun = shadowAt(wp, n);   // (looked up once, lit once: a puddle only changes what's lit)
-#ifdef T_PUDDLES
+#if defined(T_PUDDLES) || defined(T_LITE)
   vec3 pudRefl = vec3(0.0); float pudK = 0.0, pudCrest = 0.0;
-  float puddle = smoothstep(0.62, 0.72, vnoise(p * 0.22) * 0.7 + churn * 0.5 * (1.0 - pad.a) + town * 0.2 + rut * 0.35 * vnoise(p * 0.9)) * smoothstep(0.08, 0.0, slope) * smoothstep(0.35, 0.8, uWet);
+#ifdef T_LITE
+  // Keep nearby sky reflections and fade them out before the distant terrain.
+  float puddle = 0.0;
+  if (uLitePuddles && camD < 60.0 && slope < 0.08) {
+    puddle = puddleCoverage(p, churn, pad.a, town, rut, slope) * (1.0 - smoothstep(35.0, 60.0, camD));
+  }
+#else
+  float puddle = puddleCoverage(p, churn, pad.a, town, rut, slope);
+#endif
   if (puddle > 0.0) {
     vec3 v = normalize(uCamPos - wp);
+    vec3 pn = vec3(0.0, 1.0, 0.0);
+#ifndef T_LITE
     // raindrop rings: two staggered cell layers, each cell drops at its own moment and its ring spreads and fades
     vec2 rip = (vec2(vnoise(p * 3.0 + uDrift.xy * 0.5), vnoise(p * 3.0 + 5.0 - uDrift.xy * 0.4)) - 0.5) * 0.03 * uWind.z / 10.0;
     float crest = 0.0;
@@ -622,17 +645,24 @@ void main(){
       rip *= 1.0 - smoothstep(20.0, 40.0, camD);
       crest *= 1.0 - smoothstep(10.0, 30.0, camD);
     }
-    vec3 pn = normalize(vec3(rip.x, 1.0, rip.y));
+    pn = normalize(vec3(rip.x, 1.0, rip.y));
+    pudCrest = crest * puddle * 0.35;
+#endif
     vec3 refl = skyColor(reflect(-v, pn));
     float fr = 0.25 + 0.75 * pow(1.0 - max(dot(pn, v), 0.0), 4.0);
     col = mix(col, col * 0.4, puddle);
     n = normalize(mix(n, pn, puddle));
+#ifdef T_LITE
+    float glossK = smoothstep(0.0, 0.15, puddle);
+    spec = mix(spec, 0.9, glossK); gloss = mix(gloss, 120.0, glossK);
+#else
     spec = 0.9; gloss = 120.0;
-    pudRefl = refl; pudK = puddle * fr * 0.85; pudCrest = crest * puddle * 0.35;
+#endif
+    pudRefl = refl; pudK = puddle * fr * 0.85;
   }
 #endif
   vec3 lit = shadeSh(col, n, wp, spec, gloss, 1.0, sun);
-#ifdef T_PUDDLES
+#if defined(T_PUDDLES) || defined(T_LITE)
   if (puddle > 0.0) {
     lit = mix(lit, pudRefl, pudK);
     lit += (uAmbSky * 0.5 + uSunColor * 0.1) * pudCrest;   // ring crests catch the light even under a flat grey sky
@@ -743,7 +773,9 @@ void main(){
   vec3 n = dot(vNormal, vNormal) > 1e-12 ? normalize(vNormal) : vec3(0.0, 1.0, 0.0);
   vec3 wp = vWorld;
   int mat = int(vColor.a + 0.5);
-  float sun = shadowAt(wp, n);   // once for every branch below (the face's normal: it only sets the bias)
+  // Emissive surfaces and vehicle glass do not use the sun shadow.
+  float sun = 1.0;
+  if (mat != 7 && mat != 10) sun = shadowAt(wp, n);
   // one way out, so fog, the sun and the point lights are compiled once (Direct3D inlines every call): a branch that
   // isn't lit like the rest sets outC / outA (alpha, premultiplied) and skips the common lighting
   vec3 outC = vec3(0.0), emit = vec3(0.0); float outA = -1.0;
@@ -1443,8 +1475,10 @@ void main(){
   } else {
     alpha = foliageMask(vUV, vPart < 1.5 ? 0.0 : 1.0, tint);
     // burning away: card by card the leaves wither and drop (a burnt-out tree stands bare)
-    float card = fract(sin(dot(floor(vNormal * 5.0), vec3(12.9, 78.2, 37.7)) + vSeed * 17.0) * 43758.5);
-    alpha *= step(vBurn * 1.08, card * 0.92 + 0.04) * step(vBurn, 0.97);
+    if (vBurn > 0.0) {
+      float card = fract(sin(dot(floor(vNormal * 5.0), vec3(12.9, 78.2, 37.7)) + vSeed * 17.0) * 43758.5);
+      alpha *= step(vBurn * 1.08, card * 0.92 + 0.04) * step(vBurn, 0.97);
+    }
 #ifdef SHADOW
     if (alpha < 0.5) discard;
     outColor = vec4(1); return;
@@ -2489,6 +2523,7 @@ uniform sampler2D uScene;
 uniform sampler2D uSunVis;   // 1x1: r how much of the sun the shafts see, g the flare (SUNVIS_FS)
 uniform sampler2D uBloom;
 uniform float uBloomStrength;
+uniform bool uCompositeLite;
 uniform float uExposure;
 uniform float uDamage;
 uniform float uAberration;
@@ -2594,7 +2629,7 @@ void main(){
     float lum = dot(c, vec3(0.3, 0.55, 0.15));
     c = c * (1.0 - lensRim * 0.35) + vec3(0.9, 0.95, 1.0) * lensGlint * (0.15 + lum * 0.8);
   }
-  if (uSharpen > 0.0) {
+  if (!uCompositeLite && uSharpen > 0.0) {
     // contrast-adaptive sharpening: a negative-lobe cross, weaker where local contrast is already high, clamped to the
     // neighbourhood so edges never ring. Recovers detail lost to a reduced render resolution and the resolve.
     vec3 nN = max(tScene(uv + vec2(0.0, uTexel.y)).rgb, 0.0), nS = max(tScene(uv - vec2(0.0, uTexel.y)).rgb, 0.0);
@@ -2638,7 +2673,9 @@ void main(){
       c = acc / 17.0;
     }
   }
-  c += max(tBloom(uv).rgb, vec3(0.0)) * uBloomStrength;
+  vec3 bloom = vec3(0.0);
+  if (uBloomStrength > 0.0) bloom = tBloom(uv).rgb;
+  c += max(bloom, vec3(0.0)) * uBloomStrength;
   c *= uExposure;
   c += vec3(1.0, 0.9, 0.8) * uFlash;
   if (uUnderwater > 0.5) {
@@ -2650,9 +2687,10 @@ void main(){
     c *= mix(0.55, 1.0, exp(-uUnderDepth * 0.25));
   }
   // lens dirt lit up by bright sources (bloom)
-  vec3 bl = tBloom(uv).rgb * uExposure;
-  float dirt = smoothstep(0.55, 0.85, vn(uv * vec2(5.0, 3.2))) * 0.6 + smoothstep(0.7, 0.95, vn(uv * 17.0 + 3.0)) * 0.5;
-  c += bl * dirt * uBloomStrength * 3.0;
+  if (!uCompositeLite && uBloomStrength > 0.0) {
+    float dirt = smoothstep(0.55, 0.85, vn(uv * vec2(5.0, 3.2))) * 0.6 + smoothstep(0.7, 0.95, vn(uv * 17.0 + 3.0)) * 0.5;
+    c += (bloom * uExposure) * dirt * uBloomStrength * 3.0;
+  }
   c = aces(c);
   float l0 = dot(c, vec3(0.2126, 0.7152, 0.0722));
   // gritty war grade: drained colour, teal-grey shadows, dusty warm highlights, filmic contrast

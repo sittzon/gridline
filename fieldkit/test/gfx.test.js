@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mat4 } from '../core/math.js';
-import { extractPlanes, sphereVisible, buildCells, cullCells } from '../gfx/cull.js';
+import { extractPlanes, sphereVisible, buildCells, cullCells, cellContainsInstance, refitCellBounds } from '../gfx/cull.js';
 import { renderSize, resScale } from '../gfx/device.js';
 import { snapRefresh } from '../quality/pacer.js';
 
@@ -48,6 +48,35 @@ test('cells: perm says where each instance landed', () => {
   const perm = new Int32Array(n), { sorted } = buildCells(data, n, S, 32, new Float32Array(n * S), perm);
   for (let i = 0; i < n; i++) assert.equal(sorted[perm[i] * S + 16], i, `instance ${i} is at perm[${i}]`);
   assert.equal(new Set(perm).size, n, 'one slot each');
+});
+
+test('cells: a patched piece can reach a different cell without being culled', () => {
+  const S = 20, data = new Float32Array(3 * S);
+  for (const [i, x] of [5, 8, 130].entries()) {
+    const o = i * S;
+    data[o] = data[o + 5] = data[o + 10] = 2;
+    data[o + 12] = x;
+    data[o + 15] = 1;
+  }
+  const { sorted, cells: [cell, other] } = buildCells(data, 3, S);
+  const original = { c: cell.c.slice(), r: cell.r };
+  const otherCenter = other.c;
+  const moved = sorted.subarray(S, 2 * S);
+  moved[12] = 70;
+  assert.equal(cellContainsInstance(cell, moved), false);
+
+  const dst = new Float32Array(sorted.length);
+  const seesPiece = (x, y, z, r) => Math.abs(x - 70) <= r;
+  refitCellBounds(cell, sorted, S);
+  assert.ok(cellContainsInstance(cell, moved));
+  assert.equal(cullCells([cell, other], sorted, dst, S, seesPiece), 2);
+  assert.equal(dst[S + 12], 70);
+  assert.equal(other.c, otherCenter);
+
+  moved[12] = 8;
+  refitCellBounds(cell, sorted, S);
+  assert.deepEqual({ c: cell.c, r: cell.r }, original);
+  assert.equal(cullCells([cell, other], sorted, dst, S, seesPiece), 0);
 });
 
 test('resolution: a pixel budget in the display shape, named resolutions as scales', () => {

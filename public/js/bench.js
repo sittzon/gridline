@@ -27,8 +27,8 @@
 // readback waits on it, and without it the frame would look free - so it is drawn a second time instead
 // ('composite2', reported as `composite`: the extra time is its cost). Also switchable, not run by default:
 // 'grassNear' (the dense near layer alone), 'viewmodel', 'terrainShade' (terrain drawn with a trivial shader:
-// what its pixel shading costs) and 'terrainWetSwap' (the terrain with or
-// without its puddle code, whichever the weather doesn't call for: what the split saves), 'lights' (no point or spot
+// what its pixel shading costs) and 'terrainWetSwap' (switch puddles on/off for the active terrain quality), 'terrainLiteSwap' and
+// 'compositeLiteSwap' (switch between full and lite at the same resolution), 'lights' (no point or spot
 // lights), 'lightGridOff' (every pixel visits every light: the light grid's saving, as a negative cost) and
 // 'cellOrder' (the building cells in map order instead of nearest first: likewise), 'noPrepass' (no depth pre-pass
 // for the buildings: likewise), 'interiors' (furniture in whole houses drawn from any distance: likewise) and 'staticShade' (the buildings drawn with a trivial shader: what their pixel shading
@@ -323,7 +323,8 @@ export async function watchSample({ G, renderer, gov, fx, profile, quality }, se
     gpuMs: gpu.length ? r2(gpu.reduce((a, [, v]) => a + v, 0)) : null, gpuTop: gpu.slice(0, 6).map(([k, v]) => `${k} ${r2(v)}`).join(', '),
     heapMB: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1e6) : null,
     size: `${renderer.w}x${renderer.h}`, quality: quality(), gov: gov && { fps: r2(gov.fps), gpu: gov.g, cpu: gov.c, why: gov.why, hz: r2(1000 / gov.pacer.vsync), limit: gov.pacer.limit ? r2(1000 / gov.pacer.limit) : 0, fit: gov.pacer.fitted, iv: gov.pacer.window.map((d) => Math.round(d * 10) / 10) },   // (hz: the pacer's refresh estimate; limit: an outside limit's fps; fit: from the grid fit; iv: its last window's refresh intervals, in order)
-    world: { particles: fx.count, debris: fx.debris?.length ?? 0, decals: renderer.decals?.count ?? 0, splats: renderer.splatCount ?? 0,
+    world: { particles: fx.count, weatherParticles: fx.weatherCount, weatherParticleLimit: fx.weatherBudget,
+      debris: fx.debris?.length ?? 0, decals: renderer.decals?.count ?? 0, splats: renderer.splatCount ?? 0,
       destroyed: G.visAlive ? G.visAlive.reduce((a, v) => a + (v ? 0 : 1), 0) : 0, falling: renderer.falling?.size ?? 0,
       soldiers: G.remote.size, vehicles: G.vehicles.size, events: G.events?.length ?? G.events?.queue?.length ?? null, lights: renderer.numLights, staticBoxes: renderer.staticBoxesView?.count ?? 0 },
     msPerFrame: p.msPerFrame,

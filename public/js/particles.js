@@ -16,6 +16,7 @@ export class Effects {
     this.landed = []; // falling blocks that hit the ground this frame (main.js plays sound/shake)
     this.map = map;
     this.max = max; this.budget = max; this.ambient = 1;   // ambient: the share of wind-blown debris and rain splashes spawned
+    this.weatherBudget = max; this.weatherCount = 0;
     this.p = [];
     this.free = [];
     for (let i = 0; i < max; i++) this.free.push(this._blank());
@@ -32,13 +33,23 @@ export class Effects {
   }
   _blank() { return { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, life: 0, max: 1, s0: 1, s1: 1, c0: [1, 1, 1], c1: [1, 1, 1], a0: 1, type: 0, add: 0, rot: 0, rv: 0, drag: 0, grav: 0, seed: 0, stretch: 0, fadeIn: 0 }; }
 
+  get weatherSlots() { return Math.max(0, Math.min(this.weatherBudget - this.weatherCount, this.free.length)); }
+
   spawn(o) {
+    const weather = !!o.weather;
+    if (weather && !this.weatherSlots) return null;
     // relief (renderer.q.smokeK, set each frame in main.js): fewer smoke and dust puffs; flashes, sparks and streaks stay
     if (this.density < 1 && !o.add && !o.type && Math.random() > this.density) return null;
-    // the CPU level's budget (fx.budget, set each frame in main.js): past it, no more smoke and dust
-    if (this.p.length >= this.budget && !o.add && !o.type) return null;
+    // Weather has its own budget so it cannot displace smoke or spend the CPU level's smoke allowance.
+    if (!weather && !o.add && !o.type && this.p.length - this.weatherCount >= this.budget) return null;
     let q = this.free.pop();
-    if (!q) { q = this.p.shift(); if (!q) return null; }
+    if (!q) {
+      const ambient = this.weatherCount ? this.p.findIndex((p) => p.weather) : -1;
+      if (ambient >= 0) { q = this.p.splice(ambient, 1)[0]; this.weatherCount--; }
+      else { q = this.p.shift(); if (!q) return null; }
+    }
+    q.weather = weather;
+    if (weather) this.weatherCount++;
     q.x = o.x; q.y = o.y; q.z = o.z;
     q.vx = o.vx || 0; q.vy = o.vy || 0; q.vz = o.vz || 0;
     q.life = 0; q.max = o.life || 1; q.gone = false;
@@ -274,10 +285,15 @@ export class Effects {
 
   clearDebris() { this.debris.length = 0; }
 
+  clearParticles() {
+    this.free.push(...this.p.splice(0));
+    this.weatherCount = this.count = 0;
+  }
+
   // ---------------- weather & vehicle recipes ----------------
   rainSplash(x, y, z) {
     if (this.ambient < 1 && Math.random() >= this.ambient) return;
-    this.spawn({ x, y: y + 0.03, z, vx: rnd(-0.4, 0.4), vy: rnd(0.6, 1.4), vz: rnd(-0.4, 0.4), type: P_TYPE.SMOKE, s0: 0.03, s1: 0.09, life: rnd(0.15, 0.3), c0: [0.7, 0.75, 0.8], a: 0.5, grav: -9 });
+    this.spawn({ x, y: y + 0.03, z, vx: rnd(-0.4, 0.4), vy: rnd(0.6, 1.4), vz: rnd(-0.4, 0.4), type: P_TYPE.SMOKE, s0: 0.03, s1: 0.09, life: rnd(0.15, 0.3), c0: [0.7, 0.75, 0.8], a: 0.5, grav: -9, weather: true });
   }
   wheelSpray(x, y, z, vx, vz, wet, heavy) {
     if (wet > 0.35) {
@@ -410,10 +426,11 @@ export class Effects {
   // Storm debris: leaves, scraps of paper and grit swept along by the wind (k = 0..1 storm strength). Spawned upwind
   // of the viewer so it streams across the view; heavy rain adds sheets of spray blowing low over the ground.
   windDebris(dt, eye, wind, k, rain) {
-    if (k <= 0) return;
+    if (k <= 0 || !this.ambient || !this.weatherSlots) return;
     const ws = wind[2], dx = wind[0], dz = wind[1];
     let n = k * 80 * dt * this.ambient; this._wdAcc = (this._wdAcc || 0) + n - Math.floor(n); n = Math.floor(n);
     if (this._wdAcc >= 1) { n++; this._wdAcc -= 1; }
+    n = Math.min(n, this.weatherSlots);
     for (let i = 0; i < n; i++) {
       const along = rnd(-28, 16), across = rnd(-20, 20);
       const x = eye[0] + dx * along - dz * across, z = eye[2] + dz * along + dx * across;
@@ -434,14 +451,14 @@ export class Effects {
         const t = rnd(0.16, 0.3);
         o = { s0: rnd(0.025, 0.05), c0: [t, t * 0.85, t * 0.65], grav: -4, life: rnd(2, 4) };
       }
-      this.spawn({ x, y, z, vx: dx * v, vy: rnd(-0.5, 1.5), vz: dz * v, type, a: 1, rv: rnd(-14, 14), ...o, s1: o.s0 });
+      this.spawn({ x, y, z, vx: dx * v, vy: rnd(-0.5, 1.5), vz: dz * v, type, a: 1, rv: rnd(-14, 14), ...o, s1: o.s0, weather: true });
     }
-    if (rain > 0.3 && Math.random() < k * rain * dt * 5) {   // wind-driven spray sheets
+    if (rain > 0.3 && this.weatherSlots > 0 && Math.random() < k * rain * dt * 5 * this.ambient) {   // wind-driven spray sheets
       const along = rnd(-35, -10), across = rnd(-20, 20);
       const x = eye[0] + dx * along - dz * across, z = eye[2] + dz * along + dx * across;
       const g = Math.max(this.map.heightAt(x, z), 0);
       this.spawn({ x, y: g + rnd(0.5, 2.5), z, vx: dx * ws * 1.05, vy: 0.2, vz: dz * ws * 1.05, type: P_TYPE.SMOKE, s0: rnd(2, 3.5), s1: rnd(7, 11), life: rnd(2.5, 3.5),
-        c0: [0.62, 0.65, 0.68], a: 0.07 * rain, fadeIn: 0.35 });
+        c0: [0.62, 0.65, 0.68], a: 0.07 * rain, fadeIn: 0.35, weather: true });
     }
   }
 
@@ -450,11 +467,17 @@ export class Effects {
     const wx = wind ? wind[0] * wind[2] : 0, wz = wind ? wind[1] * wind[2] : 0;
     const wk = 1 - Math.exp(-dt * 0.6), fk = 1 - Math.exp(-dt * 2.2);
     const T = (this.t = (this.t || 0) + dt), ws = wind ? wind[2] : 0;
-    let gone = 0;
+    let gone = 0, excessWeather = Math.max(0, this.weatherCount - this.weatherBudget);
     for (let i = this.p.length - 1; i >= 0; i--) {
       const q = this.p[i];
       q.life += dt;
-      if (q.life >= q.max) { q.gone = true; gone++; this.free.push(q); continue; }
+      if (q.life >= q.max || (q.weather && excessWeather > 0)) {
+        if (q.weather) {
+          this.weatherCount--;
+          if (excessWeather > 0) excessWeather--;
+        }
+        q.gone = true; gone++; this.free.push(q); continue;
+      }
       if (q.type === P_TYPE.FLAKE || q.type === P_TYPE.LEAF) {
         // carried by a gusty, swirling wind; settles, skids along the ground and gets picked up again
         const ph = q.seed * 6.283;
