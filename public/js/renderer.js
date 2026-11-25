@@ -654,6 +654,50 @@ export class Renderer {
     this.q = null; this.applyQuality();
   }
 
+  // A program never drawn with yet, drawn with once now into a 1x1 corner of the scene target (cleared by the next
+  // frame): Safari on an iPhone finished a program on its first draw, inside that frame - the full terrain shader
+  // (the title draws the lite one) froze play for 226 ms, the soldiers' 824 ms on the title. main.js calls this off
+  // live play (the title's view, the deploy screen, menus), one program a frame, so play meets none for the first
+  // time. Returns whether there was one.
+  prewarm() {
+    if (!this.sceneFbo || !this.fsTri) return false;
+    const p = Object.values(this.programs).find((q) => q && !q.used);
+    if (!p) return false;
+    const gl = this.gl;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.samples > 1 ? this.msFbo : this.sceneFbo);
+    gl.viewport(0, 0, 1, 1);
+    p.use();   // (Program.check: links it; marks it used)
+    // every sampler on a unit of its own, nothing bound there (samplers of two kinds on one unit - all start on 0 - is
+    // an error that skips the draw); their values are put back after
+    const SAMPLERS = new Set([gl.SAMPLER_2D, gl.SAMPLER_2D_SHADOW, gl.SAMPLER_3D, gl.SAMPLER_CUBE, gl.SAMPLER_2D_ARRAY, gl.INT_SAMPLER_2D, gl.UNSIGNED_INT_SAMPLER_2D]);
+    const keep = [], max = gl.getParameter(gl.MAX_COMBINED_TEXTURE_IMAGE_UNITS);
+    let unit = 16;
+    for (let i = 0, n = gl.getProgramParameter(p.p, gl.ACTIVE_UNIFORMS); i < n; i++) {
+      const info = gl.getActiveUniform(p.p, i);
+      if (!info || !SAMPLERS.has(info.type)) continue;
+      const base = info.name.replace(/\[0\]$/, '');
+      for (let e = 0; e < info.size && unit < max; e++) {   // (an array of samplers: each element its own unit)
+        const loc = gl.getUniformLocation(p.p, info.size > 1 ? `${base}[${e}]` : info.name);
+        if (loc) { keep.push([loc, gl.getUniform(p.p, loc)]); gl.uniform1i(loc, unit++); }
+      }
+    }
+    // integer vertex inputs (the soldiers' bone indices) need integer generic values with no array behind them
+    gl.bindVertexArray(this.fsTri);
+    const INTS = new Set([gl.INT, gl.INT_VEC2, gl.INT_VEC3, gl.INT_VEC4, gl.UNSIGNED_INT, gl.UNSIGNED_INT_VEC2, gl.UNSIGNED_INT_VEC3, gl.UNSIGNED_INT_VEC4]), attrs = [];
+    for (let i = 0, n = gl.getProgramParameter(p.p, gl.ACTIVE_ATTRIBUTES); i < n; i++) {
+      const info = gl.getActiveAttrib(p.p, i), loc = info && gl.getAttribLocation(p.p, info.name);
+      if (!info || loc < 0 || !INTS.has(info.type) || gl.getVertexAttrib(loc, gl.VERTEX_ATTRIB_ARRAY_ENABLED)) continue;
+      attrs.push([loc, gl.getVertexAttrib(loc, gl.CURRENT_VERTEX_ATTRIB)]);
+      if ([gl.UNSIGNED_INT, gl.UNSIGNED_INT_VEC2, gl.UNSIGNED_INT_VEC3, gl.UNSIGNED_INT_VEC4].includes(info.type)) gl.vertexAttribI4ui(loc, 0, 0, 0, 0); else gl.vertexAttribI4i(loc, 0, 0, 0, 0);
+    }
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    for (const [loc, v] of attrs) { if (v instanceof Int32Array) gl.vertexAttribI4i(loc, ...v); else if (v instanceof Uint32Array) gl.vertexAttribI4ui(loc, ...v); else gl.vertexAttrib4f(loc, ...v); }   // (as they were: a disabled float input keeps its value - attribute 7's AO of 1)
+    gl.bindVertexArray(null);
+    for (const [loc, v] of keep) gl.uniform1i(loc, v);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    return true;
+  }
+
   // ---------------- geometry ----------------
   buildGeometry() {
     const gl = this.gl, map = this.map;

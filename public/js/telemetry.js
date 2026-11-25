@@ -35,7 +35,16 @@ export function startTelemetry(ctx, { every = 20, sendEvery = 60, seconds = 3 } 
   let wn = 0, wsum = 0, wmax = 0, wlong = 0, lsum = 0, drawn = false, lastIv = 0;
   // the hitch log: each frame over 100 ms (or 50 ms of the page's own work), with what it and the frame before did
   // (main.js frameNotes) - sent with the next batch, at most HITCH_MAX a batch
-  let hitchLog = [];
+  let hitchLog = [], probing = false, lastProbe = -1e9, probed = null;
+  // The GPU's frame time where the browser can't time passes (Safari, iPhones): ctx.gpuProbe, never in live play.
+  // Tried every few seconds, so it runs whenever the player is on the title, the deploy screen or a menu - at most
+  // once a minute - and goes with the next sample.
+  const PROBE_EVERY = 60000;
+  const probeTimer = setInterval(async () => {
+    if (stopped || probing || busy || document.hidden || !ctx.ready() || !ctx.gpuProbe || ctx.renderer().gpu.ext || performance.now() - lastProbe < PROBE_EVERY) return;
+    probing = true;
+    try { const r = await ctx.gpuProbe(); if (r) { probed = r; lastProbe = performance.now(); } } finally { probing = false; }
+  }, 3000);
   const HITCH_MAX = 20;
   let frames = 0, sumMs = 0, maxMs = 0, hitches = 0, pending = [], events = [], busy = false, stopped = false, sent = 0, lastSend = 0, failures = 0;
   let longTasks = 0, longMs = 0;
@@ -96,9 +105,11 @@ export function startTelemetry(ctx, { every = 20, sendEvery = 60, seconds = 3 } 
   };
 
   const sample = async () => {
+    if (probing) return;   // (a probe's frames aren't play: the next sample)
     // not while hidden (no frames), and never over someone's own profiling or a benchmark (they share the profiler)
     if (stopped || busy || document.hidden || !ctx.ready() || ctx.busy()) { takeFrames(); return; }
     busy = true;
+    const gpuFrame = probed; probed = null;   // (the last GPU frame probe, if one ran since the last sample)
     const r = ctx.renderer(), gpuWas = r.gpu.on;
     if (!gpuWas && r.gpu.ext) { r.gpu.ms = {}; r.gpu.on = true; }   // (where the browser has the timer: not Safari)
     const lt = longTasks, lm = longMs;
@@ -107,7 +118,7 @@ export function startTelemetry(ctx, { every = 20, sendEvery = 60, seconds = 3 } 
       pending.push({
         t: Math.round((performance.now() - t0) / 1000), mode: ctx.mode(), ...s, frames: takeFrames(),
         longTasks: longTasks - lt, longTaskMs: Math.round(longMs - lm), cpuLevel: ctx.cpuLevel(), preset: r.qualityName, relief: r.relief || 0, rebuilds: ctx.rebuilds?.(),
-        net: ctx.net(), visible: document.visibilityState, power: power(), cpuProbe: cpuProbe(),
+        net: ctx.net(), visible: document.visibilityState, ...(gpuFrame ? { gpuFrame } : {}), power: power(), cpuProbe: cpuProbe(),
       });
       if (pending.length > MAX_PENDING) pending.shift();
     } catch { /* a map change mid-sample: skip it */ }
@@ -120,14 +131,14 @@ export function startTelemetry(ctx, { every = 20, sendEvery = 60, seconds = 3 } 
   addEventListener('visibilitychange', onHide);
   addEventListener('pagehide', () => send(true));
   function stop(why) {
-    stopped = true; clearInterval(timer); removeEventListener('visibilitychange', onHide);
+    stopped = true; clearInterval(timer); clearInterval(probeTimer); removeEventListener('visibilitychange', onHide);
     return `telemetry off${why ? `: ${why}` : ''}`;
   }
 
   return {
     // every drawn frame's interval (ms since the last drawn frame)
     frame(ms) {
-      if (ms <= 0 || ms > 1000) return;   // (the first frame after a hidden page)
+      if (probing || ms <= 0 || ms > 1000) return;   // (a probe's four-fold frames aren't play; over a second: the first frame after a hidden page)
       bins[Math.min(BIN_MAX, ms | 0)]++; frames++; sumMs += ms;
       if (ms > maxMs) maxMs = ms;
       if (ms > 50) hitches++;
@@ -135,7 +146,7 @@ export function startTelemetry(ctx, { every = 20, sendEvery = 60, seconds = 3 } 
     },
     // the frame callback's own time and how late it started (main.js frame()); only for callbacks that drew
     work(ms, late) {
-      if (!drawn) return;
+      if (!drawn || probing) return;
       drawn = false;
       wbins[Math.min(BIN_MAX, ms | 0)]++; wn++; wsum += ms; if (ms > wmax) wmax = ms; if (ms > 50) wlong++;
       if ((lastIv > 100 || ms > 50) && hitchLog.length < HITCH_MAX && !stopped && !ctx.busy()) {

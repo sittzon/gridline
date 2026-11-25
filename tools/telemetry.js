@@ -91,6 +91,9 @@ const summary = [...groups.values()].map((g) => {
     power: Object.entries(play.reduce((a, s) => { if (s.power) { const k = s.power.none ? `unknown (${s.power.none})` : s.power.charging ? 'charging' : 'on battery'; a[k] = (a[k] || 0) + 1; } return a; }, {})),
     rebuilds: play.reduce((a, s) => { for (const [k, n] of Object.entries(s.rebuilds || {})) a[k] = (a[k] || 0) + n; return a; }, {}),
     hitchLog: g.hitches,
+    // the GPU frame probe (no GPU timer: Safari, iPhones), outside live play: by where it ran and the size drawn
+    gpuProbes: Object.entries(g.samples.filter((s) => s.gpuFrame).reduce((a, s) => { const k = `${s.gpuFrame.mode} ${s.gpuFrame.size} ${s.gpuFrame.preset}${s.gpuFrame.relief ? ` -${s.gpuFrame.relief}` : ''}`; (a[k] ||= []).push(s.gpuFrame); return a; }, {}))
+      .map(([k, l]) => ({ k, n: l.length, ms: median(l.map((x) => x.ms)), cpu: median(l.map((x) => x.cpu)) })),
     benches: g.benches,
     events: Object.entries(g.events.reduce((a, e) => ({ ...a, [e.kind]: (a[e.kind] || 0) + 1 }), {})),
   };
@@ -139,6 +142,7 @@ for (const d of summary) {
   if (d.gpuTop.length) console.log(`  GPU passes   ${d.gpuTop.map(([k, v]) => `${k} ${r1(v)}`).join('  ')}`);
   console.log(`  Auto chose   ${d.quality.map(([q, n]) => `${q} (${n})`).join(' · ')}${d.why ? ` · limited by ${d.why}` : ''}`);
   if (d.work != null) console.log(`  frame work   the page's own ${r1(d.work)} ms a frame (p95 ${d.workP95}), started ${r1(d.late)} ms late; ${r1(d.oursPerMin)} of the ${r1(d.hitchesPerMin)} hitches/min are its own work over 50 ms - the rest of each frame is waiting on the browser and GPU`);
+  if (d.gpuProbes.length) console.log(`  GPU frame    ${d.gpuProbes.map((p) => `${p.k}: ${r1(p.ms)} ms (cpu ${r1(p.cpu)}, ${p.n}×)`).join(' · ')}   (frames back to back, waited for: no GPU timer here)`);
   if (d.hitchLog.length) {   // the hitch log: what the frames over 100 ms (and the frame before each) did
     const both = (h) => ({ ...h.before, ...h.now }), count = {};
     for (const h of d.hitchLog) for (const k of Object.keys(both(h))) count[k] = (count[k] || 0) + 1;

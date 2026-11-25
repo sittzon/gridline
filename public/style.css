@@ -63,13 +63,16 @@ kbd.pad.face { border-radius: 50%; min-width: 1.75em; height: 1.75em; padding: 0
 #menu .brand .logo b::before { content: ""; position: absolute; left: -4vw; right: -1vw; top: 52%; height: 2px; background: var(--accent); opacity: .5; }
 #menu .brand .tag { margin-top: 20px; color: var(--dim); letter-spacing: .42em; font-size: 13px; }
 #mapLine { margin-top: 10px; font: 12px/1.6 var(--mono); color: var(--faint); letter-spacing: .06em; }
-#menu .panel { width: min(360px, 90vw); display: flex; flex-direction: column; gap: 14px; max-height: 92vh; overflow: auto; }
+#menu .panel { width: min(360px, 90vw); display: flex; flex-direction: column; gap: 14px; max-height: 92vh; overflow-x: hidden; overflow-y: auto; touch-action: pan-y; overscroll-behavior-x: none; }
+/* a list scrolls one way only: Safari sizes a select to its longest option and won't let it shrink in a flex column,
+   which pushed the open settings wider than the panel and let it pan sideways on an iPhone */
+#menu .panel > *, #settings label, #settings select, .benchRow > * { min-width: 0; max-width: 100%; }
 #menu label, #settings label { display: flex; flex-direction: column; gap: 6px; font-size: 11px; letter-spacing: .16em; color: var(--dim); text-transform: uppercase; }
 #menu label.row, #settings label.row { flex-direction: row; align-items: center; text-transform: none; letter-spacing: .04em; font-size: 13px; }
 #menu input[type=text], #menu input:not([type]), #settings select { background: rgba(0, 0, 0, .35); color: var(--fg); border: 1px solid var(--line); padding: 11px 12px; font: inherit; font-size: 18px; letter-spacing: .04em; border-radius: 2px; outline: none; }
 #menu input:focus, #settings select:focus { border-color: var(--accent); }
 #settings input[type=range] { accent-color: var(--accent); }
-#settings { text-align: left; border-top: 1px solid var(--line); padding-top: 10px; }
+#settings { text-align: left; border-top: 1px solid var(--line); padding-top: 10px; flex-shrink: 0; }   /* (flex-shrink 0: unfolding, it grows the scrolling panel instead of being squeezed into it) */
 #settings > label + label { margin-top: 12px; }
 #settings .sect { margin-top: 16px; }
 #autoInfo { font-size: 12px; color: var(--dim); letter-spacing: .03em; line-height: 1.4; }   /* what Auto chose: "60 fps · 1412×653 · limited by the CPU" */
@@ -218,7 +221,7 @@ body.chatting #gl { filter: brightness(.88); }
 #pause .tabs { display: flex; border-bottom: 1px solid var(--line); }
 #pause .tabs button { flex: 1; background: none; border: 0; border-bottom: 2px solid transparent; color: var(--dim); padding: 8px; font-size: 12px; letter-spacing: .24em; text-transform: uppercase; }
 #pause .tabs button.on { color: var(--fg); border-bottom-color: var(--accent); }
-#pause .tab { overflow: auto; max-height: 52vh; text-align: left; }
+#pause .tab { overflow-x: hidden; overflow-y: auto; touch-action: pan-y; overscroll-behavior-x: none; max-height: 52vh; text-align: left; }   /* (vertical only, as #menu .panel) */
 #controlsSheet .grp { margin-bottom: 4px; }
 #controlsSheet .row { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 4px 0; font-size: 13px; border-bottom: 1px solid rgba(233, 236, 228, .06); }
 #controlsSheet .row span:first-child { color: var(--dim); }
@@ -296,7 +299,7 @@ body.chatting #gl { filter: brightness(.88); }
 #fatal p { margin: 0; line-height: 1.5; }
 /* the benchmark (Settings > Benchmark): a small corner box while it runs (over as little of the view as it can), the results in the middle after */
 .benchRow { display: flex; gap: 8px; }
-.benchRow select { flex: 1; }
+.benchRow select { flex: 1; width: 0; }   /* (width 0: the flex share sets it, not the longest option) */
 #benchBox { position: fixed; inset: 0; display: grid; place-items: center; background: rgba(5, 7, 6, .82); z-index: 19; }
 #benchBox .panel { width: min(560px, 94vw); max-height: 90vh; overflow: auto; display: flex; flex-direction: column; gap: 12px; }
 #benchBox h2 { margin: 0; letter-spacing: .38em; font-size: 18px; font-weight: 700; }

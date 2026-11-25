@@ -321,8 +321,29 @@ const settingsEl = $('#settings');
 function placeSettings(inPause) {
   const host = inPause ? $('#pauseSettings') : $('#menu .panel');
   if (settingsEl.parentElement !== host) { if (inPause) host.appendChild(settingsEl); else host.insertBefore(settingsEl, $('#install')); }
-  if (inPause) settingsEl.open = true;
+  if (inPause) { settingsEl._anim?.cancel(); settingsEl._target = undefined; settingsEl.open = true; }
 }
+// The title's settings unfold and fold quickly instead of jumping (the summary's click, the pad's Y): the panel's
+// height eased from what it is now to the open or folded height, ~180 ms. With reduced motion asked for (Windows
+// reports it whenever "Animation effects" is off) it still slides, shorter and without the ease: a list growing in
+// place moves nothing across the screen. A toggle during one turns it round from where it is.
+const SETTINGS_MS = 180, reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
+function toggleSettings(open = !(settingsEl._target ?? settingsEl.open)) {
+  const d = settingsEl;
+  if (!d.animate) { d.open = open; return; }
+  const from = d.getBoundingClientRect().height;   // (mid-fold, too)
+  d._anim?.cancel();
+  d._target = open;
+  if (open) d.open = true;
+  const cs = getComputedStyle(d), edge = ['paddingTop', 'paddingBottom', 'borderTopWidth', 'borderBottomWidth'].reduce((a, k) => a + parseFloat(cs[k]), 0);
+  const to = open ? d.getBoundingClientRect().height : d.querySelector('summary').getBoundingClientRect().height + edge;
+  d.style.overflow = 'hidden';
+  const calm = reduceMotion.matches;
+  const anim = d._anim = d.animate([{ height: `${from}px` }, { height: `${to}px` }], { duration: calm ? 120 : SETTINGS_MS, easing: calm ? 'linear' : 'cubic-bezier(.2, .7, .2, 1)' });
+  const end = () => { if (d._anim !== anim) return; d._anim = null; d._target = undefined; d.style.overflow = ''; if (!open) d.open = false; };
+  anim.onfinish = end; anim.oncancel = () => { if (d._anim === anim) { d._anim = null; d.style.overflow = ''; } };
+}
+settingsEl.querySelector('summary').addEventListener('click', (e) => { e.preventDefault(); toggleSettings(); });
 // What each control saves when the player changes it. Nothing is saved unless changed, so a saved value is a choice
 // (and a new default reaches everyone who never made one).
 const SAVE = {
@@ -2540,6 +2561,27 @@ const frameNotes = { cur: new Map(), prev: new Map(), parts: 0, reallocs: 0 };
 function note(k, n = 1) { frameNotes.cur.set(k, (frameNotes.cur.get(k) || 0) + n); }
 const EVENT_NAME = Object.fromEntries(Object.entries(E).map(([k, v]) => [v, k.toLowerCase()]));
 Program.onFirstUse = (p) => note('first use: ' + (p.name || 'program'));
+// The GPU's time for a whole frame, where the browser has no GPU timer (Safari, iPhones): a few frames each drawn four
+// times back to back and waited for once (the benchmark's method, bench.js), the time divided. Never in live play:
+// only on the title's view of the battle, the deploy screen or the pause menu, where a short stall costs nothing (the
+// four-fold frames take ~half a second). Resolves { ms, cpu, frames, size, preset, mode } (medians), or null.
+function gpuProbe({ frames = 6, warm = 2, repeat = 4, timeout = 4000 } = {}) {
+  const live = G.inGame && G.alive && !G.menuOpen;
+  if (!renderer || live || G.benchHook || G.benching || G.mapOpen || document.hidden || (!G.inGame && !G.spectating)) return Promise.resolve(null);   // (the title's offline scenery draws no hook)
+  const mode = !G.inGame ? 'title' : G.menuOpen ? 'menu' : 'deploy';
+  return new Promise((resolve) => {
+    const ms = [], cpu = [];
+    let i = -warm;
+    const done = (r) => { clearTimeout(guard); if (G.benchHook === hook) G.benchHook = null; renderer.benchSync = false; renderer.benchRepeat = 1; resolve(r); };
+    const med = (a) => { const s = [...a].sort((x, y) => x - y); return Math.round(s[s.length >> 1] * 100) / 100; };
+    const hook = (t) => {
+      if (i >= 0) { ms.push(t); cpu.push(renderer.benchCpuMs); }
+      if (++i >= frames) done({ ms: med(ms), cpu: med(cpu), frames: ms.length, repeat, size: `${renderer.w}x${renderer.h}`, preset: renderer.viewPreset || renderer.stepPreset || renderer.qualityName, relief: renderer.relief || 0, mode });   // (preset: the one drawn - the title's and the deploy map's are lighter)
+    };
+    const guard = setTimeout(() => done(null), timeout);   // (the title's own scenery draws no hook: nothing to time)
+    renderer.benchSync = true; renderer.benchRepeat = repeat; G.benchHook = hook;
+  });
+}
 // each frame's own work (the callback from start to end) and how late it started after the frame's timestamp, for
 // telemetry: beside the interval between frames they say whether a slow frame is this page's work or a wait on the
 // browser and the GPU
@@ -2579,7 +2621,7 @@ function frameBody(now) {
     if (G.menuOpen) padMenu.update($('#pause .panel'), $('#resume'));
     else if (!G.inGame && !$('#menu').hidden) {   // the title: Menu / Options deploys, Y opens or folds the settings
       if (input.consume('KeyP') && !$('#play').disabled) $('#play').click();
-      if (input.consume('PadY')) { const d = $('#settings'); d.open = !d.open; padMenu.setFocus(d.querySelector('summary')); }
+      if (input.consume('PadY')) { toggleSettings(); padMenu.setFocus(settingsEl.querySelector('summary')); }
       padMenu.update($('#menu .panel'), $('#play'));
     }
     else padMenu.update(null);
@@ -3002,6 +3044,8 @@ function frameBody(now) {
   const repeat = G.benchHook ? Math.max(1, renderer.benchRepeat | 0) : 1;
   for (let r = 0; r < repeat; r++) { renderer.benchHold = r < repeat - 1; renderer.render(frameArgs); }
   renderer.benchHold = false;
+  // shaders not yet drawn with, drawn once off live play (renderer.prewarm), so play never meets one for the first time
+  if (!(G.inGame && G.alive && !G.menuOpen) && !G.benchHook && !G.benching) renderer.prewarm();   // (cheap once all are warm: programs made later, the soldiers', join the list)
   pm('render');
   if (!G.firstFrame) { G.firstFrame = true; boot('first frame rendered'); }
   if (G.mapImageDue) { G.mapImageDue = false; note('map image'); setTimeout(() => hud.buildMapImage(map), 0); }
@@ -4373,6 +4417,7 @@ var telemetry = telemetryWanted() ? startTelemetry({
   mode: () => (G.benching || G.benchHook ? 'bench' : G.inGame ? (G.alive ? 'play' : 'deploy') : 'title'),
   rebuilds: () => { const r = G.rebuilds; G.rebuilds = {}; return r; },
   notes: () => ({ now: Object.fromEntries(frameNotes.cur), before: Object.fromEntries(frameNotes.prev) }),
+  gpuProbe,
   net: () => ({ state: net.state, rtt: Math.round(net.rtt), jitter: Math.round(net.jitter || 0), interpMs: Math.round(net.interpDelay() * DT * 1000), level: map?.level ?? null }),
 }, /[?&]telemetry=fast\b/.test(location.search) ? { every: 6, sendEvery: 12 } : undefined) : null;   // (fast: to try it out)
 
@@ -4533,6 +4578,8 @@ $('#benchRun').addEventListener('click', () => runBenchSuite($('#benchKind').val
 $('#benchClose').addEventListener('click', () => benchAbort?.abort());
 
 window.BF = { get governor() { return gov; },
+  // BF.gpuProbe(): the GPU's time for a whole frame (telemetry's probe, where there's no GPU timer); not in live play
+  gpuProbe: (opts) => gpuProbe(opts),
   // BF.telemetry: what this device sends the server (telemetry.js); .status(), .flush(), .off()
   telemetry: { status: () => telemetry?.status() ?? { on: false }, flush: () => telemetry?.flush(), off() { try { localStorage.setItem('gl.telemetry', '0'); } catch { /* blocked */ } return telemetry ? telemetry.stop('turned off on this device') : 'telemetry off'; } }, get extras() { return extras; }, cpu(level) { if (level !== undefined) cpu.set(level); return cpu.level; }, reloadKeys: RELOAD_KEYS, boot: bootLog, prof: profile, shaderTimes: timePrograms, get quality() { return autoSummary(); },
   // BF.env({ time: 12, rain: 0, cloud: 0.2 }): draw that time and weather over the server's (dev; BF.env() hands it back)
