@@ -24,7 +24,9 @@ for (const f of readdirSync(dir).filter((f) => f.endsWith('.jsonl') && f.slice(0
 
 export function deviceName(d) {
   const ua = d.ua || '';
-  const os = /iPhone OS ([\d_]+)/.exec(ua)?.[1] ? `iOS ${/iPhone OS ([\d_]+)/.exec(ua)[1].replace(/_/g, '.')}`
+  // Safari 26 on froze the OS version in the user agent (iPhone OS 18_7 on every later iOS): its own Version is the iOS one then
+  const safariV = Number(/Version\/(\d+)/.exec(ua)?.[1] || 0);
+  const os = /iPhone OS ([\d_]+)/.exec(ua)?.[1] ? (safariV >= 26 ? `iOS ${safariV}` : `iOS ${/iPhone OS ([\d_]+)/.exec(ua)[1].replace(/_/g, '.')}`)
     : /iPad|Macintosh/.test(ua) && d.touch > 1 ? `iPadOS ${/Version\/([\d.]+)/.exec(ua)?.[1] ?? ''}`.trim()
     : /Android ([\d.]+)/.exec(ua) ? `Android ${/Android ([\d.]+)/.exec(ua)[1]}` : /Mac OS X/.test(ua) ? 'macOS' : /Windows/.test(ua) ? 'Windows' : /Linux/.test(ua) ? 'Linux' : '?';
   const kind = /iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) || (/Macintosh/.test(ua) && d.touch > 1) ? 'iPad' : d.cls || '';
@@ -36,6 +38,8 @@ export function deviceName(d) {
 const inPlay = (s) => (s.mode ? s.mode === 'play' || s.mode === 'deploy' : s.inGame);
 const median = (a) => { if (!a.length) return null; const s = [...a].sort((x, y) => x - y); return s[s.length >> 1]; };
 const mode = (a) => { const m = new Map(); for (const v of a) m.set(v, (m.get(v) || 0) + 1); return [...m].sort((x, y) => y[1] - x[1])[0]?.[0] ?? null; };
+// how a pass is drawn, not passes (public/js/bench.js SUB_TESTS): kept out of pass lists
+const SUB = ['terrainShade', 'staticShade', 'charsShade', 'charsLow', 'charsCull', 'bonesOnce'];
 const r1 = (v) => (v === null || v === undefined ? '-' : Math.round(v * 10) / 10);
 
 const groups = new Map();
@@ -75,6 +79,8 @@ const summary = [...groups.values()].map((g) => {
     cpuMs: median(play.map((s) => s.cpuMs)), cpuTop: top(cpu, 6), renderTop: topR(cpu, 6), gpuTop: top(gpu, 6),
     heapMB: median(play.map((s) => s.heapMB).filter((v) => v != null)), longTasksPerMin: mins ? play.reduce((a, s) => a + (s.longTasks || 0), 0) / mins : null,
     quality: [...quality].sort((a, b) => b[1] - a[1]).slice(0, 3), why: mode(play.map((s) => s.gov?.why).filter(Boolean)),
+    // the worst frame's static rebuild, part by part (renderer.updateStatic's marks), median over the windows that had one
+    rebuild: Object.fromEntries(['static.extra', 'static.patch', 'static.boxes', 'static.cells', 'static.upload', 'static.props', 'static.update'].map((k) => [k, median(play.map((s) => s.cpuWorst?.[k]).filter((v) => v != null))]).filter(([, v]) => v != null)),
     benches: g.benches,
     events: Object.entries(g.events.reduce((a, e) => ({ ...a, [e.kind]: (a[e.kind] || 0) + 1 }), {})),
   };
@@ -82,10 +88,25 @@ const summary = [...groups.values()].map((g) => {
 
 // a benchmark's results (the title's Benchmark button, or BF.bench / benchSteps / report from the console)
 function printBench(b) {
-  console.log(`  benchmark    ${b.at?.slice(0, 16).replace('T', ' ')} · ${b.source}${b.kind ? ` ${b.kind}` : ''} · ${b.where ?? ''} ${b.level ?? ''} · ${b.quality ?? ''}`);
+  console.log(`  benchmark    ${b.at?.slice(0, 16).replace('T', ' ')} · ${b.source}${b.kind ? ` ${b.kind}` : ''}${b.repeat > 1 ? ` · back to back ×${b.repeat}` : ' · one frame at a time'}${b.frozen ? ' · battle frozen' : ''}${b.secs ? ` · took ${Math.round(b.secs / 6) / 10} min` : ''} · ${b.where ?? ''} ${b.level ?? ''} · ${b.quality ?? ''}`);
   const views = b.views || [], sizes = [...new Set(views.map((v) => v.size))];
-  for (const z of sizes) console.log(`    ${z.padEnd(10)} ${views.filter((v) => v.size === z).map((v) => `${v.view} ${v.frame} ms${Object.keys(v.cost || {}).length ? ` (${Object.entries(v.cost).sort((x, y) => y[1] - x[1]).slice(0, 3).map(([k, ms]) => `${k} ${ms}`).join(', ')})` : ''}`).join('  ')}`);
+  for (const z of sizes) console.log(`    ${z.padEnd(10)} ${views.filter((v) => v.size === z).map((v) => `${v.view} ${v.frame} ms${Object.keys(v.cost || {}).length ? ` (${Object.entries(v.cost).filter(([k]) => !SUB.includes(k)).sort((x, y) => y[1] - x[1]).slice(0, 3).map(([k, ms]) => `${k} ${ms}`).join(', ')})` : ''}`).join('  ')}`);
+  if (views.some((v) => v.split)) console.log(`    split      ${views.filter((v) => v.split).map((v) => `${v.view}${sizes.length > 1 ? `@${v.size}` : ''}: terrain ${v.split.terrain?.geometry ?? '-'} tri + ${v.split.terrain?.shading ?? '-'} px, buildings ${v.split.static?.geometry ?? '-'} tri + ${v.split.static?.shading ?? '-'} px`).join('  ')}   (ms)`);
+  const costSizes = sizes.filter((z) => views.some((v) => v.size === z && Object.keys(v.cost || {}).length));
+  if (costSizes.length > 1) {   // each pass's mean cost at each size: what barely shrinks is fixed work
+    const names = [...new Set(views.flatMap((v) => Object.keys(v.cost || {})))].filter((k) => !SUB.includes(k));
+    const mean = (z, k) => { const c = views.filter((v) => v.size === z && v.cost?.[k] !== undefined).map((v) => v.cost[k]); return c.length ? c.reduce((a, b) => a + b, 0) / c.length : 0; };
+    console.log(`    by size    ${names.sort((a, b) => mean(costSizes[0], b) - mean(costSizes[0], a)).map((k) => `${k} ${costSizes.map((z) => r1(mean(z, k))).join('/')}`).join('  ')}   (ms, mean over views at ${costSizes.join(' / ')})`);
+  }
+  if (views.some((v) => v.floor)) {   // every pass off (mean over the views), and the shadow map / cloud dome alone on top
+    const m = (z, k) => { const f = views.filter((v) => v.size === z && v.floor).map((v) => v.floor[k]); return f.length ? r1(f.reduce((a, c) => a + c, 0) / f.length) : '-'; };
+    console.log(`    floor      ${sizes.map((z) => `${z}: nothing ${m(z, 'all')} ms, +shadow ${m(z, 'shadow')}, +clouds ${m(z, 'clouds')}`).join('  ·  ')}`);
+  }
+  if (views.some((v) => v.moving !== undefined)) console.log(`    moving     ${views.filter((v) => v.moving !== undefined).map((v) => `${v.view}@${v.size} +${v.moving}`).join('  ')}   (ms a moving camera adds: static cull + uploads every frame)`);
+  if (views.some((v) => v.soldiers)) console.log(`    soldiers   ${views.filter((v) => v.soldiers).map((v) => `${v.view}@${v.size}: pass ${v.soldiers.pass ?? '-'}, no shading -${v.soldiers.charsShade ?? '-'}, lowest LOD -${v.soldiers.charsLow ?? '-'}, culled -${v.soldiers.charsCull ?? '-'}, bones kept -${v.soldiers.bonesOnce ?? '-'}`).join('  ')}   (ms saved)`);
   if (b.steps?.rows) console.log(`    steps      ${b.steps.rows.map((r) => `${r.step}:${r.frame}`).join(' ')}${b.steps.flat?.length ? ` · no cheaper than the one above: ${b.steps.flat.join(', ')}` : ''}`);
+  if (b.steps?.rows?.some((r) => r.fit !== undefined)) console.log(`    fitted     ${b.steps.rows.map((r) => `${r.step}:${r.fit ?? '-'}`).join(' ')}   (targets at the step's own size; above: at ${b.steps.rows[0].alloc})`);
+  for (const [view, st] of Object.entries(b.stepsBy || {}).slice(1)) console.log(`    ${('steps ' + view).padEnd(10)} ${st.rows.map((r) => `${r.step}:${r.frame}`).join(' ')}${st.rows.some((r) => r.fit !== undefined) ? `   fitted ${st.rows.map((r) => `${r.step}:${r.fit ?? '-'}`).join(' ')}` : ''}`);
   if (b.report?.high1080) console.log(`    report     ${Object.entries(b.report.high1080).map(([k, r]) => `${k} ${r.frame} ms`).join('  ')}`);
 }
 
@@ -102,6 +123,7 @@ for (const d of summary) {
   if (d.renderTop.length) console.log(`  render CPU   ${d.renderTop.map(([k, v]) => `${k.slice(2)} ${r1(v)}`).join('  ')}`);
   if (d.gpuTop.length) console.log(`  GPU passes   ${d.gpuTop.map(([k, v]) => `${k} ${r1(v)}`).join('  ')}`);
   console.log(`  Auto chose   ${d.quality.map(([q, n]) => `${q} (${n})`).join(' · ')}${d.why ? ` · limited by ${d.why}` : ''}`);
+  if (Object.keys(d.rebuild).length) console.log(`  rebuild      worst frame's static rebuild: ${Object.entries(d.rebuild).map(([k, v]) => `${k.slice(7)} ${r1(v)}`).join('  ')} ms (median of windows)`);
   if (d.events.length) console.log(`  events       ${d.events.map(([k, n]) => `${k} ×${n}`).join('  ')}`);
   for (const b of d.benches) printBench(b);
   console.log('');

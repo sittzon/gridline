@@ -35,6 +35,15 @@
 // costs).
 export const BENCH_PASSES = ['shadow', 'terrain', 'static', 'props', 'dynamic', 'chars', 'foliage', 'grass', 'clouds', 'sky', 'water', 'particles', 'rain', 'post', 'composite2'];
 
+// Tests of how a pass is drawn rather than passes (cost = what the change saves): terrainShade / staticShade (the same
+// triangles, a trivial shader), and for the soldiers charsShade (skinned the same, not shaded), charsLow (all at the
+// lowest LOD), charsCull (back faces culled) and bonesOnce (the bone texture not uploaded again). Kept apart from the
+// passes in sums and lists (row.split, row.soldiers).
+export const SUB_TESTS = ['terrainShade', 'staticShade', 'charsShade', 'charsLow', 'charsCull', 'bonesOnce'];
+export const SOLDIER_TESTS = ['charsShade', 'charsLow', 'charsCull', 'bonesOnce'];
+// 'recull' (row.moving): the buildings, sandbags and props culled and uploaded again every frame, as when the camera
+// moves; a frozen benchmark camera otherwise keeps them as they were, so play paid for something the frames here didn't
+
 export function benchViews(map) {
   const ground = (x, z) => Math.max(map.heightAt(x, z), 0);
   const aim = (pos, tx, ty, tz) => { const dx = tx - pos[0], dy = ty - pos[1], dz = tz - pos[2]; return { pos, yaw: Math.atan2(-dx, -dz), pitch: Math.atan2(dy, Math.hypot(dx, dz)) }; };
@@ -76,11 +85,25 @@ export function benchViews(map) {
   return views;
 }
 
+// Back to back (opts.repeat, the title's Benchmark): each sample is the same frame drawn `repeat` times in a row and
+// waited for once, the time divided by it. Waiting for every frame leaves the GPU idle between them, and a phone's
+// GPU clocks down when it idles: on an iPhone that made a frame after a nearly empty one 12-20 ms dearer and the
+// per-pass costs add up to twice the frame. Play doesn't wait, so this is nearer what it gets. Under a configuration
+// round-robin the switch between configurations still comes between samples, never inside one.
+
 // trimmed mean (the middle 80%): steady against hitches, fair to work done every other frame
 const mean80 = (a) => { if (!a.length) return 0; const s = [...a].sort((x, y) => x - y), k = Math.floor(s.length * 0.1), m = s.slice(k, s.length - k); return m.reduce((x, y) => x + y, 0) / m.length; };
 const r2 = (v) => Math.round(v * 100) / 100;
 
+// The floor (BF.bench({ floor: true }), the full Benchmark): a frame with every pass switched off - what is left is
+// the frame's own setup, clears, the composite to the canvas, the JS side and the browser handing the frame to the GPU
+// (on Safari, WebKit's GPU process translating it to Metal) and the wait for it - then each fixed-size pass alone on top
+// of that: the shadow map and the cloud dome don't get cheaper at a smaller render size.
+const FLOOR_OFF = Object.fromEntries([...BENCH_PASSES.filter((p) => p !== 'composite2'), 'viewmodel', 'grassNear', 'lights'].map((p) => [p, true]));
+export const FLOOR_CONFIGS = { all: FLOOR_OFF, shadow: { ...FLOOR_OFF, shadow: false }, clouds: { ...FLOOR_OFF, clouds: false } };
+
 export async function runBench({ G, map, renderer, done }, opts = {}) {
+  if (G.benchHook) throw new Error('a benchmark is already running');
   const sizes = opts.sizes || [[1920, 1080], [960, 540]], frames = opts.frames || 40, warm = opts.warm || 15;
   const passes = opts.passes || BENCH_PASSES;
   const all = benchViews(map), views = opts.views ? all.filter((v) => opts.views.includes(v.name)) : all;
@@ -100,28 +123,55 @@ export async function runBench({ G, map, renderer, done }, opts = {}) {
       if (last === 0) counts = { draws: renderer.stats.draws, tris: renderer.stats.tris };   // as drawn with everything on
       const k = i >= 0 ? i % n : 0;
       last = i >= 0 ? k : null;
-      renderer.skip = k < configs.length && configs[k] ? { [configs[k]]: true } : {};
+      const c = k < configs.length ? configs[k] : null;
+      renderer.skip = !c ? {} : typeof c === 'string' ? { [c]: true } : c;   // (a config: one pass's name, or a whole skip set)
       if (++i >= n * frames) { G.benchHook = null; renderer.skip = {}; resolve({ t: samples.map((x) => mean80(x)), cpu: mean80(cpu) }); }
     };
   });
   let counts = { draws: 0, tris: 0 };
   const rows = [];
-  renderer.benchSync = true; renderer.skip = {};
+  renderer.benchSync = true; renderer.skip = {}; renderer.benchRepeat = opts.repeat || 1;
+  const frozeWas = G.benchFreeze; G.benchFreeze = opts.freeze ?? true;   // the battle held still (main.js): every configuration sees one scene
   try {
     for (const [si, [w, h]] of sizes.entries()) {
       renderer.benchSize = [w, h];
       for (const v of views) {
         BF.camOverride = v.cam;
-        const configs = si === 0 ? [null, ...passes] : [null];
+        opts.start?.({ view: v.name, size: `${w}x${h}` });   // (progress reports a view once it's done: start names the one on screen)
+        const timed = si === 0 || opts.allSizes;   // (allSizes: each pass's cost at every size: what doesn't shrink with it is fixed)
+        const configs = timed ? [null, ...passes] : [null];
         const { t, cpu } = await measure(configs);
         const row = { view: v.name, size: `${w}x${h}`, frame: r2(t[0]), cpu: r2(cpu), draws: counts.draws, ktris: Math.round(counts.tris / 1000), cost: {} };
-        passes.forEach((p, k) => { if (si === 0) { if (p === 'composite2') row.cost.composite = r2(t[k + 1] - t[0]); else row.cost[p] = r2(t[0] - t[k + 1]); } });
+        passes.forEach((p, k) => {
+          if (!timed) return;
+          if (p === 'composite2') row.cost.composite = r2(t[k + 1] - t[0]);
+          else if (p === 'recull') row.moving = r2(t[k + 1] - t[0]);   // what a moving camera adds: the static cull and its uploads every frame
+          else row.cost[p] = r2(t[0] - t[k + 1]);
+        });
+        // geometry vs shading (the full Benchmark): 'terrainShade' / 'staticShade' draw the same triangles with a trivial
+        // shader, so their cost is the pixel shading and the rest of the pass's cost is the triangles themselves (for
+        // the buildings that rest includes the depth pre-pass and sandbags, which the trivial draw leaves out)
+        if (timed) for (const [p, sh] of [['terrain', 'terrainShade'], ['static', 'staticShade']]) {
+          if (row.cost[p] !== undefined && row.cost[sh] !== undefined) (row.split ||= {})[p] = { shading: row.cost[sh], geometry: r2(row.cost[p] - row.cost[sh]) };
+        }
+        if (timed && SOLDIER_TESTS.some((k) => row.cost[k] !== undefined)) {   // the soldiers: what each change saves of their pass
+          row.soldiers = { pass: row.cost.chars ?? null, ...Object.fromEntries(SOLDIER_TESTS.filter((k) => row.cost[k] !== undefined).map((k) => [k, row.cost[k]])) };
+        }
+        if (opts.floor) {   // the frame with (nearly) nothing drawn, and what a fixed-size pass adds on top of it
+          // Each in a block of its own, after the round-robin: interleaved, the full frame right after a nearly empty
+          // one came out 12-20 ms dearer on an iPhone (its GPU clocking down over the empty frame, or work held back
+          // catching up), which inflated every pass's cost.
+          const f = [];
+          for (const [k, c] of Object.entries(FLOOR_CONFIGS)) f.push([k, (await measure([c])).t[0]]);
+          const all = f[0][1];
+          row.floor = { all: r2(all), ...Object.fromEntries(f.slice(1).map(([k, ms]) => [k, r2(ms - all)])) };
+        }
         rows.push(row);
         opts.progress?.(row);
       }
     }
   } finally {
-    G.benchHook = null; BF.camOverride = saved.cam; renderer.benchSize = saved.size; renderer.benchSync = false; renderer.skip = {};
+    G.benchHook = null; BF.camOverride = saved.cam; renderer.benchSize = saved.size; renderer.benchSync = false; renderer.skip = {}; renderer.benchRepeat = 1; G.benchFreeze = frozeWas;
     done?.();
   }
   const [w0, h0] = sizes[0];
@@ -135,26 +185,33 @@ export async function runBench({ G, map, renderer, done }, opts = {}) {
 // device's own render size for it, not a fixed one - and times frames as above, from one view. A step that costs as
 // much as the one above it (or more) buys nothing for what it takes away: those are listed, with the steps sorted by
 // measured cost (stably, so equal ones keep their order), which is the order this device would want. Steps that
-// reallocate are given their warm-up frames like any other.
+// reallocate are given their warm-up frames like any other. opts.fit times each step a second time with the targets
+// allocated at its own size (row.fit), beside the usual allocation at the top step's size (row.frame).
 export async function runStepBench({ G, map, renderer, steps, apply, done }, opts = {}) {
+  if (G.benchHook) throw new Error('a benchmark is already running');
   const frames = opts.frames || 30, warm = opts.warm || 20;
   if (!G.inGame && !opts.title) throw new Error('deploy first: the benchmark renders the in-game view');   // (title: the title screen's live view, run from its Benchmark button)
   const BF = window.BF, saved = { cam: BF.camOverride }, all = benchViews(map), view = all.find((v) => v.name === (opts.view || 'town')) || all[0];
   const time = () => new Promise((resolve, reject) => { const t = []; let i = -warm; G.benchHook = (ms) => { if (opts.signal?.aborted) { G.benchHook = null; return reject(new Error('cancelled')); } if (i++ >= 0) t.push(ms); if (t.length >= frames) { G.benchHook = null; resolve(mean80(t)); } }; });
   const rows = [];
-  renderer.benchSync = true; BF.camOverride = view.cam;
+  renderer.benchSync = true; BF.camOverride = view.cam; renderer.benchRepeat = opts.repeat || 1;
+  const frozeWas = G.benchFreeze; G.benchFreeze = opts.freeze ?? true;
   try {
     for (const [i, st] of steps.entries()) {
+      opts.start?.({ step: i, def: st.join(' ') });
       apply(st);
-      const ms = await time();
-      rows.push({ step: i, def: st.join(' '), size: `${renderer.w}x${renderer.h}`, frame: r2(ms) });
-      opts.progress?.(rows.at(-1));
+      const ms = await time(), row = { step: i, def: st.join(' '), size: `${renderer.w}x${renderer.h}`, alloc: `${renderer.W}x${renderer.H}`, frame: r2(ms) };
+      // fit: the same step again with the targets and canvas allocated at its own size, not the top step's (what
+      // rendering into a corner of bigger targets costs: on a tiled GPU every pass may load and store them whole)
+      if (opts.fit && (renderer.W !== renderer.w || renderer.H !== renderer.h)) { apply(st, true); row.fit = r2(await time()); row.fitAlloc = `${renderer.W}x${renderer.H}`; }
+      rows.push(row);
+      opts.progress?.(row);
     }
-  } finally { G.benchHook = null; BF.camOverride = saved.cam; renderer.benchSync = false; done?.(); }
+  } finally { G.benchHook = null; BF.camOverride = saved.cam; renderer.benchSync = false; renderer.benchRepeat = 1; G.benchFreeze = frozeWas; done?.(); }
   const flat = rows.filter((r, i) => i > 0 && r.frame >= rows[i - 1].frame * 0.98).map((r) => r.step);
   const order = [...rows].sort((a, b) => b.frame - a.frame || a.step - b.step).map((r) => r.step);
   console.log(`BF.benchSteps (${view.name}): frame ms per GPU step, best first; steps no cheaper than the one above: ${flat.join(', ') || 'none'}`);
-  console.table(Object.fromEntries(rows.map((r) => [r.step, { def: r.def, size: r.size, frame: r.frame }])));
+  console.table(Object.fromEntries(rows.map((r) => [r.step, { def: r.def, size: r.size, alloc: r.alloc, frame: r.frame, ...(r.fit !== undefined ? { fit: r.fit } : {}) }])));
   return { rows, flat, order };
 }
 
@@ -192,6 +249,7 @@ export function measureHere({ G, renderer, setEnv }, envs, passes, frames, warm)
 }
 
 export async function runReport({ G, renderer, gov, cpuLevel, profile, setEnv, step, done }, opts = {}) {
+  if (G.benchHook) throw new Error('a benchmark is already running');
   if (!G.inGame) throw new Error('deploy first: the report times the in-game view');
   const BF = window.BF, gl = renderer.gl, dbg = gl.getExtension('WEBGL_debug_renderer_info');
   const log = (s) => console.log(`BF.report: ${s}`);

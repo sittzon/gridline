@@ -517,30 +517,40 @@ export class Renderer {
     }
     this.setAniso();
     this.chars = { classes, nb: data.nb, rows: 64 };
-    this.boneTex = gl.createTexture();
-    gl.bindTexture(gl.TEXTURE_2D, this.boneTex);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, data.nb * 3, 64, 0, gl.RGBA, gl.FLOAT, null);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    // the skinning palettes: three textures used in turn, one per frame. Overwriting the one the GPU may still be
+    // drawing the last frame with made Safari (ANGLE/Metal) wait for that frame to finish: on an iPhone the full
+    // benchmark's 'bonesOnce' saved 5-8 ms a frame at 960x540, more than the soldiers' own pass cost
+    this.boneTexes = [0, 1, 2].map(() => {
+      const t = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, data.nb * 3, 64, 0, gl.RGBA, gl.FLOAT, null);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      return t;
+    });
+    this.boneI = 0; this.boneTex = this.boneTexes[0];   // boneTex: the one this frame's soldiers read
   }
 
   drawCharacters(fc, depth) {
     if (!this.chars || !fc || !fc.list.length) return;
-    const gl = this.gl, P = depth ? this.programs.skinD : this.programs.skin;
+    // BF.bench soldier tests, main pass only: charsShade (the shadow pass's shader: the same skinning, no shading),
+    // charsLow (every soldier at the lowest LOD), charsCull (back faces culled, as everything else is)
+    const sk = (!depth && this.skip) || {}, flat = !!sk.charsShade;
+    const gl = this.gl, P = depth || flat ? this.programs.skinD : this.programs.skin;
     P.use();
-    if (depth) P.m4('uViewProj', this.lightVP); else this.setCommon(P, this.viewProj);
+    if (depth) P.m4('uViewProj', this.lightVP); else if (flat) P.m4('uViewProj', this.viewProj); else this.setCommon(P, this.viewProj);
     gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D, this.boneTex); P.i('uBones', 6);
     P.i('uAlbedo', 7); P.i('uNormalMap', 8);
-    gl.disable(gl.CULL_FACE);
+    if (!sk.charsCull) gl.disable(gl.CULL_FACE);
     for (const c of fc.list) {
       if (!depth && !this.sphereVisible(c.x, c.y + 0.9, c.z, 1.4)) continue;
       const C = this.chars.classes[c.cls]; if (!C) continue;
-      const L = C.lods[Math.min(c.lod + (depth ? 1 : 0), C.lods.length - 1)];   // shadows from the next LOD down
+      const L = C.lods[sk.charsLow ? C.lods.length - 1 : Math.min(c.lod + (depth ? 1 : 0), C.lods.length - 1)];   // shadows from the next LOD down
       gl.activeTexture(gl.TEXTURE7); gl.bindTexture(gl.TEXTURE_2D, C.albedo);
       if (!depth) { gl.activeTexture(gl.TEXTURE8); gl.bindTexture(gl.TEXTURE_2D, C.normal); }
       const T = TEAM_KIT[c.team] || TEAM_KIT[0];
       P.i('uRow', c.row);
-      if (!depth) P.v3('uCloth', T.cloth).v3('uGear', T.gear).v3('uBand', T.band);
+      if (!depth && !flat) P.v3('uCloth', T.cloth).v3('uGear', T.gear).v3('uBand', T.band);
       gl.bindVertexArray(L.vao);
       gl.drawElements(gl.TRIANGLES, L.count, L.type, 0);
       this.stats.draws++; this.stats.tris += L.count / 3;
@@ -551,6 +561,7 @@ export class Renderer {
   uploadBones(fc) {
     if (!this.chars || !fc || (!fc.rows && !fc.vm)) return;
     const gl = this.gl;
+    this.boneI = (this.boneI + 1) % this.boneTexes.length; this.boneTex = this.boneTexes[this.boneI];   // the next in turn (see initCharacters)
     gl.bindTexture(gl.TEXTURE_2D, this.boneTex);
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, this.chars.nb * 3, fc.vm ? 64 : Math.min(64, fc.rows), gl.RGBA, gl.FLOAT, fc.palette);   // row 63: first-person arms
   }
@@ -1193,7 +1204,11 @@ export class Renderer {
   // in view, cullStaticShadow those under the shadow camera), sandbags, glass, props. Called on every change to what
   // stands (destruction, lamps): each box's instance is worked out once and kept (boxLooks), so a rebuild is copies,
   // the cell sort and the uploads.
-  updateStatic(visible, extra = []) {
+  // The full rebuild: every static box's instance (looks worked out once, boxLooks), the pieces drawn over them (extra,
+  // in groups: `groups` = how many items each of main.js's extra sources gave, in order), sorted into 32 m cells.
+  // It also notes where each box's and each group's instances landed (this.slots), so patchStatic can change only
+  // those after a destruction.
+  updateStatic(visible, extra = [], groups = null) {
     const map = this.map, S = BOX_STRIDE, bagsOn = this.q.bags !== 0;
     let L = this.boxLooks;
     const props = Object.keys(this.propSets).length;   // (until the prop meshes arrive, a container is drawn as a box)
@@ -1209,6 +1224,9 @@ export class Renderer {
     let nb = 0;
     const glass = this.glassData || (this.glassData = new Float32Array(this.glassSet.capacity * S));
     let ng = 0;
+    const NB = map.boxes.length, sl = this.slots && this.slots.box.length === NB ? this.slots : (this.slots = {
+      box: new Int32Array(NB), bagOff: new Int32Array(NB), bagLen: new Int32Array(NB), glass: new Int32Array(NB), propRef: new Uint8Array(NB) });
+    sl.box.fill(-1); sl.bagOff.fill(-1); sl.glass.fill(-1);   // (sl.box holds the input index until the sort, then the slot)
     for (const b of map.boxes) {
       if (!visible[b.id]) continue;
       let k = L.kind[b.id];
@@ -1216,24 +1234,96 @@ export class Renderer {
       if (k === 255) k = L.kind[b.id] = this.boxLook(b, L);
       if (k === 0) continue;
       const src = k === 3 ? null : L.inst, o = b.id * S;
-      if (k === 1) { for (let q = 0; q < S; q++) data[n * S + q] = src[o + q]; n++; }
-      else if (k === 2) { const bg = L.bags.get(b.id), c = Math.min(bg.length / S, this.staticBags.capacity - nb); bags.set(c < bg.length / S ? bg.subarray(0, c * S) : bg, nb * S); nb += c; }
-      else if (ng < this.glassSet.capacity) { for (let q = 0; q < S; q++) glass[ng * S + q] = L.inst[o + q]; ng++; }
+      if (k === 1) { for (let q = 0; q < S; q++) data[n * S + q] = src[o + q]; sl.box[b.id] = n; n++; }
+      else if (k === 2) { const bg = L.bags.get(b.id), c = Math.min(bg.length / S, this.staticBags.capacity - nb); bags.set(c < bg.length / S ? bg.subarray(0, c * S) : bg, nb * S); sl.bagOff[b.id] = nb; sl.bagLen[b.id] = c; nb += c; }
+      else if (ng < this.glassSet.capacity) { for (let q = 0; q < S; q++) glass[ng * S + q] = L.inst[o + q]; sl.glass[b.id] = ng; ng++; }
     }
+    this.stageMark?.('static.boxes');   // (main.js hands its profiler marks: the parts of a rebuild in BF.prof and telemetry)
     this.reserveInstances(this.staticBoxes, n + extra.length);
     this.reserveInstances(this.staticBoxesView, n + extra.length);
     this.reserveInstances(this.staticShadowView, n + extra.length);
+    const nBox = n;
     for (const e of extra) { data.set(e, n * S); n++; }
     // sort into 32 m cells so the frustum test (cullStatic) is per cell and each visible cell is one contiguous copy
     { if (!this.sortedBuf || this.sortedBuf.length < n * S) this.sortedBuf = new Float32Array(Math.ceil(n * 1.1) * S);   // (kept: sorted into, not made anew per rebuild)
-      const { sorted, cells } = buildCells(data, n, S, 32, this.sortedBuf);
+      if (!sl.perm || sl.perm.length < n) { sl.perm = new Int32Array(Math.ceil(n * 1.1)); sl.cellOf = new Int32Array(Math.ceil(n * 1.1)); }
+      const { sorted, cells } = buildCells(data, n, S, 32, this.sortedBuf, sl.perm);
       this.staticSorted = sorted; this.staticChunks = cells;
+      // where everything landed: each box's slot, each extra group's slots, and each slot's cell
+      for (let id = 0; id < NB; id++) if (sl.box[id] >= 0) sl.box[id] = sl.perm[sl.box[id]];
+      sl.src = null;
+      if (groups && groups.reduce((a, c) => a + c, 0) === extra.length) {
+        sl.src = []; let at = nBox;
+        for (const c of groups) { sl.src.push(sl.perm.slice(at, at + c)); at += c; }
+      }
+      cells.forEach((c, ci) => sl.cellOf.fill(ci, c.off, c.off + c.n));
+      sl.propRef.fill(0);
+      for (const p of map.props || []) { if (p.boxId >= 0) sl.propRef[p.boxId] = 1; if (p.support >= 0) sl.propRef[p.support] = 1; }
+      sl.L = L; sl.map = map; sl.n = n;
       if (!this.staticView || this.staticView.length < n * S) this.staticView = new Float32Array(Math.ceil(n * 1.1) * S); }
+    this.stageMark?.('static.cells');
     this.bagCount = nb; this.staticDirtyCull = true;   // uploaded per frame by cullStatic
     this.uploadInstances(this.staticBagsAll, bags, nb); this.shadowStaticDirty = true;
-    this.uploadInstances(this.glassSet, glass, ng);
+    this.uploadInstances(this.glassSet, glass, ng); this.glassCount = ng;
+    this.stageMark?.('static.upload');
     this.writeProps(visible);
+    this.stageMark?.('static.props');
     this.staticBoxes.count = n;   // (the full list isn't drawn: the views made from staticSorted are)
+  }
+  // After a destruction: only what changed, in place. `ids` are the boxes whose visibility changed, `srcs` the extra
+  // groups that were worked out again ({ g, items }). A box that went is flattened in its slot (its basis zeroed,
+  // its position kept: the vertex shader puts every corner on one point, so it draws nothing), one that came back is
+  // copied in from its look; a group's new items take its old slots, the rest flattened. Returns false - and the
+  // caller rebuilds in full - whenever that can't be done exactly: the looks or the map changed, a box with no slot
+  // came into view, a group grew, or a new item would poke out of its slot's cell (the cell's sphere is what the
+  // frustum test sees). Containers shoved by blasts move: the caller rebuilds in full for those (G.staticFull).
+  patchStatic(visible, ids, srcs) {
+    const map = this.map, S = BOX_STRIDE, L = this.boxLooks, sl = this.slots, sorted = this.staticSorted, cells = this.staticChunks;
+    if (!L || !sl || !sorted || sl.L !== L || sl.map !== map || L.map !== map || L.bagsOn !== (this.q.bags !== 0) || L.props !== Object.keys(this.propSets).length) return false;
+    if (srcs.length && !sl.src) return false;
+    const hide = (arr, s) => { const o = s * S; arr[o] = arr[o + 1] = arr[o + 2] = arr[o + 4] = arr[o + 5] = arr[o + 6] = arr[o + 8] = arr[o + 9] = arr[o + 10] = 0; };
+    // first, whether every group's new items fit their slots (nothing is changed before that's known)
+    for (const { g, items } of srcs) {
+      const slots = sl.src[g];
+      if (!slots || items.length > slots.length) return false;
+      for (let j = 0; j < items.length; j++) {
+        const a = items[j], c = cells[sl.cellOf[slots[j]]], x = a[12], y = a[13], z = a[14];
+        const r = 0.5 * Math.sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2] + a[4] * a[4] + a[5] * a[5] + a[6] * a[6] + a[8] * a[8] + a[9] * a[9] + a[10] * a[10]);
+        if (Math.hypot(x - c.c[0], y - c.c[1], z - c.c[2]) + r > c.r + 1e-3) return false;
+      }
+    }
+    for (const id of ids) {
+      const on = !!visible[id], k = L.kind[id];
+      if (k === 255) { if (on) return false; continue; }   // (never looked at: it wasn't in view at the last full rebuild)
+      if (k === 1) {
+        const s = sl.box[id];
+        if (s < 0) { if (on) return false; continue; }
+        if (on) sorted.set(L.inst.subarray(id * S, id * S + S), s * S); else hide(sorted, s);
+      } else if (k === 2) {
+        const off = sl.bagOff[id], len = sl.bagLen[id];
+        if (off < 0) { if (on) return false; continue; }
+        if (on) this.bagData.set(L.bags.get(id).subarray(0, len * S), off * S); else for (let q = 0; q < len; q++) hide(this.bagData, off + q);
+        this.bagsPatched = true;
+      } else if (k === 3) {
+        const g = sl.glass[id];
+        if (g < 0) { if (on) return false; continue; }
+        if (on) this.glassData.set(L.inst.subarray(id * S, id * S + S), g * S); else hide(this.glassData, g);
+        this.glassPatched = true;
+      }
+      if (sl.propRef[id]) this.propsPatched = true;
+    }
+    for (const { g, items } of srcs) {
+      const slots = sl.src[g];
+      for (let j = 0; j < slots.length; j++) { if (j < items.length) sorted.set(items[j], slots[j] * S); else hide(sorted, slots[j]); }
+    }
+    this.stageMark?.('static.patch');
+    this.staticDirtyCull = true; this.shadowStaticDirty = true;   // the views are copied from staticSorted again; the cached shadow map re-cast
+    if (this.bagsPatched) { this.uploadInstances(this.staticBagsAll, this.bagData, this.bagCount); this.bagsPatched = false; }
+    if (this.glassPatched) { this.uploadInstances(this.glassSet, this.glassData, this.glassCount); this.glassPatched = false; }
+    if (this.propsPatched) { this.writeProps(visible); this.propsPatched = false; }
+    else if (ids.length) this.updateIntact(visible);   // (a wall gone: its house's furniture shows from afar)
+    this.stageMark?.('static.props');
+    return true;
   }
   // A box's look, once: 0 drawn elsewhere (or not at all), 1 a box instance in L.inst, 2 sandbags (L.bags), 3 glass
   boxLook(b, L) {
@@ -1331,12 +1421,16 @@ export class Renderer {
       write(p.t, look.cols[Math.floor(h * look.cols.length)], look.mat);
       for (const [name, col, mat] of look.with || []) write(name, col, mat);
     }
-    // which houses stand whole: a ruin, or a house with a wall shot away, shows its rooms from anywhere
-    const bs = this.map.buildings || [], intact = this.bldIntact && this.bldIntact.length === bs.length ? this.bldIntact : (this.bldIntact = new Uint8Array(bs.length));
-    bs.forEach((b, i) => { intact[i] = b.cond !== 2 && !b.collapsed && (b.wallIds || []).every((id) => visible[id]) ? 1 : 0; });
+    this.updateIntact(visible);
     this.staticDirtyCull = true;   // uploaded per frame by cullStatic
     for (const set of Object.values(this.propSets)) this.uploadInstances(set.all, set.data, set.n);
     this.shadowStaticDirty = true;
+  }
+
+  // which houses stand whole: a ruin, or a house with a wall shot away, shows its rooms from anywhere
+  updateIntact(visible) {
+    const bs = this.map.buildings || [], intact = this.bldIntact && this.bldIntact.length === bs.length ? this.bldIntact : (this.bldIntact = new Uint8Array(bs.length));
+    bs.forEach((b, i) => { intact[i] = b.cond !== 2 && !b.collapsed && (b.wallIds || []).every((id) => visible[id]) ? 1 : 0; });
   }
 
   // Per-frame culling of the static instance lists (bags, props) for the main pass: kept only inside the view
@@ -1369,6 +1463,7 @@ export class Renderer {
   }
 
   cullStatic() {
+    if (this.skip?.recull) this.staticDirtyCull = true;   // BF.bench 'recull': culled and uploaded again every frame, as when the camera moves
     const cp = this.camPos, S = BOX_STRIDE, AROUND = 1.5;   // only what the view frustum sees (the cached shadow map has its own full lists)
     const moved = !this.cullAt || Math.hypot(cp[0] - this.cullAt[0], cp[1] - this.cullAt[1], cp[2] - this.cullAt[2]) > 0.75 ||
       Math.abs(this.view[2] - this.cullAt[3]) + Math.abs(this.view[6] - this.cullAt[4]) + Math.abs(this.view[10] - this.cullAt[5]) > 0.03;
@@ -2002,7 +2097,7 @@ export class Renderer {
     this.vmShapes.forEach((t, k) => { const b = f.vm.buckets[k]; if (b) this.uploadInstances(t, b.data, b.n); else t.count = 0; });
     this.flushSplats();
     if (f.benders) this.benders.set(f.benders);
-    this.uploadBones(f.chars);
+    if (!this.skip?.bonesOnce) this.uploadBones(f.chars);   // (BF.bench 'bonesOnce': the soldiers keep the bones already uploaded - what re-uploading them each frame costs)
 
     // ---- shadow pass ----
     this.pmark('shadow');
@@ -2370,7 +2465,7 @@ export class Renderer {
     // BF.bench(): wait for the whole frame. A pixel of the final image depends on every pass before it, so reading it
     // back can't return early (a readback of an unrelated 1x1 target can, on ANGLE/Metal: see syncProbe)
     if (this.benchSync) this.benchCpuMs = performance.now() - benchT0;   // the JS side: everything up to handing the frame over
-    if (this.benchSync) gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, this._benchPx ||= new Uint8Array(4));
+    if (this.benchSync && !this.benchHold) gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, this._benchPx ||= new Uint8Array(4));   // (benchHold: a back-to-back run waits once, after its last frame)
   }
 
   project(x, y, z, out) {

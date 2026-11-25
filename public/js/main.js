@@ -6,7 +6,7 @@ import { RELOAD_KEYS, ShapeWriter, writeSoldier, writeViewModel, vmMuzzle, soldi
 import { loadCharacters, Rig, animate, armIK, writePalette, bonePos, boneMat, WHEEL_GRIP } from './characters.js';
 import { Audio } from './audio.js';
 import { houseDetail } from './houses.js';
-import { runBench, runStepBench, runReport, runWatch } from './bench.js';
+import { runBench, runStepBench, runReport, runWatch, BENCH_PASSES, SUB_TESTS, SOLDIER_TESTS } from './bench.js';
 import { startTelemetry, telemetryWanted } from './telemetry.js';
 import { cssSize } from './layout.js';
 import { Input, CONTROLS } from './input.js';
@@ -145,7 +145,7 @@ async function streamDetail() {
     boot('meshes downloaded');
     await renderer.installMeshes(meshes);
     boot('meshes installed');
-    G.staticDirty = true;
+    G.staticDirty = true; G.staticFull = true;
   });
   try {
     const [, characters] = await Promise.all([gear, loadCharacters(undefined, detailFiles.chars).then((c) => { boot('characters downloaded'); return c; })]);
@@ -341,7 +341,7 @@ function applySettings(changed = null) {
   SAVE[changed]?.();
   audio.setVolume(settings.volume);
   if (renderer) renderer.titleLight = settings.gfx === 'auto';   // (the title's light view is Auto's; a preset picked by hand shows there as chosen)
-  if (renderer && renderer.qualityName !== settings.quality) { renderer.setQuality(settings.quality, !G.inGame); G.staticDirty = true; }   // static rebuild: sandbags are bags or boxes per preset
+  if (renderer && renderer.qualityName !== settings.quality) { renderer.setQuality(settings.quality, !G.inGame); G.staticDirty = true; G.staticFull = true; }   // static rebuild: sandbags are bags or boxes per preset
   if (gov && ['quality', 'fpsCap', 'resMode', 'prefer'].includes(changed)) { const P = gpuPolicy(); renderer.maxScale = Math.max(...P.steps.map((st) => st[0])); gov.setPolicy(P); }   // (and its step over whatever setQuality reset)
   else if (gov && changed) gov.apply(gov.state);
 }
@@ -406,7 +406,7 @@ const net = new Net({
       toppleTower(map, t, dir); if (landed) landTower(map, t);
       t.anim = { dir, t0: landed ? -1e9 : G.time };
     });
-    G.staticDirty = true;
+    G.staticDirty = true; G.staticFull = true;   // (the world as the welcome states it: rebuilt in full)
     G.pending.clear(); G.outbox.length = 0;
     G.seq = Math.max(G.seq, w.lastSeq);
     G.events.clear();
@@ -1191,6 +1191,7 @@ function shoveProp(id, x0, y0, z0) {
   const b = map.boxes[id], p = b.propObj;
   const from = p ? [p.x, p.y, p.z] : null;   // where it's drawn now (mid-slide, if it was already moving)
   map.moveBox(id, x0, y0, z0);
+  G.staticFull = true;   // (a box moved: the static instances are rebuilt in full, not patched)
   if (!p) return;
   const to = [p.x, p.y, p.z], dist = Math.hypot(to[0] - from[0], to[2] - from[2]);
   const prev = shoved.findIndex((sv) => sv.p === p); if (prev >= 0) shoved.splice(prev, 1);
@@ -1377,7 +1378,7 @@ function resetWorldState() {
   renderer.resetTrees();
   renderer.updateTerrain(null);
   fx.clearDebris();
-  G.staticDirty = true;
+  G.staticDirty = true; G.staticFull = true;
 }
 
 // file: the map the server built, as it sent it. Without one (the title screen's scenery while the server's offline)
@@ -1396,7 +1397,7 @@ function initWorld(level, file = null) {
   G.flags = map.flags.map(() => ({ owner: -1, cap: 0 }));
   try {
     if (renderer) renderer.setMap(map);
-    else { renderer = new Renderer(canvas, map, settings.quality, !G.inGame && settings.gfx === 'auto'); renderer.titleLight = settings.gfx === 'auto'; boot('renderer created (shaders compiled)'); requestAnimationFrame(streamDetail); }
+    else { renderer = new Renderer(canvas, map, settings.quality, !G.inGame && settings.gfx === 'auto'); renderer.titleLight = settings.gfx === 'auto'; renderer.stageMark = pm; boot('renderer created (shaders compiled)'); requestAnimationFrame(streamDetail); }   // (stageMark: the parts of a static rebuild in BF.prof and telemetry)
   }
   catch (e) { graphicsFailed('Graphics init failed: ' + e.message); throw e; }
   fx = new Effects(map);
@@ -1420,21 +1421,40 @@ const extraA = (id) => {   // does box id stand? (and the running source depends
   return G.visAlive[id];
 };
 const extraPush = (a) => extras.cur.items.push(a);
+// Works out again the extra sources whose boxes changed, and says what changed: { full: every source was run (a new
+// map), boxes: the ids whose visibility changed, srcs: the indices of the sources run again } - for renderer.patchStatic
 function buildExtraStatic() {
-  const A = extraA, push = extraPush;
+  const A = extraA, push = extraPush, changed = { full: false, boxes: [], srcs: [] };
   const run = (s) => { extras.cur = s; s.items.length = 0; s.fn(); extras.cur = null; };
   if (extras.map !== map || !extras.vis || extras.vis.length !== G.visAlive.length) {
     Object.assign(extras, { map, srcs: [], byBox: new Map(), vis: G.visAlive.slice(), lampsOn: G.lampsOn });
     defineExtraSources((fn, lamp = false) => extras.srcs.push({ fn, lamp, deps: new Set(), items: [] }), A, push);
     for (const s of extras.srcs) run(s);
+    changed.full = true;
   } else {
     const dirty = new Set(), vis = extras.vis;
-    for (let i = 0; i < vis.length; i++) if (vis[i] !== G.visAlive[i]) { vis[i] = G.visAlive[i]; for (const s of extras.byBox.get(i) || []) dirty.add(s); }
+    for (let i = 0; i < vis.length; i++) if (vis[i] !== G.visAlive[i]) { vis[i] = G.visAlive[i]; changed.boxes.push(i); for (const s of extras.byBox.get(i) || []) dirty.add(s); }
     if (extras.lampsOn !== G.lampsOn) { extras.lampsOn = G.lampsOn; for (const s of extras.srcs) if (s.lamp) dirty.add(s); }
     for (const s of dirty) run(s);
+    for (const s of dirty) changed.srcs.push(extras.srcs.indexOf(s));
   }
+  return changed;
+}
+// the extra pieces as one list, and how many each source gave (renderer.updateStatic's groups)
+function extraStaticList() {
   extraStatic.length = 0;   // (the same list refilled: the renderer reads it in updateStatic and keeps none of it)
   for (const s of extras.srcs) for (const a of s.items) extraStatic.push(a);
+  return extraStatic;
+}
+const extraGroups = () => extras.srcs.map((s) => s.items.length);
+// After a destruction the renderer patches its static instances in place (renderer.patchStatic: the boxes that went or
+// came back and the extra sources run again); a rebuild in full (the sort into cells: 30-50 ms a destruction on an
+// iPhone) only when it can't, or when G.staticFull says so (a new map or round, the looks changed, a box moved).
+function updateStatic() {
+  const ch = buildExtraStatic(); pm('static.extra');
+  const patched = !G.staticFull && !ch.full && renderer.patchStatic(G.visAlive, ch.boxes, ch.srcs.map((g) => ({ g, items: extras.srcs[g].items })));
+  if (!patched) { renderer.updateStatic(G.visAlive, extraStaticList(), extraGroups()); pm('static.update'); }
+  G.staticDirty = false; G.staticFull = false;
 }
 function defineExtraSources(src, A, push) {
   const m = mat4.create();
@@ -1762,6 +1782,7 @@ function nextLevelLabel() {
 
 // ---------------- snapshots & reconciliation ----------------
 function onSnapshot(r) {
+  if (G.benchFreeze) return;   // (a benchmark holds the world still: confirmed by the connection, not applied)
   const tick = r.u32(), ack = r.u32(); r.u8();
   const s = G.server;
   const info = readSelf(r, s);
@@ -2497,7 +2518,13 @@ function frame(now) {
   gov?.tick(now);
   // frame pacing: the governor skips refreshes to hold its frame rate (an even divisor of the refresh)
   if (gov && !gov.shouldDraw(now)) return;
-  const dt = Math.min(0.1, raw / 1000);
+  // a benchmark freezes the battle (G.benchFreeze, bench.js): snapshots and world events are held, the timeline stays
+  // where it was and the world steps a hair's breadth, so every frame of every configuration draws the same scene
+  // (soldiers, smoke and shots don't walk in and out of view between configurations); let go, held shots are dropped
+  // and the other events play as stale ones do
+  const freeze = !!G.benchFreeze;
+  if (!freeze && G.frozenTick != null) { G.frozenTick = null; G.events.remove((e) => e.type === E.SHOT || e.type === E.VFIRE); }
+  const dt = freeze ? 1e-4 : Math.min(0.1, raw / 1000);
   lastFrame = now;
   telemetry?.frame(raw);
   if (!map) return;
@@ -2522,7 +2549,7 @@ function frame(now) {
   const perfT0 = performance.now();
   prof.frame(perfT0);
 
-  const renderTick = net.serverTick() - net.interpDelay();
+  const renderTick = freeze ? (G.frozenTick ??= net.serverTick() - net.interpDelay()) : net.serverTick() - net.interpDelay();
   if (net.state === 'open' && !net.loading) {   // (not while the next round's map downloads: the server isn't listening)
     G.acc += dt;
     if (G.acc > 0.25) G.acc = 0.25;
@@ -2534,7 +2561,7 @@ function frame(now) {
 
   updateRemote(renderTick, dt);
   updateVehiclesRender(renderTick, dt);
-  processEvents(renderTick);
+  if (!freeze) processEvents(renderTick);
   updateLightning(dt);
   pm('remote+events');
   const night = renderer.E.night;
@@ -2543,7 +2570,7 @@ function frame(now) {
   if (G.staticDirty && shelvesChecked) checkShelves(false);
   syncDecals();
   pm('lamps+decals');
-  if (G.staticDirty) { buildExtraStatic(); pm('static.extra'); renderer.updateStatic(G.visAlive, extraStatic); G.staticDirty = false; pm('static.update'); }
+  if (G.staticDirty) updateStatic();
 
   const s = G.pred;
   const inVeh = s.veh >= 0 && G.alive && myVehicleRender();
@@ -2913,7 +2940,7 @@ function frame(now) {
   screenFx(eye, fov, dt);
   pm('viewmodel+lights');
   const perfT1 = performance.now();
-  renderer.render({
+  const frameArgs = {
     time: G.time, dt, env: visEnv(), lightning: G.lightning, indoor: G.indoor, overhead: G.overhead || 0, title: !G.inGame && !G.benching,
     grassCenter: inVeh ? [inVeh.x, inVeh.z] : null,   // dense grass around the vehicle, not the chase camera
     cam: { pos: eye, yaw, pitch, roll, fov, vmFov: 1.12 - G.adsT * 0.25 },
@@ -2926,12 +2953,17 @@ function frame(now) {
       health: G.alive ? G.health / 100 : G.deathCam ? Math.min(1, (G.overhead || 0) * 2.5) : 1, rainLens: G.lensWet,
       suppress: G.alive ? G.suppress : 0, heat: heatU, shocks: shockU, mini: spectating && !window.BF?.camOverride ? 1 : 0,
     },
-  });
+  };
+  // a benchmark's back-to-back frames (renderer.benchRepeat, bench.js): the same frame drawn that many times in a row
+  // and waited for once, so the GPU never idles between them (a phone's GPU clocks down when it does)
+  const repeat = G.benchHook ? Math.max(1, renderer.benchRepeat | 0) : 1;
+  for (let r = 0; r < repeat; r++) { renderer.benchHold = r < repeat - 1; renderer.render(frameArgs); }
+  renderer.benchHold = false;
   pm('render');
   if (!G.firstFrame) { G.firstFrame = true; boot('first frame rendered'); }
   if (G.mapImageDue) { G.mapImageDue = false; setTimeout(() => hud.buildMapImage(map), 0); }
   perfOverlay(dt, perfT1 - perfT0, performance.now() - perfT1);
-  if (G.benchHook) G.benchHook(performance.now() - perfT1);   // BF.bench(): one sample per rendered frame
+  if (G.benchHook) G.benchHook((performance.now() - perfT1) / repeat);   // BF.bench(): one sample per rendered frame (back to back: the mean of its frames)
   if (spectating) { titleLine(dt); adaptResolution(dt, performance.now() - perfT0); input.endFrame(); return; }   // title screen: no HUD
 
   for (const [id, mark] of G.marks) {
@@ -3020,7 +3052,7 @@ function renderMenu(dt) {
   const eye = [c.x + Math.cos(t) * 75, c.y + 26 + Math.sin(t * 0.7) * 6, c.z + Math.sin(t) * 75];
   const dx = c.x - eye[0], dz = c.z - eye[2];
   const yaw = Math.atan2(-dx, -dz), pitch = Math.atan2(c.y + 4 - eye[1], Math.hypot(dx, dz));
-  if (G.staticDirty) { buildExtraStatic(); renderer.updateStatic(G.visAlive, extraStatic); G.staticDirty = false; }
+  if (G.staticDirty) { buildExtraStatic(); renderer.updateStatic(G.visAlive, extraStaticList(), extraGroups()); G.staticDirty = false; G.staticFull = false; }
   dyn.reset(); writeFlags(); writeTowers(eye);
   if (Math.random() < dt * 0.5) {
     const f = map.flags[Math.floor(Math.random() * map.flags.length)];
@@ -4307,14 +4339,18 @@ const benchViewsHere = (opts = {}) => runBench({ G, map, renderer, done: () => g
 function benchStepsHere(opts = {}) {
   const steps = GPU_STEPS[deviceClass()].steps;
   return runStepBench({ G, map, renderer, steps, ...opts,
-    apply: ([scale, preset, relief]) => { renderer.maxScale = Math.max(...steps.map((x) => x[0])); renderer.absScale = scale; renderer.setStep(preset, relief); renderer.resize(); },
-    done: () => gov?.apply(gov.state),
+    // fit: the targets allocated at this step's own size (maxScale its scale), not the top step's
+    apply: ([scale, preset, relief], fit = false) => { renderer.maxScale = fit ? scale : Math.max(...steps.map((x) => x[0])); renderer.absScale = scale; renderer.setStep(preset, relief); renderer.resize(); },
+    done: () => { if (gov) renderer.maxScale = Math.max(...gpuPolicy().steps.map((st) => st[0])); gov?.apply(gov.state); renderer.resize(); },   // (the targets' size as the governor has it)
   }, opts);
 }
 const benchContext = () => ({ where: G.inGame ? 'game' : 'title', level: map?.level ?? null, quality: autoSummary(), size: renderer ? `${renderer.w}x${renderer.h}` : null, preset: renderer?.qualityName, cpuLevel: cpu.level });
 const BENCH_SUITES = {
-  quick: { views: { sizes: [[1920, 1080], [960, 540]], passes: [], frames: 30 }, steps: { frames: 20, warm: 15 } },
-  full: { views: {}, steps: {} },
+  // repeat: each sample 4 frames back to back (bench.js), with fewer samples so a run takes about as long as before
+  quick: { views: { sizes: [[1920, 1080], [960, 540]], passes: [], repeat: 4, frames: 10, warm: 4 }, steps: { repeat: 4, frames: 6, warm: 4 } },
+  // full: the sub-tests too (bench.js SUB_TESTS: terrain and buildings' shading, the soldier tests), and the steps in
+  // the field view as well as town (the town is the cheapest view: trees and soldiers make the others dearer)
+  full: { views: { floor: true, allSizes: true, passes: [...BENCH_PASSES, ...SUB_TESTS, 'recull'], repeat: 4, frames: 12, warm: 4 }, steps: { fit: true, repeat: 4, frames: 8, warm: 5 }, stepViews: ['town', 'field'] },   // fit: each step also with targets allocated at its own size
 };
 let benchAbort = null;
 const titleLive = () => G.spectating && net.state === 'open' && !net.loading && (net.snaps.length > 1 || !!G.snapA);
@@ -4325,17 +4361,30 @@ async function runBenchSuite(kind = 'quick') {
   const suite = BENCH_SUITES[kind] || BENCH_SUITES.quick, title = !G.inGame, signal = (benchAbort = new AbortController()).signal;
   const hidden = { menu: $('#menu').hidden, pause: $('#pause').hidden };
   $('#menu').hidden = true; $('#pause').hidden = true;
-  G.benching = true;
+  G.benching = true; G.benchFreeze = true;
+  const t0 = performance.now();
   $('#benchClose').onclick = null; $('#benchNote').textContent = '';
   box.hidden = false; box.classList.add('running'); out.textContent = ''; $('#benchCopy').hidden = true; $('#benchClose').textContent = 'Cancel';
   const say = (t) => { msg.textContent = t; };
-  const result = { source: 'button', kind, ...benchContext() };
+  const result = { source: 'button', kind, repeat: suite.views.repeat || 1, frozen: true, ...benchContext() };
   try {
     say('Views…');
-    result.views = await benchViewsHere({ ...suite.views, title, signal, progress: (r) => say(`${r.view} · ${r.size} · ${r.frame} ms`) });
-    say('Quality steps…');
-    const st = await benchStepsHere({ ...suite.steps, title, signal, progress: (r) => say(`step ${r.step} · ${r.size} · ${r.frame} ms`) });
-    result.steps = st;
+    // the box names the view or step on screen now, and the last one finished
+    let last = '';
+    result.views = await benchViewsHere({ ...suite.views, title, signal, start: (v) => say(`Measuring ${v.view} · ${v.size}${last}`), progress: (r) => { last = ` (${r.view}: ${r.frame} ms)`; } });
+    last = '';
+    say(suite.steps.fit ? 'Quality steps, allocated at the top and to fit…' : 'Quality steps…');
+    for (const view of suite.stepViews || ['town']) {   // result.steps: the first view's (town); stepsBy: each view's
+      last = '';
+      const st = await benchStepsHere({ ...suite.steps, view, title, signal, start: (r) => say(`Measuring step ${r.step} · ${r.def} · ${view}${last}`),
+        progress: (r) => { last = ` (step ${r.step}: ${r.frame} ms${r.fit !== undefined ? `, fitted ${r.fit}` : ''})`; } });
+      st.view = view;
+      result.steps ||= st;
+      (result.stepsBy ||= {})[view] = st;
+    }
+    result.secs = Math.round((performance.now() - t0) / 1000);
+    try { localStorage.setItem(`gl.benchSecs.${kind}`, String(result.secs)); } catch { /* blocked */ }
+    benchLabels();
     telemetry?.bench(result);
     box.classList.remove('running');
     say(`Done${telemetry ? ' · sent to the server' : ''}`);
@@ -4347,24 +4396,69 @@ async function runBenchSuite(kind = 'quick') {
     say(e.message === 'cancelled' ? 'Cancelled' : `Stopped: ${e.message}`);
     $('#benchClose').textContent = 'Close';
   } finally {
-    G.benching = false; benchAbort = null;
+    G.benching = false; G.benchFreeze = false; benchAbort = null;
     $('#benchClose').onclick = () => { box.hidden = true; $('#menu').hidden = hidden.menu || G.inGame; $('#pause').hidden = hidden.pause; };
   }
 }
 function benchTable(r) {
   const esc = (v) => String(v).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
   const sizes = [...new Set(r.views.map((v) => v.size))], names = [...new Set(r.views.map((v) => v.view))];
-  const costs = (v) => Object.entries(v.cost || {}).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, ms]) => `${k} ${ms}`).join(', ');
-  const full = r.views.some((v) => Object.keys(v.cost || {}).length);
-  let h = `<table><tr><th>View</th>${sizes.map((z) => `<th>${esc(z)}</th>`).join('')}${full ? '<th>Dearest passes</th>' : ''}</tr>`;
+  const costs = (v) => Object.entries(v.cost || {}).filter(([k]) => !SUB_TESTS.includes(k)).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, ms]) => `${k} ${ms}`).join(', ');
+  const costSizes = sizes.filter((z) => r.views.some((v) => v.size === z && Object.keys(v.cost || {}).length));
+  let h = `<table><tr><th>View</th>${sizes.map((z) => `<th>${esc(z)}</th>`).join('')}${costSizes.map((z) => `<th>Dearest at ${esc(z)}</th>`).join('')}</tr>`;
   for (const n of names) {
     const rows = r.views.filter((v) => v.view === n);
-    h += `<tr><td>${esc(n)}</td>${sizes.map((z) => { const v = rows.find((x) => x.size === z); return `<td>${v ? `${v.frame} ms` : '-'}</td>`; }).join('')}${full ? `<td>${esc(costs(rows[0]))}</td>` : ''}</tr>`;
+    h += `<tr><td>${esc(n)}</td>${sizes.map((z) => { const v = rows.find((x) => x.size === z); return `<td>${v ? `${v.frame} ms` : '-'}</td>`; }).join('')}${costSizes.map((z) => `<td>${esc(costs(rows.find((x) => x.size === z) || {}))}</td>`).join('')}</tr>`;
   }
-  h += '</table><table><tr><th>Step</th><th>Size</th><th>Frame</th></tr>';
-  for (const s of r.steps.rows) h += `<tr${r.steps.flat.includes(s.step) ? ' class="flat"' : ''}><td>${s.step} · ${esc(s.def)}</td><td>${esc(s.size)}</td><td>${s.frame} ms</td></tr>`;
-  return h + `</table>${r.steps.flat.length ? `<div class="note">Steps no cheaper than the one above: ${r.steps.flat.join(', ')}</div>` : ''}`;
+  // passes timed at two sizes: their cost at each, side by side (mean over the views); what barely shrinks is fixed work
+  if (costSizes.length > 1) {
+    const passNames = [...new Set(r.views.flatMap((v) => Object.keys(v.cost || {})))].filter((k) => !SUB_TESTS.includes(k));
+    const mean = (z, k) => { const c = r.views.filter((v) => v.size === z && v.cost?.[k] !== undefined).map((v) => v.cost[k]); return c.length ? c.reduce((a, b) => a + b, 0) / c.length : 0; };
+    const order = passNames.sort((a, b) => mean(costSizes[0], b) - mean(costSizes[0], a));
+    h += `</table><table><tr><th>Pass (mean)</th>${costSizes.map((z) => `<th>${esc(z)}</th>`).join('')}</tr>`;
+    for (const k of order) h += `<tr><td>${esc(k)}</td>${costSizes.map((z) => `<td>${Math.round(mean(z, k) * 10) / 10} ms</td>`).join('')}</tr>`;
+  }
+  // terrain and buildings split into their triangles and their pixel shading (first size)
+  if (r.views.some((v) => v.split)) {
+    const ms = (v) => (v === undefined ? '-' : `${v} ms`);
+    h += `</table><table><tr><th>View</th><th>Terrain triangles</th><th>Terrain shading</th><th>Building triangles</th><th>Building shading</th></tr>`;
+    for (const v of r.views.filter((x) => x.split)) h += `<tr><td>${esc(v.view)} · ${esc(v.size)}</td><td>${ms(v.split.terrain?.geometry)}</td><td>${ms(v.split.terrain?.shading)}</td><td>${ms(v.split.static?.geometry)}</td><td>${ms(v.split.static?.shading)}</td></tr>`;
+  }
+  // a moving camera: what culling and uploading the buildings, sandbags and props again every frame adds
+  if (r.views.some((v) => v.moving !== undefined)) {
+    h += `</table><table><tr><th>Moving camera adds</th>${sizes.map((z) => `<th>${esc(z)}</th>`).join('')}</tr>`;
+    for (const n of names) h += `<tr><td>${esc(n)}</td>${sizes.map((z) => { const v = r.views.find((x) => x.view === n && x.size === z); return `<td>${v?.moving !== undefined ? `${v.moving} ms` : '-'}</td>`; }).join('')}</tr>`;
+  }
+  // the soldiers: their pass and what each change saves of it
+  if (r.views.some((v) => v.soldiers)) {
+    const ms = (v) => (v === undefined || v === null ? '-' : `${v} ms`);
+    h += `</table><table><tr><th>Soldiers</th><th>Their pass</th><th>No shading</th><th>Lowest LOD</th><th>Back faces culled</th><th>Bones kept</th></tr>`;
+    for (const v of r.views.filter((x) => x.soldiers)) h += `<tr><td>${esc(v.view)} · ${esc(v.size)}</td><td>${ms(v.soldiers.pass)}</td><td>${ms(v.soldiers.charsShade)}</td><td>${ms(v.soldiers.charsLow)}</td><td>${ms(v.soldiers.charsCull)}</td><td>${ms(v.soldiers.bonesOnce)}</td></tr>`;
+  }
+  // the floor: every pass off, then the shadow map or the cloud dome alone on top, per size
+  if (r.views.some((v) => v.floor)) {
+    h += `</table><table><tr><th>Floor</th>${sizes.map((z) => `<th>${esc(z)}</th>`).join('')}</tr>`;
+    for (const [k, label] of [['all', 'Nothing drawn'], ['shadow', '+ shadow map'], ['clouds', '+ cloud dome']]) {
+      const at = (z) => { const v = r.views.filter((x) => x.size === z && x.floor).map((x) => x.floor[k]); return v.length ? `${Math.round(v.reduce((a, b) => a + b, 0) / v.length * 10) / 10} ms` : '-'; };
+      h += `<tr><td>${label}</td>${sizes.map((z) => `<td>${at(z)}</td>`).join('')}</tr>`;
+    }
+  }
+  const fit = r.steps.rows.some((s) => s.fit !== undefined), by = r.stepsBy ? Object.entries(r.stepsBy) : [[null, r.steps]];
+  h += `</table><table><tr><th>Step</th><th>Size</th>${by.map(([v]) => `<th>${v ? esc(v) : 'Frame'}</th>${fit ? `<th>${v ? 'fitted' : 'Fitted'}</th>` : ''}`).join('')}</tr>`;
+  for (const [i, s] of r.steps.rows.entries()) {
+    h += `<tr${r.steps.flat.includes(s.step) ? ' class="flat"' : ''}><td>${s.step} · ${esc(s.def)}</td><td>${esc(s.size)}</td>`;
+    for (const [, st] of by) { const x = st.rows[i]; h += `<td>${x ? `${x.frame} ms` : '-'}</td>${fit ? `<td>${x?.fit !== undefined ? `${x.fit} ms` : '-'}</td>` : ''}`; }
+    h += '</tr>';
+  }
+  return h + `</table>${r.views.some((v) => v.split) ? '<div class="note">Triangles: the pass with a trivial shader (for buildings also the depth pre-pass). Shading: what the real shader adds.</div>' : ''}${r.views.some((v) => v.floor) ? '<div class="note">Floor: the mean over the views of a frame with every pass off; the shadow map and cloud dome rows are what each adds alone.</div>' : ''}${fit ? `<div class="note">Frame: targets allocated at the top step's size (${esc(r.steps.rows[0]?.alloc ?? '')}), as Auto has them. Fitted: allocated at the step's own size.</div>` : ''}${r.steps.flat.length ? `<div class="note">Steps no cheaper than the one above: ${r.steps.flat.join(', ')}</div>` : ''}`;
 }
+// the choices say how long a run takes: measured on an iPhone, then this device's own last run (gl.benchSecs.*)
+function benchLabels() {
+  const est = { quick: 30, full: 420 }, took = (k) => { try { return Number(localStorage.getItem(`gl.benchSecs.${k}`)) || 0; } catch { return 0; } };
+  const say = (s) => (s < 90 ? `~${Math.max(10, Math.round(s / 10) * 10)} s` : `~${Math.round(s / 60)} min`);
+  for (const o of $('#benchKind').options) o.textContent = `Benchmark · ${o.value} (${say(took(o.value) || est[o.value])}${took(o.value) ? ' here' : ''})`;
+}
+benchLabels();
 $('#benchRun').addEventListener('click', () => runBenchSuite($('#benchKind').value));
 $('#benchClose').addEventListener('click', () => benchAbort?.abort());
 

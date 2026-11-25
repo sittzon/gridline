@@ -41,6 +41,15 @@ test('cells: instances grouped by cell, culled whole, runs copied in order', () 
   assert.deepEqual([dst[16], dst[S + 16]].sort(), [1, 4], 'the two at x 70');
 });
 
+test('cells: perm says where each instance landed', () => {
+  const S = 20, pts = [[5, 5], [70, 5], [6, 6], [-40, 10], [71, 4]], n = pts.length;
+  const data = new Float32Array(n * S);
+  pts.forEach(([x, z], i) => { const o = i * S; data[o + 12] = x; data[o + 14] = z; data[o + 16] = i; });
+  const perm = new Int32Array(n), { sorted } = buildCells(data, n, S, 32, new Float32Array(n * S), perm);
+  for (let i = 0; i < n; i++) assert.equal(sorted[perm[i] * S + 16], i, `instance ${i} is at perm[${i}]`);
+  assert.equal(new Set(perm).size, n, 'one slot each');
+});
+
 test('resolution: a pixel budget in the display shape, named resolutions as scales', () => {
   assert.deepEqual(renderSize(5120, 2880, 1, 'desktop'), [2560, 1440], '5K renders 1440p');
   assert.deepEqual(renderSize(1600, 900, 1, 'desktop'), [1600, 900], 'a smaller display renders native');

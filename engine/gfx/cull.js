@@ -20,7 +20,9 @@ const GRID_N = 128, GRID_HALF = 64, CELL_OF = new Int32Array(GRID_N * GRID_N).fi
 // with their run of instances (off, n) and a bounding sphere (c, r) round the instances' own bounding spheres.
 // out: a Float32Array (at least n * stride) to sort into instead - data is then left as it was (no copy back, no
 // new array: the caller's scratch stays scratch; a rebuild after every destruction in a fight)
-export function buildCells(data, n, stride, cell = 32, out = null) {
+// perm (optional, an Int32Array of n): filled with each instance's index in the sorted output, so a caller can find
+// and change one instance later without sorting again.
+export function buildCells(data, n, stride, cell = 32, out = null, perm = null) {
   // a bucket sort: there are few cells and many instances (a comparison sort over 30k instances was most of a
   // static rebuild); stable, so instances keep their order within a cell
   // (a cell's number from a table over the 128 x 128 cells round the origin - a Map lookup per instance was most of
@@ -45,7 +47,8 @@ export function buildCells(data, n, stride, cell = 32, out = null) {
   for (const c of order) { rank[c] = cells.length; next[c] = off; cells.push({ key: keys[c], off, n: counts[c], min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] }); off += counts[c]; }
   const sorted = out || new Float32Array(n * S), len = (a, b, c) => Math.sqrt(a * a + b * b + c * c);
   for (let i = 0; i < n; i++) {
-    const c = slot[i], o = i * S, d = next[c]++ * S, b = cells[rank[c]];
+    const c = slot[i], o = i * S, di = next[c]++, d = di * S, b = cells[rank[c]];
+    if (perm) perm[i] = di;
     for (let q = 0; q < S; q++) sorted[d + q] = data[o + q];
     const x = data[o + 12], y = data[o + 13], z = data[o + 14];
     const a0 = data[o], a1 = data[o + 1], a2 = data[o + 2], b0 = data[o + 4], b1 = data[o + 5], b2 = data[o + 6], c0 = data[o + 8], c1 = data[o + 9], c2 = data[o + 10];
