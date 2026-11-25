@@ -138,7 +138,7 @@ Each phase ends with `npm test` green, the fingerprint GOLDEN unchanged and byte
    (`url` option, no `sessionStorage` / page events needed), `InputDevices` works without pointer lock
    (`pointerLock: false`, `pointer`), and `startLoop` returns `stop()`. Rather than removing `fieldkit/` and
    re-adding it, `git subtree split --prefix fieldkit --rejoin` gives the engine its own history (pushed to the
-   repository at `../gridline-engine`) and records the join here, so `git subtree pull` / `push` work from then on.)*
+   repository, then at `../gridline-engine`, now `../fieldkit`) and records the join here, so `git subtree pull` / `push` work from then on.)*
 7. **Later, in the engine:** interest management and a WebTransport/UDP path (both on Gridline's roadmap), so
    every game gets them. *(interest management is in the engine and opt-in: `fieldkit/server/interest.js` -
    `Interest`, `RecordFrame`, `RecordView`; `fieldkit/client/tracks.js` - `EntityTracks`, `sampleTick`;

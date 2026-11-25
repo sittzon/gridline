@@ -104,7 +104,7 @@ Found during the investigation, independent of an editor.
 | An upgrade to another path, then a TCP reset, ended the process | `55a9d9b`: the socket's errors are heard |
 | A same-host proxy could hand anyone `/api/admin` and `/api/stats` | `f0b1b4b`: both need a secret (`server/admin-token.js`) |
 
-The engine's part is in gridline-engine as `b311919` and `98529c9`.
+The engine's part is in fieldkit (`../fieldkit`, then `../gridline-engine`) as `b311919` and `98529c9`.
 
 ## What exists
 
