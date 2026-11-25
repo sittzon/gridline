@@ -469,14 +469,14 @@ const net = new Net({
     if (!G.inGame) { G.flags.forEach((f) => { f.owner = -1; f.cap = 0; }); fx.clearDebris(); fx.clearParticles(); }
     clearDecals();
     G.deathCam = 0;
-    if (w.spectate) { G.spectating = true; G.spec = newRound ? null : keepSpec; G.viewerBack = !!G.holdView; return; }   // title screen: watch, stay on the menu
+    if (w.spectate) { G.spectating = true; G.spec = newRound ? null : keepSpec; G.viewerBack = !!G.holdView; G.welcomeFrame = G.frame; G.welcomes = (G.welcomes || 0) + 1; return; }   // title screen: watch, stay on the menu
     G.spectating = false; G.holdView = 0;
     G.inGame = true;
     // from the title's view of the battle: fly up from its last shot to the overview, then the deploy screen
     const tc = G.titleCam; G.titleCam = null;
     G.fromTitle = tc && tc.map === map && performance.now() - tc.at < 1500 && !G.pred.alive ? { cam: tc, k: 0 } : null;
     if (!G.pred.alive && !G.fromTitle) hud.showDeploy(true);
-    $('#menu').hidden = true; closeLobby(true);
+    $('#menu').hidden = true; endLobbySwap(); closeLobby(true);
     hud.show(true);
     if (!newRound && !w.resumed && G.alive) hud.notice(`JOINED ${G.team === 0 ? 'NORTH' : 'SOUTH'}`, TEAM_CSS[G.team], 2.5, 1);
   },
@@ -3231,6 +3231,7 @@ function frameBody(now) {
   const repeat = G.benchHook ? Math.max(1, renderer.benchRepeat | 0) : 1;
   for (let r = 0; r < repeat; r++) { renderer.benchHold = r < repeat - 1; renderer.render(frameArgs); }
   renderer.benchHold = false;
+  if (G.captureNext) { const f = G.captureNext; G.captureNext = null; f(); }   // (the frame just drawn, read before it's composited: the lobby's swap)
   // shaders not yet drawn with, drawn once off live play (renderer.prewarm), so play never meets one for the first time
   if (!(G.inGame && G.alive && !G.menuOpen) && !G.benchHook && !G.benching) renderer.prewarm();   // (cheap once all are warm: programs made later, the soldiers', join the list)
   pm('render');
@@ -3244,6 +3245,7 @@ function frameBody(now) {
   if (G.mapImageDue) { G.mapImageDue = false; note('map image'); setTimeout(() => hud.buildMapImage(map), 0); }
   perfOverlay(dt, perfT1 - perfT0, performance.now() - perfT1);
   if (G.benchHook) G.benchHook((performance.now() - perfT1) / repeat);   // BF.bench(): one sample per rendered frame (back to back: the mean of its frames)
+  if (spectating && lobbySwap.state === 'waiting') stepLobbySwap();
   if (spectating && lobby.isOpen) {   // the lobby's map sheet over the watched match, faded in as the camera arrives
     const k = clamp((G.lobbyK - 0.6) / 0.4, 0, 1);
     if (lobbyMap.style.opacity !== String(k)) lobbyMap.style.opacity = String(k);
@@ -4640,13 +4642,7 @@ addEventListener('keydown', (e) => {   // the lobby: Enter joins the match picke
 const lobbyMap = $('#lobbyMap');
 const lobby = new LobbyScreen({
   watched: () => (net.spectate ? net.match : null),
-  watch(id) {   // the title's viewer watches this match now (its map comes in as at a round change)
-    if (G.inGame) return;
-    net.join = { kind: JOIN.ID, id };
-    if (G.spectating && G.snapA) G.holdView = performance.now();   // the last frame stays up while the next match's map loads
-    G.spectating = true;
-    net.connect('', true);
-  },
+  watch: (id, dir) => switchWatch(id, dir),   // the title's viewer watches this match now: loaded in the background, then pushed in
   deploy(join) { net.join = join; start(); },
   back: () => closeLobby(),
 });
@@ -4657,6 +4653,7 @@ function openLobby() {
 }
 function closeLobby(joined = false) {
   if (!lobby.isOpen) return;
+  endLobbySwap();
   lobby.close();
   if (!joined) { $('#menu').hidden = false; $('#menuMsg').textContent = ''; }
 }
@@ -4665,6 +4662,77 @@ $('#matchesBtn').addEventListener('click', openLobby);
 const command = new CommandUi({ net, G, hud });
 net.touch = !!input.isTouch;   // (HELLO's touch flag: a touch screen can't command a match, so it can't make one)
 if (input.isTouch) { $('#createBox').hidden = true; $('#createBox').insertAdjacentHTML('afterend', '<p class="note">Making a match needs a keyboard and mouse: its commander runs it from there.</p>'); }
+// Switching the watched match (the lobby's list): the match on screen plays on while the picked one's map file
+// downloads and its road texture is painted in the worker; then the frame on screen is captured (#lobbySwap, the map
+// sheet over it), the viewer connection moves to the new match behind it, and once the new battlefield has drawn a few
+// frames it slides in and pushes the old one out (dir: from the right when the pick is below in the list, else left).
+const lobbySwap = { token: 0, state: null, id: -1, dir: 1, hash: null, welcomes: 0, at: 0, anims: [] };
+G.lobbySwap = lobbySwap;   // (BF.G.lobbySwap: to look at from the console)
+async function switchWatch(id, dir = 1) {
+  if (G.inGame) return;
+  const token = ++lobbySwap.token;
+  endLobbySwap();
+  lobby.setLoading(id);
+  let hash = null;
+  try {
+    const st = await (await fetch(`/api/status?match=${id}`, { cache: 'no-store' })).json();
+    if (st?.map?.hash) {
+      hash = st.map.hash;
+      await net.download(st.map);
+      startRoadJob(hash, net.files.get(hash));
+      await roadJobs.get(hash);
+    }
+  } catch { /* the switch itself fetches what's missing */ }
+  if (token !== lobbySwap.token || G.inGame || !lobby.isOpen) return;
+  Object.assign(lobbySwap, { id, dir: dir < 0 ? -1 : 1, hash, at: performance.now() });
+  const go = (captured) => {
+    if (token !== lobbySwap.token) return;
+    lobbySwap.state = captured ? 'waiting' : null;
+    lobbySwap.welcomes = G.welcomes || 0;   // (the new match's welcome may come within this very frame)
+    net.join = { kind: JOIN.ID, id };
+    if (G.spectating && G.snapA) G.holdView = performance.now();   // the last frame stays up under the capture while the new match comes in
+    G.spectating = true;
+    net.connect('', true);
+    if (!captured) lobby.setLoading(null);
+  };
+  if (G.spectating && G.snapA) G.captureNext = () => go(captureLobbyView());   // (on the next frame drawn)
+  else go(false);   // nothing live on screen to push out
+}
+// the frame just drawn (the lower-left w x h of the canvas, renderer.setView) and the lobby's sheet, onto #lobbySwap
+function captureLobbyView() {
+  const el = $('#lobbySwap'), W = innerWidth, H = innerHeight, dpr = Math.min(2, devicePixelRatio || 1);
+  if (el.width !== Math.round(W * dpr) || el.height !== Math.round(H * dpr)) { el.width = Math.round(W * dpr); el.height = Math.round(H * dpr); }
+  const c = el.getContext('2d');
+  try {
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    c.drawImage(canvas, 0, canvas.height - renderer.h, renderer.w, renderer.h, 0, 0, el.width, el.height);
+    c.drawImage(lobbyMap, 0, 0, el.width, el.height);
+  } catch { return false; }
+  el.style.transform = ''; el.hidden = false;
+  return true;
+}
+function stepLobbySwap() {
+  const S = lobbySwap, ready = (G.welcomes || 0) > S.welcomes && G.snapA && (!S.hash || map?.hash === S.hash) && G.frame - G.welcomeFrame > 4 && G.lobbyK >= 1;
+  if (ready) startLobbyPush();
+  else if (performance.now() - S.at > 15000) endLobbySwap();   // (never came: drop the capture)
+}
+function startLobbyPush() {
+  const S = lobbySwap, d = S.dir, opt = { duration: 850, easing: 'cubic-bezier(.65, 0, .35, 1)' };
+  S.state = 'pushing';
+  S.anims = [
+    $('#lobbySwap').animate([{ transform: 'translateX(0)' }, { transform: `translateX(${-d * 100}%)` }], { ...opt, fill: 'forwards' }),
+    $('#glWrap').animate([{ transform: `translateX(${d * 100}%)` }, { transform: 'translateX(0)' }], opt),
+    lobbyMap.animate([{ transform: `translateX(${d * 100}%)` }, { transform: 'translateX(0)' }], opt),
+  ];
+  S.anims[0].onfinish = () => endLobbySwap();
+}
+function endLobbySwap() {
+  const S = lobbySwap;
+  for (const a of S.anims) a.cancel();
+  S.anims = []; S.state = null; G.captureNext = null;
+  $('#lobbySwap').hidden = true;
+  lobby.setLoading(null);
+}
 // the lobby's flight: from the title's shot up to the overview on the deploy dive's log curve (k 0 -> 1)
 function lobbyFlight(c, k) {
   const sm = (a, b, x) => { const u = clamp((x - a) / (b - a), 0, 1); return u * u * u * (u * (u * 6 - 15) + 10); };

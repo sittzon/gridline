@@ -23,6 +23,7 @@
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; overflow: hidden; background: var(--ink); color: var(--fg); font-family: var(--font); user-select: none; -webkit-user-select: none; touch-action: none; overscroll-behavior: none; font-variant-numeric: tabular-nums; }
 canvas#gl, canvas#overlay { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
+#glWrap { position: fixed; inset: 0; }   /* (moved as one by the lobby's push: the canvas's own transform is the render scale) */
 canvas#overlay { pointer-events: none; }
 [hidden] { display: none !important; }
 button { font-family: inherit; cursor: pointer; }
@@ -274,6 +275,12 @@ body.chatting #gl { filter: brightness(.88); }
 #deployBtn { margin-top: 2px; }
 /* the lobby (public/js/lobby.js): the deploy screen's layout, a list of matches in place of the spawn points */
 #lobbyMap { cursor: default; }
+/* switching the watched match: the old view (#lobbySwap, captured) is pushed out by the new one (main.js pushLobby) */
+#lobbySwap { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+#lobbySwap[hidden] { display: none; }
+.pushing { transition: transform .85s cubic-bezier(.65, 0, .35, 1); }
+#matchList button.loading .mtag::after { content: ' · LOADING'; color: var(--accent); animation: blink 1s steps(2) infinite; }
+@keyframes blink { 50% { opacity: .35; } }
 #lobbyCount { flex: 1; color: var(--dim); font: 11px var(--mono); letter-spacing: .06em; }
 #matchList { display: flex; flex-direction: column; gap: 3px; max-height: 34vh; overflow: auto; margin: 10px 0 8px; }
 #matchList button { display: grid; grid-template-columns: 1fr auto; gap: 1px 10px; background: var(--panel-2); border: 1px solid transparent; color: var(--fg); padding: 7px 9px; font: 13px var(--font); letter-spacing: .04em; text-align: left; border-radius: 2px; }

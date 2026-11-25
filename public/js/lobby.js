@@ -23,6 +23,8 @@ export class LobbyScreen {
     this.list = []; this.levels = []; this.seedMax = 0;
     this.selected = null;   // the match id picked in the list
     this.timer = null; this.key = '';
+    this.loadingId = null;   // the match picked whose battlefield is loading (main.js switchWatch)
+    this.rows = [];
     this.picked = new Set();   // maps chosen for a new match (keys)
     $('#lobbyBack').addEventListener('click', () => this.h.back());
     $('#lobbyJoin').addEventListener('click', () => this.joinSelected());
@@ -65,14 +67,15 @@ export class LobbyScreen {
     if (this.selected === null || !rows.some((m) => m.id === this.selected)) this.selected = w?.id ?? rows[0]?.id ?? null;
     const humans = this.list.reduce((n, m) => n + (m.humans || 0), 0);
     $('#lobbyCount').textContent = `${this.list.length} running · ${humans} online`;
-    const key = JSON.stringify(rows.map((m) => [m.id, m.name, m.level, m.humans, m.bots, m.maxPlayers, m.tickets, m.round, m.phase, m.series, m.commander])) + '|' + this.selected + '|' + (w?.id ?? '');
+    this.rows = rows;
+    const key = JSON.stringify(rows.map((m) => [m.id, m.name, m.level, m.humans, m.bots, m.maxPlayers, m.tickets, m.round, m.phase, m.series, m.commander])) + '|' + this.selected + '|' + (w?.id ?? '') + '|' + this.loadingId;
     if (key !== this.key) {
       this.key = key;
       const el = $('#matchList');
       el.innerHTML = rows.map((m) => {
         if (m.privateHere) return `<button data-id="${m.id}" class="${m.id === this.selected ? 'on' : ''}"><span class="mname">${esc(m.name)}</span><span class="mtag">PRIVATE · ${esc(m.code)}</span></button>`;
         const full = m.humans >= m.maxPlayers, t = m.tickets || [0, 0];
-        return `<button data-id="${m.id}" class="${m.id === this.selected ? 'on' : ''}${full ? ' full' : ''}">`
+        return `<button data-id="${m.id}" class="${m.id === this.selected ? 'on' : ''}${full ? ' full' : ''}${m.id === this.loadingId ? ' loading' : ''}">`
           + `<span class="mname">${esc(m.name)}${m.commander ? ` <small class="cmd">${esc(m.commander)} [CMD]</small>` : ''}</span>`
           + `<span class="mtag">${m.humans}/${m.maxPlayers}${m.bots ? ` +${m.bots} bots` : ''}</span>`
           + `<span class="mmap">${m.roundsToWin ? `${m.series[0]}–${m.series[1]} of ${m.roundsToWin} · ` : ''}${esc(label(m.level))} · ${esc(biome(m.biome).name.toLowerCase())}</span>`
@@ -91,11 +94,13 @@ export class LobbyScreen {
 
   // pick a match: the title's camera goes to watch it
   pick(id) {
+    const from = this.rows.findIndex((m) => m.id === (this.h.watched()?.id ?? this.selected)), to = this.rows.findIndex((m) => m.id === id);
     this.selected = id; this.key = '';
     this.message('');
-    if (this.h.watched()?.id !== id) this.h.watch(id);
+    if (this.h.watched()?.id !== id) this.h.watch(id, to >= from ? 1 : -1);   // (a match further down comes in from the right)
     this.render();
   }
+  setLoading(id) { if (this.loadingId === id) return; this.loadingId = id; this.key = ''; if (this.isOpen) this.render(); }
   joinSelected() {
     const w = this.h.watched();
     if (this.selected === null) return;

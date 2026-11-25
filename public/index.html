@@ -73,7 +73,7 @@
   <link rel="modulepreload" href="/shared/vehicles.js">
 </head>
 <body>
-  <canvas id="gl"></canvas>
+  <div id="glWrap"><canvas id="gl"></canvas></div>
   <canvas id="overlay"></canvas>
 
   <div id="hud" hidden>
@@ -132,6 +132,7 @@
 
   <div id="lobby" hidden>
     <canvas id="lobbyMap"></canvas>
+    <canvas id="lobbySwap" hidden></canvas>
     <div class="panel reg">
       <div id="lobbySheet"></div>
       <header><h2>MATCHES</h2><span id="lobbyCount"></span><button id="lobbyBack" class="ghost" data-pad="1">Back</button></header>
