@@ -4490,7 +4490,6 @@ for (const b of document.querySelectorAll('#pause .tabs button')) b.addEventList
   for (const t of document.querySelectorAll('#pause .tab')) t.hidden = t.dataset.tab !== b.dataset.tab;
 });
 $('#resume').addEventListener('click', () => closeMenu());
-if (input.isTouch) $('#pause .tabs button[data-tab="settings"]').click();   // a touch screen has no keys to list: settings first
 // The pause menu keeps the mouse captured when it can: P opens it with the game's own pointer, so going back to the
 // fight needs no new pointer-lock request (Safari shows a "pointer is hidden" banner on every request). Only Esc,
 // which the browser owns, hands the real pointer back.
