@@ -15,12 +15,25 @@
 #ed-marks circle.mid { fill: var(--accent); }
 #ed-marks circle.ctrl { fill: #fff; }
 #ed-marks circle.stuck { fill: var(--danger); }
+#ed-marks circle.fell { stroke: none; opacity: 0.8; }
+#ed-marks circle.fell.t0 { fill: #8cc8f2; }
+#ed-marks circle.fell.t1 { fill: #f0a58a; }
+#ed-panel .respawn { display: flex; flex-direction: column; gap: 4px; }
+#ed-panel .respawn .num { display: grid; grid-template-columns: 1fr 64px 64px; gap: 6px; align-items: center; font-size: 12px; color: var(--dim); }
+#ed-panel .respawn .num.head span { font-size: 11px; text-align: center; }
+#ed-panel .respawn input { width: 100%; box-sizing: border-box; }
 #ed-marks path.road { stroke-width: 4; }
 #ed-marks path.path { stroke: #c9b58c; stroke-dasharray: 6 5; }
 #ed-marks path.route { stroke-width: 3; stroke-dasharray: 8 5; opacity: 0.9; }
 #ed-marks path.route.t0 { stroke: #8cc8f2; }
 #ed-marks path.route.t1 { stroke: #f0a58a; }
+#ed-marks path.band { stroke: var(--accent); stroke-dasharray: 5 4; fill: rgba(242, 193, 78, 0.08); }
 #ed-marks path.brush { stroke: #fff; stroke-dasharray: 4 4; }
+#ed-marks path.brush.core { stroke-dasharray: none; opacity: 0.45; }
+#ed-marks path.measure { stroke: #f4ecd8; stroke-width: 2; stroke-dasharray: 8 4; }
+#ed-marks circle.eye { fill: #ff8cd9; }
+#ed-marks text.measure { font-size: 11px; fill: #f4ecd8; }
+#ed-marks text.readout { font-size: 11px; fill: #f4ecd8; }
 #ed-marks line.turner { stroke: #fff; stroke-width: 1; stroke-dasharray: 3 3; }
 #ed-marks circle.turner { fill: #fff; }
 #ed-marks text { font: 600 12px var(--mono); text-anchor: middle; fill: #fff; stroke: rgba(0, 0, 0, 0.75); stroke-width: 3px; paint-order: stroke; }
@@ -59,6 +72,7 @@
 #ed-panel .hist { grid-column: 2; grid-row: 1; display: flex; gap: 2px; }
 #ed-panel .hist button { all: unset; cursor: pointer; color: var(--fg); padding: 3px; border-radius: 2px; }
 #ed-panel .hist button span { display: none; }
+#ed-panel .hist select { width: 58px; font-size: 11px; padding: 1px 0; margin-left: 2px; }
 #ed-panel .hist button .ico { width: 18px; height: 18px; }
 #ed-panel .hist button:hover:not(:disabled) { background: var(--panel-2); }
 #ed-panel .hist button:disabled { color: var(--faint); cursor: default; }
@@ -66,6 +80,7 @@
 #ed-panel .drawer { display: flex; flex-direction: column; gap: 8px; }
 #ed-panel .drawer[hidden] { display: none; }
 #ed-panel h2 { margin: 0; font: 600 15px/1.2 var(--font); letter-spacing: .04em; color: var(--hue); }
+#ed-panel h3 { margin: 2px 0 0; font: 600 12px/1.2 var(--font); letter-spacing: .08em; text-transform: uppercase; color: var(--dim); }
 #ed-panel .hint { margin: -4px 0 2px; font-size: 12px; line-height: 1.45; color: var(--dim); }
 #ed-panel .rule { height: 1px; background: var(--line); margin: 2px 0; }
 #ed-panel .row { display: flex; gap: 4px; }

@@ -226,6 +226,8 @@ export const TERRAIN_FS = /* glsl */ `
 ${COMMON}
 in vec3 vWorld; in vec3 vNormal;
 uniform vec3 uTown;         // the town: centre x, z and radius; its paving gives out over the last 8 m
+uniform vec4 uOverlay;     // the level editor's: contour interval in m (0: none), slope bands, water line, sight lines (0 / 1); all 0 in the game
+uniform sampler2D uEdTex;  // the editor's sight lines over the map's grid: 0 not worked out, 0.5 hidden, 1 seen
 uniform vec3 uPal[8];       // the biome's ground palette: meadow dark, light, dry grass, dirt, rock, sand, dense stand lush, dry
 uniform vec4 uPlots[12];   // farm fields: (x, z, ux, uz along the long side), (half length, half width, crop, seed); half length 0 ends the list
 // the field at p: (along, across, crop + seed * 0.5, metres inside its edge: < 0 outside) and its long axis
@@ -294,6 +296,30 @@ vec4 depotPad(vec2 p, float n3, float tone){
 #endif
 uniform float uMapSize;
 out vec4 outColor;
+// the level editor's overlays over the shaded ground: contour lines (every fifth darker), slope bands by grade (green
+// up to a road's 13%, yellow 35%, orange 70%, red beyond), the shore and the depth a soldier starts to swim at
+vec3 editorOverlay(vec3 c, vec3 wp, vec3 n) {
+  float h = wp.y, px = max(fwidth(h), 1e-4);
+  if (uOverlay.w > 0.0) {
+    float N = float(textureSize(uEdTex, 0).x), s = texture(uEdTex, ((wp.xz + uMapSize * 0.5) / uMapSize * (N - 1.0) + 0.5) / N).r;
+    if (s > 0.1) c = s > 0.75 ? mix(c, vec3(1.0, 0.55, 0.85), 0.42) : c * 0.45;
+  }
+  if (uOverlay.y > 0.0) {
+    float g = length(n.xz) / max(n.y, 0.05);
+    vec3 band = g < 0.13 ? vec3(0.25, 0.75, 0.3) : g < 0.35 ? vec3(0.95, 0.85, 0.25) : g < 0.7 ? vec3(0.95, 0.5, 0.15) : vec3(0.9, 0.15, 0.12);
+    c = mix(c, band, 0.38);
+  }
+  if (uOverlay.x > 0.0) {
+    float I = uOverlay.x, d = abs(fract(h / I + 0.5) - 0.5) * I / px, major = mod(floor(h / I + 0.5), 5.0) == 0.0 ? 1.0 : 0.0;
+    float line = 1.0 - smoothstep(0.4 + major * 0.6, 1.2 + major * 0.8, d);
+    c = mix(c, mix(vec3(0.95, 0.9, 0.75), vec3(0.12, 0.08, 0.04), major), line * (0.55 + major * 0.3));
+  }
+  if (uOverlay.z > 0.0) {
+    float shore = 1.0 - smoothstep(0.8, 2.0, abs(h) / px), swim = 1.0 - smoothstep(0.5, 1.5, abs(h + 1.3) / px);
+    c = mix(c, vec3(0.2, 0.85, 1.0), max(shore, swim * 0.6));
+  }
+  return c;
+}
 void main(){
   vec3 wp = vWorld;
   vec2 p = wp.xz;
@@ -613,7 +639,9 @@ void main(){
   } else
 #endif
   lit = snowLitSh(lit, col, n, wp, snowAmt, p, sun);
-  outColor = vec4(fog(lit, wp), 1.0);
+  vec3 outL = fog(lit, wp);
+  if (uOverlay.x + uOverlay.y + uOverlay.z + uOverlay.w > 0.0) outL = editorOverlay(outL, vWorld, normalize(vNormal));
+  outColor = vec4(outL, 1.0);
 }`;
 
 // ---------------- Instanced boxes (structures, soldiers, vehicles, debris) ----------------

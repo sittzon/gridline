@@ -70,17 +70,18 @@ export async function createEditor({ port = 8092, host = '127.0.0.1', dir = MAPS
   doc.open(openingOf(level));
 
   // the battle with nobody in it
-  const info = () => ({ key: doc.key, name: doc.built.data.name, seed: doc.built.data.seed, biome: doc.built.data.biome, respawn: doc.respawn ?? undefined, bytes: doc.built.bytes });
+  const info = (built = doc.built) => ({ key: doc.key, name: built.data.name, seed: built.data.seed, biome: built.data.biome, respawn: built.data.saved?.respawn ?? undefined, bytes: built.bytes });
   const savedMaps = new Map([[doc.key, info()]]);
   const game = new Game({ levels: [doc.key], savedMaps, bots: 0, weather: 'clear', startHour: 11, dayMinutes: 0, log: () => {} });
-  let shown = doc.built;
-  const show = () => {
-    if (shown === doc.built) return;
-    savedMaps.clear(); savedMaps.set(doc.key, info());
+  let shown = doc.built, unshown = 0;
+  // what's watched: the document's map, or one a drag is trying out (built.data is the same map's)
+  const show = (built = doc.built) => {
+    if (shown === built) return;
+    savedMaps.clear(); savedMaps.set(doc.key, info(built));
     game.levels = [doc.key]; game.levelIndex = 0;
     game.loadMap(doc.key);
     game.restartRound();   // sends everyone watching the new map
-    shown = doc.built;
+    shown = built;
   };
 
   const statics = createStaticHost({
@@ -94,23 +95,32 @@ export async function createEditor({ port = 8092, host = '127.0.0.1', dir = MAPS
     if (baseFor !== doc.base) { const H = Float32Array.from(decodeMap(doc.base.bytes).heights); baseHeights = Buffer.from(H.buffer).toString('base64'); baseFor = doc.base; }
     return baseHeights;
   };
-  const state = (more = {}) => ({ ok: true, ...doc.state(), hash: game.mapFile.hash, round: game.round, playing: play.url, ...more });
+  const state = (more = {}, quick = false) => ({ ok: true, ...doc.state({ quick }), hash: game.mapFile.hash, round: game.round, playing: play.url, ...more });
   const reads = {
     state: () => state(),
     objects: () => ({ ok: true, hash: game.mapFile.hash, ...doc.built.owners }),
     ground: () => ({ ok: true, hash: game.mapFile.hash, heights: baseGround() }),   // the base's heights, for the page's restore brush
     catalog: () => ({
-      ok: true, brushes: BRUSHES, paints: PAINTS, houses: Object.entries(CATALOGUE).map(([key, c]) => ({ key, name: c.name, w: c.w, d: c.d, barn: !!c.barn, boxes: houseBoxes(key) })), maps: doc.list(), levels: AUTHORED_LEVELS.map(({ key, name }) => ({ key, name })), limits: LIMITS,
+      ok: true, brushes: BRUSHES, paints: PAINTS, houses: Object.entries(CATALOGUE).map(([key, c]) => ({ key, name: c.name, w: c.w, d: c.d, barn: !!c.barn, boxes: houseBoxes(key) })), maps: doc.list(), recover: doc.recoverable(), levels: AUTHORED_LEVELS.map(({ key, name }) => ({ key, name })), limits: LIMITS,
       biomes: Object.values(BIOMES).filter((b) => !b.planned).map((b) => ({ key: b.key, name: b.name, size: b.size ?? 400 })),
     }),
   };
   const current = (b) => { if (b.rev !== doc.rev) throw new Conflict('stale', 'the map has changed since (another tab?)', { state: state() }); };
   const writes = {
     open(b) { doc.open(b.what, { discard: b.discard === true }); show(); return state(); },
-    preview(b) { current(b); return { ok: true, why: doc.preview(b.op) }; },
-    edit(b) { current(b); doc.edit(b.op); show(); return state(); },
-    undo(b) { current(b); doc.undo(); show(); return state(); },
-    redo(b) { current(b); doc.redo(); show(); return state(); },
+    preview(b) {
+      current(b);
+      if (b.show !== true) return { ok: true, why: doc.preview(b.op) };
+      // a drag: the map it would make is shown as it goes (unless the page has since said it's done with it)
+      const { why, built } = doc.tryOut(b.op);
+      if (Number.isInteger(b.seq) && b.seq > unshown) show(built ?? doc.built);
+      return { ok: true, why };
+    },
+    unpreview(b) { if (Number.isInteger(b.seq)) unshown = Math.max(unshown, b.seq); show(); return { ok: true }; },
+    edit(b) { current(b); doc.edit(b.op); show(); return state({}, true); },   // (the check follows: GET state)
+    undo(b) { current(b); doc.undo(); show(); return state({}, true); },
+    redo(b) { current(b); doc.redo(); show(); return state({}, true); },
+    jump(b) { current(b); doc.jump(b.n); show(); return state({}, true); },   // through the history: n steps back (< 0) or on
     save(b) { current(b); const file = doc.save(String(b.slug ?? ''), { replace: b.replace ?? null }); show(); return state({ file }); },
     async play(b) {
       current(b);
@@ -122,7 +132,8 @@ export async function createEditor({ port = 8092, host = '127.0.0.1', dir = MAPS
     async trial(b) {   // a battle of bots on the map as it is, in a worker
       current(b);
       if (doc.built.wrong) throw new Refused(`bots can’t play it: ${doc.built.wrong}`);
-      return { ok: true, rev: doc.rev, ...(await trial(doc.built.bytes, doc.key, { seconds: 180 })) };
+      const bots = Number.isInteger(b.bots) && b.bots >= 2 && b.bots <= 64 ? b.bots : 16, rounds = Number.isInteger(b.rounds) && b.rounds >= 1 && b.rounds <= 8 ? b.rounds : 1;
+      return { ok: true, rev: doc.rev, ...(await trial(doc.built.bytes, doc.key, { seconds: 180, bots, rounds })) };
     },
   };
 
@@ -198,10 +209,13 @@ export async function createEditor({ port = 8092, host = '127.0.0.1', dir = MAPS
   hosts = [`127.0.0.1:${at}`, `localhost:${at}`];
   origins = hosts.map((h) => `http://${h}`);
   const sockets = attachWebSockets(server, { path: '/ws', allowedOrigins: origins, maxPerIp: 16, onConnection: (ws, ip) => game.handleConnection(ws, ip) });   // (an Origin is required)
+  const keep = () => { try { doc.autosave(); } catch (e) { log(`[editor] autosave: ${e.message}`); } };
+  const autosaving = setInterval(keep, 20000);   // the work since the last save, kept beside the maps (Doc.autosave)
   const loop = startLoop({ rate: TICK_RATE, step: () => game.update(), log: (msg, e) => { if (e) log(msg, e); } });   // (building land holds it up: only errors are news)
   return {
     port: at, token, origin: origins[0], url: `${origins[0]}/#${token}`, doc, game, play,
     close() {
+      clearInterval(autosaving); keep();
       play.stop();
       loop.stop();
       for (const ws of sockets.conns) ws.terminate();
@@ -221,7 +235,7 @@ if (import.meta.main ?? process.argv[1]?.endsWith('server.js')) {
     // An OSC 8 hyperlink, so the whole link (key included) is one click in a terminal that knows them.
     const link = process.stdout.isTTY && !process.env.NO_COLOR ? `\x1b]8;;${editor.url}\x1b\\${editor.url}\x1b]8;;\x1b\\` : editor.url;
     console.log(`Gridline level editor (this machine only)\n\n  ${link}\n\nThe part after # is this launch's key: open that link, not just the address. Ctrl-C stops it.`);
-    const end = () => { editor.play.stop(); process.exit(0); };
+    const end = () => { try { editor.doc.autosave(); } catch { /* as it is */ } editor.play.stop(); process.exit(0); };
     process.on('SIGINT', end); process.on('SIGTERM', end);
     process.on('exit', () => editor.play.stop());
   } catch (e) {

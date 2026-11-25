@@ -2,7 +2,7 @@
 // roads taken away. The bridge builder and the grader are the generator's (shared/map.js buildBridges, gradeRoads)
 // rewritten over map data, so a new bridge is the same thing to the game as a generated one.
 import { KIND, ROAD_HALF, BRIDGE_HALF, BRIDGE_CLEAR, BRIDGE_DECK } from '../../shared/map.js';
-import { smoothstep, lerp } from '../../fieldkit/core/math.js';
+import { smoothstep, lerp, fbm } from '../../fieldkit/core/math.js';
 import { ground } from './brush.js';
 
 export { BRUSHES, pins, stroke } from './brush.js';
@@ -114,4 +114,111 @@ export function grade(D, pts, spans, sites) {
     g.each(px, pz, reach, (k, x, z) => { const w = smoothstep(reach, core, Math.hypot(x - px, z - pz)); if (w > weight[k]) { weight[k] = w; target[k] = h; } });
   }
   g.each(0, 0, D.half * 2, (k, x, z) => { if (weight[k] > 0) H[k] = lerp(H[k], target[k], weight[k] * free(x, z, H[k])); });
+}
+
+// A road that follows the lie of the land: the generator's router (shared/map.js contourRoute) over map data - A* on a
+// 5 m grid with a heading, a turn cost, a grade toll and dear water - from each control point to the next, the legs
+// joined and thinned (Douglas-Peucker, 1.5 m) into control points the road's spline runs through. D: { size, half,
+// playBound, res, cell, heights, seed, biome }. Run once, as the road is laid (model.js): the road keeps the points.
+export function followLand(D, ctrl, maxPts = 60) {
+  const g = ground(D), IS = D.biome === 'islands', Hs = IS ? (x, z) => Math.max(0.3, g.at(x, z)) : (x, z) => g.at(x, z);
+  const path = [ctrl[0].slice()];
+  for (let k = 1; k < ctrl.length; k++) {
+    const leg = contourRoute(D, Hs, IS, ctrl[k - 1], ctrl[k]);
+    if (leg.length < 2) throw new Error('no way along the land between two of its points');
+    path.push(...leg.slice(1, -1), ctrl[k].slice());
+  }
+  for (let tol = 1.5; ; tol *= 1.5) { const out = thin(path, tol); if (out.length <= maxPts) return out; }
+}
+function thin(pts, tol) {
+  const keep = new Uint8Array(pts.length);
+  keep[0] = keep[pts.length - 1] = 1;
+  const walk = (a, b) => {
+    const [ax, az] = pts[a], [bx, bz] = pts[b], dx = bx - ax, dz = bz - az, L = Math.hypot(dx, dz) || 1;
+    let far = -1, fd = tol;
+    for (let i = a + 1; i < b; i++) { const d = Math.abs((pts[i][0] - ax) * dz - (pts[i][1] - az) * dx) / L; if (d > fd) { fd = d; far = i; } }
+    if (far >= 0) { keep[far] = 1; walk(a, far); walk(far, b); }
+  };
+  walk(0, pts.length - 1);
+  return pts.filter((_, i) => keep[i]).map((p) => [Math.round(p[0] * 100) / 100, Math.round(p[1] * 100) / 100]);
+}
+function contourRoute(D, Hs, IS, [x0, z0], [x1, z1], soft = 1) {
+  const R = 5, M = Math.round(D.size / R), DN = 16, HALF = D.half;
+  const lim = Math.floor((D.playBound - 20 + HALF) / R), lo = M - lim;
+  const toI = (v) => Math.max(lo, Math.min(lim, Math.round((v + HALF) / R)));
+  const wx = (i) => -HALF + i * R;
+  const si = toI(x0), sj = toI(z0), ti = toI(x1), tj = toI(z1), W = M + 1;
+  const DIRS = [[1, 0], [2, 1], [1, 1], [1, 2], [0, 1], [-1, 2], [-1, 1], [-2, 1], [-1, 0], [-2, -1], [-1, -1], [-1, -2], [0, -1], [1, -2], [1, -1], [2, -1]];
+  const DLEN = DIRS.map(([p, q]) => Math.sqrt(p * p + q * q) * R), DANG = DIRS.map(([p, q]) => Math.atan2(q, p));
+  const TURN = [];
+  for (let d = 0; d < DN; d++) for (let e = 0; e < DN; e++) {
+    let t = Math.abs(DANG[e] - DANG[d]); if (t > Math.PI) t = 2 * Math.PI - t;
+    const k = t / (Math.PI / 4);
+    TURN.push(t > 2.4 ? Infinity : 8 * k * k);
+  }
+  const hAt = new Float64Array(W * W).fill(NaN), H = (i, j) => { const o = j * W + i; if (hAt[o] !== hAt[o]) hAt[o] = Hs(wx(i), wx(j)); return hAt[o]; };
+  const tollAt = new Float64Array(W * W).fill(-1);
+  const toll = (i, j) => { const o = j * W + i; if (tollAt[o] < 0) tollAt[o] = 0.85 + 0.3 * fbm(wx(i) * 0.018 + 5.3, wx(j) * 0.018 - 2.1, D.seed + 77, 2); return tollAt[o]; };
+  const NS = W * W * (DN + 1), gc = new Float64Array(NS).fill(Infinity), from = new Int32Array(NS).fill(-1), done = new Uint8Array(NS);
+  const edge = new Float64Array(W * W * DN), edgeWet = new Uint8Array(W * W * DN), edgeDone = new Uint8Array(W * W);
+  let hf = new Float64Array(4096), hs = new Int32Array(4096), hn = 0;
+  const less = (i, j) => hf[i] < hf[j] || (hf[i] === hf[j] && hs[i] < hs[j]);
+  const swap = (i, j) => { const f = hf[i]; hf[i] = hf[j]; hf[j] = f; const t = hs[i]; hs[i] = hs[j]; hs[j] = t; };
+  const push = (f, st) => {
+    if (hn === hf.length) { const nf = new Float64Array(hn * 2), ns = new Int32Array(hn * 2); nf.set(hf); ns.set(hs); hf = nf; hs = ns; }
+    hf[hn] = f; hs[hn] = st; let i = hn++;
+    while (i > 0) { const pa = (i - 1) >> 1; if (!less(i, pa)) break; swap(i, pa); i = pa; }
+  };
+  const pop = () => {
+    const top = hs[0]; hn--;
+    if (hn > 0) {
+      hf[0] = hf[hn]; hs[0] = hs[hn]; let i = 0;
+      for (;;) { const l = i * 2 + 1, r = l + 1; let m = i; if (l < hn && less(l, m)) m = l; if (r < hn && less(r, m)) m = r; if (m === i) break; swap(i, m); i = m; }
+    }
+    return top;
+  };
+  const hEst = (i, j) => Math.sqrt((i - ti) * (i - ti) + (j - tj) * (j - tj)) * R * (IS ? 2.2 : 0.85);
+  const S = (sj * W + si) * (DN + 1) + DN;
+  gc[S] = 0; push(hEst(si, sj), S);
+  let goal = -1;
+  while (hn > 0) {
+    const st = pop();
+    if (done[st]) continue;
+    done[st] = 1;
+    const d = st % (DN + 1), o = (st - d) / (DN + 1), i = o % W, j = (o - i) / W;
+    if (i === ti && j === tj) { goal = st; break; }
+    if (!edgeDone[o]) {
+      edgeDone[o] = 1;
+      const h0 = H(i, j);
+      for (let e = 0; e < DN; e++) {
+        const ni = i + DIRS[e][0], nj = j + DIRS[e][1];
+        if (ni < lo || nj < lo || ni > lim || nj > lim) { edge[o * DN + e] = Infinity; continue; }
+        const h1 = H(ni, nj), hm = Hs((wx(i) + wx(ni)) / 2, (wx(j) + wx(nj)) / 2), len = DLEN[e];
+        const gr = Math.max(Math.abs(hm - h0), Math.abs(h1 - hm)) / (len / 2);
+        edge[o * DN + e] = len * (1 + soft * (30 * gr * gr + (gr > 0.12 ? 60 * (gr - 0.12) : 0))) * toll(ni, nj);
+        edgeWet[o * DN + e] = h1 < 0.5 || hm < 0.5 ? (IS ? 2 : 1) : 0;
+      }
+    }
+    for (let e = 0; e < DN; e++) {
+      const b = edge[o * DN + e];
+      if (b === Infinity) continue;
+      const turn = d === DN ? 0 : TURN[d * DN + e];
+      if (turn === Infinity) continue;
+      const ni = i + DIRS[e][0], nj = j + DIRS[e][1], ns = (nj * W + ni) * (DN + 1) + e;
+      if (done[ns]) continue;
+      let c = b + turn;
+      if (edgeWet[o * DN + e]) c *= edgeWet[o * DN + e] === 2 ? 2.4 : 12;
+      const ng = gc[st] + c;
+      if (ng < gc[ns]) { gc[ns] = ng; from[ns] = st; push(ng + hEst(ni, nj), ns); }
+    }
+  }
+  if (goal < 0) return [];
+  const path = [];
+  for (let st = goal; st !== -1; st = from[st]) { const o = Math.floor(st / (DN + 1)); path.push([wx(o % W), wx(Math.floor(o / W))]); }
+  path.reverse();
+  path[0] = [x0, z0]; path[path.length - 1] = [x1, z1];
+  let L = 0;
+  for (let k = 1; k < path.length; k++) L += Math.hypot(path[k][0] - path[k - 1][0], path[k][1] - path[k - 1][1]);
+  if (soft === 1 && L > 2.2 * Math.hypot(x1 - x0, z1 - z0) + 20) return contourRoute(D, Hs, IS, [x0, z0], [x1, z1], 0.6);
+  return path;
 }

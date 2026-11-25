@@ -601,3 +601,91 @@ test('a map made start to finish: every kind of edit, saved, and played by bots'
   again.open({ slug: 'made-here' });
   assert.ok(same(again.built.bytes, doc.built.bytes) && !again.note, 'opened again, the same map, from its project');
 });
+
+// ---- the brushes in the page, the new brushes, level settings, history, autosave, a drag's tried-out map, roads that
+// follow the land
+test('brushes: one stroke point by point is the stroke at once; noise, erode and ramp play; a ramp is two points', async () => {
+  const { stroke, strokeOn } = await import('../tools/editor/brush.js');
+  const res = 40, N = res + 1, grid = () => ({ res, cell: 2.5, half: 50, heights: Float32Array.from({ length: N * N }, (_, k) => (k % N > 20 ? 20 : 0) + (k % 7) * 0.1) });
+  for (const tool of ['raise', 'lower', 'flatten', 'restore', 'noise']) {
+    const s = { tool, pts: [[-10, 0], [-6, 2], [-2, 3], [3, 3]], r: 9, amount: 2, level: 4 }, A = grid(), B = grid(), base = grid().heights.map((h) => h + 3), seen = new Map();
+    stroke(A, s, base, null);
+    for (const p of s.pts) strokeOn(B, s, [p], seen, base, null);
+    for (let k = 0; k < A.heights.length; k++) assert.ok(Math.abs(A.heights[k] - B.heights[k]) < 1e-3, `${tool}: vertex ${k}`);
+  }
+  {  // erode leaves no slope in the brush's core steeper than its talus
+    const D = grid();
+    for (let k = 0; k < 80; k++) stroke(D, { tool: 'erode', pts: [[2.5, 0]], r: 20, amount: 8 }, null, null);
+    for (let i = 17; i < 24; i++) assert.ok(Math.abs(D.heights[20 * N + i + 1] - D.heights[20 * N + i]) / 2.5 < 0.75, `step ${i}`);
+  }
+  const { bytes, key } = saveLevel('east-glen', 'probe'), base = openBase(bytes), B = decodeMap(bytes), f = B.flags[1];
+  const playable = (e) => { const D = compile(base, e); D.level = key; const u = encodeMap(D); assert.equal(checkMap(() => decodeMap(u), key), null); return u; };
+  for (const tool of ['noise', 'erode']) playable(applyOp(base, base.edits, { do: 'stroke', kind: 'ground', tool, pts: [[f.x + 30, f.z]], r: 12, amount: 3 }));
+  const ramp = { do: 'stroke', kind: 'ground', tool: 'ramp', pts: [[150, -34], [180, -29]], r: 8, amount: 1, ends: [14, 20] };   // (open ground east of the river)
+  const { liveMap } = await import('../shared/map.js');
+  const mid = liveMap(decodeMap(playable(applyOp(base, base.edits, ramp)))).heightAt(165, -31.5);
+  assert.ok(Math.abs(mid - 17) < 0.6, `halfway up the ramp: ${mid}`);
+  assert.throws(() => applyOp(base, base.edits, { ...ramp, ends: undefined }), /a ramp is two points/);
+  assert.throws(() => applyOp(base, base.edits, { ...ramp, pts: [ramp.pts[0], ramp.pts[0]] }), /2 m apart/);
+});
+
+test('level settings: vehicle return times are an edit, saved in the map and kept by the project', () => {
+  const d = new Doc(join(dir, 'level')); d.open({ level: 'east-glen' });
+  assert.deepEqual(d.state().respawn, { lead: 100, tank: [15, 90], jeep: [10, 30], heli: [30, 75] }, 'the level’s own to start with');
+  d.edit({ do: 'set', kind: 'level', respawn: { lead: 60, tank: [20, 80], boat: [12, 40] } });
+  assert.deepEqual(decodeMap(d.built.bytes).saved.respawn, { lead: 60, tank: [20, 80], boat: [12, 40] });
+  assert.equal(d.built.wrong, null);
+  d.save('balanced');
+  const e = new Doc(join(dir, 'level')); e.open({ slug: 'balanced' });
+  assert.equal(e.state().note, '', 'the project still makes the map that’s saved');
+  assert.deepEqual(e.state().respawn, { lead: 60, tank: [20, 80], boat: [12, 40] });
+  e.edit({ do: 'set', kind: 'level', respawn: null });
+  assert.equal(decodeMap(e.built.bytes).saved.respawn, null, 'each type’s usual time');
+  for (const bad of [{ lead: 0 }, { lead: 50, tank: [5] }, { lead: 50, plane: [1, 2] }, { lead: 50, jeep: [1, 400] }]) assert.throws(() => e.edit({ do: 'set', kind: 'level', respawn: bad }), Refused, JSON.stringify(bad));
+});
+
+test('history: steps named, jumped through in one go; a drag’s tried-out map is the one its edit takes', () => {
+  const d = new Doc(join(dir, 'history')); d.open({ level: 'east-glen' });
+  const f = d.state().flags[1], at = (dx) => ({ do: 'move', kind: 'flag', i: 1, x: f.x + dx, z: f.z });
+  d.edit(at(-1)); d.edit(at(-2)); d.edit({ do: 'stroke', kind: 'ground', tool: 'raise', pts: [[f.x + 40, f.z]], r: 6, amount: 1 });
+  assert.deepEqual(d.state().history, { past: ['move flag', 'move flag', 'raise brush'], future: [] });
+  const after = d.built.bytes;
+  d.jump(-3);
+  assert.equal(d.state().flags[1].x, f.x);
+  assert.deepEqual(d.state().history, { past: [], future: ['raise brush', 'move flag', 'move flag'] });
+  d.jump(3);
+  assert.ok(same(d.built.bytes, after), 'and on again, as it was');
+  assert.throws(() => d.jump(1), /nothing to redo/);
+  const { why, built: tried } = d.tryOut(at(-3));
+  assert.equal(why, null);
+  d.edit(at(-3));
+  assert.equal(d.built, tried, 'the drag’s map, not built again');
+  assert.equal(d.state().flags[1].x, f.x - 3);
+  assert.equal(d.tryOut({ do: 'move', kind: 'flag', i: 1, x: 9999, z: 0 }).built, null);
+});
+
+test('autosave: unsaved work kept beside the maps, recovered as unsaved, gone once saved; another session’s left alone', () => {
+  const where = join(dir, 'auto'), d = new Doc(where); d.open({ level: 'east-glen' });
+  assert.equal(d.autosave(), false, 'nothing to keep');
+  const f = d.state().flags[1];
+  d.edit({ do: 'move', kind: 'flag', i: 1, x: f.x - 2, z: f.z });
+  assert.equal(d.autosave(), true); assert.equal(d.autosave(), false, 'not again for the same work');
+  const fresh = new Doc(where); fresh.open({ seed: 5 });
+  assert.equal(fresh.autosave(), false);
+  assert.ok(fresh.recoverable(), 'a session that never touched it leaves it be');
+  fresh.open({ autosave: true });
+  assert.equal(fresh.state().dirty, true); assert.equal(fresh.state().flags[1].x, f.x - 2);
+  fresh.save('recovered'); fresh.autosave();
+  assert.equal(fresh.recoverable(), null, 'saved: nothing left to recover');
+});
+
+test('a road that follows the land: routed once as it is laid, through more points, and played', () => {
+  const { bytes, key } = saveLevel('east-glen', 'probe'), base = openBase(bytes), B = decodeMap(bytes);
+  const a = [B.hqs[0].x + 25, B.hqs[0].z + 30], b = [B.flags.at(-1).x - 20, B.flags.at(-1).z - 25];
+  const e = applyOp(base, base.edits, { do: 'add', kind: 'road', ctrl: [a, b], follow: true }), r = e.roads.at(-1);
+  assert.ok(r.ctrl.length > 4 && r.ctrl.length <= 60, `${r.ctrl.length} points`);
+  assert.deepEqual(r.ctrl[0], a); assert.deepEqual(r.ctrl.at(-1), b);
+  const D = compile(base, e); D.level = key; const u = encodeMap(D);
+  assert.equal(checkMap(() => decodeMap(u), key), null);
+  assert.deepEqual(readEdits(base, structuredClone(e)).roads.at(-1).ctrl, r.ctrl, 'a project keeps its points');
+});

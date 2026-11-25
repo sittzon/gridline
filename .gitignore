@@ -4,3 +4,7 @@ screenshots
 .admin-token
 tools/sound/out
 telemetry
+
+# the level editor's unsaved work (tools/editor/document.js autosave)
+maps/.autosave.glproject
+maps/.autosave.glproject.*.tmp

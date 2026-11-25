@@ -66,6 +66,7 @@ export class Doc {
   open(what, { discard = false } = {}) {
     if (this.dirty && !discard) throw new Conflict('unsaved', 'this map has changes that aren’t saved');
     if (what?.slug !== undefined) return this.openSaved(what.slug);
+    if (what?.autosave !== undefined) return this.openAutosave();
     let layout, origin;
     if (what?.level !== undefined) {
       if (!AUTHORED_LEVELS.some((l) => l.key === what.level)) throw new Refused('no such hand-crafted level');
@@ -99,7 +100,7 @@ export class Doc {
         const bytes = encodeMap(P.base);
         // a base may have what an edit put right (a flag no road reached), so it's only what it compiles to that counts
         const base = openBase(bytes), edits = readEdits(base, P.edits);
-        if (Buffer.compare(sealed(compile(base, edits), key, P.base.saved?.respawn), file) !== 0) throw new Refused('it no longer makes the map that’s saved');
+        if (Buffer.compare(sealed(compile(base, edits), key, edits.respawn !== undefined ? edits.respawn : P.base.saved?.respawn), file) !== 0) throw new Refused('it no longer makes the map that’s saved');
         from = { bytes, edits, origin: readOrigin(P.origin) };
       }
     } catch (e) {
@@ -110,12 +111,14 @@ export class Doc {
   begin(bytes, { origin, edits = null, slug = null, disk = null, note = '' }) {
     const base = openBase(bytes), start = edits ?? base.edits, respawn = decodeMap(bytes).saved?.respawn ?? null;
     const key = slug ? `map:${slug}` : UNTITLED, built = this.build(base, start, key, respawn);
-    Object.assign(this, { base, respawn, origin, slug, key, disk, note, built, edits: start, savedEdits: start, past: [], future: [] });
+    Object.assign(this, { base, respawn, origin, slug, key, disk, note, built, edits: start, savedEdits: start, past: [], future: [], pastLabels: [], futureLabels: [], autosaved: start, tried: null });
     this.rev++;
   }
   build(base, edits, key, respawn) {
-    const D = compile(base, edits), owners = ownersOf(base, edits, D), bytes = sealed(D, key, respawn);
-    return { bytes, data: decodeMap(bytes), owners, wrong: checkMap(() => decodeMap(bytes), key) };
+    const D = compile(base, edits), owners = ownersOf(base, edits, D), bytes = sealed(D, key, edits.respawn !== undefined ? edits.respawn : respawn);
+    // the check (the game's, as for a saved map: ~50 ms) is made when first asked for, so an edit is shown first
+    let wrong;
+    return { bytes, data: decodeMap(bytes), owners, get checked() { return wrong !== undefined; }, get wrong() { return (wrong ??= checkMap(() => decodeMap(bytes), key)); } };
   }
 
   // would it go there? nothing changes
@@ -125,25 +128,84 @@ export class Doc {
       throw e;
     }
   }
+  // the map an operation would make, built but not taken (a drag shows it as it goes); kept, so the same operation
+  // taken next is not built again
+  tryOut(op) {
+    try {
+      const edits = applyOp(this.base, this.edits, op), built = this.build(this.base, edits, this.key, this.respawn);
+      this.tried = { rev: this.rev, op: JSON.stringify(op), edits, built };
+      return { why: null, built };
+    } catch (e) {
+      if (e instanceof Refused) return { why: e.message, built: null };
+      throw e;
+    }
+  }
   edit(op) {
-    const next = applyOp(this.base, this.edits, op);
-    this.take(next);
-    this.past.push(this.before);
-    if (this.past.length > HISTORY) this.past.shift();
-    this.future.length = 0;
+    const t = this.tried, same = t && t.rev === this.rev && t.op === JSON.stringify(op);
+    this.tried = null;
+    if (same) this.take(t.edits, t.built);
+    else this.take(applyOp(this.base, this.edits, op));
+    this.past.push(this.before); this.pastLabels.push(describe(op));
+    if (this.past.length > HISTORY) { this.past.shift(); this.pastLabels.shift(); }
+    this.future.length = 0; this.futureLabels.length = 0;
   }
-  undo() {
-    if (!this.past.length) throw new Refused('nothing to undo');
-    this.take(this.past.at(-1));
-    this.past.pop(); this.future.push(this.before);
-  }
-  redo() {
-    if (!this.future.length) throw new Refused('nothing to redo');
-    this.take(this.future.at(-1));
-    this.future.pop(); this.past.push(this.before);
-  }
-  take(edits) {
+  undo() { this.jump(-1); }
+  redo() { this.jump(1); }
+  // n steps back (negative) or forward through the history, built once
+  jump(n) {
+    if (!Number.isInteger(n) || !n) throw new Refused('no such step');
+    if (n < 0 ? -n > this.past.length : n > this.future.length) throw new Refused(n < 0 ? 'nothing to undo' : 'nothing to redo');
+    let edits = this.edits;
+    for (; n < 0; n++) { this.future.push(edits); this.futureLabels.push(this.pastLabels.pop()); edits = this.past.pop(); }
+    for (; n > 0; n--) { this.past.push(edits); this.pastLabels.push(this.futureLabels.pop()); edits = this.future.pop(); }
+    this.tried = null;
     this.built = this.build(this.base, edits, this.key, this.respawn);
+    this.edits = edits; this.note = '';
+    this.rev++;
+  }
+
+  // ---- autosave: the work since the last save, every so often, in one file beside the maps; opened again by
+  // { autosave: true } (unsaved still, under the name it had)
+  get autosaveFile() { return `${this.dir}/.autosave.glproject`; }
+  // (a file this session didn't write or recover is another session's work: left for it to be recovered)
+  autosave() {
+    if (!this.base) return false;
+    if (!this.dirty) {
+      if (this.autosaveMine) { try { unlinkSync(this.autosaveFile); } catch { /* none */ } this.autosaveMine = false; }
+      this.autosaved = this.edits;
+      return false;
+    }
+    if (this.edits === this.autosaved) return false;
+    this.autosaved = this.edits; this.autosaveMine = true;
+    mkdirSync(this.dir, { recursive: true });
+    const tmp = `${this.autosaveFile}.${randomBytes(4).toString('hex')}.tmp`;
+    writeFileSync(tmp, encodeMap({ ...PROJECT, origin: this.origin, base: decodeMap(this.base.bytes), edits: structuredClone(this.edits), slug: this.slug ?? '', name: this.built.data.name, time: Date.now() }));
+    renameSync(tmp, this.autosaveFile);
+    return true;
+  }
+  recoverable() {
+    try {
+      const P = decodeMap(read(this.autosaveFile));
+      return P?.format === PROJECT.format ? { name: P.slug || P.name || 'untitled', time: P.time } : null;
+    } catch { return null; }
+  }
+  openAutosave() {
+    const file = read(this.autosaveFile);
+    if (!file) throw new Refused('there’s nothing to recover');
+    let P, base, edits;
+    try {
+      P = decodeMap(file);
+      if (P?.format !== PROJECT.format || P.version !== PROJECT.version) throw new Error('not a project this editor reads');
+      base = encodeMap(P.base); edits = readEdits(openBase(base), P.edits);
+    } catch (e) { throw new Refused(`the work kept can’t be read: ${e.message}`); }
+    const slug = P.slug && isSavedMap(`map:${P.slug}`) ? P.slug : null, now = slug && read(mapFileOf(keyOf(slug), this.dir));
+    this.begin(base, { origin: readOrigin(P.origin), edits, slug, disk: now ? sha(now) : null, note: `recovered from ${new Date(P.time).toLocaleString()}: not saved yet` });
+    this.savedEdits = null;   // (unsaved work)
+    this.autosaved = this.edits; this.autosaveMine = true;
+  }
+  take(edits, built = null) {
+    this.tried = null;
+    this.built = built ?? this.build(this.base, edits, this.key, this.respawn);
     this.before = this.edits; this.edits = edits; this.note = '';
     this.rev++;
   }
@@ -172,12 +234,13 @@ export class Doc {
     return file;
   }
 
-  state() {
-    const D = this.built.data, e = this.edits;
+  // quick: without the check if it isn't made yet (checking: true; the page asks again)
+  state({ quick = false } = {}) {
+    const D = this.built.data, e = this.edits, check = quick && !this.built.checked ? { checking: true } : { wrong: this.built.wrong };
     const added = (p) => p.from < 0;
     return {
       rev: this.rev, key: this.key, slug: this.slug, gone: e.gone.length, moved: Object.keys(e.at).length, added: e.added.length, name: D.name, biome: D.biome, size: D.size, half: D.half, playBound: D.playBound,
-      origin: this.origin, note: this.note, wrong: this.built.wrong, dirty: this.dirty, canUndo: this.past.length > 0, canRedo: this.future.length > 0,
+      respawn: e.respawn !== undefined ? e.respawn : this.respawn, origin: this.origin, note: this.note, ...check, dirty: this.dirty, canUndo: this.past.length > 0, canRedo: this.future.length > 0, history: { past: this.pastLabels.slice(-40), future: this.futureLabels.slice(-40) },
       flags: D.flags.map((f, i) => ({ letter: f.name, title: f.title, x: f.x, y: f.y, z: f.z, level: e.flags[i].level, added: added(e.flags[i]) })),
       hqs: D.hqs.map(({ x, y, z }) => ({ x, y, z })),
       spawns: e.spawns.map((v) => ({ type: v.type, team: v.team, x: v.x, z: v.z, yaw: v.yaw, field: v.field, added: added(v) })),
@@ -193,7 +256,7 @@ function ownersOf(base, edits, D) {
     if (!index.has(uid)) {
       index.set(uid, uids.length); uids.push(uid);
       const o = base.objects.byUid.get(uid), added = edits.added.find((a) => a.uid === uid);
-      info.push({ uid, kind: o?.kind ?? 'house', label: o?.label ?? CATALOGUE[added.house].name, b: [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity] });
+      info.push({ uid, kind: o?.kind ?? 'house', label: o?.label ?? CATALOGUE[added.house].name, ...(added && { house: added.house }), b: [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity] });
     }
     return index.get(uid);
   };
@@ -249,6 +312,19 @@ function ownersOf(base, edits, D) {
   return { uids, info, boxes, ...lists, roads, routes };
 }
 
+// a step of the history, in a few words
+function describe(op) {
+  if (op.kind === 'batch') {
+    const tools = new Set(op.ops.map((o) => (o.kind === 'ground' ? o.tool : null)));
+    return tools.size === 1 && !tools.has(null) ? `${[...tools][0]} brush` : op.ops.every((o) => o.do === 'move') ? `move ${op.ops.length}` : op.ops.every((o) => o.do === 'remove') ? `take ${op.ops.length} away` : `${op.ops.length} at once`;
+  }
+  if (op.kind === 'ground') return `${op.tool} brush`;
+  if (op.kind === 'paint') return `${op.do === 'put' ? 'put down' : op.do} ${op.what === 'all' ? 'everything' : String(op.what).replace(/^\w+:/, '')}`;
+  if (op.kind === 'level') return 'vehicle return times';
+  if (op.kind === 'house') return `new ${CATALOGUE[op.house]?.name.toLowerCase() ?? 'house'}`;
+  const what = op.kind === 'object' ? String(op.uid).replace(/:\d+$/, '').replace(/^base$/, 'road') : op.kind === 'road' && op.street ? 'street' : op.kind;
+  return `${{ add: 'new', remove: 'take away', move: 'move', turn: 'turn', set: 'change', home: 'send home', adopt: 'reshape', restore: 'put back' }[op.do] ?? op.do} ${what}`;
+}
 function readOrigin(o) {
   if (Number.isInteger(o?.seed) && Object.values(BIOMES).some((b) => b.key === o.biome) && Number.isInteger(o.size)) return { seed: o.seed, biome: o.biome, size: o.size };
   if (AUTHORED_LEVELS.some((l) => l.key === o?.level)) return { level: o.level };

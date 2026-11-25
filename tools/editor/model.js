@@ -9,7 +9,7 @@
 // Box ids never move, because looks hang off them (sandbag bulges, tiles): a removed box stays as a dead, buried
 // one in map.dormant and new ones go at the end.
 import { KIND, ROAD_HALF, liveMap, roadDistIn, pavedDistIn } from '../../shared/map.js';
-import { BRUSHES, pins, stroke, spline, bridgesOn, grade } from './roads.js';
+import { BRUSHES, pins, stroke, spline, bridgesOn, grade, followLand } from './roads.js';
 import { decodeMap } from '../../shared/mapfile.js';
 import { FLAG } from '../../shared/constants.js';
 import { VT, VDEF } from '../../shared/vehicles.js';
@@ -85,6 +85,24 @@ export function openBase(bytes) {
 
 // ---------------- operations ----------------
 const listOf = { flag: 'flags', hq: 'hqs', spawn: 'spawns', object: 'gone' };
+// the land as the edits so far have shaped it (the base's ground and the brush strokes, nothing holding it), for routing
+function landOf(base, edits) {
+  const L = base.live, natural = L.heights, D = { size: L.size, half: L.half, playBound: L.playBound, res: L.res, cell: L.cell, heights: Float32Array.from(natural), seed: base.seed, biome: base.biome };
+  for (const s of edits.strokes) stroke(D, s, natural, null);
+  return D;
+}
+// a level's vehicle return times (levels.js respawn, as server/mapcheck.js takes them): null for each type's usual time
+const RESPAWN_TYPES = ['tank', 'jeep', 'heli', 'boat'];
+function readRespawn(r) {
+  if (r === null) return null;
+  if (!r || typeof r !== 'object' || Object.keys(r).some((k) => k !== 'lead' && !RESPAWN_TYPES.includes(k))) refuse('respawn: { lead, tank, jeep, heli, boat } or null');
+  const out = { lead: Math.round(number(r.lead, 'respawn lead', 1, 1000)) };
+  for (const k of RESPAWN_TYPES) if (r[k] !== undefined) {
+    if (!Array.isArray(r[k]) || r[k].length !== 2) refuse(`respawn ${k}: [seconds behind, seconds ahead]`);
+    out[k] = r[k].map((v) => Math.round(number(v, `respawn ${k}`, 1, 300)));
+  }
+  return out;
+}
 const number = (v, what, lo = -1000, hi = 1000) => (typeof v === 'number' && v >= lo && v <= hi ? v : refuse(`${what}: not a number from ${lo} to ${hi}`));
 function home(origin, x, z) {
   return origin && Math.abs(x - origin.x) < HOME && Math.abs(z - origin.z) < HOME ? [origin.x, origin.z] : [x, z];
@@ -94,7 +112,7 @@ function home(origin, x, z) {
 //   move x z · turn yaw · home · remove · add x z (type team yaw) · set (title, level | type, team, field)
 export function applyOp(base, edits, op) {
   if (op?.kind === 'road' && WAYS.has(op.do) && !op.path && !op.as) return clearWay(base, edits, applyOp(base, edits, { ...op, as: 'laid' }));
-  if (!op || typeof op !== 'object' || !(Object.hasOwn(listOf, op.kind) || (op.kind === 'house' && op.do === 'add') || op.kind === 'ground' || op.kind === 'road' || op.kind === 'paint' || op.kind === 'batch')) refuse('no such thing to edit');
+  if (!op || typeof op !== 'object' || !(Object.hasOwn(listOf, op.kind) || (op.kind === 'house' && op.do === 'add') || op.kind === 'ground' || op.kind === 'road' || op.kind === 'paint' || op.kind === 'batch' || op.kind === 'level')) refuse('no such thing to edit');
   const { kind } = op, key = listOf[kind] ?? 'added', list = (edits[key] ?? []).slice(), next = { ...edits, [key]: list };
   if (op?.kind === 'batch' && op.do === 'batch') {   // several at once, one step for undo
     if (!Array.isArray(op.ops) || !op.ops.length || op.ops.length > 300) refuse('a batch is 1 to 300 operations');
@@ -115,12 +133,21 @@ export function applyOp(base, edits, op) {
     else refuse('no such operation');
     return { ...edits, paint: [...edits.paint, s] };
   }
+  if (op?.kind === 'level') {   // the level's own settings: how long a wrecked vehicle takes to come back (null: the usual)
+    if (op.do !== 'set' || op.respawn === undefined) refuse('no such operation');
+    return { ...edits, respawn: readRespawn(op.respawn) };
+  }
   if (op?.kind === 'ground' && op.do === 'stroke') {   // a brush stroke
     if (!BRUSHES.includes(op.tool)) refuse('no such brush');
     if (!Array.isArray(op.pts) || op.pts.length < 1 || op.pts.length > 200) refuse('a stroke is 1 to 200 points');
     const pts = op.pts.map((p) => [number(p?.[0], 'x'), number(p?.[1], 'z')]);
     if (edits.strokes.length >= STROKES) refuse(`${STROKES} strokes is all a map takes`);
     const level = op.tool === 'flatten' && op.level !== undefined ? { level: number(op.level, 'level', -40, 300) } : {};   // (a held flatten: the height it went down at)
+    if (op.tool === 'ramp') {   // from one point to the other, at these heights
+      if (pts.length !== 2 || !Array.isArray(op.ends) || op.ends.length !== 2) refuse('a ramp is two points and the height at each');
+      if (Math.hypot(pts[1][0] - pts[0][0], pts[1][1] - pts[0][1]) < 2) refuse('a ramp needs its ends 2 m apart');
+      level.ends = op.ends.map((h) => number(h, 'height', -40, 300));
+    }
     return { ...edits, strokes: [...edits.strokes, { tool: op.tool, pts, r: number(op.r, 'radius', 2, 60), amount: number(op.amount, 'amount', 0.05, 20), ...level }] };
   }
   if (op?.kind === 'road' && (op.street === true || /^(street|town):/.test(op.uid ?? ''))) return streetOp(base, edits, op);
@@ -134,7 +161,10 @@ export function applyOp(base, edits, op) {
     if (op.do === 'add') {
       const n = edits.roads.reduce((m, r) => Math.max(m, Number(r.uid.slice(5)) + 1), 0);
       if (edits.roads.length >= 100) refuse('100 new roads is all a map takes');
-      return { ...edits, roads: [...edits.roads, { uid: `road:${n}`, ctrl: ctrl(), ...flagsOf() }] };
+      // follow: routed along the land between the points given, once, as it's laid; the road keeps the points it got
+      let pts = ctrl();
+      if (op.follow === true) { if (op.ctrl.length > 12) refuse('a road that follows the land is 2 to 12 points'); try { pts = followLand(landOf(base, edits), pts); } catch (e) { refuse(e.message); } }
+      return { ...edits, roads: [...edits.roads, { uid: `road:${n}`, ctrl: pts, ...flagsOf() }] };
     }
     const mine = edits.roads.findIndex((r) => r.uid === op.uid);
     if (op.do === 'adopt') {   // a map's own road made one of the new ones: taken away, and drawn again through points fitted to its line (or the ones given: its first drag)
@@ -1016,6 +1046,7 @@ export function readEdits(base, v) {
       return { from: spawnFrom(s.from), type: s.type, team: s.team, ...at(s), yaw: number(s.yaw, 'yaw', -50, 50), field: s.field };
     }),
   };
+  if (v?.respawn !== undefined) edits.respawn = readRespawn(v.respawn);   // (set in the editor; else the base's)
   // the cabins are their lines': exactly the base's
   const cabins = (all) => JSON.stringify(all.filter((s) => s.type === VT.GONDOLA));
   if (cabins(edits.spawns) !== cabins(base.at.spawn)) refuse('spawns: the cable cars’ cabins aren’t the base’s');

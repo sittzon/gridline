@@ -8,8 +8,13 @@ A 3D editor for a map: its gameplay points (flags, the two HQs, vehicle spawns) 
 From another machine: `ssh -L 8092:127.0.0.1:8092 that-host`.
 
 - **What you see is the game.** This process plays an empty battle on the map being edited, and the page is the game's
-  own client watching it, as its title screen does. After each edit it is sent the new map as at a new round. The
-  editor only adds its panel, labels and handles.
+  own client watching it, as its title screen does. After each edit it is sent the new map as at a new round (about
+  0.15 s from the edit to the new map on screen: the edit's answer doesn't wait for the game's check of the map - the
+  page asks for that after - and the game's renderer keeps its road texture when the roads haven't changed). A drag
+  shows the real thing as it goes: each step's map is built to say whether it fits there (`preview` with `show`), and
+  that map is shown (`Doc.tryOut`); the edit on release takes the same build, and a drag that's let go where it
+  started or cancelled shows the document's map again (`unpreview`). The editor only adds its panel, labels and
+  handles.
 - **Nothing is generated again.** A map is a base (a seed's land, a hand-crafted level or a saved map) and the edits.
   Each edit compiles the whole map from the two (`model.js`, about 0.1 s with the check): an edit changes what it says
   and nothing else, undo is the edits before, and a point sent home gives the base's bytes back exactly. The browser
@@ -29,15 +34,20 @@ From another machine: `ssh -L 8092:127.0.0.1:8092 that-host`.
 | Oil field, fort, radar station, jetty | move in whole 2.5 m cells, taking the ground they stand on with them, copied cell for cell and blended in over 6 m; the land they leave stays as it was. The oil field's export pipeline makes it up to 190 m long, so it fits in few places |
 | Masts, fields | a mast moves (built again where it's put: its feet on the ground there, its eight fall paths draped over the ground they'd land on, the same boxes; `mastAt` in `things.js`); a field moves and turns to any angle about its middle (its rectangle is data; the ground under it stays as it is) |
 | Cable cars, pistes | stay where they are (a cable car's pylon clearances were worked out over the land round it); they can be taken away |
-| Ground | brushes: raise, lower (below 0 is water: the sea is one plane), smooth, flatten, restore (back to the base's ground). What stands holds the ground under it (bridges too); a brush over a road reshapes the road with it; trees and scatter follow the ground (`brush.js`, `roads.js`). The page draws a stroke into its own copy of the map as it goes (the same `brush.js`), so nothing waits for the server; holding the button still keeps dabbing there (after 0.25 s, ten a second at a fifth of the strength); let go and the stroke goes to the server as one step for undo, whose map then replaces the page's copy (what it hasn't got yet is drawn again on top). Flatten levels the whole hold to the height where it went down (a stroke's `level`) |
-| Road | click its points, Enter: a Catmull-Rom line through them, graded like the generator's (13%), bridged where it crosses water (the generator's bridge builder, rewritten over map data), joined to a road it starts or ends on (that road is split there) or to a flag whose square it reaches. Its points drag; the map's own roads can be taken away (their bridges with them), or edited by their points too (picked, they show points fitted to their line; the first drag takes the road away and draws it again as a new road through them, its ends kept on their junctions or flags; what the old line ran past doesn't count as in its way; not the alpine gorge's tracks, nor a bridge over dry ground). A flag left without a road is joined to the nearest |
+| Ground | brushes: raise, lower (below 0 is water: the sea is one plane), smooth, flatten, restore (back to the base's ground). What stands holds the ground under it (bridges too); a brush over a road reshapes the road with it; trees and scatter follow the ground (`brush.js`, `roads.js`). The page draws a stroke into its own copy of the map as it goes (the same `brush.js`), so nothing waits for the server; holding the button still keeps dabbing there (after 0.25 s, ten a second at a fifth of the strength); let go and the stroke goes to the server as one step for undo, whose map then replaces the page's copy (what it hasn't got yet is drawn again on top). Flatten levels the whole hold to the height where it went down (a stroke's `level`). Noise roughens with fractal bumps fixed to the map; erode cuts steep ground back to 35 degrees; ramp: drag from one end to the other, and the ground between is laid at an even grade between the two ends' heights (`ends`). Shift swaps raise and lower, `[` `]` or Alt-wheel size the brush; its inner ring is the full-strength core, and the height under it is shown. Overlays (the terrain shader's `editorOverlay`, `uOverlay`, all zero in the game): contours every 1, 2 or 5 m, slope bands (green up to a road's 13%, yellow 35%, orange 70%, red beyond), the shore and the depth a soldier swims at |
+| Road | click its points, Enter: a Catmull-Rom line through them, graded like the generator's (13%), bridged where it crosses water (the generator's bridge builder, rewritten over map data), joined to a road it starts or ends on (that road is split there) or to a flag whose square it reaches. Its points drag; the map's own roads can be taken away (their bridges with them), or edited by their points too (picked, they show points fitted to their line; the first drag takes the road away and draws it again as a new road through them, its ends kept on their junctions or flags; what the old line ran past doesn't count as in its way; not the alpine gorge's tracks, nor a bridge over dry ground). A flag left without a road is joined to the nearest. With "follow the land" a new road is routed between its points by the generator's own router (`followLand` in `roads.js`, a copy of `contourRoute` over map data: grade, turns, dear water), once as it's laid, and keeps the points it got (thinned to at most 60) |
 | Street | the town's paving (`map.town.streets`), listed with the roads as `town:i`: picked anywhere on it, taken away, or reshaped by points fitted to its line (the first drag lays it again as a new street, `street:n`; the square's round patches can only be taken away). New street: click its points inside the town, Enter; a paved lane of the width set beside the button, not a road (bots don't route along streets; a road drawn into town is paved where it's inside it, so use a road for a street vehicles should take). Edits `unpave` and `streets` |
 | Container, car wreck, sandbags | turn to any angle like a house (the white knob: 15 degrees, Shift 1; R a quarter turn), in whole degrees (`at.deg`, `free` in `objects.js`). A quarter turn stays a plain turn; anything between gives a container's or wreck's box a frame of its own (`things.js`, `shared/frames.js`), which `moveBox` carries when a blast shoves it; a sandbag wall's arc turns and its segment boxes are worked out round it again (`bagsAt`) |
 | In a road's way | laying or reshaping a road or street moves small things out of its way in the same edit (`clearWay` in `model.js`): crates, barrels, lamp posts, sandbags, car wrecks, hedgehogs - anything but a house up to 8 m a side - are pushed square off the line until clear (ordinary moves, `edits.at`, so they can be dragged on), or taken away when there's no room within 8 m; a fence gets a gap (its pieces the road crosses go). Trees, bushes and scatter are cleared as before. Houses, the fort, the oil field, masts and cable cars still refuse it, by name |
 | Bot path | a road nobody sees (`road.path`): bots route along it, nothing is drawn or graded |
-| Test with bots | a 3-minute battle of 16 bots on the map as it is, in a worker thread (a second or two): where they got stuck, which flags they took, which bridges were driven over (`trial.js`). Show the bots' routes draws each HQ's way to each flag |
+| Test with bots | (Battle tab, Balance) up to 3-minute battles of 8-32 bots on the map as it is, 1, 3 or 5 rounds, in a worker thread (a second or two a round, each seeded from its number): each round's tickets and who won or was ahead, how long each side held each flag, where soldiers fell (team colours) and where bots got stuck (red), which bridges were driven over (`trial.js`). An odd count gives North a bot more. Show the bots' routes (Roads) draws each HQ's way to each flag |
+| Balance | wrecked vehicles' return times, following the score (`levels.js` `respawn`: full effect at a lead of so many tickets, per type [seconds behind, seconds ahead], the usual time for a type left empty): an edit (`edits.respawn`, `kind: 'level'`), saved in the map's `saved.respawn` |
+| Survey | (Battle tab) Measure: click points; each leg, the whole as the crow flies and on foot, and the climb. Sight lines: click where the eye is (standing, crouched or lying down): what a soldier's chest within 250 m can be seen from there past the ground and what's built (not trees or grass) is pink on the ground, the rest dark (`map.visible`, worked out a few rows a frame, drawn by the terrain shader from `renderer.overlayTex`). Each flag's distance from each HQ, straight and by the bots' route |
 | Trees, bushes, props | put down one at a time, scattered with a brush (seeded by the stroke: the same stroke gives the same trees), or erased (one kind, or every kind). Each is the generator's own: a tree's trunk collider as it makes one, a prop copied from one it placed, collider and all (`paint.js`). Painted things are erased with the eraser, not picked |
-| Several at once | Shift-click picks several objects; Del takes them all away and a drag moves them all, as one step for undo (`batch`) |
+| Several at once | Shift-click picks several objects, or drag a band from empty ground (Shift: adds to the group); Del takes them all away and a drag moves them all, as one step for undo (`batch`) |
+| Copy, paste | Ctrl/Cmd C copies what's picked (vehicles, flags, catalogue houses; a map's own house is the generator's and can't be copied), V puts it down under the pointer, D puts a copy beside it |
+| History | the Steps list beside undo and redo names each step (`describe` in `document.js`) and goes back or on to any of them in one build (`Doc.jump`) |
+| Autosave | unsaved work is written every 20 s (and as the editor stops) to `maps/.autosave.glproject` (gitignored); the next start offers to recover it, as unsaved work under the name it had. Only the session that wrote or recovered it removes it, once saved |
 | Any object | taken away whole (Del) and put back by undo: houses, trees, bushes, props, lamps, sandbags, wire, fields, masts, jetties, crate stacks and landmarks, the oil field, fort, radar station and each cable car (`objects.js`). What isn't one: flags and HQs with their crates and sandbags, and bridges (roads, phase 5) |
 
 Removed things stay as dead, buried boxes (`map.dormant`) so no other box's id moves (looks hang off ids). Buildings and doors after a removed one keep the look their old place gave them (`b.tiles`, `d.col`).
@@ -46,7 +56,9 @@ Removed things stay as dead, buried boxes (`map.dormant`) so no other box's id m
 
 **Mouse and keys:** the left button picks, places, paints and drags (Shift-click picks several; drag to move (Shift: finer), the arrows of the handle for one axis, the white knob to turn a vehicle, or a house to any angle - snapping to 15 degrees, Shift: 1 - and smaller things a quarter turn at a time);
 right-drag looks, Alt-drag or the middle button orbits; W A S D Q E fly; arrow keys nudge 1 m, R turns 15 degrees,
-H sends home, Del removes, F frames; Cmd/Ctrl Z undo (Shift: redo), Cmd/Ctrl S save. Click the overview to jump.
+H sends home, Del removes, F frames; Cmd/Ctrl Z undo (Shift: redo), Cmd/Ctrl S save, Cmd/Ctrl C V D copy, paste,
+duplicate. Click the overview to jump. Touch: one finger is the left button; two fingers orbit (drag) and move in and
+out (pinch), and drop whatever the first finger began.
 
 **Play it** starts a normal game server on 127.0.0.1 with the map as it is (from a temporary directory: nothing is
 saved for it), and stops with the editor however that ends (`watchdog.js`).
@@ -72,10 +84,11 @@ Tests: `test/editor.test.js` (in `npm test`). The house-moving spike that preced
 
 ## Not done
 
-- When a map's own road is moved off its line, its old graded ground stays; and a "follow the land"
-  mode for new roads (they go straight through their points).
+- When a map's own road is moved off its line, its old graded ground stays (the ground before grading isn't in the
+  map; smooth or restore it by hand).
 - Moving cable cars and pistes (they can be taken away).
 - Picking a painted tree or prop on its own (the eraser takes them away).
 - Placing new oil fields, forts, radar stations, cable cars and jetties (the generator's builders for them need its
   whole map; a catalogue of them would be lifted out the way houses are).
-- Touch input.
+- Copying a map's own house (only catalogue houses copy).
+- Per-level tickets and bot counts (the saved map only carries respawn times; both are the server's).
