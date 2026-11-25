@@ -894,8 +894,11 @@ def build_tank():
         rw.append(cyl((math.cos(a) * 0.2, math.sin(a) * 0.2, 0.5), (math.cos(a) * 0.2, math.sin(a) * 0.2, 0.56), 0.028, None, 5))
     part('tank_wheel', *rw); AO['tank_wheel'] = (0.15, 0.6)
     ty = []
+    # a rubber band round each disc, open in the middle: capped, its ends were whole discs in the planes of the wheel's
+    # faces and z-fought with them. The flat lip from 0.435 to 0.44 meets the rim and clears both wheels' faces (0.42
+    # here, 0.43 on tankb_wheel)
     for z0, z1 in ((-0.5, -0.12), (0.12, 0.5)):
-        ty.append(loft([ring((0, 0, z), r, r, 2.0, 16, 'z') for z, r in ((z0, 0.44), (z0 + 0.03, 0.5), (z1 - 0.03, 0.5), (z1, 0.44))], True, True, sharp=40))
+        ty.append(loft([ring((0, 0, z), r, r, 2.0, 16, 'z') for z, r in ((z0, 0.435), (z0, 0.44), (z0 + 0.03, 0.5), (z1 - 0.03, 0.5), (z1, 0.44), (z1, 0.435))], False, False, sharp=40))
     part('tank_tyre', *ty)
     sp = []
     for z in (-0.3, 0.3):                                                                 # drive sprocket: two toothed rings on a drum
