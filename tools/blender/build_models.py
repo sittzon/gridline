@@ -259,7 +259,8 @@ def bake_ao(verts, idx, dist, strength):
 # distance) and `<name>_l2` (far, and what casts shadows): the same parts welded and decimated. The game picks by
 # distance (lm() in models.js; structLod in main.js for the structures).
 LOD_PREFIX = ('jeep', 'tank', 'heli', 'boat', 'tyre', 'hub', 'rifle', 'launcher',
-              'fort_', 'derrick', 'oil_tank', 'pumpjack', 'pipe_', 'radar', 'radome')
+              'fort_', 'derrick', 'oil_tank', 'pumpjack', 'pipe_', 'radar', 'radome',
+              'gondola', 'cable_')   # (the cable cars: a cabin ~3k triangles, a pylon's sheaves and crosshead ~1k, drawn to 600 m)
 LOD_RATIO = (0.3, 0.07)
 # props too ('wire' builds its own levels; the renderer picks a prop's level by its size on screen, PROP_LOD_PX): seen from an HQ or a hilltop,
 # 100-140k of a frame's ~185k prop triangles were wire coils, rubble, wrecks, rocks and crates over 120 m off
@@ -285,7 +286,7 @@ def export():
     todo = []
     for name, obs in MESHES.items():
         todo.append((name, obs))
-        tris = sum(len(o.data.polygons) for o in obs)
+        tris = sum(len(p.vertices) - 2 for o in obs for p in o.data.polygons)   # (triangles: counting polygons, mostly quads, left meshes of up to ~400 triangles - a tank's road wheels, barrels, the boat's console - without levels)
         if (name.startswith(LOD_PREFIX) or name in LOD_PROPS) and name not in ('tank_link', 'heli_blade') and tris > 150:
             for k, ratio in enumerate(LOD_RATIO):
                 todo.append((f'{name}_l{k + 1}', [lod_object(obs, max(ratio, 16.0 / max(1, tris)))]))

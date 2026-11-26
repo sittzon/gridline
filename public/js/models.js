@@ -879,12 +879,13 @@ function writeViewModelMesh(w, v) {
   return vmGun;
 }
 
-// road wheel / tyre with a Blender hub
+// road wheel / tyre with a Blender hub (far off, their far meshes: cheaper than the 120-triangle cylinders far wheels
+// used to be - tyre_l2 98 triangles, hub_l2 76)
 function meshWheel(w, parent, x, y, z, steer, spin, dia, width, tyre, tyreMat, hub, hubMat, tread) {
   joint(vSub, parent, x, y, z, HALF_PI + steer, 0, spin);
-  if (tread && !FAR) w.box(vSub, 0, 0, 0, dia, dia, width, tyre, tyreMat, lm('tyre'));
+  if (tread) w.box(vSub, 0, 0, 0, dia, dia, width, tyre, tyreMat, lm('tyre'));
   else w.box(vSub, 0, 0, 0, dia, dia, width, tyre, tyreMat, CYL);
-  w.box(vSub, 0, 0, 0, dia * 0.6, dia * 0.6, width * (FAR ? 1.02 : 0.98), hub, hubMat, FAR ? CYL : lm('hub'));
+  w.box(vSub, 0, 0, 0, dia * 0.6, dia * 0.6, width * 0.98, hub, hubMat, lm('hub'));
 }
 
 // ---- tank tracks: every link is placed along the closed path round the road wheels, sprocket and idler ----
@@ -928,8 +929,7 @@ function trackLinks(w, parent, TRACK_PATH, x, s, col, mat) {
 }
 function tankWheel(w, parent, x, y, z, side, spin, dia, width, steel, steelM, rubber, rubberM, name) {
   joint(vSub, parent, x, y, z, side * HALF_PI, 0, spin * side);
-  if (FAR) { w.box(vSub, 0, 0, 0, dia, dia, width, rubber, rubberM, CYL); return; }
-  w.box(vSub, 0, 0, 0, dia, dia, width, steel, steelM, lm(name));
+  w.box(vSub, 0, 0, 0, dia, dia, width, steel, steelM, lm(name));   // (far off, the _l2 wheel and tyre: ~60 triangles against a 120-triangle cylinder)
   if (name !== 'tank_sprocket') w.box(vSub, 0, 0, 0, dia, dia, width, rubber, rubberM, lm('tank_tyre'));
 }
 
@@ -1023,7 +1023,7 @@ function writeJeepMesh(w, v, paint, A, band, dead) {
   if (!dead) w.box(R, 0, 0, 0, 1, 1, 1, TAIL, MAT.EMISSIVE, M('_tail'));
   for (const sx of [-1, 1]) w.box(R, sx * K.stripe[0], K.stripe[1], K.stripe[2], 0.012, K.stripe[3], K.stripe[4], dead ? DARK : band, dead ? A : MAT.CLOTH);   // team stripe
   joint(vPart, R, K.spare[0], K.spare[1], K.spare[2], 0, K.spare[3], 0);
-  w.box(vPart, 0, 0, 0, 0.8, 0.8, 0.28, tyre, tyreM, FAR ? CYL : lm('tyre'));          // spare wheel
+  w.box(vPart, 0, 0, 0, 0.8, 0.8, 0.28, tyre, tyreM, lm('tyre'));          // spare wheel
   if (!FAR) w.box(vPart, 0, 0, 0, 0.48, 0.48, 0.27, dead ? DARK : [0.22, 0.23, 0.18], metal, lm('hub'));
   for (const [sx, sz] of [[-1, -1.38], [1, -1.38], [-1, 1.35], [1, 1.35]]) {
     meshWheel(w, vRoot, sx * 0.98, 0.43, sz, sz < 0 ? (v.steer || 0) : 0, sz > 0 ? (v.wheelRear ?? v.wheel) : v.wheel, 0.86, 0.34, tyre, tyreM, dead ? DARK : [0.22, 0.23, 0.18], metal, true);   // rear axle locks on the handbrake

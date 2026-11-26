@@ -1242,13 +1242,14 @@ function drawCabin(rv, eye, night, lights, keep, writer) {
   const roll = Math.sin(rv.swayT * 1.4 + rv.id) * 0.012 * (0.4 + moving * 0.12), pitch = Math.sin(rv.swayT * 1.1 + rv.id * 2) * 0.01;
   rv.swayP = pitch; rv.swayR = roll;   // (its riders sway with it: vehicleBody)
   mat4.compose(gondM, rv.x, rv.y, rv.z, rv.yaw, pitch, roll, 1, 1, 1);
-  writer?.box(gondM, 0, 0, 0, 1, 1, 1, CAB_RED, MAT.PAINT, MESH.gondola_body, 0, 0, 0.12);
-  writer?.box(gondM, 0, 0, 0, 1, 1, 1, CAB_BAND, MAT.PAINT, MESH.gondola_band, 0, 0, 0.18);
-  writer?.box(gondM, 0, 0, 0, 1, 1, 1, CAB_ROOF, MAT.PAINT, MESH.gondola_roof, 0, 0, 0.1);
-  writer?.box(gondM, 0, 0, 0, 1, 1, 1, CAB_DARK, MAT.RUBBER, MESH.gondola_dark);
+  const lod = structLod(rv.x, rv.z, eye, structK());   // (a cabin is ~3k triangles whole: its levels, as the desert structures')
+  writer?.box(gondM, 0, 0, 0, 1, 1, 1, CAB_RED, MAT.PAINT, sm('gondola_body', lod), 0, 0, 0.12);
+  writer?.box(gondM, 0, 0, 0, 1, 1, 1, CAB_BAND, MAT.PAINT, sm('gondola_band', lod), 0, 0, 0.18);
+  writer?.box(gondM, 0, 0, 0, 1, 1, 1, CAB_ROOF, MAT.PAINT, sm('gondola_roof', lod), 0, 0, 0.1);
+  writer?.box(gondM, 0, 0, 0, 1, 1, 1, CAB_DARK, MAT.RUBBER, sm('gondola_dark', lod));
   // the hanger reaches out away from the line's middle (the model reaches to +X: turned about Y for the other cable)
   mat4.compose(hangM, rv.x, rv.y, rv.z, rv.yaw + (out > 0 ? 0 : Math.PI), 0, 0, 1, 1, 1);
-  writer?.box(hangM, 0, 0, 0, 1, 1, 1, CAB_DARK, MAT.PAINT, MESH.gondola_hanger, 0, 0, 0.35);
+  writer?.box(hangM, 0, 0, 0, 1, 1, 1, CAB_DARK, MAT.PAINT, sm('gondola_hanger', lod), 0, 0, 0.35);
   // the beacon: steady by day, blinking after dark - easy to pick out against the snow
   const blink = night > 0.3 ? (Math.sin(G.time * 5 + rv.id) > 0.3 ? 1 : 0.15) : 0.8;
   writer?.box(gondM, 0, 2.86, 0.3, 0.18, 0.18, 0.18, [1.0 * blink + 0.1, 0.55 * blink + 0.05, 0.08], MAT.EMISSIVE);
@@ -1263,41 +1264,46 @@ function drawCableCars(eye) {
     // cabins wait at the stations)
     let rope = 0;
     for (const rv of G.vehicles.values()) if (rv.type === VT.GONDOLA && map.vehicleSpawns[rv.id]?.line === li) { rope = Math.hypot(rv.x - L.pts[0][0], rv.z - L.pts[0][2]); break; }
-    cachedDraw('cable' + li, eyeCell(eye), dyn, () => drawCableStill(L, eye), true);   // pylons, wheel frames, stations, gantries
+    const k = structK();
+    cachedDraw('cable' + li, `${eyeCell(eye)}|${k}`, dyn, () => drawCableStill(L, eye, k), true);   // pylons, wheel frames, stations, gantries
     for (const w of L.wheels) {   // the bull wheels turn with the rope
       if (Math.hypot(w.x - eye[0], w.z - eye[2]) > 600) continue;
       mat4.compose(cableM, w.x, w.base, w.z, rope / 1.9, 0, 0, 1, 1, 1);
-      dyn.box(cableM, 0, 0, 0, 1, 1, 1, CC_RED, MAT.PAINT, MESH.cable_bullwheel, 0, 0, 0.3);
+      dyn.box(cableM, 0, 0, 0, 1, 1, 1, CC_RED, MAT.PAINT, sm('cable_bullwheel', structLod(w.x, w.z, eye, k)), 0, 0, 0.3);
     }
   });
 }
-function drawCableStill(L, eye) {   // what of a cable car line stands still, within each piece's draw distance
+// what of a cable car line stands still, within each piece's draw distance, at its detail level (structLod: a pylon's
+// crosshead and sheaves were ~1k triangles whole at any distance, and the line reaches across the map)
+function drawCableStill(L, eye, k) {
   for (const p of L.pylons) {
     if (Math.hypot(p.x - eye[0], p.z - eye[2]) > 600) continue;
+    const lod = structLod(p.x, p.z, eye, k);
     mat4.compose(cableM, p.x, p.y0, p.z, L.yaw, 0, 0, 1, p.y1 - p.y0, 1);
-    dyn.box(cableM, 0, 0, 0, 1, 1, 1, CC_PAINT, MAT.PAINT, MESH.cable_pylon, 0, 0, 0.45);
+    dyn.box(cableM, 0, 0, 0, 1, 1, 1, CC_PAINT, MAT.PAINT, sm('cable_pylon', lod), 0, 0, 0.45);
     mat4.compose(cableM, p.x, p.y1, p.z, L.yaw, 0, 0, 1, 1, 1);
-    dyn.box(cableM, 0, 0, 0, 1, 1, 1, CC_PAINT, MAT.PAINT, MESH.cable_crosshead, 0, 0, 0.45);
-    dyn.box(cableM, 0, 0, 0, 1, 1, 1, CC_RED, MAT.PAINT, MESH.cable_sheaves, 0, 0, 0.35);
+    dyn.box(cableM, 0, 0, 0, 1, 1, 1, CC_PAINT, MAT.PAINT, sm('cable_crosshead', lod), 0, 0, 0.45);
+    dyn.box(cableM, 0, 0, 0, 1, 1, 1, CC_RED, MAT.PAINT, sm('cable_sheaves', lod), 0, 0, 0.35);
   }
   for (const w of L.wheels) {
     if (Math.hypot(w.x - eye[0], w.z - eye[2]) > 600) continue;
     mat4.compose(cableM, w.x, w.base, w.z, L.yaw, 0, 0, 1, 1, 1);
-    dyn.box(cableM, 0, 0, 0, 1, 1, 1, CC_PAINT, MAT.PAINT, MESH.cable_bullwheel_frame, 0, 0, 0.4);
+    dyn.box(cableM, 0, 0, 0, 1, 1, 1, CC_PAINT, MAT.PAINT, sm('cable_bullwheel_frame', structLod(w.x, w.z, eye, k)), 0, 0, 0.4);
   }
   for (const st of L.stations || []) {   // the stations: their own building
     if (Math.hypot(st.x - eye[0], st.z - eye[2]) > 650 || MESH.cable_station === undefined) continue;
+    const lod = structLod(st.x, st.z, eye, k);
     mat4.compose(cableM, st.x, st.y, st.z, st.yaw, 0, 0, 1, 1, 1);
-    dyn.box(cableM, 0, 0, 0, 1, 1, 1, [0.5, 0.49, 0.47], MAT.STONE, MESH.cable_station_base);
-    dyn.box(cableM, 0, 0, 0, 1, 1, 1, [0.46, 0.32, 0.2], MAT.TIMBER, MESH.cable_station);
-    dyn.box(cableM, 0, 0, 0, 1, 1, 1, [0.22, 0.23, 0.24], MAT.PAINT, MESH.cable_station_roof, 0, 0, 0.3);
-    dyn.box(cableM, 0, 0, 0, 1, 1, 1, [0.84, 0.83, 0.8], MAT.PAINT, MESH.cable_station_trim, 0, 0, 0.2);
-    dyn.box(cableM, 0, 0, 0, 1, 1, 1, [0.1, 0.12, 0.14], MAT.GLASS, MESH.cable_station_glass);
+    dyn.box(cableM, 0, 0, 0, 1, 1, 1, [0.5, 0.49, 0.47], MAT.STONE, sm('cable_station_base', lod));
+    dyn.box(cableM, 0, 0, 0, 1, 1, 1, [0.46, 0.32, 0.2], MAT.TIMBER, sm('cable_station', lod));
+    dyn.box(cableM, 0, 0, 0, 1, 1, 1, [0.22, 0.23, 0.24], MAT.PAINT, sm('cable_station_roof', lod), 0, 0, 0.3);
+    dyn.box(cableM, 0, 0, 0, 1, 1, 1, [0.84, 0.83, 0.8], MAT.PAINT, sm('cable_station_trim', lod), 0, 0, 0.2);
+    dyn.box(cableM, 0, 0, 0, 1, 1, 1, [0.1, 0.12, 0.14], MAT.GLASS, sm('cable_station_glass', lod));
   }
   for (const g of L.gantries) {
     if (Math.hypot(g.x - eye[0], g.z - eye[2]) > 500) continue;
     mat4.compose(cableM, g.x, g.beam, g.z, L.yaw, 0, 0, 1, 1, 1);
-    dyn.box(cableM, 0, 0, 0, 1, 1, 1, CC_PAINT, MAT.PAINT, MESH.cable_gantry, 0, 0, 0.45);
+    dyn.box(cableM, 0, 0, 0, 1, 1, 1, CC_PAINT, MAT.PAINT, sm('cable_gantry', structLod(g.x, g.z, eye, k)), 0, 0, 0.45);
     for (const q of g.posts) rod(q, [q[0], g.beam + 0.4, q[2]], 0.2, CC_PAINT, MAT.PAINT, 0.45);
   }
 }
