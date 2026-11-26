@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { Game } from '../server/game.js';
+import { Game, BOT_NAMES } from '../server/game.js';
 import { C, S, Writer, Reader, writeInput, readSelf, quantizeInput, readEnv } from '../shared/protocol.js';
 import { PROTOCOL_VERSION, DT, BTN, PLAYER } from '../shared/constants.js';
 import { createPlayerState, copyPlayerState, stepPlayer } from '../shared/sim.js';
@@ -238,4 +238,11 @@ test('a moving jeep still runs enemies down and shoves friends aside', () => {
       assert.ok(Math.hypot(p.s.x - (v.x - Math.sin(v.yaw)), p.s.z - (v.z - Math.cos(v.yaw))) >= VDEF[v.type].radius + PLAYER.radius - 0.05, 'shoved out');
     }
   }
+});
+
+test('no bot is named after a vehicle type', () => {
+  const words = [...Object.keys(VT), 'HELICOPTER', 'CHOPPER', 'BOAT', 'CABLE', 'CAR', 'GONDOLA', 'TRUCK', 'APC', 'JET', 'PLANE']
+    .map((w) => w.toLowerCase());
+  for (const n of BOT_NAMES) assert.ok(!words.includes(n.toLowerCase()), `bot name ${n} is a vehicle type`);
+  assert.equal(new Set(BOT_NAMES).size, BOT_NAMES.length);
 });

@@ -36,8 +36,8 @@ const VOTE = { options: 3, closeAt: 5 };   // the next-map vote: up to this many
 // with no enemy within mateNear and none within mateSeen able to see them
 const SPAWN_SAFE = { near: 25, seen: 110, mateNear: 20, mateSeen: 60 };   // title-screen viewers watching the battle
 const NEUTRAL_INPUT = { seq: 0, buttons: 0, yaw: 0, pitch: 0, mx: 0, mz: 0, weapon: 0, renderTick: 0 };
-const BOT_NAMES = ['Viper', 'Rook', 'Atlas', 'Kestrel', 'Nomad', 'Grim', 'Hex', 'Echo', 'Talon', 'Mako', 'Brick', 'Saber',
-  'Jinx', 'Onyx', 'Raven', 'Dune', 'Flint', 'Ghost', 'Bishop', 'Cobra', 'Sparrow', 'Tank', 'Vega', 'Wolf', 'Zulu', 'Rex',
+export const BOT_NAMES = ['Viper', 'Rook', 'Atlas', 'Kestrel', 'Nomad', 'Grim', 'Hex', 'Echo', 'Talon', 'Mako', 'Brick', 'Saber',
+  'Jinx', 'Onyx', 'Raven', 'Dune', 'Flint', 'Ghost', 'Bishop', 'Cobra', 'Sparrow', 'Lynx', 'Vega', 'Wolf', 'Zulu', 'Rex',
   'Kilo', 'Ozzy', 'Pike', 'Quill', 'Shade', 'Torch'];
 const RIFLE_VS_VEH = [0.5, 6, 4]; // rifle bullet damage per vehicle type
 const VHIST = 6; // tick, x, y, z, yaw, turret
