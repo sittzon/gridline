@@ -97,7 +97,7 @@ export const RELIEF = [
   { rays: 0, bloomDrop: 1 },                                                    // 1: no light shafts, one bloom level less
   { msaaMax: 2, shadowEvery: 2, grassNearK: 0.65 },                             // 2: 2x MSAA, shadows every other frame, a smaller dense grass field
   { msaaMax: 0, grassNearK: 0, grassK: 0.8, bushK: 0.7, lodK: 0.7, partCap: 0.3 },   // 3: no MSAA, no dense near grass, nearer foliage detail, no screen-filling smoke
-  { shadowMax: 1024, softShadow: false, grassK: 0.6, treeK: 0.75 },   // 4: cheaper shadows, nearer grass and trees
+  { shadowMax: 1024, softShadow: false, grassK: 0.6, treeK: 0.75, shortFade: true },   // 4: cheaper shadows (and short re-cast fades), nearer grass and trees
   // Further reductions to terrain and weather effects, including on the low preset.
   { terrainLite: true, cloudsMax: 384, rainK: 0.5, smokeK: 0.6 },              // 5: lite terrain shading, a coarser cloud dome, half the rain, less smoke
   { shadowMax: 512, shadowEvery: 3, bushK: 0.5, treeK: 0.6, grassK: 0.35, compositeLite: true },     // 6: smaller shadows every third frame, nearer foliage, simpler composite
@@ -117,6 +117,7 @@ export function withRelief(base, level, terrainLite = false) {
     if (r.shadowEvery) q.shadowEvery = Math.max(q.shadowEvery || 1, r.shadowEvery);
     if (r.shadowMax) q.shadow = Math.min(q.shadow, r.shadowMax);
     if (r.softShadow === false) q.softShadow = false;
+    if (r.shortFade) q.shortFade = true;
     if (r.grassNearK !== undefined) q.grassNear = even(base.grassNear * r.grassNearK);
     if (r.grassK !== undefined) q.grass = even(base.grass * r.grassK);
     if (r.bushK) q.bushDist = base.bushDist * r.bushK;
@@ -2226,7 +2227,9 @@ export class Renderer {
         [this.shadowStaticTex, this.shadowPrevStaticTex] = [this.shadowPrevStaticTex, this.shadowStaticTex];
         [this.shadowStaticFbo, this.shadowPrevStaticFbo] = [this.shadowPrevStaticFbo, this.shadowStaticFbo];
         this.lightVPPrev.set(this.lightVP); this.shadowMatPrev.set(this.shadowMat);
-        this.shadowFadeLen = Math.min(SHADOW_FADE_MAX, Math.max(SHADOW_FADE, this.shadowStepTime ?? SHADOW_FADE_MAX));
+        // (q.shortFade, relief 4 on: every fade the shortest. Run into each other, the fades kept the shadow pass's
+        // moving casters drawn twice nearly every frame - 1.3-1.8 ms a frame on an Intel laptop, GPU-bound already)
+        this.shadowFadeLen = this.q.shortFade ? SHADOW_FADE : Math.min(SHADOW_FADE_MAX, Math.max(SHADOW_FADE, this.shadowStepTime ?? SHADOW_FADE_MAX));
         this.shadowFadeAt = this.time;
       }
       this.shadowLightKey = lightKey;
