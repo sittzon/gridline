@@ -41,6 +41,7 @@ export class LobbyScreen {
   get creating() { return $('#createBox').open; }   // the create form is open: the panel's button is CREATE & DEPLOY, not JOIN
   open() {
     this.el.hidden = false;
+    $('#createBox').open = false;   // (the create form starts folded every time)
     this.message('');
     this.selected = this.h.watched()?.id ?? null;
     this.poll();
@@ -96,8 +97,9 @@ export class LobbyScreen {
     if (this.levels.length && !$('#cmMapList').dataset.ready) this.renderMapPicker();
   }
 
-  // pick a match: the title's camera goes to watch it
+  // pick a match: the title's camera goes to watch it, and the create form folds away (the panel's button is JOIN again)
   pick(id) {
+    $('#createBox').open = false;
     const from = this.rows.findIndex((m) => m.id === (this.h.watched()?.id ?? this.selected)), to = this.rows.findIndex((m) => m.id === id);
     this.selected = id; this.key = '';
     this.message('');

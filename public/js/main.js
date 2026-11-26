@@ -503,7 +503,7 @@ const net = new Net({
   },
   welcome(w) {
     if (!map) boot('welcome received');
-    const keepSpec = w.spectate && G.holdView ? G.spec : null;   // after Leave battle: the title watches on from the shot it flew to
+    const keepSpec = w.spectate && G.holdView ? G.spec : null;   // after Leave match: the title watches on from the shot it flew to
     const newRound = G.round !== w.round || map?.hash !== w.map.hash;   // (by what the map is: a restarted server may build another under the same key)
     if (!map || newRound) initWorld(w.level, w.map);
     else resetWorldState();
@@ -599,7 +599,7 @@ const net = new Net({
   disconnected() { G.pending.clear(); },
   offer(secs, why) { if (G.inGame) command.offer(secs, why); },   // (S.OFFER: the match commander left, or hands it on: command.js's card)
   match(m) {   // the match this socket is in (S.MATCH): a viewer's is the one the lobby and the title watch
-    // a reconnect (or the title after Leave battle) goes back to this match: never "create" again, nor a code typed
+    // a reconnect (or the title after Leave match) goes back to this match: never "create" again, nor a code typed
     net.join = m.public ? { kind: JOIN.ID, id: m.id } : { kind: JOIN.CODE, code: m.code };
     if (net.spectate) G.watchJoin = net.join;
     else matchLine(m);
@@ -2889,7 +2889,7 @@ function frameBody(now) {
   if (!map) return;
   G.frame++;
   const spectating = !G.inGame && G.spectating && net.state !== 'idle' && (net.snaps.length > 1 || !!G.snapA);   // title screen watching the live battle (keeps rolling while Deploy reconnects)
-  if (G.toTitle) G.alive = false;   // Leave battle: the soldier's snapshots still say alive until the socket goes; out of play all the same (no rifle, no vitals)
+  if (G.toTitle) G.alive = false;   // Leave match: the soldier's snapshots still say alive until the socket goes; out of play all the same (no rifle, no vitals)
   input.blockGame = G.menuOpen || !G.inGame;   // a menu (pause or title) has the pad, not the soldier
   input.driveType = G.alive && G.predVeh && G.pred.seat === 0 ? G.predVeh.type : -1;   // (a pad drives a jeep on the triggers)
   input.pollGamepad(dt);
@@ -2939,7 +2939,7 @@ function frameBody(now) {
     prof.acc.clear(); prof.max.clear(); prof.on = true; prof.t = performance.now(); renderer.prof = prof.acc; G.firstProf = 1;
   } else if (G.firstProf === 1 && !G.firstFrame) { prof.acc.clear(); prof.t = performance.now(); }   // (a frame that drew nothing: start again)
   if (!G.inGame && !spectating) {
-    // between connections after a live view (Deploy pressed, or the viewer coming back after Leave battle): hold the
+    // between connections after a live view (Deploy pressed, or the viewer coming back after Leave match): hold the
     // last frame rather than flash the offline scenery
     if (G.holdView && performance.now() - G.holdView < 8000 && net.state !== 'idle') { input.endFrame(); return; }
     renderMenu(dt); input.endFrame(); return;
@@ -3130,7 +3130,7 @@ function frameBody(now) {
   }
   if (spectating) {
     let c = spectateCam(dt);
-    if (G.toTitle) c = leaveFlight(c, dt);   // Leave battle: from the game's last view to the title's
+    if (G.toTitle) c = leaveFlight(c, dt);   // Leave match: from the game's last view to the title's
     G.lobbyK = clamp((G.lobbyK || 0) + (lobby.isOpen ? dt : -dt) / LOBBY_DUR, 0, 1);
     if (G.lobbyK > 0) c = lobbyFlight(c, G.lobbyK);   // the lobby: up to the overview the deploy screen has
     eye = c.pos; yaw = c.yaw; pitch = c.pitch; roll = 0; deathFov = c.fov; G.overhead = c.overhead || 0; G.titleCam = { ...c, at: performance.now(), map };   // (kept: Deploy flies on from this shot)
@@ -3366,7 +3366,7 @@ function frameBody(now) {
     G.lensWet = (G.lensWet || 0) + (want - (G.lensWet || 0)) * (1 - Math.exp(-dt * (want > (G.lensWet || 0) ? 1.5 : 0.35)));
   }
   screenFx(eye, fov, dt);
-  if (G.inGame) G.gameCam = { pos: eye.slice(), yaw, pitch, fov };   // (Leave battle flies on from this view)
+  if (G.inGame) G.gameCam = { pos: eye.slice(), yaw, pitch, fov };   // (Leave match flies on from this view)
   pm('viewmodel+lights');
   const perfT1 = performance.now();
   endStill();
@@ -4633,7 +4633,7 @@ function waitingPanel() {
     if (!on) { btn.disabled = false; btn.innerHTML = `DEPLOY ${kbd('Enter')}`; hud.el.deployInfo.classList.remove('go'); }
   }
   if (!on) return undefined;
-  const people = [...G.roster.values()].filter((p) => !p.bot), boss = people.find((p) => p.cmd), mine = command.isCommander;
+  const people = [...G.roster.values()].filter((p) => !p.bot), mine = command.isCommander;
   const list = people.map((p) => `${p.id}:${p.base}:${p.team}:${p.cmd}`).join(',') + '|' + G.myId;
   if (G.waitList !== list) {
     G.waitList = list;
@@ -4644,7 +4644,7 @@ function waitingPanel() {
     }).join('');
   }
   const left = G.phaseTimer > 0 ? Math.max(1, Math.ceil(G.phaseTimer)) : 0;
-  const label = left ? `STARTING IN ${left}` : mine ? `START MATCH ${kbd('Enter')}` : `WAITING FOR ${hudEsc((boss?.base || 'the commander').toUpperCase())}`;
+  const label = left ? `STARTING IN ${left}` : mine ? `START MATCH ${kbd('Enter')}` : 'WAITING FOR COMMANDER TO START';
   if (G.waitBtn !== label) {
     if (left && left !== G.waitLeft) audio.click(left === 1 ? 1800 : 1200, 0.3);   // (a tick each second of the countdown)
     G.waitBtn = label; G.waitLeft = left; btn.innerHTML = label; btn.disabled = !!left || !mine;
@@ -4797,7 +4797,7 @@ function closeMenu(silent = false) {
 // ---- the game's pointer: moves with the captured mouse, clicks / drags / scrolls whatever is under it ----
 input.onCursor = new VirtualCursor().handle;
 input.lockBlocked = () => G.inGame && !G.deployRequested && (!G.alive || !hud.el.deploy.hidden);
-// everything the game puts on screen taken down: Leave battle, and a match over (or a kick) that sends us to the title
+// everything the game puts on screen taken down: Leave match, and a match over (or a kick) that sends us to the title
 function clearGameScreen() {
   command.offer(0);
   G.menuOpen = false; pauseEl.hidden = true; placeSettings(false); unlockHint.hidden = true;
@@ -4810,7 +4810,7 @@ function clearGameScreen() {
   hud.el.chatInput.hidden = true; hud.el.chatInput.blur();
   G.deadCls = false; document.body.classList.remove('dead', 'chatting', 'camAway'); G.awayCls = false; G.chatting = false;
 }
-// Leave battle: back to the title without a reload. The soldier stands still (no more inputs) while the camera flies
+// Leave match: back to the title without a reload. The soldier stands still (no more inputs) while the camera flies
 // from the game's view to the title's view of the battle, then the title menu comes up and the connection becomes a
 // viewer's (the server keeps the soldier for its grace period, as a reload did)
 function leaveBattle() {
