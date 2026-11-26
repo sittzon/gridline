@@ -741,3 +741,64 @@ test('foliage and stones give way: a mast moved onto a tree clears it; a house o
   }
   assert.ok(done, 'a place for the house');
 });
+
+test('landmarks: a map\'s oil / fort / radar may be a list; the game reads lists, the editor takes one away at a time', async () => {
+  const { liveMap } = await import('../shared/map.js');
+  const { bytes } = saveLevel('99', 'pair'), D = decodeMap(bytes);
+  assert.ok(D.fort && !Array.isArray(D.fort) && D.radar && !Array.isArray(D.radar), 'the generator places one of each');
+  // two of each (the second a copy: the data's shape is what's tested, not where it stands)
+  D.fort = [D.fort, structuredClone(D.fort)]; D.radar = [D.radar, structuredClone(D.radar)];
+  const two = encodeMap(D);
+  assert.equal(checkMap(() => decodeMap(two), 'map:pair'), null, 'a list passes the check');
+  const live = liveMap(decodeMap(two));
+  assert.deepEqual([live.forts.length, live.radars.length, live.oils.length], [2, 2, 1], 'the live map lists them all');
+  const base = openBase(two), forts = base.objects.list.filter((o) => o.kind === 'fort');
+  assert.deepEqual(forts.map((o) => [o.uid, o.index]), [['fort:0', 0], ['fort:1', 1]], 'an object each');
+  const one = compile(base, applyOp(base, base.edits, { do: 'remove', kind: 'object', uid: 'fort:1' }));
+  assert.ok(one.fort && !Array.isArray(one.fort), 'one left: written as one, as the generator does');
+  const none = compile(base, applyOp(base, applyOp(base, base.edits, { do: 'remove', kind: 'object', uid: 'fort:0' }), { do: 'remove', kind: 'object', uid: 'fort:1' }));
+  assert.equal(none.fort, null, 'none left');
+  const D2 = decodeMap(bytes);
+  D2.fort = Array.from({ length: 9 }, () => structuredClone(decodeMap(bytes).fort));
+  assert.match(String(checkMap(() => decodeMap(encodeMap(D2)), 'map:pair')), /fort/, 'at most 8 of a kind');
+});
+
+test('landmarks from the catalogue: a fort, an oil field, a radar station put down on any map, with their ground; moved in cells, saved, taken away', () => {
+  // somewhere with room: tried round the map in 2.5 m cells until one fits (the model says why each doesn't)
+  const putDown = (d, mark) => {
+    for (let r = 60; r < d.built.data.half - 40; r += 25) for (let a = 0; a < 2 * Math.PI; a += Math.PI / 6) {
+      try { d.edit({ do: 'add', kind: 'mark', mark, x: Math.round(Math.cos(a) * r), z: Math.round(Math.sin(a) * r) }); return true; } catch (e) { if (!(e instanceof Refused)) throw e; }
+    }
+    return false;
+  };
+  const d = new Doc(join(dir, 'marks')); d.open({ seed: 1337 });
+  assert.equal(d.built.data.fort, null, 'the countryside has no fort of its own');
+  assert.ok(putDown(d, 'fort'), 'room for a fort somewhere');
+  const D = d.built.data, uid = d.edits.added.at(-1).uid;
+  assert.ok(D.fort && !Array.isArray(D.fort) && D.fort.towers.length === 4, 'a fort, its towers and all');
+  assert.ok(D.flags[D.fort.flag], 'it names a flag of this map');
+  assert.equal(d.built.wrong, null, 'the game plays it');
+  const objs = d.built.owners;
+  const o = objs.info[objs.uids.indexOf(uid)];
+  assert.equal(o.kind, 'mark'); assert.deepEqual(o.move, { step: 2.5, turns: false, free: false });
+  // moved a cell east: everything with it, the ground included
+  const at0 = { ...o.at }, x0 = D.fort.x, i0 = D.boxes.findIndex((b) => b.surface === 'fort');
+  d.edit({ do: 'move', kind: 'object', uid, dx: at0.dx + 2.5, dz: at0.dz });
+  assert.equal(d.built.data.fort.x, x0 + 2.5);
+  assert.throws(() => d.edit({ do: 'move', kind: 'object', uid, dx: at0.dx + 1, dz: at0.dz }), Refused, 'whole cells only');
+  assert.throws(() => d.edit({ do: 'move', kind: 'object', uid, dx: at0.dx, dz: at0.dz, deg: 90 }), Refused, 'it doesn’t turn');
+  assert.ok(i0 >= 0);
+  // saved and opened again: the project keeps it
+  d.save('fortified');
+  const e = new Doc(join(dir, 'marks')); e.open({ slug: 'fortified' });
+  assert.equal(e.state().note, ''); assert.ok(e.built.data.fort);
+  e.edit({ do: 'remove', kind: 'object', uid });
+  assert.equal(e.built.data.fort, null, 'taken away');
+  // on the desert: a second fort beside its own, and the other two
+  const s = new Doc(join(dir, 'marks')); s.open({ seed: 99 });
+  assert.ok(putDown(s, 'fort'), 'room for a second fort');
+  assert.ok(Array.isArray(s.built.data.fort) && s.built.data.fort.length === 2, 'two forts now');
+  for (const mark of ['oil', 'radar']) assert.ok(putDown(s, mark), `room for a ${mark}`);
+  assert.equal(s.built.wrong, null, 'the game plays it');
+  assert.throws(() => s.edit({ do: 'add', kind: 'mark', mark: 'castle', x: 0, z: 0 }), Refused);
+});

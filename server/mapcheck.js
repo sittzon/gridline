@@ -13,7 +13,7 @@ import { routeToFlag } from './routes.js';
 import { worldBounds } from '../shared/frames.js';
 
 // the limits the game has (docs/map-editor-plan.md says where each comes from)
-export const LIMITS = { boxes: 32767, vehicles: 254, flags: 6, pads: 12, plots: 6, sandbags: 4000, size: [400, 1000] };
+export const LIMITS = { boxes: 32767, vehicles: 254, flags: 6, pads: 12, plots: 6, sandbags: 4000, size: [400, 1000], landmarks: 8 };   // landmarks: oil fields, forts, radar stations, each
 const DENSE = { cellEntries: 300000, boxesInACell: 1200, roadPointsInACell: 600 };   // stock maxima: 19079, 113, 48
 const SURFACES = ['brick', 'bull', 'concrete', 'derrick', 'fort', 'fortdoor', 'fortgate', 'fortstep', 'metal', 'pale', 'pipe', 'post', 'pylon', 'station', 'stone', 'tank', 'wood'];
 const PROPS = ['armchair', 'barrel', 'bed', 'car_wreck', 'chair', 'container', 'crate', 'dresser', 'fence', 'fern', 'hay', 'hedgehog', 'log', 'picture', 'rock_a', 'rock_b', 'rock_c',
@@ -37,6 +37,8 @@ const bool = (v) => { if (v !== true && v !== false) no(`${shown(v)} is not true
 const oneOf = (list) => { const set = new Set(list); return (v) => { if (!set.has(v)) no(`${shown(v)} is not one it knows`); }; };
 const text = (re) => (v) => { if (typeof v !== 'string' || !re.test(v)) no(`${shown(v)} is not text it takes`); };
 const maybe = (t) => (v) => { if (v !== null) t(v); };
+// one, or a list of up to hi (a map's oil / fort / radar: the generator places one, the level editor more; shared/map.js landmarks)
+const oneOrList = (t, hi) => (v) => { if (Array.isArray(v)) list(t, 1, hi)(v); else t(v); };
 function list(item, lo, hi) {
   return (v) => {
     if (!Array.isArray(v) || v.length < lo || v.length > hi) no(`not a list of ${lo} to ${hi}`);
@@ -164,18 +166,18 @@ function schemaFor(D) {
       pylons: list(obj({ x: C, z: C, y0: Y, y1: Y }), 0, 64), wheels: list(obj({ x: C, z: C, base: Y }), 2, 2),
       gantries: list(obj({ x: C, z: C, beam: Y, posts: list(P3, 2, 2) }), 2, 2), stations: list(obj({ ...spot, yaw: ANG }), 2, 2),
     }), 0, 4),
-    oil: maybe(obj({
+    oil: maybe(oneOrList(obj({
       flag, tanks: list(obj({ ...spot, r: num(0.5, 20), h: num(0.5, 30) }), 0, 16), pumps: list(obj({ ...spot, yaw: ANG, ph: ANG }), 0, 16),
       derricks: list(obj({ ...spot, h: num(1, 80) }), 0, 16), pipes: list(obj({ pts: list(P3, 1, 500) }, { cap: bool, tee: bool }), 0, 64),
-    })),
-    fort: maybe(obj({
+    }), LIMITS.landmarks)),
+    fort: maybe(oneOrList(obj({
       x: C, z: C, half: num(4, 60), flag, towers: list(obj({ ...spot, yaw: ANG }), 0, 8), stairs: list(obj({ ...spot, yaw: ANG }), 0, 16),
       gates: list(obj({ ...spot, yaw: ANG, doors: list(obj({ x: C, z: C, yaw: ANG, side: DIR }), 0, 4) }), 0, 8),
-    })),
-    radar: maybe(obj({
+    }), LIMITS.landmarks)),
+    radar: maybe(oneOrList(obj({
       flag, dome: maybe(obj({ ...spot, r: num(0.5, 20), base: Y })), dish: maybe(obj({ ...spot, ph: ANG, base: Y })),
       aerials: list(obj({ x: C, z: C, g: Y, h: num(0.5, 60) }), 0, 16),
-    })),
+    }), LIMITS.landmarks)),
   }, {
     frames: list(obj({ ox: num(-2 * D.size, 2 * D.size), oz: num(-2 * D.size, 2 * D.size), c: UNIT, s: UNIT, yaw: num(-7, 7) }), 0, 600),
   });

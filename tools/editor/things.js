@@ -5,7 +5,7 @@
 // turned, the ground under it as it is). Cable cars don't move: their pylon clearances were worked out over the land
 // round them. Containers, car wrecks, sandbags and fields turn to any angle (at.deg); the rest by quarters.
 // A wire hung on something moved comes down.
-import { ROAD_HALF, KIND, TOWER, TOWER_FEET, WATER_LEVEL, towerLay, towerHalf, bagWallPoint } from '../../shared/map.js';
+import { ROAD_HALF, KIND, landmarks, TOWER, TOWER_FEET, WATER_LEVEL, towerLay, towerHalf, bagWallPoint } from '../../shared/map.js';
 import { boxTo, propTo, lampTo, point } from '../../shared/placed.js';
 import { frameAbout, worldBounds, toWorldX, toWorldZ } from '../../shared/frames.js';
 
@@ -223,9 +223,9 @@ export function moveThings(D, moves, { away, live, refuse, H0 }) {
     for (const i of L.bagWalls ?? []) { const w = D.bagWalls[i]; [w.ox, w.oz] = point(w.ox, w.oz, T); w.y += T.dy; }
     for (const i of L.jetties ?? []) { const j = D.jetties[i]; j.a = point(...j.a, T); j.b = point(...j.b, T); }
     const P = (e) => { if (e) mv(e); };
-    if (o.special === 'oil') { const O = D.oil; [...O.derricks, ...O.tanks, ...O.pumps].forEach(P); for (const p of O.pipes) p.pts = p.pts.map(([x, y, z]) => { const [a, b] = point(x, z, T); return [a, y, b]; }); }
-    if (o.special === 'fort') { const F = D.fort; P(F); [...F.towers, ...F.stairs, ...F.gates, ...F.gates.flatMap((g) => g.doors)].forEach(P); }
-    if (o.special === 'radar') { const R = D.radar; P(R.dome); P(R.dish); R.aerials.forEach(P); }
+    if (o.special === 'oil') { const O = landmarks(D.oil)[o.index]; [...O.derricks, ...O.tanks, ...O.pumps].forEach(P); for (const p of O.pipes) p.pts = p.pts.map(([x, y, z]) => { const [a, b] = point(x, z, T); return [a, y, b]; }); }
+    if (o.special === 'fort') { const F = landmarks(D.fort)[o.index]; P(F); [...F.towers, ...F.stairs, ...F.gates, ...F.gates.flatMap((g) => g.doors)].forEach(P); }
+    if (o.special === 'radar') { const R = landmarks(D.radar)[o.index]; P(R.dome); P(R.dish); R.aerials.forEach(P); }
   }
   D.powerSpans = D.powerSpans.filter((s) => !s.boxes.some((id) => moving.has(id)));
 }

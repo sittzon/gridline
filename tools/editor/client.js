@@ -377,9 +377,17 @@ function showSide() {   // the vehicles as that side's own models
 }
 showSide();
 const houseShelf = el('div', { className: 'tiles' }, drawer('buildings', 'Buildings', 'Pick a house, then click the ground. Turn it with R or its white knob.'));
+// the landmarks from the catalogue (marks.js): built alone by the generator in this map's biome and put down whole,
+// with the ground they stand on; they move in 2.5 m cells and don't turn
+const marksBox = houseShelf.parentElement;
+el('div', { className: 'rule' }, marksBox);
+el('h3', { textContent: 'Landmarks' }, marksBox);
+const markShelf = el('div', { className: 'tiles' }, marksBox);
+el('p', { className: 'hint', textContent: 'An oil field, fort or radar station, as the generator builds one in this biome, with the ground it stands on: click where its middle goes. It needs room: no road, flag, HQ or building where it goes (trees make way).' }, marksBox);
 function fillHouses() {
   if (houseShelf.childElementCount || !catalog?.houses) return;
   for (const h of catalog.houses) placeBtns.set(`house:${h.key}`, tile(h.name, () => startPlacing({ kind: 'house', house: h.key, w: h.w, d: h.d, deg: 0 }), houseShelf, `ed-house-${h.key}`, h.boxes && pic((T) => T.thumb(`house:${h.key}`, T.houseParts(h.boxes, h.barn), { yaw: 0.7, pitch: 0.55 }))));
+  for (const m of catalog.marks ?? []) placeBtns.set(`mark:${m.key}`, tile(m.name, () => startPlacing({ kind: 'mark', mark: m.key }), markShelf, `ed-mark-${m.key}`, 'place'));
 }
 
 const groundBox = drawer('ground', 'Ground', 'Pick a brush and drag on the land; hold still to keep going. Shift swaps raise and lower, [ ] sizes it. Noise roughens, erode slumps steep ground, ramp: drag from one end to the other.');
@@ -494,7 +502,7 @@ function refresh() {
   document.querySelector('#ed-paint-put')?.classList.toggle('on', placing?.kind === 'paint');
   for (const [k, b] of paintTiles) b.classList.toggle('chosen', k === paintIn.value);
   for (const id of ['ed-road', 'ed-street', 'ed-path']) document.getElementById(id)?.classList.toggle('on', !!drawing && (id === 'ed-street' ? drawing.street : id === 'ed-path' ? drawing.path && !drawing.street : !drawing.path && !drawing.street));
-  for (const [k, b] of placeBtns) b.classList.toggle('on', !!placing && (placing.kind === 'flag' ? k === 'flag' : placing.kind === 'house' ? k === `house:${placing.house}` : k === placing.type));
+  for (const [k, b] of placeBtns) b.classList.toggle('on', !!placing && (placing.kind === 'flag' ? k === 'flag' : placing.kind === 'house' ? k === `house:${placing.house}` : placing.kind === 'mark' ? k === `mark:${placing.mark}` : k === placing.type));
   const tool = toolOn();
   toolChip.hidden = !tool;
   if (tool) toolChip.textContent = `${tool.name} · Esc ends`;
@@ -509,6 +517,7 @@ function toolOn() {
   if (placing) {
     if (placing.kind === 'paint') return { tab: 'nature', name: `Put down: ${kindName(placing.what).toLowerCase()}` };
     if (placing.kind === 'house') return { tab: 'buildings', name: `Put down: ${(catalog?.houses?.find((h) => h.key === placing.house)?.name ?? 'house').toLowerCase()}` };
+    if (placing.kind === 'mark') return { tab: 'buildings', name: `Put down: ${(catalog?.marks?.find((m) => m.key === placing.mark)?.name ?? 'landmark').toLowerCase()}` };
     return { tab: 'battle', name: `Put down: ${placing.kind === 'flag' ? 'flag' : `${TYPE.get(placing.type)?.name.toLowerCase()} for ${TEAMS[team]}`}` };
   }
   if (drawing) return { tab: 'roads', name: `Draw a ${drawing.street ? 'street' : drawing.path ? 'bot path' : 'road'}` };
@@ -638,7 +647,7 @@ async function ask(target, op) {
 // Every tool stays on until Esc, its button clicked again, or another tool: one flag, house or tree after another,
 // road after road, sight lines from one point after another.
 function startPlacing(what) {
-  const again = placing && placing.kind === what.kind && placing.type === what.type && placing.house === what.house;
+  const again = placing && placing.kind === what.kind && placing.type === what.type && placing.house === what.house && placing.mark === what.mark;
   cancel();
   if (again) return;
   placing = { ...what, yaw: null, at: null, why: null };
@@ -648,6 +657,7 @@ function startPlacing(what) {
 function placingOp() {
   const { kind, type, at } = placing, op = { do: 'add', kind, x: at[0], z: at[1] };
   if (kind === 'paint') return { do: 'put', kind: 'paint', what: placing.what, x: at[0], z: at[1], turns: placing.turns };
+  if (kind === 'mark') return { do: 'add', kind: 'mark', mark: placing.mark, x: at[0], z: at[1] };
   if (kind === 'house') return { ...op, house: placing.house, deg: placing.deg };
   if (kind === 'spawn') { op.type = type; op.team = team; if (placing.yaw !== null) op.yaw = wrap(placing.yaw); }
   return op;
@@ -1005,6 +1015,7 @@ function houseAt(o, at, y0) {
 function shapeOf(kind, x, z, o) {
   if (kind === 'object') return o.move && drag?.house ? houseAt(o, drag.house) : objectPath(o);
   if (kind === 'paint') return ringPath(x, z, 1.2, 12);
+  if (kind === 'mark') return ringPath(x, z, 30, 48);   // (roughly: the preview shows the real thing)
   if (kind === 'house') { const y = groundY(x, z); return quadPath(turnedRect([x - o.w / 2, z - o.d / 2, x + o.w / 2, z + o.d / 2], o.deg ?? 0, x, z, 0, 0), y, y + 3 * (o.storeys ?? 1)); }
   if (kind === 'flag') return ringPath(x, z, 12);
   if (kind === 'hq') return ringPath(x, z, 20);
@@ -1224,11 +1235,12 @@ function copyable(p) {
   if (p.kind === 'spawn' && o.type !== 3) return { kind: 'spawn', type: o.type, team: o.team, yaw: o.yaw, x: o.x, z: o.z };
   if (p.kind === 'flag') return { kind: 'flag', x: o.x, z: o.z };
   if (p.kind === 'object' && o.house) { const [x, , z] = posOf(p); return { kind: 'house', house: o.house, deg: degOf(o.at), x, z }; }
+  if (p.kind === 'object' && o.mark) return { kind: 'mark', mark: o.mark, x: o.pivot[0] + o.at.dx, z: o.pivot[1] + o.at.dz };   // (its middle, as it's put down)
   return null;
 }
 function copy() {
   const items = (group.length > 1 ? group.map((uid) => ({ kind: 'object', uid })) : picked ? [picked] : []).map(copyable).filter(Boolean);
-  if (!items.length) return say(picked ? 'Only vehicles, flags and houses from the catalogue can be copied' : 'Pick something to copy', true);
+  if (!items.length) return say(picked ? 'Only vehicles, flags, and houses and landmarks from the catalogue can be copied' : 'Pick something to copy', true);
   const cx = items.reduce((s, q) => s + q.x, 0) / items.length, cz = items.reduce((s, q) => s + q.z, 0) / items.length;
   clip = items.map((q) => ({ ...q, x: q.x - cx, z: q.z - cz }));
   say(`Copied ${items.length === 1 ? 'it' : `${items.length}`}: Ctrl/Cmd V puts it down under the pointer`);
@@ -1240,6 +1252,7 @@ function paste(at) {
     const x = round(at[0] + q.x), z = round(at[1] + q.z);
     if (q.kind === 'spawn') return { do: 'add', kind: 'spawn', x, z, type: q.type, team: q.team, yaw: q.yaw };
     if (q.kind === 'flag') return { do: 'add', kind: 'flag', x, z };
+    if (q.kind === 'mark') return { do: 'add', kind: 'mark', mark: q.mark, x, z };
     return { do: 'add', kind: 'house', house: q.house, x, z, deg: q.deg };
   });
   edit(ops.length === 1 ? ops[0] : { do: 'batch', kind: 'batch', ops }, null);
@@ -1292,7 +1305,7 @@ surface.addEventListener('pointerdown', (e) => {
     placing.at = [round(at[0] / SNAP) * SNAP, round(at[2] / SNAP) * SNAP];
     const was = placing, op = placingOp();
     edit(op, (out) => {
-      return op.kind === 'house' || op.kind === 'paint' ? null : { kind: op.kind, i: out[`${op.kind}s`].length - 1 };
+      return op.kind === 'house' || op.kind === 'paint' || op.kind === 'mark' ? null : { kind: op.kind, i: out[`${op.kind}s`].length - 1 };
     });
     return;
   }

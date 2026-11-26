@@ -29,6 +29,7 @@ import { LIMITS } from '../../server/mapcheck.js';
 import { Doc, Conflict } from './document.js';
 import { Refused } from './model.js';
 import { Playtest } from './playtest.js';
+import { MARKS } from './marks.js';
 import { CATALOGUE, catalogueHouse } from './houses.js';
 import { trial } from './trial.js';
 import { BRUSHES } from './roads.js';
@@ -101,7 +102,7 @@ export async function createEditor({ port = 8092, host = '127.0.0.1', dir = MAPS
     objects: () => ({ ok: true, hash: game.mapFile.hash, ...doc.built.owners }),
     ground: () => ({ ok: true, hash: game.mapFile.hash, heights: baseGround() }),   // the base's heights, for the page's restore brush
     catalog: () => ({
-      ok: true, brushes: BRUSHES, paints: PAINTS, houses: Object.entries(CATALOGUE).map(([key, c]) => ({ key, name: c.name, w: c.w, d: c.d, barn: !!c.barn, boxes: houseBoxes(key) })), maps: doc.list(), recover: doc.recoverable(), levels: AUTHORED_LEVELS.map(({ key, name }) => ({ key, name })), limits: LIMITS,
+      ok: true, brushes: BRUSHES, paints: PAINTS, houses: Object.entries(CATALOGUE).map(([key, c]) => ({ key, name: c.name, w: c.w, d: c.d, barn: !!c.barn, boxes: houseBoxes(key) })), marks: Object.entries(MARKS).map(([key, c]) => ({ key, name: c.name })), maps: doc.list(), recover: doc.recoverable(), levels: AUTHORED_LEVELS.map(({ key, name }) => ({ key, name })), limits: LIMITS,
       biomes: Object.values(BIOMES).filter((b) => !b.planned).map((b) => ({ key: b.key, name: b.name, size: b.size ?? 400 })),
     }),
   };

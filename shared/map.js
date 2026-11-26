@@ -3608,6 +3608,11 @@ export function generateMap(source = 1337) {
 }
 
 // A live map over generateMap's data, which becomes the map's own (play writes into it: craters, shoved boxes, hp).
+// A map's oil fields, forts and radar stations. The data's oil / fort / radar is null, one landmark (as the generator
+// places them: one each, round a flag) or a list of them (the level editor puts more down): kept that way so every map,
+// saved file and editor project made before stays to the byte (no migration, the fingerprints standing). Read them
+// with this, or the live map's oils / forts / radars.
+export const landmarks = (v) => (v == null ? [] : Array.isArray(v) ? v : [v]);
 export function liveMap(data) {
   const { boxes, dormant, bridges, heights, iceY } = data;
   const frames = data.frames || NO_FRAMES;   // buildings turned to any angle (shared/frames.js); generated maps have none
@@ -3768,6 +3773,8 @@ export function liveMap(data) {
     wires: data.wires,
     plots: data.plots, farms: data.farms,
     moveBox, cableLines: data.cableLines, pistes: data.pistes, iceY, iceHoles, solidAt, oil: data.oil, fort: data.fort, radar: data.radar,
+    // the landmarks as lists, which is how everything reads them (landmarks(): the data's field is one or a list)
+    oils: landmarks(data.oil), forts: landmarks(data.fort), radars: landmarks(data.radar),
     town: data.town, pavedDist: pavedDistIn(data.town?.streets || []),
     frames: data.frames, nearestXZ: (b, x, z, out) => nearestXZ(frames, b, x, z, out),
     boxes, buildings: data.buildings, flags: data.flags, hqs: data.hqs, towers: data.towers, dormant, fences: data.fences, posts: data.posts, trees: data.trees, bushes: data.bushes, lamps: data.lamps, ammo: data.ammo, bagWalls: data.bagWalls, vehicleSpawns: data.vehicleSpawns, jetties: data.jetties, viaducts: data.viaducts, roads: data.roads, props: data.props, powerSpans: data.powerSpans, bridges, groundAt, vehOnly: data.vehOnly, alive, queryBoxes, raycast, visible, craters: [],

@@ -12,6 +12,7 @@ import { checkMap, LIMITS } from '../../server/mapcheck.js';
 import { mapFileOf, MAX_FILE } from '../../server/library.js';
 import { openBase, applyOp, compile, readEdits, Refused, OWNER, roadFit, streetFit } from './model.js';
 import { CATALOGUE, catalogueHouse, shapeOf } from './houses.js';
+import { MARKS, CELL as MARK_CELL, catalogueMark } from './marks.js';
 import { MOVES, pivotOf } from './things.js';
 import { liveMap } from '../../shared/map.js';
 import { routeToFlag } from '../../server/routes.js';
@@ -260,7 +261,7 @@ function ownersOf(base, edits, D) {
     if (!index.has(uid)) {
       index.set(uid, uids.length); uids.push(uid);
       const o = base.objects.byUid.get(uid), added = edits.added.find((a) => a.uid === uid);
-      info.push({ uid, kind: o?.kind ?? 'house', label: o?.label ?? CATALOGUE[added.house].name, ...(added && { house: added.house }), b: [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity] });
+      info.push({ uid, kind: o?.kind ?? (added.mark ? 'mark' : 'house'), label: o?.label ?? (added.mark ? MARKS[added.mark].name : CATALOGUE[added.house].name), ...(added?.house && { house: added.house }), ...(added?.mark && { mark: added.mark }), b: [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity] });
     }
     return index.get(uid);
   };
@@ -289,6 +290,11 @@ function ownersOf(base, edits, D) {
     if (home) { o.pivot = [home.px, home.pz]; o.home = home.bounds; }
     else { o.pivot = null; }
     o.move = { step: 1, turns: true, free: true };   // (free: any angle, in whole degrees - the others turn by quarters)
+  }
+  for (const o of info) {   // a catalogue landmark: whole cells, no turning; its reach as the catalogue builds it
+    if (o.kind !== 'mark') continue;
+    const added = edits.added.find((a) => a.uid === o.uid), M = catalogueMark(added.mark, added.seed, base.biome, openBase);
+    o.at = added.at; o.pivot = M.centre; o.home = M.bounds; o.move = { step: MARK_CELL, turns: false, free: false };
   }
   for (const o of info) {   // everything else that moves: its step, whether it turns, where it was
     const b = base.objects.byUid.get(o.uid), rule = b && MOVES[b.kind];
@@ -326,6 +332,7 @@ function describe(op) {
   if (op.kind === 'paint') return `${op.do === 'put' ? 'put down' : op.do} ${op.what === 'all' ? 'everything' : String(op.what).replace(/^\w+:/, '')}`;
   if (op.kind === 'level') return op.tickets !== undefined ? 'tickets' : op.bots !== undefined ? 'bots' : 'vehicle return times';
   if (op.kind === 'house') return `new ${CATALOGUE[op.house]?.name.toLowerCase() ?? 'house'}`;
+  if (op.kind === 'mark') return `new ${MARKS[op.mark]?.name.toLowerCase() ?? 'landmark'}`;
   const what = op.kind === 'object' ? String(op.uid).replace(/:\d+$/, '').replace(/^base$/, 'road') : op.kind === 'road' && op.street ? 'street' : op.kind;
   return `${{ add: 'new', remove: 'take away', move: 'move', turn: 'turn', set: 'change', home: 'send home', adopt: 'reshape', restore: 'put back' }[op.do] ?? op.do} ${what}`;
 }

@@ -1,7 +1,7 @@
 // What a map is made of, as things that can be taken away whole: every box and list entry belongs to one object, or
 // to a part of the map that isn't one (flags and HQs with their crates and sandbags, bridges: those are edited as
 // gameplay points or roads). Worked out on the base, so an object's uid stays what it is however the map is edited.
-import { KIND } from '../../shared/map.js';
+import { KIND, landmarks } from '../../shared/map.js';
 
 const FURNITURE = new Set(['bed', 'wardrobe', 'shelf', 'dresser', 'stove', 'sofa', 'armchair', 'workbench', 'crate', 'sacks', 'table', 'chair', 'rug', 'picture', 'rubble']);
 const TREE = ['Pine', 'Broadleaf', 'Birch', 'Bush', 'Palm', 'Acacia'];
@@ -50,17 +50,19 @@ export function objectsOf(D, fixed) {
 
   // the desert's and the mountains' structures, whole
   const near = (o, test) => { for (const b of D.boxes) if (ofBox[b.id] < 0 && !keep.has(b.id) && b.building < 0 && b.tower === undefined && (b.kind === KIND.LANDMARK || /^fort/.test(b.surface ?? '')) && test((b.min[0] + b.max[0]) / 2, (b.min[2] + b.max[2]) / 2)) box(o, b.id); };
-  if (D.oil) {
-    const o = make('oil', 'Oil field'), O = D.oil, pts = [...O.derricks, ...O.tanks, ...O.pumps].map((p) => [p.x, p.z, 10]).concat(O.pipes.flatMap((p) => p.pts.map(([x, , z]) => [x, z, 2])));
+  // (each oil field, fort and radar station its own object: o.special names the data field, o.index its place in it -
+  // the field is one or a list, shared/map.js landmarks)
+  landmarks(D.oil).forEach((O, i) => {
+    const o = make('oil', 'Oil field'), pts = [...O.derricks, ...O.tanks, ...O.pumps].map((p) => [p.x, p.z, 10]).concat(O.pipes.flatMap((p) => p.pts.map(([x, , z]) => [x, z, 2])));
     near(o, (x, z) => pts.some(([px, pz, r]) => d2(x, z, px, pz) < r * r));
-    o.special = 'oil';
-  }
-  if (D.fort) { const o = make('fort', 'Fort'), F = D.fort; near(o, (x, z) => Math.abs(x - F.x) < F.half + 8 && Math.abs(z - F.z) < F.half + 8); o.special = 'fort'; }
-  if (D.radar) {
-    const o = make('radar', 'Radar station'), R = D.radar, pts = [R.dome, R.dish, ...R.aerials].filter(Boolean);
+    o.special = 'oil'; o.index = i;
+  });
+  landmarks(D.fort).forEach((F, i) => { const o = make('fort', 'Fort'); near(o, (x, z) => Math.abs(x - F.x) < F.half + 8 && Math.abs(z - F.z) < F.half + 8); o.special = 'fort'; o.index = i; });
+  landmarks(D.radar).forEach((R, i) => {
+    const o = make('radar', 'Radar station'), pts = [R.dome, R.dish, ...R.aerials].filter(Boolean);
     near(o, (x, z) => pts.some((p) => d2(x, z, p.x, p.z) < 12 * 12));
-    o.special = 'radar';
-  }
+    o.special = 'radar'; o.index = i;
+  });
   D.cableLines.forEach((L, i) => {
     const o = make('cable', `${['North', 'South'][L.team]}’s cable car`), pts = [...L.stations.map((s) => [s.x, s.z, 11]), ...L.pylons.map((p) => [p.x, p.z, 3]), ...L.wheels.map((w) => [w.x, w.z, 4]), ...L.gantries.map((g) => [g.x, g.z, 4])];
     near(o, (x, z) => pts.some(([px, pz, r]) => d2(x, z, px, pz) < r * r));
@@ -119,18 +121,23 @@ export function objectsOf(D, fixed) {
 // the look its old place gave it (b.tiles, d.col: public/js/renderer.js, main.js).
 export function takeAway(D, objects, gone, keep = {}) {
   const bury = new Set(), drop = Object.fromEntries([...LISTS, 'buildings', 'doors'].map((k) => [k, new Set()]));
-  let oil = false, fort = false, radar = false;
+  const lost = { oil: new Set(), fort: new Set(), radar: new Set() };   // (landmarks by their index in the field)
   for (const uid of gone) {
     const o = objects.byUid.get(uid);
     for (const id of o.boxes) bury.add(id);
     for (const [k, idx] of Object.entries(o.lists)) for (const i of idx) drop[k].add(i);
-    if (o.special === 'oil') oil = true; if (o.special === 'fort') fort = true; if (o.special === 'radar') radar = true;
+    if (o.special) lost[o.special].add(o.index);
   }
   return {
     bury, drop,
     // after everything else is placed: the lists themselves
     apply() {
-      if (oil) D.oil = null; if (fort) D.fort = null; if (radar) D.radar = null;
+      // the landmarks left: none, one (as the generator writes it) or a list - an untouched field stays as it was
+      for (const k of ['oil', 'fort', 'radar']) {
+        if (!lost[k].size) continue;
+        const left = landmarks(D[k]).filter((_, i) => !lost[k].has(i));
+        D[k] = left.length === 0 ? null : left.length === 1 ? left[0] : left;
+      }
       // a wire hung on something gone comes down
       D.powerSpans = D.powerSpans.filter((s) => !s.boxes.some((id) => bury.has(id)) && !(s.into !== undefined && drop.buildings.has(s.into)));
       const towerTo = new Map(), lineTo = new Map();

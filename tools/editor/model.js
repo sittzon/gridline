@@ -8,7 +8,7 @@
 //
 // Box ids never move, because looks hang off them (sandbag bulges, tiles): a removed box stays as a dead, buried
 // one in map.dormant and new ones go at the end.
-import { KIND, ROAD_HALF, liveMap, roadDistIn, pavedDistIn } from '../../shared/map.js';
+import { KIND, ROAD_HALF, landmarks, liveMap, roadDistIn, pavedDistIn } from '../../shared/map.js';
 import { BRUSHES, pins, stroke, spline, bridgesOn, grade, followLand } from './roads.js';
 import { decodeMap } from '../../shared/mapfile.js';
 import { FLAG } from '../../shared/constants.js';
@@ -17,6 +17,7 @@ import { LIMITS, TITLE } from '../../server/mapcheck.js';
 import { LEVEL_RULES } from '../../shared/levels.js';
 import { objectsOf, takeAway } from './objects.js';
 import { placeHouses, catalogueHouse, shapeOf, CATALOGUE } from './houses.js';
+import { MARKS, CELL as MARK_CELL, catalogueMark, placeMarks } from './marks.js';
 import { mapRefs } from './refs.js';
 import { moveThings, MOVES } from './things.js';
 import { applyPaint, paintable } from './paint.js';
@@ -115,7 +116,7 @@ function home(origin, x, z) {
 //   move x z · turn yaw · home · remove · add x z (type team yaw) · set (title, level | type, team, field)
 export function applyOp(base, edits, op) {
   if (op?.kind === 'road' && WAYS.has(op.do) && !op.path && !op.as) return clearWay(base, edits, applyOp(base, edits, { ...op, as: 'laid' }));
-  if (!op || typeof op !== 'object' || !(Object.hasOwn(listOf, op.kind) || (op.kind === 'house' && op.do === 'add') || op.kind === 'ground' || op.kind === 'road' || op.kind === 'paint' || op.kind === 'batch' || op.kind === 'level')) refuse('no such thing to edit');
+  if (!op || typeof op !== 'object' || !(Object.hasOwn(listOf, op.kind) || ((op.kind === 'house' || op.kind === 'mark') && op.do === 'add') || op.kind === 'ground' || op.kind === 'road' || op.kind === 'paint' || op.kind === 'batch' || op.kind === 'level')) refuse('no such thing to edit');
   const { kind } = op, key = listOf[kind] ?? 'added', list = (edits[key] ?? []).slice(), next = { ...edits, [key]: list };
   if (op?.kind === 'batch' && op.do === 'batch') {   // several at once, one step for undo
     if (!Array.isArray(op.ops) || !op.ops.length || op.ops.length > 300) refuse('a batch is 1 to 300 operations');
@@ -201,6 +202,13 @@ export function applyOp(base, edits, op) {
     const at = pose(Math.round(number(op.x, 'x') - s.px), Math.round(number(op.z, 'z') - s.pz), degOf(op));
     return { ...edits, added: [...edits.added, { uid: `added:${n}`, house: op.house, seed, at }] };
   }
+  if (kind === 'mark' && op.do === 'add') {   // a landmark from the catalogue (marks.js): its middle where it's put
+    if (!Object.hasOwn(MARKS, op.mark)) refuse('no such landmark in the catalogue');
+    const n = edits.added.reduce((m, a) => Math.max(m, Number(a.uid.slice(6)) + 1), 0), seed = (Math.imul(n + 1, 2654435761) ^ base.seed) >>> 0;
+    const M = catalogueMark(op.mark, seed, base.biome, openBase), snap = (v) => Math.round(v / MARK_CELL) * MARK_CELL;
+    const at = markPose(snap(number(op.x, 'x') - M.centre[0]), snap(number(op.z, 'z') - M.centre[1]));
+    return { ...edits, added: [...edits.added, { uid: `added:${n}`, mark: op.mark, seed, at }] };
+  }
   if (kind === 'object') {   // remove: taken away whole · restore: put back as it was · move: a house, in whole metres and degrees
     const added = edits.added.findIndex((a) => a.uid === op.uid), o = base.objects.byUid.get(op.uid), at = list.indexOf(op.uid);
     if (!o && added < 0) refuse('no such object');
@@ -208,7 +216,7 @@ export function applyOp(base, edits, op) {
       if (added < 0 && o.kind !== 'house' && !MOVES[o.kind]) refuse(`a ${o.label.toLowerCase()} stays where it is (it can be taken away)`);
       if (at >= 0) refuse('it’s gone');
       if (added < 0 && o.kind !== 'house' && !o.free && op.deg) refuse('it doesn’t turn');
-      const to = added >= 0 || o.kind === 'house' ? pose(op.dx, op.dz, degOf(op)) : poseOf(o.kind, op.dx, op.dz, op.turns, o.free ? op.deg ?? (op.turns ?? 0) * 90 : undefined);
+      const to = added >= 0 && edits.added[added].mark ? markPose(op.dx, op.dz, degOf(op)) : added >= 0 || o.kind === 'house' ? pose(op.dx, op.dz, degOf(op)) : poseOf(o.kind, op.dx, op.dz, op.turns, o.free ? op.deg ?? (op.turns ?? 0) * 90 : undefined);
       if (added >= 0) return { ...edits, added: edits.added.map((a, i) => (i === added ? { ...a, at: to } : a)) };
       const moved = { ...edits.at };
       if (to.dx || to.dz || to.turns || to.deg) moved[op.uid] = to; else delete moved[op.uid];   // home: not an edit
@@ -295,6 +303,13 @@ function poseOf(kind, dx, dz, turns = 0, deg) {
   if (![0, 1, 2, 3].includes(turns) || (turns && !turnable)) refuse('it doesn’t turn');
   return { dx: Math.round(dx / step) * step, dz: Math.round(dz / step) * step, turns };
 }
+// a catalogue landmark: whole 2.5 m cells (its ground is copied cell for cell), and no turn
+function markPose(dx, dz, deg = 0) {
+  const on = (v) => typeof v === 'number' && Math.abs(v) <= 2000 && Math.abs(v / MARK_CELL - Math.round(v / MARK_CELL)) < 1e-9;
+  if (!on(dx) || !on(dz)) refuse(`it moves in steps of ${MARK_CELL} m`);
+  if (deg) refuse('it doesn’t turn');
+  return { dx: Math.round(dx / MARK_CELL) * MARK_CELL, dz: Math.round(dz / MARK_CELL) * MARK_CELL, deg: 0 };
+}
 // a house: whole metres and whole degrees of turn (0..359); a pose from before any angle (turns: quarter turns) is read as 90 a turn
 function pose(dx, dz, deg) {
   if (![dx, dz].every((v) => Number.isInteger(v) && Math.abs(v) <= 2000) || !Number.isInteger(deg)) refuse('a house moves by whole metres and turns by whole degrees');
@@ -356,6 +371,7 @@ export function compile(base, edits) {
   paving(D, base, edits, away);
   const live = liveRoads(D, base);
   houses(D, { ...base, live }, edits, away);
+  placeMarks(D, base, edits, { away, refuse, own: (t, uid) => { t[OWNER] = uid; return t; }, sample: (x, z) => sample(D, D.heights, x, z), openBase });
   const changed = { flags: [], hqs: [] };
   edits.hqs.forEach((h, i) => { const o = base.at.hq[i]; if (h.x !== o.x || h.z !== o.z) changed.hqs.push({ ...h, i, old: D.hqs[i] }); });
   edits.flags.forEach((f, i) => {
@@ -596,8 +612,9 @@ export function compile(base, edits) {
   // a landmark names the flag it was built round (nothing in play reads it): the nearest, if that's been taken away
   const still = (id, x, z) => now.get(id) ?? flags.reduce((b, f, i) => (d2(f.x, f.z, x, z) < d2(flags[b].x, flags[b].z, x, z) ? i : b), 0);
   if (D.town) D.town.flag = still(D.town.flag, D.town.x, D.town.z);
-  if (D.fort) D.fort.flag = still(D.fort.flag, D.fort.x, D.fort.z);
-  for (const k of ['oil', 'radar']) if (D[k]) { const o = D.flags[D[k].flag]; D[k].flag = still(D[k].flag, o.x, o.z); }
+  for (const F of landmarks(D.fort)) F.flag = still(F.flag, F.x, F.z);
+  const spotOf = (k, L) => (L.flag >= 0 ? D.flags[L.flag] : k === 'oil' ? L.derricks[0] ?? L.tanks[0] ?? L.pumps[0] : L.dome ?? L.dish ?? L.aerials[0]);   // (a catalogue one names none yet: -1)
+  for (const k of ['oil', 'radar']) for (const L of landmarks(D[k])) { const o = spotOf(k, L); L.flag = still(L.flag, o.x, o.z); }
   for (const fm of D.farms) if (fm.flag >= 0) fm.flag = now.get(fm.flag) ?? -1;
   D.flags = flags;
   for (const i of away.drop.ammo) lostAmmo.add(i);
@@ -909,6 +926,7 @@ function houses(D, base, edits, away) {
     moves.push({ uid, label: o.label, o: o.shape, at, boxes: o.boxes, buildings: L.buildings, doors: L.doors ?? [], props: L.props ?? [], lamps: L.lamps ?? [] });
   }
   for (const a of edits.added) {
+    if (a.mark) continue;   // (a landmark: placeMarks, after)
     const part = catalogueHouse(a.house, a.seed, D.biome), b0 = D.boxes.length, h0 = D.buildings.length, n = { doors: D.doors.length, props: D.props.length, lamps: D.lamps.length };
     const R = mapRefs({ ...EMPTY, boxes: part.boxes, buildings: part.buildings, doors: part.doors, props: part.props, lamps: part.lamps }, (id) => id + b0, (id) => id + h0);
     for (const b of R.boxes) { b[OWNER] = a.uid; D.boxes.push(b); }
@@ -1034,9 +1052,10 @@ export function readEdits(base, v) {
       return out;
     })(),
     added: list('added', 0, 500, (a) => {
-      if (!/^added:\d{1,6}$/.test(a?.uid) || named.has(a.uid) || !Object.hasOwn(CATALOGUE, a.house) || !Number.isInteger(a.seed) || a.seed < 0 || a.seed > 0xffffffff) refuse('added: not a house from the catalogue');
+      const house = Object.hasOwn(CATALOGUE, a?.house), mark = Object.hasOwn(MARKS, a?.mark);
+      if (!/^added:\d{1,6}$/.test(a?.uid) || named.has(a.uid) || house === mark || !Number.isInteger(a.seed) || a.seed < 0 || a.seed > 0xffffffff) refuse('added: not a house or landmark from the catalogue');
       named.add(a.uid);
-      return { uid: a.uid, house: a.house, seed: a.seed, at: pose(a.at?.dx, a.at?.dz, degOf(a.at)) };
+      return mark ? { uid: a.uid, mark: a.mark, seed: a.seed, at: markPose(a.at?.dx, a.at?.dz, degOf(a.at)) } : { uid: a.uid, house: a.house, seed: a.seed, at: pose(a.at?.dx, a.at?.dz, degOf(a.at)) };
     }),
     gone: list('gone', 0, 1e6, (uid) => {
       if (typeof uid !== 'string' || !base.objects.byUid.has(uid) || gone.has(uid)) refuse('gone: not an object of the base’s, or twice');
