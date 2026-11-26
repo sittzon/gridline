@@ -261,6 +261,12 @@ def bake_ao(verts, idx, dist, strength):
 LOD_PREFIX = ('jeep', 'tank', 'heli', 'boat', 'tyre', 'hub', 'rifle', 'launcher',
               'fort_', 'derrick', 'oil_tank', 'pumpjack', 'pipe_', 'radar', 'radome')
 LOD_RATIO = (0.3, 0.07)
+# props too ('wire' builds its own levels; the renderer picks a prop's level by its size on screen, PROP_LOD_PX): seen from an HQ or a hilltop,
+# 100-140k of a frame's ~185k prop triangles were wire coils, rubble, wrecks, rocks and crates over 120 m off
+LOD_PROPS = {'barrel', 'car_wreck', 'container', 'hedgehog', 'hay', 'well', 'well_wood', 'rock_a', 'rock_b', 'rock_c', 'sign',
+             'tpole', 'fence', 'rubble', 'crate', 'sacks', 'log', 'stump', 'fern', 'table', 'chair', 'bed', 'mattress',
+             'books', 'stove', 'dresser', 'dresser_ware', 'wardrobe', 'sofa', 'armchair', 'rug_border', 'workbench',
+             'workbench_iron', 'picture_frame'}
 
 def lod_object(obs, ratio):
     bm = bmesh.new()
@@ -280,7 +286,7 @@ def export():
     for name, obs in MESHES.items():
         todo.append((name, obs))
         tris = sum(len(o.data.polygons) for o in obs)
-        if name.startswith(LOD_PREFIX) and name not in ('tank_link', 'heli_blade') and tris > 150:
+        if (name.startswith(LOD_PREFIX) or name in LOD_PROPS) and name not in ('tank_link', 'heli_blade') and tris > 150:
             for k, ratio in enumerate(LOD_RATIO):
                 todo.append((f'{name}_l{k + 1}', [lod_object(obs, max(ratio, 16.0 / max(1, tris)))]))
                 if name in AO: AO[f'{name}_l{k + 1}'] = AO[name]
@@ -1782,15 +1788,18 @@ def build_props():
     part('books', *bk)                                                                         # own mesh: own material
     AO['books'] = (0.15, 0.6)
 
-    # concertina wire: a stretched helix along X with steel pickets
-    pts = []
-    for i in range(22 * 14 + 1):
-        a = i / 14 * math.tau
-        pts.append((-2.0 + i / (22 * 14) * 4.0, 0.45 + math.sin(a) * 0.45, math.cos(a) * 0.45))
-    wr = [tube(pts, 0.012, N=4, cap=False, name='coil')]
-    for x in (-1.8, 0.0, 1.8):
-        wr.append(box((x, 0.55, 0), (0.04, 1.1, 0.04)))
-    part('wire', *wr)
+    # concertina wire: a stretched helix along X with steel pickets. Its levels are built the same way with fewer points
+    # a turn and sides (decimation can't thin a 1.2 cm tube: both came out at half the triangles, more vertices)
+    def wire(per, sides, name):
+        pts = []
+        for i in range(22 * per + 1):
+            a = i / per * math.tau
+            pts.append((-2.0 + i / (22 * per) * 4.0, 0.45 + math.sin(a) * 0.45, math.cos(a) * 0.45))
+        wr = [tube(pts, 0.012, N=sides, cap=False, name='coil')]
+        for x in (-1.8, 0.0, 1.8):
+            wr.append(box((x, 0.55, 0), (0.04, 1.1, 0.04)))
+        part(name, *wr)
+    wire(14, 4, 'wire'); wire(7, 4, 'wire_l1'); wire(4, 3, 'wire_l2')
 
     # timber fence section along Z (3 m), one rail slipped
     fn = [box((0, 0.6, sz * 1.5), (0.12, 1.2, 0.12), 0.01) for sz in (-1, 1)]

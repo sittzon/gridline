@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mat4 } from '../core/math.js';
-import { extractPlanes, sphereVisible, buildCells, cullCells, cellContainsInstance, refitCellBounds } from '../gfx/cull.js';
+import { extractPlanes, sphereVisible, buildCells, cullCells, cellContainsInstance, refitCellBounds, sortCellsBySize, cellTake, fitsSlot, shownSize } from '../gfx/cull.js';
 import { renderSize, resScale } from '../gfx/device.js';
 import { snapRefresh } from '../quality/pacer.js';
 
@@ -48,6 +48,39 @@ test('cells: perm says where each instance landed', () => {
   const perm = new Int32Array(n), { sorted } = buildCells(data, n, S, 32, new Float32Array(n * S), perm);
   for (let i = 0; i < n; i++) assert.equal(sorted[perm[i] * S + 16], i, `instance ${i} is at perm[${i}]`);
   assert.equal(new Set(perm).size, n, 'one slot each');
+});
+
+test('cells: sorted by size, largest first; perm follows; only what is big enough is taken', () => {
+  // one cell near the origin with boxes of 0.1, 4, 0.5 and 1 m, one cell at x 70 with a 2 m box
+  const S = 20, boxes = [[5, 0.1], [6, 4], [7, 0.5], [70, 2], [8, 1]], n = boxes.length;
+  const data = new Float32Array(n * S);
+  boxes.forEach(([x, w], i) => { const o = i * S; data[o] = data[o + 5] = data[o + 10] = w; data[o + 15] = 1; data[o + 12] = x; data[o + 14] = 5; data[o + 16] = i; });
+  const perm = new Int32Array(n), { sorted, cells } = buildCells(data, n, S, 32, new Float32Array(n * S), perm);
+  sortCellsBySize(sorted, cells, S, n, perm);
+  for (let i = 0; i < n; i++) assert.equal(sorted[perm[i] * S + 16], i, `instance ${i} is still at perm[${i}]`);
+  const near = cells.find((c) => c.n === 4);
+  assert.deepEqual([...near.sizes].map((v) => +(v / Math.sqrt(3)).toFixed(2)), [4, 1, 0.5, 0.1], 'largest first');
+  assert.deepEqual([0, 1, 2, 3].map((j) => sorted[(near.off + j) * S + 16]), [1, 4, 2, 0]);
+  // k = 1000 px per radian; 1.5 px at least: from 200 m off the 0.1 m box (0.17 m across) is under, the 0.5 m one not
+  const cam = [near.c[0] + near.r + 200, 5, near.c[2]];
+  assert.equal(cellTake(near, cam, 1000, 1.5), 3);
+  assert.equal(cellTake(near, [near.c[0], 5, near.c[2]], 1000, 1.5), 4, 'inside the cell: all of it');
+  const dst = new Float32Array(n * S);
+  assert.equal(cullCells(cells, sorted, dst, S, () => true, (c) => cellTake(c, cam, 1000, 1.5)), 4, 'the far cell whole, the near one but its smallest');
+  assert.ok(!fitsSlot(near, near.off + 3, sorted, near.off * S), 'a big piece in the smallest slot does not fit');
+  assert.ok(fitsSlot(near, near.off, sorted, (near.off + 3) * S));
+});
+
+test('cells: shownSize counts a thin piece as thin and a flat one by its face', () => {
+  const box = (x, y, z) => { const d = new Float32Array(20); d[0] = x; d[5] = y; d[10] = z; return d; };
+  assert.ok(Math.abs(shownSize(box(0.6, 0.05, 0.05), 0) - Math.sqrt(0.6 * 0.05)) < 1e-6, 'a sill');
+  assert.ok(Math.abs(shownSize(box(1, 1, 1), 0) - 1) < 1e-6, 'a cube');
+  assert.ok(Math.abs(shownSize(box(2, 0, 0.5), 0) - 1) < 1e-6, 'a flat panel: its face');
+  const S = 20, data = new Float32Array(2 * S);
+  data.set(box(4, 0.05, 0.05), 0); data.set(box(0.5, 0.5, 0.5), S); data[15] = data[S + 15] = 1;
+  const { sorted, cells } = buildCells(data, 2, S, 32);
+  sortCellsBySize(sorted, cells, S, 2, null, shownSize);
+  assert.equal(sorted[0], 0.5, 'the half-metre cube shows more than the 4 m rod');
 });
 
 test('cells: a patched piece can reach a different cell without being culled', () => {

@@ -14,7 +14,7 @@ import { biome } from '/shared/biomes.js';
 import { Program, glContext, makePrograms, startPrograms, takeEarly, programsReady, whenEarlyReady } from '/fieldkit/gfx/program.js';
 import { cubeGeometry, cylGeometry, sphereGeometry, capsuleGeometry, domeGeometry, pillowGeometry } from '/fieldkit/gfx/geometry.js';
 import { GpuTimer } from '/fieldkit/gfx/gputimer.js';
-import { extractPlanes, sphereVisible, buildCells, cullCells, cellContainsInstance, refitCellBounds } from '/fieldkit/gfx/cull.js';
+import { extractPlanes, sphereVisible, buildCells, cullCells, cellContainsInstance, refitCellBounds, sortCellsBySize, cellTake, fitsSlot, shownSize, diameter } from '/fieldkit/gfx/cull.js';
 import { deviceClass, presetDensity, renderSize } from '/fieldkit/gfx/device.js';
 export { RES_TARGET, deviceClass, resScale, presetDensity, renderSize } from '/fieldkit/gfx/device.js';
 
@@ -77,6 +77,14 @@ const TEAM_KIT = [
   { cloth: new Float32Array([0.43, 0.36, 0.25]), gear: new Float32Array([0.36, 0.3, 0.2]), band: new Float32Array([0.5, 0.26, 0.12]) },
 ];
 const SHADOW_BIAS = new Float32Array([0.5, 0, 0, 0, 0, 0.5, 0, 0, 0, 0, 0.5, 0, 0.5, 0.5, 0.5, 1]);   // clip space to shadow-map texture space
+// Too small to see: a static box or prop under this many pixels across (of the render height, at the camera's field of
+// view) isn't drawn. Seen from an HQ or a hilltop, half to two thirds of the town's boxes - trim, sills, shutters,
+// timbering - came to under 3 px, each drawn twice (the depth pre-pass); found with the level editor's player camera
+const SMALL_PX = 1.5;
+// a prop's mesh level (`_l1`, `_l2`, from build_models.py) by its size on screen: full detail over PROP_LOD_PX[0] pixels
+// across, the middle level over [1], the far one below - where a 6 m vehicle switches at 16 and 48 m (vehLod in main.js);
+// sooner on the lighter presets, as vehicles do
+const PROP_LOD_PX = [250, 80];
 const INTERIOR_DIST = 30;   // furniture inside a whole house is drawn within this of the camera (or with the camera in that house)
 const LIGHT_CELL = 16;   // the light grid's cell (m): 8 a side, 128 m round the camera (24 m cost ~0.5 ms more in a town at night)
 export const DECAL_MAX = 512;   // bullet holes & scorch marks kept at once (oldest recycled)   // grass culling granularity (cells per tile side)
@@ -765,7 +773,10 @@ export class Renderer {
     this.staticBags = mkBoxVAO(4000, 1, null, pillow(pillowGeometry()));
     const lowPillow = pillow(pillowGeometry(6, 4));
     this.staticBagsLo = mkBoxVAO(4000, 1, null, lowPillow);
-    this.staticBags.lod = 0; this.staticBagsLo.lod = 2;   // (the LOD view)
+    // far off, a sandbag wall's segment is drawn as its plain box (the low preset's look: the bags painted on by the box
+    // shader) instead of its bags: from an HQ or a hilltop 650-1160 bags of 48 triangles stood over BAG_FAR off
+    this.staticBagBoxes = mkBoxVAO(2000);
+    this.staticBags.lod = 0; this.staticBagsLo.lod = 1; this.staticBagBoxes.lod = 2;   // (the LOD view)
     this.staticBagsAll = mkBoxVAO(4000, 1, null, lowPillow);
     this.meshRadius = {};
     this.glassSet = mkBoxVAO(Math.max(8, map.boxes.filter((b) => b.kind === KIND.GLASS).length + 4));
@@ -870,11 +881,14 @@ export class Renderer {
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, mesh.idx, gl.STATIC_DRAW);
       const id = this.shapeBufs.length;
       this.shapeBufs.push({ vb, ib, count: mesh.idx.length, stride: 28 });
-      this.dynShapes.push(this.makeBoxSet(512, id));
-      this.dynShadowShapes.push(this.makeBoxSet(256, id));
-      this.vmShapes.push(this.makeBoxSet(8, id));
-      this.viewShapes.push(this.makeBoxSet(512, id));
-      this.stillShapes.push(this.makeBoxSet(512, id));
+      // a prop's middle and far meshes are drawn only from its own prop sets (propLevels): their per-frame lists are
+      // token ones (each list is ~40 KB of buffer at 512 instances, five a mesh)
+      const cap = (n) => (/_l[12]$/.test(name) && PROP_LOOK[name.slice(0, -3)] ? 1 : n);
+      this.dynShapes.push(this.makeBoxSet(cap(512), id));
+      this.dynShadowShapes.push(this.makeBoxSet(cap(256), id));
+      this.vmShapes.push(this.makeBoxSet(cap(8), id));
+      this.viewShapes.push(this.makeBoxSet(cap(512), id));
+      this.stillShapes.push(this.makeBoxSet(cap(512), id));
       this.meshRadius[name] = this.shapeRadius[id] = Math.hypot(...mesh.max.map((v, i) => Math.max(Math.abs(v), Math.abs(mesh.min[i]))));
       ids[name] = id;
       if (performance.now() - batchStart > 4) {
@@ -1372,6 +1386,8 @@ export class Renderer {
     const NB = map.boxes.length, sl = this.slots && this.slots.box.length === NB ? this.slots : (this.slots = {
       box: new Int32Array(NB), bagOff: new Int32Array(NB), bagLen: new Int32Array(NB), glass: new Int32Array(NB), propRef: new Uint8Array(NB) });
     sl.box.fill(-1); sl.bagOff.fill(-1); sl.glass.fill(-1);   // (sl.box holds the input index until the sort, then the slot)
+    const walls = this.bagWalls = [];   // the sandbag walls' boxes, in bagData order (cullStatic: bags near, the box far)
+    this.staticVis = visible;
     for (const b of map.boxes) {
       if (!visible[b.id]) continue;
       let k = L.kind[b.id];
@@ -1380,7 +1396,7 @@ export class Renderer {
       if (k === 0) continue;
       const src = k === 3 ? null : L.inst, o = b.id * S;
       if (k === 1) { for (let q = 0; q < S; q++) data[n * S + q] = src[o + q]; sl.box[b.id] = n; n++; }
-      else if (k === 2) { const bg = L.bags.get(b.id), c = Math.min(bg.length / S, this.staticBags.capacity - nb); bags.set(c < bg.length / S ? bg.subarray(0, c * S) : bg, nb * S); sl.bagOff[b.id] = nb; sl.bagLen[b.id] = c; nb += c; }
+      else if (k === 2) { const bg = L.bags.get(b.id), c = Math.min(bg.length / S, this.staticBags.capacity - nb); bags.set(c < bg.length / S ? bg.subarray(0, c * S) : bg, nb * S); sl.bagOff[b.id] = nb; sl.bagLen[b.id] = c; walls.push(b.id); nb += c; }
       else if (ng < this.glassSet.capacity) { for (let q = 0; q < S; q++) glass[ng * S + q] = L.inst[o + q]; sl.glass[b.id] = ng; ng++; }
     }
     this.stageMark?.('static.boxes');   // (main.js hands its profiler marks: the parts of a rebuild in BF.prof and telemetry)
@@ -1393,6 +1409,10 @@ export class Renderer {
     { if (!this.sortedBuf || this.sortedBuf.length < n * S) this.sortedBuf = new Float32Array(Math.ceil(n * 1.1) * S);   // (kept: sorted into, not made anew per rebuild)
       if (!sl.perm || sl.perm.length < n) { sl.perm = new Int32Array(Math.ceil(n * 1.1)); sl.cellOf = new Int32Array(Math.ceil(n * 1.1)); }
       const { sorted, cells } = buildCells(data, n, S, 32, this.sortedBuf, sl.perm);
+      // largest first in each cell, by what each covers (a thin piece counts as thin): cullStatic takes only what's big
+      // enough to see (sizeMeasure 'diameter': by bounding sphere, the cautious measure, to compare)
+      this.cellMeasure = this.sizeMeasure === 'diameter' ? diameter : shownSize;
+      sortCellsBySize(sorted, cells, S, n, sl.perm, this.cellMeasure);
       this.staticSorted = sorted; this.staticChunks = cells;
       // where everything landed: each box's slot, each extra group's slots, and each slot's cell
       for (let id = 0; id < NB; id++) if (sl.box[id] >= 0) sl.box[id] = sl.perm[sl.box[id]];
@@ -1424,6 +1444,7 @@ export class Renderer {
   // `moved`: boxes moved bodily (map.moveBox: a shoved container): their look worked out again into the same slot, the
   // cell's sphere refitted if it now reaches past it.
   patchStatic(visible, ids, srcs, moved = []) {
+    this.staticVis = visible;   // (a wall shot away: its far box goes too)
     const map = this.map, S = BOX_STRIDE, L = this.boxLooks, sl = this.slots, sorted = this.staticSorted, cells = this.staticChunks;
     const fail = (why) => { this.patchFail = why; return false; };   // (why it couldn't: main.js counts them for telemetry)
     if (!L || !sl || !sorted || sl.L !== L || sl.map !== map || L.map !== map) return fail('no slots');
@@ -1463,7 +1484,10 @@ export class Renderer {
     }
     for (const { g, items } of srcs) {
       const slots = sl.src[g];
-      for (let j = 0; j < slots.length; j++) { if (j < items.length) sorted.set(items[j], slots[j] * S); else hide(sorted, slots[j]); }
+      for (let j = 0; j < slots.length; j++) {
+        if (j < items.length) { const cell = cells[sl.cellOf[slots[j]]]; if (!fitsSlot(cell, slots[j], items[j], 0, this.cellMeasure)) cell.sizes = null; sorted.set(items[j], slots[j] * S); }   // (bigger than its slot was sorted at: the cell is taken whole)
+        else hide(sorted, slots[j]);
+      }
     }
     for (const id of moved) {
       const was = L.kind[id], b = map.boxes[id];
@@ -1475,7 +1499,7 @@ export class Renderer {
       const s = sl.box[id];
       if (s < 0) { if (visible[id]) return fail('moved box without slot'); continue; }
       const inst = L.inst.subarray(id * S, id * S + S), cell = cells[sl.cellOf[s]];
-      if (visible[id]) sorted.set(inst, s * S);
+      if (visible[id]) { if (!fitsSlot(cell, s, inst, 0, this.cellMeasure)) cell.sizes = null; sorted.set(inst, s * S); }
       if (cell.refitted || !cellContainsInstance(cell, inst)) refit.add(cell);
     }
     for (const cell of refit) {
@@ -1506,6 +1530,10 @@ export class Renderer {
       const tmp = this.bagTmp || (this.bagTmp = new Float32Array(this.staticBags.capacity * S));
       const c = this.writeBags(b, tmp, 0, m);
       L.bags.set(b.id, tmp.slice(0, c * S));
+      // and its plain box, for far off (cullStatic, BAG_FAR)
+      mat4.compose(m, (lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2, 0, 0, 0, hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]);
+      if (f) matrixToWorld(m, f);
+      L.inst.set(m, b.id * S); L.inst.set([0.56, 0.5, 0.35, MAT.SANDBAG + (f ? turnCode(f) : 0)], b.id * S + 16);
       return 2;
     }
     const data = L.inst, n = b.id;
@@ -1616,7 +1644,7 @@ export class Renderer {
     }
     for (const [name, set] of Object.entries(this.propSets)) {
       if (NO_SHADOW.has(name) || !set.n) continue;
-      if (!set.sh) set.sh = this.makeBoxSet(set.capacity, set.all.shape);
+      if (!set.sh) set.sh = this.makeBoxSet(set.capacity, MESH[name + '_l2'] ?? set.all.shape);   // (casting with its far mesh, as vehicles do)
       else this.reserveInstances(set.sh, set.capacity);
       const out = set.shCull || (set.shCull = new Float32Array(set.data.length)), r0 = (this.meshRadius[name] || 1) * 1.05;
       let k = 0;
@@ -1632,56 +1660,87 @@ export class Renderer {
     if (this.skip?.recull) this.staticDirtyCull = true;   // BF.bench 'recull': culled and uploaded again every frame, as when the camera moves
     const cp = this.camPos, S = BOX_STRIDE, AROUND = 1.5;   // only what the view frustum sees (the cached shadow map has its own full lists)
     const moved = !this.cullAt || Math.hypot(cp[0] - this.cullAt[0], cp[1] - this.cullAt[1], cp[2] - this.cullAt[2]) > 0.75 ||
-      Math.abs(this.view[2] - this.cullAt[3]) + Math.abs(this.view[6] - this.cullAt[4]) + Math.abs(this.view[10] - this.cullAt[5]) > 0.03;
-    const skipKey = (this.skip?.cellOrder ? 1 : 0) | (this.skip?.interiors ? 2 : 0);   // (BF.bench switches that change the cull)
+      Math.abs(this.view[2] - this.cullAt[3]) + Math.abs(this.view[6] - this.cullAt[4]) + Math.abs(this.view[10] - this.cullAt[5]) > 0.03 ||
+      this.h !== this.cullAt[6];   // (the render size: what's too small to see)
+    const skipKey = (this.skip?.cellOrder ? 1 : 0) | (this.skip?.interiors ? 2 : 0) | (this.skip?.smallCull ? 4 : 0) | (this.skip?.propLod ? 8 : 0) | (this.skip?.bagBoxes ? 16 : 0);   // (BF.bench switches that change the cull)
     if (!moved && !this.staticDirtyCull && skipKey === this.cullSkip) return;
     this.cullSkip = skipKey;
-    this.cullAt = [cp[0], cp[1], cp[2], this.view[2], this.view[6], this.view[10]];
+    this.cullAt = [cp[0], cp[1], cp[2], this.view[2], this.view[6], this.view[10], this.h];
+    // pixels per radian at the render height, for what's too small to see (SMALL_PX; BF.bench 'smallCull' draws it all)
+    const pxk = this.skip?.smallCull ? 0 : this.h / (2 * Math.tan((this.cam?.fov || 1.2) / 2));
     this.staticDirtyCull = false;
     const BAG_NEAR = this.qualityName === 'low' ? 0 : this.qualityName === 'medium' ? 28 : 40;
-    const src = this.bagData, n = this.bagCount || 0;
+    const BAG_FAR = this.skip?.bagBoxes ? 1e9 : this.qualityName === 'medium' ? 70 : 90;   // (BF.bench 'bagBoxes': bags all the way)
+    const src = this.bagData, sl = this.slots, L = this.boxLooks, vis = this.staticVis;
     const hi = this.bagHi || (this.bagHi = new Float32Array(this.staticBags.capacity * S));
     const lo = this.bagLo || (this.bagLo = new Float32Array(this.staticBagsLo.capacity * S));
-    let nh = 0, nl = 0;
-    for (let i = 0; i < n; i++) {
-      const o = i * S, x = src[o + 12], y = src[o + 13], z = src[o + 14];
-      const d = Math.hypot(x - cp[0], y - cp[1], z - cp[2]);
-      if (d > 320) continue;
-      const inView = this.sphereVisible(x, y, z, 0.6);
-      if (!inView && d > AROUND) continue;
-      if (inView && d < BAG_NEAR) { hi.set(src.subarray(o, o + S), nh * S); nh++; }
-      else { lo.set(src.subarray(o, o + S), nl * S); nl++; }
+    const far = this.bagFar || (this.bagFar = new Float32Array(this.staticBagBoxes.capacity * S));
+    let nh = 0, nl = 0, nf = 0;
+    for (const id of this.bagWalls || []) {
+      const w = id * S, wx = L.inst[w + 12], wy = L.inst[w + 13], wz = L.inst[w + 14], wd = Math.hypot(wx - cp[0], wy - cp[1], wz - cp[2]);
+      if (wd > 320) continue;
+      if (wd > BAG_FAR) {   // the segment's plain box
+        if (vis && !vis[id]) continue;
+        if (nf < this.staticBagBoxes.capacity && this.sphereVisible(wx, wy, wz, 1)) { far.set(L.inst.subarray(w, w + S), nf * S); nf++; }
+        continue;
+      }
+      for (let i = sl.bagOff[id], e = i + sl.bagLen[id]; i < e; i++) {
+        const o = i * S, x = src[o + 12], y = src[o + 13], z = src[o + 14];
+        const d = Math.hypot(x - cp[0], y - cp[1], z - cp[2]);
+        const inView = this.sphereVisible(x, y, z, 0.6);
+        if (!inView && d > AROUND) continue;
+        if (inView && d < BAG_NEAR) { hi.set(src.subarray(o, o + S), nh * S); nh++; }
+        else { lo.set(src.subarray(o, o + S), nl * S); nl++; }
+      }
     }
     this.uploadInstances(this.staticBags, hi, nh);
     this.uploadInstances(this.staticBagsLo, lo, nl);
+    this.uploadInstances(this.staticBagBoxes, far, nf);
     if (this.staticChunks) {   // buildings and other static boxes: whole 32 m cells, runs of visible cells copied at once
       // nearest cells first: a town's walls then hide what stands behind them from the box shader (early depth
       // test) instead of being drawn over it (at 1080p in East Glen's town at night the static pass was ~8 ms)
       const P = this.planes, d2 = (c) => (c.c[0] - cp[0]) ** 2 + (c.c[2] - cp[2]) ** 2;
       if (this.cellOrderOf !== this.staticChunks) { this.cellOrderOf = this.staticChunks; this.cellOrder = this.staticChunks.slice(); }
       const cells = this.skip?.cellOrder ? this.staticChunks : this.cellOrder.sort((a, b) => d2(a) - d2(b));
-      const k = cullCells(cells, this.staticSorted, this.staticView, S, (x, y, z, r) => sphereVisible(P, x, y, z, r));
+      const k = cullCells(cells, this.staticSorted, this.staticView, S, (x, y, z, r) => sphereVisible(P, x, y, z, r), pxk ? (c) => cellTake(c, cp, pxk, SMALL_PX) : null);
       this.uploadInstances(this.staticBoxesView, this.staticView, k);
     }
     // the house the camera is in (its furniture is always drawn); furniture in a whole house more than INTERIOR_DIST
     // off isn't: from outside it shows at most through a window
     const camB = this.buildingAt(cp[0], cp[1], cp[2]), intact = this.bldIntact;
+    // pixels across at which a prop drops to its middle and far mesh (BF.bench 'propLod': full detail everywhere)
+    const lk = this.qualityName === 'low' ? 1.8 : this.qualityName === 'medium' ? 1.25 : 1, pk = this.h / (2 * Math.tan((this.cam?.fov || 1.2) / 2));
+    const px0 = PROP_LOD_PX[0] * lk, px1 = PROP_LOD_PX[1] * lk, levels = !this.skip?.propLod;
     for (const [name, set] of Object.entries(this.propSets)) {
       const maxD = PROP_DIST[name] || 220, r0 = (this.meshRadius[name] || 1) * 1.05;
-      const out = set.cull || (set.cull = new Float32Array(set.data.length));
-      let k = 0;
+      const out = set.cull || (set.cull = new Float32Array(set.data.length)), lv = levels ? this.propLevels(name, set) : null;
+      let k = 0, k1 = 0, k2 = 0;
       for (let i = 0; i < set.n; i++) {
         const o = i * S, x = set.data[o + 12], y = set.data[o + 13], z = set.data[o + 14];
         const sc = Math.hypot(set.data[o], set.data[o + 1], set.data[o + 2]);
         const d = Math.hypot(x - cp[0], y - cp[1], z - cp[2]);
-        if (d > maxD + r0 * sc) continue;
+        if (d > maxD + r0 * sc || (pxk && r0 * sc * 2 * pxk < SMALL_PX * d)) continue;   // (too far, or too small to see)
         const bi = set.bld ? set.bld[i] : -1;
         if (bi >= 0 && bi !== camB && d > INTERIOR_DIST && intact && intact[bi] && !this.skip?.interiors) continue;
         if (d > AROUND && !this.sphereVisible(x, y, z, r0 * sc)) continue;
-        out.set(set.data.subarray(o, o + S), k * S); k++;
+        const px = d > 1 ? (r0 * sc * 2 * pk) / d : Infinity;
+        if (!lv || px > px0) { out.set(set.data.subarray(o, o + S), k * S); k++; }
+        else if (px > px1) { lv.o1.set(set.data.subarray(o, o + S), k1 * S); k1++; }
+        else { lv.o2.set(set.data.subarray(o, o + S), k2 * S); k2++; }
       }
       this.uploadInstances(set, out, k);
+      if (set.lv) { this.uploadInstances(set.lv.s1, set.lv.o1, k1); this.uploadInstances(set.lv.s2, set.lv.o2, k2); }   // (none taken while 'propLod' is on: emptied)
     }
+  }
+  // A prop's middle and far meshes (`<name>_l1`, `_l2`), drawn with their own instance lists beside its full one; null
+  // when it has none. Made again if the prop's set grew (a next round's map with more of it).
+  propLevels(name, set) {
+    if (set.lv !== undefined && (!set.lv || set.lv.cap >= set.capacity)) return set.lv;
+    const i1 = MESH[name + '_l1'], i2 = MESH[name + '_l2'];
+    if (i1 === undefined || i2 === undefined) return (set.lv = null);
+    const cap = set.capacity, s1 = this.makeBoxSet(cap, i1), s2 = this.makeBoxSet(cap, i2);
+    set.lod = 0; s1.lod = 1; s2.lod = 2;   // (the editor's LOD view)
+    return (set.lv = { cap, s1, s2, o1: new Float32Array(cap * BOX_STRIDE), o2: new Float32Array(cap * BOX_STRIDE) });
   }
   refreshProps() { if (this.propVis) this.writeProps(this.propVis); }
 
@@ -2440,9 +2499,13 @@ export class Renderer {
     P.box.use(); this.setCommon(P.box, this.viewProj); P.box.f('uSway', 0);
     if (sk.staticShade) {   // BF.bench 'staticShade': the same boxes with a trivial shader (what their pixel shading costs)
       P.boxD.use().m4('uViewProj', this.viewProj); this.drawBoxes(P.boxD, this.staticBoxesView); P.box.use();
-    } else if (!sk.static) { this.drawBoxes(P.box, this.staticBoxesView); this.drawBoxes(P.box, this.staticBags); this.drawBoxes(P.box, this.staticBagsLo); }
+    } else if (!sk.static) { this.drawBoxes(P.box, this.staticBoxesView); this.drawBoxes(P.box, this.staticBags); this.drawBoxes(P.box, this.staticBagsLo); this.drawBoxes(P.box, this.staticBagBoxes); }
     if (!sk.props) {
-      for (const name in this.propSets) { P.box.f('uSway', name === 'fern' ? 1 : 0); this.drawBoxes(P.box, this.propSets[name]); }
+      for (const name in this.propSets) {
+        const set = this.propSets[name];
+        P.box.f('uSway', name === 'fern' ? 1 : 0); this.drawBoxes(P.box, set);
+        if (set.lv) { this.drawBoxes(P.box, set.lv.s1); this.drawBoxes(P.box, set.lv.s2); }
+      }
       P.box.f('uSway', 0);
     }
     this.pmark('dynamic');
