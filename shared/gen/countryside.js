@@ -6,12 +6,15 @@ import { mulberry32, smoothstep, lerp, clamp, fbm } from '../../fieldkit/core/ma
 // The town: a village grown along its lanes rather than laid out: a paved square of overlapping round patches round
 // the flag, lanes winding out of it between the roads into town (themselves paved inside it), a back lane or two
 // linking them, and the houses packed along both sides of every street, fronts (and doors) to it, at staggered
-// setbacks and gaps. Houses are axis-aligned, so along a bending lane they stand at odd angles to it, as old villages
-// do. Fills ctx.streets ({ pts, half } paved polylines; a single point is a round patch of the square); returns the
+// setbacks and gaps. A classic town's houses are axis-aligned, so along a bending lane they stand at odd angles to it,
+// as old villages do; a seeded level's turn to face it (ctx.placeTurned). Fills ctx.streets ({ pts, half } paved polylines; a single point is a round patch of the square); returns the
 // town ({ flag, x, z, r, lamps, streets }). Own stream.
-export function buildTown(ctx, f) {
-  const { seed, roads, heightAt, contourRoute, MAP_SIZE, PLAY_BOUND, ROAD_HALF, rgKey, roadGrid, roadDist, overlaps, placeHouse, pavedDist, streets } = ctx;
-  const tr = mulberry32((seed ^ 0x3c6ef372 ^ 0x1f83d9ab) >>> 0), PI2 = Math.PI * 2;
+export function buildTown(ctx, f, salt = 0) {   // (salt: a second or third settlement's own stream; the first's is as it always was)
+  const { seed, roads, heightAt, contourRoute, MAP_SIZE, PLAY_BOUND, ROAD_HALF, rgKey, roadGrid, roadDist, overlaps, placeHouse, pavedDist, streets, townKind, placeTurned } = ctx;
+  // a seeded shape's kind (levels.js): a village has no square and a dozen houses or so; a large town more lanes and
+  // houses (its site is bigger too: placeTown); none - the town every map once had
+  const village = townKind === 'village', large = townKind === 'large';
+  const tr = mulberry32((seed ^ 0x3c6ef372 ^ 0x1f83d9ab ^ Math.imul(salt, 0x2545f491)) >>> 0), PI2 = Math.PI * 2, mine0 = streets.length;   // (its own streets: from mine0 on)
   const R = f.inner - 3, cx = f.x, cz = f.z;
   const town = { flag: f.id, x: cx, z: cz, r: R + 4 };
   const smooth = (pts) => {   // Chaikin corner cutting, twice: a hand-drawn bend through the control points
@@ -25,10 +28,12 @@ export function buildTown(ctx, f) {
     }
     return pts;
   };
-  // the square
-  const sq = 8.5 + tr() * 3;
-  streets.push({ pts: [[cx, cz]], half: sq });
-  for (let k = 0; k < 2; k++) { const a = tr() * PI2, o = sq * (0.45 + tr() * 0.3); streets.push({ pts: [[cx + Math.cos(a) * o, cz + Math.sin(a) * o]], half: sq * (0.5 + tr() * 0.25) }); }
+  // the square (a village has none: its lanes meet at the flag, the houses keep this far from it)
+  const sq = village ? 5 : 8.5 + tr() * 3;
+  if (!village) {
+    streets.push({ pts: [[cx, cz]], half: sq });
+    for (let k = 0; k < 2; k++) { const a = tr() * PI2, o = sq * (0.45 + tr() * 0.3); streets.push({ pts: [[cx + Math.cos(a) * o, cz + Math.sin(a) * o]], half: sq * (0.5 + tr() * 0.25) }); }
+  }
   // the roads through town: their stretch inside it, and the way each leaves (a spoke)
   const spokes = [], fronts = [];
   for (const r of roads) {
@@ -41,7 +46,7 @@ export function buildTown(ctx, f) {
   }
   // lanes out of the square, where no road already goes, bending as they go
   const angGap = (a, b) => { const d = Math.abs(((a - b) % PI2 + PI2) % PI2); return Math.min(d, PI2 - d); };
-  const nLanes = 2 + Math.floor(tr() * 2.6), lanes = [];
+  const nLanes = village ? 1 + Math.floor(tr() * 1.8) : large ? 3 + Math.floor(tr() * 2.4) : 2 + Math.floor(tr() * 2.6), lanes = [];
   for (let k = 0, tries = 0; k < nLanes && tries < 40; tries++) {
     const a0 = tr() * PI2;
     if (spokes.some((sp) => angGap(sp.a, a0) < 0.8)) continue;
@@ -101,7 +106,7 @@ export function buildTown(ctx, f) {
   spokes.sort((p, q) => p.a - q.a);
   const at = (pts, r) => pts.reduce((b, q) => (Math.abs(Math.hypot(q[0] - cx, q[1] - cz) - r) < Math.abs(Math.hypot(b[0] - cx, b[1] - cz) - r) ? q : b));
   let backs = 0;
-  for (let i = 0; i < spokes.length && backs < 2; i++) {
+  for (let i = 0; i < spokes.length && backs < (village ? 0 : large ? 3 : 2); i++) {
     const p = spokes[i], q = spokes[(i + 1) % spokes.length], gap = ((q.a - p.a) % PI2 + PI2) % PI2;
     if (spokes.length < 2 || gap < 1.0 || gap > 2.4 || tr() < 0.3) continue;
     const r0 = R * (0.55 + tr() * 0.15), A = at(p.pts, r0), B = at(q.pts, r0), am = p.a + gap / 2, rm = r0 * (1.05 + tr() * 0.15);
@@ -111,13 +116,15 @@ export function buildTown(ctx, f) {
     streets.push(lane); fronts.push(lane); backs++;
   }
   // the square's edge is a frontage too
-  const ring = [];
-  for (let k = 0; k <= 24; k++) ring.push([cx + Math.cos(k / 24 * PI2) * sq, cz + Math.sin(k / 24 * PI2) * sq]);
-  fronts.unshift({ pts: ring, half: 0, square: true });
+  if (!village) {
+    const ring = [];
+    for (let k = 0; k <= 24; k++) ring.push([cx + Math.cos(k / 24 * PI2) * sq, cz + Math.sin(k / 24 * PI2) * sq]);
+    fronts.unshift({ pts: ring, half: 0, square: true });
+  }
   const frontDist = (x, z) => Math.min(pavedDist(x, z), roadDist(x, z) - ROAD_HALF - 0.5);
   // houses along every street, both sides
   let built = 0;
-  const MAX = 40;
+  const MAX = village ? 10 + Math.floor(tr() * 7) : large ? 62 : 40, YARD = village ? 3 : large ? 22 : 14;
   for (const st of fronts) for (const side of st.square ? [-1] : [-1, 1]) {
     const P = st.pts, cum = [0];
     for (let i = 1; i < P.length; i++) cum.push(cum[i - 1] + Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]));
@@ -136,6 +143,35 @@ export function buildTown(ctx, f) {
       const [w, d] = facesX ? [depth, wAlong] : [wAlong, depth];
       // step back from the street until the whole house is clear of it, plus a setback of its own
       const sb = 0.4 + tr() * (near ? 0.6 : 1.4);
+      // a seeded town's house where the street runs at an angle: turned square to it (its door wall toward it), not
+      // left square to the map. (Off by less than 10 degrees from a quarter turn: built square, as always.)
+      const yaw = Math.round(Math.atan2(nx, nz) * 180 / Math.PI) * Math.PI / 180, quarter = Math.round(yaw / (Math.PI / 2)) * (Math.PI / 2);
+      if (placeTurned && !st.square && Math.abs(yaw - quarter) > 10 * Math.PI / 180) {
+        const c = Math.cos(yaw), sn = -Math.sin(yaw), wx = (x, z) => [c * x - sn * z, sn * x + c * z];   // local (door toward -z) to world offset
+        let hcx = px + nx * (st.half + sb + depth / 2), hcz = pz + nz * (st.half + sb + depth / 2), ok = false, pts = null;
+        for (let k = 0; k < 14; k++) {
+          pts = [[-wAlong / 2, -depth / 2], [wAlong / 2, -depth / 2], [-wAlong / 2, depth / 2], [wAlong / 2, depth / 2], [0, -depth / 2], [0, depth / 2], [-wAlong / 2, 0], [wAlong / 2, 0]]
+            .map(([x, z]) => { const [ox, oz] = wx(x, z); return [hcx + ox, hcz + oz]; });
+          const m = Math.min(...pts.map(([qx, qz]) => frontDist(qx, qz)));
+          if (m >= 0.45) { ok = m < 3.2; break; }
+          hcx += nx * 0.5; hcz += nz * 0.5;
+        }
+        const corners = pts.slice(0, 4), xs = corners.map((q) => q[0]), zs = corners.map((q) => q[1]);
+        const bx0 = Math.min(...xs), bx1 = Math.max(...xs), bz0 = Math.min(...zs), bz1 = Math.max(...zs);
+        hcx = Math.round(hcx * 4) / 4; hcz = Math.round(hcz * 4) / 4;
+        if (ok && corners.every(([x, z]) => Math.hypot(x - cx, z - cz) <= R && Math.abs(heightAt(x, z) - f.y) < 0.7) && Math.hypot(hcx - cx, hcz - cz) >= sq + depth / 2
+          && !overlaps(bx0, bz0, bx1, bz1, 0.5)) {
+          const cr = tr(), cond = kind === 'shop' ? (cr < 0.7 ? 0 : 1) : cr < 0.42 ? 0 : cr < 0.86 ? 1 : 2;
+          const storeys = kind === 'hall' ? 1 : Math.hypot(px - cx, pz - cz) < R * 0.7 && wAlong >= 10 && tr() < 0.6 ? 3 : tr() < (near ? 0.7 : 0.45) ? 2 : 1;
+          const plan = { doorWall: 0, cond, storeys };
+          if (kind === 'shop') plan.shop = true;
+          if (kind === 'hall') Object.assign(plan, { hall: true, noPartition: true, chimney: false, roof: 'gable' });
+          placeTurned(hcx, hcz, wAlong, depth, f.y, plan, yaw);
+          built++;
+          s += wAlong + 0.9 + tr() * 1.6;
+        } else s += 1;
+        continue;
+      }
       let hx = px + nx * (st.half + sb), hz = pz + nz * (st.half + sb), x0 = 0, z0 = 0, ok = false;
       for (let k = 0; k < 14; k++) {
         const fx = facesX ? (nx > 0 ? hx : hx - w) : hx - w / 2, fz = facesX ? hz - d / 2 : (nz > 0 ? hz : hz - d);
@@ -170,7 +206,7 @@ export function buildTown(ctx, f) {
     }
   }
   // and behind the fronts, in the yards: cottages, sheds and workshops, wherever there's room
-  for (let i = 0; i < 700 && built < MAX + 14; i++) {
+  for (let i = 0; i < 700 && built < MAX + YARD; i++) {
     const a = tr() * PI2, r = Math.sqrt(tr()) * (R + 1), hall = tr() < 0.3;
     let w = hall ? 10 + 2 * Math.floor(tr() * 2) : 6 + 2 * Math.floor(tr() * 2), d = hall ? 8 : 6 + 2 * Math.floor(tr() * 2);
     if (tr() < 0.5) [w, d] = [d, w];
@@ -189,7 +225,7 @@ export function buildTown(ctx, f) {
   }
   // street lamps along the lanes, on alternate sides
   town.lamps = [];
-  for (const st of streets) {
+  for (const st of streets.slice(mine0)) {
     if (st.pts.length < 2) continue;
     let run = 4 + tr() * 4, side = tr() < 0.5 ? 1 : -1;
     for (let i = 1; i < st.pts.length; i++) {
@@ -202,7 +238,7 @@ export function buildTown(ctx, f) {
   }
   town.streets = streets;
   // the streets keep trees, bushes, props and wire off them like the roads do
-  for (const st of streets) {
+  for (const st of streets.slice(mine0)) {
     const add = (x, z) => { const k = rgKey(x, z); (roadGrid.get(k) || roadGrid.set(k, []).get(k)).push([x, z]); };
     if (st.pts.length === 1) {
       const [x, z] = st.pts[0];
@@ -217,6 +253,8 @@ export function buildTown(ctx, f) {
 export function buildFarms(ctx) {
   const { seed, farms, farmR, farmsWanted, roads, heightAt, heights, N, CELL, HALF, MAP_RES, MAP_SIZE, PLAY_BOUND, ROAD_HALF, contourRoute, rgKey, roadGrid, roadDist,
     overlaps, rectNearRoad, rects, sites, buildings, placeHouse, plots, inPlot, chaikin, BARN_TINTS, town } = ctx;
+  const towns = ctx.settlements?.length ? ctx.settlements : town ? [town] : [];   // (every settlement: farms keep clear of them all)
+  const inTown = (x, z, m) => towns.some((t) => Math.hypot(x - t.x, z - t.z) < t.r + m);
 farms.forEach((fm, fi) => {
   const { x: cx, z: cz, y, flag } = fm, lim = flag ? 27 : 22, RING = 6.5;
   if (farms.slice(0, fi).filter((q) => !q.dropped).length >= farmsWanted) { fm.dropped = true; return; }   // the spare wasn't needed
@@ -225,7 +263,7 @@ farms.forEach((fm, fi) => {
     let tgt = null, td = 150;
     for (const r of roads) if (!r.infantry) for (const q of r.pts) {
       const d = Math.hypot(q[0] - cx, q[1] - cz);
-      if (d > fm.r + 6 && d < td && !(town && Math.hypot(q[0] - town.x, q[1] - town.z) < town.r)) { td = d; tgt = q; }
+      if (d > fm.r + 6 && d < td && !inTown(q[0], q[1], 0)) { td = d; tgt = q; }
     }
     if (tgt) {
       const W = Math.round(MAP_SIZE / 5) + 1, a = Math.atan2(tgt[1] - cz, tgt[0] - cx);
@@ -258,7 +296,7 @@ farms.forEach((fm, fi) => {
       const x = px + a * ux - b * uz, z = pz + a * uz + b * ux, h = heightAt(x, z);
       if (h < 0.6 || Math.abs(x) > PLAY_BOUND - 8 || Math.abs(z) > PLAY_BOUND - 8) return false;
       if (roadDist(x, z) < ROAD_HALF + 1.6 || inPlot(x, z, 4) || overlaps(x - 0.1, z - 0.1, x + 0.1, z + 0.1, 2)) return false;
-      if (town && Math.hypot(x - town.x, z - town.z) < town.r + 8) return false;
+      if (inTown(x, z, 8)) return false;
       for (const st of sites) { const own = Math.hypot(st.x - cx, st.z - cz) < 1, dd = Math.hypot(x - st.x, z - st.z); if (dd < (own ? st.inner + 1 : st.inner + 8)) return false; }   // on another site's levelled skirt is fine, not its middle
       lo = Math.min(lo, h); hi = Math.max(hi, h); n++;
       if (fbm(x * 0.011, z * 0.011, seed + 99, 3) > 0.5) wooded++;
@@ -338,7 +376,7 @@ farms.forEach((fm, fi) => {
         const corners = [[x0, z0], [x0 + w, z0], [x0, z0 + d], [x0 + w, z0 + d], [x0 + w / 2, z0 + d / 2]];
         const hs = corners.map(([x, z]) => heightAt(x, z));
         if (Math.max(...hs) - Math.min(...hs) > 3 || Math.min(...hs) < 0.7) continue;
-        if (corners.some(([x, z]) => Math.abs(x) > PLAY_BOUND - 10 || Math.abs(z) > PLAY_BOUND - 10 || inPlot(x, z, 3) || (town && Math.hypot(x - town.x, z - town.z) < town.r + 4))) continue;
+        if (corners.some(([x, z]) => Math.abs(x) > PLAY_BOUND - 10 || Math.abs(z) > PLAY_BOUND - 10 || inPlot(x, z, 3) || inTown(x, z, 4))) continue;
         if (corners.some(([x, z]) => sites.some((st) => Math.hypot(st.x - cx, st.z - cz) > 1 && Math.hypot(x - st.x, z - st.z) < st.inner + 2))) continue;
         if (flag && corners.some(([x, z]) => Math.hypot(x - cx, z - cz) < 14)) continue;   // clear of the capture centre
         if (overlaps(x0, z0, x0 + w, z0 + d, 2.5) || rectNearRoad(x0, z0, x0 + w, z0 + d, 1.5)) continue;

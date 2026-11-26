@@ -425,7 +425,7 @@ test('a map’s own road made editable: the same line and junctions, then its po
   const ctrl = move(mine.ctrl, k - 3);   // and after it, as any new road
   e = applyOp(base, e, { do: 'set', kind: 'road', uid: mine.uid, ctrl });
   assert.ok(runs(playable(e).roads.at(-1), ctrl[k - 3]), 'it runs through the moved point');
-  const alp = saveLevel('18', 'adopt-alpine'), A = openBase(alp.bytes), g = decodeMap(alp.bytes).roads.findIndex((o) => o.from === 'gorge');   // what stays as it is says why
+  const alp = saveLevel('1337@alpineWinter', 'adopt-alpine'), A = openBase(alp.bytes), g = decodeMap(alp.bytes).roads.findIndex((o) => o.from === 'gorge');   // what stays as it is says why   // (1337 keeps its classic land: a gorge with its tracks)
   assert.match(roadFit(A, g), /gorge/);
   assert.throws(() => applyOp(A, A.edits, { do: 'adopt', kind: 'road', uid: `base:${g}` }), /gorge/);
   assert.throws(() => applyOp(base, e, { do: 'adopt', kind: 'road', uid: `base:${i}` }), /no such road/);
@@ -766,7 +766,7 @@ test('landmarks: a map\'s oil / fort / radar may be a list; the game reads lists
 test('landmarks from the catalogue: a fort, an oil field, a radar station put down on any map, with their ground; moved in cells, saved, taken away', () => {
   // somewhere with room: tried round the map in 2.5 m cells until one fits (the model says why each doesn't)
   const putDown = (d, mark) => {
-    for (let r = 60; r < d.built.data.half - 40; r += 25) for (let a = 0; a < 2 * Math.PI; a += Math.PI / 6) {
+    for (let r = 60; r < d.built.data.half - 40; r += 12.5) for (let a = 0; a < 2 * Math.PI; a += Math.PI / 12) {
       try { d.edit({ do: 'add', kind: 'mark', mark, x: Math.round(Math.cos(a) * r), z: Math.round(Math.sin(a) * r) }); return true; } catch (e) { if (!(e instanceof Refused)) throw e; }
     }
     return false;
@@ -795,7 +795,7 @@ test('landmarks from the catalogue: a fort, an oil field, a radar station put do
   e.edit({ do: 'remove', kind: 'object', uid });
   assert.equal(e.built.data.fort, null, 'taken away');
   // on the desert: a second fort beside its own, and the other two
-  const s = new Doc(join(dir, 'marks')); s.open({ seed: 99 });
+  const s = new Doc(join(dir, 'marks')); s.open({ seed: 12 });   // (a desert seed with room for all three)
   assert.ok(putDown(s, 'fort'), 'room for a second fort');
   assert.ok(Array.isArray(s.built.data.fort) && s.built.data.fort.length === 2, 'two forts now');
   for (const mark of ['oil', 'radar']) assert.ok(putDown(s, mark), `room for a ${mark}`);

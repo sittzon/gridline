@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Game } from '../server/game.js';
 import { createMap } from '../shared/map.js';
+import { seededLevel, levelDefinition } from '../shared/levels.js';
 import { mulberry32 } from '../fieldkit/core/math.js';
 
 test('map generation is deterministic', () => {
@@ -196,9 +197,9 @@ test('buildings: varied condition, two storeys with walkable stairs, all blocks 
     const cost = supportCosts(m);
     for (const id of m.support.ids) assert.notEqual(cost[id], 255, `seed ${seed}: block ${id} unsupported in the intact map`);
     for (const b of m.buildings.filter((b) => b.storeys === 2).slice(0, 2)) {
-      const s0 = m.boxes[b.stairIds[0]], s1 = m.boxes[b.stairIds[1]];
-      const c0 = [(s0.min[0] + s0.max[0]) / 2, (s0.min[2] + s0.max[2]) / 2], c1 = [(s1.min[0] + s1.max[0]) / 2, (s1.min[2] + s1.max[2]) / 2];
-      const dx = Math.sign(c1[0] - c0[0]), dz = Math.sign(c1[1] - c0[1]);
+      const s0 = m.boxes[b.stairIds[0]], s1 = m.boxes[b.stairIds[1]], f = b.fr === undefined ? null : m.frames[b.fr];   // (a turned house: in its frame)
+      const mid = (bx) => { const lo = bx.lmin ?? bx.min, hi = bx.lmax ?? bx.max, x = (lo[0] + hi[0]) / 2, z = (lo[2] + hi[2]) / 2; return f ? [f.ox + f.c * x - f.s * z, f.oz + f.s * x + f.c * z] : [x, z]; };
+      const c0 = mid(s0), c1 = mid(s1), L = Math.hypot(c1[0] - c0[0], c1[1] - c0[1]), dx = (c1[0] - c0[0]) / L, dz = (c1[1] - c0[1]) / L;
       const s = createPlayerState(); s.alive = 1;
       s.x = c0[0] - dx * 0.75; s.z = c0[1] - dz * 0.75; s.y = b.y0 + 0.05;
       const yaw = Math.atan2(-dx, -dz);
@@ -1101,10 +1102,12 @@ test('three-storey houses: kept up, two flights one after the other take you to 
     for (const b of m.buildings.filter((q) => q.storeys === 3)) {
       assert.equal(b.cond, 0, 'always a kept-up house');
       assert.ok(b.stair2 && b.stairIds.length === 14 && b.rooms.some((r) => r.floor === 2), 'a second flight and a top floor');
-      const st = b.stair, ax = st.along === "x", vm = (st.vWall + st.vOpen) / 2, u = st.s0 - st.up * 0.45;
+      const st = b.stair, ax = st.along === "x", vm = (st.vWall + st.vOpen) / 2, u = st.s0 - st.up * 0.45, f = b.fr === undefined ? null : m.frames[b.fr];
       const s = createPlayerState(); s.alive = 1;
-      s.x = ax ? u : vm; s.z = ax ? vm : u; s.y = b.y0 + 0.05;
-      const yaw = ax ? Math.atan2(-st.up, 0) : Math.atan2(0, -st.up);
+      const lx = ax ? u : vm, lz = ax ? vm : u, ldx = ax ? st.up : 0, ldz = ax ? 0 : st.up;   // (a turned house: its stairs in its frame)
+      s.x = f ? f.ox + f.c * lx - f.s * lz : lx; s.z = f ? f.oz + f.s * lx + f.c * lz : lz; s.y = b.y0 + 0.05;
+      const wdx = f ? f.c * ldx - f.s * ldz : ldx, wdz = f ? f.s * ldx + f.c * ldz : ldz;
+      const yaw = Math.atan2(-wdx, -wdz);
       for (let i = 0; i < 60 * 8; i++) stepPlayer(s, { buttons: 0, weapon: 0, yaw, pitch: 0, mx: 0, mz: 1 }, m, 1 / 60);
       assert.ok(s.y > b.y0 + 6.5, `house ${b.id}: up both flights (${(s.y - b.y0).toFixed(2)} m above the ground floor)`);
       tried++;
@@ -1116,7 +1119,7 @@ test('three-storey houses: kept up, two flights one after the other take you to 
 test('map generation is unchanged by refactors: fingerprints of known maps', async () => {
   const { fingerprint } = await import('./fingerprint.js');
   // countryside maps as of the biome groundwork; refresh (node test/fingerprint.js) only for an intended change
-  const GOLDEN = { 1337: 'd68a611b', '42@countryside': 'd493d4', 7: '2374c0a7', '99@countryside': '41ff700f', 2024: '1e7c8b73' };   // (42 and 99 became other biomes' seeds; refreshed for bridges square to the water they cross)
+  const GOLDEN = { 1337: 'd68a611b', '42@countryside': '88ff0b46', 7: 'b5b517a', '99@countryside': '8e596d16', 2024: '88f74296' };   // (refreshed for seeded shapes: HQs, rivers, settlements and each biome's layout drawn per seed - 1337 kept classic)
   for (const [k, v] of Object.entries(GOLDEN)) assert.equal(fingerprint(/^\d+$/.test(k) ? Number(k) : k), v, `map ${k}`);
 });
 
@@ -1132,7 +1135,7 @@ test('biomes: every generated level has one from its seed (only built ones are p
 });
 
 test('alpine: the gorge bridges\' tracks are graded down from the rims (no track straight up a cliff)', () => {
-  const m = createMap(18);   // South Gate: a bridge over a slot gorge ~60 m deep, rims far above the valley
+  const m = createMap(seededLevel('18', 18, 'alpineWinter', 600, true));   // South Gate's land as it was (classic): a bridge over a slot gorge ~60 m deep, rims far above the valley
   const gorge = m.roads.filter((r) => r.from === 'gorge');
   assert.equal(gorge.reduce((s, r) => s + r.bridges.length, 0), 3, 'its three gorge bridges are kept');
   assert.ok(gorge.some((r) => r.bridges.some((b) => b.edge[0] > 45)), 'the high one among them');
@@ -1421,7 +1424,8 @@ test('archipelago: islands in open sea, flags and HQs on land, masts at home, ev
     assert.ok(edgeWet / edgeN > 0.6, `${lvl}: open sea toward the edge, no edge hills (${(edgeWet / edgeN).toFixed(2)})`);
     for (const q of m.hqs) assert.ok(m.heightAt(q.x, q.z) > 2, `${lvl}: HQ on land`);
     assert.ok(m.flags.length >= 4 && m.flags.length <= 6, `${lvl}: ${m.flags.length} flags`);
-    assert.ok(m.flags.some((f) => f.town), `${lvl}: a town`);
+    const towns = levelDefinition(String(lvl)).shape?.towns;   // (a seeded layout may have no settlement at all)
+    assert.equal(m.flags.some((f) => f.town), !towns || towns.length > 0, `${lvl}: a town where its layout has one`);
     for (const f of m.flags) for (let k = 0; k < 12; k++) assert.ok(m.heightAt(f.x + Math.cos(k * 0.52) * 14, f.z + Math.sin(k * 0.52) * 14) > 0.3, `${lvl}: flag ${f.name} on land`);
     for (const t of m.towers) assert.ok(Math.hypot(t.x - m.hqs[t.team].x, t.z - m.hqs[t.team].z) < 110, `${lvl}: team ${t.team}'s mast on its home island`);
     assert.ok(m.bridges.length >= 3, `${lvl}: bridges across the straits (${m.bridges.length})`);
@@ -1432,7 +1436,7 @@ test('archipelago: islands in open sea, flags and HQs on land, masts at home, ev
     for (const name of ['H1', ...m.flags.map((f) => f.name)]) assert.equal(find(name), find('H0'), `${lvl}: ${name} reached by road from H0`);
   }
   // swimming: wade out from a beach into deep water - he floats with his head clear, slowly, and can't fire
-  const m = createMap(42);
+  const m = createMap('1337@islands');   // (1337 keeps its classic land)
   let sx = null, sz = 0;
   for (let x = 0; x < 290 && sx === null; x += 2) if (m.heightAt(x, 60) < -6) sx = x;
   const s = createPlayerState(); s.alive = 1; s.x = sx; s.z = 60; s.y = -SWIM.depth;

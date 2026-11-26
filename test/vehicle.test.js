@@ -18,9 +18,9 @@ class FakeWS extends EventEmitter {
   terminate() { this.open = false; }
 }
 
-// a map whose tank drives out over open ground: ramming a house is mispredicted by the latency of its destruction
+// a map whose tank drives out over open ground (35; 2024 was, before seeded shapes): ramming a house is mispredicted by the latency of its destruction
 // (the client hears of each fallen block 100 ms late), which isn't what this measures
-test('tank driver prediction stays in lockstep with the server (100 ms latency)', () => lockstep(2024, VT.TANK, 60));
+test('tank driver prediction stays in lockstep with the server (100 ms latency)', () => lockstep(35, VT.TANK, 60));
 // the archipelago's patrol boat: afloat, planing, heeling and running aground, all predicted the same
 test('boat driver prediction stays in lockstep with the server (100 ms latency)', () => lockstep(42, VT.BOAT, 25));
 
