@@ -86,6 +86,10 @@ const SMALL_PX = 1.5;
 // sooner on the lighter presets, as vehicles do
 const PROP_LOD_PX = [250, 80];
 const INTERIOR_DIST = 30;   // furniture inside a whole house is drawn within this of the camera (or with the camera in that house)
+// The water plane's tiles (m): one drawn only where water can show. Drawn whole, the plane was rasterized under all
+// the land in view (half a street-level frame), every pixel depth-tested and thrown away (seen with the editor's
+// player camera)
+const WATER_TILE = 50;
 const LIGHT_CELL = 16;   // the light grid's cell (m): 8 a side, 128 m round the camera (24 m cost ~0.5 ms more in a town at night)
 export const DECAL_MAX = 512;   // bullet holes & scorch marks kept at once (oldest recycled)   // grass culling granularity (cells per tile side)
 
@@ -823,14 +827,17 @@ export class Renderer {
     // the near field's middle band (beyond GRASS_NEAR_FULL): 10 slightly wider strands per clump instead of 14
     this.grassNearMid = mkGrass(grassGeometry({ blades: 10, spread: 0.11, wMin: 0.008, wMax: 0.018, segs: 3, hMin: 0.45, hMax: 1.05, lean: [0.05, 0.3], seed: 11 }));
 
-    const W = 700, wv = [];
-    const S = 8, step = (2 * W) / S;
+    // the water: one plane at the waterline in WATER_TILE squares, row by row; only the tiles where water can show (the
+    // ground in them dips below the waterline, or they lie off the map: waterTiles) and in the view are drawn
+    const W = 700, wv = [], S = Math.ceil((2 * W) / WATER_TILE), step = (2 * W) / S, tiles = [];
     for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) {
       const x0 = -W + i * step, z0 = -W + j * step, x1 = x0 + step, z1 = z0 + step;
+      tiles.push({ x0, z0, x1, z1, wet: true });
       wv.push(x0, 0, z0, x0, 0, z1, x1, 0, z0, x1, 0, z0, x0, 0, z1, x1, 0, z1);
     }
-    this.water = { vao: mkVAO(), count: wv.length / 3 };
+    this.water = { vao: mkVAO(), count: wv.length / 3, tiles, r: step * Math.SQRT1_2, wetFor: null, idx: new Uint16Array(wv.length / 3), last: new Uint16Array(wv.length / 3), n: 0 };
     buf(new Float32Array(wv)); attr(0, 3, 12, 0);
+    this.water.ib = buf(this.water.idx.byteLength, gl.ELEMENT_ARRAY_BUFFER, gl.DYNAMIC_DRAW);   // (the tiles drawn: one draw, uploaded when they change)
     gl.bindVertexArray(null);
 
     // flag cloth: 44 x 22 grid of (u, v)
@@ -1097,8 +1104,27 @@ export class Renderer {
     flush();
   }
 
+  // Which water tiles can show water: those whose ground dips below the waterline anywhere (the terrain mesh runs
+  // straight between its samples, so its lowest point is its lowest sample) or that reach off the map, where no
+  // ground covers the plane. rect: the height cells changed (null: all)
+  waterTiles(rect) {
+    const T = this.water, H = this.map.heights, N = MAP_RES + 1, cell = MAP_SIZE / MAP_RES, half = MAP_SIZE / 2;
+    if (T.wetFor !== this.map) { T.wetFor = this.map; rect = null; }
+    const x0 = rect ? -half + rect[0] * cell : -Infinity, z0 = rect ? -half + rect[1] * cell : -Infinity;
+    const x1 = rect ? -half + rect[2] * cell : Infinity, z1 = rect ? -half + rect[3] * cell : Infinity;
+    for (const t of T.tiles) {
+      if (t.x1 < x0 - cell || t.x0 > x1 + cell || t.z1 < z0 - cell || t.z0 > z1 + cell) continue;
+      if (t.x0 < -half || t.z0 < -half || t.x1 > half || t.z1 > half) { t.wet = true; continue; }
+      const i0 = Math.max(0, Math.floor((t.x0 + half) / cell)), i1 = Math.min(MAP_RES, Math.ceil((t.x1 + half) / cell));
+      const j0 = Math.max(0, Math.floor((t.z0 + half) / cell)), j1 = Math.min(MAP_RES, Math.ceil((t.z1 + half) / cell));
+      let wet = false;
+      for (let j = j0; j <= j1 && !wet; j++) for (let i = i0; i <= i1; i++) if (H[j * N + i] < 0.05) { wet = true; break; }
+      t.wet = wet;
+    }
+  }
   updateTerrain(rect) {
     this.shadowStaticDirty = true;
+    if (this.water) this.waterTiles(rect);
     const gl = this.gl, N = MAP_RES + 1;
     const i0 = Math.max(0, (rect ? rect[0] : 0) - 1), j0 = Math.max(0, (rect ? rect[1] : 0) - 1);
     const i1 = Math.min(MAP_RES, (rect ? rect[2] : MAP_RES) + 1), j1 = Math.min(MAP_RES, (rect ? rect[3] : MAP_RES) + 1);
@@ -2607,7 +2633,20 @@ export class Renderer {
     this.updateIceHoles();   // (returns at once unless the holes changed)
     gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, this.iceTex);
     P.water.i('uHeight', 1).i('uIceHole', 2).f('uMapSize', MAP_SIZE).f('uHeightRes', MAP_RES).f('uSea', this.biomePal().sea);
-    gl.bindVertexArray(this.water.vao); if (!sk.water) gl.drawArrays(gl.TRIANGLES, 0, this.water.count);
+    gl.bindVertexArray(this.water.vao);
+    if (!sk.water) {   // the wet tiles in view, in one indexed draw
+      const T = this.water;
+      if (T.wetFor !== this.map) this.waterTiles(null);
+      let n = 0;   // (BF.bench 'waterTiles': the whole plane, as before)
+      for (let k = 0; k < T.tiles.length; k++) {
+        const t = T.tiles[k];
+        if (sk.waterTiles || (t.wet && this.sphereVisible((t.x0 + t.x1) / 2, 0, (t.z0 + t.z1) / 2, T.r))) for (let q = 0; q < 6; q++) T.idx[n++] = k * 6 + q;
+      }
+      let same = n === T.n;
+      for (let q = 0; same && q < n; q++) same = T.idx[q] === T.last[q];
+      if (!same) { gl.bufferSubData(gl.ELEMENT_ARRAY_BUFFER, 0, T.idx, 0, n); T.last.set(T.idx.subarray(0, n)); T.n = n; }
+      if (n) { gl.drawElements(gl.TRIANGLES, n, gl.UNSIGNED_SHORT, 0); this.stats.draws++; this.stats.tris += n / 3; }
+    }
 
     // window glass: see-through, premultiplied blend, no depth writes
     if (this.glassSet.count) {
