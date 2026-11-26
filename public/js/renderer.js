@@ -497,6 +497,7 @@ export class Renderer {
   // every program the driver was handed has compiled (Program.ready): the title holds its first frame until then
   // instead of freezing in it, so the menu stays live while a phone compiles
   programsReady() { return this._allReady ||= programsReady(this.programs); }
+  pendingPrograms() { return Object.keys(this.programs).filter((k) => this.programs[k] && !this.programs[k].ready()); }   // (the names still compiling, for telemetry)
 
   // pass marker: GPU timer + triangle/draw counts per pass (perf overlay)
   pmark(name) {
@@ -1239,8 +1240,16 @@ export class Renderer {
     if (!job) { this.uploadRoadTex(paintRoads(this.map, S), S); return; }
     this.roadPending = true;
     this.uploadRoadTex(null, S);   // (a texture to bind meanwhile: no roads)
+    // a worker that never answers (failed to load its modules, killed) mustn't keep the title waiting: painted here instead
+    const late = setTimeout(() => {
+      if (this.roadTexKey !== key || !this.roadPending) return;
+      console.warn('[renderer] road texture worker did not answer: painting it here');
+      this.uploadRoadTex(paintRoads(this.map, S), S);
+      this.roadPending = false;
+    }, 4000);
     job.then((v) => v, () => null).then((v) => {
-      if (this.roadTexKey !== key) return;   // (overtaken by another map)
+      clearTimeout(late);
+      if (this.roadTexKey !== key || !this.roadPending) return;   // (overtaken by another map, or painted here already)
       this.uploadRoadTex(v && v.length === S * S * 2 ? v : paintRoads(this.map, S), S);
       this.roadPending = false;
     });

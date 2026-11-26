@@ -395,6 +395,7 @@ const visEnv = () => (G.envOverride ? { ...G.env, ...G.envOverride } : G.env);
 // The road texture (roadtex.js) is painted in a worker as soon as a map file arrives, while the shaders compile, so
 // the renderer finds it done (or under way: Renderer.roadJob) instead of painting it on the main thread
 const roadJobs = new Map();   // map hash -> a promise of { S, v }
+const TITLE_HOLD_MAX = 6000;   // ms the title holds its frames for the shaders and roads at most (frame(): cold loads took up to ~6 s)
 let roadWorker;
 function startRoadJob(hash, bytes) {
   if (!hash || !bytes || roadJobs.has(hash) || typeof Worker === 'undefined') return;
@@ -2782,7 +2783,22 @@ function frameBody(now) {
   // the title waits for the shaders without freezing: a frame that used a program still compiling would block the page
   // (menu, typing, the contours) until the driver finished it; until then nothing is drawn but the menu. So with the
   // road texture still in its worker: the land without roads isn't shown first
-  if (!G.inGame && (!renderer.programsReady() || renderer.roadPending)) { input.endFrame(); return; }
+  // The wait has a limit, though: on a cold load (no driver shader cache) some drivers never report a program done
+  // (ANGLE on Direct3D 11, Safari - telemetry had title screens black for good, while Deploy, which doesn't wait,
+  // drew at once), so past TITLE_HOLD_MAX it draws anyway, freezing for whatever is left to compile rather than show
+  // nothing for ever; each held frame flushes, for a driver that only gets on with queued work then
+  if (!G.inGame && (!renderer.programsReady() || renderer.roadPending)) {
+    const now = performance.now();
+    G.titleHold ||= now;
+    if (now - G.titleHold < TITLE_HOLD_MAX) { renderer.gl.flush(); input.endFrame(); return; }
+    if (!G.titleHoldGaveUp) {
+      G.titleHoldGaveUp = true;
+      const waiting = renderer.pendingPrograms();
+      boot('title stopped waiting');
+      console.warn(`[startup] drawing the title without waiting any longer: ${waiting.join(', ') || 'no programs'} not reported compiled${renderer.roadPending ? ', roads still painting' : ''}`);
+      telemetry?.event('titleHold', { ms: Math.round(now - G.titleHold), waiting, roads: !!renderer.roadPending });
+    }
+  } else G.titleHold = 0;
   if (!G.shadersReady) { G.shadersReady = true; boot('shaders ready'); }
   if (!G.firstFrame && !G.firstProf) {   // the first frame drawn, stage by stage (the boot telemetry's firstFrame): what it costs a phone
     prof.acc.clear(); prof.max.clear(); prof.on = true; prof.t = performance.now(); renderer.prof = prof.acc; G.firstProf = 1;
@@ -4637,7 +4653,7 @@ addEventListener('keydown', (e) => {
   e.preventDefault();
   $('#play').click();
 });
-addEventListener('keydown', (e) => {   // the lobby: Enter joins the match picked, Esc goes back to the title
+addEventListener('keydown', (e) => {   // the lobby: Enter joins the match picked (or, the create form open, makes the match), Esc goes back to the title
   if (G.inGame || !lobby.isOpen || e.repeat) return;
   const t = e.target, typing = t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement || t instanceof HTMLButtonElement || t?.closest?.('summary, a');
   if (e.key === 'Escape') { e.preventDefault(); closeLobby(); return; }

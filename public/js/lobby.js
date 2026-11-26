@@ -27,17 +27,18 @@ export class LobbyScreen {
     this.rows = [];
     this.picked = new Set();   // maps chosen for a new match (keys)
     $('#lobbyBack').addEventListener('click', () => this.h.back());
-    $('#lobbyJoin').addEventListener('click', () => this.joinSelected());
+    $('#lobbyJoin').addEventListener('click', () => (this.creating ? this.create() : this.joinSelected()));   // (the form open: it makes the match)
     $('#joinCodeBtn').addEventListener('click', () => this.joinCode());
     $('#joinCode').addEventListener('input', (e) => { e.target.value = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4); });
     $('#joinCode').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); this.joinCode(); } });
     $('#cmMaps').addEventListener('change', () => this.renderMapPicker());
     $('#cmAddSeed').addEventListener('click', () => this.addSeed());
     $('#cmSeed').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); this.addSeed(); } });
-    $('#cmCreate').addEventListener('click', () => this.create());
+    $('#createBox').addEventListener('toggle', () => { this.message(''); this.render(); });
   }
 
   get isOpen() { return !this.el.hidden; }
+  get creating() { return $('#createBox').open; }   // the create form is open: the panel's button is CREATE & DEPLOY, not JOIN
   open() {
     this.el.hidden = false;
     this.message('');
@@ -87,8 +88,11 @@ export class LobbyScreen {
     const sel = rows.find((m) => m.id === this.selected);
     $('#lobbySheet').textContent = sel?.level !== undefined ? `SHEET ${label(sel.level)} · ${hhmm(sel.time)}` : '';
     const btn = $('#lobbyJoin');
-    btn.disabled = !sel || (sel.humans >= sel.maxPlayers);
-    btn.innerHTML = sel && sel.humans >= sel.maxPlayers ? 'FULL' : 'JOIN <kbd>Enter</kbd>';
+    if (this.creating) { btn.disabled = false; btn.innerHTML = 'CREATE &amp; DEPLOY <kbd>Enter</kbd>'; }
+    else {
+      btn.disabled = !sel || (sel.humans >= sel.maxPlayers);
+      btn.innerHTML = sel && sel.humans >= sel.maxPlayers ? 'FULL' : 'JOIN <kbd>Enter</kbd>';
+    }
     if (this.levels.length && !$('#cmMapList').dataset.ready) this.renderMapPicker();
   }
 

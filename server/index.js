@@ -31,7 +31,13 @@ const TRUST_PROXY = env.TRUST_PROXY === '1';
 const TLS = env.TLS_CERT || env.TLS_KEY ? { cert: env.TLS_CERT, key: env.TLS_KEY } : null;
 const HTTPS_PORT = Number(env.HTTPS_PORT || 8443);
 
-const log = (...a) => console.log(new Date().toISOString(), ...a);
+// local time with its UTC offset (toISOString is always UTC): 2026-11-26T14:05:09.123+01:00
+const p2 = (n) => String(n).padStart(2, '0');
+const stamp = (d = new Date()) => {
+  const o = -d.getTimezoneOffset(), ao = Math.abs(o);
+  return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}T${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}.${String(d.getMilliseconds()).padStart(3, '0')}${o < 0 ? '-' : '+'}${p2(Math.floor(ao / 60))}:${p2(ao % 60)}`;
+};
+const log = (...a) => console.log(stamp(), ...a);
 // The default rotation, a different land each round: East Glen (countryside: seed 1337 by hand, levels.js), 18 South
 // Gate (alpine winter), 42 Quiet Bend (archipelago), 99 Copper Pines (desert), 20 Bitter Saddle (alpine summer).
 const DEFAULT_ROTATION = ['east-glen', 18, 42, 99, 20];

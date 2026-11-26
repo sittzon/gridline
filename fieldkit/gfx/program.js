@@ -100,6 +100,7 @@ export function earlyReady() { return !early || programsReady(early.programs); }
 // resolves once earlyReady(), checked every few ms (timers, not frames: a page may be hidden), or after maxMs anyway
 export function whenEarlyReady(maxMs = 4000) {
   const t0 = performance.now();
-  return new Promise((done) => { const poll = () => (earlyReady() || performance.now() - t0 > maxMs ? done() : setTimeout(poll, 8)); poll(); });
+  // (a flush each poll: a driver may only get on with queued work, and report it, after one)
+  return new Promise((done) => { const poll = () => (earlyReady() || performance.now() - t0 > maxMs ? done() : (early?.gl.flush(), setTimeout(poll, 8))); poll(); });
 }
 export function takeEarly(canvas) { const e = early?.canvas === canvas ? early : null; early = null; return e; }
