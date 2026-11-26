@@ -368,7 +368,7 @@ export class Game {
     const to = team === null ? 1 - p.team : team & 1;
     if (to === p.team) return { name: p.name, team: to, moved: false };
     this.movePlayer(p, to);
-    this.log(`[admin] moved ${p.name} to team ${to}`);
+    this.log(`[admin] moved ${p.name} to ${TEAM_NAMES[to].toLowerCase()}`);
     this.chat(-1, `${p.name} was moved to ${TEAM_NAMES[to]}`);
     this.balanceBots();
     return { name: p.name, team: to, moved: true };
@@ -413,7 +413,7 @@ export class Game {
       p = this.addPlayer(name, randomBytes(12).toString('base64url'));
       if (!p) { this.sendKick(ws, 'Server is full'); return null; }
       this.balanceBots();
-      this.log(`[net] ${name} joined as #${p.id} team ${p.team} (${ip})`);
+      this.log(`[net] ${name} joined as #${p.id} ${TEAM_NAMES[p.team].toLowerCase()} (${ip})`);
       this.chat(-1, `${name} joined ${p.team === 0 ? 'NORTH' : 'SOUTH'}`);
       p.fresh = true;
     }
@@ -1305,7 +1305,7 @@ export class Game {
       t.landTick = this.tick + Math.round(TOWER.fall * TICK_RATE);
       t.by = this.blastOwner ?? -1;
       this.evAll().u8(E.TOPPLE).u8(ti).u8(dir).u8(0);
-      this.log(`[game] mast ${ti} (team ${t.team}) toppling (dir ${dir})`);
+      this.log(`[game] mast ${ti} (${TEAM_NAMES[t.team]?.toLowerCase() ?? "no team"}) toppling (dir ${dir})`);
       // the mast's team loses tickets, the other side gains some (never above the starting count) and whoever
       // brought it down scores
       if (this.phase === 0) {
@@ -1610,7 +1610,7 @@ export class Game {
     if (this.roundsToWin && ++this.series[this.winner] >= this.roundsToWin) this.matchWinner = this.winner;   // (a round the admin calls doesn't count: endRound)
     this.evAll().u8(E.ROUND).u8(1).i8(this.winner);
     if (this.matchWinner < 0) { this.startVote(); this.prepareNext(); }
-    this.log(`[game] round over, winner team ${this.winner}`);
+    this.log(`[game] round over, winner ${TEAM_NAMES[this.winner].toLowerCase()}`);
   }
 
   // While the round-end card is up: build the next map in a worker (a round change then only decodes it) so its
