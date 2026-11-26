@@ -2038,7 +2038,7 @@ export class Renderer {
 
   // fill foliage instance buffers; mode 'main' (frustum+distance, near/far LOD) or 'shadow' (LOD mesh around shadow centre)
   cullFoliage(mode, cx, cz, R) {
-    const gl = this.gl, cam = this.camPos;
+    const gl = this.gl, cam = this.cullPos || this.camPos;   // (cullPos: the eye culled from, which the editor's player camera parts from the one drawn from)
     const lodDist = this.q.lodDist;
     for (const f of this.foliage) {
       const [near, far] = f.meshes;
@@ -2141,11 +2141,26 @@ export class Renderer {
     // far: 1500 m, or past the whole battlefield from the overview (a narrow portrait screen puts that camera far higher
     // to fit the map across it: a 600 m level from ~1.9 km up lost everything but its hilltops beyond 1500)
     const far = ov > 0 ? Math.max(1500, cam.pos[1] + MAP_SIZE * 1.5) : 1500;
-    mat4.perspective(this.proj, cam.fov, aspect, 0.06 + ov * 25, far);
+    mat4.perspective(this.proj, cam.fov, f.drawCam ? cam.aspect || aspect : aspect, 0.06 + ov * 25, far);
     mat4.multiply(this.viewProj, this.proj, this.view);
     mat4.invert(this.invViewProj, this.viewProj);
     this.extractPlanes(this.viewProj);
+    (this.cullPos ||= new Float32Array(3)).set(cam.pos);
     this.cullStatic();
+    // f.drawCam (the level editor's player camera): everything above and after - the frustum, the static and foliage
+    // cull, LOD and draw distances, the shadow camera, the light grid, the grass - is chosen from f.cam (a player's eye,
+    // with cam.aspect the player's screen), and the frame is drawn from drawCam, so what that player wouldn't draw shows
+    // as missing. Shading (uCamPos: fog, specular) and billboards follow the camera drawn from.
+    const dc = f.drawCam;
+    if (dc) {
+      (this.cullVP ||= mat4.create()).set(this.viewProj);
+      const dp = Math.cos(dc.pitch), df = [-Math.sin(dc.yaw) * dp, Math.sin(dc.pitch), -Math.cos(dc.yaw) * dp];
+      mat4.lookAt(this.view, dc.pos, [dc.pos[0] + df[0], dc.pos[1] + df[1], dc.pos[2] + df[2]], [0, 1, 0]);
+      mat4.perspective(this.proj, dc.fov, aspect, 0.06, 1500);
+      mat4.multiply(this.viewProj, this.proj, this.view);
+      mat4.invert(this.invViewProj, this.viewProj);
+      this.camPos.set(dc.pos);
+    }
     const cr = (this.camRight ||= new Float32Array(3)), cu = (this.camUp ||= new Float32Array(3));
     cr[0] = this.view[0]; cr[1] = this.view[4]; cr[2] = this.view[8]; cu[0] = this.view[1]; cu[1] = this.view[5]; cu[2] = this.view[9];
 

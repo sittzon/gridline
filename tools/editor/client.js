@@ -281,6 +281,28 @@ const eyeIn = el('select', { id: 'ed-eye', title: 'the eye the sight lines are s
 for (const [v, t] of [[1.6, 'Seen standing'], [1.0, 'Seen crouched'], [0.35, 'Seen lying down']]) el('option', { value: v, textContent: t }, eyeIn);
 el('p', { className: 'hint', textContent: 'Sight lines (on until Esc or clicked again): click where the eye is; pink is seen from it (a soldier’s chest, within 250 m, past the ground and what’s built; trees and grass don’t count), dark is hidden.' }, placeBox);
 const distOut = el('div', { id: 'ed-dists', className: 'info' }, placeBox);
+// the player camera: a player's eye somewhere on the map, and what the game draws for it (View.player, the renderer's
+// f.drawCam): seen from this view with everything culled and chosen as for that eye, or through its eyes
+el('div', { className: 'rule' }, placeBox);
+el('h3', { textContent: 'Player camera' }, placeBox);
+const camRow = row(placeBox);
+button('Place', () => startSurvey('camera'), camRow, 'ed-cam');
+button('From this view', camHere, camRow, 'ed-cam-here');
+const camModeIn = el('select', { id: 'ed-cam-mode', title: 'what the player camera shows (V: through its eyes and back)', onchange() { this.blur(); setCamMode(this.value || null); } }, camRow);
+for (const [v, t] of [['', 'Off'], ['cull', 'What it draws, from here'], ['look', 'Through its eyes']]) el('option', { value: v, textContent: t }, camModeIn);
+const camRow2 = row(placeBox);
+const camEyeIn = el('select', { id: 'ed-cam-eye', title: 'how high the eye is placed over the ground', onchange() { this.blur(); camEye(); } }, camRow2);
+for (const [v, t] of [[1.62, 'Standing'], [1.1, 'Crouched'], [0.38, 'Lying down'], ['', 'As placed']]) el('option', { value: v, textContent: t }, camEyeIn);
+const camAspectIn = el('select', { id: 'ed-cam-aspect', title: 'the player’s screen: the frustum culled with', onchange() { this.blur(); camSet({ aspect: Number(this.value) || null }); } }, camRow2);
+for (const [v, t] of [['', 'This window'], [16 / 9, '16:9'], [21 / 9, '21:9'], [19.5 / 9, 'Phone 19.5:9'], [4 / 3, 'Tablet 4:3']]) el('option', { value: v, textContent: t }, camAspectIn);
+const camFovIn = el('input', { id: 'ed-cam-fov', type: 'number', min: 50, max: 110, step: 1, value: Number(localStorage.getItem('bf.fov') || 78), title: 'field of view (the game’s setting, degrees up and down)', onchange() { camSet({ fov: Number(this.value) * PI / 180 }); } });
+el('label', { className: 'num' }, camRow2, [camFovIn, el('span', { textContent: '° fov' })]);
+const camPitchIn = el('input', { id: 'ed-cam-pitch', type: 'number', min: -85, max: 85, step: 1, value: 0, title: 'looking up (+) or down (-), degrees', onchange() { camSet({ pitch: Number(this.value) * PI / 180 }); } });
+el('label', { className: 'num' }, camRow2, [camPitchIn, el('span', { textContent: '° up' })]);
+const camRow3 = row(placeBox);
+button('Copy for the game', camCopy, camRow3, 'ed-cam-copy');
+el('p', { className: 'hint', textContent: 'Place: press where the eye stands and drag the way it looks. What it draws: the frustum, culling, detail levels, draw distances, shadows, lights, grass and furniture are the game’s for that eye (the player’s quality as set now); what it wouldn’t draw is missing from this view. Through its eyes (V): its view, moved with this view’s keys. Copy gives BF.camOverride for the game’s console (BF.bench, BF.report).' }, placeBox);
+const camOut = el('div', { id: 'ed-cam-info', className: 'info' }, placeBox);
 // balance, by parameters (never the layout): how long a wrecked vehicle takes to come back, following the score
 // (levels.js respawn), and bots playing it
 el('div', { className: 'rule' }, placeBox);
@@ -437,6 +459,8 @@ function refresh() {
   undoBtn.disabled = !S.canUndo; redoBtn.disabled = !S.canRedo; showHistory();
   document.getElementById('ed-measure')?.classList.toggle('on', survey?.kind === 'measure');
   document.getElementById('ed-sight')?.classList.toggle('on', survey?.kind === 'sight');
+  document.getElementById('ed-cam')?.classList.toggle('on', survey?.kind === 'camera');
+  camModeIn.value = view?.player?.mode ?? '';
   showDistances(); showRespawn();
   stopBtn.disabled = !S.playing;
   playLink.hidden = !S.playing;
@@ -465,7 +489,7 @@ function toolOn() {
     return { tab: 'battle', name: `Put down: ${placing.kind === 'flag' ? 'flag' : `${TYPE.get(placing.type)?.name.toLowerCase()} for ${TEAMS[team]}`}` };
   }
   if (drawing) return { tab: 'roads', name: `Draw a ${drawing.street ? 'street' : drawing.path ? 'bot path' : 'road'}` };
-  if (survey) return { tab: 'battle', name: survey.kind === 'measure' ? 'Measure' : 'Sight lines' };
+  if (survey) return { tab: 'battle', name: survey.kind === 'measure' ? 'Measure' : survey.kind === 'camera' ? 'Place the player camera' : 'Sight lines' };
   return null;
 }
 function fillPicked() {
@@ -616,7 +640,66 @@ function startSurvey(kind) {
   cancel(); picked = null;
   if (again) return;
   survey = { kind, pts: [], at: null };
-  say(kind === 'measure' ? 'Click the ground for each point; Backspace takes one off, Esc ends' : 'Click where the eye is (again to move it); Esc ends', false); refresh();
+  if (kind === 'camera' && view.player?.mode === 'look') setCamMode('cull');   // (placed from outside)
+  say(kind === 'measure' ? 'Click the ground for each point; Backspace takes one off, Esc ends' : kind === 'camera' ? 'Press where the eye stands and drag the way it looks (again to move it); Esc ends' : 'Click where the eye is (again to move it); Esc ends', false); refresh();
+}
+// ---------------- the player camera ----------------
+const camFov = () => (Number(camFovIn.value) || 78) * PI / 180;
+function camPut(P) {
+  view.player = P; view.hold();
+  camPitchIn.value = String(round(P.pitch * 180 / PI));
+  sessionStorage.setItem('gl.editor.cam', JSON.stringify({ ...P, mode: P.mode === 'look' ? 'cull' : P.mode }));
+  refresh();
+}
+function camPlace(at, to) {   // pressed at `at`, let go at `to` (the way it looks)
+  const P = view.player, dx = to[0] - at[0], dz = to[1] - at[1], eye = Number(camEyeIn.value) || 1.62;
+  const yaw = hypot(dx, dz) > 1 ? atan2(-dx, -dz) : P?.yaw ?? view.yaw;
+  camPut({ pos: [at[0], groundY(at[0], at[1]) + eye, at[1]], yaw, pitch: P?.pitch ?? 0, fov: camFov(), aspect: Number(camAspectIn.value) || null, mode: P?.mode || 'cull' });
+}
+function camHere() {
+  const P = view.player;
+  if (P?.mode === 'look') return say('That is the view you’re looking through', false);
+  camEyeIn.value = '';
+  camPut({ pos: view.pos.slice(), yaw: view.yaw, pitch: view.pitch, fov: camFov(), aspect: Number(camAspectIn.value) || null, mode: P?.mode || 'cull' });
+}
+function camEye() {   // the eye put at that height over the ground under it
+  const P = view.player, eye = Number(camEyeIn.value);
+  if (!P || !eye) return;
+  if (P.mode === 'look') { view.pos[1] = groundY(view.pos[0], view.pos[2]) + eye; view.hold(); } else camPut({ ...P, pos: [P.pos[0], groundY(P.pos[0], P.pos[2]) + eye, P.pos[2]] });
+}
+function camSet(more) {
+  const P = view.player;
+  if (!P) return;
+  Object.assign(P, more);
+  if (P.mode === 'look') { if (more.fov) view.fov = more.fov; if (more.pitch !== undefined) view.pitch = more.pitch; }
+  camPut(P);
+}
+function setCamMode(mode) {
+  if (!view.player) { camModeIn.value = ''; if (mode) say('Place the camera first (or From this view)', true); return; }
+  if (mode === 'look' && survey?.kind === 'camera') cancel();
+  view.setPlayerMode(mode); camPut(view.player);
+}
+function camCopy() {
+  const P = view.player;
+  if (!P) return say('Place the camera first', true);
+  const r3 = (v) => Math.round(v * 1000) / 1000, text = `BF.camOverride = ${JSON.stringify({ pos: P.pos.map(r3), yaw: r3(P.yaw), pitch: r3(P.pitch) })}`;
+  navigator.clipboard?.writeText(text).then(() => say('Copied: paste it into the game’s console'), () => say(text));
+}
+// what the frame drawn for it holds (the renderer's counts for the last frame: every pass, shadows included)
+let camInfoAt = 0;
+function camInfo() {
+  const r = window.BF.renderer, P = view.player, now = performance.now();
+  if (now - camInfoAt < 250) return;
+  camInfoAt = now;
+  if (!P) { camOut.textContent = ''; return; }
+  const h = P.pos[1] - groundY(P.pos[0], P.pos[2]), at = `${P.pos.map((v) => v.toFixed(1)).join(', ')} · ${h.toFixed(2)} m up · facing ${((((-P.yaw * 180) / PI) % 360 + 360) % 360).toFixed(0)}°`;
+  if (!P.mode) { camOut.textContent = at; return; }
+  let trees = 0;
+  for (const f of r.foliage || []) for (const m of f.meshes) trees += m.count || 0;
+  const tris = r.stats.tris >= 1e6 ? `${(r.stats.tris / 1e6).toFixed(2)} M` : `${Math.round(r.stats.tris / 1000)} k`;
+  camOut.replaceChildren(el('div', { textContent: at }),
+    el('div', { textContent: `${r.stats.draws} draws · ${tris} triangles (every pass) · ${r.staticBoxesView?.count ?? 0} static boxes · ${trees} trees and bushes · ${r.numLights} lights` }),
+    el('div', { textContent: `${r.w}×${r.h} · ${r.qualityName ?? ''}${r.relief ? ` · fx −${r.relief}` : ''}` }));
 }
 // what can be seen from a point: every grid point within SIGHT_R, at a soldier's chest (1 m up), past the ground and
 // what's built (not foliage or grass), from the eye chosen; worked out a few rows a frame, drawn by the terrain shader
@@ -988,6 +1071,30 @@ function draw() {
     }
   }
   if (drawing) { const pts = drawing.at ? [...drawing.ctrl, drawing.at] : drawing.ctrl; rings.push([line(pts), 'pick']); for (const [x, z] of drawing.ctrl) { const c = view.project(x, groundY(x, z) + 0.3, z); if (c) knobs.push([c, 'ctrl']); } }
+  const P = view.player;
+  if (survey?.kind === 'camera' && survey.down && survey.at) rings.push([line([survey.down, survey.at], 0.4), 'measure']);
+  if (P && P.mode !== 'look') {   // the eye, the way it looks and its frustum out to 60 m
+    const [e, ...q] = view.playerFrustum(60).map((p) => view.project(...p)), on = P.mode ? 'cam' : 'cam off';
+    let d = '';
+    for (let k = 0; k < 4; k++) { const a = q[k], b = q[(k + 1) % 4]; if (e && a) d += `M${e.x.toFixed(1)} ${e.y.toFixed(1)}L${a.x.toFixed(1)} ${a.y.toFixed(1)}`; if (a && b) d += `M${a.x.toFixed(1)} ${a.y.toFixed(1)}L${b.x.toFixed(1)} ${b.y.toFixed(1)}`; }
+    rings.push([d, on]);
+    if (e) knobs.push([e, 'eye']);
+  }
+  if (P?.mode === 'cull') {   // how far the game reaches from it: trees, the shadow map (round its middle, 35 m ahead), furniture in whole houses
+    const r = window.BF.renderer, [x, , z] = P.pos, fx = -sin(P.yaw), fz = -cos(P.yaw);
+    const reach = [[x, z, r.q?.treeDist ?? 0, 'trees'], [x, z, r.q?.bushDist ?? 0, 'bushes'], [x + fx * 35, z + fz * 35, 72, 'shadows'], [x, z, 30, 'furniture']];
+    for (const [cx, cz, R, what] of reach) {
+      if (!R) continue;
+      rings.push([ringPath(cx, cz, R, R > 100 ? 120 : 48), `reach ${what}`]);
+      const tx = cx + fx * R, tz = cz + fz * R, c = view.project(tx, groundY(tx, tz) + 1, tz);
+      if (c) texts.push([c, `${what} ${R} m`, 'reach']);
+    }
+  }
+  if (P?.mode === 'look' && P.aspect) {   // the player's screen, where it's narrower than this window (the frustum culled with)
+    const cs = { w: innerWidth, h: innerHeight }, w = cs.h * P.aspect;
+    if (w < cs.w - 2) { const x0 = (cs.w - w) / 2; rings.push([`M${x0} 0V${cs.h}M${x0 + w} 0V${cs.h}`, 'cam']); }
+  }
+  camInfo();
   labels = anchors();
   layer.rings.replaceChildren(...rings.map(([d, cls]) => svg('path', { d, class: cls })));
   layer.gizmo.replaceChildren(...lines.map(([a, b, cls]) => svg('line', { x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: cls })),
@@ -1136,6 +1243,7 @@ surface.addEventListener('pointerdown', (e) => {
     const at = view.ground(x, y);
     if (!at) return;
     if (survey.kind === 'measure') { survey.pts.push([at[0], at[2]]); return; }
+    if (survey.kind === 'camera') { survey.down = [at[0], at[2]]; survey.at = survey.down; return; }
     sightFrom([at[0], at[2]]); return;
   }
   const cg = picked?.kind === 'road' && gizmoAt(x, y);
@@ -1245,6 +1353,7 @@ surface.addEventListener('pointerup', (e) => {
     if (pinch) { if (!fingers.size) pinch = null; return; }   // (the rest of a two-finger gesture lifts: nothing more)
   }
   camDrag = null;
+  if (survey?.kind === 'camera' && survey.down) { const d = survey.down; survey.down = null; return camPlace(d, survey.at ?? d); }
   if (held) return holdUp();
   if (ramp) return rampUp();
   if (band) return bandUp();
@@ -1305,6 +1414,7 @@ addEventListener('keydown', (e) => {
   else if (e.code === 'KeyR') turn(e.shiftKey ? -1 : 1);
   else if (e.code === 'KeyF' && picked) view.frame(posOf(picked));
   else if (e.code === 'KeyH') goHome();
+  else if (e.code === 'KeyV') setCamMode(view.player?.mode === 'look' ? 'cull' : 'look');
   else if (e.code === 'Delete' || e.code === 'Backspace') remove();
   else if (e.code === 'Escape') { if (placing || drag || brush || drawing || survey || sight) cancel(); else { picked = null; group = []; say(''); refresh(); } }
   else if (picked && e.code.startsWith('Arrow')) {
@@ -1367,6 +1477,10 @@ function overlook() {
 // ---------------- start ----------------
 await until(() => window.BF?.map?.hash && window.BF.renderer);
 view = new View(window.BF);
+try {   // the player camera this tab had (a reload keeps it)
+  const c = JSON.parse(sessionStorage.getItem('gl.editor.cam') || 'null');
+  if (c?.pos?.length === 3) { view.player = c; camPitchIn.value = String(round(c.pitch * 180 / PI)); camFovIn.value = String(round(c.fov * 180 / PI)); camAspectIn.value = c.aspect ? String(c.aspect) : ''; camEyeIn.value = ''; }
+} catch { /* none */ }
 const [first, cat] = await Promise.all([call('state'), call('catalog')]);
 if (!first.ok) { title.textContent = 'NO KEY'; say(first.error, true, [['OK', null]]); }
 else {
@@ -1389,4 +1503,4 @@ setInterval(() => {
   gauge.title = window.BF.quality;
 }, 500);
 // for scripted checks
-window.ED = { view, get group() { return group; }, get brush() { return brush; }, get placing() { return placing; }, pick(p) { picked = p; refresh(); }, get state() { return S; }, get objects() { return objs; }, get picked() { return picked; }, get labels() { return labels; }, get gizmo() { return gizmo; }, get busy() { return queue; } };
+window.ED = { view, get group() { return group; }, get brush() { return brush; }, get placing() { return placing; }, pick(p) { picked = p; refresh(); }, get state() { return S; }, get objects() { return objs; }, get picked() { return picked; }, get labels() { return labels; }, get gizmo() { return gizmo; }, get busy() { return queue; }, camPlace, setCamMode };
