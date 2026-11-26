@@ -61,7 +61,7 @@ for (const b of batches) {
 }
 
 const summary = [...groups.values()].map((g) => {
-  const inGame = g.samples.filter(inPlay), play = inGame.length ? inGame : g.samples, cpu = new Map(), gpu = new Map(), quality = new Map(), refresh = new Map();
+  const inGame = g.samples.filter(inPlay), play = inGame.length ? inGame : g.samples, cpu = new Map(), gpu = new Map(), gpuF = new Map(), quality = new Map(), refresh = new Map();
   for (const s of play) {
     for (const [k, v] of Object.entries(s.msPerFrame || {})) (cpu.get(k) || cpu.set(k, []).get(k)).push(v);
     const passes = s.gpuPassMs ? Object.entries(s.gpuPassMs) : String(s.gpuTop || '').split(', ').flatMap((part) => {
@@ -69,6 +69,7 @@ const summary = [...groups.values()].map((g) => {
       return m ? [[m[1], Number(m[2])]] : [];
     });
     for (const [name, ms] of passes) (gpu.get(name) || gpu.set(name, []).get(name)).push(ms);
+    for (const [name, ms] of Object.entries(s.gpuPerFrame || {})) (gpuF.get(name) || gpuF.set(name, []).get(name)).push(ms);   // (newer samples: a pass's ms a frame)
     const q = `${s.size} ${s.preset ?? ''}${s.relief ? ` -${s.relief}` : ''}${s.terrainLite && s.relief < 5 ? ' lite terrain' : ''} C${s.cpuLevel ?? '?'} @${s.gov?.fps ?? '?'}`;
     quality.set(q, (quality.get(q) || 0) + 1);
     if (s.gov?.hz) { const h = `${Math.round(s.gov.hz)} Hz${s.gov.limit ? ` (limit ${Math.round(s.gov.limit)})` : ''}`; refresh.set(h, (refresh.get(h) || 0) + 1); }
@@ -82,7 +83,8 @@ const summary = [...groups.values()].map((g) => {
     frameP50: median(play.map((s) => s.frames?.p50).filter((v) => v != null)),
     frameP95: median(play.map((s) => s.frames?.p95).filter((v) => v != null)), frameP99: median(play.map((s) => s.frames?.p99).filter((v) => v != null)),
     hitchesPerMin: mins ? play.reduce((a, s) => a + (s.frames?.hitches || 0), 0) / mins : null,
-    cpuMs: median(play.map((s) => s.cpuMs)), cpuTop: top(cpu, 6), renderTop: topR(cpu, 6), gpuTop: top(gpu, 6),
+    cpuMs: median(play.map((s) => s.cpuMs)), cpuTop: top(cpu, 6), renderTop: topR(cpu, 6), gpuTop: top(gpu, 6), gpuFrameTop: top(gpuF, 6),
+    gpuFrameMs: median(play.map((s) => s.gpuFrameMs).filter((v) => v != null)),
     heapMB: median(play.map((s) => s.heapMB).filter((v) => v != null)), longTasksPerMin: mins ? play.reduce((a, s) => a + (s.longTasks || 0), 0) / mins : null,
     quality: [...quality].sort((a, b) => b[1] - a[1]).slice(0, 3), why: mode(play.map((s) => s.gov?.why).filter(Boolean)),
     refresh: [...refresh].sort((a, b) => b[1] - a[1]),   // the pacer's refresh estimate (gov.hz) over the windows
@@ -153,7 +155,8 @@ for (const d of summary) {
   console.log(`  fps ${r1(d.fps)} · frame p50 ${d.frameP50} ms, p95 ${d.frameP95}, p99 ${d.frameP99} · ${r1(d.hitchesPerMin)} hitches/min · CPU ${r1(d.cpuMs)} ms/frame${d.heapMB ? ` · heap ${d.heapMB} MB` : ''}${d.longTasksPerMin != null && d.longTasksPerMin > 0 ? ` · ${r1(d.longTasksPerMin)} long tasks/min` : ''}`);
   console.log(`  CPU stages   ${d.cpuTop.map(([k, v]) => `${k} ${r1(v)}`).join('  ')}`);
   if (d.renderTop.length) console.log(`  render CPU   ${d.renderTop.map(([k, v]) => `${k.slice(2)} ${r1(v)}`).join('  ')}`);
-  if (d.gpuTop.length) console.log(`  GPU passes   ${d.gpuTop.map(([k, v]) => `${k} ${r1(v)}`).join('  ')}`);
+  if (d.gpuFrameTop.length) console.log(`  GPU a frame  ${r1(d.gpuFrameMs)} ms: ${d.gpuFrameTop.map(([k, v]) => `${k} ${r1(v)}`).join('  ')}   (each pass's time per frame: one that runs now and then counts that often)`);
+  if (d.gpuTop.length) console.log(`  GPU passes   ${d.gpuTop.map(([k, v]) => `${k} ${r1(v)}`).join('  ')}   (when each runs)`);
   console.log(`  Auto chose   ${d.quality.map(([q, n]) => `${q} (${n})`).join(' · ')}${d.why ? ` · limited by ${d.why}` : ''}`);
   if (d.refresh.length) console.log(`  refresh      ${d.refresh.map(([h, n]) => `${h} (${n})`).join(' · ')}   (the pacer's estimate; more than one: it moved)`);
   if (d.work != null) console.log(`  frame work   the page's own ${r1(d.work)} ms a frame (p95 ${d.workP95}), started ${r1(d.late)} ms late; ${r1(d.oursPerMin)} of the ${r1(d.hitchesPerMin)} hitches/min are its own work over 50 ms - the rest of each frame is waiting on the browser and GPU`);
@@ -179,5 +182,6 @@ for (const d of summary) {
 const worst = slow.sort((a, b) => b.s.frames.p95 - a.s.frames.p95).slice(0, 10);
 if (worst.length) {
   console.log('Slowest windows in game (frame p95):');
-  for (const { name, level, s } of worst) console.log(`  ${s.frames.p95} ms p95, ${s.frames.fps ?? s.fps} fps · ${level ?? '?'} ${r1(s.hour)}h rain ${s.rain} · ${s.world?.soldiers} soldiers, ${s.world?.particles} particles, ${s.world?.lights} lights, ${s.world?.destroyed} destroyed${s.cpuProbe ? ` · probe ${s.cpuProbe} ms` : ''}${s.power ? ` · ${pw(s.power)}` : ''} · ${s.cpuTop} · ${name}`);
+  const where = (v) => (v ? ` · at ${v.x},${v.z}${v.flag ? ` (${v.flagDist} m from ${v.flag})` : ''}${v.indoor ? ' indoors' : ''}` : '');
+  for (const { name, level, s } of worst) console.log(`  ${s.frames.p95} ms p95, ${s.frames.fps ?? s.fps} fps · ${level ?? '?'} ${r1(s.hour)}h rain ${s.rain}${where(s.view)}${s.gpuFrameMs != null ? ` · GPU ${s.gpuFrameMs} ms a frame` : ''} · ${s.world?.soldiers} soldiers, ${s.world?.particles} particles, ${s.world?.lights} lights, ${s.world?.destroyed} destroyed${s.cpuProbe ? ` · probe ${s.cpuProbe} ms` : ''}${s.power ? ` · ${pw(s.power)}` : ''} · ${s.cpuTop} · ${name}`);
 }

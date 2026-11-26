@@ -311,17 +311,33 @@ export async function runLightTest({ G, renderer }, opts = {}) {
 // trustworthy on Windows, not on Macs, where ANGLE/Metal misreads it), the JS heap and what the world has gathered (particles, debris, decals,
 // destroyed blocks, soldiers, vehicles), with the round and the governor's state. For a slowdown that builds over
 // minutes: which of these grows with it. stop() copies the samples as JSON to the clipboard where the page may.
+// where the camera is (to go and stand there): position, heading, the nearest flag and how far, indoors or not
+function viewOf(G, renderer) {
+  const c = renderer.cam, map = renderer.map;
+  if (!c) return null;
+  let near = null, nd = Infinity;
+  for (const f of map?.flags || []) { const d = Math.hypot(f.x - c.pos[0], f.z - c.pos[2]); if (d < nd) { nd = d; near = f; } }
+  return { x: Math.round(c.pos[0]), y: Math.round(c.pos[1]), z: Math.round(c.pos[2]), yaw: r2(c.yaw), pitch: r2(c.pitch),
+    flag: near ? near.title || near.name : null, flagDist: near ? Math.round(nd) : null, indoor: !!G.indoor };
+}
 // one watch sample: `seconds` of BF.prof as played, with the GPU per pass (if the timer is on), heap, world and state
 // (also what telemetry.js sends)
 export async function watchSample({ G, renderer, gov, fx, profile, quality }, seconds = 3) {
+  renderer.gpu.take?.();   // (the per-frame sums start now)
   const p = await profile(seconds), cpu = Object.entries(p.msPerFrame);
-  const gpu = Object.entries(renderer.gpu.ms || {}).sort((a, b) => b[1] - a[1]);
+  const gpu = Object.entries(renderer.gpu.ms || {}).sort((a, b) => b[1] - a[1]), per = renderer.gpu.take?.();
+  const perFrame = per?.frames ? Object.entries(per.perFrame).sort((a, b) => b[1] - a[1]) : [];
   return {
     fps: r2(p.frames / seconds), inGame: !!G.inGame, alive: !!G.alive,
     round: G.round, tickets: [...G.tickets], hour: r2(G.env.time), rain: r2(G.env.rain),
     cpuMs: r2(cpu.reduce((a, [, v]) => a + v, 0)), cpuTop: cpu.slice(0, 5).map(([k, v]) => `${k} ${v}`).join(', '), cpuWorst: p.worstFrame,
     gpuMs: gpu.length ? r2(gpu.reduce((a, [, v]) => a + v, 0)) : null, gpuTop: gpu.slice(0, 6).map(([k, v]) => `${k} ${r2(v)}`).join(', '),
     ...(gpu.length ? { gpuPassMs: Object.fromEntries(gpu.map(([name, ms]) => [name, r2(ms)])) } : {}),
+    // gpuPassMs is a pass's cost when it runs, and gpuMs their sum, as if each ran every frame; gpuFrameMs and
+    // gpuPerFrame are what the passes cost a frame over the sample (gpuRan: the share of frames each ran in)
+    ...(perFrame.length ? { gpuFrameMs: r2(perFrame.reduce((a, [, v]) => a + v, 0)), gpuPerFrame: Object.fromEntries(perFrame.map(([k, v]) => [k, r2(v)])),
+      gpuRan: Object.fromEntries(perFrame.filter(([k]) => per.share[k] < 0.98).map(([k]) => [k, r2(per.share[k])])), gpuFrames: per.frames } : {}),
+    view: viewOf(G, renderer),
     heapMB: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1e6) : null,
     terrainLite: !!renderer.q.terrainLite,
     size: `${renderer.w}x${renderer.h}`, quality: quality(), gov: gov && { fps: r2(gov.fps), gpu: gov.g, cpu: gov.c, why: gov.why, hz: r2(1000 / gov.pacer.vsync), limit: gov.pacer.limit ? r2(1000 / gov.pacer.limit) : 0, fit: gov.pacer.fitted, iv: gov.pacer.window.map((d) => Math.round(d * 10) / 10) },   // (hz: the pacer's refresh estimate; limit: an outside limit's fps; fit: from the grid fit; iv: its last window's refresh intervals, in order)
