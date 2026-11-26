@@ -7,8 +7,23 @@ import { mulberry32 } from '../../fieldkit/core/math.js';
 import { levelDefinition } from '../../shared/levels.js';
 
 const TREES = ['Pine', 'Broadleaf', 'Birch', null, 'Palm', 'Acacia'];
-const PROPS = ['rock_a', 'rock_b', 'rock_c', 'log', 'stump', 'fern', 'barrel', 'hay', 'hedgehog', 'car_wreck', 'container', 'well'];
-const NAMES = { rock_a: 'Rock', rock_b: 'Boulder', rock_c: 'Rocks', car_wreck: 'Car wreck', hay: 'Hay bale' };
+// The signature props (build_signature in tools/blender/build_models.py): the generator never places them, so each
+// has its collider here (min / max from the prop's foot, as it stands unturned; one box a prop - the ruined arch's is
+// its whole pier, the water tower's its tank, the bench's its seat). None is destructible.
+const SIGNATURE = {
+  lighthouse: [[-2.05, -0.5, -2.05], [2.05, 18, 2.05], 'stone'], windmill: [[-2.7, -0.5, -2.7], [2.7, 10.2, 2.7], 'stone'],
+  chapel: [[-3.2, -0.5, -5], [3.2, 6.5, 5], 'stone'], water_tower: [[-2.65, 9, -2.65], [2.65, 13.8, 2.65], 'metal'],
+  ruined_arch: [[-3.3, -0.5, -0.8], [-1.9, 6.9, 0.8], 'stone'], summit_cross: [[-1.1, -0.3, -1.1], [1.1, 1.1, 1.1], 'stone'],
+  market_stall: [[-1.2, 0, -0.55], [1.2, 0.92, 0.55], 'wood'], hay_cart: [[-0.8, 0, -1.4], [0.8, 2.3, 1.4], 'wood'],
+  beach_hut: [[-1.4, -0.5, -1.9], [1.4, 3.4, 1.3], 'wood'], rowboat: [[-0.85, -0.3, -2], [0.85, 0.7, 2], 'wood'],
+  shrine: [[-0.12, 0, -0.12], [0.12, 2, 0.12], 'wood'], milestone: [[-0.22, -0.3, -0.12], [0.22, 0.9, 0.12], 'stone'],
+  bench: [[-0.9, 0, -0.25], [0.9, 0.5, 0.25], 'wood'], lobster_pots: [[-0.8, 0, -0.35], [1.1, 0.85, 0.4], 'wood'],
+  clay_jars: [[-0.75, 0, -0.85], [0.85, 1, 0.6], 'brick'], firewood: [[-1.1, 0, -0.5], [1.1, 1.55, 0.5], 'wood'],
+  trough: [[-0.95, -0.3, -0.4], [0.95, 0.8, 0.4], 'stone'],
+};
+const PROPS = ['rock_a', 'rock_b', 'rock_c', 'log', 'stump', 'fern', 'barrel', 'hay', 'hedgehog', 'car_wreck', 'container', 'well', ...Object.keys(SIGNATURE)];
+const NAMES = { rock_a: 'Rock', rock_b: 'Boulder', rock_c: 'Rocks', car_wreck: 'Car wreck', hay: 'Hay bale', ruined_arch: 'Ruined arch', summit_cross: 'Summit cross',
+  rowboat: 'Rowing boat', shrine: 'Wayside shrine', clay_jars: 'Clay jars', firewood: 'Firewood stack', trough: 'Stone trough' };
 // what can be painted: tree:<type>, bush, or a prop
 export const PAINTS = [...TREES.map((n, t) => n && { key: `tree:${t}`, name: n }).filter(Boolean), { key: 'bush', name: 'Bush' },
   ...PROPS.map((t) => ({ key: t, name: NAMES[t] ?? t[0].toUpperCase() + t.slice(1).replace(/_/g, ' ') }))];
@@ -17,6 +32,8 @@ const KEYS = new Set(PAINTS.map((p) => p.key));
 // a prop as the generator places one: its fields, and its collider relative to it
 let library = null;
 function propTemplate(t) {
+  const sig = SIGNATURE[t];
+  if (sig) return { fields: { yaw: 0, s: 1 }, box: { min: sig[0], max: sig[1], kind: KIND.PROP, hp: 0, destructible: false, prop: t, surface: sig[2], link: true } };
   if (!library) {
     library = new Map();
     for (const level of ['1337', '42@desert', '18', '42', '99', '20']) {
@@ -89,6 +106,7 @@ export function applyPaint(D, paint, { bury, roadDist, ground, standing }) {
 
   for (const s of paint) {
     if (s.kind === 'put') {   // (foliage and stones put down where something has since been moved give way to it)
+      if (Math.abs(s.x) > D.playBound - 2 || Math.abs(s.z) > D.playBound - 2) continue;   // (on the map, where its collider stays inside the map's limits)
       if (GIVES_WAY(s.what) && !clearOfBuilt(s.x, s.z, s.what.startsWith('tree:') ? 0.4 : 0.2)) continue;
       put(s.what, s.x, s.z, mulberry32(s.seed), s.turns ?? 0); continue;
     }

@@ -65,12 +65,35 @@ export const PROP_LOOK = {
   fence: { cols: [[0.36, 0.3, 0.22]], mat: 18 }, sign: { cols: [[0.34, 0.27, 0.18]], mat: 18 }, tpole: { cols: [[0.24, 0.18, 0.12]], mat: 18 },
   wire: { cols: [[0.22, 0.22, 0.22]], mat: 5 },
   rubble: { cols: [[0.55, 0.52, 0.47]], mat: 8 },
+  // the signature props (build_signature in build_models.py; put down in the level editor)
+  lighthouse: { cols: [[0.86, 0.85, 0.81]], mat: 0, with: [['lighthouse_band', [0.55, 0.12, 0.08], 26], ['lighthouse_metal', [0.12, 0.12, 0.13], 26], ['lighthouse_glass', [0.75, 0.68, 0.4], 10]] },
+  windmill: { cols: [[0.55, 0.52, 0.47], [0.62, 0.58, 0.5]], mat: 21, with: [['windmill_trim', [0.16, 0.14, 0.12], 18], ['windmill_cap', [0.3, 0.22, 0.14], 18], ['windmill_sails', [0.4, 0.31, 0.2], 18], ['windmill_canvas', [0.74, 0.7, 0.6], 4]] },
+  chapel: { cols: [[0.86, 0.84, 0.79]], mat: 0, with: [['chapel_stone', [0.52, 0.49, 0.44], 21], ['chapel_roof', [0.42, 0.2, 0.14], 1], ['chapel_dark', [0.1, 0.09, 0.08], 18], ['chapel_bell', [0.5, 0.38, 0.18], 5]] },
+  water_tower: { cols: [[0.4, 0.45, 0.43], [0.45, 0.33, 0.24]], mat: 26, wear: 0.65, with: [['water_tower_frame', [0.16, 0.16, 0.16], 26]] },
+  ruined_arch: { cols: [[0.62, 0.53, 0.4], [0.52, 0.5, 0.46]], mat: 17 },
+  summit_cross: { cols: [[0.3, 0.22, 0.14]], mat: 18, with: [['summit_cairn', [0.5, 0.48, 0.44], 17]] },
+  market_stall: { cols: [[0.42, 0.32, 0.2]], mat: 18, with: [['market_stall_awning', [0.62, 0.2, 0.12], 4], ['market_stall_goods', [0.5, 0.42, 0.2], 4]] },
+  hay_cart: { cols: [[0.4, 0.3, 0.19]], mat: 18, with: [['hay_cart_iron', [0.14, 0.14, 0.14], 5], ['hay_cart_hay', [0.6, 0.49, 0.25], 4]] },
+  beach_hut: { cols: [[0.26, 0.48, 0.58], [0.62, 0.22, 0.16], [0.82, 0.7, 0.3], [0.3, 0.5, 0.32]], mat: 18, with: [['beach_hut_roof', [0.4, 0.2, 0.14], 1], ['beach_hut_trim', [0.82, 0.8, 0.76], 18]] },
+  rowboat: { cols: [[0.22, 0.38, 0.46], [0.5, 0.18, 0.12], [0.75, 0.73, 0.68]], mat: 26, wear: 0.5, with: [['rowboat_wood', [0.42, 0.32, 0.2], 18]] },
+  shrine: { cols: [[0.3, 0.22, 0.14]], mat: 18, with: [['shrine_roof', [0.4, 0.2, 0.14], 1], ['shrine_icon', [0.55, 0.4, 0.16], 5]] },
+  milestone: { cols: [[0.55, 0.52, 0.47], [0.6, 0.55, 0.45]], mat: 17 },
+  bench: { cols: [[0.42, 0.31, 0.19]], mat: 18, with: [['bench_iron', [0.12, 0.13, 0.12], 26]] },
+  lobster_pots: { cols: [[0.4, 0.32, 0.22]], mat: 18, with: [['lobster_pots_net', [0.12, 0.15, 0.1], 4], ['lobster_pots_buoy', [0.8, 0.32, 0.08], 26]] },
+  clay_jars: { cols: [[0.6, 0.35, 0.22], [0.55, 0.4, 0.28]], mat: 8 },
+  firewood: { cols: [[0.45, 0.33, 0.21]], mat: 18, with: [['firewood_frame', [0.3, 0.22, 0.14], 18]] },
+  trough: { cols: [[0.52, 0.5, 0.46]], mat: 17, with: [['trough_water', [0.03, 0.045, 0.045], 20]] },
 };
 const ZERO24 = new Float32Array(24), ZERO12 = new Float32Array(12);
 // prop draw distances (m): small furniture inside houses fades first, landmarks last
 // props too small or flat to cast a shadow worth its triangles (ferns alone are ~600k)
-const NO_SHADOW = new Set(['fern', 'rug', 'rug_border', 'picture', 'picture_frame', 'books', 'well_water']);
-const PROP_DIST = { fern: 40, log: 160, stump: 110, table: 70, chair: 60, bed: 70, mattress: 70, shelf: 70, books: 55, stove: 70, stove_brass: 40, dresser: 70, dresser_ware: 45, wardrobe: 80, sofa: 70, armchair: 65, rug: 50, rug_border: 40, crate: 90, sacks: 70, workbench: 70, workbench_iron: 40, picture: 45, picture_frame: 50, sign: 140, fence: 160, barrel: 160, hay: 200, hedgehog: 180, tpole: 320, wire: 260, well: 200, well_wood: 200, well_water: 120, rubble: 220, car_wreck: 300, container: 320, rock_a: 260, rock_b: 260, rock_c: 260 };
+const NO_SHADOW = new Set(['fern', 'rug', 'rug_border', 'picture', 'picture_frame', 'books', 'well_water', 'trough_water', 'shrine_icon', 'chapel_dark']);
+const PROP_DIST = { fern: 40, log: 160, stump: 110, table: 70, chair: 60, bed: 70, mattress: 70, shelf: 70, books: 55, stove: 70, stove_brass: 40, dresser: 70, dresser_ware: 45, wardrobe: 80, sofa: 70, armchair: 65, rug: 50, rug_border: 40, crate: 90, sacks: 70, workbench: 70, workbench_iron: 40, picture: 45, picture_frame: 50, sign: 140, fence: 160, barrel: 160, hay: 200, hedgehog: 180, tpole: 320, wire: 260, well: 200, well_wood: 200, well_water: 120, rubble: 220, car_wreck: 300, container: 320, rock_a: 260, rock_b: 260, rock_c: 260,
+  lighthouse: 600, lighthouse_band: 600, lighthouse_metal: 400, lighthouse_glass: 400, windmill: 600, windmill_trim: 200, windmill_cap: 600, windmill_sails: 500, windmill_canvas: 500,
+  chapel: 500, chapel_stone: 400, chapel_roof: 500, chapel_dark: 200, chapel_bell: 200, water_tower: 500, water_tower_frame: 400, ruined_arch: 400,
+  summit_cross: 300, summit_cairn: 300, market_stall: 140, market_stall_awning: 160, market_stall_goods: 80, hay_cart: 200, hay_cart_iron: 140, hay_cart_hay: 200,
+  beach_hut: 260, beach_hut_roof: 260, beach_hut_trim: 200, rowboat: 200, rowboat_wood: 100, shrine: 120, shrine_roof: 120, shrine_icon: 60, milestone: 90,
+  bench: 90, bench_iron: 70, lobster_pots: 90, lobster_pots_net: 70, lobster_pots_buoy: 90, clay_jars: 110, firewood: 140, firewood_frame: 140, trough: 110, trough_water: 70 };
 // team kit colours for the skinned soldiers (base tones; the shader breaks the cloth into camo)
 const TEAM_KIT = [
   { cloth: new Float32Array([0.2, 0.23, 0.16]), gear: new Float32Array([0.17, 0.19, 0.13]), band: new Float32Array([0.18, 0.3, 0.45]) },
@@ -1645,6 +1668,8 @@ export class Renderer {
         const o = set.n * BOX_STRIDE; set.data.set(m, o);
         const k = 0.85 + h * 0.3;
         if (mat === 24) set.data[o + 11] = h;   // per-instance seed for the container's markings (vInfo)
+        else if (mat === 0) set.data[o + 11] = 1000 + p.y;   // plaster (the lighthouse, the chapel): a kept-up wall whose floor is the prop's foot (vInfo, as BOX_FS reads a building's)
+        else if (mat === 26) set.data[o + 11] = Math.min(1, (look.wear ?? 0.3) * (0.7 + h * 0.6));   // painted steel's wear (vInfo), a little different per prop
         set.data[o + 16] = col[0] * k; set.data[o + 17] = col[1] * k; set.data[o + 18] = col[2] * k; set.data[o + 19] = mat; set.n++;
       };
       write(p.t, look.cols[Math.floor(h * look.cols.length)], look.mat);

@@ -17,7 +17,10 @@ export const LIMITS = { boxes: 32767, vehicles: 254, flags: 6, pads: 12, plots: 
 const DENSE = { cellEntries: 300000, boxesInACell: 1200, roadPointsInACell: 600 };   // stock maxima: 19079, 113, 48
 const SURFACES = ['brick', 'bull', 'concrete', 'derrick', 'fort', 'fortdoor', 'fortgate', 'fortstep', 'metal', 'pale', 'pipe', 'post', 'pylon', 'station', 'stone', 'tank', 'wood'];
 const PROPS = ['armchair', 'barrel', 'bed', 'car_wreck', 'chair', 'container', 'crate', 'dresser', 'fence', 'fern', 'hay', 'hedgehog', 'log', 'picture', 'rock_a', 'rock_b', 'rock_c',
-  'rubble', 'rug', 'sacks', 'shelf', 'sign', 'sofa', 'stove', 'stump', 'table', 'tpole', 'wardrobe', 'well', 'wire', 'workbench'];
+  'rubble', 'rug', 'sacks', 'shelf', 'sign', 'sofa', 'stove', 'stump', 'table', 'tpole', 'wardrobe', 'well', 'wire', 'workbench',
+  // the signature props, put down in the level editor only (tools/editor/paint.js)
+  'beach_hut', 'bench', 'chapel', 'clay_jars', 'firewood', 'hay_cart', 'lighthouse', 'lobster_pots', 'market_stall', 'milestone', 'rowboat', 'ruined_arch',
+  'shrine', 'summit_cross', 'trough', 'water_tower', 'windmill'];
 export const TITLE = /^(?:[\p{L}\p{N}](?:[\p{L}\p{N} .-]{0,30}[\p{L}\p{N}.])?)?$/u;   // no markup, no control characters
 const ROAD_END = /^~?[A-Za-z0-9]{1,24}$/;
 

@@ -830,3 +830,36 @@ test('a map\'s own house copied: as it was built, doors and all; moved, turned, 
   assert.equal(e.built.data.buildings.length, n0.b);
   assert.throws(() => e.edit({ do: 'add', kind: 'house', copy: 'tree:0', x: 0, z: 0, deg: 0 }), Refused, 'only a house');
 });
+
+// ---- the signature props (build_signature in build_models.py): each put down in the editor makes a map the game
+// takes, with its collider, and every mesh the renderer draws it with is in the models file
+test('signature props: put down, checked, and drawn from meshes that exist', async () => {
+  const { PAINTS } = await import('../tools/editor/paint.js');
+  const src = readFileSync(new URL('../public/js/renderer.js', import.meta.url), 'utf8');   // (the renderer imports through the browser's paths)
+  const parts = (t) => [...(src.match(new RegExp(`^\\s+${t}: \\{.*$`, 'm'))?.[0] ?? '').matchAll(/\['(\w+)', \[/g)].map((m) => m[1]);
+  const sig = ['lighthouse', 'windmill', 'chapel', 'water_tower', 'ruined_arch', 'summit_cross', 'market_stall', 'hay_cart', 'beach_hut', 'rowboat', 'shrine',
+    'milestone', 'bench', 'lobster_pots', 'clay_jars', 'firewood', 'trough'];
+  const meshes = JSON.parse(readFileSync(new URL('../public/models/models.json', import.meta.url))), have = meshes.meshes ?? meshes;
+  for (const t of sig) {
+    assert.ok(PAINTS.some((p) => p.key === t), `${t} in the editor's paint list`);
+    assert.ok(new RegExp(`^\\s+${t}: \\{`, 'm').test(src), `${t}: its look in PROP_LOOK`);
+    for (const name of [t, ...parts(t)]) assert.ok(have[name], `${t}: mesh ${name}`);
+  }
+  const { bytes, key } = saveLevel('1337', 'probe'), base = openBase(bytes), B = decodeMap(bytes);
+  let edits = base.edits, D = null;
+  const spots = B.flags.flatMap((f) => [40, 55, 70].flatMap((r) => Array.from({ length: 12 }, (_, k) => [Math.round(f.x + Math.cos(k * 0.52) * r), Math.round(f.z + Math.sin(k * 0.52) * r)])));
+  let i = 0;
+  for (const t of sig) {
+    for (; i < spots.length; i++) {
+      const [x, z] = spots[i];
+      try { const e = applyOp(base, edits, { do: 'put', kind: 'paint', what: t, x, z, turns: i % 4 }); const C = compile(base, e); if (!C.props.some((p) => p.t === t)) continue; edits = e; D = C; i++; break; } catch (err) { if (!(err instanceof Refused)) throw err; }
+    }
+  }
+  for (const t of sig) {
+    const p = D.props.find((q) => q.t === t);
+    assert.ok(p, `${t} put down`);
+    assert.ok(p.boxId >= 0 && D.boxes[p.boxId].prop === t && D.boxes[p.boxId].propObj === p, `${t}: its collider`);
+  }
+  D.level = key;
+  assert.equal(checkMap(() => decodeMap(encodeMap(D)), key), null);
+});

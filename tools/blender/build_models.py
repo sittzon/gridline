@@ -269,13 +269,135 @@ LOD_PROPS = {'barrel', 'car_wreck', 'container', 'hedgehog', 'hay', 'well', 'wel
              'books', 'stove', 'dresser', 'dresser_ware', 'wardrobe', 'sofa', 'armchair', 'rug_border', 'workbench',
              'workbench_iron', 'picture_frame'}
 
-def lod_object(obs, ratio):
+def lod_ratio(name, k, tris):
+    """the decimation ratio of a mesh's level k (0: _l1, 1: _l2), or None when it has no levels"""
+    if not ((name.startswith(LOD_PREFIX) or name in LOD_PROPS) and name not in ('tank_link', 'heli_blade') and tris > 150): return None
+    return max(LOD_RATIO[k], 16.0 / max(1, tris))
+
+# A level is made piece by piece: the mesh welded, split into its loose pieces, and each decimated on its own, never
+# collapsed into its neighbours (decimating the whole mesh at once had torn a third of the 140 meshes with levels into
+# shards: wheels, tyres, containers, barrels, pipe fittings; and the far level casts every prop's and vehicle's shadow).
+# A piece too small to see at that level is left out; every decimated piece is checked against the original surface
+# both ways (LOD_TOL of the whole mesh's size), and if it strays the next ratio up is tried, then its convex hull
+# decimated the same way (a wheel, a flange), then the piece's box, then the piece as it is. A chunky mesh that lies
+# within that of its own convex hull (a container, a barrel, a tyre: their shaders and the near levels carry the detail)
+# is that hull, decimated, whole.
+LOD_DROP = (0.012, 0.035)   # a piece smaller than this share of the whole mesh's diagonal is left out of the level
+LOD_TOL = (0.02, 0.07)
+# decimated whole as before: a fern is spiky anyway, and the most numerous prop (~600k triangles a frame), where piece
+# by piece its far level came to 480 triangles against 68
+LOD_WHOLE = {'fern'}     # how far a decimated piece may stray from the original, as a share of the diagonal
+
+def _bvh_err(src, dst, cap=600):
+    """the farthest any (sampled) vertex or face centre of src lies from the surface of dst (face centres catch a face
+    spanning an opening: a hull over a window)"""
+    tree = BVHTree.FromBMesh(dst)
+    ps = [v.co.copy() for v in src.verts] + [f.calc_center_median() for f in src.faces]
+    if len(ps) > cap: ps = [ps[int(i * len(ps) / cap)] for i in range(cap)]
+    far = 0.0
+    for p in ps:
+        hit = tree.find_nearest(p)
+        far = max(far, (hit[0] - p).length if hit[0] is not None else 1e9)
+    return far
+
+def _decimate(bm, ratio):
+    ob = obj_from_bm(bm.copy(), 'lodp')
+    modifier(ob, 'DECIMATE', ratio=ratio, use_collapse_triangulate=True)
+    apply(ob)
+    out = bmesh.new(); out.from_mesh(ob.data)
+    bpy.data.objects.remove(ob)
+    return out
+
+def _box_of(bm):
+    lo = Vector((min(v.co.x for v in bm.verts), min(v.co.y for v in bm.verts), min(v.co.z for v in bm.verts)))
+    hi = Vector((max(v.co.x for v in bm.verts), max(v.co.y for v in bm.verts), max(v.co.z for v in bm.verts)))
+    out = bmesh.new(); bmesh.ops.create_cube(out, size=1.0)
+    for v in out.verts: v.co = Vector((lo.x + (v.co.x + 0.5) * (hi.x - lo.x), lo.y + (v.co.y + 0.5) * (hi.y - lo.y), lo.z + (v.co.z + 0.5) * (hi.z - lo.z)))
+    return out
+
+def _hull_lod(src, ratio, tol, most):
+    """src's convex hull decimated as far as it stays within tol of src, if src lies within tol of its hull and the
+    result has fewer than `most` triangles; else None"""
+    hull = bmesh.new(); hv = [hull.verts.new(v.co) for v in src.verts]
+    bmesh.ops.convex_hull(hull, input=hv)
+    bmesh.ops.delete(hull, geom=[v for v in hull.verts if not v.link_faces], context='VERTS')
+    bmesh.ops.triangulate(hull, faces=hull.faces)
+    best = None
+    if len(hull.faces) and _bvh_err(src, hull) <= tol:
+        r = max(ratio, 12.0 / max(1, len(hull.faces)))
+        while r < 1.0 and best is None:
+            d = _decimate(hull, r)
+            if len(d.faces) and _bvh_err(src, d) <= tol and _bvh_err(d, src) <= tol: best = d
+            else: d.free(); r *= 2
+        if best is None and _bvh_err(hull, src) <= tol: best = hull.copy()   # (a face of it may span an opening)
+    hull.free()
+    if best is not None and len(best.faces) >= most: best.free(); best = None
+    return best
+
+def lod_object(obs, ratio, k=1, name=''):
     bm = bmesh.new()
     for ob in obs: bm.from_mesh(ob.data)
     bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-4)
-    ob = obj_from_bm(bm, 'lod')
-    modifier(ob, 'DECIMATE', ratio=ratio, use_collapse_triangulate=True)
-    apply(ob)
+    if name in LOD_WHOLE:   # decimated whole, as all meshes were once
+        ob = obj_from_bm(bm, 'lod')
+        modifier(ob, 'DECIMATE', ratio=ratio, use_collapse_triangulate=True)
+        apply(ob)
+        return smooth(ob, 42)
+    bmesh.ops.triangulate(bm, faces=bm.faces)
+    bm.faces.index_update(); bm.verts.index_update()
+    lo = Vector((min(v.co.x for v in bm.verts), min(v.co.y for v in bm.verts), min(v.co.z for v in bm.verts)))
+    hi = Vector((max(v.co.x for v in bm.verts), max(v.co.y for v in bm.verts), max(v.co.z for v in bm.verts)))
+    diag = max((hi - lo).length, 1e-4); tol = LOD_TOL[k] * diag; drop = LOD_DROP[k] * diag
+    # the whole mesh near enough convex and chunky (a container, a barrel, a tyre): its hull. Not a thin one (a rifle's
+    # parts, a vehicle's glass or gear): its parts' hulls would be the same wedge, drawn over each other
+    chunky = min(hi - lo) >= 0.15 * diag
+    whole = _hull_lod(bm, ratio, tol, max(13, int(len(bm.faces) * ratio * 1.5))) if chunky else None
+    if whole is not None:
+        bm.free()
+        return smooth(obj_from_bm(whole, 'lod'), 42)
+    # the loose pieces (faces joined through shared vertices)
+    seen, pieces = set(), []
+    for f0 in bm.faces:
+        if f0.index in seen: continue
+        stack, faces = [f0], []
+        seen.add(f0.index)
+        while stack:
+            f = stack.pop(); faces.append(f)
+            for v in f.verts:
+                for g in v.link_faces:
+                    if g.index not in seen: seen.add(g.index); stack.append(g)
+        pieces.append(faces)
+    out = bmesh.new()
+    for faces in pieces:
+        piece = bmesh.new(); vmap = {}
+        for f in faces:
+            vs = [vmap.setdefault(v.index, piece.verts.new(v.co)) for v in f.verts]
+            try: piece.faces.new(vs)
+            except ValueError: pass
+        pl = Vector((min(v.co.x for v in piece.verts), min(v.co.y for v in piece.verts), min(v.co.z for v in piece.verts)))
+        ph = Vector((max(v.co.x for v in piece.verts), max(v.co.y for v in piece.verts), max(v.co.z for v in piece.verts)))
+        if (ph - pl).length < drop: piece.free(); continue
+        best, n = None, len(piece.faces)
+        if n > 12:
+            r = max(ratio, 12.0 / n)
+            while r < 0.75 and best is None:
+                d = _decimate(piece, r)
+                if len(d.faces) and _bvh_err(piece, d) <= tol and _bvh_err(d, piece) <= tol: best = d
+                else: d.free(); r *= 2
+            if best is None: best = _hull_lod(piece, ratio, tol, n)   # its convex hull, if the piece is near enough convex
+            if best is None:
+                bx = _box_of(piece)
+                if _bvh_err(piece, bx) <= tol and _bvh_err(bx, piece) <= tol: best = bx
+                else: bx.free()
+        if best is None: best = piece.copy()
+        tmp = obj_from_bm(best, 'lodq')     # (best freed by obj_from_bm)
+        out.from_mesh(tmp.data); bpy.data.objects.remove(tmp)
+        piece.free()
+    bm.free()
+    if not out.faces:   # (everything too small: the whole mesh's box)
+        out.free(); out = bmesh.new(); bmesh.ops.create_cube(out, size=1.0)
+        for v in out.verts: v.co = Vector((lo.x + (v.co.x + 0.5) * (hi.x - lo.x), lo.y + (v.co.y + 0.5) * (hi.y - lo.y), lo.z + (v.co.z + 0.5) * (hi.z - lo.z)))
+    ob = obj_from_bm(out, 'lod')
     return smooth(ob, 42)
 
 def export():
@@ -287,9 +409,14 @@ def export():
     for name, obs in MESHES.items():
         todo.append((name, obs))
         tris = sum(len(p.vertices) - 2 for o in obs for p in o.data.polygons)   # (triangles: counting polygons, mostly quads, left meshes of up to ~400 triangles - a tank's road wheels, barrels, the boat's console - without levels)
-        if (name.startswith(LOD_PREFIX) or name in LOD_PROPS) and name not in ('tank_link', 'heli_blade') and tris > 150:
-            for k, ratio in enumerate(LOD_RATIO):
-                todo.append((f'{name}_l{k + 1}', [lod_object(obs, max(ratio, 16.0 / max(1, tris)))]))
+        if name in SIG_LODS:   # the signature props' levels, built at lower detail (build_signature_levels)
+            if tris > 150:
+                for k, lobs in enumerate(SIG_LODS[name]):
+                    todo.append((f'{name}_l{k + 1}', lobs))
+                    if name in AO: AO[f'{name}_l{k + 1}'] = AO[name]
+        elif lod_ratio(name, 0, tris):
+            for k in range(len(LOD_RATIO)):
+                todo.append((f'{name}_l{k + 1}', [lod_object(obs, lod_ratio(name, k, tris), k, name)]))
                 if name in AO: AO[f'{name}_l{k + 1}'] = AO[name]
     for name, obs in todo:
         verts, idx = [], []
@@ -2614,6 +2741,289 @@ def build_boat():
         a = math.tau * k / 3; mo.append(box((math.cos(a) * 0.1, -0.86 + math.sin(a) * 0.1, 0.4), (0.06, 0.12, 0.02), 0.01, rot=rot_z(a)))
     part('boat_motor', *mo)
 
+# ---------------------------------------------------------------- signature props (the curated maps' own details)
+# Props of every size, a few for each biome's character but usable anywhere: lighthouse, windmill, chapel, water tower,
+# ruined arch (large); summit cross, market stall, hay cart, beach hut, rowing boat, wayside shrine (medium); milestone,
+# bench, lobster pots, clay jars, firewood stack, stone trough (small). Origin on the ground at the prop's middle, its
+# front toward -Z; whatever stands on the ground runs down into it (a slope, a crater). Each part in a material of its
+# own is a mesh of its own ('<prop>_<part>', named in PROP_LOOK's `with` in renderer.js). SIG_PREVIEW: each prop's
+# meshes and preview colours (--only signature --preview dir renders each prop on its own; --lods beside its levels).
+#
+# Their levels are built, not decimated: build_signature(q) at q = 0.5 and 0.25 makes the `_l1` and `_l2` meshes with
+# fewer sides to everything round, no bevels, and the small pieces dropped (glazing bars, rungs, spokes, quoins, plank
+# seams, sail bars) - decimating them tore the lighthouse's bands, the chapel and the trough into shards (SIG_LODS)
+SIG_PREVIEW = {}
+SIG_LODS = {}   # name -> [the _l1 objects, the _l2 objects]
+
+def lathe(profile, N=20, sharp=None, name='lathe', cap0=True, cap1=True):
+    """a turned shape round Y: profile [(r, y), ...] from the bottom up"""
+    return loft([ring((0, y, 0), r, r, 2.0, N, 'y') for r, y in profile], cap0, cap1, sharp=sharp, name=name)
+
+def build_signature_levels():
+    """every signature prop at full detail, then its two levels into SIG_LODS"""
+    global MESHES
+    build_signature(1.0)
+    full = MESHES
+    for q in (0.5, 0.25):
+        MESHES = {}
+        build_signature(q)
+        for name, obs in MESHES.items(): SIG_LODS.setdefault(name, []).append(obs)
+    MESHES = full
+
+def build_signature(q=1.0):
+    W, R, D_ = (0.92, 0.9, 0.86, 1), (0.6, 0.12, 0.08, 1), (0.16, 0.16, 0.17, 1)
+    STONE, TIMBER, WOOD, ROOF = (0.55, 0.52, 0.47, 1), (0.36, 0.26, 0.16, 1), (0.48, 0.36, 0.22, 1), (0.42, 0.2, 0.14, 1)
+    full, mid = q >= 1, q >= 0.5                                                   # the full mesh; full or middle level
+    n_ = lambda n, lo=6: max(lo, int(round(n * q)))                                # sides round a round thing at this level
+    def B(c, s, bevel=0.0, *a, **k): return box(c, s, bevel if full else 0.0, *a, **k)
+    def C(p0, p1, r0, r1=None, N=16, *a, **k): return cyl(p0, p1, r0, r1, n_(N, 4 if N < 8 else 6), *a, **k)
+    def L(profile, N=20, **k): return lathe(profile, n_(N, 8), **k)
+    def T(c, R_, r, N=28, n=8): return torus(c, R_, r, n_(N, 8), max(4, n_(n, 4)))
+    def S(c, r, seg=16, rings=10): return uvsphere(c, r, n_(seg, 6), max(3, n_(rings, 3)))
+    face = lambda a, r, y, s: B((math.sin(a) * r, y, -math.cos(a) * r), s, rot=rot_y(-a))   # a piece on a round wall, facing out at angle a (0 = -Z)
+
+    # -- lighthouse: a tapered white tower with two red bands, a railed gallery, a glazed lantern under a domed cap (~18 m)
+    tower = L([(2.2, -1.2), (2.15, 0.0), (1.95, 4.0), (1.7, 9.0), (1.45, 13.6), (1.5, 13.6), (1.5, 13.9)], 28, name='lh')
+    bands = [L([(1.99, 4.4), (1.9, 5.9)], 28), L([(1.72, 9.2), (1.63, 10.7)], 28)]
+    gal = [C((0, 13.9, 0), (0, 14.15, 0), 2.1, None, 28, 30)]                                           # gallery floor
+    for k in range(16 if mid else 0):
+        a = math.tau * k / 16
+        gal.append(C((math.cos(a) * 2.0, 14.15, math.sin(a) * 2.0), (math.cos(a) * 2.0, 15.1, math.sin(a) * 2.0), 0.03, None, 6))
+    gal.append(at(T((0, 0, 0), 2.0, 0.035, 32, 6), Matrix.Translation((0, 15.1, 0)) @ Matrix.Rotation(math.pi / 2, 4, 'X')))
+    gal.append(C((0, 14.15, 0), (0, 14.4, 0), 1.15, None, 20, 30))                                      # lantern base
+    gal.append(L([(1.2, 16.6), (1.25, 16.7), (0.9, 17.3), (0.35, 17.75), (0.1, 17.9)], 20, name='lhcap'))
+    if mid: gal.append(S((0, 18.0, 0), (0.16, 0.16, 0.16), 10, 6))
+    for k in range(8 if mid else 0): gal.append(face(math.tau * (k + 0.5) / 8, 1.02, 15.5, (0.06, 2.2, 0.06)))   # glazing bars
+    gal.append(B((0, 1.1, -2.12), (1.0, 2.2, 0.14), 0.02))                                               # door
+    if mid: gal += [face(0.0, 1.8, 6.8, (0.45, 0.7, 0.14)), face(math.pi, 1.55, 11.6, (0.45, 0.7, 0.14))]   # windows
+    part('lighthouse', tower); part('lighthouse_band', *bands); part('lighthouse_metal', *gal)
+    part('lighthouse_glass', C((0, 14.4, 0), (0, 16.6, 0), 1.0, None, 16, 30))
+    AO['lighthouse'] = (1.2, 0.5)
+    SIG_PREVIEW['lighthouse'] = [('lighthouse', W), ('lighthouse_band', R), ('lighthouse_metal', D_), ('lighthouse_glass', (0.75, 0.7, 0.4, 1))]
+
+    # -- windmill: an octagonal battered stone tower mill, a boat-shaped timber cap, four lattice sails (~20 m)
+    tw = loft([ring((0, y, 0), r, r, 2.0, 8, 'y', phase=math.pi / 8) for r, y in ((3.3, -1.2), (3.3, 0.0), (2.55, 10.2))], True, True, sharp=30, name='mill')
+    if full: displace_noise(tw, 0.015, 5.0, 41)
+    wtrim = [B((0, 1.1, -3.12), (1.1, 2.2, 0.3), 0.02, rot=rot_x(0.07))]                                # door
+    for y, a in ((4.5, math.pi / 4), (7.5, -math.pi / 2), (5.8, math.pi)):
+        wtrim.append(face(a, (3.3 - 0.0735 * y) * 0.93, y, (0.55, 0.8, 0.2)))                          # windows
+    cap = [loft([ring((0, y, z0), a, b, 2.4, n_(20, 8), 'y') for y, a, b, z0 in ((10.1, 2.7, 3.1, 0.15), (10.9, 2.65, 3.05, 0.15), (12.0, 1.7, 2.4, 0.3), (12.7, 0.4, 1.2, 0.3))], True, True, sharp=40, name='cap')]
+    cap.append(C((0, 11.4, -2.4), (0, 11.4, -3.6), 0.32, 0.26, 12))                                    # windshaft
+    cap.append(C((0, 9.95, 0), (0, 10.15, 0), 2.85, None, 16, 30))                                      # curb
+    sails, canvas = [C((0, 11.4, -3.6), (0, 11.4, -3.9), 0.42, None, 12)], []                           # hub
+    for k in range(4):
+        M = Matrix.Translation((0, 11.4, -3.75)) @ Matrix.Rotation(math.tau * k / 4 + 0.35, 4, 'Z')
+        sails.append(at(B((0, 4.3, 0), (0.22, 8.6, 0.18)), M))                                          # stock
+        for side in (-1, 1): sails.append(at(B((side * 0.85, 4.9, 0.05), (0.07, 6.6, 0.08)), M))       # frame edges
+        nb = 11 if full else 6 if mid else 0
+        for j in range(nb): sails.append(at(B((0, 1.8 + j * 6.0 / max(1, nb - 1), 0.05), (1.75, 0.06, 0.06)), M))   # bars
+        canvas.append(at(B((0.42, 4.9, 0.1), (0.8, 6.4, 0.02)), M))                                     # half of each sail under canvas
+    part('windmill', tw); part('windmill_trim', *wtrim); part('windmill_cap', *cap); part('windmill_sails', *sails); part('windmill_canvas', *canvas)
+    AO['windmill'] = (1.2, 0.5)
+    SIG_PREVIEW['windmill'] = [('windmill', STONE), ('windmill_trim', D_), ('windmill_cap', TIMBER), ('windmill_sails', WOOD), ('windmill_canvas', (0.82, 0.78, 0.68, 1))]
+
+    # -- chapel: a whitewashed nave under a pitched roof on a stone plinth, quoins and buttresses, a round window, and
+    # a bell gable over the door with its bell (6.6 x 10 m, ~10 m to the bell gable's top)
+    wl = B((0, 2.25, 0), (6.0, 5.5, 9.6), 0.03)
+    gab = [plate([(-3.0, 4.9), (3.0, 4.9), (0.0, 8.0)], 'z', z - 0.15, z + 0.15) for z in (-4.65, 4.65)]
+    belg = [B((sx * 0.78, 8.4, -4.75), (0.64, 2.4, 0.4), 0.01) for sx in (-1, 1)]                      # the bell gable: two piers ...
+    belg.append(plate([(-1.1, 9.6), (1.1, 9.6), (0.0, 10.4)], 'z', -4.95, -4.55))                        # ... under a pointed cap
+    belg.append(B((0, 9.5, -4.75), (2.2, 0.2, 0.4)))
+    stone = [B((0, -0.3, 0), (6.4, 1.2, 10.0), 0.03)]                                                     # plinth
+    for sx in (-1, 1):
+        for sz in (-1, 1):
+            for k in range(6 if mid else 0): stone.append(B((sx * 2.98, 0.6 + k * 0.8, sz * 4.78), (0.18, 0.36, 0.3) if k % 2 else (0.3, 0.36, 0.18), 0.01))   # quoins
+        stone.append(B((sx * 3.15, 1.6, 0), (0.45, 3.2, 1.0), 0.02))                                    # buttresses
+    stone.append(B((0, 1.3, -4.86), (1.6, 2.7, 0.14), 0.02))                                             # door surround
+    if mid: stone.append(at(T((0, 0, 0), 0.62, 0.09, 24, 6), Matrix.Translation((0, 6.0, -4.82))))     # round window's rim
+    ang = math.atan2(3.1, 3.0)
+    roof = [B((sx * 1.55, 6.57, 0), (4.5, 0.2, 10.3), 0.02, rot=rot_z(-sx * ang)) for sx in (-1, 1)]
+    dark = [B((0, 1.2, -4.95), (1.2, 2.4, 0.08)), C((0, 6.0, -4.9), (0, 6.0, -4.84), 0.55, None, 20)]   # door, window
+    bronze = [at(L([(0.04, 8.1), (0.32, 8.15), (0.26, 8.4), (0.2, 8.75), (0.12, 8.9), (0.03, 8.92)], 14, name='bell'), Matrix.Translation((0, 0, -4.75)))]
+    bronze.append(B((0, 9.0, -4.75), (0.92, 0.08, 0.08)))                                                # its beam
+    part('chapel', wl, *gab, *belg); part('chapel_stone', *stone); part('chapel_roof', *roof); part('chapel_dark', *dark); part('chapel_bell', *bronze)
+    AO['chapel'] = (1.0, 0.5)
+    SIG_PREVIEW['chapel'] = [('chapel', W), ('chapel_stone', STONE), ('chapel_roof', ROOF), ('chapel_dark', D_), ('chapel_bell', (0.55, 0.42, 0.2, 1))]
+
+    # -- water tower: a ringed steel tank under a conical roof on four splayed legs, braced, with a ladder (~14 m)
+    tank = [L([(0.3, 9.0), (2.5, 9.0), (2.6, 9.3), (2.6, 12.6), (2.7, 12.7), (1.2, 13.6), (0.15, 13.8)], 28, name='tank')]
+    for y in ((9.9, 10.9, 11.9) if mid else ()): tank.append(L([(2.64, y - 0.04), (2.64, y + 0.04)], 28))   # rings
+    frame = []
+    legs = [(sx * 2.0, sz * 2.0) for sx in (-1, 1) for sz in (-1, 1)]
+    kk = lambda y: 1.35 - 0.35 * (y + 1) / 10                                                            # a leg's splay at height y
+    for x, z in legs:
+        frame.append(C((x * 1.35, -1.0, z * 1.35), (x, 9.0, z), 0.13, None, 10))
+        frame.append(B((x * kk(0.15), 0.15, z * kk(0.15)), (0.7, 0.5, 0.7), 0.02))                      # footings
+    for y0, y1 in ((0.6, 4.7), (4.7, 8.8)):
+        for (ax, az), (bx, bz) in zip(legs, [legs[1], legs[3], legs[0], legs[2]]):
+            frame.append(C((ax * kk(y0), y0, az * kk(y0)), (bx * kk(y1), y1, bz * kk(y1)), 0.04, None, 6))   # diagonals
+            frame.append(C((ax * kk(y1), y1, az * kk(y1)), (bx * kk(y1), y1, bz * kk(y1)), 0.05, None, 6))   # rings
+    if mid:   # the ladder (its rungs only at full detail; the far level has none)
+        for sx in (-1, 1): frame.append(C((sx * 0.22, -0.3, -2.95), (sx * 0.22, 13.0, -2.66), 0.025, None, 6))
+        for k in range(40 if full else 0): frame.append(C((-0.22, 0.3 + k * 0.32, -2.94 + k * 0.007), (0.22, 0.3 + k * 0.32, -2.94 + k * 0.007), 0.018, None, 5))
+    part('water_tower', *tank); part('water_tower_frame', *frame)
+    AO['water_tower'] = (1.0, 0.5)
+    SIG_PREVIEW['water_tower'] = [('water_tower', (0.45, 0.5, 0.48, 1)), ('water_tower_frame', D_)]
+
+    # -- ruined arch: two piers of rough blocks and what's left of the arch springing from them, one side broken (~7 m)
+    # (the far level: each pier one block, the arch stones fewer)
+    rnd = random.Random(73); blocks = []
+    for side, top in ((-1, 4.3), (1, 3.3)):
+        y = -1.0
+        if not mid: blocks.append(B((side * 2.6, (y + top + 0.6) / 2, 0), (1.35, top + 0.6 - y, 1.55))); continue
+        while y < top:
+            h = 0.5 + rnd.random() * 0.25
+            blocks.append(B((side * 2.6 + (rnd.random() - 0.5) * 0.08, y + h / 2, (rnd.random() - 0.5) * 0.08), (1.4 - rnd.random() * 0.15, h - 0.03, 1.6 - rnd.random() * 0.15), 0.06, rot=rot_y((rnd.random() - 0.5) * 0.06)))
+            y += h
+    for k in range(0, 9, 1 if mid else 2):                                                               # the arch stones left on the whole side
+        a = math.pi - k * math.pi / 14
+        blocks.append(B((math.cos(a) * 2.3, 4.4 + math.sin(a) * 2.3, 0), (0.5 if mid else 0.95, 0.8, 1.5), 0.05, rot=rot_z(a - math.pi / 2)))
+    for x, y in ((-2.9, 4.75), (-2.95, 5.35), (-2.75, 5.95), (-2.2, 6.55)):                             # the spandrel over the whole pier
+        blocks.append(B((x, y, (rnd.random() - 0.5) * 0.08), (0.9 - (y - 4.75) * 0.15, 0.57, 1.5), 0.06, rot=rot_y((rnd.random() - 0.5) * 0.06)))
+    rnd = random.Random(74)
+    for k in range(5 if mid else 2):                                                                     # fallen ones at its foot
+        blocks.append(B((0.6 + rnd.random() * 2.5, 0.15, -1.6 - rnd.random() * 1.6), (0.7, 0.5, 0.6), 0.06, rot=rot_y(rnd.random() * 3) @ rot_x(0.3 * rnd.random())))
+    part('ruined_arch', *blocks)
+    AO['ruined_arch'] = (0.8, 0.6)
+    SIG_PREVIEW['ruined_arch'] = [('ruined_arch', (0.66, 0.55, 0.4, 1))]
+
+    # -- summit cross: a cairn of stones with a timber cross set in it (~5 m; the far level's cairn is one mound)
+    rnd = random.Random(17); cairn = []
+    if mid:
+        for k in range(26):
+            lvl = k // 8; a = rnd.random() * math.tau; d = (1.1 - lvl * 0.32) * (0.4 + rnd.random() * 0.6)
+            if not full and k % 2: continue
+            bm = bmesh.new(); bmesh.ops.create_icosphere(bm, subdivisions=1, radius=(0.32 - lvl * 0.04) * (1.0 if full else 1.25))
+            ob = obj_from_bm(bm, 'stone'); ob.data.transform(Matrix.Translation((math.cos(a) * d, -0.2 + lvl * 0.42, math.sin(a) * d)) @ Matrix.Diagonal((1.3, 0.8, 1.0, 1)))
+            cairn.append(smooth(ob, 50))
+    else: cairn.append(L([(1.25, -0.4), (1.1, 0.3), (0.6, 0.9), (0.15, 1.15)], 10, name='cairn'))
+    cross = [B((0, 2.4, 0), (0.22, 5.2, 0.18), 0.02), B((0, 3.9, 0), (1.9, 0.2, 0.17), 0.02)]
+    if full: cross.append(B((0, 5.02, 0), (0.42, 0.05, 0.32), 0.01))
+    part('summit_cross', *cross); part('summit_cairn', *cairn)
+    SIG_PREVIEW['summit_cross'] = [('summit_cross', TIMBER), ('summit_cairn', STONE)]
+
+    # -- market stall: a timber counter on four posts under a striped awning, baskets of produce, crates in front (~2.5 m)
+    st = [B((0, 0.88, -0.05), (2.4, 0.08, 0.9), 0.01), B((0, 0.45, -0.48), (2.4, 0.8, 0.04))]
+    if mid: st.append(B((0, 0.12, -0.05), (2.3, 0.05, 0.8)))
+    for sx in (-1, 1):
+        for sz in (-1, 1): st.append(B((sx * 1.15, 1.2 if sz < 0 else 1.05, sz * 0.5), (0.08, 2.4 if sz < 0 else 2.1, 0.08), 0.01))
+    st += [B((sx * 0.85, 0.2, -0.85), (0.6, 0.4, 0.4), 0.01, rot=rot_y(sx * 0.15)) for sx in (-1, 1)]
+    awn = [B((0, 2.28, 0.0), (2.6, 0.03, 1.55), rot=rot_x(0.2))]
+    if mid: awn += [B((-1.2 + k * 0.3, 2.28, -0.78), (0.15, 0.3, 0.02)) for k in range(9)]              # the valance
+    else: awn.append(B((0, 2.28, -0.78), (2.6, 0.3, 0.02)))
+    goods = []
+    for x, z in ((-0.8, -0.15), (-0.25, 0.0), (0.35, -0.15), (0.85, 0.05)):
+        goods.append(at(L([(0.15, 0.92), (0.22, 0.95), (0.26, 1.08), (0.25, 1.16)], 12, cap1=False, name='basket'), Matrix.Translation((x, 0, z))))
+        if mid: goods.append(S((x, 1.12, z), (0.21, 0.07, 0.21), 10, 5))                                # heaped produce
+    part('market_stall', *st); part('market_stall_awning', *awn); part('market_stall_goods', *goods)
+    SIG_PREVIEW['market_stall'] = [('market_stall', WOOD), ('market_stall_awning', (0.7, 0.25, 0.15, 1)), ('market_stall_goods', (0.55, 0.45, 0.2, 1))]
+
+    # -- hay cart: a two-wheeled farm cart with sideboards, its shafts down on the ground, a load of hay (~2.4 m)
+    cart = [B((0, 0.95, 0), (1.5, 0.08, 2.8), 0.01)]
+    for sx in (-1, 1):
+        cart.append(B((sx * 0.74, 1.2, 0), (0.05, 0.5, 2.8)))
+        for z in ((-1.3, -0.4, 0.5, 1.3) if mid else (-1.3, 1.3)): cart.append(B((sx * 0.76, 1.35, z), (0.08, 0.8, 0.08)))
+        cart.append(at(B((0, 0, 0), (0.08, 0.08, 2.6)), Matrix.Translation((sx * 0.55, 0.55, -2.4)) @ Matrix.Rotation(-0.3, 4, 'X')))   # shafts
+        cart.append(C((sx * 0.85, 0.66, 0.2), (sx * 1.0, 0.66, 0.2), 0.14, None, 12))                  # hub
+        ns = 10 if full else 5 if mid else 0
+        for k in range(ns):                                                                              # spokes (the far wheel is a disc)
+            a = math.tau * k / ns
+            cart.append(C((sx * 0.92, 0.66, 0.2), (sx * 0.92, 0.66 + math.sin(a) * 0.6, 0.2 + math.cos(a) * 0.6), 0.025, None, 5))
+        if not mid: cart.append(C((sx * 0.9, 0.66, 0.2), (sx * 0.94, 0.66, 0.2), 0.6, None, 10))
+    iron = [at(T((0, 0, 0), 0.62, 0.05, 28, 6), Matrix.Translation((sx * 0.92, 0.66, 0.2)) @ Matrix.Rotation(math.pi / 2, 4, 'Y')) for sx in (-1, 1)]
+    hay = loft([ring((0, y, 0), a, b, 2.6, n_(18, 8), 'y') for y, a, b in ((1.0, 0.72, 1.38), (1.5, 0.82, 1.45), (2.0, 0.7, 1.3), (2.35, 0.3, 0.8))], True, True, sharp=None, name='hayload')
+    if full: displace_noise(hay, 0.06, 5.0, 8)
+    part('hay_cart', *cart); part('hay_cart_iron', *iron); part('hay_cart_hay', hay)
+    SIG_PREVIEW['hay_cart'] = [('hay_cart', WOOD), ('hay_cart_iron', D_), ('hay_cart_hay', (0.75, 0.62, 0.32, 1))]
+
+    # -- beach hut: a painted plank hut on a stilted deck under a pitched roof, a door and a little window (~3.4 m)
+    hut = [B((0, 1.475, 0), (2.4, 2.45, 2.4), 0.01)]
+    for k in range(12 if full else 0): hut.append(B((-1.1 + k * 0.2, 1.5, -1.215), (0.02, 2.4, 0.02)))   # plank seams
+    for z in (-1.2, 1.2): hut.append(plate([(-1.25, 2.7), (1.25, 2.7), (0.0, 3.4)], 'z', z - 0.02, z + 0.02))
+    roof = [B((sx * 0.68, 3.08, 0), (1.5, 0.08, 2.8), 0.01, rot=rot_z(-sx * 0.51)) for sx in (-1, 1)]
+    trim = [B((0, 0.2, -0.3), (2.8, 0.1, 3.2), 0.01)]                                                     # deck
+    for sx in (-1, 1):
+        for sz in (-1, 1):
+            trim.append(B((sx * 1.3, -0.35, sz * 1.4 - 0.3), (0.15, 1.1, 0.15)))                         # stilts
+            if mid: trim.append(B((sx * 1.21, 1.5, sz * 1.21), (0.08, 2.4, 0.08)))                       # corner boards
+    trim.append(B((0.35, 1.25, -1.225), (0.75, 1.8, 0.03)))                                               # door
+    trim.append(B((-0.65, 1.7, -1.225), (0.45, 0.45, 0.03)))                                              # window
+    part('beach_hut', *hut); part('beach_hut_roof', *roof); part('beach_hut_trim', *trim)
+    SIG_PREVIEW['beach_hut'] = [('beach_hut', (0.3, 0.55, 0.65, 1)), ('beach_hut_roof', ROOF), ('beach_hut_trim', W)]
+
+    # -- rowing boat: a dinghy drawn up on the shore, listing a little, its oars along the thwarts (~4 m)
+    sta = [(-2.0, 0.12, 0.04, 0.45), (-1.5, 0.03, 0.55, 0.55), (-0.5, 0.0, 0.8, 0.58), (0.6, 0.0, 0.8, 0.56), (1.5, 0.04, 0.65, 0.5), (1.95, 0.1, 0.55, 0.42)]
+    if not mid: sta = [sta[0], sta[2], sta[3], sta[5]]
+    nU = 12 if full else 6 if mid else 4
+    U = lambda z, y0, w, h: [(math.cos(math.pi * k / nU) * w, y0 + 0.62 - math.sin(math.pi * k / nU) * h, z) for k in range(nU + 1)]
+    hull = loft([U(*s) for s in sta], False, False, sharp=None if mid else 40, name='hull', closed=False)
+    solidify(hull, 0.04)
+    hull2 = plate([(x, y) for x, y, _ in U(*sta[-1])], 'z', 1.93, 1.99)                                   # the transom
+    wood = [B((0, 0.5, z), (1.45 if abs(z) < 1 else 1.1, 0.05, 0.22)) for z in (-0.9, 0.2, 1.1)]
+    if mid: wood += [B((sx, 0.6, 0.1), (0.07, 0.05, 2.9), rot=rot_y(sx * 0.2)) for sx in (-0.3, 0.3)]
+    for o in [hull, hull2] + wood: o.data.transform(Matrix.Translation((0, -0.05, 0)) @ Matrix.Rotation(0.12, 4, 'Z'))
+    part('rowboat', hull, hull2); part('rowboat_wood', *wood)
+    SIG_PREVIEW['rowboat'] = [('rowboat', (0.25, 0.42, 0.5, 1)), ('rowboat_wood', WOOD)]
+
+    # -- wayside shrine: a timber post with a roofed niche and its little icon (~2.3 m)
+    sh = [B((0, 0.6, 0), (0.18, 2.3, 0.18), 0.01), B((0, 1.6, 0), (0.6, 0.6, 0.38), 0.01)]
+    sroof = [B((sx * 0.23, 2.02, 0), (0.5, 0.05, 0.55), 0.01, rot=rot_z(-sx * 0.6)) for sx in (-1, 1)]
+    part('shrine', *sh); part('shrine_roof', *sroof); part('shrine_icon', B((0, 1.62, -0.195), (0.42, 0.44, 0.03)))
+    SIG_PREVIEW['shrine'] = [('shrine', TIMBER), ('shrine_roof', ROOF), ('shrine_icon', (0.5, 0.35, 0.15, 1))]
+
+    # -- milestone: a weathered stone with a rounded head (~0.9 m)
+    part('milestone', plate([(-0.22, -0.5), (0.22, -0.5)] + arc(0, 0.68, 0.22, 0, 180, n_(8, 2)), 'z', -0.12, 0.12, bevel=0.02 if full else 0.0))
+    SIG_PREVIEW['milestone'] = [('milestone', STONE)]
+
+    # -- bench: five slats on two cast-iron ends (~0.9 m; the far level's seat and back are a board each)
+    if mid:
+        bench = [B((0, 0.45, z), (1.8, 0.04, 0.1), 0.005) for z in (-0.16, -0.04, 0.08)]
+        bench += [B((0, 0.68 + k * 0.13, 0.2 + k * 0.026), (1.8, 0.09, 0.03), 0.005, rot=rot_x(0.2)) for k in range(2)]
+    else: bench = [B((0, 0.45, -0.04), (1.8, 0.04, 0.34)), B((0, 0.745, 0.213), (1.8, 0.3, 0.03), rot=rot_x(0.2))]
+    biron = []
+    for sx in (-0.8, 0.8):
+        biron += [B((sx, 0.18, -0.18), (0.05, 0.56, 0.05)), B((sx, 0.18, 0.15), (0.05, 0.56, 0.05)), B((sx, 0.42, -0.03), (0.05, 0.05, 0.46)),
+                  B((sx, 0.68, 0.2), (0.05, 0.55, 0.05), rot=rot_x(0.2))]
+    part('bench', *bench); part('bench_iron', *biron)
+    SIG_PREVIEW['bench'] = [('bench', WOOD), ('bench_iron', D_)]
+
+    # -- lobster pots: a stack of three slatted creels with their netting, and a float (~1 m)
+    pots, nets = [], []
+    for x, y, z, a in ((0, 0, 0, 0.1), (0.75, 0, 0.1, -0.2), (0.35, 0.48, 0.05, 0.3)):
+        M = Matrix.Translation((x, y, z)) @ Matrix.Rotation(a, 4, 'Y')
+        pots.append(at(B((0, 0.03, 0), (0.62, 0.06, 0.46)), M))
+        for j in range(5 if mid else 0):
+            t = math.pi * j / 4
+            pots.append(at(B((math.cos(t) * 0.29, 0.06 + math.sin(t) * 0.36, 0), (0.035, 0.035, 0.46)), M))
+        nets.append(at(B((0, 0.21, 0), (0.56, 0.3, 0.42)), M))
+    part('lobster_pots', *pots); part('lobster_pots_net', *nets); part('lobster_pots_buoy', S((-0.6, 0.2, 0.3), (0.2, 0.2, 0.2), 12, 8))
+    SIG_PREVIEW['lobster_pots'] = [('lobster_pots', WOOD), ('lobster_pots_net', (0.15, 0.17, 0.12, 1)), ('lobster_pots_buoy', (0.85, 0.35, 0.1, 1))]
+
+    # -- clay jars: storage jars, one lying on its side (~1 m)
+    jars = []
+    prof = [(0.12, 0.0), (0.28, 0.25), (0.3, 0.45), (0.22, 0.72), (0.1, 0.82), (0.09, 0.95), (0.12, 0.98)] if mid else [(0.12, 0.0), (0.3, 0.4), (0.12, 0.85), (0.11, 0.98)]
+    for x, z, s, lie in ((0, 0, 1.0, False), (0.55, 0.15, 0.8, False), (-0.45, 0.3, 0.9, False), (0.35, -0.6, 0.85, True)):
+        j = L(prof, 16, name='jar')
+        j.data.transform(Matrix.Translation((x + (0.5 * s if lie else 0), 0.28 * s if lie else 0, z)) @ (Matrix.Rotation(math.pi / 2, 4, 'Z') if lie else Matrix.Identity(4)) @ Matrix.Diagonal((s, s, s, 1)))
+        jars.append(j)
+    part('clay_jars', *jars)
+    SIG_PREVIEW['clay_jars'] = [('clay_jars', (0.62, 0.36, 0.22, 1))]
+
+    # -- firewood stack: split logs piled between end posts under a board roof (~1.5 m; the far level's pile is a block)
+    rnd = random.Random(5)
+    if mid: fw = [C((-0.95, 0.09 + row * 0.18, -0.36 + k * 0.18), (0.95, 0.09 + row * 0.18, -0.36 + k * 0.18), 0.075 + rnd.random() * 0.02, None, 5 if (row + k) % 2 else 3, 50) for row in range(7) for k in range(5)]
+    else: fw = [B((0, 0.63, 0), (1.9, 1.26, 0.88))]
+    posts = [B((sx * 1.05, 0.65, sz * 0.42), (0.1, 1.7, 0.1)) for sx in (-1, 1) for sz in (-1, 1)]
+    posts.append(B((0, 1.5, 0), (2.4, 0.04, 1.1), rot=rot_x(0.1)))
+    part('firewood', *fw); part('firewood_frame', *posts)
+    SIG_PREVIEW['firewood'] = [('firewood', (0.5, 0.36, 0.22, 1)), ('firewood_frame', TIMBER)]
+
+    # -- stone trough: a hewn trough with water standing in it (~0.8 m)
+    tr = [B((0, 0.1, 0), (1.8, 0.2, 0.7), 0.03), B((0, -0.35, 0), (1.9, 0.7, 0.8))]
+    tr += [B((sx * 0.84, 0.4, 0), (0.12, 0.8, 0.7), 0.02) for sx in (-1, 1)] + [B((0, 0.4, sz * 0.29), (1.8, 0.8, 0.12), 0.02) for sz in (-1, 1)]
+    part('trough', *tr); part('trough_water', B((0, 0.62, 0), (1.56, 0.02, 0.46)))
+    SIG_PREVIEW['trough'] = [('trough', STONE), ('trough_water', (0.08, 0.12, 0.12, 1))]
+
 # ---------------------------------------------------------------- build everything
 ONLY = argv[argv.index('--only') + 1] if '--only' in argv else None      # e.g. --only jeep: build just that (preview only, nothing written)
 VAR = 'b' if '--b' in argv else ''      # with --only: preview the second team's variant
@@ -2641,12 +3051,15 @@ elif ONLY == 'fort':
     build_fort()
 elif ONLY == 'boat':
     build_boat()
+elif ONLY == 'signature':
+    build_signature_levels()
 else:
     build_head(); build_scarf(); build_helmet(); build_torso(); build_vest(); build_limbs(); build_boot(); build_hands()
     build_rifle(); build_launcher(); build_small_arms()
     build_tank(); build_wheels(); build_jeep(); build_heli()
     build_jeep_b(); build_tank_b(); build_heli_b()
     build_props(); build_oilfield(); build_radar(); build_cablecar(); build_station(); build_fort(); build_boat()
+    build_signature_levels()
     export()
 
 # ---------------------------------------------------------------- optional preview renders (workbench)
@@ -2711,6 +3124,38 @@ if PREVIEW:
                   ('cable_bullwheel', (0.5, 0.09, 0.07, 1), Matrix.Translation((-6, 0, 0))), ('cable_gantry', (0.7, 0.48, 0.08, 1), Matrix.Translation((0, 6, 6)))],
     }
     if ONLY == 'cable': SETS['cable'] = SETS['cable'] + [(n, c, (M or Matrix.Identity(4)) if False else Matrix.Translation((0, 0, -14)) @ (M or Matrix.Identity(4))) for n, c, M in SETS['station']]
+    if ONLY == 'signature':  # each signature prop on its own, coloured by part
+        SCENE.display.shading.color_type = 'OBJECT'
+        SCENE.render.resolution_x = SCENE.render.resolution_y = 800
+        for tag, items in SIG_PREVIEW.items():
+            whole = []
+            for name, col in items:
+                for o in MESHES[name]:
+                    c_ = bpy.data.objects.new(o.name + '_i', o.data); COL.objects.link(c_); c_.color = col; whole.append(c_)
+            pts = [o.matrix_world @ Vector(c_) for o in whole for c_ in o.bound_box]
+            lo = Vector((min(q.x for q in pts), max(0.0, min(q.y for q in pts)), min(q.z for q in pts))); hi = Vector((max(q.x for q in pts), max(q.y for q in pts), max(q.z for q in pts)))
+            c, r = (lo + hi) / 2, (hi - lo).length / 2
+            if '--lods' in argv:   # the full mesh and its middle and far levels side by side, as export() makes them
+                W_ = (hi.x - lo.x) * 1.3
+                for k, ratio in enumerate(LOD_RATIO):
+                    for name, col in items:
+                        obs = MESHES[name]; tris = sum(len(p.vertices) - 2 for o in obs for p in o.data.polygons)
+                        src = SIG_LODS[name][k] if tris > 150 else obs
+                        for o in src:
+                            c_ = bpy.data.objects.new(o.name + '_li', o.data); COL.objects.link(c_); c_.color = col; c_.matrix_world = Matrix.Translation((W_ * (k + 1), 0, 0)); whole.append(c_)
+                hi.x += W_ * 2; c, r = (lo + hi) / 2, (hi - lo).length / 2
+            for view, d in (('a', (-0.75, 0.35, -1.0)), ('b', (0.9, 0.3, 0.8))):
+
+                for o in COL.objects: o.hide_render = o not in whole
+                d = Vector(d).normalized(); cam.location = c + d * r * 2.4
+                f = (c - cam.location).normalized(); rt = f.cross(Vector((0, 1, 0))).normalized(); up = rt.cross(f)
+                m = Matrix((rt, up, -f)).transposed().to_4x4(); m.translation = cam.location
+                cam.matrix_world = m; cam.data.clip_start = 0.02; cam.data.clip_end = 200
+                SCENE.render.filepath = os.path.join(PREVIEW, f'sig_{tag}_{view}.png')
+                bpy.ops.render.render(write_still=True)
+            for o in whole: bpy.data.objects.remove(o)
+        SCENE.display.shading.color_type = 'SINGLE'; SCENE.render.resolution_x = SCENE.render.resolution_y = 512
+        groups = {}
     if ONLY in SETS:
         SCENE.display.shading.color_type = 'OBJECT'
         whole = []
