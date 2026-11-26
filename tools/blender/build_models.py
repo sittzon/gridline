@@ -255,9 +255,11 @@ def bake_ao(verts, idx, dist, strength):
                 hits += 1
         v[6] = max(0.25, 1.0 - strength * hits / len(AO_DIRS))
 
-# Levels of detail: vehicles and weapons also export `<name>_l1` (mid distance) and `<name>_l2` (far, and what casts
-# shadows): the same parts welded and decimated. The game picks by distance (lm() in models.js).
-LOD_PREFIX = ('jeep', 'tank', 'heli', 'boat', 'tyre', 'hub', 'rifle', 'launcher')
+# Levels of detail: vehicles, weapons and the desert's structures (fort, oil field, radar) also export `<name>_l1` (mid
+# distance) and `<name>_l2` (far, and what casts shadows): the same parts welded and decimated. The game picks by
+# distance (lm() in models.js; structLod in main.js for the structures).
+LOD_PREFIX = ('jeep', 'tank', 'heli', 'boat', 'tyre', 'hub', 'rifle', 'launcher',
+              'fort_', 'derrick', 'oil_tank', 'pumpjack', 'pipe_', 'radar', 'radome')
 LOD_RATIO = (0.3, 0.07)
 
 def lod_object(obs, ratio):

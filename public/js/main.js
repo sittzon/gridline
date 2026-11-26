@@ -176,6 +176,13 @@ function cratersNear(x, z, r) {
 // the camera's cell, for the key of a group whose pieces each have their own draw distance: the group is cut again
 // when the camera moves into another cell (the cut-offs move in steps of `step` m)
 const eyeCell = (eye, step = 16) => `${Math.round(eye[0] / step)},${Math.round(eye[2] / step)}`;
+// the desert structures' detail levels (fort, oil field, radar: their _l1 / _l2 meshes, build_models.py) by distance,
+// sooner on the lighter presets and CPU levels as vehicles' (vehLod); the shadows always take _l2. The fort's stairs
+// alone were 8208 triangles each, four of them, drawn whole at any distance.
+const structK = () => { const q = viewQuality(); return (q === 'low' ? 0.55 : q === 'medium' ? 0.8 : 1) * cpu.c.lodK; };
+const LOD_SUF = ['', '_l1', '_l2'];
+const structLod = (x, z, eye, k) => { const d = Math.hypot(x - eye[0], z - eye[2]); return d < 45 * k ? 0 : d < 130 * k ? 1 : 2; };
+const sm = (name, lod) => MESH[name + LOD_SUF[lod]] ?? MESH[name];
 // During the round-end card the server names the next map's file once it's built (/api/status next): fetch it then,
 // so the new round starts from a map already here, not from a download after the card.
 let nextPollAt = 0;
@@ -1023,8 +1030,8 @@ function pipeRuns(pcs, L) {
   return out;
 }
 const PIPE_TORN = [0.1, 0.09, 0.08];
-function drawPipes(eye) {
-  const B = PIPE.bend, segs = pipePieces();
+function drawPipes(eye, k) {
+  const B = PIPE.bend, segs = pipePieces(), fm = (name, p) => sm(name, structLod(p[0], p[2], eye, k));
   map.oil.pipes.forEach((pp, pi) => {
     const P = pp.pts, n = P.length, S = segs[pi];
     for (let i = 1; i < n; i++) {
@@ -1040,14 +1047,14 @@ function drawPipes(eye) {
       }
       // flanges every 6 m; support stands every 4 m along level runs out of the ground; a valve near the header
       const X0 = Math.abs(d[1]) > 0.5 ? [1, 0, 0] : [0, 1, 0];
-      for (let s = 6; s < L - 2; s += 6) if (pipeThere(pcs, s)) fitting(MESH.pipe_flange, unit3(cross3(X0, d)), d, at(s));
+      for (let s = 6; s < L - 2; s += 6) if (pipeThere(pcs, s)) { const q = at(s); fitting(fm('pipe_flange', q), unit3(cross3(X0, d)), d, q); }
       if (Math.abs(d[1]) < 0.5) {
         const side = [d[2], 0, -d[0]];   // (so the fittings' Y - bonnets, stands - points up)
         for (let s = t0 + 1.2; s < L - t1 - 0.6; s += 4) {
           const q = [a[0] + d[0] * s, a[1], a[2] + d[2] * s], g = map.heightAt(q[0], q[2]), h = q[1] - PIPE.r - g;
-          if (h > 0.12 && pipeThere(pcs, s)) fitting(MESH.pipe_support, side, d, [q[0], g - 0.05, q[2]], PIPE_COL, h + 0.05);
+          if (h > 0.12 && pipeThere(pcs, s)) fitting(fm('pipe_support', q), side, d, [q[0], g - 0.05, q[2]], PIPE_COL, h + 0.05);
         }
-        if (pp.tee && i === n - 1 && L > 3.2 && pipeThere(pcs, L - 1.7)) { const s = L - 1.7; fitting(MESH.pipe_valve, side, d, [a[0] + d[0] * s, a[1], a[2] + d[2] * s], PJ_RED); }
+        if (pp.tee && i === n - 1 && L > 3.2 && pipeThere(pcs, L - 1.7)) { const s = L - 1.7; const q = [a[0] + d[0] * s, a[1], a[2] + d[2] * s]; fitting(fm('pipe_valve', q), side, d, q, PJ_RED); }
       }
     }
     for (let j = 1; j < n - 1; j++) {   // the elbows (gone with both pieces that meet there)
@@ -1055,13 +1062,13 @@ function drawPipes(eye) {
       if (Math.hypot(P[j][0] - eye[0], P[j][2] - eye[2]) > 260) continue;
       const Lj = Math.hypot(P[j][0] - P[j - 1][0], P[j][1] - P[j - 1][1], P[j][2] - P[j - 1][2]);
       if (!pipeThere(S[j - 1], Lj) && !pipeThere(S[j], 0)) continue;
-      fitting(MESH.pipe_elbow, d2, d1, P[j]);
+      fitting(fm('pipe_elbow', P[j]), d2, d1, P[j]);
     }
     const e = P[n - 1], f = P[n - 2], out = unit3([f[0] - e[0], f[1] - e[1], f[2] - e[2]]);
-    if (pp.tee) fitting(MESH.pipe_tee, out, [0, 0, 1], e);   // the branch meets the header (along z)
+    if (pp.tee) fitting(fm('pipe_tee', e), out, [0, 0, 1], e);   // the branch meets the header (along z)
     const s0 = P[0], s1 = P[1], din = unit3([s1[0] - s0[0], s1[1] - s0[1], s1[2] - s0[2]]), Xs = Math.abs(din[1]) > 0.5 ? [1, 0, 0] : [0, 1, 0];
     if (!pipeThere(S[0], 0)) return;
-    fitting(MESH.pipe_flange, unit3(cross3(Xs, din)), din, s0);
+    fitting(fm('pipe_flange', s0), unit3(cross3(Xs, din)), din, s0);
     if (pp.cap) rod([s0[0] - din[0] * 0.05, s0[1] - din[1] * 0.05, s0[2] - din[2] * 0.05], [s0[0] + din[0] * 0.03, s0[1] + din[1] * 0.03, s0[2] + din[2] * 0.03], PIPE.r + 0.08, PIPE_COL);   // blind flange
   });
 }
@@ -1083,16 +1090,17 @@ function drawOil(eye) {
   const O = map.oil;
   if (!O || MESH.derrick === undefined) return;   // (until the models are in)
   const of = map.flags.find((f) => f.id === O.flag) || map.flags[0];   // (the field lies round its flag: within 150 m)
-  cachedDraw('oil', `${eyeCell(eye)}|${cratersNear(of.x, of.z, 150)}|${pipeKey()}`, dyn, () => drawOilStill(O, eye), true);   // derricks, tanks, pumpjack frames, pipework (its stands reach the ground: again after a crater; and when a pipe piece goes)
+  const k = structK();
+  cachedDraw('oil', `${eyeCell(eye)}|${k}|${cratersNear(of.x, of.z, 150)}|${pipeKey()}`, dyn, () => drawOilStill(O, eye, k), true);   // derricks, tanks, pumpjack frames, pipework (its stands reach the ground: again after a crater; and when a pipe piece goes)
   for (const pj of O.pumps) {   // the pumpjacks' moving parts
     if (Math.hypot(pj.x - eye[0], pj.z - eye[2]) > 380) continue;
-    const ang = G.time * 1.15 + pj.ph;
+    const ang = G.time * 1.15 + pj.ph, lod = structLod(pj.x, pj.z, eye, k);
     mat4.compose(oilM, pj.x, pj.y, pj.z, pj.yaw, 0, 0, 1, 1, 1);
     // the cranks turn; the beam's angle is the one that keeps the pitman arms their length
     const pins = [];
     for (const k of [-0.62, 0.62]) {
       mat4.compose(oilC, ...xformPt(oilM, k, 0.95, -1.9), pj.yaw, ang, 0, 1, 1, 1);
-      dyn.box(oilC, 0, 0, 0, 1, 1, 1, PJ_RED, MAT.PAINT, MESH.pumpjack_crank, 0, 0, 0.6);
+      dyn.box(oilC, 0, 0, 0, 1, 1, 1, PJ_RED, MAT.PAINT, sm('pumpjack_crank', lod), 0, 0, 0.6);
       pins.push(xformPt(oilC, 0.06, 0, -0.85));
     }
     const piv = xformPt(oilM, 0, 3.35, 0), eq = (th, k) => { mat4.compose(oilB, piv[0], piv[1], piv[2], pj.yaw, th, 0, 1, 1, 1); return xformPt(oilB, k, -0.18, -2.15); };
@@ -1100,7 +1108,7 @@ function drawOil(eye) {
     let lo = -0.55, hi = 0.55, th = 0;
     if (f(lo) * f(hi) < 0) { for (let it = 0; it < 18; it++) { th = (lo + hi) / 2; if (f(lo) * f(th) <= 0) hi = th; else lo = th; } }
     mat4.compose(oilB, piv[0], piv[1], piv[2], pj.yaw, th, 0, 1, 1, 1);
-    dyn.box(oilB, 0, 0, 0, 1, 1, 1, PJ_COL, MAT.PAINT, MESH.pumpjack_beam, 0, 0, 0.7);
+    dyn.box(oilB, 0, 0, 0, 1, 1, 1, PJ_COL, MAT.PAINT, sm('pumpjack_beam', lod), 0, 0, 0.7);
     const bm = Float32Array.from(oilB);
     [-0.62, 0.62].forEach((k, n) => rod(pins[n], xformPt(bm, k, -0.18, -2.15), 0.07, PJ_DARK, MAT.PAINT, 0.6));   // pitman arms
     const head = xformPt(bm, 0, 0, 2.4), well = xformPt(oilM, 0, 1.25, 2.4);
@@ -1108,28 +1116,31 @@ function drawOil(eye) {
   }
 }
 // what of the oil field stands still, within each piece's draw distance from `eye`
-function drawOilStill(O, eye) {
+function drawOilStill(O, eye, k) {
   for (const d of O.derricks) {
     if (Math.hypot(d.x - eye[0], d.z - eye[2]) > 600) continue;
+    const lod = structLod(d.x, d.z, eye, k);
     mat4.compose(oilM, d.x, d.y, d.z, 0, 0, 0, 1, 1, 1);
-    dyn.box(oilM, 0, 0, 0, 1, 1, 1, OIL_STEEL, MAT.METAL, MESH.derrick);
-    dyn.box(oilM, 0, 0, 0, 1, 1, 1, OIL_DECK, MAT.METAL, MESH.derrick_deck);
+    dyn.box(oilM, 0, 0, 0, 1, 1, 1, OIL_STEEL, MAT.METAL, sm('derrick', lod));
+    dyn.box(oilM, 0, 0, 0, 1, 1, 1, OIL_DECK, MAT.METAL, sm('derrick_deck', lod));
     dyn.box(oilM, 0, 0, 0, 1, 1, 1, OIL_HOUSE, MAT.PLASTER, MESH.derrick_house);
   }
   for (const t of O.tanks) {
     if (Math.hypot(t.x - eye[0], t.z - eye[2]) > 520) continue;
+    const lod = structLod(t.x, t.z, eye, k);
     mat4.compose(oilM, t.x, t.y + 0.2, t.z, 0, 0, 0, 1, 1, 1);
-    dyn.box(oilM, 0, 0, 0, 1, 1, 1, TANK_W, MAT.METAL, MESH.oil_tank);
-    dyn.box(oilM, 0, 0, 0, 1, 1, 1, TANK_TRIM, MAT.METAL, MESH.oil_tank_trim);
+    dyn.box(oilM, 0, 0, 0, 1, 1, 1, TANK_W, MAT.METAL, sm('oil_tank', lod));
+    dyn.box(oilM, 0, 0, 0, 1, 1, 1, TANK_TRIM, MAT.METAL, sm('oil_tank_trim', lod));
   }
   for (const pj of O.pumps) {
     if (Math.hypot(pj.x - eye[0], pj.z - eye[2]) > 380) continue;
+    const lod = structLod(pj.x, pj.z, eye, k);
     mat4.compose(oilM, pj.x, pj.y, pj.z, pj.yaw, 0, 0, 1, 1, 1);
     if (MESH.pumpjack_pad !== undefined) dyn.box(oilM, 0, 0, 0, 1, 1, 1, [0.52, 0.5, 0.46], MAT.CONCRETE, MESH.pumpjack_pad);
-    dyn.box(oilM, 0, 0, 0, 1, 1, 1, [0.4, 0.39, 0.36], MAT.PAINT, MESH.pumpjack_base, 0, 0, 0.8);
-    dyn.box(oilM, 0, 0, 0, 1, 1, 1, PJ_COL, MAT.PAINT, MESH.pumpjack_post, 0, 0, 0.7);
+    dyn.box(oilM, 0, 0, 0, 1, 1, 1, [0.4, 0.39, 0.36], MAT.PAINT, sm('pumpjack_base', lod), 0, 0, 0.8);
+    dyn.box(oilM, 0, 0, 0, 1, 1, 1, PJ_COL, MAT.PAINT, sm('pumpjack_post', lod), 0, 0, 0.7);
   }
-  drawPipes(eye);
+  drawPipes(eye, k);
 }
 
 // ---- the radar station (desert; map.radar): the radome - a white geodesic-panelled sphere on its tower - and the
@@ -1139,7 +1150,8 @@ const RAD_CON = [0.66, 0.62, 0.55], RAD_TRIM = [0.22, 0.22, 0.21], RAD_DOME = [0
 function drawRadar(eye) {
   const R = map.radar;
   if (!R || MESH.radome === undefined) return;   // (until the models are in)
-  cachedDraw('radar', eyeCell(eye), dyn, () => drawRadarStill(R, eye), true);   // tower, radome, mast, aerials
+  const k = structK();
+  cachedDraw('radar', `${eyeCell(eye)}|${k}`, dyn, () => drawRadarStill(R, eye, k), true);   // tower, radome, mast, aerials
   const D = R.dome;
   if (D && Math.hypot(D.x - eye[0], D.z - eye[2]) < 700) {
     const on = Math.sin(G.time * 3) > 0.4 ? 1 : 0.15;
@@ -1149,21 +1161,23 @@ function drawRadar(eye) {
   const A = R.dish;
   if (A && Math.hypot(A.x - eye[0], A.z - eye[2]) < 500) {
     mat4.compose(radM, A.x, A.y, A.z, G.time * 0.8 + A.ph, 0, 0, 1, 1, 1);   // the head and antenna turn together
-    dyn.box(radM, 0, 0, 0, 1, 1, 1, RAD_TRIM, MAT.METAL, MESH.radar_head);
-    dyn.box(radM, 0, 0, 0, 1, 1, 1, RAD_DISH, MAT.METAL, MESH.radar_antenna);
+    const lod = structLod(A.x, A.z, eye, k);
+    dyn.box(radM, 0, 0, 0, 1, 1, 1, RAD_TRIM, MAT.METAL, sm('radar_head', lod));
+    dyn.box(radM, 0, 0, 0, 1, 1, 1, RAD_DISH, MAT.METAL, sm('radar_antenna', lod));
   }
 }
-function drawRadarStill(R, eye) {
+function drawRadarStill(R, eye, k) {
   const D = R.dome, A = R.dish;
   if (D && Math.hypot(D.x - eye[0], D.z - eye[2]) < 700) {
+    const lod = structLod(D.x, D.z, eye, k);
     mat4.compose(radM, D.x, D.base, D.z, 0, 0, 0, 1, 1, 1);
-    dyn.box(radM, 0, 0, 0, 1, 1, 1, RAD_CON, MAT.CONCRETE, MESH.radar_tower);
-    dyn.box(radM, 0, 0, 0, 1, 1, 1, RAD_TRIM, MAT.METAL, MESH.radar_trim);
-    dyn.box(radM, 0, 0, 0, 1, 1, 1, RAD_DOME, MAT.METAL, MESH.radome);
+    dyn.box(radM, 0, 0, 0, 1, 1, 1, RAD_CON, MAT.CONCRETE, sm('radar_tower', lod));
+    dyn.box(radM, 0, 0, 0, 1, 1, 1, RAD_TRIM, MAT.METAL, sm('radar_trim', lod));
+    dyn.box(radM, 0, 0, 0, 1, 1, 1, RAD_DOME, MAT.METAL, sm('radome', lod));
   }
   if (A && Math.hypot(A.x - eye[0], A.z - eye[2]) < 500) {
     mat4.compose(radM, A.x, A.base, A.z, 0, 0, 0, 1, 1, 1);
-    dyn.box(radM, 0, 0, 0, 1, 1, 1, RAD_STEEL, MAT.METAL, MESH.radar_mast);
+    dyn.box(radM, 0, 0, 0, 1, 1, 1, RAD_STEEL, MAT.METAL, sm('radar_mast', structLod(A.x, A.z, eye, k)));
   }
   for (const a of R.aerials || []) {
     if (Math.hypot(a.x - eye[0], a.z - eye[2]) > 400) continue;
@@ -1178,27 +1192,29 @@ const fortM = mat4.create(), FORT_MUD = [0.62, 0.48, 0.33], FORT_WOOD = [0.24, 0
 function drawFort(eye) {
   const F = map.fort;
   if (!F || MESH.fort_tower === undefined || Math.hypot(F.x - eye[0], F.z - eye[2]) > 650) return;
-  cachedDraw('fort', 'f', dyn, () => drawFortParts(F), true);   // (nothing of it moves)
+  const k = structK();
+  cachedDraw('fort', `${eyeCell(eye)}|${k}`, dyn, () => drawFortParts(F, eye, k), true);   // (nothing of it moves: again for its detail levels)
 }
-function drawFortParts(F) {
+function drawFortParts(F, eye, k) {
   for (const t of F.towers) {
     mat4.compose(fortM, t.x, t.y, t.z, t.yaw, 0, 0, 1, 1, 1);
-    dyn.box(fortM, 0, 0, 0, 1, 1, 1, FORT_MUD, MAT.ADOBE, MESH.fort_tower);
+    dyn.box(fortM, 0, 0, 0, 1, 1, 1, FORT_MUD, MAT.ADOBE, sm('fort_tower', structLod(t.x, t.z, eye, k)));
     dyn.box(fortM, 0, 0, 0, 1, 1, 1, FORT_WOOD, MAT.WOOD, MESH.fort_timber);
   }
   for (const g of F.gates) {
     mat4.compose(fortM, g.x, g.y, g.z, g.yaw, 0, 0, 1, 1, 1);
-    dyn.box(fortM, 0, 0, 0, 1, 1, 1, FORT_MUD, MAT.ADOBE, MESH.fort_gate);
+    const lod = structLod(g.x, g.z, eye, k);
+    dyn.box(fortM, 0, 0, 0, 1, 1, 1, FORT_MUD, MAT.ADOBE, sm('fort_gate', lod));
     dyn.box(fortM, 0, 0, 0, 1, 1, 1, FORT_WOOD, MAT.WOOD, MESH.fort_gate_timber);
     for (const d of g.doors) {
       mat4.compose(fortM, d.x, g.y, d.z, d.yaw, 0, 0, 1, 1, 1);
-      dyn.box(fortM, 0, 0, 0, 1, 1, 1, FORT_DOOR, MAT.WOOD, MESH.fort_door);
-      dyn.box(fortM, 0, 0, 0, 1, 1, 1, FORT_IRON, MAT.METAL, MESH.fort_door_iron);
+      dyn.box(fortM, 0, 0, 0, 1, 1, 1, FORT_DOOR, MAT.WOOD, sm('fort_door', lod));
+      dyn.box(fortM, 0, 0, 0, 1, 1, 1, FORT_IRON, MAT.METAL, sm('fort_door_iron', lod));
     }
   }
   for (const st of F.stairs) {
     mat4.compose(fortM, st.x, st.y, st.z, st.yaw, 0, 0, 1, 1, 1);
-    dyn.box(fortM, 0, 0, 0, 1, 1, 1, FORT_ROCK, MAT.ROCK, MESH.fort_stairs);
+    dyn.box(fortM, 0, 0, 0, 1, 1, 1, FORT_ROCK, MAT.ROCK, sm('fort_stairs', structLod(st.x, st.z, eye, k)));
   }
 }
 
