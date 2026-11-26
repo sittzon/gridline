@@ -11,6 +11,7 @@ export class View {
     // lights, grass, interiors) chosen as for a player at that eye, so what they wouldn't draw is missing; 'look':
     // through its eye, this view driving it (WASD, right-drag), with the editor's own pose put back after. null: off.
     this.player = null;
+    this.cullBack = true;   // 'cull': box faces turned away from the player's eye culled as its GPU would (f.cullEye)
     this.held = new Set();
     this.drawn = () => {};
     this.last = performance.now();
@@ -26,6 +27,7 @@ export class View {
         f.overhead = 0;
         f.cam = { ...f.cam, pos: P.pos.slice(), yaw: P.yaw, pitch: P.pitch, roll: 0, fov: P.fov, aspect: P.aspect };
         f.drawCam = { pos: this.pos.slice(), yaw: this.yaw, pitch: this.pitch, fov: this.fov };
+        if (P.mode === 'cull' && this.cullBack) f.cullEye = P.pos;
       } else if (f.overhead > 0 || !ours) { f.overhead = 0; f.cam = { ...f.cam, pos: this.pos.slice(), yaw: this.yaw, pitch: this.pitch, roll: 0, fov: this.fov }; }
       else this.fov = f.cam.fov;
       render(f);

@@ -301,6 +301,8 @@ const camPitchIn = el('input', { id: 'ed-cam-pitch', type: 'number', min: -85, m
 el('label', { className: 'num' }, camRow2, [camPitchIn, el('span', { textContent: '° up' })]);
 const camRow3 = row(placeBox);
 button('Copy for the game', camCopy, camRow3, 'ed-cam-copy');
+const backIn = el('input', { id: 'ed-cam-back', type: 'checkbox', checked: sessionStorage.getItem('gl.editor.back') !== '0', onchange() { this.blur(); view.cullBack = this.checked; sessionStorage.setItem('gl.editor.back', this.checked ? '1' : '0'); } });
+el('label', { className: 'check', title: 'What it draws: faces of boxes (buildings, sandbags far off, crates) turned away from its eye left out, as its graphics card culls them; Blender meshes and soldiers keep both sides here' }, placeBox, [backIn, 'Leave out faces turned away from it']);
 const lodIn = el('input', { id: 'ed-lod', type: 'checkbox', checked: sessionStorage.getItem('gl.editor.lod') === '1', onchange() { this.blur(); showLod(); } });
 el('label', { className: 'check' }, placeBox, [lodIn, 'Colour by detail level']);
 const lodKey = el('div', { id: 'ed-lod-key', className: 'lodkey', hidden: true }, placeBox,
@@ -1488,6 +1490,7 @@ function overlook() {
 // ---------------- start ----------------
 await until(() => window.BF?.map?.hash && window.BF.renderer);
 view = new View(window.BF);
+view.cullBack = backIn.checked;
 showLod();
 try {   // the player camera this tab had (a reload keeps it)
   const c = JSON.parse(sessionStorage.getItem('gl.editor.cam') || 'null');

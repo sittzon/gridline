@@ -2027,6 +2027,9 @@ export class Renderer {
   drawBoxes(p, target) {
     if (!target.count) return;
     const gl = this.gl;
+    // the level editor's player camera: box faces turned away from its eye culled as its GPU would (uCullEye in
+    // BOX_VS), main pass only; once it has been on, every draw sets it, so the shadow pass never keeps it
+    if (this.cullEyeLive) p.v4('uCullEye', this.mainPass && this.cullEye && target.shape === 0 ? this.cullEye : NO_TINT);
     if (this.lodLive && p === this.programs.box) this.lodTint(p, target.lod ?? -1, target.lod >= 0 ? 'parts' : null, target.count);
     p.f('uRound', target.shape ? 1 : 0);
     gl.bindVertexArray(target.vao);
@@ -2187,6 +2190,9 @@ export class Renderer {
     // the level editor's LOD view: once it has been on, every main-pass draw sets its tint (none when off), so no program
     // keeps a stale one; the game never turns it on
     this.lodLive = !!(this.lodEver ||= !!this.lodView);
+    // f.cullEye (the editor's player camera, culling for another view): the eye whose back faces are culled
+    this.cullEye = f.cullEye ? [f.cullEye[0], f.cullEye[1], f.cullEye[2], 1] : null;
+    this.cullEyeLive ||= !!this.cullEye; this.mainPass = false;
     if (this.lodView) this.lodStats = { parts: [0, 0, 0], soldiers: [0, 0, 0], foliage: [0, 0, 0] };
     this.usePresetFor((f.overhead || 0) > 0.98, !!f.title);
     this.resize();
@@ -2449,7 +2455,11 @@ export class Renderer {
     // Depth first: the buildings drawn once with a shader that writes only depth, before anything is shaded - each
     // pixel then runs the costly material shader for the one surface it shows: not for every floor, partition and
     // roof layer behind a wall (they were shaded and then covered: in a town street the buildings' pass cost several
-    // times its pixels), nor for the ground behind the houses
+    // times its pixels), nor for the ground behind the houses. Back faces culled as in the shaded pass (the shadow pass
+    // leaves culling off): drawn from both sides it rasterized every box twice, and a box the camera stood inside hid
+    // what lay beyond it with depth the shaded pass never drew over (found with the level editor's player camera)
+    gl.enable(gl.CULL_FACE);
+    this.mainPass = true;
     if (!sk.static && !sk.staticShade && !sk.noPrepass && this.staticBoxesView.count) {
       this.pmark('prepass');
       gl.colorMask(false, false, false, false);
@@ -2457,7 +2467,6 @@ export class Renderer {
       gl.colorMask(true, true, true, true);
       this.pmark('terrain');
     }
-    gl.enable(gl.CULL_FACE);
 
     if (!this.padData) {   // vehicle depots: (x, z, yaw, type) - asphalt bays, helipads (terrain decals)
       this.padData = new Float32Array(48);   // (the HQ depots: up to 12 pads; the cable car cabins and the jeeps parked out by buildings have none)
@@ -2690,6 +2699,7 @@ export class Renderer {
     }
 
     // ---- bloom ----
+    this.mainPass = false;
     this.pmark('post');
     const bloomLevels = Math.min(this.bloom.length, this.q.bloomLevels);
     gl.bindVertexArray(this.fsTri);

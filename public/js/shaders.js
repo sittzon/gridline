@@ -689,6 +689,10 @@ uniform mat4 uViewProj;
 uniform float uSway;   // > 0: plants (ferns) bend in the wind, by height and reach from the root
 uniform float uTime;
 uniform vec4 uWind;
+// the level editor's player camera (w 1): a face turned away from the eye at xyz is put outside the clip volume, as
+// that player's GPU culls it while the frame is drawn from elsewhere; set only for box draws, whose faces are flat
+// (every corner shares the face's normal, so the whole face goes). 0 in the game
+uniform vec4 uCullEye;
 out vec3 vWorld; out vec3 vNormal; out vec3 vLocal; out vec4 vColor; out vec3 vScale; out float vAO; out float vInfo;
 void main(){
   vInfo = iM2.w;   // static walls: (condition+1)*1000 + building floor height; roofs: condition; floors: style
@@ -716,7 +720,7 @@ void main(){
   vLocal = aPos + 0.5;
   vAO = aAO;
   vColor = iColor;
-  gl_Position = uViewProj * wp;
+  gl_Position = uCullEye.w > 0.0 && dot(wn, uCullEye.xyz - wp.xyz) < 0.0 ? vec4(0.0, 0.0, 2.0, 1.0) : uViewProj * wp;
 }`;
 
 export const BOX_FS = /* glsl */ `
