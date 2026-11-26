@@ -205,7 +205,8 @@ vec3 fog(vec3 col, vec3 wp){
 }
 // the level editor's LOD view: the colour of the level drawn and how much of it, brightness kept (a = 0 in the game)
 uniform vec4 uLodTint;
-vec3 lodTint(vec3 c){ return uLodTint.a > 0.0 ? mix(c, uLodTint.rgb * (0.3 + dot(c, vec3(0.45))), uLodTint.a) : c; }
+vec3 lodTintBy(vec3 c, vec4 t){ return t.a > 0.0 ? mix(c, t.rgb * (0.3 + dot(c, vec3(0.45))), t.a) : c; }
+vec3 lodTint(vec3 c){ return lodTintBy(c, uLodTint); }
 // wet surfaces: darker albedo, sharper/stronger highlights
 void wetten(inout vec3 alb, inout float spec, inout float gloss, float amount){
   alb *= 1.0 - amount * 0.38;
@@ -1375,7 +1376,16 @@ void main(){
   vec3 col = shadeSh(alb, n, wp, spec, gloss, ao, sun) + emit;
   outC = snowLitSh(col, alb, n, wp, snowUp, wp.xz, sun); outA = 1.0;
   }
-  outColor = vec4(fog(lodTint(outC), wp) * outA, outA);
+  // the LOD view over buildings (uLodTint.a < 0: the eye in rgb, pixels per radian in -a): each box by its size on screen
+  // against the renderer's cut (SMALL_PX 1.5, by shownSize: the root of its two longest sides) - green well over it,
+  // yellow small, red within 3x of it, the next to go
+  vec4 lt = uLodTint;
+  if (lt.a < 0.0) {
+    float top = max(vScale.x, max(vScale.y, vScale.z)), mid = vScale.x + vScale.y + vScale.z - top - min(vScale.x, min(vScale.y, vScale.z));
+    float px = sqrt(top * mid) * -lt.a / max(1.0, distance(wp, lt.xyz));
+    lt = px < 4.5 ? vec4(1.0, 0.3, 0.22, 0.7) : px < 12.0 ? vec4(1.0, 0.82, 0.15, 0.7) : vec4(0.25, 0.9, 0.35, 0.7);
+  }
+  outColor = vec4(fog(lodTintBy(outC, lt), wp) * outA, outA);
 }`;
 
 // ---------------- Foliage: trees & bushes with procedural leaf cards ----------------

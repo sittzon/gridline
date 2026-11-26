@@ -307,7 +307,7 @@ const lodIn = el('input', { id: 'ed-lod', type: 'checkbox', checked: sessionStor
 el('label', { className: 'check' }, placeBox, [lodIn, 'Colour by detail level']);
 const lodKey = el('div', { id: 'ed-lod-key', className: 'lodkey', hidden: true }, placeBox,
   [['full', 'l0'], ['mid', 'l1'], ['far', 'l2'], ['no levels', 'none']].map(([t, c]) => el('span', { className: c, textContent: t })));
-el('p', { className: 'hint', textContent: 'Colour by detail level: vehicles’ and props’ meshes, soldiers, trees and bushes (near cards or the low-card mesh) and sandbags tinted by the level drawn, chosen for the player camera’s eye when it’s on (else this view’s). Shadows always take the far level and aren’t tinted.' }, placeBox);
+el('p', { className: 'hint', textContent: 'Colour by detail level: vehicles’ and props’ meshes, soldiers, trees and bushes (near cards or the low-card mesh) and sandbags tinted by the level drawn; buildings’ boxes have no levels, only the cut of what is too small to see, so they show how near it they are - green well over it, yellow small (under 12 px), red within 3x of it (under 4.5 px), the next to go -, chosen for the player camera’s eye when it’s on (else this view’s). Shadows always take the far level and aren’t tinted.' }, placeBox);
 el('p', { className: 'hint', textContent: 'Place: press where the eye stands and drag the way it looks. What it draws: the frustum, culling, detail levels, draw distances, shadows, lights, grass and furniture are the game’s for that eye (the player’s quality as set now); what it wouldn’t draw is missing from this view. Through its eyes (V): its view, moved with this view’s keys. Copy gives BF.camOverride for the game’s console (BF.bench, BF.report).' }, placeBox);
 const camOut = el('div', { id: 'ed-cam-info', className: 'info' }, placeBox);
 // balance, by parameters (never the layout): how long a wrecked vehicle takes to come back, following the score
@@ -703,7 +703,7 @@ function camInfo() {
   const r = window.BF.renderer, P = view.player, now = performance.now();
   if (now - camInfoAt < 250) return;
   camInfoAt = now;
-  const L = r.lodView && r.lodStats, lod = L ? el('div', { textContent: `full · mid · far: ${L.parts.join(' · ')} mesh parts, ${L.soldiers.join(' · ')} soldiers, ${L.foliage[0]} · – · ${L.foliage[2]} trees and bushes` }) : null;
+  const L = r.lodView && r.lodStats, lod = L ? el('div', { textContent: `full · mid · far: ${L.parts.join(' · ')} mesh parts, ${L.soldiers.join(' · ')} soldiers, ${L.foliage[0]} · – · ${L.foliage[2]} trees and bushes; buildings ${(L.boxes ?? [0, 0, 0]).join(' · ')} boxes (well over the size cut · small · next to go)` }) : null;
   if (!P) { camOut.replaceChildren(...(lod ? [lod] : [])); return; }
   const h = P.pos[1] - groundY(P.pos[0], P.pos[2]), at = `${P.pos.map((v) => v.toFixed(1)).join(', ')} · ${h.toFixed(2)} m up · facing ${((((-P.yaw * 180) / PI) % 360 + 360) % 360).toFixed(0)}°`;
   if (!P.mode) { camOut.replaceChildren(el('div', { textContent: at }), ...(lod ? [lod] : [])); return; }

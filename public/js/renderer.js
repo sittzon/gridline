@@ -85,6 +85,13 @@ const SMALL_PX = 1.5;
 // across, the middle level over [1], the far one below - where a 6 m vehicle switches at 16 and 48 m (vehLod in main.js);
 // sooner on the lighter presets, as vehicles do
 const PROP_LOD_PX = [250, 80];
+// Trees and bushes get their near mesh by size on screen, within a budget (cullFoliageMain): the largest in view first
+// (the field of view counts, so aiming or a tank's zoom brings distant trees up), as many as TREE_NEAR_K x lodDist^2
+// (140 on high: what the old 65 m ring held in a dense forest; bushes half that), none under TREE_NEAR_MIN_PX across.
+// A tree already near ranks TREE_NEAR_KEEP larger, so trees at the edge of the budget don't flicker. The ring by
+// distance alone left a sparse scene's distant trees (an island across the strait) at their low cards while its
+// budget went to nothing (BF.bench 'treeLodRing' brings the ring back)
+const TREE_NEAR_K = 0.033, TREE_NEAR_MIN_PX = 40, TREE_NEAR_KEEP = 1.25;
 const INTERIOR_DIST = 30;   // furniture inside a whole house is drawn within this of the camera (or with the camera in that house)
 // The water plane's tiles (m): one drawn only where water can show. Drawn whole, the plane was rasterized under all
 // the land in view (half a street-level frame), every pixel depth-tested and thrown away (seen with the editor's
@@ -1758,6 +1765,16 @@ export class Renderer {
       if (set.lv) { this.uploadInstances(set.lv.s1, set.lv.o1, k1); this.uploadInstances(set.lv.s2, set.lv.o2, k2); }   // (none taken while 'propLod' is on: emptied)
     }
   }
+  // The LOD view over buildings: the eye and its pixels per radian for BOX_FS, and how many of the boxes in view are
+  // well over the size cut, small, or within 3x of it (SMALL_PX; shownSize, as the cut measures them)
+  lodBoxStats(cam) {
+    const k = this.h / (2 * Math.tan((cam.fov || 1.2) / 2)), e = this.cullPos, T = this.lodBoxTint, B = this.lodStats.boxes, d = this.staticView, S = BOX_STRIDE;
+    T[0] = e[0]; T[1] = e[1]; T[2] = e[2]; T[3] = -k;
+    for (let i = 0, n = this.staticBoxesView.count; i < n; i++) {
+      const o = i * S, px = (shownSize(d, o) * k) / Math.max(1, Math.hypot(d[o + 12] - e[0], d[o + 13] - e[1], d[o + 14] - e[2]));
+      if (px > 0) B[px < SMALL_PX * 3 ? 2 : px < 12 ? 1 : 0]++;
+    }
+  }
   // A prop's middle and far meshes (`<name>_l1`, `_l2`), drawn with their own instance lists beside its full one; null
   // when it has none. Made again if the prop's set grew (a next round's map with more of it).
   propLevels(name, set) {
@@ -2056,7 +2073,10 @@ export class Renderer {
     // the level editor's player camera: box faces turned away from its eye culled as its GPU would (uCullEye in
     // BOX_VS), main pass only; once it has been on, every draw sets it, so the shadow pass never keeps it
     if (this.cullEyeLive) p.v4('uCullEye', this.mainPass && this.cullEye && target.shape === 0 ? this.cullEye : NO_TINT);
-    if (this.lodLive && p === this.programs.box) this.lodTint(p, target.lod ?? -1, target.lod >= 0 ? 'parts' : null, target.count);
+    if (this.lodLive && p === this.programs.box) {
+      if (this.lodView && target === this.staticBoxesView) p.v4('uLodTint', this.lodBoxTint);   // (buildings: by size on screen, BOX_FS)
+      else this.lodTint(p, target.lod ?? -1, target.lod >= 0 ? 'parts' : null, target.count);
+    }
     p.f('uRound', target.shape ? 1 : 0);
     gl.bindVertexArray(target.vao);
     gl.drawElementsInstanced(gl.TRIANGLES, target.idxCount, gl.UNSIGNED_SHORT, 0, target.count);
@@ -2140,7 +2160,56 @@ export class Renderer {
   sphereVisible(x, y, z, r) { return sphereVisible(this.planes, x, y, z, r); }
 
   // fill foliage instance buffers; mode 'main' (frustum+distance, near/far LOD) or 'shadow' (LOD mesh around shadow centre)
+  // the main pass's trees and bushes: those in view, the largest on screen at the near mesh (TREE_NEAR_K)
+  cullFoliageMain() {
+    const gl = this.gl, cam = this.cullPos || this.camPos, ring = !!this.skip?.treeLodRing;
+    const pk = this.h / (2 * Math.tan((this.cam?.fov || 1.2) / 2)), lodDist = this.q.lodDist;
+    const V = this.folVis || (this.folVis = { t: [], g: [], s: new Float32Array(1024), sort: new Float32Array(1024) });
+    let n = 0;
+    for (let g = 0; g < this.foliage.length; g++) {   // what's in view, with its size on screen
+      const f = this.foliage[g];
+      const maxD = (f.type === 3 ? this.q.bushDist : this.q.treeDist) * (1 + this.overhead * 1.5);
+      const cells = f.cellsOf === f.list ? f.cells : this.foliageCells(f);
+      for (const C of cells) {
+        if (Math.hypot(C.x - cam[0], C.z - cam[2]) > maxD + C.r) continue;   // (a whole cell out of reach or out of view)
+        if (!this.sphereVisible(C.x, C.y, C.z, C.r)) continue;
+        for (const t of C.list) {
+          const d = Math.hypot(t.x - cam[0], t.z - cam[2]), hh = t.h * 0.55;
+          if (d > maxD || !this.sphereVisible(t.x, t.y + hh, t.z, t.h * 0.6 + t.r)) continue;
+          let s;
+          if (t.fall > 0) s = Infinity;   // (falling: always the near mesh)
+          else if (ring) s = d < (f.type === 3 ? lodDist * 0.5 : lodDist) ? Infinity : 0;
+          else {
+            const d3 = Math.max(1, Math.hypot(t.x - cam[0], t.y + hh - cam[1], t.z - cam[2])), px = ((t.h * 0.6 + t.r) * 2 * pk) / d3;
+            s = px < TREE_NEAR_MIN_PX ? 0 : t.near ? px * TREE_NEAR_KEEP : px;
+          }
+          if (n >= V.s.length) { const s2 = new Float32Array(V.s.length * 2); s2.set(V.s); V.s = s2; V.sort = new Float32Array(s2.length); }
+          V.t[n] = t; V.g[n] = g; V.s[n] = s; n++;
+        }
+      }
+    }
+    const N = Math.max(8, Math.round(TREE_NEAR_K * lodDist * lodDist));
+    const treeCut = ring ? 1 : this.foliageCut(V, n, false, N), bushCut = ring ? 1 : this.foliageCut(V, n, true, Math.round(N * 0.5));
+    for (const f of this.foliage) { f.meshes[0].count = 0; f.meshes[1].count = 0; }
+    for (let i = 0; i < n; i++) {
+      const t = V.t[i], f = this.foliage[V.g[i]], toNear = V.s[i] >= (f.type === 3 ? bushCut : treeCut) && V.s[i] > 0;
+      t.near = toNear;
+      const m = toNear ? f.meshes[0] : f.meshes[1], D = m.data, o = m.count++ * TREE_STRIDE;
+      D[o] = t.x; D[o + 1] = t.y - 0.2; D[o + 2] = t.z; D[o + 3] = t.seed + Math.round((t.burn || 0) * 15);   // (how burnt, in whole steps over the seed's fraction: TREE_VS)
+      D[o + 4] = t.sy; D[o + 5] = t.sxz; D[o + 6] = t.fall; D[o + 7] = t.fallDir;
+      V.t[i] = null;   // (no reference kept past the frame)
+    }
+    for (const f of this.foliage) for (const m of f.meshes) if (m.count) { gl.bindBuffer(gl.ARRAY_BUFFER, m.ib); gl.bufferSubData(gl.ARRAY_BUFFER, 0, m.data, 0, m.count * TREE_STRIDE); }
+  }
+  // the size on screen a tree needs to be among the `budget` largest (trees, or bushes) in view: the cut
+  foliageCut(V, n, bush, budget) {
+    let m = 0;
+    for (let i = 0; i < n; i++) if ((this.foliage[V.g[i]].type === 3) === bush && V.s[i] > 0) V.sort[m++] = V.s[i];
+    if (m <= budget) return 1e-9;
+    return V.sort.subarray(0, m).sort()[m - budget];
+  }
   cullFoliage(mode, cx, cz, R) {
+    if (mode === 'main') return this.cullFoliageMain();
     const gl = this.gl, cam = this.cullPos || this.camPos;   // (cullPos: the eye culled from, which the editor's player camera parts from the one drawn from)
     const lodDist = this.q.lodDist;
     for (const f of this.foliage) {
@@ -2219,7 +2288,11 @@ export class Renderer {
     // f.cullEye (the editor's player camera, culling for another view): the eye whose back faces are culled
     this.cullEye = f.cullEye ? [f.cullEye[0], f.cullEye[1], f.cullEye[2], 1] : null;
     this.cullEyeLive ||= !!this.cullEye; this.mainPass = false;
-    if (this.lodView) this.lodStats = { parts: [0, 0, 0], soldiers: [0, 0, 0], foliage: [0, 0, 0] };
+    if (this.lodView) {
+      this.lodStats = { parts: [0, 0, 0], soldiers: [0, 0, 0], foliage: [0, 0, 0], boxes: [0, 0, 0] };
+      // the buildings' tint: the eye culled from and its pixels per radian (set again below, once the cull eye is known)
+      this.lodBoxTint ||= new Float32Array(4);
+    }
     this.usePresetFor((f.overhead || 0) > 0.98, !!f.title);
     this.resize();
     this.time = f.time;
@@ -2258,6 +2331,7 @@ export class Renderer {
     this.extractPlanes(this.viewProj);
     (this.cullPos ||= new Float32Array(3)).set(cam.pos);
     this.cullStatic();
+    if (this.lodView) this.lodBoxStats(cam);
     // f.drawCam (the level editor's player camera): everything above and after - the frustum, the static and foliage
     // cull, LOD and draw distances, the shadow camera, the light grid, the grass - is chosen from f.cam (a player's eye,
     // with cam.aspect the player's screen), and the frame is drawn from drawCam, so what that player wouldn't draw shows
