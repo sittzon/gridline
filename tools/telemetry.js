@@ -1,6 +1,6 @@
 // Sums up the performance telemetry players' devices sent (server/telemetry.js: telemetry/<day>.jsonl).
 //
-//   npm run telemetry [-- --dir telemetry --days 7 --device iphone --level east-glen --json]
+//   npm run telemetry [-- --dir telemetry --days 7 --device iphone --level map:opus-crossing --json]
 //
 // Per device model (the GPU string with the OS and browser from the user agent): sessions, samples, frame time
 // (p50 / p95 / p99 of every window, hitches over 50 ms a minute), fps, the CPU stages that cost the most, the GPU

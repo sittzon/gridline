@@ -105,7 +105,7 @@ export class Game {
     this.log = log;
     this.maps = maps || new MapFiles();   // what this server built, as the clients get it (server/maps.js; one store for every match: server/lobby.js)
     this.loadMap(first.key);
-    this.respawnRule = first.respawn;   // the level's own vehicle respawn times, if it has any (respawnDelay)
+    this.useRules(first);
     this.botTarget = this.levelBots();
     this.spawnDeaths = new Map();
     this.env = new Environment({ dayMinutes, startHour, weather });
@@ -119,7 +119,7 @@ export class Game {
     this.projectiles = [];
     this.projId = 1;
     this.flags = this.map.flags.map(() => ({ owner: -1, cap: 0 }));
-    this.tickets = [START_TICKETS, START_TICKETS];
+    this.tickets = [this.startTickets, this.startTickets];
     this.bleedAcc = 0;
     // phase: 0 playing, 1 the round-end card, 2 the match lobby - a player-made match waits there until its commander
     // starts it (no bots, no spawning, nothing counted; phaseTimer > 0: the START_COUNTDOWN running), then plays
@@ -159,6 +159,13 @@ export class Game {
     return n === null || (n >= 1 && n <= this.seedMax) || KEPT_SEEDS.has(n);
   }
   get seeds() { return this.levels.map((key) => this.levelInfo(key).seed); }
+  // a level's own rules (a saved map's: saved.respawn / tickets / bots, server/library.js): the vehicles' return times
+  // (respawnDelay), each team's starting tickets, and its bots where the server fills with them (levelBots)
+  useRules(info) {
+    this.respawnRule = info.respawn;
+    this.startTickets = info.tickets ?? START_TICKETS;
+    this.mapBots = info.bots ?? null;
+  }
   // what the server knows of a level without building it: its definition, or the saved map that was loaded
   levelInfo(value) {
     const key = parseLevelKey(value);
@@ -247,6 +254,7 @@ export class Game {
   levelBots() {
     if (!this.botFill || !this.botsBase) return Math.min(this.botsBase, this.maxPlayers);
     const max = this.maxPlayers;
+    if (this.mapBots != null) return Math.min(this.mapBots, max);   // a saved map's own count (saved.bots)
     if ((this.map.size ?? 400) > 400) return max;
     const r = mulberry32(((this.map.seed >>> 0) ^ Math.imul(this.round, 0x9e3779b1)) >>> 0);
     r();
@@ -1316,7 +1324,7 @@ export class Game {
       if (this.phase === 0) {
         const own = t.team, foe = 1 - own;
         this.tickets[own] = Math.max(0, this.tickets[own] - TOWER_TICKETS.lost);
-        this.tickets[foe] = Math.min(START_TICKETS, this.tickets[foe] + TOWER_TICKETS.gained);
+        this.tickets[foe] = Math.min(this.startTickets, this.tickets[foe] + TOWER_TICKETS.gained);
         const by = this.players.get(t.by);
         if (by && by.team === foe) by.score += TOWER_TICKETS.score;
         this.checkRoundEnd();
@@ -1665,7 +1673,7 @@ export class Game {
     this.lastRound = { level: this.map.level, round: this.round, spawnDeaths: [...this.spawnDeaths.values()] };
     if (this.spawnDeaths.size) this.log('[playtest] ' + JSON.stringify(this.lastRound));
     const fresh = this.levelInfo(next).hash;   // (a saved map read again: saved anew since this round began)
-    if (next !== this.map.level || (fresh && fresh !== this.mapFile.hash)) { this.loadMap(next); this.respawnRule = this.levelInfo(next).respawn; }
+    if (next !== this.map.level || (fresh && fresh !== this.mapFile.hash)) { this.loadMap(next); this.useRules(this.levelInfo(next)); }
     else resetMap(this.map);
     this.env.dry = !!biome(this.map.biome).sand;
     if (!this.map.support) supportCosts(this.map);
@@ -1683,7 +1691,7 @@ export class Game {
     this.cratersSent = 0;
     this.projectiles.length = 0;
     this.flags = this.map.flags.map(() => ({ owner: -1, cap: 0 }));
-    this.tickets = [START_TICKETS, START_TICKETS];
+    this.tickets = [this.startTickets, this.startTickets];
     this.phase = this.started ? 0 : 2; this.phaseTimer = 0; this.winner = -1;   // (a match lobby's map changed: still waiting, the countdown off)
     for (const p of this.players.values()) {
       p.s.veh = -1; p.s.alive = 0; p.health = 0; p.respawnTick = this.tick + TICK_RATE; p.kills = 0; p.deaths = 0; p.score = 0;
@@ -1709,7 +1717,7 @@ export class Game {
   }
   beginMatch() {
     this.started = true; this.phase = 0; this.phaseTimer = 0;
-    this.tickets = [START_TICKETS, START_TICKETS]; this.bleedAcc = 0;
+    this.tickets = [this.startTickets, this.startTickets]; this.bleedAcc = 0;
     this.flags = this.map.flags.map(() => ({ owner: -1, cap: 0 }));
     for (const p of this.players.values()) { p.spawnChoice = -1; p.respawnTick = this.tick; p.kills = p.deaths = p.score = 0; }
     this.botTarget = this.levelBots(); this.balanceBots();

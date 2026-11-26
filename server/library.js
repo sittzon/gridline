@@ -15,14 +15,14 @@ export const MAPS_DIR = fileURLToPath(new URL('../maps', import.meta.url));
 export const MAX_FILE = 12 * 1024 * 1024;   // stock maps are at most 1.7 MB
 export const mapFileOf = (key, dir = MAPS_DIR) => join(dir, `${key.slice(4)}.glmap`);   // key: parseLevelKey's, so [a-z0-9-]
 
-// keys: the rotation's, any kind. Map of key -> { key, name, seed, biome, respawn, bytes }
+// keys: the rotation's, any kind. Map of key -> { key, name, seed, biome, respawn, tickets, bots, bytes }
 export function loadSavedMaps(keys, { dir = MAPS_DIR, log = console.log } = {}) {
   const out = new Map();
   for (const key of new Set(keys.map(parseLevelKey).filter(isSavedMap))) out.set(key, readSavedMap(key, { dir, log }));
   return out;
 }
 
-// one saved map, read and checked now: { key, name, seed, biome, respawn, bytes, hash }, or an Error saying why not
+// one saved map, read and checked now: { key, name, seed, biome, respawn, tickets, bots, bytes, hash }, or an Error saying why not
 export function readSavedMap(key, { dir = MAPS_DIR, log = console.log } = {}) {
   const file = mapFileOf(key, dir);
   let bytes;
@@ -36,7 +36,7 @@ export function readSavedMap(key, { dir = MAPS_DIR, log = console.log } = {}) {
   if (wrong) throw new Error(`${key}: ${file} is not a map it can play: ${wrong}`);
   const { name, seed, biome, saved } = decodeMap(bytes);
   log(`[maps] ${key} (${name}, ${biome}) checked in ${Math.round(performance.now() - t)} ms`);
-  return { key, name, seed, biome, respawn: saved.respawn ?? undefined, bytes, hash: createHash('sha256').update(bytes).digest('hex').slice(0, 24) };
+  return { key, name, seed, biome, respawn: saved.respawn ?? undefined, tickets: saved.tickets, bots: saved.bots, bytes, hash: createHash('sha256').update(bytes).digest('hex').slice(0, 24) };
 }
 
 // readSavedMap in a worker thread (library-worker.js), for a server that is playing: resolves to the same object, with

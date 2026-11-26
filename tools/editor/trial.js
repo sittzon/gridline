@@ -26,7 +26,7 @@ if (!isMainThread) {
   for (let round = 0; round < rounds; round++) {
     let a = 20250601 + round * 7919;
     Math.random = () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
-    const game = new Game({ levels: [key], savedMaps: new Map([[key, { key, name: D.name, seed: D.seed, biome: D.biome, respawn: D.saved?.respawn ?? undefined, bytes }]]), bots, botFill: false, weather: 'clear', log: () => {} });
+    const game = new Game({ levels: [key], savedMaps: new Map([[key, { key, name: D.name, seed: D.seed, biome: D.biome, respawn: D.saved?.respawn ?? undefined, tickets: D.saved?.tickets, bots: D.saved?.bots, bytes }]]), bots, botFill: false, weather: 'clear', log: () => {} });
     const kill = game.kill.bind(game);
     game.kill = (victim, ...rest) => { if (victim?.s && deaths.length < 3000) deaths.push([victim.team, Math.round(victim.s.x), Math.round(victim.s.z)]); return kill(victim, ...rest); };
     const was = new Map(), deckOf = new Map();

@@ -20,7 +20,7 @@ const FILES = { '/js/renderer.js': 'public/js/renderer.js', '/js/houses.js': 'pu
 const OWN = new Set(['world.js', 'refs.js', 'transform.js', 'editor.js', 'editor.css']);
 
 // the game's renderer needs a world clock and weather: a battle with nobody in it, watched as the title screen does
-const game = new Game({ level: process.argv[2] || 'east-glen', bots: 0, weather: 'clear', startHour: 11, dayMinutes: 0, log: () => {} });
+const game = new Game({ level: process.argv[2] || '1337', bots: 0, weather: 'clear', startHour: 11, dayMinutes: 0, log: () => {} });
 const statics = createStaticHost({
   mounts: [...['core', 'wire', 'client', 'input', 'audio', 'assets', 'devtools', 'gfx'].map((d) => [`/fieldkit/${d}/`, join(ROOT, 'fieldkit', d)]), ['/shared/', join(ROOT, 'shared')], ['/', join(ROOT, 'public')]],
   dev: true, log: () => {},   // no service worker: it would serve yesterday's editor

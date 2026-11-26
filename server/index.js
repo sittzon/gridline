@@ -38,9 +38,10 @@ const stamp = (d = new Date()) => {
   return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}T${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}.${String(d.getMilliseconds()).padStart(3, '0')}${o < 0 ? '-' : '+'}${p2(Math.floor(ao / 60))}:${p2(ao % 60)}`;
 };
 const log = (...a) => console.log(stamp(), ...a);
-// The default rotation, a different land each round: East Glen (countryside: seed 1337 by hand, levels.js), 18 South
-// Gate (alpine winter), 42 Quiet Bend (archipelago), 99 Copper Pines (desert), 20 Bitter Saddle (alpine summer).
-const DEFAULT_ROTATION = ['east-glen', 18, 42, 99, 20];
+// The default rotation, a different land each round: Opus Crossing (countryside: seed 1337's land made in the level
+// editor, maps/opus-crossing.glmap), 18 South Gate (alpine winter), 42 Quiet Bend (archipelago), 99 Copper Pines
+// (desert), 20 Bitter Saddle (alpine summer).
+const DEFAULT_ROTATION = ['map:opus-crossing', 18, 42, 99, 20];
 const defaultRotation = env.SEED || env.SEEDS || env.LEVEL || env.LEVELS ? null : DEFAULT_ROTATION;
 
 const mapsDir = env.MAPS_DIR || MAPS_DIR;   // saved maps (maps/<slug>.glmap): the rotation's, and any the commander picks
@@ -53,7 +54,7 @@ const houseOptions = (() => { try { return {
   seeds: env.SEEDS ? env.SEEDS.split(',').map(Number).filter(Number.isFinite) : null,
   level: env.LEVEL || undefined,
   levels: env.LEVELS?.split(',').map((s) => s.trim()).filter(Boolean) ?? defaultRotation,
-  savedMaps: loadSavedMaps([env.LEVEL, ...(env.LEVELS?.split(',') ?? [])].filter(Boolean), { dir: mapsDir, log }),   // map:<slug> (maps/, server/library.js)
+  savedMaps: loadSavedMaps([env.LEVEL, ...(env.LEVELS?.split(',') ?? defaultRotation ?? [])].filter(Boolean), { dir: mapsDir, log }),   // map:<slug> (maps/, server/library.js), the default rotation's too
   mapRotation: env.MAP_ROTATION !== '0',
   maxPlayers: Number(env.MAX_PLAYERS || 32),
   bots: Number(env.BOTS ?? 16),

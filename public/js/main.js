@@ -55,7 +55,7 @@ const G = {
   health: 100, respawn: 0, alive: false, deployRequested: false,
   pending: new InputQueue(180), outbox: [], seq: 0, acc: 0,   // pending: inputs the server hasn't confirmed (replayed on each snapshot)
   visOff: [0, 0, 0],
-  flags: [], tickets: [START_TICKETS, START_TICKETS], phase: 0, lobbyWait: null, winner: -1, phaseTimer: 0, roundsToWin: 0, series: [0, 0], matchWon: 0,
+  flags: [], tickets: [START_TICKETS, START_TICKETS], startTickets: START_TICKETS, phase: 0, lobbyWait: null, winner: -1, phaseTimer: 0, roundsToWin: 0, series: [0, 0], matchWon: 0,
   env: { time: 15.5, windDir: 0.6, windSpeed: 4, rain: 0, cloud: 0.3, wet: 0 },
   roster: new Map(), remote: new Map(), vehicles: new Map(), events: new EventTimeline({ lead: SNAPSHOT_EVERY, max: 400 }), projs: [],   // events: world events waiting for the interpolated timeline
   visAlive: null, staticDirty: true, movedBoxes: new Set(), lampsOn: false, lampsBroken: new Set(),   // (lamps shot out: indices into map.lamps; movedBoxes: shoved containers, for the next static patch)
@@ -512,7 +512,7 @@ const net = new Net({
       G.alive = G.deployRequested = G.revived = false;
       G.lobbyWait = null;
       G.phase = G.respawn = G.acc = G.streak = G.damageFx = G.suppress = 0; G.winner = G.killer = -1; G.killFocus = null;
-      G.tickets = [START_TICKETS, START_TICKETS]; G.death = G.deathPos = G.camTrans = null;
+      G.tickets = [G.startTickets, G.startTickets]; G.death = G.deathPos = G.camTrans = null;
       G.visOff.fill(0); G.vehVisOff.fill(0); G.shocks.length = G.heat.length = G.flickers.length = 0;
       G.recoil = G.recoilV = G.aimRecovery = G.adsT = G.adsV = 0; G.cannonCycle = null; G.lastKillT = -99; G.multi = 0;
       G.prevVeh = null; input.inVehicle = false; input.mouse.l = input.mouse.r = false;
@@ -1647,8 +1647,10 @@ function resetWorldState() {
 // the level is generated here, and nothing is ever played on that.
 function initWorld(level, file = null) {
   const first = !renderer;
-  map = file ? liveMap(decodeMap(file.bytes)) : createMap(level);
+  const data = file ? decodeMap(file.bytes) : null;
+  map = data ? liveMap(data) : createMap(level);
   map.hash = file?.hash ?? null;
+  G.startTickets = data?.saved?.tickets ?? START_TICKETS;   // (a saved map's own: the ticket bars fill from it)
   MAP_SIZE = map.size; PLAY_BOUND = map.playBound;
   if (first) boot('map built');
   G.seed = map.seed;
@@ -3435,7 +3437,7 @@ function frameBody(now) {
   }
   const prompt = promptText(s, inVeh);
   input.useTarget = prompt.some((a) => a.key === 'E');   // (a pad's Y uses it instead of swapping weapons)
-  hud.update(hudView('update', { self: s, dt, spreadPx, ads: G.adsT, capture, startTickets: START_TICKETS, netText: G.netText || '', vehicle: inVeh ? vehicleHudInfo(inVeh) : null, prompt }));
+  hud.update(hudView('update', { self: s, dt, spreadPx, ads: G.adsT, capture, startTickets: G.startTickets, netText: G.netText || '', vehicle: inVeh ? vehicleHudInfo(inVeh) : null, prompt }));
   const grenades = [];
   for (const pr of G.projs) if (pr.type === PROJ.GRENADE) grenades.push(pr);
   const vehList = [...G.vehicles.values()];

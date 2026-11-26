@@ -15,7 +15,7 @@ import { C, S, E, Writer, Reader, readWelcome, readMapOffer, mapReady, mapPath }
 import { PROTOCOL_VERSION } from '../shared/constants.js';
 
 test('map file: every biome round-trips exactly, and the map over it is createMap’s', () => {
-  for (const level of ['east-glen', 'kiln-crossing', 18, 42, 99, 20]) {
+  for (const level of [1337, 18, 42, 99, 20]) {
     const data = generateMap(level), bytes = encodeMap(data), back = decodeMap(bytes);
     assert.ok(isDeepStrictEqual(back, data), `${level}: the data`);
     assert.deepEqual(encodeMap(back), bytes, `${level}: the same bytes again`);
@@ -85,7 +85,7 @@ test('no world until the client has the map; then the welcome and the stream', (
 });
 
 test('a new round: nothing of it streams until its map is confirmed', () => {
-  const game = new Game({ levels: ['east-glen', 18], mapRotation: true, bots: 0, log: () => {} });
+  const game = new Game({ levels: [1337, 18], mapRotation: true, bots: 0, log: () => {} });
   const p = join(game), first = game.mapFile.hash;
   p.recv(mapReady(first));
   ticks(game, 6);
@@ -142,7 +142,7 @@ test('a crater queued when a client joins is dug once, not twice', () => {
 const PORT = 20000 + Math.floor(Math.random() * 1000);
 let proc;
 before(async () => {
-  proc = spawn(process.execPath, ['server/index.js'], { env: { ...process.env, PORT: String(PORT), HOST: '127.0.0.1', DEV: '1', BOTS: '0', LEVEL: 'east-glen', ADMIN_TOKEN: 'maps-test-only-token-0123' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  proc = spawn(process.execPath, ['server/index.js'], { env: { ...process.env, PORT: String(PORT), HOST: '127.0.0.1', DEV: '1', BOTS: '0', LEVEL: '1337', ADMIN_TOKEN: 'maps-test-only-token-0123' }, stdio: ['ignore', 'pipe', 'pipe'] });
   await new Promise((res, rej) => { proc.stdout.on('data', (d) => { if (String(d).includes('listening')) res(); }); proc.on('exit', (c) => rej(new Error(`server exited ${c}`))); });
 });
 after(() => proc.kill('SIGTERM'));

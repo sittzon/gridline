@@ -318,6 +318,18 @@ const camOut = el('div', { id: 'ed-cam-info', className: 'info' }, placeBox);
 // (levels.js respawn), and bots playing it
 el('div', { className: 'rule' }, placeBox);
 el('h3', { textContent: 'Balance' }, placeBox);
+// the map's starting tickets and bots (saved.tickets / bots; empty: the server's own - 250, and its pick by the map's
+// size and seed). Saved with the map; the server's BOTS=0 or BOT_FILL=0 still wins over the bots
+const rulesBox = el('div', { className: 'respawn' }, placeBox);
+const ticketsIn = el('input', { id: 'ed-tickets', type: 'number', min: 50, max: 1000, step: 10, placeholder: 250, onchange() { setRule('tickets', this.value, 50, 1000); } });
+const botsIn = el('input', { id: 'ed-bots', type: 'number', min: 0, max: 64, step: 1, placeholder: 'server', onchange() { setRule('bots', this.value, 0, 64); } });
+el('label', { className: 'num' }, rulesBox, [el('span', { textContent: 'Tickets per team' }), ticketsIn, el('span')]);
+el('label', { className: 'num' }, rulesBox, [el('span', { textContent: 'Bots' }), botsIn, el('span')]);
+function setRule(what, text, lo, hi) { edit({ do: 'set', kind: 'level', [what]: text.trim() === '' ? null : Math.max(lo, Math.min(hi, Math.round(Number(text) || lo))) }); }
+function showRules() {
+  if (document.activeElement === ticketsIn || document.activeElement === botsIn) return;   // (not under the cursor)
+  ticketsIn.value = S.tickets ?? ''; botsIn.value = S.bots ?? '';
+}
 const RESPAWN_TYPES = [['tank', 'Tank', 45], ['jeep', 'Jeep', 20], ['heli', 'Helicopter', 50], ['boat', 'Boat', 30]];   // (VDEF's usual times)
 const followIn = el('input', { id: 'ed-respawn', type: 'checkbox', onchange() { this.blur(); setRespawn(this.checked ? { lead: 100 } : null); } });
 el('label', { className: 'check' }, placeBox, [followIn, 'Wrecks come back sooner for the side behind']);
@@ -472,7 +484,7 @@ function refresh() {
   document.getElementById('ed-sight')?.classList.toggle('on', survey?.kind === 'sight');
   document.getElementById('ed-cam')?.classList.toggle('on', survey?.kind === 'camera');
   camModeIn.value = view?.player?.mode ?? '';
-  showDistances(); showRespawn();
+  showDistances(); showRespawn(); showRules();
   stopBtn.disabled = !S.playing;
   playLink.hidden = !S.playing;
   if (S.playing) { playLink.href = S.playing; playLink.textContent = `Game running: ${S.playing}`; }

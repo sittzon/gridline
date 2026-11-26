@@ -11,7 +11,7 @@ const batch = (n = 1) => ({ session: 'abcdef0123456789', device: { ua: 'test', g
 
 async function withServer(opts, fn) {
   const dir = mkdtempSync(join(tmpdir(), 'gl-tele-'));
-  const t = createTelemetry({ dir, level: () => ({ key: 'east-glen' }), ...opts });
+  const t = createTelemetry({ dir, level: () => ({ key: 'map:opus-crossing' }), ...opts });
   const srv = http.createServer((req, res) => t.route(req, res));
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   const url = `http://127.0.0.1:${srv.address().port}/api/telemetry`;
@@ -27,7 +27,7 @@ test('telemetry: a batch is stored as one line with the level and the time', asy
     await settle();
     const got = lines(dir);
     assert.equal(got.length, 1);
-    assert.equal(got[0].level.key, 'east-glen');
+    assert.equal(got[0].level.key, 'map:opus-crossing');
     assert.equal(got[0].samples.length, 3);
     assert.ok(got[0].at);
   });

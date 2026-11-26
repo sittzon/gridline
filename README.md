@@ -72,7 +72,7 @@ public/   PWA client
   - Shutdown on SIGTERM is graceful.
 
 ### Vehicles
-- Each HQ has a depot with 1 **tank** (MBT-4), 2 **jeeps** (LRV) and 1 **helicopter** (AH-9). Destroyed vehicles respawn there after 20–50 s (on East Glen it follows the score: sooner for the team behind on tickets, down to 10–30 s, later for the leader, 90 s at most); an abandoned vehicle (empty for 75 s) also returns to its depot.
+- Each HQ has a depot with 1 **tank** (MBT-4), 2 **jeeps** (LRV) and 1 **helicopter** (AH-9). Destroyed vehicles respawn there after 20–50 s (on Opus Crossing it follows the score: sooner for the team behind on tickets, down to 10–30 s, later for the leader, 90 s at most); an abandoned vehicle (empty for 75 s) also returns to its depot.
 - **E** enters or exits a vehicle and **F** switches seats. You can take an enemy vehicle if it's empty.
 - **Tank:** the driver controls the hull and the turret, which slews toward where you look. Its cannon fires a ballistic shell; the gold marker shows where the gun is actually aimed. The commander's roof machine gun is an exposed seat. The rear armour takes 1.5× damage. Tanks drive straight through walls, sandbags, crates, trees and lamp posts.
 - **Jeep:** fast and drifty, with a mounted machine gun. Every seat is exposed, so riders can be shot. A jeep crushes crates and runs over enemies.

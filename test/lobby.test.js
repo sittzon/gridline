@@ -107,8 +107,8 @@ test('rules: a closed schema, only maps this server plays', () => {
   assert.equal(parseRules('{"maps":["map:nowhere"]}', view).ok, false, 'a saved map the server hasn’t loaded');
   assert.equal(parseRules('{"bots":40}', view).ok, false);
   assert.equal(parseRules('x'.repeat(2000), view).ok, false, 'too long');
-  const r = parseRules('{"maps":["east-glen",18],"bots":6,"public":false}', view);
-  assert.ok(r.ok); assert.deepEqual(r.rules.levels, ['east-glen', 18]);
+  const r = parseRules('{"maps":[42,18],"bots":6,"public":false}', view);
+  assert.ok(r.ok); assert.deepEqual(r.rules.levels, [42, 18]);
   const random = parseRules('{}', view).rules;
   assert.ok(random.levels.length > 1 && random.levels.every((k) => view.allowed(k)), 'a random rotation within what’s allowed');
 });

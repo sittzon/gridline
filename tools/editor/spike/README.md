@@ -8,7 +8,7 @@ Superseded by the editor itself (`tools/editor/`, `npm run editor`), which carri
 game changes in `patches.js` (now in the game: placed houses' trim, door hinges and colours, floor tiles). Its server no
 longer starts, since those patches' anchors have changed; its tests still run.
 
-    node tools/editor/spike/server.js [level]        # then http://localhost:8091 (PORT); level: east-glen, 18, 42@desert ...
+    node tools/editor/spike/server.js [level]        # then http://localhost:8091 (PORT); level: 1337, 18, 42@desert ...
     node --test tools/editor/spike/spike.test.js    # about 4 min
 
 Click picks, drag moves, R turns, Del deletes, the Place buttons add a house, Ctrl/Cmd Z undoes. Fly with WASD and

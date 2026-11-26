@@ -398,7 +398,7 @@ function cmdHint(line) {
   if (c === 'commander') return 'name or #id: the match commander of the match watched (a player-made match; not a bot, not on a touch screen)   (Tab completes)';
   if (c === 'start') return 'start the match watched: its match lobby counts down 5 s, then the battle begins';
   if (c === 'end') return 'end the match watched: everyone in it goes back to the title   (asks y/n)';
-  if (c === 'create') return '[private] [maps east-glen,18,42] [bots none | fill | 0-31]: a new match (private: its code shows here)';
+  if (c === 'create') return '[private] [maps map:opus-crossing,18,42] [bots none | fill | 0-31]: a new match (private: its code shows here)';
   return 'time · weather · bots · kick · mute · team · teams · map · reset · matches · start · end · create';
 }
 function completions(line) {

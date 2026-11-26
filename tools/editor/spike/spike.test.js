@@ -22,8 +22,8 @@ assert.ok(simText.includes(inOrder), 'sim.js: the axis order moved');
 const { stepPlayer: stepZFirst } = await import(`data:text/javascript,${encodeURIComponent(simText
   .replace(inOrder, inOrder.split('\n').reverse().join('\n'))
   .replace(/from '(\.[^']+)'/g, (_, rel) => `from '${new URL(rel, SIM).href}'`))}`);
-const ALL = [...Array.from({ length: 100 }, (_, i) => i + 1), 1337, 'kiln-crossing', 'east-glen'];
-const DEEP = ['east-glen', 'kiln-crossing', '99', '42@desert', '18', '133@alpineWinter', '20', '1337@alpineSummer', '42', '15'];
+const ALL = [...Array.from({ length: 100 }, (_, i) => i + 1), 1337];
+const DEEP = ['1337', '99', '42@desert', '18', '133@alpineWinter', '20', '1337@alpineSummer', '42', '15'];
 const bases = new Map();
 const baseOf = (k) => bases.get(k) || bases.set(k, importMap(createMap(k))).get(k);
 const edits = (e) => ({ ...NO_EDITS, ...e });
@@ -173,7 +173,7 @@ test('move and turn a house: nothing changes away from it, nothing falls, and mo
 test('a turned house plays the same: rays, walking, doors, stairs, blasts', (t) => {
   const r = mulberry32(9);
   let houses = 0, rays = 0, rayOff = 0, walks = 0, walkOff = 0, worst = 0, blasts = 0, blastOff = 0;
-  for (const k of ['east-glen', '99', '18', '42']) {
+  for (const k of ['1337', '99', '18', '42']) {
     const base = baseOf(k);
     for (const o of objects(base).values()) {
       const others = [...new Set(base.buildings.map((b) => b.owner))].filter((u) => u !== o.uid);
@@ -238,7 +238,7 @@ test('a transform undone is the house as it was', () => {
 test('the catalogue: every kind of house in every biome, placed and standing', (t) => {
   const r = mulberry32(11);
   let n = 0;
-  for (const [key, level] of [['countryside', 'east-glen'], ['alpineWinter', '18'], ['desert', '99'], ['islands', '42'], ['alpineSummer', '20']]) {
+  for (const [key, level] of [['countryside', '1337'], ['alpineWinter', '18'], ['desert', '99'], ['islands', '42'], ['alpineSummer', '20']]) {
     assert.ok(BIOMES[key]);
     const base = baseOf(level);
     for (const kind in CATALOGUE) {
@@ -257,7 +257,7 @@ test('the catalogue: every kind of house in every biome, placed and standing', (
 test('bots fight whole battles on edited maps', (t) => {
   const random = Math.random;
   try {
-    for (const k of ['east-glen', '99', '18', '42', '20']) {
+    for (const k of ['1337', '99', '18', '42', '20']) {
       const r = mulberry32(3), base = baseOf(k), os = [...objects(base).values()];
       let e = edits({ gone: [os[0].uid, os[1].uid] });
       for (const o of os.slice(2, 9)) {

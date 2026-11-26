@@ -640,9 +640,9 @@ test('driving through a fence smashes it and slows the vehicle; bullets pass, so
 test('radio mast: two fundaments lost to explosives topple it; it lands as fixed cover and resets with the round', async () => {
   const { BOOM, KW, TICK_RATE } = await import('../shared/constants.js');
   const { TOWER, TOWER_TICKETS, damageBox } = await import('../shared/map.js');
-  const g = new Game({ level: 'kiln-crossing', bots: 0, log: () => {} });
+  const g = new Game({ level: 1337, bots: 0, log: () => {} });
   const t = g.map.towers[0];
-  assert.ok(t, 'Kiln Crossing has its mast');
+  assert.ok(t, 'seed 1337 has its masts');
   assert.ok(g.map.dormant.every((id) => !g.map.alive[id]), 'fallen colliders start switched off');
   const foot = (k) => g.map.boxes[t.feet[k]];
   assert.equal(damageBox(g.map, t.feet[0], 1e6).length, 0, 'bullets and blows do nothing to a fundament');
@@ -942,7 +942,7 @@ test('a bot near the enemy mast with rockets goes for a fundament; under fire it
 test('a falling mast kills whoever it lands on, and the kill is the mast\'s', async () => {
   const { BOOM, KW, TICK_RATE } = await import('../shared/constants.js');
   const { TOWER, towerDirVec } = await import('../shared/map.js');
-  const g = new Game({ level: 'kiln-crossing', bots: 0, log: () => {} });
+  const g = new Game({ level: 1337, bots: 0, log: () => {} });
   const t = g.map.towers[0];
   const p = g.addPlayer('p', 'tok'); g.spawn(p, 255);
   const kills = [];
@@ -1116,7 +1116,7 @@ test('three-storey houses: kept up, two flights one after the other take you to 
 test('map generation is unchanged by refactors: fingerprints of known maps', async () => {
   const { fingerprint } = await import('./fingerprint.js');
   // countryside maps as of the biome groundwork; refresh (node test/fingerprint.js) only for an intended change
-  const GOLDEN = { 1337: 'd68a611b', '42@countryside': 'd493d4', 7: '2374c0a7', '99@countryside': '41ff700f', 2024: '1e7c8b73', 'kiln-crossing': 'e77ac49d', 'east-glen': '7a9d3cdf' };   // (42 and 99 became other biomes' seeds; refreshed for bridges square to the water they cross)
+  const GOLDEN = { 1337: 'd68a611b', '42@countryside': 'd493d4', 7: '2374c0a7', '99@countryside': '41ff700f', 2024: '1e7c8b73' };   // (42 and 99 became other biomes' seeds; refreshed for bridges square to the water they cross)
   for (const [k, v] of Object.entries(GOLDEN)) assert.equal(fingerprint(/^\d+$/.test(k) ? Number(k) : k), v, `map ${k}`);
 });
 
@@ -1129,7 +1129,6 @@ test('biomes: every generated level has one from its seed (only built ones are p
   }
   assert.equal(biome('reserved').key, 'countryside', 'a planned biome falls back to the countryside until it is built');
   assert.equal(createMap(1337).biome, 'countryside');
-  assert.equal(createMap('kiln-crossing').biome, 'countryside', 'an authored level names its own');
 });
 
 test('alpine: the gorge bridges\' tracks are graded down from the rims (no track straight up a cliff)', () => {
@@ -1549,7 +1548,7 @@ test('patrol boats: four a team at jetties round its half, plane at speed, heel 
 test('bot numbers per level: bigger levels fill to the player limit, standard ones half to full; BOTS=0 off', () => {
   const max = 32;
   for (const lvl of [42, '133@alpineWinter']) assert.equal(new Game({ level: lvl, bots: 16, botFill: true, log: () => {} }).botTarget, max, `${lvl}: full`);
-  const counts = [1337, 7, 2024, 99, 12, 'kiln-crossing'].map((lvl) => new Game({ level: lvl, bots: 16, botFill: true, log: () => {} }).botTarget);
+  const counts = [1337, 7, 2024, 99, 12].map((lvl) => new Game({ level: lvl, bots: 16, botFill: true, log: () => {} }).botTarget);
   for (const n of counts) assert.ok(n >= max / 2 && n <= max, `between half and full (${n})`);
   assert.ok(new Set(counts).size > 2, `they vary (${counts})`);
   assert.equal(new Game({ level: 42, bots: 0, botFill: true, log: () => {} }).botTarget, 0, 'BOTS=0: none');
@@ -1620,8 +1619,10 @@ test('map rotation: a different biome every round, and no level passed over for 
     for (let r = 1; r < rounds; r++) { g.resetRound(); seq.push([g.map.level, g.map.biome]); }
     return seq;
   };
-  const def = play(['east-glen', 18, 42, 99, 20], 7);   // the server's default rotation (DEFAULT_ROTATION in server/index.js)
-  assert.deepEqual(def.map(([l]) => l), ['east-glen', 18, 42, 99, 20, 'east-glen', 18]);
+  // the server's default rotation (DEFAULT_ROTATION in server/index.js), with seed 1337 for its saved first map (Opus
+  // Crossing: seed 1337's land, the countryside)
+  const def = play([1337, 18, 42, 99, 20], 7);
+  assert.deepEqual(def.map(([l]) => l), [1337, 18, 42, 99, 20, 1337, 18]);
   assert.deepEqual(def.slice(0, 5).map(([, b]) => b), ['countryside', 'alpineWinter', 'islands', 'desert', 'alpineSummer']);
   // two countryside levels side by side (7, 3) and one alpine winter (18): the biome still changes every round, and
   // 3 is played instead of skipped each time
@@ -1637,7 +1638,6 @@ test('seed ceiling: with seedMax the rotation stays in 1..seedMax and higher see
   assert.equal(g.levelAllowed(101), false);
   assert.equal(g.levelAllowed('133@alpineWinter'), false, 'a seed@biome key counts its seed');
   assert.equal(g.levelAllowed('99@alpineWinter'), true);
-  assert.equal(g.levelAllowed('kiln-crossing'), true, 'authored levels always');
   assert.throws(() => new Game({ seed: 1338, seedMax: 100, bots: 0, log: () => {} }), /SEED_MAX/);
   const kept = new Game({ seed: 1337, seedMax: 100, mapRotation: true, bots: 0, log: () => {} });
   assert.equal(kept.levels[0], 1337, 'a kept seed (KEPT_SEEDS) starts despite the ceiling');
@@ -1648,42 +1648,17 @@ test('seed ceiling: with seedMax the rotation stays in 1..seedMax and higher see
   assert.ok(new Game({ seed: 1337, bots: 0, log: () => {} }).levelAllowed(4000000000), 'no ceiling: any seed');
 });
 
-test('East Glen: mirrored flags round a bridgehead as far by road from both HQs, three straight gentle bridges', async () => {
-  const { supportCosts } = await import('../shared/map.js');
-  const { routeToFlag } = await import('../server/routes.js');
-  const { createVehicle, stepVehicle, VT, newVehEvent } = await import('../shared/vehicles.js');
-  const m = createMap('east-glen'), [H0, H1] = m.hqs, by = Object.fromEntries(m.flags.map((f) => [f.name, f]));
-  const road = (h, f) => {
-    const p = routeToFlag(m, h.x, h.z, f, true);
-    assert.ok(p, `${f.name} is reached by road`);
-    return p.slice(1).reduce((s, q, i) => s + Math.hypot(q[0] - p[i][0], q[1] - p[i][1]), 0);
-  };
-  for (const [west, east] of [['A', 'D'], ['B', 'E'], ['C', 'C']]) {
-    for (const [near, far] of [[H0, H1], [H1, H0]]) {
-      const own = road(near, by[near === H0 ? west : east]), other = road(far, by[near === H0 ? east : west]);
-      assert.ok(Math.abs(own - other) < 5, `${west}/${east}: ${own.toFixed(1)} m against ${other.toFixed(1)} m`);
-    }
-  }
-  const cost = supportCosts(m);
-  for (const id of m.support.ids) assert.notEqual(cost[id], 255, `block ${id} is supported`);
-  assert.equal(m.bridges.length, 3);
-  for (const br of m.bridges) {
-    const [ax, az] = br.a, [bx, bz] = br.b, L = Math.abs(bx - ax), sec = L / br.deck.length;
-    assert.ok(Math.abs(bz - az) < 0.3, `the bridge at z ${az.toFixed(0)} runs straight along x`);
-    for (let k = 1; k < br.edge.length; k++) assert.ok(Math.abs(br.edge[k] - br.edge[k - 1]) / sec < 0.08, `the bridge at z ${az.toFixed(0)} is under 8%`);
-    for (const type of [VT.TANK, VT.JEEP]) for (const dir of [1, -1]) {
-      const from = dir > 0 ? Math.min(ax, bx) : Math.max(ax, bx), x = from - dir * 9, yaw = dir > 0 ? -Math.PI / 2 : Math.PI / 2;
-      const v = createVehicle(0, type, 0, x, m.groundAt(x, az, 50), az, yaw);
-      for (let i = 0; i < 1500 && (v.x - from) * dir < L + 6; i++) stepVehicle(v, { buttons: 0, mx: 0, mz: 1, yaw, pitch: 0 }, m, 1 / 60, { wet: 0 }, newVehEvent());
-      assert.ok((v.x - from) * dir >= L + 6, `vehicle ${type} crosses at z ${az.toFixed(0)}, direction ${dir}`);
-    }
-  }
-});
-
 test('level balance: wrecked vehicles come back sooner for the side behind on tickets, later for the leader, the same for both', async () => {
   const { VT, VDEF } = await import('../shared/vehicles.js');
   const { TICK_RATE } = await import('../shared/constants.js');
-  const g = new Game({ levels: ['east-glen', 18], mapRotation: true, bots: 0, log: () => {} });
+  // the rule rides in a saved map (East Glen's, a hand-crafted level since removed): seed 1337 saved with it, then 18
+  const { saveLevel } = await import('../tools/save-map.js'), { loadSavedMaps } = await import('../server/library.js');
+  const fs = await import('node:fs'), os = await import('node:os'), path = await import('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gridline-rule-'));
+  fs.writeFileSync(path.join(dir, 'rule.glmap'), saveLevel('1337', 'rule', { respawn: { lead: 100, tank: [15, 90], jeep: [10, 30], heli: [30, 75] } }).bytes);
+  const savedMaps = loadSavedMaps(['map:rule'], { dir, log: () => {} });
+  fs.rmSync(dir, { recursive: true, force: true });
+  const g = new Game({ levels: ['map:rule', 18], savedMaps, mapRotation: true, bots: 0, log: () => {} });
   const tank = (team) => g.vehicles.find((v) => v.type === VT.TANK && v.spawn.team === team);
   const usual = VDEF[VT.TANK].respawn, wait = (tickets) => { g.tickets = tickets; return [0, 1].map((team) => g.respawnDelay(tank(team))); };
   assert.deepEqual(wait([200, 200]), [usual, usual], 'level on tickets: the usual time');
@@ -1713,5 +1688,5 @@ test('level balance: wrecked vehicles come back sooner for the side behind on ti
   g.resetRound();
   assert.deepEqual(wait([250, 1]), [usual, usual], 'a level without the rule keeps the usual times');
   g.resetRound();
-  assert.deepEqual(wait([250, 1]), [90, 15], 'and the rule returns with East Glen');
+  assert.deepEqual(wait([250, 1]), [90, 15], 'and the rule returns with its map');
 });

@@ -19,7 +19,7 @@ let library = null;
 function propTemplate(t) {
   if (!library) {
     library = new Map();
-    for (const level of ['east-glen', '42@desert', '18', '42', '99', 'kiln-crossing']) {
+    for (const level of ['1337', '42@desert', '18', '42', '99', '20']) {
       const D = generateMap(levelDefinition(level));
       for (const p of D.props) {
         if (library.has(p.t) || !PROPS.includes(p.t) || p.support >= 0) continue;

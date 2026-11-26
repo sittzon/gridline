@@ -5,7 +5,7 @@ it again, so it stays as it is when the generator changes.
 
     npm run save-map -- 18 south-gate                              # a seed, seed@biome or hand-crafted level, as a file
     npm run editor -- 18                                           # or edited in 3D first (tools/editor/README.md)
-    LEVELS=map:south-gate,east-glen npm start                      # in the rotation
+    LEVELS=map:south-gate,18 npm start                      # in the rotation
     MAPS_DIR=/somewhere/else LEVELS=map:south-gate npm start       # files from another directory
 
 - The level key is `map:<slug>`; the name shown follows the slug (`south-gate`: South Gate).

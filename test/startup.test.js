@@ -20,7 +20,7 @@ test('the road texture painted from the map file (the worker) is the live map’
   const { generateMap, liveMap } = await import('../shared/map.js');
   const { encodeMap, decodeMap } = await import('../shared/mapfile.js');
   const { paintRoads, roadKey, roadTexSize } = await import('../public/js/roadtex.js');
-  for (const level of ['east-glen', 18]) {
+  for (const level of [1337, 18]) {
     const bytes = encodeMap(generateMap(level)), file = decodeMap(bytes), live = liveMap(decodeMap(bytes));
     const S = roadTexSize(1024, live.size) / 4;   // (a quarter size: the same code, a quicker test)
     assert.equal(roadKey(file, S), roadKey(live, S), `${level}: key`);

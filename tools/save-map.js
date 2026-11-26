@@ -3,7 +3,7 @@
 // generator becomes, until it's saved again.
 //
 //   npm run save-map -- <level> <slug> [--force] [--dir maps]
-//     level: a seed, seed@biome, or a hand-crafted level's key       slug: a-z, 0-9 and dashes; the name follows it
+//     level: a seed or seed@biome       slug: a-z, 0-9 and dashes; the name follows it
 //   e.g. npm run save-map -- 18 south-gate   ->  maps/south-gate.glmap, played with LEVELS=map:south-gate
 import { writeFileSync, renameSync, linkSync, unlinkSync, mkdirSync } from 'node:fs';
 import { generateMap } from '../shared/map.js';
@@ -12,13 +12,15 @@ import { SAVED_VERSION, parseLevelKey, levelDefinition, isSavedMap, savedMapName
 import { checkMap } from '../server/mapcheck.js';
 import { MAPS_DIR, mapFileOf } from '../server/library.js';
 
-export function saveLevel(level, slug) {
+// respawn: the wrecked vehicles' return rule to save with it (levels.js's form; a hand-crafted level's own otherwise)
+export function saveLevel(level, slug, { respawn } = {}) {
   const from = parseLevelKey(level), key = parseLevelKey(`map:${slug}`);
   if (from === null || isSavedMap(from)) throw new Error(`"${level}" is not a seed, seed@biome or hand-crafted level`);
   if (!isSavedMap(key) || key !== `map:${slug}`) throw new Error(`"${slug}" is not a slug: 1-40 of a-z, 0-9 and dashes between them`);
   const layout = levelDefinition(from), data = generateMap(layout);
   data.level = key; data.name = savedMapName(key);
-  data.saved = { version: SAVED_VERSION, respawn: layout.respawn ? structuredClone(layout.respawn) : null };
+  const rule = respawn ?? layout.respawn;
+  data.saved = { version: SAVED_VERSION, respawn: rule ? structuredClone(rule) : null };
   const bytes = encodeMap(data), wrong = checkMap(() => decodeMap(bytes), key);
   if (wrong) throw new Error(`that map can't be saved: ${wrong}`);
   return { key, name: data.name, biome: data.biome, bytes };

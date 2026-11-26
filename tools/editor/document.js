@@ -42,10 +42,15 @@ function keyOf(slug) {
   if (!isSavedMap(key) || key !== `map:${slug}`) throw new Refused('a map’s file name is 1-40 of a-z, 0-9 and dashes between them');
   return key;
 }
-// as a saved map under its key
-function sealed(D, key, respawn) {
+// A map's own rules, as saved (respawn times, starting tickets, bots; null: the server's own); an edit's set wins over
+// the base's (edits.respawn / tickets / bots, model.js)
+const RULES = ['respawn', 'tickets', 'bots'];
+const rulesOf = (saved) => ({ respawn: saved?.respawn ?? null, tickets: saved?.tickets ?? null, bots: saved?.bots ?? null });
+const withEdits = (rules, e) => Object.fromEntries(RULES.map((k) => [k, e[k] !== undefined ? e[k] : rules[k]]));
+// as a saved map under its key (tickets and bots only when set: a map without them is what it always was, to the byte)
+function sealed(D, key, rules) {
   D.level = key; D.name = savedMapName(key);
-  D.saved = { version: SAVED_VERSION, respawn: respawn ?? null };
+  D.saved = { version: SAVED_VERSION, respawn: rules?.respawn ?? null, ...(rules?.tickets != null && { tickets: rules.tickets }), ...(rules?.bots != null && { bots: rules.bots }) };
   return encodeMap(D);
 }
 
@@ -83,8 +88,7 @@ export class Doc {
     }
     let data;
     try { data = generateMap(layout); } catch (e) { throw new Refused(`that land can’t be built: ${e.message}`); }
-    const respawn = layout.respawn ? structuredClone(layout.respawn) : null;
-    this.begin(sealed(data, UNTITLED, respawn), { origin });
+    this.begin(sealed(data, UNTITLED, { respawn: layout.respawn ? structuredClone(layout.respawn) : null }), { origin });
   }
   openSaved(slug) {
     const key = keyOf(slug), file = read(mapFileOf(key, this.dir));
@@ -100,7 +104,7 @@ export class Doc {
         const bytes = encodeMap(P.base);
         // a base may have what an edit put right (a flag no road reached), so it's only what it compiles to that counts
         const base = openBase(bytes), edits = readEdits(base, P.edits);
-        if (Buffer.compare(sealed(compile(base, edits), key, edits.respawn !== undefined ? edits.respawn : P.base.saved?.respawn), file) !== 0) throw new Refused('it no longer makes the map that’s saved');
+        if (Buffer.compare(sealed(compile(base, edits), key, withEdits(rulesOf(P.base.saved), edits)), file) !== 0) throw new Refused('it no longer makes the map that’s saved');
         from = { bytes, edits, origin: readOrigin(P.origin) };
       }
     } catch (e) {
@@ -109,13 +113,13 @@ export class Doc {
     this.begin(from?.bytes ?? file, { origin: from?.origin ?? { slug }, edits: from?.edits, slug, disk: sha(file), note });
   }
   begin(bytes, { origin, edits = null, slug = null, disk = null, note = '' }) {
-    const base = openBase(bytes), start = edits ?? base.edits, respawn = decodeMap(bytes).saved?.respawn ?? null;
-    const key = slug ? `map:${slug}` : UNTITLED, built = this.build(base, start, key, respawn);
-    Object.assign(this, { base, respawn, origin, slug, key, disk, note, built, edits: start, savedEdits: start, past: [], future: [], pastLabels: [], futureLabels: [], autosaved: start, tried: null });
+    const base = openBase(bytes), start = edits ?? base.edits, rules = rulesOf(decodeMap(bytes).saved);
+    const key = slug ? `map:${slug}` : UNTITLED, built = this.build(base, start, key, rules);
+    Object.assign(this, { base, rules, origin, slug, key, disk, note, built, edits: start, savedEdits: start, past: [], future: [], pastLabels: [], futureLabels: [], autosaved: start, tried: null });
     this.rev++;
   }
-  build(base, edits, key, respawn) {
-    const D = compile(base, edits), owners = ownersOf(base, edits, D), bytes = sealed(D, key, edits.respawn !== undefined ? edits.respawn : respawn);
+  build(base, edits, key, rules) {
+    const D = compile(base, edits), owners = ownersOf(base, edits, D), bytes = sealed(D, key, withEdits(rules, edits));
     // the check (the game's, as for a saved map: ~50 ms) is made when first asked for, so an edit is shown first
     let wrong;
     return { bytes, data: decodeMap(bytes), owners, get checked() { return wrong !== undefined; }, get wrong() { return (wrong ??= checkMap(() => decodeMap(bytes), key)); } };
@@ -132,7 +136,7 @@ export class Doc {
   // taken next is not built again
   tryOut(op) {
     try {
-      const edits = applyOp(this.base, this.edits, op), built = this.build(this.base, edits, this.key, this.respawn);
+      const edits = applyOp(this.base, this.edits, op), built = this.build(this.base, edits, this.key, this.rules);
       this.tried = { rev: this.rev, op: JSON.stringify(op), edits, built };
       return { why: null, built };
     } catch (e) {
@@ -159,7 +163,7 @@ export class Doc {
     for (; n < 0; n++) { this.future.push(edits); this.futureLabels.push(this.pastLabels.pop()); edits = this.past.pop(); }
     for (; n > 0; n--) { this.past.push(edits); this.pastLabels.push(this.futureLabels.pop()); edits = this.future.pop(); }
     this.tried = null;
-    this.built = this.build(this.base, edits, this.key, this.respawn);
+    this.built = this.build(this.base, edits, this.key, this.rules);
     this.edits = edits; this.note = '';
     this.rev++;
   }
@@ -205,14 +209,14 @@ export class Doc {
   }
   take(edits, built = null) {
     this.tried = null;
-    this.built = built ?? this.build(this.base, edits, this.key, this.respawn);
+    this.built = built ?? this.build(this.base, edits, this.key, this.rules);
     this.before = this.edits; this.edits = edits; this.note = '';
     this.rev++;
   }
 
   // replace: the hash of the file that's to be replaced, as the refusal named it
   save(slug, { replace = null } = {}) {
-    const key = keyOf(slug), built = key === this.key ? this.built : this.build(this.base, this.edits, key, this.respawn);
+    const key = keyOf(slug), built = key === this.key ? this.built : this.build(this.base, this.edits, key, this.rules);
     if (built.wrong) throw new Refused(`it can’t be saved while the game couldn’t play it: ${built.wrong}`);
     const file = mapFileOf(key, this.dir), now = read(file), hash = now && sha(now);
     if (hash && hash !== replace && !(slug === this.slug && hash === this.disk)) {
@@ -240,7 +244,7 @@ export class Doc {
     const added = (p) => p.from < 0;
     return {
       rev: this.rev, key: this.key, slug: this.slug, gone: e.gone.length, moved: Object.keys(e.at).length, added: e.added.length, name: D.name, biome: D.biome, size: D.size, half: D.half, playBound: D.playBound,
-      respawn: e.respawn !== undefined ? e.respawn : this.respawn, origin: this.origin, note: this.note, ...check, dirty: this.dirty, canUndo: this.past.length > 0, canRedo: this.future.length > 0, history: { past: this.pastLabels.slice(-40), future: this.futureLabels.slice(-40) },
+      ...withEdits(this.rules, e), origin: this.origin, note: this.note, ...check, dirty: this.dirty, canUndo: this.past.length > 0, canRedo: this.future.length > 0, history: { past: this.pastLabels.slice(-40), future: this.futureLabels.slice(-40) },
       flags: D.flags.map((f, i) => ({ letter: f.name, title: f.title, x: f.x, y: f.y, z: f.z, level: e.flags[i].level, added: added(e.flags[i]) })),
       hqs: D.hqs.map(({ x, y, z }) => ({ x, y, z })),
       spawns: e.spawns.map((v) => ({ type: v.type, team: v.team, x: v.x, z: v.z, yaw: v.yaw, field: v.field, added: added(v) })),
@@ -320,7 +324,7 @@ function describe(op) {
   }
   if (op.kind === 'ground') return `${op.tool} brush`;
   if (op.kind === 'paint') return `${op.do === 'put' ? 'put down' : op.do} ${op.what === 'all' ? 'everything' : String(op.what).replace(/^\w+:/, '')}`;
-  if (op.kind === 'level') return 'vehicle return times';
+  if (op.kind === 'level') return op.tickets !== undefined ? 'tickets' : op.bots !== undefined ? 'bots' : 'vehicle return times';
   if (op.kind === 'house') return `new ${CATALOGUE[op.house]?.name.toLowerCase() ?? 'house'}`;
   const what = op.kind === 'object' ? String(op.uid).replace(/:\d+$/, '').replace(/^base$/, 'road') : op.kind === 'road' && op.street ? 'street' : op.kind;
   return `${{ add: 'new', remove: 'take away', move: 'move', turn: 'turn', set: 'change', home: 'send home', adopt: 'reshape', restore: 'put back' }[op.do] ?? op.do} ${what}`;

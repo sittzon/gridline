@@ -34,7 +34,7 @@ function find(base, edits, make, p, radii = [16, 24, 32, 44, 60, 80]) {
 }
 
 test('edits: nothing touched is the base exactly, every edit plays, and home is home', () => {
-  for (const level of ['east-glen', 'kiln-crossing', '18', '42', '99', '20']) {
+  for (const level of ['1337', '18', '42', '99', '20']) {
     const { bytes, key } = saveLevel(level, 'probe'), base = openBase(bytes);
     assert.ok(same(built(base, base.edits), bytes), `${level}: untouched`);
     let e = base.edits;
@@ -66,7 +66,7 @@ test('edits: nothing touched is the base exactly, every edit plays, and home is 
 });
 
 test('edits: what the model refuses, and what a project file can’t smuggle in', () => {
-  const { bytes } = saveLevel('east-glen', 'probe'), base = openBase(bytes), e = base.edits;
+  const { bytes } = saveLevel('1337', 'probe'), base = openBase(bytes), e = base.edits;
   const no = (op, why) => assert.throws(() => compile(base, applyOp(base, e, op)), (err) => err instanceof Refused && why.test(err.message), JSON.stringify(op));
   const [a, b] = e.flags;
   no({ do: 'move', kind: 'flag', i: 0, x: b.x + 3, z: b.z }, /overlap another flag/);
@@ -142,7 +142,7 @@ test('document: saved as the game plays it, and never over what it didn’t mean
 
   // what the game couldn't play isn't saved
   const lost = new Doc(join(dir, 'doc'));
-  lost.open({ level: 'east-glen' });
+  lost.open({ seed: 1337 });
   lost.base.bytes = (() => {   // a wall block lifted off what holds it up
     const D = decodeMap(lost.base.bytes), b = D.boxes.find((q) => q.destructible && q.building >= 0 && D.buildings[q.building].wallIds.includes(q.id));
     b.min[1] += 60; b.max[1] += 60;
@@ -221,7 +221,7 @@ test('server: 127.0.0.1 only, the key, the exact host and origin', async () => {
 });
 
 test('playtest: a game on the map as it is, gone when the editor is', async () => {
-  E = await createEditor({ port: 0, dir: join(dir, 'play'), level: 'east-glen', log: () => {} });
+  E = await createEditor({ port: 0, dir: join(dir, 'play'), level: '1337', log: () => {} });
   try {
     const url = E.play.url ?? await E.play.start(E.doc.key, E.doc.built.bytes);
     const status = await (await fetch(`${url}api/status`)).json();
@@ -246,7 +246,7 @@ test('playtest: a game on the map as it is, gone when the editor is', async () =
 
 // ---- phase 4: objects
 test('objects: everything belongs to one, and taking one away leaves the rest as it was', async () => {
-  for (const level of ['east-glen', '42@desert', '18']) {
+  for (const level of ['1337', '42@desert', '18']) {
     const { bytes, key } = saveLevel(level, 'probe'), base = openBase(bytes), B = decodeMap(bytes), O = base.objects;
     const kinds = new Set(O.list.map((o) => o.kind));
     for (const k of ['house', 'tree', 'bush', 'prop', 'mast', 'structure']) assert.ok(kinds.has(k), `${level}: ${k}s`);
@@ -277,7 +277,7 @@ test('objects: everything belongs to one, and taking one away leaves the rest as
 
 test('houses: moved, turned and placed from the catalogue; home is home', async () => {
   const { CATALOGUE } = await import('../tools/editor/houses.js');
-  const { bytes, key } = saveLevel('east-glen', 'probe'), base = openBase(bytes);
+  const { bytes, key } = saveLevel('1337', 'probe'), base = openBase(bytes);
   const house = base.objects.list.find((o) => o.kind === 'house' && [[6, 0, 1], [0, 6, 1], [-6, 0, 2], [0, -6, 3], [8, 8, 0]].some(([dx, dz, turns]) => !refused(() => compile(base, applyOp(base, base.edits, { do: 'move', kind: 'object', uid: o.uid, dx, dz, turns })))));
   assert.ok(house, 'a house that may move');
   let e = null;
@@ -366,12 +366,16 @@ test('things: what moves, by its own steps; what carries its ground; what stays'
 test('ground and roads: brushes, a bridged road bots drive over, bot paths, roads taken away', async () => {
   const { trial } = await import('../tools/editor/trial.js');
   const { liveMap } = await import('../shared/map.js');
-  const { bytes, key } = saveLevel('east-glen', 'probe'), base = openBase(bytes), B = decodeMap(bytes), live = liveMap(decodeMap(bytes));
+  const { bytes, key } = saveLevel('1337', 'probe'), base = openBase(bytes), B = decodeMap(bytes), live = liveMap(decodeMap(bytes));
   const playable = (e) => { const D = compile(base, e); D.level = key; const u = encodeMap(D); assert.equal(checkMap(() => decodeMap(u), key), null); return u; };
   const f = B.flags[0];
   for (const tool of ['raise', 'lower', 'smooth', 'flatten', 'restore']) playable(applyOp(base, base.edits, { do: 'stroke', kind: 'ground', tool, pts: [[f.x + 30, f.z], [f.x + 40, f.z + 5]], r: 12, amount: 3 }));
   {  // a brush over a road moves the ground under it (the road is painted on the ground)
-    const r = B.roads.find((q) => !q.track && !q.path && !q.spans.length && q.pts.length > 20), [x, z] = r.pts[Math.floor(r.pts.length / 2)];
+    // a stretch of road on dry ground with nothing standing within the brush's reach (what stands holds the ground)
+    // (trees and scatter give way: they hold nothing, as the editor's pinsOf has it)
+    const loose = new Set([...B.trees.map((t) => t.boxId), ...B.props.filter((q) => q.support < 0 && ['fern', 'log', 'stump', 'rock_a', 'rock_b', 'rock_c'].includes(q.t)).map((q) => q.boxId)]);
+    const clear = ([x, z]) => live.heightAt(x, z) > 1 && live.queryBoxes(x - 12, -50, z - 12, x + 12, 200, z + 12, []).every((b) => loose.has(b.id));
+    const [x, z] = B.roads.filter((q) => !q.track && !q.path && !q.spans.length && q.pts.length > 20).flatMap((q) => q.pts).find(clear);
     const D = decodeMap(playable(applyOp(base, base.edits, { do: 'stroke', kind: 'ground', tool: 'raise', pts: [[x, z]], r: 10, amount: 3 })));
     assert.ok(liveMap(D).heightAt(x, z) > live.heightAt(x, z) + 1, 'the road is raised with the ground');
   }
@@ -383,18 +387,18 @@ test('ground and roads: brushes, a bridged road bots drive over, bot paths, road
   const kept = B.roads.filter((r, i) => !crossing.includes(i) && !r.track && !r.infantry).flatMap((r) => r.pts.filter((_, k) => k % 3 === 0));
   const wet = (a, b) => { let n = 0; for (let t = 0.04; t < 0.96; t += 0.02) if (live.heightAt(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t) < 0.3) n++; return n; };
   const pairs = [];
-  for (const p of kept) for (const q of kept) { const d = Math.hypot(p[0] - q[0], p[1] - q[1]); if (d > 35 && d < 110 && wet(p, q) >= 3) pairs.push([p, q, d]); }
+  for (const p of kept) for (const q of kept) { const d = Math.hypot(p[0] - q[0], p[1] - q[1]); if (d > 35 && d < 170 && wet(p, q) >= 3) pairs.push([p, q, d]); }
   pairs.sort((x, y) => x[2] - y[2]);
   let made = null;
   for (const [p, q] of pairs.slice(0, 200)) {
-    const next = applyOp(base, e, { do: 'add', kind: 'road', ctrl: [p, q] });
+    const next = applyOp(base, e, { do: 'add', kind: 'road', ctrl: [p, q], follow: true });   // (routed round what's built: seed 1337's roads keep further from the river than East Glen's did)
     try { const D = compile(base, next); D.level = key; const u = encodeMap(D); if (!checkMap(() => decodeMap(u), key)) { made = u; break; } } catch (err) { if (!(err instanceof Refused)) throw err; }
   }
   assert.ok(made, 'a new road across the river that bots can route over');
   const M = decodeMap(made);
-  assert.equal(M.bridges.length, 1, 'its own bridge, the only one left');
+  assert.ok(M.bridges.length >= 1, 'bridged where it crosses the water (the old crossings\' bridges went with them)');
   const out = await trial(made, key, { seconds: 240, bots: 16 });
-  assert.ok(out.bridges[0].vehicleSeconds > 0, `bots drive over it (${out.bridges[0].vehicleSeconds} vehicle-seconds)`);
+  assert.ok(out.bridges.some((b) => b.vehicleSeconds > 0), `bots drive over it (${out.bridges.map((b) => b.vehicleSeconds)} vehicle-seconds)`);
   // a bot path: routed along, not drawn, not a road on the ground
   const withPath = decodeMap(playable(applyOp(base, base.edits, { do: 'add', kind: 'road', path: true, ctrl: [[f.x + 20, f.z + 20], [f.x + 60, f.z + 40]] })));
   assert.equal(withPath.roads.at(-1).path, true);
@@ -402,9 +406,9 @@ test('ground and roads: brushes, a bridged road bots drive over, bot paths, road
 });
 
 test('a map’s own road made editable: the same line and junctions, then its points move', () => {
-  const { bytes, key } = saveLevel('east-glen', 'adopt'), base = openBase(bytes), B = decodeMap(bytes);
+  const { bytes, key } = saveLevel('1337', 'adopt'), base = openBase(bytes), B = decodeMap(bytes);
   const playable = (e) => { const D = compile(base, e); D.level = key; const u = encodeMap(D); assert.equal(checkMap(() => decodeMap(u), key), null); return decodeMap(u); };
-  B.roads.forEach((o, i) => {   // every road of East Glen: the same line within a metre, the same ends
+  B.roads.forEach((o, i) => {   // every road of seed 1337: the same line within a metre, the same ends
     const e = applyOp(base, base.edits, { do: 'adopt', kind: 'road', uid: `base:${i}` }), M = playable(e), r = M.roads.at(-1);
     assert.deepEqual(e.cut, [i]);
     assert.equal(M.roads.length, B.roads.length);
@@ -428,7 +432,7 @@ test('a map’s own road made editable: the same line and junctions, then its po
 });
 
 test('the town’s streets: taken away, reshaped by their points, new ones laid; projects keep them', () => {
-  const { bytes, key } = saveLevel('east-glen', 'streets'), base = openBase(bytes), B = decodeMap(bytes), T = B.town;
+  const { bytes, key } = saveLevel('1337', 'streets'), base = openBase(bytes), B = decodeMap(bytes), T = B.town;
   const playable = (e) => { const D = compile(base, e); D.level = key; const u = encodeMap(D); assert.equal(checkMap(() => decodeMap(u), key), null); return decodeMap(u); };
   const lane = T.streets.findIndex((st) => st.pts.length > 4), patch = T.streets.findIndex((st) => st.pts.length === 1);
   for (const i of [lane, patch]) {   // taken away: its paving and its points in the road-distance index go
@@ -443,8 +447,14 @@ test('the town’s streets: taken away, reshaped by their points, new ones laid;
   const M = playable(e), st = M.town.streets.at(-1);
   assert.ok(st.pts.some((q) => Math.hypot(q[0] - moved[k][0], q[1] - moved[k][1]) < 0.5), 'it runs through the dragged point');
   for (const p of T.streets[lane].pts.slice(0, -1)) assert.ok(Math.min(...st.pts.map((q) => Math.hypot(q[0] - p[0], q[1] - p[1]))) < 2.5, 'and keeps to its line elsewhere');
-  // a new street in the town; one that leaves it is refused
-  e = applyOp(base, e, { do: 'add', kind: 'road', street: true, ctrl: [[T.x - 10, T.z + T.r - 8], [T.x + 10, T.z + T.r - 8]], half: 2.5 });
+  // a new street in the town, where it fits (a short one inside its edge, round the town); one that leaves it is refused
+  let laid = null;
+  for (let a = 0; a < 2 * Math.PI && !laid; a += Math.PI / 8) {
+    const cx = T.x + Math.cos(a) * (T.r - 8), cz = T.z + Math.sin(a) * (T.r - 8), tx = -Math.sin(a) * 10, tz = Math.cos(a) * 10;
+    try { const next = applyOp(base, e, { do: 'add', kind: 'road', street: true, ctrl: [[Math.round(cx - tx), Math.round(cz - tz)], [Math.round(cx + tx), Math.round(cz + tz)]], half: 2.5 }); compile(base, next); laid = next; } catch (err) { if (!(err instanceof Refused)) throw err; }
+  }
+  assert.ok(laid, 'somewhere inside the town to lay a new street');
+  e = laid;
   assert.equal(playable(e).town.streets.length, T.streets.length + 1);
   assert.deepEqual(readEdits(base, structuredClone(e)), e);
   assert.throws(() => compile(base, applyOp(base, base.edits, { do: 'add', kind: 'road', street: true, ctrl: [[T.x, T.z], [T.x + T.r + 30, T.z]] })), /leaves the town/);
@@ -453,7 +463,7 @@ test('the town’s streets: taken away, reshaped by their points, new ones laid;
 });
 
 test('small things in a new road’s or street’s way move aside (fences get a gap); big ones still refuse', () => {
-  const { bytes, key } = saveLevel('east-glen', 'way'), base = openBase(bytes), B = decodeMap(bytes);
+  const { bytes, key } = saveLevel('1337', 'way'), base = openBase(bytes), B = decodeMap(bytes);
   const playable = (e) => { const D = compile(base, e); D.level = key; const u = encodeMap(D); assert.equal(checkMap(() => decodeMap(u), key), null); return decodeMap(u); };
   const of = (kind, label) => base.objects.list.filter((o) => o.kind === kind && (!label || label.test(o.label)) && o.boxes.length);
   const across = (o) => { const x = (o.x0 + o.x1) / 2, z = (o.z0 + o.z1) / 2; return [[x - 25, z + 0.3], [x + 25, z - 0.3]]; };
@@ -463,9 +473,12 @@ test('small things in a new road’s or street’s way move aside (fences get a 
       if (!base.live.flags.every((f) => Math.hypot(f.x - (o.x0 + o.x1) / 2, f.z - (o.z0 + o.z1) / 2) > 30)) continue;
       let e;
       try { e = applyOp(base, base.edits, { do: 'add', kind: 'road', ctrl: across(o) }); playable(e); } catch (err) { if (!(err instanceof Refused)) throw err; continue; }
+      // only one the road as laid really runs into (some stand clear of it: a street light on a wall)
+      let inWay = false;
+      try { compile(base, applyOp(base, base.edits, { do: 'add', kind: 'road', ctrl: across(o), as: 'laid' })); } catch (err) { if (!(err instanceof Refused)) throw err; inWay = true; }
+      if (!inWay) continue;
       assert.ok(e.at[o.uid] || e.gone.includes(o.uid), `${o.label}: out of the way`);
       if (/Fence/.test(o.label)) assert.ok(e.gone.includes(o.uid), 'a fence is cut, not shoved');
-      assert.throws(() => compile(base, applyOp(base, base.edits, { do: 'add', kind: 'road', ctrl: across(o), as: 'laid' })), Refused, `${o.label}: it was in the way`);
       done = true; break;
     }
     assert.ok(done, `a ${label ?? kind} to lay a road through`);
@@ -477,9 +490,9 @@ test('small things in a new road’s or street’s way move aside (fences get a 
 test('a container turns to any angle: its box framed, the game plays it, and a blast still shoves it', async () => {
   const { liveMap } = await import('../shared/map.js');
   const { toLocalX, toLocalZ } = await import('../shared/frames.js');
-  const { bytes, key } = saveLevel('east-glen', 'container'), base = openBase(bytes);
+  const { bytes, key } = saveLevel('1337', 'container'), base = openBase(bytes);
   const c = base.objects.list.find((o) => o.free && o.label === 'Container');
-  assert.ok(c, 'East Glen has a container');
+  assert.ok(c, 'seed 1337 has a container');
   const i = c.lists.props[0], id = c.boxes[0], B = decodeMap(bytes), yaw0 = B.props[i].yaw;
   assert.throws(() => applyOp(base, base.edits, { do: 'move', kind: 'object', uid: c.uid, dx: 0, dz: 0, deg: 30.5 }), /whole degrees/);
   const e = applyOp(base, base.edits, { do: 'move', kind: 'object', uid: c.uid, dx: 0, dz: 0, deg: 30 });
@@ -506,7 +519,7 @@ test('a container turns to any angle: its box framed, the game plays it, and a b
 
 test('masts move; fields move and turn; sandbags and car wrecks turn to any angle', async () => {
   const { liveMap, bagWallPoint, TOWER } = await import('../shared/map.js');
-  const { bytes, key } = saveLevel('east-glen', 'moves'), base = openBase(bytes), B = decodeMap(bytes);
+  const { bytes, key } = saveLevel('1337', 'moves'), base = openBase(bytes), B = decodeMap(bytes);
   const playable = (e) => { const D = compile(base, e); D.level = key; const u = encodeMap(D); assert.equal(checkMap(() => decodeMap(u), key), null); return decodeMap(u); };
   const move = (o, m) => applyOp(base, base.edits, { do: 'move', kind: 'object', uid: o.uid, ...m });
   // a mast, 10 m along: its feet, lattice and every fall path on the ground there
@@ -543,7 +556,7 @@ test('masts move; fields move and turn; sandbags and car wrecks turn to any angl
 });
 
 test('a new road through trees takes their trunks too: no collider is left where nothing is drawn', () => {
-  const { bytes, key } = saveLevel('east-glen', 'trunks'), base = openBase(bytes), B = decodeMap(bytes);
+  const { bytes, key } = saveLevel('1337', 'trunks'), base = openBase(bytes), B = decodeMap(bytes);
   const orphans = (D) => { const dead = new Set(D.dormant), owned = new Set([...D.trees, ...D.lamps].map((e) => e.boxId)); return D.boxes.filter((b) => b.kind === 5 && !dead.has(b.id) && !owned.has(b.id)).length; };
   assert.equal(orphans(B), 0);
   let D = null;
@@ -618,7 +631,7 @@ test('brushes: one stroke point by point is the stroke at once; noise, erode and
     for (let k = 0; k < 80; k++) stroke(D, { tool: 'erode', pts: [[2.5, 0]], r: 20, amount: 8 }, null, null);
     for (let i = 17; i < 24; i++) assert.ok(Math.abs(D.heights[20 * N + i + 1] - D.heights[20 * N + i]) / 2.5 < 0.75, `step ${i}`);
   }
-  const { bytes, key } = saveLevel('east-glen', 'probe'), base = openBase(bytes), B = decodeMap(bytes), f = B.flags[1];
+  const { bytes, key } = saveLevel('1337', 'probe'), base = openBase(bytes), B = decodeMap(bytes), f = B.flags[1];
   const playable = (e) => { const D = compile(base, e); D.level = key; const u = encodeMap(D); assert.equal(checkMap(() => decodeMap(u), key), null); return u; };
   for (const tool of ['noise', 'erode']) playable(applyOp(base, base.edits, { do: 'stroke', kind: 'ground', tool, pts: [[f.x + 30, f.z]], r: 12, amount: 3 }));
   const ramp = { do: 'stroke', kind: 'ground', tool: 'ramp', pts: [[150, -34], [180, -29]], r: 8, amount: 1, ends: [14, 20] };   // (open ground east of the river)
@@ -630,8 +643,8 @@ test('brushes: one stroke point by point is the stroke at once; noise, erode and
 });
 
 test('level settings: vehicle return times are an edit, saved in the map and kept by the project', () => {
-  const d = new Doc(join(dir, 'level')); d.open({ level: 'east-glen' });
-  assert.deepEqual(d.state().respawn, { lead: 100, tank: [15, 90], jeep: [10, 30], heli: [30, 75] }, 'the level’s own to start with');
+  const d = new Doc(join(dir, 'level')); d.open({ seed: 1337 });
+  assert.equal(d.state().respawn ?? null, null, 'a seed has none to start with: each type’s usual time');
   d.edit({ do: 'set', kind: 'level', respawn: { lead: 60, tank: [20, 80], boat: [12, 40] } });
   assert.deepEqual(decodeMap(d.built.bytes).saved.respawn, { lead: 60, tank: [20, 80], boat: [12, 40] });
   assert.equal(d.built.wrong, null);
@@ -642,10 +655,23 @@ test('level settings: vehicle return times are an edit, saved in the map and kep
   e.edit({ do: 'set', kind: 'level', respawn: null });
   assert.equal(decodeMap(e.built.bytes).saved.respawn, null, 'each type’s usual time');
   for (const bad of [{ lead: 0 }, { lead: 50, tank: [5] }, { lead: 50, plane: [1, 2] }, { lead: 50, jeep: [1, 400] }]) assert.throws(() => e.edit({ do: 'set', kind: 'level', respawn: bad }), Refused, JSON.stringify(bad));
+  // starting tickets and bots: in the file only when set, kept by the project, null for the server's own again
+  assert.deepEqual([e.state().tickets, e.state().bots], [null, null], 'the server’s own to start with');
+  assert.ok(!('tickets' in decodeMap(e.built.bytes).saved) && !('bots' in decodeMap(e.built.bytes).saved), 'a map without them is what it was');
+  e.edit({ do: 'set', kind: 'level', tickets: 400 }); e.edit({ do: 'set', kind: 'level', bots: 12 });
+  assert.deepEqual([decodeMap(e.built.bytes).saved.tickets, decodeMap(e.built.bytes).saved.bots], [400, 12]);
+  assert.equal(e.built.wrong, null, 'the game plays it');
+  e.save('balanced');
+  const f = new Doc(join(dir, 'level')); f.open({ slug: 'balanced' });
+  assert.equal(f.state().note, '');
+  assert.deepEqual([f.state().tickets, f.state().bots], [400, 12], 'kept');
+  f.edit({ do: 'set', kind: 'level', tickets: null });
+  assert.ok(!('tickets' in decodeMap(f.built.bytes).saved), 'back to the server’s own');
+  for (const [k, bad] of [['tickets', 10], ['tickets', 250.5], ['bots', 65], ['bots', -1], ['tickets', '300']]) assert.throws(() => f.edit({ do: 'set', kind: 'level', [k]: bad }), Refused, `${k} ${bad}`);
 });
 
 test('history: steps named, jumped through in one go; a drag’s tried-out map is the one its edit takes', () => {
-  const d = new Doc(join(dir, 'history')); d.open({ level: 'east-glen' });
+  const d = new Doc(join(dir, 'history')); d.open({ seed: 1337 });
   const f = d.state().flags[1], at = (dx) => ({ do: 'move', kind: 'flag', i: 1, x: f.x + dx, z: f.z });
   d.edit(at(-1)); d.edit(at(-2)); d.edit({ do: 'stroke', kind: 'ground', tool: 'raise', pts: [[f.x + 40, f.z]], r: 6, amount: 1 });
   assert.deepEqual(d.state().history, { past: ['move flag', 'move flag', 'raise brush'], future: [] });
@@ -665,7 +691,7 @@ test('history: steps named, jumped through in one go; a drag’s tried-out map i
 });
 
 test('autosave: unsaved work kept beside the maps, recovered as unsaved, gone once saved; another session’s left alone', () => {
-  const where = join(dir, 'auto'), d = new Doc(where); d.open({ level: 'east-glen' });
+  const where = join(dir, 'auto'), d = new Doc(where); d.open({ seed: 1337 });
   assert.equal(d.autosave(), false, 'nothing to keep');
   const f = d.state().flags[1];
   d.edit({ do: 'move', kind: 'flag', i: 1, x: f.x - 2, z: f.z });
@@ -680,7 +706,7 @@ test('autosave: unsaved work kept beside the maps, recovered as unsaved, gone on
 });
 
 test('a road that follows the land: routed once as it is laid, through more points, and played', () => {
-  const { bytes, key } = saveLevel('east-glen', 'probe'), base = openBase(bytes), B = decodeMap(bytes);
+  const { bytes, key } = saveLevel('1337', 'probe'), base = openBase(bytes), B = decodeMap(bytes);
   const a = [B.hqs[0].x + 25, B.hqs[0].z + 30], b = [B.flags.at(-1).x - 20, B.flags.at(-1).z - 25];
   const e = applyOp(base, base.edits, { do: 'add', kind: 'road', ctrl: [a, b], follow: true }), r = e.roads.at(-1);
   assert.ok(r.ctrl.length > 4 && r.ctrl.length <= 60, `${r.ctrl.length} points`);
@@ -691,7 +717,7 @@ test('a road that follows the land: routed once as it is laid, through more poin
 });
 
 test('foliage and stones give way: a mast moved onto a tree clears it; a house over a tree put down by hand', () => {
-  const d = new Doc(join(dir, 'yield')); d.open({ level: 'east-glen' });
+  const d = new Doc(join(dir, 'yield')); d.open({ seed: 1337 });
   const D = d.built.data, mast = d.built.owners.info.find((o) => o?.kind === 'mast'), mt = D.towers[0];
   let moved = 0;
   for (const t of D.trees.filter((q) => Math.hypot(q.x - mt.x, q.z - mt.z) < 90).slice(0, 12)) {

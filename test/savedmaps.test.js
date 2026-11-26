@@ -17,10 +17,12 @@ let dir;
 before(() => { dir = mkdtempSync(join(tmpdir(), 'gridline-maps-')); });
 after(() => rmSync(dir, { recursive: true, force: true }));
 
-// every biome and both hand-crafted levels
-const LEVELS = ['east-glen', 'kiln-crossing', '18', '42', '99', '20', '1337'];
+// every biome
+const LEVELS = ['18', '42', '99', '20', '1337'];
+// a wrecked-vehicle rule to save with a map (as East Glen, a hand-crafted level since removed, had it)
+const RULE = { lead: 100, tank: [15, 90], jeep: [10, 30], heli: [30, 75] };
 const saved = new Map();
-const save = (level, slug = 'probe') => saved.get(level + slug) ?? saved.set(level + slug, saveLevel(level, slug)).get(level + slug);
+const save = (level, slug = 'probe', opts) => saved.get(level + slug) ?? saved.set(level + slug, saveLevel(level, slug, opts)).get(level + slug);
 const put = (slug, bytes) => writeFileSync(join(dir, `${slug}.glmap`), bytes);
 const quiet = { dir: undefined, log: () => {} };
 const load = (...keys) => loadSavedMaps(keys, { ...quiet, dir });
@@ -32,6 +34,25 @@ test('a saved map is the generated map, with only its key, name and rules of its
     assert.equal(D.level, 'map:probe'); assert.equal(D.name, 'Probe');
     delete D.saved; D.level = want.level; D.name = want.name;
     assert.ok(Buffer.compare(encodeMap(D), encodeMap(want)) === 0, `${level}: the rest, bit for bit`);
+  }
+});
+
+test('a saved map\'s own tickets and bots: the game starts on them, BOTS=0 and BOT_FILL=0 still win, the check holds them in range', () => {
+  const D = decodeMap(save('42', 'rules').bytes);
+  D.saved = { ...D.saved, tickets: 400, bots: 10 };
+  put('rules', encodeMap(D));
+  const savedMaps = load('map:rules');
+  const game = new Game({ levels: ['map:rules', 7], savedMaps, seedMax: 100, mapRotation: true, bots: 16, botFill: true, log: () => {} });
+  assert.deepEqual(game.tickets, [400, 400], 'its tickets');
+  assert.equal(game.botTarget, 10, 'its bots, though the archipelago would fill to the player limit');
+  game.endRound(); game.resetRound();
+  assert.deepEqual(game.tickets, [250, 250], 'the next map, the server\'s own');
+  assert.notEqual(game.botTarget, 10);
+  assert.equal(new Game({ levels: ['map:rules'], savedMaps, bots: 0, botFill: true, log: () => {} }).botTarget, 0, 'BOTS=0: none');
+  assert.equal(new Game({ levels: ['map:rules'], savedMaps, bots: 16, log: () => {} }).botTarget, 16, 'without botFill: BOTS');
+  for (const [k, bad] of [['tickets', 10], ['tickets', 2000], ['bots', 65], ['bots', 2.5]]) {
+    const B = decodeMap(save('42', 'rules').bytes); B.saved = { ...B.saved, [k]: bad };
+    assert.match(String(checkMap(() => decodeMap(encodeMap(B)), 'map:rules')), /whole number/, `${k} ${bad}`);
   }
 });
 
@@ -117,11 +138,11 @@ test('a bad file stops the load, saying which, and can’t write to the terminal
   put('proto', encodeMap(JSON.parse('{"__proto__":{"polluted":1}}')));
   assert.throws(() => load('map:proto'), /bad field names/);
   assert.equal({}.polluted, undefined);
-  assert.equal(load('east-glen', '18', 'map:../../package').size, 0, 'only map:<slug> keys reach the disk');
+  assert.equal(load('1337', '18', 'map:../../package').size, 0, 'only map:<slug> keys reach the disk');
 });
 
 test('in a rotation: served as saved, never generated, its own rules, pristine every round', () => {
-  const a = save('east-glen', 'first-light'), b = save('42', 'far-shore');
+  const a = save('1337', 'first-light', { respawn: RULE }), b = save('42', 'far-shore');
   put('first-light', a.bytes); put('far-shore', b.bytes);
   const savedMaps = load('map:first-light', ' map:far-shore ');
   const game = new Game({ levels: ['map:first-light', 'map:far-shore', 7], savedMaps, seedMax: 100, mapRotation: true, bots: 0, log: () => {} });
@@ -133,7 +154,7 @@ test('in a rotation: served as saved, never generated, its own rules, pristine e
     assert.ok(Buffer.compare(game.maps.files.get(game.mapFile.hash).bytes, s.bytes) === 0, `${s.key}: the file as saved`);
   };
   playing(a);
-  assert.deepEqual(game.respawnRule, levelDefinition('east-glen').respawn);
+  assert.deepEqual(game.respawnRule, RULE);
   const hp = game.map.boxes[0].hp, ground = game.map.heights.slice();
   game.map.boxes[0].hp = hp - 1; game.map.heights[0] += 1;
   assert.equal(game.nextLevel, 'map:far-shore');
@@ -178,7 +199,7 @@ test('the commander picks any saved map, as it is on disk now', async () => {
   const { spawn } = await import('node:child_process');
   const port = 21000 + Math.floor(Math.random() * 900), token = 'savedmaps-commander-test-token', maps = join(dir, 'picked');
   mkdirSync(maps, { recursive: true });
-  const proc = spawn(process.execPath, ['server/index.js'], { env: { ...process.env, PORT: String(port), HOST: '127.0.0.1', DEV: '1', BOTS: '0', LEVELS: 'east-glen', MAPS_DIR: maps, ADMIN_TOKEN: token }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const proc = spawn(process.execPath, ['server/index.js'], { env: { ...process.env, PORT: String(port), HOST: '127.0.0.1', DEV: '1', BOTS: '0', LEVELS: '1337', MAPS_DIR: maps, ADMIN_TOKEN: token }, stdio: ['ignore', 'pipe', 'pipe'] });
   try {
     await new Promise((res, rej) => { proc.stdout.on('data', (d) => { if (String(d).includes('listening')) res(); }); proc.on('exit', (c) => rej(new Error(`server exited ${c}`))); });
     const admin = async (body) => (await fetch(`http://127.0.0.1:${port}/api/admin`, { method: 'POST', headers: { 'X-Gridline-Admin': token }, body: JSON.stringify(body) })).json();

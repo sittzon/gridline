@@ -150,7 +150,7 @@ test('a landed helicopter is solid to soldiers on foot', async () => {
 
 test('walking into parked tanks and jeeps is predicted exactly (100 ms latency, inputs in bursts)', () => {
   let touched = 0, worst = 0, checked = 0;
-  for (const level of ['east-glen', 18]) {
+  for (const level of [1337, 18]) {
     const game = new Game({ level, bots: 0, log: () => {}, weather: 'clear' }), map = createMap(level), ws = new FakeWS();
     game.handleConnection(ws, 'test');
     const recv = (bytes) => ws.emit('message', Buffer.from(bytes), true);
@@ -222,7 +222,7 @@ test('a parked hull pushes to its outside, once', () => {
 
 test('a moving jeep still runs enemies down and shoves friends aside', () => {
   for (const enemy of [true, false]) {
-    const game = new Game({ level: 'east-glen', bots: 0, log: () => {}, weather: 'clear' });
+    const game = new Game({ level: 1337, bots: 0, log: () => {}, weather: 'clear' });
     const v = game.vehicles.find((q) => q.type === VT.JEEP);
     const p = game.addPlayer('walker', 't1'), d = game.addPlayer('driver', 't2');
     game.spawn(p, 255); game.spawn(d, 255);

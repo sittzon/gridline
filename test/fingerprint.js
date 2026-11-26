@@ -24,5 +24,5 @@ export function fingerprint(source) {
 
 // node test/fingerprint.js prints the current fingerprints (to refresh GOLDEN after an intended change)
 if (import.meta.url === `file://${process.argv[1]}`) {
-  for (const s of [1337, 42, 7, 99, 2024, 'kiln-crossing', 'east-glen']) console.log(JSON.stringify(s), fingerprint(s));
+  for (const s of [1337, 42, 7, 99, 2024]) console.log(JSON.stringify(s), fingerprint(s));
 }
