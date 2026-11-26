@@ -923,7 +923,7 @@ export function generateMap(source = 1337) {
     // (rim to rim, earth ramps at the ends), where the rims stand at much the same height, at least 55 m from the
     // road bridges and each other, valley floor at both ends preferred. Tracks (skipped by bot routing).
     if (AL && !layout.roads) {
-      const GORGE_SOFT = [4, 12], GORGE_DETOUR = 6, GORGE_STEEP = 0.2, GORGE_GRADE = 0.15, GORGE_HIGH = 8, GORGE_RELAX = 12;
+      const GORGE_SOFT = [4, 12], GORGE_DETOUR = 6, GORGE_STEEP = 0.2, GORGE_GRADE = 0.15, GORGE_HIGH = 8, GORGE_RELAX = 12, GORGE_RUNOFF = 10;
       const gr = mulberry32((seed ^ 0x2f8a6c1d) >>> 0), taken = bridges.map((br) => (br.a[1] + br.b[1]) / 2), cands = [];
       for (let z = -PLAY_BOUND + 36; z <= PLAY_BOUND - 36; z += 4) {
         const rx = riverX(z);
@@ -938,12 +938,18 @@ export function generateMap(source = 1337) {
       // each one joined to the road network at both ends by a track (a bridge always has roads to it); one that
       // can't be reached within a sensible distance is left out
       const network = roads.filter((r) => !r.infantry).flatMap((r) => r.pts);
-      const joinFrom = (x, z) => {
+      // from a deck's end at (x0, z) the track first runs on straight out along the bridge (dir: -1 or +1 in x) for
+      // GORGE_RUNOFF, as the bridge's end ramp does, and only then turns away to the road it joins
+      const joinFrom = (x0, z, dir) => {
+        const runoff = [];
+        for (let k = 0; k <= GORGE_RUNOFF; k++) runoff.push([x0 + dir * k, z]);
+        if (runoff.some(([px, pz]) => heightAt(px, pz) < 0.3)) return null;
+        const x = x0 + dir * GORGE_RUNOFF;
         let best = null, bd = Infinity;
         const side = Math.sign(x - riverX(z));   // (a road on this side of the river: not one back across it)
         for (const q of network) { const d = Math.hypot(q[0] - x, q[1] - z); if (d < bd && Math.sign(q[0] - riverX(q[1])) === side && heightAt(q[0], q[1]) > 0.3) { bd = d; best = q; } }
         if (!best || bd > 140 * MS) return null;
-        if (bd < 4) return [];
+        if (bd < 4) return runoff;
         // a hard grade toll: the rims can stand far above the valley, so the track winds down in switchbacks rather
         // than straight down the mountain's face, and may run long for it; harder still if that's not enough. A rim
         // no track reaches within GORGE_STEEP overall gets no bridge.
@@ -952,7 +958,8 @@ export function generateMap(source = 1337) {
           if (!path.length) return null;
           path[0] = [x, z]; path[path.length - 1] = [best[0], best[1]];
           // (the ends snapped to the search grid: a node behind the true end would loop the spline back on itself)
-          while (path.length > 2 && (path[1][0] - path[0][0]) * (path[2][0] - path[1][0]) + (path[1][1] - path[0][1]) * (path[2][1] - path[1][1]) <= 0) path.splice(1, 1);
+          while (path.length > 2 && (path[1][0] - path[0][0]) * dir <= 0 && (path[1][0] - path[0][0]) * (path[2][0] - path[1][0]) + (path[1][1] - path[0][1]) * (path[2][1] - path[1][1]) <= 0) path.splice(1, 1);
+          while (path.length > 2 && (path[1][0] - path[0][0]) * dir < -0.5 * Math.hypot(path[1][0] - path[0][0], path[1][1] - path[0][1])) path.splice(1, 1);   // (not straight back over the run-off)
           for (let k = path.length - 2; k > 0 && path.length > 2; k = path.length - 2) {
             if ((path[k][0] - path[k - 1][0]) * (path[k + 1][0] - path[k][0]) + (path[k][1] - path[k - 1][1]) * (path[k + 1][1] - path[k][1]) > 0) break;
             path.splice(k, 1);
@@ -960,7 +967,8 @@ export function generateMap(source = 1337) {
           let L = 0; for (let k = 1; k < path.length; k++) L += Math.hypot(path[k][0] - path[k - 1][0], path[k][1] - path[k - 1][1]);
           if (L > bd * GORGE_DETOUR + 60) return null;
           if (path.some(([px, pz]) => heightAt(px, pz) < 0.3 && Math.hypot(px - x, pz - z) > 6)) return null;   // (not across the river again)
-          const track = spline(path), ground = track.map(([px, pz]) => heightAt(px, pz));
+          if (path.some(([px, pz]) => (px - x0) * dir < GORGE_RUNOFF - 2 && Math.abs(pz - z) < 6)) return null;   // (nor back under the deck)
+          const track = [...runoff, ...spline(path).slice(1)], ground = track.map(([px, pz]) => heightAt(px, pz));
           if (pinGrade(track, ground, gradePins(track, ground, track.map((_, k) => k === 0 || k === track.length - 1), gradeFree(GORGE_HIGH))) <= GORGE_STEEP) return track;
         }
         return null;
@@ -981,13 +989,13 @@ export function generateMap(source = 1337) {
         // goes in first, with its end ramps; then the land under each track is cut and filled to the grade from the
         // deck's end (held at its height) down to the road it joins, keeping to the ground wherever that is gentle
         // enough (a rim far above the valley gets a shelf cut along the mountainside, not a track straight down it)
-        const e0 = joinFrom(pts[r0][0], c.z), e1 = e0 && joinFrom(pts[r1][0], c.z), ends = [e0, e1];
+        const e0 = joinFrom(pts[r0][0], c.z, -1), e1 = e0 && joinFrom(pts[r1][0], c.z, 1), ends = [e0, e1];
         if (!e0 || !e1) continue;
         const firstBridge = bridges.length;
         let spans = buildBridges(pts);
         if (bridges.length === firstBridge) continue;
         gradeRoads(ends.filter((e) => e.length > 1).map((e) => ({ pts: e, pin: e.map((_, k) => k === 0 || k === e.length - 1) })),   // (the deck's end, the road's point)
-          GORGE_GRADE, { high: GORGE_HIGH, relax: GORGE_RELAX, cone: true });
+          GORGE_GRADE, { high: GORGE_HIGH, relax: GORGE_RELAX, cone: true, keep: firstBridge });
         const [i0, i1] = spans[0];
         pts.splice(i1 + 1); pts.splice(0, i0); spans = [[0, i1 - i0]];   // (the line on from the deck's ends: the tracks take over)
         roads.push({ from: 'gorge', to: 'gorge', pts, spans, infantry: false, track: true, bridges: bridges.slice(firstBridge) });
@@ -1110,9 +1118,21 @@ export function generateMap(source = 1337) {
   // blend back into the hillside. The flat tops of flag and HQ pads and wet ground are left alone (bridges own the banks). Done
   // before the bridges, which read the graded approaches.
   // how freely the land at (x, z), height h, may be graded (0: not at all)
-  function gradeFree(high = 0) {
-    return (x, z, h) => sites.reduce((w, st) => Math.min(w, smoothstep(st.inner - 4, st.inner, Math.hypot(x - st.x, z - st.z))),   // lanes cut up to the square's edge
+  function gradeFree(high = 0, keep = bridges.length) {
+    const base = (x, z, h) => sites.reduce((w, st) => Math.min(w, smoothstep(st.inner - 4, st.inner, Math.hypot(x - st.x, z - st.z))),   // lanes cut up to the square's edge
       (high ? Math.max(smoothstep(22, 32, riverDist(x, z)), smoothstep(high, high + 6, h)) : smoothstep(22, 32, riverDist(x, z))) * smoothstep(0.6, 2.0, h));   // never dam the river or a lake
+    if (!high) return base;
+    // (the gorge tracks: never the ground at or under the first `keep` bridges, those built before - a later track passing
+    // one's end buried it)
+    const spans = bridges.slice(0, keep).map((br) => ({ a: br.a, dx: br.b[0] - br.a[0], dz: br.b[1] - br.a[1] }));
+    return (x, z, h) => {
+      let w = base(x, z, h);
+      for (const { a, dx, dz } of spans) {
+        const t = clamp(((x - a[0]) * dx + (z - a[1]) * dz) / (dx * dx + dz * dz), 0, 1);
+        w = Math.min(w, smoothstep(BRIDGE_HALF + 1, BRIDGE_HALF + 4, Math.hypot(x - a[0] - dx * t, z - a[1] - dz * t)));
+      }
+      return w;
+    };
   }
   function gradePins(pts, ground, via, free) { return pts.map(([x, z], i) => ground[i] < 1.2 || free(x, z, ground[i]) < 0.5 || via[i]); }
   // the steepest even grade between two pins along a road (neighbouring pins both keep the ground: not counted)
@@ -1130,8 +1150,8 @@ export function generateMap(source = 1337) {
   // gorge's rims, far above it); relax - smoothing passes over the profile (fewer: it keeps closer to the ground);
   // cone - the profile leaves each pin (a road's own `pin` points) within the grade, so it starts at a deck's end
   // and meets the road it joins at their heights rather than half way to the envelopes.
-  function gradeRoads(list, maxGrade, { high = 0, relax = 160, cone = false } = {}) {
-    const weight = new Float32Array(N * N), target = new Float32Array(N * N), near = cone ? new Float32Array(N * N).fill(Infinity) : null, free = gradeFree(high);
+  function gradeRoads(list, maxGrade, { high = 0, relax = 160, cone = false, keep } = {}) {
+    const weight = new Float32Array(N * N), target = new Float32Array(N * N), near = cone ? new Float32Array(N * N).fill(Infinity) : null, free = gradeFree(high, keep);
     for (const { pts, pin } of list) {
       const n = pts.length, ground = pts.map(([x, z]) => heightAt(x, z));
       // pads and banks are pinned to the ground; the profile between pins follows the graded envelopes, then is
