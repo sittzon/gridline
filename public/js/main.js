@@ -494,7 +494,7 @@ const net = new Net({
   mapArrived: startRoadJob,
   // the first world waits for the shaders (see shadersSettled): the socket and the map download go on meanwhile, the
   // menu stays live, and the renderer then starts without stalling behind the compiles
-  mapHold: () => (renderer ? null : shadersSettled().then(() => { if (!bootLog.has('shaders compiled')) boot('shaders compiled'); })),
+  mapHold: (hash) => (renderer ? lobbyMapHold(hash) : shadersSettled().then(() => { if (!bootLog.has('shaders compiled')) boot('shaders compiled'); })),
   status(state, attempt) {
     if (state === 'open') { hud.setConn(''); if (!bootLog.has('socket open')) boot('socket open'); }
     else if (state === 'connecting' && net.spectate && !G.inGame) return;   // the title's own viewer opening (the lobby switching matches): nothing to say; a lost server still is
@@ -556,6 +556,7 @@ const net = new Net({
     if (!G.inGame) { G.flags.forEach((f) => { f.owner = -1; f.cap = 0; }); fx.clearDebris(); fx.clearParticles(); }
     clearDecals();
     G.deathCam = 0;
+    if (!w.spectate) { G.welcomeFrame = G.frame; G.welcomes = (G.welcomes || 0) + 1; }   // (the match lobby's push waits for it too)
     if (w.spectate) { G.spectating = true; G.spec = newRound ? null : keepSpec; G.viewerBack = !!G.holdView; G.welcomeFrame = G.frame; G.welcomes = (G.welcomes || 0) + 1; return; }   // title screen: watch, stay on the menu
     G.spectating = false; G.holdView = 0;
     G.inGame = true;
@@ -565,7 +566,8 @@ const net = new Net({
     // would hold the overview's fog at ground level all the way: the map washed out to white)
     G.fromTitle = tc && tc.map === map && performance.now() - tc.at < 1500 && !G.pred.alive && !(tc.overhead > 0.5) ? { cam: tc, k: 0 } : null;
     if (!G.pred.alive && !G.fromTitle) hud.showDeploy(true);
-    $('#menu').hidden = true; endLobbySwap(); closeLobby(true);
+    $('#menu').hidden = true; if (lobbySwap.scene !== 'match' || lobbySwap.state !== 'waiting') endLobbySwap(); closeLobby(true);   // (a match lobby's new map: its push goes on)
+    G.waitLoading = false;
     hud.show(true);
     if (!newRound && !w.resumed && G.alive) hud.notice(`JOINED ${G.team === 0 ? 'NORTH' : 'SOUTH'}`, TEAM_CSS[G.team], 2.5, 1);
   },
@@ -605,7 +607,8 @@ const net = new Net({
   },
   mapLoading(done, failed) {   // the server's map on its way (net.js): nothing is streamed until it's here
     const text = failed ? 'Battlefield download failed: retrying…' : `Loading battlefield… ${Math.floor(done * 100)}%`;
-    if (!(net.spectate && lobby.isOpen && !failed)) hud.setConn(text);   // (the lobby's row says LOADING already)
+    if (!(net.spectate && lobby.isOpen && !failed) && !(lobbyScene() === 'match' && !failed)) hud.setConn(text);   // (the lobby's row says LOADING already; the match lobby's panel says it)
+    if (lobbyScene() === 'match') G.waitLoading = !failed && done < 1;
     if (!G.inGame && !net.spectate) $('#menuMsg').textContent = text;   // Deploy was pressed
   },
   kicked(reason, retry) {
@@ -3394,7 +3397,7 @@ function frameBody(now) {
   if (G.mapImageDue) { G.mapImageDue = false; note('map image'); setTimeout(() => hud.buildMapImage(map), 0); }
   perfOverlay(dt, perfT1 - perfT0, performance.now() - perfT1);
   if (G.benchHook) G.benchHook((performance.now() - perfT1) / repeat);   // BF.bench(): one sample per rendered frame (back to back: the mean of its frames)
-  if (spectating && lobbySwap.state === 'waiting') stepLobbySwap();
+  if (lobbySwap.state === 'waiting') stepLobbySwap();
   if (spectating && lobby.isOpen) {   // the lobby's map sheet over the watched match, faded in as the camera arrives
     const k = clamp((G.lobbyK - 0.6) / 0.4, 0, 1);
     if (lobbyMap.style.opacity !== String(k)) lobbyMap.style.opacity = String(k);
@@ -4641,6 +4644,7 @@ function waitingPanel() {
     G.waitBtn = label; G.waitLeft = left; btn.innerHTML = label; btn.disabled = !!left || !mine;
     hud.el.deployInfo.classList.toggle('go', !!left);
   }
+  if (G.waitLoading) return 'Loading the battlefield…';
   return left ? `BATTLE IN ${left}` : mine ? 'Start when everyone is in' : 'The match starts when its commander says';
 }
 // the countdown ran out: the battle is on, and whoever is still on the screen goes in now
@@ -4882,7 +4886,7 @@ const command = new CommandUi({ net, G, hud });
 // downloads and its road texture is painted in the worker; then the frame on screen is captured (#lobbySwap, the map
 // sheet over it), the viewer connection moves to the new match behind it, and once the new battlefield has drawn a few
 // frames it slides in and pushes the old one out (dir: from the right when the pick is below in the list, else left).
-const lobbySwap = { token: 0, state: null, id: -1, dir: 1, hash: null, welcomes: 0, at: 0, anims: [] };
+const lobbySwap = { token: 0, state: null, id: -1, dir: 1, hash: null, welcomes: 0, at: 0, anims: [], scene: 'title' };
 G.lobbySwap = lobbySwap;   // (BF.G.lobbySwap: to look at from the console)
 async function switchWatch(id, dir = 1) {
   if (G.inGame) return;
@@ -4900,7 +4904,7 @@ async function switchWatch(id, dir = 1) {
     }
   } catch { /* the switch itself fetches what's missing */ }
   if (token !== lobbySwap.token || G.inGame || !lobby.isOpen) return;
-  Object.assign(lobbySwap, { id, dir: dir < 0 ? -1 : 1, hash, at: performance.now() });
+  Object.assign(lobbySwap, { id, dir: dir < 0 ? -1 : 1, hash, at: performance.now(), scene: 'title' });
   const go = (captured) => {
     if (token !== lobbySwap.token) return;
     lobbySwap.state = captured ? 'waiting' : null;
@@ -4914,22 +4918,47 @@ async function switchWatch(id, dir = 1) {
   if (G.spectating && G.snapA) G.captureNext = () => go(captureLobbyView());   // (on the next frame drawn)
   else go(false);   // nothing live on screen to push out
 }
+// The map on screen changing under a lobby - the watched match's next round in the title's lobby, the commander's
+// map in a match lobby - goes the same way: the new map's file downloads and its road texture is painted in the
+// worker while the old battlefield stays on screen (the server streams nothing of the new world until the map is
+// confirmed: net.js mapHold), then the frame is captured, the map confirmed, and once the new battlefield has drawn
+// a few frames it pushes the old one out. -> 'title' | 'match' | null (no lobby on screen)
+function lobbyScene() {
+  if (!G.inGame) return net.spectate && lobby.isOpen && G.spectating && G.snapA ? 'title' : null;
+  return G.phase === 2 && !hud.el.deploy.hidden && G.snapA ? 'match' : null;
+}
+async function lobbyMapHold(hash) {
+  const scene = lobbyScene();
+  if (!scene || !hash || hash === map?.hash || lobbySwap.state) return;   // (a switch of its own under way: switchWatch's)
+  const token = ++lobbySwap.token;
+  const wait = (p, ms) => Promise.race([p, new Promise((done) => setTimeout(done, ms))]);
+  await wait(roadJobs.get(hash), 8000);   // (started as the file arrived: net.js mapArrived)
+  if (token !== lobbySwap.token || lobbyScene() !== scene) return;
+  const captured = await wait(new Promise((done) => { G.captureNext = () => done(captureLobbyView(scene === 'match' ? hud.el.deployMap : lobbyMap)); }), 1500);
+  if (token !== lobbySwap.token) return;
+  if (!captured) { G.captureNext = null; endLobbySwap(); return; }   // (no frame drawn in time: just switch)
+  Object.assign(lobbySwap, { state: 'waiting', id: net.match?.id ?? -1, dir: 1, hash, at: performance.now(), welcomes: G.welcomes || 0, scene });
+  if (scene === 'title') G.holdView = performance.now();
+}
 // the frame just drawn (the lower-left w x h of the canvas, renderer.setView) and the lobby's sheet, onto #lobbySwap
-function captureLobbyView() {
+function captureLobbyView(sheet = lobbyMap) {
   const el = $('#lobbySwap'), W = innerWidth, H = innerHeight, dpr = Math.min(2, devicePixelRatio || 1);
   if (el.width !== Math.round(W * dpr) || el.height !== Math.round(H * dpr)) { el.width = Math.round(W * dpr); el.height = Math.round(H * dpr); }
   const c = el.getContext('2d');
   try {
     c.setTransform(1, 0, 0, 1, 0, 0);
     c.drawImage(canvas, 0, canvas.height - renderer.h, renderer.w, renderer.h, 0, 0, el.width, el.height);
-    c.drawImage(lobbyMap, 0, 0, el.width, el.height);
+    c.drawImage(sheet, 0, 0, el.width, el.height);
   } catch { return false; }
+  if (el.previousElementSibling !== sheet) sheet.after(el);   // (over the sheet it shows, under the panel: the title's lobby or the deploy screen)
   el.style.transform = ''; el.hidden = false;
   return true;
 }
 function stepLobbySwap() {
-  const S = lobbySwap, ready = (G.welcomes || 0) > S.welcomes && G.snapA && (!S.hash || map?.hash === S.hash) && G.frame - G.welcomeFrame > 4 && G.lobbyK >= 1;
+  const S = lobbySwap, here = S.scene === 'match' ? G.inGame && !hud.el.deploy.hidden : !G.inGame && G.lobbyK >= 1;
+  const ready = (G.welcomes || 0) > S.welcomes && G.snapA && (!S.hash || map?.hash === S.hash) && G.frame - G.welcomeFrame > 4 && here;
   if (ready) startLobbyPush();
+  else if (S.scene === 'match' && !G.inGame) endLobbySwap();   // (left the match meanwhile)
   else if (performance.now() - S.at > 15000) endLobbySwap();   // (never came: drop the capture)
 }
 function startLobbyPush() {
@@ -4938,7 +4967,7 @@ function startLobbyPush() {
   S.anims = [
     $('#lobbySwap').animate([{ transform: 'translateX(0)' }, { transform: `translateX(${-d * 100}%)` }], { ...opt, fill: 'forwards' }),
     $('#glWrap').animate([{ transform: `translateX(${d * 100}%)` }, { transform: 'translateX(0)' }], opt),
-    lobbyMap.animate([{ transform: `translateX(${d * 100}%)` }, { transform: 'translateX(0)' }], opt),
+    (S.scene === 'match' ? hud.el.deployMap : lobbyMap).animate([{ transform: `translateX(${d * 100}%)` }, { transform: 'translateX(0)' }], opt),
   ];
   S.anims[0].onfinish = () => endLobbySwap();
 }

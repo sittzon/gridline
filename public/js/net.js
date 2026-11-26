@@ -75,7 +75,7 @@ export class Net extends Connection {
     // the page may hold its world back a moment more (main.js: the shaders still compiling - building the renderer
     // meanwhile would freeze the page behind them); the server sends nothing of the world until the confirmation
     this.h.mapArrived?.(offer.hash, this.files.get(offer.hash));   // (the page can start on it: main.js paints its road texture in a worker)
-    if (this.h.mapHold) { await this.h.mapHold(); if (!wanted()) return; }
+    if (this.h.mapHold) { await this.h.mapHold(offer.hash); if (!wanted()) return; }
     const bytes = this.files.get(offer.hash);
     this.files.delete(offer.hash); this.files.set(offer.hash, bytes);   // the newest
     while (this.files.size > KEEP_MAPS) this.files.delete(this.files.keys().next().value);
