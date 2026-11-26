@@ -220,7 +220,7 @@ export function stepPlayer(s, inp, map, dt) {
   moveAxis(s, map, 2, s.vz * dt, h, canStep);
   fencePush(s, map, h, px, pz);
   postPush(s, map, h);
-  const pb = map.playBound ?? PLAY_BOUND;   // (the level's own size)
+  const pb = map.hardBound ?? map.playBound ?? PLAY_BOUND;   // (the hard limit out in the land beyond the combat area: shared/skirt.js)
   s.x = clamp(s.x, -pb, pb);
   s.z = clamp(s.z, -pb, pb);
 

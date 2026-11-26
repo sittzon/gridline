@@ -308,6 +308,8 @@ vec4 depotPad(vec2 p, float n3, float tone){
 }
 #endif
 uniform float uMapSize;
+uniform vec4 uExt;   // the road and vegetation textures' place: uv = p * xy + zw (the map's square; the skirt's for the land beyond it)
+uniform float uLine; // the level editor's combat line (map.playBound; 0 in the game): a dashed red line on the ground
 out vec4 outColor;
 // the level editor's overlays over the shaded ground: contour lines (every fifth darker), slope bands by grade (green
 // up to a road's 13%, yellow 35%, orange 70%, red beyond), the shore and the depth a soldier starts to swim at
@@ -330,6 +332,12 @@ vec3 editorOverlay(vec3 c, vec3 wp, vec3 n) {
   if (uOverlay.z > 0.0) {
     float shore = 1.0 - smoothstep(0.8, 2.0, abs(h) / px), swim = 1.0 - smoothstep(0.5, 1.5, abs(h + 1.3) / px);
     c = mix(c, vec3(0.2, 0.85, 1.0), max(shore, swim * 0.6));
+  }
+  if (uLine > 0.0) {   // the combat area's line: past it a soldier has 10 s to come back (shared/skirt.js)
+    float e = max(abs(wp.x), abs(wp.z)), w = max(fwidth(e), 1e-3), along = abs(wp.x) > abs(wp.z) ? wp.z : wp.x;
+    float l = (1.0 - smoothstep(0.35, 0.35 + 1.5 * w, abs(e - uLine))) * step(0.35, fract(along / 4.0));
+    c = mix(c, vec3(0.95, 0.22, 0.12), l * 0.9);
+    c = mix(c, c * vec3(1.0, 0.75, 0.7), step(uLine, e) * 0.35);   // the land beyond it, tinted
   }
   return c;
 }
@@ -377,7 +385,8 @@ void main(){
   grass = mix(grass, vec3(0.07, 0.12, 0.045) * (0.85 + 0.3 * n2), (1.0 - smoothstep(1.5, 6.0, wp.y)) * 0.45 * green);   // lush, damp low ground by the water
   grass = mix(grass, vec3(0.31, 0.29, 0.17) * (0.8 + 0.35 * n2), smoothstep(18.0, 30.0, wp.y) * 0.5);           // wind-dried upland
   // forest floor where the trees really stand: needles under conifers, leaf litter under broadleaves, scrub under bushes
-  vec4 veg = texture(uVeg, guv);
+  vec2 euv = p * uExt.xy + uExt.zw;   // (the road and vegetation textures: the map's, or the skirt's)
+  vec4 veg = texture(uVeg, euv);
   float conifer = smoothstep(0.15, 0.7, veg.r), broad = smoothstep(0.15, 0.7, veg.g), canopy = max(conifer, broad);
   vec3 needles = vec3(0.2, 0.13, 0.075) * (0.75 + 0.5 * n3);
   vec3 leaves = mix(vec3(0.17, 0.12, 0.06), vec3(0.29, 0.21, 0.09), n3) * (0.8 + 0.3 * n2);
@@ -513,7 +522,7 @@ void main(){
   vec3 mud = mix(vec3(0.20, 0.15, 0.10), vec3(0.11, 0.08, 0.055), uWet) * (0.85 + 0.3 * n3);
   col = mix(col, mud, churn * 0.9 * (1.0 - uSand * 0.85));   // (the desert's churned ground stays sand)
   // dirt roads: packed earth & gravel, two wheel ruts, a grassy crown, ragged verges
-  vec2 roadS = texture(uRoad, guv).rg;
+  vec2 roadS = texture(uRoad, euv).rg;
   float rd = (1.0 - roadS.r) * 4.0;
   float road = 0.0;
   // Verge noise can move the road edge by at most 0.25 m.
@@ -674,7 +683,7 @@ void main(){
 #endif
   lit = snowLitSh(lit, col, n, wp, snowAmt, p, sun);
   vec3 outL = fog(lit, wp);
-  if (uOverlay.x + uOverlay.y + uOverlay.z + uOverlay.w > 0.0) outL = editorOverlay(outL, vWorld, normalize(vNormal));
+  if (uOverlay.x + uOverlay.y + uOverlay.z + uOverlay.w + uLine > 0.0) outL = editorOverlay(outL, vWorld, normalize(vNormal));
   outColor = vec4(outL, 1.0);
 }`;
 
@@ -1645,6 +1654,7 @@ void main(){
     scale *= smoothstep(2.0, 2.6, (1.0 - rs.g) * 4.0); }   // none on the paving
   if (wheat) scale *= dens > 0.5 ? 1.0 : 0.0;
   else scale *= 1.0 - infield;   // (density alone still lets a few sparse clumps through)
+  scale *= 1.0 - smoothstep(uMapSize * 0.5 - 6.0, uMapSize * 0.5, max(abs(pos.x), abs(pos.y)));   // none past the map's square (the skirt beyond it is seen from afar)
   if (scale < 0.01) {   // bare cell (road, flag square, crater, too sparse here): skip the blade work, nothing is drawn
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     vWorld = vec3(0.0); vH = 0.0; vShade = 0.0; vFlower = -1.0; vN = vec3(0.0, 1.0, 0.0); vSide = vec3(0.0); vU = 0.0; vDry = 0.0; vCov = 1.0; vRegion = vec2(0.0); vKind = 0; vHue = 0.5;
@@ -1759,6 +1769,8 @@ ${COMMON}
 in vec3 vWorld;
 uniform sampler2D uHeight;
 uniform float uMapSize;
+uniform sampler2D uSkirtH;   // the land beyond the map's square (shared/skirt.js): its height grid over +-uSkirtE
+uniform float uSkirtE;
 uniform float uHeightRes;
 uniform float uSea;   // open sea (the archipelago): clear salt water, turquoise over the sand, blue in the deep
 uniform sampler2D uIceHole;   // where blasts broke the ice (renderer.updateIceHoles): 1/3 at a hole's edge, 0 beyond its cracked rim
@@ -1822,6 +1834,10 @@ void main(){
   vec3 v = normalize(uCamPos - vWorld);
   vec2 huv = ((p + uMapSize * 0.5) / uMapSize * uHeightRes + 0.5) / (uHeightRes + 1.0);
   float ground = texture(uHeight, clamp(huv, 0.0, 1.0)).r;
+  if (max(abs(p.x), abs(p.y)) > uMapSize * 0.5) {   // beyond the map's square: the skirt's ground (its shores and depths)
+    float n = float(textureSize(uSkirtH, 0).x);
+    ground = texture(uSkirtH, ((p + uSkirtE) / (2.0 * uSkirtE) * (n - 1.0) + 0.5) / n).r;
+  }
   float depth = max(0.0, vWorld.y - ground);
 
   if (uCamPos.y < vWorld.y) {

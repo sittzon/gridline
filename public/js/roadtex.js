@@ -8,7 +8,7 @@ const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);   // (no imports: Node's
 // the roads as they were, paint nothing)
 export function roadKey(map, S) {
   const town = map.town;
-  return JSON.stringify([S, map.size, town && [town.x, town.z, town.r, town.streets], (map.roads || []).map((r) => [r.pts, r.spans, !!r.infantry, !!r.path])]);
+  return JSON.stringify([S, map.size, town && [town.x, town.z, town.r, town.streets], (map.roads || []).map((r) => [r.pts, r.spans, !!r.infantry, !!r.path]), (map.skirt?.roads || []).map((r) => r.pts)]);
 }
 
 // texels a side for a map this size: renderer.js's mapTex(fxBase()), here for the worker (a mismatch only means the
@@ -16,7 +16,7 @@ export function roadKey(map, S) {
 export const roadTexSize = (base, mapSize) => Math.min(base * 2.5, Math.round(base * mapSize / 400 / 16) * 16);
 
 export function paintRoads(map, S) {
-  const MAP_SIZE = map.size, px = MAP_SIZE / S, town = map.town;
+  const MAP_SIZE = map.size, px = MAP_SIZE / S, town = map.town;   // (map: a map, or { size, roads } - the skirt's)
   const v = new Uint8Array(S * S * 2);
   const pave = (pts, half) => {   // a polyline (or a round patch) into the paved channel
     const segs = pts.length === 1 ? [[pts[0], pts[0]]] : pts.slice(1).map((q, i) => [pts[i], q]);
@@ -43,7 +43,9 @@ export function paintRoads(map, S) {
     }
   }
   const tr2 = town && town.r > 9 ? (town.r - 9) ** 2 : -1;
-  for (const r of map.roads || []) {
+  // the roads running on off the map (shared/skirt.js): their first stretch, from a road's end to the map's edge, is
+  // painted here; renderer.js paints the rest on the land beyond (paintRoads over the skirt, skirtRoads)
+  for (const r of [...(map.roads || []), ...(map.skirt?.roads || [])]) {
     if (r.path) continue;   // a bot path: routed along, never drawn
     for (let i = 0; i + 1 < r.pts.length; i++) {
       if ((r.spans || []).some(([a0, a1]) => i >= a0 && i < a1)) continue;   // carried by a bridge: nothing painted on the ground below

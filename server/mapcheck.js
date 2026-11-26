@@ -11,6 +11,7 @@ import { VT } from '../shared/vehicles.js';
 import { SAVED_VERSION, LEVEL_RULES, savedMapName } from '../shared/levels.js';
 import { routeToFlag } from './routes.js';
 import { worldBounds } from '../shared/frames.js';
+import { SKIRT } from '../shared/skirt.js';
 
 // the limits the game has (docs/map-editor-plan.md says where each comes from)
 export const LIMITS = { boxes: 32767, vehicles: 254, flags: 6, pads: 12, plots: 6, sandbags: 4000, size: [400, 1000], landmarks: 8 };   // landmarks: oil fields, forts, radar stations, each
@@ -183,6 +184,22 @@ function schemaFor(D) {
     }), LIMITS.landmarks)),
   }, {
     frames: list(obj({ ox: num(-2 * D.size, 2 * D.size), oz: num(-2 * D.size, 2 * D.size), c: UNIT, s: UNIT, yaw: num(-7, 7) }), 0, 600),
+    skirt: skirtSchema(D),   // the land beyond the square (shared/skirt.js): files from before have none (worked out at load)
+  });
+}
+// the skirt: its grid as the size says, its scenery out in it
+function skirtSchema(D) {
+  const n = Math.round((D.size + 2 * SKIRT.width) / SKIRT.cell) + 1, R = D.size / 2 + SKIRT.width + 80, SC = num(-R, R), SP = tuple(SC, SC), Y = num(-100, 500), FRAC = num(0, 1), UNIT = num(-1.0001, 1.0001);
+  const grid = (v) => {
+    if (!(v instanceof Float32Array) || v.length !== n * n) no(`not ${n * n} heights`);
+    for (let i = 0; i < v.length; i++) if (!(v[i] >= -100 && v[i] <= 400)) no(`height ${i}: ${v[i]} is not from -100 to 400`);
+  };
+  return obj({
+    cell: is(SKIRT.cell), width: is(SKIRT.width), n: is(n), gen: int(0, 1), heights: grid, far: grid,
+    trees: list(obj({ x: SC, y: Y, z: SC, h: num(0.5, 40), r: num(0.1, 12), type: int(0, 5), seed: FRAC }), 0, 4000),
+    roads: list(obj({ pts: list(SP, 2, 400), track: bool }), 0, 64),
+    plots: list(obj({ x: SC, z: SC, ux: UNIT, uz: UNIT, hx: num(1, 120), hz: num(1, 120), crop: int(0, 3), seed: FRAC }), 0, 6),
+    farms: list(obj({ x: SC, z: SC, y: Y, yaw: num(-7, 7), barn: int(0, 1), seed: FRAC }), 0, 8),
   });
 }
 

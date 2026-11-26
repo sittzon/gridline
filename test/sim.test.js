@@ -1119,7 +1119,7 @@ test('three-storey houses: kept up, two flights one after the other take you to 
 test('map generation is unchanged by refactors: fingerprints of known maps', async () => {
   const { fingerprint } = await import('./fingerprint.js');
   // countryside maps as of the biome groundwork; refresh (node test/fingerprint.js) only for an intended change
-  const GOLDEN = { 1337: 'd68a611b', '42@countryside': '88ff0b46', 7: 'b5b517a', '99@countryside': '8e596d16', 2024: '88f74296' };   // (refreshed for seeded shapes: HQs, rivers, settlements and each biome's layout drawn per seed - 1337 kept classic)
+  const GOLDEN = { 1337: '9b7b8483', '42@countryside': '7344bec9', 7: 'a2b73f88', '99@countryside': 'dedc76c4', 2024: '4785dd36' };   // (refreshed for seeded shapes - 1337 kept classic - and then for the land beyond the combat area: the edge hills off the finished ground, the skirt, shared/skirt.js)
   for (const [k, v] of Object.entries(GOLDEN)) assert.equal(fingerprint(/^\d+$/.test(k) ? Number(k) : k), v, `map ${k}`);
 });
 
@@ -1400,10 +1400,15 @@ test('levels choose their size: alpine winter 600 m with its HQs, flags and cabl
     }
   }
   assert.equal(c.vehicleSpawns.filter((sp) => sp.type !== 3).length, 8, 'a standard level keeps its eight');
-  // a soldier walks to the bigger level's edge and stops at its play bound, not the standard one
+  // a soldier walks on past the bigger level's combat line (288) into the land beyond it (shared/skirt.js), and is
+  // held at its hard limit out there (the guard, not physics, keeps him in the fight: server tests)
   const s = createPlayerState(); s.alive = 1; s.x = 280; s.z = 0; s.y = a.heightAt(280, 0) + 1;
   for (let i = 0; i < 240; i++) stepPlayer(s, { buttons: 0, weapon: 0, yaw: -Math.PI / 2, pitch: 0, mx: 0, mz: 1 }, a, 1 / 60);
-  assert.ok(s.x > 189 && s.x <= 288, `held at 288, not 188 (${s.x.toFixed(1)})`);
+  assert.ok(s.x > 289, `walks on past the combat line (${s.x.toFixed(1)})`);
+  assert.equal(a.hardBound, 300 + 150 - 12);
+  s.x = a.hardBound - 3; s.y = a.heightAt(s.x, 0) + 1;
+  for (let i = 0; i < 240; i++) stepPlayer(s, { buttons: 0, weapon: 0, yaw: -Math.PI / 2, pitch: 0, mx: 0, mz: 1 }, a, 1 / 60);
+  assert.ok(s.x <= a.hardBound && s.x > a.hardBound - 1, `held at the hard limit (${s.x.toFixed(1)})`);
 });
 
 test('archipelago: islands in open sea, flags and HQs on land, masts at home, every flag reached by road and bridge; deep water is swum', async () => {

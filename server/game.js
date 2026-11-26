@@ -22,6 +22,7 @@ import { Wildfire, FIRE } from './wildfire.js';
 import { AUTHORED_LEVELS, levelDefinition, parseLevelKey, isSavedMap } from '../shared/levels.js';
 import { MapFiles } from './maps.js';
 import { biome } from '../shared/biomes.js';
+import { SKIRT, outsideCombat } from '../shared/skirt.js';
 import { randomBytes } from 'node:crypto';
 
 const MAX_SPECTATORS = 32;
@@ -697,6 +698,7 @@ export class Game {
 
     this.updateHandover();
     this.updateVehicles();
+    this.updateGuard();
     this.updateAbilities();
     if (this.tick % 6 === 0) this.botDoors();
 
@@ -718,6 +720,39 @@ export class Game {
 
     if (this.tick % SNAPSHOT_EVERY === 0) this.broadcast();
     if (this.tick % TICK_RATE === 0 || this.rosterDirty) { this.rosterDirty = false; for (const p of this.players.values()) this.sendRoster(p); for (const v of this.spectators) this.sendRoster(v); }
+  }
+
+  // The combat area (map.playBound; the land runs on past it, shared/skirt.js): a soldier past its line, on foot or
+  // aboard anything, has SKIRT.guard seconds to come back, and the server counts them and kills - the crew of a
+  // vehicle and then the vehicle. E.BOUNDS to the soldier as it starts (u8 tenths of a second left) and when it's over
+  // (255: back inside, or dead). A vehicle left out there empty is wrecked after the same time, so it comes back
+  // to its depot. Cable car cabins never leave it.
+  updateGuard() {
+    const m = this.map, limit = SKIRT.guard * TICK_RATE, counting = this.phase === 0;
+    for (const p of this.players.values()) {
+      const v = p.alive && p.s.veh >= 0 ? this.vehicles[p.s.veh] : null;
+      const out = counting && p.alive && outsideCombat(m, v ? v.x : p.s.x, v ? v.z : p.s.z);
+      if (!out) {
+        if (p.outSince >= 0) { p.outSince = -1; if (p.conn) this.evTo(p).u8(E.BOUNDS).u8(255); }
+        continue;
+      }
+      if (!(p.outSince >= 0)) { p.outSince = this.tick; if (p.conn) this.evTo(p).u8(E.BOUNDS).u8(SKIRT.guard * 10); continue; }
+      if (this.tick - p.outSince < limit) continue;
+      p.outSince = -1;
+      if (v && v.type !== VT.GONDOLA) this.guardVehicle(v);
+      else this.kill(p, null, KW.BOUNDS, false);
+    }
+    for (const v of this.vehicles) {
+      const out = counting && v.alive && v.type !== VT.GONDOLA && outsideCombat(m, v.x, v.z);
+      if (!out) { v.outSince = -1; continue; }
+      if (!(v.outSince >= 0)) v.outSince = this.tick;
+      else if (this.tick - v.outSince >= limit && v.occ.every((id) => id < 0)) this.guardVehicle(v);
+    }
+  }
+  guardVehicle(v) {
+    for (const id of v.occ) { const q = id >= 0 && this.players.get(id); if (q && q.alive) { q.outSince = -1; this.kill(q, null, KW.BOUNDS, false); } }
+    v.outSince = -1;
+    if (v.alive) this.destroyVehicle(v, null);
   }
 
   processInput(p, inp, synthetic = false) {
@@ -1013,7 +1048,7 @@ export class Game {
     v.vy -= (heli ? 13 : 18) * DT;
     const drag = 1 - DT * (heli ? 0.4 : 0.8);
     v.vx *= drag; v.vz *= drag;
-    v.x = clamp(v.x + v.vx * DT, -this.map.playBound, this.map.playBound); v.z = clamp(v.z + v.vz * DT, -this.map.playBound, this.map.playBound);
+    { const pb = this.map.hardBound; v.x = clamp(v.x + v.vx * DT, -pb, pb); v.z = clamp(v.z + v.vz * DT, -pb, pb); }
     v.y += v.vy * DT;
     if (heli) { v.yaw = wrapAngle(v.yaw + DT * 2.6); v.roll += (0.5 - v.roll) * DT * 1.5; v.pitch += (-0.3 - v.pitch) * DT; }
     const g2 = this.map.groundAt(v.x, v.z, v.y + 0.5);
@@ -1571,6 +1606,7 @@ export class Game {
     p.lastDamageTick = -9999;
     p.inputs.length = 0;
     p.safeFall = false;
+    p.outSince = -1;
     if (p.bot) p.bot.onSpawn();
   }
 

@@ -1538,6 +1538,7 @@ function overlook() {
 await until(() => window.BF?.map?.hash && window.BF.renderer);
 view = new View(window.BF);
 showFog();
+window.BF.renderer.showCombatLine = true;   // the combat area's line on the ground, the land beyond it tinted (the skirt: shared/skirt.js; not edited here)
 view.cullBack = backIn.checked;
 showLod();
 try {   // the player camera this tab had (a reload keeps it)

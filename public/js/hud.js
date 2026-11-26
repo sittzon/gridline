@@ -39,7 +39,20 @@ function mastIcon(ctx, x, y, h, col) {
   ctx.restore();
 }
 const SQUAD_COLOR = '#b6db85';
-const bigRange = () => 2 * PLAY_BOUND + 20;   // metres across the M map: the whole battlefield (the minimap shows 170)
+const bigRange = () => 2 * PLAY_BOUND + 20;
+// the combat area's line (map.playBound: past it the server gives 10 s to come back, shared/skirt.js) on a map: a
+// dashed danger-red square through pts (its four corners on the canvas), the land beyond it shaded
+const BOUND_CSS = '#ff4a3a';
+function combatLine(ctx, pts, lw, dash, shade = null) {
+  ctx.save();
+  if (shade) {
+    ctx.fillStyle = 'rgba(40, 6, 4, .28)'; ctx.beginPath(); shade(ctx);
+    ctx.moveTo(pts[0][0], pts[0][1]); for (let i = 3; i >= 0; i--) ctx.lineTo(pts[i][0], pts[i][1]); ctx.closePath(); ctx.fill('evenodd');
+  }
+  ctx.strokeStyle = BOUND_CSS; ctx.globalAlpha = 0.85; ctx.lineWidth = lw; ctx.setLineDash([dash, dash * 0.7]);
+  ctx.beginPath(); pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.closePath(); ctx.stroke();
+  ctx.restore();
+}   // metres across the M map: the whole battlefield (the minimap shows 170)
 const markColor = (kind) => kind === CALLOUT.DANGER ? '#ff9271' : SQUAD_COLOR;
 const NEUTRAL = '#d8d8d8';
 const ownerCss = (o) => (o < 0 ? NEUTRAL : TEAM_CSS[o]);
@@ -62,6 +75,7 @@ export class Hud {
       hud: $('#hud'), tt0: $('#tickets .t0'), tt1: $('#tickets .t1'), teamChip: $('#teamChip'), t0: $('#tickets .t0 .num'), t1: $('#tickets .t1 .num'), b0: $('#tickets .t0 .bar i'), b1: $('#tickets .t1 .bar i'),
       flagrow: $('#flagrow'), killfeed: $('#killfeed'), cross: $('#crosshair'), hit: $('#hitmarker'),
       cap: $('#capture'), capLabel: $('#capture .label'), capBar: $('#capture .bar i'),
+      bounds: $('#bounds'), boundsN: $('#bounds .n'),
       hp: $('#health .bar i'), hpNum: $('#health span'), mag: $('#ammo .mag'), res: $('#ammo .res'), wname: $('#ammo .wname'), nades: $('#ammo .nades'),
       notice: $('#notice'), chatLog: $('#chat .log'), chatInput: $('#chatInput'), net: $('#netinfo'), reload: $('#reloadHint'),
       deploy: $('#deploy'), deployMap: $('#deployMap'), deployInfo: $('#deploy .info'), deployBtn: $('#deployBtn'),
@@ -204,6 +218,10 @@ export class Hud {
       const here = !!g.capture && g.capture.id === el.textContent;
       if (here !== el._here) { el._here = here; el.classList.toggle('here', here); }
     }
+    // past the combat area's line: the seconds the server gives to come back (E.BOUNDS; g.outLeft < 0: inside)
+    const out = g.outLeft ?? -1;
+    this.hide(e.bounds, out < 0);
+    if (out >= 0) this.set('boundsN', e.boundsN, String(Math.ceil(out)));
     // health & ammo: full-strength while something changes (or is low), faded back otherwise
     const hp = Math.max(0, g.health), now = g.time || 0;
     this.set('hp', e.hp, `${hp}%`, 'width');
@@ -512,6 +530,7 @@ export class Hud {
         if (ly > 22 * u && ly < W - 22 * u) ctx.fillText(gridRef(0, v + 25).slice(2), 12 * u, ly);
       }
     }
+    { const b = PLAY_BOUND; combatLine(ctx, [P(-b, -b), P(b, -b), P(b, b), P(-b, b)], 2 * u, 9 * u, (c) => c.rect(0, 0, W, W)); }
     // capture zones
     g.map.flags.forEach((f, i) => {
       const [x, y] = P(f.x, f.z), o = g.flags[i].owner, col = ownerCss(o);
@@ -583,6 +602,8 @@ export class Hud {
     for (let x = x0; x <= g.pos[0] + range; x += 50) { ctx.moveTo(x, g.pos[2] - range); ctx.lineTo(x, g.pos[2] + range); }
     for (let z = z0; z <= g.pos[2] + range; z += 50) { ctx.moveTo(g.pos[0] - range, z); ctx.lineTo(g.pos[0] + range, z); }
     ctx.stroke();
+    { const b = PLAY_BOUND, R = range * 2, px = g.pos[0], pz = g.pos[2];
+      if (Math.abs(px) + range > b || Math.abs(pz) + range > b) combatLine(ctx, [[-b, -b], [b, -b], [b, b], [-b, b]], 2 / scale, 7 / scale, (c) => c.rect(px - R, pz - R, 2 * R, 2 * R)); }
     g.map.flags.forEach((f, i) => {
       const o = g.flags[i].owner;
       ctx.fillStyle = ownerCss(o) + '55'; ctx.strokeStyle = ownerCss(o); ctx.lineWidth = 1.5 / scale;
@@ -658,6 +679,8 @@ export class Hud {
       ctx.closePath(); ctx.fill('evenodd');
       ctx.strokeStyle = 'rgba(255,255,255,.25)'; ctx.lineWidth = 1; ctx.beginPath(); corners.forEach((c, i) => (i ? ctx.lineTo(c.x, c.y) : ctx.moveTo(c.x, c.y))); ctx.closePath(); ctx.stroke();
     }
+    { const b = PLAY_BOUND, c = [[-b, -b], [b, -b], [b, b], [-b, b]].map(([x, z]) => P(x, 4, z));
+      if (c.every(Boolean)) combatLine(ctx, c.map((q) => [q.x, q.y]), 2, 9); }
     // 100 m grid with references along the edges: the deploy view is a map sheet
     if (corners.every(Boolean)) {
       ctx.textAlign = 'center'; ctx.textBaseline = 'middle';

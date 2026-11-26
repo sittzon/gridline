@@ -12,7 +12,7 @@ import { C, S, Writer, Reader, writeInput, quantizeInput, SnapshotBaselines, ack
 import { PROTOCOL_VERSION, BTN } from '../shared/constants.js';
 import { mulberry32 } from '../fieldkit/core/math.js';
 
-const GOLDEN = '2b85eb2c50d0c60e9dcd3b730031f8709b2bb804';   // (seed 7 given a seeded shape: its HQs, river, settlements and layout)
+const GOLDEN = '72937e729272db57db821d6b109e02483c916dc9';   // (seed 7 given a seeded shape; then 90: the land beyond the combat area - the map file's skirt, the protocol version; no soldier in the battle leaves the line, so no E.BOUNDS)
 
 class FakeWS extends EventEmitter {
   constructor(hash) { super(); this.open = true; this.bufferedAmount = 0; this.hash = hash; this.baselines = new SnapshotBaselines(); this.acks = []; this.n = 0; }

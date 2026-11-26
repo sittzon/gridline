@@ -7,7 +7,8 @@ import { Worker } from 'node:worker_threads';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { decodeMap } from '../shared/mapfile.js';
+import { decodeMap, encodeMap } from '../shared/mapfile.js';
+import { buildSkirt } from '../shared/skirt.js';
 import { parseLevelKey, isSavedMap, savedMapName } from '../shared/levels.js';
 import { checkMap } from './mapcheck.js';
 
@@ -34,7 +35,12 @@ export function readSavedMap(key, { dir = MAPS_DIR, log = console.log } = {}) {
   } catch (e) { throw new Error(`${key}: can’t read ${file} (${e.code === 'ENOENT' ? 'no such file' : e.message})`); }
   const t = performance.now(), wrong = checkMap(() => decodeMap(bytes), key);
   if (wrong) throw new Error(`${key}: ${file} is not a map it can play: ${wrong}`);
-  const { name, seed, biome, saved } = decodeMap(bytes);
+  const D = decodeMap(bytes), { name, seed, biome, saved } = D;
+  // the land beyond the square, worked out from the map's edge as it is now (shared/skirt.js): a file from before
+  // the skirt gets one, and every file has its own redone, so it always meets the ground the file has. The bytes
+  // played and served are the map with it
+  D.skirt = buildSkirt(D);
+  bytes = encodeMap(D);
   log(`[maps] ${key} (${name}, ${biome}) checked in ${Math.round(performance.now() - t)} ms`);
   return { key, name, seed, biome, respawn: saved.respawn ?? undefined, tickets: saved.tickets, bots: saved.bots, bytes, hash: createHash('sha256').update(bytes).digest('hex').slice(0, 24) };
 }

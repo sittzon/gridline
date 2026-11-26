@@ -10,6 +10,7 @@ import { FLAG, SURFACE } from './constants.js';
 import { levelDefinition, riverFrame } from './levels.js';
 import { buildTown, buildFarms } from './gen/countryside.js';
 import { biome } from './biomes.js';
+import { buildSkirt, skirtGround, hardBound, easeEdge, seatOutside } from './skirt.js';
 import { framedOverlaps, nearestXZ, toLocalX, toLocalZ, toWorldX, toWorldZ, frameAbout, worldBounds } from './frames.js';
 
 // The standard level size, and its grid. A level can be bigger (levels.js: size; the alpine biome's 600): its map
@@ -20,7 +21,7 @@ export const CELL = MAP_SIZE / MAP_RES;
 export const HALF = MAP_SIZE / 2;
 export const WATER_LEVEL = 0;
 export const ICE_HOLE = 0.7;   // a blast on frozen water opens a hole this share of its crater's radius
-export const PLAY_BOUND = 188;   // (HALF - 12: inside the edge hills)
+export const PLAY_BOUND = 188;   // (HALF - 12: the combat area's line; the land runs on past it, shared/skirt.js)
 
 export const KIND = { WALL: 0, ROOF: 1, CRATE: 2, SANDBAG: 3, LANDMARK: 4, TRUNK: 5, AMMO: 6, FLOOR: 7, SLAB: 8, POLE: 9, PROP: 10, BRIDGE: 11, GLASS: 12, FENCE: 13, DOOR: 14 };   // DOOR: a hinged door leaf's collider, live while it's shut (map.doors)   // FENCE: vehicle-only colliders (not in the spatial hash)
 export function impactSurface(box) {
@@ -196,9 +197,9 @@ function planRoads(flags, hqs) {
 
 // A map's queries over its data. Generation reads them while it builds, the live map afterwards: the same code.
 // holes: where blasts broke frozen water ([x, z, r], map.iceHoles): the ice carries nothing there
-function groundOf(heights, MAP_SIZE, MAP_RES, iceY, holes = []) {
+function groundOf(heights, MAP_SIZE, MAP_RES, iceY, holes = [], skirt = null) {
   const N = MAP_RES + 1, CELL = MAP_SIZE / MAP_RES, HALF = MAP_SIZE / 2;
-  const heightAt = (x, z) => {
+  const fineAt = (x, z) => {
     const gx = clamp((x + HALF) / CELL, 0, MAP_RES - 1e-4), gz = clamp((z + HALF) / CELL, 0, MAP_RES - 1e-4);
     const i = Math.floor(gx), j = Math.floor(gz);
     const fx = gx - i, fz = gz - j;
@@ -207,6 +208,9 @@ function groundOf(heights, MAP_SIZE, MAP_RES, iceY, holes = []) {
     if (fx + fz <= 1) return h00 + (h10 - h00) * fx + (h01 - h00) * fz;
     return h11 + (h01 - h11) * (1 - fx) + (h10 - h11) * (1 - fz);
   };
+  // beyond the square: the skirt's ground, meeting the map's edge exactly (without one, the edge carried straight out)
+  const outAt = skirt ? skirtGround(skirt, HALF, fineAt) : null;
+  const heightAt = outAt ? (x, z) => (x >= -HALF && x <= HALF && z >= -HALF && z <= HALF ? fineAt(x, z) : outAt(x, z)) : fineAt;
   const inHole = (x, z) => {
     for (let i = 0; i < holes.length; i++) { const o = holes[i], dx = x - o[0], dz = z - o[1]; if (dx * dx + dz * dz < o[2] * o[2]) return true; }
     return false;
@@ -532,6 +536,13 @@ export function generateMap(source = 1337) {
     }
     return h;
   };
+  // the old edge hills (the play area was walled in): every decision the generator makes still sees them, so the land
+  // inside stays as it was, and easeEdge (shared/skirt.js) takes them off the finished ground for the skirt to run on
+  const edgeHill = (x, z) => {
+    if (IS) return 0;
+    const e = Math.max(Math.abs(x), Math.abs(z)) / HALF;
+    return smoothstep(0.86, 1.0, e) * 42 * (0.6 + 0.4 * fbm(x * 0.02, z * 0.02, seed + 3, 3));
+  };
   const onIsland = (x, z, m = 0) => isles.some((o) => isleDist(o, x, z) < 1 - m / o.r);   // on land (m metres in from the coast)
   const rawHeight = (x, z) => {
     if (IS) {   // the archipelago, with the usual small-scale bumps and broken ground on the land
@@ -581,9 +592,7 @@ export function generateMap(source = 1337) {
       h = lerp(h, Math.max(h, -0.12), weight);
     }
     if (h < -1.4) h = -1.4 + (h + 1.4) * 0.1;
-    const e = Math.max(Math.abs(x), Math.abs(z)) / HALF;
-    h += smoothstep(0.86, 1.0, e) * 42 * (0.6 + 0.4 * fbm(x * 0.02, z * 0.02, seed + 3, 3));
-    return h;
+    return h + edgeHill(x, z);   // (the edge hills: generation still places by them; they come off the finished ground, shared/skirt.js easeEdge)
   };
 
   const hqs = layout.hqs.map((h) => ({ ...h }));
@@ -3773,7 +3782,7 @@ export function generateMap(source = 1337) {
       l.x = x; l.z = z; l.ax = ax; l.az = az;
     }
   }
-  return {
+  return withSkirt({
     ...(frames.length ? { frames } : {}),
     level: layout.key, name: layout.name, seed, biome: B.key, snowDepth: B.snow || 0, size: MAP_SIZE, res: MAP_RES, cell: CELL, half: HALF, playBound: PLAY_BOUND, heights, iceY,
     doors,
@@ -3784,7 +3793,14 @@ export function generateMap(source = 1337) {
     // the road-distance index's points: more than the roads' (a town's square and streets are in it too), and physics reads it
     roadPts: [...roadGrid.values()].flat(),
     boxes, buildings, flags, hqs, towers, dormant, fences, posts, trees, bushes, lamps, ammo, bagWalls, vehicleSpawns, jetties, viaducts, roads, props, powerSpans, bridges, vehOnly,
-  };
+  }, rawHeight, edgeHill);
+}
+// the edge hills off, and the land beyond the square (shared/skirt.js): the generator's own terrain carried on out
+function withSkirt(data, raw, hill) {
+  easeEdge(data, hill);
+  data.skirt = buildSkirt(data, (x, z) => raw(x, z) - hill(x, z));
+  seatOutside(data);
+  return data;
 }
 
 // A live map over generateMap's data, which becomes the map's own (play writes into it: craters, shoved boxes, hp).
@@ -3798,7 +3814,7 @@ export function liveMap(data) {
   const frames = data.frames || NO_FRAMES;   // buildings turned to any angle (shared/frames.js); generated maps have none
   const HALF = data.half, HASH_DIM = Math.ceil(data.size / HASH_CELL);
   const iceHoles = [];   // (deformCrater adds to it: blasts on frozen water open it)
-  const { heightAt, solidAt, normalAt } = groundOf(heights, data.size, data.res, iceY, iceHoles);
+  const { heightAt, solidAt, normalAt } = groundOf(heights, data.size, data.res, iceY, iceHoles, data.skirt || null);
   const roadGrid = new Map();
   for (const p of data.roadPts) {
     const k = (Math.floor(p[0] / 8) + 64) * 256 + Math.floor(p[1] / 8) + 64;
@@ -3949,6 +3965,7 @@ export function liveMap(data) {
   // (a new field of generateMap's goes here too: test/maps.test.js)
   return {
     level: data.level, name: data.name, seed: data.seed, biome: data.biome, snowDepth: data.snowDepth, roadDist: roadDistIn(roadGrid), routeVersion: 0, size: data.size, res: data.res, cell: data.cell, half: HALF, playBound: data.playBound, heights, origHeights: heights.slice(), heightAt, normalAt,
+    skirt: data.skirt || null, hardBound: hardBound(data),   // (the land beyond the combat area and the hard limit out in it: shared/skirt.js)
     doors: data.doors,
     wires: data.wires,
     plots: data.plots, farms: data.farms,

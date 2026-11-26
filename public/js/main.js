@@ -1199,6 +1199,42 @@ function drawRadarStill(R, eye, k) {
   }
 }
 
+// ---- the farmsteads out in the land beyond the combat area (map.skirt.farms, shared/skirt.js): scenery only, no
+// colliders - a house and often a barn, plain boxes under a pitched roof (flat, the desert's), seen from afar
+const skM = mat4.create(), skR = mat4.create(), skT = mat4.create();
+function drawSkirtFarms(eye) {
+  const farms = map.skirt?.farms;
+  if (!farms?.length) return;
+  farms.forEach((f, i) => {
+    if (Math.hypot(f.x - eye[0], f.z - eye[2]) > 1100) return;
+    cachedDraw('skfarm' + i, map.hash || 'farm', dyn, () => drawSkirtFarm(f), true);
+  });
+}
+function drawSkirtFarm(f) {
+  const B = biome(map.biome), dry = !!B.terrain?.desert, alp = !!B.terrain?.alpine;
+  const wall = dry ? [0.7, 0.56, 0.4] : alp ? [0.46, 0.33, 0.21] : [[0.8, 0.76, 0.68], [0.74, 0.68, 0.58], [0.78, 0.77, 0.73]][Math.floor(f.seed * 3)];
+  const roof = alp ? [0.27, 0.27, 0.29] : [0.47, 0.22, 0.15], wm = dry ? MAT.ADOBE : alp ? MAT.TIMBER : MAT.PLASTER;
+  const building = (ox, oz, L, D, H, col, mat, rcol, pitch) => {   // a block L along its ridge, D deep, H to the eaves
+    mat4.compose(skM, f.x, f.y, f.z, f.yaw, 0, 0, 1, 1, 1);
+    dyn.box(skM, ox, H / 2 - 0.4, oz, L, H + 0.8, D, col, mat, undefined, 0, 0, 1000 + f.y);   // (info: a kept-up house, its floor at f.y - the plaster shader's)
+    if (dry) { dyn.box(skM, ox, H + 0.25, oz, L + 0.2, 0.5, D + 0.2, col, mat); return; }   // (a flat roof and its parapet)
+    const over = alp ? 1.1 : 0.4, run = D / 2 + over, rise = Math.tan(pitch) * D / 2, slab = run / Math.cos(pitch);
+    for (const side of [-1, 1]) {
+      mat4.compose(skR, f.x, f.y, f.z, f.yaw, 0, 0, 1, 1, 1);
+      const lx = ox, lz = oz + side * (D / 4 + over / 2), ly = H + rise / 2 - Math.tan(pitch) * over / 2;
+      mat4.compose(skM, 0, 0, 0, 0, side * pitch, 0, 1, 1, 1);
+      mat4.compose(skT, lx, ly, lz, 0, 0, 0, 1, 1, 1);
+      mat4.multiply(skT, skR, skT); mat4.multiply(skT, skT, skM);   // (the house's place, the slab's, then its tilt)
+      dyn.box(skT, 0, 0, 0, L + over * 2, 0.22, slab, rcol, MAT.ROOF);
+    }
+    mat4.compose(skM, f.x, f.y, f.z, f.yaw, 0, 0, 1, 1, 1);
+    for (const side of [-1, 1]) dyn.box(skM, ox + side * (L / 2 - 0.02), H + rise / 2 - 0.05, oz, 0.1, rise, D * 0.55, col, mat);   // (gable ends, roughly)
+  };
+  building(0, 0, 10, 7, 5.2, wall, wm, roof, alp ? 0.42 : 0.62);
+  if (alp) { mat4.compose(skM, f.x, f.y, f.z, f.yaw, 0, 0, 1, 1, 1); dyn.box(skM, 0, 0.7, 0, 10.3, 1.6, 7.3, [0.55, 0.53, 0.5], MAT.STONE); }   // (a chalet's stone storey)
+  if (f.barn) building(15, -3, 13, 9, 6, dry ? [0.62, 0.5, 0.36] : [0.4, 0.21, 0.15], dry ? MAT.ADOBE : MAT.WOOD, dry ? wall : [0.3, 0.3, 0.32], 0.55);
+}
+
 // ---- the ruined forts (desert; map.forts): its round towers, gatehouses with their doors standing open, and the rock
 // stairs up the walls, from the Blender models (the curtain walls are the destructible blocks, in adobe)
 const fortM = mat4.create(), FORT_MUD = [0.62, 0.48, 0.33], FORT_WOOD = [0.24, 0.16, 0.1], FORT_DOOR = [0.34, 0.24, 0.15], FORT_IRON = [0.11, 0.1, 0.1], FORT_ROCK = [0.5, 0.41, 0.31];
@@ -2250,7 +2286,7 @@ function onSelfDeath() {
   if (G.death.inVeh) { G.death.yaw = G.death.cyaw; G.death.pitch = G.death.cpitch; }
   if (!G.death.inVeh) G.shake = Math.min(1, G.shake + 0.6);
   G.aberr = Math.min(1, G.aberr + 0.8); G.damageFx = 1;
-  G.alive = false;
+  G.alive = false; G.outUntil = 0;
   input.inVehicle = false;
   input.adsLatch = false;
   // the mouse stays captured through the death cam and the deploy screen (the game's pointer works the deploy map),
@@ -2283,6 +2319,7 @@ function onEvents(r) {
           const kr = G.remote.get(k), me = G.pred;
           G.killFocus = w === KW.MAST ? mastFocus(me) : null;   // crushed by a mast: the death cam looks at the mast
           if (G.killFocus) hud.deathCard({ name: 'MAST', team: -1, weapon: killer && k !== v ? `brought down by ${killer.name}` : '', head: 0, dist: null });
+          else if (w === KW.BOUNDS) hud.deathCard({ name: 'DESERTED', team: -1, weapon: 'out of the combat area too long', head: 0, dist: null });
           else hud.deathCard(killer && k !== v ? { name: killer.name, team: killer.team, weapon: KW_NAMES[w] || '', head, dist: kr ? Math.hypot(kr.x - me.x, kr.y - me.y, kr.z - me.z) : null } : { self: true });
         }
         G.events.push({ tick, type, k, v });
@@ -2319,6 +2356,12 @@ function onEvents(r) {
       case E.DOOR: {   // collision follows at once, and the leaf starts to swing
         const di = r.u16(), open = r.u8() === 1, d = map?.doors[di];
         if (d) { setDoor(map, d, open); audio.door(doorMid(d), open); }
+        break;
+      }
+      case E.BOUNDS: {   // past the combat area's line: the seconds the server gives to come back (255: back in, or over)
+        const t = r.u8();
+        G.outUntil = t === 255 ? 0 : performance.now() / 1000 + t / 10;
+        if (t !== 255) { hud.notice('RETURN TO THE COMBAT AREA', '#ff4a3a', 2.5, 2); audio.hit?.(false, true); }
         break;
       }
       case E.BURN: {   // a tree or bush caught fire, or burnt out: on the interpolated timeline (the bolt that lit it is too)
@@ -3296,7 +3339,7 @@ function frameBody(now) {
   pm('w.birds');
   knockSigns(dt); drawFallenLamps(dt);
   updateToppling(dt); updateShoved(dt); pm('w.signs+toppling');
-  drawWires(dt, eye); drawPrints(eye); drawOil(eye); drawRadar(eye); drawCableCars(eye); drawFort(eye); pm('w.wires');
+  drawWires(dt, eye); drawPrints(eye); drawOil(eye); drawRadar(eye); drawCableCars(eye); drawFort(eye); drawSkirtFarms(eye); pm('w.wires');
   nudgeFurniture(dt, eye); pm('w.furniture');
   updateBanner(dt);
   if (cpu.c.dressing) driftLeaves(dt, eye);
@@ -3445,7 +3488,8 @@ function frameBody(now) {
   }
   const prompt = promptText(s, inVeh);
   input.useTarget = prompt.some((a) => a.key === 'E');   // (a pad's Y uses it instead of swapping weapons)
-  hud.update(hudView('update', { self: s, dt, spreadPx, ads: G.adsT, capture, startTickets: G.startTickets, netText: G.netText || '', vehicle: inVeh ? vehicleHudInfo(inVeh) : null, prompt }));
+  const outLeft = G.outUntil > 0 && G.alive ? Math.max(0, G.outUntil - performance.now() / 1000) : -1;   // (E.BOUNDS)
+  hud.update(hudView('update', { self: s, dt, spreadPx, ads: G.adsT, capture, startTickets: G.startTickets, netText: G.netText || '', vehicle: inVeh ? vehicleHudInfo(inVeh) : null, prompt, outLeft }));
   const grenades = [];
   for (const pr of G.projs) if (pr.type === PROJ.GRENADE) grenades.push(pr);
   const vehList = [...G.vehicles.values()];

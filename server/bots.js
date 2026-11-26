@@ -299,7 +299,16 @@ export class BotBrain {
     return { dist, err: Math.abs(wrapAngle(wantYaw - this.yaw)), wantYaw };
   }
 
+  // past (or at) the combat area's line: a point well inside it to make for (bots never go out of it: the guard,
+  // game.js updateGuard, would kill them), else null
+  homeward(x, z, m = 2) {
+    const pb = this.g.map.playBound;
+    if (Math.abs(x) < pb - m && Math.abs(z) < pb - m) return null;
+    return [clamp(x, -(pb - 25), pb - 25), clamp(z, -(pb - 25), pb - 25)];
+  }
   push(buttons, mx, mz) {
+    const s0 = this.p.s, home = s0.veh < 0 && s0.alive ? this.homeward(s0.x, s0.z) : null;
+    if (home) { this.yaw = Math.atan2(-(home[0] - s0.x), -(home[1] - s0.z)); mx = 0; mz = 1; buttons &= ~(BTN.CROUCH | BTN.PRONE); }   // (on foot at the line: straight back in)
     this.yaw = wrapAngle(this.yaw);
     // at an ammo crate and short of anything: reload to resupply (crates only refill on the reload button)
     const s = this.p.s;
@@ -511,7 +520,7 @@ export class BotBrain {
     if (s.seat !== 0) return this.push(buttons, 0, 0);
     if (D.boat) return this.steerBoat(v, buttons);
     // drive toward the objective, park on it
-    const [gx, gz] = this.waypoint(v.x, v.z, true);
+    const [gx, gz] = this.homeward(v.x, v.z, 6) ?? this.waypoint(v.x, v.z, true);
     const dx = gx - v.x, dz = gz - v.z, dist = Math.hypot(dx, dz);
     const diff = wrapAngle(Math.atan2(-dx, -dz) - v.yaw);
     if (g.tick < this.reverseUntil) { mz = -1; mx = this.strafe; }
@@ -537,7 +546,8 @@ export class BotBrain {
     const goal = this.goal, at = goal && this.landingFor(goal);
     const since = this.landing ? g.tick - this.landing.since : 0;
     if (!at) return this.push(this.use(true), 0, 0);
-    const dx = at[0] - v.x, dz = at[1] - v.z, dist = Math.hypot(dx, dz);
+    const back = this.homeward(v.x, v.z, 6), to = back || at;   // (drifted to the line: back in first)
+    const dx = to[0] - v.x, dz = to[1] - v.z, dist = Math.hypot(dx, dz);
     // aground a while (backing off didn't free it), or there, or out too long: everyone off
     this.agroundT = v.onGround ? (this.agroundT || 0) + 1 / TICK_RATE : 0;   // (seconds aground)
     if (dist < 9 || (v.onGround && Math.hypot(goal[0] - v.x, goal[1] - v.z) < 80) || this.agroundT > 8 || since > TICK_RATE * 120) { this.agroundT = 0; return this.push(this.use(true), 0, 0); }
@@ -548,7 +558,7 @@ export class BotBrain {
       let near = null;
       for (let r = 8; r <= 90 && !near; r += 6) for (let k = 0; k < 24 && !near; k++) {
         const x = v.x + Math.cos(k * 0.2618) * r, z = v.z + Math.sin(k * 0.2618) * r, h = map.heightAt(x, z);
-        if (h > -1.6 && h < -0.9) near = [x, z];
+        if (h > -1.6 && h < -0.9 && !this.homeward(x, z, 6)) near = [x, z];
       }
       if (near) { L.at = near; L.best = Math.hypot(near[0] - v.x, near[1] - v.z); L.bestTick = g.tick; }
     }
@@ -557,7 +567,7 @@ export class BotBrain {
     for (const off of [0, -0.35, 0.35, -0.7, 0.7, -1.1, 1.1, -1.6, 1.6, -2.2, 2.2]) {
       const a = want + off, fx = -Math.sin(a), fz = -Math.cos(a);
       let clear = 0;
-      for (const r of [6, 12, 20, 30]) { if (r > dist + 4) { clear++; continue; } if (map.heightAt(v.x + fx * r, v.z + fz * r) > -1.0) break; clear++; }
+      for (const r of [6, 12, 20, 30]) { if (r > dist + 4) { clear++; continue; } const qx = v.x + fx * r, qz = v.z + fz * r; if (map.heightAt(qx, qz) > -1.0 || Math.abs(qx) > map.playBound - 4 || Math.abs(qz) > map.playBound - 4) break; clear++; }   // (shallows, or out of the combat area: blocked)
       const sc = clear * 10 - Math.abs(off) * 3;
       if (sc > bs) { bs = sc; best = a; }
     }

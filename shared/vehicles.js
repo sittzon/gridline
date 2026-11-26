@@ -407,7 +407,7 @@ function moveGround(v, map, dt, D, ev, speed) {
       v.vy = Math.max(v.vy, D.tracked ? 0.3 : 0.6);
     }
   }
-  { const pb = map.playBound ?? PLAY_BOUND; v.x = clamp(v.x, -pb, pb); v.z = clamp(v.z, -pb, pb); }   // (the level's own size)
+  { const pb = map.hardBound ?? map.playBound ?? PLAY_BOUND; v.x = clamp(v.x, -pb, pb); v.z = clamp(v.z, -pb, pb); }   // (the level's own size)
 }
 
 function stepGround(v, inp, map, dt, env, ev, driven) {
@@ -536,7 +536,7 @@ function stepBoat(v, inp, map, dt, ev, driven) {
     const into = (gN > gS ? 1 : -1) * ((v.x - prevX) * fx + (v.z - prevZ) * fz);
     if (into > 0) { v.x = prevX; v.z = prevZ; ev.impact = Math.max(ev.impact, Math.abs(f) * 0.6); v.vx = v.vz = 0; }
   }
-  { const pb = map.playBound ?? PLAY_BOUND; v.x = clamp(v.x, -pb, pb); v.z = clamp(v.z, -pb, pb); }
+  { const pb = map.hardBound ?? map.playBound ?? PLAY_BOUND; v.x = clamp(v.x, -pb, pb); v.z = clamp(v.z, -pb, pb); }
   // height and attitude: afloat at the surface, or resting on the bottom where it comes up within the draft
   const g = map.heightAt(v.x, v.z), y = Math.max(WATER_LEVEL, g + D.draft);
   v.vy = (y - v.y) / Math.max(dt, 1e-3) * 0.5;
@@ -616,7 +616,7 @@ function stepHeli(v, inp, map, dt, ev, driven) {
     ev.impact = Math.max(ev.impact, -v.vy + Math.abs(v.pitch) * 20);
     v.y = g; if (v.vy < 0) v.vy = 0; v.vx *= 0.9; v.vz *= 0.9; v.onGround = 1;
   } else v.onGround = v.y - g < 0.05 ? 1 : 0;
-  { const pb = map.playBound ?? PLAY_BOUND; v.x = clamp(v.x, -pb, pb); v.z = clamp(v.z, -pb, pb); }   // (the level's own size)
+  { const pb = map.hardBound ?? map.playBound ?? PLAY_BOUND; v.x = clamp(v.x, -pb, pb); v.z = clamp(v.z, -pb, pb); }   // (the level's own size)
 }
 
 // A parked ground vehicle (tank, jeep) is solid to a soldier on foot, and that's predicted, so both sides must work

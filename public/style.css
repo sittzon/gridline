@@ -171,6 +171,11 @@ body.pad .padOnly { display: flex !important; }
 #hitmarker.head i { background: var(--accent); }
 #hitmarker.kill i { background: var(--danger); width: 15px; }
 
+/* past the combat area's line (shared/skirt.js): danger red, the seconds left large */
+#bounds { position: absolute; top: 22%; left: 50%; transform: translateX(-50%); text-align: center; padding: 12px 26px 10px; --c: rgba(255, 74, 58, .9); background-color: rgba(20, 8, 6, .55); color: var(--danger); pointer-events: none; }
+#bounds .t { font-size: 13px; letter-spacing: .3em; font-weight: 700; }
+#bounds .n { font-size: 54px; line-height: 1.05; font-variant-numeric: tabular-nums; font-weight: 700; }
+#bounds .s { font-size: 11px; letter-spacing: .16em; color: rgba(255, 220, 210, .75); text-transform: uppercase; }
 #capture { position: absolute; top: 58px; left: 50%; transform: translateX(-50%); text-align: center; width: 240px; }
 #capture .label { font-size: 12px; letter-spacing: .26em; margin-bottom: 5px; }
 #capture .bar { height: 5px; background: rgba(255, 255, 255, .14); }

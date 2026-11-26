@@ -8,6 +8,7 @@
 //
 // Box ids never move, because looks hang off them (sandbag bulges, tiles): a removed box stays as a dead, buried
 // one in map.dormant and new ones go at the end.
+import { buildSkirt } from '../../shared/skirt.js';
 import { KIND, ROAD_HALF, landmarks, liveMap, roadDistIn, pavedDistIn } from '../../shared/map.js';
 import { BRUSHES, pins, stroke, spline, bridgesOn, grade, followLand } from './roads.js';
 import { decodeMap } from '../../shared/mapfile.js';
@@ -636,6 +637,9 @@ export function compile(base, edits) {
     D.boxes[id] = { id, min: [0, -99, 0], max: [0.01, -98.99, 0.01], kind: KIND.POLE, hp: 0, maxHp: 0, destructible: false, building: -1, color: null };
     if (!dead.has(id)) D.dormant.push(id);
   }
+  // the land beyond the square, worked out again from the edge as the edits left it (shared/skirt.js: the base's far
+  // land kept, its blend into the edge, roads, fields and trees redone); the skirt itself isn't edited
+  D.skirt = buildSkirt(D);
   return D;
 }
 

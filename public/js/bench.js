@@ -33,7 +33,7 @@
 // 'cellOrder' (the building cells in map order instead of nearest first: likewise), 'noPrepass' (no depth pre-pass
 // for the buildings: likewise), 'interiors' (furniture in whole houses drawn from any distance: likewise), 'smallCull' (static boxes and props drawn however few pixels they cover - renderer SMALL_PX: likewise), 'propLod' / 'bagBoxes' (props at full detail, sandbags as bags at any distance), 'waterTiles' (the whole water plane, not just its tiles that can show water), 'treeLodRing' (trees' near mesh by the old distance ring, not by size on screen within a budget) and 'staticShade' (the buildings drawn with a trivial shader: what their pixel shading
 // costs).
-export const BENCH_PASSES = ['shadow', 'terrain', 'static', 'props', 'dynamic', 'chars', 'foliage', 'grass', 'clouds', 'sky', 'water', 'particles', 'rain', 'post', 'composite2'];
+export const BENCH_PASSES = ['shadow', 'terrain', 'skirt', 'static', 'props', 'dynamic', 'chars', 'foliage', 'grass', 'clouds', 'sky', 'water', 'particles', 'rain', 'post', 'composite2'];
 
 // Tests of how a pass is drawn rather than passes (cost = what the change saves): terrainShade / staticShade (the same
 // triangles, a trivial shader), and for the soldiers charsShade (skinned the same, not shaded), charsLow (all at the
@@ -82,6 +82,11 @@ export function benchViews(map) {
   if (dense) { const [x, z] = dense; views.push({ name: 'forest', cam: aim([x, ground(x, z) + 1.7, z], x + 50, ground(x, z) + 1.7, z + 10) }); }
   // overview: high above the battlefield edge, looking across it
   views.push({ name: 'high', cam: aim([0, 95, 190], 0, 0, 0) });
+  // edge: behind the first HQ, at the combat area's line, looking out over the land beyond it (shared/skirt.js; 'skirt'
+  // in the passes is that ring of ground)
+  { const h = map.hqs[0], ax = Math.abs(h.x) >= Math.abs(h.z), sg = Math.sign(ax ? h.x : h.z) || 1, pb = map.playBound - 6;
+    const x = ax ? sg * pb : h.x, z = ax ? h.z : sg * pb, tx = ax ? sg * (pb + 200) : h.x, tz = ax ? h.z : sg * (pb + 200);
+    views.push({ name: 'edge', cam: aim([x, ground(x, z) + 1.7, z], tx, ground(x, z) + 1.2, tz) }); }
   return views;
 }
 
@@ -222,7 +227,7 @@ export async function runStepBench({ G, map, renderer, steps, apply, done }, opt
 // pass. Two entries are optimisations switched off rather than passes: lightGridOff (every pixel visits every light)
 // and cellOrder (the building cells in map order, not nearest first) - negative costs, what each saves here.
 // Takes about a minute; returns the report and copies it as JSON to the clipboard where the page may.
-export const REPORT_PASSES = ['lights', 'lightGridOff', 'cellOrder', 'shadow', 'terrain', 'static', 'props', 'vehicles', 'chars', 'decals', 'foliage', 'grass', 'particles', 'rain', 'water', 'sky', 'clouds', 'post'];
+export const REPORT_PASSES = ['lights', 'lightGridOff', 'cellOrder', 'shadow', 'terrain', 'skirt', 'static', 'props', 'vehicles', 'chars', 'decals', 'foliage', 'grass', 'particles', 'rain', 'water', 'sky', 'clouds', 'post'];
 export const REPORT_ENVS = { day: { time: 12, rain: 0, cloud: 0.2, wet: 0 }, nightStorm: { time: 23, rain: 1, cloud: 1, wet: 1 } };
 
 // frames timed at the view as it is: one row per environment, the frame and each pass's cost (round-robin as above)
