@@ -198,6 +198,7 @@ function drawSoldier(p, key) {
   A.x = p.x; A.y = p.y; A.z = p.z; A.yaw = p.yaw; A.pitch = p.pitch || 0; A.speed = p.speed || 0; A.vx = p.vx || 0; A.vz = p.vz || 0; A.vy = p.vy || 0;
   A.crouch = p.crouch; A.prone = p.prone; A.ads = p.ads && !p.reload; A.sprint = p.sprint || (p.speed || 0) > 6.6; A.dead = dead; A.seated = p.seated;
   A.airborne = ((p.vy || 0) > 2.6 || (p.vy || 0) < -3.2) && !p.seated; A.drive = !!p.wheel && !!p.seated; A.recoil = recoil;
+  A.root = p.root || null;
   A.deathVar = typeof p.id === 'number' ? (p.id + Math.floor((p.deadAt || 0) * 7)) % 3 : undefined; A.face = p.face;
   animate(rig, A, st, animDt);
   if (p.wheel && dead < 0.5) armIK(rig, p.wheel.m, p.wheel.m, p.wheel.r, p.wheel.l, WHEEL_GRIP);   // driving: both hands on the wheel, rifle stowed
@@ -211,7 +212,11 @@ function drawSoldier(p, key) {
     if (p.reload && (p.weapon || 0) === 0) { if (!st.reloadT0) st.reloadT0 = G.time; reloadP = clamp((G.time - st.reloadT0) / WEAPONS[0].reload, 0, 1); } else st.reloadT0 = 0;
     if (p.reloadAt !== undefined) reloadP = p.reloadAt;   // dev (BF.debugSoldiers): a reload frozen at that point
     const reloadDip = reloadP >= 0 ? 0.3 : p.reload ? 0.5 : 0;
-    if (p.seated) mat4.compose(aimM, mx + Math.cos(p.yaw) * 0.06, my - 0.36, mz - Math.sin(p.yaw) * 0.06, p.yaw + 0.3, 1.05, 0.15, 1, 1, 1);   // riding: rifle upright between the knees
+    if (p.seated && p.root) {   // riding: rifle upright between the knees (on the seat's tilt)
+      const R = p.root;
+      mat4.compose(aimM, 0, 0, 0, 0.3, 1.05, 0.15, 1, 1, 1); mat4.multiply(aimM, R, aimM);
+      aimM[12] = mx + R[0] * 0.06 - R[4] * 0.36; aimM[13] = my + R[1] * 0.06 - R[5] * 0.36; aimM[14] = mz + R[2] * 0.06 - R[6] * 0.36;
+    } else if (p.seated) mat4.compose(aimM, mx + Math.cos(p.yaw) * 0.06, my - 0.36, mz - Math.sin(p.yaw) * 0.06, p.yaw + 0.3, 1.05, 0.15, 1, 1, 1);   // riding: rifle upright between the knees
     else {
       const kb = recoil * 0.035, sy = Math.sin(p.yaw), cy = Math.cos(p.yaw);
       mat4.compose(aimM, mx + sy * kb, my + 0.035, mz + cy * kb, p.yaw + st.runT * 0.45, (p.pitch || 0) - reloadDip - st.runT * 0.75 + recoil * 0.03, 0, 1, 1, 1);
@@ -1147,6 +1152,7 @@ function drawCabin(rv, eye, night, lights, keep, writer) {
   // a little sway on the cable: more while it's moving
   rv.swayT = (rv.swayT || 0) + 0.016 * (0.6 + moving * 0.1);
   const roll = Math.sin(rv.swayT * 1.4 + rv.id) * 0.012 * (0.4 + moving * 0.12), pitch = Math.sin(rv.swayT * 1.1 + rv.id * 2) * 0.01;
+  rv.swayP = pitch; rv.swayR = roll;   // (its riders sway with it: vehicleBody)
   mat4.compose(gondM, rv.x, rv.y, rv.z, rv.yaw, pitch, roll, 1, 1, 1);
   writer?.box(gondM, 0, 0, 0, 1, 1, 1, CAB_RED, MAT.PAINT, MESH.gondola_body, 0, 0, 0.12);
   writer?.box(gondM, 0, 0, 0, 1, 1, 1, CAB_BAND, MAT.PAINT, MESH.gondola_band, 0, 0, 0.18);
@@ -2687,6 +2693,7 @@ function infantryEye() {
 }
 function myVehicleRender() { return G.pred.veh >= 0 ? G.vehicles.get(G.pred.veh) : null; }
 
+const camSeatA = [0, 0, 0], camSeatB = [0, 0, 0];
 function vehicleCamera(rv, yaw, pitch) {
   const S = VDEF[rv.type].seats[G.pred.seat];
   const cp = Math.cos(pitch), d = [-Math.sin(yaw) * cp, Math.sin(pitch), -Math.cos(yaw) * cp];
@@ -2697,10 +2704,12 @@ function vehicleCamera(rv, yaw, pitch) {
   } else if (S.cam === 'gun') {
     if (rv.type === VT.JEEP) {
       // jeep gunner: over the standing gunner's helmet, looking along the gun (which turns under the view)
-      const g = toWorld(rv.x, rv.y, rv.z, rv.yaw, JEEP_MG[0], JEEP_MG[1], -JEEP_MG[2], [0, 0, 0]);
+      const g = mat4.transformPoint(vehicleBody(rv, riderBody), JEEP_MG[0], JEEP_MG[1], JEEP_MG[2]);   // (the gun as drawn: on the tilted hull)
       eye = [g[0] - d[0] * 2.5, g[1] + 0.85 - d[1] * 2.5, g[2] - d[2] * 2.5];
     } else {
       const m = seatMuzzle(rv, G.pred.seat, yaw, pitch, [0, 0, 0]);
+      { const sp = VDEF[rv.type].seats[G.pred.seat].pos, lv = seatWorld(rv, G.pred.seat, camSeatA), tl = seatPointDrawn(rv, G.pred.seat, sp[0], sp[1], sp[2], camSeatB);
+        m[0] += tl[0] - lv[0]; m[1] += tl[1] - lv[1]; m[2] += tl[2] - lv[2]; }   // the seat as drawn, on the tilted hull (the sim's muzzle is level)
       const lift = rv.type === VT.TANK ? 0.85 : 0;   // tank MG: sit higher so the turret roof doesn't fill the view
       eye = [m[0] - d[0] * 3.4, m[1] - d[1] * 3.4 + lift, m[2] - d[2] * 3.4];
     }
@@ -3589,7 +3598,7 @@ function firstPersonArms(h, eye, yaw, pitch) {
   mat4.compose(fpRoot, eye[0], eye[1], eye[2], yaw, pitch, 0, 1, 1, 1);
   mat4.compose(fpOff, -sh[0] * K, -0.32 - sh[1] * K, -0.1 - sh[2] * K, 0, 0, 0, K, K, K);   // shoulders low and a little ahead: elbows and upper arms drop out of view
   mat4.multiply(fpRoot, fpRoot, fpOff);
-  animate(rig, { root: fpRoot, x: eye[0], y: eye[1], z: eye[2], yaw, pitch: 0, speed: 0 }, fpState, G.frameDt || 0.016);
+  animate(rig, { root: fpRoot, noFace: true, x: eye[0], y: eye[1], z: eye[2], yaw, pitch: 0, speed: 0 }, fpState, G.frameDt || 0.016);
   // knife: no left-hand grip, so the left arm hangs down out of view
   const wl = h.wristL || [fpRoot[12] - fpRoot[0] * 0.25 - fpRoot[4] * 0.6, fpRoot[13] - fpRoot[1] * 0.25 - fpRoot[5] * 0.6, fpRoot[14] - fpRoot[2] * 0.25 - fpRoot[6] * 0.6];
   armIK(rig, h.grip.slice(), h.fore ? h.fore.slice() : fpRoot.slice(), h.wristR, wl);
@@ -3611,45 +3620,67 @@ function fallingBody(o, dt) {
 
 // soldiers sitting in or standing at exposed seats
 const riderPos = [0, 0, 0], riderMg = [0, 0, 0], wheelM0 = mat4.create(), wheelM1 = mat4.create(), wheelM = mat4.create(), wheelR = [0, 0, 0], wheelL = [0, 0, 0];
+const riderBody = mat4.create(), riderRoot = mat4.create(), riderTmp = mat4.create();
+// The hull as writeVehicle draws it (the model's frame: forward is -z): its ground tilt, the tank's suspension, the
+// jeep body on its springs, the boat's bob and roll, a cabin's sway. Riders, their hands and the gun cameras go
+// through it, so they stay on the tilted floor and on the controls.
+function vehicleBody(rv, out) {
+  const S = rv.susp;
+  if (rv.type === VT.GONDOLA) return mat4.compose(out, rv.x, rv.y, rv.z, rv.yaw, rv.swayP || 0, rv.swayR || 0, 1, 1, 1);
+  if (rv.type === VT.TANK && S) return mat4.compose(out, rv.x, rv.y + S.h, rv.z, rv.yaw, (rv.pitch || 0) + S.p, (rv.roll || 0) + S.r, 1, 1, 1);
+  mat4.compose(out, rv.x, rv.y + (rv.bob || 0), rv.z, rv.yaw, rv.pitch || 0, rv.roll || 0, 1, 1, 1);
+  if (rv.type === VT.JEEP && S && !rv.far) {   // (writeVehicle's vBody: pivoting about the axle line)
+    mat4.compose(riderTmp, 0, 0.6 + S.h, 0, 0, S.p, S.r, 1, 1, 1); mat4.multiply(out, out, riderTmp);
+    mat4.compose(riderTmp, 0, -0.6, 0, 0, 0, 0, 1, 1, 1); mat4.multiply(out, out, riderTmp);
+  }
+  return out;
+}
+// a point given in seat terms (seatWorld's: +z ahead) on the hull as drawn, turned with the turret for a turret seat
+function seatPointDrawn(rv, seat, lx, ly, lz, out) {
+  const S = VDEF[rv.type].seats[seat], B = vehicleBody(rv, riderBody);
+  if (S.onTurret) { mat4.compose(riderTmp, 0, 0, 0, rv.turret - rv.yaw, 0, 0, 1, 1, 1); mat4.multiply(riderTmp, B, riderTmp); return mat4.transformPoint(riderTmp, lx, ly, -lz, out); }
+  return mat4.transformPoint(B, lx, ly, -lz, out);
+}
 function writeRider(p, yaw, pitch) {
-  const rv = G.vehicles.get(p.veh);
+  const rv = typeof p.veh === 'object' ? p.veh : G.vehicles.get(p.veh);   // (dev: BF.debugRiders may seat one in a BF.debugVehicles entry)
   if (!rv || !rv.alive) return;
   const S = VDEF[rv.type].seats[p.seat];
   if (!S || !S.exposed) return;
-  seatWorld(rv, p.seat, riderPos);
-  riderPos[1] += rv.bob || 0;
   const standing = S.cam === 'gun' || !!S.stand, gunning = S.cam === 'gun';   // (stand: a standing seat that isn't a gun - the boat's helm)
+  const B = vehicleBody(rv, riderBody);
+  // the rider's root: the seat on the hull as drawn (turned with the turret for a turret seat), facing the aim or ahead
+  const base = S.onTurret ? rv.turret : rv.yaw;
+  if (S.onTurret) { mat4.compose(riderTmp, 0, 0, 0, rv.turret - rv.yaw, 0, 0, 1, 1, 1); mat4.multiply(riderRoot, B, riderTmp); } else riderRoot.set(B);
+  mat4.compose(riderTmp, S.pos[0], S.pos[1] - (S.sit ?? (standing ? 1.5 : 0.27)), -S.pos[2], (gunning ? yaw : rv.yaw) - base, 0, 0, 1, 1, 1);
+  mat4.multiply(riderRoot, riderRoot, riderTmp);
+  riderPos[0] = riderRoot[12]; riderPos[1] = riderRoot[13]; riderPos[2] = riderRoot[14];
   const ro = G.roster.get(p.id);
   let wheel = null;
   if (rv.type === VT.JEEP && p.seat === 0) {       // the jeep's driver steers: hands at ten to two on the wheel
-    mat4.compose(wheelM0, rv.x, rv.y, rv.z, rv.yaw, rv.pitch || 0, rv.roll || 0, 1, 1, 1);
     mat4.compose(wheelM1, JEEP_WHEEL[0], JEEP_WHEEL[1], JEEP_WHEEL[2], 0, JEEP_WHEEL[3], -(rv.steer || 0) * 1.4, 1, 1, 1);
-    mat4.multiply(wheelM, wheelM0, wheelM1);
+    mat4.multiply(wheelM, B, wheelM1);
     wheel = { m: wheelM, r: mat4.transformPoint(wheelM, 0.165, 0.06, 0.085, wheelR), l: mat4.transformPoint(wheelM, -0.165, 0.06, 0.085, wheelL) };
   } else if (rv.type === VT.JEEP && p.seat === 1) {   // the gunner holds the machine gun's spade grips
-    mat4.compose(wheelM0, rv.x, rv.y, rv.z, rv.yaw, rv.pitch || 0, rv.roll || 0, 1, 1, 1);
     mat4.compose(wheelM1, JEEP_MG[0], JEEP_MG[1], JEEP_MG[2], yaw - rv.yaw, pitch, 0, 1, 1, 1);
-    mat4.multiply(wheelM, wheelM0, wheelM1);
+    mat4.multiply(wheelM, B, wheelM1);
     wheel = { m: wheelM, r: mat4.transformPoint(wheelM, 0.075, 0.02, 0.5, wheelR), l: mat4.transformPoint(wheelM, -0.075, 0.02, 0.5, wheelL) };
   } else if (rv.type === VT.BOAT && p.seat <= 1) {   // the boat's helmsman on the wheel, its bow gunner on the gun's grips
-    mat4.compose(wheelM0, rv.x, rv.y + (rv.bob || 0), rv.z, rv.yaw, rv.pitch || 0, rv.roll || 0, 1, 1, 1);
     if (p.seat === 0) mat4.compose(wheelM1, BOAT_WHEEL[0], BOAT_WHEEL[1], BOAT_WHEEL[2], 0, BOAT_WHEEL[3], -(rv.steer || 0) * 1.4, 1, 1, 1);
     else mat4.compose(wheelM1, BOAT_MG[0], BOAT_MG[1], BOAT_MG[2], yaw - rv.yaw, pitch, 0, 1, 1, 1);
-    mat4.multiply(wheelM, wheelM0, wheelM1);
+    mat4.multiply(wheelM, B, wheelM1);
     wheel = p.seat === 0 ? { m: wheelM, r: mat4.transformPoint(wheelM, 0.15, 0, 0.06, wheelR), l: mat4.transformPoint(wheelM, -0.15, 0, 0.06, wheelL) }
       : { m: wheelM, r: mat4.transformPoint(wheelM, 0.075, 0.02, 0.5, wheelR), l: mat4.transformPoint(wheelM, -0.075, 0.02, 0.5, wheelL) };
   } else if (rv.type === VT.TANK && p.seat === 1) {   // the tank's loader mans the roof gun from the open hatch
-    mat4.compose(wheelM0, rv.x, rv.y, rv.z, rv.yaw, rv.pitch || 0, rv.roll || 0, 1, 1, 1);
     mat4.compose(wheelM1, TANK_TURRET[0], TANK_TURRET[1], TANK_TURRET[2], rv.turret - rv.yaw, 0, 0, 1, 1, 1);
-    mat4.multiply(wheelM, wheelM0, wheelM1);
+    mat4.multiply(wheelM, B, wheelM1);
     const mp = tankMg(yaw - rv.turret, riderMg);   // the mount travels round the hatch ring with the aim
     mat4.compose(wheelM1, mp[0], mp[1], mp[2], yaw - rv.turret, pitch, 0, 1, 1, 1);
-    mat4.multiply(wheelM0, wheelM, wheelM1); wheelM.set(wheelM0);
+    mat4.multiply(wheelM, wheelM, wheelM1);
     wheel = { m: wheelM, r: mat4.transformPoint(wheelM, 0.075, 0.02, 0.5, wheelR), l: mat4.transformPoint(wheelM, -0.075, 0.02, 0.5, wheelL) };
   }
   drawSoldier({
-    wheel,
-    x: riderPos[0], y: riderPos[1] - (S.sit ?? (standing ? 1.5 : 0.27)), z: riderPos[2], yaw: gunning ? yaw : rv.yaw, pitch: gunning ? pitch : 0,
+    wheel, root: riderRoot,
+    x: riderPos[0], y: riderPos[1], z: riderPos[2], yaw: gunning ? yaw : rv.yaw, pitch: gunning ? pitch : 0,
     crouch: 0, team: p.team ?? rv.team, walk: 0, speed: 0, dead: 0, weapon: 0, reload: 0, seated: !standing, cls: ro ? ro.cls : 0,
   }, 'rider' + p.id);
 }

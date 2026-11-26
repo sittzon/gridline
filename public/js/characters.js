@@ -305,11 +305,11 @@ export function animate(rig, p, st, dt, aimOut) {
     if (l < 1e-6) { R[o] = R[o + 1] = R[o + 2] = 0; R[o + 3] = 1; }
     else { const k = 1 / l; R[o] *= k; R[o + 1] *= k; R[o + 2] *= k; R[o + 3] *= k; }
   }
-  if (rig.hasFace && !p.root) animateFace(rig, p, st, dt);
+  if (rig.hasFace && !p.noFace) animateFace(rig, p, st, dt);
   // --- forward kinematics
   const root = rig.tmp;
   const backOff = st.proneT * 0.62 * (1 - dead);           // lying down the body extends forward from the hips: keep the head over the player
-  if (p.root) root.set(p.root);   // first-person arms: a root fixed to the camera
+  if (p.root) root.set(p.root);   // a root given whole: first-person arms fixed to the camera, a rider tilted with the vehicle
   else mat4.compose(root, p.x - fx * backOff, p.y, p.z - fz * backOff, p.yaw, 0, 0, 1, 1, 1);
   const bones = rig.def.bones;
   const T = rig.tmp2, Rm = rig.R;
