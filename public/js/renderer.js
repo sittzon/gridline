@@ -750,7 +750,13 @@ export class Renderer {
     this.dynShapes = shapeBufs.map((_, k) => mkBoxVAO(k === 0 ? 8000 : 4000, k));
     this.dynShadowShapes = shapeBufs.map((_, k) => mkBoxVAO(k === 0 ? 2000 : 1000, k));
     this.vmShapes = shapeBufs.map((_, k) => mkBoxVAO(k === 0 ? 256 : 160, k));
-    this.dynShapesLow = []; this.dynShadowShapesLow = [];
+    // still groups (main.js cachedDraw's still): the instances the view frustum holds, drawn in the main pass only, and
+    // all of them, cast into the cached shadow map with the static boxes (uploaded when f.still's version moves)
+    this.viewShapes = shapeBufs.map((_, k) => mkBoxVAO(k === 0 ? 8000 : 4000, k));
+    this.stillShapes = shapeBufs.map((_, k) => mkBoxVAO(k === 0 ? 8000 : 4000, k));
+    this.stillVersion = -1;
+    this.dynShapesLow = []; this.dynShadowShapesLow = []; this.stillShapesLow = [];
+    this.shapeRadius = [];   // a mesh shape's reach from its origin, by shape id (main.js culls still instances with it)
     const pillow = (g) => ({ vb: buf(g.verts), ib: buf(g.idx, gl.ELEMENT_ARRAY_BUFFER), count: g.idx.length, stride: 24 });
     this.staticBags = mkBoxVAO(4000, 1, null, pillow(pillowGeometry()));
     const lowPillow = pillow(pillowGeometry(6, 4));
@@ -862,7 +868,9 @@ export class Renderer {
       this.dynShapes.push(this.makeBoxSet(512, id));
       this.dynShadowShapes.push(this.makeBoxSet(256, id));
       this.vmShapes.push(this.makeBoxSet(8, id));
-      this.meshRadius[name] = Math.hypot(...mesh.max.map((v, i) => Math.max(Math.abs(v), Math.abs(mesh.min[i]))));
+      this.viewShapes.push(this.makeBoxSet(512, id));
+      this.stillShapes.push(this.makeBoxSet(512, id));
+      this.meshRadius[name] = this.shapeRadius[id] = Math.hypot(...mesh.max.map((v, i) => Math.max(Math.abs(v), Math.abs(mesh.min[i]))));
       ids[name] = id;
       if (performance.now() - batchStart > 4) {
         await new Promise(requestAnimationFrame);
@@ -874,6 +882,7 @@ export class Renderer {
       if (low === undefined || low === id) continue;
       this.dynShapesLow[id] = this.makeBoxSet(512, low, this.dynShapes[id].ib);
       this.dynShadowShapesLow[id] = this.makeBoxSet(256, low, this.dynShadowShapes[id].ib);
+      this.stillShapesLow[id] = this.makeBoxSet(512, low, this.stillShapes[id].ib);
     }
     Object.assign(MESH, ids);
     this.prepareProps();
@@ -2247,6 +2256,12 @@ export class Renderer {
     // f.dyn / f.vm: { buckets: [{ data, n }] } per SHAPE
     this.dynShapes.forEach((t, k) => { const b = f.dyn.buckets[k]; if (b) this.uploadInstances(t, b.data, b.n); else t.count = 0; });
     this.dynShadowShapes.forEach((t, k) => { const b = f.dynShadow && f.dynShadow.buckets[k]; if (b) this.uploadInstances(t, b.data, b.n); else t.count = 0; });
+    this.viewShapes.forEach((t, k) => { const b = f.dynView && f.dynView.buckets[k]; if (b) this.uploadInstances(t, b.data, b.n); else t.count = 0; });
+    if (f.still && f.still.version !== this.stillVersion) {   // what stands still changed (a cut-off band, a crater under it, a mast down): re-cast at once
+      this.stillVersion = f.still.version;
+      this.stillShapes.forEach((t, k) => { const b = f.still.w.buckets[k]; if (b) this.uploadInstances(t, b.data, b.n); else t.count = 0; });
+      this.shadowStaticDirty = true; this.shadowMoved = true;
+    } else if (!f.still && this.stillVersion !== -1) { this.stillVersion = -1; for (const t of this.stillShapes) t.count = 0; this.shadowStaticDirty = true; }
     this.vmShapes.forEach((t, k) => { const b = f.vm.buckets[k]; if (b) this.uploadInstances(t, b.data, b.n); else t.count = 0; });
     this.flushSplats();
     if (f.benders) this.benders.set(f.benders);
@@ -2277,6 +2292,7 @@ export class Renderer {
       this.drawBoxes(P.boxD, this.staticShadowView);
       this.drawBoxes(P.boxD, this.staticBagsAll);
       for (const name in this.propSets) { const set = this.propSets[name]; if (set.sh && !NO_SHADOW.has(name)) this.drawBoxes(P.boxD, set.sh); }
+      this.drawShapesLow(P.boxD, this.stillShapes, this.stillShapesLow);
     }
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.shadowStaticFbo);
     gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.shadowFbo);
@@ -2393,7 +2409,7 @@ export class Renderer {
       P.box.f('uSway', 0);
     }
     this.pmark('dynamic');
-    if (!sk.dynamic) this.drawShapes(P.box, this.dynShapes);
+    if (!sk.dynamic) { this.drawShapes(P.box, this.dynShapes); this.drawShapes(P.box, this.viewShapes); }
     this.pmark('chars');
     if (!sk.chars) this.drawCharacters(f.chars, false);
 

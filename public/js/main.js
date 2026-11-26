@@ -78,11 +78,21 @@ function writerFor(x, y, z, r) {
 // holds - a block copy instead of hundreds of matrix products and short-lived arrays a frame (a phone's CPU, and the
 // garbage collector). The key names everything the instances depend on: a state, a distance band, the craters
 // (G.craterSeq) for what lies on the ground. key null: draw it directly and drop the cache (it's moving).
+// still: (with w = dyn) the group stands still while its key holds (the fort, the oil field's, radar's and cable cars'
+// standing parts, flag poles, masts at rest). Its instances then go to the main pass only where the view frustum holds
+// them (dynView, instance by instance, drawn in the main pass alone), and into the cached shadow map with the static
+// boxes (stillW: uploaded, and the cache re-cast, only when what's in it changes) instead of into the shadow map every
+// frame and again in each fade. Drawn every frame, an Intel laptop on Copper Pines (fort, oil field, radar) spent 3-5 ms
+// a frame on the dynamic pass and ~2 more on its shadows.
 const instCache = new Map();
-function cachedDraw(id, key, w, fn) {
+const dynView = new ShapeWriter([8000, 4000, 4000, 4000, 4000], 512), stillW = new ShapeWriter([8000, 4000, 4000, 4000, 4000], 512);
+const stillFrame = { w: stillW, version: 0 };
+let stillSeen = [], stillLast = [];
+const PRIM_R = 0.87, FROB = [0, 1, 2, 4, 5, 6, 8, 9, 10];   // the unit primitives' reach from their origin; the basis entries of an instance
+function cachedDraw(id, key, w, fn, still = false) {
   if (key === null) { instCache.delete(id); fn(w); return; }
-  const c = instCache.get(id);
-  if (c && c.key === key) {
+  let c = instCache.get(id);
+  if (c && c.key === key && !still) {
     for (const [k, d] of c.parts) {
       const b = w.bucket(k), n = d.length / BOX_STRIDE;
       if (b.n + n > b.cap) continue;
@@ -90,11 +100,69 @@ function cachedDraw(id, key, w, fn) {
     }
     return;
   }
-  const before = w.buckets.map((b) => b.n);
-  fn(w);
-  const parts = [];
-  w.buckets.forEach((b, k) => { const n0 = before[k] ?? 0; if (b.n > n0) parts.push([k, b.data.slice(n0 * BOX_STRIDE, b.n * BOX_STRIDE)]); });
-  instCache.set(id, { key, parts });
+  if (!c || c.key !== key) {
+    const before = w.buckets.map((b) => b.n);
+    fn(w);
+    const parts = [];
+    w.buckets.forEach((b, k) => {
+      const n0 = before[k] ?? 0;
+      if (b.n > n0) parts.push([k, b.data.slice(n0 * BOX_STRIDE, b.n * BOX_STRIDE)]);
+      if (still) b.n = n0;   // (taken back out of the frame's dynamic instances)
+    });
+    instCache.set(id, c = { key, parts, spheres: still ? instSpheres(parts) : null });
+    if (!still) return;
+  }
+  stillSeen.push(c);
+  copyVisible(c);
+}
+// a bounding sphere per instance: its origin, and the mesh's reach from its origin through the instance's basis
+// (the Frobenius norm bounds how far the basis stretches it)
+function instSpheres(parts) {
+  return parts.map(([k, d]) => {
+    const n = d.length / BOX_STRIDE, s = new Float32Array(n * 4), R = renderer?.shapeRadius?.[k] ?? PRIM_R;
+    for (let i = 0; i < n; i++) {
+      const o = i * BOX_STRIDE;
+      let f2 = 0;
+      for (const j of FROB) f2 += d[o + j] * d[o + j];
+      s[i * 4] = d[o + 12]; s[i * 4 + 1] = d[o + 13]; s[i * 4 + 2] = d[o + 14]; s[i * 4 + 3] = R * Math.sqrt(f2) + 1.5;   // +1.5 m: the frustum is last frame's
+    }
+    return s;
+  });
+}
+// a still group's instances in the view frustum into dynView, in runs (one copy per run of visible ones)
+function copyVisible(c) {
+  const all = !renderer || !renderer.planes;
+  c.parts.forEach(([k, d], pi) => {
+    const b = dynView.bucket(k), s = c.spheres[pi], n = d.length / BOX_STRIDE;
+    let run = -1;
+    const flush = (end) => {
+      if (run < 0) return;
+      const m = Math.min(end - run, b.cap - b.n);
+      if (m > 0) { b.data.set(d.subarray(run * BOX_STRIDE, (run + m) * BOX_STRIDE), b.n * BOX_STRIDE); b.n += m; }
+      run = -1;
+    };
+    for (let i = 0; i < n; i++) {
+      if (all || renderer.sphereVisible(s[i * 4], s[i * 4 + 1], s[i * 4 + 2], s[i * 4 + 3])) { if (run < 0) run = i; }
+      else flush(i);
+    }
+    flush(n);
+  });
+}
+// once a frame, after everything is drawn: the still groups this frame drew, as the shadow cache's instances - built
+// again (and a new version for the renderer) only when they differ from last frame's
+function endStill() {
+  let same = stillSeen.length === stillLast.length;
+  for (let i = 0; same && i < stillSeen.length; i++) same = stillSeen[i] === stillLast[i];
+  if (!same) {
+    stillW.reset();
+    for (const c of stillSeen) for (const [k, d] of c.parts) {
+      const b = stillW.bucket(k), n = Math.min(d.length / BOX_STRIDE, b.cap - b.n);
+      if (n > 0) { b.data.set(d.subarray(0, n * BOX_STRIDE), b.n * BOX_STRIDE); b.n += n; }
+    }
+    stillFrame.version++;
+  }
+  [stillLast, stillSeen] = [stillSeen, stillLast];
+  stillSeen.length = 0;
 }
 // craters so far (x, z, radius), for the keys of what lies on the ground: cratersNear counts those that reach within
 // r of a point, so a crater elsewhere on the map doesn't redo it
@@ -1014,7 +1082,7 @@ function drawOil(eye) {
   const O = map.oil;
   if (!O || MESH.derrick === undefined) return;   // (until the models are in)
   const of = map.flags.find((f) => f.id === O.flag) || map.flags[0];   // (the field lies round its flag: within 150 m)
-  cachedDraw('oil', `${eyeCell(eye)}|${cratersNear(of.x, of.z, 150)}|${pipeKey()}`, dyn, () => drawOilStill(O, eye));   // derricks, tanks, pumpjack frames, pipework (its stands reach the ground: again after a crater; and when a pipe piece goes)
+  cachedDraw('oil', `${eyeCell(eye)}|${cratersNear(of.x, of.z, 150)}|${pipeKey()}`, dyn, () => drawOilStill(O, eye), true);   // derricks, tanks, pumpjack frames, pipework (its stands reach the ground: again after a crater; and when a pipe piece goes)
   for (const pj of O.pumps) {   // the pumpjacks' moving parts
     if (Math.hypot(pj.x - eye[0], pj.z - eye[2]) > 380) continue;
     const ang = G.time * 1.15 + pj.ph;
@@ -1070,7 +1138,7 @@ const RAD_CON = [0.66, 0.62, 0.55], RAD_TRIM = [0.22, 0.22, 0.21], RAD_DOME = [0
 function drawRadar(eye) {
   const R = map.radar;
   if (!R || MESH.radome === undefined) return;   // (until the models are in)
-  cachedDraw('radar', eyeCell(eye), dyn, () => drawRadarStill(R, eye));   // tower, radome, mast, aerials
+  cachedDraw('radar', eyeCell(eye), dyn, () => drawRadarStill(R, eye), true);   // tower, radome, mast, aerials
   const D = R.dome;
   if (D && Math.hypot(D.x - eye[0], D.z - eye[2]) < 700) {
     const on = Math.sin(G.time * 3) > 0.4 ? 1 : 0.15;
@@ -1109,7 +1177,7 @@ const fortM = mat4.create(), FORT_MUD = [0.62, 0.48, 0.33], FORT_WOOD = [0.24, 0
 function drawFort(eye) {
   const F = map.fort;
   if (!F || MESH.fort_tower === undefined || Math.hypot(F.x - eye[0], F.z - eye[2]) > 650) return;
-  cachedDraw('fort', 'f', dyn, () => drawFortParts(F));   // (nothing of it moves)
+  cachedDraw('fort', 'f', dyn, () => drawFortParts(F), true);   // (nothing of it moves)
 }
 function drawFortParts(F) {
   for (const t of F.towers) {
@@ -1175,7 +1243,7 @@ function drawCableCars(eye) {
     // cabins wait at the stations)
     let rope = 0;
     for (const rv of G.vehicles.values()) if (rv.type === VT.GONDOLA && map.vehicleSpawns[rv.id]?.line === li) { rope = Math.hypot(rv.x - L.pts[0][0], rv.z - L.pts[0][2]); break; }
-    cachedDraw('cable' + li, eyeCell(eye), dyn, () => drawCableStill(L, eye));   // pylons, wheel frames, stations, gantries
+    cachedDraw('cable' + li, eyeCell(eye), dyn, () => drawCableStill(L, eye), true);   // pylons, wheel frames, stations, gantries
     for (const w of L.wheels) {   // the bull wheels turn with the rope
       if (Math.hypot(w.x - eye[0], w.z - eye[2]) > 600) continue;
       mat4.compose(cableM, w.x, w.base, w.z, rope / 1.9, 0, 0, 1, 1, 1);
@@ -3144,7 +3212,7 @@ function frameBody(now) {
 
   pm('camera+fx');
   // ---- dynamic instances ----
-  dyn.reset(); dynShadow.reset();
+  dyn.reset(); dynShadow.reset(); dynView.reset();
   charFrame.list.length = 0; charFrame.rows = 0; charFrame.full = 0; charFrame.fullRate = 0; charFrame.vm = null; G.frameDt = dt;
   const others = [];
   for (const p of G.remote.values()) {
@@ -3273,11 +3341,12 @@ function frameBody(now) {
   if (G.inGame) G.gameCam = { pos: eye.slice(), yaw, pitch, fov };   // (Leave battle flies on from this view)
   pm('viewmodel+lights');
   const perfT1 = performance.now();
+  endStill();
   const frameArgs = {
     time: G.time, dt, env: visEnv(), lightning: G.lightning, indoor: G.indoor, overhead: G.overhead || 0, title: !G.inGame && !G.benching,
     grassCenter: inVeh ? [inVeh.x, inVeh.z] : null,   // dense grass around the vehicle, not the chase camera
     cam,
-    dyn, dynShadow, vm, chars: charFrame,
+    dyn, dynShadow, dynView, still: stillFrame, vm, chars: charFrame,
     vmParts: { data: VM_PARTS, count: vmPartCount },
     parts: { data: fx.data, count: fx.count },
     lights: allLights, flags: flagUniform, benders, cloths: flagCloths,
@@ -3409,7 +3478,7 @@ function renderMenu(dt) {
   const dx = c.x - eye[0], dz = c.z - eye[2];
   const yaw = Math.atan2(-dx, -dz), pitch = Math.atan2(c.y + 4 - eye[1], Math.hypot(dx, dz));
   if (G.staticDirty) { buildExtraStatic(); renderer.updateStatic(G.visAlive, extraStaticList(), extraGroups()); G.staticDirty = false; G.staticFull = false; }
-  dyn.reset(); writeFlags(); writeTowers(eye);
+  dyn.reset(); dynView.reset(); writeFlags(); writeTowers(eye); endStill();
   if (Math.random() < dt * 0.5) {
     const f = map.flags[Math.floor(Math.random() * map.flags.length)];
     const x = f.x + (Math.random() - 0.5) * 50, z = f.z + (Math.random() - 0.5) * 50;
@@ -3421,7 +3490,7 @@ function renderMenu(dt) {
   map.flags.forEach((f, i) => { flagUniform.set([f.x, f.z, G.flags[i].owner, G.flags[i].cap], i * 4); });
   renderer.render({
     time: G.time, dt, env: G.env, cam: { pos: eye, yaw, pitch, roll: 0, fov: 1.0 },
-    dyn, vm: { buckets: [] }, vmParts: { data: VM_PARTS, count: 0 },
+    dyn, dynView, still: stillFrame, vm: { buckets: [] }, vmParts: { data: VM_PARTS, count: 0 },
     parts: { data: fx.data, count: fx.count }, lights: fx.lights.slice(-12), flags: flagUniform, benders, cloths: flagCloths,
     post: { damage: 0, aberration: 0, flash: 0, health: 1, underwater: false, grain: settings.grain ? 1 : 0 },
   });
@@ -3920,7 +3989,7 @@ function writeFlags() {
       // halyard: from the cleat up the pole, past the flag to the top
       mat4.compose(tmpM, f.x + 0.07, f.y + 4.4, f.z, 0, 0, 0, 1, 1, 1);
       w.box(tmpM, 0, 0, 0, 0.012, 8.1, 0.012, [0.75, 0.72, 0.65], MAT.CLOTH);
-    });
+    }, true);
     // beacon at the masthead in the holder's colour: a steady glow, flashing while the point is contested
     mat4.compose(tmpM, f.x, f.y, f.z, 0, -Math.PI / 2, 0, 1, 1, 1);
     const bc = BEACON_COL[st.owner >= 0 ? st.owner : 2], bk = (st.owner >= 0 ? 0.75 : 0.35) + pulse * 2.2, bcol = flagBeacon[i] || (flagBeacon[i] = [0, 0, 0]);
@@ -4004,7 +4073,7 @@ function writeTowers(eye) {
       beam(place(0, TOWER.height, 0, mastA), place(0, 37, 0, mastB), 0.22, MAST_WHITE);   // antenna
       beam(place(0, 37, 0, mastA), place(0, TOWER.mast - 0.01, 0, mastB), 0.16, mc);
       if (lying) beam(place(0, TOWER.mast - 0.4, 0, mastA), place(0, TOWER.mast - 0.01, 0, mastB), 0.3, [0.35, 0.08, 0.06]);   // the beacon, out
-    });
+    }, true);
     if (!lying) {
       // beacon in the team's colour, flashing fast once a fundament is gone (it's in danger)
       const hurt = t.feet.some((id) => !G.visAlive[id]), bc = BEACON_COL[t.team] || [1, 0.12, 0.08];

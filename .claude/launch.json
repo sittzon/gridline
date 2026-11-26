@@ -210,6 +210,25 @@
         "HTTPS_PORT": "8446"
       },
       "port": 8083
+    },
+    {
+      "name": "gridline-copper",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "start"
+      ],
+      "env": {
+        "DEV": "1",
+        "LEVEL": "99",
+        "START_HOUR": "17.5",
+        "DAY_MINUTES": "6000",
+        "WEATHER": "clear",
+        "MAP_ROTATION": "0",
+        "BOTS": "0",
+        "PORT": "8084",
+        "HTTPS_PORT": "8447"
+      },
+      "port": 8084
     }
   ]
 }
