@@ -1228,19 +1228,20 @@ function bandUp() {
   refresh();
 }
 // Ctrl/Cmd C copies what's picked (a vehicle, a flag, catalogue houses), V puts it down under the pointer, D a copy
-// beside it. A map's own house can't be copied: it's the generator's, not the catalogue's.
+// beside it. A map's own house copies as it was built (a copy of a copy is one of the same original).
 function copyable(p) {
   const o = itemOf(p);
   if (!o) return null;
   if (p.kind === 'spawn' && o.type !== 3) return { kind: 'spawn', type: o.type, team: o.team, yaw: o.yaw, x: o.x, z: o.z };
   if (p.kind === 'flag') return { kind: 'flag', x: o.x, z: o.z };
   if (p.kind === 'object' && o.house) { const [x, , z] = posOf(p); return { kind: 'house', house: o.house, deg: degOf(o.at), x, z }; }
+  if (p.kind === 'object' && o.kind === 'house') { const [x, , z] = posOf(p); return { kind: 'house', copy: o.copy ?? p.uid, deg: degOf(o.at), x, z }; }   // (the map's own: a copy of it as it was built)
   if (p.kind === 'object' && o.mark) return { kind: 'mark', mark: o.mark, x: o.pivot[0] + o.at.dx, z: o.pivot[1] + o.at.dz };   // (its middle, as it's put down)
   return null;
 }
 function copy() {
   const items = (group.length > 1 ? group.map((uid) => ({ kind: 'object', uid })) : picked ? [picked] : []).map(copyable).filter(Boolean);
-  if (!items.length) return say(picked ? 'Only vehicles, flags, and houses and landmarks from the catalogue can be copied' : 'Pick something to copy', true);
+  if (!items.length) return say(picked ? 'Only vehicles, flags, houses and landmarks from the catalogue can be copied' : 'Pick something to copy', true);
   const cx = items.reduce((s, q) => s + q.x, 0) / items.length, cz = items.reduce((s, q) => s + q.z, 0) / items.length;
   clip = items.map((q) => ({ ...q, x: q.x - cx, z: q.z - cz }));
   say(`Copied ${items.length === 1 ? 'it' : `${items.length}`}: Ctrl/Cmd V puts it down under the pointer`);
@@ -1253,7 +1254,7 @@ function paste(at) {
     if (q.kind === 'spawn') return { do: 'add', kind: 'spawn', x, z, type: q.type, team: q.team, yaw: q.yaw };
     if (q.kind === 'flag') return { do: 'add', kind: 'flag', x, z };
     if (q.kind === 'mark') return { do: 'add', kind: 'mark', mark: q.mark, x, z };
-    return { do: 'add', kind: 'house', house: q.house, x, z, deg: q.deg };
+    return q.copy ? { do: 'add', kind: 'house', copy: q.copy, x, z, deg: q.deg } : { do: 'add', kind: 'house', house: q.house, x, z, deg: q.deg };
   });
   edit(ops.length === 1 ? ops[0] : { do: 'batch', kind: 'batch', ops }, null);
 }

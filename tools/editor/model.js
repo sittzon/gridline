@@ -195,6 +195,11 @@ export function applyOp(base, edits, op) {
     }
     return refuse('no such operation');
   }
+  if (kind === 'house' && op.do === 'add' && op.copy !== undefined) {   // a copy of one of the map's own houses
+    const s = baseHouse(base, op.copy).shape, n = edits.added.reduce((m, a) => Math.max(m, Number(a.uid.slice(6)) + 1), 0);
+    const at = pose(Math.round(number(op.x, 'x') - s.px), Math.round(number(op.z, 'z') - s.pz), degOf(op));
+    return { ...edits, added: [...edits.added, { uid: `added:${n}`, copy: op.copy, at }] };
+  }
   if (kind === 'house' && op.do === 'add') {   // from the catalogue
     if (!Object.hasOwn(CATALOGUE, op.house)) refuse('no such house in the catalogue');
     const n = edits.added.reduce((m, a) => Math.max(m, Number(a.uid.slice(6)) + 1), 0), seed = (Math.imul(n + 1, 2654435761) ^ base.seed) >>> 0;
@@ -927,21 +932,46 @@ function houses(D, base, edits, away) {
   }
   for (const a of edits.added) {
     if (a.mark) continue;   // (a landmark: placeMarks, after)
-    const part = catalogueHouse(a.house, a.seed, D.biome), b0 = D.boxes.length, h0 = D.buildings.length, n = { doors: D.doors.length, props: D.props.length, lamps: D.lamps.length };
+    const part = a.house ? catalogueHouse(a.house, a.seed, D.biome) : baseHouse(base, a.copy), b0 = D.boxes.length, h0 = D.buildings.length, n = { doors: D.doors.length, props: D.props.length, lamps: D.lamps.length };
     const R = mapRefs({ ...EMPTY, boxes: part.boxes, buildings: part.buildings, doors: part.doors, props: part.props, lamps: part.lamps }, (id) => id + b0, (id) => id + h0);
     for (const b of R.boxes) { b[OWNER] = a.uid; D.boxes.push(b); }
     D.buildings.push(...R.buildings);
-    R.doors.forEach((d, i) => { d.col = (a.seed + i) % 6; D.doors.push(d); });   // (its doors' colours its own, not its place in the list's)
+    R.doors.forEach((d, i) => { if (a.house) d.col = (a.seed + i) % 6; D.doors.push(d); });   // (its doors' colours its own, not its place in the list's; a copy's, its original's)
     for (const p of R.props) { p[OWNER] = a.uid; D.props.push(p); }
     D.lamps.push(...R.lamps);
     const span = (k, m) => Array.from({ length: m }, (_, i) => n[k] + i);
-    moves.push({ uid: a.uid, label: CATALOGUE[a.house].name, o: shapeOf(part.buildings, part.boxes), at: a.at, boxes: R.boxes.map((b) => b.id), buildings: R.buildings.map((b) => b.id),
+    moves.push({ uid: a.uid, label: a.house ? CATALOGUE[a.house].name : part.name, o: a.house ? shapeOf(part.buildings, part.boxes) : part.shape, at: a.at, boxes: R.boxes.map((b) => b.id), buildings: R.buildings.map((b) => b.id),
       doors: span('doors', R.doors.length), props: span('props', R.props.length), lamps: span('lamps', R.lamps.length) });
   }
   D.doors.forEach((d, i) => { d.id = i; });
   placeHouses(D, moves, { away, live: base.live, spawns: edits.spawns, refuse, isHouseBox: (id) => id >= base.boxCount || base.objects.list[base.objects.ofBox[id]]?.kind === 'house' });
   const things = Object.entries(edits.at).map(([uid, at]) => ({ o: base.objects.byUid.get(uid), at })).filter(({ o }) => o.kind !== 'house');
   moveThings(D, things, { away, live: liveRoads(D, base), refuse, H0: D.heights.slice() });
+}
+// One of the map's own houses as a part to copy (edits.added's copy): its boxes, building(s), doors, props and lamps as
+// the base has them, ids from 0, with every box they refer to (a sill, a lintel); its floor and doors look as the
+// original's (what their places in the lists gave it). A house turned off the grid (a frame of its own) isn't copied.
+const copies = new WeakMap();
+export function baseHouse(base, uid) {
+  let made = copies.get(base);
+  if (!made) copies.set(base, (made = new Map()));
+  if (made.has(uid)) return made.get(uid);
+  const o = base.objects.byUid.get(uid);
+  if (o?.kind !== 'house') refuse('only a house can be copied');
+  const D = decodeMap(base.bytes), L = o.lists, pick = (k) => (L[k] ?? []).map((i) => D[k][i]);
+  const buildings = pick('buildings'), doors = pick('doors'), props = pick('props'), lamps = pick('lamps');
+  if (buildings.some((b) => b.fr !== undefined)) refuse('a house turned off the grid can’t be copied yet');
+  const ids = new Set(o.boxes);
+  for (let grown = true; grown;) {   // every box anything of it refers to, and what those refer to
+    const n = ids.size;
+    mapRefs({ ...EMPTY, boxes: [...ids].map((id) => D.boxes[id]), buildings, doors, props, lamps }, (id) => { ids.add(id); return id; }, (id) => id);
+    grown = ids.size > n;
+  }
+  const boxes = [...ids].sort((a, b) => a - b).map((id) => D.boxes[id]), bid = new Map(boxes.map((b, i) => [b.id, i])), hid = new Map(buildings.map((b, i) => [b.id, i]));
+  const part = mapRefs({ ...EMPTY, boxes, buildings: buildings.map((b) => ({ ...b, tiles: b.tiles ?? (!b.barn && (b.id * 7919 % 3) === 0) })), doors: doors.map((d) => ({ ...d, col: d.col ?? d.id })), props, lamps }, (id) => bid.get(id), (id) => hid.get(id));
+  const out = { name: o.label, shape: o.shape, boxes: part.boxes, buildings: part.buildings, doors: part.doors, props: part.props, lamps: part.lamps };
+  made.set(uid, out);
+  return out;
 }
 const EMPTY = Object.freeze({ trees: [], fences: [], posts: [], ammo: [], flags: [], towers: [], bagWalls: [], bridges: [], roads: [], jetties: [], dormant: [], vehOnly: [], powerSpans: [] });
 
@@ -1052,9 +1082,10 @@ export function readEdits(base, v) {
       return out;
     })(),
     added: list('added', 0, 500, (a) => {
-      const house = Object.hasOwn(CATALOGUE, a?.house), mark = Object.hasOwn(MARKS, a?.mark);
-      if (!/^added:\d{1,6}$/.test(a?.uid) || named.has(a.uid) || house === mark || !Number.isInteger(a.seed) || a.seed < 0 || a.seed > 0xffffffff) refuse('added: not a house or landmark from the catalogue');
+      const house = Object.hasOwn(CATALOGUE, a?.house), mark = Object.hasOwn(MARKS, a?.mark), copy = typeof a?.copy === 'string' && base.objects.byUid.get(a.copy)?.kind === 'house';
+      if (!/^added:\d{1,6}$/.test(a?.uid) || named.has(a.uid) || house + mark + copy !== 1 || (!copy && (!Number.isInteger(a.seed) || a.seed < 0 || a.seed > 0xffffffff))) refuse('added: not a house or landmark from the catalogue, nor a copy of a house');
       named.add(a.uid);
+      if (copy) return { uid: a.uid, copy: a.copy, at: pose(a.at?.dx, a.at?.dz, degOf(a.at)) };
       return mark ? { uid: a.uid, mark: a.mark, seed: a.seed, at: markPose(a.at?.dx, a.at?.dz, degOf(a.at)) } : { uid: a.uid, house: a.house, seed: a.seed, at: pose(a.at?.dx, a.at?.dz, degOf(a.at)) };
     }),
     gone: list('gone', 0, 1e6, (uid) => {

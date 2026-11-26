@@ -802,3 +802,31 @@ test('landmarks from the catalogue: a fort, an oil field, a radar station put do
   assert.equal(s.built.wrong, null, 'the game plays it');
   assert.throws(() => s.edit({ do: 'add', kind: 'mark', mark: 'castle', x: 0, z: 0 }), Refused);
 });
+
+test('a map\'s own house copied: as it was built, doors and all; moved, turned, saved, taken away', () => {
+  const d = new Doc(join(dir, 'copies')); d.open({ seed: 1337 });
+  const base = d.base, src = base.objects.list.find((o) => o.kind === 'house' && o.lists.doors?.length && o.lists.buildings.length === 1);
+  const n0 = { b: d.built.data.buildings.length, boxes: d.built.data.boxes.length, doors: d.built.data.doors.length };
+  let put = null;
+  for (let r = 40; r < 180 && !put; r += 15) for (let a = 0; a < 2 * Math.PI && !put; a += Math.PI / 8) {
+    try { d.edit({ do: 'add', kind: 'house', copy: src.uid, x: Math.round(Math.cos(a) * r), z: Math.round(Math.sin(a) * r), deg: 0 }); put = d.edits.added.at(-1); } catch (e) { if (!(e instanceof Refused)) throw e; }
+  }
+  assert.ok(put, 'room for a copy somewhere');
+  assert.deepEqual(Object.keys(put).sort(), ['at', 'copy', 'uid'], 'a copy names its original');
+  const D = d.built.data, B0 = decodeMap(base.bytes), orig = B0.buildings[src.lists.buildings[0]];
+  assert.equal(D.buildings.length, n0.b + 1, 'one more building');
+  assert.ok(D.boxes.length - n0.boxes >= src.boxes.length, 'its boxes (and any it refers to)');
+  const copy = D.buildings.at(-1);
+  assert.deepEqual([copy.storeys, copy.x1 - copy.x0, copy.z1 - copy.z0], [orig.storeys, orig.x1 - orig.x0, orig.z1 - orig.z0], 'the same house');
+  const cols = (L) => L.map((i) => B0.doors[i].col ?? B0.doors[i].id).sort();
+  assert.deepEqual(D.doors.slice(n0.doors).map((q) => q.col).sort(), cols(src.lists.doors), 'its doors the original’s colours');
+  assert.equal(d.built.wrong, null, 'the game plays it');
+  d.edit({ do: 'move', kind: 'object', uid: put.uid, dx: put.at.dx, dz: put.at.dz, deg: 90 });
+  assert.equal(d.edits.added.at(-1).at.deg, 90, 'it turns, as a house does');
+  d.save('copied');
+  const e = new Doc(join(dir, 'copies')); e.open({ slug: 'copied' });
+  assert.equal(e.state().note, ''); assert.equal(e.built.data.buildings.length, n0.b + 1, 'kept by the project');
+  e.edit({ do: 'remove', kind: 'object', uid: put.uid });
+  assert.equal(e.built.data.buildings.length, n0.b);
+  assert.throws(() => e.edit({ do: 'add', kind: 'house', copy: 'tree:0', x: 0, z: 0, deg: 0 }), Refused, 'only a house');
+});
