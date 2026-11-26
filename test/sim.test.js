@@ -1132,6 +1132,23 @@ test('biomes: every generated level has one from its seed (only built ones are p
   assert.equal(createMap('kiln-crossing').biome, 'countryside', 'an authored level names its own');
 });
 
+test('alpine: the gorge bridges\' tracks are graded down from the rims (no track straight up a cliff)', () => {
+  const m = createMap(18);   // South Gate: a bridge over a slot gorge ~60 m deep, rims far above the valley
+  const gorge = m.roads.filter((r) => r.from === 'gorge');
+  assert.equal(gorge.reduce((s, r) => s + r.bridges.length, 0), 3, 'its three gorge bridges are kept');
+  assert.ok(gorge.some((r) => r.bridges.some((b) => b.edge[0] > 45)), 'the high one among them');
+  for (const r of gorge) {
+    const onSpan = (i) => r.spans.some(([a, b]) => i > a && i <= b);
+    for (let i = 1; i < r.pts.length; i++) {
+      if (onSpan(i)) continue;
+      const [x0, z0] = r.pts[i - 1], [x1, z1] = r.pts[i], d = Math.hypot(x1 - x0, z1 - z0);
+      if (d < 0.5) continue;
+      const g = Math.abs(m.heightAt(x1, z1) - m.heightAt(x0, z0)) / d;
+      assert.ok(g < 0.4, `gorge track at ${x1.toFixed(0)},${z1.toFixed(0)}: ${(g * 100).toFixed(0)}% (was up to 300%)`);
+    }
+  }
+});
+
 test('alpine winter: a valley between mountains, flags on its floor, a cable car, snow that slows vehicles off the roads', async () => {
   const { supportCosts } = await import('../shared/map.js');
   const { createVehicle, stepVehicle, VT } = await import('../shared/vehicles.js');
@@ -1420,6 +1437,26 @@ test('archipelago: islands in open sea, flags and HQs on land, masts at home, ev
   for (let i = 0; i < 60 * 14; i++) { stepPlayer(w, { buttons: 0, weapon: 0, yaw: Math.PI, pitch: 0, mx: 0, mz: 1 }, m, 1 / 60); low = Math.min(low, w.y); }
   assert.ok(m.heightAt(w.x, w.z) < -SWIM.depth - 1, `out over deep water (${m.heightAt(w.x, w.z).toFixed(1)})`);
   assert.ok(low > -SWIM.depth - 0.05, `never sank below the surface line (${low.toFixed(2)})`);
+});
+
+test('archipelago: every bridge over water a boat floats on leaves it room to pass under', () => {
+  for (const seed of [42, 1, 5, 89]) {
+    const m = createMap(seed);
+    assert.equal(m.biome, 'islands');
+    for (const br of m.bridges) {
+      const [ax, az] = br.a, L = Math.hypot(br.b[0] - ax, br.b[1] - az), ux = (br.b[0] - ax) / L, uz = (br.b[1] - az) / L;
+      const piers = br.piers.map((id) => { const b = m.boxes[id]; return ((b.min[0] + b.max[0]) / 2 - ax) * ux + ((b.min[2] + b.max[2]) / 2 - az) * uz; });
+      let deep = false, run = 0, best = 0;
+      for (let s = 0; s <= L; s += 0.25) {
+        const x = ax + ux * s, z = az + uz * s, floats = m.heightAt(x, z) < -0.5;
+        let under = Infinity;
+        for (const id of br.deck) { const b = m.boxes[id]; if (x >= b.min[0] - 0.01 && x <= b.max[0] + 0.01 && z >= b.min[2] - 0.01 && z <= b.max[2] + 0.01) under = Math.min(under, b.min[1]); }
+        if (floats) { deep = true; assert.ok(under >= 2, `map ${seed}: a deck ${under.toFixed(2)} m over boat water (a boat needs 1.2, its helm stands)`); }
+        run = floats && !piers.some((p) => Math.abs(p - s) < 0.45) ? run + 0.25 : 0; best = Math.max(best, run);
+      }
+      if (deep) assert.ok(best >= 4.5, `map ${seed}: a ${L.toFixed(0)} m bridge with no ${best.toFixed(1)} m gap between piers`);
+    }
+  }
 });
 
 test('patrol boats: four a team at jetties round its half, plane at speed, heel into turns, run aground and back off, pass under bridges', async () => {

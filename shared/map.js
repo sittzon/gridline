@@ -40,6 +40,7 @@ export function impactSurface(box) {
 export const DOOR_W = 1.1, DOOR_H = 2.15;   // door opening (m)
 export const TOWER_TICKETS = { lost: 40, gained: 20, score: 300 };   // a toppled mast: its team loses, the other gains
 export const BRIDGE_CLEAR = 2.3;   // bridge decks arch to at least this height above the water mid-span
+export const BOAT_CLEAR = { under: 2.6, ramp: 0.15, water: -0.4 };   // the archipelago: over water a boat floats on (bottom below `water`), a deck's underside stands `under` above it (a boat passes under 1.2 m; the helm stands), climbing to it at most `ramp` per metre
 export const BRIDGE_DECK = 0.5;    // deck section thickness (thick enough that stepped neighbours still overlap)
 export const ROAD_HALF = 1.9;   // dirt road half width (m)
 export const BRIDGE_HALF = ROAD_HALF + 1.3;   // bridge deck half width: two lanes plus a walkway each side
@@ -885,6 +886,7 @@ export function generateMap(source = 1337) {
     // (rim to rim, earth ramps at the ends), where the rims stand at much the same height, at least 55 m from the
     // road bridges and each other, valley floor at both ends preferred. Tracks (skipped by bot routing).
     if (AL && !layout.roads) {
+      const GORGE_SOFT = [4, 12], GORGE_DETOUR = 6, GORGE_STEEP = 0.2, GORGE_GRADE = 0.15, GORGE_HIGH = 8, GORGE_RELAX = 12;
       const gr = mulberry32((seed ^ 0x2f8a6c1d) >>> 0), taken = bridges.map((br) => (br.a[1] + br.b[1]) / 2), cands = [];
       for (let z = -PLAY_BOUND + 36; z <= PLAY_BOUND - 36; z += 4) {
         const rx = riverX(z);
@@ -905,13 +907,26 @@ export function generateMap(source = 1337) {
         for (const q of network) { const d = Math.hypot(q[0] - x, q[1] - z); if (d < bd && Math.sign(q[0] - riverX(q[1])) === side && heightAt(q[0], q[1]) > 0.3) { bd = d; best = q; } }
         if (!best || bd > 140 * MS) return null;
         if (bd < 4) return [];
-        const path = contourRoute(x, z, best[0], best[1], new Uint8Array(net.length));
-        if (!path.length) return null;
-        path[0] = [x, z]; path[path.length - 1] = [best[0], best[1]];
-        let L = 0; for (let k = 1; k < path.length; k++) L += Math.hypot(path[k][0] - path[k - 1][0], path[k][1] - path[k - 1][1]);
-        if (L > bd * 2.6 + 30) return null;
-        for (const [px, pz] of path) if (heightAt(px, pz) < 0.3 && Math.hypot(px - x, pz - z) > 6) return null;   // (not across the river again)
-        return spline(path);
+        // a hard grade toll: the rims can stand far above the valley, so the track winds down in switchbacks rather
+        // than straight down the mountain's face, and may run long for it; harder still if that's not enough. A rim
+        // no track reaches within GORGE_STEEP overall gets no bridge.
+        for (const soft of GORGE_SOFT) {
+          const path = contourRoute(x, z, best[0], best[1], new Uint8Array(net.length), soft);
+          if (!path.length) return null;
+          path[0] = [x, z]; path[path.length - 1] = [best[0], best[1]];
+          // (the ends snapped to the search grid: a node behind the true end would loop the spline back on itself)
+          while (path.length > 2 && (path[1][0] - path[0][0]) * (path[2][0] - path[1][0]) + (path[1][1] - path[0][1]) * (path[2][1] - path[1][1]) <= 0) path.splice(1, 1);
+          for (let k = path.length - 2; k > 0 && path.length > 2; k = path.length - 2) {
+            if ((path[k][0] - path[k - 1][0]) * (path[k + 1][0] - path[k][0]) + (path[k][1] - path[k - 1][1]) * (path[k + 1][1] - path[k][1]) > 0) break;
+            path.splice(k, 1);
+          }
+          let L = 0; for (let k = 1; k < path.length; k++) L += Math.hypot(path[k][0] - path[k - 1][0], path[k][1] - path[k - 1][1]);
+          if (L > bd * GORGE_DETOUR + 60) return null;
+          if (path.some(([px, pz]) => heightAt(px, pz) < 0.3 && Math.hypot(px - x, pz - z) > 6)) return null;   // (not across the river again)
+          const track = spline(path), ground = track.map(([px, pz]) => heightAt(px, pz));
+          if (pinGrade(track, ground, gradePins(track, ground, track.map((_, k) => k === 0 || k === track.length - 1), gradeFree(GORGE_HIGH))) <= GORGE_STEEP) return track;
+        }
+        return null;
       };
       let tries = 0;
       for (const c of cands) {
@@ -925,10 +940,19 @@ export function generateMap(source = 1337) {
         const [r0, r1] = bridgeRun(pts, w, 0);
         if (Math.abs(heightAt(pts[r0][0], pts[r0][1]) - heightAt(pts[r1][0], pts[r1][1])) > 7) continue;
         tries++;
-        const e0 = joinFrom(c.rx - 38, c.z), ends = [e0, e0 && joinFrom(c.rx + 38, c.z)];
-        if (!ends[0] || !ends[1]) continue;
-        const firstBridge = bridges.length, spans = buildBridges(pts);
+        // the tracks start where the deck lands (out at +-38 m the ground may already be climbing a crag). The bridge
+        // goes in first, with its end ramps; then the land under each track is cut and filled to the grade from the
+        // deck's end (held at its height) down to the road it joins, keeping to the ground wherever that is gentle
+        // enough (a rim far above the valley gets a shelf cut along the mountainside, not a track straight down it)
+        const e0 = joinFrom(pts[r0][0], c.z), e1 = e0 && joinFrom(pts[r1][0], c.z), ends = [e0, e1];
+        if (!e0 || !e1) continue;
+        const firstBridge = bridges.length;
+        let spans = buildBridges(pts);
         if (bridges.length === firstBridge) continue;
+        gradeRoads(ends.filter((e) => e.length > 1).map((e) => ({ pts: e, pin: e.map((_, k) => k === 0 || k === e.length - 1) })),   // (the deck's end, the road's point)
+          GORGE_GRADE, { high: GORGE_HIGH, relax: GORGE_RELAX, cone: true });
+        const [i0, i1] = spans[0];
+        pts.splice(i1 + 1); pts.splice(0, i0); spans = [[0, i1 - i0]];   // (the line on from the deck's ends: the tracks take over)
         roads.push({ from: 'gorge', to: 'gorge', pts, spans, infantry: false, track: true, bridges: bridges.slice(firstBridge) });
         for (const pt of pts) { const k = rgKey(pt[0], pt[1]); (roadGrid.get(k) || roadGrid.set(k, []).get(k)).push(pt); }
         for (const e of ends) if (e.length > 1) {
@@ -1048,32 +1072,58 @@ export function generateMap(source = 1337) {
   // keep to the grade, so a track climbs a hill in a sunken cutting and crosses a dip on a low embankment. The banks
   // blend back into the hillside. The flat tops of flag and HQ pads and wet ground are left alone (bridges own the banks). Done
   // before the bridges, which read the graded approaches.
-  function gradeRoads(list, maxGrade) {
-    const weight = new Float32Array(N * N), target = new Float32Array(N * N);
-    const free = (x, z, h) => sites.reduce((w, st) => Math.min(w, smoothstep(st.inner - 4, st.inner, Math.hypot(x - st.x, z - st.z))),   // lanes cut up to the square's edge
-      smoothstep(22, 32, riverDist(x, z)) * smoothstep(0.6, 2.0, h));   // never dam the river or a lake
-    for (const { pts } of list) {
+  // how freely the land at (x, z), height h, may be graded (0: not at all)
+  function gradeFree(high = 0) {
+    return (x, z, h) => sites.reduce((w, st) => Math.min(w, smoothstep(st.inner - 4, st.inner, Math.hypot(x - st.x, z - st.z))),   // lanes cut up to the square's edge
+      (high ? Math.max(smoothstep(22, 32, riverDist(x, z)), smoothstep(high, high + 6, h)) : smoothstep(22, 32, riverDist(x, z))) * smoothstep(0.6, 2.0, h));   // never dam the river or a lake
+  }
+  function gradePins(pts, ground, via, free) { return pts.map(([x, z], i) => ground[i] < 1.2 || free(x, z, ground[i]) < 0.5 || via[i]); }
+  // the steepest even grade between two pins along a road (neighbouring pins both keep the ground: not counted)
+  function pinGrade(pts, ground, pinned) {
+    let last = -1, run = 0, g = 0;
+    for (let i = 0; i < pts.length; i++) {
+      if (i) run += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+      if (!pinned[i]) continue;
+      if (last >= 0 && i > last + 1) g = Math.max(g, Math.abs(ground[i] - ground[last]) / run);
+      last = i; run = 0;
+    }
+    return g;
+  }
+  // Options (the gorge tracks): high - ground this far above the water may be graded close to a river too (a
+  // gorge's rims, far above it); relax - smoothing passes over the profile (fewer: it keeps closer to the ground);
+  // cone - the profile leaves each pin (a road's own `pin` points) within the grade, so it starts at a deck's end
+  // and meets the road it joins at their heights rather than half way to the envelopes.
+  function gradeRoads(list, maxGrade, { high = 0, relax = 160, cone = false } = {}) {
+    const weight = new Float32Array(N * N), target = new Float32Array(N * N), near = cone ? new Float32Array(N * N).fill(Infinity) : null, free = gradeFree(high);
+    for (const { pts, pin } of list) {
       const n = pts.length, ground = pts.map(([x, z]) => heightAt(x, z));
       // pads and banks are pinned to the ground; the profile between pins follows the graded envelopes, then is
       // relaxed so a climb the grade can't absorb (pad to hilltop) is spread along the lane instead of piling up
-      const via = pts.map(([x, z]) => onViaduct(x, z));   // (over a bridged gap: the deck carries it - no embankment down there)
-      const pinned = pts.map(([x, z], i) => ground[i] < 1.2 || free(x, z, ground[i]) < 0.5 || via[i]);
-      const step = (i) => Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]) * maxGrade;
+      const via = pts.map(([x, z], i) => onViaduct(x, z) || !!pin?.[i]);   // (over a bridged gap: the deck carries it - no embankment down there)
+      const pinned = gradePins(pts, ground, via, free);
+      const grade = cone ? Math.max(maxGrade, pinGrade(pts, ground, pinned) * 1.02) : maxGrade;   // (a drop the grade can't absorb: an even, steeper grade, never a step)
+      const step = (i) => Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]) * grade;
       const lo = ground.slice(), hi = ground.slice();
       for (let i = 1; i < n; i++) if (!pinned[i]) { lo[i] = Math.min(lo[i], lo[i - 1] + step(i)); hi[i] = Math.max(hi[i], hi[i - 1] - step(i)); }
       for (let i = n - 2; i >= 0; i--) if (!pinned[i]) { lo[i] = Math.min(lo[i], lo[i + 1] + step(i + 1)); hi[i] = Math.max(hi[i], hi[i + 1] - step(i + 1)); }
+      if (cone) {
+        const cl = pts.map((_, i) => (pinned[i] ? ground[i] : -Infinity)), ch = pts.map((_, i) => (pinned[i] ? ground[i] : Infinity));
+        for (let i = 1; i < n; i++) if (!pinned[i]) { cl[i] = Math.max(cl[i], cl[i - 1] - step(i)); ch[i] = Math.min(ch[i], ch[i - 1] + step(i)); }
+        for (let i = n - 2; i >= 0; i--) if (!pinned[i]) { cl[i] = Math.max(cl[i], cl[i + 1] - step(i + 1)); ch[i] = Math.min(ch[i], ch[i + 1] + step(i + 1)); }
+        for (let i = 0; i < n; i++) { lo[i] = Math.max(lo[i], cl[i]); hi[i] = Math.min(hi[i], ch[i]); }
+      }
       const prof = lo.map((h, i) => (h + hi[i]) / 2);
-      for (let pass = 0; pass < 160; pass++) for (let i = 1; i < n - 1; i++) if (!pinned[i]) prof[i] = (prof[i - 1] + prof[i] * 2 + prof[i + 1]) / 4;
+      for (let pass = 0; pass < relax; pass++) for (let i = 1; i < n - 1; i++) if (!pinned[i]) prof[i] = (prof[i - 1] + prof[i] * 2 + prof[i + 1]) / 4;
       for (let i = 0; i < n; i++) {
         if (ground[i] < 1.2 || via[i]) continue;
         const h = Math.max(prof[i], 0.8), shift = Math.abs(ground[i] - h);
-        if (shift < 0.05) continue;
+        if (shift < 0.05 && !cone) continue;   // (the gorge tracks: a point on its own ground still holds its road against a bank)
         const core = ROAD_HALF + 1, reach = core + 2 + shift * 2.4, [px, pz] = pts[i];   // banks about 1:2.4
         const i0 = Math.max(0, Math.floor((px - reach + HALF) / CELL)), i1 = Math.min(MAP_RES, Math.ceil((px + reach + HALF) / CELL));
         const j0 = Math.max(0, Math.floor((pz - reach + HALF) / CELL)), j1 = Math.min(MAP_RES, Math.ceil((pz + reach + HALF) / CELL));
         for (let j = j0; j <= j1; j++) for (let k = i0; k <= i1; k++) {
           const d = Math.hypot(-HALF + k * CELL - px, -HALF + j * CELL - pz), w = smoothstep(reach, core, d), o = j * N + k;
-          if (w > weight[o]) { weight[o] = w; target[o] = h; }
+          if (w > weight[o] || (cone && w === weight[o] && d < near[o])) { weight[o] = w; target[o] = h; if (near) near[o] = d; }   // (cone: of two legs of a hairpin, the nearer holds the ground)
         }
       }
     }
@@ -1114,11 +1164,19 @@ export function generateMap(source = 1337) {
       // deck line: bank to bank, arched so the middle clears the water by >= BRIDGE_CLEAR, with every step between
       // neighbouring sections small enough to walk/drive up: enough (shorter) sections that a climbing span rises
       // <= 0.25 m per section
-      const hA = heightAt(A[0], A[1]) + 0.05, hB = heightAt(B[0], B[1]) + 0.05;
+      let hA = heightAt(A[0], A[1]) + 0.05, hB = heightAt(B[0], B[1]) + 0.05;
       const n = Math.max(2, Math.ceil(Math.abs(ub - ua) / 1.5), Math.ceil(Math.abs(hB - hA) / 0.25)), step = (ub - ua) / n;
       const arch = Math.max(0, BRIDGE_CLEAR - (hA + hB) / 2);
       const tops = [], secs = [];
       for (let k = 0; k < n; k++) { const t = (k + 0.5) / n; tops.push(hA + (hB - hA) * t + arch * Math.sin(Math.PI * t)); }
+      if (IS) {   // boats pass under: a hump over the navigable water, ramped up from the banks (end sections raised: the end embankments meet them)
+        const run = Math.abs(step) * Math.hypot(1, slope), rise = BOAT_CLEAR.ramp * run;
+        const need = tops.map((_, k) => { const t = (k + 0.5) / n; return heightAt(A[0] + dx * t, A[1] + dz * t) < BOAT_CLEAR.water ? BOAT_CLEAR.under + BRIDGE_DECK : -Infinity; });
+        for (let k = 1; k < n; k++) need[k] = Math.max(need[k], need[k - 1] - rise);
+        for (let k = n - 2; k >= 0; k--) need[k] = Math.max(need[k], need[k + 1] - rise);
+        for (let k = 0; k < n; k++) tops[k] = Math.max(tops[k], need[k]);
+        hA = Math.max(hA, need[0] - rise / 2); hB = Math.max(hB, need[n - 1] - rise / 2);
+      }
       for (let pass = 0; pass < 30; pass++) for (let k = 1; k < n; k++) {   // cap the step between sections
         const d = tops[k] - tops[k - 1];
         if (Math.abs(d) > 0.3) { const mid = (tops[k] + tops[k - 1]) / 2; tops[k] = mid + Math.sign(d) * 0.15; tops[k - 1] = mid - Math.sign(d) * 0.15; }
