@@ -55,7 +55,7 @@ const G = {
   health: 100, respawn: 0, alive: false, deployRequested: false,
   pending: new InputQueue(180), outbox: [], seq: 0, acc: 0,   // pending: inputs the server hasn't confirmed (replayed on each snapshot)
   visOff: [0, 0, 0],
-  flags: [], tickets: [START_TICKETS, START_TICKETS], phase: 0, winner: -1, phaseTimer: 0, roundsToWin: 0, series: [0, 0], matchWon: 0,
+  flags: [], tickets: [START_TICKETS, START_TICKETS], phase: 0, lobbyWait: null, winner: -1, phaseTimer: 0, roundsToWin: 0, series: [0, 0], matchWon: 0,
   env: { time: 15.5, windDir: 0.6, windSpeed: 4, rain: 0, cloud: 0.3, wet: 0 },
   roster: new Map(), remote: new Map(), vehicles: new Map(), events: new EventTimeline({ lead: SNAPSHOT_EVERY, max: 400 }), projs: [],   // events: world events waiting for the interpolated timeline
   visAlive: null, staticDirty: true, movedBoxes: new Set(), lampsOn: false, lampsBroken: new Set(),   // (lamps shot out: indices into map.lamps; movedBoxes: shoved containers, for the next static patch)
@@ -503,6 +503,7 @@ const net = new Net({
     if (newRound || G.myId !== w.id) {
       G.pred = createPlayerState(); G.prev = createPlayerState(); G.server = createPlayerState();
       G.alive = G.deployRequested = G.revived = false;
+      G.lobbyWait = null;
       G.phase = G.respawn = G.acc = G.streak = G.damageFx = G.suppress = 0; G.winner = G.killer = -1; G.killFocus = null;
       G.tickets = [START_TICKETS, START_TICKETS]; G.death = G.deathPos = G.camTrans = null;
       G.visOff.fill(0); G.vehVisOff.fill(0); G.shocks.length = G.heat.length = G.flickers.length = 0;
@@ -2024,6 +2025,8 @@ function onSnapshot(r) {
   G.health = info.health; G.respawn = info.respawn;
   G.tickets[0] = r.u16(); G.tickets[1] = r.u16();
   G.phase = r.u8(); G.winner = r.i8(); G.phaseTimer = r.u16() / 10;
+  if (G.phase === 2) G.lobbyWait = net.match?.id ?? -1;   // a match lobby: waiting for its commander's START
+  else if (G.lobbyWait !== null) { const was = G.lobbyWait; G.lobbyWait = null; if (G.inGame && was === (net.match?.id ?? -1)) matchBegins(); }
   if (G.phase === 1) {
     const seed = r.u32(), next = r.str() || seed;
     if (next !== G.nextLevel) G.nextPrefetched = false;   // (the vote moved it: fetch that one)
@@ -3413,7 +3416,8 @@ function frameBody(now) {
   if (G.mapOpen) hud.drawBigMap(hudView('bigmap', { map, pos: inVeh ? [inVeh.x, inVeh.y, inVeh.z] : eye, yaw: inVeh ? inVeh.yaw : yaw, others, vehiclesList: vehList }));
   if (!hud.el.deploy.hidden) {
     $('#requestRevive').hidden = !canRequestRevive();
-    hud.drawDeploy(hudView('deploy', { map, others }), renderer);
+    const waitInfo = waitingPanel();
+    hud.drawDeploy(hudView('deploy', { map, others, waitInfo }), renderer);
     if (input.locked && !input.cursor && !G.deployRequested) input.startCursor(innerWidth / 2, innerHeight / 2);   // captured: the game's pointer works the map
   }
   watchBar();
@@ -4581,12 +4585,53 @@ hud.el.chatInput.addEventListener('keydown', (e) => {
 
 hud.el.deployMap.addEventListener('pointerdown', (e) => hud.pickSpawnAt({ ...G, map }, e.clientX, e.clientY));
 hud.el.deployBtn.addEventListener('click', () => {
+  if (G.phase === 2) { if (command.isCommander && !(G.phaseTimer > 0)) net.sendCmd({ cmd: 'start' }); return; }   // the match lobby: START (the commander's), not a spawn
+  deployNow();
+});
+function deployNow() {
   audio.init();
   net.sendSpawn(hud.selectedSpawn, settings.cls);
   G.deployRequested = true; G.spawnWant = hud.selectedSpawn;
   if (input.cursor && !G.menuOpen) input.stopCursor();   // still captured: straight back to the fight, no new lock request
   else if (!input.locked) input.requestLock();
-});
+}
+// ---- the match lobby (server/game.js phase 2): a player-made match waits on the deploy screen until its commander
+// starts it. The panel lists who is in (by team; they can still switch team, class and squad), the commander's START
+// (Enter, or a pad's A) counts down 5 s for everyone, and when it ends everyone still on the screen deploys at once at
+// their HQ, so the whole lobby goes in together. -> the info line under the panel, or undefined (not waiting)
+function waitingPanel() {
+  const on = G.phase === 2 && G.inGame, btn = hud.el.deployBtn;
+  if (G.waitOn !== on) {
+    G.waitOn = on; G.waitBtn = G.waitList = '';
+    hud.el.deploy.classList.toggle('waiting', on); $('#waitBox').hidden = !on;
+    $('#deployTitle').textContent = on ? 'MATCH LOBBY' : 'DEPLOY';
+    if (!on) { btn.disabled = false; btn.innerHTML = `DEPLOY ${kbd('Enter')}`; hud.el.deployInfo.classList.remove('go'); }
+  }
+  if (!on) return undefined;
+  const people = [...G.roster.values()].filter((p) => !p.bot), boss = people.find((p) => p.cmd), mine = command.isCommander;
+  const list = people.map((p) => `${p.id}:${p.base}:${p.team}:${p.cmd}`).join(',') + '|' + G.myId;
+  if (G.waitList !== list) {
+    G.waitList = list;
+    $('#waitBox .count').textContent = `${people.length} IN`;
+    $('#waitBox .teams').innerHTML = [0, 1].map((t) => {
+      const rows = people.filter((p) => p.team === t).sort((a, b) => b.cmd - a.cmd || a.base.localeCompare(b.base));
+      return `<div class="col"><h3 style="color:${TEAM_CSS[t]}">${TEAM_NAMES[t]}</h3>${rows.map((p) => `<div class="pl${p.id === G.myId ? ' me' : ''}">${hudEsc(p.base)}${p.cmd ? '<small>CMD</small>' : ''}</div>`).join('') || '<div class="none">Nobody yet</div>'}</div>`;
+    }).join('');
+  }
+  const left = G.phaseTimer > 0 ? Math.max(1, Math.ceil(G.phaseTimer)) : 0;
+  const label = left ? `STARTING IN ${left}` : mine ? `START MATCH ${kbd('Enter')}` : `WAITING FOR ${hudEsc((boss?.base || 'the commander').toUpperCase())}`;
+  if (G.waitBtn !== label) {
+    if (left && left !== G.waitLeft) audio.click(left === 1 ? 1800 : 1200, 0.3);   // (a tick each second of the countdown)
+    G.waitBtn = label; G.waitLeft = left; btn.innerHTML = label; btn.disabled = !!left || !mine;
+    hud.el.deployInfo.classList.toggle('go', !!left);
+  }
+  return left ? `BATTLE IN ${left}` : mine ? 'Start when everyone is in' : 'The match starts when its commander says';
+}
+// the countdown ran out: the battle is on, and whoever is still on the screen goes in now
+function matchBegins() {
+  hud.notice('THE BATTLE BEGINS', '#fff', 3, 3); audio.flagTone(true);
+  if (!G.alive && !hud.el.deploy.hidden && !G.deployRequested && !G.menuOpen) deployNow();
+}
 $('#requestRevive').addEventListener('click', requestAid);
 $('#squadPick').addEventListener('change', (e) => net.sendSquad(Number(e.target.value)));
 $('#teamSwitch').addEventListener('click', () => net.sendTeam(1 - G.team));
@@ -4694,7 +4739,7 @@ function padCaps() {
 function refreshKeyHints() {
   padCaps();
   controlsSheet();
-  hud.el.deployBtn.innerHTML = `DEPLOY ${kbd('Enter')}`;
+  hud.el.deployBtn.innerHTML = `DEPLOY ${kbd('Enter')}`; G.waitBtn = '';   // (the match lobby's label: written again next frame)
   pickClass(settings.cls);
   hud.recoach?.();
   $('#unlockHint').innerHTML = input.device === 'pad' ? '' : 'Click to resume · <b>P</b> menu';

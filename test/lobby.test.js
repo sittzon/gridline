@@ -122,7 +122,10 @@ test('lobby: a private match is made over the socket and joined with its code; i
   assert.equal(m.name, 'Ann’s match');
   const match = lobby.matches.get(m.id);
   assert.equal(match.game.humans(), 1);
-  assert.equal([...match.game.players.values()].filter((p) => p.bot).length, 2, 'the bots asked for');
+  assert.equal(match.game.phase, 2, 'it waits in its match lobby');
+  assert.equal([...match.game.players.values()].filter((p) => p.bot).length, 0, 'no bots in the match lobby');
+  match.game.beginMatch();
+  assert.equal([...match.game.players.values()].filter((p) => p.bot).length, 2, 'the bots asked for, once it starts');
   assert.ok(!lobby.list().some((x) => x.id === m.id), 'private matches are not listed');
   const b = connect(lobby, 'Bo', { kind: JOIN.CODE, code: m.code.toLowerCase() }, 'b');
   await settled(b);
@@ -201,6 +204,7 @@ test('series: a match is won at its rounds to win, and the lobby ends it after t
   await settled(a);
   const match = lobby.matches.get(readMatch(a.last(S.MATCH)).id), g = match.game;
   a.recv(mapReady(g.mapFile.hash));
+  g.beginMatch();   // (out of its match lobby)
   const winRound = (team) => {
     g.tickets[1 - team] = 0; g.checkRoundEnd();
     assert.equal(g.phase, 1);
@@ -218,6 +222,38 @@ test('series: a match is won at its rounds to win, and the lobby ends it after t
   assert.equal(g.matchWinner, 0);
   assert.ok(!lobby.matches.has(match.id), 'the match is over');
   assert.match(a.last(S.KICK).str(), /NORTH won the match 2–1/);
+});
+
+test('match lobby: a made match waits for its commander; START counts down 5 s, then bots and spawning', async () => {
+  const lobby = server();
+  const { ws, match, g } = await made(lobby, '{"maps":[9,11],"bots":4}');
+  const b = await joinAs(lobby, match, 'Bo', 'b');
+  assert.equal(g.phase, 2);
+  const ann = pl(g, 'Ann'), bo = pl(g, 'Bo');
+  ws.recv(new Writer().u8(C.SPAWN).u8(255).u8(0).bytes());
+  for (let i = 0; i < 120; i++) lobby.update();
+  assert.ok(!ann.alive, 'no spawning in the match lobby');
+  assert.equal([...g.players.values()].filter((p) => p.bot).length, 0, 'nor bots');
+  assert.equal(lobby.summary(match).phase, 2);
+  cmd(b, { cmd: 'start' });
+  lobby.update();
+  assert.equal(g.phaseTimer, 0, 'only the commander starts it');
+  cmd(ws, { cmd: 'map', level: 11 });   // another map in the lobby: at once, still waiting
+  assert.equal(g.map.level, 11); assert.equal(g.phase, 2); assert.equal(g.round, 1);
+  ws.recv(mapReady(g.mapFile.hash)); b.recv(mapReady(g.mapFile.hash));
+  cmd(ws, { cmd: 'start' });
+  assert.ok(g.phaseTimer > 4.9, 'the countdown runs');
+  assert.ok(lobby.summary(match).starting);
+  for (let i = 0; i < 60 * 4; i++) lobby.update();
+  assert.equal(g.phase, 2, 'still counting');
+  for (let i = 0; i < 70; i++) lobby.update();
+  assert.equal(g.phase, 0, 'the battle is on');
+  assert.equal([...g.players.values()].filter((p) => p.bot).length, 4, 'the bots join');
+  ws.recv(new Writer().u8(C.SPAWN).u8(255).u8(0).bytes()); b.recv(new Writer().u8(C.SPAWN).u8(255).u8(1).bytes());
+  for (let i = 0; i < 5; i++) lobby.update();
+  assert.ok(ann.alive && bo.alive, 'everyone deploys');
+  cmd(ws, { cmd: 'start' });
+  assert.equal(g.phase, 0);
 });
 
 test('series: a Game with no lobby starts a new series; the snapshot carries it', () => {

@@ -69,11 +69,12 @@ class Player {
   get alive() { return this.s.alive === 1; }
 }
 
+export const START_COUNTDOWN = 5;   // s from the commander's START to the battle (the match lobby)
 const VT_KEY = Object.fromEntries(Object.entries(VT).map(([name, type]) => [type, name.toLowerCase()]));   // a vehicle type's name in levels.js
 const VMASS = [VT.TANK, VT.JEEP, VT.HELI, VT.GONDOLA, VT.BOAT].reduce((m, t) => { m[t] = t === VT.TANK ? 6 : t === VT.JEEP ? 1 : 2; return m; }, []);   // relative mass for shoving
 
 export class Game {
-  constructor({ seed = 1337, seeds = null, level, levels, mapRotation = false, maxPlayers = MAX_PLAYERS, bots = 12, botFill = false, log = console.log, dayMinutes = 24, startHour = 15.5, weather = 'dynamic', botDifficulty = 0.25, seedMax = 0, savedMaps = new Map(), maps = null, botsFixed = false, roundsToWin = 0 } = {}) {
+  constructor({ seed = 1337, seeds = null, level, levels, mapRotation = false, maxPlayers = MAX_PLAYERS, bots = 12, botFill = false, log = console.log, dayMinutes = 24, startHour = 15.5, weather = 'dynamic', botDifficulty = 0.25, seedMax = 0, savedMaps = new Map(), maps = null, botsFixed = false, roundsToWin = 0, waitForStart = false } = {}) {
     // seedMax (SEED_MAX on the server: 100 unless set): generated maps are seeds 1..seedMax, so the pool of
     // battlefields stays one that can be known and looked after; 0 = any seed. The rotation the server makes up for
     // itself stays inside it, and a seed above it is refused (the start, SEEDS / LEVELS, the commander's map command).
@@ -120,7 +121,10 @@ export class Game {
     this.flags = this.map.flags.map(() => ({ owner: -1, cap: 0 }));
     this.tickets = [START_TICKETS, START_TICKETS];
     this.bleedAcc = 0;
-    this.phase = 0;
+    // phase: 0 playing, 1 the round-end card, 2 the match lobby - a player-made match waits there until its commander
+    // starts it (no bots, no spawning, nothing counted; phaseTimer > 0: the START_COUNTDOWN running), then plays
+    this.started = !waitForStart;
+    this.phase = this.started ? 0 : 2;
     this.phaseTimer = 0;
     this.winner = -1;
     this.destroyed = [];
@@ -252,7 +256,7 @@ export class Game {
   balanceBots() {
     const humans = this.humans();
     let bots = [...this.players.values()].filter((p) => p.bot);
-    const want = Math.max(0, Math.min(this.botsFixed ? this.botTarget : this.botTarget - humans, this.maxPlayers - humans));
+    const want = this.phase === 2 ? 0 : Math.max(0, Math.min(this.botsFixed ? this.botTarget : this.botTarget - humans, this.maxPlayers - humans));   // (the match lobby: humans only, the bots come at the start)
     while (bots.length > want) {
       const c = this.teamCounts();
       const team = c[0] > c[1] ? 0 : 1;
@@ -696,6 +700,7 @@ export class Game {
 
     this.updateProjectiles();
     if (this.phase === 0) this.updateFlags();
+    else if (this.phase === 2) { if (this.phaseTimer > 0 && (this.phaseTimer -= DT) <= 0) this.beginMatch(); }   // the match lobby: waiting, or counting down
     else if (this.vote?.open && this.phaseTimer - DT <= VOTE.closeAt) { this.phaseTimer -= DT; this.closeVote(); }
     else if ((this.phaseTimer -= DT) <= 0) {
       if (this.matchWinner < 0) this.resetRound();
@@ -1634,6 +1639,7 @@ export class Game {
   // with nextSeed, start the next round on that map instead of the rotation's next one.
   endRound(level = null) {
     this.pendingLevel = level === null ? null : this.levelInfo(level).key;
+    if (this.phase === 2) { if (level !== null) { this.round = 0; this.resetRound(); } return; }   // the match lobby: another map at once (no round played; still waiting)
     if (level !== null) this.vote = null;   // a map named: no vote
     if (this.phase !== 0) { this.phaseTimer = Math.min(this.phaseTimer, ROUND_END_TIME); this.prepareNext(); return; }   // already over: the pick applies
     this.phase = 1;
@@ -1678,7 +1684,7 @@ export class Game {
     this.projectiles.length = 0;
     this.flags = this.map.flags.map(() => ({ owner: -1, cap: 0 }));
     this.tickets = [START_TICKETS, START_TICKETS];
-    this.phase = 0; this.winner = -1;
+    this.phase = this.started ? 0 : 2; this.phaseTimer = 0; this.winner = -1;   // (a match lobby's map changed: still waiting, the countdown off)
     for (const p of this.players.values()) {
       p.s.veh = -1; p.s.alive = 0; p.health = 0; p.respawnTick = this.tick + TICK_RATE; p.kills = 0; p.deaths = 0; p.score = 0;
       p.spawnChoice = -1; p.deathPos = null; p.callout = null; p.deployment = null; p.lastDamageTick = p.lastFireTick = -9999;
@@ -1690,6 +1696,25 @@ export class Game {
     this.evAll().u8(E.ROUND).u8(0).i8(-1);
     for (const p of [...this.players.values(), ...this.spectators]) if (p.conn?.open) this.sendMap(p);
     this.log(`[game] new round on ${this.map.name} (${next})`);
+  }
+
+  // The match lobby (phase 2): the commander starts the match (server/commands.js 'start'); after START_COUNTDOWN
+  // seconds, shown to everyone in it, the battle begins - bots join, and everyone can deploy. -> false: not waiting,
+  // or counting down already
+  startCountdown() {
+    if (this.phase !== 2 || this.phaseTimer > 0) return false;
+    this.phaseTimer = START_COUNTDOWN;
+    this.log(`[game] match starting in ${START_COUNTDOWN} s`);
+    return true;
+  }
+  beginMatch() {
+    this.started = true; this.phase = 0; this.phaseTimer = 0;
+    this.tickets = [START_TICKETS, START_TICKETS]; this.bleedAcc = 0;
+    this.flags = this.map.flags.map(() => ({ owner: -1, cap: 0 }));
+    for (const p of this.players.values()) { p.spawnChoice = -1; p.respawnTick = this.tick; p.kills = p.deaths = p.score = 0; }
+    this.botTarget = this.levelBots(); this.balanceBots();
+    this.evAll().u8(E.ROUND).u8(0).i8(-1);
+    this.log(`[game] match started on ${this.map.name} (${this.humans()} players)`);
   }
 
   // ---------------- network output ----------------

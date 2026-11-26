@@ -326,7 +326,7 @@ function sidebar(w, maxRows) {
   add(fg(NORTH) + `NORTH ${String(st.tickets[0]).padStart(3)} ` + bgc(NORTH) + ' '.repeat(nb) + bgc(SOUTH) + ' '.repeat(bw - nb) + '\x1b[49m' + fg(SOUTH) + ` ${st.tickets[1]}`);
   if (st.vote) add(fg(DIM) + (st.vote.open ? 'vote ' : 'voted ') + st.vote.options.map((o) => fg(TEXT) + levelLabel(o.level).slice(0, 14) + fg(YELLOW) + ` ${o.votes}`).join(fg(DIM) + ' · '));
   if (st.roundsToWin) add(fg(TEXT) + 'series ' + fg(NORTH) + st.series[0] + fg(DIM) + ' – ' + fg(SOUTH) + st.series[1] + fg(DIM) + ` · first to ${st.roundsToWin}`);
-  add(fg(TEXT) + (st.phase === 0 ? 'in progress' : `round over · ${st.winner === 0 ? 'NORTH' : st.winner === 1 ? 'SOUTH' : 'draw'} · next${st.nextLevel != null ? ` ${levelLabel(st.nextLevel)}` : ''} in ${Math.ceil(st.phaseTimer)} s`));
+  add(fg(TEXT) + (st.phase === 0 ? 'in progress' : st.phase === 2 ? (st.phaseTimer > 0 ? `match lobby · starting in ${Math.ceil(st.phaseTimer)} s` : 'match lobby · waiting for its commander to start') : `round over · ${st.winner === 0 ? 'NORTH' : st.winner === 1 ? 'SOUTH' : 'draw'} · next${st.nextLevel != null ? ` ${levelLabel(st.nextLevel)}` : ''} in ${Math.ceil(st.phaseTimer)} s`));
   if (ss?.nextLevel != null && ss.nextLevel !== st.map.level) add(fg(DIM) + `next map ${levelLabel(ss.nextLevel)}`);
   add(st.map.flags.map((f, i) => { const s = st.flags[i] || { owner: -1, cap: 0 }; return fg(s.owner < 0 ? NEUTRAL : TEAM[s.owner]) + '\x1b[1m' + (f.name || 'ABCDE'[i]) + '\x1b[22m' + (Math.abs(s.cap) > 0.02 && Math.abs(s.cap) < 0.98 ? fg(DIM) + `${Math.round(Math.abs(s.cap) * 100)}%` : ''); }).join(fg(DIM) + ' · '));
   const sky = skyWord(e.rain, e.cloud, st.map.biome).toLowerCase();   // (named for the biome: snow, sand)
@@ -381,7 +381,7 @@ function paint(lines, rows) {
 
 // ---------------- commands ----------------
 const hhmm = (h) => `${String(Math.floor(h)).padStart(2, '0')}:${String(Math.round((h % 1) * 60) % 60).padStart(2, '0')}`;
-const CMDS = ['time', 'weather', 'bots', 'kick', 'mute', 'team', 'teams', 'map', 'reset', 'matches', 'end', 'create', 'commander'], WEATHERS = ['clear', 'overcast', 'rain', 'storm', 'dynamic', 'sandstorm', 'blizzard'];   // (sandstorm / blizzard: storm, by the biome's name)
+const CMDS = ['time', 'weather', 'bots', 'kick', 'mute', 'team', 'teams', 'map', 'reset', 'matches', 'end', 'create', 'commander', 'start'], WEATHERS = ['clear', 'overcast', 'rain', 'storm', 'dynamic', 'sandstorm', 'blizzard'];   // (sandstorm / blizzard: storm, by the biome's name)
 const NAMED_HOURS = { dawn: 6, morning: 8.5, noon: 12, afternoon: 15, dusk: 19, evening: 20.5, night: 23, midnight: 0 };
 function cmdHint(line) {
   const [c] = line.trim().split(/\s+/);
@@ -396,9 +396,10 @@ function cmdHint(line) {
   if (c === 'reset') return 'start this round over on the same map, a saved one read from disk again   (asks y/n)';
   if (c === 'matches') return 'list the server’s matches';
   if (c === 'commander') return 'name or #id: the match commander of the match watched (a player-made match; not a bot, not on a touch screen)   (Tab completes)';
+  if (c === 'start') return 'start the match watched: its match lobby counts down 5 s, then the battle begins';
   if (c === 'end') return 'end the match watched: everyone in it goes back to the title   (asks y/n)';
   if (c === 'create') return '[private] [maps east-glen,18,42] [bots none | fill | 0-31]: a new match (private: its code shows here)';
-  return 'time · weather · bots · kick · mute · team · teams · map · reset · matches · end · create';
+  return 'time · weather · bots · kick · mute · team · teams · map · reset · matches · start · end · create';
 }
 function completions(line) {
   const parts = line.split(' '), last = parts[parts.length - 1].toLowerCase();
@@ -482,6 +483,8 @@ async function runCommand(line) {
   } else if (c === 'matches') {
     const ms = st.stats?.matches ?? [];
     return say(ms.map((m) => `#${m.id} ${m.name} ${m.humans}+${m.bots}/${m.maxPlayers}${m.public ? '' : ` code ${m.code}`}`).join(' · ') || 'no stats yet', true);
+  } else if (c === 'start') {
+    body = { cmd: 'start' };
   } else if (c === 'end') {
     const m = st.match;
     if (!m) return say('end: no match watched', false);
@@ -493,7 +496,7 @@ async function runCommand(line) {
     if (mi >= 0 && words[mi + 1]) rules.maps = words[mi + 1].split(',').filter(Boolean).map((k) => (/^\d+$/.test(k) ? Number(k) : k));
     if (bi >= 0 && words[bi + 1]) rules.bots = /^\d+$/.test(words[bi + 1]) ? Number(words[bi + 1]) : words[bi + 1];
     body = { cmd: 'create', rules };
-  } else return say(`unknown command "${c}" — time · weather · bots · kick · mute · team · teams · map · reset · matches · end · create`, false);
+  } else return say(`unknown command "${c}" — time · weather · bots · kick · mute · team · teams · map · reset · matches · start · end · create`, false);
   return send(body);
 }
 async function send(body) {

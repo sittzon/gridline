@@ -69,7 +69,7 @@ export class LobbyScreen {
     const humans = this.list.reduce((n, m) => n + (m.humans || 0), 0);
     $('#lobbyCount').textContent = `${this.list.length} running · ${humans} online`;
     this.rows = rows;
-    const key = JSON.stringify(rows.map((m) => [m.id, m.name, m.level, m.humans, m.bots, m.maxPlayers, m.tickets, m.round, m.phase, m.series, m.commander])) + '|' + this.selected + '|' + (w?.id ?? '') + '|' + this.loadingId;
+    const key = JSON.stringify(rows.map((m) => [m.id, m.name, m.level, m.humans, m.bots, m.maxPlayers, m.tickets, m.round, m.phase, m.starting, m.series, m.commander])) + '|' + this.selected + '|' + (w?.id ?? '') + '|' + this.loadingId;
     if (key !== this.key) {
       this.key = key;
       const el = $('#matchList');
@@ -80,7 +80,7 @@ export class LobbyScreen {
           + `<span class="mname">${esc(m.name)}${m.commander ? ` <small class="cmd">${esc(m.commander)} [CMD]</small>` : ''}</span>`
           + `<span class="mtag">${m.humans}/${m.maxPlayers}${m.bots ? ` +${m.bots} bots` : ''}</span>`
           + `<span class="mmap">${m.roundsToWin ? `${m.series[0]}–${m.series[1]} of ${m.roundsToWin} · ` : ''}${esc(label(m.level))} · ${esc(biome(m.biome).name.toLowerCase())}</span>`
-          + `<span class="mscore">${m.phase === 1 ? 'ROUND OVER' : `<i class="n">${t[0]}</i> · <i class="s">${t[1]}</i>`}</span>`
+          + `<span class="mscore">${m.phase === 2 ? (m.starting ? 'STARTING' : 'IN LOBBY') : m.phase === 1 ? 'ROUND OVER' : `<i class="n">${t[0]}</i> · <i class="s">${t[1]}</i>`}</span>`
           + `</button>`;
       }).join('') || '<p class="none">No battles running</p>';
       for (const b of el.querySelectorAll('button')) b.onclick = () => this.pick(Number(b.dataset.id));

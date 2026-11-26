@@ -6,7 +6,8 @@
 //   the match commander   only in their own match; time, weather, bots, mute, team, teams, kick (a few a minute, and
 //                         the kicked player can't come back to the match), map (the match's own maps, or any level
 //                         this server plays that is already loaded: never a file read), reset (map and reset at most
-//                         one every 30 s), public / private / code (a new code), handover, end. Every command they
+//                         one every 30 s), public / private / code (a new code), handover, end, start (the match
+//                         lobby's countdown). Every command they
 //                         give is announced in the match's chat.
 //
 // c: { cmd, ... } as the admin route sends it. ctx: { admin, by (the commander's Player), log, mapsDir, readSavedMap }.
@@ -16,7 +17,7 @@ import { presetWord } from '../shared/biomes.js';
 import { botSkillName, TEAM_NAMES } from '../shared/constants.js';
 import { parseLevelKey, isSavedMap } from '../shared/levels.js';
 
-export const COMMANDER_COMMANDS = ['time', 'weather', 'bots', 'mute', 'team', 'teams', 'kick', 'map', 'reset', 'public', 'private', 'code', 'handover', 'end'];
+export const COMMANDER_COMMANDS = ['time', 'weather', 'bots', 'mute', 'team', 'teams', 'kick', 'map', 'reset', 'public', 'private', 'code', 'handover', 'end', 'start'];
 const HEAVY_EVERY = 30000;          // map / reset: the commander's at most one in this many ms (each rebuilds the world)
 const KICKS = { n: 3, window: 60000 };
 const MATCH_COMMANDS = new Set(['public', 'private', 'code', 'handover', 'end']);
@@ -31,6 +32,12 @@ export function runCommand(game, c, ctx = {}) {
   const who = admin ? '[admin]' : `[cmd ${by.name}]`;
   const now = Date.now();
 
+  if (cmd === 'start') {   // the match lobby: the countdown to the battle (Game.startCountdown)
+    if (game.phase !== 2) return { ok: false, error: 'The match is under way already' };
+    if (!game.startCountdown()) return { ok: false, error: 'The match is starting' };
+    log(`${who} match started`);
+    return { ok: true, msg: 'the match starts in 5 s', say: 'started the match' };
+  }
   if (cmd === 'time') {
     const h = Number(c.hour);
     if (!Number.isFinite(h) || h < 0 || h >= 24) return { ok: false, error: 'hour must be 0-24' };

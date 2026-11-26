@@ -114,11 +114,12 @@
     <div class="panel reg">
       <div id="sheetName"></div>
       <div id="matchLine" hidden><span class="what"></span><button id="copyCode" class="ghost" hidden>Copy code</button></div>
-      <header><h2>DEPLOY</h2><span id="teamTag"></span></header>
+      <header><h2 id="deployTitle">DEPLOY</h2><span id="teamTag"></span></header>
       <div class="dacts"><button id="teamSwitch" class="ghost" data-pad="3">Switch team</button><button id="deployMenu" class="ghost" aria-label="Menu and settings" data-pad="9">Menu</button><button id="spectateBtn" class="ghost" aria-label="Watch the battle">Spectate</button></div>
       <button id="requestRevive" class="ghost" data-pad="2" hidden>Request revive</button>
-      <div class="sect" data-pad="12,13">Spawn point</div>
+      <div class="sect spawnSect" data-pad="12,13">Spawn point</div>
       <div id="spawnList" role="listbox"></div>
+      <div id="waitBox" hidden><div class="sect">Players <span class="count"></span></div><div class="teams"></div></div>
       <div class="sect" data-pad="4,5">Class</div>
       <div id="classPick">
         <button data-cls="0">RIFLEMAN</button>

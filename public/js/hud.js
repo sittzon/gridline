@@ -756,7 +756,7 @@ export class Hud {
     }
     ctx.setLineDash([]);
     const t = Math.max(0, g.respawn);
-    this.set('dinfo', this.el.deployInfo, g.deployRequested ? (t > 0.05 ? `Deploying in ${t.toFixed(1)} s` : 'Deploying…') : t > 0 ? `Ready in ${t.toFixed(1)} s` : 'Ready');
+    this.set('dinfo', this.el.deployInfo, g.waitInfo !== undefined ? g.waitInfo : g.deployRequested ? (t > 0.05 ? `Deploying in ${t.toFixed(1)} s` : 'Deploying…') : t > 0 ? `Ready in ${t.toFixed(1)} s` : 'Ready');
     this.set('dteam', this.el.teamTag, `${TEAM_NAMES[g.team]}`);
     this.el.teamTag.style.color = TEAM_CSS[g.team];
   }

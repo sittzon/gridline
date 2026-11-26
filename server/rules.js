@@ -73,7 +73,7 @@ export const rulesBots = (r) => (r.bots === 'none' ? 0 : r.bots === 'fill' ? r.m
 export function gameOptions(r, base) {
   return {
     level: r.levels[0], levels: r.levels, mapRotation: r.levels.length > 1,
-    roundsToWin: r.roundsToWin,
+    roundsToWin: r.roundsToWin, waitForStart: true,   // (a match lobby first: the commander starts it)
     maxPlayers: r.maxPlayers, bots: rulesBots(r), botFill: false, botsFixed: typeof r.bots === 'number',
     botDifficulty: r.botDifficulty / 100,
     dayMinutes: base.dayMinutes, startHour: r.hour ?? base.startHour, weather: r.weather ?? 'dynamic',
