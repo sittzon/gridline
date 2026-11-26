@@ -35,10 +35,10 @@ export class Input extends InputDevices {
     let ta = null; try { ta = localStorage.getItem('gl.toggleAim'); } catch { /* no storage */ }
     this.toggleAim = ta === null ? true : ta === '1';
     this.adsLatch = false;
-    // run mode: hold or toggle (off by default: Shift and L3 are held); the latch is dropped by stopping, aiming,
-    // firing, crouching, going prone or getting in a vehicle, so the next press of W walks
-    let tr = null; try { tr = localStorage.getItem('gl.toggleRun'); } catch { /* no storage */ }
-    this.toggleRun = tr === '1';
+    // run mode: hold or toggle (toggle by default, new key: the old gl.toggleRun defaulted to hold); the latch is
+    // dropped by stopping, aiming, firing, crouching, going prone or getting in a vehicle, so the next press of W walks
+    let tr = null; try { tr = localStorage.getItem('gl.runToggle'); } catch { /* no storage */ }
+    this.toggleRun = tr === null ? true : tr === '1';
     this.runLatch = false;
     this.coarse = matchMedia('(pointer: coarse)').matches;
     if (this.isTouch) this.setupTouch(touchRoot);

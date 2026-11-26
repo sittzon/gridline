@@ -360,7 +360,7 @@ const SAVE = {
   resMode: () => localStorage.setItem('gl.auto.res', settings.resMode), prefer: () => localStorage.setItem('gl.auto.prefer', settings.prefer), fov: () => localStorage.setItem('bf.fov', settings.fov),
   vol: () => localStorage.setItem('bf.vol', settings.volume), sens: () => localStorage.setItem('bf.sens', input.sens),
   invert: () => localStorage.setItem('bf.invert', input.invertY ? '1' : '0'), toggleAim: () => localStorage.setItem('gl.toggleAim', input.toggleAim ? '1' : '0'),
-  toggleRun: () => localStorage.setItem('gl.toggleRun', input.toggleRun ? '1' : '0'), grain: () => localStorage.setItem('gl.grain', settings.grain ? '1' : '0'),
+  toggleRun: () => localStorage.setItem('gl.runToggle', input.toggleRun ? '1' : '0'), grain: () => localStorage.setItem('gl.grain', settings.grain ? '1' : '0'),
 };
 // changed: the control the player just changed (null: read them all, save nothing)
 function applySettings(changed = null) {
