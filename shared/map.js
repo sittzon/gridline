@@ -632,10 +632,11 @@ export function generateMap(source = 1337) {
 
   const bridges = [];   // filled while the roads are laid out
   const viaducts = [];   // [ax, az, bx, bz]: gaps a road was routed straight across, to be bridged (bridgeShortcut)
-  const onViaduct = (x, z, m = 0) => viaducts.some(([ax, az, bx, bz]) => {
+  const isOn = ([ax, az, bx, bz], [x, z], m = 0) => {
     const dx = bx - ax, dz = bz - az, L2 = dx * dx + dz * dz, t = ((x - ax) * dx + (z - az) * dz) / L2;
     return t > 0.02 && t < 0.98 && Math.hypot(x - ax - dx * t, z - az - dz * t) < BRIDGE_HALF + m;
-  });
+  };
+  const onViaduct = (x, z, m = 0) => viaducts.some((v) => isOn(v, [x, z], m));
   // ---------- Dirt roads ----------
   // Curved tracks linking the HQs and flags (drawn by the terrain shader); buildings, trees and props keep off them.
   const prng = mulberry32((seed ^ 0x2f6e2b1) >>> 0);   // stream for roads, props & dressing
@@ -690,7 +691,7 @@ export function generateMap(source = 1337) {
       const [r, i] = best;
       if (i <= 4) return { name: r.from, pt: r.pts[0] };
       if (i >= r.pts.length - 5) return { name: r.to, pt: r.pts[r.pts.length - 1] };
-      const name = `~J${++junctionN}`, rest = { from: name, to: r.to, pts: r.pts.slice(i), infantry: false };
+      const name = `~J${++junctionN}`, rest = { from: name, to: r.to, pts: r.pts.slice(i), infantry: false, fixed: r.fixed };
       r.pts = r.pts.slice(0, i + 1); r.to = name;
       planned.push(rest);
       return { name, pt: r.pts[i] };
@@ -737,6 +738,108 @@ export function generateMap(source = 1337) {
       }
       return path;
     }
+    // The router crosses water where its whole path is cheapest, which can be at a slant, and the bridge follows the
+    // road's own heading there: a long diagonal deck down the river. So each water crossing of a routed road is turned
+    // toward the short way across - the narrowest chord through the same point in the water, out to where the bank
+    // stops climbing (the bridge's own run-out) - and on each bank the road is eased back into its old line by a curve
+    // on the corner where the two headings meet: the nearest join on the old road whose curve keeps a radius of
+    // SQ_RADIUS or more (gentler than the router's own tight bends), stays on dry ground without dipping into a hollow,
+    // keeps off the levelled sites and moves no point more than SQ_MOVE from where the road ran. A turn is taken only
+    // where it shortens the wet length, and the turn nearest square that fits wins, a little against turning far.
+    // A bridge shortcut across that water (bridgeShortcut) turns with it.
+    const SQ_RADIUS = 10, SQ_MOVE = 22 * MS, SQ_REACH = 60 * MS;
+    function squareCrossings(r, all) {
+      for (let w0 = 1; w0 < r.pts.length - 1; w0++) {
+        const pts = r.pts, n = pts.length, wet = (k) => heightAt(pts[k][0], pts[k][1]) < 0.5;
+        if (!wet(w0)) continue;
+        let w1 = w0;
+        while (w1 + 1 < n && wet(w1 + 1)) w1++;
+        const done = w1 < n - 2 ? tryTurn(r, all, w0, w1) : 0;
+        w0 = done > 0 ? done : w1 + 1;   // (past the new crossing)
+      }
+    }
+    const bendOk = (line) => {   // no tighter than SQ_RADIUS, measured over a few points (their spacing varies)
+      for (let k = 2; k < line.length - 2; k++) {
+        const p = line[k - 2], q = line[k], s2 = line[k + 2];
+        let dh = Math.abs(Math.atan2(s2[1] - q[1], s2[0] - q[0]) - Math.atan2(q[1] - p[1], q[0] - p[0]));
+        if (dh > Math.PI) dh = 2 * Math.PI - dh;
+        if (dh * SQ_RADIUS * 2 > Math.hypot(q[0] - p[0], q[1] - p[1]) + Math.hypot(s2[0] - q[0], s2[1] - q[1])) return false;
+      }
+      return true;
+    };
+    const easeCurve = (A, ta, B, tb) => {   // from A heading ta to B heading tb, points every ~2 m, the ends left out
+      const D = Math.hypot(B[0] - A[0], B[1] - A[1]), m = Math.max(2, Math.ceil(D / 2)), out = [];
+      const den = ta[0] * tb[1] - ta[1] * tb[0], ex = B[0] - A[0], ez = B[1] - A[1];
+      const sA = Math.abs(den) > 0.05 ? (ex * tb[1] - ez * tb[0]) / den : -1, sB = Math.abs(den) > 0.05 ? (ta[0] * ez - ta[1] * ex) / den : -1;
+      if (sA > 0 && sB > 0) {   // the headings meet ahead of both ends: a curve on that corner (quadratic Bezier)
+        const C = [A[0] + ta[0] * sA, A[1] + ta[1] * sA];
+        for (let k = 1; k < m; k++) { const t = k / m, u = 1 - t; out.push([u * u * A[0] + 2 * u * t * C[0] + t * t * B[0], u * u * A[1] + 2 * u * t * C[1] + t * t * B[1]]); }
+      } else {   // (an S: Hermite)
+        for (let k = 1; k < m; k++) {
+          const t = k / m, t2 = t * t, t3 = t2 * t, h00 = 2 * t3 - 3 * t2 + 1, h10 = t3 - 2 * t2 + t, h01 = -2 * t3 + 3 * t2, h11 = t3 - t2;
+          out.push([h00 * A[0] + h10 * D * ta[0] + h01 * B[0] + h11 * D * tb[0], h00 * A[1] + h10 * D * ta[1] + h01 * B[1] + h11 * D * tb[1]]);
+        }
+      }
+      return out;
+    };
+    function tryTurn(r, all, w0, w1) {
+      const pts = r.pts, n = pts.length, M = pts[(w0 + w1) >> 1];
+      const chord = (a) => {   // the wet chord through M at heading a: [width, centre x, z]
+        const ux = Math.cos(a), uz = Math.sin(a), ext = [0, 0];
+        for (let sd = 0; sd < 2; sd++) { let d = 0; const sg = sd ? 1 : -1; while (d < 220 && heightAt(M[0] + ux * d * sg, M[1] + uz * d * sg) < 0.5) d += 0.5; ext[sd] = d; }
+        const c = (ext[1] - ext[0]) / 2;
+        return [ext[0] + ext[1], M[0] + ux * c, M[1] + uz * c];
+      };
+      const a0 = Math.atan2(pts[w1 + 1][1] - pts[w0 - 1][1], pts[w1 + 1][0] - pts[w0 - 1][0]), [wOld] = chord(a0);
+      const tan = (k) => { const p = pts[k - 1], q = pts[k + 1], l = Math.hypot(q[0] - p[0], q[1] - p[1]); return [(q[0] - p[0]) / l, (q[1] - p[1]) / l]; };
+      const cands = [];
+      for (let k = -24; k <= 24; k++) {   // within 72 degrees of the road's own heading, 3 degrees apart
+        if (k === 0) continue;
+        const a = a0 + k * Math.PI / 60, [w, cx, cz] = chord(a);
+        if (wOld - w >= Math.max(1.5, wOld * 0.06)) cands.push({ a, w, cx, cz, score: w + Math.abs(k) * 0.12 });   // (else not worth a bend)
+      }
+      cands.sort((p, q) => p.score - q.score || p.a - q.a);
+      for (const c of cands) {
+        const u = [Math.cos(c.a), Math.sin(c.a)];
+        const end = (sg) => {   // across the water, on up the bank while it still climbs, and 4 m more
+          const h = (t) => heightAt(c.cx + u[0] * t * sg, c.cz + u[1] * t * sg);
+          let d = c.w / 2;
+          while (d < c.w / 2 + 40 && (h(d) < 1.0 || h(d + 2) > h(d) + 0.3)) d += 2;
+          return [c.cx + u[0] * (d + 4) * sg, c.cz + u[1] * (d + 4) * sg];
+        };
+        const P0 = end(-1), P1 = end(1), S = Math.hypot(P1[0] - P0[0], P1[1] - P0[1]), ms = Math.max(2, Math.ceil(S / 2)), straight = [];
+        for (let k = 0; k <= ms; k++) straight.push([P0[0] + (P1[0] - P0[0]) * k / ms, P0[1] + (P1[1] - P0[1]) * k / ms]);
+        if (straight.some(([x, z]) => Math.abs(x) > PLAY_BOUND - 20 || Math.abs(z) > PLAY_BOUND - 20)) continue;
+        // never near another road's crossing
+        if (all.some((o) => o !== r && !o.infantry && o.pts.some((q) => heightAt(q[0], q[1]) < 0.5 && straight.some((p) => Math.hypot(p[0] - q[0], p[1] - q[1]) < 14)))) continue;
+        // each bank: the nearest join back onto the old road that gives a fair curve
+        const bank = (sg) => {
+          const P = sg < 0 ? P0 : P1, from = sg < 0 ? w0 : w1, out = [P[0] - u[0] * sg * 2, P[1] - u[1] * sg * 2], out2 = [P[0] - u[0] * sg * 4, P[1] - u[1] * sg * 4];   // (on along the bridge)
+          for (let k = from + sg; k > 1 && k < n - 2; k += sg) {
+            const D = Math.hypot(pts[k][0] - P[0], pts[k][1] - P[1]);
+            if (D > SQ_REACH) break;
+            if (D < 8) continue;
+            const t = tan(k), curve = sg < 0 ? easeCurve(pts[k], t, P, u) : easeCurve(P, u, pts[k], t);
+            const back = (d) => [pts[k][0] + t[0] * d, pts[k][1] + t[1] * d];   // (the old road's own heading at the join: its bends are its own)
+            const line = sg < 0 ? [back(-4), back(-2), pts[k], ...curve, P, out, out2] : [out2, out, P, ...curve, pts[k], back(2), back(4)];
+            if (!bendOk(line)) continue;
+            const old = sg < 0 ? pts.slice(k, w1 + 1) : pts.slice(w0, k + 1);
+            const floor = Math.max(0.5, Math.min(heightAt(pts[k][0], pts[k][1]), heightAt(P[0], P[1])) - 2);   // dry, and no dip into a hollow
+            const near = (q, st) => Math.hypot(q[0] - st.x, q[1] - st.z) < st.outer + 4;
+            if (curve.every((q) => heightAt(q[0], q[1]) >= floor && Math.abs(q[0]) < PLAY_BOUND - 20 && Math.abs(q[1]) < PLAY_BOUND - 20 &&
+              old.some((o) => (o[0] - q[0]) * (o[0] - q[0]) + (o[1] - q[1]) * (o[1] - q[1]) < SQ_MOVE * SQ_MOVE) &&
+              !sites.some((st) => near(q, st) && !old.some((o) => near(o, st))))) return { k, curve };
+          }
+          return null;
+        };
+        const A = bank(-1), B = A && bank(1);
+        if (!B) continue;
+        for (const v of viaducts) if (pts.slice(A.k, B.k + 1).some((q) => isOn(v, q))) { v[0] = P0[0]; v[1] = P0[1]; v[2] = P1[0]; v[3] = P1[1]; }
+        r.pts = [...pts.slice(0, A.k + 1), ...A.curve, ...straight, ...B.curve, ...pts.slice(B.k)];
+        return A.k + 1 + A.curve.length + straight.length;
+      }
+      return 0;
+    }
     for (const { from: a, to: b, via, infantry } of roadPlan) {
       const p = P[a], q = P[b], L = Math.hypot(q.x - p.x, q.z - p.z), nx = -(q.z - p.z) / L, nz = (q.x - p.x) / L;
       if (!via && !infantry) {   // follows the lie of the land, and joins the roads already there
@@ -767,9 +870,10 @@ export function generateMap(source = 1337) {
       else for (const t of [0.33, 0.66]) { const o = (prng() - 0.5) * L * 0.28; ctrl.push([p.x + (q.x - p.x) * t + nx * o, p.z + (q.z - p.z) * t + nz * o]); }
       ctrl.push([q.x, q.z]);
       const pts = spline(ctrl);
-      planned.push({ from: a, to: b, pts, infantry });
+      planned.push({ from: a, to: b, pts, infantry, fixed: !!via });   // (a level's own via points: placed by hand, kept)
       if (!infantry) markNet(pts);
     }
+    for (const r of planned) if (!r.infantry && !r.fixed) squareCrossings(r, planned);
     gradeRoads(planned, layout.roadGrade ?? 0.13);   // what routing couldn't avoid is cut and filled to the grade
     for (const { from: a, to: b, pts, infantry } of planned) {
       const firstBridge = bridges.length;
@@ -813,11 +917,16 @@ export function generateMap(source = 1337) {
       for (const c of cands) {
         if (added >= 3 || tries >= 8) break;   // (each try is two route searches)
         if (taken.some((tz) => Math.abs(tz - c.z) < 55)) continue;
+        const pts = [];
+        for (let x = c.rx - 38; x <= c.rx + 38 + 1e-6; x += 1) pts.push([x, c.z]);
+        // the deck's ends where the bridge would run out to: much the same height (a crag on one lip would perch it on top)
+        const w = pts.findIndex(([x, z]) => heightAt(x, z) < 0.5);
+        if (w < 0) continue;
+        const [r0, r1] = bridgeRun(pts, w, 0);
+        if (Math.abs(heightAt(pts[r0][0], pts[r0][1]) - heightAt(pts[r1][0], pts[r1][1])) > 7) continue;
         tries++;
         const e0 = joinFrom(c.rx - 38, c.z), ends = [e0, e0 && joinFrom(c.rx + 38, c.z)];
         if (!ends[0] || !ends[1]) continue;
-        const pts = [];
-        for (let x = c.rx - 38; x <= c.rx + 38 + 1e-6; x += 1) pts.push([x, c.z]);
         const firstBridge = bridges.length, spans = buildBridges(pts);
         if (bridges.length === firstBridge) continue;
         roads.push({ from: 'gorge', to: 'gorge', pts, spans, infantry: false, track: true, bridges: bridges.slice(firstBridge) });
@@ -856,8 +965,12 @@ export function generateMap(source = 1337) {
     }
     // (the archipelago: water counts as level for the grade - a bridge carries the road over it - so the drop off a
     // shelf to the sea floor isn't a cliff to route round; water's own cost still sends it the short way across)
-    const Hs = IS ? (x, z) => Math.max(0.3, heightAt(x, z)) : heightAt;
-    const hAt = new Float64Array(W * W).fill(NaN), H = (i, j) => { const o = j * W + i; if (hAt[o] !== hAt[o]) hAt[o] = Hs(wx(i), wx(j)); return hAt[o]; };
+    // Where rivers run, ground below 1 m counts as level too: that much of a river bank is the bridge's (its run-out
+    // goes on to 1 m), so the steep carved bank doesn't push the road to slant down it - a crossing goes straight
+    // over. (Not the desert's wadi: dry, never bridged, driven through.)
+    const FLOOR = IS ? 0.3 : DRY ? -Infinity : 1.0, WET = IS || DRY ? 0.5 : 1.0;
+    const rAt = new Float64Array(W * W).fill(NaN), R0 = (i, j) => { const o = j * W + i; if (rAt[o] !== rAt[o]) rAt[o] = heightAt(wx(i), wx(j)); return rAt[o]; };
+    const H = (i, j) => Math.max(FLOOR, R0(i, j));
     const tollAt = new Float64Array(W * W).fill(-1);
     const toll = (i, j) => { const o = j * W + i; if (tollAt[o] < 0) tollAt[o] = 0.85 + 0.3 * fbm(wx(i) * 0.018 + 5.3, wx(j) * 0.018 - 2.1, seed + 77, 2); return tollAt[o]; };
     const NS = W * W * (D + 1), g = new Float64Array(NS).fill(Infinity), from = new Int32Array(NS).fill(-1), done = new Uint8Array(NS);
@@ -896,10 +1009,10 @@ export function generateMap(source = 1337) {
         for (let e = 0; e < D; e++) {
           const ni = i + DIRS[e][0], nj = j + DIRS[e][1];
           if (ni < lo || nj < lo || ni > lim || nj > lim) { edge[o * D + e] = Infinity; continue; }
-          const h1 = H(ni, nj), hm = Hs((wx(i) + wx(ni)) / 2, (wx(j) + wx(nj)) / 2), len = DLEN[e];
+          const r1 = R0(ni, nj), rm = heightAt((wx(i) + wx(ni)) / 2, (wx(j) + wx(nj)) / 2), h1 = Math.max(FLOOR, r1), hm = Math.max(FLOOR, rm), len = DLEN[e];
           const gr = Math.max(Math.abs(hm - h0), Math.abs(h1 - hm)) / (len / 2);
           edge[o * D + e] = len * (1 + soft * (30 * gr * gr + (gr > 0.12 ? 60 * (gr - 0.12) : 0))) * toll(ni, nj);
-          edgeWet[o * D + e] = h1 < 0.5 || hm < 0.5 ? (IS ? 2 : 1) : 0;
+          edgeWet[o * D + e] = r1 < WET || rm < WET ? (IS ? 2 : 1) : 0;   // (and costs as water: a road doesn't run along a bank the bridge would span)
           edgeNet[o * D + e] = net[nj * W + ni] && net[o] ? 1 : 0;   // along a road already there: join it rather than run beside it
         }
       }
@@ -974,19 +1087,23 @@ export function generateMap(source = 1337) {
   // Where a road dips into the river it is straightened into a timber bridge: deck sections (destructible blocks
   // sliced along the bridge's main axis so neighbours share faces and can hold each other up) on piers standing on
   // the riverbed. Vehicles drive on the decks (groundAt); knock out piers or sections and the spans drop.
+  // A bridge's ends, from the first wet point i of a road: on over the water, then out to the rim on each side,
+  // going on while the ground still climbs, so a river in a ravine is spanned top to top and the road never dips
+  // down to the water.
+  function bridgeRun(pts, i, prevEnd, wet = (q) => heightAt(q[0], q[1]) < 0.5) {
+    let i0 = i, i1 = i;
+    while (i1 + 1 < pts.length && wet(pts[i1 + 1])) i1++;
+    const hAt = (k) => heightAt(pts[k][0], pts[k][1]);
+    while (i0 > prevEnd + 1 && i - i0 < 30 && (hAt(i0) < 1.0 || hAt(i0 - 1) > hAt(i0) + 0.3)) i0--;   // steeper than ~15%: still the ravine wall
+    const wetEnd = i1;   // (the far bank's run-out counts from where the water ends: a long crossing doesn't use it up)
+    while (i1 + 1 < pts.length && i1 - wetEnd < 50 && (hAt(i1) < 1.0 || hAt(i1 + 1) > hAt(i1) + 0.3)) i1++;
+    return [i0, i1];
+  }
   function buildBridges(pts) {
     const wet = (q) => heightAt(q[0], q[1]) < 0.5 || onViaduct(q[0], q[1], 1), spans = [];   // (water, or a gap the route was given a bridge across)
     for (let i = 0; i < pts.length; i++) {
       if (!wet(pts[i])) continue;
-      let i0 = i, i1 = i;
-      while (i1 + 1 < pts.length && wet(pts[i1 + 1])) i1++;
-      // run out to the rim on each side: keep going while the ground still climbs, so a river in a ravine is
-      // spanned top to top and the road never dips down to the water
-      const hAt = (k) => heightAt(pts[k][0], pts[k][1]);
-      const prevEnd = spans.length ? spans[spans.length - 1][1] : 0;   // (never back over the bridge before it)
-      while (i0 > prevEnd + 1 && i - i0 < 30 && (hAt(i0) < 1.0 || hAt(i0 - 1) > hAt(i0) + 0.3)) i0--;   // steeper than ~15%: still the ravine wall
-      const wetEnd = i1;   // (the far bank's run-out counts from where the water ends: a long crossing doesn't use it up)
-      while (i1 + 1 < pts.length && i1 - wetEnd < 50 && (hAt(i1) < 1.0 || hAt(i1 + 1) > hAt(i1) + 0.3)) i1++;
+      const [i0, i1] = bridgeRun(pts, i, spans.length ? spans[spans.length - 1][1] : 0, wet);   // (never back over the bridge before it)
       i = i1;
       const A = pts[i0], B = pts[i1], dx = B[0] - A[0], dz = B[1] - A[1], L = Math.hypot(dx, dz);
       if (L < 4) continue;

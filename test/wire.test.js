@@ -12,7 +12,7 @@ import { C, S, Writer, Reader, writeInput, quantizeInput, SnapshotBaselines, ack
 import { PROTOCOL_VERSION, BTN } from '../shared/constants.js';
 import { mulberry32 } from '../fieldkit/core/math.js';
 
-const GOLDEN = 'bb7ed9314eaf8a16e773b711d73065d491cbe4f9';   // (85: a match's series in the snapshot: u8 rounds to win, u8 rounds won per team)
+const GOLDEN = '8ca3b446d78094bdc429bc00c881989beb9929d9';   // (85: a match's series in the snapshot; the map's bridges turned square to the water)
 
 class FakeWS extends EventEmitter {
   constructor(hash) { super(); this.open = true; this.bufferedAmount = 0; this.hash = hash; this.baselines = new SnapshotBaselines(); this.acks = []; this.n = 0; }

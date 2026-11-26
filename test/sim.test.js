@@ -906,11 +906,19 @@ test('a bot near the enemy mast with rockets goes for a fundament; under fire it
   const ti = g.map.towers.findIndex((t) => t.team !== bot.team), t = g.map.towers[ti];
   const feet = () => g.map.boxes.filter((b) => b.tower === ti && b.foot !== undefined && g.map.alive[b.id]).length;
   const before = feet();
-  // stand it in the open 24 m from the mast, rockets loaded, and let it think
+  // stand it in the open 24 m from the mast with a clear shot at the fundament it will pick, the nearest (it doesn't
+  // path round props: that's not what's tested here), rockets loaded, and let it think
+  const feetBoxes = g.map.boxes.filter((b) => b.tower === ti && b.foot !== undefined);
+  const sees = (x, y, z) => {
+    const mid = (b) => [(b.min[0] + b.max[0]) / 2, b.max[1] - 0.25, (b.min[2] + b.max[2]) / 2];
+    const b = feetBoxes.reduce((p, q) => (Math.hypot(mid(q)[0] - x, mid(q)[2] - z) < Math.hypot(mid(p)[0] - x, mid(p)[2] - z) ? q : p));
+    const [fx, fy, fz] = mid(b), dx = fx - x, dy = fy - y, dz = fz - z, l = Math.hypot(dx, dy, dz), hit = g.map.raycast(x, y, z, dx / l, dy / l, dz / l, l + 1, true);
+    return hit.box ? hit.box.id === b.id : hit.t >= l - 0.6;
+  };
   let placed = false;
   for (let a = 0; a < 6.28 && !placed; a += 0.4) {
     const x = t.x + Math.cos(a) * 24, z = t.z + Math.sin(a) * 24, y = g.map.heightAt(x, z);
-    if (y < 1 || g.map.queryBoxes(x - 1, y, z - 1, x + 1, y + 2, z + 1, []).length) continue;
+    if (y < 1 || g.map.queryBoxes(x - 1, y, z - 1, x + 1, y + 2, z + 1, []).length || !sees(x, y + 1.6, z)) continue;
     Object.assign(bot.s, { x, y, z, vx: 0, vy: 0, vz: 0 }); placed = true;
   }
   assert.ok(placed, 'room to stand near the mast');
@@ -1108,7 +1116,7 @@ test('three-storey houses: kept up, two flights one after the other take you to 
 test('map generation is unchanged by refactors: fingerprints of known maps', async () => {
   const { fingerprint } = await import('./fingerprint.js');
   // countryside maps as of the biome groundwork; refresh (node test/fingerprint.js) only for an intended change
-  const GOLDEN = { 1337: '5306d5cf', '42@countryside': '87956a9a', 7: '6f076e82', '99@countryside': 'ac452ba2', 2024: 'e60e4851', 'kiln-crossing': 'e77ac49d', 'east-glen': '7a9d3cdf' };   // (42 and 99 became other biomes' seeds; refreshed for bridge shortcuts and roads that cross water rather than follow it)
+  const GOLDEN = { 1337: 'd68a611b', '42@countryside': 'd493d4', 7: '2374c0a7', '99@countryside': '41ff700f', 2024: '1e7c8b73', 'kiln-crossing': 'e77ac49d', 'east-glen': '7a9d3cdf' };   // (42 and 99 became other biomes' seeds; refreshed for bridges square to the water they cross)
   for (const [k, v] of Object.entries(GOLDEN)) assert.equal(fingerprint(/^\d+$/.test(k) ? Number(k) : k), v, `map ${k}`);
 });
 

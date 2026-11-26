@@ -4245,18 +4245,22 @@ function specOrbit(fx, fy, fz, ang, [rad, up, look], lift, search) {
 function spectateCam(dt, team = null) {   // (team: in game, a dead player watches their own side only)
   const S = G.spec || (G.spec = { id: null, kind: 'p', t: 99, ang: Math.random() * 6.28, fx: 0, fy: 0, fz: 0, dir: 1, from: null, b: 0, dur: 1, hi: 0, blocked: 0 });
   S.t += dt;
-  const subject = () => S.kind === 'v' ? G.vehicles.get(S.id) : S.kind === 'f' ? (map.flags[S.id] && { ...map.flags[S.id], alive: 1, veh: -1 }) : G.remote.get(S.id);
+  // a soldier is followed in and out of vehicles: riding, the shot follows the vehicle (and pulls back to its orbit)
+  const subject = () => {
+    if (S.kind === 'f') return map.flags[S.id] && { ...map.flags[S.id], alive: 1, veh: -1 };
+    const r = G.remote.get(S.id), v = r && r.alive && r.veh >= 0 ? G.vehicles.get(r.veh) : null;
+    return v ? { x: v.x, y: v.y, z: v.z, alive: 1, veh: r.veh } : r;
+  };
   let sub = S.id !== null ? subject() : null;
-  const lost = !sub || !sub.alive || (S.kind === 'p' && sub.veh >= 0);
+  const lost = !sub || !sub.alive;
   if (lost || (S.t > 11 && !S.held) || S.step) {
-    // every subject on show: soldiers on foot, crewed vehicles; with nobody in the battle, the towns
+    // every subject on show: soldiers, on foot or riding; with nobody in the battle, the towns
     const cands = [];
-    for (const r of G.remote.values()) if (r.alive && r.veh < 0 && (team == null || r.team === team)) cands.push({ id: r.id, kind: 'p', w: 1 + (r.spotted > 0.3 ? 4 : 0) + Math.random() });
-    for (const v of G.vehicles.values()) if (v.alive && v.occ && (team == null || v.team === team)) cands.push({ id: v.id, kind: 'v', w: 2.5 + Math.random() });
+    for (const r of G.remote.values()) if (r.alive && (team == null || r.team === team)) cands.push({ id: r.id, kind: 'p', w: (r.veh >= 0 ? 2.5 : 1 + (r.spotted > 0.3 ? 4 : 0)) + Math.random() });
     if (!cands.length) map.flags.forEach((f, i) => cands.push({ id: i, kind: 'f', w: Math.random() }));
     const cur = cands.findIndex((c) => c.kind === S.kind && c.id === S.id);
     if (S.step) {
-      // previous / next (the spectator's A / D): a fixed order, soldiers then vehicles by id, from the one on screen;
+      // previous / next (the spectator's A / D): a fixed order, soldiers by id, from the one on screen;
       // a subject picked by hand is held until it's lost
       cands.sort((x, y) => (x.kind > y.kind) - (x.kind < y.kind) || x.id - y.id);
       const i = cands.findIndex((c) => c.kind === S.kind && c.id === S.id), n = cands.length;
@@ -4264,7 +4268,7 @@ function spectateCam(dt, team = null) {   // (team: in game, a dead player watch
       cands.unshift(cands[k]); S.held = true;
       if (i === k) cands.length = 0;   // the only one: stay
     } else {
-      // on its own: soldiers that have been shooting rank first, then crewed vehicles, then anyone alive
+      // on its own: soldiers that have been shooting rank first, then those riding, then anyone alive
       if (cur >= 0) cands.splice(cur, 1);
       cands.sort((x, y) => y.w - x.w); S.held = false;
     }
@@ -4274,9 +4278,9 @@ function spectateCam(dt, team = null) {   // (team: in game, a dead player watch
       // glide from the shot on screen now (none on the first pick: start there)
       const was = S.id !== null && S.last ? { ...S.last } : null;
       S.id = pick.id; S.kind = pick.kind; S.dir = Math.random() < 0.5 ? -1 : 1;
-      sub = subject(); S.fx = sub.x; S.fy = sub.y; S.fz = sub.z;
+      sub = subject(); S.fx = sub.x; S.fy = sub.y; S.fz = sub.z; S.vk = S.kind === 'p' && sub.veh >= 0 ? 1 : 0;
       // the new shot's angle: clear of walls and hills where it arrives, and not far round from the way the camera faces now
-      S.ang = specOrbit(S.fx, S.fy, S.fz, was ? Math.atan2(was.fx - S.fx, was.fz - S.fz) + (Math.random() - 0.5) * 1.6 : Math.random() * 6.28, SPEC_ORBIT[S.kind], 0, true).ang;
+      S.ang = specOrbit(S.fx, S.fy, S.fz, was ? Math.atan2(was.fx - S.fx, was.fz - S.fz) + (Math.random() - 0.5) * 1.6 : Math.random() * 6.28, SPEC_ORBIT[S.vk ? 'v' : S.kind], 0, true).ang;
       S.from = was; S.b = 0;
       const d = was ? Math.hypot(S.fx - was.fx, S.fz - was.fz) : 0;
       S.dur = clamp(1.6 + d / 70, 2, 5.5);   // a longer move takes longer
@@ -4287,7 +4291,9 @@ function spectateCam(dt, team = null) {   // (team: in game, a dead player watch
   const k = 1 - Math.exp(-dt * 3);
   S.fx += (sub.x - S.fx) * k; S.fy += (sub.y - S.fy) * k; S.fz += (sub.z - S.fz) * k;
   S.ang += dt * 0.07 * S.dir;
-  let fx = S.fx, fy = S.fy, fz = S.fz, ang = S.ang, orbit = SPEC_ORBIT[S.kind], lift = 0, gliding = false;
+  S.vk = (S.vk || 0) + ((S.kind === 'p' && sub.veh >= 0 ? 1 : 0) - (S.vk || 0)) * (1 - Math.exp(-dt * 1.5));   // riding: ease out to a vehicle's orbit
+  const base = S.kind === 'p' && S.vk > 0.001 ? SPEC_ORBIT.p.map((v, i) => lerp(v, SPEC_ORBIT.v[i], S.vk)) : SPEC_ORBIT[S.kind];
+  let fx = S.fx, fy = S.fy, fz = S.fz, ang = S.ang, orbit = base, lift = 0, gliding = false;
   if (S.from) {
     S.b += dt / S.dur;
     if (S.b >= 1) S.from = null;
@@ -4474,8 +4480,8 @@ function watchBar() {
   const el = $('#watchBar'), on = G.watching && !G.alive && G.inGame;
   if (el.hidden === on) el.hidden = !on;
   if (!on) return;
-  const S = G.spec, v = S && S.kind === 'v' ? G.vehicles.get(S.id) : null;
-  const who = !S ? '' : S.kind === 'p' ? (G.roster.get(S.id)?.name || 'SOLDIER') : v ? VDEF[v.type].name : map.flags[S.id]?.name || '';
+  const S = G.spec;
+  const who = !S ? '' : S.kind === 'p' ? (G.roster.get(S.id)?.name || 'SOLDIER') : map.flags[S.id]?.name || '';
   if (G.watchWho !== who) { G.watchWho = who; el.querySelector('.who').textContent = who.toUpperCase(); }
   // prev / next: A and D on a keyboard, the D-pad on a controller (its own glyphs), just the arrows on a touch screen
   const pad = input.device === 'pad', touch = input.coarse && !pad;
