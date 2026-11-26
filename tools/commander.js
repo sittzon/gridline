@@ -5,7 +5,7 @@
 // few times a second, rewriting only the terminal lines that changed.
 //
 //   node tools/commander.js [--host localhost:8080] [--fps 4] [--match <id | code>]      (or: npm run commander)
-//   keys: t time · w weather · k kick · m map · r reset · [ ] previous / next match · : any command · n names · f trees · q quit
+//   keys: t time · w weather · k kick · m map · r reset · ↑ ↓ previous / next match · : any command · n names · f trees · v map view on/off · q quit
 //   commands (sent to the server's loopback-only /api/admin, with the secret from .admin-token or ADMIN_TOKEN):
 //     time <06:30 | 21.5 | dawn | noon | dusk | night>   clock eases forward to it over 30 s
 //     weather <clear | overcast | rain | storm | dynamic>  blends in over ~30 s
@@ -15,7 +15,7 @@
 //     matches · end · create [private] [maps a,b,c] [bots none|fill|N]   the server's matches (server/lobby.js): list
 //                                                          them, end the one watched (asks y/n), make one
 //     commander <name | #id>                               make a player the match commander (a player-made match)
-//   Every command goes to the match watched (--match, or [ ]; the first house match by default).
+//   Every command goes to the match watched (--match, or ↑ ↓; the first house match by default).
 import { liveMap, WATER_LEVEL, ROAD_HALF } from '../shared/map.js';
 import { decodeMap } from '../shared/mapfile.js';
 import { toWorldX, toWorldZ } from '../shared/frames.js';
@@ -42,7 +42,7 @@ const st = {
   conn: 'connecting', map: null, bg: null, bgKey: '',
   players: new Map(), vehicles: [], projs: [], flags: [], tickets: [0, 0], phase: 0, winner: -1, phaseTimer: 0,
   env: { time: 0, windSpeed: 0, rain: 0, cloud: 0 }, roster: new Map(), stats: null, snaps: 0, snapRate: 0, bytes: 0, kbs: 0,
-  names: true, trees: true, lastSnapAt: 0,
+  names: true, trees: true, showMap: true, lastSnapAt: 0,
   matchId: MATCH_ARG && /^\d+$/.test(MATCH_ARG) ? Number(MATCH_ARG) : null, matchCode: MATCH_ARG && !/^\d+$/.test(MATCH_ARG) ? MATCH_ARG.toUpperCase() : null, match: null,
   cmd: null, msg: null, confirm: null,   // confirm: { text, body } waiting for y/n   // command line being typed; last result { text, ok, until }
 };
@@ -248,6 +248,10 @@ function frame() {
     lines.push(fg(YELLOW) + ' GRIDLINE COMMANDER ' + fg(DIM) + `· ${HOST} · ${st.conn}` + '\x1b[0m');
     return paint(lines, rows);
   }
+  if (!st.showMap) {   // map view off: the sidebar alone, wider
+    for (const l of sidebar(Math.max(side, Math.min(cols - 2, 72)), rows - 2)) lines.push(' ' + l);
+    return footer(lines, cols, rows);
+  }
   const key = `${st.map.level}:${N}:${st.trees}`;
   if (st.bgKey !== key) { st.bg = buildBackground(N); st.bgKey = key; }
   // overlay glyphs on the cell grid: [ch, colour, bold]
@@ -290,12 +294,15 @@ function frame() {
     lines.push(s + '\x1b[0m  ' + (sideLines[j] || ''));
   }
   for (let j = mapRows; j < sideLines.length && j < rows - 2; j++) lines.push(' '.repeat(N + 2) + sideLines[j]);
+  footer(lines, cols, rows);
+}
+function footer(lines, cols, rows) {
   if (st.msg && Date.now() < st.msg.until) lines.push(fg(st.msg.ok ? [140, 200, 120] : RED) + pad(' ' + st.msg.text, cols) + '\x1b[0m');
   if (st.confirm) lines.push(fg(YELLOW) + '\x1b[1m ' + st.confirm.text + '\x1b[22m' + '\x1b[0m');
   else if (st.cmd !== null) lines.push(fg(YELLOW) + ' › ' + fg(TEXT) + st.cmd + '\x1b[7m \x1b[27m' + fg(DIM) + '   ' + cmdHint(st.cmd) + '\x1b[0m');
   else {   // keys first (they matter most), then the legend if there's room
-    const keys = [['t', 'time'], ['w', 'weather'], ['b', 'bots'], ['k', 'kick'], ['m', 'map'], ['r', 'reset'], ['[ ]', 'match'], [':', 'cmd'], ['n', 'names'], ['f', 'trees'], ['q', 'quit']];
-    const plain = ' ' + keys.map(([a, b]) => `${a} ${b}`).join('  '), legend = '   ● soldier ✦ firing T J H vehicles × wreck';
+    const keys = [['t', 'time'], ['w', 'weather'], ['b', 'bots'], ['k', 'kick'], ['m', 'map'], ['r', 'reset'], ['↑ ↓', 'match'], [':', 'cmd'], ['n', 'names'], ['f', 'trees'], ['v', 'map view'], ['q', 'quit']];
+    const plain = ' ' + keys.map(([a, b]) => `${a} ${b}`).join('  '), legend = !st.showMap ? '' : '   ● soldier ✦ firing T J H vehicles × wreck';
     lines.push(' ' + keys.map(([a, b]) => fg(YELLOW) + a + fg(DIM) + ' ' + b).join('  ') + fg(DIM) + (plain.length + legend.length <= cols ? legend : '') + '\x1b[0m');
   }
   paint(lines, rows);
@@ -311,7 +318,7 @@ function sidebar(w, maxRows) {
   if (here && !here.house) add(fg(DIM) + 'commander ' + (here.commander ? fg(YELLOW) + here.commander + ' [CMD]' : fg(RED) + 'none (offering)'));
   if (ms.length > 1) {
     for (const m of ms.slice(0, 6)) add((m.id === st.match?.id ? fg(YELLOW) + '▸' : fg(DIM) + ' ') + fg(TEXT) + `#${String(m.id).padEnd(3)}` + fg(DIM) + `${m.name.slice(0, 16).padEnd(17)}${m.humans}+${m.bots}/${m.maxPlayers} ${levelLabel(m.level).slice(0, 12)}${m.public ? '' : ' ' + m.code}`);
-    if (ms.length > 6) add(fg(DIM) + `+${ms.length - 6} more · [ ] to switch`);
+    if (ms.length > 6) add(fg(DIM) + `+${ms.length - 6} more · ↑ ↓ to switch`);
   }
   add();
   hdr('BATTLE');
@@ -516,14 +523,15 @@ if (process.stdin.isTTY) {
     if (c === 'q') process.exit(0);
     if (c === 'n') st.names = !st.names;
     if (c === 'f') st.trees = !st.trees;
+    if (c === 'v') { st.showMap = !st.showMap; prevLines = []; out.write('\x1b[2J'); }
     if (c === 't') st.cmd = 'time ';
     if (c === 'w') st.cmd = 'weather ';
     if (c === 'k') st.cmd = 'kick ';
     if (c === 'b') st.cmd = 'bots ';
     if (c === 'm') st.cmd = 'map ';
     if (c === 'r') runCommand('reset');
-    if (c === '[') switchMatch(-1);
-    if (c === ']') switchMatch(1);
+    if (c === '\x1b[A' || c === '\x1bOA') switchMatch(-1);   // up arrow (normal or application cursor mode)
+    if (c === '\x1b[B' || c === '\x1bOB') switchMatch(1);    // down arrow
     if (c === ':' || c === '\r') st.cmd = '';
     frame();
   });
