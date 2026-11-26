@@ -1404,7 +1404,9 @@ export class Renderer {
   // copied in from its look; a group's new items take its old slots, the rest flattened. If an item extends beyond
   // its slot's culling sphere, refit that cell in place for both the camera and shadow culls. A new map, changed
   // looks, or geometry that needs more slots still requires a full rebuild.
-  patchStatic(visible, ids, srcs) {
+  // `moved`: boxes moved bodily (map.moveBox: a shoved container): their look worked out again into the same slot, the
+  // cell's sphere refitted if it now reaches past it.
+  patchStatic(visible, ids, srcs, moved = []) {
     const map = this.map, S = BOX_STRIDE, L = this.boxLooks, sl = this.slots, sorted = this.staticSorted, cells = this.staticChunks;
     const fail = (why) => { this.patchFail = why; return false; };   // (why it couldn't: main.js counts them for telemetry)
     if (!L || !sl || !sorted || sl.L !== L || sl.map !== map || L.map !== map) return fail('no slots');
@@ -1445,6 +1447,19 @@ export class Renderer {
     for (const { g, items } of srcs) {
       const slots = sl.src[g];
       for (let j = 0; j < slots.length; j++) { if (j < items.length) sorted.set(items[j], slots[j] * S); else hide(sorted, slots[j]); }
+    }
+    for (const id of moved) {
+      const was = L.kind[id], b = map.boxes[id];
+      if (was === 255) { if (visible[id]) return fail('unseen box moved'); continue; }
+      const k = L.kind[id] = this.boxLook(b, L);
+      if (k !== was) return fail('moved box changed look');
+      if (sl.propRef[id]) this.propsPatched = true;
+      if (k !== 1) { if (k === 0) continue; return fail('moved sandbags or glass'); }
+      const s = sl.box[id];
+      if (s < 0) { if (visible[id]) return fail('moved box without slot'); continue; }
+      const inst = L.inst.subarray(id * S, id * S + S), cell = cells[sl.cellOf[s]];
+      if (visible[id]) sorted.set(inst, s * S);
+      if (cell.refitted || !cellContainsInstance(cell, inst)) refit.add(cell);
     }
     for (const cell of refit) {
       refitCellBounds(cell, sorted, S);

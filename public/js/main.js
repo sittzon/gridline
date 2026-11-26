@@ -58,7 +58,7 @@ const G = {
   flags: [], tickets: [START_TICKETS, START_TICKETS], phase: 0, winner: -1, phaseTimer: 0, roundsToWin: 0, series: [0, 0], matchWon: 0,
   env: { time: 15.5, windDir: 0.6, windSpeed: 4, rain: 0, cloud: 0.3, wet: 0 },
   roster: new Map(), remote: new Map(), vehicles: new Map(), events: new EventTimeline({ lead: SNAPSHOT_EVERY, max: 400 }), projs: [],   // events: world events waiting for the interpolated timeline
-  visAlive: null, staticDirty: true, lampsOn: false, lampsBroken: new Set(),   // (lamps shot out: indices into map.lamps)
+  visAlive: null, staticDirty: true, movedBoxes: new Set(), lampsOn: false, lampsBroken: new Set(),   // (lamps shot out: indices into map.lamps; movedBoxes: shoved containers, for the next static patch)
   shake: 0, flash: 0, damageFx: 0, aberr: 0, lightning: 0, flickers: [],
   recoil: 0, recoilV: 0, swayX: 0, swayY: 0, bob: 0, bobAmt: 0, adsT: 0, crouchT: 0, lastStepDist: 0,
   time: 0, deathCam: 0, spawnT: 99, killer: -1, streak: 0, lastKillT: -99, multi: 0, revived: false, suppress: 0, shocks: [], heat: [], inGame: false, scoreHeld: false, frame: 0, menuOpen: false,
@@ -395,6 +395,7 @@ const visEnv = () => (G.envOverride ? { ...G.env, ...G.envOverride } : G.env);
 // The road texture (roadtex.js) is painted in a worker as soon as a map file arrives, while the shaders compile, so
 // the renderer finds it done (or under way: Renderer.roadJob) instead of painting it on the main thread
 const roadJobs = new Map();   // map hash -> a promise of { S, v }
+const TITLE_WARM_MAX = 1500;   // ms the title holds at most after that, warming the programs before its first frame
 const TITLE_HOLD_MAX = 6000;   // ms the title holds its frames for the shaders and roads at most (frame(): cold loads took up to ~6 s)
 let roadWorker;
 function startRoadJob(hash, bytes) {
@@ -1345,7 +1346,7 @@ function shoveProp(id, x0, y0, z0) {
   const b = map.boxes[id], p = b.propObj;
   const from = p ? [p.x, p.y, p.z] : null;   // where it's drawn now (mid-slide, if it was already moving)
   map.moveBox(id, x0, y0, z0);
-  G.staticFull = 'shoved';   // (a box moved: the static instances are rebuilt in full, not patched)
+  G.movedBoxes.add(id); G.staticDirty = true;   // (patched in place: renderer.patchStatic's `moved`; a full rebuild cost 6-25 ms)
   if (!p) return;
   const to = [p.x, p.y, p.z], dist = Math.hypot(to[0] - from[0], to[2] - from[2]);
   const prev = shoved.findIndex((sv) => sv.p === p); if (prev >= 0) shoved.splice(prev, 1);
@@ -1364,7 +1365,7 @@ function updateShoved(dt) {
     p.y = sv.from[1] + (sv.to[1] - sv.from[1]) * e + Math.sin(u * Math.PI) * 0.12;
     p.yaw = sv.yaw0 + sv.kick * e;
     if (Math.random() < dt * 14 && u < 0.9) fx.impact(p.x, p.y + 0.1, p.z, 0, 1, 0, 1, [0.36, 0.32, 0.26]);   // dust along the drag
-    if (u >= 1) shoved.splice(i, 1);
+    if (u >= 1) { shoved.splice(i, 1); renderer.shadowStaticDirty = true; }   // (where it came to rest: the cached shadow map re-cast)
   }
   renderer.refreshProps();
 }
@@ -1612,7 +1613,8 @@ const extraGroups = () => extras.srcs.map((s) => s.items.length);
 // iPhone) only when it can't, or when G.staticFull says so (a new map or round, the looks changed, a box moved).
 function updateStatic() {
   const ch = buildExtraStatic(); pm('static.extra');
-  const patched = !G.staticFull && !ch.full && renderer.patchStatic(G.visAlive, ch.boxes, ch.srcs.map((g) => ({ g, items: extras.srcs[g].items })));
+  const patched = !G.staticFull && !ch.full && renderer.patchStatic(G.visAlive, ch.boxes, ch.srcs.map((g) => ({ g, items: extras.srcs[g].items })), G.movedBoxes);
+  G.movedBoxes.clear();   // (a full rebuild finds moved boxes itself: updateStatic re-looks a box whose instance isn't where it is)
   if (!patched) {
     renderer.updateStatic(G.visAlive, extraStaticList(), extraGroups()); pm('static.update');
     const why = G.staticFull || (ch.full ? 'new map' : renderer.patchFail || 'unknown');   // (telemetry: why a full rebuild ran)
@@ -2280,7 +2282,15 @@ function onLightning(x, z, seed) {
 function processEvents(renderTick) {
   const stale = net.serverTick() - TICK_RATE;
   for (let e; (e = G.events.next(renderTick, stale));) {   // (a binding per event, as with the old const)
-    note(EVENT_NAME[e.type] || 'event');
+    // played only for being over a second old (a hidden tab coming back, a stalled timeline, a benchmark let go): what
+    // lasts (craters, scorch, holes, destruction, lamps) still happens, but no particles, sounds or shake - a tab back
+    // from the background had ~860 shots, 40 blasts and 2600 particles go off in one frame (a 300-370 ms hitch)
+    const quiet = e.tick < stale && e.tick - G.events.lead > renderTick;
+    note(`${quiet ? 'stale ' : ''}${EVENT_NAME[e.type] || 'event'}`);
+    if (quiet && (e.type === E.SHOT || e.type === E.VFIRE || e.type === E.THROW)) {
+      if (e.kind === HIT.BOX && (e.type === E.SHOT ? e.w === 0 : VW[e.w]?.kind === 'hitscan')) addHitDecal(e.x, e.y, e.z, e.nx, e.ny, e.nz);
+      continue;
+    }
     if (e.type === E.SHOT) {
       if (e.id === G.myId) continue;
       const rp = G.remote.get(e.id);
@@ -2343,6 +2353,13 @@ function processEvents(renderTick) {
         }
       }
       else mastLanded(t);
+    } else if (e.type === E.EXPLODE && quiet) {   // (only what it leaves behind)
+      const water = map.solidAt(e.x, e.z) < WATER_LEVEL && e.y < 0.6;
+      if (e.rect) renderer.updateTerrain(e.rect);
+      if (e.cr > 0) { renderer.splat(e.x, e.z, e.cr * 1.3, e.cr * 1.3, Math.random() * 6, 0, 0.9, 0); renderer.splat(e.x, e.z, e.cr * 0.9, e.cr * 0.9, 0, 0, 0, 1); }
+      else if (!water && e.y - map.heightAt(e.x, e.z) < 2) renderer.splat(e.x, e.z, 1.6, 1.6, 0, 0, 0.6, 0);
+      G.lastBlast = [e.x, e.z];
+      if (!water) scorchAround(e.x, e.y, e.z, e.t === BOOM.GRENADE ? 2.4 : e.t === BOOM.VEHICLE ? 4.5 : 3.6);
     } else if (e.type === E.EXPLODE) {
       const water = map.solidAt(e.x, e.z) < WATER_LEVEL && e.y < 0.6;   // (on ice its crater broke it first: a splash through the hole)
       for (const t of map.towers) if (t.dir < 0 && t.team === G.team && Math.hypot(e.x - t.x, e.z - t.z) < TOWER.half + 9) mastAlert({ tower: map.towers.indexOf(t), foot: 0 }, false);
@@ -2377,7 +2394,7 @@ function processEvents(renderTick) {
       if (!l || G.lampsBroken.has(e.i)) continue;
       G.lampsBroken.add(e.i);
       extras.redo.add(e.i); G.staticDirty = true;   // (its source drawn again, the glass dark)
-      if (G.visAlive[l.boxId]) {
+      if (G.visAlive[l.boxId] && !quiet) {
         const h = lampHead(l), g = l.kind === 'post' ? 0.15 : l.kind === 'street' ? 0.2 : 0;
         fx.lampShatter(h[0], h[1] + g, h[2], G.lampsOn);
         audio.lampBreak([h[0], h[1] + g, h[2]]);
@@ -2401,6 +2418,7 @@ function processEvents(renderTick) {
           fx.impact(bx, b.min[1] + 0.5, bz, 0, 1, 0, 2, [0.3, 0.22, 0.14]);
           continue;
         }
+        if (quiet && !(b.sign || b.prop === 'tpole' || b.surface === 'pipe' || b.kind === KIND.FENCE)) continue;   // gone without the show (signs, poles, pipes and fences still fall: they stay down)
         if (b.kind === KIND.GLASS) { fx.glassShatter(b); audio.glass([bx, (b.min[1] + b.max[1]) / 2, bz]); continue; }   // a pane bursts
         if (b.sign) { knockSign(b); continue; }                                                                          // signpost run down
         if (b.prop === 'tpole') { knockPole(b); continue; }                                                             // telephone pole felled
@@ -2800,6 +2818,18 @@ function frameBody(now) {
     }
   } else G.titleHold = 0;
   if (!G.shadersReady) { G.shadersReady = true; boot('shaders ready'); }
+  // then, before the title's first frame, the programs are drawn with once (renderer.prewarm), two a held frame while
+  // the menu shows: Safari finished every program the first frame used inside its present (telemetry: a 270-330 ms
+  // frame at +0.6 s on every load, the page's own work 5-27 ms of it). Not after the hold gave up: a program still
+  // compiling would block here just the same
+  if (!G.inGame && !G.firstFrame && !G.titleWarmed && renderer.programsReady()) {
+    const now = performance.now();
+    G.titleWarm ||= now;
+    renderer.resize();   // (the scene target the prewarm draws into, as the first frame will have it)
+    let k = 0; while (k < 2 && renderer.prewarm()) k++;
+    if (k && now - G.titleWarm < TITLE_WARM_MAX) { renderer.gl.flush(); input.endFrame(); return; }
+    G.titleWarmed = true; boot('shaders warmed');
+  }
   if (!G.firstFrame && !G.firstProf) {   // the first frame drawn, stage by stage (the boot telemetry's firstFrame): what it costs a phone
     prof.acc.clear(); prof.max.clear(); prof.on = true; prof.t = performance.now(); renderer.prof = prof.acc; G.firstProf = 1;
   } else if (G.firstProf === 1 && !G.firstFrame) { prof.acc.clear(); prof.t = performance.now(); }   // (a frame that drew nothing: start again)
