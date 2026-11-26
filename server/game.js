@@ -1083,7 +1083,7 @@ export class Game {
     const x = o[0] + dir[0] * best, y = o[1] + dir[1] * best, z = o[2] + dir[2] * best;
     if (victim) kind = HIT.PLAYER;
     else if (vehicle) kind = HIT.BOX;
-    if (kind === HIT.TERRAIN && y < 0.05 && this.map.heightAt(x, z) < 0) kind = HIT.WATER;
+    if (kind === HIT.TERRAIN && y < 0.05 && this.map.solidAt(x, z) < 0) kind = HIT.WATER;   // (ice is ground)
     const surface = vehicle ? SURFACE.METAL : kind === HIT.BOX ? impactSurface(world.box) : SURFACE.SOFT;
     return { t: best, x, y, z, kind, surface, n: vehicle ? [-dir[0], -dir[1], -dir[2]] : world.n, victim, head, vehicle, rear, box: !victim && !vehicle && world.kind === 'box' ? world.box : null };
   }
@@ -1200,7 +1200,7 @@ export class Game {
               if (n[1] > 0.6 && Math.hypot(pr.vx, pr.vy, pr.vz) < 1.2) { pr.rest = true; pr.vx = pr.vy = pr.vz = 0; }
             } else { pr.x += pr.vx * DT; pr.y += pr.vy * DT; pr.z += pr.vz * DT; }
           }
-          const g = map.heightAt(pr.x, pr.z);
+          const g = map.solidAt(pr.x, pr.z);   // (grenades rest on ice)
           if (pr.y < g + 0.06) { pr.y = g + 0.06; if (pr.vy < 0) pr.vy = -pr.vy * GRENADE.restitution; pr.vx *= 0.7; pr.vz *= 0.7; }
         }
         if (pr.life <= 0) {
@@ -1216,8 +1216,8 @@ export class Game {
     x = q(x); y = q(y); z = q(z);
     const owner = this.players.get(ownerId) || null;
     let cr = 0, cd = 0;
-    const g = this.map.heightAt(x, z);
-    if (crater && y - g < 1.6 && g > -0.8) {
+    const g = this.map.heightAt(x, z), top = this.map.solidAt(x, z);   // (top: the ice over frozen water)
+    if (crater && y - top < 1.6 && (g > -0.8 || top > g)) {   // (on the ice: breaks it, deformCrater)
       cr = Math.round(crater[0] * 20) / 20; cd = Math.round(crater[1] * 100) / 100;
       deformCrater(this.map, x, z, cr, cd);
     }

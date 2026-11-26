@@ -19,6 +19,7 @@ export const MAP_RES = 160;
 export const CELL = MAP_SIZE / MAP_RES;
 export const HALF = MAP_SIZE / 2;
 export const WATER_LEVEL = 0;
+export const ICE_HOLE = 0.7;   // a blast on frozen water opens a hole this share of its crater's radius
 export const PLAY_BOUND = 188;   // (HALF - 12: inside the edge hills)
 
 export const KIND = { WALL: 0, ROOF: 1, CRATE: 2, SANDBAG: 3, LANDMARK: 4, TRUNK: 5, AMMO: 6, FLOOR: 7, SLAB: 8, POLE: 9, PROP: 10, BRIDGE: 11, GLASS: 12, FENCE: 13, DOOR: 14 };   // DOOR: a hinged door leaf's collider, live while it's shut (map.doors)   // FENCE: vehicle-only colliders (not in the spatial hash)
@@ -191,7 +192,8 @@ function planRoads(flags, hqs) {
 }
 
 // A map's queries over its data. Generation reads them while it builds, the live map afterwards: the same code.
-function groundOf(heights, MAP_SIZE, MAP_RES, iceY) {
+// holes: where blasts broke frozen water ([x, z, r], map.iceHoles): the ice carries nothing there
+function groundOf(heights, MAP_SIZE, MAP_RES, iceY, holes = []) {
   const N = MAP_RES + 1, CELL = MAP_SIZE / MAP_RES, HALF = MAP_SIZE / 2;
   const heightAt = (x, z) => {
     const gx = clamp((x + HALF) / CELL, 0, MAP_RES - 1e-4), gz = clamp((z + HALF) / CELL, 0, MAP_RES - 1e-4);
@@ -202,7 +204,11 @@ function groundOf(heights, MAP_SIZE, MAP_RES, iceY) {
     if (fx + fz <= 1) return h00 + (h10 - h00) * fx + (h01 - h00) * fz;
     return h11 + (h01 - h11) * (1 - fx) + (h10 - h11) * (1 - fz);
   };
-  const solidAt = (x, z) => { const h = heightAt(x, z); return iceY !== null && h < iceY ? iceY : h; };
+  const inHole = (x, z) => {
+    for (let i = 0; i < holes.length; i++) { const o = holes[i], dx = x - o[0], dz = z - o[1]; if (dx * dx + dz * dz < o[2] * o[2]) return true; }
+    return false;
+  };
+  const solidAt = (x, z) => { const h = heightAt(x, z); return iceY !== null && h < iceY && !inHole(x, z) ? iceY : h; };
   const normalAt = (x, z, out = [0, 1, 0]) => {
     const e = CELL * 0.5;
     const dx = heightAt(x + e, z) - heightAt(x - e, z);
@@ -3292,7 +3298,8 @@ export function liveMap(data) {
   const { boxes, dormant, bridges, heights, iceY } = data;
   const frames = data.frames || NO_FRAMES;   // buildings turned to any angle (shared/frames.js); generated maps have none
   const HALF = data.half, HASH_DIM = Math.ceil(data.size / HASH_CELL);
-  const { heightAt, solidAt, normalAt } = groundOf(heights, data.size, data.res, iceY);
+  const iceHoles = [];   // (deformCrater adds to it: blasts on frozen water open it)
+  const { heightAt, solidAt, normalAt } = groundOf(heights, data.size, data.res, iceY, iceHoles);
   const roadGrid = new Map();
   for (const p of data.roadPts) {
     const k = (Math.floor(p[0] / 8) + 64) * 256 + Math.floor(p[1] / 8) + 64;
@@ -3431,8 +3438,7 @@ export function liveMap(data) {
   // ground under (x, z) for something at height y: terrain, or the top of an intact bridge deck it is on/above
   const gTmp = [];
   function groundAt(x, z, y) {
-    let g = heightAt(x, z);
-    if (iceY !== null && g < iceY) g = iceY;   // frozen water carries whatever's on it
+    let g = solidAt(x, z);   // frozen water carries whatever's on it (but for the holes blasts broke in it)
     if (!bridges.length || y < g - 0.5) return g;
     for (const b of queryBoxes(x - 0.02, y - 3, z - 0.02, x + 0.02, y + 0.9, z + 0.02, gTmp)) {
       if (b.kind === KIND.BRIDGE && !b.pier && !b.rail) { const t = boxTop(b, x, z); if (t > g && t <= y + 0.9) g = t; }
@@ -3447,7 +3453,7 @@ export function liveMap(data) {
     doors: data.doors,
     wires: data.wires,
     plots: data.plots, farms: data.farms,
-    moveBox, cableLines: data.cableLines, pistes: data.pistes, iceY, solidAt, oil: data.oil, fort: data.fort, radar: data.radar,
+    moveBox, cableLines: data.cableLines, pistes: data.pistes, iceY, iceHoles, solidAt, oil: data.oil, fort: data.fort, radar: data.radar,
     town: data.town, pavedDist: pavedDistIn(data.town?.streets || []),
     frames: data.frames, nearestXZ: (b, x, z, out) => nearestXZ(frames, b, x, z, out),
     boxes, buildings: data.buildings, flags: data.flags, hqs: data.hqs, towers: data.towers, dormant, fences: data.fences, posts: data.posts, trees: data.trees, bushes: data.bushes, lamps: data.lamps, ammo: data.ammo, bagWalls: data.bagWalls, vehicleSpawns: data.vehicleSpawns, jetties: data.jetties, viaducts: data.viaducts, roads: data.roads, props: data.props, powerSpans: data.powerSpans, bridges, groundAt, vehOnly: data.vehOnly, alive, queryBoxes, raycast, visible, craters: [],
@@ -3619,6 +3625,8 @@ function checkCollapse(map, bi, out) {
 // Deform terrain with an explosion crater. Deterministic: server and clients apply the same
 // craters in the same order. Returns the modified grid rectangle [i0, j0, i1, j1] or null.
 export function deformCrater(map, x, z, radius, depth) {
+  // a blast on frozen water breaks the ice: open water there from now on (the client draws it from map.iceHoles)
+  if (map.iceHoles && map.iceY != null && map.heightAt(x, z) < map.iceY) map.iceHoles.push([x, z, radius * ICE_HOLE]);
   const MAP_RES = map.res, CELL = map.cell, HALF = map.size / 2;   // (the level's grid)
   const N = MAP_RES + 1, H = map.heights;
   const i0 = Math.max(0, Math.floor((x - radius + HALF) / CELL)), i1 = Math.min(MAP_RES, Math.ceil((x + radius + HALF) / CELL));
@@ -3681,6 +3689,7 @@ export function resetMap(map) {
   map.routeVersion++;
   map.heights.set(map.origHeights);
   map.craters.length = 0;
+  if (map.iceHoles) map.iceHoles.length = 0;
   map.alive.fill(1);
   for (const id of map.dormant) map.alive[id] = 0;
   for (const t of map.towers) { t.dir = -1; t.landed = false; t.firstLost = -1; }

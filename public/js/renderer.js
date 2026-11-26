@@ -1081,6 +1081,32 @@ export class Renderer {
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, j0, N, j1 - j0 + 1, gl.RED, gl.FLOAT, this.map.heights, j0 * N);
   }
 
+  // Where blasts broke frozen water (map.iceHoles, added by deformCrater; checked at every water draw): a mask the water shader reads, 1 m a texel: 1 at a hole's middle, 1/3 at its edge (the physics' circle), 0 half
+  // its radius beyond, where the ice is cracked and blackened. Repainted whole when the list changes (rare: frozen
+  // water only); a 1x1 zero texture on a map without ice or holes.
+  updateIceHoles() {
+    const gl = this.gl, holes = this.map?.iceHoles || [];
+    if (this.iceTex && this.iceHoleN === holes.length && this.iceTexMap === this.map) return;
+    this.iceHoleN = holes.length; this.iceTexMap = this.map;
+    const S = holes.length ? Math.ceil(MAP_SIZE) : 1, data = new Uint8Array(S * S);
+    for (const [x, z, r] of holes) {
+      const R = r * 1.5, i0 = Math.max(0, Math.floor(x + MAP_SIZE / 2 - R)), i1 = Math.min(S - 1, Math.ceil(x + MAP_SIZE / 2 + R));
+      const j0 = Math.max(0, Math.floor(z + MAP_SIZE / 2 - R)), j1 = Math.min(S - 1, Math.ceil(z + MAP_SIZE / 2 + R));
+      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+        const d = Math.hypot(i + 0.5 - MAP_SIZE / 2 - x, j + 0.5 - MAP_SIZE / 2 - z), v = Math.round(Math.max(0, 1 - d / R) * 255);
+        if (v > data[j * S + i]) data[j * S + i] = v;
+      }
+    }
+    if (!this.iceTex) this.iceTex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, this.iceTex);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, S, S, 0, gl.RED, gl.UNSIGNED_BYTE, data);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  }
+
   // A bake's program, taken out of the table (it is freed after the bake). Compiled at page load with the rest; a
   // second bake of the same kind (the terrain fields again for a level of another size) compiles it anew.
   bakeProgram(name) {
@@ -2429,7 +2455,9 @@ export class Renderer {
     gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     P.water.use(); this.setCommon(P.water, this.viewProj);
     gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, this.heightTex);
-    P.water.i('uHeight', 1).f('uMapSize', MAP_SIZE).f('uHeightRes', MAP_RES).f('uSea', this.biomePal().sea);
+    this.updateIceHoles();   // (returns at once unless the holes changed)
+    gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, this.iceTex);
+    P.water.i('uHeight', 1).i('uIceHole', 2).f('uMapSize', MAP_SIZE).f('uHeightRes', MAP_RES).f('uSea', this.biomePal().sea);
     gl.bindVertexArray(this.water.vao); if (!sk.water) gl.drawArrays(gl.TRIANGLES, 0, this.water.count);
 
     // window glass: see-through, premultiplied blend, no depth writes

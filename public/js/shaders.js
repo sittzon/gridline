@@ -1744,6 +1744,7 @@ uniform sampler2D uHeight;
 uniform float uMapSize;
 uniform float uHeightRes;
 uniform float uSea;   // open sea (the archipelago): clear salt water, turquoise over the sand, blue in the deep
+uniform sampler2D uIceHole;   // where blasts broke the ice (renderer.updateIceHoles): 1/3 at a hole's edge, 0 beyond its cracked rim
 out vec4 outColor;
 // sum of wind-aligned travelling waves (analytic slopes) + fine noise chop
 vec2 waveSlope(vec2 p){
@@ -1771,16 +1772,25 @@ void main(){
   // one way out, one shadow lookup, one point-light loop (Direct3D inlines every call: each copy is compiled again)
   float sh = shadowAt(vWorld, vec3(0, 1, 0));
   vec3 outC, plAlb = vec3(0.0), plN = vec3(0.0, 1.0, 0.0); float outA = 1.0, plK = 0.0;
-  if (uSnow > 0.0) {   // frozen: grey-blue ice with snow drifted over it in patches, cracks, a dull sheen
-    float drift = smoothstep(0.42, 0.72, vnoise(p * 0.09) + vnoise(p * 0.6) * 0.25) * uSnow;
+  // broken ice: the hole's edge ragged about the physics' circle (a third of the mask), loose floes in the water by it
+  float hm = uSnow > 0.0 ? texture(uIceHole, (p + uMapSize * 0.5) / uMapSize).r : 0.0;
+  float broke = hm > 0.0 ? hm + (vnoise(p * 1.7) - 0.5) * 0.1 + (vnoise(p * 5.0 + 3.0) - 0.5) * 0.05 : 0.0;
+  bool floe = broke > 0.333 && broke < 0.5 && vnoise(p * 2.6 + 11.0) > 0.62;
+  if (uSnow > 0.0 && (broke <= 0.333 || floe)) {   // frozen: grey-blue ice with snow drifted over it in patches, cracks, a dull sheen
+    float rim = smoothstep(0.0, 0.333, broke);   // 0 sound ice .. 1 the hole's edge
+    float drift = smoothstep(0.42, 0.72, vnoise(p * 0.09) + vnoise(p * 0.6) * 0.25) * uSnow * (1.0 - smoothstep(0.0, 0.25, broke));   // (blown off round a hole)
     float crack = max(1.0 - smoothstep(0.0, 0.02, abs(vnoise(p * 0.35) - 0.5)), (1.0 - smoothstep(0.0, 0.015, abs(vnoise(p * 1.1 + 7.0) - 0.5))) * 0.6);
+    crack = max(crack, (1.0 - smoothstep(0.0, 0.05, abs(vnoise(p * 2.2 + 5.0) - 0.5))) * rim);   // shattered toward the hole
     vec3 ice = mix(vec3(0.24, 0.32, 0.37), vec3(0.34, 0.42, 0.46), vnoise(p * 0.2)) * (0.9 + 0.15 * vnoise(p * 3.0));
     ice = mix(ice, ice * 0.55, crack * (1.0 - drift) * 0.7);
     ice = mix(ice, vec3(0.5, 0.52, 0.56), drift);
-    outC = sunLit(ice, vec3(0.0, 1.0, 0.0), vWorld, mix(0.35, 0.06, drift), mix(90.0, 20.0, drift), 1.0, sh);
+    ice = mix(ice, vec3(0.1, 0.13, 0.15), smoothstep(0.55, 1.0, rim) * 0.6 + rim * 0.15);   // wet and sooty at the edge
+    if (floe) ice = mix(vec3(0.3, 0.37, 0.4), vec3(0.55, 0.58, 0.6), vnoise(p * 4.0));   // (a floe: wet slush on top)
+    // lit as a dry surface: the ice is level with the water, and sunLit's caustics are for what lies under it
+    outC = sunLit(ice, vec3(0.0, 1.0, 0.0), vec3(vWorld.x, WATER_Y + 0.05, vWorld.z), mix(0.35, 0.06, drift), mix(90.0, 20.0, drift), 1.0, sh);
     plAlb = ice; plK = 1.0;
   } else {
-  vec2 g = waveSlope(p);
+  vec2 g = waveSlope(p) * (uSnow > 0.0 ? 0.35 : 1.0);   // (a hole in the ice: sheltered, a ripple)
   // raindrop ripples
   if (uRain > 0.01) {
     vec2 rg = p * 3.0; vec2 id = floor(rg);

@@ -2343,7 +2343,7 @@ function processEvents(renderTick) {
       }
       else mastLanded(t);
     } else if (e.type === E.EXPLODE) {
-      const water = map.heightAt(e.x, e.z) < WATER_LEVEL && e.y < 0.6;
+      const water = map.solidAt(e.x, e.z) < WATER_LEVEL && e.y < 0.6;   // (on ice its crater broke it first: a splash through the hole)
       for (const t of map.towers) if (t.dir < 0 && t.team === G.team && Math.hypot(e.x - t.x, e.z - t.z) < TOWER.half + 9) mastAlert({ tower: map.towers.indexOf(t), foot: 0 }, false);
       if (water) fx.splashExplosion(e.x, e.z);
       else {
@@ -2595,7 +2595,7 @@ function traceLocal(o, d, range, ignoreVeh = -1) {
     if (h && h.t < best) { best = h.t; kind = HIT.BOX; surface = SURFACE.METAL; n = [-d[0], -d[1], -d[2]]; color = [0.3, 0.3, 0.28]; }
   }
   const x = o[0] + d[0] * best, y = o[1] + d[1] * best, z = o[2] + d[2] * best;
-  if (kind === HIT.TERRAIN && y < 0.05 && map.heightAt(x, z) < 0) kind = HIT.WATER;
+  if (kind === HIT.TERRAIN && y < 0.05 && map.solidAt(x, z) < 0) kind = HIT.WATER;   // (ice is ground)
   return { x, y, z, kind, surface, n, color, t: best };
 }
 
