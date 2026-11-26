@@ -301,6 +301,11 @@ const camPitchIn = el('input', { id: 'ed-cam-pitch', type: 'number', min: -85, m
 el('label', { className: 'num' }, camRow2, [camPitchIn, el('span', { textContent: '° up' })]);
 const camRow3 = row(placeBox);
 button('Copy for the game', camCopy, camRow3, 'ed-cam-copy');
+const lodIn = el('input', { id: 'ed-lod', type: 'checkbox', checked: sessionStorage.getItem('gl.editor.lod') === '1', onchange() { this.blur(); showLod(); } });
+el('label', { className: 'check' }, placeBox, [lodIn, 'Colour by detail level']);
+const lodKey = el('div', { id: 'ed-lod-key', className: 'lodkey', hidden: true }, placeBox,
+  [['full', 'l0'], ['mid', 'l1'], ['far', 'l2'], ['no levels', 'none']].map(([t, c]) => el('span', { className: c, textContent: t })));
+el('p', { className: 'hint', textContent: 'Colour by detail level: vehicles’ and props’ meshes, soldiers, trees and bushes (near cards or the low-card mesh) and sandbags tinted by the level drawn, chosen for the player camera’s eye when it’s on (else this view’s). Shadows always take the far level and aren’t tinted.' }, placeBox);
 el('p', { className: 'hint', textContent: 'Place: press where the eye stands and drag the way it looks. What it draws: the frustum, culling, detail levels, draw distances, shadows, lights, grass and furniture are the game’s for that eye (the player’s quality as set now); what it wouldn’t draw is missing from this view. Through its eyes (V): its view, moved with this view’s keys. Copy gives BF.camOverride for the game’s console (BF.bench, BF.report).' }, placeBox);
 const camOut = el('div', { id: 'ed-cam-info', className: 'info' }, placeBox);
 // balance, by parameters (never the layout): how long a wrecked vehicle takes to come back, following the score
@@ -685,21 +690,27 @@ function camCopy() {
   const r3 = (v) => Math.round(v * 1000) / 1000, text = `BF.camOverride = ${JSON.stringify({ pos: P.pos.map(r3), yaw: r3(P.yaw), pitch: r3(P.pitch) })}`;
   navigator.clipboard?.writeText(text).then(() => say('Copied: paste it into the game’s console'), () => say(text));
 }
+function showLod() {
+  window.BF.renderer.lodView = lodIn.checked; lodKey.hidden = !lodIn.checked;
+  sessionStorage.setItem('gl.editor.lod', lodIn.checked ? '1' : '0');
+  camInfoAt = 0;
+}
 // what the frame drawn for it holds (the renderer's counts for the last frame: every pass, shadows included)
 let camInfoAt = 0;
 function camInfo() {
   const r = window.BF.renderer, P = view.player, now = performance.now();
   if (now - camInfoAt < 250) return;
   camInfoAt = now;
-  if (!P) { camOut.textContent = ''; return; }
+  const L = r.lodView && r.lodStats, lod = L ? el('div', { textContent: `full · mid · far: ${L.parts.join(' · ')} mesh parts, ${L.soldiers.join(' · ')} soldiers, ${L.foliage[0]} · – · ${L.foliage[2]} trees and bushes` }) : null;
+  if (!P) { camOut.replaceChildren(...(lod ? [lod] : [])); return; }
   const h = P.pos[1] - groundY(P.pos[0], P.pos[2]), at = `${P.pos.map((v) => v.toFixed(1)).join(', ')} · ${h.toFixed(2)} m up · facing ${((((-P.yaw * 180) / PI) % 360 + 360) % 360).toFixed(0)}°`;
-  if (!P.mode) { camOut.textContent = at; return; }
+  if (!P.mode) { camOut.replaceChildren(el('div', { textContent: at }), ...(lod ? [lod] : [])); return; }
   let trees = 0;
   for (const f of r.foliage || []) for (const m of f.meshes) trees += m.count || 0;
   const tris = r.stats.tris >= 1e6 ? `${(r.stats.tris / 1e6).toFixed(2)} M` : `${Math.round(r.stats.tris / 1000)} k`;
   camOut.replaceChildren(el('div', { textContent: at }),
     el('div', { textContent: `${r.stats.draws} draws · ${tris} triangles (every pass) · ${r.staticBoxesView?.count ?? 0} static boxes · ${trees} trees and bushes · ${r.numLights} lights` }),
-    el('div', { textContent: `${r.w}×${r.h} · ${r.qualityName ?? ''}${r.relief ? ` · fx −${r.relief}` : ''}` }));
+    el('div', { textContent: `${r.w}×${r.h} · ${r.qualityName ?? ''}${r.relief ? ` · fx −${r.relief}` : ''}` }), ...(lod ? [lod] : []));
 }
 // what can be seen from a point: every grid point within SIGHT_R, at a soldier's chest (1 m up), past the ground and
 // what's built (not foliage or grass), from the eye chosen; worked out a few rows a frame, drawn by the terrain shader
@@ -1477,6 +1488,7 @@ function overlook() {
 // ---------------- start ----------------
 await until(() => window.BF?.map?.hash && window.BF.renderer);
 view = new View(window.BF);
+showLod();
 try {   // the player camera this tab had (a reload keeps it)
   const c = JSON.parse(sessionStorage.getItem('gl.editor.cam') || 'null');
   if (c?.pos?.length === 3) { view.player = c; camPitchIn.value = String(round(c.pitch * 180 / PI)); camFovIn.value = String(round(c.fov * 180 / PI)); camAspectIn.value = c.aspect ? String(c.aspect) : ''; camEyeIn.value = ''; }

@@ -203,6 +203,9 @@ vec3 fog(vec3 col, vec3 wp){
   fc = mix(fc, vec3(fl) * vec3(1.0, 0.94, 0.82) * 0.82, 0.5);   // smoke & dust haze
   return mix(col, fc, clamp(f, 0.0, 1.0));
 }
+// the level editor's LOD view: the colour of the level drawn and how much of it, brightness kept (a = 0 in the game)
+uniform vec4 uLodTint;
+vec3 lodTint(vec3 c){ return uLodTint.a > 0.0 ? mix(c, uLodTint.rgb * (0.3 + dot(c, vec3(0.45))), uLodTint.a) : c; }
 // wet surfaces: darker albedo, sharper/stronger highlights
 void wetten(inout vec3 alb, inout float spec, inout float gloss, float amount){
   alb *= 1.0 - amount * 0.38;
@@ -1368,7 +1371,7 @@ void main(){
   vec3 col = shadeSh(alb, n, wp, spec, gloss, ao, sun) + emit;
   outC = snowLitSh(col, alb, n, wp, snowUp, wp.xz, sun); outA = 1.0;
   }
-  outColor = vec4(fog(outC, wp) * outA, outA);
+  outColor = vec4(fog(lodTint(outC), wp) * outA, outA);
 }`;
 
 // ---------------- Foliage: trees & bushes with procedural leaf cards ----------------
@@ -1537,7 +1540,7 @@ void main(){
     col += alb * vec3(1.1, 1.25, 0.6) * uSunColor * back * vAO * sh;
     col += uSunColor * pow(max(dot(n, normalize(v + uSunDir)), 0.0), 22.0) * 0.07 * sh * ndl;     // waxy glint
   }
-  outColor = vec4(fog(col, vWorld), clamp((alpha - 0.35) / 0.3, 0.0, 1.0));
+  outColor = vec4(fog(lodTint(col), vWorld), clamp((alpha - 0.35) / 0.3, 0.0, 1.0));
 }`;
 
 // ---------------- Grass (procedural instanced field around camera) ----------------
@@ -2927,7 +2930,7 @@ void main(){
   vec3 env = r.y > 0.0 ? skyColor(normalize(vec3(r.x, max(r.y, 0.04), r.z))) : uAmbGnd * 1.5;
   col += env * (0.04 + fres * 0.5) * smoothK * (mat == 5 ? 1.1 : mat == 4 || mat == 8 ? 2.0 : 1.0);
   col += pointLights(alb, n, wp);
-  outColor = vec4(fog(col, wp), 1.0);
+  outColor = vec4(fog(lodTint(col), wp), 1.0);
 }`;
 
 export const SKIN_DEPTH_FS = /* glsl */ `

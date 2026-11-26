@@ -167,3 +167,9 @@
 #ed-marks path.reach.shadows { stroke: #9ab8ff; }
 #ed-marks path.reach.furniture { stroke: #f4ecd8; }
 #ed-marks text.reach { font-size: 10px; fill: #ff8cd9; }
+#ed-panel .lodkey { display: flex; gap: 10px; font-size: 11px; color: var(--dim); margin: -2px 0 6px; }
+#ed-panel .lodkey span::before { content: ''; display: inline-block; width: 9px; height: 9px; margin-right: 4px; vertical-align: -1px; border-radius: 2px; }
+#ed-panel .lodkey .l0::before { background: rgb(64, 230, 90); }
+#ed-panel .lodkey .l1::before { background: rgb(255, 209, 38); }
+#ed-panel .lodkey .l2::before { background: rgb(255, 77, 56); }
+#ed-panel .lodkey .none::before { border: 1px solid var(--dim); }

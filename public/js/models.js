@@ -957,7 +957,7 @@ const TANKS = [
 const variant = (list, v) => ((v.make ?? v.team) === 1 && MESH[list[1].p + (list === JEEPS ? '_body' : list === TANKS ? '_hull' : '_body')] !== undefined ? list[1] : list[0]);
 
 function writeTankMesh(w, v, paint, A, band, dead) {
-  const R = vRoot, K = variant(TANKS, v), M = (n) => MESH[K.p + n];
+  const R = vRoot, K = variant(TANKS, v), M = (n) => lm(K.p + n);   // (its levels: MESH[...] alone had every tank drawn at full detail at any distance)
   const trk = dead ? DARK : TRACKC, trkM = dead ? A : MAT.METAL, steelM = dead ? A : MAT.METAL, rubM = dead ? A : MAT.RUBBER, cloth = dead ? A : MAT.CLOTH;
   const wheelC = dead ? DARK : [0.17, 0.18, 0.14];
   w.box(R, 0, 0, 0, 1, 1, 1, paint, A, M('_hull'));

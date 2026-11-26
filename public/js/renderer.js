@@ -25,6 +25,8 @@ export const MAT = { PLASTER: 0, ROOF: 1, WOOD: 2, SANDBAG: 3, CLOTH: 4, METAL: 
 // Instance matrices may carry a taper in M[3] / M[7] (x / y cross-section scale lost toward the +Z end).
 export const SHAPE = { BOX: 0, CYL: 1, SPH: 2, CAP: 3, DOME: 4 };
 export const SHAPE_COUNT = 5;
+// the level editor's LOD view (renderer.lodView): each level's colour over what's drawn at it - full, mid, far
+const LOD_TINTS = [[0.25, 0.9, 0.35, 0.7], [1.0, 0.82, 0.15, 0.7], [1.0, 0.3, 0.22, 0.7]], NO_TINT = [0, 0, 0, 0];
 // Blender-authored meshes (public/models) get shape ids after the primitives: MESH.helmet etc.
 export const MESH = {};
 const TREE_STRIDE = 8;
@@ -604,6 +606,7 @@ export class Renderer {
       if (!depth) { gl.activeTexture(gl.TEXTURE8); gl.bindTexture(gl.TEXTURE_2D, C.normal); }
       const T = TEAM_KIT[c.team] || TEAM_KIT[0];
       P.i('uRow', c.row);
+      if (!depth && !flat) this.lodTint(P, C.lods.indexOf(L), 'soldiers', 1);
       if (!depth && !flat) P.v3('uCloth', T.cloth).v3('uGear', T.gear).v3('uBand', T.band);
       gl.bindVertexArray(L.vao);
       gl.drawElements(gl.TRIANGLES, L.count, L.type, 0);
@@ -762,6 +765,7 @@ export class Renderer {
     this.staticBags = mkBoxVAO(4000, 1, null, pillow(pillowGeometry()));
     const lowPillow = pillow(pillowGeometry(6, 4));
     this.staticBagsLo = mkBoxVAO(4000, 1, null, lowPillow);
+    this.staticBags.lod = 0; this.staticBagsLo.lod = 2;   // (the LOD view)
     this.staticBagsAll = mkBoxVAO(4000, 1, null, lowPillow);
     this.meshRadius = {};
     this.glassSet = mkBoxVAO(Math.max(8, map.boxes.filter((b) => b.kind === KIND.GLASS).length + 4));
@@ -879,7 +883,10 @@ export class Renderer {
       }
     }
     for (const [name, id] of Object.entries(ids)) {
-      const low = ids[name.replace(/_l[12]$/, '') + '_l2'];
+      // its level for the LOD view: _l1 / _l2, or 0 for the full mesh of one that has them (none: no levels)
+      const base = name.replace(/_l[12]$/, ''), lod = /_l2$/.test(name) ? 2 : /_l1$/.test(name) ? 1 : ids[base + '_l1'] !== undefined || ids[base + '_l2'] !== undefined ? 0 : undefined;
+      for (const set of [this.dynShapes[id], this.viewShapes[id], this.stillShapes[id]]) set.lod = lod;
+      const low = ids[base + '_l2'];
       if (low === undefined || low === id) continue;
       this.dynShapesLow[id] = this.makeBoxSet(512, low, this.dynShapes[id].ib);
       this.dynShadowShapesLow[id] = this.makeBoxSet(256, low, this.dynShadowShapes[id].ib);
@@ -1952,9 +1959,16 @@ export class Renderer {
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, data, 0, count * BOX_STRIDE);
   }
 
+  // the LOD view: the level's colour for the next draws with p (level -1: none), and what's drawn at each level counted
+  lodTint(p, level, what = null, n = 0) {
+    if (!this.lodLive) return;
+    p.v4('uLodTint', this.lodView && level >= 0 ? LOD_TINTS[level] : NO_TINT);
+    if (what && level >= 0 && this.lodView) this.lodStats[what][level] += n;
+  }
   drawBoxes(p, target) {
     if (!target.count) return;
     const gl = this.gl;
+    if (this.lodLive && p === this.programs.box) this.lodTint(p, target.lod ?? -1, target.lod >= 0 ? 'parts' : null, target.count);
     p.f('uRound', target.shape ? 1 : 0);
     gl.bindVertexArray(target.vao);
     gl.drawElementsInstanced(gl.TRIANGLES, target.idxCount, gl.UNSIGNED_SHORT, 0, target.count);
@@ -2100,6 +2114,7 @@ export class Renderer {
       p.v3('uLeafColor', lc[0]).v3('uLeafColor2', lc[1]);
       for (const m of f.meshes) {
         if (!m.count) continue;
+        if (this.lodLive && p !== this.programs.treeD && p !== this.programs.treePre) this.lodTint(p, m === f.meshes[0] ? 0 : 2, 'foliage', m.count);   // (near cards, or the low-card mesh)
         gl.bindVertexArray(m.vao);
         gl.drawArraysInstanced(gl.TRIANGLES, 0, m.verts, m.count);
         this.stats.draws++; this.stats.tris += (m.verts / 3) * m.count;
@@ -2110,6 +2125,10 @@ export class Renderer {
   render(f) {
     const gl = this.gl, P = this.programs, benchT0 = this.benchSync ? performance.now() : 0;
     this.stats.draws = 0; this.stats.tris = 0; this.pmark('setup');   // (BF.prof: r.setup - environment, culling, lights, uploads, up to the shadow pass)
+    // the level editor's LOD view: once it has been on, every main-pass draw sets its tint (none when off), so no program
+    // keeps a stale one; the game never turns it on
+    this.lodLive = !!(this.lodEver ||= !!this.lodView);
+    if (this.lodView) this.lodStats = { parts: [0, 0, 0], soldiers: [0, 0, 0], foliage: [0, 0, 0] };
     this.usePresetFor((f.overhead || 0) > 0.98, !!f.title);
     this.resize();
     this.time = f.time;
