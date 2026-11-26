@@ -381,23 +381,61 @@ export function generateMap(source = 1337) {
   // No river, lakes or edge hills: the sea runs on past the map's edge. Own stream.
   const isles = [], bars = [];
   const SEA = -9;
+  const isleDist = (o, x, z) => {   // distance from the island's middle in coast radii (1 at the waterline; a ragged coast)
+    const dx = x - o.x, dz = z - o.z, a = Math.atan2(dz, dx);
+    const wob = 1 + 0.12 * Math.sin(a * 2 + o.ph) + 0.08 * Math.sin(a * 5 - o.ph * 1.7) + 0.05 * Math.sin(a * 9 + o.ph * 3) + 0.24 * (fbm(x * 0.02 + o.ph, z * 0.02, seed + 71, 3) - 0.5);
+    return Math.hypot(dx / o.rx, dz / o.rz) / wob;
+  };
   if (IS) {
     const isr = mulberry32((seed ^ 0x1b873593) >>> 0);
     // (islands are ovals: rx, rz; r the larger. The main island lies long between the home islands, a strait each side)
     for (const q of layout.hqs) { const r = (46 + isr() * 8) * MS; isles.push({ x: q.x * 0.93, z: q.z + (isr() - 0.5) * 24 * MS, rx: r, rz: r * (1 + isr() * 0.25), h: 7 + isr() * 6, ph: isr() * 6.283, home: true }); }
     { const rx = (52 + isr() * 10) * MS; isles.push({ x: (isr() * 2 - 1) * 10 * MS, z: (isr() * 2 - 1) * 30 * MS, rx, rz: rx * (1.45 + isr() * 0.3), h: 13 + isr() * 12, ph: isr() * 6.283, main: true }); }
     for (const o of isles) o.r = Math.max(o.rx, o.rz);
+    // every island's shelf keeps SEA_ROOM of open water from the play bound, so a boat can go round it: the home and
+    // main islands are moved in (the home island's HQ with it) or narrowed, an islet that won't fit isn't placed
+    const SEA_ROOM = 30, room = PLAY_BOUND - SEA_ROOM;
+    const reach = (o) => {   // how far the shelf (1.2 coast radii) runs out: -x, +x, -z, +z
+      const r = [-Infinity, -Infinity, -Infinity, -Infinity];
+      for (let k = 0; k < 72; k++) {
+        const a = k / 72 * 6.283, ca = Math.cos(a), sa = Math.sin(a);
+        let t = 0; while (t < 400 && isleDist(o, o.x + ca * (t + 2), o.z + sa * (t + 2)) < 1.2) t += 2;
+        const x = o.x + ca * t, z = o.z + sa * t;
+        r[0] = Math.max(r[0], -x); r[1] = Math.max(r[1], x); r[2] = Math.max(r[2], -z); r[3] = Math.max(r[3], z);
+      }
+      return r;
+    };
+    const fits = (o) => reach(o).every((v) => v <= room + 0.5);
+    const fit = (o) => {
+      for (let it = 0; it < 8; it++) {
+        const [nx, px, nz, pz] = reach(o);
+        let moved = false;
+        for (const [lo, hi, ax] of [[nx, px, 'x'], [nz, pz, 'z']]) {
+          if (lo <= room && hi <= room) continue;
+          moved = true;
+          if (lo + hi > 2 * room) o['r' + ax] *= 2 * room / (lo + hi) * 0.98;   // (too wide for the sea there: narrowed)
+          else o[ax] += Math.max(0, lo - room) - Math.max(0, hi - room);
+        }
+        o.r = Math.max(o.rx, o.rz);
+        if (!moved) return;
+      }
+    };
+    for (const o of isles) { const x = o.x, z = o.z; fit(o); o.dx = o.x - x; o.dz = o.z - z; }
+    // (both home islands move in by the same, so neither HQ is nearer the middle)
+    const homes = isles.filter((o) => o.home), inward = Math.max(...homes.map((o) => -Math.sign(o.x - o.dx) * o.dx));
+    for (const o of homes) { const d = -Math.sign(o.x - o.dx) * inward; o.x += d - o.dx; o.dx = d; }
     const gap = (o, x, z, r) => {   // sea between two coasts, roughly (allowing for the ragged edges)
       const d = Math.hypot(o.x - x, o.z - z), ux = (x - o.x) / (d || 1), uz = (z - o.z) / (d || 1);
       return d - (1 / Math.hypot(ux / o.rx, uz / o.rz) + r) * 1.18;
     };
     for (let i = 0, want = 4 + Math.floor(isr() * 3); i < 1200 && isles.length < 3 + want; i++) {
-      const r = (28 + isr() * 16) * MS, lim = HALF - 26 - r;
+      const r = (28 + isr() * 16) * MS, lim = room - r * 1.2;
       const x = (isr() * 2 - 1) * lim, z = (isr() * 2 - 1) * lim;
       const gs = isles.map((o) => gap(o, x, z, r));
+      const o = { x, z, rx: r * (0.85 + isr() * 0.3), rz: r * (0.85 + isr() * 0.3), h: 5 + isr() * 10, ph: isr() * 6.283 };
       if (Math.min(...gs) < 16 * MS || Math.min(...gs) > 60 * MS) continue;
-      isles.push({ x, z, rx: r * (0.85 + isr() * 0.3), rz: r * (0.85 + isr() * 0.3), h: 5 + isr() * 10, ph: isr() * 6.283 });
-      isles[isles.length - 1].r = Math.max(isles[isles.length - 1].rx, isles[isles.length - 1].rz);
+      o.r = Math.max(o.rx, o.rz);
+      if (fits(o)) isles.push(o);
     }
     // the sandbars: across the narrowest straits (up to three, at most one per island pair)
     const pairs = [];
@@ -408,11 +446,6 @@ export function generateMap(source = 1337) {
     pairs.sort((a, b) => a[0] - b[0]);
     for (const [, i, j] of pairs.slice(0, 2 + Math.floor(isr() * 2))) bars.push({ a: isles[i], b: isles[j], w: (5 + isr() * 3) * MS, ph: isr() * 6.283 });
   }
-  const isleDist = (o, x, z) => {   // distance from the island's middle in coast radii (1 at the waterline; a ragged coast)
-    const dx = x - o.x, dz = z - o.z, a = Math.atan2(dz, dx);
-    const wob = 1 + 0.12 * Math.sin(a * 2 + o.ph) + 0.08 * Math.sin(a * 5 - o.ph * 1.7) + 0.05 * Math.sin(a * 9 + o.ph * 3) + 0.24 * (fbm(x * 0.02 + o.ph, z * 0.02, seed + 71, 3) - 0.5);
-    return Math.hypot(dx / o.rx, dz / o.rz) / wob;
-  };
   const islandsHeight = (x, z) => {
     let h = SEA - 3 * fbm(x * 0.01, z * 0.01, seed + 75, 2);   // the sea floor
     for (const o of isles) {
@@ -489,6 +522,10 @@ export function generateMap(source = 1337) {
   };
 
   const hqs = layout.hqs.map((h) => ({ ...h }));
+  if (IS) for (const h of hqs) {   // (an HQ moves with its home island, kept clear of the open sea)
+    const o = isles.find((o) => o.home && Math.hypot(o.x - o.dx - h.x, o.z - o.dz - h.z) < 60 * MS);
+    if (o) { h.x += o.dx; h.z += o.dz; }
+  }
   // the archipelago's flags: the town on the main island, one on each islet with room for it (a smaller site, so
   // its levelling stays on the land), then more on the main island and the home islands' far sides up to five.
   // Lettered west to east. Own stream.
@@ -1212,7 +1249,15 @@ export function generateMap(source = 1337) {
       // a few piers (one per ~11 m, 2-4 a bridge) spread evenly over the gap, standing on the riverbed or the valley floor
       const np = Math.max(2, Math.min(12, Math.round(L / 11)));   // (a long viaduct: as many as it needs)
       for (let i = 0; i < np; i++) {
-        const k = Math.round(((i + 1) / (np + 1)) * (n - 1)), s = secs[k];
+        let k = Math.round(((i + 1) / (np + 1)) * (n - 1));
+        if (IS && secs[k].g < -0.5) {   // (the archipelago: not in a channel too narrow to leave a boat room beside it - to its edge)
+          let a = k, b = k;
+          while (a > 0 && secs[a - 1].g < -0.5) a--;
+          while (b < n - 1 && secs[b + 1].g < -0.5) b++;
+          if ((b - a + 1) * Math.abs(step) < 10) k = clamp(k - a <= b - k ? a - 1 : b + 1, 0, n - 1);
+          if (bridge.piers.some((pid) => boxes[pid].k === k)) continue;
+        }
+        const s = secs[k];
         if (!(s.g + 0.15 < s.low - BRIDGE_DECK)) continue;   // on the bank: the ground carries it there
         const ha = 0.45, hc = 1.1;   // pier: a slab across the deck (half along, half across)
         const pid = addBox(s.cx - (alongX ? ha : hc), s.g - 0.6, s.cz - (alongX ? hc : ha), s.cx + (alongX ? ha : hc), s.low - BRIDGE_DECK, s.cz + (alongX ? hc : ha), KIND.BRIDGE, 420 * hpK);
