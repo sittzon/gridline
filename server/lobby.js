@@ -14,6 +14,7 @@
 // way at once; per address, one player-made match open and a few made in a while, and a few wrong codes a minute.
 import { randomInt } from 'node:crypto';
 import { MapFiles } from './maps.js';
+import { savedMapsIn, readSavedMapOffThread, savedMapStamp } from './library.js';
 import { Game, sanitizeName } from './game.js';
 import { parseRules, gameOptions, rulesBots } from './rules.js';
 import { C, S, Writer, Reader, readHello, JOIN, MATCH_FLAG } from '../shared/protocol.js';
@@ -35,7 +36,8 @@ export const DEFAULT_CAPS = {
 const SWEEP_TICKS = 60;
 
 export class Lobby {
-  constructor({ maps = new MapFiles(), log = console.log, caps = {}, house = null } = {}) {
+  constructor({ maps = new MapFiles(), log = console.log, caps = {}, house = null, mapsDir = null } = {}) {
+    this.mapsDir = mapsDir;   // saved maps (maps/<slug>.glmap) a match may be made on: any there, read when chosen
     this.maps = maps;
     this.log = log;
     this.caps = { ...DEFAULT_CAPS, ...caps };
@@ -93,6 +95,8 @@ export class Lobby {
   async createFromRules(text, { ip = null, name = '' } = {}) {
     const house = this.house;
     if (!house) return { ok: false, error: 'The server has no battle running' };
+    const loaded = await this.loadSavedFor(text);   // (saved maps chosen: read and checked off the loop first)
+    if (!loaded.ok) return loaded;
     const parsed = parseRules(text, this.levelView());
     if (!parsed.ok) return parsed;
     const r = parsed.rules, now = Date.now(), c = this.caps;
@@ -117,6 +121,25 @@ export class Lobby {
     } catch (e) {
       return { ok: false, error: `Match not made: ${e.message}` };
     } finally { this.building--; }
+  }
+
+  // the saved maps a new match's rules name, read and checked in a worker (library.js) unless read already and the file
+  // is unchanged, into the server's saved maps (one Map, shared by every match): then parseRules accepts them
+  async loadSavedFor(text) {
+    if (!this.mapsDir) return { ok: true };
+    let raw = text;
+    if (typeof text === 'string') { try { raw = JSON.parse(text); } catch { return { ok: true }; } }   // (parseRules says what's wrong)
+    const keys = Array.isArray(raw?.maps) ? raw.maps.map((m) => (typeof m === 'string' || typeof m === 'number' ? parseLevelKey(m) : null)).filter((k) => isSavedMap(k)) : [];
+    if (!keys.length) return { ok: true };
+    const there = new Set(savedMapsIn(this.mapsDir).map((m) => m.key)), saved = this.house.game.savedMaps;
+    for (const key of new Set(keys)) {
+      if (!there.has(key)) continue;   // (not a file there: parseRules refuses it, unless loaded at start)
+      const known = saved.get(key);
+      if (known && (!known.stamp || known.stamp === savedMapStamp(key, this.mapsDir))) continue;
+      try { saved.set(key, await readSavedMapOffThread(key, { dir: this.mapsDir })); this.log(`[maps] ${key} read for a new match`); }
+      catch (e) { return { ok: false, error: e.message.replace(this.mapsDir, 'maps') }; }
+    }
+    return { ok: true };
   }
 
   // what this server plays, as the house match knows it (seed ceiling, saved maps): for checking rules
@@ -292,7 +315,9 @@ export class Lobby {
     const g = this.house?.game;
     if (!g) return { levels: [], seedMax: 0 };
     const keys = [...new Set([...g.levels, ...AUTHORED_LEVELS.map((l) => l.key), ...g.savedMaps.keys()])];
-    return { levels: keys.map((k) => { const i = g.levelInfo(k); return { key: i.key, name: i.name, biome: i.biome }; }), seedMax: g.seedMax };
+    const levels = keys.map((k) => { const i = g.levelInfo(k); return { key: i.key, name: i.name, biome: i.biome }; });
+    if (this.mapsDir) for (const m of savedMapsIn(this.mapsDir)) if (!keys.includes(m.key)) levels.push({ key: m.key, name: m.name, biome: null, saved: true });   // (read when a match is made on it)
+    return { levels, seedMax: g.seedMax };
   }
 
   // everyone, every match: a server shutting down

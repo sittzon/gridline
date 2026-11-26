@@ -121,7 +121,7 @@ export class LobbyScreen {
     list.dataset.ready = '1';
     if (!on) return;
     const seeds = [...this.picked].filter((k) => typeof k === 'number' && !this.levels.some((l) => l.key === k));
-    const all = [...this.levels.map((l) => ({ key: l.key, name: label(l.key), land: biome(l.biome).name })), ...seeds.map((k) => ({ key: k, name: label(k), land: 'seed' }))];
+    const all = [...this.levels.map((l) => ({ key: l.key, name: label(l.key), land: l.biome ? biome(l.biome).name : 'saved map' })), ...seeds.map((k) => ({ key: k, name: label(k), land: 'seed' }))];
     list.querySelector('.maps').innerHTML = all.map((l) => `<label class="row"><input type="checkbox" data-key="${esc(JSON.stringify(l.key))}"${this.picked.has(l.key) ? ' checked' : ''}> ${esc(l.name)} <small>${esc(l.land.toLowerCase())}</small></label>`).join('');
     for (const c of list.querySelectorAll('input[type=checkbox]')) c.onchange = () => { const k = JSON.parse(c.dataset.key); if (c.checked) this.picked.add(k); else this.picked.delete(k); };
     $('#cmSeed').max = this.seedMax || 100000;

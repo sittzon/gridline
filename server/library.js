@@ -3,6 +3,7 @@
 // other in the directory is read and checked when the commander's map command asks for it (readSavedMap), afresh
 // each time, so a map just saved again in the editor is the one that's played.
 import { readFileSync, statSync, readdirSync } from 'node:fs';
+import { Worker } from 'node:worker_threads';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -36,6 +37,24 @@ export function readSavedMap(key, { dir = MAPS_DIR, log = console.log } = {}) {
   const { name, seed, biome, saved } = decodeMap(bytes);
   log(`[maps] ${key} (${name}, ${biome}) checked in ${Math.round(performance.now() - t)} ms`);
   return { key, name, seed, biome, respawn: saved.respawn ?? undefined, bytes, hash: createHash('sha256').update(bytes).digest('hex').slice(0, 24) };
+}
+
+// readSavedMap in a worker thread (library-worker.js), for a server that is playing: resolves to the same object, with
+// `stamp` (the file's size and time: a later read can tell the file hasn't changed), or rejects with why not
+export function readSavedMapOffThread(key, { dir = MAPS_DIR } = {}) {
+  let stamp = '';
+  try { const st = statSync(mapFileOf(key, dir)); stamp = `${st.size}:${st.mtimeMs}`; } catch { /* the worker says why */ }
+  return new Promise((resolve, reject) => {
+    let w;
+    try { w = new Worker(new URL('./library-worker.js', import.meta.url), { workerData: { key, dir } }); } catch (e) { reject(e); return; }
+    w.once('message', (r) => (r.ok ? resolve({ ...r.m, stamp }) : reject(new Error(r.error))));
+    w.once('error', reject);
+    w.once('exit', (code) => { if (code) reject(new Error(`${key}: the map check stopped (${code})`)); });
+  });
+}
+// the file's stamp now (size and time), to see whether a map read before is still the file
+export function savedMapStamp(key, dir = MAPS_DIR) {
+  try { const st = statSync(mapFileOf(key, dir)); return `${st.size}:${st.mtimeMs}`; } catch { return null; }
 }
 
 // the saved maps in the directory, by name only (each is checked when it's chosen)

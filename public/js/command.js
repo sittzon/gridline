@@ -63,7 +63,7 @@ export class CommandUi {
   // the maps a commander can switch to: the server's list (any other level it plays works too, from chat: /map 42)
   async loadLevels() {
     if (this.levels) return;
-    try { this.levels = (await (await fetch('/api/matches', { cache: 'no-store' })).json()).levels || []; } catch { this.levels = []; }
+    try { this.levels = ((await (await fetch('/api/matches', { cache: 'no-store' })).json()).levels || []).filter((l) => !l.saved); } catch { this.levels = []; }   // (a saved map not read yet can't be switched to mid-match: a commander's command never reads a file)
     const label = (k) => { try { return levelLabel(k); } catch { return String(k); } };
     $('#mcMap').innerHTML = '<option value="next">Next in rotation</option>' + this.levels.map((l) => `<option value="${esc(JSON.stringify(l.key))}">${esc(label(l.key))}</option>`).join('');
   }

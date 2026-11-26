@@ -60,7 +60,7 @@ const houseOptions = (() => { try { return {
 }; } catch (e) { console.error(`gridline: ${e.message}`); process.exit(1); } })();
 const cap = (name) => (env[name] !== undefined && Number.isFinite(Number(env[name])) ? Number(env[name]) : undefined);
 const caps = Object.fromEntries(Object.entries({ matches: cap('MAX_MATCHES'), humans: cap('MAX_HUMANS'), bots: cap('MAX_BOTS') }).filter(([, v]) => v !== undefined));
-const lobby = new Lobby({ log, caps, house: houseOptions });
+const lobby = new Lobby({ log, caps, house: houseOptions, mapsDir });   // (any saved map in maps/ can be chosen for a new match)
 const game = (() => { try { return new Game({ ...houseOptions, maps: lobby.maps }); } catch (e) { console.error(`gridline: ${e.message}`); process.exit(1); } })();   // (a seed above SEED_MAX, an unknown level)
 lobby.add(game, { house: true });
 

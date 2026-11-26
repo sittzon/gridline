@@ -379,3 +379,32 @@ test('vote: none or a tie keeps the rotation; a named map means no vote', () => 
   one.tickets[1] = 0; one.checkRoundEnd();
   assert.equal(one.vote, null, 'one map, nothing to vote on');
 });
+
+// ---- saved maps in maps/ can be chosen for a new match (read off the loop when it's made)
+test('saved maps: every one in the directory is offered, and a match can be made on it', async () => {
+  const { mkdtempSync, writeFileSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { saveLevel } = await import('../tools/save-map.js');
+  const dir = mkdtempSync(join(tmpdir(), 'gridline-lobby-maps-'));
+  try {
+    writeFileSync(join(dir, 'my-island.glmap'), saveLevel('9', 'my-island').bytes);
+    writeFileSync(join(dir, 'broken.glmap'), Buffer.from('not a map'));
+    const lobby = new Lobby({ log: quiet, mapsDir: dir });
+    lobby.add(new Game({ seed: 7, bots: 0, maps: lobby.maps, seedMax: 100, log: quiet }), { house: true });
+    const offered = lobby.levelChoices().levels.filter((l) => l.saved).map((l) => l.key);
+    assert.deepEqual(offered.sort(), ['map:broken', 'map:my-island'], 'all the files, read only when chosen');
+    const ok = connect(lobby, 'Ann', { kind: JOIN.CREATE, rules: '{"maps":["map:my-island"],"bots":"none"}' });
+    await settled(ok);
+    const m = lobby.matches.get(readMatch(ok.last(S.MATCH)).id);
+    assert.equal(m.game.map.level, 'map:my-island', 'played on the saved map');
+    assert.ok(!lobby.levelChoices().levels.find((l) => l.key === 'map:my-island').saved, 'read now: a commander may switch to it');
+    const bad = connect(lobby, 'Bo', { kind: JOIN.CREATE, rules: '{"maps":["map:broken"]}' }, 'b');
+    await settled(bad);
+    assert.match(kickOf(bad), /not a map it can play/);
+    assert.ok(!kickOf(bad).includes(dir), 'no server paths in what a player is told');
+    const none = connect(lobby, 'Cy', { kind: JOIN.CREATE, rules: '{"maps":["map:nowhere"]}' }, 'c');
+    await settled(none);
+    assert.match(kickOf(none), /Not a map this server plays/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
