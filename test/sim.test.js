@@ -1149,6 +1149,22 @@ test('alpine: the gorge bridges\' tracks are graded down from the rims (no track
   }
 });
 
+test('alpine: a graded track runs from a road up to each team\'s mast on its summit', () => {
+  const m = createMap(18);
+  const tracks = m.roads.filter((r) => r.from === 'summit');
+  for (const t of m.towers) {
+    const r = tracks.find((q) => Math.hypot(q.pts[0][0] - t.x, q.pts[0][1] - t.z) < 35);
+    assert.ok(r, `a track up to team ${t.team}'s mast`);
+    let L = 0, steep = 0;
+    for (let i = 1; i < r.pts.length; i++) {
+      const [x0, z0] = r.pts[i - 1], [x1, z1] = r.pts[i], d = Math.hypot(x1 - x0, z1 - z0);
+      L += d; if (Math.abs(m.heightAt(x1, z1) - m.heightAt(x0, z0)) / d > 0.25) steep += d;
+    }
+    assert.ok(steep < L * 0.1, `team ${t.team}'s track: ${steep.toFixed(0)} of ${L.toFixed(0)} m steeper than 25%`);
+  }
+  assert.equal(m.cableLines.length, 2, 'both cable cars still stand');
+});
+
 test('alpine winter: a valley between mountains, flags on its floor, a cable car, snow that slows vehicles off the roads', async () => {
   const { supportCosts } = await import('../shared/map.js');
   const { createVehicle, stepVehicle, VT } = await import('../shared/vehicles.js');

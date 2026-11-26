@@ -666,6 +666,7 @@ export function generateMap(source = 1337) {
   };
 
   const rects = []; // occupied footprints for placement checks
+  let roadSpline = null;   // (the road block's spline, for the summit tracks laid after the settlements)
   const overlaps = (x0, z0, x1, z1, m) => rects.some((r) => x0 - m < r[2] && x1 + m > r[0] && z0 - m < r[3] && z1 + m > r[1]);
 
   const bridges = [];   // filled while the roads are laid out
@@ -693,7 +694,7 @@ export function generateMap(source = 1337) {
     const planned = [];
     const ROUTE_CELL = 5, ROUTE_W = Math.round(MAP_SIZE / ROUTE_CELL) + 1;   // the router's grid (contourRoute)
     const cr = (a0, a1, a2, a3, t) => 0.5 * (2 * a1 + (-a0 + a2) * t + (2 * a0 - 5 * a1 + 4 * a2 - a3) * t * t + (-a0 + 3 * a1 - 3 * a2 + a3) * t * t * t);
-    const spline = (ctrl) => {   // Catmull-Rom through the control points, sampled every ~2 m, ending exactly on the last
+    const spline = roadSpline = (ctrl) => {   // Catmull-Rom through the control points, sampled every ~2 m, ending exactly on the last
       const pts = [];
       for (let i = 0; i < ctrl.length - 1; i++) {
         const c0 = ctrl[Math.max(0, i - 1)], c1 = ctrl[i], c2 = ctrl[i + 1], c3 = ctrl[Math.min(ctrl.length - 1, i + 2)];
@@ -1018,7 +1019,7 @@ export function generateMap(source = 1337) {
   // straighten back into a steep line. Water is dear (a river is crossed where it's narrow; bridges come later), and
   // a slow noise field adds a little meander on level ground. Returns the path's grid points, ends included.
   // Plain arithmetic and a heap with a fixed tie-break: the same route in every engine.
-  function contourRoute(x0, z0, x1, z1, net, soft = 1) {
+  function contourRoute(x0, z0, x1, z1, net, soft = 1, avoid = null) {   // avoid(x, z): ground a route must not cross
     const R = 5, M = Math.round(MAP_SIZE / R), D = 16;
     const lim = Math.floor((PLAY_BOUND - 20 + HALF) / R), lo = M - lim;   // not along the edge
     const toI = (v) => clamp(Math.round((v + HALF) / R), lo, lim);
@@ -1077,7 +1078,7 @@ export function generateMap(source = 1337) {
         const h0 = H(i, j);
         for (let e = 0; e < D; e++) {
           const ni = i + DIRS[e][0], nj = j + DIRS[e][1];
-          if (ni < lo || nj < lo || ni > lim || nj > lim) { edge[o * D + e] = Infinity; continue; }
+          if (ni < lo || nj < lo || ni > lim || nj > lim || (avoid && (avoid(wx(ni), wx(nj)) || avoid((wx(i) + wx(ni)) / 2, (wx(j) + wx(nj)) / 2)))) { edge[o * D + e] = Infinity; continue; }   // (a step's middle too: a long one may cut a corner)
           const r1 = R0(ni, nj), rm = heightAt((wx(i) + wx(ni)) / 2, (wx(j) + wx(nj)) / 2), h1 = Math.max(FLOOR, r1), hm = Math.max(FLOOR, rm), len = DLEN[e];
           const gr = Math.max(Math.abs(hm - h0), Math.abs(h1 - hm)) / (len / 2);
           edge[o * D + e] = len * (1 + soft * (30 * gr * gr + (gr > 0.12 ? 60 * (gr - 0.12) : 0))) * toll(ni, nj);
@@ -1118,15 +1119,15 @@ export function generateMap(source = 1337) {
   // blend back into the hillside. The flat tops of flag and HQ pads and wet ground are left alone (bridges own the banks). Done
   // before the bridges, which read the graded approaches.
   // how freely the land at (x, z), height h, may be graded (0: not at all)
-  function gradeFree(high = 0, keep = bridges.length) {
+  function gradeFree(high = 0, keep = bridges.length, guard = null) {
     const base = (x, z, h) => sites.reduce((w, st) => Math.min(w, smoothstep(st.inner - 4, st.inner, Math.hypot(x - st.x, z - st.z))),   // lanes cut up to the square's edge
       (high ? Math.max(smoothstep(22, 32, riverDist(x, z)), smoothstep(high, high + 6, h)) : smoothstep(22, 32, riverDist(x, z))) * smoothstep(0.6, 2.0, h));   // never dam the river or a lake
-    if (!high) return base;
+    if (!high) return guard ? (x, z, h) => base(x, z, h) * guard(x, z) : base;
     // (the gorge tracks: never the ground at or under the first `keep` bridges, those built before - a later track passing
     // one's end buried it)
     const spans = bridges.slice(0, keep).map((br) => ({ a: br.a, dx: br.b[0] - br.a[0], dz: br.b[1] - br.a[1] }));
     return (x, z, h) => {
-      let w = base(x, z, h);
+      let w = base(x, z, h) * (guard ? guard(x, z) : 1);
       for (const { a, dx, dz } of spans) {
         const t = clamp(((x - a[0]) * dx + (z - a[1]) * dz) / (dx * dx + dz * dz), 0, 1);
         w = Math.min(w, smoothstep(BRIDGE_HALF + 1, BRIDGE_HALF + 4, Math.hypot(x - a[0] - dx * t, z - a[1] - dz * t)));
@@ -1150,8 +1151,8 @@ export function generateMap(source = 1337) {
   // gorge's rims, far above it); relax - smoothing passes over the profile (fewer: it keeps closer to the ground);
   // cone - the profile leaves each pin (a road's own `pin` points) within the grade, so it starts at a deck's end
   // and meets the road it joins at their heights rather than half way to the envelopes.
-  function gradeRoads(list, maxGrade, { high = 0, relax = 160, cone = false, keep } = {}) {
-    const weight = new Float32Array(N * N), target = new Float32Array(N * N), near = cone ? new Float32Array(N * N).fill(Infinity) : null, free = gradeFree(high, keep);
+  function gradeRoads(list, maxGrade, { high = 0, relax = 160, cone = false, keep, guard = null } = {}) {   // guard(x, z): 0..1, ground graded only that freely (things already built)
+    const weight = new Float32Array(N * N), target = new Float32Array(N * N), near = cone ? new Float32Array(N * N).fill(Infinity) : null, free = gradeFree(high, keep, guard);
     for (const { pts, pin } of list) {
       const n = pts.length, ground = pts.map(([x, z]) => heightAt(x, z));
       // pads and banks are pinned to the ground; the profile between pins follows the graded envelopes, then is
@@ -2536,6 +2537,79 @@ export function generateMap(source = 1337) {
     if (P.length > 4) pistes.push({ pts: P, half: 7 });
   }
   const onPiste = (x, z, m = 0) => pistes.some((pp) => { for (let i = 1; i < pp.pts.length; i++) if (segDist(x, z, pp.pts[i - 1], pp.pts[i]) < pp.half + m) return true; return false; });
+  // A track up to each team's radio mast on its summit pad (alpine), laid once the settlements, cable cars and lodge
+  // stand, so it keeps clear of them: from the pad's edge, switchbacked down the mountain to the road that gives the
+  // gentlest climb - often a gorge bridge's track out on a rim, else one in the valley - by a waypoint on the
+  // mountain's side when the direct ways are too steep; then cut and filled like the gorge tracks (an even grade
+  // from pad to road), never under the buildings, stations, cable line or bridges. A summit no way reaches within
+  // SUMMIT_STEEP overall keeps its cable car alone.
+  if (summits.length && !layout.roads && roadSpline) {
+    const SUMMIT_SOFT = 12, SUMMIT_STEEP = 0.22, SUMMIT_GRADE = 0.15, R = 5, W = Math.round(MAP_SIZE / R) + 1;
+    const lines = cableLines.map((l) => [[l.lo.x, l.lo.z], [l.hi.x, l.hi.z]]);
+    const guardAt = (x, z, m) => !(rects.some((r) => x > r[0] - m && x < r[2] + m && z > r[1] - m && z < r[3] + m)
+      || lines.some(([a, b]) => segDist(x, z, a, b) < 7 + m) || bridges.some((br) => segDist(x, z, br.a, br.b) < BRIDGE_HALF + 2 + m) || inPlot(x, z, m));
+    const blocked = new Uint8Array(W * W);   // the router's 5 m grid: what a track must not cross (and water, and the HQ yards with their depots)
+    for (let j = 0; j < W; j++) for (let i = 0; i < W; i++) { const x = -HALF + i * R, z = -HALF + j * R; blocked[j * W + i] = guardAt(x, z, 3) && heightAt(x, z) > 0.6 && hqs.every((q) => Math.hypot(x - q.x, z - q.z) > 36) ? 0 : 1; }
+    const avoid = (x, z) => blocked[Math.round((z + HALF) / R) * W + Math.round((x + HALF) / R)] === 1;
+    const guard = (x, z) => (guardAt(x, z, 2) ? smoothstep(ROAD_HALF + 0.5, ROAD_HALF + 2.5, roadDist(x, z)) : 0);   // (nor the roads already laid: crossing one keeps it as it is)
+    const free = gradeFree(8, bridges.length, guard);
+    const network = roads.filter((r) => !r.infantry).flatMap((r) => r.pts.filter((q, i) => !r.spans?.some(([a, b]) => i >= a && i <= b)));
+    for (const m of summits) {
+      // where to: the road points that ask the gentlest climb as the crow flies, a few well apart
+      const side = Math.sign(m.x - riverX(m.z));   // (a road on the summit's side of the river: no crossing it again)
+      const cands = network.filter((q) => heightAt(q[0], q[1]) > 0.3 && Math.sign(q[0] - riverX(q[1])) === side && !avoid(q[0], q[1]) && Math.hypot(q[0] - m.x, q[1] - m.z) > 45 && Math.hypot(q[0] - m.x, q[1] - m.z) < 200 * MS)
+        .map((q) => ({ q, need: (m.y - heightAt(q[0], q[1])) / Math.hypot(q[0] - m.x, q[1] - m.z) + Math.hypot(q[0] - m.x, q[1] - m.z) / (2000 * MS) })).sort((a, b) => a.need - b.need || a.q[0] - b.q[0] || a.q[1] - b.q[1]);
+      const targets = [];
+      for (const { q } of cands) { if (targets.every((t) => Math.hypot(t[0] - q[0], t[1] - q[1]) > 70)) targets.push(q); if (targets.length >= 3) break; }
+      let track = null, best = Infinity;
+      const route = (a, ...stops) => {
+        const sx = m.x + Math.cos(a) * 28, sz = m.z + Math.sin(a) * 28;
+        if (avoid(sx, sz) || !guardAt(sx, sz, 2)) { return; }
+        let path = [[sx, sz]];
+        for (const [qx, qz] of stops) {
+          const [px, pz] = path[path.length - 1], leg = contourRoute(px, pz, qx, qz, new Uint8Array(W * W), SUMMIT_SOFT, avoid);
+          if (leg.length < 2) return;
+          leg[leg.length - 1] = [qx, qz];
+          path = path.concat(leg.slice(1));
+        }
+        // (no step back where the grid snapped the start)
+        if (path.length > 2 && (path[1][0] - path[0][0]) * (path[2][0] - path[1][0]) + (path[1][1] - path[0][1]) * (path[2][1] - path[1][1]) < 0 && Math.hypot(path[1][0] - path[0][0], path[1][1] - path[0][1]) < 4) path.splice(1, 1);
+        if (path.some(([px, pz]) => heightAt(px, pz) < 0.3)) return;
+        const cuts = (t) => t.some(([px, pz], k) => k > 2 && k < t.length - 3 && !guardAt(px, pz, 0));
+        let t = roadSpline(path);
+        if (cuts(t)) {   // (the curve cut a corner into something: the route's own straight legs instead)
+          t = [path[0]];
+          for (let k = 1; k < path.length; k++) { const [ax, az] = path[k - 1], [bx, bz] = path[k], n = Math.max(1, Math.round(Math.hypot(bx - ax, bz - az) / 2)); for (let j = 1; j <= n; j++) t.push([ax + (bx - ax) * j / n, az + (bz - az) * j / n]); }
+          if (cuts(t)) return;
+        }
+        for (let i = 0; i < t.length; i++) for (let k = t.length - 1; k >= i + 8; k--) {   // (a loop that comes back across itself: cut out, the grade evens the climb)
+          if (Math.abs(t[i][0] - t[k][0]) < 3.8 && Math.abs(t[i][1] - t[k][1]) < 3.8 && Math.hypot(t[i][0] - t[k][0], t[i][1] - t[k][1]) < 3.8) { t.splice(i + 1, k - i - 1); break; }
+        }
+        const ground = t.map(([px, pz]) => heightAt(px, pz));
+        const pg = pinGrade(t, ground, gradePins(t, ground, t.map((_, k) => k === 0 || k === t.length - 1), free));
+        if (pg < best) { best = pg; track = t; }
+      };
+      // the pad's edge is crowded (top station, lodge, the line): leave it where it's clear, nearest the way to go
+      const exits = [];
+      for (let k = 0; k < 16; k++) { const a = (k / 16) * Math.PI * 2, sx = m.x + Math.cos(a) * 28, sz = m.z + Math.sin(a) * 28; if (!avoid(sx, sz) && guardAt(sx, sz, 2)) exits.push(a); }
+      const toward = (x, z) => { const ta = Math.atan2(z - m.z, x - m.x), off = (a) => Math.abs(Math.atan2(Math.sin(a - ta), Math.cos(a - ta))); return [...exits].sort((a, b) => off(a) - off(b)).slice(0, 2); };
+      for (const q of targets) {
+        for (const a of toward(q[0], q[1])) { route(a, q); if (best <= SUMMIT_GRADE) break; }
+        if (best <= SUMMIT_GRADE) break;
+      }
+      // round the mountain by a point on its side that lies on the way (beyond it the road is ahead, not back past it)
+      for (const q of targets.slice(0, 2)) for (const rad of [70, 110]) for (let k = 0; k < 12 && best > SUMMIT_GRADE + 0.03; k++) {
+        const a = (k / 12) * Math.PI * 2, wx = m.x + Math.cos(a) * rad * MS, wz = m.z + Math.sin(a) * rad * MS, wh = heightAt(wx, wz);
+        if ((q[0] - wx) * Math.cos(a) + (q[1] - wz) * Math.sin(a) < 0 || Math.hypot(q[0] - wx, q[1] - wz) < 30) continue;
+        if (avoid(wx, wz) || Math.abs(wx) > PLAY_BOUND - 25 || Math.abs(wz) > PLAY_BOUND - 25 || wh < heightAt(q[0], q[1]) + 5 || wh > m.y - 15) continue;
+        for (const e of toward(wx, wz).slice(0, 1)) route(e, [wx, wz], q);
+      }
+      if (!track || best > SUMMIT_STEEP) continue;
+      gradeRoads([{ pts: track, pin: track.map((_, k) => k === 0 || k === track.length - 1) }], SUMMIT_GRADE, { high: 8, relax: 12, cone: true, guard });
+      roads.push({ from: 'summit', to: 'summit', pts: track, spans: [], infantry: false, track: true, bridges: [] });
+      for (const pt of track) { const k = rgKey(pt[0], pt[1]); (roadGrid.get(k) || roadGrid.set(k, []).get(k)).push(pt); }
+    }
+  }
   // HQ cover
   for (const h of hqs) {
     for (let s = 0; s < 4; s++) {
