@@ -791,6 +791,7 @@ export class Renderer {
     this.staticBagsAll = mkBoxVAO(4000, 1, null, lowPillow);
     this.meshRadius = {};
     this.glassSet = mkBoxVAO(Math.max(8, map.boxes.filter((b) => b.kind === KIND.GLASS).length + 4));
+    this.glassView = mkBoxVAO(this.glassSet.capacity);   // the panes in view and big enough to see (cullStatic): drawn instead of them all
     this.propSets = {};
 
     // each type has a near mesh and a low-card LOD mesh (distant trees and the shadow pass)
@@ -1020,6 +1021,7 @@ export class Renderer {
     this.setFoliage();
     this.prepareProps();
     this.reserveInstances(this.glassSet, map.boxes.filter((b) => b.kind === KIND.GLASS).length);
+    this.reserveInstances(this.glassView, this.glassSet.capacity); this.glassCull = null;
     this.glassData = null; this.propVis = null; this.cullAt = null;
     this.padData = null;   // the depot pads are rebuilt for the new map's bases
     this.createRoadTex();
@@ -1738,6 +1740,7 @@ export class Renderer {
       const k = cullCells(cells, this.staticSorted, this.staticView, S, (x, y, z, r) => sphereVisible(P, x, y, z, r), pxk ? (c) => cellTake(c, cp, pxk, SMALL_PX) : null);
       this.uploadInstances(this.staticBoxesView, this.staticView, k);
     }
+    this.cullGlass(cp, pxk);
     // the house the camera is in (its furniture is always drawn); furniture in a whole house more than INTERIOR_DIST
     // off isn't: from outside it shows at most through a window
     const camB = this.buildingAt(cp[0], cp[1], cp[2]), intact = this.bldIntact;
@@ -1784,6 +1787,23 @@ export class Renderer {
     const cap = set.capacity, s1 = this.makeBoxSet(cap, i1), s2 = this.makeBoxSet(cap, i2);
     set.lod = 0; s1.lod = 1; s2.lod = 2;   // (the editor's LOD view)
     return (set.lv = { cap, s1, s2, o1: new Float32Array(cap * BOX_STRIDE), o2: new Float32Array(cap * BOX_STRIDE) });
+  }
+  // the window panes in view, and big enough to see, for the glass pass (all of them had been drawn wherever the camera
+  // looked: seen with the level editor's player camera). A gone pane is flattened (no size): skipped
+  cullGlass(cp, pxk) {
+    const S = BOX_STRIDE, src = this.glassData, n = this.glassCount || 0;
+    if (!src) { this.glassView.count = 0; return; }
+    const out = this.glassCull && this.glassCull.length >= src.length ? this.glassCull : (this.glassCull = new Float32Array(src.length));
+    let k = 0;
+    for (let i = 0; i < n; i++) {
+      const o = i * S, size = shownSize(src, o);
+      if (!size) continue;
+      const x = src[o + 12], y = src[o + 13], z = src[o + 14], d = Math.hypot(x - cp[0], y - cp[1], z - cp[2]);
+      if (pxk && size * pxk < SMALL_PX * d) continue;
+      if (!this.sphereVisible(x, y, z, diameter(src, o) * 0.5)) continue;
+      out.set(src.subarray(o, o + S), k * S); k++;
+    }
+    this.uploadInstances(this.glassView, out, k);
   }
   refreshProps() { if (this.propVis) this.writeProps(this.propVis); }
 
@@ -2039,7 +2059,7 @@ export class Renderer {
     p.v3('uSunDir', E.light).v3('uCelestial', E.sun).v3('uSunColor', E.sunColor).v3('uCamPos', this.camPos)
       .v3('uSkyZen', E.zen).v3('uSkyHor', E.hor).v3('uSunGlow', E.glow).v3('uAmbSky', E.ambSky).v3('uAmbGnd', E.ambGnd).v3('uFlashAmb', E.flashAmb)
       .f('uNight', E.night).f('uCloud', E.cloud).f('uWet', E.wet).f('uRain', E.rain).v4('uWind', E.wind).v4('uDrift', this.drift || [0, 0, 0, 0])
-      .f('uTime', this.time).m4('uShadowMat', this.shadowMat).f('uShadowTexel', 1 / this.shadowSize).f('uShadowSoft', this.q.softShadow ? 1 : 0).f('uFogDensity', E.fog * (1 - Math.min(1, (this.overhead || 0) * 3) * 0.96)).f('uUnder', this.under || 0)
+      .f('uTime', this.time).m4('uShadowMat', this.shadowMat).f('uShadowTexel', 1 / this.shadowSize).f('uShadowSoft', this.q.softShadow ? 1 : 0).f('uFogDensity', E.fog * (1 - Math.min(1, (this.overhead || 0) * 3) * 0.96) * (this.fogScale ?? 1))   // (fogScale: the level editor's fog toggle, 1 in the game).f('uUnder', this.under || 0)
       .i('uNumLights', this.numLights).f('uSnow', this.map ? this.biomePal().snow : 0).f('uSnowLine', this.map ? this.biomePal().snowLine : 0).f('uSand', this.map ? this.biomePal().sand : 0);
     if (this.numLights) {
       gl.uniform4fv(p.u('uLightPos[0]'), this.lightPos); gl.uniform4fv(p.u('uLightCol[0]'), this.lightCol); gl.uniform4fv(p.u('uLightDir[0]'), this.lightDir);
@@ -2085,13 +2105,19 @@ export class Renderer {
   drawShapes(p, list) { for (const t of list) this.drawBoxes(p, t); }
   drawShapesLow(p, list, low) { for (let k = 0; k < list.length; k++) { const l = low[k]; if (l) { l.count = list[k].count; this.drawBoxes(p, l); } else this.drawBoxes(p, list[k]); } }
   // f.cloths: [{ x, y, z (top of flag at pole), dir: [x, z], wind, col, emblem, letter, pulse, phase }]
-  drawFlagCloths(p, cloths) {
+  // shadow: for the shadow map (only the cloths its area reaches), else the main pass (only those in view). Every cloth
+  // on the map - the flags', the radio masts' - had been drawn in every pass, a draw each (seen with the level
+  // editor's player camera)
+  drawFlagCloths(p, cloths, shadow = false) {
     if (!cloths || !cloths.length) return;
-    const gl = this.gl;
+    const gl = this.gl, sc = this.shadowC;
     gl.bindVertexArray(this.flagCloth.vao);
     p.f('uTime', this.time);
     for (const c of cloths) {
       const sz = c.size || [2.6, 1.6];
+      // round the cloth: from the anchor along its direction and down, with room for its flutter
+      const x = c.x + c.dir[0] * sz[0] * 0.5, y = c.y - sz[1] * 0.5, z = c.z + c.dir[1] * sz[0] * 0.5, r = Math.hypot(sz[0], sz[1]) * 0.5 + 0.8;
+      if (shadow ? sc && Math.hypot(x - sc[0], z - sc[1]) > sc[2] * 1.42 + r : !this.sphereVisible(x, y, z, r)) continue;
       p.v2('uSize', sz[0], sz[1]).v3('uAnchor', [c.x, c.y, c.z]).v2('uDir', c.dir[0], c.dir[1]).f('uFlagWind', c.wind).f('uPhase', c.phase).v3('uFlagCol', c.col).i('uEmblem', c.emblem)
         .i('uLetter', c.letter ?? -1).f('uPulse', c.pulse || 0);
       gl.drawArrays(gl.TRIANGLES, 0, this.flagCloth.count);
@@ -2507,7 +2533,7 @@ export class Renderer {
     this.drawCharacters(f.chars, true);
     gl.disable(gl.CULL_FACE);
     P.flagD.use().m4('uViewProj', this.lightVP);
-    this.drawFlagCloths(P.flagD, f.cloths);
+    this.drawFlagCloths(P.flagD, f.cloths, true);
     this.pmark('shadowFoliage');
     this.cullFoliage('shadow', this.shadowC[0], this.shadowC[1], this.shadowC[2] * 1.1);
     P.treeD.use().m4('uViewProj', this.lightVP).f('uTime', this.time).v4('uWind', E.wind).f('uWet', E.wet);
@@ -2531,7 +2557,7 @@ export class Renderer {
       this.drawCharacters(f.chars, true);
       gl.disable(gl.CULL_FACE);
       P.flagD.use().m4('uViewProj', this.lightVP);
-      this.drawFlagCloths(P.flagD, f.cloths);
+      this.drawFlagCloths(P.flagD, f.cloths, true);
       P.treeD.use().m4('uViewProj', this.lightVP);
       this.drawFoliage(P.treeD);
       this.lightVP = VP;
@@ -2723,10 +2749,10 @@ export class Renderer {
     }
 
     // window glass: see-through, premultiplied blend, no depth writes
-    if (this.glassSet.count) {
+    if (this.glassView.count) {
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.disable(gl.CULL_FACE);
       P.box.use(); this.setCommon(P.box, this.viewProj);
-      this.drawBoxes(P.box, this.glassSet);
+      this.drawBoxes(P.box, this.glassView);
       gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     }
     this.pmark('particles');

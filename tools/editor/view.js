@@ -71,7 +71,8 @@ export class View {
     const k = (code) => (this.held.has(code) ? 1 : 0);
     const go = k('KeyW') - k('KeyS'), side = k('KeyD') - k('KeyA'), up = k('KeyE') - k('KeyQ');
     if (go || side || up) {
-      const v = (this.held.has('ShiftLeft') || this.held.has('ShiftRight') ? 90 : 28) * dt, f = this.forward(), r = this.right();
+      // Shift: fast; C (the game's crouch): slow, for placing a player's eye or framing something small
+      const v = (this.held.has('KeyC') ? 7 : this.held.has('ShiftLeft') || this.held.has('ShiftRight') ? 90 : 28) * dt, f = this.forward(), r = this.right();
       for (let i = 0; i < 3; i++) this.pos[i] += (f[i] * go + r[i] * side + (i === 1 ? up : 0)) * v;
     }
     this.clamp();

@@ -254,6 +254,10 @@ el('div', { className: 'rule' }, mapBox);
 const slugIn = el('input', { id: 'ed-slug', placeholder: 'file name', maxLength: 40, spellcheck: false });
 const saveRow = row(mapBox, slugIn);
 button('Save', () => save(), saveRow, 'ed-save', 'primary');
+// the game's fog and haze over the view (off by default: in the editor the far side of the map should be as plain as the near)
+const fogIn = el('input', { id: 'ed-fog', type: 'checkbox', checked: localStorage.getItem('gl.editor.fog') === '1', onchange() { this.blur(); localStorage.setItem('gl.editor.fog', this.checked ? '1' : '0'); showFog(); } });
+el('label', { className: 'check', title: 'the game’s distance fog and weather haze (the game always has it)' }, mapBox, [fogIn, 'Fog']);
+function showFog() { if (window.BF?.renderer) window.BF.renderer.fogScale = fogIn.checked ? 1 : 0; }
 const playRow = row(mapBox);
 button('Play it', play, playRow, 'ed-play', 'primary');
 const stopBtn = button('Stop the game', () => step('stop'), playRow, 'ed-stop');
@@ -308,7 +312,7 @@ el('label', { className: 'check' }, placeBox, [lodIn, 'Colour by detail level'])
 const lodKey = el('div', { id: 'ed-lod-key', className: 'lodkey', hidden: true }, placeBox,
   [['full', 'l0'], ['mid', 'l1'], ['far', 'l2'], ['no levels', 'none']].map(([t, c]) => el('span', { className: c, textContent: t })));
 el('p', { className: 'hint', textContent: 'Colour by detail level: vehicles’ and props’ meshes, soldiers, trees and bushes (near cards or the low-card mesh) and sandbags tinted by the level drawn; buildings’ boxes have no levels, only the cut of what is too small to see, so they show how near it they are - green well over it, yellow small (under 12 px), red within 3x of it (under 4.5 px), the next to go -, chosen for the player camera’s eye when it’s on (else this view’s). Shadows always take the far level and aren’t tinted.' }, placeBox);
-el('p', { className: 'hint', textContent: 'Place: press where the eye stands and drag the way it looks. What it draws: the frustum, culling, detail levels, draw distances, shadows, lights, grass and furniture are the game’s for that eye (the player’s quality as set now); what it wouldn’t draw is missing from this view. Through its eyes (V): its view, moved with this view’s keys. Copy gives BF.camOverride for the game’s console (BF.bench, BF.report).' }, placeBox);
+el('p', { className: 'hint', textContent: 'Place: press where the eye stands and drag the way it looks. What it draws: the frustum, culling, detail levels, draw distances, shadows, lights, grass and furniture are the game’s for that eye (the player’s quality as set now); what it wouldn’t draw is missing from this view. Through its eyes (V): its view, moved with this view’s keys. Copy gives BF.camOverride for the game’s console (BF.bench, BF.report). Esc removes it (placing it, looking through it and all) and turns the colours by detail level off.' }, placeBox);
 const camOut = el('div', { id: 'ed-cam-info', className: 'info' }, placeBox);
 // balance, by parameters (never the layout): how long a wrecked vehicle takes to come back, following the score
 // (levels.js respawn), and bots playing it
@@ -434,7 +438,7 @@ icon('keys', keysTab); el('span', { textContent: 'Keys' }, keysTab);
 const help = el('div', { id: 'ed-keys', className: 'reg', hidden: true }, document.body);
 el('h2', { textContent: 'Mouse and keys' }, help);
 for (const [k, v] of [['Click', 'pick anything · Shift-click: several'], ['Drag', 'move it (Shift: fine) · its arrows: one axis'], ['White knob', 'turn (15°, Shift 1°) · R a quarter, Shift R back'],
-  ['Right-drag', 'look · Alt-drag or middle button: orbit'], ['W A S D', 'fly · Q E down, up · Shift faster'], ['Wheel', 'forward · F frames what’s picked'], ['Arrows', 'nudge 1 m'],
+  ['Right-drag', 'look · Alt-drag or middle button: orbit'], ['W A S D', 'fly · Q E down, up · Shift faster · C (crouch) slower'], ['Wheel', 'forward · F frames what’s picked'], ['Arrows', 'nudge 1 m'],
   ['H', 'send home'], ['Del', 'take it away'], ['Esc', 'cancel, or drop the pick'], ['Ctrl/Cmd Z', 'undo · with Shift, redo'], ['Ctrl/Cmd S', 'save'], ['1 – 6', 'the tool tabs'],
   ['Brushes', 'hold still to keep going · Shift: lower for raise and back · [ ] or Alt-wheel: size'],
   ['Drag on nothing', 'a band: picks every object in it (Shift: adds)'], ['Ctrl/Cmd C V D', 'copy, put down under the pointer, a copy beside it'],
@@ -685,6 +689,15 @@ function setCamMode(mode) {
   if (!view.player) { camModeIn.value = ''; if (mode) say('Place the camera first (or From this view)', true); return; }
   if (mode === 'look' && survey?.kind === 'camera') cancel();
   view.setPlayerMode(mode); camPut(view.player);
+}
+// the player camera taken away: back to this view (from looking through it), off the map, forgotten for the tab
+function camRemove() {
+  if (!view.player) return;
+  view.setPlayerMode(null);
+  view.player = null; view.hold();
+  sessionStorage.removeItem('gl.editor.cam');
+  camModeIn.value = ''; camInfoAt = 0;
+  refresh();
 }
 function camCopy() {
   const P = view.player;
@@ -1429,7 +1442,15 @@ addEventListener('keydown', (e) => {
   else if (e.code === 'KeyH') goHome();
   else if (e.code === 'KeyV') setCamMode(view.player?.mode === 'look' ? 'cull' : 'look');
   else if (e.code === 'Delete' || e.code === 'Backspace') remove();
-  else if (e.code === 'Escape') { if (placing || drag || brush || drawing || survey || sight) cancel(); else { picked = null; group = []; say(''); refresh(); } }
+  else if (e.code === 'Escape') {   // the tool on; else the player camera, placing it, looking through it and all; else what's picked
+    if (placing || drag || brush || drawing || (survey && survey.kind !== 'camera') || sight) cancel();
+    else if (survey?.kind === 'camera' || view.player) {   // (and the colours by detail level with it)
+      const was = !!view.player; cancel(); camRemove();
+      if (lodIn.checked) { lodIn.checked = false; showLod(); }
+      if (was) say('Player camera removed');
+    }
+    else if (picked || group.length) { picked = null; group = []; say(''); refresh(); }
+  }
   else if (picked && e.code.startsWith('Arrow')) {
     // along whichever world axis is nearest the screen's
     const q = round(view.yaw / (PI / 2)), fx = -round(sin(q * PI / 2)), fz = -round(cos(q * PI / 2));
@@ -1490,6 +1511,7 @@ function overlook() {
 // ---------------- start ----------------
 await until(() => window.BF?.map?.hash && window.BF.renderer);
 view = new View(window.BF);
+showFog();
 view.cullBack = backIn.checked;
 showLod();
 try {   // the player camera this tab had (a reload keeps it)

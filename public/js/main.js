@@ -855,16 +855,20 @@ function updateBirds(dt, eye) {
     else { f.cx += (f.hx - f.cx) * dt * 0.05; f.cz += (f.hz - f.cz) * dt * 0.05; f.oy *= 1 - dt * 0.1; }   // drift home, settle lower
     if (Math.hypot(f.cx - eye[0], f.cz - eye[2]) > 260) continue;
     const g = Math.max(map.heightAt(f.cx, f.cz), 0) + f.alt + f.oy, flee = f.fleeT > 0;
+    // out of view: not drawn at all (shadows from 20-30 m up aren't worth it; they had been drawn in both passes
+    // wherever the camera looked) - still flown, so a flock doesn't freeze while no one looks
+    const out = writerFor(f.cx, g, f.cz, f.r + 8) === dyn ? dyn : null;
     for (const b of f.birds) {
       b.a += dt * f.dir * (flee ? 1.6 : 0.55) * b.sp;
       const r = f.r + b.dr, x = f.cx + Math.cos(b.a) * r, z = f.cz + Math.sin(b.a) * r, y = g + b.dy + Math.sin(G.time * 0.7 + b.ph) * 1.2;
       const yaw = Math.atan2(Math.sin(b.a) * f.dir, Math.cos(b.a) * f.dir) ;   // tangent to the circle
       mat4.compose(birds.m, x, y, z, yaw, 0, f.dir * -0.25, 1, 1, 1);
-      dyn.box(birds.m, 0, 0, 0, 0.09, 0.07, 0.3, BIRD_COL, MAT.CLOTH);
+      if (!out) continue;
+      out.box(birds.m, 0, 0, 0, 0.09, 0.07, 0.3, BIRD_COL, MAT.CLOTH);
       const flap = Math.sin(G.time * (flee ? 16 : 9) * b.sp + b.ph) * (flee ? 0.9 : 0.6);
       for (const sd of [-1, 1]) {
         mat4.compose(birds.w, x, y, z, yaw, 0, f.dir * -0.25 + sd * flap, 1, 1, 1);
-        dyn.box(birds.w, sd * 0.2, 0, 0.02, 0.34, 0.015, 0.13, BIRD_COL, MAT.CLOTH);
+        out.box(birds.w, sd * 0.2, 0, 0.02, 0.34, 0.015, 0.13, BIRD_COL, MAT.CLOTH);
       }
     }
   }
@@ -4023,9 +4027,12 @@ function writeFlags() {
     mat4.compose(tmpM, f.x, f.y, f.z, 0, -Math.PI / 2, 0, 1, 1, 1);
     const bc = BEACON_COL[st.owner >= 0 ? st.owner : 2], bk = (st.owner >= 0 ? 0.75 : 0.35) + pulse * 2.2, bcol = flagBeacon[i] || (flagBeacon[i] = [0, 0, 0]);
     bcol[0] = bc[0] * bk; bcol[1] = bc[1] * bk; bcol[2] = bc[2] * bk;
-    dyn.box(tmpM, 0, 0, 8.6, 0.24, 0.24, 0.22, bcol, MAT.EMISSIVE, SHAPE.CYL);
+    // (in view, or near enough to cast into it: writerFor round the whole pole - they had been drawn for every flag in
+    // both passes wherever the camera looked, seen with the level editor's player camera)
+    const out = writerFor(f.x, f.y + 4.4, f.z, 4.6);
+    out?.box(tmpM, 0, 0, 8.6, 0.24, 0.24, 0.22, bcol, MAT.EMISSIVE, SHAPE.CYL);
     // a coloured collar at head height marks the holder up close
-    dyn.box(tmpM, 0, 0, 1.9, 0.17, 0.17, 0.35, FLAG_COL[st.owner >= 0 ? st.owner : 2], MAT.METAL, SHAPE.CYL);
+    out?.box(tmpM, 0, 0, 1.9, 0.17, 0.17, 0.35, FLAG_COL[st.owner >= 0 ? st.owner : 2], MAT.METAL, SHAPE.CYL);
     flagCloths.push({ x: f.x + wx * 0.07, y: top, z: f.z + wz * 0.07, dir: [wx, wz], wind: ws, col: FLAG_COL[side >= 0 ? side : 2], emblem: side + 1,
       letter: 'ABCDEF'.indexOf(f.name), pulse, phase: i * 1.7 });
   });
