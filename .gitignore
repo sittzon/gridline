@@ -3,6 +3,7 @@ screenshots
 .DS_Store
 .admin-token
 tools/sound/out
+tools/model-lab/out
 telemetry
 
 # the level editor's unsaved work (tools/editor/document.js autosave)

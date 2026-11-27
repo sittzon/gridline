@@ -1,0 +1,72 @@
+/* The model lab over the game's view, in the game's own field-map tokens. The game's page under it only draws. */
+#menu, #hud, #deploy, #conn, #pause, #touch, #unlockHint, #bigmap, canvas#overlay { display: none !important; }
+#ml-view { position: fixed; inset: 0; z-index: 900; touch-action: none; cursor: grab; }
+#ml-view:active { cursor: grabbing; }
+#ml-labels { position: fixed; inset: 0; z-index: 901; pointer-events: none; }
+#ml-labels div { position: absolute; left: 0; top: 0; font: 600 12px var(--mono); text-shadow: 0 1px 3px #000, 0 0 2px #000; white-space: nowrap; }
+#ml-panel, #ml-card, #ml-bar { position: fixed; z-index: 902; background: var(--panel); color: var(--fg); font: 13px var(--font); border: 1px solid var(--line); box-sizing: border-box; }
+#ml-panel button, #ml-card button, #ml-bar button, #ml-bar select, #ml-card textarea, #ml-panel input { font: inherit; color: var(--fg); background: var(--panel-2); border: 1px solid var(--line); border-radius: 3px; }
+#ml-panel button:hover, #ml-card button:hover, #ml-bar button:hover { border-color: var(--accent); }
+.on { border-color: var(--accent) !important; color: var(--accent) !important; }
+.dim { color: var(--dim); }
+
+#ml-panel { left: 10px; top: 10px; bottom: 10px; width: 270px; display: flex; flex-direction: column; gap: 8px; padding: 10px; }
+.ml-title { font-weight: 700; letter-spacing: 0.12em; }
+.ml-title span { color: var(--dim); font-weight: 400; letter-spacing: 0; margin-left: 6px; }
+.ml-tabs { display: flex; flex-wrap: wrap; gap: 4px; }
+.ml-tabs button { padding: 3px 7px; cursor: pointer; }
+.ml-tabs i { font-style: normal; color: var(--dim); margin-left: 3px; }
+.ml-tabs b { margin-left: 4px; color: var(--danger); font-weight: 600; }
+.ml-search { padding: 5px 7px; }
+.ml-list { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+.ml-item { display: flex; align-items: center; gap: 6px; padding: 4px 6px; text-align: left; cursor: pointer; border-color: transparent !important; background: transparent !important; }
+.ml-item.on { background: rgba(242, 193, 78, 0.1) !important; }
+.ml-item .nm { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ml-item .st { color: var(--accent); font-size: 11px; }
+.ml-item .nt { color: var(--dim); }
+.ml-item .tr { color: var(--dim); font: 11px var(--mono); }
+.dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.dot.ok { background: var(--good); } .dot.note { background: var(--accent); } .dot.warn { background: var(--danger); }
+.ml-sum { color: var(--dim); font-size: 11px; }
+
+#ml-card { right: 10px; top: 10px; bottom: 10px; width: 340px; overflow-y: auto; padding: 12px; }
+#ml-card h2 { margin: 0; font-size: 18px; text-transform: capitalize; }
+#ml-card h3 { margin: 14px 0 6px; font-size: 12px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--dim); }
+#ml-card .id { font: 11px var(--mono); color: var(--dim); margin-bottom: 8px; }
+#ml-card table { border-collapse: collapse; width: 100%; font: 12px var(--mono); margin: 4px 0; }
+#ml-card th, #ml-card td { text-align: right; padding: 2px 4px; border-bottom: 1px solid var(--line); }
+#ml-card th:first-child, #ml-card td:first-child { text-align: left; }
+#ml-card th { color: var(--dim); font-weight: 400; }
+#ml-card details { margin: 6px 0; } #ml-card summary { cursor: pointer; color: var(--dim); }
+#ml-card p { margin: 6px 0; }
+.finds { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 5px; }
+.finds li { padding: 5px 7px; border-left: 3px solid var(--line); background: var(--panel-2); font-size: 12px; line-height: 1.35; }
+.finds li.warn { border-color: var(--danger); } .finds li.note { border-color: var(--accent); } .finds li.ok { border-color: var(--good); color: var(--dim); }
+.finds code { font: 11px var(--mono); color: var(--dim); }
+.finds button { font-size: 11px !important; padding: 1px 6px; margin-left: 4px; cursor: pointer; }
+.stars { display: flex; align-items: center; gap: 2px; }
+.stars button { font-size: 18px !important; padding: 0 5px; border-color: transparent !important; background: none !important; color: var(--faint) !important; cursor: pointer; }
+.stars button.on { color: var(--accent) !important; }
+.stars span { margin-left: 8px; font-size: 11px; }
+.tags { display: flex; flex-wrap: wrap; gap: 4px; margin: 8px 0; }
+.tags button { font-size: 11px !important; padding: 2px 7px; cursor: pointer; border-radius: 10px !important; }
+#ml-card textarea { width: 100%; box-sizing: border-box; min-height: 90px; padding: 6px; resize: vertical; }
+#ml-card .row { display: flex; gap: 6px; align-items: center; margin-top: 6px; }
+#ml-card .row button { padding: 5px 9px; cursor: pointer; }
+#ml-card .save { border-color: var(--accent) !important; }
+#ml-card .msg { color: var(--dim); font-size: 11px; }
+.shots { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 8px; }
+.shots img { width: 100%; display: block; border: 1px solid var(--line); }
+
+#ml-bar { left: 290px; right: 360px; bottom: 10px; padding: 8px 10px; display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
+#ml-bar .grp { display: flex; align-items: center; gap: 5px; }
+#ml-bar label { color: var(--dim); font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; }
+#ml-bar label.chk { text-transform: none; letter-spacing: 0; font-size: 12px; display: flex; align-items: center; gap: 3px; color: var(--fg); }
+#ml-bar button, #ml-bar select { padding: 3px 7px; cursor: pointer; }
+#ml-bar input[type=range] { width: 120px; accent-color: var(--accent); }
+#ml-bar .scrub { width: 220px; }
+#ml-bar .distv, #ml-bar .framev, #ml-bar .walkv { font: 12px var(--mono); min-width: 54px; }
+#ml-bar .lodv { font: 12px var(--mono); }
+body.ml-bare #ml-panel, body.ml-bare #ml-card { display: none; }
+body.ml-bare #ml-bar { left: 10px; right: 10px; }
+#ml-loading { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 1000; background: var(--panel); color: var(--fg); font: 14px var(--font); padding: 14px 18px; border: 1px solid var(--line); }

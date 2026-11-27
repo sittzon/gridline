@@ -229,6 +229,15 @@
         "HTTPS_PORT": "8447"
       },
       "port": 8084
+    },
+    {
+      "name": "model-lab",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "run",
+        "model-lab"
+      ],
+      "port": 8094
     }
   ]
 }

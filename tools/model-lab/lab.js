@@ -1,0 +1,421 @@
+// The model lab's page, over the game's own page (server.js serves both). The game draws an empty battle; this puts one
+// asset at a time on a stage near an HQ through the game's dev hooks and flies an orbit camera round it:
+//   - characters (each class, any clip or the game's own blend of gaits and stances, with or without the rifle),
+//   - clips (scrubbed frame by frame, the frames checks.js flags one click away),
+//   - vehicles (each team's, wheels turning, rotors spinning), weapons, props and the structures' pieces,
+//   - detail levels: as the game picks them at the camera's distance, one forced, or all three side by side, with the
+//     renderer's LOD tint;
+// and keeps the user's verdict per asset (rating, tags, a note, screenshots) in tools/model-lab/out/notes.json, beside
+// the automatic findings, for whoever works on the models next.
+import { MESH, PROP_LOOK, MAT } from '/js/renderer.js';
+import { mat4 } from '/fieldkit/core/math.js';
+import { CLASS_NAMES, WEAPONS } from '/shared/constants.js';
+
+const { PI, sin, cos, atan2, asin, hypot, max, min, round, log, exp, abs } = Math;
+const until = (cond) => new Promise((done) => { const t = setInterval(() => { if (cond()) { clearInterval(t); done(); } }, 100); });
+const el = (tag, props = {}, parent = null, kids = []) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); parent?.append(e); return e; };
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+
+const KINDS = [['char', 'Characters'], ['clip', 'Animations'], ['veh', 'Vehicles'], ['weapon', 'Weapons'], ['prop', 'Props'], ['struct', 'Structures'], ['legacy', 'Legacy']];
+const VEH = { tank: [0, 0], tankb: [0, 1], jeep: [1, 0], jeepb: [1, 1], heli: [2, 0], helib: [2, 1], boat: [4, 0] };
+const TAGS = ['looks right', 'proportions', 'silhouette', 'shading / normals', 'texture', 'colour', 'LOD pop', 'LOD holes', 'too heavy', 'clipping', 'animation pop', 'foot sliding', 'loop seam', 'pose', 'scale'];
+const LIGHTS = { noon: null, morning: { time: 8, cloud: 0.2 }, evening: { time: 18.6, cloud: 0.25 }, overcast: { time: 13, cloud: 0.95 }, night: { time: 23.5, cloud: 0.1 } };
+const LOD_COL = ['#5fe676', '#ffd127', '#ff4d38'];
+
+// ---------------- state
+const S = {
+  assets: [], notes: {}, kind: 'char', id: null, filter: '',
+  cam: { yaw: 0.6, pitch: -0.18, dist: 6, target: [0, 1, 0] },
+  lod: 'auto',            // 'auto' | 0 | 1 | 2 | 'row'
+  spin: 0, turn: 0,       // turntable speed (rad/s) and where it has got to
+  play: true, u: 0, speed: 1, clip: null, bare: true,
+  stance: 'stand', walk: 0, ads: false, weapon: 0, team: 0, cls: 0,
+  drive: false, lamps: false, tint: false, grass: false, trees: false, light: 'noon',   // (off at first: a meadow's grass hides a tank, a wood the chapel)
+  shot: null,             // a screenshot asked for: { caption, resolve }
+};
+const asset = () => S.assets.find((a) => a.id === S.id) || null;
+
+// ---------------- wait for the game
+const loading = el('div', { id: 'ml-loading', textContent: 'Model lab: waiting for the game to load the map, meshes and characters…' }, document.body);
+await until(() => window.BF?.map?.hash && window.BF.renderer && window.BF.chars?.CHARS && MESH.tank_hull !== undefined);
+const BF = window.BF, R = BF.renderer;
+const { assets, notes } = await (await fetch('/lab/api/catalogue')).json();
+S.assets = assets; S.notes = notes;
+loading.remove();
+
+// the stage: a level spot of open ground near the first HQ, with nothing built within ~22 m (the camera orbits it)
+function findStage(map) {
+  const hq = map.hqs?.[0] || { x: 0, z: 0 };
+  const parked = [...(map.vehicleSpawns || []), ...(BF.G?.vehicles?.values() || [])].filter((v) => v && Number.isFinite(v.x));
+  const count = (list, x, z, r) => { let n = 0; for (const t of list || []) if (abs(t.x - x) < r && abs(t.z - z) < r && hypot(t.x - x, t.z - z) < r) n++; return n; };
+  const near = (list, x, z, r) => (list || []).some((t) => abs(t.x - x) < r && abs(t.z - z) < r && hypot(t.x - x, t.z - z) < r);
+  const built = (x, z, y) => { const h = map.raycast(x, y + 40, z, 0, -1, 0, 60, true); return h && h.kind === 'box'; };
+  let best = null;
+  for (let r = 40; r <= 260; r += 10) for (let a = 0; a < 24; a++) {
+    const x = hq.x + cos(a / 24 * PI * 2) * r, z = hq.z + sin(a / 24 * PI * 2) * r, y = map.heightAt(x, z);
+    if (y < 1 || abs(x) > map.playBound - 30 || abs(z) > map.playBound - 30) continue;
+    if (parked.some((v) => hypot(v.x - x, v.z - z) < 40)) continue;   // (the battle's own vehicles stand in their depots)
+    if (near(map.trees, x, z, 6) || near(map.props, x, z, 6)) continue;
+    let spread = 0, clear = true;
+    for (let k = 0; k < 8 && clear; k++) spread = max(spread, abs(map.heightAt(x + cos(k) * 7, z + sin(k) * 7) - y));
+    for (const rr of [0, 6, 12, 18, 24]) for (let k = 0; k < (rr ? 12 : 1) && clear; k++) if (built(x + cos(k / 12 * PI * 2) * rr, z + sin(k / 12 * PI * 2) * rr, y)) clear = false;
+    if (!clear) continue;
+    const score = spread + r * 0.002 + count(map.trees, x, z, 24) * 0.25 + count(map.bushes, x, z, 10) * 0.1 + count(map.props, x, z, 14) * 0.2;   // (open ground: little in the camera's way)
+    if (!best || score < best.score) best = { x, y, z, score };
+  }
+  if (!best) console.warn('model lab: no open ground found near the HQ; the stage is at the HQ');
+  return best || { x: hq.x, y: map.heightAt(hq.x, hq.z), z: hq.z };
+}
+let stage = findStage(BF.map), stageHash = BF.map.hash;
+
+// ---------------- the camera over the game's frame (as the level editor's view.js)
+const render = R.render.bind(R);
+R.render = (f) => {
+  f.title = false;   // the player's own preset, not the title's lighter one
+  const c = camPose(), o = BF.camOverride, ours = !!o && f.cam.pos[0] === o.pos[0] && f.cam.pos[1] === o.pos[1] && f.cam.pos[2] === o.pos[2];
+  if (f.overhead > 0 || !ours) { f.overhead = 0; f.cam = { ...f.cam, pos: c.pos, yaw: c.yaw, pitch: c.pitch, roll: 0, fov: 0.9 }; }
+  else f.cam = { ...f.cam, fov: 0.9 };
+  render(f);
+  if (S.shot) takeShot();
+  drawn();
+};
+function camPose() {
+  const { yaw, pitch, dist, target: t } = S.cam, cp = cos(pitch);
+  const pos = [t[0] + sin(yaw) * cp * dist, t[1] - sin(pitch) * dist, t[2] + cos(yaw) * cp * dist];   // (the game looks along -sin(yaw), sin(pitch), -cos(yaw))
+  const floor = BF.map.heightAt(pos[0], pos[2]) + 0.25;
+  if (pos[1] < floor) pos[1] = floor;
+  const dx = t[0] - pos[0], dy = t[1] - pos[1], dz = t[2] - pos[2], L = hypot(dx, dy, dz) || 1;
+  return { pos, yaw: atan2(-dx, -dz), pitch: asin(dy / L), d: L };
+}
+function holdCam() { const c = camPose(); BF.camOverride = { pos: c.pos, yaw: c.yaw, pitch: c.pitch }; }
+
+// a screenshot of the frame just drawn (the render fills the canvas's lower-left w x h; no preserveDrawingBuffer, so
+// it's copied in the same task as the draw)
+function takeShot() {
+  const { caption, resolve } = S.shot; S.shot = null;
+  const src = R.canvas, w = R.w || src.width, h = R.h || src.height, c = el('canvas', { width: w, height: h });
+  c.getContext('2d').drawImage(src, 0, src.height - h, w, h, 0, 0, w, h);
+  c.toBlob(async (blob) => {
+    const r = await fetch(`/lab/api/shot?asset=${encodeURIComponent(S.id)}&caption=${encodeURIComponent(caption)}`, { method: 'POST', body: blob });
+    resolve(await r.json());
+  }, 'image/png');
+}
+
+// ---------------- building the scene for an asset
+const tmpM = mat4.create();
+const lodsOf = (a) => (S.lod === 'row' ? [0, 1, 2] : [S.lod === 'auto' ? null : S.lod]);
+function meshCol(name, base) {
+  const look = PROP_LOOK[base];
+  if (look) {
+    if (name === base) return { col: look.cols[0], mat: look.mat, wear: look.wear || 0 };
+    const w = (look.with || []).find(([n]) => n === name);
+    if (w) return { col: w[1], mat: w[2], wear: 0 };
+  }
+  if (/glass|radome/.test(name)) return { col: [0.5, 0.58, 0.6], mat: MAT.GLASS };
+  if (/water/.test(name)) return { col: [0.05, 0.07, 0.07], mat: MAT.WATER };
+  if (/tyre|rubber/.test(name)) return { col: [0.08, 0.08, 0.08], mat: MAT.RUBBER };
+  if (/timber|wood|door$|stairs/.test(name)) return { col: [0.32, 0.23, 0.14], mat: MAT.TIMBER };
+  if (/^fort_/.test(name)) return { col: [0.62, 0.5, 0.36], mat: MAT.ADOBE };
+  if (/station|base$/.test(name)) return { col: [0.6, 0.58, 0.54], mat: MAT.STONE };
+  if (/^(rifle|mag|launcher|rocket|knife|grenade)/.test(name)) return { col: [0.12, 0.12, 0.12], mat: MAT.METAL };
+  return { col: [0.42, 0.44, 0.4], mat: MAT.PAINT, wear: 0.35 };
+}
+// where the asset's meshes go (assembled round one origin, or laid out in a row), its box and how big it is
+function layout(a) {
+  const parts = a.parts || [];
+  const together = a.kind === 'prop' || a.kind === 'weapon' || a.id === 'veh:wheel';
+  let x = 0;
+  const placed = parts.map((p) => {
+    if (together) return { p, dx: 0 };
+    const w = p.max[0] - p.min[0], at = x - p.min[0] + 0.3; x += w + 0.6;
+    return { p, dx: at };
+  });
+  const shift = together ? 0 : -x / 2;
+  for (const q of placed) q.dx += shift;
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  for (const { p, dx } of placed) for (let k = 0; k < 3; k++) { lo[k] = min(lo[k], p.min[k] + (k === 0 ? dx : 0)); hi[k] = max(hi[k], p.max[k] + (k === 0 ? dx : 0)); }
+  return { placed, lo, hi, size: hi.map((v, k) => v - lo[k]) };
+}
+// how big an asset is (metres), for the camera and the row of levels
+function extent(a) {
+  if (a.kind === 'char' || a.kind === 'clip') return { lo: [-0.4, 0, -0.4], hi: [0.4, 1.85, 0.4] };
+  if (a.kind === 'veh' && VEH[a.id.slice(4)]) {
+    const t = VEH[a.id.slice(4)][0];
+    return t === 0 ? { lo: [-2, 0, -4.6], hi: [2, 2.6, 3.4] } : t === 1 ? { lo: [-1.1, 0, -2.3], hi: [1.1, 2, 2.3] } : t === 2 ? { lo: [-1.6, 0, -7], hi: [1.6, 3.6, 6.8] } : { lo: [-1.4, 0, -4], hi: [1.4, 2.4, 4] };
+  }
+  const L = layout(a);
+  return { lo: L.lo, hi: L.hi };
+}
+let lastT = performance.now(), driveWheel = 0, rotor = 0;
+const vehs = [], soldiers = [], meshes = [];
+const vehPool = [];   // (kept from frame to frame: the game writes the level it drew each at into it, v.lod, and paces its frames)
+function frame(now) {
+  requestAnimationFrame(frame);
+  const dt = min(0.1, (now - lastT) / 1000); lastT = now;
+  if (BF.map.hash !== stageHash) { stage = findStage(BF.map); stageHash = BF.map.hash; fit(); }
+  const a = asset();
+  if (!a) return;
+  S.turn += S.spin * dt;
+  const clip = clipOf(a), C = clip && BF.chars.CHARS.clips[clip];
+  if (C && S.play) S.u = (S.u + dt * S.speed / (C.frames / C.fps)) % 1;
+  if (C && !C.loop && S.play && S.u > 0.999) S.u = 0;
+  driveWheel += (S.drive ? 8 : 0) * dt; rotor += (S.drive ? 28 : 0) * dt;
+  const E = extent(a), across = (E.hi[0] - E.lo[0]) + max(0.6, (E.hi[0] - E.lo[0]) * 0.35);
+  const levels = lodsOf(a), yaw = S.turn + PI;   // (facing the camera's starting side, +z)
+  soldiers.length = 0; vehs.length = 0; meshes.length = 0;
+  levels.forEach((lod, i) => {
+    const ox = stage.x + (i - (levels.length - 1) / 2) * across, oz = stage.z, oy = stage.y;
+    if (a.kind === 'char' || a.kind === 'clip') {
+      const cls = a.kind === 'char' ? max(0, CLASS_NAMES.indexOf(a.name.toUpperCase())) : S.cls;
+      const fx = -sin(yaw), fz = -cos(yaw), v = clip ? 0 : S.walk;
+      soldiers.push({ x: ox, y: oy, z: oz, yaw, pitch: 0, team: S.team, cls, alive: 1, dead: 0, reload: 0, weapon: S.weapon,
+        crouch: !clip && S.stance === 'crouch', prone: !clip && S.stance === 'prone', ads: !clip && S.ads, speed: v, vx: fx * v, vz: fz * v, vy: 0,
+        clip, clipU: S.u, bare: clip ? S.bare : false, lod: lod ?? undefined });   // (S.bare starts on, a clip's own arms; then the user's)
+    } else if (a.kind === 'veh' && VEH[a.id.slice(4)]) {
+      const [type, make] = VEH[a.id.slice(4)];
+      vehs.push(Object.assign(vehPool[i] ||= {}, { id: 'lab' + i, type, team: make, make, x: ox, y: oy + (type === 4 ? 0.55 : 0), z: oz, yaw, pitch: 0, roll: 0, alive: true,
+        turret: yaw, gun: 0, recoil: 0, lights: S.lamps, wheel: driveWheel, steer: 0, rotor, throttle: S.drive ? 1 : 0, fuel: 1, forceLod: lod ?? undefined }));   // (recoil: the barrel's offset - left out, the tank's barrel was NaN and not drawn)
+    } else {
+      const L = layout(a), base = a.id.slice(a.id.indexOf(':') + 1);
+      for (const { p, dx } of L.placed) {
+        const auto = lod ?? propLevel(p, ox, oy, oz);
+        const shape = MESH[p.name + ['', '_l1', '_l2'][auto]] ?? MESH[p.name];
+        const m = mat4.create();
+        mat4.compose(tmpM, ox, oy - L.lo[1], oz, yaw, 0, 0, 1, 1, 1);
+        mat4.compose(m, dx, 0, 0, 0, 0, 0, 1, 1, 1);
+        mat4.multiply(m, tmpM, m);
+        meshes.push({ shape, m, ...meshCol(p.name, base), name: p.name, lod: auto });
+      }
+    }
+  });
+  BF.debugSoldiers = soldiers; BF.debugVehicles = vehs; BF.debugMeshes = meshes;
+  holdCam();
+}
+// the level the game's prop rule would draw this mesh at from the camera (renderer.js cullProps: pixels across)
+function propLevel(p, x, y, z) {
+  const c = camPose(), d = hypot(x - c.pos[0], y - c.pos[1], z - c.pos[2]);
+  if (MESH[p.name + '_l1'] === undefined) return 0;
+  const lk = R.qualityName === 'low' ? 1.8 : R.qualityName === 'medium' ? 1.25 : 1, pk = (R.h || 1080) / (2 * Math.tan(0.9 / 2));
+  const r0 = (R.meshRadius?.[p.name] || hypot(...p.size) / 2) * 1.05, px = d > 1 ? (r0 * 2 * pk) / d : Infinity;
+  return px > 250 * lk ? 0 : px > 80 * lk ? 1 : 2;
+}
+const clipOf = (a) => (a.kind === 'clip' ? a.name : a.kind === 'char' ? S.clip : null);
+function fit() {
+  const a = asset(); if (!a) return;
+  const E = extent(a), n = S.lod === 'row' ? 3 : 1, w = (E.hi[0] - E.lo[0]) * (n === 3 ? 4.4 : 1), h = E.hi[1] - E.lo[1], d = E.hi[2] - E.lo[2];
+  S.cam.target = [stage.x, stage.y + h * 0.5, stage.z];
+  S.cam.dist = max(1.2, max(w, h, d) * 1.25 + 0.6);
+  syncDist();
+}
+requestAnimationFrame(frame);
+R.skip = R.skip || {};
+
+// ---------------- the page
+const panel = el('div', { id: 'ml-panel' }, document.body);
+const view = el('div', { id: 'ml-view' }, document.body);
+const card = el('div', { id: 'ml-card' }, document.body);
+const bar = el('div', { id: 'ml-bar' }, document.body);
+const labels = el('div', { id: 'ml-labels' }, document.body);
+
+el('div', { className: 'ml-title', innerHTML: 'MODEL LAB <span>Gridline</span>' }, panel);
+const tabs = el('div', { className: 'ml-tabs' }, panel);
+const search = el('input', { type: 'search', placeholder: 'Filter…', className: 'ml-search' }, panel);
+const list = el('div', { className: 'ml-list' }, panel);
+const summary = el('div', { className: 'ml-sum' }, panel);
+search.addEventListener('input', () => { S.filter = search.value.toLowerCase(); drawList(); });
+
+function drawTabs() {
+  tabs.replaceChildren(...KINDS.filter(([k]) => S.assets.some((a) => a.kind === k)).map(([k, label]) => {
+    const n = S.assets.filter((a) => a.kind === k), w = n.filter((a) => a.worst === 'warn').length;
+    return el('button', { className: k === S.kind ? 'on' : '', innerHTML: `${label} <i>${n.length}</i>${w ? `<b>${w}</b>` : ''}`, onclick: () => { S.kind = k; drawTabs(); drawList(); } });
+  }));
+}
+function drawList() {
+  const shown = S.assets.filter((a) => a.kind === S.kind && (!S.filter || a.id.includes(S.filter) || a.name.toLowerCase().includes(S.filter)));
+  list.replaceChildren(...shown.map((a) => {
+    const n = S.notes[a.id], stars = n?.rating ? '★'.repeat(n.rating) : '';
+    const tris = a.tris ? a.tris[0].toLocaleString() : a.kind === 'clip' ? `${a.frames}f` : '';
+    return el('button', { className: `ml-item ${a.id === S.id ? 'on' : ''}`, onclick: () => pick(a.id),
+      innerHTML: `<i class="dot ${a.worst}"></i><span class="nm">${esc(a.name)}</span><span class="st">${stars}</span>${n?.text || n?.shots?.length ? '<span class="nt">✎</span>' : ''}<span class="tr">${tris}</span>` });
+  }));
+  const count = (s) => S.assets.filter((a) => a.worst === s).length, rated = Object.keys(S.notes).length;
+  summary.textContent = `${S.assets.length} assets · ${count('warn')} with warnings · ${count('note')} with notes · ${rated} with your feedback`;
+}
+
+function pick(id) {
+  S.id = id; const a = asset();
+  if (a.kind !== S.kind) { S.kind = a.kind; drawTabs(); }
+  S.u = 0; S.clip = a.kind === 'char' ? S.clip : null;   // (S.bare, no weapon, is kept from clip to clip: the user's setting)
+  history.replaceState(null, '', `#${id}`);
+  drawList(); drawCard(); drawBar(); fit();
+}
+
+// ---------------- the card: numbers, findings, feedback
+function drawCard() {
+  const a = asset(); if (!a) { card.hidden = true; return; } card.hidden = false;
+  const n = S.notes[a.id] || { rating: null, tags: [], text: '', shots: [] };
+  let nums = '';
+  if (a.kind === 'char') nums = table([['', 'lod0', 'lod1', 'lod2'], ['triangles', ...a.tris.map(fmt)], ['vertices', ...a.lods.map((l) => fmt(l.verts))], ['vs lod0', '', ...a.tris.slice(1).map((t) => pct(t / a.tris[0]))]]) + `<p class="dim">${a.bones} bones · ${a.height} m</p>`;
+  else if (a.kind === 'clip') nums = `<p>${a.frames} frames at ${a.fps} fps · ${a.secs} s${a.loop ? ' · loops' : ''}${a.speed ? ` · ${a.speed} m/s` : ''} · largest step ${a.peakStepDeg}°</p>`;
+  else {
+    nums = table([['', 'full', '_l1', '_l2'], ['triangles', ...a.tris.map(fmt)], ['vs full', '', ...a.tris.slice(1).map((t) => pct(t / a.tris[0]))]]);
+    if (a.parts.length > 1) nums += `<details><summary>${a.parts.length} meshes</summary>${table([['mesh', 'full', '_l1', '_l2'], ...a.parts.map((p) => [p.name, ...p.tris.map((t) => (t == null ? '–' : fmt(t)))])])}</details>`;
+    { const E = extent(a); nums += `<p class="dim">${E.hi.map((v, k) => round((v - E.lo[k]) * 100) / 100).join(' × ')} m${a.kind === 'struct' || a.kind === 'legacy' ? ' (its pieces laid out in a row)' : ''}</p>`; }
+  }
+  const finds = a.findings.length ? a.findings.map((f, i) => `<li class="${f.sev}">${f.mesh ? `<code>${esc(f.mesh)}</code> ` : ''}${esc(f.text)}${f.frame != null ? ` <button data-frame="${f.frame}">see frame ${f.frame}</button>` : ''}${/^(lod|.*_l[12])/.test(f.mesh || '') ? ` <button data-lod="${/l2|lod2/.test(f.mesh) ? 2 : 1}">show</button>` : ''}</li>`).join('') : '<li class="ok">nothing found</li>';
+  card.innerHTML = `<h2>${esc(a.name)}</h2><div class="id">${esc(a.id)}</div>${nums}
+    <h3>Checks</h3><ul class="finds">${finds}</ul>
+    <h3>Your feedback</h3>
+    <div class="stars">${[1, 2, 3, 4, 5].map((k) => `<button data-star="${k}" class="${n.rating >= k ? 'on' : ''}">★</button>`).join('')}<span class="dim">${n.at ? `saved ${new Date(n.at).toLocaleString()}` : ''}</span></div>
+    <div class="tags">${TAGS.map((t) => `<button data-tag="${esc(t)}" class="${n.tags?.includes(t) ? 'on' : ''}">${esc(t)}</button>`).join('')}</div>
+    <textarea placeholder="What's wrong, what's good, where to look (the view is saved with the note)">${esc(n.text)}</textarea>
+    <div class="row"><button class="save">Save note</button><button class="snap">Save note + screenshot</button><span class="msg"></span></div>
+    <div class="shots">${(n.shots || []).map((s) => `<a href="/lab/out/${esc(s.file)}" target="_blank" title="${esc(s.caption)}"><img src="/lab/out/${esc(s.file)}"></a>`).join('')}</div>`;
+  const draft = { rating: n.rating, tags: [...(n.tags || [])] };
+  card.querySelectorAll('[data-star]').forEach((b) => b.onclick = () => { const k = +b.dataset.star; draft.rating = draft.rating === k ? null : k; card.querySelectorAll('[data-star]').forEach((s) => s.classList.toggle('on', draft.rating >= +s.dataset.star)); });
+  card.querySelectorAll('[data-tag]').forEach((b) => b.onclick = () => { const t = b.dataset.tag, i = draft.tags.indexOf(t); if (i >= 0) draft.tags.splice(i, 1); else draft.tags.push(t); b.classList.toggle('on', i < 0); });
+  card.querySelectorAll('[data-frame]').forEach((b) => b.onclick = () => { const C = BF.chars.CHARS.clips[clipOf(a) || a.name]; S.play = false; S.u = +b.dataset.frame / (C.loop ? C.frames : C.frames - 1); drawBar(); });
+  card.querySelectorAll('[data-lod]').forEach((b) => b.onclick = () => setLod('row'));
+  const msg = card.querySelector('.msg'), text = card.querySelector('textarea');
+  const save = async () => {
+    const r = await fetch(`/lab/api/note?asset=${encodeURIComponent(a.id)}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...draft, text: text.value, view: viewState() }) });
+    const out = await r.json(); if (!out.ok) throw new Error(out.error);
+    if (out.note) S.notes[a.id] = out.note; else delete S.notes[a.id];
+    return out;
+  };
+  card.querySelector('.save').onclick = async () => { try { await save(); msg.textContent = 'saved'; drawList(); } catch (e) { msg.textContent = e.message; } };
+  card.querySelector('.snap').onclick = async () => {
+    try {
+      await save();
+      const out = await new Promise((resolve) => { S.shot = { caption: text.value.slice(0, 200), resolve }; });
+      if (!out.ok) throw new Error(out.error);
+      S.notes[a.id] = out.note; drawList(); drawCard(); card.querySelector('.msg').textContent = 'saved with a screenshot';
+    } catch (e) { msg.textContent = e.message; }
+  };
+}
+const fmt = (v) => (v == null ? '–' : v.toLocaleString()), pct = (v) => `${round(v * 100)}%`;
+const table = (rows) => `<table>${rows.map((r, i) => `<tr>${r.map((c) => (i ? `<td>${esc(c)}</td>` : `<th>${esc(c)}</th>`)).join('')}</tr>`).join('')}</table>`;
+function viewState() {
+  const c = camPose(), a = asset();
+  return { lod: S.lod, dist: round(c.d * 100) / 100, camYaw: round(S.cam.yaw * 100) / 100, camPitch: round(S.cam.pitch * 100) / 100, turn: round(S.turn * 100) / 100,
+    clip: clipOf(a), frame: clipOf(a) ? frameNo() : undefined, stance: a.kind === 'char' && !S.clip ? S.stance : undefined, walk: a.kind === 'char' && !S.clip ? S.walk : undefined,
+    bare: S.bare || undefined, team: S.team, light: S.light, preset: R.stepPreset || R.qualityName, size: `${R.w}x${R.h}`, levelsDrawn: drawnLevels() };
+}
+function frameNo() { const C = BF.chars.CHARS.clips[clipOf(asset())]; return C ? round(S.u * (C.loop ? C.frames : C.frames - 1) * 10) / 10 : null; }
+
+// ---------------- the bar: detail levels, camera, light, and the clip's or vehicle's controls
+function drawBar() {
+  const a = asset(); if (!a) { bar.hidden = true; return; } bar.hidden = false;
+  const clipNames = Object.keys(BF.chars.CHARS.clips).filter((c) => c !== 'grip');   // (grip: the fingers alone)
+  const clip = clipOf(a), C = clip && BF.chars.CHARS.clips[clip];
+  const opt = (v, cur, label = v) => `<option value="${v}" ${String(v) === String(cur) ? 'selected' : ''}>${label}</option>`;
+  bar.innerHTML = `
+    <div class="grp"><label>Detail</label>${['auto', 0, 1, 2, 'row'].map((v) => `<button data-lod="${v}" class="${String(S.lod) === String(v) ? 'on' : ''}">${v === 'auto' ? 'Auto' : v === 'row' ? 'All three' : `L${v}`}</button>`).join('')}
+      <label class="chk"><input type="checkbox" data-k="tint" ${S.tint ? 'checked' : ''}>tint</label></div>
+    <div class="grp"><label>Distance</label><input type="range" class="dist" min="0" max="1000" value="0"><span class="distv"></span><span class="lodv"></span></div>
+    <div class="grp"><label>Turn</label><input type="range" class="spin" min="-100" max="100" value="${round(S.spin / 1.2 * 100)}"><button class="front">front</button><button class="fit">fit</button></div>
+    <div class="grp"><label>Light</label><select class="light">${Object.keys(LIGHTS).map((k) => opt(k, S.light)).join('')}</select>
+      <label class="chk"><input type="checkbox" data-k="grass" ${S.grass ? 'checked' : ''}>grass</label><label class="chk"><input type="checkbox" data-k="trees" ${S.trees ? 'checked' : ''}>trees</label></div>
+    ${a.kind === 'char' || a.kind === 'clip' ? `<div class="grp">
+      ${a.kind === 'char' ? `<label>Pose</label><select class="clip">${opt('', S.clip || '', 'game blend')}${clipNames.map((c) => opt(c, S.clip)).join('')}</select>` : `<label>Class</label><select class="cls">${CLASS_NAMES.map((c, i) => opt(i, S.cls, c.toLowerCase())).join('')}</select>`}
+      <select class="team">${opt(0, S.team, 'north')}${opt(1, S.team, 'south')}</select>
+      ${clip ? `<label class="chk"><input type="checkbox" data-k="bare" ${S.bare ? 'checked' : ''}>no weapon</label>` : `<select class="stance">${['stand', 'crouch', 'prone'].map((s) => opt(s, S.stance)).join('')}</select>
+        <label>speed</label><input type="range" class="walk" min="0" max="80" value="${S.walk * 10}"><span class="walkv">${S.walk.toFixed(1)} m/s</span>
+        <label class="chk"><input type="checkbox" data-k="ads" ${S.ads ? 'checked' : ''}>aim</label>
+        <select class="weapon">${WEAPONS.map((w, i) => opt(i, S.weapon, w.name)).join('')}</select>`}</div>` : ''}
+    ${C ? `<div class="grp"><button class="play">${S.play ? 'Pause' : 'Play'}</button><button class="prev">◀</button><button class="next">▶</button>
+      <input type="range" class="scrub" min="0" max="1000" value="${round(S.u * 1000)}"><span class="framev"></span>
+      <select class="speed">${[0.1, 0.25, 0.5, 1, 2].map((v) => opt(v, S.speed, `${v}×`)).join('')}</select></div>` : ''}
+    ${a.kind === 'veh' && VEH[a.id.slice(4)] ? `<div class="grp"><label class="chk"><input type="checkbox" data-k="drive" ${S.drive ? 'checked' : ''}>wheels / rotors turning</label><label class="chk"><input type="checkbox" data-k="lamps" ${S.lamps ? 'checked' : ''}>lamps on</label></div>` : ''}`;
+  bar.querySelectorAll('[data-lod]').forEach((b) => b.onclick = () => setLod(b.dataset.lod === 'auto' || b.dataset.lod === 'row' ? b.dataset.lod : +b.dataset.lod));
+  bar.querySelectorAll('[data-k]').forEach((b) => b.onchange = () => { S[b.dataset.k] = b.checked; applyToggles(); });
+  const on = (sel, ev, fn) => { const e = bar.querySelector(sel); if (e) e.addEventListener(ev, () => fn(e)); };
+  on('.dist', 'input', (e) => { S.cam.dist = exp(log(0.8) + (+e.value / 1000) * (log(400) - log(0.8))); });
+  on('.spin', 'input', (e) => { S.spin = +e.value / 100 * 1.2; });
+  on('.front', 'click', () => { S.spin = 0; S.turn = 0; S.cam.yaw = 0; S.cam.pitch = -0.12; drawBar(); });
+  on('.fit', 'click', fit);
+  on('.light', 'change', (e) => { S.light = e.value; BF.env(LIGHTS[S.light]); });
+  on('.clip', 'change', (e) => { S.clip = e.value || null; S.u = 0; drawBar(); });
+  on('.cls', 'change', (e) => { S.cls = +e.value; });
+  on('.team', 'change', (e) => { S.team = +e.value; });
+  on('.stance', 'change', (e) => { S.stance = e.value; });
+  on('.walk', 'input', (e) => { S.walk = +e.value / 10; bar.querySelector('.walkv').textContent = `${S.walk.toFixed(1)} m/s`; });
+  on('.weapon', 'change', (e) => { S.weapon = +e.value; });
+  on('.play', 'click', () => { S.play = !S.play; drawBar(); });
+  const step = (k) => { S.play = false; const n = C.loop ? C.frames : C.frames - 1, f = round(S.u * n) + k; S.u = ((f % (n + (C.loop ? 0 : 1))) + n + 1) % (n + (C.loop ? 0 : 1)) / n; if (S.u >= 1 && C.loop) S.u = 0; drawBar(); };
+  on('.prev', 'click', () => step(-1)); on('.next', 'click', () => step(1));
+  on('.scrub', 'input', (e) => { S.play = false; S.u = min(0.9999, +e.value / 1000); bar.querySelector('.play').textContent = 'Play'; });
+  on('.speed', 'change', (e) => { S.speed = +e.value; });
+  syncDist();
+}
+// a detail level, or the three in a row (seen from the front, a little to the side, so they stand apart)
+function setLod(v) {
+  const wasRow = S.lod === 'row'; S.lod = v;
+  if (v === 'row' && !wasRow) { S.cam.yaw = 0.3; S.cam.pitch = -0.2; }
+  drawBar(); if (wasRow !== (v === 'row')) fit();
+}
+function syncDist() { const d = bar.querySelector('.dist'); if (d) d.value = round((log(S.cam.dist) - log(0.8)) / (log(400) - log(0.8)) * 1000); }
+function applyToggles() { R.lodView = S.tint; R.skip.grass = !S.grass; R.skip.foliage = !S.trees; }
+
+// the levels drawn this frame (read back from what the game chose), for the readout and the row's labels
+function drawnLevels() {
+  const a = asset(); if (!a) return [];
+  if (a.kind === 'char' || a.kind === 'clip') return soldiers.map((s) => BF.chars.charFrame.list.find((e) => abs(e.x - s.x) < 1e-3 && abs(e.z - s.z) < 1e-3)?.lod ?? null);
+  if (vehs.length) return vehs.map((v) => v.lod ?? null);
+  return meshes.length ? [...new Set(meshes.map((m) => m.lod))] : [];
+}
+const proj = {};
+function drawn() {
+  const a = asset(); if (!a) return;
+  const c = camPose(), dv = bar.querySelector('.distv'), lv = bar.querySelector('.lodv'), fv = bar.querySelector('.framev'), sc = bar.querySelector('.scrub');
+  if (dv) dv.textContent = `${c.d < 10 ? c.d.toFixed(1) : round(c.d)} m`;
+  const L = drawnLevels();
+  if (lv) lv.innerHTML = `drawn at ${L.map((l) => (l == null ? '–' : `<b style="color:${LOD_COL[l]}">L${l}</b>`)).join(' ')} <span class="dim">(${esc(R.stepPreset || R.qualityName)} preset)</span>`;
+  if (fv) { const C = BF.chars.CHARS.clips[clipOf(a)]; fv.textContent = `frame ${frameNo()} / ${C.loop ? C.frames : C.frames - 1}`; if (S.play && sc) sc.value = round(S.u * 1000); }
+  // the row's labels
+  const want = S.lod === 'row' ? 3 : 0, E = extent(a);
+  while (labels.children.length < want) el('div', {}, labels);
+  while (labels.children.length > want) labels.lastChild.remove();
+  [...labels.children].forEach((d, i) => {
+    const src = soldiers[i] || vehs[i] || (meshes.length && { x: stage.x + (i - 1) * ((E.hi[0] - E.lo[0]) + max(0.6, (E.hi[0] - E.lo[0]) * 0.35)), y: stage.y, z: stage.z });
+    const p = src && R.project(src.x, src.y + (E.hi[1] - E.lo[1]) + 0.25, src.z, proj);
+    d.hidden = !p; if (!p) return;
+    d.style.transform = `translate(${round(p.x)}px, ${round(p.y)}px) translate(-50%, -100%)`;
+    d.textContent = `L${i}${a.tris ? ` · ${fmt(a.tris[i])} tris` : ''}`; d.style.color = LOD_COL[i];
+  });
+}
+
+// ---------------- the camera's controls: drag to orbit, right-drag or shift-drag to raise / lower, wheel to zoom
+let drag = null;
+view.addEventListener('pointerdown', (e) => { drag = { x: e.clientX, y: e.clientY, lift: e.button === 2 || e.shiftKey }; view.setPointerCapture(e.pointerId); });
+view.addEventListener('pointermove', (e) => {
+  if (!drag) return;
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.x = e.clientX; drag.y = e.clientY;
+  if (drag.lift) S.cam.target[1] += dy * S.cam.dist * 0.002;
+  else { S.cam.yaw -= dx * 0.006; S.cam.pitch = max(-1.45, min(1.2, S.cam.pitch - dy * 0.005)); }
+});
+view.addEventListener('pointerup', () => { drag = null; });
+view.addEventListener('contextmenu', (e) => e.preventDefault());
+view.addEventListener('wheel', (e) => { e.preventDefault(); S.cam.dist = max(0.6, min(400, S.cam.dist * exp(e.deltaY * 0.0015))); syncDist(); }, { passive: false });
+addEventListener('keydown', (e) => {   // (capture: the game's own input stops keys from going further)
+  if (e.target.closest?.('textarea, input, select')) return;
+  const a = asset(), C = a && BF.chars.CHARS.clips[clipOf(a)];
+  if (e.key === ' ' && C) { S.play = !S.play; drawBar(); e.preventDefault(); }
+  else if ((e.key === ',' || e.key === '.') && C) bar.querySelector(e.key === ',' ? '.prev' : '.next')?.click();
+  else if (e.key === 'f') fit();
+  else if (/^[0-2]$/.test(e.key)) setLod(+e.key);
+  else if (e.key === 'a') setLod('auto');
+  else if (e.key === 'r') setLod('row');
+  else if (e.key === 'h') document.body.classList.toggle('ml-bare');   // the panels out of the way
+  else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    const shown = [...list.querySelectorAll('.ml-item')], i = shown.findIndex((b) => b.classList.contains('on'));
+    shown[max(0, min(shown.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)))]?.click(); e.preventDefault();
+  } else return;
+  e.stopPropagation();
+}, true);
+
+drawTabs();
+const first = decodeURIComponent(location.hash.slice(1));
+pick(S.assets.some((a) => a.id === first) ? first : S.assets.find((a) => a.kind === 'char')?.id || S.assets[0].id);
+applyToggles();
+window.LAB = S;   // (for the console)

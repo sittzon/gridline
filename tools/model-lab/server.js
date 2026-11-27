@@ -1,0 +1,136 @@
+#!/usr/bin/env node
+// The model lab's own process: npm run model-lab [-- <level>]   (127.0.0.1 only, port 8094)
+//
+// Like the level editor, the view is the game's: this process runs a battle with nobody in it (no bots, clear noon,
+// the clock stopped) and serves the game's own page with the lab's panel over it (lab.js). The page poses characters,
+// clips, vehicles, weapons and props on a stage through the game's dev hooks (BF.debugSoldiers / debugVehicles /
+// debugMeshes, BF.camOverride), so what's seen is the game's renderer, shaders and detail levels.
+//
+// It writes only into tools/model-lab/out/ (gitignored): notes.json (a rating, tags and a note per asset, with the
+// view they were written at) and shots/ (screenshots taken with a note). checks.js works out the automatic findings.
+import http from 'node:http';
+import { readFileSync, existsSync } from 'node:fs';
+import { readFile, writeFile, mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createStaticHost } from '../../fieldkit/server/static.js';
+import { attachWebSockets } from '../../fieldkit/server/sockets.js';
+import { startLoop } from '../../fieldkit/server/loop.js';
+import { requestPath, sendJson, fromLoopback } from '../../fieldkit/server/http.js';
+import { Game } from '../../server/game.js';
+import { loadSavedMaps, MAPS_DIR } from '../../server/library.js';
+import { TICK_RATE } from '../../shared/constants.js';
+import { runChecks } from './checks.js';
+
+const ROOT = fileURLToPath(new URL('../..', import.meta.url)), HERE = fileURLToPath(new URL('.', import.meta.url)), OUT = join(HERE, 'out');
+const PAGE = new Map([['lab.js', 'text/javascript; charset=utf-8'], ['lab.css', 'text/css; charset=utf-8']]);
+const HEADERS = { 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY' };
+const ID = /^[a-z]+:[\w-]{1,80}$/, SHOT_MAX = 12 << 20, NOTE_MAX = 64 << 10;
+
+const readJson = async (f, dflt) => { try { return JSON.parse(await readFile(f, 'utf8')); } catch { return dflt; } };
+const body = (req, max) => new Promise((ok, fail) => {
+  const parts = []; let n = 0;
+  req.on('data', (c) => { n += c.length; if (n > max) { fail(new Error('too large')); req.destroy(); } else parts.push(c); });
+  req.on('end', () => ok(Buffer.concat(parts))); req.on('error', fail);
+});
+const fileId = (id) => id.replace(':', '-');
+
+export async function createLab({ port = 8094, level = 'map:opus-crossing', log = console.log } = {}) {
+  const key = /^\d+$/.test(level) ? Number(level) : level;
+  const savedMaps = loadSavedMaps([String(level)], { dir: MAPS_DIR, log: () => {} });
+  const game = new Game({ levels: [key], savedMaps, bots: 0, weather: 'clear', startHour: 12, dayMinutes: 0, mapRotation: false, log: () => {} });
+  const statics = createStaticHost({
+    mounts: [...['core', 'wire', 'client', 'input', 'audio', 'assets', 'devtools', 'gfx', 'quality'].map((d) => [`/fieldkit/${d}/`, join(ROOT, 'fieldkit', d)]), ['/shared/', join(ROOT, 'shared')], ['/', join(ROOT, 'public')]],
+    dev: true, headers: HEADERS, log: () => {},   // no service worker: it would serve yesterday's models
+  });
+  let checks = null, checkedAt = 0;
+  const catalogue = () => {   // worked out again when the model files change
+    const stamp = ['models.bin', 'characters.bin'].map((f) => { try { return readFileSync(join(ROOT, 'public/models', f)).length; } catch { return 0; } }).join(':');
+    if (!checks || checkedAt !== stamp) { checks = runChecks(ROOT); checkedAt = stamp; }
+    return checks;
+  };
+
+  async function api(req, res, name, url) {
+    if (req.method === 'POST' && req.headers.origin !== origins[0] && req.headers.origin !== origins[1]) { res.writeHead(403, HEADERS); return res.end(); }
+    if (name === 'catalogue' && req.method === 'GET') return sendJson(res, 200, { ok: true, assets: catalogue(), notes: await readJson(join(OUT, 'notes.json'), {}) }, HEADERS);
+    if (req.method !== 'POST') { res.writeHead(405, HEADERS); return res.end(); }
+    const id = url.searchParams.get('asset') || '';
+    if (!ID.test(id)) return sendJson(res, 400, { ok: false, error: 'bad asset id' }, HEADERS);
+    await mkdir(join(OUT, 'shots'), { recursive: true });
+    if (name === 'note') {
+      if (!/^application\/json/.test(req.headers['content-type'] || '')) return sendJson(res, 415, { ok: false, error: 'JSON only' }, HEADERS);
+      const n = JSON.parse((await body(req, NOTE_MAX)).toString('utf8') || '{}'), notes = await readJson(join(OUT, 'notes.json'), {});
+      const old = notes[id] || {};
+      notes[id] = {
+        rating: Number.isInteger(n.rating) && n.rating >= 1 && n.rating <= 5 ? n.rating : null,
+        tags: Array.isArray(n.tags) ? n.tags.filter((t) => typeof t === 'string').slice(0, 12).map((t) => t.slice(0, 40)) : [],
+        text: String(n.text || '').slice(0, 8000), view: n.view && typeof n.view === 'object' ? n.view : null,
+        shots: old.shots || [], at: new Date().toISOString(),
+      };
+      if (!notes[id].text && !notes[id].rating && !notes[id].tags.length && !notes[id].shots.length) delete notes[id];
+      await writeFile(join(OUT, 'notes.json'), JSON.stringify(notes, null, 2));
+      return sendJson(res, 200, { ok: true, note: notes[id] ?? null }, HEADERS);
+    }
+    if (name === 'shot') {
+      const png = await body(req, SHOT_MAX);
+      if (png.length < 8 || png.readUInt32BE(0) !== 0x89504e47) return sendJson(res, 400, { ok: false, error: 'not a PNG' }, HEADERS);
+      const file = `${fileId(id)}-${new Date().toISOString().replace(/[:.]/g, '-')}.png`;
+      await writeFile(join(OUT, 'shots', file), png);
+      const notes = await readJson(join(OUT, 'notes.json'), {}), n = notes[id] || (notes[id] = { rating: null, tags: [], text: '', view: null, shots: [], at: new Date().toISOString() });
+      n.shots = [...(n.shots || []), { file: `shots/${file}`, caption: String(url.searchParams.get('caption') || '').slice(0, 200), at: new Date().toISOString() }];
+      await writeFile(join(OUT, 'notes.json'), JSON.stringify(notes, null, 2));
+      return sendJson(res, 200, { ok: true, note: n }, HEADERS);
+    }
+    res.writeHead(404, HEADERS); return res.end();
+  }
+
+  let hosts = [], origins = [];
+  const server = http.createServer(async (req, res) => {
+    const path = requestPath(req);
+    if (path === null) { res.writeHead(400); return res.end(); }
+    if (!fromLoopback(req) || !hosts.includes(req.headers.host)) { res.writeHead(403); return res.end(); }
+    try {
+      if (path === '/api/telemetry') { res.writeHead(204, HEADERS); return res.end(); }   // (a lab's frames aren't play: not kept)
+      if (path.startsWith('/lab/api/')) return await api(req, res, path.slice(9), new URL(req.url, `http://${req.headers.host}`));
+      if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405, HEADERS); return res.end(); }
+      if (path === '/' || path === '/index.html') {
+        const tag = '<script type="module" src="/js/main.js"></script>', html = readFileSync(join(ROOT, 'public/index.html'), 'utf8');
+        if (!html.includes(tag) || !html.includes('</head>')) throw new Error('public/index.html: where the game’s script is added has changed');
+        res.writeHead(200, { ...HEADERS, 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+        return res.end(html.replace('</head>', '<link rel="stylesheet" href="/lab/lab.css">\n</head>').replace(tag, `${tag}\n<script type="module" src="/lab/lab.js"></script>`));
+      }
+      if (path.startsWith('/lab/out/shots/')) {   // a screenshot, to show beside its note
+        const f = path.slice(15);
+        if (!/^[\w.-]+\.png$/.test(f) || !existsSync(join(OUT, 'shots', f))) { res.writeHead(404, HEADERS); return res.end(); }
+        res.writeHead(200, { ...HEADERS, 'Content-Type': 'image/png', 'Cache-Control': 'no-store' });
+        return res.end(readFileSync(join(OUT, 'shots', f)));
+      }
+      if (path.startsWith('/lab/')) {
+        const name = path.slice(5);
+        if (PAGE.has(name)) { res.writeHead(200, { ...HEADERS, 'Content-Type': PAGE.get(name), 'Cache-Control': 'no-store' }); return res.end(readFileSync(join(HERE, name))); }
+        res.writeHead(404, HEADERS); return res.end();
+      }
+      if (path === '/api/status') return sendJson(res, 200, game.info(), HEADERS);   // the game's page asks for it
+      if (path.startsWith('/maps/')) return void game.maps.serve(req, res, path, HEADERS);
+    } catch (e) {
+      log(`[model lab] ${path}: ${e.stack || e.message}`);
+      return sendJson(res, 500, { ok: false, error: e.message }, HEADERS);
+    }
+    statics.serve(req, res, path);
+  });
+  await new Promise((resolve, reject) => { server.once('error', reject); server.listen(port, '127.0.0.1', resolve); });
+  const at = server.address().port;
+  hosts = [`127.0.0.1:${at}`, `localhost:${at}`];
+  origins = hosts.map((h) => `http://${h}`);
+  const sockets = attachWebSockets(server, { path: '/ws', allowedOrigins: origins, maxPerIp: 16, onConnection: (ws, ip) => game.handleConnection(ws, ip) });
+  const loop = startLoop({ rate: TICK_RATE, step: () => game.update(), log: (msg, e) => { if (e) log(msg, e); } });
+  return {
+    port: at, url: `${origins[0]}/`, game,
+    close() { loop.stop(); for (const ws of sockets.conns) ws.terminate(); server.closeAllConnections(); return new Promise((r) => server.close(r)); },
+  };
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  const lab = await createLab({ port: Number(process.env.PORT || 8094), level: process.argv[2] || 'map:opus-crossing' });
+  console.log(`Gridline model lab (this machine only): ${lab.url}\n  notes and screenshots go to ${OUT}\n  automatic checks: node tools/model-lab/checks.js`);
+}

@@ -10,7 +10,7 @@
 #   1. MPFB base human from macro sliders + hand-picked face targets; skin, eyes, brows, lashes, hair
 #   2. uniform, boots and gloves grown from the body surface (so they skin exactly like it), class kit modelled on top
 #   3. game_engine rig (53 bones); every part weighted to it
-#   4. three LODs (decimated with the face protected), one UV atlas per class (face gets the most texels),
+#   4. three LODs (the near two decimated with the face protected, the far one a remeshed proxy), one UV atlas per class (face gets the most texels),
 #      Cycles-baked albedo (+ alpha for hair cards) and tangent-space normal maps (skin pores, fabric weave, folds)
 #   5. keyframed clips authored on the rig (shared by all classes: same skeleton topology)
 #   6. export characters.bin / characters.json and <class>_albedo.webp / <class>_normal.webp
@@ -2012,6 +2012,52 @@ def make_lod(ob, level, tris):
     if ratio < 0.999: reproject_uvs(ob, lod)
     return lod
 
+PROXY_VOXEL = 0.01      # the far LOD's remesh: 1 cm voxels (keeps the legs, arms and fingers apart in the bind pose)
+
+def make_proxy(ob, level, tris):
+    """The far LOD: the character's outer surface as one closed mesh, decimated; skin weights, materials and UVs from
+    the full mesh. Collapse decimation of the joined character can't remove any of its ~300 loose pieces (pouches,
+    straps, buckles, laces), so at 2400 triangles they kept a few each and the body, skin and boots collapsed to
+    shards (40% of the surface left, skin and gloves none). A voxel remesh makes one surface of what shows (the
+    body under the clothes goes), which decimates cleanly."""
+    me = ob.data.copy(); lod = bpy.data.objects.new(ob.name.replace('LOD0', f'LOD{level}'), me); link(lod)
+    lod.parent = ob.parent; lod.matrix_world = ob.matrix_world.copy()
+    bm = bmesh.new(); bm.from_mesh(me)
+    mats = me.materials
+    # sub-pixel alpha cards shimmer, and the mouth's insides would be remeshed into the face
+    kill = [f for f in bm.faces if mats[f.material_index] and any(k in mats[f.material_index].name for k in ('lash', 'brow', 'teeth', 'tongue'))]
+    bmesh.ops.delete(bm, geom=kill, context='FACES')
+    bm.to_mesh(me); bm.free()
+    lod.vertex_groups.clear()
+    r = lod.modifiers.new('remesh', 'REMESH'); r.mode = 'VOXEL'; r.voxel_size = PROXY_VOXEL; r.adaptivity = 0
+    select_only(lod)
+    bpy.ops.object.modifier_apply(modifier='remesh')
+    cur = sum(len(p.vertices) - 2 for p in me.polygons)
+    d = lod.modifiers.new('dec', 'DECIMATE'); d.ratio = min(1.0, tris / max(1, cur)); d.use_collapse_triangulate = True
+    bpy.ops.object.modifier_apply(modifier='dec')
+    # materials: the nearest source face's
+    sme = ob.data; sme.calc_loop_triangles()
+    stris = list(sme.loop_triangles)
+    tree = BVHTree.FromPolygons([v.co.copy() for v in sme.vertices], [tuple(t.vertices) for t in stris])
+    me.materials.clear()
+    for m in sme.materials: me.materials.append(m)
+    for p in me.polygons:
+        _, _, ti, _ = tree.find_nearest(p.center)
+        if ti is not None: p.material_index = stris[ti].material_index
+        p.use_smooth = True
+    # skin weights: interpolated from the nearest source face
+    for vg in ob.vertex_groups: lod.vertex_groups.new(name=vg.name)
+    dt = lod.modifiers.new('weights', 'DATA_TRANSFER'); dt.object = ob; dt.use_vert_data = True
+    dt.data_types_verts = {'VGROUP_WEIGHTS'}; dt.vert_mapping = 'POLYINTERP_NEAREST'
+    dt.layers_vgroup_select_src = 'ALL'; dt.layers_vgroup_select_dst = 'NAME'
+    select_only(lod); bpy.ops.object.modifier_apply(modifier='weights')
+    # UVs: the atlas, sampled from the source surface (one island per face, as for the decimated levels)
+    if 'atlas' not in me.uv_layers: me.uv_layers.new(name='atlas')
+    reproject_uvs(ob, lod)
+    for m in ob.modifiers:
+        if m.type == 'ARMATURE': a = lod.modifiers.new('Armature', 'ARMATURE'); a.object = m.object
+    return lod
+
 # ---------------------------------------------------------------- 5. animation clips
 # Poses are written as rotations about ARMATURE axes (Blender: +X character's left, +Y back, +Z up), in degrees,
 # applied in each bone's parent-relative rest frame: thigh -X swings the leg forward, calf +X bends the knee,
@@ -2360,8 +2406,11 @@ def main():
         lod0 = join_character(cls, objs, rig)
         pack_atlas(lod0)
         bake_images(cls, lod0, OUT)
+        if '--save-lod0' in argv:   # (dev: the joined, atlased character before its LODs, to try LOD methods on: <dir>/<cls>.blend)
+            d_ = argv[argv.index('--save-lod0') + 1]; os.makedirs(d_, exist_ok=True)
+            bpy.ops.wm.save_as_mainfile(filepath=os.path.abspath(os.path.join(d_, cls + '.blend')), copy=True)
         LT = LOD_TRIS_DETAIL if CLASSES[cls].get('detail') else LOD_TRIS
-        lods = [make_lod(lod0, 0, LT[0])] + [make_lod(lod0, i, LT[i]) for i in (1, 2)]
+        lods = [make_lod(lod0, 0, LT[0]), make_lod(lod0, 1, LT[1]), make_proxy(lod0, 2, LT[2])]   # (the far one remeshed: make_proxy)
         if not clips_done:
             clips = author_actions(rig, build_clips())
             export_clips(clips, blob, manifest, [b.name for b in rig.data.bones])

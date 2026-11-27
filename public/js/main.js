@@ -277,9 +277,10 @@ function drawSoldier(p, key) {
   A.airborne = ((p.vy || 0) > 2.6 || (p.vy || 0) < -3.2) && !p.seated; A.drive = !!p.wheel && !!p.seated; A.recoil = recoil;
   A.root = p.root || null;
   A.deathVar = typeof p.id === 'number' ? (p.id + Math.floor((p.deadAt || 0) * 7)) % 3 : undefined; A.face = p.face;
+  A.clip = p.clip || null; A.clipU = p.clipU || 0;   // dev (the model lab, BF.debugSoldiers): one clip at a point of it
   animate(rig, A, st, animDt);
   if (p.wheel && dead < 0.5) armIK(rig, p.wheel.m, p.wheel.m, p.wheel.r, p.wheel.l, WHEEL_GRIP);   // driving: both hands on the wheel, rifle stowed
-  else if (dead < 0.5) {
+  else if (dead < 0.5 && !p.bare) {   // (bare, dev: the clip's own arms, no weapon)
     // weapon on an aim frame between the shoulders; arms reach it by IK
     const Lm = boneMat(rig, 'upperarm_l'), Rm = boneMat(rig, 'upperarm_r'), mx = (Lm[12] + Rm[12]) / 2, my = (Lm[13] + Rm[13]) / 2, mz = (Lm[14] + Rm[14]) / 2;
     const run = (p.sprint || (p.speed || 0) > 6.6) && !p.ads ? 1 : 0;
@@ -335,6 +336,7 @@ function pushSoldierRow(p, def, d) {
   if (lod === 0 && (vq === 'low' || charFrame.full >= 2)) lod = 1;
   if (lod === 0) charFrame.full++;
   if (window.BF?.forceLod != null) lod = window.BF.forceLod;
+  if (p.lod != null) lod = p.lod;   // dev (BF.debugSoldiers): this soldier's level, whatever the distance
   const e = rowPool[charFrame.list.length] || (rowPool[charFrame.list.length] = {});   // (the renderer reads the list this frame)
   e.cls = def.name; e.lod = lod; e.row = charFrame.rows; e.team = p.team || 0; e.x = p.x; e.y = p.y; e.z = p.z;
   charFrame.list.push(e);
@@ -3339,7 +3341,9 @@ function frameBody(now) {
   }
   // dev hook: BF.debugSoldiers / BF.debugVehicles render posed models (used for model work)
   if (window.BF?.debugSoldiers) window.BF.debugSoldiers.forEach((d, i) => drawSoldier(d, 'dbg' + i));
-  if (window.BF?.debugVehicles) for (const d of window.BF.debugVehicles) { d.lod = vehLod(Math.hypot(d.x - eye[0], d.y - eye[1], d.z - eye[2])); writeVehicle(dyn, d); }
+  if (window.BF?.debugVehicles) for (const d of window.BF.debugVehicles) { d.lod = d.forceLod ?? vehLod(Math.hypot(d.x - eye[0], d.y - eye[1], d.z - eye[2])); writeVehicle(dyn, d); }
+  // dev (the model lab): any mesh alone, { m: 4x4 world matrix, shape: MESH[name], col, mat, wear }
+  if (window.BF?.debugMeshes) for (const d of window.BF.debugMeshes) if (d.shape !== undefined) dyn.box(d.m, 0, 0, 0, 1, 1, 1, d.col, d.mat, d.shape, 0, 0, d.wear || 0);
   if (window.BF?.debugRiders) window.BF.debugRiders.forEach((d, i) => writeRider({ id: 'dbg' + i, team: 0, ...d }, d.yaw, d.pitch));   // a soldier posed in a live vehicle's seat
   if (inVeh) writeRider({ id: G.myId, veh: s.veh, seat: s.seat, team: G.team, alive: 1 }, input.yaw, input.pitch);
   // own body, once the death cam pulls away from it

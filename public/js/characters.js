@@ -280,6 +280,8 @@ export function animate(rig, p, st, dt, aimOut) {
   rig.loc.fill(0); rig.rot.fill(0);
   const ph = st.phase, k = Math.min(1, sv / 0.6);
   const dead = p.dead || 0, alive = 1 - dead, ground = (1 - st.airT) * alive * (1 - st.sitT);
+  if (p.clip && C[p.clip]) sampleInto(rig, C[p.clip], p.clipU || 0, 1, null);   // dev (the model lab): one clip alone at 0..1 of its length
+  else {
   sampleInto(rig, C.idle, still(C.idle), ground * stand * (1 - k) * (1 - st.aimT), null);
   sampleInto(rig, C.aim, still(C.aim), ground * stand * (1 - k) * st.aimT, null);
   sampleInto(rig, C.walk, ph, ground * stand * k * wWalk / wsum, null);
@@ -295,6 +297,7 @@ export function animate(rig, p, st, dt, aimOut) {
   const sit = p.drive && C.drive ? C.drive : C.sit;
   sampleInto(rig, sit, still(sit), st.sitT * alive, null);
   if (dead > 0) sampleInto(rig, st.deathClip || C.death, Math.min(1, st.deadT / 0.95), dead, null);
+  }
   // fingers: grip pose on top of everything (weights there are zero in every other clip)
   if (!rig.fingerMask) { rig.fingerMask = rig.def.bones.map((b) => /^(index|middle|ring|pinky|thumb)/.test(b.name)); rig.fingers = Int16Array.from(rig.fingerMask.flatMap((f, i) => (f ? [i] : []))); }
   for (let k = 0, F = rig.fingers; k < F.length; k++) { const i = F[k], a = i * 3, b = i * 4; rig.loc[a] = rig.loc[a + 1] = rig.loc[a + 2] = 0; rig.rot[b] = rig.rot[b + 1] = rig.rot[b + 2] = rig.rot[b + 3] = 0; }
