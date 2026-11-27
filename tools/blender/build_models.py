@@ -279,9 +279,16 @@ WEAPON_LODS = {'rifle', 'rifle_poly', 'mag', 'launcher', 'launcher_gear'}
 def lod_param(name, what, k):
     return WEAPON_LOD[what][k] if name in WEAPON_LODS else {'ratio': LOD_RATIO, 'tol': LOD_TOL, 'drop': LOD_DROP}[what][k]
 
+# The primitive soldier's meshes (writeSoldierMesh in models.js): every soldier is drawn with them until the skinned
+# characters have loaded (~2.6 s into the title on an iPhone, the battle already showing) and past 63 soldiers in a
+# frame; ~15k triangles each (both legs and arms counted), at any distance, until they had levels (models.js picks
+# one by distance, as for the characters). The limbs too: 220-248 triangles each, but four of them were 1928 of the
+# far level's 3050, more than a whole far character (2400-2600).
+LEGACY_LODS = {'head', 'scarf', 'helmet', 'torso', 'vest', 'boot', 'hand_grip', 'hand_fore', 'thigh', 'shin', 'uarm', 'farm'}
+
 def lod_ratio(name, k, tris):
     """the decimation ratio of a mesh's level k (0: _l1, 1: _l2), or None when it has no levels"""
-    if not ((name.startswith(LOD_PREFIX) or name in LOD_PROPS) and name not in ('tank_link', 'heli_blade') and tris > 150): return None
+    if not ((name.startswith(LOD_PREFIX) or name in LOD_PROPS or name in LEGACY_LODS) and name not in ('tank_link', 'heli_blade') and tris > 150): return None
     return max(lod_param(name, 'ratio', k), 16.0 / max(1, tris))
 
 # A level is made piece by piece: the mesh welded, split into its loose pieces, and each decimated on its own, never
@@ -3044,6 +3051,8 @@ elif ONLY == 'tank':
     if VAR: build_tank_b()
 elif ONLY == 'arms':
     build_rifle(); build_launcher(); build_small_arms()
+elif ONLY == 'soldier':   # the primitive soldier (writeSoldierMesh's meshes)
+    build_head(); build_scarf(); build_helmet(); build_torso(); build_vest(); build_limbs(); build_boot(); build_hands()
 elif ONLY == 'heli':
     build_heli()
     if VAR: build_heli_b()

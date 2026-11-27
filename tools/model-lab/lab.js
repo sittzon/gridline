@@ -146,7 +146,7 @@ function extent(a) {
   const L = layout(a);
   return { lo: L.lo, hi: L.hi };
 }
-let lastT = performance.now(), driveWheel = 0, rotor = 0;
+let lastT = performance.now(), driveWheel = 0, rotor = 0, gait = 0;
 const vehs = [], soldiers = [], meshes = [];
 const vehPool = [];   // (kept from frame to frame: the game writes the level it drew each at into it, v.lod, and paces its frames)
 function frame(now) {
@@ -159,7 +159,7 @@ function frame(now) {
   const clip = clipOf(a), C = clip && BF.chars.CHARS.clips[clip];
   if (C && S.play) S.u = (S.u + dt * S.speed / (C.frames / C.fps)) % 1;
   if (C && !C.loop && S.play && S.u > 0.999) S.u = 0;
-  driveWheel += (S.drive ? 8 : 0) * dt; rotor += (S.drive ? 28 : 0) * dt;
+  driveWheel += (S.drive ? 8 : 0) * dt; rotor += (S.drive ? 28 : 0) * dt; gait += dt * (clip ? 0 : S.walk) * 1.9;
   const E = extent(a), across = rowStep(E);
   const levels = lodsOf(a), yaw = S.turn + PI;   // (facing the camera's starting side, +z)
   soldiers.length = 0; vehs.length = 0; meshes.length = 0;
@@ -169,7 +169,7 @@ function frame(now) {
       const cls = a.kind === 'char' ? max(0, CLASS_NAMES.indexOf(a.name.toUpperCase())) : S.cls;
       const fx = -sin(yaw), fz = -cos(yaw), v = clip ? 0 : S.walk;
       soldiers.push({ x: ox, y: oy, z: oz, yaw, pitch: 0, team: S.team, cls, alive: 1, dead: 0, reload: 0, weapon: S.weapon,
-        crouch: !clip && S.stance === 'crouch', prone: !clip && S.stance === 'prone', ads: !clip && S.ads, speed: v, vx: fx * v, vz: fz * v, vy: 0,
+        crouch: !clip && S.stance === 'crouch', prone: !clip && S.stance === 'prone', ads: !clip && S.ads, speed: v, vx: fx * v, vz: fz * v, vy: 0, walk: gait,   // (walk: the gait phase, as main.js keeps for every remote soldier; the primitive soldier, BF.primitiveSoldiers, needs it)
         clip, clipU: S.u, bare: clip ? S.bare : false, lod: lod ?? undefined });   // (S.bare starts on, a clip's own arms; then the user's)
     } else if (a.kind === 'veh' && VEH[a.id.slice(4)]) {
       const [type, make] = VEH[a.id.slice(4)];

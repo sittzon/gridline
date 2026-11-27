@@ -146,8 +146,9 @@ function writeRifle(w, G, magDrop = 0, detail = 1) {
 }
 
 // p: {x,y,z,yaw,pitch,crouch,team,walk,speed,dead(0..1),weapon,reload,fire,seated}
-export function writeSoldier(w, p) {
-  FAR = false;
+// lod: the meshes' detail level (0 full, 1 mid, 2 far: build_models.py LEGACY_LODS), picked by distance in main.js
+export function writeSoldier(w, p, lod = 0) {
+  FAR = false; LODK = lod;   // (LODK had been whatever the last held weapon left)
   if (MESH.torso !== undefined) return writeSoldierMesh(w, p);
   const t = TEAM[p.team] || TEAM[0];
   const die = p.dead || 0;
@@ -604,8 +605,8 @@ function meshArm(w, side, wristW, t) {
   pt(chest, side * 0.205, -0.01, 0.01, wS);
   pt(chest, side * 0.6, -1, 0.3, wP); wP[0] -= chest[12]; wP[1] -= chest[13]; wP[2] -= chest[14];
   solveElbow(wS, wristW, 0.3, 0.3, wP, wE);
-  mlimb(w, ID, wS[0], wS[1], wS[2], wE[0], wE[1], wE[2], 0.062, 0.07, t.cloth, MAT.CAMO, MESH.uarm);
-  mlimb(w, ID, wE[0], wE[1], wE[2], wristW[0], wristW[1], wristW[2], 0.05, 0.05, t.cloth, MAT.CAMO, MESH.farm);
+  mlimb(w, ID, wS[0], wS[1], wS[2], wE[0], wE[1], wE[2], 0.062, 0.07, t.cloth, MAT.CAMO, lm('uarm'));
+  mlimb(w, ID, wE[0], wE[1], wE[2], wristW[0], wristW[1], wristW[2], 0.05, 0.05, t.cloth, MAT.CAMO, lm('farm'));
   w.box(chest, side * 0.205, 0.0, 0.01, 0.13, 0.13, 0.14, t.cloth, MAT.CAMO, SPH); // deltoid
 }
 
@@ -734,25 +735,25 @@ function writeSoldierMesh(w, p) {
     if (prone) { tA = -0.05 + Math.sin(ph * 0.6 + side) * 0.25 * k; kA = 0.15 + Math.max(0, Math.sin(ph * 0.6 + side)) * 0.6 * k; }   // crawl
     tA -= die * 0.2;
     joint(thigh, root, side * (prone ? 0.13 : 0.1), hipY, 0, 0, tA, 0);
-    mlimb(w, thigh, 0, 0.03, 0, 0, -0.44, 0, 0.105, 0.06, t.cloth, MAT.CAMO, MESH.thigh);
+    mlimb(w, thigh, 0, 0.03, 0, 0, -0.44, 0, 0.105, 0.06, t.cloth, MAT.CAMO, lm('thigh'));
     if (!far) {
       w.box(thigh, side * 0.085, -0.2, -0.005, 0.035, 0.13, 0.11, t.cloth, MAT.CAMO);   // cargo pocket
       w.box(thigh, 0, -0.44, -0.062, 0.11, 0.12, 0.07, t.vest, MAT.GEAR, SPH);          // knee pad
     }
     joint(shin, thigh, 0, -0.44, 0, 0, -kA, 0);
-    mlimb(w, shin, 0, 0.02, 0, 0, -0.38, 0, 0.068, 0.04, t.cloth, MAT.CAMO, MESH.shin);
-    w.box(shin, 0, 0, 0, 1, 1, 1, BOOT, MAT.CLOTH, MESH.boot);
+    mlimb(w, shin, 0, 0.02, 0, 0, -0.38, 0, 0.068, 0.04, t.cloth, MAT.CAMO, lm('shin'));
+    w.box(shin, 0, 0, 0, 1, 1, 1, BOOT, MAT.CLOTH, lm('boot'));
   }
   const lean = prone ? 0 : crouch * 0.25 + run * 0.18 + p.pitch * 0.15;
   joint(hip, root, 0, hipY, 0, 0, -lean + Math.sin(ph * 2) * 0.03 * k, 0);
-  w.box(hip, 0, 0, 0, 1, 1, 1, t.cloth, MAT.CAMO, MESH.torso);
-  w.box(hip, 0, 0, 0, 1, 1, 1, t.vest, MAT.GEAR, MESH.vest);
+  w.box(hip, 0, 0, 0, 1, 1, 1, t.cloth, MAT.CAMO, lm('torso'));
+  w.box(hip, 0, 0, 0, 1, 1, 1, t.vest, MAT.GEAR, lm('vest'));
   if (!far) w.box(hip, 0.21, 0.5, 0.07, 0.01, 0.26, 0.01, GUN, MAT.METAL, BOX, 0.6, 0.6);      // radio whip
   w.box(hip, -0.215, 0.45, 0, 0.035, 0.05, 0.11, t.band, MAT.CLOTH);                // team tape
   joint(head, hip, 0, 0.6, 0, 0, prone ? 1.25 + p.pitch * 0.5 : p.pitch * 0.6 + lean * 0.6, 0);
-  w.box(head, 0, 0, 0, 1, 1, 1, SKIN, MAT.SKIN, MESH.head);
-  w.box(head, 0, 0, 0, 1, 1, 1, t.scarf, MAT.CLOTH, MESH.scarf);
-  w.box(head, 0, 0, 0, 1, 1, 1, t.helmet, MAT.CAMO, MESH.helmet);
+  w.box(head, 0, 0, 0, 1, 1, 1, SKIN, MAT.SKIN, lm('head'));
+  w.box(head, 0, 0, 0, 1, 1, 1, t.scarf, MAT.CLOTH, lm('scarf'));
+  w.box(head, 0, 0, 0, 1, 1, 1, t.helmet, MAT.CAMO, lm('helmet'));
   if (!far) {
     w.box(head, 0, 0.138, -0.094, 0.15, 0.032, 0.02, OPTIC, MAT.METAL);               // ballistic glasses
     for (const sx of [-1, 1]) w.box(head, sx * 0.088, 0.11, 0.005, 0.04, 0.075, 0.07, t.vest, MAT.GEAR, SPH); // ear pro
@@ -779,8 +780,8 @@ function writeSoldierMesh(w, p) {
     rifleMesh(w, gunM, p.reload ? 0.5 : 0);
     joint(foreM, gunM, 0, 0.012, -0.3, 0, 0, 0);
   }
-  w.box(gripM, 0, 0, 0, 1, 1, 1, GLOVE, MAT.CLOTH, MESH.hand_grip);
-  w.box(foreM, 0, 0, 0, 1, 1, 1, GLOVE, MAT.CLOTH, MESH.hand_fore);
+  w.box(gripM, 0, 0, 0, 1, 1, 1, GLOVE, MAT.CLOTH, lm('hand_grip'));
+  w.box(foreM, 0, 0, 0, 1, 1, 1, GLOVE, MAT.CLOTH, lm('hand_fore'));
   meshArm(w, 1, pt(gripM, 0.03, 0.05, 0.06, wH), t);
   meshArm(w, -1, pt(foreM, -0.03, -0.06, 0.065, wO), t);
 }

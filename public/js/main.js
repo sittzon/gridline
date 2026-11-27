@@ -256,7 +256,12 @@ function smallMaps() { const q = new URLSearchParams(location.search).get('small
 const charState = new Map(), charRigs = {}, soldierArgs = new WeakMap();
 const aimM = mat4.create();
 function drawSoldier(p, key) {
-  if (!CHARS || charFrame.rows >= 63 || window.BF?.primitiveSoldiers) return writeSoldier(dyn, p);   // row 63: first-person arms
+  if (!CHARS || charFrame.rows >= 63 || window.BF?.primitiveSoldiers) {   // row 63: first-person arms
+    // the primitive soldier (before the characters have loaded, or past 63 in a frame): its meshes' level by distance,
+    // as the characters' (soldierLod's bands; it had been 13k triangles at any distance)
+    const e = G.camEye || [p.x, p.y, p.z], d = Math.hypot(p.x - e[0], p.y - e[1], p.z - e[2]), k = cpu.c.lodK;
+    return writeSoldier(dyn, p, p.lod ?? (d < 7 * k ? 0 : d < (viewQuality() === 'high' ? 34 : 24) * k ? 1 : 2));
+  }
   const cls = p.cls ?? 0;
   const def = classDefs[cls] || (classDefs[cls] = CHARS.classes[(CLASS_NAMES[cls] || 'RIFLEMAN').toLowerCase()] || CHARS.classes.rifleman || Object.values(CHARS.classes)[0]);
   const rig = charRigs[def.name] || (charRigs[def.name] = new Rig(def, CHARS));
