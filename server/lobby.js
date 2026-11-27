@@ -27,7 +27,7 @@ function ruleWords(raw, r, g) {
   const name = (k) => { try { return levelLabel(k); } catch { return String(k); } };
   const out = [];
   if ('public' in raw) out.push(r.public ? 'public' : 'private');
-  if ('maps' in raw) out.push(r.maps === 'random' ? `random maps, first ${g.map.name}` : `maps ${r.levels.map(name).join(', ')}`);
+  if ('maps' in raw) out.push(r.maps === 'rotation' ? `the default rotation, first ${g.map.name}` : r.maps === 'random' ? `random maps, first ${g.map.name}` : `maps ${r.levels.map(name).join(', ')}`);
   if ('roundsToWin' in raw) out.push(`${r.roundsToWin} round${r.roundsToWin > 1 ? 's' : ''} to win`);
   if ('bots' in raw) out.push(r.bots === 'fill' ? 'bots in every open place' : r.bots === 'none' ? 'no bots' : `${r.bots} bots`);
   if ('botDifficulty' in raw) out.push(`bot skill ${r.botDifficulty}%`);
@@ -210,7 +210,7 @@ export class Lobby {
   // what this server plays, as the house match knows it (seed ceiling, saved maps): for checking rules
   levelView() {
     const g = this.house.game;
-    return { allowed: (k) => g.levelAllowed(k), info: (k) => g.levelInfo(k), seedMax: g.seedMax, saved: [...g.savedMaps.keys()] };
+    return { allowed: (k) => g.levelAllowed(k), info: (k) => g.levelInfo(k), seedMax: g.seedMax, saved: [...g.savedMaps.keys()], rotation: [...g.levels] };
   }
 
   get house() { for (const m of this.matches.values()) if (m.house) return m; return null; }

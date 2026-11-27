@@ -21,7 +21,7 @@ export class MatchRules {
     this.key = ''; this.locked = null;
     this.picked = new Set();   // the maps ticked (String(key)), sent MAPS_WAIT after the last change
     this.extra = [];           // seeds added by hand, beside the server's list
-    this.listWanted = false;   // Chosen picked, nothing ticked yet: the server still plays random maps
+    this.listWanted = false;   // Other picked, nothing ticked yet: the server still plays the rotation or random maps
     this.mapsTimer = 0;
     const send = (c) => this.net.sendCmd({ cmd: 'rules', ...c });
     $('#mrPublic').addEventListener('change', (e) => send({ public: e.target.value === '1' }));
@@ -30,7 +30,8 @@ export class MatchRules {
     $('#mrSkill').addEventListener('change', (e) => send({ botDifficulty: Number(e.target.value) }));
     $('#mrPlayers').addEventListener('change', (e) => send({ maxPlayers: Number(e.target.value) }));
     $('#mrMaps').addEventListener('change', (e) => {
-      if (e.target.value === 'random') { this.listWanted = false; clearTimeout(this.mapsTimer); this.mapsTimer = 0; send({ maps: 'random' }); }
+      const v = e.target.value;
+      if (v === 'rotation' || v === 'random') { this.listWanted = false; clearTimeout(this.mapsTimer); this.mapsTimer = 0; send({ maps: v }); }
       else { this.listWanted = true; this.picked.clear(); }
       this.renderMaps();
     });
@@ -71,7 +72,7 @@ export class MatchRules {
       this.picked = new Set(list ? rules.maps.map(String) : []);
       if (list) for (const k of rules.maps) if (typeof k === 'number' && !this.extra.includes(k) && !(this.levels || []).some((l) => String(l.key) === String(k))) this.extra.push(k);
     }
-    $('#mrMaps').value = list || this.listWanted ? 'list' : 'random';
+    $('#mrMaps').value = list || this.listWanted ? 'list' : rules.maps === 'random' ? 'random' : 'rotation';
     this.renderMaps();
   }
   // a value a select doesn't list (a number of bots or players made elsewhere) gets an option of its own

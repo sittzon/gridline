@@ -3,7 +3,8 @@
 // range or not a level this server may play is refused with a reason a player can read.
 //
 //   public       true | false                      listed on the title (false: private, joined with its code)
-//   maps         'random' | [level keys]           random: a draw from what the server may play; a list: played in turn
+//   maps         'rotation' | 'random' | [level keys]  rotation: the house match's rotation (the default); random: a
+//                                                  draw from what the server may play; a list: played in turn
 //   roundsToWin  1-5                               rounds a team must win to win the match
 //   bots         'none' | 'fill' | 0-63            fill: bots in every open place; a number: that many bots
 //   botDifficulty 0-100
@@ -17,12 +18,12 @@ import { AUTHORED_LEVELS, parseLevelKey } from '../shared/levels.js';
 export const RULES_MAX_BYTES = 1024;
 export const MAX_MAP_LIST = 12;
 const RANDOM_MAPS = 8;   // a random match draws this many levels for its rotation
-export const DEFAULT_RULES = { public: true, maps: 'random', roundsToWin: 2, bots: 'fill', botDifficulty: 25, maxPlayers: DEFAULT_PLAYERS };
+export const DEFAULT_RULES = { public: true, maps: 'rotation', roundsToWin: 2, bots: 'fill', botDifficulty: 25, maxPlayers: DEFAULT_PLAYERS };
 const KEYS = new Set(['public', 'maps', 'roundsToWin', 'bots', 'botDifficulty', 'maxPlayers', 'hour', 'weather']);
 
 const int = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
 
-// text: the JSON (or an object, from the admin route). levels: { allowed(key), info(key), seedMax, saved: [keys] }
+// text: the JSON (or an object, from the admin route). levels: { allowed(key), info(key), seedMax, saved: [keys], rotation: [keys] }
 // (the house match's view of what this server plays). -> { ok: true, rules } | { ok: false, error }
 export function parseRules(text, levels) {
   let raw = text;
@@ -40,7 +41,8 @@ export function parseRules(text, levels) {
   if (!int(r.botDifficulty, 0, 100)) return { ok: false, error: 'Bot difficulty: 0-100' };
   if (r.hour !== undefined && !(typeof r.hour === 'number' && r.hour >= 0 && r.hour < 24)) return { ok: false, error: 'Hour: 0-24' };
   if (r.weather !== undefined && !WEATHER_MODES.includes(r.weather)) return { ok: false, error: `Weather: ${WEATHER_MODES.join(', ')}` };
-  if (r.maps === 'random') r.levels = randomLevels(levels);
+  if (r.maps === 'rotation') r.levels = levels.rotation?.length ? [...levels.rotation] : randomLevels(levels);
+  else if (r.maps === 'random') r.levels = randomLevels(levels);
   else if (Array.isArray(r.maps)) {
     if (!r.maps.length || r.maps.length > MAX_MAP_LIST) return { ok: false, error: `Maps: 1-${MAX_MAP_LIST}` };
     r.levels = [];
@@ -49,7 +51,7 @@ export function parseRules(text, levels) {
       if (key === null || !levels.allowed(key)) return { ok: false, error: `Not a map this server plays: ${String(m).slice(0, 24)}` };
       r.levels.push(levels.info(key).key);
     }
-  } else return { ok: false, error: 'Maps: random or a list' };
+  } else return { ok: false, error: 'Maps: rotation, random or a list' };
   return { ok: true, rules: r };
 }
 

@@ -109,7 +109,9 @@ test('rules: a closed schema, only maps this server plays', () => {
   assert.equal(parseRules('x'.repeat(2000), view).ok, false, 'too long');
   const r = parseRules('{"maps":[42,18],"bots":6,"public":false}', view);
   assert.ok(r.ok); assert.deepEqual(r.rules.levels, [42, 18]);
-  const random = parseRules('{}', view).rules;
+  const plain = parseRules('{}', view).rules;
+  assert.equal(plain.maps, 'rotation'); assert.deepEqual(plain.levels, lobby.house.game.levels, 'by default the house match’s rotation');
+  const random = parseRules('{"maps":"random"}', view).rules;
   assert.ok(random.levels.length > 1 && random.levels.every((k) => view.allowed(k)), 'a random rotation within what’s allowed');
 });
 
