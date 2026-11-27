@@ -7,7 +7,7 @@
   "license": "MIT",
   "engines": { "node": ">=20" },
   "scripts": {
-    "start": "node server/index.js",
+    "start": "node --max-semi-space-size=16 server/index.js",
     "dev": "node --watch server/index.js",
     "test": "node --test test/*.test.js fieldkit/test/*.test.js",
     "commander": "node tools/commander.js",

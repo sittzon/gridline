@@ -7,7 +7,7 @@
 // from disk on each request (edit and reload) and keeps what it compressed until the file changes (size and
 // mtime); a large file is compressed in the background (zlib's thread pool) and served uncompressed meanwhile,
 // never on the thread a game loop shares.
-import { readFileSync, readdirSync, statSync, existsSync, writeFileSync, renameSync, mkdirSync, unlinkSync } from 'node:fs';
+import { readFileSync, readdirSync, statSync, existsSync, writeFileSync, renameSync, mkdirSync, unlinkSync, createReadStream } from 'node:fs';
 import { join, extname, resolve, sep, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gzipSync, brotliCompressSync, gzip as gzipAsync, brotliCompress as brotliAsync, constants as zc } from 'node:zlib';
@@ -103,10 +103,13 @@ export function createStaticHost({ mounts, dev = false, sw = null, headers = {},
     list.forEach(([url, abs], i) => {
       const size = sizes[i], slow = size > 1e6 && COMPRESSIBLE.has(extname(abs)), t = performance.now();
       if (tty) process.stdout.write(`\r\x1b[2K[http] ${String(i + 1).padStart(String(list.length).length)}/${list.length}  ${Math.round(done / total * 100)}%  ${url} (${mb(size)})${slow ? ' — compressing…' : ''}`);
-      const hits = cacheHits;
-      cache.set(url, loadFile(abs));
+      const hits = cacheHits, entry = loadFile(abs);
+      // a file kept compressed both ways is kept only so: a client that takes neither (rare: tools, old proxies) is
+      // sent it from disk (the uncompressed copies were ~31 MB of a game's resident memory)
+      if (entry.br && entry.gz && entry.body.length > 64 * 1024) { entry.path = abs; entry.size = entry.body.length; entry.body = null; }
+      cache.set(url, entry);
       done += size;
-      if (slow && !tty && cacheHits === hits) log(`[http] compressed ${url} (${mb(size)} → br ${mb(cache.get(url).br.length)}) in ${((performance.now() - t) / 1000).toFixed(1)} s`);
+      if (slow && !tty && cacheHits === hits) log(`[http] compressed ${url} (${mb(size)} → br ${mb(entry.br.length)}) in ${((performance.now() - t) / 1000).toFixed(1)} s`);
     });
     if (tty) process.stdout.write('\r\x1b[2K');
     pruneCache();
@@ -163,6 +166,12 @@ export function createStaticHost({ mounts, dev = false, sw = null, headers = {},
     let body = f.body;
     if (f.br && /\bbr\b/.test(ae)) { body = f.br; h['Content-Encoding'] = 'br'; }
     else if (f.gz && /\bgzip\b/.test(ae)) { body = f.gz; h['Content-Encoding'] = 'gzip'; }
+    if (!body) {   // (kept compressed only: from disk)
+      h['Content-Length'] = f.size;
+      res.writeHead(200, h);
+      if (req.method === 'HEAD') return res.end();
+      return createReadStream(f.path).on('error', () => res.destroy()).pipe(res);
+    }
     h['Content-Length'] = body.length;
     res.writeHead(200, h);
     res.end(req.method === 'HEAD' ? undefined : body);

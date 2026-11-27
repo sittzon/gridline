@@ -27,4 +27,6 @@ EXPOSE 8080
 HEALTHCHECK --interval=15s --timeout=3s --start-period=5s --retries=3 \
   CMD wget -qO- http://127.0.0.1:${PORT}/healthz >/dev/null || exit 1
 STOPSIGNAL SIGTERM
-CMD ["node", "server/index.js"]
+# a 16 MB young generation: V8 grows it to 64 MB by default for the tick's short-lived garbage, ~100 MB more resident
+# memory for no faster ticks (measured: 0.204 vs 0.206 ms a tick with 32 bots)
+CMD ["node", "--max-semi-space-size=16", "server/index.js"]
