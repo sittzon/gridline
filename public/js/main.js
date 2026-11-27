@@ -3033,9 +3033,24 @@ function vehicleCamera(rv, yaw, pitch) {
 // ---------------- frame ----------------
 let lastFrame = performance.now();
 // BF.prof(seconds): where a frame's CPU time goes, by stage (pm marks below) and by render pass (renderer.pmark).
-// Off unless asked for; the marks cost nothing then.
+// Off unless asked for; the marks then cost a clock read (frameStages, below).
 const prof = new FrameProfiler();
-function pm(label) { if (prof.on) prof.mark(label); }
+// Every frame also times its own stages, outside the profiler (a clock read per mark), so a hitch in telemetry's log
+// says where its time went (frameStages, notes()): the profiler runs a few seconds in twenty, and the slowest frames
+// phones sent from a party session - 100-1500 ms of the page's own work - fell outside it with nothing to say.
+const frameStages = { t: 0, cur: new Map() };
+function pm(label) {
+  const t = performance.now(), fs = frameStages;
+  fs.cur.set(label, (fs.cur.get(label) || 0) + t - fs.t); fs.t = t;
+  if (prof.on) prof.mark(label);
+}
+// a frame's stages of 3 ms or more, slowest first, for a hitch's entry (the time after the last mark: 'unmarked')
+function slowStages() {
+  const fs = frameStages, out = {}, tail = performance.now() - fs.t;
+  if (tail >= 3) fs.cur.set('unmarked', (fs.cur.get('unmarked') || 0) + tail);
+  for (const [k, v] of [...fs.cur].sort((x, y) => y[1] - x[1])) { if (v < 3) break; out[k] = Math.round(v * 10) / 10; }
+  return out;
+}
 const profile = (seconds = 5) => prof.run(seconds, { start: (acc) => { renderer.prof = acc; }, stop: () => { renderer.prof = null; } });
 
 // What each frame did, for telemetry's hitch log: a frame over 100 ms is sent with its own notes and the frame
@@ -3073,6 +3088,7 @@ function frame(now) {
   requestAnimationFrame(frame);
   const t0 = performance.now();
   { const n = frameNotes; [n.prev, n.cur] = [n.cur, n.prev]; n.cur.clear(); }
+  frameStages.cur.clear(); frameStages.t = t0;
   try { frameBody(now); } finally {
     if (renderer && renderer.reallocs !== frameNotes.reallocs) { note('render targets reallocated'); frameNotes.reallocs = renderer.reallocs; }
     if (fx) { const d = fx.count - frameNotes.parts; if (d > 150) note('particles +', d); frameNotes.parts = fx.count; }
@@ -3506,7 +3522,7 @@ function frameBody(now) {
   pm('w.birds');
   knockSigns(dt); drawFallenLamps(dt);
   updateToppling(dt); updateShoved(dt); pm('w.signs+toppling');
-  drawWires(dt, eye); drawPrints(eye); drawOil(eye); drawRadar(eye); drawCableCars(eye); drawFort(eye); drawSkirtFarms(eye); pm('w.wires');
+  drawWires(dt, eye); pm('w.wires'); drawPrints(eye); pm('w.prints'); drawOil(eye); pm('w.oil'); drawRadar(eye); drawCableCars(eye); drawFort(eye); drawSkirtFarms(eye); pm('w.structures');
   nudgeFurniture(dt, eye); pm('w.furniture');
   updateBanner(dt);
   if (cpu.c.dressing) driftLeaves(dt, eye);
@@ -5461,7 +5477,7 @@ var telemetry = telemetryWanted() ? startTelemetry({
   watch: () => ({ G, renderer, gov, fx, profile, quality: autoSummary }),
   mode: () => (G.benching || G.benchHook ? 'bench' : G.inGame ? (G.alive ? 'play' : 'deploy') : 'title'),
   rebuilds: () => { const r = G.rebuilds; G.rebuilds = {}; return r; },
-  notes: () => ({ now: Object.fromEntries(frameNotes.cur), before: Object.fromEntries(frameNotes.prev) }),
+  notes: () => ({ now: Object.fromEntries(frameNotes.cur), before: Object.fromEntries(frameNotes.prev), stages: slowStages() }),
   gpuProbe,
   net: () => ({ state: net.state, rtt: Math.round(net.rtt), jitter: Math.round(net.jitter || 0), interpMs: Math.round(net.interpDelay() * DT * 1000), level: map?.level ?? null }),
 }, /[?&]telemetry=fast\b/.test(location.search) ? { every: 6, sendEvery: 12 } : undefined) : null;   // (fast: to try it out)

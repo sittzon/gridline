@@ -163,11 +163,20 @@ for (const d of summary) {
   if (d.gpuProbes.length) console.log(`  GPU frame    ${d.gpuProbes.map((p) => `${p.k}: ${r1(p.ms)} ms (cpu ${r1(p.cpu)}, ${p.n}×)`).join(' · ')}   (frames back to back, waited for: no GPU timer here)`);
   if (d.hitchLog.length) {   // the hitch log: what the frames over 100 ms (and the frame before each) did
     const both = (h) => ({ ...h.before, ...h.now }), count = {};
+    const fmt = (o) => Object.entries(o || {}).map(([k, n]) => (n > 1 ? `${k} ×${n}` : k)).join(', ') || '-';
+    const stg = (h) => (h.stages && Object.keys(h.stages).length ? ` · stages: ${Object.entries(h.stages).slice(0, 5).map(([k, v]) => `${k} ${v}`).join(', ')}` : '');
     for (const h of d.hitchLog) for (const k of Object.keys(both(h))) count[k] = (count[k] || 0) + 1;
     console.log(`  hitch log    ${d.hitchLog.length} frames over 100 ms; around them: ${Object.entries(count).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([k, n]) => `${k} ${n}`).join(' · ') || 'nothing noted'}`);
     for (const h of [...d.hitchLog].sort((a, b) => b.interval - a.interval).slice(0, 5)) {
-      const fmt = (o) => Object.entries(o || {}).map(([k, n]) => (n > 1 ? `${k} ×${n}` : k)).join(', ') || '-';
-      console.log(`    ${h.at?.slice(11, 19)} +${h.t}s ${h.mode}: ${h.interval} ms (own work ${h.work}, late ${h.late}) · this frame: ${fmt(h.now)} · before: ${fmt(h.before)}`);
+      console.log(`    ${h.at?.slice(11, 19)} +${h.t}s ${h.mode}: ${h.interval} ms (own work ${h.work}, late ${h.late}) · this frame: ${fmt(h.now)} · before: ${fmt(h.before)}${stg(h)}`);
+    }
+    // the frames that were the page's own work (over 50 ms of it), with the stages it went to (main.js slowStages;
+    // clients from before it send none)
+    const own = d.hitchLog.filter((h) => h.work > 50), sum = {};
+    for (const h of own) for (const [k, v] of Object.entries(h.stages || {})) sum[k] = (sum[k] || 0) + v;
+    if (own.length) {
+      console.log(`  own work     ${own.length} frames over 50 ms of it${Object.keys(sum).length ? `; it went to: ${Object.entries(sum).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([k, v]) => `${k} ${Math.round(v)}`).join(' · ')} ms` : ' (no stage times: older clients)'}`);
+      for (const h of [...own].sort((a, b) => b.work - a.work).slice(0, 5)) console.log(`    ${h.at?.slice(11, 19)} +${h.t}s ${h.mode}: own work ${h.work} ms · ${fmt(h.now)}${stg(h)}`);
     }
   }
   if (d.probe != null || d.power.length) console.log(`  throttling   CPU probe ${d.probe != null ? `${r1(d.probe)} ms (fastest ${r1(d.probeMin)}, slowest ${r1(d.probeMax)}: a slower machine takes longer)` : '-'}${d.power.length ? ` · ${d.power.map(([k, n]) => `${k} ${n}`).join(', ')} samples` : ''}`);

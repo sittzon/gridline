@@ -7,11 +7,12 @@ export class Audio extends AudioCore {
   // The vehicles' sample buffers, made ahead: built the first time a vehicle came within earshot, they took that
   // frame 10-30 ms on an M1 and 100+ on an iPhone (the tank's squeal and track clank most of it) - a hitch in the
   // middle of a fight. The context starts at Play / Deploy, so these run while the menus are up, one short task each.
-  // (Not offline: the sound lab seeds Math.random for its renders.)
+  // (Not offline: the sound lab seeds Math.random for its renders.) Until the last one is made no engine voice starts
+  // (engine()): a vehicle within earshot on the deploy screen had built them in its frame anyway - 65 ms on an iPhone.
   _warmBuffers() {
     if (this.offline) return;
     const jobs = [() => this._pulseBuffer('jeep'), () => this._pulseBuffer('tank'), () => this._squealBuffer(), () => this._clankBuffer(), () => this._gravelBuffer(), () => this._slapBuffer()];
-    const next = () => { const job = jobs.shift(); if (!job) return; job(); setTimeout(next, 30); };
+    const next = () => { const job = jobs.shift(); if (!job) { this._warmed = true; return; } job(); setTimeout(next, 30); };
     setTimeout(next, 30);
   }
   setUnderwater(on) {
@@ -785,9 +786,13 @@ export class Audio extends AudioCore {
     }
     return (this._gravel = buf);
   }
-  _driveCurve(k) {
-    const n = 1024, c = new Float32Array(n);
+  _driveCurve(k) {   // (made once per k: every engine voice takes two; WaveShaperNode copies the curve it's given)
+    this._curves ||= new Map();
+    let c = this._curves.get(k);
+    if (c) return c;
+    const n = 1024; c = new Float32Array(n);
     for (let i = 0; i < n; i++) { const x = (i / (n - 1)) * 2 - 1; c[i] = Math.tanh(x * k) / Math.tanh(k); }
+    this._curves.set(k, c);
     return c;
   }
 
@@ -823,7 +828,7 @@ export class Audio extends AudioCore {
     const ctx = this.ctx, t = ctx.currentTime;
     let e = this.engines.get(id);
     if (!e) {
-      if (this.engines.size >= 8) return;
+      if (this.engines.size >= 8 || (!this._warmed && !this.offline)) return;   // (its buffers not made yet: _warmBuffers)
       e = type === 2 ? this._makeHeli() : this._makeEngine(type);
       e.type = type; e.rpm = type === 2 ? 0 : Audio.ENGINE[type].idle; e.gear = 0; e.load = 0; e.last = t; e.shiftT = 0; e.boost = 0; e.prevLoad = 0; e.slew = 0; e.slewWas = 0;
       this.engines.set(id, e);
