@@ -19,6 +19,8 @@
   const root = document.documentElement;
   root.classList.add('poster');
   setTimeout(() => root.classList.remove('poster'), 25000);
+  // and a loading line under the title when the first frame is more than 2 s away (main.js names the step, takes it down)
+  setTimeout(() => root.classList.contains('ready') || root.classList.add('loading'), 2000);
   document.addEventListener('DOMContentLoaded', () => {
     const p = document.getElementById('poster');
     if (!p) { root.classList.remove('poster'); return; }

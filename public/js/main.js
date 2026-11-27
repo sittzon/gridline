@@ -199,7 +199,7 @@ function prefetchNextMap() {
 // startup timeline (BF.boot): ms since the page started, per step - to see what the title screen waits on
 const bootLog = new BootLog();
 const boot = (step) => { bootLog.step(step); loadingStep(); };
-// the title's loading line (#loading, shown by early.js after 3 s): what the first frame still waits on, in order
+// the title's loading line (#loading, shown by early.js after 2 s): what the first frame still waits on, in order
 function loadingStep() {
   const el = document.querySelector('#loading span');
   if (!el || G.posterGone) return;
