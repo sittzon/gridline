@@ -540,8 +540,8 @@ const net = new Net({
       if (tp) { tp.fallYaw = (id * 2.399) % 6.283; tp.tilt = -Math.PI / 2 + 0.06; }
     }
     for (const di of w.openDoors || []) { const d = map.doors[di]; if (d) { setDoor(map, d, true); d.ang = 1; } }
-    for (const [id, x0, y0, z0] of w.shoved || []) if (map.boxes[id]) map.moveBox(id, x0, y0, z0);   // containers blasts have moved
-    G.lampsBroken.clear(); for (const i of w.brokenLamps || []) if (map.lamps[i]) G.lampsBroken.add(i);   // lamps already shot out
+    for (const [id, x0, y0, z0] of w.shoved || []) if (map.boxes[id]) { map.moveBox(id, x0, y0, z0); G.movedBoxes.add(id); }   // containers blasts have moved
+    G.lampsBroken.clear(); for (const i of w.brokenLamps || []) if (map.lamps[i]) { G.lampsBroken.add(i); extras.redo.add(i); }   // lamps already shot out
     for (const f of w.burnt || []) charred(f.kind, f.i);                     // trees and bushes the fire has been through
     for (const f of w.burning || []) catchFire(f.kind, f.i, f.dur, f.age);   // and those burning now
     renderer.refreshProps?.();
@@ -550,7 +550,7 @@ const net = new Net({
       toppleTower(map, t, dir); if (landed) landTower(map, t);
       t.anim = { dir, t0: landed ? -1e9 : G.time };
     });
-    G.staticDirty = true; G.staticFull = 'welcome';   // (the world as the welcome states it: rebuilt in full)
+    G.staticDirty = true; if (newRound) G.staticFull = 'welcome';   // (a new map is rebuilt in full; the same one - Deploy from the title, a reconnect - patched: resetWorldState)
     G.pending.clear(); G.outbox.length = 0;
     G.seq = Math.max(G.seq, w.lastSeq);
     G.events.clear();
@@ -1672,7 +1672,13 @@ function driftLeaves(dt, eye) {
   leafAcc %= 1;   // drop missed emissions when the weather budget is full
 }
 
+// The static instances are patched afterwards, not rebuilt (renderer.patchStatic; buildExtraStatic finds the boxes that
+// came back): on Deploy the welcome restates the map the title was watching, and a rebuild in full there was the
+// deploy screen's hitch (68 ms of the page's own work on an M1, up to 435). So what a patch can't see is handed to it:
+// the shoved containers resetMap puts back, and the lamps it mends (their sources drawn again).
 function resetWorldState() {
+  for (const b of map.boxes) if (b.home && (b.min[0] !== b.home[0] || b.min[1] !== b.home[1] || b.min[2] !== b.home[2])) G.movedBoxes.add(b.id);
+  for (const i of G.lampsBroken) extras.redo.add(i);
   resetMap(map);
   G.visAlive.set(map.alive);   // fallen-mast colliders stay hidden
   for (const t of map.towers) t.anim = null;
@@ -1686,7 +1692,7 @@ function resetWorldState() {
   fx.clearDebris();
   G.lampsBroken.clear();
   burns.length = 0;   // (renderer.resetTrees above took the charring off)
-  G.staticDirty = true; G.staticFull = 'reset';
+  G.staticDirty = true;   // (patched where it can be: updateStatic falls back to a rebuild in full when it can't)
 }
 
 // file: the map the server built, as it sent it. Without one (the title screen's scenery while the server's offline)
