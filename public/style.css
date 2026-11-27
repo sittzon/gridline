@@ -397,7 +397,9 @@ button.danger { color: var(--danger); border-color: rgba(255, 74, 58, .5); }
 #deathCard .by { font-size: 10px; letter-spacing: .36em; color: var(--dim); }
 #deathCard .who { font-size: 26px; font-weight: 800; letter-spacing: .08em; margin: 2px 0; }
 #deathCard .how { font-size: 12px; letter-spacing: .16em; color: var(--dim); }
-#scoreboard { position: fixed; top: 10vh; left: 50%; transform: translateX(-50%); display: flex; flex-wrap: wrap; gap: 12px 18px; background: var(--panel); border: 1px solid var(--line); padding: 18px; }
+#scoreboard { position: fixed; top: 10vh; left: 50%; transform: translateX(-50%); display: flex; flex-wrap: wrap; gap: 12px 18px; background: var(--panel); border: 1px solid var(--line); padding: 18px; width: max-content; max-width: 96vw; max-height: 86vh; overflow-y: auto; box-sizing: border-box;
+  /* a row's height: what's left of the screen under the headings shared by the bigger team's rows (--rows, hud.js), 25 px at most */
+  --rh: clamp(12px, calc((86vh - 136px) / var(--rows, 16)), 25px); }
 #scoreboard .sum { flex-basis: 100%; letter-spacing: .26em; font-size: 13px; color: var(--fg); }
 #scoreboard .sum small { font-size: 11px; letter-spacing: .2em; }
 #scoreboard h3 em { font-style: normal; font-size: 11px; font-weight: 400; letter-spacing: .15em; color: var(--dim); align-self: center; margin: 0 auto 0 12px; }
@@ -405,9 +407,10 @@ button.danger { color: var(--danger); border-color: rgba(255, 74, 58, .5); }
 #scoreboard h3 { margin: 0 0 8px; letter-spacing: .26em; display: flex; justify-content: space-between; }
 #scoreboard table { width: 100%; border-collapse: collapse; font-size: 14px; }
 #scoreboard th { text-align: left; color: var(--dim); font-weight: 400; font-size: 11px; letter-spacing: .15em; padding: 4px; }
-#scoreboard td { padding: 4px; border-top: 1px solid rgba(255, 255, 255, .06); }
+#scoreboard td { padding: 0 4px; height: calc(var(--rh) - 1px); line-height: 1; font-size: clamp(9px, calc(var(--rh) * .56), 14px); border-top: 1px solid rgba(255, 255, 255, .06); white-space: nowrap; }
 #scoreboard tr.me td { background: rgba(242, 193, 78, .14); }
 #scoreboard small { color: var(--dim); font-size: 10px; }
+#scoreboard td small { font-size: .72em; }
 #roundEnd { position: fixed; top: 22%; left: 50%; transform: translateX(-50%); text-align: center; padding: 26px 34px; min-width: min(560px, 92vw); }
 #roundEnd .res { font-size: 60px; font-weight: 800; letter-spacing: .14em; line-height: 1; }
 #roundEnd.win .res { color: var(--accent); }

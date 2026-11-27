@@ -238,6 +238,44 @@
         "model-lab"
       ],
       "port": 8094
+    },
+    {
+      "name": "gridline-classes",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "start"
+      ],
+      "env": {
+        "DEV": "1",
+        "START_HOUR": "11",
+        "DAY_MINUTES": "6000",
+        "WEATHER": "clear",
+        "MAP_ROTATION": "0",
+        "BOTS": "0",
+        "PORT": "8086",
+        "HTTPS_PORT": "8449"
+      },
+      "port": 8086
+    },
+    {
+      "name": "gridline-64",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "start"
+      ],
+      "env": {
+        "DEV": "1",
+        "START_HOUR": "11",
+        "DAY_MINUTES": "6000",
+        "WEATHER": "clear",
+        "MAP_ROTATION": "0",
+        "MAX_PLAYERS": "64",
+        "BOTS": "63",
+        "BOT_FILL": "0",
+        "PORT": "8087",
+        "HTTPS_PORT": "8450"
+      },
+      "port": 8087
     }
   ]
 }

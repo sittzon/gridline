@@ -830,6 +830,9 @@ export class Hud {
     // how many are in the battle: everyone, and of them people and bots
     const all = [...g.roster.values()], humans = all.filter((p) => !p.bot).length, bots = all.length - humans;
     const sum = `<div class="sum">${all.length} ${all.length === 1 ? 'PLAYER' : 'PLAYERS'} <small>· ${humans} ${humans === 1 ? 'HUMAN' : 'HUMANS'} · ${bots} ${bots === 1 ? 'BOT' : 'BOTS'}</small></div>`;
+    // rows shrink to fit the bigger team on screen (--rows: style.css works out the row height and type size)
+    const most = Math.max(1, ...[0, 1].map((t) => all.filter((p) => p.team === t).length));
+    if (this.cache.scoreRows !== most) { this.cache.scoreRows = most; this.el.score.style.setProperty('--rows', most); }
     this.el.score.innerHTML = sum + cols.join('');
   }
 
