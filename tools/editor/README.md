@@ -3,7 +3,7 @@
     npm run editor [-- <level>]      # then open the link it prints; level: a seed, seed@biome or map:<slug> (default map:opus-crossing)
 
 A 3D editor for a map: its gameplay points (flags, the two HQs, vehicle spawns) and everything on it as objects (houses moved, turned and placed from a catalogue; anything taken away). It runs on this machine only
-(127.0.0.1, `PORT` default 8092, a key per launch in the link's `#`), writes only `maps/<slug>.glmap` and
+(127.0.0.1, `PORT` default 8092, the same address every launch; its API wants its own header and refuses other sites), writes only `maps/<slug>.glmap` and
 `.glproject` (`MAPS_DIR` moves them), and is no part of the game server: the Docker image doesn't have it.
 From another machine: `ssh -L 8092:127.0.0.1:8092 that-host`.
 

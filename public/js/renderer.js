@@ -2139,10 +2139,19 @@ export class Renderer {
     const abs = this.absScale != null, { dpr, scale } = abs ? { dpr: Math.min(window.devicePixelRatio || 1, 2), scale: 1 } : presetDensity(q);
     const cs = cssSize(this.canvas), cw = Math.max(1, Math.round(cs.w * dpr)), ch = Math.max(1, Math.round(cs.h * dpr));
     const [w, h] = this.benchSize || renderSize(cw, ch, scale * (abs ? this.absScale : this.dynScale));   // benchSize: a fixed size for BF.bench()
-    const [W, H] = this.benchSize || renderSize(cw, ch, scale * Math.max(abs ? this.absScale : Math.max(1, this.dynScale), this.maxScale || 1));
-    if (!force && samples === this.samples && W === this.W && H === this.H && W === this.canvas.width && H === this.canvas.height) { this.setView(w, h); return; }
+    const mf = scale * Math.max(abs ? this.absScale : Math.max(1, this.dynScale), this.maxScale || 1);   // (the largest scale the targets serve)
+    const [W, H] = this.benchSize || renderSize(cw, ch, mf);
+    // a window a little smaller than the targets keeps them (a frame fills their lower-left w x h anyway): an iPhone's
+    // home-screen app goes between 812x375 and 812x325 CSS px mid-game as iOS shows and hides its bar, and every switch
+    // reallocated every target and the canvas - a frame of 150-400 ms, there and back. Down to 3/4 a side; smaller
+    // (a rotation, a resized desktop window) allocates afresh, so a big target isn't kept for a small view. Only for
+    // the window's own change: a smaller maxScale (the benchmark's fitted targets) still allocates at its size.
+    const winOnly = this.allocFor && this.allocFor.dpr === dpr && this.allocFor.mf === mf;
+    const keep = winOnly && this.W === this.canvas.width && this.H === this.canvas.height && W <= this.W && H <= this.H && W >= this.W * 0.75 && H >= this.H * 0.75;
+    const same = W === this.W && H === this.H && W === this.canvas.width && H === this.canvas.height;
+    if (!force && samples === this.samples && (same || (keep && w <= this.W && h <= this.H && !this.benchSize))) { this.setView(w, h); return; }
     this.canvas.width = W; this.canvas.height = H;
-    this.W = W; this.H = H;
+    this.W = W; this.H = H; this.allocFor = this.benchSize ? null : { dpr, mf };
     this.setView(w, h);
     this.reallocs = (this.reallocs || 0) + 1;
     const w0 = w, h0 = h; { const w = W, h = H;   // (allocated at the largest size)

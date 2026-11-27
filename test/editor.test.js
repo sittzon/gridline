@@ -11,7 +11,7 @@ import { request } from 'node:http';
 import { saveLevel } from '../tools/save-map.js';
 import { openBase, applyOp, compile, readEdits, Refused, roadFit, streetFit } from '../tools/editor/model.js';
 import { Doc, projectFileOf } from '../tools/editor/document.js';
-import { createEditor, TOKEN_HEADER } from '../tools/editor/server.js';
+import { createEditor, TOKEN_HEADER, TOKEN } from '../tools/editor/server.js';
 import { checkMap } from '../server/mapcheck.js';
 import { loadSavedMaps } from '../server/library.js';
 import { Game } from '../server/game.js';
@@ -163,7 +163,7 @@ const call = (path, { method = 'GET', headers = {}, body } = {}) => new Promise(
   q.on('error', reject);
   q.end(body);
 });
-const json = (body, more = {}) => ({ method: 'POST', body: JSON.stringify(body), headers: { [TOKEN_HEADER]: E.token, origin: E.origin, 'content-type': 'application/json', ...more } });
+const json = (body, more = {}) => ({ method: 'POST', body: JSON.stringify(body), headers: { [TOKEN_HEADER]: TOKEN, origin: E.origin, 'content-type': 'application/json', ...more } });
 
 test('server: 127.0.0.1 only, the key, the exact host and origin', async () => {
   await assert.rejects(createEditor({ host: '0.0.0.0', port: 0, dir }), /127\.0\.0\.1 only/);
@@ -181,20 +181,21 @@ test('server: 127.0.0.1 only, the key, the exact host and origin', async () => {
     }
     assert.ok(fieldkitImports.has('/fieldkit/quality/index.js'));
     for (const p of fieldkitImports) assert.equal((await call(p)).status, 200, p);
-    const state = JSON.parse((await call('/editor/api/state', { headers: { [TOKEN_HEADER]: E.token } })).text);
+    const state = JSON.parse((await call('/editor/api/state', { headers: { [TOKEN_HEADER]: TOKEN } })).text);
     assert.equal(state.ok, true);
     for (const [what, opts] of [
-      ['no key', { headers: {} }], ['a wrong key', { headers: { [TOKEN_HEADER]: E.token.slice(1) + 'x' } }],
-      ['another host', { headers: { [TOKEN_HEADER]: E.token, host: 'evil.example' } }],
-      ['a rebound name', { headers: { [TOKEN_HEADER]: E.token, host: `evil.example:${E.port}` } }],
-      ['through a proxy', { headers: { [TOKEN_HEADER]: E.token, 'x-forwarded-for': '203.0.113.9' } }],
-      ['another page', { headers: { [TOKEN_HEADER]: E.token, origin: 'http://evil.example' } }],
+      ['no key', { headers: {} }], ['a wrong key', { headers: { [TOKEN_HEADER]: 'x' } }],
+      ['another host', { headers: { [TOKEN_HEADER]: TOKEN, host: 'evil.example' } }],
+      ['a rebound name', { headers: { [TOKEN_HEADER]: TOKEN, host: `evil.example:${E.port}` } }],
+      ['through a proxy', { headers: { [TOKEN_HEADER]: TOKEN, 'x-forwarded-for': '203.0.113.9' } }],
+      ['another page', { headers: { [TOKEN_HEADER]: TOKEN, origin: 'http://evil.example' } }],
+      ['another site', { headers: { [TOKEN_HEADER]: TOKEN, 'sec-fetch-site': 'cross-site' } }],
     ]) assert.equal((await call('/editor/api/state', opts)).status, 403, what);
     const at = [5, -5, 8, -8, 12].map((d) => ({ do: 'move', kind: 'hq', i: 0, x: state.hqs[0].x + d, z: state.hqs[0].z })).find((o) => !E.doc.preview(o));
     assert.ok(at, 'somewhere the HQ may go');
     const op = { rev: state.rev, op: at };
     for (const [what, opts] of [
-      ['a write without an origin', { method: 'POST', body: JSON.stringify(op), headers: { [TOKEN_HEADER]: E.token, 'content-type': 'application/json' } }],
+      ['a write without an origin', { method: 'POST', body: JSON.stringify(op), headers: { [TOKEN_HEADER]: TOKEN, 'content-type': 'application/json' } }],
       ['a form post', json(op, { 'content-type': 'text/plain' })],
       ['another origin', json(op, { origin: `http://localhost:${E.port + 1}` })],
     ]) assert.equal((await call('/editor/api/edit', opts)).status, 403, what);

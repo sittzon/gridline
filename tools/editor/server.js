@@ -4,15 +4,14 @@
 // 127.0.0.1 only and no part of the game server, which has no route that writes. This one's routes do, so:
 //   - it refuses to be bound to anything else;
 //   - every request: from this machine, the exact Host (DNS rebinding), not relayed by a proxy;
-//   - every /editor/api/ call: the per-launch token from the URL's fragment, as a header; a write also the exact
-//     Origin and JSON, and there are no CORS headers;
+//   - every /editor/api/ call: the editor's own header (a page elsewhere can't send it without a CORS preflight,
+//     and there are no CORS headers), never from another site (Sec-Fetch-Site); a write also the exact Origin and JSON;
 //   - it writes maps/<slug>.glmap and .glproject, and nothing else.
 //
 // The view is the game's. This process runs a battle with nobody in it on the map being edited; the game's own
 // client watches it as a title screen does, and after each edit is sent the new map as at a new round.
 import http from 'node:http';
 import { readFileSync } from 'node:fs';
-import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createStaticHost } from '../../fieldkit/server/static.js';
@@ -36,7 +35,7 @@ import { BRUSHES } from './roads.js';
 import { PAINTS } from './paint.js';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url)), HERE = fileURLToPath(new URL('.', import.meta.url));
-export const TOKEN_HEADER = 'x-gridline-editor';
+export const TOKEN_HEADER = 'x-gridline-editor', TOKEN = '1';   // a fixed value: the same link works every launch
 const BODY_MAX = 16 * 1024;
 const PAGE = new Map([['client.js', 'text/javascript; charset=utf-8'], ['view.js', 'text/javascript; charset=utf-8'], ['thumbs.js', 'text/javascript; charset=utf-8'], ['spline.js', 'text/javascript; charset=utf-8'], ['brush.js', 'text/javascript; charset=utf-8'], ['editor.css', 'text/css; charset=utf-8']]);
 // a catalogue house's boxes, for its thumbnail on the shelf (the page draws them): [x0, y0, z0, x1, y1, z1, kind], round its middle
@@ -67,7 +66,7 @@ export function openingOf(level) {
 
 export async function createEditor({ port = 8092, host = '127.0.0.1', dir = MAPS_DIR, level = 'map:opus-crossing', log = console.log } = {}) {
   if (host !== '127.0.0.1') throw new Error(`the editor runs on 127.0.0.1 only, not on ${host} (from another machine: ssh -L ${port}:127.0.0.1:${port})`);
-  const token = randomBytes(24).toString('base64url'), doc = new Doc(dir), play = new Playtest();
+  const doc = new Doc(dir), play = new Playtest();
   doc.open(openingOf(level));
 
   // the battle with nobody in it
@@ -139,8 +138,9 @@ export async function createEditor({ port = 8092, host = '127.0.0.1', dir = MAPS
   };
 
   function mayCall(req) {
-    const given = Buffer.from(String(req.headers[TOKEN_HEADER] ?? '')), want = Buffer.from(token);
-    if (given.length !== want.length || !timingSafeEqual(given, want)) return false;
+    if (req.headers[TOKEN_HEADER] !== TOKEN) return false;
+    const site = req.headers['sec-fetch-site'];
+    if (site !== undefined && site !== 'same-origin' && site !== 'none') return false;
     const { origin } = req.headers;
     if (origin !== undefined && !origins.includes(origin)) return false;
     return req.method === 'GET' || (origin !== undefined && /^application\/json\b/.test(req.headers['content-type'] || ''));
@@ -214,7 +214,7 @@ export async function createEditor({ port = 8092, host = '127.0.0.1', dir = MAPS
   const autosaving = setInterval(keep, 20000);   // the work since the last save, kept beside the maps (Doc.autosave)
   const loop = startLoop({ rate: TICK_RATE, step: () => game.update(), log: (msg, e) => { if (e) log(msg, e); } });   // (building land holds it up: only errors are news)
   return {
-    port: at, token, origin: origins[0], url: `${origins[0]}/#${token}`, doc, game, play,
+    port: at, origin: origins[0], url: `${origins[0]}/`, doc, game, play,
     close() {
       clearInterval(autosaving); keep();
       play.stop();
@@ -233,9 +233,9 @@ if (import.meta.main ?? process.argv[1]?.endsWith('server.js')) {
       port: Number(process.env.PORT || 8092), dir: process.env.MAPS_DIR || MAPS_DIR, level,
       host: !process.env.HOST || process.env.HOST === 'localhost' ? '127.0.0.1' : process.env.HOST,
     });
-    // An OSC 8 hyperlink, so the whole link (key included) is one click in a terminal that knows them.
+    // An OSC 8 hyperlink, so the link is one click in a terminal that knows them.
     const link = process.stdout.isTTY && !process.env.NO_COLOR ? `\x1b]8;;${editor.url}\x1b\\${editor.url}\x1b]8;;\x1b\\` : editor.url;
-    console.log(`Gridline level editor (this machine only)\n\n  ${link}\n\nThe part after # is this launch's key: open that link, not just the address. Ctrl-C stops it.`);
+    console.log(`Gridline level editor (this machine only)\n\n  ${link}\n\nCtrl-C stops it.`);
     const end = () => { try { editor.doc.autosave(); } catch { /* as it is */ } editor.play.stop(); process.exit(0); };
     process.on('SIGINT', end); process.on('SIGTERM', end);
     process.on('exit', () => editor.play.stop());

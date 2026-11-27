@@ -3,7 +3,17 @@
 import { SURFACE } from '/shared/constants.js';
 import { AudioCore } from '/fieldkit/audio/core.js';
 export class Audio extends AudioCore {
-  ready() { this.startAmbience(); }
+  ready() { this.startAmbience(); this._warmBuffers(); }
+  // The vehicles' sample buffers, made ahead: built the first time a vehicle came within earshot, they took that
+  // frame 10-30 ms on an M1 and 100+ on an iPhone (the tank's squeal and track clank most of it) - a hitch in the
+  // middle of a fight. The context starts at Play / Deploy, so these run while the menus are up, one short task each.
+  // (Not offline: the sound lab seeds Math.random for its renders.)
+  _warmBuffers() {
+    if (this.offline) return;
+    const jobs = [() => this._pulseBuffer('jeep'), () => this._pulseBuffer('tank'), () => this._squealBuffer(), () => this._clankBuffer(), () => this._gravelBuffer(), () => this._slapBuffer()];
+    const next = () => { const job = jobs.shift(); if (!job) return; job(); setTimeout(next, 30); };
+    setTimeout(next, 30);
+  }
   setUnderwater(on) {
     if (!this.muffler || this.isUnder === on) return;
     this.isUnder = on;

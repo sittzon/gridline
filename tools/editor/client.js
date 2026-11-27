@@ -28,10 +28,9 @@ const svg = (tag, attrs = {}, parent = null) => {
 };
 const until = (cond) => new Promise((done) => { const t = setInterval(() => { if (cond()) { clearInterval(t); done(); } }, 100); });
 
-// ---------------- the key ----------------
-const inUrl = location.hash.slice(1);
-if (inUrl) { sessionStorage.setItem('gl.editor', inUrl); history.replaceState(null, '', location.pathname); }
-const token = sessionStorage.getItem('gl.editor') || '';
+// ---------------- the editor's header (a page elsewhere can't send it without a CORS preflight) ----------------
+const token = '1';
+if (location.hash) history.replaceState(null, '', location.pathname);   // (an old link with a key: drop it)
 
 async function call(name, body) {
   let r, out;
@@ -40,7 +39,7 @@ async function call(name, body) {
       : { method: 'POST', headers: { 'X-Gridline-Editor': token, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     out = await r.json().catch(() => null);
   } catch { return { ok: false, error: 'the editor’s server isn’t answering: is it still running?' }; }
-  if (r.status === 403) return { ok: false, error: 'this tab hasn’t got the editor’s key: open the link it printed when it started' };
+  if (r.status === 403) return { ok: false, error: 'the editor refused this tab: open it at the address it printed when it started' };
   return out ?? { ok: false, error: `the editor answered ${r.status}` };
 }
 

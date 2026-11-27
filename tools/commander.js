@@ -5,12 +5,12 @@
 // few times a second, rewriting only the terminal lines that changed.
 //
 //   node tools/commander.js [--host localhost:8080] [--fps 4] [--match <id | code>]      (or: npm run commander)
-//   keys: t time · w weather · k kick · m map · r reset · ↑ ↓ previous / next match · : any command · n names · f trees · v map view on/off · q quit
+//   keys: : (or Enter) a command, Tab completes its name and arguments · r reset · ↑ ↓ previous / next match · n names · f trees · v map view on/off · q quit
 //   commands (sent to the server's loopback-only /api/admin, with the secret from .admin-token or ADMIN_TOKEN):
 //     time <06:30 | 21.5 | dawn | noon | dusk | night>   clock eases forward to it over 30 s
 //     weather <clear | overcast | rain | storm | dynamic>  blends in over ~30 s
 //     kick <name | #id>                                    Tab completes names
-//     map <seed | level name | next>                       m lists hand-crafted levels, Tab completes their IDs
+//     map <seed | level name | next>                       Tab completes level keys and saved maps
 //     reset                                                restart the current round on the same map (asks y/n)
 //     matches · end · create [private] [maps a,b,c] [bots none|fill|N]   the server's matches (server/lobby.js): list
 //                                                          them, end the one watched (asks y/n), make one
@@ -301,7 +301,7 @@ function footer(lines, cols, rows) {
   if (st.confirm) lines.push(fg(YELLOW) + '\x1b[1m ' + st.confirm.text + '\x1b[22m' + '\x1b[0m');
   else if (st.cmd !== null) lines.push(fg(YELLOW) + ' › ' + fg(TEXT) + st.cmd + '\x1b[7m \x1b[27m' + fg(DIM) + '   ' + cmdHint(st.cmd) + '\x1b[0m');
   else {   // keys first (they matter most), then the legend if there's room
-    const keys = [['t', 'time'], ['w', 'weather'], ['b', 'bots'], ['k', 'kick'], ['m', 'map'], ['r', 'reset'], ['↑ ↓', 'match'], [':', 'cmd'], ['n', 'names'], ['f', 'trees'], ['v', 'map view'], ['q', 'quit']];
+    const keys = [[':', 'cmd (Tab completes)'], ['r', 'reset'], ['↑ ↓', 'match'], ['n', 'names'], ['f', 'trees'], ['v', 'map view'], ['q', 'quit']];
     const plain = ' ' + keys.map(([a, b]) => `${a} ${b}`).join('  '), legend = !st.showMap ? '' : '   ● soldier ✦ firing T J H vehicles × wreck';
     lines.push(' ' + keys.map(([a, b]) => fg(YELLOW) + a + fg(DIM) + ' ' + b).join('  ') + fg(DIM) + (plain.length + legend.length <= cols ? legend : '') + '\x1b[0m');
   }
@@ -527,11 +527,6 @@ if (process.stdin.isTTY) {
     if (c === 'n') st.names = !st.names;
     if (c === 'f') st.trees = !st.trees;
     if (c === 'v') { st.showMap = !st.showMap; prevLines = []; out.write('\x1b[2J'); }
-    if (c === 't') st.cmd = 'time ';
-    if (c === 'w') st.cmd = 'weather ';
-    if (c === 'k') st.cmd = 'kick ';
-    if (c === 'b') st.cmd = 'bots ';
-    if (c === 'm') st.cmd = 'map ';
     if (c === 'r') runCommand('reset');
     if (c === '\x1b[A' || c === '\x1bOA') switchMatch(-1);   // up arrow (normal or application cursor mode)
     if (c === '\x1b[B' || c === '\x1bOB') switchMatch(1);    // down arrow
