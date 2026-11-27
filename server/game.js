@@ -1,7 +1,7 @@
 // Authoritative game simulation: conquest rules, infantry + vehicles, hit detection with lag
 // compensation, projectiles, destruction, terrain deformation, environment, snapshots & events.
 import {
-  TICK_RATE, DT, SNAPSHOT_EVERY, MAX_PLAYERS, LAG_COMP_MAX_TICKS, HISTORY_TICKS, START_TICKETS,
+  TICK_RATE, DT, SNAPSHOT_EVERY, MAX_PLAYERS, DEFAULT_PLAYERS, LAG_COMP_MAX_TICKS, HISTORY_TICKS, START_TICKETS,
   RESPAWN_TIME, ROUND_END_TIME, PLAYER, WEAPONS, GRENADE, PROJ, FLAG, PROTOCOL_VERSION, BTN, BOOM, KW, CLASS, ABILITY, SQUAD_SPAWN, SQUAD_SIZE, SQUAD_NAMES, CALLOUT, SURFACE, TEAM_NAMES,
 } from '../shared/constants.js';
 import { WATER_LEVEL, supportCosts, damageBoxesInRadius, damageBox, destroyBox, settleStructures, resetMap, deformCrater, KIND, impactSurface, TOWER, towerFallDir, toppleTower, landTower, doorAt, doorAway, doorMid, doorUsable, setDoor, TOWER_TICKETS, rayLamp, lampHead } from '../shared/map.js';
@@ -75,7 +75,7 @@ const VT_KEY = Object.fromEntries(Object.entries(VT).map(([name, type]) => [type
 const VMASS = [VT.TANK, VT.JEEP, VT.HELI, VT.GONDOLA, VT.BOAT].reduce((m, t) => { m[t] = t === VT.TANK ? 6 : t === VT.JEEP ? 1 : 2; return m; }, []);   // relative mass for shoving
 
 export class Game {
-  constructor({ seed = 1337, seeds = null, level, levels, mapRotation = false, maxPlayers = MAX_PLAYERS, bots = 12, botFill = false, log = console.log, dayMinutes = 24, startHour = 15.5, weather = 'dynamic', botDifficulty = 0.25, seedMax = 0, savedMaps = new Map(), maps = null, botsFixed = false, roundsToWin = 0, waitForStart = false } = {}) {
+  constructor({ seed = 1337, seeds = null, level, levels, mapRotation = false, maxPlayers = DEFAULT_PLAYERS, bots = 12, botFill = false, log = console.log, dayMinutes = 24, startHour = 15.5, weather = 'dynamic', botDifficulty = 0.25, seedMax = 0, savedMaps = new Map(), maps = null, botsFixed = false, roundsToWin = 0, waitForStart = false } = {}) {
     // seedMax (SEED_MAX on the server: 100 unless set): generated maps are seeds 1..seedMax, so the pool of
     // battlefields stays one that can be known and looked after; 0 = any seed. The rotation the server makes up for
     // itself stays inside it, and a seed above it is refused (the start, SEEDS / LEVELS, the commander's map command).

@@ -3,7 +3,8 @@ export const PROTOCOL_VERSION = 92; // 92: a door opens away from whoever opens 
 export const TICK_RATE = 60;
 export const DT = 1 / TICK_RATE;
 export const SNAPSHOT_EVERY = 3; // ticks between snapshots -> 20 Hz
-export const MAX_PLAYERS = 32;
+export const MAX_PLAYERS = 64;     // the most a match can hold (a player-made match may pick up to it)
+export const DEFAULT_PLAYERS = 32; // a match's size unless set: the house matches (MAX_PLAYERS env), a new player-made match, the Game default
 export const LAG_COMP_MAX_TICKS = 18; // 300 ms rewind cap
 export const HISTORY_TICKS = 64;
 

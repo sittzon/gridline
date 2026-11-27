@@ -5,19 +5,19 @@
 //   public       true | false                      listed on the title (false: private, joined with its code)
 //   maps         'random' | [level keys]           random: a draw from what the server may play; a list: played in turn
 //   roundsToWin  1-5                               rounds a team must win to win the match
-//   bots         'none' | 'fill' | 0-31            fill: bots in every open place; a number: that many bots
+//   bots         'none' | 'fill' | 0-63            fill: bots in every open place; a number: that many bots
 //   botDifficulty 0-100
-//   maxPlayers   2-32
+//   maxPlayers   2-64
 //   hour         0-24 (optional)                   the clock at the start
 //   weather      a WEATHER_MODES name (optional)
 import { WEATHER_MODES } from './environment.js';
-import { MAX_PLAYERS } from '../shared/constants.js';
+import { MAX_PLAYERS, DEFAULT_PLAYERS } from '../shared/constants.js';
 import { AUTHORED_LEVELS, parseLevelKey } from '../shared/levels.js';
 
 export const RULES_MAX_BYTES = 1024;
 export const MAX_MAP_LIST = 12;
 const RANDOM_MAPS = 8;   // a random match draws this many levels for its rotation
-export const DEFAULT_RULES = { public: true, maps: 'random', roundsToWin: 2, bots: 'fill', botDifficulty: 25, maxPlayers: MAX_PLAYERS };
+export const DEFAULT_RULES = { public: true, maps: 'random', roundsToWin: 2, bots: 'fill', botDifficulty: 25, maxPlayers: DEFAULT_PLAYERS };
 const KEYS = new Set(['public', 'maps', 'roundsToWin', 'bots', 'botDifficulty', 'maxPlayers', 'hour', 'weather']);
 
 const int = (v, lo, hi) => Number.isInteger(v) && v >= lo && v <= hi;
