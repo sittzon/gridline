@@ -21,6 +21,9 @@ const VEH = { tank: [0, 0], tankb: [0, 1], jeep: [1, 0], jeepb: [1, 1], heli: [2
 const TAGS = ['looks right', 'proportions', 'silhouette', 'shading / normals', 'texture', 'colour', 'LOD pop', 'LOD holes', 'too heavy', 'clipping', 'animation pop', 'foot sliding', 'loop seam', 'pose', 'scale'];
 const LIGHTS = { noon: null, morning: { time: 8, cloud: 0.2 }, evening: { time: 18.6, cloud: 0.25 }, overcast: { time: 13, cloud: 0.95 }, night: { time: 23.5, cloud: 0.1 } };
 const LOD_COL = ['#5fe676', '#ffd127', '#ff4d38'];
+// parts the game draws at another scale than the rest of their asset: the jeep's rim at 0.6 of its tyre's diameter
+// and 0.98 of its width (meshWheel in models.js)
+const PART_SCALE = { hub: [0.6, 0.6, 0.98] };
 
 // ---------------- state
 const S = {
@@ -182,7 +185,8 @@ function frame(now) {
         const shape = MESH[p.name + ['', '_l1', '_l2'][auto]] ?? MESH[p.name];
         const m = mat4.create();
         mat4.compose(tmpM, ox, oy - L.lo[1], oz, yaw, 0, 0, 1, 1, 1);
-        mat4.compose(m, dx, 0, 0, 0, 0, 0, 1, 1, 1);
+        const ps = PART_SCALE[p.name] || [1, 1, 1];
+        mat4.compose(m, dx, 0, 0, 0, 0, 0, ps[0], ps[1], ps[2]);
         mat4.multiply(m, tmpM, m);
         meshes.push({ shape, m, ...meshCol(p.name, base), name: p.name, lod: auto });
       }

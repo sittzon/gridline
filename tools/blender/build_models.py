@@ -1072,27 +1072,52 @@ def build_tank():
         lk.append(box((sx * 0.3, 0.0, 0.0), (0.04, 0.055, 0.158)))                        # end connectors
     part('tank_link', *lk); AO['tank_link'] = (0.08, 0.5)
 
+def wheel_lathe(profile, N, out, lugs=None, sharp=35, name='lathe'):
+    """an open surface turned round Z: profile [(r, z), ...]; lugs[k] (optional, per profile point) = (depth, phase):
+    that ring's radius dips by depth on half of every 4 steps round, starting at phase - the tread blocks. out(c) is
+    the way a face at c must face (an open surface leaves recalc to guess, and the faces it turns away are culled)."""
+    bm = bmesh.new()
+    rows = []
+    for k, (r, z) in enumerate(profile):
+        d, ph = (lugs[k] if lugs and lugs[k] else (0.0, 0))
+        row = []
+        for i in range(N):
+            # every 4 steps one tread period: a block's top, a steep flank, the groove, a steep flank (the samples
+            # bunched at the flanks, so the blocks read square rather than as a cog)
+            t = (i // 4 + (0.0, 0.42, 0.5, 0.92)[i % 4]) * 4 / N * math.tau if lugs else i / N * math.tau
+            rr = r - (d if ((i + ph) // 2) % 2 else 0.0)
+            row.append(bm.verts.new((math.cos(t) * rr, math.sin(t) * rr, z)))
+        rows.append(row)
+    for a_, b_ in zip(rows, rows[1:]):
+        for i in range(N):
+            j = (i + 1) % N
+            bm.faces.new((a_[i], a_[j], b_[j], b_[i]))
+    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-6)   # (a ring of radius 0: the dish's centre, one point)
+    bm.normal_update()
+    flip = [f for f in bm.faces if f.normal.dot(out(f.calc_center_median())) < 0]
+    bmesh.ops.reverse_faces(bm, faces=flip)
+    return smooth(obj_from_bm(bm, name), sharp)
+
 def build_wheels():
-    # generic dished hub (unit: diameter 1, width 1, axle along Z)
-    h = [cyl((0, 0, -0.5), (0, 0, 0.5), 0.5, None, 24, 40, 0.03)]
-    h.append(cyl((0, 0, 0.5), (0, 0, 0.56), 0.18, 0.15, 16, 40))                           # hub cap
-    for i in range(8):
-        a = i / 8 * math.tau
-        h.append(cyl((math.cos(a) * 0.27, math.sin(a) * 0.27, 0.49), (math.cos(a) * 0.27, math.sin(a) * 0.27, 0.56), 0.04, None, 8))  # bolts
-    for i in range(5):
-        a = i / 5 * math.tau
-        h.append(box((math.cos(a) * 0.36, math.sin(a) * 0.36, 0.5), (0.14, 0.1, 0.04), 0.01, rot=rot_z(a)))
-    part('hub', *h)
-    AO['hub'] = (0.15, 0.6)
-    # off-road tyre with tread blocks (unit diameter / width, axle along Z)
-    t = [loft([ring((0, 0, z), r, r, 2.0, 32, 'z') for z, r in ((-0.5, 0.33), (-0.47, 0.44), (-0.4, 0.47), (0.4, 0.47), (0.47, 0.44), (0.5, 0.33))], True, True, sharp=None)]
-    for i in range(24):
-        a = i / 24 * math.tau
-        for sz in (-1, 1):
-            z = sz * 0.22 + (0.06 if i % 2 else -0.06) * sz
-            t.append(box((math.cos(a) * 0.47, math.sin(a) * 0.47, z), (0.06, 0.1, 0.3), rot=rot_z(a)))
-    part('tyre', *t)
+    """The jeep's wheel (and the spare): a tyre and a rim, unit diameter and width, axle along Z. The game draws the rim
+    at 0.6 of the tyre's diameter and 0.98 of its width (meshWheel in models.js), the two sides' wheels turned the same
+    way, so the rim is dished on both faces. The tyre is an open ring whose beads (r 0.30, z +-0.42) sit just inside the
+    rim's lip (0.52 x 0.6 = 0.312 at z +-0.39), so nothing is coplanar: the old tyre was a capped drum with the rim's
+    plates and bolts poking through its caps (z-fighting on the side), 48 tread boxes and a bevelled solid hub, 2064
+    triangles a wheel; this is ~730, the tread blocks turned into the crown (staggered between its two halves)."""
+    N = 32
+    tyre = [(0.30, -0.42), (0.455, -0.48), (0.5, -0.30), (0.5, -0.02), (0.5, 0.02), (0.5, 0.30), (0.455, 0.48), (0.30, 0.42)]
+    lug = [None, (0.04, 0), (0.06, 0), (0.06, 0), (0.06, 2), (0.06, 2), (0.04, 2), None]   # (as deep as the old blocks)
+    def carcass(c):   # away from the circle through the tyre's section (r 0.40, z 0)
+        rc = math.hypot(c.x, c.y) or 1e-6
+        return Vector((c.x / rc * (rc - 0.40), c.y / rc * (rc - 0.40), c.z))
+    part('tyre', wheel_lathe(tyre, N, carcass, lug, sharp=40, name='tyre'))
     AO['tyre'] = (0.1, 0.5)
+    # the rim: each face a dish from the lip in to the hub boss and its cap (r in rim units: x 0.6 in the tyre)
+    rim = [(0.52, 0.40), (0.47, 0.43), (0.42, 0.37), (0.24, 0.34), (0.17, 0.43), (0.0, 0.45)]
+    for sz in (-1, 1):
+        part('hub', wheel_lathe([(r, sz * z) for r, z in rim], 16, lambda c, sz=sz: Vector((0, 0, sz)), sharp=35, name='hub'))   # (out of the wheel)
+    AO['hub'] = (0.15, 0.6)
 
 def build_jeep():
     """LRV: an open-topped light reconnaissance 4x4. One mesh per surface so the game can colour them: body (team
@@ -3051,6 +3076,8 @@ elif ONLY == 'tank':
     if VAR: build_tank_b()
 elif ONLY == 'arms':
     build_rifle(); build_launcher(); build_small_arms()
+elif ONLY == 'wheels':   # the jeep's tyre and rim (and the spare's)
+    build_wheels()
 elif ONLY == 'soldier':   # the primitive soldier (writeSoldierMesh's meshes)
     build_head(); build_scarf(); build_helmet(); build_torso(); build_vest(); build_limbs(); build_boot(); build_hands()
 elif ONLY == 'heli':
