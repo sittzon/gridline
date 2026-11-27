@@ -970,14 +970,39 @@ function cancel() {
 const layer = { rings: svg('g', {}, marks), gizmo: svg('g', {}, marks), labels: svg('g', {}, marks) };
 let gizmo = [];
 
-function ringPath(x, z, r, n = 40) {
-  let d = '', pen = false;
-  for (let i = 0; i <= n; i++) {
-    const a = i / n * 2 * PI, wx = x + cos(a) * r, wz = z + sin(a) * r, p = view.project(wx, groundY(wx, wz) + 0.15, wz);
-    if (p) d += `${pen ? 'L' : 'M'}${p.x.toFixed(1)} ${p.y.toFixed(1)}`;
-    pen = !!p;
+// An SVG path through projected points (null: behind the eye, the pen lifts), each segment clipped to the window and a
+// margin. A ring round an eye near this view (the player camera's reach) projects to points far off the window, and
+// unclipped its dashed path ran to ~800,000 px - a hundred thousand dashes rasterised every frame, more than the
+// whole 3D frame cost.
+const CLIP_M = 40;
+function screenPath(pts) {
+  const x0 = -CLIP_M, y0 = -CLIP_M, x1 = innerWidth + CLIP_M, y1 = innerHeight + CLIP_M;
+  let d = '', ex = NaN, ey = NaN;   // where the pen is (NaN: up)
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1], b = pts[i];
+    if (!a || !b) continue;
+    // Liang-Barsky: the part of a-b inside the rectangle
+    const dx = b.x - a.x, dy = b.y - a.y;
+    let t0 = 0, t1 = 1, ok = true;
+    for (const [p, q] of [[-dx, a.x - x0], [dx, x1 - a.x], [-dy, a.y - y0], [dy, y1 - a.y]]) {
+      if (p === 0) { if (q < 0) { ok = false; break; } continue; }
+      const t = q / p;
+      if (p < 0) { if (t > t1) { ok = false; break; } if (t > t0) t0 = t; } else { if (t < t0) { ok = false; break; } if (t < t1) t1 = t; }
+    }
+    if (!ok) { ex = NaN; continue; }
+    const sx = (a.x + dx * t0).toFixed(1), sy = (a.y + dy * t0).toFixed(1), fx = (a.x + dx * t1).toFixed(1), fy = (a.y + dy * t1).toFixed(1);
+    if (sx !== ex || sy !== ey) d += `M${sx} ${sy}`;
+    d += `L${fx} ${fy}`;
+    ex = fx; ey = fy;
+    if (t1 < 1) ex = NaN;   // (left the window: the next piece starts afresh)
   }
+  if (pts.length === 1 && pts[0]) d = `M${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
   return d;
+}
+function ringPath(x, z, r, n = 40) {
+  const pts = [];
+  for (let i = 0; i <= n; i++) { const a = i / n * 2 * PI, wx = x + cos(a) * r, wz = z + sin(a) * r; pts.push(view.project(wx, groundY(wx, wz) + 0.15, wz)); }
+  return screenPath(pts);
 }
 function hullPath(x, z, yaw, type) {
   const { long, wide } = TYPE.get(type), fx = -sin(yaw), fz = -cos(yaw), y = groundY(x, z) + 0.2;
@@ -1071,7 +1096,7 @@ function draw() {
       }
     }
   }
-  const line = (pts, y = 0.3) => { let d = '', pen = false; for (const [x, z] of pts) { const p = view.project(x, groundY(x, z) + y, z); if (p) d += `${pen ? 'L' : 'M'}${p.x.toFixed(1)} ${p.y.toFixed(1)}`; pen = !!p; } return d; };
+  const line = (pts, y = 0.3) => screenPath(pts.map(([x, z]) => view.project(x, groundY(x, z) + y, z)));
   if (objs?.roads) {
     for (const r of objs.roads) if (r.path || same(picked, { kind: 'road', uid: r.id }) || same(hover, { kind: 'road', uid: r.id })) rings.push([r.pts.length === 1 ? ringPath(r.pts[0][0], r.pts[0][1], r.half) : line(r.pts), same(picked, { kind: 'road', uid: r.id }) ? (drag?.road === r.id && drag.moved ? 'hover road' : 'pick road') : r.path ? 'path' : 'hover']);
     if (routesIn.checked) for (const q of objs.routes) if (q.pts) rings.push([line(q.pts, 0.6 + q.team * 0.3), `route t${q.team}`]);
@@ -1125,7 +1150,7 @@ function draw() {
   if (P && P.mode !== 'look') {   // the eye, the way it looks and its frustum out to 60 m
     const [e, ...q] = view.playerFrustum(60).map((p) => view.project(...p)), on = P.mode ? 'cam' : 'cam off';
     let d = '';
-    for (let k = 0; k < 4; k++) { const a = q[k], b = q[(k + 1) % 4]; if (e && a) d += `M${e.x.toFixed(1)} ${e.y.toFixed(1)}L${a.x.toFixed(1)} ${a.y.toFixed(1)}`; if (a && b) d += `M${a.x.toFixed(1)} ${a.y.toFixed(1)}L${b.x.toFixed(1)} ${b.y.toFixed(1)}`; }
+    for (let k = 0; k < 4; k++) d += screenPath([e, q[k]]) + screenPath([q[k], q[(k + 1) % 4]]);
     rings.push([d, on]);
     if (e) knobs.push([e, 'eye']);
   }
