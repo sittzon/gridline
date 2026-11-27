@@ -263,8 +263,9 @@ float puddleCoverage(vec2 p, float churn, float pad, float town, float rut, floa
   return smoothstep(0.62, 0.72, pool) * smoothstep(0.08, 0.0, slope) * smoothstep(0.35, 0.8, uWet);
 }
 #endif
-#ifdef T_PADS
-// Depot pad decal at p: returns paint/surface colour in rgb and coverage in a
+// Depot pad decal at p: returns paint/surface colour in rgb and coverage in a. Every terrain variant has it; only the
+// chunks round the bases draw with uPadCount above 0 (a variant of their own each, these were three more programs to
+// compile: 100-450 ms apiece at first use in Safari)
 vec4 depotPad(vec2 p, float n3, float tone){
   vec4 best = vec4(0.0);
   for (int i = 0; i < 12; i++) {
@@ -306,7 +307,6 @@ vec4 depotPad(vec2 p, float n3, float tone){
   }
   return best;
 }
-#endif
 uniform float uMapSize;
 uniform vec4 uExt;   // the road and vegetation textures' place: uv = p * xy + zw (the map's square; the skirt's for the land beyond it)
 uniform float uLine; // the level editor's combat line (map.playBound; 0 in the game): a dashed red line on the ground
@@ -610,12 +610,9 @@ void main(){
     n = normalize(mix(n, vNormal, paved * 0.8));
   }
   // vehicle depot pads (asphalt bays, helipads): flat, sealed surfaces
-  // Compile pad decals for chunks near bases, and the full puddle effect for wet weather.
-#ifdef T_PADS
-  vec4 pad = depotPad(p, n3, tone);
-#else
+  // (only the chunks round the bases: uPadCount is 0 for the rest, which skip it)
   vec4 pad = vec4(0.0);
-#endif
+  if (uPadCount > 0) pad = depotPad(p, n3, tone);
   col = mix(col, pad.rgb, pad.a);
   n = normalize(mix(n, normalize(vNormal + vec3(dn.x, 0.0, dn.y) * 0.08), pad.a));
   // scorch

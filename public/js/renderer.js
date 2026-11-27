@@ -431,13 +431,12 @@ export const PROGRAMS = {
   leafGen: [SH.FS_TRI_VS, SH.LEAFGEN_FS],
   fieldGen: [SH.FS_TRI_VS, SH.FIELDGEN_FS],
   groundGen: [SH.FS_TRI_VS, SH.GROUNDGEN_FS],
-  // terrain variants: with the depot-pad decals (only the chunks round the bases) and/or rain puddles (wet weather)
+  // terrain variants: with rain puddles (wet weather), or lite. The depot-pad decals are in each, drawn only on the
+  // chunks round the bases (uPadCount; a variant of their own each had been three more programs to compile, 100-450
+  // ms apiece at first use in Safari on a Mac, 170-250 on an iPhone)
   terrain: [SH.TERRAIN_VS, SH.TERRAIN_FS],
-  terrainPads: [SH.TERRAIN_VS, SH.TERRAIN_FS, '#define T_PADS\n'],
   terrainWet: [SH.TERRAIN_VS, SH.TERRAIN_FS, '#define T_PUDDLES\n'],
-  terrainWetPads: [SH.TERRAIN_VS, SH.TERRAIN_FS, '#define T_PADS\n#define T_PUDDLES\n'],
   terrainLite: [SH.TERRAIN_VS, SH.TERRAIN_FS, '#define T_LITE\n'],            // relief: simpler ground, flat puddles near the camera
-  terrainLitePads: [SH.TERRAIN_VS, SH.TERRAIN_FS, '#define T_LITE\n#define T_PADS\n'],
   terrainD: [SH.TERRAIN_VS, SH.DEPTH_FS],
   box: [SH.BOX_VS, SH.BOX_FS],
   boxD: [SH.BOX_VS, SH.DEPTH_FS],
@@ -2807,7 +2806,7 @@ export class Renderer {
     // drew a lighter band from the map's edge on: ~0.5 ms less from the overview on an M1 Pro, but a seam)
     else for (const pass of this.ring && !sk.skirt ? [0, 1, 2] : [0, 1]) {
       const pads = pass === 1, ringPass = pass === 2, li = lite;
-      const PT = li ? (pads ? P.terrainLitePads : P.terrainLite) : pads ? (wet ? P.terrainWetPads : P.terrainPads) : (wet ? P.terrainWet : P.terrain);
+      const PT = li ? P.terrainLite : wet ? P.terrainWet : P.terrain;
       PT.use(); this.setCommon(PT, this.viewProj);
       if (li) PT.i('uLitePuddles', wet ? 1 : 0);
       gl.uniform4fv(PT.u('uFlags[0]'), f.flags);
@@ -2816,7 +2815,7 @@ export class Renderer {
       gl.uniform3fv(PT.u('uPal[0]'), this.biomePal().ground);
       gl.uniform4fv(PT.u('uOverlay'), this.overlay);   // (the level editor's; zeros in the game)
       gl.activeTexture(gl.TEXTURE10); gl.bindTexture(gl.TEXTURE_2D, this.overlayTex()); PT.i('uEdTex', 10);
-      if (pads) { gl.uniform4fv(PT.u('uPads[0]'), this.padData); PT.i('uPadCount', this.padCount); }
+      if (pads) gl.uniform4fv(PT.u('uPads[0]'), this.padData); PT.i('uPadCount', pads ? this.padCount : 0);
       gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, this.fxTex);
       PT.i('uGroundFx', 2).f('uMapSize', MAP_SIZE);
       gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, this.detailTex); PT.i('uDetail', 4);
