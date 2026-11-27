@@ -87,6 +87,7 @@ function moveWith(D, rise) {
   for (const k of ['trees', 'bushes', 'props', 'wires', 'posts', 'fences', 'lamps', 'ammo', 'bagWalls']) for (const o of D[k] || []) if (o.x !== undefined) up(o);
   for (const b of D.boxes) {
     if (b.building >= 0 || b.kind === 11 || b.kind === 0 || b.kind === 1) continue;   // (houses, bridges: never out on the hills)
+    if (b.surface === 'pipe') continue;   // (the oil field's pipes: laid on the ground as it ends up, shared/map.js buildOil)
     const d = rise((b.min[0] + b.max[0]) / 2, (b.min[2] + b.max[2]) / 2);
     if (d !== 0) { b.min[1] += d; b.max[1] += d; if (b.lmin) { b.lmin[1] += d; b.lmax[1] += d; } }
   }

@@ -1277,27 +1277,86 @@ test('desert: dunes and buttes, a dry wadi with an oasis and no bridges over wat
     assert.ok(m.trees.filter((t) => t.type === 4).length > 30 && m.trees.every((t) => t.type === 4 || t.type === 5), `${lvl}: palms and acacias only`);
     for (const b of m.buildings) if (!b.lodge && b.cond !== 2) assert.ok(!b.gable, `${lvl}: flat roofs`);
     assert.ok(m.oil && m.oil.derricks.length >= 1 && m.oil.pumps.length >= 2 && m.oil.pipes.length >= 4, `${lvl}: an oil field`);
-    // its pipes: joined paths, every run along x, y or z, room for the elbows between bends, branches meeting the header level
-    const { PIPE } = await import('../shared/map.js');
+    // its pipes: joined paths straight in plan (each stretch along x or z, or upright), following the ground - out of it
+    // but where they dive under a road or a low step, never floating over it - branches meeting the header on its line
     const header = m.oil.pipes.find((p) => p.cap);
     for (const pp of m.oil.pipes) {
       const P = pp.pts;
       for (let i = 1; i < P.length; i++) {
-        const d = [0, 1, 2].map((j) => P[i][j] - P[i - 1][j]);
-        assert.equal(d.filter((v) => Math.abs(v) > 1e-6).length, 1, `${lvl}: pipe runs along one axis`);
-        if (i > 1 && i < P.length - 1) assert.ok(Math.hypot(...d) >= 2 * PIPE.bend, `${lvl}: room for two elbows`);
+        const a = P[i - 1], c = P[i], dx = Math.abs(c[0] - a[0]), dz = Math.abs(c[2] - a[2]);
+        assert.ok(dx < 1e-6 || dz < 1e-6, `${lvl}: pipe runs along x or z in plan`);
+        const dive = [a, c].some((q) => q[1] < m.heightAt(q[0], q[2]) - 0.5);   // (going under a road or a low step, or coming up)
+        for (let t = 0.1; t < 1; t += 0.2) {
+          const x = a[0] + (c[0] - a[0]) * t, z = a[2] + (c[2] - a[2]) * t, y = a[1] + (c[1] - a[1]) * t;
+          if (m.roadDist(x, z) > 4.5 && !dive && !(pp.cap && i === P.length - 1)) assert.ok(y > m.heightAt(x, z) - 0.25, `${lvl}: a pipe out of the ground off the roads (${(m.heightAt(x, z) - y).toFixed(2)} m under at ${x.toFixed(1)}, ${z.toFixed(1)})`);
+        }
+        for (let t = 0.1; t < 1; t += 0.2) {   // and it never floats: down into the hollows, as low over the ground as a dune's slip face lets it
+          const x = a[0] + (c[0] - a[0]) * t, z = a[2] + (c[2] - a[2]) * t, y = a[1] + (c[1] - a[1]) * t;
+          assert.ok(y - m.heightAt(x, z) < 3, `${lvl}: a pipe ${(y - m.heightAt(x, z)).toFixed(1)} m over the ground at ${x.toFixed(1)}, ${z.toFixed(1)}`);
+        }
       }
       if (pp.tee) {
         const e = P[P.length - 1];
         assert.ok(Math.abs(e[0] - header.pts[0][0]) < 1e-6, `${lvl}: a branch ends on the header's line`);
-        assert.ok(header.pts.some((q, k) => k > 0 && q[1] === e[1] && header.pts[k - 1][1] === e[1] && (e[2] - q[2]) * (e[2] - header.pts[k - 1][2]) <= 0), `${lvl}: and meets it level`);
+        const k = header.pts.findIndex((q, k) => k > 0 && (e[2] - q[2]) * (e[2] - header.pts[k - 1][2]) <= 0), q0 = header.pts[k - 1], q1 = header.pts[k];
+        const y = Math.abs(q1[2] - q0[2]) < 1e-9 ? q0[1] : q0[1] + (q1[1] - q0[1]) * (e[2] - q0[2]) / (q1[2] - q0[2]);
+        assert.ok(Math.abs(y - e[1]) < 1e-6, `${lvl}: and meets it at its height`);
       }
     }
+    assert.ok(Math.abs(header.pts[header.pts.length - 1][2]) > m.playBound - 8, `${lvl}: the export line runs out to the edge`);
     assert.ok(m.boxes.filter((b) => b.surface === 'pipe').length > 10, `${lvl}: pipe colliders`);
     assert.equal(m.flags[m.oil.flag].title, 'Oil Field');
     for (const f of m.flags) assert.ok(Math.abs(m.heightAt(f.x, f.z) - f.y) < 1, `${lvl}: flag ${f.name} on its levelled ground`);
   }
   assert.ok(biome('desert').sand > 0);
+});
+
+test('desert: the oil field\'s stairs are climbed - a derrick\'s to its drilling floor, a tank\'s spiral to its roof', async () => {
+  const { stepPlayer, createPlayerState } = await import('../shared/sim.js');
+  const climb = (m, s, aim, secs = 12) => {   // walk toward aim(s) (a point [x, z] worked out each tick), returns the soldier
+    for (let i = 0; i < secs * 60; i++) {
+      const [tx, tz] = aim(s), yaw = Math.atan2(-(tx - s.x), -(tz - s.z));
+      stepPlayer(s, { buttons: 0, mx: 0, mz: 1, yaw, pitch: 0 }, m, 1 / 60, { wet: 0 });
+    }
+    return s;
+  };
+  for (const lvl of ['42@desert', 99, '5@desert']) {
+    const m = createMap(lvl);
+    const d = m.oil.derricks[0], F = 3.0;
+    let s = createPlayerState(); s.alive = 1; s.x = d.x - F - 0.55; s.z = d.z + 6.5; s.y = m.groundAt(s.x, s.z, 50); s.onGround = 1;
+    climb(m, s, (s) => (s.z > d.z - 0.2 ? [d.x - F - 0.55, d.z - 0.9] : [d.x - 1.5, d.z - 0.9]), 8);
+    assert.ok(Math.abs(s.y - (d.y + 3.9)) < 0.1 && Math.abs(s.x - (d.x - 1.5)) < 0.6, `${lvl}: up the derrick's stairs onto its floor (at ${s.y.toFixed(2)}, floor ${(d.y + 3.9).toFixed(2)})`);
+    s = createPlayerState(); s.alive = 1; s.x = d.x; s.z = d.z + F + 9; s.y = m.groundAt(s.x, s.z, 50); s.onGround = 1;
+    climb(m, s, () => [d.x, d.z + 1.5], 6);
+    assert.ok(Math.abs(s.y - (d.y + 3.9)) < 0.1, `${lvl}: up the catwalk onto the floor (${s.y.toFixed(2)})`);
+    const t = m.oil.tanks[0], R = t.r + 0.55, ang = (a) => (-20 + 180 * a) * Math.PI / 180;
+    s = createPlayerState(); s.alive = 1; s.x = t.x + Math.cos(ang(-0.06)) * R; s.z = t.z + Math.sin(ang(-0.06)) * R; s.y = m.groundAt(s.x, s.z, 50); s.onGround = 1;
+    climb(m, s, (s) => {   // round the spiral, a little ahead of where he is, then in onto the roof
+      const a = Math.atan2(s.z - t.z, s.x - t.x), done = s.y > t.y + t.h;
+      if (done) return [t.x, t.z];
+      const b = a + 0.35;
+      return [t.x + Math.cos(b) * R, t.z + Math.sin(b) * R];
+    }, 20);
+    assert.ok(s.y > t.y + t.h && Math.hypot(s.x - t.x, s.z - t.z) < 3.5, `${lvl}: up the tank's stair onto its roof (${s.y.toFixed(2)} of ${(t.y + t.h + 0.2).toFixed(2)}, ${Math.hypot(s.x - t.x, s.z - t.z).toFixed(1)} m from its middle)`);
+  }
+});
+
+test('doors open away from whoever opens them: into the house from outside, out of it from inside', async () => {
+  const { doorAway, doorMid } = await import('../shared/map.js');
+  for (const lvl of [1337, '42@countryside']) {
+    const m = createMap(lvl);
+    let n = 0;
+    for (const d of m.doors) {
+      const [cx, cz] = doorMid(m, d), b = m.buildings[d.building], f = d.fr !== undefined ? m.frames[d.fr] : null;
+      // the house's middle, in the world: toward it is inside
+      const lx = (b.x0 + b.x1) / 2, lz = (b.z0 + b.z1) / 2, mx = f ? f.ox + f.c * lx - f.s * lz : lx, mz = f ? f.oz + f.s * lx + f.c * lz : lz;
+      const ux = (mx - cx) / Math.hypot(mx - cx, mz - cz), uz = (mz - cz) / Math.hypot(mx - cx, mz - cz);
+      assert.equal(doorAway(m, d, cx - ux * 0.8, cz - uz * 0.8), 1, `${lvl}: door ${d.id} from outside swings in`);
+      assert.equal(doorAway(m, d, cx + ux * 0.8, cz + uz * 0.8), -1, `${lvl}: door ${d.id} from inside swings out`);
+      n++;
+    }
+    assert.ok(n > 20, `${lvl}: doors (${n})`);
+  }
 });
 
 test('desert: the oil field pipes break to explosives and tanks, never to bullets or jeeps', async () => {

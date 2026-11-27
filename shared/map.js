@@ -54,10 +54,23 @@ export const BRIDGE_HALF = ROAD_HALF + 1.3;   // bridge deck half width: two lan
 // pair s metres (horizontal) from the valley wheel, at the drawn cable's height - what the cabins ride on.
 export const CABLE = { spread: 1.9, sag: 0.035, hang: 4.5 };
 // The oil field's pipes (desert; map.oil.pipes): radius, elbow bend radius, centre height above the ground, the least
-// riser (two elbows' worth) - the Blender fittings (tools/blender/build_models.py: PIPE_R, PIPE_B) are made to match;
-// piece: the most a collider runs along a level stretch, hp: each piece's (explosives only - a rocket or shell breaks
+// riser (two elbows' worth; a cut pipe's drop, tools/editor/marks.js) - the Blender fittings (tools/blender/build_models.py:
+// PIPE_R, PIPE_B) are made to match; piece: the most a collider runs along a stretch, hp: each piece's (explosives only - a rocket or shell breaks
 // about 2.5 m either side of where it bursts - or a tank driving through; bullets and jeeps can't)
 export const PIPE = { r: 0.17, bend: 0.4, lift: 0.55, riser: 0.9, piece: 3, hp: 150 };
+// A pipe's heights along its line, smoothed in place: ys[i] starts at what point i needs (PIPE.lift over the highest
+// ground near it), fixed[i] holds a point where it is (a dive under a road, a branch's end on the header). Smoothed
+// 1-2-1 a few times but never sunk more than 0.25 m under what a point needs, so it follows the ground - down into a
+// hollow, up over a rise - with the bumps taken out, bridging only small dips. (shared/map.js's pipes, and the client's
+// export line beyond the combat area: pipeOut in main.js)
+export function pipeProfile(ys, fixed) {
+  const need = ys.slice(), n = ys.length - 1, t = ys.slice();
+  for (let pass = 0; pass < 6; pass++) {
+    for (let i = 1; i < n; i++) t[i] = fixed[i] ? ys[i] : (ys[i - 1] + 2 * ys[i] + ys[i + 1]) / 4;
+    for (let i = 1; i < n; i++) ys[i] = fixed[i] ? ys[i] : Math.max(t[i], need[i] - 0.25);
+  }
+  return ys;
+}
 export function cablePoint(L, s, out = [0, 0, 0]) {
   const P = L.pts, C = L.cum;
   let i = 1;
@@ -2226,12 +2239,13 @@ export function generateMap(source = 1337) {
   // pumpjacks nodding on the ground outside the flag's square, and a pipe network joining them: a flowline from every
   // well and tank tees into one header that runs on out of the field as the export line toward the nearest edge.
   // All indestructible but the pipes: low cover that dives under the roads, broken by explosives and tanks. The client draws everything here from
-  // Blender models (map.oil: derricks, tanks, pumps, pipes - pipe paths of straight runs joined by 90-degree elbows,
-  // risers where the ground steps, a tee where a branch meets the header); the colliders are boxes. Own stream.
+  // Blender models (map.oil: derricks, tanks, pumps, pipes - pipe paths straight in plan, sloping with the ground,
+  // a tee where a branch meets the header); the colliders are boxes, their stairs and catwalks walkable. Own stream.
   let oil = null;
   function buildOil(f) {
     const orr = mulberry32((seed ^ 0x3c6ef372) >>> 0), paint = (id, surf) => { boxes[id].surface = surf; return id; };
     oil = { flag: f.id, tanks: [], pumps: [], derricks: [], pipes: [] };
+    const low = [];   // stair and catwalk steps: [x0, z0, x1, z1, bottom] - a pipe passing where one is lower than it dives under, as under a road
     const a0 = Math.atan2(-f.z, -f.x) + (orr() - 0.5) * 0.8;   // the tanks on the side toward the map's middle
     const at = (a, d) => [f.x + Math.cos(a) * d, f.z + Math.sin(a) * d];
     const clear = (x0, z0, x1, z1, m = 1) => !overlaps(x0, z0, x1, z1, m) && !rectNearRoad(x0, z0, x1, z1, 0.8);
@@ -2246,10 +2260,18 @@ export function generateMap(source = 1337) {
     for (const k of [-1, 1]) {
       const x = tx + px * k * 5.2, z = tz + pz * k * 5.2, r = 4, h = 8; orr();   // (the model's size; the draw keeps the stream)
       if (!clear(x - r, z - r, x + r, z + r, 0.5)) continue;
-      const y = Math.min(heightAt(x - r, z - r), heightAt(x + r, z + r), heightAt(x, z)) - 0.2, id = paint(addBox(x - r, y, z - r, x + r, y + h, z + r, KIND.LANDMARK, 0), 'tank');
-      boxes[id].ghost = true;   // (drawn as a cylinder)
+      const y = Math.min(heightAt(x - r, z - r), heightAt(x + r, z + r), heightAt(x, z)) - 0.2, top = y + 0.2 + h;   // (the model stands 0.2 up)
+      const ghost = (x0, y0, z0, x1, y1, z1, surf = 'tank') => { boxes[paint(addBox(x0, y0, z0, x1, y1, z1, KIND.LANDMARK, 0), surf)].ghost = true; };   // (all under the model)
+      for (const [a, c] of [[3.85, 1.0], [3.4, 2.0], [2.8, 2.8], [2.0, 3.4], [1.0, 3.85]]) ghost(x - a, y, z - c, x + a, top, z + c);   // the shell, round within 4 cm
+      for (const [sq, ty] of [[2.7, 0.37], [1.7, 0.64], [0.8, 0.89]]) ghost(x - sq, top - 0.1, z - sq, x + sq, top + ty, z + sq);   // the cone roof, in steps
+      // the spiral stair (the model's treads: 26 from -20 to 160 degrees round at r + 0.55, rising the shell's height):
+      // a step box under each, touching its neighbours, so it's climbed like any stair
+      for (let k = 0; k < 26; k++) {
+        const t = (k + 0.5) / 26, a = (-20 + 180 * t) * Math.PI / 180, sx = x + Math.cos(a) * (r + 0.55), sz = z + Math.sin(a) * (r + 0.55), sy = y + 0.2 + h * t + 0.025;
+        ghost(sx - 0.28, sy - 0.3, sz - 0.28, sx + 0.28, sy, sz + 0.28, 'metal'); low.push([sx - 0.28, sz - 0.28, sx + 0.28, sz + 0.28, sy - 0.3]);
+      }
       oil.tanks.push({ x, y, z, r, h });
-      rects.push([x - r - 0.5, z - r - 0.5, x + r + 0.5, z + r + 0.5]);
+      rects.push([x - r - 1.2, z - r - 1.2, x + r + 1.2, z + r + 1.2]);   // (its stair round the side)
     }
     const hub = oil.tanks.length ? [tx, tz] : [f.x, f.z];
     // the derricks: four corner legs stepping in as they rise, girts at each lift, a drilling floor with its doghouse, the crown block
@@ -2265,7 +2287,7 @@ export function generateMap(source = 1337) {
       const g = Math.max(heightAt(x - A, z - A), heightAt(x + A, z + A), heightAt(x - A, z + A), heightAt(x + A, z - A));
       addBox(x - A - 0.6, g - 1, z - A - 0.6, x + A + 0.6, g + 0.5, z + A + 0.6, KIND.LANDMARK, 0);   // the substructure's footing (drawn as a box)
       const hide = (id) => { boxes[id].ghost = true; return id; };   // the rest: colliders under the derrick model
-      const lifts = 5;
+      const lifts = 6;   // (the model's: its first girts lie at the drilling floor)
       for (let i = 0; i < lifts; i++) {
         const t0 = i / lifts, t1 = (i + 1) / lifts, y0 = g + 0.5 + (H - 0.5) * t0, y1 = g + 0.5 + (H - 0.5) * t1, hw = lerp(A, 0.55, (t0 + t1) / 2);
         for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) hide(paint(addBox(x + sx * hw - 0.16, y0, z + sz * hw - 0.16, x + sx * hw + 0.16, y1, z + sz * hw + 0.16, KIND.LANDMARK, 0), 'derrick'));
@@ -2278,137 +2300,125 @@ export function generateMap(source = 1337) {
       hide(paint(addBox(x - A - 0.4, g + 3.6, z - A - 0.4, x + A + 0.4, g + 3.9, z + A + 0.4, KIND.LANDMARK, 0), 'metal'));   // the drilling floor
       hide(paint(addBox(x + A - 0.2, g + 3.9, z - A - 0.4, x + A + 2.4, g + 6.3, z - A + 2.2, KIND.LANDMARK, 0), 'pale'));   // the doghouse
       hide(paint(addBox(x - 0.8, g + H, z - 0.8, x + 0.8, g + H + 1.1, z + 0.8, KIND.LANDMARK, 0), 'derrick'));   // crown block
+      const F = A + 0.4;
+      for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) hide(paint(addBox(x + sx * (F - 0.2) - 0.18, g + 0.5, z + sz * (F - 0.2) - 0.18, x + sx * (F - 0.2) + 0.18, g + 3.6, z + sz * (F - 0.2) + 0.18, KIND.LANDMARK, 0), 'metal'));   // the substructure's posts
+      // the stairs down the -X side toward +Z (the model's ten treads, 0.5 m apart): a step box under each
+      for (let k = 0; k < 10; k++) {
+        const t = (k + 0.5) / 10, zc = z - 0.6 + 5.0 * t, top = g + 3.9 - 3.9 * t + 0.025;
+        hide(paint(addBox(x - F - 1.0, Math.min(top - 0.35, g + 0.5), zc - 0.25, x - F - 0.1, top, zc + 0.25, KIND.LANDMARK, 0), 'metal')); low.push([x - F - 1.0, zc - 0.25, x - F - 0.1, zc + 0.25, Math.min(top - 0.35, g + 0.5)]);
+      }
+      // (where the ground falls away past the stair's foot, a few more steps on down to it)
+      for (let k = 10, top = g + 0.025 - 0.39 * 0.5; k < 16 && top > heightAt(x - F - 0.55, z - 0.6 + 0.5 * k + 0.25) + 0.1; k++, top -= 0.39) {
+        const zc = z - 0.6 + 0.5 * k + 0.25;
+        hide(paint(addBox(x - F - 1.0, top - 0.35, zc - 0.25, x - F - 0.1, top, zc + 0.25, KIND.LANDMARK, 0), 'metal')); low.push([x - F - 1.0, zc - 0.25, x - F - 0.1, zc + 0.25, top - 0.35]);
+      }
+      low.push([x - F - 1.0, z + 4.4, x - F - 0.1, z + 4.4 + 1.5 + 0.5 * 6, g]);   // (the stair's landing at its foot, however far down it reaches)
+      // the V-door catwalk: from the floor's front edge down 3.9 m over 8 m to the ground, as eight steps
+      for (let k = 0; k < 8; k++) {
+        const top = g + 3.9 * (1 - (k + 0.5) / 8) + 0.06;
+        hide(paint(addBox(x - 0.8, top - 0.3, z + F + k, x + 0.8, top, z + F + k + 1, KIND.LANDMARK, 0), 'metal')); low.push([x - 0.8, z + F + k, x + 0.8, z + F + k + (k === 7 ? 2.5 : 1), top - 0.3]);   // (and the landing at its foot)
+      }
       oil.derricks.push({ x, z, y: g, h: H });
-      rects.push([x - A - 1, z - A - 1, x + A + 1, z + A + 1]);
+      rects.push([x - A - 1, z - A - 1, x + A + 1, z + A + 1], [x - F - 1.1, z - 1, x - F, z + 4.6], [x - 1, z + F, x + 1, z + F + 8.2]);
     }
     // pumpjacks, outside the square
     for (let k = 0, tries = 0; k < 3 && tries < 80; tries++) {
       const a = orr() * Math.PI * 2, [x, z] = at(a, 30 + orr() * 14), yaw = orr() * Math.PI * 2;
       if (heightAt(x, z) < 1 || !clear(x - 3.2, z - 3.2, x + 3.2, z + 3.2, 1) || onButte(x, z) || riverDist(x, z) * rw < 12) continue;
-      const y = heightAt(x, z), id = paint(addBox(x - 2.4, y - 0.3, z - 2.4, x + 2.4, y + 3.4, z + 2.4, KIND.LANDMARK, 0), 'metal');
-      boxes[id].ghost = true;   // (drawn and animated by the client)
+      const y = heightAt(x, z), c = Math.cos(yaw), sn = Math.sin(yaw);
+      for (const [mz, hw, ht] of [[-2.4, 0.9, 1.6], [0, 0.75, 3.7], [2.3, 0.55, 3.8]]) {   // (along the model's z, turned by yaw as the client draws it)
+        const bx = x + sn * mz, bz = z + c * mz;
+        boxes[paint(addBox(bx - hw, y - 0.3, bz - hw, bx + hw, y + ht, bz + hw, KIND.LANDMARK, 0), 'metal')].ghost = true;   // (drawn and animated by the client)
+      }
       oil.pumps.push({ x, y, z, yaw, ph: orr() * 6.283 });
       rects.push([x - 2.8, z - 2.8, x + 2.8, z + 2.8]);
       k++;
     }
-    // the pipe network. A path runs through an axis-aligned polyline at PIPE.lift above the highest ground under each
-    // 2 m step: it rises (or, by a metre or more, drops) in a vertical riser of at least PIPE.riser - two elbows
-    // apart - and dives under the roads it crosses. pts: the path's corners in 3D, every segment along x, y or z.
-    const pipePath = (P, endY = null) => {
-      const pts = [], need = (q0, q1) => {
-        if (nearRoad(q0[0], q0[1], 1.2) || nearRoad(q1[0], q1[1], 1.2)) return { y: Math.min(heightAt(q0[0], q0[1]), heightAt(q1[0], q1[1])) - 0.7, road: true };
+    // the pipe network. Every path is a straight line in plan (a branch along x, the header along z) whose height
+    // follows the ground: PIPE.lift over the highest ground near each point (every ~1.5 m), smoothed (pipeProfile),
+    // diving under the roads it crosses; corners only where the grade changes. pts: [x, y, z] corners.
+    const ground = (x, z) => heightAt(x, z) - edgeHill(x, z);   // (the ground as it ends up: easeEdge takes the edge hills off it, and the export line runs out to the edge)
+    const pipeLine = (x0, z0, x1, z1, endY = null) => {
+      const L = Math.hypot(x1 - x0, z1 - z0), n = Math.max(1, Math.ceil(L / 1.5)), du = L / n;
+      const at = (u) => [lerp(x0, x1, u), lerp(z0, z1, u)], ys = [], fix = [];
+      for (let i = 0; i <= n; i++) {
+        const [x, z] = at(i / n);
+        const gy = ground(x, z), m = PIPE.r + 0.35;
+        if (nearRoad(x, z, 1.2) || low.some((l) => x > l[0] - m && x < l[2] + m && z > l[1] - m && z < l[3] + m && l[4] < gy + PIPE.lift + m)) { ys.push(gy - 0.7); fix.push(true); continue; }
         let g = WATER_LEVEL + 0.2;
-        for (let t = 0; t <= 1.001; t += 0.25) g = Math.max(g, heightAt(lerp(q0[0], q1[0], t), lerp(q0[1], q1[1], t)));
-        return { y: g + PIPE.lift, road: false };
-      };
-      let cur = need(P[0], P[0]).y;
-      pts.push([P[0][0], cur, P[0][1]]);
-      for (let i = 1; i < P.length; i++) {
-        const A = P[i - 1], Bq = P[i], L = Math.hypot(Bq[0] - A[0], Bq[1] - A[1]), n = Math.max(1, Math.ceil(L / 2));
-        for (let k = 1; k <= n; k++) {
-          const q0 = [lerp(A[0], Bq[0], (k - 1) / n), lerp(A[1], Bq[1], (k - 1) / n)], q1 = [lerp(A[0], Bq[0], k / n), lerp(A[1], Bq[1], k / n)];
-          let { y, road } = need(q0, q1);
-          if (endY !== null && i === P.length - 1 && k === n) { y = endY; road = true; }   // meeting the header: at its height
-          let to = cur;
-          if (road ? Math.abs(y - cur) > 0.05 : y > cur + 0.02 || y < cur - 1.0) {
-            to = y;
-            if (Math.abs(to - cur) < PIPE.riser) to = road ? (to < cur ? cur - PIPE.riser : cur + PIPE.riser) : cur + Math.sign(to - cur) * PIPE.riser;
-            if (endY !== null && i === P.length - 1 && k === n) to = endY;
-          }
-          if (to !== cur) {
-            if (Math.abs(to - cur) < PIPE.riser && !(endY !== null && i === P.length - 1 && k === n)) to = cur;
-            else { pts.push([q0[0], cur, q0[1]], [q0[0], to, q0[1]]); cur = to; }
-          }
-        }
-        pts.push([Bq[0], cur, Bq[1]]);
+        for (let t = Math.max(0, i - 1) / n, t1 = Math.min(n, i + 1) / n + 1e-9; t <= t1; t += 0.5 / Math.max(L, 0.5)) { const [a, c] = at(t); g = Math.max(g, ground(a, c)); }
+        ys.push(g + PIPE.lift); fix.push(false);
       }
-      if (endY !== null) {   // arriving within a hair of the header's height: exactly at it
-        const last = pts[pts.length - 1][1];
-        for (let k = pts.length - 1; k >= 0 && Math.abs(pts[k][1] - last) < 1e-9; k--) pts[k][1] = endY;
+      if (endY !== null) { ys[n] = endY; fix[n] = true; }   // meeting the header: at its height
+      pipeProfile(ys, fix);
+      // out from under a road it climbs at most 0.6 a metre, buried in a cutting's bank until it comes out
+      for (let i = 0; i <= n; i++) if (fix[i] && !(endY !== null && i === n)) {   // (a road's points: fixed, but for the header's end)
+        for (const dir of [-1, 1]) for (let j = i + dir; j >= 0 && j <= n && !fix[j]; j += dir) ys[j] = Math.min(ys[j], ys[i] + 0.6 * du * Math.abs(j - i));
       }
-      // tidy: drop repeats and straight-through points; then any riser too short for its two elbows (the step to meet
-      // the header, mostly) is levelled out by running the stretch before it at the height after it - which may leave
-      // the riser before that one short, so back along the path until none is (it may sink into the sand a little:
-      // pipes do)
-      const tidy = (pts) => {
-        const out = [];
-        for (const q of pts) {
-          const l = out[out.length - 1];
-          if (l && Math.abs(l[0] - q[0]) < 1e-6 && Math.abs(l[1] - q[1]) < 1e-6 && Math.abs(l[2] - q[2]) < 1e-6) continue;
-          if (out.length >= 2) {
-            const a = out[out.length - 2], d1 = [l[0] - a[0], l[1] - a[1], l[2] - a[2]], d2 = [q[0] - l[0], q[1] - l[1], q[2] - l[2]];
-            const c = [d1[1] * d2[2] - d1[2] * d2[1], d1[2] * d2[0] - d1[0] * d2[2], d1[0] * d2[1] - d1[1] * d2[0]];
-            if (Math.hypot(...c) < 1e-6 && d1[0] * d2[0] + d1[1] * d2[1] + d1[2] * d2[2] > 0) { out[out.length - 1] = q; continue; }
-          }
-          out.push(q);
-        }
-        return out;
-      };
-      let out = tidy(pts);
-      for (let guard = 0; guard < 40; guard++) {
-        let r = -1;
-        for (let k = out.length - 1; k >= 1; k--) {
-          const a = out[k - 1], c = out[k];
-          if (Math.abs(a[0] - c[0]) < 1e-6 && Math.abs(a[2] - c[2]) < 1e-6 && Math.abs(c[1] - a[1]) < PIPE.riser) { r = k; break; }
-        }
-        if (r < 0) break;
-        const y = out[r][1];
-        for (let k = r - 1; k >= 0; k--) { const was = out[k][1]; out[k][1] = y; if (k > 0 && Math.abs(out[k - 1][1] - was) > 1e-6) break; }
-        out = tidy(out);
+      const pts = [[x0, ys[0], z0]];   // a corner only where leaving it out would put the pipe 4 cm off its line
+      for (let i = 1, k0 = 0; i < n; i++) {
+        let keep = false;
+        for (let j = k0 + 1; j <= i && !keep; j++) keep = Math.abs(lerp(ys[k0], ys[i + 1], (j - k0) / (i + 1 - k0)) - ys[j]) > 0.04;
+        if (keep) { const [x, z] = at(i / n); pts.push([x, ys[i], z]); k0 = i; }
       }
-      return out;
+      pts.push([x1, ys[n], z1]);
+      return pts;
     };
-    // colliders along a path: boxes round every straight stretch that's out of the ground, a level one cut into pieces
-    // of at most PIPE.piece (drawn by the client, which leaves a gap where a piece is gone). Explosives break them
-    // (rocketOnly: no bullet does) and tanks drive through (crushable in vehicles.js)
+    // colliders along a path: boxes round every straight stretch that's out of the ground, cut into pieces of at most
+    // PIPE.piece along it (drawn by the client, which leaves a gap where a piece is gone; a sloping piece's box holds
+    // its rise). Explosives break them (rocketOnly: no bullet does) and tanks drive through (crushable in vehicles.js)
     const pipeBoxes = (pts) => {
       const R = PIPE.r + 0.04;
       for (let i = 1; i < pts.length; i++) {
-        const a = pts[i - 1], c = pts[i], lo = [Math.min(a[0], c[0]) - R, Math.min(a[1], c[1]) - R, Math.min(a[2], c[2]) - R], hi = [Math.max(a[0], c[0]) + R, Math.max(a[1], c[1]) + R, Math.max(a[2], c[2]) + R];
-        if (hi[1] < heightAt((lo[0] + hi[0]) / 2, (lo[2] + hi[2]) / 2) + 0.05) continue;   // buried under a road
-        const ax = Math.abs(c[0] - a[0]) > 1e-6 ? 0 : Math.abs(c[2] - a[2]) > 1e-6 ? 2 : 1, len = Math.abs(c[ax] - a[ax]);
-        const n = ax === 1 ? 1 : Math.max(1, Math.ceil(len / PIPE.piece)), u0 = Math.min(a[ax], c[ax]);
+        const a = pts[i - 1], c = pts[i], ax = Math.abs(c[0] - a[0]) > 1e-6 ? 0 : Math.abs(c[2] - a[2]) > 1e-6 ? 2 : 1, len = Math.abs(c[ax] - a[ax]);
+        const n = ax === 1 ? 1 : Math.max(1, Math.ceil(len / PIPE.piece)), u0 = Math.min(a[ax], c[ax]), yAt = (u) => lerp(a[1], c[1], (u - a[ax]) / (c[ax] - a[ax]));
         for (let k = 0; k < n; k++) {
-          const l = lo.slice(), h = hi.slice();
-          if (k > 0) l[ax] = u0 + (len * k) / n;
-          if (k < n - 1) h[ax] = u0 + (len * (k + 1)) / n;
+          const s0 = u0 + (len * k) / n, s1 = u0 + (len * (k + 1)) / n, y0 = ax === 1 ? a[1] : yAt(s0), y1 = ax === 1 ? c[1] : yAt(s1);
+          const l = [a[0] - R, Math.min(y0, y1) - R, a[2] - R], h = [a[0] + R, Math.max(y0, y1) + R, a[2] + R];
+          if (ax !== 1) { l[ax] = k > 0 ? s0 : s0 - R; h[ax] = k < n - 1 ? s1 : s1 + R; }
+          if (h[1] < ground((l[0] + h[0]) / 2, (l[2] + h[2]) / 2) + 0.05) continue;   // buried under a road
           const id = paint(addBox(l[0], l[1], l[2], h[0], h[1], h[2], KIND.LANDMARK, PIPE.hp), 'pipe');
           boxes[id].ghost = true; boxes[id].rocketOnly = true;
         }
-        rects.push([lo[0] - 0.3, lo[2] - 0.3, hi[0] + 0.3, hi[2] + 0.3]);
+        rects.push([Math.min(a[0], c[0]) - R - 0.3, Math.min(a[2], c[2]) - R - 0.3, Math.max(a[0], c[0]) + R + 0.3, Math.max(a[2], c[2]) + R + 0.3]);
       }
     };
     // the sources: each derrick's floor edge, each pumpjack's flowline, each tank's foot
-    const src = [];
-    for (const d of oil.derricks) src.push([d.x + 3.6, d.z + 1.2]);
-    for (const pj of oil.pumps) { const c = Math.cos(pj.yaw), sn = Math.sin(pj.yaw); src.push([pj.x + c * 0.6 - sn * 2.4, pj.z - sn * 0.6 - c * 2.4]); }   // (the wellhead's tee: local (0.6, 2.4))
-    for (const t of oil.tanks) src.push([t.x + t.r + 0.6, t.z]);
-    // the header runs along z at the x (near the tanks) whose line the fewest things stand on, from the farthest
-    // source on the far side on out toward the nearer edge
-    const ez = hub[1] >= 0 ? 1 : -1, zEnd = ez * (PLAY_BOUND - 6);
-    const zFar = src.reduce((m, q) => { const z = Math.round(q[1] * 2) / 2 - ez * 1.5; return ez > 0 ? Math.min(m, z) : Math.max(m, z); }, hub[1] - ez * 6);   // (1.5 m past the farthest branch)
-    let hx = hub[0] + 9, best = Infinity;
-    for (const dx of [9, 12, -9, -12, 15, -15, 18]) {
-      const x = hub[0] + dx;
-      let hits = 0;
-      for (let z = Math.min(zFar, zEnd); z <= Math.max(zFar, zEnd); z += 2) if (overlaps(x - 0.5, z - 0.5, x + 0.5, z + 0.5, 0)) hits++;
-      if (hits < best) { best = hits; hx = x; }
+    // (a derrick's and a tank's on the side facing the header, which is chosen first: a tank's from its nozzle there,
+    // clear of the stair - the model's at 0.4 and 3.5 rad round, 0.7 m up)
+    const pumpSrc = oil.pumps.map((pj) => { const c = Math.cos(pj.yaw), sn = Math.sin(pj.yaw); return [pj.x + c * 0.6 + sn * 2.4, pj.z - sn * 0.6 + c * 2.4]; });   // (the wellhead's tee: local (0.6, 2.4), turned by yaw as the client draws it)
+    const nozzle = (t, a) => [t.x + Math.cos(a) * (t.r + 0.55), t.z + Math.sin(a) * (t.r + 0.55)];
+    const sources = (hx) => [...oil.derricks.map((d) => (hx >= d.x ? [d.x + 3.6, d.z + 1.2] : [d.x - 3.6, d.z - 1.8])), ...pumpSrc, ...oil.tanks.map((t) => nozzle(t, hx >= t.x ? 0.4 : 3.5))];
+    const src = [...sources(Infinity), ...sources(-Infinity)];   // (every place one might start: the header's reach)
+    // the header runs along z, from 1.5 m past the farthest branch on out to the edge (the client carries it on past
+    // the combat area, out of sight): toward the nearer edge at the x near the tanks whose line climbs least - round
+    // a butte, not over it - and has the fewest things standing on it
+    const ez0 = hub[1] >= 0 ? 1 : -1;
+    let header = null, hx = 0, best = Infinity;
+    for (const ez of [ez0, -ez0]) {
+      const zEnd = ez * (PLAY_BOUND - 6);
+      const zFar = src.reduce((m, q) => { const z = Math.round(q[1] * 2) / 2 - ez * 1.5; return ez > 0 ? Math.min(m, z) : Math.max(m, z); }, hub[1] - ez * 6);
+      for (const dx of [9, 12, -9, -12, 15, -15, 18, -18, 24, -24]) {
+        const x = Math.round((hub[0] + dx) * 2) / 2, pts = pipeLine(x, zFar, x, zEnd);
+        let hits = 0, climb = 0;
+        for (let z = Math.min(zFar, zEnd); z <= Math.max(zFar, zEnd); z += 2) if (overlaps(x - 0.5, z - 0.5, x + 0.5, z + 0.5, 0)) hits++;
+        for (let i = 1; i < pts.length; i++) climb += Math.abs(pts[i][1] - pts[i - 1][1]);
+        const cost = climb * 2 + hits * 4 + Math.abs(zEnd - zFar) * 0.02 + Math.abs(dx) * 0.3 + (ez === ez0 ? 0 : 3);
+        if (cost < best) { best = cost; header = pts; hx = x; }
+      }
     }
-    hx = Math.round(hx * 2) / 2;
-    const header = pipePath([[hx, zFar], [hx, zEnd]]);
-    const headerY = (z) => {   // its height where a branch meets it (the stretch along z holding that z)
+    const headerY = (z) => {   // its height where a branch meets it
       for (let i = 1; i < header.length; i++) {
         const a = header[i - 1], c = header[i];
-        if (a[1] === c[1] && (z - a[2]) * (z - c[2]) <= 0) return a[1];
+        if ((z - a[2]) * (z - c[2]) <= 0) return Math.abs(c[2] - a[2]) < 1e-9 ? a[1] : lerp(a[1], c[1], (z - a[2]) / (c[2] - a[2]));
       }
       return header[0][1];
     };
     oil.pipes.push({ pts: header, cap: true });
-    for (const q of src) {
+    for (const q of sources(hx)) {
       const z = Math.round(q[1] * 2) / 2;
       if (Math.abs(q[0] - hx) < 1.5) continue;
-      const pts = pipePath([[q[0], z], [hx, z]], headerY(z));
-      oil.pipes.push({ pts, tee: true });
+      oil.pipes.push({ pts: pipeLine(q[0], z, hx, z, headerY(z)), tee: true });
     }
     for (const pp of oil.pipes) pipeBoxes(pp.pts);
   }
@@ -4239,8 +4249,20 @@ export function doorMid(map, d) {
   const f = map.frames[d.fr];
   return [toWorldX(f, lx, lz), toWorldZ(f, lx, lz)];
 }
-export function setDoor(map, d, open) {
+// which way a door opens for someone at (x, z): away from them - into the house (1) for someone outside, out of it
+// (-1) for someone inside (the wall's side by its centre line, in the house's own frame for a turned house)
+export function doorAway(map, d, x, z) {
+  if (d.fr !== undefined) {
+    const f = map.frames[d.fr], dx = x - f.ox, dz = z - f.oz;
+    [x, z] = [f.c * dx + f.s * dz, -f.s * dx + f.c * dz];
+  }
+  const v = (d.axis === 'x' ? z : x) - d.c;
+  return v * d.inward > 0 ? -1 : 1;
+}
+// open (swing: 1 into the house, -1 out of it; a shut door keeps the side it swung to, to swing back from) or shut
+export function setDoor(map, d, open, swing = d.swing ?? 1) {
   d.open = !!open;
+  if (open) d.swing = swing < 0 ? -1 : 1;
   map.alive[d.boxId] = open ? 0 : 1;
 }
 

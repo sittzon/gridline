@@ -50,7 +50,8 @@ export function catalogueMark(kind, seed, biome, openBase) {
     data = { ...data, pipes: data.pipes.map((p) => {
       const k = p.pts.findIndex(([x, , z]) => !inCore(x, z));
       if (k <= 0) return p;   // (all inside; one starting outside is the generator's business: kept)
-      const a = p.pts[k - 1], b = p.pts[k], c = [Math.min(Math.max(b[0], core[0]), core[2]), a[1], Math.min(Math.max(b[2], core[1]), core[3])];
+      const a = p.pts[k - 1], b = p.pts[k], cx = Math.min(Math.max(b[0], core[0]), core[2]), cz = Math.min(Math.max(b[2], core[1]), core[3]);
+      const run = Math.hypot(b[0] - a[0], b[2] - a[2]), u = run > 1e-9 ? Math.hypot(cx - a[0], cz - a[2]) / run : 0, c = [cx, a[1] + (b[1] - a[1]) * u, cz];   // (on its grade there)
       return { ...p, pts: [...p.pts.slice(0, k), c, [c[0], c[1] - 3, c[2]]] };
     }) };
     cut = (b) => b.surface === 'pipe' && !inCore((b.min[0] + b.max[0]) / 2, (b.min[2] + b.max[2]) / 2);   // its pieces out there go too

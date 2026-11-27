@@ -23,7 +23,7 @@ import { FrameProfiler, BootLog } from '/fieldkit/devtools/profiler.js';
 import { Program } from '/fieldkit/gfx/program.js';
 import { QualityGovernor, deviceProfile, gpuName } from '/fieldkit/quality/index.js';
 import { Hud, TEAM_CSS, gridRef, setKeyLabel, kbd } from './hud.js';
-import { CABLE, PIPE, createMap, liveMap, resetMap, deformCrater, doorAt, doorMid as mapDoorMid, setDoor, DOOR_W, DOOR_H, WATER_LEVEL, KIND,  impactSurface, ROAD_HALF, BRIDGE_HALF, TOWER, TOWER_FEET, TOWER_BREAKS, towerHalf, towerDirVec, towerLay, toppleTower, landTower, TOWER_TICKETS, lampHead } from '/shared/map.js';
+import { CABLE, PIPE, pipeProfile, createMap, liveMap, resetMap, deformCrater, doorAt, doorMid as mapDoorMid, setDoor, DOOR_W, DOOR_H, WATER_LEVEL, KIND,  impactSurface, ROAD_HALF, BRIDGE_HALF, TOWER, TOWER_FEET, TOWER_BREAKS, towerHalf, towerDirVec, towerLay, toppleTower, landTower, TOWER_TICKETS, lampHead } from '/shared/map.js';
 import { toWorldX, toWorldZ, toLocalX, toLocalZ, turnInstance } from '/shared/frames.js';
 // the current level's size and play bounds (levels can differ in size; set by initWorld)
 let MAP_SIZE = 400, PLAY_BOUND = 188;
@@ -566,7 +566,7 @@ const net = new Net({
       const tp = map.boxes[id].prop === 'tpole' && map.props.find((p) => p.t === 'tpole' && p.boxId === id);   // telephone poles already down
       if (tp) { tp.fallYaw = (id * 2.399) % 6.283; tp.tilt = -Math.PI / 2 + 0.06; }
     }
-    for (const di of w.openDoors || []) { const d = map.doors[di]; if (d) { setDoor(map, d, true); d.ang = 1; } }
+    for (const raw of w.openDoors || []) { const d = map.doors[raw & 0x7fff]; if (d) { setDoor(map, d, true, raw & 0x8000 ? -1 : 1); d.ang = 1; } }   // (bit 15: swung out of the house)
     for (const [id, x0, y0, z0] of w.shoved || []) if (map.boxes[id]) { map.moveBox(id, x0, y0, z0); G.movedBoxes.add(id); }   // containers blasts have moved
     G.lampsBroken.clear(); for (const i of w.brokenLamps || []) if (map.lamps[i]) { G.lampsBroken.add(i); extras.redo.add(i); }   // lamps already shot out
     for (const f of w.burnt || []) charred(f.kind, f.i);                     // trees and bushes the fire has been through
@@ -996,6 +996,7 @@ function basis(out, X, Y, Z, T) {
 }
 const cross3 = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const unit3 = (a) => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+const sub3 = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], scale3 = (a, k) => [a[0] * k, a[1] * k, a[2] * k];
 // a frame whose Z runs along d (any X square to it)
 function along(d) { const Z = unit3(d), ref = Math.abs(Z[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0], X = unit3(cross3(ref, Z)); return [X, cross3(Z, X), Z]; }
 function rod(a, b, r, col, mat = MAT.METAL, wear = 0) {   // a cylinder from a to b (wear: MAT.PAINT's)
@@ -1010,10 +1011,10 @@ function fitting(mesh, X, Z, T, col = PIPE_COL, sy = 1) {   // a pipe fitting wi
   basis(pipeM, X, [Y[0] * sy, Y[1] * sy, Y[2] * sy], Z, T);
   dyn.box(pipeM, 0, 0, 0, 1, 1, 1, col, MAT.METAL, mesh);
 }
-// The pipes' colliders (shared/map.js pipeBoxes): a level stretch in pieces of at most PIPE.piece, a riser in one.
-// Per path and stretch, its pieces as intervals [s0, s1] along it from its first point (worked out once a map); where
-// one is gone (a rocket, a shell, a tank driven through) the pipe is drawn with a gap there, torn at the ends.
-// (every oil field's pipes in one list: pipeBase is where each field's first pipe is in it)
+// The pipes' colliders (shared/map.js pipeBoxes): a stretch in pieces of at most PIPE.piece along it (a sloping
+// one's boxes hold its rise), a riser in one. Per path and stretch, its pieces as intervals [s0, s1] along it from its
+// first point (worked out once a map); where one is gone (a rocket, a shell, a tank driven through) the pipe is drawn
+// with a gap there, torn at the ends. (every oil field's pipes in one list: pipeBase is where each field's first pipe is in it)
 let pipeSegs = null, pipeIds = null, pipeBase = null;
 function pipePieces() {
   if (pipeSegs) return pipeSegs;
@@ -1024,14 +1025,20 @@ function pipePieces() {
     const P = pp.pts, segs = [];
     for (let i = 1; i < P.length; i++) {
       const a = P[i - 1], b = P[i], ax = Math.abs(b[0] - a[0]) > 1e-6 ? 0 : Math.abs(b[2] - a[2]) > 1e-6 ? 2 : 1, sg = b[ax] > a[ax] ? 1 : -1, L = Math.abs(b[ax] - a[ax]);
+      const k3 = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) / (L || 1);   // (along the axis to along the pipe)
       const pcs = [];
       for (const bx of all) {
         if (bx.max[0] < Math.min(a[0], b[0]) - R - 1e-3 || bx.min[0] > Math.max(a[0], b[0]) + R + 1e-3 || bx.max[2] < Math.min(a[2], b[2]) - R - 1e-3 || bx.min[2] > Math.max(a[2], b[2]) + R + 1e-3 || bx.max[1] < Math.min(a[1], b[1]) - R - 1e-3 || bx.min[1] > Math.max(a[1], b[1]) + R + 1e-3) continue;
-        let on = true;   // its cross-section centred on this stretch's line
-        for (let k = 0; k < 3; k++) if (k !== ax && Math.abs((bx.min[k] + bx.max[k]) / 2 - a[k]) > 1e-3) on = false;
+        let on = true;   // its cross-section centred on this stretch's line (a sloping stretch's: its height there, give or take the end piece's overhang)
+        for (let k = 0; k < 3; k++) {
+          if (k === ax) continue;
+          const c = (bx.min[k] + bx.max[k]) / 2;
+          if (k === 1 && ax !== 1) { const u = ((bx.min[ax] + bx.max[ax]) / 2 - a[ax]) / (b[ax] - a[ax]); if (Math.abs(c - (a[1] + (b[1] - a[1]) * u)) > 0.1) on = false; }
+          else if (Math.abs(c - a[k]) > 1e-3) on = false;
+        }
         if (!on) continue;
         const u0 = (bx.min[ax] - a[ax]) * sg, u1 = (bx.max[ax] - a[ax]) * sg, s0 = Math.max(0, Math.min(u0, u1)), s1 = Math.min(L, Math.max(u0, u1));
-        if (s1 - s0 > 0.05) { pcs.push({ id: bx.id, s0, s1 }); pipeIds.push(bx.id); }
+        if (s1 - s0 > 0.05) { pcs.push({ id: bx.id, s0: s0 * k3, s1: s1 * k3 }); pipeIds.push(bx.id); }
       }
       pcs.sort((p, r) => p.s0 - r.s0);
       segs.push(pcs);
@@ -1040,6 +1047,40 @@ function pipePieces() {
   }
   pipeIds = [...new Set(pipeIds)];
   return pipeSegs;
+}
+// the export line carried on past the combat area to the land's far edge (visual only: nothing out there collides),
+// as the map's own pipes are laid (shared/map.js pipeLine, pipeProfile): over the highest ground near each point,
+// smoothed; then down into the ground at the end. null for a header that stops short of the
+// edge (a field put down in the level editor without its export line).
+const pipeOuts = new WeakMap();
+function pipeOut(O) {
+  if (pipeOuts.has(O)) return pipeOuts.get(O);
+  let out = null;
+  const H = O.pipes.find((p) => p.cap), P = H && H.pts, e = P && P[P.length - 1], f = P && P[P.length - 2];
+  const dx = e ? e[0] - f[0] : 0, dz = e ? e[2] - f[2] : 0, dl = Math.hypot(dx, dz);
+  if (e && dl > 0.5 && Math.max(Math.abs(e[0]), Math.abs(e[2])) > (map.playBound ?? map.half - 12) - 10) {
+    const ux = dx / dl, uz = dz / dl, far = map.half + (map.skirt ? map.skirt.width - 8 : 0), along = Math.abs(ux) > Math.abs(uz) ? e[0] * Math.sign(ux) : e[2] * Math.sign(uz);
+    const L = far - along;
+    if (L > 6) {
+      const n = Math.ceil(L / 3), du = L / n, at = (s) => [e[0] + ux * s, e[2] + uz * s], ys = [e[1]];
+      for (let i = 1; i <= n; i++) {
+        let g = WATER_LEVEL + 0.2;
+        for (let s = (i - 1) * du; s <= Math.min(n, i + 1) * du + 1e-6; s += 0.5) { const [x, z] = at(s); g = Math.max(g, map.heightAt(x, z)); }
+        ys.push(g + PIPE.lift);
+      }
+      const [xe, ze] = at(L); ys[n] = map.heightAt(xe, ze) - 1.5;   // (into the ground, out where no one goes)
+      pipeProfile(ys, ys.map((_, i) => i === 0 || i === n));
+      out = { pts: [e.slice()] };
+      for (let i = 1, k0 = 0; i < n; i++) {
+        let keep = false;
+        for (let j = k0 + 1; j <= i && !keep; j++) keep = Math.abs(ys[k0] + (ys[i + 1] - ys[k0]) * (j - k0) / (i + 1 - k0) - ys[j]) > 0.04;
+        if (keep) { const [x, z] = at(i * du); out.pts.push([x, ys[i], z]); k0 = i; }
+      }
+      out.pts.push([xe, ys[n], ze]);
+    }
+  }
+  pipeOuts.set(O, out);
+  return out;
 }
 // which pipe pieces are gone, as a cache key for the pipework
 function pipeKey() {
@@ -1068,14 +1109,19 @@ function pipeRuns(pcs, L) {
   return out;
 }
 const PIPE_TORN = [0.1, 0.09, 0.08];
+const NO_PIECES = [];
 function drawPipes(O, eye, k) {
   const B = PIPE.bend, segs = pipePieces(), base = pipeBase.get(O), fm = (name, p) => sm(name, structLod(p[0], p[2], eye, k));
-  O.pipes.forEach((pp, j) => {
-    const P = pp.pts, n = P.length, S = segs[base + j];
+  const H = O.pipes.find((p) => p.cap), ext = pipeOut(O), list = ext ? [...O.pipes, ext] : O.pipes;
+  // a bend sharp enough for an elbow fitting (the 90-degree ones: a riser, a cut pipe's drop); a gentler change of
+  // grade, as the pipes follow the ground, is a coupling sleeve over the joint
+  const elbowAt = (P, j) => j > 0 && j < P.length - 1 && dot3(unit3(sub3(P[j], P[j - 1])), unit3(sub3(P[j + 1], P[j]))) < 0.5;
+  list.forEach((pp, j) => {
+    const P = pp.pts, n = P.length, S = pp === ext ? null : segs[base + j];
     for (let i = 1; i < n; i++) {
-      const a = P[i - 1], b = P[i], d = unit3([b[0] - a[0], b[1] - a[1], b[2] - a[2]]), L = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]), pcs = S[i - 1];
+      const a = P[i - 1], b = P[i], d = unit3(sub3(b, a)), L = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]), pcs = S ? S[i - 1] : NO_PIECES;
       if (Math.hypot((a[0] + b[0]) / 2 - eye[0], (a[2] + b[2]) / 2 - eye[2]) > 260 + L / 2) continue;
-      const t0 = i > 1 ? B : 0, t1 = i < n - 1 ? B : pp.tee ? 0.42 : 0, at = (s) => [a[0] + d[0] * s, a[1] + d[1] * s, a[2] + d[2] * s];
+      const t0 = elbowAt(P, i - 1) ? B : 0, t1 = elbowAt(P, i) ? B : i === n - 1 && pp.tee ? 0.42 : 0, at = (s) => [a[0] + d[0] * s, a[1] + d[1] * s, a[2] + d[2] * s];
       for (const [r0, r1, torn0, torn1] of pipeRuns(pcs, L)) {   // the pipe, with a gap where a piece is gone
         const u0 = Math.max(t0, r0 + (torn0 ? 0.08 : 0)), u1 = Math.min(L - t1, r1 - (torn1 ? 0.08 : 0));
         if (u1 - u0 < 0.05) continue;
@@ -1083,28 +1129,36 @@ function drawPipes(O, eye, k) {
         if (torn0) rod(at(u0 - 0.05), at(u0 + 0.04), PIPE.r + 0.015, PIPE_TORN);   // the torn end, blackened
         if (torn1) rod(at(u1 - 0.04), at(u1 + 0.05), PIPE.r + 0.015, PIPE_TORN);
       }
-      // flanges every 6 m; support stands every 4 m along level runs out of the ground; a valve near the header
+      // flanges every 6 m; support stands every 4 m along runs out of the ground (upright, whatever the grade); a valve near the header
       const X0 = Math.abs(d[1]) > 0.5 ? [1, 0, 0] : [0, 1, 0];
       for (let s = 6; s < L - 2; s += 6) if (pipeThere(pcs, s)) { const q = at(s); fitting(fm('pipe_flange', q), unit3(cross3(X0, d)), d, q); }
       if (Math.abs(d[1]) < 0.5) {
-        const side = [d[2], 0, -d[0]];   // (so the fittings' Y - bonnets, stands - points up)
+        const dh = unit3([d[0], 0, d[2]]), side = [dh[2], 0, -dh[0]];   // (so the fittings' Y - bonnets, stands - points up)
         for (let s = t0 + 1.2; s < L - t1 - 0.6; s += 4) {
-          const q = [a[0] + d[0] * s, a[1], a[2] + d[2] * s], g = map.heightAt(q[0], q[2]), h = q[1] - PIPE.r - g;
-          if (h > 0.12 && pipeThere(pcs, s)) fitting(fm('pipe_support', q), side, d, [q[0], g - 0.05, q[2]], PIPE_COL, h + 0.05);
+          const q = at(s), g = map.heightAt(q[0], q[2]), h = q[1] - PIPE.r - g;
+          if (h > 0.12 && pipeThere(pcs, s)) fitting(fm('pipe_support', q), side, dh, [q[0], g - 0.05, q[2]], PIPE_COL, h + 0.05);
         }
-        if (pp.tee && i === n - 1 && L > 3.2 && pipeThere(pcs, L - 1.7)) { const s = L - 1.7; const q = [a[0] + d[0] * s, a[1], a[2] + d[2] * s]; fitting(fm('pipe_valve', q), side, d, q, PJ_RED); }
+        if (pp.tee && i === n - 1 && L > 3.2 && pipeThere(pcs, L - 1.7)) { const q = at(L - 1.7); fitting(fm('pipe_valve', q), side, dh, q, PJ_RED); }
       }
     }
-    for (let j = 1; j < n - 1; j++) {   // the elbows (gone with both pieces that meet there)
-      const d1 = unit3([P[j][0] - P[j - 1][0], P[j][1] - P[j - 1][1], P[j][2] - P[j - 1][2]]), d2 = unit3([P[j + 1][0] - P[j][0], P[j + 1][1] - P[j][1], P[j + 1][2] - P[j][2]]);
+    for (let j = 1; j < n - 1; j++) {   // the elbows and couplings (gone with both pieces that meet there)
       if (Math.hypot(P[j][0] - eye[0], P[j][2] - eye[2]) > 260) continue;
+      const d1 = unit3(sub3(P[j], P[j - 1])), d2 = unit3(sub3(P[j + 1], P[j]));
       const Lj = Math.hypot(P[j][0] - P[j - 1][0], P[j][1] - P[j - 1][1], P[j][2] - P[j - 1][2]);
-      if (!pipeThere(S[j - 1], Lj) && !pipeThere(S[j], 0)) continue;
-      fitting(fm('pipe_elbow', P[j]), d2, d1, P[j]);
+      if (S && !pipeThere(S[j - 1], Lj) && !pipeThere(S[j], 0)) continue;
+      if (elbowAt(P, j)) { fitting(fm('pipe_elbow', P[j]), d2, d1, P[j]); continue; }
+      const m = unit3([d1[0] + d2[0], d1[1] + d2[1], d1[2] + d2[2]]), q = P[j];
+      rod([q[0] - m[0] * 0.13, q[1] - m[1] * 0.13, q[2] - m[2] * 0.13], [q[0] + m[0] * 0.13, q[1] + m[1] * 0.13, q[2] + m[2] * 0.13], PIPE.r + 0.028, PIPE_COL);
     }
-    const e = P[n - 1], f = P[n - 2], out = unit3([f[0] - e[0], f[1] - e[1], f[2] - e[2]]);
-    if (pp.tee) fitting(fm('pipe_tee', e), out, [0, 0, 1], e);   // the branch meets the header (along z)
-    const s0 = P[0], s1 = P[1], din = unit3([s1[0] - s0[0], s1[1] - s0[1], s1[2] - s0[2]]), Xs = Math.abs(din[1]) > 0.5 ? [1, 0, 0] : [0, 1, 0];
+    if (pp === ext) return;
+    const e = P[n - 1], f = P[n - 2], out = unit3(sub3(f, e));
+    if (pp.tee) {   // the branch meets the header, along the header's grade there
+      let hz = [0, 0, 1];
+      for (let i = 1; H && i < H.pts.length; i++) { const p0 = H.pts[i - 1], p1 = H.pts[i]; if ((e[2] - p0[2]) * (e[2] - p1[2]) <= 0 && Math.abs(p1[2] - p0[2]) > 1e-6) { hz = unit3(sub3(p1, p0)); break; } }
+      const ox = unit3(sub3(out, scale3(hz, dot3(out, hz))));
+      fitting(fm('pipe_tee', e), ox, hz, e);
+    }
+    const s0 = P[0], s1 = P[1], din = unit3(sub3(s1, s0)), Xs = Math.abs(din[1]) > 0.5 ? [1, 0, 0] : [0, 1, 0];
     if (!pipeThere(S[0], 0)) return;
     fitting(fm('pipe_flange', s0), unit3(cross3(Xs, din)), din, s0);
     if (pp.cap) rod([s0[0] - din[0] * 0.05, s0[1] - din[1] * 0.05, s0[2] - din[2] * 0.05], [s0[0] + din[0] * 0.03, s0[1] + din[1] * 0.03, s0[2] + din[2] * 0.03], PIPE.r + 0.08, PIPE_COL);   // blind flange
@@ -2389,8 +2443,8 @@ function onEvents(r) {
         break;
       }
       case E.DOOR: {   // collision follows at once, and the leaf starts to swing
-        const di = r.u16(), open = r.u8() === 1, d = map?.doors[di];
-        if (d) { setDoor(map, d, open); audio.door(doorMid(d), open); }
+        const di = r.u16(), how = r.u8(), open = how > 0, d = map?.doors[di];   // (1: into the house, 2: out of it)
+        if (d) { setDoor(map, d, open, how === 2 ? -1 : 1); audio.door(doorMid(d), open); }
         break;
       }
       case E.BOUNDS: {   // past the combat area's line: the seconds the server gives to come back (255: back in, or over)
@@ -4074,7 +4128,7 @@ function writeProjectiles(dt) {
   }
 }
 
-// ---- doors: painted plank leaves that swing ~95 degrees into the house on their hinge (eased, ~0.45 s) ----
+// ---- doors: painted plank leaves that swing ~95 degrees on their hinge away from whoever opened them (eased, ~0.45 s) ----
 const DOOR_COLS = [[0.17, 0.25, 0.18], [0.36, 0.14, 0.1], [0.3, 0.21, 0.13], [0.22, 0.27, 0.31], [0.42, 0.36, 0.26]];
 const doorM = mat4.create();
 function doorMid(d) { const [x, z] = mapDoorMid(map, d); return [x, d.y + 1, z]; }   // (in the world: a turned house's door through its frame)
@@ -4087,7 +4141,7 @@ function writeDoors(dt, eye) {
     const m = d._mid || (d._mid = doorMid(d));   // (doors don't move: their middle once; the distance before anything else)
     if (Math.hypot(m[0] - eye[0], m[2] - eye[2]) > 110 || !doorFrameUp(d)) continue;
     const out = writerFor(m[0], m[1], m[2], 1.3); if (!out) continue;
-    cachedDraw(d._cid ||= 'door' + d.id, d.ang === want ? d.ang : null, out, d._draw ||= (out) => drawDoor(d, out));   // (at rest: cached; swinging: live)
+    cachedDraw(d._cid ||= 'door' + d.id, d.ang === want ? d.ang * (d.swing ?? 1) : null, out, d._draw ||= (out) => drawDoor(d, out));   // (at rest: cached; swinging: live)
   }
 }
 function drawDoor(d, out) {   // a door's leaf, panels, knob and hinges at its current swing
@@ -4096,7 +4150,7 @@ function drawDoor(d, out) {   // a door's leaf, panels, knob and hinges at its c
     const nx = d.axis === 'x' ? 0 : d.inward, nz = d.axis === 'x' ? d.inward : 0;
     d.sgn = (-Math.sin(y0) * nx - Math.cos(y0) * nz) >= 0 ? 1 : -1;
   }
-  const e = d.ang * d.ang * (3 - 2 * d.ang), yaw = y0 + d.sgn * e * 1.66;
+  const e = d.ang * d.ang * (3 - 2 * d.ang), yaw = y0 + d.sgn * (d.swing ?? 1) * e * 1.66;   // (swing -1: out of the house, away from whoever opened it from inside)
   let hx = d.axis === 'x' ? hinge : d.c, hz = d.axis === 'x' ? d.c : hinge, turn = 0;
   if (d.fr !== undefined) { const f = map.frames[d.fr]; [hx, hz] = [toWorldX(f, hx, hz), toWorldZ(f, hx, hz)]; turn = f.yaw; }   // a turned house's door: hinge and swing in its frame
   mat4.compose(doorM, hx, d.y, hz, yaw + turn, 0, 0, 1, 1, 1);

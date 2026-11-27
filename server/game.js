@@ -4,7 +4,7 @@ import {
   TICK_RATE, DT, SNAPSHOT_EVERY, MAX_PLAYERS, LAG_COMP_MAX_TICKS, HISTORY_TICKS, START_TICKETS,
   RESPAWN_TIME, ROUND_END_TIME, PLAYER, WEAPONS, GRENADE, PROJ, FLAG, PROTOCOL_VERSION, BTN, BOOM, KW, CLASS, ABILITY, SQUAD_SPAWN, SQUAD_SIZE, SQUAD_NAMES, CALLOUT, SURFACE, TEAM_NAMES,
 } from '../shared/constants.js';
-import { WATER_LEVEL, supportCosts, damageBoxesInRadius, damageBox, destroyBox, settleStructures, resetMap, deformCrater, KIND, impactSurface, TOWER, towerFallDir, toppleTower, landTower, doorAt, doorMid, doorUsable, setDoor, TOWER_TICKETS, rayLamp, lampHead } from '../shared/map.js';
+import { WATER_LEVEL, supportCosts, damageBoxesInRadius, damageBox, destroyBox, settleStructures, resetMap, deformCrater, KIND, impactSurface, TOWER, towerFallDir, toppleTower, landTower, doorAt, doorAway, doorMid, doorUsable, setDoor, TOWER_TICKETS, rayLamp, lampHead } from '../shared/map.js';
 import {
   createPlayerState, resetLoadout, stepPlayer, shotDirection, shotSeed, rayPlayer, weaponDamage, eyeHeight, playerHeight, stanceOf, inWire, WIRE,
 } from '../shared/sim.js';
@@ -484,7 +484,7 @@ export class Game {
     w.u8(Math.round(this.botDifficulty * 100)).u8(1);   // (locked: only the commander sets it)
     const open = this.map.doors.filter((d) => d.open);
     w.ensure(2 + open.length * 2); w.u16(open.length);
-    for (const d of open) w.u16(d.id);
+    for (const d of open) w.u16(d.id | (d.swing < 0 ? 0x8000 : 0));   // (bit 15: it swung out of the house)
     const shoved = this.map.boxes.filter((b) => b.home);
     w.ensure(2 + shoved.length * 8); w.u16(shoved.length);
     for (const b of shoved) w.u16(b.id).pos(b.min[0]).pos(b.min[1]).pos(b.min[2]);
@@ -1447,12 +1447,13 @@ export class Game {
         if ((nx - q.s.x) ** 2 + (nz - q.s.z) ** 2 < r * r) return true;
       }
     }
-    this.swingDoor(d, !d.open);
+    this.swingDoor(d, !d.open, doorAway(this.map, d, p.s.x, p.s.z));
     return true;
   }
-  swingDoor(d, open) {
-    setDoor(this.map, d, open);
-    this.evAll().u8(E.DOOR).u16(d.id).u8(open ? 1 : 0);
+  // E.DOOR: 0 shut, 1 open into the house, 2 open out of it (away from whoever opened it)
+  swingDoor(d, open, swing = 1) {
+    setDoor(this.map, d, open, swing);
+    this.evAll().u8(E.DOOR).u16(d.id).u8(open ? (d.swing < 0 ? 2 : 1) : 0);
   }
   // bots don't use the key: a shut door opens for a bot that walks up to it
   botDoors() {
@@ -1461,7 +1462,7 @@ export class Game {
       for (const d of this.map.doors) {
         if (d.open || !this.map.alive[d.boxId]) continue;
         const [cx, cz] = doorMid(this.map, d);
-        if (Math.abs(p.s.x - cx) < 1.3 && Math.abs(p.s.z - cz) < 1.3 && Math.abs(p.s.y - d.y) < 1.5 && doorUsable(this.map, d)) this.swingDoor(d, true);
+        if (Math.abs(p.s.x - cx) < 1.3 && Math.abs(p.s.z - cz) < 1.3 && Math.abs(p.s.y - d.y) < 1.5 && doorUsable(this.map, d)) this.swingDoor(d, true, doorAway(this.map, d, p.s.x, p.s.z));
       }
     }
   }

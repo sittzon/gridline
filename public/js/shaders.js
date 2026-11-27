@@ -509,10 +509,25 @@ void main(){
     float pan = smoothstep(0.55, 0.78, vnoise(p * 0.017 + 21.0) + n2 * 0.12);
     float sandAmt = uSand * clamp(hold * (1.0 - pan * 0.7) - canopy * 0.3, 0.0, 1.0);
     vec3 sandC = mix(uPal[5] * 0.9, uPal[5] * vec3(1.12, 1.08, 1.0), smoothstep(0.3, 0.8, vnoise(p * 0.045 + 7.0))) * (0.94 + 0.1 * n3);
-    sandC = mix(sandC, uPal[5] * vec3(0.85, 0.72, 0.58), max(gfx.r, gfx.b) * 0.6);   // churned: darker, damp-looking furrows
+    // the ground's own grain in it (the detail texture's tone, sampled above, which the sand had painted over): mottled
+    // at the metre scale, fine grit; pebbles showing through, more on the pan (its dark lines and bumps left out: on
+    // sand they read as cracked mud)
+    sandC *= (0.93 + 0.14 * n2) * mix(1.0, 0.92 + 0.16 * tone, dk);
+    float rip = sin(dot(p, vec2(0.83, 0.55)) * 3.4 + vnoise(p * 0.25) * 6.0), rip2 = 0.0, rk = 0.0, dkn = 0.0;
+#ifndef T_LITE
+    // wind ripples at two scales in patches, sharp-crested (the lee side steeper), coarse grains settling darker in the
+    // troughs; the fine ones fade out sooner, before they'd shimmer
+    dkn = 1.0 - smoothstep(12.0, 45.0, camD); rk = 0.35 + 0.65 * smoothstep(0.3, 0.65, vnoise(p * 0.05 + 17.0));
+    float ph2 = dot(p, vec2(0.78, 0.63)) * 11.0 + rip * 0.8 + n3 * 2.5;
+    float rf = fract(ph2 * 0.15915);
+    rip2 = rf < 0.8 ? rf * 2.5 - 1.0 : 1.0 - (rf - 0.8) * 10.0;   // (a long gentle side up to the crest, a short steep one down)
+    sandC *= 1.0 - (0.05 * (1.0 - rip) * rk + 0.08 * smoothstep(0.2, -0.6, rip2) * rk * dkn) * dk;
+#endif
     col = mix(col, sandC, sandAmt);
-    float rip = sin(dot(p, vec2(0.83, 0.55)) * 3.4 + vnoise(p * 0.25) * 6.0);
-    n = normalize(mix(n, vNormal, sandAmt * 0.6) + vec3(0.83, 0.0, 0.55) * rip * 0.06 * sandAmt * dk);
+    col = mix(col, stoneCol * vec3(1.05, 0.95, 0.82), stoneM * sandAmt * (0.07 + 0.25 * pan));
+    // (the ground's bumps mostly smoothed away under the sand - left at full strength they read as pitted mud - its
+    // grain left to the colour, the ripples to the relief)
+    n = normalize(mix(n, vNormal, sandAmt * 0.75) + (vec3(0.83, 0.0, 0.55) * rip * 0.07 * dk + vec3(0.78, 0.0, 0.63) * rip2 * 0.14 * rk * dkn) * sandAmt);
   }
   // churned earth & tyre/tread ruts become mud
   float churn = max(gfx.r, gfx.b);
