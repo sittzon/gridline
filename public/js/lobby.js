@@ -1,6 +1,7 @@
 // The lobby (docs/multi-match-plan.md, step 3): the matches running on the server, drawn like the deploy screen - the
-// watched match's battlefield seen from above with its map sheet over it (hud.drawLobby, main.js frames the camera
-// with overheadCam), and a panel on the right with the list, a private code to join by and the form to make a match.
+// watched match's battlefield seen from above with no sheet over it (hud.drawLobby, main.js frames the camera
+// with overheadCam), and a panel on the right with the list, a private code to join by and Create match (made with
+// the server's default rules: its commander sets them in the match lobby, public/js/match-rules.js).
 // Picking a match in the list makes the title's viewer watch it (the map swaps as at a round change); JOIN deploys
 // into the match on screen, so its map is already here.
 //
@@ -20,28 +21,22 @@ export class LobbyScreen {
   constructor(hooks) {
     this.h = hooks;
     this.el = $('#lobby');
-    this.list = []; this.levels = []; this.seedMax = 0;
+    this.list = [];
     this.selected = null;   // the match id picked in the list
     this.timer = null; this.key = '';
     this.loadingId = null;   // the match picked whose battlefield is loading (main.js switchWatch)
     this.rows = [];
-    this.picked = new Set();   // maps chosen for a new match (keys)
     $('#lobbyBack').addEventListener('click', () => this.h.back());
-    $('#lobbyJoin').addEventListener('click', () => (this.creating ? this.create() : this.joinSelected()));   // (the form open: it makes the match)
+    $('#lobbyJoin').addEventListener('click', () => this.joinSelected());
+    $('#createMatch').addEventListener('click', () => this.create());
     $('#joinCodeBtn').addEventListener('click', () => this.joinCode());
     $('#joinCode').addEventListener('input', (e) => { e.target.value = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4); });
     $('#joinCode').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); this.joinCode(); } });
-    $('#cmMaps').addEventListener('change', () => this.renderMapPicker());
-    $('#cmAddSeed').addEventListener('click', () => this.addSeed());
-    $('#cmSeed').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); this.addSeed(); } });
-    $('#createBox').addEventListener('toggle', () => { this.message(''); this.render(); });
   }
 
   get isOpen() { return !this.el.hidden; }
-  get creating() { return $('#createBox').open; }   // the create form is open: the panel's button is CREATE & DEPLOY, not JOIN
   open() {
     this.el.hidden = false;
-    $('#createBox').open = false;   // (the create form starts folded every time)
     this.message('');
     this.selected = this.h.watched()?.id ?? null;
     this.poll();
@@ -55,7 +50,7 @@ export class LobbyScreen {
       const r = await fetch('/api/matches', { cache: 'no-store' });
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       const j = await r.json();
-      this.list = j.matches || []; this.levels = j.levels || []; this.seedMax = j.seedMax || 0;
+      this.list = j.matches || [];
     } catch { this.list = []; this.message('Can’t reach the server', true); }
     this.render();
   }
@@ -89,17 +84,12 @@ export class LobbyScreen {
     const sel = rows.find((m) => m.id === this.selected);
     $('#lobbySheet').textContent = sel?.level !== undefined ? `SHEET ${label(sel.level)} · ${hhmm(sel.time)}` : '';
     const btn = $('#lobbyJoin');
-    if (this.creating) { btn.disabled = false; btn.innerHTML = 'CREATE &amp; DEPLOY <kbd>Enter</kbd>'; }
-    else {
-      btn.disabled = !sel || (sel.humans >= sel.maxPlayers);
-      btn.innerHTML = sel && sel.humans >= sel.maxPlayers ? 'FULL' : 'JOIN <kbd>Enter</kbd>';
-    }
-    if (this.levels.length && !$('#cmMapList').dataset.ready) this.renderMapPicker();
+    btn.disabled = !sel || (sel.humans >= sel.maxPlayers);
+    btn.innerHTML = sel && sel.humans >= sel.maxPlayers ? 'FULL' : 'JOIN MATCH <kbd>Enter</kbd>';
   }
 
-  // pick a match: the title's camera goes to watch it, and the create form folds away (the panel's button is JOIN again)
+  // pick a match: the title's camera goes to watch it
   pick(id) {
-    $('#createBox').open = false;
     const from = this.rows.findIndex((m) => m.id === (this.h.watched()?.id ?? this.selected)), to = this.rows.findIndex((m) => m.id === id);
     this.selected = id; this.key = '';
     this.message('');
@@ -120,45 +110,10 @@ export class LobbyScreen {
     this.h.deploy({ kind: JOIN.CODE, code });
   }
 
-  // ---- making a match
-  renderMapPicker() {
-    const list = $('#cmMapList'), on = $('#cmMaps').value === 'list';
-    list.hidden = !on;
-    list.dataset.ready = '1';
-    if (!on) return;
-    const seeds = [...this.picked].filter((k) => typeof k === 'number' && !this.levels.some((l) => l.key === k));
-    const all = [...this.levels.map((l) => ({ key: l.key, name: label(l.key), land: l.biome ? biome(l.biome).name : 'saved map' })), ...seeds.map((k) => ({ key: k, name: label(k), land: 'seed' }))];
-    list.querySelector('.maps').innerHTML = all.map((l) => `<label class="row"><input type="checkbox" data-key="${esc(JSON.stringify(l.key))}"${this.picked.has(l.key) ? ' checked' : ''}> ${esc(l.name)} <small>${esc(l.land.toLowerCase())}</small></label>`).join('');
-    for (const c of list.querySelectorAll('input[type=checkbox]')) c.onchange = () => { const k = JSON.parse(c.dataset.key); if (c.checked) this.picked.add(k); else this.picked.delete(k); };
-    $('#cmSeed').max = this.seedMax || 100000;
-  }
-  addSeed() {
-    const n = Number($('#cmSeed').value);
-    if (!Number.isInteger(n) || n < 1 || (this.seedMax && n > this.seedMax)) return this.message(`Seeds go from 1 to ${this.seedMax || 'any'}`, true);
-    this.picked.add(n); $('#cmSeed').value = '';
-    this.renderMapPicker();
-  }
-  rules() {
-    const bots = $('#cmBots').value;
-    const r = {
-      public: $('#cmPublic').value === '1',
-      roundsToWin: Number($('#cmRounds').value),
-      bots: bots === 'fill' || bots === 'none' ? bots : Number(bots),
-      botDifficulty: Number($('#cmSkill').value),
-      maxPlayers: Number($('#cmPlayers').value),
-      maps: 'random',
-    };
-    if ($('#cmMaps').value === 'list') {
-      const order = [...this.levels.map((l) => l.key), ...this.picked];   // the listed order, then seeds as added
-      r.maps = [...new Set(order.filter((k) => this.picked.has(k)))];
-      if (!r.maps.length) return null;
-    }
-    return r;
-  }
+  // ---- making a match: with the server's default rules (server/rules.js DEFAULT_RULES); its maker commands it and
+  // sets the rules in the match lobby before starting it
   create() {
-    const r = this.rules();
-    if (!r) return this.message('Choose at least one map', true);
     this.message('Making the match…');
-    this.h.deploy({ kind: JOIN.CREATE, rules: r });
+    this.h.deploy({ kind: JOIN.CREATE, rules: {} });
   }
 }

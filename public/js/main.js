@@ -14,6 +14,7 @@ import { Input, CONTROLS } from './input.js';
 import { Net } from './net.js';
 import { LobbyScreen } from './lobby.js';
 import { CommandUi } from './command.js';
+import { MatchRules } from './match-rules.js';
 import { InputQueue, absorbError, decayError } from '/fieldkit/client/predict.js';
 import { EventTimeline } from '/fieldkit/client/timeline.js';
 import { registerWorker, reloadForUpdate, installPrompt } from '/fieldkit/client/pwa.js';
@@ -3461,10 +3462,10 @@ function frameBody(now) {
   perfOverlay(dt, perfT1 - perfT0, performance.now() - perfT1);
   if (G.benchHook) G.benchHook((performance.now() - perfT1) / repeat);   // BF.bench(): one sample per rendered frame (back to back: the mean of its frames)
   if (lobbySwap.state === 'waiting') stepLobbySwap();
-  if (spectating && lobby.isOpen) {   // the lobby's map sheet over the watched match, faded in as the camera arrives
+  if (spectating && lobby.isOpen) {   // the lobby's (empty) sheet over the watched match: live play only, the flags wait for deploy
     const k = clamp((G.lobbyK - 0.6) / 0.4, 0, 1);
     if (lobbyMap.style.opacity !== String(k)) lobbyMap.style.opacity = String(k);
-    if (k > 0) hud.drawLobby(lobbyMap, hudView('lobby', { map, others, vehiclesList: [...G.vehicles.values()] }), renderer);
+    if (k > 0) hud.drawLobby(lobbyMap);
   }
   if (spectating) { titleLine(dt); adaptResolution(dt, performance.now() - perfT0); input.endFrame(); return; }   // title screen: no HUD
 
@@ -4682,7 +4683,8 @@ function deployNow() {
   else if (!input.locked) input.requestLock();
 }
 // ---- the match lobby (server/game.js phase 2): a player-made match waits on the deploy screen until its commander
-// starts it. The panel lists who is in (by team; they can still switch team, class and squad), the commander's START
+// starts it. The panel lists who is in (by team; they can still switch team, class and squad) and the match's settings
+// (public/js/match-rules.js: the commander sets them here, everyone else sees them), the commander's START
 // (Enter, or a pad's A) counts down 5 s for everyone, and when it ends everyone still on the screen deploys at once at
 // their HQ, so the whole lobby goes in together. -> the info line under the panel, or undefined (not waiting)
 function waitingPanel() {
@@ -4693,6 +4695,7 @@ function waitingPanel() {
     $('#deployTitle').textContent = on ? 'MATCH LOBBY' : 'DEPLOY';
     if (!on) { btn.disabled = false; btn.innerHTML = `DEPLOY ${kbd('Enter')}`; hud.el.deployInfo.classList.remove('go'); }
   }
+  matchRules.update(on, command.isCommander, G.phaseTimer > 0);
   if (!on) return undefined;
   const people = [...G.roster.values()].filter((p) => !p.bot), mine = command.isCommander;
   const list = people.map((p) => `${p.id}:${p.base}:${p.team}:${p.cmd}`).join(',') + '|' + G.myId;
@@ -4911,7 +4914,7 @@ function leaveFlight(c, dt) {
 $('#leave').addEventListener('click', leaveBattle);
 if (input.isTouch) input.enabled = true;
 
-$('#play').addEventListener('click', openLobby);   // the title's DEPLOY: to the lobby, where a match is picked and joined (start)
+$('#play').addEventListener('click', openLobby);   // the title's PLAY: to the lobby, where a match is picked and joined (start)
 $('#name').addEventListener('keydown', (e) => { if (e.key === 'Enter') openLobby(); });
 // Enter anywhere on the title deploys (as the Deploy button), unless a control that takes Enter itself has the focus
 addEventListener('keydown', (e) => {
@@ -4949,6 +4952,7 @@ function closeLobby(joined = false) {
 }
 // the match commander (command.js): the Match tab, chat commands, the offer of command
 const command = new CommandUi({ net, G, hud });
+const matchRules = new MatchRules({ net, say: (t) => hud.chat(null, 0, `✗ ${t}`) });   // the match lobby's settings (its commander's)
 // Switching the watched match (the lobby's list): the match on screen plays on while the picked one's map file
 // downloads and its road texture is painted in the worker; then the frame on screen is captured (#lobbySwap, the map
 // sheet over it), the viewer connection moves to the new match behind it, and once the new battlefield has drawn a few

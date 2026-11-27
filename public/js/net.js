@@ -4,7 +4,7 @@
 // The map handshake is here too: the server names the map it built (S.MAP), this downloads that file (or has it
 // already) and confirms (C.MAP), and only then come WELCOME and the world. The client never generates the map.
 import { Connection } from '/fieldkit/client/connection.js';
-import { C, S, Writer, writeInput, writeJoin, readMatch, readWelcome, ackMessage, readMapOffer, mapReady, mapPath } from '/shared/protocol.js';
+import { C, S, Writer, writeInput, writeJoin, readMatch, readWelcome, ackMessage, readMapOffer, mapReady, mapPath, writeLongStr } from '/shared/protocol.js';
 import { PROTOCOL_VERSION, TICK_RATE, SNAPSHOT_EVERY } from '/shared/constants.js';
 
 const KEEP_MAPS = 2;       // files kept in memory: the title screen's is the join's, a round restarts on the same one
@@ -146,7 +146,7 @@ export class Net extends Connection {
     }
   }
   sendSpawn(point, cls = 0) { this.send(new Writer(4).u8(C.SPAWN).u8(point).u8(cls).bytes()); }
-  sendCmd(command) { this.send(new Writer(600).u8(C.CMD).str(JSON.stringify(command)).bytes()); }   // the match commander's (server/commands.js)
+  sendCmd(command) { this.send(writeLongStr(new Writer(600).u8(C.CMD), JSON.stringify(command)).bytes()); }   // the match commander's (server/commands.js)
   sendVote(i) { this.send(new Writer(4).u8(C.VOTE).u8(i).bytes()); }   // the next map, on the round-end card
   sendOffer(yes) { this.send(new Writer(4).u8(C.OFFER).u8(yes ? 1 : 0).bytes()); }
   sendChat(text) { this.send(new Writer(130).u8(C.CHAT).str(text).bytes()); }

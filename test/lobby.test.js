@@ -6,7 +6,7 @@ import { EventEmitter } from 'node:events';
 import { Lobby } from '../server/lobby.js';
 import { Game } from '../server/game.js';
 import { MapFiles } from '../server/maps.js';
-import { C, S, JOIN, Writer, Reader, writeJoin, readMatch, readRosterEntry, mapReady } from '../shared/protocol.js';
+import { C, S, JOIN, Writer, Reader, writeJoin, readMatch, readRosterEntry, mapReady, writeLongStr } from '../shared/protocol.js';
 import { sanitizeName } from '../server/game.js';
 import { parseRules } from '../server/rules.js';
 import { PROTOCOL_VERSION } from '../shared/constants.js';
@@ -256,6 +256,34 @@ test('match lobby: a made match waits for its commander; START counts down 5 s, 
   assert.equal(g.phase, 0);
 });
 
+test('match lobby: its commander sets the match’s rules there; everyone is told; locked once it starts', async () => {
+  const lobby = server();
+  const { ws, match, g } = await made(lobby, '{"maps":[9],"bots":"none"}');
+  const b = await joinAs(lobby, match, 'Bo', 'b');
+  const rules = (w) => readMatch(w.last(S.MATCH)).rules;
+  assert.deepEqual(rules(ws), { roundsToWin: 2, bots: 'none', botDifficulty: 25, maxPlayers: 32, maps: [9] }, 'S.MATCH carries the rules');
+  const before = ws.got.filter((m) => m[0] === S.MATCH).length;
+  cmd(ws, { cmd: 'rules', roundsToWin: 3, bots: 8, botDifficulty: 60, maxPlayers: 16, public: false });
+  await until(() => ws.got.filter((m) => m[0] === S.MATCH).length > before);
+  assert.equal(g.roundsToWin, 3); assert.equal(g.maxPlayers, 16); assert.equal(g.botTarget, 8); assert.equal(g.botDifficulty, 0.6);
+  assert.ok(!match.public && /^[A-Z0-9]{4}$/.test(match.code), 'private, with a code');
+  assert.deepEqual(rules(b), { roundsToWin: 3, bots: 8, botDifficulty: 60, maxPlayers: 16, maps: [9] }, 'everyone in it is told');
+  assert.equal(g.phase, 2); assert.equal([...g.players.values()].filter((p) => p.bot).length, 0, 'still no bots in the lobby');
+  const n = b.got.filter((m) => m[0] === S.MATCH).length;
+  cmd(ws, { cmd: 'rules', maps: [11, 9] });   // a new first map: at once, still waiting
+  await until(() => b.got.filter((m) => m[0] === S.MATCH).length > n);
+  assert.equal(g.map.level, 11); assert.deepEqual(g.levels, [11, 9]); assert.ok(g.mapRotation); assert.equal(g.phase, 2);
+  cmd(b, { cmd: 'rules', roundsToWin: 1 });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(g.roundsToWin, 3, 'only the commander');
+  const bad = await match.game.matchHooks.setRules({ maxPlayers: 1 });
+  assert.ok(!bad.ok, 'checked like a new match’s');
+  ws.recv(mapReady(g.mapFile.hash)); b.recv(mapReady(g.mapFile.hash));
+  cmd(ws, { cmd: 'start' });
+  const late = await match.game.matchHooks.setRules({ roundsToWin: 1 });
+  assert.ok(!late.ok && g.roundsToWin === 3, 'locked once the countdown runs');
+});
+
 test('series: a Game with no lobby starts a new series; the snapshot carries it', () => {
   const g = new Game({ seed: 7, bots: 0, roundsToWin: 1, log: quiet });
   g.tickets[1] = 0; g.checkRoundEnd();
@@ -281,7 +309,7 @@ async function joinAs(lobby, match, name, ip, flags = 0) {
   ws.recv(mapReady(match.game.mapFile.hash));
   return ws;
 }
-const cmd = (ws, c) => ws.recv(new Writer().u8(C.CMD).str(JSON.stringify(c)).bytes());
+const cmd = (ws, c) => ws.recv(writeLongStr(new Writer().u8(C.CMD), JSON.stringify(c)).bytes());
 const pl = (g, name) => [...g.players.values()].find((p) => p.name === name);
 const rosterOf = (ws) => { const r = ws.last(S.ROSTER), n = r.u8(), out = []; for (let i = 0; i < n; i++) out.push(readRosterEntry(r)); return out; };
 

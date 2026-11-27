@@ -17,9 +17,23 @@ import { MapFiles } from './maps.js';
 import { savedMapsIn, readSavedMapOffThread, savedMapStamp } from './library.js';
 import { Game, sanitizeName } from './game.js';
 import { parseRules, gameOptions, rulesBots } from './rules.js';
-import { C, S, Writer, Reader, readHello, JOIN, MATCH_FLAG } from '../shared/protocol.js';
+import { C, S, Writer, Reader, readHello, JOIN, MATCH_FLAG, writeMatchRules } from '../shared/protocol.js';
 import { PROTOCOL_VERSION, TEAM_NAMES } from '../shared/constants.js';
-import { levelDefinition, parseLevelKey, isSavedMap, AUTHORED_LEVELS } from '../shared/levels.js';
+import { levelDefinition, parseLevelKey, isSavedMap, AUTHORED_LEVELS, levelLabel } from '../shared/levels.js';
+
+const RULE_KEYS = ['public', 'maps', 'roundsToWin', 'bots', 'botDifficulty', 'maxPlayers'];   // what the commander may change in the match lobby
+// the match lobby's chat line for a change of rules ("[CMD] set ...")
+function ruleWords(raw, r, g) {
+  const name = (k) => { try { return levelLabel(k); } catch { return String(k); } };
+  const out = [];
+  if ('public' in raw) out.push(r.public ? 'public' : 'private');
+  if ('maps' in raw) out.push(r.maps === 'random' ? `random maps, first ${g.map.name}` : `maps ${r.levels.map(name).join(', ')}`);
+  if ('roundsToWin' in raw) out.push(`${r.roundsToWin} round${r.roundsToWin > 1 ? 's' : ''} to win`);
+  if ('bots' in raw) out.push(r.bots === 'fill' ? 'bots in every open place' : r.bots === 'none' ? 'no bots' : `${r.bots} bots`);
+  if ('botDifficulty' in raw) out.push(`bot skill ${r.botDifficulty}%`);
+  if ('maxPlayers' in raw) out.push(`${r.maxPlayers} players`);
+  return `set the match: ${out.join(' · ')}`;
+}
 
 const FAULTS = { limit: 5, window: 10000 };   // a (non-house) match whose update throws this often in this many ms is ended
 export const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';   // no 0/O, 1/I/L: read out and typed without mistakes
@@ -73,6 +87,7 @@ export class Lobby {
         setPublic: (on) => { match.public = on; if (!on && !match.code) match.code = this.newCode(); if (on) match.code = null; this.announce(match); return match.code; },
         newCode: () => { if (match.public) return null; match.code = this.newCode(); this.announce(match); return match.code; },
         end: (reason) => this.end(match, reason),
+        setRules: (c) => this.setRules(match, c),
       };
     }
     return match;
@@ -121,6 +136,56 @@ export class Lobby {
     } catch (e) {
       return { ok: false, error: `Match not made: ${e.message}` };
     } finally { this.building--; }
+  }
+
+  // the match lobby (phase 2, no countdown yet): its commander changes the match's rules (C.CMD rules, server/commands.js).
+  // c: any of public, maps, roundsToWin, bots, botDifficulty, maxPlayers; the rest stay as they are. Checked as a new
+  // match's are (parseRules, the server's bot cap); a new first map is built in a worker before it's played, as at
+  // create. -> Promise of { ok, msg, say } | { ok: false, error }
+  async setRules(match, c) {
+    const g = match.game, waiting = () => g.phase === 2 && !(g.phaseTimer > 0);
+    if (!waiting()) return { ok: false, error: 'The match has started: its settings stay as they are' };
+    if (match.ruling) return { ok: false, error: 'Still changing the last setting' };
+    const cur = match.rules, raw = {};
+    for (const k of RULE_KEYS) if (c[k] !== undefined) raw[k] = c[k];
+    if (!Object.keys(raw).length) return { ok: false, error: 'Nothing to change' };
+    const merged = { public: match.public, maps: cur.maps, roundsToWin: cur.roundsToWin, bots: cur.bots, botDifficulty: Math.round(g.botDifficulty * 100), maxPlayers: cur.maxPlayers, ...raw };
+    if (cur.hour !== undefined) merged.hour = cur.hour;
+    if (cur.weather !== undefined) merged.weather = cur.weather;
+    match.ruling = true;
+    try {
+      const loaded = await this.loadSavedFor(merged);   // (saved maps chosen: read and checked off the loop first)
+      if (!loaded.ok) return loaded;
+      const parsed = parseRules(merged, this.levelView());
+      if (!parsed.ok) return parsed;
+      const r = parsed.rules, newMaps = JSON.stringify(r.maps) !== JSON.stringify(cur.maps);
+      if (!newMaps) r.levels = cur.levels;   // (random again: the same draw)
+      if (r.maxPlayers < g.humans()) return { ok: false, error: `${g.humans()} players are in already` };
+      if (this.botsWanted() - g.botTarget + rulesBots(r) > this.caps.bots) return { ok: false, error: 'Too many bots on the server: try fewer, or none' };
+      const first = r.levels[0];
+      if (newMaps && first !== g.map.level && !isSavedMap(parseLevelKey(first))) {   // the new first map built off the loop
+        let level = null;
+        try { level = levelDefinition(first); } catch { /* loadMap says what's wrong with it */ }
+        if (level) await this.maps.prepare(level);
+        if (!waiting() || !this.matches.has(match.id)) return { ok: false, error: 'The match has started: its settings stay as they are' };
+      }
+      // apply
+      if (r.public !== match.public) { match.public = r.public; match.code = r.public ? null : (match.code || this.newCode()); }
+      g.roundsToWin = r.roundsToWin;
+      g.maxPlayers = r.maxPlayers;
+      g.botsBase = rulesBots(r); g.botFill = false; g.botsFixed = typeof r.bots === 'number';
+      g.botTarget = g.levelBots();
+      if (r.botDifficulty / 100 !== g.botDifficulty) g.setBotDifficulty(r.botDifficulty / 100);
+      if (newMaps) {
+        g.levels = r.levels; g.mapRotation = r.levels.length > 1;
+        if (first !== g.map.level) g.endRound(first);   // (the match lobby: the new map at once, still waiting)
+        else g.levelIndex = 0;
+      }
+      match.rules = r;
+      this.announce(match);
+      this.log(`[lobby] match #${match.id} settings: ${match.public ? 'public' : 'private'}, ${r.levels.length} map${r.levels.length > 1 ? 's' : ''}, ${r.roundsToWin} to win, bots ${r.bots} at ${r.botDifficulty}%, ${r.maxPlayers} players`);
+      return { ok: true, msg: 'match settings changed', say: ruleWords(raw, r, g) };
+    } finally { match.ruling = false; }
   }
 
   // the saved maps a new match's rules name, read and checked in a worker (library.js) unless read already and the file
@@ -277,8 +342,10 @@ export class Lobby {
     if (creator && p && match.game.canCommand(p)) match.game.setCommander(p);   // whoever made the match commands it
   }
   matchMessage(match, creator = false) {
-    const flags = (match.public ? MATCH_FLAG.PUBLIC : 0) | (match.house ? MATCH_FLAG.HOUSE : 0) | (creator ? MATCH_FLAG.CREATOR : 0);
-    return new Writer(64).u8(S.MATCH).u16(match.id).u8(flags).str(match.code ?? '').str(match.name).bytes();
+    const flags = (match.public ? MATCH_FLAG.PUBLIC : 0) | (match.house ? MATCH_FLAG.HOUSE : 0) | (creator ? MATCH_FLAG.CREATOR : 0) | (match.rules ? MATCH_FLAG.RULES : 0);
+    const w = new Writer(64).u8(S.MATCH).u16(match.id).u8(flags).str(match.code ?? '').str(match.name);
+    if (match.rules) writeMatchRules(w, { ...match.rules, public: match.public, botDifficulty: Math.round(match.game.botDifficulty * 100) });
+    return w.bytes();
   }
   // everyone in a match told again what it is (made public or private, a new code)
   announce(match) {

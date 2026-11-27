@@ -1,6 +1,6 @@
 // Compact binary protocol. Every message starts with a u8 type.
 export const C = { HELLO: 1, INPUT: 2, PING: 3, SPAWN: 4, CHAT: 6, TEAM: 7, BOTSKILL: 8, SQUAD: 9, CALLOUT: 10, ACK: 11, MAP: 12, CMD: 13, OFFER: 14, VOTE: 15 };   // VOTE: u8 the map voted for (the snapshot's vote, in order)
-// The match commander (server/commands.js): C.CMD str JSON command ({ cmd, ... }, as the admin route takes them; the
+// The match commander (server/commands.js): C.CMD long str (writeLongStr) JSON command ({ cmd, ... }, as the admin route takes them; the
 // answer comes back as a chat line to them alone). S.OFFER u8 seconds to answer (0: the offer is gone), str why;
 // C.OFFER u8 1 accept / 0 decline. The roster's flags byte: bit 0 a bot, bit 1 the match commander. C.HELLO's flags:
 // bit 0 a viewer.
@@ -12,7 +12,25 @@ export const S = { WELCOME: 1, SNAPSHOT: 2, EVENTS: 3, PONG: 4, ROSTER: 5, KICK:
 // it says. The server answers S.MATCH before the map handshake: u16 id, u8 flags (MATCH_FLAG), str code (only to
 // those in a private match), str name.
 export const JOIN = { HOUSE: 0, ID: 1, CODE: 2, CREATE: 3 };
-export const MATCH_FLAG = { PUBLIC: 1, HOUSE: 2, CREATOR: 4 };
+// A player-made match's S.MATCH goes on (MATCH_FLAG.RULES) with its rules (server/rules.js), which its commander can
+// change in the match lobby (C.CMD rules): u8 rounds to win, u8 bots (0 fill, 1 none, 2 a number), u8 that number,
+// u8 bot difficulty 0-100, u8 players, u8 maps (0 random, 1 a list), u8 how many listed, str each level key.
+export const MATCH_FLAG = { PUBLIC: 1, HOUSE: 2, CREATOR: 4, RULES: 8 };
+export function writeMatchRules(w, r) {
+  const bots = r.bots === 'fill' ? 0 : r.bots === 'none' ? 1 : 2, list = Array.isArray(r.maps) ? r.maps : [];
+  w.u8(r.roundsToWin).u8(bots).u8(bots === 2 ? r.bots : 0).u8(r.botDifficulty).u8(r.maxPlayers).u8(Array.isArray(r.maps) ? 1 : 0).u8(list.length);
+  for (const k of list) w.str(String(k));
+  return w;
+}
+function readMatchRules(r) {
+  const roundsToWin = r.u8(), b = r.u8(), n = r.u8(), botDifficulty = r.u8(), maxPlayers = r.u8(), listed = r.u8() === 1, count = r.u8();
+  const keys = []; for (let i = 0; i < count; i++) { const k = r.str(); keys.push(/^\d+$/.test(k) ? Number(k) : k); }
+  return { roundsToWin, bots: b === 0 ? 'fill' : b === 1 ? 'none' : n, botDifficulty, maxPlayers, maps: listed ? keys : 'random' };
+}
+// a string longer than str's 255 bytes (C.CMD: a match's rules can list a dozen maps): u16 length, then UTF-8
+const enc = new TextEncoder(), dec = new TextDecoder();
+export function writeLongStr(w, s) { const b = enc.encode(String(s ?? '')).subarray(0, 65535); w.u16(b.length); w.raw(b); return w; }
+export function readLongStr(r) { const n = r.u16(); r.need(n); const s = dec.decode(r.u.subarray(r.o, r.o + n)); r.o += n; return s; }
 export function writeJoin(w, join = null) {
   const kind = join?.kind ?? JOIN.HOUSE;
   w.u8(kind);
@@ -35,7 +53,11 @@ export function readHello(r) {
   const version = r.u16(), token = r.str(), name = r.str(), flags = r.left ? r.u8() : 0;
   return { version, token, name, flags, join: readJoin(r) };
 }
-export const readMatch = (r) => { const id = r.u16(), flags = r.u8(); return { id, public: !!(flags & MATCH_FLAG.PUBLIC), house: !!(flags & MATCH_FLAG.HOUSE), creator: !!(flags & MATCH_FLAG.CREATOR), code: r.str(), name: r.str() }; };
+export const readMatch = (r) => {
+  const id = r.u16(), flags = r.u8(), m = { id, public: !!(flags & MATCH_FLAG.PUBLIC), house: !!(flags & MATCH_FLAG.HOUSE), creator: !!(flags & MATCH_FLAG.CREATOR), code: r.str(), name: r.str(), rules: null };
+  if (flags & MATCH_FLAG.RULES) m.rules = readMatchRules(r);
+  return m;
+};
 // The map handshake. After HELLO, and at every new round, the server names the map it built (S.MAP: str hash, u32
 // bytes; the file is GET /maps/<hash>.glmap) and sends no world until the client confirms that it has it (C.MAP: str
 // hash). Then WELCOME, with the world as it is by then, and the stream.

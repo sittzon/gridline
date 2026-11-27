@@ -679,8 +679,6 @@ export class Hud {
       ctx.closePath(); ctx.fill('evenodd');
       ctx.strokeStyle = 'rgba(255,255,255,.25)'; ctx.lineWidth = 1; ctx.beginPath(); corners.forEach((c, i) => (i ? ctx.lineTo(c.x, c.y) : ctx.moveTo(c.x, c.y))); ctx.closePath(); ctx.stroke();
     }
-    { const b = PLAY_BOUND, c = [[-b, -b], [b, -b], [b, b], [-b, b]].map(([x, z]) => P(x, 4, z));
-      if (c.every(Boolean)) combatLine(ctx, c.map((q) => [q.x, q.y]), 2, 9); }
     // 100 m grid with references along the edges: the deploy view is a map sheet
     if (corners.every(Boolean)) {
       ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
@@ -730,21 +728,13 @@ export class Hud {
     });
     return { ctx, P, pxPerM };
   }
-  // the lobby (public/js/lobby.js): the watched match's sheet with everyone on it, both sides, and its vehicles
-  drawLobby(cv, g, renderer) {
-    const { ctx, P } = this.drawSheet(cv, this.lobbyCtx ||= cv.getContext('2d'), g, renderer, null);
-    for (const v of g.vehiclesList) {
-      if (!v.alive) continue;
-      const c = P(v.x, v.y, v.z); if (!c) continue;
-      ctx.fillStyle = TEAM_CSS[v.team]; ctx.strokeStyle = 'rgba(0,0,0,.7)'; ctx.lineWidth = 1.5;
-      ctx.fillRect(c.x - 4.5, c.y - 4.5, 9, 9); ctx.strokeRect(c.x - 4.5, c.y - 4.5, 9, 9);
-    }
-    for (const p of g.others) {
-      if (!p.alive || p.veh >= 0) continue;
-      const c = P(p.x, p.y, p.z); if (!c) continue;
-      ctx.fillStyle = TEAM_CSS[p.team]; ctx.strokeStyle = 'rgba(0,0,0,.7)'; ctx.lineWidth = 1.5;
-      ctx.beginPath(); ctx.arc(c.x, c.y, 3, 0, 7); ctx.fill(); ctx.stroke();
-    }
+  // the lobby (public/js/lobby.js): only the live battle shows, no sheet over it (flags, HQs and the grid wait for the
+  // deploy screen); the canvas is kept sized and clear, since the lobby's swap (captureLobbyView) composites it
+  drawLobby(cv) {
+    const dpr = Math.min(2, devicePixelRatio || 1), cs = cssSize(cv), w = Math.round(cs.w * dpr), h = Math.round(cs.h * dpr);
+    if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+    else if (!cv.dataset.clear) (this.lobbyCtx ||= cv.getContext('2d')).clearRect(0, 0, w, h);
+    cv.dataset.clear = '1';
   }
   // markers projected over the live overhead view of the battlefield (main.js frames it with overheadCam)
   drawDeploy(g, renderer) {

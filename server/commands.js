@@ -7,7 +7,8 @@
 //                         the kicked player can't come back to the match), map (the match's own maps, or any level
 //                         this server plays that is already loaded: never a file read), reset (map and reset at most
 //                         one every 30 s), public / private / code (a new code), handover, end, start (the match
-//                         lobby's countdown). Every command they
+//                         lobby's countdown), rules (the match lobby only: the match's settings, Lobby.setRules;
+//                         answers with a Promise, a new first map being built off the loop). Every command they
 //                         give is announced in the match's chat.
 //
 // c: { cmd, ... } as the admin route sends it. ctx: { admin, by (the commander's Player), log, mapsDir, readSavedMap }.
@@ -17,10 +18,10 @@ import { presetWord } from '../shared/biomes.js';
 import { botSkillName, TEAM_NAMES } from '../shared/constants.js';
 import { parseLevelKey, isSavedMap } from '../shared/levels.js';
 
-export const COMMANDER_COMMANDS = ['time', 'weather', 'bots', 'mute', 'team', 'teams', 'kick', 'map', 'reset', 'public', 'private', 'code', 'handover', 'end', 'start'];
+export const COMMANDER_COMMANDS = ['time', 'weather', 'bots', 'mute', 'team', 'teams', 'kick', 'map', 'reset', 'public', 'private', 'code', 'handover', 'end', 'start', 'rules'];
 const HEAVY_EVERY = 30000;          // map / reset: the commander's at most one in this many ms (each rebuilds the world)
 const KICKS = { n: 3, window: 60000 };
-const MATCH_COMMANDS = new Set(['public', 'private', 'code', 'handover', 'end']);
+const MATCH_COMMANDS = new Set(['public', 'private', 'code', 'handover', 'end', 'rules']);
 
 export function runCommand(game, c, ctx = {}) {
   const { admin = false, by = null, log = () => {} } = ctx;
@@ -131,6 +132,10 @@ export function runCommand(game, c, ctx = {}) {
       if (p === by) return { ok: false, error: 'You are the match commander' };
       game.offerCommand([p.id], { voluntary: true });
       return { ok: true, msg: `offered command to ${p.name}` };
+    }
+    if (cmd === 'rules') {   // (the match commander's alone: the admin's route answers at once)
+      if (admin) return { ok: false, error: 'rules: the match commander’s, in the match lobby' };
+      return m.setRules(c);
     }
     if (cmd === 'end') { m.end(admin ? 'The match was ended by the server admin' : `${by.name} ended the match`); return { ok: true, msg: 'match ended' }; }
   }

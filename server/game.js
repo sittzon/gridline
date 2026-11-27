@@ -12,7 +12,7 @@ import {
   VT, VW, VDEF, createVehicle, stepVehicle, gondolaCycle, gondolaPlace, stepSeat, newVehEvent, seatWorld, seatMuzzle, seatAim, shotSpread,
   rayVehicle, distToVehicle, toWorld, writeVehFull, heliPush, boatSolid, parkedPush, isParked, wirePose,
 } from '../shared/vehicles.js';
-import { C, S, E, HIT, Writer, Reader, readInput, readHello, writeSelf, writeEnv } from '../shared/protocol.js';
+import { C, S, E, HIT, Writer, Reader, readInput, readHello, writeSelf, writeEnv, readLongStr } from '../shared/protocol.js';
 import { clamp, dirFromAngles, wrapAngle, mulberry32 } from '../fieldkit/core/math.js';
 import { EventQueue, SnapshotSession, createNetStats } from '../fieldkit/server/session.js';
 import { BotBrain } from './bots.js';
@@ -564,12 +564,16 @@ export class Game {
       case C.CALLOUT: this.markSquad(p, r.u8(), r.u8(), r.pos(), r.pos()); break;
       case C.BOTSKILL: r.u8(); break;   // (an old client's difficulty slider: bot difficulty is the commander's now)
       case C.CMD: {   // the match commander's command (server/commands.js); the answer goes to them alone, the deed to everyone
-        const text = r.str();
-        if (text.length > 512) throw new Error('command too long');
+        const text = readLongStr(r);
+        if (text.length > 1024) throw new Error('command too long');
         let c; try { c = JSON.parse(text); } catch { c = null; }
         const res = c && typeof c === 'object' ? runCommand(this, c, { by: p, log: this.log }) : { ok: false, error: 'unreadable command' };
-        if (p.conn) this.evTo(p).u8(E.CHAT).u8(255).str(res.ok ? `✓ ${res.msg}` : `✗ ${res.error}`);
-        if (res.ok && res.say) this.chat(-1, `${p.name} [CMD] ${res.say}`);
+        const answer = (res) => {
+          if (p.conn?.open) this.evTo(p).u8(E.CHAT).u8(255).str(res.ok ? `✓ ${res.msg}` : `✗ ${res.error}`);
+          if (res.ok && res.say) this.chat(-1, `${p.name} [CMD] ${res.say}`);
+        };
+        if (typeof res.then === 'function') res.then(answer, (e) => answer({ ok: false, error: e.message }));   // (the match lobby's rules: a map built off the loop first)
+        else answer(res);
         break;
       }
       case C.OFFER: this.answerOffer(p, r.u8() === 1); break;

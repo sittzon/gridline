@@ -1,0 +1,113 @@
+// The match lobby's settings (server/game.js phase 2; docs/multi-match-plan.md): a player-made match is made with the
+// server's default rules (the title's Create match), and while it waits on the deploy screen its commander sets them
+// here - visibility, maps, rounds to win, bots, bot skill, players. Each change goes to the server at once as C.CMD
+// rules (server/lobby.js setRules checks and applies it, a new first map built off the loop), and the server sends the
+// match's rules back to everyone in S.MATCH (net.match.rules): what the form shows is always the server's. Everyone
+// else in the lobby sees the same form, read only; once the countdown starts it locks.
+import { levelLabel } from '/shared/levels.js';
+import { biome } from '/shared/biomes.js';
+
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const label = (key) => { try { return levelLabel(key); } catch { return String(key).toUpperCase(); } };
+const MAPS_WAIT = 700;   // ms after the last map ticked before the list goes to the server (each change can load a map)
+
+export class MatchRules {
+  // net: the connection (net.match, net.sendCmd); say(text): a line to this player alone (the chat)
+  constructor({ net, say }) {
+    this.net = net; this.say = say;
+    this.el = $('#matchRules');
+    this.levels = null; this.seedMax = 0;
+    this.key = ''; this.locked = null;
+    this.picked = new Set();   // the maps ticked (String(key)), sent MAPS_WAIT after the last change
+    this.extra = [];           // seeds added by hand, beside the server's list
+    this.listWanted = false;   // Chosen picked, nothing ticked yet: the server still plays random maps
+    this.mapsTimer = 0;
+    const send = (c) => this.net.sendCmd({ cmd: 'rules', ...c });
+    $('#mrPublic').addEventListener('change', (e) => send({ public: e.target.value === '1' }));
+    $('#mrRounds').addEventListener('change', (e) => send({ roundsToWin: Number(e.target.value) }));
+    $('#mrBots').addEventListener('change', (e) => { const v = e.target.value; send({ bots: v === 'fill' || v === 'none' ? v : Number(v) }); });
+    $('#mrSkill').addEventListener('change', (e) => send({ botDifficulty: Number(e.target.value) }));
+    $('#mrPlayers').addEventListener('change', (e) => send({ maxPlayers: Number(e.target.value) }));
+    $('#mrMaps').addEventListener('change', (e) => {
+      if (e.target.value === 'random') { this.listWanted = false; clearTimeout(this.mapsTimer); this.mapsTimer = 0; send({ maps: 'random' }); }
+      else { this.listWanted = true; this.picked.clear(); }
+      this.renderMaps();
+    });
+    $('#mrAddSeed').addEventListener('click', () => this.addSeed());
+    $('#mrSeed').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); this.addSeed(); } });
+    this.sendMaps = () => {
+      this.mapsTimer = 0;
+      const order = [...(this.levels || []).map((l) => l.key), ...this.extra];   // the listed order, then seeds as added
+      const maps = [...new Set(order.filter((k) => this.picked.has(String(k))))];
+      if (maps.length) send({ maps });
+    };
+  }
+
+  // every frame the deploy screen is up. on: the match lobby of a match with rules; mine: this player commands it;
+  // counting: the countdown to the battle has started (nothing changes now)
+  update(on, mine, counting) {
+    const rules = on ? this.net.match?.rules : null;
+    if (this.el.hidden === !!rules) this.el.hidden = !rules;
+    if (!rules) { this.key = ''; return; }
+    if (!this.levels) this.loadLevels();
+    const locked = !mine || counting;
+    if (locked !== this.locked) {
+      this.locked = locked;
+      for (const c of this.el.querySelectorAll('select, input, button')) c.disabled = locked;
+      this.el.querySelector('.sect .by').textContent = counting ? 'SET' : mine ? 'YOURS TO SET' : 'THE COMMANDER’S';
+    }
+    const key = JSON.stringify([rules, this.net.match.public]);
+    if (key === this.key) return;
+    this.key = key;
+    $('#mrPublic').value = this.net.match.public ? '1' : '0';
+    $('#mrRounds').value = String(rules.roundsToWin);
+    $('#mrBots').value = this.option($('#mrBots'), String(rules.bots), typeof rules.bots === 'number' ? `${rules.bots}` : null);
+    $('#mrSkill').value = String(rules.botDifficulty);
+    $('#mrPlayers').value = this.option($('#mrPlayers'), String(rules.maxPlayers), String(rules.maxPlayers));
+    const list = Array.isArray(rules.maps);
+    if (list) this.listWanted = false;
+    if (!this.mapsTimer) {   // (ticking still to be sent: the form keeps what was ticked)
+      this.picked = new Set(list ? rules.maps.map(String) : []);
+      if (list) for (const k of rules.maps) if (typeof k === 'number' && !this.extra.includes(k) && !(this.levels || []).some((l) => String(l.key) === String(k))) this.extra.push(k);
+    }
+    $('#mrMaps').value = list || this.listWanted ? 'list' : 'random';
+    this.renderMaps();
+  }
+  // a value a select doesn't list (a number of bots or players made elsewhere) gets an option of its own
+  option(sel, value, text) {
+    if (text !== null && ![...sel.options].some((o) => o.value === value)) sel.add(new Option(text, value));
+    return value;
+  }
+
+  // the maps a match can be played on: the server's list (GET /api/matches levels; seeds by hand up to its ceiling)
+  async loadLevels() {
+    this.levels = [];
+    try {
+      const j = await (await fetch('/api/matches', { cache: 'no-store' })).json();
+      this.levels = j.levels || []; this.seedMax = j.seedMax || 0;
+    } catch { /* the seeds by hand still work */ }
+    this.renderMaps();
+  }
+  renderMaps() {
+    const box = $('#mrMapList'), on = $('#mrMaps').value === 'list';
+    box.hidden = !on;
+    if (!on) return;
+    const listed = (this.levels || []).map((l) => ({ key: l.key, name: label(l.key), land: l.biome ? biome(l.biome).name : 'saved map' }));
+    const seeds = this.extra.filter((k) => !listed.some((l) => String(l.key) === String(k))).map((k) => ({ key: k, name: label(k), land: 'seed' }));
+    box.querySelector('.maps').innerHTML = [...listed, ...seeds].map((l) => `<label class="row"><input type="checkbox" data-key="${esc(String(l.key))}"${this.picked.has(String(l.key)) ? ' checked' : ''}${this.locked ? ' disabled' : ''}> ${esc(l.name)} <small>${esc(l.land.toLowerCase())}</small></label>`).join('');
+    for (const c of box.querySelectorAll('input[type=checkbox]')) c.onchange = () => {
+      if (c.checked) this.picked.add(c.dataset.key); else this.picked.delete(c.dataset.key);
+      clearTimeout(this.mapsTimer); this.mapsTimer = setTimeout(this.sendMaps, MAPS_WAIT);
+    };
+    $('#mrSeed').max = this.seedMax || 100000;
+  }
+  addSeed() {
+    const n = Number($('#mrSeed').value);
+    if (!Number.isInteger(n) || n < 1 || (this.seedMax && n > this.seedMax)) return this.say(`Seeds go from 1 to ${this.seedMax || 'any'}`);
+    if (!this.extra.includes(n)) this.extra.push(n);
+    this.picked.add(String(n)); $('#mrSeed').value = '';
+    this.renderMaps();
+    clearTimeout(this.mapsTimer); this.mapsTimer = setTimeout(this.sendMaps, MAPS_WAIT);
+  }
+}

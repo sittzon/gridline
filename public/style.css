@@ -320,13 +320,15 @@ body.chatting #gl { filter: brightness(.88); }
 .codeRow { display: flex; align-items: center; gap: 8px; margin: 4px 0 8px; }
 .codeRow label { color: var(--dim); font-size: 12px; flex: 1; }
 .codeRow input { width: 6.5em; font: 700 15px var(--mono); letter-spacing: .3em; text-transform: uppercase; color: var(--fg); background: var(--panel-2); border: 1px solid var(--line); padding: 5px 8px; }
-#createBox summary { cursor: pointer; color: var(--dim); font-size: 13px; letter-spacing: .08em; padding: 4px 0; }
-#createBox .form { display: flex; flex-direction: column; gap: 8px; margin: 8px 0 4px; }
-#createBox label { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 12px; color: var(--dim); }
-#createBox select, #cmSeed { color: var(--fg); background: var(--panel-2); border: 1px solid var(--line); padding: 4px; min-width: 0; }
-#cmMapList .maps { display: flex; flex-direction: column; gap: 2px; max-height: 20vh; overflow: auto; }
-#cmMapList label.row { justify-content: flex-start; color: var(--fg); }
-#cmMapList small { color: var(--faint); }
+#createMatch { margin: 2px 0 6px; }
+#matchRules .sect .by { float: right; color: var(--faint); letter-spacing: .1em; font-weight: 400; }
+#matchRules .form { display: flex; flex-direction: column; gap: 8px; margin: 4px 0 8px; }
+#matchRules label { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 12px; color: var(--dim); }
+#matchRules select, #mrSeed { color: var(--fg); background: var(--panel-2); border: 1px solid var(--line); padding: 4px; min-width: 0; }
+#matchRules select:disabled, #matchRules input:disabled { opacity: .6; }
+#mrMapList .maps { display: flex; flex-direction: column; gap: 2px; max-height: 20vh; overflow: auto; }
+#mrMapList label.row { justify-content: flex-start; color: var(--fg); }
+#mrMapList small { color: var(--faint); }
 .seedRow { display: flex; gap: 8px; margin-top: 6px; } .seedRow input { width: 7em; }
 #lobbyInfo.bad { color: var(--danger); }
 /* the match commander: the offer of command, and the pause menu's Match tab */
