@@ -13,6 +13,26 @@ const MODES = {
 
 export const WEATHER_MODES = Object.keys(MODES);
 
+// The sun moves slower round sunrise and sunset (06:00 and 18:00, where computeEnv puts it on the horizon): low, its
+// shadows are long and sweep visibly across a big map's mountains. The clock runs at `SUN_EASE.slow` of the mean rate
+// at the horizon, easing back over `SUN_EASE.width` hours either side, and the rest of the day runs a little faster
+// to make up for it, so a whole day still takes `dayMinutes`.
+export const SUN_EASE = { slow: 0.25, width: 1.75 };
+function rawRate(h) {
+  let b = 0;
+  for (const c of [6, 18]) {
+    const d = Math.abs(h - c);
+    if (d < SUN_EASE.width) b = Math.max(b, Math.cos((d / SUN_EASE.width) * Math.PI / 2) ** 2);
+  }
+  return 1 - (1 - SUN_EASE.slow) * b;
+}
+const RATE_K = (() => {   // mean of 1 / rawRate over the day: the hours per second at rawRate 1 that keep the day's length
+  let s = 0; const n = 2400;
+  for (let i = 0; i < n; i++) s += 1 / rawRate(((i + 0.5) / n) * 24);
+  return s / n;
+})();
+export const clockRate = (h) => RATE_K * rawRate(h % 24);   // the clock's speed at hour h, relative to the mean
+
 export class Environment {
   constructor({ dayMinutes = 24, startHour = 15.5, weather = 'dynamic', rng = Math.random } = {}) {
     this.rng = rng;
@@ -52,7 +72,7 @@ export class Environment {
   // Returns a lightning strike {x, z} or null
   update(dt) {
     const s = this.state, t = this.target, rng = this.rng;
-    if (this.dayMinutes > 0) s.time = (s.time + (dt * 24) / (this.dayMinutes * 60)) % 24;
+    if (this.dayMinutes > 0) s.time = (s.time + clockRate(s.time) * (dt * 24) / (this.dayMinutes * 60)) % 24;
     const R = this.timeRush;
     if (R) {   // eased progress p = (1 - cos(pi t / T)) / 2: zero speed at both ends
       R.t = Math.min(R.secs, R.t + dt);
