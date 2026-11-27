@@ -240,7 +240,8 @@ async function streamDetail() {
     G.staticDirty = true; G.staticFull = 'meshes';
   });
   try {
-    const [, characters] = await Promise.all([gear, loadCharacters(undefined, detailFiles.chars).then((c) => { boot('characters downloaded'); return c; })]);
+    const [, characters] = await Promise.all([gear, loadCharacters(undefined, detailFiles.chars, { small: smallMaps() })
+      .then((c) => { boot('characters downloaded'); return c; })]);
     await renderer.initCharacters(characters);
     boot('characters installed');
     charFrame.palette = new Float32Array(64 * characters.nb * 12);
@@ -250,6 +251,8 @@ async function streamDetail() {
   // service worker's cache)
   telemetry?.event('boot', { warm: !!navigator.serviceWorker?.controller, steps: Object.fromEntries(bootLog.map(([k, t]) => [k.replace(/ \(.*\)/, ''), t])), firstFrame: G.firstStages });
 }
+// the soldiers' maps at 1024 (phones and tablets) or 2048; ?smallmaps=1 / =0 picks either on any device (to compare)
+function smallMaps() { const q = new URLSearchParams(location.search).get('smallmaps'); return q === null ? deviceClass() !== 'desktop' : q !== '0'; }
 const charState = new Map(), charRigs = {}, soldierArgs = new WeakMap();
 const aimM = mat4.create();
 function drawSoldier(p, key) {

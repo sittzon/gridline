@@ -1923,6 +1923,23 @@ def bake_images(cls, ob, outdir):
         im.save_render(os.path.join(outdir, name), scene=sc)
     return alb, nrm
 
+SMALL_TEX = 1024   # the phones' and tablets' copy of each class's maps (loadCharacters' small)
+
+def write_small(cls, outdir):
+    """<cls>_albedo_1k.webp / _normal_1k.webp: the baked maps at half size, for phones and tablets. At their render
+    sizes (a phone draws ~680x310) a soldier is never more than ~300 px tall, so the 2048 maps were only ever read
+    through their smaller mips; at 1024 they take a quarter of the memory (~32 MB for the six with mips, against
+    ~128) and of the upload at load, and a third of the download. Scaled by cwebp (libwebp's tools, `brew install
+    webp`) with -exact: the albedo's alpha is data, not coverage, and 27% of it is 0 over colour that is still read -
+    an encoder without -exact (ffmpeg's, Blender's) drops that colour (20 dB against the original; 41 with it)."""
+    import subprocess
+    out = {}
+    for kind, q in (('albedo', 90), ('normal', 93)):
+        src = os.path.join(outdir, f'{cls}_{kind}.webp'); name = f'{cls}_{kind}_1k.webp'
+        subprocess.run(['cwebp', '-quiet', '-exact', '-resize', str(SMALL_TEX), str(SMALL_TEX), '-q', str(q), '-alpha_q', '100', src, '-o', os.path.join(outdir, name)], check=True)
+        out[kind + 'Small'] = name
+    return out
+
 # ---------------------------------------------------------------- 4c. LODs
 def uv_islands(me, layer='atlas'):
     """per polygon: UV island id (faces sharing an edge with identical UVs on both corners)"""
@@ -2394,7 +2411,7 @@ def export_class(cls, rig, lods, clips, outdir, blob, manifest):
         inv = (K @ C4 @ b.matrix_local).inverted()
         skel.append({'name': b.name, 'parent': bones.index(b.parent.name) if b.parent else -1,
                      'local': [x for col in Lm.transposed() for x in col], 'invBind': [x for col in inv.transposed() for x in col]})
-    entry = {'scale': scale, 'height': TARGET_H[cls], 'bones': skel, 'lods': [], 'albedo': f'{cls}_albedo.webp', 'normal': f'{cls}_normal.webp'}
+    entry = {'scale': scale, 'height': TARGET_H[cls], 'bones': skel, 'lods': [], 'albedo': f'{cls}_albedo.webp', 'normal': f'{cls}_normal.webp', **write_small(cls, outdir)}
     for i, lod in enumerate(lods):
         verts, index, nv = mesh_arrays(lod, bones, scale)
         while len(blob) % 4: blob.append(0)
@@ -2419,6 +2436,12 @@ def export_clips(clips, blob, manifest, bones):
     manifest['boneNames'] = bones
 
 def main():
+    if STAGES == ['small']:   # --stage small: only the half-size maps of the classes already in OUT (write_small), into its manifest
+        path = os.path.join(OUT, 'characters.json'); man = json.load(open(path))
+        for cls, entry in man['classes'].items():
+            if not ONLY or cls in ONLY: entry.update(write_small(cls, OUT))
+        with open(path, 'w') as f: json.dump(man, f, separators=(',', ':'))
+        print('WROTE small maps', list(man['classes'])); return
     blob, manifest = bytearray(), {'version': 2, 'format': 'normal map: rg = tangent normal xy, b = roughness; pos f32x3 | normal i8x4 (w=mat) | tangent i8x4 (w=sign) | uv u16x2 | joints u8x4 | weights u8x4; clips f32 loc3 quat4 (wxyz) per bone per frame', 'classes': {}}
     clips_done = False
     for cls in CLASSES:

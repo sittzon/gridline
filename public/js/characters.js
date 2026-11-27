@@ -9,8 +9,10 @@
 //   4. both arms reach the weapon by 2-bone IK (hands match the grip orientation), fingers take the grip clip
 import { mat4 } from '/fieldkit/core/math.js';
 
-// pre: responses already requested ({ json, bin }: fetch promises), so the download can start before the parsing
-export async function loadCharacters(base = '/models/', pre = null) {
+// pre: responses already requested ({ json, bin }: fetch promises), so the download can start before the parsing.
+// small: the half-size maps (albedoSmall / normalSmall, 1024: build_characters.py write_small), for phones and tablets,
+// where a soldier is never drawn big enough to read the 2048 ones; files from before them have none (the full ones)
+export async function loadCharacters(base = '/models/', pre = null, { small = false } = {}) {
   const get = (f, p) => (p || fetch(base + f)).then((r) => { if (!r.ok) throw new Error(f + ' ' + r.status); return r; });
   const [manifest, bin] = await Promise.all([get('characters.json', pre?.json).then((r) => r.json()), get('characters.bin', pre?.bin).then((r) => r.arrayBuffer())]);
   const nb = manifest.boneNames.length;
@@ -24,7 +26,7 @@ export async function loadCharacters(base = '/models/', pre = null) {
     : new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = base + src; });
   const classes = {};
   for (const [name, c] of Object.entries(manifest.classes)) {
-    const [albedo, normal] = await Promise.all([loadImg(c.albedo), loadImg(c.normal)]);
+    const [albedo, normal] = await Promise.all([loadImg((small && c.albedoSmall) || c.albedo), loadImg((small && c.normalSmall) || c.normal)]);
     classes[name] = {
       name, scale: c.scale, albedo, normal,
       bones: c.bones.map((b) => ({ name: b.name, parent: b.parent, local: new Float32Array(b.local), invBind: new Float32Array(b.invBind) })),
