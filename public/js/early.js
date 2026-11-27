@@ -13,4 +13,13 @@
     return fetch(`/maps/${m.hash}.glmap`).then((r) => (r.ok ? r.arrayBuffer() : null))
       .then((b) => (b && b.byteLength === m.size ? { hash: m.hash, bytes: new Uint8Array(b) } : null));
   }).catch(() => null);
+  // the poster: faded in once it has loaded and decoded, while the title's world gets ready behind it (posterOut in
+  // main.js fades it away when the first frame is drawn; one that comes first takes it down before it ever shows)
+  document.addEventListener('DOMContentLoaded', () => {
+    const p = document.getElementById('poster');
+    if (!p) return;
+    const show = () => { if (p.isConnected && !p.classList.contains('out')) p.decode().catch(() => {}).then(() => p.classList.contains('out') || p.classList.add('in')); };
+    if (p.complete && p.naturalWidth) show(); else p.addEventListener('load', show, { once: true });
+    p.addEventListener('error', () => p.remove(), { once: true });
+  });
 })();

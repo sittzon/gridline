@@ -25,6 +25,10 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--ink); 
 canvas#gl, canvas#overlay { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
 #glWrap { position: fixed; inset: 0; }   /* (moved as one by the lobby's push: the canvas's own transform is the render scale) */
 canvas#overlay { pointer-events: none; }
+/* the poster (early.js fades it in once loaded; main.js posterOut fades it away over the title's first frame drawn) */
+#poster { position: fixed; inset: 0; width: 100vw; height: 100vh; object-fit: cover; pointer-events: none; opacity: 0; transition: opacity .6s ease-out; }
+#poster.in { opacity: 1; }
+#poster.out { opacity: 0; transition: opacity 1.4s ease-in-out; }
 [hidden] { display: none !important; }
 button { font-family: inherit; cursor: pointer; }
 

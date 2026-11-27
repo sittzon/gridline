@@ -14,6 +14,7 @@
   <link rel="apple-touch-icon" href="/icons/icon-192.png">
   <link rel="stylesheet" href="/style.css">
   <script src="/js/early.js"></script>
+  <link rel="preload" href="/poster.webp" as="image" fetchpriority="high">
   <!-- the whole module graph at once (node tools/preload-list.js --write; test/startup.test.js checks it) -->
   <link rel="modulepreload" href="/fieldkit/client/snapshots.js">
   <link rel="modulepreload" href="/fieldkit/audio/core.js">
@@ -76,6 +77,7 @@
 </head>
 <body>
   <div id="glWrap"><canvas id="gl"></canvas></div>
+  <img id="poster" src="/poster.webp" alt="" decoding="async" fetchpriority="high">
   <canvas id="overlay"></canvas>
 
   <div id="hud" hidden>

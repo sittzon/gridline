@@ -264,10 +264,13 @@ function drawSoldier(p, key) {
   if (iv === 0 && seen && dist < cpu.c.anim.near) charFrame.fullRate++;
   const dtF = G.frameDt || 0.016;
   st.dtAcc = (st.dtAcc || 0) + dtF;
-  const state = (dead >= 0.5 ? 1 : 0) | (p.seated ? 2 : 0) | (p.wheel ? 4 : 0) | ((p.weapon || 0) << 3);   // (with the class: st.def)
+  // its detail level now, before it's animated: a mid or far mesh built skinned to the body bones alone (the fingers'
+  // grip baked in, the face on the head: build_characters.py) is animated on those 21 of 67 bones
+  const lod = soldierLod(p, dist), body = !!def.lods?.[lod]?.body;
+  const state = (dead >= 0.5 ? 1 : 0) | (p.seated ? 2 : 0) | (p.wheel ? 4 : 0) | ((p.weapon || 0) << 3) | (body ? 1 << 12 : 0);   // (with the class: st.def; body: a palette for a body mesh has no fingers or face)
   const due = soldierPoseDue(st, G.time, iv);
   const fresh = due || !st.pal || st.state !== state || st.def !== def;
-  if (!fresh) { carryPose(p, st, rig, def, dist); return; }
+  if (!fresh) { carryPose(p, st, rig, def, dist, lod); return; }
   st.state = state; st.def = def;
   const animDt = st.dtAcc; st.dtAcc = 0;
   const recoil = p.shotAt ? Math.max(0, 1 - (G.time - p.shotAt) / 0.14) ** 2 : 0;   // a kick on every shot, gone in a few frames
@@ -278,6 +281,7 @@ function drawSoldier(p, key) {
   A.root = p.root || null;
   A.deathVar = typeof p.id === 'number' ? (p.id + Math.floor((p.deadAt || 0) * 7)) % 3 : undefined; A.face = p.face;
   A.clip = p.clip || null; A.clipU = p.clipU || 0;   // dev (the model lab, BF.debugSoldiers): one clip at a point of it
+  A.body = body && !window.BF?.fullRigs;   // (BF.fullRigs, dev: every soldier on all 67 bones, to compare)
   animate(rig, A, st, animDt);
   if (p.wheel && dead < 0.5) armIK(rig, p.wheel.m, p.wheel.m, p.wheel.r, p.wheel.l, WHEEL_GRIP);   // driving: both hands on the wheel, rifle stowed
   else if (dead < 0.5 && !p.bare) {   // (bare, dev: the clip's own arms, no weapon)
@@ -312,10 +316,10 @@ function drawSoldier(p, key) {
   { const len = CHARS.nb * 12, pal = st.pal && st.pal.length === len ? st.pal : (st.pal = new Float32Array(len));   // kept for the frames in between
     writePalette(rig, pal, 0); charFrame.palette.set(pal, charFrame.rows * len);
     const at = (st.at ||= [0, 0, 0]); at[0] = p.x; at[1] = p.y; at[2] = p.z; }
-  pushSoldierRow(p, def, dist);
+  pushSoldierRow(p, def, lod);
 }
 // a frame between full updates: the last skinning palette and weapon frame, moved by how far the soldier has gone
-function carryPose(p, st, rig, def, dist) {
+function carryPose(p, st, rig, def, dist, lod) {
   const dx = p.x - st.at[0], dy = p.y - st.at[1], dz = p.z - st.at[2], len = st.pal.length, o = charFrame.rows * CHARS.nb * 12, out = charFrame.palette;
   out.set(st.pal, o);
   for (let k = o; k < o + len; k += 12) { out[k + 3] += dx; out[k + 7] += dy; out[k + 11] += dz; }
@@ -324,19 +328,23 @@ function carryPose(p, st, rig, def, dist) {
     const ww = writerFor(p.x, p.y + 1, p.z, 1.2);
     writeHeldWeapon(ww || dynShadow, m, heldArgs(p, -1, !ww || ww === dynShadow || dist > 30, dist > 9));   // (no reload pose between full updates, as before)
   }
-  pushSoldierRow(p, def, dist);
+  pushSoldierRow(p, def, lod);
 }
 const carryAim = new Float32Array(16), rowPool = [], classDefs = [], animArgs = {}, heldArg = {};
 // writeHeldWeapon's few inputs, in one object reused (it keeps none of it)
 function heldArgs(p, reloadP, far, mid) { const h = heldArg; h.weapon = p.weapon; h.stabT = p.stabT; h.reload = p.reload; h.reloadP = reloadP; h.far = far; h.mid = mid; return h; }
-function pushSoldierRow(p, def, d) {
-  // full detail only for the few soldiers right in front of the camera; the low preset never uses it
+// a soldier's mesh detail this frame: full only for the few right in front of the camera (the low preset never uses
+// it); worked out before it's animated (drawSoldier: a mid or far mesh may need only the body bones)
+function soldierLod(p, d) {
   const k = cpu.c.lodK, vq = viewQuality();
   let lod = d < 7 * k ? 0 : d < (vq === 'high' ? 34 : 24) * k ? 1 : 2;
   if (lod === 0 && (vq === 'low' || charFrame.full >= 2)) lod = 1;
-  if (lod === 0) charFrame.full++;
   if (window.BF?.forceLod != null) lod = window.BF.forceLod;
   if (p.lod != null) lod = p.lod;   // dev (BF.debugSoldiers): this soldier's level, whatever the distance
+  if (lod === 0) charFrame.full++;
+  return lod;
+}
+function pushSoldierRow(p, def, lod) {
   const e = rowPool[charFrame.list.length] || (rowPool[charFrame.list.length] = {});   // (the renderer reads the list this frame)
   e.cls = def.name; e.lod = lod; e.row = charFrame.rows; e.team = p.team || 0; e.x = p.x; e.y = p.y; e.z = p.z;
   charFrame.list.push(e);
@@ -3021,7 +3029,7 @@ function frameBody(now) {
     // between connections after a live view (Deploy pressed, or the viewer coming back after Leave match): hold the
     // last frame rather than flash the offline scenery
     if (G.holdView && performance.now() - G.holdView < 8000 && net.state !== 'idle') { input.endFrame(); return; }
-    renderMenu(dt); input.endFrame(); return;
+    renderMenu(dt); posterOut(performance.now()); input.endFrame(); return;
   }
   if (spectating && G.holdView && G.viewerBack && G.snapA) G.holdView = G.viewerBack = 0;   // the viewer's world is up again
   G.time += dt;
@@ -3476,6 +3484,7 @@ function frameBody(now) {
   pm('render');
   if (!G.firstFrame) {
     G.firstFrame = true; boot('first frame rendered');
+    posterOut();
     if (G.firstProf === 1) {
       pm('rest'); G.firstProf = 2; prof.on = false; renderer.prof = null;
       G.firstStages = Object.fromEntries([...prof.acc].filter(([, v]) => v >= 0.5).sort((a, b) => b[1] - a[1]).slice(0, 16).map(([k, v]) => [k, Math.round(v * 10) / 10]));
@@ -3580,6 +3589,22 @@ function weatherEffects(eye, dt) {
 }
 
 // cinematic flyover behind the main menu
+// the title's poster (#poster, faded in by early.js) gives way to the battle once a frame of it is drawn: the live view's
+// first frame, or the offline scenery's (renderMenu) when no live view comes within a few seconds. Faded out two frames
+// on, so the frame under it is on screen, not still being presented, then removed
+function posterOut(now = 0) {
+  const p = document.getElementById('poster');
+  if (!p || G.posterGone) return;
+  if (now && (G.posterSince ||= now) && now - G.posterSince < 4000) return;   // (the offline scenery: give the live view its chance)
+  G.posterGone = true;
+  if (!p.classList.contains('in')) { p.remove(); return; }
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    p.classList.add('out');
+    p.addEventListener('transitionend', () => p.remove(), { once: true });
+    setTimeout(() => p.remove(), 2500);
+  }));
+}
+
 function renderMenu(dt) {
   G.time += dt;
   G.env.time = ((G.menuHour ?? 15.5) + G.time * 0.0005) % 24;   // the server's hour (from /api/status), drifting slowly
