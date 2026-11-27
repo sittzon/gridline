@@ -276,7 +276,9 @@ LOD_PROPS = {'barrel', 'car_wreck', 'container', 'hedgehog', 'hay', 'well', 'wel
 # tolerance (~2.5 cm on the rifle: about two pixels at 9 m on a 1080p screen), pieces under ~2 cm left out.
 WEAPON_LOD = {'ratio': (0.1, 0.05), 'tol': (0.03, 0.08), 'drop': (0.025, 0.05)}
 WEAPON_LODS = {'rifle', 'rifle_poly', 'mag', 'launcher', 'launcher_gear'}
+LOD_OVERRIDE = {'hub': {'drop': (0.12, 0.12)}}   # (the jeep rim's middle and far levels without their wheel nuts: a few pixels at most past 20 m)
 def lod_param(name, what, k):
+    if what in LOD_OVERRIDE.get(name, {}): return LOD_OVERRIDE[name][what][k]
     return WEAPON_LOD[what][k] if name in WEAPON_LODS else {'ratio': LOD_RATIO, 'tol': LOD_TOL, 'drop': LOD_DROP}[what][k]
 
 # The primitive soldier's meshes (writeSoldierMesh in models.js): every soldier is drawn with them until the skinned
@@ -1117,6 +1119,9 @@ def build_wheels():
     rim = [(0.52, 0.40), (0.47, 0.43), (0.42, 0.37), (0.24, 0.34), (0.17, 0.43), (0.0, 0.45)]
     for sz in (-1, 1):
         part('hub', wheel_lathe([(r, sz * z) for r, z in rim], 16, lambda c, sz=sz: Vector((0, 0, sz)), sharp=35, name='hub'))   # (out of the wheel)
+        for i in range(6):   # the wheel nuts: hexagons standing ~5 mm proud of the dish (~20 triangles each)
+            a = (i + 0.5) / 6 * math.tau
+            part('hub', cyl((math.cos(a) * 0.30, math.sin(a) * 0.30, sz * 0.33), (math.cos(a) * 0.30, math.sin(a) * 0.30, sz * 0.40), 0.035, None, 6, 40))
     AO['hub'] = (0.15, 0.6)
 
 def build_jeep():
