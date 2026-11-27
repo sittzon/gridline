@@ -2,6 +2,7 @@ node_modules
 screenshots
 .DS_Store
 .admin-token
+.commander.json
 tools/sound/out
 tools/model-lab/out
 telemetry

@@ -5,7 +5,7 @@
 // few times a second, rewriting only the terminal lines that changed.
 //
 //   node tools/commander.js [--host localhost:8080] [--fps 4] [--match <id | code>]      (or: npm run commander)
-//   keys: : (or Enter) a command, Tab completes its name and arguments · r reset · ↑ ↓ previous / next match · n names · f trees · v map view on/off · q quit
+//   keys: : (or Enter) a command, Tab completes its name and arguments · ↑ ↓ previous / next match · n soldiers' names on the map · f trees · v map view on/off · q quit
 //   commands (sent to the server's loopback-only /api/admin, with the secret from .admin-token or ADMIN_TOKEN):
 //     time <06:30 | 21.5 | dawn | noon | dusk | night>   clock eases forward to it over 30 s
 //     weather <clear | overcast | rain | storm | dynamic>  blends in over ~30 s
@@ -26,6 +26,8 @@ import { VT } from '../shared/vehicles.js';
 import { AUTHORED_LEVELS, levelLabel, parseLevelKey } from '../shared/levels.js';
 import { skyWord, presetWord, biome } from '../shared/biomes.js';
 import { readAdminToken } from '../server/admin-token.js';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
 const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : d; };
 const HOST = arg('--host', 'localhost:8080');
@@ -42,10 +44,15 @@ const st = {
   conn: 'connecting', map: null, bg: null, bgKey: '',
   players: new Map(), vehicles: [], projs: [], flags: [], tickets: [0, 0], phase: 0, winner: -1, phaseTimer: 0,
   env: { time: 0, windSpeed: 0, rain: 0, cloud: 0 }, roster: new Map(), stats: null, snaps: 0, snapRate: 0, bytes: 0, kbs: 0,
-  names: true, trees: true, showMap: true, lastSnapAt: 0,
+  names: true, trees: true, showMap: false, lastSnapAt: 0,   // (view settings: as last left, from .commander.json)
   matchId: MATCH_ARG && /^\d+$/.test(MATCH_ARG) ? Number(MATCH_ARG) : null, matchCode: MATCH_ARG && !/^\d+$/.test(MATCH_ARG) ? MATCH_ARG.toUpperCase() : null, match: null,
   cmd: null, msg: null, confirm: null,   // confirm: { text, body } waiting for y/n   // command line being typed; last result { text, ok, until }
 };
+// the view settings (map view, names, trees) as last left, in the gitignored .commander.json beside the repo's root
+const PREFS = fileURLToPath(new URL('../.commander.json', import.meta.url));
+try { const p = JSON.parse(readFileSync(PREFS, 'utf8')); for (const k of ['showMap', 'names', 'trees']) if (typeof p[k] === 'boolean') st[k] = p[k]; } catch {}
+const savePrefs = () => { try { writeFileSync(PREFS, JSON.stringify({ showMap: st.showMap, names: st.names, trees: st.trees }) + '\n'); } catch {} };
+
 
 // ---------------- network: a viewer connection ----------------
 let ws = null;
@@ -271,11 +278,13 @@ function frame() {
     mark(p.x, p.z, p.firing ? '✦' : '●', p.firing ? mix(TEAM[p.team], [255, 255, 255], 0.45) : TEAM[p.team], p.firing, 4);
   }
   // names beside the soldiers (humans always, bots when there's room)
-  if (st.names) for (const p of st.players.values()) {
-    const rp = st.roster.get(p.id); if (!rp || !p.alive || rp.bot) continue;
+  if (st.names) for (const bots of [false, true]) for (const p of st.players.values()) {   // humans first, then bots in what room is left
+    const rp = st.roster.get(p.id); if (!rp || !p.alive || p.veh >= 0 || !!rp.bot !== bots) continue;
     const id = at(p.x, p.z); if (id < 0) continue;
-    const name = rp.name.slice(0, 10);
-    for (let q = 0; q < name.length; q++) { const nid = id + 1 + q; if (nid % N === 0 || cell.has(nid)) break; cell.set(nid, [name[q], [240, 240, 230], false, 0]); }
+    const name = rp.name.slice(0, 10), col = bots ? mix(TEAM[p.team], [200, 200, 190], 0.5) : [240, 240, 230];
+    let room = 0; while (room < name.length && (id + 1 + room) % N !== 0 && !cell.has(id + 1 + room)) room++;
+    if (bots && room < Math.min(4, name.length)) continue;   // a bot's name only where most of it fits
+    for (let q = 0; q < room; q++) cell.set(id + 1 + q, [name[q], col, false, 0]);
   }
   // map rows: half-block ▀ = top pixel in fg, bottom pixel in bg; overlays print a glyph on the top pixel's colour
   const sideLines = sidebar(side, rows - 2);
@@ -301,7 +310,7 @@ function footer(lines, cols, rows) {
   if (st.confirm) lines.push(fg(YELLOW) + '\x1b[1m ' + st.confirm.text + '\x1b[22m' + '\x1b[0m');
   else if (st.cmd !== null) lines.push(fg(YELLOW) + ' › ' + fg(TEXT) + st.cmd + '\x1b[7m \x1b[27m' + fg(DIM) + '   ' + cmdHint(st.cmd) + '\x1b[0m');
   else {   // keys first (they matter most), then the legend if there's room
-    const keys = [[':', 'cmd (Tab completes)'], ['r', 'reset'], ['↑ ↓', 'match'], ['n', 'names'], ['f', 'trees'], ['v', 'map view'], ['q', 'quit']];
+    const keys = [[':', 'cmd (Tab completes)'], ['↑ ↓', 'match'], ...(st.showMap ? [['n', 'names'], ['f', 'trees']] : []), ['v', 'map view'], ['q', 'quit']];
     const plain = ' ' + keys.map(([a, b]) => `${a} ${b}`).join('  '), legend = !st.showMap ? '' : '   ● soldier ✦ firing T J H vehicles × wreck';
     lines.push(' ' + keys.map(([a, b]) => fg(YELLOW) + a + fg(DIM) + ' ' + b).join('  ') + fg(DIM) + (plain.length + legend.length <= cols ? legend : '') + '\x1b[0m');
   }
@@ -524,10 +533,9 @@ if (process.stdin.isTTY) {
     if (st.confirm) { const b = st.confirm.body; st.confirm = null; if (c === 'y' || c === 'Y') send(b); else say('cancelled', false); frame(); return; }
     if (st.cmd !== null) return typeKey(c);
     if (c === 'q') process.exit(0);
-    if (c === 'n') st.names = !st.names;
-    if (c === 'f') st.trees = !st.trees;
-    if (c === 'v') { st.showMap = !st.showMap; prevLines = []; out.write('\x1b[2J'); }
-    if (c === 'r') runCommand('reset');
+    if (c === 'n' && st.showMap) { st.names = !st.names; savePrefs(); }   // (map keys: only while the map is shown)
+    if (c === 'f' && st.showMap) { st.trees = !st.trees; savePrefs(); }
+    if (c === 'v') { st.showMap = !st.showMap; savePrefs(); prevLines = []; out.write('\x1b[2J'); }
     if (c === '\x1b[A' || c === '\x1bOA') switchMatch(-1);   // up arrow (normal or application cursor mode)
     if (c === '\x1b[B' || c === '\x1bOB') switchMatch(1);    // down arrow
     if (c === ':' || c === '\r') st.cmd = '';
