@@ -160,7 +160,7 @@ function frame(now) {
   if (C && S.play) S.u = (S.u + dt * S.speed / (C.frames / C.fps)) % 1;
   if (C && !C.loop && S.play && S.u > 0.999) S.u = 0;
   driveWheel += (S.drive ? 8 : 0) * dt; rotor += (S.drive ? 28 : 0) * dt;
-  const E = extent(a), across = (E.hi[0] - E.lo[0]) + max(0.6, (E.hi[0] - E.lo[0]) * 0.35);
+  const E = extent(a), across = rowStep(E);
   const levels = lodsOf(a), yaw = S.turn + PI;   // (facing the camera's starting side, +z)
   soldiers.length = 0; vehs.length = 0; meshes.length = 0;
   levels.forEach((lod, i) => {
@@ -199,10 +199,12 @@ function propLevel(p, x, y, z) {
   const r0 = (R.meshRadius?.[p.name] || hypot(...p.size) / 2) * 1.05, px = d > 1 ? (r0 * 2 * pk) / d : Infinity;
   return px > 250 * lk ? 0 : px > 80 * lk ? 1 : 2;
 }
+// the row of levels' spacing: the asset's longest side across the ground (it turns on the turntable), and a margin
+function rowStep(E) { const w = max(E.hi[0] - E.lo[0], E.hi[2] - E.lo[2]); return w + max(0.4, w * 0.3); }
 const clipOf = (a) => (a.kind === 'clip' ? a.name : a.kind === 'char' ? S.clip : null);
 function fit() {
   const a = asset(); if (!a) return;
-  const E = extent(a), n = S.lod === 'row' ? 3 : 1, w = (E.hi[0] - E.lo[0]) * (n === 3 ? 4.4 : 1), h = E.hi[1] - E.lo[1], d = E.hi[2] - E.lo[2];
+  const E = extent(a), n = S.lod === 'row' ? 3 : 1, w = n === 3 ? rowStep(E) * 3 : E.hi[0] - E.lo[0], h = E.hi[1] - E.lo[1], d = E.hi[2] - E.lo[2];
   S.cam.target = [stage.x, stage.y + h * 0.5, stage.z];
   S.cam.dist = max(1.2, max(w, h, d) * 1.25 + 0.6);
   syncDist();
@@ -377,7 +379,7 @@ function drawn() {
   while (labels.children.length < want) el('div', {}, labels);
   while (labels.children.length > want) labels.lastChild.remove();
   [...labels.children].forEach((d, i) => {
-    const src = soldiers[i] || vehs[i] || (meshes.length && { x: stage.x + (i - 1) * ((E.hi[0] - E.lo[0]) + max(0.6, (E.hi[0] - E.lo[0]) * 0.35)), y: stage.y, z: stage.z });
+    const src = soldiers[i] || vehs[i] || (meshes.length && { x: stage.x + (i - 1) * rowStep(E), y: stage.y, z: stage.z });
     const p = src && R.project(src.x, src.y + (E.hi[1] - E.lo[1]) + 0.25, src.z, proj);
     d.hidden = !p; if (!p) return;
     d.style.transform = `translate(${round(p.x)}px, ${round(p.y)}px) translate(-50%, -100%)`;

@@ -685,7 +685,7 @@ function reloadMag(w, G, pose) {
   if (pose.mag === '-') return;
   if (pose.mag === 'w') joint(magM, G, 0, -0.08 - pose.depth * 0.17, -0.068 - pose.depth * 0.01, 0, 0.2 + pose.tilt, 0);
   else { const h = pose.hand; joint(magM, G, h[0], h[1] + 0.06, h[2] + 0.005, h[3], 0.2 + (h[4] - 0.6) * 0.8, h[5]); }
-  w.box(magM, 0, 0, 0, 1, 1, 1, FDE, MAT.METAL, MESH.mag);
+  w.box(magM, 0, 0, 0, 1, 1, 1, FDE, MAT.METAL, lm('mag'));
   if (LODK === 0) w.box(magM, 0, 0, 0, 1, 1, 1, BRASS, MAT.METAL, MESH.mag_round);
 }
 
@@ -704,7 +704,7 @@ function rifleMesh(w, G, magDrop, pose = null) {
   if (pose) reloadMag(w, G, pose);
   else if (magDrop < 0.95) {
     joint(magM, G, 0, -0.08 - magDrop * 0.25, -0.068, 0, 0.2, 0);
-    w.box(magM, 0, 0, 0, 1, 1, 1, FDE, MAT.METAL, MESH.mag);
+    w.box(magM, 0, 0, 0, 1, 1, 1, FDE, MAT.METAL, lm('mag'));   // (its levels: build_models.py WEAPON_LODS)
     if (LODK === 0) w.box(magM, 0, 0, 0, 1, 1, 1, BRASS, MAT.METAL, MESH.mag_round);
   }
   joint(tmp, G, 0, -0.06, 0.07, 0, -0.32, 0);

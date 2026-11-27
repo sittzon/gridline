@@ -258,7 +258,7 @@ def bake_ao(verts, idx, dist, strength):
 # Levels of detail: vehicles, weapons and the desert's structures (fort, oil field, radar) also export `<name>_l1` (mid
 # distance) and `<name>_l2` (far, and what casts shadows): the same parts welded and decimated. The game picks by
 # distance (lm() in models.js; structLod in main.js for the structures).
-LOD_PREFIX = ('jeep', 'tank', 'heli', 'boat', 'tyre', 'hub', 'rifle', 'launcher',
+LOD_PREFIX = ('jeep', 'tank', 'heli', 'boat', 'tyre', 'hub', 'rifle', 'launcher', 'mag',
               'fort_', 'derrick', 'oil_tank', 'pumpjack', 'pipe_', 'radar', 'radome',
               'gondola', 'cable_')   # (the cable cars: a cabin ~3k triangles, a pylon's sheaves and crosshead ~1k, drawn to 600 m)
 LOD_RATIO = (0.3, 0.07)
@@ -269,10 +269,20 @@ LOD_PROPS = {'barrel', 'car_wreck', 'container', 'hedgehog', 'hay', 'well', 'wel
              'books', 'stove', 'dresser', 'dresser_ware', 'wardrobe', 'sofa', 'armchair', 'rug_border', 'workbench',
              'workbench_iron', 'picture_frame'}
 
+# Held weapons: their middle level is drawn on every soldier from 9 to 30 m (writeHeldWeapon in models.js; past 30 m
+# three boxes, so _l2 is never drawn held), where an 85 cm rifle is 30-90 px long on a desktop and a third of that on a
+# phone. At the shared settings the rifle's came to 3394 triangles, 27% of a soldier's whole middle level (9-10k), and
+# the magazine had no levels (272 triangles at full detail in every hand). Their own: decimated harder, a looser
+# tolerance (~2.5 cm on the rifle: about two pixels at 9 m on a 1080p screen), pieces under ~2 cm left out.
+WEAPON_LOD = {'ratio': (0.1, 0.05), 'tol': (0.03, 0.08), 'drop': (0.025, 0.05)}
+WEAPON_LODS = {'rifle', 'rifle_poly', 'mag', 'launcher', 'launcher_gear'}
+def lod_param(name, what, k):
+    return WEAPON_LOD[what][k] if name in WEAPON_LODS else {'ratio': LOD_RATIO, 'tol': LOD_TOL, 'drop': LOD_DROP}[what][k]
+
 def lod_ratio(name, k, tris):
     """the decimation ratio of a mesh's level k (0: _l1, 1: _l2), or None when it has no levels"""
     if not ((name.startswith(LOD_PREFIX) or name in LOD_PROPS) and name not in ('tank_link', 'heli_blade') and tris > 150): return None
-    return max(LOD_RATIO[k], 16.0 / max(1, tris))
+    return max(lod_param(name, 'ratio', k), 16.0 / max(1, tris))
 
 # A level is made piece by piece: the mesh welded, split into its loose pieces, and each decimated on its own, never
 # collapsed into its neighbours (decimating the whole mesh at once had torn a third of the 140 meshes with levels into
@@ -347,7 +357,7 @@ def lod_object(obs, ratio, k=1, name=''):
     bm.faces.index_update(); bm.verts.index_update()
     lo = Vector((min(v.co.x for v in bm.verts), min(v.co.y for v in bm.verts), min(v.co.z for v in bm.verts)))
     hi = Vector((max(v.co.x for v in bm.verts), max(v.co.y for v in bm.verts), max(v.co.z for v in bm.verts)))
-    diag = max((hi - lo).length, 1e-4); tol = LOD_TOL[k] * diag; drop = LOD_DROP[k] * diag
+    diag = max((hi - lo).length, 1e-4); tol = lod_param(name, 'tol', k) * diag; drop = lod_param(name, 'drop', k) * diag
     # the whole mesh near enough convex and chunky (a container, a barrel, a tyre): its hull. Not a thin one (a rifle's
     # parts, a vehicle's glass or gear): its parts' hulls would be the same wedge, drawn over each other
     chunky = min(hi - lo) >= 0.15 * diag
@@ -3025,7 +3035,7 @@ def build_signature(q=1.0):
     SIG_PREVIEW['trough'] = [('trough', STONE), ('trough_water', (0.08, 0.12, 0.12, 1))]
 
 # ---------------------------------------------------------------- build everything
-ONLY = argv[argv.index('--only') + 1] if '--only' in argv else None      # e.g. --only jeep: build just that (preview only, nothing written)
+ONLY = argv[argv.index('--only') + 1] if '--only' in argv else None      # e.g. --only jeep: build just that (preview only, nothing written; --write: its meshes and levels into OUT, for append-meshes.js --replace)
 VAR = 'b' if '--b' in argv else ''      # with --only: preview the second team's variant
 if ONLY == 'jeep':
     build_wheels(); (build_jeep_b if VAR else build_jeep)()
@@ -3061,6 +3071,7 @@ else:
     build_props(); build_oilfield(); build_radar(); build_cablecar(); build_station(); build_fort(); build_boat()
     build_signature_levels()
     export()
+if ONLY and '--write' in argv: export()
 
 # ---------------------------------------------------------------- optional preview renders (workbench)
 if PREVIEW:
