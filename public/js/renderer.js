@@ -2270,6 +2270,7 @@ export class Renderer {
       gl.uniform4fv(p.u('uLightPos[0]'), this.lightPos); gl.uniform4fv(p.u('uLightCol[0]'), this.lightCol); gl.uniform4fv(p.u('uLightDir[0]'), this.lightDir);
       const lo = p.u('uLightOcc[0]'); if (lo) { gl.uniform4fv(lo, this.lightOcc); gl.uniform2fv(p.u('uLightOccTop[0]'), this.lightOccTop); }
       gl.uniform4uiv(p.u('uLightGrid[0]'), this.lightGrid); p.v3('uLightGridO', this.lightGridO);
+      p.f('uLampExp', this.hdr ? E.exposure : Math.min(1.6, E.exposure * 1.2));   // (as the composite's uExposure)
     }
     p.i('uShadow', 0).i('uShadowPrev', 9).f('uShadowFade', this.shadowFade ?? 1).m4('uShadowMatPrev', this.shadowMatPrev);
     }

@@ -39,6 +39,7 @@ uniform vec4 uLightDir[12]; // spot direction + cos cutoff (w < -1.5 => point li
 uniform vec4 uLightOcc[24];  // per light, up to two buildings in its beam: footprint x0, z0, x1, z1 (x0 > x1: none)
 uniform vec2 uLightOccTop[12]; // ...and their roof heights
 uniform int uNumLights;
+uniform float uLampExp;   // the exposure the composite will apply (lamp light is limited as it will show)
 // which lights reach where: an 8x8 grid of cells round the camera (the edge cells stand for everything past them), each
 // a bit mask of the lights whose reach touches it, so a pixel visits only its cell's lights (most pixels: none).
 // Looping over every slot was the dearest part of the night - more than the lighting itself
@@ -137,6 +138,13 @@ vec3 pointLights(vec3 albedo, vec3 n, vec3 wp){
     }
     acc += uLightCol[i].rgb * att * (0.3 + 0.7 * max(dot(n, l), 0.0));
   }
+  // Lamp light is limited as it will show on screen: the night's exposure (2.7, there to lift the moonlight) multiplied
+  // it too, so a street lamp a few metres off, and lamps overlapping, burnt walls and ground to a washed-out white
+  // through the tone curve. Below LAMP_KNEE (after exposure) the sum is as it was; above it it eases toward LAMP_CAP,
+  // keeping its hue, so the pool of light keeps its falloff instead of a flat white plateau.
+  const float LAMP_KNEE = 0.55, LAMP_CAP = 1.3;
+  float ex = max(uLampExp, 0.1), pk = max(acc.r, max(acc.g, acc.b)) * ex;
+  if (pk > LAMP_KNEE) { float o = pk - LAMP_KNEE; acc *= (LAMP_KNEE + o / (1.0 + o / (LAMP_CAP - LAMP_KNEE))) / pk; }
   return albedo * acc;
 }
 // sunlight focused by the moving water surface onto whatever is below it
