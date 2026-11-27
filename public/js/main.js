@@ -3597,6 +3597,7 @@ function posterOut(now = 0) {
   if (!p || G.posterGone) return;
   if (now && (G.posterSince ||= now) && now - G.posterSince < 4000) return;   // (the offline scenery: give the live view its chance)
   G.posterGone = true;
+  document.documentElement.classList.remove('poster');   // (the menu's panel comes in as the poster goes: style.css)
   if (!p.classList.contains('in')) { p.remove(); return; }
   requestAnimationFrame(() => requestAnimationFrame(() => {
     p.classList.add('out');

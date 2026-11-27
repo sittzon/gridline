@@ -15,11 +15,15 @@
   }).catch(() => null);
   // the poster: faded in once it has loaded and decoded, while the title's world gets ready behind it (posterOut in
   // main.js fades it away when the first frame is drawn; one that comes first takes it down before it ever shows)
+  // the menu's panel waits (html.poster; the title shows over the poster), coming in as it fades out; at most 25 s, should the game never draw
+  const root = document.documentElement;
+  root.classList.add('poster');
+  setTimeout(() => root.classList.remove('poster'), 25000);
   document.addEventListener('DOMContentLoaded', () => {
     const p = document.getElementById('poster');
-    if (!p) return;
+    if (!p) { root.classList.remove('poster'); return; }
     const show = () => { if (p.isConnected && !p.classList.contains('out')) p.decode().catch(() => {}).then(() => p.classList.contains('out') || p.classList.add('in')); };
     if (p.complete && p.naturalWidth) show(); else p.addEventListener('load', show, { once: true });
-    p.addEventListener('error', () => p.remove(), { once: true });
+    p.addEventListener('error', () => { p.remove(); root.classList.remove('poster'); }, { once: true });
   });
 })();
