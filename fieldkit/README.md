@@ -5,7 +5,7 @@ and interpolation, PWA delivery, input, audio and WebGL2 infrastructure. Plain E
 nothing to install, no bundler. The browser loads the modules as they are; the parts shared by server and client run
 identically in both. Node 20+ (22+ for a headless client, which uses Node's built-in `WebSocket`).
 
-It came out of [Gridline](#where-it-comes-from), a combined-arms shooter, and is used there as a git subtree.
+It came out of [a combined-arms shooter](#where-it-comes-from), which uses it as a git subtree.
 
 ```sh
 npm test               # the engine's tests (node:test)
@@ -29,7 +29,7 @@ npm run arena          # the example game on http://localhost:8090 (PORT, BOTS)
 
 ## Modules
 
-The URL tree mirrors the file tree (`/core/`, `/wire/`, `/client/`, ...; Gridline mounts them under `/fieldkit/`), so
+The URL tree mirrors the file tree (`/core/`, `/wire/`, `/client/`, ...; a game can mount them under a prefix such as `/fieldkit/`), so
 relative imports resolve the same in Node and the browser. Serve everything except `server/`, `pwa/` and `test/`.
 
 - `core/math.js`: clamp / lerp / angles, `mulberry32` (seeded RNG), noise, `mat4`, `rayAABB`.
@@ -97,8 +97,8 @@ are rebuilt). Push what you decode with `pushSnapshot`, and draw others at `serv
 - **Two timelines.** World events (shots, explosions) go on the `EventTimeline` and play when the interpolated view
   reaches them, in step with the bodies drawn there. Personal events (your hits, your damage) play at once.
 - **Interest management is a trade.** It saves bandwidth but assembles the entity part of each snapshot per client
-  instead of once. Measured in Gridline (32 bots, 16 clients): 12-23% less per client for about 15% more server time
-  per tick, so Gridline doesn't use it. It pays where bandwidth is scarce or the world is large and crowded. A held
+  instead of once. Measured in the shooter it came from (32 bots, 16 clients): 12-23% less per client for about 15% more server
+  time per tick, so that game doesn't use it. It pays where bandwidth is scarce or the world is large and crowded. A held
   record must repeat the bytes of the snapshot the client *confirmed* (the delta's baseline); repeating what was last
   sent saves nothing, because confirmations arrive a few snapshots late.
 - **Server authority.** The server decides outcomes (hits, damage, scores); the client only predicts its own
@@ -106,8 +106,8 @@ are rebuilt). Push what you decode with `pushSnapshot`, and draw others at `serv
 
 ## Where it comes from
 
-fieldkit was extracted from Gridline in phases, each timed against Gridline before the extraction so that the
-engine costs nothing at run time (Gridline's `docs/engine-plan.md`). There it lives at `fieldkit/` as a git subtree:
+fieldkit was extracted from a combined-arms shooter in phases, each timed against the game before the extraction so
+that the engine costs nothing at run time. A game can keep it at `fieldkit/` as a git subtree:
 
 ```sh
 git subtree pull --prefix fieldkit <fieldkit repo> main    # bring engine changes into the game

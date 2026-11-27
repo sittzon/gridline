@@ -15,7 +15,7 @@ export function checkShader(gl, sh, src) {
 
 // Programs are compiled and linked as they're made, but checked only on first use: asking for the status at once
 // makes the driver finish each one before the next is even handed over, while checking later lets it work on them
-// all together (KHR_parallel_shader_compile, where offered) - Gridline's ~30 programs were a large part of startup.
+// all together (KHR_parallel_shader_compile, where offered) - a game's ~30 programs were a large part of startup.
 // Program.onFirstUse(program): called the first time a program is used (program.name: its key in a makePrograms table)
 export class Program {
   // head(src, defines): the full source (a shared #version / precision / common block, then the defines); by default
