@@ -299,6 +299,9 @@ body.chatting #gl { filter: brightness(.88); }
 #spawnList button { min-height: 34px; flex: none; }   /* (many points scroll; they never squash) */
 /* the lobby (public/js/lobby.js): the deploy screen's layout, a list of matches in place of the spawn points */
 #lobbyMap { cursor: default; }
+/* the match overview: outside the combat line blurred a little (hud.drawLobby clips it); touch devices get a light shade, no backdrop blur */
+#lobbyBlur { position: absolute; inset: 0; pointer-events: none; background: rgba(6, 8, 10, .18); opacity: 0; }
+@media (pointer: fine) { #lobbyBlur { background: rgba(6, 8, 10, .08); backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); } }
 /* switching the watched match: the old view (#lobbySwap, captured) is pushed out by the new one (main.js pushLobby) */
 #lobbySwap { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 #lobbySwap[hidden] { display: none; }

@@ -3464,8 +3464,8 @@ function frameBody(now) {
   if (lobbySwap.state === 'waiting') stepLobbySwap();
   if (spectating && lobby.isOpen) {   // the lobby's (empty) sheet over the watched match: live play only, the flags wait for deploy
     const k = clamp((G.lobbyK - 0.6) / 0.4, 0, 1);
-    if (lobbyMap.style.opacity !== String(k)) lobbyMap.style.opacity = String(k);
-    if (k > 0) hud.drawLobby(lobbyMap);
+    if (lobbyMap.style.opacity !== String(k)) { lobbyMap.style.opacity = String(k); lobbyBlur.style.opacity = String(k); }
+    if (k > 0) hud.drawLobby(lobbyMap, renderer, lobbyBlur);
   }
   if (spectating) { titleLine(dt); adaptResolution(dt, performance.now() - perfT0); input.endFrame(); return; }   // title screen: no HUD
 
@@ -4932,7 +4932,7 @@ addEventListener('keydown', (e) => {   // the lobby: Enter joins the match picke
 });
 
 // ---- the lobby (lobby.js): the matches on the server, drawn like the deploy screen over the watched match ----
-const lobbyMap = $('#lobbyMap');
+const lobbyMap = $('#lobbyMap'), lobbyBlur = $('#lobbyBlur');
 const lobby = new LobbyScreen({
   watched: () => (net.spectate ? net.match : null),
   watch: (id, dir) => switchWatch(id, dir),   // the title's viewer watches this match now: loaded in the background, then pushed in

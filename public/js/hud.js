@@ -730,11 +730,17 @@ export class Hud {
   }
   // the lobby (public/js/lobby.js): only the live battle shows, no sheet over it (flags, HQs and the grid wait for the
   // deploy screen); the canvas is kept sized and clear, since the lobby's swap (captureLobbyView) composites it
-  drawLobby(cv) {
+  // The land outside the combat line is blurred a little (#lobbyBlur: a backdrop blur clipped to everything but the
+  // line as projected; on touch devices a light shade instead, style.css), the clip written only when it moves.
+  drawLobby(cv, renderer, blur) {
     const dpr = Math.min(2, devicePixelRatio || 1), cs = cssSize(cv), w = Math.round(cs.w * dpr), h = Math.round(cs.h * dpr);
     if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
     else if (!cv.dataset.clear) (this.lobbyCtx ||= cv.getContext('2d')).clearRect(0, 0, w, h);
     cv.dataset.clear = '1';
+    const o = { x: 0, y: 0, d: 0 }, b = PLAY_BOUND, pts = [];
+    for (const [x, z] of [[-b, -b], [b, -b], [b, b], [-b, b]]) { const r = renderer.project(x, 4, z, o); if (!r) break; pts.push(`${r.x.toFixed(1)}px ${r.y.toFixed(1)}px`); }
+    const clip = pts.length === 4 ? `polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0, ${pts.join(', ')}, ${pts[0]}, 0 0)` : 'none';
+    if (blur.dataset.clip !== clip) { blur.dataset.clip = clip; blur.style.clipPath = clip; blur.hidden = clip === 'none'; }
   }
   // markers projected over the live overhead view of the battlefield (main.js frames it with overheadCam)
   drawDeploy(g, renderer) {
