@@ -589,7 +589,7 @@ function writeHeli(w, v, paint, A, band, dead) {
 // =====================================================================================
 const ID = mat4.create();
 const wS = [0, 0, 0], wH = [0, 0, 0], wE = [0, 0, 0], wP = [0, 0, 0], wO = [0, 0, 0];
-const gripM = mat4.create(), foreM = mat4.create();
+const gripM = mat4.create(), foreM = mat4.create(), vmWR = [0, 0, 0], vmWL = [0, 0, 0];
 
 // unit limb mesh (length along Z, proximal end toward p0) stretched between two points
 function mlimb(w, parent, x0, y0, z0, x1, y1, z1, R, extend, col, mat, shape) {
@@ -622,6 +622,38 @@ function knife(w, hand) {
   }
   w.box(knifeM, 0, 0, 0, 1, 1, 1, BLADE, MAT.METAL, MESH.knife_blade);
   w.box(knifeM, 0, 0, 0, 1, 1, 1, HANDLE, MAT.RUBBER, MESH.knife_grip);
+}
+
+// an engineer's wrench in the hand (its shaft along the fist's +Y, as the knife's blade): a rubber grip, a steel
+// shaft and an open jaw
+const toolM = mat4.create(), WRENCH = [0.3, 0.31, 0.33], TOOLGRIP = [0.55, 0.12, 0.07];
+function wrench(w, hand) {
+  joint(toolM, hand, 0, 0, 0, 0, -HALF_PI, 0);
+  w.box(toolM, 0, 0, 0.01, 0.03, 0.03, 0.12, TOOLGRIP, MAT.RUBBER, CYL);
+  w.box(toolM, 0, 0, 0.14, 0.022, 0.012, 0.2, WRENCH, MAT.METAL);
+  if (FAR) return;
+  w.box(toolM, 0, 0, 0.255, 0.07, 0.016, 0.04, WRENCH, MAT.METAL);
+  w.box(toolM, -0.024, 0, 0.29, 0.018, 0.016, 0.04, WRENCH, MAT.METAL);
+  w.box(toolM, 0.024, 0, 0.29, 0.018, 0.016, 0.04, WRENCH, MAT.METAL);
+}
+// a medic's first aid kit: an olive canvas case with a white panel and a red cross, a strap handle
+const KIT_CASE = [0.29, 0.31, 0.2], KIT_WHITE = [0.82, 0.82, 0.78], KIT_RED = [0.62, 0.06, 0.05];
+export function kitMesh(w, M) {
+  w.box(M, 0, 0, 0, 0.3, 0.12, 0.2, KIT_CASE, MAT.CLOTH);
+  w.box(M, 0, 0.062, 0, 0.16, 0.004, 0.16, KIT_WHITE, MAT.CLOTH);
+  w.box(M, 0, 0.066, 0, 0.11, 0.004, 0.035, KIT_RED, MAT.CLOTH);
+  w.box(M, 0, 0.066, 0, 0.035, 0.004, 0.11, KIT_RED, MAT.CLOTH);
+  w.box(M, 0, 0.07, -0.085, 0.12, 0.02, 0.02, KIT_CASE, MAT.RUBBER);
+}
+// the work at a vehicle (k 0..1 a stroke): the wrench on a bolt low in front, turned to and fro, the other hand braced
+// on the hull. Into gripM / foreM on the frame given; the wrist targets into wR / wL.
+function toolPose(w, frame, k, x, y, z, yaw, wR, wL) {
+  const sw = Math.sin(k * Math.PI * 2), pull = Math.max(0, sw);
+  joint(gripM, frame, x + 0.02 * sw, y + 0.035 * sw, z - 0.03 * pull, yaw + 0.15, -HALF_PI + 0.55 + sw * 0.5, -0.25 + sw * 0.25);
+  wrench(w, gripM);
+  joint(foreM, frame, x - 0.3, y + 0.04, z - 0.06, yaw - 0.2, -0.75, 0.35);
+  pt(gripM, 0.03, 0.05, 0.06, wR);
+  pt(foreM, -0.03, -0.06, 0.065, wL);
 }
 
 // the launcher with its fittings; loaded: the rocket's nose shows at the muzzle
@@ -791,6 +823,10 @@ function writeSoldierMesh(w, p) {
 const hwR = [0, 0, 0], hwL = [0, 0, 0];
 export function writeHeldWeapon(w, aimM, p) {
   FAR = !!p.far; LODK = p.far ? 2 : p.mid ? 1 : 0;
+  if (p.tool >= 0) {   // an engineer at work: the rifle slung, the wrench out (aimM: level, at the chest)
+    toolPose(w, aimM, p.tool, 0.14, -0.3, -0.5, 0, hwR, hwL);
+    return { grip: gripM, fore: foreM, wristR: hwR, wristL: hwL, gun: gripM };
+  }
   if (p.weapon === 2) {
     const st = p.stabT || 0, thrust = Math.sin(Math.min(1, (1 - st) * 1.6) * Math.PI) * (st > 0 ? 1 : 0);
     joint(gripM, aimM, 0.16 - thrust * 0.06, -0.14 + thrust * 0.05, -0.32 - thrust * 0.28, 0, -HALF_PI + 0.35, 0);
@@ -834,6 +870,19 @@ function writeViewModelMesh(w, v) {
   }
   oy -= v.switchT * 0.3; pitch -= v.switchT * 0.8;
   oy -= v.sprint * 0.04;
+  if (v.tool >= 0) {   // an engineer at work (main.js: the gun dipped out first, then the wrench comes up)
+    // the wrench held as the knife is, low right, turned to and fro on a bolt ahead; the left hand braced beside it
+    const d = v.toolDip || 0, sw = Math.sin(v.tool * Math.PI * 2), pull = Math.max(0, sw);
+    joint(gripM, vmRoot, 0.12 + bx + sw * 0.03, -0.21 + by - d * 0.25 + sw * 0.02, -0.4 - pull * 0.04, 0.45 + sw * 0.35, -HALF_PI + 0.4 - d * 0.6, -0.5 + sw * 0.3);
+    wrench(w, gripM);
+    joint(foreM, vmRoot, -0.2 + bx, -0.27 + by - d * 0.25, -0.44, -0.3, -0.35, 0.6);
+    pt(gripM, 0.03, 0.05, 0.06, vmWR); pt(foreM, -0.03, -0.06, 0.065, vmWL);
+    vmGun.set(gripM);   // (the muzzle and its flash are never asked for while the tools are out)
+    if (v.skinArms) { v.hands = { grip: gripM, fore: foreM, wristR: vmWR, wristL: vmWL }; return vmGun; }
+    w.box(gripM, 0, 0, 0, 1, 1, 1, GLOVE, MAT.CLOTH, MESH.hand_grip);
+    w.box(foreM, 0, 0, 0, 1, 1, 1, GLOVE, MAT.CLOTH, MESH.hand_fore);
+    return vmGun;
+  }
   joint(vmGun, vmRoot, ox, oy, oz, yaw, pitch, roll);
   const G = vmGun;
   let rElbow, lElbow;

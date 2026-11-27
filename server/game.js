@@ -2,7 +2,7 @@
 // compensation, projectiles, destruction, terrain deformation, environment, snapshots & events.
 import {
   TICK_RATE, DT, SNAPSHOT_EVERY, MAX_PLAYERS, DEFAULT_PLAYERS, LAG_COMP_MAX_TICKS, HISTORY_TICKS, START_TICKETS,
-  RESPAWN_TIME, ROUND_END_TIME, PLAYER, WEAPONS, GRENADE, PROJ, FLAG, PROTOCOL_VERSION, BTN, BOOM, KW, CLASS, ABILITY, SQUAD_SPAWN, SQUAD_SIZE, SQUAD_NAMES, CALLOUT, SURFACE, TEAM_NAMES,
+  RESPAWN_TIME, ROUND_END_TIME, PLAYER, WEAPONS, GRENADE, PROJ, FLAG, PROTOCOL_VERSION, BTN, BOOM, KW, CLASS, ABILITY, KIT, AID, SQUAD_SPAWN, SQUAD_SIZE, SQUAD_NAMES, CALLOUT, SURFACE, TEAM_NAMES,
 } from '../shared/constants.js';
 import { WATER_LEVEL, supportCosts, damageBoxesInRadius, damageBox, destroyBox, settleStructures, resetMap, deformCrater, KIND, impactSurface, TOWER, towerFallDir, toppleTower, landTower, doorAt, doorAway, doorMid, doorUsable, setDoor, TOWER_TICKETS, rayLamp, lampHead } from '../shared/map.js';
 import {
@@ -57,6 +57,7 @@ class Player {
     this.s = createPlayerState();
     this.health = 0; this.lastDamageTick = -9999; this.respawnTick = 0; this.spawnChoice = -1;
     this.cls = CLASS.RIFLEMAN; this.deathTick = -9999; this.deathPos = null; this.healAcc = 0;
+    this.kitReady = 0; this.repairing = -1; this.repairAcc = 0; this.aidHeal = 0;   // (class gadgets: updateAbilities, throwKit)
     this.inputs = []; this.lastSeq = 0; this.lastQueuedSeq = 0; this.tokens = 4; this.idleTicks = 0;
     this.lastInput = { ...NEUTRAL_INPUT };
     this.prevButtons = 0;
@@ -516,7 +517,7 @@ export class Game {
           const inp = readInput(r);
           if (!Number.isFinite(inp.yaw) || !Number.isFinite(inp.pitch) || !Number.isFinite(inp.renderTick)) throw new Error('nan');
           if (inp.seq <= p.lastQueuedSeq) continue;
-          inp.buttons &= 0x3ff;
+          inp.buttons &= 0x7ff;   // (the buttons BTN names: up to GADGET)
           inp.yaw = wrapAngle(inp.yaw);
           p.lastQueuedSeq = inp.seq;
           p.inputs.push(inp);
@@ -767,6 +768,7 @@ export class Game {
     if (!synthetic) p.prevButtons = inp.buttons;
     if (s.alive && (edge & BTN.USE)) { if (s.veh >= 0) this.leaveVehicle(p, true); else if (!this.tryRevive(p) && !this.tryEnter(p)) this.tryDoor(p); }
     if (s.alive && (edge & BTN.SEAT) && s.veh >= 0) this.switchSeat(p);
+    if (s.alive && (edge & BTN.GADGET) && s.veh < 0 && p.cls === CLASS.MEDIC) this.throwKit(p);
 
     if (s.veh >= 0) {
       stepPlayer(s, inp, this.map, DT); // stores view angles only
@@ -1204,12 +1206,51 @@ export class Game {
     this.evAll().u8(E.THROW).u8(p.id).u8(2);
   }
 
+  // a medic's first aid kit (Q): lobbed like a grenade, lies where it lands until a hurt teammate comes by (KIT)
+  kitsOut(p) { let n = 0; for (const pr of this.projectiles) if (pr.type === PROJ.KIT && pr.owner === p.id) n++; return n; }
+  throwKit(p) {
+    const s = p.s;
+    if (this.phase !== 0 || this.tick < p.kitReady || this.kitsOut(p) >= KIT.max || s.switchT > 0) return false;
+    const d = dirFromAngles(s.yaw, s.pitch + 0.25);
+    const ey = s.y + eyeHeight(s);
+    this.projectiles.push({
+      id: this.projId++ & 0xffff, type: PROJ.KIT, owner: p.id, team: p.team, veh: -1, born: this.tick,
+      x: s.x + d[0] * 0.5, y: ey - 0.15, z: s.z + d[2] * 0.5,
+      vx: d[0] * KIT.speed + s.vx * 0.5, vy: d[1] * KIT.speed + 1.2, vz: d[2] * KIT.speed + s.vz * 0.5,
+      life: KIT.life, g: KIT.gravity, rest: false,
+    });
+    p.kitReady = this.tick + Math.round(KIT.cooldown * TICK_RATE);
+    this.evAll().u8(E.THROW).u8(p.id).u8(3);
+    this.sendKits(p);
+    return true;
+  }
+  // E.KIT to the medic: how long until the next, and how many are out
+  sendKits(p) { if (p.conn) this.evTo(p).u8(E.KIT).u8(clamp(Math.ceil((p.kitReady - this.tick) / TICK_RATE * 10), 0, 255)).u8(this.kitsOut(p)); }
+  aid(q, kind, by, amount) { if (q.conn) this.evTo(q).u8(E.AID).u8(kind).u8(by ? by.id : 255).u8(clamp(Math.round(amount), 0, 255)); }
+  // the first hurt teammate on foot within reach of a kit takes it (the medic only once it's been out a moment)
+  kitPickup(pr) {
+    const age = (this.tick - pr.born) * DT;
+    for (const q of this.players.values()) {
+      if (!q.alive || q.team !== pr.team || q.s.veh >= 0 || q.health >= PLAYER.maxHealth) continue;
+      if (q.id === pr.owner && age < KIT.selfAfter) continue;
+      const dy = pr.y - q.s.y;
+      if (dy < -0.6 || dy > 2.0 || Math.hypot(pr.x - q.s.x, pr.z - q.s.z) > KIT.reach) continue;
+      const before = q.health;
+      q.health = Math.min(PLAYER.maxHealth, q.health + KIT.heal);
+      const medic = this.players.get(pr.owner) || null;
+      this.aid(q, AID.KIT, medic, q.health - before);
+      if (medic && medic !== q) { medic.score += 10; this.aid(medic, AID.GAVE, q, q.health - before); this.rosterDirty = true; }
+      return true;
+    }
+    return false;
+  }
+
   updateProjectiles() {
     const map = this.map;
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const pr = this.projectiles[i];
       pr.life -= DT;
-      if (pr.type !== PROJ.GRENADE) {
+      if (pr.type !== PROJ.GRENADE && pr.type !== PROJ.KIT) {
         const W = pr.def;
         pr.vy += pr.g * DT;
         const sp = Math.hypot(pr.vx, pr.vy, pr.vz), L = sp * DT;
@@ -1254,6 +1295,14 @@ export class Game {
           }
           const g = map.solidAt(pr.x, pr.z);   // (grenades rest on ice)
           if (pr.y < g + 0.06) { pr.y = g + 0.06; if (pr.vy < 0) pr.vy = -pr.vy * GRENADE.restitution; pr.vx *= 0.7; pr.vz *= 0.7; }
+        }
+        if (pr.type === PROJ.KIT) {   // (no fuse: taken, or gone at the end of its life)
+          if (this.kitPickup(pr) || pr.life <= 0 || pr.y < -3) {
+            this.projectiles.splice(i, 1);
+            const medic = this.players.get(pr.owner);
+            if (medic) this.sendKits(medic);
+          }
+          continue;
         }
         if (pr.life <= 0) {
           this.explode(pr.x, pr.y + 0.1, pr.z, BOOM.GRENADE, GRENADE.radius, GRENADE.dmg, GRENADE.blockDmg, GRENADE.blockRadius, pr.owner, KW.GRENADE, GRENADE.crater, GRENADE.vehDmg);
@@ -1489,35 +1538,61 @@ export class Game {
     return true;
   }
 
-  // class auras, ten times a second: medics heal, engineers repair vehicles, riflemen hand out ammo
+  // class auras, ten times a second: medics heal, riflemen hand out ammo; an engineer standing at a damaged friendly
+  // vehicle (on foot, nearly still, neither firing nor aiming) gets the tools out and repairs it (p.repairing: the
+  // stance byte's bit 2, so everyone sees the work). Whoever is helped hears of it (E.AID).
   updateAbilities() {
     if (this.tick % 6 !== 0) return;
     const dt = 6 * DT, R = ABILITY.radius;
     for (const p of this.players.values()) {
+      const was = p.repairing; p.repairing = -1;
+      const moved = Math.hypot(p.s.x - (p.abX ?? p.s.x), p.s.z - (p.abZ ?? p.s.z)) / dt; p.abX = p.s.x; p.abZ = p.s.z;   // (really moved: walking into a hull goes nowhere)
       if (!p.alive || p.s.veh >= 0) continue;
       if (p.cls === CLASS.MEDIC) {
         for (const q of this.players.values()) {
           if (!q.alive || q.team !== p.team || q.health >= PLAYER.maxHealth || Math.hypot(q.s.x - p.s.x, q.s.z - p.s.z) > R) continue;
+          const before = q.health;
           q.health = Math.min(PLAYER.maxHealth, q.health + (q === p ? ABILITY.selfHeal : ABILITY.heal) * dt);
+          if (q === p) continue;
+          q.aidHeal += q.health - before;
+          if (q.aidHeal >= 10 || q.health >= PLAYER.maxHealth) { this.aid(q, AID.HEAL, p, q.aidHeal); q.aidHeal = 0; }
         }
       } else if (p.cls === CLASS.ENGINEER) {
-        for (const v of this.vehicles) {
-          const D = VDEF[v.type];
-          if (!v.alive || v.team !== p.team || v.hp >= D.hp || distToVehicle(v, p.s.x, p.s.y + 1, p.s.z) > R) continue;
-          v.hp = Math.min(D.hp, v.hp + D.hp * ABILITY.repair * dt);
+        const v = this.repairTarget(p, was, moved);
+        if (!v) { p.repairAcc = 0; continue; }
+        const D = VDEF[v.type], add = Math.min(D.hp - v.hp, D.hp * ABILITY.repair * dt);
+        v.hp += add; p.repairing = v.id;
+        // every tenth of the vehicle mended: a little score, and its crew told
+        if ((p.repairAcc += add / D.hp) >= 0.1 || v.hp >= D.hp) {
+          p.score += Math.round(p.repairAcc * 50); p.repairAcc = 0; this.rosterDirty = true;
+          for (const id of v.occ) { const q = id >= 0 && this.players.get(id); if (q) this.aid(q, AID.REPAIR, p, v.hp / D.hp * 100); }
         }
       } else if (p.cls === CLASS.RIFLEMAN) {
         if ((p.healAcc += dt) < ABILITY.ammoEvery) continue;
         p.healAcc = 0;
         for (const q of this.players.values()) {
           if (!q.alive || q.team !== p.team || q.squad !== p.squad || q.s.veh >= 0 || Math.hypot(q.s.x - p.s.x, q.s.z - p.s.z) > R) continue;
-          const s = q.s;
+          const s = q.s, r0 = s.reserve[0];
           s.reserve[0] = Math.min(WEAPONS[0].reserve, s.reserve[0] + 10);
           if (Math.random() < 0.15) s.reserve[1] = Math.min(WEAPONS[1].reserve, s.reserve[1] + 1);
           if (Math.random() < 0.1) s.grenades = Math.min(GRENADE.count, s.grenades + 1);
+          if (q !== p && s.reserve[0] > r0) this.aid(q, AID.AMMO, p, s.reserve[0] - r0);
         }
       }
     }
+  }
+  // the damaged friendly vehicle an engineer is at and can work on now (the one already being worked on first)
+  repairTarget(p, was, moved) {
+    const s = p.s, b = p.lastInput?.buttons || 0;
+    if ((b & (BTN.FIRE | BTN.ADS | BTN.SPRINT)) || moved > ABILITY.repairStill || s.switchT > 0 || !s.onGround) return null;
+    let best = null, bd = ABILITY.repairReach;
+    for (const v of this.vehicles) {
+      const D = VDEF[v.type];
+      if (!v.alive || v.hidden || D.cable || v.team !== p.team || v.hp >= D.hp || Math.hypot(v.vx, v.vz) > ABILITY.repairVehSpeed) continue;
+      const d = distToVehicle(v, s.x, s.y + 1, s.z) - (v.id === was ? 0.4 : 0);
+      if (d < bd) { bd = d; best = v; }
+    }
+    return best;
   }
 
   spawnPoints(team) {
@@ -1796,7 +1871,7 @@ export class Game {
       c.u16(((wrapAngle(s.yaw) + Math.PI) / (Math.PI * 2)) * 65535).i16(s.pitch * 20000);
       c.u8(Math.ceil(Math.max(0, p.health))).u8(s.weapon);
       const safe = this.safeSquadMate(p);
-      c.u8(s.veh < 0 ? 255 : s.veh).u8(s.seat).u8(s.prone | (safe << 1));
+      c.u8(s.veh < 0 ? 255 : s.veh).u8(s.seat).u8(s.prone | (safe << 1) | ((p.repairing >= 0 ? 1 : 0) << 2));   // (bit 2: an engineer at work)
     }
     const vis = this.vehicles.filter((v) => !v.hidden);
     c.u8(vis.length);

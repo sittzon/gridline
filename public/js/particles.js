@@ -268,6 +268,13 @@ export class Effects {
     }
   }
 
+  // a wrench striking steel: a few short sparks off the hull (dx, dz: the way the engineer faces)
+  workSparks(x, y, z, dx, dz) {
+    for (let i = 0; i < 4; i++) {
+      const v = rnd(2, 5);
+      this.spawn({ x, y, z, vx: (-dx + rnd(-0.8, 0.8)) * v, vy: rnd(0.2, 1.4) * v, vz: (-dz + rnd(-0.8, 0.8)) * v, type: P_TYPE.STREAK, add: 1, s0: 0.008, life: rnd(0.06, 0.16), stretch: 0.08, c0: [6, 3.5, 1.2], grav: -9 });
+    }
+  }
   rocketTrail(x, y, z, vx, vy, vz) {
     const sp = Math.hypot(vx, vy, vz) || 1;
     this.spawn({ x, y, z, vx: -vx / sp * 2 + rnd(-0.3, 0.3), vy: -vy / sp * 2 + rnd(-0.3, 0.3), vz: -vz / sp * 2 + rnd(-0.3, 0.3), type: P_TYPE.SMOKE, s0: 0.25, s1: 1.4, life: rnd(1.2, 2.2), c0: [0.6, 0.6, 0.6], a: 0.5, drag: 1.5 });

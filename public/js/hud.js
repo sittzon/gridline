@@ -82,7 +82,9 @@ export class Hud {
       score: $('#scoreboard'), conn: $('#conn'), round: $('#roundEnd'), mini: $('#minimap'), overlay: $('#overlay'),
       teamTag: $('#teamTag'), veh: $('#vehHud'), vehName: $('#vehHud .vname'), vehHp: $('#vehHud .hp i'), vehFuel: $('#vehHud .fuel'), vehFuelBar: $('#vehHud .fuel i'), vehW: $('#vehHud .wname'),
       vehAmmo: $('#vehHud .ammo'), vehBar: $('#vehHud .wbar i'), vehSeats: $('#vehHud .seats'), prompt: $('#prompt'), health: $('#health'), ammo: $('#ammo'),
+      kit: $('#ammo .kit'), aidFeed: $('#aidFeed'), repair: $('#repair'), repLabel: $('#repair .label'), repBar: $('#repair .bar i'),
     };
+    this.healedT = 0;
     this.cache = {};
     this.flagEls = [];
     this.damageArcs = [];
@@ -298,8 +300,37 @@ export class Hud {
       e.prompt.innerHTML = pr.map((a) => (a.info ? `<span class="info">${esc(a.info)}</span>` : `<span class="a${a.known ? ' known' : ''}">${kbd(a.key)}${esc(a.text)}</span>`)).join('');
     }
     if (this.vhitT > 0) this.vhitT -= g.dt;
+    // a medic's first aid kit (g.kit: { cls, readyAt, out, max }): ready, cooling down, or all out on the field
+    const kit = g.kit;
+    this.hide(e.kit, !kit);
+    if (kit) {
+      const wait = Math.max(0, kit.readyAt - now), full = kit.out >= kit.max;
+      this.set('kit', e.kit, full ? `✚ KITS OUT ${kit.out}/${kit.max}` : wait > 0 ? `✚ KIT ${Math.ceil(wait)}s` : '✚ KIT READY');
+      this.cls(e.kit, 'wait', full || wait > 0);
+    }
+    // an engineer at work (g.repair: { name, hp 0..1 }): what's being mended and how far
+    this.hide(e.repair, !g.repair);
+    if (g.repair) {
+      this.set('repl', e.repLabel, `REPAIRING ${g.repair.name} · ${Math.round(g.repair.hp * 100)}%`);
+      this.set('repb', e.repBar, `${g.repair.hp * 100}%`, 'width');
+    }
+    if (this.healedT > 0) this.healedT -= g.dt;
+    this.cls(e.health, 'healed', this.healedT > 0);
     // net info
     this.set('net', e.net, g.netText);
+  }
+  // help arriving (E.AID): a line above the health for a few seconds (at most four); heal: the health bar flashes green
+  aid(text, by, color = 'var(--good)', heal = false) {
+    const el = document.createElement('div');
+    el.className = 'new'; el.style.color = color;
+    el.innerHTML = `<b>${esc(text)}</b>${by ? esc(by) : ''}`;
+    const feed = this.el.aidFeed;
+    feed.prepend(el);
+    while (feed.children.length > 4) feed.lastChild.remove();
+    requestAnimationFrame(() => el.classList.remove('new'));
+    setTimeout(() => el.classList.add('gone'), 2600);
+    setTimeout(() => el.remove(), 3300);
+    if (heal) this.healedT = 0.9;
   }
   vehicleHit(dmg) { this.vhitT = 0.4; this.notice(dmg <= 1 ? 'ARMOR GLANCE' : 'HULL −' + dmg, '#f2c14e', 0.7); }
 

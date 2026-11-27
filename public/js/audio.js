@@ -444,6 +444,27 @@ export class Audio extends AudioCore {
     const n = good ? [523, 659, 784] : [392, 330, 262];
     n.forEach((f, i) => this._tone(c.out, c.when + i * 0.11, 0.25, f, f, 0.5, 'triangle'));
   }
+  // an engineer's wrench on the hull: a short ringing knock (soft: under the battle, heard close by)
+  toolClank(pos, k = 1) {
+    const c = this._chain(pos, 0.32 * k, 35);
+    if (!c) return;
+    const f = 1 + (Math.random() - 0.5) * 0.12;
+    this._metal(c.out, c.when, [1180 * f, 1730 * f, 2610 * f, 3390 * f], 0.22, 0.5);
+    this._noise(c.out, c.when, 0.03, { freq: 2400 * f, q: 1.5, gain: 0.7, decay: 0.03 });
+  }
+  // help arriving (E.AID, to the one helped): a first aid kit's velcro and a soft rising pair; healing, a breath of it;
+  // ammo, a rattle of rounds; repairs, a ratchet
+  aidSound(kind) {
+    const c = this._chain(null, 0.22);
+    if (!c) return;
+    if (kind === 1) {
+      this._noise(c.out, c.when, 0.16, { freq: 3800, q: 0.7, gain: 0.6, attack: 0.01, decay: 0.16, sweepTo: 2200 });
+      this._tone(c.out, c.when + 0.12, 0.22, 660, 660, 0.35, 'triangle');
+      this._tone(c.out, c.when + 0.22, 0.3, 880, 880, 0.35, 'triangle');
+    } else if (kind === 0) this._tone(c.out, c.when, 0.25, 600, 760, 0.18, 'triangle');
+    else if (kind === 2) for (let i = 0; i < 3; i++) this._noise(c.out, c.when + i * 0.05, 0.03, { freq: 2800 + i * 300, q: 3, gain: 0.6, decay: 0.03 });
+    else for (let i = 0; i < 4; i++) this._noise(c.out, c.when + i * 0.06, 0.025, { freq: 3600, q: 4, gain: 0.5, decay: 0.025 });
+  }
   throwSound(pos) {
     const c = this._chain(pos, 0.3, 40);
     if (!c) return;

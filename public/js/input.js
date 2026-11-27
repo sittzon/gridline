@@ -11,22 +11,23 @@ export const CONTROLS = [
   ['On foot', [
     ['Move', ['W', 'A', 'S', 'D'], ['L-stick']], ['Look', ['Mouse'], ['R-stick']], ['Sprint', ['Shift'], [10]], ['Jump', ['Space'], [0]], ['Crouch', ['C', 'Ctrl'], [1]], ['Prone', ['Z'], [11]],
     ['Fire', ['LMB'], [7]], ['Aim down sights', ['RMB'], [6]], ['Reload', ['R'], [2]], ['Grenade', ['G'], [5]],
-    ['Rifle · launcher · knife', ['1', '2', '3'], [3]], ['Swap rifle / launcher', ['Q'], [3]], ['Enter vehicle · revive', ['E'], [3, 4]], ['Flashlight', ['F'], [15]],
+    ['Rifle · launcher · knife', ['1', '2', '3'], [3]], ['Swap rifle / launcher (rifleman, engineer)', ['Q'], [3]], ['Throw a first aid kit (medic)', ['Q'], [13]], ['Enter vehicle · revive', ['E'], [3, 4]], ['Flashlight', ['F'], [15]],
   ]],
   ['In a vehicle', [['Exit', ['E'], [3]], ['Switch seat', ['F'], [13]], ['Throttle · brake and reverse (jeep)', ['W', 'S'], [7, 6]], ['Handbrake (jeep)', ['Space'], [0]], ['Climb · descend (helicopter)', ['Space', 'Ctrl'], [0, 1]]]],
   ['Squad', [['Mark objective or danger', ['B', 'MMB'], [14]], ['Request repair or revive', ['H'], [6, 14]]]],
   ['Battle', [['Scoreboard', ['Tab'], [8]], ['Map', ['M'], []], ['Chat', ['Enter'], []], ['Free the mouse', ['Esc'], []], ['This menu', ['P'], [9]], ['Performance overlay', ['F3'], []]]],
 ];
 // which pad button does what a keyboard key does, for hint key caps (E: use, F in a vehicle: seat, ...)
-const PAD_FOR_KEY = { Space: 0, C: 1, Ctrl: 1, R: 2, Q: 3, 1: 3, 2: 3, 3: 3, E: 3, G: 5, RMB: 6, LMB: 7, Tab: 8, P: 9, Esc: 9, Shift: 10, Z: 11, F: 13, Enter: 0 };
+const PAD_FOR_KEY = { Space: 0, C: 1, Ctrl: 1, R: 2, Q: 13, 1: 3, 2: 3, 3: 3, E: 3, G: 5, RMB: 6, LMB: 7, Tab: 8, P: 9, Esc: 9, Shift: 10, Z: 11, F: 13, Enter: 0 };
 // touch equivalents for hint key caps: the label of the button that does it
-const TOUCH_LABEL = { E: 'USE', R: 'R', G: 'G', Space: 'JUMP', C: 'CRCH', Ctrl: 'CRCH', Z: 'hold CRCH', Q: '⇄', 1: '⇄', 2: '⇄', 3: '⇄', B: 'PING', H: 'AID', M: 'MAP', Tab: 'SCORE', P: 'II', Esc: 'II', LMB: 'FIRE', RMB: 'AIM', Enter: 'DEPLOY' };
+const TOUCH_LABEL = { E: 'USE', R: 'R', G: 'G', Space: 'JUMP', C: 'CRCH', Ctrl: 'CRCH', Z: 'hold CRCH', Q: 'KIT', 1: '⇄', 2: '⇄', 3: '⇄', B: 'PING', H: 'AID', M: 'MAP', Tab: 'SCORE', P: 'II', Esc: 'II', LMB: 'FIRE', RMB: 'AIM', Enter: 'DEPLOY' };
 const touchLabel = (key, inVehicle) => (key === 'F' ? (inVehicle ? 'SEAT' : 'LAMP') : TOUCH_LABEL[key]);
 
 export class Input extends InputDevices {
   constructor(canvas, touchRoot) {
     super(canvas, { padForKey: PAD_FOR_KEY, sensKey: 'bf.sens', invertKey: 'bf.invert', preventKeys: ['Tab', 'Space', 'ArrowUp', 'ArrowDown', 'F3'] });
     this.weapon = 0;
+    this.gadget = false;   // the class has its own item on Q (main.js: a medic's first aid kit); else Q swaps weapons
     this.crouchToggle = false;
     this.proneToggle = false;
     Object.assign(this.touch, { fire: false, ads: false, jump: false, crouch: false });
@@ -48,7 +49,7 @@ export class Input extends InputDevices {
     if (e.code === 'Digit1') this.weapon = 0;
     if (e.code === 'Digit2') this.weapon = 1;
     if (e.code === 'Digit3' || e.code === 'KeyV') this.weapon = 2;
-    if (e.code === 'KeyQ') this.weapon = this.weapon === 0 ? 1 : 0;
+    if (e.code === 'KeyQ' && !this.gadget) this.weapon = this.weapon === 0 ? 1 : 0;
     if ((e.code === 'ShiftLeft' || e.code === 'ShiftRight') && this.toggleRun && !e.repeat) this.runLatch = !this.runLatch;
     if (e.code === 'KeyC' && !this.inVehicle) { this.crouchToggle = !this.crouchToggle; this.proneToggle = false; this.runLatch = false; }
     if (e.code === 'KeyZ' && !this.inVehicle) { this.proneToggle = !this.proneToggle; this.crouchToggle = false; this.runLatch = false; }
@@ -83,6 +84,7 @@ export class Input extends InputDevices {
     hold('.b-reload', 'reload', () => this.pressed.add('KeyR'));
     hold('.b-nade', 'grenade', () => this.pressed.add('KeyG'));
     hold('.b-use', 'use');
+    hold('.b-kit', 'kit');
     // crouch: a tap crouches or stands, held for a moment goes prone (or gets up from it); in a helicopter, held: descend
     let proneTimer = 0;
     this.crouchBtn = on('.b-crouch', () => {
@@ -107,6 +109,7 @@ export class Input extends InputDevices {
   touchState() {
     const pad = this.device === 'pad';
     if (pad !== this.touchPad) { this.touchPad = pad; this.touchRoot.classList.toggle('pad', pad); }
+    if (this.gadget !== this.touchGadget) { this.touchGadget = this.gadget; this.touchRoot.classList.toggle('gadget', this.gadget); }
     const st = this.inVehicle ? 'v' : this.proneToggle ? 'p' : this.crouchToggle ? 'c' : 's';
     if (st === this.touchSt) return;
     this.touchSt = st;
@@ -158,6 +161,7 @@ export class Input extends InputDevices {
       if (edge(1)) { this.crouchToggle = !this.crouchToggle; this.proneToggle = false; this.runLatch = false; }   // B: crouch on/off, like C
       if (edge(11)) { this.proneToggle = !this.proneToggle; this.crouchToggle = false; this.runLatch = false; }   // RS click: prone on/off, like Z
       if (edge(15)) this.pressed.add('KeyF');                                              // D-pad right: flashlight
+      if (b(13) && this.gadget) this.gp.buttons |= BTN.GADGET;                             // D-pad down: the class's item (a medic's kit)
     }
     if (edge(3) && !yUses) this.weapon = (this.weapon + 1) % 3;   // Y: rifle, launcher, knife
     if (edge(2)) this.pressed.add('PadX');   // (the deploy screen: request revive)
@@ -184,6 +188,7 @@ export class Input extends InputDevices {
       if (k.has('KeyG')) buttons |= BTN.GRENADE;
       if (k.has('KeyE')) buttons |= BTN.USE;
       if (k.has('KeyF')) buttons |= BTN.SEAT;
+      if (this.gadget && k.has('KeyQ')) buttons |= BTN.GADGET;
       if (this.inVehicle) { buttons &= ~BTN.PRONE; this.proneToggle = false; buttons &= ~BTN.CROUCH; if (k.has('ControlLeft') || k.has('KeyC')) buttons |= BTN.CROUCH; }
       // touch
       const t = this.touch;
@@ -195,6 +200,7 @@ export class Input extends InputDevices {
       if (t.grenade) buttons |= BTN.GRENADE;
       if (t.use) buttons |= BTN.USE;
       if (t.seat) buttons |= BTN.SEAT;
+      if (this.gadget && t.kit) buttons |= BTN.GADGET;
       if (this.inVehicle && t.crouch) buttons |= BTN.CROUCH;
       // gamepad
       if (this.gp.mx || this.gp.mz) { mx = this.gp.mx; mz = this.gp.mz; }

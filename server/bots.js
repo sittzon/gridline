@@ -1,10 +1,10 @@
 // Server-side AI soldiers. Bots produce the exact same input structures as human clients,
 // so they go through the same authoritative simulation path (infantry and vehicles).
 import { concealment } from '../shared/grass.js';
-import { BTN, TICK_RATE, FLAG, WEAPONS, CALLOUT } from '../shared/constants.js';
+import { BTN, TICK_RATE, FLAG, WEAPONS, CALLOUT, CLASS, ABILITY, KIT } from '../shared/constants.js';
 import { KIND } from '../shared/map.js';
 import { eyeHeight } from '../shared/sim.js';
-import { VT, VDEF, seatWorld } from '../shared/vehicles.js';
+import { VT, VDEF, seatWorld, distToVehicle } from '../shared/vehicles.js';
 import { wrapAngle, clamp } from '../fieldkit/core/math.js';
 import { routeToFlag } from './routes.js';
 // where a bot looks for a soldier's body: chest high standing, lower crouched, just off the ground prone
@@ -29,6 +29,7 @@ export class BotBrain {
     this.lastUse = false;
     this.suppressedUntil = 0; this.holdFireUntil = 0; this.cover = null; this.threat = null;
     this.mast = null; this.mastCalmUntil = 0; this.mastChance = 0.4;
+    this.job = null;   // class work (pickJob): { kind: 'revive' | 'kit' | 'repair', ... }
     this.avenge = null;   // { id, until }: who last shot at it - first in line once it's out of cover   // chance per objective pick, when a mast is in reach
   }
 
@@ -42,7 +43,7 @@ export class BotBrain {
     this.yaw = this.p.s.yaw; this.pitch = 0; this.target = null; this.targetVeh = null; this.nextGoalTick = 0; this.weapon = 0;
     this.wantVeh = null; this.route = null; this.goal = null;
     this.cover = null; this.suppressedUntil = 0; this.detourUntil = 0; this.reverseUntil = 0;
-    this.dropMast(); this.avenge = null;
+    this.dropMast(); this.avenge = null; this.job = null;
     // grab a free ground vehicle at the depot
     if (Math.random() < 0.55) {
       const g = this.g, s = this.p.s;
@@ -401,6 +402,10 @@ export class BotBrain {
       this.yaw += clamp(wrapAngle(this.fleeYaw - this.yaw), -turnRate * 2, turnRate * 2);
       return this.push(BTN.SPRINT | this.use(false), 0, 1);
     }
+    // class work: a medic to a teammate who just fell (revive) or one hurt nearby (a kit), an engineer to a damaged
+    // vehicle of ours (repair). Fighting comes first unless the work is right there.
+    if (g.tick % 15 === p.id % 15) this.pickJob();
+    if (this.job && this.thinkJob(turnRate)) return;
     if (g.tick < this.holdFireUntil + TICK_RATE) this.reactUntil = Math.max(this.reactUntil, this.holdFireUntil);  // re-acquire after breaking off
 
     // walking to a vehicle we want
@@ -492,6 +497,101 @@ export class BotBrain {
     this.push(buttons, mx, mz);
   }
 
+  pickJob() {
+    const g = this.g, p = this.p, s = p.s, busy = !!(this.target || this.targetVeh);
+    if (this.job || this.wantVeh || s.veh >= 0) return;
+    if (p.cls === CLASS.MEDIC) {
+      let best = null, bd = busy ? 15 : 35;
+      for (const q of g.players.values()) {
+        if (q === p || q.team !== p.team || q.alive || !q.deathPos) continue;
+        const left = ABILITY.reviveWindow - (g.tick - q.deathTick) / TICK_RATE;
+        const d = Math.hypot(q.deathPos[0] - s.x, q.deathPos[2] - s.z);
+        if (left > 1 + d / 6 && d < bd && Math.abs(q.deathPos[1] - s.y) < 6) { bd = d; best = q; }
+      }
+      if (best) { this.job = { kind: 'revive', q: best, until: g.tick + TICK_RATE * ABILITY.reviveWindow }; return; }
+      if (busy || g.tick < p.kitReady || g.kitsOut(p) >= KIT.max) return;
+      for (const q of g.players.values()) {
+        if (q === p || q.team !== p.team || !q.alive || q.s.veh >= 0 || q.health > 60) continue;
+        const d = Math.hypot(q.s.x - s.x, q.s.z - s.z);
+        if (d > 3 && d < 9) { this.job = { kind: 'kit', q, until: g.tick + TICK_RATE * 1.5 }; return; }
+      }
+    } else if (p.cls === CLASS.ENGINEER) {
+      let best = null, bd = busy ? 12 : 60;
+      for (const v of g.vehicles) {
+        const D = VDEF[v.type];
+        if (!v.alive || v.hidden || D.cable || v.team !== p.team || v.hp > D.hp * 0.85 || Math.hypot(v.vx, v.vz) > ABILITY.repairVehSpeed) continue;
+        if (v.type === VT.BOAT && v.y > s.y + 3) continue;
+        const d = Math.hypot(v.x - s.x, v.z - s.z) - (p.callout?.kind === CALLOUT.REPAIR ? 30 : 0);
+        if (d < bd) { bd = d; best = v; }
+      }
+      if (best) this.job = { kind: 'repair', v: best, until: g.tick + TICK_RATE * 40 };
+    }
+  }
+  engineerComing(v) {
+    for (const q of this.g.players.values()) {
+      if (!q.alive || q.team !== this.p.team || q.s.veh >= 0) continue;
+      if (q.repairing === v.id || (q.bot?.job?.v === v && Math.hypot(q.s.x - v.x, q.s.z - v.z) < 30)) return true;
+    }
+    return false;
+  }
+  // the job's walking and work; false hands the tick back to the usual thinking (and drops a job that's over)
+  thinkJob(turnRate) {
+    const g = this.g, p = this.p, s = p.s, j = this.job;
+    const drop = (why) => { j.why = why; this.job = null; return false; };   // (why: for tests and tools)
+    if (g.tick > j.until) return drop('time');
+    let tx, tz, d, near;
+    if (j.kind === 'revive') {
+      if (j.q.alive || !j.q.deathPos || j.q.team !== p.team) return drop(j.q.alive ? 'up' : 'gone');
+      [tx, , tz] = j.q.deathPos; d = Math.hypot(tx - s.x, tz - s.z); near = d < ABILITY.reviveRange - 0.7;
+      if (this.target && d > 15) return drop('fight');
+    } else if (j.kind === 'kit') {
+      const q = j.q;
+      if (!q.alive || q.health > 75 || g.tick < p.kitReady || this.target) return drop('kit');
+      tx = q.s.x; tz = q.s.z; d = Math.hypot(tx - s.x, tz - s.z);
+      if (d > 11) return drop('far');
+      // lob it to their feet: the pitch for the range (the throw adds 0.25 rad and a little lift)
+      const want = Math.atan2(-(tx - s.x), -(tz - s.z));
+      this.yaw += clamp(wrapAngle(want - this.yaw), -turnRate * 2, turnRate * 2);
+      const theta = Math.asin(Math.min(1, d * -KIT.gravity / (KIT.speed * KIT.speed))) / 2;
+      this.pitch = clamp(theta - 0.4, -0.6, 0.6);
+      const aimed = Math.abs(wrapAngle(want - this.yaw)) < 0.12;
+      if (aimed) this.job = null;
+      this.push((aimed ? BTN.GADGET : 0) | this.use(false), 0, 0);
+      return true;
+    } else {
+      const v = j.v, D = VDEF[v.type];
+      if (!v.alive || v.team !== p.team) return drop('lost');
+      if (v.hp >= D.hp) return drop('done');
+      if (Math.hypot(v.x - s.x, v.z - s.z) > 70) return drop('moved');   // (driven off; a short move it waits out)
+      tx = v.x; tz = v.z; d = distToVehicle(v, s.x, s.y + 1, s.z);
+      if ((this.target || this.targetVeh) && d > 12) return drop('fight');   // (at it, the work goes on: the hull is cover)
+      near = d < ABILITY.repairReach - 0.3;
+    }
+    const want = Math.atan2(-(tx - s.x), -(tz - s.z));
+    if (near) {   // there: face it and work (crouched over a fallen teammate; still at a vehicle, tools out)
+      this.yaw += clamp(wrapAngle(want - this.yaw), -turnRate, turnRate);
+      this.pitch += clamp(-0.35 - this.pitch, -turnRate, turnRate);
+      if (j.kind === 'revive') { this.push(BTN.CROUCH | this.use(!this.lastUse), 0, 0); return true; }
+      this.push(this.use(false), 0, 0);
+      return true;
+    }
+    let wantYaw = want, jump = 0;
+    if (g.tick < this.detourUntil) wantYaw = this.detourYaw;
+    if (g.tick > this.stuckCheck) {
+      if (Math.hypot(s.x - this.lastPos[0], s.z - this.lastPos[1]) < 1.0) {
+        this.detourUntil = g.tick + TICK_RATE * (0.8 + Math.random());
+        this.detourYaw = this.yaw + (Math.random() < 0.5 ? 1 : -1) * (1.0 + Math.random() * 1.2);
+        jump = BTN.JUMP;
+      }
+      this.lastPos[0] = s.x; this.lastPos[1] = s.z;
+      this.stuckCheck = g.tick + TICK_RATE;
+    }
+    this.yaw += clamp(wrapAngle(wantYaw - this.yaw), -turnRate * 1.5, turnRate * 1.5);
+    this.pitch += clamp(-this.pitch, -turnRate, turnRate);
+    this.push(jump | (d > 4 ? BTN.SPRINT : 0) | this.use(false), 0, 1);
+    return true;
+  }
+
   thinkVehicle() {
     const g = this.g, p = this.p, s = p.s, v = g.vehicles[s.veh];
     const D = VDEF[v.type];
@@ -519,6 +619,8 @@ export class BotBrain {
     }
     if (s.seat !== 0) return this.push(buttons, 0, 0);
     if (D.boat) return this.steerBoat(v, buttons);
+    // damaged, with an engineer of ours coming to fix it (or at work on it): hold still for them (the guns still fight)
+    if (v.hp < D.hp && this.engineerComing(v)) return this.push(buttons | BTN.JUMP, 0, 0);
     // drive toward the objective, park on it
     const [gx, gz] = this.homeward(v.x, v.z, 6) ?? this.waypoint(v.x, v.z, true);
     const dx = gx - v.x, dz = gz - v.z, dist = Math.hypot(dx, dz);

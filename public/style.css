@@ -215,6 +215,21 @@ body.pad .padOnly { display: flex !important; }
 #health .bar { width: 150px; height: 4px; background: rgba(255, 255, 255, .15); }
 #health .bar i { display: block; height: 100%; background: var(--fg); transition: width .2s; }
 #health.low { color: var(--danger); }
+/* help arriving (E.AID): a short line each above the health, fading; the bar flashes green while it heals */
+#aidFeed { position: absolute; left: calc(14px + var(--safe-l)); bottom: calc(86px + var(--safe-b)); align-items: flex-start; display: flex; flex-direction: column; gap: 3px; font-size: 12px; letter-spacing: .12em; text-transform: uppercase; pointer-events: none; text-shadow: 0 1px 3px rgba(0, 0, 0, .9); }
+#aidFeed div { transition: opacity .6s, transform .3s; white-space: nowrap; padding: 2px 34px 2px 8px; background: linear-gradient(to right, rgba(6, 9, 7, .6), rgba(6, 9, 7, 0)); }
+#aidFeed div.new { opacity: 0; transform: translateY(6px); }
+#aidFeed div.gone { opacity: 0; }
+#aidFeed b { font-weight: 700; margin-right: .5em; }
+#health.healed .bar i { background: var(--good) !important; box-shadow: 0 0 8px rgba(143, 210, 138, .8); }
+#health.healed span { color: var(--good); }
+#ammo .kit { font-size: 11px; letter-spacing: .16em; color: var(--good); margin-top: 2px; }
+#ammo .kit.wait { color: var(--dim); }
+/* an engineer at work: the vehicle's state while the tools are out */
+#repair { position: absolute; left: 50%; bottom: calc(50% - 92px); transform: translateX(-50%); text-align: center; min-width: 240px; white-space: nowrap; }
+#repair .label { font-size: 12px; letter-spacing: .26em; margin-bottom: 5px; }
+#repair .bar { height: 5px; background: rgba(255, 255, 255, .14); }
+#repair .bar i { display: block; height: 100%; width: 0; background: var(--good); transition: width .2s; }
 #ammo { position: absolute; right: calc(14px + var(--safe-r)); bottom: calc(10px + var(--safe-b)); text-align: right; padding: 8px 10px 6px 46px; background: linear-gradient(to left, rgba(6, 9, 7, .62), rgba(6, 9, 7, .38) 60%, rgba(6, 9, 7, 0)); text-shadow: 0 1px 3px rgba(0, 0, 0, .9); }
 #ammo .wname { font-size: 12px; font-weight: 700; letter-spacing: .24em; color: rgba(233, 236, 228, .88); text-transform: uppercase; }
 #ammo .count { font-weight: 700; }
@@ -444,7 +459,7 @@ button.danger { color: var(--danger); border-color: rgba(255, 74, 58, .5); }
 #benchBox.running h2 { font-size: 11px; }
 #benchBox.running #benchOut { display: none; }
 #unlockHint { position: fixed; left: 50%; top: 58%; transform: translateX(-50%); padding: 8px 16px; background: rgba(5, 7, 6, .62); border: 1px solid var(--line); color: var(--fg); font-size: 13px; letter-spacing: .08em; white-space: nowrap; pointer-events: none; }
-body.dead #crosshair, body.dead #minimap, body.dead #health, body.dead #ammo, body.dead #overlay, body.dead #reloadHint, body.dead #prompt, body.dead #hitmarker, body.dead #vehHud, body.dead #coach { visibility: hidden; }
+body.dead #crosshair, body.dead #minimap, body.dead #health, body.dead #ammo, body.dead #overlay, body.dead #reloadHint, body.dead #prompt, body.dead #hitmarker, body.dead #vehHud, body.dead #coach, body.dead #repair { visibility: hidden; }
 #perf { position: fixed; left: 8px; top: 180px; margin: 0; padding: 6px 8px; background: rgba(0, 0, 0, .62); color: #cfe8c8; font: 11px/1.45 var(--mono); pointer-events: none; z-index: 50; white-space: pre; }
 @media (max-width: 720px) { #perf { right: 8px; top: 120px; font-size: 9px; white-space: pre-wrap; } }   /* ?perf on a phone */
 #killBanner { opacity: 0; position: absolute; left: 50%; top: 62%; transform: translateX(-50%); text-align: center; pointer-events: none; font-weight: 800; letter-spacing: .14em; text-shadow: 0 1px 3px rgba(0, 0, 0, .8); transition: opacity .4s; }
@@ -470,9 +485,13 @@ body:has(#menu:not([hidden])) #touch, body:has(#deploy:not([hidden])) #touch, bo
 #touch .b-nade { right: calc(252px + var(--safe-r)); bottom: calc(26px + var(--safe-b)); width: 48px; height: 48px; }
 #touch .b-weapon { right: calc(308px + var(--safe-r)); bottom: calc(26px + var(--safe-b)); width: 48px; height: 48px; }
 #touch .b-use { right: calc(364px + var(--safe-r)); bottom: calc(26px + var(--safe-b)); width: 48px; height: 48px; }
+#touch .b-kit { display: none; right: calc(196px + var(--safe-r)); bottom: calc(84px + var(--safe-b)); width: 48px; height: 48px; border-color: rgba(143, 210, 138, .6); }   /* a medic's first aid kit (input.gadget) */
+#touch.gadget:not(.veh) .b-kit { display: block; }
+#touch .b-kit.cooling { opacity: .4; }
 @media (pointer: coarse) {
   #minimap { width: 112px; height: 112px; }
   #health { font-size: 22px; } #health .bar { width: 100px; }
+  #aidFeed { bottom: calc(150px + var(--safe-b)); font-size: 10px; }   /* above the ammo block */
   #teamChip { bottom: calc(48px + var(--safe-b)); font-size: 10px; }
   #ammo { right: auto; left: calc(14px + var(--safe-l)); bottom: calc(66px + var(--safe-b)); text-align: left; padding: 4px 30px 4px 10px; background: linear-gradient(to right, rgba(6, 9, 7, .5), transparent); } #ammo .mag { font-size: 26px; } #ammo .wname { font-size: 10px; }   /* above the health block, clear of the button rows */
   #teamChip { display: none; }

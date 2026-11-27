@@ -101,8 +101,10 @@
     <div id="notice"></div>
     <div id="killBanner"><div class="main"></div><div class="sub"></div></div>
     <div id="teamChip"></div>
+    <div id="repair" hidden><div class="label"></div><div class="bar"><i></i></div></div>
+    <div id="aidFeed" aria-live="polite"></div>
     <div id="health"><span>100</span><div class="bar"><i></i></div></div>
-    <div id="ammo"><div class="wname"></div><div class="count"><span class="mag">30</span><span class="res">/ 180</span></div><div class="nades"></div></div>
+    <div id="ammo"><div class="wname"></div><div class="count"><span class="mag">30</span><span class="res">/ 180</span></div><div class="nades"></div><div class="kit" hidden></div></div>
     <div id="vehHud" hidden>
       <div class="vname"></div>
       <div class="hp"><i></i></div>
@@ -130,7 +132,7 @@
         <div class="sect">Match settings <span class="by"></span></div>
         <div class="form">
           <label>Visibility<select id="mrPublic"><option value="1">Public: in the list</option><option value="0">Private: joined by code</option></select></label>
-          <label>Maps<select id="mrMaps"><option value="random">Random</option><option value="list">Chosen</option></select></label>
+          <label>Maps<select id="mrMaps"><option value="rotation">Default rotation</option><option value="random">Random</option><option value="list">Other</option></select></label>
           <div id="mrMapList" hidden><div class="maps"></div><div class="seedRow"><input id="mrSeed" type="number" min="1" placeholder="Seed" aria-label="Seed"><button id="mrAddSeed" class="ghost">Add seed</button></div></div>
           <label>Rounds to win<select id="mrRounds"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option></select></label>
           <label>Bots<select id="mrBots"><option value="fill">Fill open places</option><option value="none">None</option><option value="4">4</option><option value="8">8</option><option value="16">16</option><option value="24">24</option></select></label>
@@ -261,6 +263,7 @@
     <button class="b-ping" aria-label="Mark objective or danger">PING</button>
     <button class="b-aid" aria-label="Request revive or repair">AID</button>
     <button class="b-use">USE</button>
+    <button class="b-kit" aria-label="Throw a first aid kit">KIT</button>
     <button class="b-menu" aria-label="Menu and settings">II</button>
     <button class="b-light" aria-label="Flashlight">LAMP</button>
     <button class="b-map" aria-label="Map"></button>

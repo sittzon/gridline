@@ -2,7 +2,7 @@
 import { Renderer, startShaders, shadersSettled, fxBase, timePrograms, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK, QUALITY, withRelief, titlePreset, renderSize, deviceClass, resScale } from './renderer.js';
 import { Effects, LEAF, LEAF_COLS } from './particles.js';
 import { loadMeshes } from '/fieldkit/assets/meshes.js';
-import { RELOAD_KEYS, ShapeWriter, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh } from './models.js';
+import { RELOAD_KEYS, ShapeWriter, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh } from './models.js';
 import { loadCharacters, Rig, animate, armIK, writePalette, bonePos, boneMat, WHEEL_GRIP } from './characters.js';
 import { Audio } from './audio.js';
 import { houseDetail } from './houses.js';
@@ -29,7 +29,7 @@ import { toWorldX, toWorldZ, toLocalX, toLocalZ, turnInstance } from '/shared/fr
 let MAP_SIZE = 400, PLAY_BOUND = 188;
 import { createPlayerState, copyPlayerState, stepPlayer, shotDirection, shotSeed, rayPlayer, eyeHeight } from '/shared/sim.js';
 import { readSelf, readEnv, readRosterEntry, quantizeInput, E, HIT, JOIN } from '/shared/protocol.js';
-import { PROTOCOL_VERSION, botSkillName, DT, TICK_RATE, WEAPONS, START_TICKETS, FLAG, PROJ, SNAPSHOT_EVERY, PLAYER, BOOM, KW, KW_NAMES, BTN, AMMO_CRATE, CLASS, CLASS_NAMES, ABILITY, GRENADE, CALLOUT, CALLOUT_LABELS, RIFLE_HANDLING, SURFACE, TEAM_NAMES } from '/shared/constants.js';
+import { PROTOCOL_VERSION, botSkillName, DT, TICK_RATE, WEAPONS, START_TICKETS, FLAG, PROJ, SNAPSHOT_EVERY, PLAYER, BOOM, KW, KW_NAMES, BTN, AMMO_CRATE, CLASS, CLASS_NAMES, ABILITY, KIT, AID, GRENADE, CALLOUT, CALLOUT_LABELS, RIFLE_HANDLING, SURFACE, TEAM_NAMES } from '/shared/constants.js';
 import {
   VT, VW, VDEF, copyVehicle, readVehFull, stepVehicle, stepSeat, newVehEvent, seatWorld, seatMuzzle, seatAim, shotSpread, TANK_MG_MIN_PITCH,
   groundTilt, rayVehicle, distToVehicle, toWorld, heliPush, boatSolid, parkedPush, HELI_FUEL,
@@ -49,6 +49,7 @@ const input = new Input(canvas, $('#touch'));
 let renderer = null, fx = null, map = null;
 
 const G = {
+  kit: { readyAt: 0, out: 0, max: KIT.max }, kitThrowT: -9, toolT: 0, toolK: 0,   // (a medic's kits: E.KIT; an engineer's tools: the stance bit)
   myId: -1, team: 0, squad: -1, marks: new Map(), seed: 0, round: null,
   rebuilds: {},   // static rebuilds since telemetry last looked: { patched: n, <why a full one ran>: n }
   titleHoldGaveUp: new URLSearchParams(location.search).has('slowWarm'),   // (?slowWarm: the title's warm-up as after a hold that gave up, one program a frame)
@@ -293,7 +294,8 @@ function drawSoldier(p, key) {
   const recoil = p.shotAt ? Math.max(0, 1 - (G.time - p.shotAt) / 0.14) ** 2 : 0;   // a kick on every shot, gone in a few frames
   const A = animArgs;   // (one object for every soldier, every field set each time: animate keeps none of it)
   A.x = p.x; A.y = p.y; A.z = p.z; A.yaw = p.yaw; A.pitch = p.pitch || 0; A.speed = p.speed || 0; A.vx = p.vx || 0; A.vz = p.vz || 0; A.vy = p.vy || 0;
-  A.crouch = p.crouch; A.prone = p.prone; A.ads = p.ads && !p.reload; A.sprint = p.sprint || (p.speed || 0) > 6.6; A.dead = dead; A.seated = p.seated;
+  const working = !!p.repairing && dead < 0.5 && !p.seated && !p.prone;   // an engineer at a vehicle: crouched over the work, tools out
+  A.crouch = p.crouch || working; A.prone = p.prone; A.ads = p.ads && !p.reload && !working; A.sprint = p.sprint || (p.speed || 0) > 6.6; A.dead = dead; A.seated = p.seated;
   A.airborne = ((p.vy || 0) > 2.6 || (p.vy || 0) < -3.2) && !p.seated; A.drive = !!p.wheel && !!p.seated; A.recoil = recoil;
   A.root = p.root || null;
   A.deathVar = typeof p.id === 'number' ? (p.id + Math.floor((p.deadAt || 0) * 7)) % 3 : undefined; A.face = p.face;
@@ -316,12 +318,13 @@ function drawSoldier(p, key) {
       mat4.compose(aimM, 0, 0, 0, 0.3, 1.05, 0.15, 1, 1, 1); mat4.multiply(aimM, R, aimM);
       aimM[12] = mx + R[0] * 0.06 - R[4] * 0.36; aimM[13] = my + R[1] * 0.06 - R[5] * 0.36; aimM[14] = mz + R[2] * 0.06 - R[6] * 0.36;
     } else if (p.seated) mat4.compose(aimM, mx + Math.cos(p.yaw) * 0.06, my - 0.36, mz - Math.sin(p.yaw) * 0.06, p.yaw + 0.3, 1.05, 0.15, 1, 1, 1);   // riding: rifle upright between the knees
+    else if (working) mat4.compose(aimM, mx, my, mz, p.yaw, -0.2, 0, 1, 1, 1);   // (the wrench works low in front: toolPose)
     else {
       const kb = recoil * 0.035, sy = Math.sin(p.yaw), cy = Math.cos(p.yaw);
       mat4.compose(aimM, mx + sy * kb, my + 0.035, mz + cy * kb, p.yaw + st.runT * 0.45, (p.pitch || 0) - reloadDip - st.runT * 0.75 + recoil * 0.03, 0, 1, 1, 1);
     }
     const ww = writerFor(p.x, p.y + 1, p.z, 1.2);
-    const hw = writeHeldWeapon(ww || dynShadow, aimM, heldArgs(p, reloadP, !ww || ww === dynShadow || dist > 30, dist > 9));
+    const hw = writeHeldWeapon(ww || dynShadow, aimM, heldArgs(p, reloadP, !ww || ww === dynShadow || dist > 30, dist > 9, working));
     armIK(rig, hw.grip, hw.fore, hw.wristR, hw.wristL);
     (st.aim ||= new Float32Array(16)).set(aimM); st.armed = true;
   } else st.armed = false;
@@ -349,7 +352,7 @@ function carryPose(p, st, rig, def, dist, lod) {
 }
 const carryAim = new Float32Array(16), rowPool = [], classDefs = [], animArgs = {}, heldArg = {};
 // writeHeldWeapon's few inputs, in one object reused (it keeps none of it)
-function heldArgs(p, reloadP, far, mid) { const h = heldArg; h.weapon = p.weapon; h.stabT = p.stabT; h.reload = p.reload; h.reloadP = reloadP; h.far = far; h.mid = mid; return h; }
+function heldArgs(p, reloadP, far, mid, working = !!p.repairing && !p.seated && !p.prone) { const h = heldArg; h.weapon = p.weapon; h.stabT = p.stabT; h.reload = p.reload; h.reloadP = reloadP; h.far = far; h.mid = mid; h.tool = working ? (p.toolK ?? 0) : -1; return h; }
 // a soldier's mesh detail this frame: full only for the few right in front of the camera (the low preset never uses
 // it); worked out before it's animated (drawSoldier: a mid or far mesh may need only the body bones)
 function soldierLod(p, d) {
@@ -498,7 +501,43 @@ const envPhys = () => ({ wet: G.env.wet });
 // live state and only the extras are set (the HUD keeps none of it). One view per call: their extras differ.
 const hudViews = {};
 function hudView(name, extras) { return Object.assign(hudViews[name] ||= Object.create(G), extras); }
-const visEnv = () => (G.envOverride ? { ...G.env, ...G.envOverride } : G.env);
+// The sun's hour as drawn. Snapshots carry the hour in hundredths (`readEnv`): a step every 0.6 s of a 24-minute day,
+// ~2 s round dawn and dusk where the server's clock slows (`clockRate` in server/environment.js). A low sun hopped at
+// each one: the terminator and the long shadows across a mountainside jumped, and the shadow map's re-cast fades
+// (`turn` in renderer.js) could only start at a hop and then stood still till the next. This clock runs on at the rate
+// the hundredths have been coming and eases onto the server's hour; a jump it can't follow (a new round, an admin
+// `time` racing faster than it adapts) it takes at once. Physics never reads the hour. It runs on the real clock, not
+// G.time: a frame's dt is capped, so G.time falls behind whenever frames come slowly (a busy or hidden page).
+const sunClock = { t: -1, srv: -1, at: 0, rate: 0, last: 0 };
+const wrapHour = (h) => ((h % 24) + 36) % 24 - 12;   // a difference of hours, in [-12, 12)
+function tickSunClock() {
+  const c = sunClock, s = G.env.time, now = performance.now() / 1000;
+  const dt = c.last ? Math.min(now - c.last, 2) : 0; c.last = now;
+  if (s !== c.srv) {
+    const d = wrapHour(s - c.srv), el = now - c.at;
+    // (a hundredth or a few: the rate it came at, eased over the snapshots' jitter; a rate far off - an admin's `time`
+    // speeding up or slowing down - is taken at once)
+    const r = d / el;
+    if (c.srv >= 0 && d > 0 && d < 0.5 && el > 0.05 && el < 10) c.rate = c.rate > 0 && r > c.rate * 0.6 && r < c.rate * 1.6 ? c.rate + (r - c.rate) * 0.25 : r;
+    else if (c.srv >= 0) c.rate = 0;
+    c.srv = s; c.at = now;
+  }
+  if (c.t < 0) c.t = s;
+  // where the server's hour is now: it reads `s` from the moment it was rounded up to it (half a hundredth before)
+  const want = s - 0.005 + Math.min(c.rate * (now - c.at), 0.01);
+  const err = wrapHour(want - c.t);
+  if (Math.abs(err) > 0.25) { c.t = ((want % 24) + 24) % 24; return; }   // (a new round, a jump: taken at once)
+  // never backwards, and never past where the server's hour can be yet (s + 0.005): there it waits for the next
+  let step = Math.max(0, c.rate * dt + err * (1 - Math.exp(-dt / 2.5)));
+  step = Math.min(step, Math.max(0, wrapHour(s + 0.005 - c.t)));
+  c.t = (c.t + step) % 24;
+}
+const visEnvLive = {};
+const visEnv = () => {
+  const e = Object.assign(visEnvLive, G.env);
+  if (sunClock.t >= 0) e.time = sunClock.t;
+  return G.envOverride ? Object.assign(e, G.envOverride) : e;
+};
 
 // ---------------- networking ----------------
 // The road texture (roadtex.js) is painted in a worker as soon as a map file arrives, while the shaders compile, so
@@ -2218,7 +2257,7 @@ function onSnapshot(r) {
       id, alive: bits & 1, team: (bits >> 1) & 1, crouch: (bits >> 2) & 1, ads: (bits >> 3) & 1, firing: (bits >> 4) & 1, reload: (bits >> 5) & 1, sprint: (bits >> 6) & 1,
       x: r.pos(), y: r.pos(), z: r.pos(), yaw: (r.u16() / 65535) * Math.PI * 2 - Math.PI, pitch: r.i16() / 20000, health: r.u8(), weapon: r.u8(),
     };
-    const veh = r.u8(); p.veh = veh === 255 ? -1 : veh; p.seat = r.u8(); const stance = r.u8(); p.prone = stance & 1; p.spawnSafe = !!(stance & 2);
+    const veh = r.u8(); p.veh = veh === 255 ? -1 : veh; p.seat = r.u8(); const stance = r.u8(); p.prone = stance & 1; p.spawnSafe = !!(stance & 2); p.repairing = (stance >> 2) & 1;
     players.set(id, p);
   }
   const vehicles = new Map();
@@ -2453,6 +2492,13 @@ function onEvents(r) {
         if (t !== 255) { hud.notice('RETURN TO THE COMBAT AREA', '#ff4a3a', 2.5, 2); audio.hit?.(false, true); }
         break;
       }
+      case E.AID: { const kind = r.u8(), by = r.u8(), n = r.u8(); onAid(kind, by, n); break; }   // help arriving (to us)
+      case E.KIT: {   // our first aid kits: the time to the next and how many are out (sent on a throw and when one goes)
+        const t = r.u8(), out = r.u8(), threw = out > G.kit.out || t >= KIT.cooldown * 10 - 2;
+        G.kit.readyAt = G.time + t / 10; G.kit.out = out;
+        if (threw && t > 0) { G.kitThrowT = G.time; audio.throwSound(null); hintUsed('kit'); }
+        break;
+      }
       case E.BURN: {   // a tree or bush caught fire, or burnt out: on the interpolated timeline (the bolt that lit it is too)
         const what = r.u8(), i = r.u16(), dur = r.u8();
         G.events.push({ tick, type, kind: what & 1, i, dur, out: (what >> 1) === 2 });
@@ -2515,6 +2561,23 @@ function onEvents(r) {
       default: console.warn('unknown event', type); return;
     }
   }
+}
+
+// an engineer's work: strokes a second, and what each stroke does (pos null: our own)
+const TOOL_RATE = 1.4;
+function workStroke(x, y, z, yaw, pos) {
+  audio.toolClank(pos, pos ? 1 : 0.8);
+  if (Math.random() < 0.45) fx.workSparks(x - Math.sin(yaw) * 0.55 + Math.cos(yaw) * 0.12, y + 0.65, z - Math.cos(yaw) * 0.55 - Math.sin(yaw) * 0.12, -Math.sin(yaw), -Math.cos(yaw));
+}
+// E.AID: someone helped us (or a teammate took our kit): a line above the health, and a sound
+function onAid(kind, by, n) {
+  const who = G.roster.get(by)?.name || '';
+  if (kind === AID.HEAL) hud.aid(`+${n} HP`, who && `medic ${who}`, 'var(--good)', true);
+  else if (kind === AID.KIT) { hud.aid(`+${n} HP · first aid kit`, who && by !== G.myId ? who : '', 'var(--good)', true); }
+  else if (kind === AID.AMMO) hud.aid(`+${n} rounds`, who, 'var(--fg)');
+  else if (kind === AID.REPAIR) hud.aid(`Repaired · ${n}%`, who && `engineer ${who}`, 'var(--fg)');
+  else if (kind === AID.GAVE) { hud.aid(`Kit taken · +${n} HP  +10`, who, 'var(--good)'); }
+  if (kind !== AID.GAVE) audio.aidSound(kind);
 }
 
 function onLightning(x, z, seed) {
@@ -3104,6 +3167,7 @@ function frameBody(now) {
   }
   if (spectating && G.holdView && G.viewerBack && G.snapA) G.holdView = G.viewerBack = 0;   // the viewer's world is up again
   G.time += dt;
+  tickSunClock();
   input.adsAmount = G.adsT;
   if (!spectating) handleUiKeys();
   const perfT0 = performance.now();
@@ -3459,7 +3523,11 @@ function frameBody(now) {
       camPos: eye, yaw, pitch, weapon: s.weapon, ads: G.adsT, bob: G.bob, bobAmt: G.bobAmt, sway: [G.swayX, G.swayY],
       stab: G.stabT || 0, recoil: G.recoil, reload: reloadP, switchT: s.switchT > 0 ? Math.sin((s.switchT / 0.45) * Math.PI) : 0, sprint: G.sprintT, team: G.team,
       hasRocket: s.mag[1] > 0, skinArms: !!CHARS && !window.BF?.primitiveSoldiers,
+      tool: G.toolT >= 0.5 ? G.toolK : -1, toolDip: G.toolT >= 0.5 ? (1 - G.toolT) * 2 : 0,
     };
+    if (G.toolT > 0 && G.toolT < 0.5) vmIn.switchT = Math.max(vmIn.switchT, G.toolT * 2);   // the gun dips out before the wrench comes up
+    const kitT = G.time - G.kitThrowT;
+    if (kitT < 0.5) vmIn.switchT = Math.max(vmIn.switchT, Math.sin(kitT / 0.5 * Math.PI) * 0.8);   // a kit thrown: the gun drops a moment
     G.vmGun = writeViewModel(vm, vmIn); pm('v.weapon');
     if (vmIn.hands) firstPersonArms(vmIn.hands, eye, yaw, pitch);
     pm('v.arms');
@@ -3592,8 +3660,12 @@ function frameBody(now) {
   }
   const prompt = promptText(s, inVeh);
   input.useTarget = prompt.some((a) => a.key === 'E');   // (a pad's Y uses it instead of swapping weapons)
+  const medic = settings.cls === CLASS.MEDIC;
+  input.gadget = medic && G.alive && !inVeh;   // (Q, D-pad down and the KIT button throw a kit; else Q swaps weapons)
+  if (input.isTouch) { const kb = input.touchRoot?.querySelector('.b-kit'), cool = G.kit.readyAt > G.time || G.kit.out >= KIT.max; if (kb && kb._cool !== cool) { kb._cool = cool; kb.classList.toggle('cooling', cool); } }
+  const repair = ownRepair(s, inVeh, dt);
   const outLeft = G.outUntil > 0 && G.alive ? Math.max(0, G.outUntil - performance.now() / 1000) : -1;   // (E.BOUNDS)
-  hud.update(hudView('update', { self: s, dt, spreadPx, ads: G.adsT, capture, startTickets: G.startTickets, netText: G.netText || '', vehicle: inVeh ? vehicleHudInfo(inVeh) : null, prompt, outLeft }));
+  hud.update(hudView('update', { self: s, dt, spreadPx, ads: G.adsT, capture, startTickets: G.startTickets, netText: G.netText || '', vehicle: inVeh ? vehicleHudInfo(inVeh) : null, prompt, outLeft, kit: medic && G.alive ? G.kit : null, repair }));
   const grenades = [];
   for (const pr of G.projs) if (pr.type === PROJ.GRENADE) grenades.push(pr);
   const vehList = [...G.vehicles.values()];
@@ -3732,10 +3804,14 @@ function updateRemote(renderTick, dt) {
     r.yaw = lerpAngle(pa.yaw, pb.yaw, tt); r.pitch = lerp(pa.pitch, pb.pitch, tt);
     const src = tt < 0.5 ? pa : pb;
     r.alive = src.alive; r.team = src.team; r.crouch = src.crouch; r.prone = src.prone; r.weapon = src.weapon; r.reload = src.reload; r.health = src.health; r.ads = src.ads; r.sprint = src.sprint;
-    r.veh = src.veh; r.seat = src.seat; r.spawnSafe = src.spawnSafe; r.squad = G.roster.get(id)?.squad;
+    r.veh = src.veh; r.seat = src.seat; r.spawnSafe = src.spawnSafe; r.repairing = src.alive && src.veh < 0 ? src.repairing : 0; r.squad = G.roster.get(id)?.squad;
     if (wasAlive && !r.alive && !r.deadAt) r.deadAt = G.time;
     if (r.alive) r.deadAt = 0;
     if (src.firing && id !== G.myId) r.spotted = Math.max(r.spotted, 1.5);
+    if (r.repairing && dt > 0) {   // an engineer's strokes: a knock on the hull at the end of each, now and then a spark
+      const k0 = r.toolK || 0; r.toolK = (k0 + dt * TOOL_RATE) % 1;
+      if (k0 < 0.25 && r.toolK >= 0.25 && id !== G.myId) workStroke(r.x, r.y, r.z, r.yaw, [r.x, r.y + 0.8, r.z]);
+    }
     if (r.alive && r.speed > 2 && id !== G.myId && r.veh < 0) {
       r.stepAcc = (r.stepAcc || 0) + r.speed * dt;
       if (r.stepAcc > 2.2) {
@@ -4120,6 +4196,11 @@ function writeProjectiles(dt) {
       mat4.compose(tmpM, p.x, p.y, p.z, yaw, pitch, 0, 1, 1, 1);
       dyn.box(tmpM, 0, 0, 0, 0.12, 0.12, 0.5, [6, 4, 1.5], MAT.EMISSIVE);
       fx.shellTrail(p.x, p.y, p.z);
+    } else if (p.type === PROJ.KIT) {   // a first aid kit: tumbling in flight, lying flat once down (a faint glow to find it by)
+      const flying = sp > 0.3;
+      mat4.compose(tmpM, p.x, p.y, p.z, flying ? G.time * 6 + p.id : p.id * 2.4, flying ? G.time * 4 : 0, 0, 1, 1, 1);
+      kitMesh(dyn, tmpM);
+      if (!flying) fx.light(p.x, p.y + 0.3, p.z, 2.2, 0.55, 1, 0.55, 0.6 + 0.3 * Math.sin(G.time * 3 + p.id), 0.02);
     } else {
       mat4.compose(tmpM, p.x, p.y, p.z, G.time * 8 + p.id, G.time * 11, 0, 1, 1, 1);
       grenadeMesh(dyn, tmpM);
@@ -4422,6 +4503,25 @@ function promptText(s, inVeh) {
   return [];
 }
 
+// our own engineer at work (the stance bit in the snapshot): the tools come up (G.toolT), the strokes run (G.toolK),
+// and the HUD shows what's being mended - the nearest damaged friendly vehicle within reach
+function ownRepair(s, inVeh, dt) {
+  const me = G.remote.get(G.myId), working = G.alive && !inVeh && !!me?.repairing;
+  G.toolT = clamp(G.toolT + (working ? dt : -dt) / 0.35, 0, 1);
+  if (G.toolT >= 0.5) {
+    const k0 = G.toolK; G.toolK = (k0 + dt * TOOL_RATE) % 1;
+    if (k0 < 0.25 && G.toolK >= 0.25) workStroke(s.x, s.y, s.z, input.yaw, null);
+  } else G.toolK = 0;
+  if (!working) return null;
+  let best = null, bd = ABILITY.repairReach + 0.6;
+  for (const rv of G.vehicles.values()) {
+    if (!rv.alive || rv.team !== G.team) continue;
+    const d = distToVehicle(rv, s.x, s.y + 1, s.z);
+    if (d < bd) { bd = d; best = rv; }
+  }
+  return best ? { name: VDEF[best.type].name.toUpperCase(), hp: best.hp } : null;
+}
+
 // coach line at the first few spawns: the less obvious keys, plus what the chosen class does
 function onSpawned() {
   hud.deathCard(null);
@@ -4429,7 +4529,7 @@ function onSpawned() {
   let n = 0; try { n = Number(localStorage.getItem('gl.coach')) || 0; localStorage.setItem('gl.coach', String(n + 1)); } catch { n = 99; }
   if (n >= 3) return;
   const items = input.coarse && input.device !== 'pad' ? [[['Z'], 'Prone'], [['M'], 'Map'], [['Tab'], 'Scores'], [['B'], 'Mark']]   // touch: what the buttons don't say
-    : [[['Z'], 'Prone'], [['C'], 'Crouch'], [['G'], 'Grenade'], [['Q'], 'Swap weapon'], [['P'], 'Menu & controls']];
+    : [[['Z'], 'Prone'], [['C'], 'Crouch'], [['G'], 'Grenade'], settings.cls === CLASS.MEDIC ? [['Q'], 'First aid kit'] : [['1', '2'], 'Rifle / launcher'], [['P'], 'Menu & controls']];
   hud.coach(items, 7);
 }
 
@@ -4883,8 +4983,8 @@ function watchBar() {
 // class picker on the deploy screen (remembered between sessions)
 const CLASS_ROLE = [
   '<b>RIFLEMAN</b> · rifle, launcher, grenades. Squadmates near you are kept supplied with ammo.',
-  () => `<b>MEDIC</b> · heals teammates near you; ${kbd('E')} beside a fallen teammate revives them.`,
-  '<b>ENGINEER</b> · repairs friendly vehicles near you; first to the tanks and the bridges.',
+  () => `<b>MEDIC</b> · heals teammates near you; ${kbd('Q')} throws a first aid kit; ${kbd('E')} beside a fallen teammate revives them.`,
+  '<b>ENGINEER</b> · stand at a damaged friendly vehicle, not firing or aiming, and the tools come out: you repair it.',
 ];
 function pickClass(c) {
   settings.cls = c; try { localStorage.setItem('bf.class', String(c)); } catch { /* no storage */ }
@@ -5529,6 +5629,7 @@ window.BF = { get governor() { return gov; },
   telemetry: { status: () => telemetry?.status() ?? { on: false }, flush: () => telemetry?.flush(), off() { try { localStorage.setItem('gl.telemetry', '0'); } catch { /* blocked */ } return telemetry ? telemetry.stop('turned off on this device') : 'telemetry off'; } }, get extras() { return extras; }, cpu(level) { if (level !== undefined) cpu.set(level); return cpu.level; }, reloadKeys: RELOAD_KEYS, boot: bootLog, prof: profile, shaderTimes: timePrograms, get quality() { return autoSummary(); },
   // BF.env({ time: 12, rain: 0, cloud: 0.2 }): draw that time and weather over the server's (dev; BF.env() hands it back)
   env(o) { G.envOverride = o || null; return visEnv(); },
+  sunClock,   // the sun's hour as drawn (t), the server's (srv) and the rate it's coming at (hours per second)
   // BF.lightTest(): what the lights cost here and now (bench.js; at night, standing where it's slow); sent as telemetry
   lightTest(opts) { return runLightTest({ G, renderer }, opts).then((r) => { telemetry?.bench({ source: 'console', kind: 'lights', result: r }); return r; }); },
   // BF.report(): a performance report from this machine (bench.js), copied to the clipboard to send
