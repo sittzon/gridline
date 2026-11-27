@@ -122,10 +122,13 @@ const quatAngle = (q, o, p, s) => { const d = Math.abs(q[o] * p[s] + q[o + 1] * 
 export function checkCharacters(root = ROOT) {
   const man = JSON.parse(readFileSync(join(root, 'public/models/characters.json'), 'utf8')), bin = readFileSync(join(root, 'public/models/characters.bin'));
   const nb = man.boneNames.length, out = [];
+  // a level marked body (build_characters.py bake_body) is animated on the body bones alone: any weight on a finger or
+  // face bone would leave that part frozen in the bind pose
+  const offBody = man.boneNames.map((b) => /^(index|middle|ring|pinky|thumb)_|^(jaw|lip_up|mouth_[lr]|cheek_[lr]|eye_[lr]|lid_(up|lo)_[lr]|brow_[lr])$/.test(b));
   for (const [name, c] of Object.entries(man.classes)) {
     const F = [], lods = c.lods.map((l, k) => {
       const V = new Uint8Array(bin.buffer, bin.byteOffset + l.vo, l.vc * 32), P = new DataView(bin.buffer, bin.byteOffset + l.vo, l.vc * 32);
-      let badW = 0, badJ = 0, maxInf = 0, nonFinite = 0, area = 0;
+      let badW = 0, badJ = 0, maxInf = 0, nonFinite = 0, area = 0, offW = 0;
       const byMat = new Map();   // surface per material (the normal's w), to see a level lose a whole one
       const I = l.u32 ? new Uint32Array(bin.buffer, bin.byteOffset + l.io, l.ic) : new Uint16Array(bin.buffer, bin.byteOffset + l.io, l.ic);
       const px = (i, a) => P.getFloat32(i * 32 + a * 4, true);
@@ -140,15 +143,18 @@ export function checkCharacters(root = ROOT) {
         const o = i * 32;
         for (let a = 0; a < 3; a++) { const v = P.getFloat32(o + a * 4, true); if (!Number.isFinite(v)) nonFinite++; else { mn[a] = Math.min(mn[a], v); mx[a] = Math.max(mx[a], v); } }
         let sum = 0, inf = 0;
-        for (let j = 0; j < 4; j++) { const w = V[o + 28 + j]; sum += w; if (w) { inf++; if (V[o + 24 + j] >= nb) badJ++; } }
+        let off = false;
+        for (let j = 0; j < 4; j++) { const w = V[o + 28 + j]; sum += w; if (w) { inf++; if (V[o + 24 + j] >= nb) badJ++; else if (offBody[V[o + 24 + j]] && w > 2) off = true; } }
+        if (off) offW++;
         if (Math.abs(sum - 255) > 3) badW++;
         maxInf = Math.max(maxInf, inf);
       }
       if (nonFinite) F.push({ sev: 'warn', mesh: `lod${k}`, text: `${nonFinite} vertex coordinates NaN or infinite` });
       if (badW) F.push({ sev: 'warn', mesh: `lod${k}`, text: `${badW} vertices whose skin weights don't add up to 1 (they shrink or swell when posed)` });
       if (badJ) F.push({ sev: 'warn', mesh: `lod${k}`, text: `${badJ} vertices weighted to a bone the rig hasn't got` });
+      if (l.body && offW) F.push({ sev: 'warn', mesh: `lod${k}`, text: `marked body (animated on the body bones alone) but ${offW} vertices are weighted to a finger or face bone: frozen in the game` });
       const size = mx.map((v, a) => v - mn[a]);
-      return { tris: l.ic / 3, verts: l.vc, min: mn, max: mx, size: size.map(r2), diag: Math.hypot(...size), maxInfluences: maxInf, area, byMat };
+      return { body: !!l.body, tris: l.ic / 3, verts: l.vc, min: mn, max: mx, size: size.map(r2), diag: Math.hypot(...size), maxInfluences: maxInf, area, byMat };
     });
     for (let k = 1; k < lods.length; k++) {
       const s = boxStray(lods[0], lods[k]);
@@ -214,7 +220,10 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   try { notes = JSON.parse(readFileSync(join(ROOT, 'tools/model-lab/out/notes.json'), 'utf8')); } catch { /* none yet */ }
   let assets = runChecks();
   if (only) assets = assets.filter((a) => a.id.includes(only));
-  if (args.includes('--json')) { console.log(JSON.stringify(assets.map((a) => ({ ...a, feedback: notes[a.id] ?? null })), null, 2)); process.exit(0); }
+  if (args.includes('--json')) console.log(JSON.stringify(assets.map((a) => ({ ...a, feedback: notes[a.id] ?? null })), null, 2));   // (no process.exit: it cut a piped write off at 64 KB)
+  else report(assets, args, only, notes);
+}
+function report(assets, args, only, notes) {
   const shown = args.includes('--all') || only ? assets : args.includes('--feedback') ? assets.filter((a) => notes[a.id]) : assets.filter((a) => a.findings.length || notes[a.id]);
   for (const a of shown) {
     const t = a.tris ? `  tris ${a.tris.join(' / ')}` : a.kind === 'clip' ? `  ${a.frames} frames, ${a.secs} s${a.loop ? ', loops' : ''}` : '';

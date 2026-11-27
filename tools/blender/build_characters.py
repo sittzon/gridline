@@ -10,11 +10,12 @@
 #   1. MPFB base human from macro sliders + hand-picked face targets; skin, eyes, brows, lashes, hair
 #   2. uniform, boots and gloves grown from the body surface (so they skin exactly like it), class kit modelled on top
 #   3. game_engine rig (53 bones); every part weighted to it
-#   4. three LODs (the near two decimated with the face protected, the far one a remeshed proxy), one UV atlas per class (face gets the most texels),
+#   4. three LODs (the near two decimated with the face protected, the far one a remeshed proxy; the mid and far
+#      skinned to the body bones alone, the grip baked into the fingers: bake_body), one UV atlas per class (face gets the most texels),
 #      Cycles-baked albedo (+ alpha for hair cards) and tangent-space normal maps (skin pores, fabric weave, folds)
 #   5. keyframed clips authored on the rig (shared by all classes: same skeleton topology)
 #   6. export characters.bin / characters.json and <class>_albedo.webp / <class>_normal.webp
-import bpy, bmesh, math, os, sys, json, struct, random
+import bpy, bmesh, math, os, re, sys, json, struct, random
 import numpy as np
 from mathutils import Vector, Matrix, Quaternion, Euler
 from mathutils.bvhtree import BVHTree
@@ -2058,6 +2059,45 @@ def make_proxy(ob, level, tris):
         if m.type == 'ARMATURE': a = lod.modifiers.new('Armature', 'ARMATURE'); a.object = m.object
     return lod
 
+FINGER_BONE = re.compile(r'^(index|middle|ring|pinky|thumb)_0\d_([lr])$')
+FACE_BONE_NAMES = {'jaw', 'lip_up', 'mouth_l', 'mouth_r', 'cheek_l', 'cheek_r', 'eye_l', 'eye_r', 'lid_up_l', 'lid_up_r', 'lid_lo_l', 'lid_lo_r', 'brow_l', 'brow_r'}
+
+def bake_body(lod):
+    """A mid or far LOD skinned to the body bones alone: the fingers take the grip every soldier holds (the 'grip' clip,
+    which the game lays over every pose) for good, their weights go to the hand and the face's to the head. The game
+    then animates such a soldier on 21 bones of 67 (characters.js Rig.body; manifest 'body'). Past 7 m the fingers
+    were never anything but gripping, and the face's moves (blinks, gaze, breath) are under a pixel."""
+    rig = next(m.object for m in lod.modifiers if m.type == 'ARMATURE')
+    for pb in rig.pose.bones: pb.rotation_mode = 'QUATERNION'; pb.location = (0, 0, 0); pb.rotation_quaternion = (1, 0, 0, 0)
+    for name, (loc, q) in pose_to_basis(rig, GRIP).items():
+        pb = rig.pose.bones[name]; pb.location = loc; pb.rotation_quaternion = q
+    bpy.context.view_layer.update()
+    dg = bpy.context.evaluated_depsgraph_get()
+    ev = lod.evaluated_get(dg); em = ev.to_mesh()
+    assert len(em.vertices) == len(lod.data.vertices), 'bake_body: the LOD has modifiers besides its armature'
+    for v, e in zip(lod.data.vertices, em.vertices): v.co = e.co
+    ev.to_mesh_clear()
+    for pb in rig.pose.bones: pb.location = (0, 0, 0); pb.rotation_quaternion = (1, 0, 0, 0)
+    bpy.context.view_layer.update()
+    # weights: each finger's to its hand, the face's to the head
+    names = {g.index: g.name for g in lod.vertex_groups}
+    target = {}
+    for i, n in names.items():
+        m = FINGER_BONE.match(n)
+        if m: target[i] = 'hand_' + m.group(2)
+        elif n in FACE_BONE_NAMES: target[i] = 'head'
+    dst = {n: (lod.vertex_groups.get(n) or lod.vertex_groups.new(name=n)) for n in set(target.values())}
+    for v in lod.data.vertices:
+        add = {}
+        for g in v.groups:
+            if g.group in target and g.weight > 0: add[target[g.group]] = add.get(target[g.group], 0) + g.weight
+        for n, w in add.items():
+            cur = next((g.weight for g in v.groups if g.group == dst[n].index), 0.0)
+            dst[n].add([v.index], cur + w, 'REPLACE')
+    for i in sorted(target, reverse=True): lod.vertex_groups.remove(lod.vertex_groups[names[i]])
+    lod['body'] = True
+    return lod
+
 # ---------------------------------------------------------------- 5. animation clips
 # Poses are written as rotations about ARMATURE axes (Blender: +X character's left, +Y back, +Z up), in degrees,
 # applied in each bone's parent-relative rest frame: thigh -X swings the leg forward, calf +X bends the knee,
@@ -2362,7 +2402,7 @@ def export_class(cls, rig, lods, clips, outdir, blob, manifest):
         wide = nv > 65535
         while len(blob) % 4: blob.append(0)
         io = len(blob); blob += struct.pack(f'<{len(index)}{"I" if wide else "H"}', *index)
-        entry['lods'].append({'vo': vo, 'vc': nv, 'io': io, 'ic': len(index), 'u32': wide})
+        entry['lods'].append({'vo': vo, 'vc': nv, 'io': io, 'ic': len(index), 'u32': wide, **({'body': True} if lod.get('body') else {})})
         print('LOD', cls, i, 'verts', nv, 'tris', len(index) // 3)
     manifest['classes'][cls] = entry
 
@@ -2410,7 +2450,7 @@ def main():
             d_ = argv[argv.index('--save-lod0') + 1]; os.makedirs(d_, exist_ok=True)
             bpy.ops.wm.save_as_mainfile(filepath=os.path.abspath(os.path.join(d_, cls + '.blend')), copy=True)
         LT = LOD_TRIS_DETAIL if CLASSES[cls].get('detail') else LOD_TRIS
-        lods = [make_lod(lod0, 0, LT[0]), make_lod(lod0, 1, LT[1]), make_proxy(lod0, 2, LT[2])]   # (the far one remeshed: make_proxy)
+        lods = [make_lod(lod0, 0, LT[0]), bake_body(make_lod(lod0, 1, LT[1])), bake_body(make_proxy(lod0, 2, LT[2]))]   # (the far one remeshed: make_proxy; the mid and far on the body bones: bake_body)
         if not clips_done:
             clips = author_actions(rig, build_clips())
             export_clips(clips, blob, manifest, [b.name for b in rig.data.bones])

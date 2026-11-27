@@ -198,7 +198,16 @@ function prefetchNextMap() {
 }
 // startup timeline (BF.boot): ms since the page started, per step - to see what the title screen waits on
 const bootLog = new BootLog();
-const boot = (step) => bootLog.step(step);
+const boot = (step) => { bootLog.step(step); loadingStep(); };
+// the title's loading line (#loading, shown by early.js after 3 s): what the first frame still waits on, in order
+function loadingStep() {
+  const el = document.querySelector('#loading span');
+  if (!el || G.posterGone) return;
+  const h = (s) => bootLog.has(s);
+  const text = !h('socket open') ? 'Connecting' : !h('world ready') ? 'Loading the map'
+    : !h('shaders ready') ? 'Preparing the graphics' : 'Warming up';
+  if (el.textContent !== text) el.textContent = text;
+}
 boot('main.js running');
 startShaders(canvas);   // the shaders compile while the socket opens and the map builds (the Renderer takes them over)
 boot('shaders started');
@@ -3594,10 +3603,12 @@ function weatherEffects(eye, dt) {
 // on, so the frame under it is on screen, not still being presented, then removed
 function posterOut(now = 0) {
   const p = document.getElementById('poster');
-  if (!p || G.posterGone) return;
+  if (G.posterGone) return;
   if (now && (G.posterSince ||= now) && now - G.posterSince < 4000) return;   // (the offline scenery: give the live view its chance)
   G.posterGone = true;
-  document.documentElement.classList.remove('poster');   // (the menu's panel comes in as the poster goes: style.css)
+  document.documentElement.classList.remove('poster', 'loading');   // (the menu's panel comes in as the poster goes: style.css)
+  document.documentElement.classList.add('ready');
+  if (!p) return;
   if (!p.classList.contains('in')) { p.remove(); return; }
   requestAnimationFrame(() => requestAnimationFrame(() => {
     p.classList.add('out');

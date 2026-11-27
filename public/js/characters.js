@@ -28,7 +28,7 @@ export async function loadCharacters(base = '/models/', pre = null) {
     classes[name] = {
       name, scale: c.scale, albedo, normal,
       bones: c.bones.map((b) => ({ name: b.name, parent: b.parent, local: new Float32Array(b.local), invBind: new Float32Array(b.invBind) })),
-      lods: c.lods.map((l) => ({ verts: new Uint8Array(bin, l.vo, l.vc * 32), idx: l.u32 ? new Uint32Array(bin, l.io, l.ic) : new Uint16Array(bin, l.io, l.ic), count: l.ic, u32: l.u32 })),
+      lods: c.lods.map((l) => ({ verts: new Uint8Array(bin, l.vo, l.vc * 32), idx: l.u32 ? new Uint32Array(bin, l.io, l.ic) : new Uint16Array(bin, l.io, l.ic), count: l.ic, u32: l.u32, body: !!l.body })),   // body: skinned to the body bones alone (Rig.body)
     };
     // first-person arms: the LOD0 triangles that hang off the arm bones (sleeves, gloves or hands, cuffs)
     const armBone = c.bones.map((b) => /^(upperarm|lowerarm|hand|index|middle|ring|pinky|thumb)_/.test(b.name));   // whole arms: no open sleeve ends in view
@@ -133,6 +133,12 @@ export class Rig {
       this.face[name] = { i, r: [W[0] / sx, W[1] / sx, W[2] / sx, W[4] / sy, W[5] / sy, W[6] / sy, W[8] / sz, W[9] / sz, W[10] / sz] };
     }
     this.hasFace = Object.keys(this.face).length === FACE_BONES.length;
+    // the body bones: all but the fingers and the face (46 of 67). A level built with `body` (the mid and far meshes:
+    // build_characters.py bakes the grip into the fingers and gives them and the face to the hand and head) is
+    // skinned to these alone, so a soldier drawn with one is animated on them alone (animate's p.body); the others
+    // keep whatever they held and are never read for it
+    this.body = Int16Array.from(def.bones.flatMap((b, i) => (/^(index|middle|ring|pinky|thumb)_/.test(b.name) || FACE_BONES.includes(b.name) ? [] : [i])));
+    this.reduced = false;   // (the last animate's p.body: armIK and writePalette follow it)
   }
   // rotate a face bone by `ang` about a character-space axis / shift it by a character-space offset (metres)
   faceRot(name, ax, ay, az, ang) {
@@ -199,14 +205,15 @@ function animateFace(rig, p, st, dt) {
 }
 
 // ---------------------------------------------------------------- clip sampling & blending
-function sampleInto(rig, clip, u, w, mask) {
+function sampleInto(rig, clip, u, w, mask, list = null) {   // (list: only those bones - the body's)
   if (w <= 1e-4) return;
-  const nb = rig.nb, fr = clip.frames, d = clip.data;
+  const nb = rig.nb, fr = clip.frames, d = clip.data, n = list ? list.length : nb;
   let f = u * (clip.loop ? fr : fr - 1);
   if (clip.loop) f = ((f % fr) + fr) % fr; else f = Math.max(0, Math.min(fr - 1, f));
   const f0 = Math.floor(f), f1 = clip.loop ? (f0 + 1) % fr : Math.min(fr - 1, f0 + 1), t = f - f0;
   const L = rig.loc, R = rig.rot;
-  for (let i = 0; i < nb; i++) {
+  for (let k = 0; k < n; k++) {
+    const i = list ? list[k] : k;
     if (mask && !mask[i]) continue;
     const a = (f0 * nb + i) * 7, b = (f1 * nb + i) * 7;
     L[i * 3] += w * (d[a] + (d[b] - d[a]) * t);
@@ -276,39 +283,43 @@ export function animate(rig, p, st, dt, aimOut) {
     if (!st.deadT) st.deathClip = [C.death, C.death_fwd || C.death, C.death_side || C.death][p.deathVar ?? Math.floor(Math.random() * 3)];
     st.deadT = (st.deadT || 0) + dt;
   } else st.deadT = 0;
-  // --- blend
+  // --- blend (p.body: the body bones alone, for a mesh skinned to them - Rig.body)
+  const only = p.body ? rig.body : null;
+  rig.reduced = !!only;
   rig.loc.fill(0); rig.rot.fill(0);
   const ph = st.phase, k = Math.min(1, sv / 0.6);
   const dead = p.dead || 0, alive = 1 - dead, ground = (1 - st.airT) * alive * (1 - st.sitT);
-  if (p.clip && C[p.clip]) sampleInto(rig, C[p.clip], p.clipU || 0, 1, null);   // dev (the model lab): one clip alone at 0..1 of its length
+  if (p.clip && C[p.clip]) sampleInto(rig, C[p.clip], p.clipU || 0, 1, null, only);   // dev (the model lab): one clip alone at 0..1 of its length
   else {
-  sampleInto(rig, C.idle, still(C.idle), ground * stand * (1 - k) * (1 - st.aimT), null);
-  sampleInto(rig, C.aim, still(C.aim), ground * stand * (1 - k) * st.aimT, null);
-  sampleInto(rig, C.walk, ph, ground * stand * k * wWalk / wsum, null);
-  sampleInto(rig, C.run, ph, ground * stand * k * wRun / wsum, null);
-  sampleInto(rig, C.sprint, ph, ground * stand * k * wSpr / wsum, null);
+  sampleInto(rig, C.idle, still(C.idle), ground * stand * (1 - k) * (1 - st.aimT), null, only);
+  sampleInto(rig, C.aim, still(C.aim), ground * stand * (1 - k) * st.aimT, null, only);
+  sampleInto(rig, C.walk, ph, ground * stand * k * wWalk / wsum, null, only);
+  sampleInto(rig, C.run, ph, ground * stand * k * wRun / wsum, null, only);
+  sampleInto(rig, C.sprint, ph, ground * stand * k * wSpr / wsum, null, only);
   const kc = Math.min(1, sv / 0.5);
-  sampleInto(rig, C.crouch, still(C.crouch), ground * cr * (1 - kc), null);
-  sampleInto(rig, C.crouch_walk, ph, ground * cr * kc, null);
+  sampleInto(rig, C.crouch, still(C.crouch), ground * cr * (1 - kc), null, only);
+  sampleInto(rig, C.crouch_walk, ph, ground * cr * kc, null, only);
   const kp = Math.min(1, sv / 0.3);
-  sampleInto(rig, C.prone, still(C.prone), ground * pr * (1 - kp), null);
-  sampleInto(rig, C.crawl, ph, ground * pr * kp, null);
-  sampleInto(rig, C.jump, Math.max(0, Math.min(1, 0.45 - (p.vy || 0) * 0.07)), st.airT * alive * (1 - st.sitT), null);
+  sampleInto(rig, C.prone, still(C.prone), ground * pr * (1 - kp), null, only);
+  sampleInto(rig, C.crawl, ph, ground * pr * kp, null, only);
+  sampleInto(rig, C.jump, Math.max(0, Math.min(1, 0.45 - (p.vy || 0) * 0.07)), st.airT * alive * (1 - st.sitT), null, only);
   const sit = p.drive && C.drive ? C.drive : C.sit;
-  sampleInto(rig, sit, still(sit), st.sitT * alive, null);
-  if (dead > 0) sampleInto(rig, st.deathClip || C.death, Math.min(1, st.deadT / 0.95), dead, null);
+  sampleInto(rig, sit, still(sit), st.sitT * alive, null, only);
+  if (dead > 0) sampleInto(rig, st.deathClip || C.death, Math.min(1, st.deadT / 0.95), dead, null, only);
   }
-  // fingers: grip pose on top of everything (weights there are zero in every other clip)
-  if (!rig.fingerMask) { rig.fingerMask = rig.def.bones.map((b) => /^(index|middle|ring|pinky|thumb)/.test(b.name)); rig.fingers = Int16Array.from(rig.fingerMask.flatMap((f, i) => (f ? [i] : []))); }
-  for (let k = 0, F = rig.fingers; k < F.length; k++) { const i = F[k], a = i * 3, b = i * 4; rig.loc[a] = rig.loc[a + 1] = rig.loc[a + 2] = 0; rig.rot[b] = rig.rot[b + 1] = rig.rot[b + 2] = rig.rot[b + 3] = 0; }
-  sampleInto(rig, C.grip, 0, 1, rig.fingerMask);
+  // fingers: grip pose on top of everything (weights there are zero in every other clip; a body mesh has it baked in)
+  if (!only) {
+    if (!rig.fingerMask) { rig.fingerMask = rig.def.bones.map((b) => /^(index|middle|ring|pinky|thumb)/.test(b.name)); rig.fingers = Int16Array.from(rig.fingerMask.flatMap((f, i) => (f ? [i] : []))); }
+    for (let k = 0, F = rig.fingers; k < F.length; k++) { const i = F[k], a = i * 3, b = i * 4; rig.loc[a] = rig.loc[a + 1] = rig.loc[a + 2] = 0; rig.rot[b] = rig.rot[b + 1] = rig.rot[b + 2] = rig.rot[b + 3] = 0; }
+    sampleInto(rig, C.grip, 0, 1, rig.fingerMask);
+  }
   // normalise quats (bones no clip touched stay at identity)
-  for (let i = 0, R = rig.rot; i < nb; i++) {
-    const o = i * 4, l = Math.sqrt(R[o] * R[o] + R[o + 1] * R[o + 1] + R[o + 2] * R[o + 2] + R[o + 3] * R[o + 3]);
+  for (let k = 0, R = rig.rot, n = only ? only.length : nb; k < n; k++) {
+    const i = only ? only[k] : k, o = i * 4, l = Math.sqrt(R[o] * R[o] + R[o + 1] * R[o + 1] + R[o + 2] * R[o + 2] + R[o + 3] * R[o + 3]);
     if (l < 1e-6) { R[o] = R[o + 1] = R[o + 2] = 0; R[o + 3] = 1; }
     else { const k = 1 / l; R[o] *= k; R[o + 1] *= k; R[o + 2] *= k; R[o + 3] *= k; }
   }
-  if (rig.hasFace && !p.noFace) animateFace(rig, p, st, dt);
+  if (rig.hasFace && !p.noFace && !only) animateFace(rig, p, st, dt);
   // --- forward kinematics
   const root = rig.tmp;
   const backOff = st.proneT * 0.62 * (1 - dead);           // lying down the body extends forward from the hips: keep the head over the player
@@ -319,7 +330,8 @@ export function animate(rig, p, st, dt, aimOut) {
   // (the trunk's procedural layers, hoisted: the same for every bone)
   const body = alive * (1 - st.proneT) * (1 - st.sitT), pitch = (p.pitch || 0) * alive * (1 - st.proneT * 0.5);
   const iPel = I.pelvis, iS1 = I.spine_01, iS2 = I.spine_02, iS3 = I.spine_03, iNeck = I.neck_01, iHead = I.head;
-  for (let i = 0; i < nb; i++) {
+  for (let k = 0, n = only ? only.length : nb; k < n; k++) {   // (the body's list is in bone order too: parents first)
+    const i = only ? only[k] : k;
     fromRT(Rm, rig.rot, i * 4, rig.loc, i * 3);
     mul(T, bones[i].local, Rm);
     if (bones[i].parent < 0) mul(rig.world[i], root, T); else mul(rig.world[i], rig.world[bones[i].parent], T);
@@ -460,7 +472,7 @@ function armSide(rig, side, grip, wrist0, G) {
   const H = rig.world[ha];
   H[12] = wrist[0]; H[13] = wrist[1]; H[14] = wrist[2];
   orientBone(rig, ha, gy, gz);
-  refreshChildren(rig, ha);
+  if (!rig.reduced) refreshChildren(rig, ha);   // (the fingers: none on a body mesh)
 }
 
 // world position of a bone (e.g. for the weapon anchor)
@@ -469,9 +481,9 @@ export function boneMat(rig, name) { return rig.world[rig.index[name]]; }
 
 // skinning palette: per bone the top 3 rows of world * invBind (12 floats) into out at offset
 export function writePalette(rig, out, off) {   // (straight into out: only the 12 products kept, row by row)
-  const bones = rig.def.bones;
-  for (let i = 0; i < rig.nb; i++) {
-    const W = rig.world[i], B = bones[i].invBind, o = off + i * 12;
+  const bones = rig.def.bones, only = rig.reduced ? rig.body : null;   // (a body mesh reads no other bone: theirs are left as they were)
+  for (let k = 0, n = only ? only.length : rig.nb; k < n; k++) {
+    const i = only ? only[k] : k, W = rig.world[i], B = bones[i].invBind, o = off + i * 12;
     for (let r = 0; r < 3; r++) {
       const w0 = W[r], w1 = W[4 + r], w2 = W[8 + r], w3 = W[12 + r], q = o + r * 4;
       out[q] = w0 * B[0] + w1 * B[1] + w2 * B[2] + w3 * B[3];
