@@ -31,7 +31,12 @@ export function reloadForUpdate({ key = 'engine.updateReload', maxTries = 2, ret
     navigator.serviceWorker.addEventListener('controllerchange', go);
     navigator.serviceWorker.getRegistration().then(async (reg) => {
       if (!reg) return go();
-      await reg.update();
+      try { await reg.update(); } catch {
+        // the worker can't be updated (its script won't fetch: some embedded browsers never can), yet the server
+        // just answered, so it is up: without this the old worker would serve the old build from its cache for ever
+        await reg.unregister().catch(() => {});
+        return go();
+      }
       if (!reg.installing && !reg.waiting) go();   // nothing new to install: the cache already has this build
     }).catch(go);
     setTimeout(go, timeout);   // (an install that hangs)
