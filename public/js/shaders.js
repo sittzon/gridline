@@ -254,15 +254,12 @@ uniform sampler2D uFields;    // baked map-wide noise fields (FIELDGEN_FS): mead
 uniform sampler2D uVeg;       // where the vegetation stands (bakeVegetation): r conifer canopy, g broadleaf canopy, b bushes
 uniform vec4 uPads[12];        // vehicle depots: x, z, yaw, type (0 tank, 1 jeep: asphalt bay; 2 helicopter: helipad)
 uniform int uPadCount;
-#ifdef T_LITE
-uniform bool uLitePuddles;
-#endif
-#if defined(T_PUDDLES) || defined(T_LITE)
+uniform bool uPuddles;   // rain puddles (wet weather, not on snow): in every variant, switched here (a variant of their own
+                         // had been one more program to compile, and measured no dearer dry on an M1: renderer.js)
 float puddleCoverage(vec2 p, float churn, float pad, float town, float rut, float slope) {
   float pool = vnoise(p * 0.22) * 0.7 + churn * 0.5 * (1.0 - pad) + town * 0.2 + rut * 0.35 * vnoise(p * 0.9);
   return smoothstep(0.62, 0.72, pool) * smoothstep(0.08, 0.0, slope) * smoothstep(0.35, 0.8, uWet);
 }
-#endif
 // Depot pad decal at p: returns paint/surface colour in rgb and coverage in a. Every terrain variant has it; only the
 // chunks round the bases draw with uPadCount above 0 (a variant of their own each, these were three more programs to
 // compile: 100-450 ms apiece at first use in Safari)
@@ -623,16 +620,15 @@ void main(){
   spec += paved * 0.05; gloss += paved * 24.0;
   wetten(col, spec, gloss, uWet * (0.55 + 0.45 * porous));
   float sun = shadowAt(wp, n);   // (looked up once, lit once: a puddle only changes what's lit)
-#if defined(T_PUDDLES) || defined(T_LITE)
   vec3 pudRefl = vec3(0.0); float pudK = 0.0, pudCrest = 0.0;
 #ifdef T_LITE
   // Keep nearby sky reflections and fade them out before the distant terrain.
   float puddle = 0.0;
-  if (uLitePuddles && camD < 60.0 && slope < 0.08) {
+  if (uPuddles && camD < 60.0 && slope < 0.08) {
     puddle = puddleCoverage(p, churn, pad.a, town, rut, slope) * (1.0 - smoothstep(35.0, 60.0, camD));
   }
 #else
-  float puddle = puddleCoverage(p, churn, pad.a, town, rut, slope);
+  float puddle = uPuddles ? puddleCoverage(p, churn, pad.a, town, rut, slope) : 0.0;
 #endif
   if (puddle > 0.0) {
     vec3 v = normalize(uCamPos - wp);
@@ -670,14 +666,11 @@ void main(){
 #endif
     pudRefl = refl; pudK = puddle * fr * 0.85;
   }
-#endif
   vec3 lit = shadeSh(col, n, wp, spec, gloss, 1.0, sun);
-#if defined(T_PUDDLES) || defined(T_LITE)
   if (puddle > 0.0) {
     lit = mix(lit, pudRefl, pudK);
     lit += (uAmbSky * 0.5 + uSunColor * 0.1) * pudCrest;   // ring crests catch the light even under a flat grey sky
   } else
-#endif
   lit = snowLitSh(lit, col, n, wp, snowAmt, p, sun);
   vec3 outL = fog(lit, wp);
   if (uOverlay.x + uOverlay.y + uOverlay.z + uOverlay.w + uLine > 0.0) outL = editorOverlay(outL, vWorld, normalize(vNormal));
@@ -1457,6 +1450,7 @@ centroid in vec3 vWorld; centroid in vec3 vNormal; centroid in vec2 vUV; in floa
 uniform vec3 uLeafColor;
 uniform vec3 uLeafColor2;
 out vec4 outColor;
+uniform float uCut;        // (SHADOW: the leaf mask's cut, shadow map or depth pre-pass)
 uniform sampler2D uLeafTex; // baked atlas: 4 leaf variants (row 0) + 4 needle variants (row 1); r = mask, g = tint
 float foliageMask(vec2 uv, float row, out float tint){
   float variant = floor(fract(vSeed * 7.31) * 4.0);
@@ -1502,13 +1496,10 @@ void main(){
       float card = fract(sin(dot(floor(vNormal * 5.0), vec3(12.9, 78.2, 37.7)) + vSeed * 17.0) * 43758.5);
       alpha *= step(vBurn * 1.08, card * 0.92 + 0.04) * step(vBurn, 0.97);
     }
-#ifdef SHADOW
-    if (alpha < 0.5) discard;
-    outColor = vec4(1); return;
-#endif
-#ifdef PREPASS   // the depth pre-pass (renderer: treePre): only where the shading pass would draw, at the same coverage
-    if (alpha < 0.35) discard;
-    outColor = vec4(1.0, 1.0, 1.0, clamp((alpha - 0.35) / 0.3, 0.0, 1.0)); return;
+#ifdef SHADOW   // depth alone: the shadow map (uCut 0.5) and the foliage's depth pre-pass (0.35, where the shading
+    // pass would draw, at the same coverage: the alpha is for alpha-to-coverage, which the shadow pass leaves off)
+    if (alpha < uCut) discard;
+    outColor = vec4(1.0, 1.0, 1.0, clamp((alpha - uCut) / 0.3, 0.0, 1.0)); return;
 #endif
     alb = mix(uLeafColor, uLeafColor2, tint) * (0.75 + 0.5 * vSeed);
     alb = mix(alb, vec3(0.2, 0.11, 0.05), smoothstep(0.0, 0.5, vBurn));   // scorched brown before they go
@@ -1525,7 +1516,7 @@ void main(){
       alb *= mix(0.72, 1.0, vAO);
     }
   }
-#if defined(SHADOW) || defined(PREPASS)
+#ifdef SHADOW
   outColor = vec4(1); return;
 #endif
   if (vPart < 0.5 || vPart > 2.5) {   // bark blackened by the fire: charcoal, cracked into a grid, from the foot up

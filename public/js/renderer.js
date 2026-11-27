@@ -431,19 +431,18 @@ export const PROGRAMS = {
   leafGen: [SH.FS_TRI_VS, SH.LEAFGEN_FS],
   fieldGen: [SH.FS_TRI_VS, SH.FIELDGEN_FS],
   groundGen: [SH.FS_TRI_VS, SH.GROUNDGEN_FS],
-  // terrain variants: with rain puddles (wet weather), or lite. The depot-pad decals are in each, drawn only on the
-  // chunks round the bases (uPadCount; a variant of their own each had been three more programs to compile, 100-450
-  // ms apiece at first use in Safari on a Mac, 170-250 on an iPhone)
+  // terrain variants: full or lite. Depot-pad decals (uPadCount: only the chunks round the bases) and rain puddles
+  // (uPuddles) are in both, switched by uniforms: variants of their own had been four more programs to compile, 100-450
+  // ms apiece at first use in Safari on a Mac, 170-250 on an iPhone. With puddles in it the full one measured no dearer
+  // dry (M1, 1920x1080, within 0.15 ms of a ~2.2 ms terrain pass)
   terrain: [SH.TERRAIN_VS, SH.TERRAIN_FS],
-  terrainWet: [SH.TERRAIN_VS, SH.TERRAIN_FS, '#define T_PUDDLES\n'],
   terrainLite: [SH.TERRAIN_VS, SH.TERRAIN_FS, '#define T_LITE\n'],            // relief: simpler ground, flat puddles near the camera
   terrainD: [SH.TERRAIN_VS, SH.DEPTH_FS],
   box: [SH.BOX_VS, SH.BOX_FS],
   boxD: [SH.BOX_VS, SH.DEPTH_FS],
   tree: [SH.TREE_VS, SH.TREE_FS],
   treeD: [SH.TREE_VS, SH.TREE_FS, SHADOW],
-  treePre: [SH.TREE_VS, SH.TREE_FS, '#define PREPASS\n'],     // the foliage's depth pre-pass, and its shading pass after it
-  treeEq: [SH.TREE_VS, SH.TREE_FS, '#define AFTER_PRE\n'],
+  treeEq: [SH.TREE_VS, SH.TREE_FS, '#define AFTER_PRE\n'],   // the foliage's shading pass after its depth pre-pass (treeD, uCut 0.35)
   grass: [SH.GRASS_VS, SH.GRASS_FS],
   water: [SH.WATER_VS, SH.WATER_FS],
   sky: [SH.SKY_VS, SH.SKY_FS],
@@ -462,7 +461,12 @@ export const PROGRAMS = {
   skin: [SH.SKIN_VS, SH.SKIN_FS],           // soldiers (used once the characters arrive)
   skinD: [SH.SKIN_VS, SH.SKIN_DEPTH_FS],
 };
-export const startShaders = (canvas) => startPrograms(canvas, PROGRAMS, { head: SH.withHead });
+// GPUs that shade only the surface each pixel shows (Apple's: Macs, iPhones) skip the depth pre-passes, which only
+// cost them there (~0.6-0.7 ms, M1 Pro 1080p): the foliage's shading pass after one, treeEq, isn't compiled for them
+// (telemetry: on a Mac its first draw shared ~120 ms frames on the title with another program's)
+export const hidesUnseen = (gl) => { try { const e = gl.getExtension('WEBGL_debug_renderer_info'); return /apple/i.test(String(gl.getParameter(e ? e.UNMASKED_RENDERER_WEBGL : gl.RENDERER))); } catch { return false; } };
+const programTable = (gl) => { if (!hidesUnseen(gl)) return PROGRAMS; const { treeEq, ...rest } = PROGRAMS; return rest; };
+export const startShaders = (canvas) => startPrograms(canvas, programTable, { head: SH.withHead });
 export { whenEarlyReady as shadersSettled };   // (the early table compiled: main.js holds the world's start until then)
 
 // BF.shaderTimes(): every program compiled, linked and drawn once on its own, in a context of its own, timed to a
@@ -524,12 +528,12 @@ export class Renderer {
     this.gpu = new GpuTimer(gl);
     // the weapon's depth pre-pass (render, 'viewmodel'): for GPUs that shade every covered pixel (Intel, AMD, NVIDIA);
     // Apple's (Macs, iPhones) skip hidden pixels already, and there it only cost ~0.6 ms more (M1 Pro, 1080p)
-    this.vmPrepass = (() => { try { const e = gl.getExtension('WEBGL_debug_renderer_info'); return !/apple/i.test(String(gl.getParameter(e ? e.UNMASKED_RENDERER_WEBGL : gl.RENDERER))); } catch { return true; } })();
+    this.vmPrepass = !hidesUnseen(gl);   // (and the foliage's: treeEq exists only where this holds)
     this.passStats = {}; this.syncMs = {};
     this.splats = new Float32Array(4096 * 8); this.splatCount = 0;
     this.benders = new Float32Array(16);
 
-    this.programs = early?.programs || makePrograms(gl, PROGRAMS, SH.withHead);
+    this.programs = early?.programs || makePrograms(gl, programTable(gl), SH.withHead);
     this.buildGeometry();
     this.bakeLeafAtlas();
     this.bakeGroundDetail();
@@ -2489,7 +2493,7 @@ export class Renderer {
       p.v3('uLeafColor', lc[0]).v3('uLeafColor2', lc[1]);
       for (const m of f.meshes) {
         if (!m.count) continue;
-        if (this.lodLive && p !== this.programs.treeD && p !== this.programs.treePre) this.lodTint(p, m === f.meshes[0] ? 0 : 2, 'foliage', m.count);   // (near cards, or the low-card mesh)
+        if (this.lodLive && p !== this.programs.treeD) this.lodTint(p, m === f.meshes[0] ? 0 : 2, 'foliage', m.count);   // (near cards, or the low-card mesh)
         gl.bindVertexArray(m.vao);
         gl.drawArraysInstanced(gl.TRIANGLES, 0, m.verts, m.count);
         this.stats.draws++; this.stats.tris += (m.verts / 3) * m.count;
@@ -2728,7 +2732,7 @@ export class Renderer {
     this.drawFlagCloths(P.flagD, f.cloths, true);
     this.pmark('shadowFoliage');
     this.cullFoliage('shadow', this.shadowC[0], this.shadowC[1], this.shadowC[2] * 1.1);
-    P.treeD.use().m4('uViewProj', this.lightVP).f('uTime', this.time).v4('uWind', E.wind).f('uWet', E.wet);
+    P.treeD.use().m4('uViewProj', this.lightVP).f('uTime', this.time).v4('uWind', E.wind).f('uWet', E.wet).f('uCut', 0.5);
     { const lb = P.treeD.u('uBenders[0]'); if (lb) gl.uniform4fv(lb, this.benders); }
     this.drawFoliage(P.treeD);
     // fading from the previous light: its map gets this frame's moving casters too (so soldiers, vehicles and swaying
@@ -2750,7 +2754,7 @@ export class Renderer {
       gl.disable(gl.CULL_FACE);
       P.flagD.use().m4('uViewProj', this.lightVP);
       this.drawFlagCloths(P.flagD, f.cloths, true);
-      P.treeD.use().m4('uViewProj', this.lightVP);
+      P.treeD.use().m4('uViewProj', this.lightVP).f('uCut', 0.5);
       this.drawFoliage(P.treeD);
       this.lightVP = VP;
     }
@@ -2806,9 +2810,9 @@ export class Renderer {
     // drew a lighter band from the map's edge on: ~0.5 ms less from the overview on an M1 Pro, but a seam)
     else for (const pass of this.ring && !sk.skirt ? [0, 1, 2] : [0, 1]) {
       const pads = pass === 1, ringPass = pass === 2, li = lite;
-      const PT = li ? P.terrainLite : wet ? P.terrainWet : P.terrain;
+      const PT = li ? P.terrainLite : P.terrain;
       PT.use(); this.setCommon(PT, this.viewProj);
-      if (li) PT.i('uLitePuddles', wet ? 1 : 0);
+      PT.i('uPuddles', wet ? 1 : 0);
       gl.uniform4fv(PT.u('uFlags[0]'), f.flags);
       { const t = this.map.town; gl.uniform3f(PT.u('uTown'), t ? t.x : 0, t ? t.z : 0, t ? t.r : 0); }
       gl.uniform4fv(PT.u('uPlots[0]'), this.plotData());
@@ -2872,9 +2876,9 @@ export class Renderer {
     const pre = this.vmPrepass && !sk.foliagePre;
     if (!sk.foliage && pre) {
       gl.colorMask(false, false, false, false);
-      P.treePre.use(); this.setCommon(P.treePre, this.viewProj);
-      gl.uniform4fv(P.treePre.u('uBenders[0]'), this.benders);
-      this.drawFoliage(P.treePre);
+      P.treeD.use(); this.setCommon(P.treeD, this.viewProj); P.treeD.f('uCut', 0.35);   // (the shadow program: depth alone, cut where the shading pass discards)
+      gl.uniform4fv(P.treeD.u('uBenders[0]'), this.benders);
+      this.drawFoliage(P.treeD);
       gl.colorMask(true, true, true, true);
       gl.depthFunc(gl.EQUAL); gl.depthMask(false);
     }

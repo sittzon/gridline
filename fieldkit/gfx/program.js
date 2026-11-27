@@ -79,13 +79,14 @@ export function makePrograms(gl, table, head) {
 }
 
 // Hand a program table to the driver at page load (before the socket opens, the map builds, ...) so it compiles
-// alongside; the renderer takes the context and programs over with takeEarly(canvas) (null: start afresh).
+// alongside; the renderer takes the context and programs over with takeEarly(canvas) (null: start afresh). `table` may
+// be a function of the context (gl) -> table, for programs only some GPUs use: none compiled where it isn't.
 let early = null;
 export function startPrograms(canvas, table, { head, attrs } = {}) {
   if (early) return;
   const gl = glContext(canvas, attrs);
   if (!gl) return;   // (the renderer reports it)
-  early = { canvas, gl, programs: makePrograms(gl, table, head) };
+  early = { canvas, gl, programs: makePrograms(gl, typeof table === 'function' ? table(gl) : table, head) };
   gl.flush();
 }
 // every program of a table ready (Program.ready): a page can hold its first frame until then rather than freeze in it
