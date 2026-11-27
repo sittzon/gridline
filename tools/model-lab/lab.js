@@ -383,8 +383,24 @@ function drawn() {
     const p = src && R.project(src.x, src.y + (E.hi[1] - E.lo[1]) + 0.25, src.z, proj);
     d.hidden = !p; if (!p) return;
     d.style.transform = `translate(${round(p.x)}px, ${round(p.y)}px) translate(-50%, -100%)`;
-    d.textContent = `L${i}${a.tris ? ` · ${fmt(a.tris[i])} tris` : ''}`; d.style.color = LOD_COL[i];
+    const fb = BF.primitiveSoldiers && (a.kind === 'char' || a.kind === 'clip') ? fallbackTris(i, S.weapon) : null;   // (BF.primitiveSoldiers: the primitive soldier drawn)
+    d.textContent = fb != null ? `L${i} · fallback ${fmt(fb)} tris` : `L${i}${a.tris ? ` · ${fmt(a.tris[i])} tris` : ''}`; d.style.color = LOD_COL[i];
   });
+}
+
+// The primitive soldier's triangles at a level, as writeSoldierMesh draws it (models.js): its meshes at that level
+// (lm(): a mesh without one is drawn whole), the legs, boots and arms twice, and the held weapon (FAR never set there:
+// the rifle's steel and the magazine's rounds only at full detail); the few primitive boxes and spheres left out.
+function fallbackTris(lvl, weapon) {
+  const part = new Map();
+  for (const a of S.assets) for (const p of a.parts || []) part.set(p.name, p);
+  const t = (n) => { const p = part.get(n); return p ? (p.tris[lvl] ?? p.tris[0]) : 0; };
+  let n = ['head', 'scarf', 'helmet', 'torso', 'vest', 'hand_grip', 'hand_fore'].reduce((s, m) => s + t(m), 0)
+    + 2 * ['thigh', 'shin', 'boot', 'uarm', 'farm'].reduce((s, m) => s + t(m), 0);
+  if (weapon === 1) n += t('launcher') + t('launcher_gear');
+  else if (weapon === 2) n += part.get('knife_blade').tris[0] + part.get('knife_grip').tris[0];
+  else n += t('rifle') + t('rifle_poly') + t('mag') + (lvl === 0 ? t('rifle_steel') + t('mag_round') : 0);
+  return n;
 }
 
 // ---------------- the camera's controls: drag to orbit, right-drag or shift-drag to raise / lower, wheel to zoom
