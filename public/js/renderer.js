@@ -2643,8 +2643,12 @@ export class Renderer {
         [this.shadowStaticFbo, this.shadowPrevStaticFbo] = [this.shadowPrevStaticFbo, this.shadowStaticFbo];
         this.lightVPPrev.set(this.lightVP); this.shadowMatPrev.set(this.shadowMat);
         // (q.shortFade, relief 4 on: every fade the shortest. Run into each other, the fades kept the shadow pass's
-        // moving casters drawn twice nearly every frame - 1.3-1.8 ms a frame on an Intel laptop, GPU-bound already)
-        this.shadowFadeLen = this.q.shortFade ? SHADOW_FADE : Math.min(SHADOW_FADE_MAX, Math.max(SHADOW_FADE, this.shadowStepTime ?? SHADOW_FADE_MAX));
+        // moving casters drawn twice nearly every frame - 1.3-1.8 ms a frame on an Intel laptop, GPU-bound already. But
+        // not with the sun under ~30 degrees: there a step moves the long shadows metres - tens of them across a
+        // mountainside near the horizon - and a short fade then a second standing still read as the shadows jerking
+        // along, so dawn and dusk pay for the glide)
+        const low = sunS * sunS < 0.25;
+        this.shadowFadeLen = this.q.shortFade && !low ? SHADOW_FADE : Math.min(SHADOW_FADE_MAX, Math.max(SHADOW_FADE, this.shadowStepTime ?? SHADOW_FADE_MAX));
         this.shadowFadeAt = this.time;
       }
       this.shadowLightKey = lightKey;
