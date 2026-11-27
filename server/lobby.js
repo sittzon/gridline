@@ -50,7 +50,10 @@ export const DEFAULT_CAPS = {
 const SWEEP_TICKS = 60;
 
 export class Lobby {
-  constructor({ maps = new MapFiles(), log = console.log, caps = {}, house = null, mapsDir = null } = {}) {
+  // idleMs: a match nobody has been connected to (no player's socket, no viewer) for this long stops being stepped until
+  // someone connects - bots, clock and weather wait where they were - so an empty server idles (0: always stepped)
+  constructor({ maps = new MapFiles(), log = console.log, caps = {}, house = null, mapsDir = null, idleMs = 0 } = {}) {
+    this.idleMs = idleMs;
     this.mapsDir = mapsDir;   // saved maps (maps/<slug>.glmap) a match may be made on: any there, read when chosen
     this.maps = maps;
     this.log = log;
@@ -242,7 +245,9 @@ export class Lobby {
   // one tick of every match. An error in one is logged and the rest still run; a match other than the house one that
   // keeps failing is ended (the house match keeps going, as the single battle always has).
   update() {
+    const now = this.idleMs ? Date.now() : 0;
     for (const match of this.matches.values()) {
+      if (this.idleMs && this.idle(match, now)) continue;
       try { match.game.update(); }
       catch (e) {
         this.log(`[game] tick error in match #${match.id}`, e);
@@ -253,6 +258,19 @@ export class Lobby {
       }
     }
     if (++this.ticks % SWEEP_TICKS === 0) this.sweep();
+  }
+
+  // whether a match waits for someone to connect (idleMs): it pauses once nobody has been connected that long, and
+  // steps again the tick someone is
+  idle(match, now) {
+    if (match.game.watched()) {
+      if (match.paused) this.log(`[lobby] match #${match.id} resumed: someone connected`);
+      match.paused = false; match.seen = now;   // (the grace counts from the last tick someone was there)
+      return false;
+    }
+    match.seen ||= now;
+    if (!match.paused && now - match.seen >= this.idleMs) { match.paused = true; this.log(`[lobby] match #${match.id} paused: nobody connected for ${Math.round(this.idleMs / 1000)} s`); }
+    return match.paused;
   }
 
   // once a second: empty matches end, and a house match is started when every one is full
@@ -372,7 +390,7 @@ export class Lobby {
       id: m.id, name: m.name, public: m.public, house: m.house, ...(secret ? { code: m.code, ip: m.ip } : {}),
       level: info.level, mapName: info.mapName, biome: info.biome, round: info.round, phase: g.phase, starting: g.phase === 2 && g.phaseTimer > 0, tickets: info.tickets,
       roundsToWin: g.roundsToWin || null, series: g.series, commander: g.commander >= 0 ? g.players.get(g.commander)?.name ?? null : null, humans: info.humans, players: info.players, bots: info.players - info.humans, maxPlayers: g.maxPlayers,
-      time: info.time, rain: info.rain, cloud: info.cloud, created: m.created,
+      time: info.time, rain: info.rain, cloud: info.cloud, created: m.created, ...(m.paused ? { paused: true } : {}),
     };
   }
   list() { return [...this.matches.values()].filter((m) => m.public).map((m) => this.summary(m)); }

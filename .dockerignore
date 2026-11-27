@@ -5,3 +5,5 @@ test
 screenshots
 .admin-token
 maps/*.glproject
+.static-cache
+telemetry

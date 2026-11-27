@@ -24,7 +24,7 @@ services:
     deploy:
       resources:
         limits:
-          memory: 256M
+          memory: 512M   # ~170 MB playing; a round change builds the next map in a worker thread beside it
 
 volumes:
   telemetry:

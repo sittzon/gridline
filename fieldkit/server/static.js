@@ -1,11 +1,13 @@
 // Static PWA hosting: files from mounted directories, brotli/gzip by Accept-Encoding, ETags, and a service worker
 // generated from a template with the asset list and a version hash, so every deploy updates clients atomically.
 //
-// Production reads and compresses every file once, at maximum quality, before the server listens. Dev mode reads
+// Production reads and compresses every file once, at maximum quality, before the server listens (with `cacheDir`, the
+// compressed copies are kept on disk by content hash, so a restart reads them back instead: the large files take most
+// of a minute of a whole core at that quality; a directory filled ahead, as an image build can, serves read-only too). Dev mode reads
 // from disk on each request (edit and reload) and keeps what it compressed until the file changes (size and
 // mtime); a large file is compressed in the background (zlib's thread pool) and served uncompressed meanwhile,
 // never on the thread a game loop shares.
-import { readFileSync, readdirSync, statSync, existsSync } from 'node:fs';
+import { readFileSync, readdirSync, statSync, existsSync, writeFileSync, renameSync, mkdirSync, unlinkSync } from 'node:fs';
 import { join, extname, resolve, sep, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gzipSync, brotliCompressSync, gzip as gzipAsync, brotliCompress as brotliAsync, constants as zc } from 'node:zlib';
@@ -28,21 +30,44 @@ const COMPRESSIBLE = new Set(['.html', '.js', '.css', '.json', '.webmanifest', '
 //     The template's CONFIG placeholder becomes { name, version, assets, lazy, bypass, shell, tags } (tags: a content
 //     tag per lazy file, which the worker keeps in a cache of their own that survives a new version).
 // headers: extra headers on every static response and 404 (security headers)
-export function createStaticHost({ mounts, dev = false, sw = null, headers = {}, log = console.log }) {
+// cacheDir: where production keeps its compressed copies (<content sha1>.<quality>.br / .gz), read back on the next
+//   start; copies no file uses any more are removed. Unwritable (a read-only image): what is there is used, the rest
+//   compressed in memory as without it.
+export function createStaticHost({ mounts, dev = false, sw = null, headers = {}, log = console.log, cacheDir = null }) {
   const swPath = sw?.path || '/sw.js';
   const swConf = sw && { template: SW_TEMPLATE, lazy: [], bypass: ['/ws', '/api', '/healthz'], shell: '/index.html', ...sw };
   const cache = new Map(), devCache = new Map();
 
+  const cacheUse = new Set();
+  let cacheWritable = !!cacheDir, cacheHits = 0;
+  function cached(name, make) {
+    if (!cacheDir || dev) return make();
+    cacheUse.add(name);
+    const p = join(cacheDir, name);
+    try { const b = readFileSync(p); cacheHits++; return b; } catch { /* not there yet */ }
+    const out = make();
+    if (cacheWritable) {
+      try { mkdirSync(cacheDir, { recursive: true }); writeFileSync(p + '.tmp', out); renameSync(p + '.tmp', p); }
+      catch (e) { cacheWritable = false; log(`[http] compression cache ${cacheDir} not writable (${e.code || e.message}): compressing in memory`); }
+    }
+    return out;
+  }
   function loadFile(abs, compress = true) {
     const body = readFileSync(abs);
     const ext = extname(abs);
-    const entry = { body, type: MIME[ext] || 'application/octet-stream', etag: `"${createHash('sha1').update(body).digest('base64url').slice(0, 16)}"` };
+    const sha = createHash('sha1').update(body);
+    const entry = { body, type: MIME[ext] || 'application/octet-stream', etag: `"${sha.copy().digest('base64url').slice(0, 16)}"` };
     if (compress && COMPRESSIBLE.has(ext) && body.length > 512) {
-      // dev uses fast settings (the loop shares this thread); production compresses once at startup
-      entry.gz = gzipSync(body, { level: dev ? 5 : 9 });
-      entry.br = brotliCompressSync(body, { params: { [zc.BROTLI_PARAM_QUALITY]: dev ? 5 : 11 } });
+      // dev uses fast settings (the loop shares this thread); production compresses once (cacheDir: once per content)
+      const hex = sha.digest('hex'), gzl = dev ? 5 : 9, brq = dev ? 5 : 11;
+      entry.gz = cached(`${hex}.${gzl}.gz`, () => gzipSync(body, { level: gzl }));
+      entry.br = cached(`${hex}.${brq}.br`, () => brotliCompressSync(body, { params: { [zc.BROTLI_PARAM_QUALITY]: brq } }));
     }
     return entry;
+  }
+  function pruneCache() {
+    if (!cacheDir || !cacheWritable || !existsSync(cacheDir)) return;
+    for (const f of readdirSync(cacheDir)) if (!cacheUse.has(f)) { try { unlinkSync(join(cacheDir, f)); } catch { cacheWritable = false; return; } }
   }
   function devFile(abs) {
     const st = statSync(abs), hit = devCache.get(abs);
@@ -72,17 +97,20 @@ export function createStaticHost({ mounts, dev = false, sw = null, headers = {},
     const list = [...files], sizes = list.map(([, abs]) => statSync(abs).size), total = sizes.reduce((a, b) => a + b, 0);
     const big = sizes.filter((s, i) => s > 1e6 && COMPRESSIBLE.has(extname(list[i][1]))).reduce((a, b) => a + b, 0);
     const mb = (n) => `${(n / 1048576).toFixed(1)} MB`, tty = process.stdout.isTTY, t0 = performance.now();
-    log(`[http] preparing ${files.size} static files (${mb(total)}): compressing at max quality, ${big > 4e6 ? `about ${Math.round(big / 4e5)} s for the large model files — ` : ''}the server listens when done`);
+    if (cacheDir && existsSync(cacheDir)) log(`[http] preparing ${files.size} static files (${mb(total)}), compressed copies from ${cacheDir} where they match`);
+    else log(`[http] preparing ${files.size} static files (${mb(total)}): compressing at max quality, ${big > 4e6 ? `about ${Math.round(big / 4e5)} s for the large model files — ` : ''}the server listens when done`);
     let done = 0;
     list.forEach(([url, abs], i) => {
       const size = sizes[i], slow = size > 1e6 && COMPRESSIBLE.has(extname(abs)), t = performance.now();
       if (tty) process.stdout.write(`\r\x1b[2K[http] ${String(i + 1).padStart(String(list.length).length)}/${list.length}  ${Math.round(done / total * 100)}%  ${url} (${mb(size)})${slow ? ' — compressing…' : ''}`);
+      const hits = cacheHits;
       cache.set(url, loadFile(abs));
       done += size;
-      if (slow && !tty) log(`[http] compressed ${url} (${mb(size)} → br ${mb(cache.get(url).br.length)}) in ${((performance.now() - t) / 1000).toFixed(1)} s`);
+      if (slow && !tty && cacheHits === hits) log(`[http] compressed ${url} (${mb(size)} → br ${mb(cache.get(url).br.length)}) in ${((performance.now() - t) / 1000).toFixed(1)} s`);
     });
     if (tty) process.stdout.write('\r\x1b[2K');
-    log(`[http] ${files.size} static files preloaded in ${((performance.now() - t0) / 1000).toFixed(1)} s`);
+    pruneCache();
+    log(`[http] ${files.size} static files preloaded in ${((performance.now() - t0) / 1000).toFixed(1)} s${cacheHits ? ` (${cacheHits} compressed copies from the cache)` : ''}`);
   }
   if (!dev) preload();
   else log(`[http] ${files.size} static files (dev mode, uncached)`);

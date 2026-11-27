@@ -16,6 +16,7 @@ import { TICK_RATE } from '../shared/constants.js';
 import { AUTHORED_LEVELS } from '../shared/levels.js';
 import { loadSavedMaps, readSavedMap, savedMapsIn, MAPS_DIR } from './library.js';
 import { createTelemetry } from './telemetry.js';
+import { STATIC_MOUNTS, STATIC_SW, staticCacheDir } from './static-files.js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const env = process.env;
@@ -67,7 +68,10 @@ const houseOptions = (() => { try { return {
 }; } catch (e) { console.error(`gridline: ${e.message}`); process.exit(1); } })();
 const cap = (name) => (env[name] !== undefined && Number.isFinite(Number(env[name])) ? Number(env[name]) : undefined);
 const caps = Object.fromEntries(Object.entries({ matches: cap('MAX_MATCHES'), humans: cap('MAX_HUMANS'), bots: cap('MAX_BOTS') }).filter(([, v]) => v !== undefined));
-const lobby = new Lobby({ log, caps, house: houseOptions, mapsDir });   // (any saved map in maps/ can be chosen for a new match)
+// IDLE_PAUSE: seconds with nobody connected (no player, no title-screen viewer) before a match stops being stepped
+// until someone connects (default 15; 0 keeps every battle running)
+const idleMs = Math.max(0, Number(env.IDLE_PAUSE ?? 15)) * 1000;
+const lobby = new Lobby({ log, caps, house: houseOptions, mapsDir, idleMs });   // (any saved map in maps/ can be chosen for a new match)
 const game = (() => { try { return new Game({ ...houseOptions, maps: lobby.maps }); } catch (e) { console.error(`gridline: ${e.message}`); process.exit(1); } })();   // (a seed above SEED_MAX, an unknown level)
 lobby.add(game, { house: true });
 
@@ -82,12 +86,7 @@ const SECURITY_HEADERS = {
 };
 
 // ---------------- static files ----------------
-// fieldkit/: only the parts that run in the browser are served (fieldkit/server and the fieldkit/pwa template stay private)
-const statics = createStaticHost({
-  mounts: [...['core', 'wire', 'client', 'input', 'audio', 'assets', 'devtools', 'gfx', 'quality'].map((d) => [`/fieldkit/${d}/`, join(ROOT, 'fieldkit', d)]), ['/shared/', join(ROOT, 'shared')], ['/', join(ROOT, 'public')]],
-  dev: DEV, headers: SECURITY_HEADERS, log,
-  sw: { name: 'gridline', lazy: ['/models/'], bypass: ['/ws', '/api', '/healthz', '/maps/'] },   // the model files download when the game asks for them; maps are the network's and the HTTP cache's
-});
+const statics = createStaticHost({ mounts: STATIC_MOUNTS, sw: STATIC_SW, dev: DEV, headers: SECURITY_HEADERS, log, cacheDir: staticCacheDir(env) });
 
 // performance samples and benchmark results from players' devices (public/js/telemetry.js), outside the game protocol:
 // one JSON line per batch in telemetry/<day>.jsonl (TELEMETRY=0 turns it off, TELEMETRY_DIR moves it; npm run telemetry)

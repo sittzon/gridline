@@ -248,6 +248,13 @@ export class Game {
     if (p.conn) { try { p.conn.close(1000, 'removed'); } catch { /* ignore */ } }
   }
   humans() { let n = 0; for (const p of this.players.values()) if (!p.bot) n++; return n; }
+  // anyone connected to this battle: a player's or a title-screen viewer's socket (a player away within the resume
+  // window has none). With nobody, a Lobby with idleMs stops stepping it.
+  watched() {
+    if (this.spectators.size) return true;
+    for (const p of this.players.values()) if (!p.bot && p.conn) return true;
+    return false;
+  }
 
   // How many bots the level gets (botFill, the server's default): a bigger level (over 400 m) fills to the player
   // limit; a standard one gets between half of it and all of it, drawn from the level's seed and the round, so the

@@ -6,6 +6,7 @@ screenshots
 tools/sound/out
 tools/model-lab/out
 telemetry
+.static-cache
 
 # the level editor's unsaved work (tools/editor/document.js autosave)
 maps/.autosave.glproject

@@ -474,3 +474,31 @@ test('saved maps: every one in the directory is offered, and a match can be made
     assert.match(kickOf(none), /Not a map this server plays/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('lobby: a match nobody is connected to stops being stepped (idleMs) and steps again the tick someone connects', async () => {
+  const lobby = new Lobby({ log: quiet, idleMs: 40 });
+  const game = new Game({ seed: 7, bots: 2, maps: lobby.maps, log: quiet });
+  lobby.add(game, { house: true });
+  lobby.update();
+  assert.ok(game.tick > 0, 'stepped while within the grace');
+  await new Promise((r) => setTimeout(r, 60));
+  lobby.update();
+  const at = game.tick;
+  lobby.update(); lobby.update();
+  assert.equal(game.tick, at, 'paused: nobody connected');
+  assert.equal(lobby.summary(lobby.house).paused, true);
+  const ws = new FakeWS();
+  lobby.handleConnection(ws, 'a');
+  ws.recv(hello(''));   // a title-screen viewer is enough
+  lobby.update();
+  assert.equal(game.tick, at + 1, 'resumed for a viewer');
+  assert.equal(lobby.summary(lobby.house).paused, undefined);
+  ws.open = false; ws.emit('close');
+  await new Promise((r) => setTimeout(r, 60));
+  lobby.update(); const again = game.tick; lobby.update();
+  assert.equal(game.tick, again, 'paused again once the viewer left');
+  const p = connect(lobby, 'p', { house: true });
+  lobby.update();
+  assert.equal(game.tick, again + 1, 'resumed for a player');
+  p.open = false;
+});

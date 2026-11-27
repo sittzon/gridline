@@ -12,9 +12,13 @@ WORKDIR /app
 COPY package.json ./
 COPY server ./server
 COPY shared ./shared
-COPY engine ./engine
+COPY fieldkit ./fieldkit
 COPY public ./public
 COPY maps ./maps
+COPY tools/precompress.js ./tools/
+# the static files compressed once, here, into .static-cache (server/static-files.js): a container start (and every
+# restart) then reads them back instead of brotli-compressing ~31 MB at max quality, ~1 min of a whole core
+RUN node tools/precompress.js
 # performance telemetry (server/telemetry.js) is written here: a volume in docker-compose.yml (the root is read-only)
 RUN mkdir -p /app/telemetry && chown node /app/telemetry
 
