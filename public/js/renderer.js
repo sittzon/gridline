@@ -726,11 +726,12 @@ export class Renderer {
   // frame): Safari on an iPhone finished a program on its first draw, inside that frame - the full terrain shader
   // (the title draws the lite one) froze play for 226 ms, the soldiers' 824 ms on the title. main.js calls this off
   // live play (the title's view, the deploy screen, menus), one program a frame, so play meets none for the first
-  // time. Returns whether there was one.
+  // time. Returns the name of the one it drew with, or null when there was none.
   prewarm() {
-    if (!this.sceneFbo || !this.fsTri) return false;
-    const p = Object.values(this.programs).find((q) => q && !q.used);
-    if (!p) return false;
+    if (!this.sceneFbo || !this.fsTri) return null;
+    const name = Object.keys(this.programs).find((k) => this.programs[k] && !this.programs[k].used);
+    if (!name) return null;
+    const p = this.programs[name];
     const gl = this.gl;
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.samples > 1 ? this.msFbo : this.sceneFbo);
     gl.viewport(0, 0, 1, 1);
@@ -763,7 +764,7 @@ export class Renderer {
     gl.bindVertexArray(null);
     for (const [loc, v] of keep) gl.uniform1i(loc, v);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    return true;
+    return name;
   }
 
   // ---------------- geometry ----------------

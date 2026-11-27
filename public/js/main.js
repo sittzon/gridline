@@ -51,6 +51,7 @@ let renderer = null, fx = null, map = null;
 const G = {
   myId: -1, team: 0, squad: -1, marks: new Map(), seed: 0, round: null,
   rebuilds: {},   // static rebuilds since telemetry last looked: { patched: n, <why a full one ran>: n }
+  titleHoldGaveUp: new URLSearchParams(location.search).has('slowWarm'),   // (?slowWarm: the title's warm-up as after a hold that gave up, one program a frame)
   pred: createPlayerState(), prev: createPlayerState(), server: createPlayerState(),
   serverVeh: { w: [] }, predVeh: null, prevVeh: null, vehVisOff: [0, 0, 0],
   health: 100, respawn: 0, alive: false, deployRequested: false,
@@ -2983,14 +2984,26 @@ function frameBody(now) {
   if (!G.shadersReady) { G.shadersReady = true; boot('shaders ready'); }
   // then, before the title's first frame, the programs are drawn with once (renderer.prewarm), two a held frame while
   // the menu shows: Safari finished every program the first frame used inside its present (telemetry: a 270-330 ms
-  // frame at +0.6 s on every load, the page's own work 5-27 ms of it). Not after the hold gave up: a program still
-  // compiling would block here just the same
-  if (!G.inGame && !G.firstFrame && !G.titleWarmed && renderer.programsReady()) {
+  // frame at +0.6 s on every load, the page's own work 5-27 ms of it). After the hold gave up it goes on, one program a
+  // frame and with no time limit: ANGLE on Direct3D 11 compiles a program at its first draw whatever it reported, and
+  // a cold load on an Intel ThinkPad drew ~25 programs for the first time in one frame that froze the page for 50 s;
+  // one a frame, the menu still answers between them. Each one's time to the next frame goes out as telemetry
+  // (`titleWarm`), so the dear ones can be found
+  const slow = G.titleHoldGaveUp;
+  if (!G.inGame && !G.firstFrame && !G.titleWarmed && (slow || renderer.programsReady())) {
     const now = performance.now();
     G.titleWarm ||= now;
     renderer.resize();   // (the scene target the prewarm draws into, as the first frame will have it)
-    let k = 0; while (k < 2 && renderer.prewarm()) k++;
-    if (k && now - G.titleWarm < TITLE_WARM_MAX) { renderer.gl.flush(); input.endFrame(); return; }
+    if (slow) {
+      const w = G.slowWarm ||= { ms: {}, name: null, at: now };
+      if (w.name) w.ms[w.name] = Math.round(now - w.at);
+      w.name = renderer.prewarm(); w.at = performance.now();
+      if (w.name) { renderer.gl.flush(); input.endFrame(); return; }
+      telemetry?.event('titleWarm', { ms: Math.round(now - G.titleWarm), programs: w.ms });
+    } else {
+      let k = 0; while (k < 2 && renderer.prewarm()) k++;
+      if (k && now - G.titleWarm < TITLE_WARM_MAX) { renderer.gl.flush(); input.endFrame(); return; }
+    }
     G.titleWarmed = true; boot('shaders warmed');
   }
   if (!G.firstFrame && !G.firstProf) {   // the first frame drawn, stage by stage (the boot telemetry's firstFrame): what it costs a phone
