@@ -343,7 +343,7 @@ function pushSoldierRow(p, def, d) {
 // vehicle mesh detail by distance (0 full, 1 mid, 2 far); the low preset steps down sooner
 // the title screen draws lighter than the setting (titlePreset: low, medium on a desktop), soldiers and vehicles too
 const viewQuality = () => (G.inGame || settings.gfx !== 'auto' ? renderer?.stepPreset || settings.quality : titlePreset(settings.quality));   // (a preset picked by hand shows on the title too)
-const vehLod = (d) => { const q = viewQuality(), k = (q === 'low' ? 0.55 : q === 'medium' ? 0.8 : 1) * cpu.c.lodK; return d < 16 * k ? 0 : d < 48 * k ? 1 : 2; };
+const vehLod = (d) => { const q = viewQuality(), k = (q === 'low' ? 0.55 : q === 'medium' ? 0.8 : 1) * cpu.c.lodK; return d < 20 * k ? 0 : d < 56 * k ? 1 : 2; };
 const VM_PARTS = new Float32Array(64 * 16);
 let vmPartCount = 0;
 const flagUniform = new Float32Array(24);   // up to 6 flags (map.js places 4-6); see uFlags in shaders.js

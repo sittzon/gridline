@@ -105,7 +105,8 @@ const SHADOW_BIAS = new Float32Array([0.5, 0, 0, 0, 0, 0.5, 0, 0, 0, 0, 0.5, 0, 
 // timbering - came to under 3 px, each drawn twice (the depth pre-pass); found with the level editor's player camera
 const SMALL_PX = 1.5;
 // a prop's mesh level (`_l1`, `_l2`, from build_models.py) by its size on screen: full detail over PROP_LOD_PX[0] pixels
-// across, the middle level over [1], the far one below - where a 6 m vehicle switches at 16 and 48 m (vehLod in main.js);
+// across, the middle level over [1], the far one below - a 6 m vehicle's size at 16 and 48 m (vehLod in main.js keeps vehicles' a
+// little longer, 20 and 56 m);
 // sooner on the lighter presets, as vehicles do
 const PROP_LOD_PX = [250, 80];
 // Trees and bushes get their near mesh by size on screen, within a budget (cullFoliageMain): the largest in view first
