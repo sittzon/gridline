@@ -3033,7 +3033,7 @@ function onLocalEvents(ev, inp) {
     const W = weaponIn(s, ev.fired);
     const eye = eyePos(s);   // (leaned, as the server fires from)
     const dir = shotDirection(s.yaw, s.pitch, ev.spread, shotSeed(G.myId, inp.seq));
-    const mz = vmMuzzle(G.vmGun || mat4.create(), ev.fired, [0, 0, 0]);
+    const mz = vmMuzzle(G.vmGun || mat4.create(), ev.fired, [0, 0, 0], s.prim || 0);
     G.vmFlashT = 0.05; G.vmFlashBig = ev.fired === 1;
     audio.shot(null, ev.fired, true, ev.fired === 0 ? W.sound : null);
     G.recoilV += W.recoil * 28;
@@ -3676,7 +3676,9 @@ function frameBody(now) {
   pm('world');
   // ---- viewmodel ----
   vm.reset(); vmPartCount = 0;
-  if (G.alive && G.inGame && !inVeh && !window.BF?.camOverride && !G.camTrans && G.spawnT >= SPAWN_DUR * 0.9) {
+  // aimed through a magnified scope (a primary's zoom under 0.5: the DMR): the HUD's scope view in place of the gun
+  G.scoped = G.alive && G.inGame && !inVeh && s.weapon === 0 && (weaponIn(s, 0).zoom ?? 1) < 0.5 && G.adsT > 0.85 && s.reload <= 0 && !window.BF?.camOverride;
+  if (G.alive && G.inGame && !inVeh && !window.BF?.camOverride && !G.camTrans && G.spawnT >= SPAWN_DUR * 0.9 && !G.scoped) {
     const W = weaponIn(s, s.weapon);
     const reloadP = window.BF?.reloadAt ?? (s.reload > 0 ? 1 - s.reload / W.reload : -1);   // BF.reloadAt (dev): pose the reload at that point
     const vmIn = {
@@ -3694,7 +3696,7 @@ function frameBody(now) {
     pm('v.arms');
     if (G.vmFlashT > 0) {
       G.vmFlashT -= dt;
-      const m = vmMuzzle(G.vmGun, s.weapon, [0, 0, 0]);
+      const m = vmMuzzle(G.vmGun, s.weapon, [0, 0, 0], s.prim || 0);
       const big = G.vmFlashBig ? 1.7 : 1;
       const put = (type, size, r, g2, b, a, add) => { VM_PARTS.set([m[0], m[1], m[2], size, r, g2, b, a, 0, 0, 0, 0, type, Math.random() * 6, Math.random(), add], vmPartCount * 16); vmPartCount++; };
       put(2, 0.07 * big, 10, 6.5, 2.5, 1, 1);
@@ -3826,7 +3828,7 @@ function frameBody(now) {
   if (input.isTouch) { const kb = input.touchRoot?.querySelector('.b-kit'), cool = G.kit.readyAt > G.time || G.kit.out >= KIT.max; if (kb && kb._cool !== cool) { kb._cool = cool; kb.classList.toggle('cooling', cool); } }
   const repair = ownRepair(s, inVeh, dt);
   const outLeft = G.outUntil > 0 && G.alive ? Math.max(0, G.outUntil - performance.now() / 1000) : -1;   // (E.BOUNDS)
-  hud.update(hudView('update', { self: s, dt, spreadPx, ads: G.adsT, capture, startTickets: G.startTickets, netText: G.netText || '', vehicle: inVeh ? vehicleHudInfo(inVeh) : null, prompt, outLeft, kit: medic && G.alive ? G.kit : null, repair }));
+  hud.update(hudView('update', { self: s, dt, spreadPx, ads: G.adsT, capture, startTickets: G.startTickets, netText: G.netText || '', vehicle: inVeh ? vehicleHudInfo(inVeh) : null, prompt, outLeft, kit: medic && G.alive ? G.kit : null, repair, scoped: !!G.scoped }));
   const grenades = [];
   for (const pr of G.projs) if (pr.type === PROJ.GRENADE) grenades.push(pr);
   const vehList = [...G.vehicles.values()];

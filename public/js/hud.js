@@ -73,7 +73,7 @@ export class Hud {
   constructor() {
     this.el = {
       hud: $('#hud'), tt0: $('#tickets .t0'), tt1: $('#tickets .t1'), teamChip: $('#teamChip'), t0: $('#tickets .t0 .num'), t1: $('#tickets .t1 .num'), b0: $('#tickets .t0 .bar i'), b1: $('#tickets .t1 .bar i'),
-      flagrow: $('#flagrow'), killfeed: $('#killfeed'), cross: $('#crosshair'), hit: $('#hitmarker'),
+      flagrow: $('#flagrow'), killfeed: $('#killfeed'), cross: $('#crosshair'), scope: $('#scope'), hit: $('#hitmarker'),
       cap: $('#capture'), capLabel: $('#capture .label'), capBar: $('#capture .bar i'),
       bounds: $('#bounds'), boundsN: $('#bounds .n'),
       hp: $('#health .bar i'), hpNum: $('#health span'), mag: $('#ammo .mag'), res: $('#ammo .res'), wname: $('#ammo .wname'), nades: $('#ammo .nades'),
@@ -254,6 +254,7 @@ export class Hud {
       e.cross.style.setProperty('--gap', `${spread}px`);
     }
     this.sty(e.cross, 'opacity', g.ads > 0.5 ? (s.weapon === 0 ? '0' : '0.5') : '1');
+    this.hide(e.scope, !g.scoped);   // (the DMR's scope view: main.js)
     // hitmarker
     if (this.hitT > 0) {
       this.hitT -= g.dt;

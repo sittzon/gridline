@@ -114,32 +114,33 @@ export const WEAPONS = [
 // class's LOADOUTS and carried as s.prim (weaponIn: slot 0 is PRIMARIES[s.prim], the others WEAPONS). 0 is the AR-7
 // itself. sound: how its shot is made from the rifle's recordings (audio.js _rifleShot: rate below 1 a bigger gun,
 // weight the chest thump's share); kw: its kill-feed id (KW_NAMES); look: how the held rifle is changed to show it
-// (models.js, until each has a model of its own); adsSpeed: of the aiming pace; zoom: the field of view aimed (0.62).
+// (models.js, drawn until its model gun_<id> has loaded); fore: the support hand's place along the gun (its handguard or
+// foregrip), muzzle: the muzzle's (gun space, -z ahead); adsSpeed: of the aiming pace; zoom: the field of view aimed (0.62).
 export const PRIMARIES = [
-  { ...WEAPONS[0], id: 'ar7', short: 'AR-7', role: 'Rifle', kw: 0, sound: { rate: 1, weight: 1 }, look: null },
+  { ...WEAPONS[0], id: 'ar7', short: 'AR-7', role: 'Rifle', kw: 0, sound: { rate: 1, weight: 1 }, look: null, fore: -0.3, muzzle: -0.64 },
   {
     name: 'C-5 Carbine', id: 'carbine', short: 'C-5', role: 'Carbine', kind: 'hitscan', interval: 60 / 720, mag: 30, reserve: 180, reload: 1.9,
     dmgNear: 23, dmgFar: 14, nearRange: 16, farRange: 55, range: 300, headMul: 2.0,
     spreadHip: 0.024, spreadAds: 0.0045, spreadMove: 0.028, bloom: 0.0075, bloomMax: 0.05, bloomDecay: 0.14,
-    recoil: 0.011, auto: true, blockDmg: 5, kw: 13, sound: { rate: 1.08, weight: 0.9 }, look: { len: 0.82 },
+    recoil: 0.011, auto: true, blockDmg: 5, kw: 13, sound: { rate: 1.08, weight: 0.9 }, look: { len: 0.82 }, fore: -0.27, muzzle: -0.5,
   },
   {
     name: 'KM-9 LMG', id: 'lmg', short: 'KM-9', role: 'Light machine gun', kind: 'hitscan', interval: 60 / 720, mag: 100, reserve: 300, reload: 4.6,
     dmgNear: 24, dmgFar: 18, nearRange: 25, farRange: 75, range: 350, headMul: 1.8,
     spreadHip: 0.045, spreadAds: 0.0055, spreadMove: 0.05, bloom: 0.006, bloomMax: 0.06, bloomDecay: 0.1,
-    recoil: 0.013, auto: true, blockDmg: 8, adsSpeed: 0.8, kw: 14, sound: { rate: 0.88, weight: 1.4 }, look: { len: 1.12, drum: true, bipod: true },
+    recoil: 0.013, auto: true, blockDmg: 8, adsSpeed: 0.8, kw: 14, sound: { rate: 0.88, weight: 1.4 }, look: { len: 1.12, drum: true, bipod: true }, fore: -0.36, muzzle: -0.76,
   },
   {
     name: 'SR-3 DMR', id: 'dmr', short: 'SR-3', role: 'Marksman rifle', kind: 'hitscan', interval: 0.24, mag: 10, reserve: 70, reload: 2.4,
     dmgNear: 44, dmgFar: 38, nearRange: 40, farRange: 140, range: 450, headMul: 2.3,
     spreadHip: 0.05, spreadAds: 0.0012, spreadMove: 0.05, bloom: 0.02, bloomMax: 0.05, bloomDecay: 0.18,
-    recoil: 0.032, auto: false, blockDmg: 10, zoom: 0.4, kw: 15, sound: { rate: 0.82, weight: 1.25 }, look: { len: 1.18, scope: true },
+    recoil: 0.032, auto: false, blockDmg: 10, zoom: 0.4, kw: 15, sound: { rate: 0.82, weight: 1.25 }, look: { len: 1.18, scope: true }, fore: -0.34, muzzle: -0.86,
   },
   {
     name: 'PX-9 SMG', id: 'smg', short: 'PX-9', role: 'Submachine gun', kind: 'hitscan', interval: 60 / 900, mag: 32, reserve: 192, reload: 1.7,
     dmgNear: 21, dmgFar: 10, nearRange: 10, farRange: 35, range: 200, headMul: 1.8,
     spreadHip: 0.02, spreadAds: 0.006, spreadMove: 0.018, bloom: 0.006, bloomMax: 0.045, bloomDecay: 0.16,
-    recoil: 0.009, auto: true, blockDmg: 4, zoom: 0.72, kw: 16, sound: { rate: 1.22, weight: 0.7 }, look: { len: 0.66 },
+    recoil: 0.009, auto: true, blockDmg: 4, zoom: 0.72, kw: 16, sound: { rate: 1.22, weight: 0.7 }, look: { len: 0.66 }, fore: -0.2, muzzle: -0.335,
   },
 ];
 // which primaries each class may carry (CLASS order: rifleman, medic, engineer), the first the default

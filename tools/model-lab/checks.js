@@ -22,6 +22,7 @@ const GROUPS = [
   ['veh', 'boat', 'Patrol boat', /^boat_/], ['veh', 'wheel', 'Jeep wheel', /^(hub|tyre)$/],
   ['weapon', 'rifle', 'Rifle', /^(rifle|mag|mag_round)(_|$)/], ['weapon', 'launcher', 'Launcher', /^(launcher|rocket)(_|$)/],
   ['weapon', 'knife', 'Knife', /^knife_/], ['weapon', 'grenade', 'Grenade', /^grenade/],
+  ['weapon', 'carbine', 'C-5 Carbine', /^gun_carbine(_|$)/], ['weapon', 'smg', 'PX-9 SMG', /^gun_smg(_|$)/], ['weapon', 'lmg', 'KM-9 LMG', /^gun_lmg(_|$)/], ['weapon', 'dmr', 'SR-3 DMR', /^gun_dmr(_|$)/],
   ['struct', 'oil', 'Oil field', /^(derrick|pumpjack|oil_tank|pipe_)/], ['struct', 'radar', 'Radar station', /^(radar|radome)/],
   ['struct', 'cable', 'Cable car', /^(gondola|cable_)/], ['struct', 'fort', 'Fort', /^fort_/],
   ['legacy', 'soldier', 'Primitive soldier parts', /^(head|scarf|helmet|torso|vest|thigh|shin|uarm|farm|boot|hand_grip|hand_fore)$/],

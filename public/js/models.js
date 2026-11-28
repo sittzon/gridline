@@ -321,8 +321,8 @@ function vmArm(w, G, t, hand, elbow, side) {
 }
 
 // muzzle point in viewmodel space -> world
-export function vmMuzzle(gunMat, weapon, out) {
-  const z = weapon === 1 ? -0.52 : -0.64, y = weapon === 1 ? 0 : 0.012;
+export function vmMuzzle(gunMat, weapon, out, prim = 0) {
+  const z = weapon === 1 ? -0.52 : (PRIMARIES[prim] || PRIMARIES[0]).muzzle, y = weapon === 1 ? 0 : 0.012;
   return mat4.transformPoint(gunMat, 0, y, z, out);
 }
 
@@ -714,19 +714,22 @@ export function reloadPose(r) {
 }
 
 // the magazine during a reload: in the well (sliding in or seated) or carried in the left hand
-function reloadMag(w, G, pose) {
+function reloadMag(w, G, pose, magName = 'mag') {
   if (pose.mag === '-') return;
   if (pose.mag === 'w') joint(magM, G, 0, -0.08 - pose.depth * 0.17, -0.068 - pose.depth * 0.01, 0, 0.2 + pose.tilt, 0);
   else { const h = pose.hand; joint(magM, G, h[0], h[1] + 0.06, h[2] + 0.005, h[3], 0.2 + (h[4] - 0.6) * 0.8, h[5]); }
-  w.box(magM, 0, 0, 0, 1, 1, 1, FDE, MAT.METAL, lm('mag'));
-  if (LODK === 0) w.box(magM, 0, 0, 0, 1, 1, 1, BRASS, MAT.METAL, MESH.mag_round);
+  w.box(magM, 0, 0, 0, 1, 1, 1, FDE, MAT.METAL, lm(magName));
+  if (LODK === 0 && magName === 'mag') w.box(magM, 0, 0, 0, 1, 1, 1, BRASS, MAT.METAL, MESH.mag_round);
 }
 
-// look (PRIMARIES' look, until each primary has a model of its own): the rifle drawn longer or shorter (len, along
-// the bore from the receiver), a box magazine (drum) and a folded bipod for the LMG, a scope for the DMR (noScope: not
-// in a first-person view aimed down the sights, where it would fill the view)
-function rifleMesh(w, G, magDrop, pose = null, look = null, noScope = false) {
-  const L = look?.len ?? 1;
+// prim: the primary (PRIMARIES): the AR-7, or a model of its own (gun_<id>, gun_<id>_steel / _poly / _mag, the DMR's
+// gun_dmr_scope - build_models.py build_primaries - on the AR-7's anchors); until those have loaded, the AR-7 changed to
+// show it (look: longer or shorter, a box magazine and folded bipod, a scope). noScope: a first-person view aimed down
+// the sights, which looks through the scope (main.js draws its view) rather than at it
+function rifleMesh(w, G, magDrop, pose = null, prim = 0, noScope = false) {
+  const P = PRIMARIES[prim] || PRIMARIES[0], gun = prim ? 'gun_' + P.id : null;
+  if (gun && MESH[gun] !== undefined) return primaryMesh(w, G, magDrop, pose, gun, noScope);
+  const look = P.look, L = look?.len ?? 1;
   if (FAR) {   // distant: receiver + barrel + mag as three boxes
     w.box(G, 0, 0.0, -0.1 * L, 0.05, 0.09, 0.62 * L, GUN, MAT.METAL);
     w.box(G, 0, 0.02, -0.52 * L, 0.025, 0.025, 0.26 * L, GUN, MAT.METAL);
@@ -758,6 +761,27 @@ function rifleMesh(w, G, magDrop, pose = null, look = null, noScope = false) {
 }
 
 // p.far (set by the caller beyond ~55 m): skip the small parts nobody can see at that range
+// a primary's own model (rifleMesh)
+function primaryMesh(w, G, magDrop, pose, gun, noScope) {
+  if (FAR) {   // distant: its far meshes (a few hundred triangles; held soldiers past 30 m are drawn this way)
+    w.box(G, 0, 0, 0, 1, 1, 1, GUN, MAT.METAL, MESH[gun + '_l2'] ?? MESH[gun]);
+    w.box(G, 0, 0, 0, 1, 1, 1, GUN2, MAT.METAL, MESH[gun + '_poly_l2'] ?? MESH[gun + '_poly']);
+  } else {
+    w.box(G, 0, 0, 0, 1, 1, 1, GUN, MAT.METAL, lm(gun));
+    if (LODK === 0) w.box(G, 0, 0, 0, 1, 1, 1, BARE, MAT.METAL, MESH[gun + '_steel']);
+    w.box(G, 0, 0, 0, 1, 1, 1, GUN2, MAT.METAL, lm(gun + '_poly'));
+    if (MESH[gun + '_scope'] !== undefined && !noScope) w.box(G, 0, 0, 0, 1, 1, 1, GUN, MAT.METAL, lm(gun + '_scope'));
+  }
+  const magName = MESH[gun + '_mag'] !== undefined ? gun + '_mag' : 'mag', tilt = magName === 'mag' ? 0.2 : 0.05;
+  if (pose) reloadMag(w, G, pose, magName);
+  else if (magDrop < 0.95) {
+    joint(magM, G, 0, -0.08 - magDrop * 0.25, -0.068, 0, tilt, 0);
+    w.box(magM, 0, 0, 0, 1, 1, 1, FDE, MAT.METAL, FAR ? MESH[magName + '_l2'] ?? MESH[magName] : lm(magName));
+  }
+  joint(tmp, G, 0, -0.06, 0.07, 0, -0.32, 0);
+  joint(gripM, tmp, 0, -0.035, 0, 0, 0, 0);
+}
+
 function writeSoldierMesh(w, p) {
   const t = TEAM[p.team] || TEAM[0], far = !!p.far;
   const die = p.dead || 0;
@@ -822,8 +846,8 @@ function writeSoldierMesh(w, p) {
     joint(foreM, gunM, 0, -0.07, -0.26, 0, 0, 0);
   } else {
     joint(gunM, aim, 0.1, -0.075, -0.24, 0, 0, 0);
-    rifleMesh(w, gunM, p.reload ? 0.5 : 0);
-    joint(foreM, gunM, 0, 0.012, -0.3, 0, 0, 0);
+    rifleMesh(w, gunM, p.reload ? 0.5 : 0, null, p.prim || 0);
+    joint(foreM, gunM, 0, 0.012, (PRIMARIES[p.prim || 0] || PRIMARIES[0]).fore, 0, 0, 0);
   }
   w.box(gripM, 0, 0, 0, 1, 1, 1, GLOVE, MAT.CLOTH, lm('hand_grip'));
   w.box(foreM, 0, 0, 0, 1, 1, 1, GLOVE, MAT.CLOTH, lm('hand_fore'));
@@ -854,10 +878,9 @@ export function writeHeldWeapon(w, aimM, p) {
     const pose = p.reloadP >= 0 ? reloadPose(p.reloadP) : null;   // the full reload, as in first person
     if (pose) { const g = pose.gun; joint(gunM, aimM, 0.1 + g[0], -0.075 + g[1], -0.24 + g[2], g[3], g[4], g[5]); }
     else joint(gunM, aimM, 0.1, -0.075, -0.24, 0, 0, 0);
-    const look = PRIMARIES[p.prim || 0]?.look;
-    rifleMesh(w, gunM, pose ? 0 : p.reload ? 0.5 : 0, pose, look);
+    rifleMesh(w, gunM, pose ? 0 : p.reload ? 0.5 : 0, pose, p.prim || 0);
     if (pose) { const h = pose.hand; joint(foreM, gunM, h[0], h[1], h[2], h[3], h[4], h[5]); }
-    else joint(foreM, gunM, 0, 0.012, -0.3 * Math.min(1, look?.len ?? 1) - (look?.len > 1 ? 0.03 : 0), 0, 0, 0);
+    else joint(foreM, gunM, 0, 0.012, (PRIMARIES[p.prim || 0] || PRIMARIES[0]).fore, 0, 0, 0);
   }
   pt(gripM, 0.03, 0.05, 0.06, hwR);
   pt(foreM, -0.03, -0.06, 0.065, hwL);
@@ -920,11 +943,11 @@ function writeViewModelMesh(w, v) {
     joint(foreM, G, 0, -0.035, -0.27, 0, 0, 0);
     rElbow = [0.1, -0.26, 0.36]; lElbow = [-0.16, -0.27, 0.0];
   } else {
-    const look = PRIMARIES[v.prim || 0]?.look;
-    rifleMesh(w, G, magDrop, pose, look, ads > 0.35);
-    w.box(G, 0, 0.083, -0.03, 0.0045, 0.0045, 0.002, [5, 0.25, 0.1], MAT.EMISSIVE, SPH); // holo reticle dot
+    const P = PRIMARIES[v.prim || 0] || PRIMARIES[0];
+    rifleMesh(w, G, magDrop, pose, v.prim || 0, ads > 0.35);
+    if (!P.zoom || P.zoom > 0.5) w.box(G, 0, 0.083, -0.03, 0.0045, 0.0045, 0.002, [5, 0.25, 0.1], MAT.EMISSIVE, SPH); // holo reticle dot (a scope has its own: main.js)
     if (pose) { const h = pose.hand; joint(foreM, G, h[0], h[1], h[2], h[3], h[4], h[5]); }
-    else joint(foreM, G, 0, 0.01, -0.3 * Math.min(1, look?.len ?? 1) - (look?.len > 1 ? 0.03 : 0), 0, 0, 0);
+    else joint(foreM, G, 0, 0.01, P.fore, 0, 0, 0);
     const lh = pose ? Math.min(1, Math.max(0, -pose.hand[1] / 0.4)) : 0;
     rElbow = [0.085, -0.21, 0.4]; lElbow = [-0.1 + (pose ? pose.hand[0] : 0), -0.42 - lh * 0.15, -0.02 + lh * 0.12];
   }

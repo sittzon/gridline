@@ -258,7 +258,7 @@ def bake_ao(verts, idx, dist, strength):
 # Levels of detail: vehicles, weapons and the desert's structures (fort, oil field, radar) also export `<name>_l1` (mid
 # distance) and `<name>_l2` (far, and what casts shadows): the same parts welded and decimated. The game picks by
 # distance (lm() in models.js; structLod in main.js for the structures).
-LOD_PREFIX = ('jeep', 'tank', 'heli', 'boat', 'tyre', 'hub', 'rifle', 'launcher', 'mag',
+LOD_PREFIX = ('jeep', 'tank', 'heli', 'boat', 'tyre', 'hub', 'rifle', 'launcher', 'mag', 'gun_',
               'fort_', 'derrick', 'oil_tank', 'pumpjack', 'pipe_', 'radar', 'radome',
               'gondola', 'cable_')   # (the cable cars: a cabin ~3k triangles, a pylon's sheaves and crosshead ~1k, drawn to 600 m)
 LOD_RATIO = (0.3, 0.07)
@@ -279,7 +279,7 @@ WEAPON_LODS = {'rifle', 'rifle_poly', 'mag', 'launcher', 'launcher_gear'}
 LOD_OVERRIDE = {'hub': {'drop': (0.12, 0.12)}}   # (the jeep rim's middle and far levels without their wheel nuts: a few pixels at most past 20 m)
 def lod_param(name, what, k):
     if what in LOD_OVERRIDE.get(name, {}): return LOD_OVERRIDE[name][what][k]
-    return WEAPON_LOD[what][k] if name in WEAPON_LODS else {'ratio': LOD_RATIO, 'tol': LOD_TOL, 'drop': LOD_DROP}[what][k]
+    return WEAPON_LOD[what][k] if name in WEAPON_LODS or name.startswith('gun_') else {'ratio': LOD_RATIO, 'tol': LOD_TOL, 'drop': LOD_DROP}[what][k]
 
 # The primitive soldier's meshes (writeSoldierMesh in models.js): every soldier is drawn with them until the skinned
 # characters have loaded (~2.6 s into the title on an iPhone, the battle already showing) and past 63 soldiers in a
@@ -770,6 +770,158 @@ def build_rifle():
         for i in range(3): mg.append(box((sx * 0.0135, -0.045 - i * 0.04, -0.005 - i * 0.008), (0.002, 0.026, 0.045), 0.0, rot=rot_x(0.12 + i * 0.06)))
     part('mag', *mg); AO['mag'] = (0.02, 0.5)
     part('mag_round', cyl((0, 0.014, 0.022), (0, 0.014, -0.012), 0.0048, None, 8), cyl((0, 0.014, -0.012), (0, 0.014, -0.03), 0.0048, 0.0012, 8))
+
+def ar_receiver(m, st):
+    """the AR-7's upper and lower receiver, trigger group and buffer tube (build_rifle's, the same anchors: the pistol
+    grip at (0, -0.06, 0.07), the magazine well at (0, -0.08, -0.068), the bore at y = 0.012)"""
+    # receivers
+    m.append(box((0, 0.026, -0.03), (0.05, 0.048, 0.25), 0.005))                           # upper
+    m.append(box((0, -0.016, 0.005), (0.046, 0.054, 0.2), 0.005))                          # lower
+    m.append(box((0, -0.06, -0.066), (0.036, 0.05, 0.08), 0.004, fn=lambda x, y, z: (x * (1 + 0.12 * (0.5 - y) * 0.6), y, z * (1 + 0.1 * (0.5 - y) * 0.5))))   # flared magazine well
+    m.append(bent([(0, -0.043, 0.062), (0, -0.068, 0.05), (0, -0.07, -0.015), (0, -0.046, -0.026)], 0.0042, 6, 0.012))       # trigger guard
+    st.append(bent([(0, -0.043, 0.03), (0, -0.056, 0.027), (0, -0.064, 0.02)], 0.003, 5, 0.006))                              # trigger
+    m.append(box((0.027, 0.03, -0.035), (0.004, 0.026, 0.075), 0.001)); st.append(box((0.0262, 0.03, -0.035), (0.003, 0.02, 0.066), 0.0))   # ejection port, bolt carrier showing
+    m.append(box((0.03, 0.012, -0.035), (0.003, 0.022, 0.07), 0.001, rot=rot_z(0.5)))                                         # dust cover, open
+    m.append(plate([(0.005, 0.018), (0.03, 0.03), (0.03, 0.04), (0.005, 0.045)], 'x', 0.025, 0.034, 0.002))                   # brass deflector
+    m.append(cyl((0.024, 0.034, 0.05), (0.036, 0.034, 0.05), 0.008, 0.007, 10)); m.append(cyl((0.036, 0.034, 0.05), (0.04, 0.034, 0.05), 0.01, None, 10))   # forward assist
+    m.append(box((0, 0.042, 0.1), (0.052, 0.012, 0.022), 0.003)); m.append(box((-0.03, 0.042, 0.104), (0.012, 0.01, 0.012), 0.002))                       # charging handle and latch
+    m.append(box((-0.0245, -0.006, 0.045), (0.004, 0.006, 0.026), 0.001, rot=rot_x(0.5))); st.append(cyl((-0.023, -0.004, 0.055), (-0.027, -0.004, 0.055), 0.006, None, 8))   # selector
+    m.append(box((-0.0245, 0.004, -0.02), (0.004, 0.03, 0.014), 0.001)); m.append(cyl((0.023, -0.012, -0.03), (0.028, -0.012, -0.03), 0.006, None, 8))                       # bolt catch, magazine release
+    for z in (0.085, -0.085):
+        for sx in (-1, 1): st.append(cyl((sx * 0.022, -0.012, z), (sx * 0.0245, -0.012, z), 0.0045, None, 8))                 # take-down pins
+    m.append(cyl((0, 0.004, 0.07), (0, 0.004, 0.21), 0.0145, None, 14)); m.append(cyl((0, 0.004, 0.103), (0, 0.004, 0.113), 0.019, None, 12, 40, 0.002))     # buffer tube, castle nut
+    m.append(box((0, -0.004, 0.102), (0.03, 0.036, 0.004), 0.001)); m.append(cyl((-0.014, 0.004, 0.1), (-0.024, 0.004, 0.1), 0.006, None, 8))                # end plate with a sling socket
+    for i in range(6): m.append(box((0, -0.0115, 0.125 + i * 0.014), (0.008, 0.004, 0.007)))                                  # stock position notches
+    # barrel, gas system, muzzle brake
+
+def holo_sight(m):
+    """the AR-7's holographic sight: its open window centred on (0, 0.083, -0.03), where the reticle is drawn"""
+    # holographic sight: open window so the reticle shows through, hood, base with a clamp and a battery cap
+    m.append(box((0, 0.064, -0.03), (0.036, 0.016, 0.078), 0.004))
+    m.append(box((0, 0.106, -0.03), (0.048, 0.007, 0.072), 0.003))
+    for sx in (-1, 1):
+        m.append(box((sx * 0.0215, 0.084, -0.03), (0.006, 0.044, 0.072), 0.002))
+        m.append(plate([(-0.07, 0.072), (-0.066, 0.108), (-0.094, 0.072)], 'x', sx * 0.0185, sx * 0.0245, 0.001))            # hood wings forward
+    m.append(cyl((0.02, 0.066, 0.012), (0.034, 0.066, 0.012), 0.009, None, 10)); m.append(box((-0.022, 0.062, -0.03), (0.008, 0.012, 0.03), 0.002))   # battery cap, clamp lever
+    for dz in (-0.045, -0.03): m.append(box((0, 0.064, dz + 0.086), (0.008, 0.008, 0.003), 0.001))                             # buttons on the rear face, below the sill
+
+def rail(m, z0, z1, y=0.053):
+    """a top rail from z0 (rear) to z1 (front), slotted except under the sight"""
+    m.append(box((0, y, (z0 + z1) / 2), (0.022, 0.007, z0 - z1), 0.001))
+    z = z0 - 0.006
+    while z > z1 + 0.006:
+        if not (-0.066 < z < 0.008): m.append(box((0, y + 0.0055, z), (0.022, 0.004, 0.0055)))
+        z -= 0.012
+
+def pistol_grip(p):
+    p.append(plate([(0.052, -0.04), (0.094, -0.04), (0.118, -0.132), (0.08, -0.14), (0.062, -0.09)], 'x', -0.015, 0.015, 0.006))
+    for i in range(5): p.append(box((0, -0.066 - i * 0.014, 0.084 + i * 0.0045), (0.033, 0.004, 0.03), 0.001, rot=rot_x(-0.26)))
+
+def straight_mag(name, h, w, d, ribs=2, rake=0.0):
+    """a straight box magazine in its joint space (top at y = 0): body, base pad, ribs, the top round"""
+    mg = [box((0, -h / 2 + 0.008, -rake / 2), (w, h, d), 0.003, fn=lambda x, y, z: (x, y, z + rake * (0.5 - y) / d * 0.0)),
+          box((0, -h + 0.002, -rake), (w + 0.006, 0.014, d + 0.01), 0.004)]
+    for sx in (-1, 1):
+        for i in range(ribs): mg.append(box((sx * (w / 2 + 0.0005), -0.03 - i * (h - 0.05) / max(1, ribs), 0), (0.002, 0.02, d * 0.7), 0.0))
+    mg.append(cyl((0, 0.014, d * 0.35), (0, 0.014, -d * 0.4), 0.0045, None, 8))
+    part(name, *mg); AO[name] = (0.02, 0.5)
+
+def build_primaries():
+    """The loadouts' primaries (shared/constants.js PRIMARIES), each on the AR-7's receiver so the game's anchors hold:
+    pistol grip (0, -0.06, 0.07), magazine well (0, -0.08, -0.068), sight line y = 0.083 at z = -0.03 (a holographic
+    sight there, or the DMR's scope on that axis), bore along -Z at y = 0.012. Meshes gun_<id> (black metal),
+    gun_<id>_steel, gun_<id>_poly (furniture) and gun_<id>_mag (its magazine in joint space, top at y = 0); the support
+    hand's place is in PRIMARIES' fore (z)."""
+    # ---- C-5 carbine: 11.5" barrel, short rail handguard, collapsible stock, A2 flash hider; muzzle at z = -0.5
+    m, st, p = [], [], []
+    ar_receiver(m, st); holo_sight(m); rail(m, 0.115, -0.33)
+    st.append(cyl((0, 0.012, -0.13), (0, 0.012, -0.46), 0.0092, None, 12))
+    m.append(cyl((0, 0.012, -0.13), (0, 0.012, -0.152), 0.03, 0.028, 16, 40, 0.002))
+    m.append(box((0, 0.012, -0.25), (0.054, 0.056, 0.2), 0.008, fn=lambda x, y, z: (x * (1 - 0.06 * (y + 0.5)), y, z)))    # quad-rail guard
+    for k in range(4):
+        a = k * math.pi / 2
+        m.append(box((math.cos(a) * 0.031, 0.012 + math.sin(a) * 0.031, -0.25), (0.016, 0.005, 0.2), 0.001, rot=rot_z(a + math.pi / 2)))
+    m.append(box((0, 0.034, -0.37), (0.024, 0.022, 0.026), 0.003))                                                    # gas block
+    m.append(cyl((0, 0.012, -0.46), (0, 0.012, -0.5), 0.0115, None, 10, 40, 0.002))                                   # flash hider
+    for i in range(5):
+        a = i * math.tau / 5
+        m.append(box((math.cos(a) * 0.0105, 0.012 + math.sin(a) * 0.0105, -0.488), (0.004, 0.004, 0.022), 0.0, rot=rot_z(a)))
+    p.append(plate([(0.14, 0.03), (0.14, -0.01), (0.3, -0.052), (0.3, 0.03)], 'x', -0.02, 0.02, 0.005))               # collapsible stock
+    p.append(box((0, -0.012, 0.302), (0.044, 0.09, 0.014), 0.004))
+    p.append(box((0, -0.03, -0.27), (0.032, 0.05, 0.03), 0.006))                                                     # angled foregrip stub
+    pistol_grip(p)
+    part('gun_carbine', *m); AO['gun_carbine'] = (0.03, 0.65); part('gun_carbine_steel', *st); part('gun_carbine_poly', *p); AO['gun_carbine_poly'] = (0.03, 0.6)
+    # ---- PX-9 SMG: short shrouded barrel, straight pistol-calibre magazine, vertical foregrip, folding wire stock
+    m, st, p = [], [], []
+    ar_receiver(m, st); holo_sight(m); rail(m, 0.115, -0.2)
+    st.append(cyl((0, 0.012, -0.13), (0, 0.012, -0.31), 0.008, None, 12))
+    m.append(cyl((0, 0.012, -0.13), (0, 0.012, -0.29), 0.024, 0.024, 14, 40, 0.002))                                  # ventilated shroud
+    for z in (-0.16, -0.19, -0.22, -0.25):
+        for sx in (-1, 1): m.append(box((sx * 0.0225, 0.012, z), (0.004, 0.014, 0.018), 0.0))
+    m.append(cyl((0, 0.012, -0.29), (0, 0.012, -0.335), 0.0135, 0.012, 12, 40, 0.002))                                 # compensator
+    for sx in (-1, 1):                                                                                                # wire stock, folded out
+        m.append(bent([(sx * 0.018, 0.02, 0.1), (sx * 0.018, 0.02, 0.27), (sx * 0.018, -0.05, 0.29)], 0.0045, 6, 0.02))
+    m.append(box((0, -0.015, 0.29), (0.05, 0.085, 0.012), 0.004))
+    m.append(box((0, -0.017, -0.2), (0.02, 0.016, 0.05), 0.002))                                                      # its rail clamp under the shroud
+    p.append(box((0, -0.067, -0.2), (0.028, 0.088, 0.032), 0.008))                                                    # vertical foregrip
+    for i in range(4): p.append(box((0, -0.035 - i * 0.018, -0.2), (0.031, 0.004, 0.034), 0.001))
+    pistol_grip(p)
+    part('gun_smg', *m); AO['gun_smg'] = (0.03, 0.65); part('gun_smg_steel', *st); part('gun_smg_poly', *p); AO['gun_smg_poly'] = (0.03, 0.6)
+    straight_mag('gun_smg_mag', 0.135, 0.022, 0.03, ribs=2)
+    # ---- KM-9 LMG: heavy fluted barrel, long ventilated handguard, carrying handle ahead of the sight (below y =
+    # 0.07), bipod folded under the barrel, fixed stock, a 100-round box
+    m, st, p = [], [], []
+    ar_receiver(m, st); holo_sight(m); rail(m, 0.115, -0.2)
+    st.append(cyl((0, 0.012, -0.13), (0, 0.012, -0.71), 0.0125, None, 14))
+    for k in range(6):
+        a = k * math.tau / 6
+        m.append(box((math.cos(a) * 0.0118, 0.012 + math.sin(a) * 0.0118, -0.6), (0.003, 0.003, 0.18), 0.0, rot=rot_z(a)))   # flutes' ribs
+    m.append(box((0, 0.012, -0.32), (0.066, 0.07, 0.34), 0.01))                                                       # handguard
+    for z in (-0.2, -0.26, -0.32, -0.38, -0.44):
+        for sx in (-1, 1): m.append(box((sx * 0.0335, 0.012, z), (0.003, 0.03, 0.034), 0.0))                            # vents
+    m.append(box((0, 0.058, -0.32), (0.018, 0.012, 0.16), 0.003))                                                    # carrying handle (y < 0.07)
+    for z in (-0.25, -0.39): m.append(box((0, 0.052, z), (0.014, 0.016, 0.014), 0.003))
+    m.append(cyl((0, 0.012, -0.71), (0, 0.012, -0.76), 0.016, 0.015, 12, 40, 0.002))                                  # flash hider
+    m.append(box((0, -0.015, -0.53), (0.04, 0.02, 0.03), 0.004))                                                      # bipod yoke
+    for sx in (-1, 1):
+        m.append(cyl((sx * 0.016, -0.02, -0.52), (sx * 0.016, -0.03, -0.32), 0.0055, 0.005, 8))                         # legs folded back
+        m.append(box((sx * 0.016, -0.032, -0.31), (0.012, 0.01, 0.024), 0.002))                                       # feet
+    p.append(plate([(0.14, 0.034), (0.14, -0.02), (0.22, -0.07), (0.37, -0.08), (0.37, 0.036), (0.22, 0.036)], 'x', -0.023, 0.023, 0.006))   # fixed stock
+    p.append(box((0, -0.022, 0.375), (0.05, 0.122, 0.014), 0.004))
+    pistol_grip(p)
+    part('gun_lmg', *m); AO['gun_lmg'] = (0.03, 0.65); part('gun_lmg_steel', *st); part('gun_lmg_poly', *p); AO['gun_lmg_poly'] = (0.03, 0.6)
+    lm = [box((0, -0.05, 0.0), (0.07, 0.1, 0.12), 0.006), box((0, -0.004, 0.0), (0.03, 0.012, 0.05), 0.002),          # the box, its feed
+          box((0.0362, -0.05, 0.0), (0.002, 0.07, 0.09), 0.0), box((0, -0.101, 0.0), (0.074, 0.006, 0.124), 0.002)]
+    lm.append(box((-0.0362, -0.04, 0.02), (0.003, 0.03, 0.05), 0.001))                                               # latch
+    part('gun_lmg_mag', *lm); AO['gun_lmg_mag'] = (0.02, 0.5)
+    # ---- SR-3 DMR: long free-floated barrel and guard, muzzle brake, precision stock with a cheek riser, a 10-round
+    # magazine, and a scope on the sight line (y = 0.083): its eyepiece behind z = 0.06, objective bell ahead
+    m, st, p = [], [], []
+    ar_receiver(m, st); rail(m, 0.115, -0.42)
+    st.append(cyl((0, 0.012, -0.13), (0, 0.012, -0.8), 0.0105, None, 14))
+    m.append(cyl((0, 0.012, -0.13), (0, 0.012, -0.152), 0.03, 0.028, 16, 40, 0.002))
+    m.append(cyl((0, 0.012, -0.15), (0, 0.012, -0.5), 0.029, 0.028, 16, 40, 0.003))                                  # round free-float guard
+    for z in (-0.21, -0.27, -0.33, -0.39, -0.45):
+        for sx in (-1, 1): m.append(box((sx * 0.0285, 0.012, z), (0.003, 0.016, 0.03), 0.0))                            # M-LOK slots
+    m.append(cyl((0, 0.012, -0.8), (0, 0.012, -0.86), 0.0145, None, 12, 40, 0.002))                                   # muzzle brake
+    for z in (-0.815, -0.83, -0.845):
+        for sx in (-1, 1): m.append(box((sx * 0.0135, 0.012, z), (0.004, 0.012, 0.007)))
+    scope = [cyl((0, 0.083, 0.06), (0, 0.083, -0.2), 0.0155, None, 20, 40, 0.001),                                    # main tube
+             cyl((0, 0.083, 0.06), (0, 0.083, 0.11), 0.019, 0.0195, 20, 40, 0.002),                                    # eyepiece
+             cyl((0, 0.083, -0.2), (0, 0.083, -0.26), 0.0155, 0.026, 20, 40, 0.002), cyl((0, 0.083, -0.26), (0, 0.083, -0.3), 0.026, None, 20, 40, 0.002),   # objective bell
+             cyl((0, 0.083, -0.04), (0, 0.083, -0.08), 0.022, None, 14, 40, 0.002),                                   # turret ring
+             cyl((0, 0.108, -0.06), (0, 0.083, -0.06), 0.011, None, 12), cyl((0.0225, 0.083, -0.06), (0.04, 0.083, -0.06), 0.011, None, 12)]   # elevation and windage turrets
+    for z in (0.02, -0.15):
+        scope.append(torus((0, 0, 0), 0.0175, 0.004, 16, 4)); at(scope[-1], Matrix.Translation((0, 0.083, z)))       # rings
+        scope.append(box((0, 0.064, z), (0.018, 0.024, 0.014), 0.002))                                               # ring bases on the rail
+    part('gun_dmr_scope', *scope); AO['gun_dmr_scope'] = (0.02, 0.5)
+    p.append(plate([(0.14, 0.034), (0.14, -0.015), (0.21, -0.07), (0.36, -0.075), (0.36, 0.03), (0.2, 0.03)], 'x', -0.022, 0.022, 0.006))   # precision stock
+    p.append(box((0, 0.05, 0.27), (0.03, 0.022, 0.11), 0.006))                                                       # cheek riser
+    p.append(box((0, -0.022, 0.365), (0.048, 0.112, 0.014), 0.004))
+    p.append(box((0, -0.072, 0.3), (0.016, 0.03, 0.03), 0.004))                                                       # monopod stub
+    pistol_grip(p)
+    part('gun_dmr', *m); AO['gun_dmr'] = (0.03, 0.65); part('gun_dmr_steel', *st); part('gun_dmr_poly', *p); AO['gun_dmr_poly'] = (0.03, 0.6)
+    straight_mag('gun_dmr_mag', 0.09, 0.03, 0.07, ribs=1)
 
 def build_launcher():
     """Shoulder-fired launcher (tube along Z, muzzle at -0.52, grip at (0, -0.095, -0.06), fore grip at (0, -0.035, -0.27)).
@@ -3080,7 +3232,7 @@ elif ONLY == 'tank':
     build_wheels(); build_tank()
     if VAR: build_tank_b()
 elif ONLY == 'arms':
-    build_rifle(); build_launcher(); build_small_arms()
+    build_rifle(); build_launcher(); build_small_arms(); build_primaries()
 elif ONLY == 'wheels':   # the jeep's tyre and rim (and the spare's)
     build_wheels()
 elif ONLY == 'soldier':   # the primitive soldier (writeSoldierMesh's meshes)
@@ -3106,7 +3258,7 @@ elif ONLY == 'signature':
     build_signature_levels()
 else:
     build_head(); build_scarf(); build_helmet(); build_torso(); build_vest(); build_limbs(); build_boot(); build_hands()
-    build_rifle(); build_launcher(); build_small_arms()
+    build_rifle(); build_launcher(); build_small_arms(); build_primaries()
     build_tank(); build_wheels(); build_jeep(); build_heli()
     build_jeep_b(); build_tank_b(); build_heli_b()
     build_props(); build_oilfield(); build_radar(); build_cablecar(); build_station(); build_fort(); build_boat()
@@ -3132,6 +3284,14 @@ if PREVIEW:
         SCENE.display.shading.color_type = 'OBJECT'
         sets = {'rifle': [('rifle', (0.05, 0.05, 0.055, 1), None), ('rifle_steel', (0.3, 0.3, 0.29, 1), None), ('rifle_poly', (0.15, 0.15, 0.14, 1), None),
                           ('mag', (0.36, 0.3, 0.2, 1), Matrix.Translation((0, -0.08, -0.068)) @ Matrix.Rotation(0.2, 4, 'X')), ('mag_round', (0.7, 0.55, 0.2, 1), Matrix.Translation((0, -0.08, -0.068)) @ Matrix.Rotation(0.2, 4, 'X'))],
+                'gun_carbine': [('gun_carbine', (0.05, 0.05, 0.055, 1), None), ('gun_carbine_steel', (0.3, 0.3, 0.29, 1), None), ('gun_carbine_poly', (0.15, 0.15, 0.14, 1), None),
+                          ('gun_carbine_mag' if 'gun_carbine_mag' in MESHES else 'mag', (0.36, 0.3, 0.2, 1), Matrix.Translation((0, -0.08, -0.068)) @ Matrix.Rotation(0.2 if 'gun_carbine_mag' not in MESHES else 0.05, 4, 'X'))],
+                'gun_smg': [('gun_smg', (0.05, 0.05, 0.055, 1), None), ('gun_smg_steel', (0.3, 0.3, 0.29, 1), None), ('gun_smg_poly', (0.15, 0.15, 0.14, 1), None),
+                          ('gun_smg_mag' if 'gun_smg_mag' in MESHES else 'mag', (0.36, 0.3, 0.2, 1), Matrix.Translation((0, -0.08, -0.068)) @ Matrix.Rotation(0.2 if 'gun_smg_mag' not in MESHES else 0.05, 4, 'X'))],
+                'gun_lmg': [('gun_lmg', (0.05, 0.05, 0.055, 1), None), ('gun_lmg_steel', (0.3, 0.3, 0.29, 1), None), ('gun_lmg_poly', (0.15, 0.15, 0.14, 1), None),
+                          ('gun_lmg_mag' if 'gun_lmg_mag' in MESHES else 'mag', (0.36, 0.3, 0.2, 1), Matrix.Translation((0, -0.08, -0.068)) @ Matrix.Rotation(0.2 if 'gun_lmg_mag' not in MESHES else 0.05, 4, 'X'))],
+                'gun_dmr': [('gun_dmr', (0.05, 0.05, 0.055, 1), None), ('gun_dmr_steel', (0.3, 0.3, 0.29, 1), None), ('gun_dmr_poly', (0.15, 0.15, 0.14, 1), None), ('gun_dmr_scope', (0.1, 0.1, 0.11, 1), None),
+                          ('gun_dmr_mag' if 'gun_dmr_mag' in MESHES else 'mag', (0.36, 0.3, 0.2, 1), Matrix.Translation((0, -0.08, -0.068)) @ Matrix.Rotation(0.2 if 'gun_dmr_mag' not in MESHES else 0.05, 4, 'X'))],
                 'launcher': [('launcher', (0.24, 0.27, 0.19, 1), None), ('launcher_gear', (0.05, 0.05, 0.055, 1), None), ('rocket', (0.27, 0.3, 0.2, 1), Matrix.Translation((0, 0, -0.3))), ('rocket_tip', (0.12, 0.12, 0.12, 1), Matrix.Translation((0, 0, -0.3)))],
                 'small': [('knife_blade', (0.5, 0.5, 0.48, 1), None), ('knife_grip', (0.08, 0.08, 0.075, 1), None), ('grenade', (0.24, 0.28, 0.2, 1), Matrix.Translation((0.12, 0, 0.05))), ('grenade_fuze', (0.4, 0.4, 0.38, 1), Matrix.Translation((0.12, 0, 0.05)))]}
         SCENE.render.resolution_x = 1400; SCENE.render.resolution_y = 800
