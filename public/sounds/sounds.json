@@ -94,17 +94,6 @@
       "rate": 0.04,
       "spread": 0.1
     },
-    "casings": {
-      "files": [
-        "casings_1",
-        "casings_2",
-        "casings_3",
-        "casings_4"
-      ],
-      "gain": 1,
-      "rate": 0.04,
-      "spread": 0.1
-    },
     "launcher": {
       "files": [
         "launcher_1",
@@ -142,17 +131,6 @@
         "breech_1",
         "breech_2",
         "breech_3"
-      ],
-      "gain": 1,
-      "rate": 0.04,
-      "spread": 0.1
-    },
-    "grenade": {
-      "files": [
-        "grenade_1",
-        "grenade_2",
-        "grenade_3",
-        "grenade_4"
       ],
       "gain": 1,
       "rate": 0.04,

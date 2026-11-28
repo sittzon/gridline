@@ -96,15 +96,14 @@ export class Audio extends AudioCore {
     }
   }
   // a gun from recordings (sounds.json): takes made close by, at ~80 m and a few hundred metres, each with its own crack
-  // and echo, blended by distance (d); under a close one the synthesised chest thump; when it's yours, now and then
-  // a case landing. weight: the thump's share (the MG's is heavier); rate below 1 makes a bigger gun of the rifle.
+  // and echo, blended by distance (d); under a close one the synthesised chest thump (no cases landing: their ring
+  // after a burst read as dripping water). weight: the thump's share (the MG's is heavier); rate below 1 makes a bigger gun of the rifle.
   _rifleShot(o, t, d, local, r, weight = 1, rate = 1) {
-    const close = local ? 1 : Math.max(0, 1 - d / 50), far = Math.min(1, Math.max(0, (d - 100) / 200)), mid = Math.max(0, 1 - close - far);
-    if (close > 0.05) this._sample(o, t, 'rifle_close', { gain: 1.4 * close, rate });
-    if (mid > 0.05) this._sample(o, t, 'rifle_mid', { gain: 1.4 * mid, rate });
+    const close = local ? 1 : Math.max(0, 1 - d / 110), far = Math.min(1, Math.max(0, (d - 140) / 200)), mid = Math.max(0, 1 - close - far);
+    if (close > 0.05) this._sample(o, t, 'rifle_close', { gain: (local ? 1.4 : 2.1) * close, rate });
+    if (mid > 0.05) this._sample(o, t, 'rifle_mid', { gain: 1.9 * mid, rate });
     if (far > 0.05) this._sample(o, t, 'rifle_far', { gain: 0.8 * far, rate });
     if (close > 0) this._tone(o, t, 0.1, 170 * r * rate, 48, (local ? 0.4 : 0.3) * close * weight);
-    if (local && Math.random() < 0.25) this._sample(o, t + 0.3 + Math.random() * 0.2, 'casings', { gain: 0.35 });
   }
 
   // a kick in the chest, the way a kick drum does it: a sine whose pitch falls fast from f0 to f1 over `drop` seconds,
@@ -135,7 +134,7 @@ export class Audio extends AudioCore {
   knife(pos, hitKind = 0) {
     const c = this._chain(pos, pos ? 0.5 : 0.35, 30);
     if (!c) return;
-    if (hitKind === 3 && this._sample(c.out, c.when, 'knife', { gain: 0.7 })) return;   // swing and stab, recorded
+    if (hitKind === 3 && this._sample(c.out, c.when, 'knife', { gain: 0.45 })) return;   // swing and stab, recorded
     this._noise(c.out, c.when, 0.16, { type: 'bandpass', freq: 900, q: 1.4, gain: 0.8, attack: 0.05, decay: 0.16, sweepTo: 2600 });
     if (hitKind === 3) this._noise(c.out, c.when + 0.08, 0.12, { type: 'lowpass', freq: 500, gain: 0.9, decay: 0.12, buffer: this.brown });
     else if (hitKind) this._noise(c.out, c.when + 0.08, 0.06, { freq: 3200, q: 2, gain: 0.5, decay: 0.06 });
@@ -145,7 +144,6 @@ export class Audio extends AudioCore {
     const c = this._chain(pos, big ? 3.0 : 2.4, 900, 0.6);
     if (!c) return;
     this._loud(2);
-    if (!big && this._sample(c.out, c.when, 'grenade', { gain: 2.1 })) { this._tone(c.out, c.when, 0.6, 70, 28, 0.6); return; }   // a grenade's crack and its grit, recorded, over a sub thump
     this._noise(c.out, c.when, 2.2, { type: 'lowpass', freq: 3500, sweepTo: 120, gain: 1.0, attack: 0.004, decay: 2.2 });
     this._noise(c.out, c.when, 1.6, { type: 'lowpass', freq: 400, gain: 1.0, attack: 0.01, decay: 1.6, buffer: this.brown });
     this._tone(c.out, c.when, 0.9, 70, 25, 1.0);
@@ -491,7 +489,7 @@ export class Audio extends AudioCore {
   flagTone(good) {
     const c = this._chain(null, 0.25);
     if (!c) return;
-    if (this._sample(c.out, c.when, good ? 'flag_won' : 'flag_lost', { gain: 0.5 })) return;   // a horn call, rising or falling (sounds.json)
+    if (this._sample(c.out, c.when, good ? 'flag_won' : 'flag_lost', { gain: 0.8 })) return;   // low brass and a timpani, a resolute call rising or a dark one falling (sounds.json)
     const n = good ? [523, 659, 784] : [392, 330, 262];
     n.forEach((f, i) => this._tone(c.out, c.when + i * 0.11, 0.25, f, f, 0.5, 'triangle'));
   }
@@ -728,7 +726,6 @@ export class Audio extends AudioCore {
     this._noise(o, t + 0.02, 0.4, { type: 'lowpass', freq: 520, gain: 0.28, decay: 0.4, buffer: this.brown });
     if (local) {
       this._noise(o, t + 0.035, 0.025, { freq: 1800, q: 2, gain: 0.25, decay: 0.025 });
-      if (Math.random() < 0.3) this._sample(o, t + 0.28 + Math.random() * 0.2, 'casings', { gain: 0.3, rate: 0.85 });   // links and cases landing
     }
   }
   // the blast, and the vehicle itself going up: a recorded fuel whoomp, tearing panels and debris (sounds.json), heard

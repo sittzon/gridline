@@ -1,0 +1,31 @@
+{
+  "kind": "generate",
+  "title": "flag_lost_low",
+  "original_idea": "I made new notes, redo them (flag-tones: weak, works, but is a bit too joyful)",
+  "audio_type": "instrument",
+  "prompt": "Low brass section, trombones and tuba, a short ominous two-note call falling a minor second with a deep timpani hit, dark, tense warning, war film score, close mic, dry, clean ending",
+  "prompt_used": "TrackType: Instrument, Low brass section, trombones and tuba, a short ominous two-note call falling a minor second with a deep timpani hit, dark, tense warning, war film score, close mic, dry, clean ending. BPM: 90.",
+  "sound_fields": {
+    "source": "",
+    "action": "",
+    "material": "",
+    "space": ""
+  },
+  "bpm": 90,
+  "seconds": 2.0,
+  "negative_prompt": null,
+  "cfg": 1.0,
+  "steps": 8,
+  "variations": 4,
+  "seed": 6100,
+  "candidate": 1,
+  "file": "flag_lost_low_v1.wav",
+  "sample_rate": 44100,
+  "bit_depth": 24,
+  "created": "2026-11-28T11:08:32",
+  "backend": "sa3-mlx",
+  "model": "medium + same-l",
+  "peak_dbfs": -2.61,
+  "raw_peak_dbfs": -2.61,
+  "ceiling_gain_db": 0.0
+}

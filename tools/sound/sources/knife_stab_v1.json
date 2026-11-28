@@ -1,0 +1,31 @@
+{
+  "kind": "generate",
+  "title": "knife_stab",
+  "original_idea": "I made new notes, redo them (knife: rated 2)",
+  "audio_type": "sfx",
+  "prompt": "",
+  "prompt_used": "TrackType: SFX, combat knife attack, a sharp, fast blade slash swoosh, immediately followed by a hard, heavy stab impact with a meaty crunch, very short, steel blade cutting air, punchy flesh impact through thick clothing, aggressive, close-up, dry, no reverb, cinematic.",
+  "sound_fields": {
+    "source": "combat knife attack",
+    "action": "a sharp, fast blade slash swoosh, immediately followed by a hard, heavy stab impact with a meaty crunch, very short",
+    "material": "steel blade cutting air, punchy flesh impact through thick clothing, aggressive",
+    "space": "close-up, dry, no reverb, cinematic"
+  },
+  "bpm": null,
+  "seconds": 1.0,
+  "negative_prompt": "voice, scream, music, reverb",
+  "cfg": 4.0,
+  "steps": 8,
+  "variations": 4,
+  "seed": 6200,
+  "candidate": 1,
+  "file": "knife_stab_v1.wav",
+  "sample_rate": 44100,
+  "bit_depth": 24,
+  "created": "2026-11-28T11:08:56",
+  "backend": "sa3-mlx",
+  "model": "medium + same-l",
+  "peak_dbfs": -1.0,
+  "raw_peak_dbfs": 4.93,
+  "ceiling_gain_db": -5.93
+}
