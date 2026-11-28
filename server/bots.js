@@ -459,6 +459,11 @@ export class BotBrain {
         buttons |= BTN.FIRE;
         if (++this.burst > 3 + this.skill * 6 + Math.random() * 6) { this.burst = 0; this.pauseUntil = g.tick + Math.round(TICK_RATE * (0.2 + Math.random() * 0.3) * (1.8 - this.skill)); }
       }
+      // a semi-automatic primary (the DMR, the shotgun): a pull per shot, let go between; a shotgun closes in, and holds
+      // its fire past where its pellets still tell
+      const W0 = weaponIn(s, 0);
+      if (this.weapon === 0 && !W0.auto && g.tick % 10 >= 5) buttons &= ~BTN.FIRE;
+      if (W0.pellets && this.weapon === 0) { if (dist > 10) mz = 1; if (dist > W0.farRange * 1.2) buttons &= ~BTN.FIRE; }
       // up close, or with an empty rifle: knife
       if (dist < 2.3 || (s.mag[0] === 0 && s.reserve[0] === 0)) {
         this.weapon = 2; mz = dist > 1.6 ? 1 : 0; mx *= 0.3;

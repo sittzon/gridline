@@ -99,13 +99,14 @@ export class Audio extends AudioCore {
   }
   // a gun from recordings (sounds.json): takes made close by, at ~80 m and a few hundred metres, each with its own crack
   // and echo, blended by distance (d); under a close one the synthesised chest thump (no cases landing: their ring
-  // after a burst read as dripping water). weight: the thump's share (the MG's is heavier); rate below 1 makes a bigger gun of the rifle.
+  // after a burst read as dripping water). weight: the thump's share (the MG's is heavier; 1.8 and up, the shotgun, adds a kick); rate below 1 makes a bigger gun of the rifle.
   _rifleShot(o, t, d, local, r, weight = 1, rate = 1) {
     const close = local ? 1 : Math.max(0, 1 - d / 110), far = Math.min(1, Math.max(0, (d - 140) / 200)), mid = Math.max(0, 1 - close - far);
     if (close > 0.05) this._sample(o, t, 'rifle_close', { gain: (local ? 1.4 : 2.1) * close, rate });
     if (mid > 0.05) this._sample(o, t, 'rifle_mid', { gain: 1.9 * mid, rate });
     if (far > 0.05) this._sample(o, t, 'rifle_far', { gain: 0.8 * far, rate });
     if (close > 0) this._tone(o, t, 0.1, 170 * r * rate, 48, (local ? 0.4 : 0.3) * close * weight);
+    if (close > 0.05 && weight >= 1.8) this._kick(o, t, { f0: 150, f1: 58, f2: 46, drop: 0.03, hold: 0.05, dur: 0.4, gain: (local ? 0.38 : 0.3) * close, drive: 1.6 });   // a 12 gauge's shove (the shotgun)
   }
 
   // a kick in the chest, the way a kick drum does it: a sine whose pitch falls fast from f0 to f1 over `drop` seconds,

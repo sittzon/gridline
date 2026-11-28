@@ -482,6 +482,22 @@ export function shotDirection(yaw, pitch, spread, seed, out = [0, 0, 0]) {
   return dirFromAngles(yaw + Math.cos(a) * r, pitch + Math.sin(a) * r, out);
 }
 
+// A shotgun's pellet k of n (PRIMARIES' pellets): the first flies along dir (the aimed line, already spread), the rest
+// in a ring round it - evenly spaced, turned and jittered by the shot's seed - between 45% and 100% of cone (rad) out,
+// so every shot is a full pattern rather than a clump. Same seed on both sides, same pellets.
+export function pelletDirection(dir, k, n, cone, seed, out = [0, 0, 0]) {
+  out[0] = dir[0]; out[1] = dir[1]; out[2] = dir[2];
+  if (k === 0 || n < 2) return out;
+  const rng = mulberry32((seed ^ Math.imul(k, 0x9e3779b1)) >>> 0), turn = mulberry32(seed)();
+  const a = ((k - 1) / (n - 1) + turn + (rng() - 0.5) * 0.1) * Math.PI * 2, r = cone * (0.45 + 0.55 * Math.sqrt(rng()));
+  const ux = -dir[2], uz = dir[0], ul = Math.hypot(ux, uz) || 1, px = ux / ul, pz = uz / ul;   // across the line, level
+  const qx = dir[1] * pz, qy = dir[2] * px - dir[0] * pz, qz = -dir[1] * px;                  // and up it
+  const c = Math.cos(a) * r, sn = Math.sin(a) * r;
+  out[0] += px * c + qx * sn; out[1] += qy * sn; out[2] += pz * c + qz * sn;
+  const l = Math.hypot(out[0], out[1], out[2]); out[0] /= l; out[1] /= l; out[2] /= l;
+  return out;
+}
+
 // Hitboxes for a player at position (x,y,z) with stance; returns test against ray.
 // Returns {t, head} or null.
 export function rayPlayer(ox, oy, oz, dx, dy, dz, maxT, px, py, pz, crouch, lx = 0, ly = 0, lz = 0) {

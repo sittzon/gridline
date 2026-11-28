@@ -27,7 +27,7 @@ import { CABLE, PIPE, pipeProfile, createMap, liveMap, resetMap, deformCrater, d
 import { toWorldX, toWorldZ, toLocalX, toLocalZ, turnInstance } from '/shared/frames.js';
 // the current level's size and play bounds (levels can differ in size; set by initWorld)
 let MAP_SIZE = 400, PLAY_BOUND = 188;
-import { createPlayerState, copyPlayerState, stepPlayer, shotDirection, shotSeed, rayPlayer, eyePos, leanShift } from '/shared/sim.js';
+import { createPlayerState, copyPlayerState, stepPlayer, shotDirection, shotSeed, pelletDirection, rayPlayer, eyePos, leanShift } from '/shared/sim.js';
 import { readSelf, readEnv, readRosterEntry, quantizeInput, E, HIT, JOIN } from '/shared/protocol.js';
 import { PROTOCOL_VERSION, botSkillName, DT, TICK_RATE, WEAPONS, PRIMARIES, LOADOUTS, primaryFor, weaponIn, isGunKW, START_TICKETS, FLAG, PROJ, SNAPSHOT_EVERY, PLAYER, BOOM, KW, KW_NAMES, BTN, AMMO_CRATE, CLASS, CLASS_NAMES, ABILITY, KIT, AID, GRENADE, CALLOUT, CALLOUT_LABELS, RIFLE_HANDLING, SURFACE, TEAM_NAMES, MOVE, LEAN } from '/shared/constants.js';
 import {
@@ -2485,8 +2485,9 @@ function onEvents(r) {
       case E.SHOT:
       case E.VFIRE: {
         const source = type === E.SHOT ? { id: r.u8() } : { veh: r.u8(), seat: r.u8() };
-        const w = r.u8(), x = r.pos(), y = r.pos(), z = r.pos(), hit = r.u8();
-        G.events.push({ tick, type, ...source, w, x, y, z, kind: hit & 7, surface: hit >> 3,
+        const wb = r.u8(), x = r.pos(), y = r.pos(), z = r.pos(), hit = r.u8();
+        const pellet = type === E.SHOT && wb >= 0x80, w = type === E.SHOT ? wb & 0x7f : wb;   // (bit 7: a shotgun's pellet after the first - its impact alone)
+        G.events.push({ tick, type, ...source, w, pellet, x, y, z, kind: hit & 7, surface: hit >> 3,
           nx: r.i8() / 127, ny: r.i8() / 127, nz: r.i8() / 127 });
         break;
       }
@@ -2664,6 +2665,12 @@ function processEvents(renderTick) {
       const rp = G.remote.get(e.id);
       const m = [0, 0, 0];
       if (rp) soldierMuzzle(rp, m); else { m[0] = e.x; m[1] = e.y; m[2] = e.z; }
+      if (e.pellet) {   // a shotgun's other pellets: where each lands (the first pellet's event made the report)
+        if (e.kind) fx.impact(e.x, e.y, e.z, e.nx, e.ny, e.nz, e.kind, null, e.surface);
+        if (e.kind === HIT.BOX) addHitDecal(e.x, e.y, e.z, e.nx, e.ny, e.nz);
+        if (e.kind === HIT.PLAYER) bloodSpray(e.x, e.y, e.z, ...dirTo(m, e), 0.6);
+        continue;
+      }
       if (e.w === 2) {   // knife stab
         if (rp) rp.stabT = 1;
         audio.knife([e.x, e.y, e.z], e.kind);
@@ -2676,7 +2683,7 @@ function processEvents(renderTick) {
       scareBirds(m[0], m[2], e.w === 1 ? 110 : 60);
       if (e.w === 0) {
         if (rp) rp.shotN = (rp.shotN || 0) + 1;
-        if (!rp || rp.shotN % 4 === 1) fx.tracer(m[0], m[1], m[2], e.x, e.y, e.z, 1.1);   // every 4th round is a tracer
+        if ((!rp || rp.shotN % 4 === 1) && !PRIMARIES[rp?.prim || 0]?.pellets) fx.tracer(m[0], m[1], m[2], e.x, e.y, e.z, 1.1);   // every 4th round is a tracer (no shot: pellets)
         if (e.kind) fx.impact(e.x, e.y, e.z, e.nx, e.ny, e.nz, e.kind, null, e.surface);
         if (e.kind === HIT.BOX) addHitDecal(e.x, e.y, e.z, e.nx, e.ny, e.nz);
         if (e.kind === HIT.PLAYER) bloodSpray(e.x, e.y, e.z, ...dirTo(m, e));
@@ -3055,13 +3062,23 @@ function onLocalEvents(ev, inp) {
     G.shake = Math.min(1, G.shake + (ev.fired === 1 ? 0.35 : 0.04));
     scareBirds(s.x, s.z, 60);
     if (W.kind === 'hitscan') {
-      const hit = traceLocal(eye, dir, W.range);
+      if (W.pellets) {   // a shotgun: every pellet where the server traces it (pelletDirection); the first one's sound is the shot's
+        const seed = shotSeed(G.myId, inp.seq);
+        for (let k = 0; k < W.pellets; k++) {
+          const d = pelletDirection(dir, k, W.pellets, W.pelletSpread, seed, pelletTmp), h = traceLocal(eye, d, W.range);
+          if (h.kind) fx.impact(h.x, h.y, h.z, h.n[0], h.n[1], h.n[2], h.kind, h.color, h.surface);
+          if (h.kind === HIT.BOX) addHitDecal(h.x, h.y, h.z, h.n[0], h.n[1], h.n[2]);
+          if (h.kind === HIT.PLAYER) bloodSpray(h.x, h.y, h.z, d[0], d[1], d[2], 0.6);
+          if (h.kind && h.t < 40 && k < 3) audio.impact([h.x, h.y, h.z], h.kind, h.surface);
+        }
+      }
+      const hit = W.pellets ? null : traceLocal(eye, dir, W.range);
       G.shotN = (G.shotN || 0) + 1;
-      if (G.shotN % 4 === 1) fx.tracer(mz[0], mz[1], mz[2], hit.x, hit.y, hit.z, 0.7);   // every 4th round is a tracer
-      if (hit.kind) fx.impact(hit.x, hit.y, hit.z, hit.n[0], hit.n[1], hit.n[2], hit.kind, hit.color, hit.surface);
-      if (hit.kind === HIT.BOX) addHitDecal(hit.x, hit.y, hit.z, hit.n[0], hit.n[1], hit.n[2]);
-      if (hit.kind === HIT.PLAYER) bloodSpray(hit.x, hit.y, hit.z, dir[0], dir[1], dir[2]);
-      if (hit.kind && hit.t < 40) audio.impact([hit.x, hit.y, hit.z], hit.kind, hit.surface);
+      if (hit && G.shotN % 4 === 1) fx.tracer(mz[0], mz[1], mz[2], hit.x, hit.y, hit.z, 0.7);   // every 4th round is a tracer
+      if (hit?.kind) fx.impact(hit.x, hit.y, hit.z, hit.n[0], hit.n[1], hit.n[2], hit.kind, hit.color, hit.surface);
+      if (hit?.kind === HIT.BOX) addHitDecal(hit.x, hit.y, hit.z, hit.n[0], hit.n[1], hit.n[2]);
+      if (hit?.kind === HIT.PLAYER) bloodSpray(hit.x, hit.y, hit.z, dir[0], dir[1], dir[2]);
+      if (hit?.kind && hit.t < 40) audio.impact([hit.x, hit.y, hit.z], hit.kind, hit.surface);
       const rx = Math.cos(s.yaw), rz = -Math.sin(s.yaw);
       fx.shell(mz[0] - dir[0] * 0.35 + rx * 0.05, mz[1] - 0.02, mz[2] - dir[2] * 0.35 + rz * 0.05, rx, rz, s.vx, s.vz);
     }
@@ -3086,7 +3103,7 @@ function mastFocus(me) {
   const [dx, dz] = towerDirVec(best.dir), x = best.x + dx * TOWER.height * 0.33, z = best.z + dz * TOWER.height * 0.33;
   return { x, y: map.heightAt(x, z) + 1, z };
 }
-const leanTmp = [0, 0, 0], leanTmp2 = [0, 0, 0];
+const leanTmp = [0, 0, 0], leanTmp2 = [0, 0, 0], pelletTmp = [0, 0, 0];
 function camEye() {
   if (G.camEye) return G.camEye;
   const p = G.pred;
@@ -5207,8 +5224,8 @@ function showWeapons() {
   for (const b of el.querySelectorAll('button')) b.addEventListener('click', () => { settings.prim[c] = Number(b.dataset.prim); try { localStorage.setItem('gl.prim.' + c, b.dataset.prim); } catch { /* no storage */ } showWeapons(); });
   // its handling, against the AR-7: rate of fire, damage close, reach (where it falls off), control (spread and recoil)
   const W = PRIMARIES[cur], R = PRIMARIES[0];
-  const rate = 3 * R.interval / W.interval, dmg = 3 * W.dmgNear / R.dmgNear, reach = 3 * W.farRange / R.farRange, ctrl = 3 * Math.sqrt((R.spreadAds * R.recoil) / (W.spreadAds * W.recoil));
-  $('#weaponRole').innerHTML = `<b>${W.name}</b> · ${W.mag} rounds${W.auto ? '' : ', semi-automatic'} · rate ${statBar(rate)} damage ${statBar(dmg)} reach ${statBar(reach)} control ${statBar(ctrl)}`;
+  const rate = 3 * R.interval / W.interval, dmg = 3 * W.dmgNear * (W.pellets || 1) / R.dmgNear, reach = 3 * W.farRange / R.farRange, ctrl = 3 * Math.sqrt((R.spreadAds * R.recoil) / (W.spreadAds * W.recoil));
+  $('#weaponRole').innerHTML = `<b>${W.name}</b> · ${W.mag} ${W.pellets ? `shells of ${W.pellets} pellets` : 'rounds'}${W.auto ? '' : ', semi-automatic'} · rate ${statBar(rate)} damage ${statBar(dmg)} reach ${statBar(reach)} control ${statBar(ctrl)}`;
 }
 for (const b of document.querySelectorAll('#classPick button')) b.addEventListener('click', () => pickClass(Number(b.dataset.cls)));
 pickClass(Number((() => { try { return localStorage.getItem('bf.class'); } catch { return 0; } })()) || 0);
@@ -5226,7 +5243,7 @@ function moveSound(kind, pos) {
 
 // ---------------- hit feedback (docs/aaa-plan.md 1b) ----------------
 const BLAST_KW = new Set([KW.LAUNCHER, KW.GRENADE, KW.CANNON, KW.HROCKETS, KW.WRECK]);
-const POOL_KW = new Set([KW.RIFLE, KW.MG, KW.CARBINE, KW.LMG, KW.DMR, KW.SMG, KW.KNIFE, KW.LAUNCHER, KW.GRENADE, KW.CANNON, KW.HROCKETS]);   // (a pool under the body: not for a fall, fire, a mast, drowning...)
+const POOL_KW = new Set([KW.RIFLE, KW.MG, KW.CARBINE, KW.LMG, KW.DMR, KW.SMG, KW.SHOTGUN, KW.KNIFE, KW.LAUNCHER, KW.GRENADE, KW.CANNON, KW.HROCKETS]);   // (a pool under the body: not for a fall, fire, a mast, drowning...)
 const recentBlasts = new Array(8).fill(null);
 let blastNext = 0;
 // which way a soldier falls (characters.js DEATHS), away from what killed them: shot from in front, backwards (0);

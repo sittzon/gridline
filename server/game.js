@@ -6,7 +6,7 @@ import {
 } from '../shared/constants.js';
 import { WATER_LEVEL, supportCosts, damageBoxesInRadius, damageBox, destroyBox, settleStructures, resetMap, deformCrater, KIND, impactSurface, TOWER, towerFallDir, toppleTower, landTower, doorAt, doorAway, doorMid, doorUsable, setDoor, TOWER_TICKETS, rayLamp, lampHead } from '../shared/map.js';
 import {
-  createPlayerState, resetLoadout, stepPlayer, shotDirection, shotSeed, rayPlayer, weaponDamage, eyeHeight, playerHeight, stanceOf, inWire, WIRE, eyePos, leanShift,
+  createPlayerState, resetLoadout, stepPlayer, shotDirection, shotSeed, pelletDirection, rayPlayer, weaponDamage, eyeHeight, playerHeight, stanceOf, inWire, WIRE, eyePos, leanShift,
 } from '../shared/sim.js';
 import {
   VT, VW, VDEF, createVehicle, stepVehicle, gondolaCycle, gondolaPlace, stepSeat, newVehEvent, seatWorld, seatMuzzle, seatAim, shotSpread,
@@ -42,7 +42,7 @@ export const BOT_NAMES = ['Viper', 'Rook', 'Atlas', 'Kestrel', 'Nomad', 'Grim', 
   'Kilo', 'Ozzy', 'Pike', 'Quill', 'Shade', 'Torch'];
 const RIFLE_VS_VEH = [0.5, 6, 4]; // rifle bullet damage per vehicle type
 const VHIST = 6; // tick, x, y, z, yaw, turret
-const lsTmp = [0, 0, 0], NO_LEAN = [0, 0, 0], eyeTmp = [0, 0, 0];
+const lsTmp = [0, 0, 0], NO_LEAN = [0, 0, 0], eyeTmp = [0, 0, 0], pelletTmp = [0, 0, 0];
 const PHIST = 8; // a soldier's: tick, x, y, z, stance, alive, lean, yaw
 
 // generated battlefields kept above the seed ceiling (SEED_MAX) because they're liked: 1337, the first default map
@@ -1200,6 +1200,7 @@ export class Game {
       return;
     }
     const rt = p.bot ? this.tick : clamp(inp.renderTick, this.tick - LAG_COMP_MAX_TICKS, this.tick);
+    if (W.pellets) return this.firePellets(p, W, wi, kw, [ex, ey, ez], dir, rt, shotSeed(p.id, inp.seq));
     const res = this.traceShot(p, [ex, ey, ez], dir, W.range, rt);
     this.shootLamps([ex, ey, ez], dir, res.t);
     this.nearMisses(p, ex, ey, ez, res.x, res.y, res.z);
@@ -1207,6 +1208,26 @@ export class Game {
     else if (res.vehicle) this.damageVehicle(res.vehicle, RIFLE_VS_VEH[res.vehicle.type], p, kw);
     else if (res.box && res.box.destructible) { const out = damageBox(this.map, res.box.id, W.blockDmg); if (out.length) this.onDestroyed(out); }
     this.evAll().u8(E.SHOT).u8(p.id).u8(wi).pos(res.x).pos(res.y).pos(res.z).u8(res.kind | (res.surface << 3)).i8(res.n[0] * 127).i8(res.n[1] * 127).i8(res.n[2] * 127);
+  }
+
+  // A shotgun's shot (PRIMARIES' pellets): each pellet traced on its own (pelletDirection, the client predicts the same),
+  // and what they do summed - one hit a victim (head if any pellet took the head), a vehicle a share of a rifle round a
+  // pellet, a block a pellet's blockDmg each. Every pellet goes out as an E.SHOT; those after the first set bit 7 of
+  // the weapon byte, so clients draw their impacts without another report, flash or casing.
+  firePellets(p, W, wi, kw, o, dir, rt, seed) {
+    const n = W.pellets, hits = new Map(), cars = new Map(), d = pelletTmp;
+    for (let k = 0; k < n; k++) {
+      pelletDirection(dir, k, n, W.pelletSpread, seed, d);
+      const res = this.traceShot(p, o, d, W.range, rt);
+      this.shootLamps(o, d, res.t);
+      if (k === 0) this.nearMisses(p, o[0], o[1], o[2], res.x, res.y, res.z);
+      if (res.victim) { const h = hits.get(res.victim) || { dmg: 0, head: false }; h.dmg += weaponDamage(W, res.t, res.head); h.head ||= res.head; hits.set(res.victim, h); }
+      else if (res.vehicle) cars.set(res.vehicle, (cars.get(res.vehicle) || 0) + RIFLE_VS_VEH[res.vehicle.type] * W.vehMul);
+      else if (res.box && res.box.destructible) { const out = damageBox(this.map, res.box.id, W.blockDmg); if (out.length) this.onDestroyed(out); }
+      this.evAll().u8(E.SHOT).u8(p.id).u8(wi | (k ? 0x80 : 0)).pos(res.x).pos(res.y).pos(res.z).u8(res.kind | (res.surface << 3)).i8(res.n[0] * 127).i8(res.n[1] * 127).i8(res.n[2] * 127);
+    }
+    for (const [q, h] of hits) this.damage(q, h.dmg, p, kw, h.head);
+    for (const [v, dmg] of cars) this.damageVehicle(v, dmg, p, kw);
   }
 
   throwGrenade(p) {

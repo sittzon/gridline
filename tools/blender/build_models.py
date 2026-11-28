@@ -922,6 +922,30 @@ def build_primaries():
     pistol_grip(p)
     part('gun_dmr', *m); AO['gun_dmr'] = (0.03, 0.65); part('gun_dmr_steel', *st); part('gun_dmr_poly', *p); AO['gun_dmr_poly'] = (0.03, 0.6)
     straight_mag('gun_dmr_mag', 0.09, 0.03, 0.07, ribs=1)
+    # ---- M-12 combat shotgun: semi-automatic, magazine-fed (12 gauge): a heavy 18" barrel over a gas tube, a thick
+    # ribbed polymer handguard, a front bead and a breaching choke, a fixed stock with a thick recoil pad, and a deep
+    # 8-round box; muzzle at z = -0.64
+    m, st, p = [], [], []
+    ar_receiver(m, st); holo_sight(m); rail(m, 0.115, -0.2)
+    st.append(cyl((0, 0.012, -0.13), (0, 0.012, -0.6), 0.0125, None, 16))                                              # the barrel
+    st.append(cyl((0, -0.016, -0.15), (0, -0.016, -0.46), 0.0075, None, 10))                                           # gas tube under it
+    m.append(cyl((0, 0.012, -0.13), (0, 0.012, -0.152), 0.032, 0.03, 16, 40, 0.002))
+    m.append(box((0, 0.002, -0.3), (0.062, 0.07, 0.29), 0.012))                                                        # polymer handguard
+    for z in (-0.2, -0.24, -0.28, -0.32, -0.36, -0.4):
+        for sx in (-1, 1): m.append(box((sx * 0.0315, -0.008, z), (0.004, 0.03, 0.016), 0.001))                       # its grip ribs
+    m.append(box((0, -0.016, -0.47), (0.022, 0.03, 0.03), 0.004))                                                      # gas block / barrel clamp
+    m.append(cyl((0, 0.012, -0.6), (0, 0.012, -0.64), 0.0165, 0.0155, 12, 40, 0.002))                                  # breaching choke
+    for i in range(6):
+        a = i * math.tau / 6
+        m.append(box((math.cos(a) * 0.0155, 0.012 + math.sin(a) * 0.0155, -0.635), (0.004, 0.004, 0.012), 0.0, rot=rot_z(a)))   # its teeth
+    m.append(box((0, 0.031, -0.585), (0.004, 0.012, 0.006), 0.001))                                                    # front bead's post
+    m.append(cyl((0, 0.039, -0.585), (0, 0.039, -0.591), 0.0035, None, 8))
+    p.append(plate([(0.14, 0.036), (0.14, -0.02), (0.22, -0.068), (0.35, -0.085), (0.35, 0.04), (0.22, 0.04)], 'x', -0.024, 0.024, 0.007))   # fixed stock
+    p.append(box((0, -0.022, 0.362), (0.054, 0.13, 0.026), 0.008))                                                    # thick recoil pad
+    p.append(box((0, -0.03, -0.3), (0.034, 0.05, 0.036), 0.007))                                                      # a short handstop under the guard
+    pistol_grip(p)
+    part('gun_shotgun', *m); AO['gun_shotgun'] = (0.03, 0.65); part('gun_shotgun_steel', *st); part('gun_shotgun_poly', *p); AO['gun_shotgun_poly'] = (0.03, 0.6)
+    straight_mag('gun_shotgun_mag', 0.16, 0.034, 0.088, ribs=3)
 
 def build_launcher():
     """Shoulder-fired launcher (tube along Z, muzzle at -0.52, grip at (0, -0.095, -0.06), fore grip at (0, -0.035, -0.27)).
@@ -3292,6 +3316,8 @@ if PREVIEW:
                           ('gun_lmg_mag' if 'gun_lmg_mag' in MESHES else 'mag', (0.36, 0.3, 0.2, 1), Matrix.Translation((0, -0.08, -0.068)) @ Matrix.Rotation(0.2 if 'gun_lmg_mag' not in MESHES else 0.05, 4, 'X'))],
                 'gun_dmr': [('gun_dmr', (0.05, 0.05, 0.055, 1), None), ('gun_dmr_steel', (0.3, 0.3, 0.29, 1), None), ('gun_dmr_poly', (0.15, 0.15, 0.14, 1), None), ('gun_dmr_scope', (0.1, 0.1, 0.11, 1), None),
                           ('gun_dmr_mag' if 'gun_dmr_mag' in MESHES else 'mag', (0.36, 0.3, 0.2, 1), Matrix.Translation((0, -0.08, -0.068)) @ Matrix.Rotation(0.2 if 'gun_dmr_mag' not in MESHES else 0.05, 4, 'X'))],
+                'gun_shotgun': [('gun_shotgun', (0.05, 0.05, 0.055, 1), None), ('gun_shotgun_steel', (0.3, 0.3, 0.29, 1), None), ('gun_shotgun_poly', (0.15, 0.15, 0.14, 1), None),
+                          ('gun_shotgun_mag' if 'gun_shotgun_mag' in MESHES else 'mag', (0.36, 0.3, 0.2, 1), Matrix.Translation((0, -0.08, -0.068)) @ Matrix.Rotation(0.2 if 'gun_shotgun_mag' not in MESHES else 0.05, 4, 'X'))],
                 'launcher': [('launcher', (0.24, 0.27, 0.19, 1), None), ('launcher_gear', (0.05, 0.05, 0.055, 1), None), ('rocket', (0.27, 0.3, 0.2, 1), Matrix.Translation((0, 0, -0.3))), ('rocket_tip', (0.12, 0.12, 0.12, 1), Matrix.Translation((0, 0, -0.3)))],
                 'small': [('knife_blade', (0.5, 0.5, 0.48, 1), None), ('knife_grip', (0.08, 0.08, 0.075, 1), None), ('grenade', (0.24, 0.28, 0.2, 1), Matrix.Translation((0.12, 0, 0.05))), ('grenade_fuze', (0.4, 0.4, 0.38, 1), Matrix.Translation((0.12, 0, 0.05)))]}
         SCENE.render.resolution_x = 1400; SCENE.render.resolution_y = 800
