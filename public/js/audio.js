@@ -568,6 +568,15 @@ export class Audio extends AudioCore {
     else if (kind === 2) for (let i = 0; i < 3; i++) this._noise(c.out, c.when + i * 0.05, 0.03, { freq: 2800 + i * 300, q: 3, gain: 0.6, decay: 0.03 });
     else for (let i = 0; i < 4; i++) this._noise(c.out, c.when + i * 0.06, 0.025, { freq: 3600, q: 4, gain: 0.5, decay: 0.025 });
   }
+  // a smoke grenade popping (E.SMOKE): the fuze's sharp pop, then the canister hissing out its smoke, dying away
+  smokePop(pos) {
+    const c = this._chain(pos, 0.5, 70);
+    if (!c) return;
+    this._noise(c.out, c.when, 0.05, { type: 'highpass', freq: 1800, gain: 0.9, attack: 0.001, decay: 0.05 });          // pop
+    this._noise(c.out, c.when, 0.12, { freq: 380, q: 0.8, gain: 0.7, decay: 0.12 });                                   // its body
+    this._noise(c.out, c.when + 0.04, 6, { freq: 3200, q: 0.6, sweepTo: 2200, gain: 0.32, attack: 0.15, decay: 6 });   // hiss
+    this._noise(c.out, c.when + 0.06, 4, { type: 'lowpass', freq: 700, gain: 0.18, attack: 0.3, decay: 4 });           // the rush of it
+  }
   throwSound(pos) {
     const c = this._chain(pos, 0.3, 40);
     if (!c) return;

@@ -645,6 +645,25 @@ export function kitMesh(w, M) {
   w.box(M, 0, 0.066, 0, 0.035, 0.004, 0.11, KIT_RED, MAT.CLOTH);
   w.box(M, 0, 0.07, -0.085, 0.12, 0.02, 0.02, KIT_CASE, MAT.RUBBER);
 }
+// a rifleman's smoke grenade (PROJ.SMOKE): a grey-green canister along its local Z, a white band, the fuze and its lever
+const SMOKE_CAN = [0.36, 0.4, 0.34], SMOKE_BAND = [0.85, 0.85, 0.8];
+export function smokeCanMesh(w, M) {
+  w.box(M, 0, 0, 0, 0.064, 0.064, 0.13, SMOKE_CAN, MAT.PAINT, CYL, 0, 0, 0.3);
+  w.box(M, 0, 0, -0.02, 0.066, 0.066, 0.022, SMOKE_BAND, MAT.PAINT, CYL);
+  w.box(M, 0, 0, 0.075, 0.03, 0.03, 0.03, GUN2, MAT.METAL, CYL);                        // the fuze
+  w.box(M, 0.026, 0, 0.055, 0.008, 0.016, 0.07, GUN2, MAT.METAL);                      // its lever down the side
+}
+// an engineer's AT mine (PROJ.MINE): a squat olive drum with a pressure plate, a carrying handle; one's own team's with
+// a thin band in the team colour (to see where ours lie)
+const MINE_COL = [0.25, 0.28, 0.2], mineM = mat4.create();   // (its own frame: joint() works in T)
+export function mineMesh(w, M, team = -1) {   // team: our own team's (its band), else -1
+  joint(mineM, M, 0, 0.05, 0, 0, HALF_PI, 0);                                             // (the cylinders' Z turned down: their -Z is up)
+  w.box(mineM, 0, 0, 0, 0.32, 0.32, 0.1, MINE_COL, MAT.PAINT, CYL, 0, 0, 0.12);
+  w.box(mineM, 0, 0, -0.055, 0.12, 0.12, 0.02, GUN2, MAT.METAL, CYL);                      // pressure plate
+  w.box(mineM, 0, 0, -0.068, 0.05, 0.05, 0.01, MINE_COL, MAT.PAINT, CYL);                   // its cap
+  w.box(M, 0.17, 0.05, 0, 0.03, 0.025, 0.07, GUN2, MAT.METAL);                         // carrying handle
+  if (team >= 0) w.box(mineM, 0, 0, -0.026, 0.326, 0.326, 0.012, (TEAM[team] || TEAM[0]).band, MAT.EMISSIVE, CYL);
+}
 // the work at a vehicle (k 0..1 a stroke): the wrench on a bolt low in front, turned to and fro, the other hand braced
 // on the hull. Into gripM / foreM on the frame given; the wrist targets into wR / wL.
 function toolPose(w, frame, k, x, y, z, yaw, wR, wL) {

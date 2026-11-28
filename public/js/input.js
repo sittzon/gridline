@@ -14,7 +14,7 @@ export const CONTROLS = [
     ['Move', ['W', 'A', 'S', 'D'], ['L-stick']], ['Look', ['Mouse'], ['R-stick']], ['Sprint', ['Shift'], [10]], ['Jump · vault or climb a low wall', ['Space'], [0]], ['Crouch · slide (while sprinting)', ['C', 'Ctrl'], [1]], ['Prone', ['Z'], [11]],
     ['Lean left · right', ['Alt', 'A', 'D'], []],
     ['Fire', ['LMB'], [7]], ['Aim down sights', ['RMB'], [6]], ['Reload', ['R'], [2]], ['Grenade', ['G'], [5]],
-    ['Rifle · launcher · knife · pistol', ['1', '2', '3', '4'], [3]], ['Swap rifle / launcher (rifleman, engineer)', ['Q'], [3]], ['Throw a first aid kit (medic)', ['Q'], [13]], ['Enter vehicle · revive', ['E'], [3, 4]], ['Flashlight', ['F'], [15]],
+    ['Rifle · launcher · knife · pistol', ['1', '2', '3', '4'], [3]], ['Gadget: smoke (rifleman) · first aid kit (medic) · AT mine (engineer)', ['Q'], [13]], ['Enter vehicle · revive', ['E'], [3, 4]], ['Flashlight', ['F'], [15]],
   ]],
   ['In a vehicle', [['Exit', ['E'], [3]], ['Switch seat', ['F'], [13]], ['Throttle · brake and reverse (jeep)', ['W', 'S'], [7, 6]], ['Handbrake (jeep)', ['Space'], [0]], ['Climb · descend (helicopter)', ['Space', 'Ctrl'], [0, 1]]]],
   ['Squad', [['Mark objective or danger', ['B', 'MMB'], [14]], ['Request repair or revive', ['H'], [6, 14]]]],
@@ -54,7 +54,6 @@ export class Input extends InputDevices {
     if (e.code === 'Digit2') this.weapon = 1;
     if (e.code === 'Digit3' || e.code === 'KeyV') this.weapon = 2;
     if (e.code === 'Digit4') this.weapon = 3;
-    if (e.code === 'KeyQ' && !this.gadget) this.weapon = this.weapon === 0 ? 1 : 0;
     if ((e.code === 'ShiftLeft' || e.code === 'ShiftRight') && this.toggleRun && !e.repeat) this.runLatch = !this.runLatch;
     if (e.code === 'KeyC' && !this.inVehicle) { this.crouchToggle = !this.crouchToggle; this.proneToggle = false; this.runLatch = false; }
     if (e.code === 'KeyZ' && !this.inVehicle) { this.proneToggle = !this.proneToggle; this.crouchToggle = false; this.runLatch = false; }

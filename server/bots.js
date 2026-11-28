@@ -1,7 +1,7 @@
 // Server-side AI soldiers. Bots produce the exact same input structures as human clients,
 // so they go through the same authoritative simulation path (infantry and vehicles).
 import { concealment } from '../shared/grass.js';
-import { BTN, TICK_RATE, FLAG, WEAPONS, weaponIn, CALLOUT, CLASS, ABILITY, KIT } from '../shared/constants.js';
+import { BTN, TICK_RATE, FLAG, WEAPONS, weaponIn, CALLOUT, CLASS, ABILITY, KIT, GADGETS } from '../shared/constants.js';
 import { KIND } from '../shared/map.js';
 import { eyeHeight } from '../shared/sim.js';
 import { VT, VDEF, seatWorld, distToVehicle } from '../shared/vehicles.js';
@@ -252,14 +252,14 @@ export class BotBrain {
       // lying (or crouched) in long grass: only seen from much closer (one it's already fighting it keeps a little longer)
       const conc = this.concealOf(o);
       if (conc > 0.05 && d > Math.max(4, range * (1 - conc * (o === this.target ? 0.6 : 0.88)))) continue;
-      if (!g.map.visible(ex, ey, ez, o.s.x, o.s.y + bodyY(o.s), o.s.z)) continue;
+      if (!g.map.visible(ex, ey, ez, o.s.x, o.s.y + bodyY(o.s), o.s.z) || g.smokeBlocks(ex, ey, ez, o.s.x, o.s.y + bodyY(o.s), o.s.z)) continue;   // (nor through smoke)
       best = o; bestD = d;
     }
     for (const v of g.vehicles) {
       if (!v.alive || v.hidden || v.type === VT.GONDOLA || v.team === p.team || !v.occ.some((o) => o >= 0)) continue;
       const d = Math.hypot(v.x - ex, v.z - ez);
       if (d > Math.min(bestD + 15, 80 + sk * 50)) continue;
-      if (!g.map.visible(ex, ey, ez, v.x, v.y + VDEF[v.type].cy + 0.8, v.z)) continue;
+      if (!g.map.visible(ex, ey, ez, v.x, v.y + VDEF[v.type].cy + 0.8, v.z) || g.smokeBlocks(ex, ey, ez, v.x, v.y + VDEF[v.type].cy + 0.8, v.z)) continue;
       bestVeh = v; best = null; bestD = d;
     }
     // whoever shot at it comes first while it can see them - it knows where the shots came from, so no field of view
@@ -269,7 +269,7 @@ export class BotBrain {
       if (av.s.veh >= 0 && g.vehicles[av.s.veh]?.type !== VT.GONDOLA) {
         const v = g.vehicles[av.s.veh];
         if (v && v.alive && Math.hypot(v.x - ex, v.z - ez) < 160 && g.map.visible(ex, ey, ez, v.x, v.y + VDEF[v.type].cy + 0.8, v.z)) { bestVeh = v; best = null; avenging = true; }
-      } else if (Math.hypot(av.s.x - ex, av.s.z - ez) < 140 * (1 - this.concealOf(av) * 0.7) && g.map.visible(ex, ey, ez, av.s.x, av.s.y + bodyY(av.s), av.s.z)) { best = av; bestVeh = null; avenging = true; }
+      } else if (Math.hypot(av.s.x - ex, av.s.z - ez) < 140 * (1 - this.concealOf(av) * 0.7) && g.map.visible(ex, ey, ez, av.s.x, av.s.y + bodyY(av.s), av.s.z) && !g.smokeBlocks(ex, ey, ez, av.s.x, av.s.y + bodyY(av.s), av.s.z)) { best = av; bestVeh = null; avenging = true; }
     }
     const newTarget = bestVeh || best;
     if (newTarget && newTarget !== (this.targetVeh || this.target)) {
@@ -468,6 +468,8 @@ export class BotBrain {
       const W0 = weaponIn(s, this.weapon);
       if ((this.weapon === 0 || this.weapon === 3) && !W0.auto && g.tick % 10 >= 5) buttons &= ~BTN.FIRE;
       if (W0.pellets && this.weapon === 0) { if (dist > 10) mz = 1; if (dist > W0.farRange * 1.2) buttons &= ~BTN.FIRE; }
+      // a hurt rifleman in a fight at range: smoke between them and the enemy, now and then (the throw follows the aim)
+      if (p.cls === CLASS.RIFLEMAN && this.weapon === 0 && dist > 15 && dist < 60 && p.health < 60 && this.gadgetReady() && Math.random() < 0.01) buttons |= BTN.GADGET;
       // up close, or with nothing left to shoot: knife
       if (dist < 2.3 || (dry && !pistol)) {
         this.weapon = 2; mz = dist > 1.6 ? 1 : 0; mx *= 0.3;
@@ -489,6 +491,11 @@ export class BotBrain {
       this.yaw += clamp(wrapAngle(wantYaw - this.yaw), -turnRate, turnRate);
       this.pitch += clamp(-this.pitch, -turnRate, turnRate);
       if (dist > 2.5) { mz = 1; if (Math.hypot(this.goal[0] - s.x, this.goal[1] - s.z) > 18) buttons |= BTN.SPRINT; }
+      // an engineer on the move: a mine on the road now and then, out of its own HQ's reach (where enemy armour drives)
+      if (p.cls === CLASS.ENGINEER && dist > 2.5 && this.gadgetReady() && Math.random() < 0.004 && g.map.roadDist && g.map.roadDist(s.x, s.z) < 2.5) {
+        const hq = g.map.hqs?.[p.team];
+        if (!hq || Math.hypot(hq.x - s.x, hq.z - s.z) > 70) buttons |= BTN.GADGET;
+      }
       else if (Math.random() < 0.01) this.pickGoal();
       if (s.mag[0] < weaponIn(s, 0).mag * 0.4 && s.reserve[0] > 0) buttons |= BTN.RELOAD;
       if (g.tick > this.stuckCheck) {
@@ -537,6 +544,8 @@ export class BotBrain {
       if (best) this.job = { kind: 'repair', v: best, until: g.tick + TICK_RATE * 40 };
     }
   }
+  // the class gadget (GADGETS) can go now: off cooldown, and fewer than its cap out
+  gadgetReady() { const G = GADGETS[this.p.cls]; return !!G && this.g.tick >= this.p.kitReady && this.g.gadgetsOut(this.p) < G.max; }
   engineerComing(v) {
     for (const q of this.g.players.values()) {
       if (!q.alive || q.team !== this.p.team || q.s.veh >= 0) continue;

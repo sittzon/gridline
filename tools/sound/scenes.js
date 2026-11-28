@@ -18,6 +18,7 @@ export const SCENES = [
   { id: 'rifle-burst-local', group: 'weapons', secs: 2.2, desc: 'your own rifle, 6 rounds at 650 rpm', play: (a, h) => burst(h, 6, 60 / 650, () => a.shot(null, 0, true)) },
   { id: 'shotgun-local', group: 'weapons', secs: 2, desc: 'your own M-12 shotgun, two shots', play: (a, h) => { const snd = { rate: 0.72, weight: 1.9 }; h.at(0.05, () => a.shot(null, 0, true, snd)); h.at(0.9, () => a.shot(null, 0, true, snd)); } },
   { id: 'shotgun-40m', group: 'weapons', secs: 2, desc: 'an M-12 shotgun 40 m ahead', play: (a) => a.shot(ahead(40), 0, false, { rate: 0.72, weight: 1.9 }) },
+  { id: 'smoke-pop-10m', group: 'weapons', secs: 6.5, desc: 'a smoke grenade popping 10 m ahead, hissing out', play: (a) => a.smokePop(ahead(10)) },
   { id: 'rifle-40m', group: 'weapons', secs: 2, desc: 'a rifle 40 m ahead', play: (a) => a.shot(ahead(40), 0, false) },
   { id: 'rifle-150m', group: 'weapons', secs: 2.4, desc: 'a rifle 150 m ahead', play: (a) => a.shot(ahead(150), 0, false) },
   { id: 'rifle-400m', group: 'weapons', secs: 3, desc: 'a rifle 400 m ahead', play: (a) => a.shot(ahead(400), 0, false) },

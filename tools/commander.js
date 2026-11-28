@@ -160,7 +160,7 @@ function onMessage(r) {
       st.vehicles.push(v);
     }
     const npr = r.u8(); st.projs = [];
-    for (let i = 0; i < npr; i++) { r.u16(); const t = r.u8(); st.projs.push({ type: t, x: r.pos(), y: r.pos(), z: r.pos() }); r.i16(); r.i16(); r.i16(); }
+    for (let i = 0; i < npr; i++) { r.u16(); const t = r.u8() & 0x7f; st.projs.push({ type: t, x: r.pos(), y: r.pos(), z: r.pos() }); r.i16(); r.i16(); r.i16(); }
     st.snaps++; st.lastSnapAt = Date.now();
   } else if (type === S.ROSTER) {
     const n = r.u8(); const m = new Map();

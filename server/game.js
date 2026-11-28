@@ -2,7 +2,7 @@
 // compensation, projectiles, destruction, terrain deformation, environment, snapshots & events.
 import {
   TICK_RATE, DT, SNAPSHOT_EVERY, MAX_PLAYERS, DEFAULT_PLAYERS, LAG_COMP_MAX_TICKS, HISTORY_TICKS, START_TICKETS,
-  RESPAWN_TIME, ROUND_END_TIME, PLAYER, WEAPONS, PRIMARIES, LOADOUTS, primaryFor, weaponIn, GRENADE, PROJ, FLAG, PROTOCOL_VERSION, BTN, BOOM, KW, CLASS, ABILITY, KIT, AID, SQUAD_SPAWN, SQUAD_SIZE, SQUAD_NAMES, CALLOUT, SURFACE, TEAM_NAMES,
+  RESPAWN_TIME, ROUND_END_TIME, PLAYER, WEAPONS, PRIMARIES, LOADOUTS, primaryFor, weaponIn, GRENADE, PROJ, FLAG, PROTOCOL_VERSION, BTN, BOOM, KW, CLASS, ABILITY, KIT, SMOKE, MINE, GADGETS, AID, SQUAD_SPAWN, SQUAD_SIZE, SQUAD_NAMES, CALLOUT, SURFACE, TEAM_NAMES,
 } from '../shared/constants.js';
 import { WATER_LEVEL, supportCosts, damageBoxesInRadius, damageBox, destroyBox, settleStructures, resetMap, deformCrater, KIND, impactSurface, TOWER, towerFallDir, toppleTower, landTower, doorAt, doorAway, doorMid, doorUsable, setDoor, TOWER_TICKETS, rayLamp, lampHead } from '../shared/map.js';
 import {
@@ -121,6 +121,7 @@ export class Game {
     this.players = new Map();
     this.spectators = new Set();   // title-screen viewers: snapshots and world events only, not in the battle
     this.projectiles = [];
+    this.smokes = [];   // smoke grenades' clouds: { x, y, z, t0 } (smokeRadius, smokeBlocks)
     this.projId = 1;
     this.flags = this.map.flags.map(() => ({ owner: -1, cap: 0 }));
     this.tickets = [this.startTickets, this.startTickets];
@@ -473,6 +474,7 @@ export class Game {
     if (p.ready || !p.conn || hash !== this.mapFile.hash) return;   // (a stale one: the round moved on meanwhile)
     p.ready = true;
     this.sendWelcome(p);
+    if (this.tick < p.kitReady || this.gadgetsOut(p)) this.sendKits(p);   // (a page loaded afresh: its gadget's cooldown and what's out)
     // a tool looking on at a battle nobody else is connected to (paused, or about to be: server/lobby.js idleMs) gets
     // one snapshot of it as it stands - the soldiers, tickets and flags - since no tick will send one
     if (p.passive && !this.watched()) this.broadcast();
@@ -782,7 +784,7 @@ export class Game {
     if (!synthetic) p.prevButtons = inp.buttons;
     if (s.alive && (edge & BTN.USE)) { if (s.veh >= 0) this.leaveVehicle(p, true); else if (!this.tryRevive(p) && !this.tryEnter(p)) this.tryDoor(p); }
     if (s.alive && (edge & BTN.SEAT) && s.veh >= 0) this.switchSeat(p);
-    if (s.alive && (edge & BTN.GADGET) && s.veh < 0 && p.cls === CLASS.MEDIC) this.throwKit(p);
+    if (s.alive && (edge & BTN.GADGET) && s.veh < 0) this.throwGadget(p);   // (the class's: GADGETS - smoke, a first aid kit, an AT mine)
 
     if (s.veh >= 0) {
       stepPlayer(s, inp, this.map, DT); // stores view angles only
@@ -1243,26 +1245,48 @@ export class Game {
     this.evAll().u8(E.THROW).u8(p.id).u8(2);
   }
 
-  // a medic's first aid kit (Q): lobbed like a grenade, lies where it lands until a hurt teammate comes by (KIT)
-  kitsOut(p) { let n = 0; for (const pr of this.projectiles) if (pr.type === PROJ.KIT && pr.owner === p.id) n++; return n; }
-  throwKit(p) {
-    const s = p.s;
-    if (this.phase !== 0 || this.tick < p.kitReady || this.kitsOut(p) >= KIT.max || s.switchT > 0) return false;
-    const d = dirFromAngles(s.yaw, s.pitch + 0.25);
+  // the class gadget (Q, GADGETS): a rifleman's smoke grenade and a medic's first aid kit lobbed like a grenade, an
+  // engineer's AT mine set down a pace ahead; one every cooldown, at most max of a soldier's out at once
+  gadgetsOut(p, type = GADGETS[p.cls]?.proj) { let n = 0; for (const pr of this.projectiles) if (pr.type === type && pr.owner === p.id) n++; return n; }
+  kitsOut(p) { return this.gadgetsOut(p, PROJ.KIT); }
+  throwGadget(p) {
+    const s = p.s, G = GADGETS[p.cls];
+    if (!G || this.phase !== 0 || this.tick < p.kitReady || this.gadgetsOut(p) >= G.max || s.switchT > 0) return false;
+    const mine = G.proj === PROJ.MINE, d = dirFromAngles(s.yaw, mine ? -0.5 : s.pitch + 0.25);
     const ey = s.y + eyeHeight(s);
     this.projectiles.push({
-      id: this.projId++ & 0xffff, type: PROJ.KIT, owner: p.id, team: p.team, veh: -1, born: this.tick,
-      x: s.x + d[0] * 0.5, y: ey - 0.15, z: s.z + d[2] * 0.5,
-      vx: d[0] * KIT.speed + s.vx * 0.5, vy: d[1] * KIT.speed + 1.2, vz: d[2] * KIT.speed + s.vz * 0.5,
-      life: KIT.life, g: KIT.gravity, rest: false,
+      id: this.projId++ & 0xffff, type: G.proj, owner: p.id, team: p.team, veh: -1, born: this.tick,
+      x: s.x + d[0] * 0.5, y: mine ? s.y + 0.6 : ey - 0.15, z: s.z + d[2] * 0.5,
+      vx: d[0] * G.speed + s.vx * 0.5, vy: mine ? 0 : d[1] * G.speed + 1.2, vz: d[2] * G.speed + s.vz * 0.5,
+      life: G.life, g: G.gravity, rest: false,
     });
-    p.kitReady = this.tick + Math.round(KIT.cooldown * TICK_RATE);
-    this.evAll().u8(E.THROW).u8(p.id).u8(3);
+    p.kitReady = this.tick + Math.round(G.cooldown * TICK_RATE);
+    this.evAll().u8(E.THROW).u8(p.id).u8(G.what);
     this.sendKits(p);
     return true;
   }
-  // E.KIT to the medic: how long until the next, and how many are out
-  sendKits(p) { if (p.conn) this.evTo(p).u8(E.KIT).u8(clamp(Math.ceil((p.kitReady - this.tick) / TICK_RATE * 10), 0, 255)).u8(this.kitsOut(p)); }
+  throwKit(p) { return p.cls === CLASS.MEDIC && this.throwGadget(p); }
+  // E.KIT to the soldier: how long until their next gadget, and how many are out
+  sendKits(p) { if (p.conn) this.evTo(p).u8(E.KIT).u8(clamp(Math.ceil((p.kitReady - this.tick) / TICK_RATE * 10), 0, 255)).u8(this.gadgetsOut(p)); }
+  // a smoke grenade's cloud: how big it is now (0 before it pops, growing, full, thinning out), and whether a line of
+  // sight from a to b passes through any (bots: scan)
+  smokeRadius(c) {
+    const age = (this.tick - c.t0) * DT;
+    if (age < 0 || age > SMOKE.dur) return 0;
+    return SMOKE.radius * Math.min(1, age / SMOKE.grow, (SMOKE.dur - age) / SMOKE.fade + 0.25);
+  }
+  smokeBlocks(ax, ay, az, bx, by, bz) {
+    if (!this.smokes.length) return false;
+    const dx = bx - ax, dy = by - ay, dz = bz - az, L2 = dx * dx + dy * dy + dz * dz || 1;
+    for (const c of this.smokes) {
+      const r = this.smokeRadius(c) * 0.85;
+      if (r <= 0) continue;
+      const t = clamp(((c.x - ax) * dx + (c.y - ay) * dy + (c.z - az) * dz) / L2, 0, 1);
+      const px = ax + dx * t - c.x, py = ay + dy * t - c.y, pz = az + dz * t - c.z;
+      if (px * px + py * py * 2 + pz * pz < r * r) return true;   // (a cloud flatter than it is wide)
+    }
+    return false;
+  }
   aid(q, kind, by, amount) { if (q.conn) this.evTo(q).u8(E.AID).u8(kind).u8(by ? by.id : 255).u8(clamp(Math.round(amount), 0, 255)); }
   // the first hurt teammate on foot within reach of a kit takes it (the medic only once it's been out a moment)
   kitPickup(pr) {
@@ -1284,10 +1308,11 @@ export class Game {
 
   updateProjectiles() {
     const map = this.map;
+    if (this.smokes.length && (this.tick - this.smokes[0].t0) * DT > SMOKE.dur) this.smokes.shift();   // (in the order they popped)
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const pr = this.projectiles[i];
       pr.life -= DT;
-      if (pr.type !== PROJ.GRENADE && pr.type !== PROJ.KIT) {
+      if (pr.type !== PROJ.GRENADE && pr.type !== PROJ.KIT && pr.type !== PROJ.SMOKE && pr.type !== PROJ.MINE) {
         const W = pr.def;
         pr.vy += pr.g * DT;
         const sp = Math.hypot(pr.vx, pr.vy, pr.vz), L = sp * DT;
@@ -1327,11 +1352,38 @@ export class Game {
               pr.vx = (pr.vx - 2 * vd * n[0]) * GRENADE.restitution;
               pr.vy = (pr.vy - 2 * vd * n[1]) * GRENADE.restitution;
               pr.vz = (pr.vz - 2 * vd * n[2]) * GRENADE.restitution;
-              if (n[1] > 0.6 && Math.hypot(pr.vx, pr.vy, pr.vz) < 1.2) { pr.rest = true; pr.vx = pr.vy = pr.vz = 0; }
+              if (n[1] > 0.6 && (pr.type === PROJ.MINE || Math.hypot(pr.vx, pr.vy, pr.vz) < 1.2)) { pr.rest = true; pr.vx = pr.vy = pr.vz = 0; }   // (a mine lies where it lands)
             } else { pr.x += pr.vx * DT; pr.y += pr.vy * DT; pr.z += pr.vz * DT; }
           }
           const g = map.solidAt(pr.x, pr.z);   // (grenades rest on ice)
           if (pr.y < g + 0.06) { pr.y = g + 0.06; if (pr.vy < 0) pr.vy = -pr.vy * GRENADE.restitution; pr.vx *= 0.7; pr.vz *= 0.7; }
+        }
+        if (pr.type === PROJ.SMOKE) {   // pops after its fuse: the cloud (this.smokes, E.SMOKE); the canister smokes on till its life ends
+          if (!pr.popped && (this.tick - pr.born) * DT >= SMOKE.fuse) {
+            pr.popped = true;
+            const c = { x: pr.x, y: pr.y + SMOKE.rise, z: pr.z, t0: this.tick };
+            this.smokes.push(c);
+            this.evAll().u8(E.SMOKE).pos(pr.x).pos(pr.y).pos(pr.z);
+          }
+          if (pr.life <= 0 || pr.y < -3) { this.projectiles.splice(i, 1); const o = this.players.get(pr.owner); if (o) this.sendKits(o); }
+          continue;
+        }
+        if (pr.type === PROJ.MINE) {   // armed once it lies still: an enemy ground vehicle over it sets it off
+          const owner = this.players.get(pr.owner) || null;
+          let gone = pr.life <= 0 || pr.y < -3 || !owner;   // (an engineer who left takes their mines)
+          if (!gone && pr.rest && (this.tick - pr.born) * DT >= MINE.arm) {
+            for (const v of this.vehicles) {
+              const D = VDEF[v.type];
+              if (!v.alive || v.hidden || !D.ground || v.team === pr.team || Math.abs(v.y - pr.y) > 1.5) continue;
+              if (distToVehicle(v, pr.x, v.y + D.cy, pr.z) > MINE.reach) continue;
+              this.damageVehicle(v, MINE.vehDmg, owner, KW.MINE);
+              this.explode(pr.x, pr.y + 0.15, pr.z, BOOM.ROCKET, MINE.radius, MINE.dmg, MINE.blockDmg, MINE.blockRadius, pr.owner, KW.MINE, MINE.crater, 0, v.id);
+              gone = true;
+              break;
+            }
+          }
+          if (gone) { this.projectiles.splice(i, 1); if (owner) this.sendKits(owner); }
+          continue;
         }
         if (pr.type === PROJ.KIT) {   // (no fuse: taken, or gone at the end of its life)
           if (this.kitPickup(pr) || pr.life <= 0 || pr.y < -3) {
@@ -1845,6 +1897,7 @@ export class Game {
     this.wildfire.reset(this.map);
     this.cratersSent = 0;
     this.projectiles.length = 0;
+    this.smokes.length = 0;
     this.flags = this.map.flags.map(() => ({ owner: -1, cap: 0 }));
     this.tickets = [this.startTickets, this.startTickets];
     this.phase = this.started ? 0 : 2; this.phaseTimer = 0; this.winner = -1;   // (a match lobby's map changed: still waiting, the countdown off)
@@ -1926,7 +1979,7 @@ export class Game {
       c.i16(v.vx * 64).i16(v.vy * 64).i16(v.vz * 64);
     }
     c.u8(this.projectiles.length);
-    for (const pr of this.projectiles) c.u16(pr.id).u8(pr.type).pos(pr.x).pos(pr.y).pos(pr.z).i16(pr.vx * 32).i16(pr.vy * 32).i16(pr.vz * 32);
+    for (const pr of this.projectiles) c.u16(pr.id).u8(pr.type | (pr.team === 1 ? 0x80 : 0)).pos(pr.x).pos(pr.y).pos(pr.z).i16(pr.vx * 32).i16(pr.vy * 32).i16(pr.vz * 32);
     const common = c.bytes();
 
     // each client: the events since the last snapshot, then the snapshot (as a delta when it confirmed one)

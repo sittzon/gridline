@@ -2,7 +2,7 @@
 import { Renderer, startShaders, shadersSettled, fxBase, timePrograms, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK, QUALITY, withRelief, titlePreset, renderSize, deviceClass, resScale } from './renderer.js';
 import { Effects, LEAF, LEAF_COLS } from './particles.js';
 import { streamMeshes } from '/fieldkit/assets/meshes.js';
-import { RELOAD_KEYS, ShapeWriter, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh } from './models.js';
+import { RELOAD_KEYS, ShapeWriter, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh } from './models.js';
 import { loadCharacters, Rig, animate, armIK, writePalette, bonePos, boneMat, WHEEL_GRIP } from './characters.js';
 import { Audio } from './audio.js';
 import { houseDetail } from './houses.js';
@@ -29,7 +29,7 @@ import { toWorldX, toWorldZ, toLocalX, toLocalZ, turnInstance } from '/shared/fr
 let MAP_SIZE = 400, PLAY_BOUND = 188;
 import { createPlayerState, copyPlayerState, stepPlayer, shotDirection, shotSeed, pelletDirection, rayPlayer, eyePos, leanShift } from '/shared/sim.js';
 import { readSelf, readEnv, readRosterEntry, quantizeInput, E, HIT, JOIN } from '/shared/protocol.js';
-import { PROTOCOL_VERSION, botSkillName, DT, TICK_RATE, WEAPONS, PRIMARIES, LOADOUTS, primaryFor, weaponIn, isGunKW, START_TICKETS, FLAG, PROJ, SNAPSHOT_EVERY, PLAYER, BOOM, KW, KW_NAMES, BTN, AMMO_CRATE, CLASS, CLASS_NAMES, ABILITY, KIT, AID, GRENADE, CALLOUT, CALLOUT_LABELS, RIFLE_HANDLING, SURFACE, TEAM_NAMES, MOVE, LEAN } from '/shared/constants.js';
+import { PROTOCOL_VERSION, botSkillName, DT, TICK_RATE, WEAPONS, PRIMARIES, LOADOUTS, primaryFor, weaponIn, isGunKW, START_TICKETS, FLAG, PROJ, SNAPSHOT_EVERY, PLAYER, BOOM, KW, KW_NAMES, BTN, AMMO_CRATE, CLASS, CLASS_NAMES, ABILITY, KIT, SMOKE, GADGETS, AID, GRENADE, CALLOUT, CALLOUT_LABELS, RIFLE_HANDLING, SURFACE, TEAM_NAMES, MOVE, LEAN } from '/shared/constants.js';
 import {
   VT, VW, VDEF, copyVehicle, readVehFull, stepVehicle, stepSeat, newVehEvent, seatWorld, seatMuzzle, seatAim, shotSpread, TANK_MG_MIN_PITCH,
   groundTilt, rayVehicle, distToVehicle, toWorld, heliPush, boatSolid, parkedPush, HELI_FUEL,
@@ -639,7 +639,7 @@ const net = new Net({
       hud.roundEnd(-1); charState.clear();
     }
     G.round = w.round; G.myId = w.id; G.team = w.team;
-    endWatch(); G.snapA = G.snapB = G.spec = null; G.remote.clear(); G.vehicles.clear(); G.projs.length = 0;
+    endWatch(); G.snapA = G.snapB = G.spec = null; G.remote.clear(); G.vehicles.clear(); G.projs.length = 0; G.smokes.length = 0;
     G.roster.clear(); G.marks.clear(); G.squad = -1;
     Object.assign(G.env, w.env);
     for (const [x, z, r, d] of w.craters) {
@@ -2329,8 +2329,8 @@ function onSnapshot(r) {
   const projs = new Map();
   const npr = r.u8();
   for (let i = 0; i < npr; i++) {
-    const id = r.u16(), type = r.u8();
-    projs.set(id, { id, type, x: r.pos(), y: r.pos(), z: r.pos(), vx: r.i16() / 32, vy: r.i16() / 32, vz: r.i16() / 32 });
+    const id = r.u16(), tb = r.u8(), type = tb & 0x7f, team = tb >> 7;   // (bit 7: the thrower's team - a mine's band)
+    projs.set(id, { id, type, team, x: r.pos(), y: r.pos(), z: r.pos(), vx: r.i16() / 32, vy: r.i16() / 32, vz: r.i16() / 32 });
   }
   net.pushSnapshot({ tick, players, vehicles, projs });
   reconcile(ack);
@@ -2552,7 +2552,7 @@ function onEvents(r) {
       }
       case E.AID: { const kind = r.u8(), by = r.u8(), n = r.u8(); onAid(kind, by, n); break; }   // help arriving (to us)
       case E.KIT: {   // our first aid kits: the time to the next and how many are out (sent on a throw and when one goes)
-        const t = r.u8(), out = r.u8(), threw = out > G.kit.out || t >= KIT.cooldown * 10 - 2;
+        const t = r.u8(), out = r.u8(), threw = out > G.kit.out || t >= (GADGETS[settings.cls ?? 0]?.cooldown ?? KIT.cooldown) * 10 - 2;
         G.kit.readyAt = G.time + t / 10; G.kit.out = out;
         if (threw && t > 0) { G.kitThrowT = G.time; audio.throwSound(null); hintUsed('kit'); }
         break;
@@ -2611,6 +2611,7 @@ function onEvents(r) {
       case E.ROUND: { const ph = r.u8(), win = r.i8(); if (ph === 1) { G.winner = win; if (win !== 2 && !(win === G.team ? cues.won : cues.lost).play((music.off ? 0 : settings.music) * CUE_AT.end)) audio.flagTone(win === G.team); } break; }   // (the cue, or the old two notes while it isn't loaded)
       case E.CHAT: { const id = r.u8(), text = r.str(); const p = G.roster.get(id); hud.chat(id === 255 ? null : p?.name || '?', p?.team, text); break; }
       case E.THROW: G.events.push({ tick, type, id: r.u8(), what: r.u8() }); break;
+      case E.SMOKE: G.events.push({ tick, type, x: r.pos(), y: r.pos(), z: r.pos() }); break;   // a smoke grenade popped (its cloud: smokeScreens)
       case E.RESET: {
         if (map) resetWorldState();
         G.events.remove((e) => e.type === E.DESTROY || e.type === E.EXPLODE);
@@ -2844,6 +2845,9 @@ function processEvents(renderTick) {
     } else if (e.type === E.THROW) {
       const rp = G.remote.get(e.id);
       if (rp && e.id !== G.myId) audio.throwSound([rp.x, rp.y + 1.5, rp.z]);
+    } else if (e.type === E.SMOKE) {   // a smoke grenade's cloud, on the timeline with the throw (smokeScreens draws it)
+      G.smokes.push({ x: e.x, y: e.y, z: e.z, tick: e.tick });
+      if (!quiet) audio.smokePop([e.x, e.y, e.z]);
     } else if (e.type === E.KILL) {
       const rp = G.remote.get(e.v);
       if (rp) rp.deadAt = G.time;
@@ -3337,6 +3341,7 @@ function frameBody(now) {
   prof.frame(perfT0);
 
   const renderTick = freeze ? (G.frozenTick ??= net.serverTick() - net.interpDelay()) : net.serverTick() - net.interpDelay();
+  G.renderTick = renderTick;   // (what's drawn now, on the server's clock: smoke clouds age by it)
   if (net.state === 'open' && !net.loading) {   // (not while the next round's map downloads: the server isn't listening)
     G.acc += dt;
     if (G.acc > 0.25) G.acc = 0.25;
@@ -3850,12 +3855,12 @@ function frameBody(now) {
   }
   const prompt = promptText(s, inVeh);
   input.useTarget = prompt.some((a) => a.key === 'E');   // (a pad's Y uses it instead of swapping weapons)
-  const medic = settings.cls === CLASS.MEDIC;
-  input.gadget = medic && G.alive && !inVeh;   // (Q, D-pad down and the KIT button throw a kit; else Q swaps weapons)
-  if (input.isTouch) { const kb = input.touchRoot?.querySelector('.b-kit'), cool = G.kit.readyAt > G.time || G.kit.out >= KIT.max; if (kb && kb._cool !== cool) { kb._cool = cool; kb.classList.toggle('cooling', cool); } }
+  const gadget = GADGETS[settings.cls ?? 0];
+  input.gadget = !!gadget && G.alive && !inVeh;   // (Q, D-pad down and the gadget button: the class's - smoke, a first aid kit, an AT mine)
+  if (input.isTouch) { const kb = input.touchRoot?.querySelector('.b-kit'), cool = G.kit.readyAt > G.time || G.kit.out >= gadget.max; if (kb && kb._cool !== cool) { kb._cool = cool; kb.classList.toggle('cooling', cool); } if (kb && kb._name !== gadget.name) { kb._name = gadget.name; kb.textContent = gadget.name; } }
   const repair = ownRepair(s, inVeh, dt);
   const outLeft = G.outUntil > 0 && G.alive ? Math.max(0, G.outUntil - performance.now() / 1000) : -1;   // (E.BOUNDS)
-  hud.update(hudView('update', { self: s, dt, spreadPx, ads: G.adsT, capture, startTickets: G.startTickets, netText: G.netText || '', vehicle: inVeh ? vehicleHudInfo(inVeh) : null, prompt, outLeft, kit: medic && G.alive ? G.kit : null, repair, scoped: !!G.scoped }));
+  hud.update(hudView('update', { self: s, dt, spreadPx, ads: G.adsT, capture, startTickets: G.startTickets, netText: G.netText || '', vehicle: inVeh ? vehicleHudInfo(inVeh) : null, prompt, outLeft, kit: gadget && G.alive ? { ...G.kit, max: gadget.max, name: gadget.name } : null, repair, scoped: !!G.scoped }));
   const grenades = [];
   for (const pr of G.projs) if (pr.type === PROJ.GRENADE) grenades.push(pr);
   const vehList = [...G.vehicles.values()];
@@ -4018,8 +4023,8 @@ function updateRemote(renderTick, dt) {
   G.projs = [];
   for (const [id, pa] of a.projs) {
     const pb = b.projs.get(id);
-    const p = pb ? { type: pa.type, x: lerp(pa.x, pb.x, t), y: lerp(pa.y, pb.y, t), z: lerp(pa.z, pb.z, t), vx: pb.vx, vy: pb.vy, vz: pb.vz }
-      : { type: pa.type, x: pa.x + pa.vx * (renderTick - a.tick) * DT, y: pa.y + pa.vy * (renderTick - a.tick) * DT, z: pa.z + pa.vz * (renderTick - a.tick) * DT, vx: pa.vx, vy: pa.vy, vz: pa.vz };
+    const p = pb ? { type: pa.type, team: pa.team, x: lerp(pa.x, pb.x, t), y: lerp(pa.y, pb.y, t), z: lerp(pa.z, pb.z, t), vx: pb.vx, vy: pb.vy, vz: pb.vz }
+      : { type: pa.type, team: pa.team, x: pa.x + pa.vx * (renderTick - a.tick) * DT, y: pa.y + pa.vy * (renderTick - a.tick) * DT, z: pa.z + pa.vz * (renderTick - a.tick) * DT, vx: pa.vx, vy: pa.vy, vz: pa.vz };
     p.id = id;
     G.projs.push(p);
   }
@@ -4406,7 +4411,26 @@ function writeVehicles(dt, night, lights, occupiedVehicle) {
   audio.skid(skidBest.pos || [0, 0, 0], skidBest.pos ? skidBest.level : 0);
 }
 
+// smoke grenades' clouds (E.SMOKE): each grows over SMOKE.grow s round a point SMOKE.rise over the canister, holds, and
+// thins out over the last SMOKE.fade of SMOKE.dur, kept up by big slow puffs (fx.smokeScreen) - the server's own
+// timing (smokeRadius), so bots and players are hidden alike
+G.smokes = [];
+const smokeWind = [0, 0, 0];
+function smokeScale(c) { const age = smokeAge(c); return age < 0 || age > SMOKE.dur ? 0 : Math.min(1, age / SMOKE.grow, (SMOKE.dur - age) / SMOKE.fade + 0.25); }
+function smokeAge(c) { return ((G.renderTick ?? c.tick) - c.tick) * DT; }   // (the server's clock, as its smokeRadius: bots and players are hidden alike)
+function smokeLive(p) { return G.smokes.some((c) => Math.abs(c.x - p.x) < 1 && Math.abs(c.z - p.z) < 1 && smokeScale(c) > 0); }
+function smokeScreens(dt) {
+  for (let i = G.smokes.length - 1; i >= 0; i--) {
+    const c = G.smokes[i], k = smokeScale(c);
+    if (smokeAge(c) > SMOKE.dur) { G.smokes.splice(i, 1); continue; }
+    if (k <= 0) continue;
+    const r = SMOKE.radius * k;
+    const ws = G.env.windSpeed || 0, wd = G.env.windDir || 0; smokeWind[0] = Math.cos(wd) * ws; smokeWind[2] = Math.sin(wd) * ws;
+    for (let n = Math.min(10, Math.round(dt * 36 * (0.4 + k))); n > 0; n--) fx.smokeScreen(c.x, c.y + SMOKE.rise * k, c.z, r, smokeWind);   // (the centre rises from the canister as it grows)
+  }
+}
 function writeProjectiles(dt) {
+  smokeScreens(dt);
   for (const p of G.projs) {
     const sp = Math.hypot(p.vx, p.vy, p.vz);
     const yaw = Math.atan2(-p.vx, -p.vz), pitch = sp > 0.1 ? Math.asin(clamp(p.vy / sp, -1, 1)) : 0;
@@ -4420,6 +4444,14 @@ function writeProjectiles(dt) {
       mat4.compose(tmpM, p.x, p.y, p.z, yaw, pitch, 0, 1, 1, 1);
       dyn.box(tmpM, 0, 0, 0, 0.12, 0.12, 0.5, [6, 4, 1.5], MAT.EMISSIVE);
       fx.shellTrail(p.x, p.y, p.z);
+    } else if (p.type === PROJ.SMOKE) {   // a smoke canister: tumbling in flight, then lying on its side hissing out its jet
+      const flying = sp > 0.3;
+      mat4.compose(tmpM, p.x, p.y, p.z, flying ? G.time * 7 + p.id : p.id * 1.7, flying ? G.time * 9 : 0, flying ? 0 : Math.PI / 2, 1, 1, 1);
+      smokeCanMesh(dyn, tmpM);
+      if (!flying && smokeLive(p) && Math.random() < dt * 14) fx.smokeJet(p.x, p.y, p.z);
+    } else if (p.type === PROJ.MINE) {   // an AT mine: a squat drum with its pressure plate; ours ringed in the team colour
+      mat4.compose(tmpM, p.x, p.y - 0.04, p.z, p.id * 0.9, 0, 0, 1, 1, 1);
+      mineMesh(dyn, tmpM, p.team === G.team ? G.team : -1);
     } else if (p.type === PROJ.KIT) {   // a first aid kit: tumbling in flight, lying flat once down (a faint glow to find it by)
       const flying = sp > 0.3;
       mat4.compose(tmpM, p.x, p.y, p.z, flying ? G.time * 6 + p.id : p.id * 2.4, flying ? G.time * 4 : 0, 0, 1, 1, 1);
@@ -4753,7 +4785,7 @@ function onSpawned() {
   let n = 0; try { n = Number(localStorage.getItem('gl.coach')) || 0; localStorage.setItem('gl.coach', String(n + 1)); } catch { n = 99; }
   if (n >= 3) return;
   const items = input.coarse && input.device !== 'pad' ? [[['Z'], 'Prone'], [['M'], 'Map'], [['Tab'], 'Scores'], [['B'], 'Mark']]   // touch: what the buttons don't say
-    : [[['Z'], 'Prone'], [['C'], 'Crouch'], [['G'], 'Grenade'], settings.cls === CLASS.MEDIC ? [['Q'], 'First aid kit'] : [['1', '2'], 'Rifle / launcher'], [['P'], 'Menu & controls']];
+    : [[['Z'], 'Prone'], [['C'], 'Crouch'], [['G'], 'Grenade'], [['Q'], ['Smoke', 'First aid kit', 'AT mine'][settings.cls ?? 0] || 'Gadget'], [['P'], 'Menu & controls']];
   hud.coach(items, 7);
 }
 
@@ -5244,7 +5276,7 @@ function moveSound(kind, pos) {
 
 // ---------------- hit feedback (docs/aaa-plan.md 1b) ----------------
 const BLAST_KW = new Set([KW.LAUNCHER, KW.GRENADE, KW.CANNON, KW.HROCKETS, KW.WRECK]);
-const POOL_KW = new Set([KW.RIFLE, KW.MG, KW.CARBINE, KW.LMG, KW.DMR, KW.SMG, KW.SHOTGUN, KW.PISTOL, KW.KNIFE, KW.LAUNCHER, KW.GRENADE, KW.CANNON, KW.HROCKETS]);   // (a pool under the body: not for a fall, fire, a mast, drowning...)
+const POOL_KW = new Set([KW.MINE, KW.RIFLE, KW.MG, KW.CARBINE, KW.LMG, KW.DMR, KW.SMG, KW.SHOTGUN, KW.PISTOL, KW.KNIFE, KW.LAUNCHER, KW.GRENADE, KW.CANNON, KW.HROCKETS]);   // (a pool under the body: not for a fall, fire, a mast, drowning...)
 const recentBlasts = new Array(8).fill(null);
 let blastNext = 0;
 // which way a soldier falls (characters.js DEATHS), away from what killed them: shot from in front, backwards (0);

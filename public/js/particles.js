@@ -39,9 +39,9 @@ export class Effects {
     const weather = !!o.weather;
     if (weather && !this.weatherSlots) return null;
     // relief (renderer.q.smokeK, set each frame in main.js): fewer smoke and dust puffs; flashes, sparks and streaks stay
-    if (this.density < 1 && !o.add && !o.type && Math.random() > this.density) return null;
+    if (this.density < 1 && !o.add && !o.type && !o.keep && Math.random() > this.density) return null;   // (keep: a smoke screen, gameplay - never thinned)
     // Weather has its own budget so it cannot displace smoke or spend the CPU level's smoke allowance.
-    if (!weather && !o.add && !o.type && this.p.length - this.weatherCount >= this.budget) return null;
+    if (!weather && !o.add && !o.type && !o.keep && this.p.length - this.weatherCount >= this.budget) return null;
     let q = this.free.pop();
     if (!q) {
       const ambient = this.weatherCount ? this.p.findIndex((p) => p.weather) : -1;
@@ -351,6 +351,17 @@ export class Effects {
   // sideways-sliding tyres throw a fan of dust
   skidDust(x, y, z, vx, vz, k) {
     this.spawn({ x, y: y + 0.15, z, vx: vx * 0.25 + rnd(-0.8, 0.8), vy: rnd(0.4, 1.4), vz: vz * 0.25 + rnd(-0.8, 0.8), type: P_TYPE.SMOKE, s0: 0.5, s1: 2.6 + k, life: rnd(1.2, 2.2), c0: [0.5, 0.44, 0.34], a: 0.4 * k, drag: 1.4 });
+  }
+  // a smoke grenade's screen (SMOKE): one big slow puff somewhere in the cloud of radius r round (x, y, z) - flatter
+  // than wide, drifting with the wind - kept whatever the effect level (keep: it hides soldiers from everyone alike)
+  smokeScreen(x, y, z, r, wind) {
+    const a = Math.random() * Math.PI * 2, d = Math.sqrt(Math.random()) * r * 0.9;
+    this.spawn({ x: x + Math.cos(a) * d, y: y + rnd(-0.55, 0.45) * r * 0.5, z: z + Math.sin(a) * d, vx: (wind?.[0] || 0) * 0.1 + rnd(-0.2, 0.2), vy: rnd(0.02, 0.2), vz: (wind?.[2] || 0) * 0.1 + rnd(-0.2, 0.2),
+      type: P_TYPE.SMOKE, keep: true, s0: r * 0.6, s1: r * 1.1, life: rnd(5, 7), c0: [0.7, 0.71, 0.7], c1: [0.62, 0.63, 0.62], a: 0.9, drag: 0.6 });
+  }
+  // the canister hissing it out: a thick jet from the ground
+  smokeJet(x, y, z) {
+    this.spawn({ x, y: y + 0.1, z, vx: rnd(-0.6, 0.6), vy: rnd(1.5, 2.8), vz: rnd(-0.6, 0.6), type: P_TYPE.SMOKE, keep: true, s0: 0.3, s1: 2.4, life: rnd(1.2, 2), c0: [0.72, 0.73, 0.72], a: 0.7, drag: 1.2 });
   }
   // a hurt engine: oily dark smoke, thicker as damage grows
   damageSmoke(x, y, z, k) {

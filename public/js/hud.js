@@ -5,6 +5,7 @@ import { WATER_LEVEL } from '/shared/map.js';
 import { toWorldX, toWorldZ } from '/shared/frames.js';
 // the current level's size and grid (levels can differ in size; set by buildMapImage)
 let MAP_SIZE = 400, MAP_RES = 160, PLAY_BOUND = 188;
+const GADGET_ICON = { SMOKE: '☁', KIT: '✚', MINE: '◉' };
 import { FLAG, WEAPONS, weaponIn, TEAM_NAMES, KW_NAMES, SQUAD_SPAWN, SQUAD_SIZE, SQUAD_NAMES, CALLOUT, CALLOUT_LABELS } from '/shared/constants.js';
 import { VDEF } from '/shared/vehicles.js';
 
@@ -306,12 +307,13 @@ export class Hud {
       e.prompt.innerHTML = pr.map((a) => (a.info ? `<span class="info">${esc(a.info)}</span>` : `<span class="a${a.known ? ' known' : ''}">${kbd(a.key)}${esc(a.text)}</span>`)).join('');
     }
     if (this.vhitT > 0) this.vhitT -= g.dt;
-    // a medic's first aid kit (g.kit: { cls, readyAt, out, max }): ready, cooling down, or all out on the field
+    // the class gadget (g.kit: { readyAt, out, max, name }: a smoke grenade, a first aid kit, AT mines): ready, cooling
+    // down, or all out on the field
     const kit = g.kit;
     this.hide(e.kit, !kit);
     if (kit) {
-      const wait = Math.max(0, kit.readyAt - now), full = kit.out >= kit.max;
-      this.set('kit', e.kit, full ? `✚ KITS OUT ${kit.out}/${kit.max}` : wait > 0 ? `✚ KIT ${Math.ceil(wait)}s` : '✚ KIT READY');
+      const wait = Math.max(0, kit.readyAt - now), full = kit.out >= kit.max, ic = GADGET_ICON[kit.name] || '✚', nm = kit.name;
+      this.set('kit', e.kit, full ? `${ic} ${nm === 'SMOKE' ? 'SMOKE OUT' : nm + 'S OUT'} ${kit.out}/${kit.max}` : wait > 0 ? `${ic} ${nm} ${Math.ceil(wait)}s` : `${ic} ${nm} READY${kit.max > 1 ? ` · ${kit.max - kit.out}` : ''}`);
       this.cls(e.kit, 'wait', full || wait > 0);
     }
     // an engineer at work (g.repair: { name, hp 0..1 }): what's being mended and how far
