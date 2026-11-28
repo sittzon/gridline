@@ -19,7 +19,7 @@
 import { liveMap, WATER_LEVEL, ROAD_HALF } from '../shared/map.js';
 import { decodeMap } from '../shared/mapfile.js';
 import { toWorldX, toWorldZ } from '../shared/frames.js';
-import { C, S, JOIN, Writer, Reader, writeJoin, readMatch, readSelf, readEnv, readWelcome, readRosterEntry, SnapshotBaselines, ackMessage, readMapOffer, mapReady, mapPath } from '../shared/protocol.js';
+import { C, S, JOIN, HELLO_FLAG, Writer, Reader, writeJoin, readMatch, readSelf, readEnv, readWelcome, readRosterEntry, SnapshotBaselines, ackMessage, readMapOffer, mapReady, mapPath } from '../shared/protocol.js';
 import { PROTOCOL_VERSION, CLASS_NAMES, BOT_SKILL_NAMES, botSkillName } from '../shared/constants.js';
 import { createPlayerState } from '../shared/sim.js';
 import { VT } from '../shared/vehicles.js';
@@ -61,7 +61,7 @@ function connect() {
   try { ws = new WebSocket(`ws://${HOST}/ws`); } catch { return setTimeout(connect, 2000); }
   ws.binaryType = 'arraybuffer';
   ws.onopen = () => {
-    ws.send(writeJoin(new Writer(32).u8(C.HELLO).u16(PROTOCOL_VERSION).str('').str('').u8(1), joinFor()).bytes());
+    ws.send(writeJoin(new Writer(32).u8(C.HELLO).u16(PROTOCOL_VERSION).str('').str('').u8(HELLO_FLAG.VIEWER | HELLO_FLAG.PASSIVE), joinFor()).bytes());   // (passive: looking on doesn't wake a paused match)
     ws.pinger = setInterval(() => { try { ws.send(new Writer(16).u8(C.PING).f64(performance.now()).u16(0).bytes()); } catch { /* closing */ } }, 2000);
   };
   const baselines = new SnapshotBaselines();
@@ -335,7 +335,8 @@ function sidebar(w, maxRows) {
   add(fg(NORTH) + `NORTH ${String(st.tickets[0]).padStart(3)} ` + bgc(NORTH) + ' '.repeat(nb) + bgc(SOUTH) + ' '.repeat(bw - nb) + '\x1b[49m' + fg(SOUTH) + ` ${st.tickets[1]}`);
   if (st.vote) add(fg(DIM) + (st.vote.open ? 'vote ' : 'voted ') + st.vote.options.map((o) => fg(TEXT) + levelLabel(o.level).slice(0, 14) + fg(YELLOW) + ` ${o.votes}`).join(fg(DIM) + ' · '));
   if (st.roundsToWin) add(fg(TEXT) + 'series ' + fg(NORTH) + st.series[0] + fg(DIM) + ' – ' + fg(SOUTH) + st.series[1] + fg(DIM) + ` · first to ${st.roundsToWin}`);
-  add(fg(TEXT) + (st.phase === 0 ? 'in progress' : st.phase === 2 ? (st.phaseTimer > 0 ? `match lobby · starting in ${Math.ceil(st.phaseTimer)} s` : 'match lobby · waiting for its commander to start') : `round over · ${st.winner === 0 ? 'NORTH' : st.winner === 1 ? 'SOUTH' : 'draw'} · next${st.nextLevel != null ? ` ${levelLabel(st.nextLevel)}` : ''} in ${Math.ceil(st.phaseTimer)} s`));
+  const paused = !!st.stats?.match?.paused;   // (the server stopped stepping it: nobody connected, IDLE_PAUSE)
+  add(fg(paused ? YELLOW : TEXT) + (paused ? 'paused · nobody connected' : st.phase === 0 ? 'in progress' : st.phase === 2 ? (st.phaseTimer > 0 ? `match lobby · starting in ${Math.ceil(st.phaseTimer)} s` : 'match lobby · waiting for its commander to start') : `round over · ${st.winner === 0 ? 'NORTH' : st.winner === 1 ? 'SOUTH' : 'draw'} · next${st.nextLevel != null ? ` ${levelLabel(st.nextLevel)}` : ''} in ${Math.ceil(st.phaseTimer)} s`));
   if (ss?.nextLevel != null && ss.nextLevel !== st.map.level) add(fg(DIM) + `next map ${levelLabel(ss.nextLevel)}`);
   add(st.map.flags.map((f, i) => { const s = st.flags[i] || { owner: -1, cap: 0 }; return fg(s.owner < 0 ? NEUTRAL : TEAM[s.owner]) + '\x1b[1m' + (f.name || 'ABCDE'[i]) + '\x1b[22m' + (Math.abs(s.cap) > 0.02 && Math.abs(s.cap) < 0.98 ? fg(DIM) + `${Math.round(Math.abs(s.cap) * 100)}%` : ''); }).join(fg(DIM) + ' · '));
   const sky = skyWord(e.rain, e.cloud, st.map.biome).toLowerCase();   // (named for the biome: snow, sand)
@@ -355,6 +356,7 @@ function sidebar(w, maxRows) {
     const up = ss.uptime, hh = Math.floor(up / 3600), mm = Math.floor(up / 60) % 60;
     const load = ss.tickBudgetPct ?? 0, lc = load > 60 ? RED : load > 30 ? YELLOW : [140, 200, 120];
     add(fg(TEXT) + `tick ${ss.tick} · ${ss.tickRate ?? '?'} Hz · up ${hh}h${String(mm).padStart(2, '0')}`);
+    if (ss.match?.paused) add(fg(YELLOW) + '\x1b[1mPAUSED\x1b[22m' + fg(DIM) + ' · nobody connected (the commander only looks on)');
     add(fg(TEXT) + `sim ${ss.avgTickMs ?? '?'} ms avg · ${ss.maxTickMs ?? '?'} max · ` + fg(lc) + `${load}%`);
     add(fg(TEXT) + `out ${ss.outKBs ?? '?'} KB/s · mem ${ss.rssMB} MB (heap ${ss.heapMB})`);
     add(fg(TEXT) + `humans ${ss.humans} · soldiers ${ss.players} · viewers ${ss.viewers} · sockets ${ss.sockets}`);

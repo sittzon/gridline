@@ -3,8 +3,9 @@ export const C = { HELLO: 1, INPUT: 2, PING: 3, SPAWN: 4, CHAT: 6, TEAM: 7, BOTS
 // The match commander (server/commands.js): C.CMD long str (writeLongStr) JSON command ({ cmd, ... }, as the admin route takes them; the
 // answer comes back as a chat line to them alone). S.OFFER u8 seconds to answer (0: the offer is gone), str why;
 // C.OFFER u8 1 accept / 0 decline. The roster's flags byte: bit 0 a bot, bit 1 the match commander. C.HELLO's flags:
-// bit 0 a viewer.
-export const HELLO_FLAG = { VIEWER: 1 };
+// bit 0 a viewer; bit 1 (with it) a passive one - a tool looking on (tools/commander.js), which doesn't count as anyone
+// connected, so a match paused for want of anyone (server/lobby.js idleMs) stays paused.
+export const HELLO_FLAG = { VIEWER: 1, PASSIVE: 2 };
 export const S = { WELCOME: 1, SNAPSHOT: 2, EVENTS: 3, PONG: 4, ROSTER: 5, KICK: 6, CALLOUT: 7, DELTA: 8, MAP: 9, MATCH: 10, OFFER: 11 };
 // Which match (server/lobby.js, docs/multi-match-plan.md). C.HELLO is u16 version, str token, str name, u8 flags
 // (bit 0: a viewer), then what to join: u8 JOIN kind and its argument (none for HOUSE; u16 id; str code; str rules

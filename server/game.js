@@ -12,7 +12,7 @@ import {
   VT, VW, VDEF, createVehicle, stepVehicle, gondolaCycle, gondolaPlace, stepSeat, newVehEvent, seatWorld, seatMuzzle, seatAim, shotSpread,
   rayVehicle, distToVehicle, toWorld, writeVehFull, heliPush, boatSolid, parkedPush, isParked, wirePose,
 } from '../shared/vehicles.js';
-import { C, S, E, HIT, Writer, Reader, readInput, readHello, writeSelf, writeEnv, readLongStr } from '../shared/protocol.js';
+import { C, S, E, HIT, HELLO_FLAG, Writer, Reader, readInput, readHello, writeSelf, writeEnv, readLongStr } from '../shared/protocol.js';
 import { clamp, dirFromAngles, wrapAngle, mulberry32 } from '../fieldkit/core/math.js';
 import { EventQueue, SnapshotSession, createNetStats } from '../fieldkit/server/session.js';
 import { BotBrain } from './bots.js';
@@ -251,9 +251,10 @@ export class Game {
   }
   humans() { let n = 0; for (const p of this.players.values()) if (!p.bot) n++; return n; }
   // anyone connected to this battle: a player's or a title-screen viewer's socket (a player away within the resume
-  // window has none). With nobody, a Lobby with idleMs stops stepping it.
+  // window has none; a passive viewer - the commander - doesn't count). With nobody, a Lobby with idleMs stops
+  // stepping it.
   watched() {
-    if (this.spectators.size) return true;
+    for (const p of this.spectators) if (!p.passive) return true;
     for (const p of this.players.values()) if (!p.bot && p.conn) return true;
     return false;
   }
@@ -346,7 +347,7 @@ export class Game {
     if (hello) player = this.admit(ws, ip, hello);
     return player;
   }
-  admit(ws, ip, hello) { return hello.flags & 1 ? this.attachSpectator(ws, ip) : this.attach(ws, hello.token, hello.name, ip); }
+  admit(ws, ip, hello) { return hello.flags & HELLO_FLAG.VIEWER ? this.attachSpectator(ws, ip, !!(hello.flags & HELLO_FLAG.PASSIVE)) : this.attach(ws, hello.token, hello.name, ip); }
   // the human this resume token belongs to, if they're in this match (server/lobby.js: a reload lands back in it)
   hasToken(token) {
     if (!token) return false;
@@ -452,11 +453,12 @@ export class Game {
   }
 
   // A title-screen viewer: gets the welcome (map, craters, wreckage), snapshots and world events like a dead
-  // player would, but has no team, no slot and no say. Id 255 is never a player's.
-  attachSpectator(ws, ip) {
+  // player would, but has no team, no slot and no say. Id 255 is never a player's. passive: a tool looking on (the
+  // commander), which doesn't count as someone watching (watched): it sees a paused match paused.
+  attachSpectator(ws, ip, passive = false) {
     if (this.spectators.size >= MAX_SPECTATORS) { this.sendKick(ws, 'Too many viewers'); return null; }
     const p = new Player(255, '', 0, '');
-    p.spectator = true; p.conn = ws; p.respawnTick = this.tick;
+    p.spectator = true; p.passive = passive; p.conn = ws; p.respawnTick = this.tick;
     this.spectators.add(p);
     this.sendMap(p);
     return p;
@@ -471,6 +473,9 @@ export class Game {
     if (p.ready || !p.conn || hash !== this.mapFile.hash) return;   // (a stale one: the round moved on meanwhile)
     p.ready = true;
     this.sendWelcome(p);
+    // a tool looking on at a battle nobody else is connected to (paused, or about to be: server/lobby.js idleMs) gets
+    // one snapshot of it as it stands - the soldiers, tickets and flags - since no tick will send one
+    if (p.passive && !this.watched()) this.broadcast();
   }
 
   sendWelcome(p) {

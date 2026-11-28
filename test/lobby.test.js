@@ -6,7 +6,7 @@ import { EventEmitter } from 'node:events';
 import { Lobby } from '../server/lobby.js';
 import { Game } from '../server/game.js';
 import { MapFiles } from '../server/maps.js';
-import { C, S, JOIN, Writer, Reader, writeJoin, readMatch, readRosterEntry, mapReady, writeLongStr } from '../shared/protocol.js';
+import { C, S, JOIN, HELLO_FLAG, Writer, Reader, writeJoin, readMatch, readRosterEntry, mapReady, writeLongStr } from '../shared/protocol.js';
 import { sanitizeName } from '../server/game.js';
 import { parseRules } from '../server/rules.js';
 import { PROTOCOL_VERSION } from '../shared/constants.js';
@@ -487,6 +487,14 @@ test('lobby: a match nobody is connected to stops being stepped (idleMs) and ste
   lobby.update(); lobby.update();
   assert.equal(game.tick, at, 'paused: nobody connected');
   assert.equal(lobby.summary(lobby.house).paused, true);
+  // the commander looks on (a passive viewer): it's sent the map, but the match stays paused
+  const cmd = new FakeWS();
+  lobby.handleConnection(cmd, 'c');
+  cmd.recv(new Writer().u8(C.HELLO).u16(PROTOCOL_VERSION).str('').str('').u8(HELLO_FLAG.VIEWER | HELLO_FLAG.PASSIVE).bytes());
+  lobby.update(); lobby.update();
+  assert.equal(game.tick, at, 'still paused with the commander looking on');
+  assert.equal(lobby.summary(lobby.house).paused, true);
+  assert.ok(cmd.last(S.MAP), 'the commander is sent the map');
   const ws = new FakeWS();
   lobby.handleConnection(ws, 'a');
   ws.recv(hello(''));   // a title-screen viewer is enough
