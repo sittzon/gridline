@@ -337,6 +337,27 @@ export class Audio extends AudioCore {
     }
     if (kill) this._noise(o, t + 0.07, 0.12, { type: 'lowpass', freq: 500, gain: 0.5, attack: 0.01, decay: 0.12, buffer: this.brown });
   }
+  // a hit on a vehicle, heard by whoever made it (the hit marker's sound for vehicles): on a tank's armour a heavy
+  // dull clank, or - when it did nothing (glance) - a ricochet's bright ping and whine; on a thin-skinned vehicle
+  // (jeep, helicopter, boat) a tinny bang. dead: the kill's thud after it.
+  vehicleHit(armour, glance, dead) {
+    const c = this._chain(null, 0.55);   // (a few dB over a soldier's hit tick: heard again and again under an MG)
+    if (!c) return;
+    const o = c.out, t = c.when, r = 0.94 + Math.random() * 0.12;
+    if (glance) {
+      this._metal(o, t, [2450 * r, 3720 * r, 5150 * r], 0.09, 0.2);
+      this._tone(o, t + 0.012, 0.2, 3300 * r, 1700 * r, 0.05);
+      this._noise(o, t, 0.012, { freq: 4200, q: 1.5, gain: 0.5, decay: 0.012 });
+    } else if (armour) {
+      this._metal(o, t, [305 * r, 515 * r, 790 * r, 1135 * r], 0.32, 0.42);
+      this._noise(o, t, 0.12, { type: 'lowpass', freq: 320, gain: 0.8, decay: 0.12, buffer: this.brown });
+      this._noise(o, t, 0.02, { freq: 1700 * r, q: 1.4, gain: 0.6, decay: 0.02 });
+    } else {
+      this._metal(o, t, [790 * r, 1270 * r, 1960 * r, 2880 * r], 0.15, 0.28);
+      this._noise(o, t, 0.05, { freq: 2300 * r, q: 1.2, gain: 0.7, decay: 0.05 });
+    }
+    if (dead) this._noise(o, t + 0.08, 0.2, { type: 'lowpass', freq: 380, gain: 0.7, attack: 0.01, decay: 0.2, buffer: this.brown });
+  }
   // breaking glass: the pane flexing and cracking, the frame taking the blow and a crunch as it gives way, a dense
   // shower of shards (narrow noise bands, not pure tones: tones alone sound like a cricket) thinning out, and the
   // bigger pieces landing a moment later
