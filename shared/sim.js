@@ -10,7 +10,7 @@ export function createPlayerState() {
   return {
     x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, yaw: 0, pitch: 0,
     onGround: 0, crouch: 0, prone: 0, ads: 0, sprint: 0,
-    weapon: 0, prim: 0, mag: [WEAPONS[0].mag, WEAPONS[1].mag], reserve: [WEAPONS[0].reserve, WEAPONS[1].reserve],   // prim: the primary in slot 0 (PRIMARIES)
+    weapon: 0, prim: 0, mag: [WEAPONS[0].mag, WEAPONS[1].mag, 0, WEAPONS[3].mag], reserve: [WEAPONS[0].reserve, WEAPONS[1].reserve, 0, WEAPONS[3].reserve],   // by slot (SLOT; the knife's 2 unused); prim: the primary in slot 0 (PRIMARIES)
     raise: 0, cooldown: 0, reload: 0, switchT: 0, bloom: 0, grenades: GRENADE.count, nadeCd: 0,
     trigHeld: 0, gHeld: 0, alive: 0, veh: -1, seat: 0,
     lean: 0,   // -1 (left) .. 1 (right): LEAN
@@ -21,8 +21,8 @@ export function createPlayerState() {
 export function resetLoadout(s, prim = s.prim || 0) {
   s.prim = PRIMARIES[prim] ? prim : 0;
   const P = PRIMARIES[s.prim];
-  s.weapon = 0; s.mag[0] = P.mag; s.mag[1] = WEAPONS[1].mag;
-  s.reserve[0] = P.reserve; s.reserve[1] = WEAPONS[1].reserve;
+  s.weapon = 0; s.mag[0] = P.mag; s.mag[1] = WEAPONS[1].mag; s.mag[3] = WEAPONS[3].mag;
+  s.reserve[0] = P.reserve; s.reserve[1] = WEAPONS[1].reserve; s.reserve[3] = WEAPONS[3].reserve;
   s.raise = s.sprint = s.trigHeld = s.gHeld = 0; s.cooldown = 0; s.reload = 0; s.switchT = 0; s.bloom = 0; s.grenades = GRENADE.count; s.nadeCd = 0;
   s.vx = s.vy = s.vz = 0; s.crouch = 0; s.prone = 0; s.ads = 0; s.veh = -1; s.seat = 0; s.mv = 0; s.lean = 0;
 }
@@ -32,8 +32,8 @@ const FIELDS = ['x', 'y', 'z', 'vx', 'vy', 'vz', 'yaw', 'pitch', 'onGround', 'cr
   'lean', 'mv', 'mvT', 'mvDur', 'mvX0', 'mvY0', 'mvZ0', 'mvX1', 'mvY1', 'mvZ1', 'mvTop'];
 export function copyPlayerState(dst, src) {
   for (const f of FIELDS) dst[f] = src[f];
-  dst.mag[0] = src.mag[0]; dst.mag[1] = src.mag[1];
-  dst.reserve[0] = src.reserve[0]; dst.reserve[1] = src.reserve[1];
+  dst.mag[0] = src.mag[0]; dst.mag[1] = src.mag[1]; dst.mag[3] = src.mag[3];
+  dst.reserve[0] = src.reserve[0]; dst.reserve[1] = src.reserve[1]; dst.reserve[3] = src.reserve[3];
   return dst;
 }
 
@@ -427,8 +427,8 @@ export function stepPlayer(s, inp, map, dt) {
   if ((b & BTN.RELOAD) && map.ammo) for (const a of map.ammo) {
     if (Math.abs(a.y - s.y) < 2 && Math.hypot(a.x - s.x, a.z - s.z) < AMMO_CRATE.radius) {
       const P = PRIMARIES[s.prim || 0];
-      if (s.reserve[0] < P.reserve || s.reserve[1] < WEAPONS[1].reserve || s.grenades < GRENADE.count) ev.resupplied = true;
-      s.reserve[0] = P.reserve; s.reserve[1] = WEAPONS[1].reserve; s.grenades = GRENADE.count;
+      if (s.reserve[0] < P.reserve || s.reserve[1] < WEAPONS[1].reserve || s.reserve[3] < WEAPONS[3].reserve || s.grenades < GRENADE.count) ev.resupplied = true;
+      s.reserve[0] = P.reserve; s.reserve[1] = WEAPONS[1].reserve; s.reserve[3] = WEAPONS[3].reserve; s.grenades = GRENADE.count;
       break;
     }
   }

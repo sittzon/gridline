@@ -1,7 +1,7 @@
 // Procedural soldier, weapon and vehicle models built from instanced primitives (boxes, cylinders,
 // spheres, capsules, domes; optionally tapered), with walk/crouch/aim/death animation and 2-bone arm IK.
 import { BOX_STRIDE, MAT, SHAPE, MESH } from './renderer.js';
-import { rifleMagazineDrop, PRIMARIES } from '/shared/constants.js';
+import { rifleMagazineDrop, PRIMARIES, WEAPONS } from '/shared/constants.js';
 import { mat4 } from '/fieldkit/core/math.js';
 
 const { BOX, CYL, SPH, CAP, DOME } = SHAPE;
@@ -322,7 +322,7 @@ function vmArm(w, G, t, hand, elbow, side) {
 
 // muzzle point in viewmodel space -> world
 export function vmMuzzle(gunMat, weapon, out, prim = 0) {
-  const z = weapon === 1 ? -0.52 : (PRIMARIES[prim] || PRIMARIES[0]).muzzle, y = weapon === 1 ? 0 : 0.012;
+  const z = weapon === 1 ? -0.52 : weapon === 3 ? WEAPONS[3].muzzle : (PRIMARIES[prim] || PRIMARIES[0]).muzzle, y = weapon === 1 || weapon === 3 ? 0 : 0.012;
   return mat4.transformPoint(gunMat, 0, y, z, out);
 }
 
@@ -657,6 +657,31 @@ function toolPose(w, frame, k, x, y, z, yaw, wR, wL) {
 }
 
 // the launcher with its fittings; loaded: the rocket's nose shows at the muzzle
+// the P-9 pistol (WEAPONS[3]) in gun space: the bore along -Z at y = 0, muzzle at z = -0.135, the sights' line at
+// y = 0.03, the grip down and back from (0, -0.02, 0.05); its model (build_models.py build_pistol: gun_pistol, _steel,
+// _poly, _mag) or, until that has loaded, boxes. magDrop 0..1: the magazine out of the grip (a reload).
+// Sets gripM (the right hand round the grip, as on a rifle) and foreM (the left hand cupped under it).
+function pistolMesh(w, G, magDrop = 0) {
+  if (MESH.gun_pistol !== undefined) {
+    w.box(G, 0, 0, 0, 1, 1, 1, GUN, MAT.METAL, FAR ? MESH.gun_pistol_l2 ?? MESH.gun_pistol : lm('gun_pistol'));
+    w.box(G, 0, 0, 0, 1, 1, 1, GUN2, MAT.METAL, FAR ? MESH.gun_pistol_poly_l2 ?? MESH.gun_pistol_poly : lm('gun_pistol_poly'));
+    if (LODK === 0 && !FAR) w.box(G, 0, 0, 0, 1, 1, 1, BARE, MAT.METAL, MESH.gun_pistol_steel);
+  } else {
+    w.box(G, 0, 0.009, -0.035, 0.03, 0.028, 0.19, GUN, MAT.METAL);                 // slide
+    w.box(G, 0, -0.012, -0.03, 0.028, 0.018, 0.16, GUN2, MAT.METAL);               // frame
+    joint(tmp, G, 0, -0.068, 0.07, 0, -0.3, 0);
+    w.box(tmp, 0, 0, 0, 0.03, 0.095, 0.042, GUN2, MAT.METAL);                       // grip, raked back
+  }
+  if (magDrop < 0.95 && !FAR) {
+    joint(magM, G, 0, -0.04 - magDrop * 0.21, 0.062 + magDrop * 0.065, 0, -0.3, 0);   // (along the grip's rake, out of its foot)
+    if (MESH.gun_pistol_mag !== undefined) w.box(magM, 0, 0, 0, 1, 1, 1, GUN, MAT.METAL, lm('gun_pistol_mag'));
+    else if (magDrop > 0.02) w.box(magM, 0, -0.045, 0, 0.024, 0.09, 0.036, GUN, MAT.METAL);
+  }
+  joint(tmp, G, 0, -0.045, 0.062, 0, -0.32, 0);
+  joint(gripM, tmp, 0, -0.055, 0, 0, 0, 0);                                        // the right hand round the grip (2 cm lower than a rifle's: the web of the hand under the slide)
+  joint(foreM, G, -0.004, -0.075, 0.02, 0, 0, 0);                                  // the left cupped under the right, wrapping the guard's front
+}
+
 function launcherMesh(w, G, s, loaded) {
   w.box(G, 0, 0, 0, s, s, s, TUBE, MAT.METAL, lm('launcher'));
   if (!FAR) w.box(G, 0, 0, 0, s, s, s, GUN, MAT.METAL, lm('launcher_gear'));
@@ -844,6 +869,9 @@ function writeSoldierMesh(w, p) {
     launcherMesh(w, gunM, 1, false);
     joint(gripM, gunM, 0, -0.1, -0.05, 0, -0.2, 0);
     joint(foreM, gunM, 0, -0.07, -0.26, 0, 0, 0);
+  } else if (p.weapon === 3) {
+    joint(gunM, aim, 0.04, 0.02, -0.46, 0, 0, 0);
+    pistolMesh(w, gunM, p.reload ? 0.5 : 0);
   } else {
     joint(gunM, aim, 0.1, -0.075, -0.24, 0, 0, 0);
     rifleMesh(w, gunM, p.reload ? 0.5 : 0, null, p.prim || 0);
@@ -874,6 +902,10 @@ export function writeHeldWeapon(w, aimM, p) {
     launcherMesh(w, gunM, 1, false);
     joint(gripM, gunM, 0, -0.1, -0.05, 0, -0.2, 0);
     joint(foreM, gunM, 0, -0.07, -0.26, 0, 0, 0);
+  } else if (p.weapon === 3) {   // the pistol: both arms out, held at eye height ahead of the chest
+    const r = p.reload ? 1 : 0;
+    joint(gunM, aimM, 0.04, 0.02 - r * 0.12, -0.46 + r * 0.14, 0, -r * 0.6, r * 0.5);
+    pistolMesh(w, gunM, r * 0.5);
   } else {
     const pose = p.reloadP >= 0 ? reloadPose(p.reloadP) : null;   // the full reload, as in first person
     if (pose) { const g = pose.gun; joint(gunM, aimM, 0.1 + g[0], -0.075 + g[1], -0.24 + g[2], g[3], g[4], g[5]); }
@@ -895,6 +927,10 @@ function writeViewModelMesh(w, v) {
   let ox = 0.13 * hip + bx + v.sway[0] * 0.6, oy = -0.14 * hip - 0.083 * ads + by + v.sway[1] * 0.6, oz = -0.48 * hip - 0.27 * ads + v.recoil * 0.06;
   let yaw = v.sway[0] * 1.5 + v.sprint * 0.55, pitch = v.recoil * 0.25 - v.sprint * 0.35 + v.sway[1] * 1.2, roll = v.sprint * 0.35;
   if (v.weapon === 1) { oy = -0.17 * hip - 0.09 * ads + by; ox = 0.2 * hip + 0.03 * ads + bx; }
+  if (v.weapon === 3) {   // the pistol: out at arm's length, low and a little right at the hip; aimed, its sights on the eye (y = 0.03)
+    ox = 0.13 * hip + bx + v.sway[0] * 0.5; oy = -0.16 * hip - 0.03 * ads + by + v.sway[1] * 0.5; oz = -0.56 * hip - 0.56 * ads + v.recoil * 0.05;
+    yaw += 0.12 * hip; pitch += v.recoil * 0.35;   // (at the hip the muzzle turned in a little, its side to the eye; a pistol's muzzle flips up)
+  }
   let magDrop = 0, pose = null;
   if (v.reload >= 0 && v.weapon === 0) {   // the rifle: the full reload (reloadPose)
     pose = reloadPose(v.reload);
@@ -942,6 +978,9 @@ function writeViewModelMesh(w, v) {
     joint(gripM, G, 0, -0.095, -0.06, 0, -0.2, 0);
     joint(foreM, G, 0, -0.035, -0.27, 0, 0, 0);
     rElbow = [0.1, -0.26, 0.36]; lElbow = [-0.16, -0.27, 0.0];
+  } else if (v.weapon === 3) {
+    pistolMesh(w, G, magDrop);
+    rElbow = [0.06, -0.22, 0.34]; lElbow = [-0.14, -0.24, 0.3];
   } else {
     const P = PRIMARIES[v.prim || 0] || PRIMARIES[0];
     rifleMesh(w, G, magDrop, pose, v.prim || 0, ads > 0.35);

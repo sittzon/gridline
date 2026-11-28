@@ -946,6 +946,32 @@ def build_primaries():
     pistol_grip(p)
     part('gun_shotgun', *m); AO['gun_shotgun'] = (0.03, 0.65); part('gun_shotgun_steel', *st); part('gun_shotgun_poly', *p); AO['gun_shotgun_poly'] = (0.03, 0.6)
     straight_mag('gun_shotgun_mag', 0.16, 0.034, 0.088, ribs=3)
+    build_pistol()
+
+def build_pistol():
+    """The P-9 pistol (shared/constants.js WEAPONS[3]; models.js pistolMesh): the bore along -Z at y = 0, muzzle at z =
+    -0.135, the sights' line at y = 0.03, the grip raked back 0.3 rad from under the slide's rear (the right hand's frame
+    at (0, -0.078, 0.073)); gun_pistol the slide and its sights (black metal), gun_pistol_steel the barrel's crown, the
+    trigger and the slide stop, gun_pistol_poly the polymer frame, trigger guard and grip, gun_pistol_mag the magazine in
+    its joint space (top at y = 0, models.js at (0, -0.04, 0.062) raked -0.3): its base pad shows at the grip's foot."""
+    m, st, p = [], [], []
+    m.append(box((0, 0.009, -0.035), (0.029, 0.026, 0.19), 0.003))                                                   # slide
+    m.append(box((0, 0.0215, -0.035), (0.021, 0.004, 0.18), 0.0015))                                                 # its flat top
+    for z in (0.034, 0.041, 0.048, 0.055):                                                                            # rear serrations
+        for sx in (-1, 1): m.append(box((sx * 0.0148, 0.009, z), (0.0016, 0.017, 0.0025), 0.0))
+    m.append(box((0.0148, 0.016, -0.012), (0.0016, 0.01, 0.032), 0.0))                                               # ejection port's edge
+    m.append(box((0, 0.0265, -0.117), (0.0042, 0.0075, 0.006), 0.001))                                                 # front sight
+    for sx in (-1, 1): m.append(box((sx * 0.0062, 0.0265, 0.047), (0.0048, 0.0075, 0.007), 0.001))                      # rear sight, its notch between
+    st.append(cyl((0, 0.0, -0.118), (0, 0.0, -0.135), 0.0074, None, 14))                                               # barrel's crown out of the slide
+    st.append(plate([(0.004, -0.014), (0.011, -0.014), (0.014, -0.035), (0.008, -0.037)], 'x', -0.0035, 0.0035, 0.001))   # trigger
+    st.append(box((-0.0155, -0.004, -0.022), (0.003, 0.006, 0.024), 0.001))                                            # slide stop
+    p.append(box((0, -0.012, -0.025), (0.027, 0.016, 0.19), 0.003))                                                   # frame, back under the slide's rear
+    for z in (-0.06, -0.074, -0.088, -0.102): p.append(box((0, -0.0215, z), (0.022, 0.004, 0.006), 0.0005))          # rail under the dust cover
+    p.append(bent([(0, -0.02, -0.035), (0, -0.046, -0.03), (0, -0.047, 0.014), (0, -0.034, 0.046)], 0.0032, 6, 0.012))   # trigger guard
+    p.append(plate([(0.04, -0.02), (0.08, -0.02), (0.094, -0.012), (0.104, -0.026), (0.106, -0.118), (0.066, -0.122), (0.052, -0.07)], 'x', -0.0155, 0.0155, 0.004))   # grip, beavertail
+    for i in range(6): p.append(box((0, -0.05 - i * 0.012, 0.075 + i * 0.0037), (0.0325, 0.003, 0.03), 0.0005, rot=rot_x(-0.3)))   # its stippled bands
+    part('gun_pistol', *m); AO['gun_pistol'] = (0.02, 0.6); part('gun_pistol_steel', *st); part('gun_pistol_poly', *p); AO['gun_pistol_poly'] = (0.02, 0.6)
+    straight_mag('gun_pistol_mag', 0.086, 0.022, 0.03, ribs=0)
 
 def build_launcher():
     """Shoulder-fired launcher (tube along Z, muzzle at -0.52, grip at (0, -0.095, -0.06), fore grip at (0, -0.035, -0.27)).
@@ -3318,6 +3344,8 @@ if PREVIEW:
                           ('gun_dmr_mag' if 'gun_dmr_mag' in MESHES else 'mag', (0.36, 0.3, 0.2, 1), Matrix.Translation((0, -0.08, -0.068)) @ Matrix.Rotation(0.2 if 'gun_dmr_mag' not in MESHES else 0.05, 4, 'X'))],
                 'gun_shotgun': [('gun_shotgun', (0.05, 0.05, 0.055, 1), None), ('gun_shotgun_steel', (0.3, 0.3, 0.29, 1), None), ('gun_shotgun_poly', (0.15, 0.15, 0.14, 1), None),
                           ('gun_shotgun_mag' if 'gun_shotgun_mag' in MESHES else 'mag', (0.36, 0.3, 0.2, 1), Matrix.Translation((0, -0.08, -0.068)) @ Matrix.Rotation(0.2 if 'gun_shotgun_mag' not in MESHES else 0.05, 4, 'X'))],
+                'gun_pistol': [('gun_pistol', (0.05, 0.05, 0.055, 1), None), ('gun_pistol_steel', (0.3, 0.3, 0.29, 1), None), ('gun_pistol_poly', (0.15, 0.15, 0.14, 1), None),
+                          ('gun_pistol_mag', (0.36, 0.3, 0.2, 1), Matrix.Translation((0, -0.04, 0.062)) @ Matrix.Rotation(-0.3, 4, 'X'))],
                 'launcher': [('launcher', (0.24, 0.27, 0.19, 1), None), ('launcher_gear', (0.05, 0.05, 0.055, 1), None), ('rocket', (0.27, 0.3, 0.2, 1), Matrix.Translation((0, 0, -0.3))), ('rocket_tip', (0.12, 0.12, 0.12, 1), Matrix.Translation((0, 0, -0.3)))],
                 'small': [('knife_blade', (0.5, 0.5, 0.48, 1), None), ('knife_grip', (0.08, 0.08, 0.075, 1), None), ('grenade', (0.24, 0.28, 0.2, 1), Matrix.Translation((0.12, 0, 0.05))), ('grenade_fuze', (0.4, 0.4, 0.38, 1), Matrix.Translation((0.12, 0, 0.05)))]}
         SCENE.render.resolution_x = 1400; SCENE.render.resolution_y = 800

@@ -99,7 +99,7 @@ export function writeSelf(w, s, health, respawn) {
   w.u8(s.alive ? 1 : 0);
   w.f32(s.x).f32(s.y).f32(s.z).f32(s.vx).f32(s.vy).f32(s.vz);
   w.u8(s.onGround | (s.crouch << 1) | (s.ads << 2) | (s.sprint << 3) | (s.trigHeld << 4) | (s.gHeld << 5) | (s.prone << 6));
-  w.u8(s.weapon).u8(s.prim).u8(s.mag[0]).u8(s.mag[1]).u16(s.reserve[0]).u16(s.reserve[1]);
+  w.u8(s.weapon).u8(s.prim).u8(s.mag[0]).u8(s.mag[1]).u16(s.reserve[0]).u16(s.reserve[1]).u8(s.mag[3]).u16(s.reserve[3]);
   w.f32(s.cooldown).f32(s.reload).f32(s.raise).f32(s.switchT).f32(s.bloom).u8(s.grenades).f32(s.nadeCd);
   w.u8(Math.max(0, Math.ceil(health))).u8(Math.ceil(Math.max(0, respawn) * 10));
   w.u8(s.veh < 0 ? 255 : s.veh).u8(s.seat);
@@ -113,7 +113,7 @@ export function readSelf(r, s) {
   s.x = r.f32(); s.y = r.f32(); s.z = r.f32(); s.vx = r.f32(); s.vy = r.f32(); s.vz = r.f32();
   const f = r.u8();
   s.onGround = f & 1; s.crouch = (f >> 1) & 1; s.ads = (f >> 2) & 1; s.sprint = (f >> 3) & 1; s.trigHeld = (f >> 4) & 1; s.gHeld = (f >> 5) & 1; s.prone = (f >> 6) & 1;
-  s.weapon = r.u8(); s.prim = r.u8(); s.mag[0] = r.u8(); s.mag[1] = r.u8(); s.reserve[0] = r.u16(); s.reserve[1] = r.u16();
+  s.weapon = r.u8(); s.prim = r.u8(); s.mag[0] = r.u8(); s.mag[1] = r.u8(); s.reserve[0] = r.u16(); s.reserve[1] = r.u16(); s.mag[3] = r.u8(); s.reserve[3] = r.u16();
   s.cooldown = r.f32(); s.reload = r.f32(); s.raise = r.f32(); s.switchT = r.f32(); s.bloom = r.f32(); s.grenades = r.u8(); s.nadeCd = r.f32();
   const health = r.u8(), respawn = r.u8() / 10;
   const veh = r.u8(); s.veh = veh === 255 ? -1 : veh; s.seat = r.u8();

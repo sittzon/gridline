@@ -1,6 +1,8 @@
 // Gridline's controls on the engine's devices (fieldkit/input/devices.js: keyboard, mouse and pointer lock, the
 // game-drawn pointer, gamepad, the touch stick and look drag): the bindings, the touch buttons, and the input frame.
-import { BTN } from '/shared/constants.js';
+import { BTN, SLOT_ORDER } from '/shared/constants.js';
+// the weapon slot `by` steps along SLOT_ORDER from slot w (primary, pistol, launcher, knife, round again)
+const nextSlot = (w, by) => { const i = Math.max(0, SLOT_ORDER.indexOf(w)), n = SLOT_ORDER.length; return SLOT_ORDER[(i + by + n) % n]; };
 import { VT } from '/shared/vehicles.js';
 import { InputDevices, PAD } from '/fieldkit/input/devices.js';
 export { PAD };
@@ -12,7 +14,7 @@ export const CONTROLS = [
     ['Move', ['W', 'A', 'S', 'D'], ['L-stick']], ['Look', ['Mouse'], ['R-stick']], ['Sprint', ['Shift'], [10]], ['Jump · vault or climb a low wall', ['Space'], [0]], ['Crouch · slide (while sprinting)', ['C', 'Ctrl'], [1]], ['Prone', ['Z'], [11]],
     ['Lean left · right', ['Alt', 'A', 'D'], []],
     ['Fire', ['LMB'], [7]], ['Aim down sights', ['RMB'], [6]], ['Reload', ['R'], [2]], ['Grenade', ['G'], [5]],
-    ['Rifle · launcher · knife', ['1', '2', '3'], [3]], ['Swap rifle / launcher (rifleman, engineer)', ['Q'], [3]], ['Throw a first aid kit (medic)', ['Q'], [13]], ['Enter vehicle · revive', ['E'], [3, 4]], ['Flashlight', ['F'], [15]],
+    ['Rifle · launcher · knife · pistol', ['1', '2', '3', '4'], [3]], ['Swap rifle / launcher (rifleman, engineer)', ['Q'], [3]], ['Throw a first aid kit (medic)', ['Q'], [13]], ['Enter vehicle · revive', ['E'], [3, 4]], ['Flashlight', ['F'], [15]],
   ]],
   ['In a vehicle', [['Exit', ['E'], [3]], ['Switch seat', ['F'], [13]], ['Throttle · brake and reverse (jeep)', ['W', 'S'], [7, 6]], ['Handbrake (jeep)', ['Space'], [0]], ['Climb · descend (helicopter)', ['Space', 'Ctrl'], [0, 1]]]],
   ['Squad', [['Mark objective or danger', ['B', 'MMB'], [14]], ['Request repair or revive', ['H'], [6, 14]]]],
@@ -51,6 +53,7 @@ export class Input extends InputDevices {
     if (e.code === 'Digit1') this.weapon = 0;
     if (e.code === 'Digit2') this.weapon = 1;
     if (e.code === 'Digit3' || e.code === 'KeyV') this.weapon = 2;
+    if (e.code === 'Digit4') this.weapon = 3;
     if (e.code === 'KeyQ' && !this.gadget) this.weapon = this.weapon === 0 ? 1 : 0;
     if ((e.code === 'ShiftLeft' || e.code === 'ShiftRight') && this.toggleRun && !e.repeat) this.runLatch = !this.runLatch;
     if (e.code === 'KeyC' && !this.inVehicle) { this.crouchToggle = !this.crouchToggle; this.proneToggle = false; this.runLatch = false; }
@@ -61,7 +64,7 @@ export class Input extends InputDevices {
     if (e.button === 1) { e.preventDefault(); this.pressed.add('KeyB'); }
     if (e.button === 2 && this.toggleAim) this.adsLatch = !this.adsLatch;
   }
-  wheel(dy) { this.weapon = (this.weapon + (dy < 0 ? 2 : 1)) % 3; }
+  wheel(dy) { this.weapon = nextSlot(this.weapon, dy < 0 ? -1 : 1); }
   unlocked() { if (!this.isTouch) { this.adsLatch = false; this.runLatch = false; } }
 
   // the virtual stick and look drag are the engine's; the buttons are Gridline's
@@ -101,7 +104,7 @@ export class Input extends InputDevices {
       if (!this.inVehicle) { this.crouchToggle = this.proneToggle ? true : !this.crouchToggle; this.proneToggle = false; this.runLatch = false; }   // (from prone, a tap crouches, as C does)
     });
     // weapon swap on foot, switch seat in a vehicle
-    this.weaponBtn = on('.b-weapon', () => { if (this.inVehicle) this.touch.seat = true; else this.weapon = (this.weapon + 1) % 3; }, () => { this.touch.seat = false; });
+    this.weaponBtn = on('.b-weapon', () => { if (this.inVehicle) this.touch.seat = true; else this.weapon = nextSlot(this.weapon, 1); }, () => { this.touch.seat = false; });
     for (const [selector, code] of [['.b-ping', 'KeyB'], ['.b-aid', 'KeyH'], ['.b-menu', 'KeyP'], ['.b-light', 'KeyF'], ['.b-map', 'KeyM']]) {
       root.querySelector(selector)?.addEventListener('pointerdown', (e) => { e.preventDefault(); this.pressed.add(code); });
     }
@@ -165,7 +168,7 @@ export class Input extends InputDevices {
       if (edge(15)) this.pressed.add('KeyF');                                              // D-pad right: flashlight
       if (b(13) && this.gadget) this.gp.buttons |= BTN.GADGET;                             // D-pad down: the class's item (a medic's kit)
     }
-    if (edge(3) && !yUses) this.weapon = (this.weapon + 1) % 3;   // Y: rifle, launcher, knife
+    if (edge(3) && !yUses) this.weapon = nextSlot(this.weapon, 1);   // Y: rifle, pistol, launcher, knife
     if (edge(2)) this.pressed.add('PadX');   // (the deploy screen: request revive)
     if (b(8)) { this.keys.add('Tab'); this.keys.add('PadTab'); }                           // View held: scoreboard
     else if (this.keys.has('PadTab')) { this.keys.delete('PadTab'); this.keys.delete('Tab'); }

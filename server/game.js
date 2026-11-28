@@ -1172,7 +1172,7 @@ export class Game {
   }
 
   fire(p, inp, wi, spread) {
-    const W = weaponIn(p.s, wi), kw = wi === 0 ? W.kw : wi;   // (a primary's kill-feed id: KW)
+    const W = weaponIn(p.s, wi), kw = W.kw ?? wi;   // (a primary's or the pistol's kill-feed id: KW)
     const s = p.s;
     p.lastFireTick = this.tick;
     const [ex, ey, ez] = eyePos(s, eyeTmp);   // (leaning: from the leaned eye, as the client predicts)
@@ -1612,6 +1612,7 @@ export class Game {
           const s = q.s, r0 = s.reserve[0];
           s.reserve[0] = Math.min(weaponIn(s, 0).reserve, s.reserve[0] + Math.ceil(weaponIn(s, 0).mag / 3));
           if (Math.random() < 0.15) s.reserve[1] = Math.min(WEAPONS[1].reserve, s.reserve[1] + 1);
+          s.reserve[3] = Math.min(WEAPONS[3].reserve, s.reserve[3] + Math.ceil(WEAPONS[3].mag / 3));   // (the pistol too)
           if (Math.random() < 0.1) s.grenades = Math.min(GRENADE.count, s.grenades + 1);
           if (q !== p && s.reserve[0] > r0) this.aid(q, AID.AMMO, p, s.reserve[0] - r0);
         }

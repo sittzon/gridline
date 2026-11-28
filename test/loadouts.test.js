@@ -8,7 +8,7 @@ import { createPlayerState, resetLoadout, stepPlayer, pelletDirection, shotSeed 
 import { Game } from '../server/game.js';
 import { TICK_RATE } from '../shared/constants.js';
 import { Writer, Reader, writeSelf, readSelf, quantizeInput } from '../shared/protocol.js';
-import { PRIMARIES, LOADOUTS, primaryFor, weaponIn, WEAPONS, BTN, DT, CLASS, KW, KW_NAMES } from '../shared/constants.js';
+import { PRIMARIES, LOADOUTS, primaryFor, weaponIn, WEAPONS, BTN, DT, CLASS, KW, KW_NAMES, SLOT, SLOT_ORDER, GRENADE } from '../shared/constants.js';
 
 test('each class has three or four primaries of its own, the first the default; anything else falls back to it', () => {
   for (const c of [CLASS.RIFLEMAN, CLASS.MEDIC, CLASS.ENGINEER]) {
@@ -106,4 +106,32 @@ test('the server sums a shotgun\'s pellets into one hit: most of a soldier\'s he
   const far = shotAt(28);
   assert.ok(far.length <= 1);
   assert.ok((far[0]?.amount ?? 0) < 30, `${far[0]?.amount ?? 0} at 28 m`);
+});
+
+test('the pistol: a fourth slot every soldier carries, a pull a shot, its rounds to its owner and from an ammo crate', () => {
+  const P = WEAPONS[SLOT.PISTOL];
+  assert.equal(P.id, 'pistol'); assert.equal(KW_NAMES[P.kw], P.short); assert.equal(KW.PISTOL, P.kw);
+  assert.deepEqual([...SLOT_ORDER].sort(), [0, 1, 2, 3], 'the wheel steps through every slot');
+  const s = createPlayerState();
+  for (let i = 0; i < PRIMARIES.length; i++) { resetLoadout(s, i); assert.equal(s.mag[3], P.mag); assert.equal(s.reserve[3], P.reserve); assert.equal(weaponIn(s, 3), P); }
+  // drawn (the switch), then held: one shot
+  resetLoadout(s, 0); Object.assign(s, { alive: 1, y: 5, onGround: 1 });
+  const step = (buttons, weapon = 3) => stepPlayer(s, quantizeInput({ buttons, yaw: 0, pitch: 0, mx: 0, mz: 0, weapon }), map, DT);
+  for (let i = 0; i < 40; i++) step(0);
+  assert.equal(s.weapon, 3);
+  let shots = 0;
+  for (let i = 0; i < 60; i++) if (step(BTN.FIRE).fired === 3) shots++;
+  assert.equal(shots, 1, 'held: one shot');
+  for (let i = 0; i < 6; i++) { step(0); if (step(BTN.FIRE).fired === 3) shots++; for (let k = 0; k < 10; k++) step(0); }
+  assert.equal(s.mag[3], P.mag - shots, 'a round a shot from its own magazine');
+  assert.equal(s.mag[0], PRIMARIES[0].mag, 'the rifle untouched');
+  // to its owner exactly
+  s.reserve[3] = 17;
+  const w = new Writer(); writeSelf(w, s, 100, 0);
+  const t = createPlayerState(); readSelf(new Reader(w.bytes()), t);
+  assert.equal(t.mag[3], s.mag[3]); assert.equal(t.reserve[3], 17); assert.equal(t.weapon, 3);
+  // an ammo crate tops it up with the rest
+  const crate = { ...map, ammo: [{ x: s.x, y: s.y, z: s.z }] };
+  stepPlayer(s, quantizeInput({ buttons: BTN.RELOAD, yaw: 0, pitch: 0, mx: 0, mz: 0, weapon: 3 }), crate, DT);
+  assert.equal(s.reserve[3], P.reserve); assert.equal(s.grenades, GRENADE.count);
 });

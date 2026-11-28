@@ -253,7 +253,7 @@ export class Hud {
       this.cache.spread = spread;
       e.cross.style.setProperty('--gap', `${spread}px`);
     }
-    this.sty(e.cross, 'opacity', g.ads > 0.5 ? (s.weapon === 0 ? '0' : '0.5') : '1');
+    this.sty(e.cross, 'opacity', g.ads > 0.5 ? (s.weapon === 0 || s.weapon === 3 ? '0' : '0.5') : '1');   // (aimed down sights: the rifle's or the pistol's)
     this.hide(e.scope, !g.scoped);   // (the DMR's scope view: main.js)
     // hitmarker
     if (this.hitT > 0) {

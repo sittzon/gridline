@@ -2657,7 +2657,7 @@ function processEvents(renderTick) {
     const quiet = e.tick < stale && e.tick - G.events.lead > renderTick;
     note(`${quiet ? 'stale ' : ''}${EVENT_NAME[e.type] || 'event'}`);
     if (quiet && (e.type === E.SHOT || e.type === E.VFIRE || e.type === E.THROW)) {
-      if (e.kind === HIT.BOX && (e.type === E.SHOT ? e.w === 0 : VW[e.w]?.kind === 'hitscan')) addHitDecal(e.x, e.y, e.z, e.nx, e.ny, e.nz);
+      if (e.kind === HIT.BOX && (e.type === E.SHOT ? e.w === 0 || e.w === 3 : VW[e.w]?.kind === 'hitscan')) addHitDecal(e.x, e.y, e.z, e.nx, e.ny, e.nz);
       continue;
     }
     if (e.type === E.SHOT) {
@@ -2681,13 +2681,14 @@ function processEvents(renderTick) {
       fx.muzzle(m[0], m[1], m[2], ...dirTo(m, e), e.w === 1);
       if (rp) rp.shotAt = G.time;
       scareBirds(m[0], m[2], e.w === 1 ? 110 : 60);
-      if (e.w === 0) {
+      if (e.w === 0 || e.w === 3) {   // a primary or the pistol
+        const GW = e.w === 3 ? WEAPONS[3] : PRIMARIES[rp?.prim || 0];
         if (rp) rp.shotN = (rp.shotN || 0) + 1;
-        if ((!rp || rp.shotN % 4 === 1) && !PRIMARIES[rp?.prim || 0]?.pellets) fx.tracer(m[0], m[1], m[2], e.x, e.y, e.z, 1.1);   // every 4th round is a tracer (no shot: pellets)
+        if ((!rp || rp.shotN % 4 === 1) && e.w === 0 && !GW?.pellets) fx.tracer(m[0], m[1], m[2], e.x, e.y, e.z, 1.1);   // every 4th round is a tracer (no shot: pellets)
         if (e.kind) fx.impact(e.x, e.y, e.z, e.nx, e.ny, e.nz, e.kind, null, e.surface);
         if (e.kind === HIT.BOX) addHitDecal(e.x, e.y, e.z, e.nx, e.ny, e.nz);
         if (e.kind === HIT.PLAYER) bloodSpray(e.x, e.y, e.z, ...dirTo(m, e));
-        audio.shot(m, 0, false, PRIMARIES[rp?.prim || 0]?.sound);
+        audio.shot(m, 0, false, GW?.sound);
         if (e.kind) audio.impact([e.x, e.y, e.z], e.kind, e.surface, true);
         const eye = camEye();
         if (rp && Math.hypot(m[0] - eye[0], m[2] - eye[2]) < 25) fx.shell(m[0], m[1] - 0.05, m[2], Math.cos(rp.yaw), -Math.sin(rp.yaw), 0, 0);   // casings
@@ -2873,10 +2874,10 @@ function clientTick(renderTick) {
   const frozen = document.activeElement === hud.el.chatInput || (G.camTrans?.kind === 'enter' && G.pred.veh >= 0);
   const buttons = G.phase !== 0 || frozen ? 0 : smp.buttons;
   G.aimHeld = !!(buttons & BTN.ADS);   // (in a tank: the view zooms)
-  // dry rifle: pulling the trigger with nothing left in it (or in reserve) draws the knife. Not the launcher: an
+  // dry rifle: pulling the trigger with nothing left in it (or in reserve) draws the pistol (the knife once it too is dry). Not the launcher: an
   // empty launcher stays in hand (switching is the player's call)
   { const s0 = G.pred, w0 = input.weapon;
-    if ((buttons & BTN.FIRE) && w0 === 0 && s0.veh < 0 && s0.weapon === w0 && s0.switchT <= 0 && s0.reload <= 0 && s0.mag[w0] === 0 && s0.reserve[w0] === 0) input.weapon = 2; }
+    if ((buttons & BTN.FIRE) && (w0 === 0 || w0 === 3) && s0.veh < 0 && s0.weapon === w0 && s0.switchT <= 0 && s0.reload <= 0 && s0.mag[w0] === 0 && s0.reserve[w0] === 0) input.weapon = w0 === 0 && s0.mag[3] + s0.reserve[3] > 0 ? 3 : 2; }
   const inp = quantizeInput({ seq: ++G.seq, buttons, yaw: input.yaw, pitch: input.pitch, mx: frozen ? 0 : smp.mx, mz: frozen ? 0 : smp.mz, weapon: input.weapon, renderTick });
   copyPlayerState(G.prev, G.pred);
   const ev = stepPlayer(G.pred, inp, map, DT);
@@ -3051,12 +3052,12 @@ function onLocalEvents(ev, inp) {
     const dir = shotDirection(s.yaw, s.pitch, ev.spread, shotSeed(G.myId, inp.seq));
     const mz = vmMuzzle(G.vmGun || mat4.create(), ev.fired, [0, 0, 0], s.prim || 0);
     G.vmFlashT = 0.05; G.vmFlashBig = ev.fired === 1;
-    audio.shot(null, ev.fired, true, ev.fired === 0 ? W.sound : null);
+    audio.shot(null, ev.fired, true, ev.fired === 0 || ev.fired === 3 ? W.sound : null);
     G.recoilV += W.recoil * 28;
     const recoilRand = seededRng(shotSeed(G.myId, inp.seq));
     const kick = W.recoil * (0.75 + recoilRand() * 0.5) * (s.ads ? 0.6 : 1);
     const raised = clamp(input.pitch + kick, -1.45, 1.45);
-    if (ev.fired === 0) G.aimRecovery = Math.min(0.055, (G.aimRecovery || 0) + (raised - input.pitch) * 0.7);
+    if (ev.fired === 0 || ev.fired === 3) G.aimRecovery = Math.min(0.055, (G.aimRecovery || 0) + (raised - input.pitch) * 0.7);
     input.pitch = raised;
     input.yaw += (recoilRand() - 0.5) * W.recoil * 0.6;
     G.shake = Math.min(1, G.shake + (ev.fired === 1 ? 0.35 : 0.04));
@@ -5243,7 +5244,7 @@ function moveSound(kind, pos) {
 
 // ---------------- hit feedback (docs/aaa-plan.md 1b) ----------------
 const BLAST_KW = new Set([KW.LAUNCHER, KW.GRENADE, KW.CANNON, KW.HROCKETS, KW.WRECK]);
-const POOL_KW = new Set([KW.RIFLE, KW.MG, KW.CARBINE, KW.LMG, KW.DMR, KW.SMG, KW.SHOTGUN, KW.KNIFE, KW.LAUNCHER, KW.GRENADE, KW.CANNON, KW.HROCKETS]);   // (a pool under the body: not for a fall, fire, a mast, drowning...)
+const POOL_KW = new Set([KW.RIFLE, KW.MG, KW.CARBINE, KW.LMG, KW.DMR, KW.SMG, KW.SHOTGUN, KW.PISTOL, KW.KNIFE, KW.LAUNCHER, KW.GRENADE, KW.CANNON, KW.HROCKETS]);   // (a pool under the body: not for a fall, fire, a mast, drowning...)
 const recentBlasts = new Array(8).fill(null);
 let blastNext = 0;
 // which way a soldier falls (characters.js DEATHS), away from what killed them: shot from in front, backwards (0);
