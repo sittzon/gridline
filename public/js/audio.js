@@ -59,6 +59,7 @@ export class Audio extends AudioCore {
   // snd: a primary's voice (PRIMARIES' sound: { rate, weight }) - the rifle's recordings slower and heavier for a
   // bigger gun, quicker and lighter for a small one
   shot(pos, weapon, local, snd = null) {
+    if (snd?.quiet && weapon !== 1) return this._suppressed(pos, local, snd);
     const rec = this._hasSample(weapon === 1 ? 'launcher' : 'rifle_close');
     const c = this._chain(local ? null : pos, local ? 0.42 : 0.85, 500, local ? 0.22 : 0.45, false, rec ? 4 : 1);
     if (!c) return;
@@ -95,6 +96,20 @@ export class Audio extends AudioCore {
     if (local) {
       this._noise(o, t + 0.045, 0.018, { freq: 2400, q: 3, gain: 0.22, decay: 0.018 });        // bolt back...
       this._noise(o, t + 0.07, 0.02, { freq: 1300, q: 2.5, gain: 0.18, decay: 0.02 });         // ...and home
+    }
+  }
+  // a suppressed shot (MUZZLES' suppressor): no boom - the gas out of the can as a hard, short thup, the round's
+  // fainter crack, one's own bolt clattering; heard to ~90 m, and it doesn't duck the mix as a gunshot does
+  _suppressed(pos, local, snd) {
+    const c = this._chain(local ? null : pos, local ? 0.42 : 0.7, 90, local ? 0.12 : 0.3);
+    if (!c) return;
+    const o = c.out, t = c.when, r = 0.9 + Math.random() * 0.2, rate = snd?.rate ?? 1, w = snd?.weight ?? 1;
+    this._noise(o, t, 0.045, { freq: 1300 * rate * r, q: 0.9, gain: 1.3, attack: 0.0008, decay: 0.045 });             // thup
+    this._noise(o, t, 0.09, { type: 'lowpass', freq: 520 * rate, gain: 0.8 * w, decay: 0.09 });                       // its body
+    this._noise(o, t + 0.004, 0.018, { type: 'highpass', freq: 4500, gain: local ? 0.3 : 0.2, decay: 0.018 });        // the round's crack
+    if (local) {
+      this._noise(o, t + 0.03, 0.02, { freq: 2600, q: 3, gain: 0.32, decay: 0.02 });                                   // bolt back...
+      this._noise(o, t + 0.058, 0.022, { freq: 1500, q: 2.5, gain: 0.28, decay: 0.022 });                               // ...and home
     }
   }
   // a gun from recordings (sounds.json): takes made close by, at ~80 m and a few hundred metres, each with its own crack

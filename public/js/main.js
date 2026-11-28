@@ -29,7 +29,7 @@ import { toWorldX, toWorldZ, toLocalX, toLocalZ, turnInstance } from '/shared/fr
 let MAP_SIZE = 400, PLAY_BOUND = 188;
 import { createPlayerState, copyPlayerState, stepPlayer, shotDirection, shotSeed, pelletDirection, rayPlayer, eyePos, leanShift } from '/shared/sim.js';
 import { readSelf, readEnv, readRosterEntry, quantizeInput, E, HIT, JOIN } from '/shared/protocol.js';
-import { PROTOCOL_VERSION, botSkillName, DT, TICK_RATE, WEAPONS, PRIMARIES, LOADOUTS, primaryFor, weaponIn, isGunKW, START_TICKETS, FLAG, PROJ, SNAPSHOT_EVERY, PLAYER, BOOM, KW, KW_NAMES, BTN, AMMO_CRATE, CLASS, CLASS_NAMES, ABILITY, KIT, SMOKE, GADGETS, AID, GRENADE, CALLOUT, CALLOUT_LABELS, RIFLE_HANDLING, SURFACE, TEAM_NAMES, MOVE, LEAN } from '/shared/constants.js';
+import { PROTOCOL_VERSION, botSkillName, DT, TICK_RATE, WEAPONS, PRIMARIES, LOADOUTS, primaryFor, primaryWith, attachFor, attByte, attParts, OPTICS, GRIPS, MUZZLES, weaponIn, isGunKW, START_TICKETS, FLAG, PROJ, SNAPSHOT_EVERY, PLAYER, BOOM, KW, KW_NAMES, BTN, AMMO_CRATE, CLASS, CLASS_NAMES, ABILITY, KIT, SMOKE, GADGETS, AID, GRENADE, CALLOUT, CALLOUT_LABELS, RIFLE_HANDLING, SURFACE, TEAM_NAMES, MOVE, LEAN } from '/shared/constants.js';
 import {
   VT, VW, VDEF, copyVehicle, readVehFull, stepVehicle, stepSeat, newVehEvent, seatWorld, seatMuzzle, seatAim, shotSpread, TANK_MG_MIN_PITCH,
   groundTilt, rayVehicle, distToVehicle, toWorld, heliPush, boatSolid, parkedPush, HELI_FUEL,
@@ -399,7 +399,7 @@ function carryPose(p, st, rig, def, dist, lod) {
 }
 const carryAim = new Float32Array(16), rowPool = [], classDefs = [], animArgs = {}, heldArg = {};
 // writeHeldWeapon's few inputs, in one object reused (it keeps none of it)
-function heldArgs(p, reloadP, far, mid, working = !!p.repairing && !p.seated && !p.prone) { const h = heldArg; h.weapon = p.weapon; h.prim = p.prim || 0; h.stabT = p.stabT; h.reload = p.reload; h.reloadP = reloadP; h.far = far; h.mid = mid; h.tool = working ? (p.toolK ?? 0) : -1; return h; }
+function heldArgs(p, reloadP, far, mid, working = !!p.repairing && !p.seated && !p.prone) { const h = heldArg; h.weapon = p.weapon; h.prim = p.prim || 0; h.att = p.att || 0; h.stabT = p.stabT; h.reload = p.reload; h.reloadP = reloadP; h.far = far; h.mid = mid; h.tool = working ? (p.toolK ?? 0) : -1; return h; }
 // a soldier's mesh detail this frame: full only for the few right in front of the camera (the low preset never uses
 // it); worked out before it's animated (drawSoldier: a mid or far mesh may need only the body bones)
 function soldierLod(p, d) {
@@ -2310,7 +2310,7 @@ function onSnapshot(r) {
       x: r.pos(), y: r.pos(), z: r.pos(), yaw: (r.u16() / 65535) * Math.PI * 2 - Math.PI, pitch: r.i16() / 20000, health: r.u8(), weapon: r.u8(),
     };
     p.prim = p.weapon >> 2; p.weapon &= 3;   // (the primary in bits 2-7: PRIMARIES)
-    const veh = r.u8(); p.veh = veh === 255 ? -1 : veh; p.seat = r.u8(); const stance = r.u8(); p.prone = stance & 1; p.spawnSafe = !!(stance & 2); p.repairing = (stance >> 2) & 1; p.mv = (stance >> 3) & 3; p.lean = r.i8() / 127;
+    const veh = r.u8(); p.veh = veh === 255 ? -1 : veh; p.seat = r.u8(); const stance = r.u8(); p.prone = stance & 1; p.spawnSafe = !!(stance & 2); p.repairing = (stance >> 2) & 1; p.mv = (stance >> 3) & 3; p.lean = r.i8() / 127; p.att = r.u8();
     players.set(id, p);
   }
   const vehicles = new Map();
@@ -2679,11 +2679,12 @@ function processEvents(renderTick) {
         if (e.kind === HIT.PLAYER) bloodSpray(e.x, e.y, e.z, -e.nx, -e.ny, -e.nz, 0.7);
         continue;
       }
-      fx.muzzle(m[0], m[1], m[2], ...dirTo(m, e), e.w === 1);
+      const quiet = e.w === 0 && !!rp && primaryWith(rp.prim || 0, rp.att || 0).quiet;   // (a suppressor: a faint flash, no minimap mark, heard only close by)
+      if (!quiet) fx.muzzle(m[0], m[1], m[2], ...dirTo(m, e), e.w === 1);
       if (rp) rp.shotAt = G.time;
       scareBirds(m[0], m[2], e.w === 1 ? 110 : 60);
       if (e.w === 0 || e.w === 3) {   // a primary or the pistol
-        const GW = e.w === 3 ? WEAPONS[3] : PRIMARIES[rp?.prim || 0];
+        const GW = e.w === 3 ? WEAPONS[3] : primaryWith(rp?.prim || 0, rp?.att || 0);
         if (rp) rp.shotN = (rp.shotN || 0) + 1;
         if ((!rp || rp.shotN % 4 === 1) && e.w === 0 && !GW?.pellets) fx.tracer(m[0], m[1], m[2], e.x, e.y, e.z, 1.1);   // every 4th round is a tracer (no shot: pellets)
         if (e.kind) fx.impact(e.x, e.y, e.z, e.nx, e.ny, e.nz, e.kind, null, e.surface);
@@ -2696,7 +2697,7 @@ function processEvents(renderTick) {
         const miss = playNearMiss(eye, m, [e.x, e.y, e.z], 2.5);
         if (miss < 4 && rp && rp.team !== G.team && G.alive) G.suppress = Math.min(1, G.suppress + 0.22 * (1 - miss / 4) + 0.06);
       } else audio.shot(m, 1, false);
-      if (rp) rp.spotted = 2.5;
+      if (rp && !quiet) rp.spotted = 2.5;
     } else if (e.type === E.VFIRE) {
       if (e.veh === G.pred.veh && e.seat === G.pred.seat) continue; // predicted locally
       const rv = G.vehicles.get(e.veh);
@@ -3054,7 +3055,7 @@ function onLocalEvents(ev, inp) {
     const W = weaponIn(s, ev.fired);
     const eye = eyePos(s);   // (leaned, as the server fires from)
     const dir = shotDirection(s.yaw, s.pitch, ev.spread, shotSeed(G.myId, inp.seq));
-    const mz = vmMuzzle(G.vmGun || mat4.create(), ev.fired, [0, 0, 0], s.prim || 0);
+    const mz = vmMuzzle(G.vmGun || mat4.create(), ev.fired, [0, 0, 0], s.prim || 0, s.att || 0);
     G.vmFlashT = 0.05; G.vmFlashBig = ev.fired === 1;
     audio.shot(null, ev.fired, true, ev.fired === 0 || ev.fired === 3 ? W.sound : null);
     G.recoilV += W.recoil * 28;
@@ -3379,7 +3380,7 @@ function frameBody(now) {
     G.adsV = ((G.adsV || 0) - rate * slope * dt) * decay;
   } else {
     G.adsV = 0;
-    G.adsT += (adsWant - G.adsT) * Math.min(1, dt * 14);
+    G.adsT += (adsWant - G.adsT) * Math.min(1, dt * 14 * (s.weapon === 0 ? weaponIn(s, 0).aim ?? 1 : 1));   // (an optic or grip that comes up quicker or slower: aim)
   }
   const climbing = s.mv === MOVE.VAULT || s.mv === MOVE.MANTLE;
   G.crouchT += ((s.crouch || climbing ? 1 : 0) - G.crouchT) * Math.min(1, dt * 12);
@@ -3714,7 +3715,7 @@ function frameBody(now) {
     const W = weaponIn(s, s.weapon);
     const reloadP = window.BF?.reloadAt ?? (s.reload > 0 ? 1 - s.reload / W.reload : -1);   // BF.reloadAt (dev): pose the reload at that point
     const vmIn = {
-      camPos: eye, yaw, pitch, weapon: s.weapon, prim: s.prim || 0, ads: G.adsT, bob: G.bob, bobAmt: G.bobAmt, sway: [G.swayX, G.swayY],
+      camPos: eye, yaw, pitch, weapon: s.weapon, prim: s.prim || 0, att: s.att || 0, ads: G.adsT, bob: G.bob, bobAmt: G.bobAmt, sway: [G.swayX, G.swayY],
       stab: G.stabT || 0, recoil: G.recoil, reload: reloadP, switchT: s.switchT > 0 ? Math.sin((s.switchT / 0.45) * Math.PI) : 0, sprint: G.sprintT, team: G.team,
       hasRocket: s.mag[1] > 0, skinArms: !!CHARS && !window.BF?.primitiveSoldiers,
       tool: G.toolT >= 0.5 ? G.toolK : -1, toolDip: G.toolT >= 0.5 ? (1 - G.toolT) * 2 : 0,
@@ -3728,8 +3729,8 @@ function frameBody(now) {
     pm('v.arms');
     if (G.vmFlashT > 0) {
       G.vmFlashT -= dt;
-      const m = vmMuzzle(G.vmGun, s.weapon, [0, 0, 0], s.prim || 0);
-      const big = G.vmFlashBig ? 1.7 : 1;
+      const m = vmMuzzle(G.vmGun, s.weapon, [0, 0, 0], s.prim || 0, s.att || 0);
+      const big = G.vmFlashBig ? 1.7 : s.weapon === 0 && weaponIn(s, 0).quiet ? 0.35 : 1;   // (a suppressor: a faint flash at its end)
       const put = (type, size, r, g2, b, a, add) => { VM_PARTS.set([m[0], m[1], m[2], size, r, g2, b, a, 0, 0, 0, 0, type, Math.random() * 6, Math.random(), add], vmPartCount * 16); vmPartCount++; };
       put(2, 0.07 * big, 10, 6.5, 2.5, 1, 1);
       put(1, 0.16 * big, 4, 2.2, 0.7, 0.9, 1);
@@ -5155,7 +5156,7 @@ hud.el.deployBtn.addEventListener('click', () => {
 });
 function deployNow() {
   audio.init();
-  net.sendSpawn(hud.selectedSpawn, settings.cls, primaryFor(settings.cls, settings.prim[settings.cls]));
+  { const prim = primaryFor(settings.cls, settings.prim[settings.cls]); net.sendSpawn(hud.selectedSpawn, settings.cls, prim, attachFor(prim, settings.att[prim] || 0)); }
   G.deployRequested = true; G.spawnWant = hud.selectedSpawn;
   if (input.cursor && !G.menuOpen) input.stopCursor();   // still captured: straight back to the fight, no new lock request
   else if (!input.locked) input.requestLock();
@@ -5250,13 +5251,27 @@ function pickClass(c) {
 }
 // the class's primaries (LOADOUTS) under the class picker, the one picked kept per class (gl.prim.<class>)
 settings.prim = [0, 1, 2].map((c) => { try { return Number(localStorage.getItem('gl.prim.' + c) ?? LOADOUTS[c][0]); } catch { return LOADOUTS[c][0]; } });
+// the primary's attachments (OPTICS, GRIPS, MUZZLES), kept per primary (gl.att.<prim>): three rows of choices under it,
+// or a note where the gun has its own (the DMR's scope, the carbine's and SMG's grips)
+settings.att = PRIMARIES.map((_, i) => { try { return Number(localStorage.getItem('gl.att.' + i) ?? 0) || 0; } catch { return 0; } });
+function showAttachments(prim) {
+  const el = $('#attPick'), P = PRIMARIES[prim], [o, g, m] = attParts(attachFor(prim, settings.att[prim]));
+  const row = (label, list, cur, fixed, k) => `<label>${label}</label>` + (fixed ? `<span class="fixed">${fixed}</span>` : list.map((a, i) => `<button data-k="${k}" data-i="${i}"${i === cur ? ' class="on"' : ''}>${a.name.replace(/^No .*/, 'None')}</button>`).join('') + (list.length < 3 ? '<span></span>'.repeat(3 - list.length) : ''));
+  el.innerHTML = row('Optic', OPTICS, o, P.fixedOptic && 'its own scope', 0) + row('Grip', GRIPS, g, P.fixedGrip && 'its own foregrip', 1) + row('Muzzle', MUZZLES, m, null, 2);
+  for (const b of el.querySelectorAll('button')) b.addEventListener('click', () => {
+    const parts = attParts(attachFor(prim, settings.att[prim])); parts[Number(b.dataset.k)] = Number(b.dataset.i);
+    settings.att[prim] = attachFor(prim, attByte(...parts)); try { localStorage.setItem('gl.att.' + prim, String(settings.att[prim])); } catch { /* no storage */ }
+    showWeapons();
+  });
+}
 const statBar = (v) => '▮'.repeat(Math.max(1, Math.min(5, Math.round(v)))).padEnd(5, '▯');
 function showWeapons() {
   const c = settings.cls, cur = primaryFor(c, settings.prim[c]), el = $('#weaponPick');
   el.innerHTML = LOADOUTS[c].map((i) => `<button data-prim="${i}"${i === cur ? ' class="on"' : ''}>${PRIMARIES[i].short}<small>${PRIMARIES[i].role}</small></button>`).join('');
   for (const b of el.querySelectorAll('button')) b.addEventListener('click', () => { settings.prim[c] = Number(b.dataset.prim); try { localStorage.setItem('gl.prim.' + c, b.dataset.prim); } catch { /* no storage */ } showWeapons(); });
   // its handling, against the AR-7: rate of fire, damage close, reach (where it falls off), control (spread and recoil)
-  const W = PRIMARIES[cur], R = PRIMARIES[0];
+  showAttachments(cur);
+  const W = primaryWith(cur, settings.att[cur] || 0), R = PRIMARIES[0];
   const rate = 3 * R.interval / W.interval, dmg = 3 * W.dmgNear * (W.pellets || 1) / R.dmgNear, reach = 3 * W.farRange / R.farRange, ctrl = 3 * Math.sqrt((R.spreadAds * R.recoil) / (W.spreadAds * W.recoil));
   $('#weaponRole').innerHTML = `<b>${W.name}</b> · ${W.mag} ${W.pellets ? `shells of ${W.pellets} pellets` : 'rounds'}${W.auto ? '' : ', semi-automatic'} · rate ${statBar(rate)} damage ${statBar(dmg)} reach ${statBar(reach)} control ${statBar(ctrl)}`;
 }

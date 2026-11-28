@@ -12,7 +12,7 @@ export function snapshotVehicles(r) {
   const flags = r.u8();
   for (let i = 0; i < flags * 2; i++) r.u8();
   const players = r.u8();
-  for (let i = 0; i < players * 18; i++) r.u8();   // (a soldier: 18 bytes, the lean last)
+  for (let i = 0; i < players * 19; i++) r.u8();   // (a soldier: 19 bytes, the lean and the attachments last)
   const out = [];
   for (let i = r.u8(); i > 0; i--) {
     const id = r.u8(), b = r.u8(), x = r.pos(), y = r.pos(), z = r.pos(), yaw = (r.u16() / 65535) * Math.PI * 2 - Math.PI;

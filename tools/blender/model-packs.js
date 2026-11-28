@@ -14,7 +14,7 @@ import { readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 
 export const PACKS = ['far', 'arms', 'mid', 'near'];
-const ARMS = /^(rifle|mag|gun_|launcher|rocket|knife|grenade|hand_)/;
+const ARMS = /^(rifle|mag|gun_|att_|launcher|rocket|knife|grenade|hand_)/;
 export function packOf(name, names) {
   const base = name.replace(/_l[12]$/, ''), levels = names.has(base + '_l1') || names.has(base + '_l2');
   if (/_l2$/.test(name) || !levels) return 0;

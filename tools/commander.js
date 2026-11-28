@@ -148,7 +148,7 @@ function onMessage(r) {
       const id = r.u8(), b = r.u8();
       const p = { id, alive: b & 1, team: (b >> 1) & 1, firing: (b >> 4) & 1, x: r.pos(), y: r.pos(), z: r.pos() };
       r.u16(); r.i16(); p.health = r.u8(); p.weapon = r.u8();
-      const v = r.u8(); p.veh = v === 255 ? -1 : v; p.seat = r.u8(); r.u8();
+      const v = r.u8(); p.veh = v === 255 ? -1 : v; p.seat = r.u8(); r.u8(); r.i8(); r.u8();   // (stance, lean, attachments)
       players.set(id, p);
     }
     st.players = players;

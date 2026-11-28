@@ -315,6 +315,11 @@ body.chatting #gl { filter: brightness(.88); }
 #weaponPick button { background: var(--panel-2); border: 1px solid var(--line); color: var(--fg); padding: 7px 2px 6px; font: 700 11px/1.2 var(--font); letter-spacing: .12em; border-radius: 2px; }
 #weaponPick button small { display: block; font-weight: 400; letter-spacing: .06em; color: var(--dim); font-size: 9.5px; margin-top: 2px; text-transform: uppercase; }
 #weaponPick button.on { border-color: var(--accent); background: rgba(242, 193, 78, .13); color: var(--accent); }
+#attPick { display: grid; grid-template-columns: auto repeat(3, 1fr); gap: 3px 4px; margin-top: 6px; align-items: center; }
+#attPick label { color: var(--dim); font-size: 9.5px; letter-spacing: .12em; text-transform: uppercase; padding-right: 4px; }
+#attPick button { background: var(--panel-2); border: 1px solid var(--line); color: var(--fg); padding: 4px 2px; font: 600 10px/1.2 var(--font); letter-spacing: .06em; border-radius: 2px; }
+#attPick button.on { border-color: var(--accent); background: rgba(242, 193, 78, .13); color: var(--accent); }
+#attPick .fixed { grid-column: span 3; color: var(--dim); font-size: 10px; }
 #weaponRole { margin: 6px 0 0; font-size: 11.5px; color: var(--dim); line-height: 1.4; min-height: 1.4em; }
 #spawnList { display: flex; flex-direction: column; gap: 3px; height: clamp(150px, 26vh, 260px); overflow: auto; }   /* (a steady height: spawn points come and go as flags change hands, and the panel below mustn't jump) */
 #spawnList button { display: flex; align-items: center; gap: 10px; background: var(--panel-2); border: 1px solid transparent; color: var(--fg); padding: 6px 9px; font: 13px var(--font); letter-spacing: .06em; text-align: left; border-radius: 2px; }

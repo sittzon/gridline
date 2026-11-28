@@ -1,7 +1,7 @@
 // Shared player simulation (movement + weapon state machine).
 // The server runs this authoritatively; the client runs the exact same code for prediction
 // and replays un-acknowledged inputs after each snapshot (reconciliation).
-import { PLAYER, BTN, WEAPONS, GRENADE, SWITCH_TIME, AMMO_CRATE, RIFLE_HANDLING, SWIM, MOVE, LEAN, PRIMARIES, weaponIn } from './constants.js';
+import { PLAYER, BTN, WEAPONS, GRENADE, SWITCH_TIME, AMMO_CRATE, RIFLE_HANDLING, SWIM, MOVE, LEAN, PRIMARIES, weaponIn, attachFor } from './constants.js';
 import { PLAY_BOUND, WATER_LEVEL, boxTop } from './map.js';
 import { clamp, mulberry32, dirFromAngles } from '../fieldkit/core/math.js';
 import { toLocalX, toLocalZ, toWorldX, toWorldZ } from './frames.js';
@@ -10,7 +10,7 @@ export function createPlayerState() {
   return {
     x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, yaw: 0, pitch: 0,
     onGround: 0, crouch: 0, prone: 0, ads: 0, sprint: 0,
-    weapon: 0, prim: 0, mag: [WEAPONS[0].mag, WEAPONS[1].mag, 0, WEAPONS[3].mag], reserve: [WEAPONS[0].reserve, WEAPONS[1].reserve, 0, WEAPONS[3].reserve],   // by slot (SLOT; the knife's 2 unused); prim: the primary in slot 0 (PRIMARIES)
+    weapon: 0, prim: 0, att: 0, mag: [WEAPONS[0].mag, WEAPONS[1].mag, 0, WEAPONS[3].mag], reserve: [WEAPONS[0].reserve, WEAPONS[1].reserve, 0, WEAPONS[3].reserve],   // by slot (SLOT; the knife's 2 unused); prim: the primary in slot 0 (PRIMARIES), att: its attachments (attByte)
     raise: 0, cooldown: 0, reload: 0, switchT: 0, bloom: 0, grenades: GRENADE.count, nadeCd: 0,
     trigHeld: 0, gHeld: 0, alive: 0, veh: -1, seat: 0,
     lean: 0,   // -1 (left) .. 1 (right): LEAN
@@ -18,8 +18,9 @@ export function createPlayerState() {
   };
 }
 
-export function resetLoadout(s, prim = s.prim || 0) {
+export function resetLoadout(s, prim = s.prim || 0, att = s.att || 0) {
   s.prim = PRIMARIES[prim] ? prim : 0;
+  s.att = attachFor(s.prim, att);
   const P = PRIMARIES[s.prim];
   s.weapon = 0; s.mag[0] = P.mag; s.mag[1] = WEAPONS[1].mag; s.mag[3] = WEAPONS[3].mag;
   s.reserve[0] = P.reserve; s.reserve[1] = WEAPONS[1].reserve; s.reserve[3] = WEAPONS[3].reserve;
@@ -27,7 +28,7 @@ export function resetLoadout(s, prim = s.prim || 0) {
   s.vx = s.vy = s.vz = 0; s.crouch = 0; s.prone = 0; s.ads = 0; s.veh = -1; s.seat = 0; s.mv = 0; s.lean = 0;
 }
 
-const FIELDS = ['x', 'y', 'z', 'vx', 'vy', 'vz', 'yaw', 'pitch', 'onGround', 'crouch', 'prone', 'ads', 'sprint', 'weapon', 'prim', 'cooldown',
+const FIELDS = ['x', 'y', 'z', 'vx', 'vy', 'vz', 'yaw', 'pitch', 'onGround', 'crouch', 'prone', 'ads', 'sprint', 'weapon', 'prim', 'att', 'cooldown',
   'reload', 'raise', 'switchT', 'bloom', 'grenades', 'nadeCd', 'trigHeld', 'gHeld', 'alive', 'veh', 'seat',
   'lean', 'mv', 'mvT', 'mvDur', 'mvX0', 'mvY0', 'mvZ0', 'mvX1', 'mvY1', 'mvZ1', 'mvTop'];
 export function copyPlayerState(dst, src) {

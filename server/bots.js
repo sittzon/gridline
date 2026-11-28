@@ -247,7 +247,7 @@ export class BotBrain {
       const d = Math.hypot(dx, dz);
       if (d > bestD) continue;
       const ang = Math.abs(wrapAngle(Math.atan2(-dx, -dz) - this.yaw));
-      const loud = g.tick - o.lastFireTick < TICK_RATE && d < 30 + sk * 40;
+      const loud = g.tick - o.lastFireTick < TICK_RATE && d < (o.quietFire ? 10 : 30 + sk * 40);   // (suppressed: heard only close by)
       if (ang > fov && d > 6 + sk * 8 && !loud) continue;
       // lying (or crouched) in long grass: only seen from much closer (one it's already fighting it keeps a little longer)
       const conc = this.concealOf(o);
@@ -284,7 +284,7 @@ export class BotBrain {
   // how hidden soldier o is in the grass right now (worked out once a tick per soldier, shared by every bot)
   concealOf(o) {
     const g = this.g;
-    if (o._concTick !== g.tick) { o._concTick = g.tick; o._conc = concealment(g.map, o.s, g.tick - o.lastFireTick < TICK_RATE * 1.5); }
+    if (o._concTick !== g.tick) { o._concTick = g.tick; o._conc = concealment(g.map, o.s, !o.quietFire && g.tick - o.lastFireTick < TICK_RATE * 1.5); }
     return o._conc;
   }
 

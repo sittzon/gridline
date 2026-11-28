@@ -8,7 +8,7 @@ import { createPlayerState, resetLoadout, stepPlayer, pelletDirection, shotSeed 
 import { Game } from '../server/game.js';
 import { TICK_RATE } from '../shared/constants.js';
 import { Writer, Reader, writeSelf, readSelf, quantizeInput } from '../shared/protocol.js';
-import { PRIMARIES, LOADOUTS, primaryFor, weaponIn, WEAPONS, BTN, DT, CLASS, KW, KW_NAMES, SLOT, SLOT_ORDER, GRENADE } from '../shared/constants.js';
+import { PRIMARIES, LOADOUTS, primaryFor, weaponIn, WEAPONS, BTN, DT, CLASS, KW, KW_NAMES, SLOT, SLOT_ORDER, GRENADE, OPTICS, GRIPS, MUZZLES, attByte, attParts, attachFor, primaryWith } from '../shared/constants.js';
 
 test('each class has three or four primaries of its own, the first the default; anything else falls back to it', () => {
   for (const c of [CLASS.RIFLEMAN, CLASS.MEDIC, CLASS.ENGINEER]) {
@@ -134,4 +134,32 @@ test('the pistol: a fourth slot every soldier carries, a pull a shot, its rounds
   const crate = { ...map, ammo: [{ x: s.x, y: s.y, z: s.z }] };
   stepPlayer(s, quantizeInput({ buttons: BTN.RELOAD, yaw: 0, pitch: 0, mx: 0, mz: 0, weapon: 3 }), crate, DT);
   assert.equal(s.reserve[3], P.reserve); assert.equal(s.grenades, GRENADE.count);
+});
+
+test('attachments: each primary takes only what it may; they change its numbers; the choice reaches its owner and spawns with it', () => {
+  const dmr = PRIMARIES.findIndex((P) => P.id === 'dmr'), smg = PRIMARIES.findIndex((P) => P.id === 'smg');
+  const all = attByte(2, 1, 1);   // a 3x scope, a vertical grip, a suppressor
+  assert.deepEqual(attParts(attachFor(0, all)), [2, 1, 1], 'the AR-7 takes all three');
+  assert.deepEqual(attParts(attachFor(dmr, all)), [0, 1, 1], 'the DMR keeps its own scope');
+  assert.deepEqual(attParts(attachFor(smg, all)), [2, 0, 1], 'the SMG keeps its own grip');
+  const base = primaryWith(0, 0), W = primaryWith(0, all);
+  assert.equal(base.recoil, PRIMARIES[0].recoil); assert.equal(base.quiet, false);
+  assert.ok(Math.abs(W.recoil - PRIMARIES[0].recoil * GRIPS[1].recoil) < 1e-9, 'the grip takes recoil off');
+  assert.equal(W.zoom, OPTICS[2].zoom, "the scope's zoom");
+  assert.equal(W.quiet, true); assert.ok(W.dmgFar < PRIMARIES[0].dmgFar, 'a suppressor costs a little reach');
+  assert.ok(W.muzzle < PRIMARIES[0].muzzle - 0.1, 'the muzzle moves out past the can');
+  assert.equal(primaryWith(0, all), W, 'worked out once');
+  // the sim reads them through weaponIn, and the owner gets them exactly
+  const s = createPlayerState(); resetLoadout(s, 0, all);
+  assert.equal(weaponIn(s, 0), W);
+  const w = new Writer(); writeSelf(w, s, 100, 0);
+  const t = createPlayerState(); readSelf(new Reader(w.bytes()), t);
+  assert.equal(t.att, all); assert.equal(weaponIn(t, 0).zoom, OPTICS[2].zoom);
+  // a spawn asking for them gets what its primary may have
+  const game = new Game({ seed: 1337, bots: 1, log: () => {}, weather: 'clear' });
+  for (let i = 0; i < TICK_RATE; i++) game.update();
+  const [p] = game.players.values(); p.bot = null; p.cls = CLASS.RIFLEMAN; p.primChoice = dmr; p.attChoice = all;
+  game.spawn(p, 255);
+  assert.equal(p.s.prim, dmr); assert.deepEqual(attParts(p.s.att), [0, 1, 1]);
+  assert.equal(weaponIn(p.s, 0).quiet, true);
 });

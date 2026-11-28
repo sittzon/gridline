@@ -2,7 +2,7 @@
 // compensation, projectiles, destruction, terrain deformation, environment, snapshots & events.
 import {
   TICK_RATE, DT, SNAPSHOT_EVERY, MAX_PLAYERS, DEFAULT_PLAYERS, LAG_COMP_MAX_TICKS, HISTORY_TICKS, START_TICKETS,
-  RESPAWN_TIME, ROUND_END_TIME, PLAYER, WEAPONS, PRIMARIES, LOADOUTS, primaryFor, weaponIn, GRENADE, PROJ, FLAG, PROTOCOL_VERSION, BTN, BOOM, KW, CLASS, ABILITY, KIT, SMOKE, MINE, GADGETS, AID, SQUAD_SPAWN, SQUAD_SIZE, SQUAD_NAMES, CALLOUT, SURFACE, TEAM_NAMES,
+  RESPAWN_TIME, ROUND_END_TIME, PLAYER, WEAPONS, PRIMARIES, LOADOUTS, primaryFor, weaponIn, attByte, GRENADE, PROJ, FLAG, PROTOCOL_VERSION, BTN, BOOM, KW, CLASS, ABILITY, KIT, SMOKE, MINE, GADGETS, AID, SQUAD_SPAWN, SQUAD_SIZE, SQUAD_NAMES, CALLOUT, SURFACE, TEAM_NAMES,
 } from '../shared/constants.js';
 import { WATER_LEVEL, supportCosts, damageBoxesInRadius, damageBox, destroyBox, settleStructures, resetMap, deformCrater, KIND, impactSurface, TOWER, towerFallDir, toppleTower, landTower, doorAt, doorAway, doorMid, doorUsable, setDoor, TOWER_TICKETS, rayLamp, lampHead } from '../shared/map.js';
 import {
@@ -227,7 +227,7 @@ export class Game {
     const p = new Player(id, name, team, token);
     this.assignSquad(p, team);
     p.respawnTick = this.tick;
-    if (bot) { p.bot = new BotBrain(this, p); p.cls = id % 3; p.primChoice = LOADOUTS[p.cls][Math.floor(id / 3) % LOADOUTS[p.cls].length]; }   // bots spread over the classes and their weapons
+    if (bot) { p.bot = new BotBrain(this, p); p.cls = id % 3; p.primChoice = LOADOUTS[p.cls][Math.floor(id / 3) % LOADOUTS[p.cls].length]; p.attChoice = attByte(id % 3, Math.floor(id / 2) % 3, Math.floor(id / 4) % 2); }   // bots spread over the classes, their weapons and attachments
     this.players.set(id, p);
     return p;
   }
@@ -553,7 +553,7 @@ export class Game {
         p.conn?.send(w.bytes());
         break;
       }
-      case C.SPAWN: { p.spawnChoice = r.u8(); const c = r.left ? r.u8() : p.cls; if (c <= CLASS.ENGINEER) p.cls = c; p.primChoice = r.left ? r.u8() : p.primChoice; this.rosterDirty = true; break; }   // class and primary bytes optional
+      case C.SPAWN: { p.spawnChoice = r.u8(); const c = r.left ? r.u8() : p.cls; if (c <= CLASS.ENGINEER) p.cls = c; p.primChoice = r.left ? r.u8() : p.primChoice; p.attChoice = r.left ? r.u8() : p.attChoice; this.rosterDirty = true; break; }   // class, primary and attachments bytes optional
       case C.CHAT: {
         const msg = r.str().replace(/[\u0000-\u001f]/g, '').trim().slice(0, 120);
         if (msg && p.muted) { if (p.conn) this.evTo(p).u8(E.CHAT).u8(255).str('You are muted by the server admin'); }   // (only they hear it)
@@ -1176,7 +1176,7 @@ export class Game {
   fire(p, inp, wi, spread) {
     const W = weaponIn(p.s, wi), kw = W.kw ?? wi;   // (a primary's or the pistol's kill-feed id: KW)
     const s = p.s;
-    p.lastFireTick = this.tick;
+    p.lastFireTick = this.tick; p.quietFire = !!W.quiet;   // (a suppressor: bots notice it only close by)
     const [ex, ey, ez] = eyePos(s, eyeTmp);   // (leaning: from the leaned eye, as the client predicts)
     const dir = shotDirection(s.yaw, s.pitch, spread, shotSeed(p.id, inp.seq));
     if (W.kind === 'melee') {
@@ -1615,7 +1615,7 @@ export class Game {
     }
     if (!best) return false;
     const s = best.s;
-    resetLoadout(s, primaryFor(best.cls, best.primChoice));
+    resetLoadout(s, primaryFor(best.cls, best.primChoice), best.attChoice || 0);
     s.x = best.deathPos[0]; s.y = best.deathPos[1]; s.z = best.deathPos[2]; s.pitch = 0; s.alive = 1; s.onGround = 1; s.veh = -1;
     best.health = ABILITY.reviveHealth; best.lastDamageTick = this.tick; best.inputs.length = 0; best.safeFall = false;
     best.spawnChoice = -1; best.deathPos = null; best.callout = null; best.deaths = Math.max(0, best.deaths - 1);
@@ -1768,7 +1768,7 @@ export class Game {
 
   deployAt(p, x, y, z, yaw) {
     const s = p.s;
-    resetLoadout(s, primaryFor(p.cls, p.primChoice));   // (the class's own, if the one asked for isn't)
+    resetLoadout(s, primaryFor(p.cls, p.primChoice), p.attChoice || 0);   // (the class's own, if the one asked for isn't; attachments the primary may have: attachFor)
     p.deployment = { x, z, tick: this.tick };
     s.x = x; s.z = z; s.y = y; s.yaw = yaw;
     s.pitch = 0; s.alive = 1; s.onGround = 1;
@@ -1963,7 +1963,7 @@ export class Game {
       c.u16(((wrapAngle(s.yaw) + Math.PI) / (Math.PI * 2)) * 65535).i16(s.pitch * 20000);
       c.u8(Math.ceil(Math.max(0, p.health))).u8(s.weapon | (s.prim << 2));   // (bits 2-7: the primary, PRIMARIES)
       const safe = this.safeSquadMate(p);
-      c.u8(s.veh < 0 ? 255 : s.veh).u8(s.seat).u8(s.prone | (safe << 1) | ((p.repairing >= 0 ? 1 : 0) << 2) | ((s.mv & 3) << 3)).i8(Math.round(s.lean * 127));   // (bit 2: an engineer at work; bits 3-4: a move under way, MOVE); then the lean
+      c.u8(s.veh < 0 ? 255 : s.veh).u8(s.seat).u8(s.prone | (safe << 1) | ((p.repairing >= 0 ? 1 : 0) << 2) | ((s.mv & 3) << 3)).i8(Math.round(s.lean * 127)).u8(s.att);   // (bit 2: an engineer at work; bits 3-4: a move under way, MOVE); then the lean, the primary's attachments (attByte)
     }
     const vis = this.vehicles.filter((v) => !v.hidden);
     c.u8(vis.length);

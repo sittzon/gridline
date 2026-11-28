@@ -258,7 +258,7 @@ def bake_ao(verts, idx, dist, strength):
 # Levels of detail: vehicles, weapons and the desert's structures (fort, oil field, radar) also export `<name>_l1` (mid
 # distance) and `<name>_l2` (far, and what casts shadows): the same parts welded and decimated. The game picks by
 # distance (lm() in models.js; structLod in main.js for the structures).
-LOD_PREFIX = ('jeep', 'tank', 'heli', 'boat', 'tyre', 'hub', 'rifle', 'launcher', 'mag', 'gun_',
+LOD_PREFIX = ('jeep', 'tank', 'heli', 'boat', 'tyre', 'hub', 'rifle', 'launcher', 'mag', 'gun_', 'att_',
               'fort_', 'derrick', 'oil_tank', 'pumpjack', 'pipe_', 'radar', 'radome',
               'gondola', 'cable_')   # (the cable cars: a cabin ~3k triangles, a pylon's sheaves and crosshead ~1k, drawn to 600 m)
 LOD_RATIO = (0.3, 0.07)
@@ -279,7 +279,7 @@ WEAPON_LODS = {'rifle', 'rifle_poly', 'mag', 'launcher', 'launcher_gear'}
 LOD_OVERRIDE = {'hub': {'drop': (0.12, 0.12)}}   # (the jeep rim's middle and far levels without their wheel nuts: a few pixels at most past 20 m)
 def lod_param(name, what, k):
     if what in LOD_OVERRIDE.get(name, {}): return LOD_OVERRIDE[name][what][k]
-    return WEAPON_LOD[what][k] if name in WEAPON_LODS or name.startswith('gun_') else {'ratio': LOD_RATIO, 'tol': LOD_TOL, 'drop': LOD_DROP}[what][k]
+    return WEAPON_LOD[what][k] if name in WEAPON_LODS or name.startswith(('gun_', 'att_')) else {'ratio': LOD_RATIO, 'tol': LOD_TOL, 'drop': LOD_DROP}[what][k]
 
 # The primitive soldier's meshes (writeSoldierMesh in models.js): every soldier is drawn with them until the skinned
 # characters have loaded (~2.6 s into the title on an iPhone, the battle already showing) and past 63 soldiers in a
@@ -686,8 +686,8 @@ def at(ob, M):
     ob.data.transform(M); return ob
 
 def build_rifle():
-    """AR-7 carbine (gun space: bore along -Z at y = 0.012, muzzle at z = -0.64). The game needs: the sight window
-    centred on (0, 0.083, -0.03) and open (the reticle is drawn in it), the pistol grip at (0, -0.06, 0.07), the support
+    """AR-7 carbine (gun space: bore along -Z at y = 0.012, muzzle at z = -0.64). The game needs: the sight line at
+    (0, 0.083, -0.03) (the optic, an attachment: build_attachments; the reticle is drawn in its window), the pistol grip at (0, -0.06, 0.07), the support
     hand under the handguard at z = -0.3, the magazine well at (0, -0.08, -0.068), the butt at z = 0.34.
     Three meshes by finish: rifle (black metal), rifle_steel (bare steel), rifle_poly (furniture)."""
     m, st, p = [], [], []
@@ -731,14 +731,7 @@ def build_rifle():
         m.append(box((0, 0.0585, z), (0.022, 0.004, 0.0055)))
     m.append(box((0, 0.064, 0.085), (0.02, 0.008, 0.04), 0.002)); m.append(box((0, 0.068, 0.07), (0.016, 0.005, 0.03), 0.001))          # rear sight, folded
     m.append(box((0, 0.064, -0.41), (0.02, 0.008, 0.04), 0.002)); m.append(box((0, 0.068, -0.395), (0.006, 0.005, 0.03), 0.001))        # front sight, folded
-    # holographic sight: open window so the reticle shows through, hood, base with a clamp and a battery cap
-    m.append(box((0, 0.064, -0.03), (0.036, 0.016, 0.078), 0.004))
-    m.append(box((0, 0.106, -0.03), (0.048, 0.007, 0.072), 0.003))
-    for sx in (-1, 1):
-        m.append(box((sx * 0.0215, 0.084, -0.03), (0.006, 0.044, 0.072), 0.002))
-        m.append(plate([(-0.07, 0.072), (-0.066, 0.108), (-0.094, 0.072)], 'x', sx * 0.0185, sx * 0.0245, 0.001))            # hood wings forward
-    m.append(cyl((0.02, 0.066, 0.012), (0.034, 0.066, 0.012), 0.009, None, 10)); m.append(box((-0.022, 0.062, -0.03), (0.008, 0.012, 0.03), 0.002))   # battery cap, clamp lever
-    for dz in (-0.045, -0.03): m.append(box((0, 0.064, dz + 0.086), (0.008, 0.008, 0.003), 0.001))                             # buttons on the rear face, below the sill
+    # (the sight is an attachment of its own: att_holo, build_attachments)
     # aiming module ahead of the sight, weapon light on the right with its lens, pressure switch cable
     # (nothing ahead of the sight may stand above y = 0.07: the window's sill is at 0.072; the module sits on the left of the guard)
     m.append(box((-0.046, 0.016, -0.33), (0.026, 0.04, 0.075), 0.005)); st.append(cyl((-0.046, 0.026, -0.3675), (-0.046, 0.026, -0.371), 0.006, None, 8)); st.append(cyl((-0.046, 0.008, -0.3675), (-0.046, 0.008, -0.371), 0.0045, None, 8))
@@ -834,7 +827,7 @@ def build_primaries():
     hand's place is in PRIMARIES' fore (z)."""
     # ---- C-5 carbine: 11.5" barrel, short rail handguard, collapsible stock, A2 flash hider; muzzle at z = -0.5
     m, st, p = [], [], []
-    ar_receiver(m, st); holo_sight(m); rail(m, 0.115, -0.33)
+    ar_receiver(m, st); rail(m, 0.115, -0.33)
     st.append(cyl((0, 0.012, -0.13), (0, 0.012, -0.46), 0.0092, None, 12))
     m.append(cyl((0, 0.012, -0.13), (0, 0.012, -0.152), 0.03, 0.028, 16, 40, 0.002))
     m.append(box((0, 0.012, -0.25), (0.054, 0.056, 0.2), 0.008, fn=lambda x, y, z: (x * (1 - 0.06 * (y + 0.5)), y, z)))    # quad-rail guard
@@ -853,7 +846,7 @@ def build_primaries():
     part('gun_carbine', *m); AO['gun_carbine'] = (0.03, 0.65); part('gun_carbine_steel', *st); part('gun_carbine_poly', *p); AO['gun_carbine_poly'] = (0.03, 0.6)
     # ---- PX-9 SMG: short shrouded barrel, straight pistol-calibre magazine, vertical foregrip, folding wire stock
     m, st, p = [], [], []
-    ar_receiver(m, st); holo_sight(m); rail(m, 0.115, -0.2)
+    ar_receiver(m, st); rail(m, 0.115, -0.2)
     st.append(cyl((0, 0.012, -0.13), (0, 0.012, -0.31), 0.008, None, 12))
     m.append(cyl((0, 0.012, -0.13), (0, 0.012, -0.29), 0.024, 0.024, 14, 40, 0.002))                                  # ventilated shroud
     for z in (-0.16, -0.19, -0.22, -0.25):
@@ -871,7 +864,7 @@ def build_primaries():
     # ---- KM-9 LMG: heavy fluted barrel, long ventilated handguard, carrying handle ahead of the sight (below y =
     # 0.07), bipod folded under the barrel, fixed stock, a 100-round box
     m, st, p = [], [], []
-    ar_receiver(m, st); holo_sight(m); rail(m, 0.115, -0.2)
+    ar_receiver(m, st); rail(m, 0.115, -0.2)
     st.append(cyl((0, 0.012, -0.13), (0, 0.012, -0.71), 0.0125, None, 14))
     for k in range(6):
         a = k * math.tau / 6
@@ -926,7 +919,7 @@ def build_primaries():
     # ribbed polymer handguard, a front bead and a breaching choke, a fixed stock with a thick recoil pad, and a deep
     # 8-round box; muzzle at z = -0.64
     m, st, p = [], [], []
-    ar_receiver(m, st); holo_sight(m); rail(m, 0.115, -0.2)
+    ar_receiver(m, st); rail(m, 0.115, -0.2)
     st.append(cyl((0, 0.012, -0.13), (0, 0.012, -0.6), 0.0125, None, 16))                                              # the barrel
     st.append(cyl((0, -0.016, -0.15), (0, -0.016, -0.46), 0.0075, None, 10))                                           # gas tube under it
     m.append(cyl((0, 0.012, -0.13), (0, 0.012, -0.152), 0.032, 0.03, 16, 40, 0.002))
@@ -947,6 +940,42 @@ def build_primaries():
     part('gun_shotgun', *m); AO['gun_shotgun'] = (0.03, 0.65); part('gun_shotgun_steel', *st); part('gun_shotgun_poly', *p); AO['gun_shotgun_poly'] = (0.03, 0.6)
     straight_mag('gun_shotgun_mag', 0.16, 0.034, 0.088, ribs=3)
     build_pistol()
+    build_attachments()
+
+def build_attachments():
+    """The primaries' attachments (shared/constants.js OPTICS, GRIPS, MUZZLES; models.js drawAttachments), each where
+    every gun has its anchor. Optics sit on the top rail with the sight line at (0, 0.083, -0.03) - the reticle drawn in
+    the window there, the 3x scope looked through like the DMR's - in gun space: att_holo (the AR-7's holographic sight,
+    as it was), att_reflex (a small open reflex dot), att_scope3 (a short 3x scope: eyepiece behind z = 0.07). Grips and
+    the suppressor are in their own joint space: a grip's top at y = 0 on the rail under the handguard, hanging down
+    (att_vgrip vertical, att_agrip an angled stub); the suppressor from the muzzle at z = 0 forward along -Z (att_supp)."""
+    h = []; holo_sight(h); part('att_holo', *h); AO['att_holo'] = (0.02, 0.6)
+    r = [box((0, 0.062, -0.03), (0.026, 0.01, 0.046), 0.002),                                                          # base on the rail
+         box((0, 0.07, -0.018), (0.024, 0.014, 0.018), 0.003)]                                                         # emitter housing behind the window
+    for sx in (-1, 1): r.append(box((sx * 0.0155, 0.084, -0.044), (0.005, 0.03, 0.012), 0.0015))                        # the window's posts
+    r.append(box((0, 0.1, -0.044), (0.036, 0.005, 0.014), 0.0015))                                                     # and its top
+    r.append(box((0.016, 0.066, -0.01), (0.008, 0.008, 0.012), 0.001))                                                 # brightness button
+    part('att_reflex', *r); AO['att_reflex'] = (0.02, 0.6)
+    sc = [cyl((0, 0.083, 0.04), (0, 0.083, -0.13), 0.0135, None, 18, 40, 0.001),                                        # main tube
+          cyl((0, 0.083, 0.04), (0, 0.083, 0.072), 0.017, 0.0175, 18, 40, 0.002),                                       # eyepiece
+          cyl((0, 0.083, -0.13), (0, 0.083, -0.155), 0.0135, 0.02, 18, 40, 0.002), cyl((0, 0.083, -0.155), (0, 0.083, -0.18), 0.02, None, 18, 40, 0.002),   # objective bell
+          cyl((0, 0.083, -0.035), (0, 0.083, -0.06), 0.017, None, 14, 40, 0.002), cyl((0, 0.102, -0.048), (0, 0.083, -0.048), 0.008, None, 10)]   # turret ring and its cap
+    for z in (0.015, -0.1):
+        sc.append(torus((0, 0, 0), 0.0155, 0.0035, 16, 4)); at(sc[-1], Matrix.Translation((0, 0.083, z)))            # rings
+        sc.append(box((0, 0.065, z), (0.016, 0.022, 0.012), 0.002))                                                    # their bases on the rail
+    part('att_scope3', *sc); AO['att_scope3'] = (0.02, 0.5)
+    vg = [box((0, -0.006, 0), (0.022, 0.012, 0.04), 0.002), cyl((0, -0.01, 0.0), (0, -0.092, 0.008), 0.0135, 0.0145, 14, 40, 0.003)]   # rail clamp, the grip
+    for i in range(5): vg.append(cyl((0, -0.03 - i * 0.012, 0.002 + i * 0.0012), (0, -0.034 - i * 0.012, 0.002 + i * 0.0012), 0.0152, None, 14))   # finger rings
+    vg.append(cyl((0, -0.092, 0.008), (0, -0.098, 0.0085), 0.0155, None, 14, 40, 0.002))                                 # end cap
+    part('att_vgrip', *vg); AO['att_vgrip'] = (0.02, 0.6)
+    ag = [plate([(-0.032, 0.0), (0.034, 0.0), (0.046, -0.012), (-0.026, -0.046), (-0.036, -0.04)], 'x', -0.0115, 0.0115, 0.003)]
+    for i in range(3): ag.append(box((0, -0.017 - i * 0.009, -0.012 - i * 0.008), (0.0235, 0.003, 0.02), 0.0005, rot=rot_x(0.55)))   # its texture
+    part('att_agrip', *ag); AO['att_agrip'] = (0.02, 0.6)
+    sp = [cyl((0, 0, 0.004), (0, 0, -0.024), 0.0145, None, 14, 40, 0.002),                                              # its mount on the muzzle device
+          cyl((0, 0, -0.022), (0, 0, -0.17), 0.0195, None, 20, 40, 0.004),                                              # the can
+          cyl((0, 0, -0.17), (0, 0, -0.175), 0.0165, 0.012, 20, 40, 0.001)]                                              # its end cap round the bore
+    for z in (-0.05, -0.145): sp.append(cyl((0, 0, z), (0, 0, z - 0.004), 0.0201, None, 20))                               # seams
+    part('att_supp', *sp); AO['att_supp'] = (0.02, 0.55)
 
 def build_pistol():
     """The P-9 pistol (shared/constants.js WEAPONS[3]; models.js pistolMesh): the bore along -Z at y = 0, muzzle at z =
@@ -3346,6 +3375,8 @@ if PREVIEW:
                           ('gun_shotgun_mag' if 'gun_shotgun_mag' in MESHES else 'mag', (0.36, 0.3, 0.2, 1), Matrix.Translation((0, -0.08, -0.068)) @ Matrix.Rotation(0.2 if 'gun_shotgun_mag' not in MESHES else 0.05, 4, 'X'))],
                 'gun_pistol': [('gun_pistol', (0.05, 0.05, 0.055, 1), None), ('gun_pistol_steel', (0.3, 0.3, 0.29, 1), None), ('gun_pistol_poly', (0.15, 0.15, 0.14, 1), None),
                           ('gun_pistol_mag', (0.36, 0.3, 0.2, 1), Matrix.Translation((0, -0.04, 0.062)) @ Matrix.Rotation(-0.3, 4, 'X'))],
+                'attachments': [('att_holo', (0.05, 0.05, 0.055, 1), Matrix.Translation((0.12, 0, 0))), ('att_reflex', (0.05, 0.05, 0.055, 1), Matrix.Translation((0.06, 0, 0))), ('att_scope3', (0.08, 0.08, 0.085, 1), None),
+                          ('att_vgrip', (0.15, 0.15, 0.14, 1), Matrix.Translation((-0.06, 0.06, -0.1))), ('att_agrip', (0.15, 0.15, 0.14, 1), Matrix.Translation((-0.12, 0.06, -0.1))), ('att_supp', (0.05, 0.05, 0.055, 1), Matrix.Translation((0, 0.03, -0.25)))],
                 'launcher': [('launcher', (0.24, 0.27, 0.19, 1), None), ('launcher_gear', (0.05, 0.05, 0.055, 1), None), ('rocket', (0.27, 0.3, 0.2, 1), Matrix.Translation((0, 0, -0.3))), ('rocket_tip', (0.12, 0.12, 0.12, 1), Matrix.Translation((0, 0, -0.3)))],
                 'small': [('knife_blade', (0.5, 0.5, 0.48, 1), None), ('knife_grip', (0.08, 0.08, 0.075, 1), None), ('grenade', (0.24, 0.28, 0.2, 1), Matrix.Translation((0.12, 0, 0.05))), ('grenade_fuze', (0.4, 0.4, 0.38, 1), Matrix.Translation((0.12, 0, 0.05)))]}
         SCENE.render.resolution_x = 1400; SCENE.render.resolution_y = 800
