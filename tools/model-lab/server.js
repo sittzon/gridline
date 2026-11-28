@@ -45,7 +45,7 @@ export async function createLab({ port = 8094, level = 'map:opus-crossing', log 
   });
   let checks = null, checkedAt = 0;
   const catalogue = () => {   // worked out again when the model files change
-    const stamp = ['models.bin', 'characters.bin'].map((f) => { try { return readFileSync(join(ROOT, 'public/models', f)).length; } catch { return 0; } }).join(':');
+    const stamp = ['models.json', 'characters.bin'].map((f) => { try { return readFileSync(join(ROOT, 'public/models', f)).length; } catch { return 0; } }).join(':');   // (models.json: it lists the packs and their sizes)
     if (!checks || checkedAt !== stamp) { checks = runChecks(ROOT); checkedAt = stamp; }
     return checks;
   };

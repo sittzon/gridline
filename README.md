@@ -103,7 +103,7 @@ public/   PWA client
 - **Craters** deform the terrain heightmap for real. They are deterministic on server and clients and change collision, so you can take cover in them. Late joiners receive the crater list. Building foundations are protected.
 
 ### Models
-- Soldiers, weapons and vehicles are built from parts authored in Blender by a script, `tools/blender/build_models.py`. Blender is only needed when you change the models; the generated `public/models/models.bin` and `models.json` are committed.
+- Soldiers, weapons and vehicles are built from parts authored in Blender by a script, `tools/blender/build_models.py`. Blender is only needed when you change the models; the generated `public/models/models.json` and its packs (`models-far.bin`, `-arms`, `-mid`, `-near`: loaded in that order, the far detail levels first; `tools/blender/model-packs.js`) are committed.
 - The script models every part in game coordinates, bevels and smooths it, and bakes per-vertex ambient occlusion. To rebuild:
   `blender -b --factory-startup --python tools/blender/build_models.py -- public/models [--preview <dir>]`
 - At runtime the parts are drawn as instanced shapes on the same joint hierarchy as before (`public/js/models.js`), with 2-bone IK putting the hands on the weapon. If the mesh file fails to load, the models fall back to built-in primitives.

@@ -1,7 +1,7 @@
 // Gridline client entry point.
 import { Renderer, startShaders, shadersSettled, fxBase, timePrograms, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK, QUALITY, withRelief, titlePreset, renderSize, deviceClass, resScale } from './renderer.js';
 import { Effects, LEAF, LEAF_COLS } from './particles.js';
-import { loadMeshes } from '/fieldkit/assets/meshes.js';
+import { streamMeshes } from '/fieldkit/assets/meshes.js';
 import { RELOAD_KEYS, ShapeWriter, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh } from './models.js';
 import { loadCharacters, Rig, animate, armIK, writePalette, bonePos, boneMat, WHEEL_GRIP } from './characters.js';
 import { Audio } from './audio.js';
@@ -255,11 +255,13 @@ $('#fatalReload').addEventListener('click', () => location.reload());
 if (!canvas.getContext('webgl2')) graphicsFailed('This browser or device can’t run WebGL2, which Gridline needs. Try an up-to-date Chrome, Edge, Firefox or Safari.');
 canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); telemetry?.event('contextLost', { inGame: !!G.inGame, size: renderer ? `${renderer.w}x${renderer.h}` : null }); graphicsFailed('The graphics were reset by the device.'); });
 canvas.addEventListener('webglcontextrestored', () => location.reload());
-// the big downloads (meshes ~4 MB, characters ~3 MB + textures) are requested now, alongside building the map and
-// compiling the shaders, not after them; they're only read and parsed once the world is up (streamDetail), so the
-// work doesn't hold up the welcome and the first frame
+// the big downloads (the meshes' first pack ~2.4 MB, characters ~9 MB + textures) are requested now, alongside building
+// the map and compiling the shaders, not after them; they're only read and parsed once the world is up (streamDetail),
+// so the work doesn't hold up the welcome and the first frame. The meshes come in packs (tools/blender/model-packs.js):
+// the far levels and small meshes first - the whole battlefield at the title's distances - then the held weapons, the
+// middle levels and the rest at full detail, one after another; each is drawn with as it arrives
 const prefetch = (f) => { const p = fetch('/models/' + f); p.catch(() => {}); return p; };
-const detailFiles = { meshes: { json: prefetch('models.json'), bin: prefetch('models.bin') }, chars: { json: prefetch('characters.json'), bin: prefetch('characters.bin') } };
+const detailFiles = { meshes: { json: prefetch('models.json'), packs: { 'models-far.bin': prefetch('models-far.bin') } }, chars: { json: prefetch('characters.json'), bin: prefetch('characters.bin') } };
 let CHARS = null;
 const charFrame = { list: [], rows: 0, palette: null };
 // CPU detail (detail.js): C0 on a desktop, C3 on a phone or tablet; BF.cpu(level) sets it by hand (the governor of a
@@ -270,12 +272,18 @@ async function streamDetail() {
   soundManifest.then((m) => {
     if (!sampleBank.off) sampleBank.load(m, '/sounds/').then(() => boot('sounds downloaded'));
   }).catch((e) => console.warn('sound files unavailable:', e?.message || e));
-  const gear = loadMeshes(undefined, detailFiles.meshes).then(async (meshes) => {
-    boot('meshes downloaded');
-    await renderer.installMeshes(meshes);
-    boot('meshes installed');
-    G.staticDirty = true; G.staticFull = 'meshes';
-  });
+  // the mesh packs, each installed as it arrives (the names pointing at the best level here so far: installMeshes); the
+  // characters go in once the first is (the rest stream on behind them)
+  let firstPack;
+  const gear = new Promise((res) => { firstPack = res; });
+  streamMeshes(undefined, async (meshes, pack, k) => {
+    boot(`meshes ${pack.name} downloaded`);
+    const moved = await renderer.installMeshes(meshes);
+    if (moved.length) { instCache.clear(); G.staticDirty = true; G.staticFull = 'meshes'; }   // (what was cached or built with the meshes before them)
+    boot(`meshes ${pack.name} installed`);
+    if (k === 0) firstPack();
+    if (pack.name === new URLSearchParams(location.search).get('meshes')) await new Promise(() => {});   // dev: ?meshes=far stops after that pack (what a slow connection shows meanwhile)
+  }, detailFiles.meshes).then(() => boot('meshes all installed'), (e) => console.warn('battlefield meshes unavailable:', e?.message || e)).finally(() => firstPack());
   try {
     const [, characters] = await Promise.all([gear, loadCharacters(undefined, detailFiles.chars, { small: smallMaps() })
       .then((c) => { boot('characters downloaded'); return c; })]);

@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { FrameProfiler, BootLog } from '../devtools/profiler.js';
-import { loadMeshes } from '../assets/meshes.js';
+import { loadMeshes, streamMeshes } from '../assets/meshes.js';
 
 test('frame profiler: off costs nothing and records nothing; on, stages per frame', async () => {
   const p = new FrameProfiler();
@@ -44,4 +44,17 @@ test('mesh pack: views into one binary at the manifest offsets', async () => {
   assert.deepEqual([...m.box.idx], [0, 1, 1, 0]);
   assert.deepEqual(m.box.max, [3, 4, 5]);
   await assert.rejects(loadMeshes('/m/', { json: Promise.resolve(new Response('', { status: 404 })), bin: res(bin) }), /models.json 404/);
+});
+
+test('mesh packs: streamed one pack at a time in the manifest\'s order, each mesh at its offsets in its own pack', async () => {
+  const one = (x) => { const v = new Float32Array([x, 0, 0, 0, 1, 0, 1]), i = new Uint16Array([0, 0]), b = new Uint8Array(v.byteLength + i.byteLength); b.set(new Uint8Array(v.buffer)); b.set(new Uint8Array(i.buffer), v.byteLength); return b; };
+  const e = (p) => ({ p, vo: 0, vc: 1, io: 28, ic: 2, min: [0, 0, 0], max: [1, 1, 1] });
+  const manifest = { packs: [{ name: 'far', file: 'a.bin' }, { name: 'near', file: 'b.bin' }], meshes: { tree_l2: e(0), tree: e(1) } };
+  const res = (body) => Promise.resolve(new Response(body));
+  const seen = [];
+  await streamMeshes('/m/', (meshes, pack, k) => { seen.push([k, pack.name, Object.keys(meshes), meshes[Object.keys(meshes)[0]].verts[0]]); },
+    { json: res(JSON.stringify(manifest)), packs: { 'a.bin': res(one(7)), 'b.bin': res(one(9)) } });
+  assert.deepEqual(seen, [[0, 'far', ['tree_l2'], 7], [1, 'near', ['tree'], 9]]);
+  const all = await loadMeshes('/m/', { json: res(JSON.stringify(manifest)), packs: { 'a.bin': res(one(7)), 'b.bin': res(one(9)) } });
+  assert.deepEqual(Object.keys(all).sort(), ['tree', 'tree_l2']);
 });

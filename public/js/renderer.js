@@ -925,9 +925,16 @@ export class Renderer {
     gl.bindVertexArray(null);
   }
 
+  // Meshes arrive pack by pack (fieldkit streamMeshes; tools/blender/model-packs.js: the far levels first, then the held
+  // weapons, the middle levels, the rest at full detail), each into buffers of its own (meshIds: a mesh's own id). A name
+  // in MESH points at the best level of it here so far: a full mesh not yet here draws its middle level or, failing
+  // that, its far one, and a middle level its far one - nothing waits for the big files and nothing pops out; when a
+  // better one arrives the name moves to it. Returns the names that moved: the caller redraws what it has cached (prop
+  // sets are made again here, at their new meshes).
   async installMeshes(meshes) {
-    const gl = this.gl, ids = {};
+    const gl = this.gl, ids = this.meshIds || (this.meshIds = {});
     let batchStart = performance.now();
+    const fresh = [];
     for (const [name, mesh] of Object.entries(meshes)) {
       gl.bindVertexArray(null);
       const vb = gl.createBuffer(), ib = gl.createBuffer();
@@ -943,25 +950,35 @@ export class Renderer {
       this.vmShapes.push(this.makeBoxSet(cap(8), id));
       this.viewShapes.push(this.makeBoxSet(cap(512), id));
       this.stillShapes.push(this.makeBoxSet(cap(512), id));
-      this.meshRadius[name] = this.shapeRadius[id] = Math.hypot(...mesh.max.map((v, i) => Math.max(Math.abs(v), Math.abs(mesh.min[i]))));
-      ids[name] = id;
+      this.shapeRadius[id] = Math.hypot(...mesh.max.map((v, i) => Math.max(Math.abs(v), Math.abs(mesh.min[i]))));
+      ids[name] = id; fresh.push(name);
       if (performance.now() - batchStart > 4) {
         await new Promise(requestAnimationFrame);
         batchStart = performance.now();
       }
     }
-    for (const [name, id] of Object.entries(ids)) {
-      // its level for the LOD view: _l1 / _l2, or 0 for the full mesh of one that has them (none: no levels)
-      const base = name.replace(/_l[12]$/, ''), lod = /_l2$/.test(name) ? 2 : /_l1$/.test(name) ? 1 : ids[base + '_l1'] !== undefined || ids[base + '_l2'] !== undefined ? 0 : undefined;
-      for (const set of [this.dynShapes[id], this.viewShapes[id], this.stillShapes[id]]) set.lod = lod;
-      const low = ids[base + '_l2'];
-      if (low === undefined || low === id) continue;
-      this.dynShapesLow[id] = this.makeBoxSet(512, low, this.dynShapes[id].ib);
-      this.dynShadowShapesLow[id] = this.makeBoxSet(256, low, this.dynShadowShapes[id].ib);
-      this.stillShapesLow[id] = this.makeBoxSet(512, low, this.stillShapes[id].ib);
+    const changed = [];
+    for (const base of new Set(fresh.map((n) => n.replace(/_l[12]$/, '')))) {
+      const full = ids[base], l1 = ids[base + '_l1'], l2 = ids[base + '_l2'], levels = l1 !== undefined || l2 !== undefined;
+      const want = levels ? [[base, full ?? l1 ?? l2], [base + '_l1', l1 ?? l2 ?? full], [base + '_l2', l2 ?? l1 ?? full]] : [[base, full]];
+      for (const [n, id] of want) {
+        if (id === undefined || MESH[n] === id) continue;
+        MESH[n] = id; this.meshRadius[n] = this.shapeRadius[id]; changed.push(n);
+      }
+      // its own meshes' level for the LOD view: _l1 / _l2, or 0 for a full mesh that has them (none: no levels)
+      for (const [id, lod] of [[full, levels ? 0 : undefined], [l1, 1], [l2, 2]]) if (id !== undefined) for (const set of [this.dynShapes[id], this.viewShapes[id], this.stillShapes[id]]) set.lod = lod;
+      // the far mesh's geometry for its full and middle ones' shadows (drawShapesLow), once both are here
+      if (l2 !== undefined) for (const id of [full, l1]) {
+        if (id === undefined || this.dynShapesLow[id]) continue;
+        this.dynShapesLow[id] = this.makeBoxSet(512, l2, this.dynShapes[id].ib);
+        this.dynShadowShapesLow[id] = this.makeBoxSet(256, l2, this.dynShadowShapes[id].ib);
+        this.stillShapesLow[id] = this.makeBoxSet(512, l2, this.stillShapes[id].ib);
+      }
     }
-    Object.assign(MESH, ids);
+    // a prop set is bound to its meshes (and its levels' and shadow's): made again at the new ones
+    for (const n of changed) delete this.propSets[n.replace(/_l[12]$/, '')];
     this.prepareProps();
+    return changed;
   }
 
   reserveInstances(set, count) {

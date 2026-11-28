@@ -8,6 +8,7 @@
 //   node tools/model-lab/checks.js [--json] [--only <id substring>] [--all] [--feedback]
 //     (default: the assets with findings or feedback; --all: every one; --feedback: only those the user wrote about.
 //     The user's ratings, tags, notes and screenshots from the lab, out/notes.json, are printed under the findings.)
+import { readModels } from '../blender/model-packs.js';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -62,9 +63,9 @@ function meshStats(name, m, bin) {
 const boxStray = (a, b) => Math.max(...[0, 1, 2].flatMap((k) => [Math.abs(a.min[k] - b.min[k]), Math.abs(a.max[k] - b.max[k])])) / Math.max(a.diag, 1e-4);
 
 export function checkMeshes(root = ROOT) {
-  const man = JSON.parse(readFileSync(join(root, 'public/models/models.json'), 'utf8')), bin = readFileSync(join(root, 'public/models/models.bin'));
+  const pk = readModels(join(root, 'public/models'));   // (either layout: one binary, or the game's packs)
   const stats = {};
-  for (const [name, m] of Object.entries(man.meshes)) stats[name] = meshStats(name, m, bin);
+  for (const [name, m] of Object.entries(pk.meshes)) { const d = pk.data(name), bin = Buffer.concat([d.v, d.i]); stats[name] = meshStats(name, { ...m, vo: 0, io: d.v.length }, bin); }
   const bases = Object.keys(stats).filter((n) => !/_l[12]$/.test(n));
   const isBase = new Set(bases);
   const assets = new Map();
