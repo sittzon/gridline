@@ -61,6 +61,17 @@ Short squad lines ("Reloading!", "Enemy tank!", "Man down!", "Capturing!", "Need
 ### 1d. Movement animation
 Vault and mantle over low walls (a shared-sim change, so the protocol is bumped), slide from a sprint, lean, and smooth enter and exit for vehicles.
 
+**Vault, mantle and slide: done** (protocol 95; `MOVE` in `constants.js`, `startClimb` / `stepClimb` / the slide in `shared/sim.js`; `test/moves.test.js`):
+- **Vault:** a jump moving forward at a wall 0.55-1.2 m high within a metre in front, thin enough (the far side within 1.1 m) with somewhere to land beyond (a drop of up to 2.5 m, room to stand), goes over it in 0.5 s on a scripted path (feet over the top by 45% of the way) and lands carrying on at a jog.
+- **Mantle:** a jump at anything up to 1.9 m with room to stand on top climbs onto it (0.45-0.85 s by height: up first, then forward).
+- While vaulting or mantling the soldier is crouch-sized, can't fire or throw, the gun swings down and the view rolls and dips a little.
+- **Slide:** crouching from a sprint at 6.6 m/s or more slides straight on from 8.6 m/s down to 3 over 0.85 s, crouched; it ends early on letting go of crouch, running into something, leaving the ground, going prone or swimming. The view leans back and rolls, the field of view a touch wider.
+- **Prediction:** the move goes to the owner in the self state (u8 kind, then its clock and path as float32; a move ends within 0.1 ms of its time, so a client can't end it a tick sooner than the server), and to everyone in the stance byte (bits 3-4). The tests check a client picking up mid-move from the wire follows the server to the micrometre.
+- **Animation:** three new clips, `vault` (a spring, knees tucked up over the top, a dip on landing), `mantle` (scrabbling up, a knee onto the top, standing) and `slide` (lead leg out, the other tucked under, leaning back), legs and body only (the arms stay on the rifle by IK), played over everything but a death (`MOVE_CLIPS` in `characters.js`) from when the stance bit came on (`MOVE_SECS` in `main.js`); spliced into the committed `characters.bin`. Sounds: `audio.vault` (a hand on the top, buckles, cloth over the edge; a mantle's knee) and `audio.slide` (a gritty rush slowing), sound lab scene `moves`.
+- Bots: they already jump when stuck, so a bot stuck at a low wall now vaults it; bots crouching mid-sprint slide.
+
+**Still to do:** lean, and smooth enter and exit for vehicles.
+
 ### 1e. Music cues
 A round-start sting, a "losing" bed under 25% tickets, a last-ticket swell and a round-end card theme. Audio Studio MCP makes instrumental beds too. Music is quiet and ducks under gunfire, and has its own volume slider.
 

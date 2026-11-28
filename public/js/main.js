@@ -29,7 +29,7 @@ import { toWorldX, toWorldZ, toLocalX, toLocalZ, turnInstance } from '/shared/fr
 let MAP_SIZE = 400, PLAY_BOUND = 188;
 import { createPlayerState, copyPlayerState, stepPlayer, shotDirection, shotSeed, rayPlayer, eyeHeight } from '/shared/sim.js';
 import { readSelf, readEnv, readRosterEntry, quantizeInput, E, HIT, JOIN } from '/shared/protocol.js';
-import { PROTOCOL_VERSION, botSkillName, DT, TICK_RATE, WEAPONS, START_TICKETS, FLAG, PROJ, SNAPSHOT_EVERY, PLAYER, BOOM, KW, KW_NAMES, BTN, AMMO_CRATE, CLASS, CLASS_NAMES, ABILITY, KIT, AID, GRENADE, CALLOUT, CALLOUT_LABELS, RIFLE_HANDLING, SURFACE, TEAM_NAMES } from '/shared/constants.js';
+import { PROTOCOL_VERSION, botSkillName, DT, TICK_RATE, WEAPONS, START_TICKETS, FLAG, PROJ, SNAPSHOT_EVERY, PLAYER, BOOM, KW, KW_NAMES, BTN, AMMO_CRATE, CLASS, CLASS_NAMES, ABILITY, KIT, AID, GRENADE, CALLOUT, CALLOUT_LABELS, RIFLE_HANDLING, SURFACE, TEAM_NAMES, MOVE } from '/shared/constants.js';
 import {
   VT, VW, VDEF, copyVehicle, readVehFull, stepVehicle, stepSeat, newVehEvent, seatWorld, seatMuzzle, seatAim, shotSpread, TANK_MG_MIN_PITCH,
   groundTilt, rayVehicle, distToVehicle, toWorld, heliPush, boatSolid, parkedPush, HELI_FUEL,
@@ -324,6 +324,7 @@ function drawSoldier(p, key) {
   A.crouch = p.crouch || working; A.prone = p.prone; A.ads = p.ads && !p.reload && !working; A.sprint = p.sprint || (p.speed || 0) > 6.6; A.dead = dead; A.seated = p.seated;
   A.airborne = ((p.vy || 0) > 2.6 || (p.vy || 0) < -3.2) && !p.seated; A.drive = !!p.wheel && !!p.seated; A.recoil = recoil;
   A.root = p.root || null;
+  A.mv = p.mv || 0; A.mvU = A.mv ? (G.time - (p.mvAt ?? G.time)) / MOVE_SECS[A.mv] : 0;
   A.deathVar = p.fallVar ?? (typeof p.id === 'number' ? (p.id + Math.floor((p.deadAt || 0) * 7)) % 3 : undefined); A.face = p.face;
   A.clip = p.clip || null; A.clipU = p.clipU || 0;   // dev (the model lab, BF.debugSoldiers): one clip at a point of it
   A.body = body && !window.BF?.fullRigs;   // (BF.fullRigs, dev: every soldier on all 67 bones, to compare)
@@ -2286,7 +2287,7 @@ function onSnapshot(r) {
       id, alive: bits & 1, team: (bits >> 1) & 1, crouch: (bits >> 2) & 1, ads: (bits >> 3) & 1, firing: (bits >> 4) & 1, reload: (bits >> 5) & 1, sprint: (bits >> 6) & 1,
       x: r.pos(), y: r.pos(), z: r.pos(), yaw: (r.u16() / 65535) * Math.PI * 2 - Math.PI, pitch: r.i16() / 20000, health: r.u8(), weapon: r.u8(),
     };
-    const veh = r.u8(); p.veh = veh === 255 ? -1 : veh; p.seat = r.u8(); const stance = r.u8(); p.prone = stance & 1; p.spawnSafe = !!(stance & 2); p.repairing = (stance >> 2) & 1;
+    const veh = r.u8(); p.veh = veh === 255 ? -1 : veh; p.seat = r.u8(); const stance = r.u8(); p.prone = stance & 1; p.spawnSafe = !!(stance & 2); p.repairing = (stance >> 2) & 1; p.mv = (stance >> 3) & 3;
     players.set(id, p);
   }
   const vehicles = new Map();
@@ -3046,6 +3047,8 @@ function onLocalEvents(ev, inp) {
   if (ev.magSeated) audio.reload('seat');
   if (ev.reloaded) audio.reload('ready');
   if (ev.jumped) audio.step(null, true, false);
+  if (ev.climbed) moveSound(ev.climbed, null);
+  if (ev.slid) moveSound(MOVE.SLIDE, null);
   if (ev.landed > 4) { audio.step(null, true, false); G.recoilV -= 0.4; G.shake += Math.min(0.4, ev.landed / 30); }
 }
 
@@ -3313,7 +3316,16 @@ function frameBody(now) {
     G.adsV = 0;
     G.adsT += (adsWant - G.adsT) * Math.min(1, dt * 14);
   }
-  G.crouchT += ((s.crouch ? 1 : 0) - G.crouchT) * Math.min(1, dt * 12);
+  const climbing = s.mv === MOVE.VAULT || s.mv === MOVE.MANTLE;
+  G.crouchT += ((s.crouch || climbing ? 1 : 0) - G.crouchT) * Math.min(1, dt * 12);
+  // a move's camera: over a wall the view rolls and dips a little with the body; in a slide it leans back and rolls
+  // into the lead leg's side, the field of view a touch wider (eased in and out)
+  const mvU = s.mv && s.mvDur ? s.mvT / s.mvDur : 0;
+  G.mvCam = (G.mvCam || 0) + ((s.mv ? 1 : 0) - (G.mvCam || 0)) * Math.min(1, dt * (s.mv ? 14 : 6));
+  if (s.mv) G.mvKind = s.mv;
+  G.mvDip = climbing ? 0.85 * Math.sin(Math.PI * Math.min(1, mvU * 1.15)) : 0;
+  G.mvRoll = G.mvKind === MOVE.SLIDE ? 0.07 * G.mvCam : climbing ? 0.09 * Math.sin(Math.PI * mvU) : (G.mvRoll || 0) * Math.max(0, 1 - dt * 8);
+  G.mvPitch = G.mvKind === MOVE.SLIDE ? 0.05 * G.mvCam : climbing ? -0.06 * Math.sin(Math.PI * Math.min(1, mvU * 1.6)) : (G.mvPitch || 0) * Math.max(0, 1 - dt * 8);
   G.proneT = (G.proneT || 0) + ((s.prone ? 1 : 0) - (G.proneT || 0)) * Math.min(1, dt * 6);   // getting down/up takes ~0.4 s
   G.eyeH = lerp(lerp(PLAYER.eye, PLAYER.crouchEye, G.crouchT), PLAYER.proneEye, G.proneT);
   const hs = Math.hypot(s.vx, s.vz);
@@ -3485,6 +3497,7 @@ function frameBody(now) {
   }
   const shk = G.shake * G.shake;
   stepKick(dt); yaw += kick.yaw; pitch += kick.pitch;
+  if (G.alive && !inVeh) { roll += G.mvRoll || 0; pitch += G.mvPitch || 0; }   // a vault, mantle or slide (G.mvRoll / mvPitch)
   yaw += (Math.sin(G.time * 37) * 0.012 + Math.sin(G.time * 23) * 0.008) * shk;
   pitch += (Math.cos(G.time * 31) * 0.012) * shk + (inVeh ? 0 : G.recoil * 0.02);
   roll += Math.sin(G.time * 29) * 0.01 * shk;
@@ -3499,7 +3512,7 @@ function frameBody(now) {
     yaw += Math.sin(G.bob + 0.6) * 0.004 * k;
   }
   const fovBase = (settings.fov * Math.PI) / 180;
-  let fov = lerp(fovBase, s.weapon === 0 ? fovBase * 0.62 : fovBase * 0.8, G.adsT) * (1 + 0.06 * G.sprintT);
+  let fov = lerp(fovBase, s.weapon === 0 ? fovBase * 0.62 : fovBase * 0.8, G.adsT) * (1 + 0.06 * G.sprintT + (G.mvKind === MOVE.SLIDE ? 0.05 * (G.mvCam || 0) : 0));
   if (inVeh && VDEF[inVeh.type].seats[s.seat].cam === 'chin') fov = fovBase * 0.85;
   // in a tank, aim zooms the view a little (the cannon and the roof gun alike); eased, visual only
   G.vehZoomT = (G.vehZoomT || 0) + ((inVeh && inVeh.type === VT.TANK && G.aimHeld ? 1 : 0) - (G.vehZoomT || 0)) * Math.min(1, dt * 10);
@@ -3627,6 +3640,7 @@ function frameBody(now) {
       tool: G.toolT >= 0.5 ? G.toolK : -1, toolDip: G.toolT >= 0.5 ? (1 - G.toolT) * 2 : 0,
     };
     if (G.toolT > 0 && G.toolT < 0.5) vmIn.switchT = Math.max(vmIn.switchT, G.toolT * 2);   // the gun dips out before the wrench comes up
+    if (G.mvDip > 0) vmIn.switchT = Math.max(vmIn.switchT, G.mvDip);   // over a wall the gun swings down out of the way
     const kitT = G.time - G.kitThrowT;
     if (kitT < 0.5) vmIn.switchT = Math.max(vmIn.switchT, Math.sin(kitT / 0.5 * Math.PI) * 0.8);   // a kit thrown: the gun drops a moment
     G.vmGun = writeViewModel(vm, vmIn); pm('v.weapon');
@@ -3904,6 +3918,8 @@ function updateRemote(renderTick, dt) {
     r.x = nx; r.y = ny; r.z = nz;
     r.yaw = lerpAngle(pa.yaw, pb.yaw, tt); r.pitch = lerp(pa.pitch, pb.pitch, tt);
     const src = tt < 0.5 ? pa : pb;
+    const mv = src.alive && src.veh < 0 ? src.mv || 0 : 0;
+    if (mv !== (r.mv || 0)) { if (mv) { r.mvAt = G.time; if (id !== G.myId) moveSound(mv, [r.x, r.y, r.z]); } r.mv = mv; }
     r.alive = src.alive; r.team = src.team; r.crouch = src.crouch; r.prone = src.prone; r.weapon = src.weapon; r.reload = src.reload; r.health = src.health; r.ads = src.ads; r.sprint = src.sprint;
     r.veh = src.veh; r.seat = src.seat; r.spawnSafe = src.spawnSafe; r.repairing = src.alive && src.veh < 0 ? src.repairing : 0; r.squad = G.roster.get(id)?.squad;
     if (wasAlive && !r.alive && !r.deadAt) r.deadAt = G.time;
@@ -5097,6 +5113,15 @@ pickClass(Number((() => { try { return localStorage.getItem('bf.class'); } catch
 // kill confirmation: banner with multi-kill and streak, plus a rising two-note sting
 const MULTI = ['', '', 'DOUBLE KILL', 'TRIPLE KILL', 'MULTI KILL'];
 let bannerT = 0;
+// ---------------- moves (docs/aaa-plan.md 1d) ----------------
+// how long each move takes on another soldier's body (characters.js plays its clip over it from when the stance bit came
+// on; a mantle's real time depends on the height, which isn't sent: its middle), and what it sounds like
+const MOVE_SECS = [1, MOVE.vaultDur, (MOVE.mantleDur[0] + MOVE.mantleDur[1]) / 2, MOVE.slideDur];
+function moveSound(kind, pos) {
+  if (kind === MOVE.SLIDE) audio.slide(pos);
+  else audio.vault(pos, kind === MOVE.MANTLE);
+}
+
 // ---------------- hit feedback (docs/aaa-plan.md 1b) ----------------
 const BLAST_KW = new Set([KW.LAUNCHER, KW.GRENADE, KW.CANNON, KW.HROCKETS, KW.WRECK]);
 const POOL_KW = new Set([KW.RIFLE, KW.MG, KW.KNIFE, KW.LAUNCHER, KW.GRENADE, KW.CANNON, KW.HROCKETS]);   // (a pool under the body: not for a fall, fire, a mast, drowning...)

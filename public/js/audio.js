@@ -337,6 +337,27 @@ export class Audio extends AudioCore {
     }
     if (kill) this._noise(o, t + 0.07, 0.12, { type: 'lowpass', freq: 500, gain: 0.5, attack: 0.01, decay: 0.12, buffer: this.brown });
   }
+  // over a wall or up onto a ledge (docs/aaa-plan.md 1d): a hand slapping onto the top, the kit and webbing jolting,
+  // cloth dragged over the edge; a mantle a heavier scrabble. pos null: one's own.
+  vault(pos, mantle = false) {
+    const c = this._chain(pos, pos ? 0.4 : 0.28, 40);   // (over a footstep, under the battle)
+    if (!c) return;
+    const o = c.out, t = c.when, r = 0.92 + Math.random() * 0.16;
+    this._noise(o, t, 0.05, { type: 'lowpass', freq: 900 * r, gain: 0.7, decay: 0.05, buffer: this.brown });           // the hand on the top
+    this._noise(o, t + 0.004, 0.018, { freq: 2600 * r, q: 1.2, gain: 0.35, decay: 0.018 });
+    this._metal(o, t + 0.05, [1480 * r, 2290 * r, 3180 * r], 0.06, 0.05);                                               // buckles and the sling's swivel
+    this._noise(o, t + 0.06, mantle ? 0.45 : 0.28, { freq: 1700 * r, q: 0.7, gain: 0.3, attack: 0.03, decay: mantle ? 0.45 : 0.28, sweepTo: 900 });   // cloth over the edge
+    if (mantle) this._noise(o, t + 0.22, 0.08, { type: 'lowpass', freq: 600, gain: 0.55, decay: 0.08, buffer: this.brown });   // the knee onto it
+  }
+  // a slide: boots and hip grinding over the ground, a gritty rush slowing as it slows, a scatter of grit at the start
+  slide(pos) {
+    const c = this._chain(pos, pos ? 0.4 : 0.3, 45);
+    if (!c) return;
+    const o = c.out, t = c.when;
+    this._noise(o, t, 0.8, { freq: 1300, q: 0.6, gain: 0.5, attack: 0.02, decay: 0.8, sweepTo: 500 });
+    this._noise(o, t, 0.7, { type: 'lowpass', freq: 420, gain: 0.45, attack: 0.03, decay: 0.7, buffer: this.brown });
+    this._noise(o, t, 0.12, { freq: 3800, q: 1.4, gain: 0.25, decay: 0.12 });
+  }
   // a hit on a vehicle, heard by whoever made it (the hit marker's sound for vehicles): on a tank's armour a heavy
   // dull clank, or - when it did nothing (glance) - a ricochet's bright ping and whine; on a thin-skinned vehicle
   // (jeep, helicopter, boat) a tinny bang. dead: the kill's thud after it.

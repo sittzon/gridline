@@ -1,7 +1,7 @@
 // Shared player simulation (movement + weapon state machine).
 // The server runs this authoritatively; the client runs the exact same code for prediction
 // and replays un-acknowledged inputs after each snapshot (reconciliation).
-import { PLAYER, BTN, WEAPONS, GRENADE, SWITCH_TIME, AMMO_CRATE, RIFLE_HANDLING, SWIM } from './constants.js';
+import { PLAYER, BTN, WEAPONS, GRENADE, SWITCH_TIME, AMMO_CRATE, RIFLE_HANDLING, SWIM, MOVE } from './constants.js';
 import { PLAY_BOUND, WATER_LEVEL, boxTop } from './map.js';
 import { clamp, mulberry32, dirFromAngles } from '../fieldkit/core/math.js';
 import { toLocalX, toLocalZ, toWorldX, toWorldZ } from './frames.js';
@@ -13,6 +13,7 @@ export function createPlayerState() {
     weapon: 0, mag: [WEAPONS[0].mag, WEAPONS[1].mag], reserve: [WEAPONS[0].reserve, WEAPONS[1].reserve],
     raise: 0, cooldown: 0, reload: 0, switchT: 0, bloom: 0, grenades: GRENADE.count, nadeCd: 0,
     trigHeld: 0, gHeld: 0, alive: 0, veh: -1, seat: 0,
+    mv: 0, mvT: 0, mvDur: 0, mvX0: 0, mvY0: 0, mvZ0: 0, mvX1: 0, mvY1: 0, mvZ1: 0, mvTop: 0,   // a move under way (MOVE: vault, mantle, slide)
   };
 }
 
@@ -20,11 +21,12 @@ export function resetLoadout(s) {
   s.weapon = 0; s.mag[0] = WEAPONS[0].mag; s.mag[1] = WEAPONS[1].mag;
   s.reserve[0] = WEAPONS[0].reserve; s.reserve[1] = WEAPONS[1].reserve;
   s.raise = s.sprint = s.trigHeld = s.gHeld = 0; s.cooldown = 0; s.reload = 0; s.switchT = 0; s.bloom = 0; s.grenades = GRENADE.count; s.nadeCd = 0;
-  s.vx = s.vy = s.vz = 0; s.crouch = 0; s.prone = 0; s.ads = 0; s.veh = -1; s.seat = 0;
+  s.vx = s.vy = s.vz = 0; s.crouch = 0; s.prone = 0; s.ads = 0; s.veh = -1; s.seat = 0; s.mv = 0;
 }
 
 const FIELDS = ['x', 'y', 'z', 'vx', 'vy', 'vz', 'yaw', 'pitch', 'onGround', 'crouch', 'prone', 'ads', 'sprint', 'weapon', 'cooldown',
-  'reload', 'raise', 'switchT', 'bloom', 'grenades', 'nadeCd', 'trigHeld', 'gHeld', 'alive', 'veh', 'seat'];
+  'reload', 'raise', 'switchT', 'bloom', 'grenades', 'nadeCd', 'trigHeld', 'gHeld', 'alive', 'veh', 'seat',
+  'mv', 'mvT', 'mvDur', 'mvX0', 'mvY0', 'mvZ0', 'mvX1', 'mvY1', 'mvZ1', 'mvTop'];
 export function copyPlayerState(dst, src) {
   for (const f of FIELDS) dst[f] = src[f];
   dst.mag[0] = src.mag[0]; dst.mag[1] = src.mag[1];
@@ -32,10 +34,12 @@ export function copyPlayerState(dst, src) {
   return dst;
 }
 
-export const playerHeight = (s) => (s.prone ? PLAYER.proneHeight : s.crouch ? PLAYER.crouchHeight : PLAYER.height);
-export const eyeHeight = (s) => (s.prone ? PLAYER.proneEye : s.crouch ? PLAYER.crouchEye : PLAYER.eye);
+// vaulting or mantling the soldier is crouch-sized (tucked over the wall)
+const climbing = (s) => s.mv === MOVE.VAULT || s.mv === MOVE.MANTLE;
+export const playerHeight = (s) => (s.prone ? PLAYER.proneHeight : s.crouch || climbing(s) ? PLAYER.crouchHeight : PLAYER.height);
+export const eyeHeight = (s) => (s.prone ? PLAYER.proneEye : s.crouch || climbing(s) ? PLAYER.crouchEye : PLAYER.eye);
 // 0 standing, 1 crouched, 2 prone (hitboxes & lag-compensation history)
-export const stanceOf = (s) => (s.prone ? 2 : s.crouch ? 1 : 0);
+export const stanceOf = (s) => (s.prone ? 2 : s.crouch || climbing(s) ? 1 : 0);
 
 const tmp = [];
 const EPS = 1e-4;
@@ -160,35 +164,8 @@ function postPush(s, map, h) {
   }
 }
 
-export function stepPlayer(s, inp, map, dt) {
-  const ev = { fired: -1, spread: 0, threw: false, reloaded: false, jumped: false, landed: 0 };
-  if (!s.alive) return ev;
-  const b = inp.buttons;
-  s.yaw = inp.yaw;
-  s.pitch = clamp(inp.pitch, -1.45, 1.45);
-  if (s.veh >= 0) { s.trigHeld = (b & BTN.FIRE) ? 1 : 0; s.gHeld = (b & BTN.GRENADE) ? 1 : 0; s.vx = s.vy = s.vz = 0; return ev; }
-
-  // --- stance ---
-  const swim = isSwimming(s, map);
-  const wantCrouch = (b & BTN.CROUCH) !== 0 && !swim, wantProne = (b & BTN.PRONE) !== 0;
-  const deep = s.y < WATER_LEVEL - 0.25;
-  if (wantProne && s.onGround && !deep) { s.prone = 1; s.crouch = 0; }
-  else if (s.prone && (!wantProne || deep)) {
-    // get up only where there's room: to a crouch if that's all that fits
-    if (!blocked(map, s.x, s.y + EPS, s.z, wantCrouch ? PLAYER.crouchHeight : PLAYER.height)) s.prone = 0;
-    else if (!blocked(map, s.x, s.y + EPS, s.z, PLAYER.crouchHeight)) { s.prone = 0; s.crouch = 1; }
-  }
-  if (!s.prone) {
-    if (wantCrouch) s.crouch = 1;
-    else if (s.crouch && !blocked(map, s.x, s.y + EPS, s.z, PLAYER.height)) s.crouch = 0;
-  }
-  const mx = clamp(inp.mx, -1, 1), mz = clamp(inp.mz, -1, 1);
-  s.ads = (b & BTN.ADS) && !s.switchT && !swim && WEAPONS[s.weapon].kind !== 'melee' ? 1 : 0;
-  const wasSprinting = s.sprint;
-  s.sprint = (b & BTN.SPRINT) && mz > 0.3 && !s.crouch && !s.prone && !s.ads && !swim && !(b & BTN.FIRE) && s.reload <= 0 ? 1 : 0;
-
-  s.raise = wasSprinting && !s.sprint && s.weapon === 0 ? RIFLE_HANDLING.raise : Math.max(0, s.raise - dt);
-
+// on foot: walking, running, sliding, jumping and falling, against the boxes, fences, posts and the ground
+function moveOnFoot(s, map, dt, b, mx, mz, swim, ev) {
   // --- horizontal movement ---
   let speed = s.prone ? PLAYER.proneSpeed : s.crouch ? PLAYER.crouchSpeed : s.ads ? PLAYER.adsSpeed : s.sprint ? PLAYER.sprint : PLAYER.walk;
   const inWater = s.y < WATER_LEVEL - 0.35;
@@ -201,13 +178,19 @@ export function stepPlayer(s, inp, map, dt) {
   let wx = -sy * mz + cy * mx, wz = -cy * mz - sy * mx;
   const wl = Math.hypot(wx, wz);
   if (wl > 1) { wx /= wl; wz /= wl; }
-  const tx = wx * speed, tz = wz * speed;
-  const acc = (s.onGround ? PLAYER.groundAccel : PLAYER.airAccel) * dt;
-  let ddx = tx - s.vx, ddz = tz - s.vz;
-  const dl = Math.hypot(ddx, ddz);
-  if (dl > acc) { ddx *= acc / dl; ddz *= acc / dl; }
-  s.vx += ddx; s.vz += ddz;
+  if (s.mv === MOVE.SLIDE) {   // sliding: straight on, slowing evenly
+    const v = MOVE.slideSpeed + (MOVE.slideEnd - MOVE.slideSpeed) * Math.min(1, s.mvT / s.mvDur);
+    s.vx = s.mvX1 * v; s.vz = s.mvZ1 * v;
+  } else {
+    const tx = wx * speed, tz = wz * speed;
+    const acc = (s.onGround ? PLAYER.groundAccel : PLAYER.airAccel) * dt;
+    let ddx = tx - s.vx, ddz = tz - s.vz;
+    const dl = Math.hypot(ddx, ddz);
+    if (dl > acc) { ddx *= acc / dl; ddz *= acc / dl; }
+    s.vx += ddx; s.vz += ddz;
+  }
 
+  if ((b & BTN.JUMP) && s.onGround && !s.crouch && !s.prone && !swim && !s.mv && mz > 0.3 && startClimb(s, map)) { ev.climbed = s.mv; stepClimb(s, dt, ev); return; }
   if ((b & BTN.JUMP) && s.onGround && !s.crouch && !s.prone) { s.vy = PLAYER.jump * (inWater ? 0.6 : wired ? 0.45 : 1); s.onGround = 0; ev.jumped = true; }
   s.vy += PLAYER.gravity * dt;
   if (s.vy < -40) s.vy = -40;
@@ -216,8 +199,10 @@ export function stepPlayer(s, inp, map, dt) {
   const wasGround = s.onGround;
   // grounded step-ups, plus mantling onto low cover at the top of a jump
   const canStep = wasGround || s.vy < 2.5, px = s.x, pz = s.z;
+  const vWant = Math.hypot(s.vx, s.vz);
   moveAxis(s, map, 0, s.vx * dt, h, canStep);
   moveAxis(s, map, 2, s.vz * dt, h, canStep);
+  if (s.mv === MOVE.SLIDE && Math.hypot(s.x - px, s.z - pz) < vWant * dt * 0.3) s.mv = 0;   // ran into something
   fencePush(s, map, h, px, pz);
   postPush(s, map, h);
   const pb = map.hardBound ?? map.playBound ?? PLAY_BOUND;   // (the hard limit out in the land beyond the combat area: shared/skirt.js)
@@ -257,6 +242,142 @@ export function stepPlayer(s, inp, map, dt) {
     if ((!bx.ramp && touches(map, bx, s.x, s.z)) || (bx.ramp && Math.abs(boxTop(bx, s.x, s.z) - s.y) < RAMP_TOL)) { s.onGround = 1; break; }
   }
   if (s.onGround && !wasGround) ev.landed = -prevVy;
+}
+
+// ---- vault, mantle (docs/aaa-plan.md 1d) ----
+// A jump with a low wall in front, moving forward: over it if it's thin enough and there's somewhere to land on the far
+// side (a vault), else up onto it if there's room to stand on top (a mantle). Found with the same box queries as
+// movement, so the server and the predicting client agree. The move itself is a scripted path (stepClimb).
+const PROBE = 0.2, tmp2 = [];
+function nearBox(map, b, x, z, rad) {
+  if (b.fr === undefined) return true;
+  map.nearestXZ(b, x, z, nq);
+  const dx = nq[0] - x, dz = nq[1] - z;
+  return dx * dx + dz * dz < rad * rad;
+}
+// the highest top of the boxes in a thin column at (x, z) reaching into [y0, y1]; -Infinity: none
+function obstacleTop(map, x, z, y0, y1) {
+  let top = -Infinity;
+  for (const b of map.queryBoxes(x - PROBE, y0, z - PROBE, x + PROBE, y1, z + PROBE, tmp2)) {
+    if (b.ramp || !nearBox(map, b, x, z, PROBE)) continue;
+    const t = boxTop(b, x, z);
+    if (t > top) top = t;
+  }
+  return top;
+}
+// what a soldier landing at (x, z) from above y would stand on: the highest box top under y, or the ground
+function groundUnder(map, x, z, y) {
+  let g = map.solidAt ? map.solidAt(x, z) : map.heightAt(x, z);
+  const r = PLAYER.radius;
+  for (const b of map.queryBoxes(x - r, g, z - r, x + r, y, z + r, tmp2)) {
+    if (!touches(map, b, x, z)) continue;
+    const t = boxTop(b, x, z);
+    if (t <= y + EPS && t > g) g = t;
+  }
+  return g;
+}
+function beginMove(s, kind, x1, y1, z1, top, dur) {
+  s.mv = kind; s.mvT = 0; s.mvDur = dur;
+  s.mvX0 = s.x; s.mvY0 = s.y; s.mvZ0 = s.z; s.mvX1 = x1; s.mvY1 = y1; s.mvZ1 = z1; s.mvTop = top + MOVE.clear;
+  s.vx = s.vy = s.vz = 0; s.sprint = 0; s.ads = 0; s.onGround = 0;
+  return true;
+}
+function startClimb(s, map) {
+  const fx = -Math.sin(s.yaw), fz = -Math.cos(s.yaw);
+  for (const d of MOVE.reach) {
+    const x = s.x + fx * d, z = s.z + fz * d;
+    const top = obstacleTop(map, x, z, s.y + PLAYER.stepHeight, s.y + MOVE.mantleMax + 0.4);
+    if (top === -Infinity) continue;
+    const h = top - s.y;
+    if (h <= PLAYER.stepHeight || h > MOVE.mantleMax) return false;
+    if (blocked(map, x, top + EPS, z, PLAYER.crouchHeight)) return false;   // no room over it
+    if (h <= MOVE.vaultMax) {
+      for (let k = 1; k * 0.2 <= MOVE.depth + 1e-6; k++) {
+        const ex = x + fx * k * 0.2, ez = z + fz * k * 0.2;
+        if (obstacleTop(map, ex, ez, top - 0.3, top - 0.05) !== -Infinity) continue;   // still over the wall
+        const lx = ex + fx * (PLAYER.radius + 0.15), lz = ez + fz * (PLAYER.radius + 0.15);
+        const ly = groundUnder(map, lx, lz, top - 0.05);
+        if (ly < s.y - MOVE.drop || blocked(map, lx, ly + EPS, lz, PLAYER.height) || blocked(map, ex, top + EPS, ez, PLAYER.crouchHeight)) break;
+        return beginMove(s, MOVE.VAULT, lx, ly, lz, top, MOVE.vaultDur);
+      }
+    }
+    const mx = x + fx * 0.3, mz = z + fz * 0.3;   // mantle: stand on the top, a little in from its edge
+    if (Math.abs(obstacleTop(map, mx, mz, top - 0.3, top + 0.05) - top) < 0.06 && !blocked(map, mx, top + EPS, mz, PLAYER.height)) {
+      const k = (h - PLAYER.stepHeight) / (MOVE.mantleMax - PLAYER.stepHeight);
+      return beginMove(s, MOVE.MANTLE, mx, top, mz, top, MOVE.mantleDur[0] + (MOVE.mantleDur[1] - MOVE.mantleDur[0]) * k);
+    }
+    return false;
+  }
+  return false;
+}
+const smooth = (u) => u * u * (3 - 2 * u);
+// a move ends within this of its time: its clock goes to the client as a float32, and a hair's difference must not end
+// it a tick sooner there than on the server
+const MV_EPS = 1e-4;
+// the scripted path: a vault crosses at an even pace, the feet up over the top by 45% of the way and down to the
+// landing; a mantle goes up first (hands on the top, a knee over) and forward after. At the end he stands where it
+// was checked he can, a vault carrying on at a jog.
+function stepClimb(s, dt, ev) {
+  s.mvT = Math.min(s.mvDur, s.mvT + dt);
+  const u = s.mvT >= s.mvDur - MV_EPS ? 1 : s.mvT / s.mvDur;
+  let hu, y;
+  if (s.mv === MOVE.VAULT) {
+    hu = u;
+    y = u < 0.45 ? s.mvY0 + (s.mvTop - s.mvY0) * (1 - (1 - u / 0.45) ** 2) : s.mvTop + (s.mvY1 - s.mvTop) * ((u - 0.45) / 0.55) ** 2;
+  } else {
+    hu = u < 0.4 ? 0 : smooth((u - 0.4) / 0.6);
+    y = u < 0.7 ? s.mvY0 + (s.mvTop - s.mvY0) * smooth(u / 0.7) : s.mvTop + (s.mvY1 - s.mvTop) * smooth((u - 0.7) / 0.3);
+  }
+  s.x = s.mvX0 + (s.mvX1 - s.mvX0) * hu; s.y = y; s.z = s.mvZ0 + (s.mvZ1 - s.mvZ0) * hu;
+  s.vx = s.vz = s.vy = 0; s.onGround = 0;
+  if (u >= 1) {
+    s.x = s.mvX1; s.y = s.mvY1; s.z = s.mvZ1; s.onGround = 1;
+    if (s.mv === MOVE.VAULT) { s.vx = -Math.sin(s.yaw) * MOVE.vaultCarry; s.vz = -Math.cos(s.yaw) * MOVE.vaultCarry; ev.landed = 3; }
+    else ev.landed = 1;
+    s.mv = 0;
+  }
+}
+
+export function stepPlayer(s, inp, map, dt) {
+  const ev = { fired: -1, spread: 0, threw: false, reloaded: false, jumped: false, landed: 0 };
+  if (!s.alive) return ev;
+  const b = inp.buttons;
+  s.yaw = inp.yaw;
+  s.pitch = clamp(inp.pitch, -1.45, 1.45);
+  if (s.veh >= 0) { s.trigHeld = (b & BTN.FIRE) ? 1 : 0; s.gHeld = (b & BTN.GRENADE) ? 1 : 0; s.vx = s.vy = s.vz = 0; return ev; }
+
+  // --- stance ---
+  const swim = isSwimming(s, map);
+  const wantCrouch = (b & BTN.CROUCH) !== 0 && !swim, wantProne = (b & BTN.PRONE) !== 0;
+  const deep = s.y < WATER_LEVEL - 0.25;
+  if (wantProne && s.onGround && !deep) { s.prone = 1; s.crouch = 0; }
+  else if (s.prone && (!wantProne || deep)) {
+    // get up only where there's room: to a crouch if that's all that fits
+    if (!blocked(map, s.x, s.y + EPS, s.z, wantCrouch ? PLAYER.crouchHeight : PLAYER.height)) s.prone = 0;
+    else if (!blocked(map, s.x, s.y + EPS, s.z, PLAYER.crouchHeight)) { s.prone = 0; s.crouch = 1; }
+  }
+  if (!s.prone) {
+    if (wantCrouch) s.crouch = 1;
+    else if (s.crouch && !blocked(map, s.x, s.y + EPS, s.z, PLAYER.height)) s.crouch = 0;
+  }
+  const mx = clamp(inp.mx, -1, 1), mz = clamp(inp.mz, -1, 1);
+  s.ads = (b & BTN.ADS) && !s.switchT && !swim && WEAPONS[s.weapon].kind !== 'melee' ? 1 : 0;
+  const wasSprinting = s.sprint;
+  s.sprint = (b & BTN.SPRINT) && mz > 0.3 && !s.crouch && !s.prone && !s.ads && !swim && !(b & BTN.FIRE) && s.reload <= 0 && !s.mv ? 1 : 0;
+  // slide: crouching from a sprint at speed; it runs down from MOVE.slideSpeed over slideDur, ended early by letting
+  // go of crouch, leaving the ground, going prone or swimming (and in moveOnFoot by running into something)
+  if (s.mv === MOVE.SLIDE) {
+    s.mvT += dt;
+    if (!wantCrouch || s.prone || swim || !s.onGround || s.mvT >= s.mvDur - MV_EPS) s.mv = 0;
+  } else if (!s.mv && wantCrouch && wasSprinting && s.onGround && !s.prone && Math.hypot(s.vx, s.vz) >= MOVE.slideMin) {
+    const v = Math.hypot(s.vx, s.vz);
+    s.mv = MOVE.SLIDE; s.mvT = 0; s.mvDur = MOVE.slideDur; s.mvX1 = s.vx / v; s.mvZ1 = s.vz / v; ev.slid = true;
+  }
+
+  s.raise = wasSprinting && !s.sprint && s.weapon === 0 ? RIFLE_HANDLING.raise : Math.max(0, s.raise - dt);
+
+  if (climbing(s)) stepClimb(s, dt, ev);
+  else moveOnFoot(s, map, dt, b, mx, mz, swim, ev);
 
   // --- weapons ---
   const W = WEAPONS[s.weapon];
@@ -291,8 +412,8 @@ export function stepPlayer(s, inp, map, dt) {
   const fire = (b & BTN.FIRE) !== 0;
   if (Wc.kind === 'melee') {
     // knife: one stab per click, no ammo
-    if (fire && !s.trigHeld && s.switchT <= 0 && s.cooldown <= 0) { s.cooldown = Wc.interval; ev.fired = wi; ev.spread = 0; }
-  } else if (fire && !swim && s.switchT <= 0 && s.raise <= 0 && s.reload <= 0 && s.cooldown <= 0) {
+    if (fire && !s.trigHeld && !climbing(s) && s.switchT <= 0 && s.cooldown <= 0) { s.cooldown = Wc.interval; ev.fired = wi; ev.spread = 0; }
+  } else if (fire && !swim && !climbing(s) && s.switchT <= 0 && s.raise <= 0 && s.reload <= 0 && s.cooldown <= 0) {
     if (s.mag[wi] > 0) {
       if (Wc.auto || !s.trigHeld) {
         s.mag[wi]--;
@@ -312,7 +433,7 @@ export function stepPlayer(s, inp, map, dt) {
 
   if (s.nadeCd > 0) s.nadeCd -= dt;
   const gr = (b & BTN.GRENADE) !== 0;
-  if (gr && !s.gHeld && !swim && s.nadeCd <= 0 && s.grenades > 0 && s.switchT <= 0) {
+  if (gr && !s.gHeld && !swim && !climbing(s) && s.nadeCd <= 0 && s.grenades > 0 && s.switchT <= 0) {
     s.grenades--; s.nadeCd = GRENADE.cooldown; ev.threw = true;
   }
   s.gHeld = gr ? 1 : 0;

@@ -2319,6 +2319,45 @@ def death_prone_pose(f):
     P['neck_01'] = (P['neck_01'][0] - 12 * jolt, 0, 0)
     return P
 
+def ramp(f, a, b):
+    return max(0.0, min(1.0, (f - a) / (b - a)))
+
+def vault_pose(f):
+    """over a low wall (shared/sim.js plays the path; this is the body on it, f 0..1 of the move): a spring off the
+    feet, knees tucked up and the hips turned a little as the body passes over the top (~0.45), legs reaching down
+    and a dip at the knees on landing. Arms stay on the rifle (IK)."""
+    spring = math.sin(math.pi * ramp(f, 0.0, 0.2))
+    tuck = math.sin(math.pi * ramp(f, 0.08, 0.78))
+    land = math.sin(math.pi * ramp(f, 0.72, 1.0))
+    return {'pelvis': (22 * tuck + 6 * spring, 0, 16 * tuck), 'spine_01': (8 * tuck, 0, -6 * tuck), 'spine_02': (8 * tuck + 4 * spring, 0, -5 * tuck),
+            'neck_01': (-12 * tuck, 0, 4 * tuck), 'head': (-8 * tuck, 0, 6 * tuck),
+            'thigh_l': (-128 * tuck - 30 * spring - 45 * land, -6 * tuck, 0), 'calf_l': (135 * tuck + 45 * spring + 80 * land, 0, 0), 'foot_l': (-20 * tuck + 15 * land, 0, 0),
+            'thigh_r': (-110 * tuck - 25 * spring - 50 * land, 12 * tuck, 0), 'calf_r': (125 * tuck + 40 * spring + 85 * land, 0, 0), 'foot_r': (-15 * tuck + 15 * land, 0, 0),
+            'pelvis@': (0, 0.02 * tuck, -0.4 * tuck - 0.12 * spring - 0.2 * land)}
+
+def mantle_pose(f):
+    """up onto a ledge (the sim lifts him over 0..0.7 and moves him on over 0.4..1): a crouch to push off, legs
+    scrambling as he's pulled up, the right knee up onto the top, then standing up on it"""
+    push = math.sin(math.pi * ramp(f, 0.0, 0.25))
+    hang = math.sin(math.pi * ramp(f, 0.15, 0.62))
+    knee = math.sin(math.pi * ramp(f, 0.42, 0.95))
+    return {'pelvis': (14 * push + 30 * knee + 8 * hang, 0, 4 * knee), 'spine_01': (6 * hang + 12 * knee, 0, 0), 'spine_02': (6 * hang + 10 * knee, 0, 0),
+            'neck_01': (-10 * hang - 14 * knee, 0, 0), 'head': (-8 * hang - 6 * knee, 0, 0),
+            'thigh_l': (-30 * push - 25 * hang - 30 * knee, 0, 0), 'calf_l': (50 * push + 55 * hang + 70 * knee, 0, 0), 'foot_l': (25 * hang, 0, 0),
+            'thigh_r': (-25 * push - 45 * hang - 100 * knee, 6 * knee, 0), 'calf_r': (45 * push + 70 * hang + 120 * knee, 0, 0), 'foot_r': (20 * hang - 15 * knee, 0, 0),
+            'pelvis@': (0, 0.05 * knee, -0.2 * push - 0.12 * hang - 0.3 * knee)}
+
+def slide_pose(f):
+    """sliding on (f 0..1 of the slide): down onto the left hip, the left leg out in front nearly straight, the right
+    tucked under it, leaning back with the head up, the hips turned a little; in over the first tenth, out over the
+    last"""
+    k = ramp(f, 0.0, 0.12) * (1 - ramp(f, 0.86, 1.0))
+    return {'pelvis': (-30 * k, 8 * k, 22 * k), 'spine_01': (10 * k, 0, -6 * k), 'spine_02': (10 * k, 0, -8 * k), 'spine_03': (6 * k, 0, 0),
+            'neck_01': (8 * k, 0, -6 * k), 'head': (6 * k, 0, -6 * k),
+            'thigh_l': (-62 * k, -8 * k, 0), 'calf_l': (12 * k, 0, 0), 'foot_l': (-10 * k, 0, 0),
+            'thigh_r': (-6 * k, 14 * k, 10 * k), 'calf_r': (118 * k, 0, 0), 'foot_r': (30 * k, 0, 0),
+            'pelvis@': (0, 0.12 * k, -0.6 * k)}
+
 def sit_pose(t=0.0):
     """riding in a vehicle: knees apart, feet braced flat on the floor, slouched a little into the seat back, the
     body rocking with the ride"""
@@ -2367,6 +2406,9 @@ def build_clips():
         'death_blast': (48, False, 0.0, death_blast_pose),
         'death_crouch': (40, False, 0.0, death_crouch_pose),
         'death_prone': (36, False, 0.0, death_prone_pose),
+        'vault':       (24, False, 0.0, vault_pose),
+        'mantle':      (30, False, 0.0, mantle_pose),
+        'slide':       (30, False, 0.0, slide_pose),
         'sit':         (120, True, 0.0, sit_pose),
         'drive':       (120, True, 0.0, drive_pose),
         'grip':        (2, True, 0.0, lambda t: dict(GRIP)),

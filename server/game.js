@@ -1878,7 +1878,7 @@ export class Game {
       c.u16(((wrapAngle(s.yaw) + Math.PI) / (Math.PI * 2)) * 65535).i16(s.pitch * 20000);
       c.u8(Math.ceil(Math.max(0, p.health))).u8(s.weapon);
       const safe = this.safeSquadMate(p);
-      c.u8(s.veh < 0 ? 255 : s.veh).u8(s.seat).u8(s.prone | (safe << 1) | ((p.repairing >= 0 ? 1 : 0) << 2));   // (bit 2: an engineer at work)
+      c.u8(s.veh < 0 ? 255 : s.veh).u8(s.seat).u8(s.prone | (safe << 1) | ((p.repairing >= 0 ? 1 : 0) << 2) | ((s.mv & 3) << 3));   // (bit 2: an engineer at work; bits 3-4: a move under way, MOVE)
     }
     const vis = this.vehicles.filter((v) => !v.hidden);
     c.u8(vis.length);

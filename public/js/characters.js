@@ -244,6 +244,9 @@ export const WHEEL_GRIP = { r: { y: norm([0, 0.3, -0.95]), z: norm([-1, 0, 0]) }
 
 // the death clips by p.deathVar (main.js deathFall): backwards, onto the face, down on the left side (the first three
 // also the fallback pick by id), down on the right side, thrown back by a blast, folding from a crouch, going limp prone
+// the move clips by p.mv (MOVE in constants.js: 1 vault, 2 mantle, 3 slide), played at p.mvU (0..1 of the move) over
+// everything but a death; faded in and out in a few hundredths of a second
+const MOVE_CLIPS = [null, 'vault', 'mantle', 'slide'];
 export const DEATHS = ['death', 'death_fwd', 'death_side', 'death_side_r', 'death_blast', 'death_crouch', 'death_prone'];
 // p: { x, y, z, yaw, pitch, speed, vx, vz, vy, crouch, prone, ads, sprint, dead (0..1), seated, drive, airborne, recoil (0..1), deathVar }
 // st: persistent per-soldier state. dt in seconds. Returns world bone matrices in rig.world.
@@ -255,6 +258,8 @@ export function animate(rig, p, st, dt, aimOut) {
   st.airT = smooth(st.airT ?? 0, p.airborne ? 1 : 0, p.airborne ? 10 : 7, dt);
   st.aimT = smooth(st.aimT ?? 0, p.ads && !p.sprint ? 1 : 0, 8, dt);
   st.sitT = smooth(st.sitT ?? 0, p.seated ? 1 : 0, 10, dt);
+  st.mvW = smooth(st.mvW ?? 0, p.mv ? 1 : 0, p.mv ? 18 : 10, dt);
+  if (p.mv) { st.mvK = p.mv; st.mvU = p.mvU || 0; }   // (held while it fades out)
   const v = p.speed || 0;
   st.v = smooth(st.v ?? 0, v, 8, dt);
   // travel direction relative to facing: hips turn toward it, backpedal reverses the gait
@@ -294,7 +299,8 @@ export function animate(rig, p, st, dt, aimOut) {
   rig.reduced = !!only;
   rig.loc.fill(0); rig.rot.fill(0);
   const ph = st.phase, k = Math.min(1, sv / 0.6);
-  const dead = p.dead || 0, alive = 1 - dead, ground = (1 - st.airT) * alive * (1 - st.sitT);
+  const dead = p.dead || 0, alive = 1 - dead, mvClip = st.mvW > 0.001 && C[MOVE_CLIPS[st.mvK]], free = mvClip ? 1 - st.mvW : 1;
+  const ground = (1 - st.airT) * alive * (1 - st.sitT) * free;
   if (p.clip && C[p.clip]) sampleInto(rig, C[p.clip], p.clipU || 0, 1, null, only);   // dev (the model lab): one clip alone at 0..1 of its length
   else {
   sampleInto(rig, C.idle, still(C.idle), ground * stand * (1 - k) * (1 - st.aimT), null, only);
@@ -308,7 +314,8 @@ export function animate(rig, p, st, dt, aimOut) {
   const kp = Math.min(1, sv / 0.3);
   sampleInto(rig, C.prone, still(C.prone), ground * pr * (1 - kp), null, only);
   sampleInto(rig, C.crawl, ph, ground * pr * kp, null, only);
-  sampleInto(rig, C.jump, Math.max(0, Math.min(1, 0.45 - (p.vy || 0) * 0.07)), st.airT * alive * (1 - st.sitT), null, only);
+  sampleInto(rig, C.jump, Math.max(0, Math.min(1, 0.45 - (p.vy || 0) * 0.07)), st.airT * alive * (1 - st.sitT) * free, null, only);
+  if (mvClip) sampleInto(rig, mvClip, Math.min(1, st.mvU), st.mvW * alive * (1 - st.sitT), null, only);
   const sit = p.drive && C.drive ? C.drive : C.sit;
   sampleInto(rig, sit, still(sit), st.sitT * alive, null, only);
   if (dead > 0) { const dc = st.deathClip || C.death; sampleInto(rig, dc, Math.min(1, st.deadT / (0.95 * dc.frames / 40)), dead, null, only); }   // (0.95 s for a 40-frame clip, the others in proportion)

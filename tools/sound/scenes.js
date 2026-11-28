@@ -47,6 +47,7 @@ export const SCENES = [
   { id: 'steps', group: 'world', secs: 3.2, desc: 'your footsteps: 4 on dirt, 4 soft, 4 on snow', play: (a, h) => { for (let i = 0; i < 12; i++) h.at(0.05 + i * 0.26, () => a.step(null, true, i >= 4 && i < 8, i >= 8)); } },
   { id: 'splash', group: 'world', secs: 1.5, desc: 'splash 5 m ahead', play: (a) => a.splash(ahead(5)) },
   // UI and feedback
+  { id: 'moves', group: 'foley', secs: 2.4, desc: 'a vault, a mantle, a slide (one\'s own)', play: (a, h) => { h.at(0.05, () => a.vault(null)); h.at(0.7, () => a.vault(null, true)); h.at(1.4, () => a.slide(null)); } },
   { id: 'vehicle-hits', group: 'ui', secs: 1.8, desc: 'hits on vehicles: tank armour, a glance off it, a jeep, a kill', play: (a, h) => { h.at(0.05, () => a.vehicleHit(true, false, false)); h.at(0.5, () => a.vehicleHit(true, true, false)); h.at(0.95, () => a.vehicleHit(false, false, false)); h.at(1.35, () => a.vehicleHit(true, false, true)); } },
   { id: 'hit-markers', group: 'ui', secs: 1.4, desc: 'hit, headshot, kill', play: (a, h) => { h.at(0.05, () => a.hit(false, false)); h.at(0.45, () => a.hit(true, false)); h.at(0.85, () => a.hit(false, true)); } },
   { id: 'kill-stings', group: 'ui', secs: 2.4, desc: 'kill sting x1..x4, then a headshot', play: (a, h) => { for (let i = 1; i <= 4; i++) h.at(0.05 + (i - 1) * 0.45, () => a.killSting(i)); h.at(1.9, () => a.killSting(1, true)); } },
