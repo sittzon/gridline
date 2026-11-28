@@ -159,7 +159,7 @@ function schemaFor(D) {
     bridges: list(bridge, 0, 100),
     roadPts: list(P2, 0, 60000),
     props: list(obj({ t: oneOf(PROPS), ...spot, yaw: ANG, s: num(0.05, 8), boxId: B_, support: B_ }, { postId: B, tilt: num(-3.2, 3.2), pivot: num(-2, 2) }), 0, 20000),
-    powerSpans: list(obj({ a: tuple(C, Y, C, ANG, num(0, 5)), b: tuple(C, Y, C, ANG, num(0, 5)), boxes: Bs(2, 2) }, { into: int(0, count('buildings') - 1), town: bool, cable: bool }), 0, 3000),
+    powerSpans: list(obj({ a: tuple(C, Y, C, ANG, num(0, 5)), b: tuple(C, Y, C, ANG, num(0, 5)), boxes: Bs(2, 2) }, { into: int(0, count('buildings') - 1), town: bool, cable: bool, guy: bool }), 0, 3000),
     plots: list(obj({ x: C, z: C, ux: UNIT, uz: UNIT, hx: num(1, 120), hz: num(1, 120), crop: int(0, 3), fence: int(0, 2), farm: int(0, 64), seed: FRAC }), 0, LIMITS.plots),
     farms: list(obj({ x: C, z: C, flag: int(-1, count('flags') - 1) }), 0, 64),
     town: maybe(obj({ flag, x: C, z: C, r: num(1, 200), streets: list(obj({ pts: list(P2, 1, 500), half: num(0.1, 60) }), 0, 100) })),

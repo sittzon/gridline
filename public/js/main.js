@@ -1050,12 +1050,12 @@ function nudgeFurniture(dt, eye) {
 // ---- telephone wires: sagging spans that sway in the wind, whip under a helicopter's downwash and swing from blasts ----
 const wireKicks = [], wireHelis = [];   // { x, z, t, k } recent explosions
 let wireSpans = null;
-const wireM = mat4.create(), WIRE_COL = [0.05, 0.05, 0.05];
+const wireM = mat4.create(), WIRE_COL = [0.05, 0.05, 0.05], GUY_STAKE = [0.22, 0.2, 0.18];
 function drawWires(dt, eye) {
   if (!wireSpans) {
     // map.powerSpans: pole to pole, pole to a house's eaves, house to house; each end held up by a box (the pole's
     // collider, the wall block the insulator is fixed to) and gone with it
-    wireSpans = (map.powerSpans || []).map((sp) => ({ a: sp.a, b: sp.b, boxes: sp.boxes, ph: Math.random() * 6.28, kick: 0, cable: !!sp.cable }));
+    wireSpans = (map.powerSpans || []).map((sp) => ({ a: sp.a, b: sp.b, boxes: sp.boxes, ph: Math.random() * 6.28, kick: 0, cable: !!sp.cable, guy: !!sp.guy }));
   }
   for (let i = wireKicks.length - 1; i >= 0; i--) if ((wireKicks[i].t += dt) > 0.2) wireKicks.splice(i, 1);
   const wind = (G.env.windSpeed || 0) * (0.5 + G.env.rain * 0.8);
@@ -1065,6 +1065,15 @@ function drawWires(dt, eye) {
     if (!G.visAlive[sp.boxes[0]] || !G.visAlive[sp.boxes[1]]) continue;   // a felled pole or a shot-away wall drops its spans
     const mx = (sp.a[0] + sp.b[0]) / 2, mz = (sp.a[2] + sp.b[2]) / 2;
     if (Math.hypot(mx - eye[0], mz - eye[2]) > (sp.cable ? 420 : 170 * cpu.c.dressK)) continue;   // the cable car's haul cables carry far
+    if (sp.guy) {   // a line's end: one taut guy wire from under the crossarm to its stake (both held by the pole)
+      const out = writerFor(mx, (sp.a[1] + sp.b[1]) / 2, mz, 5); if (!out) continue;
+      const dx = sp.b[0] - sp.a[0], dy = sp.b[1] - sp.a[1], dz = sp.b[2] - sp.a[2], L = Math.hypot(dx, dy, dz);
+      mat4.compose(wireM, mx, (sp.a[1] + sp.b[1]) / 2, mz, Math.atan2(-dx, -dz), Math.atan2(dy, Math.hypot(dx, dz)), 0, 1, 1, 1);
+      out.box(wireM, 0, 0, 0, 0.014, 0.014, L, WIRE_COL, MAT.METAL);
+      mat4.compose(wireM, sp.b[0], sp.b[1] + 0.06, sp.b[2], Math.atan2(-dx, -dz), 0, 0, 1, 1, 1);   // the stake's head
+      out.box(wireM, 0, 0, 0, 0.09, 0.12, 0.09, GUY_STAKE, MAT.METAL);
+      continue;
+    }
     for (const k of wireKicks) { const d = Math.hypot(k.x - mx, k.z - mz); if (d < 45) sp.kick = Math.max(sp.kick, k.k * (1 - d / 45)); }
     let heli = 0;
     for (const v of wireHelis) { const d = Math.hypot(v.x - mx, v.z - mz), alt = v.y - sp.a[1]; if (d < 30 && alt < 25) heli = Math.max(heli, (1 - d / 30) * (1 - Math.max(0, alt) / 25)); }

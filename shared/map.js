@@ -335,18 +335,24 @@ export function generateMap(source = 1337) {
   // its settlements (levels.js shape.towns, biggest first): none, or a kind each; a layout without them has its one town
   const TK = SH.towns, mainKind = TK ? TK[0] ?? null : null, withTowns = !!B.structures.town && (!TK || TK.length > 0);
   const kindTitle = (k) => (k === 'village' ? 'Village' : 'Town');
-  const valleyA = (alr() < 0.5 ? -1 : 1) * (14 + alr() * 26) * MS, valleyPh = alr() * 6.283, valleyW = (46 + alr() * 14) * MS * (SH.ridge === 'open' ? 1.3 : 1), HQX = 150 * MS;
+  // an authored hillside (shape.ridge 'hillside', layout.hillside; never drawn for a seed): no valley between ranges but
+  // one broad mountainside rising from a wide floor to a crest - see hillLift below
+  const HS = AL && SH.ridge === 'hillside' ? layout.hillside : null;
+  const valleyA = (alr() < 0.5 ? -1 : 1) * (14 + alr() * 26) * MS, valleyPh = alr() * 6.283, valleyW = HS ? (alr(), 400 * MS) : (46 + alr() * 14) * MS * (SH.ridge === 'open' ? 1.3 : 1), HQX = 150 * MS;
   // (through both HQs: where they stand off the middle line, the valley runs from one to the other)
   const [vq0, vq1] = layout.hqs[0].x <= layout.hqs[1].x ? layout.hqs : [layout.hqs[1], layout.hqs[0]];
   const hqLine = (x) => (vq0.z === 0 && vq1.z === 0 ? 0 : vq0.z + (vq1.z - vq0.z) * clamp((x + HQX) / (2 * HQX), -0.2, 1.2));
-  const valleyZ = (x) => valleyA * Math.sin(Math.PI * x / HQX) + 9 * MS * Math.cos(valleyPh) * Math.sin(2 * Math.PI * x / HQX) + hqLine(x);   // at both HQs (x = +-HQX)
+  // (the hillside: where its foot meets the floor, wandering; the floor's middle lies a floor's width out from it, so
+  // the valley's distances - mountainMask, the summits' climb, onValleyFloor - read as metres up the slope)
+  const footZ = HS ? (x) => HS.foot + HS.wave * Math.sin(x * 0.0105 + HS.ph) + 0.4 * HS.wave * Math.sin(x * 0.027 + 1.7) : null;
+  const valleyZ = HS ? (x) => footZ(x) + HS.dir * valleyW : (x) => valleyA * Math.sin(Math.PI * x / HQX) + 9 * MS * Math.cos(valleyPh) * Math.sin(2 * Math.PI * x / HQX) + hqLine(x);   // at both HQs (x = +-HQX)
   // the central range: down the middle of the valley between the HQs (fading out before them), the valley parting
   // round it into two branches each as wide as the floor elsewhere - the side ranges stand back to make room - and a
   // pass at each end of it where its crest drops low enough to cross. Own stream (after the valley's draws).
   // (a seeded shape may make it short, or leave it out: one open valley)
   const ridgeL = (0.52 + alr() * 0.12) * HQX * (SH.ridge === 'short' ? 0.5 : 1), ridgeW = (32 + alr() * 10) * MS;
   const passes = [-ridgeL * (0.25 + alr() * 0.35), ridgeL * (0.25 + alr() * 0.35)];
-  const split = SH.ridge === 'open' ? () => 0 : (x) => smoothstep(ridgeL + 45 * MS, ridgeL, Math.abs(x));   // 1 along the range, 0 at its ends
+  const split = SH.ridge === 'open' || HS ? () => 0 : (x) => smoothstep(ridgeL + 45 * MS, ridgeL, Math.abs(x));   // 1 along the range, 0 at its ends
   const floorW = (x) => valleyW + split(x) * ridgeW;                       // the valley's outer edge (each branch valleyW wide)
   const mountainMask = (x, z) => (AL ? smoothstep(floorW(x), floorW(x) + 70 * MS, Math.abs(z - valleyZ(x))) : 0);
   const ridgeMask = (x, z) => (AL ? split(x) * smoothstep(ridgeW, ridgeW * 0.25, Math.abs(z - valleyZ(x))) : 0);
@@ -356,7 +362,30 @@ export function generateMap(source = 1337) {
     const t = lift / 8, f = t - Math.floor(t);
     return lerp(lift, 8 * (Math.floor(t) + smoothstep(0.3, 0.7, f)), smoothstep(0.25, 0.6, m) * 0.7);
   };
+  // The hillside: from its foot the ground climbs at a grade that steepens as it goes (top: the crest's height over the
+  // floor), cut into spurs and gullies running down it (spur: their height, spurLen: from one spur to the next) and
+  // broken by rock outcrops (crag: how high their steps stand) - cover for infantry, rough going for vehicles; past
+  // the crest a shoulder, then the mountains behind it, out past the combat area.
+  const hillLift = (x, z) => {
+    const crest = HS.crest + 22 * Math.sin(x * 0.0083 + HS.ph * 2) + 18 * (fbm(x * 0.006 - 7.3, 0.5, seed + 97, 2) - 0.5) * 2;   // (it wanders)
+    const f = footZ(x), up = (f - z) * HS.dir, span = (f - crest) * HS.dir;
+    if (up < -25) return 0;
+    const u = Math.max(0, up), t = Math.min(u / span, 1);
+    let h = HS.top * (0.6 * t + 0.4 * t * t) * smoothstep(-25, 20, up);
+    if (u > span) {
+      const n = fbm(x * 0.012 + 3.7, z * 0.012 - 8.1, seed + 41, 4), ridged = 1 - Math.abs(2 * n - 1);
+      h += (u - span) * 0.2 + bands(smoothstep(span + 40, span + 170, u) * (34 + 56 * ridged * ridged) * peakK, smoothstep(span + 40, span + 120, u));
+    }
+    const slope = smoothstep(0, 40, up) * smoothstep(span + 25, span - 25, up);   // 1 on the hillside proper
+    // (the spurs wander across the slope, some deep and some barely there, so they don't comb it evenly)
+    const wob = 110 * (fbm(x * 0.005 + 1.1, z * 0.006 - 4.2, seed + 93, 3) - 0.5), deep = smoothstep(0.3, 0.7, fbm(x * 0.009 + 4.4, z * 0.004 + 2.2, seed + 99, 2));
+    h += slope * HS.spur * (0.25 + 1.1 * deep) * (0.55 + 0.6 * t) * Math.sin((x + wob) * 2 * Math.PI / HS.spurLen + HS.ph * 3);
+    const n = fbm(x * 0.03 - 2.6, z * 0.03 + 7.4, seed + 95, 3), r = 1 - Math.abs(2 * n - 1);
+    h += slope * smoothstep(0.86, 0.92, r) * HS.crag;
+    return h;
+  };
   const alpineLift = (x, z) => {
+    if (HS) return hillLift(x, z);
     let lift = 0;
     const m = mountainMask(x, z);
     if (m > 0) {
@@ -586,13 +615,13 @@ export function generateMap(source = 1337) {
       }
       return h;
     }
-    let h = (fbm(x * 0.0075 + 13.1, z * 0.0075 - 7.7, seed, 5) - 0.42) * 34 * relief * (AL ? 0.55 : DS ? 0.45 : 1) + 5;
+    let h = (fbm(x * 0.0075 + 13.1, z * 0.0075 - 7.7, seed, 5) - 0.42) * 34 * relief * (AL ? (HS ? 0.22 : 0.55) : DS ? 0.45 : 1) + 5;   // (the hillside: a nearly level floor, its slope its own)
     if (AL) h += alpineLift(x, z);
     if (DS) h += desertLift(x, z);
     h += (fbm(x * 0.035, z * 0.035, seed + 7, 3) - 0.5) * 3.5;
     // ridge country: in some regions the land folds into sharp crests and ravines (ridged noise: 1 - |2n - 1|)
     const ridgeZone = smoothstep(0.46, 0.68, fbm(x * 0.004 + 9.2, z * 0.004 + 4.1, seed + 23, 3));
-    if (ridgeZone > 0) { const n = fbm(x * 0.011 + 31.7, z * 0.011 - 17.3, seed + 21, 4), r = 1 - Math.abs(2 * n - 1); h += (r * r * r * 16 - 3) * ridgeZone * relief * rough; }
+    if (ridgeZone > 0 && !HS) { const n = fbm(x * 0.011 + 31.7, z * 0.011 - 17.3, seed + 21, 4), r = 1 - Math.abs(2 * n - 1); h += (r * r * r * 16 - 3) * ridgeZone * relief * rough; }
     // broken ground: hummocks and hollows (~11 m across) that come and go - rough heath next to smooth meadow
     const broken = smoothstep(0.38, 0.72, fbm(x * 0.009 - 3.3, z * 0.009 + 8.6, seed + 29, 3));
     h += (fbm(x * 0.09 + 2.2, z * 0.09 - 6.4, seed + 31, 2) - 0.5) * (0.35 + 1.9 * broken) * rough;
@@ -3149,9 +3178,12 @@ export function generateMap(source = 1337) {
   }
   // ---------- Power lines ----------
   // Poles along nearly every dirt road (always into the town), linked span to span, across the gaps where a pole
-  // couldn't stand (up to ~50 m) and from road to road where roads meet. A line never just stops: every loose end
-  // drops a span to a building within reach (an insulator under its eaves), and an end with none in reach is taken
-  // back pole by pole until it has. In the town the wires run on from house to house across the lanes, no poles.
+  // couldn't stand (up to ~50 m) and from road to road where roads meet; then every pole is wired to its nearest
+  // other pole within POLE_JOIN (poles stand ~25 m apart), so lines on roads that pass near each other join up. A
+  // line never just stops in the air: a loose end drops a span to a building within reach (an insulator under its
+  // eaves), and one with none in reach ends at its pole with a guy wire down to the ground at an angle, staked out
+  // beyond the pole away from the line's pull (`guy: true`; both its boxes are the pole's, so it falls with it). In
+  // the town the wires run on from house to house across the lanes, no poles.
   // powerSpans: { a, b: [x, y, z, yaw (insulators spread along cos/-sin), half spread], boxes: what holds each end up }
   const powerSpans = [...cableSpans];   // (the cable car's cables too)
   {
@@ -3181,6 +3213,43 @@ export function generateMap(source = 1337) {
       let best = null, bd = 45;
       for (const b of list) { const d = Math.hypot(a.x - b.x, a.z - b.z); if (b !== a && d < bd && !a.links.has(b)) { bd = d; best = b; } }
       if (best && a.links.size < 2) link(a, best);
+    }
+    // every pole to its nearest other pole, if that one is within reach: nothing built in the way, the ground kept
+    // well under the wires (not over a crest), no pole carrying more than three spans
+    const POLE_JOIN = 40;
+    // two poles standing within a few metres of each other (lines of two roads side by side) are one pole
+    for (let i = 0; i < all.length; i++) for (let j = all.length - 1; j > i; j--) {
+      const a = all[i], b = all[j];
+      if (Math.hypot(a.x - b.x, a.z - b.z) >= 8) continue;
+      for (const o of b.links) { o.links.delete(b); link(a, o); }
+      b.links.clear(); all.splice(j, 1);
+    }
+    const wireClear = (a, b) => {
+      const d = Math.hypot(b.x - a.x, b.z - a.z), n = Math.max(2, Math.ceil(d / 2.5));
+      for (let i = 1; i < n; i++) {
+        const t = i / n, x = a.x + (b.x - a.x) * t, z = a.z + (b.z - a.z) * t;
+        if (heightAt(x, z) > a.y + (b.y - a.y) * t + 6.9 - d * 0.035 * 4 * t * (1 - t) - 3) return false;
+        if (buildings.some((bl) => x > bl.x0 - 0.5 && x < bl.x1 + 0.5 && z > bl.z0 - 0.5 && z < bl.z1 + 0.5)) return false;
+      }
+      return true;
+    };
+    for (const a of all) {
+      let best = null, bd = Infinity;
+      for (const b of all) { if (b === a) continue; const d = Math.hypot(a.x - b.x, a.z - b.z); if (d < bd) { bd = d; best = b; } }
+      if (best && bd < POLE_JOIN && !a.links.has(best) && a.links.size < 3 && best.links.size < 3 && wireClear(a, best)) link(a, best);
+    }
+    // and a line's end on to the nearest pole in reach it isn't wired to yet, unless that would double back along it
+    for (const a of all) {
+      if (a.links.size !== 1) continue;
+      const [o] = a.links, ol = Math.hypot(a.x - o.x, a.z - o.z) || 1;
+      let best = null, bd = POLE_JOIN;
+      for (const b of all) {
+        if (b === a || a.links.has(b) || b.links.size >= 3) continue;
+        const d = Math.hypot(a.x - b.x, a.z - b.z);
+        if (d >= bd || ((b.x - a.x) * (a.x - o.x) + (b.z - a.z) * (a.z - o.z)) / (d * ol) < -0.5 || !wireClear(a, b)) continue;
+        bd = d; best = b;
+      }
+      if (best) link(a, best);
     }
     // an insulator under the eaves of building b on the wall facing (px, pz), or null (ruins, no wall there)
     const attach = (b, px, pz) => {
@@ -3213,21 +3282,11 @@ export function generateMap(source = 1337) {
       }
       return best;
     };
-    // loose ends: to a building, or pruned back
+    // loose ends: to a building where one is in reach, else they end at the pole (a guy wire, below); a pole on
+    // its own, with no span to another pole, isn't a line
     const alive = new Set(all), drops = new Map();
-    for (let changed = true; changed;) {
-      changed = false;
-      for (const nd of alive) {
-        if (nd.links.size >= 2 || drops.has(nd)) continue;
-        const at = dropTo(nd);
-        if (at) { drops.set(nd, at); continue; }
-        alive.delete(nd); for (const o of nd.links) o.links.delete(nd); nd.links.clear(); changed = true;
-      }
-      for (const nd of alive) if (nd.links.size >= 2 && drops.has(nd) && nd.links.size + 1 > 2) {}   // a pole mid-line may keep its drop
-    }
-    for (const nd of alive) if (!nd.links.size && !drops.has(nd)) alive.delete(nd);
-    // a lone pole with only a drop isn't a line
-    for (const nd of [...alive]) if (!nd.links.size) { alive.delete(nd); drops.delete(nd); }
+    for (const nd of all) if (!nd.links.size) alive.delete(nd);
+    for (const nd of alive) if (nd.links.size < 2) { const at = dropTo(nd); if (at) drops.set(nd, at); }
     // stand the poles
     for (const nd of alive) {
       const p = prop('tpole', nd.x, nd.y, nd.z, nd.yaw, 1);
@@ -3245,6 +3304,22 @@ export function generateMap(source = 1337) {
       done.add(nd);
       const at = drops.get(nd);
       if (at) powerSpans.push({ a: nd.pt, b: at.pt, boxes: [nd.boxId, at.box], into: at.b.id });
+    }
+    // a line's end at a pole: a guy wire from under the crossarm to a stake in the ground ~5 m out, on along the
+    // line (away from the span's pull), turned a little where that spot is built on, in water or on a road
+    for (const nd of alive) {
+      if (nd.links.size !== 1 || drops.has(nd)) continue;
+      const [o] = nd.links, ol = Math.hypot(nd.x - o.x, nd.z - o.z) || 1, ux = (nd.x - o.x) / ol, uz = (nd.z - o.z) / ol;
+      let stake = null;
+      for (const turn of [0, 0.35, -0.35, 0.7, -0.7, 1.05, -1.05]) {
+        const c = Math.cos(turn), sn = Math.sin(turn), dx = ux * c - uz * sn, dz = ux * sn + uz * c;
+        const x = nd.x + dx * 4.8, z = nd.z + dz * 4.8, y = heightAt(x, z);
+        if (y < 0.4 || overlaps(x - 0.3, z - 0.3, x + 0.3, z + 0.3, 0.2) || roadDist(x, z) < ROAD_HALF + 0.3 ||
+          buildings.some((b) => x > b.x0 - 0.5 && x < b.x1 + 0.5 && z > b.z0 - 0.5 && z < b.z1 + 0.5)) continue;
+        stake = [x, y, z]; break;
+      }
+      if (!stake) { const x = nd.x + ux * 4.8, z = nd.z + uz * 4.8; stake = [x, heightAt(x, z), z]; }
+      powerSpans.push({ a: [nd.x, nd.y + 6.55, nd.z, nd.yaw, 0], b: [stake[0], stake[1], stake[2], nd.yaw, 0], boxes: [nd.boxId, nd.boxId], guy: true });
     }
     // the town: from the houses the lines reach, on from house to house (the nearest one in reach not yet wired,
     // with nothing in between), until most of the town is on the wire
