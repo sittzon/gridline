@@ -5,6 +5,7 @@ import { streamMeshes } from '/fieldkit/assets/meshes.js';
 import { RELOAD_KEYS, ShapeWriter, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR } from './models.js';
 import { loadCharacters, Rig, animate, armIK, writePalette, bonePos, boneMat, WHEEL_GRIP } from './characters.js';
 import { Audio } from './audio.js';
+import { Voices } from './voices.js';
 import { houseDetail } from './houses.js';
 import { selectLights } from './lights.js';
 import { runBench, runStepBench, runReport, runLightTest, runWatch, LIGHT_PASSES, LIGHT_ENVS, BENCH_PASSES, SUB_TESTS, SOLDIER_TESTS } from './bench.js';
@@ -47,6 +48,7 @@ const $ = (s) => document.querySelector(s);
 const canvas = $('#gl');
 const hud = new Hud();
 const audio = new Audio();
+const voices = new Voices(audio, { off: new URLSearchParams(location.search).get('voices') === '0' });   // squad radio callouts (voices.js)
 // sound files layered over the synthesised sounds (public/sounds/sounds.json): requested once the world is up
 // (streamDetail), decoded when the audio context starts; until then, or with ?samples=0, the synth plays alone
 const sampleBank = new SampleBank();
@@ -720,6 +722,8 @@ const net = new Net({
       : mark.kind === CALLOUT.OBJECTIVE ? 'Objective ' + flagName : CALLOUT_LABELS[mark.kind];
     hud.notice((G.roster.get(mark.id)?.name || 'Squad') + ' · ' + label, mark.order ? '#f2c14e' : '#b6db85', mark.order ? 3 : 2, 2);
     if (mark.order) audio.flagTone(true);
+    const line = { [CALLOUT.MEDIC]: 'need_medic', [CALLOUT.AMMO]: 'need_ammo', [CALLOUT.GO]: 'moving_up' }[mark.kind];
+    if (line && mark.id !== G.myId) say(line, mark.id);
   },
   disconnected() { G.pending.clear(); },
   offer(secs, why) { if (G.inGame) command.offer(secs, why); },   // (S.OFFER: the match commander left, or hands it on: command.js's card)
@@ -2513,6 +2517,10 @@ function onEvents(r) {
           else if (w === KW.BOUNDS) hud.deathCard({ name: 'DESERTED', team: -1, weapon: 'out of the combat area too long', head: 0, dist: null });
           else hud.deathCard(killer && k !== v ? { name: killer.name, team: killer.team, weapon: KW_NAMES[w] || '', head, dist: kr ? Math.hypot(kr.x - me.x, kr.y - me.y, kr.z - me.z) : null } : { self: true });
         }
+        if (victim && victim.team === G.team && v !== G.myId && killer && killer.team !== G.team) {
+          const vr = G.remote.get(v), near = vr && Math.hypot(vr.x - G.pred.x, vr.z - G.pred.z) < 60;
+          if (near || victim.squad === G.squad) say('man_down', v ^ 1);
+        }
         G.events.push({ tick, type, k, v, w });
         break;
       }
@@ -2530,6 +2538,7 @@ function onEvents(r) {
         if (angle !== null) hud.damageFrom(angle, dmg, blast);
         if (blast || isGunKW(kind) || kind === KW.KNIFE) viewKick(origin.x - x, origin.z - z, dmg, blast, !!G.predVeh);
         audio.hurt(angle, !!VDEF[G.predVeh?.type]?.armour);
+        if (angle !== null && (blast || isGunKW(kind)) && G.alive) say('taking_fire', G.myId);
         break;
       }
       case E.EXPLODE: {
@@ -2561,7 +2570,11 @@ function onEvents(r) {
       case E.SPOT: {   // an enemy spotted by our team (SPOT): marked over its head and on the map
         const k = r.u8(), id = r.u8(), t = r.u8() / 10;
         const o = k ? G.vehicles.get(id) : G.remote.get(id);
-        if (o) o.spotted = Math.max(o.spotted || 0, t);
+        if (o) {
+          const fresh = !(o.spotted > G.time);
+          o.spotted = Math.max(o.spotted || 0, t);
+          if (fresh) say(!k ? 'enemy_spotted' : isHeli(o.type) ? 'enemy_heli' : VDEF[o.type]?.armour ? 'enemy_tank' : 'enemy_spotted', id * 7 + 1);   // (who saw it isn't sent: a teammate's voice)
+        }
         break;
       }
       case E.KIT: {   // our first aid kits: the time to the next and how many are out (sent on a throw and when one goes)
@@ -2607,6 +2620,7 @@ function onEvents(r) {
         const m = r.u8(), v = r.u8(), medic = G.roster.get(m), vic = G.roster.get(v);
         if (v === G.myId) { G.revived = true; hud.deathCard(null); hud.notice(`REVIVED BY ${medic ? medic.name : 'A MEDIC'}`, '#8fd28a', 2.5, 2); }
         if (m === G.myId) { hintUsed('revive'); hud.notice(`REVIVED ${vic ? vic.name : 'TEAMMATE'}  +50`, '#8fd28a', 2, 2); audio.flagTone(true); }
+        if (medic?.team === G.team && m !== G.myId) say('reviving', m);
         if (G.marks.get(v)?.kind === CALLOUT.REVIVE) G.marks.delete(v);
         const rp = G.remote.get(v); if (rp) rp.deadAt = 0;
         break;
@@ -2615,15 +2629,20 @@ function onEvents(r) {
         const fi = r.u8(), owner = r.i8();
         const f = map?.flags[fi];
         if (f) {
-          if (owner === G.team) { hud.notice(`FLAG ${f.name} CAPTURED`, TEAM_CSS[G.team], 2.5, 3); audio.flagTone(true); }
-          else if (owner >= 0) { hud.notice(`FLAG ${f.name} LOST`, TEAM_CSS[owner], 2.5, 3); audio.flagTone(false); }
+          if (owner === G.team) { hud.notice(`FLAG ${f.name} CAPTURED`, TEAM_CSS[G.team], 2.5, 3); audio.flagTone(true); say('flag_taken', fi * 3); }
+          else if (owner >= 0) { hud.notice(`FLAG ${f.name} LOST`, TEAM_CSS[owner], 2.5, 3); audio.flagTone(false); say('flag_lost', fi * 3 + 1); }
           else hud.notice(`FLAG ${f.name} NEUTRALIZED`, '#ddd', 1.6, 3);
         }
         break;
       }
       case E.ROUND: { const ph = r.u8(), win = r.i8(); if (ph === 1) { G.winner = win; if (win !== 2 && !(win === G.team ? cues.won : cues.lost).play((music.off ? 0 : settings.music) * CUE_AT.end)) audio.flagTone(win === G.team); } break; }   // (the cue, or the old two notes while it isn't loaded)
       case E.CHAT: { const id = r.u8(), text = r.str(); const p = G.roster.get(id); hud.chat(id === 255 ? null : p?.name || '?', p?.team, text); break; }
-      case E.THROW: G.events.push({ tick, type, id: r.u8(), what: r.u8() }); break;
+      case E.THROW: {
+        const id = r.u8(), what = r.u8(), thrower = G.roster.get(id);
+        if (thrower?.team === G.team) { const line = { 2: 'grenade', 4: 'smoke_out', 5: 'mine_down' }[what]; if (line) say(line, id); }
+        G.events.push({ tick, type, id, what });
+        break;
+      }
       case E.SMOKE: G.events.push({ tick, type, x: r.pos(), y: r.pos(), z: r.pos() }); break;   // a smoke grenade popped (its cloud: smokeScreens)
       case E.RESET: {
         if (map) resetWorldState();
@@ -2642,6 +2661,9 @@ function workStroke(x, y, z, yaw, pos) {
   if (Math.random() < 0.45) fx.workSparks(x - Math.sin(yaw) * 0.55 + Math.cos(yaw) * 0.12, y + 0.65, z - Math.cos(yaw) * 0.55 - Math.sin(yaw) * 0.12, -Math.sin(yaw), -Math.cos(yaw));
 }
 // E.AID: someone helped us (or a teammate took our kit): a line above the health, and a sound
+// a callout from our own team over the squad radio (voices.js): only in play, never on the title's view of the battle
+function say(line, who) { if (G.inGame && !net.spectate && G.team >= 0) voices.say(line, G.team, who); }
+
 function onAid(kind, by, n) {
   const who = G.roster.get(by)?.name || '';
   if (kind === AID.HEAL) hud.aid(`+${n} HP`, who && `medic ${who}`, 'var(--good)', true);
@@ -2652,6 +2674,8 @@ function onAid(kind, by, n) {
   else if (kind === AID.SPOT) hud.aid(`Spot assist  +${n}`, who, 'var(--accent)');
   else if (kind === AID.ORDER) hud.aid(`Squad order  +${n}`, who && `leader ${who}`, 'var(--accent)');
   if (kind !== AID.GAVE && kind !== AID.SPOT && kind !== AID.ORDER) audio.aidSound(kind);
+  if (kind === AID.AMMO && by !== G.myId) say('ammo_here', by);
+  else if ((kind === AID.HEAL || kind === AID.KIT) && by !== G.myId) say('thanks', G.myId);
 }
 
 function onLightning(x, z, seed) {
@@ -3109,7 +3133,7 @@ function onLocalEvents(ev, inp) {
     }
   }
   if (ev.threw) audio.throwSound(null);
-  if (ev.reloadStarted) audio.reload('release');
+  if (ev.reloadStarted) { audio.reload('release'); say('reloading', G.myId); }
   if (ev.magSeated) audio.reload('seat');
   if (ev.reloaded) audio.reload('ready');
   if (ev.jumped) audio.step(null, true, false);
@@ -6102,6 +6126,8 @@ $('#benchClose').addEventListener('click', () => benchAbort?.abort());
 window.BF = { get governor() { return gov; },
   // BF.samples: the sound files layered over the synth; BF.samples.off = true plays the synth alone (A/B)
   get samples() { return sampleBank; },
+  // BF.voices: the squad radio callouts (voices.js); off, level, say(line, team, who) - BF.voices.say('grenade', 0, 1)
+  get voices() { return voices; },
   // BF.music: the score (MusicTrack); BF.music.off = true mutes it, BF.music.level(v) sets it until the screen changes
   get music() { return music; }, get cues() { return cues; },
   // BF.audio: the game's sounds (audio.js); audio.master's gain is the world's gate (0 on the title), audio.mix the volume

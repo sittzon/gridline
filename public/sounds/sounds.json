@@ -310,6 +310,330 @@
       "gain": 1,
       "rate": 0.04,
       "spread": 0.1
+    },
+    "vo_n_reloading": {
+      "files": [
+        "vo_n_reloading_1",
+        "vo_n_reloading_2"
+      ],
+      "gain": 0.35,
+      "rate": 0.01,
+      "spread": 0.05
+    },
+    "vo_n_enemy_tank": {
+      "files": [
+        "vo_n_enemy_tank_1",
+        "vo_n_enemy_tank_2"
+      ],
+      "gain": 0.35,
+      "rate": 0.01,
+      "spread": 0.05
+    },
+    "vo_n_man_down": {
+      "files": [
+        "vo_n_man_down_1",
+        "vo_n_man_down_2"
+      ],
+      "gain": 0.35,
+      "rate": 0.01,
+      "spread": 0.05
+    },
+    "vo_n_capturing": {
+      "files": [
+        "vo_n_capturing_1",
+        "vo_n_capturing_2"
+      ],
+      "gain": 0.35,
+      "rate": 0.01,
+      "spread": 0.05
+    },
+    "vo_n_need_medic": {
+      "files": [
+        "vo_n_need_medic_1",
+        "vo_n_need_medic_2"
+      ],
+      "gain": 0.35,
+      "rate": 0.01,
+      "spread": 0.05
+    },
+    "vo_n_need_ammo": {
+      "files": [
+        "vo_n_need_ammo_1",
+        "vo_n_need_ammo_2"
+      ],
+      "gain": 0.35,
+      "rate": 0.01,
+      "spread": 0.05
+    },
+    "vo_n_grenade": {
+      "files": [
+        "vo_n_grenade_1",
+        "vo_n_grenade_2"
+      ],
+      "gain": 0.35,
+      "rate": 0.01,
+      "spread": 0.05
+    },
+    "vo_n_enemy_spotted": {
+      "files": [
+        "vo_n_enemy_spotted_1",
+        "vo_n_enemy_spotted_2"
+      ],
+      "gain": 0.35,
+      "rate": 0.01,
+      "spread": 0.05
+    },
+    "vo_n_enemy_heli": {
+      "files": [
+        "vo_n_enemy_heli_1",
+        "vo_n_enemy_heli_2"
+      ],
+      "gain": 0.35,
+      "rate": 0.01,
+      "spread": 0.05
+    },
+    "vo_n_taking_fire": {
+      "files": [
+        "vo_n_taking_fire_1",
+        "vo_n_taking_fire_2"
+      ],
+      "gain": 0.35,
+      "rate": 0.01,
+      "spread": 0.05
+    },
+    "vo_n_moving_up": {
+      "files": [
+        "vo_n_moving_up_1",
+        "vo_n_moving_up_2"
+      ],
+      "gain": 0.35,
+      "rate": 0.01,
+      "spread": 0.05
+    },
+    "vo_n_flag_taken": {
+      "files": [
+        "vo_n_flag_taken_1",
+        "vo_n_flag_taken_2"
+      ],
+      "gain": 0.35,
+      "rate": 0.01,
+      "spread": 0.05
+    },
+    "vo_n_flag_lost": {
+      "files": [
+        "vo_n_flag_lost_1",
+        "vo_n_flag_lost_2"
+      ],
+      "gain": 0.35,
+      "rate": 0.01,
+      "spread": 0.05
+    },
+    "vo_n_reviving": {
+      "files": [
+        "vo_n_reviving_1",
+        "vo_n_reviving_2"
+      ],
+      "gain": 0.35,
+      "rate": 0.01,
+      "spread": 0.05
+    },
+    "vo_n_ammo_here": {
+      "files": [
+        "vo_n_ammo_here_1",
+        "vo_n_ammo_here_2"
+      ],
+      "gain": 0.35,
+      "rate": 0.01,
+      "spread": 0.05
+    },
+    "vo_n_thanks": {
+      "files": [
+        "vo_n_thanks_1",
+        "vo_n_thanks_2"
+      ],
+      "gain": 0.35,
+      "rate": 0.01,
+      "spread": 0.05
+    },
+    "vo_n_smoke_out": {
+      "files": [
+        "vo_n_smoke_out_1",
+        "vo_n_smoke_out_2"
+      ],
+      "gain": 0.35,
+      "rate": 0.01,
+      "spread": 0.05
+    },
+    "vo_n_mine_down": {
+      "files": [
+        "vo_n_mine_down_1",
+        "vo_n_mine_down_2"
+      ],
+      "gain": 0.35,
+      "rate": 0.01,
+      "spread": 0.05
+    },
+    "vo_s_reloading": {
+      "files": [
+        "vo_s_reloading_1",
+        "vo_s_reloading_2"
+      ],
+      "gain": 0.35,
+      "rate": 0.01,
+      "spread": 0.05
+    },
+    "vo_s_enemy_tank": {
+      "files": [
+        "vo_s_enemy_tank_1",
+        "vo_s_enemy_tank_2"
+      ],
+      "gain": 0.35,
+      "rate": 0.01,
+      "spread": 0.05
+    },
+    "vo_s_man_down": {
+      "files": [
+        "vo_s_man_down_1",
+        "vo_s_man_down_2"
+      ],
+      "gain": 0.35,
+      "rate": 0.01,
+      "spread": 0.05
+    },
+    "vo_s_capturing": {
+      "files": [
+        "vo_s_capturing_1",
+        "vo_s_capturing_2"
+      ],
+      "gain": 0.35,
+      "rate": 0.01,
+      "spread": 0.05
+    },
+    "vo_s_need_medic": {
+      "files": [
+        "vo_s_need_medic_1",
+        "vo_s_need_medic_2"
+      ],
+      "gain": 0.35,
+      "rate": 0.01,
+      "spread": 0.05
+    },
+    "vo_s_need_ammo": {
+      "files": [
+        "vo_s_need_ammo_1",
+        "vo_s_need_ammo_2"
+      ],
+      "gain": 0.35,
+      "rate": 0.01,
+      "spread": 0.05
+    },
+    "vo_s_grenade": {
+      "files": [
+        "vo_s_grenade_1",
+        "vo_s_grenade_2"
+      ],
+      "gain": 0.35,
+      "rate": 0.01,
+      "spread": 0.05
+    },
+    "vo_s_enemy_spotted": {
+      "files": [
+        "vo_s_enemy_spotted_1",
+        "vo_s_enemy_spotted_2"
+      ],
+      "gain": 0.35,
+      "rate": 0.01,
+      "spread": 0.05
+    },
+    "vo_s_enemy_heli": {
+      "files": [
+        "vo_s_enemy_heli_1",
+        "vo_s_enemy_heli_2"
+      ],
+      "gain": 0.35,
+      "rate": 0.01,
+      "spread": 0.05
+    },
+    "vo_s_taking_fire": {
+      "files": [
+        "vo_s_taking_fire_1",
+        "vo_s_taking_fire_2"
+      ],
+      "gain": 0.35,
+      "rate": 0.01,
+      "spread": 0.05
+    },
+    "vo_s_moving_up": {
+      "files": [
+        "vo_s_moving_up_1",
+        "vo_s_moving_up_2"
+      ],
+      "gain": 0.35,
+      "rate": 0.01,
+      "spread": 0.05
+    },
+    "vo_s_flag_taken": {
+      "files": [
+        "vo_s_flag_taken_1",
+        "vo_s_flag_taken_2"
+      ],
+      "gain": 0.35,
+      "rate": 0.01,
+      "spread": 0.05
+    },
+    "vo_s_flag_lost": {
+      "files": [
+        "vo_s_flag_lost_1",
+        "vo_s_flag_lost_2"
+      ],
+      "gain": 0.35,
+      "rate": 0.01,
+      "spread": 0.05
+    },
+    "vo_s_reviving": {
+      "files": [
+        "vo_s_reviving_1",
+        "vo_s_reviving_2"
+      ],
+      "gain": 0.35,
+      "rate": 0.01,
+      "spread": 0.05
+    },
+    "vo_s_ammo_here": {
+      "files": [
+        "vo_s_ammo_here_1",
+        "vo_s_ammo_here_2"
+      ],
+      "gain": 0.35,
+      "rate": 0.01,
+      "spread": 0.05
+    },
+    "vo_s_thanks": {
+      "files": [
+        "vo_s_thanks_1",
+        "vo_s_thanks_2"
+      ],
+      "gain": 0.35,
+      "rate": 0.01,
+      "spread": 0.05
+    },
+    "vo_s_smoke_out": {
+      "files": [
+        "vo_s_smoke_out_1",
+        "vo_s_smoke_out_2"
+      ],
+      "gain": 0.35,
+      "rate": 0.01,
+      "spread": 0.05
+    },
+    "vo_s_mine_down": {
+      "files": [
+        "vo_s_mine_down_1",
+        "vo_s_mine_down_2"
+      ],
+      "gain": 0.35,
+      "rate": 0.01,
+      "spread": 0.05
     }
   },
   "music": {
@@ -352,5 +676,6 @@
       "samples": 1542638,
       "gain": 1
     }
-  }
+  },
+  "voices": "Voice callouts (vo_n_* North: am_michael, am_fenrir; vo_s_* South: bm_george, bm_lewis): Kokoro-82M (Apache 2.0) via the kokoro-tts MCP, shouted and keyed through a squad radio; made by tools/sound/sources/recipe.json from ~/kokoro-tts-mcp/out/radio"
 }

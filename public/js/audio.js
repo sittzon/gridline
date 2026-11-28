@@ -572,6 +572,16 @@ export class Audio extends AudioCore {
   }
   // help arriving (E.AID, to the one helped): a first aid kit's velcro and a soft rising pair; healing, a breath of it;
   // ammo, a rattle of rounds; repairs, a ratchet
+  // a voice callout over the squad radio (public/js/voices.js; sounds.json's vo_*): flat and dry - no reverb send, no
+  // distance - and never counted against the voice limit. Returns its length in seconds (0: not played).
+  radio(id, pick, gain = 1) {
+    if (!this._live() || !this._hasSample(id)) return 0;
+    const g = this.ctx.createGain(); g.gain.value = gain; g.connect(this.master);
+    const src = this.samples.play(this.ctx, g, this.ctx.currentTime, id, { pick });
+    if (!src) { g.disconnect(); return 0; }
+    src.onended = () => g.disconnect();
+    return src.buffer.duration;
+  }
   aidSound(kind) {
     const c = this._chain(null, 0.22);
     if (!c) return;

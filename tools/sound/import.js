@@ -8,7 +8,8 @@
 //                                                                     // stays as it was; delete them to cut again
 //                                        "max": s } ],                // peak: longest an event may run (default 0.5)
 //                           "from": "onset",                  // whole cuts start at the attack, not the lead-in
-//                           "kbps": 64 } } }                // Opus bitrate (long low rumbles do with less)
+//                           "kbps": 64,                     // Opus bitrate (long low rumbles do with less)
+//                           "dir": "~/kokoro-tts-mcp/out/radio" } } }   // where its takes are, if not the source dir
 // For each take: the cut, mono, a 3 ms fade in and 25 ms fade out, levelled, then 48 kHz Opus (.ogg) and AAC (.m4a)
 // into public/sounds/<id>_<n>.*. The generator's sidecar (prompt, seed, settings) is copied beside the recipe, so a
 // source can be made again. Rewrites the "sounds" of public/sounds/sounds.json (its other fields are kept).
@@ -63,7 +64,7 @@ try {
     if (ONLY && !ONLY.includes(id)) continue;
     const files = [];
     s.takes.forEach((take, n) => {
-      const src = join(SRC, `${take.src}.wav`);
+      const src = join(s.dir ? s.dir.replace(/^~(?=\/)/, homedir()) : SRC, `${take.src}.wav`);   // (a sound's own source directory: the voice callouts' Kokoro takes)
       const w = readWav(readFileSync(src));
       const mono = new Float32Array(w.channels[0].length);
       for (const c of w.channels) for (let i = 0; i < mono.length; i++) mono[i] += c[i] / w.channels.length;
