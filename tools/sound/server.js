@@ -71,6 +71,9 @@ async function api(req, res, url) {
   return json(res, 404, { error: 'no such route' });
 }
 
+// the lab's server on port (0: any free one); resolves { port, url, close } once it listens (npm run tools runs it
+// beside the editor and the model lab, behind one port: tools/hub.js)
+export function createSoundLab({ port = PORT } = {}) {
 const server = createServer(async (req, res) => {
   try {
     // loopback only, and only for our own host name (no DNS rebinding) and our own page (no other origin)
@@ -101,4 +104,16 @@ const server = createServer(async (req, res) => {
     console.error(e); json(res, 500, { error: String(e.message || e) });
   }
 });
-server.listen(PORT, '127.0.0.1', () => console.log(`sound lab: http://127.0.0.1:${PORT}/  (renders and analysis in ${OUT})`));
+return new Promise((resolve, reject) => {
+  server.once('error', reject);
+  server.listen(port, '127.0.0.1', () => {
+    const at = server.address().port;
+    resolve({ port: at, url: `http://127.0.0.1:${at}/`, close: () => new Promise((r) => { server.closeAllConnections(); server.close(r); }) });
+  });
+});
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  const lab = await createSoundLab();
+  console.log(`sound lab: ${lab.url}  (renders and analysis in ${OUT})`);
+}

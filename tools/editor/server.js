@@ -189,7 +189,7 @@ export async function createEditor({ port = 8092, host = '127.0.0.1', dir = MAPS
       if (path === '/' || path === '/index.html') {
         const tag = '<script type="module" src="/js/main.js"></script>', html = readFileSync(join(ROOT, 'public/index.html'), 'utf8');
         if (!html.includes(tag) || !html.includes('</head>')) throw new Error('public/index.html: where the game’s script is added has changed');
-        return page(res, 'text/html; charset=utf-8', html.replace('</head>', '<link rel="stylesheet" href="/editor/editor.css">\n</head>').replace(tag, `${tag}\n<script type="module" src="/editor/client.js"></script>`));
+        return page(res, 'text/html; charset=utf-8', html.replace('</head>', '<meta name="gl-music" content="off">\n<link rel="stylesheet" href="/editor/editor.css">\n</head>').replace(tag, `${tag}\n<script type="module" src="/editor/client.js"></script>`));
       }
       if (path.startsWith('/editor/')) {
         const name = path.slice(8);

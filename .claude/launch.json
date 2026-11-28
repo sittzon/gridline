@@ -276,6 +276,15 @@
         "HTTPS_PORT": "8450"
       },
       "port": 8087
+    },
+    {
+      "name": "tools",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "tools/hub.js"
+      ],
+      "port": 8097,
+      "autoPort": false
     }
   ]
 }

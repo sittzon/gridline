@@ -18,7 +18,10 @@ import { attachWebSockets } from '../../fieldkit/server/sockets.js';
 import { startLoop } from '../../fieldkit/server/loop.js';
 import { requestPath, sendJson, fromLoopback } from '../../fieldkit/server/http.js';
 import { Game } from '../../server/game.js';
-import { loadSavedMaps, MAPS_DIR } from '../../server/library.js';
+import { loadSavedMaps, readSavedMap, MAPS_DIR } from '../../server/library.js';
+import { DEFAULT_ROTATION } from '../../server/rotation.js';
+import { parseLevelKey, isSavedMap } from '../../shared/levels.js';
+import { biome } from '../../shared/biomes.js';
 import { TICK_RATE } from '../../shared/constants.js';
 import { runChecks } from './checks.js';
 
@@ -36,9 +39,21 @@ const body = (req, max) => new Promise((ok, fail) => {
 const fileId = (id) => id.replace(':', '-');
 
 export async function createLab({ port = 8094, level = 'map:opus-crossing', log = console.log } = {}) {
+  // the maps it stages on: the one it was started on and the default rotation's (the bar's Map; /lab/api/map)
   const key = /^\d+$/.test(level) ? Number(level) : level;
-  const savedMaps = loadSavedMaps([String(level)], { dir: MAPS_DIR, log: () => {} });
-  const game = new Game({ levels: [key], savedMaps, bots: 0, weather: 'clear', startHour: 12, dayMinutes: 0, mapRotation: false, log: () => {} });
+  const choices = [...new Set([key, ...DEFAULT_ROTATION].map((k) => parseLevelKey(k)))];
+  const savedMaps = loadSavedMaps(choices.map(String), { dir: MAPS_DIR, log: () => {} });
+  const game = new Game({ level: key, levels: choices, savedMaps, bots: 0, weather: 'clear', startHour: 12, dayMinutes: 0, mapRotation: false, log: () => {} });
+  const mapList = () => ({ ok: true, current: game.map.level, maps: game.levels.map((k) => { const i = game.levelInfo(k); return { key: k, name: i.name, biome: biome(i.biome).name }; }) });
+  // another map now: a fresh round on it (as the commander's map command, without the round-end card); a saved map is
+  // read from disk again, so one just saved in the editor is the one staged
+  function switchMap(want) {
+    const k = game.levels.find((l) => String(l) === String(want));
+    if (k === undefined) return { ok: false, error: 'not one of the lab\'s maps' };
+    if (isSavedMap(k)) game.savedMaps.set(k, readSavedMap(k, { dir: MAPS_DIR, log: () => {} }));
+    game.pendingLevel = k; game.resetRound();
+    return mapList();
+  }
   const statics = createStaticHost({
     mounts: [...['core', 'wire', 'client', 'input', 'audio', 'assets', 'devtools', 'gfx', 'quality'].map((d) => [`/fieldkit/${d}/`, join(ROOT, 'fieldkit', d)]), ['/shared/', join(ROOT, 'shared')], ['/', join(ROOT, 'public')]],
     dev: true, headers: HEADERS, log: () => {},   // no service worker: it would serve yesterday's models
@@ -53,7 +68,13 @@ export async function createLab({ port = 8094, level = 'map:opus-crossing', log 
   async function api(req, res, name, url) {
     if (req.method === 'POST' && req.headers.origin !== origins[0] && req.headers.origin !== origins[1]) { res.writeHead(403, HEADERS); return res.end(); }
     if (name === 'catalogue' && req.method === 'GET') return sendJson(res, 200, { ok: true, assets: catalogue(), notes: await readJson(join(OUT, 'notes.json'), {}) }, HEADERS);
+    if (name === 'maps' && req.method === 'GET') return sendJson(res, 200, mapList(), HEADERS);
     if (req.method !== 'POST') { res.writeHead(405, HEADERS); return res.end(); }
+    if (name === 'map') {
+      if (!/^application\/json/.test(req.headers['content-type'] || '')) return sendJson(res, 415, { ok: false, error: 'JSON only' }, HEADERS);
+      const r = switchMap(JSON.parse((await body(req, 1024)).toString('utf8') || '{}').level);
+      return sendJson(res, r.ok ? 200 : 400, r, HEADERS);
+    }
     const id = url.searchParams.get('asset') || '';
     if (!ID.test(id)) return sendJson(res, 400, { ok: false, error: 'bad asset id' }, HEADERS);
     await mkdir(join(OUT, 'shots'), { recursive: true });
@@ -97,7 +118,7 @@ export async function createLab({ port = 8094, level = 'map:opus-crossing', log 
         const tag = '<script type="module" src="/js/main.js"></script>', html = readFileSync(join(ROOT, 'public/index.html'), 'utf8');
         if (!html.includes(tag) || !html.includes('</head>')) throw new Error('public/index.html: where the game’s script is added has changed');
         res.writeHead(200, { ...HEADERS, 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
-        return res.end(html.replace('</head>', '<link rel="stylesheet" href="/lab/lab.css">\n</head>').replace(tag, `${tag}\n<script type="module" src="/lab/lab.js"></script>`));
+        return res.end(html.replace('</head>', '<meta name="gl-music" content="off">\n<link rel="stylesheet" href="/lab/lab.css">\n</head>').replace(tag, `${tag}\n<script type="module" src="/lab/lab.js"></script>`));
       }
       if (path.startsWith('/lab/out/shots/')) {   // a screenshot, to show beside its note
         const f = path.slice(15);

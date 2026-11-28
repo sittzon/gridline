@@ -56,9 +56,10 @@ audio.useSamples(sampleBank);
 // the audio context is made at once (a browser that allows sound without a click - Chrome for a site played often,
 // an installed app - starts it then) and started by the first click, key or tap anywhere (startSound); full on the
 // title, dimmer on the lobby, deploy screen, round-end card and pause menu, none in live play (musicLevel); its slider is Settings > Music (gl.music),
-// ?music=0 or BF.music.off = true mutes it
+// ?music=0 or BF.music.off = true mutes it, and so does <meta name="gl-music" content="off"> (the level editor's and the
+// model lab's pages: no score in the tools)
 const music = new MusicTrack();
-music.off = new URLSearchParams(location.search).get('music') === '0';
+music.off = new URLSearchParams(location.search).get('music') === '0' || document.querySelector('meta[name="gl-music"]')?.content === 'off';
 // the cues (docs/aaa-plan.md 1e; sounds.json's music.*, tools/sound/music.js): a sting on the round's first deploy,
 // a won or lost cue on the round-end card (the score waits for it), and in live play two quiet beds - losing (our side
 // under 25% of its tickets and behind) and the last tickets (either side nearly out) - which also stand in for the

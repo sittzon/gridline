@@ -16,6 +16,7 @@ import { TICK_RATE } from '../shared/constants.js';
 import { AUTHORED_LEVELS } from '../shared/levels.js';
 import { loadSavedMaps, readSavedMap, savedMapsIn, MAPS_DIR } from './library.js';
 import { createTelemetry } from './telemetry.js';
+import { DEFAULT_ROTATION } from './rotation.js';   // (server/rotation.js: which maps, and why)
 import { STATIC_MOUNTS, STATIC_SW, staticCacheDir } from './static-files.js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -39,10 +40,6 @@ const stamp = (d = new Date()) => {
   return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}T${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}.${String(d.getMilliseconds()).padStart(3, '0')}${o < 0 ? '-' : '+'}${p2(Math.floor(ao / 60))}:${p2(ao % 60)}`;
 };
 const log = (...a) => console.log(stamp(), ...a);
-// The default rotation, a different land each round: Opus Crossing (countryside: seed 1337's land made in the level
-// editor, maps/opus-crossing.glmap), 18 South Gate (alpine winter), 42 Quiet Bend (archipelago), 99 Copper Pines
-// (desert), 20 Bitter Saddle (alpine summer).
-const DEFAULT_ROTATION = ['map:opus-crossing', 18, 42, 99, 20];
 const defaultRotation = env.SEED || env.SEEDS || env.LEVEL || env.LEVELS ? null : DEFAULT_ROTATION;
 
 const mapsDir = env.MAPS_DIR || MAPS_DIR;   // saved maps (maps/<slug>.glmap): the rotation's, and any the commander picks

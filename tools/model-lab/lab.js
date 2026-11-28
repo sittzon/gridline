@@ -7,7 +7,7 @@
 //     renderer's LOD tint;
 // and keeps the user's verdict per asset (rating, tags, a note, screenshots) in tools/model-lab/out/notes.json, beside
 // the automatic findings, for whoever works on the models next.
-import { MESH, PROP_LOOK, MAT } from '/js/renderer.js';
+import { MESH, PROP_LOOK, MAT, SHAPE } from '/js/renderer.js';
 import { mat4 } from '/fieldkit/core/math.js';
 import { CLASS_NAMES, WEAPONS } from '/shared/constants.js';
 
@@ -34,6 +34,7 @@ const S = {
   play: true, u: 0, speed: 1, clip: null, bare: true,
   stance: 'stand', walk: 0, ads: false, weapon: 0, team: 0, cls: 0,
   drive: false, lamps: false, tint: false, grass: false, trees: false, light: 'noon',   // (off at first: a meadow's grass hides a tank, a wood the chapel)
+  stage: (() => { try { return localStorage.getItem('gl.lab.stage') || 'studio'; } catch { return 'studio'; } })(),   // 'studio': the asset alone on a round platform in empty space; 'map': on the level's ground, as in the game
   shot: null,             // a screenshot asked for: { caption, resolve }
 };
 const asset = () => S.assets.find((a) => a.id === S.id) || null;
@@ -43,6 +44,19 @@ const loading = el('div', { id: 'ml-loading', textContent: 'Model lab: waiting f
 await until(() => window.BF?.map?.hash && window.BF.renderer && window.BF.chars?.CHARS && MESH.tank_hull !== undefined);
 const BF = window.BF, R = BF.renderer;
 const { assets, notes } = await (await fetch('/lab/api/catalogue')).json();
+// the maps the lab can stage on (the one it was started on and the default rotation's): the bar's Map, kept as last
+// picked (gl.lab.map) and asked for again on the next load; the server starts a fresh round on it and the page loads it
+// as any new round's map (the stage is found again when its hash changes)
+let labMaps = await (await fetch('/lab/api/maps')).json(), mapBusy = false;
+async function pickMap(level) {
+  if (mapBusy || String(level) === String(labMaps.current)) return;
+  mapBusy = true; drawBar();
+  try {
+    const r = await (await fetch('/lab/api/map', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ level }) })).json();
+    if (r.ok) { labMaps = r; try { localStorage.setItem('gl.lab.map', String(level)); } catch { /* no storage */ } }
+    else console.warn('model lab: map', r.error);
+  } finally { mapBusy = false; drawBar(); }
+}
 S.assets = assets; S.notes = notes;
 loading.remove();
 
@@ -69,7 +83,12 @@ function findStage(map) {
   if (!best) console.warn('model lab: no open ground found near the HQ; the stage is at the HQ');
   return best || { x: hq.x, y: map.heightAt(hq.x, hq.z), z: hq.z };
 }
-let stage = findStage(BF.map), stageHash = BF.map.hash;
+// the studio's: far out in empty space, off the map's skirt by more than the camera's far plane (1500 m), so nothing of
+// the world is drawn round it - the passes STUDIO_SKIP switches off, and what the game draws outside them too (radio
+// masts, flag poles, the fort, cable cars, the battle's kit)
+const studioSpot = (map) => ({ x: 0, y: 30, z: -((map.half || 200) + (map.skirt?.width || 150) + 2000) });
+const stageFor = (map) => (S.stage === 'studio' ? studioSpot(map) : findStage(map));
+let stage = stageFor(BF.map), stageHash = BF.map.hash;
 
 // ---------------- the camera over the game's frame (as the level editor's view.js)
 const render = R.render.bind(R);
@@ -155,7 +174,7 @@ const vehPool = [];   // (kept from frame to frame: the game writes the level it
 function frame(now) {
   requestAnimationFrame(frame);
   const dt = min(0.1, (now - lastT) / 1000); lastT = now;
-  if (BF.map.hash !== stageHash) { stage = findStage(BF.map); stageHash = BF.map.hash; fit(); }
+  if (BF.map.hash !== stageHash) { stage = stageFor(BF.map); stageHash = BF.map.hash; fit(); }
   const a = asset();
   if (!a) return;
   S.turn += S.spin * dt;
@@ -192,8 +211,27 @@ function frame(now) {
       }
     }
   });
-  BF.debugSoldiers = soldiers; BF.debugVehicles = vehs; BF.debugMeshes = meshes;
+  BF.debugSoldiers = soldiers; BF.debugVehicles = vehs; BF.debugMeshes = S.stage === 'studio' ? meshes.concat(platform(E, levels.length)) : meshes;
+  if (R.skip.clouds && R.cloudDome && R.cloudDome !== clearedDome && R.clearCloudDome()) clearedDome = R.cloudDome;
   holdCam();
+}
+// The studio's platform: a round plinth under the asset (the row of levels too), its top at the stage's ground, a
+// lighter plate inset on top. Made of the renderer's unit box: 48 thin slabs crossing the middle at even angles, each
+// just wide enough that together they cover the disc; their ends draw a 96-sided outline whose faces point outward,
+// so the rim reads as round however big. (Stacked turned copies of the 12-sided unit cylinder left a beaded rim: its
+// side facets caught the light 30 degrees apart.) Drawn as the game draws any mesh: lit, shaded, the asset's shadow on it.
+const PLAT_N = 48, platM = Array.from({ length: PLAT_N * 2 }, () => mat4.create());
+function platform(E, n) {
+  const w = n > 1 ? rowStep(E) * n : max(E.hi[0] - E.lo[0], E.hi[2] - E.lo[2]);
+  const r = max(1.1, w * 0.62 + 0.35), r2 = r * 0.95, wide = 2.1 * sin(PI / (2 * PLAT_N)), out = [];
+  for (let k = 0; k < PLAT_N; k++) {
+    const a = k * PI / PLAT_N;
+    mat4.compose(platM[k], stage.x, stage.y - 0.03, stage.z, a, 0, 0, r * wide, 0.04, r * 2);           // the plinth, its top 1 cm under the plate's
+    out.push({ shape: SHAPE.BOX, m: platM[k], col: [0.06, 0.065, 0.07], mat: MAT.PAINT, wear: 0.05, name: 'platform' });
+    mat4.compose(platM[k + PLAT_N], stage.x, stage.y - 0.005, stage.z, a, 0, 0, r2 * wide, 0.01, r2 * 2);   // the plate, its top at the stage's ground
+    out.push({ shape: SHAPE.BOX, m: platM[k + PLAT_N], col: [0.13, 0.135, 0.14], mat: MAT.PAINT, wear: 0.02, name: 'platform' });
+  }
+  return out;
 }
 // the level the game's prop rule would draw this mesh at from the camera (renderer.js cullProps: pixels across)
 function propLevel(p, x, y, z) {
@@ -305,7 +343,7 @@ function viewState() {
   const c = camPose(), a = asset();
   return { lod: S.lod, dist: round(c.d * 100) / 100, camYaw: round(S.cam.yaw * 100) / 100, camPitch: round(S.cam.pitch * 100) / 100, turn: round(S.turn * 100) / 100,
     clip: clipOf(a), frame: clipOf(a) ? frameNo() : undefined, stance: a.kind === 'char' && !S.clip ? S.stance : undefined, walk: a.kind === 'char' && !S.clip ? S.walk : undefined,
-    bare: S.bare || undefined, team: S.team, light: S.light, preset: R.stepPreset || R.qualityName, size: `${R.w}x${R.h}`, levelsDrawn: drawnLevels() };
+    bare: S.bare || undefined, team: S.team, light: S.light, stage: S.stage, preset: R.stepPreset || R.qualityName, size: `${R.w}x${R.h}`, levelsDrawn: drawnLevels() };
 }
 function frameNo() { const C = BF.chars.CHARS.clips[clipOf(asset())]; return C ? round(S.u * (C.loop ? C.frames : C.frames - 1) * 10) / 10 : null; }
 
@@ -320,8 +358,10 @@ function drawBar() {
       <label class="chk"><input type="checkbox" data-k="tint" ${S.tint ? 'checked' : ''}>tint</label></div>
     <div class="grp"><label>Distance</label><input type="range" class="dist" min="0" max="1000" value="0"><span class="distv"></span><span class="lodv"></span></div>
     <div class="grp"><label>Turn</label><input type="range" class="spin" min="-100" max="100" value="${round(S.spin / 1.2 * 100)}"><button class="front">front</button><button class="fit">fit</button></div>
-    <div class="grp"><label>Light</label><select class="light">${Object.keys(LIGHTS).map((k) => opt(k, S.light)).join('')}</select>
-      <label class="chk"><input type="checkbox" data-k="grass" ${S.grass ? 'checked' : ''}>grass</label><label class="chk"><input type="checkbox" data-k="trees" ${S.trees ? 'checked' : ''}>trees</label></div>
+    <div class="grp"><label>Map</label><select class="map" ${mapBusy ? 'disabled' : ''}>${labMaps.maps.map((m) => opt(m.key, labMaps.current, `${m.name} · ${m.biome}`)).join('')}</select>${mapBusy ? '<span class="lodv">loading…</span>' : ''}</div>
+    <div class="grp"><label>Stage</label><select class="stage">${opt('studio', S.stage, 'studio')}${opt('map', S.stage, 'on the map')}</select>
+      <label>Light</label><select class="light">${Object.keys(LIGHTS).map((k) => opt(k, S.light)).join('')}</select>
+      ${S.stage === 'map' ? `<label class="chk"><input type="checkbox" data-k="grass" ${S.grass ? 'checked' : ''}>grass</label><label class="chk"><input type="checkbox" data-k="trees" ${S.trees ? 'checked' : ''}>trees</label>` : ''}</div>
     ${a.kind === 'char' || a.kind === 'clip' ? `<div class="grp">
       ${a.kind === 'char' ? `<label>Pose</label><select class="clip">${opt('', S.clip || '', 'game blend')}${clipNames.map((c) => opt(c, S.clip)).join('')}</select>` : `<label>Class</label><select class="cls">${CLASS_NAMES.map((c, i) => opt(i, S.cls, c.toLowerCase())).join('')}</select>`}
       <select class="team">${opt(0, S.team, 'north')}${opt(1, S.team, 'south')}</select>
@@ -340,7 +380,9 @@ function drawBar() {
   on('.spin', 'input', (e) => { S.spin = +e.value / 100 * 1.2; });
   on('.front', 'click', () => { S.spin = 0; S.turn = 0; S.cam.yaw = 0; S.cam.pitch = -0.12; drawBar(); });
   on('.fit', 'click', fit);
-  on('.light', 'change', (e) => { S.light = e.value; BF.env(LIGHTS[S.light]); });
+  on('.light', 'change', (e) => { S.light = e.value; applyLight(); });
+  on('.map', 'change', (e) => pickMap(e.value));
+  on('.stage', 'change', (e) => { S.stage = e.value; try { localStorage.setItem('gl.lab.stage', S.stage); } catch { /* no storage */ } stage = stageFor(BF.map); fit(); applyToggles(); drawBar(); });
   on('.clip', 'change', (e) => { S.clip = e.value || null; S.u = 0; drawBar(); });
   on('.cls', 'change', (e) => { S.cls = +e.value; });
   on('.team', 'change', (e) => { S.team = +e.value; });
@@ -361,7 +403,28 @@ function setLod(v) {
   drawBar(); if (wasRow !== (v === 'row')) fit();
 }
 function syncDist() { const d = bar.querySelector('.dist'); if (d) d.value = round((log(S.cam.dist) - log(0.8)) / (log(400) - log(0.8)) * 1000); }
-function applyToggles() { R.lodView = S.tint; R.skip.grass = !S.grass; R.skip.foliage = !S.trees; }
+// what the renderer leaves out (renderer.skip, the benchmark's switches): on the map, the grass and trees as asked; in
+// the studio, the whole world - ground, the land beyond, water, buildings, props, trees, grass, decals, the battle's own
+// vehicles and weather - so the asset stands alone on its platform in empty space under the bare sky (its gradient is
+// the backdrop: with the sky left out too nothing is drawn over the scene's clear, and the frame comes out white; the
+// clouds are cleared by the light instead, applyLight - left out, the cloud dome kept its last clouds), lit by the light
+// picked. (The lab's own vehicles and meshes are the dev hooks', drawn whatever these say.)
+const STUDIO_SKIP = ['terrain', 'skirt', 'water', 'static', 'props', 'foliage', 'grass', 'decals', 'plots', 'roads', 'vehicles', 'rain', 'particles'];
+function applyToggles() {
+  R.lodView = S.tint;
+  const studio = S.stage === 'studio';
+  for (const k of STUDIO_SKIP) R.skip[k] = studio;
+  if (!studio) { R.skip.grass = !S.grass; R.skip.foliage = !S.trees; }
+  applyLight();
+}
+// the light picked; in the studio a sky with no clouds behind (renderer.clearCloudDome, the dome's refresh stopped)
+// unless the light is the overcast one
+let clearedDome = null;   // (the dome cleared: the renderer makes a new one when the quality settles on another size)
+function applyLight() {
+  BF.env(LIGHTS[S.light]);
+  R.skip.clouds = S.stage === 'studio' && S.light !== 'overcast';
+  clearedDome = null;
+}
 
 // the levels drawn this frame (read back from what the game chose), for the readout and the row's labels
 function drawnLevels() {
@@ -441,3 +504,7 @@ const first = decodeURIComponent(location.hash.slice(1));
 pick(S.assets.some((a) => a.id === first) ? first : S.assets.find((a) => a.kind === 'char')?.id || S.assets[0].id);
 applyToggles();
 window.LAB = S;   // (for the console)
+
+// the map last picked, if the lab didn't start on it
+{ let want = null; try { want = localStorage.getItem('gl.lab.map'); } catch { /* no storage */ }
+  if (want && labMaps.maps.some((m) => String(m.key) === want)) pickMap(want); }

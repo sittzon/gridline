@@ -981,6 +981,18 @@ export class Renderer {
     return changed;
   }
 
+  // (dev: the model lab's studio) the cloud dome emptied - a sky with no clouds, kept so while skip.clouds stops its
+  // refresh (even a cloud cover of 0 draws fair-weather cumulus); false while there's no dome yet. Once the skip is let
+  // go the clouds come back band by band, as the dome always refreshes (marked full, the skipped refresh would have
+  // drawn it whole again at once).
+  clearCloudDome() {
+    const D = this.cloudDome, gl = this.gl;
+    if (!D) return false;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, D.fbo); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    D.full = false;
+    return true;
+  }
+
   reserveInstances(set, count) {
     if (set.capacity >= count) return;
     set.capacity = count;
