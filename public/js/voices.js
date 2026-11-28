@@ -1,8 +1,8 @@
 // Voice callouts (docs/aaa-plan.md 1c): short shouted lines from your own team over the squad radio, quiet, one at a
-// time. The lines are files (sounds.json's vo_n_* for North, vo_s_* for South: two voices a team, Kokoro takes keyed
-// through a radio, tools/sound/sources/recipe.json); a soldier keeps one of their team's two voices (by id). Nothing
+// time. The lines are files (sounds.json's vo_n_* for North, vo_s_* for South: two voices a team, Kokoro takes
+// keyed through a radio, tools/sound/sources/recipe.json); a soldier keeps one of their team's two voices (by id). Nothing
 // is synthesised in their place: without the files the radio is silent. main.js says() them from events it already
-// has (throws, spots, kills, squad calls, flags, aid, damage, reloads).
+// has (throws, spots, kills, squad calls, flags, aid, damage; not reloads: too often).
 //
 // So it never becomes chatter: one line at a time (a line that comes while another plays is dropped, unless it
 // matters more: `prio`), a gap after each, a line not repeated within its own cooldown, and each soldier heard at most
@@ -12,7 +12,7 @@ export const LINES = {   // id: [cooldown s, priority 1-3, chance]
   need_medic: [8, 2, 1], need_ammo: [10, 2, 1], taking_fire: [16, 2, 0.6], enemy_spotted: [12, 2, 0.7],
   flag_taken: [8, 2, 1], flag_lost: [8, 3, 1], capturing: [20, 1, 1], moving_up: [10, 2, 1],
   reviving: [8, 2, 1], smoke_out: [8, 1, 1], mine_down: [10, 1, 0.8], ammo_here: [16, 1, 1],
-  reloading: [14, 1, 0.45], thanks: [16, 1, 0.8],
+  thanks: [16, 1, 0.8],
 };
 const GAP = 0.35, SPEAKER = 4;   // s between lines; s before the same soldier speaks again
 

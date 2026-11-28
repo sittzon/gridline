@@ -311,15 +311,6 @@
       "rate": 0.04,
       "spread": 0.1
     },
-    "vo_n_reloading": {
-      "files": [
-        "vo_n_reloading_1",
-        "vo_n_reloading_2"
-      ],
-      "gain": 0.35,
-      "rate": 0.01,
-      "spread": 0.05
-    },
     "vo_n_enemy_tank": {
       "files": [
         "vo_n_enemy_tank_1",
@@ -468,15 +459,6 @@
       "files": [
         "vo_n_mine_down_1",
         "vo_n_mine_down_2"
-      ],
-      "gain": 0.35,
-      "rate": 0.01,
-      "spread": 0.05
-    },
-    "vo_s_reloading": {
-      "files": [
-        "vo_s_reloading_1",
-        "vo_s_reloading_2"
       ],
       "gain": 0.35,
       "rate": 0.01,

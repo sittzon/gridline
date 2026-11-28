@@ -3147,7 +3147,7 @@ function onLocalEvents(ev, inp) {
     }
   }
   if (ev.threw) audio.throwSound(null);
-  if (ev.reloadStarted) { audio.reload('release'); say('reloading', G.myId); }
+  if (ev.reloadStarted) audio.reload('release');
   if (ev.magSeated) audio.reload('seat');
   if (ev.reloaded) audio.reload('ready');
   if (ev.jumped) audio.step(null, true, false);

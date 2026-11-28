@@ -840,28 +840,6 @@
       ],
       "gain": 0.4
     },
-    "vo_n_reloading": {
-      "level": -18,
-      "gain": 0.35,
-      "rate": 0.01,
-      "spread": 0.05,
-      "kbps": 32,
-      "dir": "~/kokoro-tts-mcp/out/radio",
-      "takes": [
-        {
-          "src": "am_michael_reloading",
-          "cut": "whole",
-          "start": 0,
-          "end": 0.92
-        },
-        {
-          "src": "am_fenrir_reloading",
-          "cut": "whole",
-          "start": 0,
-          "end": 0.705
-        }
-      ]
-    },
     "vo_n_enemy_tank": {
       "level": -18,
       "gain": 0.35,
@@ -1230,28 +1208,6 @@
         },
         {
           "src": "am_fenrir_mine_down",
-          "cut": "whole",
-          "start": 0,
-          "end": 0.83
-        }
-      ]
-    },
-    "vo_s_reloading": {
-      "level": -18,
-      "gain": 0.35,
-      "rate": 0.01,
-      "spread": 0.05,
-      "kbps": 32,
-      "dir": "~/kokoro-tts-mcp/out/radio",
-      "takes": [
-        {
-          "src": "bm_george_reloading",
-          "cut": "whole",
-          "start": 0,
-          "end": 1.02
-        },
-        {
-          "src": "bm_lewis_reloading",
           "cut": "whole",
           "start": 0,
           "end": 0.83
