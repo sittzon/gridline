@@ -14,7 +14,7 @@ export class Audio extends AudioCore {
   // (engine()): a vehicle within earshot on the deploy screen had built them in its frame anyway - 65 ms on an iPhone.
   _warmBuffers() {
     if (this.offline) return;
-    const jobs = [() => this._pulseBuffer('jeep'), () => this._pulseBuffer('tank'), () => this._squealBuffer(), () => this._clankBuffer(), () => this._gravelBuffer(), () => this._slapBuffer()];
+    const jobs = [() => this._pulseBuffer('jeep'), () => this._pulseBuffer('tank'), () => this._pulseBuffer('boat'), () => this._gurgleBuffer(), () => this._squealBuffer(), () => this._clankBuffer(), () => this._gravelBuffer(), () => this._slapBuffer()];
     const next = () => { const job = jobs.shift(); if (!job) { this._warmed = true; return; } job(); setTimeout(next, 30); };
     setTimeout(next, 30);
   }
@@ -134,7 +134,7 @@ export class Audio extends AudioCore {
   knife(pos, hitKind = 0) {
     const c = this._chain(pos, pos ? 0.5 : 0.35, 30);
     if (!c) return;
-    if (hitKind === 3 && this._sample(c.out, c.when, 'knife', { gain: 0.45 })) return;   // swing and stab, recorded
+    if (hitKind === 3 && this._sample(c.out, c.when, 'knife', { gain: 0.7 })) return;   // swing and stab, recorded
     this._noise(c.out, c.when, 0.16, { type: 'bandpass', freq: 900, q: 1.4, gain: 0.8, attack: 0.05, decay: 0.16, sweepTo: 2600 });
     if (hitKind === 3) this._noise(c.out, c.when + 0.08, 0.12, { type: 'lowpass', freq: 500, gain: 0.9, decay: 0.12, buffer: this.brown });
     else if (hitKind) this._noise(c.out, c.when + 0.08, 0.06, { freq: 3200, q: 2, gain: 0.5, decay: 0.06 });
@@ -486,13 +486,22 @@ export class Audio extends AudioCore {
     }
     this._noise(c.out, c.when, 0.08, { type: 'lowpass', freq: soft ? 500 : 900, gain: 0.8, decay: 0.08 });
   }
+  // a flag won or lost: two soft mallet notes, low and dry, up a fourth (G to C) or down a minor third (E flat to C),
+  // under the action rather than over it (the brass calls were "too bombastic, should be subtle")
   flagTone(good) {
     const c = this._chain(null, 0.25);
     if (!c) return;
-    if (this._sample(c.out, c.when, good ? 'flag_won' : 'flag_lost', { gain: 0.8 })) return;   // low brass and a timpani, a resolute call rising or a dark one falling (sounds.json)
-    const n = good ? [523, 659, 784] : [392, 330, 262];
-    n.forEach((f, i) => this._tone(c.out, c.when + i * 0.11, 0.25, f, f, 0.5, 'triangle'));
+    (good ? [196, 262] : [311, 262]).forEach((f, i) => this._mallet(c.out, c.when + i * 0.16, f, i ? 1 : 0.75));
   }
+  // a felt mallet on a wooden bar: the fundamental rings, the bar's fourth-harmonic mode dies fast (it carries the
+  // note on a phone's speaker), a faint tenth and a soft knock for the felt
+  _mallet(o, t, f, g) {
+    this._tone(o, t, 0.75, f, f * 0.998, 0.55 * g);
+    this._tone(o, t, 0.28, f * 3.98, f * 3.97, 0.12 * g);
+    this._tone(o, t, 0.07, f * 9.9, f * 9.9, 0.025 * g);
+    this._noise(o, t, 0.025, { type: 'lowpass', freq: 1400, gain: 0.18 * g, decay: 0.025 });
+  }
+
   // an engineer's wrench on the hull: a short ringing knock (soft: under the battle, heard close by)
   toolClank(pos, k = 1) {
     const c = this._chain(pos, 0.32 * k, 35);
@@ -749,9 +758,10 @@ export class Audio extends AudioCore {
     // jeep: 4-cylinder turbo diesel, 5 gears
     { idle: 760, red: 3400, gears: [4.5, 8.5, 13.5, 19.5, 27], pulsesPerRev: 2, muffler: [440, 2300], body: 140, shelf: 190, gain: 0.4, drive: 1.4, sub: 0.3, cut: 58, growl: [340, 1.4], rasp: [1500, 0.9], turbo: [1500, 5200, 0.03] },
     null, null,   // (the helicopter and the cable car have their own voices, or none)
-    // patrol boat: twin petrol outboards, high revving, a low range off the plane and a high one on it; the hull's
-    // hiss through the water rides the road layer
-    { idle: 850, red: 5600, gears: [7, 22], pulsesPerRev: 3, muffler: [620, 3400], body: 170, shelf: 230, gain: 0.38, drive: 1.2, sub: 0.2, cut: 66, growl: [420, 1.1], rasp: [2100, 0.75], turbo: [1500, 3000, 0] },
+    // patrol boat: twin petrol outboards, high revving, a low range off the plane and a high one on it: its own even,
+    // buzzy V6 pulses (not the jeep's lumpy diesel), little sub, the lower unit's gear whine, the exhaust bubbling
+    // out through the prop at low speed, the hull slapping the waves; the hull's hiss through the water rides the road layer
+    { idle: 850, red: 5600, gears: [7, 22], pulsesPerRev: 3, muffler: [700, 3800], body: 210, shelf: 260, gain: 0.38, drive: 1.0, sub: 0.06, cut: 80, growl: [560, 1.0], rasp: [2600, 0.6], turbo: [1500, 3000, 0] },
   ];
   _pulseBuffer(kind) {
     this._pulses ||= {};
@@ -760,19 +770,20 @@ export class Audio extends AudioCore {
     const period = sr / F0, count = 32, len = Math.round(period * count);
     const buf = ctx.createBuffer(1, len, sr), d = buf.getChannelData(0);
     // cylinder imbalance pattern gives the characteristic idle "burble"
-    const pattern = kind === 'tank' ? [1, 0.82, 0.93, 0.78, 0.97, 0.85] : [1, 0.74, 0.9, 0.7];
+    const boat = kind === 'boat';   // (a petrol V6: even cylinders, short sharp pulses, little combustion noise)
+    const pattern = kind === 'tank' ? [1, 0.82, 0.93, 0.78, 0.97, 0.85] : boat ? [1, 0.95, 0.98, 0.93, 0.97, 0.95] : [1, 0.74, 0.9, 0.7];
     let lp = 0;
     for (let i = 0; i < count; i++) {
-      const start = i * period + (Math.random() - 0.5) * period * (kind === 'tank' ? 0.05 : 0.07);
-      const amp = pattern[i % pattern.length] * (0.85 + Math.random() * 0.3);
-      const tau = period * (kind === 'tank' ? 0.42 : 0.3);
+      const start = i * period + (Math.random() - 0.5) * period * (kind === 'tank' ? 0.05 : boat ? 0.02 : 0.07);
+      const amp = pattern[i % pattern.length] * (boat ? 0.95 + Math.random() * 0.1 : 0.85 + Math.random() * 0.3);
+      const tau = period * (kind === 'tank' ? 0.42 : boat ? 0.16 : 0.3);
       for (let k = 0; k < period * 1.6; k++) {
         const j = Math.round(start + k) % len;
         const env = k < 12 ? k / 12 : Math.exp(-(k - 12) / tau);
         // pressure pulse: a damped low "thump" plus a little combustion noise
         const thump = Math.sin(2 * Math.PI * k / (period * 0.9)) * 0.75;
         lp += ((Math.random() * 2 - 1) - lp) * 0.25;
-        d[j] += amp * env * (thump + lp * 0.55);
+        d[j] += amp * env * (thump + lp * (boat ? 0.3 : 0.55));
       }
     }
     let peak = 0;
@@ -849,6 +860,25 @@ export class Audio extends AudioCore {
       for (let k = 0; k < tau * 6; k++) { lp += ((Math.random() * 2 - 1) - lp) * (heavy ? 0.15 : 0.7); d[start + k] += amp * lp * Math.exp(-k / tau); }
     }
     return (this._gravel = buf);
+  }
+  _gurgleBuffer() {
+    if (this._gurgle) return this._gurgle;
+    // an outboard's exhaust coming out under water through the prop hub: dense, uneven low blubs (a dark noise burst
+    // each, with a little pitch for the bubble), 3 s loop; played through a low-pass, so no clean bright bloops
+    const ctx = this.ctx, sr = ctx.sampleRate, len = sr * 3, buf = ctx.createBuffer(1, len, sr), d = buf.getChannelData(0);
+    for (let i = 0; i < 70; i++) {
+      const start = Math.floor(Math.random() * (len - sr * 0.08)), dur = sr * (0.03 + Math.random() * 0.05), f = 90 + Math.random() * 160, amp = 0.3 + Math.random() * 0.7;
+      let lp = 0;
+      for (let k = 0; k < dur; k++) {
+        const u = k / dur, env = Math.sin(Math.PI * u) ** 2;
+        lp += ((Math.random() * 2 - 1) - lp) * 0.08;
+        d[start + k] += amp * env * (lp * 1.5 + 0.5 * Math.sin(2 * Math.PI * f * (1 + 0.6 * u) * k / sr));
+      }
+    }
+    let peak = 0;
+    for (let i = 0; i < len; i++) peak = Math.max(peak, Math.abs(d[i]));
+    for (let i = 0; i < len; i++) d[i] /= peak;
+    return (this._gurgle = buf);
   }
   _driveCurve(k) {   // (made once per k: every engine voice takes two; WaveShaperNode copies the curve it's given)
     this._curves ||= new Map();
@@ -961,6 +991,21 @@ export class Audio extends AudioCore {
       if (e.slewWas > 0.25 && e.slew < 0.06) this._metal(e.out, t, [220, 370], 0.12, 0.08);
       e.slewWas = e.slewWas > 0.25 && e.slew >= 0.06 ? e.slewWas : e.slew;
     }
+    if (e.gw) {
+      // boat: the gear whine at the pinion's mesh rate (14 teeth a crank turn), the bubbling is loudest idling and off the plane, and the
+      // hull slaps the swell more often and harder the faster it goes
+      const gf = fire / D.pulsesPerRev * 14;
+      e.gw.frequency.setTargetAtTime(gf, t, 0.03); e.gwF.frequency.setTargetAtTime(gf * 1.5, t, 0.05);
+      e.gearG.gain.setTargetAtTime((0.004 + 0.022 * L) * (0.3 + 0.7 * rpmN), t, 0.08);
+      e.bubG.gain.setTargetAtTime(0.5 * Math.max(0, 1 - v / 10) * (0.6 + 0.4 * L), t, 0.15);
+      e.bub.playbackRate.setTargetAtTime(0.8 + 0.6 * rpmN, t, 0.1);
+      if (v > 3 && t >= e.slapAt) {
+        const k = Math.min(1, v / 20);
+        e.slapAt = t + (0.9 - 0.55 * k) * (0.6 + Math.random() * 0.8);
+        this._noise(e.out, t, 0.12, { type: 'lowpass', freq: 260 + 200 * k, gain: (0.25 + 0.5 * k) * (0.6 + Math.random() * 0.4), attack: 0.004, decay: 0.12, buffer: this.brown });
+        this._noise(e.out, t + 0.01, 0.18, { type: 'bandpass', freq: 1800, q: 0.6, gain: 0.08 * k, attack: 0.01, decay: 0.18 });   // spray off the chine
+      }
+    }
     if (e.whine) {
       // jeep: transfer-case whine with road speed, stones thrown up off the dirt
       e.whine.frequency.setTargetAtTime(280 + v * 42, t, 0.08);
@@ -973,7 +1018,7 @@ export class Audio extends AudioCore {
   _makeEngine(type) {
     const ctx = this.ctx, D = Audio.ENGINE[type];
     const { out, pan } = this._voiceOut(type === 0 ? 8 : 6);
-    const kind = type === 0 ? 'tank' : 'jeep';
+    const kind = type === 0 ? 'tank' : type === 4 ? 'boat' : 'jeep';
     const { buf, F0 } = this._pulseBuffer(kind);
     // exhaust: pulses -> drive -> muffler lowpass -> body resonance
     const pre = ctx.createGain(); pre.gain.value = 1;
@@ -1033,6 +1078,19 @@ export class Audio extends AudioCore {
       gHp.connect(gravelG).connect(out);
       const gravel = this._loop(this._gravelBuffer(), gHp);
       Object.assign(e, { whine, whineG, gravel, gravelG }); e.sources.push(whine, gravel);
+    }
+    if (type === 4) {
+      // the lower unit's gears: a nasal whine at a fixed ratio to the crank, through a narrow band
+      const gw = ctx.createOscillator(); gw.type = 'sawtooth'; gw.frequency.value = 400;
+      const gwF = ctx.createBiquadFilter(); gwF.type = 'bandpass'; gwF.frequency.value = 900; gwF.Q.value = 4;
+      const gearG = ctx.createGain(); gearG.gain.value = 0;
+      gw.connect(gwF).connect(gearG).connect(out); gw.start();
+      // the exhaust bubbling out under water
+      const bubF = ctx.createBiquadFilter(); bubF.type = 'lowpass'; bubF.frequency.value = 520; bubF.Q.value = 0.7;
+      const bubG = ctx.createGain(); bubG.gain.value = 0;
+      bubF.connect(bubG).connect(out);
+      const bub = this._loop(this._gurgleBuffer(), bubF);
+      Object.assign(e, { gw, gwF, gearG, bub, bubG, slapAt: 0 }); e.sources.push(gw, bub);
     }
     if (type === 0) {
       const sqF = ctx.createBiquadFilter(); sqF.type = 'bandpass'; sqF.frequency.value = 2300; sqF.Q.value = 0.6;

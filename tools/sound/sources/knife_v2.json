@@ -1,0 +1,31 @@
+{
+  "kind": "generate",
+  "title": "knife",
+  "original_idea": "I made new notes, redo them (knife: redo with new audio studio mcp)",
+  "audio_type": "sfx",
+  "prompt": "",
+  "prompt_used": "TrackType: SFX, combat knife, a fast swing whoosh then a stab into a body, wet thud with cloth tearing, quick, steel blade, flesh and canvas, punchy, close-up, dry, no reverb.",
+  "sound_fields": {
+    "source": "combat knife",
+    "action": "a fast swing whoosh then a stab into a body, wet thud with cloth tearing, quick",
+    "material": "steel blade, flesh and canvas, punchy",
+    "space": "close-up, dry, no reverb"
+  },
+  "bpm": null,
+  "seconds": 1.0,
+  "negative_prompt": null,
+  "cfg": 1.0,
+  "steps": 8,
+  "variations": 4,
+  "seed": 2601,
+  "candidate": 2,
+  "file": "knife_v2.wav",
+  "sample_rate": 44100,
+  "bit_depth": 24,
+  "created": "2026-11-28T10:45:06",
+  "backend": "sa3-mlx",
+  "model": "medium + same-l",
+  "peak_dbfs": -7.89,
+  "raw_peak_dbfs": -7.89,
+  "ceiling_gain_db": 0.0
+}

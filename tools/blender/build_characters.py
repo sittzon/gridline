@@ -2257,6 +2257,68 @@ def death_side_pose(f):
             'upperarm_l': (0, 20 * e, -45 * e), 'lowerarm_l': (0, 0, -60 * e), 'upperarm_r': (0, -35 * e, 40 * e), 'lowerarm_r': (0, 0, 60 * e),
             'pelvis@': (0.28 * e, 0.05 * e, -0.8 * e - 0.2 * k * (1 - e))}
 
+def mirror_pose(P):
+    """the pose mirrored left to right (across the armature's X = 0 plane): _l and _r bones swap, rotations about Y
+    and Z change sign, the pelvis moves to the other side"""
+    out = {}
+    for n, v in P.items():
+        if n == 'pelvis@': out[n] = (-v[0], v[1], v[2]); continue
+        m = n[:-2] + '_r' if n.endswith('_l') else n[:-2] + '_l' if n.endswith('_r') else n
+        out[m] = v if v[0] == 'L' else (v[0], -v[1], -v[2])
+    return out
+
+def blend_pose(A, B, w):
+    """A eased toward B by w (per bone, per axis; a bone in one only counts as rest in the other)"""
+    out = {}
+    for n in set(A) | set(B):
+        a, b = A.get(n, (0, 0, 0)), B.get(n, (0, 0, 0))
+        if a[0] == 'L' or b[0] == 'L': out[n] = b if w >= 0.5 else a; continue
+        out[n] = tuple(x + (y - x) * w for x, y in zip(a, b))
+    return out
+
+def death_side_r_pose(f):
+    """spun the other way: down on the right side (death_side mirrored)"""
+    return mirror_pose(death_side_pose(f))
+
+def death_blast_pose(f):
+    """a blast in front: lifted off the feet and thrown back about a metre, arms and legs flung forward of the body as
+    it goes, landing on the back at ~0.45 and settling sprawled"""
+    e, k, bn = settle(f, 0.45)
+    air = math.sin(math.pi * min(1.0, f / 0.45)) if f < 0.45 else 0.0      # 0 -> 1 -> 0 while airborne
+    back = 1 - (1 - min(1.0, f / 0.5)) ** 2                                   # how far back it has been thrown
+    lift = 0.6 * air
+    return {'pelvis': (-84 * e - 22 * air + 40 * bn, 0, 14 * e), 'spine_01': (-14 * air - 6 * e, 0, -6 * e), 'spine_02': (-10 * air - 4 * e, 5 * e, 0),
+            'spine_03': (-6 * air, 0, 0), 'neck_01': (34 * air + 14 * e - 50 * bn, 0, 0), 'head': (18 * air + 10 * e, 0, -26 * e),
+            'thigh_l': (-55 * air - 14 * e, -16 * e - 8 * air, 0), 'calf_l': (70 * air + 24 * e, 0, 0),
+            'thigh_r': (-38 * air - 4 * e, 20 * e + 8 * air, 0), 'calf_r': (55 * air + 12 * e, 0, 0),
+            'foot_l': (25 * e, 0, 0), 'foot_r': (30 * e, 0, 0),
+            'upperarm_l': (0, -25 * e - 35 * air, -30 * e - 55 * air), 'lowerarm_l': (0, 0, -30 * e - 25 * air),
+            'upperarm_r': (0, -15 * e - 25 * air, 40 * e + 55 * air), 'lowerarm_r': (0, 0, 40 * e + 25 * air),
+            'pelvis@': (0.06 * e, 1.15 * back, -0.82 * e + lift + 0.05 * bn)}
+
+def death_crouch_pose(f):
+    """shot while crouched: the knees stay bent, the body folds forward and tips over onto the left shoulder"""
+    e, k, bn = settle(f, 0.58)
+    end = {**death_fwd_pose(1.0), 'thigh_l': (-70, -10, 10), 'calf_l': (110, 0, 0), 'thigh_r': (-50, 14, 18), 'calf_r': (115, 0, 0)}
+    end['pelvis'] = (70, 26, 4); end['pelvis@'] = (0.18, -0.2, -0.82)
+    P = blend_pose(crouch_pose(), end, e)
+    P['neck_01'] = (P['neck_01'][0] + 20 * bn, P['neck_01'][1], P['neck_01'][2])
+    return P
+
+def death_prone_pose(f):
+    """shot lying down: a jolt through the back, then the head drops and turns to the side, the body rolls a little
+    onto one hip and the legs go slack"""
+    e, k, bn = settle(f, 0.5)
+    jolt = math.sin(math.pi * min(1.0, f / 0.24)) ** 2 if f < 0.24 else 0.0   # (squared: it eases out, no pop as it ends)
+    end = {'pelvis': (88, 14, 0), 'spine_01': (2, 0, 0), 'spine_02': (2, 0, 4), 'spine_03': (0, 0, 0), 'neck_01': (4, 0, 0), 'head': (14, 0, 38),
+           'thigh_l': (0, -16, 0), 'thigh_r': (4, 18, 0), 'calf_l': (22, 0, 0), 'calf_r': (12, 0, 0), 'foot_l': (66, 0, 0), 'foot_r': (62, 0, 0),
+           'upperarm_l': (0, -40, -35), 'lowerarm_l': (0, 0, -60), 'upperarm_r': (0, 30, 15), 'lowerarm_r': (0, 0, 25),
+           'pelvis@': (0.04, 0.0, -0.82)}
+    P = blend_pose(prone_pose(), end, e)
+    P['spine_02'] = (P['spine_02'][0] - 14 * jolt, P['spine_02'][1], P['spine_02'][2])
+    P['neck_01'] = (P['neck_01'][0] - 12 * jolt, 0, 0)
+    return P
+
 def sit_pose(t=0.0):
     """riding in a vehicle: knees apart, feet braced flat on the floor, slouched a little into the seat back, the
     body rocking with the ride"""
@@ -2301,6 +2363,10 @@ def build_clips():
         'death':       (40, False, 0.0, death_pose),
         'death_fwd':   (40, False, 0.0, death_fwd_pose),
         'death_side':  (40, False, 0.0, death_side_pose),
+        'death_side_r': (40, False, 0.0, death_side_r_pose),
+        'death_blast': (48, False, 0.0, death_blast_pose),
+        'death_crouch': (40, False, 0.0, death_crouch_pose),
+        'death_prone': (36, False, 0.0, death_prone_pose),
         'sit':         (120, True, 0.0, sit_pose),
         'drive':       (120, True, 0.0, drive_pose),
         'grip':        (2, True, 0.0, lambda t: dict(GRIP)),

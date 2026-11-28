@@ -88,7 +88,7 @@ export class Hud {
     this.cache = {};
     this.flagEls = [];
     this.damageArcs = [];
-    this.hitT = 0;
+    this.hitT = 0; this.hitDur = 0.22; this.hitS = 1;
     this.noticeT = 0;
     this.overlayCtx = this.el.overlay.getContext('2d');
     this.miniCtx = this.el.mini.getContext('2d');
@@ -255,7 +255,12 @@ export class Hud {
     }
     this.sty(e.cross, 'opacity', g.ads > 0.5 ? (s.weapon === 0 ? '0' : '0.5') : '1');
     // hitmarker
-    if (this.hitT > 0) { this.hitT -= g.dt; this.sty(e.hit, 'opacity', String(Math.min(1, this.hitT * 5))); } else this.sty(e.hit, 'opacity', '0');
+    if (this.hitT > 0) {
+      this.hitT -= g.dt;
+      const pop = Math.max(0, 1 - (this.hitDur - this.hitT) / 0.1);   // 1 at the hit, 0 a tenth of a second on
+      this.sty(e.hit, 'opacity', String(Math.min(1, this.hitT * 5)));
+      this.sty(e.hit, 'transform', `scale(${(this.hitS * (1 + 0.35 * pop)).toFixed(2)})`);
+    } else this.sty(e.hit, 'opacity', '0');
     if (this.noticeT > 0) {
       this.noticeT -= g.dt;
       if (this.noticeT <= 0) { e.notice.classList.remove('on'); this.noticePrio = -1; if (this.noticeQ.length) { this.noticeQ.sort((a, b) => b[3] - a[3]); this.notice(...this.noticeQ.shift()); } }
@@ -334,9 +339,12 @@ export class Hud {
   }
   vehicleHit(dmg) { this.vhitT = 0.4; this.notice(dmg <= 1 ? 'ARMOR GLANCE' : 'HULL −' + dmg, '#f2c14e', 0.7); }
 
-  hitmarker(head, kill) {
-    this.hitT = kill ? 0.45 : 0.22;
-    this.el.hit.className = kill ? 'kill' : head ? 'head' : '';
+  // a hit marker: white, gold for the head, red for a kill; a blast's heavier; it pops out bigger the more the hit
+  // did and settles back (hitS) in a tenth of a second
+  hitmarker(head, kill, blast = false, dmg = 25) {
+    this.hitT = kill ? 0.45 : blast ? 0.32 : 0.22; this.hitDur = this.hitT;
+    this.hitS = Math.min(1.7, 0.85 + dmg / 90 + (blast ? 0.25 : 0));
+    this.el.hit.className = (kill ? 'kill' : head ? 'head' : '') + (blast ? ' blast' : '');
   }
   notice(text, color = '#fff', time = 2.5, prio = 2) {
     if (this.noticeT > 0.35 && prio < this.noticePrio) {        // something more important is up: wait in line
@@ -387,7 +395,8 @@ export class Hud {
     while (this.el.chatLog.children.length > 7) this.el.chatLog.firstChild.remove();
     setTimeout(() => d.classList.add('fade'), 9000);
   }
-  damageFrom(angle) { this.damageArcs.push({ a: angle, t: 1.2 }); }
+  // a red arc toward where a hit came from: thicker the more it did, a blast's wider, longer-lasting and orange-hot
+  damageFrom(angle, dmg = 25, blast = false) { this.damageArcs.push({ a: angle, t: blast ? 1.8 : 1.2, w: Math.min(11, 4 + dmg / 8), half: blast ? 0.62 : 0.3, blast }); }
 
   // ------- overlay canvas: markers / tags / damage arcs -------
   drawOverlay(g, renderer) {
@@ -504,8 +513,9 @@ export class Hud {
       a.t -= g.dt;
       if (a.t <= 0) { this.damageArcs.splice(i, 1); continue; }
       const ang = a.a - g.yaw;
-      ctx.strokeStyle = `rgba(255,40,30,${Math.min(1, a.t) * 0.85})`; ctx.lineWidth = 6;
-      ctx.beginPath(); ctx.arc(cx, cy, 90, -Math.PI / 2 - ang - 0.32, -Math.PI / 2 - ang + 0.32); ctx.stroke();
+      const al = Math.min(1, a.t) * 0.85, w = a.w ?? 6, half = a.half ?? 0.32;
+      ctx.strokeStyle = a.blast ? `rgba(255,96,36,${al})` : `rgba(255,40,30,${al})`; ctx.lineWidth = w;
+      ctx.beginPath(); ctx.arc(cx, cy, 90 + w / 2, -Math.PI / 2 - ang - half, -Math.PI / 2 - ang + half); ctx.stroke();
     }
   }
 

@@ -155,25 +155,24 @@
     },
     "knife": {
       "level": -18,
-      "from": "onset",
       "takes": [
         {
-          "src": "knife_stab_v1",
+          "src": "knife_v1",
           "cut": "whole",
-          "start": 0.025,
-          "end": 0.625
+          "start": 0.11,
+          "end": 0.445
         },
         {
-          "src": "knife_stab_v3",
+          "src": "knife_v2",
           "cut": "whole",
-          "start": 0,
-          "end": 0.515
+          "start": 0.015,
+          "end": 0.485
         },
         {
-          "src": "knife_stab_v4",
+          "src": "knife_v3",
           "cut": "whole",
-          "start": 0.01,
-          "end": 0.55
+          "start": 0.03,
+          "end": 0.45
         }
       ]
     },
@@ -745,46 +744,6 @@
         }
       ],
       "from": "onset"
-    },
-    "flag_won": {
-      "level": -16,
-      "from": "onset",
-      "rate": 0,
-      "spread": 0,
-      "takes": [
-        {
-          "src": "flag_won_low_v2",
-          "cut": "whole",
-          "start": 0,
-          "end": 1.375
-        },
-        {
-          "src": "flag_won_low_v4",
-          "cut": "whole",
-          "start": 0,
-          "end": 1.82
-        }
-      ]
-    },
-    "flag_lost": {
-      "level": -16,
-      "from": "onset",
-      "rate": 0,
-      "spread": 0,
-      "takes": [
-        {
-          "src": "flag_lost_low_v1",
-          "cut": "whole",
-          "start": 0,
-          "end": 1.63
-        },
-        {
-          "src": "flag_lost_low_v4",
-          "cut": "whole",
-          "start": 0.045,
-          "end": 1.61
-        }
-      ]
     },
     "mag_out": {
       "level": -20,

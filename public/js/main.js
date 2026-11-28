@@ -324,7 +324,7 @@ function drawSoldier(p, key) {
   A.crouch = p.crouch || working; A.prone = p.prone; A.ads = p.ads && !p.reload && !working; A.sprint = p.sprint || (p.speed || 0) > 6.6; A.dead = dead; A.seated = p.seated;
   A.airborne = ((p.vy || 0) > 2.6 || (p.vy || 0) < -3.2) && !p.seated; A.drive = !!p.wheel && !!p.seated; A.recoil = recoil;
   A.root = p.root || null;
-  A.deathVar = typeof p.id === 'number' ? (p.id + Math.floor((p.deadAt || 0) * 7)) % 3 : undefined; A.face = p.face;
+  A.deathVar = p.fallVar ?? (typeof p.id === 'number' ? (p.id + Math.floor((p.deadAt || 0) * 7)) % 3 : undefined); A.face = p.face;
   A.clip = p.clip || null; A.clipU = p.clipU || 0;   // dev (the model lab, BF.debugSoldiers): one clip at a point of it
   A.body = body && !window.BF?.fullRigs;   // (BF.fullRigs, dev: every soldier on all 67 bones, to compare)
   animate(rig, A, st, animDt);
@@ -2469,6 +2469,8 @@ function onEvents(r) {
       case E.KILL: {
         const k = r.u8(), v = r.u8(), w = r.u8(), head = r.u8();
         const killer = G.roster.get(k), victim = G.roster.get(v);
+        const vrp = v !== G.myId && G.remote.get(v);
+        if (vrp) vrp.fallVar = deathFall(vrp, k, v, w);
         if (victim) hud.killfeed(killer && k !== v ? killer : null, victim, w, head, G.myId);
         if (k === G.myId && v !== G.myId) killConfirmed(victim, head);
         if (v === G.myId) {
@@ -2482,23 +2484,25 @@ function onEvents(r) {
         G.events.push({ tick, type, k, v });
         break;
       }
-      case E.HIT: { r.u8(); r.u8(); const f = r.u8(); hud.hitmarker(f & 1, f & 2); audio.hit(f & 1, f & 2); break; }
+      case E.HIT: { r.u8(); const dmg = r.u8(), f = r.u8(); hud.hitmarker(f & 1, f & 2, BLAST_KW.has(f >> 2), dmg); audio.hit(f & 1, f & 2); break; }
       case E.VHIT: { r.u8(); const dmg = r.u16(), dead = r.u8(); hud.hitmarker(false, dead); hud.vehicleHit(dmg); audio.hit(false, dead); if (dead) hud.notice('VEHICLE DESTROYED  +300', '#f2c14e', 2.5, 2); break; }
       case E.DAMAGE: {
         const a = r.u8(), dmg = r.u8(), x = r.pos(), z = r.pos(), kind = r.u8();
         // any damage flashes the screen's edges red, a wire cut as much as a bullet; bullets and blasts also jolt
         // the view a little (wire, falls and the like don't)
         G.damageFx = Math.min(1, G.damageFx + Math.max(0.45, dmg / 50));
-        const blast = kind === KW.LAUNCHER || kind === KW.GRENADE || kind === KW.CANNON || kind === KW.HROCKETS || kind === KW.WRECK;
+        const blast = BLAST_KW.has(kind);
         if (blast || kind === KW.RIFLE || kind === KW.MG) G.shake = Math.min(1.2, G.shake + Math.min(0.4, (blast ? 0.18 : 0.08) + dmg / 150));
         const origin = G.predVeh || G.pred;
         const angle = a === G.myId || a === 255 ? null : Math.atan2(origin.x - x, origin.z - z);
-        if (angle !== null) hud.damageFrom(angle);
+        if (angle !== null) hud.damageFrom(angle, dmg, blast);
+        if (blast || kind === KW.RIFLE || kind === KW.MG || kind === KW.KNIFE) viewKick(origin.x - x, origin.z - z, dmg, blast, !!G.predVeh);
         audio.hurt(angle, G.predVeh?.type === VT.TANK);
         break;
       }
       case E.EXPLODE: {
         const e = { tick, type, t: r.u8(), x: r.pos(), y: r.pos(), z: r.pos(), cr: r.u8() / 20, cd: r.u8() / 100 };
+        recentBlasts[blastNext] = { x: e.x, z: e.z, at: G.time }; blastNext = (blastNext + 1) % recentBlasts.length;
         // terrain deformation is physics: apply immediately, in server order
         if (e.cr > 0 && map) { e.rect = deformCrater(map, e.x, e.z, e.cr, e.cd); noteCrater(e.x, e.z, e.cr); }
         G.events.push(e);
@@ -3439,6 +3443,7 @@ function frameBody(now) {
     if (G.spawnT >= SPAWN_DUR) G.shake = Math.min(1, G.shake + 0.15);  // settle onto the boots
   }
   const shk = G.shake * G.shake;
+  stepKick(dt); yaw += kick.yaw; pitch += kick.pitch;
   yaw += (Math.sin(G.time * 37) * 0.012 + Math.sin(G.time * 23) * 0.008) * shk;
   pitch += (Math.cos(G.time * 31) * 0.012) * shk + (inVeh ? 0 : G.recoil * 0.02);
   roll += Math.sin(G.time * 29) * 0.01 * shk;
@@ -3861,7 +3866,7 @@ function updateRemote(renderTick, dt) {
     r.alive = src.alive; r.team = src.team; r.crouch = src.crouch; r.prone = src.prone; r.weapon = src.weapon; r.reload = src.reload; r.health = src.health; r.ads = src.ads; r.sprint = src.sprint;
     r.veh = src.veh; r.seat = src.seat; r.spawnSafe = src.spawnSafe; r.repairing = src.alive && src.veh < 0 ? src.repairing : 0; r.squad = G.roster.get(id)?.squad;
     if (wasAlive && !r.alive && !r.deadAt) r.deadAt = G.time;
-    if (r.alive) r.deadAt = 0;
+    if (r.alive) { r.deadAt = 0; if (!wasAlive) r.fallVar = null; }   // (fallVar: set by E.KILL, which arrives before the interpolated snapshot shows the death)
     if (src.firing && id !== G.myId) r.spotted = Math.max(r.spotted, 1.5);
     if (r.repairing && dt > 0) {   // an engineer's strokes: a knock on the hull at the end of each, now and then a spark
       const k0 = r.toolK || 0; r.toolK = (k0 + dt * TOOL_RATE) % 1;
@@ -5051,6 +5056,61 @@ pickClass(Number((() => { try { return localStorage.getItem('bf.class'); } catch
 // kill confirmation: banner with multi-kill and streak, plus a rising two-note sting
 const MULTI = ['', '', 'DOUBLE KILL', 'TRIPLE KILL', 'MULTI KILL'];
 let bannerT = 0;
+// ---------------- hit feedback (docs/aaa-plan.md 1b) ----------------
+const BLAST_KW = new Set([KW.LAUNCHER, KW.GRENADE, KW.CANNON, KW.HROCKETS, KW.WRECK]);
+const recentBlasts = new Array(8).fill(null);
+let blastNext = 0;
+// which way a soldier falls (characters.js DEATHS), away from what killed them: shot from in front, backwards (0);
+// from behind, onto the face (1); from their right, down on the left side (2); from their left, down on the right
+// (3). A blast within 6 m in front throws them back (4). Crouched, they fold forward over their knees (5); lying
+// down, they go limp where they lie (6) - unless a blast threw them. The source is a blast's own point if one went
+// off within 12 m in the last half second, else the killer's position. null: no way to tell (the old pick by id
+// stands). Visual only.
+function deathFall(rp, k, v, w) {
+  let sx, sz, blastD = Infinity;
+  if (BLAST_KW.has(w)) {
+    let best = 144;
+    for (const b of recentBlasts) {
+      if (!b || G.time - b.at > 0.5) continue;
+      const d = (b.x - rp.x) ** 2 + (b.z - rp.z) ** 2;
+      if (d < best) { best = d; sx = b.x; sz = b.z; }
+    }
+    if (sx !== undefined) blastD = Math.sqrt(best);
+  }
+  if (sx === undefined) {
+    const kp = k === v || k === 255 ? null : k === G.myId ? G.pred : G.remote.get(k);
+    if (kp) { sx = kp.x; sz = kp.z; }
+  }
+  const dx = sx === undefined ? 0 : rp.x - sx, dz = sx === undefined ? 0 : rp.z - sz, l = Math.hypot(dx, dz);
+  const sy = Math.sin(rp.yaw || 0), cy = Math.cos(rp.yaw || 0);
+  const f = l < 0.3 ? 0 : (-sy * dx - cy * dz) / l, rt = l < 0.3 ? 0 : (cy * dx - sy * dz) / l;   // along the victim's forward and right (shared/sim.js)
+  if (blastD < 6 && f < -0.5) return 4;
+  if (rp.prone && blastD >= 6) return 6;
+  if (rp.crouch && blastD >= 6) return 5;
+  if (l < 0.3) return null;
+  if (rt < -0.55) return 2;
+  if (rt > 0.55) return 3;
+  return f > 0 ? 1 : 0;
+}
+// a hit knocks the view: away from where it came from (from in front the head goes back, from the side it turns
+// away), harder the more it took, a blast most; a damped spring, so it snaps and settles in a few tenths of a second.
+// The camera only: aim and prediction never see it. (tx, tz): the hit's travel, source to us.
+const kick = { yaw: 0, pitch: 0, vy: 0, vp: 0 };
+function viewKick(tx, tz, dmg, blast, inVeh) {
+  const l = Math.hypot(tx, tz) || 1, vy = G.camYawPrev ?? input.yaw, sy = Math.sin(vy), cy = Math.cos(vy);
+  const f = (-sy * tx - cy * tz) / l, rt = (cy * tx - sy * tz) / l;
+  const k = Math.min(1, dmg / 40) * (blast ? 1.7 : 1) * (inVeh ? 0.4 : 1);
+  kick.vp += (0.25 - f) * 0.9 * k;   // a little upward always, more from in front
+  kick.vy -= rt * 0.75 * k;          // pushed right: the view turns right
+}
+function stepKick(dt) {
+  if (!kick.vp && !kick.vy && !kick.pitch && !kick.yaw) return;
+  for (let n = Math.min(12, Math.ceil(dt * 240)), h = dt / n; n > 0; n--) {   // (small steps: the same settle at any frame rate)
+    kick.vp += (-150 * kick.pitch - 19 * kick.vp) * h; kick.pitch += kick.vp * h;
+    kick.vy += (-150 * kick.yaw - 19 * kick.vy) * h; kick.yaw += kick.vy * h;
+  }
+  if (Math.abs(kick.pitch) + Math.abs(kick.yaw) + Math.abs(kick.vp) * 0.05 + Math.abs(kick.vy) * 0.05 < 1e-5) kick.pitch = kick.yaw = kick.vp = kick.vy = 0;
+}
 function killConfirmed(victim, head) {
   G.multi = G.time - G.lastKillT < 4 ? G.multi + 1 : 1;
   G.lastKillT = G.time; G.streak++;
@@ -5708,4 +5768,7 @@ window.BF = { get governor() { return gov; },
   bench(opts) { return benchViewsHere(opts).then((rows) => { telemetry?.bench({ source: 'console', kind: 'views', ...benchContext(), views: rows }); return rows; }); },
   // BF.benchSteps(): what each of this device's GPU steps costs (quality-steps.js), and the steps that buy nothing
   benchSteps(opts) { return benchStepsHere(opts).then((r) => { telemetry?.bench({ source: 'console', kind: 'steps', ...benchContext(), steps: r }); return r; }); }, G, net, input, hud, birds, chars: { get CHARS() { return CHARS; }, charRigs, charState, charFrame }, get renderer() { return renderer; }, get map() { return map; }, get fx() { return fx; }, previewDeath(killer = -1) { G.killer = killer; onSelfDeath(); G.deathPreview = 4.5 + DEATH_EXTRA; },
+  // previewHit: what a hit taken from `deg` degrees off the view (0 in front, 90 the right) looks like - the view kick
+  // and the damage arc - and a hit marker as if we'd dealt it (visual only)
+  previewHit(dmg = 25, blast = false, deg = 0) { const y = (G.camYawPrev ?? input.yaw) - deg * Math.PI / 180, tx = Math.sin(y), tz = Math.cos(y); viewKick(tx, tz, dmg, blast, !!G.predVeh); hud.damageFrom(Math.atan2(tx, tz), dmg, blast); hud.hitmarker(false, dmg >= 100, blast, dmg); G.damageFx = Math.min(1, G.damageFx + Math.max(0.45, dmg / 50)); },
   previewMast(i = 0, dir = 3) { const t = map.towers[i]; if (!t) return 'no mast'; t.anim = { dir, t0: G.time, preview: true }; audio.mastSnap([t.x, t.y + 2, t.z]); return `falling for ${TOWER.fall} s`; } };   // previewDeath: play the death cam locally; previewMast: play a mast's fall and collapse (visual only)

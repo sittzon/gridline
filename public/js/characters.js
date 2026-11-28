@@ -242,6 +242,9 @@ const GRIP_L = { y: norm([0.45, 0.15, -0.88]), z: norm([0.25, 1, 0.05]) };
 // hands on a steering wheel, in the wheel's frame (+X right, +Y up the rim, +Z toward the driver)
 export const WHEEL_GRIP = { r: { y: norm([0, 0.3, -0.95]), z: norm([-1, 0, 0]) }, l: { y: norm([0, 0.3, -0.95]), z: norm([1, 0, 0]) } };
 
+// the death clips by p.deathVar (main.js deathFall): backwards, onto the face, down on the left side (the first three
+// also the fallback pick by id), down on the right side, thrown back by a blast, folding from a crouch, going limp prone
+export const DEATHS = ['death', 'death_fwd', 'death_side', 'death_side_r', 'death_blast', 'death_crouch', 'death_prone'];
 // p: { x, y, z, yaw, pitch, speed, vx, vz, vy, crouch, prone, ads, sprint, dead (0..1), seated, drive, airborne, recoil (0..1), deathVar }
 // st: persistent per-soldier state. dt in seconds. Returns world bone matrices in rig.world.
 export function animate(rig, p, st, dt, aimOut) {
@@ -280,9 +283,10 @@ export function animate(rig, p, st, dt, aimOut) {
   st.phase = ((st.phase ?? Math.random()) + back * pace * dt + 10) % 1;
   st.clock = (st.clock ?? Math.random() * 8) + dt;
   const still = (clip) => (st.clock / (clip.frames / clip.fps)) % 1;        // the still poses breathe and shift on their own loops
-  // a body goes down in its own time (about a second), one of three ways; the caller's `dead` only fades it in
+  // a body goes down in its own time (about a second), one of the DEATHS ways (a clip a file lacks: the plain one);
+  // the caller's `dead` only fades it in
   if (p.dead > 0) {
-    if (!st.deadT) st.deathClip = [C.death, C.death_fwd || C.death, C.death_side || C.death][p.deathVar ?? Math.floor(Math.random() * 3)];
+    if (!st.deadT) st.deathClip = C[DEATHS[p.deathVar ?? Math.floor(Math.random() * 3)]] || C.death;
     st.deadT = (st.deadT || 0) + dt;
   } else st.deadT = 0;
   // --- blend (p.body: the body bones alone, for a mesh skinned to them - Rig.body)
@@ -307,7 +311,7 @@ export function animate(rig, p, st, dt, aimOut) {
   sampleInto(rig, C.jump, Math.max(0, Math.min(1, 0.45 - (p.vy || 0) * 0.07)), st.airT * alive * (1 - st.sitT), null, only);
   const sit = p.drive && C.drive ? C.drive : C.sit;
   sampleInto(rig, sit, still(sit), st.sitT * alive, null, only);
-  if (dead > 0) sampleInto(rig, st.deathClip || C.death, Math.min(1, st.deadT / 0.95), dead, null, only);
+  if (dead > 0) { const dc = st.deathClip || C.death; sampleInto(rig, dc, Math.min(1, st.deadT / (0.95 * dc.frames / 40)), dead, null, only); }   // (0.95 s for a 40-frame clip, the others in proportion)
   }
   // fingers: grip pose on top of everything (weights there are zero in every other clip; a body mesh has it baked in)
   if (!only) {

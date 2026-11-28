@@ -1456,7 +1456,7 @@ export class Game {
     this.evTo(victim).u8(E.DAMAGE).u8(attacker ? attacker.id : 255).u8(Math.min(255, amount)).pos(src.x).pos(src.z).u8(weapon ?? KW.WORLD);
     const killed = victim.health <= 0;
     if (attacker && attacker !== victim) {
-      this.evTo(attacker).u8(E.HIT).u8(victim.id).u8(Math.min(255, amount)).u8((head ? 1 : 0) | (killed ? 2 : 0));
+      this.evTo(attacker).u8(E.HIT).u8(victim.id).u8(Math.min(255, amount)).u8((head ? 1 : 0) | (killed ? 2 : 0) | (((weapon ?? KW.WORLD) & 31) << 2));
       attacker.score += Math.round(amount * 0.5);
     }
     if (killed) this.kill(victim, attacker, weapon, head);
