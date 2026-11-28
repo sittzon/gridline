@@ -25,12 +25,15 @@ export class AudioCore {
     const ctx = this.ctx = offlineCtx || new AC({ latencyHint: 'interactive' });
     this._levelSet = false;   // (a new context: its listener is set level again)
     this.offline = !!offlineCtx;
-    this.master = ctx.createGain(); this.master.gain.value = this.volume;
+    // master: every sound of the world (its gain the world's gate, world()); then the muffler, then mix: the volume,
+    // which a bus that skips the world's gate and muffling (music) joins, then the compressor
+    this.master = ctx.createGain(); this.master.gain.value = this.worldLevel ?? 1;
+    this.mix = ctx.createGain(); this.mix.gain.value = this.volume;
     const comp = ctx.createDynamicsCompressor();
     comp.threshold.value = -16; comp.knee.value = 12; comp.ratio.value = 5; comp.attack.value = 0.003; comp.release.value = 0.25;
     // muffling: everything passes a low-pass a game can close (the listener under water, say: muffle())
     this.muffler = ctx.createBiquadFilter(); this.muffler.type = 'lowpass'; this.muffler.frequency.value = 20000; this.muffler.Q.value = 0.5;
-    this.master.connect(this.muffler).connect(comp).connect(ctx.destination);
+    this.master.connect(this.muffler).connect(this.mix).connect(comp).connect(ctx.destination);
     // noise
     const len = ctx.sampleRate * 2;
     this.noise = ctx.createBuffer(1, len, ctx.sampleRate);
@@ -80,7 +83,16 @@ export class AudioCore {
     this.muffler.frequency.cancelScheduledValues(t);
     this.muffler.frequency.setTargetAtTime(freq, t, tau);
   }
-  setVolume(v) { this.volume = v; if (this.master) this.master.gain.value = v; }
+  setVolume(v) { this.volume = v; if (this.mix) this.mix.gain.value = v; }
+  // the world's sounds faded to v (0 silent .. 1) over tau seconds; what joins mix (music) is untouched
+  world(v, tau = 0.5) {
+    if (this.worldLevel === v) return;
+    this.worldLevel = v;
+    if (!this.master) return;
+    const t = this.ctx.currentTime;
+    this.master.gain.cancelScheduledValues(t);
+    this.master.gain.setTargetAtTime(v, t, tau);
+  }
 
 
   setListener(x, y, z, yaw) {

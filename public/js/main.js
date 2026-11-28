@@ -54,8 +54,8 @@ sampleBank.off = new URLSearchParams(location.search).get('samples') === '0';
 audio.useSamples(sampleBank);
 // the score (sounds.json's music.battle, tools/sound/music.js): downloaded at page load, played from the title on:
 // the audio context is made at once (a browser that allows sound without a click - Chrome for a site played often,
-// an installed app - starts it then) and started by the first click, key or tap anywhere (startSound); loud on the
-// title, deploy screen and round-end card, low under play (musicLevel); its slider is Settings > Music (gl.music),
+// an installed app - starts it then) and started by the first click, key or tap anywhere (startSound); full on the
+// title, dimmer on the lobby, deploy screen, round-end card and pause menu, none in live play (musicLevel); its slider is Settings > Music (gl.music),
 // ?music=0 or BF.music.off = true mutes it
 const music = new MusicTrack();
 music.off = new URLSearchParams(location.search).get('music') === '0';
@@ -63,7 +63,7 @@ const soundManifest = fetch('/sounds/sounds.json').then((r) => (r.ok ? r.json() 
 soundManifest.then((m) => { if (!music.off) music.load(m.music?.battle, '/sounds/', m.formats).then(() => boot('music downloaded')); }, () => {});
 function startSound() {
   audio.init(); audio.setVolume(settings.volume);
-  if (audio.ctx) music.attach(audio.ctx, audio.master);
+  if (audio.ctx) music.attach(audio.ctx, audio.mix);
   if (audio.ctx?.state === 'running') for (const k of SOUND_GESTURES) removeEventListener(k, startSound, true);
 }
 const SOUND_GESTURES = ['pointerdown', 'keydown', 'touchend'];
@@ -3168,14 +3168,15 @@ function frame(now) {
     telemetry?.work(performance.now() - t0, t0 - now);
   }
 }
-// the score's level for what's on screen: full on the title, the round-end card and the deploy screen, a little lower
-// over the pause menu, low under play so footsteps and shots stay clear (it also passes the master's compressor, so
-// loud blasts duck it); eased: up over ~2 s, down over ~1.2 s
-const MUSIC_AT = { title: 1, roundEnd: 1, deploy: 0.8, menu: 0.6, play: 0.28 };
+// the score's level for what's on screen: full on the title, dimmer in the title's lobby, on the deploy screen, the
+// round-end card and the pause menu, none in live play (fading out over a few seconds, back when play stops); it skips
+// the world's sounds' gate and muffling (audio.mix), and the title plays no sound of the battle it watches
+const MUSIC_AT = { title: 1, lobby: 0.6, deploy: 0.6, roundEnd: 0.8, menu: 0.6, play: 0 };
 function musicLevel() {
-  const at = !G.inGame ? 'title' : G.phase === 1 ? 'roundEnd' : G.menuOpen ? 'menu' : !G.alive || !hud.el.deploy.hidden ? 'deploy' : 'play';
+  const at = !G.inGame ? (lobby?.isOpen ? 'lobby' : 'title') : G.phase === 1 ? 'roundEnd' : G.menuOpen ? 'menu' : !G.alive || !hud.el.deploy.hidden ? 'deploy' : 'play';
   const v = music.off ? 0 : MUSIC_AT[at] * settings.music;
-  if (v !== music.target) music.level(v, v > music.target ? 2 : 1.2);
+  if (v !== music.target) music.level(v, v > music.target ? 1.5 : 1.2);
+  audio.world(G.inGame ? 1 : 0, G.inGame ? 0.4 : 0.15);
 }
 function frameBody(now) {
   if (prof.on) prof.t = performance.now();   // (every frame restarts the profiler's clock, the menu's too: a mark there - the static rebuild's - mustn't count the time since the last game frame; prof.frame() below counts the frame)
@@ -5806,6 +5807,8 @@ window.BF = { get governor() { return gov; },
   get samples() { return sampleBank; },
   // BF.music: the score (MusicTrack); BF.music.off = true mutes it, BF.music.level(v) sets it until the screen changes
   get music() { return music; },
+  // BF.audio: the game's sounds (audio.js); audio.master's gain is the world's gate (0 on the title), audio.mix the volume
+  get audio() { return audio; },
   // BF.gpuProbe(): the GPU's time for a whole frame (telemetry's probe, where there's no GPU timer); not in live play
   gpuProbe: (opts) => gpuProbe(opts),
   // BF.telemetry: what this device sends the server (telemetry.js); .status(), .flush(), .off()
