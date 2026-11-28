@@ -17,7 +17,7 @@ export const CONTROLS = [
     ['Rifle · launcher · knife · pistol', ['1', '2', '3', '4'], [3]], ['Gadget: smoke (rifleman) · first aid kit (medic) · AT mine (engineer)', ['Q'], [13]], ['Enter vehicle · revive', ['E'], [3, 4]], ['Flashlight', ['F'], [15]],
   ]],
   ['In a vehicle', [['Exit', ['E'], [3]], ['Switch seat', ['F'], [13]], ['Throttle · brake and reverse (jeep)', ['W', 'S'], [7, 6]], ['Handbrake (jeep)', ['Space'], [0]], ['Climb · descend (helicopter)', ['Space', 'Ctrl'], [0, 1]]]],
-  ['Squad', [['Mark objective or danger', ['B', 'MMB'], [14]], ['Request repair or revive', ['H'], [6, 14]]]],
+  ['Squad', [['Spot the enemy at the crosshair · else mark the objective or danger', ['B', 'MMB'], [14]], ['Ping wheel: move, defend, danger, need medic or ammo, spawn beacon (leader) - hold, aim at one, let go', ['B'], []], ['Request repair or revive', ['H'], [6, 14]]]],
   ['Battle', [['Scoreboard', ['Tab'], [8]], ['Map', ['M'], []], ['Chat', ['Enter'], []], ['Free the mouse', ['Esc'], []], ['This menu', ['P'], [9]], ['Performance overlay', ['F3'], []]]],
 ];
 // which pad button does what a keyboard key does, for hint key caps (E: use, F in a vehicle: seat, ...)

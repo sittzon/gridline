@@ -562,3 +562,15 @@ body.camAway #touch { display: none; }   /* spectating, or the camera flying bet
 #touch .b-ping, #touch .b-aid { width: 48px; height: 48px; bottom: calc(94px + var(--safe-b)); }
 #touch .b-ping { right: calc(212px + var(--safe-r)); }
 #touch .b-aid { right: calc(268px + var(--safe-r)); }
+
+/* the ping wheel (B held: main.js pingWheel): six callouts round the crosshair, the one the aim points at lit */
+#pingWheel { position: fixed; left: 50%; top: 50%; width: 0; height: 0; z-index: 30; pointer-events: none; }
+#pingWheel .hub { position: absolute; left: -26px; top: -26px; width: 52px; height: 52px; border-radius: 50%; border: 1px solid var(--line); background: rgba(16, 19, 16, .72);
+  display: grid; place-items: center; color: var(--dim); font: 700 9px/1 var(--font); letter-spacing: .2em; }
+#pingWheel .slice { position: absolute; width: 112px; margin-left: -56px; margin-top: -16px; text-align: center; }
+#pingWheel .slice span { display: inline-block; padding: 7px 9px; border: 1px solid var(--line); border-radius: 2px; background: rgba(16, 19, 16, .78); color: var(--fg);
+  font: 700 10.5px/1.1 var(--font); letter-spacing: .1em; text-transform: uppercase; }
+#pingWheel .slice.on span { border-color: var(--accent); color: var(--accent); background: rgba(242, 193, 78, .16); }
+#pingWheel .slice.off span { opacity: .4; }
+#pingWheel .s0 { left: 0; top: -104px; } #pingWheel .s1 { left: 92px; top: -52px; } #pingWheel .s2 { left: 92px; top: 52px; }
+#pingWheel .s3 { left: 0; top: 104px; } #pingWheel .s4 { left: -92px; top: 52px; } #pingWheel .s5 { left: -92px; top: -52px; }

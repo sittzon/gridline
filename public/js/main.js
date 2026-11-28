@@ -2,7 +2,7 @@
 import { Renderer, startShaders, shadersSettled, fxBase, timePrograms, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK, QUALITY, withRelief, titlePreset, renderSize, deviceClass, resScale } from './renderer.js';
 import { Effects, LEAF, LEAF_COLS } from './particles.js';
 import { streamMeshes } from '/fieldkit/assets/meshes.js';
-import { RELOAD_KEYS, ShapeWriter, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh } from './models.js';
+import { RELOAD_KEYS, ShapeWriter, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh } from './models.js';
 import { loadCharacters, Rig, animate, armIK, writePalette, bonePos, boneMat, WHEEL_GRIP } from './characters.js';
 import { Audio } from './audio.js';
 import { houseDetail } from './houses.js';
@@ -29,7 +29,7 @@ import { toWorldX, toWorldZ, toLocalX, toLocalZ, turnInstance } from '/shared/fr
 let MAP_SIZE = 400, PLAY_BOUND = 188;
 import { createPlayerState, copyPlayerState, stepPlayer, shotDirection, shotSeed, pelletDirection, rayPlayer, eyePos, leanShift } from '/shared/sim.js';
 import { readSelf, readEnv, readRosterEntry, quantizeInput, E, HIT, JOIN } from '/shared/protocol.js';
-import { PROTOCOL_VERSION, botSkillName, DT, TICK_RATE, WEAPONS, PRIMARIES, LOADOUTS, primaryFor, primaryWith, attachFor, attByte, attParts, OPTICS, GRIPS, MUZZLES, weaponIn, isGunKW, START_TICKETS, FLAG, PROJ, SNAPSHOT_EVERY, PLAYER, BOOM, KW, KW_NAMES, BTN, AMMO_CRATE, CLASS, CLASS_NAMES, ABILITY, KIT, SMOKE, GADGETS, AID, GRENADE, CALLOUT, CALLOUT_LABELS, RIFLE_HANDLING, SURFACE, TEAM_NAMES, MOVE, LEAN } from '/shared/constants.js';
+import { PROTOCOL_VERSION, botSkillName, DT, TICK_RATE, WEAPONS, PRIMARIES, LOADOUTS, primaryFor, primaryWith, attachFor, attByte, attParts, OPTICS, GRIPS, MUZZLES, weaponIn, isGunKW, START_TICKETS, FLAG, PROJ, SNAPSHOT_EVERY, PLAYER, BOOM, KW, KW_NAMES, BTN, AMMO_CRATE, CLASS, CLASS_NAMES, ABILITY, KIT, SMOKE, GADGETS, AID, GRENADE, CALLOUT, CALLOUT_LABELS, SPOT, BEACON_SPAWN, RIFLE_HANDLING, SURFACE, TEAM_NAMES, MOVE, LEAN } from '/shared/constants.js';
 import {
   VT, VW, VDEF, copyVehicle, readVehFull, stepVehicle, stepSeat, newVehEvent, seatWorld, seatMuzzle, seatAim, shotSpread, TANK_MG_MIN_PITCH,
   groundTilt, rayVehicle, distToVehicle, toWorld, heliPush, boatSolid, parkedPush, HELI_FUEL,
@@ -701,7 +701,7 @@ const net = new Net({
     }
     for (const id of G.roster.keys()) if (!seen.has(id)) G.roster.delete(id);
     for (const [id, mark] of G.marks) {
-      const owner = G.roster.get(id);
+      const owner = G.roster.get(mark.id);
       if (mark.team !== G.team || mark.squad !== G.squad || owner?.team !== G.team || owner.squad !== G.squad) G.marks.delete(id);
     }
     if (G.inGame) hud.updateSquads(G);
@@ -710,9 +710,16 @@ const net = new Net({
   },
   callout(mark) {
     if (!G.inGame || mark.team !== G.team || mark.squad !== G.squad) return;
-    G.marks.set(mark.id, mark);
-    const label = mark.kind === CALLOUT.OBJECTIVE ? 'Objective ' + map.flags[mark.target].name : CALLOUT_LABELS[mark.kind];
-    hud.notice((G.roster.get(mark.id)?.name || 'Squad') + ' · ' + label, '#b6db85', 2, 2);
+    const leader = !!G.roster.get(mark.id)?.leader;
+    mark.order = leader && (mark.kind === CALLOUT.OBJECTIVE || mark.kind === CALLOUT.GO || mark.kind === CALLOUT.DEFEND);
+    // (one mark an owner; the leader's order and the squad's beacon stand apart from their other pings)
+    mark.seenAt = G.time;
+    G.marks.set(mark.kind === CALLOUT.BEACON ? 'beacon' : mark.order ? 'order' : mark.id, mark);
+    const flagName = mark.kind === CALLOUT.OBJECTIVE ? map.flags[mark.target].name : '';
+    const label = mark.order ? 'Order · ' + (mark.kind === CALLOUT.OBJECTIVE ? (G.flags[mark.target]?.owner === G.team ? 'Defend ' : 'Take ') + flagName : CALLOUT_LABELS[mark.kind])
+      : mark.kind === CALLOUT.OBJECTIVE ? 'Objective ' + flagName : CALLOUT_LABELS[mark.kind];
+    hud.notice((G.roster.get(mark.id)?.name || 'Squad') + ' · ' + label, mark.order ? '#f2c14e' : '#b6db85', mark.order ? 3 : 2, 2);
+    if (mark.order) audio.flagTone(true);
   },
   disconnected() { G.pending.clear(); },
   offer(secs, why) { if (G.inGame) command.offer(secs, why); },   // (S.OFFER: the match commander left, or hands it on: command.js's card)
@@ -2551,6 +2558,12 @@ function onEvents(r) {
         break;
       }
       case E.AID: { const kind = r.u8(), by = r.u8(), n = r.u8(); onAid(kind, by, n); break; }   // help arriving (to us)
+      case E.SPOT: {   // an enemy spotted by our team (SPOT): marked over its head and on the map
+        const k = r.u8(), id = r.u8(), t = r.u8() / 10;
+        const o = k ? G.vehicles.get(id) : G.remote.get(id);
+        if (o) o.spotted = Math.max(o.spotted || 0, t);
+        break;
+      }
       case E.KIT: {   // our first aid kits: the time to the next and how many are out (sent on a throw and when one goes)
         const t = r.u8(), out = r.u8(), threw = out > G.kit.out || t >= (GADGETS[settings.cls ?? 0]?.cooldown ?? KIT.cooldown) * 10 - 2;
         G.kit.readyAt = G.time + t / 10; G.kit.out = out;
@@ -2636,7 +2649,9 @@ function onAid(kind, by, n) {
   else if (kind === AID.AMMO) hud.aid(`+${n} rounds`, who, 'var(--fg)');
   else if (kind === AID.REPAIR) hud.aid(`Repaired · ${n}%`, who && `engineer ${who}`, 'var(--fg)');
   else if (kind === AID.GAVE) { hud.aid(`Kit taken · +${n} HP  +10`, who, 'var(--good)'); }
-  if (kind !== AID.GAVE) audio.aidSound(kind);
+  else if (kind === AID.SPOT) hud.aid(`Spot assist  +${n}`, who, 'var(--accent)');
+  else if (kind === AID.ORDER) hud.aid(`Squad order  +${n}`, who && `leader ${who}`, 'var(--accent)');
+  if (kind !== AID.GAVE && kind !== AID.SPOT && kind !== AID.ORDER) audio.aidSound(kind);
 }
 
 function onLightning(x, z, seed) {
@@ -3838,6 +3853,7 @@ function frameBody(now) {
 
   for (const [id, mark] of G.marks) {
     if (mark.expires <= net.serverTick()) { G.marks.delete(id); continue; }
+    if (mark.kind === CALLOUT.BEACON && G.time - (mark.seenAt ?? G.time) > 1.5 && !G.projs.some((q) => q.type === PROJ.BEACON && Math.abs(q.x - mark.x) < 1.5 && Math.abs(q.z - mark.z) < 1.5)) { G.marks.delete(id); continue; }   // (wrecked)
     if (mark.kind === CALLOUT.REPAIR) {
       const v = G.vehicles.get(mark.target);
       if (v && (!v.alive || v.hp >= 1)) G.marks.delete(id);
@@ -4005,7 +4021,7 @@ function updateRemote(renderTick, dt) {
     r.veh = src.veh; r.seat = src.seat; r.spawnSafe = src.spawnSafe; r.repairing = src.alive && src.veh < 0 ? src.repairing : 0; r.squad = G.roster.get(id)?.squad;
     if (wasAlive && !r.alive && !r.deadAt) r.deadAt = G.time;
     if (r.alive) { r.deadAt = 0; if (!wasAlive) r.fallVar = null; }   // (fallVar: set by E.KILL, which arrives before the interpolated snapshot shows the death)
-    if (src.firing && id !== G.myId) r.spotted = Math.max(r.spotted, 1.5);
+    if (src.firing && id !== G.myId && !(src.weapon === 0 && primaryWith(src.prim || 0, src.att || 0).quiet)) r.spotted = Math.max(r.spotted, 1.5);   // (firing shows on the map; suppressed, it doesn't)
     if (r.repairing && dt > 0) {   // an engineer's strokes: a knock on the hull at the end of each, now and then a spark
       const k0 = r.toolK || 0; r.toolK = (k0 + dt * TOOL_RATE) % 1;
       if (k0 < 0.25 && r.toolK >= 0.25 && id !== G.myId) workStroke(r.x, r.y, r.z, r.yaw, [r.x, r.y + 0.8, r.z]);
@@ -4450,6 +4466,11 @@ function writeProjectiles(dt) {
       mat4.compose(tmpM, p.x, p.y, p.z, flying ? G.time * 7 + p.id : p.id * 1.7, flying ? G.time * 9 : 0, flying ? 0 : Math.PI / 2, 1, 1, 1);
       smokeCanMesh(dyn, tmpM);
       if (!flying && smokeLive(p) && Math.random() < dt * 14) fx.smokeJet(p.x, p.y, p.z);
+    } else if (p.type === PROJ.BEACON) {   // a squad's spawn beacon, its lamp blinking in the team's colour
+      const blink = Math.sin(G.time * 5 + p.id) > 0.6 ? 1 : 0;
+      mat4.compose(tmpM, p.x, p.y, p.z, p.id * 0.7, 0, 0, 1, 1, 1);
+      beaconMesh(dyn, tmpM, p.team, blink);
+      if (blink) fx.light(p.x, p.y + 0.4, p.z, 3, ...(p.team ? [1, 0.5, 0.2] : [0.3, 0.55, 1]), 0.8, 0.02);
     } else if (p.type === PROJ.MINE) {   // an AT mine: a squat drum with its pressure plate; ours ringed in the team colour
       mat4.compose(tmpM, p.x, p.y - 0.04, p.z, p.id * 0.9, 0, 0, 1, 1, 1);
       mineMesh(dyn, tmpM, p.team === G.team ? G.team : -1);
@@ -5068,8 +5089,33 @@ function requestAid() {
   else hud.notice('Move closer to a damaged friendly vehicle', '#e9ece4', 1.5, 1);
 }
 
+// an enemy soldier or vehicle near the crosshair, in sight: { id, veh } (3D spotting, SPOT: the server checks it again)
+function spotTarget() {
+  const eye = camEye(), point = {}, R = Math.min(innerWidth, innerHeight) * 0.06;
+  let best = null, bd = R;
+  const consider = (o, y, veh) => {
+    const d = Math.hypot(o.x - eye[0], o.z - eye[2]);
+    if (d > SPOT.range || !renderer.project(o.x, y, o.z, point)) return;
+    const c = Math.hypot(point.x - innerWidth / 2, point.y - innerHeight / 2);
+    if (c >= bd) return;
+    const dx = o.x - eye[0], dy = y - eye[1], dz = o.z - eye[2], l = Math.hypot(dx, dy, dz);
+    if (map.raycast(eye[0], eye[1], eye[2], dx / l, dy / l, dz / l, l, true).t < l - 1) return;   // (behind something)
+    bd = c; best = { id: o.id, veh };
+  };
+  for (const p of G.remote.values()) if (p.alive && p.team !== G.team && p.veh < 0) consider(p, p.y + 1.1, false);
+  for (const v of G.vehicles.values()) if (v.alive && v.team !== G.team && VDEF[v.type].hp && !VDEF[v.type].cable) consider(v, v.y + VDEF[v.type].cy, true);
+  return best;
+}
+// where the crosshair meets the world (within 165 m), on the map
+function aimPoint() {
+  const eye = camEye(), dir = dirFromAngles(input.yaw, input.pitch), hit = map.raycast(...eye, ...dir, 165);
+  return [clamp(eye[0] + dir[0] * hit.t, -PLAY_BOUND, PLAY_BOUND), clamp(eye[2] + dir[2] * hit.t, -PLAY_BOUND, PLAY_BOUND)];
+}
+// B tapped: an enemy under the crosshair is spotted; else the flag there is the squad's objective; else danger there
 function pingAtAim() {
   if (!G.alive) { requestAid(); return; }
+  const spot = spotTarget();
+  if (spot) { net.sendCallout(CALLOUT.SPOT, spot.id, spot.veh ? 1 : 0, 0); hud.notice('Spotted', '#ff6b5b', 1, 1); return; }
   let target = -1, closest = Math.min(innerWidth, innerHeight) * 0.055;
   const point = {};
   for (const [i, f] of map.flags.entries()) {
@@ -5084,6 +5130,36 @@ function pingAtAim() {
     clamp(eye[2] + dir[2] * hit.t, -PLAY_BOUND, PLAY_BOUND));
 }
 
+// the ping wheel (B held): the view holds still while the mouse or stick picks a slice; let go to send it. A tap is the
+// smart ping (pingAtAim). Slices: WHEEL (the beacon the squad leader's alone)
+const WHEEL = [CALLOUT.GO, CALLOUT.DEFEND, CALLOUT.BEACON, CALLOUT.AMMO, CALLOUT.MEDIC, CALLOUT.DANGER];
+function pingWheel() {
+  const h = G.pingHold, el = $('#pingWheel');
+  if (!h) { if (!el.hidden) el.hidden = true; return; }
+  const held = input.keys.has('KeyB') && G.alive && !G.menuOpen;
+  if (!h.open && held && G.time - h.t0 > 0.22) {
+    h.open = true; h.sel = -1; h.dx = 0; h.dy = 0;
+    const leader = !!G.roster.get(G.myId)?.leader;
+    el.innerHTML = WHEEL.map((k, i) => `<div class="slice s${i}${k === CALLOUT.BEACON && !leader ? ' off' : ''}" data-i="${i}"><span>${CALLOUT_LABELS[k]}</span></div>`).join('') + '<div class="hub">PING</div>';
+    el.hidden = false;
+  }
+  if (h.open) {   // the aim's movement since it opened picks the slice; the view itself stays put
+    h.dx += wrapAngle(input.yaw - h.yaw); h.dy += input.pitch - h.pitch; input.yaw = h.yaw; input.pitch = h.pitch;
+    const m = Math.hypot(h.dx, h.dy);
+    if (m > 0.05) { const a = Math.atan2(-h.dx, h.dy); h.sel = ((Math.round(a / (Math.PI / 3)) % 6) + 6) % 6; }   // (up = 0, clockwise)
+    if (m > 0.25) { h.dx *= 0.25 / m; h.dy *= 0.25 / m; }
+    for (const d of el.children) d.classList?.toggle('on', Number(d.dataset.i) === h.sel);
+  }
+  if (held) return;
+  G.pingHold = null; el.hidden = true;
+  if (!h.open) { pingAtAim(); return; }
+  const kind = WHEEL[h.sel];
+  if (kind === undefined) return;
+  if (kind === CALLOUT.BEACON) { if (G.roster.get(G.myId)?.leader) net.sendCallout(CALLOUT.BEACON); else hud.notice('Only the squad leader sets a beacon', '#e9ece4', 1.5, 1); return; }
+  if (kind === CALLOUT.MEDIC || kind === CALLOUT.AMMO) { net.sendCallout(kind); return; }
+  net.sendCallout(kind, 0, h.point[0], h.point[1]);
+}
+
 function handleUiKeys() {
   const chat = hud.el.chatInput;
   if (command.offering && document.activeElement !== chat) {   // command offered: Y takes it, N passes it on
@@ -5096,7 +5172,8 @@ function handleUiKeys() {
     if (typing !== G.chatting) { G.chatting = typing; document.body.classList.toggle('chatting', typing); }
   }
   if (!G.menuOpen && !G.phase && document.activeElement !== chat) {
-    if (input.consume('KeyB')) pingAtAim();
+    if (input.consume('KeyB')) { if (input.keys.has('KeyB') && G.alive) G.pingHold = { t0: G.time, yaw: input.yaw, pitch: input.pitch, point: aimPoint() }; else pingAtAim(); }
+    pingWheel();
     if (input.consume('KeyH')) requestAid();
   }
   // F on foot toggles the flashlight (in a vehicle F switches seat)

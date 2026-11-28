@@ -65,7 +65,7 @@ export const readMatch = (r) => {
 export const mapPath = (hash) => `/maps/${hash}.glmap`;
 export const E = {
   SHOT: 1, KILL: 2, HIT: 3, DAMAGE: 4, EXPLODE: 5, DESTROY: 6, FLAG: 7, ROUND: 8, CHAT: 10, THROW: 12, RESET: 13,
-  VFIRE: 14, VDESTROY: 15, LIGHTNING: 16, VHIT: 17, BOTSKILL: 18, REVIVE: 19, TOPPLE: 20, DOOR: 21, SHOVE: 22, LAMP: 23, BURN: 24, BOUNDS: 25, AID: 26, KIT: 27, SMOKE: 28, // SMOKE: pos x, pos y, pos z (a smoke grenade popped: its cloud's foot, SMOKE); KIT (to the soldier, any class's gadget, GADGETS): KIT (to the medic): u8 tenths of a second until the next kit, u8 kits out; AID (to the one helped): u8 kind (AID), u8 by whom, u8 amount (hp, rounds, or the vehicle's % repaired); BOUNDS (to the soldier): u8 tenths of a second left to get back inside the combat area, 255 back in (or it's over); BURN: u8 what (bit 0: 0 a tree, 1 a bush; bits 1-2: 1 caught fire, 2 burnt out), u16 its index in map.trees / map.bushes, u8 burn time (s); LAMP: u16 lamp (its index in map.lamps: a shot or blast broke its glass); SHOVE: u16 box, pos x0, pos y0, pos z0 (its new corner: a container a blast moved); DESTROY ids: bit 15 = fell (lost support); DOOR: u16 door, u8 open; DAMAGE: u8 attacker, u8 amount, pos x, pos z, u8 kind (KW); HIT (to the attacker): u8 victim, u8 amount, u8 flags (bit 0 head, bit 1 killed, bits 2-6 the weapon, KW)
+  VFIRE: 14, VDESTROY: 15, LIGHTNING: 16, VHIT: 17, BOTSKILL: 18, REVIVE: 19, TOPPLE: 20, DOOR: 21, SHOVE: 22, LAMP: 23, BURN: 24, BOUNDS: 25, AID: 26, KIT: 27, SMOKE: 28, SPOT: 29, // SPOT (to a team): u8 kind (0 a soldier, 1 a vehicle), u8 its id, u8 tenths of a second marked (SPOT); SMOKE: pos x, pos y, pos z (a smoke grenade popped: its cloud's foot, SMOKE); KIT (to the soldier, any class's gadget, GADGETS): KIT (to the medic): u8 tenths of a second until the next kit, u8 kits out; AID (to the one helped): u8 kind (AID), u8 by whom, u8 amount (hp, rounds, or the vehicle's % repaired); BOUNDS (to the soldier): u8 tenths of a second left to get back inside the combat area, 255 back in (or it's over); BURN: u8 what (bit 0: 0 a tree, 1 a bush; bits 1-2: 1 caught fire, 2 burnt out), u16 its index in map.trees / map.bushes, u8 burn time (s); LAMP: u16 lamp (its index in map.lamps: a shot or blast broke its glass); SHOVE: u16 box, pos x0, pos y0, pos z0 (its new corner: a container a blast moved); DESTROY ids: bit 15 = fell (lost support); DOOR: u16 door, u8 open; DAMAGE: u8 attacker, u8 amount, pos x, pos z, u8 kind (KW); HIT (to the attacker): u8 victim, u8 amount, u8 flags (bit 0 head, bit 1 killed, bits 2-6 the weapon, KW)
 };
 export const HIT = { NONE: 0, TERRAIN: 1, BOX: 2, PLAYER: 3, WATER: 4 };
 // The byte codec and the delta packing are the engine's (fieldkit/wire); this file is Gridline's protocol on top.
@@ -158,7 +158,7 @@ export function readWelcome(r) {
 export function readRosterEntry(r) {
   const id = r.u8(), team = r.u8(), base = r.str(), kills = r.u16(), deaths = r.u16(), score = r.i16(), ping = r.u16(), f = r.u8();
   const cmd = (f >> 1) & 1;
-  return { id, team, name: cmd ? `${base} [CMD]` : base, base, kills, deaths, score, ping, bot: f & 1, cmd, cls: r.u8(), squad: r.u8() };
+  return { id, team, name: cmd ? `${base} [CMD]` : base, base, kills, deaths, score, ping, bot: f & 1, cmd, leader: (f >> 2) & 1, cls: r.u8(), squad: r.u8() };
 }
 
 export const readMapOffer = (r) => ({ hash: r.str(), size: r.u32() });

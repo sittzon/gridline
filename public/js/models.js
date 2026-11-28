@@ -646,6 +646,18 @@ export function kitMesh(w, M) {
   w.box(M, 0, 0.066, 0, 0.035, 0.004, 0.11, KIT_RED, MAT.CLOTH);
   w.box(M, 0, 0.07, -0.085, 0.12, 0.02, 0.02, KIT_CASE, MAT.RUBBER);
 }
+// a squad leader's spawn beacon (PROJ.BEACON): a squat radio case on its feet, a whip antenna, a lamp on top in the team's
+// colour (blink 0..1: main.js pulses it)
+const BEACON_CASE = [0.22, 0.24, 0.18], beaconM = mat4.create();
+export function beaconMesh(w, M, team, blink) {
+  w.box(M, 0, 0.13, 0, 0.22, 0.26, 0.16, BEACON_CASE, MAT.PAINT, BOX, 0, 0, 0.2);
+  w.box(M, 0, 0.27, 0, 0.18, 0.02, 0.12, GUN2, MAT.METAL);                                 // its lid
+  for (const sx of [-1, 1]) w.box(M, sx * 0.09, 0.02, 0, 0.03, 0.04, 0.2, GUN2, MAT.METAL);  // feet
+  joint(beaconM, M, 0.07, 0.28, 0.04, 0, 0, 0);
+  w.box(beaconM, 0, 0.32, 0, 0.008, 0.64, 0.008, GUN, MAT.METAL, CYL);                     // antenna (Y up: the box's own)
+  const c = (TEAM[team] || TEAM[0]).band;
+  w.box(M, -0.05, 0.295, 0, 0.04, 0.03, 0.04, [c[0] * (1 + blink * 6), c[1] * (1 + blink * 6), c[2] * (1 + blink * 6)], MAT.EMISSIVE, SPH);
+}
 // a rifleman's smoke grenade (PROJ.SMOKE): a grey-green canister along its local Z, a white band, the fuze and its lever
 const SMOKE_CAN = [0.36, 0.4, 0.34], SMOKE_BAND = [0.85, 0.85, 0.8];
 export function smokeCanMesh(w, M) {

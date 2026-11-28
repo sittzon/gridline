@@ -115,7 +115,7 @@ test('bots: a medic runs to a teammate who just fell and revives them; an engine
   v.team = 0; v.hp = D.hp * 0.4;
   seconds(g2.game, 0.05, () => stand(g2.game, eng, v.x + 18, v.z));
   let worked = 0;
-  seconds(g2.game, 25, () => { v.lastDamageTick = g2.game.tick; if (eng.repairing === v.id) worked++; });
+  seconds(g2.game, 25, () => { v.lastDamageTick = g2.game.tick; if (!eng.bot.job) eng.bot.wantVeh = null; if (eng.repairing === v.id) worked++; });   // (the repair, not a drive: no vehicle wanted meanwhile)
   assert.ok(worked > TICK_RATE, 'the bot engineer worked on it');
   assert.ok(v.hp > D.hp * 0.7, `repaired (${(v.hp / D.hp).toFixed(2)})`);
 }));

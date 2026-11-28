@@ -2,7 +2,7 @@
 // compensation, projectiles, destruction, terrain deformation, environment, snapshots & events.
 import {
   TICK_RATE, DT, SNAPSHOT_EVERY, MAX_PLAYERS, DEFAULT_PLAYERS, LAG_COMP_MAX_TICKS, HISTORY_TICKS, START_TICKETS,
-  RESPAWN_TIME, ROUND_END_TIME, PLAYER, WEAPONS, PRIMARIES, LOADOUTS, primaryFor, weaponIn, attByte, GRENADE, PROJ, FLAG, PROTOCOL_VERSION, BTN, BOOM, KW, CLASS, ABILITY, KIT, SMOKE, MINE, GADGETS, AID, SQUAD_SPAWN, SQUAD_SIZE, SQUAD_NAMES, CALLOUT, SURFACE, TEAM_NAMES,
+  RESPAWN_TIME, ROUND_END_TIME, PLAYER, WEAPONS, PRIMARIES, LOADOUTS, primaryFor, weaponIn, attByte, GRENADE, PROJ, FLAG, PROTOCOL_VERSION, BTN, BOOM, KW, CLASS, ABILITY, KIT, SMOKE, MINE, GADGETS, AID, SQUAD_SPAWN, SQUAD_SIZE, SQUAD_NAMES, CALLOUT, SPOT, ORDER, BEACON, BEACON_SPAWN, SURFACE, TEAM_NAMES,
 } from '../shared/constants.js';
 import { WATER_LEVEL, supportCosts, damageBoxesInRadius, damageBox, destroyBox, settleStructures, resetMap, deformCrater, KIND, impactSurface, TOWER, towerFallDir, toppleTower, landTower, doorAt, doorAway, doorMid, doorUsable, setDoor, TOWER_TICKETS, rayLamp, lampHead } from '../shared/map.js';
 import {
@@ -520,9 +520,44 @@ export class Game {
   sendSquadMarks(p) {
     if (p.spectator) return;
     for (const q of this.players.values()) {
-      if (q.team === p.team && q.squad === p.squad && q.callout?.expires > this.tick) p.conn.send(q.callout.packet);
+      if (q.team !== p.team || q.squad !== p.squad) continue;
+      for (const m of [q.callout, q.order, q.beaconMark]) if (m?.expires > this.tick) p.conn.send(m.packet);
     }
   }
+  // the squad's leader: its first human (lowest id), else its first bot - recomputed as people come and go
+  squadLeader(team, squad) {
+    let best = null;
+    for (const q of this.players.values()) {
+      if (q.team !== team || q.squad !== squad) continue;
+      if (!best || (best.bot && !q.bot) || (!!best.bot === !!q.bot && q.id < best.id)) best = q;
+    }
+    return best;
+  }
+  isLeader(p) { return this.squadLeader(p.team, p.squad) === p; }
+  // the order standing for p's squad (its leader's): { kind, target, x, z, expires } or null
+  squadOrder(p) { const l = this.squadLeader(p.team, p.squad); return l?.order?.expires > this.tick ? l.order : null; }
+  // the squad's spawn beacon (a PROJ.BEACON standing), or null
+  squadBeacon(team, squad) { for (const pr of this.projectiles) if (pr.type === PROJ.BEACON && pr.team === team && pr.squad === squad) return pr; return null; }
+  // spotting (CALLOUT.SPOT): an enemy soldier (vehicle: veh) in sight and near the aim, marked for the spotter's team
+  spot(p, target, veh, bot = false) {
+    if (!p.alive || this.tick < (p.nextSpotTick ?? 0)) return false;
+    const s = p.s, ex = s.x, ey = s.y + eyeHeight(s), ez = s.z;
+    let o, tx, ty, tz;
+    if (veh) { o = this.vehicles[target]; if (!o?.alive || o.hidden || o.team === p.team || !o.occ.some((q) => q >= 0)) return false; tx = o.x; ty = o.y + VDEF[o.type].cy; tz = o.z; }
+    else { o = this.players.get(target); if (!o?.alive || o.team === p.team) return false; tx = o.s.x; ty = o.s.y + 1.1; tz = o.s.z; }
+    const dx = tx - ex, dy = ty - ey, dz = tz - ez, d = Math.hypot(dx, dy, dz);
+    if (d > SPOT.range || !this.map.visible(ex, ey, ez, tx, ty, tz) || this.smokeBlocks(ex, ey, ez, tx, ty, tz)) return false;
+    if (!bot) {   // (aimed at it: the shot direction's angle to it)
+      const a = dirFromAngles(s.yaw, s.pitch);
+      if (Math.acos(clamp((a[0] * dx + a[1] * dy + a[2] * dz) / d, -1, 1)) > SPOT.cone + 1.2 / d) return false;
+    }
+    o.spotUntil = this.tick + SPOT.secs * TICK_RATE; o.spotTeam = p.team; o.spotBy = p.id;
+    p.nextSpotTick = this.tick + Math.round(SPOT.every * TICK_RATE);
+    for (const q of this.players.values()) if (q.team === p.team && q.conn) this.evTo(q).u8(E.SPOT).u8(veh ? 1 : 0).u8(target).u8(SPOT.secs * 10);
+    return true;
+  }
+  // points for an order followed (AID.ORDER to whoever followed it)
+  orderPaid(q, pts) { q.score += pts; this.aid(q, AID.ORDER, this.squadLeader(q.team, q.squad), pts); this.rosterDirty = true; }
 
   onMessage(p, type, r) {
     switch (type) {
@@ -600,8 +635,12 @@ export class Game {
   }
 
   markSquad(p, kind, target, x, z) {
-    if (this.phase || this.tick < (p.nextMarkTick ?? 0)) return;
+    if (this.phase) return;
+    if (kind === CALLOUT.SPOT) { this.spot(p, target, x >= 0.5, !!p.bot); return; }   // (x: 1 a vehicle; its own cooldown)
+    if (this.tick < (p.nextMarkTick ?? 0)) return;
+    if (kind === CALLOUT.BEACON) { this.placeBeacon(p); return; }
     let y, life = 10;
+    const leader = this.isLeader(p), order = leader && (kind === CALLOUT.OBJECTIVE || kind === CALLOUT.GO || kind === CALLOUT.DEFEND);
     if (kind === CALLOUT.REVIVE) {
       if (p.alive || !p.deathPos) return;
       life = ABILITY.reviveWindow - (this.tick - p.deathTick) * DT;
@@ -618,19 +657,52 @@ export class Game {
         if (!v?.alive || v.team !== p.team || v.hp >= VDEF[v.type].hp ||
             (p.s.veh !== v.id && distToVehicle(v, p.s.x, p.s.y + 1, p.s.z) > ABILITY.radius)) return;
         ({ x, y, z } = v);
-      } else if (kind === CALLOUT.DANGER) {
+      } else if (kind === CALLOUT.DANGER || kind === CALLOUT.GO || kind === CALLOUT.DEFEND) {
         if (Math.abs(x) > this.map.playBound || Math.abs(z) > this.map.playBound || Math.hypot(x - p.s.x, z - p.s.z) > 205) return;
         y = this.map.heightAt(x, z);
+      } else if (kind === CALLOUT.MEDIC || kind === CALLOUT.AMMO) {   // (at the one asking)
+        ({ x, y, z } = p.s); target = 0; life = 12;
       } else return;
     }
+    if (order) life = ORDER.life;
     const expires = this.tick + Math.ceil(life * TICK_RATE);
     const packet = new Writer(24).u8(S.CALLOUT).u8(p.id).u8(p.team).u8(p.squad).u8(kind).u8(target)
       .pos(x).pos(y).pos(z).u32(expires).bytes();
-    p.callout = { kind, target, expires, packet };
+    if (order) p.order = { kind, target, x, z, expires, packet };   // (an order stands apart from the leader's other pings)
+    else p.callout = { kind, target, expires, packet };
     p.nextMarkTick = this.tick + TICK_RATE;
     for (const q of this.players.values()) if (q.team === p.team && q.squad === p.squad) {
       if (q.ready && q.conn?.open) q.conn.send(packet);
-      if (q.bot && kind === CALLOUT.OBJECTIVE) q.bot.nextGoalTick = 0;
+      if (q.bot && (kind === CALLOUT.OBJECTIVE || order)) q.bot.nextGoalTick = 0;
+    }
+  }
+  // the squad leader's spawn beacon: set down at their feet (one a squad: a new one replaces the old), marked for the
+  // squad (CALLOUT.BEACON, kept as p.beaconMark)
+  placeBeacon(p) {
+    const s = p.s;
+    if (!p.alive || s.veh >= 0 || !s.onGround || !this.isLeader(p) || this.tick < (p.beaconReady ?? 0)) return false;
+    const old = this.squadBeacon(p.team, p.squad);
+    if (old) this.projectiles.splice(this.projectiles.indexOf(old), 1);
+    const fx = -Math.sin(s.yaw), fz = -Math.cos(s.yaw), x = s.x + fx * 0.7, z = s.z + fz * 0.7, y = this.map.groundAt(x, z, s.y + 0.5);
+    this.projectiles.push({ id: this.projId++ & 0xffff, type: PROJ.BEACON, owner: p.id, team: p.team, squad: p.squad, veh: -1, born: this.tick,
+      x, y: y + 0.02, z, vx: 0, vy: 0, vz: 0, life: BEACON.life, g: 0, rest: true, hp: BEACON.hp });
+    const expires = this.tick + BEACON.life * TICK_RATE;
+    const packet = new Writer(24).u8(S.CALLOUT).u8(p.id).u8(p.team).u8(p.squad).u8(CALLOUT.BEACON).u8(0).pos(x).pos(y).pos(z).u32(expires).bytes();
+    p.beaconMark = { kind: CALLOUT.BEACON, expires, packet };
+    p.beaconReady = this.tick + BEACON.cooldown * TICK_RATE; p.nextMarkTick = this.tick + TICK_RATE;
+    for (const q of this.players.values()) if (q.team === p.team && q.squad === p.squad && q.ready && q.conn?.open) q.conn.send(packet);
+    this.evAll().u8(E.THROW).u8(p.id).u8(6);
+    return true;
+  }
+  // a beacon hit (a bullet of the other team's, a blast): wrecked once its hp is gone
+  hurtBeacon(pr, dmg) { pr.hp -= dmg; if (pr.hp <= 0) { const i = this.projectiles.indexOf(pr); if (i >= 0) this.projectiles.splice(i, 1); const o = this.players.get(pr.owner); if (o) o.beaconMark = null; } }
+  // enemy beacons along a shot (o along unit dir, up to t): the first one within a hand's breadth of the line
+  shootBeacons(p, o, dir, t, dmg) {
+    for (const pr of this.projectiles) {
+      if (pr.type !== PROJ.BEACON || pr.team === p.team) continue;
+      const cx = pr.x - o[0], cy = pr.y + 0.2 - o[1], cz = pr.z - o[2], along = cx * dir[0] + cy * dir[1] + cz * dir[2];
+      if (along < 0 || along > t) continue;
+      if (Math.hypot(cx - dir[0] * along, cy - dir[1] * along, cz - dir[2] * along) < 0.22) { this.hurtBeacon(pr, dmg); return; }
     }
   }
 
@@ -1205,6 +1277,7 @@ export class Game {
     if (W.pellets) return this.firePellets(p, W, wi, kw, [ex, ey, ez], dir, rt, shotSeed(p.id, inp.seq));
     const res = this.traceShot(p, [ex, ey, ez], dir, W.range, rt);
     this.shootLamps([ex, ey, ez], dir, res.t);
+    this.shootBeacons(p, [ex, ey, ez], dir, res.t, weaponDamage(W, res.t, false));
     this.nearMisses(p, ex, ey, ez, res.x, res.y, res.z);
     if (res.victim) this.damage(res.victim, weaponDamage(W, res.t, res.head), p, kw, res.head);
     else if (res.vehicle) this.damageVehicle(res.vehicle, RIFLE_VS_VEH[res.vehicle.type], p, kw);
@@ -1222,6 +1295,7 @@ export class Game {
       pelletDirection(dir, k, n, W.pelletSpread, seed, d);
       const res = this.traceShot(p, o, d, W.range, rt);
       this.shootLamps(o, d, res.t);
+      this.shootBeacons(p, o, d, res.t, weaponDamage(W, res.t, false));
       if (k === 0) this.nearMisses(p, o[0], o[1], o[2], res.x, res.y, res.z);
       if (res.victim) { const h = hits.get(res.victim) || { dmg: 0, head: false }; h.dmg += weaponDamage(W, res.t, res.head); h.head ||= res.head; hits.set(res.victim, h); }
       else if (res.vehicle) cars.set(res.vehicle, (cars.get(res.vehicle) || 0) + RIFLE_VS_VEH[res.vehicle.type] * W.vehMul);
@@ -1312,7 +1386,7 @@ export class Game {
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const pr = this.projectiles[i];
       pr.life -= DT;
-      if (pr.type !== PROJ.GRENADE && pr.type !== PROJ.KIT && pr.type !== PROJ.SMOKE && pr.type !== PROJ.MINE) {
+      if (pr.type !== PROJ.GRENADE && pr.type !== PROJ.KIT && pr.type !== PROJ.SMOKE && pr.type !== PROJ.MINE && pr.type !== PROJ.BEACON) {
         const W = pr.def;
         pr.vy += pr.g * DT;
         const sp = Math.hypot(pr.vx, pr.vy, pr.vz), L = sp * DT;
@@ -1358,6 +1432,11 @@ export class Game {
           const g = map.solidAt(pr.x, pr.z);   // (grenades rest on ice)
           if (pr.y < g + 0.06) { pr.y = g + 0.06; if (pr.vy < 0) pr.vy = -pr.vy * GRENADE.restitution; pr.vx *= 0.7; pr.vz *= 0.7; }
         }
+        if (pr.type === PROJ.BEACON) {   // stands till wrecked, its life is out, or its leader leaves the squad
+          const o = this.players.get(pr.owner);
+          if (pr.life <= 0 || !o || o.team !== pr.team || o.squad !== pr.squad) { this.projectiles.splice(i, 1); if (o) o.beaconMark = null; }
+          continue;
+        }
         if (pr.type === PROJ.SMOKE) {   // pops after its fuse: the cloud (this.smokes, E.SMOKE); the canister smokes on till its life ends
           if (!pr.popped && (this.tick - pr.born) * DT >= SMOKE.fuse) {
             pr.popped = true;
@@ -1402,6 +1481,10 @@ export class Game {
   }
 
   explode(x, y, z, boom, radius, dmg, blockDmg, blockRadius, ownerId, weapon, crater = null, vehDmg = dmg, excludeVeh = -1) {
+    for (let i = this.projectiles.length - 1; i >= 0; i--) {   // (spawn beacons in reach: wrecked)
+      const pr = this.projectiles[i];
+      if (pr.type === PROJ.BEACON && Math.hypot(pr.x - x, pr.y - y, pr.z - z) < Math.max(BEACON.blast, radius * 0.5)) this.hurtBeacon(pr, BEACON.hp);
+    }
     const q = (v) => Math.round(v * 64) / 64; // match wire quantization so craters are identical on clients
     x = q(x); y = q(y); z = q(z);
     const owner = this.players.get(ownerId) || null;
@@ -1545,6 +1628,18 @@ export class Game {
   }
 
   kill(victim, attacker, weapon, head, silent = false) {
+    if (!silent && attacker && attacker !== victim && attacker.team !== victim.team) {
+      // a kill on an enemy someone else on the team spotted: the spotter's assist
+      const spotter = victim.spotUntil > this.tick && victim.spotTeam === attacker.team ? this.players.get(victim.spotBy) : null;
+      if (spotter && spotter !== attacker && spotter.team === attacker.team) { spotter.score += SPOT.assist; this.aid(spotter, AID.SPOT, attacker, SPOT.assist); this.rosterDirty = true; }
+      // a kill near the point the attacker's squad was ordered to
+      const ord = this.squadOrder(attacker);
+      if (ord && (ord.kind === CALLOUT.GO || ord.kind === CALLOUT.DEFEND || ord.kind === CALLOUT.OBJECTIVE)) {
+        const at = ord.kind === CALLOUT.OBJECTIVE ? this.map.flags[ord.target] : ord;
+        if (at && Math.hypot(attacker.s.x - at.x, attacker.s.z - at.z) < ORDER.near) this.orderPaid(attacker, ORDER.kill);
+      }
+    }
+    victim.spotUntil = 0;
     this.leaveVehicle(victim, false);
     victim.s.alive = 0;
     victim.health = 0;
@@ -1719,6 +1814,16 @@ export class Game {
 
   spawn(p, choice) {
     p.callout = null; p.deathPos = null;
+    const beacon = choice === BEACON_SPAWN ? this.squadBeacon(p.team, p.squad) : null;
+    if (beacon) {   // on the squad's beacon: a pace off it, clear ground
+      for (let k = 0; k < 8; k++) {
+        const a = k * Math.PI / 4 + Math.random() * 0.3, x = beacon.x + Math.cos(a) * 1.3, z = beacon.z + Math.sin(a) * 1.3;
+        const y = this.map.groundAt(x, z, beacon.y + 0.6);
+        if (y < -0.3 || Math.abs(y - beacon.y) > 1 || this.map.queryBoxes(x - 0.36, y + 0.04, z - 0.36, x + 0.36, y + PLAYER.height, z + 0.36, []).length) continue;
+        this.deployAt(p, x, y, z, Math.atan2(-(x - beacon.x), -(z - beacon.z)) + Math.PI);
+        return;
+      }
+    }
     const mate = this.squadAnchor(p, choice);
     if (mate) {
       const ms = mate.s, sin = Math.sin(ms.yaw), cos = Math.cos(ms.yaw);
@@ -1783,6 +1888,13 @@ export class Game {
   // a flag is taken on the ground: nobody in a helicopter counts, hovering or landed on the square
   inHeli(p) { return p.s.veh >= 0 && this.vehicles[p.s.veh]?.type === VT.HELI; }
   updateFlags() {
+    if (this.tick % (20 * TICK_RATE) === 0) for (const p of this.players.values()) {   // holding an ordered flag of ours, or a point to defend
+      const ord = p.alive && this.squadOrder(p);
+      if (!ord || (ord.kind !== CALLOUT.OBJECTIVE && ord.kind !== CALLOUT.DEFEND)) continue;
+      const at = ord.kind === CALLOUT.OBJECTIVE ? this.map.flags[ord.target] : ord;
+      if (!at || (ord.kind === CALLOUT.OBJECTIVE && this.flags[ord.target].owner !== p.team)) continue;
+      if (Math.hypot(p.s.x - at.x, p.s.z - at.z) < (ord.kind === CALLOUT.OBJECTIVE ? FLAG.radius : ORDER.near)) this.orderPaid(p, ORDER.hold);
+    }
     const counts = this.map.flags.map(() => [0, 0]);
     for (const p of this.players.values()) {
       if (!p.alive || this.inHeli(p)) continue;
@@ -1803,7 +1915,11 @@ export class Game {
         if (fs.owner >= 0) {
           for (const p of this.players.values()) {
             const f = this.map.flags[i];
-            if (p.alive && p.team === fs.owner && Math.hypot(p.s.x - f.x, p.s.z - f.z) < FLAG.radius) p.score += 150;
+            if (p.alive && p.team === fs.owner && Math.hypot(p.s.x - f.x, p.s.z - f.z) < FLAG.radius) {
+              p.score += 150;
+              const ord = this.squadOrder(p);
+              if (ord?.kind === CALLOUT.OBJECTIVE && ord.target === i) this.orderPaid(p, ORDER.capture);   // (the flag their squad was ordered to)
+            }
           }
         }
       }
@@ -2006,7 +2122,7 @@ export class Game {
     const w = new Writer(64 * this.players.size + 8);
     w.u8(S.ROSTER).u8(this.players.size);
     for (const p of this.players.values()) {
-      w.u8(p.id).u8(p.team).str(p.name).u16(p.kills).u16(p.deaths).i16(p.score).u16(p.bot ? 0 : p.ping).u8((p.bot ? 1 : 0) | (p.id === this.commander ? 2 : 0)).u8(p.cls).u8(p.squad);   // (bit 1: the match commander)
+      w.u8(p.id).u8(p.team).str(p.name).u16(p.kills).u16(p.deaths).i16(p.score).u16(p.bot ? 0 : p.ping).u8((p.bot ? 1 : 0) | (p.id === this.commander ? 2 : 0) | (this.isLeader(p) ? 4 : 0)).u8(p.cls).u8(p.squad);   // (bit 1: the match commander; bit 2: the squad's leader)
     }
     target.conn.send(w.bytes());
   }

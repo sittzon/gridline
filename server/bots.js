@@ -1,7 +1,7 @@
 // Server-side AI soldiers. Bots produce the exact same input structures as human clients,
 // so they go through the same authoritative simulation path (infantry and vehicles).
 import { concealment } from '../shared/grass.js';
-import { BTN, TICK_RATE, FLAG, WEAPONS, weaponIn, CALLOUT, CLASS, ABILITY, KIT, GADGETS } from '../shared/constants.js';
+import { BTN, TICK_RATE, FLAG, WEAPONS, weaponIn, CALLOUT, CLASS, ABILITY, KIT, GADGETS, ORDER, BEACON_SPAWN } from '../shared/constants.js';
 import { KIND } from '../shared/map.js';
 import { eyeHeight } from '../shared/sim.js';
 import { VT, VDEF, seatWorld, distToVehicle } from '../shared/vehicles.js';
@@ -193,6 +193,24 @@ export class BotBrain {
     const order = [...g.players.values()].find((mate) => mate.team === p.team && mate.squad === p.squad &&
       mate.callout?.kind === CALLOUT.OBJECTIVE && mate.callout.expires > g.tick);
     if (order) this.goalFlag = order.callout.target;
+    // the squad leader's order comes first: its flag, or the point to move to or hold
+    // (a bot follows it most of the time, not always: a whole team on one flag never meets the other)
+    const ord = g.squadOrder(p), obey = Math.random() < 0.7;
+    if (ord && obey && ord.kind === CALLOUT.OBJECTIVE) this.goalFlag = ord.target;
+    else if (ord && obey && g.squadLeader(p.team, p.squad) !== p) {
+      const a = Math.random() * Math.PI * 2, r = 1.5 + Math.random() * 5;
+      this.goalFlag = -1; this.goal = [ord.x + Math.cos(a) * r, ord.z + Math.sin(a) * r];
+      this.nextGoalTick = g.tick + TICK_RATE * (8 + Math.random() * 6);
+      return;
+    }
+    // a bot leading a squad of bots gives its goal as the squad's order (not too often, and not the flag another squad
+    // of the team is already sent to)
+    const taken = this.goalFlag >= 0 && [...g.players.values()].some((q) => q !== p && q.team === p.team && q.squad !== p.squad && q.order?.kind === CALLOUT.OBJECTIVE && q.order.target === this.goalFlag && q.order.expires > g.tick);
+    if (!taken && Math.random() < 0.5 && g.isLeader(p) && this.goalFlag >= 0 && (!p.order || p.order.target !== this.goalFlag || p.order.expires < g.tick) && g.tick > (this.orderedAt || -1e9) + 40 * TICK_RATE &&
+        ![...g.players.values()].some((q) => !q.bot && q.team === p.team && q.squad === p.squad)) {
+      this.orderedAt = g.tick; p.nextMarkTick = 0;
+      g.markSquad(p, CALLOUT.OBJECTIVE, this.goalFlag, 0, 0);
+    }
     // low on ammo: detour to the nearest ammo crate first
     if (p.s.reserve[0] < weaponIn(p.s, 0).mag * 2 && g.map.ammo.length) {
       let crate = null, cd = Infinity;
@@ -227,6 +245,7 @@ export class BotBrain {
     const flagPts = pts.filter((q) => q.id !== 255);
     const pick = flagPts.length && Math.random() < 0.65 ? flagPts[Math.floor(Math.random() * flagPts.length)] : pts[0];
     this.p.spawnChoice = pick.id;
+    if (this.g.squadBeacon(this.p.team, this.p.squad) && Math.random() < 0.45) this.p.spawnChoice = BEACON_SPAWN;   // (the squad's beacon)
   }
 
   eye() {
@@ -248,7 +267,8 @@ export class BotBrain {
       if (d > bestD) continue;
       const ang = Math.abs(wrapAngle(Math.atan2(-dx, -dz) - this.yaw));
       const loud = g.tick - o.lastFireTick < TICK_RATE && d < (o.quietFire ? 10 : 30 + sk * 40);   // (suppressed: heard only close by)
-      if (ang > fov && d > 6 + sk * 8 && !loud) continue;
+      const spotted = o.spotUntil > g.tick && o.spotTeam === p.team;   // (spotted by the team: known wherever it faces)
+      if (ang > fov && d > 6 + sk * 8 && !loud && !spotted) continue;
       // lying (or crouched) in long grass: only seen from much closer (one it's already fighting it keeps a little longer)
       const conc = this.concealOf(o);
       if (conc > 0.05 && d > Math.max(4, range * (1 - conc * (o === this.target ? 0.6 : 0.88)))) continue;
@@ -279,6 +299,11 @@ export class BotBrain {
     }
     this.target = bestVeh ? null : best;
     this.targetVeh = bestVeh;
+    // what it fights it spots for the team, now and then (the better the bot, the more often)
+    if ((best || bestVeh) && g.tick > (this.nextSpot || 0)) {
+      this.nextSpot = g.tick + Math.round(TICK_RATE * (3 + Math.random() * 4));
+      if (Math.random() < 0.25 + sk * 0.5) g.spot(p, bestVeh ? bestVeh.id : best.id, !!bestVeh, true);
+    }
   }
 
   // how hidden soldier o is in the grass right now (worked out once a tick per soldier, shared by every bot)
@@ -491,6 +516,17 @@ export class BotBrain {
       this.yaw += clamp(wrapAngle(wantYaw - this.yaw), -turnRate, turnRate);
       this.pitch += clamp(-this.pitch, -turnRate, turnRate);
       if (dist > 2.5) { mz = 1; if (Math.hypot(this.goal[0] - s.x, this.goal[1] - s.z) > 18) buttons |= BTN.SPRINT; }
+      // asking: hurt with no medic about, or short of ammo - now and then, to the squad
+      if (g.tick > (this.nextAsk || 0)) {
+        this.nextAsk = g.tick + TICK_RATE * (8 + Math.random() * 8);
+        if (p.health < 45 && Math.random() < 0.5) g.markSquad(p, CALLOUT.MEDIC, 0, 0, 0);
+        else if (s.reserve[0] < weaponIn(s, 0).mag && Math.random() < 0.5) g.markSquad(p, CALLOUT.AMMO, 0, 0, 0);
+      }
+      // a bot squad leader near its goal: the squad's spawn beacon there, if there's none
+      if (this.goalFlag >= 0 && Math.random() < 0.004 && g.isLeader(p) && !g.squadBeacon(p.team, p.squad)) {
+        const f = g.map.flags[this.goalFlag], fd = Math.hypot(f.x - s.x, f.z - s.z);
+        if (fd > 25 && fd < 90) g.placeBeacon(p);
+      }
       // an engineer on the move: a mine on the road now and then, out of its own HQ's reach (where enemy armour drives)
       if (p.cls === CLASS.ENGINEER && dist > 2.5 && this.gadgetReady() && Math.random() < 0.004 && g.map.roadDist && g.map.roadDist(s.x, s.z) < 2.5) {
         const hq = g.map.hqs?.[p.team];
@@ -517,6 +553,13 @@ export class BotBrain {
   pickJob() {
     const g = this.g, p = this.p, s = p.s, busy = !!(this.target || this.targetVeh);
     if (this.job || this.wantVeh || s.veh >= 0) return;
+    // a squadmate asking for a medic (a medic) or ammo (a rifleman) within reach: go to them
+    const ask = p.cls === CLASS.MEDIC ? CALLOUT.MEDIC : p.cls === CLASS.RIFLEMAN ? CALLOUT.AMMO : -1;
+    if (ask >= 0 && !busy) for (const q of g.players.values()) {
+      if (q === p || q.team !== p.team || q.squad !== p.squad || !q.alive || q.callout?.kind !== ask || q.callout.expires < g.tick) continue;
+      const d = Math.hypot(q.s.x - s.x, q.s.z - s.z);
+      if (d < 60 && d > 3) { this.job = { kind: 'reach', q, then: ask, until: g.tick + TICK_RATE * 25 }; return; }
+    }
     if (p.cls === CLASS.MEDIC) {
       let best = null, bd = busy ? 15 : 35;
       for (const q of g.players.values()) {
@@ -563,6 +606,13 @@ export class BotBrain {
       if (j.q.alive || !j.q.deathPos || j.q.team !== p.team) return drop(j.q.alive ? 'up' : 'gone');
       [tx, , tz] = j.q.deathPos; d = Math.hypot(tx - s.x, tz - s.z); near = d < ABILITY.reviveRange - 0.7;
       if (this.target && d > 15) return drop('fight');
+    } else if (j.kind === 'reach') {   // to a squadmate who asked: a medic then lobs a kit, a rifleman stays by them a while (ammo)
+      const q = j.q;
+      if (!q.alive || q.callout?.kind !== j.then || this.target) return drop('over');
+      tx = q.s.x; tz = q.s.z; d = Math.hypot(tx - s.x, tz - s.z);
+      if (j.then === CALLOUT.MEDIC && d < 8) { this.job = { kind: 'kit', q, until: g.tick + TICK_RATE * 1.5 }; return this.thinkJob(turnRate); }
+      near = d < ABILITY.radius - 2;
+      if (near && !j.arrived) { j.arrived = true; j.until = Math.min(j.until, g.tick + TICK_RATE * 4); }
     } else if (j.kind === 'kit') {
       const q = j.q;
       if (!q.alive || q.health > 75 || g.tick < p.kitReady || this.target) return drop('kit');

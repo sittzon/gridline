@@ -6,7 +6,7 @@ import { toWorldX, toWorldZ } from '/shared/frames.js';
 // the current level's size and grid (levels can differ in size; set by buildMapImage)
 let MAP_SIZE = 400, MAP_RES = 160, PLAY_BOUND = 188;
 const GADGET_ICON = { SMOKE: '☁', KIT: '✚', MINE: '◉' };
-import { FLAG, WEAPONS, weaponIn, TEAM_NAMES, KW_NAMES, SQUAD_SPAWN, SQUAD_SIZE, SQUAD_NAMES, CALLOUT, CALLOUT_LABELS } from '/shared/constants.js';
+import { FLAG, WEAPONS, weaponIn, TEAM_NAMES, KW_NAMES, SQUAD_SPAWN, SQUAD_SIZE, SQUAD_NAMES, CALLOUT, CALLOUT_LABELS, BEACON_SPAWN } from '/shared/constants.js';
 import { VDEF } from '/shared/vehicles.js';
 
 const $ = (s) => document.querySelector(s);
@@ -54,7 +54,9 @@ function combatLine(ctx, pts, lw, dash, shade = null) {
   ctx.beginPath(); pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.closePath(); ctx.stroke();
   ctx.restore();
 }   // metres across the M map: the whole battlefield (the minimap shows 170)
-const markColor = (kind) => kind === CALLOUT.DANGER ? '#ff9271' : SQUAD_COLOR;
+const markColor = (kind, order) => order ? '#f2c14e' : kind === CALLOUT.DANGER ? '#ff9271' : kind === CALLOUT.MEDIC || kind === CALLOUT.AMMO ? '#9fd4ff' : SQUAD_COLOR;
+// a callout's symbol on the maps and over the world (CALLOUT order)
+const MARK_GLYPH = ['◇', '!', '+', '⚒', '➤', '⛨', '✚', '▤', '◉', '⌂'];
 const NEUTRAL = '#d8d8d8';
 const ownerCss = (o) => (o < 0 ? NEUTRAL : TEAM_CSS[o]);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -433,8 +435,8 @@ export class Hud {
     ctx.globalAlpha = 1;
     for (const mark of g.marks.values()) {
       if (!renderer.project(mark.x, mark.y + 2.5, mark.z, pt)) continue;
-      ctx.font = 'bold 12px system-ui'; ctx.lineWidth = 3; ctx.strokeStyle = '#19201b'; ctx.fillStyle = markColor(mark.kind);
-      const label = (mark.kind === CALLOUT.DANGER ? '!' : '◇') + ' ' + CALLOUT_LABELS[mark.kind] +
+      ctx.font = 'bold 12px system-ui'; ctx.lineWidth = 3; ctx.strokeStyle = '#19201b'; ctx.fillStyle = markColor(mark.kind, mark.order);
+      const label = (MARK_GLYPH[mark.kind] || '◇') + ' ' + (mark.order ? 'ORDER · ' : '') + CALLOUT_LABELS[mark.kind] +
         (mark.kind === CALLOUT.OBJECTIVE ? ' ' + g.map.flags[mark.target].name : '');
       ctx.strokeText(label, pt.x, pt.y); ctx.fillText(label, pt.x, pt.y);
     }
@@ -608,8 +610,8 @@ export class Hud {
     }
     for (const mark of g.marks.values()) {
       const [x, y] = P(mark.x, mark.z);
-      ctx.fillStyle = markColor(mark.kind); ctx.font = `bold ${15 * u}px system-ui`;
-      ctx.fillText(['◇', '!', '+', '⚒'][mark.kind], x, y);
+      ctx.fillStyle = markColor(mark.kind, mark.order); ctx.font = `bold ${15 * u}px system-ui`;
+      ctx.fillText(MARK_GLYPH[mark.kind] || '◇', x, y);
     }
     // us: an arrow along our heading
     const [mx, my] = P(g.pos[0], g.pos[2]);
@@ -689,8 +691,8 @@ export class Hud {
     for (const mark of g.marks.values()) {
       const dx = mark.x - g.pos[0], dz = mark.z - g.pos[2], c = Math.cos(g.yaw), s = Math.sin(g.yaw);
       const k = Math.min(scale, (S / 2 - 9) / (Math.hypot(dx, dz) || 1));
-      ctx.fillStyle = markColor(mark.kind); ctx.font = 'bold 14px system-ui';
-      ctx.fillText(['◇', '!', '+', '⚒'][mark.kind], S / 2 + (dx * c - dz * s) * k, S / 2 + (dx * s + dz * c) * k);
+      ctx.fillStyle = markColor(mark.kind, mark.order); ctx.font = 'bold 14px system-ui';
+      ctx.fillText(MARK_GLYPH[mark.kind] || '◇', S / 2 + (dx * c - dz * s) * k, S / 2 + (dx * s + dz * c) * k);
     }
     // self arrow
     ctx.fillStyle = '#fff';
@@ -832,7 +834,7 @@ export class Hud {
     el.innerHTML = pts.map((p) => {
       const isHq = p.id === 255, f = !isHq && !p.mate ? g.map.flags[p.id] : null;
       const sym = isHq ? 'HQ' : f ? f.name : '';
-      const label = isHq ? 'Headquarters' : f ? (f.title || `Flag ${f.name}`) : `On ${p.mate}`;
+      const label = isHq ? 'Headquarters' : f ? (f.title || `Flag ${f.name}`) : p.id === BEACON_SPAWN ? 'Squad beacon' : `On ${p.mate}`;
       if (p.contested) return `<button data-id="${p.id}" class="${p.id === this.selectedSpawn ? 'on' : ''}" style="color:${TEAM_CSS[g.team]}"><span class="sym">${esc(sym)}</span><span style="color:var(--fg)">${esc(label)}</span><span class="ref" style="color:var(--danger)">CONTESTED</span></button>`;
       return `<button data-id="${p.id}" class="${p.id === this.selectedSpawn ? 'on' : ''}" style="color:${TEAM_CSS[g.team]}"><span class="sym${p.mate ? ' mate' : ''}">${esc(sym)}</span><span style="color:var(--fg)">${esc(label)}</span><span class="ref">${gridRef(p.x, p.z)}</span></button>`;
     }).join('');
@@ -848,6 +850,8 @@ export class Hud {
     const pts = [{ id: 255, x: g.map.hqs[g.team].x, z: g.map.hqs[g.team].z }];
     // held flags, always open; one with an enemy on it is marked contested (a warning, not a lock)
     g.map.flags.forEach((f, i) => { if (g.flags[i].owner === g.team) pts.push({ id: i, x: f.x, z: f.z, contested: !!g.flags[i].contested }); });
+    const beacon = g.marks?.get('beacon');   // (the squad's spawn beacon, while it stands)
+    if (beacon) pts.push({ id: BEACON_SPAWN, x: beacon.x, y: beacon.y, z: beacon.z, mate: 'beacon' });
     for (const o of g.others || g.remote.values()) {
       if (!o.spawnSafe || !o.alive || o.team !== g.team || o.squad !== g.squad || o.veh >= 0 || o.id === g.myId) continue;
       pts.push({ id: SQUAD_SPAWN + o.id, x: o.x, y: o.y, z: o.z, mate: o.name || 'squadmate' });
@@ -867,7 +871,7 @@ export class Hud {
     if (!on) return;
     const cols = [0, 1].map((t) => {
       const ps = [...g.roster.values()].filter((p) => p.team === t).sort((a, b) => b.score - a.score);
-      const rows = ps.map((p) => `<tr class="${p.id === g.myId ? 'me' : ''}"><td>${esc(p.name)}${p.bot ? ' <small>BOT</small>' : ''}</td><td>${SQUAD_NAMES[p.squad] || '—'}</td><td>${p.score}</td><td>${p.kills}</td><td>${p.deaths}</td><td>${p.bot ? '—' : p.ping}</td></tr>`).join('');
+      const rows = ps.map((p) => `<tr class="${p.id === g.myId ? 'me' : ''}"><td>${p.leader ? '★ ' : ''}${esc(p.name)}${p.bot ? ' <small>BOT</small>' : ''}</td><td>${SQUAD_NAMES[p.squad] || '—'}</td><td>${p.score}</td><td>${p.kills}</td><td>${p.deaths}</td><td>${p.bot ? '—' : p.ping}</td></tr>`).join('');
       const humans = ps.filter((p) => !p.bot).length;
       return `<div class="col"><h3 style="color:${TEAM_CSS[t]}">${TEAM_NAMES[t]} <em>${ps.length} ${ps.length === 1 ? 'player' : 'players'}${humans && humans < ps.length ? ` · ${humans} human` : ''}</em><span>${g.tickets[t]}</span></h3><table><tr><th>Name</th><th>Squad</th><th>Score</th><th>K</th><th>D</th><th>Ping</th></tr>${rows}</table></div>`;
     });
