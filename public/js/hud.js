@@ -5,7 +5,7 @@ import { WATER_LEVEL } from '/shared/map.js';
 import { toWorldX, toWorldZ } from '/shared/frames.js';
 // the current level's size and grid (levels can differ in size; set by buildMapImage)
 let MAP_SIZE = 400, MAP_RES = 160, PLAY_BOUND = 188;
-import { FLAG, WEAPONS, TEAM_NAMES, KW_NAMES, SQUAD_SPAWN, SQUAD_SIZE, SQUAD_NAMES, CALLOUT, CALLOUT_LABELS } from '/shared/constants.js';
+import { FLAG, WEAPONS, weaponIn, TEAM_NAMES, KW_NAMES, SQUAD_SPAWN, SQUAD_SIZE, SQUAD_NAMES, CALLOUT, CALLOUT_LABELS } from '/shared/constants.js';
 import { VDEF } from '/shared/vehicles.js';
 
 const $ = (s) => document.querySelector(s);
@@ -232,7 +232,7 @@ export class Hud {
     if (hp !== this.vitals.hp.v) { this.vitals.hp.v = hp; this.vitals.hp.t = now; }
     const hpIdle = hp >= 100 && now - this.vitals.hp.t > 3;
     this.cls(e.health, 'idle', hpIdle); this.cls(e.health, 'low', hp < 35);
-    const s = g.self, W = WEAPONS[s.weapon];
+    const s = g.self, W = weaponIn(s, s.weapon);
     const melee = W.kind === 'melee';
     this.set('mag', e.mag, melee ? '—' : String(s.mag[s.weapon]));
     this.set('res', e.res, melee ? '' : `/ ${s.reserve[s.weapon]}`);

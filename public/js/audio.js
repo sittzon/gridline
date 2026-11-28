@@ -56,7 +56,9 @@ export class Audio extends AudioCore {
   // the report comes back off the terrain.
   // With sound files (sounds.json) the rifle is recordings made at three ranges and the launcher one of its own, over
   // the synthesised kick in the chest; what follows them here is the fallback.
-  shot(pos, weapon, local) {
+  // snd: a primary's voice (PRIMARIES' sound: { rate, weight }) - the rifle's recordings slower and heavier for a
+  // bigger gun, quicker and lighter for a small one
+  shot(pos, weapon, local, snd = null) {
     const rec = this._hasSample(weapon === 1 ? 'launcher' : 'rifle_close');
     const c = this._chain(local ? null : pos, local ? 0.42 : 0.85, 500, local ? 0.22 : 0.45, false, rec ? 4 : 1);
     if (!c) return;
@@ -68,7 +70,7 @@ export class Audio extends AudioCore {
       this._kick(o, t, { f0: 75, f1: 58, f2: 40, drop: 0.05, hold: 0.14, dur: 0.95, gain: 0.6, drive: 1.3 });
       return;
     }
-    if (rec) { this._rifleShot(o, t, c.d, local, r, 1); return; }
+    if (rec) { this._rifleShot(o, t, c.d, local, r, snd?.weight ?? 1, snd?.rate ?? 1); return; }
     // launcher: a blast more than a shot - a broadband crack, then the back-blast's pressure wave in the chest (a
     // long sub drop, a punchy low-mid body, brown-noise boom), the motor's roar falling away, and a rumble after.
     // The rocket leaving is broad and quiet: a narrow resonant sweep there made the whole thing sound like a tube.

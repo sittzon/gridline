@@ -1,7 +1,7 @@
 // Procedural soldier, weapon and vehicle models built from instanced primitives (boxes, cylinders,
 // spheres, capsules, domes; optionally tapered), with walk/crouch/aim/death animation and 2-bone arm IK.
 import { BOX_STRIDE, MAT, SHAPE, MESH } from './renderer.js';
-import { rifleMagazineDrop } from '/shared/constants.js';
+import { rifleMagazineDrop, PRIMARIES } from '/shared/constants.js';
 import { mat4 } from '/fieldkit/core/math.js';
 
 const { BOX, CYL, SPH, CAP, DOME } = SHAPE;
@@ -722,23 +722,36 @@ function reloadMag(w, G, pose) {
   if (LODK === 0) w.box(magM, 0, 0, 0, 1, 1, 1, BRASS, MAT.METAL, MESH.mag_round);
 }
 
-function rifleMesh(w, G, magDrop, pose = null) {
+// look (PRIMARIES' look, until each primary has a model of its own): the rifle drawn longer or shorter (len, along
+// the bore from the receiver), a box magazine (drum) and a folded bipod for the LMG, a scope for the DMR (noScope: not
+// in a first-person view aimed down the sights, where it would fill the view)
+function rifleMesh(w, G, magDrop, pose = null, look = null, noScope = false) {
+  const L = look?.len ?? 1;
   if (FAR) {   // distant: receiver + barrel + mag as three boxes
-    w.box(G, 0, 0.0, -0.1, 0.05, 0.09, 0.62, GUN, MAT.METAL);
-    w.box(G, 0, 0.02, -0.52, 0.025, 0.025, 0.26, GUN, MAT.METAL);
-    if (magDrop < 0.95) w.box(G, 0, -0.1, -0.06, 0.03, 0.14, 0.06, FDE, MAT.METAL);
+    w.box(G, 0, 0.0, -0.1 * L, 0.05, 0.09, 0.62 * L, GUN, MAT.METAL);
+    w.box(G, 0, 0.02, -0.52 * L, 0.025, 0.025, 0.26 * L, GUN, MAT.METAL);
+    if (magDrop < 0.95) w.box(G, 0, look?.drum ? -0.09 : -0.1, -0.06, look?.drum ? 0.07 : 0.03, look?.drum ? 0.11 : 0.14, look?.drum ? 0.11 : 0.06, FDE, MAT.METAL);
     joint(tmp, G, 0, -0.06, 0.07, 0, -0.32, 0);
     joint(gripM, tmp, 0, -0.035, 0, 0, 0, 0);
     return;
   }
-  w.box(G, 0, 0, 0, 1, 1, 1, GUN, MAT.METAL, lm('rifle'));
-  if (LODK === 0) w.box(G, 0, 0, 0, 1, 1, 1, BARE, MAT.METAL, MESH.rifle_steel);
-  w.box(G, 0, 0, 0, 1, 1, 1, GUN2, MAT.METAL, lm('rifle_poly'));
+  w.box(G, 0, 0, 0, 1, 1, L, GUN, MAT.METAL, lm('rifle'));
+  if (LODK === 0) w.box(G, 0, 0, 0, 1, 1, L, BARE, MAT.METAL, MESH.rifle_steel);
+  w.box(G, 0, 0, 0, 1, 1, L, GUN2, MAT.METAL, lm('rifle_poly'));
+  if (look?.bipod) for (const sx of [-1, 1]) w.box(G, sx * 0.016, -0.012, -0.47 * L, 0.009, 0.009, 0.2, GUN, MAT.METAL, CYL);   // legs folded along the barrel
+  if (look?.scope && !noScope) {
+    w.box(G, 0, 0.094, -0.05, 0.032, 0.032, 0.25, GUN, MAT.METAL, CYL);            // the tube
+    w.box(G, 0, 0.098, -0.2, 0.046, 0.046, 0.07, GUN, MAT.METAL, CYL);             // the objective bell
+    w.box(G, 0, 0.068, -0.05, 0.02, 0.022, 0.12, GUN, MAT.METAL);                  // its mount
+  }
   if (pose) reloadMag(w, G, pose);
   else if (magDrop < 0.95) {
     joint(magM, G, 0, -0.08 - magDrop * 0.25, -0.068, 0, 0.2, 0);
-    w.box(magM, 0, 0, 0, 1, 1, 1, FDE, MAT.METAL, lm('mag'));   // (its levels: build_models.py WEAPON_LODS)
-    if (LODK === 0) w.box(magM, 0, 0, 0, 1, 1, 1, BRASS, MAT.METAL, MESH.mag_round);
+    if (look?.drum) w.box(magM, 0, -0.045, 0, 0.07, 0.1, 0.11, FDE, MAT.METAL);   // a 100-round box
+    else {
+      w.box(magM, 0, 0, 0, 1, 1, 1, FDE, MAT.METAL, lm('mag'));   // (its levels: build_models.py WEAPON_LODS)
+      if (LODK === 0) w.box(magM, 0, 0, 0, 1, 1, 1, BRASS, MAT.METAL, MESH.mag_round);
+    }
   }
   joint(tmp, G, 0, -0.06, 0.07, 0, -0.32, 0);
   joint(gripM, tmp, 0, -0.035, 0, 0, 0, 0);               // pistol grip axis (right hand)
@@ -841,9 +854,10 @@ export function writeHeldWeapon(w, aimM, p) {
     const pose = p.reloadP >= 0 ? reloadPose(p.reloadP) : null;   // the full reload, as in first person
     if (pose) { const g = pose.gun; joint(gunM, aimM, 0.1 + g[0], -0.075 + g[1], -0.24 + g[2], g[3], g[4], g[5]); }
     else joint(gunM, aimM, 0.1, -0.075, -0.24, 0, 0, 0);
-    rifleMesh(w, gunM, pose ? 0 : p.reload ? 0.5 : 0, pose);
+    const look = PRIMARIES[p.prim || 0]?.look;
+    rifleMesh(w, gunM, pose ? 0 : p.reload ? 0.5 : 0, pose, look);
     if (pose) { const h = pose.hand; joint(foreM, gunM, h[0], h[1], h[2], h[3], h[4], h[5]); }
-    else joint(foreM, gunM, 0, 0.012, -0.3, 0, 0, 0);
+    else joint(foreM, gunM, 0, 0.012, -0.3 * Math.min(1, look?.len ?? 1) - (look?.len > 1 ? 0.03 : 0), 0, 0, 0);
   }
   pt(gripM, 0.03, 0.05, 0.06, hwR);
   pt(foreM, -0.03, -0.06, 0.065, hwL);
@@ -906,10 +920,11 @@ function writeViewModelMesh(w, v) {
     joint(foreM, G, 0, -0.035, -0.27, 0, 0, 0);
     rElbow = [0.1, -0.26, 0.36]; lElbow = [-0.16, -0.27, 0.0];
   } else {
-    rifleMesh(w, G, magDrop, pose);
+    const look = PRIMARIES[v.prim || 0]?.look;
+    rifleMesh(w, G, magDrop, pose, look, ads > 0.35);
     w.box(G, 0, 0.083, -0.03, 0.0045, 0.0045, 0.002, [5, 0.25, 0.1], MAT.EMISSIVE, SPH); // holo reticle dot
     if (pose) { const h = pose.hand; joint(foreM, G, h[0], h[1], h[2], h[3], h[4], h[5]); }
-    else joint(foreM, G, 0, 0.01, -0.3, 0, 0, 0);
+    else joint(foreM, G, 0, 0.01, -0.3 * Math.min(1, look?.len ?? 1) - (look?.len > 1 ? 0.03 : 0), 0, 0, 0);
     const lh = pose ? Math.min(1, Math.max(0, -pose.hand[1] / 0.4)) : 0;
     rElbow = [0.085, -0.21, 0.4]; lElbow = [-0.1 + (pose ? pose.hand[0] : 0), -0.42 - lh * 0.15, -0.02 + lh * 0.12];
   }

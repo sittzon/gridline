@@ -145,7 +145,7 @@ export class Net extends Connection {
       this.send(w.bytes());
     }
   }
-  sendSpawn(point, cls = 0) { this.send(new Writer(4).u8(C.SPAWN).u8(point).u8(cls).bytes()); }
+  sendSpawn(point, cls = 0, prim = 0) { this.send(new Writer(4).u8(C.SPAWN).u8(point).u8(cls).u8(prim).bytes()); }   // (prim: the primary weapon, PRIMARIES)
   sendCmd(command) { this.send(writeLongStr(new Writer(600).u8(C.CMD), JSON.stringify(command)).bytes()); }   // the match commander's (server/commands.js)
   sendVote(i) { this.send(new Writer(4).u8(C.VOTE).u8(i).bytes()); }   // the next map, on the round-end card
   sendOffer(yes) { this.send(new Writer(4).u8(C.OFFER).u8(yes ? 1 : 0).bytes()); }

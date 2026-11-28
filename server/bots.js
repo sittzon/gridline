@@ -1,7 +1,7 @@
 // Server-side AI soldiers. Bots produce the exact same input structures as human clients,
 // so they go through the same authoritative simulation path (infantry and vehicles).
 import { concealment } from '../shared/grass.js';
-import { BTN, TICK_RATE, FLAG, WEAPONS, CALLOUT, CLASS, ABILITY, KIT } from '../shared/constants.js';
+import { BTN, TICK_RATE, FLAG, WEAPONS, weaponIn, CALLOUT, CLASS, ABILITY, KIT } from '../shared/constants.js';
 import { KIND } from '../shared/map.js';
 import { eyeHeight } from '../shared/sim.js';
 import { VT, VDEF, seatWorld, distToVehicle } from '../shared/vehicles.js';
@@ -194,7 +194,7 @@ export class BotBrain {
       mate.callout?.kind === CALLOUT.OBJECTIVE && mate.callout.expires > g.tick);
     if (order) this.goalFlag = order.callout.target;
     // low on ammo: detour to the nearest ammo crate first
-    if (p.s.reserve[0] < WEAPONS[0].mag * 2 && g.map.ammo.length) {
+    if (p.s.reserve[0] < weaponIn(p.s, 0).mag * 2 && g.map.ammo.length) {
       let crate = null, cd = Infinity;
       for (const a of g.map.ammo) { const d = Math.hypot(a.x - p.s.x, a.z - p.s.z); if (d < cd) { cd = d; crate = a; } }
       if (crate && cd < 120) { this.goalFlag = -1; this.goal = [crate.x + 1.2, crate.z + 1.2]; this.nextGoalTick = g.tick + TICK_RATE * 12; return; }
@@ -313,7 +313,7 @@ export class BotBrain {
     this.yaw = wrapAngle(this.yaw);
     // at an ammo crate and short of anything: reload to resupply (crates only refill on the reload button)
     const s = this.p.s;
-    if (s.reserve[0] < WEAPONS[0].reserve || s.reserve[1] < WEAPONS[1].reserve) {
+    if (s.reserve[0] < weaponIn(s, 0).reserve || s.reserve[1] < WEAPONS[1].reserve) {
       for (const a of this.g.map.ammo) if (Math.abs(a.y - s.y) < 2 && Math.hypot(a.x - s.x, a.z - s.z) < 2.2) { buttons |= BTN.RELOAD; break; }
     }
     this.p.inputs.push({ seq: ++this.seq, buttons, yaw: this.yaw, pitch: clamp(this.pitch, -1.4, 1.4), mx, mz, weapon: this.weapon, renderTick: this.g.tick });
@@ -438,7 +438,8 @@ export class BotBrain {
       const D = VDEF[tv.type];
       const a = this.aimAt(tv.x, tv.y + D.cy, tv.z, turnRate, 0.0006);
       this.weapon = a.dist < 110 && (s.mag[1] > 0 || s.reserve[1] > 0) ? 1 : 0;
-      if (s.weapon === this.weapon && g.tick > this.reactUntil && a.err < 0.04 && (this.weapon === 0 || g.tick % 20 === 0)) buttons |= BTN.FIRE;
+      // (a semi-automatic primary, the DMR: a pull per shot, released between them)
+      if (s.weapon === this.weapon && g.tick > this.reactUntil && a.err < 0.04 && (this.weapon === 0 ? weaponIn(s, 0).auto || g.tick % 16 < 8 : g.tick % 20 === 0)) buttons |= BTN.FIRE;
       if (this.weapon === 1 && s.mag[1] === 0) buttons |= BTN.RELOAD;
       mx = this.strafe * 0.6;
       if (g.tick > this.nextStrafe) { this.strafe = -this.strafe; this.nextStrafe = g.tick + TICK_RATE * (0.8 + Math.random()); }
@@ -480,7 +481,7 @@ export class BotBrain {
       this.pitch += clamp(-this.pitch, -turnRate, turnRate);
       if (dist > 2.5) { mz = 1; if (Math.hypot(this.goal[0] - s.x, this.goal[1] - s.z) > 18) buttons |= BTN.SPRINT; }
       else if (Math.random() < 0.01) this.pickGoal();
-      if (s.mag[0] < WEAPONS[0].mag * 0.4 && s.reserve[0] > 0) buttons |= BTN.RELOAD;
+      if (s.mag[0] < weaponIn(s, 0).mag * 0.4 && s.reserve[0] > 0) buttons |= BTN.RELOAD;
       if (g.tick > this.stuckCheck) {
         const moved = Math.hypot(s.x - this.lastPos[0], s.z - this.lastPos[1]);
         if (mz > 0 && moved < 1.0) {

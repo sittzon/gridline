@@ -1,7 +1,7 @@
 // Shared player simulation (movement + weapon state machine).
 // The server runs this authoritatively; the client runs the exact same code for prediction
 // and replays un-acknowledged inputs after each snapshot (reconciliation).
-import { PLAYER, BTN, WEAPONS, GRENADE, SWITCH_TIME, AMMO_CRATE, RIFLE_HANDLING, SWIM, MOVE, LEAN } from './constants.js';
+import { PLAYER, BTN, WEAPONS, GRENADE, SWITCH_TIME, AMMO_CRATE, RIFLE_HANDLING, SWIM, MOVE, LEAN, PRIMARIES, weaponIn } from './constants.js';
 import { PLAY_BOUND, WATER_LEVEL, boxTop } from './map.js';
 import { clamp, mulberry32, dirFromAngles } from '../fieldkit/core/math.js';
 import { toLocalX, toLocalZ, toWorldX, toWorldZ } from './frames.js';
@@ -10,7 +10,7 @@ export function createPlayerState() {
   return {
     x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, yaw: 0, pitch: 0,
     onGround: 0, crouch: 0, prone: 0, ads: 0, sprint: 0,
-    weapon: 0, mag: [WEAPONS[0].mag, WEAPONS[1].mag], reserve: [WEAPONS[0].reserve, WEAPONS[1].reserve],
+    weapon: 0, prim: 0, mag: [WEAPONS[0].mag, WEAPONS[1].mag], reserve: [WEAPONS[0].reserve, WEAPONS[1].reserve],   // prim: the primary in slot 0 (PRIMARIES)
     raise: 0, cooldown: 0, reload: 0, switchT: 0, bloom: 0, grenades: GRENADE.count, nadeCd: 0,
     trigHeld: 0, gHeld: 0, alive: 0, veh: -1, seat: 0,
     lean: 0,   // -1 (left) .. 1 (right): LEAN
@@ -18,14 +18,16 @@ export function createPlayerState() {
   };
 }
 
-export function resetLoadout(s) {
-  s.weapon = 0; s.mag[0] = WEAPONS[0].mag; s.mag[1] = WEAPONS[1].mag;
-  s.reserve[0] = WEAPONS[0].reserve; s.reserve[1] = WEAPONS[1].reserve;
+export function resetLoadout(s, prim = s.prim || 0) {
+  s.prim = PRIMARIES[prim] ? prim : 0;
+  const P = PRIMARIES[s.prim];
+  s.weapon = 0; s.mag[0] = P.mag; s.mag[1] = WEAPONS[1].mag;
+  s.reserve[0] = P.reserve; s.reserve[1] = WEAPONS[1].reserve;
   s.raise = s.sprint = s.trigHeld = s.gHeld = 0; s.cooldown = 0; s.reload = 0; s.switchT = 0; s.bloom = 0; s.grenades = GRENADE.count; s.nadeCd = 0;
   s.vx = s.vy = s.vz = 0; s.crouch = 0; s.prone = 0; s.ads = 0; s.veh = -1; s.seat = 0; s.mv = 0; s.lean = 0;
 }
 
-const FIELDS = ['x', 'y', 'z', 'vx', 'vy', 'vz', 'yaw', 'pitch', 'onGround', 'crouch', 'prone', 'ads', 'sprint', 'weapon', 'cooldown',
+const FIELDS = ['x', 'y', 'z', 'vx', 'vy', 'vz', 'yaw', 'pitch', 'onGround', 'crouch', 'prone', 'ads', 'sprint', 'weapon', 'prim', 'cooldown',
   'reload', 'raise', 'switchT', 'bloom', 'grenades', 'nadeCd', 'trigHeld', 'gHeld', 'alive', 'veh', 'seat',
   'lean', 'mv', 'mvT', 'mvDur', 'mvX0', 'mvY0', 'mvZ0', 'mvX1', 'mvY1', 'mvZ1', 'mvTop'];
 export function copyPlayerState(dst, src) {
@@ -175,7 +177,7 @@ function postPush(s, map, h) {
 // on foot: walking, running, sliding, jumping and falling, against the boxes, fences, posts and the ground
 function moveOnFoot(s, map, dt, b, mx, mz, swim, ev) {
   // --- horizontal movement ---
-  let speed = s.prone ? PLAYER.proneSpeed : s.crouch ? PLAYER.crouchSpeed : s.ads ? PLAYER.adsSpeed : s.sprint ? PLAYER.sprint : PLAYER.walk;
+  let speed = s.prone ? PLAYER.proneSpeed : s.crouch ? PLAYER.crouchSpeed : s.ads ? PLAYER.adsSpeed * (weaponIn(s, s.weapon).adsSpeed ?? 1) : s.sprint ? PLAYER.sprint : PLAYER.walk;
   const inWater = s.y < WATER_LEVEL - 0.35;
   if (swim) speed = PLAYER.walk * SWIM.speed;
   else if (inWater) speed *= 0.55;
@@ -370,7 +372,7 @@ export function stepPlayer(s, inp, map, dt) {
     else if (s.crouch && !blocked(map, s.x, s.y + EPS, s.z, PLAYER.height)) s.crouch = 0;
   }
   const mx = clamp(inp.mx, -1, 1), mz = clamp(inp.mz, -1, 1);
-  s.ads = (b & BTN.ADS) && !s.switchT && !swim && WEAPONS[s.weapon].kind !== 'melee' ? 1 : 0;
+  s.ads = (b & BTN.ADS) && !s.switchT && !swim && weaponIn(s, s.weapon).kind !== 'melee' ? 1 : 0;
   const wasSprinting = s.sprint;
   s.sprint = (b & BTN.SPRINT) && mz > 0.3 && !s.crouch && !s.prone && !s.ads && !swim && !(b & BTN.FIRE) && s.reload <= 0 && !s.mv ? 1 : 0;
   // slide: crouching from a sprint at speed; it runs down from MOVE.slideSpeed over slideDur, ended early by letting
@@ -402,14 +404,14 @@ export function stepPlayer(s, inp, map, dt) {
   else moveOnFoot(s, map, dt, b, mx, mz, swim, ev);
 
   // --- weapons ---
-  const W = WEAPONS[s.weapon];
+  const W = weaponIn(s, s.weapon);
   if (s.cooldown > 0) s.cooldown -= dt;
   s.bloom = Math.max(0, s.bloom - W.bloomDecay * dt);
   if (inp.weapon !== s.weapon && inp.weapon >= 0 && inp.weapon < WEAPONS.length && s.switchT <= 0) {
     s.weapon = inp.weapon; s.raise = 0; s.switchT = SWITCH_TIME; s.reload = 0;
   }
   if (s.switchT > 0) { s.switchT -= dt; if (s.switchT < 0) s.switchT = 0; }
-  const Wc = WEAPONS[s.weapon];
+  const Wc = weaponIn(s, s.weapon);
   const wi = s.weapon;
   if (s.reload > 0) {
     const before = s.reload, seatAt = wi === 0 ? Wc.reload * (1 - RIFLE_HANDLING.seated) : 0;
@@ -424,8 +426,9 @@ export function stepPlayer(s, inp, map, dt) {
   // ammo crates: reloading beside one tops up reserves and grenades first (so an empty soldier can reload at once)
   if ((b & BTN.RELOAD) && map.ammo) for (const a of map.ammo) {
     if (Math.abs(a.y - s.y) < 2 && Math.hypot(a.x - s.x, a.z - s.z) < AMMO_CRATE.radius) {
-      if (s.reserve[0] < WEAPONS[0].reserve || s.reserve[1] < WEAPONS[1].reserve || s.grenades < GRENADE.count) ev.resupplied = true;
-      s.reserve[0] = WEAPONS[0].reserve; s.reserve[1] = WEAPONS[1].reserve; s.grenades = GRENADE.count;
+      const P = PRIMARIES[s.prim || 0];
+      if (s.reserve[0] < P.reserve || s.reserve[1] < WEAPONS[1].reserve || s.grenades < GRENADE.count) ev.resupplied = true;
+      s.reserve[0] = P.reserve; s.reserve[1] = WEAPONS[1].reserve; s.grenades = GRENADE.count;
       break;
     }
   }

@@ -95,6 +95,10 @@ A round-start sting, a "losing" bed under 25% tickets, a last-ticket swell and a
 ---
 
 ## Stage 2: Gameplay depth
+**Loadouts, first step: done** (protocol 97; `PRIMARIES`, `LOADOUTS`, `weaponIn` in `constants.js`; `test/loadouts.test.js`): a primary weapon per soldier fills slot 0 (the launcher and knife slots stay shared), picked on the deploy screen under the class (`#weaponPick`, kept per class in `gl.prim.<class>`; its handling against the AR-7 shown as bars) and carried in `C.SPAWN`'s optional third byte; the server takes it only if the class may carry it (`primaryFor`), bots spread over their class's three. Rifleman: AR-7, KM-9 LMG (100 rounds, slow to aim and reload), SR-3 DMR (semi-automatic, hard-hitting, a scope's zoom); medic: AR-7, C-5 carbine, PX-9 SMG; engineer: C-5, PX-9, AR-7. Each has its own rate, damage falloff, spread, recoil, magazine and reload, a kill-feed name (KW 13-16), and its shot made from the rifle's recordings (slower and heavier for the LMG and DMR, quicker and lighter for the carbine and SMG). The primary is in the self state and bits 2-7 of the snapshot's weapon byte. Looks are stand-ins on the AR-7's model (longer or shorter, the LMG's box magazine and folded bipod, the DMR's scope - not drawn aimed down its sights).
+
+**Still to do for loadouts:** models of their own (Blender), a shotgun and a pistol, a gadget per class.
+
 - **Class loadouts:** 2-3 weapons per class (carbine, LMG, DMR, SMG, shotgun, pistol), their recoil, spread and sound in `shared/` weapon tables, and one gadget per class (rifleman: smoke, medic: defibrillator, engineer: AT mine or repair tool upgrade). Picked on the deploy screen and carried in `C.SPAWN` (protocol bump).
 - **Attachments:** optic (zoom, sight model), grip (recoil), suppressor (sound and minimap).
 - **3D spotting and a ping wheel:** spotted enemies are marked for the squad for a few seconds, and server-validated by line of sight.

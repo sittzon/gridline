@@ -29,7 +29,7 @@ import { toWorldX, toWorldZ, toLocalX, toLocalZ, turnInstance } from '/shared/fr
 let MAP_SIZE = 400, PLAY_BOUND = 188;
 import { createPlayerState, copyPlayerState, stepPlayer, shotDirection, shotSeed, rayPlayer, eyePos, leanShift } from '/shared/sim.js';
 import { readSelf, readEnv, readRosterEntry, quantizeInput, E, HIT, JOIN } from '/shared/protocol.js';
-import { PROTOCOL_VERSION, botSkillName, DT, TICK_RATE, WEAPONS, START_TICKETS, FLAG, PROJ, SNAPSHOT_EVERY, PLAYER, BOOM, KW, KW_NAMES, BTN, AMMO_CRATE, CLASS, CLASS_NAMES, ABILITY, KIT, AID, GRENADE, CALLOUT, CALLOUT_LABELS, RIFLE_HANDLING, SURFACE, TEAM_NAMES, MOVE, LEAN } from '/shared/constants.js';
+import { PROTOCOL_VERSION, botSkillName, DT, TICK_RATE, WEAPONS, PRIMARIES, LOADOUTS, primaryFor, weaponIn, isGunKW, START_TICKETS, FLAG, PROJ, SNAPSHOT_EVERY, PLAYER, BOOM, KW, KW_NAMES, BTN, AMMO_CRATE, CLASS, CLASS_NAMES, ABILITY, KIT, AID, GRENADE, CALLOUT, CALLOUT_LABELS, RIFLE_HANDLING, SURFACE, TEAM_NAMES, MOVE, LEAN } from '/shared/constants.js';
 import {
   VT, VW, VDEF, copyVehicle, readVehFull, stepVehicle, stepSeat, newVehEvent, seatWorld, seatMuzzle, seatAim, shotSpread, TANK_MG_MIN_PITCH,
   groundTilt, rayVehicle, distToVehicle, toWorld, heliPush, boatSolid, parkedPush, HELI_FUEL,
@@ -348,7 +348,7 @@ function drawSoldier(p, key) {
     st.runT = (st.runT || 0) + (run - (st.runT || 0)) * Math.min(1, animDt * 8);
     // a rifle reload plays out in full (reloadPose): timed from when this soldier's reload flag came on
     let reloadP = -1;
-    if (p.reload && (p.weapon || 0) === 0) { if (!st.reloadT0) st.reloadT0 = G.time; reloadP = clamp((G.time - st.reloadT0) / WEAPONS[0].reload, 0, 1); } else st.reloadT0 = 0;
+    if (p.reload && (p.weapon || 0) === 0) { if (!st.reloadT0) st.reloadT0 = G.time; reloadP = clamp((G.time - st.reloadT0) / (PRIMARIES[p.prim || 0] || PRIMARIES[0]).reload, 0, 1); } else st.reloadT0 = 0;
     if (p.reloadAt !== undefined) reloadP = p.reloadAt;   // dev (BF.debugSoldiers): a reload frozen at that point
     const reloadDip = reloadP >= 0 ? 0.3 : p.reload ? 0.5 : 0;
     if (p.seated && p.root) {   // riding: rifle upright between the knees (on the seat's tilt)
@@ -390,7 +390,7 @@ function carryPose(p, st, rig, def, dist, lod) {
 }
 const carryAim = new Float32Array(16), rowPool = [], classDefs = [], animArgs = {}, heldArg = {};
 // writeHeldWeapon's few inputs, in one object reused (it keeps none of it)
-function heldArgs(p, reloadP, far, mid, working = !!p.repairing && !p.seated && !p.prone) { const h = heldArg; h.weapon = p.weapon; h.stabT = p.stabT; h.reload = p.reload; h.reloadP = reloadP; h.far = far; h.mid = mid; h.tool = working ? (p.toolK ?? 0) : -1; return h; }
+function heldArgs(p, reloadP, far, mid, working = !!p.repairing && !p.seated && !p.prone) { const h = heldArg; h.weapon = p.weapon; h.prim = p.prim || 0; h.stabT = p.stabT; h.reload = p.reload; h.reloadP = reloadP; h.far = far; h.mid = mid; h.tool = working ? (p.toolK ?? 0) : -1; return h; }
 // a soldier's mesh detail this frame: full only for the few right in front of the camera (the low preset never uses
 // it); worked out before it's animated (drawSoldier: a mid or far mesh may need only the body bones)
 function soldierLod(p, d) {
@@ -2300,6 +2300,7 @@ function onSnapshot(r) {
       id, alive: bits & 1, team: (bits >> 1) & 1, crouch: (bits >> 2) & 1, ads: (bits >> 3) & 1, firing: (bits >> 4) & 1, reload: (bits >> 5) & 1, sprint: (bits >> 6) & 1,
       x: r.pos(), y: r.pos(), z: r.pos(), yaw: (r.u16() / 65535) * Math.PI * 2 - Math.PI, pitch: r.i16() / 20000, health: r.u8(), weapon: r.u8(),
     };
+    p.prim = p.weapon >> 2; p.weapon &= 3;   // (the primary in bits 2-7: PRIMARIES)
     const veh = r.u8(); p.veh = veh === 255 ? -1 : veh; p.seat = r.u8(); const stance = r.u8(); p.prone = stance & 1; p.spawnSafe = !!(stance & 2); p.repairing = (stance >> 2) & 1; p.mv = (stance >> 3) & 3; p.lean = r.i8() / 127;
     players.set(id, p);
   }
@@ -2506,11 +2507,11 @@ function onEvents(r) {
         // the view a little (wire, falls and the like don't)
         G.damageFx = Math.min(1, G.damageFx + Math.max(0.45, dmg / 50));
         const blast = BLAST_KW.has(kind);
-        if (blast || kind === KW.RIFLE || kind === KW.MG) G.shake = Math.min(1.2, G.shake + Math.min(0.4, (blast ? 0.18 : 0.08) + dmg / 150));
+        if (blast || isGunKW(kind)) G.shake = Math.min(1.2, G.shake + Math.min(0.4, (blast ? 0.18 : 0.08) + dmg / 150));
         const origin = G.predVeh || G.pred;
         const angle = a === G.myId || a === 255 ? null : Math.atan2(origin.x - x, origin.z - z);
         if (angle !== null) hud.damageFrom(angle, dmg, blast);
-        if (blast || kind === KW.RIFLE || kind === KW.MG || kind === KW.KNIFE) viewKick(origin.x - x, origin.z - z, dmg, blast, !!G.predVeh);
+        if (blast || isGunKW(kind) || kind === KW.KNIFE) viewKick(origin.x - x, origin.z - z, dmg, blast, !!G.predVeh);
         audio.hurt(angle, G.predVeh?.type === VT.TANK);
         break;
       }
@@ -2670,7 +2671,7 @@ function processEvents(renderTick) {
         if (e.kind) fx.impact(e.x, e.y, e.z, e.nx, e.ny, e.nz, e.kind, null, e.surface);
         if (e.kind === HIT.BOX) addHitDecal(e.x, e.y, e.z, e.nx, e.ny, e.nz);
         if (e.kind === HIT.PLAYER) bloodSpray(e.x, e.y, e.z, ...dirTo(m, e));
-        audio.shot(m, 0, false);
+        audio.shot(m, 0, false, PRIMARIES[rp?.prim || 0]?.sound);
         if (e.kind) audio.impact([e.x, e.y, e.z], e.kind, e.surface, true);
         const eye = camEye();
         if (rp && Math.hypot(m[0] - eye[0], m[2] - eye[2]) < 25) fx.shell(m[0], m[1] - 0.05, m[2], Math.cos(rp.yaw), -Math.sin(rp.yaw), 0, 0);   // casings
@@ -3029,12 +3030,12 @@ function onLocalEvents(ev, inp) {
     return;
   }
   if (ev.fired >= 0) {
-    const W = WEAPONS[ev.fired];
+    const W = weaponIn(s, ev.fired);
     const eye = eyePos(s);   // (leaned, as the server fires from)
     const dir = shotDirection(s.yaw, s.pitch, ev.spread, shotSeed(G.myId, inp.seq));
     const mz = vmMuzzle(G.vmGun || mat4.create(), ev.fired, [0, 0, 0]);
     G.vmFlashT = 0.05; G.vmFlashBig = ev.fired === 1;
-    audio.shot(null, ev.fired, true);
+    audio.shot(null, ev.fired, true, ev.fired === 0 ? W.sound : null);
     G.recoilV += W.recoil * 28;
     const recoilRand = seededRng(shotSeed(G.myId, inp.seq));
     const kick = W.recoil * (0.75 + recoilRand() * 0.5) * (s.ads ? 0.6 : 1);
@@ -3544,7 +3545,8 @@ function frameBody(now) {
     yaw += Math.sin(G.bob + 0.6) * 0.004 * k;
   }
   const fovBase = (settings.fov * Math.PI) / 180;
-  let fov = lerp(fovBase, s.weapon === 0 ? fovBase * 0.62 : fovBase * 0.8, G.adsT) * (1 + 0.06 * G.sprintT + (G.mvKind === MOVE.SLIDE ? 0.05 * (G.mvCam || 0) : 0));
+  let fov = lerp(fovBase, s.weapon === 0 ? fovBase * (weaponIn(s, 0).zoom ?? 0.62) : fovBase * 0.8, G.adsT)   // (zoom: a primary's sight - the DMR's scope)
+    * (1 + 0.06 * G.sprintT + (G.mvKind === MOVE.SLIDE ? 0.05 * (G.mvCam || 0) : 0));
   if (inVeh && VDEF[inVeh.type].seats[s.seat].cam === 'chin') fov = fovBase * 0.85;
   // in a tank, aim zooms the view a little (the cannon and the roof gun alike); eased, visual only
   G.vehZoomT = (G.vehZoomT || 0) + ((inVeh && inVeh.type === VT.TANK && G.aimHeld ? 1 : 0) - (G.vehZoomT || 0)) * Math.min(1, dt * 10);
@@ -3675,10 +3677,10 @@ function frameBody(now) {
   // ---- viewmodel ----
   vm.reset(); vmPartCount = 0;
   if (G.alive && G.inGame && !inVeh && !window.BF?.camOverride && !G.camTrans && G.spawnT >= SPAWN_DUR * 0.9) {
-    const W = WEAPONS[s.weapon];
+    const W = weaponIn(s, s.weapon);
     const reloadP = window.BF?.reloadAt ?? (s.reload > 0 ? 1 - s.reload / W.reload : -1);   // BF.reloadAt (dev): pose the reload at that point
     const vmIn = {
-      camPos: eye, yaw, pitch, weapon: s.weapon, ads: G.adsT, bob: G.bob, bobAmt: G.bobAmt, sway: [G.swayX, G.swayY],
+      camPos: eye, yaw, pitch, weapon: s.weapon, prim: s.prim || 0, ads: G.adsT, bob: G.bob, bobAmt: G.bobAmt, sway: [G.swayX, G.swayY],
       stab: G.stabT || 0, recoil: G.recoil, reload: reloadP, switchT: s.switchT > 0 ? Math.sin((s.switchT / 0.45) * Math.PI) : 0, sprint: G.sprintT, team: G.team,
       hasRocket: s.mag[1] > 0, skinArms: !!CHARS && !window.BF?.primitiveSoldiers,
       tool: G.toolT >= 0.5 ? G.toolK : -1, toolDip: G.toolT >= 0.5 ? (1 - G.toolT) * 2 : 0,
@@ -3964,7 +3966,7 @@ function updateRemote(renderTick, dt) {
     const src = tt < 0.5 ? pa : pb;
     const mv = src.alive && src.veh < 0 ? src.mv || 0 : 0;
     if (mv !== (r.mv || 0)) { if (mv) { r.mvAt = G.time; if (id !== G.myId) moveSound(mv, [r.x, r.y, r.z]); } r.mv = mv; }
-    r.alive = src.alive; r.team = src.team; r.crouch = src.crouch; r.prone = src.prone; r.weapon = src.weapon; r.reload = src.reload; r.health = src.health; r.ads = src.ads; r.sprint = src.sprint;
+    r.alive = src.alive; r.team = src.team; r.crouch = src.crouch; r.prone = src.prone; r.weapon = src.weapon; r.prim = src.prim; r.reload = src.reload; r.health = src.health; r.ads = src.ads; r.sprint = src.sprint;
     r.veh = src.veh; r.seat = src.seat; r.spawnSafe = src.spawnSafe; r.repairing = src.alive && src.veh < 0 ? src.repairing : 0; r.squad = G.roster.get(id)?.squad;
     if (wasAlive && !r.alive && !r.deadAt) r.deadAt = G.time;
     if (r.alive) { r.deadAt = 0; if (!wasAlive) r.fallVar = null; }   // (fallVar: set by E.KILL, which arrives before the interpolated snapshot shows the death)
@@ -4691,7 +4693,7 @@ function promptText(s, inVeh) {
   const door = doorAt(map, s);
   if (door) return [act('E', door.open ? 'Close door' : 'Open door', 'door')];
   // beside an ammo crate and short of reserves or grenades: reload resupplies
-  const short = s.grenades < GRENADE.count || s.reserve[0] < WEAPONS[0].reserve || s.reserve[1] < WEAPONS[1].reserve;
+  const short = s.grenades < GRENADE.count || s.reserve[0] < weaponIn(s, 0).reserve || s.reserve[1] < WEAPONS[1].reserve;
   for (const a of map.ammo) if (Math.abs(a.y - s.y) < 2 && Math.hypot(a.x - s.x, a.z - s.z) < AMMO_CRATE.radius && short) return [act('R', 'Resupply from the ammo crate', 'resupply')];
   return [];
 }
@@ -4727,7 +4729,7 @@ function onSpawned() {
 }
 
 function estimateSpreadPx(s, fov) {
-  const W = WEAPONS[s.weapon];
+  const W = weaponIn(s, s.weapon);
   const hs = Math.hypot(s.vx, s.vz) / PLAYER.walk;
   let sp = (s.ads ? W.spreadAds : W.spreadHip) + Math.min(1, hs) * W.spreadMove * (s.ads ? 0.4 : 1) + s.bloom + (s.onGround ? 0 : 0.04);
   if (s.crouch) sp *= 0.75;
@@ -5092,7 +5094,7 @@ hud.el.deployBtn.addEventListener('click', () => {
 });
 function deployNow() {
   audio.init();
-  net.sendSpawn(hud.selectedSpawn, settings.cls);
+  net.sendSpawn(hud.selectedSpawn, settings.cls, primaryFor(settings.cls, settings.prim[settings.cls]));
   G.deployRequested = true; G.spawnWant = hud.selectedSpawn;
   if (input.cursor && !G.menuOpen) input.stopCursor();   // still captured: straight back to the fight, no new lock request
   else if (!input.locked) input.requestLock();
@@ -5183,6 +5185,19 @@ function pickClass(c) {
   settings.cls = c; try { localStorage.setItem('bf.class', String(c)); } catch { /* no storage */ }
   for (const b of document.querySelectorAll('#classPick button')) b.classList.toggle('on', Number(b.dataset.cls) === c);
   const role = CLASS_ROLE[c]; hud.setClassRole(typeof role === 'function' ? role() : role || '');
+  showWeapons();
+}
+// the class's primaries (LOADOUTS) under the class picker, the one picked kept per class (gl.prim.<class>)
+settings.prim = [0, 1, 2].map((c) => { try { return Number(localStorage.getItem('gl.prim.' + c) ?? LOADOUTS[c][0]); } catch { return LOADOUTS[c][0]; } });
+const statBar = (v) => '▮'.repeat(Math.max(1, Math.min(5, Math.round(v)))).padEnd(5, '▯');
+function showWeapons() {
+  const c = settings.cls, cur = primaryFor(c, settings.prim[c]), el = $('#weaponPick');
+  el.innerHTML = LOADOUTS[c].map((i) => `<button data-prim="${i}"${i === cur ? ' class="on"' : ''}>${PRIMARIES[i].short}<small>${PRIMARIES[i].role}</small></button>`).join('');
+  for (const b of el.querySelectorAll('button')) b.addEventListener('click', () => { settings.prim[c] = Number(b.dataset.prim); try { localStorage.setItem('gl.prim.' + c, b.dataset.prim); } catch { /* no storage */ } showWeapons(); });
+  // its handling, against the AR-7: rate of fire, damage close, reach (where it falls off), control (spread and recoil)
+  const W = PRIMARIES[cur], R = PRIMARIES[0];
+  const rate = 3 * R.interval / W.interval, dmg = 3 * W.dmgNear / R.dmgNear, reach = 3 * W.farRange / R.farRange, ctrl = 3 * Math.sqrt((R.spreadAds * R.recoil) / (W.spreadAds * W.recoil));
+  $('#weaponRole').innerHTML = `<b>${W.name}</b> · ${W.mag} rounds${W.auto ? '' : ', semi-automatic'} · rate ${statBar(rate)} damage ${statBar(dmg)} reach ${statBar(reach)} control ${statBar(ctrl)}`;
 }
 for (const b of document.querySelectorAll('#classPick button')) b.addEventListener('click', () => pickClass(Number(b.dataset.cls)));
 pickClass(Number((() => { try { return localStorage.getItem('bf.class'); } catch { return 0; } })()) || 0);
@@ -5200,7 +5215,7 @@ function moveSound(kind, pos) {
 
 // ---------------- hit feedback (docs/aaa-plan.md 1b) ----------------
 const BLAST_KW = new Set([KW.LAUNCHER, KW.GRENADE, KW.CANNON, KW.HROCKETS, KW.WRECK]);
-const POOL_KW = new Set([KW.RIFLE, KW.MG, KW.KNIFE, KW.LAUNCHER, KW.GRENADE, KW.CANNON, KW.HROCKETS]);   // (a pool under the body: not for a fall, fire, a mast, drowning...)
+const POOL_KW = new Set([KW.RIFLE, KW.MG, KW.CARBINE, KW.LMG, KW.DMR, KW.SMG, KW.KNIFE, KW.LAUNCHER, KW.GRENADE, KW.CANNON, KW.HROCKETS]);   // (a pool under the body: not for a fall, fire, a mast, drowning...)
 const recentBlasts = new Array(8).fill(null);
 let blastNext = 0;
 // which way a soldier falls (characters.js DEATHS), away from what killed them: shot from in front, backwards (0);

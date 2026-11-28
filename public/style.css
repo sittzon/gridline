@@ -303,6 +303,12 @@ body.chatting #gl { filter: brightness(.88); }
 #classPick button.on { border-color: var(--accent); background: rgba(242, 193, 78, .13); color: var(--accent); }
 #classRole { margin: 7px 0 0; font-size: 12px; color: var(--dim); line-height: 1.45; min-height: 2.9em; }
 #classRole b { color: var(--fg); font-weight: 700; letter-spacing: .08em; }
+/* the primary weapon for the class (PRIMARIES, LOADOUTS): three choices, its handling below */
+#weaponPick { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; }
+#weaponPick button { background: var(--panel-2); border: 1px solid var(--line); color: var(--fg); padding: 7px 2px 6px; font: 700 11px/1.2 var(--font); letter-spacing: .12em; border-radius: 2px; }
+#weaponPick button small { display: block; font-weight: 400; letter-spacing: .06em; color: var(--dim); font-size: 9.5px; margin-top: 2px; text-transform: uppercase; }
+#weaponPick button.on { border-color: var(--accent); background: rgba(242, 193, 78, .13); color: var(--accent); }
+#weaponRole { margin: 6px 0 0; font-size: 11.5px; color: var(--dim); line-height: 1.4; min-height: 1.4em; }
 #spawnList { display: flex; flex-direction: column; gap: 3px; height: clamp(150px, 26vh, 260px); overflow: auto; }   /* (a steady height: spawn points come and go as flags change hands, and the panel below mustn't jump) */
 #spawnList button { display: flex; align-items: center; gap: 10px; background: var(--panel-2); border: 1px solid transparent; color: var(--fg); padding: 6px 9px; font: 13px var(--font); letter-spacing: .06em; text-align: left; border-radius: 2px; }
 #spawnList button .sym { width: 20px; height: 20px; display: grid; place-items: center; font-weight: 800; font-size: 11px; border: 2px solid currentColor; border-radius: 2px; flex: none; }
@@ -394,7 +400,7 @@ button.danger { color: var(--danger); border-color: rgba(255, 74, 58, .5); }
 /* a phone on its side: little height - compact the panel so it all fits */
 @media (orientation: landscape) and (max-height: 500px) {
   #deploy .panel, #lobby .panel { top: calc(6px + env(safe-area-inset-top, 0px)); bottom: calc(6px + var(--safe-b, 0px)); transform: none; max-height: none; width: min(380px, 46vw); padding: 10px 12px; }
-  #deploy #sheetName, #deploy #classRole, #lobby #lobbySheet { display: none; }
+  #deploy #sheetName, #deploy #classRole, #deploy #weaponRole, #lobby #lobbySheet { display: none; }
   #deploy h2, #lobby h2 { font-size: 15px; }
   #deploy .sect { margin: 6px 0 4px; }
   #deploy .info, #lobby .info { margin: 5px 0; font-size: 12px; }
@@ -403,7 +409,7 @@ button.danger { color: var(--danger); border-color: rgba(255, 74, 58, .5); }
   #deploy .dacts { margin: 6px 0 0; } #deploy .dacts button { padding: 4px; font-size: 10px; }
   #deploy .squadRow { margin: 6px 0 2px; }
   #matchLine { margin-bottom: 2px; }
-  #classPick button { padding-top: 6px; padding-bottom: 6px; }
+  #classPick button, #weaponPick button { padding-top: 6px; padding-bottom: 6px; }
 }
 #watchBar { position: fixed; left: 50%; bottom: calc(5vh + var(--safe-b, 0px)); transform: translateX(-50%); text-align: center; padding: 10px 22px 12px; background: rgba(8, 11, 9, .7); border-top: 2px solid var(--accent, #f2c14e); min-width: 240px; }
 #watchBar .by { font-size: 10px; letter-spacing: .36em; color: var(--dim); }
