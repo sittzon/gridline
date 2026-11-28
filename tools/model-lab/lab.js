@@ -33,7 +33,8 @@ const S = {
   spin: 0, turn: 0,       // turntable speed (rad/s) and where it has got to
   play: true, u: 0, speed: 1, clip: null, bare: true,
   stance: 'stand', walk: 0, ads: false, weapon: 0, team: 0, cls: 0,
-  drive: false, lamps: false, tint: false, grass: false, trees: false, light: 'noon',   // (off at first: a meadow's grass hides a tank, a wood the chapel)
+  drive: false, lamps: false, tint: false, grass: false, trees: false, light: 'noon',
+  plate: (() => { try { return localStorage.getItem('gl.lab.plate') !== '0'; } catch { return true; } })(),   // the studio's round platform under the asset (kept as gl.lab.plate)   // (off at first: a meadow's grass hides a tank, a wood the chapel)
   stage: (() => { try { return localStorage.getItem('gl.lab.stage') || 'studio'; } catch { return 'studio'; } })(),   // 'studio': the asset alone on a round platform in empty space; 'map': on the level's ground, as in the game
   shot: null,             // a screenshot asked for: { caption, resolve }
 };
@@ -211,7 +212,7 @@ function frame(now) {
       }
     }
   });
-  BF.debugSoldiers = soldiers; BF.debugVehicles = vehs; BF.debugMeshes = S.stage === 'studio' ? meshes.concat(platform(E, levels.length)) : meshes;
+  BF.debugSoldiers = soldiers; BF.debugVehicles = vehs; BF.debugMeshes = S.stage === 'studio' && S.plate ? meshes.concat(platform(E, levels.length)) : meshes;
   if (R.skip.clouds && R.cloudDome && R.cloudDome !== clearedDome && R.clearCloudDome()) clearedDome = R.cloudDome;
   holdCam();
 }
@@ -361,7 +362,7 @@ function drawBar() {
     <div class="grp"><label>Map</label><select class="map" ${mapBusy ? 'disabled' : ''}>${labMaps.maps.map((m) => opt(m.key, labMaps.current, `${m.name} · ${m.biome}`)).join('')}</select>${mapBusy ? '<span class="lodv">loading…</span>' : ''}</div>
     <div class="grp"><label>Stage</label><select class="stage">${opt('studio', S.stage, 'studio')}${opt('map', S.stage, 'on the map')}</select>
       <label>Light</label><select class="light">${Object.keys(LIGHTS).map((k) => opt(k, S.light)).join('')}</select>
-      ${S.stage === 'map' ? `<label class="chk"><input type="checkbox" data-k="grass" ${S.grass ? 'checked' : ''}>grass</label><label class="chk"><input type="checkbox" data-k="trees" ${S.trees ? 'checked' : ''}>trees</label>` : ''}</div>
+      ${S.stage === 'map' ? `<label class="chk"><input type="checkbox" data-k="grass" ${S.grass ? 'checked' : ''}>grass</label><label class="chk"><input type="checkbox" data-k="trees" ${S.trees ? 'checked' : ''}>trees</label>` : `<label class="chk"><input type="checkbox" data-k="plate" ${S.plate ? 'checked' : ''}>plate</label>`}</div>
     ${a.kind === 'char' || a.kind === 'clip' ? `<div class="grp">
       ${a.kind === 'char' ? `<label>Pose</label><select class="clip">${opt('', S.clip || '', 'game blend')}${clipNames.map((c) => opt(c, S.clip)).join('')}</select>` : `<label>Class</label><select class="cls">${CLASS_NAMES.map((c, i) => opt(i, S.cls, c.toLowerCase())).join('')}</select>`}
       <select class="team">${opt(0, S.team, 'north')}${opt(1, S.team, 'south')}</select>
@@ -374,7 +375,7 @@ function drawBar() {
       <select class="speed">${[0.1, 0.25, 0.5, 1, 2].map((v) => opt(v, S.speed, `${v}×`)).join('')}</select></div>` : ''}
     ${a.kind === 'veh' && VEH[a.id.slice(4)] ? `<div class="grp"><label class="chk"><input type="checkbox" data-k="drive" ${S.drive ? 'checked' : ''}>wheels / rotors turning</label><label class="chk"><input type="checkbox" data-k="lamps" ${S.lamps ? 'checked' : ''}>lamps on</label></div>` : ''}`;
   bar.querySelectorAll('[data-lod]').forEach((b) => b.onclick = () => setLod(b.dataset.lod === 'auto' || b.dataset.lod === 'row' ? b.dataset.lod : +b.dataset.lod));
-  bar.querySelectorAll('[data-k]').forEach((b) => b.onchange = () => { S[b.dataset.k] = b.checked; applyToggles(); });
+  bar.querySelectorAll('[data-k]').forEach((b) => b.onchange = () => { S[b.dataset.k] = b.checked; if (b.dataset.k === 'plate') try { localStorage.setItem('gl.lab.plate', S.plate ? '1' : '0'); } catch { /* no storage */ } applyToggles(); });
   const on = (sel, ev, fn) => { const e = bar.querySelector(sel); if (e) e.addEventListener(ev, () => fn(e)); };
   on('.dist', 'input', (e) => { S.cam.dist = exp(log(0.8) + (+e.value / 1000) * (log(400) - log(0.8))); });
   on('.spin', 'input', (e) => { S.spin = +e.value / 100 * 1.2; });
