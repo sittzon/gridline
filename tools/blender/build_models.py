@@ -260,7 +260,8 @@ def bake_ao(verts, idx, dist, strength):
 # distance (lm() in models.js; structLod in main.js for the structures).
 LOD_PREFIX = ('jeep', 'tank', 'heli', 'boat', 'tyre', 'hub', 'rifle', 'launcher', 'mag', 'gun_', 'att_',
               'fort_', 'derrick', 'oil_tank', 'pumpjack', 'pipe_', 'radar', 'radome',
-              'gondola', 'cable_')   # (the cable cars: a cabin ~3k triangles, a pylon's sheaves and crosshead ~1k, drawn to 600 m)
+              'gondola', 'cable_',   # (the cable cars: a cabin ~3k triangles, a pylon's sheaves and crosshead ~1k, drawn to 600 m)
+              'apc', 'aa', 'theli', 'emp_')   # (the IFV, the mobile AA gun's turret, the transport helicopter, the emplacements)
 LOD_RATIO = (0.3, 0.07)
 # props too ('wire' builds its own levels; the renderer picks a prop's level by its size on screen, PROP_LOD_PX): seen from an HQ or a hilltop,
 # 100-140k of a frame's ~185k prop triangles were wire coils, rubble, wrecks, rocks and crates over 120 m off
@@ -276,7 +277,9 @@ LOD_PROPS = {'barrel', 'car_wreck', 'container', 'hedgehog', 'hay', 'well', 'wel
 # tolerance (~2.5 cm on the rifle: about two pixels at 9 m on a 1080p screen), pieces under ~2 cm left out.
 WEAPON_LOD = {'ratio': (0.1, 0.05), 'tol': (0.03, 0.08), 'drop': (0.025, 0.05)}
 WEAPON_LODS = {'rifle', 'rifle_poly', 'mag', 'launcher', 'launcher_gear'}
-LOD_OVERRIDE = {'hub': {'drop': (0.12, 0.12)}}   # (the jeep rim's middle and far levels without their wheel nuts: a few pixels at most past 20 m)
+LOD_OVERRIDE = {'hub': {'drop': (0.12, 0.12)},   # (the jeep rim's middle and far levels without their wheel nuts: a few pixels at most past 20 m)
+                # (the transport helicopter's skin: at the shared far tolerance, ~0.9 m on a 13 m body, its convex hull passed - a 50-triangle blob over the tail boom)
+                'theli_body': {'tol': (0.02, 0.03)}, 'thelib_body': {'tol': (0.02, 0.03)}}
 def lod_param(name, what, k):
     if what in LOD_OVERRIDE.get(name, {}): return LOD_OVERRIDE[name][what][k]
     return WEAPON_LOD[what][k] if name in WEAPON_LODS or name.startswith(('gun_', 'att_')) else {'ratio': LOD_RATIO, 'tol': LOD_TOL, 'drop': LOD_DROP}[what][k]
@@ -434,6 +437,7 @@ def export():
                     todo.append((f'{name}_l{k + 1}', lobs))
                     if name in AO: AO[f'{name}_l{k + 1}'] = AO[name]
         elif lod_ratio(name, 0, tris):
+            print(f'  levels of {name} ({tris} tris)', flush=True)
             for k in range(len(LOD_RATIO)):
                 todo.append((f'{name}_l{k + 1}', [lod_object(obs, lod_ratio(name, k, tris), k, name)]))
                 if name in AO: AO[f'{name}_l{k + 1}'] = AO[name]
@@ -2019,6 +2023,796 @@ def build_heli_b():
     gun.append(box((0, -0.04, -0.6), (0.11, 0.035, 0.06), 0.008))
     part('helib_gun', *gun); AO['helib_gun'] = (0.1, 0.5)
 
+# ================================================================= IFV, MOBILE AA, TRANSPORT HELICOPTER, EMPLACEMENTS
+# The IFV's running gear is the tank's: the game draws its road wheels, idler, sprocket and track links from the
+# tank_wheel / tank_tyre / tank_sprocket / tank_link meshes, so these hulls leave the bays behind the tracks open (swing
+# arms, return rollers, final drives) and their skirts stop above the lower run. The mobile AA gun rides the tank's own
+# hull: only its turret, guns and spinning search radar are here. The transport helicopter's rotor head, blades and tail
+# rotor are the gunship's, drawn larger.
+def ifv_poly(yb, yt, ys=1.04, w0=1.0, w1=1.62, inset=0.0, ch=0.06):
+    """an IFV hull station: the tub between the tracks (half-width w0) under the sponsons over them (w1, from ys up)"""
+    ys = min(max(ys, yb + 0.01), yt - 0.02)
+    w0, w1 = w0 - inset, w1 - inset
+    return [(-w0, yb), (w0, yb), (w0, ys), (w1, ys), (w1, yt - ch), (w1 - 2 * ch, yt), (-w1 + 2 * ch, yt), (-w1, yt - ch), (-w1, ys), (-w0, ys)]
+
+def ifv_running_gear(HG, w0=1.0):
+    """what shows behind an IFV's tracks (road wheels at z -2.1 + i * 0.84, y 0.36; idler z -2.7, sprocket z 2.7 at y
+    0.62): a trailing arm from its torsion-bar housing to each axle stub, three return rollers under the top run, the
+    final drive and the idler's tensioner"""
+    for sx in (-1, 1):
+        for i in range(6):
+            z = -2.1 + i * 0.84
+            HG.append(box((sx * (w0 + 0.05), 0.46, z + 0.18), (0.08, 0.09, 0.44), 0.02, rot=rot_x(-0.5)))
+            HG.append(cyl((sx * w0, 0.36, z), (sx * (w0 + 0.12), 0.36, z), 0.075, None, 10))
+            HG.append(cyl((sx * (w0 - 0.02), 0.56, z + 0.36), (sx * (w0 + 0.1), 0.56, z + 0.36), 0.085, None, 10))
+        for z in (-1.26, 0.42, 1.68):
+            HG.append(cyl((sx * w0, 0.82, z), (sx * (w0 + 0.42), 0.82, z), 0.065, None, 10))
+            HG.append(cyl((sx * w0, 0.82, z), (sx * (w0 + 0.06), 0.82, z), 0.09, None, 10))
+        HG.append(cyl((sx * w0, 0.62, 2.7), (sx * (w0 + 0.14), 0.62, 2.7), 0.26, 0.22, 16, 40, 0.01))
+        HG.append(cyl((sx * w0, 0.62, -2.7), (sx * (w0 + 0.12), 0.62, -2.7), 0.14, None, 12))
+        HG.append(box((sx * (w0 + 0.04), 0.55, -2.42), (0.08, 0.1, 0.5), 0.015, rot=rot_x(-0.25)))
+
+def bolt_row(L, p0, p1, n, r=0.016, axis=(1, 0, 0), h=0.02):
+    """n bolt heads from p0 to p1, standing h out along axis"""
+    for i in range(n):
+        t = i / max(1, n - 1)
+        p = Vector(p0).lerp(Vector(p1), t)
+        L.append(cyl(tuple(p), tuple(p + Vector(axis) * h), r, None, 6))
+
+def build_apc():
+    """IFV-6: a tracked infantry fighting vehicle carrying a squad: tall slab-sided hull with appliqué armour, a long
+    glacis with the engine to the right and the driver to the left, a one-man turret with a 30 mm cannon and a twin
+    missile box, a big ramp at the back. Hull space: -Z forward, ground at y = 0, tracks centred on x = +-1.35 (road
+    wheels z -2.1 + i * 0.84 at y 0.36, 0.62 across; idler z -2.7, sprocket z 2.7, both at y 0.62); turret space: ring
+    at y = 0 (hull 0, 1.75, -0.7); gun space: trunnion at the origin (turret 0, 0.35, -0.8), bore along -Z, muzzle at
+    z -2.25."""
+    H, HG, HL = [], [], []          # paint, dark steel, lenses and glass
+    st = [(-3.05, ifv_poly(0.84, 1.12, inset=0.1)), (-2.92, ifv_poly(0.62, 1.17)), (-2.6, ifv_poly(0.44, 1.31)),
+          (-1.5, ifv_poly(0.42, 1.75)), (2.85, ifv_poly(0.42, 1.75)), (3.0, ifv_poly(0.48, 1.71, inset=0.03))]
+    hull = poly_loft(st, 35, 'apc_hull')
+    modifier(hull, 'BEVEL', width=0.025, segments=2, limit_method='ANGLE', angle_limit=math.radians(25)); apply(hull); smooth(hull, 35)
+    H.append(hull)
+    gl = rot_x(-math.atan(0.4))                                   # the glacis plane
+    G4 = gl.to_4x4()
+    def glacis(x, z, lift=0.0): return (x, 1.75 - (-1.5 - z) * 0.4 + lift, z)
+    def on_glacis(ob, x, z, lift=0.0): return at(ob, Matrix.Translation(glacis(x, z, lift)) @ G4)
+    # driver's hatch (left) with three periscopes ahead of it
+    H.append(on_glacis(cyl((0, 0, 0), (0, 0.07, 0), 0.31, 0.29, 22, 40, 0.01), -0.68, -1.95))
+    HG.append(on_glacis(bent([(-0.12, 0.07, 0.1), (-0.12, 0.11, 0.1), (0.12, 0.11, 0.1), (0.12, 0.07, 0.1)], 0.01, 5, 0.02), -0.68, -1.95))
+    HG.append(on_glacis(box((0, 0.05, 0.33), (0.22, 0.08, 0.08), 0.01), -0.68, -1.95))
+    for i in range(3):
+        x = -0.68 + (i - 1) * 0.2
+        H.append(on_glacis(box((0, 0.05, 0), (0.15, 0.1, 0.1), 0.01), x, -2.36 + abs(i - 1) * 0.03))
+        HL.append(on_glacis(box((0, 0.06, -0.052), (0.11, 0.05, 0.008), 0.0), x, -2.36 + abs(i - 1) * 0.03))
+    # engine access plate (right) with its louvred air intake and bolts round the edge
+    H.append(on_glacis(box((0, 0.02, 0), (1.0, 0.04, 0.95), 0.012), 0.62, -2.0))
+    for i in range(7): HG.append(on_glacis(box((0, 0.05, -0.33 + i * 0.11), (0.7, 0.02, 0.05), 0.004, rot=rot_x(0.5)), 0.62, -2.0))
+    for dz in (-0.42, 0.42): bolt_row(HG, (-0.45, 0.04, dz), (0.45, 0.04, dz), 6, 0.014, (0, 1, 0))
+    HG[-12:] = [on_glacis(o, 0.62, -2.0) for o in HG[-12:]]
+    # trim vane folded flat across the lower glacis, its hinges, the tow cable along it
+    H.append(on_glacis(box((0, 0.03, 0), (2.3, 0.03, 0.34), 0.01), 0, -2.7, 0.04))
+    for x in (-0.9, 0.0, 0.9): HG.append(on_glacis(cyl((x - 0.1, 0.0, 0.17), (x + 0.1, 0.0, 0.17), 0.03, None, 8), 0, -2.7, 0.04))
+    HG.append(bent([(-1.15, 1.2, -2.86), (-1.25, 1.32, -2.6), (-1.25, 1.58, -1.9), (-1.05, 1.62, -1.75)], 0.02, 6, 0.08))
+    for sx in (-1, 1):
+        # headlight clusters on the sponson noses, in a bar guard
+        H.append(box((sx * 1.3, 1.22, -2.96), (0.32, 0.16, 0.14), 0.02))
+        HL.append(cyl((sx * 1.36, 1.22, -3.03), (sx * 1.36, 1.22, -3.045), 0.055, None, 14, 40))
+        HL.append(cyl((sx * 1.21, 1.22, -3.03), (sx * 1.21, 1.22, -3.045), 0.04, None, 12, 40))
+        HG.append(bent([(sx * 1.12, 1.13, -2.98), (sx * 1.12, 1.36, -3.1), (sx * 1.48, 1.36, -3.1), (sx * 1.48, 1.13, -2.98)], 0.015, 5, 0.04))
+        H.append(box((sx * 1.38, 1.0, -3.1), (0.64, 0.03, 0.36), 0.01, rot=rot_x(-0.45)))                       # front mudguards
+        HG.append(box((sx * 1.38, 0.84, -3.27), (0.6, 0.2, 0.02), 0.004, rot=rot_x(-0.2)))                     # rubber flap
+        HG.append(box((sx * 0.62, 0.66, -2.86), (0.16, 0.18, 0.08), 0.015, rot=rot_x(-0.7)))                   # tow eyes
+        HG.append(at(torus((0, 0, 0), 0.06, 0.02, 12, 6), Matrix.Translation((sx * 0.62, 0.62, -2.96)) @ Matrix.Rotation(math.pi / 2, 4, 'Y')))
+        # armoured skirts: six panels over the upper run, bolted, the first raked over the idler
+        for k in range(6):
+            z0 = -2.9 + k * 0.97; z1 = z0 + 0.95
+            pts = [(z0, 1.12), (z0 + 0.3, 0.68), (z1 - 0.12, 0.66), (z1, 0.72), (z1, 1.12)] if k == 0 else \
+                  [(z0, 1.12), (z0, 0.72), (z0 + 0.12, 0.66), (z1 - 0.12, 0.66), (z1, 0.72), (z1, 1.12)]
+            H.append(plate(pts, 'x', sx * 1.625, sx * 1.675, 0.008))
+            for dz in (0.2, 0.75): HG.append(cyl((sx * 1.67, 1.05, z0 + dz), (sx * 1.69, 1.05, z0 + dz), 0.018, None, 6))
+        H.append(box((sx * 1.645, 1.125, 0.0), (0.09, 0.03, 5.82), 0.008))
+        # appliqué tiles over the front half of the hull sides, the firing ports and vision blocks behind them
+        for k in range(3):
+            z = -2.25 + k * 0.74
+            top = lambda zz: min(1.67, glacis(0, zz)[1] - 0.1)          # (under the glacis's line where it runs forward)
+            H.append(plate([(z - 0.35, 1.17), (z + 0.35, 1.17), (z + 0.35, top(z + 0.35)), (z - 0.35, top(z - 0.35))], 'x', sx * 1.62, sx * 1.67, 0.01))
+            for dy in (-0.18, 0.18):
+                for dz in (-0.27, 0.27):
+                    if 1.42 + dy < top(z + dz) - 0.05: HG.append(cyl((sx * 1.67, 1.42 + dy, z + dz), (sx * 1.685, 1.42 + dy, z + dz), 0.016, None, 6))
+        for z in (0.45, 1.25, 2.05):
+            H.append(cyl((sx * 1.6, 1.4, z), (sx * 1.68, 1.4, z), 0.085, 0.08, 14, 40, 0.008))
+            HG.append(cyl((sx * 1.68, 1.4, z), (sx * 1.7, 1.4, z), 0.045, None, 10))
+            H.append(box((sx * 1.48, 1.79, z), (0.14, 0.09, 0.2), 0.01))
+            HL.append(box((sx * 1.555, 1.79, z), (0.008, 0.05, 0.14), 0.0))
+        for z in (-0.5, 0.85, 2.45): H.append(at(torus((0, 0, 0), 0.05, 0.015, 10, 5), Matrix.Translation((sx * 1.5, 1.77, z)) @ Matrix.Rotation(math.pi / 2, 4, 'Y')))   # lifting eyes
+        # rear: stowage bins on the sponsons either side of the ramp, tail lamps in guards, mud flaps
+        H.append(box((sx * 1.27, 1.36, 3.12), (0.6, 0.48, 0.24), 0.02))
+        HG.append(box((sx * 1.27, 1.6, 3.13), (0.62, 0.03, 0.26), 0.008))
+        for dx in (-0.18, 0.18): HG.append(box((sx * 1.27 + dx, 1.5, 3.245), (0.05, 0.07, 0.02), 0.004))
+        HL.append(box((sx * 1.42, 1.67, 3.02), (0.14, 0.07, 0.03), 0.008))
+        HL.append(box((sx * 1.22, 1.67, 3.02), (0.08, 0.07, 0.03), 0.008))
+        HG.append(bent([(sx * 1.1, 1.62, 3.01), (sx * 1.1, 1.73, 3.08), (sx * 1.54, 1.73, 3.08), (sx * 1.54, 1.62, 3.01)], 0.012, 5, 0.03))
+        HG.append(box((sx * 1.38, 0.76, 3.06), (0.58, 0.42, 0.02), 0.004))
+        HG.append(bent([(sx * 0.62, 0.62, 3.0), (sx * 0.62, 0.62, 3.14), (sx * 0.78, 0.62, 3.14), (sx * 0.78, 0.62, 3.0)], 0.028, 6, 0.04))
+    # exhaust (right side, behind the engine): louvred grille on the hull side, the outlet turned down
+    H.append(box((1.65, 1.46, -1.9), (0.05, 0.38, 0.62), 0.01))
+    for i in range(5): HG.append(box((1.68, 1.33 + i * 0.065, -1.9), (0.02, 0.025, 0.52), 0.004))
+    HG.append(bent([(1.62, 1.28, -1.45), (1.72, 1.28, -1.45), (1.74, 1.16, -1.3)], 0.07, 10, 0.06))
+    # roof: turret ring, the troops' periscopes, the rear cargo hatch, aerials and grab rails
+    H.append(cyl((0, 1.73, -0.7), (0, 1.78, -0.7), 0.86, 0.84, 36, 40, 0.01))
+    H.append(box((0, 1.765, 1.75), (1.15, 0.05, 1.2), 0.03))
+    HG.append(box((0, 1.765, 1.75), (1.2, 0.035, 1.25), 0.01))
+    for x in (-0.38, 0.0, 0.38): HG.append(cyl((x - 0.12, 1.79, 1.13), (x + 0.12, 1.79, 1.13), 0.035, None, 8))
+    HG.append(bent([(-0.15, 1.79, 2.25), (-0.15, 1.83, 2.25), (0.15, 1.83, 2.25), (0.15, 1.79, 2.25)], 0.012, 5, 0.02))
+    for x in (-0.3, 0.3):
+        H.append(box((x, 1.83, 1.55), (0.16, 0.08, 0.16), 0.01)); HL.append(box((x, 1.84, 1.465), (0.12, 0.04, 0.008), 0.0))
+    for sx in (-1, 1):
+        HG.append(cyl((sx * 1.3, 1.74, 2.72), (sx * 1.3, 1.86, 2.72), 0.05, 0.035, 8))
+        HG.append(bent([(sx * 1.18, 1.75, 2.35), (sx * 1.18, 1.83, 2.42), (sx * 1.18, 1.83, 2.78), (sx * 1.18, 1.75, 2.85)], 0.015, 5, 0.04))
+    HG.append(cyl((-0.95, 1.74, -1.0), (-0.95, 1.86, -1.0), 0.07, 0.05, 10))               # NBC filter / ventilator cap
+    HG.append(uvsphere((-0.95, 1.88, -1.0), (0.08, 0.04, 0.08), 10, 5))
+    # rear: the troop ramp in a heavy frame, a door in it with its own vision block and firing port, hinges and steps
+    H.append(box((0, 1.05, 3.03), (1.66, 1.18, 0.06), 0.015))
+    H.append(box((0, 1.06, 3.065), (1.5, 1.02, 0.02), 0.006))
+    H.append(box((-0.36, 1.08, 3.085), (0.6, 0.92, 0.025), 0.008))
+    HG.append(box((-0.62, 1.1, 3.1), (0.04, 0.1, 0.03), 0.006))
+    H.append(box((-0.36, 1.48, 3.1), (0.16, 0.09, 0.05), 0.008)); HL.append(box((-0.36, 1.48, 3.128), (0.12, 0.05, 0.008), 0.0))
+    H.append(cyl((0.45, 1.25, 3.06), (0.45, 1.25, 3.12), 0.08, 0.075, 14, 40, 0.008)); HG.append(cyl((0.45, 1.25, 3.12), (0.45, 1.25, 3.135), 0.042, None, 10))
+    for x in (-0.6, 0.0, 0.6): HG.append(cyl((x - 0.16, 0.5, 3.07), (x + 0.16, 0.5, 3.07), 0.05, None, 10))
+    for x in (-0.72, 0.72): HG.append(box((x, 0.68, 3.09), (0.04, 0.3, 0.04), 0.006))
+    HG.append(box((0.45, 0.8, 3.11), (0.36, 0.03, 0.08), 0.006))                           # step
+    HG.append(cyl((0.72, 1.55, 3.06), (0.72, 1.55, 3.1), 0.03, None, 8))                  # ramp latch
+    HG.append(box((1.0, 1.24, 3.04), (0.18, 0.16, 0.08), 0.012))                          # infantry telephone
+    ifv_running_gear(HG)
+    for name, obs, ao in (('apc_hull', H, (0.5, 0.75)), ('apc_hull_gear', HG, (0.3, 0.6)), ('apc_lamps', HL, None)):
+        part(name, *obs)
+        if ao: AO[name] = ao
+
+    # ---- turret: one-man, faceted, missile box on the left ----
+    T, TG = [], []
+    def tp(w, yt, yb=0.02, k=0.14): return [(-w, yb), (w, yb), (w, yb + 0.55 * (yt - yb)), (w - k, yt), (-w + k, yt), (-w, yb + 0.55 * (yt - yb))]
+    body = poly_loft([(-0.86, tp(0.5, 0.44, 0.1, 0.1)), (-0.68, tp(0.63, 0.6)), (0.55, tp(0.65, 0.6)), (0.8, tp(0.58, 0.55, 0.06))], 35, 'apc_turret')
+    modifier(body, 'BEVEL', width=0.02, segments=2, limit_method='ANGLE', angle_limit=math.radians(25)); apply(body); smooth(body, 35)
+    T.append(body)
+    T.append(cyl((0, -0.04, 0.0), (0, 0.04, 0.0), 0.8, 0.78, 32, 40, 0.008))              # turret ring skirt
+    # missile launcher: a two-tube box on an arm off the left side, its front and rear covers
+    T.append(box((-0.87, 0.36, 0.05), (0.32, 0.38, 1.24), 0.02))
+    for y in (0.27, 0.45):
+        TG.append(cyl((-0.87, y, -0.575), (-0.87, y, -0.595), 0.075, None, 14, 40))
+        TG.append(cyl((-0.87, y, 0.675), (-0.87, y, 0.695), 0.075, None, 14, 40))
+    for dz in (-0.35, 0.35): T.append(box((-0.86, 0.36, dz), (0.34, 0.4, 0.04), 0.006))
+    TG.append(box((-0.69, 0.28, 0.05), (0.12, 0.08, 0.42), 0.012)); TG.append(cyl((-0.72, 0.28, -0.12), (-0.72, 0.28, 0.22), 0.04, None, 10))
+    # gunner's sight on the roof's front left, armoured doors open either side of its window
+    T.append(box((-0.3, 0.7, -0.42), (0.3, 0.2, 0.38), 0.02))
+    TG.append(box((-0.3, 0.71, -0.615), (0.22, 0.12, 0.012), 0.0))
+    for dx in (-0.17, 0.17): T.append(box((-0.3 + dx, 0.71, -0.64), (0.025, 0.16, 0.06), 0.006))
+    # commander's hatch (right) with periscopes, his viewer ahead of it
+    T.append(cyl((0.3, 0.58, 0.25), (0.3, 0.66, 0.25), 0.3, 0.28, 22, 40, 0.01))
+    TG.append(bent([(0.2, 0.66, 0.25), (0.2, 0.7, 0.25), (0.4, 0.7, 0.25), (0.4, 0.66, 0.25)], 0.01, 5, 0.02))
+    for i in range(5):
+        a = -math.pi / 2 + (i - 2) * 0.62
+        T.append(box((0.3 + math.cos(a) * 0.3, 0.64, 0.25 + math.sin(a) * 0.3), (0.12, 0.07, 0.08), 0.008, rot=rot_y(-a)))
+        TG.append(box((0.3 + math.cos(a) * 0.345, 0.645, 0.25 + math.sin(a) * 0.345), (0.09, 0.04, 0.008), 0.0, rot=rot_y(-a - math.pi / 2)))
+    TG.append(cyl((0.3, 0.6, -0.2), (0.3, 0.76, -0.2), 0.05, None, 10))
+    T.append(box((0.3, 0.83, -0.2), (0.22, 0.16, 0.24), 0.02)); TG.append(box((0.3, 0.84, -0.325), (0.16, 0.09, 0.012), 0.0))
+    # smoke dischargers on the front cheeks, four a side
+    for sx in (-1, 1):
+        T.append(box((sx * 0.46, 0.6, -0.62), (0.24, 0.05, 0.16), 0.01))
+        for i in range(4):
+            bx = sx * (0.37 + i * 0.06)
+            TG.append(cyl((bx, 0.62, -0.6), (bx + sx * 0.05, 0.72, -0.76), 0.03, None, 8))
+        T.append(at(torus((0, 0, 0), 0.045, 0.014, 10, 5), Matrix.Translation((sx * 0.45, 0.6, 0.6)) @ Matrix.Rotation(math.pi / 2, 4, 'Y')))
+    # bustle rack behind, aerial bases, a grab rail down the right
+    T.append(bent([(-0.5, 0.42, 0.78), (-0.55, 0.42, 1.2), (0.55, 0.42, 1.2), (0.5, 0.42, 0.78)], 0.016, 6, 0.05))
+    T.append(bent([(-0.5, 0.12, 0.8), (-0.55, 0.12, 1.2), (0.55, 0.12, 1.2), (0.5, 0.12, 0.8)], 0.016, 6, 0.05))
+    TG.append(box((0, 0.11, 1.0), (1.08, 0.02, 0.4), 0.005))
+    for x in (-0.55, -0.2, 0.2, 0.55): T.append(cyl((x, 0.12, 1.2), (x, 0.42, 1.2), 0.012, None, 5))
+    TG.append(box((-0.2, 0.22, 1.0), (0.5, 0.18, 0.3), 0.06, 3))                          # crew bag
+    for x in (-0.4, 0.42): TG.append(cyl((x, 0.55, 0.62), (x, 0.66, 0.62), 0.04, 0.03, 8))
+    TG.append(bent([(0.66, 0.4, -0.3), (0.7, 0.45, -0.25), (0.7, 0.45, 0.4), (0.66, 0.4, 0.45)], 0.013, 5, 0.03))
+    for name, obs, ao in (('apc_turret', T, (0.35, 0.7)), ('apc_turret_gear', TG, (0.2, 0.6))):
+        part(name, *obs); AO[name] = ao
+
+    # ---- gun: mantlet, 30 mm cannon, coaxial machine gun (gun space: trunnion at the origin) ----
+    g = [box((0, 0, -0.05), (0.44, 0.32, 0.36), 0.03, 3, fn=lambda x, y, z: (x * (1 - 0.18 * (0.5 - z)), y * (1 - 0.15 * (0.5 - z)), z)),
+         cyl((0, 0, -0.2), (0, 0, -0.58), 0.085, 0.075, 16, 40, 0.01),
+         cyl((0, 0, -0.5), (0, 0, -2.08), 0.042, 0.036, 14),
+         cyl((0, 0, -1.0), (0, 0, -1.06), 0.05, None, 14),
+         cyl((0, 0, -2.05), (0, 0, -2.25), 0.056, 0.054, 14, 40, 0.006)]
+    for z in (-2.11, -2.17): g.append(cyl((0, 0, z), (0, 0, z - 0.02), 0.064, None, 14))         # muzzle brake baffles
+    g.append(box((0.17, -0.04, -0.2), (0.08, 0.08, 0.12), 0.01)); g.append(cyl((0.17, -0.04, -0.25), (0.17, -0.04, -0.46), 0.016, None, 8))
+    part('apc_gun', *g); AO['apc_gun'] = (0.12, 0.5)
+
+def build_apc_b():
+    """The other side's IFV: a low wedge with a long ribbed glacis, a step up to the turret, the troop compartment's
+    roof sloping down to two bulged rear doors, a single long rubber-edged side guard, and a round cast turret with the
+    missile on its roof. Same track gauge, turret ring, trunnion and muzzle as the IFV-6."""
+    H, HG, HL = [], [], []
+    def bp(yb, yt, inset=0.0): return ifv_poly(yb, yt, 1.04, 1.0, 1.6, inset, 0.04)
+    st = [(-3.05, bp(0.8, 0.92, 0.16)), (-2.95, bp(0.52, 0.97)), (-1.55, bp(0.42, 1.62)), (-1.47, bp(0.42, 1.75)),
+          (1.4, bp(0.42, 1.75)), (2.9, bp(0.44, 1.55)), (3.0, bp(0.5, 1.5, 0.02))]
+    hull = poly_loft(st, 35, 'apcb_hull')
+    modifier(hull, 'BEVEL', width=0.02, segments=2, limit_method='ANGLE', angle_limit=math.radians(25)); apply(hull); smooth(hull, 35)
+    H.append(hull)
+    k_ = (1.62 - 0.97) / (2.95 - 1.55)
+    gl = rot_x(-math.atan(k_)); G4 = gl.to_4x4()
+    def glacis(x, z, lift=0.0): return (x, 1.62 - (-1.55 - z) * k_ + lift, z)
+    def on_glacis(ob, x, z, lift=0.0): return at(ob, Matrix.Translation(glacis(x, z, lift)) @ G4)
+    kr = 0.2 / 1.5
+    rr = rot_x(math.atan(kr)); R4 = rr.to_4x4()
+    def on_rear(ob, x, z, lift=0.0): return at(ob, Matrix.Translation((x, 1.75 - (z - 1.4) * kr + lift, z)) @ R4)
+    # the washboard: transverse ribs over the upper glacis; the trim vane folded over the lower
+    for i in range(8): H.append(on_glacis(box((0, 0.02, 0), (1.9, 0.04, 0.045), 0.006), 0, -2.45 + i * 0.11))
+    H.append(on_glacis(box((0, 0.03, 0), (2.0, 0.03, 0.3), 0.01), 0, -2.75, 0.02))
+    for x in (-0.8, 0.8): HG.append(on_glacis(cyl((x - 0.1, 0.0, -0.15), (x + 0.1, 0.0, -0.15), 0.025, None, 8), 0, -2.75, 0.02))
+    # the step face: the driver's periscopes and hatch at the front left, the squad leader's behind
+    H.append(on_glacis(cyl((0, 0, 0), (0, 0.06, 0), 0.28, 0.26, 20, 40, 0.01), -0.62, -1.82))
+    HG.append(on_glacis(bent([(-0.1, 0.06, 0.08), (-0.1, 0.1, 0.08), (0.1, 0.1, 0.08), (0.1, 0.06, 0.08)], 0.01, 5, 0.02), -0.62, -1.82))
+    for i in range(3):
+        x = -0.62 + (i - 1) * 0.17
+        H.append(box((x, 1.66, -1.52), (0.13, 0.09, 0.08), 0.008)); HL.append(box((x, 1.665, -1.562), (0.1, 0.05, 0.008), 0.0))
+    H.append(cyl((-0.72, 1.74, 0.55), (-0.72, 1.8, 0.55), 0.26, 0.24, 20, 40, 0.01))
+    HG.append(bent([(-0.82, 1.8, 0.55), (-0.82, 1.84, 0.55), (-0.62, 1.84, 0.55), (-0.62, 1.8, 0.55)], 0.01, 5, 0.02))
+    # headlights high on the glacis's left, an IR searchlight beside them; snorkel folded along the right
+    for x in (-1.05, -0.82):
+        H.append(on_glacis(cyl((0, 0, 0), (0, 0.1, 0), 0.08, 0.075, 14, 40, 0.008), x, -2.25))
+        HL.append(on_glacis(cyl((0, 0.1, 0), (0, 0.105, 0), 0.06, None, 14, 40), x, -2.25))
+    H.append(on_glacis(box((0, 0.1, 0), (0.22, 0.16, 0.2), 0.02), -1.3, -2.0)); HL.append(on_glacis(box((0, 0.1, -0.102), (0.17, 0.11, 0.008), 0.0), -1.3, -2.0))
+    HG.append(on_glacis(cyl((0, 0.08, -0.8), (0, 0.08, 0.6), 0.07, None, 12), 1.05, -2.15))
+    for dz in (-0.5, 0.4): HG.append(on_glacis(box((0, 0.04, dz), (0.2, 0.08, 0.05), 0.006), 1.05, -2.15))
+    for sx in (-1, 1):
+        HL.append(box((sx * 1.45, 1.0, -3.0), (0.1, 0.06, 0.04), 0.008))                    # marker lamps on the nose
+        H.append(box((sx * 1.36, 0.98, -3.04), (0.56, 0.03, 0.34), 0.01, rot=rot_x(-0.35)))
+        HG.append(box((sx * 1.36, 0.82, -3.2), (0.54, 0.24, 0.015), 0.004))
+        HG.append(bent([(sx * 0.6, 0.72, -2.98), (sx * 0.6, 0.62, -3.12), (sx * 0.45, 0.62, -3.12)], 0.03, 6, 0.05))   # tow hooks
+        # one long side guard with a rubber edge, its lower line scalloped between the wheels
+        pts = [(-2.95, 1.1), (-2.75, 0.8)]
+        for i in range(6):
+            z = -2.1 + i * 0.84
+            pts += [(z - 0.12, 0.72), (z + 0.12, 0.72)]
+            if i < 5: pts.append((z + 0.42, 0.79))
+        pts += [(2.75, 0.8), (2.95, 1.1)]
+        H.append(plate(pts, 'x', sx * 1.615, sx * 1.65, 0.006))
+        HG.append(plate([(z, y - 0.04) for z, y in pts[1:-1]] + [(z, y + 0.01) for z, y in reversed(pts[1:-1])], 'x', sx * 1.612, sx * 1.653, 0.0))
+        for i in range(5): H.append(box((sx * 1.655, 0.95, -2.1 + i * 0.84 + 0.42), (0.02, 0.24, 0.05), 0.005))
+        H.append(box((sx * 1.635, 1.105, 0.0), (0.07, 0.03, 5.9), 0.006))
+        # firing ports with ball mounts, a periscope over each on the roof's edge
+        for z in (-0.25, 0.55, 1.35, 2.15):
+            y = 1.38
+            H.append(cyl((sx * 1.58, y, z), (sx * 1.64, y, z), 0.1, 0.095, 14, 40, 0.008))
+            HG.append(uvsphere((sx * 1.645, y, z), (0.05, 0.065, 0.065), 10, 6))
+            top = 1.75 if z < 1.4 else 1.75 - (z - 1.4) * kr
+            H.append(box((sx * 1.47, top + 0.04, z), (0.12, 0.08, 0.16), 0.008)); HL.append(box((sx * 1.535, top + 0.04, z), (0.008, 0.045, 0.12), 0.0))
+        # rear: tail lamps, mud flaps, fender bins
+        HL.append(box((sx * 1.45, 1.42, 3.01), (0.12, 0.06, 0.03), 0.008))
+        HG.append(box((sx * 1.38, 0.78, 3.04), (0.56, 0.42, 0.02), 0.004))
+        H.append(box((sx * 1.33, 1.25, 2.6), (0.5, 0.3, 0.7), 0.02))
+        HG.append(box((sx * 1.33, 1.41, 2.6), (0.52, 0.025, 0.72), 0.006))
+        HG.append(bent([(sx * 0.68, 0.66, 3.02), (sx * 0.68, 0.66, 3.14), (sx * 0.86, 0.66, 3.14), (sx * 0.86, 0.66, 3.02)], 0.026, 6, 0.04))
+    # exhaust slot on the left side
+    H.append(box((-1.62, 1.42, -1.2), (0.04, 0.2, 0.5), 0.008))
+    for i in range(3): HG.append(box((-1.645, 1.36 + i * 0.06, -1.2), (0.02, 0.02, 0.44), 0.003))
+    # roof: turret ring, the sloping rear deck with four troop hatches, aerial
+    H.append(cyl((0, 1.73, -0.7), (0, 1.78, -0.7), 0.82, 0.8, 36, 40, 0.01))
+    for x in (-0.48, 0.48):
+        for z in (1.85, 2.55):
+            H.append(on_rear(box((0, 0.015, 0), (0.62, 0.04, 0.6), 0.02), x, z))
+            HG.append(on_rear(cyl((-0.22, 0.04, -0.3), (0.22, 0.04, -0.3), 0.025, None, 8), x, z))
+            HG.append(on_rear(bent([(-0.08, 0.035, 0.18), (-0.08, 0.07, 0.18), (0.08, 0.07, 0.18), (0.08, 0.035, 0.18)], 0.009, 5, 0.02), x, z))
+    HG.append(cyl((1.1, 1.74, 0.9), (1.1, 1.86, 0.9), 0.05, 0.035, 8))
+    HG.append(cyl((0.9, 1.74, -1.3), (0.9, 1.84, -1.3), 0.08, 0.06, 10))                  # ventilator
+    # two rear doors, bulged (they hold fuel), hinged at the sides, each with a vision block and firing port
+    for sx in (-1, 1):
+        H.append(box((sx * 0.43, 0.98, 3.04), (0.74, 0.88, 0.14), 0.06, 3))
+        H.append(box((sx * 0.43, 0.98, 3.005), (0.8, 0.94, 0.03), 0.01))
+        for y in (0.68, 1.28): HG.append(cyl((sx * 0.84, y - 0.07, 3.05), (sx * 0.84, y + 0.07, 3.05), 0.03, None, 8))
+        H.append(box((sx * 0.43, 1.32, 3.11), (0.14, 0.08, 0.06), 0.008)); HL.append(box((sx * 0.43, 1.32, 3.142), (0.1, 0.045, 0.008), 0.0))
+        HG.append(cyl((sx * 0.43, 1.0, 3.11), (sx * 0.43, 1.0, 3.135), 0.04, None, 10))
+        HG.append(box((sx * 0.1, 1.0, 3.12), (0.04, 0.1, 0.03), 0.006))
+    ifv_running_gear(HG)
+    for name, obs, ao in (('apcb_hull', H, (0.5, 0.75)), ('apcb_hull_gear', HG, (0.3, 0.6)), ('apcb_lamps', HL, None)):
+        part(name, *obs)
+        if ao: AO[name] = ao
+
+    # ---- turret: a low round casting with a bustle, the missile on a roof rail ----
+    T, TG = [], []
+    rings = [ring((0, y, 0.05), a, a * 0.98, 2.3, 32, 'y') for y, a in ((0.02, 0.68), (0.3, 0.64), (0.5, 0.54), (0.58, 0.44))]
+    tur = loft(rings, sharp=40, name='apcb_turret')
+    T.append(tur)
+    T.append(box((0, 0.22, 0.7), (0.8, 0.38, 0.5), 0.04, fn=lambda x, y, z: (x * (1 - 0.15 * (z + 0.5)), y * (1 - 0.2 * (z + 0.5)), z)))   # bustle
+    T.append(cyl((0, -0.04, 0.05), (0, 0.04, 0.05), 0.72, 0.7, 32, 40, 0.008))
+    # gunner's sight (left) under an armoured hood; commander's hatch (right) with an IR lamp
+    T.append(box((-0.28, 0.62, -0.2), (0.24, 0.16, 0.3), 0.03)); TG.append(box((-0.28, 0.63, -0.355), (0.17, 0.08, 0.012), 0.0))
+    T.append(cyl((0.28, 0.54, 0.12), (0.28, 0.62, 0.12), 0.27, 0.25, 22, 40, 0.01))
+    TG.append(bent([(0.18, 0.62, 0.12), (0.18, 0.66, 0.12), (0.38, 0.66, 0.12), (0.38, 0.62, 0.12)], 0.01, 5, 0.02))
+    T.append(cyl((0.3, 0.72, -0.2), (0.3, 0.72, -0.36), 0.08, 0.085, 14, 40, 0.008)); TG.append(cyl((0.3, 0.72, -0.36), (0.3, 0.72, -0.37), 0.07, None, 14, 40))
+    TG.append(box((0.3, 0.64, -0.26), (0.04, 0.1, 0.04), 0.004))
+    # the missile tube on a rail over the roof, on two posts
+    T.append(cyl((-0.05, 0.86, -0.55), (-0.05, 0.86, 0.75), 0.085, None, 16, 40, 0.01))
+    TG.append(cyl((-0.05, 0.86, -0.56), (-0.05, 0.86, -0.575), 0.075, None, 16, 40)); TG.append(cyl((-0.05, 0.86, 0.75), (-0.05, 0.86, 0.77), 0.075, None, 16, 40))
+    TG.append(box((-0.05, 0.76, 0.1), (0.06, 0.04, 1.1), 0.006))
+    for z in (-0.25, 0.45): TG.append(box((-0.05, 0.66, z), (0.05, 0.2, 0.06), 0.006))
+    # smoke dischargers on the rear flanks, three a side; grab rails; aerial
+    for sx in (-1, 1):
+        T.append(box((sx * 0.6, 0.38, 0.45), (0.1, 0.1, 0.32), 0.01))
+        for i in range(3): TG.append(cyl((sx * 0.62, 0.42, 0.34 + i * 0.1), (sx * 0.72, 0.52, 0.2 + i * 0.1), 0.032, None, 8))
+        TG.append(bent([(sx * 0.6, 0.3, -0.25), (sx * 0.66, 0.35, -0.2), (sx * 0.66, 0.35, 0.2), (sx * 0.6, 0.3, 0.25)], 0.012, 5, 0.03))
+    TG.append(cyl((-0.25, 0.4, 0.85), (-0.25, 0.48, 0.85), 0.04, 0.03, 8))
+    for name, obs, ao in (('apcb_turret', T, (0.35, 0.7)), ('apcb_turret_gear', TG, (0.2, 0.6))):
+        part(name, *obs); AO[name] = ao
+    # ---- gun: round mantlet housing, a thinner cannon with a slotted brake, coaxial gun to the left ----
+    g = [cyl((0, 0, 0.18), (0, 0, -0.2), 0.17, 0.16, 20, 40, 0.02), box((0, 0, 0.05), (0.46, 0.28, 0.2), 0.03),
+         cyl((0, 0, -0.2), (0, 0, -0.34), 0.09, 0.075, 16, 40, 0.008),
+         cyl((0, 0, -0.3), (0, 0, -2.05), 0.038, 0.032, 14), cyl((0, 0, -1.25), (0, 0, -1.3), 0.048, None, 14),
+         cyl((0, 0, -2.0), (0, 0, -2.25), 0.048, 0.05, 14, 40, 0.006)]
+    for i in range(4):
+        a = i / 4 * math.tau + math.pi / 4
+        g.append(box((math.cos(a) * 0.05, math.sin(a) * 0.05, -2.14), (0.02, 0.02, 0.1), 0.0, rot=rot_z(a)))
+    g.append(cyl((-0.16, -0.05, -0.15), (-0.16, -0.05, -0.4), 0.016, None, 8)); g.append(box((-0.16, -0.05, -0.1), (0.07, 0.07, 0.1), 0.008))
+    part('apcb_gun', *g); AO['apcb_gun'] = (0.12, 0.5)
+
+def aa_dish(c, r, depth, N=20, t=0.02):
+    """a parabolic dish facing -Z with its rim at c: solid, so it reads from either side"""
+    cx, cy, cz = c
+    rings = [ring((cx, cy, cz + depth * (1 - k * k)), r * k, r * k, 2.0, N, 'z') for k in (0.12, 0.45, 0.75, 1.0)]
+    d = loft(rings, cap0=True, cap1=False, sharp=None)
+    return solidify(d, t)
+
+def build_aa():
+    """FLAK-2: a mobile anti-aircraft gun on the tank's hull (the game draws tank_hull and its running gear). A boxy
+    welded turret with the tracking radar's dish on its front and the search radar's mast at the rear; a 35 mm gun in a
+    box on each side, outside the turret walls, elevating together. Turret space: ring at y = 0 (the tank's ring, hull 0,
+    1.48, -0.1); gun space: trunnion at the origin (turret 0, 0.6, -0.3), barrels along -Z at x = +-1.15, muzzles at
+    z -2.9; the search radar (aa_radar) spins about its own Y axis at turret (0, 1.35, 1.0)."""
+    T, TG = [], []
+    def sec(w, yt, yb=0.02, k=0.16): return [(-w, yb), (w, yb), (w, yt - k), (w - k, yt), (-w + k, yt), (-w, yt - k)]
+    body = poly_loft([(-1.3, sec(0.8, 0.72, 0.12, 0.1)), (-1.05, sec(0.95, 1.1)), (1.15, sec(0.95, 1.1)), (1.3, sec(0.88, 1.04, 0.08))], 35, 'aa_turret')
+    modifier(body, 'BEVEL', width=0.025, segments=2, limit_method='ANGLE', angle_limit=math.radians(25)); apply(body); smooth(body, 35)
+    T.append(body)
+    T.append(cyl((0, -0.04, 0.0), (0, 0.04, 0.0), 1.1, 1.08, 36, 40, 0.01))
+    # tracking radar: a housing on the front plate, the dish on it, its feed on three struts
+    T.append(box((0, 0.6, -1.42), (0.74, 0.5, 0.26), 0.03))
+    T.append(aa_dish((0, 0.62, -1.62), 0.32, 0.08))
+    T.append(at(torus((0, 0, 0), 0.325, 0.022, 28, 6), Matrix.Translation((0, 0.62, -1.62))))
+    for i in range(3):
+        a = i / 3 * math.tau + math.pi / 2
+        TG.append(cyl((math.cos(a) * 0.3, 0.62 + math.sin(a) * 0.3, -1.62), (0, 0.62, -1.88), 0.007, None, 4))
+    TG.append(cyl((0, 0.62, -1.84), (0, 0.62, -1.93), 0.04, 0.03, 10))
+    TG.append(box((0, 0.92, -1.42), (0.3, 0.1, 0.16), 0.01))                              # IFF interrogator
+    # trunnion housings where the guns ride on the turret walls; ammunition feed covers aft of them
+    for sx in (-1, 1):
+        TG.append(cyl((sx * 0.95, 0.6, -0.3), (sx * 1.0, 0.6, -0.3), 0.24, 0.22, 20, 40, 0.01))
+        T.append(box((sx * 0.97, 0.36, 0.75), (0.06, 0.5, 0.8), 0.01))
+        for dz in (-0.3, 0.3): TG.append(cyl((sx * 0.99, 0.36, 0.75 + dz), (sx * 1.01, 0.36, 0.75 + dz), 0.016, None, 6))
+        # side bins behind the guns
+        T.append(box((sx * 1.08, 0.42, 1.0), (0.2, 0.46, 0.5), 0.02))
+        TG.append(box((sx * 1.18, 0.5, 1.0), (0.02, 0.07, 0.04), 0.004))
+        # smoke dischargers on the roof's front corners
+        T.append(box((sx * 0.68, 1.11, -0.88), (0.3, 0.05, 0.18), 0.01))
+        for i in range(4):
+            bx = sx * (0.56 + i * 0.075)
+            TG.append(cyl((bx, 1.13, -0.86), (bx + sx * 0.04, 1.22, -1.0), 0.032, None, 8))
+        # hatches: commander right, gunner left, periscopes round each
+        hx = sx * 0.45
+        T.append(cyl((hx, 1.08, 0.1), (hx, 1.16, 0.1), 0.3, 0.28, 22, 40, 0.01))
+        TG.append(bent([(hx - 0.1, 1.16, 0.1), (hx - 0.1, 1.2, 0.1), (hx + 0.1, 1.2, 0.1), (hx + 0.1, 1.16, 0.1)], 0.01, 5, 0.02))
+        for dx in (-0.13, 0.13):                                                            # periscopes ahead of it
+            T.append(box((hx + dx, 1.15, -0.3), (0.16, 0.1, 0.12), 0.01))
+            TG.append(box((hx + dx, 1.16, -0.362), (0.12, 0.05, 0.008), 0.0))
+        T.append(at(torus((0, 0, 0), 0.05, 0.015, 10, 5), Matrix.Translation((sx * 0.75, 1.1, 1.15)) @ Matrix.Rotation(math.pi / 2, 4, 'Y')))
+        TG.append(bent([(sx * 0.93, 0.85, -0.7), (sx * 0.98, 0.9, -0.65), (sx * 0.98, 0.9, 0.0), (sx * 0.93, 0.85, 0.05)], 0.013, 5, 0.03))
+    # search radar mast at the rear: a pedestal and its drive housing up to the antenna's joint at (0, 1.35, 1.0)
+    T.append(box((0, 1.12, 1.0), (0.5, 0.06, 0.5), 0.015))
+    TG.append(cyl((0, 1.14, 1.0), (0, 1.3, 1.0), 0.13, 0.1, 16, 40, 0.01))
+    TG.append(cyl((0, 1.3, 1.0), (0, 1.35, 1.0), 0.14, None, 16, 40, 0.008))
+    TG.append(tube([(0.12, 1.14, 1.2), (0.2, 1.16, 1.45), (0.2, 1.12, 1.6)], 0.02, 5))      # cable
+    # rear: a stowage box and the auxiliary generator's exhaust
+    T.append(box((0, 0.6, 1.42), (1.3, 0.5, 0.26), 0.02))
+    TG.append(box((0, 0.86, 1.42), (1.32, 0.03, 0.28), 0.008))
+    TG.append(bent([(0.55, 0.9, 1.3), (0.55, 1.2, 1.3), (0.55, 1.28, 1.42)], 0.04, 8, 0.05))
+    for x in (-0.75, 0.75): TG.append(cyl((x, 1.06, 1.15), (x, 1.16, 1.15), 0.04, 0.03, 8))   # aerial bases
+    for name, obs, ao in (('aa_turret', T, (0.4, 0.7)), ('aa_turret_gear', TG, (0.2, 0.6))):
+        part(name, *obs); AO[name] = ao
+    # ---- guns (gun space): a gun box each side, outside the turret walls, its barrel out of the front ----
+    G = []
+    for sx in (-1, 1):
+        x = sx * 1.16
+        G.append(box((x, 0.0, -0.15), (0.3, 0.44, 1.3), 0.03, 2))
+        G.append(box((x, 0.24, 0.05), (0.24, 0.06, 0.8), 0.015))
+        G.append(box((x + sx * 0.155, 0.0, -0.2), (0.02, 0.3, 0.9), 0.006))
+        for dz in (-0.6, -0.1, 0.35): G.append(cyl((x + sx * 0.15, 0.17, dz), (x + sx * 0.17, 0.17, dz), 0.018, None, 6))
+        G.append(cyl((sx * 0.96, 0, 0), (sx * 1.02, 0, 0), 0.14, None, 16))                   # trunnion stub
+        G.append(cyl((sx * 1.15, 0, -0.78), (sx * 1.15, 0, -1.1), 0.08, 0.065, 14, 40, 0.01))
+        G.append(cyl((sx * 1.15, 0, -1.0), (sx * 1.15, 0, -2.72), 0.036, 0.032, 12))
+        G.append(cyl((sx * 1.15, 0, -1.7), (sx * 1.15, 0, -1.75), 0.046, None, 12))
+        G.append(cyl((sx * 1.15, 0, -2.66), (sx * 1.15, 0, -2.9), 0.05, 0.048, 12, 40, 0.006))   # muzzle brake
+        G.append(at(torus((0, 0, 0), 0.085, 0.018, 16, 6), Matrix.Translation((sx * 1.15, 0, -2.74))))   # muzzle velocity sensor
+        for i in range(3):
+            a = i / 3 * math.tau
+            G.append(cyl((sx * 1.15 + math.cos(a) * 0.04, math.sin(a) * 0.04, -2.74), (sx * 1.15 + math.cos(a) * 0.075, math.sin(a) * 0.075, -2.74), 0.008, None, 4))
+    part('aa_gun', *G); AO['aa_gun'] = (0.15, 0.5)
+    # ---- search radar (its own joint: spins about local Y through the origin) ----
+    R = [cyl((0, -0.03, 0), (0, 0.1, 0), 0.12, 0.1, 14, 40, 0.008), box((0, 0.24, 0.04), (0.1, 0.32, 0.1), 0.012)]
+    rows = []
+    for v in (0.22, 0.42, 0.62):
+        rows.append([(u * 0.8, v, -0.05 - 0.16 * u * u + 0.06 * (v - 0.42)) for u in [i / 6 - 1 for i in range(13)]])
+    ref = loft(rows, cap0=False, cap1=False, closed=False, sharp=None)
+    R.append(solidify(ref, 0.03))
+    R.append(box((0, 0.42, 0.0), (1.4, 0.06, 0.05), 0.01))                                # back spar
+    for u in (-0.55, 0.55): R.append(cyl((0, 0.3, 0.03), (u, 0.42, -0.03 - 0.16 * (u / 0.8) ** 2), 0.014, None, 5))
+    R.append(tube([(0, 0.25, -0.08), (0, 0.32, -0.4), (0, 0.42, -0.58)], 0.016, 6))
+    R.append(box((0, 0.42, -0.6), (0.1, 0.08, 0.06), 0.01))
+    part('aa_radar', *R); AO['aa_radar'] = (0.1, 0.4)
+
+def build_aa_b():
+    """The other side's mobile AA gun: a pointed, wedge-fronted turret with steep sloped flanks, its tracking radar a
+    round dish on a pedestal atop the front, the guns in long finned cooling jackets, and an oval lattice-backed search
+    dish. Same ring, trunnion, barrel lines, muzzles and radar joint as the FLAK-2."""
+    T, TG = [], []
+    def sec(w, yt, yb=0.02): m = yb + 0.4 * (yt - yb); return [(-w, yb), (w, yb), (w + 0.04, m), (w - 0.26, yt), (-w + 0.26, yt), (-w - 0.04, m)]
+    body = poly_loft([(-1.32, sec(0.5, 0.78, 0.16)), (-0.95, sec(0.9, 1.05)), (0.85, sec(0.92, 1.05)), (1.32, sec(0.72, 0.94, 0.08))], 30, 'aab_turret')
+    modifier(body, 'BEVEL', width=0.02, segments=2, limit_method='ANGLE', angle_limit=math.radians(20)); apply(body); smooth(body, 30)
+    T.append(body)
+    T.append(cyl((0, -0.04, 0.0), (0, 0.04, 0.0), 1.05, 1.03, 36, 40, 0.01))
+    # tracking radar: a dish on a turning pedestal over the front of the roof
+    TG.append(cyl((0, 1.04, -0.72), (0, 1.22, -0.72), 0.16, 0.13, 16, 40, 0.01))
+    T.append(box((0, 1.3, -0.72), (0.3, 0.16, 0.26), 0.03))
+    T.append(aa_dish((0, 1.42, -0.98), 0.3, 0.1, 20))
+    T.append(box((0, 1.42, -0.86), (0.16, 0.16, 0.16), 0.02))
+    TG.append(tube([(0, 1.42, -1.0), (0, 1.42, -1.2)], 0.025, 8)); TG.append(box((0, 1.42, -1.22), (0.07, 0.07, 0.05), 0.008))
+    # sloping glacis plate over the front with the driver-gunner's vision blocks
+    for x in (-0.2, 0.2):
+        T.append(box((x, 0.95, -1.1), (0.18, 0.1, 0.12), 0.01)); TG.append(box((x, 0.96, -1.162), (0.13, 0.05, 0.008), 0.0))
+    for sx in (-1, 1):
+        TG.append(cyl((sx * 0.92, 0.6, -0.3), (sx * 1.0, 0.6, -0.3), 0.22, 0.2, 18, 40, 0.01))
+        # stowage on the flanks behind the guns, louvres over the rear
+        T.append(box((sx * 1.0, 0.36, 0.95), (0.14, 0.42, 0.62), 0.02))
+        for i in range(5): TG.append(box((sx * 0.58, 1.06, 0.5 + i * 0.12), (0.4, 0.02, 0.05), 0.004, rot=rot_x(0.4)))
+        # smoke dischargers: a bank of three on each flank, aimed forward and up
+        T.append(box((sx * 0.78, 0.92, -0.5), (0.12, 0.18, 0.3), 0.01))
+        for i in range(3): TG.append(cyl((sx * 0.82, 0.96, -0.6 + i * 0.1), (sx * 0.9, 1.06, -0.74 + i * 0.1), 0.032, None, 8))
+        # a hatch each side of the radar mast
+        hx = sx * 0.42
+        T.append(cyl((hx, 1.03, 0.15), (hx, 1.1, 0.15), 0.27, 0.25, 20, 40, 0.01))
+        TG.append(bent([(hx - 0.09, 1.1, 0.15), (hx - 0.09, 1.14, 0.15), (hx + 0.09, 1.14, 0.15), (hx + 0.09, 1.1, 0.15)], 0.01, 5, 0.02))
+        TG.append(bent([(sx * 0.82, 0.7, -0.75), (sx * 0.88, 0.74, -0.7), (sx * 0.9, 0.74, 0.3), (sx * 0.84, 0.7, 0.35)], 0.013, 5, 0.03))
+    # search radar mast: a lattice tower up to the antenna's joint at (0, 1.35, 1.0)
+    TG.append(cyl((0, 1.04, 1.0), (0, 1.32, 1.0), 0.08, None, 12))
+    for i in range(4):
+        a = i / 4 * math.tau + math.pi / 4
+        TG.append(cyl((math.cos(a) * 0.24, 1.04, 1.0 + math.sin(a) * 0.24), (math.cos(a) * 0.07, 1.3, 1.0 + math.sin(a) * 0.07), 0.014, None, 5))
+    TG.append(cyl((0, 1.3, 1.0), (0, 1.35, 1.0), 0.13, None, 16, 40, 0.008))
+    T.append(cyl((0, 1.0, 1.0), (0, 1.05, 1.0), 0.3, 0.28, 18, 40, 0.008))
+    TG.append(cyl((-0.6, 1.02, 1.2), (-0.6, 1.12, 1.2), 0.04, 0.03, 8))
+    for name, obs, ao in (('aab_turret', T, (0.4, 0.7)), ('aab_turret_gear', TG, (0.2, 0.6))):
+        part(name, *obs); AO[name] = ao
+    # ---- guns: a short receiver box each side, the barrel in a long finned cooling jacket ----
+    G = []
+    for sx in (-1, 1):
+        x = sx * 1.15
+        G.append(box((x + sx * 0.01, 0.0, 0.0), (0.3, 0.4, 0.95), 0.04, 2))
+        G.append(box((x + sx * 0.01, 0.23, 0.15), (0.2, 0.06, 0.5), 0.012))
+        G.append(cyl((sx * 0.94, 0, 0), (sx * 1.02, 0, 0), 0.13, None, 16))
+        G.append(cyl((x, 0, -0.45), (x, 0, -2.05), 0.075, 0.07, 14, 40, 0.008))
+        for i in range(7): G.append(cyl((x, 0, -0.6 - i * 0.2), (x, 0, -0.63 - i * 0.2), 0.088, None, 14))
+        G.append(cyl((x, 0, -2.0), (x, 0, -2.72), 0.034, 0.03, 12))
+        G.append(cyl((x, 0, -2.68), (x, 0, -2.9), 0.04, 0.055, 12, 40, 0.006))               # flash cone
+    part('aab_gun', *G); AO['aab_gun'] = (0.15, 0.5)
+    # ---- search radar: an oval dish facing forward on a yoke, a lattice of ribs behind ----
+    R = [cyl((0, -0.03, 0), (0, 0.1, 0), 0.12, 0.1, 14, 40, 0.008), cyl((0, 0.1, 0), (0, 0.22, 0), 0.05, None, 10)]
+    rings = [ring((0, 0.45, -0.02 - 0.16 * (1 - k * k)), 0.66 * k, 0.28 * k, 2.0, 24, 'z') for k in (0.12, 0.5, 0.8, 1.0)]
+    R.append(solidify(loft(rings, cap0=True, cap1=False, sharp=None), 0.025))
+    R.append(bent([(-0.3, 0.22, 0.02), (-0.3, 0.45, 0.02), (0.3, 0.45, 0.02), (0.3, 0.22, 0.02)], 0.02, 6, 0.06))   # yoke
+    R.append(box((0, 0.22, 0.02), (0.64, 0.05, 0.06), 0.01))
+    for k in (-0.4, 0.0, 0.4): R.append(box((k, 0.45, 0.02), (0.03, 0.5 * (1 - k * k * 1.2), 0.03), 0.0))
+    R.append(box((0, 0.45, 0.02), (1.2, 0.03, 0.03), 0.0))
+    R.append(tube([(0, 0.2, -0.12), (0, 0.32, -0.38), (0, 0.45, -0.46)], 0.014, 6)); R.append(box((0, 0.45, -0.48), (0.08, 0.06, 0.05), 0.008))
+    part('aab_radar', *R); AO['aab_radar'] = (0.1, 0.4)
+
+# ---- transport helicopter ----
+def heli_ring_pt(st, z, t, k=1.0):
+    """the point at angle t (radians, 0 = the right side, pi/2 the top) of a fuselage loft's skin at z, scaled k from
+    its axis: the bracketing stations' points mixed, as the loft itself is"""
+    def at_st(s):
+        _, a, b, y, n = s
+        c, sn = math.cos(t), math.sin(t)
+        return Vector((a * math.copysign(abs(c) ** (2 / n), c) * k, y + b * math.copysign(abs(sn) ** (2 / n), sn) * k, s[0]))
+    for s0, s1 in zip(st, st[1:]):
+        if s0[0] <= z <= s1[0]:
+            f = (z - s0[0]) / (s1[0] - s0[0])
+            p = at_st(s0).lerp(at_st(s1), f); p.z = z
+            return tuple(p)
+    s = st[0] if z < st[0][0] else st[-1]
+    p = at_st(s); return (p.x, p.y, z)
+
+def heli_shell(st, doors, thick=0.04, N=32, name='fus'):
+    """a fuselage skin lofted through stations (z, half-width, half-height, centre y, superellipse n), its side door
+    openings cut (doors = (z0, z1, y0, y1): every face between those, off the centreline) and the skin thickened inward
+    so the bay behind shows through"""
+    ob = loft([ring((0, y, z), a, b, n, N, 'z') for z, a, b, y, n in st], sharp=None, name=name)
+    z0, z1, y0, y1 = doors
+    bm = bmesh.new(); bm.from_mesh(ob.data)
+    cut = [f for f in bm.faces if z0 < f.calc_center_median().z < z1 and y0 < f.calc_center_median().y < y1 and abs(f.calc_center_median().x) > 0.5]
+    bmesh.ops.delete(bm, geom=cut, context='FACES')
+    bm.to_mesh(ob.data); bm.free()
+    smooth(ob, 50)
+    return solidify(ob, thick)
+
+def heli_glass(st, zs, t0, t1, M=18, k=1.008):
+    """a glazed band of the skin from angle t0 to t1 (degrees) over the stations zs, a little proud of it, given a
+    thickness so it closes"""
+    rows = [[heli_ring_pt(st, z, math.radians(t0 + (t1 - t0) * i / (M - 1)), k) for i in range(M)] for z in zs]
+    return solidify(loft(rows, cap0=False, cap1=False, closed=False, sharp=None), 0.012)
+
+def heli_bulkhead(st, z, k=0.975, N=32):
+    _, a, b, y, n = min(st, key=lambda s: abs(s[0] - z))
+    pts = [heli_ring_pt(st, z, i / N * math.tau, k) for i in range(N)]
+    return plate([(p[0], p[1]) for p in pts], 'z', z - 0.02, z + 0.02, 0.0)
+
+def build_transport():
+    """UH-12: a utility transport helicopter for a squad. A round-nosed cabin with a wrap-round glazed cockpit and chin
+    windows, the troop bay's side doors open (z -1.6 .. 0.9, both sides) onto bench seats, the engine and gearbox
+    cowling over the bay, skids, door-gun pintles in the doorways, a tapering tail boom with a fin. Body space: -Z
+    forward, origin on the ground under the middle (skid bottoms at y = 0); the rotor head (the gunship's heli_hub and
+    heli_blade, drawn larger) at (0, 3.25, -0.3), the tail rotor (heli_trotor) at (0.4, 2.55, 6.4), pintles at
+    (+-1.3, 1.1, -1.2)."""
+    B, G, GL, C = [], [], [], []             # paint, dark fittings, glass, the bay's interior
+    st = [(-6.3, 0.1, 0.12, 1.45, 2.0), (-6.15, 0.45, 0.5, 1.5, 2.2), (-5.8, 0.8, 0.82, 1.58, 2.4), (-5.2, 1.05, 1.04, 1.66, 2.6),
+          (-4.3, 1.22, 1.16, 1.7, 2.8), (-3.2, 1.3, 1.22, 1.72, 3.0), (-1.6, 1.3, 1.22, 1.72, 3.2), (0.9, 1.3, 1.22, 1.72, 3.2),
+          (1.7, 1.24, 1.16, 1.78, 3.0), (2.6, 0.95, 0.85, 2.0, 2.6), (3.6, 0.55, 0.5, 2.3, 2.2), (4.8, 0.32, 0.32, 2.45, 2.0), (6.6, 0.2, 0.2, 2.55, 2.0)]
+    B.append(heli_shell(st, (-1.6, 0.9, 0.88, 2.6), 0.04, name='theli_body'))
+    # cockpit: the glazed band round the nose and over the roof, chin windows, the frames between the panes
+    zs = [-6.12, -5.8, -5.5, -5.2, -4.75]
+    GL.append(heli_glass(st, zs, -14, 194, 20))                                            # windscreen, wrapped round
+    for t0, t1 in ((-14, 48), (132, 194)): GL.append(heli_glass(st, [-4.75, -4.3, -3.8, -3.3], t0, t1, 8))   # the cockpit doors' windows
+    GL.append(heli_glass(st, [-6.08, -5.8, -5.5, -5.15], 228, 312, 10))                    # chin windows
+    fr = 1.016
+    for z in (-5.8, -5.2): B.append(tube([heli_ring_pt(st, z, math.radians(t), fr) for t in range(-14, 195, 13)], 0.026, 6))
+    for z in (-4.75, -3.3):
+        for t0, t1 in ((-14, 49), (131, 194)): B.append(tube([heli_ring_pt(st, z, math.radians(t), fr) for t in range(t0, t1 + 1, 7)], 0.026, 6))
+    B.append(tube([heli_ring_pt(st, -4.75, math.radians(t), fr) for t in range(48, 133, 12)], 0.026, 6))
+    for t in (-14, 48, 132, 194):
+        B.append(tube([heli_ring_pt(st, z, math.radians(t), fr) for z in (-6.12, -5.8, -5.5, -5.2, -4.75, -4.3, -3.8, -3.3)], 0.026, 6))
+    for t in (90,): B.append(tube([heli_ring_pt(st, z, math.radians(t), fr) for z in (-6.12, -5.8, -5.5, -5.2, -4.75)], 0.026, 6))
+    for sx in (-1, 1): B.append(tube([heli_ring_pt(st, -4.05, math.radians(90 - sx * t), fr) for t in range(-104, -41, 7)], 0.022, 6))   # door window post
+    for t in (228, 270, 312): B.append(tube([heli_ring_pt(st, z, math.radians(t), fr) for z in (-6.08, -5.8, -5.5, -5.15)], 0.02, 5))
+    B.append(tube([heli_ring_pt(st, -5.15, math.radians(t), fr) for t in range(228, 313, 12)], 0.02, 5))
+    for sx in (-1, 1):
+        # cockpit doors' outlines and handles below the glazing, the steps
+        p0, p1 = heli_ring_pt(st, -4.4, math.radians(90 - sx * 103), 1.01), heli_ring_pt(st, -3.3, math.radians(90 - sx * 103), 1.01)
+        G.append(box(((p0[0] + p1[0]) / 2 + sx * 0.01, p0[1] - 0.2, -3.85), (0.02, 0.05, 0.14), 0.006))
+        G.append(box((sx * 1.18, 0.62, -3.85), (0.24, 0.03, 0.3), 0.008))
+        # the bay doorway: frame hoops at its ends, rails over and under it
+        for z in (-1.6, 0.9):
+            B.append(tube([heli_ring_pt(st, z, math.radians(90 - sx * (90 - t)), 1.006) for t in range(-36, 37, 9)], 0.04, 6))
+        for t in (-36, 34):
+            G.append(tube([heli_ring_pt(st, z, math.radians(90 - sx * (90 - t)), 1.02) for z in (-1.62, 0.92)], 0.022, 5))
+        # door-gun pintle: post off the floor's edge, swivel head at (sx * 1.3, 1.1, -1.2)
+        G.append(cyl((sx * 1.14, 0.84, -1.2), (sx * 1.28, 1.04, -1.2), 0.028, None, 8))
+        G.append(box((sx * 1.12, 0.83, -1.2), (0.16, 0.03, 0.16), 0.006))
+        G.append(cyl((sx * 1.3, 1.02, -1.2), (sx * 1.3, 1.1, -1.2), 0.045, 0.04, 10, 40, 0.006))
+        # skids: tubes with upturned toes, two bowed cross tubes, a step
+        G.append(bent([(sx * 1.25, 0.34, -3.5), (sx * 1.25, 0.06, -3.0), (sx * 1.25, 0.06, 1.9)], 0.06, 10, 0.3))
+        for z in (-2.3, 0.6):
+            G.append(bent([(sx * 1.25, 0.06, z), (sx * 1.18, 0.4, z), (sx * 0.75, 0.55, z), (0, 0.58, z)], 0.05, 8, 0.2))
+        G.append(box((sx * 1.25, 0.3, -1.3), (0.2, 0.03, 0.5), 0.008))
+        for dz in (-0.2, 0.2): G.append(cyl((sx * 1.25, 0.06, -1.3 + dz), (sx * 1.25, 0.3, -1.3 + dz), 0.015, None, 5))
+        # position lights, a step into the cowling
+        G.append(box((sx * 1.3, 1.9, 1.1), (0.04, 0.06, 0.12), 0.006))
+    # cowling: engine and gearbox over the bay, the mast fairing up to y 3.2, intakes, the exhaust turned up
+    B.append(loft([ring((0, 2.92, z), a, b, 3.0, 20, 'z') for z, a, b in ((-2.3, 0.15, 0.06), (-1.9, 0.5, 0.17), (-1.2, 0.64, 0.2), (1.8, 0.62, 0.2), (2.8, 0.38, 0.15), (3.5, 0.1, 0.05))], sharp=None))
+    B.append(cyl((0, 3.04, -0.3), (0, 3.2, -0.3), 0.34, 0.22, 20, 40, 0.01))
+    G.append(cyl((0, 3.18, -0.3), (0, 3.24, -0.3), 0.1, None, 12)); G.append(cyl((0, 3.19, -0.3), (0, 3.21, -0.3), 0.2, None, 16, 40))
+    for sx in (-1, 1):
+        G.append(cyl((sx * 0.32, 2.98, -1.86), (sx * 0.32, 2.98, -1.6), 0.13, None, 14))
+        B.append(at(torus((0, 0, 0), 0.13, 0.025, 14, 6), Matrix.Translation((sx * 0.32, 2.98, -1.88))))
+        for i in range(5): G.append(box((sx * 0.62, 2.95, 0.2 + i * 0.22), (0.02, 0.1, 0.14), 0.004))
+        G.append(box((sx * 0.6, 2.85, -0.8), (0.03, 0.02, 1.0), 0.004))
+    G.append(bent([(0, 3.02, 2.9), (0, 3.06, 3.3), (0, 3.25, 3.6)], 0.15, 12, 0.2))
+    G.append(at(torus((0, 0, 0), 0.15, 0.02, 14, 4), Matrix.Translation((0, 3.26, 3.62)) @ Matrix.Rotation(-0.6, 4, 'X')))
+    # nose: pitot tubes, the landing light under the chin, aerials
+    for sx in (-1, 1): G.append(tube([(sx * 0.3, 2.2, -5.6), (sx * 0.32, 2.28, -6.0)], 0.012, 5))
+    G.append(cyl((0, 0.62, -3.6), (0, 0.56, -3.65), 0.12, None, 14, 40)); GL.append(cyl((0, 0.56, -3.65), (0, 0.55, -3.66), 0.1, None, 14, 40))
+    G.append(plate([(-2.2, 0.5), (-1.9, 0.5), (-2.0, 0.24), (-2.12, 0.24)], 'x', -0.008, 0.008, 0.0))
+    G.append(plate([(1.2, 2.94), (1.5, 2.94), (1.4, 3.18), (1.28, 3.18)], 'x', -0.008, 0.008, 0.0))
+    # tail: driveshaft cover, the stabiliser, the fin (under the rotor's sweep), the tail rotor's gearbox, a skid
+    B.append(box((0, 2.75, 4.6), (0.16, 0.08, 3.4), 0.03))
+    B.append(box((0, 2.42, 4.7), (2.3, 0.06, 0.5), 0.02, fn=lambda x, y, z: (x, y, z + 0.3 * abs(x))))
+    for sx in (-1, 1): B.append(plate([(4.65, 2.3), (5.05, 2.32), (5.1, 2.62), (4.8, 2.58)], 'x', sx * 1.15 - 0.02, sx * 1.15 + 0.02, 0.006))
+    B.append(poly_loft([(5.5, [(-0.08, 2.6), (0.08, 2.6), (0.07, 2.72), (-0.07, 2.72)]), (6.2, [(-0.06, 2.6), (0.06, 2.6), (0.05, 3.08), (-0.05, 3.08)]),
+                        (6.75, [(-0.04, 2.6), (0.04, 2.6), (0.03, 3.1), (-0.03, 3.1)])], 30))
+    B.append(plate([(5.9, 2.4), (6.7, 2.45), (6.75, 1.95), (6.4, 1.98)], 'x', -0.035, 0.035, 0.008))   # ventral fin
+    G.append(bent([(0, 2.0, 6.5), (0, 1.72, 6.55), (0, 1.72, 6.9)], 0.025, 6, 0.08))      # tail skid
+    B.append(cyl((0.05, 2.55, 6.4), (0.34, 2.55, 6.4), 0.13, 0.09, 12, 40, 0.01))
+    B.append(cyl((0, 2.55, 6.6), (0, 2.55, 6.7), 0.2, 0.12, 12, 40))
+    for z, y in ((2.2, 2.92), (4.0, 2.78)): G.append(plate([(z, y), (z + 0.3, y), (z + 0.2, y + 0.3), (z + 0.08, y + 0.3)], 'x', -0.008, 0.008, 0.0))
+    G.append(tube([(0, 2.95, 3.0), (0, 2.85, 5.0), (0, 3.08, 6.4)], 0.006, 4))           # HF wire
+    # the bay: floor, bulkheads fore and aft, a bench back to back down the middle facing the doors, one across the
+    # rear facing forward; and in the cockpit two seats and the instrument panel
+    C.append(box((0, 0.77, -0.4), (2.12, 0.06, 3.5), 0.01))
+    for z in (-1.72, 1.32): C.append(heli_bulkhead(st, z))
+    for sx in (-1, 1):
+        C.append(box((sx * 0.45, 1.24, -0.4), (0.44, 0.06, 2.1), 0.02))                      # seat pans
+        C.append(box((sx * 0.22, 1.62, -0.4), (0.06, 0.72, 2.1), 0.02))                      # backs
+        for z in (-1.35, -0.4, 0.55):
+            C.append(cyl((sx * 0.62, 0.8, z), (sx * 0.62, 1.21, z), 0.018, None, 6))
+            C.append(cyl((sx * 0.25, 0.8, z), (sx * 0.25, 1.21, z), 0.018, None, 6))
+        for z in (-1.0, -0.2, 0.6): C.append(box((sx * 0.4, 1.6, z), (0.3, 0.46, 0.03), 0.01))   # webbing straps
+        C.append(box((sx * 0.55, 1.15, -3.55), (0.5, 0.08, 0.5), 0.03)); C.append(box((sx * 0.55, 1.55, -3.3), (0.5, 0.75, 0.08), 0.03))
+        C.append(box((sx * 1.05, 2.45, -0.4), (0.04, 0.05, 2.4), 0.008))                    # overhead rails
+    C.append(box((0, 1.24, 1.08), (1.9, 0.06, 0.42), 0.02)); C.append(box((0, 1.62, 1.26), (1.9, 0.7, 0.06), 0.02))
+    for x in (-0.8, 0.0, 0.8): C.append(cyl((x, 0.8, 0.95), (x, 1.21, 0.95), 0.018, None, 6))
+    C.append(box((0, 1.6, -4.55), (1.9, 0.35, 0.16), 0.02)); C.append(box((0, 1.8, -4.48), (1.9, 0.06, 0.3), 0.01))
+    C.append(box((0, 1.25, -4.2), (0.3, 0.5, 0.6), 0.02))                                 # centre console
+    C.append(box((0, 2.78, -0.4), (1.6, 0.04, 2.4), 0.01))                                # ceiling liner
+    part('theli_body', *B); AO['theli_body'] = (0.5, 0.7)
+    part('theli_gear', *G); AO['theli_gear'] = (0.25, 0.6)
+    part('theli_glass', *GL)
+    part('theli_cabin', *C); AO['theli_cabin'] = (0.4, 0.7)
+
+def build_transport_b():
+    """The other side's transport helicopter: a slab-sided cabin with a long blunt nose under flat panes, twin engines
+    side by side on the roof with big screened intakes, a wheeled undercarriage (main wheels on sponsons, twin nose
+    wheels), square cabin windows aft of the doors, a deeper tail fin. Rotor head, tail rotor, doors and pintles where
+    the UH-12's are."""
+    B, G, GL, C = [], [], [], []
+    st = [(-6.3, 0.15, 0.2, 1.3, 2.0), (-6.1, 0.6, 0.6, 1.45, 2.4), (-5.6, 1.0, 0.95, 1.6, 3.0), (-4.6, 1.25, 1.15, 1.7, 3.6),
+          (-3.2, 1.3, 1.22, 1.72, 4.2), (-1.6, 1.3, 1.22, 1.72, 4.5), (0.9, 1.3, 1.22, 1.72, 4.5), (1.9, 1.25, 1.15, 1.78, 4.0),
+          (2.8, 0.9, 0.8, 2.0, 3.0), (3.8, 0.55, 0.5, 2.25, 2.4), (6.6, 0.24, 0.24, 2.55, 2.0)]
+    B.append(heli_shell(st, (-1.6, 0.9, 0.84, 2.62), 0.04, name='thelib_body'))
+    zs = [-6.08, -5.8, -5.6, -5.1, -4.6]
+    GL.append(heli_glass(st, zs, -8, 188, 16))                                             # the nose's panes
+    for t0, t1 in ((-6, 38), (142, 186)): GL.append(heli_glass(st, [-4.4, -4.0, -3.5], t0, t1, 6))   # blister windows in the cockpit doors
+    GL.append(heli_glass(st, [-6.05, -5.85, -5.6], 236, 304, 8))
+    fr = 1.016
+    for z in (-5.6, -4.6): B.append(tube([heli_ring_pt(st, z, math.radians(t), fr) for t in range(-8, 189, 14)], 0.03, 6))
+    for t in (-8, 30, 65, 90, 115, 150, 188): B.append(tube([heli_ring_pt(st, z, math.radians(t), fr) for z in zs], 0.03, 6))
+    for t0, t1 in ((-6, 38), (142, 186)):
+        B.append(tube([heli_ring_pt(st, z, math.radians(t), fr) for z, t in [(-4.4, t0), (-4.4, t1), (-3.5, t1), (-3.5, t0), (-4.4, t0)]], 0.028, 6))
+    for sx in (-1, 1):
+        # square windows aft of the doorway, and the doorway's frame
+        for z in (1.25, 1.7):
+            p = heli_ring_pt(st, z, math.radians(90 - sx * 80), 1.004)
+            GL.append(box(p, (0.02, 0.34, 0.32), 0.0, rot=rot_z(sx * 0.12)))
+            B.append(box(p, (0.016, 0.4, 0.38), 0.004, rot=rot_z(sx * 0.12)))
+        for z in (-1.6, 0.9):
+            B.append(tube([heli_ring_pt(st, z, math.radians(90 - sx * (90 - t)), 1.006) for t in range(-38, 40, 8)], 0.045, 6))
+        for t in (-38, 36): G.append(tube([heli_ring_pt(st, z, math.radians(90 - sx * (90 - t)), 1.02) for z in (-1.62, 0.92)], 0.022, 5))
+        G.append(cyl((sx * 1.16, 0.8, -1.2), (sx * 1.28, 1.04, -1.2), 0.028, None, 8))
+        G.append(box((sx * 1.14, 0.8, -1.2), (0.16, 0.03, 0.16), 0.006))
+        G.append(cyl((sx * 1.3, 1.02, -1.2), (sx * 1.3, 1.1, -1.2), 0.045, 0.04, 10, 40, 0.006))
+        # sponson with the main wheel under it, a braced leg
+        B.append(box((sx * 1.42, 0.78, 1.5), (0.42, 0.34, 1.1), 0.08, 3))
+        G.append(cyl((sx * 1.5, 0.3, 1.45), (sx * 1.5, 0.75, 1.5), 0.05, None, 8))
+        G.append(cyl((sx * 1.2, 0.62, 1.2), (sx * 1.5, 0.34, 1.45), 0.025, None, 6))
+        G.append(cyl((sx * 1.38, 0.3, 1.45), (sx * 1.66, 0.3, 1.45), 0.3, None, 18, 40, 0.06)); G.append(cyl((sx * 1.66, 0.3, 1.45), (sx * 1.69, 0.3, 1.45), 0.12, None, 12))
+        G.append(cyl((sx * 1.35, 0.3, 1.45), (sx * 1.38, 0.3, 1.45), 0.12, None, 12))
+        # engines: nacelles side by side on the roof, screened intakes, exhausts out to the sides
+        ex = sx * 0.43
+        B.append(loft([ring((ex, 2.95, z), a, a, 2.4, 16, 'z') for z, a in ((-1.95, 0.18), (-1.8, 0.21), (1.0, 0.21), (1.5, 0.15))], sharp=None))
+        B.append(at(torus((0, 0, 0), 0.19, 0.03, 16, 6), Matrix.Translation((ex, 2.95, -1.97))))
+        G.append(uvsphere((ex, 2.95, -2.0), (0.15, 0.15, 0.12), 12, 6))
+        G.append(bent([(ex, 2.95, 1.4), (sx * 0.55, 2.95, 1.7), (sx * 0.78, 2.9, 1.85)], 0.11, 10, 0.12))
+        for i in range(4): G.append(box((sx * 0.64, 2.95, -1.2 + i * 0.25), (0.02, 0.12, 0.16), 0.004))
+        HL_ = box((sx * 1.3, 1.8, 0.95), (0.04, 0.06, 0.1), 0.006); G.append(HL_)
+        G.append(box((sx * 1.22, 0.56, -3.9), (0.22, 0.03, 0.3), 0.008))
+    B.append(loft([ring((0, 2.9, z), a, b, 3.0, 18, 'z') for z, a, b in ((-1.2, 0.2, 0.08), (-0.9, 0.36, 0.18), (0.4, 0.36, 0.18), (0.9, 0.18, 0.08))], sharp=None))
+    B.append(cyl((0, 3.02, -0.3), (0, 3.2, -0.3), 0.3, 0.2, 18, 40, 0.01))
+    G.append(cyl((0, 3.18, -0.3), (0, 3.24, -0.3), 0.1, None, 12)); G.append(cyl((0, 3.19, -0.3), (0, 3.21, -0.3), 0.21, None, 16, 40))
+    # nose gear: twin wheels on an oleo, a radome under the nose
+    G.append(cyl((0, 0.72, -4.55), (0, 0.22, -4.65), 0.05, None, 8)); G.append(cyl((0, 0.45, -4.6), (0, 0.72, -4.25), 0.025, None, 6))
+    for sx in (-1, 1): G.append(cyl((sx * 0.05, 0.22, -4.65), (sx * 0.2, 0.22, -4.65), 0.22, None, 14, 40, 0.04))
+    B.append(uvsphere((0, 0.64, -5.0), (0.32, 0.16, 0.45), 14, 8))
+    for sx in (-1, 1): G.append(tube([(sx * 0.4, 2.0, -5.7), (sx * 0.42, 2.0, -6.2)], 0.014, 5))
+    # tail: boom spine, a deep swept fin with the tail rotor's gearbox at its foot, low stabilator, bumper
+    B.append(box((0, 2.82, 4.8), (0.18, 0.08, 3.4), 0.03))
+    B.append(poly_loft([(5.2, [(-0.08, 2.5), (0.08, 2.5), (0.07, 2.8), (-0.07, 2.8)]), (6.1, [(-0.07, 2.4), (0.07, 2.4), (0.06, 3.05), (-0.06, 3.05)]),
+                        (6.8, [(-0.05, 2.35), (0.05, 2.35), (0.04, 3.1), (-0.04, 3.1)])], 30))
+    B.append(plate([(5.8, 2.4), (6.8, 2.35), (6.7, 1.85), (6.3, 1.95)], 'x', -0.04, 0.04, 0.008))
+    B.append(box((0, 2.3, 5.3), (2.0, 0.06, 0.55), 0.02, fn=lambda x, y, z: (x, y, z + 0.2 * abs(x))))
+    B.append(cyl((0.05, 2.55, 6.4), (0.34, 2.55, 6.4), 0.14, 0.09, 12, 40, 0.01))
+    G.append(cyl((-0.05, 1.9, 6.55), (0.05, 1.9, 6.55), 0.09, None, 10, 40, 0.02)); G.append(cyl((0, 2.0, 6.5), (0, 1.9, 6.55), 0.02, None, 5))
+    for z, y in ((2.4, 2.98), (4.2, 2.84)): G.append(plate([(z, y), (z + 0.3, y), (z + 0.2, y + 0.3), (z + 0.08, y + 0.3)], 'x', -0.008, 0.008, 0.0))
+    # the bay as the UH-12's: floor, bulkheads, benches facing out down the middle, a rear bench, cockpit seats and panel
+    C.append(box((0, 0.77, -0.4), (2.2, 0.06, 3.6), 0.01))
+    for z in (-1.72, 1.95): C.append(heli_bulkhead(st, z))
+    for sx in (-1, 1):
+        C.append(box((sx * 0.46, 1.22, -0.35), (0.42, 0.06, 2.2), 0.02)); C.append(box((sx * 0.22, 1.6, -0.35), (0.06, 0.7, 2.2), 0.02))
+        for z in (-1.35, -0.35, 0.65): C.append(box((sx * 0.45, 1.0, z), (0.36, 0.4, 0.04), 0.01))
+        C.append(box((sx * 0.55, 1.15, -3.6), (0.5, 0.08, 0.5), 0.03)); C.append(box((sx * 0.55, 1.55, -3.35), (0.5, 0.75, 0.08), 0.03))
+        C.append(box((sx * 1.1, 1.24, 1.55), (0.3, 0.06, 0.6), 0.02)); C.append(box((sx * 1.2, 1.6, 1.55), (0.06, 0.7, 0.6), 0.02))   # side seats aft
+    C.append(box((0, 1.22, 1.7), (1.4, 0.06, 0.42), 0.02)); C.append(box((0, 1.6, 1.88), (1.4, 0.7, 0.06), 0.02))
+    C.append(box((0, 1.6, -4.7), (1.9, 0.38, 0.18), 0.02)); C.append(box((0, 1.82, -4.62), (1.9, 0.06, 0.3), 0.01))
+    C.append(box((0, 2.82, -0.4), (1.7, 0.04, 2.6), 0.01))
+    part('thelib_body', *B); AO['thelib_body'] = (0.5, 0.7)
+    part('thelib_gear', *G); AO['thelib_gear'] = (0.25, 0.6)
+    part('thelib_glass', *GL)
+    part('thelib_cabin', *C); AO['thelib_cabin'] = (0.4, 0.7)
+
+# ---- emplacements ----
+def sandbag(L=0.5, D=0.3, H=0.26, N=8):
+    """one filled sack lying along X, centred at the origin: square-ish in section, its ends tied and drawn in"""
+    st = ((-0.5, 0.5, 0.35), (-0.44, 0.85, 0.8), (0.0, 1.0, 1.0), (0.44, 0.85, 0.8), (0.5, 0.5, 0.35))
+    return loft([ring((u * L, 0, 0), H * 0.5 * ky, D * 0.5 * kz, 2.8, N, 'x') for u, ky, kz in st], sharp=None)
+
+def build_emplacements():
+    """Static weapons (one design, painted per team by the game). emp_bags: a horseshoe of sandbags 2.6 m across, open to
+    the rear (+Z), 0.75 m high, origin at the ground in its middle. emp_hmg_tripod (origin at the ground, the cradle's
+    pivot at (0, 1.0, 0)) and emp_hmg_gun (gun space: pivot at the origin, bore along -Z at y 0.08, muzzle z -1.15,
+    spade grips at z +0.35). emp_tow_tripod (pivot at (0, 1.05, 0)) and emp_tow (gun space: pivot at the origin, the
+    tube along -Z centred at y 0.12 from the muzzle at z -0.9 to its rear at z +0.6, the sight box beside it)."""
+    rnd = random.Random(31)
+    bags = []
+    for k in range(3):
+        R = 1.15 - k * 0.04
+        n = 11 - (k == 2)
+        span = math.radians(270) * (1 - k * 0.03)
+        for i in range(n):
+            a = -span / 2 + span * (i + 0.5 + (0.5 if k == 1 else 0)) / (n + (1 if k == 1 else 0))
+            Mb = Matrix.Translation((R * math.sin(a), 0.13 + k * 0.245, -R * math.cos(a))) @ Matrix.Rotation(-a + rnd.uniform(-0.06, 0.06), 4, 'Y') @ \
+                 Matrix.Rotation(rnd.uniform(-0.04, 0.04), 4, 'X') @ Matrix.Diagonal((rnd.uniform(0.94, 1.04), 1, rnd.uniform(0.95, 1.05), 1))
+            bags.append(at(sandbag(), Mb))
+        # the ends of each course: a bag turned across, closing it off
+        for s in (-1, 1):
+            a = s * span / 2
+            if k == 1: a = s * (span / 2 - 0.02)
+            bags.append(at(sandbag(0.46), Matrix.Translation(((R + 0.02) * math.sin(a) + 0.08 * s * math.cos(a), 0.13 + k * 0.245, -(R + 0.02) * math.cos(a) + 0.08 * s * math.sin(a))) @ Matrix.Rotation(-a + math.pi / 2, 4, 'Y')))
+    part('emp_bags', *bags); AO['emp_bags'] = (0.3, 0.7)
+    # ---- the heavy machine gun's tripod: three splayed legs, a traversing head, the socket the cradle sits in ----
+    tp = [cyl((0, 0.86, 0), (0, 0.98, 0), 0.06, 0.055, 14, 40, 0.006), cyl((0, 0.8, 0), (0, 0.87, 0), 0.09, 0.08, 14, 40, 0.006)]
+    for p in ((-0.55, 0.0, -0.55), (0.55, 0.0, -0.55), (0.0, 0.0, 0.78)):
+        tp.append(cyl((p[0] * 0.08, 0.8, p[2] * 0.08), p, 0.024, 0.02, 8))
+        tp.append(box((p[0], 0.015, p[2]), (0.1, 0.03, 0.12), 0.008, rot=rot_y(math.atan2(p[0], p[2]))))
+        tp.append(cyl((p[0] * 0.5, 0.42, p[2] * 0.5), (p[0] * 0.5, 0.5, p[2] * 0.5), 0.03, None, 8))   # leg clamps
+    tp.append(cyl((-0.275, 0.4, -0.275), (0.275, 0.4, -0.275), 0.014, None, 6))
+    tp.append(box((0, 0.6, 0.35), (0.04, 0.04, 0.5), 0.006, rot=rot_x(0.55)))                 # traverse bar to the rear leg
+    part('emp_hmg_tripod', *tp); AO['emp_hmg_tripod'] = (0.08, 0.5)
+    # ---- the heavy machine gun (gun space) ----
+    g = [cyl((0, -0.06, 0), (0, 0.0, 0), 0.05, None, 12), box((0, -0.005, 0.0), (0.14, 0.04, 0.2), 0.006)]
+    g.append(box((0, 0.08, 0.02), (0.11, 0.15, 0.56), 0.012))                                # receiver
+    g.append(box((0, 0.165, -0.06), (0.12, 0.03, 0.26), 0.006))                              # feed cover
+    g.append(box((0, 0.08, 0.31), (0.12, 0.13, 0.03), 0.006))                                # back plate
+    for sx in (-1, 1):
+        g.append(cyl((sx * 0.055, 0.03, 0.35), (sx * 0.055, 0.14, 0.35), 0.018, None, 8))   # spade grips
+        g.append(cyl((sx * 0.03, 0.085, 0.32), (sx * 0.055, 0.085, 0.35), 0.01, None, 5))
+    g.append(box((0, 0.085, 0.345), (0.04, 0.03, 0.02), 0.004))                              # butterfly trigger
+    g.append(box((0, 0.08, -0.29), (0.09, 0.1, 0.08), 0.008))                                # barrel support
+    g.append(cyl((0, 0.08, -0.3), (0, 0.08, -1.08), 0.022, 0.02, 12))
+    g.append(cyl((0, 0.08, -0.33), (0, 0.08, -0.5), 0.034, None, 12))                       # barrel jacket
+    g.append(cyl((0, 0.08, -1.06), (0, 0.08, -1.15), 0.028, 0.034, 12, 40, 0.004))           # flash hider
+    g.append(bent([(0, 0.105, -0.55), (0, 0.17, -0.58), (0, 0.17, -0.72), (0, 0.105, -0.75)], 0.01, 5, 0.03))   # carrying handle
+    g.append(box((0, 0.14, -0.98), (0.012, 0.05, 0.012), 0.0)); g.append(box((0, 0.175, 0.17), (0.04, 0.05, 0.02), 0.004))   # sights
+    g.append(box((-0.15, 0.03, -0.02), (0.1, 0.2, 0.3), 0.01)); g.append(box((-0.15, 0.135, -0.02), (0.11, 0.015, 0.31), 0.004))   # ammunition can
+    g.append(box((-0.08, 0.13, -0.06), (0.06, 0.03, 0.1), 0.004, rot=rot_z(-0.5)))           # belt into the feed
+    # a small shield on the cradle, split round the barrel
+    for sx in (-1, 1): g.append(plate([(sx * 0.045, -0.07), (sx * 0.21, -0.06), (sx * 0.22, 0.24), (sx * 0.045, 0.25)], 'z', -0.42, -0.4, 0.004))
+    g.append(plate([(-0.045, 0.13), (0.045, 0.13), (0.045, 0.25), (-0.045, 0.25)], 'z', -0.42, -0.4, 0.004))
+    g.append(plate([(-0.045, -0.07), (0.045, -0.07), (0.045, 0.035), (-0.045, 0.035)], 'z', -0.42, -0.4, 0.004))
+    g.append(box((0, -0.04, -0.2), (0.04, 0.03, 0.4), 0.004))                                # shield arm
+    part('emp_hmg_gun', *g); AO['emp_hmg_gun'] = (0.06, 0.5)
+    # ---- the missile launcher's tripod and traversing unit ----
+    tt = [cyl((0, 0.55, 0), (0, 0.92, 0), 0.05, 0.045, 12), cyl((0, 0.92, 0), (0, 1.0, 0), 0.12, 0.11, 16, 40, 0.008),
+          box((0, 1.0, 0), (0.16, 0.06, 0.2), 0.01), cyl((0, 0.48, 0), (0, 0.58, 0), 0.08, None, 12)]
+    for a in (math.radians(-130), math.radians(130), 0.0):
+        p = (math.sin(a) * 0.65, 0.0, -math.cos(a) * 0.65)
+        tt.append(cyl((p[0] * 0.1, 0.5, p[2] * 0.1), p, 0.026, 0.022, 8))
+        tt.append(box((p[0], 0.015, p[2]), (0.1, 0.03, 0.14), 0.008, rot=rot_y(-a)))
+    tt.append(box((0.13, 0.78, 0.04), (0.08, 0.12, 0.08), 0.01))                              # traverse lock
+    part('emp_tow_tripod', *tt); AO['emp_tow_tripod'] = (0.08, 0.5)
+    # ---- the launcher (gun space): the tube, its cradle, the sight box at the left, grips ----
+    w = [cyl((0, 0.12, -0.9), (0, 0.12, 0.6), 0.1, None, 18),
+         cyl((0, 0.12, -0.9), (0, 0.12, -0.84), 0.115, None, 18, 40, 0.006), cyl((0, 0.12, 0.54), (0, 0.12, 0.6), 0.12, None, 18, 40, 0.006)]
+    for z in (-0.45, 0.15): w.append(cyl((0, 0.12, z), (0, 0.12, z + 0.04), 0.108, None, 18))
+    w.append(box((0, 0.0, -0.05), (0.14, 0.06, 0.5), 0.008))                                 # cradle
+    w.append(cyl((-0.1, 0, 0), (0.1, 0, 0), 0.045, None, 12))                               # trunnion
+    w.append(box((-0.2, 0.06, -0.02), (0.18, 0.22, 0.42), 0.015))                            # sight
+    w.append(box((-0.2, 0.06, -0.24), (0.14, 0.16, 0.02), 0.004))
+    w.append(cyl((-0.22, 0.1, 0.19), (-0.22, 0.1, 0.32), 0.03, 0.035, 10)); w.append(cyl((-0.22, 0.1, 0.32), (-0.22, 0.1, 0.35), 0.045, None, 10))   # eyepiece and cup
+    w.append(box((-0.12, 0.06, -0.02), (0.04, 0.06, 0.2), 0.004))
+    for sx in (-1, 1): w.append(bent([(sx * 0.12, -0.02, 0.15), (sx * 0.16, -0.12, 0.2), (sx * 0.16, -0.18, 0.24)], 0.018, 6, 0.04))   # grips
+    w.append(box((0, 0.24, -0.1), (0.04, 0.03, 0.3), 0.004))                                 # wire / umbilical cover
+    part('emp_tow', *w); AO['emp_tow'] = (0.06, 0.5)
+
 # ================================================================= PROPS (world dressing; origin at the base centre, +Y up)
 def build_props():
     # oil drum: rolled rings, rim lips, recessed lid
@@ -3335,6 +4129,17 @@ elif ONLY == 'boat':
     build_boat()
 elif ONLY == 'signature':
     build_signature_levels()
+elif ONLY == 'apc':      # the IFV (--b: the other side's); the tank's running gear only to preview it on
+    (build_apc_b if VAR else build_apc)()
+    if PREVIEW: build_tank()
+elif ONLY == 'aa':       # the mobile AA gun's turret, guns and radar; the tank's hull only to preview it on
+    (build_aa_b if VAR else build_aa)()
+    if PREVIEW: build_tank()
+elif ONLY == 'transport':   # the transport helicopter; the gunship's rotor head, blades and tail rotor only to preview it with
+    (build_transport_b if VAR else build_transport)()
+    if PREVIEW: build_heli()
+elif ONLY == 'emplace':
+    build_emplacements()
 else:
     build_head(); build_scarf(); build_helmet(); build_torso(); build_vest(); build_limbs(); build_boot(); build_hands()
     build_rifle(); build_launcher(); build_small_arms(); build_primaries()
@@ -3342,8 +4147,14 @@ else:
     build_jeep_b(); build_tank_b(); build_heli_b()
     build_props(); build_oilfield(); build_radar(); build_cablecar(); build_station(); build_fort(); build_boat()
     build_signature_levels()
+    build_apc(); build_apc_b(); build_aa(); build_aa_b(); build_transport(); build_transport_b(); build_emplacements()
     export()
-if ONLY and '--write' in argv: export()
+# the sets below are previewed on meshes of other sets (the tank's running gear, the gunship's rotor): --write leaves those out
+NEW_SETS = {'apc': ('apc',), 'aa': ('aa',), 'transport': ('theli',), 'emplace': ('emp_',)}
+if ONLY and '--write' in argv:
+    if ONLY in NEW_SETS:
+        for n in [n for n in MESHES if not n.startswith(NEW_SETS[ONLY])]: del MESHES[n]
+    export()
 
 # ---------------------------------------------------------------- optional preview renders (workbench)
 if PREVIEW:
@@ -3475,8 +4286,75 @@ if PREVIEW:
         for o in whole: bpy.data.objects.remove(o)
         SCENE.display.shading.color_type = 'SINGLE'; SCENE.render.resolution_x = SCENE.render.resolution_y = 512
         groups = {}
+    if ONLY in NEW_SETS:     # the new vehicles and emplacements assembled, coloured by part, as the game will place them
+        SCENE.display.shading.color_type = 'OBJECT'
+        paint, dark, glass, lamp, wheel = (0.3, 0.34, 0.22, 1), (0.07, 0.07, 0.07, 1), (0.16, 0.22, 0.27, 1), (0.95, 0.9, 0.7, 1), (0.16, 0.17, 0.13, 1)
+        P = VAR and (ONLY + 'b' if ONLY != 'transport' else 'thelib') or ('theli' if ONLY == 'transport' else ONLY)
+        items, I4 = [], Matrix.Identity(4)
+        def add(n, col, M=None): items.append((n, col, M or I4))
+        def tank_gear(x, wheels):   # road wheels (wheels: [(z, y, dia)]), idler, sprocket and straight track runs, as the game lays them
+            for sx in (-1, 1):
+                flip = Matrix.Rotation(sx * math.pi / 2, 4, 'Y')
+                for z, y, dia, nm in wheels:
+                    Mw = Matrix.Translation((sx * x, y, z)) @ flip @ Matrix.Diagonal((dia, dia, 0.5, 1))
+                    add(nm, wheel if nm != 'tank_sprocket' else (0.16, 0.16, 0.15, 1), Mw)
+                    if nm != 'tank_sprocket': add('tank_tyre', dark, Mw)
+        if ONLY == 'apc':
+            for n, col in (('_hull', paint), ('_hull_gear', dark), ('_lamps', lamp)): add(P + n, col)
+            TM = Matrix.Translation((0, 1.75, -0.7)) @ Matrix.Rotation(0.4, 4, 'Y')
+            add(P + '_turret', paint, TM); add(P + '_turret_gear', dark, TM); add(P + '_gun', dark, TM @ Matrix.Translation((0, 0.35, -0.8)) @ Matrix.Rotation(0.08, 4, 'X'))
+            tank_gear(1.35, [(-2.1 + i * 0.84, 0.36, 0.62, 'tank_wheel') for i in range(6)] + [(-2.7, 0.62, 0.6, 'tank_wheel'), (2.7, 0.62, 0.6, 'tank_sprocket')])
+            for sx in (-1, 1):
+                for i in range(29): add('tank_link', (0.1, 0.1, 0.09, 1), Matrix.Translation((sx * 1.35, 0.02, -2.2 + i * 0.158)))
+                for i in range(35): add('tank_link', (0.1, 0.1, 0.09, 1), Matrix.Translation((sx * 1.35, 0.94, -2.7 + i * 0.158)) @ Matrix.Rotation(math.pi, 4, 'Z'))
+            views = (('front', (-0.75, 0.4, -1.0), (0, 1.2, 0), 4.0), ('rear', (0.8, 0.45, 1.0), (0, 1.2, 0), 4.0), ('side', (-1.0, 0.1, 0.02), (0, 1.1, 0), 3.8), ('top', (-0.2, 1.0, 0.35), (0, 1.3, 0.2), 3.8), ('nose', (-0.8, 0.3, -1.0), (0, 1.0, -2.4), 1.5))
+        elif ONLY == 'aa':
+            for n, col in (('tank_hull', paint), ('tank_hull_gear', dark), ('tank_hull_stow', (0.4, 0.36, 0.25, 1)), ('tank_lamps', lamp)): add(n, col)
+            TM = Matrix.Translation((0, 1.48, -0.1)) @ Matrix.Rotation(0.4, 4, 'Y')
+            add(P + '_turret', paint, TM); add(P + '_turret_gear', dark, TM); add(P + '_gun', dark, TM @ Matrix.Translation((0, 0.6, -0.3)) @ Matrix.Rotation(0.45, 4, 'X'))
+            add(P + '_radar', (0.22, 0.24, 0.2, 1), TM @ Matrix.Translation((0, 1.35, 1.0)) @ Matrix.Rotation(0.8, 4, 'Y'))
+            tank_gear(1.45, [(-2.45 + k * 0.82, 0.38, 0.66, 'tank_wheel') for k in range(7)] + [(-3.0, 0.66, 0.6, 'tank_wheel'), (3.0, 0.7, 0.68, 'tank_sprocket')])
+            for sx in (-1, 1):
+                for i in range(38): add('tank_link', (0.1, 0.1, 0.09, 1), Matrix.Translation((sx * 1.45, 0.02, -2.9 + i * 0.158)))
+                for i in range(38): add('tank_link', (0.1, 0.1, 0.09, 1), Matrix.Translation((sx * 1.45, 1.04, -2.9 + i * 0.158)) @ Matrix.Rotation(math.pi, 4, 'Z'))
+            views = (('front', (-0.75, 0.4, -1.0), (0, 1.5, 0), 4.4), ('rear', (0.8, 0.45, 1.0), (0, 1.5, 0), 4.4), ('side', (-1.0, 0.1, 0.02), (0, 1.4, 0), 4.2), ('top', (-0.2, 1.0, 0.35), (0, 1.6, 0.2), 4.2),
+                     ('turret', (-0.6, 0.45, -1.0), (0, 2.3, -0.4), 2.2))
+        elif ONLY == 'transport':
+            for n, col in (('_body', paint), ('_gear', dark), ('_glass', glass), ('_cabin', (0.13, 0.13, 0.12, 1))): add(P + n, col)
+            HM = Matrix.Translation((0, 3.25, -0.3)) @ Matrix.Diagonal((1.15, 1.15, 1.15, 1))
+            add('heli_hub', dark, HM)
+            for i in range(4): add('heli_blade', dark, HM @ Matrix.Rotation(0.4 + i * math.tau / 4, 4, 'Y'))
+            add('heli_trotor', dark, Matrix.Translation((0.4, 2.55, 6.4)) @ Matrix.Rotation(0.5, 4, 'X'))
+            views = (('front', (-0.75, 0.35, -1.0), (0, 1.8, 0), 6.5), ('rear', (0.8, 0.45, 1.0), (0, 1.8, 0.5), 6.5), ('side', (-1.0, 0.08, 0.02), (0, 1.8, 0.2), 7.6),
+                     ('door', (-1.0, 0.2, -0.15), (0, 1.6, -0.4), 2.4), ('nose', (-0.6, 0.3, -1.0), (0, 1.8, -4.5), 2.4), ('top', (-0.3, 1.0, 0.3), (0, 2.0, 0.3), 6.5))
+        else:
+            sand = (0.52, 0.46, 0.32, 1)
+            add('emp_bags', sand); add('emp_hmg_tripod', dark); add('emp_hmg_gun', (0.12, 0.12, 0.12, 1), Matrix.Translation((0, 1.0, 0)) @ Matrix.Rotation(0.35, 4, 'Y') @ Matrix.Rotation(0.06, 4, 'X'))
+            add('emp_tow_tripod', dark, Matrix.Translation((3.2, 0, 0)))
+            add('emp_tow', (0.24, 0.27, 0.19, 1), Matrix.Translation((3.2, 1.05, 0)) @ Matrix.Rotation(-0.3, 4, 'Y') @ Matrix.Rotation(0.05, 4, 'X'))
+            views = (('front', (-0.75, 0.5, -1.0), (1.6, 0.5, 0), 3.4), ('rear', (0.6, 0.6, 1.0), (1.6, 0.5, 0), 3.4), ('hmg', (-0.8, 0.35, -1.0), (0, 0.9, 0), 0.9), ('tow', (-0.8, 0.35, -0.8), (3.2, 0.9, 0), 0.9))
+        whole = []
+        for name, col, M in items:
+            if name not in MESHES: continue
+            for o in MESHES[name]:
+                c_ = bpy.data.objects.new(o.name + '_i', o.data); COL.objects.link(c_); c_.matrix_world = M; c_.color = col; whole.append(c_)
+        for name in sorted({n for n, _, _ in items if n.startswith(NEW_SETS[ONLY])}):
+            print(f'  {name:20s} {sum(len(p.vertices) - 2 for o in MESHES[name] for p in o.data.polygons):6d} tris')
+        SCENE.render.resolution_x = SCENE.render.resolution_y = 1100
+        for tag, d, c, r in views:
+            for o in COL.objects: o.hide_render = o not in whole
+            c = Vector(c); d = Vector(d).normalized()
+            cam.location = c + d * r * 2.6
+            f = (c - cam.location).normalized(); rt = f.cross(Vector((0, 1, 0))).normalized(); up = rt.cross(f)
+            m = Matrix((rt, up, -f)).transposed().to_4x4(); m.translation = cam.location
+            cam.matrix_world = m; cam.data.clip_start = 0.05; cam.data.clip_end = 200
+            SCENE.render.filepath = os.path.join(PREVIEW, f'{P}_whole_{tag}.png')
+            bpy.ops.render.render(write_still=True)
+        for o in whole: bpy.data.objects.remove(o)
+        SCENE.display.shading.color_type = 'SINGLE'; SCENE.render.resolution_x = SCENE.render.resolution_y = 512
+        groups = {}
     HV = 'helib' if (ONLY == 'heli' and VAR) else 'heli'
-    if ONLY != 'jeep' and ONLY != 'tank' and 'heli_gear' in MESHES:       # the whole helicopter, coloured by part
+    if ONLY != 'jeep' and ONLY != 'tank' and ONLY not in NEW_SETS and 'heli_gear' in MESHES:       # the whole helicopter, coloured by part
         SCENE.display.shading.color_type = 'OBJECT'
         whole = []
         def hinst(name, M, col):
@@ -3503,7 +4381,7 @@ if PREVIEW:
         SCENE.display.shading.color_type = 'SINGLE'; SCENE.render.resolution_x = SCENE.render.resolution_y = 512
         if ONLY: groups = {}
     TV = 'tankb' if (ONLY == 'tank' and VAR) else 'tank'
-    if ONLY != 'jeep' and ONLY != 'heli' and 'tank_hull' in MESHES:       # the whole tank, coloured by part, turret trained off to one side
+    if ONLY != 'jeep' and ONLY != 'heli' and ONLY not in NEW_SETS and 'tank_hull' in MESHES:       # the whole tank, coloured by part, turret trained off to one side
         SCENE.display.shading.color_type = 'OBJECT'
         paint, dark, canvas, can = (0.3, 0.34, 0.22, 1), (0.07, 0.07, 0.07, 1), (0.4, 0.36, 0.25, 1), (0.2, 0.24, 0.15, 1)
         whole = []

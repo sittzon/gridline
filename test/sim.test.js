@@ -295,7 +295,8 @@ test('map rotation: a new round moves to the next seed with a fresh, fully suppo
   game.resetRound();
   assert.notEqual(game.seed, first, 'seed rotated');
   assert.equal(game.map.seed, game.seed);
-  assert.equal(game.vehicles.length, game.map.vehicleSpawns.length, 'vehicles respawned at the new depots');
+  const { extraVehicleSpawns } = await import('../server/vehicle-spots.js');
+  assert.equal(game.vehicles.length, game.map.vehicleSpawns.length + extraVehicleSpawns(game.map).length, "vehicles respawned at the new depots (the map's own, then the server's own: vehicle-spots.js)");
   assert.ok(game.map.roads.length > 0 && game.map.props.length > 100, 'new map has roads and props');
   const cost = supportCosts(game.map);
   for (const id of game.map.support.ids) assert.notEqual(cost[id], 255);

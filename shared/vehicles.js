@@ -4,20 +4,35 @@ import { BTN, PROJ, KW, BOOM, PLAYER } from './constants.js';
 import { clamp, wrapAngle, dirFromAngles, mulberry32, smoothstep } from '../fieldkit/core/math.js';
 import { PLAY_BOUND, WATER_LEVEL, KIND, boxTop, ROAD_HALF, CABLE, cablePoint } from './map.js';
 
-export const VT = { TANK: 0, JEEP: 1, HELI: 2, GONDOLA: 3, BOAT: 4 };
+export const VT = { TANK: 0, JEEP: 1, HELI: 2, GONDOLA: 3, BOAT: 4, APC: 5, AA: 6, TRANSPORT: 7, HMG: 8, ATGUN: 9 };
+export const SEATS_MAX = 6;   // (the snapshot's occupancy bits: 0-3 and 5-6)
+export const isHeli = (type) => !!VDEF[type]?.heli;   // (the attack helicopter and the transport fly alike: stepHeli)
 
 // Vehicle weapons (ids index into VW)
 export const VW = [
   { name: 'CANNON', kind: 'shell', interval: 3.4, speed: 165, gravity: -9.8, radius: 6, dmg: 125, vehDmg: 360, blockDmg: 320, blockRadius: 4.8, crater: [4.2, 1.1], kw: KW.CANNON, proj: PROJ.SHELL, boom: BOOM.SHELL, shake: 0.5 },
   { name: 'MG', kind: 'hitscan', interval: 60 / 720, dmg: 17, vehDmg: 6, blockDmg: 9, spread: 0.011, heat: 0.028, cool: 0.38, lock: 2.2, range: 400, kw: KW.MG, shake: 0.03 },
   { name: 'ROCKETS', kind: 'rocket', interval: 0.17, mag: 8, reload: 6, speed: 120, gravity: -2, radius: 4.2, dmg: 75, vehDmg: 170, blockDmg: 170, blockRadius: 3.2, crater: [2.8, 0.6], kw: KW.HROCKETS, proj: PROJ.HROCKET, boom: BOOM.HROCKET, shake: 0.08 },
+  // 3: the APC's 30 mm autocannon: quick, small high-explosive rounds in bursts of a belt (mag), then a reload
+  { name: '30MM', kind: 'shell', interval: 0.22, mag: 20, reload: 3.5, speed: 240, gravity: -6, radius: 2.4, dmg: 55, vehDmg: 85, blockDmg: 110, blockRadius: 1.8, crater: [1.3, 0.3], kw: KW.AUTOCANNON, proj: PROJ.SHELL, boom: BOOM.GRENADE, shake: 0.12 },
+  // 4: the AA gun's twin flak cannons: fast rounds that burst near a helicopter (fuse: within that many metres of
+  // one) or at the end of their flight, the two barrels in turn (alt)
+  { name: 'FLAK', kind: 'shell', interval: 0.11, mag: 40, reload: 5, speed: 440, gravity: -4, radius: 3.6, dmg: 30, vehDmg: 70, blockDmg: 30, blockRadius: 1.2, crater: null, life: 2.4, fuse: 7, kw: KW.FLAK, proj: PROJ.SHELL, boom: BOOM.HROCKET, shake: 0.06 },
+  // 5: the TOW: a wire-guided anti-tank missile that follows the gunner's aim while it flies (guided: rad/s)
+  { name: 'TOW', kind: 'rocket', interval: 1, mag: 1, reload: 5, speed: 85, gravity: -1, radius: 4, dmg: 110, vehDmg: 480, blockDmg: 280, blockRadius: 3.5, crater: [2.6, 0.6], kw: KW.TOW, proj: PROJ.ROCKET, boom: BOOM.ROCKET, shake: 0.2, guided: 2.4 },
+  // 6: the emplaced heavy machine gun
+  { name: 'HMG', kind: 'hitscan', interval: 60 / 550, dmg: 30, vehDmg: 12, blockDmg: 14, spread: 0.008, heat: 0.024, cool: 0.35, lock: 2.4, range: 500, kw: KW.HMG, shake: 0.05 },
 ];
 
 export const VDEF = [
   {
     name: 'MBT-4 TANK', hp: 1300, tracked: true, ground: true, len: 6.4, circles: [-2.05, 0, 2.05], radius: 1.85,
     maxSpeed: 11, reverse: 5, accel: 4.5, brake: 9, turn: 0.85, grip: 14, mudLoss: 0.15, crush: 2,
-    half: [1.75, 1.15, 3.3], cy: 1.15, enterR: 5.2, respawn: 45,
+    half: [1.75, 1.15, 3.3], cy: 1.15, enterR: 5.2, respawn: 45, armour: true,
+    // turret: the seat that lays it, its pivot (hull frame, about the turret's yaw), the barrel from there to the
+    // muzzle, traverse and elevation rates (rad/s) and limits (twin: two barrels that far either side, fired in turn;
+    // arc: traverse limited to that either side of the hull)
+    turret: { seat: 0, pivot: [0, 2.0, 0.2], barrel: 5.9, rate: 1.05, pitchRate: 0.7, minPitch: -0.14, maxPitch: 0.32 },
     seats: [
       { w: 0, pos: [0, 2.0, 0.2], exposed: false, cam: 'turret' },
       { w: 1, pos: [-0.62, 2.45, -0.35], exposed: true, cam: 'gun', onTurret: true, sit: 1.3 },   // head and shoulders out of the loader's hatch
@@ -35,7 +50,7 @@ export const VDEF = [
     ],
   },
   {
-    name: 'AH-9 HELICOPTER', hp: 650, ground: false, radius: 2.5, maxSpeed: 34, turn: 1.25,
+    name: 'AH-9 HELICOPTER', hp: 650, ground: false, heli: true, rotor: 1, radius: 2.5, maxSpeed: 34, turn: 1.25,
     half: [1.3, 1.25, 4.4], cy: 1.5, enterR: 5.5, respawn: 50,
     seats: [
       { w: 2, pos: [0, 1.75, 1.1], exposed: false, cam: 'heli' },
@@ -71,6 +86,55 @@ export const VDEF = [
       { w: -1, pos: [-0.72, 1.07, -1.7], exposed: true, cam: 'orbit' },             // aft, on the side benches
       { w: -1, pos: [0.72, 1.07, -1.7], exposed: true, cam: 'orbit' },
     ],
+  },
+  {
+    // 5: the IFV-6 APC: a tracked troop carrier (the tank's running gear, its own hull), the driver laying a 30 mm
+    // autocannon in a small turret, five troops inside (unseen, safe from bullets)
+    name: 'IFV-6 APC', hp: 900, tracked: true, ground: true, armour: true, len: 6.0, circles: [-1.9, 0, 1.9], radius: 1.75,
+    maxSpeed: 13, reverse: 6, accel: 5.5, brake: 10, turn: 1.0, grip: 14, mudLoss: 0.15, crush: 2,
+    half: [1.6, 1.0, 3.05], cy: 1.0, enterR: 5, respawn: 40,
+    turret: { seat: 0, pivot: [0, 2.1, 1.5], barrel: 2.25, rate: 1.6, pitchRate: 1.2, minPitch: -0.15, maxPitch: 0.55 },
+    seats: [
+      { w: 3, pos: [0, 2.0, 0.7], exposed: false, cam: 'turret' },
+      { w: -1, pos: [-0.55, 1.2, -0.8], exposed: false, cam: 'orbit' }, { w: -1, pos: [0.55, 1.2, -0.8], exposed: false, cam: 'orbit' },
+      { w: -1, pos: [-0.55, 1.2, -1.6], exposed: false, cam: 'orbit' }, { w: -1, pos: [0.55, 1.2, -1.6], exposed: false, cam: 'orbit' },
+      { w: -1, pos: [0, 1.2, -2.3], exposed: false, cam: 'orbit' },
+    ],
+  },
+  {
+    // 6: the FLAK-2 self-propelled AA gun on the tank's hull: twin flak cannons with radar, for helicopters
+    name: 'FLAK-2 AA', hp: 1000, tracked: true, ground: true, armour: true, len: 6.4, circles: [-2.05, 0, 2.05], radius: 1.85,
+    maxSpeed: 10.5, reverse: 5, accel: 4.5, brake: 9, turn: 0.85, grip: 14, mudLoss: 0.15, crush: 2,
+    half: [1.75, 1.15, 3.3], cy: 1.15, enterR: 5.2, respawn: 50,
+    turret: { seat: 0, pivot: [0, 2.08, 0.4], barrel: 2.9, twin: 1.15, rate: 1.9, pitchRate: 1.6, minPitch: -0.05, maxPitch: 1.35 },
+    seats: [
+      { w: 4, pos: [0, 2.1, 0], exposed: false, cam: 'turret' },
+      { w: -1, pos: [0.6, 1.6, -1.2], exposed: false, cam: 'orbit' },
+    ],
+  },
+  {
+    // 7: the UH-12 transport helicopter: a pilot, two door gunners and three troops in the open bay
+    name: 'UH-12 TRANSPORT', hp: 800, ground: false, heli: true, rotor: 1.1, radius: 3.2, maxSpeed: 30, turn: 1.0,
+    half: [1.4, 1.4, 5.6], cy: 1.6, enterR: 6.5, respawn: 45,
+    seats: [
+      { w: -1, pos: [0.45, 1.6, 4.1], exposed: false, cam: 'heli' },
+      { w: 1, pos: [-1.2, 1.55, 1.2], exposed: true, cam: 'gun', door: -1, stand: true, sit: 0.95 },
+      { w: 1, pos: [1.2, 1.55, 1.2], exposed: true, cam: 'gun', door: 1, stand: true, sit: 0.95 },
+      { w: -1, pos: [-0.55, 1.35, -0.1], exposed: true, cam: 'orbit' }, { w: -1, pos: [0.55, 1.35, -0.1], exposed: true, cam: 'orbit' },
+      { w: -1, pos: [0, 1.35, -0.8], exposed: true, cam: 'orbit' },
+    ],
+  },
+  {
+    // 8: an emplaced heavy machine gun behind sandbags (at the flags): it doesn't move, the gun traverses an arc
+    name: 'HMG NEST', hp: 300, fixed: true, ground: false, circles: [0], radius: 1.3, half: [1.3, 0.6, 1.3], cy: 0.55, enterR: 2.2, respawn: 30,
+    turret: { seat: 0, pivot: [0, 1.08, 0], barrel: 1.15, rate: 3, pitchRate: 2, minPitch: -0.3, maxPitch: 0.6, arc: 1.3 },
+    seats: [{ w: 6, pos: [0, 1.25, -0.75], exposed: true, cam: 'gun', stand: true, sit: 1.25 }],   // (standing at the gun, behind it)
+  },
+  {
+    // 9: an emplaced TOW anti-tank launcher (near each HQ): the missile follows the gunner's aim
+    name: 'TOW LAUNCHER', hp: 300, fixed: true, ground: false, circles: [0], radius: 1.0, half: [1.0, 0.6, 1.0], cy: 0.55, enterR: 2.2, respawn: 40,
+    turret: { seat: 0, pivot: [0, 1.17, 0], barrel: 0.9, rate: 1.2, pitchRate: 1, minPitch: -0.2, maxPitch: 0.35, arc: 1.4 },
+    seats: [{ w: 5, pos: [0, 1.3, -0.85], exposed: true, cam: 'gun', stand: true, sit: 1.3 }],
   },
 ];
 
@@ -134,7 +198,7 @@ export function createVehicle(id, type, team, x, y, z, yaw) {
     id, type, team, x, y, z, vx: 0, vy: 0, vz: 0, yaw, pitch: 0, roll: 0, turret: yaw, gun: 0,
     hp: VDEF[type].hp, onGround: 1, alive: 1, throttle: 0, fuel: 1, w: [],
   };
-  for (let i = 0; i < 4; i++) v.w.push({ cd: 0, heat: 0, lock: 0, mag: VW[2].mag, reload: 0, alt: 0 });
+  for (let i = 0; i < SEATS_MAX; i++) { const S = VDEF[type].seats[i]; v.w.push({ cd: 0, heat: 0, lock: 0, mag: S && S.w >= 0 ? VW[S.w].mag ?? 0 : 0, reload: 0, alt: 0 }); }
   return v;
 }
 
@@ -145,7 +209,7 @@ export function copyVehicle(dst, src) {
   // boxes this vehicle has already run over (so each is crushed once, even before the server's DESTROY arrives)
   dst.crushed = src.crushed && src.crushed.size ? new Set(src.crushed) : null;
   if (!dst.w) dst.w = [];
-  for (let i = 0; i < 4; i++) { dst.w[i] = dst.w[i] || {}; for (const f of WF) dst.w[i][f] = src.w[i][f]; }
+  for (let i = 0; i < SEATS_MAX; i++) { dst.w[i] = dst.w[i] || {}; for (const f of WF) dst.w[i][f] = src.w[i][f]; }
   return dst;
 }
 
@@ -154,14 +218,14 @@ export function writeVehFull(w, v) {
   w.u8(v.id).u8(v.type).u8(v.team);
   for (const f of ['x', 'y', 'z', 'vx', 'vy', 'vz', 'yaw', 'pitch', 'roll', 'turret', 'gun', 'hp', 'throttle', 'fuel']) w.f32(v[f]);
   w.u8(v.onGround | (v.alive << 1));
-  for (let i = 0; i < 4; i++) { const s = v.w[i]; w.f32(s.cd).f32(s.heat).f32(s.lock).u8(s.mag).f32(s.reload).u8(s.alt); }
+  for (let i = 0; i < SEATS_MAX; i++) { const s = v.w[i]; w.f32(s.cd).f32(s.heat).f32(s.lock).u8(s.mag).f32(s.reload).u8(s.alt); }
 }
 export function readVehFull(r, v) {
   v.id = r.u8(); v.type = r.u8(); v.team = r.u8();
   for (const f of ['x', 'y', 'z', 'vx', 'vy', 'vz', 'yaw', 'pitch', 'roll', 'turret', 'gun', 'hp', 'throttle', 'fuel']) v[f] = r.f32();
   const b = r.u8(); v.onGround = b & 1; v.alive = (b >> 1) & 1;
   if (!v.w) v.w = [];
-  for (let i = 0; i < 4; i++) { const s = v.w[i] || (v.w[i] = {}); s.cd = r.f32(); s.heat = r.f32(); s.lock = r.f32(); s.mag = r.u8(); s.reload = r.f32(); s.alt = r.u8(); }
+  for (let i = 0; i < SEATS_MAX; i++) { const s = v.w[i] || (v.w[i] = {}); s.cd = r.f32(); s.heat = r.f32(); s.lock = r.f32(); s.mag = r.u8(); s.reload = r.f32(); s.alt = r.u8(); }
   return v;
 }
 
@@ -184,18 +248,25 @@ export function seatWorld(v, seat, out = [0, 0, 0]) {
 export const TANK_MG_MIN_PITCH = -0.1;
 // Aim direction for a seat's weapon
 export function seatAim(v, seat, yaw, pitch, out = [0, 0, 0]) {
-  if (v.type === VT.TANK && seat === 0) return dirFromAngles(v.turret, v.gun, out);
+  const T = VDEF[v.type].turret;
+  if (T && seat === T.seat) return dirFromAngles(v.turret, v.gun, out);   // (a turret's gun points where the turret has got to)
   if (v.type === VT.TANK && seat === 1) return dirFromAngles(yaw, Math.max(pitch, TANK_MG_MIN_PITCH), out);
-  if (v.type === VT.HELI && seat === 0) return dirFromAngles(v.yaw, -v.pitch * 0.7 - 0.11, out);   // rockets: ~6 deg below the nose (the pilot's reticle follows)
+  if (v.type === VT.HELI && seat === 0) return dirFromAngles(v.yaw, -v.pitch * 0.7 - 0.11, out);
+  const S = VDEF[v.type].seats[seat];
+  if (S?.door) {   // a door gun: out of its own side, a half-turn's arc
+    const out0 = wrapAngle(v.yaw - S.door * Math.PI / 2);
+    return dirFromAngles(out0 + clamp(wrapAngle(yaw - out0), -1.3, 1.3), clamp(pitch, -1.1, 0.4), out);
+  }   // rockets: ~6 deg below the nose (the pilot's reticle follows)
   return dirFromAngles(yaw, pitch, out);
 }
 
 // Muzzle position (world) for a seat's weapon
 export function seatMuzzle(v, seat, yaw, pitch, out = [0, 0, 0]) {
-  const d = seatAim(v, seat, yaw, pitch, [0, 0, 0]);
-  if (v.type === VT.TANK && seat === 0) {
-    toWorld(v.x, v.y, v.z, v.turret, 0, 2.0, 0.2, out);
-    out[0] += d[0] * 5.9; out[1] += d[1] * 5.9; out[2] += d[2] * 5.9;
+  const d = seatAim(v, seat, yaw, pitch, [0, 0, 0]), T = VDEF[v.type].turret;
+  if (T && seat === T.seat) {   // from the pivot out along the barrel (a twin's barrels in turn: alt)
+    const P = T.pivot, side = T.twin ? (v.w[seat].alt ? T.twin : -T.twin) : 0;
+    toWorld(v.x, v.y, v.z, v.turret, P[0] + side, P[1], P[2], out);
+    out[0] += d[0] * T.barrel; out[1] += d[1] * T.barrel; out[2] += d[2] * T.barrel;
     return out;
   }
   if (v.type === VT.HELI && seat === 0) {
@@ -233,6 +304,7 @@ export function shotSpread(dir, spread, seed, out = dir) {
 const tiltTmp = [0, 0, 0, 0];
 export function groundTilt(map, v, out = [0, 0]) {
   const D = VDEF[v.type];
+  if (D.fixed) { out[0] = 0; out[1] = 0; return out; }   // (an emplacement stands level: the snapshot carries no tilt for it)
   if (!D.ground) { out[0] = v.pitch; out[1] = v.roll; return out; }
   const L = D.len * 0.45, W = D.half[0] * 0.9;
   const fx = -Math.sin(v.yaw), fz = -Math.cos(v.yaw), rx = Math.cos(v.yaw), rz = -Math.sin(v.yaw);
@@ -558,7 +630,7 @@ export const HELI_CEILING = 80;
 // descent) and can't lift off again until it's refuelled. A respawned helicopter comes back full.
 export const HELI_FUEL = { time: 200, refill: 15, low: 0.2, hqR: 50, idle: 0.35, climb: 1.6 };   // rates: idle (on the ground, or descending), climb
 function stepHeli(v, inp, map, dt, ev, driven) {
-  const D = VDEF[VT.HELI];
+  const D = VDEF[v.type];
   let tvx = 0, tvz = 0, tvy = 0, tp = 0, tr = 0;
   if (driven) {
     // sitting on its skids the helicopter stays put and the pilot just looks around; it turns toward the view once
@@ -636,7 +708,7 @@ export function wirePose(v) {
 // out of one circle at a time could land inside the next, and the two sides would push a different number of times).
 export function parkedPush(s, pose) {
   if (Math.abs(s.x - pose.x) >= PARKED_REACH || Math.abs(s.z - pose.z) >= PARKED_REACH) return false;   // (asked for every input: distance first)
-  if (!pose.alive || !VDEF[pose.type].ground || s.veh >= 0 || Math.abs(s.y - pose.y) > 2.5 || !isParked(pose)) return false;
+  if (!pose.alive || !(VDEF[pose.type].ground || VDEF[pose.type].fixed) || s.veh >= 0 || Math.abs(s.y - pose.y) > 2.5 || !isParked(pose)) return false;
   const D = VDEF[pose.type], C = D.circles, R = D.radius + PLAYER.radius;
   const fx = -Math.sin(pose.yaw), fz = -Math.cos(pose.yaw), rx = -fz, rz = fx;
   const ox = s.x - pose.x, oz = s.z - pose.z, lx = ox * rx + oz * rz, lz = ox * fx + oz * fz;
@@ -659,8 +731,8 @@ export function parkedPush(s, pose) {
 // its real heading) the shortest way. The server does it for everyone, the client for its own predicted soldier, so
 // walking into one doesn't rubber-band. Returns true if s was moved.
 export function heliPush(s, v, radius = 0.35, height = 1.8) {
-  if (v.type !== VT.HELI || !v.alive || !v.onGround) return false;
-  const D = VDEF[VT.HELI];
+  if (!isHeli(v.type) || !v.alive || !v.onGround) return false;
+  const D = VDEF[v.type];
   if (s.y > v.y + D.cy + D.half[1] - 0.3 || s.y + height < v.y) return false;
   const fx = -Math.sin(v.yaw), fz = -Math.cos(v.yaw), rx = Math.cos(v.yaw), rz = -Math.sin(v.yaw);
   const dx = s.x - v.x, dz = s.z - v.z, lx = dx * rx + dz * rz, lz = dx * fx + dz * fz;
@@ -705,9 +777,12 @@ export function stepSeat(v, seat, inp, dt, ev) {
   if (st.cd > 0) st.cd -= dt;
   if (!S || S.w < 0) return ev;
   const W = VW[S.w];
-  if (v.type === VT.TANK && seat === 0) {
-    v.turret = wrapAngle(v.turret + clamp(wrapAngle(inp.yaw - v.turret), -1.05 * dt, 1.05 * dt));
-    v.gun += clamp(clamp(inp.pitch, -0.14, 0.32) - v.gun, -0.7 * dt, 0.7 * dt);
+  const T = VDEF[v.type].turret;
+  if (T && seat === T.seat) {   // the turret follows the view at its own pace, within its limits (and arc)
+    let want = inp.yaw;
+    if (T.arc) want = wrapAngle(v.yaw + clamp(wrapAngle(inp.yaw - v.yaw), -T.arc, T.arc));
+    v.turret = wrapAngle(v.turret + clamp(wrapAngle(want - v.turret), -T.rate * dt, T.rate * dt));
+    v.gun += clamp(clamp(inp.pitch, T.minPitch, T.maxPitch) - v.gun, -T.pitchRate * dt, T.pitchRate * dt);
   }
   const fire = (inp.buttons & BTN.FIRE) !== 0;
   // heat: builds while the trigger is held (~3 s of fire overheats), bleeds off when released;
@@ -737,7 +812,8 @@ export function stepVehicle(v, inp, map, dt, env, ev = newVehEvent()) {
   const driven = inp !== null;
   const i = inp || NEUTRAL;
   if (VDEF[v.type].cable) { gondolaPlace(v, map, dt); return ev; }
-  if (VDEF[v.type].ground) stepGround(v, i, map, dt, env, ev, driven);
+  if (VDEF[v.type].fixed) { v.vx = v.vy = v.vz = 0; v.onGround = 1; v.throttle = 0; }   // (an emplacement: only its gun moves)
+  else if (VDEF[v.type].ground) stepGround(v, i, map, dt, env, ev, driven);
   else if (VDEF[v.type].boat) stepBoat(v, i, map, dt, ev, driven);
   else stepHeli(v, i, map, dt, ev, driven);
   if (driven) stepSeat(v, 0, i, dt, ev);

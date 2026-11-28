@@ -9,9 +9,10 @@ import {
   createPlayerState, resetLoadout, stepPlayer, shotDirection, shotSeed, pelletDirection, rayPlayer, weaponDamage, eyeHeight, playerHeight, stanceOf, inWire, WIRE, eyePos, leanShift,
 } from '../shared/sim.js';
 import {
-  VT, VW, VDEF, createVehicle, stepVehicle, gondolaCycle, gondolaPlace, stepSeat, newVehEvent, seatWorld, seatMuzzle, seatAim, shotSpread,
+  VT, VW, VDEF, SEATS_MAX, isHeli, createVehicle, stepVehicle, gondolaCycle, gondolaPlace, stepSeat, newVehEvent, seatWorld, seatMuzzle, seatAim, shotSpread,
   rayVehicle, distToVehicle, toWorld, writeVehFull, heliPush, boatSolid, parkedPush, isParked, wirePose,
 } from '../shared/vehicles.js';
+import { extraVehicleSpawns } from './vehicle-spots.js';
 import { C, S, E, HIT, HELLO_FLAG, Writer, Reader, readInput, readHello, writeSelf, writeEnv, readLongStr } from '../shared/protocol.js';
 import { clamp, dirFromAngles, wrapAngle, mulberry32 } from '../fieldkit/core/math.js';
 import { EventQueue, SnapshotSession, createNetStats } from '../fieldkit/server/session.js';
@@ -40,9 +41,9 @@ const NEUTRAL_INPUT = { seq: 0, buttons: 0, yaw: 0, pitch: 0, mx: 0, mz: 0, weap
 export const BOT_NAMES = ['Viper', 'Rook', 'Atlas', 'Kestrel', 'Nomad', 'Grim', 'Hex', 'Echo', 'Talon', 'Mako', 'Brick', 'Saber',
   'Jinx', 'Onyx', 'Raven', 'Dune', 'Flint', 'Ghost', 'Bishop', 'Cobra', 'Sparrow', 'Lynx', 'Vega', 'Wolf', 'Zulu', 'Rex',
   'Kilo', 'Ozzy', 'Pike', 'Quill', 'Shade', 'Torch'];
-const RIFLE_VS_VEH = [0.5, 6, 4]; // rifle bullet damage per vehicle type
+const RIFLE_VS_VEH = [0.5, 6, 4, 0, 4, 1, 0.6, 4, 5, 5]; // rifle bullet damage per vehicle type (VT order)
 const VHIST = 6; // tick, x, y, z, yaw, turret
-const lsTmp = [0, 0, 0], NO_LEAN = [0, 0, 0], eyeTmp = [0, 0, 0], pelletTmp = [0, 0, 0];
+const lsTmp = [0, 0, 0], NO_LEAN = [0, 0, 0], eyeTmp = [0, 0, 0], pelletTmp = [0, 0, 0], guideM = [0, 0, 0], guideA = [0, 0, 0];
 const PHIST = 8; // a soldier's: tick, x, y, z, stance, alive, lean, yaw
 
 // generated battlefields kept above the seed ceiling (SEED_MAX) because they're liked: 1337, the first default map
@@ -75,7 +76,7 @@ class Player {
 
 export const START_COUNTDOWN = 5;   // s from the commander's START to the battle (the match lobby)
 const VT_KEY = Object.fromEntries(Object.entries(VT).map(([name, type]) => [type, name.toLowerCase()]));   // a vehicle type's name in levels.js
-const VMASS = [VT.TANK, VT.JEEP, VT.HELI, VT.GONDOLA, VT.BOAT].reduce((m, t) => { m[t] = t === VT.TANK ? 6 : t === VT.JEEP ? 1 : 2; return m; }, []);   // relative mass for shoving
+const VMASS = [6, 1, 2, 2, 2, 4.5, 6, 2.5, 50, 50];   // relative mass for shoving, by VT (an emplacement doesn't shift)
 
 export class Game {
   constructor({ seed = 1337, seeds = null, level, levels, mapRotation = false, maxPlayers = DEFAULT_PLAYERS, bots = 12, botFill = false, log = console.log, dayMinutes = 24, startHour = 15.5, weather = 'dynamic', botDifficulty = 0.25, seedMax = 0, savedMaps = new Map(), maps = null, botsFixed = false, roundsToWin = 0, waitForStart = false } = {}) {
@@ -137,7 +138,7 @@ export class Game {
     this.wildfire = new Wildfire(this.map);   // trees and bushes lightning set alight, and the fire spreading (server/wildfire.js)
     this.wildfire.onIgnite = (it) => this.evAll().u8(E.BURN).u8(it.kind | 2).u16(it.i).u8(it.dur);
     this.wildfire.onBurnt = (it) => this.evAll().u8(E.BURN).u8(it.kind | 4).u16(it.i).u8(it.dur);
-    this.vehicles = this.map.vehicleSpawns.map((sp, i) => this.makeVehicle(i, sp));
+    this.vehicles = [...this.map.vehicleSpawns, ...extraVehicleSpawns(this.map)].map((sp, i) => this.makeVehicle(i, sp));   // (the map's own, then the newer ones the server places: vehicle-spots.js)
     this.events = new EventQueue(1024);   // events for everyone
     this.parked = []; this.parkedIds = new Uint8Array(256);   // this tick's parked tanks and jeeps (findParked)
     this.common = new Writer(4096);
@@ -195,9 +196,9 @@ export class Game {
   }
 
   makeVehicle(id, sp) {
-    const g = this.map.heightAt(sp.x, sp.z), y = VDEF[sp.type].boat ? Math.max(WATER_LEVEL, g + VDEF[sp.type].draft) : g + (sp.type === VT.HELI ? 0 : 0.05);   // (a boat: afloat)
+    const g = this.map.heightAt(sp.x, sp.z), y = VDEF[sp.type].boat ? Math.max(WATER_LEVEL, g + VDEF[sp.type].draft) : g + (isHeli(sp.type) ? 0 : 0.05);   // (a boat: afloat)
     const v = createVehicle(id, sp.type, sp.team, sp.x, y, sp.z, sp.yaw);
-    v.spawn = sp; v.occ = [-1, -1, -1, -1]; v.hist = new Float32Array(HISTORY_TICKS * VHIST);
+    v.spawn = sp; v.occ = Array(SEATS_MAX).fill(-1); v.hist = new Float32Array(HISTORY_TICKS * VHIST);
     v.make = sp.team;   // the team it was built for: its model and paint, kept when the other side takes it (v.team follows the crew)
     v.stepTick = -99; v.wreckTick = 0; v.wreckUntil = 0; v.hidden = 0; v.lastDamageTick = -9999; v.lastAttacker = -1; v.emptySince = this.tick || 0;
     v.claim = -1; v.claimUntil = 0;
@@ -1004,7 +1005,7 @@ export class Game {
       if (!driver || this.tick - v.stepTick > 8) this.afterVehicleStep(v, stepVehicle(v, null, map, DT, this.envPhys));
       // occupants
       let anyone = false;
-      for (let i = 0; i < 4; i++) {
+      for (let i = 0; i < SEATS_MAX; i++) {
         if (v.occ[i] < 0) continue;
         const p = this.players.get(v.occ[i]);
         if (!p || !p.alive || p.s.veh !== v.id) { v.occ[i] = -1; continue; }
@@ -1125,7 +1126,7 @@ export class Game {
     // the burnt-out wreck (its fire burns in it) stays until the vehicle respawns, but no longer than the type's own time
     v.wreckUntil = this.tick + VDEF[v.type].respawn * TICK_RATE;
     this.evAll().u8(E.VDESTROY).u8(v.id).u8(attacker ? attacker.id : 255);
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < SEATS_MAX; i++) {
       const p = v.occ[i] >= 0 && this.players.get(v.occ[i]);
       v.occ[i] = -1;
       if (p && p.alive) { p.s.veh = -1; this.kill(p, attacker, KW.WRECK, false); }
@@ -1138,7 +1139,7 @@ export class Game {
   stepWreck(v) {
     const g = this.map.groundAt(v.x, v.z, v.y + 0.5);
     if (v.y <= g + 0.02 && v.vy <= 0) { v.y = g; v.vy = 0; v.vx = 0; v.vz = 0; v.wreckLanded = true; return; }   // resting (re-settles if a crater opens under it)
-    const heli = v.type === VT.HELI;
+    const heli = isHeli(v.type);
     v.vy -= (heli ? 13 : 18) * DT;
     const drag = 1 - DT * (heli ? 0.4 : 0.8);
     v.vx *= drag; v.vz *= drag;
@@ -1166,8 +1167,9 @@ export class Game {
       const speed = W.speed;
       this.projectiles.push({
         id: this.projId++ & 0xffff, type: W.proj, owner: p.id, team: p.team, veh: v.id, born: this.tick,
-        x: m[0], y: m[1], z: m[2], vx: dir[0] * speed + (v.type === VT.HELI ? v.vx : 0), vy: dir[1] * speed + (v.type === VT.HELI ? v.vy : 0),
-        vz: dir[2] * speed + (v.type === VT.HELI ? v.vz : 0), life: 6, g: W.gravity, def: W,
+        x: m[0], y: m[1], z: m[2], vx: dir[0] * speed + (isHeli(v.type) ? v.vx : 0), vy: dir[1] * speed + (isHeli(v.type) ? v.vy : 0),
+        vz: dir[2] * speed + (isHeli(v.type) ? v.vz : 0), life: W.life ?? 6, g: W.gravity, def: W,
+        guide: W.guided ? { seat } : null,   // (a TOW: steered by its gunner's aim while they stay on the sight)
       });
       this.evAll().u8(E.VFIRE).u8(v.id).u8(seat).u8(wid).pos(m[0]).pos(m[1]).pos(m[2]).u8(HIT.NONE).i8(0).i8(0).i8(0);
       return;
@@ -1380,6 +1382,29 @@ export class Game {
     return false;
   }
 
+  // a wire-guided missile (VW guided): while its gunner stays on the launcher's sight it turns (at most W.guided
+  // rad/s) toward the point their aim names as far out as it has flown, so it follows the crosshair
+  steerGuided(pr, W) {
+    const g = this.players.get(pr.owner), v = this.vehicles[pr.veh];
+    if (!g || !g.alive || !v || !v.alive || g.s.veh !== v.id || g.s.seat !== pr.guide.seat) { pr.guide = null; return; }
+    const m = seatMuzzle(v, pr.guide.seat, g.s.yaw, g.s.pitch, guideM), a = seatAim(v, pr.guide.seat, g.s.yaw, g.s.pitch, guideA);
+    const flown = Math.hypot(pr.x - m[0], pr.y - m[1], pr.z - m[2]) + 25;
+    const tx = m[0] + a[0] * flown - pr.x, ty = m[1] + a[1] * flown - pr.y, tz = m[2] + a[2] * flown - pr.z, tl = Math.hypot(tx, ty, tz) || 1;
+    const sp = Math.hypot(pr.vx, pr.vy, pr.vz) || 1, k = Math.min(1, W.guided * DT);
+    let vx = pr.vx / sp + (tx / tl - pr.vx / sp) * k, vy = pr.vy / sp + (ty / tl - pr.vy / sp) * k, vz = pr.vz / sp + (tz / tl - pr.vz / sp) * k;
+    const l = Math.hypot(vx, vy, vz) || 1;
+    pr.vx = vx / l * sp; pr.vy = vy / l * sp; pr.vz = vz / l * sp;
+    pr.vy -= pr.g * DT;   // (the motor holds it up: no drop while it's steered)
+  }
+  // a flak round within its fuse's reach of an enemy helicopter
+  flakNear(pr, W) {
+    for (const v of this.vehicles) {
+      if (!v.alive || v.hidden || !isHeli(v.type) || v.team === pr.team || v.onGround) continue;
+      if (Math.hypot(v.x - pr.x, v.y + VDEF[v.type].cy - pr.y, v.z - pr.z) < W.fuse) return true;
+    }
+    return false;
+  }
+
   updateProjectiles() {
     const map = this.map;
     if (this.smokes.length && (this.tick - this.smokes[0].t0) * DT > SMOKE.dur) this.smokes.shift();   // (in the order they popped)
@@ -1388,6 +1413,12 @@ export class Game {
       pr.life -= DT;
       if (pr.type !== PROJ.GRENADE && pr.type !== PROJ.KIT && pr.type !== PROJ.SMOKE && pr.type !== PROJ.MINE && pr.type !== PROJ.BEACON) {
         const W = pr.def;
+        if (pr.guide) this.steerGuided(pr, W);
+        if (W.fuse && this.flakNear(pr, W)) {   // a flak round passing a helicopter: it bursts there
+          this.explode(pr.x, pr.y, pr.z, W.boom, W.radius, W.dmg, W.blockDmg, W.blockRadius, pr.owner, W.kw, W.crater, W.vehDmg, -1);
+          this.projectiles.splice(i, 1);
+          continue;
+        }
         pr.vy += pr.g * DT;
         const sp = Math.hypot(pr.vx, pr.vy, pr.vz), L = sp * DT;
         const dx = pr.vx / sp, dy = pr.vy / sp, dz = pr.vz / sp;
@@ -1886,7 +1917,7 @@ export class Game {
   }
 
   // a flag is taken on the ground: nobody in a helicopter counts, hovering or landed on the square
-  inHeli(p) { return p.s.veh >= 0 && this.vehicles[p.s.veh]?.type === VT.HELI; }
+  inHeli(p) { return p.s.veh >= 0 && isHeli(this.vehicles[p.s.veh]?.type); }
   updateFlags() {
     if (this.tick % (20 * TICK_RATE) === 0) for (const p of this.players.values()) {   // holding an ordered flag of ours, or a point to defend
       const ord = p.alive && this.squadOrder(p);
@@ -2023,7 +2054,7 @@ export class Game {
       p.inputs.length = 0; p.lastInput = { ...NEUTRAL_INPUT }; p.prevButtons = 0; p.hist.fill(0);
       p.events.reset();
     }
-    this.vehicles = this.map.vehicleSpawns.map((sp, i) => this.makeVehicle(i, sp));
+    this.vehicles = [...this.map.vehicleSpawns, ...extraVehicleSpawns(this.map)].map((sp, i) => this.makeVehicle(i, sp));   // (the map's own, then the newer ones the server places: vehicle-spots.js)
     this.botTarget = this.levelBots(); this.balanceBots();   // (each level its own number of bots)
     this.evAll().u8(E.ROUND).u8(0).i8(-1);
     for (const p of [...this.players.values(), ...this.spectators]) if (p.conn?.open) this.sendMap(p);
@@ -2086,12 +2117,12 @@ export class Game {
     for (const v of vis) {
       const D = VDEF[v.type];
       let occ = 0;
-      for (let i = 0; i < 4; i++) if (v.occ[i] >= 0) occ |= 1 << i;
+      for (let i = 0; i < SEATS_MAX; i++) if (v.occ[i] >= 0) occ |= 1 << (i < 4 ? i : i + 1);   // (seats 0-3 in bits 0-3, 4-5 in bits 5-6)
       c.u8(v.id).u8((v.type & 3) | (v.team << 2) | (v.alive << 3) | ((v.hp < D.hp * 0.3 ? 1 : 0) << 4) | (v.onGround << 5) | ((v.w[0].alt & 1) << 6) | ((v.make ?? v.team) << 7));
       c.pos(v.x).pos(v.y).pos(v.z);
       c.u16(((wrapAngle(v.yaw) + Math.PI) / (Math.PI * 2)) * 65535).i8(v.pitch * 100).i8(v.roll * 100);
       c.u16(((wrapAngle(v.turret) + Math.PI) / (Math.PI * 2)) * 65535).i16(v.gun * 10000);
-      c.u8(Math.round(clamp(v.hp / D.hp, 0, 1) * 255)).u8(occ | ((v.type >> 2) << 4)).i8(v.throttle * 127);   // (occupancy bits 0-3; bit 4: the type's third bit)
+      c.u8(Math.round(clamp(v.hp / D.hp, 0, 1) * 255)).u8(occ | (((v.type >> 2) & 1) << 4) | (((v.type >> 3) & 1) << 7)).i8(v.throttle * 127);   // (occupancy; bit 4: the type's third bit, bit 7 its fourth)
       c.i16(v.vx * 64).i16(v.vy * 64).i16(v.vz * 64);
     }
     c.u8(this.projectiles.length);

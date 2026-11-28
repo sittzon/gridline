@@ -1,0 +1,78 @@
+// Where the newer vehicles stand (docs/aaa-plan.md Stage 3): the server places them itself when it loads a map, so no
+// map file changes (generated, saved and authored maps alike, and every map's fingerprint stands). Spawns come after
+// the map's own (map.vehicleSpawns, their ids first): per team an IFV-6 APC, a FLAK-2 AA gun and a UH-12 transport on
+// clear, level, dry ground near its HQ, and a TOW launcher a little toward the enemy; an HMG nest beside each flag,
+// facing out of it (its make the nearer HQ's team; whoever mans it takes it). A spot that can't be found is left out.
+// Only the server: it plays them, and clients learn of them from the snapshots.
+import { VT, VDEF } from '../shared/vehicles.js';
+import { WATER_LEVEL } from '../shared/map.js';
+
+const NEED = {   // clear radius (m), how level (m of height spread), how far from HQ (min, max: searched outward, the nearest spot taken)
+  [VT.APC]: { r: 4.5, flat: 0.8, from: 18, to: 120 },
+  [VT.AA]: { r: 4.5, flat: 0.9, from: 18, to: 120 },
+  [VT.TRANSPORT]: { r: 6, flat: 1.1, from: 20, to: 200 },   // (a pad that also fits a small home island or a steep alpine valley)
+  [VT.ATGUN]: { r: 2.2, flat: 0.6, from: 28, to: 70 },
+};
+
+export function extraVehicleSpawns(map) {
+  if (map._extraSpawns) return map._extraSpawns;
+  const taken = map.vehicleSpawns.map((sp) => [sp.x, sp.z, 8]);
+  const bound = (map.playBound ?? 180) - 15, out = [];
+  const dry = (x, z) => (map.solidAt ? map.solidAt(x, z) : map.heightAt(x, z)) > WATER_LEVEL + 0.4;
+  const clear = (x, z, r, flat) => {
+    if (Math.abs(x) > bound || Math.abs(z) > bound || !dry(x, z)) return false;
+    const h = map.heightAt(x, z);
+    for (let k = 0; k < 8; k++) {
+      const a = k * Math.PI / 4, px = x + Math.cos(a) * r, pz = z + Math.sin(a) * r;
+      if (!dry(px, pz) || Math.abs(map.heightAt(px, pz) - h) > flat) return false;
+    }
+    if (map.queryBoxes(x - r, h - 0.5, z - r, x + r, h + 4, z + r, []).length) return false;
+    for (const t of map.trees || []) if (Math.abs(t.x - x) < r + 2.5 && Math.abs(t.z - z) < r + 2.5 && Math.hypot(t.x - x, t.z - z) < r + 2.5) return false;   // (out from under the trees: a canopy hides it, a trunk blocks it)
+    for (const b of map.bushes || []) if (Math.abs(b.x - x) < r + 2 && Math.abs(b.z - z) < r + 2 && Math.hypot(b.x - x, b.z - z) < r * 0.5 + (b.r ?? 1) * 0.6) return false;   // (nor in a bush: a gun in one can't be seen; a hull may stand in its edge)
+    for (const [tx, tz, tr] of taken) if (Math.hypot(tx - x, tz - z) < tr + r) return false;
+    if (map.roads?.length && map.roadDist && map.roadDist(x, z) < 2.5) return false;   // (not on a road: it'd block it)
+    return true;
+  };
+  const place = (type, team, cx, cz, need, yaw, toward) => search(type, team, cx, cz, need, yaw, toward)
+    || search(type, team, cx, cz, { r: need.r * 0.85, flat: need.flat * 1.6, from: need.from, to: need.to * 1.6 }, yaw, toward);   // (a cramped HQ: a little less level, further out)
+  const search = (type, team, cx, cz, need, yaw, toward) => {
+    for (let r = need.from; r <= need.to; r += 3) {
+      for (let k = 0; k < 24; k++) {
+        // (the side toward the enemy first, round from there)
+        const a = toward + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * (Math.PI / 12), x = cx + Math.cos(a) * r, z = cz + Math.sin(a) * r;
+        if (!clear(x, z, need.r, need.flat)) continue;
+        taken.push([x, z, need.r + 2]);
+        out.push({ type, team, x, z, yaw: yaw ?? Math.atan2(-(Math.cos(toward)), -(Math.sin(toward))), extra: true });
+        return true;
+      }
+    }
+    return false;
+  };
+  for (const team of [0, 1]) {
+    const hq = map.hqs?.[team], foe = map.hqs?.[1 - team];
+    if (!hq || !foe) continue;
+    const toward = Math.atan2(foe.z - hq.z, foe.x - hq.x);   // (in x, z: the angle a spot's offset is laid along)
+    const face = Math.atan2(-(foe.x - hq.x), -(foe.z - hq.z));   // (a vehicle's yaw facing the enemy: -z is yaw 0)
+    for (const type of [VT.APC, VT.AA, VT.TRANSPORT, VT.ATGUN]) place(type, team, hq.x, hq.z, NEED[type], face, toward);
+  }
+  // an HMG nest beside each flag, facing out of its square (the nearer HQ's make)
+  for (const f of map.flags || []) {
+    const d0 = Math.hypot(f.x - (map.hqs?.[0]?.x ?? 0), f.z - (map.hqs?.[0]?.z ?? 0)), d1 = Math.hypot(f.x - (map.hqs?.[1]?.x ?? 0), f.z - (map.hqs?.[1]?.z ?? 0));
+    const team = d0 <= d1 ? 0 : 1, foe = map.hqs?.[1 - team] ?? { x: 0, z: 0 };
+    const toward = Math.atan2(foe.z - f.z, foe.x - f.x);
+    for (let r = 9; r <= 18; r += 1.5) {
+      let done = false;
+      for (let k = 0; k < 16 && !done; k++) {
+        const a = toward + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * (Math.PI / 8), x = f.x + Math.cos(a) * r, z = f.z + Math.sin(a) * r;
+        if (!clear(x, z, 1.8, 0.5)) continue;
+        taken.push([x, z, 3.5]);
+        out.push({ type: VT.HMG, team, x, z, yaw: Math.atan2(-(x - f.x), -(z - f.z)), extra: true });   // (its gun outward)
+        done = true;
+      }
+      if (done) break;
+    }
+  }
+  for (const sp of out) if (!VDEF[sp.type]) throw new Error('vehicle-spots: unknown type ' + sp.type);
+  map._extraSpawns = out;
+  return out;
+}

@@ -2,7 +2,7 @@
 import { Renderer, startShaders, shadersSettled, fxBase, timePrograms, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK, QUALITY, withRelief, titlePreset, renderSize, deviceClass, resScale } from './renderer.js';
 import { Effects, LEAF, LEAF_COLS } from './particles.js';
 import { streamMeshes } from '/fieldkit/assets/meshes.js';
-import { RELOAD_KEYS, ShapeWriter, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh } from './models.js';
+import { RELOAD_KEYS, ShapeWriter, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR } from './models.js';
 import { loadCharacters, Rig, animate, armIK, writePalette, bonePos, boneMat, WHEEL_GRIP } from './characters.js';
 import { Audio } from './audio.js';
 import { houseDetail } from './houses.js';
@@ -31,7 +31,7 @@ import { createPlayerState, copyPlayerState, stepPlayer, shotDirection, shotSeed
 import { readSelf, readEnv, readRosterEntry, quantizeInput, E, HIT, JOIN } from '/shared/protocol.js';
 import { PROTOCOL_VERSION, botSkillName, DT, TICK_RATE, WEAPONS, PRIMARIES, LOADOUTS, primaryFor, primaryWith, attachFor, attByte, attParts, OPTICS, GRIPS, MUZZLES, weaponIn, isGunKW, START_TICKETS, FLAG, PROJ, SNAPSHOT_EVERY, PLAYER, BOOM, KW, KW_NAMES, BTN, AMMO_CRATE, CLASS, CLASS_NAMES, ABILITY, KIT, SMOKE, GADGETS, AID, GRENADE, CALLOUT, CALLOUT_LABELS, SPOT, BEACON_SPAWN, RIFLE_HANDLING, SURFACE, TEAM_NAMES, MOVE, LEAN } from '/shared/constants.js';
 import {
-  VT, VW, VDEF, copyVehicle, readVehFull, stepVehicle, stepSeat, newVehEvent, seatWorld, seatMuzzle, seatAim, shotSpread, TANK_MG_MIN_PITCH,
+  VT, VW, VDEF, isHeli, copyVehicle, readVehFull, stepVehicle, stepSeat, newVehEvent, seatWorld, seatMuzzle, seatAim, shotSpread, TANK_MG_MIN_PITCH,
   groundTilt, rayVehicle, distToVehicle, toWorld, heliPush, boatSolid, parkedPush, HELI_FUEL,
 } from '/shared/vehicles.js';
 import { lerp, lerpAngle, clamp, mat4, wrapAngle, dirFromAngles, smoothstep } from '/fieldkit/core/math.js';
@@ -930,7 +930,7 @@ function screenFx(eye, fov, dt) {
   for (const p of plumes) { const age = G.time - p.t0; const fire = age < 3 ? age / 3 : 1 - clamp((age - p.dur * 0.6) / (p.dur * 0.4), 0, 1); if (fire > 0.05) src.push([p.x, p.y + 2.5, p.z, 3.5 * p.k, fire]); }
   for (const rv of G.vehicles.values()) {
     if (rv.burning && rv.alive) src.push([rv.x, rv.y + 2.6, rv.z, 2.5, 0.8]);
-    else if (rv.alive && rv.type === VT.TANK && (rv.occ & 1)) { const p = toWorld(rv.x, rv.y, rv.z, rv.yaw, 0, 2.2, -2.6, [0, 0, 0]); src.push([p[0], p[1], p[2], 1.8, 0.62]); }   // engine deck haze
+    else if (rv.alive && VDEF[rv.type].tracked && (rv.occ & 1)) { const p = toWorld(rv.x, rv.y, rv.z, rv.yaw, 0, 2.2, -2.6, [0, 0, 0]); src.push([p[0], p[1], p[2], 1.8, 0.62]); }   // engine deck haze
   }
   for (let i = G.heat.length - 1; i >= 0; i--) { const h = G.heat[i]; h.t += dt; if (h.t > h.life) { G.heat.splice(i, 1); continue; } src.push([h.x, h.y, h.z, h.r, 1 - h.t / h.life]); }
   let n = 0;
@@ -1042,7 +1042,7 @@ function drawWires(dt, eye) {
   for (let i = wireKicks.length - 1; i >= 0; i--) if ((wireKicks[i].t += dt) > 0.2) wireKicks.splice(i, 1);
   const wind = (G.env.windSpeed || 0) * (0.5 + G.env.rain * 0.8);
   wireHelis.length = 0;   // helicopters with their rotors up to speed (their downwash shakes the wires), once a frame
-  for (const v of G.vehicles.values()) if (v.type === VT.HELI && v.rotorSpeed > 10) wireHelis.push(v);
+  for (const v of G.vehicles.values()) if (isHeli(v.type) && v.rotorSpeed > 10) wireHelis.push(v);
   for (const sp of wireSpans) {
     if (!G.visAlive[sp.boxes[0]] || !G.visAlive[sp.boxes[1]]) continue;   // a felled pole or a shot-away wall drops its spans
     const mx = (sp.a[0] + sp.b[0]) / 2, mz = (sp.a[2] + sp.b[2]) / 2;
@@ -2330,7 +2330,7 @@ function onSnapshot(r) {
       turret: (r.u16() / 65535) * Math.PI * 2 - Math.PI, gun: r.i16() / 10000, hp: r.u8() / 255, occ: r.u8(), throttle: r.i8() / 127,
       vx: r.i16() / 64, vy: r.i16() / 64, vz: r.i16() / 64,
     };
-    v.type |= ((v.occ >> 4) & 1) << 2; v.occ &= 15;   // (the type's third bit rides in the occupancy byte)
+    v.type |= (((v.occ >> 4) & 1) << 2) | (((v.occ >> 7) & 1) << 3); v.occ = (v.occ & 15) | (((v.occ >> 5) & 3) << 4);   // (the type's third and fourth bits ride in the occupancy byte, bits 4 and 7; seats 4-5 in bits 5-6: rv.occ is then a plain bit per seat)
     vehicles.set(id, v);
   }
   const projs = new Map();
@@ -2380,7 +2380,7 @@ function solidVehiclesPred(p) {
   const latest = net.snaps[net.snaps.length - 1];
   if (latest) for (const v of latest.vehicles.values()) parkedPush(p, v);
   for (const rv of G.vehicles.values()) {
-    if (rv.type === VT.HELI) heliPush(p, rv, PLAYER.radius, PLAYER.height);
+    if (isHeli(rv.type)) heliPush(p, rv, PLAYER.radius, PLAYER.height);
     else if (rv.type === VT.BOAT) boatSolid(p, rv, PLAYER.radius, PLAYER.height, DT);   // (its deck to stand on, its hull to bump into)
   }
 }
@@ -2442,7 +2442,7 @@ function reconcile(ack) {
       G.predVeh = copyVehicle({}, G.serverVeh); G.prevVeh = copyVehicle({}, G.serverVeh); G.vehVisOff = [0, 0, 0]; input.inVehicle = true; input.adsLatch = false; G.lastSeat = s.seat;
       // climbed in from on foot: look where the vehicle points (the enter animation turns the view there too), so
       // the mouse/stick starts from the vehicle's heading instead of wherever the soldier was facing
-      if (wasVeh < 0) { hintUsed('enter'); input.yaw = G.serverVeh.yaw; input.pitch = G.serverVeh.type === VT.HELI ? -0.05 : -0.08; }
+      if (wasVeh < 0) { hintUsed('enter'); input.yaw = G.serverVeh.yaw; input.pitch = isHeli(G.serverVeh.type) ? -0.05 : -0.08; }
     }
     else if (s.seat !== G.lastSeat) { hintUsed('seat'); G.lastSeat = s.seat; }
     else copyVehicle(G.predVeh, G.serverVeh);
@@ -2517,7 +2517,7 @@ function onEvents(r) {
         break;
       }
       case E.HIT: { r.u8(); const dmg = r.u8(), f = r.u8(); hud.hitmarker(f & 1, f & 2, BLAST_KW.has(f >> 2), dmg); audio.hit(f & 1, f & 2); break; }
-      case E.VHIT: { const vt = G.vehicles.get(r.u8())?.type, dmg = r.u16(), dead = r.u8(); hud.hitmarker(false, dead); hud.vehicleHit(dmg); audio.vehicleHit(vt === VT.TANK, dmg <= 1, dead); if (dead) hud.notice('VEHICLE DESTROYED  +300', '#f2c14e', 2.5, 2); break; }
+      case E.VHIT: { const vt = G.vehicles.get(r.u8())?.type, dmg = r.u16(), dead = r.u8(); hud.hitmarker(false, dead); hud.vehicleHit(dmg); audio.vehicleHit(!!VDEF[vt]?.armour, dmg <= 1, dead); if (dead) hud.notice('VEHICLE DESTROYED  +300', '#f2c14e', 2.5, 2); break; }
       case E.DAMAGE: {
         const a = r.u8(), dmg = r.u8(), x = r.pos(), z = r.pos(), kind = r.u8();
         // any damage flashes the screen's edges red, a wire cut as much as a bullet; bullets and blasts also jolt
@@ -2529,7 +2529,7 @@ function onEvents(r) {
         const angle = a === G.myId || a === 255 ? null : Math.atan2(origin.x - x, origin.z - z);
         if (angle !== null) hud.damageFrom(angle, dmg, blast);
         if (blast || isGunKW(kind) || kind === KW.KNIFE) viewKick(origin.x - x, origin.z - z, dmg, blast, !!G.predVeh);
-        audio.hurt(angle, G.predVeh?.type === VT.TANK);
+        audio.hurt(angle, !!VDEF[G.predVeh?.type]?.armour);
         break;
       }
       case E.EXPLODE: {
@@ -2736,7 +2736,8 @@ function processEvents(renderTick) {
         if (miss < 5 && rv.team !== G.team && G.alive) G.suppress = Math.min(1, G.suppress + 0.18 * (1 - miss / 5) + 0.05);
       } else {
         const d = seatAim(rv, e.seat, 0, 0, [0, 0, 0]);
-        if (W.proj === PROJ.SHELL) { fx.cannonBlast(e.x, e.y, e.z, d[0], d[1], d[2]); audio.cannon([e.x, e.y, e.z], false); rv.recoil = 1; }
+        if (W.proj === PROJ.SHELL && e.w !== 0) { fx.muzzle(e.x, e.y, e.z, d[0], d[1], d[2], true); audio.shot([e.x, e.y, e.z], 0, false, VSHOT[e.w]); rv.recoil = 0.4; }   // (the autocannon, the flak: a heavy gun, not the tank's cannon)
+        else if (W.proj === PROJ.SHELL) { fx.cannonBlast(e.x, e.y, e.z, d[0], d[1], d[2]); audio.cannon([e.x, e.y, e.z], false); rv.recoil = 1; }
         else { fx.muzzle(e.x, e.y, e.z, d[0], d[1], d[2], true); audio.shot([e.x, e.y, e.z], 1, false); }
       }
     } else if (e.type === E.TOPPLE) {
@@ -2818,7 +2819,7 @@ function processEvents(renderTick) {
         if (b.kind === KIND.GLASS) { fx.glassShatter(b); audio.glass([bx, (b.min[1] + b.max[1]) / 2, bz]); continue; }   // a pane bursts
         if (b.sign) { knockSign(b); continue; }                                                                          // signpost run down
         if (b.prop === 'tpole') { knockPole(b); continue; }                                                             // telephone pole felled
-        if (b.surface === 'pipe') { const veh = [...G.vehicles.values()].find((rv) => rv.type === VT.TANK && Math.hypot(rv.x - bx, rv.z - bz) < 6); pipeBurst(b, veh, !veh && !pipeFire); pipeFire = pipeFire || !veh; continue; }   // a pipe broken: run over, or blown apart (one fire an event)
+        if (b.surface === 'pipe') { const veh = [...G.vehicles.values()].find((rv) => VDEF[rv.type].crush >= 2 && Math.hypot(rv.x - bx, rv.z - bz) < 6); pipeBurst(b, veh, !veh && !pipeFire); pipeFire = pipeFire || !veh; continue; }   // a pipe broken: run over, or blown apart (one fire an event)
         if (b.kind === KIND.FENCE) { fenceSmashed(b); G.staticDirty = true; continue; }                                 // driven through
         if (b.barrel || b.hay) {   // knocked loose by a vehicle (the nearest moving one), or burst by a blast
           let veh = null, best = 6;
@@ -2828,7 +2829,7 @@ function processEvents(renderTick) {
         if (b.kind === KIND.SANDBAG && !(e.fell && e.fell.has(id))) {   // driven through: bags thrown along the vehicle's path
           let veh = null, best = 6;
           for (const v of G.vehicles.values()) { const d = Math.hypot(v.x - bx, v.z - bz); if (v.alive && d < best && Math.hypot(v.vx || 0, v.vz || 0) > 1) { best = d; veh = v; } }
-          if (veh) { fx.sandbagBurst(b, veh.vx, veh.vz, veh.type === VT.TANK); cx += bx; cy += b.min[1]; cz += bz; n++; G.staticDirty = true; continue; }
+          if (veh) { fx.sandbagBurst(b, veh.vx, veh.vz, VDEF[veh.type].crush >= 2); cx += bx; cy += b.min[1]; cz += bz; n++; G.staticDirty = true; continue; }
         }
         if (e.fell && e.fell.has(id)) { fx.fallBlock(b, G.lastBlast, b.fr === undefined ? 0 : map.frames[b.fr].yaw); continue; } // lost support: drops intact, breaks on landing
         fx.destroyBlock(b);
@@ -2855,7 +2856,7 @@ function processEvents(renderTick) {
       const rv = G.vehicles.get(e.vid);
       if (rv) {
         rv.destroyedAt = G.time;
-        if (rv.type === VT.HELI) rv.plumeOnLanding = true;   // shot down: it burns where it comes down, not where it was hit
+        if (isHeli(rv.type)) rv.plumeOnLanding = true;   // shot down: it burns where it comes down, not where it was hit
         else addPlume(rv.x, rv.y + 1.2, rv.z, 70 + Math.random() * 40, rv.type === VT.JEEP ? 0.8 : 1.1, e.vid);
       }
     } else if (e.type === E.THROW) {
@@ -2929,7 +2930,7 @@ function onLocalCrush(ids, v) {
     if (b.surface === 'pipe') { pipeBurst(b, v); continue; }
     if (b.kind === KIND.FENCE) { fenceSmashed(b, v); G.staticDirty = true; continue; }
     if (b.barrel || b.hay) { launchProp(b, v.vx, v.vz); continue; }
-    if (b.kind === KIND.SANDBAG) { fx.sandbagBurst(b, v.vx, v.vz, v.type === VT.TANK); audio.crumble([(b.min[0] + b.max[0]) / 2, b.min[1], (b.min[2] + b.max[2]) / 2]); G.staticDirty = true; continue; }
+    if (b.kind === KIND.SANDBAG) { fx.sandbagBurst(b, v.vx, v.vz, VDEF[v.type].crush >= 2); audio.crumble([(b.min[0] + b.max[0]) / 2, b.min[1], (b.min[2] + b.max[2]) / 2]); G.staticDirty = true; continue; }
     if (b.kind === KIND.TRUNK) {
       if (!renderer.fellTree(id, v.yaw + Math.PI, false, 1.1)) { G.staticDirty = true; knockLamp(id, v); }
       fx.impact((b.min[0] + b.max[0]) / 2, b.min[1] + 0.5, (b.min[2] + b.max[2]) / 2, 0, 1, 0, 2, [0.3, 0.22, 0.14]);
@@ -2937,6 +2938,8 @@ function onLocalCrush(ids, v) {
   }
 }
 
+// the vehicles' quicker guns voiced from the rifle's recordings (audio.js _rifleShot: slower and heavier, with a kick)
+const VSHOT = { 3: { rate: 0.6, weight: 2 }, 4: { rate: 0.72, weight: 1.8 } };   // (VW: the 30 mm, the flak)
 function onLocalVehicleFire(ev, inp) {
   const W = VW[ev.fired];
   const rv = myVehicleRender();
@@ -2946,7 +2949,8 @@ function onLocalVehicleFire(ev, inp) {
   const d = seatAim(src, ev.seat, inp.yaw, inp.pitch, [0, 0, 0]);
   G.shake = Math.min(1.2, G.shake + W.shake);
   if (W.kind !== 'hitscan') {
-    if (W.proj === PROJ.SHELL) { fx.cannonBlast(m[0], m[1], m[2], d[0], d[1], d[2]); audio.cannon(null, true); rv.recoil = 1; G.recoilV += 1.5; G.cannonCycle = rv.id; }
+    if (W.proj === PROJ.SHELL && ev.fired !== 0) { fx.muzzle(m[0], m[1], m[2], d[0], d[1], d[2], true); audio.shot(null, 0, true, VSHOT[ev.fired]); rv.recoil = 0.4; G.recoilV += 0.25; }
+    else if (W.proj === PROJ.SHELL) { fx.cannonBlast(m[0], m[1], m[2], d[0], d[1], d[2]); audio.cannon(null, true); rv.recoil = 1; G.recoilV += 1.5; G.cannonCycle = rv.id; }
     else { fx.muzzle(m[0], m[1], m[2], d[0], d[1], d[2], true); audio.shot(null, 1, true); }
     return;
   }
@@ -3124,7 +3128,7 @@ function mastFocus(me) {
   const [dx, dz] = towerDirVec(best.dir), x = best.x + dx * TOWER.height * 0.33, z = best.z + dz * TOWER.height * 0.33;
   return { x, y: map.heightAt(x, z) + 1, z };
 }
-const leanTmp = [0, 0, 0], leanTmp2 = [0, 0, 0], pelletTmp = [0, 0, 0];
+const leanTmp = [0, 0, 0], leanTmp2 = [0, 0, 0], pelletTmp = [0, 0, 0], doorTmp = [0, 0, 0];
 function camEye() {
   if (G.camEye) return G.camEye;
   const p = G.pred;
@@ -3143,9 +3147,10 @@ function vehicleCamera(rv, yaw, pitch) {
   const S = VDEF[rv.type].seats[G.pred.seat];
   const cp = Math.cos(pitch), d = [-Math.sin(yaw) * cp, Math.sin(pitch), -Math.cos(yaw) * cp];
   let eye;
-  if (S.cam === 'turret') {
-    const pv = toWorld(rv.x, rv.y, rv.z, rv.turret, 0, 2.0, 0.2, [0, 0, 0]);
-    eye = [pv[0] - d[0] * 8.5, pv[1] + 1.7 - d[1] * 8.5, pv[2] - d[2] * 8.5];
+  if (S.cam === 'turret') {   // over the turret, behind it (the tank's, the APC's, the AA gun's)
+    const T = VDEF[rv.type].turret, P = T?.pivot ?? [0, 2.0, 0.2], back = rv.type === VT.APC ? 7 : 8.5;
+    const pv = toWorld(rv.x, rv.y, rv.z, rv.turret, P[0], P[1], P[2], [0, 0, 0]);
+    eye = [pv[0] - d[0] * back, pv[1] + 1.7 - d[1] * back, pv[2] - d[2] * back];
   } else if (S.cam === 'gun') {
     if (rv.type === VT.JEEP) {
       // jeep gunner: over the standing gunner's helmet, looking along the gun (which turns under the view)
@@ -3597,7 +3602,7 @@ function frameBody(now) {
     * (1 + 0.06 * G.sprintT + (G.mvKind === MOVE.SLIDE ? 0.05 * (G.mvCam || 0) : 0));
   if (inVeh && VDEF[inVeh.type].seats[s.seat].cam === 'chin') fov = fovBase * 0.85;
   // in a tank, aim zooms the view a little (the cannon and the roof gun alike); eased, visual only
-  G.vehZoomT = (G.vehZoomT || 0) + ((inVeh && inVeh.type === VT.TANK && G.aimHeld ? 1 : 0) - (G.vehZoomT || 0)) * Math.min(1, dt * 10);
+  G.vehZoomT = (G.vehZoomT || 0) + ((inVeh && VDEF[inVeh.type].turret?.seat === G.pred.seat && G.aimHeld ? 1 : 0) - (G.vehZoomT || 0)) * Math.min(1, dt * 10);   // (a turret's sight zooms: the tank, APC, AA, the gun nests)
   if (G.vehZoomT > 0.001) fov *= lerp(1, 0.72, G.vehZoomT);
   if (deathFov) fov = deathFov;
   if (spawnK < 1) fov = lerp(OVERHEAD_FOV, fov, spawnK);
@@ -4078,7 +4083,7 @@ function updateVehiclesRender(renderTick, dt) {
       rv.onGround = Q.onGround; rv.throttle = Q.throttle;
     }
     rv.steer += (clamp(wrapAngle(rv.yaw - prevYaw) / Math.max(dt, 1e-3) * 0.5, -0.5, 0.5) - rv.steer) * Math.min(1, dt * 8);
-    if (rv.type === VT.HELI || rv.type === VT.GONDOLA) { rv.pitch = rv.pitchS; rv.roll = rv.rollS; }
+    if (isHeli(rv.type) || rv.type === VT.GONDOLA) { rv.pitch = rv.pitchS; rv.roll = rv.rollS; }
     else if (rv.type === VT.BOAT) {   // afloat: its own trim from the sim, plus a little swell (visual only, calmer under way)
       const sw = rv.onGround ? 0 : (0.35 + G.env.windSpeed * 0.06) * (1 - 0.6 * Math.min(1, Math.hypot(rv.vx, rv.vz) / 10)), t = G.time + id * 1.7;
       rv.pitch = rv.pitchS + Math.sin(t * 1.1) * 0.025 * sw; rv.roll = rv.rollS + Math.sin(t * 0.83 + 1) * 0.04 * sw;
@@ -4094,8 +4099,8 @@ function updateVehiclesRender(renderTick, dt) {
     }
     const fwdSpeed = -Math.sin(rv.yaw) * rv.vx - Math.cos(rv.yaw) * rv.vz;
     rv.speed = Math.hypot(rv.vx, rv.vz);
-    if (rv.type !== VT.HELI && rv.type !== VT.GONDOLA && rv.type !== VT.BOAT) updateSuspension(rv, fwdSpeed, dt);
-    const spin = fwdSpeed * dt / (rv.type === VT.TANK ? 0.3 : 0.42) * -1;
+    if (!isHeli(rv.type) && rv.type !== VT.GONDOLA && rv.type !== VT.BOAT && !VDEF[rv.type].fixed) updateSuspension(rv, fwdSpeed, dt);
+    const spin = fwdSpeed * dt / (VDEF[rv.type].tracked ? 0.3 : 0.42) * -1;
     rv.wheel += spin;
     // jeep handbrake locks the rear wheels dead (our own Space as driver; other jeeps when they slide hard)
     rv.hb = rv.type === VT.JEEP && ((G.pred.veh === id && G.pred.seat === 0 && input.keys.has('Space')) || (rv.slip || 0) > 0.35);
@@ -4106,6 +4111,7 @@ function updateVehiclesRender(renderTick, dt) {
     rv.rotorSpeed += (spinTarget - rv.rotorSpeed) * Math.min(1, dt * 0.6);
     rv.rotor += rv.rotorSpeed * dt;
     rv.recoil = Math.max(0, rv.recoil - dt * 2.5);
+    if (rv.type === VT.AA) rv.radar = ((rv.radar || 0) + dt * (rv.alive && rv.occ ? 4 : 0.6)) % (Math.PI * 2);   // (the search radar turns, quicker crewed)
     if (rv.spotted > 0) rv.spotted -= dt;
     rv.occupied = rv.occ !== 0;
   }
@@ -4196,7 +4202,7 @@ const riderBody = mat4.create(), riderRoot = mat4.create(), riderTmp = mat4.crea
 function vehicleBody(rv, out) {
   const S = rv.susp;
   if (rv.type === VT.GONDOLA) return mat4.compose(out, rv.x, rv.y, rv.z, rv.yaw, rv.swayP || 0, rv.swayR || 0, 1, 1, 1);
-  if (rv.type === VT.TANK && S) return mat4.compose(out, rv.x, rv.y + S.h, rv.z, rv.yaw, (rv.pitch || 0) + S.p, (rv.roll || 0) + S.r, 1, 1, 1);
+  if (VDEF[rv.type].tracked && S) return mat4.compose(out, rv.x, rv.y + S.h, rv.z, rv.yaw, (rv.pitch || 0) + S.p, (rv.roll || 0) + S.r, 1, 1, 1);
   mat4.compose(out, rv.x, rv.y + (rv.bob || 0), rv.z, rv.yaw, rv.pitch || 0, rv.roll || 0, 1, 1, 1);
   if (rv.type === VT.JEEP && S && !rv.far) {   // (writeVehicle's vBody: pivoting about the axle line)
     mat4.compose(riderTmp, 0, 0.6 + S.h, 0, 0, S.p, S.r, 1, 1, 1); mat4.multiply(out, out, riderTmp);
@@ -4271,6 +4277,16 @@ function writeRider(p, yaw, pitch) {
     mat4.multiply(wheelM, B, wheelM1);
     wheel = p.seat === 0 ? { m: wheelM, r: mat4.transformPoint(wheelM, 0.15, 0, 0.06, wheelR), l: mat4.transformPoint(wheelM, -0.15, 0, 0.06, wheelL) }
       : { m: wheelM, r: mat4.transformPoint(wheelM, 0.075, 0.02, 0.5, wheelR), l: mat4.transformPoint(wheelM, -0.075, 0.02, 0.5, wheelL) };
+  } else if (rv.type === VT.TRANSPORT && (p.seat === 1 || p.seat === 2)) {   // a door gunner on his gun's spade grips
+    const a = rv.doorAims?.[p.seat - 1], sx = p.seat === 2 ? 1 : -1;
+    mat4.compose(wheelM1, sx * THELI_DOOR[0], THELI_DOOR[1], THELI_DOOR[2], (a ? a.yaw : rv.yaw - sx * Math.PI / 2) - rv.yaw, (a ? a.pitch : -0.25) - (rv.pitch || 0), 0, 1, 1, 1);
+    mat4.multiply(wheelM, B, wheelM1);
+    wheel = { m: wheelM, r: mat4.transformPoint(wheelM, 0.075, 0.02, 0.5, wheelR), l: mat4.transformPoint(wheelM, -0.075, 0.02, 0.5, wheelL) };
+  } else if (VDEF[rv.type].fixed) {   // at an emplacement: both hands on the gun as it traverses (the HMG's spade grips, the TOW's handles)
+    mat4.compose(wheelM1, 0, rv.type === VT.HMG ? 1.0 : 1.05, 0, rv.turret - rv.yaw, rv.gun || 0, 0, 1, 1, 1);
+    mat4.multiply(wheelM, B, wheelM1);
+    const z = rv.type === VT.HMG ? 0.35 : 0.4, y = rv.type === VT.HMG ? 0.06 : 0.02, x = rv.type === VT.HMG ? 0.08 : 0.16;
+    wheel = { m: wheelM, r: mat4.transformPoint(wheelM, x, y, z, wheelR), l: mat4.transformPoint(wheelM, -x, y, z, wheelL) };
   } else if (rv.type === VT.TANK && p.seat === 1) {   // the tank's loader mans the roof gun from the open hatch
     mat4.compose(wheelM1, TANK_TURRET[0], TANK_TURRET[1], TANK_TURRET[2], rv.turret - rv.yaw, 0, 0, 1, 1, 1);
     mat4.multiply(wheelM, B, wheelM1);
@@ -4297,7 +4313,7 @@ function writeVehicles(dt, night, lights, occupiedVehicle) {
     const h = hulks[i];
     if (G.time > h.until) { hulks.splice(i, 1); continue; }
     { const d = Math.hypot(h.v.x - eye[0], h.v.y - eye[1], h.v.z - eye[2]); h.v.lod = vehLod(d); h.v.far = h.v.lod >= 2; }
-    const vw = draw && writerFor(h.v.x, h.v.y + 1.5, h.v.z, h.v.type === VT.HELI ? 8 : 4.5);
+    const vw = draw && writerFor(h.v.x, h.v.y + 1.5, h.v.z, isHeli(h.v.type) ? 8 : 4.5);
     if (vw) writeVehicle(vw, h.v);
   }
   for (const rv of G.vehicles.values()) {
@@ -4311,10 +4327,21 @@ function writeVehicles(dt, night, lights, occupiedVehicle) {
     else for (const p of G.remote.values()) if (p.veh === rv.id && p.seat === gunSeat) { gunner = p; break; }
     gunner ||= window.BF?.debugRiders?.find((d) => d.veh === rv.id && d.seat === gunSeat) || null;   // dev hook
     rv.mgYaw = gunner ? gunner.yaw : (rv.type === VT.TANK ? rv.turret : rv.yaw);
+    if (rv.type === VT.TRANSPORT) {   // the transport's two door gunners (seats 1, 2): each gun where its gunner aims
+      rv.doorAims ||= [null, null];
+      for (let i = 0; i < 2; i++) {
+        const seat = i + 1;
+        let a = null;
+        if (G.pred.veh === rv.id && G.pred.seat === seat) a = { yaw: input.yaw, pitch: input.pitch };
+        else for (const p of G.remote.values()) if (p.veh === rv.id && p.seat === seat) { a = p; break; }
+        if (a) { const d = seatAim(rv, seat, a.yaw, a.pitch, doorTmp); rv.doorAims[i] = { yaw: Math.atan2(-d[0], -d[2]), pitch: Math.asin(clamp(d[1], -1, 1)) }; }
+        else rv.doorAims[i] = null;
+      }
+    }
     rv.mgPitch = gunner ? (rv.type === VT.TANK ? Math.max(gunner.pitch, TANK_MG_MIN_PITCH) : gunner.pitch) : (rv.type === VT.HELI ? -0.2 : 0);
     rv.lights = night > 0.4 && (rv.occ & 1);
     { const d = Math.hypot(rv.x - eye[0], rv.y - eye[1], rv.z - eye[2]); rv.lod = vehLod(d); rv.far = rv.lod >= 2; }
-    const vw = draw && writerFor(rv.x, rv.y + 1.5, rv.z, rv.type === VT.HELI ? 8 : 4.5);
+    const vw = draw && writerFor(rv.x, rv.y + 1.5, rv.z, isHeli(rv.type) ? (rv.type === VT.TRANSPORT ? 9.5 : 8) : 4.5);
     if (vw) writeVehicle(vw, rv);
     pm('vehicles.draw');
     const dist = Math.hypot(rv.x - eye[0], rv.z - eye[2]);
@@ -4326,13 +4353,14 @@ function writeVehicles(dt, night, lights, occupiedVehicle) {
     if (!rv.alive) continue;   // wreck fires are timed plumes (see battleAmbience)
     { const hpK = rv.hp !== undefined ? 1 - rv.hp : 0;   // hp arrives as 0..1; damaged but not burning: dark smoke from the engine
       if (!rv.burning && hpK > 0.45 && dist < 160 && Math.random() < dt * (2 + hpK * 6)) {
-        const p = toWorld(rv.x, rv.y, rv.z, rv.yaw, 0, rv.type === VT.HELI ? 2.2 : 1.6, rv.type === VT.TANK ? -2.2 : rv.type === VT.JEEP ? 1.4 : -1.5, [0, 0, 0]);
+        const p = toWorld(rv.x, rv.y, rv.z, rv.yaw, 0, isHeli(rv.type) ? 2.2 : 1.6, VDEF[rv.type].tracked ? -2.2 : rv.type === VT.JEEP ? 1.4 : -1.5, [0, 0, 0]);
         fx.damageSmoke(p[0], p[1], p[2], hpK);
       } }
-    if (rv.burning && dist < 180) fx.fire(rv.x, rv.y + (rv.type === VT.HELI ? 2.6 : 1.5), rv.z, 0.45, dt, dist < 60);   // badly damaged, still running
+    if (rv.burning && dist < 180) fx.fire(rv.x, rv.y + (isHeli(rv.type) ? 2.6 : 1.5), rv.z, 0.45, dt, dist < 60);   // badly damaged, still running
     // engine audio
     pm('vehicles.fx');
-    if (dist < 160 && (rv.occ || rv.rotorSpeed > 2)) audio.engine(rv.id, rv.type, [rv.x, rv.y + 1, rv.z], rv.type === VT.HELI ? (rv.rotorSpeed > 10 ? 1 : 0) : rv.throttle, rv.speed, G.frame, rv.rotorSpeed, rv.turret);
+    if (dist < 160 && (rv.occ || rv.rotorSpeed > 2) && !VDEF[rv.type].fixed) audio.engine(rv.id, VDEF[rv.type].tracked ? VT.TANK : isHeli(rv.type) ? VT.HELI : rv.type,   // (voiced by family: tracked, rotor)
+      [rv.x, rv.y + 1, rv.z], isHeli(rv.type) ? (rv.rotorSpeed > 10 ? 1 : 0) : rv.throttle, rv.speed, G.frame, rv.rotorSpeed, rv.turret);
     pm('vehicles.audio');
     // sideways slide (from the rendered motion) drives the tyre-skid voice
     if (rv.type === VT.JEEP && dt > 0) {
@@ -4344,13 +4372,13 @@ function writeVehicles(dt, night, lights, occupiedVehicle) {
     // headlights / searchlight
     if (rv.lights) {
       const fx_ = -Math.sin(rv.yaw), fz = -Math.cos(rv.yaw), rx = Math.cos(rv.yaw), rz = -Math.sin(rv.yaw);
-      if (rv.type === VT.HELI) {
+      if (isHeli(rv.type)) {
         const p = toWorld(rv.x, rv.y, rv.z, rv.yaw, 0, 0.8, 3.6, [0, 0, 0]);
         const dir = [fx_ * 0.6, -0.8, fz * 0.6], l = Math.hypot(...dir);
         lights.push({ x: p[0], y: p[1], z: p[2], r: 70, cr: 1, cg: 0.93, cb: 0.8, i: 5, dir: dir.map((c) => c / l), cos: 0.9, keep });
       } else {
         // one cone per headlamp (positions match the vehicle models), toed out slightly
-        const [side, up, fwd] = rv.type === VT.TANK ? [1.25, 1.28, 3.3] : [0.62, 1.12, 2.32];
+        const [side, up, fwd] = VDEF[rv.type].tracked ? [1.25, 1.28, 3.3] : [0.62, 1.12, 2.32];
         for (const sd of [-1, 1]) {
           const p = toWorld(rv.x, rv.y, rv.z, rv.yaw, side * sd, up, fwd, [0, 0, 0]);
           const dir = [fx_ + rx * sd * 0.08, -0.12, fz + rz * sd * 0.08], l = Math.hypot(...dir);
@@ -4361,23 +4389,23 @@ function writeVehicles(dt, night, lights, occupiedVehicle) {
     // ground interaction: tracks, spray, exhaust, downwash
     if (D.ground && rv.onGround) {
       const fx2 = -Math.sin(rv.yaw), fz2 = -Math.cos(rv.yaw), rx = Math.cos(rv.yaw), rz = -Math.sin(rv.yaw);
-      const halfW = rv.type === VT.TANK ? 1.45 : 0.98;
+      const halfW = VDEF[rv.type].tracked ? 1.45 : 0.98;
       if (!rv.lastSplat) rv.lastSplat = [rv.x, rv.z];
       const moved = Math.hypot(rv.x - rv.lastSplat[0], rv.z - rv.lastSplat[1]);
       if (moved > 0.4 && moved < 6) {
         const mx = (rv.x + rv.lastSplat[0]) / 2, mz = (rv.z + rv.lastSplat[1]) / 2;
         const onBox = map.queryBoxes(rv.x - 0.5, rv.y - 0.3, rv.z - 0.5, rv.x + 0.5, rv.y + 0.2, rv.z + 0.5, []).length;
-        if (!onBox && rv.type === VT.TANK && map.heightAt(rv.x, rv.z) > -0.3) {   // only tank tracks leave ruts
-          const ang = Math.PI - rv.yaw, depth = rv.type === VT.TANK ? 0.85 : 0.55 + G.env.wet * 0.2;
-          for (const sd of [-1, 1]) renderer.splat(mx + rx * halfW * sd, mz + rz * halfW * sd, rv.type === VT.TANK ? 0.32 : 0.16, moved / 2 + 0.15, ang, depth, 0, 0);
+        if (!onBox && VDEF[rv.type].tracked && map.heightAt(rv.x, rv.z) > -0.3) {   // only tank tracks leave ruts
+          const ang = Math.PI - rv.yaw, depth = VDEF[rv.type].tracked ? 0.85 : 0.55 + G.env.wet * 0.2;
+          for (const sd of [-1, 1]) renderer.splat(mx + rx * halfW * sd, mz + rz * halfW * sd, VDEF[rv.type].tracked ? 0.32 : 0.16, moved / 2 + 0.15, ang, depth, 0, 0);
         }
         rv.lastSplat = [rv.x, rv.z];
       } else if (moved >= 6) rv.lastSplat = [rv.x, rv.z];
       if (rv.speed > 3 && dist < 120 && Math.random() < dt * (rv.speed * 1.2)) {
-        const sd = Math.random() < 0.5 ? -1 : 1, back = rv.type === VT.TANK ? 3 : 1.4;
-        fx.wheelSpray(rv.x + rx * halfW * sd - fx2 * back, rv.y, rv.z + rz * halfW * sd - fz2 * back, rv.vx, rv.vz, G.env.wet, rv.type === VT.TANK);
+        const sd = Math.random() < 0.5 ? -1 : 1, back = VDEF[rv.type].tracked ? 3 : 1.4;
+        fx.wheelSpray(rv.x + rx * halfW * sd - fx2 * back, rv.y, rv.z + rz * halfW * sd - fz2 * back, rv.vx, rv.vz, G.env.wet, VDEF[rv.type].tracked);
       }
-      if (rv.type === VT.TANK && (rv.occ & 1) && dist < 100 && Math.random() < dt * (3 + Math.abs(rv.throttle) * 8)) {
+      if (VDEF[rv.type].tracked && (rv.occ & 1) && dist < 100 && Math.random() < dt * (3 + Math.abs(rv.throttle) * 8)) {
         const p = toWorld(rv.x, rv.y, rv.z, rv.yaw, (Math.random() < 0.5 ? -0.9 : 0.9), 1.8, -2.8, [0, 0, 0]);
         fx.exhaust(p[0], p[1], p[2], 0.5 + Math.abs(rv.throttle));
       }
@@ -4412,7 +4440,7 @@ function writeVehicles(dt, night, lights, occupiedVehicle) {
       const fx2 = -Math.sin(rv.yaw), fz2 = -Math.cos(rv.yaw), rx = Math.cos(rv.yaw), rz = -Math.sin(rv.yaw), k = clamp(rv.speed / 18, 0, 1);
       for (let n = dt * (8 + 30 * k); n > 0; n--) if (n >= 1 || Math.random() < n)
         fx.boatWake(rv.x + fx2 * (2.2 - k * 0.8), rv.z + fz2 * (2.2 - k * 0.8), rv.x - fx2 * 4.3, rv.z - fz2 * 4.3, rx, rz, rv.vx, rv.vz, k);
-    } else if (rv.type === VT.HELI && rv.rotorSpeed > 10) {
+    } else if (isHeli(rv.type) && rv.rotorSpeed > 10) {
       const g = Math.max(0, map.heightAt(rv.x, rv.z));
       const alt = rv.y - g;
       if (alt < 28 && nb < 4) {   // downwash: grass flattens, tree crowns lean away (reaches treetops from ~28 m)
@@ -4689,7 +4717,7 @@ function mastLanded(t) {
 }
 
 function currentCapture(s) {
-  const heli = (veh) => veh >= 0 && G.vehicles.get(veh)?.type === VT.HELI;
+  const heli = (veh) => veh >= 0 && isHeli(G.vehicles.get(veh)?.type);
   if (!G.alive || heli(s.veh)) return null;   // flags are taken on the ground (game.js updateFlags)
   for (let i = 0; i < map.flags.length; i++) {
     const f = map.flags[i];
@@ -4714,15 +4742,15 @@ function vehicleHudInfo(rv) {
     else { ammo = st.cd > 0.05 ? `LOADING ${st.cd.toFixed(1)}s` : 'READY'; bar = 1 - Math.max(0, st.cd) / W.interval; barCol = st.cd > 0.05 ? '#e8eef2' : '#7dd87d'; }
   }
   const seats = D.seats.map((_, i) => (i === seat ? 2 : (rv.occ >> i) & 1 ? 1 : 0));
-  const fuel = rv.type === VT.HELI && G.predVeh ? G.predVeh.fuel ?? 1 : null;
+  const fuel = isHeli(rv.type) && G.predVeh ? G.predVeh.fuel ?? 1 : null;
   return { name: D.name, hp: rv.hp, weapon: D.cable ? ((rv.vy || 0) > 0.2 ? 'UP TO THE MAST' : (rv.vy || 0) < -0.2 ? 'DOWN TO THE VALLEY' : cableTop(rv) ? 'AT THE TOP STATION' : 'AT THE VALLEY STATION') : weapon, ammo, bar, barCol, seats, fuel, cable: !!D.cable };
 }
 
 function aimMarker(rv) {
   const seat = G.pred.seat;
   const src = seat === 0 && G.predVeh ? { ...G.predVeh, ...{ x: rv.x, y: rv.y, z: rv.z } } : rv;
-  if (rv.type === VT.TANK && seat === 0) {
-    const m = seatMuzzle(src, 0, 0, 0, [0, 0, 0]), d = seatAim(src, 0, 0, 0, [0, 0, 0]);
+  if (VDEF[rv.type].turret?.seat === seat) {   // a turret's gun: where it points now (it lags the view)
+    const m = seatMuzzle(src, seat, 0, 0, [0, 0, 0]), d = seatAim(src, seat, 0, 0, [0, 0, 0]);
     const h = map.raycast(m[0], m[1], m[2], d[0], d[1], d[2], 300);
     return [m[0] + d[0] * h.t, m[1] + d[1] * h.t, m[2] + d[2] * h.t];
   }

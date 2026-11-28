@@ -65,7 +65,8 @@ test("the leader's pings stand as orders; bots in the squad follow them; a kill 
   // a bot in the squad goes there
   mate.bot = new BotBrain(game, mate);
   mate.bot.mast = null; mate.bot.tryMast = () => false;   // (not off to a radio mast meanwhile)
-  mate.bot.pickGoal();
+  const rnd = Math.random; Math.random = () => 0.1;   // (bots obey 70% of the time: this one does)
+  try { mate.bot.pickGoal(); } finally { Math.random = rnd; }
   assert.ok(Math.hypot(mate.bot.goal[0] - e.s.x, mate.bot.goal[1] - e.s.z) < 8, 'the bot heads for the ordered point');
   mate.bot = null;
   Object.assign(mate.s, { x: e.s.x + 3, z: e.s.z, y: game.map.heightAt(e.s.x + 3, e.s.z) });

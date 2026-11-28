@@ -4,7 +4,7 @@ import { concealment } from '../shared/grass.js';
 import { BTN, TICK_RATE, FLAG, WEAPONS, weaponIn, CALLOUT, CLASS, ABILITY, KIT, GADGETS, ORDER, BEACON_SPAWN } from '../shared/constants.js';
 import { KIND } from '../shared/map.js';
 import { eyeHeight } from '../shared/sim.js';
-import { VT, VDEF, seatWorld, distToVehicle } from '../shared/vehicles.js';
+import { VT, VDEF, seatWorld, distToVehicle, isHeli } from '../shared/vehicles.js';
 import { wrapAngle, clamp } from '../fieldkit/core/math.js';
 import { routeToFlag } from './routes.js';
 // where a bot looks for a soldier's body: chest high standing, lower crouched, just off the ground prone
@@ -48,11 +48,20 @@ export class BotBrain {
     if (Math.random() < 0.55) {
       const g = this.g, s = this.p.s;
       for (const v of g.vehicles) {
-        if (!v.alive || v.hidden || v.type === VT.HELI || v.type === VT.GONDOLA || v.type === VT.BOAT || v.occ[0] >= 0) continue;
+        if (!v.alive || v.hidden || isHeli(v.type) || v.type === VT.GONDOLA || v.type === VT.BOAT || VDEF[v.type].fixed || v.occ[0] >= 0) continue;
         if (v.team !== this.p.team && v.occ.some((o) => o >= 0)) continue;
         if (v.claim >= 0 && v.claim !== this.p.id && g.tick < v.claimUntil) continue;
         if (Math.hypot(v.x - s.x, v.z - s.z) > 40) continue;
         v.claim = this.p.id; v.claimUntil = g.tick + TICK_RATE * 15;
+        this.wantVeh = v; break;
+      }
+    }
+    // or a seat in a friendly APC that has a driver (a ride to the front)
+    if (!this.wantVeh && Math.random() < 0.6) {
+      const g = this.g, s = this.p.s;
+      for (const v of g.vehicles) {
+        if (!v.alive || v.hidden || v.type !== VT.APC || v.team !== this.p.team || v.occ[0] < 0 || !v.occ.some((o, i) => o < 0 && i < VDEF[v.type].seats.length)) continue;
+        if (Math.hypot(v.x - s.x, v.z - s.z) > 30) continue;
         this.wantVeh = v; break;
       }
     }
@@ -436,7 +445,8 @@ export class BotBrain {
     // walking to a vehicle we want
     if (this.wantVeh) {
       const v = this.wantVeh;
-      if (!v.alive || v.occ[0] >= 0 || g.tick > v.claimUntil + TICK_RATE * 10 || this.target || this.targetVeh) this.wantVeh = null;
+      const ride = v.type === VT.APC && v.team === p.team && v.occ.some((o, i) => o < 0 && i > 0 && i < VDEF[v.type].seats.length);   // (a passenger's seat)
+      if (!v.alive || (v.occ[0] >= 0 && !ride) || (!ride && g.tick > v.claimUntil + TICK_RATE * 10) || this.target || this.targetVeh) this.wantVeh = null;
       else {
         const dx = v.x - s.x, dz = v.z - s.z, d = Math.hypot(dx, dz);
         // (a long walk - down to a boat at the jetty - meets houses and trees: sidestep when stuck, as on foot)
@@ -521,6 +531,15 @@ export class BotBrain {
         this.nextAsk = g.tick + TICK_RATE * (8 + Math.random() * 8);
         if (p.health < 45 && Math.random() < 0.5) g.markSquad(p, CALLOUT.MEDIC, 0, 0, 0);
         else if (s.reserve[0] < weaponIn(s, 0).mag && Math.random() < 0.5) g.markSquad(p, CALLOUT.AMMO, 0, 0, 0);
+      }
+      // near its goal flag, a free gun nest there: man it now and then
+      if (this.goalFlag >= 0 && Math.random() < 0.01 && !this.wantVeh) {
+        const f = g.map.flags[this.goalFlag];
+        for (const v of g.vehicles) {
+          if (!v.alive || v.hidden || !VDEF[v.type].fixed || v.occ[0] >= 0 || (v.team !== p.team && v.occ.some((o) => o >= 0))) continue;
+          if (Math.hypot(v.x - f.x, v.z - f.z) > 30 || Math.hypot(v.x - s.x, v.z - s.z) > 25) continue;
+          this.wantVeh = v; v.claim = p.id; v.claimUntil = g.tick + TICK_RATE * 15; break;
+        }
       }
       // a bot squad leader near its goal: the squad's spawn beacon there, if there's none
       if (this.goalFlag >= 0 && Math.random() < 0.004 && g.isLeader(p) && !g.squadBeacon(p.team, p.squad)) {
@@ -665,7 +684,14 @@ export class BotBrain {
     const g = this.g, p = this.p, s = p.s, v = g.vehicles[s.veh];
     const D = VDEF[v.type];
     let buttons = 0, mx = 0, mz = 0;
-    if (v.hp < D.hp * 0.12 || (!D.ground && !D.boat)) return this.push(this.use(true), 0, 0); // bail out
+    if (v.hp < D.hp * 0.12 || (!D.ground && !D.boat && !D.fixed)) return this.push(this.use(true), 0, 0); // bail out
+    // a passenger (no gun of its own): out once it's near the objective, or the ride has stopped a while
+    if (D.seats[s.seat].w < 0 && s.seat !== 0) {
+      const f = g.map.flags[this.goalFlag], near = f && Math.hypot(f.x - v.x, f.z - v.z) < 40;
+      this.stillT = Math.hypot(v.vx, v.vz) < 0.8 ? (this.stillT || 0) + 1 / TICK_RATE : 0;
+      if (near || this.stillT > 6 || v.occ[0] < 0) { this.stillT = 0; return this.push(this.use(true), 0, 0); }
+      return this.push(this.use(false), 0, 0);
+    }
     // a boat with nobody at the helm, lying still (beached, or the driver jumped off): everyone else gets off too
     if (D.boat && s.seat !== 0 && v.occ[0] < 0 && Math.hypot(v.vx, v.vz) < 1.5) return this.push(this.use(true), 0, 0);
     this.use(false);
@@ -675,9 +701,10 @@ export class BotBrain {
     // aim (turret / mounted gun)
     if (t && hasGun) {
       const tx = this.targetVeh ? t.x : t.s.x, ty = this.targetVeh ? t.y + VDEF[t.type].cy : t.s.y + 1.1, tz = this.targetVeh ? t.z : t.s.z;
-      const ballistic = v.type === VT.TANK && s.seat === 0 ? 0.00022 : 0;
+      const turret = D.turret && s.seat === D.turret.seat;
+      const ballistic = turret ? (v.type === VT.TANK ? 0.00022 : 0.00008) : 0;   // (the tank's shell drops most)
       const a = this.aimAt(tx, ty, tz, turnRate * 2, ballistic);
-      const aligned = v.type === VT.TANK && s.seat === 0 ? Math.abs(wrapAngle(v.turret - a.wantYaw)) < 0.05 : a.err < 0.06;
+      const aligned = turret ? Math.abs(wrapAngle(v.turret - a.wantYaw)) < (D.turret.arc ? 0.08 : 0.05) : a.err < 0.06;
       if (aligned && g.tick > this.reactUntil && a.dist < 160 && g.tick > this.pauseUntil) {
         buttons |= BTN.FIRE;
         if (++this.burst > 20) { this.burst = 0; this.pauseUntil = g.tick + TICK_RATE; }
@@ -687,6 +714,11 @@ export class BotBrain {
       this.pitch += clamp(0.02 - this.pitch, -turnRate, turnRate);
     }
     if (s.seat !== 0) return this.push(buttons, 0, 0);
+    if (D.fixed) {   // an emplacement: fight from it; leave it after a quiet while
+      this.quietT = t ? 0 : (this.quietT || 0) + 1 / TICK_RATE;
+      if (this.quietT > 25) { this.quietT = 0; return this.push(this.use(true), 0, 0); }
+      return this.push(buttons, 0, 0);
+    }
     if (D.boat) return this.steerBoat(v, buttons);
     // damaged, with an engineer of ours coming to fix it (or at work on it): hold still for them (the guns still fight)
     if (v.hp < D.hp && this.engineerComing(v)) return this.push(buttons | BTN.JUMP, 0, 0);
@@ -698,7 +730,7 @@ export class BotBrain {
     else if (dist > 3) {
       mx = -clamp(diff * 2.2, -1, 1);
       mz = Math.abs(diff) < 1.1 ? 1 : 0.3;
-      if (t && v.type === VT.TANK && Math.hypot(this.goal[0] - v.x, this.goal[1] - v.z) < 60) mz *= 0.4;
+      if (t && D.turret && Math.hypot(this.goal[0] - v.x, this.goal[1] - v.z) < 60) mz *= 0.4;   // (a turret fighting near the goal: slow, to shoot)
     }
     if (g.tick > this.stuckCheck) {
       const moved = Math.hypot(v.x - this.lastPos[0], v.z - this.lastPos[1]);
