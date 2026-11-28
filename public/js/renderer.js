@@ -20,11 +20,12 @@ export { RES_TARGET, deviceClass, resScale, presetDensity, renderSize } from '/f
 
 export const BOX_STRIDE = 20;
 export const PART_STRIDE = 16;
-export const MAT = { PLASTER: 0, ROOF: 1, WOOD: 2, SANDBAG: 3, CLOTH: 4, METAL: 5, SKIN: 6, EMISSIVE: 7, CONCRETE: 8, ARMOR: 9, GLASS: 10, WRECK: 11, CAMO: 12, RUBBER: 13, GEAR: 14, AMMO: 15, FLOOR: 16, ROCK: 17, TIMBER: 18, BURNT: 19, WATER: 20, STONE: 21, BOOKS: 22, WINDOW: 23, CONTAINER: 24, DECK: 25, PAINT: 26, ADOBE: 27 };   // PAINT: painted steel; its wear (0..1) rides in the instance's iM2.w (ShapeWriter.box info)
+export const MAT = { PLASTER: 0, ROOF: 1, WOOD: 2, SANDBAG: 3, CLOTH: 4, METAL: 5, SKIN: 6, EMISSIVE: 7, CONCRETE: 8, ARMOR: 9, GLASS: 10, WRECK: 11, CAMO: 12, RUBBER: 13, GEAR: 14, AMMO: 15, FLOOR: 16, ROCK: 17, TIMBER: 18, BURNT: 19, WATER: 20, STONE: 21, BOOKS: 22, WINDOW: 23, CONTAINER: 24, DECK: 25, PAINT: 26, ADOBE: 27, POLISH: 28 };   // PAINT: painted steel; its wear (0..1) rides in the instance's iM2.w (ShapeWriter.box info). POLISH: a glossy floor mirroring the sky (dev: the model lab's studio plate)
 // Instanced primitive shapes. All fit the unit cube centred on the origin; round shapes run along local Z.
 // Instance matrices may carry a taper in M[3] / M[7] (x / y cross-section scale lost toward the +Z end).
 export const SHAPE = { BOX: 0, CYL: 1, SPH: 2, CAP: 3, DOME: 4 };
 export const SHAPE_COUNT = 5;
+const ORIGIN3 = [0, 0, 0];
 // the level editor's LOD view (renderer.lodView): each level's colour over what's drawn at it - full, mid, far
 const LOD_TINTS = [[0.25, 0.9, 0.35, 0.7], [1.0, 0.82, 0.15, 0.7], [1.0, 0.3, 0.22, 0.7]], NO_TINT = [0, 0, 0, 0];
 // Blender-authored meshes (public/models) get shape ids after the primitives: MESH.helmet etc.
@@ -2753,7 +2754,10 @@ export class Renderer {
       this.shadowLight = [E.light[0], E.light[1], E.light[2]]; this.shadowLightAt = this.time;
     }
     const D = this.shadowLight;
-    mat4.lookAt(this.lightView, [D[0] * 320, D[1] * 320, D[2] * 320], [0, 0, 0], [0, 1, 0]);
+    // the light looks at the map's middle (its 700 m of depth covers the map), or at shadowOrigin when that's set (dev: the
+    // model lab's studio stands 2 km off the map, out of that depth)
+    const O = this.shadowOrigin || ORIGIN3;
+    mat4.lookAt(this.lightView, [O[0] + D[0] * 320, O[1] + D[1] * 320, O[2] + D[2] * 320], O, [0, 1, 0]);
     const cx = cam.pos[0] + fwd[0] * 35, cz = cam.pos[2] + fwd[2] * 35, cy = lerp(cam.pos[1], 4, this.overhead);
     const lv = this.lightView;
     let lx = lv[0] * cx + lv[4] * cy + lv[8] * cz + lv[12], ly = lv[1] * cx + lv[5] * cy + lv[9] * cz + lv[13];

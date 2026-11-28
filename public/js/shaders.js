@@ -1317,6 +1317,8 @@ void main(){
       spec += algae * 0.25; gloss += algae * 30.0;
       ao *= 0.75 + 0.25 * smoothstep(-0.5, 2.0, wl);
     }
+  } else if (mat == 28) { // polished floor (dev: the model lab's studio plate): a hard, glossy sheen; the sky's reflection below
+    spec = 0.9; gloss = 240.0; wetK = 0.0;
   } else if (mat == 26) { // painted steel (cable cars, pumpjacks): enamel with a soft sheen, uneven where it was
     // brushed, faded by the sun; chipped through to red-oxide primer and rust on the exposed parts, rust run-off down
     // the upright faces, grime settled in the crevices (the baked occlusion). vInfo: how worn, 0 new .. 1 neglected
@@ -1447,6 +1449,11 @@ void main(){
   // baked occlusion: full on ambient, partial cavity darkening on everything
   if (mat != 11) { ao *= vAO; alb *= 0.6 + 0.4 * vAO; spec *= vAO; }
   vec3 col = shadeSh(alb, n, wp, spec, gloss, ao, sun) + emit;
+  if (mat == 28) {   // the polished floor mirrors the sky (its two colours, no skyColor call: BOX_FS inlines every one), dimmed in shadow
+    vec3 v = normalize(uCamPos - wp), r = reflect(-v, n);
+    float fr = 0.06 + 0.94 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
+    col = mix(col, mix(uSkyHor, uSkyZen, clamp(r.y, 0.0, 1.0)) * (0.35 + 0.65 * sun), min(1.0, fr * 0.85 + 0.12));
+  }
   outC = snowLitSh(col, alb, n, wp, snowUp, wp.xz, sun); outA = 1.0;
   }
   // the LOD view over buildings (uLodTint.a < 0: the eye in rgb, pixels per radian in -a): each box by its size on screen

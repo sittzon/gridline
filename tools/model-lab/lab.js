@@ -9,6 +9,7 @@
 // the automatic findings, for whoever works on the models next.
 import { MESH, PROP_LOOK, MAT, SHAPE } from '/js/renderer.js';
 import { mat4 } from '/fieldkit/core/math.js';
+import { lathe } from '/fieldkit/gfx/geometry.js';
 import { CLASS_NAMES, WEAPONS } from '/shared/constants.js';
 
 const { PI, sin, cos, atan2, asin, hypot, max, min, round, log, exp, abs } = Math;
@@ -90,6 +91,7 @@ function findStage(map) {
 const studioSpot = (map) => ({ x: 0, y: 30, z: -((map.half || 200) + (map.skirt?.width || 150) + 2000) });
 const stageFor = (map) => (S.stage === 'studio' ? studioSpot(map) : findStage(map));
 let stage = stageFor(BF.map), stageHash = BF.map.hash;
+const stageAt = [0, 0, 0];   // (the stage as an array: the shadows' centre in the studio)
 
 // ---------------- the camera over the game's frame (as the level editor's view.js)
 const render = R.render.bind(R);
@@ -213,26 +215,25 @@ function frame(now) {
     }
   });
   BF.debugSoldiers = soldiers; BF.debugVehicles = vehs; BF.debugMeshes = S.stage === 'studio' && S.plate ? meshes.concat(platform(E, levels.length)) : meshes;
+  R.shadowOrigin = S.stage === 'studio' ? stageAt : null; stageAt[0] = stage.x; stageAt[1] = stage.y; stageAt[2] = stage.z;
   if (R.skip.clouds && R.cloudDome && R.cloudDome !== clearedDome && R.clearCloudDome()) clearedDome = R.cloudDome;
   holdCam();
 }
-// The studio's platform: a round plinth under the asset (the row of levels too), its top at the stage's ground, a
-// lighter plate inset on top. Made of the renderer's unit box: 48 thin slabs crossing the middle at even angles, each
-// just wide enough that together they cover the disc; their ends draw a 96-sided outline whose faces point outward,
-// so the rim reads as round however big. (Stacked turned copies of the 12-sided unit cylinder left a beaded rim: its
-// side facets caught the light 30 degrees apart.) Drawn as the game draws any mesh: lit, shaded, the asset's shadow on it.
-const PLAT_N = 48, platM = Array.from({ length: PLAT_N * 2 }, () => mat4.create());
+// The studio's platform: one flat 48-sided disc under the asset (the row of levels too), its top at the stage's ground,
+// polished (MAT.POLISH: a glossy sheen mirroring the sky) - a mesh of the lab's own (lab_disc: the engine's lathe, as
+// the unit cylinder is made, with more sides), a single piece so nothing overlaps to flicker. Drawn as the game draws
+// any mesh: lit, shaded, the asset's shadow on it (renderer.shadowOrigin: the stage, out of the map's shadow depth).
+const PLAT_SIDES = 48, platM = mat4.create(), PLAT = [];
+{ const g = lathe([[0, -0.5, 0, -1], [0.5, -0.5, 0, -1], [0.5, -0.5, 1, 0], [0.5, 0.5, 1, 0], [0.5, 0.5, 0, 1], [0, 0.5, 0, 1]], PLAT_SIDES);
+  const verts = new Float32Array(g.verts.length / 6 * 7);   // (pos3 normal3 + ao1, as the meshes are)
+  for (let i = 0, j = 0; i < g.verts.length; i += 6, j += 7) { verts.set(g.verts.subarray(i, i + 6), j); verts[j + 6] = 1; }
+  R.installMeshes({ lab_disc: { verts, idx: g.idx, min: [-0.5, -0.5, -0.5], max: [0.5, 0.5, 0.5] } })
+    .then(() => PLAT.push({ shape: MESH.lab_disc, m: platM, col: [0.3, 0.31, 0.33], mat: MAT.POLISH, name: 'platform' })); }
 function platform(E, n) {
   const w = n > 1 ? rowStep(E) * n : max(E.hi[0] - E.lo[0], E.hi[2] - E.lo[2]);
-  const r = max(1.1, w * 0.62 + 0.35), r2 = r * 0.95, wide = 2.1 * sin(PI / (2 * PLAT_N)), out = [];
-  for (let k = 0; k < PLAT_N; k++) {
-    const a = k * PI / PLAT_N;
-    mat4.compose(platM[k], stage.x, stage.y - 0.03, stage.z, a, 0, 0, r * wide, 0.04, r * 2);           // the plinth, its top 1 cm under the plate's
-    out.push({ shape: SHAPE.BOX, m: platM[k], col: [0.06, 0.065, 0.07], mat: MAT.PAINT, wear: 0.05, name: 'platform' });
-    mat4.compose(platM[k + PLAT_N], stage.x, stage.y - 0.005, stage.z, a, 0, 0, r2 * wide, 0.01, r2 * 2);   // the plate, its top at the stage's ground
-    out.push({ shape: SHAPE.BOX, m: platM[k + PLAT_N], col: [0.13, 0.135, 0.14], mat: MAT.PAINT, wear: 0.02, name: 'platform' });
-  }
-  return out;
+  const r = max(1.1, w * 0.62 + 0.35), h = 0.05;
+  mat4.compose(platM, stage.x, stage.y - h / 2, stage.z, 0, PI / 2, 0, r * 2, r * 2, h);   // (the disc's axis is its z: pitched to y)
+  return PLAT;
 }
 // the level the game's prop rule would draw this mesh at from the camera (renderer.js cullProps: pixels across)
 function propLevel(p, x, y, z) {
