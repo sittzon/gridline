@@ -3531,8 +3531,9 @@ function frameBody(now) {
   if (G.alive && G.camWasAlive) {
     if (camVeh !== G.camVehPrev) {
       if (camVeh >= 0) input.adsLatch = false;
-      if (camVeh >= 0 && G.camVehPrev < 0) G.camTrans = fromNow('enter', 0.65, 0.22);
-      else if (camVeh < 0 && G.camVehPrev >= 0) G.camTrans = fromNow('exit', 0.55, 0.3);
+      // (board: one's own soldier drawn climbing in from where they stood, or out from the seat - boardingSoldier)
+      if (camVeh >= 0 && G.camVehPrev < 0) { G.camTrans = fromNow('enter', 0.65, 0.22); if (G.selfFoot) G.camTrans.board = { t0: G.time, from: G.selfFoot }; }
+      else if (camVeh < 0 && G.camVehPrev >= 0) { G.camTrans = fromNow('exit', 0.55, 0.3); if (G.selfSeat) G.camTrans.board = { t0: G.time, from: G.selfSeat }; }
       else G.camTrans = fromNow('seat', 0.4, 0.12);   // straight from one vehicle to another
     } else if (camVeh >= 0 && s.seat !== G.camSeatPrev) G.camTrans = fromNow('seat', 0.4, 0.12);   // seat switch
   }
@@ -3608,7 +3609,16 @@ function frameBody(now) {
   // dev (the model lab): any mesh alone, { m: 4x4 world matrix, shape: MESH[name], col, mat, wear }
   if (window.BF?.debugMeshes) for (const d of window.BF.debugMeshes) if (d.shape !== undefined) dyn.box(d.m, 0, 0, 0, 1, 1, 1, d.col, d.mat, d.shape, 0, 0, d.wear || 0);
   if (window.BF?.debugRiders) window.BF.debugRiders.forEach((d, i) => writeRider({ id: 'dbg' + i, team: 0, ...d }, d.yaw, d.pitch));   // a soldier posed in a live vehicle's seat
-  if (inVeh) writeRider({ id: G.myId, veh: s.veh, seat: s.seat, team: G.team, alive: 1 }, input.yaw, input.pitch);
+  // one's own soldier: climbing in or out while the camera makes its move (drawn once the camera is clear of the
+  // head), else in the seat; where they stand and sit is kept for the next move
+  const CTb = G.camTrans, boarding = CTb && CTb.board && (CTb.kind === 'enter' || CTb.kind === 'exit') && G.alive;
+  if (boarding) {
+    const me = G.selfBoardArgs || (G.selfBoardArgs = {});
+    Object.assign(me, { id: G.myId, board: CTb.board, veh: s.veh, seat: s.seat, x: s.x, y: s.y, z: s.z, yaw: input.yaw, pitch: 0, alive: 1, team: G.team, weapon: s.weapon, reload: 0, ads: false, sprint: false, prone: false });
+    boardingSoldier(me, G.roster.get(G.myId), CTb.kind === 'enter', CTb.dur, eye);
+  } else if (inVeh) writeRider({ id: G.myId, veh: s.veh, seat: s.seat, team: G.team, alive: 1 }, input.yaw, input.pitch);
+  if (G.alive && !inVeh && s.veh < 0) G.selfFoot = { pos: [s.x, s.y, s.z], yaw: input.yaw };
+  else if (inVeh) G.selfSeat = { pos: riderFeet(inVeh, s.seat, G.selfSeat?.pos || [0, 0, 0]), yaw: inVeh.yaw };
   // own body, once the death cam pulls away from it
   if (!G.alive && G.deathCam > 1.8 + DEATH_EXTRA && G.death && !G.death.inVeh) {
     const D = G.death;
@@ -4131,8 +4141,8 @@ function riderFeet(rv, seat, out) {
 // exposed seat), nothing (a closed one: they've gone in) or the soldier on foot. The pose state is the soldier's own
 // (key p.id, writeRider's too), so the sitting blends in and out across the hand-over. false: it's over.
 const BOARD_T = 0.6, boardTo = [0, 0, 0];
-function boardingSoldier(p, ro, entering) {
-  const B = p.board, u = (G.time - B.t0) / BOARD_T;
+function boardingSoldier(p, ro, entering, dur = BOARD_T, avoidEye = null) {
+  const B = p.board, u = (G.time - B.t0) / dur;
   if (u >= 1) return false;
   const rv = entering ? G.vehicles.get(p.veh) : null;
   const e = u * u * (3 - 2 * u);
@@ -4146,6 +4156,8 @@ function boardingSoldier(p, ro, entering) {
   a.dead = 0; a.cls = ro ? ro.cls : 0; a.far = false; a.veh = -1;
   a.seated = entering ? u > 0.45 : u < 0.35;   // (characters.js eases the sitting in and out)
   a.speed = Math.sin(Math.PI * u) * 2; a.vx = a.vz = 0; a.crouch = entering ? u < 0.45 : u < 0.6;
+  // one's own: not while the camera is in or at the head (it would look out from inside the helmet)
+  if (avoidEye && Math.hypot(avoidEye[0] - a.x, avoidEye[1] - (a.y + (a.crouch ? 1.1 : 1.55)), avoidEye[2] - a.z) < 0.85) return true;
   drawSoldier(a, p.id);
   return true;
 }

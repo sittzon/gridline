@@ -78,6 +78,7 @@ Vault and mantle over low walls (a shared-sim change, so the protocol is bumped)
 **Vehicle enter and exit: done** (client only, `main.js`):
 - **One's own camera:** getting in, out or switching seats is one continuous move from where the camera was to where it belongs now - the live target, the vehicle's camera or the eye on foot, so nothing jumps when it ends - over 0.65 / 0.55 / 0.4 s, eased, lifted over the sill with a little sway and roll (`G.camTrans`: `enter`, `exit`, `seat`). It had climbed part of the way and then faded through black to hide the jump to the vehicle's camera.
 - **Others:** a soldier getting in moves from where they stood to the seat over 0.6 s (`boardingSoldier`, `riderFeet`), easing into the sitting pose and lifted over the sill; getting out, from the seat to where the server put them, standing up. A rider's pose state is the soldier's own (key `p.id`, as on foot), so the sitting blends across the hand-over. A soldier who appears in a seat with no recent place on foot (a bot spawning into it) just sits.
+- **One's own soldier** makes the same move while the camera makes its own (`G.camTrans.board`, from where they stood, `G.selfFoot`, or the seat, `G.selfSeat`), seen from the vehicle's third-person cameras; it isn't drawn while the camera is within 0.85 m of its head, so a first-person view never looks out from inside the helmet.
 
 **Still to do:** lean on a gamepad and touch; a closed seat (the tank's driver, the helicopter's pilot) has the body pass into the hull rather than through a hatch.
 
