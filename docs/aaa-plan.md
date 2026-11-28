@@ -75,7 +75,11 @@ Vault and mantle over low walls (a shared-sim change, so the protocol is bumped)
 - The eye moves out 0.38 m and down a little (`eyePos`): the camera, and the shots on both sides, come from there. The head's hitbox moves with it (`leanShift`, `rayPlayer`'s offset), and the lag-compensation history keeps each soldier's lean and facing (`PHIST`), so the head is hit where the shooter saw it; the body box stays over the feet.
 - Wire: f32 in the owner's self state, a signed byte per soldier in the snapshot after the stance byte (interpolated). The view tilts 0.24 rad with it; others see the spine bend to that side (`p.leanSide` in `characters.js`).
 
-**Still to do:** smooth enter and exit for vehicles; lean on a gamepad and touch.
+**Vehicle enter and exit: done** (client only, `main.js`):
+- **One's own camera:** getting in, out or switching seats is one continuous move from where the camera was to where it belongs now - the live target, the vehicle's camera or the eye on foot, so nothing jumps when it ends - over 0.65 / 0.55 / 0.4 s, eased, lifted over the sill with a little sway and roll (`G.camTrans`: `enter`, `exit`, `seat`). It had climbed part of the way and then faded through black to hide the jump to the vehicle's camera.
+- **Others:** a soldier getting in moves from where they stood to the seat over 0.6 s (`boardingSoldier`, `riderFeet`), easing into the sitting pose and lifted over the sill; getting out, from the seat to where the server put them, standing up. A rider's pose state is the soldier's own (key `p.id`, as on foot), so the sitting blends across the hand-over. A soldier who appears in a seat with no recent place on foot (a bot spawning into it) just sits.
+
+**Still to do:** lean on a gamepad and touch; a closed seat (the tank's driver, the helicopter's pilot) has the body pass into the hull rather than through a hatch.
 
 ### 1e. Music cues
 A round-start sting, a "losing" bed under 25% tickets, a last-ticket swell and a round-end card theme. Audio Studio MCP makes instrumental beds too. Music is quiet and ducks under gunfire, and has its own volume slider.

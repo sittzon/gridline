@@ -3523,46 +3523,36 @@ function frameBody(now) {
   if (G.vehZoomT > 0.001) fov *= lerp(1, 0.72, G.vehZoomT);
   if (deathFov) fov = deathFov;
   if (spawnK < 1) fov = lerp(OVERHEAD_FOV, fov, spawnK);
-  // ---- entering / leaving a vehicle: the camera climbs in or out, then fades through black (~1 s, local only) ----
+  // ---- entering / leaving a vehicle, switching seats: one continuous move from where the camera was to where it
+  // belongs now (the live target, so nothing jumps when it ends), lifted over the sill with a little sway; no fade ----
   const camVeh = G.alive ? s.veh : -1;
   if (G.camVehPrev === undefined) { G.camVehPrev = camVeh; G.camSeatPrev = s.seat; }
+  const fromNow = (kind, dur, lift) => ({ kind, t: 0, dur, lift, from: (G.camEye || eye).slice(), fromYaw: G.camYawPrev ?? yaw, fromPitch: G.camPitchPrev ?? pitch });
   if (G.alive && G.camWasAlive) {
     if (camVeh !== G.camVehPrev) {
       if (camVeh >= 0) input.adsLatch = false;
-      if (camVeh >= 0 && G.camVehPrev < 0) G.camTrans = { kind: 'enter', t: 0, from: (G.camEye || eye).slice(), fromYaw: G.camYawPrev ?? yaw, fromPitch: G.camPitchPrev ?? pitch, veh: camVeh, seat: s.seat };
-      else if (camVeh < 0 && G.camVehPrev >= 0) G.camTrans = { kind: 'exit', t: 0, veh: G.camVehPrev, seat: G.camSeatPrev, from: (G.camEye || eye).slice(), fromYaw: G.camYawPrev ?? yaw, fromPitch: G.camPitchPrev ?? pitch };
-      else G.camTrans = { kind: 'fade', t: 0.5 };
-    } else if (camVeh >= 0 && s.seat !== G.camSeatPrev) G.camTrans = { kind: 'fade', t: 0.5 };   // seat switch: quick fade
+      if (camVeh >= 0 && G.camVehPrev < 0) G.camTrans = fromNow('enter', 0.65, 0.22);
+      else if (camVeh < 0 && G.camVehPrev >= 0) G.camTrans = fromNow('exit', 0.55, 0.3);
+      else G.camTrans = fromNow('seat', 0.4, 0.12);   // straight from one vehicle to another
+    } else if (camVeh >= 0 && s.seat !== G.camSeatPrev) G.camTrans = fromNow('seat', 0.4, 0.12);   // seat switch
   }
   G.camVehPrev = camVeh; G.camSeatPrev = s.seat; G.camWasAlive = G.alive;
-  let camFade = 0;
   const CT = G.camTrans;
   if (CT) {
     CT.t += dt;
-    const DUR = 1.0, MOVE = 0.55, BLACK = 0.75;
-    if (CT.t >= DUR || !G.alive) G.camTrans = null;
+    if (CT.t >= CT.dur || !G.alive) G.camTrans = null;
     else {
-      const OUT = 0.25; // exit: fade the vehicle view out first, then climb out while fading in
-      if (CT.kind === 'exit') camFade = CT.t < OUT ? CT.t / OUT : Math.max(0, 1 - (CT.t - OUT) / 0.25);
-      else camFade = CT.t < MOVE ? 0 : CT.t < BLACK ? (CT.t - MOVE) / (BLACK - MOVE) : 1 - (CT.t - BLACK) / (DUR - BLACK);
-      const rv = CT.kind === 'enter' && CT.t < BLACK || CT.kind === 'exit' ? G.vehicles.get(CT.veh) : null;
-      if (CT.kind === 'exit' && CT.t < OUT) { eye = CT.from.slice(); yaw = CT.fromYaw; pitch = CT.fromPitch; }  // hold the vehicle view
-      else if (rv) {
-        const seat = seatWorld(rv, CT.seat, [0, 0, 0]); seat[1] += 0.15;
-        const p = CT.kind === 'exit' ? Math.min(1, (CT.t - OUT) / (DUR - OUT)) : Math.min(1, CT.t / BLACK), e = p * p * (3 - 2 * p);
-        const enter = CT.kind === 'enter';
-        const a = enter ? CT.from : seat, b = enter ? seat : eye.slice();
-        const ya = enter ? CT.fromYaw : rv.yaw, yb = enter ? rv.yaw : input.yaw;
-        yaw = lerpAngle(ya, yb, e);
-        pitch = lerp(enter ? CT.fromPitch : -0.15, enter ? -0.2 : input.pitch, e);
-        // body sway while climbing: weight shifts side to side, a step-bob and a little roll, lifted over the sill
-        const sway = Math.sin(e * Math.PI * 3) * 0.07 * (1 - e * 0.4);
-        eye = [lerp(a[0], b[0], e) + Math.cos(yaw) * sway, lerp(a[1], b[1], e) + Math.sin(Math.PI * e) * (enter ? 0.25 : 0.35) - Math.abs(Math.sin(e * Math.PI * 4)) * 0.04, lerp(a[2], b[2], e) - Math.sin(yaw) * sway];
-        roll = Math.sin(e * Math.PI * 3) * 0.07;
-      }
+      const p = CT.t / CT.dur, e = p * p * (3 - 2 * p);
+      const ty = yaw, tp = pitch, te = eye;
+      yaw = lerpAngle(CT.fromYaw, ty, e);
+      pitch = lerp(CT.fromPitch, tp, e);
+      // the body's weight shifting while climbing: side to side, a step-bob, a little roll, lifted over the sill
+      const sway = Math.sin(e * Math.PI * 2) * 0.05 * (1 - e);
+      eye = [lerp(CT.from[0], te[0], e) + Math.cos(yaw) * sway, lerp(CT.from[1], te[1], e) + Math.sin(Math.PI * e) * CT.lift - Math.abs(Math.sin(e * Math.PI * 3)) * 0.025 * (1 - e), lerp(CT.from[2], te[2], e) - Math.sin(yaw) * sway];
+      roll = lerp(roll, Math.sin(e * Math.PI * 2) * 0.05, 1 - e);
     }
   }
-  if (!G.camTrans || G.camTrans.kind === 'fade') { G.camYawPrev = yaw; G.camPitchPrev = pitch; }
+  G.camYawPrev = yaw; G.camPitchPrev = pitch;   // (what a transition starts from)
   if (window.BF?.camOverride) ({ pos: eye, yaw, pitch } = { ...window.BF.camOverride });
   G.camEye = eye;
   audio.setListener(eye[0], eye[1], eye[2], yaw);
@@ -3590,7 +3580,19 @@ function frameBody(now) {
     others.push(p);
     if (p.spotted > 0) p.spotted -= dt;
     if (p.stabT > 0) p.stabT = Math.max(0, p.stabT - dt / 0.38);
-    if (p.veh >= 0) { writeRider(p, p.yaw, p.pitch); continue; }
+    if (p.veh >= 0) {
+      if (p.rideVeh !== p.veh) { p.board = p.alive && p.foot && G.time - p.foot.t < 0.3 && G.vehicles.get(p.veh) ? { t0: G.time, from: p.foot } : null; p.rideVeh = p.veh; }
+      if (p.board && boardingSoldier(p, ro, true)) continue;
+      p.board = null;
+      writeRider(p, p.yaw, p.pitch);
+      const rv = G.vehicles.get(p.veh);
+      if (rv && rv.alive) p.seatAt = { t: G.time, pos: riderFeet(rv, p.seat, p.seatAt?.pos || [0, 0, 0]), yaw: rv.yaw };
+      continue;
+    }
+    if (p.rideVeh >= 0) { p.board = p.alive && p.seatAt && G.time - p.seatAt.t < 0.3 ? { t0: G.time, from: { pos: p.seatAt.pos.slice(), yaw: p.seatAt.yaw } } : null; p.rideVeh = -1; }
+    if (p.board && p.alive && boardingSoldier(p, ro, false)) continue;
+    p.board = null;
+    if (p.alive) p.foot = { t: G.time, pos: [p.x, p.y, p.z], yaw: p.yaw };
     const dead = p.alive ? 0 : Math.min(1, (G.time - (p.deadAt || G.time - 1)) / 0.45);
     // the server keeps a dead player where they died: a body killed mid-air (jumping, falling, bailing out of a
     // helicopter) drops to whatever is below it here, client-side
@@ -3726,7 +3728,7 @@ function frameBody(now) {
     parts: { data: fx.data, count: fx.count },
     lights: allLights, flags: flagUniform, benders, cloths: flagCloths,
     post: {
-      underDepth: underwater ? WATER_LEVEL - eye[1] : 0, fade: camFade, damage: G.damageFx * 0.8, aberration: G.aberr * 0.06 + G.damageFx * 0.02, flash: G.flash, underwater,
+      underDepth: underwater ? WATER_LEVEL - eye[1] : 0, fade: 0, damage: G.damageFx * 0.8, aberration: G.aberr * 0.06 + G.damageFx * 0.02, flash: G.flash, underwater,
       health: G.alive ? G.health / 100 : G.deathCam ? Math.min(1, (G.overhead || 0) * 2.5) : 1, rainLens: G.lensWet,
       suppress: G.alive ? G.suppress : 0, heat: heatU, shocks: shockU, mini: spectating && !window.BF?.camOverride ? 1 - smoothstep(0, 1, G.lobbyK || 0) : 0,   // (the title's tilt-shift, faded out on the way up to the lobby's map) grain: settings.grain ? 1 : 0,
     },
@@ -4117,6 +4119,36 @@ function seatPointDrawn(rv, seat, lx, ly, lz, out) {
   if (S.onTurret) { mat4.compose(riderTmp, 0, 0, 0, rv.turret - rv.yaw, 0, 0, 1, 1, 1); mat4.multiply(riderTmp, B, riderTmp); return mat4.transformPoint(riderTmp, lx, ly, -lz, out); }
   return mat4.transformPoint(B, lx, ly, -lz, out);
 }
+// where a rider's feet are on the hull as drawn (writeRider's root), for the boarding move
+function riderFeet(rv, seat, out) {
+  const S = VDEF[rv.type].seats[seat];
+  if (!S) { out[0] = rv.x; out[1] = rv.y; out[2] = rv.z; return out; }
+  const standing = S.cam === 'gun' || !!S.stand;
+  return seatPointDrawn(rv, seat, S.pos[0], S.pos[1] - (S.sit ?? (standing ? 1.5 : 0.27)), S.pos[2], out);
+}
+// another soldier getting into a vehicle (in: from where they stood to the seat, settling into it) or out of one (from
+// the seat to where the server put them, standing up): ~0.6 s, eased, lifted over the sill. Then writeRider (an
+// exposed seat), nothing (a closed one: they've gone in) or the soldier on foot. The pose state is the soldier's own
+// (key p.id, writeRider's too), so the sitting blends in and out across the hand-over. false: it's over.
+const BOARD_T = 0.6, boardTo = [0, 0, 0];
+function boardingSoldier(p, ro, entering) {
+  const B = p.board, u = (G.time - B.t0) / BOARD_T;
+  if (u >= 1) return false;
+  const rv = entering ? G.vehicles.get(p.veh) : null;
+  const e = u * u * (3 - 2 * u);
+  let to, toYaw;
+  if (entering) { if (!rv || !rv.alive) return false; to = riderFeet(rv, p.seat, boardTo); toYaw = rv.yaw; }
+  else { to = boardTo; to[0] = p.x; to[1] = p.y; to[2] = p.z; toYaw = p.yaw; }
+  const f = B.from.pos, a = soldierArgs.get(p) || (soldierArgs.set(p, {}), soldierArgs.get(p));
+  Object.assign(a, p);
+  a.x = lerp(f[0], to[0], e); a.y = lerp(f[1], to[1], e) + Math.sin(Math.PI * e) * 0.35; a.z = lerp(f[2], to[2], e);
+  a.yaw = lerpAngle(B.from.yaw, toYaw, Math.min(1, e * 1.4)); a.pitch = 0;
+  a.dead = 0; a.cls = ro ? ro.cls : 0; a.far = false; a.veh = -1;
+  a.seated = entering ? u > 0.45 : u < 0.35;   // (characters.js eases the sitting in and out)
+  a.speed = Math.sin(Math.PI * u) * 2; a.vx = a.vz = 0; a.crouch = entering ? u < 0.45 : u < 0.6;
+  drawSoldier(a, p.id);
+  return true;
+}
 function writeRider(p, yaw, pitch) {
   const rv = typeof p.veh === 'object' ? p.veh : G.vehicles.get(p.veh);   // (dev: BF.debugRiders may seat one in a BF.debugVehicles entry)
   if (!rv || !rv.alive) return;
@@ -4158,7 +4190,7 @@ function writeRider(p, yaw, pitch) {
     wheel, root: riderRoot,
     x: riderPos[0], y: riderPos[1], z: riderPos[2], yaw: gunning ? yaw : rv.yaw, pitch: gunning ? pitch : 0,
     crouch: 0, team: p.team ?? rv.team, walk: 0, speed: 0, dead: 0, weapon: 0, reload: 0, seated: !standing, cls: ro ? ro.cls : 0,
-  }, 'rider' + p.id);
+  }, typeof p.id === 'number' ? p.id : 'rider' + p.id);   // (a soldier's own pose state: boarding and riding blend across)
 }
 
 const tmpM = mat4.create();
