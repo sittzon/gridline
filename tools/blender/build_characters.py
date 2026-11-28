@@ -2221,9 +2221,13 @@ def jump_pose(f):
             'spine_01': (6 * tuck + 10 * push, 0, 0), 'spine_02': (4 * tuck, 0, 0), 'pelvis@': (0, 0, -0.12 * push)}
 
 def settle(f, hit=0.62):
-    """collapse timing: e eases the body to the ground by `hit`, then a small bounce and a slow settle; k = knees giving way"""
-    e = 1 - (1 - min(1.0, f / hit)) ** 2.2
-    bounce = 0.06 * math.sin(min(1.0, max(0.0, (f - hit) / (1 - hit))) * math.pi) * (1 - min(1.0, max(0.0, (f - hit) / (1 - hit)))) if f > hit else 0.0
+    """collapse timing: e takes the body to the ground by `hit` the way a fall does - slow while the knees give, then
+    faster and faster, landing at full speed (it had eased in and slowed into the ground, which looked soft); then a
+    sharp jolt back off the ground and still within a quarter of the rest. k = knees giving way"""
+    u = min(1.0, f / hit)
+    e = u * u * (0.35 + 0.65 * u)          # (slope 0 at the start, the steepest at the landing)
+    b = max(0.0, (f - hit) / (1 - hit))
+    bounce = 0.11 * math.sin(min(1.0, b * 4) * math.pi) * (1 - min(1.0, b * 4)) if f > hit else 0.0
     return e, min(1.0, f * 2.6), bounce
 
 def death_pose(f):
@@ -2241,21 +2245,27 @@ def death_fwd_pose(f):
     kneel = math.sin(min(1.0, f / 0.5) * math.pi) ** 0.8 if f < 0.5 else 0.0      # on the knees half-way down
     return {'pelvis': (84 * e - 30 * bn, 6 * e, -12 * e), 'spine_01': (6 * kneel - 4 * e, 0, 6 * e), 'spine_02': (10 * kneel - 5 * e, 0, 5 * e), 'spine_03': (-6 * e, 0, 0),
             'neck_01': (-12 * e + 30 * bn, 0, 20 * e), 'head': (-10 * e, 0, 38 * e),
-            'thigh_l': (-70 * kneel - 4 * e, -8 * e, 0), 'calf_l': (105 * kneel + 14 * e, 0, 0), 'thigh_r': (-55 * kneel + 3 * e, 16 * e, 14 * e), 'calf_r': (100 * kneel + 38 * e, 0, 0),
+            'thigh_l': (-70 * kneel - 4 * e, -3 * e, 0), 'calf_l': (105 * kneel + 14 * e, 0, 0), 'thigh_r': (-55 * kneel + 3 * e, 5 * e, 3 * e), 'calf_r': (100 * kneel + 30 * e, 0, 0),
             'foot_l': (50 * e, 0, 0), 'foot_r': (45 * e, 0, 0),
             'upperarm_l': (0, -40 * e, -35 * e), 'lowerarm_l': (0, 0, -70 * e), 'upperarm_r': (0, 30 * e, 15 * e), 'lowerarm_r': (0, 0, 25 * e),
             'pelvis@': (0, -0.3 * e, -0.84 * e - 0.3 * kneel * (1 - e))}
 
 def death_side_pose(f):
-    """spun by the hit: staggers, folds at the waist and goes down on the left side, knees drawn up"""
-    e, k, bn = settle(f, 0.66)
+    """spun by the hit: staggers, sinks at the knees, then topples onto the left side - the tip-over comes late and
+    fast (sinking first keeps the feet on the ground; tipping from standing height had swung them up), landing hard,
+    knees drawn up"""
+    _, _, bn = settle(f, 0.66)
     stag = math.sin(min(1.0, f / 0.4) * math.pi) if f < 0.4 else 0.0
-    return {'pelvis': (-10 * stag + 6 * e, 82 * e - 25 * bn, 35 * e + 14 * stag), 'spine_01': (10 * e, -8 * e, -10 * e), 'spine_02': (12 * e + 10 * stag, -6 * e, -8 * e), 'spine_03': (8 * e, 0, 0),
+    sink = 1 - (1 - min(1.0, f / 0.42)) ** 2                        # down at the knees
+    u = max(0.0, (f - 0.2) / 0.46); u = min(1.0, u)
+    e = u * u * (0.35 + 0.65 * u)                                     # the topple, gathering speed to the ground at 0.66
+    bend = sink * (1 - e)
+    return {'pelvis': (-10 * stag + 6 * e, 82 * e - 25 * bn, 35 * e + 14 * stag), 'spine_01': (10 * e + 8 * bend, -8 * e, -10 * e), 'spine_02': (12 * e + 10 * stag, -6 * e, -8 * e), 'spine_03': (8 * e, 0, 0),
             'neck_01': (6 * e, -16 * e + 24 * bn, 0), 'head': (8 * e, -14 * e, 12 * e),
-            'thigh_l': (-48 * e - 20 * k * (1 - e), 0, 0), 'calf_l': (72 * e + 40 * k * (1 - e), 0, 0), 'thigh_r': (-26 * e - 30 * k * (1 - e), 8 * e, 0), 'calf_r': (50 * e + 60 * k * (1 - e), 0, 0),
-            'foot_l': (30 * e, 0, 0), 'foot_r': (28 * e, 0, 0),
+            'thigh_l': (-48 * e - 50 * bend, 0, 0), 'calf_l': (72 * e + 95 * bend, 0, 0), 'thigh_r': (-26 * e - 40 * bend, 8 * e, 0), 'calf_r': (50 * e + 85 * bend, 0, 0),
+            'foot_l': (30 * e - 25 * bend, 0, 0), 'foot_r': (28 * e - 25 * bend, 0, 0),
             'upperarm_l': (0, 20 * e, -45 * e), 'lowerarm_l': (0, 0, -60 * e), 'upperarm_r': (0, -35 * e, 40 * e), 'lowerarm_r': (0, 0, 60 * e),
-            'pelvis@': (0.28 * e, 0.05 * e, -0.8 * e - 0.2 * k * (1 - e))}
+            'pelvis@': (0.28 * e, 0.05 * e, -0.8 * e - 0.4 * bend)}
 
 def mirror_pose(P):
     """the pose mirrored left to right (across the armature's X = 0 plane): _l and _r bones swap, rotations about Y
@@ -2358,6 +2368,13 @@ def slide_pose(f):
             'thigh_r': (-6 * k, 14 * k, 10 * k), 'calf_r': (118 * k, 0, 0), 'foot_r': (30 * k, 0, 0),
             'pelvis@': (0, 0.12 * k, -0.6 * k)}
 
+# arms (left side; the right mirrored): a rider's hang by the sides with the hands on the thighs; a driver's reach
+# forward to the rim at ten to two (the game's IK puts the hands on the wheel; these are the fallback and the lab's)
+SIT_ARM = [(0, 34, -14), (0, 0, -40)]
+DRIVE_ARM = [(-40, 22, -18), (0, 0, -32)]
+def mirror_rot(v):
+    return (v[0], -v[1], -v[2])
+
 def sit_pose(t=0.0):
     """riding in a vehicle: knees apart, feet braced flat on the floor, slouched a little into the seat back, the
     body rocking with the ride"""
@@ -2365,6 +2382,7 @@ def sit_pose(t=0.0):
     P = {'thigh_l': (-86, -13, 0), 'thigh_r': (-84, 11, 0), 'calf_l': (80, 0, 0), 'calf_r': (74, 0, 0), 'foot_l': (12, 0, 0), 'foot_r': (16, 0, 0),
          'pelvis': (-8, 1.2 * swy, 0), 'spine_01': (5, -0.8 * swy, 0), 'spine_02': (5 + 0.8 * rock, -0.6 * swy, 0), 'spine_03': (2 + 0.5 * rock, 0, 0),
          'neck_01': (-2, 0.6 * swy, 2.5 * s(t, 0.6)), 'head': (-1 + 0.8 * rock, 0.5 * swy, 5 * s(t, 0.55)),
+         'upperarm_l': SIT_ARM[0], 'lowerarm_l': SIT_ARM[1], 'upperarm_r': mirror_rot(SIT_ARM[0]), 'lowerarm_r': mirror_rot(SIT_ARM[1]),
          'pelvis@': (0, 0.05, -0.38 - 0.004 * rock)}
     return P
 
@@ -2375,7 +2393,7 @@ def drive_pose(t=0.0):
     return {'thigh_l': (-80, -15, 0), 'thigh_r': (-74, 9, 0), 'calf_l': (86, 0, 0), 'calf_r': (52, 0, 0), 'foot_l': (6, 0, 0), 'foot_r': (30, 0, 0),
             'pelvis': (-3, 1.0 * swy, 0), 'spine_01': (4, -0.7 * swy, 0), 'spine_02': (5 + 0.7 * rock, -0.5 * swy, 0), 'spine_03': (3, 0, 0),
             'neck_01': (-5, 0, 2 * s(t, 0.6)), 'head': (-4 + 0.6 * rock, 0, 3 * s(t, 0.55)),
-            'upperarm_l': (0, 8, -62), 'lowerarm_l': (0, 0, -30), 'upperarm_r': (0, -8, 62), 'lowerarm_r': (0, 0, 30),
+            'upperarm_l': DRIVE_ARM[0], 'lowerarm_l': DRIVE_ARM[1], 'upperarm_r': mirror_rot(DRIVE_ARM[0]), 'lowerarm_r': mirror_rot(DRIVE_ARM[1]),
             'pelvis@': (0, 0.05, -0.38 - 0.004 * rock)}
 
 def aim_pose():
