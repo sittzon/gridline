@@ -14,7 +14,7 @@ import { worldBounds } from '../shared/frames.js';
 import { SKIRT } from '../shared/skirt.js';
 
 // the limits the game has (docs/map-editor-plan.md says where each comes from)
-export const LIMITS = { boxes: 32767, vehicles: 254, flags: 6, pads: 12, plots: 6, sandbags: 4000, size: [400, 1000], landmarks: 8 };   // landmarks: oil fields, forts, radar stations, each
+export const LIMITS = { boxes: 32767, vehicles: 254, flags: 6, pads: 24, plots: 6, sandbags: 4000, size: [400, 1000], landmarks: 8 };   // landmarks: oil fields, forts, radar stations, each
 const DENSE = { cellEntries: 300000, boxesInACell: 1200, roadPointsInACell: 600 };   // stock maxima: 19079, 113, 48
 const SURFACES = ['brick', 'bull', 'concrete', 'derrick', 'fort', 'fortdoor', 'fortgate', 'fortstep', 'metal', 'pale', 'pipe', 'post', 'pylon', 'station', 'stone', 'tank', 'wood'];
 const PROPS = ['armchair', 'barrel', 'bed', 'car_wreck', 'chair', 'container', 'crate', 'dresser', 'fence', 'fern', 'hay', 'hedgehog', 'log', 'picture', 'rock_a', 'rock_b', 'rock_c',

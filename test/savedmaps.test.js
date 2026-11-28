@@ -6,7 +6,7 @@ import { mkdtempSync, rmSync, writeFileSync, readFileSync, mkdirSync, truncateSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { saveLevel } from '../tools/save-map.js';
-import { checkMap } from '../server/mapcheck.js';
+import { checkMap, LIMITS } from '../server/mapcheck.js';
 import { loadSavedMaps, MAX_FILE } from '../server/library.js';
 import { Game } from '../server/game.js';
 import { generateMap } from '../shared/map.js';
@@ -100,7 +100,7 @@ test('what types can’t say is refused too', () => {
     'ids out of order': (D) => { D.boxes[1].id = 0; },
     'a box inside out': (D) => { [D.boxes[0].min, D.boxes[0].max] = [D.boxes[0].max, D.boxes[0].min]; },
     'a road’s own copy of a bridge': (D) => { const r = D.roads.find((q) => q.bridges.length); r.bridges[0] = structuredClone(r.bridges[0]); },
-    'too many depot pads': (D) => { const v = D.vehicleSpawns.find((q) => !q.field); while (D.vehicleSpawns.filter((q) => !q.field).length < 13) D.vehicleSpawns.push({ ...v }); },
+    'too many depot pads': (D) => { const v = D.vehicleSpawns.find((q) => !q.field); while (D.vehicleSpawns.filter((q) => !q.field).length <= LIMITS.pads) D.vehicleSpawns.push({ ...v }); },
     'a NaN height': (D) => { D.heights[1000] = NaN; },
     'no roads for the bots': (D) => { D.roads = []; },
     'nothing under a block': (D) => {

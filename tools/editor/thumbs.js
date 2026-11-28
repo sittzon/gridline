@@ -4,6 +4,7 @@
 // meshes' baked occlusion; each picture is drawn once and kept as an image URL.
 import { loadMeshes } from '/fieldkit/assets/meshes.js';
 import { KIND } from '/shared/map.js';
+import { PROP_LOOK } from '/js/renderer.js';
 
 const SIZE = 144;
 const VS = `#version 300 es
@@ -160,6 +161,19 @@ export function vehicleParts(type, team) {
     return parts;
   }
   if (type === 2) { const p = b ? 'helib' : 'heli'; return [P(`${p}_body`, paint), P(`${p}_gear`, DARK), P(`${p}_glass`, GLASS)]; }
+  if (type === 5 || type === 6) {   // IFV-6 on its six road wheels a side; FLAK-2 on the tank's hull and running gear
+    const apc = type === 5, p = apc ? (b ? 'apcb' : 'apc') : b ? 'aab' : 'aa', hull = apc ? p : b ? 'tankb' : 'tank';
+    const tur = apc ? [0, 1.75, -0.7] : [0, 1.48, -0.1], at = (dx, dy, dz) => [tur[0] + dx, tur[1] + dy, tur[2] + dz];
+    const parts = [P(`${hull}_hull`, paint), P(`${hull}_hull_gear`, DARK), P(`${p}_turret`, paint, tur), P(`${p}_turret_gear`, DARK, tur), P(`${p}_gun`, STEEL, apc ? at(0, 0.35, -0.8) : at(0, 0.6, -0.3))];
+    if (!apc) parts.push(P(`${p}_radar`, DARK, at(0, 1.35, 1.0)));
+    const sx0 = apc ? 1.35 : 1.45, n = apc ? 6 : 7, z0 = apc ? -2.1 : -2.45, dz = apc ? 0.84 : 0.82, d = apc ? 0.62 : 0.66;
+    for (const sx of [-1, 1]) for (let k = 0; k < n; k++) parts.push(wheel('tank_wheel', sx * sx0, 0.36, z0 + k * dz, d, 0.45, DARK));
+    for (const sx of [-1, 1]) parts.push(P('#box', RUBBER, [sx * sx0, 0.5, 0], [0.55, 0.85, apc ? 5.8 : 6.3]));
+    return parts;
+  }
+  if (type === 7) { const p = b ? 'thelib' : 'theli'; return [P(`${p}_body`, paint), P(`${p}_gear`, DARK), P(`${p}_glass`, GLASS), P('heli_hub', DARK, [0, 3.25, -0.3], [1.1, 1.1, 1.1])]; }
+  if (type === 8) return [P('emp_bags', [0.55, 0.49, 0.36]), P('emp_hmg_tripod', DARK), P('emp_hmg_gun', [0.2, 0.2, 0.19], [0, 1.0, 0])];
+  if (type === 9) return [P('emp_tow_tripod', DARK), P('emp_tow', paint, [0, 1.05, 0])];
   return [P('boat_hull', b ? [0.58, 0.35, 0.22] : [0.25, 0.38, 0.52]), P('boat_collar', DARK), P('boat_deck', [0.55, 0.52, 0.45]), P('boat_console', [0.8, 0.8, 0.76]), P('boat_kit', DARK)];
 }
 const PROP = {
@@ -180,7 +194,14 @@ const TREE = {
 export function paintParts(key) {
   if (key === 'bush') return [P('#ball', LEAF, [0, 0.6, 0], [2, 1.4, 2]), P('#ball', LEAF, [0.9, 0.5, 0.4], [1.4, 1.1, 1.4]), P('#ball', [0.26, 0.42, 0.2], [-0.7, 0.45, -0.3], [1.3, 1, 1.3])];
   if (key.startsWith('tree:')) return TREE[Number(key.slice(5))] ?? TREE[1];
-  return PROP[key] ?? [P('#box', [0.5, 0.5, 0.5])];
+  return PROP[key] ?? lookParts(key) ?? [P('#box', [0.5, 0.5, 0.5])];
+}
+// any other prop as the game colours it (PROP_LOOK in renderer.js: its mesh in its first colour, and the meshes drawn with it)
+function lookParts(key) {
+  const L = PROP_LOOK[key];
+  if (!L) return null;
+  const lift = (c) => c.map((v) => Math.min(1, v * 1.15));   // (no sky, sun or wear here: a touch lighter reads as the game's)
+  return [P(key, lift(L.cols[0])), ...(L.with ?? []).map(([n, c]) => P(n, n.endsWith('_water') ? [0.2, 0.3, 0.35] : lift(c)))];
 }
 export function flagParts() {
   return [P('#box', [0.55, 0.53, 0.48], [0, 0.2, 0], [3, 0.4, 3]), P('#cyl', [0.75, 0.75, 0.72], [0, 4.4, 0], [0.16, 8, 0.16]), P('#box', [0.95, 0.76, 0.31], [0, 7.4, 1.0], [0.06, 1.2, 2.0])];

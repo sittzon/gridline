@@ -271,7 +271,7 @@ stuck. Boats steer by depth and bots don't fly, so neither needs authoring.
 |---|---|
 | 2 HQs | teams, depots, spawn logic |
 | 6 flags | `uFlags[6]` (`shaders.js:216`) |
-| 12 depot pads | `uPads[12]` (`shaders.js:222`); the 600 m maps are already at 12 |
+| 24 depot pads | `uPads[24]` (`shaders.js`), `LIMITS.pads`; was 12, which the 600 m maps reached |
 | 6 fields | `uPlots[12]`, two vectors each (`shaders.js:203`) |
 | 1 paved town | `uTown` |
 | 32767 boxes | bit 15 of a DESTROY id means "fell" (`game.js:1127`); the stock maximum is 10710 |

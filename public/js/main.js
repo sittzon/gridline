@@ -1,5 +1,5 @@
 // Gridline client entry point.
-import { Renderer, startShaders, shadersSettled, fxBase, timePrograms, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK, QUALITY, withRelief, titlePreset, renderSize, deviceClass, resScale } from './renderer.js';
+import { Renderer, startShaders, shadersSettled, fxBase, timePrograms, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK, PAD_KIND, QUALITY, withRelief, titlePreset, renderSize, deviceClass, resScale } from './renderer.js';
 import { Effects, LEAF, LEAF_COLS } from './particles.js';
 import { streamMeshes } from '/fieldkit/assets/meshes.js';
 import { RELOAD_KEYS, ShapeWriter, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR } from './models.js';
@@ -779,7 +779,7 @@ const net = new Net({
 });
 
 function depotPads() {
-  for (const sp of map.vehicleSpawns) if (sp.type !== VT.GONDOLA && !sp.field) renderer.splat(sp.x, sp.z, sp.type === VT.HELI ? 5.8 : sp.type === VT.TANK ? 5.5 : 4.1, sp.type === VT.HELI ? 5.8 : sp.type === VT.TANK ? 3.8 : 2.9, 0, 0, 0, 0.8);   // depots face along x   // no grass on the pads (drawn by the terrain shader)
+  for (const sp of map.vehicleSpawns) if (sp.type !== VT.GONDOLA && !sp.field) renderer.splat(sp.x, sp.z, PAD_KIND[sp.type] === 2 ? 5.8 : PAD_KIND[sp.type] === 0 ? 5.5 : 4.1, PAD_KIND[sp.type] === 2 ? 5.8 : PAD_KIND[sp.type] === 0 ? 3.8 : 2.9, 0, 0, 0, 0.8);   // depots face along x   // no grass on the pads (drawn by the terrain shader)
   for (const c of map.ammo) renderer.splat(c.x, c.z, 3.2, 3.2, 0, 0, 0, 0.75);
   for (const w of map.wires || []) renderer.splat(w.x, w.z, 2.9, 1.8, Math.atan2(w.uz, w.ux), 0, 0, 0.8);   // trampled strip: wire you can see before you walk into it
   // no grass growing up through building floors (rectangular rut-channel splat covers the footprint)

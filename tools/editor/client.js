@@ -6,7 +6,7 @@ import { strokeOn, pins } from '/editor/brush.js';
 import { frameAbout, toWorldX, toWorldZ } from '/shared/frames.js';
 
 const { PI, sin, cos, abs, hypot, atan2, round } = Math;
-const TYPES = [[0, 'Tank', 3.3, 1.75], [1, 'Jeep', 2.2, 1], [2, 'Helicopter', 4.4, 1.3], [4, 'Boat', 4, 1.3], [3, 'Cable car', 1.15, 1.1]];
+const TYPES = [[0, 'Tank', 3.3, 1.75], [1, 'Jeep', 2.2, 1], [2, 'Helicopter', 4.4, 1.3], [4, 'Boat', 4, 1.3], [5, 'IFV', 3.05, 1.6], [6, 'AA gun', 3.3, 1.75], [7, 'Transport', 5.6, 1.4], [8, 'HMG nest', 1.3, 1.3], [9, 'TOW', 1.0, 1.0], [3, 'Cable car', 1.15, 1.1]];
 const TYPE = new Map(TYPES.map(([t, name, long, wide]) => [t, { name, long, wide }]));
 const TEAMS = ['North', 'South'];
 const SNAP = 1, FINE = 0.1, TURN = PI / 12;
@@ -571,7 +571,7 @@ function fillPicked() {
   } else {
     row(pickBox, choose('ed-v-team', TEAMS.map((n, v) => [v, n]), o.team, (v) => set({ team: v })),
       choose('ed-v-type', TYPES.filter(([t]) => t !== 3).map(([t, n]) => [t, n]), o.type, (v) => set({ type: v })));
-    if (o.type !== 4) check('ed-pad', 'Painted pad', !o.field, (on) => set({ field: !on }));
+    if (o.type !== 4 && o.type !== 8) check('ed-pad', 'Painted pad', !o.field, (on) => set({ field: !on }));
     button('Turn', () => turn(1), acts, 'ed-turn');
   }
   button('Frame', () => view.frame(posOf(picked)), acts, 'ed-frame');

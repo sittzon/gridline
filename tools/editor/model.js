@@ -16,6 +16,7 @@ import { FLAG } from '../../shared/constants.js';
 import { VT, VDEF } from '../../shared/vehicles.js';
 import { LIMITS, TITLE } from '../../server/mapcheck.js';
 import { LEVEL_RULES } from '../../shared/levels.js';
+import { extraVehicleSpawns, NEWER } from '../../server/vehicle-spots.js';
 import { objectsOf, takeAway } from './objects.js';
 import { placeHouses, catalogueHouse, shapeOf, CATALOGUE } from './houses.js';
 import { MARKS, CELL as MARK_CELL, catalogueMark, placeMarks } from './marks.js';
@@ -33,6 +34,8 @@ const NEAR_NODE = FLAG.radius;   // moved no further than this, a flag keeps its
 const SCATTER = new Set(['fern', 'log', 'stump', 'rock_a', 'rock_b', 'rock_c']);
 const UNLINKED = new Set(['fence', 'tpole']);   // props whose box doesn't point back at them
 const WHAT = { flag: 'flag', hq: 'HQ', spawn: 'vehicle' };
+const PLACEABLE = new Set([VT.TANK, VT.JEEP, VT.HELI, VT.BOAT, ...NEWER]);   // (a cable car's cabins go with its line)
+const PADLESS = new Set([VT.BOAT, VT.HMG]);   // (an HMG nest has its sandbags; the rest may stand on a painted pad)
 
 export class Refused extends Error {}
 // which object a list entry came from (a symbol: the map file never sees it)
@@ -56,7 +59,7 @@ const inCircle = (b, x, z, r) => d2(Math.max(b.min[0], Math.min(x, b.max[0])), M
 
 // ---------------- the base ----------------
 export function openBase(bytes) {
-  const D = decodeMap(bytes), taken = new Set();
+  const D = decodeMap(bytes), taken = new Set(), live = liveMap(decodeMap(bytes));
   const crates = (p, reach) => {
     const mine = D.ammo.map((a, i) => [i, dist(a.x, a.z, p.x, p.z)])
       .filter(([i, d]) => !taken.has(i) && d < reach && Math.abs(D.ammo[i].y - p.y) < 4).sort((a, b) => a[1] - b[1]).slice(0, 2).map(([i]) => i);
@@ -81,9 +84,22 @@ export function openBase(bytes) {
     gone: [], at: {}, added: [], strokes: [], roads: [], cut: [], paint: [], streets: [], unpave: [],
     flags: D.flags.map((f, i) => ({ from: i, x: f.x, z: f.z, title: f.title, level: false })),
     hqs: D.hqs.map((h) => ({ x: h.x, z: h.z })),
-    spawns: D.vehicleSpawns.map((v, i) => ({ from: i, type: v.type, team: v.team, x: v.x, z: v.z, yaw: v.yaw, field: !!v.field })),
+    spawns: [...D.vehicleSpawns, ...extraVehicleSpawns(live)].map((v, i) => ({ from: i, type: v.type, team: v.team, x: v.x, z: v.z, yaw: v.yaw, field: !!v.field || NEWER.has(v.type) })),
   });
-  return { bytes, hq, flag, edits, objects, roadCount: D.roads.length, streetCount: D.town?.streets.length ?? 0, live: liveMap(decodeMap(bytes)), biome: D.biome, seed: D.seed, boxCount: D.boxes.length, at: { flag: edits.flags, hq: edits.hqs, spawn: edits.spawns }, half: D.half };
+  // The newer vehicles the server places itself (server/vehicle-spots.js) are edited as the map's own: a map that's
+  // been edited at all carries every one of them, where they stand now, and the server then places none of its own.
+  return { bytes, hq, flag, edits, objects, roadCount: D.roads.length, streetCount: D.town?.streets.length ?? 0, live, ownSpawns: D.vehicleSpawns.length, biome: D.biome, seed: D.seed, boxCount: D.boxes.length, at: { flag: edits.flags, hq: edits.hqs, spawn: edits.spawns }, half: D.half };
+}
+
+// edits as they were when the base was opened (nothing done, or all of it undone)
+function sameEdits(a, b) {
+  if (a === b) return true;
+  for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
+    const x = a[k], y = b[k];
+    if (x === y) continue;
+    if (Array.isArray(x) !== Array.isArray(y) || (Array.isArray(x) && x.length !== y.length) || JSON.stringify(x) !== JSON.stringify(y)) return false;
+  }
+  return true;
 }
 
 // ---------------- operations ----------------
@@ -241,13 +257,13 @@ export function applyOp(base, edits, op) {
       list.push({ from: -1, x, z, title: '', level: false });
       return next;
     }
-    if (![VT.TANK, VT.JEEP, VT.HELI, VT.BOAT].includes(op.type)) refuse('not a vehicle that can be placed');
+    if (!PLACEABLE.has(op.type)) refuse('not a vehicle that can be placed');
     if (op.team !== 0 && op.team !== 1) refuse('team: 0 or 1');
     if (list.length >= LIMITS.vehicles) refuse(`a map takes ${LIMITS.vehicles} vehicles`);
     const own = edits.hqs[op.team];
     const yaw = op.yaw === undefined ? (op.team === 0 ? -Math.PI / 2 : Math.PI / 2) : number(op.yaw, 'yaw', -50, 50);
     // in the depot it gets a painted pad, out on the land none (as the generator does it)
-    list.push({ from: -1, type: op.type, team: op.team, x, z, yaw, field: op.type === VT.BOAT || dist(x, z, own.x, own.z) > DEPOT });
+    list.push({ from: -1, type: op.type, team: op.team, x, z, yaw, field: PADLESS.has(op.type) || dist(x, z, own.x, own.z) > DEPOT });
     return next;
   }
   const i = op.i;
@@ -257,6 +273,7 @@ export function applyOp(base, edits, op) {
   if (op.do === 'remove') {
     if (kind === 'hq') refuse('a map has two HQs');
     if (kind === 'flag' && list.length === 1) refuse('a map needs a flag');
+    if (kind === 'spawn' && NEWER.has(was.type) && list.filter((v) => NEWER.has(v.type)).length === 1) refuse('the last of the newer vehicles: with none on the map, the server places its own');
     list.splice(i, 1);
     return next;
   }
@@ -289,11 +306,11 @@ export function applyOp(base, edits, op) {
       else if (kind === 'flag' && k === 'level') { if (typeof v !== 'boolean') refuse('level: true or false'); }
       else if (kind === 'spawn' && k === 'team') { if (v !== 0 && v !== 1) refuse('team: 0 or 1'); }
       else if (kind === 'spawn' && k === 'field') { if (typeof v !== 'boolean') refuse('field: true or false'); }
-      else if (kind === 'spawn' && k === 'type') { if (![VT.TANK, VT.JEEP, VT.HELI, VT.BOAT].includes(v)) refuse('not a vehicle that can be placed'); }
+      else if (kind === 'spawn' && k === 'type') { if (!PLACEABLE.has(v)) refuse('not a vehicle that can be placed'); }
       else refuse(`a ${WHAT[kind]} has no ${String(k).slice(0, 20)} to set`);
       set[k] = v;
     }
-    if (kind === 'spawn' && set.type === VT.BOAT) set.field = true;
+    if (kind === 'spawn' && PADLESS.has(set.type)) set.field = true;
     list[i] = set;
     return next;
   }
@@ -594,7 +611,7 @@ export function compile(base, edits) {
       if (hi > -(def.draft + 0.15)) refuse(`${what}: not enough water to float it`);
     } else {
       if (lo < 0.3) refuse(`${what}: in water`);
-      if (hi - lo > (v.type === VT.HELI ? 1.2 : 1.6) && !carried) refuse(`${what}: too steep`);
+      if (hi - lo > (v.type === VT.HELI || v.type === VT.TRANSPORT ? 1.2 : 1.6) && !carried) refuse(`${what}: too steep`);
     }
     const hit = inWay(v.x, v.z, r.hw + 0.2, r.hl + 0.2, !!def.boat, hull(v, 0.2));
     if (hit && !(carried && hit.kind === KIND.SANDBAG)) refuse(`${what}: ${blocker(D, hit, base.objects)} in the way`);
@@ -603,8 +620,9 @@ export function compile(base, edits) {
       if (overlap(hull(v, 0.4), hull(q))) refuse(`${what}: another vehicle is parked there`);
     });
   });
-  D.vehicleSpawns = moved.map(({ v }) => {
-    const out = v.from >= 0 ? { ...D.vehicleSpawns[v.from] } : {};
+  const untouched = sameEdits(edits, base.edits);   // (then the server places the newer ones just where they stand: the base's bytes)
+  D.vehicleSpawns = moved.filter(({ v }) => !(untouched && v.from >= base.ownSpawns)).map(({ v }) => {
+    const out = v.from >= 0 && v.from < base.ownSpawns ? { ...D.vehicleSpawns[v.from] } : {};
     out.team = v.team; out.type = v.type; out.x = v.x; out.z = v.z; out.yaw = v.yaw;
     if (v.field) out.field = true; else if (out.field) delete out.field;
     return out;
@@ -1107,6 +1125,8 @@ export function readEdits(base, v) {
       return { from: spawnFrom(s.from), type: s.type, team: s.team, ...at(s), yaw: number(s.yaw, 'yaw', -50, 50), field: s.field };
     }),
   };
+  // a project saved before the editor showed the newer vehicles: they stand where the server put them
+  if (!edits.spawns.some((sp) => NEWER.has(sp.type) || sp.from >= base.ownSpawns)) edits.spawns.push(...base.at.spawn.slice(base.ownSpawns).map((sp) => ({ ...sp })));
   if (v?.respawn !== undefined) edits.respawn = readRespawn(v.respawn);   // (set in the editor; else the base's)
   if (v?.tickets !== undefined) edits.tickets = readRule(v.tickets, 'tickets');
   if (v?.bots !== undefined) edits.bots = readRule(v.bots, 'bots');

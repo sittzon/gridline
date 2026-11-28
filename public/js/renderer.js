@@ -47,6 +47,9 @@ const TERRAIN_CHUNK = 16;   // terrain cells per culling chunk side (40 m)
 const SMOOTH_CELLS = 14, SMOOTH_SUB = 4, SMOOTH_FADE = 8;
 const ZERO4 = new Float32Array(4);
 // how each prop mesh is shaded: colour (or a few variants picked per instance), material, extra meshes drawn with it
+// the pad a depot vehicle stands on, by its type (the terrain shader's uPads .w): 0 a large asphalt bay (tank, IFV, AA gun),
+// 1 a small one (jeep, TOW), 2 a helipad (both helicopters)
+export const PAD_KIND = { 0: 0, 1: 1, 2: 2, 5: 0, 6: 0, 7: 2, 9: 1 };
 export const PROP_LOOK = {
   barrel: { cols: [[0.22, 0.27, 0.16], [0.36, 0.13, 0.08], [0.13, 0.2, 0.3], [0.3, 0.28, 0.24]], mat: 5 },
   car_wreck: { cols: [[0.42, 0.4, 0.36], [0.4, 0.14, 0.1], [0.18, 0.28, 0.36], [0.26, 0.32, 0.2]], mat: 19 },   // original paint colour (only a ragged band survives)
@@ -2935,9 +2938,9 @@ export class Renderer {
     }
 
     if (!this.padData) {   // vehicle depots: (x, z, yaw, type) - asphalt bays, helipads (terrain decals)
-      this.padData = new Float32Array(48);   // (the HQ depots: up to 12 pads; the cable car cabins and the jeeps parked out by buildings have none)
-      const pads = (this.map.vehicleSpawns || []).filter((sp) => sp.type !== 3 && !sp.field).slice(0, 12);
-      pads.forEach((sp, i) => this.padData.set([sp.x, sp.z, sp.yaw, sp.type], i * 4));
+      this.padData = new Float32Array(96);   // (the depots: up to 24 pads, LIMITS.pads in server/mapcheck.js and the shader's uPads[24]; the cable car cabins and the jeeps parked out by buildings have none)
+      const pads = (this.map.vehicleSpawns || []).filter((sp) => sp.type !== 3 && !sp.field).slice(0, 24);
+      pads.forEach((sp, i) => this.padData.set([sp.x, sp.z, sp.yaw, PAD_KIND[sp.type] ?? 1], i * 4));
       this.padCount = pads.length;
       // the chunks a pad reaches (~7 m from its centre) are drawn with the pad variant
       const R = 8;

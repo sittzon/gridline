@@ -14,8 +14,12 @@ const NEED = {   // clear radius (m), how level (m of height spread), how far fr
   [VT.ATGUN]: { r: 2.2, flat: 0.6, from: 28, to: 70 },
 };
 
+export const NEWER = new Set([VT.APC, VT.AA, VT.TRANSPORT, VT.HMG, VT.ATGUN]);
+
 export function extraVehicleSpawns(map) {
   if (map._extraSpawns) return map._extraSpawns;
+  // a map that has them already (put where they stand in the level editor, which writes every one out) gets no more
+  if (map.vehicleSpawns.some((sp) => NEWER.has(sp.type))) return (map._extraSpawns = []);
   const taken = map.vehicleSpawns.map((sp) => [sp.x, sp.z, 8]);
   const bound = (map.playBound ?? 180) - 15, out = [];
   const dry = (x, z) => (map.solidAt ? map.solidAt(x, z) : map.heightAt(x, z)) > WATER_LEVEL + 0.4;

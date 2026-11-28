@@ -864,3 +864,36 @@ test('signature props: put down, checked, and drawn from meshes that exist', asy
   D.level = key;
   assert.equal(checkMap(() => decodeMap(encodeMap(D)), key), null);
 });
+
+test('the newer vehicles the server places are edited as the map’s own', async () => {
+  const { extraVehicleSpawns, NEWER } = await import('../server/vehicle-spots.js');
+  const { liveMap } = await import('../shared/map.js');
+  const { bytes, key } = saveLevel('1337', 'probe'), base = openBase(bytes);
+  const i = base.edits.spawns.findIndex((v) => v.type === VT.APC);
+  assert.ok(i >= base.ownSpawns, 'listed after the map’s own');
+  const v = base.edits.spawns[i];
+  const got = find(base, base.edits, (x, z) => ({ do: 'move', kind: 'spawn', i, x, z }), v, [6, 10, 14, 20]);
+  assert.ok(got, 'an IFV moves');
+  const D = decodeMap(built(base, got.next, key)), L = liveMap(D);
+  assert.equal(checkMap(() => D, key), null, 'and the game can play it');
+  assert.equal(D.vehicleSpawns.filter((s) => NEWER.has(s.type)).length, base.edits.spawns.length - base.ownSpawns, 'every newer one written out');
+  assert.deepEqual(extraVehicleSpawns(L), [], 'so the server places none of its own');
+  const apc = D.vehicleSpawns.find((s) => s.type === VT.APC && s.team === v.team);
+  assert.deepEqual([apc.x, apc.z], [got.op.x, got.op.z], 'where it was put');
+  // a project saved before they were listed gets them back where the server put them
+  const old = { ...JSON.parse(JSON.stringify(base.edits)), spawns: base.edits.spawns.slice(0, base.ownSpawns) };
+  assert.equal(readEdits(base, old).spawns.length, base.edits.spawns.length);
+});
+
+test('the transport, IFV, AA gun and TOW take a painted pad; an HMG nest none', async () => {
+  const { bytes, key } = saveLevel('1337', 'probe'), base = openBase(bytes);
+  const i = base.edits.spawns.findIndex((v) => v.type === VT.TRANSPORT);
+  assert.ok(base.edits.spawns[i].field, 'none as the server placed it');
+  const e = applyOp(base, base.edits, { do: 'set', kind: 'spawn', i, field: false });
+  const D = decodeMap(built(base, e, key));
+  assert.equal(checkMap(() => D, key), null);
+  assert.ok(!D.vehicleSpawns.find((s) => s.type === VT.TRANSPORT && s.team === base.edits.spawns[i].team).field, 'a pad');
+  for (const t of [VT.APC, VT.AA, VT.ATGUN]) { const k = base.edits.spawns.findIndex((v) => v.type === t); if (k >= 0) assert.ok(!applyOp(base, base.edits, { do: 'set', kind: 'spawn', i: k, field: false }).spawns[k].field, `type ${t}: a pad`); }
+  const h = base.edits.spawns.findIndex((v) => v.type === VT.HMG);
+  assert.ok(applyOp(base, base.edits, { do: 'set', kind: 'spawn', i: h, field: false }).spawns[h].field, 'an HMG nest keeps none');
+});

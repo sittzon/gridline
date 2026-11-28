@@ -311,7 +311,7 @@ uniform sampler2D uRoad;      // dirt roads: 1 - distance to centre line / 4 m
 uniform sampler2D uDetail;    // baked ground detail: rg normal, b tone, a stones
 uniform sampler2D uFields;    // baked map-wide noise fields (FIELDGEN_FS): meadow tone, dry grass, forest floor, worn earth
 uniform sampler2D uVeg;       // where the vegetation stands (bakeVegetation): r conifer canopy, g broadleaf canopy, b bushes
-uniform vec4 uPads[12];        // vehicle depots: x, z, yaw, type (0 tank, 1 jeep: asphalt bay; 2 helicopter: helipad)
+uniform vec4 uPads[24];        // (LIMITS.pads in server/mapcheck.js) vehicle depots: x, z, yaw, kind (renderer.js PAD_KIND: 0 large asphalt bay, 1 small, 2 helipad)
 uniform int uPadCount;
 uniform bool uPuddles;   // rain puddles (wet weather, not on snow): in every variant, switched here (a variant of their own
                          // had been one more program to compile, and measured no dearer dry on an M1: renderer.js)
@@ -324,7 +324,7 @@ float puddleCoverage(vec2 p, float churn, float pad, float town, float rut, floa
 // compile: 100-450 ms apiece at first use in Safari)
 vec4 depotPad(vec2 p, float n3, float tone){
   vec4 best = vec4(0.0);
-  for (int i = 0; i < 12; i++) {
+  for (int i = 0; i < 24; i++) {
     if (i >= uPadCount) break;
     vec4 P = uPads[i];
     vec2 d = p - P.xy;
