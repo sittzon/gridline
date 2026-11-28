@@ -74,13 +74,27 @@ function loadCues() {
   loadCues.done = true;
   soundManifest.then((m) => { for (const [k, t] of Object.entries(cues)) { t.load(m.music?.[k], '/sounds/', m.formats); if (audio.ctx) t.attach(audio.ctx, audio.mix); } }, () => {});
 }
+// The gesture listeners stay until the context really runs (resume() settles later), and come back whenever it stops
+// running (suspended, or Safari's 'interrupted'), so the next click, key or tap starts the sound again; a music file
+// whose download or decode failed is tried again then too.
+let watchedCtx = null;
 function startSound() {
   audio.init(); audio.setVolume(settings.volume);
-  if (audio.ctx) { music.attach(audio.ctx, audio.mix); if (loadCues.done) for (const t of Object.values(cues)) t.attach(audio.ctx, audio.mix); }
-  if (audio.ctx?.state === 'running') for (const k of SOUND_GESTURES) removeEventListener(k, startSound, true);
+  const ctx = audio.ctx;
+  if (!ctx) return;
+  music.attach(ctx, audio.mix); music.retry();
+  if (loadCues.done) for (const t of Object.values(cues)) t.attach(ctx, audio.mix);
+  if (watchedCtx !== ctx) { watchedCtx = ctx; ctx.addEventListener('statechange', soundGestures); }
+  soundGestures();
+}
+function soundGestures() {
+  const on = audio.ctx?.state !== 'running';
+  for (const k of SOUND_GESTURES) (on ? addEventListener : removeEventListener)(k, startSound, true);
 }
 const SOUND_GESTURES = ['pointerdown', 'keydown', 'touchend'];
 for (const k of SOUND_GESTURES) addEventListener(k, startSound, true);
+// back in view: a context the browser stopped while hidden is resumed where it allows it without a gesture
+document.addEventListener('visibilitychange', () => { if (!document.hidden && audio.ctx && audio.ctx.state !== 'running') audio.init(); });
 const input = new Input(canvas, $('#touch'));
 let renderer = null, fx = null, map = null;
 

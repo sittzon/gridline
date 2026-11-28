@@ -19,7 +19,8 @@ export class AudioCore {
   useSamples(bank) { this.samples = bank; if (this.ctx && bank) bank.decode(this.ctx); }
   // offlineCtx: render into an OfflineAudioContext instead (used to check the synthesis without speakers)
   init(offlineCtx = null) {
-    if (this.ctx) { if (this.ctx.state === 'suspended') this.ctx.resume(); return; }
+    // (resumed from 'suspended' and from Safari's 'interrupted': a hidden tab, another app taking the audio, a device change)
+    if (this.ctx) { if (!this.offline && this.ctx.state !== 'running' && this.ctx.state !== 'closed') this.ctx.resume().catch(() => {}); return; }
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC && !offlineCtx) { this.enabled = false; return; }
     const ctx = this.ctx = offlineCtx || new AC({ latencyHint: 'interactive' });

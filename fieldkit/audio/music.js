@@ -35,7 +35,7 @@ export class MusicTrack {
     if (this._loading) this._loading.then(() => this._decode());
   }
   async _decode() {
-    if (this._decoding || !this.def) return;
+    if (this._decoding || this.buffer || !this.def) return;
     this._decoding = true;
     for (let i = 0; i < this.formats.length && !this.buffer; i++) {
       const bytes = i === 0 ? this.bytes : await this._fetch(i);
@@ -43,7 +43,15 @@ export class MusicTrack {
       try { this.buffer = await this.ctx.decodeAudioData(bytes.slice(0)); } catch { /* the next format */ }
     }
     this.bytes = null;   // (decoded or given up: the compressed copy isn't needed again)
+    this._decoding = false;
+    this.failed = !this.buffer;   // (every format's download or decode failed: retry() tries again)
     if (this.buffer) this.level(this.target, 1.5);
+  }
+  // after a failed download or decode (a dropped connection, a server restarting): fetch and decode again
+  retry() {
+    if (!this.failed || !this.ctx || this._decoding) return;
+    this.failed = false;
+    this._loading = this._fetch(0).then((b) => { this.bytes = b; return this._decode(); });
   }
   get playing() { return !!this.src; }
   // fade toward v (linear gain, times the manifest's gain) with time constant tau seconds
