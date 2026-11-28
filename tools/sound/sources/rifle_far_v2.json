@@ -1,0 +1,31 @@
+{
+  "kind": "generate",
+  "title": "rifle_far",
+  "original_idea": "I made new notes, redo them (rifle-400m: sounds like a very distant explosion)",
+  "audio_type": "sfx",
+  "prompt": "",
+  "prompt_used": "TrackType: SFX, single rifle gunshot far away, several hundred metres, one distant shot: a dry short pop and crack, then a long thin echo rolling across a valley, small, snappy, papery crack, distinctly a gunshot not an explosion, no deep boom, wide valley outdoors, very distant, reverberant echo.",
+  "sound_fields": {
+    "source": "single rifle gunshot far away, several hundred metres",
+    "action": "one distant shot: a dry short pop and crack, then a long thin echo rolling across a valley",
+    "material": "small, snappy, papery crack, distinctly a gunshot not an explosion, no deep boom",
+    "space": "wide valley outdoors, very distant, reverberant echo"
+  },
+  "bpm": null,
+  "seconds": 3.0,
+  "negative_prompt": null,
+  "cfg": 1.0,
+  "steps": 8,
+  "variations": 4,
+  "seed": 2201,
+  "candidate": 2,
+  "file": "rifle_far_v2.wav",
+  "sample_rate": 44100,
+  "bit_depth": 24,
+  "created": "2026-11-28T10:44:28",
+  "backend": "sa3-mlx",
+  "model": "medium + same-l",
+  "peak_dbfs": -1.78,
+  "raw_peak_dbfs": -1.78,
+  "ceiling_gain_db": 0.0
+}

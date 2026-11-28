@@ -1,0 +1,31 @@
+{
+  "kind": "generate",
+  "title": "thunder",
+  "original_idea": "I made new notes, redo them (thunder-600m: redo with new audio studio mcp)",
+  "audio_type": "sfx",
+  "prompt": "",
+  "prompt_used": "TrackType: SFX, thunder from a summer thunderstorm, a single distant thunder clap: a crackling rip, then a long deep rumble rolling across the sky and fading, deep, rolling, natural thunder, no rain, outdoors, open country, about half a kilometre away.",
+  "sound_fields": {
+    "source": "thunder from a summer thunderstorm",
+    "action": "a single distant thunder clap: a crackling rip, then a long deep rumble rolling across the sky and fading",
+    "material": "deep, rolling, natural thunder, no rain",
+    "space": "outdoors, open country, about half a kilometre away"
+  },
+  "bpm": null,
+  "seconds": 7.0,
+  "negative_prompt": null,
+  "cfg": 1.0,
+  "steps": 8,
+  "variations": 4,
+  "seed": 3503,
+  "candidate": 4,
+  "file": "thunder_v4.wav",
+  "sample_rate": 44100,
+  "bit_depth": 24,
+  "created": "2026-11-28T10:48:38",
+  "backend": "sa3-mlx",
+  "model": "medium + same-l",
+  "peak_dbfs": -1.0,
+  "raw_peak_dbfs": 0.94,
+  "ceiling_gain_db": -1.94
+}

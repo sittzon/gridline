@@ -1,0 +1,31 @@
+{
+  "kind": "generate",
+  "title": "mast_groan",
+  "original_idea": "I made new notes, redo them (mast-fall-200m: good, redo with new audio studio mcp)",
+  "audio_type": "sfx",
+  "prompt": "",
+  "prompt_used": "TrackType: SFX, tall steel lattice radio tower, slow, deep straining groan of steel bending under load, creaking and moaning, a bolt pinging, huge steel girders, low metallic stress groan, outdoors, distant, about 200 metres, open air.",
+  "sound_fields": {
+    "source": "tall steel lattice radio tower",
+    "action": "slow, deep straining groan of steel bending under load, creaking and moaning, a bolt pinging",
+    "material": "huge steel girders, low metallic stress groan",
+    "space": "outdoors, distant, about 200 metres, open air"
+  },
+  "bpm": null,
+  "seconds": 3.0,
+  "negative_prompt": null,
+  "cfg": 1.0,
+  "steps": 8,
+  "variations": 4,
+  "seed": 3303,
+  "candidate": 4,
+  "file": "mast_groan_v4.wav",
+  "sample_rate": 44100,
+  "bit_depth": 24,
+  "created": "2026-11-28T10:48:12",
+  "backend": "sa3-mlx",
+  "model": "medium + same-l",
+  "peak_dbfs": -4.38,
+  "raw_peak_dbfs": -4.38,
+  "ceiling_gain_db": 0.0
+}

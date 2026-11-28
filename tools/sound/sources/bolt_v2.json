@@ -1,0 +1,31 @@
+{
+  "kind": "generate",
+  "title": "bolt",
+  "original_idea": "Carry on with sound generation (Gridline: reload, bolt)",
+  "audio_type": "sfx",
+  "prompt": "",
+  "prompt_used": "TrackType: SFX, assault rifle charging handle and bolt, charging handle pulled back with a ratchety slide, released, bolt slams forward and locks, steel bolt carrier, sharp metallic snap, spring tension, foley, close-up, dry studio, no reverb.",
+  "sound_fields": {
+    "source": "assault rifle charging handle and bolt",
+    "action": "charging handle pulled back with a ratchety slide, released, bolt slams forward and locks",
+    "material": "steel bolt carrier, sharp metallic snap, spring tension",
+    "space": "foley, close-up, dry studio, no reverb"
+  },
+  "bpm": null,
+  "seconds": 1.5,
+  "negative_prompt": null,
+  "cfg": 1.0,
+  "steps": 8,
+  "variations": 4,
+  "seed": 1401,
+  "candidate": 2,
+  "file": "bolt_v2.wav",
+  "sample_rate": 44100,
+  "bit_depth": 24,
+  "created": "2026-11-28T10:28:39",
+  "backend": "sa3-mlx",
+  "model": "medium + same-l",
+  "peak_dbfs": -1.0,
+  "raw_peak_dbfs": -0.01,
+  "ceiling_gain_db": -0.99
+}

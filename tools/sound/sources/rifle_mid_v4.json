@@ -1,0 +1,31 @@
+{
+  "kind": "generate",
+  "title": "rifle_mid",
+  "original_idea": "I made new notes, redo them (rifle-40m / 150m: sounds like an explosion in the distance)",
+  "audio_type": "sfx",
+  "prompt": "",
+  "prompt_used": "TrackType: SFX, assault rifle single gunshot heard from about 80 metres away, one shot: a sharp snappy crack, a thinner report, then a slap echo off hills and buildings rolling away, crisp, bright crack, not boomy, gunfire not explosion, open countryside outdoors, mid distance, natural echo.",
+  "sound_fields": {
+    "source": "assault rifle single gunshot heard from about 80 metres away",
+    "action": "one shot: a sharp snappy crack, a thinner report, then a slap echo off hills and buildings rolling away",
+    "material": "crisp, bright crack, not boomy, gunfire not explosion",
+    "space": "open countryside outdoors, mid distance, natural echo"
+  },
+  "bpm": null,
+  "seconds": 2.5,
+  "negative_prompt": null,
+  "cfg": 1.0,
+  "steps": 8,
+  "variations": 4,
+  "seed": 2103,
+  "candidate": 4,
+  "file": "rifle_mid_v4.wav",
+  "sample_rate": 44100,
+  "bit_depth": 24,
+  "created": "2026-11-28T10:44:16",
+  "backend": "sa3-mlx",
+  "model": "medium + same-l",
+  "peak_dbfs": -1.28,
+  "raw_peak_dbfs": -1.28,
+  "ceiling_gain_db": 0.0
+}

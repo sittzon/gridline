@@ -2,6 +2,9 @@
 // positional chains): gunfire, explosions, impacts, UI, footsteps, engines, weather and ambience.
 import { SURFACE } from '/shared/constants.js';
 import { AudioCore } from '/fieldkit/audio/core.js';
+// the recorded bullet hit for each SURFACE (sounds.json)
+const IMPACTS = ['impact_dirt', 'impact_wood', 'impact_stone', 'impact_metal', 'impact_glass'];
+
 export class Audio extends AudioCore {
   ready() { this.startAmbience(); this._warmBuffers(); }
   // The vehicles' sample buffers, made ahead: built the first time a vehicle came within earshot, they took that
@@ -28,9 +31,13 @@ export class Audio extends AudioCore {
     const c = this._chain(pos, 0.7, 60);
     if (!c) return;
     const o = c.out, t = c.when;
+    // a recorded splash (sounds.json) under the synthesised plunk, which keeps its weight; its wash and drops are the
+    // fallback
+    const rec = this._sample(o, t, 'splash', { gain: 0.65 });
     this._noise(o, t, 0.04, { type: 'lowpass', freq: 1500, gain: 0.8, attack: 0.002, decay: 0.04 });
     this._noise(o, t, 0.2, { type: 'lowpass', freq: 350, gain: 0.7, attack: 0.004, decay: 0.2, buffer: this.brown });
     this._tone(o, t + 0.03, 0.09, 170, 520, 0.35);
+    if (rec) return;
     for (let i = 0; i < 22; i++) {
       const w = t + 0.01 + 0.6 * Math.pow(Math.random(), 1.5), k = 1 - (w - t) / 0.7, d = 0.04 + Math.random() * 0.05;
       this._noise(o, w, d, { type: 'lowpass', freq: 700 + Math.random() * 1500, q: 1.5, gain: (0.25 + Math.random() * 0.35) * k + 0.05, attack: d * 0.3, decay: d });
@@ -47,11 +54,21 @@ export class Audio extends AudioCore {
   // rifle (0) and launcher (1). The rifle is built from a supersonic crack, a mid bark, a knock, a chest thump and a
   // short gas tail; close by you also get the action cycling and brass landing. With distance the crack thins out and
   // the report comes back off the terrain.
+  // With sound files (sounds.json) the rifle is recordings made at three ranges and the launcher one of its own, over
+  // the synthesised kick in the chest; what follows them here is the fallback.
   shot(pos, weapon, local) {
-    const c = this._chain(local ? null : pos, local ? 0.42 : 0.85, 500, local ? 0.22 : 0.45);
+    const rec = this._hasSample(weapon === 1 ? 'launcher' : 'rifle_close');
+    const c = this._chain(local ? null : pos, local ? 0.42 : 0.85, 500, local ? 0.22 : 0.45, false, rec ? 4 : 1);
     if (!c) return;
     this._loud();
     const o = c.out, t = c.when, r = 0.94 + Math.random() * 0.12, near = Math.max(0, 1 - c.d / 130);
+    if (rec && weapon === 1) {
+      this._sample(o, t, 'launcher', { gain: 2.2 });
+      this._kick(o, t, { f0: 170, f1: 55, f2: 46, drop: 0.04, hold: 0.07, dur: 0.6, gain: 1.0, drive: 2.2 });
+      this._kick(o, t, { f0: 75, f1: 58, f2: 40, drop: 0.05, hold: 0.14, dur: 0.95, gain: 0.6, drive: 1.3 });
+      return;
+    }
+    if (rec) { this._rifleShot(o, t, c.d, local, r, 1); return; }
     // launcher: a blast more than a shot - a broadband crack, then the back-blast's pressure wave in the chest (a
     // long sub drop, a punchy low-mid body, brown-noise boom), the motor's roar falling away, and a rumble after.
     // The rocket leaving is broad and quiet: a narrow resonant sweep there made the whole thing sound like a tube.
@@ -76,12 +93,18 @@ export class Audio extends AudioCore {
     if (local) {
       this._noise(o, t + 0.045, 0.018, { freq: 2400, q: 3, gain: 0.22, decay: 0.018 });        // bolt back...
       this._noise(o, t + 0.07, 0.02, { freq: 1300, q: 2.5, gain: 0.18, decay: 0.02 });         // ...and home
-      if (Math.random() < 0.35) {                                                              // a case bouncing
-        const t0 = t + 0.38 + Math.random() * 0.25, f = 6200 + Math.random() * 1800;
-        this._tone(o, t0, 0.035, f, f * 0.98, 0.035, 'triangle');
-        this._tone(o, t0 + 0.07 + Math.random() * 0.05, 0.03, f * 0.86, f * 0.84, 0.02, 'triangle');
-      }
     }
+  }
+  // a gun from recordings (sounds.json): takes made close by, at ~80 m and a few hundred metres, each with its own crack
+  // and echo, blended by distance (d); under a close one the synthesised chest thump; when it's yours, now and then
+  // a case landing. weight: the thump's share (the MG's is heavier); rate below 1 makes a bigger gun of the rifle.
+  _rifleShot(o, t, d, local, r, weight = 1, rate = 1) {
+    const close = local ? 1 : Math.max(0, 1 - d / 50), far = Math.min(1, Math.max(0, (d - 100) / 200)), mid = Math.max(0, 1 - close - far);
+    if (close > 0.05) this._sample(o, t, 'rifle_close', { gain: 1.4 * close, rate });
+    if (mid > 0.05) this._sample(o, t, 'rifle_mid', { gain: 1.4 * mid, rate });
+    if (far > 0.05) this._sample(o, t, 'rifle_far', { gain: 0.8 * far, rate });
+    if (close > 0) this._tone(o, t, 0.1, 170 * r * rate, 48, (local ? 0.4 : 0.3) * close * weight);
+    if (local && Math.random() < 0.25) this._sample(o, t + 0.3 + Math.random() * 0.2, 'casings', { gain: 0.35 });
   }
 
   // a kick in the chest, the way a kick drum does it: a sine whose pitch falls fast from f0 to f1 over `drop` seconds,
@@ -112,6 +135,7 @@ export class Audio extends AudioCore {
   knife(pos, hitKind = 0) {
     const c = this._chain(pos, pos ? 0.5 : 0.35, 30);
     if (!c) return;
+    if (hitKind === 3 && this._sample(c.out, c.when, 'knife', { gain: 0.7 })) return;   // swing and stab, recorded
     this._noise(c.out, c.when, 0.16, { type: 'bandpass', freq: 900, q: 1.4, gain: 0.8, attack: 0.05, decay: 0.16, sweepTo: 2600 });
     if (hitKind === 3) this._noise(c.out, c.when + 0.08, 0.12, { type: 'lowpass', freq: 500, gain: 0.9, decay: 0.12, buffer: this.brown });
     else if (hitKind) this._noise(c.out, c.when + 0.08, 0.06, { freq: 3200, q: 2, gain: 0.5, decay: 0.06 });
@@ -121,15 +145,19 @@ export class Audio extends AudioCore {
     const c = this._chain(pos, big ? 3.0 : 2.4, 900, 0.6);
     if (!c) return;
     this._loud(2);
+    if (!big && this._sample(c.out, c.when, 'grenade', { gain: 2.1 })) { this._tone(c.out, c.when, 0.6, 70, 28, 0.6); return; }   // a grenade's crack and its grit, recorded, over a sub thump
     this._noise(c.out, c.when, 2.2, { type: 'lowpass', freq: 3500, sweepTo: 120, gain: 1.0, attack: 0.004, decay: 2.2 });
     this._noise(c.out, c.when, 1.6, { type: 'lowpass', freq: 400, gain: 1.0, attack: 0.01, decay: 1.6, buffer: this.brown });
     this._tone(c.out, c.when, 0.9, 70, 25, 1.0);
     this._noise(c.out, c.when + 0.05, 1.2, { type: 'bandpass', freq: 5000, q: 0.5, gain: 0.08, decay: 1.2 }); // debris rattle
   }
 
-  impact(pos, kind, surface = kind === 2 ? SURFACE.STONE : SURFACE.SOFT) {
+  // bullet: a round's hit (kind is then a HIT: terrain, box, player, water); others are debris, props and poles landing.
+  // A round into the ground or something built plays a recording of that surface (sounds.json) where there is one.
+  impact(pos, kind, surface = kind === 2 ? SURFACE.STONE : SURFACE.SOFT, bullet = false) {
     const c = this._chain(pos, 0.35, 60);
     if (!c) return;
+    if (bullet && (kind === 1 || kind === 2) && this._sample(c.out, c.when, IMPACTS[kind === 1 ? SURFACE.SOFT : surface] || 'impact_dirt', { gain: 2.0 })) return;
     if (surface === SURFACE.METAL) {
       this._noise(c.out, c.when, 0.025, { type: 'highpass', freq: 2200, gain: 1.2 });
       this._metal(c.out, c.when, [1120, 2350, 3280], 0.14, 0.65);
@@ -147,6 +175,7 @@ export class Audio extends AudioCore {
     const c = this._chain(pos, 0.55, 45);
     if (!c) return;
     const o = c.out, t = c.when, k = 0.85 + Math.random() * 0.3;
+    if (this._sample(o, t, open ? 'door_open' : 'door_close', { gain: 0.4 })) return;   // recorded (sounds.json)
     this._noise(o, t, 0.018, { freq: 1700, q: 1.6, gain: 0.9, decay: 0.018 });
     this._noise(o, t + 0.035, 0.025, { freq: 1100, q: 1.4, gain: 0.6, decay: 0.025 });
     this._metal(o, t + 0.035, [1350, 2150], 0.04, 0.06);
@@ -188,6 +217,7 @@ export class Audio extends AudioCore {
     const c = this._chain(pos, 1.0, 250);
     if (!c) return;
     const o = c.out, t = c.when;
+    if (this._sample(o, t, 'crumble', { gain: 0.9 })) { this._noise(o, t, 0.8, { type: 'lowpass', freq: 300, gain: 0.5, attack: 0.03, decay: 0.8, buffer: this.brown }); return; }
     this._noise(o, t, 0.06, { freq: 1400, q: 0.6, gain: 0.9, attack: 0.001, decay: 0.06 });
     this._noise(o, t, 0.8, { type: 'lowpass', freq: 300, gain: 0.6, attack: 0.03, decay: 0.8, buffer: this.brown });
     for (let i = 0; i < 16; i++) {
@@ -206,6 +236,7 @@ export class Audio extends AudioCore {
   mastGroan(pos, k = 0) {
     const c = this._chain(pos, 0.9, 700, 0.4);
     if (!c) return;
+    if (this._sample(c.out, c.when, 'mast_groan', { gain: 1.2 + k })) return;   // recorded steel under strain (sounds.json)
     const dur = 1.2 + Math.random() * 1.2, r = 0.85 + Math.random() * 0.3;
     this._creak(c.out, c.when, dur, { rate0: (45 + k * 20) * r, rate1: 30 * r, res: [170 * r, 380 * r, 820 * r], q: 3, jitter: 0.3, gain: 2.2 + k * 1.5 });
     this._creak(c.out, c.when + 0.15, dur * 0.7, { rate0: 140 * r, rate1: 210 * r, res: [700 * r, 1500 * r], q: 5, jitter: 0.15, gain: 0.5 + k * 0.4 });
@@ -223,7 +254,7 @@ export class Audio extends AudioCore {
       this._noise(c.out, w, 0.02, { freq: 2200 + Math.random() * 1500, q: 2, gain: 0.4 });
       this._metal(c.out, w, [1500 + Math.random() * 900, 2700 + Math.random() * 500], 0.08, 0.1);
     }
-    this._creak(c.out, c.when + 0.2, 2.2, { rate0: 60, rate1: 35, res: [160, 360, 760], q: 3, jitter: 0.3, gain: 3 });
+    if (!this._sample(c.out, c.when + 0.2, 'mast_groan', { gain: 1.6 })) this._creak(c.out, c.when + 0.2, 2.2, { rate0: 60, rate1: 35, res: [160, 360, 760], q: 3, jitter: 0.3, gain: 3 });
   }
   // ...and the crash when it comes down, as big as it looks: the ground blow and a sub-bass thump, each section of the
   // lattice slamming down in turn from the base out to the tip, a long screech of tearing steel, debris rattling and
@@ -233,7 +264,10 @@ export class Audio extends AudioCore {
     if (!c) return;
     this._loud(3);
     const t = c.when, ctx = this.ctx;
-    this._noise(c.out, t, 4.5, { type: 'lowpass', freq: 1400, sweepTo: 60, gain: 3.0, decay: 4.5, buffer: this.brown, rate: 1.1 });
+    // a recorded crash (sounds.json: the slam, the sections, tearing steel, debris) over the synthesised sub thump and
+    // the rumble rolling off the hills; the rest is the fallback
+    const rec = this._sample(c.out, t, 'mast_crash', { gain: 1.3 });
+    if (!rec) this._noise(c.out, t, 4.5, { type: 'lowpass', freq: 1400, sweepTo: 60, gain: 3.0, decay: 4.5, buffer: this.brown, rate: 1.1 });
     this._tone(c.out, t, 1.4, 52, 26, 1.4);                                                       // sub thump
     // the rumble rolling on and back off the hills: swells, holds, then dies away slowly (a plain exponential decay
     // would be lost under the wind within a few seconds)
@@ -246,6 +280,7 @@ export class Audio extends AudioCore {
       g.gain.exponentialRampToValueAtTime(0.0001, t + end);
       src.connect(lp).connect(g).connect(c.out); src.start(t, Math.random() * 1.5, end + 0.1);
     }
+    if (rec) return;
     this._noise(c.out, t + 0.02, 2.4, { freq: 1100, q: 0.5, gain: 0.7, decay: 2.4 });          // dirt and gravel thrown up
     const scr = ctx.createBiquadFilter(); scr.type = 'bandpass'; scr.frequency.value = 900; scr.Q.value = 3; scr.connect(c.out);
     this._tone(scr, t + 0.1, 2.2, 640, 210, 0.45, 'sawtooth');                                    // tearing steel
@@ -289,6 +324,12 @@ export class Audio extends AudioCore {
     const c = this._chain(null, 0.9);
     if (!c) return;
     const o = c.out, t = c.when, r = 0.9 + Math.random() * 0.2;
+    if (this._hasSample('hit')) {   // recorded (sounds.json): a dry tick, a ping off the helmet, the body going down
+      this._sample(o, t, 'hit', { gain: 0.22 });
+      if (head) this._sample(o, t, 'hit_head', { gain: 0.14 });
+      if (kill) this._sample(o, t + 0.06, 'bodyfall', { gain: 0.18 });
+      return;
+    }
     this._noise(o, t, 0.03, { freq: 750 * r, q: 1.3, gain: 1.2, attack: 0.001, decay: 0.03 });
     this._noise(o, t, 0.05, { type: 'lowpass', freq: 400 * r, gain: 0.6, decay: 0.05, buffer: this.brown });
     this._noise(o, t, 0.006, { type: 'bandpass', freq: 2200, q: 1, gain: 0.3, decay: 0.006 });
@@ -305,6 +346,7 @@ export class Audio extends AudioCore {
     const c = this._chain(pos, 0.6);
     if (!c) return;
     const o = c.out, t = c.when;
+    if (this._sample(o, t, 'glass', { gain: 0.65 })) { this._tone(o, t, 0.05, 230, 140, 0.3, 'triangle'); return; }   // recorded, over the frame's knock
     this._noise(o, t, 0.035, { type: 'highpass', freq: 1500, gain: 1.1, attack: 0.0005, decay: 0.035 });
     this._tone(o, t, 0.05, 230, 140, 0.3, 'triangle');
     this._noise(o, t, 0.07, { freq: 500, q: 0.9, gain: 1.0, decay: 0.07 });
@@ -375,7 +417,8 @@ export class Audio extends AudioCore {
     const c = this._chain(pos, 0.5, 10, 0, true);
     if (!c) return;
     if (armor) this._metal(c.out, c.when, [210, 420, 790], 0.18, 0.65);
-    this._noise(c.out, c.when, 0.18, { type: 'lowpass', freq: 400, gain: 0.9, decay: 0.18, buffer: this.brown });
+    // the hit in the body: a recorded thud (sounds.json), else a burst of low brown noise
+    if (!this._sample(c.out, c.when, 'hurt', { gain: armor ? 1.1 : 2.0 })) this._noise(c.out, c.when, 0.18, { type: 'lowpass', freq: 400, gain: 0.9, decay: 0.18, buffer: this.brown });
   }
   click(f = 3000, g = 0.25) {
     const c = this._chain(null, g);
@@ -388,11 +431,15 @@ export class Audio extends AudioCore {
     const c = this._chain(null, 0.8);
     if (!c) return;
     const o = c.out, t = c.when;
+    // recorded foley where there is some (sounds.json: mag_out, mag_in, bolt); the synthesised version otherwise. The
+    // bolt keeps the synthesised draw, and the recording is the bolt going home
     if (stage === 'release') {
+      if (this._sample(o, t, 'mag_out')) return;
       this._noise(o, t, 0.015, { freq: 2600, q: 2.2, gain: 0.9 });
       for (let i = 0; i < 6; i++) this._noise(o, t + 0.03 + i * 0.022, 0.025, { freq: 1700 - i * 90, q: 2.4, gain: 0.25 - i * 0.025 });
       this._noise(o, t + 0.03, 0.14, { freq: 1500, q: 1.2, sweepTo: 900, gain: 0.18 });
     } else if (stage === 'seat') {
+      if (this._sample(o, t + 0.04, 'mag_in')) { this._noise(o, t, 0.06, { freq: 1300, q: 1.2, sweepTo: 1900, gain: 0.12, attack: 0.04 }); return; }
       this._noise(o, t, 0.06, { freq: 1300, q: 1.2, sweepTo: 1900, gain: 0.2, attack: 0.04 });
       const s = t + 0.06;
       this._noise(o, s, 0.012, { freq: 2800, q: 2.5, gain: 1.0 });
@@ -403,6 +450,7 @@ export class Audio extends AudioCore {
       this._noise(o, t, 0.06, { freq: 1300, q: 1.6, sweepTo: 2200, gain: 0.3, attack: 0.01 });
       this._noise(o, t + 0.06, 0.012, { freq: 2600, q: 2.5, gain: 0.6 });
       const s = t + 0.12;
+      if (this._sample(o, s - 0.01, 'bolt')) return;
       this._noise(o, s, 0.015, { freq: 2600, q: 1.8, gain: 1.0 });
       this._noise(o, s, 0.03, { freq: 1200, q: 1.2, gain: 0.4 });
       this._metal(o, s + 0.002, [1900, 3000, 4300], 0.08, 0.12);
@@ -414,6 +462,7 @@ export class Audio extends AudioCore {
     const c = this._chain(null, 0.5);
     if (!c) return;
     const o = c.out, t = c.when;
+    if (this._sample(o, t, 'breech', { gain: 1.5 })) { this._kick(o, t, { f0: 140, f1: 70, f2: 55, drop: 0.025, hold: 0.015, dur: 0.25, gain: 0.4, drive: 1.6 }); return; }
     this._noise(o, t, 0.03, { freq: 1500, q: 1.2, gain: 0.8, decay: 0.03 });
     this._kick(o, t, { f0: 140, f1: 70, f2: 55, drop: 0.025, hold: 0.015, dur: 0.25, gain: 0.7, drive: 1.6 });
     this._noise(o, t, 0.18, { type: 'lowpass', freq: 450, gain: 0.9, decay: 0.18, buffer: this.brown });
@@ -442,6 +491,7 @@ export class Audio extends AudioCore {
   flagTone(good) {
     const c = this._chain(null, 0.25);
     if (!c) return;
+    if (this._sample(c.out, c.when, good ? 'flag_won' : 'flag_lost', { gain: 0.5 })) return;   // a horn call, rising or falling (sounds.json)
     const n = good ? [523, 659, 784] : [392, 330, 262];
     n.forEach((f, i) => this._tone(c.out, c.when + i * 0.11, 0.25, f, f, 0.5, 'triangle'));
   }
@@ -618,6 +668,11 @@ export class Audio extends AudioCore {
     const c = this._chain(null, Math.max(0.15, 1.6 - distance / 250));
     if (!c) return;
     const when = c.when + distance / 343;
+    if (this._hasSample('thunder')) {   // recorded (sounds.json), duller the further it is
+      const f = this.ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = Math.max(400, 9000 - distance * 8); f.connect(c.out);
+      this._sample(f, when, 'thunder', { gain: 0.65 });
+      return;
+    }
     const lp = Math.max(250, 3000 - distance * 8);
     this._noise(c.out, when, 0.25, { type: 'lowpass', freq: lp, gain: 1.0, attack: 0.005, decay: 0.25 });
     this._noise(c.out, when + 0.1, 3.5, { type: 'lowpass', freq: lp * 0.4, sweepTo: 80, gain: 0.9, attack: 0.3, decay: 3.5, buffer: this.brown });
@@ -632,13 +687,16 @@ export class Audio extends AudioCore {
     if (!c) return;
     this._loud(2);
     const o = c.out, t = c.when, near = Math.max(0, 1 - c.d / 180);
-    if (near > 0) this._noise(o, t, 0.035, { type: 'highpass', freq: 1700, gain: (local ? 1.0 : 2.0) * near, attack: 0.0005, decay: 0.035 });
-    this._noise(o, t, 0.75, { type: 'lowpass', freq: 6000, sweepTo: 240, gain: 1.5, attack: 0.002, decay: 0.75 });
-    this._noise(o, t, 0.3, { type: 'bandpass', freq: 480, q: 0.6, gain: 1.6, attack: 0.002, decay: 0.3 });
+    // the blast recorded (sounds.json) over the synthesised sub-bass push; the synthesised blast is the fallback
+    if (!this._sample(o, t, 'cannon', { gain: 0.8 })) {
+      if (near > 0) this._noise(o, t, 0.035, { type: 'highpass', freq: 1700, gain: (local ? 1.0 : 2.0) * near, attack: 0.0005, decay: 0.035 });
+      this._noise(o, t, 0.75, { type: 'lowpass', freq: 6000, sweepTo: 240, gain: 1.5, attack: 0.002, decay: 0.75 });
+      this._noise(o, t, 0.3, { type: 'bandpass', freq: 480, q: 0.6, gain: 1.6, attack: 0.002, decay: 0.3 });
+      this._noise(o, t + 0.03, 2.8, { type: 'lowpass', freq: 230, gain: 0.9, attack: 0.05, decay: 2.8, buffer: this.brown });
+      this._noise(o, t + 0.4, 2.3, { type: 'lowpass', freq: 520, sweepTo: 110, gain: 0.3, attack: 0.25, decay: 2.3, buffer: this.brown });
+    }
     this._tone(o, t, 1.1, 78, 20, 1.0);
     this._tone(o, t + 0.008, 0.5, 135, 38, 0.65, 'triangle');
-    this._noise(o, t + 0.03, 2.8, { type: 'lowpass', freq: 230, gain: 0.9, attack: 0.05, decay: 2.8, buffer: this.brown });
-    this._noise(o, t + 0.4, 2.3, { type: 'lowpass', freq: 520, sweepTo: 110, gain: 0.3, attack: 0.25, decay: 2.3, buffer: this.brown });
     if (local) {
       this._metal(o, t + 0.14, [310, 517, 843, 1290], 0.32, 0.3);                                             // breech opens, the case drops
       this._noise(o, t + 0.14, 0.09, { type: 'lowpass', freq: 900, gain: 0.5, decay: 0.09, buffer: this.brown });
@@ -647,17 +705,22 @@ export class Audio extends AudioCore {
       this._metal(o, t + 1.25, [520, 870, 1340], 0.12, 0.08);                                                  // ...knocking on the tray
       this._noise(o, t + 1.25, 0.08, { type: 'lowpass', freq: 500, gain: 0.35, decay: 0.08, buffer: this.brown });
       this._noise(o, t + 1.6, 0.55, { freq: 900, q: 1.2, sweepTo: 600, gain: 0.07, attack: 0.15, decay: 0.55 });    // pushed up to the breech
-      this._metal(o, t + 2.2, [240, 410, 690], 0.26, 0.26);                                                    // ram home, breech shut
-      this._noise(o, t + 2.2, 0.1, { type: 'lowpass', freq: 600, gain: 0.6, decay: 0.1, buffer: this.brown });
+      if (!this._sample(o, t + 2.2, 'breech', { gain: 0.5 })) {                                                // ram home, breech shut
+        this._metal(o, t + 2.2, [240, 410, 690], 0.26, 0.26);
+        this._noise(o, t + 2.2, 0.1, { type: 'lowpass', freq: 600, gain: 0.6, decay: 0.1, buffer: this.brown });
+      }
     }
   }
   // heavy machine gun: slower and deeper than the rifle - crack, a boxy mid bark, a chest thump, the action
   // hammering and links falling when it is yours
+  // Someone else's, with sound files (sounds.json): the rifle's recordings by range, played slower for the heavier gun
   mg(pos, local) {
-    const c = this._chain(local ? null : pos, local ? 0.45 : 0.9, 600, local ? 0.3 : 0.5);
+    const rec = !local && this._hasSample('rifle_mid');
+    const c = this._chain(local ? null : pos, local ? 0.45 : 0.9, 600, local ? 0.3 : 0.5, false, rec ? 4 : 1);
     if (!c) return;
     this._loud();
     const o = c.out, t = c.when, r = 0.92 + Math.random() * 0.14, near = Math.max(0, 1 - c.d / 140);
+    if (rec) { this._rifleShot(o, t, c.d, false, r, 1.4, 0.82); return; }
     if (near > 0) this._noise(o, t, 0.022, { type: 'highpass', freq: 2400, gain: (local ? 1.2 : 1.6) * near, attack: 0.0004, decay: 0.022 });
     this._noise(o, t, 0.13, { freq: 720 * r, q: 0.8, gain: 2.2, decay: 0.13 });
     this._noise(o, t, 0.06, { freq: 300 * r, q: 1.1, gain: 1.3, decay: 0.06 });
@@ -665,13 +728,17 @@ export class Audio extends AudioCore {
     this._noise(o, t + 0.02, 0.4, { type: 'lowpass', freq: 520, gain: 0.28, decay: 0.4, buffer: this.brown });
     if (local) {
       this._noise(o, t + 0.035, 0.025, { freq: 1800, q: 2, gain: 0.25, decay: 0.025 });
-      if (Math.random() < 0.4) { const f = 5200 + Math.random() * 1600; this._tone(o, t + 0.28 + Math.random() * 0.2, 0.045, f, f * 0.97, 0.05, 'triangle'); }
+      if (Math.random() < 0.3) this._sample(o, t + 0.28 + Math.random() * 0.2, 'casings', { gain: 0.3, rate: 0.85 });   // links and cases landing
     }
   }
+  // the blast, and the vehicle itself going up: a recorded fuel whoomp, tearing panels and debris (sounds.json), heard
+  // close and present; else a synthesised metal clatter
   vehicleExplosion(pos) {
     this.explosion(pos, true);
-    const c = this._chain(pos, 1.2, 700);
-    if (c) this._noise(c.out, c.when + 0.15, 1.5, { freq: 1800, q: 2, gain: 0.4, decay: 1.5 }); // metal clatter
+    const rec = this._hasSample('vehicle_boom');
+    const c = this._chain(pos, 1.2, 700, rec ? 0.4 : 0, false, rec ? 3 : 1);
+    if (!c) return;
+    if (!this._sample(c.out, c.when, 'vehicle_boom', { gain: 2.5 })) this._noise(c.out, c.when + 0.15, 1.5, { freq: 1800, q: 2, gain: 0.4, decay: 1.5 }); // metal clatter
   }
 
   // ---------------- vehicle engines ----------------

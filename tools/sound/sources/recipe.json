@@ -1,0 +1,953 @@
+{
+  "sounds": {
+    "rifle_close": {
+      "level": -14,
+      "takes": [
+        {
+          "src": "rifle_close_v1",
+          "cut": "whole",
+          "start": 0.04,
+          "end": 0.535
+        },
+        {
+          "src": "rifle_close_v2",
+          "cut": "whole",
+          "start": 0.065,
+          "end": 0.485
+        },
+        {
+          "src": "rifle_close_v3",
+          "cut": "whole",
+          "start": 0.055,
+          "end": 1.085
+        },
+        {
+          "src": "rifle_close_v4",
+          "cut": "whole",
+          "start": 0.045,
+          "end": 1.145
+        }
+      ],
+      "from": "onset"
+    },
+    "rifle_mid": {
+      "level": -16,
+      "takes": [
+        {
+          "src": "rifle_mid_v1",
+          "cut": "whole",
+          "start": 0.13,
+          "end": 1.63
+        },
+        {
+          "src": "rifle_mid_v2",
+          "cut": "whole",
+          "start": 0.24,
+          "end": 2.025
+        },
+        {
+          "src": "rifle_mid_v3",
+          "cut": "whole",
+          "start": 0.125,
+          "end": 1.615
+        },
+        {
+          "src": "rifle_mid_v4",
+          "cut": "whole",
+          "start": 0.15,
+          "end": 2.085
+        }
+      ],
+      "from": "onset"
+    },
+    "rifle_far": {
+      "level": -18,
+      "takes": [
+        {
+          "src": "rifle_far_v1",
+          "cut": "whole",
+          "start": 0.04,
+          "end": 2.11
+        },
+        {
+          "src": "rifle_far_v2",
+          "cut": "whole",
+          "start": 0.045,
+          "end": 1.735
+        },
+        {
+          "src": "rifle_far_v3",
+          "cut": "whole",
+          "start": 0.055,
+          "end": 2.285
+        },
+        {
+          "src": "rifle_far_v4",
+          "cut": "whole",
+          "start": 0.05,
+          "end": 2.375
+        }
+      ],
+      "from": "onset"
+    },
+    "casings": {
+      "level": -24,
+      "takes": [
+        {
+          "src": "casings_v1",
+          "cut": "whole",
+          "start": 0.045,
+          "end": 1.16
+        },
+        {
+          "src": "casings_v2",
+          "cut": "whole",
+          "start": 0.045,
+          "end": 1.39
+        },
+        {
+          "src": "casings_v3",
+          "cut": "whole",
+          "start": 0.045,
+          "end": 1.405
+        },
+        {
+          "src": "casings_v4",
+          "cut": "whole",
+          "start": 0.045,
+          "end": 1.14
+        }
+      ]
+    },
+    "launcher": {
+      "level": -14,
+      "takes": [
+        {
+          "src": "launcher_v1",
+          "cut": "whole",
+          "start": 0.005,
+          "end": 1.74
+        },
+        {
+          "src": "launcher_v2",
+          "cut": "whole",
+          "start": 0,
+          "end": 1.815
+        },
+        {
+          "src": "launcher_v3",
+          "cut": "whole",
+          "start": 0,
+          "end": 1.925
+        },
+        {
+          "src": "launcher_v4",
+          "cut": "whole",
+          "start": 0.005,
+          "end": 1.76
+        }
+      ],
+      "rate": 0.03,
+      "from": "onset"
+    },
+    "cannon": {
+      "level": -14,
+      "takes": [
+        {
+          "src": "cannon_v1",
+          "cut": "whole",
+          "start": 0.07,
+          "end": 3.235
+        },
+        {
+          "src": "cannon_v2",
+          "cut": "whole",
+          "start": 0.045,
+          "end": 3.095
+        },
+        {
+          "src": "cannon_v3",
+          "cut": "whole",
+          "start": 0.085,
+          "end": 3.72
+        },
+        {
+          "src": "cannon_v4",
+          "cut": "whole",
+          "start": 0.055,
+          "end": 2.935
+        }
+      ],
+      "rate": 0.03,
+      "kbps": 40,
+      "from": "onset"
+    },
+    "knife": {
+      "level": -18,
+      "takes": [
+        {
+          "src": "knife_v1",
+          "cut": "whole",
+          "start": 0.11,
+          "end": 0.445
+        },
+        {
+          "src": "knife_v2",
+          "cut": "whole",
+          "start": 0.015,
+          "end": 0.485
+        },
+        {
+          "src": "knife_v3",
+          "cut": "whole",
+          "start": 0.03,
+          "end": 0.45
+        }
+      ]
+    },
+    "breech": {
+      "level": -16,
+      "takes": [
+        {
+          "src": "breech_v2",
+          "cut": "whole",
+          "start": 0.04,
+          "end": 1.255
+        },
+        {
+          "src": "breech_v3",
+          "cut": "whole",
+          "start": 0.09,
+          "end": 1.405
+        },
+        {
+          "src": "breech_v4",
+          "cut": "whole",
+          "start": 0.07,
+          "end": 1.245
+        }
+      ],
+      "from": "onset"
+    },
+    "grenade": {
+      "level": -16,
+      "takes": [
+        {
+          "src": "grenade_v1",
+          "cut": "whole",
+          "start": 0.04,
+          "end": 1.185
+        },
+        {
+          "src": "grenade_v2",
+          "cut": "whole",
+          "start": 0,
+          "end": 1.32
+        },
+        {
+          "src": "grenade_v3",
+          "cut": "whole",
+          "start": 0.035,
+          "end": 1.19
+        },
+        {
+          "src": "grenade_v4",
+          "cut": "whole",
+          "start": 0.045,
+          "end": 2.11
+        }
+      ],
+      "from": "onset"
+    },
+    "vehicle_boom": {
+      "level": -14,
+      "takes": [
+        {
+          "src": "vehicle_boom_v1",
+          "cut": "whole",
+          "start": 0.16,
+          "end": 3.25
+        },
+        {
+          "src": "vehicle_boom_v2",
+          "cut": "whole",
+          "start": 0.12,
+          "end": 3.475
+        },
+        {
+          "src": "vehicle_boom_v4",
+          "cut": "whole",
+          "start": 0.13,
+          "end": 3.775
+        }
+      ],
+      "rate": 0.03,
+      "kbps": 40,
+      "from": "onset"
+    },
+    "crumble": {
+      "level": -18,
+      "takes": [
+        {
+          "src": "crumble_v1",
+          "cut": "whole",
+          "start": 0,
+          "end": 2.04
+        },
+        {
+          "src": "crumble_v2",
+          "cut": "whole",
+          "start": 0,
+          "end": 1.945
+        },
+        {
+          "src": "crumble_v3",
+          "cut": "whole",
+          "start": 0,
+          "end": 1.685
+        },
+        {
+          "src": "crumble_v4",
+          "cut": "whole",
+          "start": 0,
+          "end": 2.245
+        }
+      ],
+      "kbps": 40
+    },
+    "mast_groan": {
+      "level": -18,
+      "takes": [
+        {
+          "src": "mast_groan_v1",
+          "cut": "whole",
+          "start": 0,
+          "end": 2.63
+        },
+        {
+          "src": "mast_groan_v2",
+          "cut": "whole",
+          "start": 0.035,
+          "end": 2.85
+        },
+        {
+          "src": "mast_groan_v3",
+          "cut": "whole",
+          "start": 0,
+          "end": 2.63
+        },
+        {
+          "src": "mast_groan_v4",
+          "cut": "whole",
+          "start": 0.015,
+          "end": 2.775
+        }
+      ],
+      "rate": 0.08,
+      "kbps": 40
+    },
+    "mast_crash": {
+      "level": -14,
+      "takes": [
+        {
+          "src": "mast_crash_v1",
+          "cut": "whole",
+          "start": 0.02,
+          "end": 6.11
+        },
+        {
+          "src": "mast_crash_v2",
+          "cut": "whole",
+          "start": 0.03,
+          "end": 5.935
+        },
+        {
+          "src": "mast_crash_v3",
+          "cut": "whole",
+          "start": 0,
+          "end": 5.955
+        },
+        {
+          "src": "mast_crash_v4",
+          "cut": "whole",
+          "start": 0,
+          "end": 6.805
+        }
+      ],
+      "rate": 0.03,
+      "kbps": 40
+    },
+    "thunder": {
+      "level": -16,
+      "takes": [
+        {
+          "src": "thunder_v1",
+          "cut": "whole",
+          "start": 0.02,
+          "end": 6.305
+        },
+        {
+          "src": "thunder_v2",
+          "cut": "whole",
+          "start": 0.02,
+          "end": 5.985
+        },
+        {
+          "src": "thunder_v3",
+          "cut": "whole",
+          "start": 0.03,
+          "end": 5.98
+        },
+        {
+          "src": "thunder_v4",
+          "cut": "whole",
+          "start": 0.05,
+          "end": 5.785
+        }
+      ],
+      "rate": 0.06,
+      "kbps": 40
+    },
+    "impact_dirt": {
+      "level": -18,
+      "takes": [
+        {
+          "src": "impact_dirt_v1",
+          "cut": "whole",
+          "start": 0.06,
+          "end": 0.505
+        },
+        {
+          "src": "impact_dirt_v2",
+          "cut": "whole",
+          "start": 0.07,
+          "end": 0.445
+        },
+        {
+          "src": "impact_dirt_v3",
+          "cut": "whole",
+          "start": 0.035,
+          "end": 0.43
+        },
+        {
+          "src": "impact_dirt_v4",
+          "cut": "whole",
+          "start": 0.075,
+          "end": 0.38
+        }
+      ],
+      "rate": 0.08,
+      "from": "onset"
+    },
+    "impact_wood": {
+      "level": -18,
+      "takes": [
+        {
+          "src": "impact_wood_v1",
+          "cut": "whole",
+          "start": 0.005,
+          "end": 0.58
+        },
+        {
+          "src": "impact_wood_v2",
+          "cut": "whole",
+          "start": 0,
+          "end": 0.815
+        },
+        {
+          "src": "impact_wood_v3",
+          "cut": "whole",
+          "start": 0,
+          "end": 0.8
+        },
+        {
+          "src": "impact_wood_v4",
+          "cut": "whole",
+          "start": 0.005,
+          "end": 0.635
+        }
+      ],
+      "rate": 0.08,
+      "from": "onset"
+    },
+    "impact_stone": {
+      "level": -18,
+      "takes": [
+        {
+          "src": "impact_stone_v1",
+          "cut": "whole",
+          "start": 0,
+          "end": 0.475
+        },
+        {
+          "src": "impact_stone_v2",
+          "cut": "whole",
+          "start": 0.03,
+          "end": 0.515
+        },
+        {
+          "src": "impact_stone_v3",
+          "cut": "whole",
+          "start": 0,
+          "end": 0.7
+        },
+        {
+          "src": "impact_stone_v4",
+          "cut": "whole",
+          "start": 0,
+          "end": 0.535
+        }
+      ],
+      "rate": 0.08,
+      "from": "onset"
+    },
+    "impact_metal": {
+      "level": -18,
+      "takes": [
+        {
+          "src": "impact_metal_v1",
+          "cut": "whole",
+          "start": 0,
+          "end": 0.55
+        },
+        {
+          "src": "impact_metal_v2",
+          "cut": "whole",
+          "start": 0.005,
+          "end": 0.335
+        },
+        {
+          "src": "impact_metal_v3",
+          "cut": "whole",
+          "start": 0.005,
+          "end": 0.475
+        },
+        {
+          "src": "impact_metal_v4",
+          "cut": "whole",
+          "start": 0.005,
+          "end": 0.365
+        }
+      ],
+      "rate": 0.08,
+      "from": "onset"
+    },
+    "impact_glass": {
+      "level": -18,
+      "takes": [
+        {
+          "src": "impact_glass_v1",
+          "cut": "whole",
+          "start": 0,
+          "end": 0.645
+        },
+        {
+          "src": "impact_glass_v2",
+          "cut": "whole",
+          "start": 0,
+          "end": 0.725
+        },
+        {
+          "src": "impact_glass_v3",
+          "cut": "whole",
+          "start": 0,
+          "end": 0.64
+        },
+        {
+          "src": "impact_glass_v4",
+          "cut": "whole",
+          "start": 0,
+          "end": 0.755
+        }
+      ],
+      "rate": 0.06,
+      "from": "onset"
+    },
+    "door_open": {
+      "level": -18,
+      "takes": [
+        {
+          "src": "door_open_v1",
+          "cut": "whole",
+          "start": 0.005,
+          "end": 1.5
+        },
+        {
+          "src": "door_open_v2",
+          "cut": "whole",
+          "start": 0.03,
+          "end": 1.51
+        },
+        {
+          "src": "door_open_v3",
+          "cut": "whole",
+          "start": 0.045,
+          "end": 1.51
+        },
+        {
+          "src": "door_open_v4",
+          "cut": "whole",
+          "start": 0.03,
+          "end": 1.51
+        }
+      ]
+    },
+    "door_close": {
+      "level": -18,
+      "takes": [
+        {
+          "src": "door_close_v1",
+          "cut": "whole",
+          "start": 0.06,
+          "end": 1.145
+        },
+        {
+          "src": "door_close_v2",
+          "cut": "whole",
+          "start": 0.045,
+          "end": 1.01
+        },
+        {
+          "src": "door_close_v3",
+          "cut": "whole",
+          "start": 0.055,
+          "end": 1.07
+        },
+        {
+          "src": "door_close_v4",
+          "cut": "whole",
+          "start": 0.055,
+          "end": 1.07
+        }
+      ]
+    },
+    "glass": {
+      "level": -16,
+      "takes": [
+        {
+          "src": "glass_v1",
+          "cut": "whole",
+          "start": 0,
+          "end": 1.245
+        },
+        {
+          "src": "glass_v2",
+          "cut": "whole",
+          "start": 0,
+          "end": 1.325
+        },
+        {
+          "src": "glass_v3",
+          "cut": "whole",
+          "start": 0,
+          "end": 1.315
+        },
+        {
+          "src": "glass_v4",
+          "cut": "whole",
+          "start": 0,
+          "end": 1.245
+        }
+      ]
+    },
+    "splash": {
+      "level": -16,
+      "takes": [
+        {
+          "src": "splash_big_v1",
+          "cut": "whole",
+          "start": 0,
+          "end": 1.82
+        },
+        {
+          "src": "splash_big_v2",
+          "cut": "whole",
+          "start": 0,
+          "end": 1.495
+        },
+        {
+          "src": "splash_big_v3",
+          "cut": "whole",
+          "start": 0.015,
+          "end": 1.53
+        },
+        {
+          "src": "splash_big_v4",
+          "cut": "whole",
+          "start": 0.015,
+          "end": 1.695
+        }
+      ]
+    },
+    "hurt": {
+      "level": -12,
+      "takes": [
+        {
+          "src": "hurt_hard_v1",
+          "cut": "whole",
+          "start": 0.095,
+          "end": 0.53
+        },
+        {
+          "src": "hurt_hard_v2",
+          "cut": "whole",
+          "start": 0.055,
+          "end": 0.56
+        },
+        {
+          "src": "hurt_hard_v3",
+          "cut": "whole",
+          "start": 0.08,
+          "end": 0.4
+        },
+        {
+          "src": "hurt_hard_v4",
+          "cut": "whole",
+          "start": 0.07,
+          "end": 0.525
+        }
+      ],
+      "rate": 0.06,
+      "from": "onset"
+    },
+    "hit": {
+      "level": -16,
+      "takes": [
+        {
+          "src": "hitmark_v1",
+          "cut": "whole",
+          "start": 0,
+          "end": 0.13
+        },
+        {
+          "src": "hitmark_v2",
+          "cut": "whole",
+          "start": 0,
+          "end": 0.15
+        },
+        {
+          "src": "hitmark_v3",
+          "cut": "whole",
+          "start": 0,
+          "end": 0.12
+        },
+        {
+          "src": "hitmark_v4",
+          "cut": "whole",
+          "start": 0,
+          "end": 0.185
+        }
+      ],
+      "rate": 0.03,
+      "spread": 0.05,
+      "from": "onset"
+    },
+    "hit_head": {
+      "level": -16,
+      "takes": [
+        {
+          "src": "hitmark_head_v1",
+          "cut": "whole",
+          "start": 0,
+          "end": 0.565
+        },
+        {
+          "src": "hitmark_head_v2",
+          "cut": "whole",
+          "start": 0.015,
+          "end": 0.46
+        },
+        {
+          "src": "hitmark_head_v3",
+          "cut": "whole",
+          "start": 0.02,
+          "end": 0.785
+        },
+        {
+          "src": "hitmark_head_v4",
+          "cut": "whole",
+          "start": 0.005,
+          "end": 0.615
+        }
+      ],
+      "rate": 0.03,
+      "spread": 0.05,
+      "from": "onset"
+    },
+    "bodyfall": {
+      "level": -18,
+      "takes": [
+        {
+          "src": "bodyfall_v1",
+          "cut": "whole",
+          "start": 0.005,
+          "end": 0.755
+        },
+        {
+          "src": "bodyfall_v2",
+          "cut": "whole",
+          "start": 0.005,
+          "end": 0.755
+        },
+        {
+          "src": "bodyfall_v3",
+          "cut": "whole",
+          "start": 0.01,
+          "end": 0.665
+        },
+        {
+          "src": "bodyfall_v4",
+          "cut": "whole",
+          "start": 0.005,
+          "end": 0.68
+        }
+      ],
+      "from": "onset"
+    },
+    "flag_won": {
+      "level": -16,
+      "takes": [
+        {
+          "src": "flag_won_horn_v1",
+          "cut": "whole",
+          "start": 0.045,
+          "end": 1.475
+        },
+        {
+          "src": "flag_won_horn_v3",
+          "cut": "whole",
+          "start": 0.04,
+          "end": 1.78
+        }
+      ],
+      "rate": 0,
+      "spread": 0,
+      "from": "onset"
+    },
+    "flag_lost": {
+      "level": -16,
+      "takes": [
+        {
+          "src": "flag_lost_horn_v1",
+          "cut": "whole",
+          "start": 0.065,
+          "end": 1.855
+        },
+        {
+          "src": "flag_lost_horn_v3",
+          "cut": "whole",
+          "start": 0.06,
+          "end": 1.6
+        }
+      ],
+      "rate": 0,
+      "spread": 0,
+      "from": "onset"
+    },
+    "mag_out": {
+      "level": -20,
+      "takes": [
+        {
+          "src": "mag_out_v1",
+          "cut": "peak",
+          "max": 0.4,
+          "start": 1.215,
+          "end": 1.355
+        },
+        {
+          "src": "mag_out_v2",
+          "cut": "peak",
+          "max": 0.4,
+          "start": 0.63,
+          "end": 0.765
+        },
+        {
+          "src": "mag_out_v3",
+          "cut": "peak",
+          "max": 0.4,
+          "start": 0.61,
+          "end": 0.875
+        },
+        {
+          "src": "mag_out_v4",
+          "cut": "peak",
+          "max": 0.4,
+          "start": 1.11,
+          "end": 1.31
+        }
+      ],
+      "gain": 0.4
+    },
+    "mag_in": {
+      "level": -20,
+      "takes": [
+        {
+          "src": "mag_in_v1",
+          "cut": "peak",
+          "max": 0.35,
+          "start": 1.1,
+          "end": 1.225
+        },
+        {
+          "src": "mag_in_v2",
+          "cut": "peak",
+          "max": 0.35,
+          "start": 1.155,
+          "end": 1.365
+        },
+        {
+          "src": "mag_in_v3",
+          "cut": "peak",
+          "max": 0.35,
+          "start": 0.82,
+          "end": 0.975
+        },
+        {
+          "src": "mag_in_v4",
+          "cut": "peak",
+          "max": 0.35,
+          "start": 0.76,
+          "end": 0.95
+        }
+      ],
+      "gain": 0.4
+    },
+    "bolt": {
+      "level": -20,
+      "takes": [
+        {
+          "src": "bolt_v1",
+          "cut": "peak",
+          "max": 0.35,
+          "start": 0.91,
+          "end": 1.095
+        },
+        {
+          "src": "bolt_v2",
+          "cut": "peak",
+          "max": 0.35,
+          "start": 0.855,
+          "end": 1.05
+        },
+        {
+          "src": "bolt_v3",
+          "cut": "peak",
+          "max": 0.35,
+          "start": 1.04,
+          "end": 1.2
+        }
+      ],
+      "gain": 0.4
+    }
+  },
+  "music": {
+    "battle": {
+      "src": "battle_score_v3",
+      "loopStart": 8.97,
+      "loopEnd": 118.684331,
+      "xfade": 0.06,
+      "lufs": -16,
+      "gain": 1
+    }
+  }
+}

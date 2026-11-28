@@ -41,7 +41,7 @@ export const SCENES = [
   } },
   { id: 'thunder-600m', group: 'explosions', secs: 7, desc: 'thunder 600 m away', play: (a) => a.thunder(600) },
   // impacts and world
-  { id: 'impacts', group: 'world', secs: 2.6, desc: 'bullet hits 10 m ahead: soft, wood, stone, metal, glass', play: (a, h) => [0, 1, 2, 3, 4].forEach((s, i) => h.at(0.05 + i * 0.5, () => a.impact(ahead(10), 0, s))) },
+  { id: 'impacts', group: 'world', secs: 2.6, desc: 'bullet hits 10 m ahead: soft, wood, stone, metal, glass', play: (a, h) => [0, 1, 2, 3, 4].forEach((s, i) => h.at(0.05 + i * 0.5, () => a.impact(ahead(10), s ? 2 : 1, s, true))) },
   { id: 'door-open-close', group: 'world', secs: 2.2, desc: 'a door 3 m ahead opening, then shutting', play: (a, h) => { h.at(0.05, () => a.door(ahead(3), true)); h.at(1.2, () => a.door(ahead(3), false)); } },
   { id: 'glass', group: 'world', secs: 1.2, desc: 'a window breaking 8 m ahead', play: (a) => a.glass(ahead(8)) },
   { id: 'steps', group: 'world', secs: 3.2, desc: 'your footsteps: 4 on dirt, 4 soft, 4 on snow', play: (a, h) => { for (let i = 0; i < 12; i++) h.at(0.05 + i * 0.26, () => a.step(null, true, i >= 4 && i < 8, i >= 8)); } },

@@ -1,0 +1,31 @@
+{
+  "kind": "generate",
+  "title": "rifle_close",
+  "original_idea": "I made new notes, redo them (rifle-local: Redo)",
+  "audio_type": "sfx",
+  "prompt": "",
+  "prompt_used": "TrackType: SFX, 5.56 mm assault rifle, single gunshot, one shot fired: sharp supersonic crack and heavy punchy muzzle blast, short gas tail, bolt cycling, powerful, loud, deep chest punch, metallic mechanical action, outdoors, first person, close-up at the shooter, short natural slap from the surroundings.",
+  "sound_fields": {
+    "source": "5.56 mm assault rifle, single gunshot",
+    "action": "one shot fired: sharp supersonic crack and heavy punchy muzzle blast, short gas tail, bolt cycling",
+    "material": "powerful, loud, deep chest punch, metallic mechanical action",
+    "space": "outdoors, first person, close-up at the shooter, short natural slap from the surroundings"
+  },
+  "bpm": null,
+  "seconds": 1.5,
+  "negative_prompt": null,
+  "cfg": 1.0,
+  "steps": 8,
+  "variations": 4,
+  "seed": 2002,
+  "candidate": 3,
+  "file": "rifle_close_v3.wav",
+  "sample_rate": 44100,
+  "bit_depth": 24,
+  "created": "2026-11-28T10:44:05",
+  "backend": "sa3-mlx",
+  "model": "medium + same-l",
+  "peak_dbfs": -1.0,
+  "raw_peak_dbfs": 3.87,
+  "ceiling_gain_db": -4.87
+}

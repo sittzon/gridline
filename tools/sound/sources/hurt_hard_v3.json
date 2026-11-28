@@ -1,0 +1,31 @@
+{
+  "kind": "generate",
+  "title": "hurt_hard",
+  "original_idea": "I made new notes, redo them (hurt: weak, redo with new audio studio mcp)",
+  "audio_type": "sfx",
+  "prompt": "",
+  "prompt_used": "TrackType: SFX, a soldier being shot, bullet hitting the player's own body, a violent punchy impact: a hard crunchy smack with a deep bassy thump through the chest, sudden and short, flesh, bone, body armour vest, heavy cinematic punch impact, no voice, first person, inside the body, very close, dry.",
+  "sound_fields": {
+    "source": "a soldier being shot, bullet hitting the player's own body",
+    "action": "a violent punchy impact: a hard crunchy smack with a deep bassy thump through the chest, sudden and short",
+    "material": "flesh, bone, body armour vest, heavy cinematic punch impact, no voice",
+    "space": "first person, inside the body, very close, dry"
+  },
+  "bpm": null,
+  "seconds": 1.0,
+  "negative_prompt": null,
+  "cfg": 1.0,
+  "steps": 8,
+  "variations": 4,
+  "seed": 5002,
+  "candidate": 3,
+  "file": "hurt_hard_v3.wav",
+  "sample_rate": 44100,
+  "bit_depth": 24,
+  "created": "2026-11-28T10:50:29",
+  "backend": "sa3-mlx",
+  "model": "medium + same-l",
+  "peak_dbfs": -1.0,
+  "raw_peak_dbfs": 0.74,
+  "ceiling_gain_db": -1.74
+}

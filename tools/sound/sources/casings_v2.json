@@ -1,0 +1,31 @@
+{
+  "kind": "generate",
+  "title": "casings",
+  "original_idea": "I made new notes, redo them (bursts: weird droplet sounds at the end)",
+  "audio_type": "sfx",
+  "prompt": "",
+  "prompt_used": "TrackType: SFX, spent brass rifle cartridge cases, two or three empty shell casings dropping and bouncing on hard dirt and stone, short tinkles, small brass, light metallic clink, dull, not ringing, outdoors, close-up, dry.",
+  "sound_fields": {
+    "source": "spent brass rifle cartridge cases",
+    "action": "two or three empty shell casings dropping and bouncing on hard dirt and stone, short tinkles",
+    "material": "small brass, light metallic clink, dull, not ringing",
+    "space": "outdoors, close-up, dry"
+  },
+  "bpm": null,
+  "seconds": 1.5,
+  "negative_prompt": null,
+  "cfg": 1.0,
+  "steps": 8,
+  "variations": 4,
+  "seed": 2301,
+  "candidate": 2,
+  "file": "casings_v2.wav",
+  "sample_rate": 44100,
+  "bit_depth": 24,
+  "created": "2026-11-28T10:44:37",
+  "backend": "sa3-mlx",
+  "model": "medium + same-l",
+  "peak_dbfs": -2.3,
+  "raw_peak_dbfs": -2.3,
+  "ceiling_gain_db": 0.0
+}

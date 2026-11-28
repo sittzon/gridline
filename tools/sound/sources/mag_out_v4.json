@@ -1,0 +1,31 @@
+{
+  "kind": "generate",
+  "title": "mag_out",
+  "original_idea": "Carry on with sound generation (Gridline: reload, magazine out)",
+  "audio_type": "sfx",
+  "prompt": "",
+  "prompt_used": "TrackType: SFX, assault rifle magazine release, magazine catch pressed with a click, empty steel magazine sliding out of the magwell, steel and polymer, crisp mechanical click and short metal scrape, foley, close-up, dry studio, no reverb.",
+  "sound_fields": {
+    "source": "assault rifle magazine release",
+    "action": "magazine catch pressed with a click, empty steel magazine sliding out of the magwell",
+    "material": "steel and polymer, crisp mechanical click and short metal scrape",
+    "space": "foley, close-up, dry studio, no reverb"
+  },
+  "bpm": null,
+  "seconds": 1.5,
+  "negative_prompt": null,
+  "cfg": 1.0,
+  "steps": 8,
+  "variations": 4,
+  "seed": 1203,
+  "candidate": 4,
+  "file": "mag_out_v4.wav",
+  "sample_rate": 44100,
+  "bit_depth": 24,
+  "created": "2026-11-28T10:28:21",
+  "backend": "sa3-mlx",
+  "model": "medium + same-l",
+  "peak_dbfs": -2.96,
+  "raw_peak_dbfs": -2.96,
+  "ceiling_gain_db": 0.0
+}

@@ -1,0 +1,31 @@
+{
+  "kind": "generate",
+  "title": "impact_metal",
+  "original_idea": "I made new notes, redo them (impacts: no sound at all basically)",
+  "audio_type": "sfx",
+  "prompt": "",
+  "prompt_used": "TrackType: SFX, bullet impact on a steel vehicle armour plate, one bullet striking metal, a sharp ping and ricochet whine, thick steel, bright metallic ping, short ring, outdoors, about 10 metres away, dry.",
+  "sound_fields": {
+    "source": "bullet impact on a steel vehicle armour plate",
+    "action": "one bullet striking metal, a sharp ping and ricochet whine",
+    "material": "thick steel, bright metallic ping, short ring",
+    "space": "outdoors, about 10 metres away, dry"
+  },
+  "bpm": null,
+  "seconds": 1.0,
+  "negative_prompt": null,
+  "cfg": 1.0,
+  "steps": 8,
+  "variations": 4,
+  "seed": 3901,
+  "candidate": 2,
+  "file": "impact_metal_v2.wav",
+  "sample_rate": 44100,
+  "bit_depth": 24,
+  "created": "2026-11-28T10:49:14",
+  "backend": "sa3-mlx",
+  "model": "medium + same-l",
+  "peak_dbfs": -3.01,
+  "raw_peak_dbfs": -3.01,
+  "ceiling_gain_db": 0.0
+}

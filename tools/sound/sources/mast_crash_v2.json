@@ -1,0 +1,31 @@
+{
+  "kind": "generate",
+  "title": "mast_crash",
+  "original_idea": "I made new notes, redo them (mast-fall-200m: good, redo with new audio studio mcp)",
+  "audio_type": "sfx",
+  "prompt": "",
+  "prompt_used": "TrackType: SFX, tall steel lattice radio tower crashing to the ground, a huge heavy impact as the tower slams down, steel sections crashing one after another, tearing metal screech, debris rattling and settling, rumble rolling away, massive steel structure, deep ground thump, metallic crash, outdoors, distant, about 200 metres, open hills echo.",
+  "sound_fields": {
+    "source": "tall steel lattice radio tower crashing to the ground",
+    "action": "a huge heavy impact as the tower slams down, steel sections crashing one after another, tearing metal screech, debris rattling and settling, rumble rolling away",
+    "material": "massive steel structure, deep ground thump, metallic crash",
+    "space": "outdoors, distant, about 200 metres, open hills echo"
+  },
+  "bpm": null,
+  "seconds": 7.0,
+  "negative_prompt": null,
+  "cfg": 1.0,
+  "steps": 8,
+  "variations": 4,
+  "seed": 3401,
+  "candidate": 2,
+  "file": "mast_crash_v2.wav",
+  "sample_rate": 44100,
+  "bit_depth": 24,
+  "created": "2026-11-28T10:48:25",
+  "backend": "sa3-mlx",
+  "model": "medium + same-l",
+  "peak_dbfs": -1.0,
+  "raw_peak_dbfs": -0.79,
+  "ceiling_gain_db": -0.21
+}

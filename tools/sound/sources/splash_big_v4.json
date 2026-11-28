@@ -1,0 +1,31 @@
+{
+  "kind": "generate",
+  "title": "splash_big",
+  "original_idea": "I made new notes, redo them (splash: weak, redo with new audio studio mcp)",
+  "audio_type": "sfx",
+  "prompt": "",
+  "prompt_used": "TrackType: SFX, a soldier in full gear jumping into a lake, a big heavy splash: loud whoosh of water as the body plunges in, water spraying up and crashing back down, bubbling, waves lapping, deep water, big full-bodied splash, powerful, outdoors, close, about 5 metres.",
+  "sound_fields": {
+    "source": "a soldier in full gear jumping into a lake",
+    "action": "a big heavy splash: loud whoosh of water as the body plunges in, water spraying up and crashing back down, bubbling, waves lapping",
+    "material": "deep water, big full-bodied splash, powerful",
+    "space": "outdoors, close, about 5 metres"
+  },
+  "bpm": null,
+  "seconds": 2.0,
+  "negative_prompt": null,
+  "cfg": 1.0,
+  "steps": 8,
+  "variations": 4,
+  "seed": 4403,
+  "candidate": 4,
+  "file": "splash_big_v4.wav",
+  "sample_rate": 44100,
+  "bit_depth": 24,
+  "created": "2026-11-28T10:49:59",
+  "backend": "sa3-mlx",
+  "model": "medium + same-l",
+  "peak_dbfs": -5.9,
+  "raw_peak_dbfs": -5.9,
+  "ceiling_gain_db": 0.0
+}

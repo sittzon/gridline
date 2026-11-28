@@ -1,0 +1,31 @@
+{
+  "kind": "generate",
+  "title": "vehicle_boom",
+  "original_idea": "I made new notes, redo them (vehicle-explosion-40m: a bit too distant)",
+  "audio_type": "sfx",
+  "prompt": "",
+  "prompt_used": "TrackType: SFX, military jeep or tank blowing up, fuel tank explosion with a big whoomp of fire, metal panels tearing, debris clanking and raining down, fire crackling after, heavy steel vehicle, metallic clatter, burning fuel roar, outdoors, close, about 20 metres, punchy and present.",
+  "sound_fields": {
+    "source": "military jeep or tank blowing up",
+    "action": "fuel tank explosion with a big whoomp of fire, metal panels tearing, debris clanking and raining down, fire crackling after",
+    "material": "heavy steel vehicle, metallic clatter, burning fuel roar",
+    "space": "outdoors, close, about 20 metres, punchy and present"
+  },
+  "bpm": null,
+  "seconds": 4.0,
+  "negative_prompt": null,
+  "cfg": 1.0,
+  "steps": 8,
+  "variations": 4,
+  "seed": 3103,
+  "candidate": 4,
+  "file": "vehicle_boom_v4.wav",
+  "sample_rate": 44100,
+  "bit_depth": 24,
+  "created": "2026-11-28T10:47:49",
+  "backend": "sa3-mlx",
+  "model": "medium + same-l",
+  "peak_dbfs": -1.0,
+  "raw_peak_dbfs": 1.79,
+  "ceiling_gain_db": -2.79
+}

@@ -1,0 +1,31 @@
+{
+  "kind": "generate",
+  "title": "door_open",
+  "original_idea": "I made new notes, redo them (door-open-close: redo with new audio studio mcp)",
+  "audio_type": "sfx",
+  "prompt": "",
+  "prompt_used": "TrackType: SFX, old wooden house door, the handle clicks and latch draws, then the door swings open slowly with a creaking hinge, heavy wooden door, iron hinges, squeaky creak, small room, close, about 3 metres.",
+  "sound_fields": {
+    "source": "old wooden house door",
+    "action": "the handle clicks and latch draws, then the door swings open slowly with a creaking hinge",
+    "material": "heavy wooden door, iron hinges, squeaky creak",
+    "space": "small room, close, about 3 metres"
+  },
+  "bpm": null,
+  "seconds": 1.5,
+  "negative_prompt": null,
+  "cfg": 1.0,
+  "steps": 8,
+  "variations": 4,
+  "seed": 4102,
+  "candidate": 3,
+  "file": "door_open_v3.wav",
+  "sample_rate": 44100,
+  "bit_depth": 24,
+  "created": "2026-11-28T10:49:33",
+  "backend": "sa3-mlx",
+  "model": "medium + same-l",
+  "peak_dbfs": -3.16,
+  "raw_peak_dbfs": -3.16,
+  "ceiling_gain_db": 0.0
+}

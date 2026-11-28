@@ -40,11 +40,34 @@ import { decodeMap } from '/shared/mapfile.js';
 import { CpuDetail, soldierPoseDue } from './detail.js';
 import { gpuStepsFor } from './quality-steps.js';
 import { biome, skyWord as biomeSkyWord } from '/shared/biomes.js';
+import { SampleBank } from '/fieldkit/audio/samples.js';
+import { MusicTrack } from '/fieldkit/audio/music.js';
 
 const $ = (s) => document.querySelector(s);
 const canvas = $('#gl');
 const hud = new Hud();
 const audio = new Audio();
+// sound files layered over the synthesised sounds (public/sounds/sounds.json): requested once the world is up
+// (streamDetail), decoded when the audio context starts; until then, or with ?samples=0, the synth plays alone
+const sampleBank = new SampleBank();
+sampleBank.off = new URLSearchParams(location.search).get('samples') === '0';
+audio.useSamples(sampleBank);
+// the score (sounds.json's music.battle, tools/sound/music.js): downloaded at page load, played from the title on:
+// the audio context is made at once (a browser that allows sound without a click - Chrome for a site played often,
+// an installed app - starts it then) and started by the first click, key or tap anywhere (startSound); loud on the
+// title, deploy screen and round-end card, low under play (musicLevel); its slider is Settings > Music (gl.music),
+// ?music=0 or BF.music.off = true mutes it
+const music = new MusicTrack();
+music.off = new URLSearchParams(location.search).get('music') === '0';
+const soundManifest = fetch('/sounds/sounds.json').then((r) => (r.ok ? r.json() : Promise.reject(new Error(r.status))));
+soundManifest.then((m) => { if (!music.off) music.load(m.music?.battle, '/sounds/', m.formats).then(() => boot('music downloaded')); }, () => {});
+function startSound() {
+  audio.init(); audio.setVolume(settings.volume);
+  if (audio.ctx) music.attach(audio.ctx, audio.master);
+  if (audio.ctx?.state === 'running') for (const k of SOUND_GESTURES) removeEventListener(k, startSound, true);
+}
+const SOUND_GESTURES = ['pointerdown', 'keydown', 'touchend'];
+for (const k of SOUND_GESTURES) addEventListener(k, startSound, true);
 const input = new Input(canvas, $('#touch'));
 let renderer = null, fx = null, map = null;
 
@@ -234,6 +257,9 @@ const charFrame = { list: [], rows: 0, palette: null };
 const cpu = new CpuDetail(input.isTouch ? 3 : 0);
 async function streamDetail() {
   // The world, controls and deployment are already live when either download starts.
+  soundManifest.then((m) => {
+    if (!sampleBank.off) sampleBank.load(m, '/sounds/').then(() => boot('sounds downloaded'));
+  }).catch((e) => console.warn('sound files unavailable:', e?.message || e));
   const gear = loadMeshes(undefined, detailFiles.meshes).then(async (meshes) => {
     boot('meshes downloaded');
     await renderer.installMeshes(meshes);
@@ -391,6 +417,7 @@ const settings = {
   quality: 'high',
   fov: Number(localStorage.getItem('bf.fov') || 78),
   volume: Number(localStorage.getItem('bf.vol') ?? 0.8),
+  music: Number(localStorage.getItem('gl.music') ?? 0.6),   // the score's level, times Volume
   grain: localStorage.getItem('gl.grain') !== '0',   // film grain in the final image (on unless switched off)
   // Auto (the governor: the fastest even divisor of the refresh it holds, at most 60), or pinned at 30, 40 (desktop:
   // every third refresh of 120 Hz, halfway to 60 in frame time) or 60
@@ -406,6 +433,8 @@ $('#prefer').value = settings.prefer;
 $('#sens').value = input.sens;
 $('#fov').value = settings.fov;
 $('#vol').value = settings.volume;
+$('#music').value = settings.music;
+startSound();   // (the context at once: running where the browser allows sound before a click, else waiting for one)
 $('#invert').checked = input.invertY;
 $('#toggleAim').checked = input.toggleAim;
 $('#toggleRun').checked = input.toggleRun;
@@ -470,13 +499,13 @@ settingsEl.querySelector('summary').addEventListener('click', (e) => { e.prevent
 const SAVE = {
   quality: () => localStorage.setItem('gl.auto.gfx', settings.gfx), fpsCap: () => localStorage.setItem('gl.auto.fps', String(settings.fpsCap)),
   resMode: () => localStorage.setItem('gl.auto.res', settings.resMode), prefer: () => localStorage.setItem('gl.auto.prefer', settings.prefer), fov: () => localStorage.setItem('bf.fov', settings.fov),
-  vol: () => localStorage.setItem('bf.vol', settings.volume), sens: () => localStorage.setItem('bf.sens', input.sens),
+  vol: () => localStorage.setItem('bf.vol', settings.volume), music: () => localStorage.setItem('gl.music', settings.music), sens: () => localStorage.setItem('bf.sens', input.sens),
   invert: () => localStorage.setItem('bf.invert', input.invertY ? '1' : '0'), toggleAim: () => localStorage.setItem('gl.toggleAim', input.toggleAim ? '1' : '0'),
   toggleRun: () => localStorage.setItem('gl.runToggle', input.toggleRun ? '1' : '0'), grain: () => localStorage.setItem('gl.grain', settings.grain ? '1' : '0'),
 };
 // changed: the control the player just changed (null: read them all, save nothing)
 function applySettings(changed = null) {
-  settings.gfx = $('#quality').value; settings.fov = Number($('#fov').value); settings.volume = Number($('#vol').value); settings.grain = $('#grain').checked;
+  settings.gfx = $('#quality').value; settings.fov = Number($('#fov').value); settings.volume = Number($('#vol').value); settings.music = Number($('#music').value); settings.grain = $('#grain').checked;
   settings.quality = settings.gfx === 'auto' ? (input.isTouch ? 'low' : 'high') : settings.gfx;
   settings.fpsCap = $('#fpsCap').value === 'auto' ? 'auto' : Number($('#fpsCap').value); settings.resMode = $('#resMode').value; settings.prefer = $('#prefer').value;
   resLabels();
@@ -2622,7 +2651,7 @@ function processEvents(renderTick) {
         if (e.kind) fx.impact(e.x, e.y, e.z, e.nx, e.ny, e.nz, e.kind, null, e.surface);
         if (e.kind === HIT.BOX) addHitDecal(e.x, e.y, e.z, e.nx, e.ny, e.nz);
         audio.shot(m, 0, false);
-        if (e.kind) audio.impact([e.x, e.y, e.z], e.kind, e.surface);
+        if (e.kind) audio.impact([e.x, e.y, e.z], e.kind, e.surface, true);
         const eye = camEye();
         if (rp && Math.hypot(m[0] - eye[0], m[2] - eye[2]) < 25) fx.shell(m[0], m[1] - 0.05, m[2], Math.cos(rp.yaw), -Math.sin(rp.yaw), 0, 0);   // casings
         const miss = playNearMiss(eye, m, [e.x, e.y, e.z], 2.5);
@@ -2645,7 +2674,7 @@ function processEvents(renderTick) {
         if (e.kind) fx.impact(e.x, e.y, e.z, e.nx, e.ny, e.nz, e.kind, null, e.surface);
         if (e.kind === HIT.BOX) addHitDecal(e.x, e.y, e.z, e.nx, e.ny, e.nz);
         audio.mg(m, false);
-        if (e.kind) audio.impact([e.x, e.y, e.z], e.kind, e.surface);
+        if (e.kind) audio.impact([e.x, e.y, e.z], e.kind, e.surface, true);
         const eye = camEye();
         const miss = playNearMiss(eye, m, [e.x, e.y, e.z], 3);
         if (miss < 5 && rv.team !== G.team && G.alive) G.suppress = Math.min(1, G.suppress + 0.18 * (1 - miss / 5) + 0.05);
@@ -3095,6 +3124,15 @@ function frame(now) {
     telemetry?.work(performance.now() - t0, t0 - now);
   }
 }
+// the score's level for what's on screen: full on the title, the round-end card and the deploy screen, a little lower
+// over the pause menu, low under play so footsteps and shots stay clear (it also passes the master's compressor, so
+// loud blasts duck it); eased: up over ~2 s, down over ~1.2 s
+const MUSIC_AT = { title: 1, roundEnd: 1, deploy: 0.8, menu: 0.6, play: 0.28 };
+function musicLevel() {
+  const at = !G.inGame ? 'title' : G.phase === 1 ? 'roundEnd' : G.menuOpen ? 'menu' : !G.alive || !hud.el.deploy.hidden ? 'deploy' : 'play';
+  const v = music.off ? 0 : MUSIC_AT[at] * settings.music;
+  if (v !== music.target) music.level(v, v > music.target ? 2 : 1.2);
+}
 function frameBody(now) {
   if (prof.on) prof.t = performance.now();   // (every frame restarts the profiler's clock, the menu's too: a mark there - the static rebuild's - mustn't count the time since the last game frame; prof.frame() below counts the frame)
   const raw = now - lastFrame;
@@ -3111,6 +3149,7 @@ function frameBody(now) {
   const dt = freeze ? 1e-4 : Math.min(0.1, raw / 1000);
   lastFrame = now;
   telemetry?.frame(raw);
+  musicLevel();   // (the title's, before the map is in too)
   if (!map) return;
   G.frame++;
   const spectating = !G.inGame && G.spectating && net.state !== 'idle' && (net.snaps.length > 1 || !!G.snapA);   // title screen watching the live battle (keeps rolling while Deploy reconnects)
@@ -5320,7 +5359,7 @@ const hudEsc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<':
 async function start() {
   const name = $('#name').value.trim().slice(0, 16) || settings.name;
   localStorage.setItem('bf.name', name);
-  audio.init(); audio.setVolume(settings.volume);
+  startSound();
   applySettings();
   $('#play').disabled = true;
   $('#menuMsg').textContent = 'Connecting…';
@@ -5639,6 +5678,10 @@ $('#benchRun').addEventListener('click', () => runBenchSuite($('#benchKind').val
 $('#benchClose').addEventListener('click', () => benchAbort?.abort());
 
 window.BF = { get governor() { return gov; },
+  // BF.samples: the sound files layered over the synth; BF.samples.off = true plays the synth alone (A/B)
+  get samples() { return sampleBank; },
+  // BF.music: the score (MusicTrack); BF.music.off = true mutes it, BF.music.level(v) sets it until the screen changes
+  get music() { return music; },
   // BF.gpuProbe(): the GPU's time for a whole frame (telemetry's probe, where there's no GPU timer); not in live play
   gpuProbe: (opts) => gpuProbe(opts),
   // BF.telemetry: what this device sends the server (telemetry.js); .status(), .flush(), .off()

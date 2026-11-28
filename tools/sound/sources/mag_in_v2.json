@@ -1,0 +1,31 @@
+{
+  "kind": "generate",
+  "title": "mag_in",
+  "original_idea": "Carry on with sound generation (Gridline: reload, magazine in)",
+  "audio_type": "sfx",
+  "prompt": "",
+  "prompt_used": "TrackType: SFX, assault rifle magazine insertion, full magazine slid into the magwell and seated firmly with a sharp click-clack, steel magazine, polymer receiver, tight crisp mechanical latch, foley, close-up, dry studio, no reverb.",
+  "sound_fields": {
+    "source": "assault rifle magazine insertion",
+    "action": "full magazine slid into the magwell and seated firmly with a sharp click-clack",
+    "material": "steel magazine, polymer receiver, tight crisp mechanical latch",
+    "space": "foley, close-up, dry studio, no reverb"
+  },
+  "bpm": null,
+  "seconds": 1.5,
+  "negative_prompt": null,
+  "cfg": 1.0,
+  "steps": 8,
+  "variations": 4,
+  "seed": 1301,
+  "candidate": 2,
+  "file": "mag_in_v2.wav",
+  "sample_rate": 44100,
+  "bit_depth": 24,
+  "created": "2026-11-28T10:28:30",
+  "backend": "sa3-mlx",
+  "model": "medium + same-l",
+  "peak_dbfs": -4.66,
+  "raw_peak_dbfs": -4.66,
+  "ceiling_gain_db": 0.0
+}

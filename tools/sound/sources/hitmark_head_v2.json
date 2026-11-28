@@ -1,0 +1,31 @@
+{
+  "kind": "generate",
+  "title": "hitmark_head",
+  "original_idea": "I made new notes, redo them (hit-markers: headshot)",
+  "audio_type": "sfx",
+  "prompt": "",
+  "prompt_used": "TrackType: SFX, a bullet striking a steel combat helmet, headshot, one sharp bright metallic ping with a crack, very short ringing decay, steel helmet, bright clang, ting, close, dry, no reverb.",
+  "sound_fields": {
+    "source": "a bullet striking a steel combat helmet, headshot",
+    "action": "one sharp bright metallic ping with a crack, very short ringing decay",
+    "material": "steel helmet, bright clang, ting",
+    "space": "close, dry, no reverb"
+  },
+  "bpm": null,
+  "seconds": 0.8,
+  "negative_prompt": null,
+  "cfg": 1.0,
+  "steps": 8,
+  "variations": 4,
+  "seed": 5201,
+  "candidate": 2,
+  "file": "hitmark_head_v2.wav",
+  "sample_rate": 44100,
+  "bit_depth": 24,
+  "created": "2026-11-28T10:50:46",
+  "backend": "sa3-mlx",
+  "model": "medium + same-l",
+  "peak_dbfs": -4.72,
+  "raw_peak_dbfs": -4.72,
+  "ceiling_gain_db": 0.0
+}

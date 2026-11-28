@@ -1,0 +1,31 @@
+{
+  "kind": "generate",
+  "title": "flag_lost_horn",
+  "original_idea": "I made new notes, redo them (flag-tones: I need something else entirely)",
+  "audio_type": "instrument",
+  "prompt": "Solo French horn playing two short descending notes, a minor third down, sombre and warning military call, warm dark brass, close mic, dry, clean ending",
+  "prompt_used": "TrackType: Instrument, Solo French horn playing two short descending notes, a minor third down, sombre and warning military call, warm dark brass, close mic, dry, clean ending. BPM: 120.",
+  "sound_fields": {
+    "source": "",
+    "action": "",
+    "material": "",
+    "space": ""
+  },
+  "bpm": 120,
+  "seconds": 2.0,
+  "negative_prompt": null,
+  "cfg": 1.0,
+  "steps": 8,
+  "variations": 4,
+  "seed": 5500,
+  "candidate": 1,
+  "file": "flag_lost_horn_v1.wav",
+  "sample_rate": 44100,
+  "bit_depth": 24,
+  "created": "2026-11-28T10:51:12",
+  "backend": "sa3-mlx",
+  "model": "medium + same-l",
+  "peak_dbfs": -1.87,
+  "raw_peak_dbfs": -1.87,
+  "ceiling_gain_db": 0.0
+}

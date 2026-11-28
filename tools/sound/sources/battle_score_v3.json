@@ -1,0 +1,31 @@
+{
+  "kind": "generate",
+  "title": "battle_score",
+  "original_idea": "I need a great background score. Bombastic, into battle music",
+  "audio_type": "music",
+  "prompt": "Epic bombastic orchestral battle anthem with thundering taiko and timpani, driving staccato strings ostinato, massive brass horns and trombones stating a heroic theme, pounding war drums, cymbal swells and deep braams, relentless high-energy charge into battle.",
+  "prompt_used": "TrackType: Music, VocalType: Instrumental, Epic bombastic orchestral battle anthem with thundering taiko and timpani, driving staccato strings ostinato, massive brass horns and trombones stating a heroic theme, pounding war drums, cymbal swells and deep braams, relentless high-energy charge into battle. BPM: 140.",
+  "sound_fields": {
+    "source": "",
+    "action": "",
+    "material": "",
+    "space": ""
+  },
+  "bpm": 140,
+  "seconds": 150.0,
+  "negative_prompt": null,
+  "cfg": 1.0,
+  "steps": 8,
+  "variations": 4,
+  "seed": 7102,
+  "candidate": 3,
+  "file": "battle_score_v3.wav",
+  "sample_rate": 44100,
+  "bit_depth": 24,
+  "created": "2026-11-28T10:47:26",
+  "backend": "sa3-mlx",
+  "model": "medium + same-l",
+  "peak_dbfs": -1.0,
+  "raw_peak_dbfs": 0.63,
+  "ceiling_gain_db": -1.63
+}

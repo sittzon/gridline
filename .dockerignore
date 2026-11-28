@@ -7,3 +7,4 @@ screenshots
 maps/*.glproject
 .static-cache
 telemetry
+**/.DS_Store

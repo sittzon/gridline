@@ -1,0 +1,31 @@
+{
+  "kind": "generate",
+  "title": "door_close",
+  "original_idea": "I made new notes, redo them (door-open-close: redo with new audio studio mcp)",
+  "audio_type": "sfx",
+  "prompt": "",
+  "prompt_used": "TrackType: SFX, old wooden house door, swung shut with a short hinge creak then a solid wooden thud into the frame and the latch clicking, heavy wooden door, iron latch, solid thump, small room, close, about 3 metres.",
+  "sound_fields": {
+    "source": "old wooden house door",
+    "action": "swung shut with a short hinge creak then a solid wooden thud into the frame and the latch clicking",
+    "material": "heavy wooden door, iron latch, solid thump",
+    "space": "small room, close, about 3 metres"
+  },
+  "bpm": null,
+  "seconds": 1.2,
+  "negative_prompt": null,
+  "cfg": 1.0,
+  "steps": 8,
+  "variations": 4,
+  "seed": 4200,
+  "candidate": 1,
+  "file": "door_close_v1.wav",
+  "sample_rate": 44100,
+  "bit_depth": 24,
+  "created": "2026-11-28T10:49:42",
+  "backend": "sa3-mlx",
+  "model": "medium + same-l",
+  "peak_dbfs": -2.55,
+  "raw_peak_dbfs": -2.55,
+  "ceiling_gain_db": 0.0
+}

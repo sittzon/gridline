@@ -1,0 +1,31 @@
+{
+  "kind": "generate",
+  "title": "impact_dirt",
+  "original_idea": "I made new notes, redo them (impacts: no sound at all basically)",
+  "audio_type": "sfx",
+  "prompt": "",
+  "prompt_used": "TrackType: SFX, bullet impact into soft dirt and earth, one bullet hitting the ground, a short thwack and a puff of dirt spraying, soil, gravel grit, dull punchy thud, outdoors, about 10 metres away, dry.",
+  "sound_fields": {
+    "source": "bullet impact into soft dirt and earth",
+    "action": "one bullet hitting the ground, a short thwack and a puff of dirt spraying",
+    "material": "soil, gravel grit, dull punchy thud",
+    "space": "outdoors, about 10 metres away, dry"
+  },
+  "bpm": null,
+  "seconds": 1.0,
+  "negative_prompt": null,
+  "cfg": 1.0,
+  "steps": 8,
+  "variations": 4,
+  "seed": 3601,
+  "candidate": 2,
+  "file": "impact_dirt_v2.wav",
+  "sample_rate": 44100,
+  "bit_depth": 24,
+  "created": "2026-11-28T10:48:47",
+  "backend": "sa3-mlx",
+  "model": "medium + same-l",
+  "peak_dbfs": -3.08,
+  "raw_peak_dbfs": -3.08,
+  "ceiling_gain_db": 0.0
+}

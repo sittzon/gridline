@@ -1,0 +1,31 @@
+{
+  "kind": "generate",
+  "title": "bodyfall",
+  "original_idea": "I made new notes, redo them (hit-markers: kill)",
+  "audio_type": "sfx",
+  "prompt": "",
+  "prompt_used": "TrackType: SFX, a body falling to the ground after being shot, a heavy body drop: a dull thump, gear and equipment rattling, settling, body with webbing, rifle and helmet hitting dirt, heavy, outdoors, close, dry.",
+  "sound_fields": {
+    "source": "a body falling to the ground after being shot",
+    "action": "a heavy body drop: a dull thump, gear and equipment rattling, settling",
+    "material": "body with webbing, rifle and helmet hitting dirt, heavy",
+    "space": "outdoors, close, dry"
+  },
+  "bpm": null,
+  "seconds": 1.0,
+  "negative_prompt": null,
+  "cfg": 1.0,
+  "steps": 8,
+  "variations": 4,
+  "seed": 5300,
+  "candidate": 1,
+  "file": "bodyfall_v1.wav",
+  "sample_rate": 44100,
+  "bit_depth": 24,
+  "created": "2026-11-28T10:50:55",
+  "backend": "sa3-mlx",
+  "model": "medium + same-l",
+  "peak_dbfs": -1.13,
+  "raw_peak_dbfs": -1.13,
+  "ceiling_gain_db": 0.0
+}

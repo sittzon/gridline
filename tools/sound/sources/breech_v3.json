@@ -1,0 +1,31 @@
+{
+  "kind": "generate",
+  "title": "breech",
+  "original_idea": "I made new notes, redo them (breech-ready: redo with new audio studio mcp)",
+  "audio_type": "sfx",
+  "prompt": "",
+  "prompt_used": "TrackType: SFX, tank gun breech block, a heavy shell rammed home and the steel breech block slamming shut and locking, one heavy clank, massive thick steel, dense low metallic clang, short ring, inside a cramped steel tank turret, close, slightly boxy.",
+  "sound_fields": {
+    "source": "tank gun breech block",
+    "action": "a heavy shell rammed home and the steel breech block slamming shut and locking, one heavy clank",
+    "material": "massive thick steel, dense low metallic clang, short ring",
+    "space": "inside a cramped steel tank turret, close, slightly boxy"
+  },
+  "bpm": null,
+  "seconds": 1.5,
+  "negative_prompt": null,
+  "cfg": 1.0,
+  "steps": 8,
+  "variations": 4,
+  "seed": 2702,
+  "candidate": 3,
+  "file": "breech_v3.wav",
+  "sample_rate": 44100,
+  "bit_depth": 24,
+  "created": "2026-11-28T10:45:16",
+  "backend": "sa3-mlx",
+  "model": "medium + same-l",
+  "peak_dbfs": -1.0,
+  "raw_peak_dbfs": -0.6,
+  "ceiling_gain_db": -0.4
+}

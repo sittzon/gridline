@@ -1,0 +1,31 @@
+{
+  "kind": "generate",
+  "title": "crumble",
+  "original_idea": "I made new notes, redo them (crumble-30m: redo with new audio studio mcp)",
+  "audio_type": "sfx",
+  "prompt": "",
+  "prompt_used": "TrackType: SFX, brick and stone house wall collapsing, masonry breaking and falling: a crack, then bricks and chunks of stone tumbling and crashing to the ground, rubble settling and dust trickling, heavy brick, stone, plaster, dense rubble, outdoors, about 30 metres away.",
+  "sound_fields": {
+    "source": "brick and stone house wall collapsing",
+    "action": "masonry breaking and falling: a crack, then bricks and chunks of stone tumbling and crashing to the ground, rubble settling and dust trickling",
+    "material": "heavy brick, stone, plaster, dense rubble",
+    "space": "outdoors, about 30 metres away"
+  },
+  "bpm": null,
+  "seconds": 2.5,
+  "negative_prompt": null,
+  "cfg": 1.0,
+  "steps": 8,
+  "variations": 4,
+  "seed": 3203,
+  "candidate": 4,
+  "file": "crumble_v4.wav",
+  "sample_rate": 44100,
+  "bit_depth": 24,
+  "created": "2026-11-28T10:48:00",
+  "backend": "sa3-mlx",
+  "model": "medium + same-l",
+  "peak_dbfs": -1.47,
+  "raw_peak_dbfs": -1.47,
+  "ceiling_gain_db": 0.0
+}

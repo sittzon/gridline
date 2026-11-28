@@ -4,8 +4,14 @@
 // ?render=all (or ?render=id,id) renders on load; window.labDone is set when it finishes.
 import { Audio } from '/js/audio.js';
 import { SCENES } from './scenes.js';
+import { SampleBank } from '/fieldkit/audio/samples.js';
 
 const SR = 48000, Q = 128;
+// the game's sound files (public/sounds/sounds.json), decoded once and shared by every render; ?samples=0 renders the
+// synth alone, to compare
+const bank = new SampleBank();
+bank.off = new URLSearchParams(location.search).get('samples') === '0';
+bank.load('/sounds/sounds.json');
 class LabAudio extends Audio {
   ready() { if (this.withAmbience) super.ready(); else this.engines = new Map(); }
 }
@@ -20,11 +26,13 @@ function mulberry32(seed) {
 const PRE = 0.4;
 export async function renderScene(scene, seed = 1) {
   const len = Math.round(SR * (scene.secs + PRE)), ctx = new OfflineAudioContext(2, len, SR);
+  await bank.decode(ctx);   // (before seeding: decoding draws no random numbers, but keep the render's sequence its own)
   const realRandom = Math.random;
   Math.random = mulberry32(seed);
   try {
     const a = new LabAudio();
     a.withAmbience = !!scene.ambience;
+    a.useSamples(bank);
     a.init(ctx);
     a.setListener(0, 0, 0, 0);
     // jobs by render quantum; a job may add jobs while the render runs (scene.play itself runs at PRE)

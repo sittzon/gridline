@@ -1,0 +1,31 @@
+{
+  "kind": "generate",
+  "title": "cannon",
+  "original_idea": "I made new notes, redo them (cannon-local: pretty good, redo with new audio studio mcp)",
+  "audio_type": "sfx",
+  "prompt": "",
+  "prompt_used": "TrackType: SFX, tank main gun, 120 mm cannon, one shot: enormous blast with a sharp crack, deep concussive boom, long rolling rumble fading, huge, heavy, sub-bass pressure wave, steel, heard from inside the tank turret, close, outdoors around.",
+  "sound_fields": {
+    "source": "tank main gun, 120 mm cannon",
+    "action": "one shot: enormous blast with a sharp crack, deep concussive boom, long rolling rumble fading",
+    "material": "huge, heavy, sub-bass pressure wave, steel",
+    "space": "heard from inside the tank turret, close, outdoors around"
+  },
+  "bpm": null,
+  "seconds": 4.0,
+  "negative_prompt": null,
+  "cfg": 1.0,
+  "steps": 8,
+  "variations": 4,
+  "seed": 2501,
+  "candidate": 2,
+  "file": "cannon_v2.wav",
+  "sample_rate": 44100,
+  "bit_depth": 24,
+  "created": "2026-11-28T10:44:58",
+  "backend": "sa3-mlx",
+  "model": "medium + same-l",
+  "peak_dbfs": -1.0,
+  "raw_peak_dbfs": 0.65,
+  "ceiling_gain_db": -1.65
+}

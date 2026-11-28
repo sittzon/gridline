@@ -1,0 +1,364 @@
+{
+  "about": "Sound files layered over the synthesised sounds in public/js/audio.js (fieldkit/audio/samples.js reads this). Mono, 48 kHz, loudness-normalized; prompts and seeds of generated ones are kept in tools/sound/sources/.",
+  "generator": "Stable Audio 3 medium via Audio Studio MCP (local)",
+  "licence": "Stability AI Community License: free commercial use below US$1M annual revenue",
+  "formats": [
+    "ogg",
+    "m4a"
+  ],
+  "sounds": {
+    "splash": {
+      "files": [
+        "splash_1",
+        "splash_2",
+        "splash_3",
+        "splash_4"
+      ],
+      "gain": 1,
+      "rate": 0.04,
+      "spread": 0.1
+    },
+    "hurt": {
+      "files": [
+        "hurt_1",
+        "hurt_2",
+        "hurt_3",
+        "hurt_4"
+      ],
+      "gain": 1,
+      "rate": 0.06,
+      "spread": 0.1
+    },
+    "mag_out": {
+      "files": [
+        "mag_out_1",
+        "mag_out_2",
+        "mag_out_3",
+        "mag_out_4"
+      ],
+      "gain": 0.4,
+      "rate": 0.04,
+      "spread": 0.1
+    },
+    "mag_in": {
+      "files": [
+        "mag_in_1",
+        "mag_in_2",
+        "mag_in_3",
+        "mag_in_4"
+      ],
+      "gain": 0.4,
+      "rate": 0.04,
+      "spread": 0.1
+    },
+    "bolt": {
+      "files": [
+        "bolt_1",
+        "bolt_2",
+        "bolt_3"
+      ],
+      "gain": 0.4,
+      "rate": 0.04,
+      "spread": 0.1
+    },
+    "rifle_close": {
+      "files": [
+        "rifle_close_1",
+        "rifle_close_2",
+        "rifle_close_3",
+        "rifle_close_4"
+      ],
+      "gain": 1,
+      "rate": 0.04,
+      "spread": 0.1
+    },
+    "rifle_mid": {
+      "files": [
+        "rifle_mid_1",
+        "rifle_mid_2",
+        "rifle_mid_3",
+        "rifle_mid_4"
+      ],
+      "gain": 1,
+      "rate": 0.04,
+      "spread": 0.1
+    },
+    "rifle_far": {
+      "files": [
+        "rifle_far_1",
+        "rifle_far_2",
+        "rifle_far_3",
+        "rifle_far_4"
+      ],
+      "gain": 1,
+      "rate": 0.04,
+      "spread": 0.1
+    },
+    "casings": {
+      "files": [
+        "casings_1",
+        "casings_2",
+        "casings_3",
+        "casings_4"
+      ],
+      "gain": 1,
+      "rate": 0.04,
+      "spread": 0.1
+    },
+    "launcher": {
+      "files": [
+        "launcher_1",
+        "launcher_2",
+        "launcher_3",
+        "launcher_4"
+      ],
+      "gain": 1,
+      "rate": 0.03,
+      "spread": 0.1
+    },
+    "cannon": {
+      "files": [
+        "cannon_1",
+        "cannon_2",
+        "cannon_3",
+        "cannon_4"
+      ],
+      "gain": 1,
+      "rate": 0.03,
+      "spread": 0.1
+    },
+    "knife": {
+      "files": [
+        "knife_1",
+        "knife_2",
+        "knife_3"
+      ],
+      "gain": 1,
+      "rate": 0.04,
+      "spread": 0.1
+    },
+    "breech": {
+      "files": [
+        "breech_1",
+        "breech_2",
+        "breech_3"
+      ],
+      "gain": 1,
+      "rate": 0.04,
+      "spread": 0.1
+    },
+    "grenade": {
+      "files": [
+        "grenade_1",
+        "grenade_2",
+        "grenade_3",
+        "grenade_4"
+      ],
+      "gain": 1,
+      "rate": 0.04,
+      "spread": 0.1
+    },
+    "vehicle_boom": {
+      "files": [
+        "vehicle_boom_1",
+        "vehicle_boom_2",
+        "vehicle_boom_3"
+      ],
+      "gain": 1,
+      "rate": 0.03,
+      "spread": 0.1
+    },
+    "crumble": {
+      "files": [
+        "crumble_1",
+        "crumble_2",
+        "crumble_3",
+        "crumble_4"
+      ],
+      "gain": 1,
+      "rate": 0.04,
+      "spread": 0.1
+    },
+    "mast_groan": {
+      "files": [
+        "mast_groan_1",
+        "mast_groan_2",
+        "mast_groan_3",
+        "mast_groan_4"
+      ],
+      "gain": 1,
+      "rate": 0.08,
+      "spread": 0.1
+    },
+    "mast_crash": {
+      "files": [
+        "mast_crash_1",
+        "mast_crash_2",
+        "mast_crash_3",
+        "mast_crash_4"
+      ],
+      "gain": 1,
+      "rate": 0.03,
+      "spread": 0.1
+    },
+    "thunder": {
+      "files": [
+        "thunder_1",
+        "thunder_2",
+        "thunder_3",
+        "thunder_4"
+      ],
+      "gain": 1,
+      "rate": 0.06,
+      "spread": 0.1
+    },
+    "impact_dirt": {
+      "files": [
+        "impact_dirt_1",
+        "impact_dirt_2",
+        "impact_dirt_3",
+        "impact_dirt_4"
+      ],
+      "gain": 1,
+      "rate": 0.08,
+      "spread": 0.1
+    },
+    "impact_wood": {
+      "files": [
+        "impact_wood_1",
+        "impact_wood_2",
+        "impact_wood_3",
+        "impact_wood_4"
+      ],
+      "gain": 1,
+      "rate": 0.08,
+      "spread": 0.1
+    },
+    "impact_stone": {
+      "files": [
+        "impact_stone_1",
+        "impact_stone_2",
+        "impact_stone_3",
+        "impact_stone_4"
+      ],
+      "gain": 1,
+      "rate": 0.08,
+      "spread": 0.1
+    },
+    "impact_metal": {
+      "files": [
+        "impact_metal_1",
+        "impact_metal_2",
+        "impact_metal_3",
+        "impact_metal_4"
+      ],
+      "gain": 1,
+      "rate": 0.08,
+      "spread": 0.1
+    },
+    "impact_glass": {
+      "files": [
+        "impact_glass_1",
+        "impact_glass_2",
+        "impact_glass_3",
+        "impact_glass_4"
+      ],
+      "gain": 1,
+      "rate": 0.06,
+      "spread": 0.1
+    },
+    "door_open": {
+      "files": [
+        "door_open_1",
+        "door_open_2",
+        "door_open_3",
+        "door_open_4"
+      ],
+      "gain": 1,
+      "rate": 0.04,
+      "spread": 0.1
+    },
+    "door_close": {
+      "files": [
+        "door_close_1",
+        "door_close_2",
+        "door_close_3",
+        "door_close_4"
+      ],
+      "gain": 1,
+      "rate": 0.04,
+      "spread": 0.1
+    },
+    "glass": {
+      "files": [
+        "glass_1",
+        "glass_2",
+        "glass_3",
+        "glass_4"
+      ],
+      "gain": 1,
+      "rate": 0.04,
+      "spread": 0.1
+    },
+    "hit": {
+      "files": [
+        "hit_1",
+        "hit_2",
+        "hit_3",
+        "hit_4"
+      ],
+      "gain": 1,
+      "rate": 0.03,
+      "spread": 0.05
+    },
+    "hit_head": {
+      "files": [
+        "hit_head_1",
+        "hit_head_2",
+        "hit_head_3",
+        "hit_head_4"
+      ],
+      "gain": 1,
+      "rate": 0.03,
+      "spread": 0.05
+    },
+    "bodyfall": {
+      "files": [
+        "bodyfall_1",
+        "bodyfall_2",
+        "bodyfall_3",
+        "bodyfall_4"
+      ],
+      "gain": 1,
+      "rate": 0.04,
+      "spread": 0.1
+    },
+    "flag_won": {
+      "files": [
+        "flag_won_1",
+        "flag_won_2"
+      ],
+      "gain": 1,
+      "rate": 0,
+      "spread": 0
+    },
+    "flag_lost": {
+      "files": [
+        "flag_lost_1",
+        "flag_lost_2"
+      ],
+      "gain": 1,
+      "rate": 0,
+      "spread": 0
+    }
+  },
+  "music": {
+    "battle": {
+      "file": "music_battle",
+      "loopStart": 8.97,
+      "loopEnd": 118.68433333333333,
+      "samples": 5708848,
+      "gain": 1
+    }
+  }
+}

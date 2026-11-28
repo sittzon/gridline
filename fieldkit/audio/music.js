@@ -1,0 +1,70 @@
+// A looping music track: an intro played once, then loopStart..loopEnd round and round, sample-accurate (an
+// AudioBufferSourceNode's own loop points, so no gap at the seam, unlike a media element's loop). Like a SampleBank
+// it downloads the bytes with no AudioContext (load() may start at page load) and decodes once one exists (attach()).
+//
+//   const music = new MusicTrack();
+//   music.load({ file: 'music_battle', loopStart: 8.97, loopEnd: 118.68, samples: 5708848, gain: 1 }, '/sounds/', ['ogg', 'm4a']);
+//   music.attach(ctx, bus);     // decodes; plays into bus once level() asks for it
+//   music.level(0.5, 2);        // fade to 0.5 over ~2 s; level(0) fades out, and after a while the source is stopped
+//
+// samples: the file's length in samples at 48 kHz as encoded. A decoder that keeps the encoder's priming at the start
+// gives a longer buffer: the loop points move by the difference (at the context's rate), so the seam stays put.
+export class MusicTrack {
+  constructor() {
+    this.def = null; this.bytes = null; this.formats = ['ogg'];
+    this.ctx = null; this.buffer = null; this.out = null; this.src = null;
+    this.target = 0;
+    this.off = false;            // true: never plays
+  }
+  load(def, base = '', formats = ['ogg']) {
+    if (!def?.file) return Promise.resolve();
+    this.def = def; this.base = base; this.formats = formats.slice();
+    return (this._loading = this._fetch(0).then((b) => { this.bytes = b; if (this.ctx) this._decode(); }));
+  }
+  async _fetch(i) {
+    try { const r = await fetch(`${this.base}${this.def.file}.${this.formats[i]}`); return r.ok ? await r.arrayBuffer() : null; } catch { return null; }
+  }
+  // decode into ctx (now, or once load() has the bytes: either may come first); the track's gain node feeds dst
+  attach(ctx, dst) {
+    if (this.ctx) return;
+    this.ctx = ctx;
+    this.out = ctx.createGain(); this.out.gain.value = 0; this.out.connect(dst);
+    if (this._loading) this._loading.then(() => this._decode());
+  }
+  async _decode() {
+    if (this._decoding || !this.def) return;
+    this._decoding = true;
+    for (let i = 0; i < this.formats.length && !this.buffer; i++) {
+      const bytes = i === 0 ? this.bytes : await this._fetch(i);
+      if (!bytes) continue;
+      try { this.buffer = await this.ctx.decodeAudioData(bytes.slice(0)); } catch { /* the next format */ }
+    }
+    this.bytes = null;   // (decoded or given up: the compressed copy isn't needed again)
+    if (this.buffer) this.level(this.target, 1.5);
+  }
+  get playing() { return !!this.src; }
+  // fade toward v (linear gain, times the manifest's gain) with time constant tau seconds
+  level(v, tau = 1) {
+    this.target = v;
+    const ctx = this.ctx;
+    if (!ctx || !this.buffer) return;
+    if (this.off) v = 0;
+    const t = ctx.currentTime;
+    if (v > 0 && !this.src) this._start(t);
+    this.out.gain.cancelScheduledValues(t);
+    this.out.gain.setTargetAtTime(v * (this.def.gain ?? 1), t, tau);
+    // a track faded out is stopped once it's inaudible (and starts from its intro when wanted again)
+    if (v <= 0 && this.src) { const src = this.src; setTimeout(() => { if (this.src === src && (this.off || this.target <= 0)) { src.stop(); this.src = null; } }, tau * 6000 + 100); }
+  }
+  _start(t) {
+    const src = this.ctx.createBufferSource(), b = this.buffer, d = this.def;
+    // decoder priming kept at the start: AAC's 2112 samples, only when the buffer is at least that much longer (a
+    // decoder that leaves padding at the end instead keeps the loop where it is)
+    const prime = d.samples && b.duration - d.samples / 48000 >= 2112 / 48000 - 1e-4 ? 2112 / 48000 : 0;
+    src.buffer = b; src.loop = true;
+    src.loopStart = d.loopStart + prime; src.loopEnd = Math.min(b.duration, d.loopEnd + prime);
+    src.connect(this.out);
+    src.start(t, prime);
+    this.src = src;
+  }
+}

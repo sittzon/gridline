@@ -1,0 +1,31 @@
+{
+  "kind": "generate",
+  "title": "impact_stone",
+  "original_idea": "I made new notes, redo them (impacts: no sound at all basically)",
+  "audio_type": "sfx",
+  "prompt": "",
+  "prompt_used": "TrackType: SFX, bullet impact into a concrete and stone wall, one bullet hitting stone, a sharp cracking smack and chips and dust spraying off, concrete, brick, stone chips, bright gritty crack, outdoors, about 10 metres away, dry.",
+  "sound_fields": {
+    "source": "bullet impact into a concrete and stone wall",
+    "action": "one bullet hitting stone, a sharp cracking smack and chips and dust spraying off",
+    "material": "concrete, brick, stone chips, bright gritty crack",
+    "space": "outdoors, about 10 metres away, dry"
+  },
+  "bpm": null,
+  "seconds": 1.0,
+  "negative_prompt": null,
+  "cfg": 1.0,
+  "steps": 8,
+  "variations": 4,
+  "seed": 3800,
+  "candidate": 1,
+  "file": "impact_stone_v1.wav",
+  "sample_rate": 44100,
+  "bit_depth": 24,
+  "created": "2026-11-28T10:49:05",
+  "backend": "sa3-mlx",
+  "model": "medium + same-l",
+  "peak_dbfs": -3.09,
+  "raw_peak_dbfs": -3.09,
+  "ceiling_gain_db": 0.0
+}

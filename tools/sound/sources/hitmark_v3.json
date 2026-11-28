@@ -1,0 +1,31 @@
+{
+  "kind": "generate",
+  "title": "hitmark",
+  "original_idea": "I made new notes, redo them (hit-markers: redo entirely, something else is needed)",
+  "audio_type": "sfx",
+  "prompt": "",
+  "prompt_used": "TrackType: SFX, first-person shooter hit marker, bullet hitting an enemy, a single very short crisp tick, a dry snappy click with a tiny thud, under a tenth of a second, dry plastic and metal tick, tight, satisfying game feedback sound, UI sound, dry, no reverb, close.",
+  "sound_fields": {
+    "source": "first-person shooter hit marker, bullet hitting an enemy",
+    "action": "a single very short crisp tick, a dry snappy click with a tiny thud, under a tenth of a second",
+    "material": "dry plastic and metal tick, tight, satisfying game feedback sound",
+    "space": "UI sound, dry, no reverb, close"
+  },
+  "bpm": null,
+  "seconds": 0.6,
+  "negative_prompt": null,
+  "cfg": 1.0,
+  "steps": 8,
+  "variations": 4,
+  "seed": 5102,
+  "candidate": 3,
+  "file": "hitmark_v3.wav",
+  "sample_rate": 44100,
+  "bit_depth": 24,
+  "created": "2026-11-28T10:50:37",
+  "backend": "sa3-mlx",
+  "model": "medium + same-l",
+  "peak_dbfs": -1.49,
+  "raw_peak_dbfs": -1.49,
+  "ceiling_gain_db": 0.0
+}

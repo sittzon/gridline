@@ -1,0 +1,31 @@
+{
+  "kind": "generate",
+  "title": "launcher",
+  "original_idea": "I made new notes, redo them (launcher-local: redo with new audio studio mcp)",
+  "audio_type": "sfx",
+  "prompt": "",
+  "prompt_used": "TrackType: SFX, shoulder-fired rocket launcher, RPG, launch: violent back-blast boom and pressure wave, rocket motor igniting with a roaring whoosh flying away, debris and dust settling, massive, deep chest-thumping concussion, hissing rocket exhaust, outdoors, first person at the shooter, close.",
+  "sound_fields": {
+    "source": "shoulder-fired rocket launcher, RPG",
+    "action": "launch: violent back-blast boom and pressure wave, rocket motor igniting with a roaring whoosh flying away, debris and dust settling",
+    "material": "massive, deep chest-thumping concussion, hissing rocket exhaust",
+    "space": "outdoors, first person at the shooter, close"
+  },
+  "bpm": null,
+  "seconds": 2.5,
+  "negative_prompt": null,
+  "cfg": 1.0,
+  "steps": 8,
+  "variations": 4,
+  "seed": 2403,
+  "candidate": 4,
+  "file": "launcher_v4.wav",
+  "sample_rate": 44100,
+  "bit_depth": 24,
+  "created": "2026-11-28T10:44:48",
+  "backend": "sa3-mlx",
+  "model": "medium + same-l",
+  "peak_dbfs": -3.15,
+  "raw_peak_dbfs": -3.15,
+  "ceiling_gain_db": 0.0
+}

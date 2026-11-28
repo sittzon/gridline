@@ -1,0 +1,31 @@
+{
+  "kind": "generate",
+  "title": "glass",
+  "original_idea": "I made new notes, redo them (glass: redo with new audio studio mcp)",
+  "audio_type": "sfx",
+  "prompt": "",
+  "prompt_used": "TrackType: SFX, house window pane, window smashed: a sharp crack, the pane shattering and shards raining down and tinkling on the ground, window glass, bright crash, sparkling shards, outdoors, about 8 metres away.",
+  "sound_fields": {
+    "source": "house window pane",
+    "action": "window smashed: a sharp crack, the pane shattering and shards raining down and tinkling on the ground",
+    "material": "window glass, bright crash, sparkling shards",
+    "space": "outdoors, about 8 metres away"
+  },
+  "bpm": null,
+  "seconds": 1.5,
+  "negative_prompt": null,
+  "cfg": 1.0,
+  "steps": 8,
+  "variations": 4,
+  "seed": 4300,
+  "candidate": 1,
+  "file": "glass_v1.wav",
+  "sample_rate": 44100,
+  "bit_depth": 24,
+  "created": "2026-11-28T10:49:51",
+  "backend": "sa3-mlx",
+  "model": "medium + same-l",
+  "peak_dbfs": -3.86,
+  "raw_peak_dbfs": -3.86,
+  "ceiling_gain_db": 0.0
+}

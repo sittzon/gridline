@@ -1,0 +1,31 @@
+{
+  "kind": "generate",
+  "title": "impact_wood",
+  "original_idea": "I made new notes, redo them (impacts: no sound at all basically)",
+  "audio_type": "sfx",
+  "prompt": "",
+  "prompt_used": "TrackType: SFX, bullet impact into a wooden plank wall, one bullet hitting wood, a hard knock and splintering crack, thick timber, splinters, woody hollow thunk, outdoors, about 10 metres away, dry.",
+  "sound_fields": {
+    "source": "bullet impact into a wooden plank wall",
+    "action": "one bullet hitting wood, a hard knock and splintering crack",
+    "material": "thick timber, splinters, woody hollow thunk",
+    "space": "outdoors, about 10 metres away, dry"
+  },
+  "bpm": null,
+  "seconds": 1.0,
+  "negative_prompt": null,
+  "cfg": 1.0,
+  "steps": 8,
+  "variations": 4,
+  "seed": 3701,
+  "candidate": 2,
+  "file": "impact_wood_v2.wav",
+  "sample_rate": 44100,
+  "bit_depth": 24,
+  "created": "2026-11-28T10:48:56",
+  "backend": "sa3-mlx",
+  "model": "medium + same-l",
+  "peak_dbfs": -7.35,
+  "raw_peak_dbfs": -7.35,
+  "ceiling_gain_db": 0.0
+}
