@@ -85,6 +85,13 @@ Vault and mantle over low walls (a shared-sim change, so the protocol is bumped)
 ### 1e. Music cues
 A round-start sting, a "losing" bed under 25% tickets, a last-ticket swell and a round-end card theme. Audio Studio MCP makes instrumental beds too. Music is quiet and ducks under gunfire, and has its own volume slider.
 
+**Done** (`cues` and `musicLevel` in `main.js`; `sounds.json`'s `music.*`, made by `tools/sound/music.js` from the recipe's `music` part; ~950 KB of Opus, fetched once the world is up):
+- **Sting** (`music_start`, 6 s: a snare roll and low drums into one firm hit, restrained): the first time in a round one is on the ground (on joining too), only within 6 s of spawning, at 0.55 of the Music setting.
+- **Round end** (`music_won` / `music_lost`, 12 s: a dignified brass chorale, a muted-trumpet lament) on the round-end card in place of the old two notes; the score waits for it, then comes in. A draw has none.
+- **Beds in live play:** `music_losing` (a dark string ostinato, 16 bars at 140 BPM) while our side is under a quarter of its tickets and behind, `music_last` (driving drums and string tremolo, 12 bars) while either side is nearly out (8 tickets or 6% of the start), at 0.4 / 0.5 of the setting; on the deploy screen and pause menu they stand in for the score at 3/4 of that, so dying doesn't switch the music back and forth. Into the master bus, so the compressor ducks them under blasts.
+- Loop points were searched for by matching the music on both sides of the seam (spectral bands, level) clear of the take's intro and fade-out; both came out bar-aligned, with no more spectral change at the seam than anywhere else. `MusicTrack` plays a cue once (`loop: false`, `play(v)`); `tools/sound/music.js` makes one-shots (`oneShot`, `fadeOut`), aligns a loop's end to the waveform (`align`) and takes a bitrate (`kbps`).
+- Not heard yet by the listener: the takes were picked by analysis (a clean ending, an even level, the steadiest texture).
+
 ---
 
 ## Stage 2: Gameplay depth

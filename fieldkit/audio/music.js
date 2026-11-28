@@ -7,6 +7,9 @@
 //   music.attach(ctx, bus);     // decodes; plays into bus once level() asks for it
 //   music.level(0.5, 2);        // fade to 0.5 over ~2 s; level(0) fades out, and after a while the source is stopped
 //
+// A cue played once (loop: false in its def, no loop points): music.play(v) starts it from the top at level v (over
+// again if it's playing); level() never starts one, and it stops itself at its end (playing goes false).
+//
 // samples: the file's length in samples at 48 kHz as encoded. A decoder that keeps the encoder's priming at the start
 // gives a longer buffer: the loop points move by the difference (at the context's rate), so the seam stays put.
 export class MusicTrack {
@@ -50,19 +53,30 @@ export class MusicTrack {
     if (!ctx || !this.buffer) return;
     if (this.off) v = 0;
     const t = ctx.currentTime;
-    if (v > 0 && !this.src) this._start(t);
+    if (v > 0 && !this.src && this.def.loop !== false) this._start(t);
     this.out.gain.cancelScheduledValues(t);
     this.out.gain.setTargetAtTime(v * (this.def.gain ?? 1), t, tau);
     // a track faded out is stopped once it's inaudible (and starts from its intro when wanted again)
     if (v <= 0 && this.src) { const src = this.src; setTimeout(() => { if (this.src === src && (this.off || this.target <= 0)) { src.stop(); this.src = null; } }, tau * 6000 + 100); }
+  }
+  // a cue (loop: false): from the top at level v, once; one already playing starts over. false: not ready (or off)
+  play(v = 1) {
+    if (!this.ctx || !this.buffer || this.off || !this.def) return false;
+    if (this.src) { try { this.src.stop(); } catch { /* already over */ } this.src = null; }
+    this.target = v;
+    const t = this.ctx.currentTime;
+    this.out.gain.cancelScheduledValues(t); this.out.gain.setValueAtTime(v * (this.def.gain ?? 1), t);
+    this._start(t);
+    return true;
   }
   _start(t) {
     const src = this.ctx.createBufferSource(), b = this.buffer, d = this.def;
     // decoder priming kept at the start: AAC's 2112 samples, only when the buffer is at least that much longer (a
     // decoder that leaves padding at the end instead keeps the loop where it is)
     const prime = d.samples && b.duration - d.samples / 48000 >= 2112 / 48000 - 1e-4 ? 2112 / 48000 : 0;
-    src.buffer = b; src.loop = true;
-    src.loopStart = d.loopStart + prime; src.loopEnd = Math.min(b.duration, d.loopEnd + prime);
+    src.buffer = b; src.loop = d.loop !== false;
+    if (src.loop) { src.loopStart = d.loopStart + prime; src.loopEnd = Math.min(b.duration, d.loopEnd + prime); }
+    else src.onended = () => { if (this.src === src) { this.src = null; this.target = 0; } };
     src.connect(this.out);
     src.start(t, prime);
     this.src = src;

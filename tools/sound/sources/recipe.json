@@ -849,6 +849,56 @@
       "xfade": 0.06,
       "lufs": -16,
       "gain": 1
+    },
+    "start": {
+      "src": "cue_start_v4",
+      "oneShot": true,
+      "start": 0,
+      "end": 6,
+      "fadeOut": 0.5,
+      "lufs": -18,
+      "gain": 1,
+      "kbps": 96
+    },
+    "won": {
+      "src": "cue_win_v4",
+      "oneShot": true,
+      "start": 0,
+      "end": 12,
+      "fadeOut": 0.8,
+      "lufs": -18,
+      "gain": 1,
+      "kbps": 96
+    },
+    "lost": {
+      "src": "cue_lose_v2",
+      "oneShot": true,
+      "start": 0,
+      "end": 12,
+      "fadeOut": 0.8,
+      "lufs": -18,
+      "gain": 1,
+      "kbps": 96
+    },
+    "losing": {
+      "src": "bed_losing_v3",
+      "loopStart": 8.35,
+      "loopEnd": 35.75,
+      "align": 0.04,
+      "xfade": 0.08,
+      "lufs": -20,
+      "gain": 1,
+      "kbps": 64
+    },
+    "last": {
+      "src": "bed_last_v1",
+      "loopStart": 11.35,
+      "loopEnd": 31.85,
+      "align": 0.04,
+      "xfade": 0.08,
+      "lufs": -19,
+      "gain": 1,
+      "kbps": 72
     }
   }
 }

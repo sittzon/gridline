@@ -1,0 +1,31 @@
+{
+  "kind": "generate",
+  "title": "cue_lose",
+  "original_idea": "Music cues: a round-end card theme (lost)",
+  "audio_type": "music",
+  "prompt": "Short sombre military orchestral cue, slow low strings and a distant muted trumpet, a minor key lament, quiet and heavy, ending on a dark sustained chord that fades",
+  "prompt_used": "TrackType: Music, VocalType: Instrumental, Short sombre military orchestral cue, slow low strings and a distant muted trumpet, a minor key lament, quiet and heavy, ending on a dark sustained chord that fades. BPM: 70.",
+  "sound_fields": {
+    "source": "",
+    "action": "",
+    "material": "",
+    "space": ""
+  },
+  "bpm": 70,
+  "seconds": 12.0,
+  "negative_prompt": null,
+  "cfg": 1.0,
+  "steps": 8,
+  "variations": 4,
+  "seed": 8302,
+  "candidate": 2,
+  "file": "cue_lose_v2.wav",
+  "sample_rate": 44100,
+  "bit_depth": 24,
+  "created": "2026-11-28T15:01:09",
+  "backend": "sa3-mlx",
+  "model": "medium + same-l",
+  "peak_dbfs": -3.77,
+  "raw_peak_dbfs": -3.77,
+  "ceiling_gain_db": 0.0
+}

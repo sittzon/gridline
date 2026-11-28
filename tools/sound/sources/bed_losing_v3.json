@@ -1,0 +1,31 @@
+{
+  "kind": "generate",
+  "title": "bed_losing",
+  "original_idea": "Music cues: a losing bed under 25% tickets",
+  "audio_type": "music",
+  "prompt": "Tense dark cinematic underscore, low string ostinato pulsing in steady eighth notes, soft deep drums, occasional low brass swells, a battle slipping away, constant tempo and texture, no lead melody",
+  "prompt_used": "TrackType: Music, VocalType: Instrumental, Tense dark cinematic underscore, low string ostinato pulsing in steady eighth notes, soft deep drums, occasional low brass swells, a battle slipping away, constant tempo and texture, no lead melody. BPM: 140.",
+  "sound_fields": {
+    "source": "",
+    "action": "",
+    "material": "",
+    "space": ""
+  },
+  "bpm": 140,
+  "seconds": 40.0,
+  "negative_prompt": null,
+  "cfg": 1.0,
+  "steps": 8,
+  "variations": 3,
+  "seed": 8403,
+  "candidate": 3,
+  "file": "bed_losing_v3.wav",
+  "sample_rate": 44100,
+  "bit_depth": 24,
+  "created": "2026-11-28T15:01:37",
+  "backend": "sa3-mlx",
+  "model": "medium + same-l",
+  "peak_dbfs": -1.0,
+  "raw_peak_dbfs": 0.12,
+  "ceiling_gain_db": -1.12
+}

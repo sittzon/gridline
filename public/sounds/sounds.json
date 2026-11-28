@@ -319,6 +319,38 @@
       "loopEnd": 118.68433333333333,
       "samples": 5708848,
       "gain": 1
+    },
+    "start": {
+      "file": "music_start",
+      "loop": false,
+      "samples": 288000,
+      "gain": 1
+    },
+    "won": {
+      "file": "music_won",
+      "loop": false,
+      "samples": 576000,
+      "gain": 1
+    },
+    "lost": {
+      "file": "music_lost",
+      "loop": false,
+      "samples": 576000,
+      "gain": 1
+    },
+    "losing": {
+      "file": "music_losing",
+      "loopStart": 8.35,
+      "loopEnd": 35.7784375,
+      "samples": 1729365,
+      "gain": 1
+    },
+    "last": {
+      "file": "music_last",
+      "loopStart": 11.35,
+      "loopEnd": 31.888291666666667,
+      "samples": 1542638,
+      "gain": 1
     }
   }
 }

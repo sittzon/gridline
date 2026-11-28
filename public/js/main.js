@@ -59,11 +59,21 @@ audio.useSamples(sampleBank);
 // ?music=0 or BF.music.off = true mutes it
 const music = new MusicTrack();
 music.off = new URLSearchParams(location.search).get('music') === '0';
+// the cues (docs/aaa-plan.md 1e; sounds.json's music.*, tools/sound/music.js): a sting on the round's first deploy,
+// a won or lost cue on the round-end card (the score waits for it), and in live play two quiet beds - losing (our side
+// under 25% of its tickets and behind) and the last tickets (either side nearly out) - which also stand in for the
+// score on the deploy screen while that holds (musicLevel). Fetched once the world is up (they aren't on the title).
+const cues = { start: new MusicTrack(), won: new MusicTrack(), lost: new MusicTrack(), losing: new MusicTrack(), last: new MusicTrack() };
 const soundManifest = fetch('/sounds/sounds.json').then((r) => (r.ok ? r.json() : Promise.reject(new Error(r.status))));
 soundManifest.then((m) => { if (!music.off) music.load(m.music?.battle, '/sounds/', m.formats).then(() => boot('music downloaded')); }, () => {});
+function loadCues() {
+  if (loadCues.done || music.off) return;
+  loadCues.done = true;
+  soundManifest.then((m) => { for (const [k, t] of Object.entries(cues)) { t.load(m.music?.[k], '/sounds/', m.formats); if (audio.ctx) t.attach(audio.ctx, audio.mix); } }, () => {});
+}
 function startSound() {
   audio.init(); audio.setVolume(settings.volume);
-  if (audio.ctx) music.attach(audio.ctx, audio.mix);
+  if (audio.ctx) { music.attach(audio.ctx, audio.mix); if (loadCues.done) for (const t of Object.values(cues)) t.attach(audio.ctx, audio.mix); }
   if (audio.ctx?.state === 'running') for (const k of SOUND_GESTURES) removeEventListener(k, startSound, true);
 }
 const SOUND_GESTURES = ['pointerdown', 'keydown', 'touchend'];
@@ -81,7 +91,7 @@ const G = {
   health: 100, respawn: 0, alive: false, deployRequested: false,
   pending: new InputQueue(180), outbox: [], seq: 0, acc: 0,   // pending: inputs the server hasn't confirmed (replayed on each snapshot)
   visOff: [0, 0, 0],
-  flags: [], tickets: [START_TICKETS, START_TICKETS], startTickets: START_TICKETS, phase: 0, lobbyWait: null, winner: -1, phaseTimer: 0, roundsToWin: 0, series: [0, 0], matchWon: 0,
+  flags: [], tickets: [START_TICKETS, START_TICKETS], startTickets: START_TICKETS, phase: 0, roundSeq: 1, stingRound: 0, lobbyWait: null, winner: -1, phaseTimer: 0, roundsToWin: 0, series: [0, 0], matchWon: 0,
   env: { time: 15.5, windDir: 0.6, windSpeed: 4, rain: 0, cloud: 0.3, wet: 0 },
   roster: new Map(), remote: new Map(), vehicles: new Map(), events: new EventTimeline({ lead: SNAPSHOT_EVERY, max: 400 }), projs: [],   // events: world events waiting for the interpolated timeline
   visAlive: null, staticDirty: true, movedBoxes: new Set(), lampsOn: false, lampsBroken: new Set(),   // (lamps shot out: indices into map.lamps; movedBoxes: shoved containers, for the next static patch)
@@ -2258,7 +2268,9 @@ function onSnapshot(r) {
   if (s.veh >= 0) readVehFull(r, G.serverVeh);
   G.health = info.health; G.respawn = info.respawn;
   G.tickets[0] = r.u16(); G.tickets[1] = r.u16();
+  const phaseWas = G.phase;
   G.phase = r.u8(); G.winner = r.i8(); G.phaseTimer = r.u16() / 10;
+  if (G.phase === 0 && phaseWas !== 0) G.roundSeq = (G.roundSeq || 0) + 1;   // (a round under way: the music's sting is once per round)
   if (G.phase === 2) G.lobbyWait = net.match?.id ?? -1;   // a match lobby: waiting for its commander's START
   else if (G.lobbyWait !== null) { const was = G.lobbyWait; G.lobbyWait = null; if (G.inGame && was === (net.match?.id ?? -1)) matchBegins(); }
   if (G.phase === 1) {
@@ -2385,7 +2397,7 @@ function reconcile(ack) {
     if (!G.revived) input.weapon = 0;
     input.crouchToggle = input.proneToggle = input.adsLatch = input.runLatch = false; input.mouse.r = false;
     endWatch();
-    G.alive = true; G.deployRequested = false; G.deathCam = 0; G.spawnT = G.revived ? SPAWN_DUR : 0;   // starts the drop from the overview (not after a revive)
+    G.alive = true; G.deployRequested = false; G.deathCam = 0; G.spawnT = G.revived ? SPAWN_DUR : 0; G.spawnedAt = G.time;   // starts the drop from the overview (not after a revive)
     G.revived = false;
     G.adsT = G.adsV = G.aimRecovery = 0;
     onSpawned();
@@ -2585,7 +2597,7 @@ function onEvents(r) {
         }
         break;
       }
-      case E.ROUND: { const ph = r.u8(), win = r.i8(); if (ph === 1) { G.winner = win; if (win !== 2) audio.flagTone(win === G.team); } break; }
+      case E.ROUND: { const ph = r.u8(), win = r.i8(); if (ph === 1) { G.winner = win; if (win !== 2 && !(win === G.team ? cues.won : cues.lost).play((music.off ? 0 : settings.music) * CUE_AT.end)) audio.flagTone(win === G.team); } break; }   // (the cue, or the old two notes while it isn't loaded)
       case E.CHAT: { const id = r.u8(), text = r.str(); const p = G.roster.get(id); hud.chat(id === 255 ? null : p?.name || '?', p?.team, text); break; }
       case E.THROW: G.events.push({ tick, type, id: r.u8(), what: r.u8() }); break;
       case E.RESET: {
@@ -3179,9 +3191,25 @@ function frame(now) {
 // round-end card and the pause menu, none in live play (fading out over a few seconds, back when play stops); it skips
 // the world's sounds' gate and muffling (audio.mix), and the title plays no sound of the battle it watches
 const MUSIC_AT = { title: 1, lobby: 0.6, deploy: 0.6, roundEnd: 0.8, menu: 0.6, play: 0 };
+// the beds' and cues' levels (times Settings > Music): quiet under the battle, the compressor ducking them further
+const CUE_AT = { start: 0.55, end: 0.9, losing: 0.4, last: 0.5, bedOff: 0.75 };   // bedOff: a bed on the deploy screen or menu, of its level
 function musicLevel() {
   const at = !G.inGame ? (lobby?.isOpen ? 'lobby' : 'title') : G.phase === 1 ? 'roundEnd' : G.menuOpen ? 'menu' : !G.alive || !hud.el.deploy.hidden ? 'deploy' : 'play';
-  const v = music.off ? 0 : MUSIC_AT[at] * settings.music;
+  if (G.inGame) loadCues();
+  const k = music.off ? 0 : settings.music;
+  // how the round stands for us: the last tickets (either side nearly out) or losing (ours under a quarter, behind)
+  const st = G.startTickets || START_TICKETS, ours = G.tickets?.[G.team] ?? st, theirs = G.tickets?.[1 - G.team] ?? st;
+  const pressure = !G.inGame || G.phase !== 0 ? null : Math.min(ours, theirs) <= Math.max(8, st * 0.06) ? 'last' : ours <= st * 0.25 && ours < theirs ? 'losing' : null;
+  const bedOn = pressure && (at === 'play' || at === 'deploy' || at === 'menu');
+  for (const b of ['losing', 'last']) {
+    const bv = bedOn && pressure === b ? k * CUE_AT[b] * (at === 'play' ? 1 : CUE_AT.bedOff) : 0;
+    if (bv !== cues[b].target) cues[b].level(bv, bv > cues[b].target ? 2.5 : 1.5);
+  }
+  // the sting: the first time in a round we're on the ground (on joining, too)
+  // (only just after spawning: a cue still loading by then is skipped this round rather than played late)
+  if (at === 'play' && G.stingRound !== G.roundSeq && (G.time - (G.spawnedAt ?? G.time) > 6 || cues.start.play(k * CUE_AT.start))) G.stingRound = G.roundSeq;
+  const cueOn = cues.won.playing || cues.lost.playing;
+  const v = music.off || cueOn || bedOn ? 0 : MUSIC_AT[at] * settings.music;   // (the score waits for a round-end cue, and gives way to a bed)
   if (v !== music.target) music.level(v, v > music.target ? 1.5 : 1.2);
   audio.world(G.inGame ? 1 : 0, G.inGame ? 0.4 : 0.15);
 }
@@ -5879,7 +5907,7 @@ window.BF = { get governor() { return gov; },
   // BF.samples: the sound files layered over the synth; BF.samples.off = true plays the synth alone (A/B)
   get samples() { return sampleBank; },
   // BF.music: the score (MusicTrack); BF.music.off = true mutes it, BF.music.level(v) sets it until the screen changes
-  get music() { return music; },
+  get music() { return music; }, get cues() { return cues; },
   // BF.audio: the game's sounds (audio.js); audio.master's gain is the world's gate (0 on the title), audio.mix the volume
   get audio() { return audio; },
   // BF.gpuProbe(): the GPU's time for a whole frame (telemetry's probe, where there's no GPU timer); not in live play

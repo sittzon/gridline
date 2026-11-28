@@ -1,0 +1,31 @@
+{
+  "kind": "generate",
+  "title": "bed_last",
+  "original_idea": "Music cues: a last-ticket swell",
+  "audio_type": "music",
+  "prompt": "Urgent cinematic war underscore, driving taiko and snare ostinato, rising string tremolo and low brass stabs, a desperate final push, constant tempo and intensity, no lead melody",
+  "prompt_used": "TrackType: Music, VocalType: Instrumental, Urgent cinematic war underscore, driving taiko and snare ostinato, rising string tremolo and low brass stabs, a desperate final push, constant tempo and intensity, no lead melody. BPM: 140.",
+  "sound_fields": {
+    "source": "",
+    "action": "",
+    "material": "",
+    "space": ""
+  },
+  "bpm": 140,
+  "seconds": 40.0,
+  "negative_prompt": null,
+  "cfg": 1.0,
+  "steps": 8,
+  "variations": 3,
+  "seed": 8501,
+  "candidate": 1,
+  "file": "bed_last_v1.wav",
+  "sample_rate": 44100,
+  "bit_depth": 24,
+  "created": "2026-11-28T15:02:04",
+  "backend": "sa3-mlx",
+  "model": "medium + same-l",
+  "peak_dbfs": -1.0,
+  "raw_peak_dbfs": 1.38,
+  "ceiling_gain_db": -2.38
+}

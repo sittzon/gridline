@@ -1,0 +1,31 @@
+{
+  "kind": "generate",
+  "title": "cue_start",
+  "original_idea": "Music cues: a round-start sting (subtle, not bombastic)",
+  "audio_type": "music",
+  "prompt": "Short restrained cinematic military opening cue, a snare roll and low taiko building into one firm orchestral hit with low brass and strings, then a short ringing tail, serious and focused, not triumphant",
+  "prompt_used": "TrackType: Music, VocalType: Instrumental, Short restrained cinematic military opening cue, a snare roll and low taiko building into one firm orchestral hit with low brass and strings, then a short ringing tail, serious and focused, not triumphant. BPM: 140.",
+  "sound_fields": {
+    "source": "",
+    "action": "",
+    "material": "",
+    "space": ""
+  },
+  "bpm": 140,
+  "seconds": 6.0,
+  "negative_prompt": null,
+  "cfg": 1.0,
+  "steps": 8,
+  "variations": 4,
+  "seed": 8104,
+  "candidate": 4,
+  "file": "cue_start_v4.wav",
+  "sample_rate": 44100,
+  "bit_depth": 24,
+  "created": "2026-11-28T15:00:38",
+  "backend": "sa3-mlx",
+  "model": "medium + same-l",
+  "peak_dbfs": -1.0,
+  "raw_peak_dbfs": 1.28,
+  "ceiling_gain_db": -2.28
+}

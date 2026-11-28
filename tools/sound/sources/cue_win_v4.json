@@ -1,0 +1,31 @@
+{
+  "kind": "generate",
+  "title": "cue_win",
+  "original_idea": "Music cues: a round-end card theme (won)",
+  "audio_type": "music",
+  "prompt": "Short restrained military orchestral victory cue, warm brass chorale over strings and soft timpani, resolving in a major key, dignified rather than joyful, ending on a clean sustained final chord",
+  "prompt_used": "TrackType: Music, VocalType: Instrumental, Short restrained military orchestral victory cue, warm brass chorale over strings and soft timpani, resolving in a major key, dignified rather than joyful, ending on a clean sustained final chord. BPM: 90.",
+  "sound_fields": {
+    "source": "",
+    "action": "",
+    "material": "",
+    "space": ""
+  },
+  "bpm": 90,
+  "seconds": 12.0,
+  "negative_prompt": null,
+  "cfg": 1.0,
+  "steps": 8,
+  "variations": 4,
+  "seed": 8204,
+  "candidate": 4,
+  "file": "cue_win_v4.wav",
+  "sample_rate": 44100,
+  "bit_depth": 24,
+  "created": "2026-11-28T15:00:54",
+  "backend": "sa3-mlx",
+  "model": "medium + same-l",
+  "peak_dbfs": -1.0,
+  "raw_peak_dbfs": 0.71,
+  "ceiling_gain_db": -1.71
+}
