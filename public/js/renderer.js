@@ -133,8 +133,8 @@ const RANK = { low: 0, medium: 1, high: 2 };
 export const titlePreset = (name) => (name === 'low' || deviceClass() !== 'desktop' ? 'low' : 'medium');
 export const QUALITY = {
   low: { scale: 0.7, msaa: 0, shadow: 1024, shadowEvery: 2, bags: 0, grass: 0, grassNear: 0, maxDpr: 1, bloomLevels: 4, rays: 20, rain: 1500, treeDist: 220, bushDist: 60, lodDist: 30, clouds: 512, lights: 6 },   // lights: point and spot lights at once (each pixel near them looks them up: the night's dearest work on a phone)
-  medium: { scale: 0.85, msaa: 2, shadow: 2048, softShadow: true, grass: 120, grassNear: 80, maxDpr: 1.5, bloomLevels: 5, rays: 32, rain: 3000, treeDist: 320, bushDist: 100, lodDist: 45, clouds: 768 },
-  high: { scale: 1.0, msaa: 4, shadow: 2048, softShadow: true, grass: 190, grassNear: 120, maxDpr: 2, bloomLevels: 6, rays: 44, rain: 6000, treeDist: 420, bushDist: 150, lodDist: 65, clouds: 1024 },
+  medium: { scale: 0.85, msaa: 2, shadow: 2048, softShadow: true, grass: 120, grassNear: 80, maxDpr: 1.5, bloomLevels: 5, rays: 32, rain: 3000, treeDist: 320, bushDist: 100, lodDist: 45, clouds: 768, smoothGround: true },
+  high: { scale: 1.0, msaa: 4, shadow: 2048, softShadow: true, grass: 190, grassNear: 120, maxDpr: 2, bloomLevels: 6, rays: 44, rain: 6000, treeDist: 420, bushDist: 150, lodDist: 65, clouds: 1024, smoothGround: true },   // smoothGround: the smooth patch of ground round the camera (updateSmoothPatch; off on low)
 };
 const MAX_BLOOM_LEVELS = Math.max(...Object.values(QUALITY).map((q) => q.bloomLevels));
 
@@ -146,7 +146,7 @@ export const RELIEF = [
   { rays: 0, bloomDrop: 1 },                                                    // 1: no light shafts, one bloom level less
   { msaaMax: 2, shadowEvery: 2, grassNearK: 0.65 },                             // 2: 2x MSAA, shadows every other frame, a smaller dense grass field
   { msaaMax: 0, grassNearK: 0, grassK: 0.8, bushK: 0.7, lodK: 0.7, partCap: 0.3 },   // 3: no MSAA, no dense near grass, nearer foliage detail, no screen-filling smoke
-  { shadowMax: 1024, softShadow: false, grassK: 0.6, treeK: 0.75, shortFade: true },   // 4: cheaper shadows (and short re-cast fades), nearer grass and trees
+  { shadowMax: 1024, softShadow: false, grassK: 0.6, treeK: 0.75, shortFade: true, smoothGround: false },   // 4: cheaper shadows (and short re-cast fades), nearer grass and trees, the coarse ground all the way in
   // Further reductions to terrain and weather effects, including on the low preset.
   { terrainLite: true, cloudsMax: 384, rainK: 0.5, smokeK: 0.6 },              // 5: lite terrain shading, a coarser cloud dome, half the rain, less smoke
   { shadowMax: 512, shadowEvery: 3, bushK: 0.5, treeK: 0.6, grassK: 0.35, compositeLite: true },     // 6: smaller shadows every third frame, nearer foliage, simpler composite
@@ -179,6 +179,7 @@ export function withRelief(base, level, terrainLite = false) {
     if (r.scaleFloor) q.scaleFloor = r.scaleFloor;
     if (r.partCap) q.partCap = r.partCap;
     if (r.smokeK) q.smokeK = r.smokeK;
+    if (r.smoothGround === false) q.smoothGround = false;
   }
   return q;
 }
@@ -1146,13 +1147,15 @@ export class Renderer {
   }
 
   // The smooth patch for this frame: centred on the grid node nearest the camera (so it never swims), kept inside the
-  // map, off from high up (the overview, the deploy map) and with BF.bench's skip 'smoothGround'
+  // map; on where the quality step has it (q.smoothGround: medium and high, until relief 4 - the governor turns it on
+  // and off with its steps), off from high up (the overview, the deploy map), with BF.bench's skip 'smoothGround' and
+  // with BF.renderer.smoothGround = false
   updateSmoothPatch() {
     const T = this.terrain, V = this.smoothV;
     if (!T || !this.map) return;
     const cell = MAP_SIZE / MAP_RES, H = T.smooth.cells, half = MAP_SIZE / 2, cp = this.cullPos;
     let rect = null;
-    if (this.smoothGround !== false && !this.skip?.smoothGround && !(this.overhead > 0) && Math.abs(cp[0]) < half + 20 && Math.abs(cp[2]) < half + 20 && cp[1] - this.map.heightAt(cp[0], cp[2]) < 60) {
+    if (this.q.smoothGround && this.smoothGround !== false && !this.skip?.smoothGround && !(this.overhead > 0) && Math.abs(cp[0]) < half + 20 && Math.abs(cp[2]) < half + 20 && cp[1] - this.map.heightAt(cp[0], cp[2]) < 60) {
       const ci = Math.min(MAP_RES - H, Math.max(H, Math.round((cp[0] + half) / cell))), cj = Math.min(MAP_RES - H, Math.max(H, Math.round((cp[2] + half) / cell)));
       rect = [ci - H, cj - H, ci + H - 1, cj + H - 1];
       V[0] = -half + ci * cell; V[1] = -half + cj * cell; V[2] = T.smooth.r; V[3] = SMOOTH_FADE;

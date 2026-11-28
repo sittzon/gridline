@@ -39,7 +39,7 @@ export const BENCH_PASSES = ['shadow', 'terrain', 'skirt', 'static', 'props', 'd
 // triangles, a trivial shader), and for the soldiers charsShade (skinned the same, not shaded), charsLow (all at the
 // lowest LOD), charsCull (back faces culled) and bonesOnce (the bone texture not uploaded again). Kept apart from the
 // passes in sums and lists (row.split, row.soldiers).
-export const SUB_TESTS = ['terrainShade', 'staticShade', 'charsShade', 'charsLow', 'charsCull', 'bonesOnce', 'foliagePre'];   // foliagePre: the trees drawn without their depth pre-pass (its cost: what the pre-pass saves)
+export const SUB_TESTS = ['terrainShade', 'staticShade', 'charsShade', 'charsLow', 'charsCull', 'bonesOnce', 'foliagePre', 'smoothGround'];   // foliagePre: the trees drawn without their depth pre-pass (its cost: what the pre-pass saves); smoothGround: the coarse ground all the way in (its cost: what the smooth patch round the camera adds, where the step has it on)
 export const SOLDIER_TESTS = ['charsShade', 'charsLow', 'charsCull', 'bonesOnce'];
 // 'recull' (row.moving): the buildings, sandbags and props culled and uploaded again every frame, as when the camera
 // moves; a frozen benchmark camera otherwise keeps them as they were, so play paid for something the frames here didn't

@@ -228,12 +228,11 @@ export const withHead = (src, defines = '') => HEAD + defines + src;
 
 // ---------------- Terrain ----------------
 // The ground near the camera drawn smooth (renderer.updateSmoothPatch; visual only - physics, the server and everyone
-// else keep the 2.5 m grid as it is): a finer patch of mesh whose heights are Catmull-Rom over the height grid instead
-// of the coarse mesh's straight runs between samples. It passes through every sample, so it strays from the ground the
-// soldiers stand on by centimetres; over uSmooth.w at the patch's edge it eases back to the straight runs (and to
-// the coarse mesh's vertex normals), where it meets the coarse mesh, which has a hole cut under it. The heights come
-// from a float32 copy of the grid (uHeightF, texelFetch): the half floats of uHeight would leave cracks at the seam.
-// Declared after uMapSize and uHeightRes.
+// else keep the 2.5 m grid as it is): a finer patch of mesh whose heights lean toward Catmull-Rom over the height grid
+// instead of the coarse mesh's flat triangles (groundSmooth: by at most ~12 cm). Over uSmooth.w at the patch's edge it
+// eases back to those triangles (and to the coarse mesh's vertex normals), where it meets the coarse mesh, which has a
+// hole cut under it. The heights come from a float32 copy of the grid (uHeightF, texelFetch): the half floats of
+// uHeight would leave cracks at the seam. Declared after uMapSize and uHeightRes.
 export const SMOOTH_GROUND = /* glsl */ `
 uniform vec4 uSmooth;   // the patch: centre x, z, half size (0: off), width of the easing at its edge
 uniform highp sampler2D uHeightF;
@@ -247,8 +246,11 @@ vec4 hRow(ivec2 c, int dj, ivec2 hi){
   return vec4(texelFetch(uHeightF, clamp(c + ivec2(-1, dj), ivec2(0), hi), 0).r, texelFetch(uHeightF, clamp(c + ivec2(0, dj), ivec2(0), hi), 0).r,
               texelFetch(uHeightF, clamp(c + ivec2(1, dj), ivec2(0), hi), 0).r, texelFetch(uHeightF, clamp(c + ivec2(2, dj), ivec2(0), hi), 0).r);
 }
-// (height, dh/dx, dh/dz) at p: k 0 the straight runs (and the grid's central differences eased between samples, as the
-// coarse mesh's vertex normals), 1 Catmull-Rom
+// (height, dh/dx, dh/dz) at p. The height: the coarse mesh's own triangles (what physics stands on), moved toward
+// Catmull-Rom by k but never more than about SMOOTH_MAX (a soft limit: a crisp cutting or bank only rounds a little,
+// with no overshoot, and feet stay within a hand's breadth of the ground). The slope: the grid's central differences
+// eased between samples (as the coarse mesh's vertex normals), moved toward Catmull-Rom's as the height is.
+const float SMOOTH_MAX = 0.12;
 vec3 groundSmooth(vec2 p, float k){
   float cell = uMapSize / uHeightRes;
   vec2 g = (p + uMapSize * 0.5) / cell, c = floor(g), f = g - c;
@@ -257,11 +259,12 @@ vec3 groundSmooth(vec2 p, float k){
   vec4 wx = crW(f.x), wz = crW(f.y), dx = crD(f.x), dz = crD(f.y);
   vec4 cw = vec4(dot(wx, r0), dot(wx, r1), dot(wx, r2), dot(wx, r3));
   vec3 cr = vec3(dot(wz, cw), dot(wz, vec4(dot(dx, r0), dot(dx, r1), dot(dx, r2), dot(dx, r3))) / cell, dot(dz, cw) / cell);
+  float tri = f.x + f.y <= 1.0 ? r1.y + (r1.z - r1.y) * f.x + (r2.y - r1.y) * f.y : r2.z + (r2.y - r2.z) * (1.0 - f.x) + (r1.z - r2.z) * (1.0 - f.y);
   vec4 lx = vec4(0.0, 1.0 - f.x, f.x, 0.0);
-  float hb = mix(dot(lx, r1), dot(lx, r2), f.y);
   vec4 cd1 = vec4(0.0, r1.z - r1.x, r1.w - r1.y, 0.0), cd2 = vec4(0.0, r2.z - r2.x, r2.w - r2.y, 0.0);
   vec2 gb = vec2(mix(dot(lx, cd1), dot(lx, cd2), f.y), dot(lx, mix(r2 - r0, r3 - r1, f.y))) * (0.5 / cell);
-  return mix(vec3(hb, gb), cr, k);
+  float dev = cr.x - tri, q = dev / SMOOTH_MAX, s = inversesqrt(1.0 + q * q);
+  return vec3(tri + k * dev * s, gb + (k * s * s * s) * (cr.yz - gb));
 }
 `;
 

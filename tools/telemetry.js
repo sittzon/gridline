@@ -39,7 +39,7 @@ const inPlay = (s) => (s.mode ? s.mode === 'play' || s.mode === 'deploy' : s.inG
 const median = (a) => { if (!a.length) return null; const s = [...a].sort((x, y) => x - y); return s[s.length >> 1]; };
 const mode = (a) => { const m = new Map(); for (const v of a) m.set(v, (m.get(v) || 0) + 1); return [...m].sort((x, y) => y[1] - x[1])[0]?.[0] ?? null; };
 // how a pass is drawn, not passes (public/js/bench.js SUB_TESTS): kept out of pass lists
-const SUB = ['terrainShade', 'staticShade', 'charsShade', 'charsLow', 'charsCull', 'bonesOnce'];
+const SUB = ['terrainShade', 'staticShade', 'charsShade', 'charsLow', 'charsCull', 'bonesOnce', 'foliagePre', 'smoothGround'];
 const r1 = (v) => (v === null || v === undefined ? '-' : Math.round(v * 10) / 10);
 
 const groups = new Map();
