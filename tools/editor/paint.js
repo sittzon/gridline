@@ -2,25 +2,11 @@
 // generator's own: a tree is a trunk collider as the generator makes one, a prop is a copy of one the generator placed
 // (its collider, its scale), so the game sees nothing it hasn't seen. Scattering is seeded by the stroke, so the same
 // stroke always gives the same trees.
-import { generateMap, KIND } from '../../shared/map.js';
+import { generateMap, KIND, SIGNATURE } from '../../shared/map.js';
 import { mulberry32 } from '../../fieldkit/core/math.js';
 import { levelDefinition } from '../../shared/levels.js';
 
 const TREES = ['Pine', 'Broadleaf', 'Birch', null, 'Palm', 'Acacia'];
-// The signature props (build_signature in tools/blender/build_models.py): the generator never places them, so each
-// has its collider here (min / max from the prop's foot, as it stands unturned; one box a prop - the ruined arch's is
-// its whole pier, the water tower's its tank, the bench's its seat). None is destructible.
-const SIGNATURE = {
-  lighthouse: [[-2.05, -0.5, -2.05], [2.05, 18, 2.05], 'stone'], windmill: [[-2.7, -0.5, -2.7], [2.7, 10.2, 2.7], 'stone'],
-  chapel: [[-3.2, -0.5, -5], [3.2, 6.5, 5], 'stone'], water_tower: [[-2.65, 9, -2.65], [2.65, 13.8, 2.65], 'metal'],
-  ruined_arch: [[-3.3, -0.5, -0.8], [-1.9, 6.9, 0.8], 'stone'], summit_cross: [[-1.1, -0.3, -1.1], [1.1, 1.1, 1.1], 'stone'],
-  market_stall: [[-1.2, 0, -0.55], [1.2, 0.92, 0.55], 'wood'], hay_cart: [[-0.8, 0, -1.4], [0.8, 2.3, 1.4], 'wood'],
-  beach_hut: [[-1.4, -0.5, -1.9], [1.4, 3.4, 1.3], 'wood'], rowboat: [[-0.85, -0.3, -2], [0.85, 0.7, 2], 'wood'],
-  shrine: [[-0.12, 0, -0.12], [0.12, 2, 0.12], 'wood'], milestone: [[-0.22, -0.3, -0.12], [0.22, 0.9, 0.12], 'stone'],
-  bench: [[-0.9, 0, -0.25], [0.9, 0.5, 0.25], 'wood'], lobster_pots: [[-0.8, 0, -0.35], [1.1, 0.85, 0.4], 'wood'],
-  clay_jars: [[-0.75, 0, -0.85], [0.85, 1, 0.6], 'brick'], firewood: [[-1.1, 0, -0.5], [1.1, 1.55, 0.5], 'wood'],
-  trough: [[-0.95, -0.3, -0.4], [0.95, 0.8, 0.4], 'stone'],
-};
 const PROPS = ['rock_a', 'rock_b', 'rock_c', 'log', 'stump', 'fern', 'barrel', 'hay', 'hedgehog', 'car_wreck', 'container', 'well', ...Object.keys(SIGNATURE)];
 const NAMES = { rock_a: 'Rock', rock_b: 'Boulder', rock_c: 'Rocks', car_wreck: 'Car wreck', hay: 'Hay bale', ruined_arch: 'Ruined arch', summit_cross: 'Summit cross',
   rowboat: 'Rowing boat', shrine: 'Wayside shrine', clay_jars: 'Clay jars', firewood: 'Firewood stack', trough: 'Stone trough' };

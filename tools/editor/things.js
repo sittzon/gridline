@@ -95,7 +95,11 @@ export function moveThings(D, moves, { away, live, refuse, H0 }) {
   const moving = new Set(moves.flatMap(({ o }) => o.boxes));
   const dormant = new Set(D.dormant), trunk = new Set(D.trees.map((t) => t.boxId));
   const SCATTER = ['fern', 'log', 'stump', 'rock_a', 'rock_b', 'rock_c'];
-  const scatter = new Set([...trunk, ...D.props.filter((p) => p.support < 0 && SCATTER.includes(p.t) && p.boxId >= 0).map((p) => p.boxId)]);
+  // the small signature props (milestones, shrines, benches...: a seeded level has them along every road) make way
+  // for what's moved onto them like the scatter does; the big ones (chapel, windmill, lighthouse...) stand
+  const WAYSIDE = ['milestone', 'shrine', 'bench', 'trough', 'firewood', 'clay_jars', 'lobster_pots', 'market_stall', 'hay_cart', 'rowboat', 'summit_cross'];
+  const GIVES = [...SCATTER, ...WAYSIDE];
+  const scatter = new Set([...trunk, ...D.props.filter((p) => p.support < 0 && GIVES.includes(p.t) && p.boxId >= 0).map((p) => p.boxId)]);
   // foliage and stones (trees, bushes, ferns, logs, stumps, rocks) give way to anything else moved onto them
   const foliage = (o) => o.kind === 'tree' || o.kind === 'bush' || (o.kind === 'prop' && (o.lists.props ?? []).every((i) => SCATTER.includes(D.props[i]?.t)));
   const standing = D.boxes.filter((b) => !moving.has(b.id) && !bury.has(b.id) && !dormant.has(b.id));
@@ -160,7 +164,7 @@ export function moveThings(D, moves, { away, live, refuse, H0 }) {
       const on = (x, z, m) => p.under.some((q) => x > q[0] - m && x < q[2] + m && z > q[1] - m && z < q[3] + m);
       D.trees.forEach((t, i) => { if (!drop.trees.has(i) && !moving.has(t.boxId) && on(t.x, t.z, 0.4)) { drop.trees.add(i); bury.add(t.boxId); } });
       D.bushes.forEach((u, i) => { if (!drop.bushes.has(i) && on(u.x, u.z, 0.3)) drop.bushes.add(i); });
-      D.props.forEach((q, i) => { if (!drop.props.has(i) && q.support < 0 && SCATTER.includes(q.t) && !moving.has(q.boxId) && on(q.x, q.z, 0.3)) { drop.props.add(i); if (q.boxId >= 0) bury.add(q.boxId); } });
+      D.props.forEach((q, i) => { if (!drop.props.has(i) && q.support < 0 && GIVES.includes(q.t) && !moving.has(q.boxId) && on(q.x, q.z, 0.3)) { drop.props.add(i); if (q.boxId >= 0) bury.add(q.boxId); } });
     }
     if (p.carry) {   // trees and scatter where it lands make way
       const zone = grow(p.r, 1);

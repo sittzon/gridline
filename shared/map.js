@@ -57,6 +57,24 @@ export const CABLE = { spread: 1.9, sag: 0.035, hang: 4.5 };
 // riser (two elbows' worth; a cut pipe's drop, tools/editor/marks.js) - the Blender fittings (tools/blender/build_models.py:
 // PIPE_R, PIPE_B) are made to match; piece: the most a collider runs along a stretch, hp: each piece's (explosives only - a rocket or shell breaks
 // about 2.5 m either side of where it bursts - or a tank driving through; bullets and jeeps can't)
+// The signature props (build_signature in tools/blender/build_models.py): their colliders, one box a prop, as
+// [min, max, surface] from the prop's foot as it stands unturned (its front toward -z; the ruined arch's is its whole
+// pier, the water tower's its tank, the bench's its seat). None is destructible. A seeded level gets a few
+// (generateMap's Signature props pass); the level editor puts them down anywhere (tools/editor/paint.js).
+export const SIGNATURE = {
+  lighthouse: [[-2.05, -0.5, -2.05], [2.05, 18, 2.05], 'stone'], windmill: [[-2.7, -0.5, -2.7], [2.7, 10.2, 2.7], 'stone'],
+  chapel: [[-3.2, -0.5, -5], [3.2, 6.5, 5], 'stone'], water_tower: [[-2.65, 9, -2.65], [2.65, 13.8, 2.65], 'metal'],
+  ruined_arch: [[-3.3, -0.5, -0.8], [-1.9, 6.9, 0.8], 'stone'], summit_cross: [[-1.1, -0.3, -1.1], [1.1, 1.1, 1.1], 'stone'],
+  market_stall: [[-1.2, 0, -0.55], [1.2, 0.92, 0.55], 'wood'], hay_cart: [[-0.8, 0, -1.4], [0.8, 2.3, 1.4], 'wood'],
+  beach_hut: [[-1.4, -0.5, -1.9], [1.4, 3.4, 1.3], 'wood'], rowboat: [[-0.85, -0.3, -2], [0.85, 0.7, 2], 'wood'],
+  shrine: [[-0.12, 0, -0.12], [0.12, 2, 0.12], 'wood'], milestone: [[-0.22, -0.3, -0.12], [0.22, 0.9, 0.12], 'stone'],
+  bench: [[-0.9, 0, -0.25], [0.9, 0.5, 0.25], 'wood'], lobster_pots: [[-0.8, 0, -0.35], [1.1, 0.85, 0.4], 'wood'],
+  clay_jars: [[-0.75, 0, -0.85], [0.85, 1, 0.6], 'brick'], firewood: [[-1.1, 0, -0.5], [1.1, 1.55, 0.5], 'wood'],
+  trough: [[-0.95, -0.3, -0.4], [0.95, 0.8, 0.4], 'stone'],
+};
+// a prop's local (a, b) turned by yaw into the world (as the client draws it: yaw PI/2 takes (a, b) to (b, -a))
+export const turnXZ = (a, b, yaw) => { const c = Math.cos(yaw), s = Math.sin(yaw); return [a * c + b * s, b * c - a * s]; };
+
 export const PIPE = { r: 0.17, bend: 0.4, lift: 0.55, riser: 0.9, piece: 3, hp: 150 };
 // A pipe's heights along its line, smoothed in place: ys[i] starts at what point i needs (PIPE.lift over the highest
 // ground near it), fixed[i] holds a point where it is (a dive under a road, a branch's end on the header). Smoothed
@@ -3565,6 +3583,167 @@ export function generateMap(source = 1337) {
         maybe(() => place('shelf', sides));
       }
       if (kind !== 'store' && prng() < (b.cond === 0 ? 0.85 : 0.4)) picture();
+    }
+  }
+
+  // ---------- Signature props (SIGNATURE) ----------
+  // A seeded level's own landmarks and details, by its land: milestones along the roads, wayside shrines at the
+  // verges, benches and market stalls in town, firewood and clay jars against house walls, a hay cart and a trough in
+  // the farmyards; now and then a chapel by a road, a windmill on a rise, a water tower by town, a ruined arch out in
+  // the open, a summit cross on an alpine top; on the islands a lighthouse on a headland, beach huts, rowing boats
+  // drawn up on the sand and lobster pots by the jetties. Before the trees, so they keep off them. Own stream. A
+  // layout without a shape (1337, the authored levels, the editor's projects) gets none: they stay to the byte.
+  if (layout.shape) {
+    const sr = mulberry32((seed ^ 0x5bd1e995) >>> 0), K = B.key, ALP = K === 'alpineWinter' || K === 'alpineSummer';
+    const pick = (a) => a[Math.floor(sr() * a.length)], between = (a, b) => a + Math.floor(sr() * (b - a + 1));
+    const live = buildings.filter((b) => !turnedBld.has(b) && b.cond !== 2 && !b.look?.annex);
+    const doorAt = doors.filter((d) => d.boxId >= 0).map((d) => { const bx = boxes[d.boxId]; return [(bx.min[0] + bx.max[0]) / 2, (bx.min[2] + bx.max[2]) / 2]; });
+    const inSite = (x, z, pad) => sites.some((st) => Math.hypot(x - st.x, z - st.z) < st.inner + pad);
+    const inTown = (x, z, pad = 0) => settlements.some((t) => Math.hypot(x - t.x, z - t.z) < t.r + pad);
+    // the world box of t at (x, z) turned by yaw
+    const foot = (t, x, z, yaw) => {
+      const [mn, mx] = SIGNATURE[t];
+      let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+      for (const a of [mn[0], mx[0]]) for (const b of [mn[2], mx[2]]) { const [wx, wz] = turnXZ(a, b, yaw); x0 = Math.min(x0, x + wx); x1 = Math.max(x1, x + wx); z0 = Math.min(z0, z + wz); z1 = Math.max(z1, z + wz); }
+      return [x0, z0, x1, z1];
+    };
+    // somewhere t stands at (x, z): on the map, on dry ground (or the beach: lo), level enough, off roads, fields,
+    // what's built (rects and boxes) and the flag squares unless asked
+    const fits = (t, x, z, yaw, { m = 0.4, road = 0.6, slope = 0.5, lo = 0.4, site = 4, town = true } = {}) => {
+      const [x0, z0, x1, z1] = foot(t, x, z, yaw);
+      if (Math.max(-x0, x1, -z0, z1) > PLAY_BOUND - 4) return false;
+      if (overlaps(x0, z0, x1, z1, m) || (road !== null && rectNearRoad(x0, z0, x1, z1, road)) || inPlot(x, z, Math.max(x1 - x0, z1 - z0) / 2 + 0.5) || onPiste(x, z, 1)) return false;
+      if (site !== null && inSite(x, z, site) && !(town && inTown(x, z))) return false;
+      let h0 = Infinity, h1 = -Infinity;
+      for (const [hx, hz] of [[x0, z0], [x1, z0], [x0, z1], [x1, z1], [x, z]]) { const h = heightAt(hx, hz); h0 = Math.min(h0, h); h1 = Math.max(h1, h); }
+      if (h0 < lo || h1 - h0 > slope) return false;
+      for (const bx of boxes) if (bx.max[0] > x0 - m && bx.min[0] < x1 + m && bx.max[2] > z0 - m && bx.min[2] < z1 + m) return false;
+      return true;
+    };
+    const put = (t, x, z, yaw) => {
+      const [mn, mx, surface] = SIGNATURE[t], [x0, z0, x1, z1] = foot(t, x, z, yaw);
+      let y = Infinity;   // (the foot at the lowest corner: a big one sinks into the slope rather than standing over it)
+      for (const [hx, hz] of [[x0, z0], [x1, z0], [x0, z1], [x1, z1], [x, z]]) y = Math.min(y, heightAt(hx, hz));
+      const p = prop(t, x, y, z, yaw, 1);
+      p.boxId = addBox(x0, y + mn[1], z0, x1, y + mx[1], z1, KIND.PROP, 0);
+      Object.assign(boxes[p.boxId], { prop: t, propObj: p, surface });
+      rects.push([x0, z0, x1, z1]);
+      return p;
+    };
+    // up to n of t, each where try(k) says (returns [x, z, yaw] or null), within tries
+    const place = (t, n, at, tries = 60) => {
+      let made = 0;
+      for (let k = 0; k < tries && made < n; k++) { const s = at(); if (s && fits(t, ...s.slice(0, 3), s[3])) { put(t, s[0], s[1], s[2]); made++; } }
+      return made;
+    };
+    const quarter = () => Math.floor(sr() * 4) * Math.PI / 2;
+    const faceTo = (dx, dz) => Math.atan2(-dx, -dz);   // the yaw that turns a prop's front (-z) toward (dx, dz)
+    // a point on a road's verge, off d metres to one side, facing the road: [x, z, yaw]
+    const verge = (d, keepOut = true) => {
+      const rs = roads.filter((r) => !r.ring && r.pts.length > 8);
+      if (!rs.length) return null;
+      const r = pick(rs), i = 2 + Math.floor(sr() * (r.pts.length - 4)), q = r.pts[i], q2 = r.pts[i + 1];
+      if (r.spans?.some(([a, b]) => i >= a - 3 && i <= b + 3)) return null;   // (not on a bridge or its ramps)
+      const tx = q2[0] - q[0], tz = q2[1] - q[1], tl = Math.hypot(tx, tz) || 1, side = sr() < 0.5 ? -1 : 1;
+      const nx = -tz / tl * side, nz = tx / tl * side, x = q[0] + nx * d, z = q[1] + nz * d;
+      if (keepOut && inTown(x, z, 10)) return null;
+      return [x, z, faceTo(-nx, -nz)];
+    };
+    // beside a house wall, outside, off its doors: [x, z, yaw] with the prop's back to the wall
+    const byWall = (from = live, gap = 0.75) => {
+      if (!from.length) return null;
+      const b = pick(from), wi = Math.floor(sr() * 4), u = 0.15 + sr() * 0.7;
+      const [x, z, ox, oz] = wi === 0 ? [b.x0 + (b.x1 - b.x0) * u, b.z0 - gap, 0, -1] : wi === 1 ? [b.x0 + (b.x1 - b.x0) * u, b.z1 + gap, 0, 1]
+        : wi === 2 ? [b.x0 - gap, b.z0 + (b.z1 - b.z0) * u, -1, 0] : [b.x1 + gap, b.z0 + (b.z1 - b.z0) * u, 1, 0];
+      if (doorAt.some(([dx, dz]) => Math.hypot(dx - x, dz - z) < 2.6)) return null;
+      return [x, z, faceTo(ox, oz), { m: 0.15, site: null }];
+    };
+    const near = (cx, cz, r0, r1) => { const a = sr() * Math.PI * 2, d = r0 + sr() * (r1 - r0); return [cx + Math.cos(a) * d, cz + Math.sin(a) * d, a]; };
+    const towns = settlements.filter(Boolean);
+    const squares = streets.filter((st) => st.pts.length === 1 && st.half > 3).map((st) => ({ x: st.pts[0][0], z: st.pts[0][1], r: st.half }));   // (each town's middle patch; a village has none)
+    const yards = farms.filter((fm) => !fm.dropped);
+
+    // along the roads, out of town: milestones, and wayside shrines (not in the desert)
+    place('milestone', between(2, 4) + (MS > 1 ? 2 : 0), () => verge(ROAD_HALF + 1.1), 80);
+    if (K !== 'desert') place('shrine', between(1, 3) + (MS > 1 ? 1 : 0), () => { const v = verge(ROAD_HALF + 1.6); return v && [v[0], v[1], v[2] + (sr() - 0.5) * 0.3]; }, 80);
+    // in town: benches by the square or along the streets, stalls on the square
+    for (const sq of squares.filter((q) => q.r > 7)) {   // (a town's square: its middle patch and the two beside it; off the roads crossing it)
+      const patches = squares.filter((q) => Math.hypot(q.x - sq.x, q.z - sq.z) < sq.r);
+      place('market_stall', between(1, 3), () => {   // (the square is paved, so it counts as road: the roads themselves are kept off by hand)
+        const q = pick(patches), [x, z] = near(q.x, q.z, q.r * 0.2, q.r * 0.9);
+        if (Math.hypot(x - sq.x, z - sq.z) < 3.5 || roads.some((r) => !r.infantry && r.pts.some((p, i) => i && segDist(x, z, r.pts[i - 1], p) < ROAD_HALF + 2))) return null;
+        return [x, z, faceTo(sq.x - x, sq.z - z), { road: null, site: 6 }];
+      }, 80);
+      place('bench', between(1, 2), () => { const [x, z] = near(sq.x, sq.z, sq.r + 0.6, sq.r + 2.2); return [x, z, faceTo(sq.x - x, sq.z - z), { road: 0.3, site: 6 }]; }, 40);
+    }
+    if (towns.length) place('bench', between(1, 3), () => { const s = byWall(live.filter((b) => inTown((b.x0 + b.x1) / 2, (b.z0 + b.z1) / 2)), 0.6); return s; }, 60);
+    // against the houses: firewood (not the desert's), clay jars (the desert's and the islands')
+    if (K !== 'desert') place('firewood', between(2, 5) + (ALP ? 2 : 0), () => byWall(), 80);
+    if (K === 'desert' || K === 'islands') place('clay_jars', between(3, 6), () => byWall(), 80);
+    // the farmyards: a hay cart and a trough each, now and then
+    for (const fm of yards) {
+      if (sr() < 0.7) place('hay_cart', 1, () => { const [x, z] = near(fm.x, fm.z, 6, fm.r * 0.8); return [x, z, quarter() + (sr() - 0.5) * 0.4, { site: null }]; }, 30);
+      if (sr() < 0.6) place('trough', 1, () => { const [x, z] = near(fm.x, fm.z, 5, fm.r * 0.7); return [x, z, quarter() + (sr() - 0.5) * 0.3, { site: null }]; }, 30);
+    }
+    if (!yards.length && K !== 'islands') place('trough', between(0, 1), () => { const v = verge(ROAD_HALF + 1.4); return v; }, 40);
+    // landmarks, at most one of each: away from the flags, on open ground
+    const open = (t, pad, extra = {}) => () => {
+      const x = (sr() * 2 - 1) * (PLAY_BOUND - 20), z = (sr() * 2 - 1) * (PLAY_BOUND - 20);
+      if (hqs.some((h) => Math.hypot(h.x - x, h.z - z) < 60 * MS) || flags.some((f) => Math.hypot(f.x - x, f.z - z) < pad)) return null;
+      return [x, z, quarter(), { slope: 0.7, site: 8, ...extra }];
+    };
+    if ((K === 'countryside' || K === 'alpineSummer' || K === 'islands') && sr() < 0.6) place('chapel', 1, () => {   // by a road, the door to it
+      const v = verge(ROAD_HALF + 6.5, false);
+      if (!v || flags.some((f) => Math.hypot(f.x - v[0], f.z - v[1]) < 30)) return null;
+      return [v[0], v[1], Math.round(v[2] / (Math.PI / 2)) * Math.PI / 2, { slope: 0.8, site: 6 }];
+    }, 120);
+    if (K === 'countryside' && sr() < 0.55) place('windmill', 1, () => {   // on a rise: the highest of a few tries
+      let best = null;
+      for (let k = 0; k < 12; k++) { const s = open('windmill', 45)(); if (s && fits('windmill', s[0], s[1], s[2], s[3]) && (!best || heightAt(s[0], s[1]) > heightAt(best[0], best[1]))) best = s; }
+      return best;
+    }, 6);
+    if ((K === 'desert' && sr() < 0.75) || (K === 'countryside' && sr() < 0.35)) place('water_tower', 1, () => {
+      const t = towns.length ? pick(towns) : null;
+      if (!t) return open('water_tower', 35)();
+      const [x, z] = near(t.x, t.z, t.r + 4, t.r + 18);
+      return [x, z, sr() * 6.28, { slope: 0.8, site: 4 }];
+    }, 80);
+    if ((K === 'desert' && sr() < 0.7) || (K === 'countryside' && sr() < 0.3) || (K === 'islands' && sr() < 0.3)) place('ruined_arch', 1, open('ruined_arch', 40), 120);
+    if (ALP) {   // the high tops, off the masts' pads: the highest spots of a few draws
+      const want = between(1, 2);
+      for (let n = 0; n < want; n++) {
+        let best = null;
+        for (let k = 0; k < 200; k++) {
+          const x = (sr() * 2 - 1) * (PLAY_BOUND - 10), z = (sr() * 2 - 1) * (PLAY_BOUND - 10), y = heightAt(x, z);
+          if (best && y <= best[3]) continue;
+          if (summits.some((m) => Math.hypot(m.x - x, m.z - z) < 50) || props.some((p) => p.t === 'summit_cross' && Math.hypot(p.x - x, p.z - z) < 120)) continue;
+          if (fits('summit_cross', x, z, 0, { slope: 0.6 })) best = [x, z, sr() * 6.28, y];
+        }
+        if (best) put('summit_cross', best[0], best[1], best[2]);
+      }
+    }
+    // the islands: a lighthouse on a headland, beach huts and boats on the sand, lobster pots by the jetties
+    if (IS) {
+      const coast = (lo, hi) => {   // a point on some island's coast at a height in [lo, hi], with the sea's direction
+        const o = pick(isles), a = sr() * Math.PI * 2, ca = Math.cos(a), sa = Math.sin(a);
+        let d = o.r * 0.4;
+        while (d < o.r * 1.6 && heightAt(o.x + ca * d, o.z + sa * d) > hi) d += 0.5;
+        const x = o.x + ca * d, z = o.z + sa * d, y = heightAt(x, z);
+        return y >= lo && y <= hi ? [x, z, ca, sa] : null;
+      };
+      place('lighthouse', 1, () => {   // a headland: high ground with the sea close below
+        const o = pick(isles), a = sr() * Math.PI * 2, ca = Math.cos(a), sa = Math.sin(a);
+        let d = o.r * 0.4;
+        while (d < o.r * 1.6 && heightAt(o.x + ca * (d + 8), o.z + sa * (d + 8)) > 0.2) d += 1;
+        const x = o.x + ca * d, z = o.z + sa * d;
+        return heightAt(x, z) > 2 ? [x, z, sr() * 6.28, { slope: 1.2, site: 10 }] : null;
+      }, 200);
+      place('beach_hut', between(2, 4), () => { const c = coast(1.0, 2.6); return c && [c[0] - c[2] * 3, c[1] - c[3] * 3, Math.round(faceTo(c[2], c[3]) / (Math.PI / 2)) * Math.PI / 2, { slope: 0.6, lo: 0.8 }]; }, 120);
+      place('rowboat', between(2, 4), () => { const c = coast(0.35, 1.1); return c && [c[0], c[1], faceTo(c[2], c[3]) + (sr() - 0.5) * 0.6, { slope: 0.7, lo: 0.25, road: 0.3 }]; }, 150);
+      for (const j of jetties) if (sr() < 0.8) place('lobster_pots', 1, () => {
+        const [x, z] = near(j.a[0], j.a[1], 2.5, 6);
+        return [x, z, sr() * 6.28, { lo: 0.5, slope: 0.6, road: 0.3, site: null }];
+      }, 30);
     }
   }
 
