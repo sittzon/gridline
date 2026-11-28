@@ -9,7 +9,8 @@ export { PAD };
 // Each row: [action, keyboard keys, gamepad buttons (standard mapping indices, PAD below; 'LS'/'RS' = the sticks)].
 export const CONTROLS = [
   ['On foot', [
-    ['Move', ['W', 'A', 'S', 'D'], ['L-stick']], ['Look', ['Mouse'], ['R-stick']], ['Sprint', ['Shift'], [10]], ['Jump', ['Space'], [0]], ['Crouch', ['C', 'Ctrl'], [1]], ['Prone', ['Z'], [11]],
+    ['Move', ['W', 'A', 'S', 'D'], ['L-stick']], ['Look', ['Mouse'], ['R-stick']], ['Sprint', ['Shift'], [10]], ['Jump · vault or climb a low wall', ['Space'], [0]], ['Crouch · slide (while sprinting)', ['C', 'Ctrl'], [1]], ['Prone', ['Z'], [11]],
+    ['Lean left · right', ['Alt', 'A', 'D'], []],
     ['Fire', ['LMB'], [7]], ['Aim down sights', ['RMB'], [6]], ['Reload', ['R'], [2]], ['Grenade', ['G'], [5]],
     ['Rifle · launcher · knife', ['1', '2', '3'], [3]], ['Swap rifle / launcher (rifleman, engineer)', ['Q'], [3]], ['Throw a first aid kit (medic)', ['Q'], [13]], ['Enter vehicle · revive', ['E'], [3, 4]], ['Flashlight', ['F'], [15]],
   ]],
@@ -25,7 +26,8 @@ const touchLabel = (key, inVehicle) => (key === 'F' ? (inVehicle ? 'SEAT' : 'LAM
 
 export class Input extends InputDevices {
   constructor(canvas, touchRoot) {
-    super(canvas, { padForKey: PAD_FOR_KEY, sensKey: 'bf.sens', invertKey: 'bf.invert', preventKeys: ['Tab', 'Space', 'ArrowUp', 'ArrowDown', 'F3'] });
+    super(canvas, { padForKey: PAD_FOR_KEY, sensKey: 'bf.sens', invertKey: 'bf.invert', preventKeys: ['Tab', 'Space', 'ArrowUp', 'ArrowDown', 'F3', 'AltLeft', 'AltRight'] });
+    addEventListener('keyup', (e) => { if ((e.code === 'AltLeft' || e.code === 'AltRight') && this.locked) e.preventDefault(); });   // (Alt is lean: no browser menu on its release)
     this.weapon = 0;
     this.gadget = false;   // the class has its own item on Q (main.js: a medic's first aid kit); else Q swaps weapons
     this.crouchToggle = false;
@@ -176,8 +178,12 @@ export class Input extends InputDevices {
     if ((this.enabled || this.device === 'pad') && !this.cursor) {   // a menu with the game's pointer open: the soldier stands still (a pad needs no pointer lock)
       if (k.has('KeyW') || k.has('ArrowUp')) mz += 1;
       if (k.has('KeyS') || k.has('ArrowDown')) mz -= 1;
-      if (k.has('KeyD') || k.has('ArrowRight')) mx += 1;
-      if (k.has('KeyA') || k.has('ArrowLeft')) mx -= 1;
+      // Alt (Option) + A / D: lean left / right instead of strafing (the arrows still strafe)
+      const alt = k.has('AltLeft') || k.has('AltRight');
+      if ((k.has('KeyD') && !alt) || k.has('ArrowRight')) mx += 1;
+      if ((k.has('KeyA') && !alt) || k.has('ArrowLeft')) mx -= 1;
+      if (alt && k.has('KeyA')) buttons |= BTN.LEAN_L;
+      if (alt && k.has('KeyD')) buttons |= BTN.LEAN_R;
       if (k.has('Space')) buttons |= BTN.JUMP;
       if (!this.toggleRun && (k.has('ShiftLeft') || k.has('ShiftRight'))) buttons |= BTN.SPRINT;
       if (k.has('ControlLeft') || this.crouchToggle) buttons |= BTN.CROUCH;

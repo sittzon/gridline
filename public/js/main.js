@@ -27,9 +27,9 @@ import { CABLE, PIPE, pipeProfile, createMap, liveMap, resetMap, deformCrater, d
 import { toWorldX, toWorldZ, toLocalX, toLocalZ, turnInstance } from '/shared/frames.js';
 // the current level's size and play bounds (levels can differ in size; set by initWorld)
 let MAP_SIZE = 400, PLAY_BOUND = 188;
-import { createPlayerState, copyPlayerState, stepPlayer, shotDirection, shotSeed, rayPlayer, eyeHeight } from '/shared/sim.js';
+import { createPlayerState, copyPlayerState, stepPlayer, shotDirection, shotSeed, rayPlayer, eyePos, leanShift } from '/shared/sim.js';
 import { readSelf, readEnv, readRosterEntry, quantizeInput, E, HIT, JOIN } from '/shared/protocol.js';
-import { PROTOCOL_VERSION, botSkillName, DT, TICK_RATE, WEAPONS, START_TICKETS, FLAG, PROJ, SNAPSHOT_EVERY, PLAYER, BOOM, KW, KW_NAMES, BTN, AMMO_CRATE, CLASS, CLASS_NAMES, ABILITY, KIT, AID, GRENADE, CALLOUT, CALLOUT_LABELS, RIFLE_HANDLING, SURFACE, TEAM_NAMES, MOVE } from '/shared/constants.js';
+import { PROTOCOL_VERSION, botSkillName, DT, TICK_RATE, WEAPONS, START_TICKETS, FLAG, PROJ, SNAPSHOT_EVERY, PLAYER, BOOM, KW, KW_NAMES, BTN, AMMO_CRATE, CLASS, CLASS_NAMES, ABILITY, KIT, AID, GRENADE, CALLOUT, CALLOUT_LABELS, RIFLE_HANDLING, SURFACE, TEAM_NAMES, MOVE, LEAN } from '/shared/constants.js';
 import {
   VT, VW, VDEF, copyVehicle, readVehFull, stepVehicle, stepSeat, newVehEvent, seatWorld, seatMuzzle, seatAim, shotSpread, TANK_MG_MIN_PITCH,
   groundTilt, rayVehicle, distToVehicle, toWorld, heliPush, boatSolid, parkedPush, HELI_FUEL,
@@ -324,6 +324,7 @@ function drawSoldier(p, key) {
   A.crouch = p.crouch || working; A.prone = p.prone; A.ads = p.ads && !p.reload && !working; A.sprint = p.sprint || (p.speed || 0) > 6.6; A.dead = dead; A.seated = p.seated;
   A.airborne = ((p.vy || 0) > 2.6 || (p.vy || 0) < -3.2) && !p.seated; A.drive = !!p.wheel && !!p.seated; A.recoil = recoil;
   A.root = p.root || null;
+  A.leanSide = p.alive !== 0 ? p.lean || 0 : 0;
   A.mv = p.mv || 0; A.mvU = A.mv ? (G.time - (p.mvAt ?? G.time)) / MOVE_SECS[A.mv] : 0;
   A.deathVar = p.fallVar ?? (typeof p.id === 'number' ? (p.id + Math.floor((p.deadAt || 0) * 7)) % 3 : undefined); A.face = p.face;
   A.clip = p.clip || null; A.clipU = p.clipU || 0;   // dev (the model lab, BF.debugSoldiers): one clip at a point of it
@@ -2287,7 +2288,7 @@ function onSnapshot(r) {
       id, alive: bits & 1, team: (bits >> 1) & 1, crouch: (bits >> 2) & 1, ads: (bits >> 3) & 1, firing: (bits >> 4) & 1, reload: (bits >> 5) & 1, sprint: (bits >> 6) & 1,
       x: r.pos(), y: r.pos(), z: r.pos(), yaw: (r.u16() / 65535) * Math.PI * 2 - Math.PI, pitch: r.i16() / 20000, health: r.u8(), weapon: r.u8(),
     };
-    const veh = r.u8(); p.veh = veh === 255 ? -1 : veh; p.seat = r.u8(); const stance = r.u8(); p.prone = stance & 1; p.spawnSafe = !!(stance & 2); p.repairing = (stance >> 2) & 1; p.mv = (stance >> 3) & 3;
+    const veh = r.u8(); p.veh = veh === 255 ? -1 : veh; p.seat = r.u8(); const stance = r.u8(); p.prone = stance & 1; p.spawnSafe = !!(stance & 2); p.repairing = (stance >> 2) & 1; p.mv = (stance >> 3) & 3; p.lean = r.i8() / 127;
     players.set(id, p);
   }
   const vehicles = new Map();
@@ -2989,7 +2990,8 @@ function traceLocal(o, d, range, ignoreVeh = -1) {
   let best = hit.t, kind = hit.kind === 'box' ? HIT.BOX : hit.kind === 'terrain' ? HIT.TERRAIN : HIT.NONE, n = hit.n, color = hit.box?.color, surface = impactSurface(hit.box);
   for (const p of G.remote.values()) {
     if (!p.alive || p.team === G.team || p.id === G.myId || (p.veh >= 0 && !p.exposed)) continue;
-    const h = rayPlayer(o[0], o[1], o[2], d[0], d[1], d[2], best, p.x, p.y, p.z, p.prone ? 2 : p.crouch);
+    const ls = p.lean ? leanShift(p.lean, p.yaw, leanTmp2) : leanTmp2.fill(0);
+    const h = rayPlayer(o[0], o[1], o[2], d[0], d[1], d[2], best, p.x, p.y, p.z, p.prone ? 2 : p.crouch, ls[0], ls[1], ls[2]);
     if (h && h.t < best) { best = h.t; kind = HIT.PLAYER; surface = SURFACE.SOFT; n = [-d[0], -d[1], -d[2]]; }
   }
   for (const v of G.vehicles.values()) {
@@ -3007,7 +3009,7 @@ function onLocalEvents(ev, inp) {
   if (ev.resupplied) { hintUsed('resupply'); hud.notice('AMMO RESUPPLIED', '#cfe3a0', 1.6, 1); audio.click(1500, 0.35); setTimeout(() => audio.click(2400, 0.3), 120); }
   if (ev.fired === 2) {   // knife
     G.stabT = 1;
-    const eye = [s.x, s.y + eyeHeight(s), s.z];
+    const eye = eyePos(s);
     const dir = shotDirection(s.yaw, s.pitch, 0, 0);
     const hit = traceLocal(eye, dir, WEAPONS[2].range);
     audio.knife(null, hit.kind && hit.t <= WEAPONS[2].range ? hit.kind : 0);
@@ -3016,7 +3018,7 @@ function onLocalEvents(ev, inp) {
   }
   if (ev.fired >= 0) {
     const W = WEAPONS[ev.fired];
-    const eye = [s.x, s.y + eyeHeight(s), s.z];
+    const eye = eyePos(s);   // (leaned, as the server fires from)
     const dir = shotDirection(s.yaw, s.pitch, ev.spread, shotSeed(G.myId, inp.seq));
     const mz = vmMuzzle(G.vmGun || mat4.create(), ev.fired, [0, 0, 0]);
     G.vmFlashT = 0.05; G.vmFlashBig = ev.fired === 1;
@@ -3062,6 +3064,7 @@ function mastFocus(me) {
   const [dx, dz] = towerDirVec(best.dir), x = best.x + dx * TOWER.height * 0.33, z = best.z + dz * TOWER.height * 0.33;
   return { x, y: map.heightAt(x, z) + 1, z };
 }
+const leanTmp = [0, 0, 0], leanTmp2 = [0, 0, 0];
 function camEye() {
   if (G.camEye) return G.camEye;
   const p = G.pred;
@@ -3070,7 +3073,8 @@ function camEye() {
 function infantryEye() {
   const a = clamp(G.acc / DT, 0, 1);
   const p = G.prev, q = G.pred;
-  return [lerp(p.x, q.x, a) + G.visOff[0], lerp(p.y, q.y, a) + G.visOff[1] + G.eyeH, lerp(p.z, q.z, a) + G.visOff[2]];
+  const ls = leanShift(lerp(p.lean || 0, q.lean || 0, a), q.yaw, leanTmp);   // (leaning: the eye out to the side, eyePos)
+  return [lerp(p.x, q.x, a) + G.visOff[0] + ls[0], lerp(p.y, q.y, a) + G.visOff[1] + G.eyeH + ls[1], lerp(p.z, q.z, a) + G.visOff[2] + ls[2]];
 }
 function myVehicleRender() { return G.pred.veh >= 0 ? G.vehicles.get(G.pred.veh) : null; }
 
@@ -3497,7 +3501,7 @@ function frameBody(now) {
   }
   const shk = G.shake * G.shake;
   stepKick(dt); yaw += kick.yaw; pitch += kick.pitch;
-  if (G.alive && !inVeh) { roll += G.mvRoll || 0; pitch += G.mvPitch || 0; }   // a vault, mantle or slide (G.mvRoll / mvPitch)
+  if (G.alive && !inVeh) { roll += G.mvRoll || 0; pitch += G.mvPitch || 0; roll += (G.pred.lean || 0) * LEAN.roll; }   // leaning tilts the view with the head (right: the view's right side dips)   // a vault, mantle or slide (G.mvRoll / mvPitch)
   yaw += (Math.sin(G.time * 37) * 0.012 + Math.sin(G.time * 23) * 0.008) * shk;
   pitch += (Math.cos(G.time * 31) * 0.012) * shk + (inVeh ? 0 : G.recoil * 0.02);
   roll += Math.sin(G.time * 29) * 0.01 * shk;
@@ -3916,7 +3920,7 @@ function updateRemote(renderTick, dt) {
       r.vx = lerp(r.vx || 0, (nx - r.x) / dt, kv); r.vz = lerp(r.vz || 0, (nz - r.z) / dt, kv); r.vy = lerp(r.vy || 0, (ny - r.y) / dt, kv);
     } else { r.vx = r.vz = r.vy = 0; }
     r.x = nx; r.y = ny; r.z = nz;
-    r.yaw = lerpAngle(pa.yaw, pb.yaw, tt); r.pitch = lerp(pa.pitch, pb.pitch, tt);
+    r.yaw = lerpAngle(pa.yaw, pb.yaw, tt); r.pitch = lerp(pa.pitch, pb.pitch, tt); r.lean = lerp(pa.lean || 0, pb.lean || 0, tt);
     const src = tt < 0.5 ? pa : pb;
     const mv = src.alive && src.veh < 0 ? src.mv || 0 : 0;
     if (mv !== (r.mv || 0)) { if (mv) { r.mvAt = G.time; if (id !== G.myId) moveSound(mv, [r.x, r.y, r.z]); } r.mv = mv; }

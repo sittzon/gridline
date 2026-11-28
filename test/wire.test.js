@@ -12,7 +12,7 @@ import { C, S, Writer, Reader, writeInput, quantizeInput, SnapshotBaselines, ack
 import { PROTOCOL_VERSION, BTN } from '../shared/constants.js';
 import { mulberry32 } from '../fieldkit/core/math.js';
 
-const GOLDEN = 'adb71d610d25b35acb34301d019ea6fd4bddb061';   // (seed 7 given a seeded shape; then 90: the land beyond the combat area - the map file's skirt, the protocol version; no soldier in the battle leaves the line, so no E.BOUNDS; then 93: class gadgets - bots revive, throw kits and repair, E.AID / E.KIT, the stance byte's repair bit; then 95: vault, mantle and slide - the move in the self state and the stance byte, and bots stuck at a low wall vault it)
+const GOLDEN = 'b6a39d6459eeef3b241da05898f18a1d0e829e51';   // (seed 7 given a seeded shape; then 90: the land beyond the combat area - the map file's skirt, the protocol version; no soldier in the battle leaves the line, so no E.BOUNDS; then 93: class gadgets - bots revive, throw kits and repair, E.AID / E.KIT, the stance byte's repair bit; then 95: vault, mantle and slide - the move in the self state and the stance byte, and bots stuck at a low wall vault it; then 96: lean - f32 in the self state, a byte per soldier)
 
 class FakeWS extends EventEmitter {
   constructor(hash) { super(); this.open = true; this.bufferedAmount = 0; this.hash = hash; this.baselines = new SnapshotBaselines(); this.acks = []; this.n = 0; }

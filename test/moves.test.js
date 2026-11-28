@@ -118,3 +118,35 @@ test('prediction: a client picking up mid-move from the state the server sends f
     copyPlayerState(createPlayerState(), srv);   // (every move field copies)
   }
 });
+
+test('lean: out to the side and back, eased; not while sprinting; stopped short by a wall', async () => {
+  const { eyePos } = await import('../shared/sim.js');
+  const { LEAN } = await import('../shared/constants.js');
+  const open = flatMap([]), s = soldier();
+  run(s, open, 3, BTN.LEAN_R, 0);
+  assert.ok(s.lean > 0 && s.lean < 1, 'easing out');
+  run(s, open, 30, BTN.LEAN_R, 0);
+  assert.equal(s.lean, 1);
+  const e = eyePos(s);
+  assert.ok(Math.abs(e[0] - LEAN.side) < 1e-9 && Math.abs(e[2]) < 1e-9, `the eye out to the right (+x facing -z): ${e}`);
+  run(s, open, 30, 0, 0);
+  assert.equal(s.lean, 0, 'back upright');
+  run(s, open, 40, BTN.SPRINT | BTN.LEAN_L, 1);
+  assert.equal(s.lean, 0, 'no lean while sprinting');
+  // a wall 0.5 m to the right: only part way
+  const wallR = flatMap([{ min: [0.5, G0, -3], max: [0.8, G0 + 2.5, 3], kind: 0 }]), t = soldier();
+  run(t, wallR, 40, BTN.LEAN_R, 0);
+  assert.ok(t.lean > 0 && t.lean < 1, `part way (${t.lean.toFixed(2)})`);
+  run(t, wallR, 40, BTN.LEAN_L, 0);
+  assert.equal(t.lean, -1, 'the other way is open');
+});
+
+test('lean: the head hitbox goes with it (a shot at the leaned head hits, at the upright head misses)', async () => {
+  const { rayPlayer, leanShift } = await import('../shared/sim.js');
+  const { PLAYER: P } = await import('../shared/constants.js');
+  const ls = leanShift(1, 0), hy = G0 + P.eye + ls[1];
+  // from 20 m in front (+z looking -z... the soldier faces -z, so stand at z = -20 and look +z), level with the head
+  const at = (x) => rayPlayer(x, hy, -20, 0, 0, 1, 100, 0, G0, 0, 0, ls[0], ls[1], ls[2]);
+  assert.ok(at(ls[0])?.head, 'the leaned head');
+  assert.ok(!at(-0.25)?.head, 'where the head would be upright is just body or nothing');
+});

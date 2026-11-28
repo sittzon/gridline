@@ -1,7 +1,7 @@
 // Shared player simulation (movement + weapon state machine).
 // The server runs this authoritatively; the client runs the exact same code for prediction
 // and replays un-acknowledged inputs after each snapshot (reconciliation).
-import { PLAYER, BTN, WEAPONS, GRENADE, SWITCH_TIME, AMMO_CRATE, RIFLE_HANDLING, SWIM, MOVE } from './constants.js';
+import { PLAYER, BTN, WEAPONS, GRENADE, SWITCH_TIME, AMMO_CRATE, RIFLE_HANDLING, SWIM, MOVE, LEAN } from './constants.js';
 import { PLAY_BOUND, WATER_LEVEL, boxTop } from './map.js';
 import { clamp, mulberry32, dirFromAngles } from '../fieldkit/core/math.js';
 import { toLocalX, toLocalZ, toWorldX, toWorldZ } from './frames.js';
@@ -13,6 +13,7 @@ export function createPlayerState() {
     weapon: 0, mag: [WEAPONS[0].mag, WEAPONS[1].mag], reserve: [WEAPONS[0].reserve, WEAPONS[1].reserve],
     raise: 0, cooldown: 0, reload: 0, switchT: 0, bloom: 0, grenades: GRENADE.count, nadeCd: 0,
     trigHeld: 0, gHeld: 0, alive: 0, veh: -1, seat: 0,
+    lean: 0,   // -1 (left) .. 1 (right): LEAN
     mv: 0, mvT: 0, mvDur: 0, mvX0: 0, mvY0: 0, mvZ0: 0, mvX1: 0, mvY1: 0, mvZ1: 0, mvTop: 0,   // a move under way (MOVE: vault, mantle, slide)
   };
 }
@@ -21,12 +22,12 @@ export function resetLoadout(s) {
   s.weapon = 0; s.mag[0] = WEAPONS[0].mag; s.mag[1] = WEAPONS[1].mag;
   s.reserve[0] = WEAPONS[0].reserve; s.reserve[1] = WEAPONS[1].reserve;
   s.raise = s.sprint = s.trigHeld = s.gHeld = 0; s.cooldown = 0; s.reload = 0; s.switchT = 0; s.bloom = 0; s.grenades = GRENADE.count; s.nadeCd = 0;
-  s.vx = s.vy = s.vz = 0; s.crouch = 0; s.prone = 0; s.ads = 0; s.veh = -1; s.seat = 0; s.mv = 0;
+  s.vx = s.vy = s.vz = 0; s.crouch = 0; s.prone = 0; s.ads = 0; s.veh = -1; s.seat = 0; s.mv = 0; s.lean = 0;
 }
 
 const FIELDS = ['x', 'y', 'z', 'vx', 'vy', 'vz', 'yaw', 'pitch', 'onGround', 'crouch', 'prone', 'ads', 'sprint', 'weapon', 'cooldown',
   'reload', 'raise', 'switchT', 'bloom', 'grenades', 'nadeCd', 'trigHeld', 'gHeld', 'alive', 'veh', 'seat',
-  'mv', 'mvT', 'mvDur', 'mvX0', 'mvY0', 'mvZ0', 'mvX1', 'mvY1', 'mvZ1', 'mvTop'];
+  'lean', 'mv', 'mvT', 'mvDur', 'mvX0', 'mvY0', 'mvZ0', 'mvX1', 'mvY1', 'mvZ1', 'mvTop'];
 export function copyPlayerState(dst, src) {
   for (const f of FIELDS) dst[f] = src[f];
   dst.mag[0] = src.mag[0]; dst.mag[1] = src.mag[1];
@@ -38,6 +39,13 @@ export function copyPlayerState(dst, src) {
 const climbing = (s) => s.mv === MOVE.VAULT || s.mv === MOVE.MANTLE;
 export const playerHeight = (s) => (s.prone ? PLAYER.proneHeight : s.crouch || climbing(s) ? PLAYER.crouchHeight : PLAYER.height);
 export const eyeHeight = (s) => (s.prone ? PLAYER.proneEye : s.crouch || climbing(s) ? PLAYER.crouchEye : PLAYER.eye);
+// where the eye is, leaning included (the camera, and where shots come from on both sides): out along the soldier's
+// right by lean x LEAN.side, a little lower the further over
+export function eyePos(s, out = [0, 0, 0]) {
+  const l = s.lean || 0, k = l * LEAN.side;
+  out[0] = s.x + Math.cos(s.yaw) * k; out[1] = s.y + eyeHeight(s) - l * l * LEAN.drop; out[2] = s.z - Math.sin(s.yaw) * k;
+  return out;
+}
 // 0 standing, 1 crouched, 2 prone (hitboxes & lag-compensation history)
 export const stanceOf = (s) => (s.prone ? 2 : s.crouch || climbing(s) ? 1 : 0);
 
@@ -173,6 +181,7 @@ function moveOnFoot(s, map, dt, b, mx, mz, swim, ev) {
   else if (inWater) speed *= 0.55;
   const wired = s.onGround && inWire(s, map);
   if (wired) speed *= WIRE.slow;
+  if (s.lean) speed *= 1 - (1 - LEAN.speed) * Math.abs(s.lean);
   const sy = Math.sin(s.yaw), cy = Math.cos(s.yaw);
   // forward = (-sy, -cy), right = (cy, -sy)
   let wx = -sy * mz + cy * mx, wz = -cy * mz - sy * mx;
@@ -374,6 +383,19 @@ export function stepPlayer(s, inp, map, dt) {
     s.mv = MOVE.SLIDE; s.mvT = 0; s.mvDur = MOVE.slideDur; s.mvX1 = s.vx / v; s.mvZ1 = s.vz / v; ev.slid = true;
   }
 
+  // --- lean: toward the side asked, as far as there's room at the shoulder; back upright otherwise ---
+  const leanAsk = ((b & BTN.LEAN_R) ? 1 : 0) - ((b & BTN.LEAN_L) ? 1 : 0);
+  let leanTo = 0;
+  if (leanAsk && s.onGround && !s.prone && !s.sprint && !s.mv && !swim) {
+    const sh = s.y + eyeHeight(s) - 0.3, rx = Math.cos(s.yaw), rz = -Math.sin(s.yaw);
+    for (const f of [1, 2 / 3, 1 / 3]) {
+      const d = leanAsk * f * (LEAN.side + PLAYER.radius * 0.5), px = s.x + rx * d, pz = s.z + rz * d, P = LEAN.probe;
+      if (!map.queryBoxes(px - P, sh, pz - P, px + P, sh + 0.45, pz + P, tmp).some((bx) => nearBox(map, bx, px, pz, P))) { leanTo = leanAsk * f; break; }
+    }
+  }
+  const leanStep = LEAN.rate * dt;
+  s.lean = s.lean < leanTo ? Math.min(leanTo, s.lean + leanStep) : Math.max(leanTo, s.lean - leanStep);
+
   s.raise = wasSprinting && !s.sprint && s.weapon === 0 ? RIFLE_HANDLING.raise : Math.max(0, s.raise - dt);
 
   if (climbing(s)) stepClimb(s, dt, ev);
@@ -459,8 +481,9 @@ export function shotDirection(yaw, pitch, spread, seed, out = [0, 0, 0]) {
 
 // Hitboxes for a player at position (x,y,z) with stance; returns test against ray.
 // Returns {t, head} or null.
-export function rayPlayer(ox, oy, oz, dx, dy, dz, maxT, px, py, pz, crouch) {
-  // crouch: stance code (0 standing, 1 crouched, 2 prone); booleans still work for 0/1
+export function rayPlayer(ox, oy, oz, dx, dy, dz, maxT, px, py, pz, crouch, lx = 0, ly = 0, lz = 0) {
+  // crouch: stance code (0 standing, 1 crouched, 2 prone); booleans still work for 0/1. (lx, ly, lz): how far a lean
+  // has moved the head (leanShift); the body box stays where the feet are
   if (crouch === 2) {   // lying flat: a low, wide body box and a small head box
     const tHead = rayBox(ox, oy, oz, dx, dy, dz, px - 0.15, py + 0.18, pz - 0.15, px + 0.15, py + 0.5, pz + 0.15, maxT);
     const tBody = rayBox(ox, oy, oz, dx, dy, dz, px - 0.6, py, pz - 0.6, px + 0.6, py + 0.35, pz + 0.6, maxT);
@@ -472,12 +495,19 @@ export function rayPlayer(ox, oy, oz, dx, dy, dz, maxT, px, py, pz, crouch) {
   const headY = py + (crouch ? PLAYER.crouchEye : PLAYER.eye);
   const r = 0.3;
   // head box
-  const tHead = rayBox(ox, oy, oz, dx, dy, dz, px - 0.15, headY - 0.14, pz - 0.15, px + 0.15, headY + 0.18, pz + 0.15, maxT);
+  const hx = px + lx, hz = pz + lz, hy = headY + ly;
+  const tHead = rayBox(ox, oy, oz, dx, dy, dz, hx - 0.15, hy - 0.14, hz - 0.15, hx + 0.15, hy + 0.18, hz + 0.15, maxT);
   const tBody = rayBox(ox, oy, oz, dx, dy, dz, px - r, py, pz - r, px + r, headY - 0.14, pz + r, maxT);
   if (tHead >= 0 && (tBody < 0 || tHead <= tBody)) return { t: tHead, head: true };
   if (tBody >= 0) return { t: tBody, head: false };
   void h;
   return null;
+}
+// how far a lean moves the head: [x, y, z] (the eye's offset, eyePos)
+export function leanShift(lean, yaw, out = [0, 0, 0]) {
+  const k = lean * LEAN.side;
+  out[0] = Math.cos(yaw) * k; out[1] = -lean * lean * LEAN.drop; out[2] = -Math.sin(yaw) * k;
+  return out;
 }
 function rayBox(ox, oy, oz, dx, dy, dz, x0, y0, z0, x1, y1, z1, maxT) {
   let tmin = 0, tmax = maxT;

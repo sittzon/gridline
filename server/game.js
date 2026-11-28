@@ -6,7 +6,7 @@ import {
 } from '../shared/constants.js';
 import { WATER_LEVEL, supportCosts, damageBoxesInRadius, damageBox, destroyBox, settleStructures, resetMap, deformCrater, KIND, impactSurface, TOWER, towerFallDir, toppleTower, landTower, doorAt, doorAway, doorMid, doorUsable, setDoor, TOWER_TICKETS, rayLamp, lampHead } from '../shared/map.js';
 import {
-  createPlayerState, resetLoadout, stepPlayer, shotDirection, shotSeed, rayPlayer, weaponDamage, eyeHeight, playerHeight, stanceOf, inWire, WIRE,
+  createPlayerState, resetLoadout, stepPlayer, shotDirection, shotSeed, rayPlayer, weaponDamage, eyeHeight, playerHeight, stanceOf, inWire, WIRE, eyePos, leanShift,
 } from '../shared/sim.js';
 import {
   VT, VW, VDEF, createVehicle, stepVehicle, gondolaCycle, gondolaPlace, stepSeat, newVehEvent, seatWorld, seatMuzzle, seatAim, shotSpread,
@@ -42,6 +42,8 @@ export const BOT_NAMES = ['Viper', 'Rook', 'Atlas', 'Kestrel', 'Nomad', 'Grim', 
   'Kilo', 'Ozzy', 'Pike', 'Quill', 'Shade', 'Torch'];
 const RIFLE_VS_VEH = [0.5, 6, 4]; // rifle bullet damage per vehicle type
 const VHIST = 6; // tick, x, y, z, yaw, turret
+const lsTmp = [0, 0, 0], NO_LEAN = [0, 0, 0], eyeTmp = [0, 0, 0];
+const PHIST = 8; // a soldier's: tick, x, y, z, stance, alive, lean, yaw
 
 // generated battlefields kept above the seed ceiling (SEED_MAX) because they're liked: 1337, the first default map
 export const KEPT_SEEDS = new Set([1337]);
@@ -61,7 +63,7 @@ class Player {
     this.inputs = []; this.lastSeq = 0; this.lastQueuedSeq = 0; this.tokens = 4; this.idleTicks = 0;
     this.lastInput = { ...NEUTRAL_INPUT };
     this.prevButtons = 0;
-    this.hist = new Float32Array(HISTORY_TICKS * 6);
+    this.hist = new Float32Array(HISTORY_TICKS * PHIST);
     this.kills = 0; this.deaths = 0; this.score = 0; this.ping = 0;
     this.lastFireTick = -9999; this.disconnectedAt = 0; this.safeFall = false;
     this.events = new EventQueue(256);   // events for this player alone (fieldkit/server/session.js)
@@ -524,7 +526,7 @@ export class Game {
           const inp = readInput(r);
           if (!Number.isFinite(inp.yaw) || !Number.isFinite(inp.pitch) || !Number.isFinite(inp.renderTick)) throw new Error('nan');
           if (inp.seq <= p.lastQueuedSeq) continue;
-          inp.buttons &= 0x7ff;   // (the buttons BTN names: up to GADGET)
+          inp.buttons &= 0x1fff;   // (the buttons BTN names: up to LEAN_R)
           inp.yaw = wrapAngle(inp.yaw);
           p.lastQueuedSeq = inp.seq;
           p.inputs.push(inp);
@@ -715,9 +717,9 @@ export class Game {
     if (this.tick % 6 === 0) this.botDoors();
 
     for (const p of this.players.values()) {
-      const h = (this.tick % HISTORY_TICKS) * 6;
+      const h = (this.tick % HISTORY_TICKS) * PHIST;
       p.hist[h] = this.tick; p.hist[h + 1] = p.s.x; p.hist[h + 2] = p.s.y; p.hist[h + 3] = p.s.z;
-      p.hist[h + 4] = stanceOf(p.s); p.hist[h + 5] = p.s.alive;
+      p.hist[h + 4] = stanceOf(p.s); p.hist[h + 5] = p.s.alive; p.hist[h + 6] = p.s.lean; p.hist[h + 7] = p.s.yaw;
     }
 
     this.updateProjectiles();
@@ -1131,7 +1133,8 @@ export class Game {
       if (q.s.veh >= 0 && !VDEF[this.vehicles[q.s.veh].type].seats[q.s.seat].exposed) continue;
       const hp = this.historyAt(q, rt);
       if (!hp.alive) continue;
-      const hit = rayPlayer(o[0], o[1], o[2], dir[0], dir[1], dir[2], best, hp.x, hp.y, hp.z, hp.crouch);
+      const ls = hp.lean ? leanShift(hp.lean, hp.yaw, lsTmp) : NO_LEAN;
+      const hit = rayPlayer(o[0], o[1], o[2], dir[0], dir[1], dir[2], best, hp.x, hp.y, hp.z, hp.crouch, ls[0], ls[1], ls[2]);
       if (hit && hit.t < best) { best = hit.t; victim = q; head = hit.head; }
     }
     for (const v of this.vehicles) {
@@ -1151,14 +1154,15 @@ export class Game {
 
   historyAt(p, rt) {
     const t0 = Math.floor(rt), f = rt - t0;
-    const a = (((t0 % HISTORY_TICKS) + HISTORY_TICKS) % HISTORY_TICKS) * 6;
-    const b = (((t0 + 1) % HISTORY_TICKS) + HISTORY_TICKS) % HISTORY_TICKS * 6;
+    const a = (((t0 % HISTORY_TICKS) + HISTORY_TICKS) % HISTORY_TICKS) * PHIST;
+    const b = (((t0 + 1) % HISTORY_TICKS) + HISTORY_TICKS) % HISTORY_TICKS * PHIST;
     const H = p.hist;
-    if (H[a] !== t0) return { x: p.s.x, y: p.s.y, z: p.s.z, crouch: stanceOf(p.s), alive: p.s.alive };
-    if (H[b] !== t0 + 1) return { x: H[a + 1], y: H[a + 2], z: H[a + 3], crouch: H[a + 4], alive: H[a + 5] };
+    if (H[a] !== t0) return { x: p.s.x, y: p.s.y, z: p.s.z, crouch: stanceOf(p.s), alive: p.s.alive, lean: p.s.lean, yaw: p.s.yaw };
+    if (H[b] !== t0 + 1) return { x: H[a + 1], y: H[a + 2], z: H[a + 3], crouch: H[a + 4], alive: H[a + 5], lean: H[a + 6], yaw: H[a + 7] };
     return {
       x: H[a + 1] + (H[b + 1] - H[a + 1]) * f, y: H[a + 2] + (H[b + 2] - H[a + 2]) * f, z: H[a + 3] + (H[b + 3] - H[a + 3]) * f,
       crouch: f < 0.5 ? H[a + 4] : H[b + 4], alive: H[a + 5] && H[b + 5],
+      lean: H[a + 6] + (H[b + 6] - H[a + 6]) * f, yaw: f < 0.5 ? H[a + 7] : H[b + 7],   // (the head's offset from the facing then: near enough by the nearer tick)
     };
   }
 
@@ -1166,7 +1170,7 @@ export class Game {
     const W = WEAPONS[wi];
     const s = p.s;
     p.lastFireTick = this.tick;
-    const ex = s.x, ey = s.y + eyeHeight(s), ez = s.z;
+    const [ex, ey, ez] = eyePos(s, eyeTmp);   // (leaning: from the leaned eye, as the client predicts)
     const dir = shotDirection(s.yaw, s.pitch, spread, shotSeed(p.id, inp.seq));
     if (W.kind === 'melee') {
       const rt = p.bot ? this.tick : clamp(inp.renderTick, this.tick - LAG_COMP_MAX_TICKS, this.tick);
@@ -1878,7 +1882,7 @@ export class Game {
       c.u16(((wrapAngle(s.yaw) + Math.PI) / (Math.PI * 2)) * 65535).i16(s.pitch * 20000);
       c.u8(Math.ceil(Math.max(0, p.health))).u8(s.weapon);
       const safe = this.safeSquadMate(p);
-      c.u8(s.veh < 0 ? 255 : s.veh).u8(s.seat).u8(s.prone | (safe << 1) | ((p.repairing >= 0 ? 1 : 0) << 2) | ((s.mv & 3) << 3));   // (bit 2: an engineer at work; bits 3-4: a move under way, MOVE)
+      c.u8(s.veh < 0 ? 255 : s.veh).u8(s.seat).u8(s.prone | (safe << 1) | ((p.repairing >= 0 ? 1 : 0) << 2) | ((s.mv & 3) << 3)).i8(Math.round(s.lean * 127));   // (bit 2: an engineer at work; bits 3-4: a move under way, MOVE); then the lean
     }
     const vis = this.vehicles.filter((v) => !v.hidden);
     c.u8(vis.length);

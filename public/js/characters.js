@@ -356,6 +356,8 @@ export function animate(rig, p, st, dt, aimOut) {
     if (i === iS3) preRotateWorld(rig, i, 0, 1, 0, -st.hips * 0.3 * body);
     // the trunk leans into a sidestep, and rocks back under recoil
     if (i === iS1 && st.lean) preRotateWorld(rig, i, fx, 0, fz, st.lean * body);
+    // leaning round a corner (p.leanSide -1..1, LEAN): the spine bends to that side, most low down, the head kept nearer level
+    if (p.leanSide && (i === iS1 || i === iS2 || i === iS3 || i === iNeck)) preRotateWorld(rig, i, fx, 0, fz, -p.leanSide * body * (i === iS1 ? 0.34 : i === iS2 ? 0.26 : i === iS3 ? 0.16 : -0.15));
     if (i === iS3 && p.recoil) preRotateWorld(rig, i, rx, 0, rz, p.recoil * 0.035 * alive);
     // aim pitch: spread over the chest, neck and head (about the soldier's right axis)
     const share = i === iS2 ? 0.22 : i === iS3 ? 0.28 : i === iNeck ? 0.2 : i === iHead ? 0.3 : 0;
