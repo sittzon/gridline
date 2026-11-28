@@ -227,12 +227,60 @@ const HEAD = '#version 300 es\nprecision highp float;\nprecision highp int;\n';
 export const withHead = (src, defines = '') => HEAD + defines + src;
 
 // ---------------- Terrain ----------------
+// The ground near the camera drawn smooth (renderer.updateSmoothPatch; visual only - physics, the server and everyone
+// else keep the 2.5 m grid as it is): a finer patch of mesh whose heights are Catmull-Rom over the height grid instead
+// of the coarse mesh's straight runs between samples. It passes through every sample, so it strays from the ground the
+// soldiers stand on by centimetres; over uSmooth.w at the patch's edge it eases back to the straight runs (and to
+// the coarse mesh's vertex normals), where it meets the coarse mesh, which has a hole cut under it. The heights come
+// from a float32 copy of the grid (uHeightF, texelFetch): the half floats of uHeight would leave cracks at the seam.
+// Declared after uMapSize and uHeightRes.
+export const SMOOTH_GROUND = /* glsl */ `
+uniform vec4 uSmooth;   // the patch: centre x, z, half size (0: off), width of the easing at its edge
+uniform highp sampler2D uHeightF;
+float smoothK(vec2 p){
+  vec2 d = uSmooth.z - abs(p - uSmooth.xy);
+  return uSmooth.z > 0.0 ? smoothstep(0.0, uSmooth.w, min(d.x, d.y)) : 0.0;
+}
+vec4 crW(float t){ float t2 = t * t, t3 = t2 * t; return 0.5 * vec4(-t3 + 2.0 * t2 - t, 3.0 * t3 - 5.0 * t2 + 2.0, -3.0 * t3 + 4.0 * t2 + t, t3 - t2); }
+vec4 crD(float t){ float t2 = t * t; return 0.5 * vec4(-3.0 * t2 + 4.0 * t - 1.0, 9.0 * t2 - 10.0 * t, -9.0 * t2 + 8.0 * t + 1.0, 3.0 * t2 - 2.0 * t); }
+vec4 hRow(ivec2 c, int dj, ivec2 hi){
+  return vec4(texelFetch(uHeightF, clamp(c + ivec2(-1, dj), ivec2(0), hi), 0).r, texelFetch(uHeightF, clamp(c + ivec2(0, dj), ivec2(0), hi), 0).r,
+              texelFetch(uHeightF, clamp(c + ivec2(1, dj), ivec2(0), hi), 0).r, texelFetch(uHeightF, clamp(c + ivec2(2, dj), ivec2(0), hi), 0).r);
+}
+// (height, dh/dx, dh/dz) at p: k 0 the straight runs (and the grid's central differences eased between samples, as the
+// coarse mesh's vertex normals), 1 Catmull-Rom
+vec3 groundSmooth(vec2 p, float k){
+  float cell = uMapSize / uHeightRes;
+  vec2 g = (p + uMapSize * 0.5) / cell, c = floor(g), f = g - c;
+  ivec2 ic = ivec2(c), hi = ivec2(int(uHeightRes + 0.5));
+  vec4 r0 = hRow(ic, -1, hi), r1 = hRow(ic, 0, hi), r2 = hRow(ic, 1, hi), r3 = hRow(ic, 2, hi);
+  vec4 wx = crW(f.x), wz = crW(f.y), dx = crD(f.x), dz = crD(f.y);
+  vec4 cw = vec4(dot(wx, r0), dot(wx, r1), dot(wx, r2), dot(wx, r3));
+  vec3 cr = vec3(dot(wz, cw), dot(wz, vec4(dot(dx, r0), dot(dx, r1), dot(dx, r2), dot(dx, r3))) / cell, dot(dz, cw) / cell);
+  vec4 lx = vec4(0.0, 1.0 - f.x, f.x, 0.0);
+  float hb = mix(dot(lx, r1), dot(lx, r2), f.y);
+  vec4 cd1 = vec4(0.0, r1.z - r1.x, r1.w - r1.y, 0.0), cd2 = vec4(0.0, r2.z - r2.x, r2.w - r2.y, 0.0);
+  vec2 gb = vec2(mix(dot(lx, cd1), dot(lx, cd2), f.y), dot(lx, mix(r2 - r0, r3 - r1, f.y))) * (0.5 / cell);
+  return mix(vec3(hb, gb), cr, k);
+}
+`;
+
 export const TERRAIN_VS = /* glsl */ `
 layout(location=0) in vec3 aPos;
 layout(location=1) in vec3 aNormal;
 uniform mat4 uViewProj;
+uniform float uMapSize, uHeightRes;
+${SMOOTH_GROUND}
 out vec3 vWorld; out vec3 vNormal;
-void main(){ vWorld = aPos; vNormal = aNormal; gl_Position = uViewProj * vec4(aPos, 1.0); }`;
+void main(){
+  vec3 p = aPos, n = aNormal;
+  if (uSmooth.z > 0.0) {   // the smooth patch near the camera: aPos.xz is its own grid round its centre
+    p.xz += uSmooth.xy;
+    vec3 g = groundSmooth(p.xz, smoothK(p.xz));
+    p.y = g.x; n = normalize(vec3(-g.y, 1.0, -g.z));
+  }
+  vWorld = p; vNormal = n; gl_Position = uViewProj * vec4(p, 1.0);
+}`;
 
 export const TERRAIN_FS = /* glsl */ `
 ${COMMON}
@@ -1618,6 +1666,7 @@ vec4 plotAt(vec2 p, out vec2 dir) {
   }
   return vec4(0.0, 0.0, -1.0, -9.0);
 }
+${SMOOTH_GROUND}
 // centroid: with MSAA, sub-pixel blades would otherwise extrapolate these far outside the triangle
 centroid out vec3 vWorld; centroid out float vH; out float vShade; out float vFlower; centroid out vec3 vN; out vec3 vSide; centroid out float vU; out float vDry; centroid out float vCov; out vec2 vRegion;
 flat out int vKind; out float vHue;   // the clump's kind of grass (0 meadow, 1 tall seed grass, 2 low broad tufts, 3 red-tipped) and its own green
@@ -1631,6 +1680,7 @@ void main(){
   vec2 pos = cell + vec2(r1, r2) * uSpacing;
   vec2 uv = ((pos + uMapSize * 0.5) / uMapSize * uHeightRes + 0.5) / (uHeightRes + 1.0);
   float h = texture(uHeight, uv).r;
+  { float sk = smoothK(pos); if (sk > 0.0) h = groundSmooth(pos, sk).x; }   // (rooted on the smooth patch near the camera)
   float hs = 1.0 / (uHeightRes + 1.0);
   vec2 grad = vec2(texture(uHeight, uv + vec2(hs, 0.0)).r - texture(uHeight, uv - vec2(hs, 0.0)).r, texture(uHeight, uv + vec2(0.0, hs)).r - texture(uHeight, uv - vec2(0.0, hs)).r) / (2.0 * uMapSize / uHeightRes);
   vec4 gfx = texture(uGroundFx, (pos + uMapSize * 0.5) / uMapSize);
@@ -2793,15 +2843,18 @@ export const DECAL_VS = /* glsl */ `
 layout(location=0) in vec2 aCorner;
 layout(location=1) in vec4 iPos;
 layout(location=2) in vec4 iNrm;
-layout(location=3) in vec4 iMisc;   // seed, age fade
+layout(location=3) in vec4 iMisc;   // seed, age fade, born (a pool: it spreads from then)
 uniform mat4 uViewProj;
+uniform float uTime;
 out vec2 vUV; out float vKind; out vec2 vMisc; out vec3 vWorld;
 void main(){
   vec3 n = normalize(iNrm.xyz);
   vec3 t = normalize(cross(n, abs(n.y) > 0.9 ? vec3(1, 0, 0) : vec3(0, 1, 0)));
   vec3 b = cross(n, t);
   float a = iMisc.x * 6.2831; vec2 q = mat2(cos(a), -sin(a), sin(a), cos(a)) * aCorner;
-  vec3 wp = iPos.xyz + n * 0.012 + (t * q.x + b * q.y) * iPos.w;
+  float grow = iNrm.w > 2.5 ? clamp((uTime - iMisc.z) / 5.0, 0.0, 1.0) : 1.0;   // a pool spreads over 5 s, fast at first
+  grow = 1.0 - (1.0 - grow) * (1.0 - grow);
+  vec3 wp = iPos.xyz + n * 0.012 + (t * q.x + b * q.y) * iPos.w * max(grow, 0.02);
   vUV = aCorner; vKind = iNrm.w; vMisc = iMisc.xy; vWorld = wp;
   gl_Position = uViewProj * vec4(wp, 1.0);
 }`;
@@ -2822,6 +2875,20 @@ void main(){
     m = mix(vec3(1.0), vec3(1.16, 1.13, 1.08), rim * 0.8);
     m *= mix(1.0, 0.55, crack * 0.6);
     m = mix(m, vec3(0.08, 0.07, 0.065), core);
+  } else if (vKind > 1.5) {   // blood: 2 a spatter (a ragged blot, drops flung out round it), 3 a pool (a soft-edged
+                               // lobed blot, darker where it's deep); multiplied over the surface, so dark red on anything
+    float n = vnoise(vUV * 4.0 + seed * 17.0) * 0.6 + vnoise(vUV * 11.0 + seed * 5.0) * 0.3;
+    float k;
+    if (vKind < 2.5) {
+      float blot = 1.0 - smoothstep(0.28, 0.5, r + (n - 0.45) * 0.5);
+      vec2 g = vUV * 7.0 + seed * 31.0, c = floor(g);
+      float drop = (1.0 - smoothstep(0.12, 0.22, length(fract(g) - 0.5))) * step(0.82, hash12(c)) * (1.0 - smoothstep(0.55, 0.95, r));
+      k = max(blot, drop);
+    } else {
+      float lobe = 0.62 + 0.18 * vnoise(vec2(ang * 1.6, seed * 23.0)) + (n - 0.45) * 0.25;
+      k = (1.0 - smoothstep(lobe - 0.12, lobe, r)) * (0.8 + 0.2 * (1.0 - r / max(lobe, 0.01)));
+    }
+    m = mix(vec3(1.0), vec3(0.36, 0.05, 0.04) * (1.0 - 0.25 * n), k * 0.92);
   } else {             // scorch: soot burn fading out raggedly
     float n = vnoise(vUV * 3.0 + seed * 13.0) * 0.5 + vnoise(vUV * 9.0 + seed * 3.0) * 0.25;
     float k = 1.0 - smoothstep(0.35, 1.0, r + (n - 0.35) * 0.6);

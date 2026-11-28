@@ -51,7 +51,9 @@ Directional hit markers by damage type, a distinct headshot tick, a kill-confirm
 - **Damage arcs by type:** thicker the more a hit did; a blast's are wider, last longer and are orange-hot.
 - **Hit markers by damage and weapon:** they pop out bigger the more the hit did and settle back in a tenth of a second; a blast's are heavier (`#hitmarker.blast`). The headshot ping and the kill sounds were already there.
 
-**Still to do:** blood decals on the ground and on walls behind a hit, a distinct sound for a hit through armour or a vehicle's glass.
+- **Blood** (decal kinds 2 and 3 in the existing decal pass, `DECAL_FS`): a bullet or blade hitting a soldier leaves a spatter on any wall up to 2.5 m on along the shot (bigger the nearer) and a few drops on the floor or ground below (`bloodSpray`); a body leaves a pool under its torso, placed by its fall (`POOL_AT`), that spreads over 5 s (the decal's birth time against the renderer's clock; a stale kill's is already spread) - not for falls, fire, masts or drowning (`POOL_KW`), nor in water or a vehicle. Decals on the ground have no box; a crater takes them away (`bloodCrater`). They share the 512 decal slots with bullet holes and scorch.
+
+**Still to do:** a distinct sound for a hit through armour or a vehicle's glass.
 
 ### 1c. Voice callouts
 Short squad lines ("Reloading!", "Enemy tank!", "Man down!", "Capturing!", "Need a medic!"), triggered by events the client already has. Use recorded voice or licensed TTS, two voices per team, and play them positionally for teammates nearby.

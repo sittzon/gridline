@@ -41,6 +41,10 @@ const SHADOW_FADE_MAX = 1.6;   // longest: each fade lasts as long as the sun ta
 const GRASS_TILE = 16;
 const GRASS_NEAR_FULL = 2.5;   // m: near-field tiles starting closer than this get the full 14-strand clumps
 const TERRAIN_CHUNK = 16;   // terrain cells per culling chunk side (40 m)
+// the smooth patch of ground round the camera (SMOOTH_GROUND in shaders.js; visual only): its half size in grid
+// cells, vertices per cell side, and the width (m) at its edge over which it eases back into the coarse mesh
+const SMOOTH_CELLS = 14, SMOOTH_SUB = 4, SMOOTH_FADE = 8;
+const ZERO4 = new Float32Array(4);
 // how each prop mesh is shaded: colour (or a few variants picked per instance), material, extra meshes drawn with it
 export const PROP_LOOK = {
   barrel: { cols: [[0.22, 0.27, 0.16], [0.36, 0.13, 0.08], [0.13, 0.2, 0.3], [0.3, 0.28, 0.24]], mat: 5 },
@@ -1072,8 +1076,13 @@ export class Renderer {
     const mkVAO = () => { const v = gl.createVertexArray(); gl.bindVertexArray(v); return v; };
     const buf = (data, target = gl.ARRAY_BUFFER, usage = gl.STATIC_DRAW) => { const b = gl.createBuffer(); gl.bindBuffer(target, b); gl.bufferData(target, data, usage); return b; };
     const attr = (loc, size, stride, off, div = 0) => { gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, size, gl.FLOAT, false, stride, off); gl.vertexAttribDivisor(loc, div); };
-    if (this.terrain) { gl.deleteVertexArray(this.terrain.vao); gl.deleteBuffer(this.terrain.vb); gl.deleteBuffer(this.terrain.ib); }
+    if (this.terrain) {
+      const T = this.terrain;
+      gl.deleteVertexArray(T.vao); gl.deleteVertexArray(T.vaoFull); gl.deleteBuffer(T.vb); gl.deleteBuffer(T.ib); gl.deleteBuffer(T.ibFull);
+      gl.deleteVertexArray(T.smooth.vao); gl.deleteBuffer(T.smooth.vb); gl.deleteBuffer(T.smooth.ib);
+    }
     if (this.heightTex) gl.deleteTexture(this.heightTex);
+    if (this.heightTexF) gl.deleteTexture(this.heightTexF);
     // Terrain (dynamic: craters deform it)
     const N = MAP_RES + 1;
     this.terrainVerts = new Float32Array(N * N * 6);
@@ -1093,11 +1102,30 @@ export class Renderer {
       }
       chunks.push({ ci, cj, off, count: o - off, x: 0, y: 0, z: 0, r: 0 });
     }
-    this.terrain = { vao: mkVAO(), count: ti.length, chunks, NC };
+    // two index buffers on the one vertex buffer: the main pass's, with a hole cut under the smooth patch round the
+    // camera (setSmoothHole), and the whole mesh for the shadow map
+    this.terrain = { vao: mkVAO(), count: ti.length, chunks, NC, idx: ti, live: ti.slice(), hole: null };
     this.terrainBounds(0, 0, NC - 1, NC - 1);
     this.terrain.vb = buf(this.terrainVerts, gl.ARRAY_BUFFER, gl.DYNAMIC_DRAW); attr(0, 3, 24, 0); attr(1, 3, 24, 12);
-    this.terrain.ib = buf(ti, gl.ELEMENT_ARRAY_BUFFER);
+    this.terrain.ib = buf(this.terrain.live, gl.ELEMENT_ARRAY_BUFFER, gl.DYNAMIC_DRAW);
+    this.terrain.vaoFull = mkVAO();
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.terrain.vb); attr(0, 3, 24, 0); attr(1, 3, 24, 12);
+    this.terrain.ibFull = buf(ti, gl.ELEMENT_ARRAY_BUFFER);
+    { // the smooth patch: a grid of SMOOTH_SUB vertices a cell round its centre (the vertex shader places and lifts it)
+      const cell = MAP_SIZE / MAP_RES, M = 2 * SMOOTH_CELLS * SMOOTH_SUB, n = M + 1, step = cell / SMOOTH_SUB, r = SMOOTH_CELLS * cell;
+      const pv = new Float32Array(n * n * 3), pi = new Uint16Array(M * M * 6);
+      for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const k = (j * n + i) * 3; pv[k] = -r + i * step; pv[k + 2] = -r + j * step; }
+      let q = 0;
+      for (let j = 0; j < M; j++) for (let i = 0; i < M; i++) {
+        const v00 = j * n + i, v10 = v00 + 1, v01 = v00 + n, v11 = v01 + 1;
+        pi[q++] = v00; pi[q++] = v01; pi[q++] = v10; pi[q++] = v11; pi[q++] = v10; pi[q++] = v01;
+      }
+      const S = this.terrain.smooth = { vao: mkVAO(), count: pi.length, cells: SMOOTH_CELLS, r };
+      S.vb = buf(pv); attr(0, 3, 12, 0); gl.disableVertexAttribArray(1);
+      S.ib = buf(pi, gl.ELEMENT_ARRAY_BUFFER);
+    }
     gl.bindVertexArray(null);
+    this.smoothV = new Float32Array(4);
 
     this.heightTex = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, this.heightTex);
@@ -1107,6 +1135,70 @@ export class Renderer {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    // the same grid in float32 for the smooth patch (read with texelFetch only: no filtering needed)
+    this.heightTexF = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, this.heightTexF);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32F, N, N, 0, gl.RED, gl.FLOAT, map.heights);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  }
+
+  // The smooth patch for this frame: centred on the grid node nearest the camera (so it never swims), kept inside the
+  // map, off from high up (the overview, the deploy map) and with BF.bench's skip 'smoothGround'
+  updateSmoothPatch() {
+    const T = this.terrain, V = this.smoothV;
+    if (!T || !this.map) return;
+    const cell = MAP_SIZE / MAP_RES, H = T.smooth.cells, half = MAP_SIZE / 2, cp = this.cullPos;
+    let rect = null;
+    if (this.smoothGround !== false && !this.skip?.smoothGround && !(this.overhead > 0) && Math.abs(cp[0]) < half + 20 && Math.abs(cp[2]) < half + 20 && cp[1] - this.map.heightAt(cp[0], cp[2]) < 60) {
+      const ci = Math.min(MAP_RES - H, Math.max(H, Math.round((cp[0] + half) / cell))), cj = Math.min(MAP_RES - H, Math.max(H, Math.round((cp[2] + half) / cell)));
+      rect = [ci - H, cj - H, ci + H - 1, cj + H - 1];
+      V[0] = -half + ci * cell; V[1] = -half + cj * cell; V[2] = T.smooth.r; V[3] = SMOOTH_FADE;
+    } else V[2] = 0;
+    this.setSmoothHole(rect);
+  }
+  // cut the coarse mesh's cells under the patch out of the main pass's index buffer (made degenerate), putting back
+  // those it has left: only the chunks either rect touches are rewritten
+  setSmoothHole(rect) {
+    const T = this.terrain, old = T.hole;
+    if (old === rect || (old && rect && old.every((v, k) => v === rect[k]))) return;
+    T.hole = rect;
+    const gl = this.gl, CH = TERRAIN_CHUNK, live = T.live, idx = T.idx;
+    const chunks = new Set();
+    for (const r of [old, rect]) if (r) for (let cj = Math.floor(r[1] / CH); cj <= Math.floor(r[3] / CH); cj++) for (let ci = Math.floor(r[0] / CH); ci <= Math.floor(r[2] / CH); ci++) chunks.add(cj * T.NC + ci);
+    gl.bindVertexArray(T.vao); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, T.ib);
+    for (const k of chunks) {
+      const c = T.chunks[k]; if (!c) continue;
+      live.set(idx.subarray(c.off, c.off + c.count), c.off);
+      if (rect) {
+        const i0 = c.ci * CH, j0 = c.cj * CH, w = Math.min(MAP_RES, i0 + CH) - i0, h = Math.min(MAP_RES, j0 + CH) - j0;
+        for (let j = Math.max(j0, rect[1]); j <= Math.min(j0 + h - 1, rect[3]); j++) for (let i = Math.max(i0, rect[0]); i <= Math.min(i0 + w - 1, rect[2]); i++) {
+          const o = c.off + ((j - j0) * w + (i - i0)) * 6;
+          live.fill(live[o], o + 1, o + 6);
+        }
+      }
+      gl.bufferSubData(gl.ELEMENT_ARRAY_BUFFER, c.off * 4, live, c.off, c.count);
+    }
+    gl.bindVertexArray(null);
+  }
+  // the terrain programs read the float heights on unit 8 (bound for every draw with them: a sampler left on unit 0
+  // would meet the shadow map, a compare texture, or the target the shadow pass draws into)
+  bindHeightF(p) { const gl = this.gl; gl.activeTexture(gl.TEXTURE8); gl.bindTexture(gl.TEXTURE_2D, this.heightTexF); gl.activeTexture(gl.TEXTURE0); p.i('uHeightF', 8).v4('uSmooth', ZERO4); }
+  drawSmoothPatch(p) {
+    if (!this.smoothV[2]) return;
+    const gl = this.gl, S = this.terrain.smooth;
+    p.f('uHeightRes', MAP_RES).f('uMapSize', MAP_SIZE).v4('uSmooth', this.smoothV);
+    gl.bindVertexArray(S.vao); gl.drawElements(gl.TRIANGLES, S.count, gl.UNSIGNED_SHORT, 0);
+    this.stats.draws++; this.stats.tris += S.count / 3;
+    p.v4('uSmooth', ZERO4);
+  }
+  // whether a depot pad reaches the patch (then it's drawn in the pads' pass)
+  smoothOnPads() {
+    const V = this.smoothV, R = V[2] + 8;
+    for (let i = 0; i < (this.padCount || 0); i++) if (Math.abs(this.padData[i * 4] - V[0]) < R && Math.abs(this.padData[i * 4 + 1] - V[1]) < R) return true;
+    return false;
   }
 
   writeTerrainVerts(i0, j0, i1, j1) {
@@ -1337,6 +1429,8 @@ export class Renderer {
       gl.bufferSubData(gl.ARRAY_BUFFER, off * 4, this.terrainVerts, off, (i1 - i0 + 1) * 6);
     }
     gl.bindTexture(gl.TEXTURE_2D, this.heightTex);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, j0, N, j1 - j0 + 1, gl.RED, gl.FLOAT, this.map.heights, j0 * N);
+    gl.bindTexture(gl.TEXTURE_2D, this.heightTexF);
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, j0, N, j1 - j0 + 1, gl.RED, gl.FLOAT, this.map.heights, j0 * N);
     if (this.ring && (i0 <= 1 || j0 <= 1 || i1 >= MAP_RES - 1 || j1 >= MAP_RES - 1)) this.skirtHeights();   // (the edge moved: the ring meets it again)
   }
@@ -2723,8 +2817,8 @@ export class Renderer {
       this.pmark('shadowStatic');
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.shadowStaticFbo);
       gl.clear(gl.DEPTH_BUFFER_BIT);
-      P.terrainD.use().m4('uViewProj', this.lightVP);
-      gl.bindVertexArray(this.terrain.vao); gl.drawElements(gl.TRIANGLES, this.terrain.count, gl.UNSIGNED_INT, 0);
+      P.terrainD.use().m4('uViewProj', this.lightVP); this.bindHeightF(P.terrainD);
+      gl.bindVertexArray(this.terrain.vaoFull); gl.drawElements(gl.TRIANGLES, this.terrain.count, gl.UNSIGNED_INT, 0);
       P.boxD.use().m4('uViewProj', this.lightVP);
       this.cullStaticShadow();
       this.drawBoxes(P.boxD, this.staticShadowView);
@@ -2819,13 +2913,14 @@ export class Renderer {
     // puddles need standing water: smoothstep(0.35, 0.8, uWet) in the shader is zero below 0.35
     const wet = (E.wet > 0.35 && !this.biomePal().snow) !== !!sk.terrainWetSwap;   // (no rain puddles on snow)   // BF.bench 'terrainWetSwap': the other variant, to compare
     const lite = !!this.q.terrainLite !== !!sk.terrainLiteSwap;
-    if (sk.terrainShade) { P.terrainD.use().m4('uViewProj', this.viewProj); gl.bindVertexArray(this.terrain.vao); if (!sk.terrain) this.drawTerrainChunks(null); }   // BF.bench: same triangles, trivial shading
+    this.updateSmoothPatch();
+    if (sk.terrainShade) { P.terrainD.use().m4('uViewProj', this.viewProj); this.bindHeightF(P.terrainD); gl.bindVertexArray(this.terrain.vao); if (!sk.terrain) { this.drawTerrainChunks(null); this.drawSmoothPatch(P.terrainD); } }   // BF.bench: same triangles, trivial shading
     // (a third pass: the land beyond the combat area, the ring, with the terrain's own variant - the lite one alone
     // drew a lighter band from the map's edge on: ~0.5 ms less from the overview on an M1 Pro, but a seam)
     else for (const pass of this.ring && !sk.skirt ? [0, 1, 2] : [0, 1]) {
       const pads = pass === 1, ringPass = pass === 2, li = lite;
       const PT = li ? P.terrainLite : P.terrain;
-      PT.use(); this.setCommon(PT, this.viewProj);
+      PT.use(); this.setCommon(PT, this.viewProj); this.bindHeightF(PT);
       PT.i('uPuddles', wet ? 1 : 0);
       gl.uniform4fv(PT.u('uFlags[0]'), f.flags);
       { const t = this.map.town; gl.uniform3f(PT.u('uTown'), t ? t.x : 0, t ? t.z : 0, t ? t.r : 0); }
@@ -2842,7 +2937,7 @@ export class Renderer {
       gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, this.roadTex); PT.i('uRoad', 5);
       gl.uniform4f(PT.u('uExt'), 1 / MAP_SIZE, 1 / MAP_SIZE, 0.5, 0.5); PT.f('uLine', this.showCombatLine ? this.map.playBound : 0);   // (the level editor's: the combat area's line on the ground)
       if (ringPass) { if (!sk.terrain) { this.pmark('skirt'); this.drawSkirtRing(PT); this.pmark('terrain'); } continue; }   // (BF.bench 'skirt': without the land beyond)
-      gl.bindVertexArray(this.terrain.vao); if (!sk.terrain) this.drawTerrainChunks(pads);
+      gl.bindVertexArray(this.terrain.vao); if (!sk.terrain) { this.drawTerrainChunks(pads); if (pads === this.smoothOnPads()) this.drawSmoothPatch(PT); }
     }
 
     this.pmark('static');
@@ -2873,7 +2968,7 @@ export class Renderer {
       gl.disable(gl.CULL_FACE);
       gl.depthMask(false); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(-2, -4);
       gl.enable(gl.BLEND); gl.blendFunc(gl.DST_COLOR, gl.ZERO);
-      this.programs.decal.use().m4('uViewProj', this.viewProj).v3('uCamPos', this.camPos);
+      this.programs.decal.use().m4('uViewProj', this.viewProj).v3('uCamPos', this.camPos).f('uTime', this.time);
       gl.bindVertexArray(this.decals.vao);
       gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, this.decals.count);
       this.stats.draws++;
@@ -2912,6 +3007,7 @@ export class Renderer {
       gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, this.roadTex); P.grass.i('uRoad', 5);
       gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D, this.fieldTex); P.grass.i('uFields', 6);
       gl.activeTexture(gl.TEXTURE7); gl.bindTexture(gl.TEXTURE_2D, this.vegTex); P.grass.i('uVeg', 7);
+      this.bindHeightF(P.grass); P.grass.v4('uSmooth', this.smoothV);   // (blades rooted on the smooth patch)
       // anti-aliasing: blades thinner than ~1 px are widened and fade by coverage (alpha-to-coverage under MSAA)
       const aa = this.samples > 1;
       P.grass.f('uPxScale', 2 * Math.tan(cam.fov / 2) / this.h).f('uAAWiden', aa ? 1 : 0);

@@ -193,7 +193,7 @@ function endStill() {
 // craters so far (x, z, radius), for the keys of what lies on the ground: cratersNear counts those that reach within
 // r of a point, so a crater elsewhere on the map doesn't redo it
 const craterPts = [];
-function noteCrater(x, z, r) { craterPts.push(x, z, r); G.craterSeq = (G.craterSeq || 0) + 1; }
+function noteCrater(x, z, r) { craterPts.push(x, z, r); G.craterSeq = (G.craterSeq || 0) + 1; bloodCrater(x, z, r + 0.5); }
 function cratersNear(x, z, r) {
   let n = 0;
   for (let i = 0; i < craterPts.length; i += 3) { const R = r + craterPts[i + 2]; if ((craterPts[i] - x) ** 2 + (craterPts[i + 1] - z) ** 2 < R * R) n++; }
@@ -2481,7 +2481,7 @@ function onEvents(r) {
           else if (w === KW.BOUNDS) hud.deathCard({ name: 'DESERTED', team: -1, weapon: 'out of the combat area too long', head: 0, dist: null });
           else hud.deathCard(killer && k !== v ? { name: killer.name, team: killer.team, weapon: KW_NAMES[w] || '', head, dist: kr ? Math.hypot(kr.x - me.x, kr.y - me.y, kr.z - me.z) : null } : { self: true });
         }
-        G.events.push({ tick, type, k, v });
+        G.events.push({ tick, type, k, v, w });
         break;
       }
       case E.HIT: { r.u8(); const dmg = r.u8(), f = r.u8(); hud.hitmarker(f & 1, f & 2, BLAST_KW.has(f >> 2), dmg); audio.hit(f & 1, f & 2); break; }
@@ -2644,6 +2644,7 @@ function processEvents(renderTick) {
         if (rp) rp.stabT = 1;
         audio.knife([e.x, e.y, e.z], e.kind);
         if (e.kind) fx.impact(e.x, e.y, e.z, e.nx, e.ny, e.nz, e.kind, null, e.surface);
+        if (e.kind === HIT.PLAYER) bloodSpray(e.x, e.y, e.z, -e.nx, -e.ny, -e.nz, 0.7);
         continue;
       }
       fx.muzzle(m[0], m[1], m[2], ...dirTo(m, e), e.w === 1);
@@ -2654,6 +2655,7 @@ function processEvents(renderTick) {
         if (!rp || rp.shotN % 4 === 1) fx.tracer(m[0], m[1], m[2], e.x, e.y, e.z, 1.1);   // every 4th round is a tracer
         if (e.kind) fx.impact(e.x, e.y, e.z, e.nx, e.ny, e.nz, e.kind, null, e.surface);
         if (e.kind === HIT.BOX) addHitDecal(e.x, e.y, e.z, e.nx, e.ny, e.nz);
+        if (e.kind === HIT.PLAYER) bloodSpray(e.x, e.y, e.z, ...dirTo(m, e));
         audio.shot(m, 0, false);
         if (e.kind) audio.impact([e.x, e.y, e.z], e.kind, e.surface, true);
         const eye = camEye();
@@ -2677,6 +2679,7 @@ function processEvents(renderTick) {
         if (rv.shotN % 3 === 1) fx.tracer(m[0], m[1], m[2], e.x, e.y, e.z, 1.3);   // MG belts: every 3rd round
         if (e.kind) fx.impact(e.x, e.y, e.z, e.nx, e.ny, e.nz, e.kind, null, e.surface);
         if (e.kind === HIT.BOX) addHitDecal(e.x, e.y, e.z, e.nx, e.ny, e.nz);
+        if (e.kind === HIT.PLAYER) bloodSpray(e.x, e.y, e.z, d[0], d[1], d[2], 1.2);
         audio.mg(m, false);
         if (e.kind) audio.impact([e.x, e.y, e.z], e.kind, e.surface, true);
         const eye = camEye();
@@ -2812,6 +2815,7 @@ function processEvents(renderTick) {
     } else if (e.type === E.KILL) {
       const rp = G.remote.get(e.v);
       if (rp) rp.deadAt = G.time;
+      if (rp && POOL_KW.has(e.w)) bloodPool(rp, quiet);   // (lasting: played even when stale)
     }
   }
 }
@@ -2936,6 +2940,41 @@ function scorchAround(x, y, z, R) {
     addDecal(px, py, pz, r.n[0], r.n[1], r.n[2], R * (0.35 + 0.25 * (1 - r.t / (R * 1.2))), 1, r.box.id);
   }
 }
+// blood (docs/aaa-plan.md 1b; decal kinds 2 spatter, 3 pool): where a bullet or blade hits a soldier, a spatter on a
+// wall up to 2.5 m on along the shot and a few drops on the floor or ground below; under a body, a pool that
+// spreads over a few seconds (the decal's birth time, data[10], against the renderer's clock). Not in water. A
+// decal on the ground has no box (-1): a crater nearby takes it away (bloodCrater).
+function decalOn(r, x, y, z, size, kind, born = 0) {
+  if (r.t < 1e-3 || Math.abs(r.n[0]) + Math.abs(r.n[1]) + Math.abs(r.n[2]) < 0.5) return;   // (a ray that began inside a box: no surface)
+  if (r.kind === 'box' && r.box && !DECAL_SKIP.has(r.box.kind)) addDecal(x, y, z, r.n[0], r.n[1], r.n[2], size, kind, r.box.id);
+  else if (r.kind === 'terrain' && y > WATER_LEVEL + 0.05) addDecal(x, y, z, r.n[0], r.n[1], r.n[2], size, kind, -1);
+  else return;
+  decals.data[((decals.next + DECAL_MAX - 1) % DECAL_MAX) * 12 + 10] = born;
+}
+function dropBlood(x, y, z, size, kind = 2, born = 0) {   // straight down from (x, y, z) onto whatever is under it
+  const r = map.raycast(x, y, z, 0, -1, 0, 3);
+  if (r.kind) decalOn(r, x, y - r.t, z, size, kind, born);
+}
+function bloodSpray(x, y, z, dx, dy, dz, k = 1) {
+  if (!map) return;
+  const r = map.raycast(x + dx * 0.25, y + dy * 0.25, z + dz * 0.25, dx, dy, dz, 2.5);
+  if (r.kind === 'box') { const t = r.t + 0.25; decalOn(r, x + dx * t, y + dy * t, z + dz * t, (0.16 + 0.22 * (1 - r.t / 2.5)) * k, 2); }
+  const d = 0.3 + Math.random() * 0.5;
+  dropBlood(x + dx * d, y, z + dz * d, (0.07 + Math.random() * 0.07) * k);
+}
+// the torso's rest point from the soldier's position by fall (characters.js DEATHS), in its frame: [forward, right] m
+const POOL_AT = [[-0.7, 0], [0.7, 0], [0, -0.6], [0, 0.6], [-1.5, 0], [0.5, 0], [0.4, 0]];
+function bloodPool(rp, stale = false) {
+  if (!map || rp.veh >= 0) return;
+  const [f, r] = POOL_AT[rp.fallVar ?? 0] || POOL_AT[0], sy = Math.sin(rp.yaw || 0), cy = Math.cos(rp.yaw || 0);
+  dropBlood(rp.x - sy * f + cy * r, rp.y + 0.6, rp.z - cy * f - sy * r, 0.55 + Math.random() * 0.25, 3, stale ? 0 : (renderer.time || 0) + 0.4);   // (stale: already spread)
+}
+function bloodCrater(x, z, R) {   // a crater takes the ground's blood with it
+  for (let i = 0; i < decals.n; i++) {
+    const o = i * 12;
+    if (decals.box[i] === -1 && decals.data[o + 7] >= 2 && decals.data[o + 9] > 0 && (decals.data[o] - x) ** 2 + (decals.data[o + 2] - z) ** 2 < R * R) { decals.data[o + 9] = 0; decals.dirty = true; }
+  }
+}
 // decals on blocks that are gone fade out; upload when anything changed
 function syncDecals() {
   if (G.staticDirty) for (let i = 0; i < decals.n; i++) if (decals.box[i] >= 0 && !G.visAlive[decals.box[i]] && decals.data[i * 12 + 9] > 0) { decals.data[i * 12 + 9] = 0; decals.dirty = true; }
@@ -2996,6 +3035,7 @@ function onLocalEvents(ev, inp) {
       if (G.shotN % 4 === 1) fx.tracer(mz[0], mz[1], mz[2], hit.x, hit.y, hit.z, 0.7);   // every 4th round is a tracer
       if (hit.kind) fx.impact(hit.x, hit.y, hit.z, hit.n[0], hit.n[1], hit.n[2], hit.kind, hit.color, hit.surface);
       if (hit.kind === HIT.BOX) addHitDecal(hit.x, hit.y, hit.z, hit.n[0], hit.n[1], hit.n[2]);
+      if (hit.kind === HIT.PLAYER) bloodSpray(hit.x, hit.y, hit.z, dir[0], dir[1], dir[2]);
       if (hit.kind && hit.t < 40) audio.impact([hit.x, hit.y, hit.z], hit.kind, hit.surface);
       const rx = Math.cos(s.yaw), rz = -Math.sin(s.yaw);
       fx.shell(mz[0] - dir[0] * 0.35 + rx * 0.05, mz[1] - 0.02, mz[2] - dir[2] * 0.35 + rz * 0.05, rx, rz, s.vx, s.vz);
@@ -5058,6 +5098,7 @@ const MULTI = ['', '', 'DOUBLE KILL', 'TRIPLE KILL', 'MULTI KILL'];
 let bannerT = 0;
 // ---------------- hit feedback (docs/aaa-plan.md 1b) ----------------
 const BLAST_KW = new Set([KW.LAUNCHER, KW.GRENADE, KW.CANNON, KW.HROCKETS, KW.WRECK]);
+const POOL_KW = new Set([KW.RIFLE, KW.MG, KW.KNIFE, KW.LAUNCHER, KW.GRENADE, KW.CANNON, KW.HROCKETS]);   // (a pool under the body: not for a fall, fire, a mast, drowning...)
 const recentBlasts = new Array(8).fill(null);
 let blastNext = 0;
 // which way a soldier falls (characters.js DEATHS), away from what killed them: shot from in front, backwards (0);
@@ -5530,7 +5571,30 @@ startSpectating();
 
 // The server runs a different protocol (a new build): the engine updates the service worker and reloads onto the new
 // build (title screen or in game), at most two tries a minute so a client newer than its server doesn't loop.
+// First, though, ask the server which version it runs (`/api/status`, which the service worker never answers): a page
+// newer than its server (a dev server left running across a protocol bump, files served from disk) gains nothing by
+// reloading, so it says so and waits for the server to come back on this version, then reloads.
+let protoWait = null;
 function protocolReload() {
+  if (protoWait) return true;
+  protoWait = fetch('/api/status', { cache: 'no-store' }).then((r) => r.json()).then((s) => {
+    if (typeof s.version === 'number' && s.version < PROTOCOL_VERSION) return waitForServer(s.version);
+    protoWait = null; updateReload();
+  }).catch(() => { protoWait = null; updateReload(); });
+  return true;
+}
+function waitForServer(theirs) {
+  const say = (v) => hud.setConn(`Server is on an older version (${v}, this page ${PROTOCOL_VERSION}) — restart the server; waiting for it…`);
+  say(theirs);
+  if (!G.inGame) $('#menuMsg').textContent = 'The server is older than this page: restart it to play.';
+  const poll = () => fetch('/api/status', { cache: 'no-store' }).then((r) => r.json()).then((s) => {
+    if (s.version === PROTOCOL_VERSION) return location.reload();
+    if (s.version > PROTOCOL_VERSION) { protoWait = null; return updateReload(); }
+    say(s.version); setTimeout(poll, 3000);
+  }).catch(() => { hud.setConn('Server offline — waiting for it…'); setTimeout(poll, 3000); });
+  setTimeout(poll, 3000);
+}
+function updateReload() {
   return reloadForUpdate({
     key: 'gl.protoReload',
     onLimit: () => hud.setConn('Server is on a different version — retrying shortly'),
@@ -5767,7 +5831,7 @@ window.BF = { get governor() { return gov; },
   }, { stop() { const w = window.BF.watch.last; if (!w?.running) return 'not watching'; w.running = false; return w.stop(); } }),
   bench(opts) { return benchViewsHere(opts).then((rows) => { telemetry?.bench({ source: 'console', kind: 'views', ...benchContext(), views: rows }); return rows; }); },
   // BF.benchSteps(): what each of this device's GPU steps costs (quality-steps.js), and the steps that buy nothing
-  benchSteps(opts) { return benchStepsHere(opts).then((r) => { telemetry?.bench({ source: 'console', kind: 'steps', ...benchContext(), steps: r }); return r; }); }, G, net, input, hud, birds, chars: { get CHARS() { return CHARS; }, charRigs, charState, charFrame }, get renderer() { return renderer; }, get map() { return map; }, get fx() { return fx; }, previewDeath(killer = -1) { G.killer = killer; onSelfDeath(); G.deathPreview = 4.5 + DEATH_EXTRA; },
+  benchSteps(opts) { return benchStepsHere(opts).then((r) => { telemetry?.bench({ source: 'console', kind: 'steps', ...benchContext(), steps: r }); return r; }); }, G, net, input, hud, birds, chars: { get CHARS() { return CHARS; }, charRigs, charState, charFrame }, get renderer() { return renderer; }, get map() { return map; }, get fx() { return fx; }, get decals() { return decals; }, previewDeath(killer = -1) { G.killer = killer; onSelfDeath(); G.deathPreview = 4.5 + DEATH_EXTRA; },
   // previewHit: what a hit taken from `deg` degrees off the view (0 in front, 90 the right) looks like - the view kick
   // and the damage arc - and a hit marker as if we'd dealt it (visual only)
   previewHit(dmg = 25, blast = false, deg = 0) { const y = (G.camYawPrev ?? input.yaw) - deg * Math.PI / 180, tx = Math.sin(y), tz = Math.cos(y); viewKick(tx, tz, dmg, blast, !!G.predVeh); hud.damageFrom(Math.atan2(tx, tz), dmg, blast); hud.hitmarker(false, dmg >= 100, blast, dmg); G.damageFx = Math.min(1, G.damageFx + Math.max(0.45, dmg / 50)); },
