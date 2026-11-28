@@ -1800,6 +1800,7 @@ export class Game {
     this.lastRound = { level: this.map.level, round: this.round, spawnDeaths: [...this.spawnDeaths.values()] };
     if (this.spawnDeaths.size) this.log('[playtest] ' + JSON.stringify(this.lastRound));
     const fresh = this.levelInfo(next).hash;   // (a saved map read again: saved anew since this round began)
+    if (next !== this.map.level) this.env.resetTime();   // another map: the day starts over at the start hour
     if (next !== this.map.level || (fresh && fresh !== this.mapFile.hash)) { this.loadMap(next); this.useRules(this.levelInfo(next)); }
     else resetMap(this.map);
     this.env.dry = !!biome(this.map.biome).sand;

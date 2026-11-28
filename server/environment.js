@@ -36,6 +36,7 @@ export const clockRate = (h) => RATE_K * rawRate(h % 24);   // the clock's speed
 export class Environment {
   constructor({ dayMinutes = 24, startHour = 15.5, weather = 'dynamic', rng = Math.random } = {}) {
     this.rng = rng;
+    this.startHour = startHour % 24;
     this.dayMinutes = Math.max(0, dayMinutes); // 0 = frozen time
     this.mode = MODES[weather] !== undefined ? weather : 'dynamic';
     this.state = { time: startHour % 24, windDir: rng() * Math.PI * 2, windSpeed: 4, rain: 0, cloud: 0.3, wet: 0 };
@@ -45,6 +46,12 @@ export class Environment {
     this.nextLightning = 10;
     const fixed = MODES[this.mode];
     if (fixed) { Object.assign(this.target, fixed); this.state.rain = fixed.rain; this.state.cloud = fixed.cloud; this.state.wet = fixed.rain; }
+  }
+
+  // A new map: the clock back to the start hour (an admin's time change in progress is dropped)
+  resetTime() {
+    this.state.time = this.startHour;
+    this.timeRush = null;
   }
 
   // Admin (tools/commander.js): move the clock forward to `hour` over `secs`, eased in and out so the sun speeds up
