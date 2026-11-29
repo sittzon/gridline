@@ -335,7 +335,7 @@ test('things: what moves, by its own steps; what carries its ground; what stays'
     const rule = MOVES[kind];
     let moved = null;
     for (const o of base.objects.list.filter((q) => q.kind === kind).slice(0, 6)) {
-      for (const d of rule.carry ? [20, 30, 40, 55, 70, 85, 100] : [2, 3, 5, 8]) for (const [dx, dz] of [[d, 0], [0, d], [-d, 0], [0, -d]]) {
+      for (const d of rule.carry ? [20, 30, 40, 55, 70, 85, 100] : [2, 3, 5, 8]) for (const [dx, dz] of [[d, 0], [0, d], [-d, 0], [0, -d], [d, d], [-d, d], [d, -d], [-d, -d]]) {   // (diagonals too: 42's radar has a pipe run, a bridge and a road on each side)
         if (moved) break;
         const e = applyOp(base, base.edits, { do: 'move', kind: 'object', uid: o.uid, dx: Math.round(dx / rule.step) * rule.step, dz: Math.round(dz / rule.step) * rule.step, turns: 0 });
         if (!refused(() => compile(base, e))) moved = { o, e };

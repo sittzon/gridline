@@ -279,7 +279,10 @@ WEAPON_LOD = {'ratio': (0.1, 0.05), 'tol': (0.03, 0.08), 'drop': (0.025, 0.05)}
 WEAPON_LODS = {'rifle', 'rifle_poly', 'mag', 'launcher', 'launcher_gear'}
 LOD_OVERRIDE = {'hub': {'drop': (0.12, 0.12)},   # (the jeep rim's middle and far levels without their wheel nuts: a few pixels at most past 20 m)
                 # (the transport helicopter's skin: at the shared far tolerance, ~0.9 m on a 13 m body, its convex hull passed - a 50-triangle blob over the tail boom)
-                'theli_body': {'tol': (0.02, 0.03)}, 'thelib_body': {'tol': (0.02, 0.03)}}
+                'theli_body': {'tol': (0.02, 0.03)}, 'thelib_body': {'tol': (0.02, 0.03)},
+                # (the transport's dark fittings spread nose to tail: at the shared far drop, ~0.45 m of its 13 m, the pitot
+                # tubes, tail skid and bumper went and the far level's box shrank by a fifth to a third - popping at the switch)
+                'theli_gear': {'drop': (0.012, 0.012)}, 'thelib_gear': {'drop': (0.012, 0.012)}}
 def lod_param(name, what, k):
     if what in LOD_OVERRIDE.get(name, {}): return LOD_OVERRIDE[name][what][k]
     return WEAPON_LOD[what][k] if name in WEAPON_LODS or name.startswith(('gun_', 'att_')) else {'ratio': LOD_RATIO, 'tol': LOD_TOL, 'drop': LOD_DROP}[what][k]
@@ -652,11 +655,17 @@ def build_hands():
 def plate(pts, axis, a, b, bevel=0.0, sharp=35, name='plate'):
     """flat outline extruded into a panel. axis 'x': pts are (z, y) and the panel spans x = a..b; 'z': (x, y); 'y': (x, z)"""
     P = (lambda u, v, w: (w, v, u)) if axis == 'x' else (lambda u, v, w: (u, v, w)) if axis == 'z' else (lambda u, v, w: (u, w, v))
+    keep = []   # (an outline point within 5 mm of the one before - an arc ending at a corner already given - only makes slivers)
+    for p in pts:
+        if not keep or abs(p[0] - keep[-1][0]) + abs(p[1] - keep[-1][1]) > 0.005: keep.append(p)
+    while len(keep) > 3 and abs(keep[0][0] - keep[-1][0]) + abs(keep[0][1] - keep[-1][1]) <= 0.005: keep.pop()
+    pts = keep
     bm = bmesh.new()
     lo = [bm.verts.new(P(u, v, a)) for u, v in pts]; hi = [bm.verts.new(P(u, v, b)) for u, v in pts]
     n = len(pts)
     bm.faces.new(lo); bm.faces.new(list(reversed(hi)))
     for i in range(n): bm.faces.new((lo[i], hi[i], hi[(i + 1) % n], lo[(i + 1) % n]))
+    bm.normal_update()   # (a new face's normal is zero: triangulate then projects a concave outline wrongly, filling the jeep's door opening and wheel arch)
     bmesh.ops.triangulate(bm, faces=[f for f in bm.faces if len(f.verts) > 4])
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
     ob = obj_from_bm(bm, name)
@@ -2296,7 +2305,7 @@ def build_apc_b():
     H.append(cyl((0, 1.73, -0.7), (0, 1.78, -0.7), 0.82, 0.8, 36, 40, 0.01))
     for x in (-0.48, 0.48):
         for z in (1.85, 2.55):
-            H.append(on_rear(box((0, 0.015, 0), (0.62, 0.04, 0.6), 0.02), x, z))
+            H.append(on_rear(box((0, 0.015, 0), (0.62, 0.04, 0.6), 0.012), x, z))   # (a bevel of half its thickness closed to zero-area faces)
             HG.append(on_rear(cyl((-0.22, 0.04, -0.3), (0.22, 0.04, -0.3), 0.025, None, 8), x, z))
             HG.append(on_rear(bent([(-0.08, 0.035, 0.18), (-0.08, 0.07, 0.18), (0.08, 0.07, 0.18), (0.08, 0.035, 0.18)], 0.009, 5, 0.02), x, z))
     HG.append(cyl((1.1, 1.74, 0.9), (1.1, 1.86, 0.9), 0.05, 0.035, 8))
