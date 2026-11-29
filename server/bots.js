@@ -6,7 +6,7 @@ import { KIND } from '../shared/map.js';
 import { eyeHeight } from '../shared/sim.js';
 import { VT, VDEF, seatWorld, distToVehicle, isHeli } from '../shared/vehicles.js';
 import { wrapAngle, clamp } from '../fieldkit/core/math.js';
-import { routeToFlag } from './routes.js';
+import { routeToFlag, parkFor } from './routes.js';
 // where a bot looks for a soldier's body: chest high standing, lower crouched, just off the ground prone
 const bodyY = (st) => (st.prone ? 0.35 : st.crouch ? 0.9 : 1.3);
 
@@ -250,6 +250,23 @@ export class BotBrain {
     return this.goal;
   }
 
+  // a free ground vehicle within 35 m (any side's, as at the depot) worth driving: where it would take us (the goal flag, or the road's end below a
+  // foot-only one) at least 120 m off. Claimed, so two bots don't make for it.
+  fieldVehicle() {
+    const g = this.g, s = this.p.s, f = g.map.flags[this.goalFlag];
+    if (!f) return null;
+    const to = (f.foot && parkFor(g.map, f)) || [f.x, f.z];
+    for (const v of g.vehicles) {
+      const D = VDEF[v.type];
+      if (!v.alive || v.hidden || !D.ground || D.fixed || v.occ.some((o) => o >= 0)) continue;
+      if (v.claim >= 0 && v.claim !== this.p.id && g.tick < v.claimUntil) continue;
+      if (Math.hypot(v.x - s.x, v.z - s.z) > 35 || Math.hypot(to[0] - v.x, to[1] - v.z) < 120) continue;
+      v.claim = this.p.id; v.claimUntil = g.tick + TICK_RATE * 15;
+      return v;
+    }
+    return null;
+  }
+
   chooseSpawn() {
     const pts = this.g.spawnPoints(this.p.team);
     const flagPts = pts.filter((q) => q.id !== 255);
@@ -456,6 +473,10 @@ export class BotBrain {
     if (this.job && this.thinkJob(turnRate)) return;
     if (g.tick < this.holdFireUntil + TICK_RATE) this.reactUntil = Math.max(this.reactUntil, this.holdFireUntil);  // re-acquire after breaking off
 
+    // an empty ground vehicle of ours (or nobody's) close by, left out in the field, that would take us nearer the goal:
+    // take it - on a map with foot-only flags, where vehicles are left where the road ends below a hill (other maps'
+    // bots keep their old ways)
+    if (!this.wantVeh && !this.target && !this.targetVeh && g.tick % 30 === p.id % 30 && g.map.flags.some((f) => f.foot)) this.wantVeh = this.fieldVehicle();
     // walking to a vehicle we want
     if (this.wantVeh) {
       const v = this.wantVeh;
@@ -754,6 +775,10 @@ export class BotBrain {
     if (D.boat) return this.steerBoat(v, buttons);
     // damaged, with an engineer of ours coming to fix it (or at work on it): hold still for them (the guns still fight)
     if (v.hp < D.hp && this.engineerComing(v)) return this.push(buttons | BTN.JUMP, 0, 0);
+    // a foot-only flag (flag.foot): drive to where a vehicle road comes nearest it; there armour (a gun at the wheel:
+    // tank, IFV, AA) holds and fights from the floor, anything else lets its crew out to walk up
+    const goalF = g.map.flags[this.goalFlag], park = goalF?.foot && parkFor(g.map, goalF);
+    if (park && Math.hypot(park[0] - v.x, park[1] - v.z) < 12) return this.push(hasGun ? buttons : this.use(true), 0, 0);
     // drive toward the objective, park on it
     const [gx, gz] = this.homeward(v.x, v.z, 6) ?? this.waypoint(v.x, v.z, true);
     const dx = gx - v.x, dz = gz - v.z, dist = Math.hypot(dx, dz);

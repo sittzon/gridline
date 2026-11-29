@@ -318,6 +318,17 @@ export function generateMap(source = 1337) {
     return d;
   };
   const lakes = river.lakes || [];
+  // a lake with a shape of its own (an authored level's: l.shape): stretched (sx, sz: its half-lengths over r, turned by
+  // rot), its shore pushed in and out by lobes ([harmonic, depth, phase]: coves and points) and roughened; the
+  // distance from its middle in units of the shore's radius that way, like the round ones' d
+  const lakeShape = (l, x, z) => {
+    const { sx = 1, sz = 1, rot = 0, lobes = [] } = l.shape, c = Math.cos(rot), sn = Math.sin(rot);
+    const dx = x - l.x, dz = z - l.z, a = (dx * c + dz * sn) / sx, b = (-dx * sn + dz * c) / sz, th = Math.atan2(b, a);
+    let rr = 1;
+    for (const [k, amp, ph] of lobes) rr += amp * Math.sin(k * th + ph);
+    rr *= 0.88 + 0.24 * fbm(x * 0.045 + 3.1, z * 0.045 - 1.7, seed + 13, 2);
+    return Math.hypot(a, b) / (l.r * Math.max(0.35, rr));
+  };
   // Authored relief: plateau-topped hills (top = flat fraction of the radius) and ridges along a polyline, both with a
   // little noise so the crests aren't machined. Negative h digs hollows. The river is carved afterwards.
   const terrain = layout.terrain || {}, relief = terrain.relief ?? 1;
@@ -335,17 +346,19 @@ export function generateMap(source = 1337) {
   // its settlements (levels.js shape.towns, biggest first): none, or a kind each; a layout without them has its one town
   const TK = SH.towns, mainKind = TK ? TK[0] ?? null : null, withTowns = !!B.structures.town && (!TK || TK.length > 0);
   const kindTitle = (k) => (k === 'village' ? 'Village' : 'Town');
-  // an authored hillside (shape.ridge 'hillside', layout.hillside; never drawn for a seed): no valley between ranges but
-  // one broad mountainside rising from a wide floor to a crest - see hillLift below
+  // an authored hillside (shape.ridge 'hillside', layout.hillside; never drawn for a seed): no winding valley between
+  // ranges but a pass - a level floor between two mountainsides (layout.hillside.sides), each its own hillside and
+  // mountain - see hillLift below
   const HS = AL && SH.ridge === 'hillside' ? layout.hillside : null;
   const valleyA = (alr() < 0.5 ? -1 : 1) * (14 + alr() * 26) * MS, valleyPh = alr() * 6.283, valleyW = HS ? (alr(), 400 * MS) : (46 + alr() * 14) * MS * (SH.ridge === 'open' ? 1.3 : 1), HQX = 150 * MS;
   // (through both HQs: where they stand off the middle line, the valley runs from one to the other)
   const [vq0, vq1] = layout.hqs[0].x <= layout.hqs[1].x ? layout.hqs : [layout.hqs[1], layout.hqs[0]];
   const hqLine = (x) => (vq0.z === 0 && vq1.z === 0 ? 0 : vq0.z + (vq1.z - vq0.z) * clamp((x + HQX) / (2 * HQX), -0.2, 1.2));
-  // (the hillside: where its foot meets the floor, wandering; the floor's middle lies a floor's width out from it, so
-  // the valley's distances - mountainMask, the summits' climb, onValleyFloor - read as metres up the slope)
-  const footZ = HS ? (x) => HS.foot + HS.wave * Math.sin(x * 0.0105 + HS.ph) + 0.4 * HS.wave * Math.sin(x * 0.027 + 1.7) : null;
-  const valleyZ = HS ? (x) => footZ(x) + HS.dir * valleyW : (x) => valleyA * Math.sin(Math.PI * x / HQX) + 9 * MS * Math.cos(valleyPh) * Math.sin(2 * Math.PI * x / HQX) + hqLine(x);   // at both HQs (x = +-HQX)
+  // (the pass: each side's foot, where its slope meets the floor, wanders; the floor's middle lies halfway between
+  // them, so the valley's distances - mountainMask, the summits' climb, onValleyFloor - read as metres up a slope)
+  const footZ = (S, x) => S.foot + S.wave * Math.sin(x * 0.0105 + S.ph) + 0.4 * S.wave * Math.sin(x * 0.027 + 1.7 + S.ph);
+  const [HN, HSo] = HS ? [HS.sides.find((S) => S.dir > 0), HS.sides.find((S) => S.dir < 0)] : [];
+  const valleyZ = HS ? (x) => (footZ(HN, x) + footZ(HSo, x)) / 2 : (x) => valleyA * Math.sin(Math.PI * x / HQX) + 9 * MS * Math.cos(valleyPh) * Math.sin(2 * Math.PI * x / HQX) + hqLine(x);   // at both HQs (x = +-HQX)
   // the central range: down the middle of the valley between the HQs (fading out before them), the valley parting
   // round it into two branches each as wide as the floor elsewhere - the side ranges stand back to make room - and a
   // pass at each end of it where its crest drops low enough to cross. Own stream (after the valley's draws).
@@ -353,7 +366,7 @@ export function generateMap(source = 1337) {
   const ridgeL = (0.52 + alr() * 0.12) * HQX * (SH.ridge === 'short' ? 0.5 : 1), ridgeW = (32 + alr() * 10) * MS;
   const passes = [-ridgeL * (0.25 + alr() * 0.35), ridgeL * (0.25 + alr() * 0.35)];
   const split = SH.ridge === 'open' || HS ? () => 0 : (x) => smoothstep(ridgeL + 45 * MS, ridgeL, Math.abs(x));   // 1 along the range, 0 at its ends
-  const floorW = (x) => valleyW + split(x) * ridgeW;                       // the valley's outer edge (each branch valleyW wide)
+  const floorW = HS ? (x) => (footZ(HSo, x) - footZ(HN, x)) / 2 : (x) => valleyW + split(x) * ridgeW;                       // the valley's outer edge (each branch valleyW wide)
   const mountainMask = (x, z) => (AL ? smoothstep(floorW(x), floorW(x) + 70 * MS, Math.abs(z - valleyZ(x))) : 0);
   const ridgeMask = (x, z) => (AL ? split(x) * smoothstep(ridgeW, ridgeW * 0.25, Math.abs(z - valleyZ(x))) : 0);
   const peakK = Math.pow(MS, 0.8);   // the peaks: ~75 m on a standard level, ~105 m at 600 m
@@ -364,24 +377,30 @@ export function generateMap(source = 1337) {
   };
   // The hillside: from its foot the ground climbs at a grade that steepens as it goes (top: the crest's height over the
   // floor), cut into spurs and gullies running down it (spur: their height, spurLen: from one spur to the next) and
-  // broken by rock outcrops (crag: how high their steps stand) - cover for infantry, rough going for vehicles; past
-  // the crest a shoulder, then the mountains behind it, out past the combat area.
-  const hillLift = (x, z) => {
-    const crest = HS.crest + 22 * Math.sin(x * 0.0083 + HS.ph * 2) + 18 * (fbm(x * 0.006 - 7.3, 0.5, seed + 97, 2) - 0.5) * 2;   // (it wanders)
-    const f = footZ(x), up = (f - z) * HS.dir, span = (f - crest) * HS.dir;
+  // broken by rock outcrops (crag: how high their steps stand) - cover for infantry, rough going for vehicles. Past
+  // the crest the mountainside: steeper (mtnGrade), rugged with ridges and a few low ledges, still climbable on foot
+  // for mtnLen metres - the combat area's top - and then the high peaks behind it.
+  // (each side S: dir 1 rises toward the north, -z; -1 toward the south; its own noise by its salt)
+  const hillLift = (x, z) => HS.sides.reduce((h, S) => h + sideLift(S, x, z), 0);
+  const sideLift = (S, x, z) => {
+    const k = S.salt ?? 0;
+    const crest = S.crest + S.dir * (22 * Math.sin(x * 0.0083 + S.ph * 2) + 18 * (fbm(x * 0.006 - 7.3, 0.5 + k, seed + 97, 2) - 0.5) * 2);   // (it wanders)
+    const f = footZ(S, x), up = (f - z) * S.dir, span = Math.max(1, (f - crest) * S.dir);
     if (up < -25) return 0;
     const u = Math.max(0, up), t = Math.min(u / span, 1);
-    let h = HS.top * (0.6 * t + 0.4 * t * t) * smoothstep(-25, 20, up);
+    let h = S.top * (0.6 * t + 0.4 * t * t) * smoothstep(-25, 20, up);
     if (u > span) {
-      const n = fbm(x * 0.012 + 3.7, z * 0.012 - 8.1, seed + 41, 4), ridged = 1 - Math.abs(2 * n - 1);
-      h += (u - span) * 0.2 + bands(smoothstep(span + 40, span + 170, u) * (34 + 56 * ridged * ridged) * peakK, smoothstep(span + 40, span + 120, u));
+      const v = u - span, n = fbm(x * 0.012 + 3.7 + k, z * 0.012 - 8.1, seed + 41, 4), ridged = 1 - Math.abs(2 * n - 1);
+      const rise = v * S.mtnGrade * (0.7 + 0.6 * ridged) * smoothstep(0, 30, v);
+      const peaks = smoothstep(S.mtnLen, S.mtnLen + 140, v) * (40 + 60 * ridged * ridged) * peakK;
+      h += bands(rise + peaks, 0.35 + 0.65 * smoothstep(S.mtnLen, S.mtnLen + 60, v));
     }
-    const slope = smoothstep(0, 40, up) * smoothstep(span + 25, span - 25, up);   // 1 on the hillside proper
+    const slope = smoothstep(0, 40, up) * smoothstep(span + S.mtnLen + 20, span + S.mtnLen - 30, up);   // 1 on the hillside and the mountainside below the peaks
     // (the spurs wander across the slope, some deep and some barely there, so they don't comb it evenly)
-    const wob = 110 * (fbm(x * 0.005 + 1.1, z * 0.006 - 4.2, seed + 93, 3) - 0.5), deep = smoothstep(0.3, 0.7, fbm(x * 0.009 + 4.4, z * 0.004 + 2.2, seed + 99, 2));
-    h += slope * HS.spur * (0.25 + 1.1 * deep) * (0.55 + 0.6 * t) * Math.sin((x + wob) * 2 * Math.PI / HS.spurLen + HS.ph * 3);
+    const wob = 110 * (fbm(x * 0.005 + 1.1 + k, z * 0.006 - 4.2, seed + 93, 3) - 0.5), deep = smoothstep(0.3, 0.7, fbm(x * 0.009 + 4.4, z * 0.004 + 2.2, seed + 99, 2));
+    h += slope * S.spur * (0.25 + 1.1 * deep) * (0.55 + 0.6 * t) * Math.sin((x + wob) * 2 * Math.PI / S.spurLen + S.ph * 3);
     const n = fbm(x * 0.03 - 2.6, z * 0.03 + 7.4, seed + 95, 3), r = 1 - Math.abs(2 * n - 1);
-    h += slope * smoothstep(0.86, 0.92, r) * HS.crag;
+    h += slope * smoothstep(0.86, 0.92, r) * S.crag * (1 + smoothstep(span, span + 60, u));   // (bigger crags up the mountainside)
     return h;
   };
   const alpineLift = (x, z) => {
@@ -635,7 +654,8 @@ export function generateMap(source = 1337) {
       if (d < r.w) h += r.h * smoothstep(r.w, r.w * (r.top ?? 0), d) * crest(x, z);
     }
     if (!DRY) for (const l of lakes) {
-      const d = Math.hypot(x - l.x, z - l.z) / l.r * (0.76 + 0.24 * crest(x, z));   // ragged shore
+      let d = Math.hypot(x - l.x, z - l.z) / l.r * (0.76 + 0.24 * crest(x, z));   // ragged shore
+      if (l.shape) d = lakeShape(l, x, z);
       if (d < 1.4) h = lerp(h, Math.min(h, -1.3), smoothstep(1.4, 0.75, d));
     }
     const rd = riverDist(x, z);
@@ -2965,7 +2985,8 @@ export function generateMap(source = 1337) {
       // forward one
       const cands = buildings.filter((b) => {
         const cx = (b.x0 + b.x1) / 2, cz = (b.z0 + b.z1) / 2, d = Math.hypot(cx - h.x, cz - h.z);
-        return d > 80 * MS && d < Math.hypot(cx - foe.x, cz - foe.z) && !b.collapsed;
+        return d > 80 * MS && d < Math.hypot(cx - foe.x, cz - foe.z) && !b.collapsed
+          && !flags.some((f) => f.foot && Math.hypot(cx - f.x, cz - f.z) < f.outer + 30);   // (a foot-only flag's ground is for infantry)
       }).map((b) => ({ b, k: Math.abs(Math.hypot((b.x0 + b.x1) / 2 - h.x, (b.z0 + b.z1) / 2 - h.z) - span * 0.4) + vr() * 12 })).sort((a, c) => a.k - c.k);
       for (const { b } of cands) {
         const cx = (b.x0 + b.x1) / 2, cz = (b.z0 + b.z1) / 2;

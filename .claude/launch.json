@@ -285,6 +285,24 @@
       ],
       "port": 8097,
       "autoPort": false
+    },
+    {
+      "name": "gridline-hillside",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "start"
+      ],
+      "env": {
+        "DEV": "1",
+        "LEVEL": "map:hillside",
+        "PORT": "8186",
+        "START_HOUR": "11",
+        "DAY_MINUTES": "6000",
+        "WEATHER": "clear",
+        "MAP_ROTATION": "0",
+        "BOTS": "32"
+      },
+      "port": 8186
     }
   ]
 }

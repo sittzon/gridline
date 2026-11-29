@@ -133,7 +133,7 @@ function schemaFor(D) {
     doors: list(obj({ id: int(0, 4000), boxId: B, building: int(0, count('buildings') - 1), axis: AXIS, a0: C, a1: C, c: C, y: Y, inward: DIR, jambs: Bs(0, 8), open: is(false) }, { col: int(0, 4000), hingeHi: bool, fr: FR }), 0, 1500),
     flags: list(obj({
       id: flag, name: oneOf([...'ABCDEF']), title: text(TITLE), ...spot, inner: num(0, 120), outer: num(0, 160), radius: is(FLAG.radius), approach: maybe(P2), baseId: B, poleId: B,
-    }, { town: bool, farm: bool, oil: bool, fort: bool, radar: bool }), 1, LIMITS.flags),
+    }, { town: bool, farm: bool, oil: bool, fort: bool, radar: bool, foot: bool }), 1, LIMITS.flags),
     hqs: list(obj(spot), 2, 2),
     towers: list(obj({
       ...spot, team: int(0, 1), feet: Bs(4, 4), parts: Bs(1, 40), fallen: list(Bs(0, 100), 8, 8),
@@ -293,7 +293,7 @@ function plays(fresh) {
   for (const id of m.support.ids) if (m.alive[id] && cost[id] === 255) no(`boxes[${id}]: nothing holds it up (it would fall at the first blast)`);
   m.hqs.forEach((h, team) => {
     for (const f of m.flags) for (const driving of [true, false]) {
-      if (!routeToFlag(m, h.x, h.z, f, driving)) no(`roads: bots can’t ${driving ? 'drive' : 'walk'} from team ${team}’s HQ to flag ${f.name}`);
+      if (!routeToFlag(m, h.x, h.z, f, driving)) no(`roads: bots can’t ${driving ? 'drive' : 'walk'} from team ${team}’s HQ to flag ${f.name}${driving && f.foot ? '’s nearest vehicle road' : ''}`);
     }
   });
 }

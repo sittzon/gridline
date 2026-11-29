@@ -33,14 +33,16 @@ function roadGraph(map) {
       first = i; previous = next;
     }
   }
-  const graph = { nodes, junctions };
+  const graph = { nodes, junctions, parks: new Map() };
   graphs.set(map, graph);
   return graph;
 }
 
+// a foot-only flag (flag.foot): driving, the route ends where a vehicle road comes nearest it (parkFor), and the bot
+// walks the rest
 export function routeToFlag(map, x, z, flag, driving) {
   const { nodes, junctions } = graphs.get(map) ?? roadGraph(map);
-  const end = junctions.get(flag.name);
+  const end = driving && flag.foot ? parkNode(map, flag) : junctions.get(flag.name);
   let start = -1, nearest = Infinity;
   for (let i = 0; i < nodes.length; i++) {
     const { point, edges } = nodes[i];
@@ -69,4 +71,24 @@ export function routeToFlag(map, x, z, flag, driving) {
     }
   }
   return null;
+}
+
+// the node of a vehicle road (one with an edge vehicles take) nearest a foot-only flag; -1 with none
+function parkNode(map, flag) {
+  const { nodes, parks } = graphs.get(map) ?? roadGraph(map);
+  if (parks.has(flag.name)) return parks.get(flag.name);
+  let best = -1, nearest = Infinity;
+  nodes.forEach(({ point, edges }, i) => {
+    if (!edges.some((edge) => !edge.infantry)) return;
+    const d = Math.hypot(point[0] - flag.x, point[1] - flag.z);
+    if (d < nearest) { nearest = d; best = i; }
+  });
+  parks.set(flag.name, best < 0 ? undefined : best);
+  return best < 0 ? undefined : best;
+}
+
+// where a bot driving to a foot-only flag leaves the vehicle: [x, z], or null
+export function parkFor(map, flag) {
+  const i = parkNode(map, flag);
+  return i === undefined ? null : (graphs.get(map) ?? roadGraph(map)).nodes[i].point;
 }

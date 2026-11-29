@@ -136,7 +136,59 @@ export function seededLevel(key, seed, biomeKey, size = BIOMES[biomeKey]?.size ?
 // Hand-crafted levels (key, name, layout: flags, roads, buildings, landmarks, a respawn rule) went in this list; Kiln
 // Crossing and East Glen were removed for maps made in the level editor (maps/, map:<slug>). The code that plays an
 // authored level stays (createMap takes a layout, the rules, commander and editor list them), for one added again.
-export const AUTHORED_LEVELS = [];
+// Hillside (alpine summer, 600 m; a curated map's starting point, finished in the level editor): the battle is on a
+// hillside and the mountainside above it, infantry country of spurs, gullies and rock, with a wide floor below for the
+// vehicles. Both HQs stand on the floor at its ends, with a village between them; the other flags climb the slope,
+// two of them up on the mountainside.
+// Roads for vehicles run on the floor only; the hillside is reached by footpaths (infantry roads) and the cable cars.
+// Its terrain is the generator's pass (shape.ridge 'hillside', map.js hillLift), a side each: foot, the wandering line
+// where its slope leaves the floor (z, metres; wave its swing), crest (z: where the hillside meets the mountainside)
+// and top (its height over the floor), dir (1: it rises toward the north, -z; -1 toward the south), spur / spurLen
+// (the spurs and gullies down it), crag (the rock outcrops' steps), mtnGrade / mtnLen (the mountainside's grade, and
+// how far up it is climbable before the peaks), salt (its own noise).
+function hillsideLevel() {
+  const base = seededLevel('hillside', 4407, 'alpineSummer', 600, true);
+  return {
+    ...base, key: 'hillside', name: 'Hillside',
+    // a river winding along the floor below the north side's foot (angle pi / 2: it runs east-west; x is its offset in
+    // z), wadeable, no fords: between the vehicles' floor and the slope; and a lake at the south side's foot
+    river: { ...base.river, none: false, angle: Math.PI / 2, x: 85, wave: 24, ripple: 6, freq: 0.0145, freq2: 0.037, phase: 1.2, phase2: 0.4, width: 1.25, branch: null, fords: [],
+      lakes: [{ x: -110, z: 200, r: 22, depth: 6, shape: { sx: 1.7, sz: 0.85, rot: 0.35, lobes: [[2, 0.12, 0.5], [3, 0.1, 1.9], [5, 0.07, 0.3]] } }] },
+    hqs: [{ x: -225, z: 170 }, { x: 225, z: 170 }],
+    shape: { hq: 'opposite', river: 'flank', isles: null, ridge: 'hillside', desert: null, towns: ['village'] },
+    // the pass: the north side a long hillside under a climbable mountainside (the fighting), the south a short slope
+    // under a steep mountain wall
+    hillside: { sides: [
+      { foot: 40, wave: 16, ph: 0.8, crest: -95, top: 30, dir: 1, spur: 6, spurLen: 105, crag: 3.5, mtnGrade: 0.42, mtnLen: 200, salt: 0 },
+      { foot: 245, wave: 12, ph: 2.3, crest: 270, top: 10, dir: -1, spur: 5, spurLen: 90, crag: 3, mtnGrade: 0.55, mtnLen: 40, salt: 17 },
+    ] },
+    flags: [   // foot: a flag for infantry - bot drivers park on the nearest vehicle road and walk up (server/routes.js)
+      { name: 'A', title: '', foot: true, x: -135, z: 5, inner: 24, outer: 36, approach: null },
+      { name: 'B', title: 'Village', x: 0, z: 175, inner: 30, outer: 42, approach: null, town: true },
+      { name: 'C', title: '', foot: true, x: 0, z: -65, inner: 22, outer: 34, approach: null },
+      { name: 'D', title: '', foot: true, x: 135, z: 5, inner: 24, outer: 36, approach: null },
+      { name: 'E', title: '', foot: true, x: -100, z: -195, inner: 20, outer: 32, approach: null },
+      { name: 'F', title: '', foot: true, x: 100, z: -195, inner: 20, outer: 32, approach: null },
+    ],
+    roads: [   // (vehicles on the floor; footpaths up the slopes, each laid by hand clear of the mast pads and cable lines)
+      { from: 'H0', to: 'B', via: null, infantry: false },
+      { from: 'B', to: 'H1', via: null, infantry: false },
+      { from: 'H0', to: 'A', via: [[-205, 105], [-165, 50]], infantry: true },
+      { from: 'H1', to: 'D', via: [[205, 105], [165, 50]], infantry: true },
+      { from: 'B', to: 'A', via: [[-55, 125], [-105, 55]], infantry: true },
+      { from: 'B', to: 'D', via: [[55, 125], [105, 55]], infantry: true },
+      { from: 'A', to: 'C', via: [[-90, -15], [-40, -50]], infantry: true },
+      { from: 'D', to: 'C', via: [[90, -15], [40, -50]], infantry: true },
+      { from: 'C', to: 'E', via: [[-30, -115], [-60, -185]], infantry: true },
+      { from: 'C', to: 'F', via: [[10, -115], [55, -190]], infantry: true },
+      { from: 'A', to: 'E', via: [[-190, -90], [-165, -175]], infantry: true },
+      { from: 'D', to: 'F', via: [[190, -90], [165, -175]], infantry: true },
+      { from: 'E', to: 'F', via: [[0, -240]], infantry: true },
+    ],
+  };
+}
+
+export const AUTHORED_LEVELS = [hillsideLevel()];
 
 // Saved maps (maps/<slug>.glmap, server/library.js): the key is map:<slug> and the name follows the slug, so anyone
 // can label one from its key alone (the round-end card names the next map before anyone has its file).
