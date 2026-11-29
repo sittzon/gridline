@@ -3747,7 +3747,7 @@ function frameBody(now) {
     let by = p.y;
     if (!p.alive) { by = fallingBody(p, dt); } else p.body = null;
     const a = soldierArgs.get(p) || (soldierArgs.set(p, {}), soldierArgs.get(p));   // (each player's own: no field carried over from another)
-    Object.assign(a, p); a.y = by; a.dead = dead; a.cls = ro ? ro.cls : 0; a.far = Math.hypot(p.x - eye[0], p.z - eye[2]) > 55;
+    Object.assign(a, p); a.y = by; a.dead = dead; a.seated = false; a.cls = ro ? ro.cls : 0; a.far = Math.hypot(p.x - eye[0], p.z - eye[2]) > 55;   // (seated: boardingSoldier shares this object, and a ride ended by death, with no climb-out, left it seated)
     drawSoldier(a, p.id);
   }
   // dev hook: BF.debugSoldiers / BF.debugVehicles render posed models (used for model work)
