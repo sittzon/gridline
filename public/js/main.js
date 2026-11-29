@@ -3,7 +3,7 @@ import { Renderer, startShaders, shadersSettled, fxBase, timePrograms, MAT, BOX_
 import { Effects, LEAF, LEAF_COLS } from './particles.js';
 import { streamMeshes } from '/fieldkit/assets/meshes.js';
 import { RELOAD_KEYS, ShapeWriter, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR } from './models.js';
-import { loadCharacters, Rig, animate, armIK, writePalette, bonePos, boneMat, WHEEL_GRIP } from './characters.js';
+import { loadCharacters, Rig, animate, armIK, footIK, writePalette, bonePos, boneMat, WHEEL_GRIP } from './characters.js';
 import { faceOf, faceCfg, lookFrame, faceEvent } from './faces.js';
 import { Audio } from './audio.js';
 import { Voices } from './voices.js';
@@ -31,7 +31,7 @@ import { toWorldX, toWorldZ, toLocalX, toLocalZ, turnInstance } from '/shared/fr
 let MAP_SIZE = 400, PLAY_BOUND = 188;
 import { createPlayerState, copyPlayerState, stepPlayer, shotDirection, shotSeed, pelletDirection, rayPlayer, eyePos, leanShift } from '/shared/sim.js';
 import { readSelf, readEnv, readRosterEntry, quantizeInput, E, HIT, JOIN } from '/shared/protocol.js';
-import { PROTOCOL_VERSION, botSkillName, DT, TICK_RATE, WEAPONS, PRIMARIES, LOADOUTS, primaryFor, primaryWith, attachFor, attByte, attParts, OPTICS, GRIPS, MUZZLES, weaponIn, isGunKW, START_TICKETS, FLAG, PROJ, SNAPSHOT_EVERY, PLAYER, BOOM, KW, KW_NAMES, BTN, AMMO_CRATE, CLASS, CLASS_NAMES, ABILITY, KIT, SMOKE, GADGETS, AID, GRENADE, CALLOUT, CALLOUT_LABELS, SPOT, BEACON_SPAWN, RIFLE_HANDLING, SURFACE, TEAM_NAMES, MOVE, LEAN } from '/shared/constants.js';
+import { PROTOCOL_VERSION, botSkillName, DT, TICK_RATE, WEAPONS, PRIMARIES, LOADOUTS, primaryFor, primaryWith, attachFor, attByte, attParts, OPTICS, GRIPS, MUZZLES, weaponIn, isGunKW, START_TICKETS, FLAG, PROJ, SNAPSHOT_EVERY, PLAYER, BOOM, KW, KW_NAMES, BTN, AMMO_CRATE, CLASS, CLASS_NAMES, ABILITY, KIT, SMOKE, GADGETS, AID, GRENADE, CALLOUT, CALLOUT_LABELS, SPOT, BEACON_SPAWN, RIFLE_HANDLING, SURFACE, TEAM_NAMES, MOVE, LEAN, SWITCH_TIME } from '/shared/constants.js';
 import {
   VT, VW, VDEF, isHeli, copyVehicle, readVehFull, stepVehicle, stepSeat, newVehEvent, seatWorld, seatMuzzle, seatAim, shotSpread, TANK_MG_MIN_PITCH,
   groundTilt, rayVehicle, distToVehicle, toWorld, heliPush, boatSolid, parkedPush, HELI_FUEL,
@@ -316,6 +316,59 @@ async function streamDetail() {
 }
 // the soldiers' maps at 1024 (phones and tablets) or 2048; ?smallmaps=1 / =0 picks either on any device (to compare)
 function smallMaps() { const q = new URLSearchParams(location.search).get('smallmaps'); return q === null ? deviceClass() !== 'desktop' : q !== '0'; }
+// what a soldier is doing with its hands, besides holding the gun (animate's act): 1 a throw (grenade, smoke, first aid
+// kit: E.THROW), 3 setting something down (a mine, the squad beacon), 2 the knife's stab; u 0..1 through it
+const THROW_SECS = 0.7, PLACE_SECS = 0.9, actOut = { k: 0, u: 0 };
+function soldierAct(p) {
+  actOut.k = 0; actOut.u = 0;
+  if (p.actK) { actOut.k = p.actK; actOut.u = p.actU || 0; return actOut; }   // dev (BF.debugSoldiers): an act frozen at a point
+  if (p.throwAt !== undefined && !(p.dead > 0)) {
+    const place = p.throwWhat === 5 || p.throwWhat === 6, u = (G.time - p.throwAt) / (place ? PLACE_SECS : THROW_SECS);
+    // (the event comes as the thing leaves the hand: the arm starts most of the way into its wind-up)
+    if (u < 1) { actOut.k = place ? 3 : 1; actOut.u = place ? u : 0.22 + u * 0.78; return actOut; }
+  }
+  if (p.stabT > 0 && p.weapon === 2) { actOut.k = 2; actOut.u = 1 - p.stabT; }
+  return actOut;
+}
+// the throwing arm (in the aim frame: +x right, +y up, -z ahead, from between the shoulders): back over the shoulder,
+// over the top and through, following through low, then back to the gun; the grenade or canister in the hand until
+// it's let go. Setting down: the hand down to the ground ahead and back.
+const THROW_PATH = [[0, 0.1, -0.12, -0.25, 0.2], [0.3, 0.26, 0.24, 0.16, 1.4], [0.42, 0.16, 0.3, -0.3, 0.4], [0.62, 0.02, -0.08, -0.5, -0.5], [1, 0.1, -0.12, -0.25, 0.2]];
+const PLACE_PATH = [[0, 0.1, -0.12, -0.25, 0.2], [0.45, 0.14, -0.78, -0.5, -1.2], [0.6, 0.14, -0.8, -0.5, -1.2], [1, 0.1, -0.12, -0.25, 0.2]];
+const throwM = mat4.create(), throwT = mat4.create(), throwW = [0, 0, 0], throwP = [0, 0, 0, 0];
+function throwHand(w, hw, act, mx, my, mz, p, far) {
+  const K = act.k === 3 ? PLACE_PATH : THROW_PATH, u = act.u;
+  let i = 0; while (i < K.length - 2 && u > K[i + 1][0]) i++;
+  const A = K[i], B = K[i + 1], t = clamp((u - A[0]) / (B[0] - A[0]), 0, 1), e = t * t * (3 - 2 * t);
+  for (let j = 0; j < 4; j++) throwP[j] = A[j + 1] + (B[j + 1] - A[j + 1]) * e;
+  // a level frame facing the soldier's way (not its aim's pitch: a throw goes over the top whatever the aim)
+  mat4.compose(throwT, mx, my, mz, p.yaw, 0, 0, 1, 1, 1);
+  mat4.compose(throwM, throwP[0], throwP[1], throwP[2], 0, throwP[3] - Math.PI / 2 + 0.35, 0, 1, 1, 1);
+  mat4.multiply(throwM, throwT, throwM);
+  const blend = u > 0.85 ? (1 - u) / 0.15 : u < 0.08 ? u / 0.08 : 1;   // (from the gun and back to it)
+  if (blend < 1) for (let j = 0; j < 16; j++) throwM[j] = hw.grip[j] + (throwM[j] - hw.grip[j]) * blend;
+  hw.grip = throwM;
+  mat4.transformPoint(throwM, 0.03, 0.05, 0.06, throwW); hw.wristR = throwW;
+  const held = act.k === 1 ? u < 0.42 : u < 0.5;
+  if (held && !far && p.throwWhat !== 6) {
+    mat4.compose(throwT, 0, -0.02, -0.07, 0, 0, 0, 1, 1, 1); mat4.multiply(throwT, throwM, throwT);
+    if (p.throwWhat === 3) kitMesh(w, throwT); else if (p.throwWhat === 4) smokeCanMesh(w, throwT); else if (p.throwWhat === 5) mineMesh(w, throwT, p.team || 0); else grenadeMesh(w, throwT);
+  }
+}
+// the ground under a foot for footIK: the land, or the top of a box it stands on (a step, a kerb, a floor) - not one
+// over the knee (a wall the foot is beside); over a drop, as if level
+const fgTmp = [], FOOT_UP = [0, 1, 0], footN = [0, 1, 0];
+let footOnBox = false;
+function footGround(x, z, y) {
+  let g = map.groundAt ? map.groundAt(x, z, y) : map.heightAt(x, z);
+  footOnBox = false;
+  for (const b of map.queryBoxes(x - 0.03, y - 0.7, z - 0.03, x + 0.03, y + 0.5, z + 0.03, fgTmp)) {
+    if (b.fr !== undefined || b.max[1] > y + 0.5) continue;
+    if (b.max[1] > g) { g = b.max[1]; footOnBox = true; }
+  }
+  return g < y - 0.45 ? y : g;
+}
+function footNormal(x, z) { return footOnBox ? FOOT_UP : map.normalAt(x, z, footN); }
 const charState = new Map(), charRigs = {}, soldierArgs = new WeakMap();
 const aimM = mat4.create();
 function drawSoldier(p, key) {
@@ -365,8 +418,19 @@ function drawSoldier(p, key) {
   A.deathVar = p.fallVar ?? (typeof p.id === 'number' ? (p.id + Math.floor((p.deadAt || 0) * 7)) % 3 : undefined); A.face = p.face;
   A.id = p.id; A.faceId = p.faceId;   // (whose face: faces.js - its shape, habits and expressions)
   A.clip = p.clip || null; A.clipU = p.clipU || 0;   // dev (the model lab, BF.debugSoldiers): one clip at a point of it
+  // knocked by a hit (flinchBody): up in 60 ms, eased out by 0.45 s
+  const fT = p.flinchAt !== undefined ? G.time - p.flinchAt : 9;
+  A.flinch = fT < 0.45 ? (p.flinchK ?? 0.8) * (fT < 0.06 ? fT / 0.06 : (1 - (fT - 0.06) / 0.39) ** 2) : 0;
+  A.flinchX = p.flinchX || 0; A.flinchZ = p.flinchZ || 0; A.flinchSide = p.flinchSide || 0;
+  const act = soldierAct(p);
+  A.act = act.k; A.actU = act.u;
+  if (act.k === 3 && act.u < 0.85) A.crouch = true;   // (down on a knee to set a mine or beacon)
   A.body = body && !window.BF?.fullRigs;   // (BF.fullRigs, dev: every soldier on all 67 bones, to compare)
   animate(rig, A, st, animDt);
+  // feet on the ground (footIK): standing, walking or crouched up close, faded in and out
+  const ikOn = dead < 0.5 && !p.seated && !p.prone && !A.mv && !A.airborne && !p.root && !p.clip && dist < 28 && !!map;
+  st.ikK = (st.ikK || 0) + ((ikOn ? 1 : 0) - (st.ikK || 0)) * Math.min(1, animDt * 8);
+  if (st.ikK > 0.01 && map) footIK(rig, p.y, footGround, footNormal, st.ikK);
   if (p.wheel && dead < 0.5) armIK(rig, p.wheel.m, p.wheel.m, p.wheel.r, p.wheel.l, WHEEL_GRIP);   // driving: both hands on the wheel, rifle stowed
   else if (dead < 0.5 && !p.bare) {   // (bare, dev: the clip's own arms, no weapon)
     // weapon on an aim frame between the shoulders; arms reach it by IK
@@ -375,7 +439,7 @@ function drawSoldier(p, key) {
     st.runT = (st.runT || 0) + (run - (st.runT || 0)) * Math.min(1, animDt * 8);
     // a rifle reload plays out in full (reloadPose): timed from when this soldier's reload flag came on
     let reloadP = -1;
-    if (p.reload && (p.weapon || 0) === 0) { if (!st.reloadT0) st.reloadT0 = G.time; reloadP = clamp((G.time - st.reloadT0) / (PRIMARIES[p.prim || 0] || PRIMARIES[0]).reload, 0, 1); } else st.reloadT0 = 0;
+    if (p.reload && ((p.weapon || 0) === 0 || p.weapon === 3)) { if (!st.reloadT0) st.reloadT0 = G.time; reloadP = clamp((G.time - st.reloadT0) / (p.weapon === 3 ? WEAPONS[3] : PRIMARIES[p.prim || 0] || PRIMARIES[0]).reload, 0, 1); } else st.reloadT0 = 0;
     if (p.reloadAt !== undefined) reloadP = p.reloadAt;   // dev (BF.debugSoldiers): a reload frozen at that point
     const reloadDip = reloadP >= 0 ? 0.3 : p.reload ? 0.5 : 0;
     if (p.seated && p.root) {   // riding: rifle upright between the knees (on the seat's tilt)
@@ -390,10 +454,13 @@ function drawSoldier(p, key) {
       // down and in toward the middle and the gun canted, so the right wrist meets the pistol grip straight rather than
       // bent round it (it had read as a twisted hand); aimed, it straightens out along the aim
       const ready = (1 - (st.aimT || 0)) * (1 - st.runT), side = 0.035 + 0.02 * (st.aimT || 0);
-      mat4.compose(aimM, mx + sy * kb + cy * side, my + 0.035, mz + cy * kb - sy * side, p.yaw + st.runT * 0.45 + ready * 0.1, (p.pitch || 0) - reloadDip - st.runT * 0.75 + recoil * 0.03 - ready * 0.12, ready * 0.1, 1, 1, 1);
+      // throwing or setting something down: the gun swung down and across in the left hand, out of the right's way
+      const off = act.k === 1 || act.k === 3 ? Math.sin(Math.PI * Math.min(1, act.u / 0.9)) : 0;
+      mat4.compose(aimM, mx + sy * kb + cy * (side - off * 0.12), my + 0.035 - off * 0.1, mz + cy * kb - sy * (side - off * 0.12), p.yaw + st.runT * 0.45 + ready * 0.1 + off * 0.5, (p.pitch || 0) - reloadDip - st.runT * 0.75 + recoil * 0.03 - ready * 0.12 - off * 0.8, ready * 0.1 + off * 0.3, 1, 1, 1);
     }
     const ww = writerFor(p.x, p.y + 1, p.z, 1.2);
     const hw = writeHeldWeapon(ww || dynShadow, aimM, heldArgs(p, reloadP, !ww || ww === dynShadow || dist > 30, dist > 9, working));
+    if ((act.k === 1 || act.k === 3) && !p.seated && !working) throwHand(ww || dynShadow, hw, act, mx, my, mz, p, dist > 30);
     armIK(rig, hw.grip, hw.fore, hw.wristR, hw.wristL);
     (st.aim ||= new Float32Array(16)).set(aimM); st.armed = true;
   } else st.armed = false;
@@ -2609,7 +2676,7 @@ function onEvents(r) {
       case E.KIT: {   // our first aid kits: the time to the next and how many are out (sent on a throw and when one goes)
         const t = r.u8(), out = r.u8(), threw = out > G.kit.out || t >= (GADGETS[settings.cls ?? 0]?.cooldown ?? KIT.cooldown) * 10 - 2;
         G.kit.readyAt = G.time + t / 10; G.kit.out = out;
-        if (threw && t > 0) { G.kitThrowT = G.time; audio.throwSound(null); hintUsed('kit'); }
+        if (threw && t > 0) { G.kitThrowT = G.time; G.kitWhat = GADGETS[settings.cls ?? 0]?.what ?? 3; audio.throwSound(null); hintUsed('kit'); }
         break;
       }
       case E.BURN: {   // a tree or bush caught fire, or burnt out: on the interpolated timeline (the bolt that lit it is too)
@@ -2693,13 +2760,27 @@ function workStroke(x, y, z, yaw, pos) {
 // a callout from our own team over the squad radio (voices.js): only in play, never on the title's view of the battle
 function say(line, who) { if (G.inGame && !net.spectate && G.team >= 0 && voices.say(line, G.team, who)) faceEvent(who, 'talk', voices.lastSecs || 1); }
 // faces (faces.js): the soldier a round struck at (x, y, z) winces; soldiers near a blast are startled
-function faceHitAt(x, y, z, k = 0.8) {
+// (dx, dy, dz: the way the round went, when known: the body flinches along it - flinchBody)
+function faceHitAt(x, y, z, k = 0.8, dx = 0, dy = 0, dz = 0) {
   let best = null, bd = 0.8;
   for (const p of G.remote.values()) { if (!p.alive) continue; const d = Math.hypot(p.x - x, p.z - z); if (d < bd && y > p.y - 0.2 && y < p.y + 2.1) { bd = d; best = p; } }
-  if (best) faceEvent(best.id, 'hit', k);
+  if (best) { faceEvent(best.id, 'hit', k); flinchBody(best, x, z, dx || best.x - x, dz || best.z - z, k); }
 }
 function faceBlast(x, y, z, reach = 14) {
-  for (const p of G.remote.values()) { if (!p.alive) continue; const d = Math.hypot(p.x - x, p.y - y, p.z - z); if (d < reach) faceEvent(p.id, d < 4 ? 'hit' : 'flinch', d < 4 ? 0.7 : 1 - d / reach); }
+  for (const p of G.remote.values()) {
+    if (!p.alive) continue;
+    const d = Math.hypot(p.x - x, p.y - y, p.z - z);
+    if (d < reach) { faceEvent(p.id, d < 4 ? 'hit' : 'flinch', d < 4 ? 0.7 : 1 - d / reach); if (d < 9) flinchBody(p, x, z, p.x - x, p.z - z, Math.min(1, 1.3 - d / 9)); }
+  }
+}
+// a soldier's body knocked by a hit (animate's flinch): the chest pushed along the shot (dx, dz) and turned by where
+// it struck (x, z) against the middle of the body, a little give at the knees; ~0.45 s
+function flinchBody(p, x, z, dx, dz, k) {
+  const l = Math.hypot(dx, dz);
+  if (l < 1e-4) return;
+  const px = dx / l, pz = dz / l, ox = x - p.x, oz = z - p.z;
+  p.flinchAt = G.time; p.flinchK = Math.min(1, k); p.flinchX = px; p.flinchZ = pz;
+  p.flinchSide = clamp((oz * px - ox * pz) / 0.22, -1, 1);
 }
 
 function onAid(kind, by, n) {
@@ -2746,14 +2827,14 @@ function processEvents(renderTick) {
       if (e.pellet) {   // a shotgun's other pellets: where each lands (the first pellet's event made the report)
         if (e.kind) fx.impact(e.x, e.y, e.z, e.nx, e.ny, e.nz, e.kind, null, e.surface);
         if (e.kind === HIT.BOX) addHitDecal(e.x, e.y, e.z, e.nx, e.ny, e.nz);
-        if (e.kind === HIT.PLAYER) { bloodSpray(e.x, e.y, e.z, ...dirTo(m, e), 0.6); faceHitAt(e.x, e.y, e.z); }
+        if (e.kind === HIT.PLAYER) { const d = dirTo(m, e); bloodSpray(e.x, e.y, e.z, ...d, 0.6); faceHitAt(e.x, e.y, e.z, 0.5, ...d); }
         continue;
       }
       if (e.w === 2) {   // knife stab
         if (rp) rp.stabT = 1;
         audio.knife([e.x, e.y, e.z], e.kind);
         if (e.kind) fx.impact(e.x, e.y, e.z, e.nx, e.ny, e.nz, e.kind, null, e.surface);
-        if (e.kind === HIT.PLAYER) { bloodSpray(e.x, e.y, e.z, -e.nx, -e.ny, -e.nz, 0.7); faceHitAt(e.x, e.y, e.z, 1); }
+        if (e.kind === HIT.PLAYER) { bloodSpray(e.x, e.y, e.z, -e.nx, -e.ny, -e.nz, 0.7); faceHitAt(e.x, e.y, e.z, 1, -e.nx, -e.ny, -e.nz); }
         continue;
       }
       const quiet = e.w === 0 && !!rp && primaryWith(rp.prim || 0, rp.att || 0).quiet;   // (a suppressor: a faint flash, no minimap mark, heard only close by)
@@ -2766,7 +2847,7 @@ function processEvents(renderTick) {
         if ((!rp || rp.shotN % 4 === 1) && e.w === 0 && !GW?.pellets) fx.tracer(m[0], m[1], m[2], e.x, e.y, e.z, 1.1);   // every 4th round is a tracer (no shot: pellets)
         if (e.kind) fx.impact(e.x, e.y, e.z, e.nx, e.ny, e.nz, e.kind, null, e.surface);
         if (e.kind === HIT.BOX) addHitDecal(e.x, e.y, e.z, e.nx, e.ny, e.nz);
-        if (e.kind === HIT.PLAYER) { bloodSpray(e.x, e.y, e.z, ...dirTo(m, e)); faceHitAt(e.x, e.y, e.z); }
+        if (e.kind === HIT.PLAYER) { const d = dirTo(m, e); bloodSpray(e.x, e.y, e.z, ...d); faceHitAt(e.x, e.y, e.z, 0.8, ...d); }
         audio.shot(m, 0, false, GW?.sound);
         if (e.kind) audio.impact([e.x, e.y, e.z], e.kind, e.surface, true);
         const eye = camEye();
@@ -2790,7 +2871,7 @@ function processEvents(renderTick) {
         if (rv.shotN % 3 === 1) fx.tracer(m[0], m[1], m[2], e.x, e.y, e.z, 1.3);   // MG belts: every 3rd round
         if (e.kind) fx.impact(e.x, e.y, e.z, e.nx, e.ny, e.nz, e.kind, null, e.surface);
         if (e.kind === HIT.BOX) addHitDecal(e.x, e.y, e.z, e.nx, e.ny, e.nz);
-        if (e.kind === HIT.PLAYER) { bloodSpray(e.x, e.y, e.z, d[0], d[1], d[2], 1.2); faceHitAt(e.x, e.y, e.z, 1); }
+        if (e.kind === HIT.PLAYER) { bloodSpray(e.x, e.y, e.z, d[0], d[1], d[2], 1.2); faceHitAt(e.x, e.y, e.z, 1, ...d); }
         audio.mg(m, false);
         if (e.kind) audio.impact([e.x, e.y, e.z], e.kind, e.surface, true);
         const eye = camEye();
@@ -2924,6 +3005,7 @@ function processEvents(renderTick) {
       }
     } else if (e.type === E.THROW) {
       const rp = G.remote.get(e.id);
+      if (rp && e.what !== 1) { rp.throwAt = G.time; rp.throwWhat = e.what; }   // (its arm: soldierAct; 1 is a launcher's rocket)
       if (rp && e.id !== G.myId) audio.throwSound([rp.x, rp.y + 1.5, rp.z]);
     } else if (e.type === E.SMOKE) {   // a smoke grenade's cloud, on the timeline with the throw (smokeScreens draws it)
       G.smokes.push({ x: e.x, y: e.y, z: e.z, tick: e.tick });
@@ -3171,7 +3253,7 @@ function onLocalEvents(ev, inp) {
       fx.shell(mz[0] - dir[0] * 0.35 + rx * 0.05, mz[1] - 0.02, mz[2] - dir[2] * 0.35 + rz * 0.05, rx, rz, s.vx, s.vz);
     }
   }
-  if (ev.threw) audio.throwSound(null);
+  if (ev.threw) { audio.throwSound(null); G.throwT = G.time; G.throwWhat = 2; }   // (the left hand's lob: the viewmodel)
   if (ev.reloadStarted) audio.reload('release');
   if (ev.magSeated) audio.reload('seat');
   if (ev.reloaded) audio.reload('ready');
@@ -3679,7 +3761,7 @@ function frameBody(now) {
       if (camVeh >= 0) input.adsLatch = false;
       // (board: one's own soldier drawn climbing in from where they stood, or out from the seat - boardingSoldier)
       if (camVeh >= 0 && G.camVehPrev < 0) { G.camTrans = fromNow('enter', 0.65, 0.22); if (G.selfFoot) G.camTrans.board = { t0: G.time, from: G.selfFoot }; }
-      else if (camVeh < 0 && G.camVehPrev >= 0) { G.camTrans = fromNow('exit', 0.55, 0.3); if (G.selfSeat) G.camTrans.board = { t0: G.time, from: G.selfSeat }; }
+      else if (camVeh < 0 && G.camVehPrev >= 0) { G.camTrans = fromNow('exit', 0.55, 0.3); if (G.selfSeat) G.camTrans.board = { t0: G.time, from: G.selfSeat, veh: G.selfSeat.veh, seat: G.selfSeat.seat }; }
       else G.camTrans = fromNow('seat', 0.4, 0.12);   // straight from one vehicle to another
     } else if (camVeh >= 0 && s.seat !== G.camSeatPrev) G.camTrans = fromNow('seat', 0.4, 0.12);   // seat switch
   }
@@ -3734,10 +3816,10 @@ function frameBody(now) {
       p.board = null;
       writeRider(p, p.yaw, p.pitch);
       const rv = G.vehicles.get(p.veh);
-      if (rv && rv.alive) p.seatAt = { t: G.time, pos: riderFeet(rv, p.seat, p.seatAt?.pos || [0, 0, 0]), yaw: rv.yaw };
+      if (rv && rv.alive) p.seatAt = { t: G.time, pos: riderFeet(rv, p.seat, p.seatAt?.pos || [0, 0, 0]), yaw: rv.yaw, veh: p.veh, seat: p.seat };
       continue;
     }
-    if (p.rideVeh >= 0) { p.board = p.alive && p.seatAt && G.time - p.seatAt.t < 0.3 ? { t0: G.time, from: { pos: p.seatAt.pos.slice(), yaw: p.seatAt.yaw } } : null; p.rideVeh = -1; }
+    if (p.rideVeh >= 0) { p.board = p.alive && p.seatAt && G.time - p.seatAt.t < 0.3 ? { t0: G.time, from: { pos: p.seatAt.pos.slice(), yaw: p.seatAt.yaw }, veh: p.seatAt.veh, seat: p.seatAt.seat } : null; p.rideVeh = -1; }
     if (p.board && p.alive && boardingSoldier(p, ro, false)) continue;
     p.board = null;
     if (p.alive) p.foot = { t: G.time, pos: [p.x, p.y, p.z], yaw: p.yaw };
@@ -3756,6 +3838,14 @@ function frameBody(now) {
   // dev (the model lab): any mesh alone, { m: 4x4 world matrix, shape: MESH[name], col, mat, wear }
   if (window.BF?.debugMeshes) for (const d of window.BF.debugMeshes) if (d.shape !== undefined) dyn.box(d.m, 0, 0, 0, 1, 1, 1, d.col, d.mat, d.shape, 0, 0, d.wear || 0);
   if (window.BF?.debugRiders) window.BF.debugRiders.forEach((d, i) => writeRider({ id: 'dbg' + i, team: 0, ...d }, d.yaw, d.pitch));   // a soldier posed in a live vehicle's seat
+  // dev: BF.debugBoard = [{ veh, seat, u: 0..1, from: [x, y, z], out }]: a soldier frozen that far along a closed seat's way in (or out)
+  if (window.BF?.debugBoard) window.BF.debugBoard.forEach((d, i) => {
+    const rv = G.vehicles.get(d.veh), E = rv && entryFor(rv.type, d.seat ?? 0);
+    if (!E) return;
+    const p = { id: 'dbgb' + i, team: 0, alive: 1, weapon: 0, x: d.from[0], y: d.from[1], z: d.from[2], yaw: 0, board: { from: { pos: d.from } } };
+    const uu = d.u ?? 0.5, e = Math.min(0.999, Math.max(0, uu));
+    closedBoarding(p, null, !d.out, d.out ? e : e, rv, d.seat ?? 0, E, null);
+  });
   // one's own soldier: climbing in or out while the camera makes its move (drawn once the camera is clear of the
   // head), else in the seat; where they stand and sit is kept for the next move
   const CTb = G.camTrans, boarding = CTb && CTb.board && (CTb.kind === 'enter' || CTb.kind === 'exit') && G.alive;
@@ -3765,7 +3855,7 @@ function frameBody(now) {
     boardingSoldier(me, G.roster.get(G.myId), CTb.kind === 'enter', CTb.dur, eye);
   } else if (inVeh) writeRider({ id: G.myId, veh: s.veh, seat: s.seat, team: G.team, alive: 1 }, input.yaw, input.pitch);
   if (G.alive && !inVeh && s.veh < 0) G.selfFoot = { pos: [s.x, s.y, s.z], yaw: input.yaw };
-  else if (inVeh) G.selfSeat = { pos: riderFeet(inVeh, s.seat, G.selfSeat?.pos || [0, 0, 0]), yaw: inVeh.yaw };
+  else if (inVeh) G.selfSeat = { pos: riderFeet(inVeh, s.seat, G.selfSeat?.pos || [0, 0, 0]), yaw: inVeh.yaw, veh: s.veh, seat: s.seat };
   // own body, once the death cam pulls away from it
   if (!G.alive && G.deathCam > 1.8 + DEATH_EXTRA && G.death && !G.death.inVeh) {
     const D = G.death;
@@ -3798,16 +3888,27 @@ function frameBody(now) {
   if (G.alive && G.inGame && !inVeh && !window.BF?.camOverride && !G.camTrans && G.spawnT >= SPAWN_DUR * 0.9 && !G.scoped) {
     const W = weaponIn(s, s.weapon);
     const reloadP = window.BF?.reloadAt ?? (s.reload > 0 ? 1 - s.reload / W.reload : -1);   // BF.reloadAt (dev): pose the reload at that point
+    // a weapon switch (SWITCH_TIME): the one put away goes down its own way for the first 45%, then the new one comes
+    // up its own way (the viewmodel's stow poses); s.weapon is already the new one, so the old is kept here
+    if (G.vmWeapon === undefined) G.vmWeapon = s.weapon;
+    if (s.weapon !== G.vmWeapon) { G.vmPrevWeapon = G.vmWeapon; G.vmWeapon = s.weapon; }
+    const swU = s.switchT > 0 ? 1 - s.switchT / SWITCH_TIME : 1, holster = swU < 0.45 && G.vmPrevWeapon !== undefined;
+    const showW = holster ? G.vmPrevWeapon : s.weapon;
+    const stowK = swU >= 1 ? 0 : holster ? Math.sin(swU / 0.45 * Math.PI / 2) : 1 - Math.sin((swU - 0.45) / 0.55 * Math.PI / 2);
     const vmIn = {
-      camPos: eye, yaw, pitch, weapon: s.weapon, prim: s.prim || 0, att: s.att || 0, ads: G.adsT, bob: G.bob, bobAmt: G.bobAmt, sway: [G.swayX, G.swayY],
-      stab: G.stabT || 0, recoil: G.recoil, reload: reloadP, switchT: s.switchT > 0 ? Math.sin((s.switchT / 0.45) * Math.PI) : 0, sprint: G.sprintT, team: G.team,
+      camPos: eye, yaw, pitch, weapon: showW, prim: s.prim || 0, att: s.att || 0, ads: G.adsT, bob: G.bob, bobAmt: G.bobAmt, sway: [G.swayX, G.swayY],
+      stab: G.stabT || 0, recoil: G.recoil, reload: holster ? -1 : reloadP, switchT: 0, stowK, stowW: showW, drawing: !holster && stowK > 0, sprint: G.sprintT, team: G.team,
       hasRocket: s.mag[1] > 0, skinArms: !!CHARS && !window.BF?.primitiveSoldiers,
-      tool: G.toolT >= 0.5 ? G.toolK : -1, toolDip: G.toolT >= 0.5 ? (1 - G.toolT) * 2 : 0,
+      tool: G.toolT >= 0.5 ? G.toolK : -1, toolDip: G.toolT >= 0.5 ? (1 - G.toolT) * 2 : 0, throwU: -1, throwWhat: 2,
     };
     if (G.toolT > 0 && G.toolT < 0.5) vmIn.switchT = Math.max(vmIn.switchT, G.toolT * 2);   // the gun dips out before the wrench comes up
     if (G.mvDip > 0) vmIn.switchT = Math.max(vmIn.switchT, G.mvDip);   // over a wall the gun swings down out of the way
-    const kitT = G.time - G.kitThrowT;
-    if (kitT < 0.5) vmIn.switchT = Math.max(vmIn.switchT, Math.sin(kitT / 0.5 * Math.PI) * 0.8);   // a kit thrown: the gun drops a moment
+    // a throw: the left hand lobs it (a grenade, smoke, a kit) while the gun dips a little; a mine is set down: the gun drops a moment
+    const kitT = G.time - G.kitThrowT, nadeT = G.time - (G.throwT ?? -9);
+    if (kitT < 0.55 && G.kitWhat !== 5 && s.weapon !== 2 && s.weapon !== 1) { vmIn.throwU = kitT / 0.55; vmIn.throwWhat = G.kitWhat ?? 3; vmIn.switchT = Math.max(vmIn.switchT, Math.sin(kitT / 0.55 * Math.PI) * 0.25); }
+    else if (kitT < 0.5) vmIn.switchT = Math.max(vmIn.switchT, Math.sin(kitT / 0.5 * Math.PI) * 0.8);
+    if (nadeT < 0.55 && s.weapon !== 2 && s.weapon !== 1) { vmIn.throwU = nadeT / 0.55; vmIn.throwWhat = G.throwWhat ?? 2; vmIn.switchT = Math.max(vmIn.switchT, Math.sin(nadeT / 0.55 * Math.PI) * 0.25); }
+    else if (nadeT < 0.5) vmIn.switchT = Math.max(vmIn.switchT, Math.sin(nadeT / 0.5 * Math.PI) * 0.8);
     G.vmGun = writeViewModel(vm, vmIn); pm('v.weapon');
     if (vmIn.hands) firstPersonArms(vmIn.hands, eye, yaw, pitch);
     pm('v.arms');
@@ -4227,6 +4328,7 @@ function updateSuspension(rv, fwdSpeed, dt) {
 // the eye, turning and pitching with the view), arms reaching the view-model grips by the same IK as third person.
 // Only the arm triangles are drawn (renderer view-model pass), from bone-palette row 63.
 const fpRoot = mat4.create(), fpOff = mat4.create(), fpState = {};
+let fpReach = 0;
 function firstPersonArms(h, eye, yaw, pitch) {
   const cname = (CLASS_NAMES[settings.cls ?? 0] || 'RIFLEMAN').toLowerCase();
   const def = CHARS.classes[cname] || CHARS.classes.rifleman;
@@ -4235,7 +4337,11 @@ function firstPersonArms(h, eye, yaw, pitch) {
   const sh = rig.shoulderRest, K = 1.2;                     // first-person arms are drawn 20 % up (the view model sits far forward)
   rig.ikScale = K;
   mat4.compose(fpRoot, eye[0], eye[1], eye[2], yaw, pitch, 0, 1, 1, 1);
-  mat4.compose(fpOff, -sh[0] * K, -0.32 - sh[1] * K, -0.1 - sh[2] * K, 0, 0, 0, K, K, K);   // shoulders low and a little ahead: elbows and upper arms drop out of view
+  // shoulders low and a little ahead: elbows and upper arms drop out of view; with the pistol (h.reach), held out at
+  // arm's length, they go back behind the eye so the arms reach out nearly straight - with them ahead, the arm's slack
+  // swung the elbow out to the side and the forearm came in across to the grip, the wrist bent hard
+  fpReach += ((h.reach || 0) - fpReach) * Math.min(1, (G.frameDt || 0.016) * 8);
+  mat4.compose(fpOff, -sh[0] * K, -0.32 - sh[1] * K + fpReach * 0.04, -0.1 - sh[2] * K + fpReach * 0.26, 0, 0, 0, K, K, K);
   mat4.multiply(fpRoot, fpRoot, fpOff);
   animate(rig, { root: fpRoot, noFace: true, x: eye[0], y: eye[1], z: eye[2], yaw, pitch: 0, speed: 0 }, fpState, G.frameDt || 0.016);
   // knife: no left-hand grip, so the left arm hangs down out of view
@@ -4292,10 +4398,79 @@ function riderFeet(rv, seat, out) {
 // exposed seat), nothing (a closed one: they've gone in) or the soldier on foot. The pose state is the soldier's own
 // (key p.id, writeRider's too), so the sitting blends in and out across the hand-over. false: it's over.
 const BOARD_T = 0.6, boardTo = [0, 0, 0];
+// Closed seats (a tank's or IFV's turret, the AA gun's, an IFV's troop bay, a helicopter's cockpit and cabin) have no
+// seat to be seen in: getting in, a soldier steps up to the hull and goes in by its hatch or door rather than
+// sliding through the armour to where the seat is. Per type, per seat: the way in, in seat terms (seatWorld's:
+// +x right, +z ahead, y the feet's height on the hull's frame): `side` ground-level points beside the hull (x on
+// the side nearer the soldier: mirrored), `in` the last points (the hatch, then sunk into it; a door's sill, then
+// inside), `tur` the points are on the turret (turned with it about its pivot). The soldier stops being drawn at the
+// end of the way in, and getting out comes the same way backwards.
+const HATCH_TANK = { tur: true, pts: [[1.95, 0, -0.4], [1.55, 1.72, -0.4], [0.62, 2.42, -0.35], [0.62, 1.55, -0.35]], hatch: 2 };
+const ENTRY = {
+  [VT.TANK]: { 0: HATCH_TANK },
+  [VT.AA]: { 0: { tur: true, pts: [[1.95, 0, -0.9], [1.55, 1.72, -0.9], [0.6, 2.5, -0.7], [0.6, 1.6, -0.7]], hatch: 2 },
+    1: { pts: [[1.95, 0, -1.3], [1.5, 1.72, -1.3], [0.6, 1.72, -1.3], [0.6, 0.9, -1.3]], hatch: 2 } },
+  [VT.APC]: { 0: { tur: true, pts: [[1.85, 0, 0.6], [1.45, 1.87, 0.6], [0.35, 2.6, 0.45], [0.35, 1.7, 0.45]], hatch: 2 },
+    rear: { mirror: false, pts: [[0, 0, -4.3], [0, 0.55, -3.35], [0, 0.85, -2.6]], hatch: 1 } },
+  [VT.HELI]: { all: { pts: [[2.1, 0, 0], [1.05, 0.75, 0], [0.45, 1.25, 0]], hatch: 1, z: true } },
+  [VT.TRANSPORT]: { 0: { pts: [[2.1, 0, 4.0], [1.15, 0.8, 4.0], [0.6, 1.25, 4.05]], hatch: 1, rightOnly: true } },
+};
+function entryFor(type, seat) {
+  const E = ENTRY[type];
+  if (!E) return null;
+  if (E[seat]) return E[seat];
+  if (type === VT.APC && seat > 0) return E.rear;
+  return E.all || null;
+}
+const entryM = mat4.create(), entryT = mat4.create(), entryPts = [[0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]];
+// the way in as world points (from where the soldier stood): [from, ...the entry's points], and how many there are
+function entryPath(rv, seat, E, from) {
+  const S = VDEF[rv.type].seats[seat], D = VDEF[rv.type], B = vehicleBody(rv, riderBody);
+  let M = B;
+  if (E.tur && D.turret) {   // (turned with the turret about its pivot)
+    const pv = D.turret.pivot;
+    mat4.compose(entryT, pv[0], 0, -pv[2], rv.turret - rv.yaw, 0, 0, 1, 1, 1); mat4.multiply(entryM, B, entryT);
+    mat4.compose(entryT, -pv[0], 0, pv[2], 0, 0, 0, 1, 1, 1); mat4.multiply(entryM, entryM, entryT); M = entryM;
+  }
+  // the side nearer where they stand (in the frame the points are in), unless the way in is on one side only
+  const ix = M[0], iz = M[2], dx = from[0] - M[12], dz = from[2] - M[14];
+  const sx = E.rightOnly ? 1 : E.mirror === false ? 1 : (dx * ix + dz * iz >= 0 ? 1 : -1);
+  const pz = E.z ? S.pos[2] : 0;   // (a helicopter's door: beside the seat it goes to)
+  const n = E.pts.length;
+  for (let k = 0; k < n; k++) {
+    const q = E.pts[k];
+    mat4.transformPoint(M, q[0] * sx, q[1], -(q[2] + pz), entryPts[k + 1]);
+  }
+  // the first point beside the hull is on the ground there, not the hull's floor
+  entryPts[1][1] = map ? map.heightAt(entryPts[1][0], entryPts[1][2]) : from[1];
+  entryPts[0][0] = from[0]; entryPts[0][1] = from[1]; entryPts[0][2] = from[2];
+  return n + 1;
+}
+const entryAt = [0, 0, 0];
+// the point a share e (0..1) of the way along the path, by length; k: the segment it's on
+function alongPath(n, e, out) {
+  let L = 0;
+  for (let k = 1; k < n; k++) L += Math.hypot(entryPts[k][0] - entryPts[k - 1][0], entryPts[k][1] - entryPts[k - 1][1], entryPts[k][2] - entryPts[k - 1][2]);
+  let d = e * L;
+  for (let k = 1; k < n; k++) {
+    const a = entryPts[k - 1], b = entryPts[k], l = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+    if (d <= l || k === n - 1) { const t = l > 1e-6 ? Math.min(1, d / l) : 1; out[0] = lerp(a[0], b[0], t); out[1] = lerp(a[1], b[1], t); out[2] = lerp(a[2], b[2], t); return k; }
+    d -= l;
+  }
+  return n - 1;
+}
 function boardingSoldier(p, ro, entering, dur = BOARD_T, avoidEye = null) {
   const B = p.board, u = (G.time - B.t0) / dur;
   if (u >= 1) return false;
   const rv = entering ? G.vehicles.get(p.veh) : null;
+  const cv = entering ? rv : G.vehicles.get(B.veh), cseat = entering ? p.seat : B.seat;
+  const CS = cv && VDEF[cv.type].seats[cseat];
+  if (CS && !CS.exposed) {
+    const E = entryFor(cv.type, cseat);
+    if (!E) return false;
+    if (!cv.alive && entering) return false;
+    return closedBoarding(p, ro, entering, u, cv, cseat, E, avoidEye);
+  }
   const e = u * u * (3 - 2 * u);
   let to, toYaw;
   if (entering) { if (!rv || !rv.alive) return false; to = riderFeet(rv, p.seat, boardTo); toYaw = rv.yaw; }
@@ -4309,6 +4484,38 @@ function boardingSoldier(p, ro, entering, dur = BOARD_T, avoidEye = null) {
   a.speed = Math.sin(Math.PI * u) * 2; a.vx = a.vz = 0; a.crouch = entering ? u < 0.45 : u < 0.6;
   // one's own: not while the camera is in or at the head (it would look out from inside the helmet)
   if (avoidEye && Math.hypot(avoidEye[0] - a.x, avoidEye[1] - (a.y + (a.crouch ? 1.1 : 1.55)), avoidEye[2] - a.z) < 0.85) return true;
+  drawSoldier(a, p.id);
+  return true;
+}
+// in or out by a closed seat's hatch or door: along the way in (out: backwards, ending where the server put them),
+// climbing at the hull, sinking into a hatch; not drawn past the hatch's rim
+function closedBoarding(p, ro, entering, u, rv, seat, E, avoidEye) {
+  const from = entering ? p.board.from.pos : (boardTo[0] = p.x, boardTo[1] = p.y, boardTo[2] = p.z, boardTo);
+  const n = entryPath(rv, seat, E, from);
+  const e = u * u * (3 - 2 * u), along = entering ? e : 1 - e;
+  const k = alongPath(n, along, entryAt);
+  const a = soldierArgs.get(p) || (soldierArgs.set(p, {}), soldierArgs.get(p));
+  Object.assign(a, p);
+  a.x = entryAt[0]; a.y = entryAt[1]; a.z = entryAt[2];
+  // facing along the way (in), or out of the hull (out: the way backwards)
+  const s0 = entryPts[Math.max(0, k - 1)], s1 = entryPts[k];
+  let dx = s1[0] - s0[0], dz = s1[2] - s0[2];
+  if (Math.hypot(dx, dz) < 0.05) { dx = entryPts[n - 1][0] - entryPts[0][0]; dz = entryPts[n - 1][2] - entryPts[0][2]; }
+  const yawIn = Math.atan2(-dx, -dz);
+  a.yaw = entering ? yawIn : yawIn + Math.PI;
+  a.pitch = 0; a.dead = 0; a.cls = ro ? ro.cls : 0; a.far = false; a.veh = -1; a.seated = false; a.vx = a.vz = 0;
+  const onHull = k >= 2;   // (climbing on the hull, or going in by the door)
+  a.crouch = onHull; a.speed = onHull ? 1.2 : 2.6;
+  // past the hatch's rim (or a door's sill, in): gone in
+  if (k > E.hatch && E.hatch >= 2) {
+    const rim = entryPts[E.hatch][1], sunk = rim - a.y;
+    if (sunk > 0.75) return true;
+  } else if (E.hatch === 1 && k >= n - 1) {
+    const l = Math.hypot(entryPts[n - 1][0] - entryPts[n - 2][0], entryPts[n - 1][2] - entryPts[n - 2][2]);
+    const left = Math.hypot(entryPts[n - 1][0] - a.x, entryPts[n - 1][2] - a.z);
+    if (left < l * 0.45) return true;
+  }
+  if (avoidEye && Math.hypot(avoidEye[0] - a.x, avoidEye[1] - (a.y + 1.1), avoidEye[2] - a.z) < 0.85) return true;
   drawSoldier(a, p.id);
   return true;
 }
@@ -6188,7 +6395,7 @@ benchLabels();
 $('#benchRun').addEventListener('click', () => runBenchSuite($('#benchKind').value));
 $('#benchClose').addEventListener('click', () => benchAbort?.abort());
 
-window.BF = { get governor() { return gov; },
+window.BF = { get governor() { return gov; }, rigs: charRigs,   // (rigs, dev: the skeletons as last posed, by class)
   // BF.faces: every soldier's own face (faces.js); BF.faces.off = true draws them all as before, to compare
   faces: faceCfg,
   // BF.faceEvent(id, 'hit' | 'flinch' | 'fire' | 'talk', k): play an expression on a soldier (a debug soldier's faceId)

@@ -152,6 +152,7 @@ export class Rig {
     def.bones.forEach((b, i) => { if (b.parent < 0) restW[i].set(b.local); else mul(restW[i], restW[b.parent], b.local); });
     const L = (a, b) => len(sub(pos(restW[this.index[b]]), pos(restW[this.index[a]])));
     this.armLen = { l: [L('upperarm_l', 'lowerarm_l'), L('lowerarm_l', 'hand_l')], r: [L('upperarm_r', 'lowerarm_r'), L('lowerarm_r', 'hand_r')] };
+    this.legLen = { l: [L('thigh_l', 'calf_l'), L('calf_l', 'foot_l')], r: [L('thigh_r', 'calf_r'), L('calf_r', 'foot_r')] };
     this.restW = restW;
     const sl = pos(restW[this.index.upperarm_l]), sr = pos(restW[this.index.upperarm_r]);
     this.shoulderRest = [(sl[0] + sr[0]) / 2, (sl[1] + sr[1]) / 2, (sl[2] + sr[2]) / 2];
@@ -328,6 +329,7 @@ function sampleInto(rig, clip, u, w, mask, list = null) {   // (list: only those
 }
 
 const smooth = (cur, target, rate, dt) => cur + (target - cur) * Math.min(1, dt * rate);
+const wrapPi = (a) => { a = (a + Math.PI) % (Math.PI * 2); if (a < 0) a += Math.PI * 2; return a - Math.PI; };
 const tri = (v, a, b, c) => (v <= a || v >= c ? 0 : v < b ? (v - a) / (b - a) : (c - v) / (c - b));
 
 // grip correction frames, in the weapon's space (+X right, +Y up, -Z forward): hand bone Y = wrist -> knuckles,
@@ -357,7 +359,36 @@ export function animate(rig, p, st, dt, aimOut) {
   st.mvW = smooth(st.mvW ?? 0, p.mv ? 1 : 0, p.mv ? 18 : 10, dt);
   if (p.mv) { st.mvK = p.mv; st.mvU = p.mvU || 0; }   // (held while it fades out)
   const v = p.speed || 0;
+  const vWas = st.v ?? 0;
   st.v = smooth(st.v ?? 0, v, 8, dt);
+  // starting and stopping: the trunk leans into a pick-up of pace and back against a stop (st.acc: m/s², smoothed)
+  st.acc = smooth(st.acc ?? 0, dt > 1e-4 ? (st.v - vWas) / dt : 0, 6, dt);
+  // landing: a fall's speed kept while in the air, then a dip at the knees on touching down that sinks and recovers
+  // over ~0.4 s, deeper the harder the landing (st.landK 0..1, played as a share of the crouch)
+  if (p.airborne) { st.fallV = Math.min(st.fallV ?? 0, p.vy || 0); st.inAir = true; }
+  else if (st.inAir) { st.inAir = false; st.land = Math.min(1, Math.max(0.2, -(st.fallV ?? 0) / 9)); st.landT = 0; st.fallV = 0; }
+  if (st.land) { st.landT += dt; const t = st.landT; st.landK = st.land * (t < 0.07 ? t / 0.07 : Math.max(0, 1 - (t - 0.07) / 0.38) ** 2); if (t > 0.45) st.land = st.landK = 0; }
+  // turning on the spot: standing still the feet stay planted while the aim turns (the trunk twists to it); past
+  // ~55 degrees, or once the aim has settled 20 degrees or more off, the feet step round to it (a couple of short
+  // steps from the walk). Moving, the feet follow the aim at once. st.footYaw is what the root faces
+  const canPlant = !p.root && !p.seated && !p.prone && !p.mv && !p.airborne && !(p.dead > 0) && !p.clip && (st.v ?? 0) < 0.4;
+  const reset = st.footYaw === undefined || !!p.root || !!p.seated || !!p.clip;
+  if (reset || !canPlant) { st.footYaw = reset ? p.yaw : st.footYaw + wrapPi(p.yaw - st.footYaw) * Math.min(1, dt * 12); st.turnStep = false; }
+  else {
+    const off = wrapPi(p.yaw - st.footYaw), turning = Math.abs(wrapPi(p.yaw - (st.lastYaw ?? p.yaw))) > dt * 0.35;
+    st.aimStill = turning ? 0 : (st.aimStill || 0) + dt;
+    if (!st.turnStep && (Math.abs(off) > 0.95 || (Math.abs(off) > 0.35 && st.aimStill > 0.45))) st.turnStep = true;
+    if (st.turnStep) {
+      const step = Math.sign(off) * Math.min(Math.abs(off), dt * 3.6);
+      st.footYaw += step; st.stepPh = ((st.stepPh ?? 0) + Math.abs(step) * 0.7) % 1;
+      if (Math.abs(off) < 0.03) st.turnStep = false;
+    }
+  }
+  st.lastYaw = p.yaw;
+  st.stepW = smooth(st.stepW ?? 0, st.turnStep ? 1 : 0, st.turnStep ? 10 : 6, dt);
+  let twist = reset ? 0 : wrapPi(p.yaw - st.footYaw);
+  if (Math.abs(twist) > 1.3) { twist = Math.sign(twist) * 1.3; st.footYaw = p.yaw - twist; }   // (a snap turn: the feet carried round with it)
+  st.twist = twist;
   // travel direction relative to facing: hips turn toward it, backpedal reverses the gait
   const fx = -Math.sin(p.yaw), fz = -Math.cos(p.yaw), rx = Math.cos(p.yaw), rz = -Math.sin(p.yaw);
   let rel = 0, back = 1;
@@ -370,7 +401,8 @@ export function animate(rig, p, st, dt, aimOut) {
   st.hips = smooth(st.hips ?? 0, -rel * 0.75, 6, dt);
   st.lean = smooth(st.lean ?? 0, Math.max(-0.1, Math.min(0.1, -((p.vx || 0) * rx + (p.vz || 0) * rz) * 0.022)), 5, dt);
   // gait phase: one cycle covers a stride that grows with speed
-  const sv = st.v, stand = (1 - st.crouchT) * (1 - st.proneT), cr = st.crouchT * (1 - st.proneT), pr = st.proneT;
+  const landC = (st.landK || 0) * 0.65 * (1 - st.crouchT) * (1 - st.proneT);   // (the landing's dip: a share of the crouch)
+  const sv = st.v, stand = (1 - st.crouchT) * (1 - st.proneT) - landC, cr = st.crouchT * (1 - st.proneT) + landC, pr = st.proneT;
   const wWalk = sv <= 1.6 ? 1 : tri(sv, 0, 1.6, 5.0);
   const wRun = tri(sv, 1.6, 5.0, 7.4), wSpr = sv >= 7.4 ? 1 : tri(sv, 5.0, 7.4, 99);
   const strideT = (C.walk.frames / C.walk.fps) * wWalk + (C.run.frames / C.run.fps) * wRun + (C.sprint.frames / C.sprint.fps) * wSpr;
@@ -399,14 +431,18 @@ export function animate(rig, p, st, dt, aimOut) {
   const ground = (1 - st.airT) * alive * (1 - st.sitT) * free;
   if (p.clip && C[p.clip]) sampleInto(rig, C[p.clip], p.clipU || 0, 1, null, only);   // dev (the model lab): one clip alone at 0..1 of its length
   else {
-  sampleInto(rig, C.idle, still(C.idle), ground * stand * (1 - k) * (1 - st.aimT), null, only);
-  sampleInto(rig, C.aim, still(C.aim), ground * stand * (1 - k) * st.aimT, null, only);
+  const sw = (st.stepW || 0) * (1 - k) * 0.6;   // (turning on the spot: short steps from the walk, or the crouched walk)
+  sampleInto(rig, C.idle, still(C.idle), ground * stand * (1 - k) * (1 - st.aimT) * (1 - sw), null, only);
+  sampleInto(rig, C.aim, still(C.aim), ground * stand * (1 - k) * st.aimT * (1 - sw), null, only);
+  if (sw > 0.001) sampleInto(rig, C.walk, st.stepPh || 0, ground * stand * sw, null, only);
   sampleInto(rig, C.walk, ph, ground * stand * k * wWalk / wsum, null, only);
   sampleInto(rig, C.run, ph, ground * stand * k * wRun / wsum, null, only);
   sampleInto(rig, C.sprint, ph, ground * stand * k * wSpr / wsum, null, only);
   const kc = Math.min(1, sv / 0.5);
-  sampleInto(rig, C.crouch, still(C.crouch), ground * cr * (1 - kc), null, only);
+  const swc = (st.stepW || 0) * (1 - kc) * 0.6 * (1 - landC);
+  sampleInto(rig, C.crouch, still(C.crouch), ground * cr * (1 - kc) * (1 - swc), null, only);
   sampleInto(rig, C.crouch_walk, ph, ground * cr * kc, null, only);
+  if (swc > 0.001) sampleInto(rig, C.crouch_walk, st.stepPh || 0, ground * cr * swc, null, only);
   const kp = Math.min(1, sv / 0.3);
   sampleInto(rig, C.prone, still(C.prone), ground * pr * (1 - kp), null, only);
   sampleInto(rig, C.crawl, ph, ground * pr * kp, null, only);
@@ -433,12 +469,36 @@ export function animate(rig, p, st, dt, aimOut) {
   const root = rig.tmp;
   const backOff = st.proneT * 0.62 * (1 - dead);           // lying down the body extends forward from the hips: keep the head over the player
   if (p.root) root.set(p.root);   // a root given whole: first-person arms fixed to the camera, a rider tilted with the vehicle
-  else mat4.compose(root, p.x - fx * backOff, p.y, p.z - fz * backOff, p.yaw, 0, 0, 1, 1, 1);
+  else mat4.compose(root, p.x - fx * backOff, p.y, p.z - fz * backOff, p.yaw - twist, 0, 0, 1, 1, 1);
   const bones = rig.def.bones;
   const T = rig.tmp2, Rm = rig.R;
   // (the trunk's procedural layers, hoisted: the same for every bone)
   const body = alive * (1 - st.proneT) * (1 - st.sitT), pitch = (p.pitch || 0) * alive * (1 - st.proneT * 0.5);
   const iPel = I.pelvis, iS1 = I.spine_01, iS2 = I.spine_02, iS3 = I.spine_03, iNeck = I.neck_01, iHead = I.head;
+  // the layers on top of the clips, worked out once (all about world axes through each bone):
+  // - twist: the feet planted, the trunk turned to the aim (pelvis 0.25, the spine 0.2 / 0.25 / 0.3: their sum is the whole)
+  // - acc: leaning into a start, back against a stop
+  // - flinch (p.flinch 0..1, p.flinchX / Z the way the hit pushes, p.flinchSide its turn): the chest knocked back and
+  //   round, the head lagging, a little give at the knees (st.landK's dip)
+  // - act (p.act: 1 throw, 2 knife, 3 set down; p.actU 0..1): a throw's wind-up (turned away, leaning back) and release
+  //   (turned through, leaning in); the knife's lunge; setting a mine down, bowed over
+  const accLean = Math.max(-0.13, Math.min(0.11, -(st.acc || 0) * 0.016)) * body;
+  const fl = (p.flinch || 0) * alive, flx = p.flinchX || 0, flz = p.flinchZ || 0, flS = (p.flinchSide || 0) * fl;
+  let actYaw = 0, actPitch = 0;
+  if (p.act && alive > 0.5) {
+    const u = p.actU || 0;
+    if (p.act === 1) {   // throw: wind-up to 0.3, release at ~0.42, follow-through to 0.7, back
+      const wind = u < 0.3 ? Math.sin(u / 0.3 * Math.PI / 2) : u < 0.45 ? 1 - (u - 0.3) / 0.15 * 2 : u < 0.7 ? -1 : -1 + (u - 0.7) / 0.3;
+      actYaw = -0.55 * wind; actPitch = u < 0.3 ? 0.18 * wind : u < 0.7 ? -0.28 * Math.sin((u - 0.3) / 0.4 * Math.PI) : 0;
+    } else if (p.act === 2) {   // knife: a short lunge, turned into the stab
+      const e = Math.sin(Math.min(1, u * 1.6) * Math.PI);
+      actYaw = 0.3 * e; actPitch = -0.32 * e;
+    } else if (p.act === 3) {   // setting something down: bowed over it
+      const e = Math.sin(Math.min(1, u) * Math.PI);
+      actPitch = -0.75 * e;
+    }
+    actYaw *= body; actPitch *= body;
+  }
   for (let k = 0, n = only ? only.length : nb; k < n; k++) {   // (the body's list is in bone order too: parents first)
     const i = only ? only[k] : k;
     fromRT(Rm, rig.rot, i * 4, rig.loc, i * 3);
@@ -455,6 +515,16 @@ export function animate(rig, p, st, dt, aimOut) {
     // leaning round a corner (p.leanSide -1..1, LEAN): the spine bends to that side, most low down, the head kept nearer level
     if (p.leanSide && (i === iS1 || i === iS2 || i === iS3 || i === iNeck)) preRotateWorld(rig, i, fx, 0, fz, -p.leanSide * body * (i === iS1 ? 0.34 : i === iS2 ? 0.26 : i === iS3 ? 0.16 : -0.15));
     if (i === iS3 && p.recoil) preRotateWorld(rig, i, rx, 0, rz, p.recoil * 0.035 * alive);
+    if (twist) preRotateWorld(rig, i, 0, 1, 0, twist * (i === iPel ? 0.25 : i === iS1 ? 0.2 : i === iS2 ? 0.25 : i === iS3 ? 0.3 : 0));
+    if (accLean && (i === iS1 || i === iS2)) preRotateWorld(rig, i, rx, 0, rz, accLean * 0.5);
+    if (actYaw && (i === iS1 || i === iS2 || i === iS3)) preRotateWorld(rig, i, 0, 1, 0, actYaw * (i === iS3 ? 0.4 : 0.3));
+    if (actPitch && (i === iS1 || i === iS2 || i === iS3)) preRotateWorld(rig, i, rx, 0, rz, actPitch * (i === iS1 ? 0.45 : i === iS2 ? 0.35 : 0.2));
+    if (fl > 0.002) {
+      // (about the axis that tips the top of the bone along the push: up x push)
+      if (i === iS2 || i === iS3) preRotateWorld(rig, i, flz, 0, -flx, fl * (i === iS2 ? 0.16 : 0.12));
+      if (i === iS3) preRotateWorld(rig, i, 0, 1, 0, flS * 0.32);
+      if (i === iHead) preRotateWorld(rig, i, flz, 0, -flx, -fl * 0.1);
+    }
     // aim pitch: spread over the chest, neck and head (about the soldier's right axis)
     const share = i === iS2 ? 0.22 : i === iS3 ? 0.28 : i === iNeck ? 0.2 : i === iHead ? 0.3 : 0;
     if (share) preRotateWorld(rig, i, rx, 0, rz, pitch * share);
@@ -596,6 +666,58 @@ function armSide(rig, side, grip, wrist0, G) {
   H[12] = wrist[0]; H[13] = wrist[1]; H[14] = wrist[2];
   orientBone(rig, ha, gy, gz);
   if (!rig.reduced) refreshChildren(rig, ha);   // (the fingers: none on a body mesh)
+}
+
+// Feet on the ground (live soldiers up close: main.js): the clips stand on flat ground, so on a slope, a kerb or a
+// stair one foot hung in the air and the other went into it. Each ankle is moved by how far the ground under it is
+// from the ground at the soldier's own point (ground(x, z, y) -> height), the hips lowered by the lower foot's share
+// so the legs can reach, the knees solved by two-bone IK in the plane they bend in, and each foot tipped toward the
+// slope under it (normal(x, z) -> [nx, ny, nz], or null). k: how much (0..1, faded in and out by the caller).
+const _hip = V(), _knee = V(), _ank = V(), _tg = V(), _pole = V(), _fr = M(), _nrm = [V(), V()];
+export function footIK(rig, y0, ground, normal, k) {
+  if (k <= 0.001) return;
+  const I = rig.index, sides = ['l', 'r'], off = [0, 0];
+  for (let j = 0; j < 2; j++) {
+    const A = rig.world[I['foot_' + sides[j]]];
+    off[j] = Math.max(-0.42, Math.min(0.42, ground(A[12], A[14], y0) - y0));
+    const n = normal && normal(A[12], A[14]), N = _nrm[j];   // (asked right after its ground: whether it stands on a box)
+    if (n) { N[0] = n[0]; N[1] = n[1]; N[2] = n[2]; } else { N[0] = 0; N[1] = 1; N[2] = 0; }
+  }
+  const drop = Math.max(-0.42, Math.min(0.08, Math.min(off[0], off[1]))) * k;
+  if (Math.abs(drop) > 1e-4) {   // (the whole body down with the hips: a translation of every bone below the root)
+    for (let i = 0; i < rig.nb; i++) if (rig.parent[i] >= 0 || i === I.pelvis) rig.world[i][13] += drop;
+  }
+  for (let j = 0; j < 2; j++) {
+    const s = sides[j], iT = I['thigh_' + s], iC = I['calf_' + s], iF = I['foot_' + s];
+    const T = rig.world[iT], Cm = rig.world[iC], F = rig.world[iF];
+    _hip[0] = T[12]; _hip[1] = T[13]; _hip[2] = T[14];
+    _knee[0] = Cm[12]; _knee[1] = Cm[13]; _knee[2] = Cm[14];
+    _ank[0] = F[12]; _ank[1] = F[13]; _ank[2] = F[14];
+    const lift = off[j] * k - drop;
+    if (Math.abs(lift) < 0.004 && _nrm[j][1] > 0.9995) continue;
+    _tg[0] = _ank[0]; _tg[1] = _ank[1] + lift; _tg[2] = _ank[2];
+    // the knee's way: where it points now, off the hip-ankle line
+    const mx = (_hip[0] + _ank[0]) / 2, my = (_hip[1] + _ank[1]) / 2, mz = (_hip[2] + _ank[2]) / 2;
+    _pole[0] = _knee[0] - mx; _pole[1] = _knee[1] - my; _pole[2] = _knee[2] - mz;
+    if (len(_pole) < 1e-3) { _pole[0] = -Math.sin(0); _pole[2] = -1; }
+    normTo(_pole, _pole);
+    _fr.set(F);   // (the foot's world turn, kept: the legs move, the foot stays as the clip set it, then meets the slope)
+    const L = rig.legLen[s], E = solveElbow(_hip, _tg, L[0], L[1], _pole, _E);
+    aimBone(rig, iT, E);
+    refreshChildren(rig, iT, iC);
+    const CW = rig.world[iC]; CW[12] = E[0]; CW[13] = E[1]; CW[14] = E[2];
+    aimBone(rig, iC, _tg);
+    const FW = rig.world[iF];
+    for (let q = 0; q < 12; q++) if (q % 4 !== 3) FW[q] = _fr[q];
+    const reach = Math.min(len(subTo(_d, _tg, _hip)), L[0] + L[1] - 1e-4) / (len(subTo(_d, _tg, _hip)) || 1);
+    FW[12] = _hip[0] + (_tg[0] - _hip[0]) * reach; FW[13] = _hip[1] + (_tg[1] - _hip[1]) * reach; FW[14] = _hip[2] + (_tg[2] - _hip[2]) * reach;
+    const n = _nrm[j];
+    if (n[1] < 0.9995) {   // tipped toward the ground's slope (most of the way: a foot doesn't lie flat on a steep one)
+      const ax = n[2], az = -n[0], al = Math.hypot(ax, az);
+      if (al > 1e-5) preRotateWorld(rig, iF, ax / al, 0, az / al, Math.acos(Math.min(1, n[1])) * 0.75 * k);
+    }
+    refreshChildren(rig, iF);
+  }
 }
 
 // world position of a bone (e.g. for the weapon anchor)

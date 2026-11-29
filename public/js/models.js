@@ -322,7 +322,7 @@ function vmArm(w, G, t, hand, elbow, side) {
 
 // muzzle point in viewmodel space -> world
 export function vmMuzzle(gunMat, weapon, out, prim = 0, att = 0) {
-  const z = weapon === 1 ? -0.52 : weapon === 3 ? WEAPONS[3].muzzle : primaryWith(prim, att).muzzle,   // (past a suppressor)
+  const z = weapon === 1 ? -0.52 : weapon === 3 ? WEAPONS[3].muzzle * PISTOL_SCALE : primaryWith(prim, att).muzzle,   // (past a suppressor)
         y = weapon === 1 || weapon === 3 ? 0 : 0.012;
   return mat4.transformPoint(gunMat, 0, y, z, out);
 }
@@ -694,7 +694,14 @@ function toolPose(w, frame, k, x, y, z, yaw, wR, wL) {
 // y = 0.03, the grip down and back from (0, -0.02, 0.05); its model (build_models.py build_pistol: gun_pistol, _steel,
 // _poly, _mag) or, until that has loaded, boxes. magDrop 0..1: the magazine out of the grip (a reload).
 // Sets gripM (the right hand round the grip, as on a rifle) and foreM (the left hand cupped under it).
-function pistolMesh(w, G, magDrop = 0) {
+// The P-9 is drawn a fifth over life size (its grip, magazine and the hands' places with it): at its true 19 cm it read
+// as a toy in the soldiers' gloved hands
+export const PISTOL_SCALE = 1.2;
+const pistolS = mat4.create(), pistolSc = mat4.create();
+function pistolMesh(w, G0, magDrop = 0, pose = null) {
+  mat4.compose(pistolSc, 0, 0, 0, 0, 0, 0, PISTOL_SCALE, PISTOL_SCALE, PISTOL_SCALE);
+  const G = mat4.multiply(pistolS, G0, pistolSc);
+  if (pose) magDrop = pose.mag === 'w' ? pose.depth : 1;   // (out of the well: dropped, or in the hand below)
   if (MESH.gun_pistol !== undefined) {
     w.box(G, 0, 0, 0, 1, 1, 1, GUN, MAT.METAL, FAR ? MESH.gun_pistol_l2 ?? MESH.gun_pistol : lm('gun_pistol'));
     w.box(G, 0, 0, 0, 1, 1, 1, GUN2, MAT.METAL, FAR ? MESH.gun_pistol_poly_l2 ?? MESH.gun_pistol_poly : lm('gun_pistol_poly'));
@@ -713,6 +720,14 @@ function pistolMesh(w, G, magDrop = 0) {
   joint(tmp, G, 0, -0.045, 0.062, 0, -0.32, 0);
   joint(gripM, tmp, 0, -0.055, 0, 0, 0, 0);                                        // the right hand round the grip (2 cm lower than a rifle's: the web of the hand under the slide)
   joint(foreM, G, -0.004, -0.075, 0.02, 0, 0, 0);                                  // the left cupped under the right, wrapping the guard's front
+  if (pose) {   // reloading (PISTOL_KEYS): the left hand where the keys put it, a fresh magazine in it
+    const h = pose.hand; joint(foreM, G, h[0], h[1], h[2], h[3], h[4], h[5]);
+    if (pose.mag === 'h' && !FAR) {
+      joint(magM, foreM, 0.0, 0.05, -0.01, 0, -0.3, 0);
+      if (MESH.gun_pistol_mag !== undefined) w.box(magM, 0, 0, 0, 1, 1, 1, GUN, MAT.METAL, lm('gun_pistol_mag'));
+      else w.box(magM, 0, -0.045, 0, 0.024, 0.09, 0.036, GUN, MAT.METAL);
+    }
+  }
 }
 
 function launcherMesh(w, G, s, loaded) {
@@ -757,17 +772,68 @@ export const RELOAD_KEYS = [
   [0.96, [0, 0, 0.005, 0.02, 0.01, -0.02],             [0.0, 0.01, -0.28, 0, 0, 0],                      ['w', 0, 0]],
   [1.00, [0, 0, 0, 0, 0, 0],                           H0,                                               ['w', 0, 0]],
 ];
+// The KM-9's box: the gun held lower and nose up (100 rounds weigh), the box stripped down and out, the fresh one
+// rocked in and slapped, then the hand up over the top cover smoothing the belt down before it racks the handle.
+const H0L = [0, 0.012, -0.36, 0, 0, 0];
+export const LMG_KEYS = [
+  [0.00, [0, 0, 0, 0, 0, 0],                           H0L,                                              ['w', 0, 0]],
+  [0.06, [-0.04, 0.03, 0.06, 0.35, 0.16, 0.18],        [0.0, -0.05, -0.2, 0, 0.3, 0],                    ['w', 0, 0]],
+  [0.12, [-0.045, 0.035, 0.065, 0.38, 0.17, 0.2],      [0.0, -0.15, -0.08, 0, 0.6, 0],                   ['w', 0, 0]],   // the hand round the box
+  [0.20, [-0.045, 0.04, 0.065, 0.4, 0.18, 0.21],       [0.03, -0.4, -0.02, 0, 0.55, 0.25],               ['h', 0, 0]],   // stripped down and out
+  [0.26, [-0.045, 0.035, 0.065, 0.39, 0.17, 0.2],      [-0.08, -0.55, 0.08, 0.3, 0.3, 0.5],              ['-', 0, 0]],   // let go
+  [0.38, [-0.045, 0.03, 0.065, 0.39, 0.17, 0.2],       [-0.16, -0.62, 0.18, 0.4, 0.2, 0.6],              ['h', 0, 0]],   // the fresh box off the belt
+  [0.48, [-0.045, 0.035, 0.065, 0.39, 0.17, 0.2],      [0.0, -0.36, -0.1, 0, 0.75, 0.1],                 ['h', 0, 0]],
+  [0.54, [-0.045, 0.035, 0.065, 0.39, 0.17, 0.2],      [0.0, -0.22, -0.085, 0, 0.62, 0],                 ['w', 0.5, 0.25]],
+  [0.62, [-0.045, 0.033, 0.065, 0.39, 0.17, 0.2],      [0.0, -0.16, -0.078, 0, 0.6, 0],                  ['w', 0.1, 0]],
+  [0.66, [-0.045, 0.06, 0.065, 0.39, 0.2, 0.2],        [0.0, -0.11, -0.07, 0, 0.55, 0],                  ['w', 0, 0]],   // the slap home
+  [0.72, [-0.02, 0.03, 0.03, 0.2, 0.06, 0.05],         [-0.02, 0.085, -0.02, 0, -0.4, -0.3],             ['w', 0, 0]],   // up over the top cover
+  [0.78, [-0.02, 0.028, 0.03, 0.2, 0.06, 0.05],        [-0.02, 0.08, -0.1, 0, -0.4, -0.3],               ['w', 0, 0]],   // smoothing the belt down
+  [0.84, [-0.03, 0.05, 0.0, 0.3, 0.02, -0.15],         [-0.03, 0.07, 0.06, 0, -0.2, -0.5],               ['w', 0, 0]],   // to the charging handle
+  [0.89, [-0.03, 0.052, 0.01, 0.3, 0.02, -0.15],       [-0.03, 0.07, 0.13, 0, -0.2, -0.5],               ['w', 0, 0]],   // racked
+  [0.92, [-0.03, 0.04, -0.01, 0.3, 0.04, -0.15],       [-0.04, 0.09, 0.09, 0, -0.1, -0.5],               ['w', 0, 0]],
+  [0.97, [0, 0, 0.005, 0.02, 0.01, -0.02],             [0.0, 0.01, -0.33, 0, 0, 0],                      ['w', 0, 0]],
+  [1.00, [0, 0, 0, 0, 0, 0],                           H0L,                                              ['w', 0, 0]],
+];
+// The M-12's deep box: canted harder, the hand lower round it, the fresh one driven up with the heel of the hand,
+// then the handle racked hard and let slam.
+export const SHOTGUN_KEYS = RELOAD_KEYS.map(([t, g, h, m]) => [t, [g[0], g[1], g[2], g[3] * 1.1, g[4], g[5] * 1.25], [h[0], h[1] < -0.1 ? h[1] * 1.12 - 0.02 : h[1], h[2], h[3], h[4], h[5]], m]);
+SHOTGUN_KEYS.splice(SHOTGUN_KEYS.findIndex((k) => k[0] === 0.70), 1, [0.70, [-0.07, 0.15, 0.09, 0.66, 0.09, 0.44], [0.0, -0.09, -0.07, 0, 0.5, 0], ['w', 0, 0]]);   // (a harder slap)
+// The P-9: the gun turned in and up, the empty dropped free, a fresh one from the belt pushed up the grip with the
+// palm, then the left hand over the slide to rack it.
+const H0P = [-0.004, -0.075, 0.02, 0, 0, 0];
+export const PISTOL_KEYS = [
+  [0.00, [0, 0, 0, 0, 0, 0],                           H0P,                                              ['w', 0, 0]],
+  [0.10, [-0.03, 0.05, 0.06, 0.35, 0.22, 0.4],         [-0.08, -0.15, 0.06, 0, 0.2, 0.3],                ['w', 0, 0]],   // turned in, the left hand off
+  [0.18, [-0.09, 0.135, 0.1, 0.45, 0.5, 0.35],       [-0.12, -0.26, 0.1, 0.2, 0.3, 0.4],               ['w', 1, 0]],   // the empty falls out
+  [0.22, [-0.09, 0.13, 0.1, 0.45, 0.5, 0.35],        [-0.13, -0.3, 0.12, 0.3, 0.35, 0.45],             ['-', 0, 0]],
+  [0.40, [-0.09, 0.13, 0.1, 0.45, 0.5, 0.35],        [-0.12, -0.36, 0.15, 0.3, 0.4, 0.5],              ['h', 0, 0]],   // the fresh one from the belt
+  [0.56, [-0.09, 0.13, 0.1, 0.45, 0.5, 0.35],        [0.0, -0.2, 0.1, 0, 0.1, 0.1],                    ['w', 0.9, 0]],   // to the grip's foot
+  [0.66, [-0.09, 0.13, 0.1, 0.45, 0.5, 0.35],        [0.0, -0.14, 0.08, 0, 0, 0],                      ['w', 0, 0]],   // pushed home
+  [0.70, [-0.09, 0.15, 0.1, 0.45, 0.5, 0.35],       [0.0, -0.13, 0.08, 0, 0, 0],                      ['w', 0, 0]],
+  [0.80, [-0.015, 0.03, 0.03, 0.15, 0.1, 0.1],         [-0.02, 0.035, 0.0, 0, -0.3, -0.4],               ['w', 0, 0]],   // over the slide
+  [0.86, [-0.015, 0.032, 0.035, 0.15, 0.1, 0.1],       [-0.02, 0.035, 0.07, 0, -0.3, -0.4],              ['w', 0, 0]],   // racked
+  [0.90, [-0.01, 0.02, 0.02, 0.1, 0.06, 0.06],         [-0.04, 0.0, 0.06, 0, -0.1, -0.2],                ['w', 0, 0]],
+  [1.00, [0, 0, 0, 0, 0, 0],                           H0P,                                              ['w', 0, 0]],
+];
+// the key table a weapon reloads by (weapon 0: its primary's; the AR-7, carbine, SMG and DMR share the rifle's)
+export function reloadKeys(weapon, prim = 0) {
+  if (weapon === 3) return PISTOL_KEYS;
+  const id = PRIMARIES[prim]?.id;
+  return id === 'lmg' ? LMG_KEYS : id === 'shotgun' ? SHOTGUN_KEYS : RELOAD_KEYS;
+}
 const reloadOut = { gun: [0, 0, 0, 0, 0, 0], hand: [0, 0, 0, 0, 0, 0], mag: 'w', depth: 0, tilt: 0 };
-export function reloadPose(r) {
+export function reloadPose(r, K = RELOAD_KEYS, fore = null) {
   r = Math.max(0, Math.min(1, r));
-  let i = 0; while (i < RELOAD_KEYS.length - 2 && r > RELOAD_KEYS[i + 1][0]) i++;
-  const A = RELOAD_KEYS[i], B = RELOAD_KEYS[i + 1], u = Math.max(0, Math.min(1, (r - A[0]) / (B[0] - A[0]))), e = u * u * (3 - 2 * u);
+  let i = 0; while (i < K.length - 2 && r > K[i + 1][0]) i++;
+  const A = K[i], B = K[i + 1], u = Math.max(0, Math.min(1, (r - A[0]) / (B[0] - A[0]))), e = u * u * (3 - 2 * u);
   for (let k = 0; k < 6; k++) { reloadOut.gun[k] = A[1][k] + (B[1][k] - A[1][k]) * e; reloadOut.hand[k] = A[2][k] + (B[2][k] - A[2][k]) * e; }
   // the magazine: where it goes between keys (in the hand from a strip to a seat; in the well while it slides)
   const mA = A[3], mB = B[3];
   reloadOut.mag = mA[0] === 'w' && mB[0] === 'w' ? 'w' : mA[0] === '-' && mB[0] === 'h' ? (u > 0.6 ? 'h' : '-') : mA[0] === 'h' && mB[0] === '-' ? (u < 0.25 ? 'h' : '-') : mA[0] === 'w' && mB[0] === 'h' ? 'h' : mA[0] === 'h' && mB[0] === 'w' ? (u > 0.5 ? 'w' : 'h') : mA[0];
   reloadOut.depth = mA[0] === 'w' && mB[0] === 'w' ? mA[1] + (mB[1] - mA[1]) * e : mB[0] === 'w' ? mB[1] : 0;
   reloadOut.tilt = mA[0] === 'w' && mB[0] === 'w' ? mA[2] + (mB[2] - mA[2]) * e : mB[0] === 'w' ? mB[2] : 0;
+  // (the tables start and end with the hand on the AR-7's handguard: a primary's own, where it holds it)
+  if (fore !== null && K === RELOAD_KEYS) reloadOut.hand[2] += (fore + 0.3) * Math.max(0, 1 - r / 0.09, (r - 0.9) / 0.1);
   return reloadOut;
 }
 
@@ -949,11 +1015,14 @@ export function writeHeldWeapon(w, aimM, p) {
     joint(gripM, gunM, 0, -0.1, -0.05, 0, -0.2, 0);
     joint(foreM, gunM, 0, -0.07, -0.26, 0, 0, 0);
   } else if (p.weapon === 3) {   // the pistol: both arms out, held at eye height ahead of the chest
-    const r = p.reload ? 1 : 0;
-    joint(gunM, aimM, 0.04, 0.02 - r * 0.12, -0.46 + r * 0.14, 0, -r * 0.6, r * 0.5);
-    pistolMesh(w, gunM, r * 0.5);
+    const pose = p.reloadP >= 0 ? reloadPose(p.reloadP, PISTOL_KEYS) : null, r = !pose && p.reload ? 1 : 0;   // (the full reload, as in first person)
+    // (out at nearly arm's length, as a pistol is held: closer in, the arm had so much slack that the IK dropped the
+    // elbow out and down and the wrist bent ~100 degrees to reach the grip)
+    if (pose) { const g = pose.gun; joint(gunM, aimM, 0.04 + g[0], -0.06 + g[1], -0.44 + g[2], g[3], g[4] - 0.35, g[5]); }
+    else joint(gunM, aimM, 0.03, -0.01 - r * 0.12, -0.53 + r * 0.12, 0, -r * 0.6, r * 0.5);
+    pistolMesh(w, gunM, r * 0.5, pose);
   } else {
-    const pose = p.reloadP >= 0 ? reloadPose(p.reloadP) : null;   // the full reload, as in first person
+    const pose = p.reloadP >= 0 ? reloadPose(p.reloadP, reloadKeys(0, p.prim || 0), (PRIMARIES[p.prim || 0] || PRIMARIES[0]).fore) : null;   // the full reload, as in first person
     if (pose) { const g = pose.gun; joint(gunM, aimM, 0.1 + g[0], -0.075 + g[1], -0.24 + g[2], g[3], g[4], g[5]); }
     else joint(gunM, aimM, 0.1, -0.075, -0.24, 0, 0, 0);
     rifleMesh(w, gunM, pose ? 0 : p.reload ? 0.5 : 0, pose, p.prim || 0, false, p.att || 0);
@@ -965,6 +1034,24 @@ export function writeHeldWeapon(w, aimM, p) {
   return { grip: gripM, fore: foreM, wristR: hwR, wristL: hwL, gun: gunM };
 }
 
+// a throw in first person (v.throwU 0..1 over ~0.55 s, v.throwWhat as E.THROW's): the left hand comes off the gun
+// with the thing in it, back by the shoulder, then over and forward, letting go early (it's already in the air: the
+// throw is predicted at the press), following through low and back to the gun. In camera space: -z ahead.
+const VM_THROW = [[0, -0.1, -0.2, -0.3, 0.2], [0.14, -0.2, -0.02, -0.18, 1.1], [0.3, -0.07, 0.02, -0.55, -0.1], [0.55, -0.05, -0.26, -0.5, -0.6], [1, -0.1, -0.2, -0.3, 0.2]];
+const vmThrowM = mat4.create();
+function vmThrow(w, v) {
+  const u = v.throwU, K = VM_THROW;
+  let i = 0; while (i < K.length - 2 && u > K[i + 1][0]) i++;
+  const A = K[i], B = K[i + 1], t = Math.max(0, Math.min(1, (u - A[0]) / (B[0] - A[0]))), e = t * t * (3 - 2 * t);
+  const x = A[1] + (B[1] - A[1]) * e, y = A[2] + (B[2] - A[2]) * e, z = A[3] + (B[3] - A[3]) * e, pi = A[4] + (B[4] - A[4]) * e;
+  joint(vmThrowM, vmRoot, x, y, z, 0.3, pi, 0.6);
+  const k = u < 0.1 ? u / 0.1 : u > 0.8 ? (1 - u) / 0.2 : 1;   // (off the gun and back onto it)
+  for (let j = 0; j < 16; j++) foreM[j] += (vmThrowM[j] - foreM[j]) * k;
+  if (u < 0.2) {   // still in the hand
+    joint(tmp, foreM, 0.0, 0.05, -0.02, 0, 0, 0);
+    if (v.throwWhat === 3) kitMesh(w, tmp); else if (v.throwWhat === 4) smokeCanMesh(w, tmp); else grenadeMesh(w, tmp);
+  }
+}
 function writeViewModelMesh(w, v) {
   const t = TEAM[v.team] || TEAM[0];
   mat4.compose(vmRoot, v.camPos[0], v.camPos[1], v.camPos[2], v.yaw, v.pitch, 0, 1, 1, 1);
@@ -973,13 +1060,13 @@ function writeViewModelMesh(w, v) {
   let ox = 0.13 * hip + bx + v.sway[0] * 0.6, oy = -0.14 * hip - 0.083 * ads + by + v.sway[1] * 0.6, oz = -0.48 * hip - 0.27 * ads + v.recoil * 0.06;
   let yaw = v.sway[0] * 1.5 + v.sprint * 0.55, pitch = v.recoil * 0.25 - v.sprint * 0.35 + v.sway[1] * 1.2, roll = v.sprint * 0.35;
   if (v.weapon === 1) { oy = -0.17 * hip - 0.09 * ads + by; ox = 0.2 * hip + 0.03 * ads + bx; }
-  if (v.weapon === 3) {   // the pistol: out at arm's length, low and a little right at the hip; aimed, its sights on the eye (y = 0.03)
-    ox = 0.13 * hip + bx + v.sway[0] * 0.5; oy = -0.16 * hip - 0.03 * ads + by + v.sway[1] * 0.5; oz = -0.56 * hip - 0.56 * ads + v.recoil * 0.05;
+  if (v.weapon === 3) {   // the pistol: out at arm's length, low and a little right at the hip; aimed, its sights on the eye (y = 0.03, times PISTOL_SCALE)
+    ox = 0.13 * hip + bx + v.sway[0] * 0.5; oy = -0.16 * hip - 0.03 * PISTOL_SCALE * ads + by + v.sway[1] * 0.5; oz = -0.56 * hip - 0.56 * ads + v.recoil * 0.05;
     yaw += 0.12 * hip; pitch += v.recoil * 0.35;   // (at the hip the muzzle turned in a little, its side to the eye; a pistol's muzzle flips up)
   }
   let magDrop = 0, pose = null;
-  if (v.reload >= 0 && v.weapon === 0) {   // the rifle: the full reload (reloadPose)
-    pose = reloadPose(v.reload);
+  if (v.reload >= 0 && (v.weapon === 0 || v.weapon === 3)) {   // a primary or the pistol: the full reload (reloadPose, its weapon's keys)
+    pose = reloadPose(v.reload, reloadKeys(v.weapon, v.prim || 0), v.weapon === 0 ? (PRIMARIES[v.prim || 0] || PRIMARIES[0]).fore : null);
     const g = pose.gun;
     ox += g[0]; oy += g[1]; oz += g[2]; yaw += g[3]; pitch += g[4]; roll += g[5];
   } else if (v.reload >= 0) {
@@ -987,7 +1074,25 @@ function writeViewModelMesh(w, v) {
     roll += e * 0.6; pitch -= e * 0.25; oy -= e * 0.05;
     magDrop = rifleMagazineDrop(r);
   }
-  oy -= v.switchT * 0.3; pitch -= v.switchT * 0.8;
+  // sprinting: each weapon carried its own way - a long gun across the chest, swinging with the stride; the pistol
+  // up at high ready, muzzle skyward; the launcher back on the shoulder (the defaults above are the long gun's)
+  if (v.sprint > 0.01) {
+    const sp = v.sprint, sb = Math.sin(v.bob), cb = Math.cos(v.bob * 2);
+    if (v.weapon === 3) { yaw -= sp * 0.45; pitch += sp * 1.25; roll -= sp * 0.3; oy += sp * 0.02; ox -= sp * 0.05; oz += sp * 0.12; }
+    else if (v.weapon === 1) { yaw -= sp * 0.4; pitch += sp * 0.5; roll -= sp * 0.25; oy += sp * 0.05; oz += sp * 0.08; }
+    yaw += sb * 0.07 * sp; roll += sb * 0.06 * sp; oy += cb * 0.008 * sp; ox += sb * 0.012 * sp;
+  }
+  // a weapon put away and the next drawn (v.stowK 0 ready .. 1 out of sight, v.stowW the weapon it applies to): each
+  // its own way - a long gun dropped away low right, rolling; the pistol down to the hip, muzzle down; the launcher
+  // swung back up over the shoulder; the knife down and in. Drawing settles with a small overshoot. The other dips
+  // (the wrench, a wall vaulted, a kit thrown) are the long gun's.
+  const sk = Math.max(v.stowK || 0, v.switchT || 0), sW = v.stowK ? v.stowW : 0;
+  if (sk > 0) {
+    const settle = v.drawing ? Math.sin(Math.PI * Math.min(1, sk * 2.2)) * (1 - sk) * 0.12 : 0;
+    if (sW === 3) { oy -= sk * 0.34; ox += sk * 0.05; oz += sk * 0.12; pitch -= sk * 1.35 - settle; roll += sk * 0.2; }
+    else if (sW === 1) { oy += sk * 0.08; ox += sk * 0.12; oz += sk * 0.3; pitch += sk * 0.7 + settle; roll -= sk * 0.45; yaw -= sk * 0.2; }
+    else { oy -= sk * 0.32; ox += sk * 0.08; pitch -= sk * 0.9 - settle; roll += sk * 0.6; yaw += sk * 0.25; }
+  }
   oy -= v.sprint * 0.04;
   if (v.tool >= 0) {   // an engineer at work (main.js: the gun dipped out first, then the wrench comes up)
     // the wrench held as the knife is, low right, turned to and fro on a bolt ahead; the left hand braced beside it
@@ -1008,7 +1113,8 @@ function writeViewModelMesh(w, v) {
   if (v.weapon === 2) {
     // knife: right hand only, held low right; a stab drives it forward and toward the centre
     const st = v.stab || 0, thrust = Math.sin(Math.min(1, (1 - st) * 1.6) * Math.PI) * (st > 0 ? 1 : 0);
-    joint(gripM, vmRoot, 0.15 - thrust * 0.1 + bx, -0.2 + thrust * 0.07 + by, -0.36 - thrust * 0.3, 0.25 - thrust * 0.2 + yaw * 0.5, -HALF_PI + 0.55 + thrust * 0.25 + pitch * 0.5, -0.3 + roll * 0.5);
+    const kd = sk > 0 && (!v.stowK || sW === 2) ? sk : 0;   // (drawn or put away: up from low in)
+    joint(gripM, vmRoot, 0.15 - thrust * 0.1 + bx - kd * 0.06, -0.2 + thrust * 0.07 + by - kd * 0.3, -0.36 - thrust * 0.3 + kd * 0.08, 0.25 - thrust * 0.2 + yaw * 0.5, -HALF_PI + 0.55 + thrust * 0.25 + pitch * 0.5 + kd * 0.8, -0.3 + roll * 0.5);
     knife(w, gripM);
     if (v.skinArms) {   // the left hand stays down out of view
       v.hands = { grip: gripM, fore: null, wristR: pt(gripM, 0.03, 0.05, 0.06, [0, 0, 0]), wristL: null };
@@ -1025,7 +1131,7 @@ function writeViewModelMesh(w, v) {
     joint(foreM, G, 0, -0.035, -0.27, 0, 0, 0);
     rElbow = [0.1, -0.26, 0.36]; lElbow = [-0.16, -0.27, 0.0];
   } else if (v.weapon === 3) {
-    pistolMesh(w, G, magDrop);
+    pistolMesh(w, G, magDrop, pose);
     rElbow = [0.06, -0.22, 0.34]; lElbow = [-0.14, -0.24, 0.3];
   } else {
     const P = PRIMARIES[v.prim || 0] || PRIMARIES[0], W = primaryWith(v.prim || 0, v.att || 0);
@@ -1036,8 +1142,9 @@ function writeViewModelMesh(w, v) {
     const lh = pose ? Math.min(1, Math.max(0, -pose.hand[1] / 0.4)) : 0;
     rElbow = [0.085, -0.21, 0.4]; lElbow = [-0.1 + (pose ? pose.hand[0] : 0), -0.42 - lh * 0.15, -0.02 + lh * 0.12];
   }
+  if (v.throwU >= 0 && v.throwU < 1) vmThrow(w, v);   // the left hand off the gun, lobbing (grenade, smoke, kit)
   if (v.skinArms) {   // the character's own arms reach these grips (main.js poses them by IK)
-    v.hands = { grip: gripM, fore: foreM, wristR: pt(gripM, 0.03, 0.05, 0.06, [0, 0, 0]), wristL: pt(foreM, -0.03, -0.06, 0.065, [0, 0, 0]) };
+    v.hands = { grip: gripM, fore: foreM, wristR: pt(gripM, 0.03, 0.05, 0.06, [0, 0, 0]), wristL: pt(foreM, -0.03, -0.06, 0.065, [0, 0, 0]), reach: v.weapon === 3 ? 1 : 0 };   // (reach: the pistol, held at arm's length)
     return vmGun;
   }
   w.box(gripM, 0, 0, 0, 1, 1, 1, GLOVE, MAT.CLOTH, MESH.hand_grip);
