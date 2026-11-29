@@ -4,8 +4,11 @@
 // on the next refresh the main thread is free for and the GPU queue allows.
 //
 // A device: { hz = 60, hzAt(t), cpu(effect, t) ms, cpuGain = 0.08 (saving per CPU level), out = 0 ms of work outside
-// the frame (sockets, GC), gpu(scale, effect, t) ms }. A controller: { tick(now), draw(now) -> bool, frame(dt, work),
-// view() -> { scale, effect, cpu } }.
+// the frame (sockets, GC), gpu(scale, effect, t) ms, serial: the next callback waits for the GPU too (Safari on an
+// iPhone: a frame costs its work plus its GPU time, not the larger of the two), capAt(t): a browser's own cap on
+// callbacks (fps, 0 none: iOS Low Power Mode's 30), timed off the refresh grid - a callback comes when the cap's
+// interval has passed and the page is free, not at a refresh }. A controller: { tick(now),
+// draw(now) -> bool, frame(dt, work), view() -> { scale, effect, cpu } }.
 
 export function rng(seed) { let s = seed >>> 0; return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296); }
 
@@ -32,7 +35,8 @@ export function play(D, ctl, { secs = 600, seed = 7, clock = null, watch = null 
       if (t > secs / 2) { out.intervals.push(dt); out.scale += v.scale; out.effect += v.effect; out.cpu += v.cpu || 0; out.n++; }
       watch?.(t, v, dt);
     }
-    next = (Math.floor(Math.max(end, gpuFree - V, now + 0.2) / V + 1e-7) + 1) * V;
+    const free = Math.max(end, D.serial ? gpuFree : gpuFree - V, now + 0.2), cap = D.capAt?.(t);
+    next = cap ? Math.max(free + 0.5, now + 1000 / cap) : (Math.floor(free / V + 1e-7) + 1) * V;
   }
   const iv = out.intervals, s = [...iv].sort((a, b) => a - b), mean = iv.reduce((a, b) => a + b, 0) / iv.length;
   let uneven = 0;

@@ -151,6 +151,21 @@ test('governor: an outside 30 fps limit is probed, taken as the pace, and costs 
   assert.ok(o.scale >= calm.scale - 0.02 && o.effect <= calm.effect + 0.1, `${o.scale}/${o.effect} vs ${calm.scale}/${calm.effect}`);
 });
 
+test('governor: a browser cap whose frames come unevenly is found from its callbacks, from a 30 fps start', () => {
+  // iOS Low Power Mode on a 60 Hz display: callbacks at most 30 a second, off the refresh grid, and a slowed CPU whose
+  // frames now and then take longer than that (35-45 ms) - neither steady nor well over 30 fps's slot, so the probe
+  // for steady intervals never ran, and Auto went on trying 60 fps and stepping the GPU down for nothing
+  let seed = 5; const R = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const D = { cls: 'phone', hz: 60, out: 0.5, serial: true, capAt: () => 30, cpu: () => 9 * (0.7 + 0.8 * R() ** 2) + (R() < 0.15 ? 14 + 8 * R() : 0), gpu: () => 10 };
+  let ext = null;
+  const G = gov({ device: 'phone', onExternal: (f) => { ext = f; } });
+  G.k = 1;   // (a saved profile's 30 fps)
+  run(D, G, 120);
+  assert.equal(ext, 30);
+  assert.equal(Math.round(1000 / G.pacer.limit), 30);
+  assert.equal(G.pacer.tiers().length, 1);
+});
+
 test('governor: severe overload is relieved within 2 s', () => {
   let relieved = null, win = [], t0 = 30;
   run({ ...phone, gpu: (s, e, t) => phone.gpu(s, e) * (t >= 30 ? 3 : 1) }, gov({ device: 'phone' }), 60, (t, v, dt) => {

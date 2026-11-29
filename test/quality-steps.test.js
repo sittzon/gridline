@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { GPU_STEPS, gpuStepsFor } from '../public/js/quality-steps.js';
+import { GPU_STEPS, gpuStepsFor, uselessSteps } from '../public/js/quality-steps.js';
 
 // the renderer's preset and relief tables, taken from its source (it only loads in a browser)
 const src = fs.readFileSync(new URL('../public/js/renderer.js', import.meta.url), 'utf8');
@@ -64,4 +64,20 @@ test('Intel D3D11 desktop Auto reaches zero MSAA and drops near grass before 80%
   assert.equal(gpuStepsFor('desktop', 'ANGLE (Apple, ANGLE Metal Renderer: Apple M1 Pro)'), GPU_STEPS.desktop);
   assert.equal(gpuStepsFor('desktop', 'ANGLE (Intel, Intel Iris OpenGL)'), GPU_STEPS.desktop);
   assert.equal(gpuStepsFor('phone', intelRenderer), GPU_STEPS.phone);
+});
+
+test('steps a device measured no cheaper are left out, over its views and runs', () => {
+  // an iPhone's two full benchmarks (town, field; ms per frame, the phone list's steps in order): the four lowest steps
+  // came out at 9-11 ms, and which was dearest changed from run to run
+  const defs = GPU_STEPS.phone.steps.map((st) => st.join(' '));
+  const table = (ms) => ms.map((frame, i) => ({ def: defs[i], frame }));
+  const run1 = [table([18.4, 15.2, 13.2, 11.0, 10.7, 10.3, 10.0, 10.7, 10.9, 8.8]), table([25.4, 18.9, 17.7, 14.2, 13.3, 11.2, 10.0, 10.7, 10.9, 9.6])];
+  const run2 = [table([19.6, 15.7, 14.1, 11.6, 11.2, 9.6, 10.4, 10.8, 8.1, 10.1]), table([25.8, 19.0, 18.0, 14.2, 13.4, 11.1, 8.8, 8.5, 10.1, 11.0])];
+  assert.deepEqual(uselessSteps([...run1, ...run2]), [defs[4], defs[7], defs[8], defs[9]]);
+  // a step is set against the cheapest better step that stays, not only the one above it
+  assert.deepEqual(uselessSteps([table([20, 16, 12, 12.5, 12.2, 11.9, 9, 8, 7, 6])]), [defs[3], defs[4], defs[5]]);
+  // every step paying: none left out; the first never; nothing measured: nothing
+  assert.deepEqual(uselessSteps([table([20, 18, 16, 14, 12, 10, 9, 8, 7, 6])]), []);
+  assert.deepEqual(uselessSteps([table([10, 30, 30, 30, 30, 30, 30, 30, 30, 30])]), defs.slice(1));
+  assert.deepEqual(uselessSteps([]), []);
 });

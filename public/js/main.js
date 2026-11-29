@@ -40,7 +40,7 @@ import { lerp, lerpAngle, clamp, mat4, wrapAngle, dirFromAngles, smoothstep } fr
 import { levelLabel } from '/shared/levels.js';
 import { decodeMap } from '/shared/mapfile.js';
 import { CpuDetail, soldierPoseDue } from './detail.js';
-import { gpuStepsFor } from './quality-steps.js';
+import { gpuStepsFor, uselessSteps } from './quality-steps.js';
 import { biome, skyWord as biomeSkyWord } from '/shared/biomes.js';
 import { SampleBank } from '/fieldkit/audio/samples.js';
 import { MusicTrack } from '/fieldkit/audio/music.js';
@@ -4927,9 +4927,30 @@ function fpsCap() { return gov ? gov.fps : 60; }
 // a chosen preset leaves it the resolution, a chosen resolution the effects, a chosen frame rate the rest. "Auto
 // prefers" shapes the step list (gpuPolicy). ?perf shows its state and last decisions.
 let gov = null, browserCapShown = false, qualityGpuName = '';
-// the GPU steps for the settings: the device class's list, with what the player pinned taken out of it
+// steps this device's full benchmarks found buy nothing (uselessSteps: over the views of its last three runs, no
+// cheaper than a better step), kept per device class and GPU in gl.uselessSteps with the timings they came from;
+// Auto leaves them out - on an iPhone the steps below 0.85 of the pixels at relief 7 cost as much as it
+const USELESS_KEY = 'gl.uselessSteps', USELESS_RUNS = 3;
+const uselessId = () => `${deviceClass()}|${qualityGpuName}`;
+function savedSteps() {
+  try { const v = JSON.parse(localStorage.getItem(USELESS_KEY) || 'null'); return v?.id === uselessId() && Array.isArray(v.defs) && Array.isArray(v.runs) ? v : null; } catch { return null; }
+}
+const savedUseless = () => savedSteps()?.defs || [];
+// a full run's step timings (one table per view) added to the last runs', and what they say now
+function addStepRun(views) {
+  const runs = [...(savedSteps()?.runs || []), views.map((v) => v.rows.map(({ def, frame }) => ({ def, frame })))].slice(-USELESS_RUNS);
+  const defs = uselessSteps(runs.flat());
+  try { localStorage.setItem(USELESS_KEY, JSON.stringify({ id: uselessId(), runs, defs })); } catch {}
+  return defs;
+}
+// the GPU steps for the settings: the device class's list less the steps that buy nothing here, with what the
+// player pinned taken out of it
 function gpuPolicy() {
-  const base = gpuStepsFor(deviceClass(), qualityGpuName), fit = (i, from, to) => Math.round(i * Math.max(0, to - 1) / Math.max(1, from - 1));
+  const fit = (i, from, to) => Math.round(i * Math.max(0, to - 1) / Math.max(1, from - 1));
+  // (keep, trial and start stay on the steps they named: a step left out moves them to the kept one before it)
+  const all = gpuStepsFor(deviceClass(), qualityGpuName), useless = savedUseless(), kept = all.steps.map((st) => !useless.includes(st.join(' ')));
+  const at = (i) => kept.slice(0, i + 1).filter(Boolean).length - 1;
+  const base = { ...all, steps: all.steps.filter((_, i) => kept[i]), keep: at(all.keep), trial: at(all.trial), start: at(all.start) };
   let steps = base.steps;
   if (settings.gfx !== 'auto') {   // effects pinned: the preset as chosen, the resolution steps only
     steps = [...new Set(base.steps.map((st) => st[0]))].map((sc) => [sc, settings.gfx, 0]);
@@ -6062,6 +6083,9 @@ async function runBenchSuite(kind = 'quick') {
       result.steps ||= st;
       (result.stepsBy ||= {})[view] = st;
     }
+    // the full suite (two views): with this device's last runs, the steps that buy nothing leave Auto's list
+    const by = Object.values(result.stepsBy || {});
+    if (by.length >= 2) result.useless = addStepRun(by);
     if (suite.lights) {   // the lamps: the same view by day and at night (drawn over the server's hour, as BF.env does)
       const envWas = G.envOverride;
       try {
@@ -6087,6 +6111,7 @@ async function runBenchSuite(kind = 'quick') {
     $('#benchClose').textContent = 'Close';
   } finally {
     G.benching = false; G.benchFreeze = false; benchAbort = null;
+    if (result.useless && gov) { const P = gpuPolicy(); renderer.maxScale = Math.max(...P.steps.map((st) => st[0])); gov.setPolicy(P); }   // (Auto's list without them, from now on)
     $('#benchClose').onclick = () => { box.hidden = true; $('#menu').hidden = hidden.menu || G.inGame; $('#pause').hidden = hidden.pause; };
   }
 }
@@ -6151,7 +6176,7 @@ function benchTable(r) {
     for (const [, st] of by) { const x = st.rows[i]; h += `<td>${x ? `${x.frame} ms` : '-'}</td>${fit ? `<td>${x?.fit !== undefined ? `${x.fit} ms` : '-'}</td>` : ''}`; }
     h += '</tr>';
   }
-  return h + `</table>${r.views.some((v) => v.split) ? '<div class="note">Triangles: the pass with a trivial shader (for buildings also the depth pre-pass). Shading: what the real shader adds.</div>' : ''}${r.views.some((v) => v.floor) ? '<div class="note">Floor: the mean over the views of a frame with every pass off; the shadow map and cloud dome rows are what each adds alone.</div>' : ''}${fit ? `<div class="note">Frame: targets allocated at the top step's size (${esc(r.steps.rows[0]?.alloc ?? '')}), as Auto has them. Fitted: allocated at the step's own size.</div>` : ''}${r.steps.flat.length ? `<div class="note">Steps no cheaper than the one above: ${r.steps.flat.join(', ')}</div>` : ''}`;
+  return h + `</table>${r.views.some((v) => v.split) ? '<div class="note">Triangles: the pass with a trivial shader (for buildings also the depth pre-pass). Shading: what the real shader adds.</div>' : ''}${r.views.some((v) => v.floor) ? '<div class="note">Floor: the mean over the views of a frame with every pass off; the shadow map and cloud dome rows are what each adds alone.</div>' : ''}${fit ? `<div class="note">Frame: targets allocated at the top step's size (${esc(r.steps.rows[0]?.alloc ?? '')}), as Auto has them. Fitted: allocated at the step's own size.</div>` : ''}${r.steps.flat.length ? `<div class="note">Steps no cheaper than the one above: ${r.steps.flat.join(', ')}</div>` : ''}${r.useless ? `<div class="note">${r.useless.length ? `Auto leaves out on this device: ${r.useless.map((d) => esc(d)).join(', ')} (over this device's last runs, under 5% cheaper than a better step)` : 'Every step pays: Auto keeps them all.'}</div>` : ''}`;
 }
 // the choices say how long a run takes: measured on an iPhone, then this device's own last run (gl.benchSecs.*)
 function benchLabels() {

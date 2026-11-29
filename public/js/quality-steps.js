@@ -37,3 +37,24 @@ export function gpuStepsFor(device, renderer = '') {
   if (device === 'desktop' && /\bIntel\b.*\bDirect3D11\b/i.test(renderer) && !/\b(?:Arc|SwiftShader)\b/i.test(renderer)) return INTEL_D3D11;
   return GPU_STEPS[device];
 }
+
+// The steps a device's own benchmarks found buy nothing. tables: the step timings of one or more runStepBench results
+// (views, and runs: [{ def, frame }] each, def the step joined with spaces). Each step's frame time is its mean over
+// the tables, and a step is left out when it costs at least `margin` of the cheapest better step that stays: one
+// timing of a step jumps by a millisecond in ten from view to view and run to run (an iPhone's lowest four steps
+// all came out at 9-11 ms, which of them was dearest changing from run to run), so neither one table nor the step
+// just above decides. The first step always stays. Returns the defs left out.
+export function uselessSteps(tables, margin = 0.95) {
+  tables = tables.filter((rows) => rows?.length);
+  if (!tables.length) return [];
+  const mean = (def) => { const v = tables.map((rows) => rows.find((r) => r.def === def)?.frame).filter((f) => f > 0); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; };
+  const out = [];
+  let best = Infinity;
+  for (const [i, { def }] of tables[0].entries()) {
+    const ms = mean(def);
+    if (ms == null) continue;
+    if (i > 0 && ms >= best * margin) out.push(def);
+    else best = Math.min(best, ms);
+  }
+  return out;
+}
