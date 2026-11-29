@@ -4,7 +4,7 @@ import { Effects, LEAF, LEAF_COLS } from './particles.js';
 import { streamMeshes } from '/fieldkit/assets/meshes.js';
 import { RELOAD_KEYS, ShapeWriter, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR } from './models.js';
 import { loadCharacters, Rig, animate, armIK, writePalette, bonePos, boneMat, WHEEL_GRIP } from './characters.js';
-import { faceOf, faceCfg, lookFrame } from './faces.js';
+import { faceOf, faceCfg, lookFrame, faceEvent } from './faces.js';
 import { Audio } from './audio.js';
 import { Voices } from './voices.js';
 import { houseDetail } from './houses.js';
@@ -363,6 +363,7 @@ function drawSoldier(p, key) {
   A.leanSide = p.alive !== 0 ? p.lean || 0 : 0;
   A.mv = p.mv || 0; A.mvU = A.mv ? (G.time - (p.mvAt ?? G.time)) / MOVE_SECS[A.mv] : 0;
   A.deathVar = p.fallVar ?? (typeof p.id === 'number' ? (p.id + Math.floor((p.deadAt || 0) * 7)) % 3 : undefined); A.face = p.face;
+  A.id = p.id; A.faceId = p.faceId;   // (whose face: faces.js - its shape, habits and expressions)
   A.clip = p.clip || null; A.clipU = p.clipU || 0;   // dev (the model lab, BF.debugSoldiers): one clip at a point of it
   A.body = body && !window.BF?.fullRigs;   // (BF.fullRigs, dev: every soldier on all 67 bones, to compare)
   animate(rig, A, st, animDt);
@@ -385,7 +386,11 @@ function drawSoldier(p, key) {
     else if (working) mat4.compose(aimM, mx, my, mz, p.yaw, -0.2, 0, 1, 1, 1);   // (the wrench works low in front: toolPose)
     else {
       const kb = recoil * 0.035, sy = Math.sin(p.yaw), cy = Math.cos(p.yaw);
-      mat4.compose(aimM, mx + sy * kb, my + 0.035, mz + cy * kb, p.yaw + st.runT * 0.45, (p.pitch || 0) - reloadDip - st.runT * 0.75 + recoil * 0.03, 0, 1, 1, 1);
+      // the stock in the right shoulder's pocket, not the middle of the chest; at rest (low ready) the muzzle a little
+      // down and in toward the middle and the gun canted, so the right wrist meets the pistol grip straight rather than
+      // bent round it (it had read as a twisted hand); aimed, it straightens out along the aim
+      const ready = (1 - (st.aimT || 0)) * (1 - st.runT), side = 0.035 + 0.02 * (st.aimT || 0);
+      mat4.compose(aimM, mx + sy * kb + cy * side, my + 0.035, mz + cy * kb - sy * side, p.yaw + st.runT * 0.45 + ready * 0.1, (p.pitch || 0) - reloadDip - st.runT * 0.75 + recoil * 0.03 - ready * 0.12, ready * 0.1, 1, 1, 1);
     }
     const ww = writerFor(p.x, p.y + 1, p.z, 1.2);
     const hw = writeHeldWeapon(ww || dynShadow, aimM, heldArgs(p, reloadP, !ww || ww === dynShadow || dist > 30, dist > 9, working));
@@ -2548,7 +2553,7 @@ function onEvents(r) {
         G.events.push({ tick, type, k, v, w });
         break;
       }
-      case E.HIT: { r.u8(); const dmg = r.u8(), f = r.u8(); hud.hitmarker(f & 1, f & 2, BLAST_KW.has(f >> 2), dmg); audio.hit(f & 1, f & 2); break; }
+      case E.HIT: { const victim = r.u8(), dmg = r.u8(), f = r.u8(); faceEvent(victim, 'hit', f & 1 ? 1 : Math.min(1, 0.5 + dmg / 60)); hud.hitmarker(f & 1, f & 2, BLAST_KW.has(f >> 2), dmg); audio.hit(f & 1, f & 2); break; }
       case E.VHIT: { const vt = G.vehicles.get(r.u8())?.type, dmg = r.u16(), dead = r.u8(); hud.hitmarker(false, dead); hud.vehicleHit(dmg); audio.vehicleHit(!!VDEF[vt]?.armour, dmg <= 1, dead); if (dead) hud.notice('VEHICLE DESTROYED  +300', '#f2c14e', 2.5, 2); break; }
       case E.DAMAGE: {
         const a = r.u8(), dmg = r.u8(), x = r.pos(), z = r.pos(), kind = r.u8();
@@ -2686,7 +2691,16 @@ function workStroke(x, y, z, yaw, pos) {
 }
 // E.AID: someone helped us (or a teammate took our kit): a line above the health, and a sound
 // a callout from our own team over the squad radio (voices.js): only in play, never on the title's view of the battle
-function say(line, who) { if (G.inGame && !net.spectate && G.team >= 0) voices.say(line, G.team, who); }
+function say(line, who) { if (G.inGame && !net.spectate && G.team >= 0 && voices.say(line, G.team, who)) faceEvent(who, 'talk', voices.lastSecs || 1); }
+// faces (faces.js): the soldier a round struck at (x, y, z) winces; soldiers near a blast are startled
+function faceHitAt(x, y, z, k = 0.8) {
+  let best = null, bd = 0.8;
+  for (const p of G.remote.values()) { if (!p.alive) continue; const d = Math.hypot(p.x - x, p.z - z); if (d < bd && y > p.y - 0.2 && y < p.y + 2.1) { bd = d; best = p; } }
+  if (best) faceEvent(best.id, 'hit', k);
+}
+function faceBlast(x, y, z, reach = 14) {
+  for (const p of G.remote.values()) { if (!p.alive) continue; const d = Math.hypot(p.x - x, p.y - y, p.z - z); if (d < reach) faceEvent(p.id, d < 4 ? 'hit' : 'flinch', d < 4 ? 0.7 : 1 - d / reach); }
+}
 
 function onAid(kind, by, n) {
   const who = G.roster.get(by)?.name || '';
@@ -2732,19 +2746,19 @@ function processEvents(renderTick) {
       if (e.pellet) {   // a shotgun's other pellets: where each lands (the first pellet's event made the report)
         if (e.kind) fx.impact(e.x, e.y, e.z, e.nx, e.ny, e.nz, e.kind, null, e.surface);
         if (e.kind === HIT.BOX) addHitDecal(e.x, e.y, e.z, e.nx, e.ny, e.nz);
-        if (e.kind === HIT.PLAYER) bloodSpray(e.x, e.y, e.z, ...dirTo(m, e), 0.6);
+        if (e.kind === HIT.PLAYER) { bloodSpray(e.x, e.y, e.z, ...dirTo(m, e), 0.6); faceHitAt(e.x, e.y, e.z); }
         continue;
       }
       if (e.w === 2) {   // knife stab
         if (rp) rp.stabT = 1;
         audio.knife([e.x, e.y, e.z], e.kind);
         if (e.kind) fx.impact(e.x, e.y, e.z, e.nx, e.ny, e.nz, e.kind, null, e.surface);
-        if (e.kind === HIT.PLAYER) bloodSpray(e.x, e.y, e.z, -e.nx, -e.ny, -e.nz, 0.7);
+        if (e.kind === HIT.PLAYER) { bloodSpray(e.x, e.y, e.z, -e.nx, -e.ny, -e.nz, 0.7); faceHitAt(e.x, e.y, e.z, 1); }
         continue;
       }
       const quiet = e.w === 0 && !!rp && primaryWith(rp.prim || 0, rp.att || 0).quiet;   // (a suppressor: a faint flash, no minimap mark, heard only close by)
       if (!quiet) fx.muzzle(m[0], m[1], m[2], ...dirTo(m, e), e.w === 1);
-      if (rp) rp.shotAt = G.time;
+      if (rp) { rp.shotAt = G.time; faceEvent(e.id, 'fire'); }
       scareBirds(m[0], m[2], e.w === 1 ? 110 : 60);
       if (e.w === 0 || e.w === 3) {   // a primary or the pistol
         const GW = e.w === 3 ? WEAPONS[3] : primaryWith(rp?.prim || 0, rp?.att || 0);
@@ -2752,7 +2766,7 @@ function processEvents(renderTick) {
         if ((!rp || rp.shotN % 4 === 1) && e.w === 0 && !GW?.pellets) fx.tracer(m[0], m[1], m[2], e.x, e.y, e.z, 1.1);   // every 4th round is a tracer (no shot: pellets)
         if (e.kind) fx.impact(e.x, e.y, e.z, e.nx, e.ny, e.nz, e.kind, null, e.surface);
         if (e.kind === HIT.BOX) addHitDecal(e.x, e.y, e.z, e.nx, e.ny, e.nz);
-        if (e.kind === HIT.PLAYER) bloodSpray(e.x, e.y, e.z, ...dirTo(m, e));
+        if (e.kind === HIT.PLAYER) { bloodSpray(e.x, e.y, e.z, ...dirTo(m, e)); faceHitAt(e.x, e.y, e.z); }
         audio.shot(m, 0, false, GW?.sound);
         if (e.kind) audio.impact([e.x, e.y, e.z], e.kind, e.surface, true);
         const eye = camEye();
@@ -2776,7 +2790,7 @@ function processEvents(renderTick) {
         if (rv.shotN % 3 === 1) fx.tracer(m[0], m[1], m[2], e.x, e.y, e.z, 1.3);   // MG belts: every 3rd round
         if (e.kind) fx.impact(e.x, e.y, e.z, e.nx, e.ny, e.nz, e.kind, null, e.surface);
         if (e.kind === HIT.BOX) addHitDecal(e.x, e.y, e.z, e.nx, e.ny, e.nz);
-        if (e.kind === HIT.PLAYER) bloodSpray(e.x, e.y, e.z, d[0], d[1], d[2], 1.2);
+        if (e.kind === HIT.PLAYER) { bloodSpray(e.x, e.y, e.z, d[0], d[1], d[2], 1.2); faceHitAt(e.x, e.y, e.z, 1); }
         audio.mg(m, false);
         if (e.kind) audio.impact([e.x, e.y, e.z], e.kind, e.surface, true);
         const eye = camEye();
@@ -2806,6 +2820,7 @@ function processEvents(renderTick) {
       G.lastBlast = [e.x, e.z];
       if (!water) scorchAround(e.x, e.y, e.z, e.t === BOOM.GRENADE ? 2.4 : e.t === BOOM.VEHICLE ? 4.5 : 3.6);
     } else if (e.type === E.EXPLODE) {
+      faceBlast(e.x, e.y, e.z);
       const water = map.solidAt(e.x, e.z) < WATER_LEVEL && e.y < 0.6;   // (on ice its crater broke it first: a splash through the hole)
       for (const t of map.towers) if (t.dir < 0 && t.team === G.team && Math.hypot(e.x - t.x, e.z - t.z) < TOWER.half + 9) mastAlert({ tower: map.towers.indexOf(t), foot: 0 }, false);
       if (water) fx.splashExplosion(e.x, e.z);
@@ -3704,7 +3719,7 @@ function frameBody(now) {
   // ---- dynamic instances ----
   dyn.reset(); dynShadow.reset(); dynView.reset();
   charFrame.list.length = 0; charFrame.rows = 0; charFrame.full = 0; charFrame.fullRate = 0; charFrame.vm = null; G.frameDt = dt;
-  lookFrame(G.inGame ? eye : null, G.myId);   // (faces.js: the soldiers' eyes may settle on the player close by)
+  lookFrame(G.inGame || window.BF?.debugSoldiers ? eye : null, G.myId);   // (faces.js: the soldiers' eyes may settle on the player close by - or the model lab's camera)
   const others = [];
   for (const p of G.remote.values()) {
     if (p.id === G.myId) continue;
@@ -6151,6 +6166,8 @@ $('#benchClose').addEventListener('click', () => benchAbort?.abort());
 window.BF = { get governor() { return gov; },
   // BF.faces: every soldier's own face (faces.js); BF.faces.off = true draws them all as before, to compare
   faces: faceCfg,
+  // BF.faceEvent(id, 'hit' | 'flinch' | 'fire' | 'talk', k): play an expression on a soldier (a debug soldier's faceId)
+  faceEvent,
   // BF.samples: the sound files layered over the synth; BF.samples.off = true plays the synth alone (A/B)
   get samples() { return sampleBank; },
   // BF.voices: the squad radio callouts (voices.js); off, level, say(line, team, who) - BF.voices.say('grenade', 0, 1)

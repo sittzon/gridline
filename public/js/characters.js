@@ -8,7 +8,7 @@
 //   3. aim: pitch spread over the spine and neck; an aim stance blends in while aiming down sights
 //   4. both arms reach the weapon by 2-bone IK (hands match the grip orientation), fingers take the grip clip
 import { mat4 } from '/fieldkit/core/math.js';
-import { faceOf, faceCfg, lookWorld } from './faces.js';
+import { faceOf, faceCfg, lookWorld, faceImpulse } from './faces.js';
 
 // pre: responses already requested ({ json, bin }: fetch promises), so the download can start before the parsing.
 // small: the half-size maps (albedoSmall / normalSmall, 1024: build_characters.py write_small), for phones and tablets,
@@ -222,7 +222,7 @@ function lookAt(F, p, st, key, me, social) {
   return true;
 }
 function animateFace(rig, p, st, dt) {
-  const key = p.faceId ?? p.id, look = faceOf(key ?? 0), me = key != null && key === lookWorld.me;
+  const key = p.faceId ?? p.id, look = faceOf(key ?? 0), me = key != null && key === lookWorld.me, L0 = look;
   const F = (st.face ||= { blinkIn: 1 + Math.random() * 3, blink: 0, gx: 0, gy: 0, tx: 0, ty: 0, look: 0.5, exert: 0, breath: Math.random() * 6, mx: 0, my: 0, micro: 0 });
   const dead = p.dead || 0, alive = 1 - dead, old = faceCfg.off;
   if (!old && key != null) {   // (where this head is, for the others' eyes)
@@ -256,12 +256,31 @@ function animateFace(rig, p, st, dt) {
   const pant = F.exert * (0.5 + 0.5 * Math.sin(F.breath));
   const o = p.face || NO_FACE;
   const aim = (st.aimT || 0) * alive;
-  const blink = o.blink ?? Math.max(bl * alive, dead * 0.72);
-  const squintL = o.squint ?? Math.max(aim * 0.7, F.exert * 0.12), squintR = o.squint ?? Math.max(aim * 0.22, F.exert * 0.12);
-  const jaw = o.jaw ?? (pant * 0.3 + dead * 0.55);
+  // what just happened (faces.js faceEvent): a wince when hit, a startle at a blast, a set jaw firing, talking
+  const X = !old && key != null && alive > 0.5 ? faceImpulse(key) : null;
+  const wince = X ? X.wince : 0, startle = X ? X.startle : 0, fire = X ? X.fire : 0;
+  let talk = 0;
+  if (X && X.talk) {   // syllables: the jaw drops and closes four or five times a second, unevenly, with pauses
+    const u = X.talkT * 4.6, syl = Math.max(0, Math.sin(u * Math.PI * 2 + Math.sin(u * 1.7) * 1.3)), gap = Math.sin(X.talkT * 2.1 + 1) > -0.75 ? 1 : 0.2;
+    talk = X.talk * (0.25 + 0.75 * syl * gap);
+  }
+  if (wince > 0.6 && F.lastWince !== X?.wince) { F.tx = (Math.random() * 2 - 1) * 0.25; F.ty = -0.08; }   // (the eyes jerk away)
+  F.lastWince = X?.wince;
+  // now and then, at rest, something small: the lips pressed, the brows lifted, a sniff
+  F.idleIn = (F.idleIn ?? 3 + Math.random() * 8) - dt;
+  if (F.idleIn <= 0 && !old) { F.idleIn = (5 + Math.random() * 10) / L0.restless; F.idleK = Math.floor(Math.random() * 3); F.idleT = 0; F.idleLen = 0.7 + Math.random() * 0.9; }
+  let press = 0, lift = 0, sniff = 0;
+  if (F.idleT != null && F.idleT < F.idleLen) {
+    F.idleT += dt;
+    const e = Math.sin(Math.PI * Math.min(1, F.idleT / F.idleLen)) * (1 - aim) * alive * (1 - talk);
+    if (F.idleK === 0) press = e; else if (F.idleK === 1) lift = e; else sniff = e * (1 - Math.abs(Math.sin(F.idleT * 9)) * 0.5);
+  }
+  const blink = o.blink ?? Math.max(bl * alive, dead * 0.72, startle, wince > 0.5 ? 1 : wince * 1.6);
+  const squintL = o.squint ?? Math.max(aim * 0.7, F.exert * 0.12) + fire * 0.25 + wince * 0.4, squintR = o.squint ?? Math.max(aim * 0.22, F.exert * 0.12) + fire * 0.25 + wince * 0.4;
+  const jaw = o.jaw ?? Math.max(0, pant * 0.3 + dead * 0.55 + wince * 0.3 + startle * 0.12 + talk * 0.34 - press * 0.1);
   const gx = o.gazeX ?? F.gx, gy = o.gazeY ?? (F.gy + dead * 0.25);
-  const brow = o.brow ?? (aim * 0.8 + F.exert * 0.4 - (1 - aim) * Math.max(0, F.gy) * 2.5 * alive);
-  const snarl = o.snarl ?? (aim * 0.25 + pant * 0.35);
+  const brow = o.brow ?? (aim * 0.8 + F.exert * 0.4 - (1 - aim) * Math.max(0, F.gy) * 2.5 * alive + wince * 1.1 + startle * 0.7 + fire * 0.35 - lift * 0.9 - talk * 0.25);
+  const snarl = o.snarl ?? (aim * 0.25 + pant * 0.35 + wince * 0.9 + fire * 0.3 + sniff * 0.6 + talk * 0.15 - press * 0.45);
   // this soldier's own face at rest (millimetres; faces.js): fading with death's slack
   const L = look, k0 = alive * 0.6 + 0.4;
   for (let k = 0; k < 2; k++) {   // (the bones' names from a table: no strings put together per soldier per frame)
@@ -525,6 +544,7 @@ export function armIK(rig, gripR, gripL, wristR, wristL, frames = null) {
 }
 // one arm (every soldier, every frame: its bone indices are worked out once per rig, its vectors are scratch)
 const _S = V(), _l = V(), _up = V(), _fw = V(), _P = V(), _d = V(), _wr = V(), _E = V(), _u = V(), _f = V(), _n = V(), _t = V(), _xh = V();
+const ELBOW_TO_HAND = 0.25;
 const _gy = V(), _gz = V(), _ny = V(), _nz = V(), _hx = V(), _x0 = V(), _hxp = V(), _k = V(), _xr = V();
 function armSide(rig, side, grip, wrist0, G) {
   const I = rig.index, A = (rig.arm ||= {})[side] || (rig.arm[side] = {
@@ -540,6 +560,17 @@ function armSide(rig, side, grip, wrist0, G) {
   const reach = Math.min(L, a + b - 0.002);
   d[0] /= L || 1; d[1] /= L || 1; d[2] /= L || 1;
   const wrist = _wr; wrist[0] = S[0] + d[0] * reach; wrist[1] = S[1] + d[1] * reach; wrist[2] = S[2] + d[2] * reach;
+  // the hand's own axis (wrist to knuckles) as the grip holds it
+  const gy = _gy, Gy = G.y;
+  gy[0] = grip[0] * Gy[0] + grip[4] * Gy[1] + grip[8] * Gy[2]; gy[1] = grip[1] * Gy[0] + grip[5] * Gy[1] + grip[9] * Gy[2]; gy[2] = grip[2] * Gy[0] + grip[6] * Gy[1] + grip[10] * Gy[2];
+  normTo(gy, gy);
+  // the elbow leans a quarter of the way from its usual way (out, down) toward where the forearm would run straight on into the
+  // hand: a forearm's length back from the wrist along the hand's axis. With the usual way alone the wrist bent hard
+  // round a pistol grip (the hand read as twisted)
+  { const ex = wrist[0] - gy[0] * b - S[0], ey = wrist[1] - gy[1] * b - S[1], ez = wrist[2] - gy[2] * b - S[2];
+    const pd = ex * d[0] + ey * d[1] + ez * d[2], px = ex - d[0] * pd, py = ey - d[1] * pd, pz = ez - d[2] * pd, pl = Math.hypot(px, py, pz);
+    const ql = Math.hypot(P[0], P[1], P[2]) || 1;
+    if (pl > 1e-4) { P[0] = P[0] / ql * (1 - ELBOW_TO_HAND) + px / pl * ELBOW_TO_HAND; P[1] = P[1] / ql * (1 - ELBOW_TO_HAND) + py / pl * ELBOW_TO_HAND; P[2] = P[2] / ql * (1 - ELBOW_TO_HAND) + pz / pl * ELBOW_TO_HAND; } }
   const E = solveElbow(S, wrist, a, b, P, _E);
   const u = normTo(_u, subTo(_u, E, S)), f = normTo(_f, subTo(_f, wrist, E));
   let n = crossTo(_n, u, f);
@@ -549,7 +580,7 @@ function armSide(rig, side, grip, wrist0, G) {
   refreshChildren(rig, ua, la);   // (the forearm's scale is read below; the hand and fingers are worked out last)
   const LW = rig.world[la]; LW[12] = E[0]; LW[13] = E[1]; LW[14] = E[2];
   // hand frame from the grip
-  const gy = _gy, gz = _gz, Gy = G.y, Gz = G.z;
+  const gz = _gz, Gz = G.z;
   gy[0] = grip[0] * Gy[0] + grip[4] * Gy[1] + grip[8] * Gy[2]; gy[1] = grip[1] * Gy[0] + grip[5] * Gy[1] + grip[9] * Gy[2]; gy[2] = grip[2] * Gy[0] + grip[6] * Gy[1] + grip[10] * Gy[2];
   gz[0] = grip[0] * Gz[0] + grip[4] * Gz[1] + grip[8] * Gz[2]; gz[1] = grip[1] * Gz[0] + grip[5] * Gz[1] + grip[9] * Gz[2]; gz[2] = grip[2] * Gz[0] + grip[6] * Gz[1] + grip[10] * Gz[2];
   const hx = normTo(_hx, crossTo(_hx, normTo(_ny, gy), normTo(_nz, gz)));

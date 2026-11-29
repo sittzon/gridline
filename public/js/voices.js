@@ -35,6 +35,7 @@ export class Voices {
     if (!secs) return false;
     this.lineAt.set(line, now); this.speakerAt.set(who, now);
     this.busyUntil = now + secs + GAP; this.busyPrio = prio;
+    this.lastSecs = secs;   // (how long it speaks: the speaker's face talks that long, faces.js)
     return true;
   }
 }

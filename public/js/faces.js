@@ -54,3 +54,33 @@ export function lookFrame(eye, me) {
   lookWorld.eye = eye; lookWorld.me = me; lookWorld.frame++;
   if (lookWorld.frame % 600 === 0) for (const [k, h] of lookWorld.heads) if (lookWorld.frame - h.f > 60) lookWorld.heads.delete(k);
 }
+
+// What just happened to a soldier, for its face (animateFace in characters.js): fired, hit, startled by a blast,
+// talking on the radio. Kept by soldier id, in seconds of page time; main.js reports them as the events play.
+const impulses = new Map();
+const nowS = () => performance.now() / 1000;
+// kind: 'fire' | 'hit' | 'flinch' | 'talk'; k: strength 0..1 (talk: how many seconds)
+export function faceEvent(key, kind, k = 1) {
+  if (faceCfg.off || key == null) return;
+  const s = impulses.get(key) || (impulses.set(key, { fire: -9, hit: -9, hitK: 0, flinch: -9, flinchK: 0, talkFrom: -9, talkTo: -9 }), impulses.get(key));
+  const t = nowS();
+  if (kind === 'fire') s.fire = t;
+  else if (kind === 'hit') { s.hitK = t - s.hit < 0.5 ? Math.min(1, s.hitK + k * 0.5) : k; s.hit = t; }
+  else if (kind === 'flinch') { if (t - s.flinch > 0.35 || k > s.flinchK) { s.flinch = t; s.flinchK = k; } }
+  else if (kind === 'talk') { s.talkFrom = t; s.talkTo = t + k; }
+}
+// 0..1 envelopes now: { fire, wince, startle, talk, talkT } (null: nothing lately)
+const ENV = { fire: 0, wince: 0, startle: 0, talk: 0, talkT: 0 };
+export function faceImpulse(key) {
+  const s = impulses.get(key);
+  if (!s) return null;
+  const t = nowS(), E = ENV;
+  const dh = t - s.hit, df = t - s.flinch, dfi = t - s.fire;
+  E.wince = dh < 0 ? 0 : (dh < 0.05 ? dh / 0.05 : Math.exp(-(dh - 0.05) * 2.6)) * s.hitK;
+  E.startle = df < 0 ? 0 : (df < 0.03 ? df / 0.03 : Math.exp(-(df - 0.03) * 4.5)) * s.flinchK;
+  E.fire = dfi < 0 ? 0 : Math.exp(-dfi * 5);
+  E.talk = t < s.talkTo ? Math.min(1, (t - s.talkFrom) / 0.08, (s.talkTo - t) / 0.12) : 0;
+  E.talkT = t - s.talkFrom;
+  if (E.wince < 0.01 && E.startle < 0.01 && E.fire < 0.01 && !E.talk && t - Math.max(s.hit, s.flinch, s.fire, s.talkTo) > 5) { impulses.delete(key); return null; }
+  return E;
+}

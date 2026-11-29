@@ -236,6 +236,9 @@ def skin_material(name, cdef, mhmat_path):
     zs = N(nt, 'ShaderNodeSeparateColor'); L(nt, zones.outputs['Color'], zs.inputs[0])
     beard_m, lips_m, flush_m, sock_m = sep.outputs[0], sep.outputs[1], sep.outputs[2], masks.outputs['Alpha']
     brow_m, crow_m, scalp_m, face_m = zs.outputs[0], zs.outputs[1], zs.outputs[2], zones.outputs['Alpha']
+    folds = N(nt, 'ShaderNodeVertexColor'); folds.layer_name = 'folds'      # r nasolabial, g under the lower lip, b mouth corners
+    fs_ = N(nt, 'ShaderNodeSeparateColor'); L(nt, folds.outputs['Color'], fs_.inputs[0])
+    naso_m, sub_m, corner_m = fs_.outputs[0], fs_.outputs[1], fs_.outputs[2]
     mul = lambda a, b: math_node(nt, 'MULTIPLY', a, b)
     add = lambda a, b: math_node(nt, 'ADD', a, b)
     # --- tone: blotchy variation, blood near the surface (nose, cheeks, ears), darker sockets, fuller lips
@@ -257,6 +260,10 @@ def skin_material(name, cdef, mhmat_path):
     crow = mul(smoothmask(nt, wc.outputs['Fac'], 0.8, 1.0), crow_m)
     lines = math_node(nt, 'MAXIMUM', mul(furrow, 0.5), mul(crow, 0.8))
     col = mix_rgb(nt, mul(lines, 0.28), col, (0.5, 0.32, 0.28), 'MULTIPLY')
+    # --- the folds (painted: paint_skin_masks): soft shadowed valleys, a little broken up along their length
+    fold = math_node(nt, 'MAXIMUM', math_node(nt, 'MAXIMUM', mul(naso_m, 0.9), mul(sub_m, 0.7)), mul(corner_m, 0.6))
+    fold = mul(fold, add(0.7, mul(noise(nt, co, 90.0, 2.0, 0.5), 0.6)))
+    col = mix_rgb(nt, mul(fold, 0.32), col, (0.55, 0.36, 0.31), 'MULTIPLY')
     # --- lips: vertical creases, chapped flakes
     wl = N(nt, 'ShaderNodeTexWave', Scale=330.0, Distortion=4.0, Detail=2.0, _bands_direction='X'); L(nt, co, wl.inputs['Vector'])
     crease = mul(smoothmask(nt, wl.outputs['Fac'], 0.7, 1.0), lips_m)
@@ -270,7 +277,7 @@ def skin_material(name, cdef, mhmat_path):
     # --- facial hair: a blue-grey shadow under the skin, then individual hairs (stubble) or strands (beard); cropped scalp
     hair_c = cdef['hair_tint']
     dens = smoothmask(nt, noise(nt, co, 55.0, 2.0, 0.5), 0.25, 0.6)
-    col = mix_rgb(nt, mul(beard_m, min(1.0, 0.62 * cdef['stubble'])), col, (0.6, 0.6, 0.63), 'MULTIPLY')
+    col = mix_rgb(nt, mul(beard_m, min(1.0, 0.48 * cdef['stubble'])), col, (0.62, 0.62, 0.66), 'MULTIPLY')   # (lighter: it had read as a dirty band)
     hair_d = voronoi(nt, co, 760.0)
     hairs = math_node(nt, 'SUBTRACT', 1.0, smoothmask(nt, hair_d, 0.16, 0.36))
     stub = mul(mul(mul(beard_m, hairs), dens), min(1.0, cdef['stubble'] * 1.25))
@@ -282,9 +289,10 @@ def skin_material(name, cdef, mhmat_path):
     col = mix_rgb(nt, mul(hairk, 0.85), col, hair_c)
     # --- the field: dust in the creases, dirt smudges, soot, sweat streaks, small cuts, a fading bruise
     dirt = cdef.get('dirt', 1.0)
-    smudge = mul(smoothmask(nt, noise(nt, co, 9.0, 6.0, 0.7, 0.8), 0.52, 0.74), 0.5 * dirt)
+    dirt_face = math_node(nt, 'SUBTRACT', 1.0, mul(face_m, 0.65))   # (the face mostly clean: the game adds grime per soldier)
+    smudge = mul(mul(smoothmask(nt, noise(nt, co, 9.0, 6.0, 0.7, 0.8), 0.52, 0.74), 0.5 * dirt), dirt_face)
     col = mix_rgb(nt, smudge, col, (0.3, 0.24, 0.18), 'MULTIPLY')
-    soot = mul(smoothmask(nt, noise(nt, co, 4.0, 5.0, 0.6, 1.2), 0.58, 0.78), 0.4 * dirt)
+    soot = mul(mul(smoothmask(nt, noise(nt, co, 4.0, 5.0, 0.6, 1.2), 0.58, 0.78), 0.4 * dirt), dirt_face)
     col = mix_rgb(nt, soot, col, (0.16, 0.15, 0.14), 'MULTIPLY')
     dust = mul(smoothmask(nt, noise(nt, co, 6.0, 4.0, 0.6), 0.45, 0.7), 0.08 * dirt)
     col = mix_rgb(nt, dust, col, (0.5, 0.44, 0.36))
@@ -310,6 +318,7 @@ def skin_material(name, cdef, mhmat_path):
     h = add(mul(pore, -0.9), mul(fine, 0.35))
     h = add(h, mul(lines, -2.2))
     h = add(h, mul(crease, -1.6))
+    h = add(h, mul(fold, -2.6))
     h = add(h, add(mul(hairk, 1.3), mul(cut, -1.5)))
     L(nt, bump(nt, h, 0.3, 0.0006), bsdf.inputs['Normal'])
     return m
@@ -564,6 +573,7 @@ def paint_skin_masks(h, rig, dom):
     me = h.data
     attr = me.color_attributes.new('masks', 'FLOAT_COLOR', 'POINT')
     zattr = me.color_attributes.new('zones', 'FLOAT_COLOR', 'POINT')
+    fattr = me.color_attributes.new('folds', 'FLOAT_COLOR', 'POINT')   # r nasolabial, g under the lower lip, b mouth corners
     sgi = h.vertex_groups['scalp'].index if 'scalp' in h.vertex_groups else -1
     eyes_z = lips.z + 0.075
     lip_set = set()
@@ -577,7 +587,7 @@ def paint_skin_masks(h, rig, dom):
         p = v.co
         bn = dom[v.index][0]
         if bn not in HEAD_BONES:
-            attr.data[v.index].color = (0, 0, 0, 0); zattr.data[v.index].color = (0, 0, 0, 0); continue
+            attr.data[v.index].color = (0, 0, 0, 0); zattr.data[v.index].color = (0, 0, 0, 0); fattr.data[v.index].color = (0, 0, 0, 0); continue
         dx, dy, dz = p.x - lips.x, p.y - lips.y, p.z - lips.z
         front = ss(0.11, 0.02, dy)                         # y grows toward the back of the head
         # beard: jaw, chin, upper lip and cheeks below the cheekbone line, fading down the neck
@@ -601,6 +611,16 @@ def paint_skin_masks(h, rig, dom):
         crow = (1 - ss(0.0, 0.014, abs(abs(dx) - 0.058))) * (1 - ss(0.0, 0.016, abs(ez + 0.004))) * ss(-0.01, 0.02, 0.1 - dy)
         under = (1 - ss(0.0, 0.016, abs(abs(dx) - 0.032))) * (1 - ss(0.0, 0.008, abs(ez + 0.02))) * front
         zattr.data[v.index].color = (min(1.0, fore + glab), min(1.0, crow + under * 0.7), scalp, 1.0 if bn != 'neck_01' else 0.6)
+        # the folds that give a face its age and set: from the nose's wing down past the mouth's corner (nasolabial),
+        # the dip under the lower lip, short lines out from the corners of the mouth
+        ax_, az_, bx_, bz_ = 0.021, 0.03, 0.036, -0.008           # (|x|, z from the lips' middle: nose wing -> beside the corner)
+        ex_, ez_ = bx_ - ax_, bz_ - az_
+        t_ = max(0.0, min(1.0, ((abs(dx) - ax_) * ex_ + (dz - az_) * ez_) / (ex_ * ex_ + ez_ * ez_)))
+        dl_ = math.hypot(abs(dx) - (ax_ + ex_ * t_), dz - (az_ + ez_ * t_))
+        naso = (1 - ss(0.0015, 0.0045, dl_)) * (1 - ss(0.8, 1.0, t_)) * ss(0.0, 0.15, t_) * front
+        sub = (1 - ss(0.0015, 0.004, abs(dz + 0.024))) * (1 - ss(0.012, 0.022, abs(dx))) * front
+        corner = (1 - ss(0.001, 0.003, abs(dz + 0.006 + (abs(dx) - 0.03) * 0.6))) * ss(0.028, 0.032, abs(dx)) * (1 - ss(0.036, 0.042, abs(dx))) * front
+        fattr.data[v.index].color = (naso, sub, corner, 0.0)
 
 # ---------------------------------------------------------------- 2. uniform shells grown from the body
 def landmarks(rig):
@@ -1765,7 +1785,7 @@ def join_character(cls, objs, rig):
         for ul in [u.name for u in o.data.uv_layers if u.name not in ('UVMap', 'faceuv')]: o.data.uv_layers.remove(o.data.uv_layers[ul])
         if len(o.data.uv_layers) == 1 and o.data.uv_layers[0].name != 'UVMap': o.data.uv_layers[0].name = 'UVMap'
         ensure_atlas_uv(o)
-        for an in ('masks', 'zones'):
+        for an in ('masks', 'zones', 'folds'):
             if an not in o.data.color_attributes: o.data.color_attributes.new(an, 'FLOAT_COLOR', 'POINT')
         keep.append(o)
     select_only(*keep)
@@ -1932,6 +1952,22 @@ def bake_images(cls, ob, outdir):
     ao = new_img(cls + '_ao', alpha=False); target(ao)
     sc.cycles.samples = 16 if QUICK else 64
     bpy.ops.object.bake(type='AO', uv_layer='atlas')
+    # the skin's occlusion from the skin alone (a copy with only its faces): on the face the kit's share is cut back
+    # below to a quarter, so a chin strap or headset darkens little more than what it touches, not a band of cheek
+    ao_self = new_img(cls + '_aoself', alpha=False)
+    ao_self.pixels = [1.0, 0.0, 0.0, 1.0] * (TEX * TEX)          # (red: not skin - an AO bake writes grey)
+    target(ao_self)
+    skin_only = ob.copy(); skin_only.data = ob.data.copy(); sc.collection.objects.link(skin_only)
+    bm_ = bmesh.new(); bm_.from_mesh(skin_only.data)
+    keep_m = {i for i, m in enumerate(skin_only.data.materials) if m and m.get('mid') == MID['skin']}
+    bmesh.ops.delete(bm_, geom=[f for f in bm_.faces if f.material_index not in keep_m], context='FACES')
+    bm_.to_mesh(skin_only.data); bm_.free()
+    margin_, clear_ = sc.render.bake.margin, sc.render.bake.use_clear
+    sc.render.bake.margin = 0; sc.render.bake.use_clear = False   # (no bleed onto the kit's texels next door; keep the red)
+    select_only(skin_only)
+    bpy.ops.object.bake(type='AO', uv_layer='atlas')
+    sc.render.bake.margin = margin_; sc.render.bake.use_clear = clear_
+    bpy.data.objects.remove(skin_only); select_only(ob)
     # tangent-space normals (pores, weave, folds, mud, tears)
     nrm = new_img(cls + '_normal', alpha=False, noncolor=True); target(nrm)
     sc.cycles.samples = 4 if QUICK else 16
@@ -1968,6 +2004,11 @@ def bake_images(cls, ob, outdir):
     # combine: albedo * AO, alpha = coverage
     A = np.array(alb.pixels[:], dtype=np.float32).reshape(-1, 4)
     O = np.array(ao.pixels[:], dtype=np.float32).reshape(-1, 4)
+    Sx = np.array(ao_self.pixels[:], dtype=np.float32).reshape(-1, 4)
+    skin_px = np.abs(Sx[:, 0] - Sx[:, 1]) < 0.02                     # (baked grey: a skin texel)
+    kit_occ = np.clip(O[:, 0] / np.maximum(Sx[:, 0], 1e-3), 0.0, 1.0)  # what the kit adds to the skin's own occlusion
+    O[skin_px, 0] = (Sx[:, 0] * (1.0 - 0.25 * (1.0 - kit_occ)))[skin_px]
+    print('AOSELF', int(skin_px.sum()), 'skin texels')
     C = np.array(cov.pixels[:], dtype=np.float32).reshape(-1, 4)
     occ = O[:, :1] + (1.0 - O[:, :1]) * np.clip(C[:, 1:2], 0.0, 1.0)
     A[:, :3] *= (0.45 + 0.55 * occ)
@@ -2995,5 +3036,9 @@ def main():
         with open(os.path.join(OUT, name + '.bin'), 'wb') as f: f.write(blob)
         with open(os.path.join(OUT, name + '.json'), 'w') as f: json.dump(manifest, f, separators=(',', ':'))
         print('WROTE', name, len(blob) // 1024, 'KB')
+        # parts lying flush on another (a strap on a pouch, more of them on the decimated middle level) flicker in the
+        # depth buffer: the smaller of each pair is grown a fraction of a millimetre (tools/blender/flush-layers.js)
+        import subprocess
+        subprocess.run(['node', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'flush-layers.js'), OUT], check=True)
 
 main()
