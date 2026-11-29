@@ -2949,6 +2949,12 @@ in vec3 vWorld; in vec3 vN; in vec4 vT; in vec2 vUV; in vec3 vRest; flat in int 
 uniform sampler2D uAlbedo, uNormalMap;   // normal map: rg = tangent-space normal xy, b = roughness
 uniform vec3 uCloth, uGear, uBand;   // team kit colours
 uniform float uHit;                  // brief flash when hit (unused: 0)
+// this soldier's face (faces.js): uFaceOn 0 draws skin and eyes as before. Tone: x brightness, y ruddy (+) / sallow (-),
+// z sun, w grime; paint: x style (0 none, 1 stripes, 2 blotches, 3 a band across the eyes, 4 smears under them),
+// y how thickly it's on, z the pattern's seed, w the light colour's share. The eyes' rest centres place it on the head.
+uniform float uFaceOn;
+uniform vec4 uFaceTone, uFacePaint;
+uniform vec3 uEyeL, uEyeR;
 out vec4 outColor;
 void main(){
   vec4 A = texture(uAlbedo, vUV);
@@ -3013,12 +3019,92 @@ void main(){
   } else if (mat == 7) {     // team tape
     alb = mix(alb, uBand * (0.6 + lum), grey);
     spec = 0.05; gloss = 10.0;
-  } else if (mat == 0) { spec = 0.2; gloss = 24.0; wetK = 0.5; alb = mix(vec3(lum), alb, 0.82) * 1.12; }   // the grade downstream is warm       // skin
+  } else if (mat == 0) {     // skin
+    spec = 0.2; gloss = 24.0; wetK = 0.5;
+    if (uFaceOn < 0.5) alb = mix(vec3(lum), alb, 0.82) * 1.12;   // (as it was: the grade downstream is warm)
+    else { alb = mix(vec3(lum), alb, 0.97) * 1.05; spec = 0.13; gloss = 15.0; }   // the skin's own colour; a broad soft sheen, not plastic
+  }
   else if (mat == 3) { spec = 0.09; gloss = 18.0; }                    // leather, rubber, patches
   else if (mat == 4) { spec = 0.45; gloss = 48.0; wetK = 0.3; }        // metal
   else if (mat == 5) { spec = 1.0; gloss = 90.0; wetK = 0.0; }         // eyes
-  else if (mat == 6) { spec = 0.12; gloss = 30.0; }                    // hair
+  else if (mat == 6) {       // hair
+    spec = 0.12; gloss = 30.0;
+    // the cards' edges: the bake left pale colour where the alpha only just passes, which showed as white slivers
+    // along the brows and hairline
+    if (uFaceOn > 0.5) alb = min(alb, vec3(0.42)) * mix(0.45, 1.0, smoothstep(0.5, 0.85, A.a));
+  }
   else if (mat == 8) { spec = 0.9; gloss = 120.0; wetK = 0.2; }        // lenses, plastic
+  // the face, placed by the eyeballs' rest centres (rest space: x to the soldier's left, y up, forward -z)
+  float ao = 1.0, aoSpec = 1.0;
+  if (uFaceOn > 0.5 && (mat == 0 || mat == 5)) {
+    vec3 mid = (uEyeL + uEyeR) * 0.5, f = vRest - mid;
+    vec3 eyeC = f.x > 0.0 ? uEyeL : uEyeR;
+    vec3 pe = vRest - eyeC;
+    float dE = length(pe);
+    vec2 uv = f.xy;
+    float fwd = -f.z;
+    float head = smoothstep(-0.16, -0.13, f.y);                       // above the jaw's underside
+    float front = smoothstep(-0.072, -0.037, fwd) * head * (1.0 - smoothstep(0.07, 0.085, f.y));   // the face, not the ears or scalp
+    if (mat == 0) {
+      // its own skin: brightness, a ruddy or sallow cast (most in the cheeks and nose), sun on the face, grime
+      float zone = max(1.0 - smoothstep(0.0, 0.03, length(vec2(abs(f.x) - 0.042, f.y + 0.035))), 1.0 - smoothstep(0.0, 0.022, length(vec2(f.x, f.y + 0.03))));
+      float headN = smoothstep(-0.26, -0.2, f.y);
+      alb *= mix(1.0, uFaceTone.x, headN);
+      alb *= 1.0 + uFaceTone.y * vec3(0.1, -0.035, -0.06) * headN * (0.35 + 0.65 * zone * front);
+      alb *= mix(vec3(1.0), vec3(0.94, 0.84, 0.75), uFaceTone.z * headN);
+      float seed = uFacePaint.z;
+      float g = smoothstep(0.58, 0.85, vnoise(uv * 26.0 + seed * 1.7) * 0.7 + vnoise(uv * 70.0 - seed) * 0.3);
+      alb = mix(alb, alb * vec3(0.55, 0.48, 0.4), g * uFaceTone.w * head);
+      // the eyes sit in their sockets: shade under the brow and round the eye, the lids' red rims eased
+      float sock = (1.0 - smoothstep(0.016, 0.034, dE)) * (0.75 + 0.25 * smoothstep(-0.012, 0.012, pe.y));
+      ao = 1.0 - 0.26 * sock * front; aoSpec = ao;
+      float rim = 1.0 - smoothstep(0.0165, 0.022, dE);
+      float red = 1.0 - smoothstep(0.42, 0.6, alb.g / max(alb.r, 1e-3));
+      alb = mix(alb, vec3(dot(alb, vec3(0.3, 0.55, 0.15))) * vec3(1.32, 0.98, 0.84), rim * red * 0.6);
+      // camouflage cream, in the team's colours (snow: white), rubbed thin and off in places
+      int style = int(uFacePaint.x + 0.5);
+      if (style > 0) {
+        // laid on by fingers: the pattern's coordinates warped a little, its edges soft and torn, streaked along the stroke
+        vec2 q = uv + (vec2(vnoise(uv * 16.0 + seed), vnoise(uv * 16.0 + seed + 7.0)) - 0.5) * 0.022;
+        float rag = vnoise(q * 70.0 + seed) - 0.5, pm = 0.0, lt = 0.0;
+        if (style == 1) {          // three or four broad stripes slanting across the face
+          float an = 0.35 + fract(seed * 0.37) * 0.5, sx = fract(seed * 0.71) > 0.5 ? 1.0 : -1.0;
+          float t = q.y * cos(an) + q.x * sx * sin(an), along = q.x * sx * cos(an) - q.y * sin(an);
+          float w = sin(t * 52.0 + seed + rag * 1.6);
+          float streak = 0.7 + 0.3 * vnoise(vec2(along * 22.0, t * 160.0) + seed);
+          pm = smoothstep(-0.05, 0.4, w) * streak; lt = smoothstep(-0.35, -0.7, w);
+        } else if (style == 2) {   // the whole face dark, the hollows (sockets, under the cheekbones and nose) lighter
+          float hol = max(1.0 - smoothstep(0.016, 0.034, dE), max(1.0 - smoothstep(0.0, 0.022, length(vec2(abs(q.x) - 0.04, q.y + 0.06))), 1.0 - smoothstep(0.0, 0.014, length(vec2(q.x, q.y + 0.058)))));
+          hol = smoothstep(0.15, 0.7, hol + rag * 0.5);
+          pm = (1.0 - hol) * (0.8 + 0.2 * vnoise(q * 40.0 + seed)); lt = hol;
+        } else if (style == 3) {   // a band across the eyes, temple to temple
+          pm = 1.0 - smoothstep(0.016, 0.03, abs(q.y + 0.004 + rag * 0.014));
+        } else {                   // two or three fingers drawn back across each cheek
+          float x = abs(q.x), y = q.y + 0.03 + (x - 0.03) * 0.25;
+          float fing = sin(y * 260.0 + rag) * 0.5 + 0.5, rows = 1.0 - smoothstep(0.008, 0.022, abs(y + 0.008));
+          float run = smoothstep(0.008, 0.024, x) * (1.0 - smoothstep(0.05 + rag * 0.02, 0.075 + rag * 0.02, x));
+          pm = smoothstep(0.25, 0.6, fing) * rows * run;
+        }
+        float thick = smoothstep(0.15, 0.6, vnoise(q * 28.0 + seed * 3.1) * 0.65 + vnoise(q * 110.0) * 0.35 + uFacePaint.y - 0.4);
+        vec3 dark = mix(vec3(0.035, 0.04, 0.032), uCloth * 0.5, 0.45);
+        vec3 light = mix(uCloth * 1.25, vec3(0.62, 0.64, 0.6), uSnow);
+        dark = mix(dark, vec3(0.5, 0.52, 0.5), uSnow * 0.6);
+        float on = head * smoothstep(-0.132, -0.062, fwd) * (1.0 - smoothstep(0.075, 0.09, f.y));   // (thinning toward the ears)
+        float cover = pm * thick * on, lcov = lt * uFacePaint.w * thick * on;
+        float grain = 0.88 + 0.24 * vnoise(q * 150.0);
+        alb = mix(alb, light * grain, lcov * 0.8);
+        alb = mix(alb, dark * grain, cover * 0.9);
+        rough = mix(rough, 0.62, max(cover, lcov));   // greasepaint: a dull sheen
+      }
+    } else {
+      // the eye: the upper lid and lashes shade its top, the corners sink into the socket, the white is never paper-white
+      vec3 ne = pe / max(dE, 1e-4);
+      float lidSh = smoothstep(0.0, 0.45, ne.y), corner = smoothstep(0.35, 0.6, abs(ne.x)), low = smoothstep(-0.15, -0.42, ne.y);
+      ao = (1.0 - 0.6 * lidSh) * (1.0 - 0.3 * corner) * (1.0 - 0.35 * low) * 0.9;   // (the lower lid's rim shades the white below the iris too)
+      aoSpec = 1.0 - 0.75 * lidSh;
+      alb *= 0.9;
+    }
+  }
   // the baked roughness shapes the highlight: 0.55 is each material's own default
   rough = clamp(rough, 0.04, 1.0);
   gloss *= exp2((0.55 - rough) * 4.0);
@@ -3039,14 +3125,17 @@ void main(){
     sh *= k * (0.45 + 1.8 * caustics(wp) * exp(-d * 0.25));
     amb *= mix(vec3(0.35, 0.6, 0.55), vec3(0.8, 0.95, 0.9), k);
   }
-  vec3 col = alb * (amb + uSunColor * dif * sh);
+  // skin: the light that scatters under it reddens the shadow's soft edge
+  vec3 shc = mat == 0 && uFaceOn > 0.5 ? vec3(sh, pow(sh, 1.35), pow(sh, 1.7)) : vec3(sh);
+  vec3 col = alb * (amb * ao + uSunColor * dif * shc * mix(1.0, ao, 0.6));
   vec3 v = normalize(uCamPos - wp), h = normalize(v + uSunDir);
   float ndv = max(dot(n, v), 0.0);
-  col += uSunColor * pow(max(dot(n, h), 0.0), gloss) * spec * sh * max(ndl, 0.0);
+  col += uSunColor * pow(max(dot(n, h), 0.0), gloss) * spec * sh * max(ndl, 0.0) * aoSpec;
   float fres = pow(1.0 - ndv, 5.0), smoothK = (1.0 - rough) * (1.0 - rough);
   vec3 r = reflect(-v, n);
   vec3 env = r.y > 0.0 ? skyColor(normalize(vec3(r.x, max(r.y, 0.04), r.z))) : uAmbGnd * 1.5;
-  col += env * (0.04 + fres * 0.5) * smoothK * (mat == 5 ? 1.1 : mat == 4 || mat == 8 ? 2.0 : 1.0);
+  col += env * (0.04 + fres * 0.5) * smoothK * (mat == 5 ? 1.1 : mat == 4 || mat == 8 ? 2.0 : 1.0) * mix(1.0, aoSpec, 0.7);
+  if (mat == 0 && uFaceOn > 0.5) col += alb * amb * pow(1.0 - ndv, 3.0) * 0.3 * ao;   // the fine down on skin catches the light at its edges
   col += pointLights(alb, n, wp);
   outColor = vec4(fog(lodTint(col), wp), 1.0);
 }`;

@@ -16,6 +16,7 @@ import { cubeGeometry, cylGeometry, sphereGeometry, capsuleGeometry, domeGeometr
 import { GpuTimer } from '/fieldkit/gfx/gputimer.js';
 import { extractPlanes, sphereVisible, buildCells, cullCells, cellContainsInstance, refitCellBounds, sortCellsBySize, cellTake, fitsSlot, shownSize, diameter } from '/fieldkit/gfx/cull.js';
 import { deviceClass, presetDensity, renderSize } from '/fieldkit/gfx/device.js';
+import { PLAIN as PLAIN_FACE, faceCfg } from './faces.js';
 export { RES_TARGET, deviceClass, resScale, presetDensity, renderSize } from '/fieldkit/gfx/device.js';
 
 export const BOX_STRIDE = 20;
@@ -103,6 +104,7 @@ const PROP_DIST = { fern: 40, log: 160, stump: 110, table: 70, chair: 60, bed: 7
   beach_hut: 260, beach_hut_roof: 260, beach_hut_trim: 200, rowboat: 200, rowboat_wood: 100, shrine: 120, shrine_roof: 120, shrine_icon: 60, milestone: 90,
   bench: 90, bench_iron: 70, lobster_pots: 90, lobster_pots_net: 70, lobster_pots_buoy: 90, clay_jars: 110, firewood: 140, firewood_frame: 140, trough: 110, trough_water: 70 };
 // team kit colours for the skinned soldiers (base tones; the shader breaks the cloth into camo)
+const NO_EYE = new Float32Array([0, -9, 0]);   // (no face here: the hands alone)
 const TEAM_KIT = [
   { cloth: new Float32Array([0.2, 0.23, 0.16]), gear: new Float32Array([0.17, 0.19, 0.13]), band: new Float32Array([0.18, 0.3, 0.45]) },
   { cloth: new Float32Array([0.43, 0.36, 0.25]), gear: new Float32Array([0.36, 0.3, 0.2]), band: new Float32Array([0.5, 0.26, 0.12]) },
@@ -624,7 +626,7 @@ export class Renderer {
       await breath();
       const albedo = tex(c.albedo, true);
       await breath();
-      classes[name] = { lods, arms, albedo, normal: tex(c.normal, false) };
+      classes[name] = { lods, arms, albedo, normal: tex(c.normal, false), eyes: c.eyes };   // (eyes: the rest centres, faces in SKIN_FS)
       await breath();
     }
     this.setAniso();
@@ -663,7 +665,11 @@ export class Renderer {
       const T = TEAM_KIT[c.team] || TEAM_KIT[0];
       P.i('uRow', c.row);
       if (!depth && !flat) this.lodTint(P, C.lods.indexOf(L), 'soldiers', 1);
-      if (!depth && !flat) P.v3('uCloth', T.cloth).v3('uGear', T.gear).v3('uBand', T.band);
+      if (!depth && !flat) {
+        P.v3('uCloth', T.cloth).v3('uGear', T.gear).v3('uBand', T.band);
+        const F = c.face || PLAIN_FACE;   // (faces.js: this soldier's skin, paint and the class's eyes)
+        P.f('uFaceOn', F.on).v4('uFaceTone', F.tone).v4('uFacePaint', F.paint).v3('uEyeL', C.eyes ? C.eyes[0] : NO_EYE).v3('uEyeR', C.eyes ? C.eyes[1] : NO_EYE);
+      }
       gl.bindVertexArray(L.vao);
       gl.drawElements(gl.TRIANGLES, L.count, L.type, 0);
       this.stats.draws++; this.stats.tris += L.count / 3;
@@ -3162,6 +3168,7 @@ export class Renderer {
         gl.activeTexture(gl.TEXTURE8); gl.bindTexture(gl.TEXTURE_2D, C.normal); PS.i('uNormalMap', 8);
         const T = TEAM_KIT[fv.team] || TEAM_KIT[0];
         PS.i('uRow', fv.row).v3('uCloth', T.cloth).v3('uGear', T.gear).v3('uBand', T.band);
+        PS.f('uFaceOn', faceCfg.off ? 0 : 1).v4('uFaceTone', PLAIN_FACE.tone).v4('uFacePaint', PLAIN_FACE.paint).v3('uEyeL', NO_EYE).v3('uEyeR', NO_EYE);   // (the player's own hands)
         gl.disable(gl.CULL_FACE);
         gl.bindVertexArray(C.arms.vao); gl.drawElements(gl.TRIANGLES, C.arms.count, C.arms.type, 0);
         this.stats.draws++; this.stats.tris += C.arms.count / 3;

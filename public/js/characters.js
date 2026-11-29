@@ -8,6 +8,7 @@
 //   3. aim: pitch spread over the spine and neck; an aim stance blends in while aiming down sights
 //   4. both arms reach the weapon by 2-bone IK (hands match the grip orientation), fingers take the grip clip
 import { mat4 } from '/fieldkit/core/math.js';
+import { faceOf, faceCfg, lookWorld } from './faces.js';
 
 // pre: responses already requested ({ json, bin }: fetch promises), so the download can start before the parsing.
 // small: the half-size maps (albedoSmall / normalSmall, 1024: build_characters.py write_small), for phones and tablets,
@@ -41,6 +42,16 @@ export async function loadCharacters(base = '/models/', pre = null, { small = fa
       if (armBone[dominant(a)] && armBone[dominant(b)] && armBone[dominant(d)]) keep.push(a, b, d);
     }
     classes[name].arms = { idx: L0.u32 ? new Uint32Array(keep) : new Uint16Array(keep), count: keep.length, u32: L0.u32 };
+    // the eyeballs' centres in the rest pose (a sphere fitted to each eye's vertices, material 5: their mean sits
+    // well forward, the hidden back of the ball having been culled): the skin shader places the face's shading and
+    // paint round them (SKIN_FS uEyeL / uEyeR)
+    const eyePts = [[], []], dv = new DataView(V.buffer, V.byteOffset, V.byteLength);
+    for (let i = 0, n = V.byteLength / 32; i < n; i++) {
+      if (dv.getInt8(i * 32 + 15) !== 5) continue;
+      const x = dv.getFloat32(i * 32, true);
+      eyePts[x > 0 ? 0 : 1].push([x, dv.getFloat32(i * 32 + 4, true), dv.getFloat32(i * 32 + 8, true)]);
+    }
+    classes[name].eyes = eyePts.map((pts) => new Float32Array(pts.length >= 4 ? fitSphere(pts) : [0, -9, 0]));
     // the class's own tracks laid over the shared clips (build_characters.py CLASS_TRACKS: the hips and limbs put on the
     // ground on this class's skeleton), once here; a manifest from before them has none
     classes[name].clips = clips;
@@ -56,6 +67,20 @@ export async function loadCharacters(base = '/models/', pre = null, { small = fa
     }
   }
   return { boneNames: manifest.boneNames, nb, clips, classes };
+}
+
+// least squares sphere through points: x^2 + y^2 + z^2 = 2ax + 2by + 2cz + d -> its centre [a, b, c]
+function fitSphere(pts) {
+  const A = [0, 1, 2, 3].map(() => [0, 0, 0, 0]), B = [0, 0, 0, 0];
+  for (const [x, y, z] of pts) { const r = [2 * x, 2 * y, 2 * z, 1], t = x * x + y * y + z * z; for (let i = 0; i < 4; i++) { B[i] += r[i] * t; for (let k = 0; k < 4; k++) A[i][k] += r[i] * r[k]; } }
+  for (let i = 0; i < 4; i++) {   // (Gaussian elimination, partial pivoting)
+    let p = i; for (let k = i + 1; k < 4; k++) if (Math.abs(A[k][i]) > Math.abs(A[p][i])) p = k;
+    [A[i], A[p]] = [A[p], A[i]]; [B[i], B[p]] = [B[p], B[i]];
+    for (let k = i + 1; k < 4; k++) { const f = A[k][i] / A[i][i]; for (let m = i; m < 4; m++) A[k][m] -= f * A[i][m]; B[k] -= f * B[i]; }
+  }
+  const s = [0, 0, 0, 0];
+  for (let i = 3; i >= 0; i--) { let v = B[i]; for (let k = i + 1; k < 4; k++) v -= A[i][k] * s[k]; s[i] = v / A[i][i]; }
+  return [s[0], s[1], s[2]];
 }
 
 // ---------------------------------------------------------------- small math (column-major 4x4, quats [x,y,z,w])
@@ -170,26 +195,61 @@ const NO_FACE = Object.freeze({});
 const FACE_SIDES = ['l', 'r'].map((s) => ({ eye: 'eye_' + s, lidUp: 'lid_up_' + s, lidLo: 'lid_lo_' + s, brow: 'brow_' + s, mouth: 'mouth_' + s, cheek: 'cheek_' + s }));
 const FACE_BONES = ['jaw', 'lip_up', 'mouth_l', 'mouth_r', 'cheek_l', 'cheek_r', 'eye_l', 'eye_r', 'lid_up_l', 'lid_up_r', 'lid_lo_l', 'lid_lo_r', 'brow_l', 'brow_r'];
 
-// the face: blinks, darting eyes, a shooter's squint, open-mouthed breathing after a run, a slack jaw in death.
-// p.face (dev) overrides: { blink, jaw, gazeX, gazeY, squint, brow, snarl } each 0..1 / -1..1
+// the face: blinks, darting eyes, a shooter's squint, open-mouthed breathing after a run, a slack jaw in death; each
+// soldier's own face (faces.js: its rest shape under every expression, how often it blinks, how restless its eyes are)
+// and eyes that settle on something - the player close by, a soldier near - rather than only on points at random.
+// p.face (dev) overrides: { blink, jaw, gazeX, gazeY, squint, brow, snarl } each 0..1 / -1..1; p.faceId picks the face
+const LOOK_NEAR = 14;   // metres: whoever is nearer may be looked at
+function lookAt(F, p, st, key, me, social) {
+  // the head roughly where it is (standing, crouched, prone), forward / right from the facing
+  const hy = p.y + 1.62 - (st.crouchT || 0) * 0.55 - (st.proneT || 0) * 1.2;
+  const fx = -Math.sin(p.yaw), fz = -Math.cos(p.yaw), rx = Math.cos(p.yaw), rz = -Math.sin(p.yaw);
+  let best = null, bestS = 0;
+  const consider = (x, y, z, w) => {
+    const dx = x - p.x, dy = y - hy, dz = z - p.z, d = Math.hypot(dx, dz);
+    if (d < 0.6 || d > LOOK_NEAR) return;
+    const yaw = Math.atan2(dx * rx + dz * rz, dx * fx + dz * fz);
+    if (Math.abs(yaw) > 0.6) return;                                   // (only what the eyes reach without the head)
+    const s = w * (1 - d / LOOK_NEAR) * (1 - Math.abs(yaw)) * (0.6 + Math.random() * 0.8);
+    if (s > bestS) { bestS = s; best = [yaw, Math.atan2(dy, d)]; }
+  };
+  const E = lookWorld.eye;
+  if (E && !me) consider(E[0], E[1], E[2], 1.6);                    // the player's eyes: looked at most
+  for (const [k, h] of lookWorld.heads) if (k !== key && lookWorld.frame - h.f < 3) consider(h.x, h.y, h.z, 1);
+  if (!best || Math.random() > social) return false;
+  // (gaze yaw: + looks left; the head carries the aim pitch)
+  F.tx = Math.max(-0.42, Math.min(0.42, -best[0])); F.ty = Math.max(-0.22, Math.min(0.22, best[1] - (p.pitch || 0)));
+  return true;
+}
 function animateFace(rig, p, st, dt) {
-  const F = (st.face ||= { blinkIn: 1 + Math.random() * 3, blink: 0, gx: 0, gy: 0, tx: 0, ty: 0, look: 0.5, exert: 0, breath: Math.random() * 6 });
-  const dead = p.dead || 0, alive = 1 - dead;
+  const key = p.faceId ?? p.id, look = faceOf(key ?? 0), me = key != null && key === lookWorld.me;
+  const F = (st.face ||= { blinkIn: 1 + Math.random() * 3, blink: 0, gx: 0, gy: 0, tx: 0, ty: 0, look: 0.5, exert: 0, breath: Math.random() * 6, mx: 0, my: 0, micro: 0 });
+  const dead = p.dead || 0, alive = 1 - dead, old = faceCfg.off;
+  if (!old && key != null) {   // (where this head is, for the others' eyes)
+    const h = lookWorld.heads.get(key) || {}; h.x = p.x; h.y = p.y + 1.62 - (st.crouchT || 0) * 0.55 - (st.proneT || 0) * 1.2; h.z = p.z; h.f = lookWorld.frame;
+    lookWorld.heads.set(key, h);
+  }
   // blink: a quick close and a slower open every few seconds, sometimes doubled
   F.blinkIn -= dt;
-  if (F.blinkIn <= 0) { F.blink = 1e-3; F.blinkIn = (Math.random() < 0.15 ? 0.35 : 2 + Math.random() * 4.5) * (st.aimT > 0.5 ? 1.6 : 1); }
+  if (F.blinkIn <= 0) { F.blink = 1e-3; F.blinkIn = (Math.random() < 0.15 ? 0.35 : (2 + Math.random() * 4.5) / look.blink) * (st.aimT > 0.5 ? 1.6 : 1); }
   if (F.blink > 0) { F.blink += dt / 0.19; if (F.blink >= 1) F.blink = 0; }
   const bl = F.blink > 0 ? (F.blink < 0.35 ? F.blink / 0.35 : 1 - (F.blink - 0.35) / 0.65) : 0;
-  // gaze: saccades between resting points; eyes front when aiming
+  // gaze: saccades between resting points, or onto someone near; eyes front when aiming
   F.look -= dt;
   if (F.look <= 0) {
-    F.look = 0.5 + Math.random() * 2.2;
-    const wide = Math.random() < 0.3 ? 1 : 0.4;
-    F.tx = (Math.random() * 2 - 1) * 0.3 * wide; F.ty = (Math.random() * 2 - 1) * 0.12 * wide;
+    if (!old && alive > 0.5 && lookAt(F, p, st, key, me, look.social)) F.look = 0.8 + Math.random() * 2.2;
+    else {
+      F.look = (0.5 + Math.random() * 2.2) / look.restless;
+      const wide = Math.random() < 0.3 ? 1 : 0.4;
+      F.tx = (Math.random() * 2 - 1) * 0.3 * wide; F.ty = (Math.random() * 2 - 1) * 0.12 * wide;
+    }
     if (Math.random() < 0.3 && F.blink === 0) F.blink = 1e-3;     // people blink as they shift their gaze
   }
+  // fixation: the eyes are never quite still on a point (tiny drifts and flicks, a few times a second)
+  F.micro -= dt;
+  if (F.micro <= 0 && !old) { F.micro = 0.15 + Math.random() * 0.35; F.mx = (Math.random() * 2 - 1) * 0.012; F.my = (Math.random() * 2 - 1) * 0.008; }
   const calm = (1 - (st.aimT || 0)) * alive;
-  F.gx = smooth(F.gx, F.tx * calm, 28, dt); F.gy = smooth(F.gy, F.ty * calm, 28, dt);
+  F.gx = smooth(F.gx, (F.tx + F.mx) * calm, 28, dt); F.gy = smooth(F.gy, (F.ty + F.my) * calm, 28, dt);
   // exertion: builds while sprinting, fades in a few seconds; drives breathing through the mouth
   F.exert = Math.max(0, Math.min(1, F.exert + dt * (p.sprint ? 0.25 : (p.speed || 0) > 4 ? 0.06 : -0.14)));
   F.breath += dt * (2.2 + F.exert * 5.5);
@@ -202,21 +262,25 @@ function animateFace(rig, p, st, dt) {
   const gx = o.gazeX ?? F.gx, gy = o.gazeY ?? (F.gy + dead * 0.25);
   const brow = o.brow ?? (aim * 0.8 + F.exert * 0.4 - (1 - aim) * Math.max(0, F.gy) * 2.5 * alive);
   const snarl = o.snarl ?? (aim * 0.25 + pant * 0.35);
+  // this soldier's own face at rest (millimetres; faces.js): fading with death's slack
+  const L = look, k0 = alive * 0.6 + 0.4;
   for (let k = 0; k < 2; k++) {   // (the bones' names from a table: no strings put together per soldier per frame)
     const N = FACE_SIDES[k], left = k === 0, sq = left ? squintL : squintR;
-    const cl = Math.min(1, blink + sq);
+    const cl = Math.min(1, blink + sq + L.lid * 0.22 * alive);
     rig.faceRot(N.eye, 0, 1, 0, 0);
     // eye: yaw about up, then pitch about right (small angles: compose as one axis-angle)
     const ay = -gx, ap = gy, an = Math.hypot(ay, ap);
     if (an > 1e-4) rig.faceRot(N.eye, ap / an, ay / an, 0, an);
     rig.faceRot(N.lidUp, 1, 0, 0, -(cl * 0.52 - gy * 0.5));
     rig.faceRot(N.lidLo, 1, 0, 0, cl * 0.16 + sq * 0.1);
-    rig.faceMove(N.brow, (left ? 1 : -1) * brow * 0.0012, -brow * 0.0035, 0);
-    rig.faceMove(N.mouth, (left ? -1 : 1) * snarl * 0.002, snarl * 0.003 - jaw * 0.004, 0);
-    rig.faceMove(N.cheek, 0, (snarl * 0.5 + sq) * 0.003, 0);
+    const bw = (L.brow + (left ? 1 : -1) * L.browTilt * 0.4) * 0.004 * k0;
+    rig.faceMove(N.brow, (left ? 1 : -1) * brow * 0.0012, -brow * 0.0035 + bw, 0);
+    rig.faceMove(N.mouth, (left ? -1 : 1) * snarl * 0.002, snarl * 0.003 - jaw * 0.004 + L.mouth * 0.0025 * k0, 0);
+    rig.faceMove(N.cheek, 0, (snarl * 0.5 + sq) * 0.003 + L.cheek * 0.003 * k0, L.cheek * 0.002 * k0);
   }
   rig.faceRot('jaw', 1, 0, 0, -jaw * 0.42);
-  rig.faceMove('lip_up', 0, snarl * 0.0022, 0);
+  rig.faceMove('jaw', 0, -Math.max(0, L.chin) * 0.0035 * k0, L.chin * 0.0045 * k0);
+  rig.faceMove('lip_up', 0, snarl * 0.0022 + L.lipUp * 0.001 * k0, 0);
 }
 
 // ---------------------------------------------------------------- clip sampling & blending

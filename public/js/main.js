@@ -4,6 +4,7 @@ import { Effects, LEAF, LEAF_COLS } from './particles.js';
 import { streamMeshes } from '/fieldkit/assets/meshes.js';
 import { RELOAD_KEYS, ShapeWriter, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR } from './models.js';
 import { loadCharacters, Rig, animate, armIK, writePalette, bonePos, boneMat, WHEEL_GRIP } from './characters.js';
+import { faceOf, faceCfg, lookFrame } from './faces.js';
 import { Audio } from './audio.js';
 import { Voices } from './voices.js';
 import { houseDetail } from './houses.js';
@@ -429,7 +430,7 @@ function soldierLod(p, d) {
 }
 function pushSoldierRow(p, def, lod) {
   const e = rowPool[charFrame.list.length] || (rowPool[charFrame.list.length] = {});   // (the renderer reads the list this frame)
-  e.cls = def.name; e.lod = lod; e.row = charFrame.rows; e.team = p.team || 0; e.x = p.x; e.y = p.y; e.z = p.z;
+  e.cls = def.name; e.lod = lod; e.row = charFrame.rows; e.team = p.team || 0; e.x = p.x; e.y = p.y; e.z = p.z; e.face = faceOf(p.faceId ?? p.id ?? 0);   // (faces.js: this soldier's skin and paint)
   charFrame.list.push(e);
   charFrame.rows++;
 }
@@ -3703,6 +3704,7 @@ function frameBody(now) {
   // ---- dynamic instances ----
   dyn.reset(); dynShadow.reset(); dynView.reset();
   charFrame.list.length = 0; charFrame.rows = 0; charFrame.full = 0; charFrame.fullRate = 0; charFrame.vm = null; G.frameDt = dt;
+  lookFrame(G.inGame ? eye : null, G.myId);   // (faces.js: the soldiers' eyes may settle on the player close by)
   const others = [];
   for (const p of G.remote.values()) {
     if (p.id === G.myId) continue;
@@ -6147,6 +6149,8 @@ $('#benchRun').addEventListener('click', () => runBenchSuite($('#benchKind').val
 $('#benchClose').addEventListener('click', () => benchAbort?.abort());
 
 window.BF = { get governor() { return gov; },
+  // BF.faces: every soldier's own face (faces.js); BF.faces.off = true draws them all as before, to compare
+  faces: faceCfg,
   // BF.samples: the sound files layered over the synth; BF.samples.off = true plays the synth alone (A/B)
   get samples() { return sampleBank; },
   // BF.voices: the squad radio callouts (voices.js); off, level, say(line, team, who) - BF.voices.say('grenade', 0, 1)
