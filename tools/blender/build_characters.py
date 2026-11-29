@@ -1197,6 +1197,7 @@ def boot_details(cls, boots, rig, M):
     out = []
     bvh = bvh_of(boots)
     for side in ('l', 'r'):
+        first = len(out)   # (this side's pieces: counting back from the end took two of the left boot's - its top lace and pull loop - onto the right calf)
         fb = rig.data.bones['foot_' + side]; cb = rig.data.bones['calf_' + side]
         ax = fb.head_local.x; ank = fb.head_local
         zs = [v.co.z for v in boots.data.vertices if abs(v.co.x - ax) < 0.07]
@@ -1223,7 +1224,7 @@ def boot_details(cls, boots, rig, M):
         if hitb[0] is not None:
             c = hitb[0]
             out.append(tube(f'{cls}_pull{side}', chaikin([c + Vector((-0.01, 0, -0.01)), c + Vector((-0.008, 0.012, 0.012)), c + Vector((0.008, 0.012, 0.012)), c + Vector((0.01, 0, -0.01))], 2), 0.003, M['strap']))
-        for o in out[-(len(rows) * 3 + 1):]: rigid2(o, rig, {'calf_' + side: 1.0}) if o.data.vertices[0].co.z > ank.z + 0.05 else rigid2(o, rig, {'foot_' + side: 0.6, 'calf_' + side: 0.4})
+        for o in out[first:]: rigid2(o, rig, {'calf_' + side: 1.0}) if o.data.vertices[0].co.z > ank.z + 0.05 else rigid2(o, rig, {'foot_' + side: 0.6, 'calf_' + side: 0.4})
     return out
 
 def make_boots(cls, body, dom, LM, M):
@@ -1718,8 +1719,10 @@ def preview(cls, objs, path, suffix='', shots=None):
 # ---------------------------------------------------------------- main
 STAGES = argv[argv.index('--stage') + 1].split(',') if '--stage' in argv else ['build', 'export']
 TARGET_H = {'rifleman': 1.8, 'medic': 1.72, 'engineer': 1.78}       # top of the head, metres
-LOD_TRIS = (36000, 9000, 2400)
-LOD_TRIS_DETAIL = (46000, 10000, 2600)      # classes built with 'detail': denser kit, face kept nearly intact up close
+# (the budgets are for what shows: cull_hidden takes the unseen ~30-40% out first. Before it, the full levels held
+# ~22-33k triangles that showed of 36k / 46k, the middle ~5.7-7.4k of 9k / 10k: these keep at least that much)
+LOD_TRIS = (26000, 6800, 2400)
+LOD_TRIS_DETAIL = (36000, 8000, 2600)      # classes built with 'detail': denser kit, face kept nearly intact up close
 
 def build_class(cls):
     clear_scene()
@@ -1795,6 +1798,61 @@ def fix_degenerate_uvs(ob):
         bpy.ops.uv.smart_project(angle_limit=math.radians(60), island_margin=0.01)
         bpy.ops.object.mode_set(mode='OBJECT')
     print('UVFIX', ob.name, bad)
+
+# ---------------------------------------------------------------- 4b. what no camera sees
+# A soldier is drawn two-sided, and ~30-40% of the joined character was never seen: the shirt under the vest and
+# pouches, trousers under pads and belt, feet in the boots, straps' backs on the body. Each triangle is tried from
+# both sides (tools/model-lab/hidden.js: rays from points on it, does any get out?) in the bind pose and then in
+# CULL_POSES - the gaits at full stride, crouched, prone, crawling, the deaths, seated, driving, the moves, and the
+# arms bent and raised as the game's arm IK has them - and only what stays hidden in every one goes. The face's
+# insides (teeth, tongue: the jaw opens), the eyes and the alpha cards (hair, brows, lashes) are never taken, and the
+# cards don't block (they're seen through). Done before the atlas is packed and the levels decimated: the texels and
+# the middle level's triangles go to what shows.
+CULL_ARMS = {'bent': {'upperarm_l': (-40, 22, -18), 'lowerarm_l': (0, 0, -115), 'upperarm_r': (-40, -22, 18), 'lowerarm_r': (0, 0, 115)},
+             'raised': {'upperarm_l': (-70, -50, 0), 'lowerarm_l': (0, 0, -60), 'upperarm_r': (-70, 50, 0), 'lowerarm_r': (0, 0, 60)}}
+CULL_POSES = [('idle', 0.0), ('walk', 0.25), ('sprint', 0.3), ('sprint', 0.8), ('crouch', 0.0), ('crouch_walk', 0.3), ('prone', 0.0),
+              ('crawl', 0.3), ('aim', 0.0), ('jump', 0.4), ('sit', 0.0), ('drive', 0.0), ('slide', 0.5), ('vault', 0.45), ('mantle', 0.6),
+              ('death_fwd', 1.0), ('death_side', 1.0), ('death_blast', 1.0), ('death_prone', 1.0), ('bent', 0.0), ('raised', 0.0)]
+HIDDEN_JS = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'model-lab', 'hidden.js')
+
+def cull_hidden(ob, rig):
+    import subprocess, tempfile
+    me = ob.data; me.calc_loop_triangles()
+    tris = list(me.loop_triangles)
+    mats = me.materials
+    def never(m): return m is None or m.get('mid') in (MID['eye'], MID['hair']) or any(k in m.name for k in ('teeth', 'tongue', 'lash', 'brow', 'hair', 'eye'))
+    def card(m): return m is not None and (m.get('mid') == MID['hair'] or any(k in m.name for k in ('lash', 'brow', 'hair')))
+    flags = bytes((0 if never(mats[t.material_index]) else 1) | (0 if card(mats[t.material_index]) else 2) for t in tris)
+    idx = np.array([v for t in tris for v in t.vertices], dtype=np.uint32)
+    hidden = np.array([f & 1 for f in flags], dtype=np.uint8)   # still a candidate: hidden in every pose so far
+    clips = build_clips()
+    for pb in rig.pose.bones: pb.rotation_mode = 'QUATERNION'
+    tmp = tempfile.mkdtemp()
+    for name, u in [(None, 0.0)] + CULL_POSES:
+        pose = {} if name is None else CULL_ARMS[name] if name in CULL_ARMS else clips[name][3](u)
+        basis = pose_to_basis(rig, pose)
+        for pb in rig.pose.bones:
+            loc, q = basis.get(pb.name, (Vector(), Quaternion())); pb.location = loc; pb.rotation_quaternion = q
+        bpy.context.view_layer.update()
+        dg = bpy.context.evaluated_depsgraph_get(); ev = ob.evaluated_get(dg); em = ev.to_mesh()
+        co = np.empty(len(em.vertices) * 3, dtype=np.float32); em.vertices.foreach_get('co', co); ev.to_mesh_clear()
+        test = bytes(int(h) | (f & 2) for h, f in zip(hidden, flags))
+        with open(os.path.join(tmp, 'in.bin'), 'wb') as f:
+            f.write(struct.pack('<3I2f', len(co) // 3, len(tris), 1, 192.0, 0.004)); f.write(co.tobytes()); f.write(idx.tobytes()); f.write(test)
+        subprocess.run(['node', HIDDEN_JS, '--raw', os.path.join(tmp, 'in.bin'), os.path.join(tmp, 'out.bin')], check=True)
+        res = np.frombuffer(open(os.path.join(tmp, 'out.bin'), 'rb').read(), dtype=np.uint8)
+        hidden &= (res > 0).astype(np.uint8)
+        print('CULL', ob.name, name or 'bind', u, 'still hidden', int(hidden.sum()), 'of', len(tris), flush=True)
+    for pb in rig.pose.bones: pb.location = (0, 0, 0); pb.rotation_quaternion = (1, 0, 0, 0)
+    bpy.context.view_layer.update()
+    # a polygon goes when all its triangles are hidden
+    keep = set(t.polygon_index for t, h in zip(tris, hidden) if not h)
+    bm = bmesh.new(); bm.from_mesh(me); bm.faces.ensure_lookup_table()
+    gone = [f for f in bm.faces if f.index not in keep]
+    bmesh.ops.delete(bm, geom=gone, context='FACES')
+    bmesh.ops.delete(bm, geom=[v for v in bm.verts if not v.link_faces], context='VERTS')
+    bm.to_mesh(me); bm.free()
+    print('CULLED', ob.name, len(gone), 'faces;', len(me.polygons), 'left', flush=True)
 
 FACE_BOOST = 7.0
 
@@ -2123,6 +2181,9 @@ FPS = 30
 def cyc(t, a, b, ph=0.0): return a + (b - a) * (0.5 - 0.5 * math.cos(2 * math.pi * (t + ph)))
 def s(t, ph=0.0): return math.sin(2 * math.pi * (t + ph))
 
+def smooth01(a, b, x):
+    x = min(1.0, max(0.0, (x - a) / (b - a))); return x * x * (3 - 2 * x)
+
 def pulse(u, c, w):
     d = ((u - c + 0.5) % 1.0) - 0.5
     return math.exp(-(d / w) ** 2)
@@ -2157,7 +2218,9 @@ def gait(t, fwd, back, knee, load, bob, lean, twist, sway=0.012, lst=3.0, spread
         sp = (-spread if side == 'l' else spread)   # negative spread brings the feet in under the body (the base mesh stands in an A-pose)
         P[f'thigh_{side}'] = (th - 2, sp, 0); P[f'calf_{side}'] = (kn, 0, 0)
         P[f'foot_{side}'] = (fa - (pel + th - 2 + kn), 0, 0)
-        P[f'ball_{side}'] = (-max(0.0, fa) * 0.9 * (1 if 0.3 < u < 0.64 else 0), 0, 0)
+        # the toes stay on the ground while the heel rises, then ease straight over the first part of the swing
+        # (switched off at once at 0.64, they flicked 21-33 degrees in a frame at every toe-off)
+        P[f'ball_{side}'] = (-max(0.0, fa) * 0.9 * smooth01(0.3, 0.36, u) * (1 - smooth01(0.6, 0.76, u)), 0, 0)
     c, sn = math.cos(2 * math.pi * t), s(t)
     P['pelvis'] = (pel, -lst * sn, -twist * c)
     P['spine_01'] = (lean * 0.35, lst * 0.6 * sn, twist * 0.42 * c); P['spine_02'] = (lean * 0.35, lst * 0.3 * sn, twist * 0.4 * c); P['spine_03'] = (lean * 0.3, 0, twist * 0.33 * c)
@@ -2593,6 +2656,7 @@ def main():
             for pb in rig.pose.bones: pb.location = (0, 0, 0); pb.rotation_quaternion = (1, 0, 0, 0)
         if 'export' not in STAGES: continue
         lod0 = join_character(cls, objs, rig)
+        if '--no-cull' not in argv: cull_hidden(lod0, rig)
         pack_atlas(lod0)
         bake_images(cls, lod0, OUT)
         if '--save-lod0' in argv:   # (dev: the joined, atlased character before its LODs, to try LOD methods on: <dir>/<cls>.blend)
