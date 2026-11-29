@@ -6196,6 +6196,8 @@ function updateReload() {
   return reloadForUpdate({
     key: 'gl.protoReload',
     onLimit: () => hud.setConn('Server is on a different version — retrying shortly'),
+    // reloading didn't bring the server's build: if it is newer than this page, the cached worker is stuck - clear it
+    stale: () => fetch('/api/status', { cache: 'no-store' }).then((r) => r.json()).then((s) => typeof s.version === 'number' && s.version > PROTOCOL_VERSION),
     onStart: () => { hud.setConn('Updating to the new version…'); if (G.inGame) hud.notice('UPDATING TO THE NEW VERSION', '#f2c14e', 6, 3); },
   });
 }

@@ -15,12 +15,25 @@ export function registerWorker({ path = '/sw.js', every = 5 * 60 * 1000, onUpdat
 // or after `timeout` ms regardless. A client newer than its server (the server not restarted yet) would reload for
 // ever, so at most `maxTries` reloads a minute (counted in sessionStorage under `key`); past that onLimit() runs, the
 // page reloads after `retryAfter` ms, and this returns false. Otherwise onStart() runs and it returns true.
-export function reloadForUpdate({ key = 'engine.updateReload', maxTries = 2, retryAfter = 45000, timeout = 10000, onStart = null, onLimit = null } = {}) {
+// `stale` (optional, async -> boolean) says whether this page is certainly older than the server: then, at the limit,
+// the reloads didn't bring the new build, so the worker is stuck serving its old cache - it is unregistered and its
+// caches deleted before the reload (at most once a minute, under `${key}.purge`), so the page can't hang on it.
+export function reloadForUpdate({ key = 'engine.updateReload', maxTries = 2, retryAfter = 45000, timeout = 10000, onStart = null, onLimit = null, stale = null } = {}) {
   let tries = [];
   try { tries = JSON.parse(sessionStorage.getItem(key) || '[]').filter((t) => Date.now() - t < 60000); } catch {}
   if (tries.length >= maxTries) {
     onLimit?.();
-    setTimeout(() => { try { sessionStorage.removeItem(key); } catch {} location.reload(); }, retryAfter);
+    const retry = () => { try { sessionStorage.removeItem(key); } catch {} location.reload(); };
+    let purged = 0;
+    try { purged = +sessionStorage.getItem(`${key}.purge`) || 0; } catch {}
+    if (stale && Date.now() - purged > 60000) {
+      Promise.resolve().then(stale).then(async (old) => {
+        if (!old) return setTimeout(retry, retryAfter);
+        try { sessionStorage.setItem(`${key}.purge`, String(Date.now())); } catch {}
+        await purgeWorker();
+        retry();
+      }).catch(() => setTimeout(retry, retryAfter));
+    } else setTimeout(retry, retryAfter);
     return false;
   }
   try { sessionStorage.setItem(key, JSON.stringify([...tries, Date.now()])); } catch {}
@@ -42,6 +55,12 @@ export function reloadForUpdate({ key = 'engine.updateReload', maxTries = 2, ret
     setTimeout(go, timeout);   // (an install that hangs)
   } else setTimeout(go, 300);
   return true;
+}
+
+// Unregister every service worker of this origin and delete its caches: the next load comes from the network.
+export async function purgeWorker() {
+  try { await Promise.all((await navigator.serviceWorker?.getRegistrations?.() || []).map((r) => r.unregister())); } catch {}
+  try { if (self.caches) await Promise.all((await caches.keys()).map((k) => caches.delete(k))); } catch {}
 }
 
 // The browser's install prompt, held until the game shows its own install button: onAvailable(prompt) runs when it
