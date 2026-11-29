@@ -25,6 +25,7 @@ export class BotBrain {
     this.crouchShoot = Math.random() < 0.4;
     this.nextNade = 0;
     this.weapon = 0;
+    this.rocketFor = null; this.lockT = 0; this.rocketErr = [0, 0];   // the launcher at a vehicle: its target, ticks held, aim offset
     this.wantVeh = null;
     this.lastUse = false;
     this.suppressedUntil = 0; this.holdFireUntil = 0; this.cover = null; this.threat = null;
@@ -288,6 +289,13 @@ export class BotBrain {
       if (!v.alive || v.hidden || v.type === VT.GONDOLA || v.team === p.team || !v.occ.some((o) => o >= 0)) continue;
       const d = Math.hypot(v.x - ex, v.z - ez);
       if (d > Math.min(bestD + 15, 80 + sk * 50)) continue;
+      // seen in its field of view, as a soldier is; else heard - its engine close by (further with a better bot),
+      // its guns firing - or spotted by the team
+      const ang = Math.abs(wrapAngle(Math.atan2(-(v.x - ex), -(v.z - ez)) - this.yaw));
+      const engine = d < 15 + sk * 15;
+      const loud = d < 40 + sk * 40 && v.occ.some((id) => id >= 0 && g.tick - (g.players.get(id)?.lastFireTick ?? -9999) < TICK_RATE);
+      const spotted = v.spotUntil > g.tick && v.spotTeam === p.team;
+      if (ang > fov && !engine && !loud && !spotted) continue;
       if (!g.map.visible(ex, ey, ez, v.x, v.y + VDEF[v.type].cy + 0.8, v.z) || g.smokeBlocks(ex, ey, ez, v.x, v.y + VDEF[v.type].cy + 0.8, v.z)) continue;
       bestVeh = v; best = null; bestD = d;
     }
@@ -313,6 +321,12 @@ export class BotBrain {
       this.nextSpot = g.tick + Math.round(TICK_RATE * (3 + Math.random() * 4));
       if (Math.random() < 0.25 + sk * 0.5) g.spot(p, bestVeh ? bestVeh.id : best.id, !!bestVeh, true);
     }
+  }
+
+  // where the next rocket goes, off the aim point: across (yaw) and up, per metre of range
+  newRocketErr() {
+    const k = 0.006 + (1 - this.skill) * 0.016;
+    this.rocketErr = [(Math.random() * 2 - 1) * k, (Math.random() * 2 - 1) * k * 0.6];
   }
 
   // how hidden soldier o is in the grass right now (worked out once a tick per soldier, shared by every bot)
@@ -470,13 +484,26 @@ export class BotBrain {
     let buttons = 0, mx = 0, mz = 0;
     const t = this.target, tv = this.targetVeh;
     if (tv && tv.alive) {
-      const D = VDEF[tv.type];
-      const a = this.aimAt(tv.x, tv.y + D.cy, tv.z, turnRate, 0.0006);
-      this.weapon = a.dist < 110 && (s.mag[1] > 0 || s.reserve[1] > 0) ? 1 : 0;
+      const D = VDEF[tv.type], sk = this.skill;
+      // the launcher's reach: 55 m for a poor shot to 90 m for the best (it doesn't lead, and the rocket's slow, so a
+      // vehicle on the move is hard to hit even inside it); the aim off by a little each shot, more for a poor one
+      const reach = 55 + sk * 35, rockets = s.mag[1] > 0 || s.reserve[1] > 0;
+      if (this.rocketFor !== tv) { this.rocketFor = tv; this.lockT = 0; this.newRocketErr(); }
+      const r = Math.min(reach, Math.hypot(tv.x - s.x, tv.z - s.z)), ex = this.rocketErr[0] * r, ey = this.rocketErr[1] * r;
+      const a = this.aimAt(tv.x + Math.cos(this.yaw) * ex, tv.y + D.cy + ey, tv.z - Math.sin(this.yaw) * ex, turnRate, 0.0006);
+      this.weapon = rockets && a.dist < reach + 45 ? 1 : 0;
+      // the rocket only once it's held the vehicle in its sights a while: longer the further, and the poorer the shot
+      this.lockT = s.weapon === 1 && a.err < 0.04 ? this.lockT + 1 : 0;
+      const locked = this.lockT > TICK_RATE * (0.5 + (1.3 - sk) * a.dist / 70);
       // (a semi-automatic primary, the DMR: a pull per shot, released between them)
-      if (s.weapon === this.weapon && g.tick > this.reactUntil && a.err < 0.04 && (this.weapon === 0 ? weaponIn(s, 0).auto || g.tick % 16 < 8 : g.tick % 20 === 0)) buttons |= BTN.FIRE;
+      if (s.weapon === this.weapon && g.tick > this.reactUntil && a.err < 0.04 && (this.weapon === 0 ? weaponIn(s, 0).auto || g.tick % 16 < 8 : locked && a.dist < reach)) {
+        buttons |= BTN.FIRE;
+        if (this.weapon === 1) { this.lockT = 0; this.newRocketErr(); }
+      }
       if (this.weapon === 1 && s.mag[1] === 0) buttons |= BTN.RELOAD;
-      mx = this.strafe * 0.6;
+      // out of reach with a rocket in hand: close in on it
+      if (this.weapon === 1 && a.dist > reach - 5) { mz = 1; mx = 0; }
+      else mx = this.strafe * 0.6;
       if (g.tick > this.nextStrafe) { this.strafe = -this.strafe; this.nextStrafe = g.tick + TICK_RATE * (0.8 + Math.random()); }
     } else if (t && t.alive) {
       this.weapon = 0;
@@ -703,9 +730,14 @@ export class BotBrain {
       const tx = this.targetVeh ? t.x : t.s.x, ty = this.targetVeh ? t.y + VDEF[t.type].cy : t.s.y + 1.1, tz = this.targetVeh ? t.z : t.s.z;
       const turret = D.turret && s.seat === D.turret.seat;
       const ballistic = turret ? (v.type === VT.TANK ? 0.00022 : 0.00008) : 0;   // (the tank's shell drops most)
+      // the TOW: its missile follows the gunner's aim, so a bot's steady aim would never miss - it opens up only
+      // within 70-120 m (by skill) and its aim keeps wandering a little while the missile flies
+      const tow = D.seats[s.seat].w === 5;
+      if (tow) this.aimErr = Math.max(this.aimErr, 0.008 + (1 - this.skill) * 0.02);
       const a = this.aimAt(tx, ty, tz, turnRate * 2, ballistic);
+      const maxR = tow ? 70 + this.skill * 50 : 160;
       const aligned = turret ? Math.abs(wrapAngle(v.turret - a.wantYaw)) < (D.turret.arc ? 0.08 : 0.05) : a.err < 0.06;
-      if (aligned && g.tick > this.reactUntil && a.dist < 160 && g.tick > this.pauseUntil) {
+      if (aligned && g.tick > this.reactUntil && a.dist < maxR && g.tick > this.pauseUntil) {
         buttons |= BTN.FIRE;
         if (++this.burst > 20) { this.burst = 0; this.pauseUntil = g.tick + TICK_RATE; }
       }
