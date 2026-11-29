@@ -1388,7 +1388,7 @@ def build_jeep():
         B.append(plate(side, 'x', sx * (W - T), sx * W, 0.008))
         lip = arc(RA, 0.43, AR + 0.075, 160, 20, 8) + list(reversed(arc(RA, 0.43, AR - 0.005, 160, 20, 8)))   # arch flare
         B.append(plate(lip, 'x', sx * (W - 0.01), sx * (W + 0.11), 0.012))
-        B.append(box((sx * 0.7, 1.0, RA), (0.4, 0.3, 1.16), 0.02))                                            # wheel housing in the bed
+        B.append(box((sx * 0.69, 1.0, RA), (0.38, 0.3, 1.16), 0.02))                                          # wheel housing in the bed (ending inside the side panel: flush with its outer skin, 0.9, it z-fought above the rear wheel)
         B.append(box((sx * (W + 0.006), 1.26, 1.2), (0.012, 0.035, 1.5), 0.004))                              # pressed swage lines
         B.append(box((sx * (W + 0.006), 0.8, -0.05), (0.012, 0.035, 1.5), 0.004))
         B.append(box((sx * (W - T / 2), YB + 0.012, 1.3), (T + 0.03, 0.03, 1.56), 0.01))                      # capping rail
@@ -1400,7 +1400,7 @@ def build_jeep():
         # front wing: flat top over the wheel, sloped nose, step down to the sill
         wing = [(ZF + 0.02, 1.03), (-1.84, 1.03), (-2.1, 0.8), (-2.07, 0.74), (-1.82, 0.975), (ZF + 0.02, 0.975)]
         B.append(plate(wing, 'x', sx * 0.62, sx * 1.03, 0.012))
-        B.append(plate([(ZF + 0.02, 1.03), (ZF + 0.02, YS), (ZF - 0.03, YS), (ZF - 0.03, 1.03)], 'x', sx * 0.62, sx * 1.03, 0.01))   # wing back plate
+        B.append(plate([(ZF + 0.018, 1.025), (ZF + 0.018, YS), (ZF - 0.03, YS), (ZF - 0.03, 1.025)], 'x', sx * 0.625, sx * 1.025, 0.01))   # wing back plate (inset 2-5 mm: flush with the wing's faces it z-fought)
         B.append(box((sx * 0.83, 1.05, -1.95), (0.1, 0.05, 0.07), 0.015))                                     # marker lamp housing
         LP.append(box((sx * 0.83, 1.05, -1.99), (0.07, 0.03, 0.012), 0.004))
         C.append(box((sx * 0.98, 0.68, -0.05), (0.16, 0.05, 1.5), 0.015))                                     # side step
@@ -1427,7 +1427,7 @@ def build_jeep():
         B.append(cyl((sx * 0.47, 1.08, -2.2), (sx * 0.47, 1.08, -2.26), 0.115, 0.105, 20, 40, 0.008))         # headlight bowls
         LP.append(cyl((sx * 0.47, 1.08, -2.258), (sx * 0.47, 1.08, -2.272), 0.088, 0.08, 20, 40))
         LP.append(cyl((sx * 0.47, 0.88, -2.21), (sx * 0.47, 0.88, -2.228), 0.04, None, 12, 40))               # side lights
-    B.append(box((0, 1.21, -0.83), (2 * W, 0.42, 0.25), 0.02))                                                # scuttle
+    B.append(box((0, 1.21, -0.83), (2 * W - 0.02, 0.42, 0.25), 0.02))                                         # scuttle (ending inside the side panels: flush with their skin it z-fought below the windscreen)
     B.append(box((0, 0.93, ZF + 0.015), (2 * W - 0.04, 0.2, 0.04), 0.008))                                    # toe board
     C.append(box((0, 1.26, -0.7), (1.62, 0.24, 0.02), 0.006))                                                 # instrument panel
     for dx, r in ((-0.6, 0.04), (-0.3, 0.04), (-0.13, 0.055), (0.0, 0.04)):
@@ -1491,7 +1491,7 @@ def build_jeep():
     K.append(box((-(W + 0.035), 0.8, -0.5), (0.03, 0.16, 0.09), 0.008))
     for z in (-0.3, 0.15): C.append(box((-(W + 0.035), 0.865, z), (0.03, 0.2, 0.03), 0.006))
     # tailgate with pressed ribs and the spare-wheel carrier
-    B.append(box((0, (YS + YB) / 2, ZT - 0.02), (2 * W - 0.02, YB - YS, 0.04), 0.01))
+    B.append(box((0, (YS + YB) / 2, ZT - 0.022), (2 * W - 0.02, YB - YS, 0.04), 0.01))   # (2 mm inside the sides' rear edges, not in their plane)
     for x in (-0.32, 0.32): B.append(box((x, 1.04, ZT + 0.004), (0.5, 0.5, 0.014), 0.008))
     C.append(cyl((0, 1.45, ZT), (0, 1.45, ZT + 0.1), 0.09, 0.07, 12))
     C.append(box((0, 1.2, ZT + 0.02), (0.16, 0.6, 0.03), 0.008))
@@ -1552,14 +1552,14 @@ def build_jeep():
           cyl((0, 0.06, -0.16), (0, 0.06, -1.0), 0.019, None, 10),                                            # barrel
           cyl((0, 0.06, -0.16), (0, 0.06, -0.62), 0.036, None, 12, 40, 0.004),                                # cooling jacket
           cyl((0, 0.06, -1.0), (0, 0.06, -1.1), 0.028, 0.034, 10),                                            # flash hider
-          box((0, 0.115, -0.02), (0.1, 0.02, 0.2), 0.006),                                                    # feed cover
-          box((0, 0.14, 0.3), (0.012, 0.05, 0.012), 0.0), box((0, 0.105, -0.98), (0.01, 0.05, 0.01), 0.0),    # sights
+          box((0, 0.11, -0.02), (0.1, 0.02, 0.2), 0.006),                                                     # feed cover (on the receiver's top, 0.1: it floated 5 mm over it)
+          box((0, 0.125, 0.3), (0.012, 0.05, 0.012), 0.0), box((0, 0.1, -0.98), (0.01, 0.05, 0.01), 0.0),     # sights (seated: the rear on the receiver, 0.1, the front into the barrel; they floated 15 and 1 mm over them)
           box((0, -0.03, 0.02), (0.12, 0.06, 0.2), 0.012), cyl((0, -0.14, 0.0), (0, -0.04, 0.0), 0.032, None, 10),   # cradle and pintle
-          box((0.075, 0.03, 0.02), (0.04, 0.03, 0.06), 0.006)]                                                # cocking handle
+          box((0.06, 0.03, 0.02), (0.04, 0.03, 0.06), 0.006)]                                                 # cocking handle (into the receiver's side: it stood 12 mm off it)
     for i in range(7): mg.append(torus((0, 0, 0), 0.036, 0.006, 12, 4)); mg[-1].data.transform(Matrix.Translation((0, 0.06, -0.2 - i * 0.065)))
     for sx in (-1, 1):
         mg.append(bent([(sx * 0.035, 0.07, 0.36), (sx * 0.06, 0.07, 0.42), (sx * 0.06, -0.03, 0.42), (sx * 0.035, -0.03, 0.36)], 0.012, 6, 0.02))   # spade grips
-    mg.append(box((0, 0.02, 0.4), (0.03, 0.04, 0.02), 0.006))                                                 # butterfly trigger
+    mg.append(box((0, 0.02, 0.37), (0.03, 0.04, 0.02), 0.006))                                                # butterfly trigger (on the back plate, 0.36: it hung 3 cm behind it)
     part('jeep_mg', *mg); AO['jeep_mg'] = (0.1, 0.5)
     part('jeep_mgbox', box((-0.14, 0.0, -0.02), (0.11, 0.19, 0.3), 0.012), box((-0.14, 0.1, -0.02), (0.115, 0.02, 0.31), 0.006),
          box((-0.075, 0.08, 0.0), (0.08, 0.012, 0.05), 0.0), box((-0.14, -0.11, -0.02), (0.13, 0.02, 0.2), 0.004))
@@ -1671,8 +1671,9 @@ def build_jeep_b():
     # heavy machine gun: long finned barrel, big muzzle brake, box feed on the left, twin grips (pivot at the origin)
     mg = [box((0, 0.05, 0.12), (0.1, 0.13, 0.6), 0.012), cyl((0, 0.07, -0.18), (0, 0.07, -1.25), 0.02, None, 10),
           cyl((0, 0.07, -1.25), (0, 0.07, -1.4), 0.05, 0.035, 10, 40, 0.006), box((0, 0.07, -1.33), (0.13, 0.03, 0.06), 0.004),
-          box((0, 0.13, 0.0), (0.11, 0.025, 0.26), 0.006), box((0, 0.17, 0.36), (0.012, 0.07, 0.012)), cyl((0, 0.15, -1.2), (0, 0.2, -1.2), 0.008, None, 4),
-          box((0, -0.035, 0.03), (0.13, 0.07, 0.24), 0.012), cyl((0, -0.14, 0.0), (0, -0.04, 0.0), 0.034, None, 10), cyl((0.06, 0.02, 0.1), (0.14, 0.02, 0.1), 0.012, None, 6)]
+          box((0, 0.127, 0.0), (0.11, 0.025, 0.26), 0.006), box((0, 0.15, 0.36), (0.012, 0.07, 0.012)), cyl((0, 0.08, -1.2), (0, 0.2, -1.2), 0.008, None, 4),   # sights: on the receiver (top 0.115) and down into the barrel (they floated 2 and 6 cm over them)
+         
+          box((0, -0.035, 0.03), (0.13, 0.07, 0.24), 0.012), cyl((0, -0.14, 0.0), (0, -0.04, 0.0), 0.034, None, 10), cyl((0.045, 0.02, 0.1), (0.14, 0.02, 0.1), 0.012, None, 6)]   # (feed cover and cocking handle seated on the receiver: they floated 2.5 and 10 mm off it)
     for i in range(14): mg.append(cyl((0, 0.07, -0.22 - i * 0.045), (0, 0.07, -0.235 - i * 0.045), 0.034, None, 10))      # cooling fins
     for sx in (-1, 1):
         mg.append(cyl((sx * 0.05, 0.0, 0.42), (sx * 0.05, 0.0, 0.56), 0.016, None, 6)); mg.append(cyl((sx * 0.05, -0.06, 0.56), (sx * 0.05, 0.08, 0.56), 0.018, None, 6))
@@ -1739,7 +1740,7 @@ def build_tank_b():
         HG.append(box((x, 1.485, zc), sz, 0.004))
         nx, nz = int(sz[0] / 0.1), int(sz[2] / 0.1)
         for i in range(1, nx): H.append(box((x - sz[0] / 2 + i * sz[0] / nx, 1.5, zc), (0.015, 0.012, sz[2]), 0.0))
-        for i in range(1, nz): H.append(box((x, 1.5, zc - sz[2] / 2 + i * sz[2] / nz), (sz[0], 0.012, 0.015), 0.0))
+        for i in range(1, nz): H.append(box((x, 1.4985, zc - sz[2] / 2 + i * sz[2] / nz), (sz[0], 0.009, 0.015), 0.0))   # (3 mm under the bars across them: in one plane, every crossing z-fought)
         H.append(box((x, 1.495, zc - sz[2] / 2), (sz[0] + 0.04, 0.03, 0.03), 0.006)); H.append(box((x, 1.495, zc + sz[2] / 2), (sz[0] + 0.04, 0.03, 0.03), 0.006))
     HG.append(box((-1.82, 1.2, 2.2), (0.1, 0.16, 0.5), 0.02)); HG.append(box((-1.88, 1.2, 2.2), (0.02, 0.1, 0.42), 0.0))      # exhaust port and shroud
     H.append(cyl((0, 1.42, -0.1), (0, 1.46, -0.1), 1.26, 1.2, 36, 40, 0.01))
@@ -1995,7 +1996,7 @@ def build_heli_b():
         for dx in (-0.09, 0.09):
             for dy in (-0.09, 0.09):
                 G.append(cyl((sx * 1.72 + dx, 0.84 + dy, 0.2), (sx * 1.72 + dx, 0.84 + dy, -0.95), 0.075, None, 8))
-        G.append(box((sx * 1.72, 0.84, -0.4), (0.3, 0.3, 0.06), 0.01)); G.append(box((sx * 1.72, 1.0, -0.4), (0.05, 0.14, 0.4), 0.01))
+        G.append(box((sx * 1.715, 0.84, -0.4), (0.29, 0.3, 0.06), 0.01)); G.append(box((sx * 1.72, 1.0, -0.4), (0.05, 0.14, 0.4), 0.01))   # (the clamp ends inside the end plate: flush with its outer face, 1.87, it z-fought)
         # main undercarriage: braced leg and wheel under each side of the cabin
         G.append(bent([(sx * 0.7, 0.9, 0.5), (sx * 1.02, 0.5, 0.6), (sx * 1.05, 0.24, 0.6)], 0.05, 8, 0.1))
         G.append(cyl((sx * 0.7, 1.0, 1.1), (sx * 1.02, 0.45, 0.62), 0.03, None, 6)); G.append(cyl((sx * 0.6, 0.72, 0.1), (sx * 1.02, 0.42, 0.58), 0.03, None, 6))
@@ -3786,8 +3787,10 @@ def build_boat():
     GL.append(box((0, 1.47, -0.86), (0.96, 0.46, 0.02), 0.01, rot=rot_x(-0.45)))   # windscreen
     K.append(box((0, 1.72, -0.97), (1.0, 0.03, 0.03), 0.008))              # its frame
     for sx in (-1, 1): K.append(cyl((sx * 0.49, 1.22, -0.72), (sx * 0.49, 1.72, -0.97), 0.015, None, 6))
-    K.append(cyl((0, 1.24, -0.58), (0, 1.32, -0.64), 0.03, None, 8))        # the wheel's column
-    K.append(at(torus((0, 0, 0), 0.17, 0.016, 20, 6), Matrix.Translation((0, 1.32, -0.62)) @ Matrix.Rotation(1.1, 4, 'X')))   # the wheel
+    # (facing the helmsman, who stands aft (+z): the column rises up and aft out of the dash, the wheel square to it;
+    # turned +1.1 it faced forward, away from him. The game's BOAT_WHEEL holds the same -1.1 for his hands)
+    K.append(cyl((0, 1.17, -0.7), (0, 1.32, -0.62), 0.03, None, 8))         # the wheel's column
+    K.append(at(torus((0, 0, 0), 0.17, 0.016, 20, 6), Matrix.Translation((0, 1.32, -0.62)) @ Matrix.Rotation(-1.1, 4, 'X')))   # the wheel
     K.append(box((0.25, 1.28, -0.66), (0.08, 0.1, 0.06), 0.01))            # throttle
     # T-top arch over the helm: four posts, a frame, a canvas-coloured top plate (in kit), lamps, aerials
     for sx in (-1, 1):

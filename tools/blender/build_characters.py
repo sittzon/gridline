@@ -15,7 +15,7 @@
 #      Cycles-baked albedo (+ alpha for hair cards) and tangent-space normal maps (skin pores, fabric weave, folds)
 #   5. keyframed clips authored on the rig (shared by all classes: same skeleton topology)
 #   6. export characters.bin / characters.json and <class>_albedo.webp / <class>_normal.webp
-import bpy, bmesh, math, os, re, sys, json, struct, random
+import bpy, bmesh, math, os, re, sys, json, struct, random, time
 import numpy as np
 from mathutils import Vector, Matrix, Quaternion, Euler
 from mathutils.bvhtree import BVHTree
@@ -1810,9 +1810,10 @@ def fix_degenerate_uvs(ob):
 # the middle level's triangles go to what shows.
 CULL_ARMS = {'bent': {'upperarm_l': (-40, 22, -18), 'lowerarm_l': (0, 0, -115), 'upperarm_r': (-40, -22, 18), 'lowerarm_r': (0, 0, 115)},
              'raised': {'upperarm_l': (-70, -50, 0), 'lowerarm_l': (0, 0, -60), 'upperarm_r': (-70, 50, 0), 'lowerarm_r': (0, 0, 60)}}
-CULL_POSES = [('idle', 0.0), ('walk', 0.25), ('sprint', 0.3), ('sprint', 0.8), ('crouch', 0.0), ('crouch_walk', 0.3), ('prone', 0.0),
-              ('crawl', 0.3), ('aim', 0.0), ('jump', 0.4), ('sit', 0.0), ('drive', 0.0), ('slide', 0.5), ('vault', 0.45), ('mantle', 0.6),
-              ('death_fwd', 1.0), ('death_side', 1.0), ('death_blast', 1.0), ('death_prone', 1.0), ('bent', 0.0), ('raised', 0.0)]
+# (in the order that rules out most first, as measured: each pose then has fewer candidates to try)
+CULL_POSES = [('idle', 0.0), ('sprint', 0.3), ('prone', 0.0), ('death_fwd', 1.0), ('walk', 0.25), ('crouch', 0.0), ('bent', 0.0),
+              ('drive', 0.0), ('sit', 0.0), ('death_side', 1.0), ('death_prone', 1.0), ('raised', 0.0), ('sprint', 0.8), ('aim', 0.0),
+              ('death_blast', 1.0), ('crouch_walk', 0.3), ('crawl', 0.3), ('slide', 0.5), ('vault', 0.45), ('jump', 0.4), ('mantle', 0.6)]
 HIDDEN_JS = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'model-lab', 'hidden.js')
 
 def cull_hidden(ob, rig):
@@ -1838,11 +1839,17 @@ def cull_hidden(ob, rig):
         co = np.empty(len(em.vertices) * 3, dtype=np.float32); em.vertices.foreach_get('co', co); ev.to_mesh_clear()
         test = bytes(int(h) | (f & 2) for h, f in zip(hidden, flags))
         with open(os.path.join(tmp, 'in.bin'), 'wb') as f:
-            f.write(struct.pack('<3I2f', len(co) // 3, len(tris), 1, 192.0, 0.004)); f.write(co.tobytes()); f.write(idx.tobytes()); f.write(test)
+            # the bind pose gets the full test (dense: hairline slits along seams, which no pose changes); the others the
+            # quick one - they're for gaps opening at bends, wide enough for it, and the dense pass on every still-hidden
+            # triangle in every pose was ~30 of the build's ~36 minutes
+            # (and 64 directions, not 192: a still-hidden triangle never gets out early, so it costs every ray in every pose -
+            # the quick test alone still took ~35 s a pose, ~30 of the build's 37 minutes; gaps at bends are wide)
+            f.write(struct.pack('<3I2f', len(co) // 3, len(tris), 1 | (0 if name is None else 2), 192.0 if name is None else 64.0, 0.004)); f.write(co.tobytes()); f.write(idx.tobytes()); f.write(test)
+        t0 = time.time()
         subprocess.run(['node', HIDDEN_JS, '--raw', os.path.join(tmp, 'in.bin'), os.path.join(tmp, 'out.bin')], check=True)
         res = np.frombuffer(open(os.path.join(tmp, 'out.bin'), 'rb').read(), dtype=np.uint8)
         hidden &= (res > 0).astype(np.uint8)
-        print('CULL', ob.name, name or 'bind', u, 'still hidden', int(hidden.sum()), 'of', len(tris), flush=True)
+        print('CULL', ob.name, name or 'bind', u, 'still hidden', int(hidden.sum()), 'of', len(tris), f'({time.time() - t0:.1f} s)', flush=True)
     for pb in rig.pose.bones: pb.location = (0, 0, 0); pb.rotation_quaternion = (1, 0, 0, 0)
     bpy.context.view_layer.update()
     # a polygon goes when all its triangles are hidden
@@ -2291,7 +2298,7 @@ def settle(f, hit=0.62):
     e = u * u * (0.35 + 0.65 * u)          # (slope 0 at the start, the steepest at the landing)
     b = max(0.0, (f - hit) / (1 - hit))
     bounce = 0.11 * math.sin(min(1.0, b * 4) * math.pi) * (1 - min(1.0, b * 4)) if f > hit else 0.0
-    return e, min(1.0, f * 2.6), bounce
+    return e, smooth01(0.0, 1 / 2.6, f), bounce   # (the knees' give eased in over a few frames: at full speed from the first, it bent them 25-50 degrees in one frame once the feet were kept on the ground)
 
 def death_pose(f):
     """knees buckle, body twists and crumples backwards onto the ground, one arm flung out, head lolling"""
@@ -2310,7 +2317,7 @@ def death_fwd_pose(f):
             'neck_01': (-12 * e + 30 * bn, 0, 20 * e), 'head': (-10 * e, 0, 38 * e),
             'thigh_l': (-70 * kneel - 4 * e, -3 * e, 0), 'calf_l': (105 * kneel + 14 * e, 0, 0), 'thigh_r': (-55 * kneel + 3 * e, 5 * e, 3 * e), 'calf_r': (100 * kneel + 30 * e, 0, 0),
             'foot_l': (50 * e, 0, 0), 'foot_r': (45 * e, 0, 0),
-            'upperarm_l': (0, -40 * e, -35 * e), 'lowerarm_l': (0, 0, -70 * e), 'upperarm_r': (0, 30 * e, 15 * e), 'lowerarm_r': (0, 0, 25 * e),
+            'upperarm_l': (0, 30 * e, -10 * e), 'lowerarm_l': (0, 0, -25 * e), 'upperarm_r': (0, -30 * e, 15 * e), 'lowerarm_r': (0, 0, 25 * e),   # (both along the sides: the left swung under the chest propped the body 11 cm up)
             'pelvis@': (0, -0.3 * e, -0.84 * e - 0.3 * kneel * (1 - e))}
 
 def death_side_pose(f):
@@ -2323,9 +2330,9 @@ def death_side_pose(f):
     u = max(0.0, (f - 0.2) / 0.46); u = min(1.0, u)
     e = u * u * (0.35 + 0.65 * u)                                     # the topple, gathering speed to the ground at 0.66
     bend = sink * (1 - e)
-    return {'pelvis': (-10 * stag + 6 * e, 82 * e - 25 * bn, 35 * e + 14 * stag), 'spine_01': (10 * e + 8 * bend, -8 * e, -10 * e), 'spine_02': (12 * e + 10 * stag, -6 * e, -8 * e), 'spine_03': (8 * e, 0, 0),
+    return {'pelvis': (-10 * stag + 6 * e, 90 * e - 25 * bn, 35 * e + 14 * stag),   # (on the side squarely, the knees less drawn up: rolled 82 with them folded, the knees went under the body and propped it 20 cm up) 'spine_01': (10 * e + 8 * bend, -8 * e, -10 * e), 'spine_02': (12 * e + 10 * stag, -6 * e, -8 * e), 'spine_03': (8 * e, 0, 0),
             'neck_01': (6 * e, -16 * e + 24 * bn, 0), 'head': (8 * e, -14 * e, 12 * e),
-            'thigh_l': (-48 * e - 50 * bend, 0, 0), 'calf_l': (72 * e + 95 * bend, 0, 0), 'thigh_r': (-26 * e - 40 * bend, 8 * e, 0), 'calf_r': (50 * e + 85 * bend, 0, 0),
+            'thigh_l': (-22 * e - 50 * bend, 0, 0), 'calf_l': (42 * e + 95 * bend, 0, 0), 'thigh_r': (-12 * e - 40 * bend, 8 * e, 0), 'calf_r': (30 * e + 85 * bend, 0, 0),
             'foot_l': (30 * e - 25 * bend, 0, 0), 'foot_r': (28 * e - 25 * bend, 0, 0),
             'upperarm_l': (0, 20 * e, -45 * e), 'lowerarm_l': (0, 0, -60 * e), 'upperarm_r': (0, -35 * e, 40 * e), 'lowerarm_r': (0, 0, 60 * e),
             'pelvis@': (0.28 * e, 0.05 * e, -0.8 * e - 0.4 * bend)}
@@ -2373,7 +2380,7 @@ def death_crouch_pose(f):
     """shot while crouched: the knees stay bent, the body folds forward and tips over onto the left shoulder"""
     e, k, bn = settle(f, 0.58)
     end = {**death_fwd_pose(1.0), 'thigh_l': (-70, -10, 10), 'calf_l': (110, 0, 0), 'thigh_r': (-50, 14, 18), 'calf_r': (115, 0, 0)}
-    end['pelvis'] = (70, 26, 4); end['pelvis@'] = (0.18, -0.2, -0.82)
+    end['pelvis'] = (15, 90, 8); end['thigh_l'] = (-45, -10, 10); end['thigh_r'] = (-35, 14, 18); end['calf_l'] = (80, 0, 0); end['calf_r'] = (70, 0, 0); end['pelvis@'] = (0.18, -0.2, -0.82)   # (rolled onto the left side, as death_side: at 26 degrees the folded legs went through the floor, and lifting them swung the shins up)
     P = blend_pose(crouch_pose(), end, e)
     P['neck_01'] = (P['neck_01'][0] + 20 * bn, P['neck_01'][1], P['neck_01'][2])
     return P
@@ -2383,9 +2390,9 @@ def death_prone_pose(f):
     onto one hip and the legs go slack"""
     e, k, bn = settle(f, 0.5)
     jolt = math.sin(math.pi * min(1.0, f / 0.24)) ** 2 if f < 0.24 else 0.0   # (squared: it eases out, no pop as it ends)
-    end = {'pelvis': (88, 14, 0), 'spine_01': (2, 0, 0), 'spine_02': (2, 0, 4), 'spine_03': (0, 0, 0), 'neck_01': (4, 0, 0), 'head': (14, 0, 38),
-           'thigh_l': (0, -16, 0), 'thigh_r': (4, 18, 0), 'calf_l': (22, 0, 0), 'calf_r': (12, 0, 0), 'foot_l': (66, 0, 0), 'foot_r': (62, 0, 0),
-           'upperarm_l': (0, -40, -35), 'lowerarm_l': (0, 0, -60), 'upperarm_r': (0, 30, 15), 'lowerarm_r': (0, 0, 25),
+    end = {'pelvis': (88, 6, 0), 'spine_01': (2, 0, 0), 'spine_02': (2, 0, 4), 'spine_03': (0, 0, 0), 'neck_01': (4, 0, 0), 'head': (14, 0, 38),
+           'thigh_l': (2, -12, 0), 'thigh_r': (4, 12, 0), 'calf_l': (22, 0, 0), 'calf_r': (12, 0, 0), 'foot_l': (66, 0, 0), 'foot_r': (62, 0, 0),   # (rolled 6 and spread 12, not 14 and 16-18: a knee went under and propped the body 17 cm)
+           'upperarm_l': (0, 30, -10), 'lowerarm_l': (0, 0, -25), 'upperarm_r': (0, -30, 15), 'lowerarm_r': (0, 0, 25),   # (along the sides, not under the chest)
            'pelvis@': (0.04, 0.0, -0.82)}
     P = blend_pose(prone_pose(), end, e)
     P['spine_02'] = (P['spine_02'][0] - 14 * jolt, P['spine_02'][1], P['spine_02'][2])
@@ -2395,13 +2402,18 @@ def death_prone_pose(f):
 def ramp(f, a, b):
     return max(0.0, min(1.0, (f - a) / (b - a)))
 
+def ease_bump(f, a, b):
+    """0 -> 1 -> 0 over a..b, at rest at both ends (sin squared): sin alone left at full speed, and the hips dropped
+    8 cm in a move's first frame"""
+    return math.sin(math.pi * ramp(f, a, b)) ** 2
+
 def vault_pose(f):
     """over a low wall (shared/sim.js plays the path; this is the body on it, f 0..1 of the move): a spring off the
     feet, knees tucked up and the hips turned a little as the body passes over the top (~0.45), legs reaching down
     and a dip at the knees on landing. Arms stay on the rifle (IK)."""
-    spring = math.sin(math.pi * ramp(f, 0.0, 0.2))
-    tuck = math.sin(math.pi * ramp(f, 0.08, 0.78))
-    land = math.sin(math.pi * ramp(f, 0.72, 1.0))
+    spring = ease_bump(f, 0.0, 0.2)
+    tuck = ease_bump(f, 0.08, 0.78)
+    land = ease_bump(f, 0.72, 1.0)
     return {'pelvis': (22 * tuck + 6 * spring, 0, 16 * tuck), 'spine_01': (8 * tuck, 0, -6 * tuck), 'spine_02': (8 * tuck + 4 * spring, 0, -5 * tuck),
             'neck_01': (-12 * tuck, 0, 4 * tuck), 'head': (-8 * tuck, 0, 6 * tuck),
             'thigh_l': (-128 * tuck - 30 * spring - 45 * land, -6 * tuck, 0), 'calf_l': (135 * tuck + 45 * spring + 80 * land, 0, 0), 'foot_l': (-20 * tuck + 15 * land, 0, 0),
@@ -2411,9 +2423,9 @@ def vault_pose(f):
 def mantle_pose(f):
     """up onto a ledge (the sim lifts him over 0..0.7 and moves him on over 0.4..1): a crouch to push off, legs
     scrambling as he's pulled up, the right knee up onto the top, then standing up on it"""
-    push = math.sin(math.pi * ramp(f, 0.0, 0.25))
-    hang = math.sin(math.pi * ramp(f, 0.15, 0.62))
-    knee = math.sin(math.pi * ramp(f, 0.42, 0.95))
+    push = ease_bump(f, 0.0, 0.25)
+    hang = ease_bump(f, 0.15, 0.62)
+    knee = ease_bump(f, 0.42, 0.95)
     return {'pelvis': (14 * push + 30 * knee + 8 * hang, 0, 4 * knee), 'spine_01': (6 * hang + 12 * knee, 0, 0), 'spine_02': (6 * hang + 10 * knee, 0, 0),
             'neck_01': (-10 * hang - 14 * knee, 0, 0), 'head': (-8 * hang - 6 * knee, 0, 0),
             'thigh_l': (-30 * push - 25 * hang - 30 * knee, 0, 0), 'calf_l': (50 * push + 55 * hang + 70 * knee, 0, 0), 'foot_l': (25 * hang, 0, 0),
@@ -2424,7 +2436,7 @@ def slide_pose(f):
     """sliding on (f 0..1 of the slide): down onto the left hip, the left leg out in front nearly straight, the right
     tucked under it, leaning back with the head up, the hips turned a little; in over the first tenth, out over the
     last"""
-    k = ramp(f, 0.0, 0.12) * (1 - ramp(f, 0.86, 1.0))
+    k = smooth01(0.0, 0.12, f) * (1 - smooth01(0.86, 1.0, f))
     return {'pelvis': (-30 * k, 8 * k, 22 * k), 'spine_01': (10 * k, 0, -6 * k), 'spine_02': (10 * k, 0, -8 * k), 'spine_03': (6 * k, 0, 0),
             'neck_01': (8 * k, 0, -6 * k), 'head': (6 * k, 0, -6 * k),
             'thigh_l': (-62 * k, -8 * k, 0), 'calf_l': (12 * k, 0, 0), 'foot_l': (-10 * k, 0, 0),
@@ -2515,8 +2527,247 @@ def pose_to_basis(rig, pose):
         out.setdefault('pelvis', [Vector(), Quaternion()])[0] = b.matrix_local.to_quaternion().inverted() @ d
     return out
 
-def author_actions(rig, clips):
-    """keyframe every clip as a Blender action on the rig (inspectable in Blender) and return sampled data"""
+# ---------------------------------------------------------------- 5b. the ground
+# Each clip frame is put in contact with the ground before it's keyed (Ground; the model lab's notes: feet through the
+# floor crouched, crouch-walking, vaulting and in every death - the pelvis dropped further than the legs folded, up
+# to 42 cm - lying bodies 4-13 cm under it, the idle's feet sliding 4.6 cm as the hips swayed, the aim's right heel
+# 4 cm up). Contact points are the far level's vertices (the whole outer surface, ~3.7k), each riding its main
+# bone. Per clip (GROUND):
+#   plant  each foot pinned where it stands on average, its sole on the ground - levelled where the pose means it
+#          flat (heel and toe within GROUND_FLAT), else on its toes - by two-bone IK (thigh, calf; the foot keeps
+#          its own turn in the world)
+#   lift   a foot or knee under the ground is raised to it (IK; the hip turns the leg for a knee); nothing else
+#   lie    the trunk raised to rest on the ground if it's under it, then the legs lifted as above
+#   dead   as lie, and the arms too (a living soldier's arms are on the rifle by IK in the game)
+# The clips are solved on the first class's skeleton and shared, as before.
+GROUND = {'idle': 'plant', 'aim': 'plant', 'crouch': 'plant',
+          'walk': 'lift', 'run': 'lift', 'sprint': 'lift', 'crouch_walk': 'lift', 'jump': 'lift', 'vault': 'lift', 'mantle': 'lift', 'slide': 'lift',
+          'prone': 'lie', 'crawl': 'lie',
+          'death': 'dead', 'death_fwd': 'dead', 'death_side': 'dead', 'death_side_r': 'dead', 'death_blast': 'dead', 'death_crouch': 'dead', 'death_prone': 'dead'}
+GROUND_FLAT = 0.06
+Z = Vector((0, 0, 1))
+
+class Ground:
+    def __init__(self, rig, proxy):
+        bones = rig.data.bones
+        self.order = [b.name for b in bones]   # (parents first)
+        self.parent = {b.name: (b.parent.name if b.parent else None) for b in bones}
+        self.ml = {b.name: b.matrix_local.copy() for b in bones}
+        self.rel = {b.name: (b.parent.matrix_local.inverted() @ b.matrix_local if b.parent else b.matrix_local.copy()) for b in bones}
+        Mp = rig.matrix_world.inverted() @ proxy.matrix_world
+        gname = {g.index: g.name for g in proxy.vertex_groups}
+        pts = {}
+        for v in proxy.data.vertices:
+            ws = [(g.weight, gname.get(g.group)) for g in v.groups if gname.get(g.group) in self.ml]
+            if not ws: continue
+            bn = max(ws)[1]
+            q = self.ml[bn].inverted() @ (Mp @ v.co)
+            pts.setdefault(bn, []).append((q.x, q.y, q.z, 1.0))
+        self.pts = {k: np.array(v) for k, v in pts.items()}
+        self.sets = {}
+        for sd in ('l', 'r'):
+            self.sets['sole_' + sd] = [n for n in (f'foot_{sd}', f'ball_{sd}') if n in self.pts]
+            self.sets['leg_' + sd] = [n for n in (f'thigh_{sd}', f'calf_{sd}') if n in self.pts]
+            self.sets['arm_' + sd] = [n for n in (f'upperarm_{sd}', f'lowerarm_{sd}', f'hand_{sd}') if n in self.pts]
+        self.sets['trunk'] = [n for n in ('pelvis', 'spine_01', 'spine_02', 'spine_03', 'neck_01', 'head', 'clavicle_l', 'clavicle_r') if n in self.pts]
+        self.prev = {}
+        # which way each knee points: the thigh's own Z axis, signed so that at rest it faces forward (-Y) - for a
+        # straight leg the bend has no side of its own, and the world's forward means nothing to a body lying down
+        self.knee_z = {sd: (1.0 if (self.ml[f'thigh_{sd}'].to_3x3() @ Vector((0, 0, 1))).dot(Vector((0, -1, 0))) > 0 else -1.0) for sd in ('l', 'r')}
+
+    def fk(self, basis):
+        W = {}
+        for n in self.order:
+            loc, q = basis.get(n, (Vector(), Quaternion()))
+            B = Matrix.Translation(loc) @ q.to_matrix().to_4x4()
+            p = self.parent[n]
+            W[n] = (W[p] @ self.rel[n] if p else self.rel[n]) @ B
+        return W
+
+    def world_pts(self, W, names):
+        return np.concatenate([self.pts[n] @ np.array(W[n]).T for n in names])[:, :3] if names else np.zeros((0, 3))
+
+    def lowest(self, W, names):
+        P = self.world_pts(W, names)
+        if not len(P): return 9.0, None
+        i = int(np.argmin(P[:, 2])); return float(P[i, 2]), Vector(P[i])
+
+    def set_world_rot(self, basis, W, n, R):
+        p = self.parent[n]
+        P3 = (W[p] @ self.rel[n] if p else self.rel[n]).to_3x3()
+        loc = basis.get(n, (Vector(), Quaternion()))[0]
+        basis[n] = [loc, (P3.inverted() @ R).to_quaternion()]
+
+    def turn(self, basis, W, n, Rd):
+        self.set_world_rot(basis, W, n, Rd @ W[n].to_3x3())
+
+    def shift(self, basis, W, dz):
+        P3 = (W[self.parent['pelvis']] @ self.rel['pelvis']).to_3x3()
+        loc, q = basis.get('pelvis', (Vector(), Quaternion()))
+        basis['pelvis'] = [loc + P3.inverted() @ Vector((0, 0, dz)), q]
+
+    def raise_chain(self, basis, W, root, names, end):
+        """turn the chain at its root bone, about the level axis across it (root to `end`'s head), just far enough that
+        its lowest point is on the ground (a knee, a flung arm). The axis and the angle both follow the pose smoothly:
+        aiming at whichever point was lowest had the axis jump when that point moved from the hand to the elbow (a
+        60 degree pop in a frame)"""
+        z0, _ = self.lowest(W, names)
+        if z0 >= -0.002: return W
+        H = W[root].translation; d = W[end].translation - H
+        a = Vector((d.y, -d.x, 0))   # (level, across the chain: turning about it lifts the chain's far end one way or the other)
+        if a.length < 1e-4: return W
+        a.normalize()
+        R0 = W[root].to_3x3().copy()
+        # both ways can lift a limb hanging nearly straight down, and which lifts more flips with the slightest change
+        # (a thigh swung 110 degrees from one frame to the next): each way is solved, and the one nearest the previous
+        # frame's answer kept (frames are solved in order; prev reset per clip)
+        best = None
+        for ax in (a, -a):
+            lo, hi = 0.0, math.radians(100)
+            self.set_world_rot(basis, W, root, Matrix.Rotation(hi, 3, ax) @ R0)
+            if self.lowest(self.fk(basis), names)[0] < 0: continue   # (the low point by the root itself: no turn lifts it; the body is raised for it in solve)
+            for _ in range(18):
+                mid = (lo + hi) / 2
+                self.set_world_rot(basis, W, root, Matrix.Rotation(mid, 3, ax) @ R0)
+                if self.lowest(self.fk(basis), names)[0] < 0: lo = mid
+                else: hi = mid
+            R = Matrix.Rotation(hi, 3, ax) @ R0
+            prev = self.prev.get(root)
+            cost = math.degrees(R.to_quaternion().rotation_difference(prev).angle) if prev is not None else math.degrees(hi)
+            if best is None or cost < best[0]: best = (cost, R)
+        self.set_world_rot(basis, W, root, best[1] if best else R0)
+        W = self.fk(basis)
+        if best: self.prev[root] = best[1].to_quaternion()
+        return W
+
+    def leg_ik(self, basis, W, sd, A2, F2=None):
+        """thigh and calf so the ankle (foot head) goes to A2, the knee kept in its plane; the foot then turned to F2 in
+        the world (default: as it was)"""
+        th, ca, fo = f'thigh_{sd}', f'calf_{sd}', f'foot_{sd}'
+        F = F2 if F2 is not None else W[fo].to_3x3()
+        H, K, A = W[th].translation, W[ca].translation, W[fo].translation
+        l1, l2 = (K - H).length, (A - K).length
+        d = max(abs(l1 - l2) + 1e-4, min(l1 + l2 - 1e-4, (A2 - H).length))
+        u = (A2 - H).normalized()
+        # the knee's way: square to the knee's hinge (the thigh's X axis) and to the hip-ankle line, on the side the
+        # knee is bent to (forward, for a straight leg) - taken from the bend alone, a straightening leg's knee could
+        # flip (a 29-63 degree pop in a frame)
+        # (the authored bend plane while the knee is bent - so a lift of nothing changes nothing - eased into the hinge's
+        # as the leg straightens)
+        fwd = W[th].to_3x3() @ Vector((0, 0, self.knee_z[sd]))
+        hinge = fwd - u * fwd.dot(u)
+        if hinge.length < 1e-4: hinge = u.cross(W[th].to_3x3() @ Vector((1, 0, 0)))
+        hinge.normalize()
+        off = (K - H) - u * (K - H).dot(u)
+        k = smooth01(0.005, 0.03, off.length)
+        w = (off.normalized() * k + hinge * (1 - k)) if off.length > 1e-6 else hinge
+        w.normalize()
+        ca_ = max(-1, min(1, (l1 * l1 + d * d - l2 * l2) / (2 * l1 * d)))
+        K2 = H + u * (l1 * ca_) + w * (l1 * math.sqrt(1 - ca_ * ca_))
+        self.turn(basis, W, th, (K - H).rotation_difference(K2 - H).to_matrix()); W = self.fk(basis)
+        K, A = W[ca].translation, W[fo].translation
+        self.turn(basis, W, ca, (A - K).rotation_difference(H + u * d - K).to_matrix()); W = self.fk(basis)
+        self.set_world_rot(basis, W, fo, F)
+        return self.fk(basis)
+
+    def sole(self, W, sd):
+        """the sole's points relative to the ankle, in the world; heel (behind the ankle) and toe lows"""
+        A = W[f'foot_{sd}'].translation
+        P = self.world_pts(W, self.sets['sole_' + sd]) - np.array(A)
+        return P
+
+    def flat_turn(self, W, sd):
+        """the turn that levels the sole (heel to toe), or None for a foot standing on its toes"""
+        P = self.sole(W, sd)
+        lowP = P[P[:, 2] < P[:, 2].min() + 0.03]
+        fwd = np.array(W[f'foot_{sd}'].to_3x3() @ Vector((0, 1, 0)))   # (along the foot: the bone runs ankle to toe)
+        fwd[2] = 0; fwd /= max(1e-6, np.linalg.norm(fwd))
+        along = P @ fwd
+        heel = P[along < np.percentile(along, 20)]; toe = P[along > np.percentile(along, 80)]
+        hz, tz = heel[:, 2].min(), toe[:, 2].min()
+        k = 1 - smooth01(GROUND_FLAT * 0.66, GROUND_FLAT, abs(hz - tz))   # (levelled fully under 4 cm, not at all over 6: switched at 6 the aim's heel, ~4-6 cm up, flicked its knee)
+        if k <= 0: return None
+        ht = Vector(toe[np.argmin(toe[:, 2])]) - Vector(heel[np.argmin(heel[:, 2])])
+        if ht.length < 1e-4 or Vector((ht.x, ht.y, 0)).length < 1e-4: return None
+        return Matrix.Rotation(-k * math.asin(max(-1, min(1, ht.z / ht.length))), 3, ht.cross(Z).normalized())
+
+    def solve(self, basis, mode, plant=None, depth=0):
+        W = self.fk(basis)
+        if mode in ('lie', 'dead'):
+            z, _ = self.lowest(W, self.sets['trunk'])
+            if z < 0: self.shift(basis, W, -z); W = self.fk(basis)
+        for sd in ('l', 'r'):
+            fo = f'foot_{sd}'; A = W[fo].translation
+            if mode == 'plant':
+                Rd = self.flat_turn(W, sd)
+                F2 = (Rd @ W[fo].to_3x3()) if Rd is not None else W[fo].to_3x3()
+                P = self.sole(W, sd)
+                if Rd is not None: P = P @ np.array(Rd).T
+                tx, ty = plant[sd] if plant else (A.x, A.y)
+                W = self.leg_ik(basis, W, sd, Vector((tx, ty, -float(P[:, 2].min()))), F2)
+            else:
+                z = float(self.sole(W, sd)[:, 2].min()) + A.z
+                if z < -0.002: W = self.leg_ik(basis, W, sd, A + Vector((0, 0, -z)))
+        # what the legs' IK doesn't lift - a knee, the trunk, a dead soldier's arm - raises the whole body by it: one
+        # number, so it follows the pose smoothly (turning a limb up at its root had to pick a way to turn, and the
+        # pick flipped between frames: thighs swinging 100-200 degrees in a frame)
+        names = self.sets['leg_l'] + self.sets['leg_r'] + self.sets['sole_l'] + self.sets['sole_r'] + (self.sets['trunk'] if mode in ('lie', 'dead') else []) + (self.sets['arm_l'] + self.sets['arm_r'] if mode == 'dead' else [])
+        z, _ = self.lowest(W, names)
+        if z < -0.002:
+            self.shift(basis, W, -z); W = self.fk(basis)
+            if mode == 'plant' and depth < 4: return self.solve(basis, mode, plant, depth + 1)   # (a knee through the floor: the body up, the feet planted again - it settles kneeling a little deeper, feet down)
+        return basis
+
+    def report(self, bases):
+        """the lowest each of legs, trunk and arms go over the frames (cm), and how far the feet travel (cm)"""
+        lo = [9.0, 9.0, 9.0]; feet = {'l': [], 'r': []}
+        for b in bases:
+            W = self.fk(b)
+            for k, names in enumerate((self.sets['sole_l'] + self.sets['sole_r'] + self.sets['leg_l'] + self.sets['leg_r'], self.sets['trunk'], self.sets['arm_l'] + self.sets['arm_r'])):
+                lo[k] = min(lo[k], self.lowest(W, names)[0])
+            for sd in feet: a = W[f'foot_{sd}'].translation; feet[sd].append((a.x, a.y))
+        slide = max(max(math.hypot(p[0] - q[0], p[1] - q[1]) for p in v for q in v) for v in feet.values())
+        return '/'.join(f'{x * 100:.0f}' for x in lo) + f' slide {slide * 100:.1f}'
+
+    def settle_limbs(self, rig, fn):
+        """a death clip's end pose: the smallest turn of each arm at the shoulder and each leg at the hip that lets the
+        body lie on the ground rather than on a limb authored under it (the cost: how high the trunk rests once the
+        frame is solved, plus a little for the size of the turn). Returns {bone: (x, y, z) degrees}, armature axes, to
+        add to the pose - eased in over the fall by the caller"""
+        end = fn(1.0)
+        def cost(off):
+            P = dict(end)
+            for n, d in off.items():
+                v = P.get(n, (0, 0, 0)); P[n] = (v[0] + d[0], v[1] + d[1], v[2] + d[2])
+            b = self.solve(pose_to_basis(rig, P), 'dead'); W = self.fk(b)
+            return self.lowest(W, self.sets['trunk'])[0] + 0.0004 * sum(abs(x) for d in off.values() for x in d)
+        off = {}
+        grid = {'upperarm': [(0, y, z) for y in range(-75, 76, 15) for z in range(-75, 76, 15)],
+                'thigh': [(x, y, 0) for x in range(-45, 46, 15) for y in range(-30, 31, 10)]}
+        best = cost(off)
+        # (both arms, or both legs, mirrored, first: a body lying on both arms doesn't come down while one is moved alone)
+        for bone in ('upperarm', 'thigh'):
+            for d in grid[bone]:
+                trial = {**off, bone + '_l': d, bone + '_r': (d[0], -d[1], -d[2])}; c = cost(trial)
+                if c < best - 1e-4: best, off = c, trial
+        for _ in range(2):
+            for bone in ('upperarm_l', 'upperarm_r', 'thigh_l', 'thigh_r'):
+                for d in grid[bone[:-2]]:
+                    trial = {**off, bone: d}; c = cost(trial)
+                    if c < best - 1e-4: best, off = c, trial
+        return off
+
+    def plant_targets(self, bases):
+        """where each foot stands on average over a still clip (its ankle, in plan)"""
+        acc = {'l': [], 'r': []}
+        for b in bases:
+            W = self.fk(b)
+            for sd in acc: a = W[f'foot_{sd}'].translation; acc[sd].append((a.x, a.y))
+        return {sd: (sum(p[0] for p in v) / len(v), sum(p[1] for p in v) / len(v)) for sd, v in acc.items()}
+
+def author_actions(rig, clips, ground=None):
+    """keyframe every clip as a Blender action on the rig (inspectable in Blender) and return sampled data; ground (a
+    Ground): each frame put in contact with the ground first (GROUND)"""
     rig.animation_data_create()
     sampled = {}
     for name, (frames, loop, speed, fn) in clips.items():
@@ -2524,9 +2775,37 @@ def author_actions(rig, clips):
         rig.animation_data.action = act
         for pb in rig.pose.bones: pb.rotation_mode = 'QUATERNION'
         keys = []
-        for f in range(frames + (0 if loop else 1)):
-            t = f / frames
-            basis = pose_to_basis(rig, fn(t))
+        nf = frames + (0 if loop else 1)
+        mode = GROUND.get(name) if ground else None
+        if mode == 'dead':   # limbs that end up under the body: turned clear, eased in over the fall (Ground.settle_limbs)
+            off = ground.settle_limbs(rig, fn)
+            if off:
+                print(f'SETTLE {name:13s}', {k: v for k, v in off.items()}, flush=True)
+                base_fn = fn
+                def fn(t, base_fn=base_fn, off=off):
+                    P = dict(base_fn(t)); w = smooth01(0.25, 0.7, t)
+                    for n, d in off.items():
+                        v = P.get(n, (0, 0, 0)); P[n] = (v[0] + d[0] * w, v[1] + d[1] * w, v[2] + d[2] * w)
+                    return P
+        bases = [pose_to_basis(rig, fn(f / frames)) for f in range(nf)]
+        if mode:
+            before = ground.report(bases); before_b = [{k: list(v) for k, v in b.items()} for b in bases]
+            plant = ground.plant_targets(bases) if mode == 'plant' else None
+            ground.prev = {}
+            bases = [ground.solve(b, mode, plant) for b in bases]
+            pops = []
+            for bb in (before_b, bases):
+                worst = (0.0, '')
+                for f in range(1, len(bb)):
+                    for n in CLASS_TRACKS:
+                        if n in bb[f] or n in bb[f - 1]:
+                            q0 = bb[f - 1].get(n, (Vector(), Quaternion()))[1]; q1 = bb[f].get(n, (Vector(), Quaternion()))[1]
+                            worst = max(worst, (math.degrees(q0.rotation_difference(q1).angle), f'{n}@{f}'))
+                pops.append(worst)
+            Wl = ground.fk(bases[-1]); endz = '/'.join(f'{ground.lowest(Wl, ground.sets[k] if k == "trunk" else ground.sets[k + "_l"] + ground.sets[k + "_r"])[0] * 100:.0f}' for k in ('leg', 'sole', 'trunk', 'arm'))
+            print(f'GROUND {name:13s} {mode:5s} end knees/soles/trunk/arms {endz}; lowest legs/trunk/arms (cm) {before} -> {ground.report(bases)}; biggest step {pops[0][0]:.0f} ({pops[0][1]}) -> {pops[1][0]:.0f} ({pops[1][1]}) deg', flush=True)
+        for f in range(nf):
+            basis = bases[f]
             frame = []
             for pb in rig.pose.bones:
                 loc, q = basis.get(pb.name, (Vector(), Quaternion()))
@@ -2624,6 +2903,26 @@ def export_clips(clips, blob, manifest, bones):
     manifest['clips'] = out
     manifest['boneNames'] = bones
 
+# Each class's own clip tracks: the clips are authored once, on the first class's skeleton, and shared - but the hips'
+# offsets are metres on that skeleton, so on a shorter one every drop went deeper (the medic's raw body is 1.52 m
+# against the rifleman's 1.71: crouched his feet went 15 cm into the ground, the blast death 48 cm). The other classes
+# get the clips put on the ground on their own skeletons, and keep the bones the ground solver moves (CLASS_TRACKS: 13
+# of 67, ~0.6 MB a class rather than 2.8 for whole copies) as tracks of their own; loadCharacters lays them over the
+# shared clip. Manifest: classes[c].clips[name] = { off, frames, bones: [bone indices] }, f32 loc3 quat4 per frame per bone.
+CLASS_TRACKS = ('pelvis', 'thigh_l', 'thigh_r', 'calf_l', 'calf_r', 'foot_l', 'foot_r', 'ball_l', 'ball_r', 'upperarm_l', 'upperarm_r', 'lowerarm_l', 'lowerarm_r')
+
+def export_class_clips(cls, own, blob, manifest, bones):
+    idx = [bones.index(n) for n in CLASS_TRACKS if n in bones]
+    out = {}
+    for name, c in own.items():
+        if name not in GROUND: continue
+        while len(blob) % 4: blob.append(0)
+        off = len(blob)
+        for frame in c['keys']:
+            for i in idx: loc, q = frame[i]; blob += struct.pack('<7f', *loc, *q)
+        out[name] = {'off': off, 'frames': c['frames'], 'bones': idx}
+    manifest['classes'][cls]['clips'] = out
+
 def main():
     if STAGES == ['small']:   # --stage small: only the half-size maps of the classes already in OUT (write_small), into its manifest
         path = os.path.join(OUT, 'characters.json'); man = json.load(open(path))
@@ -2636,6 +2935,21 @@ def main():
     for cls in CLASSES:
         if ONLY and cls not in ONLY: continue
         body, rig, cards, kit = build_class(cls)
+        if '--ground-test' in argv:   # (dev: the clips put on the ground on this class's joined mesh, the numbers printed; nothing written)
+            j0 = join_character(cls, [body] + [o for o in cards.values() if o] + kit, rig)
+            sm = author_actions(rig, build_clips(), Ground(rig, j0))
+            if '--dump' in argv:   # --dump dir --clips death:0.5,...: the posed mesh as OBJ (game axes) per frame asked
+                d_ = argv[argv.index('--dump') + 1]; os.makedirs(d_, exist_ok=True)
+                for spec_ in argv[argv.index('--clips') + 1].split(','):
+                    cn, ct = spec_.split(':'); c_ = sm[cn]; key = c_['keys'][min(c_['frames'] - 1, round(float(ct) * (c_['frames'] - 1)))]
+                    for pb, (loc, q) in zip(rig.pose.bones, key): pb.location = loc; pb.rotation_quaternion = q
+                    bpy.context.view_layer.update()
+                    ev = j0.evaluated_get(bpy.context.evaluated_depsgraph_get()); em = ev.to_mesh()
+                    with open(os.path.join(d_, f'{cn}_{ct}.obj'), 'w') as f_:
+                        for v in em.vertices: f_.write(f'v {-v.co.x} {v.co.z} {v.co.y}\n')
+                        for poly in em.polygons: f_.write('f ' + ' '.join(str(i + 1) for i in poly.vertices) + '\n')
+                    ev.to_mesh_clear()
+            return
         objs = [body] + [o for o in cards.values() if o] + kit
         tris = sum(sum(len(p.vertices) - 2 for p in o.data.polygons) for o in objs)
         if '--tris' in argv:
@@ -2664,11 +2978,12 @@ def main():
             bpy.ops.wm.save_as_mainfile(filepath=os.path.abspath(os.path.join(d_, cls + '.blend')), copy=True)
         LT = LOD_TRIS_DETAIL if CLASSES[cls].get('detail') else LOD_TRIS
         lods = [make_lod(lod0, 0, LT[0]), bake_body(make_lod(lod0, 1, LT[1])), bake_body(make_proxy(lod0, 2, LT[2]))]   # (the far one remeshed: make_proxy; the mid and far on the body bones: bake_body)
+        sampled = author_actions(rig, build_clips(), Ground(rig, lods[2]))   # (on this class's own skeleton: CLASS_TRACKS)
         if not clips_done:
-            clips = author_actions(rig, build_clips())
-            export_clips(clips, blob, manifest, [b.name for b in rig.data.bones])
-            clips_done = True
+            export_clips(sampled, blob, manifest, [b.name for b in rig.data.bones])
+            clips_done = True; sampled = None
         export_class(cls, rig, lods, None, OUT, blob, manifest)
+        if sampled: export_class_clips(cls, sampled, blob, manifest, [b.name for b in rig.data.bones])
         if PREVIEW and 'lodpreview' in STAGES:
             for i, l in enumerate(lods):
                 for o in bpy.data.objects:

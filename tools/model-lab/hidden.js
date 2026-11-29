@@ -140,7 +140,9 @@ function sphereDirs(n) {
 // pos: Float32Array xyz per vertex; idx: index array. Returns Uint8Array(tris): 1 = no ray from it gets out.
 // Both sides of a triangle are tried when twoSided (a card, a cloth panel drawn without culling). test: a Uint8Array
 // per triangle, only those with 1 are tried (the rest come back 0); occ: only triangles with 1 block rays (alpha
-// cards - hair, lashes - are seen through). from / to: the range of triangles tried (a worker's share).
+// cards - hair, lashes - are seen through). from / to: the range of triangles tried (a worker's share). dense: false
+// tries only the ten points (~30x quicker on a hidden triangle: it never gets out early, and the dense pass is up to
+// 600 points), no contact test.
 // A hidden triangle comes back 2 instead of 1 when another piece comes within `contact` of it (a part pressed flush
 // on it, or running into it): what hides it there is a seam, and a bevelled seam leaves hairline crevices no sampling
 // finds (a rail tooth's foot showed specks a pixel wide). The full-detail meshes, seen close, keep those (append-meshes).
@@ -148,7 +150,7 @@ function sphereDirs(n) {
 // further (nudge: past a thin layer lying on it). A triangle still unseen is then tried point by point along its edges
 // (every `edgeStep`) and across it (every `areaStep`): a long bevel strip along a seam may show only through a
 // slit a millimetre or two wide somewhere along it (a crate's slat edge went see-through when only ten points were tried).
-export function hiddenTriangles(pos, idx, { rays = 192, nudge = 0.004, twoSided = false, edgeStep = 0.01, areaStep = 0.02, maxPts = 600, test = null, occ = null, from = 0, to = Infinity, contact = 0.002 } = {}) {
+export function hiddenTriangles(pos, idx, { rays = 192, nudge = 0.004, twoSided = false, edgeStep = 0.01, areaStep = 0.02, maxPts = 600, test = null, occ = null, from = 0, to = Infinity, contact = 0.002, dense = true } = {}) {
   const n = idx.length / 3, out = new Uint8Array(n);
   if (!n) return out;
   let oidx = idx;   // (the blockers' triangles; the BVH's own numbering)
@@ -158,7 +160,7 @@ export function hiddenTriangles(pos, idx, { rays = 192, nudge = 0.004, twoSided 
   const allPiece = pieces(pos, idx), opiece = occ ? Int32Array.from(allPiece.filter((_, t) => occ[t])) : allPiece;
   const cx = (root.lo[0] + root.hi[0]) / 2, cy = (root.lo[1] + root.hi[1]) / 2, cz = (root.lo[2] + root.hi[2]) / 2;
   const R = Math.hypot(root.hi[0] - root.lo[0], root.hi[1] - root.lo[1], root.hi[2] - root.lo[2]) * 0.5 + 0.01;
-  const dirs = sphereDirs(rays), dense = sphereDirs(Math.max(48, rays >> 1));
+  const dirs = sphereDirs(rays), denseDirs = sphereDirs(Math.max(48, rays >> 1));
   const heights = [0.0005, nudge];
   for (let t = from; t < Math.min(n, to); t++) {
     if (test && !test[t]) continue;
@@ -184,6 +186,7 @@ export function hiddenTriangles(pos, idx, { rays = 192, nudge = 0.004, twoSided 
     // first the centre, the edges' middles and right at each corner (a triangle straddling a seam - a hoop's top face
     // running into the drum - shows only a sliver by its outer corner)
     if (TRI_PTS.some((w) => sees(w, dirs))) continue;
+    if (!dense) { out[t] = 1; continue; }   // (the quick test alone: build_characters.py's poses after the bind pose)
     // then densely: along each edge (1% in from it) and over a grid across it
     const L = [Math.hypot(...e1), Math.hypot(e2[0] - e1[0], e2[1] - e1[1], e2[2] - e1[2]), Math.hypot(...e2)];
     const pts = [];
@@ -195,7 +198,7 @@ export function hiddenTriangles(pos, idx, { rays = 192, nudge = 0.004, twoSided 
     const g = Math.min(24, Math.ceil(Math.max(...L) / areaStep));
     for (let i = 1; i < g; i++) for (let j = 1; i + j < g; j++) pts.push([i / g, j / g, 1 - (i + j) / g]);
     if (pts.length > maxPts) { const k = pts.length / maxPts; const s = []; for (let i = 0; i < maxPts; i++) s.push(pts[Math.floor(i * k)]); pts.length = 0; pts.push(...s); }
-    if (pts.some((w) => sees(w, dense))) continue;
+    if (pts.some((w) => sees(w, denseDirs))) continue;
     const near = contact > 0 && TRI_PTS.some((w) => nearOther(bvh, pos, oidx, opiece, allPiece[t],
       pos[a] * w[0] + pos[b] * w[1] + pos[c] * w[2], pos[a + 1] * w[0] + pos[b + 1] * w[1] + pos[c + 1] * w[2], pos[a + 2] * w[0] + pos[b + 2] * w[1] + pos[c + 2] * w[2], contact));
     out[t] = near ? 2 : 1;
@@ -223,7 +226,7 @@ if (!isMainThread && workerData?.mine) {
   parentPort.postMessage(mine.map(([s, e]) => [s, e, hiddenTriangles(pos, idx, { ...opts, from: s, to: e })]));
 }
 
-// --raw in out: in = u32 nv, u32 nt, u32 flags (bit 0: two-sided), f32 rays, f32 nudge, then f32 xyz per vertex, u32
+// --raw in out: in = u32 nv, u32 nt, u32 flags (bit 0: two-sided, bit 1: the quick test only), f32 rays, f32 nudge, then f32 xyz per vertex, u32
 // three per triangle, u8 per triangle (bit 0: try it, bit 1: it blocks rays); out = u8 per triangle (1: hidden)
 async function raw(inp, outp) {
   const b = readFileSync(inp), dv = new DataView(b.buffer, b.byteOffset);
@@ -233,7 +236,7 @@ async function raw(inp, outp) {
   const idx = new Uint32Array(b.buffer.slice(b.byteOffset + o, b.byteOffset + o + nt * 12)); o += nt * 12;
   const m = b.subarray(o, o + nt), test = new Uint8Array(nt), occ = new Uint8Array(nt);
   for (let t = 0; t < nt; t++) { test[t] = m[t] & 1; occ[t] = (m[t] >> 1) & 1; }
-  const h = await hiddenParallel(pos, idx, { rays, nudge, twoSided: !!(fl & 1), test, occ });
+  const h = await hiddenParallel(pos, idx, { rays, nudge, twoSided: !!(fl & 1), dense: !(fl & 2), test, occ });
   writeFileSync(outp, h);
 }
 

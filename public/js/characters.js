@@ -41,6 +41,19 @@ export async function loadCharacters(base = '/models/', pre = null, { small = fa
       if (armBone[dominant(a)] && armBone[dominant(b)] && armBone[dominant(d)]) keep.push(a, b, d);
     }
     classes[name].arms = { idx: L0.u32 ? new Uint32Array(keep) : new Uint16Array(keep), count: keep.length, u32: L0.u32 };
+    // the class's own tracks laid over the shared clips (build_characters.py CLASS_TRACKS: the hips and limbs put on the
+    // ground on this class's skeleton), once here; a manifest from before them has none
+    classes[name].clips = clips;
+    if (c.clips) {
+      const own = { ...clips };
+      for (const [cn, t] of Object.entries(c.clips)) {
+        const g = clips[cn]; if (!g || g.frames !== t.frames) continue;
+        const d = g.data.slice(), nt = t.bones.length, src = new Float32Array(bin, t.off, t.frames * nt * 7);
+        for (let f = 0; f < t.frames; f++) for (let k = 0; k < nt; k++) d.set(src.subarray((f * nt + k) * 7, (f * nt + k) * 7 + 7), (f * nb + t.bones[k]) * 7);
+        own[cn] = { ...g, data: d };
+      }
+      classes[name].clips = own;
+    }
   }
   return { boneNames: manifest.boneNames, nb, clips, classes };
 }
@@ -251,7 +264,7 @@ export const DEATHS = ['death', 'death_fwd', 'death_side', 'death_side_r', 'deat
 // p: { x, y, z, yaw, pitch, speed, vx, vz, vy, crouch, prone, ads, sprint, dead (0..1), seated, drive, airborne, recoil (0..1), deathVar }
 // st: persistent per-soldier state. dt in seconds. Returns world bone matrices in rig.world.
 export function animate(rig, p, st, dt, aimOut) {
-  const C = rig.data.clips, nb = rig.nb, I = rig.index;
+  const C = rig.def.clips || rig.data.clips, nb = rig.nb, I = rig.index;   // (the class's own: its tracks over the shared clips)
   // --- smoothed state
   st.crouchT = smooth(st.crouchT ?? 0, p.crouch && !p.prone ? 1 : 0, 7, dt);
   st.proneT = smooth(st.proneT ?? 0, p.prone ? 1 : 0, 4, dt);

@@ -1312,7 +1312,7 @@ function writeJeepMesh(w, v, paint, A, band, dead) {
 
 // the patrol boat (the archipelago): where its bow gun pivots, its helm wheel sits and its outboards swing, in hull
 // space (main.js puts the crew's hands there). The gun is the jeep's.
-export const BOAT_MG = [0, 1.9, -2.95], BOAT_WHEEL = [0, 1.32, -0.62, 1.1];
+export const BOAT_MG = [0, 1.9, -2.95], BOAT_WHEEL = [0, 1.32, -0.62, -1.1];   // (the wheel's tilt: facing the helmsman aft, as the jeep's -0.9)
 const COLLAR = [0.085, 0.087, 0.095], DECKC = [0.2, 0.2, 0.19], KITC = [0.5, 0.51, 0.49];
 function writeBoat(w, v, paint, A, band, dead) {
   const R = vRoot, metal = dead ? A : MAT.METAL;
