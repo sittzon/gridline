@@ -114,7 +114,9 @@ export const VDEF = [
   },
   {
     // 7: the UH-12 transport helicopter: a pilot, two door gunners and three troops in the open bay
-    name: 'UH-12 TRANSPORT', hp: 800, ground: false, heli: true, rotor: 1.1, radius: 3.2, maxSpeed: 30, turn: 1.0,
+    name: 'UH-12 TRANSPORT', hp: 800, ground: false, heli: true, rotor: 1.1, radius: 3.2, maxSpeed: 30, turn: 0.8,
+    // heavier than the AH-9: slower to pick up and lose speed, to climb, to sidestep and to lean (stepHeli's defaults are the AH-9's)
+    fly: { resp: 0.6, vresp: 1.6, climb: 5.2, strafe: 11, tilt: 2.2 },
     half: [1.4, 1.4, 5.6], cy: 1.6, enterR: 6.5, respawn: 45,
     seats: [
       { w: -1, pos: [0.45, 1.6, 4.1], exposed: false, cam: 'heli' },
@@ -629,8 +631,9 @@ export const HELI_CEILING = 80;
 // engine dies: the helicopter autorotates down (steerable, slower forward, no climb; holding climb flares the
 // descent) and can't lift off again until it's refuelled. A respawned helicopter comes back full.
 export const HELI_FUEL = { time: 200, refill: 15, low: 0.2, hqR: 50, idle: 0.35, climb: 1.6 };   // rates: idle (on the ground, or descending), climb
+const HELI_FLY = { resp: 0.85, vresp: 2.2, climb: 6.5, strafe: 15, tilt: 3 };   // the AH-9's handling; a VDEF's fly overrides
 function stepHeli(v, inp, map, dt, ev, driven) {
-  const D = VDEF[v.type];
+  const D = VDEF[v.type], F = D.fly || HELI_FLY;
   let tvx = 0, tvz = 0, tvy = 0, tp = 0, tr = 0;
   if (driven) {
     // sitting on its skids the helicopter stays put and the pilot just looks around; it turns toward the view once
@@ -639,8 +642,8 @@ function stepHeli(v, inp, map, dt, ev, driven) {
     const fx = -Math.sin(v.yaw), fz = -Math.cos(v.yaw), rx = Math.cos(v.yaw), rz = -Math.sin(v.yaw);
     const sp = inp.buttons & BTN.SPRINT ? D.maxSpeed * 1.25 : D.maxSpeed;
     const mz = clamp(inp.mz, -1, 1), mx = clamp(inp.mx, -1, 1);
-    tvx = fx * mz * sp + rx * mx * 15; tvz = fz * mz * sp + rz * mx * 15;
-    tvy = (inp.buttons & BTN.JUMP ? 6.5 : 0) - (inp.buttons & BTN.CROUCH ? 8 : 0);   // climbs slower than it can drop
+    tvx = fx * mz * sp + rx * mx * F.strafe; tvz = fz * mz * sp + rz * mx * F.strafe;
+    tvy = (inp.buttons & BTN.JUMP ? F.climb : 0) - (inp.buttons & BTN.CROUCH ? 8 : 0);   // climbs slower than it can drop
     if (tvy > 0) tvy *= clamp((HELI_CEILING - v.y) / 12, 0, 1);   // thin air: the climb fades over the last 12 m
     tp = -mz * 0.26; tr = -mx * 0.3;
     const climbing = tvy > 0, sinking = tvy < 0;
@@ -657,12 +660,12 @@ function stepHeli(v, inp, map, dt, ev, driven) {
     const h = map.hqs && map.hqs[v.team];
     if (h && Math.hypot(v.x - h.x, v.z - h.z) < HELI_FUEL.hqR) v.fuel = Math.min(1, v.fuel + dt / HELI_FUEL.refill);
   }
-  const k = 1 - Math.exp(-dt * 0.85);
+  const k = 1 - Math.exp(-dt * F.resp);
   v.vx += (tvx - v.vx) * k; v.vz += (tvz - v.vz) * k;
-  if (driven) v.vy += (tvy - v.vy) * (1 - Math.exp(-dt * 2.2));
+  if (driven) v.vy += (tvy - v.vy) * (1 - Math.exp(-dt * F.vresp));
   else { v.vy -= 9.8 * dt; tr = Math.sin(v.y) * 0.2; }
-  v.pitch += (tp - v.pitch) * (1 - Math.exp(-dt * 3));
-  v.roll += (tr - v.roll) * (1 - Math.exp(-dt * 3));
+  v.pitch += (tp - v.pitch) * (1 - Math.exp(-dt * F.tilt));
+  v.roll += (tr - v.roll) * (1 - Math.exp(-dt * F.tilt));
   v.throttle = driven ? (v.fuel > 0 ? 1 : -1) : 0;   // -1: a pilot aboard but the engine dead (others' rotors stop on the ground)
   v.x += v.vx * dt; v.y += v.vy * dt; v.z += v.vz * dt;
   if (v.y > HELI_CEILING) { v.y = HELI_CEILING; if (v.vy > 0) v.vy = 0; }
