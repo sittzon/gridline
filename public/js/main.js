@@ -320,12 +320,12 @@ function smallMaps() { const q = new URLSearchParams(location.search).get('small
 // kit: E.THROW), 3 setting something down (a mine, the squad beacon), 2 the knife's stab; u 0..1 through it
 const THROW_SECS = 0.7, PLACE_SECS = 0.9, actOut = { k: 0, u: 0 };
 function soldierAct(p) {
-  actOut.k = 0; actOut.u = 0;
-  if (p.actK) { actOut.k = p.actK; actOut.u = p.actU || 0; return actOut; }   // dev (BF.debugSoldiers): an act frozen at a point
+  actOut.k = 0; actOut.u = 0; actOut.open = 0;
+  if (p.actK) { actOut.k = p.actK; actOut.u = p.actU || 0; actOut.open = p.actK === 3 ? handOpen(actOut.u, 0.5, 0.7) : p.actK === 1 ? handOpen(actOut.u, 0.42, 0.72) : 0; return actOut; }   // dev (BF.debugSoldiers): an act frozen at a point
   if (p.throwAt !== undefined && !(p.dead > 0)) {
     const place = p.throwWhat === 5 || p.throwWhat === 6, u = (G.time - p.throwAt) / (place ? PLACE_SECS : THROW_SECS);
     // (the event comes as the thing leaves the hand: the arm starts most of the way into its wind-up)
-    if (u < 1) { actOut.k = place ? 3 : 1; actOut.u = place ? u : 0.22 + u * 0.78; return actOut; }
+    if (u < 1) { actOut.k = place ? 3 : 1; actOut.u = place ? u : 0.22 + u * 0.78; actOut.open = place ? handOpen(actOut.u, 0.5, 0.7) : handOpen(actOut.u, 0.42, 0.72); return actOut; }
   }
   if (p.stabT > 0 && p.weapon === 2) { actOut.k = 2; actOut.u = 1 - p.stabT; }
   return actOut;
@@ -333,8 +333,15 @@ function soldierAct(p) {
 // the throwing arm (in the aim frame: +x right, +y up, -z ahead, from between the shoulders): back over the shoulder,
 // over the top and through, following through low, then back to the gun; the grenade or canister in the hand until
 // it's let go. Setting down: the hand down to the ground ahead and back.
-const THROW_PATH = [[0, 0.1, -0.12, -0.25, 0.2], [0.3, 0.26, 0.24, 0.16, 1.4], [0.42, 0.16, 0.3, -0.3, 0.4], [0.62, 0.02, -0.08, -0.5, -0.5], [1, 0.1, -0.12, -0.25, 0.2]];
-const PLACE_PATH = [[0, 0.1, -0.12, -0.25, 0.2], [0.45, 0.14, -0.78, -0.5, -1.2], [0.6, 0.14, -0.8, -0.5, -1.2], [1, 0.1, -0.12, -0.25, 0.2]];
+// (the last number: the hand frame's pitch, as the rifle grip's frame takes it - -0.32 the grip's rake, the knuckles
+// ahead and down; 2.6 pointing up and back over the shoulder; 1.2 up and ahead as it lets go; -1 straight down)
+const THROW_PATH = [[0, 0.1, -0.12, -0.25, -0.32], [0.3, 0.26, 0.24, 0.16, 2.6], [0.42, 0.16, 0.3, -0.3, 1.2], [0.62, 0.02, -0.08, -0.5, -0.3], [1, 0.1, -0.12, -0.25, -0.32]];
+const PLACE_PATH = [[0, 0.1, -0.12, -0.25, -0.32], [0.45, 0.14, -0.78, -0.5, -0.98], [0.6, 0.14, -0.8, -0.5, -0.98], [1, 0.1, -0.12, -0.25, -0.32]];
+// how open the throwing hand is (animate's openR / openL: 0 the grip clip's fist, 1 flat): cupped round the thing
+// while it's held, spread as it's let go, closing back onto the gun
+function handOpen(u, release, back) {
+  return u < release ? 0.22 : u < release + 0.07 ? 0.22 + 0.78 * (u - release) / 0.07 : u < back ? 1 : u < back + 0.2 ? 1 - (u - back) / 0.2 : 0;
+}
 const throwM = mat4.create(), throwT = mat4.create(), throwW = [0, 0, 0], throwP = [0, 0, 0, 0];
 function throwHand(w, hw, act, mx, my, mz, p, far) {
   const K = act.k === 3 ? PLACE_PATH : THROW_PATH, u = act.u;
@@ -343,7 +350,7 @@ function throwHand(w, hw, act, mx, my, mz, p, far) {
   for (let j = 0; j < 4; j++) throwP[j] = A[j + 1] + (B[j + 1] - A[j + 1]) * e;
   // a level frame facing the soldier's way (not its aim's pitch: a throw goes over the top whatever the aim)
   mat4.compose(throwT, mx, my, mz, p.yaw, 0, 0, 1, 1, 1);
-  mat4.compose(throwM, throwP[0], throwP[1], throwP[2], 0, throwP[3] - Math.PI / 2 + 0.35, 0, 1, 1, 1);
+  mat4.compose(throwM, throwP[0], throwP[1], throwP[2], 0, throwP[3], 0, 1, 1, 1);
   mat4.multiply(throwM, throwT, throwM);
   const blend = u > 0.85 ? (1 - u) / 0.15 : u < 0.08 ? u / 0.08 : 1;   // (from the gun and back to it)
   if (blend < 1) for (let j = 0; j < 16; j++) throwM[j] = hw.grip[j] + (throwM[j] - hw.grip[j]) * blend;
@@ -351,7 +358,7 @@ function throwHand(w, hw, act, mx, my, mz, p, far) {
   mat4.transformPoint(throwM, 0.03, 0.05, 0.06, throwW); hw.wristR = throwW;
   const held = act.k === 1 ? u < 0.42 : u < 0.5;
   if (held && !far && p.throwWhat !== 6) {
-    mat4.compose(throwT, 0, -0.02, -0.07, 0, 0, 0, 1, 1, 1); mat4.multiply(throwT, throwM, throwT);
+    mat4.compose(throwT, 0, -0.005, -0.012, 0, 0, 0, 0.7, 0.7, 0.7); mat4.multiply(throwT, throwM, throwT);   // (in the cupped palm, at life size: the meshes are drawn half again over it to read in flight)
     if (p.throwWhat === 3) kitMesh(w, throwT); else if (p.throwWhat === 4) smokeCanMesh(w, throwT); else if (p.throwWhat === 5) mineMesh(w, throwT, p.team || 0); else grenadeMesh(w, throwT);
   }
 }
@@ -423,7 +430,7 @@ function drawSoldier(p, key) {
   A.flinch = fT < 0.45 ? (p.flinchK ?? 0.8) * (fT < 0.06 ? fT / 0.06 : (1 - (fT - 0.06) / 0.39) ** 2) : 0;
   A.flinchX = p.flinchX || 0; A.flinchZ = p.flinchZ || 0; A.flinchSide = p.flinchSide || 0;
   const act = soldierAct(p);
-  A.act = act.k; A.actU = act.u;
+  A.act = act.k; A.actU = act.u; A.openR = act.open; A.openL = 0;
   if (act.k === 3 && act.u < 0.85) A.crouch = true;   // (down on a knee to set a mine or beacon)
   A.body = body && !window.BF?.fullRigs;   // (BF.fullRigs, dev: every soldier on all 67 bones, to compare)
   animate(rig, A, st, animDt);
@@ -4343,7 +4350,8 @@ function firstPersonArms(h, eye, yaw, pitch) {
   fpReach += ((h.reach || 0) - fpReach) * Math.min(1, (G.frameDt || 0.016) * 8);
   mat4.compose(fpOff, -sh[0] * K, -0.32 - sh[1] * K + fpReach * 0.04, -0.1 - sh[2] * K + fpReach * 0.26, 0, 0, 0, K, K, K);
   mat4.multiply(fpRoot, fpRoot, fpOff);
-  animate(rig, { root: fpRoot, noFace: true, x: eye[0], y: eye[1], z: eye[2], yaw, pitch: 0, speed: 0 }, fpState, G.frameDt || 0.016);
+  const tu = h.throwU ?? -1;   // (the left hand lobbing: cupped round it, spread as it goes, closing on the gun again)
+  animate(rig, { root: fpRoot, noFace: true, x: eye[0], y: eye[1], z: eye[2], yaw, pitch: 0, speed: 0, openL: tu >= 0 && tu < 1 ? handOpen(tu, 0.2, 0.55) : 0 }, fpState, G.frameDt || 0.016);
   // knife: no left-hand grip, so the left arm hangs down out of view
   const wl = h.wristL || [fpRoot[12] - fpRoot[0] * 0.25 - fpRoot[4] * 0.6, fpRoot[13] - fpRoot[1] * 0.25 - fpRoot[5] * 0.6, fpRoot[14] - fpRoot[2] * 0.25 - fpRoot[6] * 0.6];
   armIK(rig, h.grip.slice(), h.fore ? h.fore.slice() : fpRoot.slice(), h.wristR, wl);

@@ -995,6 +995,15 @@ function writeSoldierMesh(w, p) {
   meshArm(w, -1, pt(foreM, -0.03, -0.06, 0.065, wO), t);
 }
 
+// The hand round the knife's handle: the knife's own frame points its blade ahead (+Y), but a hand given that frame
+// had its knuckles pointing down and back, the wrist folded ~127 degrees. The hand's frame is the knife's turned back
+// up by KNIFE_HAND, so the handle runs diagonally through the fist as in a real forward grip and the wrist stays near
+// the rifle grip's angle; the knife is drawn first, where it was.
+const KNIFE_HAND = 0.92, knifeT = mat4.create();
+function knifeHand(M) {
+  mat4.compose(knifeT, 0, 0, 0, 0, KNIFE_HAND, 0, 1, 1, 1);
+  mat4.multiply(M, M, knifeT);
+}
 // held weapon for the skinned soldiers: written on an aim frame (origin between the shoulders, yaw/pitch of the
 // aim); returns the grip frames and wrist targets the arm IK reaches for
 const hwR = [0, 0, 0], hwL = [0, 0, 0];
@@ -1008,6 +1017,7 @@ export function writeHeldWeapon(w, aimM, p) {
     const st = p.stabT || 0, thrust = Math.sin(Math.min(1, (1 - st) * 1.6) * Math.PI) * (st > 0 ? 1 : 0);
     joint(gripM, aimM, 0.16 - thrust * 0.06, -0.14 + thrust * 0.05, -0.32 - thrust * 0.28, 0, -HALF_PI + 0.35, 0);
     knife(w, gripM);
+    knifeHand(gripM);
     joint(foreM, aimM, -0.1, -0.08, -0.3, 0, 0, 0);
   } else if (p.weapon === 1) {
     joint(gunM, aimM, 0.13, 0.1, -0.15, 0, 0, 0);
@@ -1037,8 +1047,8 @@ export function writeHeldWeapon(w, aimM, p) {
 // a throw in first person (v.throwU 0..1 over ~0.55 s, v.throwWhat as E.THROW's): the left hand comes off the gun
 // with the thing in it, back by the shoulder, then over and forward, letting go early (it's already in the air: the
 // throw is predicted at the press), following through low and back to the gun. In camera space: -z ahead.
-const VM_THROW = [[0, -0.1, -0.2, -0.3, 0.2], [0.14, -0.2, -0.02, -0.18, 1.1], [0.3, -0.07, 0.02, -0.55, -0.1], [0.55, -0.05, -0.26, -0.5, -0.6], [1, -0.1, -0.2, -0.3, 0.2]];
-const vmThrowM = mat4.create();
+const VM_THROW = [[0, -0.1, -0.2, -0.3, 0.2], [0.14, -0.2, -0.04, -0.3, 1.1], [0.3, -0.07, 0.02, -0.55, -0.1], [0.55, -0.05, -0.26, -0.5, -0.6], [1, -0.1, -0.2, -0.3, 0.2]];
+const vmThrowM = mat4.create(), vmThrowS = mat4.create();
 function vmThrow(w, v) {
   const u = v.throwU, K = VM_THROW;
   let i = 0; while (i < K.length - 2 && u > K[i + 1][0]) i++;
@@ -1048,7 +1058,9 @@ function vmThrow(w, v) {
   const k = u < 0.1 ? u / 0.1 : u > 0.8 ? (1 - u) / 0.2 : 1;   // (off the gun and back onto it)
   for (let j = 0; j < 16; j++) foreM[j] += (vmThrowM[j] - foreM[j]) * k;
   if (u < 0.2) {   // still in the hand
-    joint(tmp, foreM, 0.0, 0.05, -0.02, 0, 0, 0);
+    // (in the cupped fingers, on their palm side, showing over them from behind the hand; at life size: the meshes are
+    // drawn half again over it so they read in flight)
+    mat4.compose(vmThrowS, 0.025, 0.03, -0.05, 0, 0, 0, 0.7, 0.7, 0.7); mat4.multiply(tmp, foreM, vmThrowS);
     if (v.throwWhat === 3) kitMesh(w, tmp); else if (v.throwWhat === 4) smokeCanMesh(w, tmp); else grenadeMesh(w, tmp);
   }
 }
@@ -1116,6 +1128,7 @@ function writeViewModelMesh(w, v) {
     const kd = sk > 0 && (!v.stowK || sW === 2) ? sk : 0;   // (drawn or put away: up from low in)
     joint(gripM, vmRoot, 0.15 - thrust * 0.1 + bx - kd * 0.06, -0.2 + thrust * 0.07 + by - kd * 0.3, -0.36 - thrust * 0.3 + kd * 0.08, 0.25 - thrust * 0.2 + yaw * 0.5, -HALF_PI + 0.55 + thrust * 0.25 + pitch * 0.5 + kd * 0.8, -0.3 + roll * 0.5);
     knife(w, gripM);
+    knifeHand(gripM);
     if (v.skinArms) {   // the left hand stays down out of view
       v.hands = { grip: gripM, fore: null, wristR: pt(gripM, 0.03, 0.05, 0.06, [0, 0, 0]), wristL: null };
       return gripM;
@@ -1144,7 +1157,7 @@ function writeViewModelMesh(w, v) {
   }
   if (v.throwU >= 0 && v.throwU < 1) vmThrow(w, v);   // the left hand off the gun, lobbing (grenade, smoke, kit)
   if (v.skinArms) {   // the character's own arms reach these grips (main.js poses them by IK)
-    v.hands = { grip: gripM, fore: foreM, wristR: pt(gripM, 0.03, 0.05, 0.06, [0, 0, 0]), wristL: pt(foreM, -0.03, -0.06, 0.065, [0, 0, 0]), reach: v.weapon === 3 ? 1 : 0 };   // (reach: the pistol, held at arm's length)
+    v.hands = { grip: gripM, fore: foreM, wristR: pt(gripM, 0.03, 0.05, 0.06, [0, 0, 0]), wristL: pt(foreM, -0.03, -0.06, 0.065, [0, 0, 0]), reach: v.weapon === 3 ? 1 : 0, throwU: v.throwU };   // (reach: the pistol, held at arm's length; throwU: the left hand's lob)
     return vmGun;
   }
   w.box(gripM, 0, 0, 0, 1, 1, 1, GLOVE, MAT.CLOTH, MESH.hand_grip);

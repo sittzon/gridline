@@ -457,6 +457,13 @@ export function animate(rig, p, st, dt, aimOut) {
     if (!rig.fingerMask) { rig.fingerMask = rig.def.bones.map((b) => /^(index|middle|ring|pinky|thumb)/.test(b.name)); rig.fingers = Int16Array.from(rig.fingerMask.flatMap((f, i) => (f ? [i] : []))); }
     for (let k = 0, F = rig.fingers; k < F.length; k++) { const i = F[k], a = i * 3, b = i * 4; rig.loc[a] = rig.loc[a + 1] = rig.loc[a + 2] = 0; rig.rot[b] = rig.rot[b + 1] = rig.rot[b + 2] = rig.rot[b + 3] = 0; }
     sampleInto(rig, C.grip, 0, 1, rig.fingerMask);
+    // a hand opened (p.openR / openL 0..1: cupped round a grenade, spread as it's thrown): its fingers eased from
+    // the grip toward their rest pose, which is the flat hand (the quats are normalised below)
+    for (const [o, side] of [[p.openR || 0, 'r'], [p.openL || 0, 'l']]) {
+      if (o <= 0.001) continue;
+      const F = (rig.fingerSide ||= { l: rig.fingers.filter((i) => rig.def.bones[i].name.endsWith('_l')), r: rig.fingers.filter((i) => rig.def.bones[i].name.endsWith('_r')) })[side];
+      for (let k = 0; k < F.length; k++) { const b = F[k] * 4, R = rig.rot; R[b] *= 1 - o; R[b + 1] *= 1 - o; R[b + 2] *= 1 - o; R[b + 3] = R[b + 3] * (1 - o) + o; }
+    }
   }
   // normalise quats (bones no clip touched stay at identity)
   for (let k = 0, R = rig.rot, n = only ? only.length : nb; k < n; k++) {
