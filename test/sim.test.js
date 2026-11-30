@@ -435,6 +435,39 @@ test('tanks and jeeps drive across a bridge without breaking it', async () => {
   void BTN;
 });
 
+test('a tank climbs a steep bridge past its piers, and a pier still stops one on the river bed', async () => {
+  const { createVehicle, stepVehicle, VT, VDEF, newVehEvent } = await import('../shared/vehicles.js');
+  const m = createMap(1337);
+  const br = m.bridges.reduce((a, b) => (b.deck.length > a.deck.length ? b : a));
+  const [ax, az] = br.a, [bx, bz] = br.b, L = Math.hypot(bx - ax, bz - az), dx = (bx - ax) / L, dz = (bz - az) / L;
+  const yaw = Math.atan2(-dx, -dz), along = (x, z) => (x - ax) * dx + (z - az) * dz;
+  // a pier stops a tank driving into it on the ground under the deck, square across the bridge
+  const pier = m.boxes[br.piers[1]], px = (pier.min[0] + pier.max[0]) / 2, pz = (pier.min[2] + pier.max[2]) / 2;
+  const rx = -dz, rz = dx, sx = px - rx * 12, sz = pz - rz * 12, cross = Math.atan2(-rx, -rz);
+  const low = createVehicle(0, VT.TANK, 0, sx, m.groundAt(sx, sz, -50), sz, cross);
+  for (let i = 0; i < 60 * 15; i++) stepVehicle(low, { buttons: 0, mx: 0, mz: 1, yaw: cross, pitch: 0 }, m, 1 / 60, { wet: 0 }, newVehEvent());
+  // (the tank's middle to the pier's near face, across the bridge; its front collision circle reaches to the face)
+  const face = (pier.max[0] - pier.min[0]) / 2 * Math.abs(rx) + (pier.max[2] - pier.min[2]) / 2 * Math.abs(rz), gap = -((low.x - px) * rx + (low.z - pz) * rz) - face;
+  const reach = Math.max(...VDEF[VT.TANK].circles) + VDEF[VT.TANK].radius;
+  assert.ok(Math.abs(gap - reach) < 0.3, `the tank on the river bed drove up to the pier and stopped against it (${gap.toFixed(2)} m off it, reach ${reach.toFixed(2)})`);
+  // tilt the bridge to a 26% climb from a to b (an editor road between banks 6.6 m apart in height): the deck, its
+  // rails and the piers' tops rise with it. Climbing, the next pier's top (under the deck ahead) had stopped tanks
+  const k = 0.26, lift = (b) => k * along((b.min[0] + b.max[0]) / 2, (b.min[2] + b.max[2]) / 2);
+  for (const id of br.deck) for (const b of [m.boxes[id], m.boxes[id + 1], m.boxes[id + 2]]) {
+    const h = lift(b);
+    if (b.ramp) { const R = b.ramp, s = (u) => (R.alongX ? (u - ax) / dx : (u - az) / dz); R.ya += k * s(R.ua); R.yb += k * s(R.ub); }
+    b.min[1] += h; b.max[1] += h;
+  }
+  for (const id of br.piers) m.boxes[id].max[1] += lift(m.boxes[id]);
+  const tx = ax - dx * 10, tz = az - dz * 10, v = createVehicle(0, VT.TANK, 0, tx, m.groundAt(tx, tz, 50), tz, yaw);
+  let best = -Infinity;
+  for (let i = 0; i < 60 * 25 && along(v.x, v.z) < L - 1; i++) {
+    stepVehicle(v, { buttons: 0, mx: 0, mz: 1, yaw, pitch: 0 }, m, 1 / 60, { wet: 0 }, newVehEvent());
+    best = Math.max(best, along(v.x, v.z));
+  }
+  assert.ok(best >= L - 1, `the tank climbed the steep deck to its end (${best.toFixed(1)} of ${L.toFixed(1)} m)`);
+});
+
 test('bridges are smooth ramps: no staircase walking or driving across', async () => {
   const { createPlayerState, stepPlayer } = await import('../shared/sim.js');
   const { createVehicle, stepVehicle, VT, newVehEvent } = await import('../shared/vehicles.js');

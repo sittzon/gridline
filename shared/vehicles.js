@@ -432,6 +432,7 @@ function moveGround(v, map, dt, D, ev, speed) {
   v.x += v.vx * dt; v.z += v.vz * dt;
   const fx = -Math.sin(v.yaw), fz = -Math.cos(v.yaw);
   const r = D.radius;
+  let onDeck = -1;   // (worked out when first needed: is the hull riding on a bridge deck?)
   for (const oz of D.circles) {
     const cx = v.x + fx * oz, cz = v.z + fz * oz;
     const hits = map.queryBoxes(cx - r, v.y + 0.35, cz - r, cx + r, v.y + 2.2, cz + r, tmp).slice();
@@ -439,8 +440,15 @@ function moveGround(v, map, dt, D, ev, speed) {
       if (b.kind === KIND.AMMO) continue;   // ammo crates: tanks and jeeps drive over them (low, and a resupply point, not an obstacle)
       if (D.tracked && climbable(b, map)) continue;   // logs and boulders: a tank climbs them (trackRest)
       // a bridge deck edge within reach is a ramp, not a wall: the ground sampling (groundAt) lifts the hull onto it
-      // (a steep deck's sections further along the hull circle stand higher: allowed for by how far ahead they are)
-      if (b.kind === KIND.BRIDGE && !b.rail && !b.pier && b.max[1] <= v.y + 0.9 + 0.3 * Math.max(0, ((b.min[0] + b.max[0]) / 2 - v.x) * fx + ((b.min[2] + b.max[2]) / 2 - v.z) * fz)) continue;
+      // (a steep deck's sections further along the hull circle stand higher: allowed for by how far ahead they are).
+      // A pier under the deck the hull rides on is passed the same way: on a steep deck the next pier's top, under
+      // the deck ahead, rises into the hull's band (a 26% editor bridge on Opus Crossing stopped tanks on it); from
+      // below the deck (the river bed) a pier is still a wall
+      if (b.kind === KIND.BRIDGE && !b.rail && b.max[1] <= v.y + 0.9 + 0.3 * Math.max(0, ((b.min[0] + b.max[0]) / 2 - v.x) * fx + ((b.min[2] + b.max[2]) / 2 - v.z) * fz)) {
+        if (!b.pier) continue;
+        if (onDeck < 0) onDeck = map.groundAt(v.x, v.z, v.y + 0.5) > map.solidAt(v.x, v.z) + 0.05 ? 1 : 0;
+        if (onDeck) continue;
+      }
       const [px, pz] = map.nearestXZ ? map.nearestXZ(b, cx, cz, near) : [clamp(cx, b.min[0], b.max[0]), clamp(cz, b.min[2], b.max[2])];   // (a turned building's box: shared/frames.js)
       let dx = cx - px, dz = cz - pz;
       let d = Math.hypot(dx, dz);
