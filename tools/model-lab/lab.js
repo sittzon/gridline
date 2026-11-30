@@ -33,7 +33,8 @@ const S = {
   lod: 'auto',            // 'auto' | 0 | 1 | 2 | 'row'
   spin: 0, turn: 0,       // turntable speed (rad/s) and where it has got to
   play: true, u: 0, speed: 1, clip: null, bare: true,
-  stance: 'stand', walk: 0, ads: false, weapon: 0, team: 0, cls: 0,
+  stance: 'stand', walk: 0, way: 0, ads: false,   // way: the game blend's travel, degrees off the facing (+ right: strafing, 180 backing)
+  weapon: 0, team: 0, cls: 0,
   drive: false, lamps: false, tint: false, grass: false, trees: false, light: 'noon',
   plate: (() => { try { return localStorage.getItem('gl.lab.plate') !== '0'; } catch { return true; } })(),   // the studio's round platform under the asset (kept as gl.lab.plate)   // (off at first: a meadow's grass hides a tank, a wood the chapel)
   stage: (() => { try { return localStorage.getItem('gl.lab.stage') || 'studio'; } catch { return 'studio'; } })(),   // 'studio': the asset alone on a round platform in empty space; 'map': on the level's ground, as in the game
@@ -192,7 +193,7 @@ function frame(now) {
     const ox = stage.x + (i - (levels.length - 1) / 2) * across, oz = stage.z, oy = stage.y;
     if (a.kind === 'char' || a.kind === 'clip') {
       const cls = a.kind === 'char' ? max(0, CLASS_NAMES.indexOf(a.name.toUpperCase())) : S.cls;
-      const fx = -sin(yaw), fz = -cos(yaw), v = clip ? 0 : S.walk;
+      const wy = yaw - S.way * PI / 180, fx = -sin(wy), fz = -cos(wy), v = clip ? 0 : S.walk;
       soldiers.push({ x: ox, y: oy, z: oz, yaw, pitch: 0, team: S.team, cls, alive: 1, dead: 0, reload: 0, weapon: S.weapon,
         crouch: !clip && S.stance === 'crouch', prone: !clip && S.stance === 'prone', ads: !clip && S.ads, speed: v, vx: fx * v, vz: fz * v, vy: 0, walk: gait,   // (walk: the gait phase, as main.js keeps for every remote soldier; the primitive soldier, BF.primitiveSoldiers, needs it)
         clip, clipU: S.u, bare: clip ? S.bare : false, lod: lod ?? undefined });   // (S.bare starts on, a clip's own arms; then the user's)
@@ -369,6 +370,7 @@ function drawBar() {
       <select class="team">${opt(0, S.team, 'north')}${opt(1, S.team, 'south')}</select>
       ${clip ? `<label class="chk"><input type="checkbox" data-k="bare" ${S.bare ? 'checked' : ''}>no weapon</label>` : `<select class="stance">${['stand', 'crouch', 'prone'].map((s) => opt(s, S.stance)).join('')}</select>
         <label>speed</label><input type="range" class="walk" min="0" max="80" value="${S.walk * 10}"><span class="walkv">${S.walk.toFixed(1)} m/s</span>
+        <select class="way">${[0, 45, 90, 135, 180, -135, -90, -45].map((d) => opt(d, S.way, d === 0 ? 'ahead' : d === 180 ? 'back' : `${Math.abs(d)}° ${d > 0 ? 'right' : 'left'}`)).join('')}</select>
         <label class="chk"><input type="checkbox" data-k="ads" ${S.ads ? 'checked' : ''}>aim</label>
         <select class="weapon">${WEAPONS.map((w, i) => opt(i, S.weapon, w.name)).join('')}</select>`}</div>` : ''}
     ${C ? `<div class="grp"><button class="play">${S.play ? 'Pause' : 'Play'}</button><button class="prev">◀</button><button class="next">▶</button>
@@ -390,6 +392,7 @@ function drawBar() {
   on('.team', 'change', (e) => { S.team = +e.value; });
   on('.stance', 'change', (e) => { S.stance = e.value; });
   on('.walk', 'input', (e) => { S.walk = +e.value / 10; bar.querySelector('.walkv').textContent = `${S.walk.toFixed(1)} m/s`; });
+  on('.way', 'change', (e) => { S.way = +e.value; });
   on('.weapon', 'change', (e) => { S.weapon = +e.value; });
   on('.play', 'click', () => { S.play = !S.play; drawBar(); });
   const step = (k) => { S.play = false; const n = C.loop ? C.frames : C.frames - 1, f = round(S.u * n) + k; S.u = ((f % (n + (C.loop ? 0 : 1))) + n + 1) % (n + (C.loop ? 0 : 1)) / n; if (S.u >= 1 && C.loop) S.u = 0; drawBar(); };

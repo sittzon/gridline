@@ -3,10 +3,10 @@
 //
 // Animation per soldier, every frame:
 //   1. locomotion: idle / walk / run / sprint sampled at one shared gait phase (stride-matched to ground speed),
-//      crouch & crouch-walk, prone & crawl, cross-faded by smoothed stance weights; jump while airborne; death; seated
-//   2. hips turn toward the direction of travel (backpedal plays the gait in reverse), the spine counter-turns
-//   3. aim: pitch spread over the spine and neck; an aim stance blends in while aiming down sights
-//   4. both arms reach the weapon by 2-bone IK (hands match the grip orientation), fingers take the grip clip
+//      each speed's forward, diagonal, strafe and backpedal gaits blended by the way of travel (gaitDirs), crouch & crouched
+//      gaits likewise, prone & crawl, cross-faded by smoothed stance weights; jump while airborne; death; seated
+//   2. aim: pitch spread over the spine and neck; an aim stance blends in while aiming down sights
+//   3. both arms reach the weapon by 2-bone IK (hands match the grip orientation), fingers take the grip clip
 import { mat4 } from '/fieldkit/core/math.js';
 import { faceOf, faceCfg, lookWorld, faceImpulse } from './faces.js';
 
@@ -350,6 +350,35 @@ export const WHEEL_GRIP = { r: { y: norm([0, 0.3, -0.95]), z: norm([-1, 0, 0]) }
 // the move clips by p.mv (MOVE in constants.js: 1 vault, 2 mantle, 3 slide), played at p.mvU (0..1 of the move) over
 // everything but a death; faded in and out in a few hundredths of a second
 const MOVE_CLIPS = [null, 'vault', 'mantle', 'slide'];
+// the gaits by the way they travel, per speed band, every 45 degrees from ahead round to the right: [ahead, ahead
+// right, right, back right, back, back left, left, ahead left] (build_characters.py path_gait: the strafes, diagonals
+// and backpedals travel that way with the shoulders square - on the diagonals the legs turn at the hips and the pelvis
+// a few degrees, the spine turning it back - laid so the left foot is planted at the same point of the cycle as in the
+// band's forward gait, GAIT_MID); a file without one plays the band's forward gait that way
+const GAIT_DIRS = {
+  walk: ['walk', 'diag_fr', 'strafe_r', 'diag_br', 'back', 'diag_bl', 'strafe_l', 'diag_fl'],
+  run: ['run', 'run_diag_fr', 'strafe_r_run', 'run_diag_br', 'back_run', 'run_diag_bl', 'strafe_l_run', 'run_diag_fl'],
+  sprint: ['sprint', 'run_diag_fr', 'strafe_r_run', 'run_diag_br', 'back_run', 'run_diag_bl', 'strafe_l_run', 'run_diag_fl'],
+  crouch: ['crouch_walk', 'crouch_diag_fr', 'crouch_strafe_r', 'crouch_diag_br', 'crouch_back', 'crouch_diag_bl', 'crouch_strafe_l', 'crouch_diag_fl'],
+};
+const OCT = Math.PI / 4, SIN_OCT = Math.SQRT1_2;
+// a band's clips and weights for travel at `a` radians off the facing (+ right): the two gaits either side of it,
+// weighted so the blend's stride points exactly that way - each by the sine of the angle to the other over its own
+// stride (m a cycle), since a strafe's stride is shorter than a run's - and the blend's stride (m a cycle), so the
+// phase can keep a planted foot planted. out: { c: [clip, clip], w: [w, w], stride }
+function gaitDirs(C, band, a, out) {
+  const names = GAIT_DIRS[band], u = ((a % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+  const k = Math.min(7, Math.floor(u / OCT)), al = u - k * OCT;
+  const fwd = C[names[0]], c0 = C[names[k]] || fwd, c1 = C[names[(k + 1) % 8]] || fwd;
+  const s0 = Math.max(0.05, c0.speed * c0.frames / c0.fps), s1 = Math.max(0.05, c1.speed * c1.frames / c1.fps);
+  const w0 = Math.max(0, Math.sin(OCT - al)) / s0, w1 = Math.max(0, Math.sin(al)) / s1, n = w0 + w1;
+  out.c[0] = c0; out.c[1] = c1; out.w[0] = w0 / n; out.w[1] = w1 / n;
+  const x = out.w[0] * s0 + out.w[1] * s1 * SIN_OCT, y = out.w[1] * s1 * SIN_OCT;   // (the blend's stride, along the first gait's way and across it)
+  out.stride = Math.hypot(x, y);
+  return out;
+}
+const _gd = { walk: { c: [null, null], w: [0, 0], stride: 1 }, run: { c: [null, null], w: [0, 0], stride: 1 },
+  sprint: { c: [null, null], w: [0, 0], stride: 1 }, crouch: { c: [null, null], w: [0, 0], stride: 1 } };
 export const DEATHS = ['death', 'death_fwd', 'death_side', 'death_side_r', 'death_blast', 'death_crouch', 'death_prone'];
 // p: { x, y, z, yaw, pitch, speed, vx, vz, vy, crouch, prone, ads, sprint, dead (0..1), seated, drive, airborne, recoil (0..1), deathVar }
 // st: persistent per-soldier state. dt in seconds. Returns world bone matrices in rig.world.
@@ -394,31 +423,31 @@ export function animate(rig, p, st, dt, aimOut) {
   let twist = reset ? 0 : wrapPi(p.yaw - st.footYaw);
   if (Math.abs(twist) > 1.3) { twist = Math.sign(twist) * 1.3; st.footYaw = p.yaw - twist; }   // (a snap turn: the feet carried round with it)
   st.twist = twist;
-  // travel direction relative to facing: hips turn toward it, backpedal reverses the gait
+  // travel direction relative to facing (st.dir, radians: 0 ahead, + to the right, ±π behind): the gaits are blended
+  // by it (gaitDirs: ahead, the diagonals, to the side, backing off), each stepping that way with the shoulders square.
+  // (The hips used to turn toward the travel and the spine back against them while the forward gait played: 47
+  // degrees of twist through the spine at a sideways strafe, and the feet slid sideways)
   const fx = -Math.sin(p.yaw), fz = -Math.cos(p.yaw), rx = Math.cos(p.yaw), rz = -Math.sin(p.yaw);
-  let rel = 0, back = 1;
   if (v > 0.4 && (p.vx || p.vz)) {
-    const vf = (p.vx * fx + p.vz * fz), vr = (p.vx * rx + p.vz * rz);
-    rel = Math.atan2(vr, vf);
-    if (Math.abs(rel) > 1.95) { back = -1; rel = rel > 0 ? rel - Math.PI : rel + Math.PI; }
-    rel = Math.max(-1.1, Math.min(1.1, rel));
+    const d = Math.atan2(p.vx * rx + p.vz * rz, p.vx * fx + p.vz * fz);
+    st.dir = st.dir === undefined ? d : wrapPi(st.dir + wrapPi(d - st.dir) * Math.min(1, dt * 10));
   }
-  st.hips = smooth(st.hips ?? 0, -rel * 0.75, 6, dt);
   st.lean = smooth(st.lean ?? 0, Math.max(-0.1, Math.min(0.1, -((p.vx || 0) * rx + (p.vz || 0) * rz) * 0.022)), 5, dt);
-  // gait phase: one cycle covers a stride that grows with speed
+  // gait phase: one cycle covers a stride that grows with speed (walk, run and sprint by speed; each band's gaits
+  // by the way the soldier travels, gaitDirs), the phase run at the blend's own stride so that a
+  // planted foot stays planted
   const landC = (st.landK || 0) * 0.65 * (1 - st.crouchT) * (1 - st.proneT);   // (the landing's dip: a share of the crouch)
   const sv = st.v, stand = (1 - st.crouchT) * (1 - st.proneT) - landC, cr = st.crouchT * (1 - st.proneT) + landC, pr = st.proneT;
   const wWalk = sv <= 1.6 ? 1 : tri(sv, 0, 1.6, 5.0);
   const wRun = tri(sv, 1.6, 5.0, 7.4), wSpr = sv >= 7.4 ? 1 : tri(sv, 5.0, 7.4, 99);
-  const strideT = (C.walk.frames / C.walk.fps) * wWalk + (C.run.frames / C.run.fps) * wRun + (C.sprint.frames / C.sprint.fps) * wSpr;
   const wsum = Math.max(1e-3, wWalk + wRun + wSpr);
-  const natural = (C.walk.speed * wWalk + C.run.speed * wRun + C.sprint.speed * wSpr) / wsum;
-  const cycle = strideT / wsum;
-  const rate = sv > 0.05 ? (sv / Math.max(0.5, natural)) / cycle : 0;
-  const crRate = sv / C.crouch_walk.speed / (C.crouch_walk.frames / C.crouch_walk.fps);
+  const gW = gaitDirs(C, 'walk', st.dir || 0, _gd.walk), gR = gaitDirs(C, 'run', st.dir || 0, _gd.run), gS = gaitDirs(C, 'sprint', st.dir || 0, _gd.sprint), gC = gaitDirs(C, 'crouch', st.dir || 0, _gd.crouch);
+  const stride = (gW.stride * wWalk + gR.stride * wRun + gS.stride * wSpr) / wsum;
+  const rate = sv > 0.05 ? sv / Math.max(0.3, stride) : 0;
+  const crRate = sv / Math.max(0.3, gC.stride);
   const pnRate = sv / C.crawl.speed / (C.crawl.frames / C.crawl.fps);
   const pace = stand * rate + cr * crRate + pr * pnRate;
-  st.phase = ((st.phase ?? Math.random()) + back * pace * dt + 10) % 1;
+  st.phase = ((st.phase ?? Math.random()) + pace * dt) % 1;
   st.clock = (st.clock ?? Math.random() * 8) + dt;
   const still = (clip) => (st.clock / (clip.frames / clip.fps)) % 1;        // the still poses breathe and shift on their own loops
   // a body goes down in its own time (about a second), one of the DEATHS ways (a clip a file lacks: the plain one);
@@ -440,13 +469,15 @@ export function animate(rig, p, st, dt, aimOut) {
   sampleInto(rig, C.idle, still(C.idle), ground * stand * (1 - k) * (1 - st.aimT) * (1 - sw), null, only);
   sampleInto(rig, C.aim, still(C.aim), ground * stand * (1 - k) * st.aimT * (1 - sw), null, only);
   if (sw > 0.001) sampleInto(rig, C.walk, st.stepPh || 0, ground * stand * sw, null, only);
-  sampleInto(rig, C.walk, ph, ground * stand * k * wWalk / wsum, null, only);
-  sampleInto(rig, C.run, ph, ground * stand * k * wRun / wsum, null, only);
-  sampleInto(rig, C.sprint, ph, ground * stand * k * wSpr / wsum, null, only);
+  for (const [g, wb] of [[gW, wWalk], [gR, wRun], [gS, wSpr]]) {
+    const w = ground * stand * k * wb / wsum;
+    if (w > 1e-4) { sampleInto(rig, g.c[0], ph, w * g.w[0], null, only); sampleInto(rig, g.c[1], ph, w * g.w[1], null, only); }
+  }
   const kc = Math.min(1, sv / 0.5);
   const swc = (st.stepW || 0) * (1 - kc) * 0.6 * (1 - landC);
   sampleInto(rig, C.crouch, still(C.crouch), ground * cr * (1 - kc) * (1 - swc), null, only);
-  sampleInto(rig, C.crouch_walk, ph, ground * cr * kc, null, only);
+  sampleInto(rig, gC.c[0], ph, ground * cr * kc * gC.w[0], null, only);
+  sampleInto(rig, gC.c[1], ph, ground * cr * kc * gC.w[1], null, only);
   if (swc > 0.001) sampleInto(rig, C.crouch_walk, st.stepPh || 0, ground * cr * swc, null, only);
   const kp = Math.min(1, sv / 0.3);
   sampleInto(rig, C.prone, still(C.prone), ground * pr * (1 - kp), null, only);
@@ -517,11 +548,6 @@ export function animate(rig, p, st, dt, aimOut) {
     mul(T, bones[i].local, Rm);
     if (bones[i].parent < 0) mul(rig.world[i], root, T); else mul(rig.world[i], rig.world[bones[i].parent], T);
     if (i > iHead && i > iNeck && i > iS3 && i > iPel) continue;   // (the layers below touch only the trunk and head)
-    // hips toward the direction of travel; the spine turns back so the shoulders keep facing the aim
-    if (i === iPel) preRotateWorld(rig, i, 0, 1, 0, st.hips * body);
-    if (i === iS1) preRotateWorld(rig, i, 0, 1, 0, -st.hips * 0.35 * body);
-    if (i === iS2) preRotateWorld(rig, i, 0, 1, 0, -st.hips * 0.35 * body);
-    if (i === iS3) preRotateWorld(rig, i, 0, 1, 0, -st.hips * 0.3 * body);
     // the trunk leans into a sidestep, and rocks back under recoil
     if (i === iS1 && st.lean) preRotateWorld(rig, i, fx, 0, fz, st.lean * body);
     // leaning round a corner (p.leanSide -1..1, LEAN): the spine bends to that side, most low down, the head kept nearer level

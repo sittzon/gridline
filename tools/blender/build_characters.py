@@ -1833,7 +1833,8 @@ CULL_ARMS = {'bent': {'upperarm_l': (-40, 22, -18), 'lowerarm_l': (0, 0, -115), 
 # (in the order that rules out most first, as measured: each pose then has fewer candidates to try)
 CULL_POSES = [('idle', 0.0), ('sprint', 0.3), ('prone', 0.0), ('death_fwd', 1.0), ('walk', 0.25), ('crouch', 0.0), ('bent', 0.0),
               ('drive', 0.0), ('sit', 0.0), ('death_side', 1.0), ('death_prone', 1.0), ('raised', 0.0), ('sprint', 0.8), ('aim', 0.0),
-              ('death_blast', 1.0), ('crouch_walk', 0.3), ('crawl', 0.3), ('slide', 0.5), ('vault', 0.45), ('jump', 0.4), ('mantle', 0.6)]
+              ('death_blast', 1.0), ('crouch_walk', 0.3), ('crawl', 0.3), ('slide', 0.5), ('vault', 0.45), ('jump', 0.4), ('mantle', 0.6),
+              ('strafe_l', 0.0), ('strafe_l_run', 0.15), ('strafe_r_run', 0.15), ('crouch_strafe_l', 0.2)]   # (the legs spread and crossed: the inner thighs in view)
 HIDDEN_JS = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'model-lab', 'hidden.js')
 
 def cull_hidden(ob, rig):
@@ -2389,6 +2390,188 @@ def crouch_gait(t, D, reach, back, lift, hip, drop, lean, tilt, spread, rot):
     P['pelvis@'] = (0.008 * math.sin(2 * math.pi * (t - mid + 0.25)), 0.0, Hh - HIP_H)
     return P
 
+# ---- side-steps, crossovers and backpedals: the feet carried along paths and the legs solved to them exactly
+# The first class's legs at rest, armature metres (+X the character's left, -Y forward, +Z up): the pelvis, the left
+# hip, knee, ankle and ball (the right mirrored in X). A bone's turn in a pose dict is about armature axes, and
+# Euler(..., 'ZYX') is Rx @ Ry @ Rz: the leg's own turn (Z) first, then out to the side (Y), then forward (X) - and a
+# bone's turn in the world is its parent's times its own (pose_to_basis), so the IK below is exact on this skeleton.
+LEG_REST = {'pelvis': (0.0, -0.0063, 0.9291), 'hip': (0.1098, 0.0041, 0.9198), 'knee': (0.1482, -0.0294, 0.5114),
+            'ankle': (0.1942, -0.0153, 0.0712), 'ball': (0.1972, -0.1423, 0.0082)}
+
+def _rest(name, side):
+    x, y, z = LEG_REST[name]; return Vector((x if side == 'l' else -x, y, z))
+
+def _eul(v): return Euler(tuple(math.radians(a) for a in v), 'ZYX').to_matrix()
+
+def _deg(M):
+    e = M.to_euler('ZYX'); return (math.degrees(e.x), math.degrees(e.y), math.degrees(e.z))
+
+def leg_ik(side, ankle, pelvis_rot, pelvis_off, leg_yaw, foot_rot):
+    """the thigh, calf and foot turns (pose dict entries, degrees) that put this side's ankle at `ankle` (armature
+    space) with the leg turned `leg_yaw` degrees about the vertical (the knee pointing that way: + to the left) and
+    the foot's turn in the world `foot_rot` (a 3x3: its yaw and heel lift) - given the pelvis's own turn and offset.
+    Returns (pose entries, knee bend in degrees, reached: whether the leg could get there)"""
+    Dp = _eul(pelvis_rot)
+    P0 = Vector(LEG_REST['pelvis'])
+    hip = P0 + Vector(pelvis_off) + Dp @ (_rest('hip', side) - P0)
+    a = Dp.inverted() @ (Vector(ankle) - hip)
+    t0 = _rest('knee', side) - _rest('hip', side); s0 = _rest('ankle', side) - _rest('knee', side)
+    def leg(kn): return t0 + Matrix.Rotation(math.radians(kn), 3, 'X') @ s0
+    lo, hi = -6.0, 150.0   # (the knee as far as it straightens: -6 from rest is straight)
+    reached = leg(lo).length >= a.length >= leg(hi).length
+    for _ in range(40):
+        mid = (lo + hi) / 2
+        if leg(mid).length > a.length: lo = mid
+        else: hi = mid
+    kn = (lo + hi) / 2
+    L1 = Matrix.Rotation(math.radians(leg_yaw), 3, 'Z') @ leg(kn)
+    rho, phi = math.hypot(L1.x, L1.z), math.atan2(L1.z, L1.x)
+    c = max(-1.0, min(1.0, a.x / rho)); d = math.acos(c)
+    b = min((phi + d, phi - d), key=lambda v: abs(math.remainder(v, 2 * math.pi)))
+    b = math.remainder(b, 2 * math.pi)
+    M = Matrix.Rotation(b, 3, 'Y') @ L1
+    ax = math.atan2(a.z, a.y) - math.atan2(M.z, M.y)
+    thigh = Matrix.Rotation(ax, 3, 'X') @ Matrix.Rotation(b, 3, 'Y') @ Matrix.Rotation(math.radians(leg_yaw), 3, 'Z')
+    Dc = Dp @ thigh @ Matrix.Rotation(math.radians(kn), 3, 'X')
+    out = {f'thigh_{side}': _deg(thigh), f'calf_{side}': (kn, 0.0, 0.0), f'foot_{side}': _deg(Dc.inverted() @ foot_rot)}
+    return out, kn + KNEE_REST, reached
+
+def path_gait(t, way, frames, D, feet, lift, drop, bob, lean, tilt, yaw=0.0, roll=0.0, sway=0.0, ease=0.25, low_at=0.5, turn=0.0):
+    """a cycle of travel `way` degrees to the soldier's left of straight ahead (90: to the left, +X; 180: backward,
+    +Y; 45: ahead and to the left; 'left' and 'back' name those two), the left foot down at t = 0
+    and the right at 0.5, each on the ground for D of the cycle. A planted foot moves at exactly the travel speed
+    under the hips (so it stays where it was put when the clip plays at its speed, which this returns as well); in the
+    air it's carried back to where it lands, lifted `lift` (m) and eased (`ease`: its speed at lift-off and landing as
+    a share of the stance's). feet[side]: { 'at': (x, y) of the ball where it lands, armature m from the middle; 'R':
+    the stance's length (m, along the travel); 'yaw': the foot turned, degrees (+ left); 'land': heel lift at landing,
+    'off': at lift-off (degrees: landing on the ball, rolling down flat, rising on it to push off) }. The hips `drop`
+    (m) down, lowest (`bob` lower) at `low_at` of each stance; the trunk `lean` forward, `tilt` of it in the pelvis;
+    the pelvis turning `yaw` degrees each way with the stride (the spine turns it back: the shoulders stay square) and
+    rolling `roll` (down on the side in the air), and turned `turn` degrees all the while (+ left; the spine turns that
+    back too); `sway` (m) across with the steps. Returns (pose, speed m/s)"""
+    T = frames / FPS
+    a = math.radians({'left': 90.0, 'back': 180.0}.get(way, way))
+    dirv = Vector((math.sin(a), -math.cos(a), 0.0))
+    speed = feet['l']['R'] / (D * T)
+    st_c = math.cos(4 * math.pi * (t - low_at * D))               # (+1 at each stance's lowest point)
+    side_ph = math.cos(2 * math.pi * (t - 0.5 * D))               # (+1 with the left foot down mid-stance)
+    rot_ph = math.sin(2 * math.pi * (t - 0.5 * D))
+    pel_rot = (tilt, roll * side_ph, yaw * rot_ph + turn)
+    pel_off = (sway * side_ph, 0.0, -drop - bob * (0.5 + 0.5 * st_c))
+    P = {'pelvis': pel_rot}
+    fa = {}
+    for side, ph in (('l', 0.0), ('r', 0.5)):
+        F = feet[side]; u = (t + ph) % 1.0
+        land = Vector((F['at'][0], F['at'][1], 0.0)); R = F['R']
+        off = land - dirv * R                                     # (where it lifts off)
+        if u < D:                                                 # on the ground: the ball planted, moving with the ground
+            f = u / D; ball = land + (off - land) * f; h = 0.0
+            pitch = F['land'] * (1 - smooth01(0.0, 0.3, f)) + F['off'] * smooth01(0.55, 1.0, f)
+        else:                                                     # in the air: back to where it lands next
+            f = (u - D) / (1 - D)
+            m = -ease * R / D * (1 - D)                           # (the ball's speed at each end, along the travel, per swing)
+            h00, h10, h01, h11 = 2 * f ** 3 - 3 * f * f + 1, f ** 3 - 2 * f * f + f, -2 * f ** 3 + 3 * f * f, f ** 3 - f * f
+            along = h00 * 0.0 + h10 * m + h01 * R + h11 * m       # (0 at lift-off, R at landing, travelling against the ground at both ends)
+            ball = off + dirv * along
+            h = lift * math.sin(math.pi * f) ** 1.3
+            pitch = F['off'] * (1 - smooth01(0.0, 0.45, f)) + F['land'] * smooth01(0.6, 1.0, f)
+        yawm = Matrix.Rotation(math.radians(F['yaw']), 3, 'Z')
+        Rf = yawm @ Matrix.Rotation(math.radians(max(0.0, pitch)), 3, 'X')
+        ball_w = Vector((ball.x, ball.y, LEG_REST['ball'][2] + h))
+        ankle = ball_w + Rf @ (_rest('ankle', side) - _rest('ball', side))
+        ent, knee, ok = leg_ik(side, ankle, pel_rot, pel_off, F['yaw'], Rf)
+        P.update(ent)
+        # (the toes kept flat on the ground as the heel rises, eased straight in the air and flat again to land on)
+        P[f'ball_{side}'] = (-0.9 * max(0.0, pitch) * (1 if u < D else 1 - smooth01(0.0, 0.4, f) * (1 - smooth01(0.6, 1.0, f))), 0, 0)
+        fa[side] = (knee, ok)
+    trunk = lean - tilt
+    tw = yaw * rot_ph + turn
+    P['spine_01'] = (trunk * 0.35, -roll * 0.5 * side_ph, -tw * 0.35)
+    P['spine_02'] = (trunk * 0.35, -roll * 0.3 * side_ph, -tw * 0.35)
+    P['spine_03'] = (trunk * 0.3, -roll * 0.2 * side_ph, -tw * 0.3)
+    P['neck_01'] = (-lean * 0.5, 0, 0); P['head'] = (-lean * 0.45 + 0.6 * st_c, 0, 0)
+    P['pelvis@'] = pel_off
+    P['_legs'] = fa
+    return P, speed
+
+def strafe_feet(lead_at, trail_at, R, lead_y, trail_y, lead_yaw, trail_yaw, land, off):
+    """moving left: the left foot leads, landing `lead_at` out (m from the middle, + left) and the right trails,
+    landing at `trail_at`; both with `R` of stance; their y (+ behind), yaws and heel lifts"""
+    return {'l': {'at': (lead_at, lead_y), 'R': R, 'yaw': lead_yaw, 'land': land, 'off': off},
+            'r': {'at': (trail_at, trail_y), 'R': R, 'yaw': trail_yaw, 'land': land, 'off': off}}
+
+def diag_feet(way, R, reach, w, legs, land, off):
+    """travelling `way` degrees off ahead: each foot on a line along the travel, the left one `w` to the left of the
+    middle and the right one `w` to the right (straight across, so neither line runs further back than the other, and
+    they never cross), landing `reach` along it and lifting off R further back; both legs turned `legs` degrees (+ left)
+    by the hips' own rotation"""
+    a = math.radians(way); d = Vector((math.sin(a), -math.cos(a)))
+    return {side: {'at': (d.x * reach + w * sg, d.y * reach), 'R': R, 'yaw': legs, 'land': land, 'off': off} for side, sg in (('l', 1), ('r', -1))}
+
+# the diagonals (to the left; mirrored to the right): each foot keeps to its own line along the travel, the legs
+# turned toward it at the hips (ahead) or away from it (backing off, so the backpedal runs along them), the pelvis a
+# few degrees with them and the spine turning that back - blending the straight and sideways gaits instead had
+# shortened the legs between their two reaches and the feet hung in the air
+DIAG = {
+    'walk_f': dict(way=45, frames=24, D=0.55, feet=diag_feet(45, 0.56, 0.24, 0.10, 18, 4, 18), lift=0.08, drop=0.07, bob=0.015,
+                   lean=6, tilt=4, yaw=3, roll=2.0, turn=6),
+    'walk_b': dict(way=135, frames=24, D=0.58, feet=diag_feet(135, 0.48, 0.20, 0.12, -12, 14, 6), lift=0.07, drop=0.07, bob=0.012,
+                   lean=8, tilt=3, roll=2.0, turn=-6),
+    'run_f': dict(way=45, frames=18, D=0.30, feet=diag_feet(45, 0.70, 0.29, 0.11, 22, 10, 26), lift=0.15, drop=0.11, bob=0.035,
+                  lean=11, tilt=7, yaw=4, roll=2.5, ease=0.15, turn=6),
+    'run_b': dict(way=135, frames=18, D=0.30, feet=diag_feet(135, 0.70, 0.30, 0.12, -12, 22, 12), lift=0.13, drop=0.10, bob=0.03,
+                  lean=13, tilt=3, roll=2.0, ease=0.15, turn=-8),
+    'crouch_f': dict(way=45, frames=20, D=0.50, feet=diag_feet(45, 0.60, 0.27, 0.15, 10, 6, 22), lift=0.11, drop=0.30, bob=0.02,
+                     lean=36, tilt=15, yaw=3, roll=1.5, ease=0.15, turn=6),
+    'crouch_b': dict(way=135, frames=20, D=0.50, feet=diag_feet(135, 0.50, 0.22, 0.155, -8, 14, 10), lift=0.09, drop=0.32, bob=0.015,
+                     lean=34, tilt=12, roll=1.5, ease=0.15, turn=-6),
+}
+
+# the side-steps (moving left; strafe_r mirrors them, half a cycle on, so the left foot is down at the same point in every gait):
+# walk - the lead foot reaches out (~25 degrees of abduction), the trail closes to it without crossing (the ankles
+#   ~15 cm apart at the closest), the trail a little ahead of the lead (a staggered stance: they never meet);
+# run - a crossover: the trail leg crosses in front of the lead each step, the lead passing behind it, the feet
+#   turned a little toward the travel by the hips (not the spine); short contacts, a flight between, the hips low
+STRAFE = {
+    'walk': dict(frames=20, D=0.48, feet=strafe_feet(0.41, -0.07, 0.33, 0.06, -0.08, 14, 6, 6, 14), lift=0.09, drop=0.065, bob=0.015,
+                 lean=6, tilt=4, yaw=2, roll=2.0),
+    'run': dict(frames=18, D=0.27, feet=strafe_feet(0.46, 0.17, 0.63, 0.10, -0.12, 20, 4, 12, 26), lift=0.16, drop=0.075, bob=0.035,
+                lean=10, tilt=6, yaw=4, roll=2.5, ease=0.15),
+}
+# the backpedal: short quick steps on the balls of the feet, the hips low, leaning a little into it (the run reversed
+# drove its knees up high in front, and the walk reversed lifted its toes as each foot left the ground)
+BACK = {
+    'walk': dict(frames=24, D=0.58, feet={'l': {'at': (0.13, 0.10), 'R': 0.42, 'yaw': 6, 'land': 16, 'off': 4},
+                                          'r': {'at': (-0.13, 0.10), 'R': 0.42, 'yaw': -6, 'land': 16, 'off': 4}},
+                 lift=0.07, drop=0.05, bob=0.012, lean=8, tilt=3, roll=2.0),
+    'run': dict(frames=18, D=0.27, feet={'l': {'at': (0.12, 0.20), 'R': 0.70, 'yaw': 5, 'land': 22, 'off': 12},
+                                         'r': {'at': (-0.12, 0.20), 'R': 0.70, 'yaw': -5, 'land': 22, 'off': 12}},
+                lift=0.13, drop=0.07, bob=0.03, lean=14, tilt=3, roll=2.0, ease=0.15),
+}
+# crouched (the game's crouch moves at 2.6 m/s, too fast for a side-step that never crosses): low over bent knees, the
+# trunk hunched forward, the trail leg crossing in front as in the run; the crouched backpedal short-stepped under it
+CROUCH_SIDE = dict(frames=20, D=0.42, feet=strafe_feet(0.34, 0.03, 0.40, 0.10, -0.14, 8, 0, 8, 22), lift=0.11, drop=0.29, bob=0.02,
+                   lean=34, tilt=14, yaw=3, roll=1.5, ease=0.15)
+CROUCH_BACK = dict(frames=20, D=0.5, feet={'l': {'at': (0.15, 0.10), 'R': 0.48, 'yaw': 6, 'land': 14, 'off': 10},
+                                          'r': {'at': (-0.15, 0.10), 'R': 0.48, 'yaw': -6, 'land': 14, 'off': 10}},
+                   lift=0.09, drop=0.33, bob=0.015, lean=34, tilt=12, roll=1.5, ease=0.15)
+
+# where in the cycle each band's forward gait has its left foot planted, the middle of it (measured on its frames: the
+# ball within 2.5 cm of its lowest): the strafes and backpedals are laid on the cycle so theirs is there too, since
+# the game blends them at one phase toward a diagonal - a foot planted in one and in the air in the other floats
+GAIT_MID = {'walk': 0.235, 'run': 0.205, 'crouch': 0.30}
+
+def side_clip(way, spec, band, mirror=False):
+    """a clip entry (frames, loop, speed, sampler) for path_gait, its left foot's stance centred on GAIT_MID[band];
+    mirror: to the right (the right foot leads, half a cycle on)"""
+    sp = {k: v for k, v in spec.items() if k not in ('frames', 'way')}; frames = spec['frames']; way = spec.get('way', way)
+    off = GAIT_MID[band] - spec['D'] / 2
+    def fn(t):
+        P, _ = path_gait((t - off + (0.5 if mirror else 0.0)) % 1.0, way, frames, **sp)
+        P = {k: v for k, v in P.items() if k != '_legs'}
+        return mirror_pose(P) if mirror else P
+    return (frames, True, path_gait(0.0, way, frames, **sp)[1], fn)
+
 def stand(breath=0.0, crouch=0.0):
     P = {'thigh_l': (-2, 3.5, 0), 'thigh_r': (3, -3.5, 0), 'calf_l': (5, 0, 0), 'calf_r': (4, 0, 0), 'foot_l': (-3, 0, 0), 'foot_r': (-4, 0, 0),
          'spine_02': (2 + breath, 0, 0), 'spine_03': (1 + breath * 0.6, 0, 0), 'pelvis@': (0, 0, -0.012 * breath)}
@@ -2737,6 +2920,20 @@ def build_clips():
         'sit':         (120, True, 0.0, sit_pose),
         'drive':       (120, True, 0.0, drive_pose),
         'grip':        (2, True, 0.0, lambda t: dict(GRIP)),
+        # travel to the side and backward, the hips and shoulders square to the aim (animate blends them by the travel's
+        # direction; their speeds are what their stances cover, so a planted foot stays planted)
+        'strafe_l':     side_clip('left', STRAFE['walk'], 'walk'),
+        'strafe_r':     side_clip('left', STRAFE['walk'], 'walk', mirror=True),
+        'strafe_l_run': side_clip('left', STRAFE['run'], 'run'),
+        'strafe_r_run': side_clip('left', STRAFE['run'], 'run', mirror=True),
+        'back':         side_clip('back', BACK['walk'], 'walk'),
+        'back_run':     side_clip('back', BACK['run'], 'run'),
+        'crouch_strafe_l': side_clip('left', CROUCH_SIDE, 'crouch'),
+        'crouch_strafe_r': side_clip('left', CROUCH_SIDE, 'crouch', mirror=True),
+        'crouch_back':  side_clip('back', CROUCH_BACK, 'crouch'),
+        # the diagonals: _fl ahead and to the left, _br back and to the right
+        **{f'{pre}diag_{fb}{lr}': side_clip(None, DIAG[f'{band}_{fb}'], band, mirror=(lr == 'r'))
+           for band, pre in (('walk', ''), ('run', 'run_'), ('crouch', 'crouch_')) for fb in ('f', 'b') for lr in ('l', 'r')},
     }
 
 def pose_to_basis(rig, pose):
@@ -2774,6 +2971,9 @@ def pose_to_basis(rig, pose):
 # The clips are solved on the first class's skeleton and shared, as before.
 GROUND = {'idle': 'plant', 'aim': 'plant', 'crouch': 'plant',
           'walk': 'lift', 'run': 'lift', 'sprint': 'lift', 'crouch_walk': 'lift', 'jump': 'lift', 'vault': 'lift', 'mantle': 'lift', 'slide': 'lift',
+          'strafe_l': 'lift', 'strafe_r': 'lift', 'strafe_l_run': 'lift', 'strafe_r_run': 'lift', 'back': 'lift', 'back_run': 'lift',
+          'crouch_strafe_l': 'lift', 'crouch_strafe_r': 'lift', 'crouch_back': 'lift',
+          **{f'{pre}diag_{fb}{lr}': 'lift' for pre in ('', 'run_', 'crouch_') for fb in ('f', 'b') for lr in ('l', 'r')},
           'prone': 'lie', 'crawl': 'lie',
           'death': 'dead', 'death_fwd': 'dead', 'death_side': 'dead', 'death_side_r': 'dead', 'death_blast': 'dead', 'death_crouch': 'dead', 'death_prone': 'dead'}
 GROUND_FLAT = 0.06
