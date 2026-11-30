@@ -2428,6 +2428,7 @@ def build_aa():
     box on each side, outside the turret walls, elevating together. Turret space: ring at y = 0 (the tank's ring, hull 0,
     1.48, -0.1); gun space: trunnion at the origin (turret 0, 0.6, -0.3), barrels along -Z at x = +-1.15, muzzles at
     z -2.9; the search radar (aa_radar) spins about its own Y axis at turret (0, 1.35, 1.0)."""
+    box = box1                                   # one-step bevels (see box1)
     T, TG = [], []
     def sec(w, yt, yb=0.02, k=0.16): return [(-w, yb), (w, yb), (w, yt - k), (w - k, yt), (-w + k, yt), (-w, yt - k)]
     body = poly_loft([(-1.3, sec(0.8, 0.72, 0.12, 0.1)), (-1.05, sec(0.95, 1.1)), (1.15, sec(0.95, 1.1)), (1.3, sec(0.88, 1.04, 0.08))], 35, 'aa_turret')
@@ -2512,6 +2513,7 @@ def build_aa_b():
     """The other side's mobile AA gun: a pointed, wedge-fronted turret with steep sloped flanks, its tracking radar a
     round dish on a pedestal atop the front, the guns in long finned cooling jackets, and an oval lattice-backed search
     dish. Same ring, trunnion, barrel lines, muzzles and radar joint as the FLAK-2."""
+    box = box1                                   # one-step bevels (see box1)
     T, TG = [], []
     def sec(w, yt, yb=0.02): m = yb + 0.4 * (yt - yb); return [(-w, yb), (w, yb), (w + 0.04, m), (w - 0.26, yt), (-w + 0.26, yt), (-w - 0.04, m)]
     body = poly_loft([(-1.32, sec(0.5, 0.78, 0.16)), (-0.95, sec(0.9, 1.05)), (0.85, sec(0.92, 1.05)), (1.32, sec(0.72, 0.94, 0.08))], 30, 'aab_turret')

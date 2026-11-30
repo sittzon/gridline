@@ -415,7 +415,7 @@
   ]
  },
  "build_aa": {
-  "secs": 10,
+  "secs": 0.1,
   "meshes": [
    "aa_gun",
    "aa_radar",
@@ -424,7 +424,7 @@
   ]
  },
  "build_aa_b": {
-  "secs": 12.1,
+  "secs": 0.2,
   "meshes": [
    "aab_gun",
    "aab_radar",
