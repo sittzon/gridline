@@ -3830,7 +3830,8 @@ function frameBody(now) {
     if (p.board && p.alive && boardingSoldier(p, ro, false)) continue;
     p.board = null;
     if (p.alive) p.foot = { t: G.time, pos: [p.x, p.y, p.z], yaw: p.yaw };
-    const dead = p.alive ? 0 : Math.min(1, (G.time - (p.deadAt || G.time - 1)) / 0.45);
+    // (cut into the fall: the death clip opens on the hit itself, which a 0.45 s fade had kept to a tenth of its size)
+    const dead = p.alive ? 0 : Math.min(1, (G.time - (p.deadAt || G.time - 1)) / 0.15);
     // the server keeps a dead player where they died: a body killed mid-air (jumping, falling, bailing out of a
     // helicopter) drops to whatever is below it here, client-side
     let by = p.y;

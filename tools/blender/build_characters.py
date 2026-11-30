@@ -2249,7 +2249,7 @@ def curve(u, keys):
 def add(P, name, v):
     o = P.get(name, (0, 0, 0)); P[name] = (o[0] + v[0], o[1] + v[1], o[2] + v[2]); return P
 
-def gait(t, fwd, back, knee, load, bob, lean, twist, sway=0.012, lst=3.0, spread=-6.0, toe=40.0, strike=12.0):
+def gait(t, fwd, back, knee, load, bob, lean, twist, sway=0.012, lst=3.0, spread=-6.0, toe=40.0, strike=12.0, flex=0.0):
     """one locomotion cycle (t 0..1, left heel strikes at 0, right at 0.5). Each leg: hip swings from `fwd` degrees of
     flexion at heel strike to `back` of extension at toe-off; the knee gives a little under load, then folds for the
     swing; the foot lands heel first, lies flat through stance, rolls onto the ball and toes off. The pelvis shifts
@@ -2261,7 +2261,7 @@ def gait(t, fwd, back, knee, load, bob, lean, twist, sway=0.012, lst=3.0, spread
         u = (t + ph) % 1.0
         hip = (fwd - back) / 2 + (fwd + back) / 2 * math.cos(2 * math.pi * u) + 0.1 * (fwd + back) / 2 * math.cos(4 * math.pi * u - 0.9)
         th = -hip
-        kn = 4 + load * pulse(u, 0.1, 0.09) + knee * pulse(u, 0.71, 0.15)
+        kn = 4 + flex + load * pulse(u, 0.1, 0.09) + knee * pulse(u, 0.71, 0.15)   # (flex: knees kept soft through the stance)
         fa = curve(u, [(0, -strike), (0.1, 0), (0.34, 0), (0.54, toe), (0.67, toe * 0.4), (0.86, -strike * 0.3), (1.0, -strike)])   # foot against the ground
         sp = (-spread if side == 'l' else spread)   # negative spread brings the feet in under the body (the base mesh stands in an A-pose)
         P[f'thigh_{side}'] = (th - 2, sp, 0); P[f'calf_{side}'] = (kn, 0, 0)
@@ -2271,10 +2271,122 @@ def gait(t, fwd, back, knee, load, bob, lean, twist, sway=0.012, lst=3.0, spread
         P[f'ball_{side}'] = (-max(0.0, fa) * 0.9 * smooth01(0.3, 0.36, u) * (1 - smooth01(0.6, 0.76, u)), 0, 0)
     c, sn = math.cos(2 * math.pi * t), s(t)
     P['pelvis'] = (pel, -lst * sn, -twist * c)
-    P['spine_01'] = (lean * 0.35, lst * 0.6 * sn, twist * 0.42 * c); P['spine_02'] = (lean * 0.35, lst * 0.3 * sn, twist * 0.4 * c); P['spine_03'] = (lean * 0.3, 0, twist * 0.33 * c)
+    # (the spine turns back exactly as far as the pelvis turned - its shares had added up to 1.15, the shoulders over-turned)
+    P['spine_01'] = (lean * 0.35, lst * 0.6 * sn, twist * 0.3 * c); P['spine_02'] = (lean * 0.35, lst * 0.3 * sn, twist * 0.37 * c); P['spine_03'] = (lean * 0.3, 0, twist * 0.33 * c)
     P['neck_01'] = (-lean * 0.5, 0, -twist * 0.1 * c); P['head'] = (-lean * 0.4 + 0.8 * math.cos(4 * math.pi * t + 0.6), 0, -twist * 0.05 * c)
     P['clavicle_l'] = (0, -1.2 * pulse(t, 0.1, 0.12), 0); P['clavicle_r'] = (0, 1.2 * pulse(t, 0.6, 0.12), 0)
     P['pelvis@'] = (sway * sn, 0, -bob * (0.5 + 0.5 * math.cos(4 * math.pi * t)))
+    return P
+
+def loop_spline(u, keys):
+    """periodic smooth curve through (u, value) keys (u ascending in 0..1, the curve wrapping from the last to the
+    first): cubic Hermite with monotone tangents - no overshoot past a key, a key between a rise and a fall is the
+    turning point (zero slope), and velocity carries smoothly through every other key (curve() eases to a stop at
+    each key, which reads as a hitch mid-stride)"""
+    n = len(keys)
+    U = [keys[i % n][0] + (i // n) for i in range(-1, 2 * n + 1)]   # (the keys laid out over three periods: U[j + 1] is key j)
+    V = [keys[i % n][1] for i in range(-1, 2 * n + 1)]
+    u = keys[0][0] + (u - keys[0][0]) % 1.0
+    j = next(j for j in range(1, 2 * n + 1) if U[j] <= u < U[j + 1])
+    def slope(j):
+        d0 = (V[j] - V[j - 1]) / max(1e-6, U[j] - U[j - 1]); d1 = (V[j + 1] - V[j]) / max(1e-6, U[j + 1] - U[j])
+        return 0.0 if d0 * d1 <= 0 else 2 * d0 * d1 / (d0 + d1)   # (harmonic mean: monotone, Fritsch-Carlson)
+    h = U[j + 1] - U[j]; f = (u - U[j]) / h; m0, m1 = slope(j), slope(j + 1)
+    return ((2 * f ** 3 - 3 * f * f + 1) * V[j] + (f ** 3 - 2 * f * f + f) * h * m0
+            + (-2 * f ** 3 + 3 * f * f) * V[j + 1] + (f ** 3 - f * f) * h * m1)
+
+RUN_SPREAD = -10.0   # (thighs drawn in from the A-pose: the feet land a hand's width apart, either side of the line, never across it)
+
+def run_gait(t, D, hip, knee, foot, drop, base, lean, tilt, rot, obl, sway, spread, impact, knee_u, hip_u):
+    """a running cycle (t 0..1: the left foot strikes at 0, the right at 0.5), as runners move rather than as a
+    fast walk: each foot is on the ground for D of the cycle (the stance), and the hips are lowest at mid-stance -
+    the knee gives under the landing (to `knee[1]` degrees) and drives the body up off it into the flight; a walk
+    vaults over a straight leg and is highest there. In the swing the heel folds up toward the seat (`knee[3]` at
+    knee_u) as the thigh drives through to its highest (`hip[2]` at hip_u), then the shank reaches out and the thigh
+    claws back into the next strike. hip: world flexion of the thigh (strike, toe-off, peak); knee (strike,
+    mid-stance, toe-off, swing peak, late swing); foot: its pitch against the ground (strike, toe-off). The trunk
+    leans into the run from the hips (`lean`, of which `tilt` in the pelvis), its turn with the stride undone by the
+    spine so the shoulders - and the rifle - stay square; each landing folds the trunk a little (`impact`
+    degrees at mid-stance) while the head stays level."""
+    P = {}
+    mid = 0.42 * D                       # (mid-stance: lowest hips, foot flat, knee most bent)
+    c2 = math.cos(4 * math.pi * (t - mid))                       # (twice a cycle: +1 at each mid-stance)
+    tr = math.cos(2 * math.pi * (t - (hip_u - 0.05)))           # (+1 as the left thigh drives through)
+    ob = math.sin(2 * math.pi * (t - mid + 0.25))                # (+1 at the left's mid-stance)
+    for side, ph in (('l', 0.0), ('r', 0.5)):
+        u = (t + ph) % 1.0
+        hw = loop_spline(u, [(0.0, hip[0]), (mid, hip[0] * 0.55), (D, -hip[1]), (hip_u, hip[2])])
+        kn = loop_spline(u, [(0.0, knee[0]), (mid, knee[1]), (D, knee[2]), (knee_u, knee[3]), (0.86, knee[4])])
+        shank = kn - hw                  # (the shank's pitch in the world: + its top forward of the ankle)
+        fa = loop_spline(u, [(0.0, foot[0]), (mid, 0.0), (0.62 * D, 7.0), (0.85 * D, foot[1] * 0.6), (D, foot[1]), (0.5 + 0.5 * D, 10.0)])   # (the heel rising from mid-stance: lifted all at once it flicked 40 degrees in a frame)
+        st_ = fa - shank                 # the foot against the ground through the stance (its pitch in the world)
+        sw = loop_spline(u, [(D, foot[1] - (knee[2] + hip[1])), (D + 0.12, 24.0), (knee_u, 8.0), (0.9, -6.0)])   # and against the shank in the swing
+        w = smooth01(D - 0.04, D + 0.07, u) * (1 - smooth01(0.88, 0.99, u))
+        sp = -spread if side == 'l' else spread
+        # (the hip joints take the pelvis's roll and turn back out of the legs: rolled with the pelvis the standing
+        # foot swung 7 cm out, and turned with it the forward foot came down across the line - the knees track the run)
+        P[f'thigh_{side}'] = (-hw - tilt, sp + obl * ob, rot * tr); P[f'calf_{side}'] = (kn, 0, 0)
+        P[f'foot_{side}'] = (st_ * (1 - w) + sw * w, 0, 0)
+        # the toes stay on the ground as the heel rises into the push-off, then ease straight in the air
+        P[f'ball_{side}'] = (-min(40.0, max(0.0, fa - 4)) * 0.85 * smooth01(0.5 * D, 0.8 * D, u) * (1 - smooth01(D, D + 0.18, u)), 0, 0)
+    # each landing taken through the trunk: it folds a little over the stance, most at mid-stance, and the neck takes
+    # it back out so the head stays level and steady, as a runner's does (a jolt a frame wide had nodded the head 4
+    # degrees and thrown it 2 cm forward and 3.4 cm back from one frame to the next)
+    load = impact * (0.5 + 0.5 * c2) ** 2
+    trunk = lean - tilt
+    P['pelvis'] = (tilt + 0.3 * load, -obl * ob, -rot * tr)
+    P['spine_01'] = (trunk * 0.3 + 0.25 * load, obl * 0.5 * ob, rot * 0.3 * tr)
+    P['spine_02'] = (trunk * 0.35 + 0.3 * load, obl * 0.3 * ob, rot * 0.35 * tr)
+    P['spine_03'] = (trunk * 0.35 + 0.15 * load, obl * 0.2 * ob, rot * 0.35 * tr)
+    P['neck_01'] = (-lean * 0.45 - 0.5 * load, 0, 0)
+    P['head'] = (-lean * 0.4 - 0.5 * load, 0, 0)
+    P['clavicle_l'] = (0, -1.2 * load / max(1e-6, impact), 0); P['clavicle_r'] = (0, 1.2 * load / max(1e-6, impact), 0)
+    P['pelvis@'] = (sway * ob, 0.0, base - drop * (0.5 + 0.5 * c2))
+    return P
+
+THIGH_L, SHANK_L, HIP_H, ANKLE_H = 0.41, 0.44, 0.92, 0.071   # (the first class's legs, armature metres: lengths, hip and ankle heights at rest)
+THIGH_REST, KNEE_REST = 4.6, 6.5   # (its legs at rest are not straight: the thigh 4.6 degrees forward, the knee bent 6.5)
+
+def leg_to(x, h):
+    """the leg's angles that put the ankle x ahead of the hip joint (behind: negative) and h below it, the knee
+    forward: (the thigh's flexion in the world, the knee's bend), degrees - planted feet stay where the path puts
+    them, where angles authored by hand drift into the ground or off it"""
+    d = max(abs(THIGH_L - SHANK_L) + 1e-3, min(THIGH_L + SHANK_L - 1e-3, math.hypot(x, h)))
+    K = math.acos((THIGH_L ** 2 + SHANK_L ** 2 - d * d) / (2 * THIGH_L * SHANK_L))
+    B = math.acos((THIGH_L ** 2 + d * d - SHANK_L ** 2) / (2 * THIGH_L * d))
+    return math.degrees(math.atan2(x, h) + B), 180 - math.degrees(K)
+
+def crouch_gait(t, D, reach, back, lift, hip, drop, lean, tilt, spread, rot):
+    """a crouched advance (t 0..1, the left foot down at 0): low and hunched, the feet carried along a path - on the
+    ground from `reach` ahead of the hip to `back` behind it over the stance (D of the cycle), lifted `lift` and
+    swung through - and the legs solved to it (leg_to), so a planted foot stays planted; the hips `hip` (metres,
+    from rest) down and lowest at mid-stance by `drop`, the trunk hunched forward `lean` degrees over them with the
+    head up, the pelvis's turn with the stride kept out of the knees and the shoulders"""
+    P = {}
+    mid = 0.45 * D
+    c2 = math.cos(4 * math.pi * (t - mid)); tr = math.cos(2 * math.pi * (t - 0.75))
+    Hh = HIP_H + hip - drop * (0.5 + 0.5 * c2)
+    for side, ph in (('l', 0.0), ('r', 0.5)):
+        u = (t + ph) % 1.0
+        if u < D:                         # stance: along the ground, an even pace
+            f = u / D; x = reach + (back - reach) * f
+            fa = 34.0 * smooth01(0.6, 1.0, f) if f > 0.12 else -6.0 * (1 - f / 0.12)
+            y = ANKLE_H + 0.11 * math.sin(math.radians(max(0.0, fa)))   # (the heel lifting about the ball)
+        else:                             # swing: up, through and reaching down for the next step
+            f = (u - D) / (1 - D); e = f * f * (3 - 2 * f)
+            x = back + (reach - back) * e
+            y = ANKLE_H + 0.11 * math.sin(math.radians(34 * (1 - smooth01(0.0, 0.35, f)))) + lift * math.sin(math.pi * f) ** 1.5
+            fa = 34.0 * (1 - smooth01(0.0, 0.4, f)) - 8.0 * smooth01(0.6, 1.0, f)
+        th, kn = leg_to(x, Hh - y)
+        sp = -spread if side == 'l' else spread
+        P[f'thigh_{side}'] = (THIGH_REST - th - tilt, sp, rot * tr * 0.8); P[f'calf_{side}'] = (kn - KNEE_REST, 0, 0)
+        P[f'foot_{side}'] = (fa - (kn - th) + (KNEE_REST - THIGH_REST), 0, 0)
+        P[f'ball_{side}'] = (-0.85 * max(0.0, fa) if u < D else -0.85 * max(0.0, fa) * (1 - smooth01(0.0, 0.3, (u - D) / (1 - D))), 0, 0)
+    trunk = lean - tilt
+    P['pelvis'] = (tilt, 0, -rot * tr)
+    P['spine_01'] = (trunk * 0.35, 0, rot * 0.35 * tr); P['spine_02'] = (trunk * 0.35, 0, rot * 0.35 * tr); P['spine_03'] = (trunk * 0.3, 0, rot * 0.3 * tr)
+    P['neck_01'] = (-lean * 0.5, 0, 0); P['head'] = (-lean * 0.38, 0, 0)
+    P['pelvis@'] = (0.008 * math.sin(2 * math.pi * (t - mid + 0.25)), 0.0, Hh - HIP_H)
     return P
 
 def stand(breath=0.0, crouch=0.0):
@@ -2323,13 +2435,24 @@ def prone_pose(t=None):
     return P
 
 def jump_pose(f):
-    """f 0..1: push-off crouch -> tucked in the air -> legs reaching for the ground"""
-    tuck = math.sin(min(1.0, f / 0.7) * math.pi) if f < 0.7 else 0.0
-    reach = max(0.0, (f - 0.6) / 0.4)
-    push = max(0.0, 1 - f / 0.15)
-    return {'thigh_l': (-40 * tuck - 18 * reach - 25 * push, -4, 0), 'calf_l': (70 * tuck + 20 * reach + 40 * push, 0, 0), 'foot_l': (25 * tuck, 0, 0),
-            'thigh_r': (-15 * tuck - 30 * reach - 25 * push, 4, 0), 'calf_r': (85 * tuck + 15 * reach + 40 * push, 0, 0), 'foot_r': (30 * tuck, 0, 0),
-            'spine_01': (6 * tuck + 10 * push, 0, 0), 'spine_02': (4 * tuck, 0, 0), 'pelvis@': (0, 0, -0.12 * push)}
+    """f 0..1 of the flight (the game picks it from the vertical speed: ~0.2 rising off the ground, 0.45 the top,
+    ~0.9 coming down fast): a stride jump - off the ground the left knee drives up and the right leg trails long from
+    the push, toes pointed; both fold up under the body over the top; then they reach down for the ground, the left
+    a little ahead, knees soft to take the landing; the trunk leans into the take-off and squares up in the air"""
+    def k(keys): return curve(min(0.99999, max(0.0, f)), keys)   # (curve wraps 1 back to 0: the last frame had snapped to the first key)
+    # (keys are the hip's flexion - the thigh forward - and the knee's bend; each shin kept within ~35 degrees of
+    # hanging straight down, so the legs never fold back under him as if kneeling in the air: written as extension
+    # by mistake, the thighs had swung 65-77 degrees behind him and a foot rose to 1.2 m)
+    return {'thigh_l': (-k([(0, 45), (0.2, 55), (0.45, 62), (0.7, 40), (1, 24)]), -2, 0),
+            'calf_l': (k([(0, 60), (0.2, 70), (0.45, 80), (0.7, 50), (1, 24)]), 0, 0),
+            'foot_l': (k([(0, 10), (0.45, 10), (0.8, -4), (1, -8)]), 0, 0),
+            'thigh_r': (-k([(0, -5), (0.2, 8), (0.45, 48), (0.7, 28), (1, 12)]), 2, 0),
+            'calf_r': (k([(0, 30), (0.2, 45), (0.45, 72), (0.7, 45), (1, 20)]), 0, 0),
+            'foot_r': (k([(0, 40), (0.2, 30), (0.45, 15), (0.8, 0), (1, -5)]), 0, 0),
+            'ball_r': (k([(0, -10), (0.3, 0), (1, 0)]), 0, 0),
+            'pelvis': (k([(0, 8), (0.45, 4), (1, 6)]), 0, k([(0, -6), (0.45, 0), (1, 0)])),
+            'spine_01': (k([(0, 6), (0.45, 2), (1, 4)]), 0, k([(0, 3), (0.45, 0), (1, 0)])), 'spine_02': (k([(0, 6), (0.45, 3), (1, 5)]), 0, k([(0, 3), (0.45, 0), (1, 0)])),
+            'neck_01': (-k([(0, 7), (0.45, 3), (1, 6)]), 0, 0), 'head': (-k([(0, 5), (0.45, 2), (1, 5)]), 0, 0)}
 
 def settle(f, hit=0.62):
     """collapse timing: e takes the body to the ground by `hit` the way a fall does - slow while the knees give, then
@@ -2341,25 +2464,70 @@ def settle(f, hit=0.62):
     bounce = 0.11 * math.sin(min(1.0, b * 4) * math.pi) * (1 - min(1.0, b * 4)) if f > hit else 0.0
     return e, smooth01(0.0, 1 / 2.6, f), bounce   # (the knees' give eased in over a few frames: at full speed from the first, it bent them 25-50 degrees in one frame once the feet were kept on the ground)
 
+# Every death opens on the hit (death_layer): the game cuts into it (a 0.15 s blend, main.js), and the first pose
+# comes within two frames with no wind-up - the chest and hips knocked along the shot, the head whipping a beat after
+# it - then the knees give and the body goes down as before (settle). The arms leave the rifle where they held it,
+# fly with the hit and fall limp after the body, landing on the ground beside it: at rest the elbows are bent forward,
+# and lying on the back that had left both forearms standing up off the ground.
+HOLD_ARMS = (((-30, 60, -30), (30, 0, 15)), ((10, 60, 20), (-30, 0, -45)))   # (left, right: (upper arm, forearm)) where the rifle held them: the left hand on the handguard, the right at the grip
+DEATH_ARMS = {   # kind: (fling, end) for each arm, armature degrees (upper arm: -x forward, -y out from the side; forearm: +x +z straighten the elbow)
+    'front': (((-50, -25, -10), (15, 0, 10)), ((-30, 15, 15), (-5, 0, -5)),               # flung forward as the chest is knocked back from under them (the left up, the right less),
+              ((12, -38, 8), (38, 0, 36)), ((32, -30, 8), (38, 0, 36))),                   # lying out on the ground either side, elbows soft
+    'back':  (((38, -35, 18), (5, 0, 30)), ((30, -25, 12), (10, 0, 22)),                   # thrown back behind the body,
+              ((-20, -15, 0), (40, 0, 40)), ((-28, -25, 0), (40, 0, 40))),                 # face down: along the sides, a little out, on the ground
+    'side':  (((-50, 15, -25), (-10, 0, -10)), ((-25, -70, 5), (10, 0, 10)),           # struck on the right: the left arm swung across, the right thrown up and out,
+              ((-15, 72, 0), (8, 0, 8)), ((-30, 66, 0), (22, 0, 22))),                     # on the left side: the under arm along the ground ahead of the chest, the upper draped over in front
+    # (on the side the under arm's 'out' is down: raised from the side it went half a metre into the ground)
+}
+
+def hit_curve(f, rise=0.05, fade=0.38, at=0.0):
+    """the hit: up to full within `rise` (fast first, eased into it: no wind-up), held a moment, gone by `fade`"""
+    if f <= at: return 0.0
+    u = min(1.0, (f - at) / rise)
+    return (1 - (1 - u) ** 2) * (1 - smooth01(at + rise, fade, f))
+
+def death_layer(P, f, kind, knock=(0.0, 0.07, 0.0), arch=-12.0, lean=0.0, whip=-18.0, arms=None):
+    """the hit and the arms over a death's own body (P): knock = the hips' shove (armature metres: x to the left, y
+    back), arch = the chest's pitch from it (- back), lean = its sideways bend, whip = the head's snap a beat later
+    (it overshoots the chest and comes back). The arms: from the hold, flung, then limp onto the ground after the
+    body (eased in over 0.28..0.9: they land last, as loose limbs do)"""
+    i = hit_curve(f); h = hit_curve(f, 0.06, 0.48, at=0.035)
+    o = P.get('pelvis@', (0, 0, 0)); P['pelvis@'] = (o[0] + knock[0] * i, o[1] + knock[1] * i, o[2] + knock[2] * i)
+    add(P, 'spine_02', (arch * 0.55 * i, lean * 0.5 * i, 0)); add(P, 'spine_03', (arch * 0.45 * i, lean * 0.5 * i, 0))
+    add(P, 'neck_01', (whip * 0.4 * h, -lean * 0.3 * h, 0)); add(P, 'head', (whip * 0.6 * h, -lean * 0.4 * h, 0))
+    add(P, 'clavicle_l', (0, -7 * i, 0)); add(P, 'clavicle_r', (0, 7 * i, 0))   # (the shoulders jerk up with it)
+    fl_l, fl_r, end_l, end_r = arms or DEATH_ARMS[kind]
+    fl = smooth01(0.01, 0.2, f); ea = smooth01(0.28, 0.9, f)   # (loose: flung a beat after the trunk is hit, over ~8 frames - over two they snapped 60-80 degrees a frame)
+    for (hold, fling, end, side) in ((HOLD_ARMS[0], fl_l, end_l, 'l'), (HOLD_ARMS[1], fl_r, end_r, 'r')):
+        if side == 'r': hold, fling, end = (tuple(mirror_rot(v) for v in x) for x in (hold, fling, end))   # (all given as a left arm)
+        for j, bone in enumerate(('upperarm_', 'lowerarm_')):
+            a = tuple(x + (y - x) * fl for x, y in zip(hold[j], fling[j]))
+            P[bone + side] = tuple(x + (y - x) * ea for x, y in zip(a, end[j]))
+    return P
+
 def death_pose(f):
-    """knees buckle, body twists and crumples backwards onto the ground, one arm flung out, head lolling"""
+    """shot from in front: knocked back, a half step back on the right foot, the knees buckle and the body goes over
+    backwards onto the ground, rolling a little onto its side, the head lolling over"""
     e, k, bn = settle(f)
-    return {'pelvis': (-82 * e + 40 * bn, 0, 25 * e), 'spine_01': (-8 * e, 0, -8 * e), 'spine_02': (-6 * e, 6 * e, 0), 'neck_01': (20 * e - 60 * bn, 0, 0), 'head': (15 * e, 0, 30 * e),
-            'thigh_l': (-60 * k + 50 * e, -10 * e, 0), 'calf_l': (80 * k - 50 * e, 0, 0), 'thigh_r': (-30 * k + 40 * e, 14 * e, 0), 'calf_r': (90 * k - 70 * e, 0, 0),
+    stp = math.sin(math.pi * smooth01(0.06, 0.34, f)) * (1 - e)          # (the right foot thrown back to catch him - too late)
+    P = {'pelvis': (-82 * e + 40 * bn, 0, 12 * e), 'spine_01': (-8 * e, 0, -4 * e), 'spine_02': (-6 * e, 4 * e, 0), 'neck_01': (20 * e - 60 * bn, 0, 14 * e), 'head': (15 * e, 0, 22 * e),
+            'thigh_l': (-60 * k + 50 * e, -10 * e, 0), 'calf_l': (80 * k - 50 * e, 0, 0), 'thigh_r': (-30 * k + 40 * e + 16 * stp, 14 * e, 0), 'calf_r': (90 * k - 70 * e + 28 * stp, 0, 0),
             'foot_l': (30 * e, 0, 0), 'foot_r': (20 * e, 0, 0),
-            'upperarm_l': (0, -25 * e, -20 * e), 'lowerarm_l': (0, 0, -35 * e), 'upperarm_r': (0, -10 * e, 30 * e), 'lowerarm_r': (0, 0, 50 * e),
             'pelvis@': (0, 0.25 * e, -0.82 * e - 0.25 * k * (1 - e) + 0.5 * bn * 0.1)}
+    return death_layer(P, f, 'front')
 
 def death_fwd_pose(f):
     """shot from behind: drops to the knees, pitches onto the face, arms caught under and beside the body"""
     e, k, bn = settle(f, 0.68)
-    kneel = math.sin(min(1.0, f / 0.5) * math.pi) ** 0.8 if f < 0.5 else 0.0      # on the knees half-way down
-    return {'pelvis': (84 * e - 30 * bn, 6 * e, -12 * e), 'spine_01': (6 * kneel - 4 * e, 0, 6 * e), 'spine_02': (10 * kneel - 5 * e, 0, 5 * e), 'spine_03': (-6 * e, 0, 0),
+    kneel = math.sin(min(1.0, f / 0.5) * math.pi) if f < 0.5 else 0.0      # on the knees half-way down (** 0.8 had started it infinitely fast: 50 degrees in a frame)
+    P = {'pelvis': (84 * e - 30 * bn, 6 * e, -12 * e), 'spine_01': (6 * kneel - 4 * e, 0, 6 * e), 'spine_02': (10 * kneel - 5 * e, 0, 5 * e), 'spine_03': (-6 * e, 0, 0),
             'neck_01': (-12 * e + 30 * bn, 0, 20 * e), 'head': (-10 * e, 0, 38 * e),
             'thigh_l': (-70 * kneel - 4 * e, -3 * e, 0), 'calf_l': (105 * kneel + 14 * e, 0, 0), 'thigh_r': (-55 * kneel + 3 * e, 5 * e, 3 * e), 'calf_r': (100 * kneel + 30 * e, 0, 0),
             'foot_l': (50 * e, 0, 0), 'foot_r': (45 * e, 0, 0),
-            'upperarm_l': (0, 30 * e, -10 * e), 'lowerarm_l': (0, 0, -25 * e), 'upperarm_r': (0, -30 * e, 15 * e), 'lowerarm_r': (0, 0, 25 * e),   # (both along the sides: the left swung under the chest propped the body 11 cm up)
             'pelvis@': (0, -0.3 * e, -0.84 * e - 0.3 * kneel * (1 - e))}
+    # (shoved from behind: the hips driven forward and the back arched, the head thrown back; the arms along the sides
+    # at the end - the left swung under the chest had propped the body 11 cm up)
+    return death_layer(P, f, 'back', knock=(0.0, -0.08, 0.0), arch=-14.0, whip=-16.0)
 
 def death_side_pose(f):
     """spun by the hit: staggers, sinks at the knees, then topples onto the left side - the tip-over comes late and
@@ -2371,12 +2539,15 @@ def death_side_pose(f):
     u = max(0.0, (f - 0.2) / 0.46); u = min(1.0, u)
     e = u * u * (0.35 + 0.65 * u)                                     # the topple, gathering speed to the ground at 0.66
     bend = sink * (1 - e)
-    return {'pelvis': (-10 * stag + 6 * e, 90 * e - 25 * bn, 35 * e + 14 * stag),   # (on the side squarely, the knees less drawn up: rolled 82 with them folded, the knees went under the body and propped it 20 cm up) 'spine_01': (10 * e + 8 * bend, -8 * e, -10 * e), 'spine_02': (12 * e + 10 * stag, -6 * e, -8 * e), 'spine_03': (8 * e, 0, 0),
+    # (on the side squarely, the knees less drawn up: rolled 82 with them folded, the knees went under the body and
+    # propped it 20 cm up. The spine's turn had been left inside this comment, so the trunk never bent as it fell)
+    P = {'pelvis': (-10 * stag + 6 * e, 90 * e - 25 * bn, 22 * e + 10 * stag), 'spine_01': (10 * e + 8 * bend, -8 * e, -6 * e), 'spine_02': (12 * e + 10 * stag, -6 * e, -5 * e), 'spine_03': (8 * e, 0, 0),
             'neck_01': (6 * e, -16 * e + 24 * bn, 0), 'head': (8 * e, -14 * e, 12 * e),
             'thigh_l': (-22 * e - 50 * bend, 0, 0), 'calf_l': (42 * e + 95 * bend, 0, 0), 'thigh_r': (-12 * e - 40 * bend, 8 * e, 0), 'calf_r': (30 * e + 85 * bend, 0, 0),
             'foot_l': (30 * e - 25 * bend, 0, 0), 'foot_r': (28 * e - 25 * bend, 0, 0),
-            'upperarm_l': (0, 20 * e, -45 * e), 'lowerarm_l': (0, 0, -60 * e), 'upperarm_r': (0, -35 * e, 40 * e), 'lowerarm_r': (0, 0, 60 * e),
             'pelvis@': (0.28 * e, 0.05 * e, -0.8 * e - 0.4 * bend)}
+    # (struck on the right: the hips knocked to the left, the trunk bent back over them, the head snapping after)
+    return death_layer(P, f, 'side', knock=(0.07, 0.02, 0.0), arch=-4.0, lean=-12.0, whip=-10.0)
 
 def mirror_pose(P):
     """the pose mirrored left to right (across the armature's X = 0 plane): _l and _r bones swap, rotations about Y
@@ -2408,14 +2579,15 @@ def death_blast_pose(f):
     air = math.sin(math.pi * min(1.0, f / 0.45)) if f < 0.45 else 0.0      # 0 -> 1 -> 0 while airborne
     back = 1 - (1 - min(1.0, f / 0.5)) ** 2                                   # how far back it has been thrown
     lift = 0.6 * air
-    return {'pelvis': (-84 * e - 22 * air + 40 * bn, 0, 14 * e), 'spine_01': (-14 * air - 6 * e, 0, -6 * e), 'spine_02': (-10 * air - 4 * e, 5 * e, 0),
+    P = {'pelvis': (-84 * e - 22 * air + 40 * bn, 0, 14 * e), 'spine_01': (-14 * air - 6 * e, 0, -6 * e), 'spine_02': (-10 * air - 4 * e, 5 * e, 0),
             'spine_03': (-6 * air, 0, 0), 'neck_01': (34 * air + 14 * e - 50 * bn, 0, 0), 'head': (18 * air + 10 * e, 0, -26 * e),
             'thigh_l': (-55 * air - 14 * e, -16 * e - 8 * air, 0), 'calf_l': (70 * air + 24 * e, 0, 0),
             'thigh_r': (-38 * air - 4 * e, 20 * e + 8 * air, 0), 'calf_r': (55 * air + 12 * e, 0, 0),
             'foot_l': (25 * e, 0, 0), 'foot_r': (30 * e, 0, 0),
-            'upperarm_l': (0, -25 * e - 35 * air, -30 * e - 55 * air), 'lowerarm_l': (0, 0, -30 * e - 25 * air),
-            'upperarm_r': (0, -15 * e - 25 * air, 40 * e + 55 * air), 'lowerarm_r': (0, 0, 40 * e + 25 * air),
             'pelvis@': (0.06 * e, 1.15 * back, -0.82 * e + lift + 0.05 * bn)}
+    # (the arms flung forward of the body by the air rushing past, then sprawled out either side)
+    return death_layer(P, f, 'front', knock=(0.0, 0.0, 0.0), arch=-16.0, whip=-24.0,
+                       arms=(((-60, -40, -30), (-35, 0, -15)), ((-45, -30, -25), (-30, 0, -10)), ((10, -55, 6), (36, 0, 34)), ((18, -40, 14), (26, 0, 28))))
 
 def death_crouch_pose(f):
     """shot while crouched: the knees stay bent, the body folds forward and tips over onto the left shoulder"""
@@ -2424,7 +2596,7 @@ def death_crouch_pose(f):
     end['pelvis'] = (15, 90, 8); end['thigh_l'] = (-45, -10, 10); end['thigh_r'] = (-35, 14, 18); end['calf_l'] = (80, 0, 0); end['calf_r'] = (70, 0, 0); end['pelvis@'] = (0.18, -0.2, -0.82)   # (rolled onto the left side, as death_side: at 26 degrees the folded legs went through the floor, and lifting them swung the shins up)
     P = blend_pose(crouch_pose(), end, e)
     P['neck_01'] = (P['neck_01'][0] + 20 * bn, P['neck_01'][1], P['neck_01'][2])
-    return P
+    return death_layer(P, f, 'side', knock=(0.0, 0.05, 0.0), arch=-10.0, whip=-14.0)
 
 def death_prone_pose(f):
     """shot lying down: a jolt through the back, then the head drops and turns to the side, the body rolls a little
@@ -2433,7 +2605,7 @@ def death_prone_pose(f):
     jolt = math.sin(math.pi * min(1.0, f / 0.24)) ** 2 if f < 0.24 else 0.0   # (squared: it eases out, no pop as it ends)
     end = {'pelvis': (88, 6, 0), 'spine_01': (2, 0, 0), 'spine_02': (2, 0, 4), 'spine_03': (0, 0, 0), 'neck_01': (4, 0, 0), 'head': (14, 0, 38),
            'thigh_l': (2, -12, 0), 'thigh_r': (4, 12, 0), 'calf_l': (22, 0, 0), 'calf_r': (12, 0, 0), 'foot_l': (66, 0, 0), 'foot_r': (62, 0, 0),   # (rolled 6 and spread 12, not 14 and 16-18: a knee went under and propped the body 17 cm)
-           'upperarm_l': (0, 30, -10), 'lowerarm_l': (0, 0, -25), 'upperarm_r': (0, -30, 15), 'lowerarm_r': (0, 0, 25),   # (along the sides, not under the chest)
+           'upperarm_l': (-10, -25, -6), 'lowerarm_l': (26, 0, 26), 'upperarm_r': (-14, 30, 4), 'lowerarm_r': (24, 0, -24),   # (along the sides, a little out, not under the chest; elbows eased straight)
            'pelvis@': (0.04, 0.0, -0.82)}
     P = blend_pose(prone_pose(), end, e)
     P['spine_02'] = (P['spine_02'][0] - 14 * jolt, P['spine_02'][1], P['spine_02'][2])
@@ -2449,40 +2621,57 @@ def ease_bump(f, a, b):
     return math.sin(math.pi * ramp(f, a, b)) ** 2
 
 def vault_pose(f):
-    """over a low wall (shared/sim.js plays the path; this is the body on it, f 0..1 of the move): a spring off the
-    feet, knees tucked up and the hips turned a little as the body passes over the top (~0.45), legs reaching down
-    and a dip at the knees on landing. Arms stay on the rifle (IK)."""
-    spring = ease_bump(f, 0.0, 0.2)
-    tuck = ease_bump(f, 0.08, 0.78)
-    land = ease_bump(f, 0.72, 1.0)
-    return {'pelvis': (22 * tuck + 6 * spring, 0, 16 * tuck), 'spine_01': (8 * tuck, 0, -6 * tuck), 'spine_02': (8 * tuck + 4 * spring, 0, -5 * tuck),
-            'neck_01': (-12 * tuck, 0, 4 * tuck), 'head': (-8 * tuck, 0, 6 * tuck),
-            'thigh_l': (-128 * tuck - 30 * spring - 45 * land, -6 * tuck, 0), 'calf_l': (135 * tuck + 45 * spring + 80 * land, 0, 0), 'foot_l': (-20 * tuck + 15 * land, 0, 0),
-            'thigh_r': (-110 * tuck - 25 * spring - 50 * land, 12 * tuck, 0), 'calf_r': (125 * tuck + 40 * spring + 85 * land, 0, 0), 'foot_r': (-15 * tuck + 15 * land, 0, 0),
-            'pelvis@': (0, 0.02 * tuck, -0.4 * tuck - 0.12 * spring - 0.2 * land)}
+    """over a low wall as a hurdler goes over (shared/sim.js plays the path: the feet up level with the top by 0.45 of
+    the move, down to the landing, on at a jog; the hands stay on the rifle, so nothing is planted on the wall): the
+    left knee drives up and the trunk attacks the wall, the left leg reaches over the top as the right folds up and
+    out to the side, knee out, clear of it; the left reaches down for the landing while the right pulls through in
+    front, and he lands running on the left with a dip at the knee"""
+    def k(keys): return curve(min(0.99999, max(0.0, f)), keys)   # (curve wraps 1 back to 0: the last frame had snapped to the first key)
+    lean = k([(0, 6), (0.18, 22), (0.45, 26), (0.75, 14), (1, 10)])
+    return {'thigh_l': (-k([(0, 20), (0.15, 85), (0.4, 92), (0.6, 70), (0.82, 30), (1, 12)]), -4, 0),
+            'calf_l': (k([(0, 30), (0.15, 105), (0.4, 50), (0.6, 30), (0.82, 22), (0.9, 42), (1, 30)]), 0, 0),
+            'foot_l': (k([(0, 20), (0.15, 10), (0.45, -6), (0.82, -8), (1, 0)]), 0, 0),
+            'thigh_r': (-k([(0, -12), (0.15, -10), (0.4, 52), (0.6, 64), (0.82, 72), (1, 48)]), k([(0, 0), (0.18, 0), (0.42, 40), (0.65, 26), (0.85, 6), (1, 0)]), k([(0, 0), (0.2, 0), (0.42, 26), (0.7, 10), (1, 0)])),
+            'calf_r': (k([(0, 30), (0.15, 40), (0.4, 104), (0.6, 100), (0.82, 90), (1, 72)]), 0, 0),   # (the trail knee folded within its range: 118 had bent it to 140)
+            'foot_r': (k([(0, 30), (0.15, 40), (0.4, 20), (0.8, 10), (1, 12)]), 0, 0),
+            'pelvis': (lean * 0.45, k([(0, 0), (0.3, 0), (0.45, -8), (0.7, -4), (1, 0)]), k([(0, 0), (0.25, 0), (0.45, 12), (0.75, 4), (1, 0)])),
+            'spine_01': (lean * 0.2, 0, -k([(0, 0), (0.25, 0), (0.45, 5), (0.75, 2), (1, 0)])), 'spine_02': (lean * 0.2, k([(0, 0), (0.45, 5), (1, 0)]), -k([(0, 0), (0.25, 0), (0.45, 4), (0.75, 1), (1, 0)])),
+            'spine_03': (lean * 0.15, 0, -k([(0, 0), (0.25, 0), (0.45, 3), (0.75, 1), (1, 0)])),
+            'neck_01': (-lean * 0.5, 0, 0), 'head': (-lean * 0.4, 0, 0),
+            'pelvis@': (0, 0.02, -k([(0, 0.06), (0.12, 0.02), (0.3, 0.16), (0.45, 0.32), (0.62, 0.22), (0.85, 0.1), (0.92, 0.16), (1, 0.08)]))}
 
 def mantle_pose(f):
-    """up onto a ledge (the sim lifts him over 0..0.7 and moves him on over 0.4..1): a crouch to push off, legs
-    scrambling as he's pulled up, the right knee up onto the top, then standing up on it"""
-    push = ease_bump(f, 0.0, 0.25)
-    hang = ease_bump(f, 0.15, 0.62)
-    knee = ease_bump(f, 0.42, 0.95)
-    return {'pelvis': (14 * push + 30 * knee + 8 * hang, 0, 4 * knee), 'spine_01': (6 * hang + 12 * knee, 0, 0), 'spine_02': (6 * hang + 10 * knee, 0, 0),
-            'neck_01': (-10 * hang - 14 * knee, 0, 0), 'head': (-8 * hang - 6 * knee, 0, 0),
-            'thigh_l': (-30 * push - 25 * hang - 30 * knee, 0, 0), 'calf_l': (50 * push + 55 * hang + 70 * knee, 0, 0), 'foot_l': (25 * hang, 0, 0),
-            'thigh_r': (-25 * push - 45 * hang - 100 * knee, 6 * knee, 0), 'calf_r': (45 * push + 70 * hang + 120 * knee, 0, 0), 'foot_r': (20 * hang - 15 * knee, 0, 0),
-            'pelvis@': (0, 0.05 * knee, -0.2 * push - 0.12 * hang - 0.3 * knee)}
+    """up onto a ledge (the sim lifts him over 0..0.7 and moves him on over 0.4..1; the hands stay on the rifle): a
+    deep crouch and an explosive push, the legs running up the wall as he's driven up, the trunk thrown forward over
+    the top, the right knee up onto it, the left leg swung up under him, and standing tall on it at the end"""
+    def k(keys): return curve(min(0.99999, max(0.0, f)), keys)   # (curve wraps 1 back to 0: the last frame had snapped to the first key)
+    lean = k([(0, 10), (0.12, 28), (0.4, 18), (0.65, 34), (0.85, 20), (1, 4)])
+    # (the left leg hangs, or pushes on the wall in front, until it swings up under him at the end: folded up
+    # behind him it had looked like kneeling in the air)
+    return {'thigh_l': (-k([(0, 70), (0.12, 75), (0.25, 20), (0.38, 45), (0.55, 25), (0.7, 15), (0.82, 45), (0.92, 30), (1, 6)]), -2, 0),
+            'calf_l': (k([(0, 95), (0.12, 105), (0.25, 40), (0.38, 70), (0.55, 45), (0.7, 35), (0.82, 85), (0.92, 55), (1, 8)]), 0, 0),
+            'foot_l': (k([(0, -10), (0.25, 30), (0.4, 0), (0.6, 25), (0.9, 0), (1, 0)]), 0, 0),
+            'thigh_r': (-k([(0, 45), (0.12, 50), (0.25, 70), (0.38, 15), (0.55, 85), (0.75, 95), (0.9, 60), (1, 4)]), 4, 0),
+            'calf_r': (k([(0, 90), (0.12, 100), (0.25, 100), (0.38, 35), (0.55, 112), (0.75, 118), (0.9, 70), (1, 8)]), 0, 0),
+            'foot_r': (k([(0, -20), (0.25, 0), (0.38, 30), (0.55, -5), (0.9, 0), (1, 0)]), 0, 0),
+            'pelvis': (lean * 0.45, 0, 0), 'spine_01': (lean * 0.2, 0, 0), 'spine_02': (lean * 0.2, 0, 0), 'spine_03': (lean * 0.15, 0, 0),
+            'neck_01': (-lean * 0.5, 0, 0), 'head': (-lean * 0.4, 0, 0),
+            'pelvis@': (0, 0.04 * ease_bump(f, 0.5, 1.0), -k([(0, 0.32), (0.12, 0.38), (0.25, 0.1), (0.4, 0.16), (0.6, 0.3), (0.78, 0.4), (0.9, 0.2), (1, 0.0)]))}
 
 def slide_pose(f):
-    """sliding on (f 0..1 of the slide): down onto the left hip, the left leg out in front nearly straight, the right
-    tucked under it, leaning back with the head up, the hips turned a little; in over the first tenth, out over the
-    last"""
-    k = smooth01(0.0, 0.12, f) * (1 - smooth01(0.86, 1.0, f))
-    return {'pelvis': (-30 * k, 8 * k, 22 * k), 'spine_01': (10 * k, 0, -6 * k), 'spine_02': (10 * k, 0, -8 * k), 'spine_03': (6 * k, 0, 0),
-            'neck_01': (8 * k, 0, -6 * k), 'head': (6 * k, 0, -6 * k),
-            'thigh_l': (-62 * k, -8 * k, 0), 'calf_l': (12 * k, 0, 0), 'foot_l': (-10 * k, 0, 0),
-            'thigh_r': (-6 * k, 14 * k, 10 * k), 'calf_r': (118 * k, 0, 0), 'foot_r': (30 * k, 0, 0),
-            'pelvis@': (0, 0.12 * k, -0.6 * k)}
+    """sliding on (f 0..1 of the slide): dropped onto the left hip out of the sprint, the left leg out in front nearly
+    straight with the heel skimming, the right folded under it, the trunk leaning back with the head up and the rifle
+    level; in hard over the first tenth (a dip as he drops), out over the last fifth, up onto the right foot"""
+    k = smooth01(0.0, 0.16, f) * (1 - smooth01(0.8, 1.0, f))
+    drop = ease_bump(f, 0.04, 0.2)                                        # (the drop onto the hip: a jolt through the trunk)
+    up = ease_bump(f, 0.78, 1.0)                                          # (getting up: the right foot planted, weight forward over it)
+    tuck = math.sin(math.pi * f / 0.3) if f < 0.3 else 0.0                # (the lead knee comes up as he drops, then reaches out: swung out straight it went
+                                                                          # through the floor, and lifting it flipped the knee 122 degrees in a frame)
+    return {'pelvis': (-34 * k + 8 * up, 8 * k, 12 * k), 'spine_01': (12 * k + 4 * drop + 8 * up, 0, -4 * k), 'spine_02': (12 * k + 5 * drop + 8 * up, 0, -5 * k), 'spine_03': (8 * k + 3 * drop, 0, -3 * k),
+            'neck_01': (6 * k - 4 * drop, 0, -2 * k), 'head': (6 * k - 3 * drop, 0, -2 * k),
+            'thigh_l': (-46 * k - 10 * up - 50 * tuck, -8 * k, 0), 'calf_l': (10 * k + 30 * up + 80 * tuck, 0, 0), 'foot_l': (-14 * k, 0, 0),   # (the lead leg sloping down to the heel on the ground: at 66 it stuck out level, the heel 30 cm up)
+            'thigh_r': (-4 * k - 40 * up, 14 * k, 8 * k), 'calf_r': (108 * k - 20 * up, 0, 0), 'foot_r': (30 * k - 20 * up, 0, 0),
+            'pelvis@': (0, 0.12 * k, -0.62 * k - 0.04 * drop + 0.1 * up)}
 
 # arms (left side; the right mirrored): a rider's hang by the sides with the hands on the thighs; a driver's reach
 # forward to the rim at ten to two (the game's IK puts the hands on the wheel; these are the fallback and the lab's)
@@ -2524,11 +2713,13 @@ def build_clips():
     """name -> (frames, loop, natural speed m/s, sampler(t in 0..1) -> pose dict)"""
     return {
         'idle':        (240, True, 0.0, lambda t: alive(stand(0.0), t)),
-        'walk':        (34, True, 1.6, lambda t: gait(t, 26, 16, 58, 12, 0.022, 3, 6, sway=0.014, lst=3.5, toe=38, strike=14)),
-        'run':         (22, True, 5.0, lambda t: gait(t, 42, 20, 95, 26, 0.045, 10, 9, sway=0.008, lst=4.0, toe=50, strike=4)),
-        'sprint':      (18, True, 7.4, lambda t: gait(t, 55, 26, 112, 30, 0.055, 17, 11, sway=0.006, lst=4.0, toe=55, strike=-4)),
+        'walk':        (34, True, 1.6, lambda t: gait(t, 26, 16, 58, 12, 0.018, 7, 6, sway=0.013, lst=3.5, toe=38, strike=13, flex=8)),   # (a patrol walk: soft knees, a little into it)
+        'run':         (22, True, 5.0, lambda t: run_gait(t, 0.36, hip=(28, 15, 58), knee=(18, 42, 18, 110, 42), foot=(-6, 46), drop=0.09, base=0.03,
+                                                          lean=12, tilt=8, rot=7, obl=5, sway=0.01, spread=RUN_SPREAD, impact=3.0, knee_u=0.6, hip_u=0.8)),
+        'sprint':      (18, True, 7.4, lambda t: run_gait(t, 0.29, hip=(33, 15, 74), knee=(22, 46, 22, 128, 48), foot=(4, 52), drop=0.085, base=0.02,
+                                                          lean=20, tilt=12, rot=8, obl=5, sway=0.008, spread=RUN_SPREAD, impact=3.5, knee_u=0.52, hip_u=0.77)),
         'crouch':      (240, True, 0.0, lambda t: alive(crouch_pose(), t, 1.2, 0.35, 0.7)),
-        'crouch_walk': (36, True, 2.6, lambda t: crouch_pose(t, True)),
+        'crouch_walk': (20, True, 2.6, lambda t: crouch_gait(t, 0.55, reach=0.45, back=-0.5, lift=0.13, hip=-0.34, drop=0.02, lean=40, tilt=18, spread=-9, rot=5)),
         'prone':       (240, True, 0.0, lambda t: {**prone_pose(), 'spine_02': (-6 + 1.0 * s(t * 2), 0, 0), 'head': (-28 + 0.8 * s(t * 2, 0.3), 0, 5 * s(t, 0.13))}),
         'crawl':       (48, True, 1.15, lambda t: prone_pose(t)),
         'aim':         (240, True, 0.0, lambda t: alive(aim_pose(), t, 0.8, 0.3, 0.0)),
@@ -2964,6 +3155,55 @@ def export_class_clips(cls, own, blob, manifest, bones):
         out[name] = {'off': off, 'frames': c['frames'], 'bones': idx}
     manifest['classes'][cls]['clips'] = out
 
+def far_from_bin(old, entry, rig):
+    """the far level as it was written (mesh_arrays: game axes, scaled; joints and weights per vertex) back in Blender's
+    armature space with a vertex group per bone: the contact points a full build solves the clips on"""
+    lod = entry['lods'][-1]; scale = entry['scale']; bones = [b.name for b in rig.data.bones]
+    v = np.frombuffer(old, dtype=np.uint8, count=lod['vc'] * 32, offset=lod['vo']).reshape(-1, 32)
+    pos = v[:, :12].copy().view('<f4').reshape(-1, 3); jo = v[:, 24:28]; we = v[:, 28:32]
+    me = bpy.data.meshes.new('far_contact')
+    me.from_pydata([(-p[0] / scale, p[2] / scale, p[1] / scale) for p in pos], [], [])
+    ob = bpy.data.objects.new('far_contact', me); link(ob)
+    ob.matrix_world = rig.matrix_world.copy()   # (so Ground's proxy-to-armature matrix is the identity)
+    groups = {}
+    for i in range(len(pos)):
+        for j, w in zip(jo[i], we[i]):
+            if w: (groups.get(j) or groups.setdefault(j, ob.vertex_groups.new(name=bones[j]))).add([i], w / 255, 'REPLACE')
+    return ob
+
+def write_clips_only():
+    """--stage clips: the clips authored and put on the ground again, the meshes in OUT kept to the byte (~20 s a class
+    against ~7 min for a full build). Each class is built for its skeleton, and its clips are solved on its far level
+    read back from the bin (far_from_bin: the same contact points a full build uses); the bin is laid out again: the
+    shared clips, then every class's levels copied as they are, then each class's own tracks. With --only, the classes
+    left out keep the tracks they had"""
+    path = os.path.join(OUT, 'characters'); man = json.load(open(path + '.json')); old = open(path + '.bin', 'rb').read()
+    blob, own, first = bytearray(), {}, list(CLASSES)[0]
+    if ONLY and first not in ONLY: raise SystemExit(f'--stage clips: the shared clips are solved on {first}; include it in --only')
+    for cls in CLASSES:
+        if ONLY and cls not in ONLY: continue
+        _, rig, _, _ = build_class(cls)
+        sampled = author_actions(rig, build_clips(), Ground(rig, far_from_bin(old, man['classes'][cls], rig)))
+        bones = [b.name for b in rig.data.bones]
+        if cls == first: export_clips(sampled, blob, man, bones)
+        else: own[cls] = (sampled, bones)
+    for cls, entry in man['classes'].items():   # the meshes, copied
+        for lod in entry['lods']:
+            vb, ib = old[lod['vo']:lod['vo'] + lod['vc'] * 32], old[lod['io']:lod['io'] + lod['ic'] * (4 if lod['u32'] else 2)]
+            while len(blob) % 4: blob.append(0)
+            lod['vo'] = len(blob); blob += vb
+            while len(blob) % 4: blob.append(0)
+            lod['io'] = len(blob); blob += ib
+        if cls in own: export_class_clips(cls, own[cls][0], blob, man, own[cls][1])
+        elif 'clips' in entry:   # (a class left out: its old tracks, copied)
+            for name, c in entry['clips'].items():
+                n = c['frames'] * len(c['bones']) * 28
+                while len(blob) % 4: blob.append(0)
+                seg = old[c['off']:c['off'] + n]; c['off'] = len(blob); blob += seg
+    with open(path + '.bin', 'wb') as f: f.write(blob)
+    with open(path + '.json', 'w') as f: json.dump(man, f, separators=(',', ':'))
+    print('WROTE clips', len(blob) // 1024, 'KB', flush=True)
+
 def main():
     if STAGES == ['small']:   # --stage small: only the half-size maps of the classes already in OUT (write_small), into its manifest
         path = os.path.join(OUT, 'characters.json'); man = json.load(open(path))
@@ -2971,6 +3211,7 @@ def main():
             if not ONLY or cls in ONLY: entry.update(write_small(cls, OUT))
         with open(path, 'w') as f: json.dump(man, f, separators=(',', ':'))
         print('WROTE small maps', list(man['classes'])); return
+    if STAGES == ['clips']: return write_clips_only()
     blob, manifest = bytearray(), {'version': 2, 'format': 'normal map: rg = tangent normal xy, b = roughness; pos f32x3 | normal i8x4 (w=mat) | tangent i8x4 (w=sign) | uv u16x2 | joints u8x4 | weights u8x4; clips f32 loc3 quat4 (wxyz) per bone per frame', 'classes': {}}
     clips_done = False
     for cls in CLASSES:
