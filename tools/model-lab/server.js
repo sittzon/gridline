@@ -9,7 +9,8 @@
 // It writes only into tools/model-lab/out/ (gitignored): notes.json (a rating, tags and a note per asset, with the
 // view they were written at) and shots/ (screenshots taken with a note). checks.js works out the automatic findings.
 import http from 'node:http';
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync, existsSync, statSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -24,9 +25,11 @@ import { parseLevelKey, isSavedMap } from '../../shared/levels.js';
 import { biome } from '../../shared/biomes.js';
 import { TICK_RATE } from '../../shared/constants.js';
 import { runChecks } from './checks.js';
+import { readModels } from '../blender/model-packs.js';
+import { measureAsset } from './measure.js';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url)), HERE = fileURLToPath(new URL('.', import.meta.url)), OUT = join(HERE, 'out');
-const PAGE = new Map([['lab.js', 'text/javascript; charset=utf-8'], ['lab.css', 'text/css; charset=utf-8']]);
+const PAGE = new Map([['lab.js', 'text/javascript; charset=utf-8'], ['parts.js', 'text/javascript; charset=utf-8'], ['lab.css', 'text/css; charset=utf-8']]);
 const HEADERS = { 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY' };
 const ID = /^[a-z]+:[\w-]{1,80}$/, SHOT_MAX = 12 << 20, NOTE_MAX = 64 << 10;
 
@@ -65,10 +68,51 @@ export async function createLab({ port = 8094, level = 'map:opus-crossing', log 
     return checks;
   };
 
+  // which meshes changed on disk (a rebuild: tools/blender/model.js, append-meshes.js): each mesh's bytes hashed, a
+  // version counted up at each change and the version each mesh last changed at kept, so a page asking ?v=<its
+  // version> gets the names it hasn't got (the page polls; it then fetches those meshes' packs and swaps them in)
+  const models = { stamp: null, v: 0, hash: new Map(), at: new Map() };
+  function modelVersion() {
+    let stamp;
+    try { const st = statSync(join(ROOT, 'public/models/models.json')); stamp = `${st.mtimeMs}:${st.size}`; } catch { return models; }
+    if (stamp === models.stamp) return models;
+    let pk;
+    try { pk = readModels(join(ROOT, 'public/models')); } catch { return models; }   // (caught mid-write: next time)
+    const first = models.stamp === null, seen = new Set();
+    models.stamp = stamp;
+    let bumped = false;
+    for (const n of Object.keys(pk.meshes)) {
+      const d = pk.data(n), h = createHash('sha1').update(d.v).update(d.i).digest('base64');
+      seen.add(n);
+      if (models.hash.get(n) === h) continue;
+      models.hash.set(n, h);
+      if (!first) { if (!bumped) { models.v++; bumped = true; } models.at.set(n, models.v); }
+    }
+    for (const n of [...models.hash.keys()]) if (!seen.has(n)) { models.hash.delete(n); models.at.delete(n); }
+    return models;
+  }
+  modelVersion();
+  const measured = new Map();   // (measure.js's results by asset and its meshes' hashes)
+
   async function api(req, res, name, url) {
     if (req.method === 'POST' && req.headers.origin !== origins[0] && req.headers.origin !== origins[1]) { res.writeHead(403, HEADERS); return res.end(); }
     if (name === 'catalogue' && req.method === 'GET') return sendJson(res, 200, { ok: true, assets: catalogue(), notes: await readJson(join(OUT, 'notes.json'), {}) }, HEADERS);
     if (name === 'maps' && req.method === 'GET') return sendJson(res, 200, mapList(), HEADERS);
+    if (name === 'measure' && req.method === 'GET') {   // ?asset=<id>: measure.js's pieces and findings, kept while its meshes are the same
+      const a = catalogue().find((x) => x.id === url.searchParams.get('asset'));
+      if (!a?.meshes) return sendJson(res, 404, { ok: false, error: 'no such model asset' }, HEADERS);
+      const m = modelVersion(), key = `${a.id}|${a.meshes.map((n) => m.hash.get(n)).join(',')}`;
+      if (!measured.has(key)) {
+        const r = measureAsset(readModels(join(ROOT, 'public/models')), a);
+        measured.set(key, { ok: true, pieces: r.pieces.length, size: r.span, findings: r.findings.map((f) => ({ kind: f.kind, text: f.text })) });
+      }
+      return sendJson(res, 200, measured.get(key), HEADERS);
+    }
+    if (name === 'models' && req.method === 'GET') {   // ?v=<the page's version>: the meshes changed since
+      const m = modelVersion(), since = Number(url.searchParams.get('v'));
+      const changed = Number.isFinite(since) ? [...m.at].filter(([, v]) => v > since).map(([n]) => n) : [];
+      return sendJson(res, 200, { ok: true, v: m.v, changed }, HEADERS);
+    }
     if (req.method !== 'POST') { res.writeHead(405, HEADERS); return res.end(); }
     if (name === 'map') {
       if (!/^application\/json/.test(req.headers['content-type'] || '')) return sendJson(res, 415, { ok: false, error: 'JSON only' }, HEADERS);

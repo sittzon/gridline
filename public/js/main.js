@@ -6412,6 +6412,13 @@ $('#benchRun').addEventListener('click', () => runBenchSuite($('#benchKind').val
 $('#benchClose').addEventListener('click', () => benchAbort?.abort());
 
 window.BF = { get governor() { return gov; }, rigs: charRigs,   // (rigs, dev: the skeletons as last posed, by class)
+  // dev (the model lab): newer versions of some meshes ({ name: { verts, idx, min, max } }) put in as the packs are, and
+  // what was cached or built with the old ones redone; returns the names that moved
+  async installMeshes(meshes) {
+    const moved = await renderer.installMeshes(meshes);
+    if (moved.length) { instCache.clear(); G.staticDirty = true; G.staticFull = 'meshes'; }
+    return moved;
+  },
   // BF.faces: every soldier's own face (faces.js); BF.faces.off = true draws them all as before, to compare
   faces: faceCfg,
   // BF.faceEvent(id, 'hit' | 'flinch' | 'fire' | 'talk', k): play an expression on a soldier (a debug soldier's faceId)

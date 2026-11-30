@@ -1,0 +1,460 @@
+{
+ "build_head": {
+  "secs": 0.0,
+  "meshes": [
+   "head"
+  ]
+ },
+ "build_scarf": {
+  "secs": 0.0,
+  "meshes": [
+   "scarf"
+  ]
+ },
+ "build_helmet": {
+  "secs": 0.0,
+  "meshes": [
+   "helmet"
+  ]
+ },
+ "build_torso": {
+  "secs": 0.3,
+  "meshes": [
+   "torso"
+  ]
+ },
+ "build_vest": {
+  "secs": 0.2,
+  "meshes": [
+   "vest"
+  ]
+ },
+ "build_limbs": {
+  "secs": 0.0,
+  "meshes": [
+   "farm",
+   "shin",
+   "thigh",
+   "uarm"
+  ]
+ },
+ "build_boot": {
+  "secs": 0.1,
+  "meshes": [
+   "boot"
+  ]
+ },
+ "build_hands": {
+  "secs": 0.0,
+  "meshes": [
+   "hand_fore",
+   "hand_grip"
+  ]
+ },
+ "build_rifle": {
+  "secs": 0.7,
+  "meshes": [
+   "mag",
+   "mag_round",
+   "rifle",
+   "rifle_poly",
+   "rifle_steel"
+  ]
+ },
+ "build_launcher": {
+  "secs": 0.5,
+  "meshes": [
+   "launcher",
+   "launcher_gear",
+   "rocket",
+   "rocket_tip"
+  ]
+ },
+ "build_small_arms": {
+  "secs": 0.2,
+  "meshes": [
+   "grenade",
+   "grenade_fuze",
+   "knife_blade",
+   "knife_grip"
+  ]
+ },
+ "build_primaries": {
+  "secs": 11.4,
+  "meshes": [
+   "att_agrip",
+   "att_holo",
+   "att_reflex",
+   "att_scope3",
+   "att_supp",
+   "att_vgrip",
+   "gun_carbine",
+   "gun_carbine_poly",
+   "gun_carbine_steel",
+   "gun_dmr",
+   "gun_dmr_mag",
+   "gun_dmr_poly",
+   "gun_dmr_scope",
+   "gun_dmr_steel",
+   "gun_lmg",
+   "gun_lmg_mag",
+   "gun_lmg_poly",
+   "gun_lmg_steel",
+   "gun_pistol",
+   "gun_pistol_mag",
+   "gun_pistol_poly",
+   "gun_pistol_steel",
+   "gun_shotgun",
+   "gun_shotgun_mag",
+   "gun_shotgun_poly",
+   "gun_shotgun_steel",
+   "gun_smg",
+   "gun_smg_mag",
+   "gun_smg_poly",
+   "gun_smg_steel"
+  ]
+ },
+ "build_tank": {
+  "secs": 18.8,
+  "meshes": [
+   "tank_barrel",
+   "tank_cans",
+   "tank_hull",
+   "tank_hull_gear",
+   "tank_hull_stow",
+   "tank_lamps",
+   "tank_link",
+   "tank_mantlet",
+   "tank_sprocket",
+   "tank_stow",
+   "tank_tail",
+   "tank_turret",
+   "tank_turret_gear",
+   "tank_tyre",
+   "tank_wheel"
+  ]
+ },
+ "build_wheels": {
+  "secs": 0.0,
+  "meshes": [
+   "hub",
+   "tyre"
+  ]
+ },
+ "build_jeep": {
+  "secs": 15.1,
+  "meshes": [
+   "jeep_body",
+   "jeep_chassis",
+   "jeep_glass",
+   "jeep_kit",
+   "jeep_lamps",
+   "jeep_mg",
+   "jeep_mgbox",
+   "jeep_mgshield",
+   "jeep_seats",
+   "jeep_swheel",
+   "jeep_tail"
+  ]
+ },
+ "build_heli": {
+  "secs": 6.9,
+  "meshes": [
+   "heli_blade",
+   "heli_body",
+   "heli_gear",
+   "heli_glass",
+   "heli_gun",
+   "heli_hub",
+   "heli_trotor"
+  ]
+ },
+ "build_jeep_b": {
+  "secs": 10.9,
+  "meshes": [
+   "jeepb_body",
+   "jeepb_chassis",
+   "jeepb_glass",
+   "jeepb_kit",
+   "jeepb_lamps",
+   "jeepb_mg",
+   "jeepb_mgbox",
+   "jeepb_seats",
+   "jeepb_tail"
+  ]
+ },
+ "build_tank_b": {
+  "secs": 21.6,
+  "meshes": [
+   "tankb_barrel",
+   "tankb_cans",
+   "tankb_hull",
+   "tankb_hull_gear",
+   "tankb_hull_stow",
+   "tankb_lamps",
+   "tankb_mantlet",
+   "tankb_stow",
+   "tankb_tail",
+   "tankb_turret",
+   "tankb_turret_gear",
+   "tankb_wheel"
+  ]
+ },
+ "build_heli_b": {
+  "secs": 9.0,
+  "meshes": [
+   "helib_body",
+   "helib_gear",
+   "helib_glass",
+   "helib_gun",
+   "helib_hub",
+   "helib_trotor"
+  ]
+ },
+ "build_props": {
+  "secs": 27.1,
+  "meshes": [
+   "armchair",
+   "barrel",
+   "bed",
+   "books",
+   "car_wreck",
+   "chair",
+   "container",
+   "crate",
+   "dresser",
+   "dresser_ware",
+   "fence",
+   "fern",
+   "hay",
+   "hedgehog",
+   "log",
+   "mattress",
+   "picture",
+   "picture_frame",
+   "rock_a",
+   "rock_b",
+   "rock_c",
+   "rubble",
+   "rug",
+   "rug_border",
+   "sacks",
+   "shelf",
+   "sign",
+   "sofa",
+   "stove",
+   "stove_brass",
+   "stump",
+   "table",
+   "tpole",
+   "wardrobe",
+   "well",
+   "well_water",
+   "well_wood",
+   "wire",
+   "wire_l1",
+   "wire_l2",
+   "workbench",
+   "workbench_iron"
+  ]
+ },
+ "build_oilfield": {
+  "secs": 4.1,
+  "meshes": [
+   "derrick",
+   "derrick_deck",
+   "derrick_house",
+   "oil_tank",
+   "oil_tank_trim",
+   "pipe_elbow",
+   "pipe_flange",
+   "pipe_support",
+   "pipe_tee",
+   "pipe_valve",
+   "pumpjack_base",
+   "pumpjack_beam",
+   "pumpjack_crank",
+   "pumpjack_pad",
+   "pumpjack_post"
+  ]
+ },
+ "build_radar": {
+  "secs": 3.0,
+  "meshes": [
+   "radar_aerial",
+   "radar_antenna",
+   "radar_head",
+   "radar_mast",
+   "radar_tower",
+   "radar_trim",
+   "radome"
+  ]
+ },
+ "build_cablecar": {
+  "secs": 2.7,
+  "meshes": [
+   "cable_bullwheel",
+   "cable_bullwheel_frame",
+   "cable_crosshead",
+   "cable_gantry",
+   "cable_pylon",
+   "cable_sheaves",
+   "gondola_band",
+   "gondola_body",
+   "gondola_dark",
+   "gondola_hanger",
+   "gondola_roof"
+  ]
+ },
+ "build_station": {
+  "secs": 0.8,
+  "meshes": [
+   "cable_station",
+   "cable_station_base",
+   "cable_station_glass",
+   "cable_station_roof",
+   "cable_station_trim"
+  ]
+ },
+ "build_fort": {
+  "secs": 16.1,
+  "meshes": [
+   "fort_door",
+   "fort_door_iron",
+   "fort_gate",
+   "fort_gate_timber",
+   "fort_stairs",
+   "fort_timber",
+   "fort_tower"
+  ]
+ },
+ "build_boat": {
+  "secs": 5.3,
+  "meshes": [
+   "boat_collar",
+   "boat_console",
+   "boat_deck",
+   "boat_glass",
+   "boat_hull",
+   "boat_kit",
+   "boat_motor"
+  ]
+ },
+ "build_signature_levels": {
+  "secs": 18.3,
+  "meshes": [
+   "beach_hut",
+   "beach_hut_roof",
+   "beach_hut_trim",
+   "bench",
+   "bench_iron",
+   "chapel",
+   "chapel_bell",
+   "chapel_dark",
+   "chapel_roof",
+   "chapel_stone",
+   "clay_jars",
+   "firewood",
+   "firewood_frame",
+   "hay_cart",
+   "hay_cart_hay",
+   "hay_cart_iron",
+   "lighthouse",
+   "lighthouse_band",
+   "lighthouse_glass",
+   "lighthouse_metal",
+   "lobster_pots",
+   "lobster_pots_buoy",
+   "lobster_pots_net",
+   "market_stall",
+   "market_stall_awning",
+   "market_stall_goods",
+   "milestone",
+   "rowboat",
+   "rowboat_wood",
+   "ruined_arch",
+   "shrine",
+   "shrine_icon",
+   "shrine_roof",
+   "summit_cairn",
+   "summit_cross",
+   "trough",
+   "trough_water",
+   "water_tower",
+   "water_tower_frame",
+   "windmill",
+   "windmill_canvas",
+   "windmill_cap",
+   "windmill_sails",
+   "windmill_trim"
+  ]
+ },
+ "build_apc": {
+  "secs": 28.7,
+  "meshes": [
+   "apc_gun",
+   "apc_hull",
+   "apc_hull_gear",
+   "apc_lamps",
+   "apc_turret",
+   "apc_turret_gear"
+  ]
+ },
+ "build_apc_b": {
+  "secs": 27.2,
+  "meshes": [
+   "apcb_gun",
+   "apcb_hull",
+   "apcb_hull_gear",
+   "apcb_lamps",
+   "apcb_turret",
+   "apcb_turret_gear"
+  ]
+ },
+ "build_aa": {
+  "secs": 10.0,
+  "meshes": [
+   "aa_gun",
+   "aa_radar",
+   "aa_turret",
+   "aa_turret_gear"
+  ]
+ },
+ "build_aa_b": {
+  "secs": 12.1,
+  "meshes": [
+   "aab_gun",
+   "aab_radar",
+   "aab_turret",
+   "aab_turret_gear"
+  ]
+ },
+ "build_transport": {
+  "secs": 16.4,
+  "meshes": [
+   "theli_body",
+   "theli_cabin",
+   "theli_gear",
+   "theli_glass"
+  ]
+ },
+ "build_transport_b": {
+  "secs": 14.9,
+  "meshes": [
+   "thelib_body",
+   "thelib_cabin",
+   "thelib_gear",
+   "thelib_glass"
+  ]
+ },
+ "build_emplacements": {
+  "secs": 9.7,
+  "meshes": [
+   "emp_bags",
+   "emp_hmg_gun",
+   "emp_hmg_tripod",
+   "emp_tow",
+   "emp_tow_tripod"
+  ]
+ }
+}

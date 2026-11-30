@@ -10,6 +10,7 @@
 import { MESH, PROP_LOOK, MAT, SHAPE } from '/js/renderer.js';
 import { mat4 } from '/fieldkit/core/math.js';
 import { weaponLook } from '/js/models.js';
+import { PART_SCALE, partAt } from '/lab/parts.js';
 import { lathe } from '/fieldkit/gfx/geometry.js';
 import { CLASS_NAMES, WEAPONS } from '/shared/constants.js';
 
@@ -23,15 +24,6 @@ const VEH = { tank: [0, 0], tankb: [0, 1], jeep: [1, 0], jeepb: [1, 1], heli: [2
 const TAGS = ['looks right', 'proportions', 'silhouette', 'shading / normals', 'texture', 'colour', 'LOD pop', 'LOD holes', 'too heavy', 'clipping', 'animation pop', 'foot sliding', 'loop seam', 'pose', 'scale'];
 const LIGHTS = { noon: null, morning: { time: 8, cloud: 0.2 }, evening: { time: 18.6, cloud: 0.25 }, overcast: { time: 13, cloud: 0.95 }, night: { time: 23.5, cloud: 0.1 } };
 const LOD_COL = ['#5fe676', '#ffd127', '#ff4d38'];
-// parts the game draws at another scale than the rest of their asset: the jeep's rim at 0.6 of its tyre's diameter
-// and 0.98 of its width (meshWheel in models.js)
-const PART_SCALE = { hub: [0.6, 0.6, 0.98] };
-// parts the game draws on a joint of their own (models.js: the magazines at their wells, a loaded rocket in the
-// launcher's muzzle): [x, y, z, yaw, pitch, roll] from the weapon's origin, so a weapon shows assembled as it's held
-const RIFLE_MAG = [0, -0.08, -0.068, 0, 0.2, 0], GUN_MAG = [0, -0.08, -0.068, 0, 0.05, 0], ROCKET_IN = [0, 0, -0.3, 0, 0, 0];
-const partAt = (name) => name === 'mag' || name === 'mag_round' ? RIFLE_MAG : name === 'gun_pistol_mag' ? [0, -0.04, 0.062, 0, -0.3, 0]
-  : /^gun_[a-z]+_mag$/.test(name) ? GUN_MAG : name === 'rocket' || name === 'rocket_tip' ? ROCKET_IN : null;
-
 // ---------------- state
 const S = {
   assets: [], notes: {}, kind: 'char', id: null, filter: '',
@@ -45,7 +37,16 @@ const S = {
   plate: (() => { try { return localStorage.getItem('gl.lab.plate') !== '0'; } catch { return true; } })(),   // the studio's round platform under the asset (kept as gl.lab.plate)   // (off at first: a meadow's grass hides a tank, a wood the chapel)
   stage: (() => { try { return localStorage.getItem('gl.lab.stage') || 'studio'; } catch { return 'studio'; } })(),   // 'studio': the asset alone on a round platform in empty space; 'map': on the level's ground, as in the game
   shot: null,             // a screenshot asked for: { caption, resolve }
+  view: null,             // a fixed view (VIEWS, or 'note': the one the asset's note was written at), kept from asset to asset
+  ortho: false,           // near-orthographic: a long lens from far off (ORTHO_FOV), for lining parts up
 };
+// fixed views, round the asset as it stands (S.turn): [camera yaw from its front, pitch]. Front looks at the asset's
+// front (its -Z, the way a weapon points and a vehicle drives); right at its right side (+X). In the address too:
+// #weapon:pistol/right, #veh:tank/top/ortho, #weapon:pistol/note
+const VIEWS = { front: [0, -0.06], back: [PI, -0.06], right: [-PI / 2, -0.06], left: [PI / 2, -0.06], top: [0, -1.55], iso: [-PI / 4, -0.45] };
+const VIEW_ALIAS = { side: 'right' };
+const FOV = 0.9, ORTHO_FOV = 0.1;   // (the long lens: ~8x as far off, the perspective nearly gone)
+const camFov = () => (S.ortho ? ORTHO_FOV : FOV);
 const asset = () => S.assets.find((a) => a.id === S.id) || null;
 
 // ---------------- wait for the game
@@ -105,8 +106,8 @@ const render = R.render.bind(R);
 R.render = (f) => {
   f.title = false;   // the player's own preset, not the title's lighter one
   const c = camPose(), o = BF.camOverride, ours = !!o && f.cam.pos[0] === o.pos[0] && f.cam.pos[1] === o.pos[1] && f.cam.pos[2] === o.pos[2];
-  if (f.overhead > 0 || !ours) { f.overhead = 0; f.cam = { ...f.cam, pos: c.pos, yaw: c.yaw, pitch: c.pitch, roll: 0, fov: 0.9 }; }
-  else f.cam = { ...f.cam, fov: 0.9 };
+  if (f.overhead > 0 || !ours) { f.overhead = 0; f.cam = { ...f.cam, pos: c.pos, yaw: c.yaw, pitch: c.pitch, roll: 0, fov: camFov() }; }
+  else f.cam = { ...f.cam, fov: camFov() };
   render(f);
   if (S.shot) takeShot();
   drawn();
@@ -135,7 +136,7 @@ function takeShot() {
 
 // ---------------- building the scene for an asset
 const tmpM = mat4.create();
-const lodsOf = (a) => (S.lod === 'row' ? [0, 1, 2] : [S.lod === 'auto' ? null : S.lod]);
+const lodsOf = (a) => (S.lod === 'row' ? [0, 1, 2] : [S.lod === 'auto' ? (S.ortho ? 0 : null) : S.lod]);   // (ortho: full detail - the camera is far off, the asset as big as up close, and it's for lining parts up)
 function meshCol(name, base) {
   const look = PROP_LOOK[base];
   if (look) {
@@ -258,8 +259,42 @@ function fit() {
   const a = asset(); if (!a) return;
   const E = extent(a), n = S.lod === 'row' ? 3 : 1, w = n === 3 ? rowStep(E) * 3 : E.hi[0] - E.lo[0], h = E.hi[1] - E.lo[1], d = E.hi[2] - E.lo[2];
   S.cam.target = [stage.x, stage.y + h * 0.5, stage.z];
-  S.cam.dist = max(1.2, max(w, h, d) * 1.25 + 0.6);
+  S.cam.dist = max(1.2, max(w, h, d) * 1.25 + 0.6) * (Math.tan(FOV / 2) / Math.tan(camFov() / 2));   // (the long lens: as far again as it narrows)
   syncDist();
+}
+// a fixed view (VIEWS) or the note's ('note'), and the address to match
+function setView(name, ortho = S.ortho) {
+  name = VIEW_ALIAS[name] || name;
+  if (name === 'note') return noteView();
+  const v = VIEWS[name]; if (!v) return;
+  S.spin = 0; S.view = name; S.ortho = !!ortho;
+  fit();
+  S.cam.yaw = S.turn + v[0]; S.cam.pitch = v[1];
+  syncHash(); drawBar();
+}
+// the view the asset's note was written at (its camera, turn, detail level and light; a normal lens)
+function noteView() {
+  const v = S.notes[S.id]?.view; if (!v) return false;
+  S.spin = 0; S.view = 'note'; S.ortho = false;
+  fit();
+  S.turn = v.turn ?? 0; S.cam.yaw = v.camYaw; S.cam.pitch = v.camPitch; if (v.dist) S.cam.dist = v.dist;
+  if (v.lod !== undefined) S.lod = v.lod;
+  if (v.light && v.light !== S.light && LIGHTS[v.light] !== undefined) { S.light = v.light; applyLight(); }
+  syncDist(); syncHash(); drawBar();
+  return true;
+}
+function setOrtho(on) {
+  if (S.ortho === on) return;
+  const k = Math.tan(camFov() / 2); S.ortho = on; S.cam.dist *= k / Math.tan(camFov() / 2);   // (the asset stays the same size on screen)
+  syncDist(); syncHash(); drawBar();
+}
+function syncHash() { history.replaceState(null, '', `#${S.id}${S.view ? `/${S.view}` : ''}${S.ortho ? '/ortho' : ''}`); }
+// the address: #<asset>[/<view>][/ortho]
+function applyHash() {
+  const [id, ...opts] = decodeURIComponent(location.hash.slice(1)).split('/');
+  if (S.assets.some((a) => a.id === id) && id !== S.id) pick(id);
+  const view = opts.map((o) => VIEW_ALIAS[o] || o).find((o) => VIEWS[o] || o === 'note'), ortho = opts.includes('ortho');
+  if (view) setView(view, ortho); else if (ortho !== S.ortho) setOrtho(ortho);
 }
 requestAnimationFrame(frame);
 R.skip = R.skip || {};
@@ -300,8 +335,9 @@ function pick(id) {
   S.id = id; const a = asset();
   if (a.kind !== S.kind) { S.kind = a.kind; drawTabs(); }
   S.u = 0; S.clip = a.kind === 'char' ? S.clip : null;   // (S.bare, no weapon, is kept from clip to clip: the user's setting)
-  history.replaceState(null, '', `#${id}`);
   drawList(); drawCard(); drawBar(); fit();
+  if (S.view && !(S.view === 'note' ? noteView() : (setView(S.view), true))) S.view = null;   // (the same view of the next asset)
+  syncHash();
 }
 
 // ---------------- the card: numbers, findings, feedback
@@ -319,12 +355,14 @@ function drawCard() {
   const finds = a.findings.length ? a.findings.map((f, i) => `<li class="${f.sev}">${f.mesh ? `<code>${esc(f.mesh)}</code> ` : ''}${esc(f.text)}${f.frame != null ? ` <button data-frame="${f.frame}">see frame ${f.frame}</button>` : ''}${/^(lod|.*_l[12])/.test(f.mesh || '') ? ` <button data-lod="${/l2|lod2/.test(f.mesh) ? 2 : 1}">show</button>` : ''}</li>`).join('') : '<li class="ok">nothing found</li>';
   card.innerHTML = `<h2>${esc(a.name)}</h2><div class="id">${esc(a.id)}</div>${nums}
     <h3>Checks</h3><ul class="finds">${finds}</ul>
+    ${a.meshes ? `<h3 title="measure.js: pieces that nearly line up, pass through a thin wall, or float just off another">Measured</h3><ul class="finds meas"><li class="dim">measuring…</li></ul>` : ''}
     <h3>Your feedback</h3>
     <div class="stars">${[1, 2, 3, 4, 5].map((k) => `<button data-star="${k}" class="${n.rating >= k ? 'on' : ''}">★</button>`).join('')}<span class="dim">${n.at ? `saved ${new Date(n.at).toLocaleString()}` : ''}</span></div>
     <div class="tags">${TAGS.map((t) => `<button data-tag="${esc(t)}" class="${n.tags?.includes(t) ? 'on' : ''}">${esc(t)}</button>`).join('')}</div>
     <textarea placeholder="What's wrong, what's good, where to look (the view is saved with the note)">${esc(n.text)}</textarea>
     <div class="row"><button class="save">Save note</button><button class="snap">Save note + screenshot</button><span class="msg"></span></div>
     <div class="shots">${(n.shots || []).map((s) => `<a href="/lab/out/${esc(s.file)}" target="_blank" title="${esc(s.caption)}"><img src="/lab/out/${esc(s.file)}"></a>`).join('')}</div>`;
+  if (a.meshes) measureCard(a);
   const draft = { rating: n.rating, tags: [...(n.tags || [])] };
   card.querySelectorAll('[data-star]').forEach((b) => b.onclick = () => { const k = +b.dataset.star; draft.rating = draft.rating === k ? null : k; card.querySelectorAll('[data-star]').forEach((s) => s.classList.toggle('on', draft.rating >= +s.dataset.star)); });
   card.querySelectorAll('[data-tag]').forEach((b) => b.onclick = () => { const t = b.dataset.tag, i = draft.tags.indexOf(t); if (i >= 0) draft.tags.splice(i, 1); else draft.tags.push(t); b.classList.toggle('on', i < 0); });
@@ -369,6 +407,8 @@ function drawBar() {
       <label class="chk" title="draw the faces turned away from the camera too, in magenta: inside-out or one-sided surfaces"><input type="checkbox" data-k="backFaces" ${S.backFaces ? 'checked' : ''}>back faces</label></div>
     <div class="grp"><label>Distance</label><input type="range" class="dist" min="0" max="1000" value="0"><span class="distv"></span><span class="lodv"></span></div>
     <div class="grp"><label>Turn</label><input type="range" class="spin" min="-100" max="100" value="${round(S.spin / 1.2 * 100)}"><button class="front">front</button><button class="fit">fit</button></div>
+    <div class="grp"><label>View</label>${Object.keys(VIEWS).map((v) => `<button data-view="${v}" class="${S.view === v ? 'on' : ''}">${v}</button>`).join('')}${S.notes[a.id]?.view ? `<button data-view="note" class="${S.view === 'note' ? 'on' : ''}" title="the view the note was written at">note</button>` : ''}
+      <label class="chk" title="a long lens from far off: next to no perspective, for lining parts up (o)"><input type="checkbox" class="ortho" ${S.ortho ? 'checked' : ''}>ortho</label></div>
     <div class="grp"><label>Map</label><select class="map" ${mapBusy ? 'disabled' : ''}>${labMaps.maps.map((m) => opt(m.key, labMaps.current, `${m.name} · ${m.biome}`)).join('')}</select>${mapBusy ? '<span class="lodv">loading…</span>' : ''}</div>
     <div class="grp"><label>Stage</label><select class="stage">${opt('studio', S.stage, 'studio')}${opt('map', S.stage, 'on the map')}</select>
       <label>Light</label><select class="light">${Object.keys(LIGHTS).map((k) => opt(k, S.light)).join('')}</select>
@@ -390,8 +430,10 @@ function drawBar() {
   const on = (sel, ev, fn) => { const e = bar.querySelector(sel); if (e) e.addEventListener(ev, () => fn(e)); };
   on('.dist', 'input', (e) => { S.cam.dist = exp(log(0.8) + (+e.value / 1000) * (log(400) - log(0.8))); });
   on('.spin', 'input', (e) => { S.spin = +e.value / 100 * 1.2; });
-  on('.front', 'click', () => { S.spin = 0; S.turn = 0; S.cam.yaw = 0; S.cam.pitch = -0.12; drawBar(); });
+  on('.front', 'click', () => { S.spin = 0; S.turn = 0; S.cam.yaw = 0; S.cam.pitch = -0.12; S.view = null; syncHash(); drawBar(); });
   on('.fit', 'click', fit);
+  bar.querySelectorAll('[data-view]').forEach((b) => b.onclick = () => setView(b.dataset.view));
+  on('.ortho', 'change', (e) => setOrtho(e.checked));
   on('.light', 'change', (e) => { S.light = e.value; applyLight(); });
   on('.map', 'change', (e) => pickMap(e.value));
   on('.stage', 'change', (e) => { S.stage = e.value; try { localStorage.setItem('gl.lab.stage', S.stage); } catch { /* no storage */ } stage = stageFor(BF.map); fit(); applyToggles(); drawBar(); });
@@ -408,6 +450,14 @@ function drawBar() {
   on('.scrub', 'input', (e) => { S.play = false; S.u = min(0.9999, +e.value / 1000); bar.querySelector('.play').textContent = 'Play'; });
   on('.speed', 'change', (e) => { S.speed = +e.value; });
   syncDist();
+}
+// the card's Measured list (the server runs measure.js on the asset; a rebuilt mesh is measured again)
+async function measureCard(a) {
+  let r;
+  try { r = await (await fetch(`/lab/api/measure?asset=${encodeURIComponent(a.id)}`, { cache: 'no-store' })).json(); } catch (e) { r = { ok: false, error: e.message }; }
+  const ul = card.querySelector('.meas'); if (!ul || S.id !== a.id) return;
+  if (!r.ok) { ul.innerHTML = `<li class="warn">${esc(r.error)}</li>`; return; }
+  ul.innerHTML = r.findings.length ? r.findings.map((f) => `<li class="note"><b>${esc(f.kind)}</b> ${esc(f.text)}</li>`).join('') : `<li class="ok">nothing off (${r.pieces} pieces)</li>`;
 }
 // a detail level, or the three in a row (seen from the front, a little to the side, so they stand apart)
 function setLod(v) {
@@ -492,6 +542,7 @@ view.addEventListener('pointermove', (e) => {
   const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.x = e.clientX; drag.y = e.clientY;
   if (drag.lift) S.cam.target[1] += dy * S.cam.dist * 0.002;
   else { S.cam.yaw -= dx * 0.006; S.cam.pitch = max(-1.45, min(1.2, S.cam.pitch - dy * 0.005)); }
+  if (S.view) { S.view = null; syncHash(); bar.querySelectorAll('[data-view].on').forEach((b) => b.classList.remove('on')); }
 });
 view.addEventListener('pointerup', () => { drag = null; });
 view.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -499,7 +550,14 @@ view.addEventListener('wheel', (e) => { e.preventDefault(); S.cam.dist = max(0.6
 addEventListener('keydown', (e) => {   // (capture: the game's own input stops keys from going further)
   if (e.target.closest?.('textarea, input, select')) return;
   const a = asset(), C = a && BF.chars.CHARS.clips[clipOf(a)];
-  if (e.key === ' ' && C) { S.play = !S.play; drawBar(); e.preventDefault(); }
+  // views as in Blender's numpad (1 front, 3 right, 7 top, with Ctrl the opposite side; 5 ortho, 9 iso), or v (the next
+  // view), o (ortho), n (the note's view)
+  const PAD = { Numpad1: e.ctrlKey ? 'back' : 'front', Numpad3: e.ctrlKey ? 'left' : 'right', Numpad7: 'top', Numpad9: 'iso' };
+  if (PAD[e.code]) setView(PAD[e.code]);
+  else if (e.code === 'Numpad5' || e.key === 'o') setOrtho(!S.ortho);
+  else if (e.key === 'v') { const k = Object.keys(VIEWS); setView(k[(k.indexOf(S.view) + 1) % k.length]); }
+  else if (e.key === 'n') noteView();
+  else if (e.key === ' ' && C) { S.play = !S.play; drawBar(); e.preventDefault(); }
   else if ((e.key === ',' || e.key === '.') && C) bar.querySelector(e.key === ',' ? '.prev' : '.next')?.click();
   else if (e.key === 'f') fit();
   else if (/^[0-2]$/.test(e.key)) setLod(+e.key);
@@ -514,10 +572,38 @@ addEventListener('keydown', (e) => {   // (capture: the game's own input stops k
 }, true);
 
 drawTabs();
-const first = decodeURIComponent(location.hash.slice(1));
+const startHash = location.hash, first = decodeURIComponent(startHash.slice(1)).split('/')[0];
 pick(S.assets.some((a) => a.id === first) ? first : S.assets.find((a) => a.kind === 'char')?.id || S.assets[0].id);
+if (startHash.includes('/')) { history.replaceState(null, '', startHash); applyHash(); }   // (pick wrote the address over: its view back)
+addEventListener('hashchange', applyHash);   // (#weapon:pistol/right typed or set: no reload)
 applyToggles();
 window.LAB = S;   // (for the console)
+
+// ---------------- rebuilt meshes, swapped in as they land (npm run model -- build ...: the server sees the model files
+// change and says which meshes did; their packs are fetched again and the game installs them as it does the packs at
+// load, BF.installMeshes; the catalogue - triangles, checks - is asked for again)
+const toast = el('div', { id: 'ml-toast', hidden: true }, document.body);
+let modelV = (await (await fetch('/lab/api/models', { cache: 'no-store' })).json()).v, toastT = 0;
+async function swapMeshes(names) {
+  const man = await (await fetch('/models/models.json', { cache: 'no-store' })).json(), packs = man.packs || [{ file: 'models.bin' }];
+  const want = names.filter((n) => man.meshes[n]), bins = {};
+  for (const p of new Set(want.map((n) => man.meshes[n].p ?? 0))) bins[p] = await (await fetch(`/models/${packs[p].file}`, { cache: 'no-store' })).arrayBuffer();
+  const meshes = {};
+  for (const n of want) { const m = man.meshes[n], bin = bins[m.p ?? 0]; meshes[n] = { verts: new Float32Array(bin, m.vo, m.vc * 7), idx: new Uint16Array(bin, m.io, m.ic), min: m.min, max: m.max }; }
+  await BF.installMeshes(meshes);
+  const c = await (await fetch('/lab/api/catalogue', { cache: 'no-store' })).json();
+  S.assets = c.assets; drawTabs(); drawList(); drawCard();
+  const bases = [...new Set(want.map((n) => n.replace(/_l[12]$/, '')))];
+  toast.textContent = `rebuilt: ${bases.slice(0, 6).join(', ')}${bases.length > 6 ? ` and ${bases.length - 6} more` : ''}`; toast.hidden = false;
+  clearTimeout(toastT); toastT = setTimeout(() => { toast.hidden = true; }, 4000);
+}
+(async function pollModels() {
+  try {
+    const r = await (await fetch(`/lab/api/models?v=${modelV}`, { cache: 'no-store' })).json();
+    if (r.v !== modelV) { if (r.changed.length) await swapMeshes(r.changed); modelV = r.v; }
+  } catch (e) { console.warn('model lab: rebuilt meshes', e?.message || e); }
+  setTimeout(pollModels, 1000);
+})();
 
 // the map last picked, if the lab didn't start on it
 { let want = null; try { want = localStorage.getItem('gl.lab.map'); } catch { /* no storage */ }

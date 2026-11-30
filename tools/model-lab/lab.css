@@ -70,3 +70,6 @@
 body.ml-bare #ml-panel, body.ml-bare #ml-card { display: none; }
 body.ml-bare #ml-bar { left: 10px; right: 10px; }
 #ml-loading { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 1000; background: var(--panel); color: var(--fg); font: 14px var(--font); padding: 14px 18px; border: 1px solid var(--line); }
+/* rebuilt meshes swapped in (npm run model -- build): a line at the top for a few seconds */
+#ml-toast { position: fixed; z-index: 903; top: 12px; left: 50%; transform: translateX(-50%); background: var(--panel); color: var(--fg); border: 1px solid var(--accent); border-radius: 3px; padding: 6px 12px; font: 13px var(--font); pointer-events: none; }
+#ml-toast[hidden] { display: none; }

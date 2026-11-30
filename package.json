@@ -18,6 +18,7 @@
     "bench-quality": "node tools/bench-quality.js",
     "sound-lab": "node tools/sound/server.js",
     "model-lab": "node tools/model-lab/server.js",
+    "model": "node tools/blender/model.js",
     "telemetry": "node tools/telemetry.js"
   }
 }

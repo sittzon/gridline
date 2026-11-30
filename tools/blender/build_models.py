@@ -6,7 +6,7 @@
 # plugs straight into the joint hierarchy in public/js/models.js. Blender does the heavy lifting:
 # bevels, subdivision, solidify, smoothing/split normals and per-vertex ambient-occlusion baking.
 # Output: models.bin (interleaved f32 pos3 normal3 ao1 + u16 indices) and models.json (offsets).
-import bpy, bmesh, math, json, struct, os, sys, random
+import bpy, bmesh, math, json, struct, os, sys, random, re, time
 from mathutils import Vector, Matrix
 from mathutils.bvhtree import BVHTree
 
@@ -1042,7 +1042,7 @@ def build_launcher():
     for z in (-0.36, -0.15, 0.1, 0.34): t.append(cyl((0, 0, z - 0.012), (0, 0, z + 0.012), 0.063, None, 20, 40, 0.003))        # reinforcing bands
     t.append(box((0, 0.07, -0.02), (0.014, 0.03, 0.26), 0.004)); t.append(box((0, 0.062, -0.14), (0.014, 0.02, 0.02), 0.002)); t.append(box((0, 0.062, 0.1), (0.014, 0.02, 0.02), 0.002))   # carrying handle
     g.append(plate([(-0.085, -0.055), (-0.04, -0.055), (-0.02, -0.15), (-0.06, -0.155)], 'x', -0.014, 0.014, 0.006))            # pistol grip
-    g.append(bent([(0, -0.058, -0.04), (0, -0.085, -0.1), (0, -0.06, -0.125)], 0.004, 5, 0.01)); g.append(box((0, -0.066, -0.07), (0.006, 0.02, 0.006), 0.001))      # guard and trigger
+    g.append(bent([(0, -0.058, -0.04), (0, -0.095, -0.095), (0, -0.06, -0.125)], 0.004, 5, 0.01)); g.append(box((0, -0.064, -0.07), (0.006, 0.016, 0.006), 0.001))      # guard and trigger (the trigger clear of the guard: it had run through it)
     g.append(box((0, -0.055, -0.07), (0.034, 0.02, 0.13), 0.006))                           # firing mechanism housing
     g.append(cyl((0.02, -0.05, -0.02), (0.034, -0.05, -0.02), 0.008, None, 8))              # cocking lever
     g.append(box((0, -0.092, -0.27), (0.028, 0.08, 0.036), 0.01)); g.append(box((0, -0.055, -0.27), (0.034, 0.014, 0.05), 0.004))          # fore grip
@@ -1052,8 +1052,8 @@ def build_launcher():
     # optical sight on the left: bracket, tube, objective, rubber eyecup; folded iron sights
     g.append(box((-0.066, 0.03, -0.12), (0.016, 0.03, 0.06), 0.004)); g.append(cyl((-0.082, 0.052, -0.2), (-0.082, 0.052, -0.04), 0.017, None, 12, 40, 0.002))
     g.append(cyl((-0.082, 0.052, -0.2), (-0.082, 0.052, -0.225), 0.022, None, 12, 40, 0.002)); g.append(cyl((-0.082, 0.052, -0.04), (-0.082, 0.052, 0.0), 0.02, 0.024, 12))
-    g.append(cyl((-0.082, 0.072, -0.12), (-0.082, 0.086, -0.12), 0.008, None, 8)); g.append(cyl((-0.1, 0.052, -0.12), (-0.112, 0.052, -0.12), 0.008, None, 8))
-    g.append(box((0.0, 0.066, -0.42), (0.01, 0.02, 0.012), 0.002)); g.append(box((0.03, 0.058, 0.3), (0.012, 0.012, 0.03), 0.002))
+    g.append(cyl((-0.082, 0.066, -0.12), (-0.082, 0.084, -0.12), 0.008, None, 8)); g.append(cyl((-0.096, 0.052, -0.12), (-0.11, 0.052, -0.12), 0.008, None, 8))   # its turrets, seated on the tube (they had floated 1-3 mm off it)
+    g.append(box((0.0, 0.066, -0.42), (0.01, 0.02, 0.012), 0.002)); g.append(box((0.0, 0.062, 0.3), (0.012, 0.012, 0.03), 0.002))   # front and rear iron sights, in line on the tube's top
     for z in (-0.38, 0.36): g.append(at(torus((0, 0, 0), 0.012, 0.003, 10, 4), Matrix.Translation((0.064, 0.0, z)) @ Matrix.Rotation(math.pi / 2, 4, 'Y')))        # sling loops
     part('launcher', *t); AO['launcher'] = (0.05, 0.6)
     part('launcher_gear', *g); AO['launcher_gear'] = (0.04, 0.6)
@@ -4123,6 +4123,18 @@ def build_signature(q=1.0):
     SIG_PREVIEW['trough'] = [('trough', STONE), ('trough_water', (0.08, 0.12, 0.12, 1))]
 
 # ---------------------------------------------------------------- build everything
+# the full build, builder by builder in this order (each adds its meshes to MESHES; none reads another's), so a few can
+# run alone: --builders a,b (names) builds those, --keep <regexp> exports only the meshes it matches, levels and all,
+# into OUT (tools/blender/model.js then appends them); --index <file> runs them all and writes which meshes each made
+BUILDERS = [build_head, build_scarf, build_helmet, build_torso, build_vest, build_limbs, build_boot, build_hands,
+            build_rifle, build_launcher, build_small_arms, build_primaries,
+            build_tank, build_wheels, build_jeep, build_heli, build_jeep_b, build_tank_b, build_heli_b,
+            build_props, build_oilfield, build_radar, build_cablecar, build_station, build_fort, build_boat,
+            build_signature_levels,
+            build_apc, build_apc_b, build_aa, build_aa_b, build_transport, build_transport_b, build_emplacements]
+BUILDERS_ARG = argv[argv.index('--builders') + 1] if '--builders' in argv else None
+KEEP = argv[argv.index('--keep') + 1] if '--keep' in argv else None
+INDEX = argv[argv.index('--index') + 1] if '--index' in argv else None
 ONLY = argv[argv.index('--only') + 1] if '--only' in argv else None      # e.g. --only jeep: build just that (preview only, nothing written; --write: its meshes and levels into OUT, for append-meshes.js --replace)
 VAR = 'b' if '--b' in argv else ''      # with --only: preview the second team's variant
 if ONLY == 'jeep':
@@ -4166,14 +4178,24 @@ elif ONLY == 'transport':   # the transport helicopter; the gunship's rotor head
     if PREVIEW: build_heli()
 elif ONLY == 'emplace':
     build_emplacements()
+elif BUILDERS_ARG or INDEX:   # some builders alone (tools/blender/model.js: one mesh rebuilt), or the index of what each makes
+    want = BUILDERS_ARG.split(',') if BUILDERS_ARG else [f.__name__ for f in BUILDERS]
+    index = {}
+    for f in BUILDERS:
+        if f.__name__ not in want: continue
+        before, t0 = set(MESHES), time.time()
+        f()
+        index[f.__name__] = {'secs': round(time.time() - t0, 1), 'meshes': sorted(set(MESHES) - before)}
+    if INDEX:
+        with open(INDEX, 'w') as fh: json.dump(index, fh, indent=1)
+        print(f'index of {len(index)} builders -> {INDEX}')
+    else:
+        keep = re.compile(KEEP) if KEEP else None
+        for n in [n for n in MESHES if keep and not keep.search(n)]: del MESHES[n]
+        if not MESHES: raise SystemExit(f'no mesh matches {KEEP} in {BUILDERS_ARG}')
+        export()
 else:
-    build_head(); build_scarf(); build_helmet(); build_torso(); build_vest(); build_limbs(); build_boot(); build_hands()
-    build_rifle(); build_launcher(); build_small_arms(); build_primaries()
-    build_tank(); build_wheels(); build_jeep(); build_heli()
-    build_jeep_b(); build_tank_b(); build_heli_b()
-    build_props(); build_oilfield(); build_radar(); build_cablecar(); build_station(); build_fort(); build_boat()
-    build_signature_levels()
-    build_apc(); build_apc_b(); build_aa(); build_aa_b(); build_transport(); build_transport_b(); build_emplacements()
+    for f in BUILDERS: f()
     export()
 # the sets below are previewed on meshes of other sets (the tank's running gear, the gunship's rotor): --write leaves those out
 NEW_SETS = {'apc': ('apc',), 'aa': ('aa',), 'transport': ('theli',), 'emplace': ('emp_',)}
