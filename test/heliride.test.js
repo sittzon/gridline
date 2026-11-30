@@ -1,0 +1,74 @@
+// Bots ride along in a helicopter a human flies (server/bots.js heliLift / thinkHeliRider): set down near them, they may
+// run for it and climb in behind the pilot; aloft it's left alone, and nobody takes the pilot's seat.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { Game } from '../server/game.js';
+import { HELI_BOARD } from '../server/bots.js';
+import { TICK_RATE } from '../shared/constants.js';
+import { VT, VDEF } from '../shared/vehicles.js';
+import { mulberry32 } from '../fieldkit/core/math.js';
+
+const seconds = (game, s, each = () => {}) => { for (let i = 0; i < Math.round(s * TICK_RATE); i++) { each(); game.update(); } };
+const stand = (game, p, x, z) => { Object.assign(p.s, { x, z, y: game.map.heightAt(x, z) + 0.05, vx: 0, vz: 0, vy: 0, onGround: 1 }); };
+function openGround(game) {
+  for (let r = 0; r < 180; r += 4) for (let a = 0; a < 6.28; a += 0.5) {
+    const x = Math.cos(a) * r, z = Math.sin(a) * r, h = game.map.heightAt(x, z);
+    let flat = h > 2;
+    for (const [dx, dz] of [[8, 0], [-8, 0], [0, 8], [0, -8]]) flat = flat && Math.abs(game.map.heightAt(x + dx, z + dz) - h) < 0.4;
+    if (flat && game.map.raycast(x, h + 3, z, 0, -1, 0, 3.2).kind !== 2) return [x, z];
+  }
+  throw new Error('no open ground');
+}
+
+function setup(seed) {
+  const random = Math.random; Math.random = mulberry32(seed);
+  const game = new Game({ seed: 1337, bots: 3, log: () => {}, weather: 'clear' });
+  seconds(game, 1);
+  const ps = [...game.players.values()];
+  for (const p of ps) { p.team = 0; if (!p.alive) game.spawn(p, 255); }
+  const [pilot, ...bots] = ps;
+  pilot.bot = null;   // the human
+  const heli = game.vehicles.find((v) => v.type === VT.HELI && v.alive);
+  const [x, z] = openGround(game);
+  Object.assign(heli, { x, z, y: game.map.heightAt(x, z), vx: 0, vy: 0, vz: 0, team: 0, onGround: 1 });
+  stand(game, pilot, x + 2, z);
+  assert.ok(game.tryEnter(pilot) && pilot.s.seat === 0, 'the human flies it');
+  return { game, pilot, bots, heli, x, z, restore: () => { Math.random = random; } };
+}
+
+test('bots near a landed helicopter a human flies climb in behind the pilot', () => {
+  const chance = HELI_BOARD.chance; HELI_BOARD.chance = 1;
+  const { game, pilot, bots, heli, x, z, restore } = setup(3);
+  try {
+    seconds(game, 0.05, () => bots.forEach((b, i) => stand(game, b, x + 12, z + (i ? 6 : -6))));
+    const boarded = new Set();
+    seconds(game, 8, () => {
+      heli.vx = heli.vz = heli.vy = 0;
+      for (const b of bots) if (b.s.veh === heli.id) { boarded.add(b.id); assert.notEqual(b.s.seat, 0, 'never the pilot\'s seat'); }
+    });
+    assert.equal(boarded.size, bots.length, `every bot climbed in (${boarded.size})`);
+    assert.equal(heli.occ[0], pilot.id, 'the human still flies it');
+    game.leaveVehicle(pilot, true);
+    seconds(game, 0.5, () => { heli.vx = heli.vz = heli.vy = 0; });
+    assert.ok(bots.every((b) => b.s.veh < 0), 'the pilot gone, they get out too');
+  } finally { HELI_BOARD.chance = chance; restore(); }
+});
+
+test('bots leave a helicopter alone while it is aloft, or flown by a bot', () => {
+  const chance = HELI_BOARD.chance; HELI_BOARD.chance = 1;
+  const { game, pilot, bots, heli, x, z, restore } = setup(4);
+  try {
+    const ground = game.map.heightAt(x, z);
+    seconds(game, 4, () => {
+      Object.assign(heli, { y: ground + 8, vx: 0, vy: 0, vz: 0, onGround: 0 });
+      bots.forEach((b, i) => stand(game, b, x + 12, z + (i ? 6 : -6)));
+    });
+    assert.ok(bots.every((b) => b.s.veh < 0 && b.bot.wantVeh !== heli), 'nobody runs for it at 8 m up');
+    assert.equal(bots[0].bot.heliBoardable(heli, 30), false);
+    heli.y = ground; heli.onGround = 1;
+    assert.equal(bots[0].bot.heliBoardable(heli, 30), true, 'set down, it is');
+    pilot.bot = bots[0].bot;   // (as if a bot flew it)
+    assert.equal(bots[1].bot.heliBoardable(heli, 30), false, 'not behind a bot pilot');
+    pilot.bot = null;
+  } finally { HELI_BOARD.chance = chance; restore(); }
+});

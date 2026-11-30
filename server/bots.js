@@ -5,6 +5,10 @@ import { BTN, TICK_RATE, FLAG, WEAPONS, weaponIn, CALLOUT, CLASS, ABILITY, KIT, 
 import { KIND } from '../shared/map.js';
 import { eyeHeight } from '../shared/sim.js';
 import { VT, VDEF, seatWorld, distToVehicle, isHeli } from '../shared/vehicles.js';
+
+// Bots hopping into a helicopter a human flies (heliLift): within reach of it on foot, it no more than alt metres over
+// the ground and slower than speed m/s; each bot rolls chance once per helicopter, again after reroll seconds.
+export const HELI_BOARD = { reach: 25, alt: 3, speed: 4, chance: 0.4, reroll: 20 };
 import { wrapAngle, clamp } from '../fieldkit/core/math.js';
 import { routeToFlag, parkFor } from './routes.js';
 // where a bot looks for a soldier's body: chest high standing, lower crouched, just off the ground prone
@@ -477,10 +481,14 @@ export class BotBrain {
     // take it - on a map with foot-only flags, where vehicles are left where the road ends below a hill (other maps'
     // bots keep their old ways)
     if (!this.wantVeh && !this.target && !this.targetVeh && g.tick % 30 === p.id % 30 && g.map.flags.some((f) => f.foot)) this.wantVeh = this.fieldVehicle();
+    // a friendly helicopter a human flies, set down (or hovering at the ground) close by: hop aboard, now and then
+    if (!this.wantVeh && !this.target && !this.targetVeh && g.tick % 15 === p.id % 15) this.wantVeh = this.heliLift();
     // walking to a vehicle we want
     if (this.wantVeh) {
       const v = this.wantVeh;
-      const ride = v.type === VT.APC && v.team === p.team && v.occ.some((o, i) => o < 0 && i > 0 && i < VDEF[v.type].seats.length);   // (a passenger's seat)
+      const heli = VDEF[v.type].heli;
+      const ride = heli ? this.heliBoardable(v, 35)
+        : v.type === VT.APC && v.team === p.team && v.occ.some((o, i) => o < 0 && i > 0 && i < VDEF[v.type].seats.length);   // (a passenger's seat)
       if (!v.alive || (v.occ[0] >= 0 && !ride) || (!ride && g.tick > v.claimUntil + TICK_RATE * 10) || this.target || this.targetVeh) this.wantVeh = null;
       else {
         const dx = v.x - s.x, dz = v.z - s.z, d = Math.hypot(dx, dz);
@@ -728,10 +736,60 @@ export class BotBrain {
     return true;
   }
 
+  // A friendly helicopter flown by a human, low and slow enough to climb into, with a seat behind the pilot free.
+  heliBoardable(v, reach) {
+    const g = this.g, p = this.p, s = p.s, D = VDEF[v.type];
+    if (!v.alive || v.hidden || !D.heli || v.team !== p.team) return false;
+    const pilot = v.occ[0] >= 0 && g.players.get(v.occ[0]);
+    if (!pilot || pilot.bot) return false;
+    if (v.y - g.map.heightAt(v.x, v.z) > HELI_BOARD.alt || Math.hypot(v.vx, v.vz) > HELI_BOARD.speed) return false;
+    if (!v.occ.some((o, i) => o < 0 && i > 0 && i < D.seats.length)) return false;
+    return Math.hypot(v.x - s.x, v.z - s.z) < reach;
+  }
+  // Whether to run for one: a roll per helicopter per landing (heliRolls: vehicle id -> the tick the roll holds to),
+  // so a bot near a waiting helicopter decides once rather than every check.
+  heliLift() {
+    const g = this.g;
+    this.heliRolls ??= new Map();
+    for (const v of g.vehicles) {
+      if (!this.heliBoardable(v, HELI_BOARD.reach)) continue;
+      const until = this.heliRolls.get(v.id);
+      if (until !== undefined && g.tick < until) continue;
+      const yes = Math.random() < HELI_BOARD.chance;
+      this.heliRolls.set(v.id, g.tick + TICK_RATE * HELI_BOARD.reroll);
+      if (yes) return v;
+    }
+    return null;
+  }
+
+  // Riding in a helicopter someone else flies: a gunner fights from its seat; anyone gets off once it has set down
+  // near the objective or sat on the ground a while, or (by parachute, if aloft) when it's badly hit or its pilot has gone.
+  thinkHeliRider(v, D) {
+    const g = this.g, p = this.p, s = p.s;
+    const low = v.y - g.map.heightAt(v.x, v.z) < 2.5 && Math.hypot(v.vx, v.vz) < 2;
+    if (v.hp < D.hp * 0.15 || v.occ[0] < 0) return this.push(this.use(true), 0, 0);
+    this.groundT = low ? (this.groundT || 0) + 1 / TICK_RATE : 0;
+    const f = g.map.flags[this.goalFlag], near = f && Math.hypot(f.x - v.x, f.z - v.z) < 60;
+    if (this.groundT > (near ? 1.5 : 10)) { this.groundT = 0; return this.push(this.use(true), 0, 0); }
+    this.use(false);
+    const t = this.targetVeh || this.target;
+    if (!t || D.seats[s.seat].w < 0) return this.push(0, 0, 0);
+    const turnRate = (1.5 + this.skill * 2) / TICK_RATE;
+    const tx = this.targetVeh ? t.x : t.s.x, ty = this.targetVeh ? t.y + VDEF[t.type].cy : t.s.y + 1.1, tz = this.targetVeh ? t.z : t.s.z;
+    const a = this.aimAt(tx, ty, tz, turnRate * 2, 0);
+    let buttons = 0;
+    if (a.err < 0.06 && g.tick > this.reactUntil && a.dist < 160 && g.tick > this.pauseUntil) {
+      buttons = BTN.FIRE;
+      if (++this.burst > 20) { this.burst = 0; this.pauseUntil = g.tick + TICK_RATE; }
+    }
+    return this.push(buttons, 0, 0);
+  }
+
   thinkVehicle() {
     const g = this.g, p = this.p, s = p.s, v = g.vehicles[s.veh];
     const D = VDEF[v.type];
     let buttons = 0, mx = 0, mz = 0;
+    if (D.heli && s.seat !== 0) return this.thinkHeliRider(v, D);
     if (v.hp < D.hp * 0.12 || (!D.ground && !D.boat && !D.fixed)) return this.push(this.use(true), 0, 0); // bail out
     // a passenger (no gun of its own): out once it's near the objective, or the ride has stopped a while
     if (D.seats[s.seat].w < 0 && s.seat !== 0) {
