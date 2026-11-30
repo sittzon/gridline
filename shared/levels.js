@@ -147,9 +147,9 @@ export function seededLevel(key, seed, biomeKey, size = BIOMES[biomeKey]?.size ?
 // (the spurs and gullies down it), crag (the rock outcrops' steps), mtnGrade / mtnLen (the mountainside's grade, and
 // how far up it is climbable before the peaks), salt (its own noise).
 function hillsideLevel() {
-  const base = seededLevel('hillside', 4407, 'alpineSummer', 600, true);
+  const base = seededLevel('hillside-base', 4407, 'alpineSummer', 600, true);
   return {
-    ...base, key: 'hillside', name: 'Hillside',
+    ...base, key: 'hillside-base', name: 'Hillside',
     // a river winding along the floor below the north side's foot (angle pi / 2: it runs east-west; x is its offset in
     // z), wadeable, no fords: between the vehicles' floor and the slope; and a lake at the south side's foot
     river: { ...base.river, none: false, angle: Math.PI / 2, x: 85, wave: 24, ripple: 6, freq: 0.0145, freq2: 0.037, phase: 1.2, phase2: 0.4, width: 1.25, branch: null, fords: [],
