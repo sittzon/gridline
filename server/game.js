@@ -238,7 +238,7 @@ export class Game {
     const squad = choice ?? counts.findIndex((n) => n < SQUAD_SIZE);
     if (!Number.isInteger(squad) || squad < 0 || squad >= counts.length || counts[squad] >= SQUAD_SIZE) return false;
     if (p.team !== team) { p.deathPos = null; p.spawnChoice = -1; p.deployment = null; }
-    p.team = team; p.squad = squad; p.callout = null;
+    p.team = team; p.squad = squad; p.callout = null; p.order = null;
     this.rosterDirty = true;
     return true;
   }
@@ -2065,7 +2065,7 @@ export class Game {
     this.phase = this.started ? 0 : 2; this.phaseTimer = 0; this.winner = -1;   // (a match lobby's map changed: still waiting, the countdown off)
     for (const p of this.players.values()) {
       p.s.veh = -1; p.s.alive = 0; p.health = 0; p.respawnTick = this.tick + TICK_RATE; p.kills = 0; p.deaths = 0; p.score = 0;
-      p.spawnChoice = -1; p.deathPos = null; p.callout = null; p.deployment = null; p.lastDamageTick = p.lastFireTick = -9999;
+      p.spawnChoice = -1; p.deathPos = null; p.callout = null; p.order = null; p.beaconMark = null; p.deployment = null; p.lastDamageTick = p.lastFireTick = -9999;
       p.inputs.length = 0; p.lastInput = { ...NEUTRAL_INPUT }; p.prevButtons = 0; p.hist.fill(0);
       p.events.reset();
     }

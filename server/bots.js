@@ -204,13 +204,14 @@ export class BotBrain {
       if (score > bestScore) { bestScore = score; best = i; }
     });
     this.goalFlag = best;
+    const nf = flags.length;   // (an order or callout from another round may name a flag this map hasn't got)
     const order = [...g.players.values()].find((mate) => mate.team === p.team && mate.squad === p.squad &&
       mate.callout?.kind === CALLOUT.OBJECTIVE && mate.callout.expires > g.tick);
-    if (order) this.goalFlag = order.callout.target;
+    if (order && order.callout.target < nf) this.goalFlag = order.callout.target;
     // the squad leader's order comes first: its flag, or the point to move to or hold
     // (a bot follows it most of the time, not always: a whole team on one flag never meets the other)
     const ord = g.squadOrder(p), obey = Math.random() < 0.7;
-    if (ord && obey && ord.kind === CALLOUT.OBJECTIVE) this.goalFlag = ord.target;
+    if (ord && obey && ord.kind === CALLOUT.OBJECTIVE) { if (ord.target < nf) this.goalFlag = ord.target; }
     else if (ord && obey && g.squadLeader(p.team, p.squad) !== p) {
       const a = Math.random() * Math.PI * 2, r = 1.5 + Math.random() * 5;
       this.goalFlag = -1; this.goal = [ord.x + Math.cos(a) * r, ord.z + Math.sin(a) * r];
@@ -454,7 +455,7 @@ export class BotBrain {
     const g = this.g, p = this.p, s = p.s;
     if (!p.alive) { if (p.spawnChoice < 0 || g.tick % 30 === 0) this.chooseSpawn(); return; }
     if (g.tick % 10 === p.id % 10) this.scan();
-    if (!this.goal || g.tick > this.nextGoalTick || (this.goalFlag >= 0 && g.flags[this.goalFlag].owner === p.team && !g.contested(this.goalFlag) && Math.random() < 0.01)) this.pickGoal();
+    if (!this.goal || g.tick > this.nextGoalTick || (this.goalFlag >= 0 && g.flags[this.goalFlag]?.owner === p.team && !g.contested(this.goalFlag) && Math.random() < 0.01)) this.pickGoal();
     else if (g.tick % TICK_RATE === p.id % TICK_RATE) {   // once a second: a flag of ours nearby being taken? go now, not at the next re-think
       const f = this.flagUnderAttack();
       if (f >= 0 && f !== this.goalFlag) this.pickGoal();
