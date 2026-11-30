@@ -2128,6 +2128,7 @@ def build_apc():
     wheels z -2.1 + i * 0.84 at y 0.36, 0.62 across; idler z -2.7, sprocket z 2.7, both at y 0.62); turret space: ring
     at y = 0 (hull 0, 1.75, -0.7); gun space: trunnion at the origin (turret 0, 0.35, -0.8), bore along -Z, muzzle at
     z -2.25."""
+    box = box1                                   # one-step bevels (see box1)
     H, HG, HL = [], [], []          # paint, dark steel, lenses and glass
     st = [(-3.05, ifv_poly(0.84, 1.12, inset=0.1)), (-2.92, ifv_poly(0.62, 1.17)), (-2.6, ifv_poly(0.44, 1.31)),
           (-1.5, ifv_poly(0.42, 1.75)), (2.85, ifv_poly(0.42, 1.75)), (3.0, ifv_poly(0.48, 1.71, inset=0.03))]
@@ -2289,6 +2290,7 @@ def build_apc_b():
     """The other side's IFV: a low wedge with a long ribbed glacis, a step up to the turret, the troop compartment's
     roof sloping down to two bulged rear doors, a single long rubber-edged side guard, and a round cast turret with the
     missile on its roof. Same track gauge, turret ring, trunnion and muzzle as the IFV-6."""
+    box = box1                                   # one-step bevels (see box1)
     H, HG, HL = [], [], []
     def bp(yb, yt, inset=0.0): return ifv_poly(yb, yt, 1.04, 1.0, 1.6, inset, 0.04)
     st = [(-3.05, bp(0.8, 0.92, 0.16)), (-2.95, bp(0.52, 0.97)), (-1.55, bp(0.42, 1.62)), (-1.47, bp(0.42, 1.75)),
