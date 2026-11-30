@@ -239,7 +239,8 @@ function frame(now) {
   const clip = clipOf(a), C = clip && BF.chars.CHARS.clips[clip];
   if (C && S.play) S.u = (S.u + dt * S.speed / (C.frames / C.fps)) % 1;
   if (C && !C.loop && S.play && S.u > 0.999) S.u = 0;
-  driveWheel += (S.drive ? 8 : 0) * dt; rotor += (S.drive ? 28 : 0) * dt; gait += dt * (clip ? 0 : S.walk) * 1.9;
+  driveWheel -= (S.drive ? 8 : 0) * dt;   // (driving forward: the game turns v.wheel down as it goes ahead - main.js's spin - and trackLinks runs the tracks by -v.wheel)
+  rotor += (S.drive ? 28 : 0) * dt; gait += dt * (clip ? 0 : S.walk) * 1.9;
   const E = extent(a), across = rowStep(E);
   const levels = lodsOf(a), yaw = S.turn + PI;   // (facing the camera's starting side, +z)
   soldiers.length = 0; vehs.length = 0; meshes.length = 0;
