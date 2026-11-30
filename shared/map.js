@@ -45,6 +45,11 @@ export const BOAT_CLEAR = { under: 2.6, ramp: 0.15, water: -0.4 };   // the arch
 export const BRIDGE_DECK = 0.5;    // deck section thickness (thick enough that stepped neighbours still overlap)
 export const ROAD_HALF = 1.9;   // dirt road half width (m)
 export const BRIDGE_HALF = ROAD_HALF + 1.3;   // bridge deck half width: two lanes plus a walkway each side
+// a pier that would stand taller than STRUT.h under its deck leans out to the gorge's wall instead: a raking strut
+// from under the deck down toward the nearer bank, at the angle off the vertical nearest STRUT.lean that lands on the
+// wall (its foot at least STRUT.wall of the pier's height up off the floor), no longer than STRUT.long x that height;
+// its collider is a chain of STRUT.step-high boxes, each resting on the one below
+export const STRUT = { h: 12, lean: 40, angles: [40, 35, 45, 30, 50, 55], wall: 0.25, long: 1.5, step: 1 };
 
 // Lattice radio masts: four legs on four concrete fundaments. Only explosives hurt a fundament; with two gone the mast
 // topples toward them (one of 8 directions), leans over slowly and takes TOWER.fall seconds to come down, and then lies where it fell as
@@ -1438,6 +1443,42 @@ export function generateMap(source = 1337) {
     while (i1 + 1 < pts.length && i1 - wetEnd < 50 && (hAt(i1) < 1.0 || hAt(i1 + 1) > hAt(i1) + 0.3)) i1++;
     return [i0, i1];
   }
+  // a raking strut in place of a tall pier (STRUT): from the middle of the deck's underside over section k (s), down
+  // toward the nearer bank (ux, uz: the bridge's way from a to b) at the first of STRUT.angles that lands on the
+  // gorge's wall, above the water. Its collider is a chain of boxes STRUT.step high, each resting on the one below and
+  // the deck section on the top one; every box is one of the bridge's piers (pier, k, carries: lose any and the deck
+  // over it comes down) and carries its piece of the centreline (strut: top x, y, z, bottom x, y, z) for the client,
+  // which draws the strut from them; strutTop / strutFoot mark the ends. False when no angle reaches a wall.
+  function strutPier(bridge, s, k, n, ha, hc, alongX, ux, uz, concrete, hpK) {
+    const out = k < (n - 1) / 2 ? -1 : 1, ox = ux * out, oz = uz * out;   // toward the nearer end
+    const ty = s.low - BRIDGE_DECK, h = ty - s.g;
+    let foot = null;
+    for (const deg of STRUT.angles) {
+      const a = (deg * Math.PI) / 180, sx = Math.sin(a), cy = Math.cos(a), most = STRUT.long * h;
+      for (let t = 0.5; t <= most; t += 0.25) {
+        const x = s.cx + ox * sx * t, z = s.cz + oz * sx * t, y = ty - cy * t;
+        if (heightAt(x, z) < y) continue;
+        if (y >= s.g + STRUT.wall * h && y > WATER_LEVEL + 0.3) foot = [x, y, z];
+        break;
+      }
+      if (foot) break;
+    }
+    if (!foot) return false;
+    const drop = ty - foot[1], m = Math.max(1, Math.ceil(drop / STRUT.step)), dy = drop / m;
+    const at = (y) => { const f = (ty - y) / drop; return [s.cx + (foot[0] - s.cx) * f, s.cz + (foot[2] - s.cz) * f]; };
+    const hx = alongX ? ha : hc, hz = alongX ? hc : ha;
+    for (let i = 0; i < m; i++) {
+      const y1 = ty - i * dy, y0 = i === m - 1 ? foot[1] : ty - (i + 1) * dy, [x1, z1] = at(y1), [x0, z0] = at(y0);
+      const id = addBox(Math.min(x0, x1) - hx, i === m - 1 ? foot[1] - 0.6 : y0, Math.min(z0, z1) - hz, Math.max(x0, x1) + hx, y1, Math.max(z0, z1) + hz, KIND.BRIDGE, 420 * hpK);
+      const b = boxes[id];
+      b.pier = true; b.k = k; b.strut = [x1, y1, z1, x0, y0, z0];
+      if (i === 0) b.strutTop = true;
+      if (i === m - 1) b.strutFoot = true;
+      if (concrete) b.surface = 'concrete';
+      bridge.piers.push(id);
+    }
+    return true;
+  }
   function buildBridges(pts) {
     // (water, or a gap this route was given a bridge across: one it runs to both ends of - not another road's that
     // only starts at the bridgehead)
@@ -1516,6 +1557,7 @@ export function generateMap(source = 1337) {
         const s = secs[k];
         if (!(s.g + 0.15 < s.low - BRIDGE_DECK)) continue;   // on the bank: the ground carries it there
         const ha = 0.45, hc = 1.1;   // pier: a slab across the deck (half along, half across)
+        if (!IS && s.low - BRIDGE_DECK - s.g > STRUT.h && strutPier(bridge, s, k, n, ha, hc, alongX, dx / L, dz / L, concrete, hpK)) continue;
         const pid = addBox(s.cx - (alongX ? ha : hc), s.g - 0.6, s.cz - (alongX ? hc : ha), s.cx + (alongX ? ha : hc), s.low - BRIDGE_DECK, s.cz + (alongX ? hc : ha), KIND.BRIDGE, 420 * hpK);
         boxes[pid].pier = true; boxes[pid].k = k; bridge.piers.push(pid);
         if (concrete) boxes[pid].surface = 'concrete';
@@ -4050,9 +4092,26 @@ export function generateMap(source = 1337) {
     }
   }
 
-  // bridge piers reach the ground under them (a later bridge's end ramp can trim the bank an earlier pier stood on)
+  // a strut whose lower end was buried since (a gorge track graded out of the bridge's end fills the gorge's lip)
+  // meets the ground higher up: its foot (the footing the client draws) is the first piece whose lower end is in the
+  // ground, and the pieces below it stay as they are, out of sight
+  for (const br of bridges) {
+    let top = -1;
+    br.piers.forEach((pid, i) => {
+      const b = boxes[pid];
+      if (b.strutTop) top = i;
+      if (!b.strut || top < 0 || heightAt(b.strut[3], b.strut[5]) < b.strut[4]) return;
+      const foot = br.piers.slice(i).find((id) => boxes[id].strutFoot);
+      if (foot !== pid) { delete boxes[foot].strutFoot; b.strutFoot = true; }
+      top = -1;   // (this strut's foot found: on to the next one)
+    });
+  }
+  // bridge piers reach the ground under them (a later bridge's end ramp can trim the bank an earlier pier stood on);
+  // a strut's lowest piece reaches it under its lower end, and the rest of the strut stays as it is
   for (const br of bridges) for (const pid of br.piers) {
-    const b = boxes[pid], g = heightAt((b.min[0] + b.max[0]) / 2, (b.min[2] + b.max[2]) / 2) - 0.6;
+    const b = boxes[pid];
+    if (b.strut && heightAt(b.strut[3], b.strut[5]) < b.strut[4] - 0.05) continue;   // (a strut's pieces up in the air)
+    const g = (b.strut ? heightAt(b.strut[3], b.strut[5]) : heightAt((b.min[0] + b.max[0]) / 2, (b.min[2] + b.max[2]) / 2)) - 0.6;
     if (g < b.min[1]) b.min[1] = g;
   }
 

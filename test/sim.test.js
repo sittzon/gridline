@@ -1168,6 +1168,32 @@ test('biomes: every generated level has one from its seed (only built ones are p
   assert.equal(createMap(1337).biome, 'countryside');
 });
 
+test('a bridge high over a gorge stands on struts raking out to its walls, not on piers from the floor', async () => {
+  const { supportCosts, settleStructures, destroyBox, STRUT } = await import('../shared/map.js');
+  const m = createMap(levelDefinition('21'));   // (alpine summer: a 75 m span 72 m over the gorge's floor)
+  const br = m.bridges.reduce((a, b) => (Math.max(...a.tops) > Math.max(...b.tops) ? a : b));
+  assert.ok(br.piers.length > 0 && br.piers.every((id) => m.boxes[id].strut), 'every support of the high bridge is a strut');
+  const struts = new Map();
+  for (const id of br.piers) { const k = m.boxes[id].k; (struts.get(k) || struts.set(k, []).get(k)).push(id); }
+  for (const ids of struts.values()) {
+    const top = m.boxes[ids.find((id) => m.boxes[id].strutTop)], foot = m.boxes[ids.find((id) => m.boxes[id].strutFoot)];
+    assert.ok(top && foot, 'a strut has a top and a foot');
+    const [tx, ty, tz] = top.strut, [fx, fy, fz] = foot.strut.slice(3), floor = m.heightAt(tx, tz), h = ty - floor;
+    const lean = (Math.atan2(Math.hypot(fx - tx, fz - tz), ty - fy) * 180) / Math.PI;
+    assert.ok(lean >= 29 && lean <= 56, `it rakes at ${lean.toFixed(0)} degrees`);
+    assert.ok(fy >= floor + STRUT.wall * h - 0.01 && m.heightAt(fx, fz) >= fy - 0.05 && m.heightAt(foot.strut[0], foot.strut[2]) < foot.strut[1], 'its foot is where it meets the wall, up off the floor');
+    assert.ok(br.deck.some((d) => Math.abs(m.boxes[d].min[1] - top.max[1]) < 0.01), 'the deck rests on its top');
+  }
+  const cost = supportCosts(m);
+  assert.ok([...br.piers, ...br.deck].every((id) => cost[id] < 255), 'struts and deck all stand at load');
+  // knock out the middle of the longest strut: what's above it and the deck it carries come down, nothing else
+  const longest = [...struts.values()].sort((a, b) => b.length - a.length)[0], hit = longest[Math.floor(longest.length / 2)];
+  const out = []; out.fell = new Set();
+  destroyBox(m, hit, out); settleStructures(m, out);
+  assert.deepEqual(longest.filter((id) => !m.alive[id]), longest.slice(0, longest.indexOf(hit) + 1), 'the strut above the hit falls, below it stands');
+  assert.deepEqual(br.deck.filter((id) => !m.alive[id]), m.boxes[hit].carries, 'the deck sections it carried fall');
+});
+
 test('alpine: the gorge bridges\' tracks are graded down from the rims (no track straight up a cliff)', () => {
   const m = createMap(seededLevel('18', 18, 'alpineWinter', 600, true));   // South Gate's land as it was (classic): a bridge over a slot gorge ~60 m deep, rims far above the valley
   const gorge = m.roads.filter((r) => r.from === 'gorge');

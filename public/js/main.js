@@ -2114,6 +2114,31 @@ function defineExtraSources(src, A, push) {
     for (const pid of br.piers) {
       if (!A(pid)) continue;
       const p = map.boxes[pid], cx = (p.min[0] + p.max[0]) / 2, cz = (p.min[2] + p.max[2]) / 2, y0 = p.min[1], y1 = p.max[1];
+      if (p.strut) {   // a raking strut down to the gorge's wall (map.js strutPier): each collider draws its piece of it
+        const [tx, ty, tz, fx, fy, fz] = p.strut, len = Math.hypot(fx - tx, fy - ty, fz - tz) || 1;
+        if (map.heightAt(tx, tz) > ty + 0.2) continue;   // (a piece in the ground: a track's fill buried the strut's lower end)
+        const lx = (fx - tx) / len, ly = (fy - ty) / len, lz = (fz - tz) / len;   // (down the strut)
+        const ext = (o, y, t, along = 0) => [tx + rx * o + lx * t + (dx / L) * along, ty + ly * t + y, tz + rz * o + lz * t + (dz / L) * along];
+        const a0 = -0.2, a1 = len + (p.strutFoot ? 0.6 : 0.2);   // (pieces overlap their neighbours; the foot runs into the rock)
+        if (br.concrete) {
+          const conc = (p0, p1, sx, sz, col) => { const a2 = new Float32Array(BOX_STRIDE); beamMatrix(p0, p1, sx, sz); a2.set(segM); a2[3] = a2[7] = 0; a2.set([...col, MAT.CONCRETE], 16); push(a2); };
+          for (const o of [-0.8, 0.8]) conc(ext(o, 0, a0), ext(o, 0, a1), 0.7, 0.7, [0.47, 0.46, 0.43]);
+          if (Math.floor(ty / 6) !== Math.floor(fy / 6)) conc(ext(-0.8, 0, len / 2), ext(0.8, 0, len / 2), 0.4, 0.5, [0.45, 0.44, 0.41]);   // a tie between the columns every 6 m of height
+          if (p.strutTop) conc(ext(-w / 2 + 0.2, -0.45, 0), ext(w / 2 - 0.2, -0.45, 0), 0.6, 1.0, [0.5, 0.49, 0.46]);   // cap beam under the deck
+          if (p.strutFoot) conc(ext(-1.3, 0, len - 0.3), ext(1.3, 0, len - 0.3), 1.4, 1.4, [0.42, 0.42, 0.38]);   // footing block in the rock
+          continue;
+        }
+        const dark = [0.2, 0.15, 0.1], mid = [0.24, 0.18, 0.12];
+        for (const o of [-0.95, 0, 0.95]) timber(ext(o, 0, a0), ext(o, 0, a1), 0.3, o ? dark : mid);   // the legs
+        if (Math.floor(ty / 3.2) !== Math.floor(fy / 3.2)) {   // X-bracing and a girt every 3.2 m of height
+          const s = Math.floor(ty / 3.2) % 2 ? 1 : -1;
+          timber(ext(-0.95 * s, 0, 0, 0.2), ext(0.95 * s, 0, len, 0.2), 0.16, mid);
+          timber(ext(-1.1, 0, len / 2), ext(1.1, 0, len / 2), 0.18, dark);
+        }
+        if (p.strutTop) timber(ext(-w / 2, -0.15, 0), ext(w / 2, -0.15, 0), 0.32, dark);   // cap beam under the deck
+        if (p.strutFoot) { const a2 = new Float32Array(BOX_STRIDE), q = ext(0, 0, len); mat4.compose(m, q[0], q[1], q[2], yaw, 0, 0, 2.7, 1.2, 1.3); a2.set(m); a2.set([0.42, 0.42, 0.38, MAT.STONE], 16); push(a2); }   // stone footing on the wall
+        continue;
+      }
       const foot = Math.max(y0 + 0.5, WATER_LEVEL + 0.45);
       { const a2 = new Float32Array(BOX_STRIDE); mat4.compose(m, cx, (y0 + foot) / 2, cz, yaw, 0, 0, 2.7, foot - y0, 1.3); a2.set(m); a2.set([0.42, 0.42, 0.38, MAT.STONE], 16); push(a2); }
       if (br.concrete) {   // two cast columns under a cap beam the width of the deck, chamfered by a narrower top course
