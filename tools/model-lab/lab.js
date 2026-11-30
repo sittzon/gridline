@@ -13,7 +13,7 @@ import { weaponLook } from '/js/models.js';
 import { PART_SCALE, partAt } from '/lab/parts.js';
 import { lathe } from '/fieldkit/gfx/geometry.js';
 import { CLASS_NAMES, WEAPONS, PRIMARIES, OPTICS, GRIPS, MUZZLES, attByte, primaryWith, PLAYER } from '/shared/constants.js';
-import { VDEF, hullCorners } from '/shared/vehicles.js';
+import { VDEF, hullBoxes } from '/shared/vehicles.js';
 import { SIGNATURE } from '/shared/map.js';
 import { cssSize } from '/js/layout.js';
 
@@ -281,12 +281,13 @@ function frame(now) {
 // The hitboxes (the bar's 'hitboxes', key x): what the server's shots test, drawn as wireframes over the frame. A
 // soldier's are rayPlayer's in shared/sim.js - a head box and a body box, upright in the world (they don't turn with
 // the soldier), by stance (a clip's from its name: crouch*, prone / crawl; the rest standing); a vehicle's is
-// rayVehicle's hull box in shared/vehicles.js (VDEF half and cy, turned and tilted with the hull: the bar's pitch and
-// roll), with its collision circles
+// rayVehicle's boxes in shared/vehicles.js (hitBoxes: a type's own `hit` list, as the helicopters' cabin, wings, boom
+// and fin, else its VDEF half / cy box; turned and tilted with the hull: the bar's pitch and roll; boxes that count every
+// hit as from behind in orange), with its collision circles
 // (VDEF circles, radius) on the ground; a signature prop's its collider (SIGNATURE in shared/map.js) turned with it.
-// Head red, body and hull yellow, circles blue.
+// Head red, body and hull yellow, a helicopter's tail orange, circles blue.
 const hits = [];   // { pts: 8 corners (x0 y0 z0 ... ) | ring: [x, y, z, r], col }
-const HIT_COL = { head: '#ff4d38', body: '#ffd127', ring: '#4db8ff' };
+const HIT_COL = { head: '#ff4d38', body: '#ffd127', rear: '#ff9a2e', ring: '#4db8ff' };
 function stanceOf(clip) {
   if (clip) return /^(prone|crawl|death_prone)/.test(clip) ? 2 : /^crouch|death_crouch/.test(clip) ? 1 : 0;
   return S.stance === 'prone' ? 2 : S.stance === 'crouch' ? 1 : 0;
@@ -312,7 +313,7 @@ function hitShapes(a, clip) {
     for (const v of vehs) {
       const D = VDEF[v.type]; if (!D?.half) continue;
       const c = cos(v.yaw), s = sin(v.yaw);
-      hits.push({ pts: hullCorners(v, v.type, v.pitch, v.roll), col: HIT_COL.body });
+      for (const b of hullBoxes(v, v.type, v.pitch, v.roll)) hits.push({ pts: b.pts, col: b.rear ? HIT_COL.rear : HIT_COL.body });
       for (const oz of D.circles || []) hits.push({ ring: [v.x - s * oz, v.y, v.z - c * oz, D.radius], col: HIT_COL.ring });
     }
   } else if (a.kind === 'prop') {
@@ -539,7 +540,7 @@ function drawBar() {
     <div class="grp"><label>Detail</label>${['auto', 0, 1, 2, 'row'].map((v) => `<button data-lod="${v}" class="${String(S.lod) === String(v) ? 'on' : ''}">${v === 'auto' ? 'Auto' : v === 'row' ? 'All three' : `L${v}`}</button>`).join('')}
       <label class="chk"><input type="checkbox" data-k="tint" ${S.tint ? 'checked' : ''}>tint</label>
       <label class="chk" title="draw the faces turned away from the camera too, in magenta: inside-out or one-sided surfaces"><input type="checkbox" data-k="backFaces" ${S.backFaces ? 'checked' : ''}>back faces</label>
-      <label class="chk" title="the hitboxes shots are tested against, as wireframes: head red, body / hull yellow, a vehicle's collision circles blue (x)"><input type="checkbox" data-k="hitboxes" ${S.hitboxes ? 'checked' : ''}>hitboxes</label></div>
+      <label class="chk" title="the hitboxes shots are tested against, as wireframes: head red, body / hull yellow, a helicopter's tail (hits count as from behind) orange, a vehicle's collision circles blue (x)"><input type="checkbox" data-k="hitboxes" ${S.hitboxes ? 'checked' : ''}>hitboxes</label></div>
     <div class="grp"><label>Distance</label><input type="range" class="dist" min="0" max="1000" value="0"><span class="distv"></span><span class="lodv"></span></div>
     <div class="grp"><label>Turn</label><input type="range" class="spin" min="-100" max="100" value="${round(S.spin / 1.2 * 100)}"><button class="front">front</button><button class="fit">fit</button></div>
     <div class="grp"><label>View</label>${Object.keys(VIEWS).map((v) => `<button data-view="${v}" class="${S.view === v ? 'on' : ''}">${v}</button>`).join('')}${S.notes[a.id]?.view ? `<button data-view="note" class="${S.view === 'note' ? 'on' : ''}" title="the view the note was written at">note</button>` : ''}
@@ -564,7 +565,8 @@ function drawBar() {
       <select class="speed">${[0.1, 0.25, 0.5, 1, 2].map((v) => opt(v, S.speed, `${v}×`)).join('')}</select></div>` : ''}
     ${a.kind === 'veh' && VEH[a.id.slice(4)] ? `<div class="grp"><label class="chk"><input type="checkbox" data-k="drive" ${S.drive ? 'checked' : ''}>wheels / rotors turning</label><label class="chk"><input type="checkbox" data-k="lamps" ${S.lamps ? 'checked' : ''}>lamps on</label>
       <label title="the hull's tilt: front up (+) or down, as on a slope or a helicopter pitching">pitch</label><input type="range" class="vpitch" min="-30" max="30" value="${S.vPitch}"><span class="vpitchv">${S.vPitch}°</span>
-      <label title="the hull's tilt: right side up (+) or down, as across a slope or a helicopter banking">roll</label><input type="range" class="vroll" min="-30" max="30" value="${S.vRoll}"><span class="vrollv">${S.vRoll}°</span></div>` : ''}`;
+      <label title="the hull's tilt: right side up (+) or down, as across a slope or a helicopter banking">roll</label><input type="range" class="vroll" min="-30" max="30" value="${S.vRoll}"><span class="vrollv">${S.vRoll}°</span>
+      <button class="vlevel" title="pitch and roll back to 0 (double-click a slider to reset that one)">level</button></div>` : ''}`;
   bar.querySelectorAll('[data-lod]').forEach((b) => b.onclick = () => setLod(b.dataset.lod === 'auto' || b.dataset.lod === 'row' ? b.dataset.lod : +b.dataset.lod));
   bar.querySelectorAll('[data-k]').forEach((b) => b.onchange = () => { S[b.dataset.k] = b.checked; if (b.dataset.k === 'plate' || b.dataset.k === 'hitboxes') try { localStorage.setItem(`gl.lab.${b.dataset.k}`, S[b.dataset.k] ? '1' : '0'); } catch { /* no storage */ } applyToggles(); });
   const on = (sel, ev, fn) => { const e = bar.querySelector(sel); if (e) e.addEventListener(ev, () => fn(e)); };
@@ -593,6 +595,9 @@ function drawBar() {
   on('.speed', 'change', (e) => { S.speed = +e.value; });
   on('.vpitch', 'input', (e) => { S.vPitch = +e.value; bar.querySelector('.vpitchv').textContent = `${S.vPitch}°`; });
   on('.vroll', 'input', (e) => { S.vRoll = +e.value; bar.querySelector('.vrollv').textContent = `${S.vRoll}°`; });
+  on('.vpitch', 'dblclick', () => { S.vPitch = 0; drawBar(); });
+  on('.vroll', 'dblclick', () => { S.vRoll = 0; drawBar(); });
+  on('.vlevel', 'click', () => { S.vPitch = 0; S.vRoll = 0; drawBar(); });
   syncDist();
 }
 // the card's Measured list (the server runs measure.js on the asset; a rebuilt mesh is measured again)

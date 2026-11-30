@@ -1,8 +1,8 @@
-// A vehicle's hitbox turns and tilts with the hull as it is drawn (rayVehicle / distToVehicle / hullCorners in
+// A vehicle's hitboxes turn and tilt with the hull as it is drawn (rayVehicle / distToVehicle / hullBoxes in
 // shared/vehicles.js; the server keeps the tilt in its lag-compensation history).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { VT, VDEF, rayVehicle, distToVehicle, hullCorners } from '../shared/vehicles.js';
+import { VT, VDEF, rayVehicle, distToVehicle, hullBoxes } from '../shared/vehicles.js';
 
 const D = VDEF[VT.TANK];
 
@@ -22,17 +22,42 @@ test('nose up: a shot just over the level box hits the raised front, and passes 
 });
 
 test('roll right side up: the right side stands higher', () => {
-  const c = hullCorners({ x: 0, y: 0, z: 0, yaw: 0 }, VT.TANK, 0, 0.2);
+  const c = hullBoxes({ x: 0, y: 0, z: 0, yaw: 0 }, VT.TANK, 0, 0.2)[0].pts;
   assert.ok(c[4] > c[1], 'right corner above left');   // (corner 0 is the back left, corner 1 the back right)
 });
 
 test('the corners lie on the tilted box, and its middle is inside', () => {
   const v = { x: 3, y: 2, z: -5, yaw: 1.1, type: VT.TANK };
-  const c = hullCorners(v, VT.TANK, -0.3, 0.2);
+  const c = hullBoxes(v, VT.TANK, -0.3, 0.2)[0].pts;
   for (let k = 0; k < 24; k += 3) assert.ok(distToVehicle(v, c[k], c[k + 1], c[k + 2], -0.3, 0.2) < 1e-9);
   const m = [0, 0, 0];
   for (let k = 0; k < 24; k += 3) for (let i = 0; i < 3; i++) m[i] += c[k + i] / 8;
   assert.equal(distToVehicle(v, m[0], m[1], m[2], -0.3, 0.2), 0);
   const r = rayVehicle(m[0], m[1] + 30, m[2], 0, -1, 0, 60, v.x, v.y, v.z, v.yaw, VT.TANK, -0.3, 0.2);
   assert.ok(r && r.t > 25 && r.t < 30);
+});
+
+test('the helicopter: hit on its tail boom and fin (as from behind), missed ahead of its nose and beside the boom', () => {
+  const at = (z, y = 1.5, x = -20) => rayVehicle(x, y, z, 1, 0, 0, 50, 0, 0, 0, 0, VT.HELI);   // (yaw 0: ahead is -z)
+  assert.equal(at(-4.1), null, 'the old box reached 0.7 m past the nose');
+  assert.ok(at(-3, 1.2) && !at(-3, 1.2).rear, 'the nose');
+  const boom = at(4, 2.1), fin = at(6.2, 3.5), rotor = at(6.9, 3.0);
+  assert.ok(boom && boom.rear, 'the boom'); assert.ok(fin && fin.rear, 'the fin'); assert.ok(rotor, 'the tail rotor');
+  assert.equal(at(4, 0.8), null, 'under the boom: open air (the old box was solid there)');
+  // a blast beside the fin is near it; one ahead of the nose isn't touching
+  assert.ok(distToVehicle({ x: 0, y: 0, z: 0, yaw: 0, type: VT.HELI }, 0, 3, 6.3) === 0);
+  assert.ok(distToVehicle({ x: 0, y: 0, z: 0, yaw: 0, type: VT.HELI }, 0, 1.5, -4.2) > 0.4);
+});
+
+test('both helicopters\u2019 meshes sit inside their hitboxes give or take a little', async () => {
+  const { readFileSync } = await import('node:fs');
+  const man = JSON.parse(readFileSync(new URL('../public/models/models.json', import.meta.url), 'utf8'));
+  const boxes = hullBoxes({ x: 0, y: 0, z: 0, yaw: 0 }, VT.HELI);
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  for (const b of boxes) for (let k = 0; k < 24; k++) { lo[k % 3] = Math.min(lo[k % 3], b.pts[k]); hi[k % 3] = Math.max(hi[k % 3], b.pts[k]); }
+  for (const p of ['heli', 'helib']) {
+    const m = man.meshes[`${p}_body`];   // (mesh z is back: the boxes' world z at yaw 0 is too)
+    assert.ok(Math.abs(m.min[2] - lo[2]) < 0.2, `${p}: nose ${m.min[2]} vs ${lo[2]}`);
+    assert.ok(hi[2] - m.max[2] > 0 && hi[2] - m.max[2] < 0.4, `${p}: tail ${m.max[2]} vs ${hi[2]}`);
+  }
 });

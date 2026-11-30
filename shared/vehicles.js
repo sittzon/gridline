@@ -52,6 +52,17 @@ export const VDEF = [
   {
     name: 'AH-9 HELICOPTER', hp: 650, ground: false, heli: true, rotor: 1, radius: 2.5, maxSpeed: 34, turn: 1.25,
     half: [1.3, 1.25, 4.4], cy: 1.5, enterR: 5.5, respawn: 50,
+    // hitboxes fitted to both makes' fuselages (heli_* and helib_*: the same shape within a few cm), in place of the
+    // one half / cy box: [x0, y0, z0, x1, y1, z1, rear] in the hull's frame (x right, y up, z ahead; rear: a hit there
+    // counts as from behind). The cabin from the nose to the engine deck, the stub wings with their pods, the tail
+    // boom, the fin with the tail rotor, the stabiliser.
+    hit: [
+      [-0.95, 0.55, -1.75, 0.95, 3.0, 3.75, 0],
+      [-1.8, 0.8, -0.55, 1.8, 1.4, 1.2, 0],
+      [-0.55, 1.45, -5.5, 0.55, 2.75, -1.75, 1],
+      [-0.2, 1.5, -7.05, 0.35, 3.95, -5.5, 1],
+      [-1.15, 2.05, -6.05, 1.15, 2.25, -5.5, 1],
+    ],
     seats: [
       { w: 2, pos: [0, 1.75, 1.1], exposed: false, cam: 'heli' },
       { w: 1, pos: [0, 1.25, 2.3], exposed: false, cam: 'chin' },
@@ -341,45 +352,59 @@ function hullFrame(yaw, pitch, roll) {
   HULL[6] = -sy * cp; HULL[7] = sp; HULL[8] = -cy * cp;
   return HULL;
 }
-// Ray vs the vehicle's hull box, turned and tilted with it. Returns {t, rear} or null.
+// the boxes shots meet, in the hull's frame (x right, y up, z ahead): a type's own `hit` list (the helicopter's
+// fuselage, boom and fin), else its one half / cy box, whose back 22.5% counts as rear (-1: worked out from where it's hit)
+const HIT_BOXES = VDEF.map((D) => (D.hit || (D.half ? [[-D.half[0], D.cy - D.half[1], -D.half[2], D.half[0], D.cy + D.half[1], D.half[2], -1]] : [])));
+export const hitBoxes = (type) => HIT_BOXES[type];
+const LO = [0, 0, 0], LD = [0, 0, 0];
+// Ray vs the vehicle's hitboxes, turned and tilted with it. Returns {t, rear} or null.
 export function rayVehicle(ox, oy, oz, dx, dy, dz, maxT, vx, vy, vz, yaw, type, pitch = 0, roll = 0) {
-  const D = VDEF[type], H = hullFrame(yaw, pitch, roll);
+  const H = hullFrame(yaw, pitch, roll);
   const rx = ox - vx, ry = oy - vy, rz = oz - vz;
-  // local: x = along right, y = along up less the box's middle, z = along forward
-  const lo = [H[0] * rx + H[1] * ry + H[2] * rz, H[3] * rx + H[4] * ry + H[5] * rz - D.cy, H[6] * rx + H[7] * ry + H[8] * rz];
-  const ld = [H[0] * dx + H[1] * dy + H[2] * dz, H[3] * dx + H[4] * dy + H[5] * dz, H[6] * dx + H[7] * dy + H[8] * dz];
-  let tmin = 0, tmax = maxT;
-  for (let i = 0; i < 3; i++) {
-    const h = D.half[i];
-    if (Math.abs(ld[i]) < 1e-9) { if (lo[i] < -h || lo[i] > h) return null; continue; }
-    let t1 = (-h - lo[i]) / ld[i], t2 = (h - lo[i]) / ld[i];
-    if (t1 > t2) { const t = t1; t1 = t2; t2 = t; }
-    if (t1 > tmin) tmin = t1;
-    if (t2 < tmax) tmax = t2;
-    if (tmin > tmax) return null;
+  // local: x = along right, y = along up, z = along forward
+  LO[0] = H[0] * rx + H[1] * ry + H[2] * rz; LO[1] = H[3] * rx + H[4] * ry + H[5] * rz; LO[2] = H[6] * rx + H[7] * ry + H[8] * rz;
+  LD[0] = H[0] * dx + H[1] * dy + H[2] * dz; LD[1] = H[3] * dx + H[4] * dy + H[5] * dz; LD[2] = H[6] * dx + H[7] * dy + H[8] * dz;
+  let best = null;
+  for (const b of HIT_BOXES[type]) {
+    let tmin = 0, tmax = best ? best.t : maxT, ok = true;
+    for (let i = 0; i < 3 && ok; i++) {
+      const lo = b[i], hi = b[i + 3];
+      if (Math.abs(LD[i]) < 1e-9) { if (LO[i] < lo || LO[i] > hi) ok = false; continue; }
+      let t1 = (lo - LO[i]) / LD[i], t2 = (hi - LO[i]) / LD[i];
+      if (t1 > t2) { const t = t1; t1 = t2; t2 = t; }
+      if (t1 > tmin) tmin = t1;
+      if (t2 < tmax) tmax = t2;
+      if (tmin > tmax) ok = false;
+    }
+    if (!ok || (best && tmin >= best.t)) continue;
+    const rear = b[6] < 0 ? LO[2] + LD[2] * tmin < b[2] + (b[5] - b[2]) * 0.225 : b[6] === 1;
+    best = { t: tmin, rear };
   }
-  const hz = lo[2] + ld[2] * tmin;
-  return { t: tmin, rear: hz < -D.half[2] * 0.55 };
+  return best;
 }
 
-// distance from a point to the vehicle's hull box (for explosions; tilted as rayVehicle's when given)
+// distance from a point to the vehicle's nearest hitbox (for explosions; tilted as rayVehicle's when given)
 export function distToVehicle(v, x, y, z, pitch = 0, roll = 0) {
-  const D = VDEF[v.type], H = hullFrame(v.yaw, pitch, roll);
+  const H = hullFrame(v.yaw, pitch, roll);
   const rx = x - v.x, ry = y - v.y, rz = z - v.z;
-  const l = [H[0] * rx + H[1] * ry + H[2] * rz, H[3] * rx + H[4] * ry + H[5] * rz - D.cy, H[6] * rx + H[7] * ry + H[8] * rz];
-  let d2 = 0;
-  for (let i = 0; i < 3; i++) { const e = Math.max(0, Math.abs(l[i]) - D.half[i]); d2 += e * e; }
-  return Math.sqrt(d2);
-}
-// the corners of the hull box in the world (8 x [x, y, z]: bottom four, then top four), for drawing it
-export function hullCorners(v, type, pitch = 0, roll = 0, out = []) {
-  const D = VDEF[type], H = hullFrame(v.yaw, pitch, roll);
-  let k = 0;
-  for (const ly of [-1, 1]) for (const [lx, lz] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
-    const a = lx * D.half[0], b = D.cy + ly * D.half[1], c = lz * D.half[2];   // (local right, up, forward: world = its transpose)
-    out[k++] = v.x + H[0] * a + H[3] * b + H[6] * c; out[k++] = v.y + H[1] * a + H[4] * b + H[7] * c; out[k++] = v.z + H[2] * a + H[5] * b + H[8] * c;
+  const l0 = H[0] * rx + H[1] * ry + H[2] * rz, l1 = H[3] * rx + H[4] * ry + H[5] * rz, l2 = H[6] * rx + H[7] * ry + H[8] * rz;
+  let best = Infinity;
+  for (const b of HIT_BOXES[v.type]) {
+    const e0 = Math.max(0, b[0] - l0, l0 - b[3]), e1 = Math.max(0, b[1] - l1, l1 - b[4]), e2 = Math.max(0, b[2] - l2, l2 - b[5]);
+    best = Math.min(best, e0 * e0 + e1 * e1 + e2 * e2);
   }
-  return out;
+  return Math.sqrt(best);
+}
+// the hitboxes' corners in the world, for drawing them: one array of 8 x [x, y, z] (bottom four, then top four) a box,
+// with its rear flag
+export function hullBoxes(v, type, pitch = 0, roll = 0) {
+  const H = hullFrame(v.yaw, pitch, roll);
+  return HIT_BOXES[type].map((b) => {
+    const pts = [];
+    for (const y of [b[1], b[4]]) for (const [x, z] of [[b[0], b[2]], [b[3], b[2]], [b[3], b[5]], [b[0], b[5]]])   // (local right, up, forward: world = its transpose)
+      pts.push(v.x + H[0] * x + H[3] * y + H[6] * z, v.y + H[1] * x + H[4] * y + H[7] * z, v.z + H[2] * x + H[5] * y + H[8] * z);
+    return { pts, rear: b[6] === 1 };
+  });
 }
 
 // ---------- simulation ----------
