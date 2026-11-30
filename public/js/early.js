@@ -13,6 +13,27 @@
     return fetch(`/maps/${m.hash}.glmap`).then((r) => (r.ok ? r.arrayBuffer() : null))
       .then((b) => (b && b.byteLength === m.size ? { hash: m.hash, bytes: new Uint8Array(b) } : null));
   }).catch(() => null);
+  // A stale module graph: the service worker serves the game's modules from its cache, and a cache holding one build's
+  // main.js with another's characters.js (a server started mid-edit, a worker swapped while the page loaded) fails to
+  // link - "Importing binding name 'X' is not found" (Safari), "does not provide an export named 'X'" (Chrome) - and
+  // nothing of the game runs. Such an error before main.js's body has run (it sets early.ran) unregisters the worker,
+  // deletes its build caches (the lazy one, kept by content tag, stays) and reloads from the network: at most once a
+  // minute, so a real error in the code still shows rather than reloading for ever.
+  early.ran = false;
+  addEventListener('error', (e) => {
+    const err = e.error;
+    if (early.ran || early.purging || !(err instanceof SyntaxError || /^(Uncaught )?SyntaxError/.test(e.message || ''))) return;
+    const KEY = 'gl.stalePurge';
+    let last = 0;
+    try { last = +sessionStorage.getItem(KEY) || 0; } catch {}
+    if (Date.now() - last < 60000) return;
+    try { sessionStorage.setItem(KEY, String(Date.now())); } catch {}
+    early.purging = true;
+    console.warn('Gridline: the game\'s modules failed to load (' + (e.message || err) + '); clearing the offline cache and reloading');
+    const sw = 'serviceWorker' in navigator ? navigator.serviceWorker.getRegistrations().then((rs) => Promise.all(rs.map((r) => r.unregister()))) : Promise.resolve();
+    const cs = self.caches ? caches.keys().then((ks) => Promise.all(ks.filter((k) => !/-lazy$/.test(k)).map((k) => caches.delete(k)))) : Promise.resolve();
+    Promise.all([sw, cs]).catch(() => {}).then(() => location.reload());
+  });
   // the poster: faded in once it has loaded and decoded, while the title's world gets ready behind it (posterOut in
   // main.js fades it away when the first frame is drawn; one that comes first takes it down before it ever shows)
   // the menu's panel waits (html.poster; the title shows over the poster), coming in as it fades out; at most 25 s, should the game never draw
