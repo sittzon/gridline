@@ -3,7 +3,7 @@ import { Renderer, startShaders, shadersSettled, fxBase, timePrograms, MAT, BOX_
 import { Effects, LEAF, LEAF_COLS } from './particles.js';
 import { streamMeshes } from '/fieldkit/assets/meshes.js';
 import { RELOAD_KEYS, ShapeWriter, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR } from './models.js';
-import { loadCharacters, Rig, animate, armIK, footIK, writePalette, bonePos, boneMat, WHEEL_GRIP } from './characters.js';
+import { loadCharacters, Rig, animate, armIK, footIK, writePalette, bonePos, boneMat, WHEEL_GRIP, FP_GRIP } from './characters.js';
 import { faceOf, faceCfg, lookFrame, faceEvent } from './faces.js';
 import { Audio } from './audio.js';
 import { Voices } from './voices.js';
@@ -421,6 +421,7 @@ function drawSoldier(p, key) {
   A.airborne = ((p.vy || 0) > 2.6 || (p.vy || 0) < -3.2) && !p.seated; A.drive = !!p.wheel && !!p.seated; A.recoil = recoil;
   A.root = p.root || null;
   A.leanSide = p.alive !== 0 ? p.lean || 0 : 0;
+  A.blade = dead < 0.5 && !p.seated && !p.bare && !p.wheel && !p.repairing && ((p.weapon || 0) === 0 || p.weapon === 1) ? 0.26 : 0;   // (a long gun in both hands: the shoulders turned 15 degrees toward it)
   A.mv = p.mv || 0; A.mvU = A.mv ? (G.time - (p.mvAt ?? G.time)) / MOVE_SECS[A.mv] : 0;
   A.deathVar = p.fallVar ?? (typeof p.id === 'number' ? (p.id + Math.floor((p.deadAt || 0) * 7)) % 3 : undefined); A.face = p.face;
   A.id = p.id; A.faceId = p.faceId;   // (whose face: faces.js - its shape, habits and expressions)
@@ -4355,7 +4356,7 @@ function firstPersonArms(h, eye, yaw, pitch) {
   animate(rig, { root: fpRoot, noFace: true, x: eye[0], y: eye[1], z: eye[2], yaw, pitch: 0, speed: 0, openL: tu >= 0 && tu < 1 ? handOpen(tu, 0.2, 0.55) : 0 }, fpState, G.frameDt || 0.016);
   // knife: no left-hand grip, so the left arm hangs down out of view
   const wl = h.wristL || [fpRoot[12] - fpRoot[0] * 0.25 - fpRoot[4] * 0.6, fpRoot[13] - fpRoot[1] * 0.25 - fpRoot[5] * 0.6, fpRoot[14] - fpRoot[2] * 0.25 - fpRoot[6] * 0.6];
-  armIK(rig, h.grip.slice(), h.fore ? h.fore.slice() : fpRoot.slice(), h.wristR, wl);
+  armIK(rig, h.grip.slice(), h.fore ? h.fore.slice() : fpRoot.slice(), h.wristR, wl, FP_GRIP);   // (the view model's hands as tuned: FP_GRIP)
   writePalette(rig, charFrame.palette, 63 * CHARS.nb * 12);
   charFrame.vm = { cls: def.name, row: 63, team: G.team };
 }

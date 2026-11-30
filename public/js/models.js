@@ -1007,6 +1007,13 @@ function knifeHand(M) {
 // held weapon for the skinned soldiers: written on an aim frame (origin between the shoulders, yaw/pitch of the
 // aim); returns the grip frames and wrist targets the arm IK reaches for
 const hwR = [0, 0, 0], hwL = [0, 0, 0];
+export const RIFLE_AT = [0.07, -0.08, -0.32];   // (a primary's place on the aim frame: right, up, ahead)
+// the support hand this much further back along the handguard than first person holds it: the third-person arm is
+// shorter than the reach across the chest to a primary's `fore`, and the hand had stopped short beside the gun
+const SUPPORT_BACK = 0.08;
+// the right wrist on the grip's frame: just behind the grip, low enough that the fist closes round it (the hand wraps it
+// square, characters.js GRIP_R; 5 cm up, as for a hand hanging down the grip, the fist rode above it on the receiver)
+export const GRIP_WRIST = [0.03, 0.0, 0.07];
 export function writeHeldWeapon(w, aimM, p) {
   FAR = !!p.far; LODK = p.far ? 2 : p.mid ? 1 : 0;
   if (p.tool >= 0) {   // an engineer at work: the rifle slung, the wrench out (aimM: level, at the chest)
@@ -1033,13 +1040,15 @@ export function writeHeldWeapon(w, aimM, p) {
     pistolMesh(w, gunM, r * 0.5, pose);
   } else {
     const pose = p.reloadP >= 0 ? reloadPose(p.reloadP, reloadKeys(0, p.prim || 0), (PRIMARIES[p.prim || 0] || PRIMARIES[0]).fore) : null;   // the full reload, as in first person
-    if (pose) { const g = pose.gun; joint(gunM, aimM, 0.1 + g[0], -0.075 + g[1], -0.24 + g[2], g[3], g[4], g[5]); }
-    else joint(gunM, aimM, 0.1, -0.075, -0.24, 0, 0, 0);
+    // (RIFLE_AT: the butt against the shoulder's front, the grip a forearm's reach ahead of it; 24 cm ahead of the
+    // shoulders the stock sat inside them, the grip 12 cm from the shoulder, and the right elbow folded shut at 148 degrees)
+    if (pose) { const g = pose.gun; joint(gunM, aimM, RIFLE_AT[0] + g[0], RIFLE_AT[1] + g[1], RIFLE_AT[2] + g[2], g[3], g[4], g[5]); }
+    else joint(gunM, aimM, RIFLE_AT[0], RIFLE_AT[1], RIFLE_AT[2], 0, 0, 0);
     rifleMesh(w, gunM, pose ? 0 : p.reload ? 0.5 : 0, pose, p.prim || 0, false, p.att || 0);
     if (pose) { const h = pose.hand; joint(foreM, gunM, h[0], h[1], h[2], h[3], h[4], h[5]); }
-    else joint(foreM, gunM, 0, 0.012, (PRIMARIES[p.prim || 0] || PRIMARIES[0]).fore, 0, 0, 0);
+    else joint(foreM, gunM, 0, 0.012, (PRIMARIES[p.prim || 0] || PRIMARIES[0]).fore + SUPPORT_BACK, 0, 0, 0);
   }
-  pt(gripM, 0.03, 0.05, 0.06, hwR);
+  pt(gripM, GRIP_WRIST[0], GRIP_WRIST[1], GRIP_WRIST[2], hwR);
   pt(foreM, -0.03, -0.06, 0.065, hwL);
   return { grip: gripM, fore: foreM, wristR: hwR, wristL: hwL, gun: gunM };
 }
