@@ -130,13 +130,13 @@ export const VDEF = [
     // 8: an emplaced heavy machine gun behind sandbags (at the flags): it doesn't move, the gun traverses an arc
     name: 'HMG NEST', hp: 300, fixed: true, ground: false, circles: [0], radius: 1.3, half: [1.3, 0.6, 1.3], cy: 0.55, enterR: 2.2, respawn: 30,
     turret: { seat: 0, pivot: [0, 1.08, 0], barrel: 1.15, rate: 3, pitchRate: 2, minPitch: -0.3, maxPitch: 0.6, arc: 1.3 },
-    seats: [{ w: 6, pos: [0, 1.25, -0.75], exposed: true, cam: 'gun', stand: true, sit: 1.25 }],   // (standing at the gun, behind it)
+    seats: [{ w: 6, pos: [0, 1.25, -0.75], exposed: true, cam: 'gun', onTurret: true, stand: true, sit: 1.25 }],   // (standing at the gun, behind it: carried round with it)
   },
   {
     // 9: an emplaced TOW anti-tank launcher (near each HQ): the missile follows the gunner's aim
     name: 'TOW LAUNCHER', hp: 300, fixed: true, ground: false, circles: [0], radius: 1.0, half: [1.0, 0.6, 1.0], cy: 0.55, enterR: 2.2, respawn: 40,
     turret: { seat: 0, pivot: [0, 1.17, 0], barrel: 0.9, rate: 1.2, pitchRate: 1, minPitch: -0.2, maxPitch: 0.35, arc: 1.4 },
-    seats: [{ w: 5, pos: [0, 1.3, -0.85], exposed: true, cam: 'gun', stand: true, sit: 1.3 }],
+    seats: [{ w: 5, pos: [0, 1.3, -0.85], exposed: true, cam: 'gun', onTurret: true, stand: true, sit: 1.3 }],
   },
 ];
 
@@ -248,6 +248,9 @@ export function seatWorld(v, seat, out = [0, 0, 0]) {
 
 // The tank's roof MG can't depress far enough to fire into its own hull (~6 deg below level: ground ~20 m out)
 export const TANK_MG_MIN_PITCH = -0.1;
+// A door gun's reach: either side of straight out of its door, and up and down (the client keeps the view to it too)
+export const DOOR_GUN = { arc: 1.3, minPitch: -1.1, maxPitch: 0.4 };
+export function doorFacing(v, S) { return wrapAngle(v.yaw - S.door * Math.PI / 2); }
 // Aim direction for a seat's weapon
 export function seatAim(v, seat, yaw, pitch, out = [0, 0, 0]) {
   const T = VDEF[v.type].turret;
@@ -256,8 +259,8 @@ export function seatAim(v, seat, yaw, pitch, out = [0, 0, 0]) {
   if (v.type === VT.HELI && seat === 0) return dirFromAngles(v.yaw, -v.pitch * 0.7 - 0.11, out);
   const S = VDEF[v.type].seats[seat];
   if (S?.door) {   // a door gun: out of its own side, a half-turn's arc
-    const out0 = wrapAngle(v.yaw - S.door * Math.PI / 2);
-    return dirFromAngles(out0 + clamp(wrapAngle(yaw - out0), -1.3, 1.3), clamp(pitch, -1.1, 0.4), out);
+    const out0 = doorFacing(v, S);
+    return dirFromAngles(out0 + clamp(wrapAngle(yaw - out0), -DOOR_GUN.arc, DOOR_GUN.arc), clamp(pitch, DOOR_GUN.minPitch, DOOR_GUN.maxPitch), out);
   }   // rockets: ~6 deg below the nose (the pilot's reticle follows)
   return dirFromAngles(yaw, pitch, out);
 }

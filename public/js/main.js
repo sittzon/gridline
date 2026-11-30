@@ -35,7 +35,7 @@ import { readSelf, readEnv, readRosterEntry, quantizeInput, E, HIT, JOIN } from 
 import { PROTOCOL_VERSION, botSkillName, DT, TICK_RATE, WEAPONS, PRIMARIES, LOADOUTS, primaryFor, primaryWith, attachFor, attByte, attParts, OPTICS, GRIPS, MUZZLES, weaponIn, isGunKW, START_TICKETS, FLAG, PROJ, SNAPSHOT_EVERY, PLAYER, BOOM, KW, KW_NAMES, BTN, AMMO_CRATE, CLASS, CLASS_NAMES, ABILITY, KIT, SMOKE, GADGETS, AID, GRENADE, CALLOUT, CALLOUT_LABELS, SPOT, BEACON_SPAWN, RIFLE_HANDLING, SURFACE, TEAM_NAMES, MOVE, LEAN, SWITCH_TIME } from '/shared/constants.js';
 import {
   VT, VW, VDEF, isHeli, copyVehicle, readVehFull, stepVehicle, stepSeat, newVehEvent, seatWorld, seatMuzzle, seatAim, shotSpread, TANK_MG_MIN_PITCH,
-  groundTilt, rayVehicle, distToVehicle, toWorld, heliPush, boatSolid, parkedPush, HELI_FUEL,
+  groundTilt, rayVehicle, distToVehicle, toWorld, heliPush, boatSolid, parkedPush, HELI_FUEL, DOOR_GUN, doorFacing,
 } from '/shared/vehicles.js';
 import { lerp, lerpAngle, clamp, mat4, wrapAngle, dirFromAngles, smoothstep } from '/fieldkit/core/math.js';
 import { levelLabel } from '/shared/levels.js';
@@ -3296,14 +3296,19 @@ function infantryEye() {
   const ls = leanShift(lerp(p.lean || 0, q.lean || 0, a), q.yaw, leanTmp);   // (leaning: the eye out to the side, eyePos)
   return [lerp(p.x, q.x, a) + G.visOff[0] + ls[0], lerp(p.y, q.y, a) + G.visOff[1] + G.eyeH + ls[1], lerp(p.z, q.z, a) + G.visOff[2] + ls[2]];
 }
-// a gun that traverses an arc (the HMG nest, the TOW): the view keeps to what the gun reaches, so its gunner can't
+// a gun that traverses an arc (the HMG nest, the TOW, the transport's door guns): the view keeps to what the gun reaches, so its gunner can't
 // look round past it (the sim clamps the gun, stepSeat; the excess is dropped, so turning back answers at once)
 function arcView() {
-  const v = G.predVeh, T = v && G.alive && G.pred.veh >= 0 ? VDEF[v.type].turret : null;
-  if (!T?.arc || G.pred.seat !== T.seat) return;
-  const d = wrapAngle(input.yaw - v.yaw);
-  input.yaw += clamp(d, -T.arc, T.arc) - d;
-  input.pitch = clamp(input.pitch, T.minPitch, T.maxPitch);
+  const v = G.predVeh;
+  if (!v || !G.alive || G.pred.veh < 0) return;
+  const T = VDEF[v.type].turret, S = VDEF[v.type].seats[G.pred.seat];
+  let mid, arc, lo, hi;
+  if (T?.arc && G.pred.seat === T.seat) { mid = v.yaw; arc = T.arc; lo = T.minPitch; hi = T.maxPitch; }
+  else if (S?.door) { mid = doorFacing(v, S); arc = DOOR_GUN.arc; lo = DOOR_GUN.minPitch; hi = DOOR_GUN.maxPitch; }   // the transport's door guns: out of their own side (turning with the helicopter)
+  else return;
+  const d = wrapAngle(input.yaw - mid);
+  input.yaw += clamp(d, -arc, arc) - d;
+  input.pitch = clamp(input.pitch, lo, hi);
 }
 function myVehicleRender() { return G.pred.veh >= 0 ? G.vehicles.get(G.pred.veh) : null; }
 
@@ -3325,7 +3330,7 @@ function vehicleCamera(rv, yaw, pitch) {
       const m = seatMuzzle(rv, G.pred.seat, yaw, pitch, [0, 0, 0]);
       { const sp = VDEF[rv.type].seats[G.pred.seat].pos, lv = seatWorld(rv, G.pred.seat, camSeatA), tl = seatPointDrawn(rv, G.pred.seat, sp[0], sp[1], sp[2], camSeatB);
         m[0] += tl[0] - lv[0]; m[1] += tl[1] - lv[1]; m[2] += tl[2] - lv[2]; }   // the seat as drawn, on the tilted hull (the sim's muzzle is level)
-      const lift = rv.type === VT.TANK ? 0.85 : 0;   // tank MG: sit higher so the turret roof doesn't fill the view
+      const lift = rv.type === VT.TANK ? 0.85 : VDEF[rv.type].fixed ? 1.1 : 0;   // tank MG: sit higher so the turret roof doesn't fill the view; an emplacement's: over the gunner's helmet
       eye = [m[0] - d[0] * 3.4, m[1] - d[1] * 3.4 + lift, m[2] - d[2] * 3.4];
     }
   } else if (S.cam === 'chin') {
