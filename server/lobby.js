@@ -19,7 +19,7 @@ import { Game, sanitizeName } from './game.js';
 import { parseRules, gameOptions, rulesBots } from './rules.js';
 import { C, S, Writer, Reader, readHello, JOIN, MATCH_FLAG, writeMatchRules } from '../shared/protocol.js';
 import { PROTOCOL_VERSION, TEAM_NAMES } from '../shared/constants.js';
-import { levelDefinition, parseLevelKey, isSavedMap, AUTHORED_LEVELS, levelLabel } from '../shared/levels.js';
+import { levelDefinition, parseLevelKey, isSavedMap, levelLabel } from '../shared/levels.js';
 
 const RULE_KEYS = ['public', 'maps', 'roundsToWin', 'bots', 'botDifficulty', 'maxPlayers'];   // what the commander may change in the match lobby
 // the match lobby's chat line for a change of rules ("[CMD] set ...")
@@ -394,12 +394,12 @@ export class Lobby {
     };
   }
   list() { return [...this.matches.values()].filter((m) => m.public).map((m) => this.summary(m)); }
-  // the maps a match can be made on, for the title's create form: the house rotation, the authored levels and the
-  // saved maps loaded (any seed up to seedMax is allowed too)
+  // the maps a match can be made on, for the title's create form: the house rotation and the saved maps
+  // (not the authored levels: those are the editor's starting points) (any seed up to seedMax is allowed too)
   levelChoices() {
     const g = this.house?.game;
     if (!g) return { levels: [], seedMax: 0 };
-    const keys = [...new Set([...g.levels, ...AUTHORED_LEVELS.map((l) => l.key), ...g.savedMaps.keys()])];
+    const keys = [...new Set([...g.levels, ...g.savedMaps.keys()])];
     const levels = keys.map((k) => { const i = g.levelInfo(k); return { key: i.key, name: i.name, biome: i.biome }; });
     if (this.mapsDir) for (const m of savedMapsIn(this.mapsDir)) if (!keys.includes(m.key)) levels.push({ key: m.key, name: m.name, biome: null, saved: true });   // (read when a match is made on it)
     return { levels, seedMax: g.seedMax };

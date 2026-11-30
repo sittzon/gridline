@@ -471,7 +471,7 @@ function fillOpen() {
   openIn.replaceChildren(el('option', { value: '', textContent: 'open…' }));
   if (catalog.recover) el('option', { value: 'autosave:1', textContent: `Recover unsaved work: ${catalog.recover.name} (${new Date(catalog.recover.time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})` }, openIn);
   for (const slug of catalog.maps) el('option', { value: `slug:${slug}`, textContent: slug }, openIn);
-  for (const l of catalog.levels) el('option', { value: `level:${l.key}`, textContent: `${l.name} (hand-crafted)` }, openIn);
+  for (const l of catalog.levels) el('option', { value: `level:${l.key}`, textContent: `${l.name} (base)` }, openIn);
   if (biomeIn.options.length) return;
   el('option', { value: '', textContent: 'seed’s biome' }, biomeIn);
   for (const b of catalog.biomes) el('option', { value: b.key, textContent: b.name }, biomeIn);
