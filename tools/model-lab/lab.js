@@ -176,6 +176,11 @@ function takeShot() {
 
 // ---------------- building the scene for an asset
 const tmpM = mat4.create();
+// the Legacy tab's primitive soldier (writeSoldierMesh in models.js) is drawn put together, as the game draws it
+// (BF.primitiveSoldiers while it's picked), and posed like a character: class, team, stance, speed, weapon
+const isPrim = (a) => a?.id === 'legacy:soldier';
+const soldierish = (a) => a.kind === 'char' || a.kind === 'clip' || isPrim(a);
+let primOn = false;   // (BF.primitiveSoldiers set by the lab, taken off again when another asset is picked)
 const lodsOf = (a) => (S.lod === 'row' ? [0, 1, 2] : [S.lod === 'auto' ? (S.ortho ? 0 : null) : S.lod]);   // (ortho: full detail - the camera is far off, the asset as big as up close, and it's for lining parts up)
 function meshCol(name, base) {
   const look = PROP_LOOK[base];
@@ -212,7 +217,7 @@ function layout(a) {
 }
 // how big an asset is (metres), for the camera and the row of levels
 function extent(a) {
-  if (a.kind === 'char' || a.kind === 'clip') return { lo: [-0.4, 0, -0.4], hi: [0.4, 1.85, 0.4] };
+  if (soldierish(a)) return { lo: [-0.4, 0, -0.4], hi: [0.4, 1.85, 0.4] };
   if (a.kind === 'veh' && VEH[a.id.slice(4)]) {
     const t = VEH[a.id.slice(4)][0];
     return t === 0 ? { lo: [-2, 0, -4.6], hi: [2, 2.6, 3.4] } : t === 1 ? { lo: [-1.1, 0, -2.3], hi: [1.1, 2, 2.3] } : t === 2 ? { lo: [-1.6, 0, -7], hi: [1.6, 3.6, 6.8] } : { lo: [-1.4, 0, -4], hi: [1.4, 2.4, 4] };
@@ -229,6 +234,7 @@ function frame(now) {
   if (BF.map.hash !== stageHash) { stage = stageFor(BF.map); stageHash = BF.map.hash; fit(); }
   const a = asset();
   if (!a) return;
+  if (isPrim(a) !== primOn) { primOn = isPrim(a); BF.primitiveSoldiers = primOn; }
   S.turn += S.spin * dt;
   const clip = clipOf(a), C = clip && BF.chars.CHARS.clips[clip];
   if (C && S.play) S.u = (S.u + dt * S.speed / (C.frames / C.fps)) % 1;
@@ -239,7 +245,7 @@ function frame(now) {
   soldiers.length = 0; vehs.length = 0; meshes.length = 0;
   levels.forEach((lod, i) => {
     const ox = stage.x + (i - (levels.length - 1) / 2) * across, oz = stage.z, oy = stage.y;
-    if (a.kind === 'char' || a.kind === 'clip') {
+    if (soldierish(a)) {
       const cls = a.kind === 'char' ? max(0, CLASS_NAMES.indexOf(a.name.toUpperCase())) : S.cls;
       const wy = yaw - S.way * PI / 180, fx = -sin(wy), fz = -cos(wy), v = clip ? 0 : S.walk;
       soldiers.push({ x: ox, y: oy, z: oz, yaw, pitch: 0, team: S.team, cls, alive: 1, dead: 0, reload: 0, weapon: S.weapon,
@@ -289,7 +295,7 @@ const aabb = (x0, y0, z0, x1, y1, z1) => [x0, y0, z0, x1, y0, z0, x1, y0, z1, x0
 function hitShapes(a, clip) {
   hits.length = 0;
   if (!S.hitboxes) return;
-  if (a.kind === 'char' || a.kind === 'clip') {
+  if (soldierish(a)) {
     const st = stanceOf(clip);
     for (const s of soldiers) {
       const { x: px, y: py, z: pz } = s;
@@ -478,7 +484,7 @@ function drawCard() {
   else {
     nums = table([['', 'full', '_l1', '_l2'], ['triangles', ...a.tris.map(fmt)], ['vs full', '', ...a.tris.slice(1).map((t) => pct(t / a.tris[0]))]]);
     if (a.parts.length > 1) nums += `<details><summary>${a.parts.length} meshes</summary>${table([['mesh', 'full', '_l1', '_l2'], ...a.parts.map((p) => [p.name, ...p.tris.map((t) => (t == null ? '–' : fmt(t)))])])}</details>`;
-    { const E = extent(a); nums += `<p class="dim">${E.hi.map((v, k) => round((v - E.lo[k]) * 100) / 100).join(' × ')} m${a.kind === 'struct' || a.kind === 'legacy' ? ' (its pieces laid out in a row)' : ''}</p>`; }
+    { const E = extent(a); nums += `<p class="dim">${E.hi.map((v, k) => round((v - E.lo[k]) * 100) / 100).join(' × ')} m${a.kind === 'struct' || (a.kind === 'legacy' && !isPrim(a)) ? ' (its pieces laid out in a row)' : ''}</p>`; }
   }
   const finds = a.findings.length ? a.findings.map((f, i) => `<li class="${f.sev}">${f.mesh ? `<code>${esc(f.mesh)}</code> ` : ''}${esc(f.text)}${f.frame != null ? ` <button data-frame="${f.frame}">see frame ${f.frame}</button>` : ''}${/^(lod|.*_l[12])/.test(f.mesh || '') ? ` <button data-lod="${/l2|lod2/.test(f.mesh) ? 2 : 1}">show</button>` : ''}</li>`).join('') : '<li class="ok">nothing found</li>';
   card.innerHTML = `<h2>${esc(a.name)}</h2><div class="id">${esc(a.id)}</div>${nums}
@@ -545,7 +551,7 @@ function drawBar() {
     <div class="grp"><label>Stage</label><select class="stage">${opt('studio', S.stage, 'studio')}${opt('map', S.stage, 'on the map')}</select>
       <label>Light</label><select class="light">${Object.keys(LIGHTS).map((k) => opt(k, S.light)).join('')}</select>
       ${S.stage === 'map' ? `<label class="chk"><input type="checkbox" data-k="grass" ${S.grass ? 'checked' : ''}>grass</label><label class="chk"><input type="checkbox" data-k="trees" ${S.trees ? 'checked' : ''}>trees</label>` : `<label class="chk"><input type="checkbox" data-k="plate" ${S.plate ? 'checked' : ''}>plate</label>`}</div>
-    ${a.kind === 'char' || a.kind === 'clip' ? `<div class="grp">
+    ${soldierish(a) ? `<div class="grp">
       ${a.kind === 'char' ? `<label>Pose</label><select class="clip">${opt('', S.clip || '', 'game blend')}${clipNames.map((c) => opt(c, S.clip)).join('')}</select>` : `<label>Class</label><select class="cls">${CLASS_NAMES.map((c, i) => opt(i, S.cls, c.toLowerCase())).join('')}</select>`}
       <select class="team">${opt(0, S.team, 'north')}${opt(1, S.team, 'south')}</select>
       ${clip ? `<label class="chk"><input type="checkbox" data-k="bare" ${S.bare ? 'checked' : ''}>no weapon</label>` : `<select class="stance">${['stand', 'crouch', 'prone'].map((s) => opt(s, S.stance)).join('')}</select>
@@ -631,6 +637,7 @@ function applyLight() {
 // the levels drawn this frame (read back from what the game chose), for the readout and the row's labels
 function drawnLevels() {
   const a = asset(); if (!a) return [];
+  if (isPrim(a)) return soldiers.map((s) => s.lod ?? null);   // (auto: writeSoldier's pick by distance isn't written back)
   if (a.kind === 'char' || a.kind === 'clip') return soldiers.map((s) => BF.chars.charFrame.list.find((e) => abs(e.x - s.x) < 1e-3 && abs(e.z - s.z) < 1e-3)?.lod ?? null);
   if (vehs.length) return vehs.map((v) => v.lod ?? null);
   return meshes.length ? [...new Set(meshes.map((m) => m.lod))] : [];
@@ -652,7 +659,7 @@ function drawn() {
     const p = src && R.project(src.x, src.y + (E.hi[1] - E.lo[1]) + 0.25, src.z, proj);
     d.hidden = !p; if (!p) return;
     d.style.transform = `translate(${round(p.x)}px, ${round(p.y)}px) translate(-50%, -100%)`;
-    const fb = BF.primitiveSoldiers && (a.kind === 'char' || a.kind === 'clip') ? fallbackTris(i, S.weapon) : null;   // (BF.primitiveSoldiers: the primitive soldier drawn)
+    const fb = BF.primitiveSoldiers && soldierish(a) ? fallbackTris(i, S.weapon) : null;   // (BF.primitiveSoldiers: the primitive soldier drawn)
     d.textContent = fb != null ? `L${i} · fallback ${fmt(fb)} tris` : `L${i}${a.tris ? ` · ${fmt(a.tris[i])} tris` : ''}`; d.style.color = LOD_COL[i];
   });
 }
