@@ -10,7 +10,7 @@ import {
 } from '../shared/sim.js';
 import {
   VT, VW, VDEF, SEATS_MAX, isHeli, createVehicle, stepVehicle, gondolaCycle, gondolaPlace, stepSeat, newVehEvent, seatWorld, seatMuzzle, seatAim, shotSpread,
-  rayVehicle, distToVehicle, toWorld, writeVehFull, heliPush, boatSolid, parkedPush, isParked, wirePose,
+  rayVehicle, distToVehicle, groundTilt, toWorld, writeVehFull, heliPush, boatSolid, parkedPush, isParked, wirePose,
 } from '../shared/vehicles.js';
 import { extraVehicleSpawns } from './vehicle-spots.js';
 import { C, S, E, HIT, HELLO_FLAG, Writer, Reader, readInput, readHello, writeSelf, writeEnv, readLongStr } from '../shared/protocol.js';
@@ -42,7 +42,7 @@ export const BOT_NAMES = ['Viper', 'Rook', 'Atlas', 'Kestrel', 'Nomad', 'Grim', 
   'Jinx', 'Onyx', 'Raven', 'Dune', 'Flint', 'Ghost', 'Bishop', 'Cobra', 'Sparrow', 'Lynx', 'Vega', 'Wolf', 'Zulu', 'Rex',
   'Kilo', 'Ozzy', 'Pike', 'Quill', 'Shade', 'Torch'];
 const RIFLE_VS_VEH = [0.5, 6, 4, 0, 4, 1, 0.6, 4, 5, 5]; // rifle bullet damage per vehicle type (VT order)
-const VHIST = 6; // tick, x, y, z, yaw, turret
+const VHIST = 8; // tick, x, y, z, yaw, turret, pitch, roll (the hull's tilt: hullTilt)
 const lsTmp = [0, 0, 0], NO_LEAN = [0, 0, 0], eyeTmp = [0, 0, 0], pelletTmp = [0, 0, 0], guideM = [0, 0, 0], guideA = [0, 0, 0];
 const PHIST = 8; // a soldier's: tick, x, y, z, stance, alive, lean, yaw
 
@@ -198,7 +198,7 @@ export class Game {
   makeVehicle(id, sp) {
     const g = this.map.heightAt(sp.x, sp.z), y = VDEF[sp.type].boat ? Math.max(WATER_LEVEL, g + VDEF[sp.type].draft) : g + (isHeli(sp.type) ? 0 : 0.05);   // (a boat: afloat)
     const v = createVehicle(id, sp.type, sp.team, sp.x, y, sp.z, sp.yaw);
-    v.spawn = sp; v.occ = Array(SEATS_MAX).fill(-1); v.hist = new Float32Array(HISTORY_TICKS * VHIST);
+    v.spawn = sp; v.occ = Array(SEATS_MAX).fill(-1); v.hist = new Float32Array(HISTORY_TICKS * VHIST); v.tilt = [0, 0]; v.tiltKey = [NaN, 0, 0, 0, 0, 0];
     v.make = sp.team;   // the team it was built for: its model and paint, kept when the other side takes it (v.team follows the crew)
     v.stepTick = -99; v.wreckTick = 0; v.wreckUntil = 0; v.hidden = 0; v.lastDamageTick = -9999; v.lastAttacker = -1; v.emptySince = this.tick || 0;
     v.claim = -1; v.claimUntil = 0;
@@ -1075,9 +1075,11 @@ export class Game {
       // burning wreck-in-progress & slow self repair
       if (v.hp < D.hp * 0.25) this.damageVehicle(v, D.hp * 0.03 * DT, this.players.get(v.lastAttacker) || null, KW.WRECK, true);
       else if (this.tick - v.lastDamageTick > 10 * TICK_RATE && v.hp < D.hp * 0.6) v.hp += D.hp * 0.02 * DT;
-      // lag-comp history
+      // lag-comp history (with the hull's tilt, so shots meet the box tilted as the vehicle is drawn)
+      this.hullTilt(v);
       const h = (this.tick % HISTORY_TICKS) * VHIST;
       v.hist[h] = this.tick; v.hist[h + 1] = v.x; v.hist[h + 2] = v.y; v.hist[h + 3] = v.z; v.hist[h + 4] = v.yaw; v.hist[h + 5] = v.turret;
+      v.hist[h + 6] = v.tilt[0]; v.hist[h + 7] = v.tilt[1];
     }
   }
 
@@ -1086,7 +1088,20 @@ export class Game {
     const a = (((t0 % HISTORY_TICKS) + HISTORY_TICKS) % HISTORY_TICKS) * VHIST;
     const H = v.hist;
     if (H[a] !== t0) return v;
-    return { ...v, x: H[a + 1], y: H[a + 2], z: H[a + 3], yaw: H[a + 4], turret: H[a + 5] };
+    return { ...v, x: H[a + 1], y: H[a + 2], z: H[a + 3], yaw: H[a + 4], turret: H[a + 5], tilt: [H[a + 6], H[a + 7]] };
+  }
+  // the hull's tilt [pitch, roll] as the clients draw it (groundTilt: the ground's under a tank or jeep, worked out
+  // again only when it has moved or the ground changed; the sim's own for a helicopter or boat; level for a cable car
+  // or an emplacement), for rayVehicle and distToVehicle
+  hullTilt(v) {
+    const D = VDEF[v.type], t = v.tilt;
+    if (D.cable || D.fixed) { t[0] = 0; t[1] = 0; return t; }
+    if (!D.ground) { t[0] = v.pitch || 0; t[1] = v.roll || 0; return t; }
+    const k = v.tiltKey, seq = this.craterSeq || 0, air = v.onGround ? 1e9 : v.vy;   // (in the air the tilt follows vy)
+    if (k[0] === v.x && k[1] === v.z && k[2] === v.yaw && k[3] === v.y && k[4] === air && k[5] === seq) return t;
+    k[0] = v.x; k[1] = v.z; k[2] = v.yaw; k[3] = v.y; k[4] = air; k[5] = seq;
+    groundTilt(this.map, v, t);
+    return t;
   }
 
   damageVehicle(v, amount, attacker, kw, silent = false) {
@@ -1221,7 +1236,7 @@ export class Game {
     for (const v of this.vehicles) {
       if (!v.alive || v.hidden || v.id === ignoreVeh || VDEF[v.type].cable) continue;   // (bullets go through a cable car's windows)
       const h = this.vehicleAt(v, rt);
-      const hit = rayVehicle(o[0], o[1], o[2], dir[0], dir[1], dir[2], best, h.x, h.y, h.z, h.yaw, v.type);
+      const hit = rayVehicle(o[0], o[1], o[2], dir[0], dir[1], dir[2], best, h.x, h.y, h.z, h.yaw, v.type, h.tilt[0], h.tilt[1]);
       if (hit && hit.t < best) { best = hit.t; vehicle = v; rear = hit.rear; victim = null; }
     }
     let kind = world.kind === 'box' ? HIT.BOX : world.kind === 'terrain' ? HIT.TERRAIN : HIT.NONE;
@@ -1431,7 +1446,7 @@ export class Game {
         }
         for (const v of this.vehicles) {
           if (!v.alive || v.hidden || (v.id === pr.veh && this.tick - pr.born < 20)) continue;
-          const r = rayVehicle(pr.x, pr.y, pr.z, dx, dy, dz, Math.min(L, t), v.x, v.y, v.z, v.yaw, v.type);
+          const r = rayVehicle(pr.x, pr.y, pr.z, dx, dy, dz, Math.min(L, t), v.x, v.y, v.z, v.yaw, v.type, v.tilt[0], v.tilt[1]);
           if (r && r.t < t) { t = r.t; hv = v; rear = r.rear; }
         }
         if (t <= L || pr.life <= 0 || pr.y < -3) {
@@ -1523,7 +1538,7 @@ export class Game {
     const g = this.map.heightAt(x, z), top = this.map.solidAt(x, z);   // (top: the ice over frozen water)
     if (crater && y - top < 1.6 && (g > -0.8 || top > g)) {   // (on the ice: breaks it, deformCrater)
       cr = Math.round(crater[0] * 20) / 20; cd = Math.round(crater[1] * 100) / 100;
-      deformCrater(this.map, x, z, cr, cd);
+      deformCrater(this.map, x, z, cr, cd); this.craterSeq = (this.craterSeq || 0) + 1;   // (hullTilt: the ground under a vehicle may have changed)
     }
     this.evAll().u8(E.EXPLODE).u8(boom).pos(x).pos(y).pos(z).u8(Math.round(cr * 20)).u8(Math.round(cd * 100));
     for (const o of this.players.values()) {
@@ -1539,7 +1554,7 @@ export class Game {
     }
     for (const v of this.vehicles) {
       if (!v.alive || v.hidden || v.id === excludeVeh) continue;
-      const d = distToVehicle(v, x, y, z);
+      const d = distToVehicle(v, x, y, z, v.tilt[0], v.tilt[1]);
       if (d < radius * 0.8) this.damageVehicle(v, vehDmg * (1 - d / (radius * 0.8)), owner, weapon);
     }
     this.blastOwner = owner;   // credited if this brings a mast down on someone

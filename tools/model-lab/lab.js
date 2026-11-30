@@ -12,7 +12,10 @@ import { mat4 } from '/fieldkit/core/math.js';
 import { weaponLook } from '/js/models.js';
 import { PART_SCALE, partAt } from '/lab/parts.js';
 import { lathe } from '/fieldkit/gfx/geometry.js';
-import { CLASS_NAMES, WEAPONS, PRIMARIES, OPTICS, GRIPS, MUZZLES, attByte, primaryWith } from '/shared/constants.js';
+import { CLASS_NAMES, WEAPONS, PRIMARIES, OPTICS, GRIPS, MUZZLES, attByte, primaryWith, PLAYER } from '/shared/constants.js';
+import { VDEF, hullCorners } from '/shared/vehicles.js';
+import { SIGNATURE } from '/shared/map.js';
+import { cssSize } from '/js/layout.js';
 
 const { PI, sin, cos, atan2, asin, hypot, max, min, round, log, exp, abs } = Math;
 const until = (cond) => new Promise((done) => { const t = setInterval(() => { if (cond()) { clearInterval(t); done(); } }, 100); });
@@ -33,6 +36,8 @@ const S = {
   play: true, u: 0, speed: 1, clip: null, bare: true,
   stance: 'stand', walk: 0, way: 0, ads: false,   // way: the game blend's travel, degrees off the facing (+ right: strafing, 180 backing)
   weapon: 0, team: 0, cls: 0,
+  hitboxes: (() => { try { return localStorage.getItem('gl.lab.hitboxes') === '1'; } catch { return false; } })(),   // the asset's hitboxes drawn over it (kept as gl.lab.hitboxes)
+  vPitch: 0, vRoll: 0,     // a vehicle's tilt (degrees: the front up, the right side up), as a slope or a bank would have it
   drive: false, lamps: false, tint: false, backFaces: false, grass: false, trees: false, light: 'noon',
   plate: (() => { try { return localStorage.getItem('gl.lab.plate') !== '0'; } catch { return true; } })(),   // the studio's round platform under the asset (kept as gl.lab.plate)   // (off at first: a meadow's grass hides a tank, a wood the chapel)
   stage: (() => { try { return localStorage.getItem('gl.lab.stage') || 'studio'; } catch { return 'studio'; } })(),   // 'studio': the asset alone on a round platform in empty space; 'map': on the level's ground, as in the game
@@ -137,6 +142,7 @@ R.render = (f) => {
   else f.cam = { ...f.cam, fov: camFov() };
   if (S.view === 'fp') f.cam.vmFov = 1.12 - (S.fpAds ? 0.25 : 0);   // (the weapon's own lens, as main.js narrows it aimed)
   render(f);
+  drawHits();
   if (S.shot) takeShot();
   drawn();
 };
@@ -241,7 +247,7 @@ function frame(now) {
         clip, clipU: S.u, bare: clip ? S.bare : false, lod: lod ?? undefined });   // (S.bare starts on, a clip's own arms; then the user's)
     } else if (a.kind === 'veh' && VEH[a.id.slice(4)]) {
       const [type, make] = VEH[a.id.slice(4)];
-      vehs.push(Object.assign(vehPool[i] ||= {}, { id: 'lab' + i, type, team: make, make, x: ox, y: oy + (type === 4 ? 0.55 : 0), z: oz, yaw, pitch: 0, roll: 0, alive: true,
+      vehs.push(Object.assign(vehPool[i] ||= {}, { id: 'lab' + i, type, team: make, make, x: ox, y: oy + (type === 4 ? 0.55 : 0), z: oz, yaw, pitch: S.vPitch * PI / 180, roll: S.vRoll * PI / 180, alive: true,
         turret: yaw, gun: 0, recoil: 0, lights: S.lamps, wheel: driveWheel, steer: 0, rotor, throttle: S.drive ? 1 : 0, fuel: 1, forceLod: lod ?? undefined }));   // (recoil: the barrel's offset - left out, the tank's barrel was NaN and not drawn)
     } else {
       const L = layout(a), base = a.id.slice(a.id.indexOf(':') + 1);
@@ -257,13 +263,91 @@ function frame(now) {
       }
     }
   });
+  hitShapes(a, clip);
   const fp = S.view === 'fp' && heldOf(a);
-  if (fp) { soldiers.length = 0; vehs.length = 0; meshes.length = 0; }   // (first person: the weapon is in the player's hands, nothing on the stage)
+  if (fp) { hits.length = 0; soldiers.length = 0; vehs.length = 0; meshes.length = 0; }   // (first person: the weapon is in the player's hands, nothing on the stage)
   BF.debugViewModel = fp ? { ...fp, ads: S.fpAds ? 1 : 0, reload: S.fpReload } : null;
   BF.debugSoldiers = soldiers; BF.debugVehicles = vehs; BF.debugMeshes = S.stage === 'studio' && S.plate ? meshes.concat(platform(E, levels.length)) : meshes;
   R.shadowOrigin = S.stage === 'studio' ? stageAt : null; stageAt[0] = stage.x; stageAt[1] = stage.y; stageAt[2] = stage.z;
   if (R.skip.clouds && R.cloudDome && R.cloudDome !== clearedDome && R.clearCloudDome()) clearedDome = R.cloudDome;
   holdCam();
+}
+// The hitboxes (the bar's 'hitboxes', key x): what the server's shots test, drawn as wireframes over the frame. A
+// soldier's are rayPlayer's in shared/sim.js - a head box and a body box, upright in the world (they don't turn with
+// the soldier), by stance (a clip's from its name: crouch*, prone / crawl; the rest standing); a vehicle's is
+// rayVehicle's hull box in shared/vehicles.js (VDEF half and cy, turned and tilted with the hull: the bar's pitch and
+// roll), with its collision circles
+// (VDEF circles, radius) on the ground; a signature prop's its collider (SIGNATURE in shared/map.js) turned with it.
+// Head red, body and hull yellow, circles blue.
+const hits = [];   // { pts: 8 corners (x0 y0 z0 ... ) | ring: [x, y, z, r], col }
+const HIT_COL = { head: '#ff4d38', body: '#ffd127', ring: '#4db8ff' };
+function stanceOf(clip) {
+  if (clip) return /^(prone|crawl|death_prone)/.test(clip) ? 2 : /^crouch|death_crouch/.test(clip) ? 1 : 0;
+  return S.stance === 'prone' ? 2 : S.stance === 'crouch' ? 1 : 0;
+}
+const aabb = (x0, y0, z0, x1, y1, z1) => [x0, y0, z0, x1, y0, z0, x1, y0, z1, x0, y0, z1, x0, y1, z0, x1, y1, z0, x1, y1, z1, x0, y1, z1];
+function hitShapes(a, clip) {
+  hits.length = 0;
+  if (!S.hitboxes) return;
+  if (a.kind === 'char' || a.kind === 'clip') {
+    const st = stanceOf(clip);
+    for (const s of soldiers) {
+      const { x: px, y: py, z: pz } = s;
+      if (st === 2) {   // (rayPlayer's prone boxes)
+        hits.push({ pts: aabb(px - 0.15, py + 0.18, pz - 0.15, px + 0.15, py + 0.5, pz + 0.15), col: HIT_COL.head });
+        hits.push({ pts: aabb(px - 0.6, py, pz - 0.6, px + 0.6, py + 0.35, pz + 0.6), col: HIT_COL.body });
+        continue;
+      }
+      const headY = py + (st ? PLAYER.crouchEye : PLAYER.eye), r = 0.3;
+      hits.push({ pts: aabb(px - 0.15, headY - 0.14, pz - 0.15, px + 0.15, headY + 0.18, pz + 0.15), col: HIT_COL.head });
+      hits.push({ pts: aabb(px - r, py, pz - r, px + r, headY - 0.14, pz + r), col: HIT_COL.body });
+    }
+  } else if (vehs.length) {
+    for (const v of vehs) {
+      const D = VDEF[v.type]; if (!D?.half) continue;
+      const c = cos(v.yaw), s = sin(v.yaw);
+      hits.push({ pts: hullCorners(v, v.type, v.pitch, v.roll), col: HIT_COL.body });
+      for (const oz of D.circles || []) hits.push({ ring: [v.x - s * oz, v.y, v.z - c * oz, D.radius], col: HIT_COL.ring });
+    }
+  } else if (a.kind === 'prop') {
+    const sig = SIGNATURE[a.id.slice(5)]; if (!sig) return;
+    const L = layout(a), n = lodsOf(a).length, E = extent(a), across = rowStep(E), yaw = S.turn + PI;
+    for (let i = 0; i < n; i++) {
+      mat4.compose(tmpM, stage.x + (i - (n - 1) / 2) * across, stage.y - L.lo[1], stage.z, yaw, 0, 0, 1, 1, 1);
+      const [lo, hi] = sig, b = aabb(lo[0], lo[1], lo[2], hi[0], hi[1], hi[2]), pts = [];
+      for (let k = 0; k < 24; k += 3) { const x = b[k], y = b[k + 1], z = b[k + 2], m = tmpM; pts.push(m[0] * x + m[4] * y + m[8] * z + m[12], m[1] * x + m[5] * y + m[9] * z + m[13], m[2] * x + m[6] * y + m[10] * z + m[14]); }
+      hits.push({ pts, col: HIT_COL.body });
+    }
+  }
+}
+// drawn on a canvas over the frame, after each render, through the frame's own view-projection (lines clipped at the
+// near plane)
+const hitCanvas = el('canvas', { id: 'ml-hits' }, document.body), hctx = hitCanvas.getContext('2d');
+const EDGES = [0, 1, 1, 2, 2, 3, 3, 0, 4, 5, 5, 6, 6, 7, 7, 4, 0, 4, 1, 5, 2, 6, 3, 7];
+const clipOfPt = (x, y, z, o) => { const m = R.viewProj; o[0] = m[0] * x + m[4] * y + m[8] * z + m[12]; o[1] = m[1] * x + m[5] * y + m[9] * z + m[13]; o[2] = m[3] * x + m[7] * y + m[11] * z + m[15]; return o; };
+const ca = [0, 0, 0], cb = [0, 0, 0];
+function drawHits() {
+  const cs = cssSize(R.canvas), dpr = devicePixelRatio || 1, W = round(cs.w * dpr), H = round(cs.h * dpr);
+  if (hitCanvas.width !== W || hitCanvas.height !== H) { hitCanvas.width = W; hitCanvas.height = H; }
+  hctx.clearRect(0, 0, W, H);
+  if (!hits.length) return;
+  const NEAR = 0.05, seg = (ax, ay, az, bx, by, bz) => {
+    clipOfPt(ax, ay, az, ca); clipOfPt(bx, by, bz, cb);
+    if (ca[2] < NEAR && cb[2] < NEAR) return;
+    if (ca[2] < NEAR || cb[2] < NEAR) {   // (cut at the near plane)
+      const [p, q] = ca[2] < NEAR ? [ca, cb] : [cb, ca], t = (NEAR - p[2]) / (q[2] - p[2]);
+      for (let k = 0; k < 3; k++) p[k] += (q[k] - p[k]) * t;
+    }
+    hctx.moveTo((ca[0] / ca[2] * 0.5 + 0.5) * W, (0.5 - ca[1] / ca[2] * 0.5) * H);
+    hctx.lineTo((cb[0] / cb[2] * 0.5 + 0.5) * W, (0.5 - cb[1] / cb[2] * 0.5) * H);
+  };
+  hctx.lineWidth = 1.5 * dpr;
+  for (const h of hits) {
+    hctx.beginPath(); hctx.strokeStyle = h.col;
+    if (h.pts) { const P = h.pts; for (let e = 0; e < EDGES.length; e += 2) { const i = EDGES[e] * 3, j = EDGES[e + 1] * 3; seg(P[i], P[i + 1], P[i + 2], P[j], P[j + 1], P[j + 2]); } }
+    else { const [x, y, z, r] = h.ring, N = 32; for (let k = 0; k < N; k++) { const u = k / N * PI * 2, w = (k + 1) / N * PI * 2; seg(x + cos(u) * r, y + 0.02, z + sin(u) * r, x + cos(w) * r, y + 0.02, z + sin(w) * r); } }
+    hctx.stroke();
+  }
 }
 // The studio's platform: one flat 48-sided disc under the asset (the row of levels too), its top at the stage's ground,
 // polished (MAT.POLISH: a glossy sheen mirroring the sky) - a mesh of the lab's own (lab_disc: the engine's lathe, as
@@ -448,7 +532,8 @@ function drawBar() {
   bar.innerHTML = `
     <div class="grp"><label>Detail</label>${['auto', 0, 1, 2, 'row'].map((v) => `<button data-lod="${v}" class="${String(S.lod) === String(v) ? 'on' : ''}">${v === 'auto' ? 'Auto' : v === 'row' ? 'All three' : `L${v}`}</button>`).join('')}
       <label class="chk"><input type="checkbox" data-k="tint" ${S.tint ? 'checked' : ''}>tint</label>
-      <label class="chk" title="draw the faces turned away from the camera too, in magenta: inside-out or one-sided surfaces"><input type="checkbox" data-k="backFaces" ${S.backFaces ? 'checked' : ''}>back faces</label></div>
+      <label class="chk" title="draw the faces turned away from the camera too, in magenta: inside-out or one-sided surfaces"><input type="checkbox" data-k="backFaces" ${S.backFaces ? 'checked' : ''}>back faces</label>
+      <label class="chk" title="the hitboxes shots are tested against, as wireframes: head red, body / hull yellow, a vehicle's collision circles blue (x)"><input type="checkbox" data-k="hitboxes" ${S.hitboxes ? 'checked' : ''}>hitboxes</label></div>
     <div class="grp"><label>Distance</label><input type="range" class="dist" min="0" max="1000" value="0"><span class="distv"></span><span class="lodv"></span></div>
     <div class="grp"><label>Turn</label><input type="range" class="spin" min="-100" max="100" value="${round(S.spin / 1.2 * 100)}"><button class="front">front</button><button class="fit">fit</button></div>
     <div class="grp"><label>View</label>${Object.keys(VIEWS).map((v) => `<button data-view="${v}" class="${S.view === v ? 'on' : ''}">${v}</button>`).join('')}${S.notes[a.id]?.view ? `<button data-view="note" class="${S.view === 'note' ? 'on' : ''}" title="the view the note was written at">note</button>` : ''}
@@ -471,9 +556,11 @@ function drawBar() {
     ${C ? `<div class="grp"><button class="play">${S.play ? 'Pause' : 'Play'}</button><button class="prev">◀</button><button class="next">▶</button>
       <input type="range" class="scrub" min="0" max="1000" value="${round(S.u * 1000)}"><span class="framev"></span>
       <select class="speed">${[0.1, 0.25, 0.5, 1, 2].map((v) => opt(v, S.speed, `${v}×`)).join('')}</select></div>` : ''}
-    ${a.kind === 'veh' && VEH[a.id.slice(4)] ? `<div class="grp"><label class="chk"><input type="checkbox" data-k="drive" ${S.drive ? 'checked' : ''}>wheels / rotors turning</label><label class="chk"><input type="checkbox" data-k="lamps" ${S.lamps ? 'checked' : ''}>lamps on</label></div>` : ''}`;
+    ${a.kind === 'veh' && VEH[a.id.slice(4)] ? `<div class="grp"><label class="chk"><input type="checkbox" data-k="drive" ${S.drive ? 'checked' : ''}>wheels / rotors turning</label><label class="chk"><input type="checkbox" data-k="lamps" ${S.lamps ? 'checked' : ''}>lamps on</label>
+      <label title="the hull's tilt: front up (+) or down, as on a slope or a helicopter pitching">pitch</label><input type="range" class="vpitch" min="-30" max="30" value="${S.vPitch}"><span class="vpitchv">${S.vPitch}°</span>
+      <label title="the hull's tilt: right side up (+) or down, as across a slope or a helicopter banking">roll</label><input type="range" class="vroll" min="-30" max="30" value="${S.vRoll}"><span class="vrollv">${S.vRoll}°</span></div>` : ''}`;
   bar.querySelectorAll('[data-lod]').forEach((b) => b.onclick = () => setLod(b.dataset.lod === 'auto' || b.dataset.lod === 'row' ? b.dataset.lod : +b.dataset.lod));
-  bar.querySelectorAll('[data-k]').forEach((b) => b.onchange = () => { S[b.dataset.k] = b.checked; if (b.dataset.k === 'plate') try { localStorage.setItem('gl.lab.plate', S.plate ? '1' : '0'); } catch { /* no storage */ } applyToggles(); });
+  bar.querySelectorAll('[data-k]').forEach((b) => b.onchange = () => { S[b.dataset.k] = b.checked; if (b.dataset.k === 'plate' || b.dataset.k === 'hitboxes') try { localStorage.setItem(`gl.lab.${b.dataset.k}`, S[b.dataset.k] ? '1' : '0'); } catch { /* no storage */ } applyToggles(); });
   const on = (sel, ev, fn) => { const e = bar.querySelector(sel); if (e) e.addEventListener(ev, () => fn(e)); };
   on('.dist', 'input', (e) => { S.cam.dist = exp(log(0.8) + (+e.value / 1000) * (log(400) - log(0.8))); });
   on('.spin', 'input', (e) => { S.spin = +e.value / 100 * 1.2; });
@@ -498,6 +585,8 @@ function drawBar() {
   on('.prev', 'click', () => step(-1)); on('.next', 'click', () => step(1));
   on('.scrub', 'input', (e) => { S.play = false; S.u = min(0.9999, +e.value / 1000); bar.querySelector('.play').textContent = 'Play'; });
   on('.speed', 'change', (e) => { S.speed = +e.value; });
+  on('.vpitch', 'input', (e) => { S.vPitch = +e.value; bar.querySelector('.vpitchv').textContent = `${S.vPitch}°`; });
+  on('.vroll', 'input', (e) => { S.vRoll = +e.value; bar.querySelector('.vrollv').textContent = `${S.vRoll}°`; });
   syncDist();
 }
 // the card's Measured list (the server runs measure.js on the asset; a rebuilt mesh is measured again)
@@ -616,6 +705,7 @@ addEventListener('keydown', (e) => {   // (capture: the game's own input stops k
   else if (/^[0-2]$/.test(e.key)) setLod(+e.key);
   else if (e.key === 'a') setLod('auto');
   else if (e.key === 'r') setLod('row');
+  else if (e.key === 'x') { S.hitboxes = !S.hitboxes; try { localStorage.setItem('gl.lab.hitboxes', S.hitboxes ? '1' : '0'); } catch { /* no storage */ } drawBar(); }
   else if (e.key === 'h') document.body.classList.toggle('ml-bare');   // the panels out of the way
   else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
     const shown = [...list.querySelectorAll('.ml-item')], i = shown.findIndex((b) => b.classList.contains('on'));

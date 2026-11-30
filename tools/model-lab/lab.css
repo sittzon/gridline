@@ -2,6 +2,7 @@
 #menu, #hud, #deploy, #conn, #pause, #touch, #unlockHint, #bigmap, canvas#overlay { display: none !important; }
 #ml-view { position: fixed; inset: 0; z-index: 900; touch-action: none; cursor: grab; }
 #ml-view:active { cursor: grabbing; }
+#ml-hits { position: fixed; left: 0; top: 0; width: 100vw; height: 100vh; z-index: 900; pointer-events: none; }
 #ml-labels { position: fixed; inset: 0; z-index: 901; pointer-events: none; }
 #ml-labels div { position: absolute; left: 0; top: 0; font: 600 12px var(--mono); text-shadow: 0 1px 3px #000, 0 0 2px #000; white-space: nowrap; }
 #ml-panel, #ml-card, #ml-bar { position: fixed; z-index: 902; background: var(--panel); color: var(--fg); font: 13px var(--font); border: 1px solid var(--line); box-sizing: border-box; }

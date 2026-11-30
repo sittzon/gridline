@@ -328,14 +328,26 @@ export function groundTilt(map, v, out = [0, 0]) {
   return out;
 }
 
-// Ray vs oriented vehicle hull. Returns {t, rear} or null.
-export function rayVehicle(ox, oy, oz, dx, dy, dz, maxT, vx, vy, vz, yaw, type) {
-  const D = VDEF[type];
-  const c = Math.cos(yaw), s = Math.sin(yaw);
-  const rx = ox - vx, ry = oy - (vy + D.cy), rz = oz - vz;
-  // local: x = dot(rel, right), z = dot(rel, fwd)
-  const lo = [rx * c - rz * s, ry, -rx * s - rz * c];
-  const ld = [dx * c - dz * s, dy, -dx * s - dz * c];
+// The hull box (VDEF half, its middle cy over the vehicle's origin) turns with the vehicle as it is drawn: yaw, then
+// pitch (positive: the front up) and roll (positive: the right side up) about the origin - mat4.compose's Ry Rx Rz.
+// The tilt is groundTilt's: the ground's under a tank or jeep, the sim's own for a helicopter or boat; none for an
+// emplacement. HULL holds the turn into the hull's frame (rows: right, up, forward).
+const HULL = new Float64Array(9);
+function hullFrame(yaw, pitch, roll) {
+  const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch), cr = Math.cos(roll), sr = Math.sin(roll);
+  // the columns of R = Ry Rx Rz (the model's axes in the world); forward is the model's -z
+  HULL[0] = cy * cr + sy * sp * sr; HULL[1] = cp * sr; HULL[2] = -sy * cr + cy * sp * sr;
+  HULL[3] = -cy * sr + sy * sp * cr; HULL[4] = cp * cr; HULL[5] = sy * sr + cy * sp * cr;
+  HULL[6] = -sy * cp; HULL[7] = sp; HULL[8] = -cy * cp;
+  return HULL;
+}
+// Ray vs the vehicle's hull box, turned and tilted with it. Returns {t, rear} or null.
+export function rayVehicle(ox, oy, oz, dx, dy, dz, maxT, vx, vy, vz, yaw, type, pitch = 0, roll = 0) {
+  const D = VDEF[type], H = hullFrame(yaw, pitch, roll);
+  const rx = ox - vx, ry = oy - vy, rz = oz - vz;
+  // local: x = along right, y = along up less the box's middle, z = along forward
+  const lo = [H[0] * rx + H[1] * ry + H[2] * rz, H[3] * rx + H[4] * ry + H[5] * rz - D.cy, H[6] * rx + H[7] * ry + H[8] * rz];
+  const ld = [H[0] * dx + H[1] * dy + H[2] * dz, H[3] * dx + H[4] * dy + H[5] * dz, H[6] * dx + H[7] * dy + H[8] * dz];
   let tmin = 0, tmax = maxT;
   for (let i = 0; i < 3; i++) {
     const h = D.half[i];
@@ -350,15 +362,24 @@ export function rayVehicle(ox, oy, oz, dx, dy, dz, maxT, vx, vy, vz, yaw, type) 
   return { t: tmin, rear: hz < -D.half[2] * 0.55 };
 }
 
-// distance from a point to the vehicle hull (approx, for explosions)
-export function distToVehicle(v, x, y, z) {
-  const D = VDEF[v.type];
-  const c = Math.cos(v.yaw), s = Math.sin(v.yaw);
-  const rx = x - v.x, ry = y - (v.y + D.cy), rz = z - v.z;
-  const l = [rx * c - rz * s, ry, -rx * s - rz * c];
+// distance from a point to the vehicle's hull box (for explosions; tilted as rayVehicle's when given)
+export function distToVehicle(v, x, y, z, pitch = 0, roll = 0) {
+  const D = VDEF[v.type], H = hullFrame(v.yaw, pitch, roll);
+  const rx = x - v.x, ry = y - v.y, rz = z - v.z;
+  const l = [H[0] * rx + H[1] * ry + H[2] * rz, H[3] * rx + H[4] * ry + H[5] * rz - D.cy, H[6] * rx + H[7] * ry + H[8] * rz];
   let d2 = 0;
   for (let i = 0; i < 3; i++) { const e = Math.max(0, Math.abs(l[i]) - D.half[i]); d2 += e * e; }
   return Math.sqrt(d2);
+}
+// the corners of the hull box in the world (8 x [x, y, z]: bottom four, then top four), for drawing it
+export function hullCorners(v, type, pitch = 0, roll = 0, out = []) {
+  const D = VDEF[type], H = hullFrame(v.yaw, pitch, roll);
+  let k = 0;
+  for (const ly of [-1, 1]) for (const [lx, lz] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+    const a = lx * D.half[0], b = D.cy + ly * D.half[1], c = lz * D.half[2];   // (local right, up, forward: world = its transpose)
+    out[k++] = v.x + H[0] * a + H[3] * b + H[6] * c; out[k++] = v.y + H[1] * a + H[4] * b + H[7] * c; out[k++] = v.z + H[2] * a + H[5] * b + H[8] * c;
+  }
+  return out;
 }
 
 // ---------- simulation ----------

@@ -3231,7 +3231,7 @@ function traceLocal(o, d, range, ignoreVeh = -1) {
   }
   for (const v of G.vehicles.values()) {
     if (!v.alive || v.id === ignoreVeh || VDEF[v.type].cable) continue;
-    const h = rayVehicle(o[0], o[1], o[2], d[0], d[1], d[2], best, v.x, v.y, v.z, v.yaw, v.type);
+    const h = rayVehicle(o[0], o[1], o[2], d[0], d[1], d[2], best, v.x, v.y, v.z, v.yaw, v.type, v.pitch || 0, v.roll || 0);   // (tilted as drawn, as the server tests it)
     if (h && h.t < best) { best = h.t; kind = HIT.BOX; surface = SURFACE.METAL; n = [-d[0], -d[1], -d[2]]; color = [0.3, 0.3, 0.28]; }
   }
   const x = o[0] + d[0] * best, y = o[1] + d[1] * best, z = o[2] + d[2] * best;
