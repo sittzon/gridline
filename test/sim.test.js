@@ -1720,7 +1720,7 @@ test('seed ceiling: with seedMax the rotation stays in 1..seedMax and higher see
 test('level balance: wrecked vehicles come back sooner for the side behind on tickets, later for the leader, the same for both', async () => {
   const { VT, VDEF } = await import('../shared/vehicles.js');
   const { TICK_RATE } = await import('../shared/constants.js');
-  // the rule rides in a saved map (East Glen's, a hand-crafted level since removed): seed 1337 saved with it, then 18
+  // the rule rides in a saved map (East Glen's, a base map since removed): seed 1337 saved with it, then 18
   const { saveLevel } = await import('../tools/save-map.js'), { loadSavedMaps } = await import('../server/library.js');
   const fs = await import('node:fs'), os = await import('node:os'), path = await import('node:path');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gridline-rule-'));

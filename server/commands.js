@@ -57,7 +57,7 @@ export function runCommand(game, c, ctx = {}) {
     const choice = String(c.level ?? c.seed ?? '').trim().toLowerCase() === 'next' ? 'next' : c.level ?? c.seed;
     let key = parseLevelKey(choice);
     if (key === null && choice !== 'next' && isSavedMap(`map:${String(choice ?? '').trim().toLowerCase()}`)) key = `map:${String(choice).trim().toLowerCase()}`;   // a saved map by its file name alone
-    if (choice !== 'next' && key === null) return { ok: false, error: 'Choose a seed, a listed hand-crafted level, a saved map, or next' };
+    if (choice !== 'next' && key === null) return { ok: false, error: 'Choose a seed, a listed base map, a saved map, or next' };
     if (isSavedMap(key)) {
       if (admin && ctx.readSavedMap) {   // read and checked now, so the file as it is on disk is the one played
         try { game.savedMaps.set(key, ctx.readSavedMap(key, { dir: ctx.mapsDir, log })); }

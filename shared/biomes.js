@@ -1,7 +1,7 @@
 // Biomes: what kind of land a battlefield is. One description every system reads - the map generator (terrain,
 // water, vegetation, which settlements and landmarks it builds), the renderer (terrain and grass palette), and later
 // weather, sound, vehicles and camouflage. A generated level's biome comes from its seed (biomeOf), like its name, so
-// server and clients agree without a word on the wire; an authored level names its own (levels.js: biome).
+// server and clients agree without a word on the wire; a base map names its own (levels.js: biome).
 //
 // Built: the European countryside, alpine winter, the desert, the archipelago (islands) and alpine summer. The others are listed with weight 0 (never picked)
 // and come in as they're implemented (see the biome plan).

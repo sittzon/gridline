@@ -395,7 +395,7 @@ export class Lobby {
   }
   list() { return [...this.matches.values()].filter((m) => m.public).map((m) => this.summary(m)); }
   // the maps a match can be made on, for the title's create form: the house rotation and the saved maps
-  // (not the authored levels: those are the editor's starting points) (any seed up to seedMax is allowed too)
+  // (not the base maps: those are the editor's starting points) (any seed up to seedMax is allowed too)
   levelChoices() {
     const g = this.house?.game;
     if (!g) return { levels: [], seedMax: 0 };

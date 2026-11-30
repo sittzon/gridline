@@ -23,7 +23,7 @@ import { MAPS_DIR } from '../../server/library.js';
 import { TICK_RATE } from '../../shared/constants.js';
 import { BIOMES } from '../../shared/biomes.js';
 import { decodeMap } from '../../shared/mapfile.js';
-import { AUTHORED_LEVELS, parseLevelKey, isSavedMap } from '../../shared/levels.js';
+import { BASE_MAPS, parseLevelKey, isSavedMap } from '../../shared/levels.js';
 import { LIMITS } from '../../server/mapcheck.js';
 import { Doc, Conflict } from './document.js';
 import { Refused } from './model.js';
@@ -57,7 +57,7 @@ const HEADERS = {
 // a key as a game takes it -> what Doc.open takes
 export function openingOf(level) {
   const key = parseLevelKey(level);
-  if (key === null) throw new Refused(`"${level}" is not a seed, seed@biome, hand-crafted level or map:<slug>`);
+  if (key === null) throw new Refused(`"${level}" is not a seed, seed@biome, base map or map:<slug>`);
   if (isSavedMap(key)) return { slug: key.slice(4) };
   if (typeof key === 'number') return { seed: key };
   if (key.includes('@')) { const [seed, biome] = key.split('@'); return { seed: Number(seed), biome }; }
@@ -101,7 +101,7 @@ export async function createEditor({ port = 8092, host = '127.0.0.1', dir = MAPS
     objects: () => ({ ok: true, hash: game.mapFile.hash, ...doc.built.owners }),
     ground: () => ({ ok: true, hash: game.mapFile.hash, heights: baseGround() }),   // the base's heights, for the page's restore brush
     catalog: () => ({
-      ok: true, brushes: BRUSHES, paints: PAINTS, houses: Object.entries(CATALOGUE).map(([key, c]) => ({ key, name: c.name, w: c.w, d: c.d, barn: !!c.barn, boxes: houseBoxes(key) })), marks: Object.entries(MARKS).map(([key, c]) => ({ key, name: c.name })), maps: doc.list(), recover: doc.recoverable(), levels: AUTHORED_LEVELS.map(({ key, name }) => ({ key, name })), limits: LIMITS,
+      ok: true, brushes: BRUSHES, paints: PAINTS, houses: Object.entries(CATALOGUE).map(([key, c]) => ({ key, name: c.name, w: c.w, d: c.d, barn: !!c.barn, boxes: houseBoxes(key) })), marks: Object.entries(MARKS).map(([key, c]) => ({ key, name: c.name })), maps: doc.list(), recover: doc.recoverable(), levels: BASE_MAPS.map(({ key, name }) => ({ key, name })), limits: LIMITS,
       biomes: Object.values(BIOMES).filter((b) => !b.planned).map((b) => ({ key: b.key, name: b.name, size: b.size ?? 400 })),
     }),
   };

@@ -1,4 +1,4 @@
-// Shared level builder. Generated and authored layouts produce the same runtime map, in two steps:
+// Shared level builder. Generated and base-map layouts produce the same runtime map, in two steps:
 //   generateMap(level)  the map as plain data. The server's alone in a game: engines round Math.hypot, sin, cos and
 //                       atan2 differently and generation branches on the results, so two engines given the same seed
 //                       can build different maps (other boxes, other ids, other ground).
@@ -341,7 +341,7 @@ export function generateMap(source = 1337) {
     return d;
   };
   const lakes = river.lakes || [];
-  // a lake with a shape of its own (an authored level's: l.shape): stretched (sx, sz: its half-lengths over r, turned by
+  // a lake with a shape of its own (a base map's: l.shape): stretched (sx, sz: its half-lengths over r, turned by
   // rot), its shore pushed in and out by lobes ([harmonic, depth, phase]: coves and points) and roughened; the
   // distance from its middle in units of the shore's radius that way, like the round ones' d
   const lakeShape = (l, x, z) => {
@@ -352,7 +352,7 @@ export function generateMap(source = 1337) {
     rr *= 0.88 + 0.24 * fbm(x * 0.045 + 3.1, z * 0.045 - 1.7, seed + 13, 2);
     return Math.hypot(a, b) / (l.r * Math.max(0.35, rr));
   };
-  // Authored relief: plateau-topped hills (top = flat fraction of the radius) and ridges along a polyline, both with a
+  // Base maps' relief: plateau-topped hills (top = flat fraction of the radius) and ridges along a polyline, both with a
   // little noise so the crests aren't machined. Negative h digs hollows. The river is carved afterwards.
   const terrain = layout.terrain || {}, relief = terrain.relief ?? 1;
   const hills = terrain.hills || [], ridges = terrain.ridges || [];
@@ -369,7 +369,7 @@ export function generateMap(source = 1337) {
   // its settlements (levels.js shape.towns, biggest first): none, or a kind each; a layout without them has its one town
   const TK = SH.towns, mainKind = TK ? TK[0] ?? null : null, withTowns = !!B.structures.town && (!TK || TK.length > 0);
   const kindTitle = (k) => (k === 'village' ? 'Village' : 'Town');
-  // an authored hillside (shape.ridge 'hillside', layout.hillside; never drawn for a seed): no winding valley between
+  // a base map's hillside (shape.ridge 'hillside', layout.hillside; never drawn for a seed): no winding valley between
   // ranges but a pass - a level floor between two mountainsides (layout.hillside.sides), each its own hillside and
   // mountain - see hillLift below
   const HS = AL && SH.ridge === 'hillside' ? layout.hillside : null;
@@ -744,7 +744,7 @@ export function generateMap(source = 1337) {
     return kept.sort((a, b) => a.x - b.x || a.z - b.z).map((p, i) => ({ approach: null, ...p, name: 'ABCDEF'[i] }));
   };
   const flags = (layout.flags ?? (IS ? islandFlags() : placeFlags(seed, rawHeight, riverDist, rw, hqs, withTowns, DS ? desertSiteOk : onValleyFloor, MS, mainKind))).map((f, id) => ({ ...f, id }));
-  // every map has a town, always a flag: the generated one placeTown chose, the one an authored level names, or failing
+  // every map has a town, always a flag: the generated one placeTown chose, the one a base map names, or failing
   // those the middle flag
   // (a seeded level may have none, or more: TK)
   const townFlag = withTowns ? flags.find((f) => f.town) ?? flags.find((f) => f.name === layout.town) ?? flags[flags.length >> 1] : null;
@@ -2120,7 +2120,7 @@ export function generateMap(source = 1337) {
     towers.push(t);
   }
   if (B.structures.masts) {
-    // two masts on every map, one for each team: an authored level's own, then whatever team is still without one
+    // two masts on every map, one for each team: a base map's own, then whatever team is still without one
     // gets a mast on high ground in its half, picked from the seed
     const sites = layout.towers;
     if (sites) for (const { x, z, team } of sites) buildTower(x, z, team ?? null);
@@ -3704,7 +3704,7 @@ export function generateMap(source = 1337) {
   // the farmyards; now and then a chapel by a road, a windmill on a rise, a water tower by town, a ruined arch out in
   // the open, a summit cross on an alpine top; on the islands a lighthouse on a headland, beach huts, rowing boats
   // drawn up on the sand and lobster pots by the jetties. Before the trees, so they keep off them. Own stream. A
-  // layout without a shape (1337, the authored levels, the editor's projects) gets none: they stay to the byte.
+  // layout without a shape (1337, the base maps, the editor's projects) gets none: they stay to the byte.
   if (layout.shape) {
     const sr = mulberry32((seed ^ 0x5bd1e995) >>> 0), K = B.key, ALP = K === 'alpineWinter' || K === 'alpineSummer';
     const pick = (a) => a[Math.floor(sr() * a.length)], between = (a, b) => a + Math.floor(sr() * (b - a + 1));

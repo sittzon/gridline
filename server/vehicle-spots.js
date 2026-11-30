@@ -1,5 +1,5 @@
 // Where the newer vehicles stand (docs/aaa-plan.md Stage 3): the server places them itself when it loads a map, so no
-// map file changes (generated, saved and authored maps alike, and every map's fingerprint stands). Spawns come after
+// map file changes (generated, saved and base maps alike, and every map's fingerprint stands). Spawns come after
 // the map's own (map.vehicleSpawns, their ids first): per team an IFV-6 APC, a FLAK-2 AA gun and a UH-12 transport on
 // clear, level, dry ground near its HQ, and a TOW launcher a little toward the enemy; an HMG nest beside each flag,
 // facing out of it (its make the nearer HQ's team; whoever mans it takes it). A spot that can't be found is left out.

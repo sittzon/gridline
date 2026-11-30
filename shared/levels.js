@@ -3,7 +3,7 @@ import { mulberry32 } from '../fieldkit/core/math.js';
 import { BIOMES, biomeOf } from './biomes.js';
 
 // Generated levels leave flags and roads null: createMap places the flags on the seed's dry land and links them.
-// A level's size: metres a side (a generated level's from its biome, an authored one's own; 400 unless it says).
+// A level's size: metres a side (a generated level's from its biome, a base map's own; 400 unless it says).
 const seededLayout = {
   size: 400,
   hqs: [{ x: -150, z: 0 }, { x: 150, z: 0 }],
@@ -71,7 +71,7 @@ function seededRiver(seed, s = 1, hqs = seededLayout.hqs) {
 //   desert 'buttes' (as before, now each with a spur ramp to its top), 'mesa' (a broad table land in the
 //          middle reached by spur ramps, a butte or two) or 'canyon' (the wadi cut deep between cliffs, crossed
 //          where its banks come down).
-// A layout without a shape (an authored level, the editor's workshops) is built as every map once was.
+// A layout without a shape (a base map, the editor's workshops) is built as every map once was.
 const TOWN_RANK = { village: 0, town: 1, large: 2 };
 const pick = (r, opts) => { let t = r() * opts.reduce((a, o) => a + o[1], 0); for (const [v, w] of opts) if ((t -= w) < 0) return v; return opts[opts.length - 1][0]; };
 function seededShape(seed, biomeKey, s) {
@@ -133,9 +133,9 @@ export function seededLevel(key, seed, biomeKey, size = BIOMES[biomeKey]?.size ?
   return { ...seededLayout, key, seed, name: mapName(seed), river, biome: biomeKey, size, hqs: shape.hqs, shape: { hq: shape.hq, river: shape.river, isles: shape.isles, ridge: shape.ridge, desert: shape.desert, towns: shape.towns } };
 }
 
-// Hand-crafted levels (key, name, layout: flags, roads, buildings, landmarks, a respawn rule) went in this list; Kiln
-// Crossing and East Glen were removed for maps made in the level editor (maps/, map:<slug>). The code that plays an
-// authored level stays (createMap takes a layout, the rules, commander and editor list them), for one added again.
+// Base maps (key, name, layout: flags, roads, buildings, landmarks, a respawn rule) went in this list; Kiln
+// Crossing and East Glen were removed for maps made in the level editor (maps/, map:<slug>). The code that plays a
+// base map stays (createMap takes a layout, the rules, commander and editor list them), for one added again.
 // Hillside (alpine summer, 600 m; a curated map's starting point, finished in the level editor): the battle is on a
 // hillside and the mountainside above it, infantry country of spurs, gullies and rock, with a wide floor below for the
 // vehicles. Both HQs stand on the floor at its ends, with a village between them; the other flags climb the slope,
@@ -188,7 +188,7 @@ function hillsideLevel() {
   };
 }
 
-export const AUTHORED_LEVELS = [hillsideLevel()];
+export const BASE_MAPS = [hillsideLevel()];
 
 // Saved maps (maps/<slug>.glmap, server/library.js): the key is map:<slug> and the name follows the slug, so anyone
 // can label one from its key alone (the round-end card names the next map before anyone has its file).
@@ -200,9 +200,9 @@ const SAVED_KEY = /^map:[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/;
 export const isSavedMap = (key) => typeof key === 'string' && SAVED_KEY.test(key);
 export const savedMapName = (key) => key.slice(4).split('-').filter(Boolean).map((w) => w[0].toUpperCase() + w.slice(1)).join(' ');
 
-// Canonical keys keep a terrain seed and an authored level using that seed distinguishable on the wire.
+// Canonical keys keep a terrain seed and a base map using that seed distinguishable on the wire.
 // A level key: a seed (its biome from the seed), "seed@biome" (that seed's land in the named biome, e.g.
-// "1337@alpineWinter": for map rotation lists, the commander and testing), an authored level's key or name, or a
+// "1337@alpineWinter": for map rotation lists, the commander and testing), a base map's key or name, or a
 // saved map's key.
 export function parseLevelKey(value) {
   const text = String(value ?? '').trim().toLowerCase();
@@ -213,7 +213,7 @@ export function parseLevelKey(value) {
     const b = Object.values(BIOMES).find((q) => q.key.toLowerCase() === at[2] && !q.planned);
     return b ? `${Number(at[1])}@${b.key}` : null;
   }
-  return AUTHORED_LEVELS.find((level) => text === level.key || text === level.name.toLowerCase())?.key ?? null;
+  return BASE_MAPS.find((level) => text === level.key || text === level.name.toLowerCase())?.key ?? null;
 }
 
 export function levelDefinition(value) {
@@ -222,7 +222,7 @@ export function levelDefinition(value) {
   if (isSavedMap(key)) throw new Error(`${key} is a saved map: it has no definition, only its file`);
   if (typeof key === 'number') return seededLevel(key, key, biomeOf(key));
   if (key.includes('@')) { const [n, b] = key.split('@'); return seededLevel(key, Number(n), b); }
-  return AUTHORED_LEVELS.find((level) => level.key === key);
+  return BASE_MAPS.find((level) => level.key === key);
 }
 
 export function levelLabel(key) {

@@ -15,7 +15,7 @@ From another machine: `ssh -L 8092:127.0.0.1:8092 that-host`.
   that map is shown (`Doc.tryOut`); the edit on release takes the same build, and a drag that's let go where it
   started or cancelled shows the document's map again (`unpreview`). The editor only adds its panel, labels and
   handles.
-- **Nothing is generated again.** A map is a base (a seed's land, a hand-crafted level or a saved map) and the edits.
+- **Nothing is generated again.** A map is a base (a seed's land, a base map or a saved map) and the edits.
   Each edit compiles the whole map from the two (`model.js`, about 0.1 s with the check): an edit changes what it says
   and nothing else, undo is the edits before, and a point sent home gives the base's bytes back exactly. The browser
   never works out a map (CLAUDE.md, "The map is the server's").

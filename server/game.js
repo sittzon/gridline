@@ -20,7 +20,7 @@ import { BotBrain } from './bots.js';
 import { runCommand } from './commands.js';
 import { Environment } from './environment.js';
 import { Wildfire, FIRE } from './wildfire.js';
-import { AUTHORED_LEVELS, levelDefinition, parseLevelKey, isSavedMap } from '../shared/levels.js';
+import { BASE_MAPS, levelDefinition, parseLevelKey, isSavedMap } from '../shared/levels.js';
 import { MapFiles } from './maps.js';
 import { biome } from '../shared/biomes.js';
 import { SKIRT, outsideCombat } from '../shared/skirt.js';
@@ -87,7 +87,7 @@ export class Game {
     const fold = (n) => (this.seedMax ? ((n - 1) % this.seedMax) + 1 : n >>> 0);
     this.savedMaps = savedMaps;   // key -> a saved map, checked (server/library.js)
     const first = this.levelInfo(level ?? levels?.[0] ?? seed);
-    const rotation = levels?.length ? levels : seeds?.length ? seeds : [first.key, ...AUTHORED_LEVELS.map((l) => l.key), fold(seed + 4211), fold(seed + 9173), fold(seed + 15017)];
+    const rotation = levels?.length ? levels : seeds?.length ? seeds : [first.key, ...BASE_MAPS.map((l) => l.key), fold(seed + 4211), fold(seed + 9173), fold(seed + 15017)];
     for (const key of [first.key, ...rotation]) if (!this.levelAllowed(key) && !isSavedMap(parseLevelKey(key))) throw new Error(`battlefield ${key}: seeds go up to ${this.seedMax} (SEED_MAX)`);
     this.levels = [...new Set(rotation.map((key) => this.levelInfo(key).key))];
     this.levelIndex = this.levels.indexOf(first.key);
@@ -154,7 +154,7 @@ export class Game {
     this.map = map; this.mapFile = file;
     this.cratersSent = 0;
   }
-  // a level the server may play: an authored one, or a generated one whose seed is within seedMax (if set) or is
+  // a level the server may play: a base map, or a generated one whose seed is within seedMax (if set) or is
   // one of the KEPT_SEEDS
   levelAllowed(key) {
     const k = parseLevelKey(key);
@@ -2085,7 +2085,7 @@ export class Game {
     this.envPhys = this.env.physics();
     const c = this.common.reset();
     c.u16(this.tickets[0]).u16(this.tickets[1]).u8(this.phase).i8(this.winner).u16(Math.ceil(this.phaseTimer * 10));
-    if (this.phase === 1) {   // round over: name the next battlefield (seed, plus the key of an authored level)
+    if (this.phase === 1) {   // round over: name the next battlefield (seed, plus the key of a base map)
       const next = this.levelInfo(this.nextLevel);
       c.u32(next.seed).str(typeof next.key === 'string' ? next.key : '');
       const v = this.vote;   // the vote: its maps with their votes, and whether it's still open

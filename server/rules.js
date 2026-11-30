@@ -13,7 +13,7 @@
 //   weather      a WEATHER_MODES name (optional)
 import { WEATHER_MODES } from './environment.js';
 import { MAX_PLAYERS, DEFAULT_PLAYERS } from '../shared/constants.js';
-import { AUTHORED_LEVELS, parseLevelKey } from '../shared/levels.js';
+import { BASE_MAPS, parseLevelKey } from '../shared/levels.js';
 
 export const RULES_MAX_BYTES = 1024;
 export const MAX_MAP_LIST = 12;
@@ -55,10 +55,10 @@ export function parseRules(text, levels) {
   return { ok: true, rules: r };
 }
 
-// the levels a random match plays: the authored ones, the saved maps the server has loaded and seeds within its
+// the levels a random match plays: the base maps, the saved maps the server has loaded and seeds within its
 // ceiling, shuffled (Math.random: the server's own choice, nothing to agree with a client)
 function randomLevels(levels) {
-  const pool = [...AUTHORED_LEVELS.map((l) => l.key), ...levels.saved];
+  const pool = [...BASE_MAPS.map((l) => l.key), ...levels.saved];
   const seeds = levels.seedMax || 100;
   for (let tries = 0; tries < 1000 && pool.length < RANDOM_MAPS * 3; tries++) {
     const n = 1 + Math.floor(Math.random() * seeds);

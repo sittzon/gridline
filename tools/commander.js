@@ -23,7 +23,7 @@ import { C, S, JOIN, HELLO_FLAG, Writer, Reader, writeJoin, readMatch, readSelf,
 import { PROTOCOL_VERSION, CLASS_NAMES, BOT_SKILL_NAMES, botSkillName } from '../shared/constants.js';
 import { createPlayerState } from '../shared/sim.js';
 import { VT } from '../shared/vehicles.js';
-import { AUTHORED_LEVELS, levelLabel, parseLevelKey } from '../shared/levels.js';
+import { BASE_MAPS, levelLabel, parseLevelKey } from '../shared/levels.js';
 import { skyWord, presetWord, biome } from '../shared/biomes.js';
 import { readAdminToken } from '../server/admin-token.js';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -403,7 +403,7 @@ function cmdHint(line) {
   if (c === 'teams') return 'even the teams out: bots first, then the humans lowest on the scoreboard   (asks y/n)';
   if (c === 'team') return 'name or #id [north | south]: to the other side, or the one named   (Tab completes)';
   if (c === 'bots') return `difficulty 0-100 or ${BOT_SKILL_NAMES.map(([, n]) => n.toLowerCase()).join(' / ')}   (now ${st.stats?.botDifficulty ?? '?'}%)`;
-  if (c === 'map') return 'Hand-crafted · ' + (st.stats?.authoredLevels ?? AUTHORED_LEVELS).map((l) => l.name).join(' / ') + (st.stats?.savedMaps?.length ? ` · saved ${st.stats.savedMaps.map((l) => l.key.slice(4)).join(' / ')}` : '') + `   |   seed${st.stats?.seedMax ? ` 1-${st.stats.seedMax}` : ''} or next · Tab completes`;
+  if (c === 'map') return 'Base · ' + (st.stats?.baseMaps ?? BASE_MAPS).map((l) => l.name).join(' / ') + (st.stats?.savedMaps?.length ? ` · saved ${st.stats.savedMaps.map((l) => l.key.slice(4)).join(' / ')}` : '') + `   |   seed${st.stats?.seedMax ? ` 1-${st.stats.seedMax}` : ''} or next · Tab completes`;
   if (c === 'reset') return 'start this round over on the same map, a saved one read from disk again   (asks y/n)';
   if (c === 'matches') return 'list the server’s matches';
   if (c === 'commander') return 'name or #id: the match commander of the match watched (a player-made match; not a bot, not on a touch screen)   (Tab completes)';
@@ -421,7 +421,7 @@ function completions(line) {
   if (parts[0] === 'kick' || parts[0] === 'mute' || parts[0] === 'commander' || (parts[0] === 'team' && parts.length === 2)) return [...st.roster.values()].filter((p) => parts[0] !== 'mute' || !p.bot).map((p) => p.name).filter((n) => n.toLowerCase().startsWith(last));
   if (parts[0] === 'team') return ['north', 'south'].filter((x) => x.startsWith(last));
   if (parts[0] === 'map') {
-    const levels = [...(st.stats?.authoredLevels ?? AUTHORED_LEVELS), ...(st.stats?.savedMaps ?? [])];
+    const levels = [...(st.stats?.baseMaps ?? BASE_MAPS), ...(st.stats?.savedMaps ?? [])];
     const files = (st.stats?.savedMaps ?? []).map((l) => l.key.slice(4)).filter((s) => parseLevelKey(s) === null);   // (a saved map by its file name, unless that name is another level's)
     return [...new Set([...levels.map((l) => l.key), ...files, 'next', ...(st.stats?.levels || []).map(String)])].filter((x) => x.startsWith(last));
   }

@@ -19,7 +19,7 @@ after(() => rmSync(dir, { recursive: true, force: true }));
 
 // every biome
 const LEVELS = ['18', '42', '99', '20', '1337'];
-// a wrecked-vehicle rule to save with a map (as East Glen, a hand-crafted level since removed, had it)
+// a wrecked-vehicle rule to save with a map (as East Glen, a base map since removed, had it)
 const RULE = { lead: 100, tank: [15, 90], jeep: [10, 30], heli: [30, 75] };
 const saved = new Map();
 const save = (level, slug = 'probe', opts) => saved.get(level + slug) ?? saved.set(level + slug, saveLevel(level, slug, opts)).get(level + slug);

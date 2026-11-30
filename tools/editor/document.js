@@ -7,7 +7,7 @@ import { readFileSync, writeFileSync, renameSync, unlinkSync, readdirSync, statS
 import { generateMap } from '../../shared/map.js';
 import { encodeMap, decodeMap } from '../../shared/mapfile.js';
 import { BIOMES, biomeOf } from '../../shared/biomes.js';
-import { AUTHORED_LEVELS, SAVED_VERSION, parseLevelKey, levelDefinition, isSavedMap, savedMapName, seededLevel } from '../../shared/levels.js';
+import { BASE_MAPS, SAVED_VERSION, parseLevelKey, levelDefinition, isSavedMap, savedMapName, seededLevel } from '../../shared/levels.js';
 import { checkMap, LIMITS } from '../../server/mapcheck.js';
 import { mapFileOf, MAX_FILE } from '../../server/library.js';
 import { openBase, applyOp, compile, readEdits, Refused, OWNER, roadFit, streetFit, baseHouse } from './model.js';
@@ -68,14 +68,14 @@ export class Doc {
     } catch { return []; }   // no maps directory yet
   }
 
-  // what: { seed, biome?, size? } | { level: a hand-crafted one's key } | { slug: a saved map }
+  // what: { seed, biome?, size? } | { level: a base map's key } | { slug: a saved map }
   open(what, { discard = false } = {}) {
     if (this.dirty && !discard) throw new Conflict('unsaved', 'this map has changes that aren’t saved');
     if (what?.slug !== undefined) return this.openSaved(what.slug);
     if (what?.autosave !== undefined) return this.openAutosave();
     let layout, origin;
     if (what?.level !== undefined) {
-      if (!AUTHORED_LEVELS.some((l) => l.key === what.level)) throw new Refused('no such hand-crafted level');
+      if (!BASE_MAPS.some((l) => l.key === what.level)) throw new Refused('no such base map');
       layout = levelDefinition(what.level); origin = { level: what.level };
     } else {
       const seed = what?.seed;
@@ -342,7 +342,7 @@ function describe(op) {
 }
 function readOrigin(o) {
   if (Number.isInteger(o?.seed) && Object.values(BIOMES).some((b) => b.key === o.biome) && Number.isInteger(o.size)) return { seed: o.seed, biome: o.biome, size: o.size };
-  if (AUTHORED_LEVELS.some((l) => l.key === o?.level)) return { level: o.level };
+  if (BASE_MAPS.some((l) => l.key === o?.level)) return { level: o.level };
   if (typeof o?.slug === 'string' && isSavedMap(`map:${o.slug}`)) return { slug: o.slug };
   return null;
 }

@@ -13,7 +13,7 @@ import { Lobby } from './lobby.js';
 import { runCommand } from './commands.js';
 import { ensureAdminToken } from './admin-token.js';
 import { TICK_RATE } from '../shared/constants.js';
-import { AUTHORED_LEVELS } from '../shared/levels.js';
+import { BASE_MAPS } from '../shared/levels.js';
 import { loadSavedMaps, readSavedMap, savedMapsIn, MAPS_DIR } from './library.js';
 import { createTelemetry } from './telemetry.js';
 import { DEFAULT_ROTATION } from './rotation.js';   // (server/rotation.js: which maps, and why)
@@ -123,7 +123,7 @@ function handleRequest(req, res) {
     const game = match.game, m = process.memoryUsage();
     return sendJson(res, 200, { ...game.info(), ...loop.live(), match: lobby.summary(match, true), matches: [...lobby.matches.values()].map((x) => lobby.summary(x, true)), lobbyHumans: lobby.humans(), sockets: sockets.count(), viewers: game.spectators.size,
       rssMB: Math.round(m.rss / 1048576), heapMB: Math.round(m.heapUsed / 1048576), seeds: game.seeds, nextSeed: game.levelInfo(game.nextLevel).seed,
-      levels: game.levels, nextLevel: game.nextLevel, authoredLevels: AUTHORED_LEVELS.map(({ key, name }) => ({ key, name })), savedMaps: [...new Map([...game.savedMaps.values(), ...savedMapsIn(mapsDir)].map(({ key, name }) => [key, { key, name }])).values()],
+      levels: game.levels, nextLevel: game.nextLevel, baseMaps: BASE_MAPS.map(({ key, name }) => ({ key, name })), savedMaps: [...new Map([...game.savedMaps.values(), ...savedMapsIn(mapsDir)].map(({ key, name }) => [key, { key, name }])).values()],
       spawnDeaths: [...game.spawnDeaths.values()], lastRound: game.lastRound ?? null, botDifficulty: Math.round(game.botDifficulty * 100), seedMax: game.seedMax, muted: [...game.players.values()].filter((p) => p.muted).map((p) => p.id), protocol: game.info().version, env: game.env.admin(), lan: HOST === '127.0.0.1' || HOST === 'localhost' ? [] : lanAddresses(PORT) });
   }
   // admin commands from tools/commander.js (loopback, the secret, never from a browser: fieldkit/server/http.js)

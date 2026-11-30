@@ -12,10 +12,10 @@ import { SAVED_VERSION, parseLevelKey, levelDefinition, isSavedMap, savedMapName
 import { checkMap } from '../server/mapcheck.js';
 import { MAPS_DIR, mapFileOf } from '../server/library.js';
 
-// respawn: the wrecked vehicles' return rule to save with it (levels.js's form; a hand-crafted level's own otherwise)
+// respawn: the wrecked vehicles' return rule to save with it (levels.js's form; a base map's own otherwise)
 export function saveLevel(level, slug, { respawn } = {}) {
   const from = parseLevelKey(level), key = parseLevelKey(`map:${slug}`);
-  if (from === null || isSavedMap(from)) throw new Error(`"${level}" is not a seed, seed@biome or hand-crafted level`);
+  if (from === null || isSavedMap(from)) throw new Error(`"${level}" is not a seed, seed@biome or base map`);
   if (!isSavedMap(key) || key !== `map:${slug}`) throw new Error(`"${slug}" is not a slug: 1-40 of a-z, 0-9 and dashes between them`);
   const layout = levelDefinition(from), data = generateMap(layout);
   data.level = key; data.name = savedMapName(key);
