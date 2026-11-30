@@ -19,6 +19,7 @@ import { createTelemetry } from './telemetry.js';
 import { DEFAULT_ROTATION } from './rotation.js';   // (server/rotation.js: which maps, and why)
 import { STATIC_MOUNTS, STATIC_SW, staticCacheDir } from './static-files.js';
 import { startDiscovery, DISCOVERY_PORT } from './discovery.js';
+import { startAdminWeb } from './admin-web.js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const env = process.env;
@@ -112,6 +113,17 @@ function adminCommand(c) {
 }
 function matchCommand(game, c) { return runCommand(game, c, { admin: true, log, mapsDir, readSavedMap }); }   // (server/commands.js: the match commander's too)
 
+// live server stats for the commanders (tools/commander.js, the web commander): [status, body], the house match or `id`
+function statsFor(id) {
+  const match = id != null ? lobby.matches.get(Number(id)) : lobby.house;
+  if (!match) return [404, { error: `no match #${id}` }];
+  const game = match.game, m = process.memoryUsage();
+  return [200, { ...game.info(), ...loop.live(), match: lobby.summary(match, true), matches: [...lobby.matches.values()].map((x) => lobby.summary(x, true)), lobbyHumans: lobby.humans(), sockets: sockets.count(), viewers: game.spectators.size,
+    rssMB: Math.round(m.rss / 1048576), heapMB: Math.round(m.heapUsed / 1048576), seeds: game.seeds, nextSeed: game.levelInfo(game.nextLevel).seed,
+    levels: game.levels, nextLevel: game.nextLevel, baseMaps: BASE_MAPS.map(({ key, name }) => ({ key, name })), savedMaps: [...new Map([...game.savedMaps.values(), ...savedMapsIn(mapsDir)].map(({ key, name }) => [key, { key, name }])).values()],
+    spawnDeaths: [...game.spawnDeaths.values()], lastRound: game.lastRound ?? null, botDifficulty: Math.round(game.botDifficulty * 100), seedMax: game.seedMax, muted: [...game.players.values()].filter((p) => p.muted).map((p) => p.id), protocol: game.info().version, env: game.env.admin(), lan: HOST === '127.0.0.1' || HOST === 'localhost' ? [] : lanAddresses(PORT) }];
+}
+
 function handleRequest(req, res) {
   const pathname = requestPath(req);
   if (pathname === null) { res.writeHead(400); return res.end(); }
@@ -119,13 +131,8 @@ function handleRequest(req, res) {
   // live server stats for tools/commander.js: loopback and the admin secret
   if (pathname === '/api/stats') {
     if (!fromLocalTool(req, admin)) { res.writeHead(404); return res.end(); }
-    const id = new URL(req.url, 'http://x').searchParams.get('match'), match = id ? lobby.matches.get(Number(id)) : lobby.house;
-    if (!match) return sendJson(res, 404, { error: `no match #${id}` });
-    const game = match.game, m = process.memoryUsage();
-    return sendJson(res, 200, { ...game.info(), ...loop.live(), match: lobby.summary(match, true), matches: [...lobby.matches.values()].map((x) => lobby.summary(x, true)), lobbyHumans: lobby.humans(), sockets: sockets.count(), viewers: game.spectators.size,
-      rssMB: Math.round(m.rss / 1048576), heapMB: Math.round(m.heapUsed / 1048576), seeds: game.seeds, nextSeed: game.levelInfo(game.nextLevel).seed,
-      levels: game.levels, nextLevel: game.nextLevel, baseMaps: BASE_MAPS.map(({ key, name }) => ({ key, name })), savedMaps: [...new Map([...game.savedMaps.values(), ...savedMapsIn(mapsDir)].map(({ key, name }) => [key, { key, name }])).values()],
-      spawnDeaths: [...game.spawnDeaths.values()], lastRound: game.lastRound ?? null, botDifficulty: Math.round(game.botDifficulty * 100), seedMax: game.seedMax, muted: [...game.players.values()].filter((p) => p.muted).map((p) => p.id), protocol: game.info().version, env: game.env.admin(), lan: HOST === '127.0.0.1' || HOST === 'localhost' ? [] : lanAddresses(PORT) });
+    const [status, body] = statsFor(new URL(req.url, 'http://x').searchParams.get('match') || null);
+    return sendJson(res, status, body);
   }
   // admin commands from tools/commander.js (loopback, the secret, never from a browser: fieldkit/server/http.js)
   if (pathname === '/api/admin') return adminRoute(req, res, { ...admin, handle: adminCommand });
@@ -167,6 +174,16 @@ setInterval(() => {
 }, 60000).unref();
 
 server.listen(PORT, HOST, () => log(`[http] Gridline listening on http://${HOST}:${PORT}`));
+// the web commander (server/admin-web.js, tools/web-commander/): ADMIN_PORT, on ADMIN_HOST (default HOST); signed in
+// with the admin secret. Never route it through the public proxy (in Docker: publish it on 127.0.0.1 only).
+if (env.ADMIN_PORT && Number(env.ADMIN_PORT) === PORT) { console.error('gridline: ADMIN_PORT must differ from PORT (the web commander has a port of its own)'); process.exit(1); }
+const adminWeb = env.ADMIN_PORT ? startAdminWeb({
+  port: Number(env.ADMIN_PORT), host: env.ADMIN_HOST || HOST, token: admin.token, log,
+  stats: statsFor, command: adminCommand,
+  serveStatic: (req, res, pathname) => statics.serve(req, res, pathname),
+  serveMap: (req, res, pathname) => lobby.maps.serve(req, res, pathname, SECURITY_HEADERS),
+  onSocket: (ws, ip) => lobby.handleConnection(ws, ip),
+}) : null;
 tlsServer?.listen(HTTPS_PORT, HOST, () => log(`[http] and on https://${HOST}:${HTTPS_PORT} (installable on the LAN: ${lanAddresses(HTTPS_PORT).map((a) => a.url.replace('http:', 'https:')).join(', ') || 'no LAN address'})`));
 // LAN discovery (server/discovery.js): desktop apps on the network find this server; not when only loopback can join
 const discovery = env.DISCOVERY !== '0' && !/^(127\.|localhost$|::1$)/.test(HOST) ? startDiscovery({
@@ -177,7 +194,7 @@ const discovery = env.DISCOVERY !== '0' && !/^(127\.|localhost$|::1$)/.test(HOST
 function shutdown(sig) {
   log(`[sys] ${sig} received, shutting down`);
   lobby.closeAll('Server restarting — reconnecting shortly');
-  server.close(); tlsServer?.close(); discovery?.close();
+  server.close(); tlsServer?.close(); discovery?.close(); adminWeb?.close();
   setTimeout(() => process.exit(0), 300).unref();
 }
 process.on('SIGTERM', () => shutdown('SIGTERM'));

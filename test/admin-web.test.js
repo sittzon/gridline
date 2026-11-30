@@ -1,0 +1,93 @@
+// The web commander's listener (server/admin-web.js): only the admin secret gets in, only from its own page, and the
+// commands it sends are the terminal commander's (tools/commander-core.js).
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import http from 'node:http';
+import { randomBytes } from 'node:crypto';
+import { sessionFor } from '../server/admin-web.js';
+import { newState, parseCommand, complete, commandBody } from '../tools/commander-core.js';
+
+const PORT = 19000 + Math.floor(Math.random() * 500), ADMIN = PORT + 500;
+const ADMIN_TOKEN = randomBytes(24).toString('base64url');
+const B = `http://127.0.0.1:${ADMIN}`;
+const WEB = { 'Content-Type': 'application/json', 'X-Gridline-Web': '1' };
+let proc, cookie;
+
+before(async () => {
+  proc = spawn(process.execPath, ['server/index.js'], { env: { ...process.env, PORT: String(PORT), ADMIN_PORT: String(ADMIN), HOST: '127.0.0.1', BOTS: '4', ADMIN_TOKEN, DISCOVERY: '0' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  await new Promise((res, rej) => {
+    let out = '';
+    proc.stdout.on('data', (d) => { out += d; if (out.includes('listening') && out.includes('web commander on')) res(); });
+    proc.on('exit', (c) => rej(new Error('server exited ' + c)));
+  });
+});
+after(() => proc.kill('SIGTERM'));
+
+// an upgrade to /ws on the admin port: its status (101 when let in)
+function upgrade(headers) {
+  return new Promise((resolve) => {
+    const req = http.get(`${B}/ws`, { headers: { Connection: 'Upgrade', Upgrade: 'websocket', 'Sec-WebSocket-Version': '13', 'Sec-WebSocket-Key': randomBytes(16).toString('base64'), ...headers } });
+    req.on('upgrade', (res, socket) => { socket.destroy(); resolve(res.statusCode); });
+    req.on('response', (res) => { res.resume(); resolve(res.statusCode); });
+    req.on('error', () => resolve(0));
+  });
+}
+
+test('the page and its scripts are served; nothing else without signing in', async () => {
+  assert.equal((await fetch(`${B}/`)).status, 200);
+  assert.equal((await fetch(`${B}/wc/core.js`)).status, 200);
+  assert.equal((await fetch(`${B}/shared/protocol.js`)).status, 200);
+  assert.equal((await fetch(`${B}/api/stats`)).status, 401);
+  assert.equal((await fetch(`${B}/index.html`)).status, 401);   // (the game's own files aren't this port's)
+  assert.equal(await upgrade({}), 401);
+});
+
+test('signing in wants the secret, the page header and this host', async () => {
+  const login = (body, headers = WEB) => fetch(`${B}/login`, { method: 'POST', headers, body: JSON.stringify(body) });
+  assert.equal((await login({ token: 'not-the-secret' })).status, 401);
+  assert.equal((await login({ token: ADMIN_TOKEN }, { 'Content-Type': 'application/json' })).status, 403);   // no page header
+  assert.equal((await login({ token: ADMIN_TOKEN }, { ...WEB, Origin: 'http://evil.example' })).status, 403);
+  const r = await login({ token: ADMIN_TOKEN });
+  assert.equal(r.status, 200);
+  const set = r.headers.get('set-cookie');
+  assert.match(set, /HttpOnly/); assert.match(set, /SameSite=Strict/);
+  cookie = set.split(';')[0];
+  assert.equal(cookie, `gl_cmd=${sessionFor(ADMIN_TOKEN)}`);
+});
+
+test('signed in: stats, commands and the viewer socket', async () => {
+  const s = await (await fetch(`${B}/api/stats`, { headers: { Cookie: cookie } })).json();
+  assert.equal(s.match.id, 1);
+  assert.ok(Array.isArray(s.matches));
+  const send = (body, headers = { ...WEB, Cookie: cookie }) => fetch(`${B}/api/admin`, { method: 'POST', headers, body: JSON.stringify(body) });
+  assert.equal((await send({ cmd: 'weather', mode: 'rain' }, { 'Content-Type': 'application/json', Cookie: cookie })).status, 403);   // no page header
+  const r = await send({ cmd: 'weather', mode: 'rain' });
+  assert.equal(r.status, 200);
+  assert.equal((await r.json()).ok, true);
+  assert.equal(await upgrade({ Cookie: cookie }), 101);
+  assert.equal(await upgrade({ Cookie: cookie, Origin: 'http://evil.example' }), 401);
+  assert.equal(await upgrade({ Cookie: 'gl_cmd=forged' }), 401);
+});
+
+test('the game port still keeps admin to loopback with the secret', async () => {
+  assert.equal((await fetch(`http://127.0.0.1:${PORT}/api/stats`)).status, 404);
+  assert.equal((await fetch(`http://127.0.0.1:${PORT}/api/stats`, { headers: { Cookie: cookie } })).status, 404);
+  assert.equal((await fetch(`http://127.0.0.1:${PORT}/api/stats`, { headers: { 'X-Gridline-Admin': ADMIN_TOKEN } })).status, 200);
+});
+
+test('commands parse the same for both commanders', () => {
+  const st = newState();
+  st.roster.set(3, { id: 3, name: 'Viper', team: 0, bot: 1 });
+  st.roster.set(4, { id: 4, name: 'Vega', team: 0, bot: 1 });
+  assert.deepEqual(parseCommand(st, 'time dusk'), { body: { cmd: 'time', hour: 19 } });
+  assert.deepEqual(parseCommand(st, 'time 06:30'), { body: { cmd: 'time', hour: 6.5 } });
+  assert.ok(parseCommand(st, 'time 25').say);
+  assert.deepEqual(parseCommand(st, 'team viper south'), { body: { cmd: 'team', id: 3, team: 1 } });
+  assert.match(parseCommand(st, 'kick v').say.text, /which one/);
+  assert.equal(parseCommand(st, 'reset').confirm.body.cmd, 'reset');
+  assert.equal(complete(st, 'wea').line, 'weather ');
+  assert.equal(complete(st, 'kick Vip').line, 'kick Viper');
+  st.match = { id: 2 };
+  assert.deepEqual(commandBody(st, { cmd: 'start' }), { cmd: 'start', match: 2 });
+});

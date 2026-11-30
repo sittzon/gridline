@@ -16,18 +16,14 @@
 //                                                          them, end the one watched (asks y/n), make one
 //     commander <name | #id>                               make a player the match commander (a player-made match)
 //   Every command goes to the match watched (--match, or ↑ ↓; the first house match by default).
-import { liveMap, WATER_LEVEL, ROAD_HALF } from '../shared/map.js';
-import { decodeMap } from '../shared/mapfile.js';
-import { toWorldX, toWorldZ } from '../shared/frames.js';
-import { C, S, JOIN, HELLO_FLAG, Writer, Reader, writeJoin, readMatch, readSelf, readEnv, readWelcome, readRosterEntry, SnapshotBaselines, ackMessage, readMapOffer, mapReady, mapPath } from '../shared/protocol.js';
-import { PROTOCOL_VERSION, CLASS_NAMES, BOT_SKILL_NAMES, botSkillName } from '../shared/constants.js';
-import { createPlayerState } from '../shared/sim.js';
-import { VT } from '../shared/vehicles.js';
-import { BASE_MAPS, levelLabel, parseLevelKey } from '../shared/levels.js';
-import { skyWord, presetWord, biome } from '../shared/biomes.js';
+import { CLASS_NAMES, botSkillName } from '../shared/constants.js';
+import { levelLabel } from '../shared/levels.js';
+import { skyWord, biome } from '../shared/biomes.js';
+import { Reader, SnapshotBaselines, ackMessage, mapReady, mapPath, S } from '../shared/protocol.js';
 import { readAdminToken } from '../server/admin-token.js';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { newState, helloMessage, pingMessage, stepMatch, watchMatch, readMessage, phaseText, VEHICLE_LETTERS, mix, buildBackground, hhmm, cmdHint, complete, parseCommand, commandBody } from './commander-core.js';
 
 const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : d; };
 const HOST = arg('--host', 'localhost:8080');
@@ -40,14 +36,10 @@ const adminHeaders = () => { const t = LOCAL && readAdminToken(); return t ? { '
 if (!out.isTTY) { console.error('commander needs a terminal'); process.exit(1); }
 
 // ---------------- state ----------------
-const st = {
-  conn: 'connecting', map: null, bg: null, bgKey: '',
-  players: new Map(), vehicles: [], projs: [], flags: [], tickets: [0, 0], phase: 0, winner: -1, phaseTimer: 0,
-  env: { time: 0, windSpeed: 0, rain: 0, cloud: 0 }, roster: new Map(), stats: null, snaps: 0, snapRate: 0, bytes: 0, kbs: 0,
-  names: true, trees: true, showMap: false, lastSnapAt: 0,   // (view settings: as last left, from .commander.json)
-  matchId: MATCH_ARG && /^\d+$/.test(MATCH_ARG) ? Number(MATCH_ARG) : null, matchCode: MATCH_ARG && !/^\d+$/.test(MATCH_ARG) ? MATCH_ARG.toUpperCase() : null, match: null,
-  cmd: null, msg: null, confirm: null,   // confirm: { text, body } waiting for y/n   // command line being typed; last result { text, ok, until }
-};
+const st = Object.assign(newState({ matchArg: MATCH_ARG }), {   // (tools/commander-core.js)
+  bg: null, bgKey: '', names: true, trees: true, showMap: false,   // (view settings: as last left, from .commander.json)
+  cmd: null, msg: null, confirm: null,   // command line being typed; last result { text, ok, until }; confirm: { text, body } waiting for y/n
+});
 // the view settings (map view, names, trees) as last left, in the gitignored .commander.json beside the repo's root
 const PREFS = fileURLToPath(new URL('../.commander.json', import.meta.url));
 try { const p = JSON.parse(readFileSync(PREFS, 'utf8')); for (const k of ['showMap', 'names', 'trees']) if (typeof p[k] === 'boolean') st[k] = p[k]; } catch {}
@@ -61,114 +53,50 @@ function connect() {
   try { ws = new WebSocket(`ws://${HOST}/ws`); } catch { return setTimeout(connect, 2000); }
   ws.binaryType = 'arraybuffer';
   ws.onopen = () => {
-    ws.send(writeJoin(new Writer(32).u8(C.HELLO).u16(PROTOCOL_VERSION).str('').str('').u8(HELLO_FLAG.VIEWER | HELLO_FLAG.PASSIVE), joinFor()).bytes());   // (passive: looking on doesn't wake a paused match)
-    ws.pinger = setInterval(() => { try { ws.send(new Writer(16).u8(C.PING).f64(performance.now()).u16(0).bytes()); } catch { /* closing */ } }, 2000);
+    ws.send(helloMessage(st));
+    ws.pinger = setInterval(() => { try { ws.send(pingMessage(performance.now())); } catch { /* closing */ } }, 2000);
   };
-  const baselines = new SnapshotBaselines();
+  const baselines = new SnapshotBaselines(), sock = ws;
   ws.onmessage = (e) => {
     st.bytes += e.data.byteLength;
     try {
       let data = e.data;
       const type = new Uint8Array(data)[0];
-      if (type === S.WELCOME) baselines.clear();
+      if (type === S.WELCOME) { baselines.clear(); st.bgKey = ''; }
       if (type === S.SNAPSHOT || type === S.DELTA) {   // deltas rebuild into full snapshots (protocol.js)
         const x = baselines.expand(data);
         ws.send(ackMessage(x ? x.tick : 0));
         if (!x) return;
         data = x.full;
       }
-      onMessage(new Reader(data));
+      readMessage(st, new Reader(data), { takeMap: (offer) => takeMap(sock, offer) });
     } catch { /* skip a bad frame */ }
   };
   ws.onclose = () => { clearInterval(ws.pinger); if (ws.switching) return connect(); st.conn = 'offline — retrying'; setTimeout(connect, 2000); };
   ws.onerror = () => {};
 }
-// which match to watch: a private one by its code (the stats name it: the admin sees codes), a public one by its id
-function joinFor() {
-  if (st.matchCode) return { kind: JOIN.CODE, code: st.matchCode };
-  if (st.matchId === null) return { kind: JOIN.HOUSE };
-  const m = st.stats?.matches?.find((x) => x.id === st.matchId);
-  return m && !m.public && m.code ? { kind: JOIN.CODE, code: m.code } : { kind: JOIN.ID, id: st.matchId };
-}
-// watch another match: [ and ] step through them by id
+// watch another match: ↑ ↓ step through them by id
 function switchMatch(dir) {
-  const list = (st.stats?.matches ?? []).map((m) => m.id).sort((a, b) => a - b);
-  if (list.length < 2) return say('only one match is running', false);
-  const here = list.indexOf(st.match?.id ?? st.matchId ?? list[0]);
-  st.matchId = list[(here + dir + list.length) % list.length]; st.matchCode = null;
-  st.map = null; st.roster = new Map(); st.players = new Map(); st.vehicles = []; st.conn = 'switching match';
+  const id = stepMatch(st, dir);
+  if (id === null) return say('only one match is running', false);
+  watchMatch(st, id);
   pollStats();
   if (ws) { ws.switching = true; ws.close(); }
 }
 // the map the server built (S.MAP): fetched, kept for the round, confirmed; then it streams
-let mapFile = null;
 async function takeMap(sock, { hash }) {
   try {
-    if (mapFile?.hash !== hash) {
+    if (st.mapFile?.hash !== hash) {
       st.conn = 'loading the map';
       const res = await fetch(`http://${HOST}${mapPath(hash)}`, { signal: AbortSignal.timeout(30000) });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const bytes = new Uint8Array(await res.arrayBuffer());
       if (sock !== ws) return;
-      mapFile = { hash, bytes };
+      st.mapFile = { hash, bytes };
     }
     if (sock === ws && sock.readyState === 1) sock.send(mapReady(hash));
   } catch {
     if (sock === ws) sock.close();   // reconnects, and is told again which map
-  }
-}
-const self = createPlayerState();
-function onMessage(r) {
-  const type = r.u8();
-  if (type === S.MATCH) { st.match = readMatch(r); st.matchId = st.match.id; st.matchCode = null; }
-  else if (type === S.MAP) takeMap(ws, readMapOffer(r));
-  else if (type === S.WELCOME) {
-    const welcome = readWelcome(r);
-    st.map = liveMap(decodeMap(mapFile.bytes));
-    st.env = welcome.env;
-    for (const id of welcome.destroyed) st.map.alive[id] = 0;
-    st.bgKey = '';
-    st.conn = 'live';
-  } else if (type === S.SNAPSHOT) {
-    r.u32(); r.u32(); r.u8();
-    readSelf(r, self);   // a viewer's own state: always dead, never in a vehicle
-    st.tickets = [r.u16(), r.u16()]; st.phase = r.u8(); st.winner = r.i8(); st.phaseTimer = r.u16() / 10;
-    st.vote = null;
-    if (st.phase === 1) {
-      const seed = r.u32(); st.nextLevel = r.str() || seed;
-      const n = r.u8();   // the next-map vote
-      if (n) { const options = []; for (let i = 0; i < n; i++) { const sd = r.u32(); options.push({ level: r.str() || sd, votes: r.u8() }); } st.vote = { options, open: r.u8() }; }
-    } else st.nextLevel = null;
-    st.roundsToWin = r.u8(); st.series = [r.u8(), r.u8()];   // a match's series (0: none)
-    readEnv(r, st.env);
-    const nf = r.u8(); st.flags = [];
-    for (let i = 0; i < nf; i++) { const o = r.i8(); st.flags.push({ owner: o >= 3 ? o - 4 : o, contested: o >= 3, cap: r.i8() / 127 }); }
-    const np = r.u8(), players = new Map();
-    for (let i = 0; i < np; i++) {
-      const id = r.u8(), b = r.u8();
-      const p = { id, alive: b & 1, team: (b >> 1) & 1, firing: (b >> 4) & 1, x: r.pos(), y: r.pos(), z: r.pos() };
-      r.u16(); r.i16(); p.health = r.u8(); p.weapon = r.u8();
-      const v = r.u8(); p.veh = v === 255 ? -1 : v; p.seat = r.u8(); r.u8(); r.i8(); r.u8();   // (stance, lean, attachments)
-      players.set(id, p);
-    }
-    st.players = players;
-    const nv = r.u8(); st.vehicles = [];
-    for (let i = 0; i < nv; i++) {
-      const id = r.u8(), b = r.u8();
-      const v = { id, type: b & 3, team: (b >> 2) & 1, alive: (b >> 3) & 1, burning: (b >> 4) & 1, x: r.pos(), y: r.pos(), z: r.pos() };
-      r.u16(); r.i8(); r.i8(); r.u16(); r.i16(); v.hp = r.u8() / 255; v.occ = r.u8(); v.type |= (((v.occ >> 4) & 1) << 2) | (((v.occ >> 7) & 1) << 3); v.occ = (v.occ & 15) | (((v.occ >> 5) & 3) << 4); r.i8(); r.i16(); r.i16(); r.i16();
-      st.vehicles.push(v);
-    }
-    const npr = r.u8(); st.projs = [];
-    for (let i = 0; i < npr; i++) { r.u16(); const t = r.u8() & 0x7f; st.projs.push({ type: t, x: r.pos(), y: r.pos(), z: r.pos() }); r.i16(); r.i16(); r.i16(); }
-    st.snaps++; st.lastSnapAt = Date.now();
-  } else if (type === S.ROSTER) {
-    const n = r.u8(); const m = new Map();
-    for (let i = 0; i < n; i++) { const p = readRosterEntry(r); m.set(p.id, p); }
-    st.roster = m;
-  } else if (type === S.KICK) {
-    st.conn = `kicked: ${r.str()}`;
-    st.matchId = null; st.matchCode = null; st.match = null;   // (that match is gone, or the code was wrong: back to the house match)
   }
 }
 async function pollStats() {
@@ -182,66 +110,6 @@ const NORTH = [90, 160, 255], SOUTH = [255, 138, 61], NEUTRAL = [225, 225, 215],
 const TEAM = [NORTH, SOUTH];
 const fg = (c) => `\x1b[38;2;${c[0]};${c[1]};${c[2]}m`;
 const bgc = (c) => `\x1b[48;2;${c[0]};${c[1]};${c[2]}m`;
-const mix = (a, b, t) => [a[0] + (b[0] - a[0]) * t | 0, a[1] + (b[1] - a[1]) * t | 0, a[2] + (b[2] - a[2]) * t | 0];
-
-// ---------------- the map background: one colour per half-cell pixel, rebuilt on resize / new map ----------------
-// Each biome its own ground: low to high ground (lo, hi), steep rock, water shallow and deep, the shore, trees,
-// roads and houses - so the countryside reads green, the alpine winter white with grey crags and ice, the desert
-// sand with red buttes, the archipelago blue sea with turquoise shallows round sandy islands.
-const PALETTES = {
-  countryside: { lo: [70, 92, 52], hi: [128, 118, 88], rock: [150, 146, 136], shallow: [38, 70, 96], deep: [20, 40, 60], shore: [150, 140, 105], tree: [34, 58, 30], road: [176, 156, 112], house: [168, 160, 150], ruin: [96, 90, 84] },
-  alpineWinter: { lo: [214, 220, 228], hi: [240, 243, 248], rock: [112, 112, 116], shallow: [150, 172, 188], deep: [130, 156, 176], shore: [196, 204, 212], tree: [38, 56, 44], road: [176, 168, 152], house: [150, 108, 78], ruin: [96, 84, 76], steep: [0.7, 0.5], snow: true },
-  desert: { lo: [206, 172, 120], hi: [186, 146, 98], rock: [150, 96, 64], shallow: [70, 120, 120], deep: [40, 80, 90], shore: [176, 150, 104], tree: [86, 110, 52], road: [214, 190, 146], house: [196, 166, 124], ruin: [140, 116, 90], steep: [0.7, 0.5] },
-  alpineSummer: { lo: [76, 112, 52], hi: [112, 126, 78], rock: [128, 126, 122], shallow: [70, 150, 160], deep: [30, 90, 110], shore: [150, 144, 120], tree: [26, 52, 30], road: [176, 156, 112], house: [150, 108, 78], ruin: [96, 84, 76], steep: [0.72, 0.52], snowLine: 62 },
-  islands: { lo: [82, 118, 58], hi: [120, 128, 82], rock: [140, 136, 122], shallow: [62, 160, 168], deep: [18, 52, 96], shore: [222, 206, 158], tree: [30, 70, 34], road: [176, 156, 112], house: [226, 220, 206], ruin: [120, 112, 104], sea: true },
-};
-function buildBackground(N) {
-  const map = st.map, MAP_SIZE = map.size, px = new Array(N * N), k = MAP_SIZE / N, half = MAP_SIZE / 2;
-  const P = PALETTES[biome(map.biome).key] || PALETTES.countryside;
-  const ice = map.iceY != null;   // frozen water: pale ice, not open water
-  let hmin = Infinity, hmax = -Infinity;
-  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const h = map.heightAt(i * k - half + k / 2, j * k - half + k / 2); if (h < hmin) hmin = h; if (h > hmax) hmax = h; }
-  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
-    const x = i * k - half + k / 2, z = j * k - half + k / 2, h = map.heightAt(x, z);
-    let c;
-    if (h < WATER_LEVEL + 0.05) {
-      const d = WATER_LEVEL - h;
-      c = ice ? mix(P.shallow, P.deep, Math.min(1, d / 3)) : P.sea ? (d < 1.7 ? mix(P.shallow, mix(P.shallow, P.deep, 0.35), d / 1.7) : mix(mix(P.shallow, P.deep, 0.55), P.deep, Math.min(1, (d - 1.7) / 6))) : mix(P.shallow, P.deep, Math.min(1, d / 4));
-    } else if (h < WATER_LEVEL + 0.6) c = P.shore;
-    else {
-      const t = (h - Math.max(WATER_LEVEL, hmin)) / Math.max(1, hmax - Math.max(WATER_LEVEL, hmin));
-      c = P.snow ? mix(P.lo, P.hi, t) : t < 0.7 ? mix(P.lo, P.hi, t / 0.7) : mix(P.hi, P.rock, (t - 0.7) / 0.3);   // (snow lies on the heights too: only the steep is rock)
-      const n = map.normalAt ? map.normalAt(x, z) : null;   // hill shading from the north-west
-      if (n && P.steep) c = mix(c, P.rock, Math.max(0, Math.min(1, (P.steep[0] - n[1]) / (P.steep[0] - P.steep[1]))));
-      if (P.snowLine && h > P.snowLine && (!n || n[1] > 0.6)) c = mix(c, [236, 240, 246], Math.min(1, (h - P.snowLine) / 10));   // (summer: snow left on the high peaks)   // cliffs and crags bare (snow and sand don't lie on them): steep [where it starts, where it's all rock] in normal y
-      if (n) { const sh = Math.max(P.snow ? 0.72 : 0.55, Math.min(P.snow ? 1.08 : 1.25, (P.snow ? 0.96 : 0.9) + (-n[0] * 0.6 - n[2] * 0.6) * (P.snow ? 0.9 : 1.4))); c = c.map((v) => Math.min(255, v * sh | 0)); }   // (softer on snow)
-    }
-    px[j * N + i] = c;
-  }
-  const put = (x, z, c) => { const i = Math.floor((x + half) / k), j = Math.floor((z + half) / k); if (i >= 0 && j >= 0 && i < N && j < N) px[j * N + i] = c; };
-  if (st.trees) for (const t of map.trees) { const i = Math.floor((t.x + half) / k), j = Math.floor((t.z + half) / k); if (i >= 0 && j >= 0 && i < N && j < N) px[j * N + i] = mix(px[j * N + i], P.tree, P.snow ? 0.4 : 0.55); }
-  for (const r of map.roads) for (let s = 1; s < r.pts.length && !r.path; s++) {   // roads, stamped along each segment
-    const [ax, az] = r.pts[s - 1], [bx, bz] = r.pts[s], L = Math.hypot(bx - ax, bz - az), n = Math.max(1, Math.ceil(L / (k * 0.5)));
-    for (let q = 0; q <= n; q++) { const x = ax + (bx - ax) * q / n, z = az + (bz - az) * q / n; if (map.heightAt(x, z) >= WATER_LEVEL - 0.2 || k > ROAD_HALF) put(x, z, P.road); }
-  }
-  for (const br of map.bridges || []) for (const id of br.deck) {   // bridge decks (destroyed sections leave a gap)
-    const b = map.boxes[id]; if (!b || !map.alive[id]) continue;
-    for (let x = b.min[0]; x <= b.max[0]; x += k * 0.5) for (let z = b.min[2]; z <= b.max[2]; z += k * 0.5) put(x, z, [130, 100, 70]);
-  }
-  for (const jt of map.jetties || []) for (const id of jt.deck) {   // the archipelago's jetties
-    const b = map.boxes[id];
-    for (let x = b.min[0]; x <= b.max[0]; x += k * 0.5) for (let z = b.min[2]; z <= b.max[2]; z += k * 0.5) put(x, z, [130, 100, 70]);
-  }
-  for (const L of map.cableLines || []) for (let s = 1; s < L.pts.length; s++) {   // the alpine cable cars' lines, dotted
-    const [ax, , az] = L.pts[s - 1], [bx, , bz] = L.pts[s], n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / k));
-    for (let q = 0; q <= n; q += 2) put(ax + (bx - ax) * q / n, az + (bz - az) * q / n, [214, 150, 40]);
-  }
-  for (const b of map.buildings) {   // (a turned house: its footprint stepped through in its own frame, shared/frames.js)
-    const f = b.fr === undefined ? null : map.frames[b.fr];
-    for (let x = b.x0; x <= b.x1; x += k * 0.5) for (let z = b.z0; z <= b.z1; z += k * 0.5) put(f ? toWorldX(f, x, z) : x, f ? toWorldZ(f, x, z) : z, b.cond === 2 ? P.ruin : P.house);
-  }
-  return px;
-}
 
 // ---------------- frame ----------------
 let prevLines = [];
@@ -260,7 +128,7 @@ function frame() {
     return footer(lines, cols, rows);
   }
   const key = `${st.map.level}:${N}:${st.trees}`;
-  if (st.bgKey !== key) { st.bg = buildBackground(N); st.bgKey = key; }
+  if (st.bgKey !== key) { st.bg = buildBackground(st.map, N, st.trees); st.bgKey = key; }
   // overlay glyphs on the cell grid: [ch, colour, bold]
   const MAP_SIZE = st.map.size, cell = new Map(), half = MAP_SIZE / 2, k = MAP_SIZE / N;
   const at = (x, z) => { const i = Math.floor((x + half) / k), j = Math.floor((z + half) / k / 2); return i >= 0 && j >= 0 && i < N && j < mapRows ? j * N + i : -1; };
@@ -269,7 +137,7 @@ function frame() {
   st.map.flags.forEach((f, i) => { const s = st.flags[i] || { owner: -1, cap: 0 }; mark(f.x, f.z, f.name || 'ABCDE'[i], s.owner < 0 ? NEUTRAL : TEAM[s.owner], true, 5); });
   for (const pr of st.projs) mark(pr.x, pr.z, '·', YELLOW, false, 2);
   for (const v of st.vehicles) {
-    const ch = 'TJHCBAFUGM'[v.type] || '?';   // (tank, jeep, helicopter, cable car, boat, APC, flak AA, UH transport, gun nest, missile)
+    const ch = VEHICLE_LETTERS[v.type] || '?';
     if (!v.alive) mark(v.x, v.z, '×', [140, 60, 50], false, 3);
     else mark(v.x, v.z, ch, v.burning ? RED : (v.occ ? TEAM[v.team] : mix(TEAM[v.team], DIM, 0.6)), true, 6);
   }
@@ -307,8 +175,8 @@ function frame() {
 }
 function footer(lines, cols, rows) {
   if (st.msg && Date.now() < st.msg.until) lines.push(fg(st.msg.ok ? [140, 200, 120] : RED) + pad(' ' + st.msg.text, cols) + '\x1b[0m');
-  if (st.confirm) lines.push(fg(YELLOW) + '\x1b[1m ' + st.confirm.text + '\x1b[22m' + '\x1b[0m');
-  else if (st.cmd !== null) lines.push(fg(YELLOW) + ' › ' + fg(TEXT) + st.cmd + '\x1b[7m \x1b[27m' + fg(DIM) + '   ' + cmdHint(st.cmd) + '\x1b[0m');
+  if (st.confirm) lines.push(fg(YELLOW) + '\x1b[1m ' + st.confirm.text + ' (y/n)\x1b[22m' + '\x1b[0m');
+  else if (st.cmd !== null) lines.push(fg(YELLOW) + ' › ' + fg(TEXT) + st.cmd + '\x1b[7m \x1b[27m' + fg(DIM) + '   ' + cmdHint(st, st.cmd) + '\x1b[0m');
   else {   // keys first (they matter most), then the legend if there's room
     const keys = [[':', 'cmd (Tab completes)'], ['↑ ↓', 'match'], ...(st.showMap ? [['n', 'names'], ['f', 'trees']] : []), ['v', 'map view'], ['q', 'quit']];
     const plain = ' ' + keys.map(([a, b]) => `${a} ${b}`).join('  '), legend = !st.showMap ? '' : '   ● soldier ✦ firing T J H vehicles × wreck';
@@ -335,8 +203,7 @@ function sidebar(w, maxRows) {
   add(fg(NORTH) + `NORTH ${String(st.tickets[0]).padStart(3)} ` + bgc(NORTH) + ' '.repeat(nb) + bgc(SOUTH) + ' '.repeat(bw - nb) + '\x1b[49m' + fg(SOUTH) + ` ${st.tickets[1]}`);
   if (st.vote) add(fg(DIM) + (st.vote.open ? 'vote ' : 'voted ') + st.vote.options.map((o) => fg(TEXT) + levelLabel(o.level).slice(0, 14) + fg(YELLOW) + ` ${o.votes}`).join(fg(DIM) + ' · '));
   if (st.roundsToWin) add(fg(TEXT) + 'series ' + fg(NORTH) + st.series[0] + fg(DIM) + ' – ' + fg(SOUTH) + st.series[1] + fg(DIM) + ` · first to ${st.roundsToWin}`);
-  const paused = !!st.stats?.match?.paused;   // (the server stopped stepping it: nobody connected, IDLE_PAUSE)
-  add(fg(paused ? YELLOW : TEXT) + (paused ? 'paused · nobody connected' : st.phase === 0 ? 'in progress' : st.phase === 2 ? (st.phaseTimer > 0 ? `match lobby · starting in ${Math.ceil(st.phaseTimer)} s` : 'match lobby · waiting for its commander to start') : `round over · ${st.winner === 0 ? 'NORTH' : st.winner === 1 ? 'SOUTH' : 'draw'} · next${st.nextLevel != null ? ` ${levelLabel(st.nextLevel)}` : ''} in ${Math.ceil(st.phaseTimer)} s`));
+  add(fg(st.stats?.match?.paused ? YELLOW : TEXT) + phaseText(st));
   if (ss?.nextLevel != null && ss.nextLevel !== st.map.level) add(fg(DIM) + `next map ${levelLabel(ss.nextLevel)}`);
   add(st.map.flags.map((f, i) => { const s = st.flags[i] || { owner: -1, cap: 0 }; return fg(s.owner < 0 ? NEUTRAL : TEAM[s.owner]) + '\x1b[1m' + (f.name || 'ABCDE'[i]) + '\x1b[22m' + (Math.abs(s.cap) > 0.02 && Math.abs(s.cap) < 0.98 ? fg(DIM) + `${Math.round(Math.abs(s.cap) * 100)}%` : ''); }).join(fg(DIM) + ' · '));
   const sky = skyWord(e.rain, e.cloud, st.map.biome).toLowerCase();   // (named for the biome: snow, sand)
@@ -390,129 +257,29 @@ function paint(lines, rows) {
   if (s) out.write(s);
 }
 
-// ---------------- commands ----------------
-const hhmm = (h) => `${String(Math.floor(h)).padStart(2, '0')}:${String(Math.round((h % 1) * 60) % 60).padStart(2, '0')}`;
-const CMDS = ['time', 'weather', 'bots', 'kick', 'mute', 'team', 'teams', 'map', 'reset', 'matches', 'end', 'create', 'commander', 'start'], WEATHERS = ['clear', 'overcast', 'rain', 'storm', 'dynamic', 'sandstorm', 'blizzard'];   // (sandstorm / blizzard: storm, by the biome's name)
-const NAMED_HOURS = { dawn: 6, morning: 8.5, noon: 12, afternoon: 15, dusk: 19, evening: 20.5, night: 23, midnight: 0 };
-function cmdHint(line) {
-  const [c] = line.trim().split(/\s+/);
-  if (c === 'time') return '06:30 · 21.5 · dawn noon dusk night   (Enter run · Esc cancel)';
-  if (c === 'weather') return ['clear', 'overcast', 'rain', 'storm', 'dynamic'].map((w) => { const n = presetWord(w, st.map?.biome); return n === w ? w : `${w} (${n})`; }).join(' · ') + '   (Tab completes)';
-  if (c === 'kick') return 'name or #id   (Tab completes)';
-  if (c === 'mute') return 'name or #id: silence their chat, or let them speak again   (Tab completes)';
-  if (c === 'teams') return 'even the teams out: bots first, then the humans lowest on the scoreboard   (asks y/n)';
-  if (c === 'team') return 'name or #id [north | south]: to the other side, or the one named   (Tab completes)';
-  if (c === 'bots') return `difficulty 0-100 or ${BOT_SKILL_NAMES.map(([, n]) => n.toLowerCase()).join(' / ')}   (now ${st.stats?.botDifficulty ?? '?'}%)`;
-  if (c === 'map') return 'Base · ' + (st.stats?.baseMaps ?? BASE_MAPS).map((l) => l.name).join(' / ') + (st.stats?.savedMaps?.length ? ` · saved ${st.stats.savedMaps.map((l) => l.key.slice(4)).join(' / ')}` : '') + `   |   seed${st.stats?.seedMax ? ` 1-${st.stats.seedMax}` : ''} or next · Tab completes`;
-  if (c === 'reset') return 'start this round over on the same map, a saved one read from disk again   (asks y/n)';
-  if (c === 'matches') return 'list the server’s matches';
-  if (c === 'commander') return 'name or #id: the match commander of the match watched (a player-made match; not a bot, not on a touch screen)   (Tab completes)';
-  if (c === 'start') return 'start the match watched: its match lobby counts down 5 s, then the battle begins';
-  if (c === 'end') return 'end the match watched: everyone in it goes back to the title   (asks y/n)';
-  if (c === 'create') return '[private] [maps map:opus-crossing,18,42] [bots none | fill | 0-31]: a new match (private: its code shows here)';
-  return 'time · weather · bots · kick · mute · team · teams · map · reset · matches · start · end · create';
-}
-function completions(line) {
-  const parts = line.split(' '), last = parts[parts.length - 1].toLowerCase();
-  if (parts.length === 1) return CMDS.filter((x) => x.startsWith(last)).map((x) => x + ' ');
-  if (parts[0] === 'weather') return WEATHERS.filter((x) => x.startsWith(last));
-  if (parts[0] === 'time') return Object.keys(NAMED_HOURS).filter((x) => x.startsWith(last));
-  if (parts[0] === 'bots') return BOT_SKILL_NAMES.map(([, n]) => n.toLowerCase()).filter((x) => x.startsWith(last));
-  if (parts[0] === 'kick' || parts[0] === 'mute' || parts[0] === 'commander' || (parts[0] === 'team' && parts.length === 2)) return [...st.roster.values()].filter((p) => parts[0] !== 'mute' || !p.bot).map((p) => p.name).filter((n) => n.toLowerCase().startsWith(last));
-  if (parts[0] === 'team') return ['north', 'south'].filter((x) => x.startsWith(last));
-  if (parts[0] === 'map') {
-    const levels = [...(st.stats?.baseMaps ?? BASE_MAPS), ...(st.stats?.savedMaps ?? [])];
-    const files = (st.stats?.savedMaps ?? []).map((l) => l.key.slice(4)).filter((s) => parseLevelKey(s) === null);   // (a saved map by its file name, unless that name is another level's)
-    return [...new Set([...levels.map((l) => l.key), ...files, 'next', ...(st.stats?.levels || []).map(String)])].filter((x) => x.startsWith(last));
-  }
-  return [];
-}
+// ---------------- commands (parsed in tools/commander-core.js) ----------------
 function typeKey(c) {
   if (c === '\x1b') st.cmd = null;                                   // Esc
   else if (c === '\r' || c === '\n') { const line = st.cmd.trim(); st.cmd = null; if (line) runCommand(line); }
   else if (c === '\x7f' || c === '\b') st.cmd = st.cmd.slice(0, -1);
   else if (c === '\t') {
-    const opts = completions(st.cmd);
-    if (opts.length === 1) { const parts = st.cmd.split(' '); parts[parts.length - 1] = opts[0]; st.cmd = parts.join(' '); }
-    else if (opts.length > 1) say(opts.join('  '), true);
+    const { line, options } = complete(st, st.cmd);
+    if (line !== null) st.cmd = line;
+    else if (options.length > 1) say(options.join('  '), true);
   } else if (c.length === 1 && c >= ' ') st.cmd += c;
   else if (c.length > 1 && !c.startsWith('\x1b')) st.cmd += c.replace(/[\x00-\x1f]/g, '');   // pasted text
   frame();
 }
-// a player by #id or name (exact, else the only one it starts): the player, a 'which one?' message, or null
-function findPlayer(arg) {
-  if (!arg) return null;
-  if (/^#\d+$/.test(arg)) return st.roster.get(Number(arg.slice(1))) || null;
-  const all = [...st.roster.values()], a = arg.toLowerCase();
-  const hits = all.filter((q) => q.name.toLowerCase() === a);
-  const pre = hits.length ? hits : all.filter((q) => q.name.toLowerCase().startsWith(a));
-  if (pre.length > 1) return `which one? ${pre.map((q) => `${q.name} #${q.id}`).join(', ')}`;
-  return pre[0] || null;
-}
 function say(text, ok) { st.msg = { text, ok, until: Date.now() + 6000 }; }
-async function runCommand(line) {
-  const [c, ...rest] = line.split(/\s+/), arg = rest.join(' ');
-  let body;
-  if (c === 'time') {
-    const a = arg.toLowerCase(), m = /^(\d{1,2})(?::(\d{2}))?$/.exec(a);
-    const h = a in NAMED_HOURS ? NAMED_HOURS[a] : m ? Number(m[1]) + (m[2] ? Number(m[2]) / 60 : 0) : Number(a);
-    if (!a || !Number.isFinite(h) || h < 0 || h >= 24) return say('time: 06:30, 21.5 or dawn / noon / dusk / night', false);
-    body = { cmd: 'time', hour: h };
-  } else if (c === 'weather') {
-    if (!WEATHERS.includes(arg.toLowerCase())) return say(`weather: ${WEATHERS.join(' | ')}`, false);
-    body = { cmd: 'weather', mode: arg.toLowerCase() };
-  } else if (c === 'bots') {   // a percentage, or a name (the middle of its band)
-    const a = arg.toLowerCase(), named = BOT_SKILL_NAMES.findIndex(([, n]) => n.toLowerCase() === a);
-    const v = named >= 0 ? Math.round(((named ? BOT_SKILL_NAMES[named - 1][0] : 0) + Math.min(100, BOT_SKILL_NAMES[named][0])) / 2) : Number(a.replace('%', ''));
-    if (!a || !Number.isFinite(v) || v < 0 || v > 100) return say(cmdHint('bots'), false);
-    body = { cmd: 'bots', difficulty: v };
-  } else if (c === 'commander') {   // (server/commands.js handover: the admin's sets it at once)
-    const p = findPlayer(arg.trim());
-    if (typeof p === 'string') return say(`commander: ${p}`, false);
-    if (!p) return say('commander: no such player', false);
-    body = { cmd: 'handover', id: p.id };
-  } else if (c === 'kick' || c === 'mute' || c === 'team') {
-    let who = arg, team;
-    if (c === 'team') { const m = /\s+(north|south)$/i.exec(arg); if (m) { team = m[1].toLowerCase() === 'south' ? 1 : 0; who = arg.slice(0, m.index); } }
-    const p = findPlayer(who.trim());
-    if (typeof p === 'string') return say(`${c}: ${p}`, false);
-    if (!p) return say(`${c}: no such player`, false);
-    body = c === 'team' ? { cmd: 'team', id: p.id, ...(team === undefined ? {} : { team }) } : { cmd: c, id: p.id };
-  } else if (c === 'teams') {
-    st.confirm = { text: 'Even the teams out now? Bots move first, then the humans lowest on the scoreboard (y/n)', body: { cmd: 'teams' } };
-    return;
-  } else if (c === 'map') {
-    const bare = (st.stats?.savedMaps ?? []).find((l) => l.key === `map:${arg.trim().toLowerCase()}`)?.key;   // a saved map by its file name alone
-    const level = arg.toLowerCase() === 'next' ? 'next' : parseLevelKey(arg) ?? bare ?? null;
-    if (level === null) return say(cmdHint('map'), false);
-    const label = level === 'next' ? 'the next map in the rotation' : levelLabel(level);
-    st.confirm = { text: `End the round now and go to ${label}? (y/n)`, body: { cmd: 'map', level } };
-    return;
-  } else if (c === 'reset') {
-    st.confirm = { text: `Restart the round now on ${st.map ? levelLabel(st.map.level) : 'this map'}? Tickets, flags and destruction reset (y/n)`, body: { cmd: 'reset' } };
-    return;
-  } else if (c === 'matches') {
-    const ms = st.stats?.matches ?? [];
-    return say(ms.map((m) => `#${m.id} ${m.name} ${m.humans}+${m.bots}/${m.maxPlayers}${m.public ? '' : ` code ${m.code}`}`).join(' · ') || 'no stats yet', true);
-  } else if (c === 'start') {
-    body = { cmd: 'start' };
-  } else if (c === 'end') {
-    const m = st.match;
-    if (!m) return say('end: no match watched', false);
-    st.confirm = { text: `End match #${m.id} ${m.name} now? Everyone in it goes back to the title (y/n)`, body: { cmd: 'end' } };
-    return;
-  } else if (c === 'create') {
-    const words = rest.map((x) => x.toLowerCase()), rules = { public: !words.includes('private') };
-    const mi = words.indexOf('maps'), bi = words.indexOf('bots');
-    if (mi >= 0 && words[mi + 1]) rules.maps = words[mi + 1].split(',').filter(Boolean).map((k) => (/^\d+$/.test(k) ? Number(k) : k));
-    if (bi >= 0 && words[bi + 1]) rules.bots = /^\d+$/.test(words[bi + 1]) ? Number(words[bi + 1]) : words[bi + 1];
-    body = { cmd: 'create', rules };
-  } else return say(`unknown command "${c}" — time · weather · bots · kick · mute · team · teams · map · reset · matches · start · end · create`, false);
-  return send(body);
+function runCommand(line) {
+  const r = parseCommand(st, line);
+  if (r.say) return say(r.say.text, r.say.ok);
+  if (r.confirm) { st.confirm = r.confirm; return; }
+  return send(r.body);
 }
 async function send(body) {
   try {
-    const r = await fetch(`http://${HOST}/api/admin`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...adminHeaders() }, redirect: 'error', body: JSON.stringify({ ...body, ...(st.match ? { match: st.match.id } : {}) }), signal: AbortSignal.timeout(body.cmd === 'create' ? 30000 : 2000) });
+    const r = await fetch(`http://${HOST}/api/admin`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...adminHeaders() }, redirect: 'error', body: JSON.stringify(commandBody(st, body)), signal: AbortSignal.timeout(body.cmd === 'create' ? 30000 : 2000) });
     const j = await r.json().catch(() => ({ ok: false, error: r.status === 404 ? 'refused: localhost only, and the admin secret must match (.admin-token or ADMIN_TOKEN)' : `HTTP ${r.status}` }));
     say(j.ok ? j.msg : j.error, j.ok);
     pollStats();

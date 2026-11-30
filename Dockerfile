@@ -16,6 +16,11 @@ COPY fieldkit ./fieldkit
 COPY public ./public
 COPY maps ./maps
 COPY tools/precompress.js ./tools/
+# the commanders: the terminal one, run inside the container (docker exec -it gridline node tools/commander.js: its
+# admin commands are answered only from loopback, which a port published through Docker or a proxy never is), and the
+# web one, on ADMIN_PORT (server/admin-web.js; signed in with ADMIN_TOKEN)
+COPY tools/commander.js tools/commander-core.js ./tools/
+COPY tools/web-commander ./tools/web-commander
 # the static files compressed once, here, into .static-cache (server/static-files.js): a container start (and every
 # restart) then reads them back instead of brotli-compressing ~31 MB at max quality, ~1 min of a whole core
 RUN node tools/precompress.js

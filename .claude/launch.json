@@ -321,6 +321,22 @@
         "BOTS": "0"
       },
       "port": 8187
+    },
+    {
+      "name": "web-commander",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": [
+        "-c",
+        "PORT=8085 exec npm start"
+      ],
+      "env": {
+        "DEV": "1",
+        "ADMIN_PORT": "8099",
+        "ADMIN_HOST": "127.0.0.1",
+        "ADMIN_TOKEN": "local-web-commander-test",
+        "DISCOVERY": "0"
+      },
+      "port": 8099
     }
   ]
 }

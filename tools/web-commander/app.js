@@ -1,0 +1,298 @@
+// The web commander (served by server/admin-web.js on ADMIN_PORT): what the terminal commander shows and does, as a
+// page. It signs in with the admin secret (a cookie from then on), watches the battle as a passive viewer over the
+// port's own socket, polls /api/stats and sends commands to /api/admin, parsed as the terminal's are
+// (tools/commander-core.js, served here as /wc/core.js).
+import { newState, helloMessage, pingMessage, stepMatch, watchMatch, readMessage, phaseText, hhmm, cmdHint, complete, parseCommand, commandBody } from './core.js';
+import { Reader, SnapshotBaselines, ackMessage, mapReady, mapPath, S } from '../shared/protocol.js';
+import { CLASS_NAMES, botSkillName } from '../shared/constants.js';
+import { levelLabel } from '../shared/levels.js';
+import { skyWord, biome } from '../shared/biomes.js';
+import { MapView } from './map.js';
+
+const $ = (id) => document.getElementById(id);
+const st = newState({ matchArg: new URLSearchParams(location.search).get('match') });
+const POST = { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Gridline-Web': '1' } };
+
+// ---------------- signing in ----------------
+async function signedIn() { return (await fetch('/api/stats', { cache: 'no-store' }).catch(() => null))?.status !== 401; }
+function showLogin(text = '') { $('app').hidden = true; $('login').hidden = false; $('loginMsg').textContent = text; $('token').focus(); }
+$('login').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const r = await fetch('/login', { ...POST, body: JSON.stringify({ token: $('token').value }) }).catch(() => null);
+  const j = await r?.json().catch(() => null);
+  if (!r?.ok) return showLogin(j?.error || 'the server did not answer');
+  $('token').value = ''; start();
+});
+$('logout').addEventListener('click', async () => { await fetch('/logout', POST).catch(() => {}); location.reload(); });
+
+// ---------------- the viewer connection ----------------
+let ws = null;
+function connect() {
+  st.conn = 'connecting';
+  ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
+  ws.binaryType = 'arraybuffer';
+  const sock = ws, baselines = new SnapshotBaselines();
+  ws.onopen = () => {
+    ws.send(helloMessage(st));
+    ws.pinger = setInterval(() => { try { ws.send(pingMessage(performance.now())); } catch { /* closing */ } }, 2000);
+  };
+  ws.onmessage = (e) => {
+    st.bytes += e.data.byteLength;
+    try {
+      let data = e.data;
+      const type = new Uint8Array(data)[0];
+      if (type === S.WELCOME) baselines.clear();
+      if (type === S.SNAPSHOT || type === S.DELTA) {
+        const x = baselines.expand(data);
+        ws.send(ackMessage(x ? x.tick : 0));
+        if (!x) return;
+        data = x.full;
+      }
+      readMessage(st, new Reader(data), { takeMap: (offer) => takeMap(sock, offer) });
+      if (type === S.ROSTER) dirty.roster = true;
+    } catch (err) { console.warn('commander: a bad frame', err); }
+  };
+  ws.onclose = async () => {
+    clearInterval(ws.pinger);
+    if (ws.switching) return connect();
+    if (!(await signedIn())) return showLogin('signed out');
+    st.conn = 'offline — retrying'; setTimeout(connect, 2000);
+  };
+}
+async function takeMap(sock, { hash }) {
+  try {
+    if (st.mapFile?.hash !== hash) {
+      st.conn = 'loading the map';
+      const res = await fetch(mapPath(hash));
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      if (sock !== ws) return;
+      st.mapFile = { hash, bytes };
+    }
+    if (sock === ws && sock.readyState === 1) sock.send(mapReady(hash));
+  } catch { if (sock === ws) sock.close(); }
+}
+function switchTo(id) {
+  if (id === null || id === (st.match?.id ?? st.matchId)) return;
+  watchMatch(st, id); pollStats(); dirty.roster = true;
+  if (ws) { ws.switching = true; ws.close(); }
+}
+async function pollStats() {
+  try {
+    const r = await fetch(`/api/stats${st.matchId !== null ? `?match=${st.matchId}` : ''}`, { cache: 'no-store' });
+    if (r.status === 401) return showLogin('signed out');
+    st.stats = await r.json();
+  } catch { st.stats = null; }
+  dirty.side = true;
+}
+
+// ---------------- commands ----------------
+let msgTimer = 0;
+function say(text, ok) {
+  const m = $('msg'); m.textContent = text; m.className = 'msg ' + (ok ? 'good' : 'bad');
+  clearTimeout(msgTimer); msgTimer = setTimeout(() => { m.textContent = ''; }, 8000);
+}
+let pending = null;   // a command waiting for yes / no
+function ask(confirm) { pending = confirm; $('confirmText').textContent = confirm.text.replace(/\??$/, '?'); $('confirm').hidden = false; $('yes').focus(); }
+function answer(yes) {
+  const c = pending; pending = null; $('confirm').hidden = true;
+  if (!c) return;
+  if (yes) send(c.body); else say('cancelled', false);
+  $('cmd').focus();
+}
+$('yes').addEventListener('click', () => answer(true));
+$('no').addEventListener('click', () => answer(false));
+function run(line) {
+  if (!line.trim()) return;
+  const r = parseCommand(st, line);
+  if (r.say) return say(r.say.text, r.say.ok);
+  if (r.confirm) return ask(r.confirm);
+  return send(r.body);
+}
+async function send(body) {
+  try {
+    const r = await fetch('/api/admin', { ...POST, body: JSON.stringify(commandBody(st, body)) });
+    if (r.status === 401) return showLogin('signed out');
+    const j = await r.json().catch(() => ({ ok: false, error: `HTTP ${r.status}` }));
+    say(j.ok ? j.msg : j.error, j.ok);
+    pollStats();
+  } catch (e) { say(`server unreachable: ${e.message}`, false); }
+}
+const history = []; let hi = -1;
+const cmd = $('cmd'), KEYS = { run: '(Enter runs · Esc clears)', tab: '(Tab completes)', confirm: '(asks first)' };
+const showHint = () => { $('hint').textContent = cmdHint(st, cmd.value, KEYS); };
+cmd.addEventListener('input', showHint);
+cmd.addEventListener('focus', showHint);
+cmd.addEventListener('keydown', (e) => {
+  if (e.key === 'Tab') {
+    e.preventDefault();
+    const { line, options } = complete(st, cmd.value);
+    if (line !== null) cmd.value = line; else if (options.length > 1) $('hint').textContent = options.join('  ');
+  } else if (e.key === 'Enter') {
+    const line = cmd.value.trim(); cmd.value = ''; showHint();
+    if (line) { history.unshift(line); history.length = Math.min(history.length, 50); hi = -1; run(line); }
+  } else if (e.key === 'Escape') { cmd.value = ''; cmd.blur(); showHint(); }
+  else if (e.key === 'ArrowUp' && history.length) { e.preventDefault(); hi = Math.min(history.length - 1, hi + 1); cmd.value = history[hi]; showHint(); }
+  else if (e.key === 'ArrowDown') { e.preventDefault(); hi = Math.max(-1, hi - 1); cmd.value = hi < 0 ? '' : history[hi]; showHint(); }
+});
+document.addEventListener('keydown', (e) => {
+  if (pending) { if (e.key === 'y' || e.key === 'Y') { e.preventDefault(); answer(true); } else if (e.key === 'n' || e.key === 'N' || e.key === 'Escape') { e.preventDefault(); answer(false); } return; }
+  if (e.target === cmd || e.metaKey || e.ctrlKey || e.altKey || $('app').hidden) return;
+  if (e.key === ':' || e.key === 'Enter') { e.preventDefault(); cmd.focus(); }
+  else if (e.key === 'n') toggle('names');
+  else if (e.key === 'f') toggle('trees');
+  else if (e.key === '0') view.fit();
+  else if (e.key === 'ArrowUp') { e.preventDefault(); switchTo(stepMatch(st, -1)); }
+  else if (e.key === 'ArrowDown') { e.preventDefault(); switchTo(stepMatch(st, 1)); }
+});
+
+// ---------------- the map ----------------
+let selected = null;   // a roster row opened (its actions shown), by player id
+const view = new MapView($('map'), { onPick: (hit) => { if (hit.kind === 'player') select(hit.p.id); } });
+const PREFS = 'gl.webCommander';
+const prefs = (() => { try { return JSON.parse(localStorage.getItem(PREFS)) || {}; } catch { return {}; } })();
+view.names = prefs.names ?? true; view.trees = prefs.trees ?? true;
+function toggle(k) {
+  view[k] = !view[k];
+  localStorage.setItem(PREFS, JSON.stringify({ names: view.names, trees: view.trees }));
+  $(k === 'names' ? 'tNames' : 'tTrees').classList.toggle('on', view[k]);
+}
+$('tNames').classList.toggle('on', view.names); $('tTrees').classList.toggle('on', view.trees);
+$('tNames').addEventListener('click', () => toggle('names'));
+$('tTrees').addEventListener('click', () => toggle('trees'));
+$('tFit').addEventListener('click', () => view.fit());
+function select(id) { selected = selected === id ? null : id; view.selected = selected; dirty.roster = true; }
+
+// ---------------- the sidebar ----------------
+const dirty = { side: true, roster: true };
+// an element: h('div', 'cls', 'text' | [children])
+function h(tag, cls, kids) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (kids != null) for (const k of [].concat(kids)) e.append(k instanceof Node ? k : document.createTextNode(String(k)));
+  return e;
+}
+const line = (...kids) => h('div', null, kids);
+const span = (cls, text) => h('span', cls, text);
+const TEAMCLS = ['n', 's'];
+
+function renderMatches(M, ms, key) {
+  M.dataset.key = key; M.replaceChildren();
+  if (st.match) {
+    M.append(line(`match #${st.match.id} ${st.match.name}`, span('dim', st.match.house ? ' · house' : st.match.public ? ' · public' : ' · private '), st.match.code && !st.match.public ? span('y', st.match.code) : ''));
+    const here = ms.find((m) => m.id === st.match.id);
+    if (here && !here.house) M.append(line(span('dim', 'commander '), here.commander ? span('y', here.commander + ' [CMD]') : span('bad', 'none (offering)')));
+  }
+  if (ms.length > 1) {
+    M.append(h('h2', null, `Matches · ${ms.length}`));
+    for (const m of ms) {
+      const row = h('div', 'match' + (m.id === st.match?.id ? ' here' : ''), [span('y', `#${m.id}`), span('mn', m.name), span('dim', `${m.humans}+${m.bots}/${m.maxPlayers}`), span('dim', levelLabel(m.level).slice(0, 14)), m.public ? '' : span('y', m.code)]);
+      row.title = 'Watch this match (↑ ↓)';
+      row.addEventListener('click', () => switchTo(m.id));
+      M.append(row);
+    }
+  }
+}
+
+function renderSide() {
+  const ss = st.stats, e = st.env, map = st.map;
+  $('where').textContent = map ? `${levelLabel(map.level)} · ${biome(map.biome).name.toLowerCase()} · ${st.conn}` : st.conn;
+  // matches
+  const ms = ss?.matches ?? [], M = $('matches'), mKey = JSON.stringify([st.match, ms.map((m) => [m.id, m.name, m.humans, m.bots, m.maxPlayers, m.level, m.public, m.code, m.commander, m.house])]);
+  if (M.dataset.key !== mKey) renderMatches(M, ms, mKey);   // (only when changed: a row replaced under the pointer loses its click)
+  // battle
+  const B = $('battle'); B.replaceChildren();
+  const T = Math.max(1, st.tickets[0] + st.tickets[1]), bar = h('div', 'bar', [h('i', 'bn'), h('i', 'bs')]);
+  bar.children[0].style.width = `${100 * st.tickets[0] / T}%`; bar.children[1].style.width = `${100 * st.tickets[1] / T}%`;
+  B.append(h('div', 'tickets', [span('n', `NORTH ${st.tickets[0]}`), bar, span('s', `${st.tickets[1]} SOUTH`)]));
+  if (st.vote) B.append(line(span('dim', st.vote.open ? 'vote ' : 'voted '), st.vote.options.map((o) => `${levelLabel(o.level)} ${o.votes}`).join(' · ')));
+  if (st.roundsToWin) B.append(line('series ', span('n', st.series[0]), span('dim', ' – '), span('s', st.series[1]), span('dim', ` · first to ${st.roundsToWin}`)));
+  B.append(line(span(ss?.match?.paused ? 'y' : '', phaseText(st))));
+  if (ss?.nextLevel != null && map && ss.nextLevel !== map.level) B.append(line(span('dim', `next map ${levelLabel(ss.nextLevel)}`)));
+  if (map) {
+    const F = h('div', 'flags');
+    map.flags.forEach((f, i) => {
+      const fs = st.flags[i] || { owner: -1, cap: 0 };
+      F.append(h('span', 'flag ' + (fs.owner < 0 ? '' : TEAMCLS[fs.owner]), [f.name || 'ABCDEF'[i], Math.abs(fs.cap) > 0.02 && Math.abs(fs.cap) < 0.98 ? h('small', null, ` ${Math.round(Math.abs(fs.cap) * 100)}%`) : '', f.title ? h('small', null, ` ${f.title}`) : '']));
+    });
+    B.append(F);
+    B.append(line(`${hhmm(e.time)} · ${skyWord(e.rain, e.cloud, map.biome).toLowerCase()} · wind ${Math.round(e.windSpeed)} m/s`));
+  }
+  const A = ss?.env;
+  if (A && (A.timeTarget !== null || A.weatherLeft > 0 || A.mode !== 'dynamic')) B.append(line(A.timeTarget !== null ? span('y', `→ ${hhmm(A.timeTarget)} in ${Math.ceil(A.timeLeft)} s  `) : '', span('dim', `weather ${A.mode}${A.weatherLeft > 0 ? ` (${Math.ceil(A.weatherLeft)} s)` : ''}`)));
+  const alive = [0, 0], inVeh = [0, 0];
+  for (const p of st.players.values()) if (p.alive) { alive[p.team]++; if (p.veh >= 0) inVeh[p.team]++; }
+  B.append(line('alive ', span('n', alive[0]), span('dim', ` (${inVeh[0]} in vehicles) `), span('s', alive[1]), span('dim', ` (${inVeh[1]} in vehicles)`)));
+  // server
+  const Sv = $('server'); Sv.replaceChildren();
+  if (ss && !ss.error) {
+    const up = ss.uptime, load = ss.tickBudgetPct ?? 0;
+    if (ss.match?.paused) Sv.append(line(span('y', 'PAUSED'), span('dim', ' · nobody connected (the commander only looks on)')));
+    Sv.append(line(`tick ${ss.tick} · ${ss.tickRate ?? '?'} Hz · up ${Math.floor(up / 3600)}h${String(Math.floor(up / 60) % 60).padStart(2, '0')}`));
+    Sv.append(line(`sim ${ss.avgTickMs ?? '?'} ms avg · ${ss.maxTickMs ?? '?'} max · `, span(load > 60 ? 'load-hi' : load > 30 ? 'load-mid' : 'load-lo', `${load}%`)));
+    Sv.append(line(`out ${ss.outKBs ?? '?'} KB/s · mem ${ss.rssMB} MB (heap ${ss.heapMB})`));
+    Sv.append(line(`humans ${ss.humans} · soldiers ${ss.players} · viewers ${ss.viewers} · sockets ${ss.sockets}`));
+    if (ss.botDifficulty != null) Sv.append(line(`bot difficulty ${botSkillName(ss.botDifficulty)} · ${ss.botDifficulty}%`));
+    Sv.append(line(`vehicles ${ss.vehicles} · protocol ${ss.protocol}`));
+  } else Sv.append(line(span('dim', ss?.error ?? '/api/stats unavailable')));
+  Sv.append(line(span('dim', `this view: ${st.snapRate.toFixed(0)} snap/s · ${st.kbs.toFixed(1)} KB/s`)));
+}
+
+function renderRosters() {
+  const R = $('rosters'); R.replaceChildren();
+  const muted = st.stats?.muted ?? [];
+  for (const team of [0, 1]) {
+    const list = [...st.roster.values()].filter((p) => p.team === team).sort((a, b) => b.score - a.score);
+    R.append(h('h2', null, `${team ? 'South' : 'North'} · ${list.length}`));
+    const t = h('table');
+    t.append(h('tr', null, [h('th', null, 'name'), h('th', null, 'class'), h('th', 'num', 'K/D'), h('th', 'num', 'score'), h('th', 'num', 'ping')]));
+    for (const p of list) {
+      const live = st.players.get(p.id), dead = !live?.alive;
+      const tr = h('tr', 'p' + (dead ? ' dead' : '') + (selected === p.id ? ' sel' : ''), [h('td', 'name ' + TEAMCLS[team], p.name), h('td', 'dim', (CLASS_NAMES?.[p.cls] || '').slice(0, 5).toLowerCase()), h('td', 'num', `${p.kills}/${p.deaths}`), h('td', 'num', p.score), h('td', 'num ' + (p.bot ? 'dim' : muted.includes(p.id) ? 'bad' : ''), p.bot ? 'bot' : muted.includes(p.id) ? 'muted' : `${p.ping}ms`)]);
+      tr.title = 'Show actions';
+      tr.addEventListener('click', () => select(p.id));
+      t.append(tr);
+      if (selected === p.id) {
+        const act = (label, c, cls = '') => { const b = h('button', cls, label); b.addEventListener('click', (e) => { e.stopPropagation(); c(); }); return b; };
+        const ref = `#${p.id}`, other = team ? 'north' : 'south';
+        const where = live?.alive ? `at ${Math.round(live.x)}, ${Math.round(live.z)} · ${live.health} hp` : 'dead';
+        t.append(h('tr', 'acts', h('td', null, [
+          act(`Move to ${other}`, () => ask({ text: `Move ${p.name} to ${other}`, body: { cmd: 'team', id: p.id, team: team ? 0 : 1 } })),
+          ...(p.bot ? [] : [act(muted.includes(p.id) ? 'Unmute' : 'Mute', () => run(`mute ${ref}`)), act('Make commander', () => run(`commander ${ref}`)), act('Kick', () => ask({ text: `Kick ${p.name}`, body: { cmd: 'kick', id: p.id } }), 'danger')]),
+          span('dim', ' ' + where),
+        ])));
+        t.lastChild.firstChild.colSpan = 5;
+      }
+    }
+    R.append(t);
+  }
+}
+
+// ---------------- the frame ----------------
+function frame() {
+  view.draw(st);
+  const tip = $('tip');
+  if (view.hover && view.pointer) { tip.textContent = view.tipFor(st, view.hover); tip.style.left = `${view.pointer[0] + 14}px`; tip.style.top = `${view.pointer[1] + 10}px`; tip.hidden = false; }
+  else tip.hidden = true;
+  $('mapStatus').textContent = st.map ? '' : st.conn;
+  requestAnimationFrame(frame);
+}
+let started = false;
+async function start() {
+  if (!(await signedIn())) return showLogin();
+  $('login').hidden = true; $('app').hidden = false;
+  if (started) return;
+  started = true;
+  view.resize();
+  connect(); pollStats();
+  setInterval(() => { st.snapRate = st.snaps / 2; st.snaps = 0; st.kbs = st.bytes / 1024 / 2; st.bytes = 0; pollStats(); }, 2000);
+  let rosterKey = '';   // (the rosters are built again only when what they show changed: a row replaced under the pointer loses its click)
+  setInterval(() => {
+    renderSide();
+    const muted = st.stats?.muted ?? [], key = JSON.stringify([selected, muted, [...st.roster.values()].map((p) => [p.id, p.team, p.name, p.cls, p.kills, p.deaths, p.score, p.bot ? 0 : Math.round(p.ping / 10), st.players.get(p.id)?.alive ?? 0]), selected != null && st.players.get(selected) ? [Math.round(st.players.get(selected).x / 5), Math.round(st.players.get(selected).z / 5), st.players.get(selected).health] : 0]);
+    if (dirty.roster || key !== rosterKey) { renderRosters(); dirty.roster = false; rosterKey = key; }
+  }, 500);
+  showHint();
+  requestAnimationFrame(frame);
+}
+start();
