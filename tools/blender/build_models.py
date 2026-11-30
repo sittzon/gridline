@@ -74,6 +74,16 @@ def box(c, s, bevel=0.0, seg=2, rot=None, fn=None, sharp=35, name='box'):
         apply(ob)
     return smooth(ob, sharp)
 
+def box1(c, s, bevel=0.0, seg=1, rot=None, fn=None, sharp=35, name='box'):
+    """box() with a one-step bevel whose normals are hardened: the faces stay flat and the chamfer shades from one
+    face's normal to the other's, so it reads as a rounded edge - 44 triangles a box against the two-step bevel's 108
+    (a plain one-step chamfer shaded flat showed as a bright strip along every edge)"""
+    if bevel <= 0: return box(c, s, 0.0, seg, rot, fn, sharp, name)
+    ob = box(c, s, 0.0, seg, rot, fn, None, name)          # fully smooth (no sharp edges): harden sets the normals
+    modifier(ob, 'BEVEL', width=bevel, segments=seg, limit_method='ANGLE', angle_limit=math.radians(30), harden_normals=True)
+    apply(ob)
+    return ob
+
 def rot_x(a): return Matrix.Rotation(a, 3, 'X')
 def rot_y(a): return Matrix.Rotation(a, 3, 'Y')
 def rot_z(a): return Matrix.Rotation(a, 3, 'Z')
@@ -282,7 +292,10 @@ LOD_OVERRIDE = {'hub': {'drop': (0.12, 0.12)},   # (the jeep rim's middle and fa
                 'theli_body': {'tol': (0.02, 0.03)}, 'thelib_body': {'tol': (0.02, 0.03)},
                 # (the transport's dark fittings spread nose to tail: at the shared far drop, ~0.45 m of its 13 m, the pitot
                 # tubes, tail skid and bumper went and the far level's box shrank by a fifth to a third - popping at the switch)
-                'theli_gear': {'drop': (0.012, 0.012)}, 'thelib_gear': {'drop': (0.012, 0.012)}}
+                'theli_gear': {'drop': (0.012, 0.012)}, 'thelib_gear': {'drop': (0.012, 0.012)},
+                # (the other side's tank hull: chunky enough for the whole-hull shortcut, and at the shared far tolerance,
+                # ~0.56 m on its 8 m, an 18-triangle wedge passed - the wheel bays under the fenders filled in, 55% of the surface)
+                'tankb_hull': {'tol': (0.02, 0.03)}}
 def lod_param(name, what, k):
     if what in LOD_OVERRIDE.get(name, {}): return LOD_OVERRIDE[name][what][k]
     return WEAPON_LOD[what][k] if name in WEAPON_LODS or name.startswith(('gun_', 'att_')) else {'ratio': LOD_RATIO, 'tol': LOD_TOL, 'drop': LOD_DROP}[what][k]
@@ -1113,6 +1126,7 @@ def build_tank():
     """MBT-4: one mesh per surface and per moving part. Hull space: -Z forward, ground at y = 0, tracks centred on
     x = +-1.45 (road wheels y 0.38, idler z -3.0, sprocket z +3.0); turret space: ring at y = 0 (hull 0, 1.48, -0.1);
     gun space: trunnion at the origin (turret 0, 0.4, -1.6), bore along -Z."""
+    box = box1                                   # one-step bevels (see box1)
     H, HG, HS, HL, HT = [], [], [], [], []       # hull paint, hull dark steel, hull stowage (canvas / timber), lamps, tail lights
     # ---- hull: lofted stations along Z ----
     def hull_poly(yb, yt, ys, inset=0.0):
@@ -1723,6 +1737,7 @@ def build_tank_b():
     """The other side's tank: low hull with a long shallow glacis, a rounded cast turret ringed with handrails and
     armour bricks, six big spoked road wheels a side, gill-plate skirts, fuel drums and a log across the stern. Same
     turret ring, gun trunnion, roof-gun pivot and track gauge as the MBT-4, so the game treats the two alike."""
+    box = box1                                   # one-step bevels (see box1)
     H, HG, HS, HL, HT = [], [], [], [], []
     def hull_poly(yb, yt, ys, inset=0.0):
         ys = min(max(ys, yb + 0.01), yt - 0.02)
