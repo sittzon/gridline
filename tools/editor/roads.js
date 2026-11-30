@@ -1,7 +1,7 @@
 // The ground and the roads: brush strokes, new roads (graded, bridged where they cross water) and bot paths, and
 // roads taken away. The bridge builder and the grader are the generator's (shared/map.js buildBridges, gradeRoads)
 // rewritten over map data, so a new bridge is the same thing to the game as a generated one.
-import { KIND, ROAD_HALF, BRIDGE_HALF, BRIDGE_CLEAR, BRIDGE_DECK } from '../../shared/map.js';
+import { KIND, ROAD_HALF, BRIDGE_HALF, BRIDGE_CLEAR, BRIDGE_DECK, strutPieces, strutBox } from '../../shared/map.js';
 import { smoothstep, lerp, fbm } from '../../fieldkit/core/math.js';
 import { ground } from './brush.js';
 
@@ -62,6 +62,12 @@ export function bridgesOn(D, pts, addBox) {
     for (let p = 0; p < np; p++) {
       const k = Math.round(((p + 1) / (np + 1)) * (n - 1)), s = secs[k];
       if (!(s.g + 0.15 < s.low - BRIDGE_DECK)) continue;
+      // high up: a raking strut to the wall instead (the generator's rule: shared/map.js strutPieces), not on the islands
+      const pieces = D.biome === 'islands' ? null : strutPieces(g.at, s, k, n, alongX, dx / L, dz / L);
+      if (pieces) {
+        for (const q of pieces) { const box = addBox(q.min[0], q.min[1], q.min[2], q.max[0], q.max[1], q.max[2], KIND.BRIDGE, 420 * hpK); strutBox(box, q, k, concrete); bridge.piers.push(box.id); }
+        continue;
+      }
       const ha = 0.45, hc = 1.1;
       const pier = addBox(s.cx - (alongX ? ha : hc), s.g - 0.6, s.cz - (alongX ? hc : ha), s.cx + (alongX ? ha : hc), s.low - BRIDGE_DECK, s.cz + (alongX ? hc : ha), KIND.BRIDGE, 420 * hpK);
       pier.pier = true; pier.k = k; bridge.piers.push(pier.id);

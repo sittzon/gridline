@@ -9,7 +9,7 @@
 // Box ids never move, because looks hang off them (sandbag bulges, tiles): a removed box stays as a dead, buried
 // one in map.dormant and new ones go at the end.
 import { buildSkirt } from '../../shared/skirt.js';
-import { KIND, ROAD_HALF, landmarks, liveMap, roadDistIn, pavedDistIn } from '../../shared/map.js';
+import { KIND, ROAD_HALF, landmarks, liveMap, roadDistIn, pavedDistIn, settleStruts } from '../../shared/map.js';
 import { BRUSHES, pins, stroke, spline, bridgesOn, grade, followLand } from './roads.js';
 import { decodeMap } from '../../shared/mapfile.js';
 import { FLAG } from '../../shared/constants.js';
@@ -752,6 +752,7 @@ function groundAndRoads(D, base, edits, away) {
   }
   // what stands loose on the ground follows it where strokes and roads changed it
   const G0 = (x, z) => sample(D, H0, x, z), G = (x, z) => sample(D, D.heights, x, z), lifted = new Set();
+  settleStruts(D.boxes, D.bridges, G);   // (a bridge's struts on the ground as it is now: shared/map.js)
   const follow = (list, k, idsOf) => list.forEach((e, i) => {
     if (away.drop[k]?.has(i)) return;
     const dy = G(e.x, e.z) - G0(e.x, e.z);

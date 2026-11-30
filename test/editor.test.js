@@ -916,3 +916,30 @@ test('the transport, IFV, AA gun and TOW take a painted pad; an HMG nest none', 
   const h = base.edits.spawns.findIndex((v) => v.type === VT.HMG);
   assert.ok(applyOp(base, base.edits, { do: 'set', kind: 'spawn', i: h, field: false }).spawns[h].field, 'an HMG nest keeps none');
 });
+
+test('a bridge the editor builds high over a gorge stands on struts to its walls, by the generator\'s rule', async () => {
+  const { bridgesOn } = await import('../tools/editor/roads.js');
+  const { generateMap, settleStruts, STRUT } = await import('../shared/map.js');
+  const { levelDefinition } = await import('../shared/levels.js');
+  const { ground } = await import('../tools/editor/brush.js');
+  const D = generateMap(levelDefinition('21'));   // (alpine summer: a gorge 72 m deep under its generated bridge)
+  const old = D.bridges.reduce((a, b) => (Math.max(...a.tops) > Math.max(...b.tops) ? a : b));
+  const [ax, az] = old.a, [bx, bz] = old.b, L = Math.hypot(bx - ax, bz - az), ux = (bx - ax) / L, uz = (bz - az) / L;
+  // a new road straight across the gorge 30 m along it from the generated bridge (its own line, not on the old deck)
+  const nx = -uz * 30, nz = ux * 30, g = ground(D), pts = [];
+  for (let s = -20; s <= L + 20; s += 2) pts.push([ax + ux * s + nx, az + uz * s + nz]);
+  const deep = pts.filter(([x, z]) => g.at(x, z) < 0.5).length;
+  assert.ok(deep > 0, 'the new line crosses the gorge\'s water');
+  const addBox = (x0, y0, z0, x1, y1, z1, kind, hp) => { const b = { id: D.boxes.length, min: [x0, y0, z0], max: [x1, y1, z1], kind, hp, maxHp: hp, destructible: hp > 0, building: -1, color: null }; D.boxes.push(b); return b; };
+  const { bridges } = bridgesOn(D, pts, addBox);
+  const br = bridges.reduce((a, b) => (Math.max(...a.tops) > Math.max(...b.tops) ? a : b));
+  settleStruts(D.boxes, D.bridges, g.at);
+  const struts = br.piers.filter((id) => D.boxes[id].strut);
+  assert.ok(struts.length > 0, 'its tall piers became struts');
+  for (const id of br.piers) {
+    const b = D.boxes[id];
+    if (!b.strut) { assert.ok(b.max[1] - b.min[1] <= STRUT.h + 1, 'a pier left standing is no taller than a strut\'s threshold (or reached no wall)'); continue; }
+    if (b.strutFoot) assert.ok(g.at(b.strut[3], b.strut[5]) >= b.strut[4] - 0.05 && g.at(b.strut[0], b.strut[2]) < b.strut[1], 'a strut\'s foot is where it meets the wall');
+  }
+  assert.equal(checkMap(() => ({ ...D, saved: { version: 1, respawn: null }, level: 'map:gorge', name: 'Gorge' }), 'map:gorge'), null, 'the map with it still checks');
+});
