@@ -1007,7 +1007,7 @@ def build_pistol():
     st.append(cyl((0, 0.0, -0.118), (0, 0.0, -0.135), 0.0074, None, 14))                                               # barrel's crown out of the slide
     st.append(plate([(0.004, -0.014), (0.011, -0.014), (0.014, -0.035), (0.008, -0.037)], 'x', -0.0035, 0.0035, 0.001))   # trigger
     st.append(box((-0.0155, -0.004, -0.022), (0.003, 0.006, 0.024), 0.001))                                            # slide stop
-    p.append(box((0, -0.012, -0.025), (0.027, 0.016, 0.19), 0.003))                                                   # frame, back under the slide's rear
+    p.append(box((0, -0.012, -0.0335), (0.027, 0.016, 0.187), 0.003))                                                 # frame: its dust cover 3 mm short of the slide's face, its rear flush with the slide's (z 0.06)
     for z in (-0.06, -0.074, -0.088, -0.102): p.append(box((0, -0.0215, z), (0.022, 0.004, 0.006), 0.0005))          # rail under the dust cover
     p.append(bent([(0, -0.02, -0.035), (0, -0.046, -0.03), (0, -0.047, 0.014), (0, -0.034, 0.046)], 0.0032, 6, 0.012))   # trigger guard
     # the grip, round the magazine: built in the magazine's joint space (down its axis, -Y; front -Z) and turned onto it
@@ -1020,7 +1020,7 @@ def build_pistol():
     sec = [(0.03, 0.026, 0.02, 0.0145), (0.0, 0.025, 0.021, 0.015), (-0.03, 0.0245, 0.0235, 0.0155), (-0.056, 0.0235, 0.0225, 0.0155),
            (-0.072, 0.0245, 0.0225, 0.016), (-0.077, 0.0255, 0.0232, 0.0165)]                     # (y, front, back, half width)
     p.append(at(loft([ring((0, y, (bk - fr) / 2), hw, (fr + bk) / 2, 3.2, 24, 'y') for y, fr, bk, hw in sec], True, True, sharp=40), rake))
-    p.append(plate([(0.058, -0.005), (0.072, -0.005), (0.08, -0.008), (0.083, -0.013), (0.078, -0.017), (0.064, -0.02)], 'x', -0.011, 0.011, 0.002))   # beavertail
+    p.append(plate([(0.056, -0.008), (0.066, -0.008), (0.073, -0.011), (0.075, -0.016), (0.07, -0.02), (0.058, -0.022)], 'x', -0.011, 0.011, 0.002))   # beavertail, sloping down from under the slide's rear
     for sx in (-1, 1): p.append(at(box((sx * 0.015, -0.034, 0.0), (0.0012, 0.05, 0.026), 0.0005), rake))     # stippled panels, a hair proud
     p.append(at(box((-0.0152, 0.012, -0.022), (0.004, 0.009, 0.01), 0.0015), rake))                           # magazine release behind the guard
     part('gun_pistol', *m); AO['gun_pistol'] = (0.02, 0.6); part('gun_pistol_steel', *st); part('gun_pistol_poly', *p); AO['gun_pistol_poly'] = (0.02, 0.6)
