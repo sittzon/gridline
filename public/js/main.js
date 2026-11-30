@@ -3296,6 +3296,15 @@ function infantryEye() {
   const ls = leanShift(lerp(p.lean || 0, q.lean || 0, a), q.yaw, leanTmp);   // (leaning: the eye out to the side, eyePos)
   return [lerp(p.x, q.x, a) + G.visOff[0] + ls[0], lerp(p.y, q.y, a) + G.visOff[1] + G.eyeH + ls[1], lerp(p.z, q.z, a) + G.visOff[2] + ls[2]];
 }
+// a gun that traverses an arc (the HMG nest, the TOW): the view keeps to what the gun reaches, so its gunner can't
+// look round past it (the sim clamps the gun, stepSeat; the excess is dropped, so turning back answers at once)
+function arcView() {
+  const v = G.predVeh, T = v && G.alive && G.pred.veh >= 0 ? VDEF[v.type].turret : null;
+  if (!T?.arc || G.pred.seat !== T.seat) return;
+  const d = wrapAngle(input.yaw - v.yaw);
+  input.yaw += clamp(d, -T.arc, T.arc) - d;
+  input.pitch = clamp(input.pitch, T.minPitch, T.maxPitch);
+}
 function myVehicleRender() { return G.pred.veh >= 0 ? G.vehicles.get(G.pred.veh) : null; }
 
 const camSeatA = [0, 0, 0], camSeatB = [0, 0, 0];
@@ -3446,6 +3455,7 @@ function frameBody(now) {
   input.blockGame = G.menuOpen || !G.inGame;   // a menu (pause or title) has the pad, not the soldier
   input.driveType = G.alive && G.predVeh && G.pred.seat === 0 ? G.predVeh.type : -1;   // (a pad drives a jeep on the triggers)
   input.pollGamepad(dt);
+  arcView();
   if (input.device === 'pad') {   // the pad works whichever menu is up
     if (G.menuOpen) padMenu.update($('#pause .panel'), $('#resume'));
     else if (!G.inGame && !$('#menu').hidden) {   // the title: Menu / Options deploys, Y opens or folds the settings
@@ -4369,7 +4379,7 @@ function firstPersonArms(h, eye, yaw, pitch, who = null) {   // (who, dev: { cls
   animate(rig, { root: fpRoot, noFace: true, x: eye[0], y: eye[1], z: eye[2], yaw, pitch: 0, speed: 0, openL: tu >= 0 && tu < 1 ? handOpen(tu, 0.2, 0.55) : 0 }, fpState, G.frameDt || 0.016);
   // knife: no left-hand grip, so the left arm hangs down out of view
   const wl = h.wristL || [fpRoot[12] - fpRoot[0] * 0.25 - fpRoot[4] * 0.6, fpRoot[13] - fpRoot[1] * 0.25 - fpRoot[5] * 0.6, fpRoot[14] - fpRoot[2] * 0.25 - fpRoot[6] * 0.6];
-  armIK(rig, h.grip.slice(), h.fore ? h.fore.slice() : fpRoot.slice(), h.wristR, wl, FP_GRIP);   // (the view model's hands as tuned: FP_GRIP)
+  armIK(rig, h.grip.slice(), h.fore ? h.fore.slice() : fpRoot.slice(), h.wristR, wl, h.frames ? { r: h.frames.r, l: h.frames.l, exact: true } : FP_GRIP);   // (the view model's hands as tuned, FP_GRIP; the pistol's fitted frames, its own)
   writePalette(rig, charFrame.palette, 63 * CHARS.nb * 12);
   charFrame.vm = { cls: def.name, row: 63, team: who?.team ?? G.team };
 }
@@ -4548,6 +4558,7 @@ function writeRider(p, yaw, pitch) {
   const S = VDEF[rv.type].seats[p.seat];
   if (!S || !S.exposed) return;
   const standing = S.cam === 'gun' || !!S.stand, gunning = S.cam === 'gun';   // (stand: a standing seat that isn't a gun - the boat's helm)
+  if (VDEF[rv.type].fixed && VDEF[rv.type].turret?.seat === p.seat) { yaw = rv.turret; pitch = rv.gun || 0; }   // at an emplacement: behind the gun, turned and leaning with it
   const B = vehicleBody(rv, riderBody);
   // the rider's root: the seat on the hull as drawn (turned with the turret for a turret seat), facing the aim or ahead
   const base = S.onTurret ? rv.turret : rv.yaw;

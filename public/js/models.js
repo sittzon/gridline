@@ -1065,6 +1065,9 @@ export const GRIP_WRIST = [0.03, 0.0, 0.07];
 export const PISTOL_WRIST = [0.0553, 0.0177, 0.0559];
 export const PISTOL_LEFT = [-0.0546, 0.0144, 0.0376];
 export const PISTOL_FRAMES = { r: { y: [-0.3888, 0.3883, -0.8355], z: [-0.7663, 0.3672, 0.5273] }, l: { y: [0.3745, 0.3709, -0.8498], z: [0.7201, 0.461, 0.5186] } };
+// the same hands in first person (writeViewModel -> main.js firstPersonArms, exact): the arms there are drawn 1.2x, so
+// the wrists sit that much further back from the knuckles, which land where these frames put them in third person
+export const PISTOL_FP = { wrist: [0.0627, 0.0075, 0.071], left: [-0.0615, 0.0045, 0.0532] };
 // where it's held on the aim frame, aimed and at rest (low ready, p.ready 1): [right, up, ahead (-), yaw, pitch, roll]
 export const PISTOL_HOLD = { aim: [0.0178, -0.0269, -0.6003, 0, 0, 0], ready: [0.0872, -0.2748, -0.5221, 0.1468, -0.578, -0.1495] };
 export function writeHeldWeapon(w, aimM, p) {
@@ -1224,6 +1227,12 @@ function writeViewModelMesh(w, v) {
     rElbow = [0.085, -0.21, 0.4]; lElbow = [-0.1 + (pose ? pose.hand[0] : 0), -0.42 - lh * 0.15, -0.02 + lh * 0.12];
   }
   if (v.throwU >= 0 && v.throwU < 1) vmThrow(w, v);   // the left hand off the gun, lobbing (grenade, smoke, kit)
+  if (v.skinArms && v.weapon === 3) {   // the pistol: the right hand on its grip as third person fits it (PISTOL_FRAMES), the left too unless it's reloading or throwing
+    const wristR = pt(gripM, PISTOL_FP.wrist[0], PISTOL_FP.wrist[1], PISTOL_FP.wrist[2], [0, 0, 0]);
+    if (!pose && !(v.throwU >= 0 && v.throwU < 1)) v.hands = { grip: gripM, fore: gripM, wristR, wristL: pt(gripM, PISTOL_FP.left[0], PISTOL_FP.left[1], PISTOL_FP.left[2], [0, 0, 0]), reach: 1, throwU: v.throwU, frames: PISTOL_FRAMES };
+    else v.hands = { grip: gripM, fore: foreM, wristR, wristL: pt(foreM, -0.03, -0.06, 0.065, [0, 0, 0]), reach: 1, throwU: v.throwU, frames: { r: PISTOL_FRAMES.r } };   // (the left hand the reload's or the throw's own, characters.js GRIP_L)
+    return vmGun;
+  }
   if (v.skinArms) {   // the character's own arms reach these grips (main.js poses them by IK)
     v.hands = { grip: gripM, fore: foreM, wristR: pt(gripM, 0.03, 0.05, 0.06, [0, 0, 0]), wristL: pt(foreM, -0.03, -0.06, 0.065, [0, 0, 0]), reach: v.weapon === 3 ? 1 : 0, throwU: v.throwU };   // (reach: the pistol, held at arm's length; throwU: the left hand's lob)
     return vmGun;
