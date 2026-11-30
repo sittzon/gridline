@@ -21,6 +21,12 @@ const GROUPS = [
   ['veh', 'jeep', 'Jeep (north)', /^jeep_/], ['veh', 'jeepb', 'Jeep (south)', /^jeepb_/],
   ['veh', 'heli', 'Helicopter (north)', /^heli_/], ['veh', 'helib', 'Helicopter (south)', /^helib_/],
   ['veh', 'boat', 'Patrol boat', /^boat_/], ['veh', 'wheel', 'Jeep wheel', /^(hub|tyre)$/],
+  // the newer vehicles (writeNewVehicle in models.js): the AA gun's chassis is the tank's (tank_*, counted there); the
+  // sandbags are the HMG nest's (the TOW stands on its own tripod)
+  ['veh', 'apc', 'IFV-6 (north)', /^apc_/], ['veh', 'apcb', 'IFV-6 (south)', /^apcb_/],
+  ['veh', 'aa', 'AA gun (north)', /^aa_/], ['veh', 'aab', 'AA gun (south)', /^aab_/],
+  ['veh', 'theli', 'Transport heli (north)', /^theli_/], ['veh', 'thelib', 'Transport heli (south)', /^thelib_/],
+  ['veh', 'hmg', 'HMG nest', /^emp_(bags|hmg_)/], ['veh', 'tow', 'TOW launcher', /^emp_tow/],
   ['weapon', 'rifle', 'Rifle', /^(rifle|mag|mag_round)(_|$)/], ['weapon', 'launcher', 'Launcher', /^(launcher|rocket)(_|$)/],
   ['weapon', 'knife', 'Knife', /^knife_/], ['weapon', 'grenade', 'Grenade', /^grenade/],
   ['weapon', 'carbine', 'C-5 Carbine', /^gun_carbine(_|$)/], ['weapon', 'smg', 'PX-9 SMG', /^gun_smg(_|$)/], ['weapon', 'lmg', 'KM-9 LMG', /^gun_lmg(_|$)/], ['weapon', 'dmr', 'SR-3 DMR', /^gun_dmr(_|$)/],

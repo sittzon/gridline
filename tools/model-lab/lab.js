@@ -23,7 +23,8 @@ const el = (tag, props = {}, parent = null, kids = []) => { const e = Object.ass
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
 const KINDS = [['char', 'Characters'], ['clip', 'Animations'], ['veh', 'Vehicles'], ['weapon', 'Weapons'], ['prop', 'Props'], ['struct', 'Structures'], ['legacy', 'Legacy']];
-const VEH = { tank: [0, 0], tankb: [0, 1], jeep: [1, 0], jeepb: [1, 1], heli: [2, 0], helib: [2, 1], boat: [4, 0] };
+const VEH = { tank: [0, 0], tankb: [0, 1], jeep: [1, 0], jeepb: [1, 1], heli: [2, 0], helib: [2, 1], boat: [4, 0],
+  apc: [5, 0], apcb: [5, 1], aa: [6, 0], aab: [6, 1], theli: [7, 0], thelib: [7, 1], hmg: [8, 0], tow: [9, 0] };   // [type (VT), make]
 const TAGS = ['looks right', 'proportions', 'silhouette', 'shading / normals', 'texture', 'colour', 'LOD pop', 'LOD holes', 'too heavy', 'clipping', 'animation pop', 'foot sliding', 'loop seam', 'pose', 'scale'];
 const LIGHTS = { noon: null, morning: { time: 8, cloud: 0.2 }, evening: { time: 18.6, cloud: 0.25 }, overcast: { time: 13, cloud: 0.95 }, night: { time: 23.5, cloud: 0.1 } };
 const LOD_COL = ['#5fe676', '#ffd127', '#ff4d38'];
@@ -220,6 +221,10 @@ function extent(a) {
   if (soldierish(a)) return { lo: [-0.4, 0, -0.4], hi: [0.4, 1.85, 0.4] };
   if (a.kind === 'veh' && VEH[a.id.slice(4)]) {
     const t = VEH[a.id.slice(4)][0];
+    if (t >= 5) {   // the newer vehicles: from their hull box (plus the gun ahead, and the transport's rotors)
+      const D = VDEF[t], h = D.half, top = D.cy + h[1] + (t === 7 ? 0.6 : 0.5), rz = t === 7 ? 2.5 : 0;
+      return { lo: [-h[0], 0, -h[2] - 1 - rz], hi: [h[0], top, h[2] + rz] };
+    }
     return t === 0 ? { lo: [-2, 0, -4.6], hi: [2, 2.6, 3.4] } : t === 1 ? { lo: [-1.1, 0, -2.3], hi: [1.1, 2, 2.3] } : t === 2 ? { lo: [-1.6, 0, -7], hi: [1.6, 3.6, 6.8] } : { lo: [-1.4, 0, -4], hi: [1.4, 2.4, 4] };
   }
   const L = layout(a);
