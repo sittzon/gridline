@@ -3897,7 +3897,17 @@ function frameBody(now) {
   vm.reset(); vmPartCount = 0;
   // aimed through a magnified scope (a primary's zoom under 0.5: the DMR): the HUD's scope view in place of the gun
   G.scoped = G.alive && G.inGame && !inVeh && s.weapon === 0 && (weaponIn(s, 0).zoom ?? 1) < 0.5 && G.adsT > 0.85 && s.reload <= 0 && !window.BF?.camOverride;
-  if (G.alive && G.inGame && !inVeh && !window.BF?.camOverride && !G.camTrans && G.spawnT >= SPAWN_DUR * 0.9 && !G.scoped) {
+  // dev (the model lab's first person): BF.debugViewModel = { weapon, prim, att, ads 0..1, reload (-1, or 0..1 along
+  // it), sprint 0..1, cls, team } draws the first-person weapon and arms at the debug camera (BF.camOverride) as a player
+  // holding it would see them - no bob, sway or switch
+  const dv = window.BF?.camOverride && window.BF?.debugViewModel;
+  if (dv) {
+    const vmIn = { camPos: eye, yaw, pitch, weapon: dv.weapon ?? 0, prim: dv.prim ?? 0, att: dv.att ?? 0, ads: dv.ads ?? 0, bob: 0, bobAmt: 0, sway: [0, 0], stab: 0, recoil: 0,
+      reload: dv.reload ?? -1, switchT: 0, stowK: 0, stowW: dv.weapon ?? 0, drawing: false, sprint: dv.sprint ?? 0, team: dv.team ?? 0, hasRocket: true,
+      skinArms: !!CHARS && !window.BF?.primitiveSoldiers, tool: -1, toolDip: 0, throwU: -1, throwWhat: 2 };
+    G.vmGun = writeViewModel(vm, vmIn);
+    if (vmIn.hands) firstPersonArms(vmIn.hands, eye, yaw, pitch, { cls: dv.cls ?? 0, team: dv.team ?? 0 });
+  } else if (G.alive && G.inGame && !inVeh && !window.BF?.camOverride && !G.camTrans && G.spawnT >= SPAWN_DUR * 0.9 && !G.scoped) {
     const W = weaponIn(s, s.weapon);
     const reloadP = window.BF?.reloadAt ?? (s.reload > 0 ? 1 - s.reload / W.reload : -1);   // BF.reloadAt (dev): pose the reload at that point
     // a weapon switch (SWITCH_TIME): the one put away goes down its own way for the first 45%, then the new one comes
@@ -4341,8 +4351,8 @@ function updateSuspension(rv, fwdSpeed, dt) {
 // Only the arm triangles are drawn (renderer view-model pass), from bone-palette row 63.
 const fpRoot = mat4.create(), fpOff = mat4.create(), fpState = {};
 let fpReach = 0;
-function firstPersonArms(h, eye, yaw, pitch) {
-  const cname = (CLASS_NAMES[settings.cls ?? 0] || 'RIFLEMAN').toLowerCase();
+function firstPersonArms(h, eye, yaw, pitch, who = null) {   // (who, dev: { cls, team } - the model lab's first-person view)
+  const cname = (CLASS_NAMES[who?.cls ?? settings.cls ?? 0] || 'RIFLEMAN').toLowerCase();
   const def = CHARS.classes[cname] || CHARS.classes.rifleman;
   if (!def) return;
   const key = 'fp_' + def.name, rig = charRigs[key] || (charRigs[key] = new Rig(def, CHARS));
@@ -4361,7 +4371,7 @@ function firstPersonArms(h, eye, yaw, pitch) {
   const wl = h.wristL || [fpRoot[12] - fpRoot[0] * 0.25 - fpRoot[4] * 0.6, fpRoot[13] - fpRoot[1] * 0.25 - fpRoot[5] * 0.6, fpRoot[14] - fpRoot[2] * 0.25 - fpRoot[6] * 0.6];
   armIK(rig, h.grip.slice(), h.fore ? h.fore.slice() : fpRoot.slice(), h.wristR, wl, FP_GRIP);   // (the view model's hands as tuned: FP_GRIP)
   writePalette(rig, charFrame.palette, 63 * CHARS.nb * 12);
-  charFrame.vm = { cls: def.name, row: 63, team: G.team };
+  charFrame.vm = { cls: def.name, row: 63, team: who?.team ?? G.team };
 }
 
 // a dead body falls under gravity until it lands on a floor, a deck or the ground below where it died

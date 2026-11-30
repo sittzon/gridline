@@ -1047,13 +1047,26 @@ const SUPPORT_BACK = 0.08;
 // the right wrist on the grip's frame: just behind the grip, low enough that the fist closes round it (the hand wraps it
 // square, characters.js GRIP_R; 5 cm up, as for a hand hanging down the grip, the fist rode above it on the receiver)
 export const GRIP_WRIST = [0.03, 0.0, 0.07];
-// a pistol held in both hands, thumbs forward: the left wrist behind and below the grip's left side (on the grip's
-// frame), the left hand's frame in it - knuckles forward and down over the right hand's fingers, the palm against the
-// grip (+X); it had been cupped under the right hand, touching nothing
-export const PISTOL_LEFT = [-0.045, 0.01, 0.045];
-export const PISTOL_WRIST = [0.03, 0.045, 0.07];   // (the right wrist on its grip: high, the web of the hand up under the frame - GRIP_WRIST's height left the fist on the grip's lower half)
-const normV = (v) => { const l = Math.hypot(v[0], v[1], v[2]); return [v[0] / l, v[1] / l, v[2] / l]; };
-const PISTOL_FRAMES = { l: { y: normV([0.3, -0.4, -0.87]), z: normV([1, 0.1, 0.15]) } };
+// The P-9 in both hands, thumbs forward, fitted to the hands themselves (their knuckle and fingertip points as the
+// grip's finger pose curls them) and to the arms' reach, by the game's own animate / armIK, so both wrists stay well
+// inside their range (WRIST_MAX) and neither hand is turned off the grip:
+//   the right hand: its palm on the grip's right side (rolled 30 degrees up toward the frame and 35 back, as the
+//     curled fingers' arch asks), its knuckles down the front strap's right edge from level with the trigger guard's back (the web of the hand up
+//     under the frame),
+//     its fingertips round on the grip's left side;
+//   the left hand: its palm on the grip's left side over the right hand's fingertips, its knuckles down the front-left
+//     ahead of the right hand's fingers, its fingertips round on the right side;
+//   the gun: aimed, out at arm's length 2 cm right of the aim frame's middle (the aim frame itself sits 5.5 cm right of
+//     the shoulders' middle: the right eye's line), the bore on the aim; at rest at low ready over the right hip, toed in
+//     a little, the muzzle ~40 degrees down. (It had been on the body's middle line, the rifle's wrist frame on the right hand: both
+//     wrists at their limit, the right hand turned off the grip and the left hanging under it.)
+// Wrists and frames are on the grip's frame (gripM; frames: characters.js armIK - y wrist -> knuckles, z the palm's
+// normal); all of them, and PISTOL_HOLD below, are exported to be tuned live from the console.
+export const PISTOL_WRIST = [0.0553, 0.0177, 0.0559];
+export const PISTOL_LEFT = [-0.0546, 0.0144, 0.0376];
+export const PISTOL_FRAMES = { r: { y: [-0.3888, 0.3883, -0.8355], z: [-0.7663, 0.3672, 0.5273] }, l: { y: [0.3745, 0.3709, -0.8498], z: [0.7201, 0.461, 0.5186] } };
+// where it's held on the aim frame, aimed and at rest (low ready, p.ready 1): [right, up, ahead (-), yaw, pitch, roll]
+export const PISTOL_HOLD = { aim: [0.0178, -0.0269, -0.6003, 0, 0, 0], ready: [0.0872, -0.2748, -0.5221, 0.1468, -0.578, -0.1495] };
 export function writeHeldWeapon(w, aimM, p) {
   FAR = !!p.far; LODK = p.far ? 2 : p.mid ? 1 : 0;
   if (p.tool >= 0) {   // an engineer at work: the rifle slung, the wrench out (aimM: level, at the chest)
@@ -1078,7 +1091,7 @@ export function writeHeldWeapon(w, aimM, p) {
     // height at rest, the elbow bent 75 degrees, the forearm climbed into the grip and the hand tipped up off it
     const k = pose ? 0 : p.ready || 0;
     if (pose) { const g = pose.gun; joint(gunM, aimM, 0.04 + g[0], -0.06 + g[1], -0.44 + g[2], g[3], g[4] - 0.35, g[5]); }
-    else joint(gunM, aimM, -0.035, -0.02 - 0.28 * k - r * 0.12, -0.6 + 0.06 * k + r * 0.12, 0, -0.42 * k - r * 0.6, r * 0.5);   // (on the body's middle line: both arms reach it, as a triangle)
+    else { const A = PISTOL_HOLD.aim, B = PISTOL_HOLD.ready, m = (i) => A[i] + (B[i] - A[i]) * k; joint(gunM, aimM, m(0), m(1) - r * 0.12, m(2) + r * 0.12, m(3), m(4) - r * 0.6, m(5) + r * 0.5); }
     pistolMesh(w, gunM, r * 0.5, pose);
   } else {
     const pose = p.reloadP >= 0 ? reloadPose(p.reloadP, reloadKeys(0, p.prim || 0), (PRIMARIES[p.prim || 0] || PRIMARIES[0]).fore) : null;   // the full reload, as in first person

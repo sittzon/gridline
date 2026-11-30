@@ -12,7 +12,7 @@ import { mat4 } from '/fieldkit/core/math.js';
 import { weaponLook } from '/js/models.js';
 import { PART_SCALE, partAt } from '/lab/parts.js';
 import { lathe } from '/fieldkit/gfx/geometry.js';
-import { CLASS_NAMES, WEAPONS } from '/shared/constants.js';
+import { CLASS_NAMES, WEAPONS, PRIMARIES, OPTICS, GRIPS, MUZZLES, attByte, primaryWith } from '/shared/constants.js';
 
 const { PI, sin, cos, atan2, asin, hypot, max, min, round, log, exp, abs } = Math;
 const until = (cond) => new Promise((done) => { const t = setInterval(() => { if (cond()) { clearInterval(t); done(); } }, 100); });
@@ -39,6 +39,8 @@ const S = {
   shot: null,             // a screenshot asked for: { caption, resolve }
   view: null,             // a fixed view (VIEWS, or 'note': the one the asset's note was written at), kept from asset to asset
   ortho: false,           // near-orthographic: a long lens from far off (ORTHO_FOV), for lining parts up
+  look: { yaw: 0, pitch: -0.05 },   // first person: where the player looks (dragging turns it)
+  fpAds: false, fpReload: -1,       // first person: aimed; a reload frozen at that point (-1: none)
 };
 // fixed views, round the asset as it stands (S.turn): [camera yaw from its front, pitch]. Front looks at the asset's
 // front (its -Z, the way a weapon points and a vehicle drives); right at its right side (+X). In the address too:
@@ -46,7 +48,32 @@ const S = {
 const VIEWS = { front: [0, -0.06], back: [PI, -0.06], right: [-PI / 2, -0.06], left: [PI / 2, -0.06], top: [0, -1.55], iso: [-PI / 4, -0.45] };
 const VIEW_ALIAS = { side: 'right' };
 const FOV = 0.9, ORTHO_FOV = 0.1;   // (the long lens: ~8x as far off, the perspective nearly gone)
-const camFov = () => (S.ortho ? ORTHO_FOV : FOV);
+// the views a player has: 'fp', first person (the weapon and arms as the game draws them for whoever holds it:
+// main.js BF.debugViewModel), and 'eye', the asset from a standing player's eye height; both with the player's own
+// field of view (Settings > FOV, bf.fov), first person narrowed when aimed as the game does
+const EYE = 1.62, PLAYER_VIEWS = ['fp', 'eye'];
+const playerFov = () => (Number(localStorage.getItem('bf.fov')) || 78) * PI / 180;
+// the weapon a lab asset is, as the first-person view holds it: a primary by its id, an attachment on the AR-7, the
+// launcher, knife or pistol by their slot; a soldier with the bar's weapon; null for what nobody holds
+function heldOf(a) {
+  if (!a) return null;
+  const cls = a.kind === 'char' ? max(0, CLASS_NAMES.indexOf(a.name.toUpperCase())) : S.cls;
+  if (a.kind === 'char' || a.kind === 'clip') return { weapon: S.weapon, prim: 0, att: 0, cls, team: S.team };
+  if (a.kind !== 'weapon') return null;
+  const id = a.id.slice(7), slot = { rifle: 0, launcher: 1, knife: 2, pistol: 3 }[id], prim = PRIMARIES.findIndex((p) => p.id === id);
+  const oi = OPTICS.findIndex((o) => o.id === id), gi = GRIPS.findIndex((g) => g.id === id), mi = MUZZLES.findIndex((m) => m.id === id);
+  const base = { prim: 0, att: 0, cls: S.cls, team: S.team };
+  if (slot !== undefined) return { ...base, weapon: slot };
+  if (prim > 0) return { ...base, weapon: 0, prim };
+  if (oi >= 0 || gi > 0 || mi > 0) return { ...base, weapon: 0, att: attByte(max(0, oi), max(0, gi), max(0, mi)) };
+  return null;   // (the grenade: thrown, not held)
+}
+const camFov = () => {
+  if (S.view === 'eye') return playerFov();
+  if (S.view !== 'fp') return S.ortho ? ORTHO_FOV : FOV;
+  const h = heldOf(asset()), ads = S.fpAds ? 1 : 0, f = playerFov();   // (main.js: a primary's sight zooms by its zoom, the rest to 0.8)
+  return f * (1 - ads + ads * (h && h.weapon === 0 ? primaryWith(h.prim, h.att).zoom ?? 0.62 : 0.8));
+};
 const asset = () => S.assets.find((a) => a.id === S.id) || null;
 
 // ---------------- wait for the game
@@ -108,11 +135,18 @@ R.render = (f) => {
   const c = camPose(), o = BF.camOverride, ours = !!o && f.cam.pos[0] === o.pos[0] && f.cam.pos[1] === o.pos[1] && f.cam.pos[2] === o.pos[2];
   if (f.overhead > 0 || !ours) { f.overhead = 0; f.cam = { ...f.cam, pos: c.pos, yaw: c.yaw, pitch: c.pitch, roll: 0, fov: camFov() }; }
   else f.cam = { ...f.cam, fov: camFov() };
+  if (S.view === 'fp') f.cam.vmFov = 1.12 - (S.fpAds ? 0.25 : 0);   // (the weapon's own lens, as main.js narrows it aimed)
   render(f);
   if (S.shot) takeShot();
   drawn();
 };
 function camPose() {
+  if (S.view === 'fp') return { pos: [stage.x, stage.y + EYE, stage.z], yaw: S.look.yaw, pitch: S.look.pitch, d: 1 };   // (standing on the stage, looking round)
+  if (S.view === 'eye') {   // a standing player: eyes at EYE over the ground, walking round the asset at the camera's distance
+    const t = S.cam.target, d = S.cam.dist, pos = [t[0] + sin(S.cam.yaw) * d, stage.y + EYE, t[2] + cos(S.cam.yaw) * d];
+    const dx = t[0] - pos[0], dy = t[1] - pos[1], dz = t[2] - pos[2], L = hypot(dx, dy, dz) || 1;
+    return { pos, yaw: atan2(-dx, -dz), pitch: asin(dy / L), d: L };
+  }
   const { yaw, pitch, dist, target: t } = S.cam, cp = cos(pitch);
   const pos = [t[0] + sin(yaw) * cp * dist, t[1] - sin(pitch) * dist, t[2] + cos(yaw) * cp * dist];   // (the game looks along -sin(yaw), sin(pitch), -cos(yaw))
   const floor = BF.map.heightAt(pos[0], pos[2]) + 0.25;
@@ -223,6 +257,9 @@ function frame(now) {
       }
     }
   });
+  const fp = S.view === 'fp' && heldOf(a);
+  if (fp) { soldiers.length = 0; vehs.length = 0; meshes.length = 0; }   // (first person: the weapon is in the player's hands, nothing on the stage)
+  BF.debugViewModel = fp ? { ...fp, ads: S.fpAds ? 1 : 0, reload: S.fpReload } : null;
   BF.debugSoldiers = soldiers; BF.debugVehicles = vehs; BF.debugMeshes = S.stage === 'studio' && S.plate ? meshes.concat(platform(E, levels.length)) : meshes;
   R.shadowOrigin = S.stage === 'studio' ? stageAt : null; stageAt[0] = stage.x; stageAt[1] = stage.y; stageAt[2] = stage.z;
   if (R.skip.clouds && R.cloudDome && R.cloudDome !== clearedDome && R.clearCloudDome()) clearedDome = R.cloudDome;
@@ -256,7 +293,7 @@ function propLevel(p, x, y, z) {
 function rowStep(E) { const w = max(E.hi[0] - E.lo[0], E.hi[2] - E.lo[2]); return w + max(0.4, w * 0.3); }
 const clipOf = (a) => (a.kind === 'clip' ? a.name : a.kind === 'char' ? S.clip : null);
 function fit() {
-  const a = asset(); if (!a) return;
+  const a = asset(); if (!a || S.view === 'fp') return;
   const E = extent(a), n = S.lod === 'row' ? 3 : 1, w = n === 3 ? rowStep(E) * 3 : E.hi[0] - E.lo[0], h = E.hi[1] - E.lo[1], d = E.hi[2] - E.lo[2];
   S.cam.target = [stage.x, stage.y + h * 0.5, stage.z];
   S.cam.dist = max(1.2, max(w, h, d) * 1.25 + 0.6) * (Math.tan(FOV / 2) / Math.tan(camFov() / 2));   // (the long lens: as far again as it narrows)
@@ -266,6 +303,13 @@ function fit() {
 function setView(name, ortho = S.ortho) {
   name = VIEW_ALIAS[name] || name;
   if (name === 'note') return noteView();
+  if (PLAYER_VIEWS.includes(name)) {
+    if (name === 'fp' && !heldOf(asset())) name = 'eye';   // (nobody holds a prop: seen from eye height instead)
+    S.spin = 0; S.view = name; S.ortho = false; S.turn = 0;
+    if (name === 'fp') S.look = { yaw: 0, pitch: -0.05 };
+    else { fit(); S.cam.dist = max(S.cam.dist, 2); S.cam.yaw = -PI / 6; }   // (fit frames it for the player's lens: camFov)
+    syncHash(); drawBar(); return;
+  }
   const v = VIEWS[name]; if (!v) return;
   S.spin = 0; S.view = name; S.ortho = !!ortho;
   fit();
@@ -293,7 +337,7 @@ function syncHash() { history.replaceState(null, '', `#${S.id}${S.view ? `/${S.v
 function applyHash() {
   const [id, ...opts] = decodeURIComponent(location.hash.slice(1)).split('/');
   if (S.assets.some((a) => a.id === id) && id !== S.id) pick(id);
-  const view = opts.map((o) => VIEW_ALIAS[o] || o).find((o) => VIEWS[o] || o === 'note'), ortho = opts.includes('ortho');
+  const view = opts.map((o) => VIEW_ALIAS[o] || o).find((o) => VIEWS[o] || o === 'note' || PLAYER_VIEWS.includes(o)), ortho = opts.includes('ortho');
   if (view) setView(view, ortho); else if (ortho !== S.ortho) setOrtho(ortho);
 }
 requestAnimationFrame(frame);
@@ -336,7 +380,7 @@ function pick(id) {
   if (a.kind !== S.kind) { S.kind = a.kind; drawTabs(); }
   S.u = 0; S.clip = a.kind === 'char' ? S.clip : null;   // (S.bare, no weapon, is kept from clip to clip: the user's setting)
   drawList(); drawCard(); drawBar(); fit();
-  if (S.view && !(S.view === 'note' ? noteView() : (setView(S.view), true))) S.view = null;   // (the same view of the next asset)
+  if (S.view && !(S.view === 'note' ? noteView() : (setView(S.view), true))) S.view = null;   // (the same view of the next asset; first person falls back to the eye's for what nobody holds)
   syncHash();
 }
 
@@ -408,7 +452,10 @@ function drawBar() {
     <div class="grp"><label>Distance</label><input type="range" class="dist" min="0" max="1000" value="0"><span class="distv"></span><span class="lodv"></span></div>
     <div class="grp"><label>Turn</label><input type="range" class="spin" min="-100" max="100" value="${round(S.spin / 1.2 * 100)}"><button class="front">front</button><button class="fit">fit</button></div>
     <div class="grp"><label>View</label>${Object.keys(VIEWS).map((v) => `<button data-view="${v}" class="${S.view === v ? 'on' : ''}">${v}</button>`).join('')}${S.notes[a.id]?.view ? `<button data-view="note" class="${S.view === 'note' ? 'on' : ''}" title="the view the note was written at">note</button>` : ''}
+      <button data-view="eye" class="${S.view === 'eye' ? 'on' : ''}" title="from a standing player's eyes, with the player's field of view (e)">eye</button>${heldOf(a) ? `<button data-view="fp" class="${S.view === 'fp' ? 'on' : ''}" title="first person: as the player holding it sees it (p)">first person</button>` : ''}
       <label class="chk" title="a long lens from far off: next to no perspective, for lining parts up (o)"><input type="checkbox" class="ortho" ${S.ortho ? 'checked' : ''}>ortho</label></div>
+    ${S.view === 'fp' ? `<div class="grp"><label>First person</label><label class="chk"><input type="checkbox" class="fpads" ${S.fpAds ? 'checked' : ''}>aim</label>
+      <label>reload</label><input type="range" class="fpreload" min="-1" max="1000" value="${S.fpReload < 0 ? -1 : round(S.fpReload * 1000)}"><span class="lodv">drag to look round</span></div>` : ''}
     <div class="grp"><label>Map</label><select class="map" ${mapBusy ? 'disabled' : ''}>${labMaps.maps.map((m) => opt(m.key, labMaps.current, `${m.name} · ${m.biome}`)).join('')}</select>${mapBusy ? '<span class="lodv">loading…</span>' : ''}</div>
     <div class="grp"><label>Stage</label><select class="stage">${opt('studio', S.stage, 'studio')}${opt('map', S.stage, 'on the map')}</select>
       <label>Light</label><select class="light">${Object.keys(LIGHTS).map((k) => opt(k, S.light)).join('')}</select>
@@ -434,6 +481,8 @@ function drawBar() {
   on('.fit', 'click', fit);
   bar.querySelectorAll('[data-view]').forEach((b) => b.onclick = () => setView(b.dataset.view));
   on('.ortho', 'change', (e) => setOrtho(e.checked));
+  on('.fpads', 'change', (e) => { S.fpAds = e.checked; });
+  on('.fpreload', 'input', (e) => { S.fpReload = +e.value < 0 ? -1 : +e.value / 1000; });
   on('.light', 'change', (e) => { S.light = e.value; applyLight(); });
   on('.map', 'change', (e) => pickMap(e.value));
   on('.stage', 'change', (e) => { S.stage = e.value; try { localStorage.setItem('gl.lab.stage', S.stage); } catch { /* no storage */ } stage = stageFor(BF.map); fit(); applyToggles(); drawBar(); });
@@ -541,6 +590,8 @@ view.addEventListener('pointermove', (e) => {
   if (!drag) return;
   const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.x = e.clientX; drag.y = e.clientY;
   if (drag.lift) S.cam.target[1] += dy * S.cam.dist * 0.002;
+  else if (S.view === 'fp') { S.look.yaw -= dx * 0.004; S.look.pitch = max(-1.4, min(1.4, S.look.pitch - dy * 0.004)); return; }   // (first person: looking round, as the mouse does in the game)
+  else if (S.view === 'eye') { S.cam.yaw -= dx * 0.006; return; }   // (walking round it, the eyes kept at their height)
   else { S.cam.yaw -= dx * 0.006; S.cam.pitch = max(-1.45, min(1.2, S.cam.pitch - dy * 0.005)); }
   if (S.view) { S.view = null; syncHash(); bar.querySelectorAll('[data-view].on').forEach((b) => b.classList.remove('on')); }
 });
@@ -557,6 +608,8 @@ addEventListener('keydown', (e) => {   // (capture: the game's own input stops k
   else if (e.code === 'Numpad5' || e.key === 'o') setOrtho(!S.ortho);
   else if (e.key === 'v') { const k = Object.keys(VIEWS); setView(k[(k.indexOf(S.view) + 1) % k.length]); }
   else if (e.key === 'n') noteView();
+  else if (e.key === 'p') setView('fp');
+  else if (e.key === 'e') setView('eye');
   else if (e.key === ' ' && C) { S.play = !S.play; drawBar(); e.preventDefault(); }
   else if ((e.key === ',' || e.key === '.') && C) bar.querySelector(e.key === ',' ? '.prev' : '.next')?.click();
   else if (e.key === 'f') fit();
