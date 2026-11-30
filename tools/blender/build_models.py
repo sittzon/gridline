@@ -1010,8 +1010,19 @@ def build_pistol():
     p.append(box((0, -0.012, -0.025), (0.027, 0.016, 0.19), 0.003))                                                   # frame, back under the slide's rear
     for z in (-0.06, -0.074, -0.088, -0.102): p.append(box((0, -0.0215, z), (0.022, 0.004, 0.006), 0.0005))          # rail under the dust cover
     p.append(bent([(0, -0.02, -0.035), (0, -0.046, -0.03), (0, -0.047, 0.014), (0, -0.034, 0.046)], 0.0032, 6, 0.012))   # trigger guard
-    p.append(plate([(0.04, -0.02), (0.08, -0.02), (0.094, -0.012), (0.104, -0.026), (0.106, -0.118), (0.066, -0.122), (0.052, -0.07)], 'x', -0.0155, 0.0155, 0.004))   # grip, beavertail
-    for i in range(6): p.append(box((0, -0.05 - i * 0.012, 0.075 + i * 0.0037), (0.0325, 0.003, 0.03), 0.0005, rot=rot_x(-0.3)))   # its stippled bands
+    # the grip, round the magazine: built in the magazine's joint space (down its axis, -Y; front -Z) and turned onto it
+    # (models.js: (0, -0.04, 0.062), raked 0.3 rad back), so it rakes as one piece and its foot is square to the axis
+    # where the base pad meets it. Rounded sections (a 30 mm wide grip, ~47 mm front to back, a slight palm swell and a
+    # flared well at the foot) round the 22 x 30 mm magazine; the back strap's top just behind the slide's rear (z 0.06)
+    # and a short beavertail over the web of the hand. (It had been a flat slab, deep at the top and narrow at the foot,
+    # its back strap 4.4 cm past the slide.)
+    rake = Matrix.Translation((0, -0.04, 0.062)) @ Matrix.Rotation(-0.3, 4, 'X')
+    sec = [(0.03, 0.026, 0.02, 0.0145), (0.0, 0.025, 0.021, 0.015), (-0.03, 0.0245, 0.0235, 0.0155), (-0.056, 0.0235, 0.0225, 0.0155),
+           (-0.072, 0.0245, 0.0225, 0.016), (-0.077, 0.0255, 0.0232, 0.0165)]                     # (y, front, back, half width)
+    p.append(at(loft([ring((0, y, (bk - fr) / 2), hw, (fr + bk) / 2, 3.2, 24, 'y') for y, fr, bk, hw in sec], True, True, sharp=40), rake))
+    p.append(plate([(0.058, -0.005), (0.072, -0.005), (0.08, -0.008), (0.083, -0.013), (0.078, -0.017), (0.064, -0.02)], 'x', -0.011, 0.011, 0.002))   # beavertail
+    for sx in (-1, 1): p.append(at(box((sx * 0.015, -0.034, 0.0), (0.0012, 0.05, 0.026), 0.0005), rake))     # stippled panels, a hair proud
+    p.append(at(box((-0.0152, 0.012, -0.022), (0.004, 0.009, 0.01), 0.0015), rake))                           # magazine release behind the guard
     part('gun_pistol', *m); AO['gun_pistol'] = (0.02, 0.6); part('gun_pistol_steel', *st); part('gun_pistol_poly', *p); AO['gun_pistol_poly'] = (0.02, 0.6)
     straight_mag('gun_pistol_mag', 0.086, 0.022, 0.03, ribs=0)
 
@@ -1021,10 +1032,13 @@ def build_launcher():
     t, g = [], []
     t.append(cyl((0, 0, 0.5), (0, 0, -0.5), 0.058, None, 20))
     t.append(cyl((0, 0, -0.44), (0, 0, -0.54), 0.062, 0.07, 20, bevel=0.003))             # muzzle bell
-    t.append(loft([ring((0, 0, z), r, r, 2.0, 20, 'z') for z, r in ((0.42, 0.06), (0.5, 0.07), (0.6, 0.09))], False, False))    # venturi
+    # venturi: a flared cone with a wall, out along its outside, round the lip and back in along its inside (a lathe profile,
+    # so the inside faces turn in); its open edge lies inside the tube (r < 0.058), out of sight. (It had been one sheet
+    # with no thickness: from behind, looking in, every face showed its back.)
+    t.append(loft([ring((0, 0, z), r, r, 2.0, 20, 'z') for z, r in ((0.42, 0.057), (0.5, 0.07), (0.596, 0.09), (0.6, 0.087), (0.597, 0.083), (0.5, 0.064), (0.43, 0.052))], False, False, sharp=40))
     for i in range(8):
         a = i / 8 * math.tau
-        t.append(box((math.cos(a) * 0.074, math.sin(a) * 0.074, 0.52), (0.008, 0.02, 0.14), 0.0, rot=rot_z(a + math.pi / 2) @ rot_x(0.0)))   # venturi ribs
+        t.append(box((math.cos(a) * 0.078, math.sin(a) * 0.078, 0.52), (0.008, 0.012, 0.14), 0.0, rot=rot_z(a + math.pi / 2) @ rot_x(0.2)))   # venturi ribs, leaning out along the cone (upright they ran through its inside)
     for z in (-0.36, -0.15, 0.1, 0.34): t.append(cyl((0, 0, z - 0.012), (0, 0, z + 0.012), 0.063, None, 20, 40, 0.003))        # reinforcing bands
     t.append(box((0, 0.07, -0.02), (0.014, 0.03, 0.26), 0.004)); t.append(box((0, 0.062, -0.14), (0.014, 0.02, 0.02), 0.002)); t.append(box((0, 0.062, 0.1), (0.014, 0.02, 0.02), 0.002))   # carrying handle
     g.append(plate([(-0.085, -0.055), (-0.04, -0.055), (-0.02, -0.15), (-0.06, -0.155)], 'x', -0.014, 0.014, 0.006))            # pistol grip

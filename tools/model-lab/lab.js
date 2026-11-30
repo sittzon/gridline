@@ -9,6 +9,7 @@
 // the automatic findings, for whoever works on the models next.
 import { MESH, PROP_LOOK, MAT, SHAPE } from '/js/renderer.js';
 import { mat4 } from '/fieldkit/core/math.js';
+import { weaponLook } from '/js/models.js';
 import { lathe } from '/fieldkit/gfx/geometry.js';
 import { CLASS_NAMES, WEAPONS } from '/shared/constants.js';
 
@@ -25,6 +26,11 @@ const LOD_COL = ['#5fe676', '#ffd127', '#ff4d38'];
 // parts the game draws at another scale than the rest of their asset: the jeep's rim at 0.6 of its tyre's diameter
 // and 0.98 of its width (meshWheel in models.js)
 const PART_SCALE = { hub: [0.6, 0.6, 0.98] };
+// parts the game draws on a joint of their own (models.js: the magazines at their wells, a loaded rocket in the
+// launcher's muzzle): [x, y, z, yaw, pitch, roll] from the weapon's origin, so a weapon shows assembled as it's held
+const RIFLE_MAG = [0, -0.08, -0.068, 0, 0.2, 0], GUN_MAG = [0, -0.08, -0.068, 0, 0.05, 0], ROCKET_IN = [0, 0, -0.3, 0, 0, 0];
+const partAt = (name) => name === 'mag' || name === 'mag_round' ? RIFLE_MAG : name === 'gun_pistol_mag' ? [0, -0.04, 0.062, 0, -0.3, 0]
+  : /^gun_[a-z]+_mag$/.test(name) ? GUN_MAG : name === 'rocket' || name === 'rocket_tip' ? ROCKET_IN : null;
 
 // ---------------- state
 const S = {
@@ -35,7 +41,7 @@ const S = {
   play: true, u: 0, speed: 1, clip: null, bare: true,
   stance: 'stand', walk: 0, way: 0, ads: false,   // way: the game blend's travel, degrees off the facing (+ right: strafing, 180 backing)
   weapon: 0, team: 0, cls: 0,
-  drive: false, lamps: false, tint: false, grass: false, trees: false, light: 'noon',
+  drive: false, lamps: false, tint: false, backFaces: false, grass: false, trees: false, light: 'noon',
   plate: (() => { try { return localStorage.getItem('gl.lab.plate') !== '0'; } catch { return true; } })(),   // the studio's round platform under the asset (kept as gl.lab.plate)   // (off at first: a meadow's grass hides a tank, a wood the chapel)
   stage: (() => { try { return localStorage.getItem('gl.lab.stage') || 'studio'; } catch { return 'studio'; } })(),   // 'studio': the asset alone on a round platform in empty space; 'map': on the level's ground, as in the game
   shot: null,             // a screenshot asked for: { caption, resolve }
@@ -143,7 +149,8 @@ function meshCol(name, base) {
   if (/timber|wood|door$|stairs/.test(name)) return { col: [0.32, 0.23, 0.14], mat: MAT.TIMBER };
   if (/^fort_/.test(name)) return { col: [0.62, 0.5, 0.36], mat: MAT.ADOBE };
   if (/station|base$/.test(name)) return { col: [0.6, 0.58, 0.54], mat: MAT.STONE };
-  if (/^(rifle|mag|launcher|rocket|knife|grenade)/.test(name)) return { col: [0.12, 0.12, 0.12], mat: MAT.METAL };
+  const wl = weaponLook(name);   // (a weapon's parts in the game's own colours)
+  if (wl) return { ...wl, wear: 0 };
   return { col: [0.42, 0.44, 0.4], mat: MAT.PAINT, wear: 0.35 };
 }
 // where the asset's meshes go (assembled round one origin, or laid out in a row), its box and how big it is
@@ -208,8 +215,8 @@ function frame(now) {
         const shape = MESH[p.name + ['', '_l1', '_l2'][auto]] ?? MESH[p.name];
         const m = mat4.create();
         mat4.compose(tmpM, ox, oy - L.lo[1], oz, yaw, 0, 0, 1, 1, 1);
-        const ps = PART_SCALE[p.name] || [1, 1, 1];
-        mat4.compose(m, dx, 0, 0, 0, 0, 0, ps[0], ps[1], ps[2]);
+        const ps = PART_SCALE[p.name] || [1, 1, 1], j = partAt(p.name) || [0, 0, 0, 0, 0, 0];
+        mat4.compose(m, dx + j[0], j[1], j[2], j[3], j[4], j[5], ps[0], ps[1], ps[2]);
         mat4.multiply(m, tmpM, m);
         meshes.push({ shape, m, ...meshCol(p.name, base), name: p.name, lod: auto });
       }
@@ -358,7 +365,8 @@ function drawBar() {
   const opt = (v, cur, label = v) => `<option value="${v}" ${String(v) === String(cur) ? 'selected' : ''}>${label}</option>`;
   bar.innerHTML = `
     <div class="grp"><label>Detail</label>${['auto', 0, 1, 2, 'row'].map((v) => `<button data-lod="${v}" class="${String(S.lod) === String(v) ? 'on' : ''}">${v === 'auto' ? 'Auto' : v === 'row' ? 'All three' : `L${v}`}</button>`).join('')}
-      <label class="chk"><input type="checkbox" data-k="tint" ${S.tint ? 'checked' : ''}>tint</label></div>
+      <label class="chk"><input type="checkbox" data-k="tint" ${S.tint ? 'checked' : ''}>tint</label>
+      <label class="chk" title="draw the faces turned away from the camera too, in magenta: inside-out or one-sided surfaces"><input type="checkbox" data-k="backFaces" ${S.backFaces ? 'checked' : ''}>back faces</label></div>
     <div class="grp"><label>Distance</label><input type="range" class="dist" min="0" max="1000" value="0"><span class="distv"></span><span class="lodv"></span></div>
     <div class="grp"><label>Turn</label><input type="range" class="spin" min="-100" max="100" value="${round(S.spin / 1.2 * 100)}"><button class="front">front</button><button class="fit">fit</button></div>
     <div class="grp"><label>Map</label><select class="map" ${mapBusy ? 'disabled' : ''}>${labMaps.maps.map((m) => opt(m.key, labMaps.current, `${m.name} · ${m.biome}`)).join('')}</select>${mapBusy ? '<span class="lodv">loading…</span>' : ''}</div>
@@ -417,6 +425,7 @@ function syncDist() { const d = bar.querySelector('.dist'); if (d) d.value = rou
 const STUDIO_SKIP = ['terrain', 'skirt', 'water', 'static', 'props', 'foliage', 'grass', 'decals', 'plots', 'roads', 'vehicles', 'rain', 'particles'];
 function applyToggles() {
   R.lodView = S.tint;
+  R.backFaces = S.backFaces;
   const studio = S.stage === 'studio';
   for (const k of STUDIO_SKIP) R.skip[k] = studio;
   if (!studio) { R.skip.grass = !S.grass; R.skip.foliage = !S.trees; }

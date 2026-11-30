@@ -740,10 +740,33 @@ export function rocketMesh(w, M, z, s) {
   w.box(M, 0, 0, z, s, s, s, ROCKETC, MAT.METAL, MESH.rocket);
   w.box(M, 0, 0, z, s, s, s, GUN2, MAT.METAL, MESH.rocket_tip);
 }
+const GRENADE = [0.22, 0.26, 0.18], FUZE = [0.4, 0.4, 0.38];
 export function grenadeMesh(w, M) {
   if (MESH.grenade === undefined) return w.box(M, 0, 0, 0, 0.12, 0.16, 0.12, ROCKETC, MAT.METAL, SPH);
-  w.box(M, 0, 0, 0, 1.5, 1.5, 1.5, [0.22, 0.26, 0.18], MAT.METAL, MESH.grenade);       // drawn a little over life size so it reads in flight
-  w.box(M, 0, 0, 0, 1.5, 1.5, 1.5, [0.4, 0.4, 0.38], MAT.METAL, MESH.grenade_fuze);
+  w.box(M, 0, 0, 0, 1.5, 1.5, 1.5, GRENADE, MAT.METAL, MESH.grenade);       // drawn a little over life size so it reads in flight
+  w.box(M, 0, 0, 0, 1.5, 1.5, 1.5, FUZE, MAT.METAL, MESH.grenade_fuze);
+}
+// the colour and material each weapon mesh is drawn in above (rifleMesh, primaryMesh, pistolMesh, launcherMesh, knife,
+// grenadeMesh, drawAttachments), by its name (a level's _l1 / _l2 as its full mesh), for the model lab; null: not a weapon's.
+// Keep it with the draw calls
+export function weaponLook(name) {
+  const n = name.replace(/_l[12]$/, ''), m = (col, mat = MAT.METAL) => ({ col, mat });
+  if (n === 'knife_blade') return m(BLADE);
+  if (n === 'knife_grip') return m(HANDLE, MAT.RUBBER);
+  if (n === 'grenade') return m(GRENADE);
+  if (n === 'grenade_fuze') return m(FUZE);
+  if (n === 'launcher') return m(TUBE);
+  if (n === 'launcher_gear') return m(GUN);
+  if (n === 'rocket') return m(ROCKETC);
+  if (n === 'rocket_tip') return m(GUN2);
+  if (n === 'mag') return m(FDE);
+  if (n === 'mag_round') return m(BRASS);
+  if (n === 'gun_pistol_mag') return m(GUN);
+  if (/^(rifle|gun_[a-z]+)_steel$/.test(n)) return m(BARE);
+  if (/^(rifle|gun_[a-z]+)_poly$/.test(n) || n === 'att_vgrip' || n === 'att_agrip') return m(GUN2);
+  if (/^gun_[a-z]+_mag$/.test(n)) return m(FDE);
+  if (/^(rifle|gun_[a-z]+|gun_dmr_scope|att_[a-z0-9]+)$/.test(n)) return m(GUN);
+  return null;
 }
 
 // ---- the rifle reload, as it's done: keyframes over the reload's progress r (0..1, 2.1 s), timed to the sound cues

@@ -801,6 +801,7 @@ export const BOX_FS = /* glsl */ `
 ${COMMON}
 in vec3 vWorld; in vec3 vNormal; in vec3 vLocal; in vec4 vColor; in vec3 vScale; in float vAO; in float vInfo;
 uniform float uRound; // 1 for round primitives (no box edge wear)
+uniform float uBackFaces; // > 0: back faces drawn magenta (the model lab's "back faces": culling is off for the dynamic shapes then)
 out vec4 outColor;
 // stable per-part pattern coordinates (stick to moving soldiers/vehicles)
 vec3 partCoord(){ return vLocal * vScale + vColor.rgb * 37.0; }
@@ -1465,6 +1466,7 @@ void main(){
     float px = sqrt(top * mid) * -lt.a / max(1.0, distance(wp, lt.xyz));
     lt = px < 4.5 ? vec4(1.0, 0.3, 0.22, 0.7) : px < 12.0 ? vec4(1.0, 0.82, 0.15, 0.7) : vec4(0.25, 0.9, 0.35, 0.7);
   }
+  if (uBackFaces > 0.0 && !gl_FrontFacing) { outC = vec3(1.0, 0.05, 0.75) * (0.35 + 0.65 * abs(dot(n, normalize(uCamPos - wp)))); lt = vec4(0.0); }
   outColor = vec4(fog(lodTintBy(outC, lt), wp) * outA, outA);
 }`;
 

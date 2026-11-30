@@ -2999,7 +2999,11 @@ export class Renderer {
       P.box.f('uSway', 0);
     }
     this.pmark('dynamic');
-    if (!sk.dynamic) { this.drawShapes(P.box, this.dynShapes); this.drawShapes(P.box, this.viewShapes); }
+    if (!sk.dynamic) {
+      if (this.backFaces) { gl.disable(gl.CULL_FACE); P.box.f('uBackFaces', 1); }   // (the model lab: back faces shown, in magenta)
+      this.drawShapes(P.box, this.dynShapes); this.drawShapes(P.box, this.viewShapes);
+      if (this.backFaces) { gl.enable(gl.CULL_FACE); P.box.f('uBackFaces', 0); }
+    }
     this.pmark('chars');
     if (!sk.chars) this.drawCharacters(f.chars, false);
 
