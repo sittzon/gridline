@@ -30,6 +30,8 @@
 #ed-marks path.band { stroke: var(--accent); stroke-dasharray: 5 4; fill: rgba(242, 193, 78, 0.08); }
 #ed-marks path.brush { stroke: #fff; stroke-dasharray: 4 4; }
 #ed-marks path.brush.core { stroke-dasharray: none; opacity: 0.45; }
+#ed-marks path.fall { stroke: #ff5a4a; stroke-width: 2; stroke-dasharray: 6 4; opacity: 0.85; }
+#ed-marks path.fall.dim { opacity: 0.4; }
 #ed-marks path.measure { stroke: #f4ecd8; stroke-width: 2; stroke-dasharray: 8 4; }
 #ed-marks circle.eye { fill: #ff8cd9; }
 #ed-marks text.measure { font-size: 11px; fill: #f4ecd8; }

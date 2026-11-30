@@ -3,9 +3,9 @@
 // and the land they leave stays as it is. A radio mast is built again where it's put (its feet on the ground there,
 // its eight fall paths draped over the ground they'd land on, the same boxes); a field is data (its rectangle moved and
 // turned, the ground under it as it is). Cable cars don't move: their pylon clearances were worked out over the land
-// round them. Containers, car wrecks, sandbags and fields turn to any angle (at.deg); the rest by quarters.
+// round them. Containers, car wrecks, sandbags, fields and masts turn to any angle (at.deg); the rest by quarters.
 // A wire hung on something moved comes down.
-import { ROAD_HALF, KIND, landmarks, TOWER, TOWER_FEET, WATER_LEVEL, towerLay, towerHalf, bagWallPoint } from '../../shared/map.js';
+import { ROAD_HALF, KIND, landmarks, TOWER, TOWER_FEET, WATER_LEVEL, towerLay, towerHalf, towerCorner, towerStanding, bagWallPoint } from '../../shared/map.js';
 import { boxTo, propTo, lampTo, point } from '../../shared/placed.js';
 import { frameAbout, worldBounds, toWorldX, toWorldZ } from '../../shared/frames.js';
 
@@ -42,17 +42,29 @@ function grid(D, H) {
 }
 
 // D: the map being compiled, after houses. moves: [{ o: the base object, at }]. Mutates D.
-// A radio mast built again with its middle at (x, z): the same boxes (feet, lattice, the eight fall paths) in the same
-// order as shared/map.js buildTower lays them, on the ground there. Returns { t, boxes: id -> box, feet }.
-function mastAt(D, ti, x, z, G) {
-  const t0 = D.towers[ti], A = TOWER.half, dx = x - t0.x, dz = z - t0.z, boxes = new Map();
-  const ground = TOWER_FEET.map(([sx, sz]) => G.at(x + sx * A, z + sz * A)), base = Math.max(...ground, G.at(x, z)) + 0.9, dy = base - t0.y;
-  const t = { ...t0, x, z, y: base, lay: t0.lay.map((secs) => secs.map((s) => ({ ...s, g: [] }))) };
+// A radio mast built again with its middle at (x, z), turned deg degrees more than at home: the same boxes (feet,
+// lattice, the eight fall paths) in the same order as shared/map.js buildTower lays them, on the ground there. A turned
+// mast's fundaments share a frame of their own (shared/frames.js); the lattice and fall paths are plain boxes round
+// where they stand. Returns { t, boxes: id -> box, feet }.
+function mastAt(D, ti, x, z, G, deg = 0) {
+  const t0 = D.towers[ti], A = TOWER.half, boxes = new Map();
+  let yaw = (t0.yaw ?? 0) + deg * Math.PI / 180;
+  yaw = Math.atan2(Math.sin(yaw), Math.cos(yaw));
+  if (Math.abs(yaw) < 1e-9) yaw = 0;
+  const t = { ...t0, x, z, lay: t0.lay.map((secs) => secs.map((s) => ({ ...s, g: [] }))) };
+  if (yaw) t.yaw = yaw; else delete t.yaw;
+  const at = TOWER_FEET.map(([sx, sz]) => towerCorner(t, sx * A, sz * A));
+  const ground = at.map(([fx, fz]) => G.at(fx, fz)), base = Math.max(...ground, G.at(x, z)) + 0.9;
+  t.y = base;
+  const f = yaw ? frameAbout(yaw, x, z) : null, fr = f ? (D.frames ||= []).push(f) - 1 : -1;
   TOWER_FEET.forEach(([sx, sz], k) => {
-    const fx = x + sx * A, fz = z + sz * A, b = D.boxes[t.feet[k]];
-    boxes.set(b.id, { ...b, min: [fx - 0.85, ground[k] - 0.6, fz - 0.85], max: [fx + 0.85, base, fz + 0.85] });
+    const lx = x + sx * A, lz = z + sz * A, { fr: _f, lmin: _a, lmax: _b, ...b } = D.boxes[t.feet[k]];
+    const lmin = [lx - 0.85, ground[k] - 0.6, lz - 0.85], lmax = [lx + 0.85, base, lz + 0.85];
+    if (!f) { boxes.set(b.id, { ...b, min: lmin, max: lmax }); return; }
+    const [min, max] = worldBounds(f, lmin, lmax);
+    boxes.set(b.id, { ...b, lmin, lmax, min, max, fr });
   });
-  for (const id of t.parts) { const b = D.boxes[id]; boxes.set(id, { ...b, min: [b.min[0] + dx, b.min[1] + dy, b.min[2] + dz], max: [b.max[0] + dx, b.max[1] + dy, b.max[2] + dz] }); }
+  towerStanding(t).forEach((q, k) => { const b = D.boxes[t.parts[k]]; boxes.set(b.id, { ...b, min: q.slice(0, 3), max: q.slice(3) }); });
   const p = [0, 0, 0, 0, 0];
   t.lay.forEach((secs, dir) => {
     const ids = t.fallen[dir];
@@ -143,7 +155,7 @@ export function moveThings(D, moves, { away, live, refuse, H0 }) {
       if (live.pavedDist(cx + at.dx, cz + at.dz) < -0.5 && o.kind === 'tree') refuse(`${what}: on paving`);
     }
     const p = { o, T, r, f, carry: !!rule.carry, deg: spin, px, pz };
-    if (o.kind === 'mast') p.mast = mastAt(D, o.lists.towers[0], cx + at.dx, cz + at.dz, G);
+    if (o.kind === 'mast') p.mast = mastAt(D, o.lists.towers[0], cx + at.dx, cz + at.dz, G, deg);
     if (o.kind === 'bags' && spin) p.bags = bagsAt(D, o.lists.bagWalls[0], spin, px, pz, at, T.dy);
     placed.push(p);
   }

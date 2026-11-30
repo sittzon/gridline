@@ -518,8 +518,9 @@ test('a container turns to any angle: its box framed, the game plays it, and a b
   assert.equal(q.boxes[id].fr, undefined);
 });
 
-test('masts move; fields move and turn; sandbags and car wrecks turn to any angle', async () => {
-  const { liveMap, bagWallPoint, TOWER } = await import('../shared/map.js');
+test('masts move and turn to any angle; fields move and turn; sandbags and car wrecks turn to any angle', async () => {
+  const { liveMap, bagWallPoint, TOWER, TOWER_FEET, towerCorner } = await import('../shared/map.js');
+  const { toWorldX, toWorldZ } = await import('../shared/frames.js');
   const { bytes, key } = saveLevel('1337', 'moves'), base = openBase(bytes), B = decodeMap(bytes);
   const playable = (e) => { const D = compile(base, e); D.level = key; const u = encodeMap(D); assert.equal(checkMap(() => decodeMap(u), key), null); return decodeMap(u); };
   const move = (o, m) => applyOp(base, base.edits, { do: 'move', kind: 'object', uid: o.uid, ...m });
@@ -534,6 +535,24 @@ test('masts move; fields move and turn; sandbags and car wrecks turn to any angl
     const b = M.boxes[id], g = L.heightAt((b.min[0] + b.max[0]) / 2, (b.min[2] + b.max[2]) / 2);
     assert.ok(Math.abs(b.min[1] + 0.3 - Math.max(g, -0.8)) < 0.6, 'a fall path lies on the ground it lands on');
   }
+  // a mast turned 30 degrees: its fundaments framed round its feet, its lattice and fall paths turned with it
+  M = playable(move(mast, { dx: 10, dz: 0, deg: 30 }));
+  const tt = M.towers[ti], yaw = 30 * Math.PI / 180;
+  assert.ok(Math.abs(tt.yaw - yaw) < 1e-9, 'it carries its turn');
+  const f = M.frames[M.boxes[tt.feet[0]].fr];
+  assert.ok(tt.feet.every((id) => M.boxes[id].fr === M.boxes[tt.feet[0]].fr), 'one frame for the four fundaments');
+  TOWER_FEET.forEach(([sx, sz], k) => {
+    const b = M.boxes[tt.feet[k]], lx = (b.lmin[0] + b.lmax[0]) / 2, lz = (b.lmin[2] + b.lmax[2]) / 2, [cx, cz] = towerCorner(tt, sx * TOWER.half, sz * TOWER.half);
+    assert.ok(Math.hypot(toWorldX(f, lx, lz) - cx, toWorldZ(f, lx, lz) - cz) < 1e-6, 'a fundament under its leg');
+  });
+  for (let dir = 0; dir < 8; dir++) {   // each fall path heads the turned way: dir 0 is +x turned by the mast's yaw
+    const ids = tt.fallen[dir], b = M.boxes[ids.at(-1)], ex = (b.min[0] + b.max[0]) / 2 - tt.x, ez = (b.min[2] + b.max[2]) / 2 - tt.z;
+    const want = dir * Math.PI / 4 - yaw, got = Math.atan2(ez, ex), off = Math.atan2(Math.sin(got - want), Math.cos(got - want));
+    assert.ok(Math.abs(off) < 0.25, `fall path ${dir} turned with the mast (${off.toFixed(3)} rad off)`);
+  }
+  M = playable(move(mast, { dx: 10, dz: 0, deg: 0 }));
+  assert.equal(M.towers[ti].yaw, undefined, 'turned back: no turn, no frame');
+  assert.equal(M.boxes[M.towers[ti].feet[0]].fr, undefined);
   // a field: moved and turned about its middle
   const field = base.objects.list.find((o) => o.kind === 'field'), fi = field.lists.plots[0], p0 = B.plots[fi];
   M = playable(move(field, { dx: 5, dz: 3, deg: 25 }));
@@ -553,7 +572,7 @@ test('masts move; fields move and turn; sandbags and car wrecks turn to any angl
   const car = base.objects.list.find((o) => o.free && o.kind === 'prop' && /Car/.test(o.label));
   M = playable(move(car, { dx: 0, dz: 0, deg: 35 }));
   assert.ok(M.boxes[car.boxes[0]].fr !== undefined, 'its box in a frame of its own');
-  assert.throws(() => move(mast, { dx: 0, dz: 0, deg: 30 }), Refused, 'a mast doesn’t turn');
+  assert.throws(() => move(mast, { dx: 0, dz: 0, deg: 30.5 }), Refused, 'a mast turns by whole degrees');
 });
 
 test('a new road through trees takes their trunks too: no collider is left where nothing is drawn', () => {

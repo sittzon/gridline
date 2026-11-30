@@ -108,7 +108,30 @@ export function towerHalf(y) {
   return 0.5;
 }
 export const TOWER_FEET = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
-export const towerDirVec = (dir) => [Math.cos(dir * Math.PI / 4), Math.sin(dir * Math.PI / 4)];
+// A mast may stand turned (t.yaw, radians, as a frame's: shared/frames.js; absent when 0, which every generated map
+// is - the level editor turns them): its fall directions turn with it. towerDirVec(dir) alone is the mast's own
+// (local) direction, towerDirVec(dir, t.yaw) the world's.
+export const towerDirVec = (dir, yaw = 0) => [Math.cos(dir * Math.PI / 4 - yaw), Math.sin(dir * Math.PI / 4 - yaw)];
+// a point (lx, lz) off a mast's middle in its own frame, in the world
+export function towerCorner(t, lx, lz) {
+  if (!t.yaw) return [t.x + lx, t.z + lz];
+  const c = Math.cos(t.yaw), s = -Math.sin(t.yaw);
+  return [t.x + c * lx - s * lz, t.z + s * lx + c * lz];
+}
+// the standing lattice's colliders (ghost boxes: each section's four leaning legs, then the antenna), as
+// [x0, y0, z0, x1, y1, z1], for a mast standing at t.x, t.y, t.z (turned by t.yaw)
+export function towerStanding(t) {
+  const out = [];
+  for (let i = 1; i < TOWER_SECTIONS.length; i++) {
+    const [y0, h0] = TOWER_SECTIONS[i - 1], [y1, h1] = TOWER_SECTIONS[i];
+    for (const [sx, sz] of TOWER_FEET) {
+      const [xa, za] = towerCorner(t, sx * h0, sz * h0), [xb, zb] = towerCorner(t, sx * h1, sz * h1);
+      out.push([Math.min(xa, xb) - 0.15, t.y + y0, Math.min(za, zb) - 0.15, Math.max(xa, xb) + 0.15, t.y + y1, Math.max(za, zb) + 0.15]);
+    }
+  }
+  out.push([t.x - 0.15, t.y + TOWER.height, t.z - 0.15, t.x + 0.15, t.y + TOWER.mast, t.z + 0.15]);
+  return out;
+}
 // Where a fallen mast breaks (heights up the mast; multiples of the drawn 2.5 m panels)
 export const TOWER_BREAKS = [0, 10, 17.5, 25, 32.5, 40];
 // The point y up a mast fallen toward dir, once it lies on the ground in sections: out = [x, z, ground, hx, hz]
@@ -117,7 +140,7 @@ export function towerLay(t, dir, y, out = [0, 0, 0, 0, 0], noGround = false) {
   const L = t.lay[dir];
   let i = L.length - 1;
   while (i > 0 && y < L[i].y0) i--;
-  const s = L[i], u = Math.max(0, y - s.y0), [dx, dz] = towerDirVec(dir), c = Math.cos(s.tw), sn = Math.sin(s.tw);
+  const s = L[i], u = Math.max(0, y - s.y0), [dx, dz] = towerDirVec(dir, t.yaw), c = Math.cos(s.tw), sn = Math.sin(s.tw);
   const hx = dx * c - dz * sn, hz = dz * c + dx * sn;
   out[0] = t.x + dx * s.along - dz * s.lat + hx * u; out[1] = t.z + dz * s.along + dx * s.lat + hz * u;
   if (!noGround) { const k = Math.min(s.g.length - 1.001, u / 0.5), j = Math.floor(k); out[2] = s.g[j] + (s.g[j + 1] - s.g[j]) * (k - j); }
@@ -2065,14 +2088,7 @@ export function generateMap(source = 1337) {
       t.feet.push(id);
     });
     // standing: each section's four leaning legs as boxes round them, plus the antenna
-    for (let i = 1; i < TOWER_SECTIONS.length; i++) {
-      const [y0, h0] = TOWER_SECTIONS[i - 1], [y1, h1] = TOWER_SECTIONS[i];
-      for (const [sx, sz] of TOWER_FEET) {
-        const xa = x + sx * h0, xb = x + sx * h1, za = z + sz * h0, zb = z + sz * h1;
-        t.parts.push(ghost(addBox(Math.min(xa, xb) - 0.15, base + y0, Math.min(za, zb) - 0.15, Math.max(xa, xb) + 0.15, base + y1, Math.max(za, zb) + 0.15, KIND.LANDMARK, 0)));
-      }
-    }
-    t.parts.push(ghost(addBox(x - 0.15, base + TOWER.height, z - 0.15, x + 0.15, base + TOWER.mast, z + 0.15, KIND.LANDMARK, 0)));
+    for (const q of towerStanding(t)) t.parts.push(ghost(addBox(...q, KIND.LANDMARK, 0)));
     // fallen, for each of the 8 directions: the mast breaks at TOWER_BREAKS into sections that come apart a little,
     // shift sideways and twist (fixed per mast and direction), each lying draped over the ground it lands on.
     // Colliders every TOWER.seg along each section (dormant until it lands); towerLay() places the drawn lattice.

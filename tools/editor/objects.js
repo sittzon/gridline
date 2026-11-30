@@ -43,6 +43,7 @@ export function objectsOf(D, fixed) {
 
   D.towers.forEach((t, i) => {
     const o = make('mast', `${['North', 'South'][t.team]}’s radio mast`);
+    o.free = true;   // turns to any angle, as a house does (things.js builds it again turned)
     entry(o, 'towers', i);
     for (const id of [...t.feet, ...t.parts, ...t.fallen.flat()]) box(o, id);
   });

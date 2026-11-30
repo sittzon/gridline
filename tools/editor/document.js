@@ -305,7 +305,11 @@ function ownersOf(base, edits, D) {
       const p = base.live.plots[b.lists.plots[0]];
       o.pivot = [p.x, p.z]; o.home = [p.x - p.hx, p.z - p.hz, p.x + p.hx, p.z + p.hz]; o.deg0 = Math.atan2(-p.uz, p.ux) * 180 / Math.PI;
     }
-    if (b.kind === 'mast') { const t = base.live.towers[b.lists.towers[0]], r = 4.7; o.pivot = [t.x, t.z]; o.home = [t.x - r, t.z - r, t.x + r, t.z + r]; }
+    if (b.kind === 'mast') {   // its middle, the square round its feet (deg0: how it stands turned at home), and its fall paths for the page to draw
+      const t = base.live.towers[b.lists.towers[0]], r = 4.7;
+      o.pivot = [t.x, t.z]; o.home = [t.x - r, t.z - r, t.x + r, t.z + r]; o.deg0 = (t.yaw ?? 0) * 180 / Math.PI;
+      o.fall = t.lay.map((secs) => secs.map(({ y0, y1, along, lat, tw }) => ({ y0, y1, along, lat, tw })));
+    }
   }
   // the roads, and the way bots go from each HQ to each flag, driving
   const m = liveMap(decodeMap(encodeMap(D)));

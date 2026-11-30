@@ -139,7 +139,7 @@ function schemaFor(D) {
       ...spot, team: int(0, 1), feet: Bs(4, 4), parts: Bs(1, 40), fallen: list(Bs(0, 100), 8, 8),
       lay: list(list(obj({ y0: M, y1: M, along: num(-100, 100), lat: num(-50, 50), tw: num(-3.2, 3.2), g: list(Y, 2, 100) }), TOWER_BREAKS.length - 1, TOWER_BREAKS.length - 1), 8, 8),
       dir: is(-1), landed: is(false), firstLost: is(-1),
-    }), 0, 4),
+    }, { yaw: num(-3.2, 3.2) }), 0, 4),
     dormant: Bs(0, 3000), vehOnly: Bs(0, 4000),
     fences: list(obj({ ...spot, ux: UNIT, uz: UNIT, boxId: B }), 0, 3000),
     posts: list(obj({ ...spot, boxId: B }), 0, 1000),
@@ -244,9 +244,11 @@ function agree(D, key) {
     const at = `boxes[${i}]`, bld = b.building >= 0 ? D.buildings[b.building] : null;
     if ((b.fr !== undefined) !== (b.lmin !== undefined) || (b.lmin !== undefined) !== (b.lmax !== undefined)) no(`${at}: fr, lmin and lmax go together`);
     const own = !bld && (b.prop === 'container' || b.prop === 'car_wreck');   // turned to any angle in the editor: a frame of its own (a container shoved by blasts: moveBox carries it)
-    if (b.fr !== (bld ? bld.fr : undefined) && !(own && b.fr !== undefined)) no(`${at}.fr: not its building’s frame`);
+    const foot = !bld && b.tower !== undefined && b.foot !== undefined;   // a turned mast's fundaments: its four share a frame
+    if (b.fr !== (bld ? bld.fr : undefined) && !((own || foot) && b.fr !== undefined)) no(`${at}.fr: not its building’s frame`);
     if (b.fr === undefined) return;
     if (own) { if (frameUsers[b.fr] !== 1) no(`${at}.fr: a container’s frame is its own`); }
+    else if (foot) { if (frameUsers[b.fr] !== 4) no(`${at}.fr: a mast’s fundaments’ frame is theirs alone`); }
     else if (b.ramp || b.shove || b.propObj || b.tower !== undefined) no(`${at}: a box that moves, ramps or falls as a mast can’t be turned`);
     for (let k = 0; k < 3; k++) if (!(b.lmax[k] >= b.lmin[k])) no(`${at}: its local corners are the wrong way round`);
     const [lo, hi] = worldBounds(D.frames[b.fr], b.lmin, b.lmax);

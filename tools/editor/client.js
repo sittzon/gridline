@@ -4,6 +4,7 @@ import { View } from '/editor/view.js';
 import { spline } from '/editor/spline.js';
 import { strokeOn, pins } from '/editor/brush.js';
 import { frameAbout, toWorldX, toWorldZ } from '/shared/frames.js';
+import { towerLay } from '/shared/map.js';
 
 const { PI, sin, cos, abs, hypot, atan2, round } = Math;
 const TYPES = [[0, 'Tank', 3.3, 1.75], [1, 'Jeep', 2.2, 1], [2, 'Helicopter', 4.4, 1.3], [4, 'Boat', 4, 1.3], [5, 'IFV', 3.05, 1.6], [6, 'AA gun', 3.3, 1.75], [7, 'Transport', 5.6, 1.4], [8, 'HMG nest', 1.3, 1.3], [9, 'TOW', 1.0, 1.0], [3, 'Cable car', 1.15, 1.1]];
@@ -1027,6 +1028,17 @@ function turnedRect(r, deg, px, pz, dx, dz) {
   const f = frameAbout(deg * PI / 180, px, pz, dx, dz);
   return [[r[0], r[1]], [r[2], r[1]], [r[2], r[3]], [r[0], r[3]]].map(([x, z]) => [toWorldX(f, x, z), toWorldZ(f, x, z)]);
 }
+// a mast's fall paths at a pose: for each of its eight directions, each section's line along the ground (the mast
+// breaks into sections that lie a little apart: shared/map.js towerLay, turned with the mast)
+function fallPaths(o, at) {
+  const t = { x: o.pivot[0] + at.dx, z: o.pivot[1] + at.dz, yaw: (degOf(at) + (o.deg0 ?? 0)) * PI / 180, lay: o.fall }, p = [0, 0, 0, 0, 0], out = [];
+  for (let dir = 0; dir < 8; dir++) for (const s of o.fall[dir]) {
+    const pts = [];
+    for (let y = s.y0; ; y += 2.5) { const u = Math.min(y, s.y1 - 1e-3); towerLay(t, dir, u, p, true); pts.push([p[0], p[1]]); if (u >= s.y1 - 1e-3) break; }
+    out.push(pts);
+  }
+  return out;
+}
 // an object where it is: its box, or a house turned off the axes as it stands
 const objectPath = (o) => (o.pivot && (degOf(o.at) % 90 || o.deg0 !== undefined) ? houseAt(o, o.at, o.b[1]) : boxPath(o.b));
 // a house (or a turnable thing) at another pose: its home footprint carried there
@@ -1096,6 +1108,10 @@ function draw() {
     }
   }
   const line = (pts, y = 0.3) => screenPath(pts.map(([x, z]) => view.project(x, groundY(x, z) + y, z)));
+  // a radio mast's fall lines: the eight ways it can come down, each section where it would lie (picked, dragged, hovered)
+  const fallOf = (p, at, cls) => { const o = p?.kind === 'object' && itemOf(p); if (o?.fall && o.pivot) for (const pts of fallPaths(o, at ?? o.at)) rings.push([line(pts, 0.4), cls]); };
+  if (picked) fallOf(picked, drag?.house && same(drag.p, picked) ? drag.house : null, 'fall');
+  if (hover && !drag && !placing && has(hover) && !same(hover, picked)) fallOf(hover, null, 'fall dim');
   if (objs?.roads) {
     for (const r of objs.roads) if (r.path || same(picked, { kind: 'road', uid: r.id }) || same(hover, { kind: 'road', uid: r.id })) rings.push([r.pts.length === 1 ? ringPath(r.pts[0][0], r.pts[0][1], r.half) : line(r.pts), same(picked, { kind: 'road', uid: r.id }) ? (drag?.road === r.id && drag.moved ? 'hover road' : 'pick road') : r.path ? 'path' : 'hover']);
     if (routesIn.checked) for (const q of objs.routes) if (q.pts) rings.push([line(q.pts, 0.6 + q.team * 0.3), `route t${q.team}`]);

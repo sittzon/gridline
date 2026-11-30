@@ -3281,7 +3281,7 @@ function mastFocus(me) {
   let best = null, bd = Infinity;
   for (const t of map.towers) { if (t.dir < 0) continue; const d = Math.hypot(t.x - me.x, t.z - me.z); if (d < bd) { bd = d; best = t; } }
   if (!best) return null;
-  const [dx, dz] = towerDirVec(best.dir), x = best.x + dx * TOWER.height * 0.33, z = best.z + dz * TOWER.height * 0.33;
+  const [dx, dz] = towerDirVec(best.dir, best.yaw), x = best.x + dx * TOWER.height * 0.33, z = best.z + dz * TOWER.height * 0.33;
   return { x, y: map.heightAt(x, z) + 1, z };
 }
 const leanTmp = [0, 0, 0], leanTmp2 = [0, 0, 0], pelletTmp = [0, 0, 0], doorTmp = [0, 0, 0];
@@ -4906,12 +4906,13 @@ function beamMatrix(p0, p1, thx, thz, face = null) {   // face: the direction th
 function writeTowers(eye) {
   for (const t of map.towers) {
     const mc = MAST_TEAM[t.team] || MAST_RED;   // banded in its team's colour: whose mast it is shows from across the map
-    const an = t.anim, dir = an ? an.dir : 0, [dx, dz] = towerDirVec(dir);
+    // (dx, dz: the way it falls in the world; ldx, ldz: in the mast's own frame, which turns with it, t.yaw)
+    const an = t.anim, dir = an ? an.dir : 0, [dx, dz] = towerDirVec(dir, t.yaw), [ldx, ldz] = towerDirVec(dir);
     const age = an ? G.time - an.t0 : 0, lying = !!an && age >= TOWER.fall;
     let place;
     function at(k, y, o) {   // corner k of the lattice at height y
       const hw = towerHalf(y), [sx, sz] = TOWER_FEET[k % 4], wx = sx * hw, wz = sz * hw;
-      return place(wx * dx + wz * dz, y, -wx * dz + wz * dx, o);
+      return place(wx * ldx + wz * ldz, y, -wx * ldz + wz * ldx, o);
     }
     if (lying) place = (a, y, p, o) => {   // broken into sections, each draped over the ground under it
       const r = towerLay(t, dir, y, mastL);
@@ -4937,7 +4938,7 @@ function writeTowers(eye) {
     // the lattice: cached standing, and lying where it fell (draped over the ground: again after a crater); live only
     // while it falls
     const latKey = !an ? `stand|${far}` : lying ? `lying|${far}|${cratersNear(t.x, t.z, TOWER.mast + 4)}` : null;
-    cachedDraw(`mast${t.x},${t.z}`, latKey, dyn, () => {
+    cachedDraw(`mast${t.x},${t.z},${t.yaw ?? 0}`, latKey, dyn, () => {
       const step = 2.5;
       for (let y0 = 0; y0 < TOWER.height - 0.01; y0 += step) {
         // lying: the top of a panel belongs to its own section (a break starts the next one), and legs bend half way
@@ -4985,7 +4986,7 @@ function mastAlert(b, lost) {
 function mastLanded(t) {
   note('mast landed');
   if (!t.anim) { if (t.dir < 0) return; t.anim = { dir: t.dir, t0: G.time - TOWER.fall }; }
-  const dir = t.anim.dir, [dx, dz] = towerDirVec(dir), pts = [], heads = [];
+  const dir = t.anim.dir, [dx, dz] = towerDirVec(dir, t.yaw), pts = [], heads = [];
   for (let y = 1.25; y < TOWER.mast; y += 2.5) {   // every panel of the broken, draped mast
     const r = towerLay(t, dir, y);
     pts.push([r[0], Math.max(r[2], WATER_LEVEL), r[1], Math.max(0.3, towerHalf(y))]); heads.push(Math.atan2(r[3], r[4]));
