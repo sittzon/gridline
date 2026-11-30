@@ -18,7 +18,19 @@ export class MusicTrack {
     this.ctx = null; this.buffer = null; this.out = null; this.src = null;
     this.target = 0;
     this.off = false;            // true: never plays
+    this.startAt = 0;            // seconds into the track the next start begins at (once): resume() sets it
   }
+  // where the track is now, in seconds of the file (0 when not playing): give it to resume() on a page that takes over
+  get position() {
+    const src = this.src, d = this.def;
+    if (!src || !this.ctx) return 0;
+    let p = this._from + (this.ctx.currentTime - this._t0);
+    if (src.loop && p >= d.loopEnd) p = d.loopStart + ((p - d.loopStart) % (d.loopEnd - d.loopStart));
+    return p;
+  }
+  // the next start (a looping track's) begins at this point of the file rather than its top: where it was at wall time
+  // at (Date.now() ms), plus the time since, so a download and decode in between doesn't put it behind
+  resume(seconds, at = Date.now()) { if (Number.isFinite(seconds) && seconds > 0) { this.startAt = seconds; this._startWall = at; } }
   load(def, base = '', formats = ['ogg']) {
     if (!def?.file) return Promise.resolve();
     this.def = def; this.base = base; this.formats = formats.slice();
@@ -86,7 +98,12 @@ export class MusicTrack {
     if (src.loop) { src.loopStart = d.loopStart + prime; src.loopEnd = Math.min(b.duration, d.loopEnd + prime); }
     else src.onended = () => { if (this.src === src) { this.src = null; this.target = 0; } };
     src.connect(this.out);
-    src.start(t, prime);
-    this.src = src;
+    let from = 0;
+    if (src.loop && this.startAt > 0) {
+      from = this.startAt + Math.max(0, Math.min(60, (Date.now() - this._startWall) / 1000)); this.startAt = 0;
+      if (from >= d.loopEnd) from = d.loopStart + ((from - d.loopStart) % (d.loopEnd - d.loopStart));
+    }
+    src.start(t, prime + from);
+    this.src = src; this._t0 = t; this._from = from;
   }
 }
