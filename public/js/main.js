@@ -3489,9 +3489,12 @@ function frameBody(now) {
   if (input.device === 'pad') {   // the pad works whichever menu is up
     if (G.menuOpen) padMenu.update($('#pause .panel'), $('#resume'));
     else if (!G.inGame && !$('#menu').hidden) {   // the title: Menu / Options deploys, Y opens or folds the settings
-      if (input.consume('KeyP') && !$('#play').disabled) $('#play').click();
-      if (input.consume('PadY')) { toggleSettings(); padMenu.setFocus(settingsEl.querySelector('summary')); }
-      padMenu.update($('#menu .panel'), $('#play'));
+      if (APP_HOME) { if (input.consume('KeyP') && !$('#play').disabled) $('#play').click(); padMenu.update($('#menu .panel'), $('#play')); }
+      else {
+        if (input.consume('KeyP') && !$('#play').disabled) $('#play').click();
+        if (input.consume('PadY')) { toggleSettings(); padMenu.setFocus(settingsEl.querySelector('summary')); }
+        padMenu.update($('#menu .panel'), $('#play'));
+      }
     }
     else if (!G.inGame && lobby.isOpen) padMenu.update($('#lobby .panel'), $('#lobbyJoin'));
     else padMenu.update(null);
@@ -5947,7 +5950,7 @@ function leaveFlight(c, dt) {
 $('#leave').addEventListener('click', leaveBattle);
 if (input.isTouch) input.enabled = true;
 
-$('#play').addEventListener('click', openLobby);   // the title's PLAY: to the lobby, where a match is picked and joined (start)
+$('#play').addEventListener('click', () => (APP_HOME ? playLocal() : openLobby()));   // the title's PLAY: to the lobby, where a match is picked and joined (start)
 $('#name').addEventListener('keydown', (e) => { if (e.key === 'Enter') openLobby(); });
 // Enter anywhere on the title deploys (as the Deploy button), unless a control that takes Enter itself has the focus
 addEventListener('keydown', (e) => {
@@ -6201,9 +6204,34 @@ const contourMotion = { reduce: matchMedia('(prefers-reduced-motion: reduce)').m
   if (!contourMotion.reduce && !document.hidden && now - contourMotion.last > 140 && !$('#menu').hidden) { contourMotion.last = now; drawContours(now / 1000); }
   requestAnimationFrame(animateContours);
 })(0);
+// The desktop app (electron/): its game window's preload says so (gridlineApp). Its button on the title picks a server
+// (the app's connect window): "Change server" over a server's own title, and alone, as the title's one way on, on the
+// app's home - its own page host with no game server behind it, shown until a server is picked: nothing to watch or
+// join there, so the title draws the offline scenery and asks nothing of the server.
+const APP = self.gridlineApp || null, APP_HOME = !!APP?.home;
+if (APP) {
+  const b = $('#joinServer');
+  b.hidden = false;
+  b.addEventListener('click', () => APP.joinServer());
+  if (APP_HOME) { document.documentElement.classList.add('appHome'); b.textContent = 'JOIN SERVER'; $('#play').textContent = 'PLAY LOCALLY'; }
+}
+// home's PLAY LOCALLY: the app starts the server on this computer and loads its page with #play, which opens the match list
+async function playLocal() {
+  $('#play').disabled = true;
+  $('#menuMsg').textContent = 'Starting the server…';
+  const r = await APP.playLocal(music.position).catch((e) => ({ ok: false, error: e.message }));
+  if (!r.ok) { $('#menuMsg').textContent = r.error; $('#play').disabled = false; }
+}
+// (#play&m=<seconds>,<ms>: the home page's score was that far in at that time; it carries on from there, plus the load)
+const PLAY_ON_LOAD = !APP_HOME && /^#play(&|$)/.test(location.hash);
+if (PLAY_ON_LOAD) {
+  const m = /&m=([\d.]+),(\d+)/.exec(location.hash);
+  if (m) music.resume(Number(m[1]), Number(m[2]));
+  history.replaceState(null, '', location.pathname + location.search);
+}
 // the title screen watches the live battle over a viewer connection (no slot, no team); Deploy swaps it for a real join
 function startSpectating() {
-  if (G.inGame || G.spectating || net.state !== 'idle' || document.hidden) return;
+  if (APP_HOME || G.inGame || G.spectating || net.state !== 'idle' || document.hidden) return;
   G.spectating = true;
   net.connect('', true);
 }
@@ -6222,7 +6250,8 @@ startSpectating();
   const wind = typeof s.wind === 'number' ? ` · WIND ${Math.round(s.wind)} M/S` : '';
   $('#mapLine').textContent = `SHEET ${levelLabel(s.level ?? s.seed ?? 1337)} · ${hh} · ${sky}${wind}`;
   if (G.round === null && typeof s.time === 'number') { G.menuHour = s.time; G.env.time = s.time; G.env.rain = rain; G.env.cloud = cloud; G.env.wet = rain; }
-}).catch(() => { $('#serverInfo').textContent = 'Server offline — retrying'; if (!map) initWorld(1337); });
+  if (PLAY_ON_LOAD) openLobby();
+}).catch(() => { $('#serverInfo').textContent = APP_HOME ? 'Not connected to a server' : 'Server offline — retrying'; if (!map) initWorld(1337); });
 
 // The server runs a different protocol (a new build): the engine updates the service worker and reloads onto the new
 // build (title screen or in game), at most two tries a minute so a client newer than its server doesn't loop.
@@ -6291,7 +6320,7 @@ boot('frame loop starts'); lastFrame = performance.now(); requestAnimationFrame(
 
 // performance telemetry from this device to the server, outside the game protocol (telemetry.js, server/telemetry.js;
 // ?telemetry=0 turns it off here, TELEMETRY=0 on the server for everyone)
-var telemetry = telemetryWanted() ? startTelemetry({
+var telemetry = !APP_HOME && telemetryWanted() ? startTelemetry({
   ready: () => !!(renderer && map && fx && gov), busy: () => prof.on || !!G.benchHook || !!G.benching || !!window.BF?.camOverride || !!window.BF?.watch?.last?.running,
   renderer: () => renderer, gov: () => gov, cpuLevel: () => cpu.level, gpuName: () => (renderer ? gpuName(renderer.gl) : ''), deviceClass, protocol: PROTOCOL_VERSION,
   watch: () => ({ G, renderer, gov, fx, profile, quality: autoSummary }),

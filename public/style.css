@@ -102,6 +102,9 @@ kbd.pad.face { border-radius: 50%; min-width: 1.75em; height: 1.75em; padding: 0
 body.pad .padOnly { display: flex !important; }
 #padLegend { gap: 16px; justify-content: center; font-size: 12px; letter-spacing: .1em; color: var(--dim); }
 #padLegend span { display: inline-flex; gap: 5px; align-items: center; }
+/* the desktop app with no server picked yet (electron/: its own page host, nothing to play on): the title offers only joining one */
+html.appHome #menu .panel > :not(#play, #joinServer, #menuMsg, #serverInfo) { display: none; }
+html.appHome #menuMsg:empty { display: none; }
 #serverInfo { font-size: 12px; color: var(--dim); letter-spacing: .06em; }
 #settings .val { color: var(--fg); letter-spacing: .06em; text-transform: none; }
 #settings select { font-size: 15px; padding: 8px 10px; }

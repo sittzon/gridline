@@ -18,6 +18,7 @@ import { loadSavedMaps, readSavedMap, savedMapsIn, MAPS_DIR } from './library.js
 import { createTelemetry } from './telemetry.js';
 import { DEFAULT_ROTATION } from './rotation.js';   // (server/rotation.js: which maps, and why)
 import { STATIC_MOUNTS, STATIC_SW, staticCacheDir } from './static-files.js';
+import { startDiscovery, DISCOVERY_PORT } from './discovery.js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const env = process.env;
@@ -167,11 +168,16 @@ setInterval(() => {
 
 server.listen(PORT, HOST, () => log(`[http] Gridline listening on http://${HOST}:${PORT}`));
 tlsServer?.listen(HTTPS_PORT, HOST, () => log(`[http] and on https://${HOST}:${HTTPS_PORT} (installable on the LAN: ${lanAddresses(HTTPS_PORT).map((a) => a.url.replace('http:', 'https:')).join(', ') || 'no LAN address'})`));
+// LAN discovery (server/discovery.js): desktop apps on the network find this server; not when only loopback can join
+const discovery = env.DISCOVERY !== '0' && !/^(127\.|localhost$|::1$)/.test(HOST) ? startDiscovery({
+  port: Number(env.DISCOVERY_PORT || DISCOVERY_PORT), log,
+  status: () => { const i = game.info(); return { port: PORT, https: TLS ? HTTPS_PORT : 0, version: i.version, map: i.mapName, humans: i.humans, players: i.players, max: houseOptions.maxPlayers, matches: lobby.matches.size }; },
+}) : null;
 
 function shutdown(sig) {
   log(`[sys] ${sig} received, shutting down`);
   lobby.closeAll('Server restarting — reconnecting shortly');
-  server.close(); tlsServer?.close();
+  server.close(); tlsServer?.close(); discovery?.close();
   setTimeout(() => process.exit(0), 300).unref();
 }
 process.on('SIGTERM', () => shutdown('SIGTERM'));

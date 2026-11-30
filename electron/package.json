@@ -1,0 +1,20 @@
+{
+  "name": "gridline-desktop",
+  "productName": "Gridline",
+  "version": "0.1.0",
+  "description": "Gridline as a desktop app: the game's own server in the background, the client in a window",
+  "private": true,
+  "license": "MIT",
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "pack": "node pack.mjs"
+  },
+  "devDependencies": {
+    "@electron/packager": "^18.3.6",
+    "electron": "^39.0.0"
+  },
+  "allowScripts": {
+    "electron@39.8.10": true
+  }
+}

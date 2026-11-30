@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Connect to server</title>
+<style>
+  :root { --bg: #11140f; --panel: #1a1e17; --line: #3a4033; --ink: #e8e6dc; --dim: #8d8f82; --yellow: #e8c15a; --red: #d8574a; }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 22px; background: var(--bg); color: var(--ink); font: 14px/1.4 -apple-system, system-ui, sans-serif; user-select: none; }
+  h1 { font-size: 12px; letter-spacing: .18em; color: var(--dim); font-weight: 600; margin: 0 0 10px; }
+  .row { display: flex; gap: 8px; }
+  input { flex: 1; background: #0b0d09; border: 1px solid var(--line); color: var(--ink); padding: 9px 10px; font: inherit; font-size: 15px; outline: none; }
+  input:focus { border-color: var(--yellow); }
+  button { background: var(--yellow); color: #16180f; border: 0; padding: 9px 16px; font: inherit; font-weight: 700; letter-spacing: .08em; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: default; }
+  button.ghost { background: transparent; color: var(--ink); border: 1px solid var(--line); width: 100%; text-align: left; font-weight: 500; letter-spacing: 0; }
+  button.ghost:hover { border-color: var(--yellow); }
+  .hint { color: var(--dim); font-size: 12px; margin: 6px 0 0; }
+  .err { color: var(--red); font-size: 13px; min-height: 18px; margin: 8px 0 14px; }
+  section { margin-top: 18px; }
+  ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; max-height: 220px; overflow: auto; }
+  li { display: flex; gap: 6px; }
+  li .x { background: transparent; color: var(--dim); border: 1px solid var(--line); padding: 0 10px; font-weight: 400; }
+  li .x:hover { color: var(--red); border-color: var(--red); }
+  label.check { display: flex; gap: 8px; align-items: center; margin-top: 10px; color: var(--ink); cursor: pointer; }
+  label.check input { flex: none; width: 16px; height: 16px; accent-color: var(--yellow); margin: 0; padding: 0; }
+  label.check.locked { color: var(--dim); cursor: default; }
+  .lanAt { color: var(--dim); font-size: 12px; margin: 4px 0 0 24px; user-select: text; }
+  .scan { color: var(--dim); font-size: 10px; letter-spacing: .12em; margin-left: 6px; animation: blink 1.6s ease-in-out infinite; }
+  @keyframes blink { 50% { opacity: .35; } }
+  .srv { display: grid; gap: 2px; }
+  .srv b { font-weight: 600; }
+  .srv small { color: var(--dim); font-size: 12px; }
+  .now { color: var(--yellow); font-size: 11px; margin-left: 6px; letter-spacing: .1em; }
+</style>
+</head>
+<body>
+  <h1>SERVER ADDRESS</h1>
+  <form id="f" class="row">
+    <input id="addr" placeholder="192.168.1.20 or game.example.com" spellcheck="false" autocomplete="off" autofocus>
+    <button id="go">CONNECT</button>
+  </form>
+  <p class="hint">Without a port, 8080 is used. Start with https:// for a server behind TLS.</p>
+  <div class="err" id="err"></div>
+
+  <label class="check" id="lanRow"><input type="checkbox" id="lan"> Allow LAN players to join the game on this computer</label>
+  <div class="lanAt" id="lanAt"></div>
+
+  <section>
+    <h1>ON THE NETWORK <span class="scan" id="scan">SEARCHING</span></h1>
+    <ul id="found"></ul>
+    <p class="hint" id="noneFound">No servers found yet. The list updates every 10 seconds.</p>
+  </section>
+
+  <section id="recentBox" hidden>
+    <h1>RECENT</h1>
+    <ul id="recent"></ul>
+  </section>
+<script>
+  const $ = (id) => document.getElementById(id);
+  let busy = false;
+  async function connect(target, label) {
+    if (busy) return;
+    busy = true; $('err').textContent = `Connecting to ${label}…`; $('err').style.color = 'var(--dim)';
+    document.querySelectorAll('button').forEach((b) => b.disabled = true);
+    const r = await window.gridline.connect(target);
+    busy = false;
+    document.querySelectorAll('button').forEach((b) => b.disabled = false);
+    if (!r.ok) { $('err').textContent = r.error; $('err').style.color = ''; }
+  }
+  async function render() {
+    const s = await window.gridline.servers();
+    $('lan').checked = s.lan; $('lan').disabled = s.lanLocked;
+    $('lanRow').classList.toggle('locked', s.lanLocked);
+    $('lanRow').title = s.lanLocked ? 'Set by GRIDLINE_LAN' : '';
+    $('lanAt').textContent = s.lanUrls.length ? `Others join at ${s.lanUrls.join(' or ')}` : s.lan ? 'Others can join while you play on this computer' : 'Only you can join the game on this computer';
+    $('found').replaceChildren(...s.found.map((f) => {
+      const li = document.createElement('li');
+      const b = document.createElement('button'); b.className = 'ghost srv';
+      const t = document.createElement('b'); t.textContent = f.name;
+      if (s.current === f.url) { const n = document.createElement('span'); n.className = 'now'; n.textContent = 'NOW'; t.append(n); }
+      const d = document.createElement('small');
+      d.textContent = `${f.map || 'Gridline'} · ${f.humans} ${f.humans === 1 ? 'player' : 'players'}${f.max ? ` of ${f.max}` : ''} · ${f.url.replace('http://', '')}`;
+      b.append(t, d);
+      b.onclick = () => connect(f.url, f.name);
+      li.append(b); return li;
+    }));
+    $('noneFound').hidden = s.found.length > 0;
+    const recent = s.recent.filter((u) => !s.found.some((f) => f.url === u));   // found ones are listed above
+    $('recentBox').hidden = !recent.length;
+    $('recent').replaceChildren(...recent.map((u) => {
+      const li = document.createElement('li');
+      const b = document.createElement('button'); b.className = 'ghost'; b.textContent = u;
+      if (s.current === u) { const n = document.createElement('span'); n.className = 'now'; n.textContent = 'NOW'; b.append(n); }
+      b.onclick = () => connect(u, u);
+      const x = document.createElement('button'); x.className = 'x'; x.textContent = '✕'; x.title = 'Forget';
+      x.onclick = async () => { await window.gridline.forget(u); render(); };
+      li.append(b, x); return li;
+    }));
+  }
+  $('f').onsubmit = (e) => { e.preventDefault(); const v = $('addr').value.trim(); if (v) connect(v, v); };
+  $('lan').onchange = async (e) => { e.target.disabled = true; await window.gridline.setLan(e.target.checked); render(); };
+  window.gridline.onChanged(render);
+  addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
+  render();
+</script>
+</body>
+</html>
