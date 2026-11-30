@@ -1,18 +1,18 @@
 {
  "build_head": {
-  "secs": 0.0,
+  "secs": 0,
   "meshes": [
    "head"
   ]
  },
  "build_scarf": {
-  "secs": 0.0,
+  "secs": 0,
   "meshes": [
    "scarf"
   ]
  },
  "build_helmet": {
-  "secs": 0.0,
+  "secs": 0,
   "meshes": [
    "helmet"
   ]
@@ -30,7 +30,7 @@
   ]
  },
  "build_limbs": {
-  "secs": 0.0,
+  "secs": 0,
   "meshes": [
    "farm",
    "shin",
@@ -45,7 +45,7 @@
   ]
  },
  "build_hands": {
-  "secs": 0.0,
+  "secs": 0,
   "meshes": [
    "hand_fore",
    "hand_grip"
@@ -80,7 +80,7 @@
   ]
  },
  "build_primaries": {
-  "secs": 11.4,
+  "secs": 1.8,
   "meshes": [
    "att_agrip",
    "att_holo",
@@ -105,8 +105,11 @@
    "gun_pistol_poly",
    "gun_pistol_steel",
    "gun_shotgun",
+   "gun_shotgun_brass",
    "gun_shotgun_mag",
+   "gun_shotgun_mag_brass",
    "gun_shotgun_poly",
+   "gun_shotgun_shells",
    "gun_shotgun_steel",
    "gun_smg",
    "gun_smg_mag",
@@ -135,7 +138,7 @@
   ]
  },
  "build_wheels": {
-  "secs": 0.0,
+  "secs": 0,
   "meshes": [
    "hub",
    "tyre"
@@ -201,7 +204,7 @@
   ]
  },
  "build_heli_b": {
-  "secs": 9.0,
+  "secs": 9,
   "meshes": [
    "helib_body",
    "helib_gear",
@@ -279,7 +282,7 @@
   ]
  },
  "build_radar": {
-  "secs": 3.0,
+  "secs": 3,
   "meshes": [
    "radar_aerial",
    "radar_antenna",
@@ -412,7 +415,7 @@
   ]
  },
  "build_aa": {
-  "secs": 10.0,
+  "secs": 10,
   "meshes": [
    "aa_gun",
    "aa_radar",

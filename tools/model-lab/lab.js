@@ -151,7 +151,7 @@ function meshCol(name, base) {
   if (/^fort_/.test(name)) return { col: [0.62, 0.5, 0.36], mat: MAT.ADOBE };
   if (/station|base$/.test(name)) return { col: [0.6, 0.58, 0.54], mat: MAT.STONE };
   const wl = weaponLook(name);   // (a weapon's parts in the game's own colours)
-  if (wl) return { ...wl, wear: 0 };
+  if (wl) return { wear: 0, ...wl };
   return { col: [0.42, 0.44, 0.4], mat: MAT.PAINT, wear: 0.35 };
 }
 // where the asset's meshes go (assembled round one origin, or laid out in a row), its box and how big it is

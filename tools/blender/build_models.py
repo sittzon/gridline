@@ -928,30 +928,53 @@ def build_primaries():
     pistol_grip(p)
     part('gun_dmr', *m); AO['gun_dmr'] = (0.03, 0.65); part('gun_dmr_steel', *st); part('gun_dmr_poly', *p); AO['gun_dmr_poly'] = (0.03, 0.6)
     straight_mag('gun_dmr_mag', 0.09, 0.03, 0.07, ribs=1)
-    # ---- M-12 combat shotgun: semi-automatic, magazine-fed (12 gauge): a heavy 18" barrel over a gas tube, a thick
-    # ribbed polymer handguard, a front bead and a breaching choke, a fixed stock with a thick recoil pad, and a deep
-    # 8-round box; muzzle at z = -0.64
-    m, st, p = [], [], []
-    ar_receiver(m, st); rail(m, 0.115, -0.2)
-    st.append(cyl((0, 0.012, -0.13), (0, 0.012, -0.6), 0.0125, None, 16))                                              # the barrel
-    st.append(cyl((0, -0.016, -0.15), (0, -0.016, -0.46), 0.0075, None, 10))                                           # gas tube under it
-    m.append(cyl((0, 0.012, -0.13), (0, 0.012, -0.152), 0.032, 0.03, 16, 40, 0.002))
-    m.append(box((0, 0.002, -0.3), (0.062, 0.07, 0.29), 0.012))                                                        # polymer handguard
-    for z in (-0.2, -0.24, -0.28, -0.32, -0.36, -0.4):
-        for sx in (-1, 1): m.append(box((sx * 0.0315, -0.008, z), (0.004, 0.03, 0.016), 0.001))                       # its grip ribs
-    m.append(box((0, -0.016, -0.47), (0.022, 0.03, 0.03), 0.004))                                                      # gas block / barrel clamp
-    m.append(cyl((0, 0.012, -0.6), (0, 0.012, -0.64), 0.0165, 0.0155, 12, 40, 0.002))                                  # breaching choke
-    for i in range(6):
-        a = i * math.tau / 6
-        m.append(box((math.cos(a) * 0.0155, 0.012 + math.sin(a) * 0.0155, -0.635), (0.004, 0.004, 0.012), 0.0, rot=rot_z(a)))   # its teeth
-    m.append(box((0, 0.031, -0.585), (0.004, 0.012, 0.006), 0.001))                                                    # front bead's post
-    m.append(cyl((0, 0.039, -0.585), (0, 0.039, -0.591), 0.0035, None, 8))
-    p.append(plate([(0.14, 0.036), (0.14, -0.02), (0.22, -0.068), (0.35, -0.085), (0.35, 0.04), (0.22, 0.04)], 'x', -0.024, 0.024, 0.007))   # fixed stock
+    # ---- M-12 combat shotgun: semi-automatic, tube-fed (12 gauge), built to read as a shotgun at a glance, not on the
+    # AR-7's receiver: a slab-sided receiver with a loading port underneath (at the magazine well's anchor), the
+    # charging handle and ejection port on the right, a side-saddle of four shells on the left; a thick barrel with a
+    # bead, the tube magazine under it to near the muzzle (cap, sling loop, a clamp joining the two), a fluted fore-end
+    # round both (the support hand's place, PRIMARIES fore -0.3, its underside at `under` -0.033), a ghost-ring rear
+    # sight on a short rail (the optics' sight line y = 0.083 kept), the fixed stock and the pistol grip at the game's
+    # anchor. Muzzle at z = -0.64. gun_shotgun_shells / _brass: the side-saddle's hulls and heads (models.js colours
+    # them); gun_shotgun_mag / _mag_brass: two shells, what the reload carries to the loading port (at rest hidden in the
+    # receiver, in the magazine's joint space: top at y = 0, models.js at (0, -0.08, -0.068) tilted 0.05)
+    m, st, p, sh, br = [], [], [], [], []
+    m.append(box((0, 0.0045, -0.02), (0.046, 0.093, 0.24), 0.007))                                                    # receiver, z -0.14..0.10
+    st.append(box((0, -0.0425, -0.075), (0.026, 0.003, 0.075), 0.0005))                                                # the lifter in the loading port
+    st.append(box((0.0232, 0.022, -0.055), (0.002, 0.022, 0.06), 0.0005))                                              # ejection port: the bolt showing
+    st.append(cyl((0.022, 0.022, -0.035), (0.042, 0.022, -0.035), 0.0045, None, 10)); st.append(cyl((0.042, 0.022, -0.035), (0.048, 0.022, -0.035), 0.0065, None, 12, 40, 0.001))   # charging handle
+    m.append(box((0.0235, -0.012, -0.065), (0.004, 0.008, 0.016), 0.001))                                              # bolt release
+    st.append(cyl((-0.025, -0.034, 0.052), (0.025, -0.034, 0.052), 0.0035, None, 10))                                  # cross-bolt safety
+    for z in (0.08, -0.12):
+        for sx in (-1, 1): st.append(cyl((sx * 0.021, -0.022, z), (sx * 0.0245, -0.022, z), 0.0035, None, 8))          # trigger group pins
+    m.append(bent([(0, -0.04, 0.062), (0, -0.068, 0.05), (0, -0.07, -0.015), (0, -0.04, -0.026)], 0.0042, 6, 0.012))   # trigger guard
+    st.append(bent([(0, -0.04, 0.03), (0, -0.056, 0.027), (0, -0.064, 0.02)], 0.003, 5, 0.006))                         # trigger
+    rail(m, 0.09, -0.13)
+    m.append(box((0, 0.0605, 0.075), (0.023, 0.008, 0.014), 0.001))                                                    # ghost ring: its base, ears and aperture
+    for sx in (-1, 1): m.append(box((sx * 0.0095, 0.065, 0.075), (0.004, 0.018, 0.012), 0.001))
+    m.append(at(torus((0, 0, 0), 0.0055, 0.0016, 14, 5), Matrix.Translation((0, 0.07, 0.075))))
+    m.append(cyl((0, 0.012, -0.135), (0, 0.012, -0.16), 0.02, 0.018, 16, 40, 0.002))                                   # barrel collar
+    st.append(cyl((0, 0.012, -0.14), (0, 0.012, -0.62), 0.0125, None, 16))                                               # the barrel
+    st.append(cyl((0, 0.012, -0.62), (0, 0.012, -0.64), 0.0135, 0.013, 16, 40, 0.0015))                                 # its crown
+    m.append(box((0, 0.027, -0.6), (0.006, 0.008, 0.022), 0.001)); st.append(cyl((0, 0.033, -0.594), (0, 0.033, -0.598), 0.003, None, 8))   # front post and bead
+    m.append(cyl((0, -0.0135, -0.135), (0, -0.0135, -0.535), 0.0125, None, 16))                                         # tube magazine
+    m.append(cyl((0, -0.0135, -0.535), (0, -0.0135, -0.56), 0.0138, 0.0128, 16, 40, 0.002))                              # its cap
+    m.append(at(torus((0, 0, 0), 0.008, 0.0018, 14, 5), Matrix.Translation((0, -0.03, -0.548)) @ Matrix.Rotation(math.pi / 2, 4, 'Y')))   # sling loop under the cap
+    m.append(box((0, 0.001, -0.505), (0.03, 0.05, 0.016), 0.004))                                                     # barrel clamp
+    p.append(box((0, -0.006, -0.285), (0.05, 0.054, 0.25), 0.012))                                                    # fore-end, z -0.41..-0.16
+    for sx in (-1, 1):
+        for y in (-0.019, -0.007, 0.005): p.append(box((sx * 0.0252, y, -0.285), (0.0016, 0.006, 0.2), 0.0005))        # its flutes
+    p.append(box((-0.0245, 0.006, -0.075), (0.004, 0.05, 0.1), 0.002))                                                # side-saddle (left)
+    for z in (-0.111, -0.087, -0.063, -0.039):
+        sh.append(cyl((-0.036, -0.016, z), (-0.036, 0.03, z), 0.0102, None, 12)); br.append(cyl((-0.036, -0.032, z), (-0.036, -0.016, z), 0.0104, None, 12, 40, 0.001))   # shells, brass down
+    p.append(plate([(0.095, 0.036), (0.095, -0.03), (0.22, -0.068), (0.35, -0.085), (0.35, 0.04), (0.22, 0.04)], 'x', -0.024, 0.024, 0.007))   # fixed stock, from the receiver's back
     p.append(box((0, -0.022, 0.362), (0.054, 0.13, 0.026), 0.008))                                                    # thick recoil pad
-    p.append(box((0, -0.03, -0.3), (0.034, 0.05, 0.036), 0.007))                                                      # a short handstop under the guard
     pistol_grip(p)
     part('gun_shotgun', *m); AO['gun_shotgun'] = (0.03, 0.65); part('gun_shotgun_steel', *st); part('gun_shotgun_poly', *p); AO['gun_shotgun_poly'] = (0.03, 0.6)
-    straight_mag('gun_shotgun_mag', 0.16, 0.034, 0.088, ribs=3)
+    part('gun_shotgun_shells', *sh); part('gun_shotgun_brass', *br)
+    mg, mb = [], []
+    for sx in (-1, 1):   # two shells side by side along the bore, as they go into the loading port
+        mg.append(cyl((sx * 0.0105, 0.05, -0.03), (sx * 0.0105, 0.05, 0.019), 0.0102, None, 12)); mb.append(cyl((sx * 0.0105, 0.05, 0.019), (sx * 0.0105, 0.05, 0.035), 0.0104, None, 12, 40, 0.001))
+    part('gun_shotgun_mag', *mg); part('gun_shotgun_mag_brass', *mb)
     build_pistol()
     build_attachments()
 
@@ -4125,7 +4148,8 @@ def build_signature(q=1.0):
 # ---------------------------------------------------------------- build everything
 # the full build, builder by builder in this order (each adds its meshes to MESHES; none reads another's), so a few can
 # run alone: --builders a,b (names) builds those, --keep <regexp> exports only the meshes it matches, levels and all,
-# into OUT (tools/blender/model.js then appends them); --index <file> runs them all and writes which meshes each made
+# into OUT (tools/blender/model.js then appends them); --index <file> writes which meshes each made (alone: runs them
+# all and exports nothing; with --builders: those, besides the export)
 BUILDERS = [build_head, build_scarf, build_helmet, build_torso, build_vest, build_limbs, build_boot, build_hands,
             build_rifle, build_launcher, build_small_arms, build_primaries,
             build_tank, build_wheels, build_jeep, build_heli, build_jeep_b, build_tank_b, build_heli_b,
@@ -4186,10 +4210,10 @@ elif BUILDERS_ARG or INDEX:   # some builders alone (tools/blender/model.js: one
         before, t0 = set(MESHES), time.time()
         f()
         index[f.__name__] = {'secs': round(time.time() - t0, 1), 'meshes': sorted(set(MESHES) - before)}
-    if INDEX:
+    if INDEX:   # (with --builders: what those builders made, for model.js to merge into the index)
         with open(INDEX, 'w') as fh: json.dump(index, fh, indent=1)
         print(f'index of {len(index)} builders -> {INDEX}')
-    else:
+    if BUILDERS_ARG or not INDEX:
         keep = re.compile(KEEP) if KEEP else None
         for n in [n for n in MESHES if keep and not keep.search(n)]: del MESHES[n]
         if not MESHES: raise SystemExit(f'no mesh matches {KEEP} in {BUILDERS_ARG}')
@@ -4231,7 +4255,7 @@ if PREVIEW:
                 'gun_dmr': [('gun_dmr', (0.05, 0.05, 0.055, 1), None), ('gun_dmr_steel', (0.3, 0.3, 0.29, 1), None), ('gun_dmr_poly', (0.15, 0.15, 0.14, 1), None), ('gun_dmr_scope', (0.1, 0.1, 0.11, 1), None),
                           ('gun_dmr_mag' if 'gun_dmr_mag' in MESHES else 'mag', (0.36, 0.3, 0.2, 1), Matrix.Translation((0, -0.08, -0.068)) @ Matrix.Rotation(0.2 if 'gun_dmr_mag' not in MESHES else 0.05, 4, 'X'))],
                 'gun_shotgun': [('gun_shotgun', (0.05, 0.05, 0.055, 1), None), ('gun_shotgun_steel', (0.3, 0.3, 0.29, 1), None), ('gun_shotgun_poly', (0.15, 0.15, 0.14, 1), None),
-                          ('gun_shotgun_mag' if 'gun_shotgun_mag' in MESHES else 'mag', (0.36, 0.3, 0.2, 1), Matrix.Translation((0, -0.08, -0.068)) @ Matrix.Rotation(0.2 if 'gun_shotgun_mag' not in MESHES else 0.05, 4, 'X'))],
+                          ('gun_shotgun_shells', (0.42, 0.05, 0.04, 1), None), ('gun_shotgun_brass', (0.55, 0.42, 0.16, 1), None)],
                 'gun_pistol': [('gun_pistol', (0.05, 0.05, 0.055, 1), None), ('gun_pistol_steel', (0.3, 0.3, 0.29, 1), None), ('gun_pistol_poly', (0.15, 0.15, 0.14, 1), None),
                           ('gun_pistol_mag', (0.36, 0.3, 0.2, 1), Matrix.Translation((0, -0.04, 0.062)) @ Matrix.Rotation(-0.3, 4, 'X'))],
                 'attachments': [('att_holo', (0.05, 0.05, 0.055, 1), Matrix.Translation((0.12, 0, 0))), ('att_reflex', (0.05, 0.05, 0.055, 1), Matrix.Translation((0.06, 0, 0))), ('att_scope3', (0.08, 0.08, 0.085, 1), None),

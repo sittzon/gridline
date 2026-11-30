@@ -11,7 +11,7 @@
 // what it added and how long it took); it's worked out again on its own when a name asked for isn't in it.
 // BLENDER: the Blender binary, default `blender` on the PATH.
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -42,13 +42,14 @@ function makeIndex() {
 const readIndex = () => (existsSync(INDEX) ? JSON.parse(readFileSync(INDEX, 'utf8')) : null);
 const builderOf = (index) => { const m = new Map(); for (const [b, e] of Object.entries(index)) for (const n of e.meshes) m.set(n, b); return m; };
 
-// targets -> base mesh names (null where the index must be asked: a name or regexp it may not know yet)
+// targets -> base mesh names, and the regexps among them (passed on as they are, so meshes the index doesn't know yet
+// - new ones from the same builders - come along)
 async function resolve(targets, index) {
-  const names = new Set(), missing = [], all = [...builderOf(index).keys()];
+  const names = new Set(), missing = [], all = [...builderOf(index).keys()], patterns = [];
   for (const t of targets) {
     if (/^\/.*\/$/.test(t)) {   // a regexp over the meshes' names
       const re = new RegExp(t.slice(1, -1)), hit = all.filter((n) => re.test(n));
-      if (hit.length) hit.forEach((n) => names.add(n)); else missing.push(t);
+      if (hit.length) { hit.forEach((n) => names.add(n)); patterns.push(t.slice(1, -1)); } else missing.push(t);
     } else if (t.includes(':')) {   // a model-lab asset: its meshes, as checks.js groups them
       const { checkMeshes } = await import('../model-lab/checks.js');
       const a = checkMeshes(ROOT).find((x) => x.id === t);
@@ -59,27 +60,33 @@ async function resolve(targets, index) {
       if (all.includes(n)) names.add(n); else missing.push(t);
     }
   }
-  return { names: [...names], missing };
+  return { names: [...names], missing, patterns };
 }
 
 async function build(targets) {
   if (!targets.length) throw new Error('build what? a mesh, a model-lab asset (weapon:pistol) or /regexp/');
   let index = readIndex() || makeIndex();
-  let { names, missing } = await resolve(targets, index);
+  let { names, missing, patterns } = await resolve(targets, index);
   if (missing.length) {   // new meshes, or renamed: ask the script again
     console.log(`not in the index: ${missing.join(', ')}`);
     index = makeIndex();
-    ({ names, missing } = await resolve(targets, index));
+    ({ names, missing, patterns } = await resolve(targets, index));
     if (missing.length) throw new Error(`no builder makes ${missing.join(', ')}`);
   }
   const by = builderOf(index), builders = [...new Set(names.map((n) => by.get(n)))];
   const est = builders.reduce((s, b) => s + (index[b].secs || 0), 0);
   console.log(`${names.length} mesh${names.length > 1 ? 'es' : ''} (${names.join(', ')}) from ${builders.join(', ')} (~${Math.round(est)} s to make, then levels and shading)`);
-  const t0 = Date.now(), dir = mkdtempSync(join(tmpdir(), 'gl-model-'));
+  const t0 = Date.now(), dir = mkdtempSync(join(tmpdir(), 'gl-model-')), made = join(dir, 'made.json');
   try {
-    const keep = `^(?:${names.map(esc).join('|')})$`;
-    blender([dir, '--builders', builders.join(','), '--keep', keep]);
-    const built = readModels(dir).meshes, before = readModels(MODELS).meshes;
+    const want = [...names.map((n) => `^${esc(n)}$`), ...patterns.map((p) => `(?:${p})`)].join('|');
+    blender([dir, '--builders', builders.join(','), '--keep', want, '--index', made]);
+    // what those builders made now goes into the index (new meshes, renamed ones), and what was built is what's put in
+    const now = JSON.parse(readFileSync(made, 'utf8'));
+    Object.assign(index, now); writeFileSync(INDEX, JSON.stringify(index, null, 1));
+    const built = readModels(dir).meshes, before = readModels(MODELS).meshes, keepRe = new RegExp(want);
+    const fresh = Object.keys(built).filter((n) => !LEVEL.test(n) && !names.includes(n));
+    if (fresh.length) console.log(`  new: ${fresh.join(', ')}`);
+    names = [...new Set([...names, ...Object.keys(built).filter((n) => !LEVEL.test(n) && keepRe.test(n))])];
     const r = spawnSync(process.execPath, [join(HERE, 'append-meshes.js'), MODELS, dir, '--replace', `^(?:${names.map(esc).join('|')})(?:_l[12])?$`], { cwd: ROOT, encoding: 'utf8' });
     if (r.status !== 0) { process.stderr.write(r.stdout + r.stderr); throw new Error('append-meshes failed'); }
     const after = readModels(MODELS).meshes, tris = (m, n) => (m[n] ? m[n].ic / 3 : '-');

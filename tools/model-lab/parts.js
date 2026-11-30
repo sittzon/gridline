@@ -10,4 +10,4 @@ export const PART_SCALE = { hub: [0.6, 0.6, 0.98] };
 // launcher's muzzle): [x, y, z, yaw, pitch, roll] from the weapon's origin, so a weapon shows assembled as it's held
 const RIFLE_MAG = [0, -0.08, -0.068, 0, 0.2, 0], GUN_MAG = [0, -0.08, -0.068, 0, 0.05, 0], ROCKET_IN = [0, 0, -0.3, 0, 0, 0];
 export const partAt = (name) => (name === 'mag' || name === 'mag_round' ? RIFLE_MAG : name === 'gun_pistol_mag' ? [0, -0.04, 0.062, 0, -0.3, 0]
-  : /^gun_[a-z]+_mag$/.test(name) ? GUN_MAG : name === 'rocket' || name === 'rocket_tip' ? ROCKET_IN : null);
+  : /^gun_[a-z]+_mag(_brass)?$/.test(name) ? GUN_MAG : name === 'rocket' || name === 'rocket_tip' ? ROCKET_IN : null);

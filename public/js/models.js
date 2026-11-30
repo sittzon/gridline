@@ -17,6 +17,8 @@ export const TEAM_PAINT = [[0.19, 0.21, 0.15], [0.42, 0.36, 0.25]];
 const SKIN = [0.55, 0.4, 0.31], GLOVE = [0.1, 0.095, 0.085], BOOT = [0.13, 0.11, 0.09], SOLE = [0.05, 0.05, 0.045];
 const GUN = [0.04, 0.04, 0.042], GUN2 = [0.13, 0.13, 0.12], FDE = [0.33, 0.28, 0.2], OPTIC = [0.05, 0.05, 0.05];
 const TUBE = [0.2, 0.22, 0.16], BARE = [0.2, 0.2, 0.19], BRASS = [0.55, 0.42, 0.16], ROCKETC = [0.25, 0.28, 0.2];
+// a shotgun shell's red hull; what a primary's magazine is drawn in (the M-12's is a pair of shells: tan elsewhere)
+const SHELL = [0.42, 0.05, 0.04], magCol = (name) => (name === 'gun_shotgun_mag' ? SHELL : FDE);
 
 const A = mat4.create(), T = mat4.create();
 // distance LOD for the current writer call: far vehicles get plain wheels, far soldiers a plain rifle
@@ -762,6 +764,8 @@ export function weaponLook(name) {
   if (n === 'mag') return m(FDE);
   if (n === 'mag_round') return m(BRASS);
   if (n === 'gun_pistol_mag') return m(GUN);
+  if (n === 'gun_shotgun_mag' || /^gun_[a-z]+_shells$/.test(n)) return { col: SHELL, mat: MAT.PAINT, wear: 0.1 };
+  if (/^gun_[a-z]+_(mag_)?brass$/.test(n)) return m(BRASS);
   if (/^(rifle|gun_[a-z]+)_steel$/.test(n)) return m(BARE);
   if (/^(rifle|gun_[a-z]+)_poly$/.test(n) || n === 'att_vgrip' || n === 'att_agrip') return m(GUN2);
   if (/^gun_[a-z]+_mag$/.test(n)) return m(FDE);
@@ -865,8 +869,9 @@ function reloadMag(w, G, pose, magName = 'mag') {
   if (pose.mag === '-') return;
   if (pose.mag === 'w') joint(magM, G, 0, -0.08 - pose.depth * 0.17, -0.068 - pose.depth * 0.01, 0, 0.2 + pose.tilt, 0);
   else { const h = pose.hand; joint(magM, G, h[0], h[1] + 0.06, h[2] + 0.005, h[3], 0.2 + (h[4] - 0.6) * 0.8, h[5]); }
-  w.box(magM, 0, 0, 0, 1, 1, 1, FDE, MAT.METAL, lm(magName));
+  w.box(magM, 0, 0, 0, 1, 1, 1, magCol(magName), MAT.METAL, lm(magName));
   if (LODK === 0 && magName === 'mag') w.box(magM, 0, 0, 0, 1, 1, 1, BRASS, MAT.METAL, MESH.mag_round);
+  if (MESH[magName + '_brass'] !== undefined) w.box(magM, 0, 0, 0, 1, 1, 1, BRASS, MAT.METAL, lm(magName + '_brass'));   // (the M-12's shells' heads)
 }
 
 // prim: the primary (PRIMARIES): the AR-7, or a model of its own (gun_<id>, gun_<id>_steel / _poly / _mag, the DMR's
@@ -931,12 +936,17 @@ function primaryMesh(w, G, magDrop, pose, gun, noScope) {
     if (LODK === 0) w.box(G, 0, 0, 0, 1, 1, 1, BARE, MAT.METAL, MESH[gun + '_steel']);
     w.box(G, 0, 0, 0, 1, 1, 1, GUN2, MAT.METAL, lm(gun + '_poly'));
     if (MESH[gun + '_scope'] !== undefined && !noScope) w.box(G, 0, 0, 0, 1, 1, 1, GUN, MAT.METAL, lm(gun + '_scope'));
+    if (MESH[gun + '_shells'] !== undefined) {   // (the M-12's side-saddle)
+      w.box(G, 0, 0, 0, 1, 1, 1, SHELL, MAT.PAINT, lm(gun + '_shells'), 0, 0, 0.1);
+      w.box(G, 0, 0, 0, 1, 1, 1, BRASS, MAT.METAL, lm(gun + '_brass'));
+    }
   }
   const magName = MESH[gun + '_mag'] !== undefined ? gun + '_mag' : 'mag', tilt = magName === 'mag' ? 0.2 : 0.05;
   if (pose) reloadMag(w, G, pose, magName);
   else if (magDrop < 0.95) {
     joint(magM, G, 0, -0.08 - magDrop * 0.25, -0.068, 0, tilt, 0);
-    w.box(magM, 0, 0, 0, 1, 1, 1, FDE, MAT.METAL, FAR ? MESH[magName + '_l2'] ?? MESH[magName] : lm(magName));
+    w.box(magM, 0, 0, 0, 1, 1, 1, magCol(magName), MAT.METAL, FAR ? MESH[magName + '_l2'] ?? MESH[magName] : lm(magName));
+    if (!FAR && MESH[magName + '_brass'] !== undefined) w.box(magM, 0, 0, 0, 1, 1, 1, BRASS, MAT.METAL, lm(magName + '_brass'));
   }
   joint(tmp, G, 0, -0.06, 0.07, 0, -0.32, 0);
   joint(gripM, tmp, 0, -0.035, 0, 0, 0, 0);
