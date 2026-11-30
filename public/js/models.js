@@ -1037,6 +1037,13 @@ const SUPPORT_BACK = 0.08;
 // the right wrist on the grip's frame: just behind the grip, low enough that the fist closes round it (the hand wraps it
 // square, characters.js GRIP_R; 5 cm up, as for a hand hanging down the grip, the fist rode above it on the receiver)
 export const GRIP_WRIST = [0.03, 0.0, 0.07];
+// a pistol held in both hands, thumbs forward: the left wrist behind and below the grip's left side (on the grip's
+// frame), the left hand's frame in it - knuckles forward and down over the right hand's fingers, the palm against the
+// grip (+X); it had been cupped under the right hand, touching nothing
+export const PISTOL_LEFT = [-0.045, 0.01, 0.045];
+export const PISTOL_WRIST = [0.03, 0.045, 0.07];   // (the right wrist on its grip: high, the web of the hand up under the frame - GRIP_WRIST's height left the fist on the grip's lower half)
+const normV = (v) => { const l = Math.hypot(v[0], v[1], v[2]); return [v[0] / l, v[1] / l, v[2] / l]; };
+const PISTOL_FRAMES = { l: { y: normV([0.3, -0.4, -0.87]), z: normV([1, 0.1, 0.15]) } };
 export function writeHeldWeapon(w, aimM, p) {
   FAR = !!p.far; LODK = p.far ? 2 : p.mid ? 1 : 0;
   if (p.tool >= 0) {   // an engineer at work: the rifle slung, the wrench out (aimM: level, at the chest)
@@ -1056,10 +1063,12 @@ export function writeHeldWeapon(w, aimM, p) {
     joint(foreM, gunM, 0, -0.07, -0.26, 0, 0, 0);
   } else if (p.weapon === 3) {   // the pistol: both arms out, held at eye height ahead of the chest
     const pose = p.reloadP >= 0 ? reloadPose(p.reloadP, PISTOL_KEYS) : null, r = !pose && p.reload ? 1 : 0;   // (the full reload, as in first person)
-    // (out at nearly arm's length, as a pistol is held: closer in, the arm had so much slack that the IK dropped the
-    // elbow out and down and the wrist bent ~100 degrees to reach the grip)
+    // aimed, out at nearly arm's length at eye height, in front of the middle of the chest; at rest (p.ready) at low ready - lower, the arms reaching forward
+    // and down and the muzzle at the ground ahead - so the forearms run on into the hands: held out level at shoulder
+    // height at rest, the elbow bent 75 degrees, the forearm climbed into the grip and the hand tipped up off it
+    const k = pose ? 0 : p.ready || 0;
     if (pose) { const g = pose.gun; joint(gunM, aimM, 0.04 + g[0], -0.06 + g[1], -0.44 + g[2], g[3], g[4] - 0.35, g[5]); }
-    else joint(gunM, aimM, 0.03, -0.01 - r * 0.12, -0.53 + r * 0.12, 0, -r * 0.6, r * 0.5);
+    else joint(gunM, aimM, -0.035, -0.02 - 0.28 * k - r * 0.12, -0.6 + 0.06 * k + r * 0.12, 0, -0.42 * k - r * 0.6, r * 0.5);   // (on the body's middle line: both arms reach it, as a triangle)
     pistolMesh(w, gunM, r * 0.5, pose);
   } else {
     const pose = p.reloadP >= 0 ? reloadPose(p.reloadP, reloadKeys(0, p.prim || 0), (PRIMARIES[p.prim || 0] || PRIMARIES[0]).fore) : null;   // the full reload, as in first person
@@ -1073,6 +1082,10 @@ export function writeHeldWeapon(w, aimM, p) {
   }
   pt(gripM, GRIP_WRIST[0], GRIP_WRIST[1], GRIP_WRIST[2], hwR);
   pt(foreM, -0.03, -0.06, 0.065, hwL);
+  if (p.weapon === 3 && !(p.reloadP >= 0)) {   // the support hand's palm on the grip's left side, its fingers over the firing hand's
+    foreM.set(gripM); pt(gripM, PISTOL_LEFT[0], PISTOL_LEFT[1], PISTOL_LEFT[2], hwL); pt(gripM, PISTOL_WRIST[0], PISTOL_WRIST[1], PISTOL_WRIST[2], hwR);
+    return { grip: gripM, fore: foreM, wristR: hwR, wristL: hwL, gun: gunM, frames: PISTOL_FRAMES };
+  }
   return { grip: gripM, fore: foreM, wristR: hwR, wristL: hwL, gun: gunM };
 }
 

@@ -451,6 +451,7 @@ function drawSoldier(p, key) {
     if (p.reload && ((p.weapon || 0) === 0 || p.weapon === 3)) { if (!st.reloadT0) st.reloadT0 = G.time; reloadP = clamp((G.time - st.reloadT0) / (p.weapon === 3 ? WEAPONS[3] : PRIMARIES[p.prim || 0] || PRIMARIES[0]).reload, 0, 1); } else st.reloadT0 = 0;
     if (p.reloadAt !== undefined) reloadP = p.reloadAt;   // dev (BF.debugSoldiers): a reload frozen at that point
     const reloadDip = reloadP >= 0 ? 0.3 : p.reload ? 0.5 : 0;
+    let readyK = 0;   // (at rest, not aimed or running: models.js holds a pistol at low ready by it)
     if (p.seated && p.root) {   // riding: rifle upright between the knees (on the seat's tilt)
       const R = p.root;
       mat4.compose(aimM, 0, 0, 0, 0.3, 1.05, 0.15, 1, 1, 1); mat4.multiply(aimM, R, aimM);
@@ -463,14 +464,15 @@ function drawSoldier(p, key) {
       // down and in toward the middle and the gun canted, so the right wrist meets the pistol grip straight rather than
       // bent round it (it had read as a twisted hand); aimed, it straightens out along the aim
       const ready = (1 - (st.aimT || 0)) * (1 - st.runT), side = 0.035 + 0.02 * (st.aimT || 0);
+      readyK = ready;
       // throwing or setting something down: the gun swung down and across in the left hand, out of the right's way
       const off = act.k === 1 || act.k === 3 ? Math.sin(Math.PI * Math.min(1, act.u / 0.9)) : 0;
       mat4.compose(aimM, mx + sy * kb + cy * (side - off * 0.12), my + 0.035 - off * 0.1, mz + cy * kb - sy * (side - off * 0.12), p.yaw + st.runT * 0.45 + ready * 0.1 + off * 0.5, (p.pitch || 0) - reloadDip - st.runT * 0.75 + recoil * 0.03 - ready * 0.12 - off * 0.8, ready * 0.1 + off * 0.3, 1, 1, 1);
     }
     const ww = writerFor(p.x, p.y + 1, p.z, 1.2);
-    const hw = writeHeldWeapon(ww || dynShadow, aimM, heldArgs(p, reloadP, !ww || ww === dynShadow || dist > 30, dist > 9, working));
+    const hw = writeHeldWeapon(ww || dynShadow, aimM, heldArgs(p, reloadP, !ww || ww === dynShadow || dist > 30, dist > 9, working, readyK));
     if ((act.k === 1 || act.k === 3) && !p.seated && !working) throwHand(ww || dynShadow, hw, act, mx, my, mz, p, dist > 30);
-    armIK(rig, hw.grip, hw.fore, hw.wristR, hw.wristL);
+    armIK(rig, hw.grip, hw.fore, hw.wristR, hw.wristL, hw.frames);
     (st.aim ||= new Float32Array(16)).set(aimM); st.armed = true;
   } else st.armed = false;
   if (window.BF?.charCheck) {   // dev: flag skeletons with a bone far from the soldier (stretched skin)
@@ -497,7 +499,7 @@ function carryPose(p, st, rig, def, dist, lod) {
 }
 const carryAim = new Float32Array(16), rowPool = [], classDefs = [], animArgs = {}, heldArg = {};
 // writeHeldWeapon's few inputs, in one object reused (it keeps none of it)
-function heldArgs(p, reloadP, far, mid, working = !!p.repairing && !p.seated && !p.prone) { const h = heldArg; h.weapon = p.weapon; h.prim = p.prim || 0; h.att = p.att || 0; h.stabT = p.stabT; h.reload = p.reload; h.reloadP = reloadP; h.far = far; h.mid = mid; h.tool = working ? (p.toolK ?? 0) : -1; return h; }
+function heldArgs(p, reloadP, far, mid, working = !!p.repairing && !p.seated && !p.prone, ready = 0) { const h = heldArg; h.ready = ready; h.weapon = p.weapon; h.prim = p.prim || 0; h.att = p.att || 0; h.stabT = p.stabT; h.reload = p.reload; h.reloadP = reloadP; h.far = far; h.mid = mid; h.tool = working ? (p.toolK ?? 0) : -1; return h; }
 // a soldier's mesh detail this frame: full only for the few right in front of the camera (the low preset never uses
 // it); worked out before it's animated (drawSoldier: a mid or far mesh may need only the body bones)
 function soldierLod(p, d) {

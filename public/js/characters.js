@@ -651,8 +651,8 @@ function orientXY(rig, i, y, xh) {
 // skin twists along the forearm instead of pinching at the wrist; unreachable targets are clamped (no stretching).
 export function armIK(rig, gripR, gripL, wristR, wristL, frames = null) {
   armExact = !!frames?.exact;   // (the hand on the grip's frame exactly, the elbow as it was: FP_GRIP)
-  if (gripR) armSide(rig, 'r', gripR, wristR, frames ? frames.r : GRIP_R);
-  if (gripL) armSide(rig, 'l', gripL, wristL, frames ? frames.l : GRIP_L);
+  if (gripR) armSide(rig, 'r', gripR, wristR, frames?.r || GRIP_R);   // (a weapon's own frames may give one hand only)
+  if (gripL) armSide(rig, 'l', gripL, wristL, frames?.l || GRIP_L);
 }
 let armExact = false;
 // one arm (every soldier, every frame: its bone indices are worked out once per rig, its vectors are scratch)
