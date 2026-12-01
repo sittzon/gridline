@@ -102,9 +102,9 @@ export function seatOutside(D) {
 
 // D: generateMap's data (or the editor's compiled copy of it): size, res, half, playBound, heights, seed, biome, roads.
 // farAt: the generator's own terrain function (its noise, rivers and hills, carried on past the square); without
-// one the land far off is the skirt's own noise over the edge's level. Either way the far land is kept in the skirt
-// (sk.far), so a skirt worked out again after an edit (the level editor) keeps it and only the blend from the
-// edge changes.
+// one the land far off is the skirt's own noise over the edge's level. The generator's far land is kept in the skirt
+// (sk.far, gen 1), so a skirt worked out again after an edit (the level editor) keeps it and only the blend from the
+// edge changes; the skirt's own noise is drawn again over the edge as it is now.
 export function buildSkirt(D, farAt = null) {
   const B = biome(D.biome), T = B.terrain || {};
   const IS = !!T.islands, AL = !!T.alpine, DRY = !!T.desert;
@@ -170,28 +170,11 @@ export function buildSkirt(D, farAt = null) {
     return h;
   };
 
-  // rivers running on: where the map's edge is under water (a river or its tributary leaving the map), a channel
-  // carries on outward, meandering a little
-  const kept = D.skirt && D.skirt.far && D.skirt.n === n && D.skirt.cell === C ? D.skirt : null;
+  // (kept only when it is the generator's: its rivers and valleys are the land's own. The skirt's own noise is drawn
+  // again, over the edge as it is now, so an edit to the edge brings the land out there with it)
+  const kept = D.skirt && D.skirt.far && D.skirt.gen && D.skirt.n === n && D.skirt.cell === C ? D.skirt : null;
   const fromGen = farAt ? 1 : kept ? kept.gen || 0 : 0;   // (the generator's far land has its rivers in it)
   const farGrid = new Float32Array(n * n);
-  const rivers = [];
-  if (!IS && !DRY && !fromGen) {
-    for (let k = 0; k < L; k++) {
-      if (!(P[k] < -0.3) || P[(k + L - 1) % L] < -0.3) continue;
-      let m = k; while (m - k < L && P[m % L] < -0.3) m++;
-      const w = (m - k) * cellIn, mid = (k + (m - 1) / 2) % L;
-      if (w < 4 || w > 120) continue;
-      const [i, j, di, dj] = at(Math.round(mid) % L), x0 = -half + i * cellIn, z0 = -half + j * cellIn, ox = -di, oz = -dj;
-      const ph = rng() * 6.283, pts = [];
-      for (let t = 0; t <= W + 20; t += 10) {
-        const off = 14 * Math.sin(t * 0.021 + ph) * smoothstep(0, 60, t);
-        pts.push([x0 + ox * t + oz * off, z0 + oz * t - ox * off]);
-      }
-      rivers.push({ pts, half: w / 2 });
-    }
-  }
-
   const nodeXZ = (i, j) => [-E + i * C, -E + j * C];
   // the far land at every node outside the square and on its edge: the generator's, or the biome's own over the
   // edge's level (kept from before when there is one)
@@ -226,6 +209,42 @@ export function buildSkirt(D, farAt = null) {
   const Dl = new Float64Array(L);
   for (let k = 0; k < L; k++) { const [i, j] = at(k); Dl[k] = P[k] - farAtEdge(-half + i * cellIn, -half + j * cellIn); }
   const SD = prefix(Dl);
+  // rivers running on: where the map's edge is under water (a river leaving the map, or a channel cut to the edge in
+  // the level editor), a channel carries on outward along the lowest far land ahead - so it finds a river out there
+  // and joins it, or follows the valleys - which the blend from the edge would otherwise fill in. Not where the
+  // generator made the far land in this very build (generateMap: its rivers already run on, and its maps stay to the
+  // byte), nor on the archipelago or in the desert; a lake that only touches the edge (over 45 m of it) is left to the
+  // blend.
+  const rivers = [];
+  if (!IS && !DRY && !farAt) {
+    for (let k = 0; k < L; k++) {
+      if (!(P[k] < -0.3) || P[(k + L - 1) % L] < -0.3) continue;
+      let m = k; while (m - k < L && P[m % L] < -0.3) m++;
+      const w = (m - k) * cellIn, mid = ((k + m - 1) / 2) % L;   // (the run's middle sample)
+      if (w < 4 || w > 45) continue;
+      const [i, j, di, dj] = at(Math.round(mid) % L), x0 = -half + i * cellIn, z0 = -half + j * cellIn, ox = -di, oz = -dj;
+      // no channel where the water runs on without one: the blend leaves it under water 20 m out, or (over the
+      // generator's land) the edge round it stands no higher than that land - a generated map's river, untouched
+      const out20 = farAtEdge(clamp(x0 + ox * 20, -E, E), clamp(z0 + oz * 20, -E, E)) + mean(SD, mid, (4 + 0.45 * 20) / cellIn) * (1 - smoothstep(6, 125, 20));
+      if (out20 < -0.3 || (fromGen && mean(SD, mid, 30 / cellIn) < 1)) continue;
+      const pts = [[x0, z0]];
+      let x = x0, z = z0;
+      for (let t = 10; t <= W + 20; t += 10) {   // each 10 m on, the lowest far land within 8 m either side (straight ahead if level)
+        let best = null;
+        for (const off of [-8, -4, 0, 4, 8]) {
+          const cx = x + ox * 10 - oz * off, cz = z + oz * 10 + ox * off;
+          const sc = farAtEdge(clamp(cx, -E, E), clamp(cz, -E, E)) + 0.06 * Math.abs(off);
+          if (!best || sc < best[0]) best = [sc, cx, cz];
+        }
+        x = best[1]; z = best[2]; pts.push([x, z]);
+      }
+      // over the generator's far land, a channel only where it meets its water within 60 m (a river cut to the edge
+      // joins the one out there and keeps it open on out, where the blend from the edge would fill it; a lake or pond
+      // that only touches the edge is left to the blend)
+      if (fromGen && !pts.slice(0, 7).some(([px, pz]) => farAtEdge(clamp(px, -E, E), clamp(pz, -E, E)) < -0.3)) continue;
+      rivers.push({ pts, half: Math.max(3, w / 2) });
+    }
+  }
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
     const [x, z] = nodeXZ(i, j);
     const cx = clamp(x, -half, half), cz = clamp(z, -half, half), d = Math.hypot(x - cx, z - cz);

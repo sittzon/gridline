@@ -114,6 +114,7 @@ export class Doc {
     this.begin(from?.bytes ?? file, { origin: from?.origin ?? { slug }, edits: from?.edits, slug, disk: sha(file), note });
   }
   begin(bytes, { origin, edits = null, slug = null, disk = null, note = '' }) {
+    bytes = seedLand(bytes);
     const base = openBase(bytes), start = edits ?? base.edits, rules = rulesOf(decodeMap(bytes).saved);
     const key = slug ? `map:${slug}` : UNTITLED, built = this.build(base, start, key, rules);
     Object.assign(this, { base, rules, origin, slug, key, disk, note, built, edits: start, savedEdits: start, past: [], future: [], pastLabels: [], futureLabels: [], autosaved: start, tried: null });
@@ -340,6 +341,20 @@ function describe(op) {
   const what = op.kind === 'object' ? String(op.uid).replace(/:\d+$/, '').replace(/^base$/, 'road') : op.kind === 'road' && op.street ? 'street' : op.kind;
   return `${{ add: 'new', remove: 'take away', move: 'move', turn: 'turn', set: 'change', home: 'send home', adopt: 'reshape', restore: 'put back' }[op.do] ?? op.do} ${what}`;
 }
+// A base whose land beyond the square isn't the generator's (a map saved before the skirt, or worked out at load from
+// its edge alone: skirt.gen 0) but whose land is a generated seed's, at the same biome and size: that seed's own far
+// land, its rivers and valleys running on, as a map opened from a seed has (shared/skirt.js buildSkirt keeps it and
+// blends it onto the edge after every edit). Anything else is left as it is; ~1-3 s, once, when such a map is opened.
+function seedLand(bytes) {
+  const D = decodeMap(bytes);
+  if (D.skirt?.gen || !Number.isInteger(D.seed) || !BIOMES[D.biome] || BIOMES[D.biome].planned) return bytes;
+  let G;
+  try { G = generateMap(seededLevel(`${D.seed}@${D.biome}`, D.seed, D.biome, D.size)); } catch { return bytes; }
+  if (G.size !== D.size || G.half !== D.half || !G.skirt?.gen) return bytes;
+  D.skirt = G.skirt;
+  return encodeMap(D);
+}
+
 function readOrigin(o) {
   if (Number.isInteger(o?.seed) && Object.values(BIOMES).some((b) => b.key === o.biome) && Number.isInteger(o.size)) return { seed: o.seed, biome: o.biome, size: o.size };
   if (BASE_MAPS.some((l) => l.key === o?.level)) return { level: o.level };

@@ -655,8 +655,9 @@ export function compile(base, edits) {
     D.boxes[id] = { id, min: [0, -99, 0], max: [0.01, -98.99, 0.01], kind: KIND.POLE, hp: 0, maxHp: 0, destructible: false, building: -1, color: null };
     if (!dead.has(id)) D.dormant.push(id);
   }
-  // the land beyond the square, worked out again from the edge as the edits left it (shared/skirt.js: the base's far
-  // land kept, its blend into the edge, roads, fields and trees redone); the skirt itself isn't edited
+  // the land beyond the square, worked out again from the edge as the edits left it (shared/skirt.js: the generator's
+  // far land kept - a seed's own, document.js seedLand, for a map made from one - the skirt's own noise drawn again
+  // over the edge, its blend into the edge, roads, fields and trees redone); the skirt itself isn't edited
   D.skirt = buildSkirt(D);
   return D;
 }

@@ -13,6 +13,7 @@ import { saveLevel } from '../tools/save-map.js';
 import { openBase, applyOp, compile } from '../tools/editor/model.js';
 import { readSavedMap } from '../server/library.js';
 import { checkMap } from '../server/mapcheck.js';
+import { Doc } from '../tools/editor/document.js';
 
 test('every biome runs on past its square: seamless at the edge, no walls, its own land out there', () => {
   for (const [level, kind] of [['1337', 'countryside'], ['18', 'alpineWinter'], ['42', 'islands'], ['99', 'desert'], ['20', 'alpineSummer']]) {
@@ -85,4 +86,43 @@ test('the skirt is data the file carries, the same on every load (the client pla
   assert.ok(Buffer.compare(Buffer.from(a), Buffer.from(b)) === 0, 'lossless');
   const m = liveMap(decodeMap(a)), g = liveMap(D);
   for (let x = -450; x <= 450; x += 37) for (let z = -450; z <= 450; z += 41) assert.equal(m.heightAt(x, z), g.heightAt(x, z));
+});
+
+test('a map made from a seed whose land outside came from its edge alone takes the seed\'s own in the level editor', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'gridline-skirt-'));
+  try {
+    const { bytes } = saveLevel('1337', 'probe'), D = decodeMap(bytes), own = D.skirt.far.slice();
+    D.skirt.gen = 0; D.skirt.far = D.skirt.far.map(() => 30);   // (as a map from before the skirt: noise over its edge)
+    writeFileSync(join(dir, 'probe.glmap'), encodeMap(D));
+    const doc = new Doc(dir);
+    doc.open({ slug: 'probe' });
+    const sk = doc.built.data.skirt;
+    assert.equal(sk.gen, 1, 'the generator\'s land');
+    assert.deepEqual([...sk.far], [...own], 'seed 1337\'s own far land, rivers and all');
+    // and a skirt of its own noise is drawn again over the edge as it is (never kept from before)
+    const E = decodeMap(bytes);
+    E.skirt.gen = 0; E.skirt.far = E.skirt.far.map(() => 30);
+    const again = buildSkirt(E);
+    assert.ok(again.far.some((v) => v !== 30), 'redrawn');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('water cut to the edge runs on out: a channel from the cut itself, along the low land ahead', () => {
+  const { bytes } = saveLevel('1337', 'probe'), D = decodeMap(bytes);
+  delete D.skirt;   // (the skirt's own land: no river out there to join)
+  const N = D.res + 1, C = D.size / D.res, h = D.half;
+  // a dry stretch of the north edge, cut 7.5 m wide to under water (as lowered in the level editor)
+  let i0 = -1;
+  for (let i = 20; i < N - 20 && i0 < 0; i++) if ([...Array(9).keys()].every((k) => D.heights[i - 4 + k] > 3)) i0 = i;
+  assert.ok(i0 > 0, 'a dry stretch');
+  for (let k = -1; k <= 1; k++) D.heights[i0 + k] = -3;
+  const sk = buildSkirt(D), x = -h + i0 * C;
+  const at = (xx, zz) => { const E = h + sk.width, gi = Math.round((xx + E) / sk.cell), gj = Math.round((zz + E) / sk.cell); return sk.heights[gj * sk.n + gi]; };
+  // the channel starts at the cut (not elsewhere along the edge) and carries on out
+  let low = Infinity;
+  for (let dx = -10; dx <= 10; dx += 5) low = Math.min(low, at(x + dx, -h - 20));
+  assert.ok(low < -0.9, `water 20 m out from the cut (${low})`);
+  let far = Infinity;
+  for (let dx = -60; dx <= 60; dx += 5) far = Math.min(far, at(x + dx, -h - 100));
+  assert.ok(far < -0.9, `and 100 m out (${far})`);
 });
