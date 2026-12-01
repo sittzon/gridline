@@ -357,7 +357,7 @@ export class Effects {
   smokeScreen(x, y, z, r, wind) {
     const a = Math.random() * Math.PI * 2, d = Math.sqrt(Math.random()) * r * 0.9;
     this.spawn({ x: x + Math.cos(a) * d, y: y + rnd(-0.55, 0.45) * r * 0.5, z: z + Math.sin(a) * d, vx: (wind?.[0] || 0) * 0.1 + rnd(-0.2, 0.2), vy: rnd(0.02, 0.2), vz: (wind?.[2] || 0) * 0.1 + rnd(-0.2, 0.2),
-      type: P_TYPE.SMOKE, keep: true, s0: r * 0.6, s1: r * 1.1, life: rnd(5, 7), c0: [0.7, 0.71, 0.7], c1: [0.62, 0.63, 0.62], a: 0.9, drag: 0.6 });
+      type: P_TYPE.SMOKE, keep: true, s0: r * 0.8, s1: r * 1.35, life: rnd(5, 7), c0: [0.7, 0.71, 0.7], c1: [0.62, 0.63, 0.62], a: 0.95, drag: 0.6 });   // (few and big: see smokeScreens)
   }
   // the canister hissing it out: a thick jet from the ground
   smokeJet(x, y, z) {

@@ -72,3 +72,33 @@ test('bots leave a helicopter alone while it is aloft, or flown by a bot', () =>
     pilot.bot = null;
   } finally { HELI_BOARD.chance = chance; restore(); }
 });
+
+test('bailing out high: the parachute arms, opens on the way down (the stance byte\'s bit 5) and lands its soldier unhurt', async () => {
+  const { CHUTE } = await import('../shared/constants.js');
+  const { game, pilot, heli, x, z, restore } = setup(5);
+  try {
+    for (const p of game.players.values()) if (p !== pilot) p.bot = null;   // (nobody else moving or shooting)
+    const g = game.map.heightAt(x, z);
+    Object.assign(heli, { y: g + 60, onGround: 0 });
+    game.syncOccupant(pilot, heli);
+    game.leaveVehicle(pilot, true);
+    assert.equal(pilot.s.chute, 1, 'armed: falling free');
+    let opened = -1, t = 0, minY = Infinity, health = pilot.health;
+    seconds(game, 25, () => {
+      t++;
+      const s = pilot.s;
+      if (s.chute === 2 && opened < 0) { opened = t; minY = s.y - game.map.heightAt(s.x, s.z); }
+      pilot.inputs.length = 0;
+    });
+    assert.ok(opened > 0, 'it opened');
+    assert.ok(minY > CHUTE.openAgl - 1, `well above the ground when it opened (${minY.toFixed(0)} m)`);
+    assert.equal(pilot.s.chute, 0, 'packed away once down');
+    assert.ok(pilot.s.onGround && pilot.alive, 'on the ground, alive');
+    assert.equal(pilot.health, health, 'unhurt');
+    // low: nothing to arm (a hop out of a hovering helicopter)
+    const { game: g2, pilot: p2, heli: h2, x: x2, z: z2, restore: r2 } = setup(6);
+    r2();
+    Object.assign(h2, { y: g2.map.heightAt(x2, z2) + 5, onGround: 0 }); g2.syncOccupant(p2, h2); g2.leaveVehicle(p2, true);
+    assert.equal(p2.s.chute, 0);
+  } finally { restore(); }
+});

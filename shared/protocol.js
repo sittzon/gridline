@@ -104,6 +104,7 @@ export function writeSelf(w, s, health, respawn) {
   w.u8(Math.max(0, Math.ceil(health))).u8(Math.ceil(Math.max(0, respawn) * 10));
   w.u8(s.veh < 0 ? 255 : s.veh).u8(s.seat);
   w.f32(s.lean);
+  w.u8(s.chute);
   w.u8(s.mv);   // a move under way (MOVE): its clock, and a vault's or mantle's path / a slide's direction
   if (s.mv) w.f32(s.mvT).f32(s.mvDur).f32(s.mvX1).f32(s.mvZ1);
   if (s.mv === 1 || s.mv === 2) w.f32(s.mvX0).f32(s.mvY0).f32(s.mvZ0).f32(s.mvY1).f32(s.mvTop);
@@ -118,6 +119,7 @@ export function readSelf(r, s) {
   const health = r.u8(), respawn = r.u8() / 10;
   const veh = r.u8(); s.veh = veh === 255 ? -1 : veh; s.seat = r.u8();
   s.lean = r.f32();
+  s.chute = r.u8();
   s.mv = r.u8();
   if (s.mv) { s.mvT = r.f32(); s.mvDur = r.f32(); s.mvX1 = r.f32(); s.mvZ1 = r.f32(); }
   if (s.mv === 1 || s.mv === 2) { s.mvX0 = r.f32(); s.mvY0 = r.f32(); s.mvZ0 = r.f32(); s.mvY1 = r.f32(); s.mvTop = r.f32(); }

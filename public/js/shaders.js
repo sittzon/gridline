@@ -2136,17 +2136,18 @@ void main(){
 
 // ---------------- Particles (premultiplied; alpha & additive in one pass) ----------------
 export const PART_VS = /* glsl */ `
+${COMMON}
 layout(location=0) in vec2 aCorner;
 layout(location=1) in vec4 iPos;
 layout(location=2) in vec4 iColor;
 layout(location=3) in vec4 iVel;
 layout(location=4) in vec4 iParam;
 uniform mat4 uViewProj;
-uniform vec3 uCamPos;
 uniform vec3 uCamRight;
 uniform vec3 uCamUp;
 uniform float uPartCap;   // relief: a particle's half-size at most this times its distance (0 = off); shrunk ones fade
 out vec2 vUV; out vec4 vColor; out vec4 vParam; out vec3 vWorld; out float vTumble;
+out vec3 vLit;   // smoke, dust, glows: lit and fogged here, once a corner, not for every pixel of every layer (PART_FS)
 void main(){
   vec3 c = iPos.xyz;
   vec3 wp;
@@ -2172,12 +2173,18 @@ void main(){
     wp = c + (uCamRight * q.x + uCamUp * q.y) * size;
   }
   vUV = aCorner; vColor = iColor * fade; vParam = iParam; vWorld = wp;
+  // the environment's light on a soft puff (dark at night, flashing with lightning and fire) varies little across it:
+  // worked out at its corners - inside a smoke screen every pixel is a couple of hundred layers deep, and lighting each
+  // layer per pixel was most of a frame. Scraps and leaves (cards) are still lit per pixel, with their shadow
+  vLit = vec3(0.0);
+  if (iParam.x < 3.5 && iParam.w <= 0.5) vLit = fog(vColor.rgb * (uAmbSky * 2.0 + uSunColor * 0.45 + uFlashAmb) + pointLights(vColor.rgb, vec3(0, 1, 0), wp) * 0.8, wp);
   gl_Position = uViewProj * vec4(wp, 1.0);
 }`;
 
 export const PART_FS = /* glsl */ `
 ${COMMON}
 in vec2 vUV; in vec4 vColor; in vec4 vParam; in vec3 vWorld; in float vTumble;
+in vec3 vLit;
 out vec4 outColor;
 void main(){
   float r = length(vUV);
@@ -2219,6 +2226,7 @@ void main(){
   }
   if (a <= 0.0) discard;   // transparent texels contribute nothing with premultiplied blending
   if (!card && vParam.w > 0.5) outColor = vec4(col * a, 0.0);
+  else if (!card) outColor = vec4(vLit * a, a);   // (lit and fogged in PART_VS)
   else {
     // smoke/dust are lit by the environment (dark at night, flashes with lightning & fire)
     vec3 lit = col * (uAmbSky * ambK + uSunColor * sunK + uFlashAmb) + pointLights(col, vec3(0, 1, 0), vWorld) * 0.8;

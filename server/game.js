@@ -2,7 +2,7 @@
 // compensation, projectiles, destruction, terrain deformation, environment, snapshots & events.
 import {
   TICK_RATE, DT, SNAPSHOT_EVERY, MAX_PLAYERS, DEFAULT_PLAYERS, LAG_COMP_MAX_TICKS, HISTORY_TICKS, START_TICKETS,
-  RESPAWN_TIME, ROUND_END_TIME, PLAYER, WEAPONS, PRIMARIES, LOADOUTS, primaryFor, weaponIn, attByte, GRENADE, PROJ, FLAG, PROTOCOL_VERSION, BTN, BOOM, KW, CLASS, ABILITY, KIT, SMOKE, MINE, GADGETS, AID, SQUAD_SPAWN, SQUAD_SIZE, SQUAD_NAMES, CALLOUT, SPOT, ORDER, BEACON, BEACON_SPAWN, SURFACE, MEDALS, MEDAL_MVP, newStats, TEAM_NAMES,
+  RESPAWN_TIME, ROUND_END_TIME, PLAYER, WEAPONS, PRIMARIES, LOADOUTS, primaryFor, weaponIn, attByte, GRENADE, PROJ, FLAG, PROTOCOL_VERSION, BTN, BOOM, KW, CLASS, ABILITY, KIT, SMOKE, MINE, GADGETS, CHUTE, AID, SQUAD_SPAWN, SQUAD_SIZE, SQUAD_NAMES, CALLOUT, SPOT, ORDER, BEACON, BEACON_SPAWN, SURFACE, MEDALS, MEDAL_MVP, newStats, TEAM_NAMES,
 } from '../shared/constants.js';
 import { WATER_LEVEL, supportCosts, damageBoxesInRadius, damageBox, destroyBox, settleStructures, resetMap, deformCrater, KIND, impactSurface, TOWER, towerFallDir, toppleTower, landTower, doorAt, doorAway, doorMid, doorUsable, setDoor, TOWER_TICKETS, rayLamp, lampHead } from '../shared/map.js';
 import {
@@ -959,7 +959,9 @@ export class Game {
     }
     s.x = pos[0]; s.y = pos[1]; s.z = pos[2];
     s.vx = v.vx * 0.4; s.vy = 0; s.vz = v.vz * 0.4; s.onGround = 0;
-    if (!D.ground && pos[1] - this.map.heightAt(pos[0], pos[2]) > 3) p.safeFall = true; // parachute
+    const agl = pos[1] - this.map.heightAt(pos[0], pos[2]);
+    if (!D.ground && agl > 3) p.safeFall = true;   // (a short drop off an aircraft never hurts)
+    s.chute = !D.ground && !D.boat && !D.cable && agl > CHUTE.arm ? 1 : 0;   // the parachute (CHUTE): falling free, it opens on its own
   }
 
   switchSeat(p) {
@@ -1981,7 +1983,7 @@ export class Game {
     resetLoadout(s, primaryFor(p.cls, p.primChoice), p.attChoice || 0);   // (the class's own, if the one asked for isn't; attachments the primary may have: attachFor)
     p.deployment = { x, z, tick: this.tick };
     s.x = x; s.z = z; s.y = y; s.yaw = yaw;
-    s.pitch = 0; s.alive = 1; s.onGround = 1;
+    s.pitch = 0; s.alive = 1; s.onGround = 1; s.chute = 0;
     p.health = PLAYER.maxHealth;
     p.lastDamageTick = -9999;
     p.inputs.length = 0;
@@ -2186,7 +2188,7 @@ export class Game {
       c.u16(((wrapAngle(s.yaw) + Math.PI) / (Math.PI * 2)) * 65535).i16(s.pitch * 20000);
       c.u8(Math.ceil(Math.max(0, p.health))).u8(s.weapon | (s.prim << 2));   // (bits 2-7: the primary, PRIMARIES)
       const safe = this.safeSquadMate(p);
-      c.u8(s.veh < 0 ? 255 : s.veh).u8(s.seat).u8(s.prone | (safe << 1) | ((p.repairing >= 0 ? 1 : 0) << 2) | ((s.mv & 3) << 3)).i8(Math.round(s.lean * 127)).u8(s.att);   // (bit 2: an engineer at work; bits 3-4: a move under way, MOVE); then the lean, the primary's attachments (attByte)
+      c.u8(s.veh < 0 ? 255 : s.veh).u8(s.seat).u8(s.prone | (safe << 1) | ((p.repairing >= 0 ? 1 : 0) << 2) | ((s.mv & 3) << 3) | ((s.chute === 2 ? 1 : 0) << 5)).i8(Math.round(s.lean * 127)).u8(s.att);   // (bit 2: an engineer at work; bits 3-4: a move under way, MOVE); then the lean, the primary's attachments (attByte)
     }
     const vis = this.vehicles.filter((v) => !v.hidden);
     c.u8(vis.length);

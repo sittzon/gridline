@@ -367,6 +367,18 @@ export class Audio extends AudioCore {
     this._noise(o, t + 0.06, mantle ? 0.45 : 0.28, { freq: 1700 * r, q: 0.7, gain: 0.3, attack: 0.03, decay: mantle ? 0.45 : 0.28, sweepTo: 900 });   // cloth over the edge
     if (mantle) this._noise(o, t + 0.22, 0.08, { type: 'lowpass', freq: 600, gain: 0.55, decay: 0.08, buffer: this.brown });   // the knee onto it
   }
+  // the parachute opening (CHUTE): the pack's flap, then the canopy cracking full of air - a deep whump with a
+  // fabric snap on top - and the lines and harness taking the weight; then a flutter as it settles. pos null: one's own
+  chute(pos) {
+    const c = this._chain(pos, pos ? 0.5 : 0.42, 120);
+    if (!c) return;
+    const o = c.out, t = c.when;
+    this._noise(o, t, 0.25, { freq: 1500, q: 0.8, gain: 0.25, attack: 0.04, decay: 0.25, sweepTo: 2600 });                    // pulled out of the pack, streaming
+    this._noise(o, t + 0.22, 0.32, { type: 'lowpass', freq: 220, gain: 1, attack: 0.008, decay: 0.32, buffer: this.brown });  // the canopy filling: whump
+    this._noise(o, t + 0.22, 0.07, { freq: 2100, q: 0.9, gain: 0.55, attack: 0.002, decay: 0.07 });                          // the cloth's crack
+    this._metal(o, t + 0.27, [1250, 1980, 2870], 0.08, 0.06);                                                                 // harness buckles taking the weight
+    this._noise(o, t + 0.45, 1.4, { freq: 700, q: 0.7, gain: 0.12, attack: 0.15, decay: 1.4, sweepTo: 380 });                  // the canopy fluttering as it settles
+  }
   // a slide: boots and hip grinding over the ground, a gritty rush slowing as it slows, a scatter of grit at the start
   slide(pos) {
     const c = this._chain(pos, pos ? 0.4 : 0.3, 45);

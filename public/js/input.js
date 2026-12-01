@@ -164,9 +164,9 @@ export class Input extends InputDevices {
     }
     if (b(5)) this.gp.buttons |= BTN.GRENADE;
     // Y: in and out of vehicles, doors and revive where there's one to use (useTarget, from the prompt line, or in a
-    // vehicle), else the weapon swap. LB and D-pad up always use.
+    // vehicle), else the weapon swap. Y alone: no other button gets in or out (LB and D-pad up had too, and a thumb
+    // resting on the bumper over the aim trigger left the vehicle)
     const yUses = this.inVehicle || this.useTarget;
-    if (b(12) || b(4)) this.gp.buttons |= BTN.USE;
     if (b(3) && (yUses || this.yUse)) { this.gp.buttons |= BTN.USE; this.yUse = true; }   // (held: stays use until let go)
     else this.yUse = false;
     if (b(13)) this.gp.buttons |= BTN.SEAT;

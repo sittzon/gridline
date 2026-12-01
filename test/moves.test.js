@@ -150,3 +150,35 @@ test('lean: the head hitbox goes with it (a shot at the leaned head hits, at the
   assert.ok(at(ls[0])?.head, 'the leaned head');
   assert.ok(!at(-0.25)?.head, 'where the head would be upright is just body or nothing');
 });
+
+test('parachute: a free fall, then the canopy brakes hard, glides where steered and packs away on landing; predicted exactly', async () => {
+  const { CHUTE } = await import('../shared/constants.js');
+  const open = flatMap([]), s = soldier();
+  Object.assign(s, { y: G0 + 70, onGround: 0, chute: 1 });   // bailed out 70 m up
+  let t = 0, openAt = -1, vyOpen = 0, opened = null;
+  while (s.chute === 1 && t < 400) { const ev = stepPlayer(s, input(0, 0), open, DT); t++; if (ev.chute) { openAt = t; vyOpen = s.vy; opened = s.y - G0; } }
+  assert.equal(s.chute, 2, 'it opened');
+  assert.ok(vyOpen < CHUTE.openVy * 0.85 && opened > CHUTE.openAgl, `opened falling fast (${vyOpen.toFixed(1)} m/s after its first braking step), ${opened.toFixed(0)} m up`);
+  assert.ok(openAt * DT > 1 && openAt * DT < 1.6, `after a free fall of ${(openAt * DT).toFixed(2)} s`);
+  run(s, open, 30, 0, 0);   // half a second under the canopy
+  assert.ok(s.vy > -CHUTE.sink - 1.5, `braked hard: ${s.vy.toFixed(1)} m/s after 0.5 s`);
+  // steered forward: a glide at CHUTE.glide; a copy predicting from the state as sent agrees
+  const w = new Writer(); writeSelf(w, s, 100, 0); const c = createPlayerState(); readSelf(new Reader(w.bytes()), c);
+  for (let i = 0; i < 120; i++) { const inp = input(0, 1); stepPlayer(s, inp, open, DT); stepPlayer(c, inp, open, DT); }
+  assert.ok(Math.abs(Math.hypot(s.vx, s.vz) - CHUTE.glide) < 0.3, 'gliding at its speed');
+  assert.equal(c.chute, 2); assert.ok(Math.abs(c.y - s.y) < 1e-4 && Math.abs(c.z - s.z) < 1e-4, 'prediction agrees');
+  let landed = 0;
+  for (let i = 0; i < 1200 && s.chute; i++) { const ev = stepPlayer(s, input(0, 0), open, DT); if (ev.landed) landed = ev.landed; }
+  assert.equal(s.chute, 0, 'packed away on the ground');
+  assert.ok(s.onGround && landed < 7, `a soft landing (${landed.toFixed(1)} m/s)`);
+});
+
+test('parachute: bailing out low opens it at once; nothing armed falls as before', () => {
+  const open = flatMap([]), s = soldier();
+  Object.assign(s, { y: G0 + 15, onGround: 0, chute: 1 });
+  const ev = stepPlayer(s, input(0, 0), open, DT);
+  assert.ok(ev.chute && s.chute === 2, 'open within the opening height');
+  const f = soldier(); Object.assign(f, { y: G0 + 30, onGround: 0 });
+  run(f, open, 60, 0, 0);
+  assert.equal(f.chute, 0); assert.ok(f.vy < -15, 'a jump off a roof is a plain fall');
+});

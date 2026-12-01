@@ -1,7 +1,7 @@
 // Shared player simulation (movement + weapon state machine).
 // The server runs this authoritatively; the client runs the exact same code for prediction
 // and replays un-acknowledged inputs after each snapshot (reconciliation).
-import { PLAYER, BTN, WEAPONS, GRENADE, SWITCH_TIME, AMMO_CRATE, RIFLE_HANDLING, SWIM, MOVE, LEAN, PRIMARIES, weaponIn, attachFor } from './constants.js';
+import { PLAYER, BTN, WEAPONS, GRENADE, SWITCH_TIME, AMMO_CRATE, RIFLE_HANDLING, SWIM, MOVE, LEAN, CHUTE, PRIMARIES, weaponIn, attachFor } from './constants.js';
 import { PLAY_BOUND, WATER_LEVEL, boxTop } from './map.js';
 import { clamp, mulberry32, dirFromAngles } from '../fieldkit/core/math.js';
 import { toLocalX, toLocalZ, toWorldX, toWorldZ } from './frames.js';
@@ -14,6 +14,7 @@ export function createPlayerState() {
     raise: 0, cooldown: 0, reload: 0, switchT: 0, bloom: 0, grenades: GRENADE.count, nadeCd: 0,
     trigHeld: 0, gHeld: 0, alive: 0, veh: -1, seat: 0,
     lean: 0,   // -1 (left) .. 1 (right): LEAN
+    chute: 0,   // the parachute (CHUTE): 0 none, 1 falling free after a bail-out, 2 open
     mv: 0, mvT: 0, mvDur: 0, mvX0: 0, mvY0: 0, mvZ0: 0, mvX1: 0, mvY1: 0, mvZ1: 0, mvTop: 0,   // a move under way (MOVE: vault, mantle, slide)
   };
 }
@@ -30,7 +31,7 @@ export function resetLoadout(s, prim = s.prim || 0, att = s.att || 0) {
 
 const FIELDS = ['x', 'y', 'z', 'vx', 'vy', 'vz', 'yaw', 'pitch', 'onGround', 'crouch', 'prone', 'ads', 'sprint', 'weapon', 'prim', 'att', 'cooldown',
   'reload', 'raise', 'switchT', 'bloom', 'grenades', 'nadeCd', 'trigHeld', 'gHeld', 'alive', 'veh', 'seat',
-  'lean', 'mv', 'mvT', 'mvDur', 'mvX0', 'mvY0', 'mvZ0', 'mvX1', 'mvY1', 'mvZ1', 'mvTop'];
+  'lean', 'chute', 'mv', 'mvT', 'mvDur', 'mvX0', 'mvY0', 'mvZ0', 'mvX1', 'mvY1', 'mvZ1', 'mvTop'];
 export function copyPlayerState(dst, src) {
   for (const f of FIELDS) dst[f] = src[f];
   dst.mag[0] = src.mag[0]; dst.mag[1] = src.mag[1]; dst.mag[3] = src.mag[3];
@@ -194,8 +195,8 @@ function moveOnFoot(s, map, dt, b, mx, mz, swim, ev) {
     const v = MOVE.slideSpeed + (MOVE.slideEnd - MOVE.slideSpeed) * Math.min(1, s.mvT / s.mvDur);
     s.vx = s.mvX1 * v; s.vz = s.mvZ1 * v;
   } else {
-    const tx = wx * speed, tz = wz * speed;
-    const acc = (s.onGround ? PLAYER.groundAccel : PLAYER.airAccel) * dt;
+    const tx = wx * (s.chute === 2 ? CHUTE.glide : speed), tz = wz * (s.chute === 2 ? CHUTE.glide : speed);
+    const acc = (s.chute === 2 ? CHUTE.accel : s.onGround ? PLAYER.groundAccel : PLAYER.airAccel) * dt;
     let ddx = tx - s.vx, ddz = tz - s.vz;
     const dl = Math.hypot(ddx, ddz);
     if (dl > acc) { ddx *= acc / dl; ddz *= acc / dl; }
@@ -204,7 +205,9 @@ function moveOnFoot(s, map, dt, b, mx, mz, swim, ev) {
 
   if ((b & BTN.JUMP) && s.onGround && !s.crouch && !s.prone && !swim && !s.mv && mz > 0.3 && startClimb(s, map)) { ev.climbed = s.mv; stepClimb(s, dt, ev); return; }
   if ((b & BTN.JUMP) && s.onGround && !s.crouch && !s.prone) { s.vy = PLAYER.jump * (inWater ? 0.6 : wired ? 0.45 : 1); s.onGround = 0; ev.jumped = true; }
-  s.vy += PLAYER.gravity * dt;
+  if (s.chute === 1 && (s.vy <= CHUTE.openVy || s.y - (map.solidAt ? map.solidAt(s.x, s.z) : map.heightAt(s.x, s.z)) < CHUTE.openAgl)) { s.chute = 2; ev.chute = true; }
+  if (s.chute === 2) s.vy += (-CHUTE.sink - s.vy) * Math.min(1, CHUTE.brake * dt);   // under the canopy: braked hard, then sinking
+  else s.vy += PLAYER.gravity * dt;
   if (s.vy < -40) s.vy = -40;
 
   const h = playerHeight(s);
@@ -254,6 +257,7 @@ function moveOnFoot(s, map, dt, b, mx, mz, swim, ev) {
     if ((!bx.ramp && touches(map, bx, s.x, s.z)) || (bx.ramp && Math.abs(boxTop(bx, s.x, s.z) - s.y) < RAMP_TOL)) { s.onGround = 1; break; }
   }
   if (s.onGround && !wasGround) ev.landed = -prevVy;
+  if (s.chute && (s.onGround || swim)) { s.chute = 0; ev.chuteOff = true; }   // down: the canopy packed away
 }
 
 // ---- vault, mantle (docs/aaa-plan.md 1d) ----
@@ -375,7 +379,7 @@ export function stepPlayer(s, inp, map, dt) {
   const mx = clamp(inp.mx, -1, 1), mz = clamp(inp.mz, -1, 1);
   s.ads = (b & BTN.ADS) && !s.switchT && !swim && weaponIn(s, s.weapon).kind !== 'melee' ? 1 : 0;
   const wasSprinting = s.sprint;
-  s.sprint = (b & BTN.SPRINT) && mz > 0.3 && !s.crouch && !s.prone && !s.ads && !swim && !(b & BTN.FIRE) && s.reload <= 0 && !s.mv ? 1 : 0;
+  s.sprint = (b & BTN.SPRINT) && !s.chute && mz > 0.3 && !s.crouch && !s.prone && !s.ads && !swim && !(b & BTN.FIRE) && s.reload <= 0 && !s.mv ? 1 : 0;
   // slide: crouching from a sprint at speed; it runs down from MOVE.slideSpeed over slideDur, ended early by letting
   // go of crouch, leaving the ground, going prone or swimming (and in moveOnFoot by running into something)
   if (s.mv === MOVE.SLIDE) {

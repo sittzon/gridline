@@ -676,3 +676,15 @@ button, select, input, summary, #settings label {
   #roundEnd, #pingWheel, #repair, #bounds, #pause .panel, #fatal .panel, #benchBox .panel { --mo-s: 1; }
   #conn { --mo-y: 0; }
 }
+/* the killcam's overlay (hud.killcam / killcamShow): fades and slides in once the camera has flown to the killer;
+   slow: the replay has slowed into the kill */
+#killcam { position: absolute; left: 32px; bottom: 96px; display: flex; flex-direction: column; align-items: flex-start; gap: 3px; padding: 10px 26px 12px; background: linear-gradient(90deg, rgba(8, 10, 9, .62) 70%, transparent); pointer-events: none; text-align: left; animation: kcIn .45s cubic-bezier(.2, .8, .3, 1) both; }
+#killcam[hidden] { display: none; }
+#killcam .tag { display: flex; align-items: center; gap: 8px; font-size: 10px; letter-spacing: .38em; color: var(--danger, #e0503c); }
+#killcam .tag i { width: 7px; height: 7px; border-radius: 50%; background: currentColor; animation: kcRec 1s steps(2, jump-none) infinite; }
+#killcam .who { font-size: 22px; letter-spacing: .14em; text-shadow: 0 1px 0 rgba(0, 0, 0, .6); }
+#killcam .how { font-size: 11px; letter-spacing: .2em; color: var(--dim); }
+#killcam .skip { margin-top: 4px; font-size: 10px; letter-spacing: .2em; color: var(--dim); }
+#killcam.slow .tag::after { content: 'SLOW'; margin-left: 4px; color: var(--dim); }
+@keyframes kcIn { from { opacity: 0; transform: translateX(-16px); } to { opacity: 1; transform: none; } }
+@keyframes kcRec { from { opacity: 1; } to { opacity: .25; } }

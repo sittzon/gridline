@@ -9,7 +9,7 @@ import { Audio } from './audio.js';
 import { Voices } from './voices.js';
 import { houseDetail } from './houses.js';
 import { selectLights } from './lights.js';
-import { runBench, runStepBench, runReport, runLightTest, runWatch, LIGHT_PASSES, LIGHT_ENVS, BENCH_PASSES, SUB_TESTS, SOLDIER_TESTS } from './bench.js';
+import { runBench, runStepBench, runReport, runLightTest, measureHere, runWatch, LIGHT_PASSES, LIGHT_ENVS, BENCH_PASSES, SUB_TESTS, SOLDIER_TESTS } from './bench.js';
 import { startTelemetry, telemetryWanted } from './telemetry.js';
 import { cssSize } from './layout.js';
 import { Input, CONTROLS } from './input.js';
@@ -2461,7 +2461,7 @@ function onSnapshot(r) {
       x: r.pos(), y: r.pos(), z: r.pos(), yaw: (r.u16() / 65535) * Math.PI * 2 - Math.PI, pitch: r.i16() / 20000, health: r.u8(), weapon: r.u8(),
     };
     p.prim = p.weapon >> 2; p.weapon &= 3;   // (the primary in bits 2-7: PRIMARIES)
-    const veh = r.u8(); p.veh = veh === 255 ? -1 : veh; p.seat = r.u8(); const stance = r.u8(); p.prone = stance & 1; p.spawnSafe = !!(stance & 2); p.repairing = (stance >> 2) & 1; p.mv = (stance >> 3) & 3; p.lean = r.i8() / 127; p.att = r.u8();
+    const veh = r.u8(); p.veh = veh === 255 ? -1 : veh; p.seat = r.u8(); const stance = r.u8(); p.prone = stance & 1; p.spawnSafe = !!(stance & 2); p.repairing = (stance >> 2) & 1; p.mv = (stance >> 3) & 3; p.chute = (stance >> 5) & 1; p.lean = r.i8() / 127; p.att = r.u8();
     players.set(id, p);
   }
   const vehicles = new Map();
@@ -2631,7 +2631,7 @@ function reconcile(ack) {
 // soldiers near us are kept as drawn (on the interpolated timeline, by server tick: G.renderTick), our own soldier
 // by the tick it's predicted at, and the shots by their event's tick; the replay draws those, the world as it is now.
 // Only a killer on foot we have a record of: in a vehicle, a mast, a fall or ourselves the death cam is as before.
-const KC = { keep: 7, every: 3, before: 2.4, after: 0.35, slowFrom: 0.55, slow: 0.35, rise: 1.3, start: 0.78 };   // (start: in the death cam's time less DEATH_EXTRA - the fall's end)   // s; every in ticks
+const KC = { keep: 7, every: 3, fly: 1.15, flyFar: 0.55, before: 2.4, after: 0.35, slowFrom: 0.55, slow: 0.35, rise: 1.3, start: 0.78 };   // (start: in the death cam's time less DEATH_EXTRA - the fall's end)   // s; every in ticks
 const kcRing = [], kcSelf = [], kcShots = [];
 let kcLastTick = -1;
 const KC_FIELDS = ['x', 'y', 'z', 'yaw', 'pitch', 'speed', 'vx', 'vz', 'vy', 'crouch', 'prone', 'weapon', 'prim', 'att', 'alive', 'veh', 'lean', 'ads', 'sprint', 'reload', 'team', 'mv', 'mvAt'];
@@ -2676,13 +2676,18 @@ function kcAt(ring, R, id, out) {
 // worked out once the fall has played: the replay, if there's one to show
 function makeKillcam() {
   if (G.killFocus || G.killer < 0 || G.killer === G.myId || G.killTick == null || !kcRing.length) return null;
-  const K = G.killTick, from = K - Math.round(KC.before * TICK_RATE), to = K + Math.round(KC.after * TICK_RATE);
-  if (kcRing[0].tick > from + TICK_RATE || kcRing[kcRing.length - 1].tick < K) return null;   // (not enough kept either side)
+  const K = G.killTick, to = K + Math.round(KC.after * TICK_RATE);
+  if (kcRing[0].tick > K - TICK_RATE || kcRing[kcRing.length - 1].tick < K) return null;   // (not enough kept either side: a second of lead-up at least - a slow device's fall can outlast the rest)
   const k = kcAt(kcRing, K, G.killer, {});
   if (!k || k.veh >= 0) return null;
+  // the flight in from where the death cam lies (G.deathView): longer the further off the killer is, and the replay
+  // starts that much earlier, so the lead-up plays under it and the moments before the kill are seen from the shoulder
+  const dv = G.deathView, dist = dv ? Math.hypot(dv.pos[0] - k.x, dv.pos[2] - k.z) : 0;
+  const fly = dv ? KC.fly + KC.flyFar * Math.min(1, dist / 150) : 0;
+  const from = Math.max(kcRing[0].tick, K - Math.round((KC.before + fly) * TICK_RATE));
   const ro = G.roster.get(G.killer);
   hud.killcam?.({ name: ro?.name || '', team: ro?.team ?? -1, weapon: KW_NAMES[G.killW] || '', head: !!G.killHead });
-  return { K, from, to, R: from, t: 0, shot: kcShots.findIndex((e) => e.tick >= from), cam: null, over: false, riseT: 0 };
+  return { K, from, to, R: from, t: 0, shot: kcShots.findIndex((e) => e.tick >= from), cam: null, over: false, riseT: 0, fly, flyT: 0, view: dv && { pos: dv.pos.slice(), yaw: dv.yaw, pitch: dv.pitch, roll: dv.roll, fov: dv.fov }, inK: dv ? 0 : 1 };
 }
 // the replay's clock: real time until slowFrom s before the kill, slowed after; returns the camera
 const kcKiller = {}, kcEye = [0, 0, 0];
@@ -2707,9 +2712,60 @@ function killcamStep(kc, dt) {
     if (e.w !== 1) fx.tracer(m[0], m[1], m[2], e.x, e.y, e.z, 1.1);
   }
   if (kc.R >= kc.to) kc.over = true;
-  return { pos: kcEye, yaw: k.yaw, pitch: (k.pitch || 0) - 0.06 };
+  return { pos: kcEye, yaw: k.yaw, pitch: (k.pitch || 0) - 0.06, k };
 }
 function fx_muzzle(m, dx, dy, dz, big) { fx.muzzle(m[0], m[1], m[2], dx, dy, dz, big); }
+// ---------------- parachutes (CHUTE in constants.js, shared/sim.js) ----------------
+// An open canopy over each soldier under one, ours too (so in first person it's overhead and its lines run up past the
+// edges of the view): a ram-air wing of nine cells in an arc, flying the way the soldier last looked when it opened and
+// turning after where they look, with its lines down to the shoulders. It bursts open over ~0.35 s from a streamer,
+// then breathes a little. Olive and sand cells, the centre one in the side's colour.
+const CHUTE_COL = [[0.33, 0.37, 0.27], [0.5, 0.45, 0.32]], CHUTE_LINE = [0.18, 0.18, 0.16];
+const chM = new Float32Array(16), chA = [0, 0, 0], chB = [0, 0, 0];
+function drawChutes(dt) {
+  for (const [id, r] of G.remote) {
+    if (id === G.myId || !r.alive || !r.chute || r.veh >= 0) continue;
+    r.chuteYaw = lerpAngle(r.chuteYaw ?? r.yaw, r.yaw, Math.min(1, dt * 1.2));
+    drawCanopy(r.x, r.y, r.z, r.chuteYaw, G.time - (r.chuteAt || 0), r.team ?? 0);
+  }
+  const s = G.pred;
+  if (G.inGame && G.alive && s.alive && s.chute === 2 && s.veh < 0) {
+    G.chuteYaw = lerpAngle(G.chuteYaw ?? input.yaw, input.yaw, Math.min(1, dt * 1.2));
+    drawCanopy(s.x, s.y, s.z, G.chuteYaw, G.time - (G.chuteAt ?? -9), G.team);
+  }
+  for (const d of window.BF?.debugChutes || []) {   // (dev: BF.debugChutes = [{ x, y, z, yaw, team, at }] - at: G.time it opened, else open)
+    if (d.at === undefined) d.at = -99;
+    drawCanopy(d.x, d.y, d.z, d.yaw || 0, d.at < 0 ? 99 : G.time - d.at, d.team || 0);
+  }
+}
+function drawCanopy(x, y, z, yaw, age, team) {
+  const open = clamp(age / 0.35, 0, 1), e = 1 - (1 - open) * (1 - open) * (1 - open);   // bursting open, fast then settling
+  const breathe = 1 + Math.sin(age * 2.3) * 0.02 * open, span = 0.25 + 0.75 * e;
+  const H = 1.6 + 4.2 * (0.35 + 0.65 * e), R = 4.4 * breathe;   // the wing's height over the feet; the arc's radius
+  const cy = Math.cos(yaw), sy = Math.sin(yaw), rx = cy, rz = -sy, fx = -sy, fz = -cy;   // right and forward, as the sim's
+  const N = 9, step = 0.21 * span, chord = 2.7 * (0.5 + 0.5 * e), ahead = 1.2;
+  const edge = [];
+  for (let i = 0; i < N; i++) {
+    const th = (i - (N - 1) / 2) * step, lx = Math.sin(th) * R, ly = (Math.cos(th) - 1) * R;
+    const px = x + rx * lx + fx * ahead, py = y + H + ly, pz = z + rz * lx + fz * ahead;
+    mat4.compose(chM, px, py, pz, yaw, -0.12, -th, 2 * R * Math.sin(step / 2) * 1.04, 0.34 * (0.4 + 0.6 * e), chord);
+    dyn.raw(chM, i === (N - 1) / 2 ? MAST_TEAM[team] || CHUTE_COL[0] : CHUTE_COL[i & 1], MAT.CLOTH);
+    if (i === 0 || i === 2 || i === N - 3 || i === N - 1) edge.push([px - rx * Math.sin(th) * 0.17, py - Math.cos(th) * 0.17, pz - rz * Math.sin(th) * 0.17, i < N / 2 ? -1 : 1]);
+  }
+  // the lines: from the underside of the outer and inner cells, front and back, to the risers at each shoulder
+  for (const [ex, ey, ez, side] of edge) for (const fb of [-0.9, 0.9]) {
+    chA[0] = ex + fx * fb * 0.5 * chord; chA[1] = ey; chA[2] = ez + fz * fb * 0.5 * chord;
+    chB[0] = x + rx * side * 0.27 + fx * 0.55; chB[1] = y + 1.72; chB[2] = z + rz * side * 0.27 + fz * 0.55;   // the riser's handle, held up ahead of the head: in first person the lines come down into the top of the view
+    beam(chA, chB, 0.008, CHUTE_LINE, MAT.CLOTH);
+  }
+  for (const side of [-1, 1]) {   // the risers' toggles: a short strap and a handle at each
+    chA[0] = x + rx * side * 0.27 + fx * 0.55; chA[1] = y + 1.72; chA[2] = z + rz * side * 0.27 + fz * 0.55;
+    chB[0] = chA[0] + rx * side * 0.06; chB[1] = chA[1] + 0.32; chB[2] = chA[2] + rz * side * 0.06;
+    beam(chA, chB, 0.012, CHUTE_COL[0], MAT.CLOTH);
+    chB[0] = chA[0]; chB[1] = chA[1] - 0.07; chB[2] = chA[2];
+    beam(chA, chB, 0.02, [0.5, 0.2, 0.1], MAT.CLOTH);
+  }
+}
 // the soldiers as they were at the replay's moment (drawn in place of the live ones), and us
 const kcSelfArgs = {};
 function drawKillcamSoldiers(kc, eye) {
@@ -2735,7 +2791,7 @@ function onSelfDeath() {
   const ds = G.pred;
   G.deathPos = [ds.x, ds.z]; G.deathTick = net.serverTick();
   hud.selectedSpawn = hud.nearestSpawn({ ...G, map }, G.deathPos);   // default: the closest base to where you fell
-  G.death = { x: ds.x, y: ds.y, z: ds.z, yaw: input.yaw, pitch: input.pitch, yaw0: input.yaw, side: Math.random() < 0.5 ? -1 : 1 };
+  G.death = { x: ds.x, y: ds.y, z: ds.z, yaw: input.yaw, pitch: input.pitch, yaw0: input.yaw, side: Math.random() < 0.5 ? -1 : 1 }; G.deathView = null;
   // killed in a vehicle: no fall, jolt or roll; the kill cam starts from the vehicle view
   if (ds.veh >= 0 && G.camEye) Object.assign(G.death, { inVeh: true, eye: G.camEye.slice(), cyaw: G.camYawPrev ?? input.yaw, cpitch: G.camPitchPrev ?? input.pitch });
   if (G.death.inVeh) { G.death.yaw = G.death.cyaw; G.death.pitch = G.death.cpitch; }
@@ -3436,6 +3492,7 @@ function onLocalEvents(ev, inp) {
   if (ev.climbed) moveSound(ev.climbed, null);
   if (ev.slid) moveSound(MOVE.SLIDE, null);
   if (ev.landed > 4) { audio.step(null, true, false); G.recoilV -= 0.4; G.shake += Math.min(0.4, ev.landed / 30); }
+  if (ev.chute) { G.chuteAt = G.time; G.chuteYaw = input.yaw; audio.chute(null); kick.vp -= 2.2; G.shake += 0.45; G.recoilV -= 0.9; }   // the canopy opening: the harness yanks the view down, hard
 }
 
 // ---------------- camera helpers ----------------
@@ -3811,19 +3868,43 @@ function frameBody(now) {
   } else if (kc) {
     // the killcam (makeKillcam), then up to the overview from where it ended
     G.deathCam += dt;
-    if (!kc.over) { const c = killcamStep(kc, dt); if (c) kc.cam = { pos: c.pos.slice(), yaw: c.yaw, pitch: c.pitch }; else kc.over = true; }
+    let kk = null;
+    if (!kc.over) { const c = killcamStep(kc, dt); if (c) { kc.cam = { pos: c.pos.slice(), yaw: c.yaw, pitch: c.pitch }; kk = c.k; } else kc.over = true; }
     const baseFov = (settings.fov * Math.PI) / 180, oc = overheadCam();
     if (!kc.cam) { eye = oc.pos; yaw = oc.yaw; pitch = oc.pitch; deathFov = oc.fov; G.overhead = 1; }
-    else if (!kc.over) { eye = kc.cam.pos; yaw = kc.cam.yaw; pitch = kc.cam.pitch; deathFov = baseFov * 0.9; G.overhead = 0; }
-    else {
+    else if (!kc.over && kc.view && kc.flyT < kc.fly && kk) {
+      // the flight in: from the ground where we fell, out and round the killer at a closing radius, looking at them,
+      // over to their shoulder; the roll of the fall levels out first, the colour comes back on the way
+      kc.flyT += dt;
+      const u = clamp(kc.flyT / kc.fly, 0, 1), sm = (a, b, x) => { const v = clamp((x - a) / (b - a), 0, 1); return v * v * v * (v * (v * 6 - 15) + 10); };
+      const a = kc.view, c = kc.cam, hx = kk.x, hz = kk.z, hy = kk.y + (kk.prone ? 0.4 : kk.crouch ? 1.0 : 1.45);
+      const r0 = Math.max(0.5, Math.hypot(a.pos[0] - hx, a.pos[2] - hz)), r1 = Math.max(0.5, Math.hypot(c.pos[0] - hx, c.pos[2] - hz));
+      const t0 = Math.atan2(a.pos[0] - hx, a.pos[2] - hz), t1 = Math.atan2(c.pos[0] - hx, c.pos[2] - hz);
+      let dA = t1 - t0; dA -= Math.round(dA / (2 * Math.PI)) * 2 * Math.PI;   // the short way round
+      const er = sm(0, 0.8, u), ea = sm(0.25, 1, u), eh = sm(0, 1, u);
+      const rad = Math.exp(Math.log(r0) + (Math.log(r1) - Math.log(r0)) * er), ang = t0 + dA * ea;
+      const lift = Math.sin(Math.PI * Math.min(1, u * 1.1)) * Math.min(10, 1.5 + r0 * 0.08);   // up out of the grass and over the cover
+      eye = [hx + Math.sin(ang) * rad, lerp(a.pos[1], c.pos[1], eh) + lift, hz + Math.cos(ang) * rad];
+      const g = map ? map.heightAt(eye[0], eye[2]) + Math.min(0.5, 0.1 + u * 2) : -1e9; if (eye[1] < g) eye[1] = g;   // (from the fallen eye's own height)
+      const ly = Math.atan2(-(hx - eye[0]), -(hz - eye[2])), lp = Math.atan2(hy - eye[1], Math.max(0.5, Math.hypot(hx - eye[0], hz - eye[2])));
+      const look = sm(0, 0.3, u), toShoulder = sm(0.62, 1, u);
+      yaw = lerpAngle(lerpAngle(a.yaw, ly, look), c.yaw, toShoulder); pitch = lerp(lerp(a.pitch, lp, look), c.pitch, toShoulder);
+      roll = (a.roll || 0) * (1 - sm(0, 0.45, u));
+      deathFov = lerp(a.fov || baseFov, baseFov * 0.9, sm(0, 0.7, u));
+      kc.inK = sm(0.1, 0.75, u); G.overhead = 0;
+    }
+    else if (!kc.over) { eye = kc.cam.pos; yaw = kc.cam.yaw; pitch = kc.cam.pitch; deathFov = baseFov * 0.9; G.overhead = 0; kc.inK = 1; }
+    if (kc.cam && !kc.over) kc.last = { pos: eye.slice(), yaw, pitch, roll, fov: deathFov };   // (the rise starts from what was drawn: skipped mid-flight, too)
+    else if (kc.cam) {
       kc.riseT += dt;
-      const r = clamp(kc.riseT / KC.rise, 0, 1), e = r * r * (3 - 2 * r), rh = e * e * (1.6 - 0.6 * e), c = kc.cam;
+      const r = clamp(kc.riseT / KC.rise, 0, 1), e = r * r * (3 - 2 * r), rh = e * e * (1.6 - 0.6 * e), c = kc.last || kc.cam;
+      roll = (c.roll || 0) * (1 - e);
       eye = [lerp(c.pos[0], oc.pos[0], e), lerp(c.pos[1], oc.pos[1], rh), lerp(c.pos[2], oc.pos[2], e)];
-      yaw = lerpAngle(c.yaw, oc.yaw, clamp(e * 1.4, 0, 1)); pitch = lerp(c.pitch, oc.pitch, clamp(e * 2, 0, 1)); deathFov = lerp(baseFov * 0.9, oc.fov, e);
+      yaw = lerpAngle(c.yaw, oc.yaw, clamp(e * 1.4, 0, 1)); pitch = lerp(c.pitch, oc.pitch, clamp(e * 2, 0, 1)); deathFov = lerp(c.fov ?? baseFov * 0.9, oc.fov, e);
       G.overhead = e;
       if (r >= 1 && !kc.deployed) { kc.deployed = true; if (!G.pred.alive && G.inGame) hud.showDeploy(true); }
     }
-    hud.killcamShow?.(!kc.over, kc.R >= kc.K - KC.slowFrom * TICK_RATE);
+    hud.killcamShow?.(!kc.over && kc.inK > 0.5, kc.R >= kc.K - KC.slowFrom * TICK_RATE);
   } else if (!G.alive) {
     // death cam: hit jolt -> knocked back -> collapse sideways with a bounce -> find the killer and zoom in on them
     // -> pull out and up to the battlefield overview the deploy screen is drawn over
@@ -3874,6 +3955,7 @@ function frameBody(now) {
     const baseFov = (settings.fov * Math.PI) / 180;
     deathFov = lerp(lerp(baseFov, baseFov * 0.75, fly), oc.fov, sm(0, 0.5, r));
     G.overhead = r;
+    G.deathView = { pos: eye, yaw, pitch, roll, fov: deathFov };   // (where the killcam's flight in starts)
   } else if (inVeh) {
     eye = vehicleCamera(inVeh, yaw, pitch);
     // ride the jeep's springs a little: the body's heave and pitch reach the camera (softened)
@@ -4018,6 +4100,7 @@ function frameBody(now) {
   kcRecord(eye);
   const kcPlaying = !G.alive && G.kc && !G.kc.over && G.kc.cam;
   if (kcPlaying) drawKillcamSoldiers(G.kc, eye);
+  drawChutes(dt);
   const others = [];
   for (const p of G.remote.values()) {
     if (p.id === G.myId) continue;
@@ -4222,7 +4305,7 @@ function frameBody(now) {
     lights: allLights, flags: flagUniform, benders, cloths: flagCloths,
     post: {
       underDepth: underwater ? WATER_LEVEL - eye[1] : 0, fade: 0, damage: G.damageFx * 0.8, aberration: G.aberr * 0.06 + G.damageFx * 0.02, flash: G.flash, underwater,
-      health: G.alive ? G.health / 100 : G.kc && !G.kc.over && G.kc.cam ? 1 : G.deathCam ? Math.min(1, (G.overhead || 0) * 2.5) : 1,   // (the killcam in colour) rainLens: G.lensWet,
+      health: G.alive ? G.health / 100 : G.kc && G.kc.cam && G.deathCam ? (G.kc.over ? 1 : G.kc.inK) : G.deathCam ? Math.min(1, (G.overhead || 0) * 2.5) : 1,   // (the killcam in colour) rainLens: G.lensWet,
       suppress: G.alive ? G.suppress : 0, heat: heatU, shocks: shockU, mini: spectating && !window.BF?.camOverride ? 1 - smoothstep(0, 1, G.lobbyK || 0) : 0,   // (the title's tilt-shift, faded out on the way up to the lobby's map) grain: settings.grain ? 1 : 0,
     },
   };
@@ -4420,6 +4503,8 @@ function updateRemote(renderTick, dt) {
     const src = tt < 0.5 ? pa : pb;
     const mv = src.alive && src.veh < 0 ? src.mv || 0 : 0;
     if (mv !== (r.mv || 0)) { if (mv) { r.mvAt = G.time; if (id !== G.myId) moveSound(mv, [r.x, r.y, r.z]); } r.mv = mv; }
+    const ch = src.alive && src.veh < 0 ? src.chute || 0 : 0;   // under an open canopy (CHUTE): drawChutes
+    if (ch !== (r.chute || 0)) { if (ch) { r.chuteAt = G.time; r.chuteYaw = r.yaw; if (id !== G.myId) audio.chute([r.x, r.y, r.z]); } r.chute = ch; }
     r.alive = src.alive; r.team = src.team; r.crouch = src.crouch; r.prone = src.prone; r.weapon = src.weapon; r.prim = src.prim; r.reload = src.reload; r.health = src.health; r.ads = src.ads; r.sprint = src.sprint;
     r.veh = src.veh; r.seat = src.seat; r.spawnSafe = src.spawnSafe; r.repairing = src.alive && src.veh < 0 ? src.repairing : 0; r.squad = G.roster.get(id)?.squad;
     if (wasAlive && !r.alive && !r.deadAt) r.deadAt = G.time;
@@ -4976,7 +5061,11 @@ function smokeScreens(dt) {
     if (k <= 0) continue;
     const r = SMOKE.radius * k;
     const ws = G.env.windSpeed || 0, wd = G.env.windDir || 0; smokeWind[0] = Math.cos(wd) * ws; smokeWind[2] = Math.sin(wd) * ws;
-    for (let n = Math.min(10, Math.round(dt * 36 * (0.4 + k))); n > 0; n--) fx.smokeScreen(c.x, c.y + SMOKE.rise * k, c.z, r, smokeWind);   // (the centre rises from the canister as it grows)
+    // ~9 big puffs a second at full size (~55 alive): fewer layers for each pixel to blend - a cloud of ~220 smaller
+    // ones cost 20 ms a frame from inside it at 1600x1200 on an M1 Pro, and more than one a frame had spawned at 60 fps
+    c.puffs = (c.puffs || 0) + dt * 9 * (0.4 + 0.6 * k);
+    for (let n = Math.min(4, Math.floor(c.puffs)); n > 0; n--) fx.smokeScreen(c.x, c.y + SMOKE.rise * k, c.z, r, smokeWind);   // (the centre rises from the canister as it grows)
+    c.puffs -= Math.floor(c.puffs);
   }
 }
 function writeProjectiles(dt) {
@@ -6086,7 +6175,11 @@ $('#resume').addEventListener('click', () => closeMenu());
 // ---- gamepad menu navigation: a highlight moves through the menu's controls ----
 // up/down: next/previous control (in page order, scrolled into view) · left/right: nudge a slider, cycle a list, or
 // move along the tab bar · A: press / toggle / open · B: back (close the pause menu, fold the settings) · LB/RB: tabs
-const padMenu = new PadMenu(input, { onBack: () => { if (!G.menuOpen) return false; closeMenu(); return true; } });
+const padMenu = new PadMenu(input, { onBack: () => {   // B: out of the pause menu, or back from the title's match list (its Back button)
+  if (G.menuOpen) { closeMenu(); return true; }
+  if (!G.inGame && lobby.isOpen) { $('#lobbyBack')?.click(); return true; }
+  return false;
+} });
 function openMenu() {
   G.menuOpen = true; G.menuAt = performance.now();
   if (input.locked) input.startCursor(innerWidth / 2, innerHeight * 0.42);
@@ -6697,7 +6790,7 @@ $('#benchClose').addEventListener('click', () => benchAbort?.abort());
 
 window.BF = { get governor() { return gov; }, rigs: charRigs, killcam: { ring: kcRing, self: kcSelf, shots: kcShots, make: () => makeKillcam(),
     // play(id, ago): a replay now of soldier id killing us `ago` s back (visual only; the death cam's preview round it)
-    play(id, ago = 0.6) { G.killer = id; G.killW = 0; G.killHead = 1; onSelfDeath(); G.deathPreview = 30; G.killTick = (G.renderTick ?? 0) - ago * TICK_RATE; G.deathCam = KC.start + DEATH_EXTRA; G.kcTried = true; G.kc = makeKillcam(); return !!G.kc; } },   // (killcam, dev: what's kept for the replay)   // (rigs, dev: the skeletons as last posed, by class)
+    play(id, ago = 0.6) { G.killer = id; G.killW = 0; G.killHead = 1; onSelfDeath(); G.deathPreview = 30; G.killTick = (G.renderTick ?? 0) - ago * TICK_RATE; G.deathCam = 1e-3; G.kcTried = false; G.kc = null; return true; } },   // (killcam, dev: the fall, the flight in and the replay of what's kept)   // (rigs, dev: the skeletons as last posed, by class)
   // dev (the model lab): newer versions of some meshes ({ name: { verts, idx, min, max } }) put in as the packs are, and
   // what was cached or built with the old ones redone; returns the names that moved
   async installMeshes(meshes) {
@@ -6726,6 +6819,15 @@ window.BF = { get governor() { return gov; }, rigs: charRigs, killcam: { ring: k
   sunClock,   // the sun's hour as drawn (t), the server's (srv) and the rate it's coming at (hours per second)
   // BF.lightTest(): what the lights cost here and now (bench.js; at night, standing where it's slow); sent as telemetry
   lightTest(opts) { return runLightTest({ G, renderer }, opts).then((r) => { telemetry?.bench({ source: 'console', kind: 'lights', result: r }); return r; }); },
+  // BF.passTest(['particles', ...]): what those passes cost at this view as it is now (dev: the frame with each one off,
+  // renderer.skip, timed to a readback as the benchmark does)
+  async passTest(passes = ['particles'], frames = 20) {
+    const c = renderer.cam, saved = window.BF.camOverride;
+    window.BF.camOverride = window.BF.camOverride || (c && { pos: [...c.pos], yaw: c.yaw, pitch: c.pitch });
+    renderer.benchSync = true; renderer.skip = {};
+    try { return (await measureHere({ G, renderer, setEnv: () => {} }, { here: null }, passes, frames, 10)).here; }
+    finally { G.benchHook = null; renderer.skip = {}; renderer.benchSync = false; window.BF.camOverride = saved; }
+  },
   // BF.report(): a performance report from this machine (bench.js), copied to the clipboard to send
   report(opts) {
     return runReport({ G, renderer, gov, cpuLevel: () => cpu.level, profile, setEnv: (o) => { G.envOverride = o || null; },
