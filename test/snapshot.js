@@ -17,7 +17,7 @@ export function snapshotVehicles(r) {
   for (let i = r.u8(); i > 0; i--) {
     const id = r.u8(), b = r.u8(), x = r.pos(), y = r.pos(), z = r.pos(), yaw = (r.u16() / 65535) * Math.PI * 2 - Math.PI;
     r.i8(); r.i8(); r.u16(); r.i16(); r.u8();
-    const type = (b & 3) | (((r.u8() >> 4) & 1) << 2);
+    const occ = r.u8(), type = (b & 3) | (((occ >> 4) & 1) << 2) | (((occ >> 7) & 1) << 3);   // (bit 3 in bit 7: HMG 8, TOW 9 read as tank and jeep without it)
     r.i8();
     const vx = r.i16() / 64; r.i16();
     out.push({ id, type, alive: (b >> 3) & 1, x, y, z, yaw, vx, vz: r.i16() / 64 });

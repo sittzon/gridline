@@ -61,9 +61,41 @@ for (const [n, { what, env }] of SERVERS.entries()) test(`prediction + reconcili
   // predict locally from the authoritative spawn state
   const pred = createPlayerState(); copyPlayerState(pred, spawnSnap.s);
   const pending = [];
-  let seq = spawnSnap.ack;
-  let maxErr = 0;
+  let seq = spawnSnap.ack, acked = spawnSnap.ack, last = null, err = 0, predAmmo = -1;
+  let maxErr = 0, worst = '', checked = 0, dry = 0, prevAck = spawnSnap.ack, wasDry = false;
+  // Reconcile on each new snapshot, up to the first that confirms the last input: after it the server, getting no more
+  // inputs, steps the soldier on its own (idle, below) and the client is meant to be corrected by it.
+  const reconcile = (final) => {
+    while (snaps.length && !last) {
+      const sn = snaps.shift();
+      acked = Math.max(acked, sn.ack);
+      if (!sn.s.alive) continue;
+      while (pending.length && pending[0].seq <= sn.ack) pending.shift();
+      const re = createPlayerState(); copyPlayerState(re, sn.s);
+      for (const p of pending) step(re, p);
+      // The server applies one input a tick while its queue holds any: an ack that hasn't moved since the last snapshot
+      // means the queue ran dry (this process stalled longer than LEAD covers), and an idle step may be in this state or
+      // the next one (taken in the ticks before the inputs came again). Those are a fresh start, not a check: the
+      // prediction goes on from them.
+      const ranDry = sn.ack === prevAck || wasDry;
+      wasDry = sn.ack === prevAck; prevAck = sn.ack;
+      if (ranDry) { dry++; copyPlayerState(pred, re); continue; }
+      checked++;
+      const e = Math.hypot(re.x - pred.x, re.y - pred.y, re.z - pred.z);
+      if (e > maxErr) { maxErr = e; worst = `at input ${sn.ack - spawnSnap.ack} of 240, tick ${sn.tick - spawnSnap.tick} after the spawn, ${pending.length} unconfirmed: server [${sn.s.x}, ${sn.s.y}, ${sn.s.z}] predicted [${pred.x}, ${pred.y}, ${pred.z}] replayed [${re.x}, ${re.y}, ${re.z}]`; }
+      if (sn.ack === final && !last) { last = sn; err = Math.hypot(sn.s.x - pred.x, sn.s.y - pred.y, sn.s.z - pred.z); predAmmo = pred.mag[0]; }   // (the prediction as it stood)
+      copyPlayerState(pred, re);
+    }
+  };
+  const nextSnap = () => (snaps.length ? null : new Promise((res, rej) => { const t = setTimeout(() => rej(new Error(`no snapshot (acked ${acked} of ${seq})`)), 5000); resolveSnap = () => { clearTimeout(t); res(); }; }));
+  // Inputs go ahead of the server's confirmations by LEAD, never by a fixed sleep: a server that has applied no input
+  // for 8 ticks (~133 ms) steps the soldier itself with an empty input (game.js, idleTicks: a stalled client still
+  // falls), which no prediction can know of. Sleeping between small batches left its queue empty most of the time, so a
+  // test process held up ~70 ms by the load of a full run let an idle step in and the prediction "drifted" (4-6 cm).
+  // LEAD inputs queued cover a stall of ~0.5 s, and stay under the server's 30-input queue (it drops the oldest past it).
+  const LEAD = 24;
   for (let i = 0; i < 240; i++) {
+    while (seq - acked >= LEAD) { await nextSnap(); reconcile(); }
     const inp = quantizeInput({
       seq: ++seq, buttons: (i % 50 === 10 ? BTN.JUMP : 0) | (i > 120 ? BTN.SPRINT : 0) | (i > 200 ? BTN.FIRE : 0),
       yaw: -Math.PI / 2 + Math.sin(i * 0.03) * 0.8, pitch: 0.05, mx: i % 90 < 45 ? 0.3 : -0.3, mz: 1, weapon: 0, renderTick: 0,
@@ -71,26 +103,15 @@ for (const [n, { what, env }] of SERVERS.entries()) test(`prediction + reconcili
     step(pred, inp);
     pending.push(inp);
     const w = new Writer(); w.u8(C.INPUT).u8(1); writeInput(w, inp); ws.send(w.bytes());
-    if (i % 4 === 3) await new Promise((r) => setTimeout(r, 66));
-    // reconcile on each new snapshot
-    while (snaps.length) {
-      const sn = snaps.shift();
-      if (!sn.s.alive) continue;
-      while (pending.length && pending[0].seq <= sn.ack) pending.shift();
-      const re = createPlayerState(); copyPlayerState(re, sn.s);
-      for (const p of pending) step(re, p);
-      maxErr = Math.max(maxErr, Math.hypot(re.x - pred.x, re.y - pred.y, re.z - pred.z));
-      copyPlayerState(pred, re);
-    }
+    reconcile();
   }
-  // wait for final ack
-  for (let k = 0; k < 40 && (!snaps.length || snaps[snaps.length - 1].ack < seq); k++) await new Promise((r) => setTimeout(r, 50));
-  const last = snaps[snaps.length - 1];
-  assert.equal(last.ack, seq);
-  const err = Math.hypot(last.s.x - pred.x, last.s.y - pred.y, last.s.z - pred.z);
-  console.log({ maxReconcileErr: maxErr, finalErr: err, moved: Math.hypot(pred.x - spawnSnap.s.x, pred.z - spawnSnap.s.z), ammo: last.s.mag[0], predAmmo: pred.mag[0] });
-  assert.ok(maxErr < 0.01, `prediction drifted ${maxErr}`);
+  // wait for the snapshot that confirms the last input
+  while (!last) { await nextSnap(); reconcile(seq); }
+  console.log({ maxReconcileErr: maxErr, checked, dry, finalErr: err, moved: Math.hypot(pred.x - spawnSnap.s.x, pred.z - spawnSnap.s.z), ammo: last.s.mag[0], predAmmo });
+  assert.ok(checked >= 40, `only ${checked} snapshots checked (${dry} after the inputs ran dry)`);
+  assert.ok(maxErr < 0.01, `prediction drifted ${maxErr} ${worst}`);
   assert.ok(err < 0.01, `final error ${err}`);
-  assert.equal(last.s.mag[0], pred.mag[0]);
+  assert.ok(Math.hypot(pred.x - spawnSnap.s.x, pred.z - spawnSnap.s.z) > 5, 'and it walked');
+  assert.equal(last.s.mag[0], predAmmo);
   ws.close();
 });

@@ -752,7 +752,8 @@ function stepHeli(v, inp, map, dt, ev, driven) {
 }
 
 // A parked ground vehicle (tank, jeep) is solid to a soldier on foot, and that's predicted, so both sides must work
-// it out alike: right after each input's stepPlayer (never once a tick: a tick can hold two inputs or none), from
+// it out alike (the server's findParked takes only ground vehicles, so an emplacement - HMG nest, TOW - is walked
+// through on both: pushing out of one here alone had the client fight the server at every nest): right after each input's stepPlayer (never once a tick: a tick can hold two inputs or none), from
 // the vehicle's pose as the snapshot carries it (wirePose on the server, the newest snapshot's on the client). One
 // that's moving is the server's alone (updateVehicles): the client only knows where it was.
 const PARKED_SPEED = 0.5;   // m/s
@@ -768,7 +769,7 @@ export function wirePose(v) {
 // out of one circle at a time could land inside the next, and the two sides would push a different number of times).
 export function parkedPush(s, pose) {
   if (Math.abs(s.x - pose.x) >= PARKED_REACH || Math.abs(s.z - pose.z) >= PARKED_REACH) return false;   // (asked for every input: distance first)
-  if (!pose.alive || !(VDEF[pose.type].ground || VDEF[pose.type].fixed) || s.veh >= 0 || Math.abs(s.y - pose.y) > 2.5 || !isParked(pose)) return false;
+  if (!pose.alive || !VDEF[pose.type].ground || s.veh >= 0 || Math.abs(s.y - pose.y) > 2.5 || !isParked(pose)) return false;
   const D = VDEF[pose.type], C = D.circles, R = D.radius + PLAYER.radius;
   const fx = -Math.sin(pose.yaw), fz = -Math.cos(pose.yaw), rx = -fz, rz = fx;
   const ox = s.x - pose.x, oz = s.z - pose.z, lx = ox * rx + oz * rz, lz = ox * fx + oz * fz;

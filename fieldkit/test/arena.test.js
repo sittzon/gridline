@@ -29,6 +29,9 @@ test('loopback: join, predict, deltas and events arrive, prediction ends on the 
   try {
     cl.connect();
     await until(() => cl.net.state === 'open' && cl.self.alive, 8000);
+    // The probe can't be hurt: the bots still fight (and shoot at it), but where they stand when it walks by depends on
+    // how the loop's ticks fall against the test's timers, so under load they sometimes killed it mid-walk.
+    Object.defineProperty(srv.game.players.get(cl.id), 'hp', { get: () => ARENA.hp, set() {}, configurable: true });
     // walk a path for 3 s at 60 inputs a second, firing
     for (let t = 0; t < 180; t++) {
       cl.input({ mx: Math.cos(t / 40), mz: Math.sin(t / 25), aim: t / 30, buttons: t % 20 === 0 ? 1 : 0 });
@@ -37,7 +40,8 @@ test('loopback: join, predict, deltas and events arrive, prediction ends on the 
     const sent = cl.seq;
     await until(() => cl.last?.self.lastSeq === sent && cl.pending.length === 0, 3000);   // everything applied and confirmed
     const me = srv.game.players.get(cl.id);
-    assert.ok(me && me.alive, 'still alive (bots rarely win in 3 s; rerun if they did)');
+    assert.ok(me && me.alive, 'still alive');
+    assert.equal(sent, 180, 'every input was predicted and sent');
     assert.equal(cl.self.x, me.x, 'predicted x = server x');
     assert.equal(cl.self.z, me.z, 'predicted z = server z');
     assert.ok(Math.hypot(me.x, me.z) > 0.5, 'and it moved');
