@@ -595,10 +595,10 @@ function placeSettings(inPause) {
   if (inPause) { settingsEl._anim?.cancel(); settingsEl._target = undefined; settingsEl.open = true; }
 }
 // The title's settings unfold and fold quickly instead of jumping (the summary's click, the pad's Y): the panel's
-// height eased from what it is now to the open or folded height, ~180 ms. With reduced motion asked for (Windows
+// height eased in and out from what it is now to the open or folded height, ~220 ms (the UI's --t in style.css). With reduced motion asked for (Windows
 // reports it whenever "Animation effects" is off) it still slides, shorter and without the ease: a list growing in
 // place moves nothing across the screen. A toggle during one turns it round from where it is.
-const SETTINGS_MS = 180, reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
+const SETTINGS_MS = 220, reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
 function toggleSettings(open = !(settingsEl._target ?? settingsEl.open)) {
   const d = settingsEl;
   if (!d.animate) { d.open = open; return; }
@@ -610,7 +610,7 @@ function toggleSettings(open = !(settingsEl._target ?? settingsEl.open)) {
   const to = open ? d.getBoundingClientRect().height : d.querySelector('summary').getBoundingClientRect().height + edge;
   d.style.overflow = 'hidden';
   const calm = reduceMotion.matches;
-  const anim = d._anim = d.animate([{ height: `${from}px` }, { height: `${to}px` }], { duration: calm ? 120 : SETTINGS_MS, easing: calm ? 'linear' : 'cubic-bezier(.2, .7, .2, 1)' });
+  const anim = d._anim = d.animate([{ height: `${from}px` }, { height: `${to}px` }], { duration: calm ? 120 : SETTINGS_MS, easing: calm ? 'linear' : 'cubic-bezier(.45, 0, .55, 1)' });
   const end = () => { if (d._anim !== anim) return; d._anim = null; d._target = undefined; d.style.overflow = ''; if (!open) d.open = false; };
   anim.onfinish = end; anim.oncancel = () => { if (d._anim === anim) { d._anim = null; d.style.overflow = ''; } };
 }

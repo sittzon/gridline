@@ -19,6 +19,12 @@
   --safe-l: env(safe-area-inset-left, 0px);
   --safe-r: env(safe-area-inset-right, 0px);
   --safe-b: env(safe-area-inset-bottom, 0px);
+  /* motion: everything that opens, closes or moves eases in and out, just long enough to see (the camera never cuts) */
+  --ease: cubic-bezier(.45, 0, .55, 1);
+  --t-fast: .14s;
+  --t: .24s;
+  --t-slow: .34s;
+  --rise: 12px;
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; overflow: hidden; background: var(--ink); color: var(--fg); font-family: var(--font); user-select: none; -webkit-user-select: none; touch-action: none; overscroll-behavior: none; font-variant-numeric: tabular-nums; }
@@ -30,7 +36,7 @@ canvas#overlay { pointer-events: none; }
 #poster.in { opacity: 1; }
 #poster.out { opacity: 0; transition: opacity 1.4s ease-in-out; }
 html.poster #menu .panel { opacity: 0; pointer-events: none; }   /* (the menu panel waits while the poster shows; the title stays) */
-#menu .panel { transition: opacity 1.4s ease-in-out; }
+#menu .panel { transition: opacity 1.4s ease-in-out, translate var(--t-slow) var(--ease); }
 /* the loading line (html.loading: early.js after 2 s without the title's first frame; main.js names the step in its span) */
 #loading { position: fixed; left: calc(7vw + var(--safe-l)); bottom: calc(6vh + var(--safe-b)); z-index: 2; width: min(260px, 60vw); display: flex; flex-direction: column; gap: 10px; color: var(--dim); font-size: 11px; letter-spacing: .3em; text-transform: uppercase; pointer-events: none; opacity: 0; visibility: hidden; transition: opacity .6s, visibility 0s .6s; }
 #loading i { display: block; height: 2px; background: var(--line); position: relative; overflow: hidden; }
@@ -56,7 +62,7 @@ button { font-family: inherit; cursor: pointer; }
   background-color: var(--panel); }
 .sect { font-size: 10px; letter-spacing: .3em; text-transform: uppercase; color: var(--faint); margin: 14px 0 6px; display: flex; align-items: center; gap: 8px; }
 .sect::after { content: ""; flex: 1; height: 1px; background: var(--line); }
-.primary { background: var(--accent); color: #14100a; border: 0; font-weight: 700; letter-spacing: .2em; padding: 14px 24px; font-size: 16px; border-radius: 2px; transition: transform .08s, filter .15s; display: inline-flex; align-items: center; justify-content: center; gap: 12px; }
+.primary { background: var(--accent); color: #14100a; border: 0; font-weight: 700; letter-spacing: .2em; padding: 14px 24px; font-size: 16px; border-radius: 2px; transition: transform .08s, filter var(--t-fast) var(--ease), outline-color var(--t-fast) var(--ease); display: inline-flex; align-items: center; justify-content: center; gap: 12px; }
 .primary:hover { filter: brightness(1.08); }
 .primary:active { transform: scale(0.98); }
 .primary:disabled { filter: grayscale(1) brightness(.7); cursor: default; }
@@ -157,12 +163,12 @@ html.appHome #menuMsg:empty { display: none; }
 @keyframes hot { 50% { box-shadow: 0 0 0 3px rgba(242, 193, 78, .35); } }
 /* M: the minimap opens out into a bigger round map of the ground around you, north up (the game keeps running
    underneath). It grows from the minimap: .open scales the disc up from the minimap's size and place. */
-#bigmap { position: absolute; inset: 0; background: rgba(6, 8, 10, 0); pointer-events: none; z-index: 5; transition: background .22s; }
+#bigmap { position: absolute; inset: 0; background: rgba(6, 8, 10, 0); pointer-events: none; z-index: 5; transition: background var(--t) var(--ease); }
 #bigmap.open { background: rgba(6, 8, 10, .3); }
 /* a slight blur behind the open map, on desktops only (backdrop blur is too dear on phones; see CLAUDE.md) */
 @media (pointer: fine) { #bigmap.open { backdrop-filter: blur(2px); -webkit-backdrop-filter: blur(2px); } }
 #bigmap .sheet { position: absolute; left: calc(16px + var(--safe-l)); top: 14px;
-  transform-origin: 0 0; transform: scale(var(--from, .2)); opacity: .4; transition: transform .22s cubic-bezier(.2, .7, .2, 1), opacity .16s; }
+  transform-origin: 0 0; transform: scale(var(--from, .2)); opacity: .4; transition: transform var(--t) var(--ease), opacity var(--t-fast) var(--ease); }
 #bigmap.open .sheet { transform: none; opacity: .9; }   /* the world shows through, just */
 #bigmap canvas { display: block; width: min(80vh, 72vw); height: min(80vh, 72vw); border-radius: 10px; }
 #bigmap .foot { display: flex; justify-content: center; gap: 18px; margin-top: 8px; text-shadow: 0 1px 2px #000; font: 600 11px var(--mono); letter-spacing: .08em; color: var(--dim); }
@@ -296,8 +302,6 @@ body.chatting #gl { filter: brightness(.88); }
 #pause h2, #deploy h2, #lobby h2 { margin: 0; letter-spacing: .38em; font-size: 18px; font-weight: 700; }
 
 #deploy, #lobby { position: fixed; inset: 0; background: radial-gradient(ellipse at center, transparent 55%, rgba(5, 7, 6, .45)); }
-#deploy:not([hidden]), #lobby:not([hidden]) { animation: deployIn .6s ease-out; }
-@keyframes deployIn { from { opacity: 0; } }
 #deploy .panel, #lobby .panel { position: absolute; right: calc(16px + var(--safe-r, 0px)); top: 50%; transform: translateY(-50%); width: min(330px, 38vw); max-height: 94vh; max-height: 94dvh; overflow: auto; overscroll-behavior: contain; touch-action: pan-y; text-align: left; display: flex; flex-direction: column; }
 @media (orientation: portrait) { #deploy .panel, #lobby .panel { right: 50%; top: auto; bottom: 12px; transform: translateX(50%); width: min(440px, 94vw); max-height: 54vh; padding: 16px; } #deploy .sect { margin: 9px 0 5px; } #spawnList { height: 17vh; } #classRole { min-height: 0; } }
 #deploy header, #lobby header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
@@ -577,3 +581,70 @@ body.camAway #touch { display: none; }   /* spectating, or the camera flying bet
 #pingWheel .slice.off span { opacity: .4; }
 #pingWheel .s0 { left: 0; top: -104px; } #pingWheel .s1 { left: 92px; top: -52px; } #pingWheel .s2 { left: 92px; top: 52px; }
 #pingWheel .s3 { left: 0; top: 104px; } #pingWheel .s4 { left: -92px; top: 52px; } #pingWheel .s5 { left: -92px; top: -52px; }
+
+/* ---------- motion ----------
+   Panels and overlays come and go with `hidden` (display: none): the transition on `display` (allow-discrete) keeps
+   one shown until its fade out ends, and @starting-style gives the fade in where to start from. Each says how it
+   arrives: --mo-x / --mo-y (moved from), --mo-s (scaled from), --mo-t (how long). The offsets use `translate` and
+   `scale`, which add to the `transform` the panels are placed with. Browsers without discrete transitions (Firefox)
+   still fade in and hide at once. Overlays only: anything in a panel's flow fades in but leaves at once (a sibling
+   kept for its fade out would hold its place). */
+#menu, #hud, #pause, #deploy, #lobby, #offer, #watchBar, #deathCard, #scoreboard, #roundEnd, #conn, #fatal, #benchBox,
+#pingWheel, #unlockHint, #capture, #repair, #bounds, #vehHud, #series, #waitBox, #matchRules, #mrMapList, #requestRevive,
+#matchLine, #pause .tab, #roundEnd .vote {
+  transition: opacity var(--mo-t, var(--t)) var(--ease), translate var(--mo-t, var(--t)) var(--ease), scale var(--mo-t, var(--t)) var(--ease),
+    display var(--mo-t, var(--t)) allow-discrete;
+}
+#menu[hidden], #hud[hidden], #pause[hidden], #deploy[hidden], #lobby[hidden], #offer[hidden], #watchBar[hidden], #deathCard[hidden],
+#scoreboard[hidden], #roundEnd[hidden], #conn[hidden], #fatal[hidden], #benchBox[hidden], #pingWheel[hidden], #unlockHint[hidden],
+#capture[hidden], #repair[hidden], #bounds[hidden], #vehHud[hidden], #series[hidden] {
+  opacity: 0; translate: var(--mo-x, 0) var(--mo-y, 0); scale: var(--mo-s, 1); pointer-events: none !important;
+}
+/* in a panel's flow: in only */
+#waitBox, #matchRules, #mrMapList, #requestRevive, #matchLine, #pause .tab, #roundEnd .vote { transition-property: opacity, translate; }
+@starting-style {
+  #menu:not([hidden]), #hud:not([hidden]), #pause:not([hidden]), #deploy:not([hidden]), #lobby:not([hidden]), #offer:not([hidden]),
+  #watchBar:not([hidden]), #deathCard:not([hidden]), #scoreboard:not([hidden]), #roundEnd:not([hidden]), #conn:not([hidden]),
+  #fatal:not([hidden]), #benchBox:not([hidden]), #pingWheel:not([hidden]), #unlockHint:not([hidden]), #capture:not([hidden]),
+  #repair:not([hidden]), #bounds:not([hidden]), #vehHud:not([hidden]), #series:not([hidden]), #waitBox:not([hidden]),
+  #matchRules:not([hidden]), #mrMapList:not([hidden]), #requestRevive:not([hidden]), #matchLine:not([hidden]),
+  #pause .tab:not([hidden]), #roundEnd .vote {
+    opacity: 0; translate: var(--mo-x, 0) var(--mo-y, 0); scale: var(--mo-s, 1);
+  }
+}
+/* where each comes from */
+#menu { --mo-t: var(--t-slow); }
+#offer { --mo-y: calc(-1 * var(--rise)); }
+#conn { --mo-y: -100%; }
+#watchBar, #deathCard, #unlockHint { --mo-y: var(--rise); }
+#scoreboard { --mo-y: calc(-.5 * var(--rise)); --mo-t: var(--t-fast); }   /* held on Tab: quick */
+#roundEnd { --mo-s: .96; --mo-t: var(--t-slow); }
+#pingWheel { --mo-s: .85; --mo-t: var(--t-fast); }
+#capture, #series { --mo-y: calc(-.5 * var(--rise)); }
+#repair, #bounds { --mo-s: .96; --mo-t: var(--t-fast); }
+#vehHud { --mo-x: var(--rise); }
+#waitBox, #matchRules, #mrMapList, #requestRevive, #matchLine, #pause .tab, #roundEnd .vote { --mo-x: 0; --mo-y: calc(.5 * var(--rise)); --mo-s: 1; --mo-t: var(--t); }   /* (their own: the vars inherit) */
+/* full-screen layers: the backdrop fades, the panel on it moves */
+#pause .panel, #fatal .panel, #benchBox .panel, #deploy .panel, #lobby .panel {
+  transition: translate var(--t) var(--ease), scale var(--t) var(--ease);
+}
+#deploy .panel, #lobby .panel { --mo-x: calc(2 * var(--rise)); --mo-s: 1; }
+#pause .panel, #fatal .panel, #benchBox .panel { --mo-y: var(--rise); --mo-s: .98; }
+#pause[hidden] .panel, #fatal[hidden] .panel, #benchBox[hidden] .panel, #deploy[hidden] .panel, #lobby[hidden] .panel,
+#menu[hidden] .panel { translate: var(--mo-x, 0) var(--mo-y, 0); scale: var(--mo-s, 1); }
+#menu .panel { --mo-x: calc(2 * var(--rise)); }
+@starting-style {
+  #pause:not([hidden]) .panel, #fatal:not([hidden]) .panel, #benchBox:not([hidden]) .panel, #deploy:not([hidden]) .panel,
+  #lobby:not([hidden]) .panel, #menu:not([hidden]) .panel { translate: var(--mo-x, 0) var(--mo-y, 0); scale: var(--mo-s, 1); }
+}
+/* controls: picks, hovers, tabs and the pad's focus ease over instead of snapping */
+button, select, input, summary, #settings label {
+  transition: background-color var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease),
+    outline-color var(--t-fast) var(--ease), opacity var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
+}
+#touch button { transition: none; }   /* a thumb on a button wants it lit now */
+@media (prefers-reduced-motion: reduce) {
+  :root { --rise: 0px; }   /* fades stay (Windows asks for this whenever animation effects are off): nothing slides or grows */
+  #roundEnd, #pingWheel, #repair, #bounds, #pause .panel, #fatal .panel, #benchBox .panel { --mo-s: 1; }
+  #conn { --mo-y: 0; }
+}
