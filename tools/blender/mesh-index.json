@@ -321,7 +321,7 @@
   ]
  },
  "build_fort": {
-  "secs": 16.1,
+  "secs": 0.3,
   "meshes": [
    "fort_door",
    "fort_door_iron",

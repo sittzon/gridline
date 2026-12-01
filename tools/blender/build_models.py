@@ -337,6 +337,9 @@ LOD_DROP = (0.012, 0.035)   # a piece smaller than this share of the whole mesh'
 LOD_TOL = (0.02, 0.07)
 # decimated whole as before: a fern is spiky anyway, and the most numerous prop (~600k triangles a frame), where piece
 # by piece its far level came to 480 triangles against 68
+# levels built by hand in place of the generated one: name -> { level k (1 or 2): [objects] }. The fort's stairs' far
+# level is their outline, one stepped block (each of their 69 stones had stayed a 12-triangle box of its own: 762)
+LOD_BUILT = {}
 LOD_WHOLE = {'fern'}     # how far a decimated piece may stray from the original, as a share of the diagonal
 
 def _bvh_err(src, dst, cap=600):
@@ -468,7 +471,8 @@ def export():
         elif lod_ratio(name, 0, tris):
             print(f'  levels of {name} ({tris} tris)', flush=True)
             for k in range(len(LOD_RATIO)):
-                todo.append((f'{name}_l{k + 1}', [lod_object(obs, lod_ratio(name, k, tris), k, name)]))
+                built = LOD_BUILT.get(name, {}).get(k + 1)
+                todo.append((f'{name}_l{k + 1}', built if built else [lod_object(obs, lod_ratio(name, k, tris), k, name)]))
                 if name in AO: AO[f'{name}_l{k + 1}'] = AO[name]
     for name, obs in todo:
         verts, idx = [], []
@@ -3737,25 +3741,35 @@ def build_fort():
     ir.append(at(torus((dw - 0.45, 1.5, 0.12), 0.12, 0.018, 16, 6), Matrix.Identity(4)))
     part('fort_door', *leaf); part('fort_door_iron', *ir)
     AO['fort_door'] = (0.3, 0.4)
-    # hewn rock stairs: each step two or three stones, a little uneven, worn down at the middle, on a rubble footing
+    # hewn rock stairs: each step two or three stones, a little uneven, worn down at the middle, on a rubble footing.
+    # The stones have the one-step hardened bevel (box1: it reads as the rounded edge the two-step one gave, the
+    # side course's joints as before, at 44 triangles a stone against 108), and the footing is one stepped block under
+    # them all, unbevelled (seen only in the hairline gaps between stones and, should the wall behind fall, as a plain
+    # face: nine bevelled boxes there had cost 900 triangles)
     st = []
+    core = [(0.0, -0.3)]
     for k in range(9):
         z0, z1, top = k * 0.62, (k + 1) * 0.62, (k + 1) * 0.4
         cuts = [-0.55] + sorted(rnd.uniform(-0.25, 0.25) for _ in range(rnd.choice((1, 2)))) + [0.55]
         for a, b in zip(cuts, cuts[1:]):
             h = top + rnd.uniform(-0.025, 0.02)
-            ob = box(((a + b) / 2, (h - 0.35 + h) / 2 - 0.0, (z0 + z1) / 2 + rnd.uniform(-0.02, 0.02)), (b - a - 0.02, 0.35, z1 - z0 - 0.015), 0.04, seg=2)
+            ob = box1(((a + b) / 2, (h - 0.35 + h) / 2 - 0.0, (z0 + z1) / 2 + rnd.uniform(-0.02, 0.02)), (b - a - 0.02, 0.35, z1 - z0 - 0.015), 0.04)
             displace_noise(ob, 0.012, 9.0, seed=k * 7 + int(a * 100))
             st.append(ob)
-        st.append(box((0, (top - 0.35) / 2 - 0.15, (z0 + z1) / 2), (1.06, max(0.1, top - 0.35 + 0.3), z1 - z0), 0.02))   # the rubble core under it
+        core += [(z0, top - 0.35), (z1, top - 0.35)]                                                  # the rubble core under it
+    core.append((9 * 0.62, -0.3))
+    st.append(plate(core, 'x', -0.53, 0.53))
     for k in range(9):                                                                               # the open side: coursed stones following the steps
         for c in range(k + 1):
             y0 = -0.2 + c * 0.4 if c else -0.2
-            ob = box((0.5 + rnd.uniform(-0.02, 0.03), y0 + 0.2 + (0.1 if c == 0 else 0), k * 0.62 + 0.31 + rnd.uniform(-0.03, 0.03)),
-                     (0.14 + rnd.uniform(0.0, 0.05), 0.38 + (0.2 if c == 0 else 0), 0.6 - rnd.uniform(0.0, 0.05)), 0.035)
+            ob = box1((0.5 + rnd.uniform(-0.02, 0.03), y0 + 0.2 + (0.1 if c == 0 else 0), k * 0.62 + 0.31 + rnd.uniform(-0.03, 0.03)),
+                      (0.14 + rnd.uniform(0.0, 0.05), 0.38 + (0.2 if c == 0 else 0), 0.6 - rnd.uniform(0.0, 0.05)), 0.035)
             displace_noise(ob, 0.012, 8.0, seed=100 + k * 10 + c); st.append(ob)
     part('fort_stairs', *st)
     AO['fort_stairs'] = (0.5, 0.45)
+    # far off, their outline: one block stepped to the treads' tops, from the wall out over the side course
+    outline = [(0.0, -0.3)] + [p for k in range(9) for p in ((k * 0.62, (k + 1) * 0.4), ((k + 1) * 0.62, (k + 1) * 0.4))] + [(9 * 0.62, -0.3)]
+    LOD_BUILT['fort_stairs'] = {2: [plate(outline, 'x', -0.55, 0.58)]}
 
 # ================================================================= CABLE CAR STATION (alpine)
 # Its own building (map.cableLines[].stations; colliders in shared/map.js): 9 m square, origin at the middle of its
