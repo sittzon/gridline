@@ -142,6 +142,7 @@ document.addEventListener('keydown', (e) => {
   else if (e.key === 'n') toggle('names');
   else if (e.key === 'f') toggle('trees');
   else if (e.key === '0') view.fit();
+  else if (e.key === 'h') showTab(!hist.open);
   else if (e.key === 'ArrowUp') { e.preventDefault(); switchTo(stepMatch(st, -1)); }
   else if (e.key === 'ArrowDown') { e.preventDefault(); switchTo(stepMatch(st, 1)); }
 });
@@ -268,12 +269,87 @@ function renderRosters() {
   }
 }
 
+// ---------------- the history (server/history.js): who played, when, how long ----------------
+const hist = { open: false, days: 30, data: null, at: 0 };
+function showTab(history) {
+  hist.open = history;
+  $('history').hidden = !history;
+  $('tabBattle').classList.toggle('on', !history); $('tabHistory').classList.toggle('on', history);
+  if (history) loadHistory();
+}
+$('tabBattle').addEventListener('click', () => showTab(false));
+$('tabHistory').addEventListener('click', () => showTab(true));
+for (const b of document.querySelectorAll('.ranges button')) b.addEventListener('click', () => {
+  hist.days = Number(b.dataset.days);
+  for (const x of document.querySelectorAll('.ranges button')) x.classList.toggle('on', x === b);
+  loadHistory();
+});
+async function loadHistory() {
+  try {
+    const r = await fetch(`/api/history?days=${hist.days}&tz=${-new Date().getTimezoneOffset()}`, { cache: 'no-store' });
+    if (r.status === 401) return showLogin('signed out');
+    hist.data = await r.json(); hist.at = Date.now();
+  } catch (e) { $('hNote').textContent = `history unavailable: ${e.message}`; return; }
+  renderHistory();
+}
+const dur = (secs) => (secs >= 3600 ? `${Math.floor(secs / 3600)} h ${String(Math.round(secs / 60) % 60).padStart(2, '0')} min` : `${Math.max(1, Math.round(secs / 60))} min`);
+const when = (t) => { const d = new Date(t), today = new Date().toDateString() === d.toDateString(); return today ? `today ${d.toTimeString().slice(0, 5)}` : `${d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })} ${d.toTimeString().slice(0, 5)}`; };
+// one series of bars: values, a label and tooltip per bar
+function bars(el, vals, { tip, axis, highlight = -1 }) {
+  el.replaceChildren();
+  const max = Math.max(1, ...vals);
+  vals.forEach((v, i) => {
+    const b = h('div', 'b' + (i === highlight ? ' today' : '')), bar = h('i');
+    bar.style.height = `${(100 * v / max).toFixed(1)}%`;
+    b.append(bar);
+    b.addEventListener('mousemove', (e) => { const t = $('tip'), r = $('history').closest('.mapPane').getBoundingClientRect(); t.textContent = tip(i); t.style.left = `${e.clientX - r.left + 12}px`; t.style.top = `${e.clientY - r.top - 28}px`; t.hidden = false; });
+    b.addEventListener('mouseleave', () => { $('tip').hidden = true; });
+    el.append(b);
+  });
+  const ax = h('div', 'axis', axis.map((a) => span(null, a)));
+  el.nextElementSibling?.classList.contains('axis') ? el.nextElementSibling.replaceWith(ax) : el.after(ax);
+}
+function renderHistory() {
+  const d = hist.data; if (!d) return;
+  const T = d.totals;
+  $('hNote').textContent = d.enabled === false ? 'recording is off on this server (HISTORY=0, or its folder can’t be written)' : `since ${new Date(d.from).toLocaleDateString()} · updated ${new Date(hist.at).toTimeString().slice(0, 5)}`;
+  const tile = (k, v, sub = '') => h('div', 'tile', [h('div', 'k', k), h('div', 'v', v), sub ? h('div', 's', sub) : '']);
+  $('hTiles').replaceChildren(
+    tile('Players', T.players, 'different names'),
+    tile('Sessions', T.sessions),
+    tile('Play time', `${T.hours} h`),
+    tile('A session', `${T.medianMin} min`, `median · mean ${T.meanMin} min`),
+    tile('Most at once', T.peak, T.peakAt ? when(T.peakAt) : ''),
+    tile('Online now', T.online),
+  );
+  const days = d.byDay, n = days.length;
+  bars($('hDays'), days.map((x) => x.players), {
+    highlight: n - 1,
+    tip: (i) => { const x = days[i]; return `${new Date(x.day + 'T12:00').toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })} · ${x.players} player${x.players === 1 ? '' : 's'} · ${x.sessions} session${x.sessions === 1 ? '' : 's'} · ${x.hours} h · most at once ${x.peak}`; },
+    axis: n > 1 ? [days[0].day.slice(5), days[Math.floor(n / 2)].day.slice(5), 'today'] : ['today'],
+  });
+  bars($('hHours'), d.byHour, { tip: (i) => `${String(i).padStart(2, '0')}:00–${String((i + 1) % 24).padStart(2, '0')}:00 · ${d.byHour[i]} player-hours`, axis: ['00', '06', '12', '18', '24'] });
+  const P = $('hPlayers');
+  P.replaceChildren(h('tr', null, [h('th', null, 'name'), h('th', 'num', 'sessions'), h('th', 'num', 'time'), h('th', 'num', 'K/D'), h('th', null, 'last seen')]));
+  for (const p of d.players.slice(0, 40)) P.append(h('tr', null, [h('td', 'name', p.name), h('td', 'num', p.sessions), h('td', 'num', dur(p.secs)), h('td', 'num', `${p.kills}/${p.deaths}`), h('td', p.live ? 'live' : 'dim', p.live ? 'playing now' : when(p.last))]));
+  if (!d.players.length) P.append(h('tr', null, h('td', 'dim', 'nobody yet')));
+  const R = $('hRecent');
+  R.replaceChildren(h('tr', null, [h('th', null, 'from'), h('th', null, 'name'), h('th', 'num', 'played'), h('th', null, 'map'), h('th', 'num', 'K/D'), h('th', 'num', 'score'), h('th', null, 'ended')]));
+  for (const s of d.recent) {
+    const tr = h('tr', null, [h('td', 'dim', when(s.start)), h('td', 'name', s.name), h('td', 'num', dur(s.secs)), h('td', 'dim', s.level ? levelLabel(s.level).toLowerCase().replace(/^\d+ · /, '') : ''), h('td', 'num', `${s.kills ?? 0}/${s.deaths ?? 0}`), h('td', 'num', s.score ?? 0), h('td', s.live ? 'live' : 'dim', s.live ? 'playing' : s.why || '')]);
+    tr.title = `${s.name} · ${s.matchName}${s.house ? '' : ' (player-made)'} · ${new Date(s.start).toLocaleString()} – ${s.live ? 'now' : new Date(s.end).toLocaleTimeString()}${s.away > 60 ? ` · ${dur(s.away)} of it away (dropped, came back)` : ''}`;
+    R.append(tr);
+  }
+  if (!d.recent.length) R.append(h('tr', null, h('td', 'dim', 'no sessions in this range')));
+}
+setInterval(() => { if (hist.open && !$('app').hidden) loadHistory(); }, 30000);
+
 // ---------------- the frame ----------------
 function frame() {
   view.draw(st);
   const tip = $('tip');
-  if (view.hover && view.pointer) { tip.textContent = view.tipFor(st, view.hover); tip.style.left = `${view.pointer[0] + 14}px`; tip.style.top = `${view.pointer[1] + 10}px`; tip.hidden = false; }
-  else tip.hidden = true;
+  if (!hist.open && view.hover && view.pointer) { tip.textContent = view.tipFor(st, view.hover); tip.style.left = `${view.pointer[0] + 14}px`; tip.style.top = `${view.pointer[1] + 10}px`; tip.hidden = false; }
+  else if (!hist.open) tip.hidden = true;
   $('mapStatus').textContent = st.map ? '' : st.conn;
   requestAnimationFrame(frame);
 }

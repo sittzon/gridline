@@ -52,8 +52,9 @@ const SWEEP_TICKS = 60;
 export class Lobby {
   // idleMs: a match nobody has been connected to (no player's socket, no viewer) for this long stops being stepped until
   // someone connects - bots, clock and weather wait where they were - so an empty server idles (0: always stepped)
-  constructor({ maps = new MapFiles(), log = console.log, caps = {}, house = null, mapsDir = null, idleMs = 0 } = {}) {
+  constructor({ maps = new MapFiles(), log = console.log, caps = {}, house = null, mapsDir = null, idleMs = 0, history = null } = {}) {
     this.idleMs = idleMs;
+    this.history = history;   // play sessions on disk (server/history.js): each match's humans joining and leaving
     this.mapsDir = mapsDir;   // saved maps (maps/<slug>.glmap) a match may be made on: any there, read when chosen
     this.maps = maps;
     this.log = log;
@@ -82,6 +83,7 @@ export class Lobby {
       ip, created: Date.now(), faults: [], emptySince: 0,
     };
     this.matches.set(id, match);
+    game.onSession = (kind, p, why) => this.history?.session(kind, p, match, why);
     game.onMatchOver = (w) => this.end(match, `${TEAM_NAMES[w]} won the match ${game.series[w]}–${game.series[1 - w]}`);   // after the match-won card: everyone back to the title
     if (!house) {   // a player-made match has a match commander (server/commands.js): the lobby's part of their commands
       game.commandable = true;

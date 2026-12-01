@@ -22,6 +22,7 @@ services:
     read_only: true
     volumes:
       - telemetry:/app/telemetry   # device performance samples (server/telemetry.js; TELEMETRY: "0" turns them off)
+      - history:/app/history       # who played, when and how long (server/history.js; the commanders' History view)
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     deploy:
@@ -31,3 +32,4 @@ services:
 
 volumes:
   telemetry:
+  history:

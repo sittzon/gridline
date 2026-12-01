@@ -28,6 +28,7 @@ npm test                              # integration, prediction-determinism and 
 | `WEATHER` | dynamic | `dynamic` (fronts roll through), `clear`, `overcast`, `rain` or `storm` |
 | `ADMIN_TOKEN` | – | The secret for the commander's admin commands and stats, 16+ characters. Unset: the server makes `.admin-token` in the checkout and the commander reads it. In the read-only container admin is off unless this is set. Through an SSH tunnel, give the commander the server's |
 | `ADMIN_PORT` | – | The **web commander** (the terminal commander's view and commands as a page): its own port, signed in with `ADMIN_TOKEN`. Never route it through the public proxy; publish it on the host's loopback (`127.0.0.1:8099:8099` in Docker) and open `http://localhost:8099`. `ADMIN_HOST` sets the address it listens on (default `HOST`) |
+| `HISTORY_DIR` | `history/` | Where the play history is kept (who played, when, for how long: one line per session, names only, no addresses): the commanders' History view (`h` in the terminal one, the web commander's History tab). A Docker volume in `docker-compose.yml`. `HISTORY=0` turns it off |
 | `BOT_DIFFICULTY` | 25 | Starting bot skill, 0–100 (reaction time, aim error, awareness). Changed only from the terminal commander (`npm run commander`, key `b`) |
 
 Each client downloads the map the server built at `/maps/` (about 0.2–0.7 MB compressed, once per map), so a proxy must pass that path through like the rest.

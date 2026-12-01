@@ -199,7 +199,7 @@ test('the commander picks any saved map, as it is on disk now', async () => {
   const { spawn } = await import('node:child_process');
   const port = 21000 + Math.floor(Math.random() * 900), token = 'savedmaps-commander-test-token', maps = join(dir, 'picked');
   mkdirSync(maps, { recursive: true });
-  const proc = spawn(process.execPath, ['server/index.js'], { env: { ...process.env, PORT: String(port), HOST: '127.0.0.1', DEV: '1', BOTS: '0', LEVELS: '1337', MAPS_DIR: maps, ADMIN_TOKEN: token }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const proc = spawn(process.execPath, ['server/index.js'], { env: { ...process.env, HISTORY: '0', PORT: String(port), HOST: '127.0.0.1', DEV: '1', BOTS: '0', LEVELS: '1337', MAPS_DIR: maps, ADMIN_TOKEN: token }, stdio: ['ignore', 'pipe', 'pipe'] });
   try {
     await new Promise((res, rej) => { proc.stdout.on('data', (d) => { if (String(d).includes('listening')) res(); }); proc.on('exit', (c) => rej(new Error(`server exited ${c}`))); });
     const admin = async (body) => (await fetch(`http://127.0.0.1:${port}/api/admin`, { method: 'POST', headers: { 'X-Gridline-Admin': token }, body: JSON.stringify(body) })).json();
@@ -234,7 +234,7 @@ test('the commander’s reset reads the saved map being played again', async () 
   const port = 21000 + Math.floor(Math.random() * 900), token = 'savedmaps-reset-test-token-0123', maps = join(dir, 'reset');
   mkdirSync(maps, { recursive: true });
   writeFileSync(join(maps, 'edited.glmap'), save('18', 'edited').bytes);
-  const proc = spawn(process.execPath, ['server/index.js'], { env: { ...process.env, PORT: String(port), HOST: '127.0.0.1', DEV: '1', BOTS: '0', LEVELS: 'map:edited', MAPS_DIR: maps, ADMIN_TOKEN: token }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const proc = spawn(process.execPath, ['server/index.js'], { env: { ...process.env, HISTORY: '0', PORT: String(port), HOST: '127.0.0.1', DEV: '1', BOTS: '0', LEVELS: 'map:edited', MAPS_DIR: maps, ADMIN_TOKEN: token }, stdio: ['ignore', 'pipe', 'pipe'] });
   try {
     await new Promise((res, rej) => { proc.stdout.on('data', (d) => { if (String(d).includes('listening')) res(); }); proc.on('exit', (c) => rej(new Error(`server exited ${c}`))); });
     const admin = async (body) => (await fetch(`http://127.0.0.1:${port}/api/admin`, { method: 'POST', headers: { 'X-Gridline-Admin': token }, body: JSON.stringify(body) })).json();

@@ -132,6 +132,7 @@ function startLocal() {
       PORT: String(port),
       HOST: host,
       TELEMETRY_DIR: process.env.TELEMETRY_DIR || path.join(data, 'telemetry'),
+      HISTORY_DIR: process.env.HISTORY_DIR || path.join(data, 'history'),
       ADMIN_TOKEN: process.env.ADMIN_TOKEN || crypto.randomBytes(24).toString('hex'),
       SERVER_NAME: process.env.SERVER_NAME || computerName(),   // what others' apps list it as (server/discovery.js)
     };

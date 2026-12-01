@@ -20,6 +20,7 @@ import { DEFAULT_ROTATION } from './rotation.js';   // (server/rotation.js: whic
 import { STATIC_MOUNTS, STATIC_SW, staticCacheDir } from './static-files.js';
 import { startDiscovery, DISCOVERY_PORT } from './discovery.js';
 import { startAdminWeb } from './admin-web.js';
+import { createHistory } from './history.js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const env = process.env;
@@ -70,7 +71,9 @@ const caps = Object.fromEntries(Object.entries({ matches: cap('MAX_MATCHES'), hu
 // IDLE_PAUSE: seconds with nobody connected (no player, no title-screen viewer) before a match stops being stepped
 // until someone connects (default 15; 0 keeps every battle running)
 const idleMs = Math.max(0, Number(env.IDLE_PAUSE ?? 15)) * 1000;
-const lobby = new Lobby({ log, caps, house: houseOptions, mapsDir, idleMs });   // (any saved map in maps/ can be chosen for a new match)
+// who played, when and how long (server/history.js): the commanders' History view. HISTORY_DIR moves it, HISTORY=0 off
+const history = createHistory({ dir: env.HISTORY_DIR || join(ROOT, 'history'), enabled: env.HISTORY !== '0', log });
+const lobby = new Lobby({ log, caps, house: houseOptions, mapsDir, idleMs, history });   // (any saved map in maps/ can be chosen for a new match)
 const game = (() => { try { return new Game({ ...houseOptions, maps: lobby.maps }); } catch (e) { console.error(`gridline: ${e.message}`); process.exit(1); } })();   // (a seed above SEED_MAX, an unknown level)
 lobby.add(game, { house: true });
 
@@ -124,6 +127,12 @@ function statsFor(id) {
     spawnDeaths: [...game.spawnDeaths.values()], lastRound: game.lastRound ?? null, botDifficulty: Math.round(game.botDifficulty * 100), seedMax: game.seedMax, muted: [...game.players.values()].filter((p) => p.muted).map((p) => p.id), protocol: game.info().version, env: game.env.admin(), lan: HOST === '127.0.0.1' || HOST === 'localhost' ? [] : lanAddresses(PORT) }];
 }
 
+// the history summary: ?days= (1-400, default 30), ?tz= the viewer's minutes east of UTC
+function historyFor(q) {
+  const days = Math.max(1, Math.min(400, Number(q.get('days')) || 30)), tz = Math.max(-840, Math.min(840, Number(q.get('tz')) || 0));
+  return { enabled: history.enabled, ...history.summary({ days, tz }) };
+}
+
 function handleRequest(req, res) {
   const pathname = requestPath(req);
   if (pathname === null) { res.writeHead(400); return res.end(); }
@@ -133,6 +142,11 @@ function handleRequest(req, res) {
     if (!fromLocalTool(req, admin)) { res.writeHead(404); return res.end(); }
     const [status, body] = statsFor(new URL(req.url, 'http://x').searchParams.get('match') || null);
     return sendJson(res, status, body);
+  }
+  // the play history for the commanders (server/history.js): loopback and the admin secret
+  if (pathname === '/api/history') {
+    if (!fromLocalTool(req, admin)) { res.writeHead(404); return res.end(); }
+    return sendJson(res, 200, historyFor(new URL(req.url, 'http://x').searchParams));
   }
   // admin commands from tools/commander.js (loopback, the secret, never from a browser: fieldkit/server/http.js)
   if (pathname === '/api/admin') return adminRoute(req, res, { ...admin, handle: adminCommand });
@@ -167,6 +181,7 @@ const sockets = { count: () => endpoints.reduce((n, e) => n + e.count(), 0) };
 // ---------------- fixed-step game loop ----------------
 const loop = startLoop({ rate: TICK_RATE, step: () => lobby.update(), bytes: () => lobby.bytesTotal(), log });
 
+setInterval(() => history.checkpoint([...lobby.matches.values()]), 60000).unref();
 setInterval(() => {
   const i = game.info();
   log(`[stats] matches=${lobby.matches.size} players=${i.players} humans=${i.humans} tick=${i.tick} time=${i.time}h rain=${i.rain} vehicles=${i.vehicles} avgTick=${loop.takeAverage().toFixed(2)}ms out=${(game.stats.bytesOut / 1024 / 60).toFixed(1)}KB/s${game.stats.bytesFull ? ` (snapshots ${Math.round(100 - game.stats.bytesSnap / game.stats.bytesFull * 100)}% smaller as deltas)` : ''} tickets=${i.tickets.join('/')}`);
@@ -179,7 +194,7 @@ server.listen(PORT, HOST, () => log(`[http] Gridline listening on http://${HOST}
 if (env.ADMIN_PORT && Number(env.ADMIN_PORT) === PORT) { console.error('gridline: ADMIN_PORT must differ from PORT (the web commander has a port of its own)'); process.exit(1); }
 const adminWeb = env.ADMIN_PORT ? startAdminWeb({
   port: Number(env.ADMIN_PORT), host: env.ADMIN_HOST || HOST, token: admin.token, log,
-  stats: statsFor, command: adminCommand,
+  stats: statsFor, command: adminCommand, history: historyFor,
   serveStatic: (req, res, pathname) => statics.serve(req, res, pathname),
   serveMap: (req, res, pathname) => lobby.maps.serve(req, res, pathname, SECURITY_HEADERS),
   onSocket: (ws, ip) => lobby.handleConnection(ws, ip),
@@ -193,6 +208,7 @@ const discovery = env.DISCOVERY !== '0' && !/^(127\.|localhost$|::1$)/.test(HOST
 
 function shutdown(sig) {
   log(`[sys] ${sig} received, shutting down`);
+  history.close();
   lobby.closeAll('Server restarting — reconnecting shortly');
   server.close(); tlsServer?.close(); discovery?.close(); adminWeb?.close();
   setTimeout(() => process.exit(0), 300).unref();

@@ -25,7 +25,8 @@ COPY tools/web-commander ./tools/web-commander
 # restart) then reads them back instead of brotli-compressing ~31 MB at max quality, ~1 min of a whole core
 RUN node tools/precompress.js
 # performance telemetry (server/telemetry.js) is written here: a volume in docker-compose.yml (the root is read-only)
-RUN mkdir -p /app/telemetry && chown node /app/telemetry
+# and the play history (server/history.js: who played, when, how long; the commanders' History view)
+RUN mkdir -p /app/telemetry /app/history && chown node /app/telemetry /app/history
 
 USER node
 EXPOSE 8080

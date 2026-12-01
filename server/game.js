@@ -101,6 +101,7 @@ export class Game {
     // and after its card the match is over (onMatchOver: the lobby ends it). 0: no series (house matches, tests)
     this.roundsToWin = Math.max(0, Math.min(5, roundsToWin | 0));
     this.series = [0, 0]; this.matchWinner = -1; this.onMatchOver = null; this.matchDone = false;
+    this.onSession = null;   // (kind 'join' | 'away' | 'back' | 'leave', player, why): a human's play session (server/history.js, wired by the lobby)
     // the match commander (server/commands.js; player-made matches only: the lobby sets commandable and matchHooks)
     this.commandable = false; this.commander = -1; this.commandOffer = null; this.handoverDue = false;
     this.matchHooks = null; this.onNoCommander = null; this.heavyAt = 0;
@@ -242,9 +243,10 @@ export class Game {
     this.rosterDirty = true;
     return true;
   }
-  removePlayer(p) {
+  removePlayer(p, why = 'left') {
     this.leaveVehicle(p, false);
     this.players.delete(p.id);
+    if (!p.bot) this.onSession?.('leave', p, why);
     if (p.id === this.commander) { this.commander = -1; this.handoverDue = true; this.rosterDirty = true; }   // (update starts the offers)
     this.vote?.votes.delete(p.id);
     const o = this.commandOffer;
@@ -343,6 +345,7 @@ export class Game {
       if (player && player.conn === ws) {
         player.conn = null;
         player.disconnectedAt = Date.now();
+        this.onSession?.('away', player);
         this.log(`[net] ${player.name} disconnected (grace period)`);
       }
     });
@@ -364,7 +367,7 @@ export class Game {
     if (!p) return null;
     if (ban) { if (p.token) this.bans.tokens.add(p.token); if (p.ip) this.bans.ips.set(p.ip, Date.now() + 10 * 60000); }   // (the address only a while: others may share it)
     if (p.conn) { const ws = p.conn; p.conn = null; try { this.sendKick(ws, reason); } catch { /* socket gone */ } }
-    this.removePlayer(p);
+    this.removePlayer(p, 'kicked');
     this.log(`[admin] kicked ${p.name}${p.bot ? ' (bot)' : ''}`);
     if (!p.bot) this.chat(-1, `${p.name} was kicked`);
     this.balanceBots();
@@ -428,6 +431,7 @@ export class Game {
     if (p) {
       if (p.conn && p.conn !== ws) { try { p.conn.close(4004, 'replaced by new session'); } catch { /* ignore */ } }
       p.name = name;
+      if (p.disconnectedAt) this.onSession?.('back', p);
       this.log(`[net] ${name} resumed session (${ip})`);
     } else {
       if ((token && this.bans.tokens.has(token)) || (this.bans.ips.get(ip) ?? 0) > Date.now()) { this.sendKick(ws, 'You were removed from this match'); return null; }
@@ -442,6 +446,7 @@ export class Game {
       this.log(`[net] ${name} joined as #${p.id} ${TEAM_NAMES[p.team].toLowerCase()} (${ip})`);
       this.chat(-1, `${name} joined ${p.team === 0 ? 'NORTH' : 'SOUTH'}`);
       p.fresh = true;
+      this.onSession?.('join', p);
     }
     p.conn = ws;
     p.disconnectedAt = 0;
@@ -2281,6 +2286,7 @@ export class Game {
   // the match is over (server/lobby.js): everyone in it gets the reason and goes back to the title; its map files
   // are let go
   close(reason = 'The match has ended') {
+    for (const p of this.players.values()) if (!p.bot) this.onSession?.('leave', p, 'match ended');
     for (const p of [...this.players.values(), ...this.spectators]) {
       if (!p.conn) continue;
       const ws = p.conn; p.conn = null;

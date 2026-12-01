@@ -123,6 +123,10 @@ function frame() {
     lines.push(fg(YELLOW) + ' GRIDLINE COMMANDER ' + fg(DIM) + `· ${HOST} · ${st.conn}` + '\x1b[0m');
     return paint(lines, rows);
   }
+  if (st.history) {   // h: the play history in place of the map and sidebar
+    for (const l of historyLines(Math.min(cols - 2, 110), rows - 2)) lines.push(' ' + l);
+    return footer(lines, cols, rows);
+  }
   if (!st.showMap) {   // map view off: the sidebar alone, wider
     for (const l of sidebar(Math.max(side, Math.min(cols - 2, 72)), rows - 2)) lines.push(' ' + l);
     return footer(lines, cols, rows);
@@ -178,8 +182,8 @@ function footer(lines, cols, rows) {
   if (st.confirm) lines.push(fg(YELLOW) + '\x1b[1m ' + st.confirm.text + ' (y/n)\x1b[22m' + '\x1b[0m');
   else if (st.cmd !== null) lines.push(fg(YELLOW) + ' › ' + fg(TEXT) + st.cmd + '\x1b[7m \x1b[27m' + fg(DIM) + '   ' + cmdHint(st, st.cmd) + '\x1b[0m');
   else {   // keys first (they matter most), then the legend if there's room
-    const keys = [[':', 'cmd (Tab completes)'], ['↑ ↓', 'match'], ...(st.showMap ? [['n', 'names'], ['f', 'trees']] : []), ['v', 'map view'], ['q', 'quit']];
-    const plain = ' ' + keys.map(([a, b]) => `${a} ${b}`).join('  '), legend = !st.showMap ? '' : '   ● soldier ✦ firing T J H vehicles × wreck';
+    const keys = st.history ? [['h', 'back'], ['1 7 3 9', '24 h / 7 / 30 / 90 days'], ['q', 'quit']] : [[':', 'cmd (Tab completes)'], ['↑ ↓', 'match'], ...(st.showMap ? [['n', 'names'], ['f', 'trees']] : []), ['v', 'map view'], ['h', 'history'], ['q', 'quit']];
+    const plain = ' ' + keys.map(([a, b]) => `${a} ${b}`).join('  '), legend = !st.showMap || st.history ? '' : '   ● soldier ✦ firing T J H vehicles × wreck';
     lines.push(' ' + keys.map(([a, b]) => fg(YELLOW) + a + fg(DIM) + ' ' + b).join('  ') + fg(DIM) + (plain.length + legend.length <= cols ? legend : '') + '\x1b[0m');
   }
   paint(lines, rows);
@@ -257,6 +261,53 @@ function paint(lines, rows) {
   if (s) out.write(s);
 }
 
+// ---------------- h: the play history (server/history.js) ----------------
+async function pollHistory() {
+  const h = st.history; if (!h) return;
+  try {
+    const r = await fetch(`http://${HOST}/api/history?days=${h.days}&tz=${-new Date().getTimezoneOffset()}`, { headers: adminHeaders(), redirect: 'error', signal: AbortSignal.timeout(3000) });
+    h.data = r.ok ? await r.json() : { error: r.status === 404 ? 'refused: localhost only, with the admin secret' : `HTTP ${r.status}` };
+  } catch (e) { h.data = { error: e.message }; }
+  frame();
+}
+setInterval(() => { if (st.history) pollHistory(); }, 30000);
+const dur = (secs) => (secs >= 3600 ? `${Math.floor(secs / 3600)}h${String(Math.round(secs / 60) % 60).padStart(2, '0')}` : `${Math.max(1, Math.round(secs / 60))}m`);
+const when = (t) => { const d = new Date(t); return `${d.toDateString() === new Date().toDateString() ? 'today ' : d.toISOString().slice(5, 10) + ' '}${d.toTimeString().slice(0, 5)}`; };
+function historyLines(w, maxRows) {
+  const L = [], add = (s = '') => L.push(s + '\x1b[0m'), hdr = (s) => add(fg(YELLOW) + '\x1b[1m' + s + '\x1b[22m');
+  const h = st.history, d = h.data;
+  hdr(`WHO PLAYED · last ${h.days === 1 ? '24 hours' : `${h.days} days`}`);
+  if (!d) { add(fg(DIM) + 'loading…'); return L; }
+  if (d.error) { add(fg(RED) + d.error); return L; }
+  if (d.enabled === false) add(fg(YELLOW) + 'recording is off on this server (HISTORY=0, or its folder can’t be written)');
+  const T = d.totals;
+  add(fg(TEXT) + `players ${T.players} · sessions ${T.sessions} · play time ${T.hours} h · a session ${T.medianMin} min (median) · most at once ${T.peak}${T.peakAt ? fg(DIM) + ` (${when(T.peakAt)})` : ''}` + fg(TEXT) + ` · online ${T.online}`);
+  add();
+  // day by day, newest last, as bars of players
+  const days = d.byDay.slice(-Math.max(3, Math.min(d.byDay.length, Math.floor((maxRows - 6) / 2.4)))), maxP = Math.max(1, ...days.map((x) => x.players)), bw = Math.max(10, w - 44);
+  hdr('DAY        PLAYERS' + ' '.repeat(Math.max(1, bw - 7)) + '  SESSIONS  HOURS  PEAK');
+  for (const x of days) {
+    const n = Math.round(bw * x.players / maxP);
+    add(fg(DIM) + x.day.slice(5) + '  ' + fg(TEXT) + String(x.players).padStart(3) + ' ' + fg([143, 169, 196]) + '█'.repeat(n) + ' '.repeat(bw - n) + fg(TEXT) + String(x.sessions).padStart(9) + String(x.hours).padStart(7) + String(x.peak).padStart(6));
+  }
+  add();
+  // hours of day: one row of block heights
+  const blocks = ' ▁▂▃▄▅▆▇█', maxH = Math.max(0.001, ...d.byHour);
+  add(fg(TEXT) + 'hour of day  ' + fg([143, 169, 196]) + d.byHour.map((v) => blocks[Math.round(8 * v / maxH)].repeat(2)).join(''));
+  add(fg(DIM) + '             ' + '00          06          12          18        23');
+  add();
+  const left = Math.max(2, maxRows - L.length - 3), nP = Math.min(d.players.length, Math.ceil(left / 2)), nR = Math.max(0, left - nP - 2);
+  hdr('PLAYERS          SESSIONS     TIME    K/D      LAST SEEN');
+  for (const p of d.players.slice(0, nP)) add(fg(TEXT) + pad(p.name, 16) + String(p.sessions).padStart(9) + dur(p.secs).padStart(9) + `${p.kills}/${p.deaths}`.padStart(9) + '   ' + (p.live ? fg([140, 200, 120]) + 'playing now' : fg(DIM) + when(p.last)));
+  if (!d.players.length) add(fg(DIM) + 'nobody yet');
+  if (nR > 0) {
+    add();
+    hdr('LATEST SESSIONS');
+    for (const s of d.recent.slice(0, nR)) add(fg(DIM) + when(s.start).padEnd(12) + fg(TEXT) + pad(s.name, 14) + dur(s.secs).padStart(6) + fg(DIM) + '  ' + pad(s.level ? levelLabel(s.level).toLowerCase() : '', 22) + fg(TEXT) + `${s.kills ?? 0}/${s.deaths ?? 0}`.padStart(7) + fg(s.live ? [140, 200, 120] : DIM) + '  ' + (s.live ? 'playing' : s.why || ''));
+  }
+  return L;
+}
+
 // ---------------- commands (parsed in tools/commander-core.js) ----------------
 function typeKey(c) {
   if (c === '\x1b') st.cmd = null;                                   // Esc
@@ -304,6 +355,8 @@ if (process.stdin.isTTY) {
     if (c === 'q') process.exit(0);
     if (c === 'n' && st.showMap) { st.names = !st.names; savePrefs(); }   // (map keys: only while the map is shown)
     if (c === 'f' && st.showMap) { st.trees = !st.trees; savePrefs(); }
+    if (c === 'h') { st.history = st.history ? null : { days: st.historyDays || 30, data: null }; if (st.history) pollHistory(); prevLines = []; out.write('\x1b[2J'); }
+    if (st.history && '1739'.includes(c) && c.length === 1) { st.historyDays = st.history.days = { 1: 1, 7: 7, 3: 30, 9: 90 }[c]; pollHistory(); }
     if (c === 'v') { st.showMap = !st.showMap; savePrefs(); prevLines = []; out.write('\x1b[2J'); }
     if (c === '\x1b[A' || c === '\x1bOA') switchMatch(-1);   // up arrow (normal or application cursor mode)
     if (c === '\x1b[B' || c === '\x1bOB') switchMatch(1);    // down arrow

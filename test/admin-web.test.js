@@ -5,6 +5,11 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import http from 'node:http';
 import { randomBytes } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { C, S, Writer, Reader, readMapOffer, mapReady } from '../shared/protocol.js';
+import { PROTOCOL_VERSION } from '../shared/constants.js';
 import { sessionFor } from '../server/admin-web.js';
 import { newState, parseCommand, complete, commandBody } from '../tools/commander-core.js';
 
@@ -13,16 +18,17 @@ const ADMIN_TOKEN = randomBytes(24).toString('base64url');
 const B = `http://127.0.0.1:${ADMIN}`;
 const WEB = { 'Content-Type': 'application/json', 'X-Gridline-Web': '1' };
 let proc, cookie;
+const HISTORY_DIR = mkdtempSync(join(tmpdir(), 'gl-history-'));
 
 before(async () => {
-  proc = spawn(process.execPath, ['server/index.js'], { env: { ...process.env, PORT: String(PORT), ADMIN_PORT: String(ADMIN), HOST: '127.0.0.1', BOTS: '4', ADMIN_TOKEN, DISCOVERY: '0' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  proc = spawn(process.execPath, ['server/index.js'], { env: { ...process.env, PORT: String(PORT), ADMIN_PORT: String(ADMIN), HOST: '127.0.0.1', BOTS: '4', ADMIN_TOKEN, DISCOVERY: '0', HISTORY_DIR }, stdio: ['ignore', 'pipe', 'pipe'] });
   await new Promise((res, rej) => {
     let out = '';
     proc.stdout.on('data', (d) => { out += d; if (out.includes('listening') && out.includes('web commander on')) res(); });
     proc.on('exit', (c) => rej(new Error('server exited ' + c)));
   });
 });
-after(() => proc.kill('SIGTERM'));
+after(() => { proc.kill('SIGTERM'); rmSync(HISTORY_DIR, { recursive: true, force: true }); });
 
 // an upgrade to /ws on the admin port: its status (101 when let in)
 function upgrade(headers) {
@@ -90,4 +96,28 @@ test('commands parse the same for both commanders', () => {
   assert.equal(complete(st, 'kick Vip').line, 'kick Viper');
   st.match = { id: 2 };
   assert.deepEqual(commandBody(st, { cmd: 'start' }), { cmd: 'start', match: 2 });
+});
+
+test('the history: a player joining shows online, and a kick ends their session', async () => {
+  const get = async () => (await fetch(`${B}/api/history?days=1`, { headers: { Cookie: cookie } })).json();
+  assert.equal((await fetch(`${B}/api/history`)).status, 401);
+  const before = await get();
+  assert.equal(before.enabled, true);
+  const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws`);
+  ws.binaryType = 'arraybuffer';
+  let id = -1;
+  ws.onmessage = (e) => { const r = new Reader(e.data), t = r.u8(); if (t === S.MAP) ws.send(mapReady(readMapOffer(r).hash)); else if (t === S.WELCOME) id = r.u8(); };
+  await new Promise((res) => { ws.onopen = () => { ws.send(new Writer().u8(C.HELLO).u16(PROTOCOL_VERSION).str('').str('Historian').u8(0).bytes()); res(); }; });
+  for (let i = 0; i < 50 && id < 0; i++) await new Promise((r) => setTimeout(r, 100));
+  assert.ok(id >= 0, 'joined');
+  const on = await get();
+  assert.equal(on.totals.online, 1);
+  assert.equal(on.players.find((p) => p.name === 'Historian')?.live, true);
+  const k = await fetch(`${B}/api/admin`, { method: 'POST', headers: { ...WEB, Cookie: cookie }, body: JSON.stringify({ cmd: 'kick', id }) });
+  assert.equal(k.status, 200);
+  const after = await get();
+  assert.equal(after.totals.online, 0);
+  const s = after.recent.find((x) => x.name === 'Historian');
+  assert.equal(s.why, 'kicked'); assert.ok(!s.live);
+  ws.close();
 });
