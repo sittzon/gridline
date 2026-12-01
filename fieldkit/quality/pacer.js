@@ -155,11 +155,15 @@ export class Pacer {
     return moved;
   }
   // should this refresh draw a frame, to hold `fps`? Due times accumulate (one interval after the last due time),
-  // so a rate the refresh doesn't divide still averages out; after a hitch it starts afresh
+  // so a rate the refresh doesn't divide still averages out; after a hitch it starts afresh. A frame is drawn on the
+  // refresh nearest its due time: one up to half a refresh early is that refresh, its timestamp early. (A fixed 1.5 ms
+  // was too tight: Chromium on a 120 Hz Mac delivers a refresh now and then 1.6-2.3 ms early, then the next one late -
+  // intervals of 6.7 and 10.3 ms round 8.3 - so the frame waited a refresh, came 25 ms after the last and the next
+  // 8 ms after it: at a steady 60 fps, 3-6% of frames read late and the governor stepped the picture down for nothing.)
   gate(now, fps) {
     if (!(fps > 0)) return true;
     const iv = 1000 / fps;
-    if (now < this.due - 1.5) return false;
+    if (now < this.due - this.vsync * 0.5) return false;
     this.due = now - this.due > iv ? now + iv : this.due + iv;
     return true;
   }

@@ -53,6 +53,25 @@ test('pacer: a desktop can hold 60 between whole divisors and retain the even fa
   assert.equal(new Pacer({ vsync: 1000 / 120, fractionalCap: true }).tiers().length, 3, '60 is already even');
 });
 
+test('pacer: a refresh whose timestamp comes early is still the refresh the frame is due on', () => {
+  // 120 Hz, drawing 60: every fifth refresh or so arrives 1.6-2.3 ms early (its interval 6-6.7 ms, the next 10-10.7),
+  // as Chromium's do on a Mac. The frame must still go out on it: every drawn interval a slot, none read late.
+  const V = 1000 / 120, slot = 1000 / 60, p = new Pacer({ vsync: V }), m = new Meter();
+  let r = 11; const rnd = () => ((r = (r * 16807) % 2147483647) / 2147483647);
+  let frames = 0, last = 0, late = 0, longest = 0;
+  for (let i = 0; i < 120 * 30; i++) {
+    const now = 1000 + i * V - (i % 5 === 3 ? 1.6 + rnd() * 0.7 : 0);
+    if (!p.gate(now, 60)) continue;
+    if (frames++) { m.push(now, now - last, 3); longest = Math.max(longest, now - last); }
+    last = now;
+    const w = m.take(now, slot, V);
+    if (w) late += w.late;
+  }
+  assert.equal(late, 0, 'no frame read late');
+  assert.ok(longest < slot + V * 0.35, `the longest interval ${longest.toFixed(1)} ms`);
+  assert.ok(Math.abs(frames - 1800) <= 1, `60 fps held (${frames} frames in 30 s)`);
+});
+
 // a display's refresh times, with a frame callback late by up to `late` ms and a busy thread skipping refreshes
 // (skip(i): how many refreshes the i-th interval spans); seeded, so the tests are fixed
 function stamps(hz, n, { late = 1, skip = () => 1, seed = 7 } = {}) {

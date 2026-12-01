@@ -92,12 +92,22 @@ function normalise(input) {
 }
 
 // ---------------- the local server ----------------
-function freePort(want) {
+// `want` if nothing holds it, else a free one. Tried on every address the server will use: the one it listens on
+// (HOST) and loopback, where the window reaches it. On macOS 127.0.0.1:8080 binds even while another server holds
+// *:8080 (a dev server left running), so testing loopback alone picked a taken port and the server then died on it.
+function canListen(port, host) {
   return new Promise((done) => {
     const s = net.createServer();
-    s.once('error', () => { const t = net.createServer(); t.listen(0, '127.0.0.1', () => { const p = t.address().port; t.close(() => done(p)); }); });
-    s.listen(want, '127.0.0.1', () => s.close(() => done(want)));
+    s.once('error', () => done(0));
+    s.listen(port, host, () => { const p = s.address().port; s.close(() => done(p)); });
   });
+}
+async function freePort(want, host = '127.0.0.1') {
+  const hosts = [...new Set([host, '127.0.0.1'])];
+  const free = async (p) => { for (const h of hosts) if (!(await canListen(p, h))) return false; return true; };
+  if (await free(want)) return want;
+  for (let i = 0; i < 10; i++) { const p = await canListen(0, host); if (p && await free(p)) return p; }
+  throw new Error('no free port for the local server');
 }
 
 // GET /healthz: the server is up (any Gridline server answers it)
@@ -112,14 +122,15 @@ function healthy(url, timeout = 1000) {
 function startLocal() {
   if (localUrl) return Promise.resolve(localUrl);
   return starting ??= (async () => {
-    const port = await freePort(Number(process.env.PORT) || 8080);
+    const host = lanAllowed() ? '0.0.0.0' : '127.0.0.1';
+    const port = await freePort(Number(process.env.PORT) || 8080, host);
     // the app bundle may not be writable: what the server writes goes to the user's data folder. The compressed copies
     // of the static files stay in the game's .static-cache: a checkout's own, or filled by pack.mjs when packaging.
     const data = app.getPath('userData');
     const env = {
       ...process.env,
       PORT: String(port),
-      HOST: lanAllowed() ? '0.0.0.0' : '127.0.0.1',
+      HOST: host,
       TELEMETRY_DIR: process.env.TELEMETRY_DIR || path.join(data, 'telemetry'),
       ADMIN_TOKEN: process.env.ADMIN_TOKEN || crypto.randomBytes(24).toString('hex'),
       SERVER_NAME: process.env.SERVER_NAME || computerName(),   // what others' apps list it as (server/discovery.js)
