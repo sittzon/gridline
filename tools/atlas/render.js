@@ -23,11 +23,11 @@ const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * Math.max(0, Math.min(1
 
 // level key ('42', '1337', 'hillside-base', 'map:hillside') -> { png: Buffer, stats }; a saved map is read from its
 // file (checked, its skirt worked out, as the server does), anything else generated
-export function renderLevel(key, stamp = '') {
+export function renderLevel(key, stamp = '', { dir } = {}) {
   key = String(key);
   const t0 = Date.now(), saved = isSavedMap(key);
   const layout = saved ? null : levelDefinition(key);
-  const map = saved ? liveMap(decodeMap(readSavedMap(key, { log: () => {} }).bytes)) : createMap(layout);
+  const map = saved ? liveMap(decodeMap(readSavedMap(key, { log: () => {}, ...(dir ? { dir } : {}) }).bytes)) : createMap(layout);
   const B = biome(map.biome), P = PAL[B.key] || PAL.countryside;
   // 360 px across the combat area's square, the skirt round it at the same scale
   const S = map.size, half = S / 2, E = half + (map.skirt?.width ?? 0), N = Math.round(360 * E / half), k = 2 * E / N, px = new Uint8Array(N * N * 3), ice = map.iceY != null;
@@ -123,7 +123,7 @@ export function encodePng(w, h, rgb) {
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
-  const key = process.argv[2] ?? '1337', { png, stats } = renderLevel(key), out = process.argv[3] ?? `${key}.png`;
+  const key = process.argv[2] ?? '1337', { png, stats } = renderLevel(key, '', { dir: process.env.MAPS_DIR }), out = process.argv[3] ?? `${key}.png`;
   writeFileSync(out, png);
   console.log(`${out} (${(png.length / 1024).toFixed(0)} KB, ${stats.ms} ms)`, JSON.stringify(stats));
 }

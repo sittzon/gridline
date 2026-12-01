@@ -73,10 +73,38 @@ select:focus-visible { outline: 2px solid var(--accent); }
 .progress .fill { height: 100%; width: 0; background: var(--accent); transition: width .3s; }
 .progress.done .track { display: none; }
 .card.building { opacity: .55; }
+.card.stale img { filter: saturate(.35) brightness(.8); }
+.tag.upd { border-color: var(--faint); color: var(--faint); border-style: dashed; }
 .card.building .ph { width: 100%; aspect-ratio: 1; background: repeating-linear-gradient(45deg, #1c221e 0 8px, #181d1a 8px 16px); display: grid; place-items: center; font: 600 13px var(--display); letter-spacing: .14em; color: var(--faint); text-transform: uppercase; }
 .tag.cur { border-color: var(--accent); color: var(--accent); }
 .tag.foot { border-color: #7fb07a; color: #a8d4a2; }
 .failed { color: #ff8a7a; font: 12px var(--mono); margin-top: 18px; white-space: pre-wrap; }
+.card img { cursor: zoom-in; }
+.card img:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+html { scrollbar-gutter: stable; }
+html.locked { overflow: hidden; }
+/* the full view of one level: the map large, every fact beside it */
+#detail { position: fixed; inset: 0; z-index: 20; display: grid; grid-template-columns: auto minmax(280px, 380px); gap: 32px; place-content: center; align-items: center;
+  padding: 24px max(24px, env(safe-area-inset-right, 0px)) 24px max(24px, env(safe-area-inset-left, 0px)); }
+#detail[hidden] { display: none; }
+#detail .scrim { position: absolute; inset: 0; background: rgba(10, 13, 11, .97); }
+#detail .big { position: relative; width: min(calc(100vh - 48px), calc(100vw - 460px)); height: auto; aspect-ratio: 1; display: block; transform-origin: 0 0; background: #222; }
+#detail .side { position: relative; max-height: calc(100vh - 48px); overflow: auto; display: grid; gap: 14px; align-content: start; padding-right: 4px; }
+#detail .side h2 { font: 700 34px/1 var(--display); text-transform: uppercase; margin: 0; letter-spacing: .02em; }
+#detail .side h2 span { color: var(--accent); margin-right: 10px; }
+#detail .sub { font: 600 13px var(--display); letter-spacing: .14em; text-transform: uppercase; color: var(--dim); margin-top: -6px; }
+#detail .dfacts { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px 14px; font: 13px/1.35 var(--mono); color: var(--fg); font-variant-numeric: tabular-nums; }
+#detail .dfacts b { display: block; font: 600 10.5px/1.3 var(--display); letter-spacing: .14em; text-transform: uppercase; color: var(--faint); }
+#detail .dfacts .wide { grid-column: 1 / -1; }
+#detail .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+#detail .close { position: absolute; top: 14px; right: max(16px, env(safe-area-inset-right, 0px)); z-index: 1; }
+#detail .hint { font: 500 12px var(--display); letter-spacing: .1em; text-transform: uppercase; color: var(--faint); }
+#detail .hint kbd { font: 600 11px var(--mono); border: 1px solid var(--line); padding: 1px 5px; color: var(--dim); }
+@media (max-width: 860px) {
+  #detail { grid-template-columns: 1fr; place-content: start center; overflow: auto; padding-top: 60px; }
+  #detail .big { width: min(calc(100vw - 48px), calc(100vh - 260px)); }
+  #detail .side { max-height: none; overflow: visible; }
+}
 .note { color: var(--faint); font-size: 13px; margin-top: 30px; max-width: 80ch; }
 @media (prefers-reduced-motion: no-preference) { .card { transition: outline-color .15s; } }
 @media (max-width: 520px) { .tools { margin-left: 0; } .grid { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 12px; } .facts { grid-template-columns: repeat(2, 1fr); } }
@@ -87,7 +115,7 @@ select:focus-visible { outline: 2px solid var(--accent); }
   <header class="top">
     <div class="eyebrow">Gridline · tools · curated maps</div>
     <h1>Seed <span>Atlas</span></h1>
-    <p class="lede">Every level as the server builds it now, north up, grouped by biome: the saved maps in <i>maps/</i> (the curated ones), the base maps, and every generated seed (1–100, and 1337). The land beyond the combat area is dimmed, the combat area's line dashed red. Built in the background and kept until the generator's code (or a saved map's file) changes; reload to pick up a change.</p>
+    <p class="lede">Every level as the server builds it now, north up, grouped by biome: the saved maps in <i>maps/</i> (the curated ones), the base maps, and every generated seed (1–100, and 1337). The land beyond the combat area is dimmed, the combat area's line dashed red. Built in the background and kept until the code that builds maps (or a saved map's file) changes; then the old maps stay up, greyed and marked Updating, until each is rebuilt. Reload to pick up a change.</p>
     <div class="legend">
       <span><i style="background:var(--north)"></i>North HQ</span><span><i style="background:var(--south)"></i>South HQ</span>
       <span><i style="background:#f0c828"></i>Flag</span><span><i style="background:var(--town)"></i>Town flag</span>
@@ -101,6 +129,19 @@ select:focus-visible { outline: 2px solid var(--accent); }
     <div class="tools"><span id="copied" hidden>Copied</span><button class="ghost" id="rebuild" type="button" title="Build every level again">Rebuild</button><button class="ghost" id="clear" type="button">Clear picks</button><button id="copy" type="button">Copy picks</button></div>
   </nav>
   <main id="main"></main>
+  <div id="detail" hidden role="dialog" aria-modal="true" aria-labelledby="dTitle">
+    <div class="scrim"></div>
+    <button class="ghost close" type="button" aria-label="Back to the atlas">Back</button>
+    <img class="big" alt="" width="630" height="630">
+    <div class="side">
+      <h2 id="dTitle"></h2>
+      <div class="sub"></div>
+      <div class="tags"></div>
+      <div class="dfacts"></div>
+      <div class="row"><button class="pick" type="button" aria-pressed="false">Pick</button><button class="ghost" type="button" id="copyKey">Copy key</button><span id="keyCopied" class="hint" hidden>Copied</span></div>
+      <div class="hint"><kbd>Esc</kbd> back · <kbd>&larr;</kbd> <kbd>&rarr;</kbd> the next map</div>
+    </div>
+  </div>
   <div class="failed" id="failed" hidden></div>
   <p class="note">Facts are the map's own: flags (foot: infantry only), buildings, bridges, cable-car lines, jetties, desert landmarks, details (the small signature props: milestones, shrines, stalls, benches and the like), relief (highest ground over the water line, m), water (share of the combat area under the water line), HQ gap, road length (footpaths included) and trees. Picks are kept in this browser.</p>
 </div>
@@ -141,16 +182,20 @@ for (const [key, name, blurb] of BIOMES) {
   main.appendChild(sec); sections[key] = sec;
 }
 
-function card(r) {
-  const c = document.createElement('article'); c.className = 'card'; c.dataset.key = r.key;
-  c.dataset.lay = layoutOf(r).join(' ');
+function tagsOf(r) {
   const sets = r.settlements.length ? r.settlements.map((t) => `<span class="tag lay">${({ village: 'Village', town: 'Town', large: 'Large town' })[kindOf(t)]} · ${t.houses}</span>`) : [`<span class="tag lay">No settlement</span>`];
-  const tags = [r.kind === 'saved' && `<span class="tag cur">Saved map</span>`, r.kind === 'base' && `<span class="tag cur">Base map</span>`, ROTATION[r.key] && `<span class="tag rot">${ROTATION[r.key]}</span>`,
+  return [r.stale && `<span class="tag upd">Updating</span>`, r.kind === 'saved' && `<span class="tag cur">Saved map</span>`, r.kind === 'base' && `<span class="tag cur">Base map</span>`, ROTATION[r.key] && `<span class="tag rot">${ROTATION[r.key]}</span>`,
     r.foot && `<span class="tag foot">${r.foot} foot flags</span>`, ...sets, ...['hq', 'river', 'isles', 'ridge', 'desert'].map((k) => r.shape[k]).filter(Boolean).map((w) => `<span class="tag lay">${WORDS[w] ?? esc(w)}</span>`),
     r.farms && `<span class="tag">${r.farms} farm${r.farms > 1 ? 's' : ''}</span>`, r.cable && `<span class="tag">${r.cable} cable cars</span>`, r.jetties && `<span class="tag">${r.jetties} jetties</span>`,
     ...Object.keys(BIG).filter((t) => r.sig?.[t]).map((t) => `<span class="tag sig">${BIG[t]}${r.sig[t] > 1 ? ' × ' + r.sig[t] : ''}</span>`)].filter(Boolean).join('');
+}
+
+function card(r) {
+  const c = document.createElement('article'); c.className = 'card' + (r.stale ? ' stale' : ''); c.dataset.key = r.key;
+  c.dataset.lay = layoutOf(r).join(' ');
+  const tags = tagsOf(r);
   const big = r.kind === 'seed' ? r.seed : r.kind === 'saved' ? 'Map' : 'Base';
-  c.innerHTML = `<img loading="lazy" src="img/${esc(r.id)}.png?g=${state.gen}&s=${encodeURIComponent(r.stamp || '')}" alt="Overhead map of ${esc(r.label)}" width="360" height="360">
+  c.innerHTML = `<img loading="lazy" tabindex="0" src="img/${esc(r.id)}.png?g=${r.gen}&s=${encodeURIComponent(r.stamp || '')}" alt="Overhead map of ${esc(r.label)}" width="360" height="360">
     <div class="name"><span class="s">${esc(big)}</span><span class="l">${esc(r.label)}${r.kind === 'saved' && r.seed != null ? ` · seed ${r.seed}` : ''}</span></div>
     <div class="tags">${tags}</div>
     <div class="facts">${fact('Flags', r.flags)}${fact('Bldgs', r.buildings)}${fact('Bridges', r.bridges)}${fact('Relief', r.relief + ' m')}${fact('Water', r.water + '%')}${fact('HQ gap', r.hqDist + ' m')}${fact('Roads', r.roadKm + ' km')}${fact('Trees', r.trees)}${fact('Marks', marks(r))}${fact('Details', small(r))}</div>
@@ -160,14 +205,14 @@ function card(r) {
 
 // draw what's new: every section's cards in order, the progress, the tabs
 function draw() {
-  const key = state.gen + '|' + state.levels.map((r) => r.key + r.stamp).join(',');
+  const key = state.levels.map((r) => r.key + r.gen + r.stamp).join(',');
   if (key !== shown) {
     shown = key;
     for (const [b] of BIOMES) {
       const rows = state.levels.filter((r) => r.biome === b).sort(byOrder), grid = sections[b].querySelector('.grid');
       const have = new Map([...grid.children].map((c) => [c.dataset.key, c]));
       grid.replaceChildren(...rows.map((r) => {   // (a card already drawn from the same build is kept)
-        const v = state.gen + r.stamp; let c = have.get(r.key);
+        const v = r.gen + r.stamp; let c = have.get(r.key);
         if (!c || c.dataset.v !== v) { c = card(r); c.dataset.v = v; }
         return c;
       }));
@@ -178,15 +223,17 @@ function draw() {
     for (const w of Object.keys(WORDS)) if (!have.has(w) && state.levels.some((r) => layoutOf(r).includes(w))) lay.insertAdjacentHTML('beforeend', `<option value="${w}">${WORDS[w]}</option>`);
     filter();
   }
-  const total = state.levels.length + state.building.length + state.queued + state.failed.length, left = state.building.length + state.queued;
-  document.getElementById('fill').style.width = `${total ? (100 * state.levels.length / total) : 0}%`;
+  const done = state.done ?? state.levels.length, total = done + state.building.length + state.queued + state.failed.length, left = state.building.length + state.queued;
+  document.getElementById('fill').style.width = `${total ? (100 * done / total) : 0}%`;
   document.getElementById('progress').classList.toggle('done', !left);
-  document.getElementById('ptext').textContent = left ? `Building ${state.levels.length + 1}-${state.levels.length + state.building.length} of ${total}: ${state.building.join(', ')}` : `${state.levels.length} levels`;
+  const stale = state.levels.filter((r) => r.stale).length;
+  document.getElementById('ptext').textContent = left ? `${stale ? 'The generator changed: updating' : 'Building'} ${done + 1}-${done + state.building.length} of ${total}: ${state.building.join(', ')}${stale ? ` (${stale} shown as they were)` : ''}` : `${done} levels`;
   const f = document.getElementById('failed');
   f.hidden = !state.failed.length; f.textContent = state.failed.map((x) => `${x.key}: ${x.error}`).join('\n');
   refresh();
 }
 function refresh() {
+  if (openKey) { const on = picks.has(openKey), b = detail.querySelector('.pick'); b.textContent = on ? 'Picked' : 'Pick'; b.setAttribute('aria-pressed', on); b.closest('.row').classList.toggle('picked', on); }
   for (const c of document.querySelectorAll('.card')) {
     const on = picks.has(c.dataset.key), b = c.querySelector('.pick');
     c.classList.toggle('picked', on); b.textContent = on ? 'Picked' : 'Pick'; b.setAttribute('aria-pressed', on);
@@ -199,9 +246,11 @@ function refresh() {
 const filter = () => { for (const c of document.querySelectorAll('.card')) c.hidden = !!lay.value && !c.dataset.lay.split(' ').includes(lay.value); };
 lay.onchange = filter;
 main.addEventListener('click', (e) => {
-  const b = e.target.closest('.pick'); if (!b) return;
-  const k = b.closest('.card').dataset.key; picks.has(k) ? picks.delete(k) : picks.add(k); save(); refresh();
+  const c = e.target.closest('.card'); if (!c) return;
+  if (e.target.closest('.pick')) { const k = c.dataset.key; picks.has(k) ? picks.delete(k) : picks.add(k); save(); refresh(); return; }
+  if (e.target.closest('img')) openMap(c.dataset.key);
 });
+main.addEventListener('keydown', (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('.card img')) { e.preventDefault(); openMap(e.target.closest('.card').dataset.key); } });
 document.getElementById('clear').onclick = () => { picks.clear(); save(); refresh(); };
 document.getElementById('copy').onclick = async () => {
   const text = BIOMES.map(([key, name]) => `${name}: ${state.levels.filter((r) => r.biome === key && picks.has(r.key)).sort(byOrder).map((r) => `${r.key} (${r.label})`).join(', ') || '-'}`).join('\n');
@@ -215,6 +264,117 @@ document.getElementById('rebuild').onclick = async () => {
   shown = ''; poll();
 };
 
+// ---- the full view of one level: the map grows out of its card (and back into it), eased in and out; Esc or the
+// browser's Back button returns to the atlas, and the address (?map=<key>) opens it again
+const detail = document.getElementById('detail'), big = detail.querySelector('.big'), side = detail.querySelector('.side'), scrim = detail.querySelector('.scrim'), closeBtn = detail.querySelector('.close');
+const EASE = 'cubic-bezier(.65, 0, .35, 1)', reduce = matchMedia('(prefers-reduced-motion: reduce)');
+const DUR = () => (reduce.matches ? 0 : 480);
+let openKey = null, running = [], hiddenImg = null, wanted = new URL(location).searchParams.get('map');
+const BIOME_NAME = Object.fromEntries(BIOMES.map(([k, n]) => [k, n]));
+const cardImg = (key) => [...document.querySelectorAll('.card')].find((c) => c.dataset.key === key && !c.hidden)?.querySelector('img') ?? null;
+const onScreen = (el) => { const r = el.getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight && r.width > 0; };
+const stopAll = () => { for (const a of running) a.cancel(); running = []; if (hiddenImg) { hiddenImg.style.visibility = ''; hiddenImg = null; } };
+const go = (el, frames, opts = {}) => { const a = el.animate(frames, { duration: DUR(), easing: EASE, fill: 'both', ...opts }); running.push(a); return a; };
+// the transform that lays the big image over a rectangle (its origin at its top left)
+const over = (rect, to) => `translate(${rect.left - to.left}px, ${rect.top - to.top}px) scale(${rect.width / to.width}, ${rect.height / to.height})`;
+// the levels in the order they're shown, for the arrow keys
+const shownOrder = () => [...document.querySelectorAll('.card')].filter((c) => !c.hidden).map((c) => c.dataset.key);
+
+function fill(r) {
+  const small = Object.entries(r.sig || {}).filter(([t]) => !BIG[t]).map(([t, n]) => `${t.replace(/_/g, ' ')}${n > 1 ? ' × ' + n : ''}`);
+  detail.querySelector('h2').innerHTML = `<span>${esc(r.kind === 'seed' ? r.seed : r.kind === 'saved' ? 'Map' : 'Base')}</span>${esc(r.label)}`;
+  detail.querySelector('.sub').textContent = `${BIOME_NAME[r.biome] ?? r.biome} · ${r.size} m · ${r.key}${r.kind === 'saved' && r.seed != null ? ' · from seed ' + r.seed : ''}`;
+  detail.querySelector('.tags').innerHTML = tagsOf(r);
+  const sets = r.settlements.length ? r.settlements.map((t) => `${esc(t.title)} (${({ village: 'village', town: 'town', large: 'large town' })[kindOf(t)]}, ${t.houses} houses)`).join('<br>') : 'None';
+  detail.querySelector('.dfacts').innerHTML = [
+    fact('Flags', r.flags + (r.foot ? ` (${r.foot} foot)` : '')), fact('HQ gap', r.hqDist + ' m'),
+    fact('Buildings', r.buildings), fact('Farms', r.farms), fact('Bridges', r.bridges), fact('Cable cars', r.cable),
+    fact('Jetties', r.jetties), fact('Landmarks', marks(r)), fact('Relief', r.relief + ' m'), fact('Water', r.water + '%'),
+    fact('Roads', r.roadKm + ' km'), fact('Trees', r.trees),
+    `<div class="wide"><b>Settlements</b>${sets}</div>`,
+    `<div class="wide"><b>Layout</b>${layoutOf(r).map((w) => WORDS[w] ?? esc(w)).join(' · ') || '—'}</div>`,
+    `<div class="wide"><b>Details</b>${small.length ? esc(small.join(', ')) : '—'}</div>`,
+  ].join('');
+  big.src = `img/${r.id}.png?g=${r.gen}&s=${encodeURIComponent(r.stamp || '')}`;
+  big.alt = `Overhead map of ${r.label}`;
+}
+
+// how: 'grow' from its card, 'fade' in (opened from the address, or its card out of view), 'swap' (the arrow keys)
+function show(key, how = 'grow') {
+  const r = state.levels.find((l) => l.key === key);
+  if (!r) return;
+  const was = openKey;
+  stopAll();
+  openKey = key; fill(r); refresh();
+  detail.hidden = false; document.documentElement.classList.add('locked');
+  const from = cardImg(key);
+  if (how === 'swap' && was) { go(big, [{ opacity: 0.25 }, { opacity: 1 }], { duration: DUR() * 0.5 }); go(side, [{ opacity: 0.4 }, { opacity: 1 }], { duration: DUR() * 0.5 }); return; }
+  go(scrim, [{ opacity: 0 }, { opacity: 1 }]);
+  go(side, [{ opacity: 0, transform: 'translateX(28px)' }, { opacity: 1, transform: 'none' }], { delay: DUR() * 0.25, duration: DUR() * 0.75 });
+  go(closeBtn, [{ opacity: 0 }, { opacity: 1 }], { delay: DUR() * 0.4, duration: DUR() * 0.6 });
+  if (how === 'grow' && from && onScreen(from)) {
+    hiddenImg = from; from.style.visibility = 'hidden';
+    go(big, [{ transform: over(from.getBoundingClientRect(), big.getBoundingClientRect()) }, { transform: 'none' }]);
+  } else go(big, [{ opacity: 0, transform: 'scale(.94)' }, { opacity: 1, transform: 'none' }], { transformOrigin: '50% 50%' });
+  closeBtn.focus({ preventScroll: true });
+}
+
+function hide() {
+  if (!openKey) return;
+  const key = openKey;
+  stopAll();
+  openKey = null;
+  const to = cardImg(key);
+  if (to) to.scrollIntoView({ block: 'nearest' });   // (behind the full view: unseen) so it grows back into its card
+  let over = false;
+  const done = () => {
+    if (over || openKey) return;   // (once; and not if it was opened again meanwhile)
+    over = true; running = []; if (hiddenImg) { hiddenImg.style.visibility = ''; hiddenImg = null; }
+    detail.hidden = true; document.documentElement.classList.remove('locked'); to?.focus({ preventScroll: true });
+  };
+  setTimeout(done, DUR() + 120);   // (a hidden tab's animations stand still: closed all the same)
+  go(scrim, [{ opacity: 1 }, { opacity: 0 }]);
+  go(side, [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateX(28px)' }], { duration: DUR() * 0.6 });
+  go(closeBtn, [{ opacity: 1 }, { opacity: 0 }], { duration: DUR() * 0.4 });
+  let last;
+  if (to && onScreen(to)) {
+    hiddenImg = to; to.style.visibility = 'hidden';
+    last = go(big, [{ transform: 'none' }, { transform: over(to.getBoundingClientRect(), big.getBoundingClientRect()) }]);
+  } else last = go(big, [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'scale(.94)' }], { transformOrigin: '50% 50%' });
+  last.finished.then(done, () => {});   // (cancelled: opened again meanwhile)
+}
+
+// the address carries the open level, so Back closes it and a link opens it
+function openMap(key) {
+  if (openKey === key) return;
+  history.pushState({ map: key }, '', `?map=${encodeURIComponent(key)}`);
+  show(key);
+}
+function back() {
+  if (history.state?.map) history.back();   // (we put it there: popstate closes it)
+  else { history.replaceState(null, '', location.pathname); hide(); }
+}
+addEventListener('popstate', () => {
+  const k = new URL(location).searchParams.get('map');
+  if (k && state.levels.some((r) => r.key === k)) show(k, openKey ? 'swap' : 'grow'); else hide();
+});
+closeBtn.onclick = back;
+scrim.onclick = back;
+detail.querySelector('.pick').onclick = () => { if (!openKey) return; picks.has(openKey) ? picks.delete(openKey) : picks.add(openKey); save(); refresh(); };
+detail.querySelector('#copyKey').onclick = async () => {
+  const ok = document.getElementById('keyCopied');
+  try { await navigator.clipboard.writeText(openKey); ok.textContent = 'Copied'; } catch { ok.textContent = 'Copy failed'; }
+  ok.hidden = false; setTimeout(() => (ok.hidden = true), 2000);
+};
+addEventListener('keydown', (e) => {
+  if (!openKey || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.key === 'Escape') { e.preventDefault(); back(); }
+  else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+    const order = shownOrder(), i = order.indexOf(openKey), k = order[(i + (e.key === 'ArrowRight' ? 1 : -1) + order.length) % order.length];
+    if (k && k !== openKey) { e.preventDefault(); history.replaceState({ map: k }, '', `?map=${encodeURIComponent(k)}`); show(k, 'swap'); }
+  }
+});
+
 // the server's state: on load (and when the tab comes back) it looks at the generator and the saved maps again
 let timer = 0;
 async function poll(check = false) {
@@ -222,6 +382,7 @@ async function poll(check = false) {
   try {
     state = await (await fetch(`api/state${check ? '?check' : ''}`, { cache: 'no-store' })).json();
     draw();
+    if (wanted && state.levels.some((r) => r.key === wanted)) { const k = wanted; wanted = null; show(k, 'fade'); }
   } catch { document.getElementById('ptext').textContent = 'The atlas server is not answering'; }
   timer = setTimeout(poll, state.building?.length || state.queued ? 1500 : 10000);
 }

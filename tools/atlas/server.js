@@ -10,7 +10,7 @@ import { createServer } from 'node:http';
 import { Worker } from 'node:worker_threads';
 import { createHash } from 'node:crypto';
 import { availableParallelism } from 'node:os';
-import { readFile, writeFile, mkdir, readdir, rm } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, readdir, rm, stat } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -26,32 +26,39 @@ const KEYS = () => [...savedMapsIn().map((m) => m.key), ...BASE_MAPS.map((l) => 
 // a saved map's file as it is now (its size and time): built again when it changes; '' for anything generated
 const stampOf = (key) => (key.startsWith('map:') ? savedMapStamp(key) ?? '' : '');
 
-// the generator's hash: what a cached level was built from (a saved map also by its file's stamp)
+// the generator's hash: what a cached level was built from (a saved map also by its file's stamp). Only the code the
+// renderer runs counts - render.js and every module it imports, followed through their imports (the generator, the
+// skirt, the saved maps' reader and check) - so an edit to the game's physics, protocol or client leaves it be
+const IMPORT = /(?:^|\n)\s*(?:import|export)\s[^'"]*?from\s*['"](\.{1,2}\/[^'"]+)['"]|import\(\s*['"](\.{1,2}\/[^'"]+)['"]\s*\)/g;
+export async function generatorFiles(from = join(HERE, 'render.js')) {
+  const seen = new Set(), todo = [from];
+  while (todo.length) {
+    const f = todo.pop();
+    if (seen.has(f)) continue;
+    seen.add(f);
+    const src = await readFile(f, 'utf8');
+    for (const m of src.matchAll(IMPORT)) todo.push(join(dirname(f), m[1] ?? m[2]));
+  }
+  return [...seen].sort();
+}
 async function generatorHash() {
-  const h = createHash('sha1'), files = [];
-  const walk = async (dir) => {
-    for (const e of await readdir(dir, { withFileTypes: true })) {
-      const p = join(dir, e.name);
-      if (e.isDirectory()) await walk(p); else if (e.name.endsWith('.js')) files.push(p);
-    }
-  };
-  await walk(join(ROOT, 'shared'));
-  files.sort().push(join(HERE, 'render.js'));
-  for (const f of files) h.update(f.slice(ROOT.length)).update(await readFile(f));
+  const h = createHash('sha1');
+  for (const f of await generatorFiles()) h.update(f.slice(ROOT.length)).update(await readFile(f));
   return h.digest('hex').slice(0, 12);
 }
 
 // the atlas's state: the levels done (their facts), queued and failed, for the generator as it is now
-// (out, keys: another cache directory and level list, for tests)
-export function createAtlas({ port = PORT, workers = Math.max(1, Math.min(4, availableParallelism() - 2)), log = () => {}, out = OUT, keys: keysOf = KEYS } = {}) {
-  const st = { gen: null, dir: null, done: new Map(), failed: new Map(), queue: [], busy: 0, started: 0 };
+// (out, keys, hash: another cache directory, level list and generator hash, for tests)
+export function createAtlas({ port = PORT, workers = Math.max(1, Math.min(4, availableParallelism() - 2)), log = () => {}, out = OUT, keys: keysOf = KEYS, hash = generatorHash } = {}) {
+  // stale: what the previous generator built, shown (marked) while this one builds its own, its directory kept till then
+  const st = { gen: null, dir: null, done: new Map(), failed: new Map(), queue: [], busy: 0, started: 0, stale: new Map(), staleGen: null };
   let pool = [], checking = null;
 
   // look at the generator again; a new hash starts a new run (what the old one built is thrown away)
   function check(force = false) {
     return (checking ??= (async () => {
       try {
-        const gen = await generatorHash();
+        const gen = await hash();
         if (gen === st.gen && !force) {   // the same generator: only saved maps that came, went or changed since
           const keys = keysOf(), now = new Set(keys);
           for (const k of [...st.done.keys()]) if (!now.has(k) || st.done.get(k).stamp !== stampOf(k)) st.done.delete(k);
@@ -59,10 +66,23 @@ export function createAtlas({ port = PORT, workers = Math.max(1, Math.min(4, ava
           if (add.length) { for (const k of add) st.failed.delete(k); st.queue.unshift(...add); log(`atlas: building ${add.join(', ')}`); pump(); }
           return;
         }
+        // what's on screen meanwhile: this generator's own levels as they come, else the last one's (the newest other
+        // directory: kept till this one's done, every other dropped - only our own cache)
+        const before = st.gen && st.gen !== gen ? st.gen : null;
+        await mkdir(out, { recursive: true });
+        const others = [];
+        for (const d of await readdir(out, { withFileTypes: true })) if (d.isDirectory() && d.name !== gen) others.push({ name: d.name, t: (await stat(join(out, d.name))).mtimeMs });
+        const keep = before && st.done.size ? before : others.sort((a, b) => b.t - a.t)[0]?.name ?? null;
+        if (keep !== st.staleGen) {
+          st.stale = new Map(); st.staleGen = keep;
+          if (keep) for (const f of await readdir(join(out, keep))) if (f.endsWith('.json')) {
+            try { const s = JSON.parse(await readFile(join(out, keep, f), 'utf8')); if (s.key) st.stale.set(s.key, s); } catch { /* not shown */ }
+          }
+        }
+        for (const o of others) if (o.name !== keep) await rm(join(out, o.name), { recursive: true, force: true });
         st.gen = gen; st.dir = join(out, gen); st.done = new Map(); st.failed = new Map(); st.started = Date.now();
         if (force) await rm(st.dir, { recursive: true, force: true });
         await mkdir(st.dir, { recursive: true });
-        for (const old of await readdir(out)) if (old !== gen) await rm(join(out, old), { recursive: true, force: true });   // (only our own cache)
         const keys = keysOf();
         for (const key of keys) {
           const f = join(st.dir, `${fileId(key)}.json`);
@@ -100,7 +120,10 @@ export function createAtlas({ port = PORT, workers = Math.max(1, Math.min(4, ava
         await writeFile(join(st.dir, `${fileId(m.key)}.png`), Buffer.from(m.png));
         await writeFile(join(st.dir, `${fileId(m.key)}.json`), JSON.stringify(m.stats));
         st.done.set(m.key, m.stats);
-        if (!st.queue.length && pool.every((x) => x === w || x.idle)) log(`atlas: done, ${st.done.size} levels in ${((Date.now() - st.started) / 1000).toFixed(0)} s`);
+        if (!st.queue.length && pool.every((x) => x === w || x.idle)) {
+          log(`atlas: done, ${st.done.size} levels in ${((Date.now() - st.started) / 1000).toFixed(0)} s`);
+          if (st.staleGen) { const old = st.staleGen; st.stale = new Map(); st.staleGen = null; await rm(join(out, old), { recursive: true, force: true }); }
+        }
       }
     }
     pump();
@@ -128,12 +151,17 @@ export function createAtlas({ port = PORT, workers = Math.max(1, Math.min(4, ava
       }
       if (path === '/api/state') {
         if (url.searchParams.has('check')) await check();
-        return json(res, 200, { gen: st.gen, total: st.done.size + st.queue.length + st.failed.size + pool.filter((w) => !w.idle).length,
-          levels: [...st.done.values()], failed: [...st.failed].map(([key, error]) => ({ key, error })), building: pool.filter((w) => !w.idle).map((w) => w.key), queued: st.queue.length });
+        const levels = [...st.done.values()].map((l) => ({ ...l, gen: st.gen }));
+        const now = new Set(keysOf());
+        for (const [k, l] of st.stale) if (!st.done.has(k) && now.has(k)) levels.push({ ...l, gen: st.staleGen, stale: true });
+        return json(res, 200, { gen: st.gen, total: st.done.size + st.queue.length + st.failed.size + pool.filter((w) => !w.idle).length, done: st.done.size,
+          levels, failed: [...st.failed].map(([key, error]) => ({ key, error })), building: pool.filter((w) => !w.idle).map((w) => w.key), queued: st.queue.length });
       }
       const img = /^\/img\/([a-z0-9.-]{1,48})\.png$/.exec(path), key = img && img[1].replace('.', ':');
-      if (img && st.done.has(key)) {
-        const data = await readFile(join(st.dir, `${fileId(key)}.png`));
+      const g = url.searchParams.get('g');
+      const dir = img && (st.done.has(key) && (!g || g === st.gen) ? st.dir : st.stale.has(key) && (!g || g === st.staleGen) ? join(out, st.staleGen) : null);
+      if (dir) {
+        const data = await readFile(join(dir, `${fileId(key)}.png`));
         res.writeHead(200, { 'Content-Type': 'image/png', 'Content-Length': data.length, 'Cache-Control': 'private, max-age=31536000, immutable' });   // (the page asks with ?g=<generator>&s=<file stamp>)
         return res.end(data);
       }
