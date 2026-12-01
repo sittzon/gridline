@@ -1281,6 +1281,8 @@ function trackPath(C) {   // C: the circles the track wraps, in order: [z, y, ra
   const count = Math.round(len / 0.158);
   return { segs, len, count, pitch: len / count };
 }
+// the track's links, laid along its path and moved by the wheels' turn (s): in a vehicle's near and middle bands (plain
+// runs in the far one), 42 triangles a link; their shadows from tank_link_l2, one box
 function trackLinks(w, parent, TRACK_PATH, x, s, col, mat) {
   let k = 0;
   s = ((s % TRACK_PATH.pitch) + TRACK_PATH.pitch) % TRACK_PATH.pitch;
@@ -1294,7 +1296,7 @@ function trackLinks(w, parent, TRACK_PATH, x, s, col, mat) {
     // neighbouring links overlap round the wheels with their sides in one plane, which z-fights: every other link is
     // a few millimetres wider (and the odd one out of an odd count halfway), so no two neighbours share a side plane
     const wx = (i & 1) ? 1.012 : (i === TRACK_PATH.count - 1 && i > 0) ? 1.006 : 1;
-    w.box(vSub, 0, 0, 0, wx, 1, 1, col, mat, lm('tank_link'));
+    w.box(vSub, 0, 0, 0, wx, 1, 1, col, mat, MESH.tank_link);   // (the link itself in both bands: its _l2 is the shadow pass's)
   }
 }
 // ---- the newer vehicles (docs/aaa-plan.md Stage 3; build_apc / build_aa / build_transport / build_emplacements in
@@ -1320,7 +1322,7 @@ function writeNewVehicle(w, v, paint, A, band, dead) {
       for (let k = 0; k < 6; k++) tankWheel(w, R, sx * 1.35, 0.36, -2.1 + k * 0.84, sx, v.wheel * 0.66 / 0.62, 0.62, 0.45, wheelC, steelM, dead ? DARK : RUBBER, rubM, 'tank_wheel');
       tankWheel(w, R, sx * 1.35, 0.62, -2.7, sx, v.wheel, 0.6, 0.45, wheelC, steelM, dead ? DARK : RUBBER, rubM, 'tank_wheel');
       tankWheel(w, R, sx * 1.35, 0.62, 2.7, sx, v.wheel, 0.66, 0.47, dead ? DARK : STEEL, steelM, DARK, steelM, 'tank_sprocket');
-      if (LODK > 0 || MESH.tank_link === undefined) { w.box(R, sx * 1.35, 0.96, 0, 0.55, 0.06, 5.4, trk, steelM); w.box(R, sx * 1.35, 0.03, 0, 0.55, 0.06, 4.6, trk, steelM); }
+      if (LODK > 1 || MESH.tank_link === undefined) { w.box(R, sx * 1.35, 0.96, 0, 0.55, 0.06, 5.4, trk, steelM); w.box(R, sx * 1.35, 0.03, 0, 0.55, 0.06, 4.6, trk, steelM); }
       else trackLinks(w, R, K.path, sx * 1.35, s, trk, steelM);
     }
     joint(vTur, R, APC_TURRET[0], dead ? 1.9 : APC_TURRET[1], APC_TURRET[2], v.turret - v.yaw + (dead ? 0.5 : 0), 0, dead ? 0.2 : 0);
@@ -1443,7 +1445,7 @@ function tankChassis(w, v, K, paint, A, dead) {
     for (let k = 0; k < K.wheels; k++) tankWheel(w, R, sx * 1.45, K.wy, K.w0 + k * K.dw, sx, v.wheel * 0.66 / K.wd, K.wd, 0.5, wheelC, steelM, dead ? DARK : RUBBER, rubM, K.p + '_wheel');
     tankWheel(w, R, sx * 1.45, K.idler[1], K.idler[0], sx, v.wheel, K.idler[2], 0.5, wheelC, steelM, dead ? DARK : RUBBER, rubM, 'tank_wheel');        // idler
     tankWheel(w, R, sx * 1.45, K.sprocket[1], K.sprocket[0], sx, v.wheel, K.sprocket[2], 0.52, dead ? DARK : STEEL, steelM, DARK, steelM, 'tank_sprocket');   // drive sprocket
-    if (LODK > 0) {    // beyond arm's length: plain runs
+    if (LODK > 1) {    // the far band: plain runs
       w.box(R, sx * 1.45, 1.04, 0, 0.6, 0.06, 6.0, trk, trkM);
       w.box(R, sx * 1.45, 0.03, 0, 0.6, 0.06, 5.0, trk, trkM);
     } else trackLinks(w, R, K.path, sx * 1.45, s, trk, trkM);

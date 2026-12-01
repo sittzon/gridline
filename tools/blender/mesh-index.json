@@ -118,7 +118,7 @@
   ]
  },
  "build_tank": {
-  "secs": 2.3,
+  "secs": 1.2,
   "meshes": [
    "tank_barrel",
    "tank_cans",

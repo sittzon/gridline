@@ -74,6 +74,19 @@ def box(c, s, bevel=0.0, seg=2, rot=None, fn=None, sharp=35, name='box'):
         apply(ob)
     return smooth(ob, sharp)
 
+def box_open(c, s, drop, sharp=35, name='box'):
+    """box() without the faces whose outward normal is one of `drop` ('+x' '-x' '+y' '-y' '+z' '-z'): sides that lie
+    inside or against another piece and are never seen (a track link's pads in its plate), so they cost nothing"""
+    bm = bmesh.new()
+    bmesh.ops.create_cube(bm, size=1.0)
+    xform(bm, lambda x, y, z: (x * s[0], y * s[1], z * s[2]))
+    bmesh.ops.translate(bm, verts=bm.verts, vec=Vector(c))
+    bm.normal_update()
+    ax = {'x': 0, 'y': 1, 'z': 2}
+    gone = [f for f in bm.faces if any(f.normal[ax[d[1]]] * (1 if d[0] == '+' else -1) > 0.9 for d in drop)]
+    bmesh.ops.delete(bm, geom=gone, context='FACES_ONLY')
+    return smooth(obj_from_bm(bm, name), sharp)
+
 def box1(c, s, bevel=0.0, seg=1, rot=None, fn=None, sharp=35, name='box'):
     """box() with a one-step bevel whose normals are hardened: the faces stay flat and the chamfer shades from one
     face's normal to the other's, so it reads as a rounded edge - 44 triangles a box against the two-step bevel's 108
@@ -1362,15 +1375,15 @@ def build_tank():
         a = i / 8 * math.tau
         sp.append(cyl((math.cos(a) * 0.3, math.sin(a) * 0.3, 0.34), (math.cos(a) * 0.3, math.sin(a) * 0.3, 0.39), 0.03, None, 6))
     part('tank_sprocket', *sp); AO['tank_sprocket'] = (0.15, 0.6)
-    # one track link (true size): lies along Z, 0.158 pitch; -Y is the ground side, +Y carries the guide horn
-    lk = [box((0, 0, 0), (0.6, 0.036, 0.146)), box((0, 0.065, 0), (0.05, 0.1, 0.08), fn=lambda x, y, z: (x * (1 - 0.5 * (y + 0.5)), y, z * (1 - 0.5 * (y + 0.5))))]
-    for sx in (-1, 1):
-        lk.append(box((sx * 0.15, -0.028, 0), (0.22, 0.024, 0.11)))                       # rubber pads
-        lk.append(box((sx * 0.3, 0.0, 0.0), (0.04, 0.055, 0.158)))                        # end connectors
-    part('tank_link', *lk); AO['tank_link'] = (0.08, 0.5)
-    # its far level, for the shadow pass alone (drawShapesLow): one box over the link's whole footprint and depth, 12
-    # triangles for 66. Links are only ever drawn in the nearest band (trackLinks; boxes beyond), so the main pass always
-    # has the full link: this only makes 180-odd shadow casters a tank cheaper, with no change to the shadow you see.
+    # one track link (true size): lies along Z, 0.158 pitch; -Y is the ground side, +Y carries the guide horn. The plate
+    # runs the link's full width (the end connectors that once bulged 1 cm above and below it are part of it now) with
+    # the guide horn on top and two rubber pads under it, their tops left off (they lie inside the plate): 42 triangles
+    # a link, ~7.6k a tank's 182 (it was 66 and 12k; side by side in the lab the lighter one held up at any distance)
+    horn = box((0, 0.065, 0), (0.05, 0.1, 0.08), fn=lambda x, y, z: (x * (1 - 0.5 * (y + 0.5)), y, z * (1 - 0.5 * (y + 0.5))))
+    pads = [box_open((sx * 0.15, -0.028, 0), (0.22, 0.024, 0.11), ('+y',)) for sx in (-1, 1)]
+    part('tank_link', box((0, 0, 0), (0.64, 0.036, 0.146)), horn, *pads); AO['tank_link'] = (0.08, 0.5)
+    # its far level, for the shadow pass alone (drawShapesLow): one box over the link's footprint and depth, 12
+    # triangles. The main pass always draws the link itself (trackLinks: the near and middle bands; plain runs beyond).
     part('tank_link_l2', box((0, -0.002, 0), (0.64, 0.076, 0.158))); AO['tank_link_l2'] = (0.08, 0.5)
 
 def wheel_lathe(profile, N, out, lugs=None, sharp=35, name='lathe'):
