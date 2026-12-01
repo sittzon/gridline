@@ -1,0 +1,31 @@
+{
+  "kind": "generate",
+  "title": "step_metal",
+  "original_idea": "Recorded sounds for footsteps per surface",
+  "audio_type": "sfx",
+  "prompt": "",
+  "prompt_used": "TrackType: SFX, a soldier's combat boot, a single footstep, heel then sole, one step only, thin steel deck plate, a hollow metallic clang, outdoors, close-up, dry.",
+  "sound_fields": {
+    "source": "a soldier's combat boot",
+    "action": "a single footstep, heel then sole, one step only",
+    "material": "thin steel deck plate, a hollow metallic clang",
+    "space": "outdoors, close-up, dry"
+  },
+  "bpm": null,
+  "seconds": 1.5,
+  "negative_prompt": null,
+  "cfg": 1.0,
+  "steps": 8,
+  "variations": 4,
+  "seed": 1634020827,
+  "candidate": 2,
+  "file": "step_metal_v2.wav",
+  "sample_rate": 44100,
+  "bit_depth": 24,
+  "created": "2026-12-01T15:44:04",
+  "backend": "sa3-mlx",
+  "model": "medium + same-l",
+  "peak_dbfs": -1.0,
+  "raw_peak_dbfs": 0.3,
+  "ceiling_gain_db": -1.3
+}

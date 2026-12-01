@@ -1,0 +1,31 @@
+{
+  "kind": "generate",
+  "title": "tank_tracks",
+  "original_idea": "Recorded sounds for tank tracks",
+  "audio_type": "sfx",
+  "prompt": "",
+  "prompt_used": "TrackType: SFX, a main battle tank's steel caterpillar tracks and road wheels, no engine, rolling steadily at walking pace, continuous rhythmic link clatter, squeaking pins and sprocket grind, even and unchanging, heavy steel links on hard dirt, metallic clanks and creaks, outdoors, close by the side of the vehicle, dry.",
+  "sound_fields": {
+    "source": "a main battle tank's steel caterpillar tracks and road wheels, no engine",
+    "action": "rolling steadily at walking pace, continuous rhythmic link clatter, squeaking pins and sprocket grind, even and unchanging",
+    "material": "heavy steel links on hard dirt, metallic clanks and creaks",
+    "space": "outdoors, close by the side of the vehicle, dry"
+  },
+  "bpm": null,
+  "seconds": 10.0,
+  "negative_prompt": null,
+  "cfg": 1.0,
+  "steps": 8,
+  "variations": 3,
+  "seed": 45750875,
+  "candidate": 2,
+  "file": "tank_tracks_v2.wav",
+  "sample_rate": 44100,
+  "bit_depth": 24,
+  "created": "2026-12-01T15:44:55",
+  "backend": "sa3-mlx",
+  "model": "medium + same-l",
+  "peak_dbfs": -7.24,
+  "raw_peak_dbfs": -7.24,
+  "ceiling_gain_db": 0.0
+}

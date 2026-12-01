@@ -1,0 +1,31 @@
+{
+  "kind": "generate",
+  "title": "fire_burn",
+  "original_idea": "Recorded sounds for fire",
+  "audio_type": "sfx",
+  "prompt": "",
+  "prompt_used": "TrackType: SFX, a burning tree, a wood fire, burning steadily, continuous crackling, pops and sap hissing over a low roar of flames, dry wood and leaves burning, outdoors, a few metres away, dry.",
+  "sound_fields": {
+    "source": "a burning tree, a wood fire",
+    "action": "burning steadily, continuous crackling, pops and sap hissing over a low roar of flames",
+    "material": "dry wood and leaves burning",
+    "space": "outdoors, a few metres away, dry"
+  },
+  "bpm": null,
+  "seconds": 8.0,
+  "negative_prompt": null,
+  "cfg": 1.0,
+  "steps": 8,
+  "variations": 3,
+  "seed": 1843690347,
+  "candidate": 2,
+  "file": "fire_burn_v2.wav",
+  "sample_rate": 44100,
+  "bit_depth": 24,
+  "created": "2026-12-01T15:45:28",
+  "backend": "sa3-mlx",
+  "model": "medium + same-l",
+  "peak_dbfs": -5.0,
+  "raw_peak_dbfs": -5.0,
+  "ceiling_gain_db": 0.0
+}

@@ -1,0 +1,31 @@
+{
+  "kind": "generate",
+  "title": "step_wood",
+  "original_idea": "Recorded sounds for footsteps per surface",
+  "audio_type": "sfx",
+  "prompt": "",
+  "prompt_used": "TrackType: SFX, a soldier's combat boot, a single footstep, heel then sole, one step only, hollow wooden floorboards, a resonant knock and slight creak, small room indoors, close-up.",
+  "sound_fields": {
+    "source": "a soldier's combat boot",
+    "action": "a single footstep, heel then sole, one step only",
+    "material": "hollow wooden floorboards, a resonant knock and slight creak",
+    "space": "small room indoors, close-up"
+  },
+  "bpm": null,
+  "seconds": 1.5,
+  "negative_prompt": null,
+  "cfg": 1.0,
+  "steps": 8,
+  "variations": 4,
+  "seed": 1329435168,
+  "candidate": 2,
+  "file": "step_wood_v2.wav",
+  "sample_rate": 44100,
+  "bit_depth": 24,
+  "created": "2026-12-01T15:43:45",
+  "backend": "sa3-mlx",
+  "model": "medium + same-l",
+  "peak_dbfs": -1.56,
+  "raw_peak_dbfs": -1.56,
+  "ceiling_gain_db": 0.0
+}

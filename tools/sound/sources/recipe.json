@@ -1587,6 +1587,363 @@
           "end": 0.92
         }
       ]
+    },
+    "step_dirt": {
+      "level": -20,
+      "gain": 0.22,
+      "rate": 0.05,
+      "spread": 0.12,
+      "takes": [
+        {
+          "src": "step_dirt_v1",
+          "cut": "peak",
+          "max": 0.4,
+          "start": 0.02,
+          "end": 0.455
+        },
+        {
+          "src": "step_dirt_v2",
+          "cut": "peak",
+          "max": 0.4,
+          "start": 0,
+          "end": 0.43
+        },
+        {
+          "src": "step_dirt_v3",
+          "cut": "peak",
+          "max": 0.4,
+          "start": 0.525,
+          "end": 0.96
+        },
+        {
+          "src": "step_dirt_v4",
+          "cut": "peak",
+          "max": 0.4,
+          "start": 0.595,
+          "end": 0.94
+        }
+      ]
+    },
+    "step_grass": {
+      "level": -21,
+      "gain": 0.22,
+      "rate": 0.05,
+      "spread": 0.12,
+      "takes": [
+        {
+          "src": "step_grass_v1",
+          "cut": "peak",
+          "max": 0.4,
+          "start": 0.165,
+          "end": 0.6
+        },
+        {
+          "src": "step_grass_v2",
+          "cut": "peak",
+          "max": 0.4,
+          "start": 0.04,
+          "end": 0.475
+        },
+        {
+          "src": "step_grass_v3",
+          "cut": "peak",
+          "max": 0.4,
+          "start": 0.735,
+          "end": 1.035
+        },
+        {
+          "src": "step_grass_v4",
+          "cut": "peak",
+          "max": 0.4,
+          "start": 0.04,
+          "end": 0.475
+        }
+      ]
+    },
+    "step_wood": {
+      "level": -19,
+      "gain": 0.22,
+      "rate": 0.05,
+      "spread": 0.12,
+      "takes": [
+        {
+          "src": "step_wood_v1",
+          "cut": "peak",
+          "max": 0.4,
+          "start": 0.08,
+          "end": 0.44
+        },
+        {
+          "src": "step_wood_v2",
+          "cut": "peak",
+          "max": 0.4,
+          "start": 0.08,
+          "end": 0.4
+        },
+        {
+          "src": "step_wood_v3",
+          "cut": "peak",
+          "max": 0.4,
+          "start": 0.075,
+          "end": 0.44
+        },
+        {
+          "src": "step_wood_v4",
+          "cut": "peak",
+          "max": 0.4,
+          "start": 0.1,
+          "end": 0.43
+        }
+      ]
+    },
+    "step_stone": {
+      "level": -19,
+      "gain": 0.22,
+      "rate": 0.05,
+      "spread": 0.12,
+      "takes": [
+        {
+          "src": "step_stone_v1",
+          "cut": "peak",
+          "max": 0.3,
+          "start": 0,
+          "end": 0.29
+        },
+        {
+          "src": "step_stone_v2",
+          "cut": "peak",
+          "max": 0.3,
+          "start": 0,
+          "end": 0.315
+        },
+        {
+          "src": "step_stone_v3",
+          "cut": "peak",
+          "max": 0.3,
+          "start": 0,
+          "end": 0.24
+        },
+        {
+          "src": "step_stone_v4",
+          "cut": "peak",
+          "max": 0.3,
+          "start": 0,
+          "end": 0.24
+        }
+      ]
+    },
+    "step_metal": {
+      "level": -20,
+      "gain": 0.22,
+      "rate": 0.05,
+      "spread": 0.12,
+      "takes": [
+        {
+          "src": "step_metal_v1",
+          "cut": "peak",
+          "max": 0.45,
+          "start": 0.04,
+          "end": 0.305
+        },
+        {
+          "src": "step_metal_v2",
+          "cut": "peak",
+          "max": 0.45,
+          "start": 0.065,
+          "end": 0.34
+        },
+        {
+          "src": "step_metal_v3",
+          "cut": "peak",
+          "max": 0.45,
+          "start": 0.05,
+          "end": 0.31
+        },
+        {
+          "src": "step_metal_v4",
+          "cut": "peak",
+          "max": 0.45,
+          "start": 0.065,
+          "end": 0.335
+        }
+      ]
+    },
+    "step_snow": {
+      "level": -21,
+      "gain": 0.22,
+      "rate": 0.05,
+      "spread": 0.12,
+      "takes": [
+        {
+          "src": "step_snow_v1",
+          "cut": "peak",
+          "max": 0.35,
+          "start": 0.52,
+          "end": 0.905
+        },
+        {
+          "src": "step_snow_v2",
+          "cut": "peak",
+          "max": 0.35,
+          "start": 0.435,
+          "end": 0.82
+        },
+        {
+          "src": "step_snow_v3",
+          "cut": "peak",
+          "max": 0.35,
+          "start": 0.43,
+          "end": 0.815
+        },
+        {
+          "src": "step_snow_v4",
+          "cut": "peak",
+          "max": 0.35,
+          "start": 0.445,
+          "end": 0.83
+        }
+      ]
+    },
+    "step_sand": {
+      "level": -21,
+      "gain": 0.22,
+      "rate": 0.05,
+      "spread": 0.12,
+      "takes": [
+        {
+          "src": "step_sand_v1",
+          "cut": "peak",
+          "max": 0.4,
+          "start": 0.675,
+          "end": 0.995
+        },
+        {
+          "src": "step_sand_v2",
+          "cut": "peak",
+          "max": 0.4,
+          "start": 0.08,
+          "end": 0.515
+        },
+        {
+          "src": "step_sand_v3",
+          "cut": "peak",
+          "max": 0.4,
+          "start": 0.135,
+          "end": 0.57
+        },
+        {
+          "src": "step_sand_v4",
+          "cut": "peak",
+          "max": 0.4,
+          "start": 0.625,
+          "end": 1.025
+        }
+      ]
+    },
+    "step_water": {
+      "level": -19,
+      "gain": 0.22,
+      "rate": 0.05,
+      "spread": 0.12,
+      "takes": [
+        {
+          "src": "step_water_v1",
+          "cut": "peak",
+          "max": 0.5,
+          "start": 0,
+          "end": 0.53
+        },
+        {
+          "src": "step_water_v2",
+          "cut": "peak",
+          "max": 0.5,
+          "start": 0.135,
+          "end": 0.67
+        },
+        {
+          "src": "step_water_v3",
+          "cut": "peak",
+          "max": 0.5,
+          "start": 0,
+          "end": 0.53
+        },
+        {
+          "src": "step_water_v4",
+          "cut": "peak",
+          "max": 0.5,
+          "start": 0.695,
+          "end": 1.165
+        }
+      ]
+    },
+    "tank_tracks": {
+      "level": -18,
+      "gain": 1,
+      "rate": 0,
+      "spread": 0,
+      "loop": true,
+      "xfade": 0.5,
+      "kbps": 48,
+      "takes": [
+        {
+          "src": "tank_tracks_v2",
+          "start": 0.5,
+          "end": 9.5
+        }
+      ]
+    },
+    "heli_blades": {
+      "level": -17,
+      "gain": 1,
+      "rate": 0,
+      "spread": 0,
+      "loop": true,
+      "xfade": 0.25,
+      "kbps": 48,
+      "takes": [
+        {
+          "src": "heli_blades_v2",
+          "start": 0.5,
+          "end": 9.5
+        }
+      ]
+    },
+    "boat_hull": {
+      "level": -19,
+      "gain": 1,
+      "rate": 0,
+      "spread": 0,
+      "loop": true,
+      "xfade": 0.6,
+      "kbps": 48,
+      "takes": [
+        {
+          "src": "boat_hull_v1",
+          "start": 0.5,
+          "end": 9.5
+        }
+      ]
+    },
+    "fire_burn": {
+      "level": -20,
+      "gain": 1,
+      "rate": 0,
+      "spread": 0,
+      "loop": true,
+      "xfade": 0.5,
+      "kbps": 48,
+      "takes": [
+        {
+          "src": "fire_burn_v1",
+          "start": 0.5,
+          "end": 7.5
+        },
+        {
+          "src": "fire_burn_v2",
+          "start": 0.5,
+          "end": 7.5
+        }
+      ]
     }
   },
   "music": {

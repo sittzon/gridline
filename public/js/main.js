@@ -2499,6 +2499,25 @@ function snowyGround(x, y, z) {
   if (y > g + 0.25 || map.normalAt(x, z)[1] < 0.8) return false;   // on something, or on bare rock
   return map.roadDist(x, z) > 2.6;
 }
+// what a foot lands on, for its step's sound (audio.step: step_<surface>): the top of a box under it (a floor, a deck,
+// a step, a roof: by its make, impactSurface), shallow water, snow or sand (snowyGround), a road or track (dirt), or
+// grass; ice and bare rock as stone
+const fsTmp = [];
+function footSurface(x, y, z) {
+  if (!map) return null;
+  const land = map.solidAt ? map.solidAt(x, z) : map.heightAt(x, z);
+  if (y > land + 0.12) {
+    let top = null;
+    for (const b of map.queryBoxes(x - 0.15, y - 0.35, z - 0.15, x + 0.15, y + 0.05, z + 0.15, fsTmp)) if (b.max[1] <= y + 0.06 && (!top || b.max[1] > top.max[1])) top = b;
+    if (top) { const k = impactSurface(top); return k === SURFACE.WOOD ? 'wood' : k === SURFACE.METAL ? 'metal' : k === SURFACE.SOFT ? 'dirt' : 'stone'; }
+  }
+  if (map.heightAt(x, z) < WATER_LEVEL - 0.05 && y < WATER_LEVEL + 0.4 && !(map.iceY != null && y >= map.iceY - 0.05)) return 'water';   // wading
+  if (snowyGround(x, y, z)) return snowing() ? 'snow' : 'sand';
+  if (map.iceY != null && Math.abs(y - map.iceY) < 0.1) return 'stone';   // on the ice
+  if (map.normalAt(x, z)[1] < 0.8) return 'stone';   // bare rock
+  if (map.roadDist(x, z) < 2.6) return sandy() ? 'sand' : 'dirt';
+  return sandy() ? 'sand' : snowing() ? 'snow' : 'grass';
+}
 // footprints in the snow: a pair of prints per step, left and right, fading over a minute and a half (a pool)
 const prints = [], printM = mat4.create(), PRINT_LIFE = 90, PRINT_COL = [0.36, 0.39, 0.45], PRINT_SAND = [0.38, 0.28, 0.17];   // (in the desert: in the sand)
 function footprint(x, y, z, yaw, side) {
@@ -3747,7 +3766,7 @@ function frameBody(now) {
     G.lastStepDist += hs * dt;
     if (G.lastStepDist > (s.sprint ? 2.6 : 2.0)) {
       const onSnow = snowyGround(s.x, s.y, s.z);   // (or sand: soft, muffled steps)
-      G.lastStepDist = 0; audio.step(null, true, s.crouch || G.env.wet > 0.4 || (onSnow && sandy()), onSnow && snowing() && s.y > (map.iceY ?? -9) + 0.05);
+      G.lastStepDist = 0; audio.step(null, true, s.crouch || G.env.wet > 0.4 || (onSnow && sandy()), onSnow && snowing() && s.y > (map.iceY ?? -9) + 0.05, footSurface(s.x, s.y, s.z));
       if (onSnow) footprint(s.x, s.y, s.z, Math.atan2(-s.vx, -s.vz), G.stepSide = -(G.stepSide || 1));
       if (G.env.wet > 0.4 && s.sprint) fx.wheelSpray(s.x, s.y, s.z, s.vx * 0.3, s.vz * 0.3, G.env.wet, false);
     }
@@ -4415,7 +4434,7 @@ function updateRemote(renderTick, dt) {
       if (r.stepAcc > 2.2) {
         r.stepAcc = 0;
         const onSnow = snowyGround(r.x, r.y, r.z);
-        audio.step([r.x, r.y, r.z], false, r.crouch || G.env.wet > 0.4 || (onSnow && sandy()), onSnow && snowing() && r.y > (map.iceY ?? -9) + 0.05);
+        audio.step([r.x, r.y, r.z], false, r.crouch || G.env.wet > 0.4 || (onSnow && sandy()), onSnow && snowing() && r.y > (map.iceY ?? -9) + 0.05, footSurface(r.x, r.y, r.z));
         if (onSnow) footprint(r.x, r.y, r.z, r.yaw || 0, r.stepSide = -(r.stepSide || 1));
       }
     }

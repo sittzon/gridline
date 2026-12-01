@@ -1,0 +1,31 @@
+{
+  "kind": "generate",
+  "title": "step_sand",
+  "original_idea": "Recorded sounds for footsteps per surface",
+  "audio_type": "sfx",
+  "prompt": "",
+  "prompt_used": "TrackType: SFX, a soldier's combat boot, a single footstep, one step only, loose dry desert sand, a soft hiss and muffled thud, outdoors, close-up, dry.",
+  "sound_fields": {
+    "source": "a soldier's combat boot",
+    "action": "a single footstep, one step only",
+    "material": "loose dry desert sand, a soft hiss and muffled thud",
+    "space": "outdoors, close-up, dry"
+  },
+  "bpm": null,
+  "seconds": 1.5,
+  "negative_prompt": null,
+  "cfg": 1.0,
+  "steps": 8,
+  "variations": 4,
+  "seed": 53796244,
+  "candidate": 3,
+  "file": "step_sand_v3.wav",
+  "sample_rate": 44100,
+  "bit_depth": 24,
+  "created": "2026-12-01T15:44:22",
+  "backend": "sa3-mlx",
+  "model": "medium + same-l",
+  "peak_dbfs": -9.35,
+  "raw_peak_dbfs": -9.35,
+  "ceiling_gain_db": 0.0
+}

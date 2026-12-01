@@ -43,7 +43,7 @@ export class SampleBank {
       for (const [id, s] of Object.entries(m.sounds || {})) {
         const files = (s.files || []).filter((f) => typeof f === 'string' && f);
         if (!files.length) continue;
-        this.sounds.set(id, { gain: s.gain ?? 1, offset: s.offset ?? 0, rate: s.rate ?? 0.04, spread: s.spread ?? 0.1, names: files });
+        this.sounds.set(id, { gain: s.gain ?? 1, offset: s.offset ?? 0, rate: s.rate ?? 0.04, spread: s.spread ?? 0.1, names: files, samples: Array.isArray(s.samples) ? s.samples : null });
         for (const f of files) names.add(f);
       }
       this.base = base;
@@ -81,14 +81,27 @@ export class SampleBank {
   has(id, sr) { return !this.off && !!this.decoded.get(sr)?.get(id); }
   ids() { return [...this.sounds.keys()]; }
   // play one of id's variations into dst at `when`; gain multiplies the manifest's, rate the playback rate (pitch).
-  // pick: a variation index (default random). Returns the source node, or null when the sound isn't there.
-  play(ctx, dst, when, id, { gain = 1, rate = 1, pick = -1, dur = 0 } = {}) {
+  // pick: a variation index (default random). loop: round and round from its start to its end (a file made as a loop,
+  // the manifest's `samples` its length at 48 kHz: a decoder that keeps the encoder's priming at the start gives a
+  // longer buffer, and the loop is moved past it) until the caller stops the source. Returns the source node, or null
+  // when the sound isn't there.
+  play(ctx, dst, when, id, { gain = 1, rate = 1, pick = -1, dur = 0, loop = false } = {}) {
     if (this.off) return null;
     const list = this.decoded.get(ctx.sampleRate)?.get(id);
     if (!list) return null;
     const s = this.sounds.get(id);
-    const buf = list[pick >= 0 ? pick % list.length : Math.floor(Math.random() * list.length)];
+    const k = pick >= 0 ? pick % list.length : Math.floor(Math.random() * list.length), buf = list[k];
     const src = ctx.createBufferSource(); src.buffer = buf;
+    if (loop) {
+      const n = s.samples?.[k], len = n ? n / 48000 : buf.duration;
+      const prime = n && buf.duration - len >= 2112 / 48000 - 1e-4 ? 2112 / 48000 : 0;   // (AAC's 2112 samples of priming)
+      src.loop = true; src.loopStart = prime; src.loopEnd = Math.min(buf.duration, prime + len);
+      src.playbackRate.value = rate;
+      const g = ctx.createGain(); g.gain.value = gain * s.gain;
+      src.connect(g).connect(dst);
+      src.start(when, prime + Math.random() * len * 0.9);   // (from a point of its own: two of one sound don't sing in unison)
+      return src;
+    }
     src.playbackRate.value = rate * (1 + (Math.random() * 2 - 1) * s.rate);
     const g = ctx.createGain(); g.gain.value = gain * s.gain * (1 + (Math.random() * 2 - 1) * s.spread);
     src.connect(g).connect(dst);

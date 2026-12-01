@@ -1,0 +1,31 @@
+{
+  "kind": "generate",
+  "title": "boat_hull",
+  "original_idea": "Recorded sounds for the boat's hull",
+  "audio_type": "sfx",
+  "prompt": "",
+  "prompt_used": "TrackType: SFX, a fast patrol boat's hull, no engine, planing over a light chop, continuous water rushing past with regular hull slaps and spray, fibreglass hull on water, splashes and hissing wake, outdoors on open water, close up, dry.",
+  "sound_fields": {
+    "source": "a fast patrol boat's hull, no engine",
+    "action": "planing over a light chop, continuous water rushing past with regular hull slaps and spray",
+    "material": "fibreglass hull on water, splashes and hissing wake",
+    "space": "outdoors on open water, close up, dry"
+  },
+  "bpm": null,
+  "seconds": 10.0,
+  "negative_prompt": null,
+  "cfg": 1.0,
+  "steps": 8,
+  "variations": 3,
+  "seed": 745108971,
+  "candidate": 1,
+  "file": "boat_hull_v1.wav",
+  "sample_rate": 44100,
+  "bit_depth": 24,
+  "created": "2026-12-01T15:45:14",
+  "backend": "sa3-mlx",
+  "model": "medium + same-l",
+  "peak_dbfs": -1.0,
+  "raw_peak_dbfs": -0.48,
+  "ceiling_gain_db": -0.52
+}

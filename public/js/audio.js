@@ -447,6 +447,15 @@ export class Audio extends AudioCore {
     const c = this._chain(pos, 0.35 + 0.35 * k, 90, 0, true);
     if (!c) return;
     const o = c.out, t = c.when;
+    // the recorded fire (fire_burn): a second or so of it from a point of its own, faded in and out - the calls come
+    // every half second to a second, so they run into each other as one fire; the synth's pops thinned out over it
+    if (this._hasSample('fire_burn')) {
+      const g = this.ctx.createGain(); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.6 * (0.5 + 0.5 * k), t + 0.25); g.gain.setValueAtTime(0.6 * (0.5 + 0.5 * k), t + 0.85); g.gain.linearRampToValueAtTime(0, t + 1.2);
+      g.connect(o);
+      const src = this.samples.play(this.ctx, g, t, 'fire_burn', { loop: true, rate: 0.95 + Math.random() * 0.1 });
+      if (src) { src.stop(t + 1.25); src.onended = () => g.disconnect(); k *= 0.4; }
+      else g.disconnect();
+    }
     this._noise(o, t, 0.9, { type: 'lowpass', freq: 260 + 160 * k, gain: 0.5 * k, attack: 0.25, decay: 0.9, buffer: this.brown });
     this._noise(o, t, 0.8, { freq: 900, q: 0.5, gain: 0.08 * k, attack: 0.3, decay: 0.8 });
     const pops = 2 + Math.floor(Math.random() * 6 * k);
@@ -534,9 +543,12 @@ export class Audio extends AudioCore {
     g.setTargetAtTime(0.38, t, 0.018);
     g.setTargetAtTime(1, t + 0.19, 0.24);
   }
-  step(pos, local, soft, snow = false) {
+  // surface: what the foot lands on (main.js footSurface: grass, dirt, wood, stone, metal, snow, sand, water) - its
+  // recorded step (step_<surface>, a few takes, pitched a little apart), or the synthesised one without the files
+  step(pos, local, soft, snow = false, surface = null) {
     const c = this._chain(local ? null : pos, local ? 0.12 : 0.25, 35);
     if (!c) return;
+    if (surface && this._sample(c.out, c.when, `step_${surface}`, { gain: (soft ? 0.55 : 1) * (local ? 0.9 : 1), rate: soft ? 0.94 : 1 })) return;
     if (snow) {   // snow: the squeaky crunch of packed crystals - a crisp high burst and a softer second one over a dull thud
       const f = 1900 + Math.random() * 900;
       this._noise(c.out, c.when, 0.11, { type: 'bandpass', freq: f, q: 1.3, gain: soft ? 0.45 : 0.7, attack: 0.008, decay: 0.1 });
@@ -1046,7 +1058,10 @@ export class Audio extends AudioCore {
     e.roadF.frequency.setTargetAtTime(type === 4 ? 420 + v * 40 : 160 + v * 12, t, 0.2);   // (a boat: the hull hissing through the water)
     if (e.clank) {
       e.clank.playbackRate.setTargetAtTime(Math.max(0.05, v * 2.2 / e.clankF0), t, 0.05);
-      e.clankG.gain.setTargetAtTime(Math.min(1, v / 2.5) * 0.8, t, 0.1);   // (the knock buffer is quieter than the old pinged one)
+      // the recorded tracks (tank_tracks: links, pins and sprocket, recorded near walking pace) over the synthesised knock,
+      // which drops back under them
+      const rec = this._engineLoop(e, 'tank_tracks', Math.min(1, v / 2.5) * 1.3, 0.55 + Math.min(1, v / 8) * 0.6, t);
+      e.clankG.gain.setTargetAtTime(Math.min(1, v / 2.5) * 0.8 * (rec ? 0.35 : 1), t, 0.1);   // (the knock buffer is quieter than the old pinged one)
     }
     // exhaust rasp: the same pulses, but only their hard edges, opening up under load
     e.rasp.playbackRate.setTargetAtTime(fire / e.F0, t, 0.03);
@@ -1083,6 +1098,8 @@ export class Audio extends AudioCore {
       e.gw.frequency.setTargetAtTime(gf, t, 0.03); e.gwF.frequency.setTargetAtTime(gf * 1.5, t, 0.05);
       e.gearG.gain.setTargetAtTime((0.004 + 0.022 * L) * (0.3 + 0.7 * rpmN), t, 0.08);
       e.bubG.gain.setTargetAtTime(0.5 * Math.max(0, 1 - v / 10) * (0.6 + 0.4 * L), t, 0.15);
+      // the recorded hull (boat_hull: water rushing past, slaps and spray, planing): in with speed
+      this._engineLoop(e, 'boat_hull', Math.min(1, Math.max(0, v - 1.5) / 12) * 3, 0.8 + Math.min(1, v / 24) * 0.4, t);
       e.bub.playbackRate.setTargetAtTime(0.8 + 0.6 * rpmN, t, 0.1);
       if (v > 3 && t >= e.slapAt) {
         const k = Math.min(1, v / 20);
@@ -1223,7 +1240,10 @@ export class Audio extends AudioCore {
     const spin = Math.max(0, rotor) / 30;                     // 0..1 of full rotor speed
     const bladePass = rotor / (Math.PI * 2) * 4;              // 4 blades
     e.src.playbackRate.setTargetAtTime(Math.max(0.02, bladePass / e.F0), t, 0.08);
-    e.slapG.gain.setTargetAtTime(spin * spin * (0.7 + throttle * 0.5), t, 0.1);
+    // the recorded blades (heli_blades: their slap and chop at a hover, played faster and slower with the rotor) over the
+    // synthesised slap, which drops back under them
+    const rec = this._engineLoop(e, 'heli_blades', spin * spin * (1.2 + Math.max(0, throttle) * 0.6), Math.max(0.2, spin), t);
+    e.slapG.gain.setTargetAtTime(spin * spin * (0.7 + throttle * 0.5) * (rec ? 0.45 : 1), t, 0.1);
     e.slapF.frequency.setTargetAtTime(500 + spin * 900 + throttle * 600, t, 0.1);
     e.tur.frequency.setTargetAtTime(250 + spin * 1500, t, 0.3);
     e.tur2.frequency.setTargetAtTime(380 + spin * 2400, t, 0.3);
@@ -1232,6 +1252,23 @@ export class Audio extends AudioCore {
     e.tail.frequency.setTargetAtTime(Math.max(5, bladePass * 4.5), t, 0.1);
     e.tailG.gain.setTargetAtTime(spin * 0.1, t, 0.2);
     e.out.gain.setTargetAtTime(Math.min(1, 0.15 + spin) * 1.1, t, 0.2);
+  }
+  // a recorded loop playing inside an engine's voice (the manifest's loop sounds: tank_tracks, heli_blades, boat_hull):
+  // made the first time it's wanted and the file is there, then held at this gain and playback rate; stopped with the
+  // voice (e.sources). false while there's no file (the synth alone carries the sound)
+  _engineLoop(e, id, gain, rate, t) {
+    let L = e.loops?.[id];
+    if (!L) {
+      if (!this._hasSample(id)) return false;
+      const g = this.ctx.createGain(); g.gain.value = 0; g.connect(e.out);
+      const src = this.samples.play(this.ctx, g, t, id, { loop: true, rate });
+      if (!src) { g.disconnect(); return false; }
+      e.sources.push(src);
+      L = (e.loops ||= {})[id] = { g, src };
+    }
+    L.g.gain.setTargetAtTime(gain, t, 0.12);
+    L.src.playbackRate.setTargetAtTime(rate, t, 0.1);
+    return true;
   }
   pruneEngines(frame) {
     if (!this.engines) return;

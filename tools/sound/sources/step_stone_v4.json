@@ -1,0 +1,31 @@
+{
+  "kind": "generate",
+  "title": "step_stone",
+  "original_idea": "Recorded sounds for footsteps per surface",
+  "audio_type": "sfx",
+  "prompt": "",
+  "prompt_used": "TrackType: SFX, a soldier's combat boot, a single footstep, heel then sole, one step only, hard stone or concrete floor, a sharp gritty scuff, indoors, close-up, a little room reflection.",
+  "sound_fields": {
+    "source": "a soldier's combat boot",
+    "action": "a single footstep, heel then sole, one step only",
+    "material": "hard stone or concrete floor, a sharp gritty scuff",
+    "space": "indoors, close-up, a little room reflection"
+  },
+  "bpm": null,
+  "seconds": 1.5,
+  "negative_prompt": null,
+  "cfg": 1.0,
+  "steps": 8,
+  "variations": 4,
+  "seed": 2037828502,
+  "candidate": 4,
+  "file": "step_stone_v4.wav",
+  "sample_rate": 44100,
+  "bit_depth": 24,
+  "created": "2026-12-01T15:43:55",
+  "backend": "sa3-mlx",
+  "model": "medium + same-l",
+  "peak_dbfs": -3.56,
+  "raw_peak_dbfs": -3.56,
+  "ceiling_gain_db": 0.0
+}

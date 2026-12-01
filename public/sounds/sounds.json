@@ -616,6 +616,144 @@
       "gain": 0.35,
       "rate": 0.01,
       "spread": 0.05
+    },
+    "step_dirt": {
+      "files": [
+        "step_dirt_1",
+        "step_dirt_2",
+        "step_dirt_3",
+        "step_dirt_4"
+      ],
+      "gain": 0.22,
+      "rate": 0.05,
+      "spread": 0.12
+    },
+    "step_grass": {
+      "files": [
+        "step_grass_1",
+        "step_grass_2",
+        "step_grass_3",
+        "step_grass_4"
+      ],
+      "gain": 0.22,
+      "rate": 0.05,
+      "spread": 0.12
+    },
+    "step_wood": {
+      "files": [
+        "step_wood_1",
+        "step_wood_2",
+        "step_wood_3",
+        "step_wood_4"
+      ],
+      "gain": 0.22,
+      "rate": 0.05,
+      "spread": 0.12
+    },
+    "step_stone": {
+      "files": [
+        "step_stone_1",
+        "step_stone_2",
+        "step_stone_3",
+        "step_stone_4"
+      ],
+      "gain": 0.22,
+      "rate": 0.05,
+      "spread": 0.12
+    },
+    "step_metal": {
+      "files": [
+        "step_metal_1",
+        "step_metal_2",
+        "step_metal_3",
+        "step_metal_4"
+      ],
+      "gain": 0.22,
+      "rate": 0.05,
+      "spread": 0.12
+    },
+    "step_snow": {
+      "files": [
+        "step_snow_1",
+        "step_snow_2",
+        "step_snow_3",
+        "step_snow_4"
+      ],
+      "gain": 0.22,
+      "rate": 0.05,
+      "spread": 0.12
+    },
+    "step_sand": {
+      "files": [
+        "step_sand_1",
+        "step_sand_2",
+        "step_sand_3",
+        "step_sand_4"
+      ],
+      "gain": 0.22,
+      "rate": 0.05,
+      "spread": 0.12
+    },
+    "step_water": {
+      "files": [
+        "step_water_1",
+        "step_water_2",
+        "step_water_3",
+        "step_water_4"
+      ],
+      "gain": 0.22,
+      "rate": 0.05,
+      "spread": 0.12
+    },
+    "tank_tracks": {
+      "files": [
+        "tank_tracks_1"
+      ],
+      "gain": 1,
+      "rate": 0,
+      "spread": 0,
+      "loop": true,
+      "samples": [
+        408000
+      ]
+    },
+    "heli_blades": {
+      "files": [
+        "heli_blades_1"
+      ],
+      "gain": 1,
+      "rate": 0,
+      "spread": 0,
+      "loop": true,
+      "samples": [
+        420000
+      ]
+    },
+    "boat_hull": {
+      "files": [
+        "boat_hull_1"
+      ],
+      "gain": 1,
+      "rate": 0,
+      "spread": 0,
+      "loop": true,
+      "samples": [
+        403200
+      ]
+    },
+    "fire_burn": {
+      "files": [
+        "fire_burn_1",
+        "fire_burn_2"
+      ],
+      "gain": 1,
+      "rate": 0,
+      "spread": 0,
+      "loop": true,
+      "samples": [
+        312000,
+        312000
+      ]
     }
   },
   "music": {

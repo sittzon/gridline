@@ -1,0 +1,31 @@
+{
+  "kind": "generate",
+  "title": "step_water",
+  "original_idea": "Recorded sounds for footsteps per surface",
+  "audio_type": "sfx",
+  "prompt": "",
+  "prompt_used": "TrackType: SFX, a soldier's boot, a single step wading through shallow water, one splash only, ankle-deep water, a splash and slosh, outdoors, close-up.",
+  "sound_fields": {
+    "source": "a soldier's boot",
+    "action": "a single step wading through shallow water, one splash only",
+    "material": "ankle-deep water, a splash and slosh",
+    "space": "outdoors, close-up"
+  },
+  "bpm": null,
+  "seconds": 1.5,
+  "negative_prompt": null,
+  "cfg": 1.0,
+  "steps": 8,
+  "variations": 4,
+  "seed": 1567289028,
+  "candidate": 1,
+  "file": "step_water_v1.wav",
+  "sample_rate": 44100,
+  "bit_depth": 24,
+  "created": "2026-12-01T15:44:31",
+  "backend": "sa3-mlx",
+  "model": "medium + same-l",
+  "peak_dbfs": -9.31,
+  "raw_peak_dbfs": -9.31,
+  "ceiling_gain_db": 0.0
+}

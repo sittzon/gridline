@@ -50,6 +50,8 @@ export const SCENES = [
   { id: 'door-open-close', group: 'world', secs: 2.2, desc: 'a door 3 m ahead opening, then shutting', play: (a, h) => { h.at(0.05, () => a.door(ahead(3), true)); h.at(1.2, () => a.door(ahead(3), false)); } },
   { id: 'glass', group: 'world', secs: 1.2, desc: 'a window breaking 8 m ahead', play: (a) => a.glass(ahead(8)) },
   { id: 'steps', group: 'world', secs: 3.2, desc: 'your footsteps: 4 on dirt, 4 soft, 4 on snow', play: (a, h) => { for (let i = 0; i < 12; i++) h.at(0.05 + i * 0.26, () => a.step(null, true, i >= 4 && i < 8, i >= 8)); } },
+  { id: 'steps-surfaces', group: 'world', secs: 8.6, desc: 'your footsteps, 4 each on dirt, grass, wood, stone, metal, snow, sand, water', play: (a, h) => ['dirt', 'grass', 'wood', 'stone', 'metal', 'snow', 'sand', 'water'].forEach((sf, j) => { for (let i = 0; i < 4; i++) h.at(0.05 + j * 1.06 + i * 0.26, () => a.step(null, true, false, sf === 'snow', sf)); }) },
+  { id: 'fire-20m', group: 'world', secs: 8, desc: 'a tree burning 20 m ahead, crackling as the game calls it', play: (a, h) => { let t = 0.05; while (t < 7.5) { h.at(t, () => a.fireCrackle(ahead(20, 4), 1)); t += 0.4 + ((t * 7919) % 1) * 0.8; } } },
   { id: 'splash', group: 'world', secs: 1.5, desc: 'splash 5 m ahead', play: (a) => a.splash(ahead(5)) },
   // UI and feedback
   { id: 'moves', group: 'foley', secs: 2.4, desc: 'a vault, a mantle, a slide (one\'s own)', play: (a, h) => { h.at(0.05, () => a.vault(null)); h.at(0.7, () => a.vault(null, true)); h.at(1.4, () => a.slide(null)); } },
