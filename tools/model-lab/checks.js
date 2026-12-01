@@ -22,15 +22,15 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const LOD_SUF = ['', '_l1', '_l2'];
 // grouping: an asset is a set of meshes; these prefixes make one asset each (longest first wins)
 const GROUPS = [
-  ['veh', 'tank', 'Tank (north)', /^tank_/], ['veh', 'tankb', 'Tank (south)', /^tankb_/],
-  ['veh', 'jeep', 'Jeep (north)', /^jeep_/], ['veh', 'jeepb', 'Jeep (south)', /^jeepb_/],
-  ['veh', 'heli', 'Helicopter (north)', /^heli_/], ['veh', 'helib', 'Helicopter (south)', /^helib_/],
+  ['veh', 'tank', 'Tank (Vael)', /^tank_/], ['veh', 'tankb', 'Tank (Kessar)', /^tankb_/],
+  ['veh', 'jeep', 'Jeep (Vael)', /^jeep_/], ['veh', 'jeepb', 'Jeep (Kessar)', /^jeepb_/],
+  ['veh', 'heli', 'Helicopter (Vael)', /^heli_/], ['veh', 'helib', 'Helicopter (Kessar)', /^helib_/],
   ['veh', 'boat', 'Patrol boat', /^boat_/], ['veh', 'wheel', 'Jeep wheel', /^(hub|tyre)$/],
   // the newer vehicles (writeNewVehicle in models.js): the AA gun's chassis is the tank's (tank_*, counted there); the
   // sandbags are the HMG nest's (the TOW stands on its own tripod)
-  ['veh', 'apc', 'IFV-6 (north)', /^apc_/], ['veh', 'apcb', 'IFV-6 (south)', /^apcb_/],
-  ['veh', 'aa', 'AA gun (north)', /^aa_/], ['veh', 'aab', 'AA gun (south)', /^aab_/],
-  ['veh', 'theli', 'Transport heli (north)', /^theli_/], ['veh', 'thelib', 'Transport heli (south)', /^thelib_/],
+  ['veh', 'apc', 'IFV-6 (Vael)', /^apc_/], ['veh', 'apcb', 'IFV-6 (Kessar)', /^apcb_/],
+  ['veh', 'aa', 'AA gun (Vael)', /^aa_/], ['veh', 'aab', 'AA gun (Kessar)', /^aab_/],
+  ['veh', 'theli', 'Transport heli (Vael)', /^theli_/], ['veh', 'thelib', 'Transport heli (Kessar)', /^thelib_/],
   ['veh', 'hmg', 'HMG nest', /^emp_(bags|hmg_)/], ['veh', 'tow', 'TOW launcher', /^emp_tow/],
   ['weapon', 'rifle', 'Rifle', /^(rifle|mag|mag_round)(_|$)/], ['weapon', 'launcher', 'Launcher', /^(launcher|rocket)(_|$)/],
   ['weapon', 'knife', 'Knife', /^knife_/], ['weapon', 'grenade', 'Grenade', /^grenade/],
@@ -220,7 +220,7 @@ export function checkCharacters(root = ROOT) {
       if (ratio > 0.8) F.push({ sev: 'note', mesh: `lod${k}`, text: `keeps ${pct(ratio)} of lod${k - 1}'s triangles` });
     }
     if (lods[0].tris > 60000) F.push({ sev: 'note', text: `lod0 is ${lods[0].tris} triangles: up to two soldiers draw it at once` });
-    out.push({ id: `char:${name}`, kind: 'char', name, height: c.height, bones: c.bones.length, tris: lods.map((l) => l.tris), lods: lods.map(({ byMat, ...l }) => ({ ...l, area: r2(l.area) })), findings: F });
+    out.push({ id: `char:${name}`, kind: 'char', name, label: `${(c.base || name).replace(/_k$/, '')} (${c.faction === 1 ? 'Kessar' : 'Vael'})`, height: c.height, bones: c.bones.length, tris: lods.map((l) => l.tris), lods: lods.map(({ byMat, ...l }) => ({ ...l, area: r2(l.area) })), findings: F });
   }
   // clips: rotation steps frame to frame per bone; a step far above the clip's usual is a pop, a loop's last frame back
   // to its first a seam. (Face bones are animated in the game, characters.js animateFace, and fingers only take the grip.)

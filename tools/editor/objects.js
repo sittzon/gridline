@@ -42,7 +42,7 @@ export function objectsOf(D, fixed) {
   });
 
   D.towers.forEach((t, i) => {
-    const o = make('mast', `${['North', 'South'][t.team]}’s radio mast`);
+    const o = make('mast', `${['Vael', 'Kessar'][t.team]}’s radio mast`);
     o.free = true;   // turns to any angle, as a house does (things.js builds it again turned)
     entry(o, 'towers', i);
     for (const id of [...t.feet, ...t.parts, ...t.fallen.flat()]) box(o, id);
@@ -65,7 +65,7 @@ export function objectsOf(D, fixed) {
     o.special = 'radar'; o.index = i;
   });
   D.cableLines.forEach((L, i) => {
-    const o = make('cable', `${['North', 'South'][L.team]}’s cable car`), pts = [...L.stations.map((s) => [s.x, s.z, 11]), ...L.pylons.map((p) => [p.x, p.z, 3]), ...L.wheels.map((w) => [w.x, w.z, 4]), ...L.gantries.map((g) => [g.x, g.z, 4])];
+    const o = make('cable', `${['Vael', 'Kessar'][L.team]}’s cable car`), pts = [...L.stations.map((s) => [s.x, s.z, 11]), ...L.pylons.map((p) => [p.x, p.z, 3]), ...L.wheels.map((w) => [w.x, w.z, 4]), ...L.gantries.map((g) => [g.x, g.z, 4])];
     near(o, (x, z) => pts.some(([px, pz, r]) => d2(x, z, px, pz) < r * r));
     entry(o, 'cableLines', i);
     D.pistes.forEach((p, k) => { if (p.cable && L.wheels.every((w) => p.pts.some(([x, z]) => d2(x, z, w.x, w.z) < 1))) entry(o, 'pistes', k); });

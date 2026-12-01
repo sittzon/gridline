@@ -2422,7 +2422,7 @@ export const FLAG_FS = /* glsl */ `
 ${COMMON}
 in vec3 vWorld; in vec3 vNormal; in vec2 vUV; in float vCrease;
 uniform vec3 uFlagCol;
-uniform int uEmblem;   // 0 neutral, 1 north, 2 south
+uniform int uEmblem;   // 0 neutral, 1 the Vael Federation's flag, 2 the Kessar Republic's (FACTIONS)
 uniform int uLetter;   // 0..5 = A..F, -1 none
 uniform vec2 uSize;
 uniform float uPhase;
@@ -2446,6 +2446,18 @@ float glyph(vec2 g){       // bold strokes, 4-tap supersampled so the letter sta
   vec2 fw = fwidth(g) * 0.25;
   return (boldBit(g + vec2(-fw.x, -fw.y)) + boldBit(g + vec2(fw.x, -fw.y)) + boldBit(g + vec2(-fw.x, fw.y)) + boldBit(g + vec2(fw.x, fw.y))) * 0.25;
 }
+// a five-pointed star of outer radius R, point up (y down the cloth: the point toward y -), anti-aliased over w
+float starMask(vec2 p, float R, float w){
+  p.y = -p.y;
+  float a = atan(p.x, p.y), seg = 6.2832 / 5.0;
+  a = mod(a + seg * 0.5, seg) - seg * 0.5;
+  vec2 q = length(p) * vec2(abs(sin(a)), cos(a));
+  // the star's edge from its tip (0, R) to the inner corner at radius 0.382 R between the points
+  vec2 tip = vec2(0.0, R), inn = 0.382 * R * vec2(sin(seg * 0.5), cos(seg * 0.5));
+  vec2 e = inn - tip, d = q - tip;
+  float side = (d.x * e.y - d.y * e.x) / length(e);   // (positive inside the star)
+  return smoothstep(-w, w, side);
+}
 void main(){
   vec2 uv = vUV;
   // frayed free end and a few bullet holes
@@ -2459,29 +2471,52 @@ void main(){
   vec2 m = uv * uSize;                       // metres on the cloth
   vec3 alb = uFlagCol;
   vec3 pale = vec3(0.86, 0.84, 0.78);
-  if (uEmblem == 1) {             // NORTH: dark lower band, pale hoist chevron
-    alb = mix(alb, alb * 0.45, step(0.78, uv.y));
-    alb = mix(alb, pale, step(abs(uv.y - 0.5) * 0.5 + uv.x, 0.14));
-  } else if (uEmblem == 2) {      // SOUTH: hoist stripe and a dark diagonal
-    alb = mix(alb, pale * 0.95, step(uv.x, 0.1));
-    alb = mix(alb, alb * 0.4, step(abs(uv.x * 0.62 - uv.y + 0.0), 0.06) * step(0.1, uv.x));
+  vec2 q = uv; if (!gl_FrontFacing) q.x = q.x;   // (the cloth's own frame: hoist at x 0, top at y 0)
+  vec2 fw2 = fwidth(uv) * 1.2;
+  vec3 ink;
+  if (uEmblem == 1) {             // VAEL FEDERATION: dark blue, a white chevron from the hoist's corners to a point, a white star in it
+    vec3 field = vec3(0.07, 0.15, 0.34);
+    alb = field;
+    float apex = 0.34, cy = abs(q.y - 0.5) * 2.0;              // the chevron's band: x along it from the hoist corners to the apex
+    float edge = q.x - apex * (1.0 - cy);
+    float chev = smoothstep(-0.075 - fw2.x, -0.075 + fw2.x, edge) * (1.0 - smoothstep(0.0 - fw2.x, 0.0 + fw2.x, edge));
+    alb = mix(alb, pale, chev);
+    vec2 sp = (q - vec2(0.1, 0.5)) * vec2(uSize.x / uSize.y, 1.0);
+    float st = starMask(sp, 0.17, fwidth(sp.y) * 1.5);
+    alb = mix(alb, pale, st);
+    ink = field;
+  } else if (uEmblem == 2) {      // KESSAR REPUBLIC: rust red, a black band across the middle, a gold sun at the hoist
+    vec3 field = vec3(0.47, 0.13, 0.07);
+    alb = field;
+    float band = smoothstep(0.36 - fw2.y, 0.36 + fw2.y, q.y) * (1.0 - smoothstep(0.64 - fw2.y, 0.64 + fw2.y, q.y));
+    alb = mix(alb, vec3(0.05, 0.045, 0.04), band);
+    vec2 sp = (q - vec2(0.17, 0.5)) * vec2(uSize.x / uSize.y, 1.0);
+    float r = length(sp), a = atan(sp.y, sp.x), afw = fwidth(r) * 1.5;
+    float disc = 1.0 - smoothstep(0.1 - afw, 0.1 + afw, r);
+    float rays = step(0.5, fract(a * 12.0 / 6.2832)) * smoothstep(0.125 - afw, 0.125 + afw, r) * (1.0 - smoothstep(0.2 - afw, 0.2 + afw, r));
+    alb = mix(alb, vec3(0.86, 0.64, 0.16), max(disc, rays));
+    ink = vec3(0.05, 0.045, 0.04);
   } else {                        // neutral: off-white with a grey border
     alb = mix(alb, alb * 0.62, 1.0 - step(0.06, uv.y) * step(uv.y, 0.94) * step(0.04, uv.x));
+    ink = vec3(0.12, 0.12, 0.12);
   }
-  // roundel with the point's letter; mirrored on the back so it reads correctly from both sides
-  vec2 rc = vec2(0.47, 0.5) * uSize;
-  vec2 rq = m - rc; if (!gl_FrontFacing) rq.x = -rq.x;
-  float rr = length(rq), R = uSize.y * 0.33;
-  float afw = fwidth(rr);
-  float disc = 1.0 - smoothstep(R - afw, R + afw, rr);
-  float rim = disc * smoothstep(R * 0.86 - afw, R * 0.86 + afw, rr);
-  vec3 ink = uEmblem == 0 ? vec3(0.12, 0.12, 0.12) : uFlagCol * 0.75;
-  alb = mix(alb, pale, disc);
-  alb = mix(alb, ink, rim);
-  float gh = R * 1.05;                       // letter height
-  vec2 g = (rq + vec2(gh * 5.0 / 14.0, gh * 0.5)) / (gh / 7.0);
-  float letter = glyph(g) * disc;
-  alb = mix(alb, ink, letter);
+  // roundel with the point's letter (a capture flag's; none on a banner or pennant), toward the fly on a nation's
+  // flag, clear of its emblem; mirrored on the back so it reads correctly from both sides
+  float disc = 0.0, letter = 0.0;   // (the pulse below reads them)
+  if (uLetter >= 0) {
+    vec2 rc = vec2(uEmblem == 0 ? 0.47 : 0.62, 0.5) * uSize;
+    vec2 rq = m - rc; if (!gl_FrontFacing) rq.x = -rq.x;
+    float rr = length(rq), R = uSize.y * 0.31;
+    float afw = fwidth(rr);
+    disc = 1.0 - smoothstep(R - afw, R + afw, rr);
+    float rim = disc * smoothstep(R * 0.86 - afw, R * 0.86 + afw, rr);
+    alb = mix(alb, pale, disc);
+    alb = mix(alb, ink, rim);
+    float gh = R * 1.05;                       // letter height
+    vec2 g = (rq + vec2(gh * 5.0 / 14.0, gh * 0.5)) / (gh / 7.0);
+    letter = glyph(g) * disc;
+    alb = mix(alb, ink, letter);
+  }
   // weave, folds, fading and grime toward the free end and lower edge
   alb *= 0.9 + 0.1 * vnoise(uv * vec2(140.0, 90.0)) + 0.06 * vnoise(uv * 7.0 + uPhase);
   alb = mix(alb, vec3(0.2, 0.17, 0.12), clamp(smoothstep(0.5, 1.0, uv.x) * 0.25 + smoothstep(0.6, 1.0, uv.y) * 0.18, 0.0, 0.45) * (0.6 + 0.4 * vnoise(uv * 5.0)));
@@ -2950,6 +2985,7 @@ ${COMMON}
 in vec3 vWorld; in vec3 vN; in vec4 vT; in vec2 vUV; in vec3 vRest; flat in int vMat;
 uniform sampler2D uAlbedo, uNormalMap;   // normal map: rg = tangent-space normal xy, b = roughness
 uniform vec3 uCloth, uGear, uBand;   // team kit colours
+uniform int uFaction;                // 0 the Vael Federation (a four-tone disruptive pattern), 1 the Kessar Republic (tiger stripe)
 uniform float uHit;                  // brief flash when hit (unused: 0)
 // this soldier's face (faces.js): uFaceOn 0 draws skin and eyes as before. Tone: x brightness, y ruddy (+) / sallow (-),
 // z sun, w grime; paint: x style (0 none, 1 stripes, 2 blotches, 3 a band across the eyes, 4 smears under them),
@@ -3001,6 +3037,17 @@ void main(){
     c = mix(c, uCloth * vec3(1.45, 1.42, 1.2), smoothstep(0.52, 0.55, n1));
     c = mix(c, uCloth * vec3(0.42, 0.5, 0.4), smoothstep(0.57, 0.6, n2));
     c = mix(c, mix(uCloth, vec3(0.2, 0.14, 0.085), 0.72), smoothstep(0.66, 0.68, n3));
+    if (uFaction == 1) {   // the Kessar Republic: tiger stripe - khaki-olive ground, brown-olive patches, black brush strokes running round the body
+      vec3 r = vRest;
+      float band = r.z * 26.0 + (vnoise(r.xy * 5.0 + r.z * 2.0) - 0.5) * 2.6 + (vnoise(vec2(r.x + r.y, r.z) * vec2(8.0, 2.5)) - 0.5) * 1.4;
+      float row = floor(band * 0.5), st = abs(fract(band * 0.5) - 0.5) * 2.0;
+      float run = vnoise(vec2((r.x - r.y) * 6.0 + row * 3.1, row * 1.7));   // each stroke broken into lengths along it
+      float w = 0.3 + 0.2 * vnoise(vec2((r.x + r.y) * 18.0, row));          // a ragged width
+      float dark = (1.0 - smoothstep(w - 0.05, w + 0.02, st)) * smoothstep(0.28, 0.36, run);
+      vec3 t = vec3(0.52, 0.47, 0.3);   // (khaki: apart from the Vael greens at a distance)
+      t = mix(t, vec3(0.27, 0.27, 0.14), smoothstep(0.46, 0.52, n2) * 0.9);   // olive-green blotches between the strokes
+      c = mix(t, vec3(0.065, 0.06, 0.045), dark);
+    }
     if (uSnow > 0.0) {   // winter: snow camouflage - off-white with grey and a few twig-brown blotches, a hint of the team
       vec3 w = mix(vec3(0.6, 0.62, 0.64), uCloth * 1.6, 0.1);
       w = mix(w, vec3(0.38, 0.4, 0.42), smoothstep(0.57, 0.6, n2));
@@ -3018,8 +3065,12 @@ void main(){
   } else if (mat == 2) {     // webbing / nylon kit
     alb = mix(alb, mix(mix(uGear, vec3(0.5, 0.51, 0.5), uSnow * 0.7), vec3(0.44, 0.37, 0.25), uSand * 0.7) * lum * 2.1, grey);   // (winter: pale webbing; desert: tan)
     spec = 0.05; gloss = 14.0;
-  } else if (mat == 7) {     // team tape
-    alb = mix(alb, uBand * (0.6 + lum), grey);
+  } else if (mat == 7) {     // the shoulder tape, in the nation's flag colours (FACTIONS): stripes across it, ~3 cm a repeat
+    float sz = fract(vRest.z * 33.0), mid = 1.0 - smoothstep(0.12, 0.18, abs(sz - 0.5));
+    vec3 tape = uFaction == 1
+      ? mix(mix(vec3(0.47, 0.13, 0.07), vec3(0.05, 0.045, 0.04), mid), vec3(0.86, 0.64, 0.16), smoothstep(0.4, 0.46, abs(sz - 0.5)))
+      : mix(vec3(0.07, 0.15, 0.34), vec3(0.86, 0.84, 0.78), mid);
+    alb = mix(alb, tape * (0.75 + 0.5 * lum), grey);
     spec = 0.05; gloss = 10.0;
   } else if (mat == 0) {     // skin
     spec = 0.2; gloss = 24.0; wetK = 0.5;

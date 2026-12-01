@@ -249,7 +249,7 @@ export class Lobby {
   update() {
     const now = this.idleMs ? Date.now() : 0;
     for (const match of this.matches.values()) {
-      if (this.idleMs && this.idle(match, now)) continue;
+      if (this.idleMs && this.idle(match, now)) { match.game.dropAway(now); continue; }   // (paused: still let go of whoever left)
       try { match.game.update(); }
       catch (e) {
         this.log(`[game] tick error in match #${match.id}`, e);

@@ -4,7 +4,7 @@
 // (tools/commander-core.js, served here as /wc/core.js).
 import { newState, helloMessage, pingMessage, stepMatch, watchMatch, readMessage, phaseText, hhmm, cmdHint, complete, parseCommand, commandBody } from './core.js';
 import { Reader, SnapshotBaselines, ackMessage, mapReady, mapPath, S } from '../shared/protocol.js';
-import { CLASS_NAMES, botSkillName } from '../shared/constants.js';
+import { CLASS_NAMES, botSkillName, TEAM_NAMES, FACTIONS } from '../shared/constants.js';
 import { levelLabel } from '../shared/levels.js';
 import { skyWord, biome } from '../shared/biomes.js';
 import { MapView } from './map.js';
@@ -205,7 +205,7 @@ function renderSide() {
   const B = $('battle'); B.replaceChildren();
   const T = Math.max(1, st.tickets[0] + st.tickets[1]), bar = h('div', 'bar', [h('i', 'bn'), h('i', 'bs')]);
   bar.children[0].style.width = `${100 * st.tickets[0] / T}%`; bar.children[1].style.width = `${100 * st.tickets[1] / T}%`;
-  B.append(h('div', 'tickets', [span('n', `NORTH ${st.tickets[0]}`), bar, span('s', `${st.tickets[1]} SOUTH`)]));
+  B.append(h('div', 'tickets', [span('n', `${TEAM_NAMES[0]} ${st.tickets[0]}`), bar, span('s', `${st.tickets[1]} ${TEAM_NAMES[1]}`)]));
   if (st.vote) B.append(line(span('dim', st.vote.open ? 'vote ' : 'voted '), st.vote.options.map((o) => `${levelLabel(o.level)} ${o.votes}`).join(' · ')));
   if (st.roundsToWin) B.append(line('series ', span('n', st.series[0]), span('dim', ' – '), span('s', st.series[1]), span('dim', ` · first to ${st.roundsToWin}`)));
   B.append(line(span(ss?.match?.paused ? 'y' : '', phaseText(st))));
@@ -244,7 +244,7 @@ function renderRosters() {
   const muted = st.stats?.muted ?? [];
   for (const team of [0, 1]) {
     const list = [...st.roster.values()].filter((p) => p.team === team).sort((a, b) => b.score - a.score);
-    R.append(h('h2', null, `${team ? 'South' : 'North'} · ${list.length}`));
+    R.append(h('h2', null, `${FACTIONS[team].full} · ${list.length}`));
     const t = h('table');
     t.append(h('tr', null, [h('th', null, 'name'), h('th', null, 'class'), h('th', 'num', 'K/D'), h('th', 'num', 'score'), h('th', 'num', 'ping')]));
     for (const p of list) {
@@ -255,7 +255,7 @@ function renderRosters() {
       t.append(tr);
       if (selected === p.id) {
         const act = (label, c, cls = '') => { const b = h('button', cls, label); b.addEventListener('click', (e) => { e.stopPropagation(); c(); }); return b; };
-        const ref = `#${p.id}`, other = team ? 'north' : 'south';
+        const ref = `#${p.id}`, other = TEAM_NAMES[team ? 0 : 1];
         const where = live?.alive ? `at ${Math.round(live.x)}, ${Math.round(live.z)} · ${live.health} hp` : 'dead';
         t.append(h('tr', 'acts', h('td', null, [
           act(`Move to ${other}`, () => ask({ text: `Move ${p.name} to ${other}`, body: { cmd: 'team', id: p.id, team: team ? 0 : 1 } })),

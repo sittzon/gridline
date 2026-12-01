@@ -339,6 +339,15 @@ const LAMP = [3.5, 3.2, 2.6], TAIL = [3, 0.3, 0.2];
 const LENS = [0.42, 0.42, 0.38], BAGC = [0.46, 0.41, 0.3];   // (BAGC: an emplacement's sandbags)
 
 // v: {x,y,z,yaw,pitch,roll,turret,gun,team,type,alive,wheel,rotor,recoil,mgYaw,mgPitch,lights,steer}
+// pennants: the side's flag at an aerial's tip (main.js hangs a cloth there: takePennants), for the vehicles drawn
+// up close; the crew's side, else the side it was built for
+const pennants = [], pennantAt = [0, 0, 0];
+function pennant(M, x, y, z, v) {
+  if (LODK > 0 || pennants.length >= 16) return;
+  mat4.transformPoint(M, x, y, z, pennantAt);
+  pennants.push({ x: pennantAt[0], y: pennantAt[1], z: pennantAt[2], team: v.team === 0 || v.team === 1 ? v.team : v.make ?? 0, vx: v.vx || 0, vz: v.vz || 0, id: v.id ?? 0 });
+}
+export function takePennants() { const out = pennants.slice(); pennants.length = 0; return out; }
 export function writeVehicle(w, v) {
   LODK = v.lod ?? (v.far ? 2 : 0); FAR = LODK >= 2;
   const dead = !v.alive;
@@ -1461,6 +1470,7 @@ function tankTurret(w, v, K, paint, A, band, dead) {
     w.box(vTur, 0, 0, 0, 1, 1, 1, dead ? DARK : CANVAS, cloth, M('_stow'));
     w.box(vTur, 0, 0, 0, 1, 1, 1, dead ? DARK : CAN, steelM, M('_cans'));
     for (const a of K.whips) w.box(vTur, a[0], a[1], a[2], 0.022, a[3], 0.022, DARK, MAT.METAL, CYL);           // whip aerials
+    if (!dead && K.whips[0]) pennant(vTur, K.whips[0][0], K.whips[0][1] + K.whips[0][3] * 0.5 - 0.02, K.whips[0][2], v);
   }
   for (const sx of [-1, 1]) w.box(vTur, sx * K.stripe[0], K.stripe[1], K.stripe[2], 0.012, 0.1, 0.4, dead ? DARK : band, dead ? A : MAT.CLOTH);   // team stripe
   joint(vGun, vTur, 0, 0.4, -1.6, 0, dead ? -0.12 : v.gun, 0);
@@ -1494,6 +1504,7 @@ function writeJeepMesh(w, v, paint, A, band, dead) {
     joint(vPart, R, JEEP_WHEEL[0], JEEP_WHEEL[1], JEEP_WHEEL[2], 0, JEEP_WHEEL[3], -(v.steer || 0) * 1.4);
     w.box(vPart, 0, 0, 0, 1, 1, 1, DARK, metal, lm('jeep_swheel'));
     w.box(R, K.aerial[0], K.aerial[1], K.aerial[2], 0.014, 1.25, 0.014, DARK, metal, CYL);                  // whip aerial
+    if (!dead) pennant(R, K.aerial[0], K.aerial[1] + 0.6, K.aerial[2], v);
   }
   if (!dead) w.box(R, 0, 0, 0, 1, 1, 1, TAIL, MAT.EMISSIVE, M('_tail'));
   for (const sx of [-1, 1]) w.box(R, sx * K.stripe[0], K.stripe[1], K.stripe[2], 0.012, K.stripe[3], K.stripe[4], dead ? DARK : band, dead ? A : MAT.CLOTH);   // team stripe

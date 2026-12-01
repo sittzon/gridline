@@ -92,7 +92,7 @@ Vault and mantle over low walls (a shared-sim change, so the protocol is bumped)
 - **Feet on the ground:** up close (28 m), each foot is moved to the ground under it - slopes, kerbs, stairs - the hips lowered for the lower foot, the knees solved by two-bone IK and the feet tipped to the slope (`footIK`, `footGround`).
 - **First-person handling:** a switch puts the old weapon away and draws the new each its own way (a long gun low right, the pistol to the hip, the launcher over the shoulder, the knife low; a small settle on the draw: `stowK`); the pistol, the KM-9 and the M-12 have reloads of their own (`PISTOL_KEYS`, `LMG_KEYS`: the box swapped and the belt smoothed under the top cover; `SHOTGUN_KEYS`: deeper, a harder slap; `reloadKeys`), seen in third person too; sprinting carries the pistol at high ready and the launcher on the shoulder, swinging with the stride.
 
-**Still to do:** lean on a gamepad and touch.
+**Lean on a gamepad: done** (`padGame` in `input.js`): with LT held (aiming), L3 leans left and R3 right, the same click again straightens up, and so does letting go of LT; off the aim the stick clicks keep their jobs (run, prone). Touch has no lean yet.
 
 ### 1e. Music cues
 A round-start sting, a "losing" bed under 25% tickets, a last-ticket swell and a round-end card theme. Audio Studio MCP makes instrumental beds too. Music is quiet and ducks under gunfire, and has its own volume slider.
@@ -141,10 +141,20 @@ A round-start sting, a "losing" bed under 25% tickets, a last-ticket swell and a
 - Reporting and bans tied to accounts, and server-side aim and speed heuristics.
 
 ## Stage 5: Presentation
+**Medals, the scoreboard's ribbons, the round summary and the killcam: done** (protocol 108; `MEDALS`, `newStats` in `constants.js`; `stat` / `checkMedals` / `roundSummaries` in `game.js`; `test/medals.test.js`):
+- **Medals:** 16, each earned once a round from what the server counts per soldier in it (`p.st`): Headhunter (5 headshot kills), Rampage and Unstoppable (5 and 10 kills in one life), Triple Kill (3 within 4 s), Marksman (a kill at 150 m), Cold Steel (2 knife kills), Tank Buster (2 vehicles), Lifesaver (5 revives), Field Medic (300 health given), Mechanic (three vehicles' worth mended), Supplier (8 top-ups), Flag Runner (3 captures), Spotter (5 kills on what you spotted), Team Player (3 orders followed), Demolition (a mast down), and MVP (the round's top score, given as it ends). `E.MEDAL` to the soldier: a toast under the ticket bar with its ribbon and three mallet notes (`hud.medal`, `audio.medal`); the roster carries everyone's as a u16 of bits, drawn as ribbons on the scoreboard.
+- **Round summary:** `E.SUMMARY` to each soldier as the round ends (score, place on the team, kills, deaths, K/D, headshots, best life, longest kill, revives, health given, repairs, flags, vehicles, ammo given, the medals), shown on the round-end card under the highlights (`summaryHtml` in `hud.js`).
+- **Killcam** (client only, `main.js`: `kcRecord`, `makeKillcam`, `killcamStep`, `drawKillcamSoldiers`): the old death cam flew to where the killer stands now and looked at them; the killcam replays the last ~2.4 s before the kill from over the killer's shoulder, slowing to a third for the last half second, with the soldiers as they were (every 50 ms of what was drawn is kept, by server tick, for 7 s; our own soldier by its predicted tick) and their shots' flashes and tracers; then it rises to the overview as before. Letterboxed, the killer's name and weapon, Space (pad A) skips. Only for a killer on foot it has a record of; otherwise the death cam is as it was. `BF.killcam.play(id, ago)` plays one.
+
 - A firing range and tutorial, a class explainer, and a loadout editor.
 - A scoreboard with medals, an end-of-round summary, a killcam, and a free spectator camera for streamers.
 - Accessibility: colourblind team palettes, subtitles for callouts, full remapping, and FOV and sensitivity curves.
 - Faction identity: two armies with their own silhouettes, voices and flags.
+
+**Faction identity: done** (`FACTIONS` in `constants.js`; `KESSAR` in `build_characters.py`; `FLAG_FS` and the skin shader's `uFaction` in `shaders.js`; `classDef`, `hqPole`, `takePennants` in `main.js` / `models.js`): the two sides are nations, the **Vael Federation** (team 0, blue) and the **Kessar Republic** (team 1, orange), named so on every screen, the terminal and web commanders included (`TEAM_NAMES`; `team <who> vael|kessar`).
+- **Flags:** Vael's dark blue with a white chevron from the hoist and a white star; Kessar's rust red with a black band and a gold sun. They fly on the capture poles (whoever holds the point; the letter roundel toward the fly), from a tall pole at each HQ (`hqPole`: toward the battle, clear of what's built and the vehicle spawns), from the radio masts, and as pennants on the tanks' and jeeps' aerials up close (the crew's side; streaming with the wind and against the way it drives).
+- **Soldiers:** Vael wears the kit as before (high-cut helmets, plate carriers); Kessar's are classes of their own, `<class>_k`: riflemen in a rounded steel helmet with a cloth cover and a chest rig, medics in a boonie hat, engineers in a steel helmet and belt webbing with suspenders, short beards and darker hair (`KESSAR`; the client draws them for team 1 where the file has them, `classDef`). Camouflage: Vael's four-tone disruptive pattern, Kessar's tiger stripe (`uFaction`); the shoulder tape in the flag's colours.
+- **Medals' art** (`public/js/medals.js`): each medal a striped ribbon bar (the scoreboard) and a hung medal - a ribbon drape, a medallion in gold, silver or bronze in a shape of its own with an engraved emblem and a sheen (the toast, which drops it in with a light sweep and a glow; the round-end card).
 
 ## Stage 6: Scale
 - A WebTransport/UDP path (no head-of-line stalls).

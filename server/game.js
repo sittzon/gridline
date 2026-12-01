@@ -2,7 +2,7 @@
 // compensation, projectiles, destruction, terrain deformation, environment, snapshots & events.
 import {
   TICK_RATE, DT, SNAPSHOT_EVERY, MAX_PLAYERS, DEFAULT_PLAYERS, LAG_COMP_MAX_TICKS, HISTORY_TICKS, START_TICKETS,
-  RESPAWN_TIME, ROUND_END_TIME, PLAYER, WEAPONS, PRIMARIES, LOADOUTS, primaryFor, weaponIn, attByte, GRENADE, PROJ, FLAG, PROTOCOL_VERSION, BTN, BOOM, KW, CLASS, ABILITY, KIT, SMOKE, MINE, GADGETS, AID, SQUAD_SPAWN, SQUAD_SIZE, SQUAD_NAMES, CALLOUT, SPOT, ORDER, BEACON, BEACON_SPAWN, SURFACE, TEAM_NAMES,
+  RESPAWN_TIME, ROUND_END_TIME, PLAYER, WEAPONS, PRIMARIES, LOADOUTS, primaryFor, weaponIn, attByte, GRENADE, PROJ, FLAG, PROTOCOL_VERSION, BTN, BOOM, KW, CLASS, ABILITY, KIT, SMOKE, MINE, GADGETS, AID, SQUAD_SPAWN, SQUAD_SIZE, SQUAD_NAMES, CALLOUT, SPOT, ORDER, BEACON, BEACON_SPAWN, SURFACE, MEDALS, MEDAL_MVP, newStats, TEAM_NAMES,
 } from '../shared/constants.js';
 import { WATER_LEVEL, supportCosts, damageBoxesInRadius, damageBox, destroyBox, settleStructures, resetMap, deformCrater, KIND, impactSurface, TOWER, towerFallDir, toppleTower, landTower, doorAt, doorAway, doorMid, doorUsable, setDoor, TOWER_TICKETS, rayLamp, lampHead } from '../shared/map.js';
 import {
@@ -66,6 +66,7 @@ class Player {
     this.prevButtons = 0;
     this.hist = new Float32Array(HISTORY_TICKS * PHIST);
     this.kills = 0; this.deaths = 0; this.score = 0; this.ping = 0;
+    this.st = newStats(); this.medals = 0;   // the round's stats and medals (MEDALS: stat / checkMedals)
     this.lastFireTick = -9999; this.disconnectedAt = 0; this.safeFall = false;
     this.events = new EventQueue(256);   // events for this player alone (fieldkit/server/session.js)
     this.msgBudget = MSG_BURST; this.chatBudget = 3;
@@ -77,6 +78,8 @@ class Player {
 export const START_COUNTDOWN = 5;   // s from the commander's START to the battle (the match lobby)
 const VT_KEY = Object.fromEntries(Object.entries(VT).map(([name, type]) => [type, name.toLowerCase()]));   // a vehicle type's name in levels.js
 const VMASS = [6, 1, 2, 2, 2, 4.5, 6, 2.5, 50, 50];   // relative mass for shoving, by VT (an emplacement doesn't shift)
+
+const AWAY_GRACE = 30000;   // ms a human whose connection dropped keeps their place for (a reload resumes it)
 
 export class Game {
   constructor({ seed = 1337, seeds = null, level, levels, mapRotation = false, maxPlayers = DEFAULT_PLAYERS, bots = 12, botFill = false, log = console.log, dayMinutes = 24, startHour = 15.5, weather = 'dynamic', botDifficulty = 0.25, seedMax = 0, savedMaps = new Map(), maps = null, botsFixed = false, roundsToWin = 0, waitForStart = false } = {}) {
@@ -252,6 +255,21 @@ export class Game {
     const o = this.commandOffer;
     if (o && o.queue[o.idx] === p.id) o.until = 0;   // the one being offered left: the next at once
     if (p.conn) { try { p.conn.close(1000, 'removed'); } catch { /* ignore */ } }
+  }
+  // the humans whose connection dropped and who haven't come back within AWAY_GRACE: out of the match (their play
+  // session closed: history.js). Every tick, and also while the match is paused for want of anyone connected (the
+  // Lobby's idle pause stops update(): the last one to close their browser had stayed in, away, for good)
+  dropAway(now = Date.now()) {
+    let n = 0;
+    for (const p of [...this.players.values()]) {
+      if (p.bot || p.conn || !p.disconnectedAt || now - p.disconnectedAt <= AWAY_GRACE) continue;
+      this.log(`[net] ${p.name} timed out`);
+      this.chat(-1, `${p.name} left`);
+      this.removePlayer(p);
+      n++;
+    }
+    if (n) this.balanceBots();
+    return n;
   }
   humans() { let n = 0; for (const p of this.players.values()) if (!p.bot) n++; return n; }
   // anyone connected to this battle: a player's or a title-screen viewer's socket (a player away within the resume
@@ -444,7 +462,7 @@ export class Game {
       if (!p) { this.sendKick(ws, 'Server is full'); return null; }
       this.balanceBots();
       this.log(`[net] ${name} joined as #${p.id} ${TEAM_NAMES[p.team].toLowerCase()} (${ip})`);
-      this.chat(-1, `${name} joined ${p.team === 0 ? 'NORTH' : 'SOUTH'}`);
+      this.chat(-1, `${name} joined ${TEAM_NAMES[p.team]}`);
       p.fresh = true;
       this.onSession?.('join', p);
     }
@@ -563,7 +581,7 @@ export class Game {
     return true;
   }
   // points for an order followed (AID.ORDER to whoever followed it)
-  orderPaid(q, pts) { q.score += pts; this.aid(q, AID.ORDER, this.squadLeader(q.team, q.squad), pts); this.rosterDirty = true; }
+  orderPaid(q, pts) { q.score += pts; this.aid(q, AID.ORDER, this.squadLeader(q.team, q.squad), pts); this.stat(q, 'orders'); this.rosterDirty = true; }
 
   onMessage(p, type, r) {
     switch (type) {
@@ -749,14 +767,8 @@ export class Game {
     this.findParked();
 
     for (const v of this.spectators) v.msgBudget = Math.min(MSG_BURST, v.msgBudget + MSG_RATE / TICK_RATE);
+    this.dropAway(now);
     for (const p of this.players.values()) {
-      if (!p.bot && !p.conn && p.disconnectedAt && now - p.disconnectedAt > 30000) {
-        this.log(`[net] ${p.name} timed out`);
-        this.chat(-1, `${p.name} left`);
-        this.removePlayer(p);
-        this.balanceBots();
-        continue;
-      }
       p.msgBudget = Math.min(MSG_BURST, p.msgBudget + MSG_RATE / TICK_RATE);
       if (this.tick % TICK_RATE === 0) p.chatBudget = Math.min(3, p.chatBudget + 1);
       if (p.bot) p.bot.think();
@@ -1151,7 +1163,7 @@ export class Game {
       v.occ[i] = -1;
       if (p && p.alive) { p.s.veh = -1; this.kill(p, attacker, KW.WRECK, false); }
     }
-    if (attacker && attacker.team !== v.team) attacker.score += 300;
+    if (attacker && attacker.team !== v.team) { attacker.score += 300; if (!VDEF[v.type].invulnerable) this.stat(attacker, 'vehicles'); }
     this.explode(v.x, v.y + 1.2, v.z, BOOM.VEHICLE, 8, 95, 220, 4, attacker ? attacker.id : -1, KW.WRECK, [3.6, 0.7], 120, v.id);
   }
 
@@ -1383,6 +1395,35 @@ export class Game {
     }
     return false;
   }
+  // the round's stats (newStats in constants.js), and the medals they earn: each once a round, the soldier told as it
+  // comes (E.MEDAL), everyone's on the scoreboard (the roster's bits)
+  stat(p, key, n = 1) {
+    if (!p?.st || this.phase !== 0) return;
+    p.st[key] += n;
+    this.checkMedals(p);
+  }
+  checkMedals(p) {
+    for (let i = 0; i < MEDALS.length; i++) {
+      const M = MEDALS[i];
+      if (!M.test || (p.medals & (1 << i)) || !M.test(p.st)) continue;
+      p.medals |= 1 << i; this.rosterDirty = true;
+      if (p.conn) this.evTo(p).u8(E.MEDAL).u8(i);
+    }
+  }
+  // as a round ends: the top score's MVP, then each soldier their round in numbers (E.SUMMARY, the round-end card)
+  roundSummaries() {
+    const all = [...this.players.values()];
+    const mvp = all.reduce((a, p) => (p.score > 0 && (!a || p.score > a.score) ? p : a), null);
+    if (mvp) { mvp.medals |= 1 << MEDAL_MVP; if (mvp.conn) this.evTo(mvp).u8(E.MEDAL).u8(MEDAL_MVP); }
+    const u8 = (v) => clamp(Math.round(v), 0, 255), u16 = (v) => clamp(Math.round(v), 0, 65535);
+    for (const p of all) {
+      if (!p.conn || p.bot) continue;
+      const st = p.st || newStats(), place = 1 + all.filter((q) => q.team === p.team && q.score > p.score).length;
+      this.evTo(p).u8(E.SUMMARY).u16(u16(Math.max(0, p.score))).u16(u16(p.kills)).u16(u16(p.deaths)).u8(u8(st.heads)).u8(u8(st.bestLife)).u16(u16(st.longest))
+        .u8(u8(st.revives)).u16(u16(st.healed)).u16(u16(st.repaired)).u8(u8(st.captures)).u8(u8(st.vehicles)).u8(u8(st.resupplies)).u8(u8(place)).u16(p.medals);
+    }
+    this.rosterDirty = true;
+  }
   aid(q, kind, by, amount) { if (q.conn) this.evTo(q).u8(E.AID).u8(kind).u8(by ? by.id : 255).u8(clamp(Math.round(amount), 0, 255)); }
   // the first hurt teammate on foot within reach of a kit takes it (the medic only once it's been out a moment)
   kitPickup(pr) {
@@ -1396,7 +1437,7 @@ export class Game {
       q.health = Math.min(PLAYER.maxHealth, q.health + KIT.heal);
       const medic = this.players.get(pr.owner) || null;
       this.aid(q, AID.KIT, medic, q.health - before);
-      if (medic && medic !== q) { medic.score += 10; this.aid(medic, AID.GAVE, q, q.health - before); this.rosterDirty = true; }
+      if (medic && medic !== q) { medic.score += 10; this.aid(medic, AID.GAVE, q, q.health - before); this.stat(medic, 'healed', q.health - before); this.rosterDirty = true; }
       return true;
     }
     return false;
@@ -1637,7 +1678,7 @@ export class Game {
         this.tickets[own] = Math.max(0, this.tickets[own] - TOWER_TICKETS.lost);
         this.tickets[foe] = Math.min(this.startTickets, this.tickets[foe] + TOWER_TICKETS.gained);
         const by = this.players.get(t.by);
-        if (by && by.team === foe) by.score += TOWER_TICKETS.score;
+        if (by && by.team === foe) { by.score += TOWER_TICKETS.score; this.stat(by, 'masts'); }
         this.checkRoundEnd();
       }
     });
@@ -1682,7 +1723,7 @@ export class Game {
     if (!silent && attacker && attacker !== victim && attacker.team !== victim.team) {
       // a kill on an enemy someone else on the team spotted: the spotter's assist
       const spotter = victim.spotUntil > this.tick && victim.spotTeam === attacker.team ? this.players.get(victim.spotBy) : null;
-      if (spotter && spotter !== attacker && spotter.team === attacker.team) { spotter.score += SPOT.assist; this.aid(spotter, AID.SPOT, attacker, SPOT.assist); this.rosterDirty = true; }
+      if (spotter && spotter !== attacker && spotter.team === attacker.team) { spotter.score += SPOT.assist; this.aid(spotter, AID.SPOT, attacker, SPOT.assist); this.stat(spotter, 'spots'); this.rosterDirty = true; }
       // a kill near the point the attacker's squad was ordered to
       const ord = this.squadOrder(attacker);
       if (ord && (ord.kind === CALLOUT.GO || ord.kind === CALLOUT.DEFEND || ord.kind === CALLOUT.OBJECTIVE)) {
@@ -1710,6 +1751,17 @@ export class Game {
     victim.deaths++;
     if (this.phase === 0) this.tickets[victim.team] = Math.max(0, this.tickets[victim.team] - 1);
     if (attacker && attacker !== victim) { attacker.kills++; attacker.score += 100 + (head ? 50 : 0); }
+    if (victim.st) victim.st.life = 0;
+    if (attacker && attacker !== victim && attacker.team !== victim.team && attacker.st) {   // (the round's stats: medals and the summary)
+      const st = attacker.st, now = this.tick * DT;
+      if (head) st.heads++;
+      st.bestLife = Math.max(st.bestLife, ++st.life);
+      st.burst = st.burst.filter((t) => now - t <= 4); st.burst.push(now); st.bestBurst = Math.max(st.bestBurst, st.burst.length);
+      if (weapon === KW.KNIFE) st.knife++;
+      const from = attacker.alive ? attacker.s : null;
+      if (from && victim.deathPos) st.longest = Math.max(st.longest, Math.round(Math.hypot(victim.deathPos[0] - from.x, victim.deathPos[1] - from.y, victim.deathPos[2] - from.z)));
+      this.checkMedals(attacker);
+    }
     this.evAll().u8(E.KILL).u8(attacker ? attacker.id : 255).u8(victim.id).u8(weapon).u8(head ? 1 : 0);
     this.checkRoundEnd();
   }
@@ -1766,7 +1818,7 @@ export class Game {
     best.health = ABILITY.reviveHealth; best.lastDamageTick = this.tick; best.inputs.length = 0; best.safeFall = false;
     best.spawnChoice = -1; best.deathPos = null; best.callout = null; best.deaths = Math.max(0, best.deaths - 1);
     this.tickets[best.team]++;                      // a revive refunds the ticket the death cost
-    p.score += 50;
+    p.score += 50; this.stat(p, 'revives');
     if (best.bot) best.bot.onSpawn();
     this.evAll().u8(E.REVIVE).u8(p.id).u8(best.id);
     this.rosterDirty = true;
@@ -1790,6 +1842,7 @@ export class Game {
           q.health = Math.min(PLAYER.maxHealth, q.health + (q === p ? ABILITY.selfHeal : ABILITY.heal) * dt);
           if (q === p) continue;
           q.aidHeal += q.health - before;
+          if (q.health > before) this.stat(p, 'healed', q.health - before);
           if (q.aidHeal >= 10 || q.health >= PLAYER.maxHealth) { this.aid(q, AID.HEAL, p, q.aidHeal); q.aidHeal = 0; }
         }
       } else if (p.cls === CLASS.ENGINEER) {
@@ -1797,6 +1850,7 @@ export class Game {
         if (!v) { p.repairAcc = 0; continue; }
         const D = VDEF[v.type], add = Math.min(D.hp - v.hp, D.hp * ABILITY.repair * dt);
         v.hp += add; p.repairing = v.id;
+        if (add > 0) this.stat(p, 'repaired', add / D.hp * 100);
         // every tenth of the vehicle mended: a little score, and its crew told
         if ((p.repairAcc += add / D.hp) >= 0.1 || v.hp >= D.hp) {
           p.score += Math.round(p.repairAcc * 50); p.repairAcc = 0; this.rosterDirty = true;
@@ -1812,7 +1866,7 @@ export class Game {
           if (Math.random() < 0.15) s.reserve[1] = Math.min(WEAPONS[1].reserve, s.reserve[1] + 1);
           s.reserve[3] = Math.min(WEAPONS[3].reserve, s.reserve[3] + Math.ceil(WEAPONS[3].mag / 3));   // (the pistol too)
           if (Math.random() < 0.1) s.grenades = Math.min(GRENADE.count, s.grenades + 1);
-          if (q !== p && s.reserve[0] > r0) this.aid(q, AID.AMMO, p, s.reserve[0] - r0);
+          if (q !== p && s.reserve[0] > r0) { this.aid(q, AID.AMMO, p, s.reserve[0] - r0); this.stat(p, 'resupplies'); }
         }
       }
     }
@@ -1967,7 +2021,7 @@ export class Game {
           for (const p of this.players.values()) {
             const f = this.map.flags[i];
             if (p.alive && p.team === fs.owner && Math.hypot(p.s.x - f.x, p.s.z - f.z) < FLAG.radius) {
-              p.score += 150;
+              p.score += 150; this.stat(p, 'captures');
               const ord = this.squadOrder(p);
               if (ord?.kind === CALLOUT.OBJECTIVE && ord.target === i) this.orderPaid(p, ORDER.capture);   // (the flag their squad was ordered to)
             }
@@ -1995,6 +2049,7 @@ export class Game {
     this.phaseTimer = ROUND_END_TIME;
     if (this.roundsToWin && ++this.series[this.winner] >= this.roundsToWin) this.matchWinner = this.winner;   // (a round the admin calls doesn't count: endRound)
     this.evAll().u8(E.ROUND).u8(1).i8(this.winner);
+    this.roundSummaries();
     if (this.matchWinner < 0) { this.startVote(); this.prepareNext(); }
     this.log(`[game] round over, winner ${TEAM_NAMES[this.winner].toLowerCase()}`);
   }
@@ -2027,6 +2082,7 @@ export class Game {
     this.winner = this.tickets[0] > this.tickets[1] ? 0 : this.tickets[1] > this.tickets[0] ? 1 : 2;   // 2 = draw
     this.phaseTimer = ROUND_END_TIME;
     this.evAll().u8(E.ROUND).u8(1).i8(this.winner);
+    this.roundSummaries();
     if (level === null) this.startVote();
     this.prepareNext();
     this.log(`[admin] round ended, next map ${this.nextLevel}`);
@@ -2069,7 +2125,7 @@ export class Game {
     this.tickets = [this.startTickets, this.startTickets];
     this.phase = this.started ? 0 : 2; this.phaseTimer = 0; this.winner = -1;   // (a match lobby's map changed: still waiting, the countdown off)
     for (const p of this.players.values()) {
-      p.s.veh = -1; p.s.alive = 0; p.health = 0; p.respawnTick = this.tick + TICK_RATE; p.kills = 0; p.deaths = 0; p.score = 0;
+      p.s.veh = -1; p.s.alive = 0; p.health = 0; p.respawnTick = this.tick + TICK_RATE; p.kills = 0; p.deaths = 0; p.score = 0; p.st = newStats(); p.medals = 0;
       p.spawnChoice = -1; p.deathPos = null; p.callout = null; p.order = null; p.beaconMark = null; p.deployment = null; p.lastDamageTick = p.lastFireTick = -9999;
       p.inputs.length = 0; p.lastInput = { ...NEUTRAL_INPUT }; p.prevButtons = 0; p.hist.fill(0);
       p.events.reset();
@@ -2094,7 +2150,7 @@ export class Game {
     this.started = true; this.phase = 0; this.phaseTimer = 0;
     this.tickets = [this.startTickets, this.startTickets]; this.bleedAcc = 0;
     this.flags = this.map.flags.map(() => ({ owner: -1, cap: 0 }));
-    for (const p of this.players.values()) { p.spawnChoice = -1; p.respawnTick = this.tick; p.kills = p.deaths = p.score = 0; }
+    for (const p of this.players.values()) { p.spawnChoice = -1; p.respawnTick = this.tick; p.kills = p.deaths = p.score = 0; p.st = newStats(); p.medals = 0; }
     this.botTarget = this.levelBots(); this.balanceBots();
     this.evAll().u8(E.ROUND).u8(0).i8(-1);
     this.log(`[game] match started on ${this.map.name} (${this.humans()} players)`);
@@ -2173,7 +2229,7 @@ export class Game {
     const w = new Writer(64 * this.players.size + 8);
     w.u8(S.ROSTER).u8(this.players.size);
     for (const p of this.players.values()) {
-      w.u8(p.id).u8(p.team).str(p.name).u16(p.kills).u16(p.deaths).i16(p.score).u16(p.bot ? 0 : p.ping).u8((p.bot ? 1 : 0) | (p.id === this.commander ? 2 : 0) | (this.isLeader(p) ? 4 : 0)).u8(p.cls).u8(p.squad);   // (bit 1: the match commander; bit 2: the squad's leader)
+      w.u8(p.id).u8(p.team).str(p.name).u16(p.kills).u16(p.deaths).i16(p.score).u16(p.bot ? 0 : p.ping).u8((p.bot ? 1 : 0) | (p.id === this.commander ? 2 : 0) | (this.isLeader(p) ? 4 : 0)).u8(p.cls).u8(p.squad).u16(p.medals || 0);   // (bit 1: the match commander; bit 2: the squad's leader; then the medals' bits, MEDALS)
     }
     target.conn.send(w.bytes());
   }

@@ -15,7 +15,7 @@
 #      Cycles-baked albedo (+ alpha for hair cards) and tangent-space normal maps (skin pores, fabric weave, folds)
 #   5. keyframed clips authored on the rig (shared by all classes: same skeleton topology)
 #   6. export characters.bin / characters.json and <class>_albedo.webp / <class>_normal.webp
-import bpy, bmesh, math, os, re, sys, json, struct, random, time
+import bpy, bmesh, math, os, re, sys, json, struct, random, time, copy
 import numpy as np
 from mathutils import Vector, Matrix, Quaternion, Euler
 from mathutils.bvhtree import BVHTree
@@ -97,6 +97,25 @@ CLASSES = {
         'kit': {'sleeves': 'rolled', 'gloves': 'gauntlet', 'head': 'cap', 'torso': 'utility_vest', 'knees': True, 'back': 'tools', 'hipbag': True, 'pouches': 3},
     },
 }
+
+# The two armies (FACTIONS in shared/constants.js): the Vael Federation (team 0) wears the kit above; the Kessar
+# Republic (team 1) the same soldiers in an older army's kit - a rounded steel helmet under a cloth cover, chest rigs
+# and belt webbing rather than plate carriers, a boonie hat for its medics - and its own look (a short beard, darker
+# hair). Each is a class of its own, <class>_k, built beside the others; base(cls) is the class it's made from.
+# (Its camouflage is the game's: the skin shader's tiger stripe for team 1.)
+KESSAR = {
+    'rifleman': {'kit': {'head': 'steel_helmet', 'torso': 'chest_rig', 'pouches': 4, 'gloves': 'none'}, 'beard': 0.45, 'stubble': 0.9, 'hair_tint': (0.06, 0.045, 0.035)},
+    'medic': {'kit': {'head': 'boonie'}, 'hair_tint': (0.04, 0.03, 0.025)},
+    'engineer': {'kit': {'head': 'steel_helmet', 'torso': 'webbing', 'hipbag': False, 'pouches': 4}},
+}
+for _b, _o in KESSAR.items():
+    _c = copy.deepcopy(CLASSES[_b])
+    _c['kit'].update(_o.get('kit', {}))
+    for _k, _v in _o.items():
+        if _k != 'kit': _c[_k] = _v
+    _c['base'] = _b; _c['faction'] = 1
+    CLASSES[_b + '_k'] = _c
+def base(cls): return CLASSES[cls].get('base', cls)
 
 def parse_mhmat(path):
     d = {}
@@ -1513,6 +1532,13 @@ def build_kit(cls, body, rig, region, dom):
         fy = min(v.co.y for v in rigb.data.vertices)
         for i, x in enumerate((-0.11, -0.04, 0.04, 0.11)):
             parts.append(set_material(prim('box', f'{cls}_pouch{i}', (0.06, 0.035, 0.085), (x, fy - 0.01, TZ(0.35)), bevel=0.008), M['webbing']))
+    elif kit['torso'] == 'webbing':
+        # belt kit: suspenders over the shoulders crossing at the back, a small chest pouch on the left strap
+        susp = band(top, lambda p: p.z > z_belt + 0.02 and (0.065 < abs(p.x) < 0.105 if p.y < 0 else abs(abs(p.x) - max(0.0, (p.z - z_belt) * 0.25)) < 0.02), cls + '_suspenders', 0.008, 0.005, M['webbing'], 1)
+        parts.append(susp)
+        if susp:
+            fy = min(v.co.y for v in susp.data.vertices if v.co.z > TZ(0.4))
+            parts.append(set_material(prim('box', cls + '_chestpouch', (0.06, 0.03, 0.08), (0.085, fy - 0.01, TZ(0.62)), bevel=0.008), M['webbing']))
     elif kit['torso'] == 'utility_vest':
         vest = band(top, lambda p: tz0 < p.z < tz1 - 0.02 and not (abs(p.x) < 0.05 and p.y < 0), cls + '_vest', 0.013, 0.008, M['webbing'], 3)
         parts.append(vest)
@@ -1533,6 +1559,26 @@ def build_kit(cls, body, rig, region, dom):
         rails = [set_material(prim('box', f'{cls}_rail{s}', (0.008, 0.07, 0.016), (cx + s * (rx + 0.004), cy - 0.01, lz + 0.115), bevel=0.003), M['black']) for s in (-1, 1)]
         parts += [helm, nvg] + rails
         rigid_parts = [helm, nvg] + rails
+    elif kit['head'] == 'steel_helmet':
+        # an older army's rounded steel helmet: deep at the sides and back, a rolled brim all round, a cloth cover
+        # with a band of netting, a chin strap
+        helm = dome(cls + '_helmet', body, dom, lm, 0.03, lz + 0.1, lz + 0.055, lz + 0.03, 0.012, M['helmet'])
+        cx, cy, eq, rx, ry, rz = helm['dome']
+        tilt = math.atan2(0.1 - 0.03, 2 * ry)
+        brim = set_material(prim('cyl', cls + '_brim', (rx + 0.008, ry + 0.01, 0.007), (cx, cy, lz + 0.064), (-tilt, 0, 0), bevel=0.003, verts=40), M['helmet'])
+        netz = eq + rz * 0.42
+        net = band(helm, lambda p: abs(p.z - netz) < 0.016, cls + '_helmnet', 0.004, 0.004, M['webbing'], 0)
+        rigid_parts = [helm, brim] + ([net] if net else [])
+        parts += rigid_parts
+    elif kit['head'] == 'boonie':
+        # a soft bush hat: a crown over the head and a wide brim drooping a little all round, a band round the crown
+        hat = dome(cls + '_boonie', body, dom, lm, 0.016, lz + 0.115, lz + 0.1, lz + 0.085, 0.006, M['fabric'], flat_top=ht.z + 0.04)
+        cx, cy, eq, rx, ry, rz = hat['dome']
+        bz = lz + 0.098
+        brim = set_material(prim('cyl', cls + '_hatbrim', (rx + 0.055, ry + 0.06, 0.005), (cx, cy, bz), (-0.06, 0, 0), bevel=0.002, verts=40), M['fabric'])
+        hband = band(hat, lambda p: abs(p.z - (bz + 0.025)) < 0.012, cls + '_hatband', 0.003, 0.003, M['webbing'], 0)
+        rigid_parts = [hat, brim] + ([hband] if hband else [])
+        parts += rigid_parts
     elif kit['head'] == 'medic_helmet':
         # rounded steel helmet, low at the back, with white roundels and red crosses front and sides
         helm = dome(cls + '_helmet', body, dom, lm, 0.026, lz + 0.11, lz + 0.07, lz + 0.035, 0.01, M['helmet'])
@@ -1606,7 +1652,7 @@ def build_kit(cls, body, rig, region, dom):
         print('SCARF', [round(min((sc_.matrix_world @ Vector(b))[i] for b in sc_.bound_box), 3) for i in range(3)], [round(max((sc_.matrix_world @ Vector(b))[i] for b in sc_.bound_box), 3) for i in range(3)], lz)
     c, pts = ring_at(pants, z_belt)
     n_p = kit.get('pouches', 0)
-    angs = {6: (-0.75, -0.45, -0.15, 0.15, 0.45, 0.75), 3: (-0.9, 0.5, 0.85), 2: (-0.6, 0.6)}.get(n_p, ())
+    angs = {6: (-0.75, -0.45, -0.15, 0.15, 0.45, 0.75), 4: (-0.55, -0.22, 0.22, 0.55), 3: (-0.9, 0.5, 0.85), 2: (-0.6, 0.6)}.get(n_p, ())
     if detail:
         angs = ()
         belt_bvh = bvh_of(pants)
@@ -1643,11 +1689,11 @@ def build_kit(cls, body, rig, region, dom):
         parts += pouch(f'{cls}_bp{i}', pp + Vector((0, 0, -0.02)), nn, (0.075, 0.042, 0.085), M['leather'], M['leather_dk'], M['brass'])
     if kit.get('hipbag'):
         pp, nn = place_on_ring(c, pts, -1.75, 0.02)
-        bag = set_material(prim('box', cls + '_hipbag', (0.2, 0.09, 0.17), (0, 0, 0), bevel=0.02), M['webbing'] if cls == 'medic' else M['tan'])
+        bag = set_material(prim('box', cls + '_hipbag', (0.2, 0.09, 0.17), (0, 0, 0), bevel=0.02), M['webbing'] if base(cls) == 'medic' else M['tan'])
         bag.data.transform(Matrix.Translation(pp + nn * 0.045 + Vector((0, 0, -0.1))) @ Matrix.Rotation(math.atan2(nn.x, -nn.y), 4, 'Z'))
         parts.append(bag)
         shoulder = Vector((0.12, 0, LM['tz1'] - 0.01)); hip = Vector((pp.x * 0.9, 0, z_belt - 0.04))
-        st = strap_across(top, cls + '_crossstrap', shoulder, hip, 0.04, 0.05 if kit['torso'] != 'utility_vest' else 0.03, 0.006, M['leather'] if cls == 'engineer' else M['webbing'])
+        st = strap_across(top, cls + '_crossstrap', shoulder, hip, 0.04, 0.05 if kit['torso'] != 'utility_vest' else 0.03, 0.006, M['leather'] if base(cls) == 'engineer' else M['webbing'])
         if st: parts.append(st)
     for o in parts:
         if o is None or o.get('weighted'): continue
@@ -3303,7 +3349,7 @@ def mesh_arrays(ob, bones, scale):
 
 def export_class(cls, rig, lods, clips, outdir, blob, manifest):
     body_top = max((lods[0].matrix_world @ v.co).z for v in lods[0].data.vertices if v.co.y < 0.2)
-    scale = TARGET_H[cls] / body_top
+    scale = TARGET_H[base(cls)] / body_top
     bones = [b.name for b in rig.data.bones]
     K = Matrix.Scale(scale, 4)
     skel = []
@@ -3314,7 +3360,7 @@ def export_class(cls, rig, lods, clips, outdir, blob, manifest):
         inv = (K @ C4 @ b.matrix_local).inverted()
         skel.append({'name': b.name, 'parent': bones.index(b.parent.name) if b.parent else -1,
                      'local': [x for col in Lm.transposed() for x in col], 'invBind': [x for col in inv.transposed() for x in col]})
-    entry = {'scale': scale, 'height': TARGET_H[cls], 'bones': skel, 'lods': [], 'albedo': f'{cls}_albedo.webp', 'normal': f'{cls}_normal.webp', **write_small(cls, outdir)}
+    entry = {'scale': scale, 'height': TARGET_H[base(cls)], **({'faction': CLASSES[cls]['faction'], 'base': base(cls)} if CLASSES[cls].get('faction') else {}), 'bones': skel, 'lods': [], 'albedo': f'{cls}_albedo.webp', 'normal': f'{cls}_normal.webp', **write_small(cls, outdir)}
     for i, lod in enumerate(lods):
         verts, index, nv = mesh_arrays(lod, bones, scale)
         while len(blob) % 4: blob.append(0)

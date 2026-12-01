@@ -12,7 +12,7 @@ export { PAD };
 export const CONTROLS = [
   ['On foot', [
     ['Move', ['W', 'A', 'S', 'D'], ['L-stick']], ['Look', ['Mouse'], ['R-stick']], ['Sprint', ['Shift'], [10]], ['Jump · vault or climb a low wall', ['Space'], [0]], ['Crouch · slide (while sprinting)', ['C', 'Ctrl'], [1]], ['Prone', ['Z'], [11]],
-    ['Lean left · right', ['Alt', 'A', 'D'], []],
+    ['Lean left · right (on a pad: while aiming, click again to straighten)', ['Alt', 'A', 'D'], [6, 10, 11]],
     ['Fire', ['LMB'], [7]], ['Aim down sights', ['RMB'], [6]], ['Reload', ['R'], [2]], ['Grenade', ['G'], [5]],
     ['Rifle · launcher · knife · pistol', ['1', '2', '3', '4'], [3]], ['Gadget: smoke (rifleman) · first aid kit (medic) · AT mine (engineer)', ['Q'], [13]], ['Enter vehicle · revive', ['E'], [3, 4]], ['Flashlight', ['F'], [15]],
   ]],
@@ -150,8 +150,18 @@ export class Input extends InputDevices {
     if (b(6) && !drive) this.gp.buttons |= BTN.ADS;
     if (b(0)) this.gp.buttons |= BTN.JUMP;
     if (b(2)) this.gp.buttons |= BTN.RELOAD;
-    if (this.toggleRun) { if (edge(10)) this.runLatch = !this.runLatch; }                  // L3: run on/off
-    else if (b(10)) this.gp.buttons |= BTN.SPRINT;
+    // lean (LT held): L3 leans left, R3 right, the same click again straightens up, and so does letting go of LT;
+    // off the aim the sticks' clicks keep their own jobs (run, prone)
+    const leaning = b(6) && !drive && !this.inVehicle;
+    if (leaning) {
+      if (edge(10)) this.padLean = this.padLean === -1 ? 0 : -1;
+      if (edge(11)) this.padLean = this.padLean === 1 ? 0 : 1;
+      if (this.padLean < 0) this.gp.buttons |= BTN.LEAN_L; else if (this.padLean > 0) this.gp.buttons |= BTN.LEAN_R;
+    } else this.padLean = 0;
+    if (!leaning) {
+      if (this.toggleRun) { if (edge(10)) this.runLatch = !this.runLatch; }                  // L3: run on/off
+      else if (b(10)) this.gp.buttons |= BTN.SPRINT;
+    }
     if (b(5)) this.gp.buttons |= BTN.GRENADE;
     // Y: in and out of vehicles, doors and revive where there's one to use (useTarget, from the prompt line, or in a
     // vehicle), else the weapon swap. LB and D-pad up always use.
@@ -163,7 +173,7 @@ export class Input extends InputDevices {
     if (this.inVehicle) { if (b(1)) this.gp.buttons |= BTN.CROUCH; }   // helicopter: hold to descend
     else {
       if (edge(1)) { this.crouchToggle = !this.crouchToggle; this.proneToggle = false; this.runLatch = false; }   // B: crouch on/off, like C
-      if (edge(11)) { this.proneToggle = !this.proneToggle; this.crouchToggle = false; this.runLatch = false; }   // RS click: prone on/off, like Z
+      if (edge(11) && !leaning) { this.proneToggle = !this.proneToggle; this.crouchToggle = false; this.runLatch = false; }   // RS click: prone on/off, like Z (aiming: lean right)
       if (edge(15)) this.pressed.add('KeyF');                                              // D-pad right: flashlight
       if (b(13) && this.gadget) this.gp.buttons |= BTN.GADGET;                             // D-pad down: the class's item (a medic's kit)
     }

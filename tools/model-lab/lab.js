@@ -12,7 +12,7 @@ import { mat4 } from '/fieldkit/core/math.js';
 import { weaponLook } from '/js/models.js';
 import { PART_SCALE, partAt } from '/lab/parts.js';
 import { lathe } from '/fieldkit/gfx/geometry.js';
-import { CLASS_NAMES, WEAPONS, PRIMARIES, OPTICS, GRIPS, MUZZLES, attByte, primaryWith, PLAYER } from '/shared/constants.js';
+import { CLASS_NAMES, FACTIONS, WEAPONS, PRIMARIES, OPTICS, GRIPS, MUZZLES, attByte, primaryWith, PLAYER } from '/shared/constants.js';
 import { VDEF, hullBoxes } from '/shared/vehicles.js';
 import { SIGNATURE } from '/shared/map.js';
 import { cssSize } from '/js/layout.js';
@@ -78,10 +78,17 @@ const EYE = 1.62, PLAYER_VIEWS = ['fp', 'eye'];
 const playerFov = () => (Number(localStorage.getItem('bf.fov')) || 78) * PI / 180;
 // the weapon a lab asset is, as the first-person view holds it: a primary by its id, an attachment on the AR-7, the
 // launcher, knife or pistol by their slot; a soldier with the bar's weapon; null for what nobody holds
+// a character's class and side: a Kessar build (<class>_k: build_characters.py KESSAR) is that class drawn for the
+// Kessar Republic, whatever the bar's side; the others the class, on the bar's side
+function charOf(a) {
+  if (a.kind !== 'char') return { cls: S.cls, team: S.team };
+  const k = /_k$/.test(a.name), base = a.name.replace(/_k$/, '');
+  return { cls: max(0, CLASS_NAMES.indexOf(base.toUpperCase())), team: k ? 1 : S.team };
+}
 function heldOf(a) {
   if (!a) return null;
-  const cls = a.kind === 'char' ? max(0, CLASS_NAMES.indexOf(a.name.toUpperCase())) : S.cls;
-  if (a.kind === 'char' || a.kind === 'clip') return { weapon: S.weapon, prim: S.weapon === 0 ? S.prim : 0, att: 0, cls, team: S.team };
+  const { cls, team } = charOf(a);
+  if (a.kind === 'char' || a.kind === 'clip') return { weapon: S.weapon, prim: S.weapon === 0 ? S.prim : 0, att: 0, cls, team };
   if (a.kind !== 'weapon') return null;
   const id = a.id.slice(7), slot = { rifle: 0, launcher: 1, knife: 2, pistol: 3 }[id], prim = PRIMARIES.findIndex((p) => p.id === id);
   const oi = OPTICS.findIndex((o) => o.id === id), gi = GRIPS.findIndex((g) => g.id === id), mi = MUZZLES.findIndex((m) => m.id === id);
@@ -276,9 +283,9 @@ function frame(now) {
   levels.forEach((lod, i) => {
     const ox = stage.x + (i - (levels.length - 1) / 2) * across, oz = stage.z, oy = stage.y;
     if (soldierish(a)) {
-      const cls = a.kind === 'char' ? max(0, CLASS_NAMES.indexOf(a.name.toUpperCase())) : S.cls;
+      const { cls, team } = charOf(a);
       const wy = yaw - S.way * PI / 180, fx = -sin(wy), fz = -cos(wy), v = clip ? 0 : S.walk;
-      soldiers.push({ x: ox, y: oy, z: oz, yaw, pitch: 0, team: S.team, cls, alive: 1, dead: 0, reload: 0, weapon: S.weapon, prim: S.weapon === 0 ? S.prim : 0,
+      soldiers.push({ x: ox, y: oy, z: oz, yaw, pitch: 0, team, cls, alive: 1, dead: 0, reload: 0, weapon: S.weapon, prim: S.weapon === 0 ? S.prim : 0,
         crouch: !clip && S.stance === 'crouch', prone: !clip && S.stance === 'prone', ads: !clip && S.ads, speed: v, vx: fx * v, vz: fz * v, vy: 0, walk: gait,   // (walk: the gait phase, as main.js keeps for every remote soldier; the primitive soldier, BF.primitiveSoldiers, needs it)
         clip, clipU: S.u, bare: clip ? S.bare : false, lod: lod ?? undefined });   // (S.bare starts on, a clip's own arms; then the user's)
     } else if (a.kind === 'veh' && VEH[a.id.slice(4)]) {
@@ -495,7 +502,7 @@ function drawList() {
     const n = S.notes[a.id], stars = n?.rating ? '★'.repeat(n.rating) : '';
     const tris = a.tris ? a.tris[0].toLocaleString() : a.kind === 'clip' ? `${a.frames}f` : '';
     return el('button', { className: `ml-item ${a.id === S.id ? 'on' : ''}`, onclick: () => pick(a.id),
-      innerHTML: `<i class="dot ${a.worst}"></i><span class="nm">${esc(a.name)}</span><span class="st">${stars}</span>${n?.text || n?.shots?.length ? '<span class="nt">✎</span>' : ''}<span class="tr">${tris}</span>` });
+      innerHTML: `<i class="dot ${a.worst}"></i><span class="nm">${esc(a.label || a.name)}</span><span class="st">${stars}</span>${n?.text || n?.shots?.length ? '<span class="nt">✎</span>' : ''}<span class="tr">${tris}</span>` });
   }));
   const count = (s) => S.assets.filter((a) => a.worst === s).length, rated = Object.keys(S.notes).length;
   summary.textContent = `${S.assets.length} assets · ${count('warn')} with warnings · ${count('note')} with notes · ${rated} with your feedback`;
@@ -523,7 +530,7 @@ function drawCard() {
     { const E = extent(a); nums += `<p class="dim">${E.hi.map((v, k) => round((v - E.lo[k]) * 100) / 100).join(' × ')} m${a.kind === 'struct' || (a.kind === 'legacy' && !isPrim(a)) ? ' (its pieces laid out in a row)' : ''}</p>`; }
   }
   const finds = a.findings.length ? a.findings.map((f, i) => `<li class="${f.sev}">${f.mesh ? `<code>${esc(f.mesh)}</code> ` : ''}${esc(f.text)}${f.frame != null ? ` <button data-frame="${f.frame}">see frame ${f.frame}</button>` : ''}${/^(lod|.*_l[12])/.test(f.mesh || '') ? ` <button data-lod="${/l2|lod2/.test(f.mesh) ? 2 : 1}">show</button>` : ''}</li>`).join('') : '<li class="ok">nothing found</li>';
-  card.innerHTML = `<h2>${esc(a.name)}</h2><div class="id">${esc(a.id)}</div>${nums}
+  card.innerHTML = `<h2>${esc(a.label || a.name)}</h2><div class="id">${esc(a.id)}</div>${nums}
     <div class="onscreen" title="every triangle drawn for this asset in the frame: all its meshes and subassemblies as placed (wheels, links, guns, held weapons, attachments, soldiers at their level, first-person arms), not the studio plate"><b class="ost">…</b><details><summary>by mesh</summary><table><thead><tr><th>mesh</th><th></th><th>triangles</th></tr></thead><tbody></tbody></table></details></div>
     <h3>Checks</h3><ul class="finds">${finds}</ul>
     ${a.meshes ? `<h3 title="measure.js: pieces that nearly line up, pass through a thin wall, or float just off another">Measured</h3><ul class="finds meas"><li class="dim">measuring…</li></ul>` : ''}
@@ -615,7 +622,7 @@ function drawBar() {
       ${S.stage === 'map' ? `<label class="chk"><input type="checkbox" data-k="grass" ${S.grass ? 'checked' : ''}>grass</label><label class="chk"><input type="checkbox" data-k="trees" ${S.trees ? 'checked' : ''}>trees</label>` : `<label class="chk"><input type="checkbox" data-k="plate" ${S.plate ? 'checked' : ''}>plate</label>`}</div>
     ${soldierish(a) ? `<div class="grp">
       ${a.kind === 'char' ? `<label>Pose</label><select class="clip">${opt('', S.clip || '', 'game blend')}${clipNames.map((c) => opt(c, S.clip)).join('')}</select>` : `<label>Class</label><select class="cls">${CLASS_NAMES.map((c, i) => opt(i, S.cls, c.toLowerCase())).join('')}</select>`}
-      <select class="team">${opt(0, S.team, 'north')}${opt(1, S.team, 'south')}</select>
+      <select class="team">${opt(0, S.team, FACTIONS[0].name.toLowerCase())}${opt(1, S.team, FACTIONS[1].name.toLowerCase())}</select>
       ${clip ? `<label class="chk"><input type="checkbox" data-k="bare" ${S.bare ? 'checked' : ''}>no weapon</label>${S.bare ? '' : heldSelect()}` : `<select class="stance">${['stand', 'crouch', 'prone'].map((s) => opt(s, S.stance)).join('')}</select>
         <label>speed</label><input type="range" class="walk" min="0" max="80" value="${S.walk * 10}"><span class="walkv">${S.walk.toFixed(1)} m/s</span>
         <select class="way">${[0, 45, 90, 135, 180, -135, -90, -45].map((d) => opt(d, S.way, d === 0 ? 'ahead' : d === 180 ? 'back' : `${Math.abs(d)}° ${d > 0 ? 'right' : 'left'}`)).join('')}</select>

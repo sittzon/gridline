@@ -2,7 +2,7 @@
 import { Renderer, startShaders, shadersSettled, fxBase, timePrograms, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK, PAD_KIND, QUALITY, withRelief, titlePreset, renderSize, deviceClass, resScale } from './renderer.js';
 import { Effects, LEAF, LEAF_COLS } from './particles.js';
 import { streamMeshes } from '/fieldkit/assets/meshes.js';
-import { RELOAD_KEYS, ShapeWriter, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR } from './models.js';
+import { RELOAD_KEYS, ShapeWriter, takePennants, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR } from './models.js';
 import { loadCharacters, Rig, animate, armIK, footIK, writePalette, bonePos, boneMat, WHEEL_GRIP, FP_GRIP } from './characters.js';
 import { faceOf, faceCfg, lookFrame, faceEvent } from './faces.js';
 import { Audio } from './audio.js';
@@ -32,7 +32,7 @@ if (self.GL_EARLY) self.GL_EARLY.ran = true;   // the module graph linked: early
 let MAP_SIZE = 400, PLAY_BOUND = 188;
 import { createPlayerState, copyPlayerState, stepPlayer, shotDirection, shotSeed, pelletDirection, rayPlayer, eyePos, leanShift } from '/shared/sim.js';
 import { readSelf, readEnv, readRosterEntry, quantizeInput, E, HIT, JOIN } from '/shared/protocol.js';
-import { PROTOCOL_VERSION, botSkillName, DT, TICK_RATE, WEAPONS, PRIMARIES, LOADOUTS, primaryFor, primaryWith, attachFor, attByte, attParts, OPTICS, GRIPS, MUZZLES, weaponIn, isGunKW, START_TICKETS, FLAG, PROJ, SNAPSHOT_EVERY, PLAYER, BOOM, KW, KW_NAMES, BTN, AMMO_CRATE, CLASS, CLASS_NAMES, ABILITY, KIT, SMOKE, GADGETS, AID, GRENADE, CALLOUT, CALLOUT_LABELS, SPOT, BEACON_SPAWN, RIFLE_HANDLING, SURFACE, TEAM_NAMES, MOVE, LEAN, SWITCH_TIME } from '/shared/constants.js';
+import { PROTOCOL_VERSION, botSkillName, DT, TICK_RATE, WEAPONS, PRIMARIES, LOADOUTS, primaryFor, primaryWith, attachFor, attByte, attParts, OPTICS, GRIPS, MUZZLES, weaponIn, isGunKW, START_TICKETS, FLAG, PROJ, SNAPSHOT_EVERY, PLAYER, BOOM, KW, KW_NAMES, BTN, AMMO_CRATE, CLASS, CLASS_NAMES, ABILITY, KIT, SMOKE, GADGETS, AID, GRENADE, CALLOUT, CALLOUT_LABELS, SPOT, BEACON_SPAWN, RIFLE_HANDLING, SURFACE, TEAM_NAMES, FACTIONS, MOVE, LEAN, SWITCH_TIME } from '/shared/constants.js';
 import {
   VT, VW, VDEF, isHeli, copyVehicle, readVehFull, stepVehicle, stepSeat, newVehEvent, seatWorld, seatMuzzle, seatAim, shotSpread, TANK_MG_MIN_PITCH,
   groundTilt, rayVehicle, distToVehicle, toWorld, heliPush, boatSolid, parkedPush, HELI_FUEL, DOOR_GUN, doorFacing,
@@ -387,7 +387,7 @@ function drawSoldier(p, key) {
     return writeSoldier(dyn, p, p.lod ?? (d < 7 * k ? 0 : d < (viewQuality() === 'high' ? 34 : 24) * k ? 1 : 2));
   }
   const cls = p.cls ?? 0;
-  const def = classDefs[cls] || (classDefs[cls] = CHARS.classes[(CLASS_NAMES[cls] || 'RIFLEMAN').toLowerCase()] || CHARS.classes.rifleman || Object.values(CHARS.classes)[0]);
+  const def = classDef(cls, p.team);
   const rig = charRigs[def.name] || (charRigs[def.name] = new Rig(def, CHARS));
   let st = charState.get(key);
   if (!st) { st = { posePhase: ((charState.size + 1) * 0.37) % 1 }; charState.set(key, st); }
@@ -498,6 +498,14 @@ function carryPose(p, st, rig, def, dist, lod) {
   pushSoldierRow(p, def, lod);
 }
 const carryAim = new Float32Array(16), rowPool = [], classDefs = [], animArgs = {}, heldArg = {};
+// a class's character for a side: the Kessar Republic's (team 1) is its own build, <class>_k (build_characters.py
+// KESSAR), where the file has it; else the class as the Vael Federation wears it
+function classDef(cls, team) {
+  const k = cls + (team === 1 ? 8 : 0);
+  if (classDefs[k]) return classDefs[k];
+  const name = (CLASS_NAMES[cls] || 'RIFLEMAN').toLowerCase();
+  return (classDefs[k] = (team === 1 && CHARS.classes[name + '_k']) || CHARS.classes[name] || CHARS.classes.rifleman || Object.values(CHARS.classes)[0]);
+}
 // writeHeldWeapon's few inputs, in one object reused (it keeps none of it)
 function heldArgs(p, reloadP, far, mid, working = !!p.repairing && !p.seated && !p.prone, ready = 0) { const h = heldArg; h.ready = ready; h.weapon = p.weapon; h.prim = p.prim || 0; h.att = p.att || 0; h.stabT = p.stabT; h.reload = p.reload; h.reloadP = reloadP; h.far = far; h.mid = mid; h.tool = working ? (p.toolK ?? 0) : -1; return h; }
 // a soldier's mesh detail this frame: full only for the few right in front of the camera (the low preset never uses
@@ -729,7 +737,7 @@ const net = new Net({
       G.pred = createPlayerState(); G.prev = createPlayerState(); G.server = createPlayerState();
       G.alive = G.deployRequested = G.revived = false;
       G.lobbyWait = null;
-      G.phase = G.respawn = G.acc = G.streak = G.damageFx = G.suppress = 0; G.winner = G.killer = -1; G.killFocus = null;
+      G.phase = G.respawn = G.acc = G.streak = G.damageFx = G.suppress = 0; G.winner = G.killer = -1; G.killFocus = null; G.summary = null;
       G.tickets = [G.startTickets, G.startTickets]; G.death = G.deathPos = G.camTrans = null;
       G.visOff.fill(0); G.vehVisOff.fill(0); G.shocks.length = G.heat.length = G.flickers.length = 0;
       G.recoil = G.recoilV = G.aimRecovery = G.adsT = G.adsV = 0; G.cannonCycle = null; G.lastKillT = -99; G.multi = 0;
@@ -787,7 +795,7 @@ const net = new Net({
     $('#menu').hidden = true; if (lobbySwap.scene !== 'match' || lobbySwap.state !== 'waiting') endLobbySwap(); closeLobby(true);   // (a match lobby's new map: its push goes on)
     G.waitLoading = false;
     hud.show(true);
-    if (!newRound && !w.resumed && G.alive) hud.notice(`JOINED ${G.team === 0 ? 'NORTH' : 'SOUTH'}`, TEAM_CSS[G.team], 2.5, 1);
+    if (!newRound && !w.resumed && G.alive) hud.notice(`JOINED THE ${FACTIONS[G.team]?.full ?? TEAM_NAMES[G.team]}`, TEAM_CSS[G.team], 2.5, 1);
   },
   snapshot: onSnapshot,
   events: onEvents,
@@ -2598,6 +2606,110 @@ function reconcile(ack) {
   G.alive = true;
 }
 
+// ---------------- killcam ----------------
+// The last moments before a death, replayed from over the killer's shoulder once the fall has played (the death cam
+// then rises to the overview as before): who shot from where, and how they saw us. Client only: every 50 ms the
+// soldiers near us are kept as drawn (on the interpolated timeline, by server tick: G.renderTick), our own soldier
+// by the tick it's predicted at, and the shots by their event's tick; the replay draws those, the world as it is now.
+// Only a killer on foot we have a record of: in a vehicle, a mast, a fall or ourselves the death cam is as before.
+const KC = { keep: 7, every: 3, before: 2.4, after: 0.35, slowFrom: 0.55, slow: 0.35, rise: 1.3, start: 0.78 };   // (start: in the death cam's time less DEATH_EXTRA - the fall's end)   // s; every in ticks
+const kcRing = [], kcSelf = [], kcShots = [];
+let kcLastTick = -1;
+const KC_FIELDS = ['x', 'y', 'z', 'yaw', 'pitch', 'speed', 'vx', 'vz', 'vy', 'crouch', 'prone', 'weapon', 'prim', 'att', 'alive', 'veh', 'lean', 'ads', 'sprint', 'reload', 'team', 'mv', 'mvAt'];
+function kcRecord(eye) {
+  if (!G.inGame || net.spectate || (G.kc && !G.kc.over)) return;   // (not while a replay plays: it reads what's kept)
+  const rt = G.renderTick ?? 0;
+  if (rt - kcLastTick < KC.every) return;
+  kcLastTick = rt;
+  const keep = KC.keep * TICK_RATE, cut = rt - keep;
+  while (kcRing.length && kcRing[0].tick < cut) kcRing.shift();
+  while (kcSelf.length && kcSelf[0].tick < net.serverTick() - keep) kcSelf.shift();
+  while (kcShots.length && kcShots[0].tick < cut) kcShots.shift();
+  const list = [];
+  for (const p of G.remote.values()) {
+    if (p.id === G.myId || Math.hypot(p.x - eye[0], p.z - eye[2]) > 260) continue;
+    const o = { id: p.id, cls: G.roster.get(p.id)?.cls ?? 0 };
+    for (const k of KC_FIELDS) o[k] = p[k];
+    list.push(o);
+  }
+  kcRing.push({ tick: rt, list });
+  if (G.alive) {
+    const s = G.pred;
+    kcSelf.push({ tick: net.serverTick(), x: s.x, y: s.y, z: s.z, yaw: input.yaw, pitch: input.pitch, crouch: s.crouch, prone: s.prone, weapon: s.weapon, prim: s.prim || 0, att: s.att || 0, speed: Math.hypot(s.vx, s.vz), vx: s.vx, vz: s.vz, vy: s.vy, veh: s.veh, alive: 1, team: G.team, lean: s.lean || 0, cls: settings.cls ?? 0 });
+  }
+}
+// a soldier at replay tick R: between the two kept samples either side (angles the short way round)
+const kcOut = new Map();
+function kcAt(ring, R, id, out) {
+  let i = 0; while (i < ring.length - 1 && ring[i + 1].tick <= R) i++;
+  const A = ring[i], B = ring[Math.min(ring.length - 1, i + 1)];
+  const a = id === null ? A : A?.list.find((q) => q.id === id), b = id === null ? B : B?.list.find((q) => q.id === id);
+  if (!a) return null;
+  const t = b && B.tick > A.tick ? clamp((R - A.tick) / (B.tick - A.tick), 0, 1) : 0;
+  Object.assign(out, a);
+  if (b && t > 0) {
+    for (const k of ['x', 'y', 'z', 'speed', 'vx', 'vz', 'vy', 'pitch', 'lean']) if (typeof a[k] === 'number' && typeof b[k] === 'number') out[k] = a[k] + (b[k] - a[k]) * t;
+    out.yaw = lerpAngle(a.yaw, b.yaw, t);
+    if (t > 0.5) { out.alive = b.alive; out.weapon = b.weapon; out.crouch = b.crouch; out.prone = b.prone; out.veh = b.veh; }
+  }
+  return out;
+}
+// worked out once the fall has played: the replay, if there's one to show
+function makeKillcam() {
+  if (G.killFocus || G.killer < 0 || G.killer === G.myId || G.killTick == null || !kcRing.length) return null;
+  const K = G.killTick, from = K - Math.round(KC.before * TICK_RATE), to = K + Math.round(KC.after * TICK_RATE);
+  if (kcRing[0].tick > from + TICK_RATE || kcRing[kcRing.length - 1].tick < K) return null;   // (not enough kept either side)
+  const k = kcAt(kcRing, K, G.killer, {});
+  if (!k || k.veh >= 0) return null;
+  const ro = G.roster.get(G.killer);
+  hud.killcam?.({ name: ro?.name || '', team: ro?.team ?? -1, weapon: KW_NAMES[G.killW] || '', head: !!G.killHead });
+  return { K, from, to, R: from, t: 0, shot: kcShots.findIndex((e) => e.tick >= from), cam: null, over: false, riseT: 0 };
+}
+// the replay's clock: real time until slowFrom s before the kill, slowed after; returns the camera
+const kcKiller = {}, kcEye = [0, 0, 0];
+function killcamStep(kc, dt) {
+  const slowAt = kc.K - KC.slowFrom * TICK_RATE;
+  kc.R = Math.min(kc.to, kc.R + dt * TICK_RATE * (kc.R >= slowAt ? KC.slow : 1));
+  const k = kcAt(kcRing, kc.R, G.killer, kcKiller);
+  if (!k) return null;
+  // over the killer's shoulder: back along the aim, to the right and a little up, looking where they look
+  const h = k.prone ? 0.45 : k.crouch ? 1.15 : PLAYER.eye, cy = Math.cos(k.yaw), sy = Math.sin(k.yaw), cp = Math.cos(k.pitch || 0), sp = Math.sin(k.pitch || 0);
+  const fx = -sy * cp, fy = sp, fz = -cy * cp, rx = cy, rz = -sy;
+  kcEye[0] = k.x - fx * 1.5 + rx * 0.5; kcEye[1] = k.y + h + 0.28 - fy * 1.5; kcEye[2] = k.z - fz * 1.5 + rz * 0.5;
+  const g = map ? map.heightAt(kcEye[0], kcEye[2]) + 0.4 : -1e9;
+  if (kcEye[1] < g) kcEye[1] = g;
+  // the shots fired by the replayed moment: their flash and tracer (no sound: the replay is silent but for the kill)
+  while (kc.shot >= 0 && kc.shot < kcShots.length && kcShots[kc.shot].tick <= kc.R) {
+    const e = kcShots[kc.shot++], who = e.id === G.killer ? k : kcAt(kcRing, e.tick, e.id, kcOut.get(e.id) || (kcOut.set(e.id, {}), kcOut.get(e.id)));
+    if (!who) continue;
+    const m = [0, 0, 0]; soldierMuzzle(who, m);
+    const d = [e.x - m[0], e.y - m[1], e.z - m[2]], l = Math.hypot(...d) || 1;
+    fx_muzzle(m, d[0] / l, d[1] / l, d[2] / l, e.w === 1);
+    if (e.w !== 1) fx.tracer(m[0], m[1], m[2], e.x, e.y, e.z, 1.1);
+  }
+  if (kc.R >= kc.to) kc.over = true;
+  return { pos: kcEye, yaw: k.yaw, pitch: (k.pitch || 0) - 0.06 };
+}
+function fx_muzzle(m, dx, dy, dz, big) { fx.muzzle(m[0], m[1], m[2], dx, dy, dz, big); }
+// the soldiers as they were at the replay's moment (drawn in place of the live ones), and us
+const kcSelfArgs = {};
+function drawKillcamSoldiers(kc, eye) {
+  let i = 0; while (i < kcRing.length - 1 && kcRing[i + 1].tick <= kc.R) i++;
+  const frame = kcRing[i];
+  if (frame) for (const q of frame.list) {
+    if (q.veh >= 0) continue;
+    const a = kcAt(kcRing, kc.R, q.id, kcOut.get(q.id) || (kcOut.set(q.id, {}), kcOut.get(q.id)));
+    if (!a) continue;
+    a.dead = a.alive ? 0 : 1; a.seated = false; a.far = Math.hypot(a.x - eye[0], a.z - eye[2]) > 55;
+    drawSoldier(a, 'kc' + q.id);
+  }
+  const me = kcAt(kcSelf, kc.R, null, kcSelfArgs);
+  if (me && me.veh < 0) {
+    me.id = G.myId; me.dead = kc.R >= kc.K ? Math.min(1, (kc.R - kc.K) / (0.15 * TICK_RATE)) : 0; me.alive = me.dead ? 0 : 1; me.seated = false; me.far = false;
+    me.fallVar = 0;
+    drawSoldier(me, 'kcself');
+  }
+}
 const DEATH_EXTRA = 0.7;   // s: how much longer the first-person collapse takes (the whole death cam shifts by this)
 function onSelfDeath() {
   G.deathCam = 0.0001;
@@ -2616,7 +2728,8 @@ function onSelfDeath() {
   // the mouse stays captured through the death cam and the deploy screen (the game's pointer works the deploy map),
   // so respawning needs no new capture: Safari would show its "pointer is hidden" banner for each one
   const death = G.death;
-  setTimeout(() => { if (G.death === death && !G.pred.alive && G.inGame) hud.showDeploy(true); }, ((G.killer >= 0 && G.killer !== G.myId) || G.killFocus ? 4000 : 2400) + DEATH_EXTRA * 1000);   // as the death cam reaches the overview
+  G.kc = null; G.kcTried = false;
+  setTimeout(() => { if (G.death === death && !G.pred.alive && G.inGame && !G.kc) hud.showDeploy(true); }, ((G.killer >= 0 && G.killer !== G.myId) || G.killFocus ? 4000 : 2400) + DEATH_EXTRA * 1000);   // as the death cam reaches the overview
 }
 
 // ---------------- events ----------------
@@ -2642,7 +2755,7 @@ function onEvents(r) {
         if (victim) hud.killfeed(killer && k !== v ? killer : null, victim, w, head, G.myId);
         if (k === G.myId && v !== G.myId) killConfirmed(victim, head);
         if (v === G.myId) {
-          G.streak = 0; G.killer = k;
+          G.streak = 0; G.killer = k; G.killTick = tick; G.killW = w; G.killHead = head;
           const kr = G.remote.get(k), me = G.pred;
           G.killFocus = w === KW.MAST ? mastFocus(me) : null;   // crushed by a mast: the death cam looks at the mast
           if (G.killFocus) hud.deathCard({ name: 'MAST', team: -1, weapon: killer && k !== v ? `brought down by ${killer.name}` : '', head: 0, dist: null });
@@ -2699,6 +2812,11 @@ function onEvents(r) {
         break;
       }
       case E.AID: { const kind = r.u8(), by = r.u8(), n = r.u8(); onAid(kind, by, n); break; }   // help arriving (to us)
+      case E.MEDAL: { const i = r.u8(); if (G.inGame && !net.spectate) hud.medal(i); break; }   // a medal earned (the toast plays its two notes: hud.onMedalShown)
+      case E.SUMMARY: {   // our round in numbers, as it ends (the round-end card)
+        G.summary = { score: r.u16(), kills: r.u16(), deaths: r.u16(), heads: r.u8(), bestLife: r.u8(), longest: r.u16(), revives: r.u8(), healed: r.u16(), repaired: r.u16(), captures: r.u8(), vehicles: r.u8(), resupplies: r.u8(), place: r.u8(), medals: r.u16() };
+        break;
+      }
       case E.SPOT: {   // an enemy spotted by our team (SPOT): marked over its head and on the map
         const k = r.u8(), id = r.u8(), t = r.u8() / 10;
         const o = k ? G.vehicles.get(id) : G.remote.get(id);
@@ -2739,7 +2857,8 @@ function onEvents(r) {
         const vid = r.u8(), att = r.u8();
         const a = G.roster.get(att);
         G.events.push({ tick, type, vid });
-        if (a) hud.chat(null, 0, `${a.name} destroyed a ${['tank', 'jeep', 'helicopter', 'cable car', 'boat'][G.vehicles.get(vid)?.type ?? 0]}`);
+        if (a) { const what = ['tank', 'jeep', 'helicopter', 'cable car', 'boat', 'IFV', 'AA gun', 'transport helicopter', 'HMG nest', 'TOW launcher'][G.vehicles.get(vid)?.type ?? 0] ?? 'vehicle';   // (VT order)
+          hud.chat(null, 0, `${a.name} destroyed ${/^[AEIOU]/i.test(what) ? 'an' : 'a'} ${what}`); }
         break;
       }
       case E.BOTSKILL: {
@@ -2873,6 +2992,7 @@ function processEvents(renderTick) {
         if (e.kind === HIT.PLAYER) { bloodSpray(e.x, e.y, e.z, -e.nx, -e.ny, -e.nz, 0.7); faceHitAt(e.x, e.y, e.z, 1, -e.nx, -e.ny, -e.nz); }
         continue;
       }
+      kcShots.push({ tick: e.tick, id: e.id, w: e.w, x: e.x, y: e.y, z: e.z });   // (the killcam's replay)
       const quiet = e.w === 0 && !!rp && primaryWith(rp.prim || 0, rp.att || 0).quiet;   // (a suppressor: a faint flash, no minimap mark, heard only close by)
       if (!quiet) fx.muzzle(m[0], m[1], m[2], ...dirTo(m, e), e.w === 1);
       if (rp) { rp.shotAt = G.time; faceEvent(e.id, 'fire'); }
@@ -3662,9 +3782,29 @@ function frameBody(now) {
   }
   let yaw = input.yaw, pitch = input.pitch, roll = 0;
   if (G.deathPreview > 0) { G.deathPreview -= dt; G.alive = G.deathPreview <= 0; if (G.alive) G.deathCam = 0; }   // dev hook BF.previewDeath
+  if (G.alive && (G.kc || G.kcTried)) { G.kc = null; G.kcTried = false; hud.killcamShow?.(false); }
   let deathFov = 0; G.overhead = 0;
+  if (!G.alive && G.deathCam >= KC.start + DEATH_EXTRA && !G.kcTried) { G.kcTried = true; G.kc = makeKillcam(); }
+  const kc = !G.alive && G.deathCam ? G.kc : null;
+  if (kc && (input.keys.has('Space') || (input.gp.buttons & BTN.JUMP)) && !kc.over) { kc.over = true; kc.skipped = true; }   // skipped: straight on to the rise
   if (!G.alive && !G.deathCam) {
     const oc = overheadCam(); eye = oc.pos; yaw = oc.yaw; pitch = oc.pitch; deathFov = oc.fov; G.overhead = 1;
+  } else if (kc) {
+    // the killcam (makeKillcam), then up to the overview from where it ended
+    G.deathCam += dt;
+    if (!kc.over) { const c = killcamStep(kc, dt); if (c) kc.cam = { pos: c.pos.slice(), yaw: c.yaw, pitch: c.pitch }; else kc.over = true; }
+    const baseFov = (settings.fov * Math.PI) / 180, oc = overheadCam();
+    if (!kc.cam) { eye = oc.pos; yaw = oc.yaw; pitch = oc.pitch; deathFov = oc.fov; G.overhead = 1; }
+    else if (!kc.over) { eye = kc.cam.pos; yaw = kc.cam.yaw; pitch = kc.cam.pitch; deathFov = baseFov * 0.9; G.overhead = 0; }
+    else {
+      kc.riseT += dt;
+      const r = clamp(kc.riseT / KC.rise, 0, 1), e = r * r * (3 - 2 * r), rh = e * e * (1.6 - 0.6 * e), c = kc.cam;
+      eye = [lerp(c.pos[0], oc.pos[0], e), lerp(c.pos[1], oc.pos[1], rh), lerp(c.pos[2], oc.pos[2], e)];
+      yaw = lerpAngle(c.yaw, oc.yaw, clamp(e * 1.4, 0, 1)); pitch = lerp(c.pitch, oc.pitch, clamp(e * 2, 0, 1)); deathFov = lerp(baseFov * 0.9, oc.fov, e);
+      G.overhead = e;
+      if (r >= 1 && !kc.deployed) { kc.deployed = true; if (!G.pred.alive && G.inGame) hud.showDeploy(true); }
+    }
+    hud.killcamShow?.(!kc.over, kc.R >= kc.K - KC.slowFrom * TICK_RATE);
   } else if (!G.alive) {
     // death cam: hit jolt -> knocked back -> collapse sideways with a bounce -> find the killer and zoom in on them
     // -> pull out and up to the battlefield overview the deploy screen is drawn over
@@ -3856,9 +3996,13 @@ function frameBody(now) {
   dyn.reset(); dynShadow.reset(); dynView.reset();
   charFrame.list.length = 0; charFrame.rows = 0; charFrame.full = 0; charFrame.fullRate = 0; charFrame.vm = null; G.frameDt = dt;
   lookFrame(G.inGame || window.BF?.debugSoldiers ? eye : null, G.myId);   // (faces.js: the soldiers' eyes may settle on the player close by - or the model lab's camera)
+  kcRecord(eye);
+  const kcPlaying = !G.alive && G.kc && !G.kc.over && G.kc.cam;
+  if (kcPlaying) drawKillcamSoldiers(G.kc, eye);
   const others = [];
   for (const p of G.remote.values()) {
     if (p.id === G.myId) continue;
+    if (kcPlaying) { if (!(p.veh >= 0)) continue; }   // (the replay draws the soldiers on foot as they were; riders stay live)
     const ro = G.roster.get(p.id);
     p.name = ro ? ro.name : '';
     others.push(p);
@@ -3916,7 +4060,7 @@ function frameBody(now) {
   if (G.alive && !inVeh && s.veh < 0) G.selfFoot = { pos: [s.x, s.y, s.z], yaw: input.yaw };
   else if (inVeh) G.selfSeat = { pos: riderFeet(inVeh, s.seat, G.selfSeat?.pos || [0, 0, 0]), yaw: inVeh.yaw, veh: s.veh, seat: s.seat };
   // own body, once the death cam pulls away from it
-  if (!G.alive && G.deathCam > 1.8 + DEATH_EXTRA && G.death && !G.death.inVeh) {
+  if (!G.alive && G.deathCam > 1.8 + DEATH_EXTRA && G.death && !G.death.inVeh && !kcPlaying) {
     const D = G.death;
     drawSoldier({ id: G.myId, x: D.x, y: D.body ? D.body.y : D.y, z: D.z, yaw: D.kyaw ?? D.yaw0, pitch: 0, crouch: 0, team: G.team, walk: 0, speed: 0, dead: 1, weapon: s.weapon || 0, reload: 0, alive: 0, cls: settings.cls }, 'self');
   }
@@ -4059,7 +4203,7 @@ function frameBody(now) {
     lights: allLights, flags: flagUniform, benders, cloths: flagCloths,
     post: {
       underDepth: underwater ? WATER_LEVEL - eye[1] : 0, fade: 0, damage: G.damageFx * 0.8, aberration: G.aberr * 0.06 + G.damageFx * 0.02, flash: G.flash, underwater,
-      health: G.alive ? G.health / 100 : G.deathCam ? Math.min(1, (G.overhead || 0) * 2.5) : 1, rainLens: G.lensWet,
+      health: G.alive ? G.health / 100 : G.kc && !G.kc.over && G.kc.cam ? 1 : G.deathCam ? Math.min(1, (G.overhead || 0) * 2.5) : 1,   // (the killcam in colour) rainLens: G.lensWet,
       suppress: G.alive ? G.suppress : 0, heat: heatU, shocks: shockU, mini: spectating && !window.BF?.camOverride ? 1 - smoothstep(0, 1, G.lobbyK || 0) : 0,   // (the title's tilt-shift, faded out on the way up to the lobby's map) grain: settings.grain ? 1 : 0,
     },
   };
@@ -4134,7 +4278,7 @@ function frameBody(now) {
   watchBar();
   if (G.phase === 1) {
     if (G.vote?.open && !G.chatting) for (let i = 0; i < G.vote.options.length; i++) if (input.consume(`Digit${i + 1}`)) castVote(i);   // 1 / 2 / 3 vote on the card
-    hud.roundEnd(G.winner, G.team, G.phaseTimer, G.roster, map.name.toUpperCase(), nextLevelLabel(), G.roundsToWin ? { to: G.roundsToWin, wins: G.series, over: !!G.matchWon } : null, G.vote ? voteView() : null);
+    hud.roundEnd(G.winner, G.team, G.phaseTimer, G.roster, map.name.toUpperCase(), nextLevelLabel(), G.roundsToWin ? { to: G.roundsToWin, wins: G.series, over: !!G.matchWon } : null, G.vote ? voteView() : null, G.summary);
   } else hud.roundEnd(-1);   // (the labels only while the card is up)
   if (input.locked && !input.cursor && performance.now() - (G.menuAt || 0) > 500) { if (G.menuOpen) closeMenu(true); }   // re-captured (clicked back in); dying leaves an open menu open
   if (G.deadCls !== !G.alive) { G.deadCls = !G.alive; document.body.classList.toggle('dead', !G.alive); }   // hides the aiming HUD for the death cam & deploy view
@@ -4400,8 +4544,7 @@ function updateSuspension(rv, fwdSpeed, dt) {
 const fpRoot = mat4.create(), fpOff = mat4.create(), fpState = {};
 let fpReach = 0;
 function firstPersonArms(h, eye, yaw, pitch, who = null) {   // (who, dev: { cls, team } - the model lab's first-person view)
-  const cname = (CLASS_NAMES[who?.cls ?? settings.cls ?? 0] || 'RIFLEMAN').toLowerCase();
-  const def = CHARS.classes[cname] || CHARS.classes.rifleman;
+  const def = classDef(who?.cls ?? settings.cls ?? 0, who?.team ?? G.team);   // (the side's own build: classDef)
   if (!def) return;
   const key = 'fp_' + def.name, rig = charRigs[key] || (charRigs[key] = new Rig(def, CHARS));
   const sh = rig.shoulderRest, K = 1.2;                     // first-person arms are drawn 20 % up (the view model sits far forward)
@@ -4943,6 +5086,42 @@ function writeFlags() {
     flagCloths.push({ x: f.x + wx * 0.07, y: top, z: f.z + wz * 0.07, dir: [wx, wz], wind: ws, col: FLAG_COL[side >= 0 ? side : 2], emblem: side + 1,
       letter: 'ABCDEF'.indexOf(f.name), pulse, phase: i * 1.7 });
   });
+  // each side's HQ flies its nation's flag from a tall pole (FACTIONS; no collider: it stands where nothing is built)
+  (map.hqs || []).forEach((h, t) => {
+    const at = hqPole(h, t);
+    if (!at) return;
+    const out = writerFor(at[0], at[1] + 5, at[2], 6);
+    if (out) {
+      mat4.compose(tmpM, at[0], at[1], at[2], 0, -Math.PI / 2, 0, 1, 1, 1);   // (local z up: a cylinder's axis)
+      out.box(tmpM, 0, 0, 4.75, 0.13, 0.13, 9.5, [0.55, 0.55, 0.53], MAT.METAL, SHAPE.CYL);    // pole
+      out.box(tmpM, 0, 0, 9.55, 0.2, 0.2, 0.2, [0.62, 0.55, 0.32], MAT.METAL, SHAPE.SPH);    // finial
+      out.box(tmpM, 0, 0, 0.12, 0.7, 0.7, 0.24, [0.5, 0.49, 0.46], MAT.CONCRETE);             // footing
+    }
+    flagCloths.push({ x: at[0] + wx * 0.08, y: at[1] + 9.3, z: at[2] + wz * 0.08, dir: [wx, wz], wind: ws, col: FLAG_COL[t], emblem: t + 1, letter: -1, size: [3.4, 2.1], pulse: 0, phase: 2.1 + t * 3.3 });
+  });
+  // pennants on the aerials of the vehicles drawn up close (models.js takePennants), streaming with the wind and
+  // against the way the vehicle goes
+  for (const pn of takePennants()) {
+    const ax = wx * ws - pn.vx, az = wz * ws - pn.vz, l = Math.hypot(ax, az) || 1;
+    flagCloths.push({ x: pn.x, y: pn.y, z: pn.z, dir: [ax / l, az / l], wind: Math.min(14, l), col: FLAG_COL[pn.team], emblem: pn.team + 1, letter: -1, size: [0.62, 0.38], pulse: 0, phase: pn.id * 1.3 });
+  }
+}
+// where an HQ's flagpole stands: off the HQ's middle toward the battle, on the first spot along that way that's
+// clear of anything built (kept once a map)
+const hqPoles = new Map();
+function hqPole(h, t) {
+  const key = `${map.level}:${t}`;
+  if (hqPoles.has(key)) return hqPoles.get(key);
+  const foe = map.hqs[1 - t] || { x: 0, z: 0 }, d = Math.hypot(foe.x - h.x, foe.z - h.z) || 1, ux = (foe.x - h.x) / d, uz = (foe.z - h.z) / d;
+  let at = null;
+  for (let r = 7; r <= 30 && !at; r += 1.5) for (const side of [0, 1, -1, 2, -2]) {
+    const x = h.x + ux * r - uz * side * 3, z = h.z + uz * r + ux * side * 3, y = map.heightAt(x, z);
+    if (map.queryBoxes(x - 1, y - 0.5, z - 1, x + 1, y + 10, z + 1, []).length || (map.roadDist && map.roadDist(x, z) < 2.5)) continue;
+    if ([...(map.vehicleSpawns || [])].some((sp) => Math.hypot(sp.x - x, sp.z - z) < 6)) continue;
+    at = [x, y, z]; break;
+  }
+  hqPoles.set(key, at);
+  return at;
 }
 
 // Radio masts: the lattice is drawn every frame as thin instanced beams (it moves when it falls). Points are given in
@@ -5175,7 +5354,7 @@ function ownRepair(s, inVeh, dt) {
 // coach line at the first few spawns: the less obvious keys, plus what the chosen class does
 function onSpawned() {
   hud.deathCard(null);
-  if (G.toldTeam !== G.team) { G.toldTeam = G.team; hud.notice(`YOU FIGHT FOR ${TEAM_NAMES[G.team]}`, TEAM_CSS[G.team], 3, 2); }   // first deploy, and after a team switch
+  if (G.toldTeam !== G.team) { G.toldTeam = G.team; hud.notice(`YOU FIGHT FOR THE ${FACTIONS[G.team]?.full ?? TEAM_NAMES[G.team]}`, TEAM_CSS[G.team], 3, 2); }   // first deploy, and after a team switch
   let n = 0; try { n = Number(localStorage.getItem('gl.coach')) || 0; localStorage.setItem('gl.coach', String(n + 1)); } catch { n = 99; }
   if (n >= 3) return;
   const items = input.coarse && input.device !== 'pad' ? [[['Z'], 'Prone'], [['M'], 'Map'], [['Tab'], 'Scores'], [['B'], 'Mark']]   // touch: what the buttons don't say
@@ -6108,6 +6287,7 @@ function voteView() {
   return { open: !!v.open, mine: v.mine, options: v.options.map((o) => ({ name: label(o.level), votes: o.votes })), left: Math.max(0, Math.ceil(G.phaseTimer - 5)) };
 }
 hud.onVote = castVote;
+hud.onMedalShown = () => audio.medal?.();   // (a medal's toast: a bright three-note figure)
 // the deploy screen's line about the match we're in: its name, and a private one's code to pass on
 function matchLine(m) {
   const el = $('#matchLine'), show = !!m && !m.house;
@@ -6496,7 +6676,9 @@ benchLabels();
 $('#benchRun').addEventListener('click', () => runBenchSuite($('#benchKind').value));
 $('#benchClose').addEventListener('click', () => benchAbort?.abort());
 
-window.BF = { get governor() { return gov; }, rigs: charRigs,   // (rigs, dev: the skeletons as last posed, by class)
+window.BF = { get governor() { return gov; }, rigs: charRigs, killcam: { ring: kcRing, self: kcSelf, shots: kcShots, make: () => makeKillcam(),
+    // play(id, ago): a replay now of soldier id killing us `ago` s back (visual only; the death cam's preview round it)
+    play(id, ago = 0.6) { G.killer = id; G.killW = 0; G.killHead = 1; onSelfDeath(); G.deathPreview = 30; G.killTick = (G.renderTick ?? 0) - ago * TICK_RATE; G.deathCam = KC.start + DEATH_EXTRA; G.kcTried = true; G.kc = makeKillcam(); return !!G.kc; } },   // (killcam, dev: what's kept for the replay)   // (rigs, dev: the skeletons as last posed, by class)
   // dev (the model lab): newer versions of some meshes ({ name: { verts, idx, min, max } }) put in as the packs are, and
   // what was cached or built with the old ones redone; returns the names that moved
   async installMeshes(meshes) {

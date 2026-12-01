@@ -223,7 +223,7 @@ test('series: a match is won at its rounds to win, and the lobby ends it after t
   winRound(0);
   assert.equal(g.matchWinner, 0);
   assert.ok(!lobby.matches.has(match.id), 'the match is over');
-  assert.match(a.last(S.KICK).str(), /NORTH won the match 2–1/);
+  assert.match(a.last(S.KICK).str(), /VAEL won the match 2–1/);
 });
 
 test('match lobby: a made match waits for its commander; START counts down 5 s, then bots and spawning', async () => {
@@ -509,4 +509,27 @@ test('lobby: a match nobody is connected to stops being stepped (idleMs) and ste
   lobby.update();
   assert.equal(game.tick, again + 1, 'resumed for a player');
   p.open = false;
+});
+
+test('lobby: a player who closes their browser in a paused match still leaves it once the grace is up (history closes their session)', async () => {
+  const lobby = new Lobby({ log: quiet, idleMs: 40 });
+  const game = new Game({ seed: 7, bots: 2, maps: lobby.maps, log: quiet });
+  lobby.add(game, { house: true });
+  const sessions = [];
+  game.onSession = (kind, p, why) => sessions.push([kind, p.name, why]);
+  const ws = connect(lobby, 'Ann', { house: true });
+  await until(() => ws.last(S.MATCH));
+  lobby.update();
+  const ann = [...game.players.values()].find((p) => p.name === 'Ann');
+  assert.ok(ann, 'Ann is in the match');
+  ws.open = false; ws.emit('close');   // the browser closed: away, within the grace
+  assert.deepEqual(sessions.at(-1)?.slice(0, 2), ['away', 'Ann']);
+  await new Promise((r) => setTimeout(r, 60));
+  lobby.update(); lobby.update();
+  assert.equal(lobby.summary(lobby.house).paused, true, 'nobody connected: paused');
+  assert.ok(game.players.has(ann.id), 'still in while the grace runs');
+  ann.disconnectedAt -= 31000;   // (the grace is up)
+  lobby.update();
+  assert.ok(!game.players.has(ann.id), 'let go although the match is paused');
+  assert.deepEqual(sessions.at(-1)?.slice(0, 2), ['leave', 'Ann'], 'the session closed');
 });

@@ -6,7 +6,8 @@ import { toWorldX, toWorldZ } from '/shared/frames.js';
 // the current level's size and grid (levels can differ in size; set by buildMapImage)
 let MAP_SIZE = 400, MAP_RES = 160, PLAY_BOUND = 188;
 const GADGET_ICON = { SMOKE: '☁', KIT: '✚', MINE: '◉' };
-import { FLAG, WEAPONS, weaponIn, TEAM_NAMES, KW_NAMES, SQUAD_SPAWN, SQUAD_SIZE, SQUAD_NAMES, CALLOUT, CALLOUT_LABELS, BEACON_SPAWN } from '/shared/constants.js';
+import { ribbonBar, medalSvg } from './medals.js';
+import { FLAG, WEAPONS, weaponIn, TEAM_NAMES, KW_NAMES, SQUAD_SPAWN, SQUAD_SIZE, SQUAD_NAMES, CALLOUT, CALLOUT_LABELS, BEACON_SPAWN, MEDALS } from '/shared/constants.js';
 import { VDEF } from '/shared/vehicles.js';
 
 const $ = (s) => document.querySelector(s);
@@ -265,6 +266,7 @@ export class Hud {
       this.sty(e.hit, 'opacity', String(Math.min(1, this.hitT * 5)));
       this.sty(e.hit, 'transform', `scale(${(this.hitS * (1 + 0.35 * pop)).toFixed(2)})`);
     } else this.sty(e.hit, 'opacity', '0');
+    this.medalTick(g.dt);
     if (this.noticeT > 0) {
       this.noticeT -= g.dt;
       if (this.noticeT <= 0) { e.notice.classList.remove('on'); this.noticePrio = -1; if (this.noticeQ.length) { this.noticeQ.sort((a, b) => b[3] - a[3]); this.notice(...this.noticeQ.shift()); } }
@@ -350,6 +352,37 @@ export class Hud {
     this.hitT = kill ? 0.45 : blast ? 0.32 : 0.22; this.hitDur = this.hitT;
     this.hitS = Math.min(1.7, 0.85 + dmg / 90 + (blast ? 0.25 : 0));
     this.el.hit.className = (kill ? 'kill' : head ? 'head' : '') + (blast ? ' blast' : '');
+  }
+  // the killcam's overlay (main.js makeKillcam): who, with what, and the way to skip it; slow: the replay has slowed
+  // into the kill
+  killcam(k) {
+    const el = this.el.kc ||= document.getElementById('killcam');
+    if (!el) return;
+    el.innerHTML = `<div class="tag"><i></i>KILLCAM</div><div class="who" style="color:${TEAM_CSS[k.team] || '#fff'}">${esc(k.name)}</div><div class="how">${esc(k.weapon)}${k.head ? ' · HEADSHOT' : ''}</div><div class="skip">${kbd('Space')} SKIP</div>`;
+  }
+  killcamShow(on, slow = false) {
+    const el = this.el.kc ||= document.getElementById('killcam');
+    if (!el) return;
+    this.hide(el, !on);
+    this.cls(el, "slow", slow);
+  }
+  // a medal earned (E.MEDAL): its ribbon, name and what it was for, sliding in under the ticket bar for ~3 s, one
+  // at a time (several at once wait their turn)
+  medal(i) {
+    const M = MEDALS[i];
+    if (!M) return;
+    (this.medalQ ||= []).push(M);
+  }
+  medalTick(dt) {
+    const el = this.el.medal ||= document.getElementById('medalToast');
+    if (!el) return;
+    if (this.medalT > 0) { this.medalT -= dt; if (this.medalT <= 0.35) el.classList.remove('on'); return; }
+    const M = this.medalQ?.shift();
+    if (!M) return;
+    el.innerHTML = `<div class="glow"></div><div class="art">${medalSvg(M.id, 50)}</div><div><small>MEDAL EARNED</small><b>${M.name}</b><span>${M.desc}</span></div>`;
+    el.classList.remove('on'); void el.offsetWidth; el.classList.add('on');
+    this.medalT = 3.2;
+    this.onMedalShown?.(M);
   }
   notice(text, color = '#fff', time = 2.5, prio = 2) {
     if (this.noticeT > 0.35 && prio < this.noticePrio) {        // something more important is up: wait in line
@@ -871,9 +904,9 @@ export class Hud {
     if (!on) return;
     const cols = [0, 1].map((t) => {
       const ps = [...g.roster.values()].filter((p) => p.team === t).sort((a, b) => b.score - a.score);
-      const rows = ps.map((p) => `<tr class="${p.id === g.myId ? 'me' : ''}"><td>${p.leader ? '★ ' : ''}${esc(p.name)}${p.bot ? ' <small>BOT</small>' : ''}</td><td>${SQUAD_NAMES[p.squad] || '—'}</td><td>${p.score}</td><td>${p.kills}</td><td>${p.deaths}</td><td>${p.bot ? '—' : p.ping}</td></tr>`).join('');
+      const rows = ps.map((p) => `<tr class="${p.id === g.myId ? 'me' : ''}"><td>${p.leader ? '★ ' : ''}${esc(p.name)}${p.bot ? ' <small>BOT</small>' : ''}</td><td>${SQUAD_NAMES[p.squad] || '—'}</td><td>${p.score}</td><td>${p.kills}</td><td>${p.deaths}</td><td class="medals">${ribbons(p.medals)}</td><td>${p.bot ? '—' : p.ping}</td></tr>`).join('');
       const humans = ps.filter((p) => !p.bot).length;
-      return `<div class="col"><h3 style="color:${TEAM_CSS[t]}">${TEAM_NAMES[t]} <em>${ps.length} ${ps.length === 1 ? 'player' : 'players'}${humans && humans < ps.length ? ` · ${humans} human` : ''}</em><span>${g.tickets[t]}</span></h3><table><tr><th>Name</th><th>Squad</th><th>Score</th><th>K</th><th>D</th><th>Ping</th></tr>${rows}</table></div>`;
+      return `<div class="col"><h3 style="color:${TEAM_CSS[t]}">${TEAM_NAMES[t]} <em>${ps.length} ${ps.length === 1 ? 'player' : 'players'}${humans && humans < ps.length ? ` · ${humans} human` : ''}</em><span>${g.tickets[t]}</span></h3><table><tr><th>Name</th><th>Squad</th><th>Score</th><th>K</th><th>D</th><th>Medals</th><th>Ping</th></tr>${rows}</table></div>`;
     });
     // how many are in the battle: everyone, and of them people and bots
     const all = [...g.roster.values()], humans = all.filter((p) => !p.bot).length, bots = all.length - humans;
@@ -907,7 +940,8 @@ export class Hud {
   }
   // series: { to, wins, over } in a match with rounds to win (over: this round won the match)
   // vote: { open, mine, options: [{ name, votes }], left } - the next-map vote (1 / 2 / 3, or a click: onVote)
-  roundEnd(winner, myTeam, timer, roster, mapName, nextName = '', series = null, vote = null) {
+  // summary (E.SUMMARY, ours): the round in numbers and the medals earned, under the highlights
+  roundEnd(winner, myTeam, timer, roster, mapName, nextName = '', series = null, vote = null, summary = null) {
     if (winner < 0) { this.hide(this.el.round, true); this.cache.round = ''; return; }
     this.hide(this.el.round, false);
     const win = winner === myTeam, draw = winner === 2;   // 2: the round was called with the tickets level
@@ -918,9 +952,10 @@ export class Hud {
     const over = !!series?.over;
     const res = over ? (win ? 'MATCH WON' : 'MATCH LOST') : draw ? 'DRAW' : win ? 'VICTORY' : 'DEFEAT';
     const sub = over ? `${TEAM_NAMES[winner]} WINS THE MATCH` : draw ? `NO SIDE HOLDS ${esc(mapName || 'THE FIELD')}` : `${TEAM_NAMES[winner]} HOLDS ${esc(mapName || 'THE FIELD')}`;
-    const tally = series ? `<div class="series"><span class="n">NORTH</span><b class="n">${series.wins[0]}</b>–<b class="s">${series.wins[1]}</b><span class="s">SOUTH</span>${over ? '' : ` · FIRST TO ${series.to}`}</div>` : '';
+    const tally = series ? `<div class="series"><span class="n">${TEAM_NAMES[0]}</span><b class="n">${series.wins[0]}</b>–<b class="s">${series.wins[1]}</b><span class="s">${TEAM_NAMES[1]}</span>${over ? '' : ` · FIRST TO ${series.to}`}</div>` : '';
     const html = `<div class="res">${res}</div><div class="sub">${sub}</div>${tally}`
       + `<div class="hl">${card('MVP', mvp, mvp ? `${mvp.score} pts` : '')}${card('TOP FRAGGER', frag, frag ? `${frag.kills} kills` : '')}${card('BEST K/D', kd, kd ? `${kd.kills}/${kd.deaths}` : '')}</div>`
+      + (summary ? summaryHtml(summary) : '')
       + (over ? `<div class="next">BACK TO THE LOBBY IN ${Math.ceil(timer)} S</div>`
         : vote ? this.voteHtml(vote, nextName, timer)
         : `<div class="next">NEXT BATTLEFIELD${nextName ? ` <b>${esc(nextName)}</b>` : ''} IN ${Math.ceil(timer)} S</div>`);
@@ -931,4 +966,25 @@ export class Hud {
     this.set('round', this.el.round, html, 'innerHTML');
     this.el.round.className = `panel reg ${draw ? 'draw' : win ? 'win' : 'lose'}${over ? ' match' : ''}`;
   }
+}
+
+// a medal's ribbon bar (medals.js), named on hover
+// the ribbons for a roster entry's medal bits, MVP first
+function ribbons(bits) {
+  if (!bits) return '';
+  const out = [];
+  for (let i = MEDALS.length - 1; i >= 0; i--) if (bits & (1 << i)) out.push(`<span class="rib" title="${MEDALS[i].name}: ${MEDALS[i].desc}">${ribbonBar(MEDALS[i].id, 26, 9)}</span>`);
+  return out.join('');
+}
+// our round on the round-end card: the numbers worth reading (those at zero left out) and the medals earned
+function summaryHtml(s) {
+  const kd = s.deaths ? (s.kills / s.deaths).toFixed(2) : String(s.kills);
+  const place = s.place === 1 ? '1st' : s.place === 2 ? '2nd' : s.place === 3 ? '3rd' : `${s.place}th`;
+  const nums = [['SCORE', s.score], ['PLACE ON THE TEAM', place], ['KILLS', s.kills], ['DEATHS', s.deaths], ['K/D', kd], ['HEADSHOTS', s.heads], ['BEST LIFE', s.bestLife ? `${s.bestLife} kills` : 0],
+    ['LONGEST KILL', s.longest ? `${s.longest} m` : 0], ['REVIVES', s.revives], ['HEALTH GIVEN', s.healed], ['REPAIRED', s.repaired ? `${s.repaired}%` : 0], ['FLAGS', s.captures], ['VEHICLES', s.vehicles], ['AMMO GIVEN', s.resupplies]]
+    .filter(([k, v], i) => i < 5 || (v && v !== '0'));
+  const medals = [];
+  for (let i = MEDALS.length - 1; i >= 0; i--) if (s.medals & (1 << i)) medals.push(`<div class="m" title="${MEDALS[i].desc}">${medalSvg(MEDALS[i].id, 38)}<b>${MEDALS[i].name}</b></div>`);
+  return `<div class="mine"><div class="nums">${nums.map(([k, v]) => `<div><small>${k}</small><b>${v}</b></div>`).join('')}</div>`
+    + (medals.length ? `<div class="medals">${medals.join('')}</div>` : '<div class="medals none">NO MEDALS THIS ROUND</div>') + '</div>';
 }

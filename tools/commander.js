@@ -16,7 +16,7 @@
 //                                                          them, end the one watched (asks y/n), make one
 //     commander <name | #id>                               make a player the match commander (a player-made match)
 //   Every command goes to the match watched (--match, or ↑ ↓; the first house match by default).
-import { CLASS_NAMES, botSkillName } from '../shared/constants.js';
+import { CLASS_NAMES, botSkillName, TEAM_NAMES } from '../shared/constants.js';
 import { levelLabel } from '../shared/levels.js';
 import { skyWord, biome } from '../shared/biomes.js';
 import { Reader, SnapshotBaselines, ackMessage, mapReady, mapPath, S } from '../shared/protocol.js';
@@ -204,7 +204,7 @@ function sidebar(w, maxRows) {
   add();
   hdr('BATTLE');
   const T = Math.max(1, st.tickets[0] + st.tickets[1]), bw = w - 14, nb = Math.round(bw * st.tickets[0] / T);
-  add(fg(NORTH) + `NORTH ${String(st.tickets[0]).padStart(3)} ` + bgc(NORTH) + ' '.repeat(nb) + bgc(SOUTH) + ' '.repeat(bw - nb) + '\x1b[49m' + fg(SOUTH) + ` ${st.tickets[1]}`);
+  add(fg(NORTH) + `${TEAM_NAMES[0]} ${String(st.tickets[0]).padStart(3)} ` + bgc(NORTH) + ' '.repeat(nb) + bgc(SOUTH) + ' '.repeat(bw - nb) + '\x1b[49m' + fg(SOUTH) + ` ${st.tickets[1]} ${TEAM_NAMES[1]}`);
   if (st.vote) add(fg(DIM) + (st.vote.open ? 'vote ' : 'voted ') + st.vote.options.map((o) => fg(TEXT) + levelLabel(o.level).slice(0, 14) + fg(YELLOW) + ` ${o.votes}`).join(fg(DIM) + ' · '));
   if (st.roundsToWin) add(fg(TEXT) + 'series ' + fg(NORTH) + st.series[0] + fg(DIM) + ' – ' + fg(SOUTH) + st.series[1] + fg(DIM) + ` · first to ${st.roundsToWin}`);
   add(fg(st.stats?.match?.paused ? YELLOW : TEXT) + phaseText(st));
@@ -239,7 +239,7 @@ function sidebar(w, maxRows) {
   const per = Math.max(2, Math.floor((maxRows - L.length) / 2) - 3);   // roster rows that fit, per team
   for (const team of [0, 1]) {
     const list = [...st.roster.values()].filter((p) => p.team === team).sort((a, b) => b.score - a.score);
-    hdr(`${team === 0 ? 'NORTH' : 'SOUTH'} · ${list.length}`);
+    hdr(`${TEAM_NAMES[team]} · ${list.length}`);
     add(fg(DIM) + pad('name', 12) + pad('class', 6) + ' K/D    score  ping');
     for (const p of list.slice(0, per)) {
       const live = st.players.get(p.id), dead = !live?.alive;

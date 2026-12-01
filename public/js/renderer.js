@@ -670,7 +670,7 @@ export class Renderer {
       if (!depth && !flat) this.lodTint(P, C.lods.indexOf(L), 'soldiers', 1);
       if (!depth && !flat && this.highlight) P.v4('uLodTint', this.highlight.cls === c.cls ? hlPulse() : HL_DIM);
       if (!depth && !flat) {
-        P.v3('uCloth', T.cloth).v3('uGear', T.gear).v3('uBand', T.band);
+        P.v3('uCloth', T.cloth).v3('uGear', T.gear).v3('uBand', T.band).i('uFaction', c.team === 1 ? 1 : 0);
         const F = c.face || PLAIN_FACE;   // (faces.js: this soldier's skin, paint and the class's eyes)
         P.f('uFaceOn', F.on).v4('uFaceTone', F.tone).v4('uFacePaint', F.paint).v3('uEyeL', C.eyes ? C.eyes[0] : NO_EYE).v3('uEyeR', C.eyes ? C.eyes[1] : NO_EYE);
       }
@@ -3179,7 +3179,7 @@ export class Renderer {
         gl.activeTexture(gl.TEXTURE7); gl.bindTexture(gl.TEXTURE_2D, C.albedo); PS.i('uAlbedo', 7);
         gl.activeTexture(gl.TEXTURE8); gl.bindTexture(gl.TEXTURE_2D, C.normal); PS.i('uNormalMap', 8);
         const T = TEAM_KIT[fv.team] || TEAM_KIT[0];
-        PS.i('uRow', fv.row).v3('uCloth', T.cloth).v3('uGear', T.gear).v3('uBand', T.band);
+        PS.i('uRow', fv.row).v3('uCloth', T.cloth).v3('uGear', T.gear).v3('uBand', T.band).i('uFaction', fv.team === 1 ? 1 : 0);
         if (this.lodLive) PS.v4('uLodTint', this.highlight?.arms ? hlPulse() : this.highlight ? HL_DIM : NO_TINT);   // (not a soldier's tint left on the program)
         PS.f('uFaceOn', faceCfg.off ? 0 : 1).v4('uFaceTone', PLAIN_FACE.tone).v4('uFacePaint', PLAIN_FACE.paint).v3('uEyeL', NO_EYE).v3('uEyeR', NO_EYE);   // (the player's own hands)
         gl.disable(gl.CULL_FACE);

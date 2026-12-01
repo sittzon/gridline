@@ -2,7 +2,7 @@
 // uses, tools/commander-core.js), with flags, HQs, vehicles, soldiers and their names over it. Wheel zooms at the
 // pointer, a drag pans; +z is down the screen, as in the terminal view.
 import { buildBackground, VEHICLE_LETTERS, VEHICLE_NAMES } from './core.js';
-import { CLASS_NAMES, FLAG } from '../shared/constants.js';
+import { CLASS_NAMES, FLAG, TEAM_NAMES } from '../shared/constants.js';
 
 export const TEAM = ['#5aa0ff', '#ff8a3d'];
 const TEAM_DIM = ['#36557e', '#7e5236'];
@@ -159,6 +159,6 @@ export class MapView {
       return `${rp?.name ?? '#' + hit.p.id} · ${(CLASS_NAMES[rp?.cls] || '').toLowerCase()} · ${hit.p.health} hp${rp?.bot ? ' · bot' : ''}`;
     }
     const v = hit.v, crew = [...st.players.values()].filter((p) => p.veh === v.id).map((p) => st.roster.get(p.id)?.name ?? '#' + p.id);
-    return `${VEHICLE_NAMES[v.type] || 'vehicle'} · ${v.team ? 'south' : 'north'} · ${Math.round(v.hp * 100)}%${v.burning ? ' · burning' : ''}${crew.length ? ' · ' + crew.join(', ') : ' · empty'}`;
+    return `${VEHICLE_NAMES[v.type] || 'vehicle'} · ${TEAM_NAMES[v.team ? 1 : 0]} · ${Math.round(v.hp * 100)}%${v.burning ? ' · burning' : ''}${crew.length ? ' · ' + crew.join(', ') : ' · empty'}`;
   }
 }

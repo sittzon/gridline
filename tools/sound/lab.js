@@ -5,6 +5,7 @@
 import { Audio } from '/js/audio.js';
 import { SCENES } from './scenes.js';
 import { SampleBank } from '/fieldkit/audio/samples.js';
+import { MusicTrack } from '/fieldkit/audio/music.js';
 
 const SR = 48000, Q = 128;
 // the game's sound files (public/sounds/sounds.json), decoded once and shared by every render; ?samples=0 renders the
@@ -70,7 +71,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<
 let state = { current: {}, baseline: {}, notes: {} };
 const FIELDS = [['lufs', 'LUFS', 1], ['truePeakDb', 'true peak dB', 1], ['rmsDb', 'RMS dB', 1], ['centroidHz', 'centroid Hz', 0], ['attackMs', 'attack ms', 0], ['tailMs', 'tail ms', 0], ['lra', 'LRA LU', 1]];
 
-async function refresh() { state = await (await fetch('/api/list')).json(); draw(); }
+async function refresh() { state = await (await fetch('/api/list')).json(); draw(); drawMusic?.(); }
 
 function statsTable(cur, base) {
   if (!cur) return '<p class="dim">not rendered yet</p>';
@@ -155,6 +156,74 @@ document.addEventListener('click', async (e) => {
   }
 });
 
+// Music and cues (public/sounds/sounds.json's "music": tools/sound/music.js makes them): each played as the game plays it
+// (MusicTrack: the intro once, then the loop round and round, sample-accurate), from the top or from a few seconds
+// before the loop's end so the seam is heard, with where it is in the file and its own note (saved as music-<id>)
+const MUSIC_USE = {
+  battle: 'the score: title full, lobby / deploy / pause menu 0.6, round-end card 0.8, none in live play',
+  start: 'sting on the first deploy of a round (0.55)', won: 'round-end card, a round won', lost: 'round-end card, a round lost',
+  losing: 'live play: our tickets under 25% and behind (0.4)', last: 'live play: either side nearly out (0.5)',
+};
+let musicDefs = {}, musicCtx = null, playing = null, posTimer = 0;
+async function loadMusic() {
+  try { musicDefs = (await (await fetch('/sounds/sounds.json')).json()).music || {}; } catch { musicDefs = {}; }
+}
+function musicCard(id, d) {
+  const nid = `music-${id}`, note = state.notes[nid] || {}, loop = d.loop !== false;
+  const len = d.samples ? (d.samples / 48000).toFixed(1) + ' s' : '';
+  return `<section class="card" id="c-${nid}">
+    <header><h3>${id}</h3><span class="dim">${esc(MUSIC_USE[id] || '')} · ${len}${loop ? ` · loops ${d.loopStart.toFixed(2)}–${d.loopEnd.toFixed(2)} s` : ' · plays once'}</span></header>
+    <div class="mrow">
+      <button data-mplay="${id}">Play from the top</button>
+      ${loop ? `<button data-mseam="${id}">Over the loop seam</button>` : ''}
+      <button data-mstop="${id}">Stop</button>
+      <span class="pos dim" id="pos-${id}"></span>
+    </div>
+    <div class="note">
+      <select data-rate="${nid}">${['rate…', '1 bad', '2 weak', '3 ok', '4 good', '5 great'].map((t, i) => `<option value="${i}" ${note.rating === i && i ? 'selected' : ''}>${t}</option>`).join('')}</select>
+      <textarea data-text="${nid}" placeholder="what you hear: too loud, the seam clicks, wrong mood…">${esc(note.text)}</textarea>
+      <button data-note="${nid}">Save note</button>${note.at ? `<span class="dim">saved ${note.at.slice(0, 16).replace('T', ' ')}</span>` : ''}
+    </div>
+  </section>`;
+}
+function drawMusic() {
+  const ids = Object.keys(musicDefs);
+  $('#music').innerHTML = ids.length ? `<h2>Music and cues</h2>${ids.map((id) => musicCard(id, musicDefs[id])).join('')}` : '';
+}
+function stopMusic() {
+  if (playing?.src) { try { playing.src.stop(); } catch { /* over */ } playing.src = null; }
+  playing = null; clearInterval(posTimer);
+  for (const el of document.querySelectorAll('#music .pos')) el.textContent = '';
+}
+async function playMusic(id, seam) {
+  stopMusic();
+  musicCtx ||= new AudioContext();
+  await musicCtx.resume();
+  const d = musicDefs[id], t = new MusicTrack();
+  await t.load(d, '/sounds/', ['ogg', 'm4a']);
+  t.attach(musicCtx, musicCtx.destination);
+  while (!t.buffer && !t.failed) await new Promise((r) => setTimeout(r, 30));
+  if (!t.buffer) return;
+  playing = t;
+  if (seam) t.resume(Math.max(d.loopStart, d.loopEnd - 6));
+  if (d.loop === false) t.play(1); else t.level(1, 0.01);
+  const el = $(`#pos-${id}`);
+  posTimer = setInterval(() => {
+    if (playing !== t) return;
+    if (!t.playing) { el.textContent = 'ended'; return; }
+    const p = t.position;
+    el.textContent = `${p.toFixed(1)} s${d.loop !== false && seam && p < d.loopStart + 6 && p >= d.loopStart ? ' · past the seam' : ''}`;
+  }, 100);
+}
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  if (b.dataset.mplay) playMusic(b.dataset.mplay, false);
+  else if (b.dataset.mseam) playMusic(b.dataset.mseam, true);
+  else if (b.dataset.mstop) stopMusic();
+});
+
+await loadMusic();
 await refresh();
 if (SCENES.some((x) => changed(x.id))) { onlyChanged = true; draw(); }   // open on what there is to hear
 const want = new URLSearchParams(location.search).get('render');

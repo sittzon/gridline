@@ -135,6 +135,34 @@ html.appHome #menuMsg:empty { display: none; }
 #series .pips { display: flex; gap: 3px; } #series .pips i { width: 8px; height: 8px; border: 1.5px solid currentColor; border-radius: 50%; }
 #series .pips i.on { background: currentColor; }
 #series .p0 { color: var(--north); } #series .p1 { color: var(--south); }
+/* medals (MEDALS in constants.js, drawn by medals.js): the toast drops its medal in with a light sweeping across it
+   and a slow glow behind; ribbon bars on the scoreboard; medals hung on the round-end card */
+#medalToast { position: absolute; top: 72px; left: 50%; transform: translate(-50%, -10px); display: flex; align-items: center; gap: 14px; padding: 10px 20px 10px 14px; background: linear-gradient(90deg, rgba(20, 23, 26, .92), rgba(20, 23, 26, .78)); border: 1px solid rgba(242, 193, 78, .45); box-shadow: 0 0 0 1px rgba(0, 0, 0, .4), 0 6px 24px rgba(0, 0, 0, .45); opacity: 0; transition: opacity .25s, transform .35s cubic-bezier(.2, 1.4, .4, 1); pointer-events: none; white-space: nowrap; overflow: hidden; }
+#medalToast.on { opacity: 1; transform: translate(-50%, 0); }
+#medalToast .art { position: relative; width: 50px; height: 72px; flex: none; }
+#medalToast.on .art .medal { animation: medalDrop .6s cubic-bezier(.2, 1.3, .4, 1) both; transform-origin: 50% 0; }
+#medalToast.on .sheen { animation: medalSheen 1.1s .45s ease-in-out both; }
+#medalToast .glow { position: absolute; left: 6px; top: 50%; width: 90px; height: 90px; margin-top: -45px; background: repeating-conic-gradient(rgba(242, 193, 78, .22) 0 8deg, transparent 8deg 22deg); border-radius: 50%; -webkit-mask: radial-gradient(circle, #000 20%, transparent 70%); mask: radial-gradient(circle, #000 20%, transparent 70%); animation: medalGlow 6s linear infinite; }
+#medalToast small { display: block; font-size: 10px; letter-spacing: .3em; color: var(--accent); }
+#medalToast b { display: block; font-size: 19px; letter-spacing: .16em; text-shadow: 0 1px 0 rgba(0, 0, 0, .6); }
+#medalToast span { display: block; font-size: 11px; color: var(--dim); letter-spacing: .08em; }
+@keyframes medalDrop { 0% { transform: translateY(-34px) rotate(-14deg) scale(1.25); opacity: 0; } 55% { opacity: 1; } 75% { transform: translateY(2px) rotate(4deg) scale(1); } 100% { transform: none; } }
+@keyframes medalSheen { from { transform: skewX(-20deg) translateX(0); } to { transform: skewX(-20deg) translateX(130px); } }
+@keyframes medalGlow { to { transform: rotate(360deg); } }
+.rbar { display: block; filter: drop-shadow(0 1px 0 rgba(0, 0, 0, .5)); }
+.rib { display: inline-block; margin-right: 2px; vertical-align: middle; }
+#scoreboard td.medals { white-space: nowrap; max-width: 180px; overflow: hidden; }
+#scoreboard td.medals .rib { margin-right: 1px; }
+#roundEnd .mine { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+#roundEnd .mine .nums { display: grid; grid-template-columns: repeat(auto-fit, minmax(92px, 1fr)); gap: 6px 10px; }
+#roundEnd .mine .nums small { display: block; font-size: 9px; letter-spacing: .18em; color: var(--dim); }
+#roundEnd .mine .nums b { font-size: 18px; }
+#roundEnd .mine .medals { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 14px; margin-top: 12px; }
+#roundEnd .mine .medals .m { display: flex; flex-direction: column; align-items: center; gap: 3px; width: 92px; font-size: 10px; letter-spacing: .12em; }
+#roundEnd .mine .medals .m .medal { filter: drop-shadow(0 3px 4px rgba(0, 0, 0, .5)); }
+#roundEnd .mine .medals .m b { text-align: center; line-height: 1.2; }
+#roundEnd .mine + .next, #roundEnd .mine + .vote { margin-top: 16px; }
+#roundEnd .mine .medals.none { font-size: 11px; letter-spacing: .2em; color: var(--dim); }
 #roundEnd .series { margin-top: 10px; font: 700 13px var(--font); letter-spacing: .24em; color: var(--dim); }
 #roundEnd .series b { font-size: 20px; margin: 0 6px; } #roundEnd .series .n { color: var(--north); } #roundEnd .series .s { color: var(--south); }
 #roundEnd.match .res { font-size: 52px; }

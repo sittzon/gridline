@@ -9,7 +9,7 @@ import { towerLay } from '/shared/map.js';
 const { PI, sin, cos, abs, hypot, atan2, round } = Math;
 const TYPES = [[0, 'Tank', 3.3, 1.75], [1, 'Jeep', 2.2, 1], [2, 'Helicopter', 4.4, 1.3], [4, 'Boat', 4, 1.3], [5, 'IFV', 3.05, 1.6], [6, 'AA gun', 3.3, 1.75], [7, 'Transport', 5.6, 1.4], [8, 'HMG nest', 1.3, 1.3], [9, 'TOW', 1.0, 1.0], [3, 'Cable car', 1.15, 1.1]];
 const TYPE = new Map(TYPES.map(([t, name, long, wide]) => [t, { name, long, wide }]));
-const TEAMS = ['North', 'South'];
+const TEAMS = ['Vael', 'Kessar'];   // (the sides' nations: FACTIONS)
 const SNAP = 1, FINE = 0.1, TURN = PI / 12;
 // the overview's land, low and high (the game's own map image isn't built for a map nobody plays)
 const LAND = { countryside: [[74, 92, 58], [150, 150, 124]], alpineWinter: [[196, 202, 206], [236, 240, 244]], desert: [[170, 142, 98], [206, 170, 126]],

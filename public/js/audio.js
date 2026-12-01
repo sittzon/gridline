@@ -553,6 +553,12 @@ export class Audio extends AudioCore {
     if (!c) return;
     (good ? [196, 262] : [311, 262]).forEach((f, i) => this._mallet(c.out, c.when + i * 0.16, f, i ? 1 : 0.75));
   }
+  // a medal earned: three quick mallet notes rising (C, E, G), a touch brighter than a flag's, as quiet
+  medal() {
+    const c = this._chain(null, 0.22);
+    if (!c) return;
+    [262, 330, 392].forEach((f, i) => this._mallet(c.out, c.when + i * 0.09, f, i === 2 ? 1 : 0.7));
+  }
   // a felt mallet on a wooden bar: the fundamental rings, the bar's fourth-harmonic mode dies fast (it carries the
   // note on a phone's speaker), a faint tenth and a soft knock for the felt
   _mallet(o, t, f, g) {

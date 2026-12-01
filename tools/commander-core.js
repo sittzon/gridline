@@ -6,7 +6,7 @@ import { liveMap, WATER_LEVEL, ROAD_HALF } from '../shared/map.js';
 import { decodeMap } from '../shared/mapfile.js';
 import { toWorldX, toWorldZ } from '../shared/frames.js';
 import { C, S, JOIN, HELLO_FLAG, Writer, writeJoin, readMatch, readSelf, readEnv, readWelcome, readRosterEntry, readMapOffer } from '../shared/protocol.js';
-import { PROTOCOL_VERSION, BOT_SKILL_NAMES } from '../shared/constants.js';
+import { PROTOCOL_VERSION, BOT_SKILL_NAMES, TEAM_NAMES, TEAM_WORDS, TEAM_WORD_RE, teamOfWord } from '../shared/constants.js';
 import { createPlayerState } from '../shared/sim.js';
 import { BASE_MAPS, levelLabel, parseLevelKey } from '../shared/levels.js';
 import { biome, presetWord } from '../shared/biomes.js';
@@ -107,7 +107,7 @@ export function phaseText(st) {
   if (st.stats?.match?.paused) return 'paused · nobody connected';   // (the server stopped stepping it: IDLE_PAUSE)
   if (st.phase === 0) return 'in progress';
   if (st.phase === 2) return st.phaseTimer > 0 ? `match lobby · starting in ${Math.ceil(st.phaseTimer)} s` : 'match lobby · waiting for its commander to start';
-  return `round over · ${st.winner === 0 ? 'NORTH' : st.winner === 1 ? 'SOUTH' : 'draw'} · next${st.nextLevel != null ? ` ${levelLabel(st.nextLevel)}` : ''} in ${Math.ceil(st.phaseTimer)} s`;
+  return `round over · ${st.winner === 0 || st.winner === 1 ? TEAM_NAMES[st.winner] : 'draw'} · next${st.nextLevel != null ? ` ${levelLabel(st.nextLevel)}` : ''} in ${Math.ceil(st.phaseTimer)} s`;
 }
 export const VEHICLE_LETTERS = 'TJHCBAFUGM';   // (tank, jeep, helicopter, cable car, boat, APC, flak AA, UH transport, gun nest, missile)
 export const VEHICLE_NAMES = ['tank', 'jeep', 'helicopter', 'cable car', 'boat', 'IFV', 'AA gun', 'transport', 'HMG nest', 'TOW'];
@@ -188,7 +188,7 @@ export function cmdHint(st, line, keys = { run: '(Enter run · Esc cancel)', tab
   if (c === 'kick') return `name or #id   ${keys.tab}`;
   if (c === 'mute') return `name or #id: silence their chat, or let them speak again   ${keys.tab}`;
   if (c === 'teams') return `even the teams out: bots first, then the humans lowest on the scoreboard   ${keys.confirm}`;
-  if (c === 'team') return `name or #id [north | south]: to the other side, or the one named   ${keys.tab}`;
+  if (c === 'team') return `name or #id [${TEAM_WORDS.join(' | ')}]: to the other side, or the one named   ${keys.tab}`;
   if (c === 'bots') return `difficulty 0-100 or ${BOT_SKILL_NAMES.map(([, n]) => n.toLowerCase()).join(' / ')}   (now ${st.stats?.botDifficulty ?? '?'}%)`;
   if (c === 'map') return 'Base · ' + (st.stats?.baseMaps ?? BASE_MAPS).map((l) => l.name).join(' / ') + (st.stats?.savedMaps?.length ? ` · saved ${st.stats.savedMaps.map((l) => l.key.slice(4)).join(' / ')}` : '') + `   |   seed${st.stats?.seedMax ? ` 1-${st.stats.seedMax}` : ''} or next · ${keys.tab}`;
   if (c === 'reset') return `start this round over on the same map, a saved one read from disk again   ${keys.confirm}`;
@@ -207,7 +207,7 @@ export function completions(st, line) {
   if (parts[0] === 'time') return Object.keys(NAMED_HOURS).filter((x) => x.startsWith(last));
   if (parts[0] === 'bots') return BOT_SKILL_NAMES.map(([, n]) => n.toLowerCase()).filter((x) => x.startsWith(last));
   if (parts[0] === 'kick' || parts[0] === 'mute' || parts[0] === 'commander' || (parts[0] === 'team' && parts.length === 2)) return [...st.roster.values()].filter((p) => parts[0] !== 'mute' || !p.bot).map((p) => p.name).filter((n) => n.toLowerCase().startsWith(last));
-  if (parts[0] === 'team') return ['north', 'south'].filter((x) => x.startsWith(last));
+  if (parts[0] === 'team') return TEAM_WORDS.filter((x) => x.startsWith(last));
   if (parts[0] === 'map') {
     const levels = [...(st.stats?.baseMaps ?? BASE_MAPS), ...(st.stats?.savedMaps ?? [])];
     const files = (st.stats?.savedMaps ?? []).map((l) => l.key.slice(4)).filter((s) => parseLevelKey(s) === null);   // (a saved map by its file name, unless that name is another level's)
@@ -261,7 +261,7 @@ export function parseCommand(st, line) {
   }
   if (c === 'kick' || c === 'mute' || c === 'team') {
     let who = arg, team;
-    if (c === 'team') { const m = /\s+(north|south)$/i.exec(arg); if (m) { team = m[1].toLowerCase() === 'south' ? 1 : 0; who = arg.slice(0, m.index); } }
+    if (c === 'team') { const m = TEAM_WORD_RE.exec(arg); if (m) { team = teamOfWord(m[1]); who = arg.slice(0, m.index); } }
     const p = findPlayer(st, who.trim());
     if (typeof p === 'string') return say(`${c}: ${p}`);
     if (!p) return say(`${c}: no such player`);

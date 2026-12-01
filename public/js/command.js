@@ -2,7 +2,7 @@
 // the pause menu's Match tab (shown only to the commander), slash commands in chat (/help), and the card that offers
 // command when the commander has left or hands it on (Y accept, N decline). The server answers each command with a
 // chat line to the commander alone and announces what was done to everyone.
-import { TEAM_NAMES } from '/shared/constants.js';
+import { TEAM_NAMES, TEAM_WORD_RE, teamOfWord } from '/shared/constants.js';
 import { levelLabel } from '/shared/levels.js';
 
 const $ = (s) => document.querySelector(s);
@@ -120,7 +120,7 @@ export class CommandUi {
     if (['reset', 'teams', 'public', 'private', 'code', 'end'].includes(cmd)) return { cmd };
     if (['kick', 'mute', 'handover', 'team'].includes(cmd)) {
       let who = arg, team;
-      if (cmd === 'team') { const m = /\s+(north|south)$/i.exec(arg); if (m) { team = m[1].toLowerCase() === 'south' ? 1 : 0; who = arg.slice(0, m.index); } }
+      if (cmd === 'team') { const m = TEAM_WORD_RE.exec(arg); if (m) { team = teamOfWord(m[1]); who = arg.slice(0, m.index); } }
       const p = this.find(who.trim());
       if (typeof p === 'string') return p;
       return { cmd, id: p.id, ...(team === undefined ? {} : { team }) };
