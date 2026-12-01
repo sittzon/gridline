@@ -7,7 +7,8 @@
 // debugMeshes, BF.camOverride), so what's seen is the game's renderer, shaders and detail levels.
 //
 // It writes only into tools/model-lab/out/ (gitignored): notes.json (a rating, tags and a note per asset, with the
-// view they were written at) and shots/ (screenshots taken with a note). checks.js works out the automatic findings.
+// view they were written at), resolved.json (notes marked fixed: notes.js) and shots/ (screenshots taken with a
+// note). checks.js works out the automatic findings.
 import http from 'node:http';
 import { readFileSync, existsSync, statSync } from 'node:fs';
 import { createHash } from 'node:crypto';
@@ -18,6 +19,7 @@ import { createStaticHost } from '../../fieldkit/server/static.js';
 import { attachWebSockets } from '../../fieldkit/server/sockets.js';
 import { startLoop } from '../../fieldkit/server/loop.js';
 import { requestPath, sendJson, fromLoopback } from '../../fieldkit/server/http.js';
+import { resolveNote, reopenNote, readResolved, OUT as NOTES_OUT } from './notes.js';
 import { Game } from '../../server/game.js';
 import { loadSavedMaps, readSavedMap, MAPS_DIR } from '../../server/library.js';
 import { DEFAULT_ROTATION } from '../../server/rotation.js';
@@ -28,7 +30,7 @@ import { runChecks } from './checks.js';
 import { readModels } from '../blender/model-packs.js';
 import { measureAsset } from './measure.js';
 
-const ROOT = fileURLToPath(new URL('../..', import.meta.url)), HERE = fileURLToPath(new URL('.', import.meta.url)), OUT = join(HERE, 'out');
+const ROOT = fileURLToPath(new URL('../..', import.meta.url)), HERE = fileURLToPath(new URL('.', import.meta.url)), OUT = NOTES_OUT;   // (notes.js: out/, or MODEL_LAB_OUT)
 const PAGE = new Map([['lab.js', 'text/javascript; charset=utf-8'], ['parts.js', 'text/javascript; charset=utf-8'], ['lab.css', 'text/css; charset=utf-8']]);
 const HEADERS = { 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY' };
 const ID = /^[a-z]+:[\w-]{1,80}$/, SHOT_MAX = 12 << 20, NOTE_MAX = 64 << 10;
@@ -96,7 +98,7 @@ export async function createLab({ port = 8094, level = 'map:opus-crossing', log 
 
   async function api(req, res, name, url) {
     if (req.method === 'POST' && req.headers.origin !== origins[0] && req.headers.origin !== origins[1]) { res.writeHead(403, HEADERS); return res.end(); }
-    if (name === 'catalogue' && req.method === 'GET') return sendJson(res, 200, { ok: true, assets: catalogue(), notes: await readJson(join(OUT, 'notes.json'), {}) }, HEADERS);
+    if (name === 'catalogue' && req.method === 'GET') return sendJson(res, 200, { ok: true, assets: catalogue(), notes: await readJson(join(OUT, 'notes.json'), {}), resolved: readResolved() }, HEADERS);
     if (name === 'maps' && req.method === 'GET') return sendJson(res, 200, mapList(), HEADERS);
     if (name === 'measure' && req.method === 'GET') {   // ?asset=<id>: measure.js's pieces and findings, kept while its meshes are the same
       const a = catalogue().find((x) => x.id === url.searchParams.get('asset'));
@@ -122,6 +124,13 @@ export async function createLab({ port = 8094, level = 'map:opus-crossing', log 
     const id = url.searchParams.get('asset') || '';
     if (!ID.test(id)) return sendJson(res, 400, { ok: false, error: 'bad asset id' }, HEADERS);
     await mkdir(join(OUT, 'shots'), { recursive: true });
+    // a note marked fixed (notes.js: out of notes.json into resolved.json), and back if it wasn't
+    if (name === 'resolve' || name === 'reopen') {
+      const b = /^application\/json/.test(req.headers['content-type'] || '') ? JSON.parse((await body(req, NOTE_MAX)).toString('utf8') || '{}') : {};
+      const r = name === 'resolve' ? resolveNote(id, { why: b.why || '', by: 'lab' }) : reopenNote(id);
+      if (!r) return sendJson(res, 404, { ok: false, error: name === 'resolve' ? 'no open note' : 'nothing to reopen' }, HEADERS);
+      return sendJson(res, 200, { ok: true, notes: (await readJson(join(OUT, 'notes.json'), {}))[id] ?? null, resolved: readResolved()[id] ?? [] }, HEADERS);
+    }
     if (name === 'note') {
       if (!/^application\/json/.test(req.headers['content-type'] || '')) return sendJson(res, 415, { ok: false, error: 'JSON only' }, HEADERS);
       const n = JSON.parse((await body(req, NOTE_MAX)).toString('utf8') || '{}'), notes = await readJson(join(OUT, 'notes.json'), {});

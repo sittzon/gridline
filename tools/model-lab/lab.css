@@ -74,3 +74,16 @@ body.ml-bare #ml-bar { left: 10px; right: 10px; }
 /* rebuilt meshes swapped in (npm run model -- build): a line at the top for a few seconds */
 #ml-toast { position: fixed; z-index: 903; top: 12px; left: 50%; transform: translateX(-50%); background: var(--panel); color: var(--fg); border: 1px solid var(--accent); border-radius: 3px; padding: 6px 12px; font: 13px var(--font); pointer-events: none; }
 #ml-toast[hidden] { display: none; }
+
+/* notes marked fixed (notes.js) */
+.fixedList { margin-top: 8px; font-size: 12px; }
+.fixedList summary { cursor: pointer; color: var(--dim); }
+.fixedList .fx { padding: 4px 7px; margin-top: 4px; border-left: 3px solid var(--good); background: var(--panel-2); line-height: 1.35; }
+
+/* the triangles on screen (onScreen in lab.js) */
+.onscreen { margin: 8px 0; padding: 6px 8px; background: var(--panel-2); border-left: 3px solid var(--accent); font-size: 12px; }
+.onscreen summary { cursor: pointer; color: var(--dim); margin-top: 3px; }
+.onscreen table td:nth-child(2), .onscreen table td:nth-child(3) { text-align: right; }
+.onscreen tbody tr { cursor: pointer; }
+.onscreen tbody tr:hover td { background: rgba(255, 255, 255, 0.05); }
+.onscreen tbody tr.hl td { color: #ff5ad9; background: rgba(255, 51, 217, 0.12); }

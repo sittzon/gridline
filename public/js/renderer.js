@@ -29,6 +29,9 @@ export const SHAPE_COUNT = 5;
 const ORIGIN3 = [0, 0, 0];
 // the level editor's LOD view (renderer.lodView): each level's colour over what's drawn at it - full, mid, far
 const LOD_TINTS = [[0.25, 0.9, 0.35, 0.7], [1.0, 0.82, 0.15, 0.7], [1.0, 0.3, 0.22, 0.7]], NO_TINT = [0, 0, 0, 0];
+// the model lab's highlight (renderer.highlight): the picked mesh pulsing magenta, everything else greyed
+const HL_DIM = [0.5, 0.5, 0.5, 0.6], hlTint = [1.0, 0.2, 0.85, 0.7];
+const hlPulse = () => { hlTint[3] = 0.55 + 0.3 * Math.sin(performance.now() * 0.006); return hlTint; };
 // Blender-authored meshes (public/models) get shape ids after the primitives: MESH.helmet etc.
 export const MESH = {};
 const TREE_STRIDE = 8;
@@ -665,6 +668,7 @@ export class Renderer {
       const T = TEAM_KIT[c.team] || TEAM_KIT[0];
       P.i('uRow', c.row);
       if (!depth && !flat) this.lodTint(P, C.lods.indexOf(L), 'soldiers', 1);
+      if (!depth && !flat && this.highlight) P.v4('uLodTint', this.highlight.cls === c.cls ? hlPulse() : HL_DIM);
       if (!depth && !flat) {
         P.v3('uCloth', T.cloth).v3('uGear', T.gear).v3('uBand', T.band);
         const F = c.face || PLAIN_FACE;   // (faces.js: this soldier's skin, paint and the class's eyes)
@@ -2436,7 +2440,9 @@ export class Renderer {
     // BOX_VS), main pass only; once it has been on, every draw sets it, so the shadow pass never keeps it
     if (this.cullEyeLive) p.v4('uCullEye', this.mainPass && this.cullEye && target.shape === 0 ? this.cullEye : NO_TINT);
     if (this.lodLive && p === this.programs.box) {
-      if (this.lodView && target === this.staticBoxesView) p.v4('uLodTint', this.lodBoxTint);   // (buildings: by size on screen, BOX_FS)
+      const hl = this.highlight;
+      if (hl) p.v4('uLodTint', hl.shape === target.shape && (this.dynShapes[target.shape] === target || this.vmShapes?.[target.shape] === target) ? hlPulse() : HL_DIM);
+      else if (this.lodView && target === this.staticBoxesView) p.v4('uLodTint', this.lodBoxTint);   // (buildings: by size on screen, BOX_FS)
       else this.lodTint(p, target.lod ?? -1, target.lod >= 0 ? 'parts' : null, target.count);
     }
     p.f('uRound', target.shape ? 1 : 0);
@@ -2652,7 +2658,9 @@ export class Renderer {
     this.stats.draws = 0; this.stats.tris = 0; this.pmark('setup');   // (BF.prof: r.setup - environment, culling, lights, uploads, up to the shadow pass)
     // the level editor's LOD view: once it has been on, every main-pass draw sets its tint (none when off), so no program
     // keeps a stale one; the game never turns it on
-    this.lodLive = !!(this.lodEver ||= !!this.lodView);
+    // the model lab's highlight (null, { shape }: a mesh's instances, { cls }: a soldier class's bodies, { arms }: the
+    // first-person arms) tints through the same uniform
+    this.lodLive = !!(this.lodEver ||= !!this.lodView || !!this.highlight);
     // f.cullEye (the editor's player camera, culling for another view): the eye whose back faces are culled
     this.cullEye = f.cullEye ? [f.cullEye[0], f.cullEye[1], f.cullEye[2], 1] : null;
     this.cullEyeLive ||= !!this.cullEye; this.mainPass = false;
@@ -3172,6 +3180,7 @@ export class Renderer {
         gl.activeTexture(gl.TEXTURE8); gl.bindTexture(gl.TEXTURE_2D, C.normal); PS.i('uNormalMap', 8);
         const T = TEAM_KIT[fv.team] || TEAM_KIT[0];
         PS.i('uRow', fv.row).v3('uCloth', T.cloth).v3('uGear', T.gear).v3('uBand', T.band);
+        if (this.lodLive) PS.v4('uLodTint', this.highlight?.arms ? hlPulse() : this.highlight ? HL_DIM : NO_TINT);   // (not a soldier's tint left on the program)
         PS.f('uFaceOn', faceCfg.off ? 0 : 1).v4('uFaceTone', PLAIN_FACE.tone).v4('uFacePaint', PLAIN_FACE.paint).v3('uEyeL', NO_EYE).v3('uEyeR', NO_EYE);   // (the player's own hands)
         gl.disable(gl.CULL_FACE);
         gl.bindVertexArray(C.arms.vao); gl.drawElements(gl.TRIANGLES, C.arms.count, C.arms.type, 0);

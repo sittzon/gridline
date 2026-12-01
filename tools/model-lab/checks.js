@@ -6,9 +6,14 @@
 // a list of findings: 'warn' (very likely wrong), 'note' (worth a look).
 //
 //   node tools/model-lab/checks.js [--json] [--only <id substring>] [--all] [--feedback]
+//   node tools/model-lab/checks.js --resolve <asset id> [--why "what was done"]   a note dealt with: out of the open
+//     feedback into out/resolved.json (notes.js) - do this after fixing what a note asks for
+//   node tools/model-lab/checks.js --reopen <asset id>      the last note marked fixed back as open
+//   node tools/model-lab/checks.js --resolved [--only <s>]  the notes marked fixed, with what was done
 //     (default: the assets with findings or feedback; --all: every one; --feedback: only those the user wrote about.
 //     The user's ratings, tags, notes and screenshots from the lab, out/notes.json, are printed under the findings.)
 import { readModels } from '../blender/model-packs.js';
+import { readNotes, readResolved, resolveNote, reopenNote } from './notes.js';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -225,10 +230,11 @@ export function runChecks(root = ROOT) {
   return assets;
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1] && notesCommand(process.argv.slice(2))) { /* done */ }
+else if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const args = process.argv.slice(2), only = args.includes('--only') ? args[args.indexOf('--only') + 1] : null;
   let notes = {};   // the user's verdicts from the lab (server.js), beside the findings
-  try { notes = JSON.parse(readFileSync(join(ROOT, 'tools/model-lab/out/notes.json'), 'utf8')); } catch { /* none yet */ }
+  notes = readNotes();
   let assets = runChecks();
   if (only) assets = assets.filter((a) => a.id.includes(only));
   if (args.includes('--json')) console.log(JSON.stringify(assets.map((a) => ({ ...a, feedback: notes[a.id] ?? null })), null, 2));   // (no process.exit: it cut a piped write off at 64 KB)
@@ -250,4 +256,30 @@ function report(assets, args, only, notes) {
   }
   const n = (s) => assets.filter((a) => a.worst === s).length;
   console.log(`\n${assets.length} assets: ${n('warn')} with warnings, ${n('note')} with notes, ${n('ok')} clean`);
+}
+
+// --resolve / --reopen / --resolved (notes.js): true when the arguments were one of them
+function notesCommand(args) {
+  const arg = (k) => (args.includes(k) ? args[args.indexOf(k) + 1] : null);
+  if (args.includes('--resolve')) {
+    const id = arg('--resolve'), e = id && resolveNote(id, { why: arg('--why') || '', by: 'checks.js' });
+    if (!e) { console.error(`no open note for "${id}" (open ones: ${Object.keys(readNotes()).join(', ') || 'none'})`); process.exitCode = 1; }
+    else console.log(`marked fixed: ${id}${e.why ? ` (${e.why})` : ''}`);
+    return true;
+  }
+  if (args.includes('--reopen')) {
+    const id = arg('--reopen'), n = id && reopenNote(id);
+    if (!n) { console.error(`nothing to reopen for "${id}" (it has no fixed note, or has an open one)`); process.exitCode = 1; }
+    else console.log(`reopened: ${id}`);
+    return true;
+  }
+  if (args.includes('--resolved')) {
+    const only = arg('--only'), all = readResolved();
+    for (const [id, list] of Object.entries(all)) {
+      if (only && !id.includes(only)) continue;
+      for (const r of list) console.log(`${r.resolvedAt.slice(0, 10)}  ${id}: ${r.text || r.tags?.join(', ') || '(rating / screenshots)'}${r.why ? `\n            fixed: ${r.why}` : ''}`);
+    }
+    return true;
+  }
+  return false;
 }

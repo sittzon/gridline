@@ -86,7 +86,13 @@ const asset = () => S.assets.find((a) => a.id === S.id) || null;
 const loading = el('div', { id: 'ml-loading', textContent: 'Model lab: waiting for the game to load the map, meshes and characters…' }, document.body);
 await until(() => window.BF?.map?.hash && window.BF.renderer && window.BF.chars?.CHARS && MESH.tank_hull !== undefined);
 const BF = window.BF, R = BF.renderer;
-const { assets, notes } = await (await fetch('/lab/api/catalogue')).json();
+BF.labTally = {};   // (main.js fills it each frame: what the lab's own models drew, for the triangle count - onScreen)
+const tally = { tris: 0, parts: [], at: 0 };
+let labReady = false, hlFor = null;   // (hlFor: the asset the highlight was picked on)   // (set at the end of this module: frames drawn while it still loads don't count)
+const SHAPE_KIND = Object.fromEntries(Object.entries(SHAPE).map(([n, k]) => [k, n.toLowerCase()]));   // (the primitives: box, cylinder, ...)
+let shapeNames = null, shapeNamesFor = 0;
+const shapeName = (k) => { const n = Object.keys(MESH).length; if (n !== shapeNamesFor) { shapeNames = Object.fromEntries(Object.entries(MESH).map(([m, i]) => [i, m])); shapeNamesFor = n; } return shapeNames[k] || SHAPE_KIND[k] || `shape ${k}`; };   // (MESH grows as packs arrive)
+const { assets, notes, resolved } = await (await fetch('/lab/api/catalogue')).json();
 // the maps the lab can stage on (the one it was started on and the default rotation's): the bar's Map, kept as last
 // picked (gl.lab.map) and asked for again on the next load; the server starts a fresh round on it and the page loads it
 // as any new round's map (the stage is found again when its hash changes)
@@ -100,7 +106,7 @@ async function pickMap(level) {
     else console.warn('model lab: map', r.error);
   } finally { mapBusy = false; drawBar(); }
 }
-S.assets = assets; S.notes = notes;
+S.assets = assets; S.notes = notes; S.resolved = resolved || {};   // (resolved: notes marked fixed, notes.js)
 loading.remove();
 
 // the stage: a level spot of open ground near the first HQ, with nothing built within ~22 m (the camera orbits it)
@@ -143,6 +149,7 @@ R.render = (f) => {
   else f.cam = { ...f.cam, fov: camFov() };
   if (S.view === 'fp') f.cam.vmFov = 1.12 - (S.fpAds ? 0.25 : 0);   // (the weapon's own lens, as main.js narrows it aimed)
   render(f);
+  onScreen();
   drawHits();
   if (S.shot) takeShot();
   drawn();
@@ -495,15 +502,27 @@ function drawCard() {
   }
   const finds = a.findings.length ? a.findings.map((f, i) => `<li class="${f.sev}">${f.mesh ? `<code>${esc(f.mesh)}</code> ` : ''}${esc(f.text)}${f.frame != null ? ` <button data-frame="${f.frame}">see frame ${f.frame}</button>` : ''}${/^(lod|.*_l[12])/.test(f.mesh || '') ? ` <button data-lod="${/l2|lod2/.test(f.mesh) ? 2 : 1}">show</button>` : ''}</li>`).join('') : '<li class="ok">nothing found</li>';
   card.innerHTML = `<h2>${esc(a.name)}</h2><div class="id">${esc(a.id)}</div>${nums}
+    <div class="onscreen" title="every triangle drawn for this asset in the frame: all its meshes and subassemblies as placed (wheels, links, guns, held weapons, attachments, soldiers at their level, first-person arms), not the studio plate"><b class="ost">…</b><details><summary>by mesh</summary><table><thead><tr><th>mesh</th><th></th><th>triangles</th></tr></thead><tbody></tbody></table></details></div>
     <h3>Checks</h3><ul class="finds">${finds}</ul>
     ${a.meshes ? `<h3 title="measure.js: pieces that nearly line up, pass through a thin wall, or float just off another">Measured</h3><ul class="finds meas"><li class="dim">measuring…</li></ul>` : ''}
     <h3>Your feedback</h3>
     <div class="stars">${[1, 2, 3, 4, 5].map((k) => `<button data-star="${k}" class="${n.rating >= k ? 'on' : ''}">★</button>`).join('')}<span class="dim">${n.at ? `saved ${new Date(n.at).toLocaleString()}` : ''}</span></div>
     <div class="tags">${TAGS.map((t) => `<button data-tag="${esc(t)}" class="${n.tags?.includes(t) ? 'on' : ''}">${esc(t)}</button>`).join('')}</div>
     <textarea placeholder="What's wrong, what's good, where to look (the view is saved with the note)">${esc(n.text)}</textarea>
-    <div class="row"><button class="save">Save note</button><button class="snap">Save note + screenshot</button><span class="msg"></span></div>
-    <div class="shots">${(n.shots || []).map((s) => `<a href="/lab/out/${esc(s.file)}" target="_blank" title="${esc(s.caption)}"><img src="/lab/out/${esc(s.file)}"></a>`).join('')}</div>`;
+    <div class="row"><button class="save">Save note</button><button class="snap">Save note + screenshot</button>${S.notes[a.id] ? '<button class="fixed" title="the note is dealt with: it leaves the list of open feedback (kept under Fixed, and Undo brings it back)">Mark fixed</button>' : ''}<span class="msg"></span></div>
+    <div class="shots">${(n.shots || []).map((s) => `<a href="/lab/out/${esc(s.file)}" target="_blank" title="${esc(s.caption)}"><img src="/lab/out/${esc(s.file)}"></a>`).join('')}</div>
+    ${(S.resolved[a.id] || []).length ? `<details class="fixedList"><summary>Fixed (${S.resolved[a.id].length})</summary>${S.resolved[a.id].slice().reverse().map((r) => `<div class="fx"><span class="dim">${new Date(r.resolvedAt).toLocaleDateString()}</span> ${esc(r.text || r.tags?.join(', ') || (r.rating ? '★'.repeat(r.rating) : '(screenshots)'))}${r.why ? `<div class="dim">→ ${esc(r.why)}</div>` : ''}</div>`).join('')}</details>` : ''}`;
   if (a.meshes) measureCard(a);
+  // the by-mesh rows: click one to mark its mesh in the view (renderer.highlight: pulsing, the rest greyed), again to unmark
+  if (hlFor !== a.id) { R.highlight = null; hlFor = a.id; }
+  const os = card.querySelector('.onscreen');
+  if (R.highlight) os.querySelector('details').open = true;
+  os.querySelector('tbody').onclick = (e) => {
+    const tr = e.target.closest('tr[data-key]'); if (!tr) return;
+    const key = JSON.parse(tr.dataset.key);
+    R.highlight = R.highlight && JSON.stringify(R.highlight) === tr.dataset.key ? null : key;
+    tally.at = 0;   // (the table again at once, with the row marked)
+  };
   const draft = { rating: n.rating, tags: [...(n.tags || [])] };
   card.querySelectorAll('[data-star]').forEach((b) => b.onclick = () => { const k = +b.dataset.star; draft.rating = draft.rating === k ? null : k; card.querySelectorAll('[data-star]').forEach((s) => s.classList.toggle('on', draft.rating >= +s.dataset.star)); });
   card.querySelectorAll('[data-tag]').forEach((b) => b.onclick = () => { const t = b.dataset.tag, i = draft.tags.indexOf(t); if (i >= 0) draft.tags.splice(i, 1); else draft.tags.push(t); b.classList.toggle('on', i < 0); });
@@ -517,6 +536,19 @@ function drawCard() {
     return out;
   };
   card.querySelector('.save').onclick = async () => { try { await save(); msg.textContent = 'saved'; drawList(); } catch (e) { msg.textContent = e.message; } };
+  const fixed = card.querySelector('.fixed');
+  if (fixed) fixed.onclick = async () => {
+    const r = await (await fetch(`/lab/api/resolve?asset=${encodeURIComponent(a.id)}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).json();
+    if (!r.ok) { msg.textContent = r.error; return; }
+    delete S.notes[a.id]; S.resolved[a.id] = r.resolved; drawList(); drawCard();
+    const m = card.querySelector('.msg'); m.textContent = 'marked fixed · ';
+    const undo = document.createElement('button'); undo.textContent = 'Undo'; m.append(undo);
+    undo.onclick = async () => {
+      const u = await (await fetch(`/lab/api/reopen?asset=${encodeURIComponent(a.id)}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).json();
+      if (!u.ok) { m.textContent = u.error; return; }
+      S.notes[a.id] = u.notes; S.resolved[a.id] = u.resolved; drawList(); drawCard();
+    };
+  };
   card.querySelector('.snap').onclick = async () => {
     try {
       await save();
@@ -654,12 +686,37 @@ function drawnLevels() {
   return meshes.length ? [...new Set(meshes.map((m) => m.lod))] : [];
 }
 const proj = {};
+// The triangles on screen: everything the lab drew for this asset this frame - every mesh instance its models wrote (a
+// vehicle's wheels, track links, guns and crew kit, a soldier's held weapon, magazines and attachments), the soldiers
+// at their levels, the first-person weapon and arms - but not the studio's plate. All three levels side by side count
+// all three. Shown in the bar beside the level drawn, and on the card by mesh (4 times a second).
+function onScreen() {
+  if (!labReady) { BF.labTally = {}; return; }
+  const T = BF.labTally, parts = new Map();
+  const add = (name, n, per, key) => { const p = parts.get(name) || (parts.set(name, { name, n: 0, tris: 0, key, id: JSON.stringify(key) }), parts.get(name)); p.n += n; p.tris += n * per; };
+  for (const [k, n] of [...(T.world?.shapes || []), ...(T.fp?.shapes || [])]) {
+    if (k === MESH.lab_disc) continue;
+    add(shapeName(k), n, (R.shapeBufs[k]?.count || 0) / 3, { shape: k });
+  }
+  for (const [cls, lod] of T.world?.rows || []) { const C = R.chars?.classes?.[cls]; if (C) { const L = C.lods[Math.min(lod, C.lods.length - 1)]; add(`${cls} (L${C.lods.indexOf(L)})`, 1, L.count / 3, { cls }); } }
+  if (T.fp?.arms) { const C = R.chars?.classes?.[T.fp.arms]; if (C?.arms) add(`${T.fp.arms} first-person arms`, 1, C.arms.count / 3, { arms: T.fp.arms }); }
+  BF.labTally = {};
+  tally.parts = [...parts.values()].sort((a, b) => b.tris - a.tris); tally.tris = tally.parts.reduce((a, p) => a + p.tris, 0);
+  const now = performance.now(); if (now - tally.at < 250) return; tally.at = now;
+  const el = card.querySelector('.onscreen'); if (!el) return;
+  const inst = tally.parts.reduce((a, p) => a + p.n, 0);
+  el.querySelector('.ost').textContent = `${fmt(Math.round(tally.tris))} triangles on screen · ${fmt(inst)} instance${inst === 1 ? '' : 's'} of ${tally.parts.length} mesh${tally.parts.length === 1 ? '' : 'es'}`;
+  const tb = el.querySelector('tbody'); if (!tb || !el.querySelector('details').open) return;
+  const hl = R.highlight ? JSON.stringify(R.highlight) : '';
+  const html = tally.parts.map((p) => `<tr data-key="${esc(p.id)}" class="${p.id === hl ? 'hl' : ''}" title="mark it in the view (again: unmark)"><td>${esc(p.name)}</td><td>${p.n > 1 ? `×${p.n}` : ''}</td><td>${fmt(Math.round(p.tris))}</td></tr>`).join('');
+  if (tb._html !== html) { tb.innerHTML = html; tb._html = html; }   // (only when it changed: a row replaced under the pointer loses its click)
+}
 function drawn() {
   const a = asset(); if (!a) return;
   const c = camPose(), dv = bar.querySelector('.distv'), lv = bar.querySelector('.lodv'), fv = bar.querySelector('.framev'), sc = bar.querySelector('.scrub');
   if (dv) dv.textContent = `${c.d < 10 ? c.d.toFixed(1) : round(c.d)} m`;
   const L = drawnLevels();
-  if (lv) lv.innerHTML = `drawn at ${L.map((l) => (l == null ? '–' : `<b style="color:${LOD_COL[l]}">L${l}</b>`)).join(' ')} <span class="dim">(${esc(R.stepPreset || R.qualityName)} preset)</span>`;
+  if (lv) lv.innerHTML = `drawn at ${L.map((l) => (l == null ? '–' : `<b style="color:${LOD_COL[l]}">L${l}</b>`)).join(' ')} <span class="dim">(${esc(R.stepPreset || R.qualityName)} preset)</span> · ${fmt(Math.round(tally.tris))} tris`;
   if (fv) { const C = BF.chars.CHARS.clips[clipOf(a)]; fv.textContent = `frame ${frameNo()} / ${C.loop ? C.frames : C.frames - 1}`; if (S.play && sc) sc.value = round(S.u * 1000); }
   // the row's labels
   const want = S.lod === 'row' ? 3 : 0, E = extent(a);
@@ -769,3 +826,4 @@ async function swapMeshes(names) {
 // the map last picked, if the lab didn't start on it
 { let want = null; try { want = localStorage.getItem('gl.lab.map'); } catch { /* no storage */ }
   if (want && labMaps.maps.some((m) => String(m.key) === want)) pickMap(want); }
+labReady = true;

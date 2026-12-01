@@ -3888,10 +3888,14 @@ function frameBody(now) {
     drawSoldier(a, p.id);
   }
   // dev hook: BF.debugSoldiers / BF.debugVehicles render posed models (used for model work)
+  const labT = window.BF?.labTally ? dyn.buckets.map((b) => b.n) : null, labRows = charFrame.list.length;   // (the model lab: what these add, below)
   if (window.BF?.debugSoldiers) window.BF.debugSoldiers.forEach((d, i) => drawSoldier(d, 'dbg' + i));
   if (window.BF?.debugVehicles) for (const d of window.BF.debugVehicles) { d.lod = d.forceLod ?? vehLod(Math.hypot(d.x - eye[0], d.y - eye[1], d.z - eye[2])); writeVehicle(dyn, d); }
   // dev (the model lab): any mesh alone, { m: 4x4 world matrix, shape: MESH[name], col, mat, wear }
   if (window.BF?.debugMeshes) for (const d of window.BF.debugMeshes) if (d.shape !== undefined) dyn.box(d.m, 0, 0, 0, 1, 1, 1, d.col, d.mat, d.shape, 0, 0, d.wear || 0);
+  // the model lab's triangle count (BF.labTally): the instances its posed models wrote, by shape - a vehicle's wheels,
+  // links and guns, a soldier's held weapon - and the soldiers' rows (class, level)
+  if (labT) { const sh = []; dyn.buckets.forEach((b, k) => { const n = b.n - (labT[k] ?? 0); if (n > 0) sh.push([k, n]); }); window.BF.labTally.world = { shapes: sh, rows: charFrame.list.slice(labRows).map((e) => [e.cls, e.lod]) }; }
   if (window.BF?.debugRiders) window.BF.debugRiders.forEach((d, i) => writeRider({ id: 'dbg' + i, team: 0, ...d }, d.yaw, d.pitch));   // a soldier posed in a live vehicle's seat
   // dev: BF.debugBoard = [{ veh, seat, u: 0..1, from: [x, y, z], out }]: a soldier frozen that far along a closed seat's way in (or out)
   if (window.BF?.debugBoard) window.BF.debugBoard.forEach((d, i) => {
@@ -3950,6 +3954,7 @@ function frameBody(now) {
       skinArms: !!CHARS && !window.BF?.primitiveSoldiers, tool: -1, toolDip: 0, throwU: -1, throwWhat: 2 };
     G.vmGun = writeViewModel(vm, vmIn);
     if (vmIn.hands) firstPersonArms(vmIn.hands, eye, yaw, pitch, { cls: dv.cls ?? 0, team: dv.team ?? 0 });
+    if (window.BF?.labTally) window.BF.labTally.fp = { shapes: vm.buckets.map((b, k) => [k, b.n]).filter((x) => x[1] > 0), arms: vmIn.hands ? (CLASS_NAMES[dv.cls ?? 0] || 'RIFLEMAN').toLowerCase() : null };   // (the model lab's count)
   } else if (G.alive && G.inGame && !inVeh && !window.BF?.camOverride && !G.camTrans && G.spawnT >= SPAWN_DUR * 0.9 && !G.scoped) {
     const W = weaponIn(s, s.weapon);
     const reloadP = window.BF?.reloadAt ?? (s.reload > 0 ? 1 - s.reload / W.reload : -1);   // BF.reloadAt (dev): pose the reload at that point
