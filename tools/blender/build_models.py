@@ -1158,10 +1158,14 @@ def build_tank():
             x = -1.38 + i * 0.46
             H.append(box(glacis(x, -2.46 - r * 0.29, 0.04), (0.42, 0.06, 0.25), 0.012, rot=gl))
             for dx in (-0.15, 0.15): HG.append(box(glacis(x + dx, -2.46 - r * 0.29, 0.078), (0.03, 0.012, 0.03), 0.0, rot=gl))
-    for i in range(6):                                      # spare track links across the lower glacis
-        HG.append(box((-0.75 + i * 0.3, 1.1, -3.08), (0.27, 0.05, 0.4), 0.01, rot=rot_x(-0.44)))
-        HG.append(box((-0.75 + i * 0.3, 1.14, -3.06), (0.06, 0.05, 0.1), 0.0, rot=rot_x(-0.44)))
-    HG.append(box((0, 1.13, -3.1), (1.95, 0.03, 0.05), 0.006, rot=rot_x(-0.44)))
+    # spare track links across the lower glacis (the plate from z -3.3, y 1.06 to z -2.92, y 1.24), lying on it: moved
+    # out along its normal by `up` (they had sat 6 cm inside the hull, 240 of their 264 triangles never seen)
+    nl = (0.904, -0.428); up = 0.084
+    def onplate(y, z, k=0.0): return (y + nl[0] * (up + k), z + nl[1] * (up + k))
+    for i in range(6):
+        y, z = onplate(1.1, -3.08); HG.append(box((-0.75 + i * 0.3, y, z), (0.27, 0.05, 0.4), 0.01, rot=rot_x(-0.44)))
+        y, z = onplate(1.14, -3.06); HG.append(box((-0.75 + i * 0.3, y, z), (0.06, 0.05, 0.1), 0.0, rot=rot_x(-0.44)))
+    y, z = onplate(1.13, -3.1, 0.004); HG.append(box((0, y, z), (1.95, 0.03, 0.05), 0.006, rot=rot_x(-0.44)))   # the retaining bar, over the links
     for sx in (-1, 1):
         H.append(box((sx * 0.62, 1.5, -1.4), (1.35, 0.09, 0.035), 0.008, rot=rot_y(sx * 0.3)))               # splash guard
         H.append(box((sx * 1.5, 1.09, -3.12), (0.66, 0.035, 0.56), 0.01, rot=rot_x(-0.5)))                    # front mudguards
@@ -2117,17 +2121,19 @@ def ifv_poly(yb, yt, ys=1.04, w0=1.0, w1=1.62, inset=0.0, ch=0.06):
 def ifv_running_gear(HG, w0=1.0):
     """what shows behind an IFV's tracks (road wheels at z -2.1 + i * 0.84, y 0.36; idler z -2.7, sprocket z 2.7 at y
     0.62): a trailing arm from its torsion-bar housing to each axle stub, three return rollers under the top run, the
-    final drive and the idler's tensioner"""
+    final drive and the idler's tensioner. It sits in the wheels' shadow, so the arms' round parts are coarse: 8 sides,
+    the final drive 12 and unbevelled (10 and 16 bevelled had cost ~440 triangles a vehicle no one saw); the return
+    rollers keep 10, where shaft and hub weld into one piece the far level draws as one box (apart, two)"""
     for sx in (-1, 1):
         for i in range(6):
             z = -2.1 + i * 0.84
             HG.append(box((sx * (w0 + 0.05), 0.46, z + 0.18), (0.08, 0.09, 0.44), 0.02, rot=rot_x(-0.5)))
-            HG.append(cyl((sx * w0, 0.36, z), (sx * (w0 + 0.12), 0.36, z), 0.075, None, 10))
-            HG.append(cyl((sx * (w0 - 0.02), 0.56, z + 0.36), (sx * (w0 + 0.1), 0.56, z + 0.36), 0.085, None, 10))
+            HG.append(cyl((sx * w0, 0.36, z), (sx * (w0 + 0.12), 0.36, z), 0.075, None, 8))
+            HG.append(cyl((sx * (w0 - 0.02), 0.56, z + 0.36), (sx * (w0 + 0.1), 0.56, z + 0.36), 0.082, None, 8))   # (0.082: an octagon's corners on its axes made 0.085 measure past LOD_DROP's far share, and the far level kept all twelve)
         for z in (-1.26, 0.42, 1.68):
             HG.append(cyl((sx * w0, 0.82, z), (sx * (w0 + 0.42), 0.82, z), 0.065, None, 10))
             HG.append(cyl((sx * w0, 0.82, z), (sx * (w0 + 0.06), 0.82, z), 0.09, None, 10))
-        HG.append(cyl((sx * w0, 0.62, 2.7), (sx * (w0 + 0.14), 0.62, 2.7), 0.26, 0.22, 16, 40, 0.01))
+        HG.append(cyl((sx * w0, 0.62, 2.7), (sx * (w0 + 0.14), 0.62, 2.7), 0.26, 0.22, 12))
         HG.append(cyl((sx * w0, 0.62, -2.7), (sx * (w0 + 0.12), 0.62, -2.7), 0.14, None, 12))
         HG.append(box((sx * (w0 + 0.04), 0.55, -2.42), (0.08, 0.1, 0.5), 0.015, rot=rot_x(-0.25)))
 

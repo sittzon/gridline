@@ -394,7 +394,7 @@
   ]
  },
  "build_apc": {
-  "secs": 0.6,
+  "secs": 0.5,
   "meshes": [
    "apc_gun",
    "apc_hull",
@@ -405,7 +405,7 @@
   ]
  },
  "build_apc_b": {
-  "secs": 1.2,
+  "secs": 1.3,
   "meshes": [
    "apcb_gun",
    "apcb_hull",
