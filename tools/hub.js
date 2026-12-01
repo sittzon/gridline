@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // The developer tools in one: npm run tools [-- <level>]   (this machine only, one port: 8097, or PORT)
 //
-// Starts the level editor (tools/editor), the model lab (tools/model-lab) and the sound lab (tools/sound) in this one
+// Starts the level editor (tools/editor), the model lab (tools/model-lab), the sound lab (tools/sound) and the seed
+// atlas (tools/atlas) in this one
 // process, each on a port of its own that only this front server uses, and puts them all behind one port by host
 // name: every *.localhost name is this machine (macOS and the browsers resolve them so), and the game's page each tool
 // serves asks for absolute paths (/js/, /models/, /ws ...), so a tool can't live under a path of the port - it gets a
@@ -10,7 +11,8 @@
 //   http://editor.localhost:8097/     the level editor
 //   http://models.localhost:8097/     the model lab
 //   http://sounds.localhost:8097/     the sound lab
-// and localhost:8097/editor, /models, /sounds forward there: typed without http:// an address bar takes
+//   http://atlas.localhost:8097/      the seed atlas
+// and localhost:8097/editor, /models, /sounds, /atlas forward there: typed without http:// an address bar takes
 // "editor.localhost:8097" for a link of a kind called editor.localhost (and searches for it), never "localhost:8097/..."
 // Requests and web sockets are passed on as they are, with the tool's own Host and Origin put in their place, so each
 // tool's own checks (loopback, its host, its origin, the editor's token) still hold; this server first checks that
@@ -21,23 +23,26 @@ import net from 'node:net';
 import { createEditor } from './editor/server.js';
 import { createLab } from './model-lab/server.js';
 import { createSoundLab } from './sound/server.js';
+import { createAtlas } from './atlas/server.js';
 
 const PORT = Number(process.env.PORT || 8097), LEVEL = process.argv[2] || 'map:opus-crossing';
 const TOOLS = [
   { host: 'editor', name: 'Level editor', what: 'Flags, houses, roads, ground, bot trials - on the game’s own view of the map.' },
   { host: 'models', name: 'Model lab', what: 'Characters, clips, vehicles, weapons and props one at a time, with their checks and your notes.' },
   { host: 'sounds', name: 'Sound lab', what: 'Every sound scene rendered through the game’s audio, analysed, rated and compared.' },
+  { host: 'atlas', name: 'Seed atlas', what: 'Every seed, base map and saved map drawn from above with its facts, by biome, to pick from.' },
 ];
 
-// the short ways in, on localhost:8097 itself (/editor, /models, /sounds, and the npm scripts' names)
-const SHORT = { editor: 'editor', models: 'models', 'model-lab': 'models', sounds: 'sounds', 'sound-lab': 'sounds' };
+// the short ways in, on localhost:8097 itself (/editor, /models, /sounds, /atlas, and the npm scripts' names)
+const SHORT = { editor: 'editor', models: 'models', 'model-lab': 'models', sounds: 'sounds', 'sound-lab': 'sounds', atlas: 'atlas', 'seed-atlas': 'atlas' };
 const log = (...a) => console.log(...a);
-const [editor, lab, sound] = await Promise.all([
+const [editor, lab, sound, atlas] = await Promise.all([
   createEditor({ port: 0, host: '127.0.0.1', level: LEVEL, log }),
   createLab({ port: 0, level: LEVEL, log }),
   createSoundLab({ port: 0 }),
+  createAtlas({ port: 0, log }),
 ]);
-const backend = { editor: editor.port, models: lab.port, sounds: sound.port };
+const backend = { editor: editor.port, models: lab.port, sounds: sound.port, atlas: atlas.port };
 
 const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 const home = new Set([`localhost:${PORT}`, `127.0.0.1:${PORT}`, `[::1]:${PORT}`, `tools.localhost:${PORT}`]);
@@ -76,7 +81,7 @@ span { color: var(--dim); font-size: 12.5px; }
 p { color: var(--dim); font-size: 11.5px; margin-top: 14px; }
 </style></head><body><main><h1>GRIDLINE · TOOLS</h1>
 ${TOOLS.map((t) => `<a href="http://${t.host}.localhost:${PORT}/"><b>${t.name}</b><span>${t.what}</span></a>`).join('\n')}
-<p>Each on its own name on this port (${TOOLS.map((t) => `${t.host}.localhost`).join(', ')}); typed by hand, <i>localhost:${PORT}/editor</i>, <i>/models</i> or <i>/sounds</i> take you there. One per tab, as many tabs as you like. This machine only.</p>
+<p>Each on its own name on this port (${TOOLS.map((t) => `${t.host}.localhost`).join(', ')}); typed by hand, <i>localhost:${PORT}/editor</i>, <i>/models</i>, <i>/sounds</i> or <i>/atlas</i> take you there. One per tab, as many tabs as you like. This machine only.</p>
 </main></body></html>`;
 
 const server = http.createServer((req, res) => {
@@ -123,7 +128,7 @@ await Promise.all(['127.0.0.1', '::1'].map((addr) => new Promise((resolve, rejec
 const link = (u) => (process.stdout.isTTY && !process.env.NO_COLOR ? `\x1b]8;;${u}\x1b\\${u}\x1b]8;;\x1b\\` : u);
 console.log(`Gridline tools (this machine only)\n\n  ${link(`http://localhost:${PORT}/`)}\n\n${TOOLS.map((t) => `  ${t.name.padEnd(13)} ${link(`http://${t.host}.localhost:${PORT}/`)}   (or localhost:${PORT}/${t.host})`).join('\n')}\n\nCtrl-C stops them all.`);
 const stop = async () => {
-  try { await Promise.all([editor.close(), lab.close(), sound.close()]); } catch { /* as they are */ }
+  try { await Promise.all([editor.close(), lab.close(), sound.close(), atlas.close()]); } catch { /* as they are */ }
   process.exit(0);
 };
 process.on('SIGINT', stop); process.on('SIGTERM', stop);

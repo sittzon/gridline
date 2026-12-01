@@ -4,6 +4,7 @@ screenshots
 .admin-token
 .commander.json
 tools/sound/out
+tools/atlas/out
 tools/model-lab/out
 telemetry
 .static-cache

@@ -193,6 +193,15 @@
       "port": 8093
     },
     {
+      "name": "atlas",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "run",
+        "atlas"
+      ],
+      "port": 8095
+    },
+    {
       "name": "gridline-wildfire",
       "runtimeExecutable": "npm",
       "runtimeArgs": [
