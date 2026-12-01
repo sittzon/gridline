@@ -1368,6 +1368,10 @@ def build_tank():
         lk.append(box((sx * 0.15, -0.028, 0), (0.22, 0.024, 0.11)))                       # rubber pads
         lk.append(box((sx * 0.3, 0.0, 0.0), (0.04, 0.055, 0.158)))                        # end connectors
     part('tank_link', *lk); AO['tank_link'] = (0.08, 0.5)
+    # its far level, for the shadow pass alone (drawShapesLow): one box over the link's whole footprint and depth, 12
+    # triangles for 66. Links are only ever drawn in the nearest band (trackLinks; boxes beyond), so the main pass always
+    # has the full link: this only makes 180-odd shadow casters a tank cheaper, with no change to the shadow you see.
+    part('tank_link_l2', box((0, -0.002, 0), (0.64, 0.076, 0.158))); AO['tank_link_l2'] = (0.08, 0.5)
 
 def wheel_lathe(profile, N, out, lugs=None, sharp=35, name='lathe'):
     """an open surface turned round Z: profile [(r, z), ...]; lugs[k] (optional, per profile point) = (depth, phase):

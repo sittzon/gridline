@@ -73,6 +73,9 @@ function meshStats(name, m, bin) {
   return { name, tris: m.ic / 3, verts: m.vc, min: m.min, max: m.max, size: size.map(r2), diag: Math.hypot(...size), area, degen, outOfRange, nonFinite, badNormal, unused };
 }
 
+// meshes whose _l2 is drawn only by the shadow pass (drawShapesLow): the main pass always has the full mesh (track links
+// are laid only in the nearest band, trackLinks in models.js), so a far level that drops detail is the point
+const SHADOW_ONLY = new Set(['tank_link']);
 // how far a level's box strays from the full mesh's, as a share of the full mesh's diagonal (pieces dropped or grown)
 const boxStray = (a, b) => Math.max(...[0, 1, 2].flatMap((k) => [Math.abs(a.min[k] - b.min[k]), Math.abs(a.max[k] - b.max[k])])) / Math.max(a.diag, 1e-4);
 
@@ -110,7 +113,8 @@ export function checkMeshes(root = ROOT) {
         if (l.verts > l.tris * 1.8 && l.tris > 4000) F.push({ sev: 'note', mesh: l.name, text: `${l.verts} vertices for ${l.tris} triangles: mostly unwelded, ${r2(l.verts / l.tris)} a triangle (heavy on vertex work)` });
       }
       const [l0, l1, l2] = lv;
-      if (l1 || l2) {
+      if (SHADOW_ONLY.has(n)) { /* its _l2 is the shadow pass's alone (never seen): no level rules */ }
+      else if (l1 || l2) {
         if (!l1 || !l2) F.push({ sev: 'warn', mesh: n, text: `has ${l1 ? '_l1' : '_l2'} but not ${l1 ? '_l2' : '_l1'}` });
         if (l1 && l1.tris > l0.tris * 0.85 && l0.tris > 300) F.push({ sev: 'note', mesh: n, text: `_l1 keeps ${pct(l1.tris / l0.tris)} of the triangles (${l0.tris} -> ${l1.tris}): barely a step` });
         if (l2 && l1 && l2.tris > l1.tris * 0.85 && l1.tris > 400) F.push({ sev: 'note', mesh: n, text: `_l2 keeps ${pct(l2.tris / l1.tris)} of _l1's triangles (${l1.tris} -> ${l2.tris})` });

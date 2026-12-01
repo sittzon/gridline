@@ -118,7 +118,7 @@
   ]
  },
  "build_tank": {
-  "secs": 1.4,
+  "secs": 2.3,
   "meshes": [
    "tank_barrel",
    "tank_cans",
@@ -127,6 +127,7 @@
    "tank_hull_stow",
    "tank_lamps",
    "tank_link",
+   "tank_link_l2",
    "tank_mantlet",
    "tank_sprocket",
    "tank_stow",
