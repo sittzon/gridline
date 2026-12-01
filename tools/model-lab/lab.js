@@ -36,7 +36,8 @@ const S = {
   spin: 0, turn: 0,       // turntable speed (rad/s) and where it has got to
   play: true, u: 0, speed: 1, clip: null, bare: true,
   stance: 'stand', walk: 0, way: 0, ads: false,   // way: the game blend's travel, degrees off the facing (+ right: strafing, 180 backing)
-  weapon: 0, team: 0, cls: 0,
+  weapon: 0, prim: 0, team: 0, cls: 0,   // what a soldier holds: weapon is its slot (WEAPONS), prim the primary in slot 0 (PRIMARIES); HELD lists them
+  sort: (() => { try { return localStorage.getItem('gl.lab.sort') || 'list'; } catch { return 'list'; } })(),   // the list's order (SORTS; kept as gl.lab.sort)
   hitboxes: (() => { try { return localStorage.getItem('gl.lab.hitboxes') === '1'; } catch { return false; } })(),   // the asset's hitboxes drawn over it (kept as gl.lab.hitboxes)
   vPitch: 0, vRoll: 0,     // a vehicle's tilt (degrees: the front up, the right side up), as a slope or a bank would have it
   drive: false, lamps: false, tint: false, backFaces: false, grass: false, trees: false, light: 'noon',
@@ -53,6 +54,22 @@ const S = {
 // #weapon:pistol/right, #veh:tank/top/ortho, #weapon:pistol/note
 const VIEWS = { front: [0, -0.06], back: [PI, -0.06], right: [-PI / 2, -0.06], left: [PI / 2, -0.06], top: [0, -1.55], iso: [-PI / 4, -0.45] };
 const VIEW_ALIAS = { side: 'right' };
+// every weapon a soldier can hold, for any class (the game's loadouts limit a class's primaries; the lab doesn't):
+// each primary in slot 0, then the launcher, knife and pistol
+const HELD = [...PRIMARIES.map((P, i) => ({ key: `0:${i}`, name: P.name, weapon: 0, prim: i })),
+  ...[1, 2, 3].map((w) => ({ key: `${w}:0`, name: w === 2 ? 'Knife' : WEAPONS[w].name, weapon: w, prim: 0 }))];
+{ try { const h = HELD.find((x) => x.key === localStorage.getItem('gl.lab.held')); if (h) { S.weapon = h.weapon; S.prim = h.prim; } } catch { /* no storage */ } }
+// the list's orders: as catalogued, by name, heaviest first (a clip: most frames), what the checks found first, the
+// user's feedback first (rated highest, then noted)
+const SEVERITY = { warn: 0, note: 1, ok: 2 };
+const SORTS = {
+  list: ['as listed', null],
+  name: ['name', (a, b) => a.name.localeCompare(b.name)],
+  tris: ['triangles', (a, b) => (b.tris?.[0] ?? b.frames ?? 0) - (a.tris?.[0] ?? a.frames ?? 0)],
+  checks: ['findings', (a, b) => (SEVERITY[a.worst] ?? 2) - (SEVERITY[b.worst] ?? 2)],
+  feedback: ['feedback', (a, b) => fbRank(b) - fbRank(a)],
+};
+const fbRank = (a) => { const n = S.notes[a.id]; return n ? (n.rating || 0) * 2 + (n.text || n.shots?.length ? 1 : 0) + (n.rating || n.text || n.shots?.length ? 1 : 0) : 0; };
 const FOV = 0.9, ORTHO_FOV = 0.1;   // (the long lens: ~8x as far off, the perspective nearly gone)
 // the views a player has: 'fp', first person (the weapon and arms as the game draws them for whoever holds it:
 // main.js BF.debugViewModel), and 'eye', the asset from a standing player's eye height; both with the player's own
@@ -64,7 +81,7 @@ const playerFov = () => (Number(localStorage.getItem('bf.fov')) || 78) * PI / 18
 function heldOf(a) {
   if (!a) return null;
   const cls = a.kind === 'char' ? max(0, CLASS_NAMES.indexOf(a.name.toUpperCase())) : S.cls;
-  if (a.kind === 'char' || a.kind === 'clip') return { weapon: S.weapon, prim: 0, att: 0, cls, team: S.team };
+  if (a.kind === 'char' || a.kind === 'clip') return { weapon: S.weapon, prim: S.weapon === 0 ? S.prim : 0, att: 0, cls, team: S.team };
   if (a.kind !== 'weapon') return null;
   const id = a.id.slice(7), slot = { rifle: 0, launcher: 1, knife: 2, pistol: 3 }[id], prim = PRIMARIES.findIndex((p) => p.id === id);
   const oi = OPTICS.findIndex((o) => o.id === id), gi = GRIPS.findIndex((g) => g.id === id), mi = MUZZLES.findIndex((m) => m.id === id);
@@ -261,7 +278,7 @@ function frame(now) {
     if (soldierish(a)) {
       const cls = a.kind === 'char' ? max(0, CLASS_NAMES.indexOf(a.name.toUpperCase())) : S.cls;
       const wy = yaw - S.way * PI / 180, fx = -sin(wy), fz = -cos(wy), v = clip ? 0 : S.walk;
-      soldiers.push({ x: ox, y: oy, z: oz, yaw, pitch: 0, team: S.team, cls, alive: 1, dead: 0, reload: 0, weapon: S.weapon,
+      soldiers.push({ x: ox, y: oy, z: oz, yaw, pitch: 0, team: S.team, cls, alive: 1, dead: 0, reload: 0, weapon: S.weapon, prim: S.weapon === 0 ? S.prim : 0,
         crouch: !clip && S.stance === 'crouch', prone: !clip && S.stance === 'prone', ads: !clip && S.ads, speed: v, vx: fx * v, vz: fz * v, vy: 0, walk: gait,   // (walk: the gait phase, as main.js keeps for every remote soldier; the primitive soldier, BF.primitiveSoldiers, needs it)
         clip, clipU: S.u, bare: clip ? S.bare : false, lod: lod ?? undefined });   // (S.bare starts on, a clip's own arms; then the user's)
     } else if (a.kind === 'veh' && VEH[a.id.slice(4)]) {
@@ -456,7 +473,11 @@ const labels = el('div', { id: 'ml-labels' }, document.body);
 
 el('div', { className: 'ml-title', innerHTML: 'MODEL LAB <span>Gridline</span>' }, panel);
 const tabs = el('div', { className: 'ml-tabs' }, panel);
-const search = el('input', { type: 'search', placeholder: 'Filter…', className: 'ml-search' }, panel);
+const find = el('div', { className: 'ml-find' }, panel);
+const search = el('input', { type: 'search', placeholder: 'Filter…', className: 'ml-search' }, find);
+const sortSel = el('select', { className: 'ml-sort', title: 'the order of the list' }, find);
+sortSel.innerHTML = Object.entries(SORTS).map(([k, [label]]) => `<option value="${k}"${k === S.sort ? ' selected' : ''}>${label}</option>`).join('');
+sortSel.addEventListener('change', () => { S.sort = sortSel.value; try { localStorage.setItem('gl.lab.sort', S.sort); } catch { /* no storage */ } drawList(); });
 const list = el('div', { className: 'ml-list' }, panel);
 const summary = el('div', { className: 'ml-sum' }, panel);
 search.addEventListener('input', () => { S.filter = search.value.toLowerCase(); drawList(); });
@@ -469,6 +490,7 @@ function drawTabs() {
 }
 function drawList() {
   const shown = S.assets.filter((a) => a.kind === S.kind && (!S.filter || a.id.includes(S.filter) || a.name.toLowerCase().includes(S.filter)));
+  const by = SORTS[S.sort]?.[1]; if (by) shown.sort((a, b) => by(a, b) || a.name.localeCompare(b.name));   // (ties by name; Array.sort is stable)
   list.replaceChildren(...shown.map((a) => {
     const n = S.notes[a.id], stars = n?.rating ? '★'.repeat(n.rating) : '';
     const tris = a.tris ? a.tris[0].toLocaleString() : a.kind === 'clip' ? `${a.frames}f` : '';
@@ -574,6 +596,7 @@ function drawBar() {
   const clipNames = Object.keys(BF.chars.CHARS.clips).filter((c) => c !== 'grip');   // (grip: the fingers alone)
   const clip = clipOf(a), C = clip && BF.chars.CHARS.clips[clip];
   const opt = (v, cur, label = v) => `<option value="${v}" ${String(v) === String(cur) ? 'selected' : ''}>${label}</option>`;
+  const heldSelect = () => `<select class="weapon" title="what the soldier holds: every primary, the launcher, knife and pistol">${HELD.map((h) => opt(h.key, `${S.weapon}:${S.weapon === 0 ? S.prim : 0}`, h.name)).join('')}</select>`;
   bar.innerHTML = `
     <div class="grp"><label>Detail</label>${['auto', 0, 1, 2, 'row'].map((v) => `<button data-lod="${v}" class="${String(S.lod) === String(v) ? 'on' : ''}">${v === 'auto' ? 'Auto' : v === 'row' ? 'All three' : `L${v}`}</button>`).join('')}
       <label class="chk"><input type="checkbox" data-k="tint" ${S.tint ? 'checked' : ''}>tint</label>
@@ -593,11 +616,11 @@ function drawBar() {
     ${soldierish(a) ? `<div class="grp">
       ${a.kind === 'char' ? `<label>Pose</label><select class="clip">${opt('', S.clip || '', 'game blend')}${clipNames.map((c) => opt(c, S.clip)).join('')}</select>` : `<label>Class</label><select class="cls">${CLASS_NAMES.map((c, i) => opt(i, S.cls, c.toLowerCase())).join('')}</select>`}
       <select class="team">${opt(0, S.team, 'north')}${opt(1, S.team, 'south')}</select>
-      ${clip ? `<label class="chk"><input type="checkbox" data-k="bare" ${S.bare ? 'checked' : ''}>no weapon</label>` : `<select class="stance">${['stand', 'crouch', 'prone'].map((s) => opt(s, S.stance)).join('')}</select>
+      ${clip ? `<label class="chk"><input type="checkbox" data-k="bare" ${S.bare ? 'checked' : ''}>no weapon</label>${S.bare ? '' : heldSelect()}` : `<select class="stance">${['stand', 'crouch', 'prone'].map((s) => opt(s, S.stance)).join('')}</select>
         <label>speed</label><input type="range" class="walk" min="0" max="80" value="${S.walk * 10}"><span class="walkv">${S.walk.toFixed(1)} m/s</span>
         <select class="way">${[0, 45, 90, 135, 180, -135, -90, -45].map((d) => opt(d, S.way, d === 0 ? 'ahead' : d === 180 ? 'back' : `${Math.abs(d)}° ${d > 0 ? 'right' : 'left'}`)).join('')}</select>
         <label class="chk"><input type="checkbox" data-k="ads" ${S.ads ? 'checked' : ''}>aim</label>
-        <select class="weapon">${WEAPONS.map((w, i) => opt(i, S.weapon, w.name)).join('')}</select>`}</div>` : ''}
+        ${heldSelect()}`}</div>` : ''}
     ${C ? `<div class="grp"><button class="play">${S.play ? 'Pause' : 'Play'}</button><button class="prev">◀</button><button class="next">▶</button>
       <input type="range" class="scrub" min="0" max="1000" value="${round(S.u * 1000)}"><span class="framev"></span>
       <select class="speed">${[0.1, 0.25, 0.5, 1, 2].map((v) => opt(v, S.speed, `${v}×`)).join('')}</select></div>` : ''}
@@ -606,7 +629,7 @@ function drawBar() {
       <label title="the hull's tilt: right side up (+) or down, as across a slope or a helicopter banking">roll</label><input type="range" class="vroll" min="-30" max="30" value="${S.vRoll}"><span class="vrollv">${S.vRoll}°</span>
       <button class="vlevel" title="pitch and roll back to 0 (double-click a slider to reset that one)">level</button></div>` : ''}`;
   bar.querySelectorAll('[data-lod]').forEach((b) => b.onclick = () => setLod(b.dataset.lod === 'auto' || b.dataset.lod === 'row' ? b.dataset.lod : +b.dataset.lod));
-  bar.querySelectorAll('[data-k]').forEach((b) => b.onchange = () => { S[b.dataset.k] = b.checked; if (b.dataset.k === 'plate' || b.dataset.k === 'hitboxes') try { localStorage.setItem(`gl.lab.${b.dataset.k}`, S[b.dataset.k] ? '1' : '0'); } catch { /* no storage */ } applyToggles(); });
+  bar.querySelectorAll('[data-k]').forEach((b) => b.onchange = () => { S[b.dataset.k] = b.checked; if (b.dataset.k === 'bare') drawBar(); if (b.dataset.k === 'plate' || b.dataset.k === 'hitboxes') try { localStorage.setItem(`gl.lab.${b.dataset.k}`, S[b.dataset.k] ? '1' : '0'); } catch { /* no storage */ } applyToggles(); });
   const on = (sel, ev, fn) => { const e = bar.querySelector(sel); if (e) e.addEventListener(ev, () => fn(e)); };
   on('.dist', 'input', (e) => { S.cam.dist = exp(log(0.8) + (+e.value / 1000) * (log(400) - log(0.8))); });
   on('.spin', 'input', (e) => { S.spin = +e.value / 100 * 1.2; });
@@ -625,7 +648,7 @@ function drawBar() {
   on('.stance', 'change', (e) => { S.stance = e.value; });
   on('.walk', 'input', (e) => { S.walk = +e.value / 10; bar.querySelector('.walkv').textContent = `${S.walk.toFixed(1)} m/s`; });
   on('.way', 'change', (e) => { S.way = +e.value; });
-  on('.weapon', 'change', (e) => { S.weapon = +e.value; });
+  on('.weapon', 'change', (e) => { const h = HELD.find((x) => x.key === e.value); S.weapon = h.weapon; S.prim = h.prim; try { localStorage.setItem('gl.lab.held', h.key); } catch { /* no storage */ } });
   on('.play', 'click', () => { S.play = !S.play; drawBar(); });
   const step = (k) => { S.play = false; const n = C.loop ? C.frames : C.frames - 1, f = round(S.u * n) + k; S.u = ((f % (n + (C.loop ? 0 : 1))) + n + 1) % (n + (C.loop ? 0 : 1)) / n; if (S.u >= 1 && C.loop) S.u = 0; drawBar(); };
   on('.prev', 'click', () => step(-1)); on('.next', 'click', () => step(1));
