@@ -273,10 +273,12 @@ let openKey = null, running = [], hiddenImg = null, wanted = new URL(location).s
 const BIOME_NAME = Object.fromEntries(BIOMES.map(([k, n]) => [k, n]));
 const cardImg = (key) => [...document.querySelectorAll('.card')].find((c) => c.dataset.key === key && !c.hidden)?.querySelector('img') ?? null;
 const onScreen = (el) => { const r = el.getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight && r.width > 0; };
-const stopAll = () => { for (const a of running) a.cancel(); running = []; if (hiddenImg) { hiddenImg.style.visibility = ''; hiddenImg = null; } };
+// every animation on the full view cancelled, whoever started it: each holds its last frame (fill), and one left on the
+// map would skew where the next opening measures it from
+const stopAll = () => { for (const a of detail.getAnimations({ subtree: true })) a.cancel(); running = []; if (hiddenImg) { hiddenImg.style.visibility = ''; hiddenImg = null; } };
 const go = (el, frames, opts = {}) => { const a = el.animate(frames, { duration: DUR(), easing: EASE, fill: 'both', ...opts }); running.push(a); return a; };
 // the transform that lays the big image over a rectangle (its origin at its top left)
-const over = (rect, to) => `translate(${rect.left - to.left}px, ${rect.top - to.top}px) scale(${rect.width / to.width}, ${rect.height / to.height})`;
+const layOver = (rect, to) => `translate(${rect.left - to.left}px, ${rect.top - to.top}px) scale(${rect.width / to.width}, ${rect.height / to.height})`;
 // the levels in the order they're shown, for the arrow keys
 const shownOrder = () => [...document.querySelectorAll('.card')].filter((c) => !c.hidden).map((c) => c.dataset.key);
 
@@ -314,7 +316,7 @@ function show(key, how = 'grow') {
   go(closeBtn, [{ opacity: 0 }, { opacity: 1 }], { delay: DUR() * 0.4, duration: DUR() * 0.6 });
   if (how === 'grow' && from && onScreen(from)) {
     hiddenImg = from; from.style.visibility = 'hidden';
-    go(big, [{ transform: over(from.getBoundingClientRect(), big.getBoundingClientRect()) }, { transform: 'none' }]);
+    go(big, [{ transform: layOver(from.getBoundingClientRect(), big.getBoundingClientRect()) }, { transform: 'none' }]);
   } else go(big, [{ opacity: 0, transform: 'scale(.94)' }, { opacity: 1, transform: 'none' }], { transformOrigin: '50% 50%' });
   closeBtn.focus({ preventScroll: true });
 }
@@ -326,11 +328,13 @@ function hide() {
   openKey = null;
   const to = cardImg(key);
   if (to) to.scrollIntoView({ block: 'nearest' });   // (behind the full view: unseen) so it grows back into its card
-  let over = false;
+  let closed = false;
   const done = () => {
-    if (over || openKey) return;   // (once; and not if it was opened again meanwhile)
-    over = true; running = []; if (hiddenImg) { hiddenImg.style.visibility = ''; hiddenImg = null; }
-    detail.hidden = true; document.documentElement.classList.remove('locked'); to?.focus({ preventScroll: true });
+    if (closed || openKey) return;   // (once; and not if it was opened again meanwhile)
+    closed = true;
+    detail.hidden = true; stopAll();   // (hidden first: the cancelled frames are never seen)
+    document.documentElement.classList.remove('locked');
+    to?.focus({ preventScroll: true });
   };
   setTimeout(done, DUR() + 120);   // (a hidden tab's animations stand still: closed all the same)
   go(scrim, [{ opacity: 1 }, { opacity: 0 }]);
@@ -339,7 +343,7 @@ function hide() {
   let last;
   if (to && onScreen(to)) {
     hiddenImg = to; to.style.visibility = 'hidden';
-    last = go(big, [{ transform: 'none' }, { transform: over(to.getBoundingClientRect(), big.getBoundingClientRect()) }]);
+    last = go(big, [{ transform: 'none' }, { transform: layOver(to.getBoundingClientRect(), big.getBoundingClientRect()) }]);
   } else last = go(big, [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'scale(.94)' }], { transformOrigin: '50% 50%' });
   last.finished.then(done, () => {});   // (cancelled: opened again meanwhile)
 }
