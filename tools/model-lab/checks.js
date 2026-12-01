@@ -77,8 +77,27 @@ function meshStats(name, m, bin) {
 // links in the near and middle bands, plain runs in the far one: trackLinks in models.js), so a far level that drops
 // detail is the point
 const SHADOW_ONLY = new Set(['tank_link']);
-// how far a level's box strays from the full mesh's, as a share of the full mesh's diagonal (pieces dropped or grown)
-const boxStray = (a, b) => Math.max(...[0, 1, 2].flatMap((k) => [Math.abs(a.min[k] - b.min[k]), Math.abs(a.max[k] - b.max[k])])) / Math.max(a.diag, 1e-4);
+// how far a level's box strays from the full mesh's, as a share of the full mesh's diagonal (pieces dropped or grown).
+// With `cover` (the box of the other meshes drawn in its frame, at that level), a side where the level shrinks counts
+// only as far as it shrinks past what they still fill: a chapel's far stone dropping its window rim, a boat's kit its
+// stern cleats, a water tower's frame its ladder all leave the prop's outline as it was (a mesh alone, those had read
+// as 21-34% and warned)
+const boxStray = (a, b, cover = null) => Math.max(...[0, 1, 2].flatMap((k) => {
+  let lo = b.min[k] - a.min[k], hi = a.max[k] - b.max[k];   // (> 0: shrunk on that side; < 0: grown)
+  if (cover && lo > 0) lo = Math.max(0, Math.min(lo, cover.min[k] - a.min[k]));
+  if (cover && hi > 0) hi = Math.max(0, Math.min(hi, a.max[k] - cover.max[k]));
+  return [Math.abs(lo), Math.abs(hi)];
+})) / Math.max(a.diag, 1e-4);
+// meshes drawn together in one frame (models.js), whose boxes cover each other's: every prop's meshes (one origin on
+// the ground), and these of a vehicle's (the frame's key from the name)
+const FRAMES = [
+  [/^(tankb?|apcb?)_(hull|hull_gear|hull_stow|lamps|tail)$/, '$1 hull'],
+  [/^(tankb?|apcb?|aab?)_(turret|turret_gear|stow|cans)$/, '$1 turret'],
+  [/^(jeepb?)_(body|chassis|seats|glass|kit|lamps|tail)$/, '$1 body'],
+  [/^(helib?|thelib?)_(body|gear|glass|cabin)$/, '$1 body'],
+  [/^boat_(hull|collar|deck|console|glass|kit)$/, 'boat hull'],
+];
+const frameOf = (a, n) => { if (a.kind === 'prop') return a.id; for (const [re, k] of FRAMES) if (re.test(n)) return n.replace(re, k); return null; };
 
 export function checkMeshes(root = ROOT) {
   const pk = readModels(join(root, 'public/models'));   // (either layout: one binary, or the game's packs)
@@ -100,6 +119,17 @@ export function checkMeshes(root = ROOT) {
   }
   for (const a of assets.values()) {
     const F = a.findings, tris = [0, 0, 0];
+    // the box the frame's other meshes fill at each level (a mesh with no levels is drawn as it is at every one)
+    const coverOf = (n, k) => {
+      const fr = frameOf(a, n); if (!fr) return null;
+      let c = null;
+      for (const o of a.meshes) {
+        if (o === n || frameOf(a, o) !== fr) continue;
+        const l = stats[o + LOD_SUF[k]] || (!stats[o + '_l1'] && !stats[o + '_l2'] ? stats[o] : null); if (!l) continue;
+        c = c ? { min: c.min.map((v, j) => Math.min(v, l.min[j])), max: c.max.map((v, j) => Math.max(v, l.max[j])) } : { min: [...l.min], max: [...l.max] };
+      }
+      return c;
+    };
     a.parts = a.meshes.map((n) => {
       const s = stats[n], lv = LOD_SUF.map((suf) => stats[n + suf] || null);
       lv.forEach((l, k) => { tris[k] += (l || lv[k - 1] || lv[0]).tris; });
@@ -123,7 +153,7 @@ export function checkMeshes(root = ROOT) {
         if (l2 && l2.tris > (l1 || l0).tris) F.push({ sev: 'warn', mesh: n, text: `_l2 has more triangles than the level above it` });
         for (const [k, l, tol] of [[1, l1, 0.03], [2, l2, 0.08]]) {
           if (!l) continue;
-          const s = boxStray(l0, l);
+          const s = boxStray(l0, l, coverOf(n, k));
           if (s > tol) F.push({ sev: s > tol * 2.5 ? 'warn' : 'note', mesh: n + LOD_SUF[k], text: `its box strays ${pct(s)} of the mesh's size from the full mesh's: pieces dropped or swollen (popping at the switch)` });
           if (l.area < l0.area * 0.6 && l0.tris > 100) F.push({ sev: 'note', mesh: n + LOD_SUF[k], text: `only ${pct(l.area / l0.area)} of the full mesh's surface area: holes or dropped pieces likely` });
         }

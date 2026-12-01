@@ -2328,8 +2328,11 @@ def run_gait(t, D, hip, knee, foot, drop, base, lean, tilt, rot, obl, sway, spre
         # foot swung 7 cm out, and turned with it the forward foot came down across the line - the knees track the run)
         P[f'thigh_{side}'] = (-hw - tilt, sp + obl * ob, rot * tr); P[f'calf_{side}'] = (kn, 0, 0)
         P[f'foot_{side}'] = (st_ * (1 - w) + sw * w, 0, 0)
-        # the toes stay on the ground as the heel rises into the push-off, then ease straight in the air
-        P[f'ball_{side}'] = (-min(40.0, max(0.0, fa - 4)) * 0.85 * smooth01(0.5 * D, 0.8 * D, u) * (1 - smooth01(D, D + 0.18, u)), 0, 0)
+        # the toes stay on the ground as the heel rises into the push-off, then ease straight in the air: a curve of
+        # their own from mid-stance to toe-off, within a few degrees of the heel's lift (fa) all the way (following fa
+        # itself, the sprint's toe bent 14 -> 34 degrees in one frame: its heel rises 45 degrees in two)
+        peak = 0.85 * min(40.0, max(0.0, foot[1] - 4))
+        P[f'ball_{side}'] = (-peak * smooth01(0.45 * D, D, u) * (1 - smooth01(D, D + 0.18, u)), 0, 0)
     # each landing taken through the trunk: it folds a little over the stance, most at mid-stance, and the neck takes
     # it back out so the head stays level and steady, as a runner's does (a jolt a frame wide had nodded the head 4
     # degrees and thrown it 2 cm forward and 3.4 cm back from one frame to the next)
