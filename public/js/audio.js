@@ -1282,7 +1282,53 @@ export class Audio extends AudioCore {
     L.src.playbackRate.setTargetAtTime(rate, t, 0.1);
     return true;
   }
+  // The transport plane of a round start's pass (main.js drawPlanes): four turboprops heard from far off. Each propeller's
+  // blade-pass tone (~68 Hz and its harmonics) a little off the others, so they beat - the drone throbs - over a broad
+  // roar and a faint turbine whine; the air takes the top off with distance, and `doppler` (the speed toward us over
+  // sound's) bends every pitch. id: the side's; called every frame it's in the air, pruned with the engines
+  plane(id, pos, doppler, dist, frame) {
+    if (!this._live() || !this.brown) return;
+    const ctx = this.ctx, t = ctx.currentTime;
+    this.planes ||= new Map();
+    let e = this.planes.get(id);
+    if (!e) {
+      const { out, pan } = this._voiceOut(70);
+      const air = ctx.createBiquadFilter(); air.type = 'lowpass'; air.frequency.value = 4000; air.Q.value = 0.5;
+      air.connect(out);
+      const props = [], sources = [];
+      const pf = ctx.createBiquadFilter(); pf.type = 'lowpass'; pf.frequency.value = 520; pf.Q.value = 0.9;
+      const pg = ctx.createGain(); pg.gain.value = 0.22; pf.connect(pg).connect(air);
+      for (const det of [0, 0.011, -0.008, 0.019]) {   // (each propeller a hair off the others: they beat)
+        const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = 68; o.connect(pf); o.start(); props.push({ o, det }); sources.push(o);
+      }
+      const hum = ctx.createOscillator(); hum.type = 'sine'; hum.frequency.value = 136;
+      const humG = ctx.createGain(); humG.gain.value = 0.12; hum.connect(humG).connect(air); hum.start(); sources.push(hum);
+      const roarF = ctx.createBiquadFilter(); roarF.type = 'bandpass'; roarF.frequency.value = 240; roarF.Q.value = 0.6;
+      const roarG = ctx.createGain(); roarG.gain.value = 0.9; roarF.connect(roarG).connect(air);
+      sources.push(this._loop(this.brown, roarF));
+      const whine = ctx.createOscillator(); whine.type = 'triangle'; whine.frequency.value = 1900;
+      const whineG = ctx.createGain(); whineG.gain.value = 0.006; whine.connect(whineG).connect(air); whine.start(); sources.push(whine);
+      e = { out, pan, air, props, hum, roarF, whine, sources };
+      this.planes.set(id, e);
+    }
+    e.frame = frame;
+    const pan = e.pan;
+    if (pan.positionX) { pan.positionX.setTargetAtTime(pos[0], t, 0.05); pan.positionY.setTargetAtTime(pos[1], t, 0.05); pan.positionZ.setTargetAtTime(pos[2], t, 0.05); }
+    else pan.setPosition(pos[0], pos[1], pos[2]);
+    const k = doppler;
+    for (const p of e.props) p.o.frequency.setTargetAtTime(68 * (1 + p.det) * k, t, 0.05);
+    e.hum.frequency.setTargetAtTime(136 * k, t, 0.05);
+    e.whine.frequency.setTargetAtTime(1900 * k, t, 0.05);
+    e.roarF.frequency.setTargetAtTime(240 * k, t, 0.1);
+    e.air.frequency.setTargetAtTime(Math.max(350, 6000 * Math.exp(-dist / 350)), t, 0.1);   // the air dulls it far off
+    e.out.gain.setTargetAtTime(1.1, t, 0.3);
+  }
   pruneEngines(frame) {
+    if (this.planes) for (const [id, e] of this.planes) {
+      if (e.frame === frame) continue;
+      e.out.gain.setTargetAtTime(0, this.ctx.currentTime, 0.5);
+      if (frame - e.frame > 90) { for (const s of e.sources) { try { s.stop(); } catch { /* already stopped */ } } e.out.disconnect(); this.planes.delete(id); }
+    }
     if (!this.engines) return;
     for (const [id, e] of this.engines) {
       if (e.frame === frame) continue;

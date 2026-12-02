@@ -346,6 +346,28 @@
         "DISCOVERY": "0"
       },
       "port": 8099
+    },
+    {
+      "name": "gridline-airdrop",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "start"
+      ],
+      "port": 8088,
+      "env": {
+        "DEV": "1",
+        "PORT": "8088",
+        "HTTPS_PORT": "8451",
+        "START_HOUR": "12",
+        "DAY_MINUTES": "6000",
+        "WEATHER": "clear",
+        "MAP_ROTATION": "0",
+        "BOTS": "12",
+        "BOT_FILL": "0",
+        "ADMIN_TOKEN": "local-airdrop-test",
+        "DISCOVERY": "0",
+        "HISTORY": "0"
+      }
     }
   ]
 }

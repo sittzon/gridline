@@ -1,0 +1,68 @@
+// The transport planes' pass at a round's start (shared/flyover.js, PASS): the path clears the ground and holds its
+// height over the drop zone; soldiers who pick the Airdrop wait for the ramp, leave it one at a time and come down alive
+// under their canopies.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { Game } from '../server/game.js';
+import { createMap } from '../shared/map.js';
+import { passPath, rampAt } from '../shared/flyover.js';
+import { PASS, AIRDROP_SPAWN, TICK_RATE } from '../shared/constants.js';
+import { mulberry32 } from '../fieldkit/core/math.js';
+
+test('the pass: in over its HQ, its ramp open inside the combat area, clear of the ground', () => {
+  for (const level of [1337, 42]) {
+    const map = createMap(level);
+    for (const team of [0, 1]) {
+      const P = passPath(map, team), [t0, t1] = P.drop;
+      assert.ok(t1 - t0 > 4, `${level}/${team}: the ramp open ${(t1 - t0).toFixed(1)} s`);
+      for (let t = 0; t <= P.dur; t += 0.25) {
+        const o = P.at(t), inside = Math.abs(o.x) < map.hardBound && Math.abs(o.z) < map.hardBound;
+        if (inside) assert.ok(o.y - map.heightAt(o.x, o.z) >= PASS.clear - 0.5, `${level}/${team}: ${(o.y - map.heightAt(o.x, o.z)).toFixed(1)} m over the ground at ${t} s`);
+        if (t >= t0 && t <= t1) {
+          const r = rampAt(P, t);
+          assert.ok(Math.abs(r.x) < map.playBound && Math.abs(r.z) < map.playBound, 'jumpers leave over the combat area');
+          assert.ok(r.y - map.heightAt(r.x, r.z) > PASS.agl - 5, 'high enough for the canopy');
+        }
+      }
+      // it flies in over its own half, toward the other HQ
+      const a = P.at(t0), hq = map.hqs[team], foe = map.hqs[1 - team];
+      assert.ok(Math.hypot(a.x - hq.x, a.z - hq.z) < Math.hypot(a.x - foe.x, a.z - foe.z), 'the ramp opens over its own side');
+    }
+  }
+});
+
+test('the airdrop: jumpers wait for the ramp, leave one at a time and land alive', () => {
+  const random = Math.random; Math.random = mulberry32(5);
+  try {
+    const g = new Game({ seed: 1337, bots: 6, log: () => {}, weather: 'clear', airdrop: true });
+    assert.equal(g.passes.length, 2, 'a plane a side as the round starts');
+    const bots = [...g.players.values()].filter((p) => p.bot);
+    for (const p of bots) p.spawnChoice = AIRDROP_SPAWN;   // (sticky while the jump can be had: Bot.chooseSpawn)
+    const left = new Map();
+    for (let i = 0; i < 75 * TICK_RATE; i++) {
+      g.update();
+      for (const p of bots) if (p.alive && !left.has(p.id)) {
+        const q = g.passFor(p.team), t = (g.tick - q.tick0) / TICK_RATE;
+        left.set(p.id, { tick: g.tick, t, y: p.s.y, agl: p.s.y - g.map.heightAt(p.s.x, p.s.z), chute: p.s.chute, team: p.team, P: q.path });
+      }
+    }
+    assert.equal(left.size, bots.length, 'every one jumped');
+    for (const team of [0, 1]) {
+      const js = [...left.values()].filter((j) => j.team === team).sort((a, b) => a.tick - b.tick);
+      for (const j of js) {
+        assert.ok(j.t >= j.P.drop[0] - 1e-6 && j.t <= j.P.drop[1] + 1e-6, `left the ramp while it was open (${j.t.toFixed(2)} s)`);
+        assert.equal(j.chute, 1, 'falling free, the parachute armed');
+        assert.ok(j.agl > PASS.agl - 10, `high up (${j.agl.toFixed(0)} m)`);
+      }
+      for (let k = 1; k < js.length; k++) assert.ok(js[k].tick - js[k - 1].tick >= Math.round(PASS.every * TICK_RATE), 'one at a time');
+    }
+    for (const p of bots) {
+      assert.ok(p.alive, `${p.name} came down alive`);
+      assert.ok(p.s.onGround || p.s.y < g.map.heightAt(p.s.x, p.s.z) + 2, `${p.name} is down (${(p.s.y - g.map.heightAt(p.s.x, p.s.z)).toFixed(1)} m up)`);
+      assert.equal(p.s.chute, 0, 'the canopy packed away');
+    }
+    // once the ramp has shut the choice is gone: a late one deploys at a base
+    const late = bots[0];
+    assert.ok(!g.airdropOpen(late.team), 'the jump is over');
+  } finally { Math.random = random; }
+});

@@ -2,9 +2,10 @@
 // compensation, projectiles, destruction, terrain deformation, environment, snapshots & events.
 import {
   TICK_RATE, DT, SNAPSHOT_EVERY, MAX_PLAYERS, DEFAULT_PLAYERS, LAG_COMP_MAX_TICKS, HISTORY_TICKS, START_TICKETS,
-  RESPAWN_TIME, ROUND_END_TIME, PLAYER, WEAPONS, PRIMARIES, LOADOUTS, primaryFor, weaponIn, attByte, GRENADE, PROJ, FLAG, PROTOCOL_VERSION, BTN, BOOM, KW, CLASS, ABILITY, KIT, SMOKE, MINE, GADGETS, CHUTE, AID, SQUAD_SPAWN, SQUAD_SIZE, SQUAD_NAMES, CALLOUT, SPOT, ORDER, BEACON, BEACON_SPAWN, SURFACE, MEDALS, MEDAL_MVP, newStats, TEAM_NAMES,
+  RESPAWN_TIME, ROUND_END_TIME, PLAYER, WEAPONS, PRIMARIES, LOADOUTS, primaryFor, weaponIn, attByte, GRENADE, PROJ, FLAG, PROTOCOL_VERSION, BTN, BOOM, KW, CLASS, ABILITY, KIT, SMOKE, MINE, GADGETS, CHUTE, AID, SQUAD_SPAWN, SQUAD_SIZE, SQUAD_NAMES, CALLOUT, SPOT, ORDER, BEACON, BEACON_SPAWN, PASS, AIRDROP_SPAWN, SURFACE, MEDALS, MEDAL_MVP, newStats, TEAM_NAMES,
 } from '../shared/constants.js';
 import { WATER_LEVEL, supportCosts, damageBoxesInRadius, damageBox, destroyBox, settleStructures, resetMap, deformCrater, KIND, impactSurface, TOWER, towerFallDir, toppleTower, landTower, doorAt, doorAway, doorMid, doorUsable, setDoor, TOWER_TICKETS, rayLamp, lampHead } from '../shared/map.js';
+import { passPath, rampAt } from '../shared/flyover.js';
 import {
   createPlayerState, resetLoadout, stepPlayer, shotDirection, shotSeed, pelletDirection, rayPlayer, weaponDamage, eyeHeight, playerHeight, stanceOf, inWire, WIRE, eyePos, leanShift,
 } from '../shared/sim.js';
@@ -82,7 +83,7 @@ const VMASS = [6, 1, 2, 2, 2, 4.5, 6, 2.5, 50, 50];   // relative mass for shovi
 const AWAY_GRACE = 30000;   // ms a human whose connection dropped keeps their place for (a reload resumes it)
 
 export class Game {
-  constructor({ seed = 1337, seeds = null, level, levels, mapRotation = false, maxPlayers = DEFAULT_PLAYERS, bots = 12, botFill = false, log = console.log, dayMinutes = 24, startHour = 15.5, weather = 'dynamic', botDifficulty = 0.25, seedMax = 0, savedMaps = new Map(), maps = null, botsFixed = false, roundsToWin = 0, waitForStart = false } = {}) {
+  constructor({ seed = 1337, seeds = null, level, levels, mapRotation = false, maxPlayers = DEFAULT_PLAYERS, bots = 12, botFill = false, log = console.log, dayMinutes = 24, startHour = 15.5, weather = 'dynamic', botDifficulty = 0.25, seedMax = 0, savedMaps = new Map(), maps = null, botsFixed = false, roundsToWin = 0, waitForStart = false, airdrop = false } = {}) {
     // seedMax (SEED_MAX on the server: 100 unless set): generated maps are seeds 1..seedMax, so the pool of
     // battlefields stays one that can be known and looked after; 0 = any seed. The rotation the server makes up for
     // itself stays inside it, and a seed above it is refused (the start, SEEDS / LEVELS, the commander's map command).
@@ -99,6 +100,7 @@ export class Game {
     this.mapRotation = mapRotation;
     this.maxPlayers = Math.min(maxPlayers, MAX_PLAYERS);
     this.botsBase = bots; this.botFill = botFill;
+    this.airdrop = airdrop;   // the transport planes' pass at each round's start (startPasses; AIRDROP=0 on the server turns it off; off by default so tests keep their timings)
     this.botsFixed = botsFixed;
     // a player-made match's series (server/rules.js): rounds won per team; the first to roundsToWin wins the match,
     // and after its card the match is over (onMatchOver: the lobby ends it). 0: no series (house matches, tests)
@@ -145,6 +147,8 @@ export class Game {
     this.wildfire.onBurnt = (it) => this.evAll().u8(E.BURN).u8(it.kind | 4).u16(it.i).u8(it.dur);
     this.vehicles = [...this.map.vehicleSpawns, ...extraVehicleSpawns(this.map)].map((sp, i) => this.makeVehicle(i, sp));   // (the map's own, then the newer ones the server places: vehicle-spots.js)
     this.events = new EventQueue(1024);   // events for everyone
+    this.passes = [];   // the transport planes' passes this round (startPasses): { team, tick0, path, next }
+    if (this.started) this.startPasses();
     this.parked = []; this.parkedIds = new Uint8Array(256);   // this tick's parked tanks and jeeps (findParked)
     this.common = new Writer(4096);
     this.stats = createNetStats();
@@ -539,6 +543,9 @@ export class Game {
     for (const f of burning) w.u8(f.kind).u16(f.i).u8(f.dur).u8(Math.min(255, Math.floor(f.age)));
     w.u16(burnt.length);
     for (const f of burnt) w.u8(f.kind).u16(f.i);
+    const passes = this.passes.filter((q) => this.passFor(q.team) === q);   // the transport planes still on their way (shared/flyover.js)
+    w.ensure(1 + passes.length * 5); w.u8(passes.length);
+    for (const q of passes) w.u8(q.team).u32(q.tick0);
     ws.send(w.bytes());
     this.sendRoster(p);
     this.sendSquadMarks(p);
@@ -937,7 +944,7 @@ export class Game {
     if (best.occ[seat] >= 0) this.yieldSeat(this.players.get(best.occ[seat]), best);
     best.occ[seat] = p.id;
     if (!best.occ.some((o, i) => o >= 0 && i !== seat) && !D.cable) best.team = p.team;
-    s.veh = best.id; s.seat = seat; s.crouch = 0; s.prone = 0; s.ads = 0; s.reload = 0;
+    s.veh = best.id; s.seat = seat; s.crouch = 0; s.prone = 0; s.ads = 0; s.reload = 0; s.chute = 0;   // (a canopy packed away: boarded under it, it had stayed open and glided on foot after)
     if (seat === 0) best.stepTick = this.tick;
     this.syncOccupant(p, best);
     return true;
@@ -1922,8 +1929,35 @@ export class Game {
     return mate && mate !== p && mate.team === p.team && mate.squad === p.squad && this.safeSquadMate(mate) ? mate : null;
   }
 
+  // The transport planes (shared/flyover.js): one a side sets out as a round starts, and its side may jump from its ramp
+  // while it's over its drop zone (AIRDROP_SPAWN). E.PASS tells everyone when; WELCOME the ones still under way.
+  startPasses() {
+    if (!this.airdrop) { this.passes = []; return; }
+    this.passes = [0, 1].map((team) => ({ team, tick0: this.tick, path: passPath(this.map, team), next: 0 }));
+    for (const q of this.passes) this.evAll().u8(E.PASS).u8(q.team).u32(q.tick0);
+  }
+  passFor(team) {
+    for (const q of this.passes) if (q.team === team && this.tick - q.tick0 <= q.path.dur * TICK_RATE) return q;
+    return null;
+  }
+  // the side's plane is on its way to its drop zone or over it: a jump can still be waited for
+  airdropOpen(team) {
+    const q = this.passFor(team);
+    return !!q && q.path.drop[1] > q.path.drop[0] && (this.tick - q.tick0) / TICK_RATE < q.path.drop[1];
+  }
+
   spawn(p, choice) {
     p.callout = null; p.deathPos = null;
+    if (choice === AIRDROP_SPAWN && this.airdropOpen(p.team)) {   // from the plane's ramp: wait for it over the drop zone, then one at a time
+      const q = this.passFor(p.team), t = (this.tick - q.tick0) / TICK_RATE;
+      if (t < q.path.drop[0] || this.tick < q.next) return;
+      q.next = this.tick + Math.round(PASS.every * TICK_RATE);
+      const o = rampAt(q.path, t);
+      this.deployAt(p, o.x, o.y, o.z, o.yaw);
+      const s = p.s;
+      s.onGround = 0; s.chute = 1; s.vx = o.hx * PASS.push; s.vz = o.hz * PASS.push; s.vy = 0;   // out of the door, falling free: the parachute opens on its own (CHUTE)
+      return;
+    }
     const beacon = choice === BEACON_SPAWN ? this.squadBeacon(p.team, p.squad) : null;
     if (beacon) {   // on the squad's beacon: a pace off it, clear ground
       for (let k = 0; k < 8; k++) {
@@ -2140,6 +2174,8 @@ export class Game {
     this.vehicles = [...this.map.vehicleSpawns, ...extraVehicleSpawns(this.map)].map((sp, i) => this.makeVehicle(i, sp));   // (the map's own, then the newer ones the server places: vehicle-spots.js)
     this.botTarget = this.levelBots(); this.balanceBots();   // (each level its own number of bots)
     this.evAll().u8(E.ROUND).u8(0).i8(-1);
+    this.passes = [];
+    if (this.phase === 0) this.startPasses();
     for (const p of [...this.players.values(), ...this.spectators]) if (p.conn?.open) this.sendMap(p);
     if (this.phase === 0) this.onRound?.('start');
     this.log(`[game] new round on ${this.map.name} (${next})`);
@@ -2161,6 +2197,7 @@ export class Game {
     for (const p of this.players.values()) { p.spawnChoice = -1; p.respawnTick = this.tick; p.kills = p.deaths = p.score = 0; p.st = newStats(); p.medals = 0; }
     this.botTarget = this.levelBots(); this.balanceBots();
     this.evAll().u8(E.ROUND).u8(0).i8(-1);
+    this.startPasses();
     this.onRound?.('start');
     this.log(`[game] match started on ${this.map.name} (${this.humans()} players)`);
   }

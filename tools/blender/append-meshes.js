@@ -23,8 +23,8 @@ import { hiddenParallel } from '../model-lab/hidden.js';
 import { createHash } from 'node:crypto';
 
 // glass and lamp lenses (drawn see-through: what's behind a pane of the same mesh shows), the fern (decimated whole,
-// leaves back to back)
-const NO_CULL = /(glass|lamps|lens)(_l[12])?$|^fern/;
+// leaves back to back), the transport plane's hold (its lining is seen from inside, through the ramp)
+const NO_CULL = /(glass|lamps|lens)(_l[12])?$|^fern|^plane_bay/;   // (plane_bay: the transport plane's hold, seen from inside through its open ramp)
 async function cull(name, e, d) {
   if (e.cull || NO_CULL.test(name)) return [e, d];
   const V = new Float32Array(d.v.buffer.slice(d.v.byteOffset, d.v.byteOffset + d.v.length));

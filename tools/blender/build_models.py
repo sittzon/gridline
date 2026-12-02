@@ -284,7 +284,7 @@ def bake_ao(verts, idx, dist, strength):
 LOD_PREFIX = ('jeep', 'tank', 'heli', 'boat', 'tyre', 'hub', 'rifle', 'launcher', 'mag', 'gun_', 'att_',
               'fort_', 'derrick', 'oil_tank', 'pumpjack', 'pipe_', 'radar', 'radome',
               'gondola', 'cable_',   # (the cable cars: a cabin ~3k triangles, a pylon's sheaves and crosshead ~1k, drawn to 600 m)
-              'apc', 'aa', 'theli', 'emp_')   # (the IFV, the mobile AA gun's turret, the transport helicopter, the emplacements)
+              'apc', 'aa', 'theli', 'emp_', 'plane')   # (the transport plane; the IFV, the mobile AA gun's turret, the transport helicopter, the emplacements)
 LOD_RATIO = (0.3, 0.07)
 # props too ('wire' builds its own levels; the renderer picks a prop's level by its size on screen, PROP_LOD_PX): seen from an HQ or a hilltop,
 # 100-140k of a frame's ~185k prop triangles were wire coils, rubble, wrecks, rocks and crates over 120 m off
@@ -3918,6 +3918,130 @@ def build_boat():
         a = math.tau * k / 3; mo.append(box((math.cos(a) * 0.1, -0.86 + math.sin(a) * 0.1, 0.4), (0.06, 0.12, 0.02), 0.01, rot=rot_z(a)))
     part('boat_motor', *mo)
 
+# ---------------------------------------------------------------- the transport plane (the round start's pass)
+PLANE_N = 40          # the fuselage's sides: the ramp and its door are cut along these
+PLANE_ST = [          # (z, half-width, half-height, centre y, superellipse n): nose to tail, the belly sweeping up under the tail
+    (-15.6, 0.16, 0.16, -0.25, 2.0), (-15.25, 0.95, 0.88, -0.25, 2.2), (-14.5, 1.58, 1.5, -0.1, 2.3), (-13.3, 1.98, 1.92, 0.02, 2.4),
+    (-11.6, 2.16, 2.12, 0.08, 2.5), (-8.0, 2.2, 2.2, 0.1, 2.5), (4.2, 2.2, 2.2, 0.1, 2.5), (6.6, 2.08, 1.92, 0.38, 2.4),
+    (9.2, 1.72, 1.46, 0.84, 2.3), (11.6, 1.2, 1.0, 1.36, 2.2), (13.6, 0.68, 0.58, 1.82, 2.1), (14.9, 0.26, 0.26, 2.1, 2.0)]
+PLANE_RAMP = (4.8, 9.8, 13.0)    # the ramp from its hinge (z 4.8, on the floor) to 9.8; the door over it from there to its hinge at 13.0
+PLANE_CUT = (25, 35)             # the ring indices the opening spans (angle i / PLANE_N of a turn from the right side, up over the top: 30 is straight down)
+PLANE_OPEN = (0.36, 0.42)        # how far the ramp and door turn about their hinges (X) open: the ramp level, the door up into the tail (as PLANE in models.js)
+PLANE_PROPS = [(-10.0, 1.32, -6.7), (-5.0, 1.32, -6.7), (5.0, 1.32, -6.7), (10.0, 1.32, -6.7)]
+PLANE_WING = [(0.0, -3.7, 4.6, 1.7, 0.15), (2.4, -3.65, 4.5, 1.74, 0.15), (7.5, -3.3, 3.9, 1.88, 0.135), (13.0, -2.95, 3.2, 2.04, 0.125), (19.4, -2.6, 2.5, 2.22, 0.11), (20.2, -2.5, 2.25, 2.24, 0.06)]   # (x, leading edge z, chord, y, thickness)
+
+def plane_pt(z, i, k=1.0):
+    return heli_ring_pt(PLANE_ST, z, math.tau * i / PLANE_N, k)
+
+def airfoil(chord, t, M=9):
+    """a symmetric section (NACA 4-digit thickness, its trailing edge closed): (along the chord from the leading edge,
+    half thickness) round from the leading edge over the top and back under"""
+    def h(u): return 5 * t * chord * (0.2969 * math.sqrt(u) - 0.126 * u - 0.3516 * u * u + 0.2843 * u ** 3 - 0.1036 * u ** 4)
+    us = [(1 - math.cos(math.pi * i / M)) / 2 for i in range(M + 1)]
+    return [(u * chord, h(u)) for u in us] + [(u * chord, -h(u)) for u in reversed(us[1:-1])]
+
+def build_plane():
+    """TC-4: a four-turboprop, high-wing tactical transport (~31 m long, 40 m span) that flies the pass at a round's
+    start (shared/flyover.js) - its side's soldiers jump from the ramp under its upswept tail. One mesh per surface:
+    body (team paint: the fuselage with the ramp's opening cut, wings, nacelles, tail, gear sponsons), glass (the
+    cockpit), gear (dark fittings: exhausts, de-icing leading edges, aerials, the tail's lamps), bay (the hold's dark
+    lining and floor, seen through the open ramp), ramp and door (paint; each about its own hinge: the ramp's on the
+    floor at (0, y, 4.8), lowered level for the drop; the door's at its aft end (0, y, 13.0), swung up into the tail),
+    prop (one propeller and spinner about its hub, turning about Z; drawn at PLANE_PROPS). Game coordinates: -Z
+    forward, the fuselage's axis at y ~0, its floor at -1.55; the wing's top ~2.3; the fin's tip y 9.3."""
+    B, GL, G, BAY = [], [], [], []
+    # the fuselage: rings on PLANE_ST's skin (heli_ring_pt), with stations added where the opening starts and ends
+    zs = sorted({s[0] for s in PLANE_ST} | set(PLANE_RAMP) | {-14.9, -14.1, -13.7, 0.0, 2.2})
+    rings = [[plane_pt(z, i) for i in range(PLANE_N)] for z in zs]
+    fus = loft(rings, sharp=None, name='plane_fus')
+    bm = bmesh.new(); bm.from_mesh(fus.data); bm.verts.index_update()
+    a0, a1 = PLANE_CUT
+    z0, z2 = PLANE_RAMP[0] - 1e-3, PLANE_RAMP[2] + 1e-3
+    # (the loft's vertices are ring by ring, PLANE_N a ring: the opening is the quads between ring points a0 .. a1, from
+    # the ramp's hinge to the door's)
+    gone = [f for f in bm.faces if len(f.verts) == 4 and all(a0 <= v.index % PLANE_N <= a1 and z0 <= v.co.z <= z2 for v in f.verts)]
+    bmesh.ops.delete(bm, geom=gone, context='FACES')
+    bm.to_mesh(fus.data); bm.free()
+    B.append(smooth(fus, 50))
+    # the ramp and its door: the belly's skin between those rings, thickened inward, about their hinges
+    def skin(z0, z1, n):
+        rows = [[plane_pt(z0 + (z1 - z0) * j / n, i, 1.0) for i in range(a0, a1 + 1)] for j in range(n + 1)]
+        # (the same edges as the fuselage's: the rings between stations are straight, so points between them lie on its faces)
+        return solidify(loft(rows, cap0=False, cap1=False, closed=False, sharp=None), 0.07)
+    hr, hd = plane_pt(PLANE_RAMP[0], 30), plane_pt(PLANE_RAMP[2], 30)   # (the bottom's middle at each hinge: ring index 30 of 40 is straight down)
+    ramp = skin(PLANE_RAMP[0], PLANE_RAMP[1], 4); at(ramp, Matrix.Translation((0, -hr[1], -PLANE_RAMP[0])))
+    door = skin(PLANE_RAMP[1], PLANE_RAMP[2], 3); at(door, Matrix.Translation((0, -hd[1], -PLANE_RAMP[2])))
+    part('plane_ramp', ramp); part('plane_door', door)
+    # the hold's lining (faces turned inward), its floor and a bulkhead at its front: dark, behind the opening
+    # (open along the bottom where the ramp is: round from the opening's one edge over the top to its other)
+    inner = loft([[plane_pt(z, i, 0.96) for i in range(a1, a0 + PLANE_N + 1)] for z in (0.0, 2.2, 4.2, 6.6, 9.2, 11.6, 13.2)], cap0=False, cap1=False, closed=False, sharp=None, name='bay')
+    # (every face toward the inside: the cap aft, into the hold, the rest toward the axis - the loft's own normals settle
+    # either way on a tube open at one end)
+    bmi = bmesh.new(); bmi.from_mesh(inner.data); bmi.normal_update()
+    def inward(f):
+        c, n = f.calc_center_median(), f.normal
+        if abs(n.z) > 0.9: return n.z > 0
+        return n.x * -c.x + n.y * (0.5 - c.y) > 0
+    flip = [f for f in bmi.faces if not inward(f)]
+    if flip: bmesh.ops.reverse_faces(bmi, faces=flip)
+    bmi.to_mesh(inner.data); bmi.free()
+    BAY.append(smooth(inner, 60))
+    BAY.append(plate([plane_pt(0.0, i, 0.96)[:2] for i in range(PLANE_N)], 'z', -0.02, 0.0))   # the hold's forward bulkhead
+    BAY.append(box((0, -1.9, 2.4), (3.0, 0.08, 4.8), 0.0))   # the floor, up to the ramp's hinge
+    for z in (2.0, 4.0, 6.0, 8.0):   # frames round the hold
+        BAY.append(tube([plane_pt(z, i, 0.94) for i in range(36, 65)], 0.05, 4))   # (round the sides and top, clear of the opening)
+    # the cockpit glazing: a band round the nose's top, its frames
+    for (z0, z1, t0, t1) in ((-14.9, -14.1, 52, 128), (-14.1, -13.3, 28, 62), (-14.1, -13.3, 118, 152)):
+        rows = [[heli_ring_pt(PLANE_ST, z, math.radians(t0 + (t1 - t0) * k / 8), 1.006) for k in range(9)] for z in (z0, (z0 + z1) / 2, z1)]
+        GL.append(solidify(loft(rows, cap0=False, cap1=False, closed=False, sharp=None), 0.02))
+    for t in (52, 76, 90, 104, 128):
+        G.append(tube([heli_ring_pt(PLANE_ST, z, math.radians(t), 1.012) for z in (-14.95, -14.5, -14.05)], 0.03, 4))
+    G.append(tube([heli_ring_pt(PLANE_ST, -14.1, math.radians(t), 1.012) for t in range(26, 155, 8)], 0.03, 4))
+    # the wings: a section at each station, the outer ones with a little dihedral; nacelles under them
+    for sx in (-1, 1):
+        secs = []
+        for x, zl, ch, y, t in PLANE_WING:
+            secs.append([(sx * x, y + v, zl + u) for u, v in airfoil(ch, t)])
+        if sx < 0: secs = [s[::-1] for s in secs]
+        B.append(loft(secs, sharp=35, name='wing'))
+        G.append(tube([(sx * x, y + 0.02, zl - 0.02) for x, zl, ch, y, t in PLANE_WING[1:-1]], 0.07, 6))   # the de-icing boot along the leading edge
+        G.append(uvsphere((sx * 20.15, 2.24, -1.6), (0.09, 0.09, 0.09), 8, 5))   # the navigation lamp's housing
+        for nx in (5.0, 10.0):
+            x = sx * nx
+            st = [(-6.55, 0.36, 0.36, 1.32, 2.0), (-6.3, 0.62, 0.66, 1.3, 2.3), (-5.2, 0.7, 0.82, 1.3, 2.6), (-2.0, 0.66, 0.84, 1.36, 2.6), (1.0, 0.5, 0.56, 1.6, 2.4), (2.6, 0.18, 0.2, 1.84, 2.0)]
+            B.append(loft([ring((x, y, z), a, b, n, 16, 'z') for z, a, b, y, n in st], sharp=None, name='nacelle'))
+            G.append(loft([ring((x, 0.72, z), 0.3, 0.16, 2.4, 10, 'z') for z in (-6.25, -5.6, -4.2)], sharp=None))   # the oil cooler's scoop under the spinner
+            G.append(cyl((x + sx * 0.66, 1.15, -1.9), (x + sx * 0.75, 1.15, -0.4), 0.13, 0.15, 10))   # the exhaust
+    # sponsons over the main gear, low on the fuselage's sides
+    for sx in (-1, 1):
+        st = [(-4.2, 0.2, 0.3), (-3.2, 0.52, 0.66), (2.4, 0.55, 0.7), (3.6, 0.3, 0.42), (4.4, 0.1, 0.16)]
+        B.append(loft([ring((sx * 2.0, -1.45, z), a, b, 2.6, 14, 'z') for z, a, b in st], sharp=None, name='sponson'))
+    # the fin and the tailplane: sections lofted up the fin and out along the tailplane
+    fin = [(1.6, 7.9, 6.8, 0.13), (3.2, 9.4, 5.0, 0.13), (9.3, 11.7, 2.9, 0.12)]
+    B.append(loft([[(v, y, zl + u) for u, v in airfoil(ch, t)] for y, zl, ch, t in fin], sharp=35, name='fin'))
+    G.append(box((0, 9.45, 13.0), (0.12, 0.3, 2.4), 0.04))   # the fin's cap
+    for sx in (-1, 1):
+        tp = [(0.0, 10.0, 4.4, 0.12, 2.05), (8.2, 12.3, 2.0, 0.1, 2.2)]
+        secs = [[(sx * x, y + v, zl + u) for u, v in airfoil(ch, t)] for x, zl, ch, t, y in tp]
+        if sx < 0: secs = [s[::-1] for s in secs]
+        B.append(loft(secs, sharp=35, name='tailplane'))
+    # aerials, the pitot tubes, the tail's lamp and the top beacon's housing
+    G.append(box((0, 2.4, -6.0), (0.06, 0.6, 0.5), 0.02, rot=rot_x(0.4)))
+    G.append(box((0, -2.25, -2.0), (0.06, 0.45, 0.4), 0.02, rot=rot_x(-0.4)))
+    for sx in (-1, 1): G.append(cyl((sx * 0.9, -0.6, -14.6), (sx * 0.95, -0.6, -15.4), 0.025, 0.02, 6))
+    G.append(cyl((0, 2.2, 1.0), (0, 2.42, 1.0), 0.14, 0.12, 10))
+    part('plane_body', *B); part('plane_glass', *GL); part('plane_gear', *G); part('plane_bay', *BAY)
+    AO['plane_body'] = (2.0, 0.35)
+    # the propeller: four blades round a spinner, in the XY plane about its hub; a little pitch on each blade
+    P = []
+    P.append(loft([ring((0, 0, z), r, r, 2.0, 14, 'z') for z, r in ((-0.85, 0.02), (-0.7, 0.2), (-0.4, 0.34), (0.0, 0.4), (0.15, 0.4))], sharp=None, name='spinner'))
+    for k in range(4):
+        rows = [ring((0, y, 0), a, b, 2.4, 10, 'y') for y, a, b in ((0.3, 0.13, 0.06), (0.9, 0.19, 0.045), (1.6, 0.16, 0.035), (2.02, 0.07, 0.02))]
+        bl = loft(rows, sharp=None, name='blade')
+        at(bl, Matrix.Rotation(math.tau * k / 4, 4, 'Z') @ Matrix.Rotation(0.45, 4, 'Y'))
+        P.append(bl)
+    part('plane_prop', *P)
+
 # ---------------------------------------------------------------- signature props (the curated maps' own details)
 # Props of every size, a few for each biome's character but usable anywhere: lighthouse, windmill, chapel, water tower,
 # ruined arch (large); summit cross, market stall, hay cart, beach hut, rowing boat, wayside shrine (medium); milestone,
@@ -4211,7 +4335,7 @@ BUILDERS = [build_head, build_scarf, build_helmet, build_torso, build_vest, buil
             build_tank, build_wheels, build_jeep, build_heli, build_jeep_b, build_tank_b, build_heli_b,
             build_props, build_oilfield, build_radar, build_cablecar, build_station, build_fort, build_boat,
             build_signature_levels,
-            build_apc, build_apc_b, build_aa, build_aa_b, build_transport, build_transport_b, build_emplacements]
+            build_apc, build_apc_b, build_aa, build_aa_b, build_transport, build_transport_b, build_emplacements, build_plane]
 BUILDERS_ARG = argv[argv.index('--builders') + 1] if '--builders' in argv else None
 KEEP = argv[argv.index('--keep') + 1] if '--keep' in argv else None
 INDEX = argv[argv.index('--index') + 1] if '--index' in argv else None
@@ -4258,6 +4382,8 @@ elif ONLY == 'transport':   # the transport helicopter; the gunship's rotor head
     if PREVIEW: build_heli()
 elif ONLY == 'emplace':
     build_emplacements()
+elif ONLY == 'plane':    # the transport plane of the round start's pass
+    build_plane()
 elif BUILDERS_ARG or INDEX:   # some builders alone (tools/blender/model.js: one mesh rebuilt), or the index of what each makes
     want = BUILDERS_ARG.split(',') if BUILDERS_ARG else [f.__name__ for f in BUILDERS]
     index = {}
@@ -4359,6 +4485,9 @@ if PREVIEW:
                   ('cable_sheaves', (0.5, 0.09, 0.07, 1), Matrix.Translation((6, 9, 0))), ('cable_bullwheel_frame', (0.7, 0.48, 0.08, 1), Matrix.Translation((-6, 0, 0))),
                   ('cable_bullwheel', (0.5, 0.09, 0.07, 1), Matrix.Translation((-6, 0, 0))), ('cable_gantry', (0.7, 0.48, 0.08, 1), Matrix.Translation((0, 6, 6)))],
     }
+    SETS['plane'] = [('plane_body', (0.3, 0.34, 0.22, 1), None), ('plane_glass', (0.1, 0.13, 0.16, 1), None), ('plane_gear', (0.07, 0.07, 0.07, 1), None),
+                     ('plane_bay', (0.12, 0.12, 0.11, 1), None), ('plane_ramp', (0.3, 0.34, 0.22, 1), Matrix.Translation(plane_pt(PLANE_RAMP[0], 30)) @ Matrix.Rotation(PLANE_OPEN[0], 4, 'X')),
+                     ('plane_door', (0.3, 0.34, 0.22, 1), Matrix.Translation(plane_pt(PLANE_RAMP[2], 30)) @ Matrix.Rotation(PLANE_OPEN[1], 4, 'X'))] + [('plane_prop', (0.1, 0.1, 0.1, 1), Matrix.Translation(p)) for p in PLANE_PROPS]
     if ONLY == 'cable': SETS['cable'] = SETS['cable'] + [(n, c, (M or Matrix.Identity(4)) if False else Matrix.Translation((0, 0, -14)) @ (M or Matrix.Identity(4))) for n, c, M in SETS['station']]
     if ONLY == 'signature':  # each signature prop on its own, coloured by part
         SCENE.display.shading.color_type = 'OBJECT'
@@ -4402,9 +4531,11 @@ if PREVIEW:
         lo = Vector((min(q.x for q in pts), min(q.y for q in pts), min(q.z for q in pts))); hi = Vector((max(q.x for q in pts), max(q.y for q in pts), max(q.z for q in pts)))
         c, r = (lo + hi) / 2, (hi - lo).length / 2
         SCENE.render.resolution_x = SCENE.render.resolution_y = 1100
-        for view, d, k in (('a', (-0.75, 0.4, -1.0), 1.0), ('b', (0.8, 0.3, 0.9), 1.0), ('close', (-0.6, 0.35, -1.0), 0.35)):
+        views = (('a', (-0.75, 0.4, -1.0), 1.0), ('b', (0.8, 0.3, 0.9), 1.0), ('close', (-0.6, 0.35, -1.0), 0.35))
+        if ONLY == 'plane': views = views[:2] + (('under', (0.35, -0.45, 1.0), 0.55),)
+        for view, d, k in views:
             for o in COL.objects: o.hide_render = o not in whole
-            d = Vector(d).normalized(); cc = c if view != 'close' or ONLY == 'boat' else Vector((0, 2.2, 0)) if ONLY == 'cable' else Vector((0, 15, 0))
+            d = Vector(d).normalized(); cc = Vector((0, -1, 7)) if view == 'under' else c if view != 'close' or ONLY == 'boat' else Vector((0, 2.2, 0)) if ONLY == 'cable' else Vector((0, 15, 0))
             cam.location = cc + d * r * 2.3 * k
             f = (cc - cam.location).normalized(); rt = f.cross(Vector((0, 1, 0))).normalized(); up = rt.cross(f)
             m = Matrix((rt, up, -f)).transposed().to_4x4(); m.translation = cam.location

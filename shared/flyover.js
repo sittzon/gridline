@@ -1,0 +1,94 @@
+// The transport plane's pass (PASS in constants.js). At a round's start a plane of each side flies in over its HQ,
+// along the line to the other side's HQ and a little to the right of it, holds its height over its drop zone (from
+// just short of its HQ to past the middle) while that side's soldiers may jump from its ramp (AIRDROP_SPAWN, the
+// deploy screen's Airdrop), then banks away to its right, climbing, and leaves.
+//
+// The path is worked out from the map alone (the HQs, the combat area's line and the ground under the way), so the
+// server - where the jumpers leave the ramp - and every client - which draws the plane - agree; only the tick it set out
+// is sent (E.PASS, and WELCOME for one under way). Nothing collides with it, and it can't be shot down.
+import { PASS } from './constants.js';
+
+// -> { team, dur (s, set out to gone), drop: [t0, t1] (s: the ramp open for jumpers), alt, at(t, out) }
+export function passPath(map, team) {
+  const a = map.hqs[team], b = map.hqs[1 - team];
+  let fx = b.x - a.x, fz = b.z - a.z;
+  const D = Math.hypot(fx, fz) || 1;
+  fx /= D; fz /= D;
+  const rx = -fz, rz = fx;                                          // the right of the way (the sim's: yaw 0 looks down -z, right is +x)
+  const ox = a.x + rx * PASS.side, oz = a.z + rz * PASS.side;      // s = 0: abreast of the HQ
+  const bound = (map.playBound ?? map.half) - PASS.inside;
+  const inside = (s) => Math.abs(ox + fx * s) <= bound && Math.abs(oz + fz * s) <= bound;
+  // the drop zone: the run in from `behind` short of the HQ to `dropTo` of the way across, inside the combat area
+  let s0 = -PASS.behind, s1 = D * PASS.dropTo;
+  while (s0 < s1 && !inside(s0)) s0 += 5;
+  while (s1 > s0 && !inside(s1)) s1 -= 5;
+  const sT = D * PASS.dropTo + PASS.runOn, arc = PASS.R * PASS.turn;   // the turn starts at sT and runs `arc` m
+  const total = PASS.lead + sT + arc + PASS.out;
+  const P = { team, fx, fz, rx, rz, ox, oz, sT, arc, alt: 0, dur: total / PASS.speed, drop: [(s0 + PASS.lead) / PASS.speed, (s1 + PASS.lead) / PASS.speed] };
+  if (s1 <= s0) P.drop = [0, -1];   // (no drop zone inside the combat area: the plane flies over, nobody jumps)
+  // its height: `clear` m over the ground anywhere on the way (less what it has climbed by then), `agl` over the drop zone
+  const far = map.hardBound ?? map.half, o = {};
+  let alt = 0;
+  for (let d = 0; d <= total; d += 10) {
+    flat(P, d - PASS.lead, o);
+    if (Math.abs(o.x) > far || Math.abs(o.z) > far) continue;
+    const g = Math.max(0, map.heightAt(o.x, o.z)), s = d - PASS.lead;
+    alt = Math.max(alt, g + PASS.clear - climbed(P, s), s >= s0 && s <= s1 ? g + PASS.agl : 0);
+  }
+  P.alt = alt;
+  P.at = (t, out = {}) => at(P, t, out);
+  return P;
+}
+
+// how far it has climbed s m along the way: from the end of the drop zone's run on, the grade eased in over climbIn m
+function climbed(P, s) {
+  const u = s - (P.sT - PASS.runOn * 0.5);
+  if (u <= 0) return 0;
+  const g = PASS.climb, L = PASS.climbIn;
+  return u < L ? g * u * u / (2 * L) : g * (L / 2 + u - L);
+}
+function grade(P, s) {
+  const u = s - (P.sT - PASS.runOn * 0.5);
+  return u <= 0 ? 0 : PASS.climb * Math.min(1, u / PASS.climbIn);
+}
+
+// the plane's ground track at s m along the way (s = 0 abreast of its HQ): x, z and its heading (hx, hz)
+function flat(P, s, o) {
+  if (s <= P.sT) {
+    o.x = P.ox + P.fx * s; o.z = P.oz + P.fz * s; o.hx = P.fx; o.hz = P.fz; o.u = -1;
+    return o;
+  }
+  const R = PASS.R, u = Math.min(s - P.sT, P.arc), th = u / R, c = Math.cos(th), sn = Math.sin(th);
+  const ax = P.ox + P.fx * P.sT, az = P.oz + P.fz * P.sT;
+  o.x = ax + P.fx * R * sn + P.rx * R * (1 - c); o.z = az + P.fz * R * sn + P.rz * R * (1 - c);
+  o.hx = P.fx * c + P.rx * sn; o.hz = P.fz * c + P.rz * sn; o.u = u;
+  const rest = s - P.sT - P.arc;
+  if (rest > 0) { o.x += o.hx * rest; o.z += o.hz * rest; o.u = P.arc + rest; }
+  return o;
+}
+
+// where it is t s after it set out: x, y, z, yaw / pitch / roll (as a vehicle's, mat4.compose: yaw 0 heads down -z,
+// pitch > 0 nose up, roll < 0 the right wing down - into its right-hand turn) and its velocity
+function at(P, t, o) {
+  const s = t * PASS.speed - PASS.lead;
+  flat(P, s, o);
+  o.y = P.alt + climbed(P, s);
+  const gr = grade(P, s);
+  o.yaw = Math.atan2(-o.hx, -o.hz);
+  o.pitch = Math.atan(gr);
+  const ease = PASS.ease, u = s - P.sT;   // (banking in over the last half of `ease` before the turn and out over the first half after it)
+  o.roll = -PASS.bank * Math.max(0, Math.min(1, (u + ease * 0.5) / ease, (P.arc + ease * 0.5 - u) / ease));
+  o.vx = o.hx * PASS.speed; o.vz = o.hz * PASS.speed; o.vy = gr * PASS.speed;
+  o.t = t;
+  return o;
+}
+
+// where a jumper leaves the ramp at t: the plane's tail, a little under it
+export function rampAt(P, t, out = {}) {
+  const o = P.at(t, out);
+  o.x -= o.hx * PASS.ramp; o.z -= o.hz * PASS.ramp; o.y -= PASS.drop;
+  return o;
+}
+
+// the ramp is open now (t s after it set out)
+export const dropOpen = (P, t) => t >= P.drop[0] && t <= P.drop[1];

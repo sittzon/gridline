@@ -79,6 +79,6 @@ export function gameOptions(r, base) {
     maxPlayers: r.maxPlayers, bots: rulesBots(r), botFill: false, botsFixed: typeof r.bots === 'number',
     botDifficulty: r.botDifficulty / 100,
     dayMinutes: base.dayMinutes, startHour: r.hour ?? base.startHour, weather: r.weather ?? 'dynamic',
-    seedMax: base.seedMax, savedMaps: base.savedMaps,
+    seedMax: base.seedMax, savedMaps: base.savedMaps, airdrop: base.airdrop,
   };
 }

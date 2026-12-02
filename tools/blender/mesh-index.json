@@ -460,5 +460,17 @@
    "emp_tow",
    "emp_tow_tripod"
   ]
+ },
+ "build_plane": {
+  "secs": 8,
+  "meshes": [
+   "plane_bay",
+   "plane_body",
+   "plane_door",
+   "plane_gear",
+   "plane_glass",
+   "plane_prop",
+   "plane_ramp"
+  ]
  }
 }

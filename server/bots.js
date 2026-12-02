@@ -1,7 +1,7 @@
 // Server-side AI soldiers. Bots produce the exact same input structures as human clients,
 // so they go through the same authoritative simulation path (infantry and vehicles).
 import { concealment } from '../shared/grass.js';
-import { BTN, TICK_RATE, FLAG, WEAPONS, weaponIn, CALLOUT, CLASS, ABILITY, KIT, GADGETS, ORDER, BEACON_SPAWN } from '../shared/constants.js';
+import { BTN, TICK_RATE, FLAG, WEAPONS, weaponIn, CALLOUT, CLASS, ABILITY, KIT, GADGETS, ORDER, BEACON_SPAWN, PASS, AIRDROP_SPAWN } from '../shared/constants.js';
 import { KIND } from '../shared/map.js';
 import { eyeHeight } from '../shared/sim.js';
 import { VT, VDEF, seatWorld, distToVehicle, isHeli } from '../shared/vehicles.js';
@@ -273,6 +273,9 @@ export class BotBrain {
   }
 
   chooseSpawn() {
+    const drop = this.g.airdropOpen(this.p.team);
+    if (drop && this.p.spawnChoice === AIRDROP_SPAWN) return;   // (waiting for the plane: keep to it)
+    if (drop && this.p.spawnChoice < 0 && Math.random() < PASS.bots) { this.p.spawnChoice = AIRDROP_SPAWN; return; }   // (a round's first deploy: some jump)
     const pts = this.g.spawnPoints(this.p.team);
     const flagPts = pts.filter((q) => q.id !== 255);
     const pick = flagPts.length && Math.random() < 0.65 ? flagPts[Math.floor(Math.random() * flagPts.length)] : pts[0];

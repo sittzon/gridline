@@ -7,7 +7,7 @@ import { toWorldX, toWorldZ } from '/shared/frames.js';
 let MAP_SIZE = 400, MAP_RES = 160, PLAY_BOUND = 188;
 const GADGET_ICON = { SMOKE: '☁', KIT: '✚', MINE: '◉' };
 import { ribbonBar, medalSvg } from './medals.js';
-import { FLAG, WEAPONS, weaponIn, TEAM_NAMES, KW_NAMES, SQUAD_SPAWN, SQUAD_SIZE, SQUAD_NAMES, CALLOUT, CALLOUT_LABELS, BEACON_SPAWN, MEDALS } from '/shared/constants.js';
+import { FLAG, WEAPONS, weaponIn, TEAM_NAMES, KW_NAMES, SQUAD_SPAWN, SQUAD_SIZE, SQUAD_NAMES, CALLOUT, CALLOUT_LABELS, BEACON_SPAWN, AIRDROP_SPAWN, MEDALS } from '/shared/constants.js';
 import { VDEF } from '/shared/vehicles.js';
 
 const $ = (s) => document.querySelector(s);
@@ -861,13 +861,16 @@ export class Hud {
   // the spawn choices as a list beside the map (the map stays clickable too)
   spawnListDom(g, pts) {
     const key = pts.map((p) => `${p.id}:${p.mate || ''}:${p.contested ? 1 : 0}`).join(',') + '|' + this.selectedSpawn + '|' + g.team;
-    if (this.cache.spawnList === key) return;
-    this.cache.spawnList = key;
+    const drop = pts.find((p) => p.id === AIRDROP_SPAWN), dropText = drop ? (drop.wait > 0.05 ? `IN ${Math.ceil(drop.wait)} S` : 'JUMP NOW') : '';
+    // (the airdrop's countdown is written into its row as it runs: the list rebuilt each second had swallowed clicks)
+    if (this.cache.spawnList === key) { if (drop && this.cache.dropText !== dropText) { this.cache.dropText = dropText; const r = $('#spawnList .drop .ref'); if (r) r.textContent = dropText; } return; }
+    this.cache.spawnList = key; this.cache.dropText = dropText;
     const el = $('#spawnList');
     el.innerHTML = pts.map((p) => {
       const isHq = p.id === 255, f = !isHq && !p.mate ? g.map.flags[p.id] : null;
       const sym = isHq ? 'HQ' : f ? f.name : '';
-      const label = isHq ? 'Headquarters' : f ? (f.title || `Flag ${f.name}`) : p.id === BEACON_SPAWN ? 'Squad beacon' : `On ${p.mate}`;
+      const label = isHq ? 'Headquarters' : f ? (f.title || `Flag ${f.name}`) : p.id === BEACON_SPAWN ? 'Squad beacon' : p.id === AIRDROP_SPAWN ? 'Airdrop' : `On ${p.mate}`;
+      if (p.id === AIRDROP_SPAWN) return `<button data-id="${p.id}" class="drop${p.id === this.selectedSpawn ? ' on' : ''}" style="color:${TEAM_CSS[g.team]}"><span class="sym mate"></span><span style="color:var(--fg)">${label}</span><span class="ref">${dropText}</span></button>`;
       if (p.contested) return `<button data-id="${p.id}" class="${p.id === this.selectedSpawn ? 'on' : ''}" style="color:${TEAM_CSS[g.team]}"><span class="sym">${esc(sym)}</span><span style="color:var(--fg)">${esc(label)}</span><span class="ref" style="color:var(--danger)">CONTESTED</span></button>`;
       return `<button data-id="${p.id}" class="${p.id === this.selectedSpawn ? 'on' : ''}" style="color:${TEAM_CSS[g.team]}"><span class="sym${p.mate ? ' mate' : ''}">${esc(sym)}</span><span style="color:var(--fg)">${esc(label)}</span><span class="ref">${gridRef(p.x, p.z)}</span></button>`;
     }).join('');
@@ -885,6 +888,8 @@ export class Hud {
     g.map.flags.forEach((f, i) => { if (g.flags[i].owner === g.team) pts.push({ id: i, x: f.x, z: f.z, contested: !!g.flags[i].contested }); });
     const beacon = g.marks?.get('beacon');   // (the squad's spawn beacon, while it stands)
     if (beacon) pts.push({ id: BEACON_SPAWN, x: beacon.x, y: beacon.y, z: beacon.z, mate: 'beacon' });
+    const drop = g.airdrop;   // (our side's transport plane, on its way to its drop zone or over it: main.js airdropState)
+    if (drop) pts.push({ id: AIRDROP_SPAWN, x: drop.x, y: g.map.heightAt(drop.x, drop.z), z: drop.z, mate: 'Airdrop', wait: drop.wait });
     for (const o of g.others || g.remote.values()) {
       if (!o.spawnSafe || !o.alive || o.team !== g.team || o.squad !== g.squad || o.veh >= 0 || o.id === g.myId) continue;
       pts.push({ id: SQUAD_SPAWN + o.id, x: o.x, y: o.y, z: o.z, mate: o.name || 'squadmate' });
