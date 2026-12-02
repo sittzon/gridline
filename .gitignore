@@ -17,3 +17,4 @@ history/
 # this server's docker compose settings and secrets
 .env
 docker-compose.override.yml
+telemetry-reports/
