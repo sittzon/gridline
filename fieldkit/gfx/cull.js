@@ -100,25 +100,35 @@ export const diameter = (data, o) => 2 * instanceRadius(data, o);
 // the side of the square an instance covers at most: the root of its two longest axes' product (a 0.6 m sill 5 cm
 // thick counts as 0.17 m, a 1 m cube as 1 m)
 export function shownSize(data, o) {
-  const a = Math.hypot(data[o], data[o + 1], data[o + 2]), b = Math.hypot(data[o + 4], data[o + 5], data[o + 6]), c = Math.hypot(data[o + 8], data[o + 9], data[o + 10]);
+  // (squared lengths, one root at the end: Math.hypot is slow in some engines and this runs per instance per rebuild)
+  const x0 = data[o], x1 = data[o + 1], x2 = data[o + 2], y0 = data[o + 4], y1 = data[o + 5], y2 = data[o + 6], z0 = data[o + 8], z1 = data[o + 9], z2 = data[o + 10];
+  const a = x0 * x0 + x1 * x1 + x2 * x2, b = y0 * y0 + y1 * y1 + y2 * y2, c = z0 * z0 + z1 * z1 + z2 * z2;
   const top = Math.max(a, b, c), mid = a + b + c - top - Math.min(a, b, c);
-  return Math.sqrt(top * mid);
+  return Math.sqrt(Math.sqrt(top * mid));
 }
+// (each instance's sort key packs its size's float32 bits, inverted so larger sorts first, above its index in the cell,
+// into one exactly-held double: a native numeric sort of a Float64Array, no comparator - a comparator sort of a JS array
+// and a subarray per instance were most of a static rebuild's cell step, worst in engines that sort in script)
+const SIZE_BITS = new Float32Array(1), SIZE_U32 = new Uint32Array(SIZE_BITS.buffer), IDX_SPAN = 2 ** 21;
 export function sortCellsBySize(sorted, cells, stride, n, perm = null, measure = diameter) {
   const S = stride, to = perm ? new Int32Array(n) : null;
-  let tmp = new Float32Array(0), idx = [], size = new Float32Array(0);
+  let tmp = new Float32Array(0), keys = new Float64Array(0);
   for (const c of cells) {
     const m = c.n;
-    if (size.length < m) size = new Float32Array(m * 2);
+    if (m > IDX_SPAN) throw new Error('sortCellsBySize: too many instances in one cell');
+    if (keys.length < m) keys = new Float64Array(m * 2);
     if (tmp.length < m * S) tmp = new Float32Array(m * S * 2);
-    idx.length = m;
-    for (let i = 0; i < m; i++) { idx[i] = i; size[i] = measure(sorted, (c.off + i) * S); }
-    idx.sort((a, b) => size[b] - size[a] || a - b);
+    for (let i = 0; i < m; i++) {
+      SIZE_BITS[0] = measure(sorted, (c.off + i) * S);   // (sizes are >= 0: their float32 bits order as the sizes do)
+      keys[i] = (0xffffffff - SIZE_U32[0]) * IDX_SPAN + i;
+    }
+    const ks = keys.subarray(0, m).sort();
     const sizes = c.sizes = new Float32Array(m);
     for (let j = 0; j < m; j++) {
-      const i = idx[j];
-      sizes[j] = size[i];
-      tmp.set(sorted.subarray((c.off + i) * S, (c.off + i + 1) * S), j * S);
+      const k = ks[j], i = k % IDX_SPAN;
+      SIZE_U32[0] = 0xffffffff - (k - i) / IDX_SPAN; sizes[j] = SIZE_BITS[0];
+      const from = (c.off + i) * S, at = j * S;
+      for (let q = 0; q < S; q++) tmp[at + q] = sorted[from + q];
       if (to) to[c.off + i] = c.off + j;
     }
     sorted.set(tmp.subarray(0, m * S), c.off * S);

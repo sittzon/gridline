@@ -1801,9 +1801,10 @@ export class Renderer {
       else if (ng < this.glassSet.capacity) { for (let q = 0; q < S; q++) glass[ng * S + q] = L.inst[o + q]; sl.glass[b.id] = ng; ng++; }
     }
     this.stageMark?.('static.boxes');   // (main.js hands its profiler marks: the parts of a rebuild in BF.prof and telemetry)
-    this.reserveInstances(this.staticBoxes, n + extra.length);
-    this.reserveInstances(this.staticBoxesView, n + extra.length);
-    this.reserveInstances(this.staticShadowView, n + extra.length);
+    { const want = n + extra.length, cap = this.staticBoxes.capacity >= want ? want : Math.ceil(want * 1.1);   // (headroom, as the arrays here: a rebuild a few boxes bigger had reallocated all three buffers)
+      this.reserveInstances(this.staticBoxes, cap);
+      this.reserveInstances(this.staticBoxesView, cap);
+      this.reserveInstances(this.staticShadowView, cap); }
     const nBox = n;
     for (const e of extra) { data.set(e, n * S); n++; }
     // sort into 32 m cells so the frustum test (cullStatic) is per cell and each visible cell is one contiguous copy

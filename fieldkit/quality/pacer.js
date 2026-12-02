@@ -141,8 +141,10 @@ export class Pacer {
     // steady (90 Hz read for a 60 Hz display: 1.5x): the old estimate can't be the refresh - real intervals are whole
     // refreshes - so the same three windows; only to a common display rate of 48 Hz or more, which a busy GPU's pace
     // seldom is (a slow GPU makes refreshes look slow too), and steady or fitted to its grid.
+    // ("A little" is under 10%: up to 1.4x had let a phone GPU-bound at 21-22 ms a frame, its timestamps too jittery
+    // for the grid, re-read its 60 Hz display as 48 or 45.45 Hz in three windows and pace to that, unevenly.)
     const common = est <= 1000 / 48 + 0.01 && RATES.some((hz) => Math.abs(est - 1000 / hz) < 0.01);
-    if (ratio > 1.03 && (ratio < 1.4 || (!isWhole && common && ratio <= 4.2 && (steady || this.fitted)))) { if (++this.slowerSeen >= 3) { this.vsync = est; this.slowerSeen = 0; this.muchSlower = 0; return moved || 'faster'; } }
+    if (ratio > 1.03 && (ratio < 1.1 || (!isWhole && common && ratio <= 4.2 && (steady || this.fitted)))) { if (++this.slowerSeen >= 3) { this.vsync = est; this.slowerSeen = 0; this.muchSlower = 0; return moved || 'faster'; } }
     else this.slowerSeen = 0;
     // A whole multiple slower (2x-4x), steady, window after window (~8 s): the estimate was a glitch - a burst of quick
     // callbacks (a reload, the page shown again) read a 120 Hz display as 240 Hz, and taken by the rule above it

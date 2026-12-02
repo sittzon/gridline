@@ -115,6 +115,16 @@ test('pacer: Safari-like windows on 60 Hz never move it to 90 Hz, and a 60 Hz di
   assert.deepEqual(q.tiers().map(Math.round), [60, 30]);
 });
 
+test('pacer: a phone GPU-bound at ~21 ms a frame, its timestamps jittery, keeps its 60 Hz display', () => {
+  // (as an iPhone reported: intervals of 15-29 ms off any grid, read as 48, 45.45 and 41.67 Hz and paced to that)
+  let seed = 3; const r = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const p = new Pacer();
+  let t = 1000;
+  for (let i = 0; i < 60 * 12; i++) { t += 15 + 14 * (r() + r()) / 2; p.tick(t); }
+  assert.equal(Math.round(1000 / p.vsync), 60);
+  assert.deepEqual(p.tiers().map(Math.round), [60, 30]);
+});
+
 test('meter: 40 fps on 60 Hz alternating one and two refreshes is on time; every frame two refreshes is late', () => {
   const V = 1000 / 60, slot = 25;
   const m = new Meter({ windowMs: 0, minFrames: 1 });
