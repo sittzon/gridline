@@ -147,7 +147,8 @@ export class Game {
     this.wildfire.onBurnt = (it) => this.evAll().u8(E.BURN).u8(it.kind | 4).u16(it.i).u8(it.dur);
     this.vehicles = [...this.map.vehicleSpawns, ...extraVehicleSpawns(this.map)].map((sp, i) => this.makeVehicle(i, sp));   // (the map's own, then the newer ones the server places: vehicle-spots.js)
     this.events = new EventQueue(1024);   // events for everyone
-    this.passes = [];   // the transport planes' passes this round (startPasses): { team, tick0, path, next }
+    this.passes = [];   // the transport planes' passes under way (startPasses): { team, tick0, path, next }
+    this.passesLeft = 0; this.nextPass = 0;   // the round's mid-round passes still to come, and when the next sets out
     if (this.started) this.startPasses();
     this.parked = []; this.parkedIds = new Uint8Array(256);   // this tick's parked tanks and jeeps (findParked)
     this.common = new Writer(4096);
@@ -830,7 +831,7 @@ export class Game {
     }
 
     this.updateProjectiles();
-    if (this.phase === 0) this.updateFlags();
+    if (this.phase === 0) { this.updateFlags(); this.updatePasses(); }
     else if (this.phase === 2) { if (this.phaseTimer > 0 && (this.phaseTimer -= DT) <= 0) this.beginMatch(); }   // the match lobby: waiting, or counting down
     else if (this.vote?.open && this.phaseTimer - DT <= VOTE.closeAt) { this.phaseTimer -= DT; this.closeVote(); }
     else if ((this.phaseTimer -= DT) <= 0) {
@@ -1931,10 +1932,17 @@ export class Game {
 
   // The transport planes (shared/flyover.js): one a side sets out as a round starts, and its side may jump from its ramp
   // while it's over its drop zone (AIRDROP_SPAWN). E.PASS tells everyone when; WELCOME the ones still under way.
-  startPasses() {
+  // startPasses: a round's first, then PASS.extra more while it lasts, each PASS.again s after the one before (updatePasses)
+  startPasses(first = true) {
     if (!this.airdrop) { this.passes = []; return; }
     this.passes = [0, 1].map((team) => ({ team, tick0: this.tick, path: passPath(this.map, team), next: 0 }));
     for (const q of this.passes) this.evAll().u8(E.PASS).u8(q.team).u32(q.tick0);
+    if (first) this.passesLeft = PASS.extra;
+    const [lo, hi] = PASS.again;
+    this.nextPass = this.tick + Math.round((lo + Math.random() * (hi - lo)) * TICK_RATE);
+  }
+  updatePasses() {
+    if (this.airdrop && this.passesLeft > 0 && this.tick >= this.nextPass) { this.passesLeft--; this.startPasses(false); }
   }
   passFor(team) {
     for (const q of this.passes) if (q.team === team && this.tick - q.tick0 <= q.path.dur * TICK_RATE) return q;

@@ -66,3 +66,25 @@ test('the airdrop: jumpers wait for the ramp, leave one at a time and land alive
     assert.ok(!g.airdropOpen(late.team), 'the jump is over');
   } finally { Math.random = random; }
 });
+
+test('mid-round passes: PASS.extra more a round, each PASS.again after the one before', () => {
+  const random = Math.random; Math.random = mulberry32(11);
+  try {
+    const g = new Game({ seed: 1337, bots: 0, log: () => {}, weather: 'clear', airdrop: true });
+    const starts = [g.passes[0].tick0];
+    for (let i = 0; i < 25 * 60 * TICK_RATE; i++) {   // (25 minutes: no players, so the round runs on)
+      g.update();
+      if (g.passes[0]?.tick0 !== starts.at(-1)) starts.push(g.passes[0].tick0);
+    }
+    assert.equal(starts.length, 1 + PASS.extra, `${starts.length} passes`);
+    for (let k = 1; k < starts.length; k++) {
+      const gap = (starts[k] - starts[k - 1]) / TICK_RATE;
+      assert.ok(gap >= PASS.again[0] - 0.1 && gap <= PASS.again[1] + 0.1, `${gap.toFixed(0)} s between passes`);
+    }
+    assert.ok(g.passes.every((q) => q.tick0 === starts.at(-1)), 'both sides fly each one');
+    // a new round starts the count over
+    g.resetRound();
+    assert.equal(g.passesLeft, PASS.extra);
+    assert.equal(g.passes.length, 2);
+  } finally { Math.random = random; }
+});

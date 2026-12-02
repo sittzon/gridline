@@ -67,8 +67,8 @@ export class ShapeWriter {
     b.data[o + 16] = col[0]; b.data[o + 17] = col[1]; b.data[o + 18] = col[2]; b.data[o + 19] = mat;
     b.n++;
   }
-  raw(m, col, mat) {
-    const b = this.buckets[0];
+  raw(m, col, mat, shape = BOX) {   // (shape: the unit primitive m stretches - SHAPE.CYL / CAP run along local Y)
+    const b = this.buckets[shape] || this.bucket(shape);
     if (b.n >= b.cap) return;
     const o = b.n * BOX_STRIDE;
     b.data.set(m, o);

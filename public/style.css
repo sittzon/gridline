@@ -368,6 +368,9 @@ body.chatting #gl { filter: brightness(.88); }
 #spawnList button .sym.mate { border-radius: 50%; border-width: 1px; }
 #spawnList button .ref { margin-left: auto; color: var(--faint); font: 11px var(--mono); }
 #spawnList button.on { border-color: var(--accent); background: rgba(242, 193, 78, .1); }
+#spawnList button.drop.fresh { animation: dropPulse .8s ease-in-out infinite alternate; }   /* (the transport plane coming in: Airdrop, not picked) */
+@keyframes dropPulse { from { border-color: transparent; } to { border-color: var(--accent); background: rgba(242, 193, 78, .14); } }
+#deploy .info.drop { color: var(--accent); font-weight: 700; letter-spacing: .1em; }
 #deployBtn { margin-top: 2px; }
 /* the match lobby (phase 2): the players waiting and the commander's START in place of the spawn points and DEPLOY */
 #deploy.waiting .spawnSect, #deploy.waiting #spawnList, #deploy.waiting #spectateBtn, #deploy.waiting #requestRevive { display: none; }

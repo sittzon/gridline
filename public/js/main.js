@@ -2772,11 +2772,17 @@ function airdropState() {
     return null;
   }
   const o = P.at(clamp(n.t, P.drop[0], P.drop[1]), G.airdrop?.at || {});
-  return (G.airdrop = { x: o.x, y: o.y, z: o.z, wait: Math.max(0, P.drop[0] - n.t), at: o });
+  if (!P.line) { const a = P.at(P.drop[0]), b = P.at(P.drop[1]); P.line = [a.x, a.z, b.x, b.z]; }   // (the drop zone along its track, for the deploy map)
+  return (G.airdrop = { x: o.x, y: o.y, z: o.z, wait: Math.max(0, P.drop[0] - n.t), at: o, line: P.line });
 }
+// the deploy screen's line under the spawn points: our jump's countdown once we've asked for it, else (the plane on its way,
+// another point picked) that it's coming - in the accent colour, as the Airdrop row flashes (hud.spawnListDom)
 function airdropWait() {
-  const a = airdropState();
-  return a && G.deployRequested && G.spawnWant === AIRDROP_SPAWN && a.wait > 0.05 ? `Jumping in ${Math.ceil(a.wait)} s` : undefined;
+  const a = airdropState(), mine = G.deployRequested && G.spawnWant === AIRDROP_SPAWN;
+  const hint = !!a && !G.deployRequested && a.wait > 0.05;
+  if (G.dropHint !== hint) { G.dropHint = hint; hud.el.deployInfo.classList.toggle('drop', hint); }
+  if (a && mine && a.wait > 0.05) return `Jumping in ${Math.ceil(a.wait)} s`;
+  return hint ? `Transport inbound · airdrop in ${Math.ceil(a.wait)} s` : undefined;
 }
 const planePose = {}, planeArgs = {}, planeVel = [0, 0, 0];
 function drawPlanes(eye, dt) {
@@ -2827,22 +2833,23 @@ function drawCanopy(x, y, z, yaw, age, team) {
   for (let i = 0; i < N; i++) {
     const th = (i - (N - 1) / 2) * step, lx = Math.sin(th) * R, ly = (Math.cos(th) - 1) * R;
     const px = x + rx * lx + fx * ahead, py = y + H + ly, pz = z + rz * lx + fz * ahead;
-    mat4.compose(chM, px, py, pz, yaw, -0.12, -th, 2 * R * Math.sin(step / 2) * 1.04, 0.34 * (0.4 + 0.6 * e), chord);
-    dyn.raw(chM, i === (N - 1) / 2 ? MAST_TEAM[team] || CHUTE_COL[0] : CHUTE_COL[i & 1], MAT.CLOTH);
-    if (i === 0 || i === 2 || i === N - 3 || i === N - 1) edge.push([px - rx * Math.sin(th) * 0.17, py - Math.cos(th) * 0.17, pz - rz * Math.sin(th) * 0.17, i < N / 2 ? -1 : 1]);
+    // a cell: 15 cm deep at its nose, thinning to a third of that at the trailing edge (local +z, aft: box's taper)
+    mat4.compose(chM, px, py, pz, yaw, -0.12, -th, 2 * R * Math.sin(step / 2) * 1.04, 0.15 * (0.4 + 0.6 * e), chord);
+    dyn.box(chM, 0, 0, 0, 1, 1, 1, i === (N - 1) / 2 ? MAST_TEAM[team] || CHUTE_COL[0] : CHUTE_COL[i & 1], MAT.CLOTH, SHAPE.BOX, 0, 0.65);
+    if (i === 0 || i === 2 || i === N - 3 || i === N - 1) edge.push([px - rx * Math.sin(th) * 0.07, py - Math.cos(th) * 0.07, pz - rz * Math.sin(th) * 0.07, i < N / 2 ? -1 : 1]);
   }
   // the lines: from the underside of the outer and inner cells, front and back, to the risers at each shoulder
   for (const [ex, ey, ez, side] of edge) for (const fb of [-0.9, 0.9]) {
     chA[0] = ex + fx * fb * 0.5 * chord; chA[1] = ey; chA[2] = ez + fz * fb * 0.5 * chord;
     chB[0] = x + rx * side * 0.27 + fx * 0.55; chB[1] = y + 1.72; chB[2] = z + rz * side * 0.27 + fz * 0.55;   // the riser's handle, held up ahead of the head: in first person the lines come down into the top of the view
-    beam(chA, chB, 0.008, CHUTE_LINE, MAT.CLOTH);
+    rope(chA, chB, 0.005, CHUTE_LINE);
   }
   for (const side of [-1, 1]) {   // the risers' toggles: a short strap and a handle at each
     chA[0] = x + rx * side * 0.27 + fx * 0.55; chA[1] = y + 1.72; chA[2] = z + rz * side * 0.27 + fz * 0.55;
     chB[0] = chA[0] + rx * side * 0.06; chB[1] = chA[1] + 0.32; chB[2] = chA[2] + rz * side * 0.06;
-    beam(chA, chB, 0.012, CHUTE_COL[0], MAT.CLOTH);
-    chB[0] = chA[0]; chB[1] = chA[1] - 0.07; chB[2] = chA[2];
-    beam(chA, chB, 0.02, [0.5, 0.2, 0.1], MAT.CLOTH);
+    rope(chA, chB, 0.0055, CHUTE_LINE);   // (round and fine: square straps read as blocks in the first-person view, a centimetre a pole)
+    chB[0] = chA[0]; chB[1] = chA[1] - 0.08; chB[2] = chA[2];
+    rope(chA, chB, 0.022, [0.5, 0.2, 0.1], MAT.CLOTH, SHAPE.CAP);   // the toggle: a grip to see and hold
   }
 }
 // the soldiers as they were at the replay's moment (drawn in place of the live ones), and us
@@ -2966,7 +2973,17 @@ function onEvents(r) {
         break;
       }
       case E.AID: { const kind = r.u8(), by = r.u8(), n = r.u8(); onAid(kind, by, n); break; }   // help arriving (to us)
-      case E.PASS: { const team = r.u8(), tick0 = r.u32(); if (team < 2) G.passes[team] = { tick0 }; break; }   // a side's transport plane set out (shared/flyover.js: its path is the map's)
+      case E.PASS: {   // a side's transport plane set out (shared/flyover.js: its path is the map's)
+        const team = r.u8(), tick0 = r.u32(); if (team < 2) G.passes[team] = { tick0 };
+        // told in a line of text to those in the battle (ours: when its ramp opens; theirs: that it's coming); on the deploy
+        // screen a cue, and the Airdrop flashes with its countdown (airdropWait)
+        if (team < 2 && G.inGame && !net.spectate) {
+          const n = passAt(team, tick0), lead = n && n.P.drop[1] > n.P.drop[0] ? Math.ceil(n.P.drop[0]) : 0;
+          if (G.alive) hud.chat(null, 0, team === G.team ? (lead ? `Transport inbound · airdrop in ${lead} s` : 'Transport inbound') : 'Enemy transport inbound');
+          else if (team === G.team && lead) { audio.click(1300, 0.3); setTimeout(() => audio.click(1700, 0.3), 140); }
+        }
+        break;
+      }
       case E.MEDAL: { const i = r.u8(); if (G.inGame && !net.spectate) hud.medal(i); break; }   // a medal earned (the toast plays its two notes: hud.onMedalShown)
       case E.SUMMARY: {   // our round in numbers, as it ends (the round-end card)
         G.summary = { score: r.u16(), kills: r.u16(), deaths: r.u16(), heads: r.u8(), bestLife: r.u8(), longest: r.u16(), revives: r.u8(), healed: r.u16(), repaired: r.u16(), captures: r.u8(), vehicles: r.u8(), resupplies: r.u8(), place: r.u8(), medals: r.u16() };
@@ -5319,6 +5336,8 @@ function hqPole(h, t) {
 const MAST_TEAM = [[0.15, 0.27, 0.52], [0.66, 0.26, 0.07]];
 const MAST_RED = [0.6, 0.15, 0.1], MAST_WHITE = [0.8, 0.8, 0.76], segM = new Float32Array(16), mastA = [0, 0, 0], mastB = [0, 0, 0], mastL = [0, 0, 0, 0, 0];
 function beam(p0, p1, th, col, mat = MAT.METAL) { beamMatrix(p0, p1, th, th); dyn.raw(segM, col, mat); }
+// a round line from p0 to p1, th across (shape: SHAPE.CYL, or SHAPE.CAP with rounded ends): cords and straps seen up close
+function rope(p0, p1, th, col, mat = MAT.CLOTH, shape = SHAPE.CYL) { beamMatrix(p0, p1, th, th); dyn.raw(segM, col, mat, shape); }
 // segM = a unit box stretched from p0 to p1 with a thx x thz cross-section (beams, braces, lattice members)
 function beamMatrix(p0, p1, thx, thz, face = null) {   // face: the direction the box's x side should look (else any)
   const dx = p1[0] - p0[0], dy = p1[1] - p0[1], dz = p1[2] - p0[2], L = Math.hypot(dx, dy, dz) || 1e-3;

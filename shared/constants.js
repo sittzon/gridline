@@ -146,9 +146,10 @@ export const BEACON_SPAWN = 99;
 // `ease` m) into a turn of `turn` rad, radius `R`, to its right, climbing to `climb` m a metre over `climbIn` m, and
 // flies `out` m on. While it's over the drop zone its side may deploy from its ramp (`ramp` m behind its middle, `drop`
 // under it; spawn id AIRDROP_SPAWN), one jumper every `every` s, falling free with their parachute armed (CHUTE) and
-// `push` m/s of the plane's way; a bot takes the jump at a round's start `bots` of the time
+// `push` m/s of the plane's way; a dead bot takes the jump `bots` of the time (once a pass)
 export const PASS = { speed: 45, lead: 600, side: 28, behind: 40, dropTo: 0.7, inside: 15, clear: 50, agl: 105, runOn: 60, R: 230, turn: Math.PI / 2,
-  bank: 0.55, ease: 90, climb: 0.14, climbIn: 160, out: 1100, ramp: 13, drop: 1.4, every: 0.3, push: 10, bots: 0.4 };
+  bank: 0.55, ease: 90, climb: 0.14, climbIn: 160, out: 1100, ramp: 13, drop: 1.4, every: 0.3, push: 10, bots: 0.4,
+  extra: 2, again: [240, 420] };   // (and `extra` more passes a round, each `again` s (a random span) after the one before - the round's start or the last)
 export const AIRDROP_SPAWN = 98;
 
 export const RIFLE_HANDLING = { raise: 0.16, magOut: 0.25, magIn: 0.51, seated: 0.72 };

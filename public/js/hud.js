@@ -835,6 +835,23 @@ export class Hud {
       ctx.fillStyle = p.squad === g.squad ? SQUAD_COLOR : TEAM_CSS[g.team]; ctx.strokeStyle = 'rgba(0,0,0,.7)'; ctx.lineWidth = 1.5;
       ctx.beginPath(); ctx.arc(c.x, c.y, 3.5, 0, 7); ctx.fill(); ctx.stroke();
     }
+    // our side's transport plane: its drop zone along its track, dashed, an arrowhead the way it flies
+    const dz = g.airdrop?.line;
+    if (dz) {
+      const a = P(dz[0], g.map.heightAt(dz[0], dz[1]), dz[1]), b = P(dz[2], g.map.heightAt(dz[2], dz[3]), dz[3]);
+      if (a && b) {
+        const sel = this.selectedSpawn === AIRDROP_SPAWN, ang = Math.atan2(b.y - a.y, b.x - a.x);
+        ctx.strokeStyle = sel ? '#fff' : TEAM_CSS[g.team]; ctx.lineWidth = sel ? 3 : 2; ctx.setLineDash([8, 6]);
+        ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke(); ctx.setLineDash([]);
+        ctx.fillStyle = ctx.strokeStyle; ctx.beginPath();
+        ctx.moveTo(b.x + Math.cos(ang) * 9, b.y + Math.sin(ang) * 9);
+        ctx.lineTo(b.x + Math.cos(ang + 2.5) * 9, b.y + Math.sin(ang + 2.5) * 9);
+        ctx.lineTo(b.x + Math.cos(ang - 2.5) * 9, b.y + Math.sin(ang - 2.5) * 9); ctx.fill();
+        ctx.font = '700 10px system-ui'; ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(0,0,0,.7)';
+        const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2 - 12;
+        ctx.strokeText('DROP ZONE', mx, my); ctx.fillStyle = '#fff'; ctx.fillText('DROP ZONE', mx, my);
+      }
+    }
     // spawn choices (pulsing ring on the selected one)
     this.deployPts = [];
     const pulse = 0.5 + 0.5 * Math.sin(performance.now() / 220);
@@ -863,14 +880,20 @@ export class Hud {
     const key = pts.map((p) => `${p.id}:${p.mate || ''}:${p.contested ? 1 : 0}`).join(',') + '|' + this.selectedSpawn + '|' + g.team;
     const drop = pts.find((p) => p.id === AIRDROP_SPAWN), dropText = drop ? (drop.wait > 0.05 ? `IN ${Math.ceil(drop.wait)} S` : 'JUMP NOW') : '';
     // (the airdrop's countdown is written into its row as it runs: the list rebuilt each second had swallowed clicks)
-    if (this.cache.spawnList === key) { if (drop && this.cache.dropText !== dropText) { this.cache.dropText = dropText; const r = $('#spawnList .drop .ref'); if (r) r.textContent = dropText; } return; }
+    const fresh = !!drop && drop.wait > 0.05 && this.selectedSpawn !== AIRDROP_SPAWN;   // (flashing while the plane comes in and it isn't picked)
+    if (this.cache.spawnList === key) {
+      if (drop && this.cache.dropText !== dropText) { this.cache.dropText = dropText; const r = $('#spawnList .drop .ref'); if (r) r.textContent = dropText; }
+      if (this.cache.dropFresh !== fresh) { this.cache.dropFresh = fresh; $('#spawnList .drop')?.classList.toggle('fresh', fresh); }
+      return;
+    }
+    this.cache.dropFresh = fresh;
     this.cache.spawnList = key; this.cache.dropText = dropText;
     const el = $('#spawnList');
     el.innerHTML = pts.map((p) => {
       const isHq = p.id === 255, f = !isHq && !p.mate ? g.map.flags[p.id] : null;
       const sym = isHq ? 'HQ' : f ? f.name : '';
       const label = isHq ? 'Headquarters' : f ? (f.title || `Flag ${f.name}`) : p.id === BEACON_SPAWN ? 'Squad beacon' : p.id === AIRDROP_SPAWN ? 'Airdrop' : `On ${p.mate}`;
-      if (p.id === AIRDROP_SPAWN) return `<button data-id="${p.id}" class="drop${p.id === this.selectedSpawn ? ' on' : ''}" style="color:${TEAM_CSS[g.team]}"><span class="sym mate"></span><span style="color:var(--fg)">${label}</span><span class="ref">${dropText}</span></button>`;
+      if (p.id === AIRDROP_SPAWN) return `<button data-id="${p.id}" class="drop${p.id === this.selectedSpawn ? ' on' : ''}${fresh ? ' fresh' : ''}" style="color:${TEAM_CSS[g.team]}"><span class="sym mate"></span><span style="color:var(--fg)">${label}</span><span class="ref">${dropText}</span></button>`;
       if (p.contested) return `<button data-id="${p.id}" class="${p.id === this.selectedSpawn ? 'on' : ''}" style="color:${TEAM_CSS[g.team]}"><span class="sym">${esc(sym)}</span><span style="color:var(--fg)">${esc(label)}</span><span class="ref" style="color:var(--danger)">CONTESTED</span></button>`;
       return `<button data-id="${p.id}" class="${p.id === this.selectedSpawn ? 'on' : ''}" style="color:${TEAM_CSS[g.team]}"><span class="sym${p.mate ? ' mate' : ''}">${esc(sym)}</span><span style="color:var(--fg)">${esc(label)}</span><span class="ref">${gridRef(p.x, p.z)}</span></button>`;
     }).join('');
