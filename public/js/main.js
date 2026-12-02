@@ -572,7 +572,7 @@ let extraStatic = [];
 // keep their value, checkboxes on unless switched off. Film grain keeps its own key (gl.grain).
 const POST_FX = [
   ['fxAa', 'aa', 'select'], ['fxGrade', 'grade', 'select'], ['fxSharpen', 'sharpen'], ['fxBloom', 'bloom'], ['fxDirt', 'dirt'], ['fxRays', 'rays'],
-  ['fxFlare', 'flare'], ['fxVignette', 'vignette'], ['fxLens', 'lens'], ['fxDistort', 'distort'], ['fxAberr', 'aberr'], ['fxMini', 'mini'],
+  ['fxFlare', 'flare'], ['fxVignette', 'vignette'], ['fxMotion', 'motion'], ['fxLens', 'lens'], ['fxDistort', 'distort'], ['fxAberr', 'aberr'], ['fxMini', 'mini'],
 ];
 const POST_CHOICES = { aa: ['both', 'fxaa', 'msaa', 'off'], grade: ['gritty', 'vivid', 'neutral'] };   // (the first is the default)
 function postFxStored() {
@@ -4476,6 +4476,10 @@ function frameBody(now) {
       suppress: G.alive ? G.suppress : 0, heat: settings.post.distort ? heatU : null, shocks: settings.post.distort ? shockU : null,
       mini: settings.post.mini && spectating && !window.BF?.camOverride ? 1 - smoothstep(0, 1, G.lobbyK || 0) : 0,   // (the title's tilt-shift, faded out on the way up to the lobby's map)
       grain: settings.grain ? 1 : 0,
+      // edge motion blur: none through a scope, over the overview maps or under the title's tilt-shift; the clear
+      // middle narrows while sprinting on foot
+      motion: G.scoped || (G.overhead || 0) > 0.01 || (spectating && !window.BF?.camOverride && (G.lobbyK || 0) < 1 && settings.post.mini) ? 0 : 1,
+      run: G.alive && !inVeh ? G.sprintT || 0 : 0,
     },
   };
   // a benchmark's back-to-back frames (renderer.benchRepeat, bench.js): the same frame drawn that many times in a row

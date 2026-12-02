@@ -146,7 +146,8 @@ export const QUALITY = {
   medium: { scale: 0.85, msaa: 2, shadow: 2048, softShadow: true, grass: 120, grassNear: 80, maxDpr: 1.5, bloomLevels: 5, rays: 32, rain: 3000, treeDist: 320, bushDist: 100, lodDist: 45, clouds: 768, smoothGround: true },
   high: { scale: 1.0, msaa: 4, shadow: 2048, softShadow: true, grass: 190, grassNear: 120, maxDpr: 2, bloomLevels: 6, rays: 44, rain: 6000, treeDist: 420, bushDist: 150, lodDist: 65, clouds: 1024, smoothGround: true },   // smoothGround: the smooth patch of ground round the camera (updateSmoothPatch; off on low)
 };
-export const POST_DEFAULTS = { aa: 'both', grade: 'gritty', sharpen: true, bloom: true, dirt: true, rays: true, flare: true, vignette: true };
+const ID4 = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+export const POST_DEFAULTS = { aa: 'both', grade: 'gritty', motion: true, sharpen: true, bloom: true, dirt: true, rays: true, flare: true, vignette: true };
 const MAX_BLOOM_LEVELS = Math.max(...Object.values(QUALITY).map((q) => q.bloomLevels));
 
 // Relief: with auto resolution, when even the lowest render scale can't hold the frame rate (or lowering it didn't
@@ -713,6 +714,29 @@ export class Renderer {
   withPost(q) {
     if (this.postFx && (this.postFx.aa === 'fxaa' || this.postFx.aa === 'off')) q.msaa = 0;
     return q;
+  }
+  // Motion blur's view of the camera (COMPOSITE_FS uReproj / uMotion): the turn since the last frame as a matrix from
+  // this frame's screen to that one's (both cameras with their position taken out, so it holds at any depth), and
+  // the speed ahead for the radial streak. A cut (a jump of over 4 m or 0.35 rad in a frame, a stalled frame, a new
+  // size) blurs nothing. Shutter: 1/90 s of motion, so the smear is the same length at any frame rate.
+  motionFrame(f) {
+    const M = this.motion ||= { rot: mat4.create(), prev: mat4.create(), inv: mat4.create(), reproj: mat4.create(), pos: new Float32Array(3), fwd: new Float32Array(3), has: false, k: 0, radial: 0, aspect: 0 };
+    const v = this.view, R = M.rot, dt = f.dt || 0;
+    R.set(v); R[12] = 0; R[13] = 0; R[14] = 0;
+    mat4.multiply(R, this.proj, R);
+    const fx = -v[2], fy = -v[6], fz = -v[10], p = this.camPos;   // (the view's forward, -z, in the world)
+    const dx = p[0] - M.pos[0], dy = p[1] - M.pos[1], dz = p[2] - M.pos[2];
+    const turn = Math.acos(Math.max(-1, Math.min(1, fx * M.fwd[0] + fy * M.fwd[1] + fz * M.fwd[2])));
+    const aspect = this.w / this.h;
+    const ok = M.has && dt > 1e-4 && dt < 0.1 && turn < 0.35 && dx * dx + dy * dy + dz * dz < 16 && aspect === M.aspect;
+    M.k = 0; M.radial = 0;
+    if (ok && mat4.invert(M.inv, R)) {
+      mat4.multiply(M.reproj, M.prev, M.inv);
+      const shutter = (1 / 90) / dt;
+      M.k = Math.min(1, shutter);
+      M.radial = Math.min(0.03, Math.abs(dx * fx + dy * fy + dz * fz) / dt * 0.0018);   // (from the speed: the same at any frame rate; a sprint ~0.012, the edge's streak half that)
+    }
+    M.prev.set(R); M.pos.set(p); M.fwd[0] = fx; M.fwd[1] = fy; M.fwd[2] = fz; M.has = true; M.aspect = aspect;
   }
   // the preset in use (the chosen one, or the overview's) with the current relief level on top
   applyQuality() {
@@ -2730,6 +2754,7 @@ export class Renderer {
       mat4.invert(this.invViewProj, this.viewProj);
       this.camPos.set(dc.pos);
     }
+    this.motionFrame(f);
     const cr = (this.camRight ||= new Float32Array(3)), cu = (this.camUp ||= new Float32Array(3));
     cr[0] = this.view[0]; cr[1] = this.view[4]; cr[2] = this.view[8]; cu[0] = this.view[1]; cu[1] = this.view[5]; cu[2] = this.view[9];
 
@@ -3312,6 +3337,10 @@ export class Renderer {
     P.comp.i('uSunVis', 3).i('uRays', 2).v3('uRayCol', rayK > 0.01 ? rayCol : [0, 0, 0]).v4('uSunFlare', [su, sv, fk, 0]).v2('uTexel', 1 / this.w, 1 / this.h).f('uSharpen', sharpen);
     P.comp.f('uFxaa', PX.aa === 'both' || PX.aa === 'fxaa' ? 1 : 0).i('uGrade', PX.grade === 'gritty' ? 1 : PX.grade === 'neutral' ? 0 : 2)
       .f('uClarity', PX.grade === 'vivid' ? 0.3 : 0).f('uDirt', PX.dirt ? 1 : 0).f('uVignette', PX.vignette ? (PX.grade === 'vivid' ? 0.8 : 1) : 0);
+    // motion blur: post.motion 0..1 (0 off: the setting, a scope, the overview); post.run 0..1 narrows the clear middle
+    const MB = this.motion, mk = PX.motion && MB ? (post.motion ?? 1) : 0, run = post.run || 0;
+    // sprinting: twice the turn's smear, 2.5x the streak ahead, and the clear middle narrower (55% -> 32% of the half-screen)
+    P.comp.m4('uReproj', MB ? MB.reproj : ID4).v4('uMotion', [MB ? MB.k * mk * (1 + run) : 0, MB ? MB.radial * mk * (1 + 1.5 * run) : 0, 0.55 - 0.23 * run, 1.15 - 0.25 * run]);
     gl.uniform4fv(P.comp.u('uHeat[0]'), post.heat || ZERO24); gl.uniform4fv(P.comp.u('uShock[0]'), post.shocks || ZERO12);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     if (sk.composite2) gl.drawArrays(gl.TRIANGLES, 0, 3);   // BF.bench(): drawn twice, the difference is its cost (it can't be left out: it's what the readback waits on)

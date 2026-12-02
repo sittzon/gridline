@@ -2714,6 +2714,9 @@ uniform int uGrade;        // colour grade: 0 neutral (the tone curve alone), 1 
 uniform float uClarity;    // local contrast (vivid): mid-sized detail lifted against a blurred surround
 uniform float uDirt;       // lens dirt lit up by bloom: 1 on
 uniform float uVignette;   // the darkened corners: 1 on
+uniform mat4 uReproj;      // motion blur: this frame's screen (at infinity) to the last frame's, the camera's turn alone
+uniform vec4 uMotion;      // x: the turn's share of a frame's motion blurred (shutter), y: radial streak (forward speed),
+                           // z, w: the clear middle's edge and where the blur is full, in half screens from the centre
 out vec4 o;
 // each target's share of its texture and the furthest uv inside it (see DOWN_FS): reads stay in the part drawn
 uniform vec4 uSceneVp, uBloomVp, uRaysVp;   // xy: scale, zw: the clamp (1 - half a texel)
@@ -2834,6 +2837,26 @@ void main(){
     vec2 r1 = uTexel * vec2(5.0, 2.0), r2 = uTexel * vec2(-2.0, 5.0);
     float lb = (fxLuma(tScene(uv + r1).rgb) + fxLuma(tScene(uv - r1).rgb) + fxLuma(tScene(uv + r2).rgb) + fxLuma(tScene(uv - r2).rgb)) * 0.25;
     c *= clamp(pow((fxLuma(c) + 0.004) / (lb + 0.004), uClarity), 0.8, 1.25);
+  }
+  if (!uCompositeLite && uMotion.x + uMotion.y > 0.0) {
+    // motion blur at the screen's edges: each pixel smeared along the way its part of the view moved since the last
+    // frame - the camera's turn (uReproj: depth doesn't matter for a turn) and a streak out from the centre for speed
+    // ahead - fading to nothing in the middle, where the player aims. Eight taps centred on the pixel, their start
+    // jittered per pixel (the grain hides the dither); capped at 3% of the screen.
+    vec2 q = vUV * 2.0 - 1.0;
+    float w = smoothstep(uMotion.z, uMotion.w, length(q));
+    if (w > 0.0) {
+      vec4 pp = uReproj * vec4(q, 1.0, 1.0);
+      vec2 vel = (pp.w > 1e-4 ? (q - pp.xy / pp.w) * 0.5 * uMotion.x : vec2(0.0)) + (vUV - 0.5) * uMotion.y;
+      float L = length(vel);
+      if (L > 0.03) vel *= 0.03 / L;
+      vel *= w;
+      if (dot(vel / uTexel, vel / uTexel) > 2.25) {   // over 1.5 pixels long
+        vec3 acc = vec3(0.0); float j = h(gl_FragCoord.xy);
+        for (int i = 0; i < 8; i++) acc += max(tScene(uv + vel * ((float(i) + j) / 8.0 - 0.5)).rgb, vec3(0.0));
+        c = acc * 0.125;
+      }
+    }
   }
   if (uRayCol.r + uRayCol.g + uRayCol.b > 0.0) {
     // shafts, slightly blurred on the way up from their low resolution
