@@ -219,7 +219,7 @@ export function measure(parts) {
 // an asset's meshes measured together (as the lab puts them together: props, weapons, the jeep wheel) or each alone
 // (vehicles, structures, the legacy soldier: the lab lays those out in a row, so pieces of different meshes aren't
 // compared)
-export const together = (asset) => asset.kind === 'prop' || asset.kind === 'weapon' || asset.id === 'veh:wheel';
+export const together = (asset) => asset.kind === 'prop' || asset.kind === 'weapon' || asset.kind === 'show' || asset.id === 'veh:wheel';
 export function measureMeshes(pk, names, level = 0, joined = true) {
   if (joined || names.length < 2) return measure(assemble(pk, names, level));
   const rs = names.map((n) => measure(assemble(pk, [n], level))).filter((r) => r.pieces.length);

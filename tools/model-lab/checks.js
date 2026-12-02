@@ -40,9 +40,11 @@ const GROUPS = [
   ['weapon', 'vgrip', 'Vertical grip', /^att_vgrip(_|$)/], ['weapon', 'agrip', 'Angled grip', /^att_agrip(_|$)/], ['weapon', 'supp', 'Suppressor', /^att_supp(_|$)/],
   ['struct', 'oil', 'Oil field', /^(derrick|pumpjack|oil_tank|pipe_)/], ['struct', 'radar', 'Radar station', /^(radar|radome)/],
   ['struct', 'cable', 'Cable car', /^(gondola|cable_)/], ['struct', 'fort', 'Fort', /^fort_/],
+  // the showpieces: the round start's transport plane (writePlane) and the archipelago's carrier (writeCarrier) with its jet
+  ['show', 'plane', 'Transport plane', /^plane_/], ['show', 'jet', 'Carrier jet', /^carrier_jet(_|$)/], ['show', 'carrier', 'Aircraft carrier', /^carrier_/],
   ['legacy', 'soldier', 'Primitive soldier parts', /^(head|scarf|helmet|torso|vest|thigh|shin|uarm|farm|boot|hand_grip|hand_fore)$/],
 ];
-const TRI_BUDGET = { veh: 60000, weapon: 12000, struct: 40000, prop: 8000, legacy: 20000 };   // a whole asset at full detail
+const TRI_BUDGET = { veh: 60000, weapon: 12000, struct: 40000, prop: 8000, legacy: 20000, show: 50000 };   // a whole asset at full detail
 const NO_LODS_OVER = 1500;   // a mesh this heavy with no _l1 / _l2 is drawn whole at any distance
 
 const r2 = (v) => Math.round(v * 100) / 100, pct = (v) => `${Math.round(v * 100)}%`;

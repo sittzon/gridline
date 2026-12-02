@@ -10,7 +10,7 @@
 import { MESH, PROP_LOOK, MAT, SHAPE } from '/js/renderer.js';
 import { mat4 } from '/fieldkit/core/math.js';
 import { weaponLook } from '/js/models.js';
-import { PART_SCALE, partAt } from '/lab/parts.js';
+import { PART_SCALE, PART_EXTRA, partAt } from '/lab/parts.js';
 import { lathe } from '/fieldkit/gfx/geometry.js';
 import { CLASS_NAMES, FACTIONS, WEAPONS, PRIMARIES, OPTICS, GRIPS, MUZZLES, attByte, primaryWith, PLAYER } from '/shared/constants.js';
 import { VDEF, hullBoxes } from '/shared/vehicles.js';
@@ -22,12 +22,13 @@ const until = (cond) => new Promise((done) => { const t = setInterval(() => { if
 const el = (tag, props = {}, parent = null, kids = []) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); parent?.append(e); return e; };
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
-const KINDS = [['char', 'Characters'], ['clip', 'Animations'], ['veh', 'Vehicles'], ['weapon', 'Weapons'], ['prop', 'Props'], ['struct', 'Structures'], ['legacy', 'Legacy']];
+const KINDS = [['char', 'Characters'], ['clip', 'Animations'], ['veh', 'Vehicles'], ['weapon', 'Weapons'], ['prop', 'Props'], ['struct', 'Structures'], ['show', 'Showpieces'], ['legacy', 'Legacy']];
 const VEH = { tank: [0, 0], tankb: [0, 1], jeep: [1, 0], jeepb: [1, 1], heli: [2, 0], helib: [2, 1], boat: [4, 0],
   apc: [5, 0], apcb: [5, 1], aa: [6, 0], aab: [6, 1], theli: [7, 0], thelib: [7, 1], hmg: [8, 0], tow: [9, 0] };   // [type (VT), make]
 const TAGS = ['looks right', 'proportions', 'silhouette', 'shading / normals', 'texture', 'colour', 'LOD pop', 'LOD holes', 'too heavy', 'clipping', 'animation pop', 'foot sliding', 'loop seam', 'pose', 'scale'];
 const LIGHTS = { noon: null, morning: { time: 8, cloud: 0.2 }, evening: { time: 18.6, cloud: 0.25 }, overcast: { time: 13, cloud: 0.95 }, night: { time: 23.5, cloud: 0.1 } };
 const LOD_COL = ['#5fe676', '#ffd127', '#ff4d38'];
+const DIST_MAX = 900;   // (the camera's farthest: a 310 m carrier wants ~400 m to frame it, more to see it small)
 // ---------------- state
 const S = {
   assets: [], notes: {}, kind: 'char', id: null, filter: '',
@@ -214,6 +215,10 @@ const isPrim = (a) => a?.id === 'legacy:soldier';
 const soldierish = (a) => a.kind === 'char' || a.kind === 'clip' || isPrim(a);
 let primOn = false;   // (BF.primitiveSoldiers set by the lab, taken off again when another asset is picked)
 const lodsOf = (a) => (S.lod === 'row' ? [0, 1, 2] : [S.lod === 'auto' ? (S.ortho ? 0 : null) : S.lod]);   // (ortho: full detail - the camera is far off, the asset as big as up close, and it's for lining parts up)
+const SHOW_LOOK = [[/^plane_(body|ramp|door)$/, [0.19, 0.21, 0.15], MAT.ARMOR], [/^plane_(gear|prop)$/, [0.07, 0.07, 0.065], MAT.METAL], [/^plane_bay$/, [0.07, 0.07, 0.065], MAT.RUBBER],
+  [/^carrier_(hull|island)$/, [0.24, 0.255, 0.27], MAT.PAINT, 0.3], [/^carrier_deck$/, [0.08, 0.08, 0.09], MAT.RUBBER], [/^carrier_marks$/, [0.78, 0.78, 0.74], MAT.PAINT, 0.4],
+  [/^carrier_(boot|gear)$/, [0.07, 0.07, 0.065], MAT.METAL], [/^carrier_jet$/, [0.48, 0.5, 0.52], MAT.PAINT, 0.2], [/^carrier_jet_dark$/, [0.07, 0.07, 0.065], MAT.METAL],
+  [/^carrier_jet_glass$/, [0.32, 0.27, 0.12], MAT.GLASS]];
 function meshCol(name, base) {
   const look = PROP_LOOK[base];
   if (look) {
@@ -221,6 +226,8 @@ function meshCol(name, base) {
     const w = (look.with || []).find(([n]) => n === name);
     if (w) return { col: w[1], mat: w[2], wear: 0 };
   }
+  const sl = SHOW_LOOK.find(([re]) => re.test(name));   // (the showpieces in the game's colours: writePlane / writeCarrier in models.js)
+  if (sl) return { col: sl[1], mat: sl[2], wear: sl[3] || 0 };
   if (/glass|radome/.test(name)) return { col: [0.5, 0.58, 0.6], mat: MAT.GLASS };
   if (/water/.test(name)) return { col: [0.05, 0.07, 0.07], mat: MAT.WATER };
   if (/tyre|rubber/.test(name)) return { col: [0.08, 0.08, 0.08], mat: MAT.RUBBER };
@@ -234,7 +241,7 @@ function meshCol(name, base) {
 // where the asset's meshes go (assembled round one origin, or laid out in a row), its box and how big it is
 function layout(a) {
   const parts = a.parts || [];
-  const together = a.kind === 'prop' || a.kind === 'weapon' || a.id === 'veh:wheel';
+  const together = a.kind === 'prop' || a.kind === 'weapon' || a.kind === 'show' || a.id === 'veh:wheel';
   let x = 0;
   const placed = parts.map((p) => {
     if (together) return { p, dx: 0 };
@@ -297,12 +304,14 @@ function frame(now) {
       for (const { p, dx } of L.placed) {
         const auto = lod ?? propLevel(p, ox, oy, oz);
         const shape = MESH[p.name + ['', '_l1', '_l2'][auto]] ?? MESH[p.name];
-        const m = mat4.create();
         mat4.compose(tmpM, ox, oy - L.lo[1], oz, yaw, 0, 0, 1, 1, 1);
-        const ps = PART_SCALE[p.name] || [1, 1, 1], j = partAt(p.name) || [0, 0, 0, 0, 0, 0];
-        mat4.compose(m, dx + j[0], j[1], j[2], j[3], j[4], j[5], ps[0], ps[1], ps[2]);
-        mat4.multiply(m, tmpM, m);
-        meshes.push({ shape, m, ...meshCol(p.name, base), name: p.name, lod: auto });
+        const ps = PART_SCALE[p.name] || [1, 1, 1], col = meshCol(p.name, base);
+        for (const j of [partAt(p.name) || [0, 0, 0, 0, 0, 0], ...(PART_EXTRA[p.name] || [])]) {   // (a part the game draws more than once: each copy)
+          const m = mat4.create();
+          mat4.compose(m, dx + j[0], j[1], j[2], j[3], j[4], j[5], ps[0], ps[1], ps[2]);
+          mat4.multiply(m, tmpM, m);
+          meshes.push({ shape, m, ...col, name: p.name, lod: auto });
+        }
       }
     }
   });
@@ -638,7 +647,7 @@ function drawBar() {
   bar.querySelectorAll('[data-lod]').forEach((b) => b.onclick = () => setLod(b.dataset.lod === 'auto' || b.dataset.lod === 'row' ? b.dataset.lod : +b.dataset.lod));
   bar.querySelectorAll('[data-k]').forEach((b) => b.onchange = () => { S[b.dataset.k] = b.checked; if (b.dataset.k === 'bare') drawBar(); if (b.dataset.k === 'plate' || b.dataset.k === 'hitboxes') try { localStorage.setItem(`gl.lab.${b.dataset.k}`, S[b.dataset.k] ? '1' : '0'); } catch { /* no storage */ } applyToggles(); });
   const on = (sel, ev, fn) => { const e = bar.querySelector(sel); if (e) e.addEventListener(ev, () => fn(e)); };
-  on('.dist', 'input', (e) => { S.cam.dist = exp(log(0.8) + (+e.value / 1000) * (log(400) - log(0.8))); });
+  on('.dist', 'input', (e) => { S.cam.dist = exp(log(0.8) + (+e.value / 1000) * (log(DIST_MAX) - log(0.8))); });
   on('.spin', 'input', (e) => { S.spin = +e.value / 100 * 1.2; });
   on('.front', 'click', () => { S.spin = 0; S.turn = 0; S.cam.yaw = 0; S.cam.pitch = -0.12; S.view = null; syncHash(); drawBar(); });
   on('.fit', 'click', fit);
@@ -682,7 +691,7 @@ function setLod(v) {
   if (v === 'row' && !wasRow) { S.cam.yaw = 0.3; S.cam.pitch = -0.2; }
   drawBar(); if (wasRow !== (v === 'row')) fit();
 }
-function syncDist() { const d = bar.querySelector('.dist'); if (d) d.value = round((log(S.cam.dist) - log(0.8)) / (log(400) - log(0.8)) * 1000); }
+function syncDist() { const d = bar.querySelector('.dist'); if (d) d.value = round((log(S.cam.dist) - log(0.8)) / (log(DIST_MAX) - log(0.8)) * 1000); }
 // what the renderer leaves out (renderer.skip, the benchmark's switches): on the map, the grass and trees as asked; in
 // the studio, the whole world - ground, the land beyond, water, buildings, props, trees, grass, decals, the battle's own
 // vehicles and weather - so the asset stands alone on its platform in empty space under the bare sky (its gradient is
@@ -791,7 +800,7 @@ view.addEventListener('pointermove', (e) => {
 });
 view.addEventListener('pointerup', () => { drag = null; });
 view.addEventListener('contextmenu', (e) => e.preventDefault());
-view.addEventListener('wheel', (e) => { e.preventDefault(); S.cam.dist = max(0.6, min(400, S.cam.dist * exp(e.deltaY * 0.0015))); syncDist(); }, { passive: false });
+view.addEventListener('wheel', (e) => { e.preventDefault(); S.cam.dist = max(0.6, min(DIST_MAX, S.cam.dist * exp(e.deltaY * 0.0015))); syncDist(); }, { passive: false });
 addEventListener('keydown', (e) => {   // (capture: the game's own input stops keys from going further)
   if (e.target.closest?.('textarea, input, select')) return;
   const a = asset(), C = a && BF.chars.CHARS.clips[clipOf(a)];

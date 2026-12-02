@@ -9,5 +9,10 @@ export const PART_SCALE = { hub: [0.6, 0.6, 0.98] };
 // parts the game draws on a joint of their own (models.js: the magazines at their wells, a loaded rocket in the
 // launcher's muzzle): [x, y, z, yaw, pitch, roll] from the weapon's origin, so a weapon shows assembled as it's held
 const RIFLE_MAG = [0, -0.08, -0.068, 0, 0.2, 0], GUN_MAG = [0, -0.08, -0.068, 0, 0.05, 0], ROCKET_IN = [0, 0, -0.3, 0, 0, 0];
-export const partAt = (name) => (name === 'mag' || name === 'mag_round' ? RIFLE_MAG : name === 'gun_pistol_mag' ? [0, -0.04, 0.062, 0, -0.3, 0]
+// the transport plane (models.js PLANE): the ramp and its door shown open on their hinges (the hold seen through), a
+// propeller at the first engine (PART_EXTRA: the other three)
+const PLANE_AT = { plane_ramp: [0, -1.96, 4.8, 0, 0.36, 0], plane_door: [0, 0.976, 13, 0, 0.42, 0], plane_prop: [-10, 1.32, -6.7, 0, 0, 0] };
+// more copies of a part, where the game draws it more than once: [[x, y, z, yaw, pitch, roll], ...]
+export const PART_EXTRA = { plane_prop: [[-5, 1.32, -6.7, 0, 0, 0.7], [5, 1.32, -6.7, 0, 0, 1.4], [10, 1.32, -6.7, 0, 0, 2.1]] };
+export const partAt = (name) => PLANE_AT[name] || (name === 'mag' || name === 'mag_round' ? RIFLE_MAG : name === 'gun_pistol_mag' ? [0, -0.04, 0.062, 0, -0.3, 0]
   : /^gun_[a-z]+_mag(_brass)?$/.test(name) ? GUN_MAG : name === 'rocket' || name === 'rocket_tip' ? ROCKET_IN : null);
