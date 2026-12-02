@@ -2951,7 +2951,11 @@ function drawChutes(dt) {
   const s = G.pred;
   if (G.inGame && G.alive && s.alive && s.chute === 2 && s.veh < 0) {
     G.chuteYaw = lerpAngle(G.chuteYaw ?? input.yaw, input.yaw, Math.min(1, dt * 1.2));
-    drawCanopy(s.x, s.y, s.z, G.chuteYaw, G.time - (G.chuteAt ?? -9), G.team);
+    // where the camera has us (infantryEye: between the last two ticks, plus the error being absorbed), not the
+    // predicted tick itself: falling at 5-24 m/s, the tick's own position put the canopy a different fraction of a
+    // tick off the eye every frame, and the lines and handles in view shook
+    const a = clamp(G.acc / DT, 0, 1), p = G.prev;
+    drawCanopy(lerp(p.x, s.x, a) + G.visOff[0], lerp(p.y, s.y, a) + G.visOff[1], lerp(p.z, s.z, a) + G.visOff[2], G.chuteYaw, G.time - (G.chuteAt ?? -9), G.team);
   }
   for (const d of window.BF?.debugChutes || []) {   // (dev: BF.debugChutes = [{ x, y, z, yaw, team, at }] - at: G.time it opened, else open)
     if (d.at === undefined) d.at = -99;
