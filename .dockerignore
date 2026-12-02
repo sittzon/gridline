@@ -9,3 +9,4 @@ maps/*.glproject
 telemetry
 **/.DS_Store
 history
+.env
