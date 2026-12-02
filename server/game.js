@@ -34,7 +34,7 @@ const MAX_SPECTATORS = 32;
 // clock second kicked. A real flood is still cut off within seconds.
 const MSG_RATE = 200, MSG_BURST = 1000;
 const OFFER_SECS = 20;
-const HELI_CRASH = 6;   // m/s into the ground (or water) that blows up a helicopter nobody is flying
+const HELI_CRASH = { hurt: 6, wreck: 14 };   // m/s into the ground (or water), nobody flying it: from hurt it's damaged (more the harder), from wreck (a ~10 m drop) it blows up
 const VOTE = { options: 3, closeAt: 5 };   // the next-map vote: up to this many maps, closed this many seconds before the round-end card ends   // a player offered match command has this long to answer
 // spawning: keep this far from enemies (m) and out of sight of those within `seen`; a squadmate is only spawnable
 // with no enemy within mateNear and none within mateSeen able to see them
@@ -1006,9 +1006,10 @@ export class Game {
       }
       if (out.length) { settleStructures(this.map, out); this.onDestroyed(out); }
     }
-    if (unpiloted && isHeli(v.type) && ev.impact > HELI_CRASH) {   // nobody flying it: it hits and blows up at once
+    if (unpiloted && isHeli(v.type) && ev.impact > HELI_CRASH.hurt) {   // nobody flying it: a hard drop blows it up, a short one hurts it
       const by = this.tick - v.lastDamageTick < 30 * TICK_RATE ? this.players.get(v.lastAttacker) || null : null;
-      this.damageVehicle(v, v.hp + 1, by, KW.WRECK, true);
+      const D = VDEF[v.type], k = (ev.impact - HELI_CRASH.hurt) / (HELI_CRASH.wreck - HELI_CRASH.hurt);
+      this.damageVehicle(v, k >= 1 ? v.hp + 1 : k * k * D.hp * 0.7, by, KW.WRECK, true);
       return;
     }
     if (ev.impact > (VDEF[v.type].ground ? 15 : 9)) {

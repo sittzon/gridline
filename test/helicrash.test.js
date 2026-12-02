@@ -31,7 +31,7 @@ test('a helicopter its pilot bailed out of blows up on hitting the ground', () =
   seconds(game, 0.2);
   const heli = game.vehicles.find((v) => v.type === VT.HELI && v.alive);
   const hp = heli.hp;
-  Object.assign(heli, { y: game.map.heightAt(heli.x, heli.z) + 12, vx: 0, vy: 0, vz: 0, onGround: 0 });
+  Object.assign(heli, { y: game.map.heightAt(heli.x, heli.z) + 14, vx: 0, vy: 0, vz: 0, onGround: 0 });
   let t = 0;
   while (heli.alive && t++ < 6 * TICK_RATE) game.update();
   assert.ok(!game.vehicles[heli.id].alive, `wrecked (hp was ${hp})`);
@@ -46,4 +46,15 @@ test('a helicopter sitting on open water is lost after a few seconds', () => {
   Object.assign(heli, { x, z, y: WATER_LEVEL, vx: 0, vy: 0, vz: 0, onGround: 1 });
   seconds(game, 4);
   assert.ok(!game.vehicles[heli.id].alive);
+});
+
+test('a short drop with nobody flying only damages a helicopter', () => {
+  const game = new Game({ seed: 1337, bots: 0, log: () => {}, weather: 'clear' });
+  seconds(game, 0.2);
+  const heli = game.vehicles.find((v) => v.type === VT.HELI && v.alive);
+  const hp = heli.hp;
+  Object.assign(heli, { y: game.map.heightAt(heli.x, heli.z) + 4, vx: 0, vy: 0, vz: 0, onGround: 0 });
+  seconds(game, 2);
+  const v = game.vehicles[heli.id];
+  assert.ok(v === heli && v.alive && v.hp < hp, `damaged, not wrecked (${Math.round(v.hp)} of ${hp})`);
 });
