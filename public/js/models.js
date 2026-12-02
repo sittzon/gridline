@@ -1618,3 +1618,44 @@ export function writePlane(w, o) {
   if (!FAR) w.box(R, 0, 2.1, 14.95, 0.12, 0.12, 0.12, NAV_W, MAT.EMISSIVE, SPH);
   if (o.beacon) { w.box(R, 0, 2.48, 1.0, 0.2, 0.14, 0.2, TAIL, MAT.EMISSIVE, SPH); w.box(R, 0, -2.3, 1.0, 0.2, 0.14, 0.2, TAIL, MAT.EMISSIVE, SPH); }
 }
+
+// The aircraft carrier out on the archipelago's sea (shared/carrier.js; build_carrier in build_models.py) and its jets:
+// parked on deck at CARRIER_PARKED ([x, z, yaw] in the hull's frame), one at a time on the catapult (carrierJet)
+export const CARRIER_PARKED = [[24, 58, 0.9], [24, 74, 0.9], [24, 90, 0.9], [23, -124, 0.7], [23, -108, 0.7], [-17, -120, -0.7]];
+const HAZE = [0.24, 0.255, 0.27], DECKG = [0.08, 0.08, 0.09], MARKW = [0.78, 0.78, 0.74], JETG = [0.48, 0.5, 0.52], BURN = [4, 2.2, 0.8];
+const cM = mat4.create();
+// LANDMARK: its instances' info, so the box shader gives it half the haze (a painted part's is -(1 + its wear))
+const LANDMARK = -1;
+// o: { x, y, z, yaw, pitch, roll, lod, lights (night: deck-edge and navigation lamps) }
+export function writeCarrier(w, o) {
+  LODK = o.lod; FAR = LODK >= 2;
+  const R = vRoot;
+  mat4.compose(R, o.x, o.y, o.z, o.yaw, o.pitch, o.roll, 1, 1, 1);
+  if (MESH.carrier_hull === undefined) { w.box(R, 0, 9, 0, 46, 20, 300, HAZE, MAT.PAINT, BOX, 0, 0, -1.3); return; }   // (the models not loaded yet)
+  w.box(R, 0, 0, 0, 1, 1, 1, HAZE, MAT.PAINT, lm('carrier_hull'), 0, 0, -1.3);
+  if (!FAR) w.box(R, 0, 0, 0, 1, 1, 1, DARK, MAT.PAINT, lm('carrier_boot'), 0, 0, LANDMARK);
+  w.box(R, 0, 0, 0, 1, 1, 1, DECKG, MAT.RUBBER, lm('carrier_deck'), 0, 0, LANDMARK);   // (non-skid: matte, as the patrol boat's; MAT.DECK is planks)
+  w.box(R, 0, 0, 0, 1, 1, 1, MARKW, MAT.PAINT, lm('carrier_marks'), 0, 0, -1.4);
+  w.box(R, 0, 0, 0, 1, 1, 1, HAZE, MAT.PAINT, lm('carrier_island'), 0, 0, -1.25);
+  w.box(R, 0, 0, 0, 1, 1, 1, DARK, MAT.METAL, lm('carrier_gear'), 0, 0, LANDMARK);
+  w.box(R, 0, 0, 0, 1, 1, 1, GLASSC, MAT.GLASS, lm('carrier_glass'), 0, 0, LANDMARK);
+  const jl = Math.max(1, o.lod);   // (a 17 m jet ~300 m off: never the full one)
+  for (const [px, pz, py] of CARRIER_PARKED) { joint(cM, R, px, 19.6, pz, py, 0, 0); writeJetAt(w, cM, jl, 0); }
+  if (o.lights) {   // the deck's edge lamps, the mast's, red and green on the island
+    for (let z = -140; z <= 140; z += 40) for (const x of [-30, 30]) w.box(R, x * (z > 0 && x < 0 ? 1.3 : 1), 19.8, z, 0.5, 0.3, 0.5, [2.4, 2.2, 1.6], MAT.EMISSIVE, SPH);
+    w.box(R, 31, 65.8, 22, 0.6, 0.6, 0.6, NAV_W, MAT.EMISSIVE, SPH);
+    w.box(R, 26, 43, 22, 0.5, 0.5, 0.5, NAV_R, MAT.EMISSIVE, SPH); w.box(R, 35, 43, 22, 0.5, 0.5, 0.5, NAV_G, MAT.EMISSIVE, SPH);
+  }
+}
+function writeJetAt(w, M, lod, burner) {
+  LODK = lod; FAR = lod >= 2;
+  w.box(M, 0, 0, 0, 1, 1, 1, JETG, MAT.PAINT, lm('carrier_jet'), 0, 0, -1.2);
+  w.box(M, 0, 0, 0, 1, 1, 1, DARK, MAT.METAL, lm('carrier_jet_dark'), 0, 0, LANDMARK);
+  if (!FAR) w.box(M, 0, 0, 0, 1, 1, 1, [0.32, 0.27, 0.12], MAT.GLASS, lm('carrier_jet_glass'), 0, 0, LANDMARK);
+  if (burner > 0) for (const sx of [-0.55, 0.55]) w.box(M, sx, 1.95, 8.6 + burner * 0.8, 0.8 * burner, 0.8 * burner, 1.6 + burner * 2.2, BURN, MAT.EMISSIVE, SPH);   // afterburners
+}
+// j: carrierJet's pose; burner 0..1
+export function writeCarrierJet(w, j, lod, burner) {
+  mat4.compose(cM, j.x, j.y, j.z, j.yaw, j.pitch, j.roll, 1, 1, 1);
+  writeJetAt(w, cM, lod, burner);
+}

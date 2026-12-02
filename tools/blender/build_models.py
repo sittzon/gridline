@@ -284,7 +284,7 @@ def bake_ao(verts, idx, dist, strength):
 LOD_PREFIX = ('jeep', 'tank', 'heli', 'boat', 'tyre', 'hub', 'rifle', 'launcher', 'mag', 'gun_', 'att_',
               'fort_', 'derrick', 'oil_tank', 'pumpjack', 'pipe_', 'radar', 'radome',
               'gondola', 'cable_',   # (the cable cars: a cabin ~3k triangles, a pylon's sheaves and crosshead ~1k, drawn to 600 m)
-              'apc', 'aa', 'theli', 'emp_', 'plane')   # (the transport plane; the IFV, the mobile AA gun's turret, the transport helicopter, the emplacements)
+              'apc', 'aa', 'theli', 'emp_', 'plane', 'carrier')   # (the transport plane, the carrier; the IFV, the mobile AA gun's turret, the transport helicopter, the emplacements)
 LOD_RATIO = (0.3, 0.07)
 # props too ('wire' builds its own levels; the renderer picks a prop's level by its size on screen, PROP_LOD_PX): seen from an HQ or a hilltop,
 # 100-140k of a frame's ~185k prop triangles were wire coils, rubble, wrecks, rocks and crates over 120 m off
@@ -4042,6 +4042,125 @@ def build_plane():
         P.append(bl)
     part('plane_prop', *P)
 
+# ---------------------------------------------------------------- the aircraft carrier (the archipelago's horizon)
+CARRIER_DECK = 19.6   # the flight deck's top (shared/carrier.js CARRIER_CAT[1])
+
+def build_carrier():
+    """CV-9: a nuclear aircraft carrier (~310 m, flight deck ~78 m across) steaming past the archipelago out at sea
+    (shared/carrier.js), never nearer than ~280 m to any camera, so detail goes into the silhouette: the hull's flare and
+    bow, the angled deck's overhang, the island with its mast and radars, sponsons, elevators, deck markings. One mesh per
+    surface: hull (haze grey paint), boot (the dark band at the waterline), deck (the flight deck's dark non-skid,
+    elevators), marks (white lines), island (grey superstructure), gear (dark: hangar openings, catapult tracks, mast
+    and radars, guns), glass (the bridge's windows). Game coordinates: -Z the bow, the waterline y 0 amidships, the
+    flight deck's top at CARRIER_DECK. And the jet it launches (carrier_jet_*), its origin on its wheels' contact."""
+    H, BT, DK, MK, IS, G, GL = [], [], [], [], [], [], []
+    # the hull: sections (z, keel y, half-beam at the bilge, at the waterline, at the top 18 m up)
+    ST = [(-151, -0.5, 0.2, 0.3, 7), (-146, -4, 1.5, 3, 11), (-138, -8, 4, 7, 15), (-125, -10.5, 8, 11.5, 19), (-105, -11, 12.5, 15.5, 22),
+          (-75, -11, 17, 19, 24), (-40, -11, 18.8, 20, 24.5), (60, -11, 18.8, 20, 24.5), (100, -10.8, 17.5, 19.6, 24.3), (128, -9.5, 14.5, 18, 23.8), (146, -6, 10, 15.5, 23)]
+    def sec(k, b, w, t):
+        right = [(b * 0.55, k), (b, k + 2.6), (w, 0.0), (w + (t - w) * 0.45, 9.0), (t, 18.4)]
+        return [(0.0, k)] + right + [(-x, y) for x, y in reversed(right)]
+    # (stations eased in between the given ones, so the bow and stern curve rather than facet)
+    fine = []
+    for (z0, *p0), (z1, *p1) in zip(ST, ST[1:]):
+        n = 1 if z1 - z0 > 30 else 3
+        for j in range(n):
+            f = j / n; e = f * f * (3 - 2 * f) if n > 1 else f
+            fine.append((z0 + (z1 - z0) * f, *[a + (b_ - a) * e for a, b_ in zip(p0, p1)]))
+    fine.append(ST[-1])
+    H.append(poly_loft([(z, sec(k, b, w, t)) for z, k, b, w, t in fine], 50, 'hull'))
+    # the boot topping: a dark band round the waterline, a hair proud of the hull
+    def band(y0, y1):
+        rows = []
+        for z, k, b, w, t in ST[1:]:
+            def hb(y):   # the hull's half-beam at y (between the bilge, the waterline and the 9 m point)
+                if y <= 0: return b + (w - b) * (y - (k + 2.6)) / (-(k + 2.6))
+                return w + ((w + (t - w) * 0.45) - w) * y / 9.0
+            rows.append([(hb(y0) + 0.06, y0, z), (hb(y1) + 0.06, y1, z), (-hb(y1) - 0.06, y1, z), (-hb(y0) - 0.06, y0, z)])
+        return loft(rows, cap0=False, cap1=False, closed=False, sharp=None)
+    BT.append(band(-1.2, 1.4))
+    # the flight deck: one slab in plan, the angled deck's overhang to port, the island's sponson to starboard
+    plan = [(12, -159), (21, -146), (29, -122), (33, -92), (36, -60), (36, 72), (32, 96), (30, 150), (-24, 153), (-36, 128), (-41, 70), (-41, 18),
+            (-37, -8), (-31, -48), (-26, -92), (-21, -128), (-15, -150), (-12, -159)]
+    DK.append(plate([(x, z) for x, z in plan], 'y', 18.0, CARRIER_DECK, 0.0, 30))
+    H.append(plate([(x * 1.004, z * 1.002) for x, z in plan], 'y', 17.2, 18.05, 0.0, 30))   # (the deck's grey edge under the dark top)
+    # the deck-edge elevators: platforms out over the side, the hangar's openings behind them
+    for (x0, x1, z0, z1) in ((36, 53, -50, -30), (34, 51, 104, 122), (-41, -58, 96, 114)):
+        DK.append(box(((x0 + x1) / 2, CARRIER_DECK - 0.7, (z0 + z1) / 2), (abs(x1 - x0), 1.2, z1 - z0), 0.08))
+        sx = 1 if x0 > 0 else -1
+        G.append(box((sx * 24.2, 12.0, (z0 + z1) / 2), (0.5, 9.0, z1 - z0 - 2)))
+    # sponsons under the deck's overhang: the wedges that carry it
+    for (x, z0, z1) in ((-32, 20, 120), (31, -55, 70)):
+        sx = 1 if x > 0 else -1
+        H.append(poly_loft([(z, [(sx * 20.5, 9.0), (x, 17.3), (sx * 20.5, 17.3)]) for z in (z0, z0 + 10, z1 - 10, z1)], 30, 'sponson'))
+    # the island: stacked blocks with a bridge band of windows, then the mast with its radars
+    for (cx, cy, cz, sx_, sy, sz) in ((30.5, CARRIER_DECK + 5, 24, 9, 10, 36), (30.6, CARRIER_DECK + 13.5, 23, 8.4, 7, 31),
+                                     (30.6, CARRIER_DECK + 18, 20, 8.8, 4, 23), (30.8, CARRIER_DECK + 22.5, 23, 7.2, 5, 17)):
+        IS.append(box((cx, cy, cz), (sx_, sy, sz), 0.12))
+    GL.append(box((30.6, CARRIER_DECK + 18.3, 20), (8.95, 1.6, 23.15), 0.04))           # the bridge's windows, all round
+    GL.append(box((30.6, CARRIER_DECK + 14.2, 23), (8.55, 1.0, 31.15), 0.03))           # flight control's
+    for z, h in ((17, 4.5), (28, 3.6)):                                                  # the flat radar faces on the island's corners
+        for sx in (-1, 1):
+            G.append(box((30.6 + sx * 4.25, CARRIER_DECK + 9, z), (0.3, h, 3.6), 0.05))
+    G.append(cyl((31, CARRIER_DECK + 25, 22), (31, CARRIER_DECK + 40, 22), 1.0, 0.45, 8))  # the mast
+    for y, w in ((32, 9), (37, 6)): G.append(box((31, CARRIER_DECK + y, 22), (0.35, 0.35, w), 0.0))   # its yards
+    G.append(cyl((31, CARRIER_DECK + 40, 22), (31, CARRIER_DECK + 46, 22), 0.15, 0.05, 6))   # the whip on top
+    G.append(at(box((0, 0, 0), (0.4, 2.2, 6.5), 0.1), Matrix.Translation((31, CARRIER_DECK + 29.5, 25)) @ Matrix.Rotation(0.25, 4, 'Z')))   # the turning search radar's array
+    G.append(uvsphere((31, CARRIER_DECK + 34.5, 19.5), (1.3, 1.3, 1.3), 12, 7))          # a radome
+    G.append(cyl((30.8, CARRIER_DECK + 25, 31), (30.8, CARRIER_DECK + 28, 31), 1.4, 1.2, 10))   # an aft lattice's base
+    G.append(uvsphere((30.8, CARRIER_DECK + 28.6, 31), (1.0, 1.0, 1.0), 10, 6))
+    # close-in guns and missile launchers on sponsons round the deck's edge
+    for x, z, y in ((31, -100, 16.5), (-25, -112, 16.5), (24, 146, 16.5), (-31, 139, 16.5)):
+        sx = 1 if x > 0 else -1
+        H.append(box((x + sx * 1.5, y - 0.6, z), (6, 1.2, 6), 0.1))
+        G.append(cyl((x + sx * 1.5, y, z), (x + sx * 1.5, y + 1.6, z), 1.2, 1.1, 10))
+        G.append(uvsphere((x + sx * 1.5, y + 2.6, z), (1.0, 1.5, 1.0), 10, 6))
+        G.append(cyl((x + sx * 1.5, y + 2.0, z - 0.4), (x + sx * 1.5, y + 2.0, z - 2.8), 0.12, 0.1, 6))
+    # catapult tracks: two on the bow, two in the angled deck's waist (dark slots)
+    for x0, z0, x1, z1 in ((7, -52, 7, -150), (-7, -50, -7, -148), (-18, 20, -30, -60), (-26, 40, -37, -20)):
+        G.append(box(((x0 + x1) / 2, CARRIER_DECK + 0.02, (z0 + z1) / 2), (0.7, 0.06, math.hypot(x1 - x0, z1 - z0)), 0.0, rot=rot_y(math.atan2(x1 - x0, z1 - z0))))
+    # the deck's white lines: the angled deck's edges and its dashed centreline, the bow's centreline, the deck's edge
+    def line(x0, z0, x1, z1, w=0.5, dash=0):
+        L = math.hypot(x1 - x0, z1 - z0); a = math.atan2(x1 - x0, z1 - z0)
+        n = max(1, int(L / dash)) if dash else 1
+        for k in range(n):
+            if dash and k % 2: continue
+            f0, f1 = k / n, (k + 1) / n
+            MK.append(box((x0 + (x1 - x0) * (f0 + f1) / 2, CARRIER_DECK + 0.03, z0 + (z1 - z0) * (f0 + f1) / 2), (w, 0.06, L * (f1 - f0)), 0.0, rot=rot_y(a)))
+    ang = math.radians(9)
+    for off in (-12, 12):   # the landing area's edges, 9 degrees off the ship's axis
+        x0, z0 = -6 + off * math.cos(ang), 145 + off * math.sin(ang)
+        line(x0, z0, x0 - math.sin(ang) * 170, z0 - math.cos(ang) * 170, 0.6)
+    line(-6, 145, -6 - math.sin(ang) * 175, 145 - math.cos(ang) * 175, 0.9, 6)   # its dashed centreline
+    line(0, -150, 0, -60, 0.5, 5)
+    line(-10, 150, 28, 150, 0.8)
+    for x, z in ((33.5, -58), (33.5, 70)): line(x, z, x, z - 120 if z > 0 else z - 60, 0.4)
+    part('carrier_hull', *H); part('carrier_boot', *BT); part('carrier_deck', *DK); part('carrier_marks', *MK)
+    part('carrier_island', *IS); part('carrier_gear', *G); part('carrier_glass', *GL)
+    AO['carrier_hull'] = (8.0, 0.3); AO['carrier_island'] = (4.0, 0.35)
+
+    # the jet: a twin-finned naval fighter, ~17 m long, 12 m span; origin under it on the deck, nose -z
+    JB, JG, JD = [], [], []
+    st = [(-8.6, 0.05, 0.05, 1.85, 2.0), (-7.8, 0.38, 0.38, 1.85, 2.0), (-6.2, 0.62, 0.68, 1.95, 2.2), (-4.6, 0.75, 0.8, 2.0, 2.3),
+          (-3.0, 1.35, 0.82, 1.95, 2.6), (0.0, 1.45, 0.8, 1.95, 2.8), (4.5, 1.3, 0.72, 2.0, 2.6), (7.6, 1.1, 0.55, 2.0, 2.4)]
+    JB.append(loft([ring((0, y, z), a, b, n, 16, 'z') for z, a, b, y, n in st], sharp=None, name='jet'))
+    for sx in (-1, 1):
+        secs = [[(sx * x, y + v, zl + u) for u, v in airfoil(ch, t, 6)] for x, zl, ch, t, y in ((1.2, -3.2, 7.0, 0.05, 1.95), (6.0, 1.4, 2.4, 0.04, 2.05))]
+        if sx < 0: secs = [s[::-1] for s in secs]
+        JB.append(loft(secs, sharp=35))
+        secs = [[(sx * x, y + v, zl + u) for u, v in airfoil(ch, t, 5)] for x, zl, ch, t, y in ((1.0, 4.6, 3.4, 0.05, 1.85), (3.8, 6.6, 1.4, 0.04, 1.85))]
+        if sx < 0: secs = [s[::-1] for s in secs]
+        JB.append(loft(secs, sharp=35))
+        fin = [[(sx * 1.0 + v + sx * 0.0, y, zl + u) for u, v in airfoil(ch, t, 5)] for y, zl, ch, t in ((2.6, 3.2, 3.6, 0.06), (4.9, 5.8, 1.6, 0.05))]
+        fn = loft(fin, sharp=35); at(fn, Matrix.Translation((sx * 1.0, 2.6, 0)) @ Matrix.Rotation(-sx * 0.35, 4, 'Z') @ Matrix.Translation((-sx * 1.0, -2.6, 0)))
+        JB.append(fn)
+        JD.append(cyl((sx * 0.55, 1.95, 7.4), (sx * 0.55, 1.95, 8.3), 0.5, 0.48, 12))          # the nozzles
+        JD.append(box((sx * 1.05, 1.75, -3.0), (0.6, 0.75, 0.15), 0.02))                         # the intakes' mouths
+        JD.append(box((sx * 1.5, 0.75, 0.6), (0.12, 1.4, 0.12), 0.0)); JD.append(cyl((sx * 1.5, 0.35, 0.3), (sx * 1.5, 0.35, 0.9), 0.35, None, 10))   # main gear
+    JD.append(box((0, 0.8, -5.8), (0.12, 1.4, 0.12), 0.0)); JD.append(cyl((-0.15, 0.3, -5.8), (0.15, 0.3, -5.8), 0.28, None, 10))
+    JG.append(uvsphere((0, 2.65, -4.9), (0.55, 0.45, 1.6), 14, 8))                               # the canopy
+    part('carrier_jet', *JB); part('carrier_jet_dark', *JD); part('carrier_jet_glass', *JG)
+
 # ---------------------------------------------------------------- signature props (the curated maps' own details)
 # Props of every size, a few for each biome's character but usable anywhere: lighthouse, windmill, chapel, water tower,
 # ruined arch (large); summit cross, market stall, hay cart, beach hut, rowing boat, wayside shrine (medium); milestone,
@@ -4335,7 +4454,7 @@ BUILDERS = [build_head, build_scarf, build_helmet, build_torso, build_vest, buil
             build_tank, build_wheels, build_jeep, build_heli, build_jeep_b, build_tank_b, build_heli_b,
             build_props, build_oilfield, build_radar, build_cablecar, build_station, build_fort, build_boat,
             build_signature_levels,
-            build_apc, build_apc_b, build_aa, build_aa_b, build_transport, build_transport_b, build_emplacements, build_plane]
+            build_apc, build_apc_b, build_aa, build_aa_b, build_transport, build_transport_b, build_emplacements, build_plane, build_carrier]
 BUILDERS_ARG = argv[argv.index('--builders') + 1] if '--builders' in argv else None
 KEEP = argv[argv.index('--keep') + 1] if '--keep' in argv else None
 INDEX = argv[argv.index('--index') + 1] if '--index' in argv else None
@@ -4384,6 +4503,8 @@ elif ONLY == 'emplace':
     build_emplacements()
 elif ONLY == 'plane':    # the transport plane of the round start's pass
     build_plane()
+elif ONLY == 'carrier':  # the aircraft carrier and its jet
+    build_carrier()
 elif BUILDERS_ARG or INDEX:   # some builders alone (tools/blender/model.js: one mesh rebuilt), or the index of what each makes
     want = BUILDERS_ARG.split(',') if BUILDERS_ARG else [f.__name__ for f in BUILDERS]
     index = {}
@@ -4488,6 +4609,10 @@ if PREVIEW:
     SETS['plane'] = [('plane_body', (0.3, 0.34, 0.22, 1), None), ('plane_glass', (0.1, 0.13, 0.16, 1), None), ('plane_gear', (0.07, 0.07, 0.07, 1), None),
                      ('plane_bay', (0.12, 0.12, 0.11, 1), None), ('plane_ramp', (0.3, 0.34, 0.22, 1), Matrix.Translation(plane_pt(PLANE_RAMP[0], 30)) @ Matrix.Rotation(PLANE_OPEN[0], 4, 'X')),
                      ('plane_door', (0.3, 0.34, 0.22, 1), Matrix.Translation(plane_pt(PLANE_RAMP[2], 30)) @ Matrix.Rotation(PLANE_OPEN[1], 4, 'X'))] + [('plane_prop', (0.1, 0.1, 0.1, 1), Matrix.Translation(p)) for p in PLANE_PROPS]
+    SETS['carrier'] = [('carrier_hull', (0.42, 0.44, 0.46, 1), None), ('carrier_boot', (0.08, 0.08, 0.08, 1), None), ('carrier_deck', (0.17, 0.17, 0.18, 1), None),
+                       ('carrier_marks', (0.9, 0.9, 0.88, 1), None), ('carrier_island', (0.45, 0.47, 0.49, 1), None), ('carrier_gear', (0.08, 0.08, 0.09, 1), None),
+                       ('carrier_glass', (0.1, 0.13, 0.16, 1), None)] + [(n, c, Matrix.Translation((x, CARRIER_DECK, z)) @ Matrix.Rotation(a, 4, 'Y')) for x, z, a in ((24, -100, 0.8), (24, -82, 0.8), (-20, 60, -0.6))
+                       for n, c in (('carrier_jet', (0.5, 0.52, 0.54, 1)), ('carrier_jet_dark', (0.08, 0.08, 0.08, 1)), ('carrier_jet_glass', (0.3, 0.25, 0.1, 1)))]
     if ONLY == 'cable': SETS['cable'] = SETS['cable'] + [(n, c, (M or Matrix.Identity(4)) if False else Matrix.Translation((0, 0, -14)) @ (M or Matrix.Identity(4))) for n, c, M in SETS['station']]
     if ONLY == 'signature':  # each signature prop on its own, coloured by part
         SCENE.display.shading.color_type = 'OBJECT'
@@ -4539,7 +4664,7 @@ if PREVIEW:
             cam.location = cc + d * r * 2.3 * k
             f = (cc - cam.location).normalized(); rt = f.cross(Vector((0, 1, 0))).normalized(); up = rt.cross(f)
             m = Matrix((rt, up, -f)).transposed().to_4x4(); m.translation = cam.location
-            cam.matrix_world = m; cam.data.clip_start = 0.05; cam.data.clip_end = 300
+            cam.matrix_world = m; cam.data.clip_start = 0.05; cam.data.clip_end = max(300, r * 8)
             SCENE.render.filepath = os.path.join(PREVIEW, f'{ONLY}_set_{view}.png')
             bpy.ops.render.render(write_still=True)
         for o in whole: bpy.data.objects.remove(o)

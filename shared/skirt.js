@@ -401,3 +401,16 @@ export function buildSkirt(D, farAt = null) {
   }
   return sk;
 }
+
+// The ground as the renderer draws it out past the skirt (its ring's wide loops, buildSkirtRing / skirtHeights in
+// renderer.js): the skirt's edge straight in toward the middle, eased over 600 m to a level - the sea floor on the
+// archipelago, else about the edge's mean. Inside the skirt it is the map's own. mean: the skirt edge's mean height
+// (the renderer works it out from its ring's outer loop; 0 will do on the archipelago, where it isn't used)
+export function farGround(map, x, z, mean = 0) {
+  const half = map.half, W = map.skirt?.width ?? 0, E = half + W;
+  const d = Math.max(Math.abs(x), Math.abs(z)) - half;
+  if (d <= W) return map.heightAt(x, z);
+  const level = biome(map.biome).terrain?.islands ? -12 : Math.max(1.5, mean * 0.8);
+  const k = E / (d + half), t = smoothstep(W, W + 600, d);
+  return map.heightAt(x * k, z * k) * (1 - t) + level * t;
+}

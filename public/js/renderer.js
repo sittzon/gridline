@@ -11,6 +11,7 @@ import { matrixToWorld, turnCode, toLocalX, toLocalZ } from '/shared/frames.js';
 // the current level's size and grid (map.size, map.res: levels can differ in size); set when the map is
 let MAP_SIZE = 400, MAP_RES = 160;
 import { biome } from '/shared/biomes.js';
+import { farGround } from '/shared/skirt.js';
 import { Program, glContext, makePrograms, startPrograms, takeEarly, programsReady, whenEarlyReady } from '/fieldkit/gfx/program.js';
 import { cubeGeometry, cylGeometry, sphereGeometry, capsuleGeometry, domeGeometry, pillowGeometry } from '/fieldkit/gfx/geometry.js';
 import { GpuTimer } from '/fieldkit/gfx/gputimer.js';
@@ -1371,13 +1372,7 @@ export class Renderer {
     let mean = 0;
     for (const v of outer.idx) mean += map.heightAt(V[v * 6], V[v * 6 + 2]);
     mean /= outer.idx.length;
-    const sea = !!biome(map.biome).terrain?.islands, level = sea ? -12 : Math.max(1.5, mean * 0.8);
-    const hAt = (x, z) => {
-      const d = Math.max(Math.abs(x), Math.abs(z)) - half;
-      if (d <= W) return map.heightAt(x, z);
-      const k = E / (d + half), t = smoothstep(W, W + 600, d);   // (the skirt's edge straight in toward the middle)
-      return map.heightAt(x * k, z * k) * (1 - t) + level * t;
-    };
+    const hAt = (x, z) => farGround(map, x, z, mean);   // (shared/skirt.js: the skirt's edge straight in toward the middle, eased to a level)
     const nv = V.length / 6;
     for (let v = 0; v < nv; v++) V[v * 6 + 1] = hAt(V[v * 6], V[v * 6 + 2]);
     for (const L of R.loops) {

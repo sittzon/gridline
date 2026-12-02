@@ -472,5 +472,20 @@
    "plane_prop",
    "plane_ramp"
   ]
+ },
+ "build_carrier": {
+  "secs": 10,
+  "meshes": [
+   "carrier_boot",
+   "carrier_deck",
+   "carrier_gear",
+   "carrier_glass",
+   "carrier_hull",
+   "carrier_island",
+   "carrier_jet",
+   "carrier_jet_dark",
+   "carrier_jet_glass",
+   "carrier_marks"
+  ]
  }
 }

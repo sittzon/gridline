@@ -1324,7 +1324,7 @@ void main(){
     // brushed, faded by the sun; chipped through to red-oxide primer and rust on the exposed parts, rust run-off down
     // the upright faces, grime settled in the crevices (the baked occlusion). vInfo: how worn, 0 new .. 1 neglected
     vec3 q = partCoord();
-    float wear = clamp(vInfo, 0.0, 1.0);
+    float wear = clamp(vInfo < -0.5 ? -vInfo - 1.0 : vInfo, 0.0, 1.0);   // (a landmark's: -(1 + wear), see the fog below)
     float lum = dot(alb, vec3(0.3, 0.55, 0.15));
     alb *= 0.93 + 0.1 * vnoise(q.xz * 1.3 + q.y * 0.4) + 0.04 * vnoise(q.xy * 9.0);                       // brushed, uneven coats
     alb = mix(alb, vec3(lum) * vec3(1.12, 1.06, 0.96) + 0.04, wear * 0.22 * smoothstep(0.0, 0.8, n.y + 0.4));   // sun-faded, most on top
@@ -1467,7 +1467,10 @@ void main(){
     lt = px < 4.5 ? vec4(1.0, 0.3, 0.22, 0.7) : px < 12.0 ? vec4(1.0, 0.82, 0.15, 0.7) : vec4(0.25, 0.9, 0.35, 0.7);
   }
   if (uBackFaces > 0.0 && !gl_FrontFacing) { outC = vec3(1.0, 0.05, 0.75) * (0.35 + 0.65 * abs(dot(n, normalize(uCamPos - wp)))); lt = vec4(0.0); }
-  outColor = vec4(fog(lodTintBy(outC, lt), wp) * outA, outA);
+  // a landmark on the horizon (the archipelago's carrier: vInfo <= -1, models.js LANDMARK) takes half the haze, so a
+  // ship 400-700 m off still reads as one; everything else the whole of it
+  vec3 base = lodTintBy(outC, lt);
+  outColor = vec4(mix(base, fog(base, wp), vInfo < -0.5 ? 0.5 : 1.0) * outA, outA);
 }`;
 
 // ---------------- Foliage: trees & bushes with procedural leaf cards ----------------

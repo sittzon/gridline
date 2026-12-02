@@ -1323,6 +1323,19 @@ export class Audio extends AudioCore {
     e.air.frequency.setTargetAtTime(Math.max(350, 6000 * Math.exp(-dist / 350)), t, 0.1);   // the air dulls it far off
     e.out.gain.setTargetAtTime(1.1, t, 0.3);
   }
+  // a jet going off a carrier's catapult at full afterburner, far off (main.js drawCarrier: played once the sound has
+  // come that far): a tearing roar that swells and rolls away, its top taken off by the distance
+  jetLaunch(pos, dist) {
+    if (!this._live() || !this.brown) return;
+    const ctx = this.ctx, t = ctx.currentTime;
+    const { out, pan } = this._voiceOut(120);
+    if (pan.positionX) { pan.positionX.value = pos[0]; pan.positionY.value = pos[1]; pan.positionZ.value = pos[2]; } else pan.setPosition(pos[0], pos[1], pos[2]);
+    const air = ctx.createBiquadFilter(); air.type = 'lowpass'; air.frequency.value = Math.max(300, 5000 * Math.exp(-dist / 400)); air.connect(out);
+    out.gain.value = 1.4;
+    this._noise(air, t, 7, { type: 'lowpass', freq: 380, q: 0.5, gain: 0.9, attack: 0.9, decay: 7, sweepTo: 160, buffer: this.brown });   // the rumble
+    this._noise(air, t + 0.1, 5, { type: 'bandpass', freq: 1300, q: 0.6, gain: 0.22, attack: 0.5, decay: 5, sweepTo: 700 });            // the tearing edge
+    setTimeout(() => out.disconnect(), 8500);
+  }
   pruneEngines(frame) {
     if (this.planes) for (const [id, e] of this.planes) {
       if (e.frame === frame) continue;

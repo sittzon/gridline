@@ -2,7 +2,7 @@
 import { Renderer, startShaders, shadersSettled, fxBase, timePrograms, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK, PAD_KIND, QUALITY, withRelief, titlePreset, renderSize, deviceClass, resScale } from './renderer.js';
 import { Effects, LEAF, LEAF_COLS } from './particles.js';
 import { streamMeshes } from '/fieldkit/assets/meshes.js';
-import { RELOAD_KEYS, ShapeWriter, takePennants, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR, writePlane, PLANE } from './models.js';
+import { RELOAD_KEYS, ShapeWriter, takePennants, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR, writePlane, PLANE, writeCarrier, writeCarrierJet } from './models.js';
 import { loadCharacters, Rig, animate, armIK, footIK, writePalette, bonePos, boneMat, WHEEL_GRIP, FP_GRIP } from './characters.js';
 import { faceOf, faceCfg, lookFrame, faceEvent } from './faces.js';
 import { Audio } from './audio.js';
@@ -40,6 +40,7 @@ import {
 import { lerp, lerpAngle, clamp, mat4, wrapAngle, dirFromAngles, smoothstep } from '/fieldkit/core/math.js';
 import { levelLabel } from '/shared/levels.js';
 import { passPath } from '/shared/flyover.js';
+import { carrierCourse, carrierJet, CARRIER, CARRIER_CAT } from '/shared/carrier.js';
 import { decodeMap } from '/shared/mapfile.js';
 import { CpuDetail, soldierPoseDue } from './detail.js';
 import { gpuStepsFor, uselessSteps } from './quality-steps.js';
@@ -2807,6 +2808,45 @@ function drawPlanes(eye, dt) {
     writePlane(dyn, { prop: G.time * 27, beacon: (G.time % 1.2) < 0.12, ...b, lod: b.lod ?? 0 });
   }
 }
+// The archipelago's aircraft carrier (shared/carrier.js): where it is is the map's and the server clock's, so it needs
+// nothing from the server. Its wake, the jet on its catapult, the launch's steam, afterburners and roar (heard late:
+// sound takes ~2 s to come 700 m)
+const carrier = { map: null, C: null, pose: {}, jet: {}, args: {}, launched: -1, wakeAcc: 0 };
+function drawCarrier(eye, dt) {
+  if (carrier.map !== map) { carrier.map = map; carrier.C = map?.hqs ? carrierCourse(map) : null; carrier.launched = -1; }
+  const C = carrier.C;
+  if (!C || window.BF?.carrier === false) return;
+  const t = window.BF?.carrierT ?? (G.renderTick ?? 0) / TICK_RATE, o = C.at(t, carrier.pose);   // (BF.carrierT: a fixed moment, to look at it anywhere round its loop or a launch)
+  const d = Math.hypot(o.x - eye[0], o.z - eye[2]);
+  if (d > 1700) return;   // (past the far plane)
+  const a = carrier.args;
+  a.x = o.x; a.y = o.y; a.z = o.z; a.yaw = o.yaw; a.pitch = o.pitch; a.roll = o.roll;
+  a.lod = d < 550 ? 0 : d < 1100 ? 1 : 2; a.lights = renderer.E.night > 0.35;
+  const w = writerFor(o.x, 25, o.z, 165);
+  if (w) writeCarrier(w, a);
+  // the wake: a few throws a second, so its trail is the same at any frame rate
+  if (w === dyn && d < 1300 && !G.benchFreeze) {
+    carrier.wakeAcc += dt * 3;
+    const n = Math.floor(carrier.wakeAcc); carrier.wakeAcc -= n;
+    if (n) fx.shipWake(o.x + o.hx * 146, o.z + o.hz * 146, o.x - o.hx * 150, o.z - o.hz * 150, -o.hz, o.hx, o.vx, o.vz, n);   // (the bow is ahead along its heading, the stern behind)
+  }
+  // the jet: on the catapult, shot off it, climbing away
+  const j = carrierJet(C, t, carrier.jet);
+  if (!j) return;
+  const k = Math.floor((t + CARRIER.hold) / CARRIER.every);
+  const jd = Math.hypot(j.x - eye[0], j.y - eye[1], j.z - eye[2]);
+  const burner = j.tau < -1.5 ? 0 : clamp(Math.min((j.tau + 1.5) / 1.5, (16 - j.tau) / 4), 0, 1);
+  const jw = writerFor(j.x, j.y + 2, j.z, 10);
+  if (jw) writeCarrierJet(jw, j, jd < 700 ? 1 : 2, burner * (0.8 + Math.random() * 0.2));
+  if (j.tau >= 0 && j.tau < 2.4 && jw === dyn && Math.random() < dt * 20) {   // steam along the track behind it
+    const s = 0.5 * CARRIER.accel * j.tau * j.tau * Math.random(), cy = Math.cos(o.yaw), sy = Math.sin(o.yaw), cz = CARRIER_CAT[2] - s;
+    fx.catSteam(o.x + cy * CARRIER_CAT[0] + sy * cz, o.y + CARRIER_CAT[1], o.z - sy * CARRIER_CAT[0] + cy * cz);
+  }
+  if (j.tau >= 0 && carrier.launched !== k) {   // the launch: its roar, heard as late as the sound takes to get here
+    carrier.launched = k;
+    if (j.tau < 1 && jd < 2500) setTimeout(() => audio.jetLaunch?.([j.x, j.y, j.z], jd), jd / 343 * 1000);
+  }
+}
 function drawChutes(dt) {
   for (const [id, r] of G.remote) {
     if (id === G.myId || !r.alive || !r.chute || r.veh >= 0) continue;
@@ -4199,6 +4239,7 @@ function frameBody(now) {
   if (kcPlaying) drawKillcamSoldiers(G.kc, eye);
   drawChutes(dt);
   drawPlanes(eye, dt);
+  drawCarrier(eye, dt);
   const others = [];
   for (const p of G.remote.values()) {
     if (p.id === G.myId) continue;
@@ -6948,6 +6989,8 @@ window.BF = { get governor() { return gov; }, rigs: charRigs, killcam: { ring: k
   // previewHit: what a hit taken from `deg` degrees off the view (0 in front, 90 the right) looks like - the view kick
   // and the damage arc - and a hit marker as if we'd dealt it (visual only)
   previewHit(dmg = 25, blast = false, deg = 0) { const y = (G.camYawPrev ?? input.yaw) - deg * Math.PI / 180, tx = Math.sin(y), tz = Math.cos(y); viewKick(tx, tz, dmg, blast, !!G.predVeh); hud.damageFrom(Math.atan2(tx, tz), dmg, blast); hud.hitmarker(false, dmg >= 100, blast, dmg); G.damageFx = Math.min(1, G.damageFx + Math.max(0.45, dmg / 50)); },
+  // carrier: false hides the archipelago's carrier; carrierT: s, draws it (and its jet) at that moment; carrierAt(): where it is now and how far
+  carrierAt() { const C = carrier.C; if (!C) return 'no carrier on this map'; const o = C.at(BF.carrierT ?? (G.renderTick ?? 0) / TICK_RATE, {}); const e = G.camEye || [0, 0, 0]; return { x: Math.round(o.x), z: Math.round(o.z), yaw: +o.yaw.toFixed(2), dist: Math.round(Math.hypot(o.x - e[0], o.z - e[2])) }; },
   // passPlane: the transport plane's pass flown again now for a side (visual only: nobody can jump from it); at: s already flown
   passPlane(team = 0, at = 0) { if (!G.passes) return 'no game'; G.passes[team] = { tick0: (G.renderTick ?? net.serverTick()) - at * TICK_RATE }; const P = passAt(team, (G.renderTick ?? 0))?.P; return P ? `${P.dur.toFixed(0)} s, the ramp open ${P.drop[0].toFixed(1)}-${P.drop[1].toFixed(1)} s, ${P.alt.toFixed(0)} m up` : 'no path'; },
   previewMast(i = 0, dir = 3) { const t = map.towers[i]; if (!t) return 'no mast'; t.anim = { dir, t0: G.time, preview: true }; audio.mastSnap([t.x, t.y + 2, t.z]); return `falling for ${TOWER.fall} s`; } };   // previewDeath: play the death cam locally; previewMast: play a mast's fall and collapse (visual only)

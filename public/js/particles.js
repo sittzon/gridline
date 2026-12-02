@@ -319,6 +319,18 @@ export class Effects {
     }
     this.spawn({ x: sx + rnd(-0.6, 0.6), y: 0.08, z: sz + rnd(-0.6, 0.6), vx: rnd(-0.4, 0.4) + rx * rnd(-0.6, 0.6), vy: rnd(0.05, 0.3), vz: rnd(-0.4, 0.4) + rz * rnd(-0.6, 0.6), type: P_TYPE.SMOKE, s0: 0.5, s1: 1.3 + k * 1.5, life: rnd(1.6, 2.8), c0: [0.86, 0.9, 0.9], a: 0.12 + k * 0.14, drag: 1.5 });
   }
+  // a big ship's wake (the archipelago's carrier, ~700 m off): white water thrown off the bow either side, and the
+  // churned trail astern that lies on the sea for a while as the ship draws away. n: how many to throw now
+  shipWake(bx, bz, sx, sz, rx, rz, vx, vz, n) {
+    for (let i = 0; i < n; i++) {
+      for (const sd of [-1, 1]) this.spawn({ x: bx + rx * sd * rnd(3, 7), y: rnd(0.5, 2), z: bz + rz * sd * rnd(3, 7), vx: vx * 0.5 + rx * sd * rnd(3, 6), vy: rnd(1.5, 4), vz: vz * 0.5 + rz * sd * rnd(3, 6), type: P_TYPE.SMOKE, s0: 3, s1: rnd(9, 14), life: rnd(2, 3.5), c0: [0.86, 0.9, 0.92], a: 0.35, grav: -6, drag: 0.4 });
+      this.spawn({ x: sx + rx * rnd(-14, 14), y: 0.3, z: sz + rz * rnd(-14, 14), vx: rx * rnd(-1, 1), vy: rnd(0.05, 0.2), vz: rz * rnd(-1, 1), type: P_TYPE.SMOKE, s0: 10, s1: rnd(22, 32), life: rnd(10, 16), c0: [0.85, 0.9, 0.9], a: 0.28, drag: 0.2 });
+    }
+  }
+  // steam off a carrier's catapult as a jet goes: a puff along the track
+  catSteam(x, y, z) {
+    this.spawn({ x: x + rnd(-1, 1), y: y + 0.3, z: z + rnd(-1, 1), vx: rnd(-1, 1), vy: rnd(1.5, 3.5), vz: rnd(-1, 1), type: P_TYPE.SMOKE, s0: 1.5, s1: rnd(6, 9), life: rnd(1.5, 2.5), c0: [0.92, 0.93, 0.94], a: 0.45, drag: 0.8 });
+  }
   // a window pane bursting: glinting shards tumbling out and a puff of glitter
   glassShatter(b) {
     const cx = (b.min[0] + b.max[0]) / 2, cy = (b.min[1] + b.max[1]) / 2, cz = (b.min[2] + b.max[2]) / 2;
