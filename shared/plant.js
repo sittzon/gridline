@@ -1,0 +1,85 @@
+// The power station on the countryside maps (PLANT): two hyperbolic cooling towers breathing steam, a turbine hall
+// and a banded chimney, out past the combat area on one side away from the HQs. A showpiece: drawn by the clients
+// from its models; solid (liveMap adds its colliders, as the alpine dam's); the server never thinks about it otherwise.
+//
+// Where it stands is worked out from the map alone (plantSite): along the side away from the HQs (they keep their x
+// halves), the footprint over the flattest dry ground `d0`-`d1` m past the combat area's line. Each structure stands on
+// a foundation reaching down to the lowest ground under it (the land past the edge is the generator's, not levelled;
+// out past the skirt the ground as the renderer draws it, farGround, eased toward a level).
+
+// layout in the station's frame (x along the map's side, z toward the map: -z away), metres: the towers (x, z, base
+// radius, throat radius at `throat` of the height, top radius, height), the turbine hall (x, z, length, depth, height),
+// the chimney (x, z, base radius, top radius, height); d0 / d1 / step: where its middle may stand past the line (m),
+// along the side within `along` of the middle (out at 140+ m: nearer, its 110 m towers dwarfed the fighting); scale: the
+// whole station drawn at this size (the models are a real station's)
+import { farGround } from './skirt.js';
+
+export const PLANT = {
+  scale: 1,
+  towers: [[-95, 0, 38, 24, 27, 110], [-5, 0, 38, 24, 27, 110]], throat: 0.78,
+  hall: [78, 0, 64, 30, 34], chimney: [128, -14, 6, 3.6, 150],
+  d0: 140, d1: 230, step: 15, along: 150, foot: 3,
+};
+
+// -> null (not the countryside), or { side, x, z (its middle), yaw, ground (each part's foundation: [tower, tower, hall,
+// chimney] lowest ground under it), parts: [{ kind, x, y, z, ... } world] }
+export function plantSite(map) {
+  if (map.biome !== 'countryside' || !map.hqs || !map.skirt) return null;
+  const pb = map.playBound ?? map.half, S = PLANT.scale, F = PLANT.foot * S;
+  // the ground as drawn (past the skirt: its edge eased toward the mean of its outer loop, as the renderer's ring has it)
+  const E = map.half + map.skirt.width;
+  let mean = 0, n0 = 0;
+  for (let u = -E; u < E; u += 10) for (const [x, z] of [[u, -E], [E, u], [-u, E], [-E, -u]]) { mean += map.heightAt(x, z); n0++; }
+  mean /= n0;
+  const ground = (x, z) => farGround(map, x, z, mean);
+  let best = null;
+  for (const side of [1, -1]) {
+    for (let cx = -PLANT.along; cx <= PLANT.along; cx += 25) for (let d = PLANT.d0; d <= PLANT.d1; d += PLANT.step) {
+      const cz = side * (pb + d);
+      let lo = Infinity, hi = -Infinity, wet = 0, n = 0;
+      for (let x = cx - 140 * S; x <= cx + 140 * S; x += 10) for (let z = cz - 50 * S; z <= cz + 50 * S; z += 10) { const h = ground(x, z); n++; if (h < 0.3) { wet++; continue; } lo = Math.min(lo, h); hi = Math.max(hi, h); }
+      if (wet / n > 0.15) continue;   // (not over a river or lake carried out past the edge)
+      const score = (hi - lo) + wet / n * 60 + d * 0.04 + Math.abs(cx) * 0.01;   // (flat and dry; near the line and the middle)
+      if (!best || score < best.score) best = { score, side, cx, cz };
+    }
+  }
+  if (!best) return null;
+  const { side, cx, cz } = best;
+  // the station's frame: local x along the side (world x * -side, so it reads the same way round from the map), local
+  // +z toward the map (world z * -side)
+  const at = (lx, lz) => [cx - side * lx, cz - side * lz];
+  const low = (x, z, r) => { let m = Infinity; for (let a = 0; a < 16; a++) for (const k of [0, 0.6, 1]) m = Math.min(m, ground(x + Math.cos(a / 16 * Math.PI * 2) * r * k, z + Math.sin(a / 16 * Math.PI * 2) * r * k)); return m; };
+  const parts = [];
+  for (const [lx, lz, r0, r1, r2, h] of PLANT.towers) { const [x, z] = at(lx * S, lz * S); parts.push({ kind: 'tower', x, z, y: low(x, z, r0 * S) - F, r0: r0 * S, r1: r1 * S, r2: r2 * S, h: h * S }); }
+  { const [lx, lz, L, D, H] = PLANT.hall, [x, z] = at(lx * S, lz * S); parts.push({ kind: 'hall', x, z, y: low(x, z, Math.hypot(L, D) / 2 * S) - F, L: L * S, D: D * S, H: H * S }); }
+  { const [lx, lz, r0, r1, h] = PLANT.chimney, [x, z] = at(lx * S, lz * S); parts.push({ kind: 'chimney', x, z, y: low(x, z, (r0 + 4) * S) - F, r0: r0 * S, r1: r1 * S, h: h * S }); }
+  return { side, x: cx, z: cz, yaw: side > 0 ? Math.PI : 0, scale: S, parts };   // (yaw: its +z toward the map, its +x as at() lays it out - mat4.compose's)
+}
+
+// The station's colliders (liveMap adds them, as the dam's): each tower as three boxes inside its shell up its height,
+// the hall and the chimney as one each. -> [[x0, y0, z0, x1, y1, z1], ...]
+export function plantColliders(P) {
+  const out = [];
+  for (const p of P.parts) {
+    if (p.kind === 'tower') {
+      const H = p.h + PLANT.foot * P.scale;
+      for (const [f0, f1, r] of [[0, 0.4, p.r0 * 0.82], [0.4, 0.8, p.r1 * 0.95], [0.8, 1, p.r2 * 0.85]]) out.push([p.x - r, p.y + H * f0, p.z - r, p.x + r, p.y + H * f1, p.z + r]);
+    } else if (p.kind === 'hall') {
+      const hx = p.L / 2, hz = p.D / 2;   // (the hall's length along the side: world x)
+      out.push([p.x - hx, p.y, p.z - hz, p.x + hx, p.y + p.H + PLANT.foot * P.scale, p.z + hz]);
+    } else {
+      const r = p.r0 * 0.9;
+      out.push([p.x - r, p.y, p.z - r, p.x + r, p.y + p.h + PLANT.foot * P.scale, p.z + r]);
+    }
+  }
+  return out;
+}
+
+// whether (x, z) lies on its footprint: the land past the edge's trees there are taken away
+export function plantCovers(P, x, z, pad = 8) {
+  for (const p of P.parts) {
+    const r = p.kind === 'tower' ? p.r0 : p.kind === 'hall' ? Math.hypot(p.L, p.D) / 2 : p.r0 + 6;
+    if (Math.hypot(x - p.x, z - p.z) < r + pad) return true;
+  }
+  return false;
+}

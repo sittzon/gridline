@@ -23,11 +23,11 @@ test('map file: every biome round-trips exactly, and the map over it is createMa
     for (const b of back.boxes) if (b.propObj) assert.ok(back.props.includes(b.propObj), `${level}: a box's prop is the map's own`);
     const a = createMap(level), m = liveMap(back);
     for (const key of Object.keys(data)) if (key !== 'boxes') assert.equal(m[key], back[key], `${level}: liveMap passes ${key} on`);
-    // (boxes: the data's own, the same objects, then on an alpine map the dam's colliders liveMap adds - worked out from
-    // the data alone, shared/dam.js - and nothing else)
+    // (boxes: the data's own, the same objects, then the showpieces' colliders liveMap adds - an alpine map's dam, a
+    // countryside map's power station: worked out from the data alone, shared/dam.js / plant.js - and nothing else)
     back.boxes.forEach((b, i) => assert.equal(m.boxes[i], b, `${level}: liveMap passes box ${i} on`));
-    for (const b of m.boxes.slice(back.boxes.length)) assert.ok(b.dam && b.ghost && !b.destructible, `${level}: an added box is the dam's`);
-    assert.equal(m.boxes.length > back.boxes.length, !!m.dam, `${level}: boxes added only for a dam`);
+    for (const b of m.boxes.slice(back.boxes.length)) assert.ok(b.showpiece && b.ghost && !b.destructible, `${level}: an added box is a showpiece's (the dam's, the power station's)`);
+    assert.equal(m.boxes.length > back.boxes.length, !!(m.dam || m.plant), `${level}: boxes added only for a showpiece`);
     for (let x = -a.playBound; x < a.playBound; x += 17) for (let z = -a.playBound; z < a.playBound; z += 17) {
       assert.equal(m.roadDist(x, z), a.roadDist(x, z)); assert.equal(m.pavedDist(x, z), a.pavedDist(x, z)); assert.equal(m.heightAt(x, z), a.heightAt(x, z));
     }

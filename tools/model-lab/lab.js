@@ -220,7 +220,9 @@ const SHOW_LOOK = [[/^plane_(body|ramp|door)$/, [0.19, 0.21, 0.15], MAT.ARMOR], 
   [/^carrier_(boot|gear)$/, [0.07, 0.07, 0.065], MAT.METAL], [/^carrier_jet$/, [0.48, 0.5, 0.52], MAT.PAINT, 0.2], [/^carrier_jet_dark$/, [0.07, 0.07, 0.065], MAT.METAL],
   [/^carrier_jet_glass$/, [0.32, 0.27, 0.12], MAT.GLASS],
   [/^dam_(block|crest|spill|house)$/, [0.6, 0.585, 0.55], MAT.CONCRETE], [/^dam_road$/, [0.1, 0.1, 0.1], MAT.RUBBER], [/^dam_gate$/, [0.18, 0.2, 0.22], MAT.PAINT, 0.5],
-  [/^dam_flow$/, [0.82, 0.88, 0.9], MAT.PAINT], [/^dam_house_dark$/, [0.07, 0.07, 0.065], MAT.METAL]];
+  [/^dam_flow$/, [0.82, 0.88, 0.9], MAT.PAINT], [/^dam_house_dark$/, [0.07, 0.07, 0.065], MAT.METAL],
+  [/^plant_(tower|chimney)$/, [0.6, 0.585, 0.55], MAT.CONCRETE], [/^plant_hall$/, [0.52, 0.47, 0.42], MAT.CONCRETE], [/^plant_bands$/, [0.62, 0.1, 0.08], MAT.PAINT, 0.3],
+  [/^plant_(tower_dark|hall_dark|hall_gear|chimney_gear)$/, [0.07, 0.07, 0.065], MAT.METAL]];
 function meshCol(name, base) {
   const look = PROP_LOOK[base];
   if (look) {

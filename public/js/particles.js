@@ -327,6 +327,13 @@ export class Effects {
       this.spawn({ x: sx + rx * rnd(-14, 14), y: 0.3, z: sz + rz * rnd(-14, 14), vx: rx * rnd(-1, 1), vy: rnd(0.05, 0.2), vz: rz * rnd(-1, 1), type: P_TYPE.SMOKE, s0: 10, s1: rnd(22, 32), life: rnd(10, 16), c0: [0.85, 0.9, 0.9], a: 0.28, drag: 0.2 });
     }
   }
+  // a cooling tower's plume: a great soft billow welling up out of the rim and drifting off downwind, growing and
+  // thinning as it goes (wx, wz: the wind's travel, m/s). chimney: a chimney's thin grey trail instead
+  plume(x, y, z, wx, wz, chimney = false, size = 1) {   // (size: the station's scale - its puffs with it)
+    const k = (chimney ? 0.3 : 1) * size;
+    this.spawn({ x: x + rnd(-6, 6) * k, y: y + rnd(0, 4) * k, z: z + rnd(-6, 6) * k, vx: wx * 0.7 + rnd(-0.6, 0.6), vy: rnd(3, 5) * (chimney ? 0.8 : 1), vz: wz * 0.7 + rnd(-0.6, 0.6),
+      type: P_TYPE.SMOKE, s0: (chimney ? 4 : 18) * size, s1: (chimney ? rnd(18, 26) : rnd(55, 75)) * size, life: rnd(16, 24), c0: chimney ? [0.55, 0.55, 0.54] : [0.8, 0.82, 0.85], c1: chimney ? [0.6, 0.6, 0.59] : [0.92, 0.93, 0.94], a: chimney ? 0.3 : 0.78, fadeIn: 0.1, drag: 0.15 });   // (greyer where it wells up, whitening as it spreads: against bright cloud it reads as a plume)
+  }
   // steam off a carrier's catapult as a jet goes: a puff along the track
   catSteam(x, y, z) {
     this.spawn({ x: x + rnd(-1, 1), y: y + 0.3, z: z + rnd(-1, 1), vx: rnd(-1, 1), vy: rnd(1.5, 3.5), vz: rnd(-1, 1), type: P_TYPE.SMOKE, s0: 1.5, s1: rnd(6, 9), life: rnd(1.5, 2.5), c0: [0.92, 0.93, 0.94], a: 0.45, drag: 0.8 });

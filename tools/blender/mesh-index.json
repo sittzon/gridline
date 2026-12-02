@@ -500,5 +500,18 @@
    "dam_road",
    "dam_spill"
   ]
+ },
+ "build_plant": {
+  "secs": 8,
+  "meshes": [
+   "plant_bands",
+   "plant_chimney",
+   "plant_chimney_gear",
+   "plant_hall",
+   "plant_hall_dark",
+   "plant_hall_gear",
+   "plant_tower",
+   "plant_tower_dark"
+  ]
  }
 }

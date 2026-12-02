@@ -1691,3 +1691,30 @@ export function writeDam(w, D, lod, lights) {
   const y = D.lake.y - 0.1;
   for (const r of D.strips || []) w.box(I4, (r.x0 + r.x1) / 2, y, (r.z0 + r.z1) / 2, r.x1 - r.x0 + 0.5, 0.2, r.z1 - r.z0 + 0.5, LAKE, MAT.WATER);
 }
+
+// The countryside maps' power station (shared/plant.js; build_plant in build_models.py): its two cooling towers, the
+// turbine hall and the chimney, each on its own foundation (part.y: its foot). P: plantSite's; lights: night's lamps
+const PL_CONC = [0.6, 0.585, 0.55], PL_HALL = [0.52, 0.47, 0.42], PL_WHITE = [0.85, 0.84, 0.8], PL_RED = [0.62, 0.1, 0.08], PL_LAMP = [3.4, 0.25, 0.15];
+export function writePlant(w, P, lod, lights, blink) {
+  LODK = lod; FAR = lod >= 2;
+  if (MESH.plant_tower === undefined) return;
+  for (const p of P.parts) {
+    const S = P.scale ?? 1;   // (the models are a real station's size; it's drawn smaller: shared/plant.js PLANT.scale)
+    mat4.compose(dM, p.x, p.y, p.z, P.yaw, 0, 0, S, S, S);
+    if (p.kind === 'tower') {
+      w.box(dM, 0, 0, 0, 1, 1, 1, PL_CONC, MAT.CONCRETE, lm('plant_tower'), 0, 0, LANDMARK);
+      w.box(dM, 0, 0, 0, 1, 1, 1, DARK, MAT.RUBBER, lm('plant_tower_dark'), 0, 0, LANDMARK);
+      if (blink) for (const a of [0, 2.1, 4.2]) w.box(dM, Math.cos(a) * 27.3, 113.4, Math.sin(a) * 27.3, 0.7, 0.7, 0.7, PL_LAMP, MAT.EMISSIVE, SPH);   // (the rim's warning lamps)
+    } else if (p.kind === 'hall') {
+      w.box(dM, 0, 0, 0, 1, 1, 1, PL_HALL, MAT.CONCRETE, lm('plant_hall'), 0, 0, LANDMARK);
+      w.box(dM, 0, 0, 0, 1, 1, 1, DARK, MAT.METAL, lm('plant_hall_dark'), 0, 0, LANDMARK);
+      if (!FAR) w.box(dM, 0, 0, 0, 1, 1, 1, DARK, MAT.METAL, lm('plant_hall_gear'), 0, 0, LANDMARK);
+      if (lights) for (const x of [-27, -9, 9, 27]) w.box(dM, x, 25, 15.35, 13, 13, 0.1, [1.7, 1.5, 1.1], MAT.EMISSIVE);   // (its windows lit)
+    } else {
+      w.box(dM, 0, 0, 0, 1, 1, 1, PL_WHITE, MAT.CONCRETE, lm('plant_chimney'), 0, 0, LANDMARK);
+      w.box(dM, 0, 0, 0, 1, 1, 1, PL_RED, MAT.PAINT, lm('plant_bands'), 0, 0, -1.3);
+      if (!FAR) w.box(dM, 0, 0, 0, 1, 1, 1, DARK, MAT.METAL, lm('plant_chimney_gear'), 0, 0, LANDMARK);
+      if (blink) { w.box(dM, 0, 154.6, 0, 1.0, 1.0, 1.0, PL_LAMP, MAT.EMISSIVE, SPH); w.box(dM, 4.2, 89, 0, 0.8, 0.8, 0.8, PL_LAMP, MAT.EMISSIVE, SPH); }
+    }
+  }
+}

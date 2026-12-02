@@ -2,7 +2,7 @@
 import { Renderer, startShaders, shadersSettled, fxBase, timePrograms, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK, PAD_KIND, QUALITY, withRelief, titlePreset, renderSize, deviceClass, resScale } from './renderer.js';
 import { Effects, LEAF, LEAF_COLS } from './particles.js';
 import { streamMeshes } from '/fieldkit/assets/meshes.js';
-import { RELOAD_KEYS, ShapeWriter, takePennants, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR, writePlane, PLANE, writeCarrier, writeCarrierJet, writeDam } from './models.js';
+import { RELOAD_KEYS, ShapeWriter, takePennants, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR, writePlane, PLANE, writeCarrier, writeCarrierJet, writeDam, writePlant } from './models.js';
 import { loadCharacters, Rig, animate, armIK, footIK, writePalette, bonePos, boneMat, WHEEL_GRIP, FP_GRIP } from './characters.js';
 import { faceOf, faceCfg, lookFrame, faceEvent } from './faces.js';
 import { Audio } from './audio.js';
@@ -42,6 +42,7 @@ import { levelLabel } from '/shared/levels.js';
 import { passPath } from '/shared/flyover.js';
 import { carrierCourses, carrierJet, CARRIER, CARRIER_CAT } from '/shared/carrier.js';
 import { damCovers, lakeStrips, DAM } from '/shared/dam.js';
+import { plantCovers } from '/shared/plant.js';
 import { decodeMap } from '/shared/mapfile.js';
 import { CpuDetail, soldierPoseDue } from './detail.js';
 import { gpuStepsFor, uselessSteps } from './quality-steps.js';
@@ -2064,6 +2065,8 @@ function initWorld(level, file = null) {
   dam.D = map.dam;   // the alpine maps' dam (shared/dam.js; liveMap found it and made it solid): its reservoir's water, and the land past the edge's trees under them go
   if (dam.D) dam.D.strips = lakeStrips(map, dam.D);
   if (dam.D && map.skirt) map.skirt.trees = map.skirt.trees.filter((t) => !damCovers(dam.D, t.x, t.z) || map.heightAt(t.x, t.z) > dam.D.lake.y + 1);
+  plant.P = map.plant;   // the countryside maps' power station (shared/plant.js; liveMap found it and made it solid): the land past the edge's trees on it go
+  if (plant.P && map.skirt) map.skirt.trees = map.skirt.trees.filter((t) => !plantCovers(plant.P, t.x, t.z));
   try {
     if (renderer) renderer.setMap(map);
     else { renderer = new Renderer(canvas, map, settings.quality, !G.inGame && settings.gfx === 'auto'); renderer.titleLight = settings.gfx === 'auto'; renderer.setPostFx(settings.post); renderer.stageMark = pm; boot('renderer created (shaders compiled)'); requestAnimationFrame(streamDetail); }   // (stageMark: the parts of a static rebuild in BF.prof and telemetry)
@@ -2897,6 +2900,27 @@ function drawDam(eye, dt) {
     for (let i = 0; i < n; i++) fx.catSteam(damFoot[0] + (Math.random() - 0.5) * 12, damFoot[1] + Math.random() * 3, damFoot[2] + (Math.random() - 0.5) * 14);
   }
   audio.spillway?.(damFoot, d, G.frame);
+}
+// The countryside maps' power station (shared/plant.js): steam welling out of both towers and drifting off downwind,
+// a thin trail off the chimney, its warning lamps blinking
+const plant = { P: null, acc: 0 };
+function drawPlant(eye, dt) {
+  const P = plant.P;
+  if (!P || window.BF?.plant === false) return;
+  const d = Math.hypot(P.x - eye[0], P.z - eye[2]);
+  if (d > 1700) return;
+  const w = writerFor(P.x, 60, P.z, 200);
+  const blink = (G.time % 1.6) < 0.5;
+  if (w) writePlant(w, P, d < 350 ? 0 : d < 800 ? 1 : 2, renderer.E.night > 0.35, blink);
+  if (d < 1400 && !G.benchFreeze && !(window.BF?.plantSteam === false)) {   // (the plumes stand high: seen from far, so drawn whether the station is in view or not)
+    plant.acc += dt * 3;
+    const n = Math.floor(plant.acc); plant.acc -= n;
+    const ws = G.env.windSpeed || 0, wx = Math.cos(G.env.windDir) * ws, wz = Math.sin(G.env.windDir) * ws;
+    for (let i = 0; i < n; i++) for (const p of P.parts) {
+      if (p.kind === 'tower') fx.plume(p.x, p.y + p.h + 3, p.z, wx, wz, false, P.scale);
+      else if (p.kind === 'chimney' && Math.random() < 0.5) fx.plume(p.x, p.y + p.h + 4, p.z, wx, wz, true, P.scale);
+    }
+  }
 }
 function drawChutes(dt) {
   for (const [id, r] of G.remote) {
@@ -4292,6 +4316,7 @@ function frameBody(now) {
   drawPlanes(eye, dt);
   drawCarrier(eye, dt);
   drawDam(eye, dt);
+  drawPlant(eye, dt);
   const others = [];
   for (const p of G.remote.values()) {
     if (p.id === G.myId) continue;
@@ -7062,6 +7087,8 @@ window.BF = { get governor() { return gov; }, rigs: charRigs, killcam: { ring: k
   // previewHit: what a hit taken from `deg` degrees off the view (0 in front, 90 the right) looks like - the view kick
   // and the damage arc - and a hit marker as if we'd dealt it (visual only)
   previewHit(dmg = 25, blast = false, deg = 0) { const y = (G.camYawPrev ?? input.yaw) - deg * Math.PI / 180, tx = Math.sin(y), tz = Math.cos(y); viewKick(tx, tz, dmg, blast, !!G.predVeh); hud.damageFrom(Math.atan2(tx, tz), dmg, blast); hud.hitmarker(false, dmg >= 100, blast, dmg); G.damageFx = Math.min(1, G.damageFx + Math.max(0.45, dmg / 50)); },
+  // plant: false hides the countryside maps' power station (plantSteam: false its plumes); plantAt(): where it stands and how far
+  plantAt() { const P = plant.P; if (!P) return 'no power station on this map'; const e = G.camEye || [0, 0, 0]; return { x: P.x, z: P.z, dist: Math.round(Math.hypot(P.x - e[0], P.z - e[2])) }; },
   // dam: false hides the alpine maps' dam; damAt(): where it stands and how far
   damAt() { const D = dam.D; if (!D) return 'no dam on this map'; const e = G.camEye || [0, 0, 0]; return { x: D.x, z: D.deepZ, crest: Math.round(D.crest), height: Math.round(D.crest - D.floor), length: D.zR - D.zL, dist: Math.round(Math.hypot(D.x - e[0], D.deepZ - e[2])) }; },
   // carrier: false hides the archipelago's carriers; carrierT: s, draws them (and their jets) at that moment; carrierAt(i): where carrier i (0, 1) is now and how far

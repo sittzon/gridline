@@ -9,7 +9,7 @@ export function fingerprint(source) {
   let h = 2166136261;
   const add = (tag, list, f) => { h = fnv(h, tag + list.length); for (const it of list) h = fnv(h, JSON.stringify(f(it), (k, v) => r(v))); };
   { let s = 0; for (let i = 0; i < m.heights.length; i += 7) s = (s * 31 + Math.round(m.heights[i] * 1000)) | 0; h = fnv(h, 'H' + s); }
-  add('B', m.boxes, (b) => [b.kind, b.min, b.max, b.hp, b.building]);
+  add('B', m.boxes.filter((b) => !b.showpiece), (b) => [b.kind, b.min, b.max, b.hp, b.building]);   // (not the showpieces' colliders liveMap adds: shared/dam.js, plant.js - not generation's)
   add('P', m.props, (p) => [p.t, p.x, p.y, p.z, p.yaw, p.s, p.boxId, p.support]);
   add('R', m.roads, (q) => [q.from, q.to, q.pts.length, q.pts[0], q.pts[q.pts.length - 1]]);
   add('T', m.trees, (t) => [t.x, t.z, t.h, t.r, t.type]);

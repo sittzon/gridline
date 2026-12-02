@@ -284,7 +284,7 @@ def bake_ao(verts, idx, dist, strength):
 LOD_PREFIX = ('jeep', 'tank', 'heli', 'boat', 'tyre', 'hub', 'rifle', 'launcher', 'mag', 'gun_', 'att_',
               'fort_', 'derrick', 'oil_tank', 'pumpjack', 'pipe_', 'radar', 'radome',
               'gondola', 'cable_',   # (the cable cars: a cabin ~3k triangles, a pylon's sheaves and crosshead ~1k, drawn to 600 m)
-              'apc', 'aa', 'theli', 'emp_', 'plane', 'carrier', 'dam_')   # (the transport plane, the carrier, the dam; the IFV, the mobile AA gun's turret, the transport helicopter, the emplacements)
+              'apc', 'aa', 'theli', 'emp_', 'plane', 'carrier', 'dam_', 'plant_')   # (the transport plane, the carrier, the dam, the power station; the IFV, the mobile AA gun's turret, the transport helicopter, the emplacements)
 LOD_RATIO = (0.3, 0.07)
 # props too ('wire' builds its own levels; the renderer picks a prop's level by its size on screen, PROP_LOD_PX): seen from an HQ or a hilltop,
 # 100-140k of a frame's ~185k prop triangles were wire coils, rubble, wrecks, rocks and crates over 120 m off
@@ -4241,6 +4241,71 @@ def build_dam():
     part('dam_house', *Hh); part('dam_house_dark', *Hd)
     AO['dam_house'] = (4.0, 0.35)
 
+# ---------------------------------------------------------------- the power station (the countryside maps' showpiece)
+PLANT_FOOT = 3.0   # each part's origin is its foundation's foot, this far under the lowest ground beneath it (shared/plant.js)
+
+def build_plant():
+    """A coal power station out past the combat area on the countryside maps (shared/plant.js PLANT). Each part's
+    origin is its foundation's foot (y 0, PLANT_FOOT under the ground's lowest point beneath it), its front (+z) toward
+    the map. plant_tower: a hyperbolic cooling tower, 38 m across at its foot, its throat 24 m at 78% of its 110 m, 27 m
+    at the rim - the shell (concrete, thickened, its inside seen over the rim) on a ring of raking column pairs over
+    the air inlet; plant_tower_dark: the inlet's shadowed water basin and the inside's foot. plant_hall: the turbine hall
+    (64 x 30 m, 34 m to the roof) and the boiler house behind it, ribbed walls; plant_hall_dark: its windows and doors.
+    plant_chimney: a 150 m chimney (6 m at its foot, 3.6 m at the top), white; plant_bands: its red bands;
+    plant_chimney_gear its gallery rings and ladder; plant_hall_gear: the hall's roof vents and the coal conveyor."""
+    F = PLANT_FOOT
+    T, TD = [], []
+    r0, r1, r2, H, tt = 38.0, 24.0, 27.0, 110.0, 0.78
+    y0 = F + 9.0                                         # the shell starts over the inlet
+    c = (tt * H) / math.sqrt((r0 / r1) ** 2 - 1)         # the hyperbola through the foot and the throat
+    def r(y):
+        u = y - y0 - tt * (H - 9.0)
+        return r1 * math.sqrt(1 + (u / c) ** 2)
+    ys = [y0 + (F + H - y0) * k / 16 for k in range(17)]
+    shell = loft([ring((0, y, 0), r(y), r(y), 2.0, 40, 'y') for y in ys], cap0=False, cap1=False, sharp=None, name='tower')
+    T.append(solidify(shell, 0.45))
+    T.append(tube([(math.cos(a / 40 * math.tau) * r(F + H) * 1.01, F + H - 0.2, math.sin(a / 40 * math.tau) * r(F + H) * 1.01) for a in range(41)], 0.35, 6))   # the rim
+    for k in range(20):   # raking column pairs round the inlet, from the basin's edge up to the shell's foot
+        a0 = k / 20 * math.tau
+        for da in (-0.07, 0.07):
+            p0 = (math.cos(a0) * r(y0) * 1.0, F, math.sin(a0) * r(y0) * 1.0)
+            p1 = (math.cos(a0 + da * 2) * r(y0), y0 + 0.3, math.sin(a0 + da * 2) * r(y0))
+            T.append(cyl(p0, p1, 0.45, None, 6))
+    T.append(cyl((0, 0, 0), (0, F + 1.2, 0), r(y0) + 2.5, None, 40))   # the basin's wall and foundation
+    TD.append(cyl((0, F + 1.0, 0), (0, F + 1.25, 0), r(y0) - 0.3, None, 40))   # its water, in the dark
+    TD.append(solidify(loft([ring((0, y, 0), r(y) * 0.985, r(y) * 0.985, 2.0, 40, 'y') for y in (y0 - 0.5, y0 + 6)], cap0=False, cap1=False, sharp=None), 0.1))   # the inside's shadowed foot
+    part('plant_tower', *T); part('plant_tower_dark', *TD)
+    AO['plant_tower'] = (12.0, 0.3)
+    # the turbine hall: 64 x 30, 34 m, a shallow roof; the boiler house behind (-z), taller
+    Hl, Hd, G = [], [], []
+    Hl.append(box((0, (F + 34) / 2, 0), (64, F + 34, 30), 0.2))
+    Hl.append(box((0, F + 34.6, 0), (64.6, 1.2, 30.6), 0.1))
+    Hl.append(box((6, (F + 48) / 2, -30), (44, F + 48, 30), 0.2))           # the boiler house
+    Hl.append(box((6, F + 48.6, -30), (44.6, 1.2, 30.6), 0.1))
+    for x in range(-30, 31, 6): Hl.append(box((x, (F + 34) / 2, 15.25), (0.9, F + 34, 0.7), 0.05))   # pilasters on the front
+    for x in (-27, -9, 9, 27): Hd.append(box((x, F + 22, 15.1), (14, 14, 0.3), 0.0))           # window bands
+    Hd.append(box((-20, F + 5, 15.1), (8, 10, 0.3), 0.0))                                       # the door for the cranes' loads
+    for x in range(-24, 25, 12): G.append(box((x, F + 35.8, 0), (3.0, 1.6, 3.0), 0.05))       # roof vents
+    # the coal conveyor from the boiler house's top down toward the yard (-x, behind)
+    G.append(at(box((0, 0, 0), (60, 2.6, 3.2), 0.05), Matrix.Translation((-40, F + 30, -30)) @ Matrix.Rotation(-0.35, 4, 'Z')))
+    part('plant_hall', *Hl); part('plant_hall_dark', *Hd)
+    AO['plant_hall'] = (8.0, 0.3)
+    part('plant_hall_gear', *G)
+    # the chimney: tapered, its top bands red, galleries and a ladder
+    C, Bd, G = [], [], []
+    Hc = 150.0
+    def rc(y): return 6.0 + (3.6 - 6.0) * min(1.0, y / (F + Hc))
+    C.append(cyl((0, 0, 0), (0, F + Hc - 24, 0), rc(0), rc(F + Hc - 24), 24))
+    for k in range(3):   # red, white, red, white, red at the top
+        ya, yb = F + Hc - 24 + k * 8, F + Hc - 16 + k * 8
+        (Bd if k % 2 == 0 else C).append(cyl((0, ya, 0), (0, yb, 0), rc(ya), rc(yb), 24))
+    Bd.append(cyl((0, F + Hc - 0.01, 0), (0, F + Hc + 1.2, 0), 3.8, 3.7, 24))
+    for y in (F + 60, F + Hc - 26, F + Hc - 2):   # gallery rings
+        G.append(cyl((0, y - 0.25, 0), (0, y, 0), rc(y) + 1.4, None, 24))
+        G.append(tube([(math.cos(a / 24 * math.tau) * (rc(y) + 1.35), y + 1.1, math.sin(a / 24 * math.tau) * (rc(y) + 1.35)) for a in range(25)], 0.05, 4))
+    G.append(box((0, (F + Hc) / 2, rc(F + Hc / 2) + 0.4), (0.7, F + Hc, 0.15), 0.0))   # the ladder's rails, as one strip
+    part('plant_chimney', *C); part('plant_bands', *Bd); part('plant_chimney_gear', *G)
+
 # ---------------------------------------------------------------- signature props (the curated maps' own details)
 # Props of every size, a few for each biome's character but usable anywhere: lighthouse, windmill, chapel, water tower,
 # ruined arch (large); summit cross, market stall, hay cart, beach hut, rowing boat, wayside shrine (medium); milestone,
@@ -4534,7 +4599,7 @@ BUILDERS = [build_head, build_scarf, build_helmet, build_torso, build_vest, buil
             build_tank, build_wheels, build_jeep, build_heli, build_jeep_b, build_tank_b, build_heli_b,
             build_props, build_oilfield, build_radar, build_cablecar, build_station, build_fort, build_boat,
             build_signature_levels,
-            build_apc, build_apc_b, build_aa, build_aa_b, build_transport, build_transport_b, build_emplacements, build_plane, build_carrier, build_dam]
+            build_apc, build_apc_b, build_aa, build_aa_b, build_transport, build_transport_b, build_emplacements, build_plane, build_carrier, build_dam, build_plant]
 BUILDERS_ARG = argv[argv.index('--builders') + 1] if '--builders' in argv else None
 KEEP = argv[argv.index('--keep') + 1] if '--keep' in argv else None
 INDEX = argv[argv.index('--index') + 1] if '--index' in argv else None
@@ -4587,6 +4652,8 @@ elif ONLY == 'carrier':  # the aircraft carrier and its jet
     build_carrier()
 elif ONLY == 'dam':      # the hydro dam's sections and powerhouse
     build_dam()
+elif ONLY == 'plant':    # the power station's towers, hall and chimney
+    build_plant()
 elif BUILDERS_ARG or INDEX:   # some builders alone (tools/blender/model.js: one mesh rebuilt), or the index of what each makes
     want = BUILDERS_ARG.split(',') if BUILDERS_ARG else [f.__name__ for f in BUILDERS]
     index = {}
@@ -4699,6 +4766,9 @@ if PREVIEW:
     SETS['dam'] = [(n, c, Matrix.Translation((x, 0, 0))) for x in (-40, -20, 20, 40) for n, c in (('dam_block', (0.62, 0.6, 0.56, 1)), ('dam_crest', (0.62, 0.6, 0.56, 1)), ('dam_road', (0.12, 0.12, 0.12, 1)))] + \
                   [('dam_spill', (0.62, 0.6, 0.56, 1), None), ('dam_gate', (0.2, 0.22, 0.24, 1), None), ('dam_flow', (0.8, 0.86, 0.9, 1), None),
                    ('dam_house', (0.62, 0.6, 0.56, 1), Matrix.Translation((0, -70, 75))), ('dam_house_dark', (0.1, 0.12, 0.14, 1), Matrix.Translation((0, -70, 75)))]
+    SETS['plant'] = [(n, c, Matrix.Translation((x, 0, 0))) for x in (-95, -5) for n, c in (('plant_tower', (0.62, 0.6, 0.56, 1)), ('plant_tower_dark', (0.1, 0.1, 0.1, 1)))] + \
+                    [(n, c, Matrix.Translation((78, 0, 0))) for n, c in (('plant_hall', (0.55, 0.5, 0.45, 1)), ('plant_hall_dark', (0.1, 0.12, 0.14, 1)), ('plant_hall_gear', (0.2, 0.2, 0.2, 1)))] + \
+                    [(n, c, Matrix.Translation((128, 0, -14))) for n, c in (('plant_chimney', (0.85, 0.84, 0.8, 1)), ('plant_bands', (0.7, 0.12, 0.1, 1)), ('plant_chimney_gear', (0.2, 0.2, 0.2, 1)))]
     if ONLY == 'cable': SETS['cable'] = SETS['cable'] + [(n, c, (M or Matrix.Identity(4)) if False else Matrix.Translation((0, 0, -14)) @ (M or Matrix.Identity(4))) for n, c, M in SETS['station']]
     if ONLY == 'signature':  # each signature prop on its own, coloured by part
         SCENE.display.shading.color_type = 'OBJECT'

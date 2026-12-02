@@ -2180,7 +2180,12 @@ void main(){
   // worked out at its corners - inside a smoke screen every pixel is a couple of hundred layers deep, and lighting each
   // layer per pixel was most of a frame. Scraps and leaves (cards) are still lit per pixel, with their shadow
   vLit = vec3(0.0);
-  if (iParam.x < 3.5 && iParam.w <= 0.5) vLit = fog(vColor.rgb * (uAmbSky * 2.0 + uSunColor * 0.45 + uFlashAmb) + pointLights(vColor.rgb, vec3(0, 1, 0), wp) * 0.8, wp);
+  if (iParam.x < 3.5 && iParam.w <= 0.5) {
+    vec3 raw = vColor.rgb * (uAmbSky * 2.0 + uSunColor * 0.45 + uFlashAmb) + pointLights(vColor.rgb, vec3(0, 1, 0), wp) * 0.8;
+    // (a plume billowing off a cooling tower - smoke over 15 m across: nothing in a fight is - takes half the haze, as the
+    // showpieces it stands over do: white on the pale haze it would vanish 400 m off)
+    vLit = mix(raw, fog(raw, wp), iPos.w > 15.0 ? 0.5 : 1.0);
+  }
   gl_Position = uViewProj * vec4(wp, 1.0);
 }`;
 

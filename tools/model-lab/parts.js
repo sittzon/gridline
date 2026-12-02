@@ -16,7 +16,11 @@ const PLANE_AT = { plane_ramp: [0, -1.96, 4.8, 0, 0.36, 0], plane_door: [0, 0.97
 // 70 m dam (the sections reach 130 m down, into the ground in the game)
 const DAM_WALL = [[-20, 0, 0, 0, 0, 0], [20, 0, 0, 0, 0, 0], [-40, 0, 0, 0, 0, 0], [40, 0, 0, 0, 0, 0]];
 Object.assign(PLANE_AT, { dam_block: DAM_WALL[0], dam_crest: DAM_WALL[0], dam_road: DAM_WALL[0], dam_house: [0, -70, 75, 0, 0, 0], dam_house_dark: [0, -70, 75, 0, 0, 0] });
+// the power station (models.js writePlant, shared/plant.js PLANT): two towers, the hall, the chimney, as laid out
+const TOWER_B = [-5, 0, 0, 0, 0, 0], HALL = [78, 0, 0, 0, 0, 0], STACK = [128, 0, -14, 0, 0, 0];
+Object.assign(PLANE_AT, { plant_tower: [-95, 0, 0, 0, 0, 0], plant_tower_dark: [-95, 0, 0, 0, 0, 0], plant_hall: HALL, plant_hall_dark: HALL, plant_hall_gear: HALL,
+  plant_chimney: STACK, plant_bands: STACK, plant_chimney_gear: STACK });
 // more copies of a part, where the game draws it more than once: [[x, y, z, yaw, pitch, roll], ...]
-export const PART_EXTRA = { dam_block: DAM_WALL.slice(1), dam_crest: DAM_WALL.slice(1), dam_road: [...DAM_WALL.slice(1), [0, 0, 0, 0, 0, 0]], plane_prop: [[-5, 1.32, -6.7, 0, 0, 0.7], [5, 1.32, -6.7, 0, 0, 1.4], [10, 1.32, -6.7, 0, 0, 2.1]] };
+export const PART_EXTRA = { plant_tower: [TOWER_B], plant_tower_dark: [TOWER_B], dam_block: DAM_WALL.slice(1), dam_crest: DAM_WALL.slice(1), dam_road: [...DAM_WALL.slice(1), [0, 0, 0, 0, 0, 0]], plane_prop: [[-5, 1.32, -6.7, 0, 0, 0.7], [5, 1.32, -6.7, 0, 0, 1.4], [10, 1.32, -6.7, 0, 0, 2.1]] };
 export const partAt = (name) => PLANE_AT[name] || (name === 'mag' || name === 'mag_round' ? RIFLE_MAG : name === 'gun_pistol_mag' ? [0, -0.04, 0.062, 0, -0.3, 0]
   : /^gun_[a-z]+_mag(_brass)?$/.test(name) ? GUN_MAG : name === 'rocket' || name === 'rocket_tip' ? ROCKET_IN : null);
