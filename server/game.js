@@ -104,7 +104,8 @@ export class Game {
     // and after its card the match is over (onMatchOver: the lobby ends it). 0: no series (house matches, tests)
     this.roundsToWin = Math.max(0, Math.min(5, roundsToWin | 0));
     this.series = [0, 0]; this.matchWinner = -1; this.onMatchOver = null; this.matchDone = false;
-    this.onSession = null;   // (kind 'join' | 'away' | 'back' | 'leave', player, why): a human's play session (server/history.js, wired by the lobby)
+    this.onSession = null;   // (kind 'join' | 'away' | 'back' | 'team' | 'leave', player, why): a human's play session (server/history.js, wired by the lobby)
+    this.onRound = null;     // (kind 'start' | 'end' | 'close', info): the rounds played (server/history.js; 'end': { winner, tickets, why })
     // the match commander (server/commands.js; player-made matches only: the lobby sets commandable and matchHooks)
     this.commandable = false; this.commander = -1; this.commandOffer = null; this.handoverDue = false;
     this.matchHooks = null; this.onNoCommander = null; this.heavyAt = 0;
@@ -242,7 +243,9 @@ export class Game {
     const squad = choice ?? counts.findIndex((n) => n < SQUAD_SIZE);
     if (!Number.isInteger(squad) || squad < 0 || squad >= counts.length || counts[squad] >= SQUAD_SIZE) return false;
     if (p.team !== team) { p.deathPos = null; p.spawnChoice = -1; p.deployment = null; }
+    const switched = p.team !== team;
     p.team = team; p.squad = squad; p.callout = null; p.order = null;
+    if (switched && !p.bot) this.onSession?.('team', p);
     this.rosterDirty = true;
     return true;
   }
@@ -2052,6 +2055,7 @@ export class Game {
     if (this.roundsToWin && ++this.series[this.winner] >= this.roundsToWin) this.matchWinner = this.winner;   // (a round the admin calls doesn't count: endRound)
     this.evAll().u8(E.ROUND).u8(1).i8(this.winner);
     this.roundSummaries();
+    this.onRound?.('end', { winner: this.winner, tickets: this.tickets, why: 'tickets' });
     if (this.matchWinner < 0) { this.startVote(); this.prepareNext(); }
     this.log(`[game] round over, winner ${TEAM_NAMES[this.winner].toLowerCase()}`);
   }
@@ -2085,6 +2089,7 @@ export class Game {
     this.phaseTimer = ROUND_END_TIME;
     this.evAll().u8(E.ROUND).u8(1).i8(this.winner);
     this.roundSummaries();
+    this.onRound?.('end', { winner: this.winner, tickets: this.tickets, why: 'admin' });
     if (level === null) this.startVote();
     this.prepareNext();
     this.log(`[admin] round ended, next map ${this.nextLevel}`);
@@ -2136,6 +2141,7 @@ export class Game {
     this.botTarget = this.levelBots(); this.balanceBots();   // (each level its own number of bots)
     this.evAll().u8(E.ROUND).u8(0).i8(-1);
     for (const p of [...this.players.values(), ...this.spectators]) if (p.conn?.open) this.sendMap(p);
+    if (this.phase === 0) this.onRound?.('start');
     this.log(`[game] new round on ${this.map.name} (${next})`);
   }
 
@@ -2155,6 +2161,7 @@ export class Game {
     for (const p of this.players.values()) { p.spawnChoice = -1; p.respawnTick = this.tick; p.kills = p.deaths = p.score = 0; p.st = newStats(); p.medals = 0; }
     this.botTarget = this.levelBots(); this.balanceBots();
     this.evAll().u8(E.ROUND).u8(0).i8(-1);
+    this.onRound?.('start');
     this.log(`[game] match started on ${this.map.name} (${this.humans()} players)`);
   }
 
@@ -2345,6 +2352,7 @@ export class Game {
   // are let go
   close(reason = 'The match has ended') {
     for (const p of this.players.values()) if (!p.bot) this.onSession?.('leave', p, 'match ended');
+    this.onRound?.('close');
     for (const p of [...this.players.values(), ...this.spectators]) {
       if (!p.conn) continue;
       const ws = p.conn; p.conn = null;

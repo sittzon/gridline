@@ -281,7 +281,7 @@ function historyLines(w, maxRows) {
   if (d.error) { add(fg(RED) + d.error); return L; }
   if (d.enabled === false) add(fg(YELLOW) + 'recording is off on this server (HISTORY=0, or its folder can’t be written)');
   const T = d.totals;
-  add(fg(TEXT) + `players ${T.players} · sessions ${T.sessions} · play time ${T.hours} h · a session ${T.medianMin} min (median) · most at once ${T.peak}${T.peakAt ? fg(DIM) + ` (${when(T.peakAt)})` : ''}` + fg(TEXT) + ` · online ${T.online}`);
+  add(fg(TEXT) + `players ${T.players} · sessions ${T.sessions} · rounds ${T.rounds ?? 0} · play time ${T.hours} h · a session ${T.medianMin} min (median) · most at once ${T.peak}${T.peakAt ? fg(DIM) + ` (${when(T.peakAt)})` : ''}` + fg(TEXT) + ` · online ${T.online}`);
   add();
   // day by day, newest last, as bars of players
   const days = d.byDay.slice(-Math.max(3, Math.min(d.byDay.length, Math.floor((maxRows - 6) / 2.4)))), maxP = Math.max(1, ...days.map((x) => x.players)), bw = Math.max(10, w - 44);
@@ -296,14 +296,27 @@ function historyLines(w, maxRows) {
   add(fg(TEXT) + 'hour of day  ' + fg([143, 169, 196]) + d.byHour.map((v) => blocks[Math.round(8 * v / maxH)].repeat(2)).join(''));
   add(fg(DIM) + '             ' + '00          06          12          18        23');
   add();
+  // the rounds by map: who wins them (rounds won on tickets; admin-ended and unfinished ones apart), and the same
+  // at an even and an odd bot count (at an odd one team 0 has a bot more)
+  const maps = (d.maps || []).slice(0, Math.max(0, Math.min(5, Math.floor((maxRows - L.length - 8) / 3))));
+  if (maps.length) {
+    const pct = (w, n) => (n ? `${Math.round(100 * w / n)}%` : '–');
+    hdr(`MAPS                     ROUNDS  ${pad(TEAM_NAMES[0].toUpperCase(), 7)}${pad(TEAM_NAMES[1].toUpperCase(), 7)}LENGTH  MARGIN  EVEN BOTS  ODD BOTS`);
+    for (const m of maps) {
+      const side = (t) => (t.rounds ? `${pct(t.wins[0], t.rounds)} of ${t.rounds}` : '–'), n = m.rounds;
+      add(fg(TEXT) + pad(m.name || (m.level ? levelLabel(m.level) : '?'), 24) + `${n}${m.other ? `+${m.other}` : ''}`.padStart(7) + '  ' + fg([143, 169, 196]) + pad(pct(m.wins[0], n), 7) + fg([214, 150, 90]) + pad(pct(m.wins[1], n), 7) + fg(TEXT) + (n ? `${m.meanMin}m` : '–').padStart(6) + (n ? `${m.margin}%` : '–').padStart(8) + fg(DIM) + '  ' + pad(side(m.even), 11) + side(m.odd));
+    }
+    add(fg(DIM) + `rounds won on tickets by side (+n ended by the admin or unfinished) · margin: the winner's tickets left · bots: ${TEAM_NAMES[0]}'s share`);
+    add();
+  }
   const left = Math.max(2, maxRows - L.length - 3), nP = Math.min(d.players.length, Math.ceil(left / 2)), nR = Math.max(0, left - nP - 2);
-  hdr('PLAYERS          SESSIONS     TIME    K/D      LAST SEEN');
-  for (const p of d.players.slice(0, nP)) add(fg(TEXT) + pad(p.name, 16) + String(p.sessions).padStart(9) + dur(p.secs).padStart(9) + `${p.kills}/${p.deaths}`.padStart(9) + '   ' + (p.live ? fg([140, 200, 120]) + 'playing now' : fg(DIM) + when(p.last)));
+  hdr('PLAYERS          SESSIONS     TIME    K/D      W-L      LAST SEEN');
+  for (const p of d.players.slice(0, nP)) add(fg(TEXT) + pad(p.name, 16) + String(p.sessions).padStart(9) + dur(p.secs).padStart(9) + `${p.kills}/${p.deaths}`.padStart(9) + `${p.wins ?? 0}-${p.losses ?? 0}`.padStart(9) + '   ' + (p.live ? fg([140, 200, 120]) + 'playing now' : fg(DIM) + when(p.last)));
   if (!d.players.length) add(fg(DIM) + 'nobody yet');
   if (nR > 0) {
     add();
     hdr('LATEST SESSIONS');
-    for (const s of d.recent.slice(0, nR)) add(fg(DIM) + when(s.start).padEnd(12) + fg(TEXT) + pad(s.name, 14) + dur(s.secs).padStart(6) + fg(DIM) + '  ' + pad(s.level ? levelLabel(s.level).toLowerCase() : '', 22) + fg(TEXT) + `${s.kills ?? 0}/${s.deaths ?? 0}`.padStart(7) + fg(s.live ? [140, 200, 120] : DIM) + '  ' + (s.live ? 'playing' : s.why || ''));
+    for (const s of d.recent.slice(0, nR)) add(fg(DIM) + when(s.start).padEnd(12) + fg(TEXT) + pad(s.name, 14) + dur(s.secs).padStart(6) + fg(DIM) + '  ' + pad(s.level ? levelLabel(s.level).toLowerCase() : '', 22) + fg(TEXT) + `${s.kills ?? 0}/${s.deaths ?? 0}`.padStart(7) + fg(DIM) + (s.rounds ? ` ${s.rounds.map((r) => ({ win: 'W', loss: 'L', draw: 'D' })[r.result] || '·').join('')}`.padEnd(6) : '      ') + fg(s.live ? [140, 200, 120] : DIM) + '  ' + (s.live ? 'playing' : s.why || ''));
   }
   return L;
 }

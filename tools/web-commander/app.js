@@ -317,6 +317,7 @@ function renderHistory() {
   $('hTiles').replaceChildren(
     tile('Players', T.players, 'different names'),
     tile('Sessions', T.sessions),
+    tile('Rounds', T.rounds ?? 0, 'finished'),
     tile('Play time', `${T.hours} h`),
     tile('A session', `${T.medianMin} min`, `median · mean ${T.meanMin} min`),
     tile('Most at once', T.peak, T.peakAt ? when(T.peakAt) : ''),
@@ -330,17 +331,32 @@ function renderHistory() {
   });
   bars($('hHours'), d.byHour, { tip: (i) => `${String(i).padStart(2, '0')}:00–${String((i + 1) % 24).padStart(2, '0')}:00 · ${d.byHour[i]} player-hours`, axis: ['00', '06', '12', '18', '24'] });
   const P = $('hPlayers');
-  P.replaceChildren(h('tr', null, [h('th', null, 'name'), h('th', 'num', 'sessions'), h('th', 'num', 'time'), h('th', 'num', 'K/D'), h('th', null, 'last seen')]));
-  for (const p of d.players.slice(0, 40)) P.append(h('tr', null, [h('td', 'name', p.name), h('td', 'num', p.sessions), h('td', 'num', dur(p.secs)), h('td', 'num', `${p.kills}/${p.deaths}`), h('td', p.live ? 'live' : 'dim', p.live ? 'playing now' : when(p.last))]));
+  P.replaceChildren(h('tr', null, [h('th', null, 'name'), h('th', 'num', 'sessions'), h('th', 'num', 'time'), h('th', 'num', 'K/D'), h('th', 'num', 'W–L'), h('th', null, 'last seen')]));
+  for (const p of d.players.slice(0, 40)) {
+    const tr = h('tr', null, [h('td', 'name', p.name), h('td', 'num', p.sessions), h('td', 'num', dur(p.secs)), h('td', 'num', `${p.kills}/${p.deaths}`), h('td', 'num', `${p.wins ?? 0}–${p.losses ?? 0}`), h('td', p.live ? 'live' : 'dim', p.live ? 'playing now' : when(p.last))]);
+    if (p.rounds) tr.title = `${p.rounds} round${p.rounds === 1 ? '' : 's'}: ${p.wins} won, ${p.losses} lost${p.draws ? `, ${p.draws} drawn` : ''}, ${p.rounds - p.wins - p.losses - p.draws} left or unfinished`;
+    P.append(tr);
+  }
   if (!d.players.length) P.append(h('tr', null, h('td', 'dim', 'nobody yet')));
   const R = $('hRecent');
   R.replaceChildren(h('tr', null, [h('th', null, 'from'), h('th', null, 'name'), h('th', 'num', 'played'), h('th', null, 'map'), h('th', 'num', 'K/D'), h('th', 'num', 'score'), h('th', null, 'ended')]));
   for (const s of d.recent) {
     const tr = h('tr', null, [h('td', 'dim', when(s.start)), h('td', 'name', s.name), h('td', 'num', dur(s.secs)), h('td', 'dim', s.level ? levelLabel(s.level).toLowerCase().replace(/^\d+ · /, '') : ''), h('td', 'num', `${s.kills ?? 0}/${s.deaths ?? 0}`), h('td', 'num', s.score ?? 0), h('td', s.live ? 'live' : 'dim', s.live ? 'playing' : s.why || '')]);
-    tr.title = `${s.name} · ${s.matchName}${s.house ? '' : ' (player-made)'} · ${new Date(s.start).toLocaleString()} – ${s.live ? 'now' : new Date(s.end).toLocaleTimeString()}${s.away > 60 ? ` · ${dur(s.away)} of it away (dropped, came back)` : ''}`;
+    tr.title = `${s.name} · ${s.matchName}${s.house ? '' : ' (player-made)'} · ${new Date(s.start).toLocaleString()} – ${s.live ? 'now' : new Date(s.end).toLocaleTimeString()}${s.away > 60 ? ` · ${dur(s.away)} of it away (dropped, came back)` : ''}`
+      + (s.rounds || []).map((r) => `\n  ${r.level ? levelLabel(r.level).replace(/^\d+ · /, '') : ''} · ${TEAM_NAMES[r.team] ?? ''} · ${r.result} · ${r.kills}/${r.deaths} · ${r.score} pts · ${dur(r.secs)}`).join('');
     R.append(tr);
   }
   if (!d.recent.length) R.append(h('tr', null, h('td', 'dim', 'no sessions in this range')));
+  // the rounds by map (level balance): rounds won on tickets by side, and the same at an even and an odd bot count
+  const M = $('hMaps'), pct = (w, n) => (n ? `${Math.round(100 * w / n)}%` : '–');
+  M.replaceChildren(h('tr', null, [h('th', null, 'map'), h('th', 'num', 'rounds'), h('th', 'num', TEAM_NAMES[0]), h('th', 'num', TEAM_NAMES[1]), h('th', 'num', 'length'), h('th', 'num', 'margin'), h('th', 'num', 'humans'), h('th', 'num', 'even bots'), h('th', 'num', 'odd bots')]));
+  for (const m of d.maps || []) {
+    const par = (t) => (t.rounds ? `${pct(t.wins[0], t.rounds)} of ${t.rounds}` : '–');
+    const tr = h('tr', null, [h('td', 'name', m.name || (m.level ? levelLabel(m.level) : '?')), h('td', 'num', m.rounds), h('td', 'num', pct(m.wins[0], m.rounds)), h('td', 'num', pct(m.wins[1], m.rounds)), h('td', 'num', m.rounds ? `${m.meanMin} min` : '–'), h('td', 'num', m.rounds ? `${m.margin}%` : '–'), h('td', 'num', m.rounds ? `${m.humanShare}%` : '–'), h('td', 'num dim', par(m.even)), h('td', 'num dim', par(m.odd))]);
+    tr.title = `${m.level} · ${m.rounds} won on tickets${m.other ? `, ${m.other} more ended by the admin or unfinished` : ''} · last ${when(m.last)} · margin: the winner's tickets left at the end, of the start · bot columns: ${TEAM_NAMES[0]}'s share at that bot count`;
+    M.append(tr);
+  }
+  if (!(d.maps || []).length) M.append(h('tr', null, h('td', 'dim', 'no rounds in this range')));
 }
 setInterval(() => { if (hist.open && !$('app').hidden) loadHistory(); }, 30000);
 

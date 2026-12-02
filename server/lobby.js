@@ -84,6 +84,8 @@ export class Lobby {
     };
     this.matches.set(id, match);
     game.onSession = (kind, p, why) => this.history?.session(kind, p, match, why);
+    game.onRound = (kind, info) => this.history?.round(kind, match, info);
+    if (game.started && game.phase === 0) this.history?.round('start', match);   // (its first round is under way already)
     game.onMatchOver = (w) => this.end(match, `${TEAM_NAMES[w]} won the match ${game.series[w]}–${game.series[1 - w]}`);   // after the match-won card: everyone back to the title
     if (!house) {   // a player-made match has a match commander (server/commands.js): the lobby's part of their commands
       game.commandable = true;
