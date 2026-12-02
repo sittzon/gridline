@@ -743,7 +743,9 @@ function stepHeli(v, inp, map, dt, ev, driven) {
     const vn = v.vx * dx + v.vy * dy + v.vz * dz;
     if (vn < 0) { v.vx -= vn * dx; v.vy -= vn * dy; v.vz -= vn * dz; ev.impact = Math.max(ev.impact, -vn); }
   }
-  const g = Math.max(map.groundAt(v.x, v.z, v.y + 0.5), deck);   // landed on a roof: on the ground there too (rotors stop)
+  // landed on a roof: on the ground there too (rotors stop); open water is a floor as well - it never flies under it
+  // (sitting on it, the server floods it: updateVehicles)
+  const g = Math.max(map.groundAt(v.x, v.z, v.y + 0.5), deck, WATER_LEVEL);
   if (v.y <= g) {
     ev.impact = Math.max(ev.impact, -v.vy + Math.abs(v.pitch) * 20);
     v.y = g; if (v.vy < 0) v.vy = 0; v.vx *= 0.9; v.vz *= 0.9; v.onGround = 1;

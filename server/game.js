@@ -34,6 +34,7 @@ const MAX_SPECTATORS = 32;
 // clock second kicked. A real flood is still cut off within seconds.
 const MSG_RATE = 200, MSG_BURST = 1000;
 const OFFER_SECS = 20;
+const HELI_CRASH = 6;   // m/s into the ground (or water) that blows up a helicopter nobody is flying
 const VOTE = { options: 3, closeAt: 5 };   // the next-map vote: up to this many maps, closed this many seconds before the round-end card ends   // a player offered match command has this long to answer
 // spawning: keep this far from enemies (m) and out of sight of those within `seen`; a squadmate is only spawnable
 // with no enemy within mateNear and none within mateSeen able to see them
@@ -994,7 +995,8 @@ export class Game {
     p.s.x = pos[0]; p.s.y = pos[1] - PLAYER.eye + 0.15; p.s.z = pos[2];
   }
 
-  afterVehicleStep(v, ev) {
+  // unpiloted: nobody at the controls (a helicopter its pilot bailed out of falls like a stone)
+  afterVehicleStep(v, ev, unpiloted = false) {
     if (ev.crush.length) {
       const out = [];
       for (const id of ev.crush) {
@@ -1003,6 +1005,11 @@ export class Game {
         if (b.destructible && !b.rocketOnly) damageBox(this.map, id, 99999, out); else destroyBox(this.map, id, out);   // (a pipe: explosives only, but a tank drives through it)
       }
       if (out.length) { settleStructures(this.map, out); this.onDestroyed(out); }
+    }
+    if (unpiloted && isHeli(v.type) && ev.impact > HELI_CRASH) {   // nobody flying it: it hits and blows up at once
+      const by = this.tick - v.lastDamageTick < 30 * TICK_RATE ? this.players.get(v.lastAttacker) || null : null;
+      this.damageVehicle(v, v.hp + 1, by, KW.WRECK, true);
+      return;
     }
     if (ev.impact > (VDEF[v.type].ground ? 15 : 9)) {
       const dmg = (ev.impact - (VDEF[v.type].ground ? 15 : 9)) * (VDEF[v.type].ground ? 18 : 45);
@@ -1032,7 +1039,7 @@ export class Game {
         continue;
       }
       const driver = v.occ[0] >= 0 ? this.players.get(v.occ[0]) : null;
-      if (!driver || this.tick - v.stepTick > 8) this.afterVehicleStep(v, stepVehicle(v, null, map, DT, this.envPhys));
+      if (!driver || this.tick - v.stepTick > 8) this.afterVehicleStep(v, stepVehicle(v, null, map, DT, this.envPhys), !driver);
       // occupants
       let anyone = false;
       for (let i = 0; i < SEATS_MAX; i++) {
@@ -1099,6 +1106,10 @@ export class Game {
       }
       // driven into deep water (the archipelago's sea): the engine floods - after two seconds under, it's lost
       if (D.ground && !D.cable && WATER_LEVEL - v.y > (D.tracked ? 1.8 : 1.15)) {
+        v.flood = (v.flood || 0) + DT;
+        if (v.flood > 2) this.damageVehicle(v, D.hp * 0.6 * DT, this.players.get(v.lastAttacker) || null, KW.WORLD, true);
+      } else if (isHeli(v.type) && v.onGround && this.map.groundAt(v.x, v.z, v.y + 0.5) < WATER_LEVEL - 0.3) {
+        // a helicopter down on open water (stepHeli's floor) ditches: two seconds and it's lost, as a flooded engine
         v.flood = (v.flood || 0) + DT;
         if (v.flood > 2) this.damageVehicle(v, D.hp * 0.6 * DT, this.players.get(v.lastAttacker) || null, KW.WORLD, true);
       } else v.flood = 0;
@@ -1191,7 +1202,15 @@ export class Game {
     { const pb = this.map.hardBound; v.x = clamp(v.x + v.vx * DT, -pb, pb); v.z = clamp(v.z + v.vz * DT, -pb, pb); }
     v.y += v.vy * DT;
     if (heli) { v.yaw = wrapAngle(v.yaw + DT * 2.6); v.roll += (0.5 - v.roll) * DT * 1.5; v.pitch += (-0.3 - v.pitch) * DT; }
-    const g2 = this.map.groundAt(v.x, v.z, v.y + 0.5);
+    if (v.wreckLanded) { v.vy = Math.max(v.vy, -2); v.vx = v.vz = 0; }   // come down on water: it sinks slowly to the bottom
+    const g1 = this.map.groundAt(v.x, v.z, v.y + 0.5);
+    if (heli && !v.wreckLanded && g1 < WATER_LEVEL && v.y <= WATER_LEVEL) {   // a helicopter shot down over water blows up on it
+      this.explode(v.x, WATER_LEVEL + 1.0, v.z, BOOM.VEHICLE, 7, 90, 200, 3.5, v.crashBy, KW.WRECK, [3.2, 0.6], 110, v.id);
+      v.y = WATER_LEVEL; v.vy = -1; v.vx = v.vz = 0; v.wreckLanded = true; v.pitch = 0; v.roll = 0.35;
+      v.wreckUntil = Math.max(v.wreckUntil, this.tick + 8 * TICK_RATE);
+      return;
+    }
+    const g2 = g1;
     if (v.y <= g2) {
       const impact = v.wreckLanded ? 0 : -v.vy;
       v.y = g2; v.vy = 0; v.vx = 0; v.vz = 0; v.wreckLanded = true; v.pitch = 0; v.roll = heli ? 0.35 : 0;
