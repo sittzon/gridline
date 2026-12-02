@@ -2,7 +2,7 @@
 import { Renderer, startShaders, shadersSettled, fxBase, timePrograms, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK, PAD_KIND, QUALITY, withRelief, titlePreset, renderSize, deviceClass, resScale } from './renderer.js';
 import { Effects, LEAF, LEAF_COLS } from './particles.js';
 import { streamMeshes } from '/fieldkit/assets/meshes.js';
-import { RELOAD_KEYS, ShapeWriter, takePennants, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR, writePlane, PLANE, writeCarrier, writeCarrierJet } from './models.js';
+import { RELOAD_KEYS, ShapeWriter, takePennants, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR, writePlane, PLANE, writeCarrier, writeCarrierJet, writeDam } from './models.js';
 import { loadCharacters, Rig, animate, armIK, footIK, writePalette, bonePos, boneMat, WHEEL_GRIP, FP_GRIP } from './characters.js';
 import { faceOf, faceCfg, lookFrame, faceEvent } from './faces.js';
 import { Audio } from './audio.js';
@@ -41,6 +41,7 @@ import { lerp, lerpAngle, clamp, mat4, wrapAngle, dirFromAngles, smoothstep } fr
 import { levelLabel } from '/shared/levels.js';
 import { passPath } from '/shared/flyover.js';
 import { carrierCourses, carrierJet, CARRIER, CARRIER_CAT } from '/shared/carrier.js';
+import { damCovers, lakeStrips, DAM } from '/shared/dam.js';
 import { decodeMap } from '/shared/mapfile.js';
 import { CpuDetail, soldierPoseDue } from './detail.js';
 import { gpuStepsFor, uselessSteps } from './quality-steps.js';
@@ -2060,6 +2061,9 @@ function initWorld(level, file = null) {
   $('#sheetName').textContent = `SHEET ${levelLabel(level)}`;
   G.visAlive = map.alive.slice();
   G.flags = map.flags.map(() => ({ owner: -1, cap: 0 }));
+  dam.D = map.dam;   // the alpine maps' dam (shared/dam.js; liveMap found it and made it solid): its reservoir's water, and the land past the edge's trees under them go
+  if (dam.D) dam.D.strips = lakeStrips(map, dam.D);
+  if (dam.D && map.skirt) map.skirt.trees = map.skirt.trees.filter((t) => !damCovers(dam.D, t.x, t.z) || map.heightAt(t.x, t.z) > dam.D.lake.y + 1);
   try {
     if (renderer) renderer.setMap(map);
     else { renderer = new Renderer(canvas, map, settings.quality, !G.inGame && settings.gfx === 'auto'); renderer.titleLight = settings.gfx === 'auto'; renderer.setPostFx(settings.post); renderer.stageMark = pm; boot('renderer created (shaders compiled)'); requestAnimationFrame(streamDetail); }   // (stageMark: the parts of a static rebuild in BF.prof and telemetry)
@@ -2873,6 +2877,26 @@ function drawOneCarrier(K, t, eye, dt) {
     K.launched = k;
     if (j.tau < 1 && jd < 2500) setTimeout(() => audio.jetLaunch?.([j.x, j.y, j.z], jd), jd / 343 * 1000);
   }
+}
+// The alpine maps' hydro dam (shared/dam.js): where it stands is the map's (damSite, worked out in initWorld). Its
+// spillway throws up mist at its foot and roars, heard from across the valley
+const dam = { D: null, mistAcc: 0 }, damFoot = [0, 0, 0];
+function drawDam(eye, dt) {
+  const D = dam.D;
+  if (!D || window.BF?.dam === false) return;
+  const d = Math.hypot(D.x - eye[0], D.deepZ - eye[2]);
+  if (d > 1700) return;
+  const w = writerFor(D.x + D.side * 500, D.crest - 30, (D.zL + D.zR) / 2, 950);   // (one sphere round the wall, its foot and the reservoir out into the haze)
+  if (w) writeDam(w, D, d < 300 ? 0 : d < 700 ? 1 : 2, renderer.E.night > 0.35);
+  // the spillway's foot: where its water meets the valley floor, toward the map
+  const depth = D.crest - D.floor, foot = 3 + DAM.slope * Math.max(0, depth - 6.5);
+  damFoot[0] = D.x - D.side * foot; damFoot[1] = D.floor + 1; damFoot[2] = D.deepZ;
+  if (w === dyn && d < 1300 && !G.benchFreeze) {
+    dam.mistAcc += dt * 6;
+    const n = Math.floor(dam.mistAcc); dam.mistAcc -= n;
+    for (let i = 0; i < n; i++) fx.catSteam(damFoot[0] + (Math.random() - 0.5) * 12, damFoot[1] + Math.random() * 3, damFoot[2] + (Math.random() - 0.5) * 14);
+  }
+  audio.spillway?.(damFoot, d, G.frame);
 }
 function drawChutes(dt) {
   for (const [id, r] of G.remote) {
@@ -4267,6 +4291,7 @@ function frameBody(now) {
   drawChutes(dt);
   drawPlanes(eye, dt);
   drawCarrier(eye, dt);
+  drawDam(eye, dt);
   const others = [];
   for (const p of G.remote.values()) {
     if (p.id === G.myId) continue;
@@ -4559,7 +4584,7 @@ function frameBody(now) {
   if (G.deadCls !== !G.alive) { G.deadCls = !G.alive; document.body.classList.toggle('dead', !G.alive); }   // hides the aiming HUD for the death cam & deploy view
   const freeMouse = !input.isTouch && input.device !== 'pad' && !input.locked && G.alive && document.activeElement !== hud.el.chatInput;
   const wantPause = G.menuOpen && G.inGame && document.activeElement !== hud.el.chatInput && (!input.locked || !!input.cursor);
-  if (pauseEl.hidden === wantPause) { pauseEl.hidden = !wantPause; placeSettings(wantPause); }
+  if (pauseEl.hidden === wantPause) showPause(wantPause);
   const wantHint = freeMouse && !G.menuOpen && hud.el.deploy.hidden && G.phase !== 1;   // (not over the round-end card: its vote buttons are there)
   if (unlockHint.hidden === wantHint) unlockHint.hidden = !wantHint;
   audio.pruneEngines(G.frame);
@@ -6339,9 +6364,22 @@ function refreshKeyHints() {
 }
 input.onDevice = () => refreshKeyHints();
 refreshKeyHints();
+// The pause menu opens where it was left: each tab's scroll position is kept as the menu closes or the tab is left,
+// and put back when it shows again (the settings move back to the title while the menu is shut, which empties their
+// tab and would scroll it to the top)
+const pauseScroll = {};
+const keepScroll = () => { for (const t of pauseEl.querySelectorAll('.tab')) if (!t.hidden) pauseScroll[t.dataset.tab] = t.scrollTop; };
+const putScroll = () => { for (const t of pauseEl.querySelectorAll('.tab')) if (!t.hidden && pauseScroll[t.dataset.tab]) t.scrollTop = pauseScroll[t.dataset.tab]; };
+function showPause(show) {
+  if (!show) keepScroll();
+  pauseEl.hidden = !show; placeSettings(show);
+  if (show) putScroll();
+}
 for (const b of document.querySelectorAll('#pause .tabs button')) b.addEventListener('click', () => {
+  keepScroll();
   for (const x of document.querySelectorAll('#pause .tabs button')) x.classList.toggle('on', x === b);
   for (const t of document.querySelectorAll('#pause .tab')) t.hidden = t.dataset.tab !== b.dataset.tab;
+  putScroll();
 });
 $('#resume').addEventListener('click', () => closeMenu());
 // The pause menu keeps the mouse captured when it can: P opens it with the game's own pointer, so going back to the
@@ -6371,7 +6409,7 @@ input.lockBlocked = () => G.inGame && !G.deployRequested && (!G.alive || !hud.el
 // everything the game puts on screen taken down: Leave match, and a match over (or a kick) that sends us to the title
 function clearGameScreen() {
   command.offer(0);
-  G.menuOpen = false; pauseEl.hidden = true; placeSettings(false); unlockHint.hidden = true;
+  G.menuOpen = false; if (!pauseEl.hidden) keepScroll(); pauseEl.hidden = true; placeSettings(false); unlockHint.hidden = true;
   if (input.cursor) input.stopCursor();
   document.exitPointerLock?.();
   hud.show(false); hud.showDeploy(false); endWatch();
@@ -7024,6 +7062,8 @@ window.BF = { get governor() { return gov; }, rigs: charRigs, killcam: { ring: k
   // previewHit: what a hit taken from `deg` degrees off the view (0 in front, 90 the right) looks like - the view kick
   // and the damage arc - and a hit marker as if we'd dealt it (visual only)
   previewHit(dmg = 25, blast = false, deg = 0) { const y = (G.camYawPrev ?? input.yaw) - deg * Math.PI / 180, tx = Math.sin(y), tz = Math.cos(y); viewKick(tx, tz, dmg, blast, !!G.predVeh); hud.damageFrom(Math.atan2(tx, tz), dmg, blast); hud.hitmarker(false, dmg >= 100, blast, dmg); G.damageFx = Math.min(1, G.damageFx + Math.max(0.45, dmg / 50)); },
+  // dam: false hides the alpine maps' dam; damAt(): where it stands and how far
+  damAt() { const D = dam.D; if (!D) return 'no dam on this map'; const e = G.camEye || [0, 0, 0]; return { x: D.x, z: D.deepZ, crest: Math.round(D.crest), height: Math.round(D.crest - D.floor), length: D.zR - D.zL, dist: Math.round(Math.hypot(D.x - e[0], D.deepZ - e[2])) }; },
   // carrier: false hides the archipelago's carriers; carrierT: s, draws them (and their jets) at that moment; carrierAt(i): where carrier i (0, 1) is now and how far
   carrierAt(i = 0) { const C = carriers.list[i]?.C; if (!C) return 'no carrier on this map'; const o = C.at(BF.carrierT ?? (G.renderTick ?? 0) / TICK_RATE, {}); const e = G.camEye || [0, 0, 0]; return { x: Math.round(o.x), z: Math.round(o.z), yaw: +o.yaw.toFixed(2), dist: Math.round(Math.hypot(o.x - e[0], o.z - e[2])) }; },
   // passPlane: the transport plane's pass flown again now for a side (visual only: nobody can jump from it); at: s already flown

@@ -12,7 +12,11 @@ const RIFLE_MAG = [0, -0.08, -0.068, 0, 0.2, 0], GUN_MAG = [0, -0.08, -0.068, 0,
 // the transport plane (models.js PLANE): the ramp and its door shown open on their hinges (the hold seen through), a
 // propeller at the first engine (PART_EXTRA: the other three)
 const PLANE_AT = { plane_ramp: [0, -1.96, 4.8, 0, 0.36, 0], plane_door: [0, 0.976, 13, 0, 0.42, 0], plane_prop: [-10, 1.32, -6.7, 0, 0, 0] };
+// the hydro dam (models.js writeDam): wall sections either side of the spillway, the powerhouse out at the foot of a
+// 70 m dam (the sections reach 130 m down, into the ground in the game)
+const DAM_WALL = [[-20, 0, 0, 0, 0, 0], [20, 0, 0, 0, 0, 0], [-40, 0, 0, 0, 0, 0], [40, 0, 0, 0, 0, 0]];
+Object.assign(PLANE_AT, { dam_block: DAM_WALL[0], dam_crest: DAM_WALL[0], dam_road: DAM_WALL[0], dam_house: [0, -70, 75, 0, 0, 0], dam_house_dark: [0, -70, 75, 0, 0, 0] });
 // more copies of a part, where the game draws it more than once: [[x, y, z, yaw, pitch, roll], ...]
-export const PART_EXTRA = { plane_prop: [[-5, 1.32, -6.7, 0, 0, 0.7], [5, 1.32, -6.7, 0, 0, 1.4], [10, 1.32, -6.7, 0, 0, 2.1]] };
+export const PART_EXTRA = { dam_block: DAM_WALL.slice(1), dam_crest: DAM_WALL.slice(1), dam_road: [...DAM_WALL.slice(1), [0, 0, 0, 0, 0, 0]], plane_prop: [[-5, 1.32, -6.7, 0, 0, 0.7], [5, 1.32, -6.7, 0, 0, 1.4], [10, 1.32, -6.7, 0, 0, 2.1]] };
 export const partAt = (name) => PLANE_AT[name] || (name === 'mag' || name === 'mag_round' ? RIFLE_MAG : name === 'gun_pistol_mag' ? [0, -0.04, 0.062, 0, -0.3, 0]
   : /^gun_[a-z]+_mag(_brass)?$/.test(name) ? GUN_MAG : name === 'rocket' || name === 'rocket_tip' ? ROCKET_IN : null);

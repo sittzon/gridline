@@ -487,5 +487,18 @@
    "carrier_jet_glass",
    "carrier_marks"
   ]
+ },
+ "build_dam": {
+  "secs": 6,
+  "meshes": [
+   "dam_block",
+   "dam_crest",
+   "dam_flow",
+   "dam_gate",
+   "dam_house",
+   "dam_house_dark",
+   "dam_road",
+   "dam_spill"
+  ]
  }
 }

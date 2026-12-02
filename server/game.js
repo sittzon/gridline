@@ -6,6 +6,7 @@ import {
 } from '../shared/constants.js';
 import { WATER_LEVEL, supportCosts, damageBoxesInRadius, damageBox, destroyBox, settleStructures, resetMap, deformCrater, KIND, impactSurface, TOWER, towerFallDir, toppleTower, landTower, doorAt, doorAway, doorMid, doorUsable, setDoor, TOWER_TICKETS, rayLamp, lampHead } from '../shared/map.js';
 import { passPath, rampAt } from '../shared/flyover.js';
+import { carrierCourses } from '../shared/carrier.js';
 import {
   createPlayerState, resetLoadout, stepPlayer, shotDirection, shotSeed, pelletDirection, rayPlayer, weaponDamage, eyeHeight, playerHeight, stanceOf, inWire, WIRE, eyePos, leanShift,
 } from '../shared/sim.js';
@@ -15,7 +16,7 @@ import {
 } from '../shared/vehicles.js';
 import { extraVehicleSpawns } from './vehicle-spots.js';
 import { C, S, E, HIT, HELLO_FLAG, Writer, Reader, readInput, readHello, writeSelf, writeEnv, readLongStr } from '../shared/protocol.js';
-import { clamp, dirFromAngles, wrapAngle, mulberry32 } from '../fieldkit/core/math.js';
+import { clamp, dirFromAngles, wrapAngle, mulberry32, rayAABB } from '../fieldkit/core/math.js';
 import { EventQueue, SnapshotSession, createNetStats } from '../fieldkit/server/session.js';
 import { BotBrain } from './bots.js';
 import { runCommand } from './commands.js';
@@ -82,6 +83,10 @@ const VT_KEY = Object.fromEntries(Object.entries(VT).map(([name, type]) => [type
 const VMASS = [6, 1, 2, 2, 2, 4.5, 6, 2.5, 50, 50];   // relative mass for shoving, by VT (an emplacement doesn't shift)
 
 const AWAY_GRACE = 30000;   // ms a human whose connection dropped keeps their place for (a reload resumes it)
+
+// the carriers' solid parts in the hull's frame (build_carrier: the hull, its bow narrower, the flight deck, the island)
+const CARRIER_SOLID = [[-20, -11, -120, 20, 18.5, 148], [-12, -8, -150, 12, 18.5, -120], [-41, 17.2, -159, 36, 19.6, 153], [26, 19.6, 6, 35, 62, 41]];
+const NO_BOXES = [], carrierPose = {}, carrierN = [0, 0, 0], shotN = [0, 0, 0];
 
 export class Game {
   constructor({ seed = 1337, seeds = null, level, levels, mapRotation = false, maxPlayers = DEFAULT_PLAYERS, bots = 12, botFill = false, log = console.log, dayMinutes = 24, startHour = 15.5, weather = 'dynamic', botDifficulty = 0.25, seedMax = 0, savedMaps = new Map(), maps = null, botsFixed = false, roundsToWin = 0, waitForStart = false, airdrop = false } = {}) {
@@ -1105,6 +1110,8 @@ export class Game {
           }
         }
       }
+      // flown or run into one of the archipelago's carriers (out of bounds: carrierBoxes): wrecked on the spot
+      if (!D.cable && (Math.abs(v.x) > this.map.playBound || Math.abs(v.z) > this.map.playBound) && this.inCarrier(v.x, v.y + 1, v.z, 1)) { this.destroyVehicle(v, null); continue; }
       // driven into deep water (the archipelago's sea): the engine floods - after two seconds under, it's lost
       if (D.ground && !D.cable && WATER_LEVEL - v.y > (D.tracked ? 1.8 : 1.15)) {
         v.flood = (v.flood || 0) + DT;
@@ -1273,7 +1280,8 @@ export class Game {
   // Shared hitscan trace: world, then lag-compensated players and vehicles
   traceShot(p, o, dir, range, rt, ignoreVeh = -1) {
     const world = this.map.raycast(o[0], o[1], o[2], dir[0], dir[1], dir[2], range);
-    let best = world.t, victim = null, head = false, vehicle = null, rear = false;
+    let best = world.t, victim = null, head = false, vehicle = null, rear = false, carrier = false;
+    { const ct = this.rayCarrier(o[0], o[1], o[2], dir[0], dir[1], dir[2], best, Math.round(rt), shotN); if (ct < best) { best = ct; carrier = true; } }   // (a carrier, where the shooter saw it)
     for (const q of this.players.values()) {
       if (q === p || q.team === p.team) continue;
       if (q.s.veh >= 0 && !VDEF[this.vehicles[q.s.veh].type].seats[q.s.seat].exposed) continue;
@@ -1293,6 +1301,7 @@ export class Game {
     const x = o[0] + dir[0] * best, y = o[1] + dir[1] * best, z = o[2] + dir[2] * best;
     if (victim) kind = HIT.PLAYER;
     else if (vehicle) kind = HIT.BOX;
+    else if (carrier) return { t: best, x, y, z, kind: HIT.BOX, surface: SURFACE.METAL, n: shotN.slice(), victim: null, head: false, vehicle: null, rear: false, box: null };
     if (kind === HIT.TERRAIN && y < 0.05 && this.map.solidAt(x, z) < 0) kind = HIT.WATER;   // (ice is ground)
     const surface = vehicle ? SURFACE.METAL : kind === HIT.BOX ? impactSurface(world.box) : SURFACE.SOFT;
     return { t: best, x, y, z, kind, surface, n: vehicle ? [-dir[0], -dir[1], -dir[2]] : world.n, victim, head, vehicle, rear, box: !victim && !vehicle && world.kind === 'box' ? world.box : null };
@@ -1528,6 +1537,7 @@ export class Game {
           const r = rayVehicle(pr.x, pr.y, pr.z, dx, dy, dz, Math.min(L, t), v.x, v.y, v.z, v.yaw, v.type, v.tilt[0], v.tilt[1]);
           if (r && r.t < t) { t = r.t; hv = v; rear = r.rear; }
         }
+        { const ct = this.rayCarrier(pr.x, pr.y, pr.z, dx, dy, dz, Math.min(L, t)); if (ct < t) { t = ct; hv = null; } }   // (a carrier's hull: it bursts there)
         if (t <= L || pr.life <= 0 || pr.y < -3) {
           const tt = Number.isFinite(t) ? Math.max(0, t - 0.15) : L;
           const owner = this.players.get(pr.owner) || null;
@@ -1948,6 +1958,43 @@ export class Game {
     if (choice < SQUAD_SPAWN || choice === 255) return null;
     const mate = this.players.get(choice - SQUAD_SPAWN);
     return mate && mate !== p && mate.team === p.team && mate.squad === p.squad && this.safeSquadMate(mate) ? mate : null;
+  }
+
+  // The archipelago's carriers (shared/carrier.js) are the clients' scenery, but solid here: where each is at a tick is
+  // the map's and the clock's, and with them only ever sailing along x their hull, flight deck and island are boxes
+  // lined up with the world (CARRIER_SOLID: [x0, y0, z0, x1, y1, z1] in the hull's frame, x across, z aft). A vehicle
+  // that gets inside one is wrecked (a helicopter flown into it, a boat run into its side), shells and rockets burst
+  // on it and bullets stop at it - at the tick the shooter saw, so where they saw it. Out of bounds all of it: no one
+  // predicts it, a vehicle may sink a metre in before the wreck comes.
+  carrierBoxes(rt = this.tick) {
+    if (this.carrierMap !== this.map) { this.carrierMap = this.map; this.carrierList = carrierCourses(this.map); this.carrierAt = null; }
+    if (!this.carrierList.length) return NO_BOXES;
+    if (this.carrierAt === rt) return this.carrierBox;
+    this.carrierAt = rt;
+    const out = (this.carrierBox ||= []);
+    out.length = 0;
+    for (const C of this.carrierList) {
+      const o = C.at(rt / TICK_RATE, carrierPose), s = C.side;   // (local x -> world z * side, local z -> world x * -side: as mat4.compose turns it)
+      for (const [x0, y0, z0, x1, y1, z1] of CARRIER_SOLID) {
+        const xa = o.x - s * z0, xb = o.x - s * z1, za = o.z + s * x0, zb = o.z + s * x1;
+        out.push([Math.min(xa, xb), o.y + y0, Math.min(za, zb), Math.max(xa, xb), o.y + y1, Math.max(za, zb)]);
+      }
+    }
+    return out;
+  }
+  // inside a carrier (pad m round the point)
+  inCarrier(x, y, z, pad = 0) {
+    for (const b of this.carrierBoxes()) if (x > b[0] - pad && x < b[3] + pad && y > b[1] - pad && y < b[4] + pad && z > b[2] - pad && z < b[5] + pad) return true;
+    return false;
+  }
+  // where a ray first meets a carrier (Infinity: it doesn't, within maxT); its face's normal into n
+  rayCarrier(ox, oy, oz, dx, dy, dz, maxT, rt = this.tick, n = null) {
+    let best = Infinity;
+    for (const b of this.carrierBoxes(rt)) {
+      const t = rayAABB(ox, oy, oz, dx, dy, dz, b[0], b[1], b[2], b[3], b[4], b[5], Math.min(maxT, best), carrierN);
+      if (t >= 0 && t < best) { best = t; if (n) { n[0] = carrierN[0]; n[1] = carrierN[1]; n[2] = carrierN[2]; } }
+    }
+    return best;
   }
 
   // The transport planes (shared/flyover.js): one a side sets out as a round starts, and its side may jump from its ramp

@@ -10,6 +10,7 @@ import { FLAG, SURFACE } from './constants.js';
 import { levelDefinition, riverFrame } from './levels.js';
 import { buildTown, buildFarms } from './gen/countryside.js';
 import { biome } from './biomes.js';
+import { damSite, damColliders } from './dam.js';
 import { buildSkirt, skirtGround, hardBound, easeEdge, seatOutside } from './skirt.js';
 import { framedOverlaps, nearestXZ, toLocalX, toLocalZ, toWorldX, toWorldZ, frameAbout, worldBounds } from './frames.js';
 
@@ -4194,11 +4195,24 @@ function withSkirt(data, raw, hill) {
 // with this, or the live map's oils / forts / radars.
 export const landmarks = (v) => (v == null ? [] : Array.isArray(v) ? v : [v]);
 export function liveMap(data) {
-  const { boxes, dormant, bridges, heights, iceY } = data;
+  const { dormant, bridges, heights, iceY } = data;
+  let boxes = data.boxes;
   const frames = data.frames || NO_FRAMES;   // buildings turned to any angle (shared/frames.js); generated maps have none
   const HALF = data.half, HASH_DIM = Math.ceil(data.size / HASH_CELL);
   const iceHoles = [];   // (deformCrater adds to it: blasts on frozen water open it)
   const { heightAt, solidAt, normalAt } = groundOf(heights, data.size, data.res, iceY, iceHoles, data.skirt || null);
+  // the alpine maps' hydro dam (shared/dam.js), out past the combat area: worked out here from the map's own data (its
+  // heights, HQs and skirt: comparisons and the skirt's + and *, so every engine gets the same) and made solid - its
+  // colliders appended after the map's own boxes (ghost landmarks: the client draws the dam's models), on a copy, so
+  // the data the server sends stays as it was
+  const dam = damSite({ biome: data.biome, hqs: data.hqs, half: data.half, skirt: data.skirt, playBound: data.playBound, heightAt });
+  if (dam) {
+    boxes = boxes.slice();
+    for (const [x0, y0, z0, x1, y1, z1] of damColliders(dam)) {
+      const id = boxes.length;
+      boxes.push({ id, min: [x0, y0, z0], max: [x1, y1, z1], kind: KIND.LANDMARK, hp: 0, maxHp: 0, destructible: false, building: -1, color: null, ghost: true, surface: 'stone', dam: true });
+    }
+  }
   const roadGrid = new Map();
   for (const p of data.roadPts) {
     const k = (Math.floor(p[0] / 8) + 64) * 256 + Math.floor(p[1] / 8) + 64;
@@ -4358,7 +4372,7 @@ export function liveMap(data) {
     oils: landmarks(data.oil), forts: landmarks(data.fort), radars: landmarks(data.radar),
     town: data.town, pavedDist: pavedDistIn(data.town?.streets || []),
     frames: data.frames, nearestXZ: (b, x, z, out) => nearestXZ(frames, b, x, z, out),
-    boxes, buildings: data.buildings, flags: data.flags, hqs: data.hqs, towers: data.towers, dormant, fences: data.fences, posts: data.posts, trees: data.trees, bushes: data.bushes, lamps: data.lamps, ammo: data.ammo, bagWalls: data.bagWalls, vehicleSpawns: data.vehicleSpawns, jetties: data.jetties, viaducts: data.viaducts, roads: data.roads, props: data.props, powerSpans: data.powerSpans, bridges, groundAt, vehOnly: data.vehOnly, alive, queryBoxes, raycast, visible, craters: [],
+    boxes, dam, buildings: data.buildings, flags: data.flags, hqs: data.hqs, towers: data.towers, dormant, fences: data.fences, posts: data.posts, trees: data.trees, bushes: data.bushes, lamps: data.lamps, ammo: data.ammo, bagWalls: data.bagWalls, vehicleSpawns: data.vehicleSpawns, jetties: data.jetties, viaducts: data.viaducts, roads: data.roads, props: data.props, powerSpans: data.powerSpans, bridges, groundAt, vehOnly: data.vehOnly, alive, queryBoxes, raycast, visible, craters: [],
     roadPts: data.roadPts,
   };
 }

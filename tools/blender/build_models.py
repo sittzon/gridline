@@ -284,7 +284,7 @@ def bake_ao(verts, idx, dist, strength):
 LOD_PREFIX = ('jeep', 'tank', 'heli', 'boat', 'tyre', 'hub', 'rifle', 'launcher', 'mag', 'gun_', 'att_',
               'fort_', 'derrick', 'oil_tank', 'pumpjack', 'pipe_', 'radar', 'radome',
               'gondola', 'cable_',   # (the cable cars: a cabin ~3k triangles, a pylon's sheaves and crosshead ~1k, drawn to 600 m)
-              'apc', 'aa', 'theli', 'emp_', 'plane', 'carrier')   # (the transport plane, the carrier; the IFV, the mobile AA gun's turret, the transport helicopter, the emplacements)
+              'apc', 'aa', 'theli', 'emp_', 'plane', 'carrier', 'dam_')   # (the transport plane, the carrier, the dam; the IFV, the mobile AA gun's turret, the transport helicopter, the emplacements)
 LOD_RATIO = (0.3, 0.07)
 # props too ('wire' builds its own levels; the renderer picks a prop's level by its size on screen, PROP_LOD_PX): seen from an HQ or a hilltop,
 # 100-140k of a frame's ~185k prop triangles were wire coils, rubble, wrecks, rocks and crates over 120 m off
@@ -4161,6 +4161,86 @@ def build_carrier():
     JG.append(uvsphere((0, 2.65, -4.9), (0.55, 0.45, 1.6), 14, 8))                               # the canopy
     part('carrier_jet', *JB); part('carrier_jet_dark', *JD); part('carrier_jet_glass', *JG)
 
+# ---------------------------------------------------------------- the hydro dam (the alpine maps' showpiece)
+DAM_DEEP = 130   # how far down a wall section reaches below its crest: the valley's floor and slopes hide the rest
+
+def build_dam():
+    """A concrete gravity dam closing an alpine valley past the combat area (shared/dam.js), drawn as sections laid
+    along its crest so it fits any valley. Section space: the crest's top at y 0, its upstream face at z 0, downstream
+    toward +z (the map), x across the section (-10 .. 10). dam_block: a 20 m section of wall - a 9 m crest, 6 m
+    straight down, then the downstream face at 0.75 : 1 with a lift line every 15 m - reaching DAM_DEEP m down (it
+    goes into the ground); dam_crest: its parapets and lamp post; dam_road: the crest's asphalt; dam_spill: a spillway
+    section (piers, the crest lowered 5 m into a chute, the road over it on a deck, hoist houses); dam_gate: its radial
+    gate, part open; dam_flow: the sheet of water down its chute; dam_house: the powerhouse at the foot (origin on the
+    ground at its middle, facing +z: downstream), dam_house_dark its windows, tailrace arches and transformers."""
+    S, a = 0.75, 6.0   # the downstream face's slope, and how far the crest's face drops straight first
+    def face_z(y): return 9.0 + S * max(0.0, -a - y)   # the downstream face at depth -y
+    # the wall: a profile in (z, y), extruded across the section; lift lines as 0.2 m steps in the face
+    prof = [(0.0, 0.0), (9.0, 0.0), (9.0, -a)]
+    y = -a
+    while y - 15 > -DAM_DEEP:
+        y -= 15; z = face_z(y); prof += [(z, y), (z + 0.2, y)]
+    prof += [(face_z(-DAM_DEEP), -DAM_DEEP), (0.0, -DAM_DEEP)]
+    # (shift every step's lower point out so the face below continues from it)
+    B = [plate([(z, y) for z, y in prof], 'x', -9.95, 9.95, 0.12, 30)]
+    part('dam_block', *B); AO['dam_block'] = (6.0, 0.3)
+    C = []
+    for z0, z1 in ((0.15, 0.6), (8.4, 8.85)): C.append(box((0, 0.6, (z0 + z1) / 2), (20.0, 1.2, z1 - z0), 0.05))   # parapets
+    C.append(cyl((0, 1.2, 8.6), (0, 7.5, 8.6), 0.12, 0.09, 8))                                                  # lamp post
+    C.append(box((0, 7.45, 7.9), (0.15, 0.12, 1.5), 0.02))                                                      # its arm
+    for x in (-9.95, 9.95): C.append(box((x, 0.65, 4.5), (0.12, 0.03, 8.0), 0.0))                              # the joint's cover strip
+    part('dam_crest', *C)
+    part('dam_road', box((0, 0.02, 4.5), (20.0, 0.05, 7.6), 0.0))
+    # the spillway section: two piers, the chute between them 5 m down, a deck over it carrying the road, hoist houses
+    P, G, F = [], [], []
+    sp = 5.0
+    def chute_z(y): return 3.0 + S * max(0.0, -sp - 1.5 - y)   # its floor: a rounded crest, then the face's slope, set back
+    ch = [(0.0, -sp - 1.0), (1.0, -sp), (3.0, -sp - 0.6), (3.2, -sp - 1.5)]
+    y = -sp - 1.5
+    while y - 10 > -DAM_DEEP: y -= 10; ch.append((chute_z(y), y))
+    ch += [(chute_z(-DAM_DEEP), -DAM_DEEP), (0.0, -DAM_DEEP)]
+    P.append(plate([(z, y) for z, y in ch], 'x', -8.0, 8.0, 0.1, 30))
+    for sx in (-1, 1):   # piers: a rounded nose upstream, the wall's profile downstream, standing 4 m over the crest
+        pier = [(-2.5, 4.0), (9.0, 4.0), (9.0, -a)]
+        y = -a
+        while y - 15 > -DAM_DEEP: y -= 15; pier.append((face_z(y), y))
+        pier += [(face_z(-DAM_DEEP), -DAM_DEEP), (-2.5, -DAM_DEEP)]
+        P.append(plate([(z, y) for z, y in pier], 'x', sx * 8.0, sx * 9.95, 0.15, 30))
+        P.append(cyl((sx * 9.0, -DAM_DEEP, -2.5), (sx * 9.0, 4.0, -2.5), 0.98, None, 12))              # the nose
+        P.append(box((sx * 9.0, 6.0, 1.5), (2.4, 4.0, 5.0), 0.08))                                      # hoist house
+        G.append(box((sx * 9.0, 8.15, 1.5), (2.8, 0.3, 5.4), 0.03))                                     # its roof
+    P.append(box((0, -0.4, 4.5), (16.0, 0.8, 7.6), 0.05))                                               # the deck
+    for z0, z1 in ((0.15, 0.6), (8.4, 8.85)): P.append(box((0, 0.6, (z0 + z1) / 2), (20.0, 1.2, z1 - z0), 0.05))
+    # the radial gate: a curved skin on arms pivoting downstream, raised 1.5 m off the crest
+    rows = []
+    for t in range(9):
+        ang = math.radians(-40 + t * 7.0)
+        rows.append([(x, -sp - 1.0 + 1.5 + 6.5 * (math.sin(ang) + math.sin(math.radians(40))), 2.6 - 6.5 * (1 - math.cos(ang)) + 0.6) for x in (-7.8, 7.8)])
+    G.append(solidify(loft([[(x, y_, z_) for x, y_, z_ in r] for r in rows], cap0=False, cap1=False, closed=False, sharp=None), 0.12))
+    for sx in (-1, 1): G.append(cyl((sx * 7.5, -sp + 2.0, 7.0), (sx * 7.5, -sp + 0.5, 2.6), 0.18, None, 6))   # its arms
+    # the water: a sheet from under the gate over the crest and down the chute, a hand's breadth off it
+    flow = []
+    for z, y in ch[1:-2]: flow.append([(x, y + 0.35, z + 0.15) for x in (-7.8, 7.8)])
+    F.append(solidify(loft(flow, cap0=False, cap1=False, closed=False, sharp=None), 0.25))
+    part('dam_spill', *P); part('dam_gate', *G); part('dam_flow', *F)
+    AO['dam_spill'] = (6.0, 0.3)
+    # the powerhouse: a long hall with a band of tall windows, a flat roof with a gantry crane, transformers beside it,
+    # the tailrace's arches along its foot (downstream, +z)
+    Hh, Hd = [], []
+    Hh.append(box((0, 10.0, 0), (46.0, 20.0, 22.0), 0.15))
+    Hh.append(box((0, 20.4, 0), (47.0, 0.8, 23.0), 0.1))
+    for x in (-15, 0, 15): Hd.append(box((x, 12.5, 11.05), (10.0, 9.0, 0.2), 0.02))                       # windows (glazing bars in dark)
+    for x in range(-20, 21, 5): Hh.append(box((x, 12.5, 11.1), (0.5, 9.4, 0.3), 0.0))                     # mullions
+    for x in (-15, 0, 15): Hd.append(box((x, 2.5, 11.05), (8.0, 5.0, 0.3), 0.0))                           # tailrace arches
+    for sx in (-1, 1): Hh.append(box((sx * 18.0, 22.8, 0), (1.0, 4.0, 23.0), 0.05))                        # the crane's legs
+    Hh.append(box((0, 25.2, 0), (37.0, 1.0, 1.6), 0.05))                                                   # its girder
+    for x in (-14, -7):   # transformers on the yard to one side
+        Hd.append(box((x - 30, 2.2, 4), (4.0, 4.4, 3.0), 0.05))
+        for k in (-1, 0, 1): Hd.append(cyl((x - 30 + k * 1.2, 4.4, 4), (x - 30 + k * 1.2, 6.0, 4), 0.18, 0.12, 6))
+    Hh.append(box((-40.5, 0.15, 4), (20.0, 0.3, 14.0), 0.0))                                               # the yard's slab
+    part('dam_house', *Hh); part('dam_house_dark', *Hd)
+    AO['dam_house'] = (4.0, 0.35)
+
 # ---------------------------------------------------------------- signature props (the curated maps' own details)
 # Props of every size, a few for each biome's character but usable anywhere: lighthouse, windmill, chapel, water tower,
 # ruined arch (large); summit cross, market stall, hay cart, beach hut, rowing boat, wayside shrine (medium); milestone,
@@ -4454,7 +4534,7 @@ BUILDERS = [build_head, build_scarf, build_helmet, build_torso, build_vest, buil
             build_tank, build_wheels, build_jeep, build_heli, build_jeep_b, build_tank_b, build_heli_b,
             build_props, build_oilfield, build_radar, build_cablecar, build_station, build_fort, build_boat,
             build_signature_levels,
-            build_apc, build_apc_b, build_aa, build_aa_b, build_transport, build_transport_b, build_emplacements, build_plane, build_carrier]
+            build_apc, build_apc_b, build_aa, build_aa_b, build_transport, build_transport_b, build_emplacements, build_plane, build_carrier, build_dam]
 BUILDERS_ARG = argv[argv.index('--builders') + 1] if '--builders' in argv else None
 KEEP = argv[argv.index('--keep') + 1] if '--keep' in argv else None
 INDEX = argv[argv.index('--index') + 1] if '--index' in argv else None
@@ -4505,6 +4585,8 @@ elif ONLY == 'plane':    # the transport plane of the round start's pass
     build_plane()
 elif ONLY == 'carrier':  # the aircraft carrier and its jet
     build_carrier()
+elif ONLY == 'dam':      # the hydro dam's sections and powerhouse
+    build_dam()
 elif BUILDERS_ARG or INDEX:   # some builders alone (tools/blender/model.js: one mesh rebuilt), or the index of what each makes
     want = BUILDERS_ARG.split(',') if BUILDERS_ARG else [f.__name__ for f in BUILDERS]
     index = {}
@@ -4613,6 +4695,10 @@ if PREVIEW:
                        ('carrier_marks', (0.9, 0.9, 0.88, 1), None), ('carrier_island', (0.45, 0.47, 0.49, 1), None), ('carrier_gear', (0.08, 0.08, 0.09, 1), None),
                        ('carrier_glass', (0.1, 0.13, 0.16, 1), None)] + [(n, c, Matrix.Translation((x, CARRIER_DECK, z)) @ Matrix.Rotation(a, 4, 'Y')) for x, z, a in ((24, -100, 0.8), (24, -82, 0.8), (-20, 60, -0.6))
                        for n, c in (('carrier_jet', (0.5, 0.52, 0.54, 1)), ('carrier_jet_dark', (0.08, 0.08, 0.08, 1)), ('carrier_jet_glass', (0.3, 0.25, 0.1, 1)))]
+    # (the dam: a few wall sections, the spillway between them, the powerhouse at the foot; only the top 70 m of the sections, as above ground)
+    SETS['dam'] = [(n, c, Matrix.Translation((x, 0, 0))) for x in (-40, -20, 20, 40) for n, c in (('dam_block', (0.62, 0.6, 0.56, 1)), ('dam_crest', (0.62, 0.6, 0.56, 1)), ('dam_road', (0.12, 0.12, 0.12, 1)))] + \
+                  [('dam_spill', (0.62, 0.6, 0.56, 1), None), ('dam_gate', (0.2, 0.22, 0.24, 1), None), ('dam_flow', (0.8, 0.86, 0.9, 1), None),
+                   ('dam_house', (0.62, 0.6, 0.56, 1), Matrix.Translation((0, -70, 75))), ('dam_house_dark', (0.1, 0.12, 0.14, 1), Matrix.Translation((0, -70, 75)))]
     if ONLY == 'cable': SETS['cable'] = SETS['cable'] + [(n, c, (M or Matrix.Identity(4)) if False else Matrix.Translation((0, 0, -14)) @ (M or Matrix.Identity(4))) for n, c, M in SETS['station']]
     if ONLY == 'signature':  # each signature prop on its own, coloured by part
         SCENE.display.shading.color_type = 'OBJECT'

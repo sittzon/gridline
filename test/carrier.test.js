@@ -62,3 +62,26 @@ test('a jet: held on the catapult, shot off it, climbing out to sea', () => {
   assert.ok(Math.abs(away.z) > Math.abs(off.z) || Math.abs(away.x) > Math.abs(off.x), 'away from the map');
   assert.equal(carrierJet(C, tl + CARRIER.fly + 1), null, 'gone');
 });
+
+test('the carriers are solid on the server: a vehicle inside one is wrecked, shots stop at the hull', async () => {
+  const { Game } = await import('../server/game.js');
+  const { HIT } = await import('../shared/protocol.js');
+  const g = new Game({ seed: 42, bots: 0, log: () => {}, weather: 'clear' });   // (42: its nearer carrier's hull is within reach, 380 m out)
+  assert.equal(g.carrierBoxes().length, 8, 'two carriers, four solid parts each');
+  // a moment when the nearer one is abreast of the map
+  const near = (C) => C.D === Math.min(...g.carrierList.map((q) => q.D));
+  for (let k = 0; k < 400 && Math.abs(g.carrierList.find(near).at(g.tick / 20).x) > 150; k++) g.tick += 20;
+  const boxes = g.carrierBoxes(), i0 = g.carrierList.findIndex(near) * 4;
+  // a shot fired at the first carrier's hull from the combat area's line stops on it
+  const hull = boxes[i0], cx = (hull[0] + hull[3]) / 2, s = Math.sign(hull[2] + hull[5]), cz = s > 0 ? hull[2] + 10 : hull[5] - 10;   // (10 m inside its near side: within reach)
+  const o = [cx, 8, s * g.map.playBound], dir = [0, 0, s];
+  const res = g.traceShot({ id: 250, team: 0 }, o, dir, 800, g.tick);
+  assert.equal(res.kind, HIT.BOX, 'a hit');
+  assert.ok(Math.abs(res.z - (s > 0 ? hull[2] : hull[5])) < 0.01, `on its near side (${res.z.toFixed(1)})`);
+  // a vehicle put inside it is wrecked on the next tick
+  const v = g.vehicles.find((q) => q.alive && !q.hidden);
+  Object.assign(v, { x: cx, y: 6, z: cz, vx: 0, vy: 0, vz: 0 });
+  assert.ok(Math.abs(cz) < g.map.hardBound, 'a place it could get to');
+  g.update();
+  assert.ok(!g.vehicles[v.id].alive || g.vehicles[v.id] !== v, 'wrecked');
+});

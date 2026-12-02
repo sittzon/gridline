@@ -1659,3 +1659,35 @@ export function writeCarrierJet(w, j, lod, burner) {
   mat4.compose(cM, j.x, j.y, j.z, j.yaw, j.pitch, j.roll, 1, 1, 1);
   writeJetAt(w, cM, lod, burner);
 }
+
+// The hydro dam on the alpine maps (shared/dam.js; build_dam in build_models.py): its wall as 20 m sections along the
+// crest (each reaching 130 m down: the valley hides what's below ground), the spillway's over the deepest part with its
+// gate and the water down its chute, the powerhouse at the foot, the reservoir behind as a sheet of standing water.
+// D: damSite's; lod: by distance; lights: the crest's lamps lit
+const CONC = [0.6, 0.585, 0.55], ASPH = [0.1, 0.1, 0.1], STEELD = [0.18, 0.2, 0.22], FOAM = [0.82, 0.88, 0.9], LAKE = [0.04, 0.08, 0.09], LAMPD = [3.2, 2.9, 2.2];
+const dM = mat4.create(), I4 = mat4.create();
+export function writeDam(w, D, lod, lights) {
+  LODK = lod; FAR = lod >= 2;
+  if (MESH.dam_block === undefined) return;   // (the models not loaded yet)
+  for (const b of D.blocks) {
+    mat4.compose(dM, D.x, D.crest, b.z, D.yaw, 0, 0, 1, 1, 1);
+    if (b.spill) {
+      w.box(dM, 0, 0, 0, 1, 1, 1, CONC, MAT.CONCRETE, lm('dam_spill'), 0, 0, LANDMARK);
+      w.box(dM, 0, 0, 0, 1, 1, 1, STEELD, MAT.PAINT, lm('dam_gate'), 0, 0, -1.5);
+      w.box(dM, 0, 0, 0, 1, 1, 1, FOAM, MAT.PAINT, lm('dam_flow'), 0, 0, LANDMARK);
+    } else {
+      w.box(dM, 0, 0, 0, 1, 1, 1, CONC, MAT.CONCRETE, lm('dam_block'), 0, 0, LANDMARK);
+      if (!FAR) w.box(dM, 0, 0, 0, 1, 1, 1, CONC, MAT.CONCRETE, lm('dam_crest'), 0, 0, LANDMARK);
+      if (lights) w.box(dM, 0, 7.35, 7.2, 0.35, 0.25, 0.35, LAMPD, MAT.EMISSIVE, SPH);
+    }
+    if (!FAR) w.box(dM, 0, 0, 0, 1, 1, 1, ASPH, MAT.RUBBER, MESH.dam_road, 0, 0, LANDMARK);
+  }
+  const H = D.house;
+  mat4.compose(dM, H.x, H.y - 0.5, H.z, D.yaw, 0, 0, 1, 1, 1);
+  w.box(dM, 0, 0, 0, 1, 1, 1, CONC, MAT.CONCRETE, lm('dam_house'), 0, 0, LANDMARK);
+  w.box(dM, 0, 0, 0, 1, 1, 1, DARK, MAT.METAL, lm('dam_house_dark'), 0, 0, LANDMARK);
+  if (lights) for (const x of [-15, 0, 15]) w.box(dM, x, 12.5, 11.3, 9, 8, 0.1, [1.6, 1.4, 1.0], MAT.EMISSIVE);   // (its windows lit)
+  // the reservoir: standing water from the dam's face back up the valley (lakeStrips: wherever the ground dips under it)
+  const y = D.lake.y - 0.1;
+  for (const r of D.strips || []) w.box(I4, (r.x0 + r.x1) / 2, y, (r.z0 + r.z1) / 2, r.x1 - r.x0 + 0.5, 0.2, r.z1 - r.z0 + 0.5, LAKE, MAT.WATER);
+}

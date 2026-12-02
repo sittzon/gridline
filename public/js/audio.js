@@ -1323,6 +1323,30 @@ export class Audio extends AudioCore {
     e.air.frequency.setTargetAtTime(Math.max(350, 6000 * Math.exp(-dist / 350)), t, 0.1);   // the air dulls it far off
     e.out.gain.setTargetAtTime(1.1, t, 0.3);
   }
+  // the alpine dam's spillway (main.js drawDam): water pouring down its chute and crashing at its foot - a steady
+  // roar, heard far up the valley, its top taken off by the distance. Called every frame it's drawn, pruned with the engines
+  spillway(pos, dist, frame) {
+    if (!this._live() || !this.brown) return;
+    const ctx = this.ctx, t = ctx.currentTime;
+    this.planes ||= new Map();
+    let e = this.planes.get('dam');
+    if (!e) {
+      const { out, pan } = this._voiceOut(40);
+      const air = ctx.createBiquadFilter(); air.type = 'lowpass'; air.frequency.value = 3000; air.connect(out);
+      const lowF = ctx.createBiquadFilter(); lowF.type = 'lowpass'; lowF.frequency.value = 420;
+      const lowG = ctx.createGain(); lowG.gain.value = 1.0; lowF.connect(lowG).connect(air);
+      const hissF = ctx.createBiquadFilter(); hissF.type = 'bandpass'; hissF.frequency.value = 1500; hissF.Q.value = 0.5;
+      const hissG = ctx.createGain(); hissG.gain.value = 0.25; hissF.connect(hissG).connect(air);
+      e = { out, pan, air, sources: [this._loop(this.brown, lowF), this._loop(this.noise, hissF)] };
+      this.planes.set('dam', e);
+    }
+    e.frame = frame;
+    const pan = e.pan;
+    if (pan.positionX) { pan.positionX.setTargetAtTime(pos[0], t, 0.2); pan.positionY.setTargetAtTime(pos[1], t, 0.2); pan.positionZ.setTargetAtTime(pos[2], t, 0.2); }
+    else pan.setPosition(pos[0], pos[1], pos[2]);
+    e.air.frequency.setTargetAtTime(Math.max(300, 6000 * Math.exp(-dist / 300)), t, 0.3);
+    e.out.gain.setTargetAtTime(0.9, t, 0.5);
+  }
   // a jet going off a carrier's catapult at full afterburner, far off (main.js drawCarrier: played once the sound has
   // come that far): a tearing roar that swells and rolls away, its top taken off by the distance
   jetLaunch(pos, dist) {
