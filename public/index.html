@@ -251,8 +251,27 @@
         <div class="benchRow"><select id="benchKind" aria-label="Benchmark"><option value="quick">Benchmark · quick (~30 s)</option><option value="full">Benchmark · full (~7 min)</option></select><button id="benchRun" class="ghost">Run</button></div>
         <div id="benchNote" class="note"></div>
         <label>Field of view <input id="fov" type="range" min="60" max="100" step="1"></label>
-        <label class="row"><input id="grain" type="checkbox"> Film grain</label>
         <label class="row" id="fsRow"><input id="fullscreen" type="checkbox"> Fullscreen (again on every Deploy)</label>
+        <div class="sect">Post effects</div>
+        <label>Anti-aliasing
+          <select id="fxAa"><option value="both">FXAA + MSAA</option><option value="fxaa">FXAA</option><option value="msaa">MSAA</option><option value="off">Off</option></select>
+        </label>
+        <label>Colour grade
+          <select id="fxGrade"><option value="gritty">Gritty</option><option value="vivid">Vivid</option><option value="neutral">Neutral</option></select>
+        </label>
+        <div class="fxGrid">
+          <label class="row"><input id="fxSharpen" type="checkbox"> Sharpening</label>
+          <label class="row"><input id="fxBloom" type="checkbox"> Bloom</label>
+          <label class="row"><input id="fxDirt" type="checkbox"> Lens dirt</label>
+          <label class="row"><input id="fxRays" type="checkbox"> Light shafts</label>
+          <label class="row"><input id="fxFlare" type="checkbox"> Lens flare</label>
+          <label class="row"><input id="fxVignette" type="checkbox"> Vignette</label>
+          <label class="row"><input id="grain" type="checkbox"> Film grain</label>
+          <label class="row"><input id="fxLens" type="checkbox"> Rain on lens</label>
+          <label class="row"><input id="fxDistort" type="checkbox"> Heat haze &amp; shockwaves</label>
+          <label class="row"><input id="fxAberr" type="checkbox"> Colour fringing on hits</label>
+          <label class="row"><input id="fxMini" type="checkbox"> Tilt-shift on the title</label>
+        </div>
         <div class="sect">Controls</div>
         <label>Mouse sensitivity <input id="sens" type="range" min="0.2" max="3" step="0.05"></label>
         <label class="row"><input id="invert" type="checkbox"> Invert Y</label>

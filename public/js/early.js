@@ -34,6 +34,26 @@
     const cs = self.caches ? caches.keys().then((ks) => Promise.all(ks.filter((k) => !/-lazy$/.test(k)).map((k) => caches.delete(k)))) : Promise.resolve();
     Promise.all([sw, cs]).catch(() => {}).then(() => location.reload());
   });
+  // A worker swapped while the page starts: a new build's worker (the server restarted with changed files) installs,
+  // skips waiting and claims open pages at once, so a page still fetching its modules gets some from the old build's
+  // cache and the rest from the new one. They may link (the same exports) and still not fit - one calling a method the
+  // other's class doesn't have yet ("renderer.setPostFx is not a function"). main.js's own watch (registerWorker, which
+  // sets early.watched) reloads on a takeover once it runs; until then this one does: a takeover of a page that had a
+  // worker when it opened, before main.js is watching, reloads it onto the new build (at most once a minute). The first
+  // install claims a page with no worker: everything came from the network, nothing to mix.
+  early.watched = false;
+  if ('serviceWorker' in navigator && navigator.serviceWorker.controller) {
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (early.watched || early.purging) return;
+      const KEY = 'gl.swSplitReload';
+      let last = 0;
+      try { last = +sessionStorage.getItem(KEY) || 0; } catch {}
+      if (Date.now() - last < 60000) return;
+      try { sessionStorage.setItem(KEY, String(Date.now())); } catch {}
+      console.warn('Gridline: a new build took over while the page was starting; reloading onto it');
+      location.reload();
+    });
+  }
   // the poster: faded in once it has loaded and decoded, while the title's world gets ready behind it (posterOut in
   // main.js fades it away when the first frame is drawn; one that comes first takes it down before it ever shows)
   // the menu's panel waits (html.poster; the title shows over the poster), coming in as it fades out; at most 25 s, should the game never draw

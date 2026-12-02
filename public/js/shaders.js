@@ -2709,6 +2709,11 @@ uniform vec3 uRayCol;      // shaft colour x strength (0 = off)
 uniform vec4 uSunFlare;    // sun screen uv, flare strength, 0
 uniform vec2 uTexel;       // 1 / render size
 uniform float uSharpen;    // contrast-adaptive sharpening amount (more at reduced render resolution)
+uniform float uFxaa;       // 1: FXAA on the scene (Settings > Post effects > Anti-aliasing)
+uniform int uGrade;        // colour grade: 0 neutral (the tone curve alone), 1 gritty (drained, teal and dust), 2 vivid
+uniform float uClarity;    // local contrast (vivid): mid-sized detail lifted against a blurred surround
+uniform float uDirt;       // lens dirt lit up by bloom: 1 on
+uniform float uVignette;   // the darkened corners: 1 on
 out vec4 o;
 // each target's share of its texture and the furthest uv inside it (see DOWN_FS): reads stay in the part drawn
 uniform vec4 uSceneVp, uBloomVp, uRaysVp;   // xy: scale, zw: the clamp (1 - half a texel)
@@ -2757,6 +2762,24 @@ void lensDrops(vec2 uv, float w, float t, out vec2 off, out float rim, out float
 }
 float vn(vec2 p){ vec2 i = floor(p), f = fract(p); vec2 u = f * f * (3.0 - 2.0 * f);
   return mix(mix(h(i), h(i + vec2(1, 0)), u.x), mix(h(i + vec2(0, 1)), h(i + vec2(1, 1)), u.x), u.y); }
+// luma as the tone curve will show it (HDR scene: x / (1 + x)), so edges are found where they'll be seen
+float fxLuma(vec3 c){ float l = dot(max(c, 0.0), vec3(0.299, 0.587, 0.114)); return l / (1.0 + l); }
+// FXAA (Lottes' fast PC variant): four corner taps between pixels find the edge's way across, then two or four taps
+// along it blend the staircase; flat areas (contrast under the threshold) keep the centre untouched
+vec3 fxaa(vec2 uv, vec3 cM){
+  vec3 cNW = tScene(uv + vec2(-0.5, 0.5) * uTexel).rgb, cNE = tScene(uv + vec2(0.5, 0.5) * uTexel).rgb;
+  vec3 cSW = tScene(uv + vec2(-0.5, -0.5) * uTexel).rgb, cSE = tScene(uv + vec2(0.5, -0.5) * uTexel).rgb;
+  float lNW = fxLuma(cNW), lNE = fxLuma(cNE), lSW = fxLuma(cSW), lSE = fxLuma(cSE), lM = fxLuma(cM);
+  float lMin = min(lM, min(min(lNW, lNE), min(lSW, lSE))), lMax = max(lM, max(max(lNW, lNE), max(lSW, lSE)));
+  if (lMax - lMin < max(0.03, lMax * 0.1)) return cM;
+  vec2 dir = vec2(-((lNW + lNE) - (lSW + lSE)), (lNW + lSW) - (lNE + lSE));
+  float reduce = max((lNW + lNE + lSW + lSE) * 0.03125, 1.0 / 128.0);
+  dir = clamp(dir / (min(abs(dir.x), abs(dir.y)) + reduce), -8.0, 8.0) * uTexel;
+  vec3 a = 0.5 * (max(tScene(uv + dir * (1.0 / 3.0 - 0.5)).rgb, 0.0) + max(tScene(uv + dir * (2.0 / 3.0 - 0.5)).rgb, 0.0));
+  vec3 b = a * 0.5 + 0.25 * (max(tScene(uv - dir * 0.5).rgb, 0.0) + max(tScene(uv + dir * 0.5).rgb, 0.0));
+  float lB = fxLuma(b);
+  return lB < lMin || lB > lMax ? a : b;
+}
 void main(){
   vec2 uv = vUV;
   // heat shimmer above fires & fresh blasts: rising, noisy refraction
@@ -2786,6 +2809,7 @@ void main(){
   vec2 dc = uv - 0.5;
   float ab = uAberration * dot(dc, dc);
   vec3 c = tScene(uv).rgb;
+  if (uFxaa > 0.0) c = fxaa(uv, max(c, vec3(0.0)));
   if (uAberration > 0.0) { c.r = tScene(uv - dc * ab).r; c.b = tScene(uv + dc * ab).b; }   // (zero but after a hit or a blast: one read, not three)
   c = max(c, vec3(0.0));                 // never feed negative colour to the tone curve
   if (lensRim + lensGlint > 0.0) {         // raindrops: a darker rim, and a glint as bright as the scene around it allows
@@ -2802,6 +2826,14 @@ void main(){
     float amp = clamp(min(lmn, 2.0 * max(lmx, 1e-4) - lmx) / max(lmx, 1e-4), 0.0, 1.0);   // 1 in flat areas, 0 at hard edges
     float k = -uSharpen * sqrt(amp) * 0.2;
     c = clamp((c + (nN + nS + nE + nW) * k) / (1.0 + 4.0 * k), mn, mx);
+  }
+  if (!uCompositeLite && uClarity > 0.0) {
+    // clarity: each pixel's light against its surround a few pixels out (four bilinear taps, each the mean of four
+    // texels, turned off the axes), raised to a small power: mid-sized detail - bark, brick, folds, the lie of the
+    // ground - stands out without the edge ringing that sharpening gives; capped both ways
+    vec2 r1 = uTexel * vec2(5.0, 2.0), r2 = uTexel * vec2(-2.0, 5.0);
+    float lb = (fxLuma(tScene(uv + r1).rgb) + fxLuma(tScene(uv - r1).rgb) + fxLuma(tScene(uv + r2).rgb) + fxLuma(tScene(uv - r2).rgb)) * 0.25;
+    c *= clamp(pow((fxLuma(c) + 0.004) / (lb + 0.004), uClarity), 0.8, 1.25);
   }
   if (uRayCol.r + uRayCol.g + uRayCol.b > 0.0) {
     // shafts, slightly blurred on the way up from their low resolution
@@ -2850,21 +2882,35 @@ void main(){
     c *= mix(0.55, 1.0, exp(-uUnderDepth * 0.25));
   }
   // lens dirt lit up by bright sources (bloom)
-  if (!uCompositeLite && uBloomStrength > 0.0) {
+  if (!uCompositeLite && uBloomStrength > 0.0 && uDirt > 0.0) {
     float dirt = smoothstep(0.55, 0.85, vn(uv * vec2(5.0, 3.2))) * 0.6 + smoothstep(0.7, 0.95, vn(uv * 17.0 + 3.0)) * 0.5;
     c += (bloom * uExposure) * dirt * uBloomStrength * 3.0;
   }
   c = aces(c);
   float l0 = dot(c, vec3(0.2126, 0.7152, 0.0722));
-  // gritty war grade: drained colour, teal-grey shadows, dusty warm highlights, filmic contrast
   // night: moonlit darkness is drained and blue, but anything a lamp lights up keeps its colour (warm house light,
   // whiter street lights), so the grade eases off with brightness
   float lampLit = smoothstep(0.12, 0.45, l0) * uNight;
-  c = max(mix(vec3(l0), c, 0.74 - uNight * 0.38 + lampLit * 0.3), 0.0);
-  c *= mix(vec3(0.9, 0.98, 1.04), vec3(1.03, 1.0, 0.92), smoothstep(0.04, 0.55, l0));
-  c = mix(c, c * vec3(0.85, 0.95, 1.2), uNight * 0.6 * (1.0 - lampLit * 0.85));   // blue-shifted night grade
-  c = c * c * (3.0 - 2.0 * c) * 0.5 + c * 0.5;
-  c = c * 0.97 + vec3(0.006, 0.0055, 0.005);                  // slightly lifted blacks
+  if (uGrade == 1) {
+    // gritty war grade: drained colour, teal-grey shadows, dusty warm highlights, filmic contrast
+    c = max(mix(vec3(l0), c, 0.74 - uNight * 0.38 + lampLit * 0.3), 0.0);
+    c *= mix(vec3(0.9, 0.98, 1.04), vec3(1.03, 1.0, 0.92), smoothstep(0.04, 0.55, l0));
+    c = mix(c, c * vec3(0.85, 0.95, 1.2), uNight * 0.6 * (1.0 - lampLit * 0.85));   // blue-shifted night grade
+    c = c * c * (3.0 - 2.0 * c) * 0.5 + c * 0.5;
+    c = c * 0.97 + vec3(0.006, 0.0055, 0.005);                  // slightly lifted blacks
+  } else if (uGrade == 2) {
+    // vivid: full colour with vibrance (the dull colours raised most, so skin and sky don't go garish), a lighter
+    // cool-shadow / warm-light split, firmer contrast and true blacks; nights drained and blue as in the gritty grade
+    float sat = 1.06 - uNight * 0.5 + lampLit * 0.35, chroma = max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b));
+    c = clamp(mix(vec3(l0), c, sat + 0.22 * (1.0 - smoothstep(0.0, 0.45, chroma)) * (1.0 - uNight)), 0.0, 1.0);
+    c *= mix(vec3(0.95, 0.99, 1.03), vec3(1.025, 1.0, 0.96), smoothstep(0.04, 0.55, l0));
+    c = mix(c, c * vec3(0.85, 0.95, 1.2), uNight * 0.6 * (1.0 - lampLit * 0.85));
+    c = clamp(c, 0.0, 1.0);
+    c = mix(c, c * c * (3.0 - 2.0 * c), 0.7);
+    c = c * 0.99 + vec3(0.002);
+  } else {
+    c = mix(c, c * vec3(0.85, 0.95, 1.2), uNight * 0.6 * (1.0 - lampLit * 0.85));   // neutral: the tone curve, the night's blue alone
+  }
   float lum = dot(c, vec3(0.299, 0.587, 0.114));
   if (uMini > 0.0) {   // toy-model colours: saturated, punchy, a touch brighter
     c = max(mix(vec3(lum), c, 1.0 + 1.2 * uMini), 0.0);
@@ -2874,7 +2920,7 @@ void main(){
   float lowH = 1.0 - smoothstep(0.15, 0.6, uHealth);
   c = mix(c, vec3(lum), lowH * 0.65);
   float r = length(dc);
-  c *= mix(1.0, smoothstep(0.9, 0.15, r), 0.55 + uNight * 0.2);
+  c *= mix(1.0, smoothstep(0.9, 0.15, r), (0.55 + uNight * 0.2) * uVignette);
   // suppression: tunnel vision and drained colour while rounds snap past
   if (uSuppress > 0.01) {
     float edgeK = smoothstep(0.2, 0.75, r) * uSuppress;

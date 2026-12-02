@@ -567,6 +567,22 @@ const benders = new Float32Array(16);
 let extraStatic = [];
 
 // ---------------- settings ----------------
+// Settings > Post effects: each control's id, its key in settings.post (renderer.postFx for the renderer's own; lens,
+// distort, aberr and mini are applied to the frame's post values in main.js) and its gl.post.* storage key. Selects
+// keep their value, checkboxes on unless switched off. Film grain keeps its own key (gl.grain).
+const POST_FX = [
+  ['fxAa', 'aa', 'select'], ['fxGrade', 'grade', 'select'], ['fxSharpen', 'sharpen'], ['fxBloom', 'bloom'], ['fxDirt', 'dirt'], ['fxRays', 'rays'],
+  ['fxFlare', 'flare'], ['fxVignette', 'vignette'], ['fxLens', 'lens'], ['fxDistort', 'distort'], ['fxAberr', 'aberr'], ['fxMini', 'mini'],
+];
+const POST_CHOICES = { aa: ['both', 'fxaa', 'msaa', 'off'], grade: ['gritty', 'vivid', 'neutral'] };   // (the first is the default)
+function postFxStored() {
+  const o = {};
+  for (const [, k, kind] of POST_FX) {
+    const v = localStorage.getItem('gl.post.' + k);
+    o[k] = kind === 'select' ? (POST_CHOICES[k].includes(v) ? v : POST_CHOICES[k][0]) : v !== '0';
+  }
+  return o;
+}
 const settings = {
   name: localStorage.getItem('bf.name') || `Recruit${Math.floor(Math.random() * 900 + 100)}`,
   // Graphics, frame rate and resolution are Auto unless the player pinned one (gl.auto.*, written only when that
@@ -579,6 +595,7 @@ const settings = {
   volume: Number(localStorage.getItem('bf.vol') ?? 0.8),
   music: Number(localStorage.getItem('gl.music') ?? 0.6),   // the score's level, times Volume
   grain: localStorage.getItem('gl.grain') !== '0',   // film grain in the final image (on unless switched off)
+  post: postFxStored(),   // the post effects on (Settings > Post effects, POST_FX)
   // Auto (the governor: the fastest even divisor of the refresh it holds, at most 60), or pinned at 30, 40 (desktop:
   // every third refresh of 120 Hz, halfway to 60 in frame time) or 60
   fpsCap: ((v) => (v === '30' || v === '60' || (v === '40' && !input.isTouch) ? Number(v) : 'auto'))(localStorage.getItem('gl.auto.fps')),
@@ -599,6 +616,7 @@ $('#invert').checked = input.invertY;
 $('#toggleAim').checked = input.toggleAim;
 $('#toggleRun').checked = input.toggleRun;
 $('#grain').checked = settings.grain;
+for (const [id, k, kind] of POST_FX) $('#' + id)[kind === 'select' ? 'value' : 'checked'] = settings.post[k];
 if (input.isTouch) $('#fpsCap option[value="40"]')?.remove();   // phones and tablets: 30 or 60 (Auto picks between them)
 $('#fpsCap').value = String(settings.fpsCap);
 $('#resMode').value = settings.resMode;
@@ -663,9 +681,12 @@ const SAVE = {
   invert: () => localStorage.setItem('bf.invert', input.invertY ? '1' : '0'), toggleAim: () => localStorage.setItem('gl.toggleAim', input.toggleAim ? '1' : '0'),
   toggleRun: () => localStorage.setItem('gl.runToggle', input.toggleRun ? '1' : '0'), grain: () => localStorage.setItem('gl.grain', settings.grain ? '1' : '0'),
 };
+for (const [id, k, kind] of POST_FX) SAVE[id] = () => localStorage.setItem('gl.post.' + k, kind === 'select' ? settings.post[k] : settings.post[k] ? '1' : '0');
 // changed: the control the player just changed (null: read them all, save nothing)
 function applySettings(changed = null) {
   settings.gfx = $('#quality').value; settings.fov = Number($('#fov').value); settings.volume = Number($('#vol').value); settings.music = Number($('#music').value); settings.grain = $('#grain').checked; soundHint();
+  for (const [id, k, kind] of POST_FX) settings.post[k] = kind === 'select' ? $('#' + id).value : $('#' + id).checked;
+  renderer?.setPostFx(settings.post);
   settings.quality = settings.gfx === 'auto' ? (input.isTouch ? 'low' : 'high') : settings.gfx;
   settings.fpsCap = $('#fpsCap').value === 'auto' ? 'auto' : Number($('#fpsCap').value); settings.resMode = $('#resMode').value; settings.prefer = $('#prefer').value;
   resLabels();
@@ -2041,7 +2062,7 @@ function initWorld(level, file = null) {
   G.flags = map.flags.map(() => ({ owner: -1, cap: 0 }));
   try {
     if (renderer) renderer.setMap(map);
-    else { renderer = new Renderer(canvas, map, settings.quality, !G.inGame && settings.gfx === 'auto'); renderer.titleLight = settings.gfx === 'auto'; renderer.stageMark = pm; boot('renderer created (shaders compiled)'); requestAnimationFrame(streamDetail); }   // (stageMark: the parts of a static rebuild in BF.prof and telemetry)
+    else { renderer = new Renderer(canvas, map, settings.quality, !G.inGame && settings.gfx === 'auto'); renderer.titleLight = settings.gfx === 'auto'; renderer.setPostFx(settings.post); renderer.stageMark = pm; boot('renderer created (shaders compiled)'); requestAnimationFrame(streamDetail); }   // (stageMark: the parts of a static rebuild in BF.prof and telemetry)
   }
   catch (e) { graphicsFailed('Graphics init failed: ' + e.message); throw e; }
   fx = new Effects(map);
@@ -4449,9 +4470,12 @@ function frameBody(now) {
     parts: { data: fx.data, count: fx.count },
     lights: allLights, flags: flagUniform, benders, cloths: flagCloths,
     post: {
-      underDepth: underwater ? WATER_LEVEL - eye[1] : 0, fade: 0, damage: G.damageFx * 0.8, aberration: G.aberr * 0.06 + G.damageFx * 0.02, flash: G.flash, underwater,
-      health: G.alive ? G.health / 100 : G.kc && G.kc.cam && G.deathCam ? (G.kc.over ? 1 : G.kc.inK) : G.deathCam ? Math.min(1, (G.overhead || 0) * 2.5) : 1,   // (the killcam in colour) rainLens: G.lensWet,
-      suppress: G.alive ? G.suppress : 0, heat: heatU, shocks: shockU, mini: spectating && !window.BF?.camOverride ? 1 - smoothstep(0, 1, G.lobbyK || 0) : 0,   // (the title's tilt-shift, faded out on the way up to the lobby's map) grain: settings.grain ? 1 : 0,
+      underDepth: underwater ? WATER_LEVEL - eye[1] : 0, fade: 0, damage: G.damageFx * 0.8, aberration: settings.post.aberr ? G.aberr * 0.06 + G.damageFx * 0.02 : 0, flash: G.flash, underwater,
+      health: G.alive ? G.health / 100 : G.kc && G.kc.cam && G.deathCam ? (G.kc.over ? 1 : G.kc.inK) : G.deathCam ? Math.min(1, (G.overhead || 0) * 2.5) : 1,   // (the killcam in colour)
+      rainLens: settings.post.lens ? G.lensWet : 0,
+      suppress: G.alive ? G.suppress : 0, heat: settings.post.distort ? heatU : null, shocks: settings.post.distort ? shockU : null,
+      mini: settings.post.mini && spectating && !window.BF?.camOverride ? 1 - smoothstep(0, 1, G.lobbyK || 0) : 0,   // (the title's tilt-shift, faded out on the way up to the lobby's map)
+      grain: settings.grain ? 1 : 0,
     },
   };
   // a benchmark's back-to-back frames (renderer.benchRepeat, bench.js): the same frame drawn that many times in a row
@@ -6733,6 +6757,7 @@ function updateReload() {
 }
 
 registerWorker({ onUpdate: () => { if (!G.inGame) location.reload(); else hud.notice('UPDATE READY — RELOAD AFTER THIS ROUND', '#f2c14e', 6, 3); } });
+if (self.GL_EARLY) self.GL_EARLY.watched = true;   // (from here registerWorker's onUpdate handles a takeover; early.js's watch stands down)
 // not a secure context (plain HTTP from another machine): the browser will never offer to install, so say why
 if (!isSecureContext) $('#installNote').hidden = false;
 // fullscreen: a setting that follows the page's real state (Esc leaves it too) and, once chosen, comes back on every

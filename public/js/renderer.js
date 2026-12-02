@@ -146,6 +146,7 @@ export const QUALITY = {
   medium: { scale: 0.85, msaa: 2, shadow: 2048, softShadow: true, grass: 120, grassNear: 80, maxDpr: 1.5, bloomLevels: 5, rays: 32, rain: 3000, treeDist: 320, bushDist: 100, lodDist: 45, clouds: 768, smoothGround: true },
   high: { scale: 1.0, msaa: 4, shadow: 2048, softShadow: true, grass: 190, grassNear: 120, maxDpr: 2, bloomLevels: 6, rays: 44, rain: 6000, treeDist: 420, bushDist: 150, lodDist: 65, clouds: 1024, smoothGround: true },   // smoothGround: the smooth patch of ground round the camera (updateSmoothPatch; off on low)
 };
+export const POST_DEFAULTS = { aa: 'both', grade: 'gritty', sharpen: true, bloom: true, dirt: true, rays: true, flare: true, vignette: true };
 const MAX_BLOOM_LEVELS = Math.max(...Object.values(QUALITY).map((q) => q.bloomLevels));
 
 // Relief: with auto resolution, when even the lowest render scale can't hold the frame rate (or lowering it didn't
@@ -695,16 +696,28 @@ export class Renderer {
     this.qualityName = QUALITY[name] ? name : 'high';
     this.relief = 0;
     this.viewPreset = title && this.titleLight && titlePreset(this.qualityName) !== this.qualityName ? titlePreset(this.qualityName) : null;
-    this.q = { ...QUALITY[this.viewPreset || this.stepPreset || this.qualityName], bags: QUALITY[this.qualityName].bags };
+    this.q = this.withPost({ ...QUALITY[this.viewPreset || this.stepPreset || this.qualityName], bags: QUALITY[this.qualityName].bags });
     this.dynScale = 1;
     this.nightShadow = false;
     if (this.shadowSize !== this.q.shadow) this.createShadowMap(this.q.shadow);
     this.resize();
   }
+  // The post effects the player has on (Settings > Post effects; POST_FX in main.js). aa: 'both' (FXAA + the preset's
+  // MSAA), 'fxaa', 'msaa' or 'off'; grade: 'vivid', 'gritty' or 'neutral'; the rest on or off. MSAA switched off here
+  // wins over the preset and relief (q.msaa 0), so a change of it reallocates the scene targets.
+  setPostFx(o) {
+    const was = this.postFx?.aa;
+    this.postFx = { ...POST_DEFAULTS, ...o };
+    if (this.q && was !== this.postFx.aa) this.applyQuality();
+  }
+  withPost(q) {
+    if (this.postFx && (this.postFx.aa === 'fxaa' || this.postFx.aa === 'off')) q.msaa = 0;
+    return q;
+  }
   // the preset in use (the chosen one, or the overview's) with the current relief level on top
   applyQuality() {
     const prev = this.q;
-    this.q = { ...withRelief(QUALITY[this.viewPreset || this.stepPreset || this.qualityName], this.relief || 0, this.stepTerrainLite), bags: QUALITY[this.qualityName].bags };
+    this.q = this.withPost({ ...withRelief(QUALITY[this.viewPreset || this.stepPreset || this.qualityName], this.relief || 0, this.stepTerrainLite), bags: QUALITY[this.qualityName].bags });
     if (!prev || prev.shadow !== this.q.shadow) this.createShadowMap(this.nightShadow ? Math.max(512, this.q.shadow >> 1) : this.q.shadow);
     if (!prev || prev.msaa !== this.q.msaa) this.resize();
   }
@@ -3206,7 +3219,8 @@ export class Renderer {
     // ---- bloom ----
     this.mainPass = false;
     this.pmark('post');
-    const bloomLevels = Math.min(this.bloom.length, this.q.bloomLevels);
+    const PX = this.postFx || POST_DEFAULTS;
+    const bloomLevels = PX.bloom ? Math.min(this.bloom.length, this.q.bloomLevels) : 0;
     gl.bindVertexArray(this.fsTri);
     P.down.use();
     let src = this.sceneTex, sw = this.w, shh = this.h, sW = this.W, sH = this.H;
@@ -3238,13 +3252,13 @@ export class Renderer {
     const scx = sw4[0] * sx + sw4[4] * sy + sw4[8] * sz + sw4[12], scy = sw4[1] * sx + sw4[5] * sy + sw4[9] * sz + sw4[13];
     const scw = sw4[3] * sx + sw4[7] * sy + sw4[11] * sz + sw4[15];
     let rayK = 0, flareK = 0, su = 0.5, sv = 0.5;
-    if (scw > 0 && !this.under && this.q.rays) {
+    if (scw > 0 && !this.under && this.q.rays && (PX.rays || PX.flare)) {
       su = scx / scw * 0.5 + 0.5; sv = scy / scw * 0.5 + 0.5;
       const off = Math.max(Math.abs(su - 0.5), Math.abs(sv - 0.5));
       const sunUp = smoothstep(-0.02, 0.08, S[1]) * (1 - smoothstep(0.75, 1, E.cloud));
       const facing = smoothstep(0.0, 0.5, scw / Math.hypot(scx, scy, scw));
-      rayK = sunUp * facing * (1 - smoothstep(0.75, 1.25, off)) * (1 - (this.overhead || 0));
-      flareK = sunUp * (1 - smoothstep(0.42, 0.52, off)) * (1 - (this.overhead || 0));
+      rayK = PX.rays ? sunUp * facing * (1 - smoothstep(0.75, 1.25, off)) * (1 - (this.overhead || 0)) : 0;
+      flareK = !PX.flare ? 0 : sunUp * (1 - smoothstep(0.42, 0.52, off)) * (1 - (this.overhead || 0));
     }
     if (rayK > 0.01 && !sk.post) {
       this.pmark('rays');
@@ -3275,7 +3289,7 @@ export class Renderer {
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     }
     const upscale = this.w / Math.max(1, cssSize(this.canvas).w * (window.devicePixelRatio || 1));
-    const sharpen = clamp(0.35 + (1 - upscale) * 1.4, 0.35, 0.9);
+    const sharpen = PX.sharpen ? clamp(0.35 + (1 - upscale) * 1.4, 0.35, 0.9) : 0;
 
     // ---- composite ----
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -3296,6 +3310,8 @@ export class Renderer {
     gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, this.rays.tex);
     gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, this.sunVis.tex);
     P.comp.i('uSunVis', 3).i('uRays', 2).v3('uRayCol', rayK > 0.01 ? rayCol : [0, 0, 0]).v4('uSunFlare', [su, sv, fk, 0]).v2('uTexel', 1 / this.w, 1 / this.h).f('uSharpen', sharpen);
+    P.comp.f('uFxaa', PX.aa === 'both' || PX.aa === 'fxaa' ? 1 : 0).i('uGrade', PX.grade === 'gritty' ? 1 : PX.grade === 'neutral' ? 0 : 2)
+      .f('uClarity', PX.grade === 'vivid' ? 0.3 : 0).f('uDirt', PX.dirt ? 1 : 0).f('uVignette', PX.vignette ? (PX.grade === 'vivid' ? 0.8 : 1) : 0);
     gl.uniform4fv(P.comp.u('uHeat[0]'), post.heat || ZERO24); gl.uniform4fv(P.comp.u('uShock[0]'), post.shocks || ZERO12);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     if (sk.composite2) gl.drawArrays(gl.TRIANGLES, 0, 3);   // BF.bench(): drawn twice, the difference is its cost (it can't be left out: it's what the readback waits on)
