@@ -110,6 +110,9 @@ const summary = [...groups.values()].map((g) => {
       const keys = [...new Set(l.flatMap((e) => Object.keys(e.steps)))];
       return { w, n: l.length, steps: keys.map((k) => [k, median(l.map((e) => e.steps[k]).filter((v) => v != null))]).sort((a, b) => a[1] - b[1]) };
     }).filter((x) => x.n),
+    // how the sound started (main.js 'boot' events' audio): at once (autoplay), on a click / key / tap, or by the browser
+    // later; 'held' = not running yet when the event went. The music only starts on the title by itself on 'autoplay'
+    sound: Object.entries(g.events.filter((e) => e.kind === 'boot' && e.audio?.state).reduce((a, e) => { const k = e.audio.how || 'held'; a[k] = (a[k] || 0) + 1; return a; }, {})).sort((a, b) => b[1] - a[1]),
     // the title that stopped waiting for its shaders (main.js 'titleHold'): which programs the driver never reported compiled
     titleHolds: Object.entries(g.events.filter((e) => e.kind === 'titleHold').flatMap((e) => (e.waiting?.length ? e.waiting : [e.roads ? 'roads' : '?'])).reduce((a, k) => ({ ...a, [k]: (a[k] || 0) + 1 }), {})).sort((a, b) => b[1] - a[1]),
   };
@@ -183,6 +186,7 @@ for (const d of summary) {
   if (Object.keys(d.rebuilds).length) console.log(`  rebuilds     ${Object.entries(d.rebuilds).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${n}`).join(' · ')}`);
   if (Object.keys(d.rebuild).length) console.log(`  rebuild      worst frame's static rebuild: ${Object.entries(d.rebuild).map(([k, v]) => `${k.slice(7)} ${r1(v)}`).join('  ')} ms (median of windows)`);
   for (const st of d.startup) console.log(`  startup      ${st.w} (${st.n}×): ${st.steps.map(([k, ms]) => `${k} ${ms}`).join(' · ')}   (ms since page start, median)`);
+  if (d.sound.length) console.log(`  sound        ${d.sound.map(([k, n]) => `${k} ×${n}`).join('  ')}   (page loads: how the audio started; only autoplay plays the title's music unasked)`);
   if (d.titleHolds.length) console.log(`  title hold   gave up waiting on: ${d.titleHolds.map(([k, n]) => `${k} ×${n}`).join('  ')}`);
   if (d.events.length) console.log(`  events       ${d.events.map(([k, n]) => `${k} ×${n}`).join('  ')}`);
   for (const b of d.benches) printBench(b);

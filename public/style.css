@@ -84,6 +84,12 @@ kbd.pad.face { border-radius: 50%; min-width: 1.75em; height: 1.75em; padding: 0
 #menu .brand .logo b { font-weight: 800; color: var(--accent); display: block; position: relative; }
 #menu .brand .logo b::before { content: ""; position: absolute; left: -4vw; right: -1vw; top: 52%; height: 2px; background: var(--accent); opacity: .5; }
 #menu .brand .tag { margin-top: 20px; color: var(--dim); letter-spacing: .42em; font-size: 13px; }
+/* the browser holding the sound back for a click (soundHint in main.js) */
+#soundHint { position: absolute; left: 7vw; bottom: 4vh; display: flex; align-items: center; gap: 4px; font: 12px/1.6 var(--mono); letter-spacing: .06em; color: var(--dim); pointer-events: none; animation: soundHint 2.4s ease-in-out infinite alternate; }
+#soundHint[hidden] { display: none; }
+#soundHint svg { width: 16px; height: 16px; flex: none; }
+@keyframes soundHint { from { opacity: .55; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { #soundHint { animation: none; } }
 #mapLine { margin-top: 10px; font: 12px/1.6 var(--mono); color: var(--faint); letter-spacing: .06em; }
 #menu .panel { width: min(360px, 90vw); display: flex; flex-direction: column; gap: 14px; max-height: 92vh; overflow-x: hidden; overflow-y: auto; touch-action: pan-y; overscroll-behavior-x: none; }
 /* a list scrolls one way only: Safari sizes a select to its longest option and won't let it shrink in a flex column,

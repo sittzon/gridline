@@ -81,18 +81,46 @@ function loadCues() {
 // running (suspended, or Safari's 'interrupted'), so the next click, key or tap starts the sound again; a music file
 // whose download or decode failed is tried again then too.
 let watchedCtx = null;
-function startSound() {
+function startSound(e) {
   audio.init(); audio.setVolume(settings.volume);
   const ctx = audio.ctx;
   if (!ctx) return;
   music.attach(ctx, audio.mix); music.retry();
   if (loadCues.done) for (const t of Object.values(cues)) t.attach(ctx, audio.mix);
-  if (watchedCtx !== ctx) { watchedCtx = ctx; ctx.addEventListener('statechange', soundGestures); }
+  if (watchedCtx !== ctx) { watchedCtx = ctx; ctx.addEventListener('statechange', () => soundGestures()); }
+  if (e?.isTrusted) audioGesture = true;
   soundGestures();
 }
+let audioGesture = false;   // (a click, key or tap has asked for the sound: a later 'running' is the gesture's)
 function soundGestures() {
   const on = audio.ctx?.state !== 'running';
   for (const k of SOUND_GESTURES) (on ? addEventListener : removeEventListener)(k, startSound, true);
+  noteAudioStart(audioGesture);
+  soundHint();
+}
+// how the sound started on this page load (the boot telemetry event's audio, npm run telemetry's 'sound'): the state the
+// context was made in (running: the browser let it play without a click), and when and how it came to run - at once,
+// by the browser on its own (a tab back in view) or by a click, key or tap. A browser decides that page load by page
+// load: Safari and installed apps on iPhone never without a gesture; Chrome on the desktop after a reload or same-site
+// page that had one, or for a site its media engagement score trusts (which Web Audio alone never builds up)
+const audioStart = { state: null, running: null, how: null };
+function noteAudioStart(gesture = false) {
+  const st = audio.ctx?.state;
+  if (!st) return;
+  if (audioStart.state === null) { audioStart.state = st; boot(`audio ${st}`); }
+  if (st === 'running' && audioStart.running === null) {
+    audioStart.running = Math.round(performance.now());
+    audioStart.how = audioStart.state === 'running' ? 'autoplay' : gesture ? 'gesture' : 'browser';
+    if (audioStart.how !== 'autoplay') boot('audio running');
+  }
+}
+// the title's 'click for sound' line, while the browser holds the sound back for a gesture (not with the music off)
+function soundHint() {
+  const el = document.getElementById('soundHint');
+  if (!el) return;
+  const show = !!audio.ctx && audio.ctx.state !== 'running' && audio.ctx.state !== 'closed' && !music.off && settings.music > 0;
+  if (show && !el.dataset.set) { el.dataset.set = '1'; el.lastChild.textContent = matchMedia('(pointer: coarse)').matches ? ' Tap anywhere for sound' : ' Click or press any key for sound'; }
+  el.hidden = !show;
 }
 const SOUND_GESTURES = ['pointerdown', 'keydown', 'touchend'];
 for (const k of SOUND_GESTURES) addEventListener(k, startSound, true);
@@ -315,7 +343,7 @@ async function streamDetail() {
   } catch (error) { console.warn('Optional battlefield models unavailable', error); }
   // the startup timeline, once a page load (npm run telemetry prints it as 'startup', per device; warm = from the
   // service worker's cache)
-  telemetry?.event('boot', { warm: !!navigator.serviceWorker?.controller, steps: Object.fromEntries(bootLog.map(([k, t]) => [k.replace(/ \(.*\)/, ''), t])), firstFrame: G.firstStages });
+  telemetry?.event('boot', { warm: !!navigator.serviceWorker?.controller, steps: Object.fromEntries(bootLog.map(([k, t]) => [k.replace(/ \(.*\)/, ''), t])), firstFrame: G.firstStages, audio: { ...audioStart } });
 }
 // the soldiers' maps at 1024 (phones and tablets) or 2048; ?smallmaps=1 / =0 picks either on any device (to compare)
 function smallMaps() { const q = new URLSearchParams(location.search).get('smallmaps'); return q === null ? deviceClass() !== 'desktop' : q !== '0'; }
@@ -636,7 +664,7 @@ const SAVE = {
 };
 // changed: the control the player just changed (null: read them all, save nothing)
 function applySettings(changed = null) {
-  settings.gfx = $('#quality').value; settings.fov = Number($('#fov').value); settings.volume = Number($('#vol').value); settings.music = Number($('#music').value); settings.grain = $('#grain').checked;
+  settings.gfx = $('#quality').value; settings.fov = Number($('#fov').value); settings.volume = Number($('#vol').value); settings.music = Number($('#music').value); settings.grain = $('#grain').checked; soundHint();
   settings.quality = settings.gfx === 'auto' ? (input.isTouch ? 'low' : 'high') : settings.gfx;
   settings.fpsCap = $('#fpsCap').value === 'auto' ? 'auto' : Number($('#fpsCap').value); settings.resMode = $('#resMode').value; settings.prefer = $('#prefer').value;
   resLabels();
