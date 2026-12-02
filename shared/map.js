@@ -12,6 +12,7 @@ import { buildTown, buildFarms } from './gen/countryside.js';
 import { biome } from './biomes.js';
 import { damSite, damColliders } from './dam.js';
 import { plantSite, plantColliders } from './plant.js';
+import { refinerySite, refineryColliders } from './refinery.js';
 import { buildSkirt, skirtGround, hardBound, easeEdge, seatOutside } from './skirt.js';
 import { framedOverlaps, nearestXZ, toLocalX, toLocalZ, toWorldX, toWorldZ, frameAbout, worldBounds } from './frames.js';
 
@@ -4206,10 +4207,10 @@ export function liveMap(data) {
   // heights, HQs and skirt: comparisons and the skirt's + and *, so every engine gets the same) and made solid - its
   // colliders appended after the map's own boxes (ghost landmarks: the client draws the dam's models), on a copy, so
   // the data the server sends stays as it was
-  // (and the countryside maps' power station, shared/plant.js, the same way)
+  // (and the countryside maps' power station, shared/plant.js, and the desert's refinery, shared/refinery.js, the same way)
   const site = { biome: data.biome, hqs: data.hqs, half: data.half, skirt: data.skirt, playBound: data.playBound, heightAt };
-  const dam = damSite(site), plant = plantSite(site);
-  for (const [cols, tag] of [[dam && damColliders(dam), 'dam'], [plant && plantColliders(plant), 'plant']]) {
+  const dam = damSite(site), plant = plantSite(site), refinery = refinerySite(site);
+  for (const [cols, tag] of [[dam && damColliders(dam), 'dam'], [plant && plantColliders(plant), 'plant'], [refinery && refineryColliders(refinery), 'refinery']]) {
     if (!cols) continue;
     if (boxes === data.boxes) boxes = boxes.slice();
     for (const [x0, y0, z0, x1, y1, z1] of cols) {
@@ -4376,7 +4377,7 @@ export function liveMap(data) {
     oils: landmarks(data.oil), forts: landmarks(data.fort), radars: landmarks(data.radar),
     town: data.town, pavedDist: pavedDistIn(data.town?.streets || []),
     frames: data.frames, nearestXZ: (b, x, z, out) => nearestXZ(frames, b, x, z, out),
-    boxes, dam, plant, buildings: data.buildings, flags: data.flags, hqs: data.hqs, towers: data.towers, dormant, fences: data.fences, posts: data.posts, trees: data.trees, bushes: data.bushes, lamps: data.lamps, ammo: data.ammo, bagWalls: data.bagWalls, vehicleSpawns: data.vehicleSpawns, jetties: data.jetties, viaducts: data.viaducts, roads: data.roads, props: data.props, powerSpans: data.powerSpans, bridges, groundAt, vehOnly: data.vehOnly, alive, queryBoxes, raycast, visible, craters: [],
+    boxes, dam, plant, refinery, buildings: data.buildings, flags: data.flags, hqs: data.hqs, towers: data.towers, dormant, fences: data.fences, posts: data.posts, trees: data.trees, bushes: data.bushes, lamps: data.lamps, ammo: data.ammo, bagWalls: data.bagWalls, vehicleSpawns: data.vehicleSpawns, jetties: data.jetties, viaducts: data.viaducts, roads: data.roads, props: data.props, powerSpans: data.powerSpans, bridges, groundAt, vehOnly: data.vehOnly, alive, queryBoxes, raycast, visible, craters: [],
     roadPts: data.roadPts,
   };
 }

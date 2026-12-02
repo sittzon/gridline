@@ -513,5 +513,21 @@
    "plant_tower",
    "plant_tower_dark"
   ]
+ },
+ "build_refinery": {
+  "secs": 8,
+  "meshes": [
+   "ref_column",
+   "ref_column_gear",
+   "ref_flare",
+   "ref_flare_bands",
+   "ref_heater",
+   "ref_pipes",
+   "ref_rack",
+   "ref_sphere",
+   "ref_sphere_legs",
+   "ref_tank",
+   "ref_tank_gear"
+  ]
  }
 }

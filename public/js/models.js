@@ -1718,3 +1718,21 @@ export function writePlant(w, P, lod, lights, blink) {
     }
   }
 }
+
+// The desert maps' oil refinery (shared/refinery.js; build_refinery in build_models.py): each part one model at its
+// layout's scale on its own foundation (part.y: its foot). Q: refinerySite's; flame: the flare's flicker (0..1)
+const RF_STEEL = [0.62, 0.63, 0.62], RF_WHITE = [0.86, 0.86, 0.82], RF_TANK = [0.8, 0.78, 0.72], RF_RUST = [0.36, 0.25, 0.18], RF_PIPE = [0.5, 0.5, 0.48], RF_HEAT = [0.55, 0.52, 0.48], RF_GEAR = [0.18, 0.18, 0.18];
+const RF_MESH = { column: [['ref_column', RF_STEEL, -1.5], ['ref_column_gear', RF_GEAR, -1.6, 1]], sphere: [['ref_sphere', RF_WHITE, -1.3], ['ref_sphere_legs', RF_GEAR, -1.6, 1]],
+  tank: [['ref_tank', RF_TANK, -1.45], ['ref_tank_gear', RF_GEAR, -1.6, 1]], rack: [['ref_rack', RF_RUST, -1.7], ['ref_pipes', RF_PIPE, -1.5]],
+  heater: [['ref_heater', RF_HEAT, -1.5]], flare: [['ref_flare', RF_STEEL, -1.5], ['ref_flare_bands', PL_RED, -1.3]] };   // (mesh, colour, its info: LANDMARK's -(1 + wear); 1: none when far)
+export function writeRefinery(w, Q, lod, lights, blink, flame) {
+  LODK = lod; FAR = lod >= 2;
+  if (MESH.ref_column === undefined) return;
+  for (const p of Q.parts) {
+    mat4.compose(dM, p.x, p.y, p.z, Q.yaw + (p.yaw || 0), 0, 0, p.s, p.s, p.s);
+    for (const [name, col, info, near] of RF_MESH[p.kind]) if (!(near && FAR)) w.box(dM, 0, 0, 0, 1, 1, 1, col, MAT.PAINT, lm(name), 0, 0, info);
+    if (p.kind === 'column' && blink) w.box(dM, 0, 60, 0, 0.7, 0.7, 0.7, PL_LAMP, MAT.EMISSIVE, SPH);
+    if (p.kind === 'flare') w.box(dM, 0, 77.5, 0, 1.6 + flame * 0.8, 2.2 + flame * 1.6, 1.6 + flame * 0.8, [4 + flame * 3, 1.6 + flame, 0.3], MAT.EMISSIVE, SPH);   // (the flame's hot core over the tip)
+    if (p.kind === 'heater' && lights) w.box(dM, 0, 3.2, 6.5, 26, 1.2, 0.1, [2.4, 0.9, 0.3], MAT.EMISSIVE);   // (its burners glowing through the sight ports)
+  }
+}

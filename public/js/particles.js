@@ -334,6 +334,16 @@ export class Effects {
     this.spawn({ x: x + rnd(-6, 6) * k, y: y + rnd(0, 4) * k, z: z + rnd(-6, 6) * k, vx: wx * 0.7 + rnd(-0.6, 0.6), vy: rnd(3, 5) * (chimney ? 0.8 : 1), vz: wz * 0.7 + rnd(-0.6, 0.6),
       type: P_TYPE.SMOKE, s0: (chimney ? 4 : 18) * size, s1: (chimney ? rnd(18, 26) : rnd(55, 75)) * size, life: rnd(16, 24), c0: chimney ? [0.55, 0.55, 0.54] : [0.8, 0.82, 0.85], c1: chimney ? [0.6, 0.6, 0.59] : [0.92, 0.93, 0.94], a: chimney ? 0.3 : 0.78, fadeIn: 0.1, drag: 0.15 });   // (greyer where it wells up, whitening as it spreads: against bright cloud it reads as a plume)
   }
+  // a refinery's flare burning at its stack's tip: tongues of flame a few metres long licking up and leaning off downwind,
+  // and dark smoke rolling off above them (wx, wz: the wind's travel, m/s). n: how many to throw now
+  flare(x, y, z, wx, wz, n) {
+    for (let i = 0; i < n; i++) {
+      this.spawn({ x: x + rnd(-0.6, 0.6), y: y + rnd(0, 1), z: z + rnd(-0.6, 0.6), vx: wx * 0.4 + rnd(-0.8, 0.8), vy: rnd(5, 8), vz: wz * 0.4 + rnd(-0.8, 0.8),
+        type: P_TYPE.SMOKE, add: 1, s0: rnd(3, 4.5), s1: 0.8, stretch: rnd(2.2, 3.6), life: rnd(0.6, 1.0), c0: [3.4, 1.4, 0.25], c1: [0.9, 0.12, 0.02], a: 0.95, drag: 0.5, fadeIn: 0.08 });
+      if (Math.random() < 0.35) this.spawn({ x: x + wx * 0.5, y: y + 5, z: z + wz * 0.5, vx: wx * 0.8 + rnd(-0.5, 0.5), vy: rnd(2.5, 4), vz: wz * 0.8 + rnd(-0.5, 0.5),
+        type: P_TYPE.SMOKE, s0: 3, s1: rnd(14, 20), life: rnd(8, 12), c0: [0.12, 0.11, 0.1], c1: [0.3, 0.29, 0.28], a: 0.55, drag: 0.2, fadeIn: 0.1 });
+    }
+  }
   // steam off a carrier's catapult as a jet goes: a puff along the track
   catSteam(x, y, z) {
     this.spawn({ x: x + rnd(-1, 1), y: y + 0.3, z: z + rnd(-1, 1), vx: rnd(-1, 1), vy: rnd(1.5, 3.5), vz: rnd(-1, 1), type: P_TYPE.SMOKE, s0: 1.5, s1: rnd(6, 9), life: rnd(1.5, 2.5), c0: [0.92, 0.93, 0.94], a: 0.45, drag: 0.8 });

@@ -21,12 +21,14 @@ export const PLANT = {
   d0: 140, d1: 230, step: 15, along: 150, foot: 3,
 };
 
-// -> null (not the countryside), or { side, x, z (its middle), yaw, ground (each part's foundation: [tower, tower, hall,
-// chimney] lowest ground under it), parts: [{ kind, x, y, z, ... } world] }
-export function plantSite(map) {
-  if (map.biome !== 'countryside' || !map.hqs || !map.skirt) return null;
-  const pb = map.playBound ?? map.half, S = PLANT.scale, F = PLANT.foot * S;
-  // the ground as drawn (past the skirt: its edge eased toward the mean of its outer loop, as the renderer's ring has it)
+// A site for a showpiece out past the combat area (the power station's; the desert's refinery too, shared/refinery.js):
+// along the side away from the HQs (they keep their x halves), its footprint (hx by hz m either side of its middle)
+// over the flattest dry ground d0-d1 m past the combat area's line, within `along` m of the middle along the side.
+// -> null, or { side, cx, cz, at(lx, lz) -> [x, z] (its frame: local x along the side, world x * -side, so it reads the
+// same way round from the map; local +z toward the map), low(x, z, r) (the lowest ground in r m), yaw (mat4.compose's
+// for that frame) }. The ground is as drawn: past the skirt its edge eased toward the mean of its outer loop (farGround)
+export function edgeSite(map, { d0, d1, step, along, hx, hz }) {
+  const pb = map.playBound ?? map.half;
   const E = map.half + map.skirt.width;
   let mean = 0, n0 = 0;
   for (let u = -E; u < E; u += 10) for (const [x, z] of [[u, -E], [E, u], [-u, E], [-E, -u]]) { mean += map.heightAt(x, z); n0++; }
@@ -34,10 +36,10 @@ export function plantSite(map) {
   const ground = (x, z) => farGround(map, x, z, mean);
   let best = null;
   for (const side of [1, -1]) {
-    for (let cx = -PLANT.along; cx <= PLANT.along; cx += 25) for (let d = PLANT.d0; d <= PLANT.d1; d += PLANT.step) {
+    for (let cx = -along; cx <= along; cx += 25) for (let d = d0; d <= d1; d += step) {
       const cz = side * (pb + d);
       let lo = Infinity, hi = -Infinity, wet = 0, n = 0;
-      for (let x = cx - 140 * S; x <= cx + 140 * S; x += 10) for (let z = cz - 50 * S; z <= cz + 50 * S; z += 10) { const h = ground(x, z); n++; if (h < 0.3) { wet++; continue; } lo = Math.min(lo, h); hi = Math.max(hi, h); }
+      for (let x = cx - hx; x <= cx + hx; x += 10) for (let z = cz - hz; z <= cz + hz; z += 10) { const h = ground(x, z); n++; if (h < 0.3) { wet++; continue; } lo = Math.min(lo, h); hi = Math.max(hi, h); }
       if (wet / n > 0.15) continue;   // (not over a river or lake carried out past the edge)
       const score = (hi - lo) + wet / n * 60 + d * 0.04 + Math.abs(cx) * 0.01;   // (flat and dry; near the line and the middle)
       if (!best || score < best.score) best = { score, side, cx, cz };
@@ -45,15 +47,23 @@ export function plantSite(map) {
   }
   if (!best) return null;
   const { side, cx, cz } = best;
-  // the station's frame: local x along the side (world x * -side, so it reads the same way round from the map), local
-  // +z toward the map (world z * -side)
-  const at = (lx, lz) => [cx - side * lx, cz - side * lz];
   const low = (x, z, r) => { let m = Infinity; for (let a = 0; a < 16; a++) for (const k of [0, 0.6, 1]) m = Math.min(m, ground(x + Math.cos(a / 16 * Math.PI * 2) * r * k, z + Math.sin(a / 16 * Math.PI * 2) * r * k)); return m; };
+  return { side, cx, cz, at: (lx, lz) => [cx - side * lx, cz - side * lz], low, ground, yaw: side > 0 ? Math.PI : 0 };
+}
+
+// -> null (not the countryside), or { side, x, z (its middle), yaw, scale, parts: [{ kind, x, y (its foundation's
+// foot), z, ... } world] }
+export function plantSite(map) {
+  if (map.biome !== 'countryside' || !map.hqs || !map.skirt) return null;
+  const S = PLANT.scale, F = PLANT.foot * S;
+  const site = edgeSite(map, { d0: PLANT.d0, d1: PLANT.d1, step: PLANT.step, along: PLANT.along, hx: 140 * S, hz: 50 * S });
+  if (!site) return null;
+  const { side, cx, cz, at, low } = site;
   const parts = [];
   for (const [lx, lz, r0, r1, r2, h] of PLANT.towers) { const [x, z] = at(lx * S, lz * S); parts.push({ kind: 'tower', x, z, y: low(x, z, r0 * S) - F, r0: r0 * S, r1: r1 * S, r2: r2 * S, h: h * S }); }
   { const [lx, lz, L, D, H] = PLANT.hall, [x, z] = at(lx * S, lz * S); parts.push({ kind: 'hall', x, z, y: low(x, z, Math.hypot(L, D) / 2 * S) - F, L: L * S, D: D * S, H: H * S }); }
   { const [lx, lz, r0, r1, h] = PLANT.chimney, [x, z] = at(lx * S, lz * S); parts.push({ kind: 'chimney', x, z, y: low(x, z, (r0 + 4) * S) - F, r0: r0 * S, r1: r1 * S, h: h * S }); }
-  return { side, x: cx, z: cz, yaw: side > 0 ? Math.PI : 0, scale: S, parts };   // (yaw: its +z toward the map, its +x as at() lays it out - mat4.compose's)
+  return { side, x: cx, z: cz, yaw: site.yaw, scale: S, parts };   // (yaw: its +z toward the map, its +x as at() lays it out - mat4.compose's)
 }
 
 // The station's colliders (liveMap adds them, as the dam's): each tower as three boxes inside its shell up its height,

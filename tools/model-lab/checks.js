@@ -42,7 +42,7 @@ const GROUPS = [
   ['struct', 'cable', 'Cable car', /^(gondola|cable_)/], ['struct', 'fort', 'Fort', /^fort_/],
   // the showpieces: the round start's transport plane (writePlane) and the archipelago's carrier (writeCarrier) with its jet
   ['show', 'plane', 'Transport plane', /^plane_/], ['show', 'jet', 'Carrier jet', /^carrier_jet(_|$)/], ['show', 'carrier', 'Aircraft carrier', /^carrier_/],
-  ['show', 'dam', 'Hydro dam', /^dam_/], ['show', 'plant', 'Power station', /^plant_/],
+  ['show', 'dam', 'Hydro dam', /^dam_/], ['show', 'plant', 'Power station', /^plant_/], ['show', 'refinery', 'Oil refinery', /^ref_/],
   ['legacy', 'soldier', 'Primitive soldier parts', /^(head|scarf|helmet|torso|vest|thigh|shin|uarm|farm|boot|hand_grip|hand_fore)$/],
 ];
 const TRI_BUDGET = { veh: 60000, weapon: 12000, struct: 40000, prop: 8000, legacy: 20000, show: 50000 };   // a whole asset at full detail

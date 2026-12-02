@@ -284,7 +284,7 @@ def bake_ao(verts, idx, dist, strength):
 LOD_PREFIX = ('jeep', 'tank', 'heli', 'boat', 'tyre', 'hub', 'rifle', 'launcher', 'mag', 'gun_', 'att_',
               'fort_', 'derrick', 'oil_tank', 'pumpjack', 'pipe_', 'radar', 'radome',
               'gondola', 'cable_',   # (the cable cars: a cabin ~3k triangles, a pylon's sheaves and crosshead ~1k, drawn to 600 m)
-              'apc', 'aa', 'theli', 'emp_', 'plane', 'carrier', 'dam_', 'plant_')   # (the transport plane, the carrier, the dam, the power station; the IFV, the mobile AA gun's turret, the transport helicopter, the emplacements)
+              'apc', 'aa', 'theli', 'emp_', 'plane', 'carrier', 'dam_', 'plant_', 'ref_')   # (the transport plane, the carrier, the dam, the power station, the refinery; the IFV, the mobile AA gun's turret, the transport helicopter, the emplacements)
 LOD_RATIO = (0.3, 0.07)
 # props too ('wire' builds its own levels; the renderer picks a prop's level by its size on screen, PROP_LOD_PX): seen from an HQ or a hilltop,
 # 100-140k of a frame's ~185k prop triangles were wire coils, rubble, wrecks, rocks and crates over 120 m off
@@ -4306,6 +4306,88 @@ def build_plant():
     G.append(box((0, (F + Hc) / 2, rc(F + Hc / 2) + 0.4), (0.7, F + Hc, 0.15), 0.0))   # the ladder's rails, as one strip
     part('plant_chimney', *C); part('plant_bands', *Bd); part('plant_chimney_gear', *G)
 
+# ---------------------------------------------------------------- the oil refinery (the desert maps' showpiece)
+REF_FOOT = 2.0   # each part's origin is its foundation's foot, this far under the lowest ground beneath it (shared/refinery.js)
+
+def build_refinery():
+    """An oil refinery out past the combat area on the desert maps (shared/refinery.js REFINERY): each part one model,
+    its origin its foundation's foot (y 0, REF_FOOT under the ground), drawn at the layout's scale. ref_column: a
+    distillation column, 3.5 m by 58 m, on a plinth, its top domed; ref_column_gear: its platforms every 8 m with their
+    rails, its ladder and the vapour line down its side. ref_sphere: a gas sphere (8.5 m, its middle 14.5 m up);
+    ref_sphere_legs: its eight legs, their bracing and the stair. ref_tank: a storage tank, 16 m by 15 m, its roof
+    coned; ref_tank_gear: the stair round it and the wind girder. ref_rack: a 20 m section of pipe rack (two tiers on
+    H frames, x along it); ref_pipes: its pipes. ref_heater: the process heater (28 x 12 x 14 m) and its two 34 m
+    stacks. ref_flare: the flare stack, 75 m, its tip open; ref_flare_bands: the red bands near its top."""
+    F = REF_FOOT
+    # the column
+    C, CG = [], []
+    C.append(cyl((0, 0, 0), (0, F + 1.5, 0), 5.0, None, 16))                     # plinth
+    C.append(cyl((0, F + 1.5, 0), (0, F + 4.0, 0), 4.0, 3.5, 20))                # the skirt
+    C.append(cyl((0, F + 4.0, 0), (0, F + 56.0, 0), 3.5, None, 20))
+    C.append(uvsphere((0, F + 56.0, 0), (3.5, 2.0, 3.5), 20, 6))                 # the domed head
+    for y in range(int(F + 10), int(F + 56), 8):
+        CG.append(cyl((0, y - 0.15, 0), (0, y, 0), 4.6, None, 20))               # a platform ring
+        CG.append(tube([(math.cos(a / 20 * math.tau) * 4.55, y + 1.05, math.sin(a / 20 * math.tau) * 4.55) for a in range(21)], 0.04, 4))   # its rail
+    CG.append(box((0, F + 30, 4.0), (0.6, 54, 0.12), 0.0))                       # the ladder, as a strip
+    CG.append(tube([(2.6, F + 57.5, 2.6), (4.2, F + 55, 4.2), (4.2, F + 6, 4.2), (4.2, F + 3, 7.5)], 0.45, 8))   # the vapour line down its side
+    part('ref_column', *C); part('ref_column_gear', *CG)
+    AO['ref_column'] = (3.0, 0.3)
+    # the gas sphere on its legs
+    Sp, SL = [], []
+    Sp.append(uvsphere((0, F + 12.5, 0), (8.5, 8.5, 8.5), 28, 16))
+    for k in range(8):
+        a = k / 8 * math.tau; x, z = math.cos(a) * 8.0, math.sin(a) * 8.0
+        SL.append(cyl((x, 0, z), (x, F + 12.5, z), 0.45, None, 8))
+        SL.append(cyl((x, 0, z), (x, F + 1.0, z), 0.9, None, 8))                 # its footing
+        b = (k + 1) / 8 * math.tau; x2, z2 = math.cos(b) * 8.0, math.sin(b) * 8.0
+        SL.append(cyl((x, F + 1.5, z), (x2, F + 8.5, z2), 0.08, None, 4)); SL.append(cyl((x2, F + 1.5, z2), (x, F + 8.5, z), 0.08, None, 4))   # X bracing
+    SL.append(at(box((0, 0, 0), (1.2, 0.1, 26.0), 0.0), Matrix.Translation((9.2, F + 10.5, 0)) @ Matrix.Rotation(0.75, 4, 'X')))   # the stair up to the top
+    SL.append(cyl((0, F + 20.8, 0), (0, F + 21.2, 0), 2.6, None, 14))            # the top platform
+    part('ref_sphere', *Sp); part('ref_sphere_legs', *SL)
+    AO['ref_sphere'] = (4.0, 0.25)
+    # the storage tank
+    T, TG = [], []
+    T.append(cyl((0, 0, 0), (0, F + 0.6, 0), 16.6, None, 32))                    # the ring wall it stands on
+    T.append(cyl((0, F + 0.6, 0), (0, F + 15.0, 0), 16.0, None, 32))
+    T.append(cyl((0, F + 15.0, 0), (0, F + 17.0, 0), 16.0, 1.0, 32))            # the coned roof
+    for k in range(5):                                                           # shell courses (a lip each)
+        y = F + 3.0 + k * 2.8; TG.append(cyl((0, y, 0), (0, y + 0.12, 0), 16.12, None, 32))
+    TG.append(cyl((0, F + 13.0, 0), (0, F + 13.25, 0), 17.0, None, 32))          # the wind girder
+    TG.append(tube([(math.cos(a) * 16.6, F + 0.8 + (a / 1.9) * 14.2, math.sin(a) * 16.6) for a in [k * 0.19 for k in range(11)]], 0.5, 4, flat=0.15))   # the stair winding up
+    part('ref_tank', *T); part('ref_tank_gear', *TG)
+    AO['ref_tank'] = (4.0, 0.25)
+    # a pipe rack section: H frames at either end (x -5, 5), two tiers, pipes along it
+    R, Pp = [], []
+    for x in (-5.0, 5.0):
+        for z in (-3.0, 3.0): R.append(box((x, (F + 9.5) / 2, z), (0.4, F + 9.5, 0.4), 0.0))
+        for y in (F + 6.0, F + 9.2): R.append(box((x, y, 0), (0.35, 0.4, 6.8), 0.0))
+        R.append(box((x, 0.5, 0), (1.2, 1.0, 7.4), 0.0))                         # footing
+    for y in (F + 6.0, F + 9.2): 
+        for z in (-3.0, 3.0): R.append(box((0, y - 0.25, z), (20.0, 0.25, 0.25), 0.0))   # stringers along the rack
+    for k, (z, r) in enumerate([(-2.4, 0.35), (-1.5, 0.5), (-0.4, 0.3), (0.6, 0.6), (1.9, 0.4), (2.6, 0.25)]):
+        y = F + 6.0 + 0.2 + r
+        Pp.append(cyl((-10.0, y, z), (10.0, y, z), r, None, 8))
+    for k, (z, r) in enumerate([(-2.0, 0.45), (0.0, 0.3), (1.6, 0.55)]):
+        y = F + 9.2 + 0.2 + r
+        Pp.append(cyl((-10.0, y, z), (10.0, y, z), r, None, 8))
+    part('ref_rack', *R); part('ref_pipes', *Pp)
+    # the process heater: a tall box on a slab, its two stacks, burner fronts along its foot
+    Hh = [box((0, 0.5, 0), (32.0, 1.0, 16.0), 0.0), box((0, F + 7.0, 0), (28.0, 14.0, 12.0), 0.15)]
+    for x in (-7.0, 7.0): Hh.append(cyl((x, F + 14.0, 0), (x, F + 34.0, 0), 1.7, 1.4, 14))
+    for x in range(-12, 13, 4): Hh.append(box((x, F + 1.2, 6.2), (2.0, 1.4, 0.5), 0.03))
+    part('ref_heater', *Hh)
+    AO['ref_heater'] = (3.0, 0.3)
+    # the flare stack: tapered, platforms, its tip a little wider and open; red bands near the top
+    Fl, FB = [], []
+    Fl.append(cyl((0, 0, 0), (0, F + 1.0, 0), 2.6, None, 12))
+    Fl.append(cyl((0, F + 1.0, 0), (0, F + 62.0, 0), 1.3, 0.95, 14))
+    for y in (F + 30, F + 50): Fl.append(cyl((0, y - 0.15, 0), (0, y, 0), 2.2, None, 14))
+    FB.append(cyl((0, F + 62.0, 0), (0, F + 66.0, 0), 0.95, 0.92, 14))
+    Fl.append(cyl((0, F + 66.0, 0), (0, F + 70.0, 0), 0.92, 0.9, 14))
+    FB.append(cyl((0, F + 70.0, 0), (0, F + 73.5, 0), 0.9, 1.25, 14))
+    Fl.append(cyl((0, F + 73.5, 0), (0, F + 75.0, 0), 1.25, 1.35, 14))         # the tip
+    part('ref_flare', *Fl); part('ref_flare_bands', *FB)
+
 # ---------------------------------------------------------------- signature props (the curated maps' own details)
 # Props of every size, a few for each biome's character but usable anywhere: lighthouse, windmill, chapel, water tower,
 # ruined arch (large); summit cross, market stall, hay cart, beach hut, rowing boat, wayside shrine (medium); milestone,
@@ -4599,7 +4681,7 @@ BUILDERS = [build_head, build_scarf, build_helmet, build_torso, build_vest, buil
             build_tank, build_wheels, build_jeep, build_heli, build_jeep_b, build_tank_b, build_heli_b,
             build_props, build_oilfield, build_radar, build_cablecar, build_station, build_fort, build_boat,
             build_signature_levels,
-            build_apc, build_apc_b, build_aa, build_aa_b, build_transport, build_transport_b, build_emplacements, build_plane, build_carrier, build_dam, build_plant]
+            build_apc, build_apc_b, build_aa, build_aa_b, build_transport, build_transport_b, build_emplacements, build_plane, build_carrier, build_dam, build_plant, build_refinery]
 BUILDERS_ARG = argv[argv.index('--builders') + 1] if '--builders' in argv else None
 KEEP = argv[argv.index('--keep') + 1] if '--keep' in argv else None
 INDEX = argv[argv.index('--index') + 1] if '--index' in argv else None
@@ -4654,6 +4736,8 @@ elif ONLY == 'dam':      # the hydro dam's sections and powerhouse
     build_dam()
 elif ONLY == 'plant':    # the power station's towers, hall and chimney
     build_plant()
+elif ONLY == 'refinery': # the refinery's columns, spheres, tanks, racks, heater and flare
+    build_refinery()
 elif BUILDERS_ARG or INDEX:   # some builders alone (tools/blender/model.js: one mesh rebuilt), or the index of what each makes
     want = BUILDERS_ARG.split(',') if BUILDERS_ARG else [f.__name__ for f in BUILDERS]
     index = {}
@@ -4769,6 +4853,12 @@ if PREVIEW:
     SETS['plant'] = [(n, c, Matrix.Translation((x, 0, 0))) for x in (-95, -5) for n, c in (('plant_tower', (0.62, 0.6, 0.56, 1)), ('plant_tower_dark', (0.1, 0.1, 0.1, 1)))] + \
                     [(n, c, Matrix.Translation((78, 0, 0))) for n, c in (('plant_hall', (0.55, 0.5, 0.45, 1)), ('plant_hall_dark', (0.1, 0.12, 0.14, 1)), ('plant_hall_gear', (0.2, 0.2, 0.2, 1)))] + \
                     [(n, c, Matrix.Translation((128, 0, -14))) for n, c in (('plant_chimney', (0.85, 0.84, 0.8, 1)), ('plant_bands', (0.7, 0.12, 0.1, 1)), ('plant_chimney_gear', (0.2, 0.2, 0.2, 1)))]
+    _r = lambda n, c, x, z, s=1.0: (n, c, Matrix.Translation((x, 0, z)) @ Matrix.Scale(s, 4))
+    SETS['refinery'] = [_r('ref_column', (0.62, 0.63, 0.62, 1), -92, -12), _r('ref_column_gear', (0.15, 0.15, 0.15, 1), -92, -12), _r('ref_column', (0.62, 0.63, 0.62, 1), -74, 12, 0.8), _r('ref_column_gear', (0.15, 0.15, 0.15, 1), -74, 12, 0.8),
+                        _r('ref_sphere', (0.86, 0.86, 0.82, 1), -12, 26), _r('ref_sphere_legs', (0.25, 0.25, 0.25, 1), -12, 26), _r('ref_sphere', (0.86, 0.86, 0.82, 1), 10, 26), _r('ref_sphere_legs', (0.25, 0.25, 0.25, 1), 10, 26),
+                        _r('ref_tank', (0.8, 0.78, 0.72, 1), 82, -20), _r('ref_tank_gear', (0.25, 0.25, 0.25, 1), 82, -20), _r('ref_tank', (0.8, 0.78, 0.72, 1), 82, 22, 0.75), _r('ref_tank_gear', (0.25, 0.25, 0.25, 1), 82, 22, 0.75)] + \
+                       [_r(n, c, x, 0) for x in (-40, -20, 0, 20, 40) for n, c in (('ref_rack', (0.36, 0.25, 0.18, 1)), ('ref_pipes', (0.5, 0.5, 0.48, 1)))] + \
+                       [_r('ref_heater', (0.55, 0.52, 0.48, 1), -24, -26), _r('ref_flare', (0.6, 0.6, 0.58, 1), -128, -36), _r('ref_flare_bands', (0.7, 0.12, 0.1, 1), -128, -36)]
     if ONLY == 'cable': SETS['cable'] = SETS['cable'] + [(n, c, (M or Matrix.Identity(4)) if False else Matrix.Translation((0, 0, -14)) @ (M or Matrix.Identity(4))) for n, c, M in SETS['station']]
     if ONLY == 'signature':  # each signature prop on its own, coloured by part
         SCENE.display.shading.color_type = 'OBJECT'

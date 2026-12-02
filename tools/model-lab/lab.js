@@ -222,7 +222,10 @@ const SHOW_LOOK = [[/^plane_(body|ramp|door)$/, [0.19, 0.21, 0.15], MAT.ARMOR], 
   [/^dam_(block|crest|spill|house)$/, [0.6, 0.585, 0.55], MAT.CONCRETE], [/^dam_road$/, [0.1, 0.1, 0.1], MAT.RUBBER], [/^dam_gate$/, [0.18, 0.2, 0.22], MAT.PAINT, 0.5],
   [/^dam_flow$/, [0.82, 0.88, 0.9], MAT.PAINT], [/^dam_house_dark$/, [0.07, 0.07, 0.065], MAT.METAL],
   [/^plant_(tower|chimney)$/, [0.6, 0.585, 0.55], MAT.CONCRETE], [/^plant_hall$/, [0.52, 0.47, 0.42], MAT.CONCRETE], [/^plant_bands$/, [0.62, 0.1, 0.08], MAT.PAINT, 0.3],
-  [/^plant_(tower_dark|hall_dark|hall_gear|chimney_gear)$/, [0.07, 0.07, 0.065], MAT.METAL]];
+  [/^plant_(tower_dark|hall_dark|hall_gear|chimney_gear)$/, [0.07, 0.07, 0.065], MAT.METAL],
+  [/^ref_(column|flare)$/, [0.62, 0.63, 0.62], MAT.PAINT, 0.5], [/^ref_sphere$/, [0.86, 0.86, 0.82], MAT.PAINT, 0.3], [/^ref_tank$/, [0.8, 0.78, 0.72], MAT.PAINT, 0.45],
+  [/^ref_rack$/, [0.36, 0.25, 0.18], MAT.PAINT, 0.7], [/^ref_pipes$/, [0.5, 0.5, 0.48], MAT.PAINT, 0.5], [/^ref_heater$/, [0.55, 0.52, 0.48], MAT.PAINT, 0.5],
+  [/^ref_flare_bands$/, [0.62, 0.1, 0.08], MAT.PAINT, 0.3], [/^ref_.*_(gear|legs)$/, [0.18, 0.18, 0.18], MAT.PAINT, 0.6]];
 function meshCol(name, base) {
   const look = PROP_LOOK[base];
   if (look) {

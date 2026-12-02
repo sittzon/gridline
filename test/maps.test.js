@@ -27,7 +27,7 @@ test('map file: every biome round-trips exactly, and the map over it is createMa
     // countryside map's power station: worked out from the data alone, shared/dam.js / plant.js - and nothing else)
     back.boxes.forEach((b, i) => assert.equal(m.boxes[i], b, `${level}: liveMap passes box ${i} on`));
     for (const b of m.boxes.slice(back.boxes.length)) assert.ok(b.showpiece && b.ghost && !b.destructible, `${level}: an added box is a showpiece's (the dam's, the power station's)`);
-    assert.equal(m.boxes.length > back.boxes.length, !!(m.dam || m.plant), `${level}: boxes added only for a showpiece`);
+    assert.equal(m.boxes.length > back.boxes.length, !!(m.dam || m.plant || m.refinery), `${level}: boxes added only for a showpiece`);
     for (let x = -a.playBound; x < a.playBound; x += 17) for (let z = -a.playBound; z < a.playBound; z += 17) {
       assert.equal(m.roadDist(x, z), a.roadDist(x, z)); assert.equal(m.pavedDist(x, z), a.pavedDist(x, z)); assert.equal(m.heightAt(x, z), a.heightAt(x, z));
     }
