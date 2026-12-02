@@ -12,21 +12,26 @@ const RIFLE_MAG = [0, -0.08, -0.068, 0, 0.2, 0], GUN_MAG = [0, -0.08, -0.068, 0,
 // the transport plane (models.js PLANE): the ramp and its door shown open on their hinges (the hold seen through), a
 // propeller at the first engine (PART_EXTRA: the other three)
 const PLANE_AT = { plane_ramp: [0, -1.96, 4.8, 0, 0.36, 0], plane_door: [0, 0.976, 13, 0, 0.42, 0], plane_prop: [-10, 1.32, -6.7, 0, 0, 0] };
-// the hydro dam (models.js writeDam): wall sections either side of the spillway, the powerhouse out at the foot of a
-// 70 m dam (the sections reach 130 m down, into the ground in the game)
+// the hydro dam (models.js writeDam): wall sections either side of the spillway, the powerhouse out at the foot of the
+// sections' full 130 m (in the game they reach into the ground and the house stands at the dam's toe)
 const DAM_WALL = [[-20, 0, 0, 0, 0, 0], [20, 0, 0, 0, 0, 0], [-40, 0, 0, 0, 0, 0], [40, 0, 0, 0, 0, 0]];
-Object.assign(PLANE_AT, { dam_block: DAM_WALL[0], dam_crest: DAM_WALL[0], dam_road: DAM_WALL[0], dam_house: [0, -70, 75, 0, 0, 0], dam_house_dark: [0, -70, 75, 0, 0, 0] });
+Object.assign(PLANE_AT, { dam_block: DAM_WALL[0], dam_crest: DAM_WALL[0], dam_road: DAM_WALL[0], dam_house: [45, -130, 127, 0, 0, 0], dam_house_dark: [45, -130, 127, 0, 0, 0] });   // (at the foot of the sections' full 130 m, beside the spillway, as damSite sets it)
 // the power station (models.js writePlant, shared/plant.js PLANT): two towers, the hall, the chimney, as laid out
 const TOWER_B = [-5, 0, 0, 0, 0, 0], HALL = [78, 0, 0, 0, 0, 0], STACK = [128, 0, -14, 0, 0, 0];
 Object.assign(PLANE_AT, { plant_tower: [-95, 0, 0, 0, 0, 0], plant_tower_dark: [-95, 0, 0, 0, 0, 0], plant_hall: HALL, plant_hall_dark: HALL, plant_hall_gear: HALL,
   plant_chimney: STACK, plant_bands: STACK, plant_chimney_gear: STACK });
-// the refinery (models.js writeRefinery, shared/refinery.js REFINERY): one of each part at full size where its layout
-// has it, the spheres and the pipe rack's sections all
-const RF = { ref_column: [-92, 0, -12], ref_column_gear: [-92, 0, -12], ref_sphere: [-12, 0, 26], ref_sphere_legs: [-12, 0, 26], ref_tank: [82, 0, -20], ref_tank_gear: [82, 0, -20],
-  ref_rack: [-40, 0, 0], ref_pipes: [-40, 0, 0], ref_heater: [-24, 0, -26], ref_flare: [-128, 0, -36], ref_flare_bands: [-128, 0, -36] };
-for (const [k, [x, y, z]] of Object.entries(RF)) PLANE_AT[k] = [x, y, z, 0, 0, 0];
-const RF_SPHERES = [[10, 0, 26, 0, 0, 0], [32, 0, 26, 0, 0, 0]], RF_RACKS = [-20, 0, 20, 40].map((x) => [x, 0, 0, 0, 0, 0]);
+// the refinery (models.js writeRefinery, shared/refinery.js REFINERY): laid out whole as its layout has it - every column,
+// sphere and tank at its scale (a copy's 7th number), the rack's sections; lab.js adds the pipes between them
+const RL = { column: [[-92, -12, 1], [-74, 12, 0.8], [-56, -8, 0.68]], sphere: [[-12, 26, 1], [10, 26, 1], [32, 26, 1]], tank: [[82, -20, 1], [120, -20, 1], [82, 22, 0.75], [114, 22, 0.75]],
+  rack: [-90, -70, -50, -30, -10, 10, 30, 50, 70].map((x) => [x, 0, 1]), heater: [[-24, -26, 1]], flare: [[-128, -36, 1]] };
+const RF_MESHES = { column: ['ref_column', 'ref_column_gear'], sphere: ['ref_sphere', 'ref_sphere_legs'], tank: ['ref_tank', 'ref_tank_gear'], rack: ['ref_rack', 'ref_pipes'], heater: ['ref_heater'], flare: ['ref_flare', 'ref_flare_bands'] };
+const RF_EXTRA = {};
+for (const [kind, list] of Object.entries(RL)) for (const name of RF_MESHES[kind]) {
+  const [[x, z, s], ...rest] = list;
+  PLANE_AT[name] = [x, 0, z, 0, 0, 0, s];
+  if (rest.length) RF_EXTRA[name] = rest.map(([x2, z2, s2]) => [x2, 0, z2, 0, 0, 0, s2]);
+}
 // more copies of a part, where the game draws it more than once: [[x, y, z, yaw, pitch, roll], ...]
-export const PART_EXTRA = { ref_sphere: RF_SPHERES, ref_sphere_legs: RF_SPHERES, ref_rack: RF_RACKS, ref_pipes: RF_RACKS, plant_tower: [TOWER_B], plant_tower_dark: [TOWER_B], dam_block: DAM_WALL.slice(1), dam_crest: DAM_WALL.slice(1), dam_road: [...DAM_WALL.slice(1), [0, 0, 0, 0, 0, 0]], plane_prop: [[-5, 1.32, -6.7, 0, 0, 0.7], [5, 1.32, -6.7, 0, 0, 1.4], [10, 1.32, -6.7, 0, 0, 2.1]] };
+export const PART_EXTRA = { ...RF_EXTRA, plant_tower: [TOWER_B], plant_tower_dark: [TOWER_B], dam_block: DAM_WALL.slice(1), dam_crest: DAM_WALL.slice(1), dam_road: [...DAM_WALL.slice(1), [0, 0, 0, 0, 0, 0]], plane_prop: [[-5, 1.32, -6.7, 0, 0, 0.7], [5, 1.32, -6.7, 0, 0, 1.4], [10, 1.32, -6.7, 0, 0, 2.1]] };
 export const partAt = (name) => PLANE_AT[name] || (name === 'mag' || name === 'mag_round' ? RIFLE_MAG : name === 'gun_pistol_mag' ? [0, -0.04, 0.062, 0, -0.3, 0]
   : /^gun_[a-z]+_mag(_brass)?$/.test(name) ? GUN_MAG : name === 'rocket' || name === 'rocket_tip' ? ROCKET_IN : null);

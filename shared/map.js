@@ -4208,7 +4208,7 @@ export function liveMap(data) {
   // colliders appended after the map's own boxes (ghost landmarks: the client draws the dam's models), on a copy, so
   // the data the server sends stays as it was
   // (and the countryside maps' power station, shared/plant.js, and the desert's refinery, shared/refinery.js, the same way)
-  const site = { biome: data.biome, hqs: data.hqs, half: data.half, skirt: data.skirt, playBound: data.playBound, heightAt };
+  const site = { biome: data.biome, hqs: data.hqs, half: data.half, skirt: data.skirt, playBound: data.playBound, oil: data.oil, heightAt };   // (oil: where the oil field's export line leaves, the refinery's end of it)
   const dam = damSite(site), plant = plantSite(site), refinery = refinerySite(site);
   for (const [cols, tag] of [[dam && damColliders(dam), 'dam'], [plant && plantColliders(plant), 'plant'], [refinery && refineryColliders(refinery), 'refinery']]) {
     if (!cols) continue;

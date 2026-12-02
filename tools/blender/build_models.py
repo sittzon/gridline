@@ -4286,8 +4286,15 @@ def build_plant():
     for x in (-27, -9, 9, 27): Hd.append(box((x, F + 22, 15.1), (14, 14, 0.3), 0.0))           # window bands
     Hd.append(box((-20, F + 5, 15.1), (8, 10, 0.3), 0.0))                                       # the door for the cranes' loads
     for x in range(-24, 25, 12): G.append(box((x, F + 35.8, 0), (3.0, 1.6, 3.0), 0.05))       # roof vents
-    # the coal conveyor from the boiler house's top down toward the yard (-x, behind)
-    G.append(at(box((0, 0, 0), (60, 2.6, 3.2), 0.05), Matrix.Translation((-40, F + 30, -30)) @ Matrix.Rotation(-0.35, 4, 'Z')))
+    # the coal conveyor: out of the boiler house's back (-z, away from the map and the towers) down to a bunker on the
+    # ground beside the coal heap - its gallery on trestles, the bunker's foundation reaching down under it
+    c0, c1 = Vector((6, F + 40, -45)), Vector((6, F + 15, -71))
+    mid, L = (c0 + c1) / 2, (c1 - c0).length
+    G.append(at(box((0, 0, 0), (3.2, 2.6, L), 0.05), Matrix.Translation(mid) @ Matrix.Rotation(math.atan2(c0.y - c1.y, c0.z - c1.z) * -1 + 0.0, 4, 'X')))
+    for f in (0.33, 0.66): p = c0.lerp(c1, f); G.append(box((6, p.y / 2, p.z), (2.4, p.y, 1.0), 0.0))   # trestles
+    Hl.append(box((6, (F + 17 - 6) / 2, -78), (12, F + 17 + 6, 12), 0.1))     # the bunker, standing 6 m into the ground
+    Hd.append(lathe([(0, 0), (16, 0), (5, 7), (0, 8)], 20, name='coal'))        # the coal heap
+    at(Hd[-1], Matrix.Translation((32, -0.5, -80)))
     part('plant_hall', *Hl); part('plant_hall_dark', *Hd)
     AO['plant_hall'] = (8.0, 0.3)
     part('plant_hall_gear', *G)

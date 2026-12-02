@@ -27,7 +27,7 @@ export const PLANT = {
 // -> null, or { side, cx, cz, at(lx, lz) -> [x, z] (its frame: local x along the side, world x * -side, so it reads the
 // same way round from the map; local +z toward the map), low(x, z, r) (the lowest ground in r m), yaw (mat4.compose's
 // for that frame) }. The ground is as drawn: past the skirt its edge eased toward the mean of its outer loop (farGround)
-export function edgeSite(map, { d0, d1, step, along, hx, hz }) {
+export function edgeSite(map, { d0, d1, step, along, hx, hz, sides = [1, -1], cxs = null }) {   // (sides / cxs: only those - the refinery's, where the oil field's export line leaves)
   const pb = map.playBound ?? map.half;
   const E = map.half + map.skirt.width;
   let mean = 0, n0 = 0;
@@ -35,8 +35,9 @@ export function edgeSite(map, { d0, d1, step, along, hx, hz }) {
   mean /= n0;
   const ground = (x, z) => farGround(map, x, z, mean);
   let best = null;
-  for (const side of [1, -1]) {
-    for (let cx = -along; cx <= along; cx += 25) for (let d = d0; d <= d1; d += step) {
+  const mids = cxs || Array.from({ length: Math.floor(2 * along / 25) + 1 }, (_, i) => -along + i * 25);
+  for (const side of sides) {
+    for (const cx of mids) for (let d = d0; d <= d1; d += step) {
       const cz = side * (pb + d);
       let lo = Infinity, hi = -Infinity, wet = 0, n = 0;
       for (let x = cx - hx; x <= cx + hx; x += 10) for (let z = cz - hz; z <= cz + hz; z += 10) { const h = ground(x, z); n++; if (h < 0.3) { wet++; continue; } lo = Math.min(lo, h); hi = Math.max(hi, h); }

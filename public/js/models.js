@@ -1,5 +1,6 @@
 // Procedural soldier, weapon and vehicle models built from instanced primitives (boxes, cylinders,
 // spheres, capsules, domes; optionally tapered), with walk/crouch/aim/death animation and 2-bone arm IK.
+import { cylMatrix, REFINERY } from '/shared/refinery.js';
 import { BOX_STRIDE, MAT, SHAPE, MESH } from './renderer.js';
 import { rifleMagazineDrop, PRIMARIES, WEAPONS, primaryWith } from '/shared/constants.js';
 import { mat4 } from '/fieldkit/core/math.js';
@@ -1721,14 +1722,21 @@ export function writePlant(w, P, lod, lights, blink) {
 
 // The desert maps' oil refinery (shared/refinery.js; build_refinery in build_models.py): each part one model at its
 // layout's scale on its own foundation (part.y: its foot). Q: refinerySite's; flame: the flare's flicker (0..1)
-const RF_STEEL = [0.62, 0.63, 0.62], RF_WHITE = [0.86, 0.86, 0.82], RF_TANK = [0.8, 0.78, 0.72], RF_RUST = [0.36, 0.25, 0.18], RF_PIPE = [0.5, 0.5, 0.48], RF_HEAT = [0.55, 0.52, 0.48], RF_GEAR = [0.18, 0.18, 0.18];
+const RF_PLINTH = [0.62, 0.58, 0.52], RF_STEEL = [0.62, 0.63, 0.62], RF_WHITE = [0.86, 0.86, 0.82], RF_TANK = [0.8, 0.78, 0.72], RF_RUST = [0.36, 0.25, 0.18], RF_PIPE = [0.5, 0.5, 0.48], RF_HEAT = [0.55, 0.52, 0.48], RF_GEAR = [0.18, 0.18, 0.18];
 const RF_MESH = { column: [['ref_column', RF_STEEL, -1.5], ['ref_column_gear', RF_GEAR, -1.6, 1]], sphere: [['ref_sphere', RF_WHITE, -1.3], ['ref_sphere_legs', RF_GEAR, -1.6, 1]],
   tank: [['ref_tank', RF_TANK, -1.45], ['ref_tank_gear', RF_GEAR, -1.6, 1]], rack: [['ref_rack', RF_RUST, -1.7], ['ref_pipes', RF_PIPE, -1.5]],
   heater: [['ref_heater', RF_HEAT, -1.5]], flare: [['ref_flare', RF_STEEL, -1.5], ['ref_flare_bands', PL_RED, -1.3]] };   // (mesh, colour, its info: LANDMARK's -(1 + wear); 1: none when far)
+const rfM = mat4.create();
 export function writeRefinery(w, Q, lod, lights, blink, flame) {
   LODK = lod; FAR = lod >= 2;
   if (MESH.ref_column === undefined) return;
+  for (const [x0, y0, z0, x1, y1, z1, r] of Q.pipes || []) w.box(cylMatrix(rfM, x0, y0, z0, x1, y1, z1, r), 0, 0, 0, 1, 1, 1, RF_PIPE, MAT.PAINT, CYL, 0, 0, -1.5);   // (the pipes between its parts: shared/refinery.js)
   for (const p of Q.parts) {
+    if (p.foot !== undefined && p.y - p.foot > 0.2) {   // (its plinth, down to the lowest ground under it)
+      const top = p.y + REFINERY.foot * 0.6;
+      if (p.kind === 'rack' || p.kind === 'heater') { mat4.compose(dM, p.x, 0, p.z, Q.yaw + (p.yaw || 0), 0, 0, 1, 1, 1); w.box(dM, 0, (p.foot + top) / 2, 0, p.kind === 'rack' ? 20 : p.L + 1, top - p.foot, p.kind === 'rack' ? 3 : p.D + 1, RF_PLINTH, MAT.CONCRETE, BOX, 0, 0, -1); }
+      else w.box(cylMatrix(rfM, p.x, p.foot, p.z, p.x, top, p.z, p.pr + 0.6), 0, 0, 0, 1, 1, 1, RF_PLINTH, MAT.CONCRETE, CYL, 0, 0, -1);
+    }
     mat4.compose(dM, p.x, p.y, p.z, Q.yaw + (p.yaw || 0), 0, 0, p.s, p.s, p.s);
     for (const [name, col, info, near] of RF_MESH[p.kind]) if (!(near && FAR)) w.box(dM, 0, 0, 0, 1, 1, 1, col, MAT.PAINT, lm(name), 0, 0, info);
     if (p.kind === 'column' && blink) w.box(dM, 0, 60, 0, 0.7, 0.7, 0.7, PL_LAMP, MAT.EMISSIVE, SPH);

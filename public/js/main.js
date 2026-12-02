@@ -1330,7 +1330,10 @@ function pipeOut(O) {
   const H = O.pipes.find((p) => p.cap), P = H && H.pts, e = P && P[P.length - 1], f = P && P[P.length - 2];
   const dx = e ? e[0] - f[0] : 0, dz = e ? e[2] - f[2] : 0, dl = Math.hypot(dx, dz);
   if (e && dl > 0.5 && Math.max(Math.abs(e[0]), Math.abs(e[2])) > (map.playBound ?? map.half - 12) - 10) {
-    const ux = dx / dl, uz = dz / dl, far = map.half + (map.skirt ? map.skirt.width - 8 : 0), along = Math.abs(ux) > Math.abs(uz) ? e[0] * Math.sign(ux) : e[2] * Math.sign(uz);
+    const ux = dx / dl, uz = dz / dl, along = Math.abs(ux) > Math.abs(uz) ? e[0] * Math.sign(ux) : e[2] * Math.sign(uz);
+    // to the refinery's inlet, where the desert's refinery stands at its end (shared/refinery.js), else on out past the skirt
+    const inlet = map.refinery?.inlet && Math.abs(uz) > Math.abs(ux) && Math.abs(map.refinery.inlet[0] - e[0]) < 0.5 ? map.refinery.inlet : null;
+    const far = inlet ? Math.abs(inlet[2]) : map.half + (map.skirt ? map.skirt.width - 8 : 0);
     const L = far - along;
     if (L > 6) {
       const n = Math.ceil(L / 3), du = L / n, at = (s) => [e[0] + ux * s, e[2] + uz * s], ys = [e[1]];
@@ -1339,7 +1342,7 @@ function pipeOut(O) {
         for (let s = (i - 1) * du; s <= Math.min(n, i + 1) * du + 1e-6; s += 0.5) { const [x, z] = at(s); g = Math.max(g, map.heightAt(x, z)); }
         ys.push(g + PIPE.lift);
       }
-      const [xe, ze] = at(L); ys[n] = map.heightAt(xe, ze) - 1.5;   // (into the ground, out where no one goes)
+      const [xe, ze] = at(L); ys[n] = inlet ? inlet[1] : map.heightAt(xe, ze) - 1.5;   // (into the refinery's inlet; else into the ground, out where no one goes)
       pipeProfile(ys, ys.map((_, i) => i === 0 || i === n));
       out = { pts: [e.slice()] };
       for (let i = 1, k0 = 0; i < n; i++) {

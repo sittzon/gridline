@@ -12,6 +12,7 @@ import { mat4 } from '/fieldkit/core/math.js';
 import { weaponLook } from '/js/models.js';
 import { PART_SCALE, PART_EXTRA, partAt } from '/lab/parts.js';
 import { lathe } from '/fieldkit/gfx/geometry.js';
+import { refineryPipes, cylMatrix, REFINERY } from '/shared/refinery.js';
 import { CLASS_NAMES, FACTIONS, WEAPONS, PRIMARIES, OPTICS, GRIPS, MUZZLES, attByte, primaryWith, PLAYER } from '/shared/constants.js';
 import { VDEF, hullBoxes } from '/shared/vehicles.js';
 import { SIGNATURE } from '/shared/map.js';
@@ -315,9 +316,17 @@ function frame(now) {
         const ps = PART_SCALE[p.name] || [1, 1, 1], col = meshCol(p.name, base);
         for (const j of [partAt(p.name) || [0, 0, 0, 0, 0, 0], ...(PART_EXTRA[p.name] || [])]) {   // (a part the game draws more than once: each copy)
           const m = mat4.create();
-          mat4.compose(m, dx + j[0], j[1], j[2], j[3], j[4], j[5], ps[0], ps[1], ps[2]);
+          const js = j[6] ?? 1;   // (a copy's own scale: the refinery's smaller columns and tanks)
+          mat4.compose(m, dx + j[0], j[1], j[2], j[3], j[4], j[5], ps[0] * js, ps[1] * js, ps[2] * js);
           mat4.multiply(m, tmpM, m);
           meshes.push({ shape, m, ...col, name: p.name, lod: auto });
+        }
+      }
+      if (base === 'refinery') {   // the pipes between its parts, as the game lays them (shared/refinery.js), on level ground
+        mat4.compose(tmpM, ox, oy - L.lo[1], oz, yaw, 0, 0, 1, 1, 1);
+        for (const [x0, y0, z0, x1, y1, z1, r] of refineryPipes((a, lx, lz) => [lx, REFINERY.foot, lz])) {
+          const m = mat4.create(); mat4.multiply(m, tmpM, cylMatrix(m, x0, y0, z0, x1, y1, z1, r));
+          meshes.push({ shape: SHAPE.CYL, m, col: [0.5, 0.5, 0.48], mat: MAT.PAINT, wear: 0.5, name: 'pipes', lod: 0 });
         }
       }
     }
