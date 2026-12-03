@@ -699,5 +699,16 @@
    "vd_span_l1",
    "vd_span_l2"
   ]
+ },
+ "build_port": {
+  "secs": 2,
+  "meshes": [
+   "pt_crane",
+   "pt_crane_dark",
+   "pt_crane_dark_l1",
+   "pt_crane_dark_l2",
+   "pt_crane_l1",
+   "pt_crane_l2"
+  ]
  }
 }

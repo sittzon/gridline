@@ -284,7 +284,7 @@ def bake_ao(verts, idx, dist, strength):
 LOD_PREFIX = ('jeep', 'tank', 'heli', 'boat', 'tyre', 'hub', 'rifle', 'launcher', 'mag', 'gun_', 'att_',
               'fort_', 'derrick', 'oil_tank', 'pumpjack', 'pipe_', 'radar', 'radome',
               'gondola', 'cable_',   # (the cable cars: a cabin ~3k triangles, a pylon's sheaves and crosshead ~1k, drawn to 600 m)
-              'apc', 'aa', 'theli', 'emp_', 'plane', 'carrier', 'dam_', 'plant_', 'ref_', 'lp_', 'lr_', 'aw_', 'wt_', 'rt_', 'fw_', 'as_', 'vd_', 'tr_')   # (the transport plane, the carrier, the dam, the power station, the refinery; the IFV, the mobile AA gun's turret, the transport helicopter, the emplacements)
+              'apc', 'aa', 'theli', 'emp_', 'plane', 'carrier', 'dam_', 'plant_', 'ref_', 'lp_', 'lr_', 'aw_', 'wt_', 'rt_', 'fw_', 'as_', 'vd_', 'tr_', 'pt_')   # (the transport plane, the carrier, the dam, the power station, the refinery; the IFV, the mobile AA gun's turret, the transport helicopter, the emplacements)
 LOD_RATIO = (0.3, 0.07)
 # props too ('wire' builds its own levels; the renderer picks a prop's level by its size on screen, PROP_LOD_PX): seen from an HQ or a hilltop,
 # 100-140k of a frame's ~185k prop triangles were wire coils, rubble, wrecks, rocks and crates over 120 m off
@@ -4641,6 +4641,29 @@ def build_railway():
             for x in (-0.72, 0.72): U.append(cyl((x - 0.04 * (1 if x > 0 else -1), 0.45, z + dz), (x + 0.04 * (1 if x > 0 else -1), 0.45, z + dz), 0.45, None, 10))
     part('tr_under', *U)
 
+def build_port():
+    """A ship-to-shore container crane (shared/port.js PORT): its origin on the quay's deck at its face, its boom reaching
+    out over the water toward -X; pt_crane: the portal (two legs each side, on bogies, the waterside pair at x -2 and
+    the landside at x 28, 16 m apart along the quay), the boom 42 m up from 18 m behind to 56 m out, the A-frame over
+    the landside legs and its stays, the machinery house; pt_crane_dark: its bogies, the operator's cab and stairs."""
+    C, CD = [], []
+    for z in (-8.0, 8.0):
+        for x in (-2.0, 28.0):
+            C.append(box((x, 21.0, z), (1.6, 42.0, 1.6), 0.0))                        # a leg
+            CD.append(box((x, 0.8, z), (3.2, 1.6, 2.4), 0.05))                         # its bogie
+        C.append(box((13.0, 39.5, z), (32.0, 1.4, 1.2), 0.0))                         # the portal beam along each side
+        C.append(cyl((-2.0, 4.0, z), (28.0, 36.0, z), 0.35, None, 6))                  # its bracing
+    for x in (-2.0, 28.0): C.append(box((x, 39.5, 0), (1.4, 1.4, 17.6), 0.0))          # the cross beams
+    for z in (-4.5, 4.5): C.append(box((-19.0, 42.5, z), (74.0, 2.6, 1.2), 0.0))       # the boom's two girders
+    for x in range(-54, 18, 6): C.append(box((x, 41.4, 0), (0.5, 0.5, 9.6), 0.0))       # its cross ties
+    for z in (-6.0, 6.0):                                                              # the A-frame and its stays
+        C.append(cyl((22.0, 43.0, z), (26.0, 70.0, z * 0.4), 0.6, 0.5, 8)); C.append(cyl((34.0, 43.0, z), (26.0, 70.0, z * 0.4), 0.6, 0.5, 8))
+        C.append(cyl((26.0, 70.0, z * 0.4), (-54.0, 44.0, z * 0.75), 0.18, None, 6)); C.append(cyl((26.0, 70.0, z * 0.4), (-20.0, 44.0, z * 0.75), 0.18, None, 6))
+    C.append(box((14.0, 47.0, 0), (10.0, 6.0, 10.0), 0.15))                           # the machinery house
+    CD.append(box((-8.0, 38.5, -3.5), (3.0, 3.0, 3.0), 0.1))                          # the operator's cab under the boom
+    for k in range(6): CD.append(box((27.0, 4.0 + k * 6.5, -9.2), (2.0, 0.2, 1.2), 0.0, rot=rot_y(0.0)))   # the stair's landings
+    part('pt_crane', *C); part('pt_crane_dark', *CD)
+
 LP_FOOT = 2.0   # the launch site's parts' origins: their foundation's foot, this far under the lowest ground beneath (shared/rocket.js)
 
 def build_launchpad():
@@ -5022,7 +5045,7 @@ BUILDERS = [build_head, build_scarf, build_helmet, build_torso, build_vest, buil
             build_tank, build_wheels, build_jeep, build_heli, build_jeep_b, build_tank_b, build_heli_b,
             build_props, build_oilfield, build_radar, build_cablecar, build_station, build_fort, build_boat,
             build_signature_levels,
-            build_apc, build_apc_b, build_aa, build_aa_b, build_transport, build_transport_b, build_emplacements, build_plane, build_carrier, build_dam, build_plant, build_refinery, build_launchpad, build_airliner, build_turbines, build_telescope, build_freighter, build_airship, build_railway]
+            build_apc, build_apc_b, build_aa, build_aa_b, build_transport, build_transport_b, build_emplacements, build_plane, build_carrier, build_dam, build_plant, build_refinery, build_launchpad, build_airliner, build_turbines, build_telescope, build_freighter, build_airship, build_railway, build_port]
 BUILDERS_ARG = argv[argv.index('--builders') + 1] if '--builders' in argv else None
 KEEP = argv[argv.index('--keep') + 1] if '--keep' in argv else None
 INDEX = argv[argv.index('--index') + 1] if '--index' in argv else None
@@ -5079,6 +5102,8 @@ elif ONLY == 'plant':    # the power station's towers, hall and chimney
     build_plant()
 elif ONLY == 'refinery': # the refinery's columns, spheres, tanks, racks, heater and flare
     build_refinery()
+elif ONLY == 'port':     # the container crane
+    build_port()
 elif ONLY == 'railway':  # the viaduct and its train
     build_railway()
 elif ONLY == 'airship':  # the airship
@@ -5214,6 +5239,7 @@ if PREVIEW:
                         _r('ref_tank', (0.8, 0.78, 0.72, 1), 82, -20), _r('ref_tank_gear', (0.25, 0.25, 0.25, 1), 82, -20), _r('ref_tank', (0.8, 0.78, 0.72, 1), 82, 22, 0.75), _r('ref_tank_gear', (0.25, 0.25, 0.25, 1), 82, 22, 0.75)] + \
                        [_r(n, c, x, 0) for x in (-40, -20, 0, 20, 40) for n, c in (('ref_rack', (0.36, 0.25, 0.18, 1)), ('ref_pipes', (0.5, 0.5, 0.48, 1)))] + \
                        [_r('ref_heater', (0.55, 0.52, 0.48, 1), -24, -26), _r('ref_flare', (0.6, 0.6, 0.58, 1), -128, -36), _r('ref_flare_bands', (0.7, 0.12, 0.1, 1), -128, -36)]
+    SETS['port'] = [('pt_crane', (0.68, 0.18, 0.12, 1), None), ('pt_crane_dark', (0.1, 0.1, 0.1, 1), None)]
     SETS['railway'] = [(n, c, Matrix.Translation((0, 0, z))) for z in (-25, 0, 25) for n, c in (('vd_span', (0.62, 0.57, 0.5, 1)), ('vd_rail', (0.2, 0.18, 0.16, 1)))] + \
                       [('tr_loco', (0.7, 0.2, 0.12, 1), Matrix.Translation((0, 0, -20))), ('tr_loco_dark', (0.08, 0.08, 0.08, 1), Matrix.Translation((0, 0, -20)))] + \
                       [(n, c, Matrix.Translation((0, 0, z))) for z, k in ((-2, 'tr_wagon'), (13.5, 'tr_tanker'), (29, 'tr_wagon')) for n, c in ((k, (0.4, 0.24, 0.16, 1) if k == 'tr_wagon' else (0.12, 0.12, 0.13, 1)), ('tr_under', (0.08, 0.08, 0.08, 1)))]

@@ -6,6 +6,7 @@ import { WRECK } from '/shared/wreck.js';
 import { TURBINES } from '/shared/turbines.js';
 import { TELESCOPE } from '/shared/telescope.js';
 import { RAILWAY } from '/shared/railway.js';
+import { PORT, spreaderAt } from '/shared/port.js';
 import { BOX_STRIDE, MAT, SHAPE, MESH } from './renderer.js';
 import { rifleMagazineDrop, PRIMARIES, WEAPONS, primaryWith } from '/shared/constants.js';
 import { mat4 } from '/fieldkit/core/math.js';
@@ -1949,4 +1950,41 @@ export function writeTrain(w, Q, T, lod) {
     w.box(dM, 0, 0, 0, 1, 1, 1, c.kind === 2 ? TR_TANK : TR_BOX, MAT.PAINT, lm(c.kind === 2 ? 'tr_tanker' : 'tr_wagon'), 0, 0, -1.5);
     if (!FAR) w.box(dM, 0, 0, 0, 1, 1, 1, TR_DARK, MAT.METAL, lm('tr_under'), 0, 0, LANDMARK);
   }
+}
+
+// The archipelago's container port (shared/port.js; build_port in build_models.py). writePortYard: the terminal's deck
+// on the sea, the stacks in its yard and the ship moored at the quay with its deck cargo (the freighter's hull, larger);
+// writePortCranes: the cranes along the quay, each spreader where spreaderAt has it (the clock t), lamps at night
+const IDENT = mat4.create();
+const PT_CONC = [0.6, 0.59, 0.56], PT_RED = [0.68, 0.18, 0.12], PT_DARK = [0.1, 0.1, 0.1], PT_SHIP = [0.16, 0.22, 0.3], ptM = mat4.create();
+export function writePortYard(w, Q, lod) {
+  LODK = lod; FAR = lod >= 2;
+  const P = PORT, s = Q.side;
+  w.box(IDENT, Q.x + s * P.D / 2, (Q.top - 16) / 2, 0, P.D, Q.top + 16, P.L, PT_CONC, MAT.CONCRETE, BOX, 0, 0, LANDMARK);   // (the reclaimed deck, down to the sea floor)
+  w.box(IDENT, Q.x - s * 0.5, Q.top - 1.2, 0, 1.0, 2.4, P.L, PT_DARK, MAT.RUBBER, BOX, 0, 0, LANDMARK);                      // (the quay's fenders)
+  for (const c of Q.stacks) w.box(IDENT, c.x, c.y, c.z, 2.44, 2.6, 12.2, P.palette[c.col], MAT.CONTAINER, BOX, 0, 0, 0.4);
+  if (MESH.fw_hull === undefined) return;
+  mat4.compose(ptM, Q.shipX, 0, 0, 0, 0, 0, 1.3, 1.3, 1.3);
+  w.box(ptM, 0, 0, 0, 1, 1, 1, PT_SHIP, MAT.PAINT, lm('fw_hull'), 0, 0, -1.35);
+  w.box(ptM, 0, 0, 0, 1, 1, 1, [0.4, 0.1, 0.07], MAT.PAINT, lm('fw_boot'), 0, 0, -1.4);
+  w.box(ptM, 0, 0, 0, 1, 1, 1, [0.85, 0.84, 0.8], MAT.PAINT, lm('fw_house'), 0, 0, -1.2);
+  if (!FAR) w.box(ptM, 0, 0, 0, 1, 1, 1, PT_DARK, MAT.METAL, lm('fw_dark'), 0, 0, LANDMARK);
+  for (const c of Q.deck) w.box(IDENT, Q.shipX + c.x * 1.3, c.y * 1.3 - 2.2, c.z * 1.3, 2.44, 2.6, 12.2, P.palette[c.col], MAT.CONTAINER, BOX, 0, 0, 0.3);
+}
+export function writePortCranes(w, Q, lod, t, lamps) {
+  LODK = lod; FAR = lod >= 2;
+  if (MESH.pt_crane === undefined) return;
+  const P = PORT, s = Q.side, yaw = s > 0 ? 0 : Math.PI;   // (the boom out over the water toward the map: -X in its own frame)
+  P.cranes.forEach((z, i) => {
+    mat4.compose(ptM, Q.x, Q.top, z, yaw, 0, 0, 1, 1, 1);
+    w.box(ptM, 0, 0, 0, 1, 1, 1, PT_RED, MAT.PAINT, lm('pt_crane'), 0, 0, -1.35);
+    w.box(ptM, 0, 0, 0, 1, 1, 1, PT_DARK, MAT.METAL, lm('pt_crane_dark'), 0, 0, LANDMARK);
+    // the trolley and its spreader: out from over the quay (x 12) to over the ship's far side (x -36), down to the deck
+    const sp = spreaderAt(t, i), lx = 12 - sp.out * 48, low = sp.out > 0.5 ? 21 - Q.top : 3.5, ly = 40 - sp.down * (40 - low);
+    w.box(ptM, lx, 41.2, 0, 4.0, 1.2, 9.0, PT_DARK, MAT.METAL);                     // (the trolley)
+    if (!FAR) for (const dz of [-3.5, 3.5]) w.box(ptM, lx, (40.6 + ly + 0.6) / 2, dz, 0.08, 40.6 - ly - 0.6, 0.08, PT_DARK, MAT.METAL);   // (its ropes)
+    w.box(ptM, lx, ly + 0.5, 0, 2.6, 0.5, 12.4, [0.75, 0.6, 0.1], MAT.PAINT, BOX, 0, 0, 0.4);   // (the spreader)
+    if (sp.load) w.box(ptM, lx, ly - 1.3, 0, 2.44, 2.6, 12.2, P.palette[(i * 3 + 1) % P.palette.length], MAT.CONTAINER, BOX, 0, 0, 0.4);
+    if (lamps) w.box(ptM, 26, 70.5, 0, 0.7, 0.7, 0.7, PL_LAMP, MAT.EMISSIVE, SPH);
+  });
 }

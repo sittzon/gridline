@@ -2,7 +2,7 @@
 import { Renderer, startShaders, shadersSettled, fxBase, timePrograms, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK, PAD_KIND, QUALITY, withRelief, titlePreset, renderSize, deviceClass, resScale } from './renderer.js';
 import { Effects, LEAF, LEAF_COLS } from './particles.js';
 import { streamMeshes } from '/fieldkit/assets/meshes.js';
-import { RELOAD_KEYS, ShapeWriter, takePennants, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR, writePlane, PLANE, writeCarrier, writeCarrierJet, writeDam, writePlant, writeRefinery, writeRocket, writeWreck, writeTurbine, writeTelescope, writeFreighter, writeAirship, writeViaduct, writeTrain } from './models.js';
+import { RELOAD_KEYS, ShapeWriter, takePennants, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR, writePlane, PLANE, writeCarrier, writeCarrierJet, writeDam, writePlant, writeRefinery, writeRocket, writeWreck, writeTurbine, writeTelescope, writeFreighter, writeAirship, writeViaduct, writeTrain, writePortYard, writePortCranes } from './models.js';
 import { loadCharacters, Rig, animate, armIK, footIK, writePalette, bonePos, boneMat, WHEEL_GRIP, FP_GRIP } from './characters.js';
 import { faceOf, faceCfg, lookFrame, faceEvent } from './faces.js';
 import { Audio } from './audio.js';
@@ -52,6 +52,7 @@ import { telescopeSite, pointing, TELESCOPE } from '/shared/telescope.js';
 import { freighterSite } from '/shared/freighter.js';
 import { airshipCourse, airshipAt } from '/shared/airship.js';
 import { railwaySite, trainAt, RAILWAY } from '/shared/railway.js';
+import { portSite, PORT } from '/shared/port.js';
 import { decodeMap } from '/shared/mapfile.js';
 import { CpuDetail, soldierPoseDue } from './detail.js';
 import { gpuStepsFor, uselessSteps } from './quality-steps.js';
@@ -2089,6 +2090,7 @@ function initWorld(level, file = null) {
   refinery.Q = map.refinery;   // the desert maps' refinery (shared/refinery.js; liveMap found it and made it solid): the land past the edge's trees on it go
   if (refinery.Q && map.skirt) map.skirt.trees = map.skirt.trees.filter((t) => !refineryCovers(refinery.Q, t.x, t.z));
   if (map.wreck) map.bushes = map.bushes.filter((b) => !wreckCovers(map.wreck, b.x, b.z, 1.5));   // (the crashed airliner flattened the bushes it came down on)
+  port.Q = portSite(map);   // the archipelago's container port (shared/port.js)
   rail.Q = railwaySite(map);   // the viaduct past the skirt and its train (shared/railway.js)
   if (rail.Q && map.skirt) map.skirt.trees = map.skirt.trees.filter((t) => Math.abs(t.x - rail.Q.x) > 6);
   airship.C = airshipCourse(map);   // the airship crossing the sky (shared/airship.js)
@@ -2972,6 +2974,21 @@ function drawRefinery(eye, dt) {
     const ws = G.env.windSpeed || 0, f = Q.flame;
     if (n) fx.flare(f[0], f[1], f[2], Math.cos(G.env.windDir) * ws, Math.sin(G.env.windDir) * ws, n);
   }
+}
+// The archipelago's container port (shared/port.js): the yard, its stacks and the ship worked out once a level of
+// detail (cachedDraw), the cranes' spreaders working on the server's clock
+const port = { Q: null };
+function drawPort(eye) {
+  const Q = port.Q;
+  if (!Q || window.BF?.port === false) return;
+  const mx = Q.x + Q.side * PORT.D / 2, d = Math.hypot(mx - eye[0], eye[2]);
+  if (d > 1700) return;
+  const lod = d < 350 ? 0 : d < 800 ? 1 : 2;
+  const w = writerFor(mx, 20, 0, PORT.L / 2 + 30);
+  if (!w) return;
+  cachedDraw('port', `${lod}${w === dyn ? 'd' : 's'}`, w, (ww) => writePortYard(ww, Q, lod));
+  const t = window.BF?.portT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE;
+  writePortCranes(w, Q, lod, t, renderer.E.night > 0.35 && (G.time % 2) < 0.6);
 }
 // The railway viaduct past the skirt (shared/railway.js): its spans in 100 m stretches culled to the view, and the
 // freight train crossing it on the server's clock (every client sees it in the same place), its rumble
@@ -4523,6 +4540,7 @@ function frameBody(now) {
   drawFreighter(eye, dt);
   drawAirship(eye, dt);
   drawRailway(eye);
+  drawPort(eye);
   const others = [];
   for (const p of G.remote.values()) {
     if (p.id === G.myId) continue;
@@ -7302,6 +7320,8 @@ window.BF = { get governor() { return gov; }, rigs: charRigs, killcam: { ring: k
   // freighter: false hides the archipelago's freighter run aground; freighterAt()
   // airship: false hides it; airshipT = s draws it as at that moment; airshipAt(): where it is now
   // railway: false hides the viaduct and its train; trainT = s draws the train as at that moment; railwayAt()
+  // port: false hides the archipelago's container port; portT = s works its cranes as at that moment; portAt()
+  portAt() { const Q = port.Q; if (!Q) return 'no port on this map'; const e = G.camEye || [0, 0, 0]; return { x: Q.x, side: Q.side, containers: Q.stacks.length + Q.deck.length, dist: Math.round(Math.hypot(Q.x - e[0], e[2])) }; },
   railwayAt() { const Q = rail.Q; if (!Q) return 'no railway on this map'; const T = trainAt((G.renderTick ?? 0) / TICK_RATE, map.seed ?? 0); return { x: Q.x, y: Math.round(Q.y), train: T ? { z: Math.round(T.z), dir: T.dir } : 'gone' }; },
   airshipAt() { const C = airship.C; if (!C) return 'no airship on this map'; const o = airship.o, e = G.camEye || [0, 0, 0]; return { x: Math.round(o.x), y: Math.round(o.y), z: Math.round(o.z), lap: Math.round(C.T), dist: Math.round(Math.hypot(o.x - e[0], o.z - e[2])) }; },
   freighterAt() { const Q = wreckShip.Q; if (!Q) return 'no freighter on this map'; const e = G.camEye || [0, 0, 0]; return { x: Math.round(Q.x), z: Math.round(Q.z), dist: Math.round(Math.hypot(Q.x - e[0], Q.z - e[2])) }; },
