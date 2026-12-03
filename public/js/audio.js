@@ -1286,7 +1286,7 @@ export class Audio extends AudioCore {
   // blade-pass tone (~68 Hz and its harmonics) a little off the others, so they beat - the drone throbs - over a broad
   // roar and a faint turbine whine; the air takes the top off with distance, and `doppler` (the speed toward us over
   // sound's) bends every pitch. id: the side's; called every frame it's in the air, pruned with the engines
-  plane(id, pos, doppler, dist, frame) {
+  plane(id, pos, doppler, dist, frame, level = 1.1) {   // (level: the airship's quieter engines, main.js drawAirship)
     if (!this._live() || !this.brown) return;
     const ctx = this.ctx, t = ctx.currentTime;
     this.planes ||= new Map();
@@ -1321,7 +1321,7 @@ export class Audio extends AudioCore {
     e.whine.frequency.setTargetAtTime(1900 * k, t, 0.05);
     e.roarF.frequency.setTargetAtTime(240 * k, t, 0.1);
     e.air.frequency.setTargetAtTime(Math.max(350, 6000 * Math.exp(-dist / 350)), t, 0.1);   // the air dulls it far off
-    e.out.gain.setTargetAtTime(1.1, t, 0.3);
+    e.out.gain.setTargetAtTime(level, t, 0.3);
   }
   // the alpine dam's spillway (main.js drawDam): water pouring down its chute and crashing at its foot - a steady
   // roar, heard far up the valley, its top taken off by the distance. Called every frame it's drawn, pruned with the engines

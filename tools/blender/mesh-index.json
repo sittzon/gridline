@@ -649,5 +649,29 @@
    "fw_hull_l1",
    "fw_hull_l2"
   ]
+ },
+ "build_airship": {
+  "secs": 2,
+  "meshes": [
+   "as_band",
+   "as_band_l1",
+   "as_band_l2",
+   "as_dark",
+   "as_dark_l1",
+   "as_dark_l2",
+   "as_envelope",
+   "as_envelope_l1",
+   "as_envelope_l2",
+   "as_fins",
+   "as_fins_l1",
+   "as_fins_l2",
+   "as_gondola",
+   "as_gondola_l1",
+   "as_gondola_l2",
+   "as_pods",
+   "as_pods_l1",
+   "as_pods_l2",
+   "as_prop"
+  ]
  }
 }

@@ -1896,3 +1896,27 @@ export function writeFreighter(w, Q, lod) {
   if (!FAR) w.box(dM, 0, 0, 0, 1, 1, 1, FW_DARK, MAT.METAL, lm('fw_dark'), 0, 0, LANDMARK);
   w.box(dM, 0, 0, 0, 1, 1, 1, FW_DECK, MAT.PAINT, lm('fw_deck'), 0, 0, -1.6);
 }
+
+// The airship (shared/airship.js; build_airship in build_models.py): o: airshipAt's, spin: its propellers' angle,
+// lamps: its navigation lights lit (night)
+const AS_SKIN = [0.74, 0.75, 0.77], AS_BAND = [0.2, 0.2, 0.22], AS_CAR = [0.25, 0.25, 0.26], AS_DARK = [0.06, 0.06, 0.06];
+export function writeAirship(w, o, lod, spin, lamps) {
+  LODK = lod; FAR = lod >= 2;
+  if (MESH.as_envelope === undefined) return;
+  mat4.compose(dM, o.x, o.y, o.z, o.yaw, o.pitch, o.roll, 1, 1, 1);
+  w.box(dM, 0, 0, 0, 1, 1, 1, AS_SKIN, MAT.PAINT, lm('as_envelope'), 0, 0, 0.12);
+  w.box(dM, 0, 0, 0, 1, 1, 1, AS_BAND, MAT.PAINT, lm('as_band'), 0, 0, 0.2);
+  w.box(dM, 0, 0, 0, 1, 1, 1, AS_SKIN, MAT.PAINT, lm('as_fins'), 0, 0, 0.12);
+  w.box(dM, 0, 0, 0, 1, 1, 1, AS_CAR, MAT.PAINT, lm('as_gondola'), 0, 0, 0.2);
+  w.box(dM, 0, 0, 0, 1, 1, 1, AS_DARK, MAT.METAL, lm('as_dark'));
+  w.box(dM, 0, 0, 0, 1, 1, 1, AS_CAR, MAT.PAINT, lm('as_pods'), 0, 0, 0.3);
+  if (!FAR) for (const x of [-7.5, 7.5]) {
+    const M = mat4.multiply(cM, dM, mat4.compose(vRoot, x, -10.2, 1.6, 0, 0, spin * (x > 0 ? 1 : -1), 1, 1, 1));
+    w.box(M, 0, 0, 0, 1, 1, 1, AS_DARK, MAT.METAL, MESH.as_prop);
+  }
+  if (lamps) {   // (port red, starboard green, white at the tail, a red beacon under the car)
+    w.box(dM, -12.1, 0, -8, 0.5, 0.5, 0.5, [3.4, 0.2, 0.15], MAT.EMISSIVE, SPH);
+    w.box(dM, 12.1, 0, -8, 0.5, 0.5, 0.5, [0.2, 3.0, 0.4], MAT.EMISSIVE, SPH);
+    w.box(dM, 0, 0, 55.2, 0.5, 0.5, 0.5, [3, 3, 2.8], MAT.EMISSIVE, SPH);
+  }
+}

@@ -49,7 +49,10 @@ Object.assign(PLANE_AT, { wt_base: [0, 0, 0, 0, 0, 0], wt_base_yellow: [0, 0, 0,
 const WT_EXTRA = { wt_blade: [[0, 95.9, -4.6, 0, 0, 0.3 + 2.0944], [0, 95.9, -4.6, 0, 0, 0.3 + 4.1888]] };
 // the radio telescope (models.js writeTelescope, shared/telescope.js): the mount turned, the dish tipped 35 degrees up
 Object.assign(PLANE_AT, { rt_base: [0, 0, 0, 0, 0, 0], rt_dark: [0, 0, 0, 0, 0, 0], rt_mount: [0, 12, 0, 0.6, 0, 0], rt_dish: [0, 34, 0, 0.6, 0.6, 0] });
+// the airship (models.js writeAirship): its propellers at their pods
+Object.assign(PLANE_AT, { as_prop: [-7.5, -10.2, 1.6, 0, 0, 0.4] });
+const AS_EXTRA = { as_prop: [[7.5, -10.2, 1.6, 0, 0, 1.2]] };
 // more copies of a part, where the game draws it more than once: [[x, y, z, yaw, pitch, roll], ...]
-export const PART_EXTRA = { ...RF_EXTRA, ...LP_EXTRA, ...WT_EXTRA, plant_tower: [TOWER_B], plant_tower_dark: [TOWER_B], dam_block: DAM_WALL.slice(1), dam_crest: DAM_WALL.slice(1), dam_road: [...DAM_WALL.slice(1), [0, 0, 0, 0, 0, 0]], plane_prop: [[-5, 1.32, -6.7, 0, 0, 0.7], [5, 1.32, -6.7, 0, 0, 1.4], [10, 1.32, -6.7, 0, 0, 2.1]] };
+export const PART_EXTRA = { ...RF_EXTRA, ...LP_EXTRA, ...WT_EXTRA, ...AS_EXTRA, plant_tower: [TOWER_B], plant_tower_dark: [TOWER_B], dam_block: DAM_WALL.slice(1), dam_crest: DAM_WALL.slice(1), dam_road: [...DAM_WALL.slice(1), [0, 0, 0, 0, 0, 0]], plane_prop: [[-5, 1.32, -6.7, 0, 0, 0.7], [5, 1.32, -6.7, 0, 0, 1.4], [10, 1.32, -6.7, 0, 0, 2.1]] };
 export const partAt = (name) => PLANE_AT[name] || (name === 'mag' || name === 'mag_round' ? RIFLE_MAG : name === 'gun_pistol_mag' ? [0, -0.04, 0.062, 0, -0.3, 0]
   : /^gun_[a-z]+_mag(_brass)?$/.test(name) ? GUN_MAG : name === 'rocket' || name === 'rocket_tip' ? ROCKET_IN : null);

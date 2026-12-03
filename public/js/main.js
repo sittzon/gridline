@@ -2,7 +2,7 @@
 import { Renderer, startShaders, shadersSettled, fxBase, timePrograms, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK, PAD_KIND, QUALITY, withRelief, titlePreset, renderSize, deviceClass, resScale } from './renderer.js';
 import { Effects, LEAF, LEAF_COLS } from './particles.js';
 import { streamMeshes } from '/fieldkit/assets/meshes.js';
-import { RELOAD_KEYS, ShapeWriter, takePennants, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR, writePlane, PLANE, writeCarrier, writeCarrierJet, writeDam, writePlant, writeRefinery, writeRocket, writeWreck, writeTurbine, writeTelescope, writeFreighter } from './models.js';
+import { RELOAD_KEYS, ShapeWriter, takePennants, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR, writePlane, PLANE, writeCarrier, writeCarrierJet, writeDam, writePlant, writeRefinery, writeRocket, writeWreck, writeTurbine, writeTelescope, writeFreighter, writeAirship } from './models.js';
 import { loadCharacters, Rig, animate, armIK, footIK, writePalette, bonePos, boneMat, WHEEL_GRIP, FP_GRIP } from './characters.js';
 import { faceOf, faceCfg, lookFrame, faceEvent } from './faces.js';
 import { Audio } from './audio.js';
@@ -50,6 +50,7 @@ import { wreckPieces, wreckCovers, WRECK } from '/shared/wreck.js';
 import { windFarm } from '/shared/turbines.js';
 import { telescopeSite, pointing, TELESCOPE } from '/shared/telescope.js';
 import { freighterSite } from '/shared/freighter.js';
+import { airshipCourse, airshipAt } from '/shared/airship.js';
 import { decodeMap } from '/shared/mapfile.js';
 import { CpuDetail, soldierPoseDue } from './detail.js';
 import { gpuStepsFor, uselessSteps } from './quality-steps.js';
@@ -2087,6 +2088,7 @@ function initWorld(level, file = null) {
   refinery.Q = map.refinery;   // the desert maps' refinery (shared/refinery.js; liveMap found it and made it solid): the land past the edge's trees on it go
   if (refinery.Q && map.skirt) map.skirt.trees = map.skirt.trees.filter((t) => !refineryCovers(refinery.Q, t.x, t.z));
   if (map.wreck) map.bushes = map.bushes.filter((b) => !wreckCovers(map.wreck, b.x, b.z, 1.5));   // (the crashed airliner flattened the bushes it came down on)
+  airship.C = airshipCourse(map);   // the airship crossing the sky (shared/airship.js)
   wreckShip.Q = freighterSite(map);   // the archipelago's freighter run aground (shared/freighter.js)
   scope.S = telescopeSite(map);   // the alpine maps' radio telescope (shared/telescope.js), up on a summit past the skirt
   if (scope.S && map.skirt) map.skirt.trees = map.skirt.trees.filter((t) => Math.hypot(t.x - scope.S.x, t.z - scope.S.z) > TELESCOPE.r + 14);
@@ -2967,6 +2969,20 @@ function drawRefinery(eye, dt) {
     const ws = G.env.windSpeed || 0, f = Q.flame;
     if (n) fx.flare(f[0], f[1], f[2], Math.cos(G.env.windDir) * ws, Math.sin(G.env.windDir) * ws, n);
   }
+}
+// The airship (shared/airship.js): circling its oval on the server's clock, so every client sees it in the same place; its
+// propellers turning, its navigation lights at night, its engines' drone heard faint and far
+const airship = { C: null, o: {}, spin: 0 };
+function drawAirship(eye, dt) {
+  const C = airship.C;
+  if (!C || window.BF?.airship === false) return;
+  const t = window.BF?.airshipT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE, o = airshipAt(C, t, airship.o);
+  const d = Math.hypot(o.x - eye[0], o.y - eye[1], o.z - eye[2]);
+  if (d > 1800) return;
+  airship.spin = (airship.spin + dt * 14) % (Math.PI * 2);
+  const w = writerFor(o.x, o.y, o.z, 60);
+  if (w) writeAirship(w, o, d < 250 ? 0 : d < 700 ? 1 : 2, airship.spin, renderer.E.night > 0.35);
+  if (d < 1300) audio.plane?.('airship', [o.x, o.y - 10, o.z], 0.78, d, G.frame, 0.3);
 }
 // The archipelago's freighter run aground (shared/freighter.js): rust and a little swell breaking along its seaward side
 const wreckShip = { Q: null, acc: 0 };
@@ -4479,6 +4495,7 @@ function frameBody(now) {
   drawTurbines(eye, dt);
   drawTelescope(eye);
   drawFreighter(eye, dt);
+  drawAirship(eye, dt);
   const others = [];
   for (const p of G.remote.values()) {
     if (p.id === G.myId) continue;
@@ -7256,6 +7273,8 @@ window.BF = { get governor() { return gov; }, rigs: charRigs, killcam: { ring: k
   // turbines: false hides the wind farms; farmAt(): how many and the nearest
   // telescope: false hides the alpine maps' radio telescope; telescopeT = s points it as at that moment; telescopeAt()
   // freighter: false hides the archipelago's freighter run aground; freighterAt()
+  // airship: false hides it; airshipT = s draws it as at that moment; airshipAt(): where it is now
+  airshipAt() { const C = airship.C; if (!C) return 'no airship on this map'; const o = airship.o, e = G.camEye || [0, 0, 0]; return { x: Math.round(o.x), y: Math.round(o.y), z: Math.round(o.z), lap: Math.round(C.T), dist: Math.round(Math.hypot(o.x - e[0], o.z - e[2])) }; },
   freighterAt() { const Q = wreckShip.Q; if (!Q) return 'no freighter on this map'; const e = G.camEye || [0, 0, 0]; return { x: Math.round(Q.x), z: Math.round(Q.z), dist: Math.round(Math.hypot(Q.x - e[0], Q.z - e[2])) }; },
   telescopeAt() { const S = scope.S; if (!S) return 'no telescope on this map'; const e = G.camEye || [0, 0, 0]; return { x: S.x, y: Math.round(S.y), z: S.z, dist: Math.round(Math.hypot(S.x - e[0], S.z - e[2])) }; },
   farmAt() { if (!farm.list.length) return 'no wind farm on this map'; const e = G.camEye || [0, 0, 0], n = farm.list.reduce((a, t) => (Math.hypot(t.x - e[0], t.z - e[2]) < Math.hypot(a.x - e[0], a.z - e[2]) ? t : a)); return { count: farm.list.length, nearest: { x: n.x, y: Math.round(n.y), z: n.z, sea: n.sea }, dist: Math.round(Math.hypot(n.x - e[0], n.z - e[2])) }; },
