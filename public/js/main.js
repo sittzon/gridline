@@ -2,7 +2,7 @@
 import { Renderer, startShaders, shadersSettled, fxBase, timePrograms, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK, PAD_KIND, QUALITY, withRelief, titlePreset, renderSize, deviceClass, resScale } from './renderer.js';
 import { Effects, LEAF, LEAF_COLS } from './particles.js';
 import { streamMeshes } from '/fieldkit/assets/meshes.js';
-import { RELOAD_KEYS, ShapeWriter, takePennants, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR, writePlane, PLANE, writeCarrier, writeCarrierJet, writeDam, writePlant, writeRefinery, writeRocket, writeWreck, writeTurbine, writeTelescope, writeFreighter, writeAirship, writeViaduct, writeTrain, writePortYard, writePortCranes } from './models.js';
+import { RELOAD_KEYS, ShapeWriter, takePennants, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR, writePlane, PLANE, writeCarrier, writeCarrierJet, writeDam, writePlant, writeRefinery, writeRocket, writeWreck, writeTurbine, writeTelescope, writeFreighter, writeAirship, writeViaduct, writeTrain, writePortYard, writePortCranes, writeSkijump } from './models.js';
 import { loadCharacters, Rig, animate, armIK, footIK, writePalette, bonePos, boneMat, WHEEL_GRIP, FP_GRIP } from './characters.js';
 import { faceOf, faceCfg, lookFrame, faceEvent } from './faces.js';
 import { Audio } from './audio.js';
@@ -53,6 +53,7 @@ import { freighterSite } from '/shared/freighter.js';
 import { airshipCourse, airshipAt } from '/shared/airship.js';
 import { railwaySite, trainAt, RAILWAY } from '/shared/railway.js';
 import { portSite, PORT } from '/shared/port.js';
+import { skijumpSite } from '/shared/skijump.js';
 import { decodeMap } from '/shared/mapfile.js';
 import { CpuDetail, soldierPoseDue } from './detail.js';
 import { gpuStepsFor, uselessSteps } from './quality-steps.js';
@@ -2096,6 +2097,8 @@ function initWorld(level, file = null) {
   airship.C = airshipCourse(map);   // the airship crossing the sky (shared/airship.js)
   wreckShip.Q = freighterSite(map);   // the archipelago's freighter run aground (shared/freighter.js)
   scope.S = telescopeSite(map);   // the alpine maps' radio telescope (shared/telescope.js), up on a summit past the skirt
+  jump.Q = skijumpSite(map, scope.S);   // the alpine winter maps' ski jump (shared/skijump.js), the other side from it
+  if (jump.Q && map.skirt) map.skirt.trees = map.skirt.trees.filter((t) => { const u = (t.x - jump.Q.x) * jump.Q.dx + (t.z - jump.Q.z) * jump.Q.dz, v = (t.x - jump.Q.x) * jump.Q.dz - (t.z - jump.Q.z) * jump.Q.dx; return !(u > -15 && u < 230 && Math.abs(v) < 34); });
   if (scope.S && map.skirt) map.skirt.trees = map.skirt.trees.filter((t) => Math.hypot(t.x - scope.S.x, t.z - scope.S.z) > TELESCOPE.r + 14);
   farm.list = windFarm(map);   // the wind farms on the horizon (shared/turbines.js): countryside and the archipelago
   if (map.skirt) for (const t of farm.list) if (!t.sea) map.skirt.trees = map.skirt.trees.filter((tr) => Math.hypot(tr.x - t.x, tr.z - t.z) > 9);
@@ -2974,6 +2977,16 @@ function drawRefinery(eye, dt) {
     const ws = G.env.windSpeed || 0, f = Q.flame;
     if (n) fx.flare(f[0], f[1], f[2], Math.cos(G.env.windDir) * ws, Math.sin(G.env.windDir) * ws, n);
   }
+}
+// The alpine winter maps' ski jump (shared/skijump.js): its floodlights lit at night
+const jump = { Q: null };
+function drawSkijump(eye) {
+  const Q = jump.Q;
+  if (!Q || window.BF?.skijump === false) return;
+  const mx = Q.x + Q.dx * 80, mz = Q.z + Q.dz * 80, d = Math.hypot(mx - eye[0], mz - eye[2]);
+  if (d > 1700) return;
+  const w = writerFor(mx, Q.y - 30, mz, 140);
+  if (w) writeSkijump(w, Q, d < 350 ? 0 : d < 800 ? 1 : 2, renderer.E.night > 0.35);
 }
 // The archipelago's container port (shared/port.js): the yard, its stacks and the ship worked out once a level of
 // detail (cachedDraw), the cranes' spreaders working on the server's clock
@@ -4541,6 +4554,7 @@ function frameBody(now) {
   drawAirship(eye, dt);
   drawRailway(eye);
   drawPort(eye);
+  drawSkijump(eye);
   const others = [];
   for (const p of G.remote.values()) {
     if (p.id === G.myId) continue;
@@ -7321,6 +7335,8 @@ window.BF = { get governor() { return gov; }, rigs: charRigs, killcam: { ring: k
   // airship: false hides it; airshipT = s draws it as at that moment; airshipAt(): where it is now
   // railway: false hides the viaduct and its train; trainT = s draws the train as at that moment; railwayAt()
   // port: false hides the archipelago's container port; portT = s works its cranes as at that moment; portAt()
+  // skijump: false hides the alpine winter maps' ski jump; skijumpAt()
+  skijumpAt() { const Q = jump.Q; if (!Q) return 'no ski jump on this map'; const e = G.camEye || [0, 0, 0]; return { x: Math.round(Q.x), y: Math.round(Q.y), z: Math.round(Q.z), tower: Math.round(Q.y - Q.gt), dist: Math.round(Math.hypot(Q.x - e[0], Q.z - e[2])) }; },
   portAt() { const Q = port.Q; if (!Q) return 'no port on this map'; const e = G.camEye || [0, 0, 0]; return { x: Q.x, side: Q.side, containers: Q.stacks.length + Q.deck.length, dist: Math.round(Math.hypot(Q.x - e[0], e[2])) }; },
   railwayAt() { const Q = rail.Q; if (!Q) return 'no railway on this map'; const T = trainAt((G.renderTick ?? 0) / TICK_RATE, map.seed ?? 0); return { x: Q.x, y: Math.round(Q.y), train: T ? { z: Math.round(T.z), dir: T.dir } : 'gone' }; },
   airshipAt() { const C = airship.C; if (!C) return 'no airship on this map'; const o = airship.o, e = G.camEye || [0, 0, 0]; return { x: Math.round(o.x), y: Math.round(o.y), z: Math.round(o.z), lap: Math.round(C.T), dist: Math.round(Math.hypot(o.x - e[0], o.z - e[2])) }; },

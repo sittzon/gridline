@@ -710,5 +710,18 @@
    "pt_crane_l1",
    "pt_crane_l2"
   ]
+ },
+ "build_skijump": {
+  "secs": 2,
+  "meshes": [
+   "sj_dark",
+   "sj_inrun",
+   "sj_inrun_l1",
+   "sj_inrun_l2",
+   "sj_judges",
+   "sj_judges_dark",
+   "sj_judges_l1",
+   "sj_judges_l2"
+  ]
  }
 }

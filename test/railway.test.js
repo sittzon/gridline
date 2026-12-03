@@ -1,4 +1,4 @@
-// The railway viaduct past the skirt and its train (shared/railway.js): on the countryside and alpine summer maps, out
+// The railway viaduct past the skirt and its train (shared/railway.js): on the countryside and both alpine biomes' maps, out
 // of anyone's reach (in the mountains opposite the dam); the train crossing one way, gone a while, crossing back.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -6,7 +6,7 @@ import { createMap } from '../shared/map.js';
 import { railwaySite, trainAt, RAILWAY } from '../shared/railway.js';
 
 test('a viaduct behind an HQ, out of reach', () => {
-  for (const key of [1337, 7, 20]) {
+  for (const key of [1337, 7, 20, 18]) {
     const map = createMap(key), Q = railwaySite(map);
     assert.ok(Q, `${key}: a railway`);
     assert.ok(Math.abs(Q.x) > map.hardBound + 20, `${key}: out of reach`);

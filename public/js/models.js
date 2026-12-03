@@ -7,6 +7,7 @@ import { TURBINES } from '/shared/turbines.js';
 import { TELESCOPE } from '/shared/telescope.js';
 import { RAILWAY } from '/shared/railway.js';
 import { PORT, spreaderAt } from '/shared/port.js';
+import { SKIJUMP } from '/shared/skijump.js';
 import { BOX_STRIDE, MAT, SHAPE, MESH } from './renderer.js';
 import { rifleMagazineDrop, PRIMARIES, WEAPONS, primaryWith } from '/shared/constants.js';
 import { mat4 } from '/fieldkit/core/math.js';
@@ -1987,4 +1988,34 @@ export function writePortCranes(w, Q, lod, t, lamps) {
     if (sp.load) w.box(ptM, lx, ly - 1.3, 0, 2.44, 2.6, 12.2, P.palette[(i * 3 + 1) % P.palette.length], MAT.CONTAINER, BOX, 0, 0, 0.4);
     if (lamps) w.box(ptM, 26, 70.5, 0, 0.7, 0.7, 0.7, PL_LAMP, MAT.EMISSIVE, SPH);
   });
+}
+
+// The alpine winter maps' ski jump (shared/skijump.js; build_skijump in build_models.py): the inrun from its top, a
+// lattice tower under the top and legs under the track down to the ground, the judges' tower beside the landing hill,
+// floodlights along it (lit at night). Q: skijumpSite's
+const SJ_TRACK = [0.82, 0.83, 0.85], SJ_STEEL = [0.32, 0.34, 0.38], SJ_CONC = [0.66, 0.64, 0.6], SJ_DARK = [0.08, 0.08, 0.09];
+export function writeSkijump(w, Q, lod, lights) {
+  LODK = lod; FAR = lod >= 2;
+  if (MESH.sj_inrun === undefined) return;
+  mat4.compose(dM, Q.x, Q.y, Q.z, Q.yaw, 0, 0, 1, 1, 1);
+  w.box(dM, 0, 0, 0, 1, 1, 1, SJ_TRACK, MAT.CONCRETE, lm('sj_inrun'), 0, 0, LANDMARK);
+  if (!FAR) w.box(dM, 0, 0, 0, 1, 1, 1, SJ_DARK, MAT.METAL, MESH.sj_dark, 0, 0, LANDMARK);
+  // the tower under its top: four columns and a band every 8 m, from the ground up to the hut's floor
+  const h = Q.y - Q.gt + 2;
+  for (const [cx, cz] of [[-3.6, -6.2], [3.6, -6.2], [-3.6, 0.2], [3.6, 0.2]]) w.box(dM, cx, -h / 2, cz, 0.9, h, 0.9, SJ_STEEL, MAT.PAINT, BOX, 0, 0, -1.4);
+  if (!FAR) for (let y = -6; y > -h; y -= 8) { w.box(dM, 0, y, -6.2, 8.1, 0.5, 0.5, SJ_STEEL, MAT.PAINT, BOX, 0, 0, -1.4); w.box(dM, 0, y, 0.2, 8.1, 0.5, 0.5, SJ_STEEL, MAT.PAINT, BOX, 0, 0, -1.4); w.box(dM, -3.6, y, -3, 0.5, 0.5, 6.9, SJ_STEEL, MAT.PAINT, BOX, 0, 0, -1.4); w.box(dM, 3.6, y, -3, 0.5, 0.5, 6.9, SJ_STEEL, MAT.PAINT, BOX, 0, 0, -1.4); }
+  // the legs under the track, a pair at each knot of its profile, down into the ground
+  for (const L of Q.legs) {
+    const top = L.top - Q.y, bot = L.g - 3 - Q.y, hh = top - bot;
+    if (hh < 1.5) continue;
+    for (const x of [-1.8, 1.8]) w.box(dM, x, (top + bot) / 2, L.z, 0.7, hh, 0.7, SJ_STEEL, MAT.PAINT, BOX, 0, 0, -1.4);
+    if (!FAR && hh > 6) w.box(dM, 0, top - 1.5, L.z, 4.3, 0.5, 0.5, SJ_STEEL, MAT.PAINT, BOX, 0, 0, -1.4);
+  }
+  // the judges' tower beside the landing hill, 28 m to its side and 40 m past the lip; floodlight masts down the hill
+  const S = SKIJUMP, side = (u, v) => [Q.x + Q.dx * u + Q.dz * v, Q.z + Q.dz * u - Q.dx * v];
+  { const [jx, jz] = side(S.run + 40, 28); mat4.compose(rfM, jx, Q.judgesY, jz, Q.yaw + Math.PI / 2, 0, 0, 1, 1, 1); w.box(rfM, 0, 0, 0, 1, 1, 1, SJ_CONC, MAT.CONCRETE, lm('sj_judges'), 0, 0, LANDMARK); if (!FAR) w.box(rfM, 0, 0, 0, 1, 1, 1, SJ_DARK, MAT.METAL, MESH.sj_judges_dark, 0, 0, LANDMARK); }
+  for (const m of Q.masts) {
+    w.box(cylMatrix(rfM, m.x, m.g - 1, m.z, m.x, m.g + 22, m.z, 0.35), 0, 0, 0, 1, 1, 1, SJ_STEEL, MAT.PAINT, CYL, 0, 0, -1.4);
+    w.box(IDENT, m.x, m.g + 22.5, m.z, 2.4, 1.2, 1.2, lights ? [2.6, 2.5, 2.2] : SJ_DARK, lights ? MAT.EMISSIVE : MAT.METAL);
+  }
 }

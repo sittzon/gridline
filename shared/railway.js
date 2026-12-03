@@ -1,5 +1,5 @@
 // A railway viaduct past the skirt (RAILWAY): a stone-arched viaduct carrying a line across the land behind one HQ, on
-// the countryside and alpine summer maps (in the mountains across the valley, opposite the dam), and a freight train
+// the countryside and both alpine biomes' maps (in the mountains across the valley, opposite the dam), and a freight train
 // crossing it now and then on the server's clock. Scenery only, out of anyone's reach: the clients work out where it
 // runs (railwaySite) and where the train is (trainAt); nothing collides with them.
 
@@ -12,7 +12,7 @@ import { farGround } from './skirt.js';
 // each (the locomotive `loco`)
 export const RAILWAY = {
   out: 120, half: 1600, span: 25, deck: { alpine: 46, flat: 10 }, speed: 22, wait: 70, cars: 14, car: 15.5, loco: 21,
-  biomes: new Set(['countryside', 'alpineSummer']),
+  biomes: new Set(['countryside', 'alpineSummer', 'alpineWinter']),
 };
 
 // -> null (none here), or { x (the line's), side, y (the rails' height), spans: [{ z, g (the ground under it), pier
