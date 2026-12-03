@@ -63,6 +63,7 @@ export class Program {
   v2(n, x, y) { const l = this.u(n); if (l) this.gl.uniform2f(l, x, y); return this; }
   f(n, v) { const l = this.u(n); if (l) this.gl.uniform1f(l, v); return this; }
   i(n, v) { const l = this.u(n); if (l) this.gl.uniform1i(l, v); return this; }
+  i2(n, x, y) { const l = this.u(n); if (l) this.gl.uniform2i(l, x, y); return this; }
 }
 
 

@@ -2149,6 +2149,7 @@ uniform mat4 uViewProj;
 uniform vec3 uCamRight;
 uniform vec3 uCamUp;
 uniform float uPartCap;   // relief: a particle's half-size at most this times its distance (0 = off); shrunk ones fade
+uniform int uPartSplit;   // 0: every particle; 1: the soft smoke and dust puffs alone (the half-resolution pass); 2: all but those
 out vec2 vUV; out vec4 vColor; out vec4 vParam; out vec3 vWorld; out float vTumble;
 out vec3 vLit;   // smoke, dust, glows: lit and fogged here, once a corner, not for every pixel of every layer (PART_FS)
 void main(){
@@ -2187,6 +2188,11 @@ void main(){
     vLit = mix(raw, fog(raw, wp), iPos.w > 15.0 ? 0.5 : 1.0);
   }
   gl_Position = uViewProj * vec4(wp, 1.0);
+  // the split between the half-resolution pass and the full one: soft puffs (smoke, dust, steam) blur nothing worth
+  // keeping at half size; sparks, streaks, glows and cards stay sharp. A particle not in this pass is put past the
+  // far plane, so it's clipped before any pixel
+  bool soft = iParam.x < 0.5 && iParam.w <= 0.5 && iVel.w <= 0.0;
+  if ((uPartSplit == 1 && !soft) || (uPartSplit == 2 && soft)) gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
 }`;
 
 export const PART_FS = /* glsl */ `
@@ -2240,6 +2246,57 @@ void main(){
     vec3 lit = col * (uAmbSky * ambK + uSunColor * sunK + uFlashAmb) + pointLights(col, vec3(0, 1, 0), vWorld) * 0.8;
     outColor = vec4(fog(lit, vWorld) * a, a);
   }
+}`;
+
+// ---------------- Half-resolution particles ----------------
+// The soft puffs are drawn into a target of half the width and height (renderer.halfParticles): smoke right at the
+// camera is a couple of hundred layers a pixel, and a quarter of the pixels is a quarter of that work. PART_DOWN_FS
+// gives the half target its depth: the farthest of each 2x2 of the scene's (a copy, uDepth), so a puff in front of
+// any of the four is drawn. PART_UP_FS lays the result over the scene: each full pixel takes the half texels round it
+// bilinearly where their depths agree with its own, else the one whose depth is nearest its own (an edge: a near
+// pole against smoke far behind keeps its outline instead of a smoky halo). Premultiplied colour and coverage, laid
+// with ONE, ONE_MINUS_SRC_ALPHA, are the same as the puffs drawn one by one over the scene (over is associative), so
+// the scene's alpha keeps its meaning (the open-sky mask).
+export const PART_DOWN_FS = /* glsl */ `
+precision highp float;
+uniform highp sampler2D uDepth;
+uniform ivec2 uMax;   // the full-size frame's last pixel (the targets are larger: a frame fills their lower-left part)
+out vec4 outColor;
+void main(){
+  ivec2 p = ivec2(gl_FragCoord.xy) * 2;
+  float d = max(max(texelFetch(uDepth, min(p, uMax), 0).r, texelFetch(uDepth, min(p + ivec2(1, 0), uMax), 0).r),
+                max(texelFetch(uDepth, min(p + ivec2(0, 1), uMax), 0).r, texelFetch(uDepth, min(p + ivec2(1, 1), uMax), 0).r));
+  gl_FragDepth = d;
+  outColor = vec4(0.0);
+}`;
+export const PART_UP_FS = /* glsl */ `
+precision highp float;
+uniform highp sampler2D uDepth;      // the scene's depth, full size
+uniform highp sampler2D uHalfDepth;  // the half target's (PART_DOWN_FS)
+uniform sampler2D uPart;             // the puffs, premultiplied, half size
+uniform ivec2 uHalfMax;
+uniform vec2 uNearFar;
+out vec4 outColor;
+float lin(float d) { float n = uNearFar.x, f = uNearFar.y; return n * f / (f - d * (f - n)); }
+void main(){
+  float z = lin(texelFetch(uDepth, ivec2(gl_FragCoord.xy), 0).r);
+  vec2 hp = gl_FragCoord.xy * 0.5 - 0.5;
+  ivec2 b = ivec2(floor(hp)); vec2 f = hp - floor(hp);
+  ivec2 q0 = clamp(b, ivec2(0), uHalfMax), q1 = clamp(b + ivec2(1, 0), ivec2(0), uHalfMax),
+        q2 = clamp(b + ivec2(0, 1), ivec2(0), uHalfMax), q3 = clamp(b + ivec2(1, 1), ivec2(0), uHalfMax);
+  vec4 d = vec4(lin(texelFetch(uHalfDepth, q0, 0).r), lin(texelFetch(uHalfDepth, q1, 0).r),
+                lin(texelFetch(uHalfDepth, q2, 0).r), lin(texelFetch(uHalfDepth, q3, 0).r));
+  vec4 e = abs(d - z);
+  vec4 c0 = texelFetch(uPart, q0, 0), c1 = texelFetch(uPart, q1, 0), c2 = texelFetch(uPart, q2, 0), c3 = texelFetch(uPart, q3, 0);
+  vec4 c;
+  if (max(max(e.x, e.y), max(e.z, e.w)) < 0.05 * z + 0.05) c = mix(mix(c0, c1, f.x), mix(c2, c3, f.x), f.y);
+  else {
+    c = c0; float m = e.x;
+    if (e.y < m) { m = e.y; c = c1; }
+    if (e.z < m) { m = e.z; c = c2; }
+    if (e.w < m) { c = c3; }
+  }
+  outColor = c;
 }`;
 
 // ---------------- Ground FX splats (tracks, scorch, churn) ----------------

@@ -22,6 +22,9 @@ export { RES_TARGET, deviceClass, resScale, presetDensity, renderSize } from '/f
 
 export const BOX_STRIDE = 20;
 export const PART_STRIDE = 16;
+// The soft puffs go to the half-resolution target once they'd cover this many screens between them (overdraw):
+// below it the half path's fixed cost (a depth copy, its downsample, the composite) isn't paid back
+export const HALF_COVER = 3;   // (M1 Pro, 1080p: it pays from ~3 screens - 14 m from a smoke cloud - and costs ~0.1 ms below 1.5)
 export const MAT = { PLASTER: 0, ROOF: 1, WOOD: 2, SANDBAG: 3, CLOTH: 4, METAL: 5, SKIN: 6, EMISSIVE: 7, CONCRETE: 8, ARMOR: 9, GLASS: 10, WRECK: 11, CAMO: 12, RUBBER: 13, GEAR: 14, AMMO: 15, FLOOR: 16, ROCK: 17, TIMBER: 18, BURNT: 19, WATER: 20, STONE: 21, BOOKS: 22, WINDOW: 23, CONTAINER: 24, DECK: 25, PAINT: 26, ADOBE: 27, POLISH: 28 };   // PAINT: painted steel; its wear (0..1) rides in the instance's iM2.w (ShapeWriter.box info). POLISH: a glossy floor mirroring the sky (dev: the model lab's studio plate)
 // Instanced primitive shapes. All fit the unit cube centred on the origin; round shapes run along local Z.
 // Instance matrices may carry a taper in M[3] / M[7] (x / y cross-section scale lost toward the +Z end).
@@ -466,6 +469,8 @@ export const PROGRAMS = {
   clouds: [SH.FS_TRI_VS, SH.CLOUD_FS],
   rain: [SH.RAIN_VS, SH.RAIN_FS],
   part: [SH.PART_VS, SH.PART_FS],
+  partDown: [SH.FS_TRI_VS, SH.PART_DOWN_FS],   // the half-resolution particles' depth (renderer.halfParticles)
+  partUp: [SH.FS_TRI_VS, SH.PART_UP_FS],       // and their composite over the scene
   splat: [SH.SPLAT_VS, SH.SPLAT_FS],
   decal: [SH.DECAL_VS, SH.DECAL_FS],
   down: [SH.FS_TRI_VS, SH.DOWN_FS],
@@ -534,6 +539,7 @@ export class Renderer {
       [[0.13, 0.15, 0.06], [0.26, 0.25, 0.1]],  // acacia
     ];
     this.view = mat4.create(); this.proj = mat4.create(); this.viewProj = mat4.create(); this.invViewProj = mat4.create();
+    this.nearFar = [0.06, 1500];
     this.lightView = mat4.create(); this.lightProj = mat4.create(); this.lightVP = mat4.create(); this.shadowMat = mat4.create();
     this.lightVPPrev = mat4.create(); this.shadowMatPrev = mat4.create(); this.shadowFade = 1;   // the shadow map before the last re-cast, fading out
     this.vmProj = mat4.create(); this.vmViewProj = mat4.create();
@@ -2333,6 +2339,7 @@ export class Renderer {
     for (const k of ['sceneFbo', 'msFbo']) if (this[k]) { gl.deleteFramebuffer(this[k]); this[k] = null; }
     if (this.bloom) for (const b of this.bloom) { gl.deleteTexture(b.tex); gl.deleteFramebuffer(b.fbo); }
     if (this.rays) { gl.deleteTexture(this.rays.tex); gl.deleteFramebuffer(this.rays.fbo); this.rays = null; }
+    if (this.halfPart) { const H = this.halfPart; for (const t of [H.depthCopy, H.tex, H.depth]) gl.deleteTexture(t); gl.deleteFramebuffer(H.copyFbo); gl.deleteFramebuffer(H.fbo); this.halfPart = null; }
 
     this.sceneTex = this.colorTex(w, h);
     this.sceneFbo = gl.createFramebuffer();
@@ -2375,6 +2382,22 @@ export class Renderer {
       this.bloom.push({ tex, fbo, w: bw, h: bh });
       bw >>= 1; bh >>= 1;
     }
+    {   // half-resolution particles (drawParticles): a copy of the scene's depth, and a half-size colour + depth target
+      const depthTex = (dw, dh) => {
+        const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+        gl.texStorage2D(gl.TEXTURE_2D, 1, gl.DEPTH_COMPONENT24, dw, dh);
+        for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+        return t;
+      };
+      const hw = Math.max(1, (w + 1) >> 1), hh = Math.max(1, (h + 1) >> 1);
+      const H = this.halfPart = { depthCopy: depthTex(w, h), copyFbo: gl.createFramebuffer(), tex: this.colorTex(hw, hh), depth: depthTex(hw, hh), fbo: gl.createFramebuffer() };
+      gl.bindFramebuffer(gl.FRAMEBUFFER, H.copyFbo);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, H.depthCopy, 0);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, H.fbo);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, H.tex, 0);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, H.depth, 0);
+      if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) { console.warn('half-resolution particles unsupported'); this.halfPart = null; }
+    }
     {   // light shafts at a quarter of the render resolution per side
       const rw = Math.max(4, w >> 2), rh = Math.max(4, h >> 2), tex = this.colorTex(rw, rh), fbo = gl.createFramebuffer();
       gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
@@ -2395,6 +2418,95 @@ export class Renderer {
     if (this.rays) { this.rays.w = Math.max(4, w >> 2); this.rays.h = Math.max(4, h >> 2); }
     const t = w === this.W && h === this.H ? '' : `scale(${this.W / w}, ${this.H / h})`;
     if (t !== this.viewTransform) { this.viewTransform = t; this.canvas.style.transformOrigin = '0 100%'; this.canvas.style.transform = t; }
+  }
+
+  // Particles, in the scene pass (blending on, depth writes off). Soft puffs (smoke, dust, steam) go into a target of
+  // half the width and height when they'd cover a lot of the screen (halfCover, from their sizes and distances): smoke
+  // right at the camera is layer on layer over every pixel, and the quarter-size target is a quarter of that work.
+  // The rest (sparks, streaks, glows, cards) stay full size. halfParticles: false (or BF.bench pass 'partFull')
+  // draws them all full size as before. The half path's fixed cost (a depth copy, its downsample, the composite) is
+  // scissored to the puffs' box on screen.
+  drawParticles(parts, cam) {
+    const gl = this.gl, P = this.programs, sk = this.skip || {};
+    const pc = Math.min(parts.count, this.parts.capacity);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.parts.ib);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, parts.data, 0, pc * PART_STRIDE);
+    const box = this.halfParticles !== false && !sk.partFull && this.halfPart ? this.softCover(parts.data, pc, cam) : null;
+    P.part.use(); this.setCommon(P.part, this.viewProj); P.part.f('uPartCap', this.q.partCap || 0);
+    P.part.v3('uCamRight', this.camRight).v3('uCamUp', this.camUp);
+    gl.bindVertexArray(this.parts.vao);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    if (!box) {
+      P.part.i('uPartSplit', 0);
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, pc);
+      this.stats.draws++; this.halfUsed = false;
+      return;
+    }
+    this.halfUsed = true;
+    const H = this.halfPart, w = this.w, h = this.h, hw = Math.max(1, (w + 1) >> 1), hh = Math.max(1, (h + 1) >> 1);
+    const scene = this.samples > 1 ? this.msFbo : this.sceneFbo;
+    const [x0, y0, x1, y1] = box;   // full-size pixels, even
+    // the scene's depth, copied (a multisampled one resolved to one sample of each pixel)
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, scene); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, H.copyFbo);
+    const bx1 = Math.min(w, x1), by1 = Math.min(h, y1);   // (just the puffs' box)
+    gl.blitFramebuffer(x0, y0, bx1, by1, x0, y0, bx1, by1, gl.DEPTH_BUFFER_BIT, gl.NEAREST);
+    // the half target: cleared, given the farthest depth of each 2x2
+    gl.bindFramebuffer(gl.FRAMEBUFFER, H.fbo);
+    gl.viewport(0, 0, hw, hh);
+    gl.enable(gl.SCISSOR_TEST); gl.scissor(Math.max(0, (x0 >> 1) - 1), Math.max(0, (y0 >> 1) - 1), ((x1 - x0) >> 1) + 2, ((y1 - y0) >> 1) + 2);   // (a texel more round: the composite's bilinear reads reach it)
+    gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.disable(gl.BLEND); gl.colorMask(false, false, false, false); gl.depthMask(true); gl.depthFunc(gl.ALWAYS);
+    // (units 12-14: nothing else uses them; 0 is the shadow map's, bound once a frame by setCommon)
+    gl.activeTexture(gl.TEXTURE12); gl.bindTexture(gl.TEXTURE_2D, H.depthCopy);
+    P.partDown.use().i('uDepth', 12).i2('uMax', w - 1, h - 1);
+    gl.bindVertexArray(this.fsTri); gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.colorMask(true, true, true, true); gl.depthMask(false); gl.depthFunc(gl.LEQUAL);
+    // the puffs into it
+    gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    P.part.use().i('uPartSplit', 1);
+    gl.bindVertexArray(this.parts.vao); gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, pc);
+    // laid over the scene
+    gl.bindFramebuffer(gl.FRAMEBUFFER, scene);
+    gl.viewport(0, 0, w, h); gl.scissor(x0, y0, x1 - x0, y1 - y0);
+    gl.disable(gl.DEPTH_TEST);
+    gl.activeTexture(gl.TEXTURE13); gl.bindTexture(gl.TEXTURE_2D, H.depth);
+    gl.activeTexture(gl.TEXTURE14); gl.bindTexture(gl.TEXTURE_2D, H.tex); gl.activeTexture(gl.TEXTURE0);
+    P.partUp.use().i('uDepth', 12).i('uHalfDepth', 13).i('uPart', 14).i2('uHalfMax', hw - 1, hh - 1).v2('uNearFar', this.nearFar[0], this.nearFar[1]);
+    gl.bindVertexArray(this.fsTri); gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.disable(gl.SCISSOR_TEST); gl.enable(gl.DEPTH_TEST);
+    // the rest, full size
+    P.part.use().i('uPartSplit', 2);
+    gl.bindVertexArray(this.parts.vao); gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, pc);
+    this.stats.draws += 4;
+  }
+  // How much of the screen the soft puffs cover (each its disc's area on screen, summed: overdraw, in screens) and
+  // the box round them in pixels; null when it's too little to be worth the half path (halfCover screens).
+  softCover(d, n, cam) {
+    const S = PART_STRIDE, V = this.viewProj, w = this.w, h = this.h;
+    const k = 1 / Math.tan(cam.fov / 2);   // a 1 m radius at 1 m: k half-heights
+    let cover = 0, x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+    for (let i = 0, o = 0; i < n; i++, o += S) {
+      if (d[o + 12] > 0.5 || d[o + 15] > 0.5 || d[o + 11] > 0) continue;   // (type, additive, streak: the full pass's)
+      const x = d[o], y = d[o + 1], z = d[o + 2], r = d[o + 3];
+      const cw = V[3] * x + V[7] * y + V[11] * z + V[15];   // clip w: the distance along the view
+      if (cw < -r) continue;   // behind the camera
+      if (cw < r) {   // round the camera: the whole screen
+        cover += 1; x0 = 0; y0 = 0; x1 = w; y1 = h; continue;
+      }
+      const ry = r * k / cw;   // its radius in half-heights (NDC)
+      cover += Math.PI * ry * ry * (h / w) / 4;   // its share of the screen ((2 x 2 NDC) = 4, the x radius ry * h / w)
+      const cx = (V[0] * x + V[4] * y + V[8] * z + V[12]) / cw, cy = (V[1] * x + V[5] * y + V[9] * z + V[13]) / cw;
+      const rx = ry * h / w;
+      if (cx + rx < -1 || cx - rx > 1 || cy + ry < -1 || cy - ry > 1) continue;
+      x0 = Math.min(x0, (cx - rx + 1) * 0.5 * w); x1 = Math.max(x1, (cx + rx + 1) * 0.5 * w);
+      y0 = Math.min(y0, (cy - ry + 1) * 0.5 * h); y1 = Math.max(y1, (cy + ry + 1) * 0.5 * h);
+    }
+    this.softCoverLast = cover;
+    if (cover < (this.halfCover ?? HALF_COVER)) return null;
+    const b = this.halfBox || (this.halfBox = [0, 0, 0, 0]);
+    b[0] = Math.max(0, Math.floor(x0 / 2) * 2 - 2); b[1] = Math.max(0, Math.floor(y0 / 2) * 2 - 2);
+    b[2] = Math.min(w + (w & 1), Math.ceil(x1 / 2) * 2 + 2); b[3] = Math.min(h + (h & 1), Math.ceil(y1 / 2) * 2 + 2);
+    return b[2] > b[0] && b[3] > b[1] ? b : null;
   }
 
   // The cloud dome (CLOUD_FS): a square texture of sky directions, ray-marched a quarter at a time (one band of rows a
@@ -2735,6 +2847,7 @@ export class Renderer {
     // to fit the map across it: a 600 m level from ~1.9 km up lost everything but its hilltops beyond 1500)
     const far = ov > 0 ? Math.max(1500, cam.pos[1] + MAP_SIZE * 1.5) : 1500;
     mat4.perspective(this.proj, cam.fov, f.drawCam ? cam.aspect || aspect : aspect, 0.06 + ov * 25, far);
+    this.nearFar[0] = 0.06 + ov * 25; this.nearFar[1] = far;
     mat4.multiply(this.viewProj, this.proj, this.view);
     mat4.invert(this.invViewProj, this.viewProj);
     this.extractPlanes(this.viewProj);
@@ -2750,7 +2863,7 @@ export class Renderer {
       (this.cullVP ||= mat4.create()).set(this.viewProj);
       const dp = Math.cos(dc.pitch), df = [-Math.sin(dc.yaw) * dp, Math.sin(dc.pitch), -Math.cos(dc.yaw) * dp];
       mat4.lookAt(this.view, dc.pos, [dc.pos[0] + df[0], dc.pos[1] + df[1], dc.pos[2] + df[2]], [0, 1, 0]);
-      mat4.perspective(this.proj, dc.fov, aspect, 0.06, 1500);
+      mat4.perspective(this.proj, dc.fov, aspect, 0.06, 1500); this.nearFar[0] = 0.06; this.nearFar[1] = 1500;
       mat4.multiply(this.viewProj, this.proj, this.view);
       mat4.invert(this.invViewProj, this.viewProj);
       this.camPos.set(dc.pos);
@@ -3159,17 +3272,7 @@ export class Renderer {
       gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     }
     this.pmark('particles');
-    if (f.parts.count && !sk.particles) {
-      const pc = Math.min(f.parts.count, this.parts.capacity);
-      gl.bindBuffer(gl.ARRAY_BUFFER, this.parts.ib);
-      gl.bufferSubData(gl.ARRAY_BUFFER, 0, f.parts.data, 0, pc * PART_STRIDE);
-      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-      P.part.use(); this.setCommon(P.part, this.viewProj); P.part.f('uPartCap', this.q.partCap || 0);
-      P.part.v3('uCamRight', this.camRight).v3('uCamUp', this.camUp);
-      gl.bindVertexArray(this.parts.vao);
-      gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, pc);
-      this.stats.draws++;
-    }
+    if (f.parts.count && !sk.particles) this.drawParticles(f.parts, cam);
 
     // rain streaks
     if (E.rain > 0.02 && !sk.rain) {

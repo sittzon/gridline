@@ -1,0 +1,120 @@
+# Rendering optimization plan
+
+Branch `render-opt`. Techniques the renderer doesn't have yet, ranked by what they buy on the devices
+that limit us (phones, Intel laptops) against their cost, within the house rules: WebGL2, no npm
+dependencies, nothing in `shared/` (determinism) touched.
+
+Already in place, so not on this list: depth pre-passes (boxes, foliage, weapon), the light grid,
+the cached shadow map with fades, cell culling with the small-object cull, the budget of near trees,
+static patching, the quality governor, triple-buffered bone textures, shader prewarming, hidden
+triangle culling, mesh LODs.
+
+## Ranking
+
+| # | Technique | Buys | Work | Risk |
+|---|---|---|---|---|
+| 1 | Temporal upscaling + TAA | GPU fill rate (phones above all) | M-L | ghosting on foliage and particles |
+| 2 | Half-resolution particles | the smoke and dust overdraw spikes | S-M | halos at depth edges |
+| 3 | Occlusion culling of the static cells | vertex work and draws in town | M | a frame late: pop-in |
+| 4 | Compressed GPU textures (ASTC / BC / ETC2) | texture memory, bandwidth, upload stalls | M | build tooling |
+| 5 | Impostors for far trees and showpieces | triangles, shadow casting | M | overdraw, popping |
+| 6 | Quantized vertex formats | vertex bandwidth, download | S-M | precision on big meshes |
+| 7 | Cascaded shadows, far cascade cached | crisper near shadows at the same cost | M | cascade seams |
+| 8 | Terrain LOD (CDLOD) | 1 km maps (`aaa-plan.md` Stage 6) | M-L | cracks, morph |
+| 9 | Vertex animation textures for far soldiers | CPU animation past 34 m | M | clip blending |
+| 10 | Renderer in a worker (OffscreenCanvas) | main-thread CPU on phones | L | big refactor |
+| 11 | WebGPU backend | GPU-driven culling, cheaper draws | XL | two backends |
+
+Left out on purpose: deferred / visibility buffer (forward + light grid + pre-pass already gets most
+of it), mesh shaders and variable-rate shading (not on the web), more interest management (measured:
+12-23% bandwidth for ~15% more server time per tick).
+
+## Order of work
+
+Cheapest and safest first, then the big phone win, then the rest:
+
+1. **Half-resolution particles** (#2)
+2. **Quantized vertex formats** (#6)
+3. **Temporal upscaling** (#1)
+4. **Occlusion culling** (#3)
+5. **Compressed textures** (#4)
+6. **Impostors** (#5)
+
+Each step is benchmarked before and after with `BF.bench` on the same map, views and sizes
+(`gridline-models`: clear noon, no bots), and in the scene that motivates it (a smoke cloud, the
+town, a far view). Each step is a switch (`renderer.skip` or a setting) so the governor and
+`BF.bench` can compare it with the old path. Results go in the log below.
+
+## Designs
+
+### 1. Half-resolution particles
+Particles (smoke, dust, steam, fire) are drawn into a target at half width and height with a copy of
+the scene's depth downsampled (the farthest of each 2x2, so a particle in front of any of the four
+shows) and then composited over the scene with a depth-aware upsample: each full pixel takes the
+half-res texel whose depth best matches its own, so particle edges don't bleed over near geometry.
+Blending keeps the scene-alpha rule (open-sky mask): the particle target stores premultiplied colour
+and coverage, and the composite writes alpha with `ONE, ONE_MINUS_SRC_ALPHA`. Additive particles go
+into the same target (premultiplied, alpha 0). Switch: `renderer.halfParticles` (`BF.bench` pass
+`partFull` draws them at full size).
+
+### 2. Quantized vertex formats
+`models.bin` meshes are float32 position / normal / uv. Positions become int16 normalized per mesh
+(a scale and offset per mesh in `models.json`, applied in the vertex shader or folded into the
+instance matrix), normals two int8 normalized (octahedral) or four int8, uvs half floats or uint16
+normalized. Done at load time first (no change to the files: memory and bandwidth only), then, if it
+holds, in `append-meshes.js` for the download too.
+
+### 3. Temporal upscaling
+The scene is rendered at a lower scale with a sub-pixel jitter (Halton 2,3) in the projection; a
+resolve pass reprojects last frame's output with the camera's matrix (`uReproj` exists for motion
+blur) plus per-pixel motion where geometry moves, clamps the history to the current neighbourhood
+(variance clipping in YCoCg), and blends ~10%. It replaces FXAA when on. Moving objects without
+motion vectors (particles, soldiers, vehicles) are handled by the clamp and by a reactive mask from
+the particle target's coverage. Exposed as a governor step below the native-scale floor.
+
+### 4. Occlusion culling
+A CPU software rasterizer (in the render path, small: 256x128) draws the occluders - building
+wall boxes, large terrain - as depth, and every static cell's and prop group's bounding box is tested
+against a max-depth mip of it before `cullStatic` copies it. No GPU queries, so no frame of lag.
+
+### 5. Compressed textures
+The character atlases (`<class>_albedo/_normal.webp`) are compressed at build time into ASTC 4x4
+(Apple, Android with ASTC), BC7 / BC3 (desktop) and ETC2 (fallback), as `.ktx2`-like raw files with
+a small header we write ourselves; the loader picks by `WEBGL_compressed_texture_*` and falls back to
+WebP. Needs an encoder on the build machine (`astcenc`, `toktx` or similar), never at runtime.
+
+### 6. Impostors
+Octahedral impostors (8x8 views, albedo + normal-depth) for each tree type, used past the low-card
+level's distance and in the shadow pass; later the far showpieces (carrier, castle).
+
+## Log
+
+(each step: what was done, numbers before / after, what was kept)
+
+Benchmarks run in headless Chromium (Chrome for Testing 153, ANGLE on Metal) on an Apple M1 Pro at 1920x1080,
+MSAA 2x, Opus Crossing at noon, the battle frozen (`G.benchFreeze`); costs are `BF.passTest` (frame with the pass
+minus frame without, round-robin, mean of the middle 80% of 40 frames each).
+
+### 1. Half-resolution particles - kept
+
+`drawParticles` / `softCover` in `renderer.js`, `PART_DOWN_FS` / `PART_UP_FS` and `uPartSplit` in `shaders.js`.
+Soft puffs (type 0, not additive, not streaks) go to a half-size target with the farthest depth of each 2x2, then a
+depth-aware upsample lays them over the scene (premultiplied, so the open-sky alpha holds); sparks, streaks, glows
+and cards stay full size. The CPU sums the puffs' discs on screen (`softCover`, in screens of overdraw) and takes
+the half path only from `HALF_COVER` (3); the copy, downsample and composite are scissored to the puffs' box.
+
+A smoke grenade's cloud (55 puffs, r 7 m) at a distance ahead:
+
+| view | cover (screens) | particles, full size | particles, half path | saved |
+|---|---|---|---|---|
+| no smoke | 0 | 0.04 | (not taken) | 0 |
+| 120 m | 0.08 | 0.01 | 0.11 forced | -0.10 |
+| 60 m | 0.33 | 0.08 | 0.21 forced | -0.13 |
+| 30 m | 1.3 | 0.27 | 0.28 | -0.01 |
+| 14 m | 7 | 1.35 | 0.87 | 0.48 |
+| inside the cloud | 52 | 3.96 | 1.51 | **2.45** (62%) |
+
+On a tile-based Apple GPU blending is cheap, so the break-even is high; on GPUs that blend through memory
+(Intel, phones' Mali / Adreno) the saving inside smoke should be larger. The picture: compared side by side, the
+half path's smoke is a touch softer at edges, no halos round near poles or grass.
+
