@@ -419,7 +419,10 @@ export class BotBrain {
       if (b.kind === KIND.ROOF || b.max[1] - Math.max(b.min[1], map.heightAt((b.min[0] + b.max[0]) / 2, (b.min[2] + b.max[2]) / 2)) < 0.85) continue;
       const cx = (b.min[0] + b.max[0]) / 2, cz = (b.min[2] + b.max[2]) / 2;
       let dx = cx - T[0], dz = cz - T[2]; const dl = Math.hypot(dx, dz) || 1; dx /= dl; dz /= dl;
-      const r = Math.max(b.max[0] - b.min[0], b.max[2] - b.min[2]) * 0.5 + 0.75;
+      // just past its far face from the shooter: how far the box reaches that way (its half extents along the way out),
+      // not half its longest side - which put a bot metres past the end of a long wall (a fence, a cabin's side) shot
+      // at from across it
+      const r = Math.abs(dx) * (b.max[0] - b.min[0]) * 0.5 + Math.abs(dz) * (b.max[2] - b.min[2]) * 0.5 + 0.75;
       const x = cx + dx * r, z = cz + dz * r, y = map.heightAt(x, z);
       if (map.queryBoxes(x - 0.35, y + 0.1, z - 0.35, x + 0.35, y + 1.2, z + 0.35, tmp).length) continue;   // spot must be free
       if (map.visible(T[0], T[1], T[2], x, y + 0.9, z)) continue;                                            // and hidden when crouched
