@@ -21,6 +21,29 @@ import { PLAIN as PLAIN_FACE, faceCfg } from './faces.js';
 export { RES_TARGET, deviceClass, resScale, presetDensity, renderSize } from '/fieldkit/gfx/device.js';
 
 export const BOX_STRIDE = 20;
+// Blender meshes on the GPU: [pos int16 x3, unused int16, normal int8 x3, ao int8] - 12 bytes a vertex against the
+// file's 28 (f32 pos3 normal3 ao1) - the positions normalized over the mesh's own box, so a 1 m weapon keeps ~0.03 mm
+// and a 300 m hull ~5 mm; BOX_VS scales them back (uQuantO, uQuantS). ?vq=0 uploads the floats as before.
+const QUANT_MESHES = typeof location === 'undefined' || new URLSearchParams(location.search).get('vq') !== '0';
+const NO_QUANT = [new Float32Array([0, 0, 0]), new Float32Array([1, 1, 1])];
+export function quantizeMesh(mesh) {
+  const v = mesh.verts, n = v.length / 7, buf = new ArrayBuffer(n * 12), I = new Int16Array(buf), B = new Int8Array(buf);
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) { const x = v[i * 7 + k]; if (x < lo[k]) lo[k] = x; if (x > hi[k]) hi[k] = x; }
+  if (!n) return null;
+  const o = new Float32Array(3), sc = new Float32Array(3);
+  for (let k = 0; k < 3; k++) { o[k] = (lo[k] + hi[k]) / 2; sc[k] = Math.max((hi[k] - lo[k]) / 2, 1e-6); }
+  const sn = (x) => Math.max(-127, Math.min(127, Math.round(x * 127)));
+  for (let i = 0; i < n; i++) {
+    const a = i * 7;
+    for (let k = 0; k < 3; k++) I[i * 6 + k] = Math.max(-32767, Math.min(32767, Math.round((v[a + k] - o[k]) / sc[k] * 32767)));
+    // a normal's largest component to 127 first, so the bytes keep its direction (BOX_VS normalizes it again)
+    const nx = v[a + 3], ny = v[a + 4], nz = v[a + 5], m = Math.max(Math.abs(nx), Math.abs(ny), Math.abs(nz)) || 1;
+    B[i * 12 + 8] = sn(nx / m); B[i * 12 + 9] = sn(ny / m); B[i * 12 + 10] = sn(nz / m);
+    B[i * 12 + 11] = sn(Math.max(0, Math.min(1, v[a + 6])));
+  }
+  return { data: buf, quant: [o, sc] };
+}
 export const PART_STRIDE = 16;
 // The soft puffs go to the half-resolution target once they'd cover this many screens between them (overdraw):
 // below it the half path's fixed cost (a depth copy, its downsample, the composite) isn't paid back
@@ -847,15 +870,20 @@ export class Renderer {
     gl.vertexAttrib1f(7, 1.0); // primitives have no baked AO
     const mkBoxVAO = (capacity, shape = 0, shareIb = null, sb = shapeBufs[shape]) => {   // shareIb: draw another list's instances with this geometry
       const vao = mkVAO();
-      gl.bindBuffer(gl.ARRAY_BUFFER, sb.vb); attr(0, 3, sb.stride, 0); attr(1, 3, sb.stride, 12);
-      if (sb.stride === 28) attr(7, 1, 28, 24); else gl.disableVertexAttribArray(7);
+      gl.bindBuffer(gl.ARRAY_BUFFER, sb.vb);
+      if (sb.quant) {   // (a quantized Blender mesh: quantizeMesh)
+        for (const [loc, n, type, off] of [[0, 3, gl.SHORT, 0], [1, 3, gl.BYTE, 8], [7, 1, gl.BYTE, 11]]) { gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, n, type, true, 12, off); gl.vertexAttribDivisor(loc, 0); }
+      } else {
+        attr(0, 3, sb.stride, 0); attr(1, 3, sb.stride, 12);
+        if (sb.stride === 28) attr(7, 1, 28, 24); else gl.disableVertexAttribArray(7);
+      }
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, sb.ib);
       let ib = shareIb;
       if (ib) gl.bindBuffer(gl.ARRAY_BUFFER, ib); else ib = buf(new Float32Array(capacity * BOX_STRIDE).byteLength, gl.ARRAY_BUFFER, gl.DYNAMIC_DRAW);
       for (let i = 0; i < 4; i++) attr(2 + i, 4, BOX_STRIDE * 4, i * 16, 1);
       attr(6, 4, BOX_STRIDE * 4, 64, 1);
       gl.bindVertexArray(null);
-      return { vao, ib, capacity, count: 0, shape, idxCount: sb.count };
+      return { vao, ib, capacity, count: 0, shape, idxCount: sb.count, quant: sb.quant || NO_QUANT };
     };
     this.shapeBufs = shapeBufs;
     this.makeBoxSet = mkBoxVAO;
@@ -995,11 +1023,12 @@ export class Renderer {
     const fresh = [];
     for (const [name, mesh] of Object.entries(meshes)) {
       gl.bindVertexArray(null);
-      const vb = gl.createBuffer(), ib = gl.createBuffer();
-      gl.bindBuffer(gl.ARRAY_BUFFER, vb); gl.bufferData(gl.ARRAY_BUFFER, mesh.verts, gl.STATIC_DRAW);
+      const vb = gl.createBuffer(), ib = gl.createBuffer(), q = QUANT_MESHES ? quantizeMesh(mesh) : null;
+      gl.bindBuffer(gl.ARRAY_BUFFER, vb); gl.bufferData(gl.ARRAY_BUFFER, q ? q.data : mesh.verts, gl.STATIC_DRAW);
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, mesh.idx, gl.STATIC_DRAW);
       const id = this.shapeBufs.length;
-      this.shapeBufs.push({ vb, ib, count: mesh.idx.length, stride: 28 });
+      this.shapeBufs.push({ vb, ib, count: mesh.idx.length, stride: q ? 12 : 28, quant: q ? q.quant : null });
+      this.meshBytes = (this.meshBytes || 0) + (q ? q.data.byteLength : mesh.verts.byteLength);
       // a prop's middle and far meshes are drawn only from its own prop sets (propLevels): their per-frame lists are
       // token ones (each list is ~40 KB of buffer at 512 instances, five a mesh)
       const cap = (n) => (/_l[12]$/.test(name) && PROP_LOOK[name.slice(0, -3)] ? 1 : n);
@@ -2591,6 +2620,7 @@ export class Renderer {
       else this.lodTint(p, target.lod ?? -1, target.lod >= 0 ? 'parts' : null, target.count);
     }
     p.f('uRound', target.shape ? 1 : 0);
+    if (p._quant !== target.quant) { p._quant = target.quant; p.v3('uQuantO', target.quant[0]).v3('uQuantS', target.quant[1]); }   // (the mesh's box, for its int16 positions)
     gl.bindVertexArray(target.vao);
     gl.drawElementsInstanced(gl.TRIANGLES, target.idxCount, gl.UNSIGNED_SHORT, 0, target.count);
     this.stats.draws++; this.stats.tris += (target.idxCount / 3) * target.count;

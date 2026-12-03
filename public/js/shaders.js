@@ -754,11 +754,12 @@ void main(){
 // ---------------- Instanced boxes (structures, soldiers, vehicles, debris) ----------------
 export const BOX_VS = /* glsl */ `
 invariant gl_Position;   // (the buildings' depth pre-pass and their shading pass must put every pixel at the same depth)
-layout(location=0) in vec3 aPos;
-layout(location=1) in vec3 aNormal;
+layout(location=0) in vec3 aPosQ;      // a Blender mesh's: int16 normalized, [-1, 1] over its box (uQuantO / uQuantS); a primitive's: metres
+layout(location=1) in vec3 aNormalQ;   // a Blender mesh's: int8 normalized; a primitive's: float
+uniform vec3 uQuantO; uniform vec3 uQuantS;   // the mesh's box: middle and half size (0 and 1 for primitives)
 layout(location=2) in vec4 iM0; layout(location=3) in vec4 iM1; layout(location=4) in vec4 iM2; layout(location=5) in vec4 iM3;
 layout(location=6) in vec4 iColor;
-layout(location=7) in float aAO;   // baked per-vertex ambient occlusion (Blender meshes; 1 for primitives)
+layout(location=7) in float aAO;   // baked per-vertex ambient occlusion (Blender meshes: a byte; 1 for primitives)
 uniform mat4 uViewProj;
 uniform float uSway;   // > 0: plants (ferns) bend in the wind, by height and reach from the root
 uniform float uTime;
@@ -769,6 +770,8 @@ uniform vec4 uWind;
 uniform vec4 uCullEye;
 out vec3 vWorld; out vec3 vNormal; out vec3 vLocal; out vec4 vColor; out vec3 vScale; out float vAO; out float vInfo;
 void main(){
+  vec3 aPos = aPosQ * uQuantS + uQuantO;
+  vec3 aNormal = aNormalQ * inversesqrt(max(dot(aNormalQ, aNormalQ), 1e-8));
   vInfo = iM2.w;   // static walls: (condition+1)*1000 + building floor height; roofs: condition; floors: style
   mat4 M = mat4(vec4(iM0.xyz, 0.0), vec4(iM1.xyz, 0.0), vec4(iM2.xyz, 0.0), iM3);
   vec3 p = aPos, nn = aNormal;

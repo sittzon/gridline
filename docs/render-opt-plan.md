@@ -118,3 +118,22 @@ On a tile-based Apple GPU blending is cheap, so the break-even is high; on GPUs 
 (Intel, phones' Mali / Adreno) the saving inside smoke should be larger. The picture: compared side by side, the
 half path's smoke is a touch softer at edges, no halos round near poles or grass.
 
+
+### 2. Quantized vertex formats - kept
+
+`quantizeMesh` in `renderer.js`, `aPosQ` / `aNormalQ` / `uQuantO` / `uQuantS` in `BOX_VS`. Every Blender mesh is
+uploaded as int16 positions normalized over its own box, int8 normals (largest component to 127) and an int8 AO:
+12 bytes a vertex against 28 (the files are unchanged: this is GPU memory and vertex bandwidth). A 1 m weapon keeps
+~0.03 mm, a 300 m hull ~5 mm. `drawBoxes` sets the box per draw only when it changes. `?vq=0` uploads floats.
+
+| | floats | quantized |
+|---|---|---|
+| mesh vertex memory (1084 meshes) | 17.0 MB | **7.3 MB** (-57%) |
+| `BF.bench` frame, town / field / high, 1080p | 12.6 / 13.7 / 14.0 ms | 12.5 / 13.7 / 14.1 ms |
+| `props` + `dynamic` cost, field | 1.15 ms | 1.08 ms |
+
+On the M1 Pro the frame time doesn't move (within the run-to-run noise of ~0.3 ms): it isn't bound by vertex
+fetch at 1080p. What it buys is memory - 10 MB less on a phone whose browser tab is near its limit - and less
+bandwidth on tiled GPUs, which read every vertex again per bin. Pictures compared at the town view and the
+first-person rifle: no visible difference (mean pixel difference 3.8/255, all of it the flag cloth and clouds,
+which move).
