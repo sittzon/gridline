@@ -57,6 +57,7 @@ import { skijumpSite } from '/shared/skijump.js';
 import { solarSite, SOLAR } from '/shared/solar.js';
 import { castleSite, CASTLE } from '/shared/castle.js';
 import { gliderFlights, gliderAt } from '/shared/paragliders.js';
+import { plumeSites } from '/shared/plumes.js';
 import { decodeMap } from '/shared/mapfile.js';
 import { CpuDetail, soldierPoseDue } from './detail.js';
 import { gpuStepsFor, uselessSteps } from './quality-steps.js';
@@ -2097,6 +2098,7 @@ function initWorld(level, file = null) {
   port.Q = portSite(map);   // the archipelago's container port (shared/port.js)
   rail.Q = railwaySite(map);   // the viaduct past the skirt and its train (shared/railway.js)
   if (rail.Q && map.skirt) map.skirt.trees = map.skirt.trees.filter((t) => Math.abs(t.x - rail.Q.x) > 6);
+  horizon.list = plumeSites(map).map((p) => ({ ...p, acc: 0, fire: 0, warm: -1 }));   // the fires burning out past the skirt (shared/plumes.js), their smoke on the horizon
   gliders.F = gliderFlights(map);   // the alpine summer maps' paragliders (shared/paragliders.js)
   airship.C = airshipCourse(map);   // the airship crossing the sky (shared/airship.js)
   wreckShip.Q = freighterSite(map);   // the archipelago's freighter run aground (shared/freighter.js)
@@ -2996,6 +2998,29 @@ function drawSkijump(eye) {
   if (d > 1700) return;
   const w = writerFor(mx, Q.y - 30, mz, 140);
   if (w) writeSkijump(w, Q, d < 350 ? 0 : d < 800 ? 1 : 2, renderer.E.night > 0.35);
+}
+// Smoke on the horizon (shared/plumes.js): each fire's dark column welling up and leaning off downwind, its glow at the
+// foot. Fed whether it's in view or not (it stands hundreds of metres tall: seen from anywhere), not while benchmarking
+const horizon = { list: [] };
+function drawPlumes(eye, dt) {
+  if (!horizon.list.length || window.BF?.plumes === false || G.benchFreeze) return;
+  const ws = G.env.windSpeed || 0, wx = Math.cos(G.env.windDir) * ws * 0.7, wz = Math.sin(G.env.windDir) * ws * 0.7;
+  for (const p of horizon.list) {
+    if (Math.hypot(p.x - eye[0], p.z - eye[2]) > 2200) continue;
+    if (p.warm !== (fx.clears || 0)) {   // (a fire that's been burning a while: its column laid out as it would stand, not growing up from nothing each round - and again after the particles are cleared)
+      p.warm = fx.clears || 0;
+      for (let i = 0; i < 120 * p.k; i++) {
+        const q = fx.warSmoke(p.x, p.y, p.z, p.k);
+        if (!q) continue;
+        const age = Math.random() * q.max * 0.95;
+        q.life = age; q.vx = wx; q.vz = wz; q.vy = 5; q.x += wx * age; q.z += wz * age; q.y += 5 * age;
+      }
+    }
+    p.acc += dt * 1.4 * p.k;
+    for (; p.acc >= 1; p.acc--) fx.warSmoke(p.x, p.y, p.z, p.k);
+    p.fire += dt * 5;
+    for (; p.fire >= 1; p.fire--) fx.warFire(p.x, p.y, p.z, p.k);
+  }
 }
 // The alpine summer maps' paragliders (shared/paragliders.js): soaring from thermal to thermal on the server's clock
 const gliders = { F: [], o: {} };
@@ -4607,6 +4632,7 @@ function frameBody(now) {
   drawSolar(eye);
   drawCastle(eye);
   drawGliders(eye);
+  drawPlumes(eye, dt);
   const others = [];
   for (const p of G.remote.values()) {
     if (p.id === G.myId) continue;
@@ -7388,6 +7414,8 @@ window.BF = { get governor() { return gov; }, rigs: charRigs, killcam: { ring: k
   // railway: false hides the viaduct and its train; trainT = s draws the train as at that moment; railwayAt()
   // port: false hides the archipelago's container port; portT = s works its cranes as at that moment; portAt()
   // skijump: false hides the alpine winter maps' ski jump; skijumpAt()
+  // plumes: false stops the fires' smoke on the horizon; plumesAt()
+  plumesAt() { const e = G.camEye || [0, 0, 0]; return horizon.list.length ? horizon.list.map((p) => ({ x: Math.round(p.x), y: Math.round(p.y), z: Math.round(p.z), k: +p.k.toFixed(2), dist: Math.round(Math.hypot(p.x - e[0], p.z - e[2])) })) : 'no plumes on this map'; },
   // gliders: false hides the alpine summer maps' paragliders; glidersT = s flies them as at that moment; glidersAt()
   glidersAt() { const e = G.camEye || [0, 0, 0]; return gliders.F.map((F) => { const o = gliderAt(F, window.BF?.glidersT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE, {}); return { x: Math.round(o.x), y: Math.round(o.y), z: Math.round(o.z), dist: Math.round(Math.hypot(o.x - e[0], o.y - e[1], o.z - e[2])) }; }); },
   // castle: false hides the countryside maps' castle; castleAt()

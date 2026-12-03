@@ -295,6 +295,7 @@ export class Effects {
   clearParticles() {
     this.free.push(...this.p.splice(0));
     this.weatherCount = this.count = 0;
+    this.clears = (this.clears || 0) + 1;   // (what lays out standing smoke - main.js drawPlumes - does it again)
   }
 
   // ---------------- weather & vehicle recipes ----------------
@@ -362,6 +363,19 @@ export class Effects {
       type: P_TYPE.SMOKE, s0: 5, s1: rnd(22, 30) * (1 + k), life: rnd(25, 40), c0: [0.92, 0.9, 0.86], c1: [0.95, 0.95, 0.95], a: 0.75, drag: 0.3, fadeIn: 0.03 });
   }
   // steam off a carrier's catapult as a jet goes: a puff along the track
+  // a great column of dark smoke off a fire burning out past the skirt (shared/plumes.js): puffs welling up out of
+  // the fire's front, buoyant (they keep climbing at ~5 m/s), drifting off downwind as the wind takes them, growing
+  // and greying as they thin. k: the fire's size. -> the puff (main.js ages a new column's)
+  warSmoke(x, y, z, k = 1) {
+    const r = 22 * k;
+    return this.spawn({ x: x + rnd(-r, r), y: y + rnd(2, 10), z: z + rnd(-r, r), vx: rnd(-0.8, 0.8), vy: rnd(5, 8), vz: rnd(-0.8, 0.8),
+      type: P_TYPE.SMOKE, s0: rnd(14, 20) * k, s1: rnd(80, 120) * k, life: rnd(70, 95), c0: [0.06, 0.055, 0.05], c1: [0.17, 0.165, 0.16], a: 0.85, drag: 0.06, grav: 0.3, fadeIn: 0.04 });
+  }
+  // its fire: tongues of flame and glow along the front, a horizon's red at night
+  warFire(x, y, z, k = 1) {
+    const r = 20 * k;
+    this.spawn({ x: x + rnd(-r, r), y: y + rnd(0, 4), z: z + rnd(-r, r), vy: rnd(3, 6), type: P_TYPE.SMOKE, add: 1, s0: rnd(8, 14) * k, s1: rnd(3, 6) * k, life: rnd(1.2, 2.2), c0: [3.2, 1.3, 0.25], c1: [1.1, 0.25, 0.04], a: 0.8, drag: 0.4, fadeIn: 0.15 });
+  }
   catSteam(x, y, z) {
     this.spawn({ x: x + rnd(-1, 1), y: y + 0.3, z: z + rnd(-1, 1), vx: rnd(-1, 1), vy: rnd(1.5, 3.5), vz: rnd(-1, 1), type: P_TYPE.SMOKE, s0: 1.5, s1: rnd(6, 9), life: rnd(1.5, 2.5), c0: [0.92, 0.93, 0.94], a: 0.45, drag: 0.8 });
   }
