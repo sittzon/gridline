@@ -59,7 +59,10 @@ Object.assign(PLANE_AT, { vd_span: [0, 0, -25, 0, 0, 0], vd_rail: [0, 0, -25, 0,
 const VD_EXTRA = { vd_span: [[0, 0, 0, 0, 0, 0], [0, 0, 25, 0, 0, 0]], vd_rail: [[0, 0, 0, 0, 0, 0], [0, 0, 25, 0, 0, 0]], tr_under: [[0, 0, 13.5, 0, 0, 0]] };
 // the ski jump (models.js writeSkijump): the inrun 70 m up, the judges' tower beside where its landing hill would be
 Object.assign(PLANE_AT, { sj_inrun: [0, 70, 0, 0, 0, 0], sj_dark: [0, 70, 0, 0, 0, 0], sj_judges: [30, 0, 120, 0, 0, 0], sj_judges_dark: [30, 0, 120, 0, 0, 0] });
+// the solar power tower (models.js writeSolarTower / writeSolarField): a row of heliostats' pedestals in front of it
+Object.assign(PLANE_AT, { cs_heliostat: [0, 0, 30, 0, 0, 0] });
+const CS_EXTRA = { cs_heliostat: [[-12, 0, 30, 0, 0, 0], [12, 0, 30, 0, 0, 0], [-6, 0, 44, 0, 0, 0], [6, 0, 44, 0, 0, 0]] };
 // more copies of a part, where the game draws it more than once: [[x, y, z, yaw, pitch, roll], ...]
-export const PART_EXTRA = { ...RF_EXTRA, ...LP_EXTRA, ...WT_EXTRA, ...AS_EXTRA, ...VD_EXTRA, plant_tower: [TOWER_B], plant_tower_dark: [TOWER_B], dam_block: DAM_WALL.slice(1), dam_crest: DAM_WALL.slice(1), dam_road: [...DAM_WALL.slice(1), [0, 0, 0, 0, 0, 0]], plane_prop: [[-5, 1.32, -6.7, 0, 0, 0.7], [5, 1.32, -6.7, 0, 0, 1.4], [10, 1.32, -6.7, 0, 0, 2.1]] };
+export const PART_EXTRA = { ...RF_EXTRA, ...LP_EXTRA, ...WT_EXTRA, ...AS_EXTRA, ...VD_EXTRA, ...CS_EXTRA, plant_tower: [TOWER_B], plant_tower_dark: [TOWER_B], dam_block: DAM_WALL.slice(1), dam_crest: DAM_WALL.slice(1), dam_road: [...DAM_WALL.slice(1), [0, 0, 0, 0, 0, 0]], plane_prop: [[-5, 1.32, -6.7, 0, 0, 0.7], [5, 1.32, -6.7, 0, 0, 1.4], [10, 1.32, -6.7, 0, 0, 2.1]] };
 export const partAt = (name) => PLANE_AT[name] || (name === 'mag' || name === 'mag_round' ? RIFLE_MAG : name === 'gun_pistol_mag' ? [0, -0.04, 0.062, 0, -0.3, 0]
   : /^gun_[a-z]+_mag(_brass)?$/.test(name) ? GUN_MAG : name === 'rocket' || name === 'rocket_tip' ? ROCKET_IN : null);

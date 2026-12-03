@@ -8,6 +8,7 @@ import { TELESCOPE } from '/shared/telescope.js';
 import { RAILWAY } from '/shared/railway.js';
 import { PORT, spreaderAt } from '/shared/port.js';
 import { SKIJUMP } from '/shared/skijump.js';
+import { SOLAR, heliostatNormal } from '/shared/solar.js';
 import { BOX_STRIDE, MAT, SHAPE, MESH } from './renderer.js';
 import { rifleMagazineDrop, PRIMARIES, WEAPONS, primaryWith } from '/shared/constants.js';
 import { mat4 } from '/fieldkit/core/math.js';
@@ -1924,6 +1925,41 @@ export function writeAirship(w, o, lod, spin, lamps) {
   }
 }
 
+// The desert maps' solar power tower (shared/solar.js; build_solar in build_models.py). writeSolarTower: the tower, its
+// door toward the map, the receiver glowing by glow (0..1: the sun up); writeSolarField: the heliostats, each mirror
+// turned so the sun's light goes up to the receiver (sun: a unit vector toward it), the pedestals only within `near` m
+// of eye
+const CS_CONC = [0.74, 0.72, 0.68], CS_DARK = [0.08, 0.08, 0.09], CS_RECV = [0.34, 0.3, 0.24], CS_MIRROR = [0.16, 0.2, 0.26], CS_POST = [0.5, 0.5, 0.48];
+const csN = [0, 1, 0];
+export function writeSolarTower(w, Q, lod, glow, lamp) {
+  LODK = lod; FAR = lod >= 2;
+  if (MESH.cs_tower === undefined) return;
+  mat4.compose(dM, Q.x, Q.y, Q.z, Q.side * Math.PI / 2, 0, 0, 1, 1, 1);   // (its local -Z, the door, toward the map)
+  w.box(dM, 0, 0, 0, 1, 1, 1, CS_CONC, MAT.CONCRETE, lm('cs_tower'), 0, 0, LANDMARK);
+  if (!FAR) w.box(dM, 0, 0, 0, 1, 1, 1, CS_DARK, MAT.METAL, MESH.cs_dark, 0, 0, LANDMARK);
+  const k = glow * glow;
+  w.box(dM, 0, 0, 0, 1, 1, 1, k > 0.01 ? [CS_RECV[0] + 9 * k, CS_RECV[1] + 8.2 * k, CS_RECV[2] + 6.4 * k] : CS_RECV, k > 0.01 ? MAT.EMISSIVE : MAT.METAL, lm('cs_receiver'), 0, 0, LANDMARK);
+  if (lamp) w.box(dM, 0, 154.3, 0, 0.6, 0.6, 0.6, PL_LAMP, MAT.EMISSIVE, SPH);
+}
+export function writeSolarField(w, Q, sun, eye, near) {
+  LODK = 1; FAR = false;
+  if (MESH.cs_heliostat === undefined) return;
+  const m = Q.mirrors, rx = Q.x, ry = Q.y + SOLAR.H, rz = Q.z, post = MESH.cs_heliostat_l1 ?? MESH.cs_heliostat;
+  for (let i = 0; i < m.length; i += 3) {
+    const x = m[i], y = m[i + 1], z = m[i + 2], n = heliostatNormal(x, y, z, rx, ry, rz, sun, csN);
+    // the mirror's frame: X along it, level (up x n), Y its normal, Z = X x Y
+    let ux = n[2], uz = -n[0];
+    const l = Math.hypot(ux, uz);
+    if (l < 1e-4) { ux = 1; uz = 0; } else { ux /= l; uz /= l; }
+    const zx = -uz * n[1], zy = uz * n[0] - ux * n[2], zz = ux * n[1];
+    dM[0] = ux; dM[1] = 0; dM[2] = uz; dM[3] = 0;
+    dM[4] = n[0]; dM[5] = n[1]; dM[6] = n[2]; dM[7] = 0;
+    dM[8] = zx; dM[9] = zy; dM[10] = zz; dM[11] = 0;
+    dM[12] = x; dM[13] = y; dM[14] = z; dM[15] = 1;
+    w.box(dM, 0, 0.2, 0, SOLAR.W, 0.14, SOLAR.D, CS_MIRROR, MAT.POLISH, BOX);
+    if (Math.hypot(x - eye[0], z - eye[2]) < near) w.box(IDENT, x, y - SOLAR.pivot, z, 1, 1, 1, CS_POST, MAT.METAL, post);
+  }
+}
 // The railway viaduct past the skirt and its train (shared/railway.js; build_railway in build_models.py). writeViaduct:
 // the spans from i0 to i1 (each with its pier down to the ground at its far end, where there's room under the deck);
 // writeTrain: the train t (trainAt's) on the rails at Q.x, Q.y

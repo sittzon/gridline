@@ -2,7 +2,7 @@
 import { Renderer, startShaders, shadersSettled, fxBase, timePrograms, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK, PAD_KIND, QUALITY, withRelief, titlePreset, renderSize, deviceClass, resScale } from './renderer.js';
 import { Effects, LEAF, LEAF_COLS } from './particles.js';
 import { streamMeshes } from '/fieldkit/assets/meshes.js';
-import { RELOAD_KEYS, ShapeWriter, takePennants, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR, writePlane, PLANE, writeCarrier, writeCarrierJet, writeDam, writePlant, writeRefinery, writeRocket, writeWreck, writeTurbine, writeTelescope, writeFreighter, writeAirship, writeViaduct, writeTrain, writePortYard, writePortCranes, writeSkijump } from './models.js';
+import { RELOAD_KEYS, ShapeWriter, takePennants, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR, writePlane, PLANE, writeCarrier, writeCarrierJet, writeDam, writePlant, writeRefinery, writeRocket, writeWreck, writeTurbine, writeTelescope, writeFreighter, writeAirship, writeViaduct, writeTrain, writePortYard, writePortCranes, writeSkijump, writeSolarTower, writeSolarField } from './models.js';
 import { loadCharacters, Rig, animate, armIK, footIK, writePalette, bonePos, boneMat, WHEEL_GRIP, FP_GRIP } from './characters.js';
 import { faceOf, faceCfg, lookFrame, faceEvent } from './faces.js';
 import { Audio } from './audio.js';
@@ -54,6 +54,7 @@ import { airshipCourse, airshipAt } from '/shared/airship.js';
 import { railwaySite, trainAt, RAILWAY } from '/shared/railway.js';
 import { portSite, PORT } from '/shared/port.js';
 import { skijumpSite } from '/shared/skijump.js';
+import { solarSite, SOLAR } from '/shared/solar.js';
 import { decodeMap } from '/shared/mapfile.js';
 import { CpuDetail, soldierPoseDue } from './detail.js';
 import { gpuStepsFor, uselessSteps } from './quality-steps.js';
@@ -2104,6 +2105,9 @@ function initWorld(level, file = null) {
   if (map.skirt) for (const t of farm.list) if (!t.sea) map.skirt.trees = map.skirt.trees.filter((tr) => Math.hypot(tr.x - t.x, tr.z - t.z) > 9);
   rocket.Q = map.rocket; rocket.t0 = null;   // the desert maps' launch site (shared/rocket.js), its rocket back on the mount
   if (rocket.Q && map.skirt) map.skirt.trees = map.skirt.trees.filter((t) => !rocketCovers(rocket.Q, t.x, t.z));
+  // the desert maps' solar power tower (shared/solar.js), behind an HQ, its field clear of the refinery and launch site
+  solar.Q = solarSite(map, (x, z, p) => (refinery.Q && refineryCovers(refinery.Q, x, z, p)) || (rocket.Q && rocketCovers(rocket.Q, x, z, p)));
+  if (solar.Q && map.skirt) map.skirt.trees = map.skirt.trees.filter((t) => Math.hypot(t.x - solar.Q.x, t.z - solar.Q.z) > SOLAR.r1 + 8);
   try {
     if (renderer) renderer.setMap(map);
     else { renderer = new Renderer(canvas, map, settings.quality, !G.inGame && settings.gfx === 'auto'); renderer.titleLight = settings.gfx === 'auto'; renderer.setPostFx(settings.post); renderer.stageMark = pm; boot('renderer created (shaders compiled)'); requestAnimationFrame(streamDetail); }   // (stageMark: the parts of a static rebuild in BF.prof and telemetry)
@@ -2987,6 +2991,23 @@ function drawSkijump(eye) {
   if (d > 1700) return;
   const w = writerFor(mx, Q.y - 30, mz, 140);
   if (w) writeSkijump(w, Q, d < 350 ? 0 : d < 800 ? 1 : 2, renderer.E.night > 0.35);
+}
+// The desert maps' solar power tower (shared/solar.js): its heliostats turned to the sun as it moves (worked out again
+// each step of it: cachedDraw), its receiver glowing while the sun is up
+const solar = { Q: null };
+function drawSolar(eye) {
+  const Q = solar.Q;
+  if (!Q || window.BF?.solar === false) return;
+  const d = Math.hypot(Q.x - eye[0], Q.z - eye[2]);
+  if (d > 1800) return;
+  const sun = renderer.E.sun, glow = Math.max(0, Math.min(1, (sun[1] - 0.02) / 0.15)) * (1 - (G.env.rain || 0) * 0.6);
+  const w = writerFor(Q.x, Q.y + 70, Q.z, 80);
+  if (w) writeSolarTower(w, Q, d < 350 ? 0 : d < 800 ? 1 : 2, glow, renderer.E.night > 0.35 && (G.time % 2) < 0.6);
+  const fw = writerFor(Q.x, Q.y + 10, Q.z, SOLAR.r1 + 10);
+  if (!fw) return;
+  // the sun in steps of ~0.01 rad (a mirror's light moves twice that on the receiver: well inside its 7 m at 200 m)
+  const near = d < 500 ? 260 : 0, key = `${Math.round(Math.atan2(sun[0], sun[2]) * 100)}|${Math.round(sun[1] * 100)}|${near ? eyeCell(eye) : '-'}|${fw === dyn ? 'd' : 's'}`;
+  cachedDraw('solar', key, fw, (ww) => writeSolarField(ww, Q, sun, eye, near), fw === dyn);
 }
 // The archipelago's container port (shared/port.js): the yard, its stacks and the ship worked out once a level of
 // detail (cachedDraw), the cranes' spreaders working on the server's clock
@@ -4555,6 +4576,7 @@ function frameBody(now) {
   drawRailway(eye);
   drawPort(eye);
   drawSkijump(eye);
+  drawSolar(eye);
   const others = [];
   for (const p of G.remote.values()) {
     if (p.id === G.myId) continue;
@@ -7336,6 +7358,8 @@ window.BF = { get governor() { return gov; }, rigs: charRigs, killcam: { ring: k
   // railway: false hides the viaduct and its train; trainT = s draws the train as at that moment; railwayAt()
   // port: false hides the archipelago's container port; portT = s works its cranes as at that moment; portAt()
   // skijump: false hides the alpine winter maps' ski jump; skijumpAt()
+  // solar: false hides the desert maps' solar power tower and its field; solarAt()
+  solarAt() { const Q = solar.Q; if (!Q) return 'no solar tower on this map'; const e = G.camEye || [0, 0, 0]; return { x: Q.x, y: Math.round(Q.y), z: Q.z, mirrors: Q.mirrors.length / 3, dist: Math.round(Math.hypot(Q.x - e[0], Q.z - e[2])) }; },
   skijumpAt() { const Q = jump.Q; if (!Q) return 'no ski jump on this map'; const e = G.camEye || [0, 0, 0]; return { x: Math.round(Q.x), y: Math.round(Q.y), z: Math.round(Q.z), tower: Math.round(Q.y - Q.gt), dist: Math.round(Math.hypot(Q.x - e[0], Q.z - e[2])) }; },
   portAt() { const Q = port.Q; if (!Q) return 'no port on this map'; const e = G.camEye || [0, 0, 0]; return { x: Q.x, side: Q.side, containers: Q.stacks.length + Q.deck.length, dist: Math.round(Math.hypot(Q.x - e[0], e[2])) }; },
   railwayAt() { const Q = rail.Q; if (!Q) return 'no railway on this map'; const T = trainAt((G.renderTick ?? 0) / TICK_RATE, map.seed ?? 0); return { x: Q.x, y: Math.round(Q.y), train: T ? { z: Math.round(T.z), dir: T.dir } : 'gone' }; },

@@ -723,5 +723,22 @@
    "sj_judges_l1",
    "sj_judges_l2"
   ]
+ },
+ "build_solar": {
+  "secs": 2,
+  "meshes": [
+   "cs_dark",
+   "cs_dark_l1",
+   "cs_dark_l2",
+   "cs_heliostat",
+   "cs_heliostat_l1",
+   "cs_heliostat_l2",
+   "cs_receiver",
+   "cs_receiver_l1",
+   "cs_receiver_l2",
+   "cs_tower",
+   "cs_tower_l1",
+   "cs_tower_l2"
+  ]
  }
 }

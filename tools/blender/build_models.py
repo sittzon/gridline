@@ -284,7 +284,7 @@ def bake_ao(verts, idx, dist, strength):
 LOD_PREFIX = ('jeep', 'tank', 'heli', 'boat', 'tyre', 'hub', 'rifle', 'launcher', 'mag', 'gun_', 'att_',
               'fort_', 'derrick', 'oil_tank', 'pumpjack', 'pipe_', 'radar', 'radome',
               'gondola', 'cable_',   # (the cable cars: a cabin ~3k triangles, a pylon's sheaves and crosshead ~1k, drawn to 600 m)
-              'apc', 'aa', 'theli', 'emp_', 'plane', 'carrier', 'dam_', 'plant_', 'ref_', 'lp_', 'lr_', 'aw_', 'wt_', 'rt_', 'fw_', 'as_', 'vd_', 'tr_', 'pt_', 'sj_')   # (the transport plane, the carrier, the dam, the power station, the refinery; the IFV, the mobile AA gun's turret, the transport helicopter, the emplacements)
+              'apc', 'aa', 'theli', 'emp_', 'plane', 'carrier', 'dam_', 'plant_', 'ref_', 'lp_', 'lr_', 'aw_', 'wt_', 'rt_', 'fw_', 'as_', 'vd_', 'tr_', 'pt_', 'sj_', 'cs_')   # (the transport plane, the carrier, the dam, the power station, the refinery; the IFV, the mobile AA gun's turret, the transport helicopter, the emplacements)
 LOD_RATIO = (0.3, 0.07)
 # props too ('wire' builds its own levels; the renderer picks a prop's level by its size on screen, PROP_LOD_PX): seen from an HQ or a hilltop,
 # 100-140k of a frame's ~185k prop triangles were wire coils, rubble, wrecks, rocks and crates over 120 m off
@@ -4695,6 +4695,39 @@ def build_skijump():
     JD = [box((3.52, 13.6, 0), (0.06, 2.2, 6.4), 0.0)]                             # the judges' glazing toward the hill
     part('sj_inrun', *I); part('sj_judges', *J); part('sj_dark', *D); part('sj_judges_dark', *JD)
 
+def build_solar():
+    """A solar power tower (shared/solar.js SOLAR). cs_tower: the concrete shaft (origin its foot, 1 m under the lowest
+    ground round it), tapering from 19 to 13 m across up to its collar at 110 m, the gallery and the cap's housing over
+    the receiver, a crane on top and the lightning mast, and the steam plant's block at its foot (+X); cs_receiver: the
+    receiver round the tower's top (111.5-134.5 m: its middle at SOLAR.H), a drum of tube panels the field's light is
+    turned onto - drawn glowing while the sun is up; cs_dark: the doors, the block's windows, the gallery's rails.
+    cs_heliostat: a heliostat's pedestal and drive (origin on the ground, the pivot 3.6 m over it); its mirror is a box."""
+    T, R, DK = [], [], []
+    T.append(cyl((0, 0, 0), (0, 110.0, 0), 9.5, 6.5, 32))                          # the shaft
+    T.append(cyl((0, 108.5, 0), (0, 111.5, 0), 9.2, None, 32))                     # the collar under the receiver
+    T.append(cyl((0, 111.0, 0), (0, 135.0, 0), 6.0, None, 24))                     # the core behind the panels
+    T.append(cyl((0, 134.5, 0), (0, 136.0, 0), 8.6, None, 32))                     # the cap's lip over them
+    T.append(cyl((0, 136.0, 0), (0, 142.0, 0), 6.6, 6.0, 24))                      # the housing
+    T.append(box((0, 143.0, 0), (5.0, 2.0, 5.0), 0.1))                             # the crane's machinery
+    T.append(box((-4.5, 145.0, 0), (16.0, 0.9, 0.9), 0.0))                         # its jib
+    T.append(cyl((0, 142.0, 0), (0, 154.0, 0), 0.25, 0.1, 6))                      # the lightning mast
+    T.append(box((18.0, 6.0, 0), (22.0, 12.0, 14.0), 0.2))                         # the steam plant's block at the foot
+    T.append(box((18.0, 12.3, 0), (22.6, 0.6, 14.6), 0.0))
+    T.append(cyl((24.0, 12.0, 4.0), (24.0, 24.0, 4.0), 0.9, None, 12))             # its vent stack
+    for k in range(24):                                                            # the receiver: tube panels round the drum
+        a = (k + 0.5) / 24 * math.tau; c, sn = math.cos(a), math.sin(a)
+        R.append(at(box((0, 0, 0), (1.85, 23.0, 0.5), 0.0), Matrix.Translation((c * 7.0, 123.0, sn * 7.0)) @ Matrix.Rotation(-a + math.pi / 2, 4, 'Y')))
+    DK.append(box((0, 1.6, -9.45), (2.4, 3.2, 0.2), 0.0))                          # the tower's door (toward -Z)
+    for x in (10.0, 14.0, 18.0, 22.0, 26.0): DK.append(box((x, 8.0, -7.02), (2.2, 1.4, 0.1), 0.0))
+    DK.append(box((7.0 + 0.02, 1.8, -3.0), (0.1, 3.6, 3.0), 0.0))
+    for k in range(32):                                                            # the gallery's rail posts round the collar
+        a = k / 32 * math.tau; DK.append(box((math.cos(a) * 9.0, 112.0, math.sin(a) * 9.0), (0.12, 1.0, 0.12), 0.0))
+    part('cs_tower', *T); part('cs_receiver', *R); part('cs_dark', *DK)
+    AO['cs_tower'] = (3.0, 0.3)
+    H = [cyl((0, 0, 0), (0, 3.0, 0), 0.24, 0.18, 10), cyl((0, -0.4, 0), (0, 0.3, 0), 0.5, None, 10),
+         box((0, 3.3, 0), (0.7, 0.6, 0.6), 0.05), cyl((-1.4, 3.6, 0), (1.4, 3.6, 0), 0.09, None, 6)]
+    part('cs_heliostat', *H)
+
 LP_FOOT = 2.0   # the launch site's parts' origins: their foundation's foot, this far under the lowest ground beneath (shared/rocket.js)
 
 def build_launchpad():
@@ -5076,7 +5109,7 @@ BUILDERS = [build_head, build_scarf, build_helmet, build_torso, build_vest, buil
             build_tank, build_wheels, build_jeep, build_heli, build_jeep_b, build_tank_b, build_heli_b,
             build_props, build_oilfield, build_radar, build_cablecar, build_station, build_fort, build_boat,
             build_signature_levels,
-            build_apc, build_apc_b, build_aa, build_aa_b, build_transport, build_transport_b, build_emplacements, build_plane, build_carrier, build_dam, build_plant, build_refinery, build_launchpad, build_airliner, build_turbines, build_telescope, build_freighter, build_airship, build_railway, build_port, build_skijump]
+            build_apc, build_apc_b, build_aa, build_aa_b, build_transport, build_transport_b, build_emplacements, build_plane, build_carrier, build_dam, build_plant, build_refinery, build_launchpad, build_airliner, build_turbines, build_telescope, build_freighter, build_airship, build_railway, build_port, build_skijump, build_solar]
 BUILDERS_ARG = argv[argv.index('--builders') + 1] if '--builders' in argv else None
 KEEP = argv[argv.index('--keep') + 1] if '--keep' in argv else None
 INDEX = argv[argv.index('--index') + 1] if '--index' in argv else None
@@ -5135,6 +5168,8 @@ elif ONLY == 'refinery': # the refinery's columns, spheres, tanks, racks, heater
     build_refinery()
 elif ONLY == 'skijump':  # the ski jump's inrun and judges' tower
     build_skijump()
+elif ONLY == 'solar':    # the solar power tower and a heliostat
+    build_solar()
 elif ONLY == 'port':     # the container crane
     build_port()
 elif ONLY == 'railway':  # the viaduct and its train
@@ -5273,6 +5308,8 @@ if PREVIEW:
                        [_r(n, c, x, 0) for x in (-40, -20, 0, 20, 40) for n, c in (('ref_rack', (0.36, 0.25, 0.18, 1)), ('ref_pipes', (0.5, 0.5, 0.48, 1)))] + \
                        [_r('ref_heater', (0.55, 0.52, 0.48, 1), -24, -26), _r('ref_flare', (0.6, 0.6, 0.58, 1), -128, -36), _r('ref_flare_bands', (0.7, 0.12, 0.1, 1), -128, -36)]
     SETS['skijump'] = [('sj_inrun', (0.85, 0.86, 0.88, 1), Matrix.Translation((0, 70, 0))), ('sj_dark', (0.1, 0.1, 0.1, 1), Matrix.Translation((0, 70, 0))), ('sj_judges', (0.7, 0.68, 0.64, 1), Matrix.Translation((30, 0, 120))), ('sj_judges_dark', (0.1, 0.1, 0.1, 1), Matrix.Translation((30, 0, 120)))]
+    SETS['solar'] = [('cs_tower', (0.78, 0.76, 0.72, 1), None), ('cs_receiver', (0.9, 0.85, 0.7, 1), None), ('cs_dark', (0.1, 0.1, 0.1, 1), None)] + \
+                    [('cs_heliostat', (0.5, 0.5, 0.5, 1), Matrix.Translation((x, 0, 30.0))) for x in (-12.0, 0.0, 12.0)]
     SETS['port'] = [('pt_crane', (0.68, 0.18, 0.12, 1), None), ('pt_crane_dark', (0.1, 0.1, 0.1, 1), None)]
     SETS['railway'] = [(n, c, Matrix.Translation((0, 0, z))) for z in (-25, 0, 25) for n, c in (('vd_span', (0.62, 0.57, 0.5, 1)), ('vd_rail', (0.2, 0.18, 0.16, 1)))] + \
                       [('tr_loco', (0.7, 0.2, 0.12, 1), Matrix.Translation((0, 0, -20))), ('tr_loco_dark', (0.08, 0.08, 0.08, 1), Matrix.Translation((0, 0, -20)))] + \
