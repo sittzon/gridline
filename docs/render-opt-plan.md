@@ -137,3 +137,34 @@ fetch at 1080p. What it buys is memory - 10 MB less on a phone whose browser tab
 bandwidth on tiled GPUs, which read every vertex again per bin. Pictures compared at the town view and the
 first-person rifle: no visible difference (mean pixel difference 3.8/255, all of it the flag cloth and clouds,
 which move).
+
+### 3. Temporal anti-aliasing and upscaling - kept, as a setting
+
+`taaJitter` / `taaResolve` in `renderer.js`, `TAA_FS` in `shaders.js`; Settings > Post effects > Anti-aliasing:
+**TAA** (at the render size, instead of MSAA and FXAA) and **TAA upscaled** (rendering 2/3 a side, reconstructed to
+the size it would have been); `BF.taa(on, upscale)` from the console. The projection is jittered over a 16-frame
+Halton (2,3) sequence; the resolve, at the output size, reprojects the history by the camera from the scene's depth,
+clips it to the current 3x3 neighbourhood in YCoCg (mean +- 1.25 sd) and blends 10% (8% upscaled) with luma
+weighting; a jump of 4 m, the overview or a new size starts afresh. No motion vectors: a turning camera showed no
+trails (the clip), and moving soldiers rely on the same. HUD markers use the unjittered matrix. Bloom, shafts and
+the sun test stay at the render size; the composite reads the TAA output.
+
+GPU time per frame (`BF.bench` with `repeat: 4`: four frames back to back, waited for once - without it every
+configuration sat on a ~13 ms floor), 1920x1080 output, mean of the six views:
+
+| configuration | ms | vs native |
+|---|---|---|
+| native 1080p, MSAA 2x (the preset) | 11.2 | - |
+| TAA at 1080p | 10.4 | -7% |
+| TAA 1280x720 -> 1080p | 7.1 | **-37%** |
+| TAA 960x540 -> 1080p | 6.0 | -47% |
+| plain 1280x720, MSAA 2x (stretched) | 6.6 | -41% |
+
+So the resolve plus the composite at the output size cost ~0.5 ms over plain 720p, and buy back most of the
+picture: against native 1080p (a still town view, PSNR) TAA 1080p 33.6 dB, TAA 720p->1080p 31.4 dB, plain 720p
+stretched 30.6 dB; zoomed, the upscaled frame's diagonals are clean where plain 720p's step.
+
+Not made the default, nor a governor step: Auto keeps the canvas at the render size because on phones presenting a
+full-size canvas cost more than the scene passes (`resize`'s note), and an upscaled output brings that back. The
+next step is to time `taaUp` on an iPhone and an Intel laptop (`BF.taa(true, 1.5)` then `BF.bench({ repeat: 4 })`)
+before adding it to `quality-steps.js` below the resolution floor.

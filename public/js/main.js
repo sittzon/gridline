@@ -591,7 +591,7 @@ const POST_FX = [
   ['fxAa', 'aa', 'select'], ['fxGrade', 'grade', 'select'], ['fxSharpen', 'sharpen'], ['fxBloom', 'bloom'], ['fxDirt', 'dirt'], ['fxRays', 'rays'],
   ['fxFlare', 'flare'], ['fxVignette', 'vignette'], ['fxMotion', 'motion'], ['fxLens', 'lens'], ['fxDistort', 'distort'], ['fxAberr', 'aberr'], ['fxMini', 'mini'],
 ];
-const POST_CHOICES = { aa: ['both', 'fxaa', 'msaa', 'off'], grade: ['gritty', 'vivid', 'neutral'] };   // (the first is the default)
+const POST_CHOICES = { aa: ['both', 'fxaa', 'msaa', 'taa', 'taaUp', 'off'], grade: ['gritty', 'vivid', 'neutral'] };   // (the first is the default)
 function postFxStored() {
   const o = {};
   for (const [, k, kind] of POST_FX) {
@@ -7398,6 +7398,9 @@ window.BF = { get governor() { return gov; }, rigs: charRigs, killcam: { ring: k
     window.BF.watch.last = { ...w, running: true };
     return 'watching: play on, then BF.watch.stop()';
   }, { stop() { const w = window.BF.watch.last; if (!w?.running) return 'not watching'; w.running = false; return w.stop(); } }),
+  // taa(on, upscale): temporal anti-aliasing (renderer.taaJitter / taaResolve) whatever the setting, rendering
+  // 1 / upscale a side of the output; taa() hands it back to Settings > Post effects
+  taa(on, upscale = 1) { if (on === undefined) { renderer.taaDev = false; renderer.applyQuality(); return 'TAA as set'; } renderer.taaDev = true; renderer.taa = !!on; renderer.upscale = upscale; renderer.resize(true); return { render: [renderer.w, renderer.h], output: [renderer.ow, renderer.oh] }; },
   bench(opts) { return benchViewsHere(opts).then((rows) => { telemetry?.bench({ source: 'console', kind: 'views', ...benchContext(), views: rows }); return rows; }); },
   // BF.benchSteps(): what each of this device's GPU steps costs (quality-steps.js), and the steps that buy nothing
   benchSteps(opts) { return benchStepsHere(opts).then((r) => { telemetry?.bench({ source: 'console', kind: 'steps', ...benchContext(), steps: r }); return r; }); }, G, net, input, hud, birds, chars: { get CHARS() { return CHARS; }, charRigs, charState, charFrame }, get renderer() { return renderer; }, get map() { return map; }, get fx() { return fx; }, get decals() { return decals; }, previewDeath(killer = -1) { G.killer = killer; onSelfDeath(); G.deathPreview = 4.5 + DEATH_EXTRA; },

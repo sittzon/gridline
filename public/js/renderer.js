@@ -494,6 +494,7 @@ export const PROGRAMS = {
   part: [SH.PART_VS, SH.PART_FS],
   partDown: [SH.FS_TRI_VS, SH.PART_DOWN_FS],   // the half-resolution particles' depth (renderer.halfParticles)
   partUp: [SH.FS_TRI_VS, SH.PART_UP_FS],       // and their composite over the scene
+  taa: [SH.FS_TRI_VS, SH.TAA_FS],              // temporal anti-aliasing and upscaling (renderer.taa)
   splat: [SH.SPLAT_VS, SH.SPLAT_FS],
   decal: [SH.DECAL_VS, SH.DECAL_FS],
   down: [SH.FS_TRI_VS, SH.DOWN_FS],
@@ -741,7 +742,11 @@ export class Renderer {
     if (this.q && was !== this.postFx.aa) this.applyQuality();
   }
   withPost(q) {
-    if (this.postFx && (this.postFx.aa === 'fxaa' || this.postFx.aa === 'off')) q.msaa = 0;
+    const aa = this.postFx?.aa;
+    if (aa === 'fxaa' || aa === 'off' || aa === 'taa' || aa === 'taaUp') q.msaa = 0;
+    // TAA (taaJitter / taaResolve): 'taa' at the render size, 'taaUp' rendering at 2/3 a side and reconstructing the
+    // rest (output the size it would have been). BF.taa(on, upscale) sets them directly
+    if (!this.taaDev) { this.taa = aa === 'taa' || aa === 'taaUp'; this.upscale = aa === 'taaUp' ? 1.5 : 1; }
     return q;
   }
   // Motion blur's view of the camera (COMPOSITE_FS uReproj / uMotion): the turn since the last frame as a matrix from
@@ -772,7 +777,7 @@ export class Renderer {
     const prev = this.q;
     this.q = this.withPost({ ...withRelief(QUALITY[this.viewPreset || this.stepPreset || this.qualityName], this.relief || 0, this.stepTerrainLite), bags: QUALITY[this.qualityName].bags });
     if (!prev || prev.shadow !== this.q.shadow) this.createShadowMap(this.nightShadow ? Math.max(512, this.q.shadow >> 1) : this.q.shadow);
-    if (!prev || prev.msaa !== this.q.msaa) this.resize();
+    if (!prev || prev.msaa !== this.q.msaa || !!this.taaHist !== !!this.taa || (this.taa && this.up !== this.upscale)) this.resize();
   }
   // a level that changes nothing on this preset (the low one has no MSAA or dense grass to give up) is passed over
   // in the direction of travel: false when there's nothing to change that way
@@ -2340,14 +2345,16 @@ export class Renderer {
   // pass and the browser presenting a full-size retina canvas cost more than the scene passes together).
   resize(force = false) {
     const gl = this.gl, q = this.q;
-    const samples = Math.min(q.msaa, this.maxSamples);
+    const samples = this.taa ? 1 : Math.min(q.msaa, this.maxSamples);   // (TAA does the anti-aliasing)
+    const up = this.taa ? this.upscale || 1 : 1;   // output pixels per render pixel a side (TAA's upscaling)
     // absScale (the governor's absolute steps): the device class's pixel budget at up to 2 device pixels per CSS
     // pixel, whatever the preset; maxScale the largest it will ask for. Otherwise the preset's density and scale
     // times dynScale (auto resolution).
     const abs = this.absScale != null, { dpr, scale } = abs ? { dpr: Math.min(window.devicePixelRatio || 1, 2), scale: 1 } : presetDensity(q);
     const cs = cssSize(this.canvas), cw = Math.max(1, Math.round(cs.w * dpr)), ch = Math.max(1, Math.round(cs.h * dpr));
-    const [w, h] = this.benchSize || renderSize(cw, ch, scale * (abs ? this.absScale : this.dynScale));   // benchSize: a fixed size for BF.bench()
-    const mf = scale * Math.max(abs ? this.absScale : Math.max(1, this.dynScale), this.maxScale || 1);   // (the largest scale the targets serve)
+    const upK = this.taa ? this.upscale || 1 : 1;   // (TAA's upscale: rendered that much smaller a side, shown at the size it would have been)
+    const [w, h] = this.benchSize || renderSize(cw, ch, scale * (abs ? this.absScale : this.dynScale) / upK);   // benchSize: a fixed size for BF.bench()
+    const mf = scale * Math.max(abs ? this.absScale : Math.max(1, this.dynScale), this.maxScale || 1) / upK;   // (the largest scale the targets serve)
     const [W, H] = this.benchSize || renderSize(cw, ch, mf);
     // a window a little smaller than the targets keeps them (a frame fills their lower-left w x h anyway): an iPhone's
     // home-screen app goes between 812x375 and 812x325 CSS px mid-game as iOS shows and hides its bar, and every switch
@@ -2355,10 +2362,11 @@ export class Renderer {
     // (a rotation, a resized desktop window) allocates afresh, so a big target isn't kept for a small view. Only for
     // the window's own change: a smaller maxScale (the benchmark's fitted targets) still allocates at its size.
     const winOnly = this.allocFor && this.allocFor.dpr === dpr && this.allocFor.mf === mf;
-    const keep = winOnly && this.W === this.canvas.width && this.H === this.canvas.height && W <= this.W && H <= this.H && W >= this.W * 0.75 && H >= this.H * 0.75;
-    const same = W === this.W && H === this.H && W === this.canvas.width && H === this.canvas.height;
-    if (!force && samples === this.samples && (same || (keep && w <= this.W && h <= this.H && !this.benchSize))) { this.setView(w, h); return; }
-    this.canvas.width = W; this.canvas.height = H;
+    const cw0 = Math.round(this.W * up), ch0 = Math.round(this.H * up);   // (the canvas: the targets' size times the upscale)
+    const keep = winOnly && this.up === up && cw0 === this.canvas.width && ch0 === this.canvas.height && W <= this.W && H <= this.H && W >= this.W * 0.75 && H >= this.H * 0.75;
+    const same = W === this.W && H === this.H && this.up === up && Math.round(W * up) === this.canvas.width && Math.round(H * up) === this.canvas.height;
+    if (!force && samples === this.samples && !!this.taaHist === !!this.taa && (same || (keep && w <= this.W && h <= this.H && !this.benchSize))) { this.setView(w, h); return; }
+    this.canvas.width = Math.round(W * up); this.canvas.height = Math.round(H * up); this.up = up;
     this.W = W; this.H = H; this.allocFor = this.benchSize ? null : { dpr, mf };
     this.setView(w, h);
     this.reallocs = (this.reallocs || 0) + 1;
@@ -2368,6 +2376,7 @@ export class Renderer {
     for (const k of ['sceneFbo', 'msFbo']) if (this[k]) { gl.deleteFramebuffer(this[k]); this[k] = null; }
     if (this.bloom) for (const b of this.bloom) { gl.deleteTexture(b.tex); gl.deleteFramebuffer(b.fbo); }
     if (this.rays) { gl.deleteTexture(this.rays.tex); gl.deleteFramebuffer(this.rays.fbo); this.rays = null; }
+    if (this.taaHist) { for (const t of this.taaHist) { gl.deleteTexture(t.tex); gl.deleteFramebuffer(t.fbo); } this.taaHist = null; }
     if (this.halfPart) { const H = this.halfPart; for (const t of [H.depthCopy, H.tex, H.depth]) gl.deleteTexture(t); gl.deleteFramebuffer(H.copyFbo); gl.deleteFramebuffer(H.fbo); this.halfPart = null; }
 
     this.sceneTex = this.colorTex(w, h);
@@ -2427,6 +2436,11 @@ export class Renderer {
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, H.depth, 0);
       if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) { console.warn('half-resolution particles unsupported'); this.halfPart = null; }
     }
+    if (this.taa) {   // TAA's history: two targets at the output size, used in turn
+      const ow = Math.round(w * up), oh = Math.round(h * up);
+      this.taaHist = [0, 1].map(() => { const tex = this.colorTex(ow, oh), fbo = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0); return { tex, fbo, W: ow, H: oh }; });
+      this.taaReset = true;
+    }
     {   // light shafts at a quarter of the render resolution per side
       const rw = Math.max(4, w >> 2), rh = Math.max(4, h >> 2), tex = this.colorTex(rw, rh), fbo = gl.createFramebuffer();
       gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
@@ -2445,8 +2459,54 @@ export class Renderer {
     let bw = w >> 1, bh = h >> 1;
     for (const b of this.bloom || []) { b.w = Math.max(1, bw); b.h = Math.max(1, bh); bw >>= 1; bh >>= 1; }
     if (this.rays) { this.rays.w = Math.max(4, w >> 2); this.rays.h = Math.max(4, h >> 2); }
-    const t = w === this.W && h === this.H ? '' : `scale(${this.W / w}, ${this.H / h})`;
+    const up = this.up || 1;   // (the canvas is the output: the targets' size times TAA's upscale)
+    this.ow = Math.round(w * up); this.oh = Math.round(h * up);
+    const t = w === this.W && h === this.H ? '' : `scale(${this.canvas.width / this.ow}, ${this.canvas.height / this.oh})`;
     if (t !== this.viewTransform) { this.viewTransform = t; this.canvas.style.transformOrigin = '0 100%'; this.canvas.style.transform = t; }
+  }
+
+  // Temporal anti-aliasing and upscaling (taa: on; upscale: output pixels per render pixel a side, 1 = TAA alone).
+  // The projection is moved by a sub-pixel step each frame (a Halton 2,3 sequence over 16 frames); taaResolve keeps a
+  // history at the output size, reprojected by the camera from the scene's depth (vpRaw: last frame's unjittered
+  // view-projection), clipped to the current frame's neighbourhood (TAA_FS) and blended in. Moving things carry no
+  // motion vectors: the clip keeps them from ghosting. Off over the overview (the deploy map) and in the level editor.
+  taaJitter(f) {
+    const on = this.taaOn = !!(this.taa && this.taaHist && !(this.overhead > 0) && !f.drawCam);
+    const raw = this.vpRaw || (this.vpRaw = mat4.create()), prev = this.vpPrev || (this.vpPrev = mat4.create());
+    prev.set(raw); raw.set(this.viewProj);
+    if (!on) { this.taaReset = true; return; }
+    const i = (this.taaIdx = ((this.taaIdx || 0) + 1) % 16) + 1;
+    const halton = (n, b) => { let r = 0, fr = 1; while (n > 0) { fr /= b; r += fr * (n % b); n = Math.floor(n / b); } return r; };
+    const jx = halton(i, 2) - 0.5, jy = halton(i, 3) - 0.5;   // render pixels
+    (this.taaJit ||= new Float32Array(2)).set([jx / this.w, jy / this.h]);
+    this.proj[8] -= 2 * jx / this.w; this.proj[9] -= 2 * jy / this.h;   // (NDC moves by +2j / size: what's drawn lands j pixels on)
+    mat4.multiply(this.viewProj, this.proj, this.view);
+    mat4.invert(this.invViewProj, this.viewProj);
+  }
+  taaResolve(f) {
+    const gl = this.gl, P = this.programs, H = this.halfPart, w = this.w, h = this.h;
+    const [src, dst] = this.taaFlip ? [this.taaHist[1], this.taaHist[0]] : [this.taaHist[0], this.taaHist[1]];
+    this.taaFlip = !this.taaFlip;
+    // the scene's depth, as a texture (the half particles' copy)
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.sceneFbo); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, H.copyFbo);
+    gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.DEPTH_BUFFER_BIT, gl.NEAREST);
+    // this frame's unjittered clip space to last frame's; a cut (a jump of over 4 m, or the first frame) starts afresh
+    const cut = this.taaReset || !this.taaPos || Math.hypot(this.camPos[0] - this.taaPos[0], this.camPos[1] - this.taaPos[1], this.camPos[2] - this.taaPos[2]) > 4;
+    (this.taaPos ||= new Float32Array(3)).set(this.camPos); this.taaReset = false;
+    const R = this.taaRe || (this.taaRe = mat4.create());
+    mat4.invert(R, this.vpRaw); mat4.multiply(R, this.vpPrev, R);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, dst.fbo);
+    gl.viewport(0, 0, this.ow, this.oh);
+    gl.disable(gl.BLEND); gl.disable(gl.DEPTH_TEST);
+    gl.activeTexture(gl.TEXTURE12); gl.bindTexture(gl.TEXTURE_2D, H.depthCopy);
+    gl.activeTexture(gl.TEXTURE13); gl.bindTexture(gl.TEXTURE_2D, src.tex);
+    gl.activeTexture(gl.TEXTURE14); gl.bindTexture(gl.TEXTURE_2D, this.sceneTex); gl.activeTexture(gl.TEXTURE0);
+    P.taa.use().i('uDepth', 12).i('uHist', 13).i('uCur', 14)
+      .v4('uCurVp', [w / this.W, h / this.H, 1 / w, 1 / h]).v2('uHistScale', this.ow / dst.W, this.oh / dst.H).i2('uCurSize', w, h)
+      .v2('uJit', this.taaJit[0], this.taaJit[1]).m4('uReproj', R).f('uBlend', cut ? 1 : this.taaBlend ?? (this.upscale > 1 ? 0.08 : 0.1));
+    gl.bindVertexArray(this.fsTri); gl.drawArrays(gl.TRIANGLES, 0, 3);
+    this.stats.draws++;
+    return dst;
   }
 
   // Particles, in the scene pass (blending on, depth writes off). Soft puffs (smoke, dust, steam) go into a target of
@@ -2899,6 +2959,7 @@ export class Renderer {
       this.camPos.set(dc.pos);
     }
     this.motionFrame(f);
+    this.taaJitter(f);
     const cr = (this.camRight ||= new Float32Array(3)), cu = (this.camUp ||= new Float32Array(3));
     cr[0] = this.view[0]; cr[1] = this.view[4]; cr[2] = this.view[8]; cu[0] = this.view[1]; cu[1] = this.view[5]; cu[2] = this.view[9];
 
@@ -3374,6 +3435,7 @@ export class Renderer {
       gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.sceneFbo);
       gl.blitFramebuffer(0, 0, this.w, this.h, 0, 0, this.w, this.h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
     }
+    const taaOut = this.taaOn ? this.taaResolve(f) : null;   // (the scene as the composite shows it: TAA's output, or the scene itself)
 
     // ---- bloom ----
     this.mainPass = false;
@@ -3447,14 +3509,15 @@ export class Renderer {
       P.sunVis.i('uScene', 0).v4('uSceneVp', [this.w / this.W, this.h / this.H, 1 - 0.5 / this.w, 1 - 0.5 / this.h]).v2('uSun', su, sv).f('uAspect', this.w / this.h);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     }
-    const upscale = this.w / Math.max(1, cssSize(this.canvas).w * (window.devicePixelRatio || 1));
+    const upscale = (taaOut ? this.ow : this.w) / Math.max(1, cssSize(this.canvas).w * (window.devicePixelRatio || 1));
     const sharpen = PX.sharpen ? clamp(0.35 + (1 - upscale) * 1.4, 0.35, 0.9) : 0;
 
     // ---- composite ----
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    gl.viewport(0, 0, this.w, this.h);   // (the canvas's lower-left part: its transform shows just that)
+    const ow = taaOut ? this.ow : this.w, oh = taaOut ? this.oh : this.h;   // (TAA: the output size)
+    gl.viewport(0, 0, ow, oh);   // (the canvas's lower-left part: its transform shows just that)
     P.comp.use();
-    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.sceneTex);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, taaOut ? taaOut.tex : this.sceneTex);
     const bloom = bloomLevels ? this.bloom[0] : null;
     gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, bloom?.tex || this.sceneTex);
     const post = f.post;
@@ -3465,10 +3528,10 @@ export class Renderer {
       .f('uRainLens', post.rainLens || 0).f('uNight', E.night).f('uFade', post.fade || 0).f('uUnderDepth', post.underDepth || 0)
       .f('uSuppress', post.suppress || 0).f('uAspect', this.w / this.h).f('uMini', post.mini || 0).f('uGrain', post.grain ?? 1);
     const b0 = bloom || { w: this.w, h: this.h, W: this.W, H: this.H }, vp = (w, h, W, H) => [w / W, h / H, 1 - 0.5 / w, 1 - 0.5 / h];
-    P.comp.v4('uSceneVp', vp(this.w, this.h, this.W, this.H)).v4('uBloomVp', vp(b0.w, b0.h, b0.W, b0.H)).v4('uRaysVp', vp(this.rays.w, this.rays.h, this.rays.W, this.rays.H));
+    P.comp.v4('uSceneVp', taaOut ? vp(ow, oh, taaOut.W, taaOut.H) : vp(this.w, this.h, this.W, this.H)).v4('uBloomVp', vp(b0.w, b0.h, b0.W, b0.H)).v4('uRaysVp', vp(this.rays.w, this.rays.h, this.rays.W, this.rays.H));
     gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, this.rays.tex);
     gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, this.sunVis.tex);
-    P.comp.i('uSunVis', 3).i('uRays', 2).v3('uRayCol', rayK > 0.01 ? rayCol : [0, 0, 0]).v4('uSunFlare', [su, sv, fk, 0]).v2('uTexel', 1 / this.w, 1 / this.h).f('uSharpen', sharpen);
+    P.comp.i('uSunVis', 3).i('uRays', 2).v3('uRayCol', rayK > 0.01 ? rayCol : [0, 0, 0]).v4('uSunFlare', [su, sv, fk, 0]).v2('uTexel', 1 / ow, 1 / oh).f('uSharpen', sharpen);
     P.comp.f('uFxaa', PX.aa === 'both' || PX.aa === 'fxaa' ? 1 : 0).i('uGrade', PX.grade === 'gritty' ? 1 : PX.grade === 'neutral' ? 0 : 2)
       .f('uClarity', PX.grade === 'vivid' ? 0.3 : 0).f('uDirt', PX.dirt ? 1 : 0).f('uVignette', PX.vignette ? (PX.grade === 'vivid' ? 0.8 : 1) : 0);
     // motion blur: post.motion 0..1 (0 off: the setting, a scope, the overview); post.run 0..1 narrows the clear middle
@@ -3487,7 +3550,7 @@ export class Renderer {
   }
 
   project(x, y, z, out) {
-    const m = this.viewProj;
+    const m = this.taaOn ? this.vpRaw : this.viewProj;
     const cx = m[0] * x + m[4] * y + m[8] * z + m[12];
     const cy = m[1] * x + m[5] * y + m[9] * z + m[13];
     const cw = m[3] * x + m[7] * y + m[11] * z + m[15];

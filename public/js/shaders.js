@@ -2251,6 +2251,51 @@ void main(){
   }
 }`;
 
+// ---------------- Temporal anti-aliasing and upscaling ----------------
+// renderer.taa: the scene is drawn with a sub-pixel jitter each frame; this pass, at the output size (the render size
+// times renderer.upscale), takes the current frame at this pixel (unjittered: uJit), reprojects last frame's output
+// there by the camera alone (the scene's depth and uReproj: this frame's unjittered clip space to last frame's),
+// clips that history to the current frame's 3x3 neighbourhood in YCoCg (mean +- 1.25 sd: anything that moved or
+// was uncovered doesn't trail) and blends the two, weighting each by 1 / (1 + luma) so a bright speck doesn't
+// flicker. No motion vectors: moving soldiers and vehicles rely on the clip. Alpha is the current frame's (the
+// open-sky mask is read from the scene target itself, not from here).
+export const TAA_FS = /* glsl */ `
+in vec2 vUV;
+uniform sampler2D uCur;              // the scene, render size, jittered
+uniform highp sampler2D uDepth;      // its depth, render size
+uniform sampler2D uHist;             // last frame's output, output size
+uniform vec4 uCurVp;                 // xy: the frame's share of the scene target; zw: a render pixel in the frame's uv
+uniform ivec2 uCurSize;
+uniform vec2 uHistScale;             // the output's share of the history target
+uniform vec2 uJit;                   // this frame's jitter, in the frame's uv
+uniform mat4 uReproj;
+uniform float uBlend;                // the current frame's weight (1: start afresh)
+out vec4 o;
+vec3 toY(vec3 c) { return vec3(dot(c, vec3(0.25, 0.5, 0.25)), dot(c, vec3(0.5, 0.0, -0.5)), dot(c, vec3(-0.25, 0.5, -0.25))); }
+vec3 fromY(vec3 y) { return vec3(y.x + y.y - y.z, y.x + y.z, y.x - y.y - y.z); }
+vec4 cur(vec2 u) { return texture(uCur, clamp(u, uCurVp.zw * 0.5, 1.0 - uCurVp.zw * 0.5) * uCurVp.xy); }
+void main(){
+  vec2 cu = vUV + uJit;
+  vec4 c = cur(cu);
+  vec3 cy = toY(max(c.rgb, 0.0));
+  vec3 m1 = cy, m2 = cy * cy;
+  for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+    if (i == 0 && j == 0) continue;
+    vec3 y = toY(max(cur(cu + vec2(i, j) * uCurVp.zw).rgb, 0.0));
+    m1 += y; m2 += y * y;
+  }
+  m1 /= 9.0; m2 /= 9.0;
+  vec3 sd = sqrt(max(m2 - m1 * m1, 0.0)), lo = m1 - 1.25 * sd, hi = m1 + 1.25 * sd;
+  float d = texelFetch(uDepth, clamp(ivec2(cu * vec2(uCurSize)), ivec2(0), uCurSize - 1), 0).r;
+  vec4 p = uReproj * vec4(vUV * 2.0 - 1.0, d * 2.0 - 1.0, 1.0);
+  vec2 pu = p.xy / p.w * 0.5 + 0.5;
+  float b = uBlend;
+  if (any(lessThan(pu, vec2(0.0))) || any(greaterThan(pu, vec2(1.0)))) b = 1.0;
+  vec3 hy = clamp(toY(max(texture(uHist, clamp(pu, vec2(0.0), vec2(1.0)) * uHistScale).rgb, 0.0)), lo, hi);
+  float wc = b / (1.0 + cy.x), wh = (1.0 - b) / (1.0 + hy.x);
+  o = vec4(fromY((cy * wc + hy * wh) / max(wc + wh, 1e-5)), c.a);
+}`;
+
 // ---------------- Half-resolution particles ----------------
 // The soft puffs are drawn into a target of half the width and height (renderer.halfParticles): smoke right at the
 // camera is a couple of hundred layers a pixel, and a quarter of the pixels is a quarter of that work. PART_DOWN_FS
