@@ -322,6 +322,7 @@ function renderHistory() {
     tile('A session', `${T.medianMin} min`, `median · mean ${T.meanMin} min`),
     tile('Most at once', T.peak, T.peakAt ? when(T.peakAt) : ''),
     tile('Online now', T.online),
+    ...(d.forms?.length ? [tile('Played on', d.forms.map((f) => `${f.key} ${f.players}`).join(' · '), (d.devices || []).slice(0, 3).map((x) => `${x.key} (${x.sessions})`).join(', '))] : []),
   );
   const days = d.byDay, n = days.length;
   bars($('hDays'), days.map((x) => x.players), {
@@ -331,18 +332,19 @@ function renderHistory() {
   });
   bars($('hHours'), d.byHour, { tip: (i) => `${String(i).padStart(2, '0')}:00–${String((i + 1) % 24).padStart(2, '0')}:00 · ${d.byHour[i]} player-hours`, axis: ['00', '06', '12', '18', '24'] });
   const P = $('hPlayers');
-  P.replaceChildren(h('tr', null, [h('th', null, 'name'), h('th', 'num', 'sessions'), h('th', 'num', 'time'), h('th', 'num', 'K/D'), h('th', 'num', 'W–L'), h('th', null, 'last seen')]));
+  const devShort = (dev) => (dev ? dev.split(' · ').slice(0, 3).join(' · ') : '');   // (kind, OS, browser: shared/device.js; the whole line on hover)
+  P.replaceChildren(h('tr', null, [h('th', null, 'name'), h('th', 'num', 'sessions'), h('th', 'num', 'time'), h('th', 'num', 'K/D'), h('th', 'num', 'W–L'), h('th', null, 'last seen'), h('th', null, 'device')]));
   for (const p of d.players.slice(0, 40)) {
-    const tr = h('tr', null, [h('td', 'name', p.name), h('td', 'num', p.sessions), h('td', 'num', dur(p.secs)), h('td', 'num', `${p.kills}/${p.deaths}`), h('td', 'num', `${p.wins ?? 0}–${p.losses ?? 0}`), h('td', p.live ? 'live' : 'dim', p.live ? 'playing now' : when(p.last))]);
-    if (p.rounds) tr.title = `${p.rounds} round${p.rounds === 1 ? '' : 's'}: ${p.wins} won, ${p.losses} lost${p.draws ? `, ${p.draws} drawn` : ''}, ${p.rounds - p.wins - p.losses - p.draws} left or unfinished`;
+    const tr = h('tr', null, [h('td', 'name', p.name), h('td', 'num', p.sessions), h('td', 'num', dur(p.secs)), h('td', 'num', `${p.kills}/${p.deaths}`), h('td', 'num', `${p.wins ?? 0}–${p.losses ?? 0}`), h('td', p.live ? 'live' : 'dim', p.live ? 'playing now' : when(p.last)), h('td', 'dim', devShort(p.device) + (p.devices?.length > 1 ? ` +${p.devices.length - 1}` : ''))]);
+    tr.title = [p.rounds ? `${p.rounds} round${p.rounds === 1 ? '' : 's'}: ${p.wins} won, ${p.losses} lost${p.draws ? `, ${p.draws} drawn` : ''}, ${p.rounds - p.wins - p.losses - p.draws} left or unfinished` : '', ...(p.devices || [])].filter(Boolean).join('\n');
     P.append(tr);
   }
   if (!d.players.length) P.append(h('tr', null, h('td', 'dim', 'nobody yet')));
   const R = $('hRecent');
-  R.replaceChildren(h('tr', null, [h('th', null, 'from'), h('th', null, 'name'), h('th', 'num', 'played'), h('th', null, 'map'), h('th', 'num', 'K/D'), h('th', 'num', 'score'), h('th', null, 'ended')]));
+  R.replaceChildren(h('tr', null, [h('th', null, 'from'), h('th', null, 'name'), h('th', 'num', 'played'), h('th', null, 'map'), h('th', 'num', 'K/D'), h('th', 'num', 'score'), h('th', null, 'ended'), h('th', null, 'device')]));
   for (const s of d.recent) {
-    const tr = h('tr', null, [h('td', 'dim', when(s.start)), h('td', 'name', s.name), h('td', 'num', dur(s.secs)), h('td', 'dim', s.level ? levelLabel(s.level).toLowerCase().replace(/^\d+ · /, '') : ''), h('td', 'num', `${s.kills ?? 0}/${s.deaths ?? 0}`), h('td', 'num', s.score ?? 0), h('td', s.live ? 'live' : 'dim', s.live ? 'playing' : s.why || '')]);
-    tr.title = `${s.name} · ${s.matchName}${s.house ? '' : ' (player-made)'} · ${new Date(s.start).toLocaleString()} – ${s.live ? 'now' : new Date(s.end).toLocaleTimeString()}${s.away > 60 ? ` · ${dur(s.away)} of it away (dropped, came back)` : ''}`
+    const tr = h('tr', null, [h('td', 'dim', when(s.start)), h('td', 'name', s.name), h('td', 'num', dur(s.secs)), h('td', 'dim', s.level ? levelLabel(s.level).toLowerCase().replace(/^\d+ · /, '') : ''), h('td', 'num', `${s.kills ?? 0}/${s.deaths ?? 0}`), h('td', 'num', s.score ?? 0), h('td', s.live ? 'live' : 'dim', s.live ? 'playing' : s.why || ''), h('td', 'dim', devShort(s.device))]);
+    tr.title = `${s.name}${s.device ? ` · ${s.device}` : ''} · ${s.matchName}${s.house ? '' : ' (player-made)'} · ${new Date(s.start).toLocaleString()} – ${s.live ? 'now' : new Date(s.end).toLocaleTimeString()}${s.away > 60 ? ` · ${dur(s.away)} of it away (dropped, came back)` : ''}`
       + (s.rounds || []).map((r) => `\n  ${r.level ? levelLabel(r.level).replace(/^\d+ · /, '') : ''} · ${TEAM_NAMES[r.team] ?? ''} · ${r.result} · ${r.kills}/${r.deaths} · ${r.score} pts · ${dur(r.secs)}`).join('');
     R.append(tr);
   }

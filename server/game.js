@@ -7,6 +7,7 @@ import {
 import { WATER_LEVEL, supportCosts, damageBoxesInRadius, damageBox, destroyBox, settleStructures, resetMap, deformCrater, KIND, impactSurface, TOWER, towerFallDir, toppleTower, landTower, doorAt, doorAway, doorMid, doorUsable, setDoor, TOWER_TICKETS, rayLamp, lampHead } from '../shared/map.js';
 import { passPath, rampAt } from '../shared/flyover.js';
 import { carrierCourses } from '../shared/carrier.js';
+import { cleanDevice } from '../shared/device.js';
 import {
   createPlayerState, resetLoadout, stepPlayer, shotDirection, shotSeed, pelletDirection, rayPlayer, weaponDamage, eyeHeight, playerHeight, stanceOf, inWire, WIRE, eyePos, leanShift,
 } from '../shared/sim.js';
@@ -384,7 +385,7 @@ export class Game {
     if (hello) player = this.admit(ws, ip, hello);
     return player;
   }
-  admit(ws, ip, hello) { return hello.flags & HELLO_FLAG.VIEWER ? this.attachSpectator(ws, ip, !!(hello.flags & HELLO_FLAG.PASSIVE)) : this.attach(ws, hello.token, hello.name, ip); }
+  admit(ws, ip, hello) { return hello.flags & HELLO_FLAG.VIEWER ? this.attachSpectator(ws, ip, !!(hello.flags & HELLO_FLAG.PASSIVE)) : this.attach(ws, hello.token, hello.name, ip, hello.device); }
   // the human this resume token belongs to, if they're in this match (server/lobby.js: a reload lands back in it)
   hasToken(token) {
     if (!token) return false;
@@ -456,13 +457,15 @@ export class Game {
     setTimeout(() => ws.close(4003, 'kicked'), 50);
   }
 
-  attach(ws, token, rawName, ip) {
-    const name = sanitizeName(rawName) || 'Soldier';
+  // device: the JSON its hello ended with (shared/device.js), kept on the player for the play history
+  attach(ws, token, rawName, ip, device = '') {
+    const name = sanitizeName(rawName) || 'Soldier', dev = cleanDevice(device);
     let p = null;
     if (token) for (const q of this.players.values()) if (!q.bot && q.token === token) { p = q; break; }
     if (p) {
       if (p.conn && p.conn !== ws) { try { p.conn.close(4004, 'replaced by new session'); } catch { /* ignore */ } }
       p.name = name;
+      if (dev) p.device = dev;
       if (p.disconnectedAt) this.onSession?.('back', p);
       this.log(`[net] ${name} resumed session (${ip})`);
     } else {
@@ -478,6 +481,7 @@ export class Game {
       this.log(`[net] ${name} joined as #${p.id} ${TEAM_NAMES[p.team].toLowerCase()} (${ip})`);
       this.chat(-1, `${name} joined ${TEAM_NAMES[p.team]}`);
       p.fresh = true;
+      p.device = dev;
       this.onSession?.('join', p);
     }
     p.conn = ws;

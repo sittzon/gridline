@@ -282,6 +282,8 @@ function historyLines(w, maxRows) {
   if (d.enabled === false) add(fg(YELLOW) + 'recording is off on this server (HISTORY=0, or its folder can’t be written)');
   const T = d.totals;
   add(fg(TEXT) + `players ${T.players} · sessions ${T.sessions} · rounds ${T.rounds ?? 0} · play time ${T.hours} h · a session ${T.medianMin} min (median) · most at once ${T.peak}${T.peakAt ? fg(DIM) + ` (${when(T.peakAt)})` : ''}` + fg(TEXT) + ` · online ${T.online}`);
+  // what they play on (server/history.js forms / devices: shared/device.js)
+  if (d.forms?.length) add(fg(DIM) + 'played on  ' + fg(TEXT) + d.forms.map((f) => `${f.key} ${f.players}p ${f.hours} h`).join(' · ') + fg(DIM) + (d.devices?.length ? `   ${d.devices.slice(0, 4).map((x) => `${x.key} (${x.sessions})`).join(', ')}` : ''));
   add();
   // day by day, newest last, as bars of players
   const days = d.byDay.slice(-Math.max(3, Math.min(d.byDay.length, Math.floor((maxRows - 6) / 2.4)))), maxP = Math.max(1, ...days.map((x) => x.players)), bw = Math.max(10, w - 44);
@@ -310,13 +312,14 @@ function historyLines(w, maxRows) {
     add();
   }
   const left = Math.max(2, maxRows - L.length - 3), nP = Math.min(d.players.length, Math.ceil(left / 2)), nR = Math.max(0, left - nP - 2);
-  hdr('PLAYERS          SESSIONS     TIME    K/D      W-L      LAST SEEN');
-  for (const p of d.players.slice(0, nP)) add(fg(TEXT) + pad(p.name, 16) + String(p.sessions).padStart(9) + dur(p.secs).padStart(9) + `${p.kills}/${p.deaths}`.padStart(9) + `${p.wins ?? 0}-${p.losses ?? 0}`.padStart(9) + '   ' + (p.live ? fg([140, 200, 120]) + 'playing now' : fg(DIM) + when(p.last)));
+  const devShort = (dev) => (dev ? dev.split(' · ').slice(0, 3).join(' · ') : '');   // (kind, OS, browser: shared/device.js)
+  hdr('PLAYERS          SESSIONS     TIME    K/D      W-L      LAST SEEN     DEVICE');
+  for (const p of d.players.slice(0, nP)) add(fg(TEXT) + pad(p.name, 16) + String(p.sessions).padStart(9) + dur(p.secs).padStart(9) + `${p.kills}/${p.deaths}`.padStart(9) + `${p.wins ?? 0}-${p.losses ?? 0}`.padStart(9) + '   ' + (p.live ? fg([140, 200, 120]) + pad('playing now', 14) : fg(DIM) + pad(when(p.last), 14)) + fg(DIM) + devShort(p.device) + (p.devices?.length > 1 ? ` +${p.devices.length - 1}` : ''));
   if (!d.players.length) add(fg(DIM) + 'nobody yet');
   if (nR > 0) {
     add();
     hdr('LATEST SESSIONS');
-    for (const s of d.recent.slice(0, nR)) add(fg(DIM) + when(s.start).padEnd(12) + fg(TEXT) + pad(s.name, 14) + dur(s.secs).padStart(6) + fg(DIM) + '  ' + pad(s.level ? levelLabel(s.level).toLowerCase() : '', 22) + fg(TEXT) + `${s.kills ?? 0}/${s.deaths ?? 0}`.padStart(7) + fg(DIM) + (s.rounds ? ` ${s.rounds.map((r) => ({ win: 'W', loss: 'L', draw: 'D' })[r.result] || '·').join('')}`.padEnd(6) : '      ') + fg(s.live ? [140, 200, 120] : DIM) + '  ' + (s.live ? 'playing' : s.why || ''));
+    for (const s of d.recent.slice(0, nR)) add(fg(DIM) + when(s.start).padEnd(12) + fg(TEXT) + pad(s.name, 14) + dur(s.secs).padStart(6) + fg(DIM) + '  ' + pad(s.level ? levelLabel(s.level).toLowerCase() : '', 22) + fg(TEXT) + `${s.kills ?? 0}/${s.deaths ?? 0}`.padStart(7) + fg(DIM) + (s.rounds ? ` ${s.rounds.map((r) => ({ win: 'W', loss: 'L', draw: 'D' })[r.result] || '·').join('')}`.padEnd(6) : '      ') + fg(s.live ? [140, 200, 120] : DIM) + '  ' + pad(s.live ? 'playing' : s.why || '', 12) + fg(DIM) + devShort(s.device));
   }
   return L;
 }

@@ -8,7 +8,7 @@ export const C = { HELLO: 1, INPUT: 2, PING: 3, SPAWN: 4, CHAT: 6, TEAM: 7, BOTS
 export const HELLO_FLAG = { VIEWER: 1, PASSIVE: 2 };
 export const S = { WELCOME: 1, SNAPSHOT: 2, EVENTS: 3, PONG: 4, ROSTER: 5, KICK: 6, CALLOUT: 7, DELTA: 8, MAP: 9, MATCH: 10, OFFER: 11 };
 // Which match (server/lobby.js, docs/multi-match-plan.md). C.HELLO is u16 version, str token, str name, u8 flags
-// (bit 0: a viewer), then what to join: u8 JOIN kind and its argument (none for HOUSE; u16 id; str code; str rules
+// (bit 0: a viewer), then what to join (and after it, the device: readHello): u8 JOIN kind and its argument (none for HOUSE; u16 id; str code; str rules
 // as JSON for CREATE). A hello without it joins the house match, and a resume token finds its own match whatever
 // it says. The server answers S.MATCH before the map handshake: u16 id, u8 flags (MATCH_FLAG), str code (only to
 // those in a private match), str name.
@@ -50,9 +50,10 @@ export function readJoin(r) {
   throw new Error('unknown join');
 }
 // C.HELLO after its type byte (the server: server/lobby.js, server/game.js)
+// (then the device it's sent from: a long str of JSON, shared/device.js - empty from a viewer or an old client)
 export function readHello(r) {
-  const version = r.u16(), token = r.str(), name = r.str(), flags = r.left ? r.u8() : 0;
-  return { version, token, name, flags, join: readJoin(r) };
+  const version = r.u16(), token = r.str(), name = r.str(), flags = r.left ? r.u8() : 0, join = readJoin(r);
+  return { version, token, name, flags, join, device: r.left >= 2 ? readLongStr(r) : '' };
 }
 export const readMatch = (r) => {
   const id = r.u16(), flags = r.u8(), m = { id, public: !!(flags & MATCH_FLAG.PUBLIC), house: !!(flags & MATCH_FLAG.HOUSE), creator: !!(flags & MATCH_FLAG.CREATOR), code: r.str(), name: r.str(), rules: null };

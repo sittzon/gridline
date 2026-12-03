@@ -9,6 +9,7 @@
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { deviceName } from '../shared/device.js';
 
 const args = process.argv.slice(2), opt = (k, d) => { const i = args.indexOf(`--${k}`); return i < 0 ? d : args[i + 1]; };
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -22,17 +23,7 @@ for (const f of readdirSync(dir).filter((f) => f.endsWith('.jsonl') && f.slice(0
   for (const line of readFileSync(join(dir, f), 'utf8').split('\n')) { if (line) try { batches.push(JSON.parse(line)); } catch { /* a torn line */ } }
 }
 
-export function deviceName(d) {
-  const ua = d.ua || '';
-  // Safari 26 on froze the OS version in the user agent (iPhone OS 18_7 on every later iOS): its own Version is the iOS one then
-  const safariV = Number(/Version\/(\d+)/.exec(ua)?.[1] || 0);
-  const os = /iPhone OS ([\d_]+)/.exec(ua)?.[1] ? (safariV >= 26 ? `iOS ${safariV}` : `iOS ${/iPhone OS ([\d_]+)/.exec(ua)[1].replace(/_/g, '.')}`)
-    : /iPad|Macintosh/.test(ua) && d.touch > 1 ? `iPadOS ${/Version\/([\d.]+)/.exec(ua)?.[1] ?? ''}`.trim()
-    : /Android ([\d.]+)/.exec(ua) ? `Android ${/Android ([\d.]+)/.exec(ua)[1]}` : /Mac OS X/.test(ua) ? 'macOS' : /Windows/.test(ua) ? 'Windows' : /Linux/.test(ua) ? 'Linux' : '?';
-  const kind = /iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) || (/Macintosh/.test(ua) && d.touch > 1) ? 'iPad' : d.cls || '';
-  const browser = /CriOS|Chrome\//.test(ua) ? 'Chrome' : /FxiOS|Firefox\//.test(ua) ? 'Firefox' : /Safari\//.test(ua) ? 'Safari' : '?';
-  return `${kind} · ${os} · ${browser}${d.standalone ? ' (app)' : ''} · ${d.gpu || '?'} · ${d.screen?.join('x') ?? '?'}@${d.dpr}x`;
-}
+export { deviceName };   // (shared/device.js: the history's sessions describe their device the same way)
 
 // gameplay samples carry their mode (play / deploy / title; older ones only inGame); a benchmark's are never among them
 const inPlay = (s) => (s.mode ? s.mode === 'play' || s.mode === 'deploy' : s.inGame);

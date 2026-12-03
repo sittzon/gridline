@@ -10,7 +10,7 @@ import { Voices } from './voices.js';
 import { houseDetail } from './houses.js';
 import { selectLights } from './lights.js';
 import { runBench, runStepBench, runReport, runLightTest, measureHere, runWatch, LIGHT_PASSES, LIGHT_ENVS, BENCH_PASSES, SUB_TESTS, SOLDIER_TESTS } from './bench.js';
-import { startTelemetry, telemetryWanted } from './telemetry.js';
+import { startTelemetry, telemetryWanted, deviceFacts } from './telemetry.js';
 import { cssSize } from './layout.js';
 import { Input, CONTROLS } from './input.js';
 import { Net } from './net.js';
@@ -787,6 +787,7 @@ function startRoadJob(hash, bytes) {
 Renderer.roadJob = (m, S) => roadJobs.get(m.hash)?.then((r) => (r && r.S === S ? r.v : null)) ?? null;
 const net = new Net({
   mapArrived: startRoadJob,
+  device: () => deviceFacts({ gpuName: () => (renderer ? gpuName(renderer.gl) : ''), deviceClass }),   // (the play history's sessions: shared/device.js)
   // the first world waits for the shaders (see shadersSettled): the socket and the map download go on meanwhile, the
   // menu stays live, and the renderer then starts without stalling behind the compiles
   mapHold: (hash) => (renderer ? lobbyMapHold(hash) : shadersSettled().then(() => { if (!bootLog.has('shaders compiled')) boot('shaders compiled'); })),

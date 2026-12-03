@@ -25,6 +25,14 @@ function pct(bins, n, p) {
   return bins.length;
 }
 
+// what device this is, as shared/device.js describes one (also sent in C.HELLO for the play history: net.js)
+export function deviceFacts({ gpuName, deviceClass }) {
+  return {
+    ua: navigator.userAgent, gpu: gpuName?.() || '', cls: deviceClass?.() || '', dpr: devicePixelRatio, screen: [screen.width, screen.height],
+    touch: navigator.maxTouchPoints || 0, standalone: matchMedia('(display-mode: standalone)').matches || !!navigator.standalone,
+  };
+}
+
 export function startTelemetry(ctx, { every = 20, sendEvery = 60, seconds = 3 } = {}) {
   const session = [...crypto.getRandomValues(new Uint8Array(8))].map((b) => b.toString(16).padStart(2, '0')).join('');
   const t0 = performance.now();
@@ -70,9 +78,7 @@ export function startTelemetry(ctx, { every = 20, sendEvery = 60, seconds = 3 } 
     return x === 0.5 ? -1 : Math.round(best * 100) / 100;   // (x read, so the loop isn't dropped)
   };
   const device = () => ({
-    ua: navigator.userAgent, gpu: ctx.gpuName(), cls: ctx.deviceClass(), dpr: devicePixelRatio, css: [innerWidth, innerHeight],
-    screen: [screen.width, screen.height], cores: navigator.hardwareConcurrency ?? null, memory: navigator.deviceMemory ?? null,
-    touch: navigator.maxTouchPoints || 0, standalone: matchMedia('(display-mode: standalone)').matches || !!navigator.standalone,
+    ...deviceFacts(ctx), css: [innerWidth, innerHeight], cores: navigator.hardwareConcurrency ?? null, memory: navigator.deviceMemory ?? null,
     refreshMs: Math.round((ctx.gov()?.pacer?.vsync || 0) * 100) / 100, protocol: ctx.protocol, power: power(),
   });
   const takeFrames = () => {

@@ -115,3 +115,34 @@ test('rounds: a crash closes the open round at its checkpoint; the summary split
   assert.deepEqual([x.odd.wins, x.even.wins], [[2, 0], [0, 1]]);
   assert.equal(r.totals.rounds, 4);
 });
+
+test('devices: a session keeps what it was played on, described as the telemetry does; the summary sums them', async () => {
+  const { cleanDevice, deviceName, deviceForm } = await import('../shared/device.js');
+  const { Writer, Reader, readHello, writeJoin, writeLongStr } = await import('../shared/protocol.js');
+  const iphone = { ua: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.1 Mobile/15E148 Safari/604.1', touch: 5, cls: 'phone', standalone: true, gpu: 'Apple GPU', screen: [390, 844], dpr: 3 };
+  const ipad = { ua: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.6 Safari/605.1.15', touch: 5, cls: 'tablet', gpu: 'Apple GPU', screen: [1024, 1366], dpr: 2 };
+  assert.equal(deviceName(cleanDevice(JSON.stringify(iphone))), 'iPhone · iOS 26 · Safari (app) · Apple GPU · 390x844@3x');
+  assert.equal(deviceName(ipad).split(' · ').slice(0, 2).join(' · '), 'iPad · iPadOS 18.6', 'an iPad that says it is a Mac');
+  assert.equal(deviceForm({ ua: ipad.ua, touch: 5 }), 'tablet');
+  assert.equal(cleanDevice('not json'), null); assert.equal(cleanDevice('[]'), null);
+  assert.equal(cleanDevice(JSON.stringify({ ua: 'x'.repeat(5000), gpu: 7, evil: 1 })).ua.length, 400, 'kept to its fields and sizes');
+  // C.HELLO carries it after the join; an old client's hello has none
+  const hello = (dev) => { const w = writeJoin(new Writer(64).u16(119).str('').str('Ada').u8(0), null); if (dev != null) writeLongStr(w, dev); return readHello(new Reader(w.bytes())); };
+  assert.equal(hello(JSON.stringify(iphone)).device, JSON.stringify(iphone));
+  assert.equal(hello(null).device, '');
+
+  const dir = mkdtempSync(join(tmpdir(), 'gl-history-')), clock = { t: T0 };
+  try {
+    const h = createHistory({ dir, now: () => clock.t, log: () => {} });
+    const a = player(1, 'Ada', T0, { device: cleanDevice(iphone) }), b = player(2, 'Bea', T0), m = match(1, [a, b]);
+    h.session('join', a, m); h.session('join', b, m);
+    clock.t = T0 + H; h.session('leave', a, m); h.session('leave', b, m);
+    const [sa, sb] = read(dir);
+    assert.deepEqual([sa.device, sa.form], ['iPhone · iOS 26 · Safari (app) · Apple GPU · 390x844@3x', 'phone']);
+    assert.deepEqual([sb.device, sb.form], [null, null], 'an older client: not known');
+    const r = h.summary({ days: 1 });
+    assert.deepEqual(r.forms.map((f) => [f.key, f.sessions, f.hours]), [['phone', 1, 1], ['unknown', 1, 1]]);
+    assert.equal(r.devices[0].key, 'iPhone · iOS 26 · Safari (app)');
+    assert.equal(r.players.find((p) => p.name === 'Ada').device, sa.device);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

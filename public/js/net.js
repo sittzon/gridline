@@ -27,7 +27,13 @@ export class Net extends Connection {
   }
 
   // ---- the engine's hooks: Gridline's message formats
-  hello() { return writeJoin(new Writer(1200).u8(C.HELLO).u16(PROTOCOL_VERSION).str(this.spectate ? '' : this.token).str(this.name).u8(this.spectate ? 1 : 0), this.join).bytes(); }
+  // (a player's hello says what device it's on, as the telemetry describes it - handlers.device(): the history's sessions)
+  hello() {
+    const w = writeJoin(new Writer(1200).u8(C.HELLO).u16(PROTOCOL_VERSION).str(this.spectate ? '' : this.token).str(this.name).u8(this.spectate ? 1 : 0), this.join);
+    let device = '';
+    if (!this.spectate) try { device = JSON.stringify(this.h.device?.() ?? null); } catch { /* none */ }
+    return writeLongStr(w, device === 'null' ? '' : device).bytes();
+  }
   readWelcome(r) {
     this.loading = false;
     const { hash } = this.offer;
