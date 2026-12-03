@@ -284,7 +284,7 @@ def bake_ao(verts, idx, dist, strength):
 LOD_PREFIX = ('jeep', 'tank', 'heli', 'boat', 'tyre', 'hub', 'rifle', 'launcher', 'mag', 'gun_', 'att_',
               'fort_', 'derrick', 'oil_tank', 'pumpjack', 'pipe_', 'radar', 'radome',
               'gondola', 'cable_',   # (the cable cars: a cabin ~3k triangles, a pylon's sheaves and crosshead ~1k, drawn to 600 m)
-              'apc', 'aa', 'theli', 'emp_', 'plane', 'carrier', 'dam_', 'plant_', 'ref_', 'lp_', 'lr_', 'aw_', 'wt_')   # (the transport plane, the carrier, the dam, the power station, the refinery; the IFV, the mobile AA gun's turret, the transport helicopter, the emplacements)
+              'apc', 'aa', 'theli', 'emp_', 'plane', 'carrier', 'dam_', 'plant_', 'ref_', 'lp_', 'lr_', 'aw_', 'wt_', 'rt_')   # (the transport plane, the carrier, the dam, the power station, the refinery; the IFV, the mobile AA gun's turret, the transport helicopter, the emplacements)
 LOD_RATIO = (0.3, 0.07)
 # props too ('wire' builds its own levels; the renderer picks a prop's level by its size on screen, PROP_LOD_PX): seen from an HQ or a hilltop,
 # 100-140k of a frame's ~185k prop triangles were wire coils, rubble, wrecks, rocks and crates over 120 m off
@@ -4490,6 +4490,42 @@ def build_turbines():
     part('wt_base_yellow', cyl((0, 6.0, 0), (0, 13.6, 0), 2.8, None, 20), cyl((0, 13.6, 0), (0, 14.0, 0), 4.6, None, 20),
          box((3.0, 9.0, 0), (0.4, 9.0, 0.4), 0.0))                                 # (the boat landing's ladder)
 
+def build_telescope():
+    """A radio telescope (shared/telescope.js TELESCOPE). rt_base: the pedestal on its pad (origin the pad's top), a
+    concrete drum 12 m tall with its rail ring, and the control building beside it; rt_mount: the alidade turning on the
+    rail (origin on the azimuth axis at the drum's top), its yoke arms up to the elevation axis 22 m over it, the
+    counterweight and the cabin; rt_dish: the 40 m dish (origin on the elevation axis, its bowl ahead of it facing -Z), its back
+    truss, the four feed legs and the subreflector at the focus; rt_dark: the drum's door and windows, the cabin's."""
+    B, DK = [cyl((0, 0, 0), (0, 12.0, 0), 7.0, 6.4, 32), cyl((0, 11.6, 0), (0, 12.0, 0), 8.2, None, 40)], []
+    B.append(box((17.0, 3.0, 4.0), (12.0, 6.0, 8.0), 0.2)); B.append(box((17.0, 6.2, 4.0), (12.6, 0.4, 8.6), 0.0))
+    DK.append(box((0, 1.4, -6.75), (1.6, 2.8, 0.2), 0.0, rot=None))
+    for x in (13.0, 16.0, 19.0, 22.0): DK.append(box((x, 4.0, -0.02), (1.6, 1.2, 0.1), 0.0))
+    part('rt_base', *B)
+    M = [box((0, 0.8, 0), (16.0, 1.6, 12.0), 0.1)]
+    for x in (-9.0, 9.0):                                                          # the yoke arms: an A of two legs each side
+        for z in (-4.5, 4.5): M.append(cyl((x, 1.6, z), (x, 22.0, 0), 0.7, 0.5, 10))
+        M.append(box((x, 22.0, 0), (1.8, 2.4, 2.4), 0.1))                         # the bearing
+    M.append(box((0, 4.0, 5.2), (6.0, 5.0, 3.0), 0.15))                            # the cabin
+    DK.append(box((0, 4.6, 6.75), (4.0, 1.2, 0.1), 0.0))
+    part('rt_mount', *M)
+    # the dish: a paraboloid (f 16 m) out to 20 m, its vertex 6 m ahead of the axis (clear of the yoke), walled 0.3 m
+    f, V = 16.0, -6.0
+    prof = [(r, V - r * r / (4 * f)) for r in [0.01, 3, 6, 9, 12, 15, 18, 20]]
+    bowl = loft([ring((0, 0, z), r, r, 2.0, 40, 'z') for r, z in prof], False, False, name='bowl')
+    bowl = solidify(bowl, 0.3)
+    Dd = [bowl, cyl((0, 0, V), (0, 0, V + 4.0), 3.5, 2.0, 16)]                     # the back hub, back to the axis
+    for k in range(8):                                                             # the back truss: ribs from the hub to the rim's back
+        a = k / 8 * math.tau; c, sn = math.cos(a), math.sin(a)
+        Dd.append(cyl((c * 3.0, sn * 3.0, V + 3.0), (c * 19.5, sn * 19.5, V - 20 * 20 / (4 * f) + 0.4), 0.25, None, 6))
+    Dd.append(cyl((-8.6, 0, 0), (8.6, 0, 0), 0.6, None, 10))                       # the elevation axle
+    for x in (-8.0, 8.0): Dd.append(cyl((x, 0, 0), (x * 0.25, 0, V + 3.0), 0.5, None, 8))   # its arms to the hub
+    for k in range(4):                                                             # the feed legs to the focus, the subreflector
+        a = k / 4 * math.tau + 0.785; Dd.append(cyl((math.cos(a) * 17.0, math.sin(a) * 17.0, V - 17 * 17 / (4 * f) - 0.2), (0, 0, V - f + 0.6), 0.22, None, 6))
+    Dd.append(cyl((0, 0, V - f + 0.8), (0, 0, V - f - 0.6), 1.8, 0.6, 16))
+    part('rt_dish', *Dd)
+    part('rt_dark', *DK)
+    AO['rt_base'] = (2.0, 0.3)
+
 LP_FOOT = 2.0   # the launch site's parts' origins: their foundation's foot, this far under the lowest ground beneath (shared/rocket.js)
 
 def build_launchpad():
@@ -4871,7 +4907,7 @@ BUILDERS = [build_head, build_scarf, build_helmet, build_torso, build_vest, buil
             build_tank, build_wheels, build_jeep, build_heli, build_jeep_b, build_tank_b, build_heli_b,
             build_props, build_oilfield, build_radar, build_cablecar, build_station, build_fort, build_boat,
             build_signature_levels,
-            build_apc, build_apc_b, build_aa, build_aa_b, build_transport, build_transport_b, build_emplacements, build_plane, build_carrier, build_dam, build_plant, build_refinery, build_launchpad, build_airliner, build_turbines]
+            build_apc, build_apc_b, build_aa, build_aa_b, build_transport, build_transport_b, build_emplacements, build_plane, build_carrier, build_dam, build_plant, build_refinery, build_launchpad, build_airliner, build_turbines, build_telescope]
 BUILDERS_ARG = argv[argv.index('--builders') + 1] if '--builders' in argv else None
 KEEP = argv[argv.index('--keep') + 1] if '--keep' in argv else None
 INDEX = argv[argv.index('--index') + 1] if '--index' in argv else None
@@ -4928,6 +4964,8 @@ elif ONLY == 'plant':    # the power station's towers, hall and chimney
     build_plant()
 elif ONLY == 'refinery': # the refinery's columns, spheres, tanks, racks, heater and flare
     build_refinery()
+elif ONLY == 'telescope': # the radio telescope: pedestal, mount, dish
+    build_telescope()
 elif ONLY == 'turbine':  # the wind turbine: tower, nacelle, hub, blade, offshore base
     build_turbines()
 elif ONLY == 'airliner': # the crashed airliner's pieces
@@ -5055,6 +5093,9 @@ if PREVIEW:
                         _r('ref_tank', (0.8, 0.78, 0.72, 1), 82, -20), _r('ref_tank_gear', (0.25, 0.25, 0.25, 1), 82, -20), _r('ref_tank', (0.8, 0.78, 0.72, 1), 82, 22, 0.75), _r('ref_tank_gear', (0.25, 0.25, 0.25, 1), 82, 22, 0.75)] + \
                        [_r(n, c, x, 0) for x in (-40, -20, 0, 20, 40) for n, c in (('ref_rack', (0.36, 0.25, 0.18, 1)), ('ref_pipes', (0.5, 0.5, 0.48, 1)))] + \
                        [_r('ref_heater', (0.55, 0.52, 0.48, 1), -24, -26), _r('ref_flare', (0.6, 0.6, 0.58, 1), -128, -36), _r('ref_flare_bands', (0.7, 0.12, 0.1, 1), -128, -36)]
+    SETS['telescope'] = [('rt_base', (0.66, 0.64, 0.6, 1), Matrix.Identity(4)), ('rt_dark', (0.1, 0.1, 0.1, 1), Matrix.Identity(4)),
+                         ('rt_mount', (0.9, 0.9, 0.88, 1), Matrix.Translation((0, 12, 0)) @ Matrix.Rotation(0.6, 4, 'Y')),
+                         ('rt_dish', (0.93, 0.93, 0.92, 1), Matrix.Translation((0, 34, 0)) @ Matrix.Rotation(0.6, 4, 'Y') @ Matrix.Rotation(0.6, 4, 'X'))]
     _T = lambda n, c, M: (n, c, M)
     SETS['turbine'] = [_T('wt_tower', (0.9, 0.9, 0.9, 1), Matrix.Translation((0, 14, 0))), _T('wt_nacelle', (0.9, 0.9, 0.9, 1), Matrix.Translation((0, 94, 0))),
                        _T('wt_hub', (0.9, 0.9, 0.9, 1), Matrix.Translation((0, 95.9, -4.2)))] + \

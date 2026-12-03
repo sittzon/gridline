@@ -4,6 +4,7 @@ import { cylMatrix, REFINERY } from '/shared/refinery.js';
 import { ROCKET, launchPath } from '/shared/rocket.js';
 import { WRECK } from '/shared/wreck.js';
 import { TURBINES } from '/shared/turbines.js';
+import { TELESCOPE } from '/shared/telescope.js';
 import { BOX_STRIDE, MAT, SHAPE, MESH } from './renderer.js';
 import { rifleMagazineDrop, PRIMARIES, WEAPONS, primaryWith } from '/shared/constants.js';
 import { mat4 } from '/fieldkit/core/math.js';
@@ -1860,4 +1861,23 @@ export function writeTurbine(w, t, lod, yaw, spin, lamp) {
     mat4.compose(wtM, hx, foot + H + 1.9, hz, yaw, 0, spin + k * 2.0944, 1, 1, 1);
     w.box(wtM, 0, 0, 0, 1, 1, 1, WT_WHITE, MAT.PAINT, lm('wt_blade'), 0, 0, -1.1);
   }
+}
+
+// The alpine maps' radio telescope (shared/telescope.js; build_telescope in build_models.py): its pad and pedestal, the
+// mount turned to az, the dish tipped up el about its axis. S: telescopeSite's
+const RT_CONC = [0.64, 0.62, 0.58], RT_WHITE = [0.9, 0.9, 0.88], RT_DARK = [0.09, 0.09, 0.1], rtM = mat4.create();
+export function writeTelescope(w, S, lod, az, el, lamp) {
+  LODK = lod; FAR = lod >= 2;
+  if (MESH.rt_base === undefined) return;
+  const T = TELESCOPE;
+  w.box(cylMatrix(rfM, S.x, S.foot, S.z, S.x, S.y, S.z, T.r), 0, 0, 0, 1, 1, 1, RT_CONC, MAT.CONCRETE, CYL, 0, 0, LANDMARK);   // (its pad, down to the lowest ground under it)
+  mat4.compose(rtM, S.x, S.y, S.z, 0, 0, 0, 1, 1, 1);
+  w.box(rtM, 0, 0, 0, 1, 1, 1, RT_CONC, MAT.CONCRETE, lm('rt_base'), 0, 0, LANDMARK);
+  if (!FAR) w.box(rtM, 0, 0, 0, 1, 1, 1, RT_DARK, MAT.METAL, MESH.rt_dark, 0, 0, LANDMARK);
+  mat4.compose(rtM, S.x, S.y + 12, S.z, az, 0, 0, 1, 1, 1);
+  w.box(rtM, 0, 0, 0, 1, 1, 1, RT_WHITE, MAT.PAINT, lm('rt_mount'), 0, 0, -1.15);
+  if (lamp) w.box(rtM, 0, 7.0, 5.2, 0.5, 0.5, 0.5, PL_LAMP, MAT.EMISSIVE, SPH);
+  mat4.compose(rtM, S.x, S.y + T.axis, S.z, az, el, 0, 1, 1, 1);
+  w.box(rtM, 0, 0, 0, 1, 1, 1, RT_WHITE, MAT.PAINT, lm('rt_dish'), 0, 0, -1.1);
+  if (lamp) w.box(rtM, 0, 0, -16.2, 0.5, 0.5, 0.5, PL_LAMP, MAT.EMISSIVE, SPH);   // (at the focus)
 }

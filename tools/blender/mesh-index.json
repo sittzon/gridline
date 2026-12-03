@@ -614,5 +614,20 @@
    "wt_tower_l1",
    "wt_tower_l2"
   ]
+ },
+ "build_telescope": {
+  "secs": 2,
+  "meshes": [
+   "rt_base",
+   "rt_base_l1",
+   "rt_base_l2",
+   "rt_dark",
+   "rt_dish",
+   "rt_dish_l1",
+   "rt_dish_l2",
+   "rt_mount",
+   "rt_mount_l1",
+   "rt_mount_l2"
+  ]
  }
 }
