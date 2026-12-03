@@ -345,7 +345,8 @@ export class Effects {
     }
   }
   // the desert's rocket (main.js drawRocket): boil-off venting off its upper stage while it stands, drifting downwind
-  vent(x, y, z, wx, wz) {
+  vent(x, y, z, wx, wz, smoke = false) {   // (smoke: a wreck's grey wisp, rising, instead)
+    if (smoke) { this.spawn({ x, y, z, vx: wx * 0.4 + rnd(-0.3, 0.3), vy: rnd(0.8, 1.6), vz: wz * 0.4 + rnd(-0.3, 0.3), type: P_TYPE.SMOKE, s0: 0.8, s1: rnd(4, 7), life: rnd(5, 8), c0: [0.25, 0.24, 0.23], c1: [0.45, 0.44, 0.43], a: 0.35, drag: 0.3, fadeIn: 0.15 }); return; }
     this.spawn({ x, y, z, vx: wx * 0.5 + rnd(0.4, 1.2), vy: rnd(-0.6, 0.2), vz: wz * 0.5 + rnd(-0.4, 0.4), type: P_TYPE.SMOKE, s0: 0.8, s1: rnd(5, 8), life: rnd(2.5, 4), c0: [0.95, 0.96, 0.97], a: 0.5, drag: 0.6, fadeIn: 0.1 });
   }
   // its exhaust at launch: dust and steam billowing out of the flame trench and rolling off the pad (k: size)

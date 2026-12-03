@@ -284,7 +284,7 @@ def bake_ao(verts, idx, dist, strength):
 LOD_PREFIX = ('jeep', 'tank', 'heli', 'boat', 'tyre', 'hub', 'rifle', 'launcher', 'mag', 'gun_', 'att_',
               'fort_', 'derrick', 'oil_tank', 'pumpjack', 'pipe_', 'radar', 'radome',
               'gondola', 'cable_',   # (the cable cars: a cabin ~3k triangles, a pylon's sheaves and crosshead ~1k, drawn to 600 m)
-              'apc', 'aa', 'theli', 'emp_', 'plane', 'carrier', 'dam_', 'plant_', 'ref_', 'lp_', 'lr_')   # (the transport plane, the carrier, the dam, the power station, the refinery; the IFV, the mobile AA gun's turret, the transport helicopter, the emplacements)
+              'apc', 'aa', 'theli', 'emp_', 'plane', 'carrier', 'dam_', 'plant_', 'ref_', 'lp_', 'lr_', 'aw_')   # (the transport plane, the carrier, the dam, the power station, the refinery; the IFV, the mobile AA gun's turret, the transport helicopter, the emplacements)
 LOD_RATIO = (0.3, 0.07)
 # props too ('wire' builds its own levels; the renderer picks a prop's level by its size on screen, PROP_LOD_PX): seen from an HQ or a hilltop,
 # 100-140k of a frame's ~185k prop triangles were wire coils, rubble, wrecks, rocks and crates over 120 m off
@@ -4395,6 +4395,70 @@ def build_refinery():
     Fl.append(cyl((0, F + 73.5, 0), (0, F + 75.0, 0), 1.25, 1.35, 14))         # the tip
     part('ref_flare', *Fl); part('ref_flare_bands', *FB)
 
+def build_airliner():
+    """A crashed airliner inside the combat area (shared/wreck.js WRECK): each piece's origin on the ground at its end
+    toward the tail (u 0 = x 0), its length along +X, the fuselage's axis R - sink (1.4 m) up, sunk into its furrow.
+    aw_aft: the open aft section (14 m), both ends torn; aw_fwd: the forward section (19 m) torn at its back, its nose
+    closed (to 23.5 m); aw_tail: the tail cone (10 m, torn at +X) with its fin and tailplanes; their _dark: the window
+    rows, the cockpit's glazing, and the cabin floors; aw_paint: the livery's stripe and the fin.
+    aw_wing: a wing torn off at its root (+V toward its root: the origin at its trailing edge's root corner, the span to
+    -Z), lying flat; aw_engine: an engine thrown clear (4 m along X, its middle at the origin), aw_engine_dark: its fan."""
+    R, AX = 2.0, 1.4                                                               # the fuselage's radius and axis height
+    rnd = random.Random(1904)
+    def shell(x0, x1, torn0, torn1, n=40, rings=8, r0=R, r1=R, ax1=AX):
+        # an open tube along X, its ends torn (jagged), walled 0.14 m (solidify) so its inside shows
+        rs = []
+        for k in range(rings + 1):
+            f = k / rings; x = x0 + (x1 - x0) * f; r = r0 + (r1 - r0) * f; ay = AX + (ax1 - AX) * f
+            pts = ring((x, ay, 0), r, r, 2.0, n, 'x')
+            if (k == 0 and torn0) or (k == rings and torn1):
+                sgn = 1 if k == 0 else -1
+                pts = [(px + sgn * rnd.uniform(0.0, 1.3), ay + (py - ay) * rnd.uniform(0.9, 1.0), pz * rnd.uniform(0.9, 1.0)) for px, py, pz in pts]
+            rs.append(pts)
+        ob = loft(rs, False, False, sharp=None, name='shell')
+        me = ob.data
+        for poly in me.polygons:                                                   # facing out (an open loft can settle either way)
+            c = poly.center; radial = Vector((0, c.y - AX, c.z))
+            if poly.normal.dot(radial) < 0: poly.flip()
+        me.update()
+        return solidify(ob, 0.14)
+    def windows(x0, x1, dark, y=AX + 0.45):
+        for x in [x0 + 0.9 + 0.55 * k for k in range(int((x1 - x0 - 1.8) / 0.55))]:
+            if rnd.random() < 0.12: continue                                        # (a few gone dark with the rest: shutters down)
+            for z in (-1, 1): dark.append(box((x, y, z * (R - 0.02)), (0.24, 0.36, 0.06), 0.0))
+    def floor(x0, x1, dark): dark.append(box(((x0 + x1) / 2, 0.25, 0), (x1 - x0 - 0.6, 0.2, 2 * R - 0.9), 0.0))
+    def stripe(x0, x1, paint, r=R):
+        for z in (-1, 1): paint.append(box(((x0 + x1) / 2, AX - 0.35, z * (r + 0.005)), (x1 - x0 - 1.0, 0.32, 0.04), 0.0))
+    # the aft section: torn both ends
+    A, AD, AP = [shell(0.0, 14.0, True, True)], [], []
+    windows(0.0, 14.0, AD); floor(0.0, 14.0, AD); stripe(0.0, 14.0, AP)
+    part('aw_aft', *A); part('aw_aft_dark', *AD)
+    # the forward section: torn at its back, the nose closed, the cockpit's glazing
+    F_, FD, FP = [shell(0.0, 19.0, True, False)], [], []
+    F_.append(at(lathe([(R, 0.0), (R * 0.97, 1.6), (R * 0.85, 3.0), (R * 0.55, 4.0), (R * 0.15, 4.45), (0.0, 4.5)], 40, name='nose'), Matrix.Translation((19.0, AX, 0)) @ Matrix.Rotation(-math.pi / 2, 4, 'Z')))   # (the lathe's Y onto +X)
+    windows(0.0, 18.0, FD); floor(0.0, 19.0, FD); stripe(0.0, 19.0, FP)
+    for z in (-1, 1): FD.append(box((20.6, AX + 0.75, z * 0.8), (1.2, 0.45, 0.9), 0.0, rot=rot_y(z * 0.35)))   # the cockpit's glazing
+    part('aw_fwd', *F_); part('aw_fwd_dark', *FD)
+    # the tail: the cone narrowing to its tip at x 0, torn at +X; the fin and tailplanes
+    T, TD, TP = [shell(10.0, 0.0, True, False, 36, 8, R, 0.55, AX + 0.8)], [], []
+    T.append(cyl((0.0, AX + 0.8, 0), (-0.9, AX + 0.9, 0), 0.55, 0.12, 16))                      # its tip
+    TP.append(at(box((0, 0, 0), (4.2, 6.8, 0.3), 0.0, fn=lambda x, y, z: (x * (1 - (y + 0.5) * 0.45) + (y + 0.5) * 0.5, y, z)), Matrix.Translation((2.2, AX + 1.2 + 3.4, 0))))   # the fin, swept, in the livery
+    for z in (-1, 1): T.append(at(box((0, 0, 0), (2.6, 0.22, 4.2), 0.0, fn=lambda x, y, z_: (x * (1 - abs(z_ * 2 - z) * 0.0) , y, z_)), Matrix.Translation((1.6, AX + 0.9, z * 2.6))))   # the tailplanes
+    floor(4.0, 10.0, TD)
+    part('aw_tail', *T)
+    part('aw_aft_paint', *AP); part('aw_fwd_paint', *FP)
+    part('aw_tail_paint', *TP); part('aw_tail_dark', *TD)
+    # the wing: tapered from a 7 m root chord to a 2.6 m tip over 14 m of span, its root torn; flaps hanging
+    Wg = [at(box((0, 0, 0), (7.0, 0.6, 14.0), 0.0, fn=lambda x, y, z: (x * (1 - (0.5 - z) * 0.63) - (0.5 - z) * 0.3, y * (1 - (0.5 - z) * 0.5), z)), Matrix.Translation((3.5, 0.35, -7.0)))]
+    Wg.append(at(box((0, 0, 0), (1.2, 0.12, 5.0), 0.0), Matrix.Translation((-0.4, 0.2, -4.0)) @ Matrix.Rotation(0.4, 4, 'Z')))   # a flap hanging off
+    part('aw_wing', *Wg)
+    # the engine: its nacelle, the fan behind the intake
+    E, ED = [cyl((-2.0, 1.25, 0), (2.0, 1.25, 0), 1.25, 1.0, 28)], []
+    E.append(cyl((-2.0, 1.25, 0), (-1.6, 1.25, 0), 1.32, 1.25, 28))
+    ED.append(cyl((-1.75, 1.25, 0), (-1.7, 1.25, 0), 1.12, None, 28)); ED.append(cyl((2.0, 1.25, 0), (2.4, 1.25, 0), 0.6, 0.3, 16))
+    part('aw_engine', *E); part('aw_engine_dark', *ED)
+    for n in ('aw_aft', 'aw_fwd', 'aw_tail'): AO[n] = (2.0, 0.3)
+
 LP_FOOT = 2.0   # the launch site's parts' origins: their foundation's foot, this far under the lowest ground beneath (shared/rocket.js)
 
 def build_launchpad():
@@ -4776,7 +4840,7 @@ BUILDERS = [build_head, build_scarf, build_helmet, build_torso, build_vest, buil
             build_tank, build_wheels, build_jeep, build_heli, build_jeep_b, build_tank_b, build_heli_b,
             build_props, build_oilfield, build_radar, build_cablecar, build_station, build_fort, build_boat,
             build_signature_levels,
-            build_apc, build_apc_b, build_aa, build_aa_b, build_transport, build_transport_b, build_emplacements, build_plane, build_carrier, build_dam, build_plant, build_refinery, build_launchpad]
+            build_apc, build_apc_b, build_aa, build_aa_b, build_transport, build_transport_b, build_emplacements, build_plane, build_carrier, build_dam, build_plant, build_refinery, build_launchpad, build_airliner]
 BUILDERS_ARG = argv[argv.index('--builders') + 1] if '--builders' in argv else None
 KEEP = argv[argv.index('--keep') + 1] if '--keep' in argv else None
 INDEX = argv[argv.index('--index') + 1] if '--index' in argv else None
@@ -4833,6 +4897,8 @@ elif ONLY == 'plant':    # the power station's towers, hall and chimney
     build_plant()
 elif ONLY == 'refinery': # the refinery's columns, spheres, tanks, racks, heater and flare
     build_refinery()
+elif ONLY == 'airliner': # the crashed airliner's pieces
+    build_airliner()
 elif ONLY == 'launch':   # the launch pad, its tower and swing arm, the rocket and its boosters, a mast, the blockhouse
     build_launchpad()
 elif BUILDERS_ARG or INDEX:   # some builders alone (tools/blender/model.js: one mesh rebuilt), or the index of what each makes
@@ -4956,6 +5022,11 @@ if PREVIEW:
                         _r('ref_tank', (0.8, 0.78, 0.72, 1), 82, -20), _r('ref_tank_gear', (0.25, 0.25, 0.25, 1), 82, -20), _r('ref_tank', (0.8, 0.78, 0.72, 1), 82, 22, 0.75), _r('ref_tank_gear', (0.25, 0.25, 0.25, 1), 82, 22, 0.75)] + \
                        [_r(n, c, x, 0) for x in (-40, -20, 0, 20, 40) for n, c in (('ref_rack', (0.36, 0.25, 0.18, 1)), ('ref_pipes', (0.5, 0.5, 0.48, 1)))] + \
                        [_r('ref_heater', (0.55, 0.52, 0.48, 1), -24, -26), _r('ref_flare', (0.6, 0.6, 0.58, 1), -128, -36), _r('ref_flare_bands', (0.7, 0.12, 0.1, 1), -128, -36)]
+    W_ = lambda n, c, x, z, yaw=0.0: (n, c, Matrix.Translation((x, -0.6, z)) @ Matrix.Rotation(yaw, 4, 'Y'))
+    SETS['airliner'] = [W_(n, c, 0, 1.4) for n, c in (('aw_tail', (0.92, 0.92, 0.9, 1)), ('aw_tail_dark', (0.1, 0.1, 0.1, 1)), ('aw_tail_paint', (0.12, 0.3, 0.55, 1)))] + \
+                       [W_(n, c, 12, 0) for n, c in (('aw_aft', (0.92, 0.92, 0.9, 1)), ('aw_aft_dark', (0.1, 0.1, 0.1, 1)), ('aw_aft_paint', (0.12, 0.3, 0.55, 1)))] + \
+                       [W_(n, c, 35, -1.2) for n, c in (('aw_fwd', (0.92, 0.92, 0.9, 1)), ('aw_fwd_dark', (0.1, 0.1, 0.1, 1)), ('aw_fwd_paint', (0.12, 0.3, 0.55, 1)))] + \
+                       [W_('aw_wing', (0.75, 0.76, 0.78, 1), 26, -3), W_('aw_engine', (0.85, 0.85, 0.84, 1), 45, 8), W_('aw_engine_dark', (0.1, 0.1, 0.1, 1), 45, 8)]
     _L = lambda n, c, x, y, z, M=None: (n, c, Matrix.Translation((x, y, z)) @ (M or Matrix.Identity(4)))
     SETS['launch'] = [_L('lp_pad', (0.66, 0.63, 0.58, 1), 0, 0, 0), _L('lp_pad_dark', (0.15, 0.14, 0.13, 1), 0, 0, 0),
                       _L('lp_tower', (0.62, 0.2, 0.12, 1), 17, 0, 0)] + \

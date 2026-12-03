@@ -2,6 +2,7 @@
 // spheres, capsules, domes; optionally tapered), with walk/crouch/aim/death animation and 2-bone arm IK.
 import { cylMatrix, REFINERY } from '/shared/refinery.js';
 import { ROCKET, launchPath } from '/shared/rocket.js';
+import { WRECK } from '/shared/wreck.js';
 import { BOX_STRIDE, MAT, SHAPE, MESH } from './renderer.js';
 import { rifleMagazineDrop, PRIMARIES, WEAPONS, primaryWith } from '/shared/constants.js';
 import { mat4 } from '/fieldkit/core/math.js';
@@ -1815,4 +1816,21 @@ export function writeRocket(w, Q, lod, lights, blink, t = null, flick = 1) {
   rocketOut.nozzle[0] = x + lpM[4] * -1; rocketOut.nozzle[1] = y + lpM[5] * -1; rocketOut.nozzle[2] = z + lpM[6] * -1;
   rocketOut.dir[0] = lpM[4]; rocketOut.dir[1] = lpM[5]; rocketOut.dir[2] = lpM[6]; rocketOut.up = up;
   return rocketOut;
+}
+
+// The crashed airliner (shared/wreck.js; build_airliner in build_models.py): each piece at its place along the furrow,
+// on the lowest ground under it. Q: wreckSite's
+const AW_WHITE = [0.86, 0.86, 0.84], AW_DARK = [0.08, 0.08, 0.09], AW_LIVERY = [0.12, 0.28, 0.52], AW_WING = [0.7, 0.71, 0.73];
+export function writeWreck(w, Q, lod) {
+  LODK = lod; FAR = lod >= 2;
+  if (MESH.aw_aft === undefined) return;
+  const W = WRECK, piece = (u, v, y, list) => {
+    mat4.compose(dM, Q.x + Q.c * u + Q.s * v, y, Q.z - Q.s * u + Q.c * v, Q.yaw, 0, 0, 1, 1, 1);
+    for (const [name, col, mat, wear, lv] of list) if (MESH[name] !== undefined) w.box(dM, 0, 0, 0, 1, 1, 1, col, mat, lv ? lm(name) : MESH[name], 0, 0, wear);
+  };
+  piece(W.tail[0], W.tail[2], Q.y.tail, [['aw_tail', AW_WHITE, MAT.PAINT, 0.45, 1], ['aw_tail_paint', AW_LIVERY, MAT.PAINT, 0.4], ['aw_tail_dark', AW_DARK, MAT.METAL, 0]]);
+  piece(W.aft[0], W.aft[2], Q.y.aft, [['aw_aft', AW_WHITE, MAT.PAINT, 0.45, 1], ['aw_aft_dark', AW_DARK, MAT.METAL, 0, 1], ['aw_aft_paint', AW_LIVERY, MAT.PAINT, 0.4]]);
+  piece(W.fwd[0], W.fwd[2], Q.y.fwd, [['aw_fwd', AW_WHITE, MAT.PAINT, 0.45, 1], ['aw_fwd_dark', AW_DARK, MAT.METAL, 0, 1], ['aw_fwd_paint', AW_LIVERY, MAT.PAINT, 0.4]]);
+  piece(W.wing[0], W.wing[3], Q.y.wing, [['aw_wing', AW_WING, MAT.PAINT, 0.5]]);
+  piece(W.engine[0], W.engine[1], Q.y.engine, [['aw_engine', AW_WHITE, MAT.PAINT, 0.5, 1], ['aw_engine_dark', AW_DARK, MAT.METAL, 0, 1]]);
 }

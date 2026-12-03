@@ -562,5 +562,36 @@
    "lp_bunker_l1",
    "lp_bunker_l2"
   ]
+ },
+ "build_airliner": {
+  "secs": 3,
+  "meshes": [
+   "aw_aft",
+   "aw_aft_dark",
+   "aw_aft_dark_l1",
+   "aw_aft_dark_l2",
+   "aw_aft_l1",
+   "aw_aft_l2",
+   "aw_aft_paint",
+   "aw_engine",
+   "aw_engine_dark",
+   "aw_engine_dark_l1",
+   "aw_engine_dark_l2",
+   "aw_engine_l1",
+   "aw_engine_l2",
+   "aw_fwd",
+   "aw_fwd_dark",
+   "aw_fwd_dark_l1",
+   "aw_fwd_dark_l2",
+   "aw_fwd_l1",
+   "aw_fwd_l2",
+   "aw_fwd_paint",
+   "aw_tail",
+   "aw_tail_dark",
+   "aw_tail_l1",
+   "aw_tail_l2",
+   "aw_tail_paint",
+   "aw_wing"
+  ]
  }
 }

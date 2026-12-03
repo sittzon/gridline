@@ -229,7 +229,9 @@ const SHOW_LOOK = [[/^plane_(body|ramp|door)$/, [0.19, 0.21, 0.15], MAT.ARMOR], 
   [/^ref_flare_bands$/, [0.62, 0.1, 0.08], MAT.PAINT, 0.3], [/^ref_.*_(gear|legs)$/, [0.18, 0.18, 0.18], MAT.PAINT, 0.6],
   [/^lp_(pad|bunker)$/, [0.66, 0.63, 0.58], MAT.CONCRETE], [/^lp_pad_dark$/, [0.14, 0.13, 0.12], MAT.METAL], [/^lp_tower$/, [0.62, 0.22, 0.13], MAT.PAINT, 0.45],
   [/^lp_arm$/, [0.55, 0.55, 0.55], MAT.PAINT, 0.3], [/^lp_mast$/, [0.62, 0.63, 0.62], MAT.PAINT, 0.5], [/^lr_(body|booster)$/, [0.9, 0.9, 0.88], MAT.PAINT, 0.08],
-  [/^lr_(dark|booster_dark)$/, [0.09, 0.09, 0.09], MAT.PAINT, 0.1]];
+  [/^lr_(dark|booster_dark)$/, [0.09, 0.09, 0.09], MAT.PAINT, 0.1],
+  [/^aw_(tail|aft|fwd|engine)$/, [0.86, 0.86, 0.84], MAT.PAINT, 0.45], [/^aw_.*paint$/, [0.12, 0.28, 0.52], MAT.PAINT, 0.4], [/^aw_wing$/, [0.7, 0.71, 0.73], MAT.PAINT, 0.5],
+  [/^aw_.*dark$/, [0.08, 0.08, 0.09], MAT.METAL]];
 function meshCol(name, base) {
   const look = PROP_LOOK[base];
   if (look) {

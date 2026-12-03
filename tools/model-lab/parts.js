@@ -39,6 +39,10 @@ Object.assign(PLANE_AT, { lp_pad: [0, 0, 0, 0, 0, 0], lp_pad_dark: [0, 0, 0, 0, 
 const LP_BOOST = [0, 1, 2, 3].map((k) => { const a = (k + 0.5) / 4 * Math.PI * 2; return [Math.cos(a) * 2.85, LP_DECK, Math.sin(a) * 2.85, 0, 0, 0]; });
 PLANE_AT.lr_booster = PLANE_AT.lr_booster_dark = LP_BOOST[0];
 const LP_EXTRA = { lp_arm: [LP_ARM(38)], lr_booster: LP_BOOST.slice(1), lr_booster_dark: LP_BOOST.slice(1), lp_mast: [[36, 0, -32, 0, 0, 0], [-36, 0, 32, 0, 0, 0], [36, 0, 32, 0, 0, 0]] };
+// the crashed airliner (models.js writeWreck, shared/wreck.js WRECK): its pieces along the furrow, as it lies
+const AW = (u, v) => [u, -0.6, v, 0, 0, 0];
+Object.assign(PLANE_AT, { aw_tail: AW(0, 1.4), aw_tail_dark: AW(0, 1.4), aw_tail_paint: AW(0, 1.4), aw_aft: AW(12, 0), aw_aft_dark: AW(12, 0), aw_aft_paint: AW(12, 0),
+  aw_fwd: AW(35, -1.2), aw_fwd_dark: AW(35, -1.2), aw_fwd_paint: AW(35, -1.2), aw_wing: AW(26, -3), aw_engine: AW(45, 8), aw_engine_dark: AW(45, 8) });
 // more copies of a part, where the game draws it more than once: [[x, y, z, yaw, pitch, roll], ...]
 export const PART_EXTRA = { ...RF_EXTRA, ...LP_EXTRA, plant_tower: [TOWER_B], plant_tower_dark: [TOWER_B], dam_block: DAM_WALL.slice(1), dam_crest: DAM_WALL.slice(1), dam_road: [...DAM_WALL.slice(1), [0, 0, 0, 0, 0, 0]], plane_prop: [[-5, 1.32, -6.7, 0, 0, 0.7], [5, 1.32, -6.7, 0, 0, 1.4], [10, 1.32, -6.7, 0, 0, 2.1]] };
 export const partAt = (name) => PLANE_AT[name] || (name === 'mag' || name === 'mag_round' ? RIFLE_MAG : name === 'gun_pistol_mag' ? [0, -0.04, 0.062, 0, -0.3, 0]

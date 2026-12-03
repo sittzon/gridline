@@ -2,7 +2,7 @@
 import { Renderer, startShaders, shadersSettled, fxBase, timePrograms, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK, PAD_KIND, QUALITY, withRelief, titlePreset, renderSize, deviceClass, resScale } from './renderer.js';
 import { Effects, LEAF, LEAF_COLS } from './particles.js';
 import { streamMeshes } from '/fieldkit/assets/meshes.js';
-import { RELOAD_KEYS, ShapeWriter, takePennants, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR, writePlane, PLANE, writeCarrier, writeCarrierJet, writeDam, writePlant, writeRefinery, writeRocket } from './models.js';
+import { RELOAD_KEYS, ShapeWriter, takePennants, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR, writePlane, PLANE, writeCarrier, writeCarrierJet, writeDam, writePlant, writeRefinery, writeRocket, writeWreck } from './models.js';
 import { loadCharacters, Rig, animate, armIK, footIK, writePalette, bonePos, boneMat, WHEEL_GRIP, FP_GRIP } from './characters.js';
 import { faceOf, faceCfg, lookFrame, faceEvent } from './faces.js';
 import { Audio } from './audio.js';
@@ -45,6 +45,7 @@ import { damCovers, lakeStrips, DAM } from '/shared/dam.js';
 import { plantCovers } from '/shared/plant.js';
 import { refineryCovers } from '/shared/refinery.js';
 import { rocketCovers, ROCKET } from '/shared/rocket.js';
+import { wreckPieces, wreckCovers, WRECK } from '/shared/wreck.js';
 import { decodeMap } from '/shared/mapfile.js';
 import { CpuDetail, soldierPoseDue } from './detail.js';
 import { gpuStepsFor, uselessSteps } from './quality-steps.js';
@@ -928,6 +929,13 @@ const net = new Net({
 });
 
 function depotPads() {
+  // the crashed airliner (shared/wreck.js): the furrow it ploughed churned and scorched, and no grass up through its pieces
+  const W = map.wreck;
+  if (W) {
+    const ang = Math.atan2(-W.s, W.c), pt = (u, v) => [W.x + W.c * u + W.s * v, W.z - W.s * u + W.c * v];
+    { const [x, z] = pt(30, -1); renderer.splat(x, z, 40, 7, ang, 0, 0.35, 0.9); }   // (the furrow, from short of the tail on past the nose)
+    for (const [, u0, u1, v0, v1] of wreckPieces()) { const [x, z] = pt((u0 + u1) / 2, (v0 + v1) / 2); renderer.splat(x, z, (u1 - u0) / 2 + 1.5, (v1 - v0) / 2 + 1.5, ang, 0.9, 0.6, 1); }
+  }
   for (const sp of map.vehicleSpawns) if (sp.type !== VT.GONDOLA && !sp.field) renderer.splat(sp.x, sp.z, PAD_KIND[sp.type] === 2 ? 5.8 : PAD_KIND[sp.type] === 0 ? 5.5 : 4.1, PAD_KIND[sp.type] === 2 ? 5.8 : PAD_KIND[sp.type] === 0 ? 3.8 : 2.9, 0, 0, 0, 0.8);   // depots face along x   // no grass on the pads (drawn by the terrain shader)
   for (const c of map.ammo) renderer.splat(c.x, c.z, 3.2, 3.2, 0, 0, 0, 0.75);
   for (const w of map.wires || []) renderer.splat(w.x, w.z, 2.9, 1.8, Math.atan2(w.uz, w.ux), 0, 0, 0.8);   // trampled strip: wire you can see before you walk into it
@@ -2074,6 +2082,7 @@ function initWorld(level, file = null) {
   if (plant.P && map.skirt) map.skirt.trees = map.skirt.trees.filter((t) => !plantCovers(plant.P, t.x, t.z));
   refinery.Q = map.refinery;   // the desert maps' refinery (shared/refinery.js; liveMap found it and made it solid): the land past the edge's trees on it go
   if (refinery.Q && map.skirt) map.skirt.trees = map.skirt.trees.filter((t) => !refineryCovers(refinery.Q, t.x, t.z));
+  if (map.wreck) map.bushes = map.bushes.filter((b) => !wreckCovers(map.wreck, b.x, b.z, 1.5));   // (the crashed airliner flattened the bushes it came down on)
   rocket.Q = map.rocket; rocket.t0 = null;   // the desert maps' launch site (shared/rocket.js), its rocket back on the mount
   if (rocket.Q && map.skirt) map.skirt.trees = map.skirt.trees.filter((t) => !rocketCovers(rocket.Q, t.x, t.z));
   try {
@@ -2948,6 +2957,25 @@ function drawRefinery(eye, dt) {
     const n = Math.floor(refinery.acc); refinery.acc -= n;
     const ws = G.env.windSpeed || 0, f = Q.flame;
     if (n) fx.flare(f[0], f[1], f[2], Math.cos(G.env.windDir) * ws, Math.sin(G.env.windDir) * ws, n);
+  }
+}
+// The crashed airliner (shared/wreck.js): its pieces, and smoke still curling off the forward section's torn end now and then
+const wreck = { acc: 0 };
+function drawWreck(eye, dt) {
+  const W = map.wreck;
+  if (!W || window.BF?.wreck === false) return;
+  const mx = W.x + W.c * 28, mz = W.z - W.s * 28, d = Math.hypot(mx - eye[0], mz - eye[2]);
+  if (d > 900) return;
+  const w = writerFor(mx, (W.y.aft || 0) + 3, mz, 40);
+  if (w) writeWreck(w, W, d < 60 ? 0 : d < 180 ? 1 : 2);
+  if (w === dyn && d < 500 && !G.benchFreeze) {
+    wreck.acc += dt * 0.8;
+    const ws = G.env.windSpeed || 0, wx = Math.cos(G.env.windDir) * ws, wz = Math.sin(G.env.windDir) * ws;
+    for (; wreck.acc >= 1; wreck.acc--) {   // (a thin wisp off the engine and the forward section's torn end)
+      const [u, v] = Math.random() < 0.5 ? WRECK.engine : [WRECK.fwd[0] + 0.5, WRECK.fwd[2]];
+      const x = W.x + W.c * u + W.s * v, z = W.z - W.s * u + W.c * v;
+      fx.vent(x, (u === WRECK.engine[0] ? W.y.engine + 2 : W.y.fwd + 2.5), z, wx, wz, true);
+    }
   }
 }
 // The desert maps' rocket launch site (shared/rocket.js): boil-off venting from the rocket while it stands; as a round
@@ -4392,6 +4420,7 @@ function frameBody(now) {
   drawPlant(eye, dt);
   drawRefinery(eye, dt);
   drawRocket(eye, dt);
+  drawWreck(eye, dt);
   const others = [];
   for (const p of G.remote.values()) {
     if (p.id === G.myId) continue;
@@ -7165,6 +7194,8 @@ window.BF = { get governor() { return gov; }, rigs: charRigs, killcam: { ring: k
   previewHit(dmg = 25, blast = false, deg = 0) { const y = (G.camYawPrev ?? input.yaw) - deg * Math.PI / 180, tx = Math.sin(y), tz = Math.cos(y); viewKick(tx, tz, dmg, blast, !!G.predVeh); hud.damageFrom(Math.atan2(tx, tz), dmg, blast); hud.hitmarker(false, dmg >= 100, blast, dmg); G.damageFx = Math.min(1, G.damageFx + Math.max(0.45, dmg / 50)); },
   // refinery: false hides the desert maps' refinery; refineryAt(): where it stands and how far
   // rocket: false hides the desert maps' launch site; rocketT = s draws its rocket that long after release (negative: from ignition); launchRocket(delay) launches it now; rocketAt(): where it stands
+  // wreck: false hides the crashed airliner; wreckAt(): where it lies and how far
+  wreckAt() { const W = map.wreck; if (!W) return 'no wreck on this map'; const e = G.camEye || [0, 0, 0], x = W.x + W.c * 28, z = W.z - W.s * 28; return { x: Math.round(x), z: Math.round(z), yaw: W.yaw, dist: Math.round(Math.hypot(x - e[0], z - e[2])) }; },
   rocketAt() { const Q = rocket.Q; if (!Q) return 'no launch site on this map'; const e = G.camEye || [0, 0, 0]; return { x: Q.x, z: Q.z, dist: Math.round(Math.hypot(Q.x - e[0], Q.z - e[2])), t: rocket.t0 === null ? null : G.time - rocket.t0 }; },
   launchRocket(delay = 0) { if (!rocket.Q) return 'no launch site on this map'; rocket.t0 = null; launchRocket(delay); return `ignition in ${delay} s, lift-off ${ROCKET.hold} s after`; },
   refineryAt() { const Q = refinery.Q; if (!Q) return 'no refinery on this map'; const e = G.camEye || [0, 0, 0]; return { x: Q.x, z: Q.z, dist: Math.round(Math.hypot(Q.x - e[0], Q.z - e[2])) }; },
