@@ -1851,20 +1851,20 @@ export function writeTurbine(w, t, lod, yaw, spin, lamp) {
   const H = TURBINES.hub, foot = t.sea ? TURBINES.deck : t.y;
   if (t.sea) {
     mat4.compose(wtM, t.x, 0, t.z, 0, 0, 0, 1, 1, 1);
-    w.box(wtM, 0, 0, 0, 1, 1, 1, WT_PILE, MAT.PAINT, MESH.wt_base, 0, 0, -1.6);
-    w.box(wtM, 0, 0, 0, 1, 1, 1, WT_YELLOW, MAT.PAINT, lm('wt_base_yellow'), 0, 0, -1.4);
+    w.box(wtM, 0, 0, 0, 1, 1, 1, WT_PILE, MAT.PAINT, MESH.wt_base, 0, 0, 0.6);
+    w.box(wtM, 0, 0, 0, 1, 1, 1, WT_YELLOW, MAT.PAINT, lm('wt_base_yellow'), 0, 0, 0.4);
   }
   mat4.compose(wtM, t.x, foot, t.z, 0, 0, 0, 1, 1, 1);
-  w.box(wtM, 0, 0, 0, 1, 1, 1, WT_WHITE, MAT.PAINT, lm('wt_tower'), 0, 0, -1.15);
+  w.box(wtM, 0, 0, 0, 1, 1, 1, WT_WHITE, MAT.PAINT, lm('wt_tower'), 0, 0, 0.15);
   mat4.compose(wtM, t.x, foot + H, t.z, yaw, 0, 0, 1, 1, 1);
-  w.box(wtM, 0, 0, 0, 1, 1, 1, WT_WHITE, MAT.PAINT, lm('wt_nacelle'), 0, 0, -1.15);
-  w.box(wtM, 0, 1.9, -4.2, 1, 1, 1, WT_WHITE, MAT.PAINT, lm('wt_hub'), 0, 0, -1.1);
+  w.box(wtM, 0, 0, 0, 1, 1, 1, WT_WHITE, MAT.PAINT, lm('wt_nacelle'), 0, 0, 0.15);
+  w.box(wtM, 0, 1.9, -4.2, 1, 1, 1, WT_WHITE, MAT.PAINT, lm('wt_hub'), 0, 0, 0.1);
   if (lamp) w.box(wtM, 0, 3.9, 5.5, 0.5, 0.5, 0.5, PL_LAMP, MAT.EMISSIVE, SPH);
   // the blades, about the rotor's axis (the nacelle's Z): its centre 1.9 m up, 4.6 m ahead
   const c = Math.cos(yaw), sn = Math.sin(yaw), hx = t.x - sn * 4.6, hz = t.z - c * 4.6;
   for (let k = 0; k < 3; k++) {
     mat4.compose(wtM, hx, foot + H + 1.9, hz, yaw, 0, spin + k * 2.0944, 1, 1, 1);
-    w.box(wtM, 0, 0, 0, 1, 1, 1, WT_WHITE, MAT.PAINT, lm('wt_blade'), 0, 0, -1.1);
+    w.box(wtM, 0, 0, 0, 1, 1, 1, WT_WHITE, MAT.PAINT, lm('wt_blade'), 0, 0, 0.1);
   }
 }
 
@@ -1875,15 +1875,15 @@ export function writeTelescope(w, S, lod, az, el, lamp) {
   LODK = lod; FAR = lod >= 2;
   if (MESH.rt_base === undefined) return;
   const T = TELESCOPE;
-  w.box(cylMatrix(rfM, S.x, S.foot, S.z, S.x, S.y, S.z, T.r), 0, 0, 0, 1, 1, 1, RT_CONC, MAT.CONCRETE, CYL, 0, 0, LANDMARK);   // (its pad, down to the lowest ground under it)
+  w.box(cylMatrix(rfM, S.x, S.foot, S.z, S.x, S.y, S.z, T.r), 0, 0, 0, 1, 1, 1, RT_CONC, MAT.CONCRETE, CYL);   // (its pad, down to the lowest ground under it)
   mat4.compose(rtM, S.x, S.y, S.z, 0, 0, 0, 1, 1, 1);
-  w.box(rtM, 0, 0, 0, 1, 1, 1, RT_CONC, MAT.CONCRETE, lm('rt_base'), 0, 0, LANDMARK);
-  if (!FAR) w.box(rtM, 0, 0, 0, 1, 1, 1, RT_DARK, MAT.METAL, MESH.rt_dark, 0, 0, LANDMARK);
+  w.box(rtM, 0, 0, 0, 1, 1, 1, RT_CONC, MAT.CONCRETE, lm('rt_base'));
+  if (!FAR) w.box(rtM, 0, 0, 0, 1, 1, 1, RT_DARK, MAT.METAL, MESH.rt_dark);
   mat4.compose(rtM, S.x, S.y + 12, S.z, az, 0, 0, 1, 1, 1);
-  w.box(rtM, 0, 0, 0, 1, 1, 1, RT_WHITE, MAT.PAINT, lm('rt_mount'), 0, 0, -1.15);
+  w.box(rtM, 0, 0, 0, 1, 1, 1, RT_WHITE, MAT.PAINT, lm('rt_mount'), 0, 0, 0.15);
   if (lamp) w.box(rtM, 0, 7.0, 5.2, 0.5, 0.5, 0.5, PL_LAMP, MAT.EMISSIVE, SPH);
   mat4.compose(rtM, S.x, S.y + T.axis, S.z, az, el, 0, 1, 1, 1);
-  w.box(rtM, 0, 0, 0, 1, 1, 1, RT_WHITE, MAT.PAINT, lm('rt_dish'), 0, 0, -1.1);
+  w.box(rtM, 0, 0, 0, 1, 1, 1, RT_WHITE, MAT.PAINT, lm('rt_dish'), 0, 0, 0.1);
   if (lamp) w.box(rtM, 0, 0, -16.2, 0.5, 0.5, 0.5, PL_LAMP, MAT.EMISSIVE, SPH);   // (at the focus)
 }
 
@@ -1894,11 +1894,11 @@ export function writeFreighter(w, Q, lod) {
   LODK = lod; FAR = lod >= 2;
   if (MESH.fw_hull === undefined) return;
   mat4.compose(dM, Q.x, Q.y, Q.z, Q.yaw, Q.trim, Q.list, 1, 1, 1);
-  w.box(dM, 0, 0, 0, 1, 1, 1, FW_RUST, MAT.PAINT, lm('fw_hull'), 0, 0, -1.55);
-  w.box(dM, 0, 0, 0, 1, 1, 1, FW_BOOT, MAT.PAINT, lm('fw_boot'), 0, 0, -1.5);
-  w.box(dM, 0, 0, 0, 1, 1, 1, FW_WHITE, MAT.PAINT, lm('fw_house'), 0, 0, -1.45);
-  if (!FAR) w.box(dM, 0, 0, 0, 1, 1, 1, FW_DARK, MAT.METAL, lm('fw_dark'), 0, 0, LANDMARK);
-  w.box(dM, 0, 0, 0, 1, 1, 1, FW_DECK, MAT.PAINT, lm('fw_deck'), 0, 0, -1.6);
+  w.box(dM, 0, 0, 0, 1, 1, 1, FW_RUST, MAT.PAINT, lm('fw_hull'), 0, 0, 0.55);
+  w.box(dM, 0, 0, 0, 1, 1, 1, FW_BOOT, MAT.PAINT, lm('fw_boot'), 0, 0, 0.5);
+  w.box(dM, 0, 0, 0, 1, 1, 1, FW_WHITE, MAT.PAINT, lm('fw_house'), 0, 0, 0.45);
+  if (!FAR) w.box(dM, 0, 0, 0, 1, 1, 1, FW_DARK, MAT.METAL, lm('fw_dark'));
+  w.box(dM, 0, 0, 0, 1, 1, 1, FW_DECK, MAT.PAINT, lm('fw_deck'), 0, 0, 0.6);
 }
 
 // The airship (shared/airship.js; build_airship in build_models.py): o: airshipAt's, spin: its propellers' angle,
@@ -1929,16 +1929,16 @@ export function writeAirship(w, o, lod, spin, lamps) {
 // door toward the map, the receiver glowing by glow (0..1: the sun up); writeSolarField: the heliostats, each mirror
 // turned so the sun's light goes up to the receiver (sun: a unit vector toward it), the pedestals only within `near` m
 // of eye
-const CS_CONC = [0.74, 0.72, 0.68], CS_DARK = [0.08, 0.08, 0.09], CS_RECV = [0.34, 0.3, 0.24], CS_MIRROR = [0.16, 0.2, 0.26], CS_POST = [0.5, 0.5, 0.48];
+const CS_CONC = [0.74, 0.72, 0.68], CS_DARK = [0.08, 0.08, 0.09], CS_RECV = [0.34, 0.3, 0.24], CS_MIRROR = [0.42, 0.47, 0.53], CS_POST = [0.5, 0.5, 0.48];
 const csN = [0, 1, 0];
 export function writeSolarTower(w, Q, lod, glow, lamp) {
   LODK = lod; FAR = lod >= 2;
   if (MESH.cs_tower === undefined) return;
   mat4.compose(dM, Q.x, Q.y, Q.z, Q.side * Math.PI / 2, 0, 0, 1, 1, 1);   // (its local -Z, the door, toward the map)
-  w.box(dM, 0, 0, 0, 1, 1, 1, CS_CONC, MAT.CONCRETE, lm('cs_tower'), 0, 0, LANDMARK);
-  if (!FAR) w.box(dM, 0, 0, 0, 1, 1, 1, CS_DARK, MAT.METAL, MESH.cs_dark, 0, 0, LANDMARK);
+  w.box(dM, 0, 0, 0, 1, 1, 1, CS_CONC, MAT.CONCRETE, lm('cs_tower'));
+  if (!FAR) w.box(dM, 0, 0, 0, 1, 1, 1, CS_DARK, MAT.METAL, MESH.cs_dark);
   const k = glow * glow;
-  w.box(dM, 0, 0, 0, 1, 1, 1, k > 0.01 ? [CS_RECV[0] + 9 * k, CS_RECV[1] + 8.2 * k, CS_RECV[2] + 6.4 * k] : CS_RECV, k > 0.01 ? MAT.EMISSIVE : MAT.METAL, lm('cs_receiver'), 0, 0, LANDMARK);
+  w.box(dM, 0, 0, 0, 1, 1, 1, k > 0.01 ? [CS_RECV[0] + 9 * k, CS_RECV[1] + 8.2 * k, CS_RECV[2] + 6.4 * k] : CS_RECV, k > 0.01 ? MAT.EMISSIVE : MAT.METAL, lm('cs_receiver'));
   if (lamp) w.box(dM, 0, 154.3, 0, 0.6, 0.6, 0.6, PL_LAMP, MAT.EMISSIVE, SPH);
 }
 export function writeSolarField(w, Q, sun, eye, near) {
@@ -1972,9 +1972,9 @@ export function writeViaduct(w, Q, i0, i1, lod) {
     const sp = Q.spans[i];
     if (sp.g > Q.y - 1.5) continue;   // (the line in a cutting or a tunnel here)
     mat4.compose(dM, Q.x, Q.y, sp.z, 0, 0, 0, 1, 1, 1);
-    w.box(dM, 0, 0, 0, 1, 1, 1, VD_STONE, MAT.STONE, lm('vd_span'), 0, 0, LANDMARK);
-    if (!FAR) w.box(dM, 0, 0, 0, 1, 1, 1, VD_RAIL, MAT.METAL, MESH.vd_rail, 0, 0, LANDMARK);
-    if (sp.pier !== null && Q.y - 12 > sp.pier) { const h = Q.y - 12 - sp.pier + 24;   /* (sunk deep: the ring past the skirt draws the ground coarser than its formula) */ w.box(dM, 0, -12 - h / 2, R.span / 2, 6.0, h, 4.2, VD_STONE, MAT.STONE, BOX, 0, 0, LANDMARK); }
+    w.box(dM, 0, 0, 0, 1, 1, 1, VD_STONE, MAT.STONE, lm('vd_span'));
+    if (!FAR) w.box(dM, 0, 0, 0, 1, 1, 1, VD_RAIL, MAT.METAL, MESH.vd_rail);
+    if (sp.pier !== null && Q.y - 12 > sp.pier) { const h = Q.y - 12 - sp.pier + 24;   /* (sunk deep: the ring past the skirt draws the ground coarser than its formula) */ w.box(dM, 0, -12 - h / 2, R.span / 2, 6.0, h, 4.2, VD_STONE, MAT.STONE, BOX); }
   }
 }
 export function writeTrain(w, Q, T, lod) {
@@ -1983,9 +1983,9 @@ export function writeTrain(w, Q, T, lod) {
   const yaw = T.dir > 0 ? Math.PI : 0;   // (the locomotive's front toward -Z: running toward +z, turned round)
   for (const c of T.cars) {
     mat4.compose(dM, Q.x, Q.y, c.z, yaw, 0, 0, 1, 1, 1);
-    if (c.kind === 0) { w.box(dM, 0, 0, 0, 1, 1, 1, TR_LOCO, MAT.PAINT, lm('tr_loco'), 0, 0, -1.35); w.box(dM, 0, 0, 0, 1, 1, 1, TR_DARK, MAT.METAL, lm('tr_loco_dark'), 0, 0, LANDMARK); continue; }
-    w.box(dM, 0, 0, 0, 1, 1, 1, c.kind === 2 ? TR_TANK : TR_BOX, MAT.PAINT, lm(c.kind === 2 ? 'tr_tanker' : 'tr_wagon'), 0, 0, -1.5);
-    if (!FAR) w.box(dM, 0, 0, 0, 1, 1, 1, TR_DARK, MAT.METAL, lm('tr_under'), 0, 0, LANDMARK);
+    if (c.kind === 0) { w.box(dM, 0, 0, 0, 1, 1, 1, TR_LOCO, MAT.PAINT, lm('tr_loco'), 0, 0, 0.35); w.box(dM, 0, 0, 0, 1, 1, 1, TR_DARK, MAT.METAL, lm('tr_loco_dark')); continue; }
+    w.box(dM, 0, 0, 0, 1, 1, 1, c.kind === 2 ? TR_TANK : TR_BOX, MAT.PAINT, lm(c.kind === 2 ? 'tr_tanker' : 'tr_wagon'), 0, 0, 0.5);
+    if (!FAR) w.box(dM, 0, 0, 0, 1, 1, 1, TR_DARK, MAT.METAL, lm('tr_under'));
   }
 }
 
@@ -1997,15 +1997,15 @@ const PT_CONC = [0.6, 0.59, 0.56], PT_RED = [0.68, 0.18, 0.12], PT_DARK = [0.1, 
 export function writePortYard(w, Q, lod) {
   LODK = lod; FAR = lod >= 2;
   const P = PORT, s = Q.side;
-  w.box(IDENT, Q.x + s * P.D / 2, (Q.top - 16) / 2, 0, P.D, Q.top + 16, P.L, PT_CONC, MAT.CONCRETE, BOX, 0, 0, LANDMARK);   // (the reclaimed deck, down to the sea floor)
-  w.box(IDENT, Q.x - s * 0.5, Q.top - 1.2, 0, 1.0, 2.4, P.L, PT_DARK, MAT.RUBBER, BOX, 0, 0, LANDMARK);                      // (the quay's fenders)
+  w.box(IDENT, Q.x + s * P.D / 2, (Q.top - 16) / 2, 0, P.D, Q.top + 16, P.L, PT_CONC, MAT.CONCRETE, BOX);   // (the reclaimed deck, down to the sea floor)
+  w.box(IDENT, Q.x - s * 0.5, Q.top - 1.2, 0, 1.0, 2.4, P.L, PT_DARK, MAT.RUBBER, BOX);                      // (the quay's fenders)
   for (const c of Q.stacks) w.box(IDENT, c.x, c.y, c.z, 2.44, 2.6, 12.2, P.palette[c.col], MAT.CONTAINER, BOX, 0, 0, 0.4);
   if (MESH.fw_hull === undefined) return;
   mat4.compose(ptM, Q.shipX, 0, 0, 0, 0, 0, 1.3, 1.3, 1.3);
-  w.box(ptM, 0, 0, 0, 1, 1, 1, PT_SHIP, MAT.PAINT, lm('fw_hull'), 0, 0, -1.35);
-  w.box(ptM, 0, 0, 0, 1, 1, 1, [0.4, 0.1, 0.07], MAT.PAINT, lm('fw_boot'), 0, 0, -1.4);
-  w.box(ptM, 0, 0, 0, 1, 1, 1, [0.85, 0.84, 0.8], MAT.PAINT, lm('fw_house'), 0, 0, -1.2);
-  if (!FAR) w.box(ptM, 0, 0, 0, 1, 1, 1, PT_DARK, MAT.METAL, lm('fw_dark'), 0, 0, LANDMARK);
+  w.box(ptM, 0, 0, 0, 1, 1, 1, PT_SHIP, MAT.PAINT, lm('fw_hull'), 0, 0, 0.35);
+  w.box(ptM, 0, 0, 0, 1, 1, 1, [0.4, 0.1, 0.07], MAT.PAINT, lm('fw_boot'), 0, 0, 0.4);
+  w.box(ptM, 0, 0, 0, 1, 1, 1, [0.85, 0.84, 0.8], MAT.PAINT, lm('fw_house'), 0, 0, 0.2);
+  if (!FAR) w.box(ptM, 0, 0, 0, 1, 1, 1, PT_DARK, MAT.METAL, lm('fw_dark'));
   for (const c of Q.deck) w.box(IDENT, Q.shipX + c.x * 1.3, c.y * 1.3 - 2.2, c.z * 1.3, 2.44, 2.6, 12.2, P.palette[c.col], MAT.CONTAINER, BOX, 0, 0, 0.3);
 }
 export function writePortCranes(w, Q, lod, t, lamps) {
@@ -2014,8 +2014,8 @@ export function writePortCranes(w, Q, lod, t, lamps) {
   const P = PORT, s = Q.side, yaw = s > 0 ? 0 : Math.PI;   // (the boom out over the water toward the map: -X in its own frame)
   P.cranes.forEach((z, i) => {
     mat4.compose(ptM, Q.x, Q.top, z, yaw, 0, 0, 1, 1, 1);
-    w.box(ptM, 0, 0, 0, 1, 1, 1, PT_RED, MAT.PAINT, lm('pt_crane'), 0, 0, -1.35);
-    w.box(ptM, 0, 0, 0, 1, 1, 1, PT_DARK, MAT.METAL, lm('pt_crane_dark'), 0, 0, LANDMARK);
+    w.box(ptM, 0, 0, 0, 1, 1, 1, PT_RED, MAT.PAINT, lm('pt_crane'), 0, 0, 0.35);
+    w.box(ptM, 0, 0, 0, 1, 1, 1, PT_DARK, MAT.METAL, lm('pt_crane_dark'));
     // the trolley and its spreader: out from over the quay (x 12) to over the ship's far side (x -36), down to the deck
     const sp = spreaderAt(t, i), lx = 12 - sp.out * 48, low = sp.out > 0.5 ? 21 - Q.top : 3.5, ly = 40 - sp.down * (40 - low);
     w.box(ptM, lx, 41.2, 0, 4.0, 1.2, 9.0, PT_DARK, MAT.METAL);                     // (the trolley)
@@ -2034,24 +2034,24 @@ export function writeSkijump(w, Q, lod, lights) {
   LODK = lod; FAR = lod >= 2;
   if (MESH.sj_inrun === undefined) return;
   mat4.compose(dM, Q.x, Q.y, Q.z, Q.yaw, 0, 0, 1, 1, 1);
-  w.box(dM, 0, 0, 0, 1, 1, 1, SJ_TRACK, MAT.CONCRETE, lm('sj_inrun'), 0, 0, LANDMARK);
-  if (!FAR) w.box(dM, 0, 0, 0, 1, 1, 1, SJ_DARK, MAT.METAL, MESH.sj_dark, 0, 0, LANDMARK);
+  w.box(dM, 0, 0, 0, 1, 1, 1, SJ_TRACK, MAT.CONCRETE, lm('sj_inrun'));
+  if (!FAR) w.box(dM, 0, 0, 0, 1, 1, 1, SJ_DARK, MAT.METAL, MESH.sj_dark);
   // the tower under its top: four columns and a band every 8 m, from the ground up to the hut's floor
   const h = Q.y - Q.gt + 2;
-  for (const [cx, cz] of [[-3.6, -6.2], [3.6, -6.2], [-3.6, 0.2], [3.6, 0.2]]) w.box(dM, cx, -h / 2, cz, 0.9, h, 0.9, SJ_STEEL, MAT.PAINT, BOX, 0, 0, -1.4);
-  if (!FAR) for (let y = -6; y > -h; y -= 8) { w.box(dM, 0, y, -6.2, 8.1, 0.5, 0.5, SJ_STEEL, MAT.PAINT, BOX, 0, 0, -1.4); w.box(dM, 0, y, 0.2, 8.1, 0.5, 0.5, SJ_STEEL, MAT.PAINT, BOX, 0, 0, -1.4); w.box(dM, -3.6, y, -3, 0.5, 0.5, 6.9, SJ_STEEL, MAT.PAINT, BOX, 0, 0, -1.4); w.box(dM, 3.6, y, -3, 0.5, 0.5, 6.9, SJ_STEEL, MAT.PAINT, BOX, 0, 0, -1.4); }
+  for (const [cx, cz] of [[-3.6, -6.2], [3.6, -6.2], [-3.6, 0.2], [3.6, 0.2]]) w.box(dM, cx, -h / 2, cz, 0.9, h, 0.9, SJ_STEEL, MAT.PAINT, BOX, 0, 0, 0.4);
+  if (!FAR) for (let y = -6; y > -h; y -= 8) { w.box(dM, 0, y, -6.2, 8.1, 0.5, 0.5, SJ_STEEL, MAT.PAINT, BOX, 0, 0, 0.4); w.box(dM, 0, y, 0.2, 8.1, 0.5, 0.5, SJ_STEEL, MAT.PAINT, BOX, 0, 0, 0.4); w.box(dM, -3.6, y, -3, 0.5, 0.5, 6.9, SJ_STEEL, MAT.PAINT, BOX, 0, 0, 0.4); w.box(dM, 3.6, y, -3, 0.5, 0.5, 6.9, SJ_STEEL, MAT.PAINT, BOX, 0, 0, 0.4); }
   // the legs under the track, a pair at each knot of its profile, down into the ground
   for (const L of Q.legs) {
     const top = L.top - Q.y, bot = L.g - 3 - Q.y, hh = top - bot;
     if (hh < 1.5) continue;
-    for (const x of [-1.8, 1.8]) w.box(dM, x, (top + bot) / 2, L.z, 0.7, hh, 0.7, SJ_STEEL, MAT.PAINT, BOX, 0, 0, -1.4);
-    if (!FAR && hh > 6) w.box(dM, 0, top - 1.5, L.z, 4.3, 0.5, 0.5, SJ_STEEL, MAT.PAINT, BOX, 0, 0, -1.4);
+    for (const x of [-1.8, 1.8]) w.box(dM, x, (top + bot) / 2, L.z, 0.7, hh, 0.7, SJ_STEEL, MAT.PAINT, BOX, 0, 0, 0.4);
+    if (!FAR && hh > 6) w.box(dM, 0, top - 1.5, L.z, 4.3, 0.5, 0.5, SJ_STEEL, MAT.PAINT, BOX, 0, 0, 0.4);
   }
   // the judges' tower beside the landing hill, 28 m to its side and 40 m past the lip; floodlight masts down the hill
   const S = SKIJUMP, side = (u, v) => [Q.x + Q.dx * u + Q.dz * v, Q.z + Q.dz * u - Q.dx * v];
-  { const [jx, jz] = side(S.run + 40, 28); mat4.compose(rfM, jx, Q.judgesY, jz, Q.yaw + Math.PI / 2, 0, 0, 1, 1, 1); w.box(rfM, 0, 0, 0, 1, 1, 1, SJ_CONC, MAT.CONCRETE, lm('sj_judges'), 0, 0, LANDMARK); if (!FAR) w.box(rfM, 0, 0, 0, 1, 1, 1, SJ_DARK, MAT.METAL, MESH.sj_judges_dark, 0, 0, LANDMARK); }
+  { const [jx, jz] = side(S.run + 40, 28); mat4.compose(rfM, jx, Q.judgesY, jz, Q.yaw + Math.PI / 2, 0, 0, 1, 1, 1); w.box(rfM, 0, 0, 0, 1, 1, 1, SJ_CONC, MAT.CONCRETE, lm('sj_judges')); if (!FAR) w.box(rfM, 0, 0, 0, 1, 1, 1, SJ_DARK, MAT.METAL, MESH.sj_judges_dark); }
   for (const m of Q.masts) {
-    w.box(cylMatrix(rfM, m.x, m.g - 1, m.z, m.x, m.g + 22, m.z, 0.35), 0, 0, 0, 1, 1, 1, SJ_STEEL, MAT.PAINT, CYL, 0, 0, -1.4);
+    w.box(cylMatrix(rfM, m.x, m.g - 1, m.z, m.x, m.g + 22, m.z, 0.35), 0, 0, 0, 1, 1, 1, SJ_STEEL, MAT.PAINT, CYL, 0, 0, 0.4);
     w.box(IDENT, m.x, m.g + 22.5, m.z, 2.4, 1.2, 1.2, lights ? [2.6, 2.5, 2.2] : SJ_DARK, lights ? MAT.EMISSIVE : MAT.METAL);
   }
 }

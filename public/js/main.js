@@ -3164,7 +3164,7 @@ function drawRocket(eye, dt) {
       fx.launchSmoke(x0 + dx * mouth + -dz * s * 6, y0 - R.deck + 2, z0 + dz * mouth + dx * s * 6, dx * 26 + -dz * s * 6, 6, dz * 26 + dx * s * 6, 1);   // (out of the trench's mouth, downrange)
       if (Math.random() < 0.5) { const a = Math.random() * Math.PI * 2; fx.launchSmoke(x0 + Math.cos(a) * 16, y0 - 4, z0 + Math.sin(a) * 16, Math.cos(a) * 9, 3, Math.sin(a) * 9, 0.8); }   // (rolling off the pad all round)
     }
-    if (L && L.up > 6) fx.rocketTrail(n[0], n[1], n[2], -out.dir[0] * 30, -out.dir[1] * 30, -out.dir[2] * 30, wx, wz, Math.min(1, L.up / 300));
+    if (L && L.up > 6) fx.launchTrail(n[0], n[1], n[2], -out.dir[0] * 30, -out.dir[1] * 30, -out.dir[2] * 30, wx, wz, Math.min(1, L.up / 300));
   }
 }
 function drawChutes(dt) {

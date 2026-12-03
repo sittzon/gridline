@@ -356,7 +356,7 @@ export class Effects {
   }
   // the trail behind it in flight: flame licking off the bells, then smoke left hanging, spreading and drifting (k: 0..1, how
   // high it's got: the thinner air spreads it wider)
-  rocketTrail(x, y, z, vx, vy, vz, wx, wz, k = 0) {
+  launchTrail(x, y, z, vx, vy, vz, wx, wz, k = 0) {
     this.spawn({ x, y, z, vx: vx * 0.6, vy: vy * 0.6, vz: vz * 0.6, type: P_TYPE.SMOKE, add: 1, s0: 4.5, s1: 1.5, stretch: 3, life: rnd(0.15, 0.3), c0: [6, 4, 1.6], c1: [2, 0.6, 0.1], a: 1, drag: 0.4 });
     this.spawn({ x: x + rnd(-1, 1), y: y - rnd(2, 8), z: z + rnd(-1, 1), vx: vx * 0.05 + wx * 0.6 + rnd(-1, 1), vy: vy * 0.05 + rnd(-0.5, 0.5), vz: vz * 0.05 + wz * 0.6 + rnd(-1, 1),
       type: P_TYPE.SMOKE, s0: 5, s1: rnd(22, 30) * (1 + k), life: rnd(25, 40), c0: [0.92, 0.9, 0.86], c1: [0.95, 0.95, 0.95], a: 0.75, drag: 0.3, fadeIn: 0.03 });
