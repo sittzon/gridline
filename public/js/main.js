@@ -2,7 +2,7 @@
 import { Renderer, startShaders, shadersSettled, fxBase, timePrograms, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK, PAD_KIND, QUALITY, withRelief, titlePreset, renderSize, deviceClass, resScale } from './renderer.js';
 import { Effects, LEAF, LEAF_COLS } from './particles.js';
 import { streamMeshes } from '/fieldkit/assets/meshes.js';
-import { RELOAD_KEYS, ShapeWriter, takePennants, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR, writePlane, PLANE, writeCarrier, writeCarrierJet, writeDam, writePlant, writeRefinery, writeRocket, writeWreck } from './models.js';
+import { RELOAD_KEYS, ShapeWriter, takePennants, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR, writePlane, PLANE, writeCarrier, writeCarrierJet, writeDam, writePlant, writeRefinery, writeRocket, writeWreck, writeTurbine } from './models.js';
 import { loadCharacters, Rig, animate, armIK, footIK, writePalette, bonePos, boneMat, WHEEL_GRIP, FP_GRIP } from './characters.js';
 import { faceOf, faceCfg, lookFrame, faceEvent } from './faces.js';
 import { Audio } from './audio.js';
@@ -45,7 +45,9 @@ import { damCovers, lakeStrips, DAM } from '/shared/dam.js';
 import { plantCovers } from '/shared/plant.js';
 import { refineryCovers } from '/shared/refinery.js';
 import { rocketCovers, ROCKET } from '/shared/rocket.js';
+import { TURBINES } from '/shared/turbines.js';
 import { wreckPieces, wreckCovers, WRECK } from '/shared/wreck.js';
+import { windFarm } from '/shared/turbines.js';
 import { decodeMap } from '/shared/mapfile.js';
 import { CpuDetail, soldierPoseDue } from './detail.js';
 import { gpuStepsFor, uselessSteps } from './quality-steps.js';
@@ -2083,6 +2085,8 @@ function initWorld(level, file = null) {
   refinery.Q = map.refinery;   // the desert maps' refinery (shared/refinery.js; liveMap found it and made it solid): the land past the edge's trees on it go
   if (refinery.Q && map.skirt) map.skirt.trees = map.skirt.trees.filter((t) => !refineryCovers(refinery.Q, t.x, t.z));
   if (map.wreck) map.bushes = map.bushes.filter((b) => !wreckCovers(map.wreck, b.x, b.z, 1.5));   // (the crashed airliner flattened the bushes it came down on)
+  farm.list = windFarm(map);   // the wind farms on the horizon (shared/turbines.js): countryside and the archipelago
+  if (map.skirt) for (const t of farm.list) if (!t.sea) map.skirt.trees = map.skirt.trees.filter((tr) => Math.hypot(tr.x - t.x, tr.z - t.z) > 9);
   rocket.Q = map.rocket; rocket.t0 = null;   // the desert maps' launch site (shared/rocket.js), its rocket back on the mount
   if (rocket.Q && map.skirt) map.skirt.trees = map.skirt.trees.filter((t) => !rocketCovers(rocket.Q, t.x, t.z));
   try {
@@ -2957,6 +2961,25 @@ function drawRefinery(eye, dt) {
     const n = Math.floor(refinery.acc); refinery.acc -= n;
     const ws = G.env.windSpeed || 0, f = Q.flame;
     if (n) fx.flare(f[0], f[1], f[2], Math.cos(G.env.windDir) * ws, Math.sin(G.env.windDir) * ws, n);
+  }
+}
+// The wind farms on the horizon (shared/turbines.js): the nacelles easing round to face the wind, the rotors turning
+// with it (stopped in a calm, a little apart from each other), their red lamps blinking at night
+const farm = { list: [], yaw: null, spin: 0, rate: 0 };
+function drawTurbines(eye, dt) {
+  if (!farm.list.length || window.BF?.turbines === false) return;
+  const ws = G.env.windSpeed || 0, wd = G.env.windDir || 0;
+  const want = Math.atan2(Math.cos(wd), Math.sin(wd));   // (the hub upwind: the wind's travel is (cos, sin) of its direction)
+  farm.yaw = farm.yaw === null ? want : lerpAngle(farm.yaw, want, Math.min(1, dt * 0.05));
+  const rpm = ws < 2.5 ? 0 : Math.min(15, 4 + ws * 1.1);   // (cut in at 2.5 m/s, rated at ~10)
+  farm.rate += (rpm * Math.PI / 30 - farm.rate) * Math.min(1, dt * 0.2);
+  if (!G.benchFreeze) farm.spin = (farm.spin + farm.rate * dt) % (Math.PI * 2);
+  const night = renderer.E.night > 0.35, lamp = night ? (G.time % 2) < 0.6 : false;
+  for (const t of farm.list) {
+    const d = Math.hypot(t.x - eye[0], t.z - eye[2]);
+    if (d > 1700) continue;
+    const w = writerFor(t.x, (t.sea ? TURBINES.deck : t.y) + TURBINES.hub, t.z, TURBINES.R + 6);
+    if (w) writeTurbine(w, t, d < 250 ? 0 : d < 600 ? 1 : 2, farm.yaw + t.phase * 0.08, farm.spin + t.phase, lamp);
   }
 }
 // The crashed airliner (shared/wreck.js): its pieces, and smoke still curling off the forward section's torn end now and then
@@ -4421,6 +4444,7 @@ function frameBody(now) {
   drawRefinery(eye, dt);
   drawRocket(eye, dt);
   drawWreck(eye, dt);
+  drawTurbines(eye, dt);
   const others = [];
   for (const p of G.remote.values()) {
     if (p.id === G.myId) continue;
@@ -7195,6 +7219,8 @@ window.BF = { get governor() { return gov; }, rigs: charRigs, killcam: { ring: k
   // refinery: false hides the desert maps' refinery; refineryAt(): where it stands and how far
   // rocket: false hides the desert maps' launch site; rocketT = s draws its rocket that long after release (negative: from ignition); launchRocket(delay) launches it now; rocketAt(): where it stands
   // wreck: false hides the crashed airliner; wreckAt(): where it lies and how far
+  // turbines: false hides the wind farms; farmAt(): how many and the nearest
+  farmAt() { if (!farm.list.length) return 'no wind farm on this map'; const e = G.camEye || [0, 0, 0], n = farm.list.reduce((a, t) => (Math.hypot(t.x - e[0], t.z - e[2]) < Math.hypot(a.x - e[0], a.z - e[2]) ? t : a)); return { count: farm.list.length, nearest: { x: n.x, y: Math.round(n.y), z: n.z, sea: n.sea }, dist: Math.round(Math.hypot(n.x - e[0], n.z - e[2])) }; },
   wreckAt() { const W = map.wreck; if (!W) return 'no wreck on this map'; const e = G.camEye || [0, 0, 0], x = W.x + W.c * 28, z = W.z - W.s * 28; return { x: Math.round(x), z: Math.round(z), yaw: W.yaw, dist: Math.round(Math.hypot(x - e[0], z - e[2])) }; },
   rocketAt() { const Q = rocket.Q; if (!Q) return 'no launch site on this map'; const e = G.camEye || [0, 0, 0]; return { x: Q.x, z: Q.z, dist: Math.round(Math.hypot(Q.x - e[0], Q.z - e[2])), t: rocket.t0 === null ? null : G.time - rocket.t0 }; },
   launchRocket(delay = 0) { if (!rocket.Q) return 'no launch site on this map'; rocket.t0 = null; launchRocket(delay); return `ignition in ${delay} s, lift-off ${ROCKET.hold} s after`; },

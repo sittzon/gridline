@@ -284,7 +284,7 @@ def bake_ao(verts, idx, dist, strength):
 LOD_PREFIX = ('jeep', 'tank', 'heli', 'boat', 'tyre', 'hub', 'rifle', 'launcher', 'mag', 'gun_', 'att_',
               'fort_', 'derrick', 'oil_tank', 'pumpjack', 'pipe_', 'radar', 'radome',
               'gondola', 'cable_',   # (the cable cars: a cabin ~3k triangles, a pylon's sheaves and crosshead ~1k, drawn to 600 m)
-              'apc', 'aa', 'theli', 'emp_', 'plane', 'carrier', 'dam_', 'plant_', 'ref_', 'lp_', 'lr_', 'aw_')   # (the transport plane, the carrier, the dam, the power station, the refinery; the IFV, the mobile AA gun's turret, the transport helicopter, the emplacements)
+              'apc', 'aa', 'theli', 'emp_', 'plane', 'carrier', 'dam_', 'plant_', 'ref_', 'lp_', 'lr_', 'aw_', 'wt_')   # (the transport plane, the carrier, the dam, the power station, the refinery; the IFV, the mobile AA gun's turret, the transport helicopter, the emplacements)
 LOD_RATIO = (0.3, 0.07)
 # props too ('wire' builds its own levels; the renderer picks a prop's level by its size on screen, PROP_LOD_PX): seen from an HQ or a hilltop,
 # 100-140k of a frame's ~185k prop triangles were wire coils, rubble, wrecks, rocks and crates over 120 m off
@@ -4459,6 +4459,37 @@ def build_airliner():
     part('aw_engine', *E); part('aw_engine_dark', *ED)
     for n in ('aw_aft', 'aw_fwd', 'aw_tail'): AO[n] = (2.0, 0.3)
 
+def build_turbines():
+    """A wind turbine (shared/turbines.js TURBINES): wt_tower: its tower, 80 m, tapered, from its foot; wt_nacelle: the
+    nacelle, its origin the yaw bearing on the tower's top, its front (the hub) toward -Z; wt_hub: the spinner, its
+    origin the rotor's centre (1.9 m over the bearing, 4.2 m ahead of it), its nose toward -Z; wt_blade: one blade (36 m
+    from the rotor's centre, along +Y; the rotor turns about Z); wt_base: an offshore monopile (its origin the waterline,
+    reaching 22 m down) and wt_base_yellow: its transition piece and platform up to the tower's foot, 14 m up."""
+    T = [cyl((0, -0.5, 0), (0, 0.6, 0), 3.2, None, 24), cyl((0, 0.6, 0), (0, 80.0, 0), 2.1, 1.3, 24)]
+    T.append(box((0, 1.6, -2.05), (1.0, 2.2, 0.12), 0.0))                         # its door
+    part('wt_tower', *T)
+    N = [box((0, 2.0, 2.2), (3.0, 3.2, 9.0), 0.5), cyl((0, 0, 0), (0, 0.5, 0), 1.4, None, 16)]
+    N.append(box((0, 3.75, 4.5), (1.2, 0.3, 2.0), 0.05))                          # the cooler on top
+    part('wt_nacelle', *N)
+    part('wt_hub', at(lathe([(1.35, 0.0), (1.4, 1.2), (1.2, 2.4), (0.7, 3.2), (0.0, 3.6)], 20, name='spinner'), Matrix.Rotation(-math.pi / 2, 4, 'X') @ Matrix.Translation((0, -0.8, 0))))
+    # the blade: chord and thickness along its span, a little twist toward the tip
+    rings = []
+    for k in range(13):
+        f = k / 12; y = 1.0 + f * 35.0
+        chord = 0.9 + 2.4 * math.sin(min(1, f / 0.18) * math.pi / 2) * (1 - f * 0.78) if f < 1 else 0.5
+        th = max(0.08, (0.9 if f < 0.05 else 0.45 * (1 - f) + 0.08))
+        tw = 0.25 * (1 - f)
+        pts = []
+        for j in range(12):
+            a = j / 12 * math.tau
+            u, w = math.cos(a) * chord / 2, math.sin(a) * th / 2 * (1.2 if math.cos(a) > 0 else 0.8)
+            pts.append((u * math.cos(tw) - w * math.sin(tw), y, u * math.sin(tw) + w * math.cos(tw)))
+        rings.append(pts)
+    part('wt_blade', loft(rings, True, True, name='blade'))
+    part('wt_base', cyl((0, -22.0, 0), (0, 6.0, 0), 2.6, None, 20))
+    part('wt_base_yellow', cyl((0, 6.0, 0), (0, 13.6, 0), 2.8, None, 20), cyl((0, 13.6, 0), (0, 14.0, 0), 4.6, None, 20),
+         box((3.0, 9.0, 0), (0.4, 9.0, 0.4), 0.0))                                 # (the boat landing's ladder)
+
 LP_FOOT = 2.0   # the launch site's parts' origins: their foundation's foot, this far under the lowest ground beneath (shared/rocket.js)
 
 def build_launchpad():
@@ -4840,7 +4871,7 @@ BUILDERS = [build_head, build_scarf, build_helmet, build_torso, build_vest, buil
             build_tank, build_wheels, build_jeep, build_heli, build_jeep_b, build_tank_b, build_heli_b,
             build_props, build_oilfield, build_radar, build_cablecar, build_station, build_fort, build_boat,
             build_signature_levels,
-            build_apc, build_apc_b, build_aa, build_aa_b, build_transport, build_transport_b, build_emplacements, build_plane, build_carrier, build_dam, build_plant, build_refinery, build_launchpad, build_airliner]
+            build_apc, build_apc_b, build_aa, build_aa_b, build_transport, build_transport_b, build_emplacements, build_plane, build_carrier, build_dam, build_plant, build_refinery, build_launchpad, build_airliner, build_turbines]
 BUILDERS_ARG = argv[argv.index('--builders') + 1] if '--builders' in argv else None
 KEEP = argv[argv.index('--keep') + 1] if '--keep' in argv else None
 INDEX = argv[argv.index('--index') + 1] if '--index' in argv else None
@@ -4897,6 +4928,8 @@ elif ONLY == 'plant':    # the power station's towers, hall and chimney
     build_plant()
 elif ONLY == 'refinery': # the refinery's columns, spheres, tanks, racks, heater and flare
     build_refinery()
+elif ONLY == 'turbine':  # the wind turbine: tower, nacelle, hub, blade, offshore base
+    build_turbines()
 elif ONLY == 'airliner': # the crashed airliner's pieces
     build_airliner()
 elif ONLY == 'launch':   # the launch pad, its tower and swing arm, the rocket and its boosters, a mast, the blockhouse
@@ -5022,6 +5055,11 @@ if PREVIEW:
                         _r('ref_tank', (0.8, 0.78, 0.72, 1), 82, -20), _r('ref_tank_gear', (0.25, 0.25, 0.25, 1), 82, -20), _r('ref_tank', (0.8, 0.78, 0.72, 1), 82, 22, 0.75), _r('ref_tank_gear', (0.25, 0.25, 0.25, 1), 82, 22, 0.75)] + \
                        [_r(n, c, x, 0) for x in (-40, -20, 0, 20, 40) for n, c in (('ref_rack', (0.36, 0.25, 0.18, 1)), ('ref_pipes', (0.5, 0.5, 0.48, 1)))] + \
                        [_r('ref_heater', (0.55, 0.52, 0.48, 1), -24, -26), _r('ref_flare', (0.6, 0.6, 0.58, 1), -128, -36), _r('ref_flare_bands', (0.7, 0.12, 0.1, 1), -128, -36)]
+    _T = lambda n, c, M: (n, c, M)
+    SETS['turbine'] = [_T('wt_tower', (0.9, 0.9, 0.9, 1), Matrix.Translation((0, 14, 0))), _T('wt_nacelle', (0.9, 0.9, 0.9, 1), Matrix.Translation((0, 94, 0))),
+                       _T('wt_hub', (0.9, 0.9, 0.9, 1), Matrix.Translation((0, 95.9, -4.2)))] + \
+                      [_T('wt_blade', (0.92, 0.92, 0.92, 1), Matrix.Translation((0, 95.9, -4.6)) @ Matrix.Rotation(a, 4, 'Z')) for a in (0.3, 0.3 + 2.094, 0.3 + 4.189)] + \
+                      [_T('wt_base', (0.25, 0.25, 0.25, 1), Matrix.Identity(4)), _T('wt_base_yellow', (0.85, 0.7, 0.1, 1), Matrix.Identity(4))]
     W_ = lambda n, c, x, z, yaw=0.0: (n, c, Matrix.Translation((x, -0.6, z)) @ Matrix.Rotation(yaw, 4, 'Y'))
     SETS['airliner'] = [W_(n, c, 0, 1.4) for n, c in (('aw_tail', (0.92, 0.92, 0.9, 1)), ('aw_tail_dark', (0.1, 0.1, 0.1, 1)), ('aw_tail_paint', (0.12, 0.3, 0.55, 1)))] + \
                        [W_(n, c, 12, 0) for n, c in (('aw_aft', (0.92, 0.92, 0.9, 1)), ('aw_aft_dark', (0.1, 0.1, 0.1, 1)), ('aw_aft_paint', (0.12, 0.3, 0.55, 1)))] + \

@@ -3,6 +3,7 @@
 import { cylMatrix, REFINERY } from '/shared/refinery.js';
 import { ROCKET, launchPath } from '/shared/rocket.js';
 import { WRECK } from '/shared/wreck.js';
+import { TURBINES } from '/shared/turbines.js';
 import { BOX_STRIDE, MAT, SHAPE, MESH } from './renderer.js';
 import { rifleMagazineDrop, PRIMARIES, WEAPONS, primaryWith } from '/shared/constants.js';
 import { mat4 } from '/fieldkit/core/math.js';
@@ -1833,4 +1834,30 @@ export function writeWreck(w, Q, lod) {
   piece(W.fwd[0], W.fwd[2], Q.y.fwd, [['aw_fwd', AW_WHITE, MAT.PAINT, 0.45, 1], ['aw_fwd_dark', AW_DARK, MAT.METAL, 0, 1], ['aw_fwd_paint', AW_LIVERY, MAT.PAINT, 0.4]]);
   piece(W.wing[0], W.wing[3], Q.y.wing, [['aw_wing', AW_WING, MAT.PAINT, 0.5]]);
   piece(W.engine[0], W.engine[1], Q.y.engine, [['aw_engine', AW_WHITE, MAT.PAINT, 0.5, 1], ['aw_engine_dark', AW_DARK, MAT.METAL, 0, 1]]);
+}
+
+// A wind turbine (shared/turbines.js; build_turbines in build_models.py): t: windFarm's { x, y, z, sea }; yaw: the
+// nacelle's (its front, the hub, toward -Z); spin: the rotor's angle; lamp: its red aviation lamp lit (blinking at night)
+const WT_WHITE = [0.88, 0.89, 0.9], WT_PILE = [0.22, 0.22, 0.23], WT_YELLOW = [0.85, 0.68, 0.1], wtM = mat4.create();
+export function writeTurbine(w, t, lod, yaw, spin, lamp) {
+  LODK = lod; FAR = lod >= 2;
+  if (MESH.wt_tower === undefined) return;
+  const H = TURBINES.hub, foot = t.sea ? TURBINES.deck : t.y;
+  if (t.sea) {
+    mat4.compose(wtM, t.x, 0, t.z, 0, 0, 0, 1, 1, 1);
+    w.box(wtM, 0, 0, 0, 1, 1, 1, WT_PILE, MAT.PAINT, MESH.wt_base, 0, 0, -1.6);
+    w.box(wtM, 0, 0, 0, 1, 1, 1, WT_YELLOW, MAT.PAINT, lm('wt_base_yellow'), 0, 0, -1.4);
+  }
+  mat4.compose(wtM, t.x, foot, t.z, 0, 0, 0, 1, 1, 1);
+  w.box(wtM, 0, 0, 0, 1, 1, 1, WT_WHITE, MAT.PAINT, lm('wt_tower'), 0, 0, -1.15);
+  mat4.compose(wtM, t.x, foot + H, t.z, yaw, 0, 0, 1, 1, 1);
+  w.box(wtM, 0, 0, 0, 1, 1, 1, WT_WHITE, MAT.PAINT, lm('wt_nacelle'), 0, 0, -1.15);
+  w.box(wtM, 0, 1.9, -4.2, 1, 1, 1, WT_WHITE, MAT.PAINT, lm('wt_hub'), 0, 0, -1.1);
+  if (lamp) w.box(wtM, 0, 3.9, 5.5, 0.5, 0.5, 0.5, PL_LAMP, MAT.EMISSIVE, SPH);
+  // the blades, about the rotor's axis (the nacelle's Z): its centre 1.9 m up, 4.6 m ahead
+  const c = Math.cos(yaw), sn = Math.sin(yaw), hx = t.x - sn * 4.6, hz = t.z - c * 4.6;
+  for (let k = 0; k < 3; k++) {
+    mat4.compose(wtM, hx, foot + H + 1.9, hz, yaw, 0, spin + k * 2.0944, 1, 1, 1);
+    w.box(wtM, 0, 0, 0, 1, 1, 1, WT_WHITE, MAT.PAINT, lm('wt_blade'), 0, 0, -1.1);
+  }
 }

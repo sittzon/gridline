@@ -43,7 +43,11 @@ const LP_EXTRA = { lp_arm: [LP_ARM(38)], lr_booster: LP_BOOST.slice(1), lr_boost
 const AW = (u, v) => [u, -0.6, v, 0, 0, 0];
 Object.assign(PLANE_AT, { aw_tail: AW(0, 1.4), aw_tail_dark: AW(0, 1.4), aw_tail_paint: AW(0, 1.4), aw_aft: AW(12, 0), aw_aft_dark: AW(12, 0), aw_aft_paint: AW(12, 0),
   aw_fwd: AW(35, -1.2), aw_fwd_dark: AW(35, -1.2), aw_fwd_paint: AW(35, -1.2), aw_wing: AW(26, -3), aw_engine: AW(45, 8), aw_engine_dark: AW(45, 8) });
+// a wind turbine (models.js writeTurbine, shared/turbines.js): as offshore, its tower on the monopile's deck 14 m up
+Object.assign(PLANE_AT, { wt_base: [0, 0, 0, 0, 0, 0], wt_base_yellow: [0, 0, 0, 0, 0, 0], wt_tower: [0, 14, 0, 0, 0, 0], wt_nacelle: [0, 94, 0, 0, 0, 0],
+  wt_hub: [0, 95.9, -4.2, 0, 0, 0], wt_blade: [0, 95.9, -4.6, 0, 0, 0.3] });
+const WT_EXTRA = { wt_blade: [[0, 95.9, -4.6, 0, 0, 0.3 + 2.0944], [0, 95.9, -4.6, 0, 0, 0.3 + 4.1888]] };
 // more copies of a part, where the game draws it more than once: [[x, y, z, yaw, pitch, roll], ...]
-export const PART_EXTRA = { ...RF_EXTRA, ...LP_EXTRA, plant_tower: [TOWER_B], plant_tower_dark: [TOWER_B], dam_block: DAM_WALL.slice(1), dam_crest: DAM_WALL.slice(1), dam_road: [...DAM_WALL.slice(1), [0, 0, 0, 0, 0, 0]], plane_prop: [[-5, 1.32, -6.7, 0, 0, 0.7], [5, 1.32, -6.7, 0, 0, 1.4], [10, 1.32, -6.7, 0, 0, 2.1]] };
+export const PART_EXTRA = { ...RF_EXTRA, ...LP_EXTRA, ...WT_EXTRA, plant_tower: [TOWER_B], plant_tower_dark: [TOWER_B], dam_block: DAM_WALL.slice(1), dam_crest: DAM_WALL.slice(1), dam_road: [...DAM_WALL.slice(1), [0, 0, 0, 0, 0, 0]], plane_prop: [[-5, 1.32, -6.7, 0, 0, 0.7], [5, 1.32, -6.7, 0, 0, 1.4], [10, 1.32, -6.7, 0, 0, 2.1]] };
 export const partAt = (name) => PLANE_AT[name] || (name === 'mag' || name === 'mag_round' ? RIFLE_MAG : name === 'gun_pistol_mag' ? [0, -0.04, 0.062, 0, -0.3, 0]
   : /^gun_[a-z]+_mag(_brass)?$/.test(name) ? GUN_MAG : name === 'rocket' || name === 'rocket_tip' ? ROCKET_IN : null);

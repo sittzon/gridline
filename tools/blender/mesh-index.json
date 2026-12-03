@@ -593,5 +593,26 @@
    "aw_tail_paint",
    "aw_wing"
   ]
+ },
+ "build_turbines": {
+  "secs": 2,
+  "meshes": [
+   "wt_base",
+   "wt_base_yellow",
+   "wt_base_yellow_l1",
+   "wt_base_yellow_l2",
+   "wt_blade",
+   "wt_blade_l1",
+   "wt_blade_l2",
+   "wt_hub",
+   "wt_hub_l1",
+   "wt_hub_l2",
+   "wt_nacelle",
+   "wt_nacelle_l1",
+   "wt_nacelle_l2",
+   "wt_tower",
+   "wt_tower_l1",
+   "wt_tower_l2"
+  ]
  }
 }
