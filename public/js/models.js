@@ -1975,6 +1975,30 @@ export function writeSolarField(w, Q, sun, eye, near) {
     if (Math.hypot(x - eye[0], z - eye[2]) < near) w.box(IDENT, x, y - SOLAR.pivot, z, 1, 1, 1, CS_POST, MAT.METAL, post);
   }
 }
+// A paraglider over the alpine summer maps (shared/paragliders.js): o: gliderAt's (the pilot), col: its wing's two
+// colours. The wing an arc of eleven cells 7 m over the pilot, its leading edge ahead (local -Z), the lines down to him
+// (near only) and the pilot sitting in his harness. All primitives: it's never nearer than ~70 m
+const GL_PILOT = [0.16, 0.17, 0.2], GL_HELMET = [0.9, 0.9, 0.88], GL_LINE = [0.55, 0.55, 0.55], glP = [0, 0, 0], glQ = [0, 0, 0];
+const glAt = (out, M, x, y, z) => { out[0] = M[0] * x + M[4] * y + M[8] * z + M[12]; out[1] = M[1] * x + M[5] * y + M[9] * z + M[13]; out[2] = M[2] * x + M[6] * y + M[10] * z + M[14]; return out; };
+export function writeParaglider(w, o, col, lod) {
+  mat4.compose(dM, o.x, o.y, o.z, o.yaw, 0.05, o.roll, 1, 1, 1);
+  const N = 11, R = 7.4, step = 0.125, H = 7.2, chord = 2.7;
+  for (let i = 0; i < N; i++) {
+    const th = (i - (N - 1) / 2) * step, lx = Math.sin(th) * R, ly = H + (Math.cos(th) - 1) * R;
+    mat4.multiply(cM, dM, mat4.compose(vRoot, lx, ly, 0, 0, -0.08, -th, 1, 1, 1));
+    w.box(cM, 0, 0, 0, 2 * R * Math.sin(step / 2) * 1.03, 0.22, chord, col[i % 2 === (N >> 1) % 2 ? 0 : 1], MAT.CLOTH, BOX);
+  }
+  w.box(dM, 0, -0.1, 0.05, 0.55, 0.75, 0.9, GL_PILOT, MAT.CLOTH, BOX);   // (sitting in his harness, legs out ahead)
+  w.box(dM, 0, 0.45, -0.05, 0.45, 0.6, 0.35, GL_PILOT, MAT.CLOTH, BOX);
+  w.box(dM, 0, 0.88, -0.05, 0.3, 0.3, 0.3, GL_HELMET, MAT.PAINT, SPH);
+  if (lod > 0) return;
+  for (const i of [0, 2, 4, 6, 8, 10]) for (const fz of [-0.9, 0.5]) {   // the lines: from the wing's underside to the risers at his shoulders
+    const th = (i - (N - 1) / 2) * step, side = i < N / 2 ? -1 : 1;
+    glAt(glP, dM, Math.sin(th) * (R - 0.12), H + (Math.cos(th) - 1) * R - 0.12, fz);
+    glAt(glQ, dM, side * 0.25, 0.75, -0.05);
+    w.box(cylMatrix(rfM, glP[0], glP[1], glP[2], glQ[0], glQ[1], glQ[2], 0.02), 0, 0, 0, 1, 1, 1, GL_LINE, MAT.CLOTH, CYL);
+  }
+}
 // The railway viaduct past the skirt and its train (shared/railway.js; build_railway in build_models.py). writeViaduct:
 // the spans from i0 to i1 (each with its pier down to the ground at its far end, where there's room under the deck);
 // writeTrain: the train t (trainAt's) on the rails at Q.x, Q.y
