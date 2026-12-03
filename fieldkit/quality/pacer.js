@@ -127,8 +127,10 @@ export class Pacer {
     let moved = null;
     if (this.limit && byIntervals < this.limit * 0.8) { this.limit = 0; moved = 'lifted'; }
     // Faster: once three windows in a row agree on it. Taken from one window, a jittery one (Safari's timestamps while
-    // the GPU is busy) read a 60 Hz display as 90 Hz, and nothing below brought it back.
-    if (est < this.vsync * 0.97) {
+    // the GPU is busy) read a 60 Hz display as 90 Hz, and nothing below brought it back. And only when the intervals
+    // say faster too: the grid fit's window is at least 2 ms, nearly half of a 240 Hz refresh, so callbacks a few ms
+    // off their 120 Hz grid under load (Chrome on a 120 Hz Mac, the GPU busy) fitted 240 while every interval was 8.3.
+    if (est < this.vsync * 0.97 && byIntervals < this.vsync * 0.97) {
       this.fasterSeen = this.fasterEst && Math.abs(est / this.fasterEst - 1) < 0.03 ? this.fasterSeen + 1 : 1;
       this.fasterEst = est; this.slowerSeen = 0; this.muchSlower = 0;
       if (this.fasterSeen >= 3) { this.vsync = est; this.fasterSeen = 0; this.fasterEst = 0; return moved || 'faster'; }
@@ -151,7 +153,12 @@ export class Pacer {
     // stayed for the session, every tier between 60 and 30 then unholdable (on the real refresh their frames come 2 and
     // 3 refreshes apart). Only whole multiples: a GPU-bound pace is steady too but seldom one; if it is, the cost is
     // the tiers in between until frames come faster again, which the first rule takes in three windows.
-    if (!this.limit && isWhole && whole <= 4 && steady) {
+    // Steady here within 15%: Chrome on a 120 Hz Mac delivers refreshes in early / late pairs (7.5 and 9.2 ms round
+    // 8.3), so the 6% test above failed most windows, the count started again each time, and a 240 Hz reading stayed
+    // for minutes - its gate allowing half as early a refresh, those pairs made frames late and the governor stepped
+    // down and held the rate down for nothing. 15% still can't take a 2x for a 1.5x or 3x.
+    const roughly = s[6] >= est * 0.85 && s[45] <= est * 1.15;
+    if (!this.limit && isWhole && whole <= 4 && roughly) {
       if (++this.muchSlower >= 8) { this.vsync = est; this.muchSlower = 0; return moved || 'faster'; }
     } else this.muchSlower = 0;
     return moved;

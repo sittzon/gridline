@@ -277,3 +277,25 @@ test('trace: a recorded session replays to the same decisions', () => {
   assert.ok(G.log.length > 2);
   assert.deepEqual(R.log.map((l) => [l.what, l.gpu, l.cpu, l.fps]), G.log.map((l) => [l.what, l.gpu, l.cpu, l.fps]));
 });
+
+test('pacer: Chrome on a 120 Hz Mac, its refreshes in early / late pairs, is never held at 240 Hz', () => {
+  // windows of callback intervals a 120 Hz laptop sent (Chrome, Metal), 8.3 ms with pairs of 7.5 and 9.2 round it
+  const pairs = [
+    [8.8, 8.3, 8.4, 8.1, 8.1, 8.7, 8.4, 8.3, 7.5, 8.7, 8.9, 8.2, 8.4, 7.6, 9.2, 8.2, 8.3, 8.3, 8.5, 8.2, 8.4, 8.3, 7.8, 8.1, 9.2, 7.4, 9.2, 8.3, 8, 8.8, 8.2, 8.4, 8.3, 8.3, 8.4, 8.3, 8.3, 8.4, 8.3, 8.3, 8.3, 8.4, 8.3, 8.3, 8.1, 8.6, 8.2, 8.5, 8.1, 8.5, 8.3, 7.6, 9.2, 8.2, 8.4, 8.3, 8.4, 8.3, 8.4, 8.3],
+    [7.5, 9.1, 8.4, 8.3, 8.3, 8.3, 8.4, 8.3, 8.4, 7.5, 9.2, 8.2, 8.4, 8, 8.8, 8.1, 8.4, 8.4, 7.5, 8.3, 9, 8.6, 8.3, 8.3, 8.4, 8.2, 8.4, 8.3, 7.5, 9.2, 8.3, 8.3, 8.4, 8.3, 8.4, 8.2, 8, 8.3, 8.9, 8.2, 8.4, 7.4, 9.3, 8.2, 8.4, 8.3, 8.3, 8.4, 8.3, 7.5, 8.4, 9.2, 7.4, 8.3, 8.4, 8.3, 8.6, 8.9, 8.3, 8.4],
+    [6, 8.6, 8.1, 7.4, 8.4, 7.8, 8.2, 8.2, 8.3, 8.3, 8.2, 8.3, 8.3, 8.4, 8.3, 8.3, 8.3, 8.4, 8.4, 7.5, 8.9, 8.6, 8.3, 8.3, 7.5, 9.2, 7.4, 8.4, 8.3, 9.2, 8.3, 8.3, 7.5, 9.3, 8.2, 8.4, 8.3, 7.4, 9.3, 8.3, 8.4, 8.3, 8.3, 7.8, 8.7, 8.5, 7.4, 9, 8.7, 8.3, 8.2, 8.4, 8.3, 8.3, 7.6, 8.4, 8.2, 8.4, 9.1, 7.8],
+    [7.5, 9.1, 8.3, 8.4, 8.3, 8.4, 8.3, 8.4, 8.2, 8.4, 7.4, 9.3, 8.3, 8.4, 8, 7.6, 9.4, 8.3, 8.2, 8.4, 8.3, 8.4, 8.1, 8.6, 8.2, 8.5, 7.3, 9.3, 7.4, 9.3, 8.3, 8.4, 8.3, 8.2, 8.4, 8.4, 8.3, 8.3, 8, 8.7, 8.3, 8.3, 7.5, 9.2, 8.3, 8, 7.8, 9.3, 8.3, 8.3, 8.1, 7.7, 9.3, 8.2, 8.4, 8.4, 8.3, 8.3, 7.8, 8.9],
+  ];
+  // the GPU busy at night in a town: callbacks off their grid by a few ms, which the grid fit alone read as 240 Hz
+  const busy = [8.2, 10, 8.3, 9.2, 7.9, 9.1, 8.4, 8.4, 8.2, 8.6, 8.4, 8.3, 8.3, 8.4, 8.3, 6, 8.6, 8.3, 7.1, 7.7, 6.3, 8.7, 8.3, 6.8, 10, 8.2, 8.5, 8.8, 8.6, 8.7, 8.2, 8.5, 8.5, 8.3, 8.4, 7.9, 8.2, 8.9, 8.4, 8.2, 8.4, 8.3, 8.4, 8.3, 8.1, 8.6, 8.4, 8.3, 7.6, 9.1, 8.3, 8.2, 8.5, 8.2, 8.4, 8.4, 8.1, 8.4, 8.4, 8];
+  const feed = (p, windows) => { let t = p.t ?? 0; for (const w of windows) for (const d of w) p.tick(t += d); p.t = t; };
+  assert.equal(fitRefresh(busy.reduce((a, d) => (a.push(a.at(-1) + d), a), [0])), 1000 / 240, '(the fit alone says 240)');
+  const p = new Pacer(); feed(p, pairs);   // (from the default 60 Hz: three windows agree)
+  assert.equal(Math.round(1000 / p.vsync), 120);
+  feed(p, [busy, busy, busy, busy]);   // never taken
+  assert.equal(Math.round(1000 / p.vsync), 120);
+  const q = new Pacer({ vsync: 1000 / 240 });   // read as 240 Hz all the same: back within ~5 s of such windows
+  feed(q, [...pairs, ...pairs, pairs[0], pairs[1]]);
+  assert.equal(Math.round(1000 / q.vsync), 120);
+  assert.deepEqual(q.tiers().map(Math.round), [60, 40, 30]);
+});
