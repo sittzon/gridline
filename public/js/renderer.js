@@ -11,7 +11,7 @@ import { matrixToWorld, turnCode, toLocalX, toLocalZ } from '/shared/frames.js';
 // the current level's size and grid (map.size, map.res: levels can differ in size); set when the map is
 let MAP_SIZE = 400, MAP_RES = 160;
 import { biome } from '/shared/biomes.js';
-import { farGround } from '/shared/skirt.js';
+import { farGround, ringLoops } from '/shared/skirt.js';
 import { Program, glContext, makePrograms, startPrograms, takeEarly, programsReady, whenEarlyReady } from '/fieldkit/gfx/program.js';
 import { cubeGeometry, cylGeometry, sphereGeometry, capsuleGeometry, domeGeometry, pillowGeometry } from '/fieldkit/gfx/geometry.js';
 import { GpuTimer } from '/fieldkit/gfx/gputimer.js';
@@ -1331,7 +1331,7 @@ export class Renderer {
     const ds = [[0, cell]];
     for (let d = 5; d <= 40; d += 5) ds.push([d, 5]);
     for (let d = 50; d <= W; d += 10) ds.push([d, 10]);
-    for (const [d, sp] of [[W + 40, 20], [W + 120, 40], [W + 300, 80], [W + 700, 160], [W + 1500, 400]]) ds.push([d, sp]);
+    for (const [d, sp] of ringLoops(W).slice(1)) ds.push([d, sp]);   // (shared/skirt.js: drawnGround reads the ground as these draw it)
     const loops = [], pos = [];
     for (const [d, sp] of ds) {
       const r = half + d, m = Math.max(1, Math.round((2 * r) / sp)), idx = [], t = [];

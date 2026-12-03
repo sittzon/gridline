@@ -2,7 +2,7 @@
 import { Renderer, startShaders, shadersSettled, fxBase, timePrograms, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK, PAD_KIND, QUALITY, withRelief, titlePreset, renderSize, deviceClass, resScale } from './renderer.js';
 import { Effects, LEAF, LEAF_COLS } from './particles.js';
 import { streamMeshes } from '/fieldkit/assets/meshes.js';
-import { RELOAD_KEYS, ShapeWriter, takePennants, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR, writePlane, PLANE, writeCarrier, writeCarrierJet, writeDam, writePlant, writeRefinery, writeRocket, writeWreck, writeTurbine, writeTelescope, writeFreighter, writeAirship, writeViaduct, writeTrain, writePortYard, writePortCranes, writeSkijump, writeSolarTower, writeSolarField } from './models.js';
+import { RELOAD_KEYS, ShapeWriter, takePennants, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR, writePlane, PLANE, writeCarrier, writeCarrierJet, writeDam, writePlant, writeRefinery, writeRocket, writeWreck, writeTurbine, writeTelescope, writeFreighter, writeAirship, writeViaduct, writeTrain, writePortYard, writePortCranes, writeSkijump, writeSolarTower, writeSolarField, writeCastle } from './models.js';
 import { loadCharacters, Rig, animate, armIK, footIK, writePalette, bonePos, boneMat, WHEEL_GRIP, FP_GRIP } from './characters.js';
 import { faceOf, faceCfg, lookFrame, faceEvent } from './faces.js';
 import { Audio } from './audio.js';
@@ -55,6 +55,7 @@ import { railwaySite, trainAt, RAILWAY } from '/shared/railway.js';
 import { portSite, PORT } from '/shared/port.js';
 import { skijumpSite } from '/shared/skijump.js';
 import { solarSite, SOLAR } from '/shared/solar.js';
+import { castleSite, CASTLE } from '/shared/castle.js';
 import { decodeMap } from '/shared/mapfile.js';
 import { CpuDetail, soldierPoseDue } from './detail.js';
 import { gpuStepsFor, uselessSteps } from './quality-steps.js';
@@ -2103,6 +2104,8 @@ function initWorld(level, file = null) {
   if (scope.S && map.skirt) map.skirt.trees = map.skirt.trees.filter((t) => Math.hypot(t.x - scope.S.x, t.z - scope.S.z) > TELESCOPE.r + 14);
   farm.list = windFarm(map);   // the wind farms on the horizon (shared/turbines.js): countryside and the archipelago
   if (map.skirt) for (const t of farm.list) if (!t.sea) map.skirt.trees = map.skirt.trees.filter((tr) => Math.hypot(tr.x - t.x, tr.z - t.z) > 9);
+  castle.Q = castleSite(map, { rail: rail.Q, plant: plant.P, turbines: farm.list });   // the countryside maps' castle (shared/castle.js), on a hill past the skirt in sight of an HQ
+  if (castle.Q && map.skirt) map.skirt.trees = map.skirt.trees.filter((t) => Math.hypot(t.x - castle.Q.x, t.z - castle.Q.z) > CASTLE.r + 14);
   rocket.Q = map.rocket; rocket.t0 = null;   // the desert maps' launch site (shared/rocket.js), its rocket back on the mount
   if (rocket.Q && map.skirt) map.skirt.trees = map.skirt.trees.filter((t) => !rocketCovers(rocket.Q, t.x, t.z));
   // the desert maps' solar power tower (shared/solar.js), behind an HQ, its field clear of the refinery and launch site
@@ -2991,6 +2994,16 @@ function drawSkijump(eye) {
   if (d > 1700) return;
   const w = writerFor(mx, Q.y - 30, mz, 140);
   if (w) writeSkijump(w, Q, d < 350 ? 0 : d < 800 ? 1 : 2, renderer.E.night > 0.35);
+}
+// The countryside maps' castle on a hill past the skirt (shared/castle.js): its windows lit at night
+const castle = { Q: null };
+function drawCastle(eye) {
+  const Q = castle.Q;
+  if (!Q || window.BF?.castle === false) return;
+  const d = Math.hypot(Q.x - eye[0], Q.z - eye[2]);
+  if (d > 1700) return;
+  const w = writerFor(Q.x, Q.y, Q.z, 50);
+  if (w) writeCastle(w, Q, d < 300 ? 0 : d < 700 ? 1 : 2, renderer.E.night > 0.35);
 }
 // The desert maps' solar power tower (shared/solar.js): its heliostats turned to the sun as it moves (worked out again
 // each step of it: cachedDraw), its receiver glowing while the sun is up
@@ -4577,6 +4590,7 @@ function frameBody(now) {
   drawPort(eye);
   drawSkijump(eye);
   drawSolar(eye);
+  drawCastle(eye);
   const others = [];
   for (const p of G.remote.values()) {
     if (p.id === G.myId) continue;
@@ -7358,6 +7372,8 @@ window.BF = { get governor() { return gov; }, rigs: charRigs, killcam: { ring: k
   // railway: false hides the viaduct and its train; trainT = s draws the train as at that moment; railwayAt()
   // port: false hides the archipelago's container port; portT = s works its cranes as at that moment; portAt()
   // skijump: false hides the alpine winter maps' ski jump; skijumpAt()
+  // castle: false hides the countryside maps' castle; castleAt()
+  castleAt() { const Q = castle.Q; if (!Q) return 'no castle on this map'; const e = G.camEye || [0, 0, 0]; return { x: Q.x, y: Math.round(Q.y), z: Q.z, base: Math.round(Q.y - Q.foot), dist: Math.round(Math.hypot(Q.x - e[0], Q.z - e[2])) }; },
   // solar: false hides the desert maps' solar power tower and its field; solarAt()
   solarAt() { const Q = solar.Q; if (!Q) return 'no solar tower on this map'; const e = G.camEye || [0, 0, 0]; return { x: Q.x, y: Math.round(Q.y), z: Q.z, mirrors: Q.mirrors.length / 3, dist: Math.round(Math.hypot(Q.x - e[0], Q.z - e[2])) }; },
   skijumpAt() { const Q = jump.Q; if (!Q) return 'no ski jump on this map'; const e = G.camEye || [0, 0, 0]; return { x: Math.round(Q.x), y: Math.round(Q.y), z: Math.round(Q.z), tower: Math.round(Q.y - Q.gt), dist: Math.round(Math.hypot(Q.x - e[0], Q.z - e[2])) }; },

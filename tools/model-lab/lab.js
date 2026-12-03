@@ -242,7 +242,8 @@ const SHOW_LOOK = [[/^plane_(body|ramp|door)$/, [0.19, 0.21, 0.15], MAT.ARMOR], 
   [/^tr_wagon$/, [0.4, 0.24, 0.16], MAT.PAINT, 0.5], [/^tr_tanker$/, [0.12, 0.12, 0.13], MAT.PAINT, 0.5], [/^tr_(loco_dark|under)$/, [0.08, 0.08, 0.08], MAT.METAL],
   [/^pt_crane$/, [0.68, 0.18, 0.12], MAT.PAINT, 0.35], [/^pt_crane_dark$/, [0.1, 0.1, 0.1], MAT.METAL],
   [/^sj_inrun$/, [0.82, 0.83, 0.85], MAT.CONCRETE], [/^sj_judges$/, [0.66, 0.64, 0.6], MAT.CONCRETE], [/^sj_(dark|judges_dark)$/, [0.08, 0.08, 0.09], MAT.METAL],
-  [/^cs_tower$/, [0.74, 0.72, 0.68], MAT.CONCRETE], [/^cs_receiver$/, [0.34, 0.3, 0.24], MAT.METAL], [/^cs_dark$/, [0.08, 0.08, 0.09], MAT.METAL], [/^cs_heliostat$/, [0.5, 0.5, 0.48], MAT.METAL]];
+  [/^cs_tower$/, [0.74, 0.72, 0.68], MAT.CONCRETE], [/^cs_receiver$/, [0.34, 0.3, 0.24], MAT.METAL], [/^cs_dark$/, [0.08, 0.08, 0.09], MAT.METAL], [/^cs_heliostat$/, [0.5, 0.5, 0.48], MAT.METAL],
+  [/^ca_(stone|base)$/, [0.6, 0.56, 0.5], MAT.STONE], [/^ca_roof$/, [0.42, 0.2, 0.14], MAT.ROOF], [/^ca_dark$/, [0.07, 0.07, 0.07], MAT.METAL]];
 function meshCol(name, base) {
   const look = PROP_LOOK[base];
   if (look) {

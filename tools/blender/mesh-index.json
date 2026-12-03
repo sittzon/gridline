@@ -740,5 +740,20 @@
    "cs_tower_l1",
    "cs_tower_l2"
   ]
+ },
+ "build_castle": {
+  "secs": 2,
+  "meshes": [
+   "ca_base",
+   "ca_dark",
+   "ca_dark_l1",
+   "ca_dark_l2",
+   "ca_roof",
+   "ca_roof_l1",
+   "ca_roof_l2",
+   "ca_stone",
+   "ca_stone_l1",
+   "ca_stone_l2"
+  ]
  }
 }

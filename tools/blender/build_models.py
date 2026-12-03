@@ -284,7 +284,7 @@ def bake_ao(verts, idx, dist, strength):
 LOD_PREFIX = ('jeep', 'tank', 'heli', 'boat', 'tyre', 'hub', 'rifle', 'launcher', 'mag', 'gun_', 'att_',
               'fort_', 'derrick', 'oil_tank', 'pumpjack', 'pipe_', 'radar', 'radome',
               'gondola', 'cable_',   # (the cable cars: a cabin ~3k triangles, a pylon's sheaves and crosshead ~1k, drawn to 600 m)
-              'apc', 'aa', 'theli', 'emp_', 'plane', 'carrier', 'dam_', 'plant_', 'ref_', 'lp_', 'lr_', 'aw_', 'wt_', 'rt_', 'fw_', 'as_', 'vd_', 'tr_', 'pt_', 'sj_', 'cs_')   # (the transport plane, the carrier, the dam, the power station, the refinery; the IFV, the mobile AA gun's turret, the transport helicopter, the emplacements)
+              'apc', 'aa', 'theli', 'emp_', 'plane', 'carrier', 'dam_', 'plant_', 'ref_', 'lp_', 'lr_', 'aw_', 'wt_', 'rt_', 'fw_', 'as_', 'vd_', 'tr_', 'pt_', 'sj_', 'cs_', 'ca_')   # (the transport plane, the carrier, the dam, the power station, the refinery; the IFV, the mobile AA gun's turret, the transport helicopter, the emplacements)
 LOD_RATIO = (0.3, 0.07)
 # props too ('wire' builds its own levels; the renderer picks a prop's level by its size on screen, PROP_LOD_PX): seen from an HQ or a hilltop,
 # 100-140k of a frame's ~185k prop triangles were wire coils, rubble, wrecks, rocks and crates over 120 m off
@@ -4695,6 +4695,66 @@ def build_skijump():
     JD = [box((3.52, 13.6, 0), (0.06, 2.2, 6.4), 0.0)]                             # the judges' glazing toward the hill
     part('sj_inrun', *I); part('sj_judges', *J); part('sj_dark', *D); part('sj_judges_dark', *JD)
 
+def build_castle():
+    """A castle on a hill (shared/castle.js CASTLE): its origin the courtyard's level in the middle, the gate toward -Z.
+    ca_stone: the curtain wall round a 56 x 40 m court (9 m high, 2.4 m thick, merlons on its walk), round towers at
+    the corners, the gatehouse, the keep (13 m square, 26 m) and the chapel and hall's walls; ca_roof: the towers'
+    cones, the chapel's and hall's roofs and the bell turret's spire; ca_dark: the gate, windows and arrow slits;
+    ca_base: the mound under it all (from the court down CASTLE.base = 30 m, flaring out 41 m; drawn scaled in
+    height to reach the lowest ground under the walls), its top the court's paving."""
+    S, R, DK = [], [], []
+    X, Z, H, T = 28.0, 20.0, 9.0, 2.4
+    for z in (-Z, Z): S.append(box((0, H / 2, z), (2 * X, H, T), 0.05))           # the curtain walls
+    for x in (-X, X): S.append(box((x, H / 2, 0), (T, H, 2 * Z), 0.05))
+    for z in (-Z, Z):                                                              # merlons along the walls' outer edges
+        for k in range(-11, 12):
+            if abs(k) > 1 or z > 0: S.append(box((k * 2.2, H + 0.6, z - math.copysign(0.75, -z) * 0 + math.copysign(0.75, z)), (1.1, 1.2, 0.8), 0.0))
+    for x in (-X, X):
+        for k in range(-7, 8): S.append(box((x + math.copysign(0.75, x), H + 0.6, k * 2.2), (0.8, 1.2, 1.1), 0.0))
+    for x in (-X, X):                                                              # the corner towers and their cones
+        for z in (-Z, Z):
+            S.append(cyl((x, -0.5, z), (x, 15.0, z), 4.4, 4.0, 20))
+            S.append(cyl((x, 14.5, z), (x, 15.4, z), 4.6, None, 20))
+            R.append(cyl((x, 15.4, z), (x, 23.5, z), 4.9, 0.05, 20))
+            for a in range(4):                                                     # arrow slits, outward
+                ang = math.atan2(z, x) + (a - 1.5) * 0.45
+                DK.append(at(box((0, 0, 0), (0.25, 1.6, 0.1), 0.0), Matrix.Translation((x + math.cos(ang) * 4.15, 10.0, z + math.sin(ang) * 4.15)) @ Matrix.Rotation(-ang + math.pi / 2, 4, 'Y')))
+    S.append(box((0, 6.5, -Z), (11.0, 13.0, 8.0), 0.05))                           # the gatehouse astride the front wall
+    for x in (-4.3, -1.45, 1.45, 4.3): S.append(box((x, 13.6, -Z - 3.6), (1.1, 1.2, 0.8), 0.0))
+    DK.append(box((0, 2.6, -Z - 4.02), (4.0, 5.2, 0.1), 0.0))                     # the gate
+    DK.append(box((0, 9.5, -Z - 4.02), (1.0, 1.6, 0.1), 0.0))
+    S.append(box((11.0, 13.0, 9.0), (13.0, 26.0, 13.0), 0.08))                    # the keep at the back
+    for k in range(-2, 3):
+        for zz in (2.5, 15.5): S.append(box((11.0 + k * 2.6, 26.7, zz), (1.2, 1.4, 1.0), 0.0))
+        for xx in (4.5, 17.5): S.append(box((xx, 26.7, 9.0 + k * 2.6), (1.0, 1.4, 1.2), 0.0))
+    S.append(cyl((17.0, 20.0, 15.0), (17.0, 30.0, 15.0), 1.8, None, 12))          # a stair turret at its corner
+    R.append(cyl((17.0, 30.0, 15.0), (17.0, 34.5, 15.0), 2.1, 0.05, 12))
+    for y in (8.0, 14.0, 20.0):                                                    # its windows, toward the court and out
+        for x in (8.0, 14.0): DK.append(box((x, y, 2.48), (1.0, 1.8, 0.1), 0.0))
+        DK.append(box((4.48, y, 9.0), (0.1, 1.8, 1.0), 0.0))
+    S.append(box((-12.0, 4.0, 8.0), (16.0, 8.0, 8.0), 0.05))                      # the chapel, along the back wall
+    R.append(at(box((0, 0, 0), (16.6, 0.4, 5.6), 0.0), Matrix.Translation((-12.0, 10.0, 6.0)) @ Matrix.Rotation(-0.7, 4, 'X')))
+    R.append(at(box((0, 0, 0), (16.6, 0.4, 5.6), 0.0), Matrix.Translation((-12.0, 10.0, 10.0)) @ Matrix.Rotation(0.7, 4, 'X')))
+    for x in (-20.0, -4.0): S.append(box((x, 9.6, 8.0), (0.4, 3.4, 7.6), 0.0))    # its gables
+    S.append(box((-19.0, 13.0, 8.0), (2.6, 4.0, 2.6), 0.0))                        # the bell turret
+    R.append(cyl((-19.0, 15.0, 8.0), (-19.0, 20.0, 8.0), 1.9, 0.05, 4))
+    for x in (-16.0, -12.0, -8.0): DK.append(box((x, 4.5, 3.98), (1.0, 2.6, 0.1), 0.0))
+    S.append(box((-24.0, 3.5, -6.0), (6.0, 7.0, 18.0), 0.05))                     # the hall along the side wall
+    R.append(at(box((0, 0, 0), (4.4, 0.4, 18.6), 0.0), Matrix.Translation((-22.4, 8.2, -6.0)) @ Matrix.Rotation(0.75, 4, 'Z')))
+    for z in (-12.0, -8.0, -4.0, 0.0): DK.append(box((-20.98, 3.8, z), (0.1, 1.8, 1.0), 0.0))
+    # the mound it stands on: from the court (its paving) down 30 m, flaring out 41 m each way (drawn scaled in height)
+    bm = bmesh.new()
+    top = [bm.verts.new(v) for v in ((-X - 4, -0.05, -Z - 4), (X + 4, -0.05, -Z - 4), (X + 4, -0.05, Z + 4), (-X - 4, -0.05, Z + 4))]
+    bot = [bm.verts.new(v) for v in ((-X - 45, -30.0, -Z - 45), (X + 45, -30.0, -Z - 45), (X + 45, -30.0, Z + 45), (-X - 45, -30.0, Z + 45))]
+    bm.faces.new(list(reversed(top))); bm.faces.new(bot)
+    for i in range(4):
+        j = (i + 1) % 4; bm.faces.new((top[i], top[j], bot[j], bot[i]))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    if bm.calc_volume(signed=True) < 0: bmesh.ops.reverse_faces(bm, faces=bm.faces)
+    part('ca_base', smooth(obj_from_bm(bm, 'base'), 30))
+    part('ca_stone', *S); part('ca_roof', *R); part('ca_dark', *DK)
+    AO['ca_stone'] = (3.0, 0.35)
+
 def build_solar():
     """A solar power tower (shared/solar.js SOLAR). cs_tower: the concrete shaft (origin its foot, 1 m under the lowest
     ground round it), tapering from 19 to 13 m across up to its collar at 110 m, the gallery and the cap's housing over
@@ -5109,7 +5169,7 @@ BUILDERS = [build_head, build_scarf, build_helmet, build_torso, build_vest, buil
             build_tank, build_wheels, build_jeep, build_heli, build_jeep_b, build_tank_b, build_heli_b,
             build_props, build_oilfield, build_radar, build_cablecar, build_station, build_fort, build_boat,
             build_signature_levels,
-            build_apc, build_apc_b, build_aa, build_aa_b, build_transport, build_transport_b, build_emplacements, build_plane, build_carrier, build_dam, build_plant, build_refinery, build_launchpad, build_airliner, build_turbines, build_telescope, build_freighter, build_airship, build_railway, build_port, build_skijump, build_solar]
+            build_apc, build_apc_b, build_aa, build_aa_b, build_transport, build_transport_b, build_emplacements, build_plane, build_carrier, build_dam, build_plant, build_refinery, build_launchpad, build_airliner, build_turbines, build_telescope, build_freighter, build_airship, build_railway, build_port, build_skijump, build_solar, build_castle]
 BUILDERS_ARG = argv[argv.index('--builders') + 1] if '--builders' in argv else None
 KEEP = argv[argv.index('--keep') + 1] if '--keep' in argv else None
 INDEX = argv[argv.index('--index') + 1] if '--index' in argv else None
@@ -5168,6 +5228,8 @@ elif ONLY == 'refinery': # the refinery's columns, spheres, tanks, racks, heater
     build_refinery()
 elif ONLY == 'skijump':  # the ski jump's inrun and judges' tower
     build_skijump()
+elif ONLY == 'castle':   # the castle on its crag
+    build_castle()
 elif ONLY == 'solar':    # the solar power tower and a heliostat
     build_solar()
 elif ONLY == 'port':     # the container crane
@@ -5308,6 +5370,7 @@ if PREVIEW:
                        [_r(n, c, x, 0) for x in (-40, -20, 0, 20, 40) for n, c in (('ref_rack', (0.36, 0.25, 0.18, 1)), ('ref_pipes', (0.5, 0.5, 0.48, 1)))] + \
                        [_r('ref_heater', (0.55, 0.52, 0.48, 1), -24, -26), _r('ref_flare', (0.6, 0.6, 0.58, 1), -128, -36), _r('ref_flare_bands', (0.7, 0.12, 0.1, 1), -128, -36)]
     SETS['skijump'] = [('sj_inrun', (0.85, 0.86, 0.88, 1), Matrix.Translation((0, 70, 0))), ('sj_dark', (0.1, 0.1, 0.1, 1), Matrix.Translation((0, 70, 0))), ('sj_judges', (0.7, 0.68, 0.64, 1), Matrix.Translation((30, 0, 120))), ('sj_judges_dark', (0.1, 0.1, 0.1, 1), Matrix.Translation((30, 0, 120)))]
+    SETS['castle'] = [('ca_stone', (0.62, 0.58, 0.52, 1), None), ('ca_roof', (0.42, 0.2, 0.14, 1), None), ('ca_dark', (0.08, 0.08, 0.08, 1), None), ('ca_base', (0.5, 0.47, 0.42, 1), None)]
     SETS['solar'] = [('cs_tower', (0.78, 0.76, 0.72, 1), None), ('cs_receiver', (0.9, 0.85, 0.7, 1), None), ('cs_dark', (0.1, 0.1, 0.1, 1), None)] + \
                     [('cs_heliostat', (0.5, 0.5, 0.5, 1), Matrix.Translation((x, 0, 30.0))) for x in (-12.0, 0.0, 12.0)]
     SETS['port'] = [('pt_crane', (0.68, 0.18, 0.12, 1), None), ('pt_crane_dark', (0.1, 0.1, 0.1, 1), None)]

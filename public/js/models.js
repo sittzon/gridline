@@ -9,6 +9,7 @@ import { RAILWAY } from '/shared/railway.js';
 import { PORT, spreaderAt } from '/shared/port.js';
 import { SKIJUMP } from '/shared/skijump.js';
 import { SOLAR, heliostatNormal } from '/shared/solar.js';
+import { CASTLE } from '/shared/castle.js';
 import { BOX_STRIDE, MAT, SHAPE, MESH } from './renderer.js';
 import { rifleMagazineDrop, PRIMARIES, WEAPONS, primaryWith } from '/shared/constants.js';
 import { mat4 } from '/fieldkit/core/math.js';
@@ -1925,6 +1926,20 @@ export function writeAirship(w, o, lod, spin, lamps) {
   }
 }
 
+// The countryside maps' castle (shared/castle.js; build_castle in build_models.py): the mound under it
+// (drawn as rock) scaled down past the lowest ground under its walls, its windows lit at night
+const CA_STONE = [0.6, 0.56, 0.5], CA_ROCK = [0.17, 0.19, 0.11], CA_ROOF = [0.42, 0.2, 0.14], CA_DARK = [0.07, 0.07, 0.07], CA_LIT = [2.2, 1.5, 0.7];
+export function writeCastle(w, Q, lod, lit) {
+  LODK = lod; FAR = lod >= 2;
+  if (MESH.ca_stone === undefined) return;
+  mat4.compose(dM, Q.x, Q.y, Q.z, Q.yaw, 0, 0, 1, 1, 1);
+  w.box(dM, 0, 0, 0, 1, 1, 1, CA_STONE, MAT.STONE, lm('ca_stone'));
+  w.box(dM, 0, 0, 0, 1, 1, 1, CA_ROOF, MAT.ROOF, lm('ca_roof'));
+  if (!FAR) w.box(dM, 0, 0, 0, 1, 1, 1, lit ? CA_LIT : CA_DARK, lit ? MAT.EMISSIVE : MAT.METAL, MESH.ca_dark);
+  const k = Math.max(0.2, (Q.y - Q.foot) / CASTLE.base);
+  mat4.compose(cM, Q.x, Q.y, Q.z, Q.yaw, 0, 0, 1, k, 1);
+  w.box(cM, 0, 0, 0, 1, 1, 1, CA_ROCK, MAT.ROCK, MESH.ca_base);   // (the mound it stands on)
+}
 // The desert maps' solar power tower (shared/solar.js; build_solar in build_models.py). writeSolarTower: the tower, its
 // door toward the map, the receiver glowing by glow (0..1: the sun up); writeSolarField: the heliostats, each mirror
 // turned so the sun's light goes up to the receiver (sun: a unit vector toward it), the pedestals only within `near` m

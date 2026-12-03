@@ -414,3 +414,29 @@ export function farGround(map, x, z, mean = 0) {
   const k = E / (d + half), t = smoothstep(W, W + 600, d);
   return map.heightAt(x * k, z * k) * (1 - t) + level * t;
 }
+
+// The ring's loops out past the skirt (buildSkirtRing in renderer.js): [distance past the square's edge, vertex
+// spacing along the loop], from the skirt's own edge (W) out to the horizon
+export const ringLoops = (W) => [[W, 10], [W + 40, 20], [W + 120, 40], [W + 300, 80], [W + 700, 160], [W + 1500, 400]];
+
+// The ground exactly as the ring draws it out there: farGround at its vertices, straight between them (its loops are
+// 20-400 m apart, so on a mountainside it can lie metres off farGround's own). Inside the skirt, the map's own. For
+// what stands out past the skirt and must sit on the drawn ground rather than over or under it
+export function drawnGround(map, x, z, mean = 0) {
+  const half = map.half, W = map.skirt?.width ?? 0;
+  const d = Math.max(Math.abs(x), Math.abs(z)) - half;
+  if (d <= W) return map.heightAt(x, z);
+  const L = ringLoops(W);
+  let i = 0;
+  while (i + 2 < L.length && L[i + 1][0] < d) i++;
+  // the point's share of the way round its square (the ring zips its loops by it), as the ring lays its vertices
+  const m = Math.max(Math.abs(x), Math.abs(z)), side = z <= -m + 1e-9 && Math.abs(z) >= Math.abs(x) ? 0 : x >= m - 1e-9 ? 1 : z >= m - 1e-9 ? 2 : 3;
+  const u = side === 0 ? x : side === 1 ? z : side === 2 ? -x : -z, t = (side + (u + m) / (2 * m)) / 4;
+  const onLoop = ([dl, sp]) => {
+    const r = half + dl, n = Math.max(1, Math.round((2 * r) / sp)), f = t * 4 * n, k0 = Math.floor(f) % (4 * n), k1 = (k0 + 1) % (4 * n), w = f - Math.floor(f);
+    const at = (k) => { const s = Math.floor(k / n), v = -r + ((k % n) / n) * 2 * r; const [px, pz] = s === 0 ? [v, -r] : s === 1 ? [r, v] : s === 2 ? [-v, r] : [-r, -v]; return farGround(map, px, pz, mean); };
+    return at(k0) * (1 - w) + at(k1) * w;
+  };
+  const a = L[i], b = L[i + 1], f = Math.max(0, Math.min(1, (d - a[0]) / (b[0] - a[0])));
+  return onLoop(a) * (1 - f) + onLoop(b) * f;
+}
