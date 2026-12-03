@@ -1,5 +1,6 @@
 // The transport plane's pass (PASS in constants.js). At a round's start a plane of each side flies in over its HQ,
-// along the line to the other side's HQ and a little to the right of it, holds its height over its drop zone (from
+// along the line to the other side's HQ and `side` m to the right of it (the two passing ~200 m apart, the second side's
+// plane `stack` m higher), holds its height over its drop zone (from
 // just short of its HQ to past the middle) while that side's soldiers may jump from its ramp (AIRDROP_SPAWN, the
 // deploy screen's Airdrop), then banks away to its right, climbing, and leaves.
 //
@@ -15,13 +16,19 @@ export function passPath(map, team) {
   const D = Math.hypot(fx, fz) || 1;
   fx /= D; fz /= D;
   const rx = -fz, rz = fx;                                          // the right of the way (the sim's: yaw 0 looks down -z, right is +x)
-  const ox = a.x + rx * PASS.side, oz = a.z + rz * PASS.side;      // s = 0: abreast of the HQ
   const bound = (map.playBound ?? map.half) - PASS.inside;
-  const inside = (s) => Math.abs(ox + fx * s) <= bound && Math.abs(oz + fz * s) <= bound;
-  // the drop zone: the run in from `behind` short of the HQ to `dropTo` of the way across, inside the combat area
-  let s0 = -PASS.behind, s1 = D * PASS.dropTo;
-  while (s0 < s1 && !inside(s0)) s0 += 5;
-  while (s1 > s0 && !inside(s1)) s1 -= 5;
+  // `side` m to the right of the line, unless that leaves no drop zone inside the combat area (an HQ near its edge):
+  // then nearer the line, 12 m at a time, as far as it must
+  let ox, oz, s0, s1;
+  for (let side = PASS.side; ; side -= 12) {
+    ox = a.x + rx * side; oz = a.z + rz * side;                     // s = 0: abreast of the HQ
+    const inside = (s) => Math.abs(ox + fx * s) <= bound && Math.abs(oz + fz * s) <= bound;
+    // the drop zone: the run in from `behind` short of the HQ to `dropTo` of the way across, inside the combat area
+    s0 = -PASS.behind; s1 = D * PASS.dropTo;
+    while (s0 < s1 && !inside(s0)) s0 += 5;
+    while (s1 > s0 && !inside(s1)) s1 -= 5;
+    if (s1 - s0 >= PASS.minDrop || side <= 0) break;
+  }
   const sT = D * PASS.dropTo + PASS.runOn, arc = PASS.R * PASS.turn;   // the turn starts at sT and runs `arc` m
   const total = PASS.lead + sT + arc + PASS.out;
   const P = { team, fx, fz, rx, rz, ox, oz, sT, arc, alt: 0, dur: total / PASS.speed, drop: [(s0 + PASS.lead) / PASS.speed, (s1 + PASS.lead) / PASS.speed] };
@@ -35,7 +42,7 @@ export function passPath(map, team) {
     const g = Math.max(0, map.heightAt(o.x, o.z)), s = d - PASS.lead;
     alt = Math.max(alt, g + PASS.clear - climbed(P, s), s >= s0 && s <= s1 ? g + PASS.agl : 0);
   }
-  P.alt = alt;
+  P.alt = alt + team * PASS.stack;   // (the two sides' planes pass each other mid-way: one flies higher)
   P.at = (t, out = {}) => at(P, t, out);
   return P;
 }

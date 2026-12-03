@@ -88,3 +88,15 @@ test('mid-round passes: PASS.extra more a round, each PASS.again after the one b
     assert.equal(g.passes.length, 2);
   } finally { Math.random = random; }
 });
+
+test('the two sides\' planes pass well apart, and every side keeps a drop zone', async () => {
+  const { createMap } = await import('../shared/map.js');
+  const { passPath } = await import('../shared/flyover.js');
+  for (const seed of [1337, 7, 18, 28, 42, 84, 99]) {
+    const map = createMap(seed), P = [0, 1].map((t) => passPath(map, t)), a = {}, b = {};
+    for (const p of P) assert.ok(p.drop[1] > p.drop[0], `${seed}: team ${p.team} has a drop zone`);
+    let sep = Infinity;
+    for (let t = 0; t < Math.min(P[0].dur, P[1].dur); t += 0.5) { P[0].at(t, a); P[1].at(t, b); sep = Math.min(sep, Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z)); }
+    assert.ok(sep > 150, `${seed}: ${sep.toFixed(0)} m apart at their closest`);
+  }
+});
