@@ -168,3 +168,45 @@ Not made the default, nor a governor step: Auto keeps the canvas at the render s
 full-size canvas cost more than the scene passes (`resize`'s note), and an upscaled output brings that back. The
 next step is to time `taaUp` on an iPhone and an Intel laptop (`BF.taa(true, 1.5)` then `BF.bench({ repeat: 4 })`)
 before adding it to `quality-steps.js` below the resolution floor.
+
+### 4. Occlusion culling - measured, not built
+
+Its ceiling first: occlusion culling saves what hidden geometry costs, and the buildings already have a depth
+pre-pass (hidden pixels aren't shaded). `BF.bench` with `repeat: 4`, 1080p, splitting each pass into geometry and
+pixel shading (`staticShade` / `terrainShade`: the same triangles with a trivial shader):
+
+| view | buildings: all | of it geometry | terrain: all | of it geometry |
+|---|---|---|---|---|
+| town | ~0 (noise, -0.4) | ~0 | 3.0 | ~0 |
+| indoor | 1.4 | ~0 | 3.1 | ~0 |
+| field | 0.1 | ~0 | 3.1 | ~0 |
+| high | 0.6 | ~0 | 4.6 | ~0 |
+| edge | ~0 | ~0 | 5.8 | ~0 |
+
+The boxes' and the ground's triangles cost nothing measurable on the M1 Pro: there is nothing for a CPU
+rasterizer or GPU queries to win here, and both cost CPU (a rasterizer every frame the camera moves) or pop-in (one
+frame late). Not built. What the measurement found instead: **the terrain's pixel shading is the dearest pass in
+every view, 3-6 ms of an ~11 ms frame** - the next thing to work on (a cheaper far-ground variant, or the lite
+shader past some distance).
+
+### 5. Compressed GPU textures - kept
+
+`texcompress.js` (encoders), `texcompress-worker.js`, `compressCharacters` in `renderer.js`. The download is
+unchanged (the WebP maps): once a class's maps are up as RGBA8, each is read back (from a plain RGBA8 copy, so an
+sRGB readback can't change it), its mips built (2x2 boxes of the stored values: the albedo's alpha is data) and
+encoded in a worker, then swapped in. **BC7** (mode 6: PCA line, one least-squares refit, exhaustive weights) where
+`EXT_texture_compression_bptc` exists, else **ETC2 RGBA8 + EAC alpha** (ETC1 individual / differential modes, both
+flips, all tables; always valid ETC2). `?texc=0` keeps RGBA8, `?texc=bc7` / `etc2` picks.
+
+| | RGBA8 | BC7 | ETC2 + EAC |
+|---|---|---|---|
+| the 12 soldier maps in GPU memory (2048, with mips) | 256 MB | **64 MB** | **64 MB** |
+| encoding, in the background (M1 Pro, one worker) | - | 31 s | 18 s |
+| decoded on the GPU vs the file (normal map, PSNR R/G/B/A) | - | 40.4 / 40.8 / 42.6 / 53.6 dB | 33.4 / 33.6 / 28.9 / exact |
+| soldiers' pass, 24 soldiers at 3-13 m, 1080p | 2.07 ms | 1.95 ms | 1.85 ms |
+
+Phones and tablets use the 1024 maps (`smallMaps`): 64 MB -> 16 MB, a quarter of the blocks to encode. The
+soldiers looked the same up close in all three. Costs to know: each map's readback is a synchronous `readPixels`
+(16 MB at 2048, 4 MB at 1024) on the main thread, once a load; ETC2's encoder is the simple one (the roughness channel
+is its weakest at 29 dB). A better ETC2 / an ASTC encoder, or WebCodecs' `ImageDecoder` to skip the readback, would
+be follow-ups.

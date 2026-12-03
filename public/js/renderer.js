@@ -622,6 +622,53 @@ export class Renderer {
   }
 
   // ---- skinned soldiers ----
+  // The soldiers' maps compressed (texcompress.js, in a worker) and swapped in for the RGBA8 ones as each is done: a
+  // quarter of the memory (12 maps at 2048: ~270 MB with mips down to ~67 MB; at 1024 on phones ~67 down to ~17) and
+  // of what the skin shader reads. BC7 where the GPU has it (desktops), else ETC2 + EAC (phones); none: as they are.
+  // Each map is read back from a plain RGBA8 copy (an sRGB texture's readback might be converted), so what's encoded
+  // is the file's own values. ?texc=0 keeps RGBA8; ?texc=bc7 / etc2 picks the format.
+  async compressCharacters(classes) {
+    const gl = this.gl, want = typeof location === 'undefined' ? '' : new URLSearchParams(location.search).get('texc') || '';
+    const bptc = gl.getExtension('EXT_texture_compression_bptc'), etc = gl.getExtension('WEBGL_compressed_texture_etc');
+    const fmt = want === '0' ? null : want === 'etc2' ? (etc && 'etc2') : want === 'bc7' ? (bptc && 'bc7') : bptc ? 'bc7' : etc ? 'etc2' : null;
+    this.charImgs ||= new Map();
+    if (!fmt || typeof Worker === 'undefined') { this.charImgs.clear(); return; }
+    const formats = { bc7: [bptc?.COMPRESSED_RGBA_BPTC_UNORM_EXT, bptc?.COMPRESSED_SRGB_ALPHA_BPTC_UNORM_EXT], etc2: [etc?.COMPRESSED_RGBA8_ETC2_EAC, etc?.COMPRESSED_SRGB8_ALPHA8_ETC2_EAC] }[fmt];
+    let worker;
+    try { worker = new Worker('/js/texcompress-worker.js', { type: 'module' }); } catch { this.charImgs.clear(); return; }
+    const t0 = performance.now(), jobs = new Map(); let n = 0;
+    worker.onmessage = ({ data }) => { const j = jobs.get(data.id); jobs.delete(data.id); j?.(data); };
+    const aniso = gl.getExtension('EXT_texture_filter_anisotropic');
+    let before = 0, after = 0;
+    for (const C of Object.values(classes)) for (const key of ['albedo', 'normal']) {
+      const old = C[key], src = this.charImgs.get(old);
+      if (!src) continue;
+      const { img, srgb } = src, w = img.width, h = img.height;
+      // the file's texels: a plain RGBA8 copy, read back
+      const tmp = gl.createTexture(), fbo = gl.createFramebuffer();
+      gl.bindTexture(gl.TEXTURE_2D, tmp); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, img);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tmp, 0);
+      const texels = new Uint8Array(w * h * 4);
+      gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, texels);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.deleteFramebuffer(fbo); gl.deleteTexture(tmp);
+      const id = ++n;
+      const res = await new Promise((resolve) => { jobs.set(id, resolve); worker.postMessage({ id, fmt, w, h, texels: texels.buffer }, [texels.buffer]); });
+      if (res.error || this.gl !== gl || C[key] !== old) { if (res.error) console.warn('texture compression:', res.error); continue; }
+      const t = gl.createTexture(), f = formats[srgb ? 1 : 0];
+      gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.texStorage2D(gl.TEXTURE_2D, res.levels.length, f, w, h);
+      res.levels.forEach((l, i) => gl.compressedTexSubImage2D(gl.TEXTURE_2D, i, 0, 0, l.w, l.h, f, l.data));
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      if (aniso && this.anisoLevel) gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, this.anisoLevel);
+      C[key] = t; this.anisoTex = (this.anisoTex || []).map((x) => (x === old ? t : x));
+      gl.deleteTexture(old); this.charImgs.delete(old);
+      before += w * h * 4 * 4 / 3; after += res.levels.reduce((a, l) => a + l.data.byteLength, 0);
+      await new Promise(requestAnimationFrame);
+    }
+    worker.terminate();
+    this.charTexStats = { fmt, ms: Math.round(performance.now() - t0), beforeMB: +(before / 1048576).toFixed(1), afterMB: +(after / 1048576).toFixed(1) };
+  }
   // async: each class's buffers and textures go up in a frame of their own (a texture upload with its mipmaps is
   // tens of ms on a phone; all at once froze the title for a moment); the soldiers draw once every class is in
   async initCharacters(data) {
@@ -636,6 +683,7 @@ export class Renderer {
       gl.bindTexture(gl.TEXTURE_2D, t);
       gl.texImage2D(gl.TEXTURE_2D, 0, srgb ? gl.SRGB8_ALPHA8 : gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, img);
       gl.generateMipmap(gl.TEXTURE_2D);
+      (this.charImgs ||= new Map()).set(t, { img, srgb });   // (compressCharacters' source)
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
       (this.anisoTex ||= []).push(t);
@@ -666,6 +714,7 @@ export class Renderer {
       await breath();
     }
     this.setAniso();
+    this.compressCharacters(classes);   // (not waited for: the RGBA8 maps draw meanwhile)
     this.chars = { classes, nb: data.nb, rows: 64 };
     // the skinning palettes: three textures used in turn, one per frame. Overwriting the one the GPU may still be
     // drawing the last frame with made Safari (ANGLE/Metal) wait for that frame to finish: on an iPhone the full
@@ -1663,7 +1712,7 @@ export class Renderer {
   setAniso(n = 16) {
     const gl = this.gl, ext = gl.getExtension('EXT_texture_filter_anisotropic');
     if (!ext) return;
-    const a = Math.min(n, gl.getParameter(ext.MAX_TEXTURE_MAX_ANISOTROPY_EXT));
+    const a = this.anisoLevel = Math.min(n, gl.getParameter(ext.MAX_TEXTURE_MAX_ANISOTROPY_EXT));
     for (const t of this.anisoTex || []) { gl.bindTexture(gl.TEXTURE_2D, t); gl.texParameterf(gl.TEXTURE_2D, ext.TEXTURE_MAX_ANISOTROPY_EXT, a); }
   }
 
