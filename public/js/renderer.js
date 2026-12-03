@@ -2928,7 +2928,7 @@ export class Renderer {
       const lc = this.leafColors[f.type];
       p.v3('uLeafColor', lc[0]).v3('uLeafColor2', lc[1]);
       for (const m of f.meshes) {
-        if (!m.count) continue;
+        if (!m.count || (this.skip?.farTrees && m !== f.meshes[0])) continue;   // (BF.bench 'farTrees': without the low-card trees - what impostors could save at most)
         if (this.lodLive && p !== this.programs.treeD) this.lodTint(p, m === f.meshes[0] ? 0 : 2, 'foliage', m.count);   // (near cards, or the low-card mesh)
         gl.bindVertexArray(m.vao);
         gl.drawArraysInstanced(gl.TRIANGLES, 0, m.verts, m.count);

@@ -210,3 +210,36 @@ soldiers looked the same up close in all three. Costs to know: each map's readba
 (16 MB at 2048, 4 MB at 1024) on the main thread, once a load; ETC2's encoder is the simple one (the roughness channel
 is its weakest at 29 dB). A better ETC2 / an ASTC encoder, or WebCodecs' `ImageDecoder` to skip the readback, would
 be follow-ups.
+
+### 6. Impostors - measured, not built
+
+Their ceiling: the low-card trees (what impostors would replace) left out of the main and shadow passes
+(`BF.bench` pass `farTrees`, added), 1080p, `repeat: 4`:
+
+| view | all foliage | the low-card trees |
+|---|---|---|
+| town | 0.47 | 0.25 |
+| indoor | 0.38 | 0.11 |
+| field | 1.06 | 0.48 |
+| forest | 1.85 | 0.25 |
+| high | 1.43 | 0.90 |
+| edge | 0.17 | 0.10 |
+
+An impostor still covers about the pixels its tree does (a quad with an alpha-tested atlas), so it would win back a
+part of these at most: ~0.1-0.45 ms. Not worth an atlas baker, a shader and a third level on this GPU; worth
+measuring again on a phone (`BF.bench({ passes: ['farTrees'], repeat: 4 })`), where vertex work weighs more. The far
+showpieces (carrier, castle) are already a few thousand triangles each and drawn once: nothing to win there either.
+
+## Summary
+
+| # | technique | result (M1 Pro, 1080p) |
+|---|---|---|
+| 1 | half-resolution particles | inside smoke: particles 4.0 -> 1.5 ms; off when there's little smoke |
+| 2 | quantized vertices | mesh memory 17.0 -> 7.3 MB; frame time unchanged |
+| 3 | TAA / TAA upscaling | 11.2 ms native -> 7.1 ms upscaled from 720p, near-native picture; a setting |
+| 4 | occlusion culling | not built: hidden geometry costs ~0 here |
+| 5 | compressed textures | soldier maps 256 -> 64 MB in GPU memory |
+| 6 | impostors | not built: at most ~0.1-0.45 ms to win |
+
+Next, from what the measurements showed: the terrain shader (3-6 ms, all pixel shading), then TAA upscaling as a
+governor step once timed on an iPhone and an Intel laptop.
