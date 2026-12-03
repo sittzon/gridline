@@ -529,5 +529,38 @@
    "ref_tank",
    "ref_tank_gear"
   ]
+ },
+ "build_launchpad": {
+  "secs": 3,
+  "meshes": [
+   "lp_pad",
+   "lp_pad_l1",
+   "lp_pad_l2",
+   "lp_pad_dark",
+   "lp_pad_dark_l1",
+   "lp_pad_dark_l2",
+   "lp_tower",
+   "lp_tower_l1",
+   "lp_tower_l2",
+   "lp_arm",
+   "lp_arm_l1",
+   "lp_arm_l2",
+   "lr_body",
+   "lr_body_l1",
+   "lr_body_l2",
+   "lr_dark",
+   "lr_dark_l1",
+   "lr_dark_l2",
+   "lr_booster",
+   "lr_booster_l1",
+   "lr_booster_l2",
+   "lr_booster_dark",
+   "lp_mast",
+   "lp_mast_l1",
+   "lp_mast_l2",
+   "lp_bunker",
+   "lp_bunker_l1",
+   "lp_bunker_l2"
+  ]
  }
 }

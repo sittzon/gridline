@@ -344,6 +344,22 @@ export class Effects {
         type: P_TYPE.SMOKE, s0: 3, s1: rnd(14, 20), life: rnd(8, 12), c0: [0.12, 0.11, 0.1], c1: [0.3, 0.29, 0.28], a: 0.55, drag: 0.2, fadeIn: 0.1 });
     }
   }
+  // the desert's rocket (main.js drawRocket): boil-off venting off its upper stage while it stands, drifting downwind
+  vent(x, y, z, wx, wz) {
+    this.spawn({ x, y, z, vx: wx * 0.5 + rnd(0.4, 1.2), vy: rnd(-0.6, 0.2), vz: wz * 0.5 + rnd(-0.4, 0.4), type: P_TYPE.SMOKE, s0: 0.8, s1: rnd(5, 8), life: rnd(2.5, 4), c0: [0.95, 0.96, 0.97], a: 0.5, drag: 0.6, fadeIn: 0.1 });
+  }
+  // its exhaust at launch: dust and steam billowing out of the flame trench and rolling off the pad (k: size)
+  launchSmoke(x, y, z, vx, vy, vz, k = 1) {
+    this.spawn({ x, y, z, vx: vx * rnd(0.6, 1.2), vy: vy * rnd(0.5, 1.4), vz: vz * rnd(0.6, 1.2), type: P_TYPE.SMOKE, s0: 6 * k, s1: rnd(30, 46) * k, life: rnd(9, 15), c0: [0.86, 0.8, 0.7], c1: [0.9, 0.88, 0.84], a: 0.8, drag: 0.55, fadeIn: 0.05 });
+    if (Math.random() < 0.3) this.spawn({ x, y: y + 1, z, vx: vx * 0.5, vy: vy + 2, vz: vz * 0.5, type: P_TYPE.SMOKE, add: 1, s0: 5 * k, s1: 9 * k, life: rnd(0.4, 0.8), c0: [5, 2.6, 0.8], c1: [1.2, 0.3, 0.05], a: 0.9, drag: 0.8 });   // (the flame's glow in it)
+  }
+  // the trail behind it in flight: flame licking off the bells, then smoke left hanging, spreading and drifting (k: 0..1, how
+  // high it's got: the thinner air spreads it wider)
+  rocketTrail(x, y, z, vx, vy, vz, wx, wz, k = 0) {
+    this.spawn({ x, y, z, vx: vx * 0.6, vy: vy * 0.6, vz: vz * 0.6, type: P_TYPE.SMOKE, add: 1, s0: 4.5, s1: 1.5, stretch: 3, life: rnd(0.15, 0.3), c0: [6, 4, 1.6], c1: [2, 0.6, 0.1], a: 1, drag: 0.4 });
+    this.spawn({ x: x + rnd(-1, 1), y: y - rnd(2, 8), z: z + rnd(-1, 1), vx: vx * 0.05 + wx * 0.6 + rnd(-1, 1), vy: vy * 0.05 + rnd(-0.5, 0.5), vz: vz * 0.05 + wz * 0.6 + rnd(-1, 1),
+      type: P_TYPE.SMOKE, s0: 5, s1: rnd(22, 30) * (1 + k), life: rnd(25, 40), c0: [0.92, 0.9, 0.86], c1: [0.95, 0.95, 0.95], a: 0.75, drag: 0.3, fadeIn: 0.03 });
+  }
   // steam off a carrier's catapult as a jet goes: a puff along the track
   catSteam(x, y, z) {
     this.spawn({ x: x + rnd(-1, 1), y: y + 0.3, z: z + rnd(-1, 1), vx: rnd(-1, 1), vy: rnd(1.5, 3.5), vz: rnd(-1, 1), type: P_TYPE.SMOKE, s0: 1.5, s1: rnd(6, 9), life: rnd(1.5, 2.5), c0: [0.92, 0.93, 0.94], a: 0.45, drag: 0.8 });

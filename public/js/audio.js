@@ -1360,6 +1360,23 @@ export class Audio extends AudioCore {
     this._noise(air, t + 0.1, 5, { type: 'bandpass', freq: 1300, q: 0.6, gain: 0.22, attack: 0.5, decay: 5, sweepTo: 700 });            // the tearing edge
     setTimeout(() => out.disconnect(), 8500);
   }
+  // the desert's rocket lifting off (main.js drawRocket): a long low rumble swelling as it climbs, the roar over it and the
+  // crackle of the exhaust, all arriving as late as sound takes to cover the distance
+  rocketLaunch(pos, dist) {
+    if (!this._live() || !this.brown) return;
+    const ctx = this.ctx, t = ctx.currentTime + dist / 343, D = 30;
+    const { out, pan } = this._voiceOut(300);
+    if (pan.positionX) { pan.positionX.value = pos[0]; pan.positionY.value = pos[1]; pan.positionZ.value = pos[2]; } else pan.setPosition(pos[0], pos[1], pos[2]);
+    const air = ctx.createBiquadFilter(); air.type = 'lowpass'; air.frequency.value = Math.max(400, 6000 * Math.exp(-dist / 500)); air.connect(out);
+    out.gain.value = 1.6;
+    this._noise(air, t, D, { type: 'lowpass', freq: 140, q: 0.6, gain: 1.4, attack: 2.5, decay: D, buffer: this.brown });            // the rumble
+    this._noise(air, t + 0.3, D - 4, { type: 'bandpass', freq: 520, q: 0.5, gain: 0.45, attack: 2, decay: D - 6, sweepTo: 260 });    // the roar
+    for (let i = 0; i < 90; i++) {                                                                                                  // the crackle
+      const at = t + 1.5 + Math.pow(Math.random(), 1.3) * 20;
+      this._noise(air, at, 0.05 + Math.random() * 0.08, { type: 'bandpass', freq: 900 + Math.random() * 1600, q: 1.2, gain: 0.25 + Math.random() * 0.35, attack: 0.003, decay: 0.08 });
+    }
+    setTimeout(() => out.disconnect(), (D + dist / 343 + 2) * 1000);
+  }
   pruneEngines(frame) {
     if (this.planes) for (const [id, e] of this.planes) {
       if (e.frame === frame) continue;

@@ -1,6 +1,7 @@
 // Procedural soldier, weapon and vehicle models built from instanced primitives (boxes, cylinders,
 // spheres, capsules, domes; optionally tapered), with walk/crouch/aim/death animation and 2-bone arm IK.
 import { cylMatrix, REFINERY } from '/shared/refinery.js';
+import { ROCKET, launchPath } from '/shared/rocket.js';
 import { BOX_STRIDE, MAT, SHAPE, MESH } from './renderer.js';
 import { rifleMagazineDrop, PRIMARIES, WEAPONS, primaryWith } from '/shared/constants.js';
 import { mat4 } from '/fieldkit/core/math.js';
@@ -1743,4 +1744,75 @@ export function writeRefinery(w, Q, lod, lights, blink, flame) {
     if (p.kind === 'flare') w.box(dM, 0, 77.5, 0, 1.6 + flame * 0.8, 2.2 + flame * 1.6, 1.6 + flame * 0.8, [4 + flame * 3, 1.6 + flame, 0.3], MAT.EMISSIVE, SPH);   // (the flame's hot core over the tip)
     if (p.kind === 'heater' && lights) w.box(dM, 0, 3.2, 6.5, 26, 1.2, 0.1, [2.4, 0.9, 0.3], MAT.EMISSIVE);   // (its burners glowing through the sight ports)
   }
+}
+
+// The desert maps' rocket launch site (shared/rocket.js; build_launchpad in build_models.py): the pad and its tower, the
+// propellant spheres, the masts, the blockhouse, and the rocket - on the mount, or (t: s since its release, negative
+// from ignition) climbing away downrange with its flame. Q: rocketSite's. -> the rocket's nozzle [x, y, z] and its
+// direction (for the flame's light and the exhaust), or null
+const LP_CONC = [0.66, 0.63, 0.58], LP_DARK = [0.14, 0.13, 0.12], LP_RED = [0.62, 0.22, 0.13], LP_ARM = [0.55, 0.55, 0.55], LR_WHITE = [0.9, 0.9, 0.88], LR_BLACK = [0.09, 0.09, 0.09];
+const lpM = mat4.create(), rocketOut = { nozzle: [0, 0, 0], dir: [0, 1, 0], up: 0 };
+export function writeRocket(w, Q, lod, lights, blink, t = null, flick = 1) {
+  LODK = lod; FAR = lod >= 2;
+  if (MESH.lp_pad === undefined) return null;
+  const R = ROCKET, F = R.foot;
+  for (const p of Q.parts) {
+    if (p.foot !== undefined && p.y - p.foot > 0.2) {   // (its plinth, down to the lowest ground under it: the refinery's)
+      const top = p.y + F * 0.6;
+      if (p.kind === 'pad') { mat4.compose(dM, p.x, 0, p.z, Q.yaw, 0, 0, 1, 1, 1); w.box(dM, 0, (p.foot + top) / 2, 0, 60, top - p.foot, 60, RF_PLINTH, MAT.CONCRETE, BOX, 0, 0, LANDMARK); }
+      else w.box(cylMatrix(rfM, p.x, p.foot, p.z, p.x, top, p.z, p.pr + 0.6), 0, 0, 0, 1, 1, 1, RF_PLINTH, MAT.CONCRETE, CYL, 0, 0, LANDMARK);
+    }
+    mat4.compose(dM, p.x, p.y, p.z, Q.yaw, 0, 0, p.s, p.s, p.s);
+    if (p.kind === 'pad') { w.box(dM, 0, 0, 0, 1, 1, 1, LP_CONC, MAT.CONCRETE, lm('lp_pad'), 0, 0, LANDMARK); w.box(dM, 0, 0, 0, 1, 1, 1, LP_DARK, MAT.METAL, lm('lp_pad_dark'), 0, 0, LANDMARK); }
+    else if (p.kind === 'tower') {
+      w.box(dM, 0, 0, 0, 1, 1, 1, LP_RED, MAT.PAINT, lm('lp_tower'), 0, 0, -1.45);
+      // the swing arms: back against the tower from ignition on (their hinge on its face toward the rocket)
+      const swing = t === null ? 0 : Math.min(1, Math.max(0, (t + R.hold) / 2.2));
+      const ease = swing * swing * (3 - 2 * swing);
+      for (const y of R.arms) {
+        mat4.compose(lpM, 0, 0, 0, Q.yaw + ease * 1.45, 0, 0, 1, 1, 1);
+        const hx = p.x + Math.cos(Q.yaw) * -3.5, hz = p.z - Math.sin(Q.yaw) * -3.5;   // (the hinge: 3.5 m toward the rocket)
+        lpM[12] = hx; lpM[13] = p.y + F + 1 + y; lpM[14] = hz;
+        w.box(lpM, 0, 0, 0, 1, 1, 1, LP_ARM, MAT.PAINT, lm('lp_arm'), 0, 0, -1.3);
+      }
+      if (blink) w.box(dM, 0, F + 1 + R.TOWER + 3.4, 0, 0.8, 0.8, 0.8, PL_LAMP, MAT.EMISSIVE, SPH);
+    } else if (p.kind === 'sphere') { w.box(dM, 0, 0, 0, 1, 1, 1, RF_WHITE, MAT.PAINT, lm('ref_sphere'), 0, 0, -1.3); if (!FAR) w.box(dM, 0, 0, 0, 1, 1, 1, RF_GEAR, MAT.PAINT, lm('ref_sphere_legs'), 0, 0, -1.6); }
+    else if (p.kind === 'mast') { w.box(dM, 0, 0, 0, 1, 1, 1, RF_STEEL, MAT.PAINT, lm('lp_mast'), 0, 0, -1.5); if (blink) w.box(dM, 0, F + 90.4, 0, 0.6, 0.6, 0.6, PL_LAMP, MAT.EMISSIVE, SPH); }
+    else if (p.kind === 'bunker') w.box(dM, 0, 0, 0, 1, 1, 1, LP_CONC, MAT.CONCRETE, lm('lp_bunker'), 0, 0, LANDMARK);
+  }
+  // the lightning masts' wires: a ring from top to top over the pad
+  if (!FAR) {
+    const ms = Q.parts.filter((p) => p.kind === 'mast'), order = [0, 1, 3, 2];
+    for (let i = 0; i < 4; i++) {
+      const a = ms[order[i]], b = ms[order[(i + 1) % 4]];
+      if (a && b) w.box(cylMatrix(rfM, a.x, a.y + F + 90, a.z, b.x, b.y + F + 90, b.z, 0.04), 0, 0, 0, 1, 1, 1, LR_BLACK, MAT.METAL, CYL);
+    }
+  }
+  // the rocket
+  const L = t === null ? null : launchPath(t);
+  if (L && t > R.gone) return null;
+  const [x0, y0, z0] = Q.deck, up = L ? L.up : 0, dn = L ? L.down : 0, pitch = L ? -L.pitch : 0;
+  const x = x0 + Q.down[0] * dn, y = y0 + up, z = z0 + Q.down[1] * dn;
+  const shake = t !== null && t > -0.6 && t < 1.5 ? 0.04 * flick : 0;   // (straining at the hold-down)
+  mat4.compose(lpM, x + shake, y, z, Q.yaw, pitch, 0, 1, 1, 1);
+  w.box(lpM, 0, 0, 0, 1, 1, 1, LR_WHITE, MAT.PAINT, lm('lr_body'), 0, 0, -1.08);
+  w.box(lpM, 0, 0, 0, 1, 1, 1, LR_BLACK, MAT.PAINT, lm('lr_dark'), 0, 0, -1.1);
+  const boost = !L || L.boost;
+  if (boost) for (let k = 0; k < 4; k++) {
+    const a = (k + 0.5) / 4 * Math.PI * 2;
+    w.box(lpM, Math.cos(a) * 2.85, 0, Math.sin(a) * 2.85, 1, 1, 1, LR_WHITE, MAT.PAINT, lm('lr_booster'), 0, 0, -1.08);
+    w.box(lpM, Math.cos(a) * 2.85, 0, Math.sin(a) * 2.85, 1, 1, 1, LR_BLACK, MAT.PAINT, MESH.lr_booster_dark, 0, 0, -1.1);
+  }
+  // its flame: from ignition, white-hot at the bells, longer as it climbs into thinner air
+  if (t !== null && t > -R.hold) {
+    const k = Math.min(1, (t + R.hold) / 0.8), len = (12 + Math.min(22, up / 30)) * k * (0.9 + 0.1 * flick);
+    const hot = [6 * k, 4.6 * k, 2.4 * k];
+    w.box(lpM, 0, -len / 2, 0, 3.0, len, 3.0, hot, MAT.EMISSIVE, SPH);
+    w.box(lpM, 0, -len * 0.18, 0, 1.4, len * 0.35, 1.4, [9 * k, 8.5 * k, 7 * k], MAT.EMISSIVE, SPH);
+    if (boost) for (let i = 0; i < 4; i++) { const a = (i + 0.5) / 4 * Math.PI * 2; w.box(lpM, Math.cos(a) * 2.85, -len * 0.42, Math.sin(a) * 2.85, 1.7, len * 0.84, 1.7, hot, MAT.EMISSIVE, SPH); }
+  }
+  // the nozzle and the way it points (down the rocket), for the exhaust and the light
+  rocketOut.nozzle[0] = x + lpM[4] * -1; rocketOut.nozzle[1] = y + lpM[5] * -1; rocketOut.nozzle[2] = z + lpM[6] * -1;
+  rocketOut.dir[0] = lpM[4]; rocketOut.dir[1] = lpM[5]; rocketOut.dir[2] = lpM[6]; rocketOut.up = up;
+  return rocketOut;
 }

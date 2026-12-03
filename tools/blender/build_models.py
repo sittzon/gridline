@@ -284,7 +284,7 @@ def bake_ao(verts, idx, dist, strength):
 LOD_PREFIX = ('jeep', 'tank', 'heli', 'boat', 'tyre', 'hub', 'rifle', 'launcher', 'mag', 'gun_', 'att_',
               'fort_', 'derrick', 'oil_tank', 'pumpjack', 'pipe_', 'radar', 'radome',
               'gondola', 'cable_',   # (the cable cars: a cabin ~3k triangles, a pylon's sheaves and crosshead ~1k, drawn to 600 m)
-              'apc', 'aa', 'theli', 'emp_', 'plane', 'carrier', 'dam_', 'plant_', 'ref_')   # (the transport plane, the carrier, the dam, the power station, the refinery; the IFV, the mobile AA gun's turret, the transport helicopter, the emplacements)
+              'apc', 'aa', 'theli', 'emp_', 'plane', 'carrier', 'dam_', 'plant_', 'ref_', 'lp_', 'lr_')   # (the transport plane, the carrier, the dam, the power station, the refinery; the IFV, the mobile AA gun's turret, the transport helicopter, the emplacements)
 LOD_RATIO = (0.3, 0.07)
 # props too ('wire' builds its own levels; the renderer picks a prop's level by its size on screen, PROP_LOD_PX): seen from an HQ or a hilltop,
 # 100-140k of a frame's ~185k prop triangles were wire coils, rubble, wrecks, rocks and crates over 120 m off
@@ -4395,6 +4395,94 @@ def build_refinery():
     Fl.append(cyl((0, F + 73.5, 0), (0, F + 75.0, 0), 1.25, 1.35, 14))         # the tip
     part('ref_flare', *Fl); part('ref_flare_bands', *FB)
 
+LP_FOOT = 2.0   # the launch site's parts' origins: their foundation's foot, this far under the lowest ground beneath (shared/rocket.js)
+
+def build_launchpad():
+    """The rocket launch site out past the combat area on the desert maps (shared/rocket.js ROCKET): each part's origin
+    its foundation's foot (y 0, LP_FOOT under the ground). lp_pad: a 60 m hardstand, the launch mount on it (two walls
+    and a deck 9 m up, an 8 m opening over the flame trench under the rocket) and the trench running out to -Z;
+    lp_pad_dark: the scorched trench, its deflector, the hold-down arms and the deck's rails. lp_tower: the service
+    tower (7 m square, 82 m, its foot on the hardstand), lattice faces, platforms, the lift shaft and a hammerhead crane;
+    lp_arm: a swing arm (its hinge at the origin, reaching 11.5 m toward -X, an umbilical hood at its end). lr_body:
+    the rocket's core and upper stage under the fairing (64 m, 3.8 m across; its origin its foot, the nozzles' exit);
+    lr_dark: its interstage, roll bands and engine bells; lr_booster: a strap-on booster (its axis at the origin);
+    lr_booster_dark: its nozzle and nose tip. lp_mast: a lightning mast (96 m, tapered, from its foundation's foot);
+    lp_bunker: the domed blockhouse."""
+    F = LP_FOOT
+    S = F + 1.0                                                                     # the hardstand's top
+    P, PD = [], []
+    P.append(box((0, S / 2, 21.0), (60.0, S, 18.0), 0.0))                         # the hardstand round the trench: behind it,
+    for x in (-1, 1): P.append(box((x * 17.0, S / 2, -9.0), (26.0, S, 42.0), 0.0))  # either side of it
+    P.append(box((0, 0.3, -9.0), (8.0, 0.6, 42.0), 0.0))                           # the trench's footing
+    for x in (-1, 1): P.append(box((x * 7.5, S + 4.0, 0), (7.0, 8.0, 22.0), 0.12))   # the mount's walls
+    for z in (-1, 1): P.append(box((0, S + 7.25, z * 7.5), (8.0, 1.5, 7.0), 0.08))    # its deck either side of the opening
+    PD.append(box((0, F - 1.4, -9.0), (8.0, 0.4, 42.0), 0.0))                      # the trench floor, scorched (2.6 m under the hardstand)
+    PD.append(at(box((0, 0, 0), (8.0, 0.6, 11.0), 0.0), Matrix.Translation((0, S + 0.6, -2.0)) @ Matrix.Rotation(-0.6, 4, 'X')))   # the flame deflector
+    for k in range(4):                                                              # the hold-down arms bridging the opening
+        a = (k + 0.5) / 4 * math.tau; c, sn = math.cos(a), math.sin(a)
+        PD.append(at(box((0, 0, 0), (3.2, 1.0, 0.9), 0.04), Matrix.Translation((c * 3.2, S + 8.4, sn * 3.2)) @ Matrix.Rotation(-a, 4, 'Y')))
+    for z in (-1, 1): PD.append(box((0, S + 8.6, z * 10.95), (22.0, 1.0, 0.1), 0.0))   # the deck's rails
+    for x in (-1, 1): PD.append(box((x * 10.95, S + 8.6, 0), (0.1, 1.0, 22.0), 0.0))
+    part('lp_pad', *P); part('lp_pad_dark', *PD)
+    AO['lp_pad'] = (4.0, 0.3)
+    # the service tower: four columns, girts every 6 m, X bracing on each face, platforms every 12 m, the lift shaft, the crane
+    T = []
+    H = 82.0
+    for x in (-3.5, 3.5):
+        for z in (-3.5, 3.5): T.append(box((x, S + H / 2, z), (0.7, H, 0.7), 0.0))
+    for y in range(6, int(H), 6):
+        yy = S + y
+        for x in (-3.5, 3.5): T.append(box((x, yy, 0), (0.4, 0.4, 7.0), 0.0))
+        for z in (-3.5, 3.5): T.append(box((0, yy, z), (7.0, 0.4, 0.4), 0.0))
+        if y % 12 == 0: T.append(box((-1.5, yy + 0.25, 0), (8.6, 0.12, 8.6), 0.0))   # a platform, out over the rocket's side
+        y0 = yy - 6
+        for a in (-3.5, 3.5):                                                       # X bracing on each face
+            T.append(cyl((a, y0, -3.5), (a, yy, 3.5), 0.1, None, 4)); T.append(cyl((a, y0, 3.5), (a, yy, -3.5), 0.1, None, 4))
+            T.append(cyl((-3.5, y0, a), (3.5, yy, a), 0.1, None, 4)); T.append(cyl((3.5, y0, a), (-3.5, yy, a), 0.1, None, 4))
+    T.append(box((1.6, S + H / 2, 1.6), (2.4, H, 2.4), 0.0))                         # the lift shaft
+    T.append(box((0, S + H + 1.5, 0), (8.0, 3.0, 8.0), 0.0))                         # the top deck and machinery
+    T.append(box((-6.0, S + H + 4.0, 0), (30.0, 1.6, 1.4), 0.0))                     # the hammerhead crane's boom
+    T.append(box((8.5, S + H + 3.4, 0), (4.0, 3.0, 3.0), 0.0))                       # its counterweight
+    T.append(cyl((-20.0, S + H + 3.2, 0), (-20.0, S + H - 8.0, 0), 0.05, None, 4))  # its hook line
+    part('lp_tower', *T)
+    # a swing arm: a truss box from the hinge out to the rocket, an umbilical hood at its end
+    A = [box((-5.6, 0, 0), (11.2, 2.2, 2.2), 0.0)]
+    A.append(box((-11.3, 0.0, 0), (1.6, 3.0, 3.6), 0.2))
+    for x in range(1, 11, 2):
+        A.append(cyl((-x, -1.1, -1.1), (-x - 2, 1.1, -1.1), 0.08, None, 4)); A.append(cyl((-x, -1.1, 1.1), (-x - 2, 1.1, 1.1), 0.08, None, 4))
+    part('lp_arm', *A)
+    # the rocket: core 3.8 m across, interstage, upper stage, fairing; bands and bells in the dark mesh
+    R0, RB, RD = 1.9, [], []
+    RB.append(cyl((0, 2.0, 0), (0, 30.0, 0), R0, None, 28))
+    RD.append(cyl((0, 30.0, 0), (0, 33.0, 0), R0 + 0.01, None, 28))                # a roll band
+    RB.append(cyl((0, 33.0, 0), (0, 44.0, 0), R0, None, 28))
+    RD.append(cyl((0, 44.0, 0), (0, 47.0, 0), R0, R0, 28))                           # the interstage
+    RB.append(cyl((0, 47.0, 0), (0, 54.0, 0), R0, None, 28))
+    RB.append(cyl((0, 54.0, 0), (0, 55.0, 0), R0, 2.3, 28))                          # the fairing's boat-tail
+    RB.append(lathe([(2.3, 55.0), (2.3, 58.5), (2.1, 60.5), (1.6, 62.2), (0.9, 63.4), (0.25, 64.0), (0.0, 64.05)], 28, name='fairing'))
+    for k in range(5):                                                              # the engine bells
+        x, z = (0, 0) if k == 4 else (math.cos(k / 4 * math.tau + 0.785) * 0.95, math.sin(k / 4 * math.tau + 0.785) * 0.95)
+        RD.append(cyl((x, 0.0, z), (x, 2.0, z), 0.55, 0.3, 14))
+    part('lr_body', *RB); part('lr_dark', *RD)
+    AO['lr_body'] = (2.0, 0.25)
+    # a strap-on booster: 1.9 m across, its axis at the origin, its nose cone 24-28 m up
+    BO, BD = [], []
+    BO.append(cyl((0, 1.6, 0), (0, 24.0, 0), 0.95, None, 20))
+    BO.append(lathe([(0.95, 24.0), (0.8, 25.8), (0.45, 27.2), (0.12, 27.9), (0.0, 28.0)], 20, name='nose'))
+    BD.append(cyl((0, 0.0, 0), (0, 1.6, 0), 0.65, 0.4, 14))
+    BD.append(cyl((0, 22.0, 0), (0, 22.6, 0), 0.96, None, 20))                       # its thrust collar (where it bears on the core)
+    part('lr_booster', *BO); part('lr_booster_dark', *BD)
+    # a lightning mast: a tapered pole on a footing, its finial
+    M = [cyl((0, 0, 0), (0, F + 1.0, 0), 1.4, None, 10), cyl((0, F + 1.0, 0), (0, F + 90.0, 0), 0.75, 0.35, 12), cyl((0, F + 90.0, 0), (0, F + 96.0, 0), 0.08, 0.04, 6)]
+    for y in (F + 30.0, F + 60.0): M.append(cyl((0, y, 0), (0, y + 0.4, 0), 1.0, None, 10))
+    part('lp_mast', *M)
+    # the blockhouse: a low ring wall under a dome, its entrance
+    BK = [cyl((0, 0, 0), (0, F + 2.0, 0), 9.0, None, 28), uvsphere((0, F + 2.0, 0), (9.0, 4.5, 9.0), 28, 12, fn=lambda x, y, z: (x, max(y, 0.0), z))]
+    BK.append(box((0, F + 1.4, 9.5), (4.0, 2.8, 4.0), 0.1)); BK.append(cyl((2.5, F + 5.5, -2.0), (2.5, F + 7.2, -2.0), 0.18, None, 8))
+    part('lp_bunker', *BK)
+    AO['lp_bunker'] = (3.0, 0.3)
+
+
 # ---------------------------------------------------------------- signature props (the curated maps' own details)
 # Props of every size, a few for each biome's character but usable anywhere: lighthouse, windmill, chapel, water tower,
 # ruined arch (large); summit cross, market stall, hay cart, beach hut, rowing boat, wayside shrine (medium); milestone,
@@ -4688,7 +4776,7 @@ BUILDERS = [build_head, build_scarf, build_helmet, build_torso, build_vest, buil
             build_tank, build_wheels, build_jeep, build_heli, build_jeep_b, build_tank_b, build_heli_b,
             build_props, build_oilfield, build_radar, build_cablecar, build_station, build_fort, build_boat,
             build_signature_levels,
-            build_apc, build_apc_b, build_aa, build_aa_b, build_transport, build_transport_b, build_emplacements, build_plane, build_carrier, build_dam, build_plant, build_refinery]
+            build_apc, build_apc_b, build_aa, build_aa_b, build_transport, build_transport_b, build_emplacements, build_plane, build_carrier, build_dam, build_plant, build_refinery, build_launchpad]
 BUILDERS_ARG = argv[argv.index('--builders') + 1] if '--builders' in argv else None
 KEEP = argv[argv.index('--keep') + 1] if '--keep' in argv else None
 INDEX = argv[argv.index('--index') + 1] if '--index' in argv else None
@@ -4745,6 +4833,8 @@ elif ONLY == 'plant':    # the power station's towers, hall and chimney
     build_plant()
 elif ONLY == 'refinery': # the refinery's columns, spheres, tanks, racks, heater and flare
     build_refinery()
+elif ONLY == 'launch':   # the launch pad, its tower and swing arm, the rocket and its boosters, a mast, the blockhouse
+    build_launchpad()
 elif BUILDERS_ARG or INDEX:   # some builders alone (tools/blender/model.js: one mesh rebuilt), or the index of what each makes
     want = BUILDERS_ARG.split(',') if BUILDERS_ARG else [f.__name__ for f in BUILDERS]
     index = {}
@@ -4866,6 +4956,13 @@ if PREVIEW:
                         _r('ref_tank', (0.8, 0.78, 0.72, 1), 82, -20), _r('ref_tank_gear', (0.25, 0.25, 0.25, 1), 82, -20), _r('ref_tank', (0.8, 0.78, 0.72, 1), 82, 22, 0.75), _r('ref_tank_gear', (0.25, 0.25, 0.25, 1), 82, 22, 0.75)] + \
                        [_r(n, c, x, 0) for x in (-40, -20, 0, 20, 40) for n, c in (('ref_rack', (0.36, 0.25, 0.18, 1)), ('ref_pipes', (0.5, 0.5, 0.48, 1)))] + \
                        [_r('ref_heater', (0.55, 0.52, 0.48, 1), -24, -26), _r('ref_flare', (0.6, 0.6, 0.58, 1), -128, -36), _r('ref_flare_bands', (0.7, 0.12, 0.1, 1), -128, -36)]
+    _L = lambda n, c, x, y, z, M=None: (n, c, Matrix.Translation((x, y, z)) @ (M or Matrix.Identity(4)))
+    SETS['launch'] = [_L('lp_pad', (0.66, 0.63, 0.58, 1), 0, 0, 0), _L('lp_pad_dark', (0.15, 0.14, 0.13, 1), 0, 0, 0),
+                      _L('lp_tower', (0.62, 0.2, 0.12, 1), 17, 0, 0)] + \
+                     [_L('lp_arm', (0.55, 0.55, 0.55, 1), 13.5, LP_FOOT + 1 + y, 0) for y in (55, 38)] + \
+                     [_L('lr_body', (0.92, 0.92, 0.9, 1), 0, LP_FOOT + 9, 0), _L('lr_dark', (0.1, 0.1, 0.1, 1), 0, LP_FOOT + 9, 0)] + \
+                     [_L(n, c, math.cos(a) * 2.85, LP_FOOT + 10, math.sin(a) * 2.85) for a in (0.785, 2.356, 3.927, 5.498) for n, c in (('lr_booster', (0.92, 0.92, 0.9, 1)), ('lr_booster_dark', (0.1, 0.1, 0.1, 1)))] + \
+                     [_L('lp_mast', (0.5, 0.5, 0.5, 1), x, 0, z) for x, z in ((-36, -32), (36, -32), (-36, 32), (36, 32))] + [_L('lp_bunker', (0.66, 0.63, 0.58, 1), 78, 0, 52)]
     if ONLY == 'cable': SETS['cable'] = SETS['cable'] + [(n, c, (M or Matrix.Identity(4)) if False else Matrix.Translation((0, 0, -14)) @ (M or Matrix.Identity(4))) for n, c, M in SETS['station']]
     if ONLY == 'signature':  # each signature prop on its own, coloured by part
         SCENE.display.shading.color_type = 'OBJECT'

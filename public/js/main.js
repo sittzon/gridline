@@ -2,7 +2,7 @@
 import { Renderer, startShaders, shadersSettled, fxBase, timePrograms, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK, PAD_KIND, QUALITY, withRelief, titlePreset, renderSize, deviceClass, resScale } from './renderer.js';
 import { Effects, LEAF, LEAF_COLS } from './particles.js';
 import { streamMeshes } from '/fieldkit/assets/meshes.js';
-import { RELOAD_KEYS, ShapeWriter, takePennants, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR, writePlane, PLANE, writeCarrier, writeCarrierJet, writeDam, writePlant, writeRefinery } from './models.js';
+import { RELOAD_KEYS, ShapeWriter, takePennants, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR, writePlane, PLANE, writeCarrier, writeCarrierJet, writeDam, writePlant, writeRefinery, writeRocket } from './models.js';
 import { loadCharacters, Rig, animate, armIK, footIK, writePalette, bonePos, boneMat, WHEEL_GRIP, FP_GRIP } from './characters.js';
 import { faceOf, faceCfg, lookFrame, faceEvent } from './faces.js';
 import { Audio } from './audio.js';
@@ -44,6 +44,7 @@ import { carrierCourses, carrierJet, CARRIER, CARRIER_CAT } from '/shared/carrie
 import { damCovers, lakeStrips, DAM } from '/shared/dam.js';
 import { plantCovers } from '/shared/plant.js';
 import { refineryCovers } from '/shared/refinery.js';
+import { rocketCovers, ROCKET } from '/shared/rocket.js';
 import { decodeMap } from '/shared/mapfile.js';
 import { CpuDetail, soldierPoseDue } from './detail.js';
 import { gpuStepsFor, uselessSteps } from './quality-steps.js';
@@ -2073,6 +2074,8 @@ function initWorld(level, file = null) {
   if (plant.P && map.skirt) map.skirt.trees = map.skirt.trees.filter((t) => !plantCovers(plant.P, t.x, t.z));
   refinery.Q = map.refinery;   // the desert maps' refinery (shared/refinery.js; liveMap found it and made it solid): the land past the edge's trees on it go
   if (refinery.Q && map.skirt) map.skirt.trees = map.skirt.trees.filter((t) => !refineryCovers(refinery.Q, t.x, t.z));
+  rocket.Q = map.rocket; rocket.t0 = null;   // the desert maps' launch site (shared/rocket.js), its rocket back on the mount
+  if (rocket.Q && map.skirt) map.skirt.trees = map.skirt.trees.filter((t) => !rocketCovers(rocket.Q, t.x, t.z));
   try {
     if (renderer) renderer.setMap(map);
     else { renderer = new Renderer(canvas, map, settings.quality, !G.inGame && settings.gfx === 'auto'); renderer.titleLight = settings.gfx === 'auto'; renderer.setPostFx(settings.post); renderer.stageMark = pm; boot('renderer created (shaders compiled)'); requestAnimationFrame(streamDetail); }   // (stageMark: the parts of a static rebuild in BF.prof and telemetry)
@@ -2496,7 +2499,9 @@ function onSnapshot(r) {
   G.tickets[0] = r.u16(); G.tickets[1] = r.u16();
   const phaseWas = G.phase;
   G.phase = r.u8(); G.winner = r.i8(); G.phaseTimer = r.u16() / 10;
-  if (G.phase === 0 && phaseWas !== 0) G.roundSeq = (G.roundSeq || 0) + 1;   // (a round under way: the music's sting is once per round)
+  if (G.phase === 0 && phaseWas !== 0) G.roundSeq = (G.roundSeq || 0) + 1;
+  if (G.phase === 1 && phaseWas === 0) launchRocket();   // (the desert's rocket goes as the round ends)
+  else if (G.phase === 0 && phaseWas === 1) rocket.t0 = null;   // (and stands on the mount again for the next)   // (a round under way: the music's sting is once per round)
   if (G.phase === 2) G.lobbyWait = net.match?.id ?? -1;   // a match lobby: waiting for its commander's START
   else if (G.lobbyWait !== null) { const was = G.lobbyWait; G.lobbyWait = null; if (G.inGame && was === (net.match?.id ?? -1)) matchBegins(); }
   if (G.phase === 1) {
@@ -2943,6 +2948,47 @@ function drawRefinery(eye, dt) {
     const n = Math.floor(refinery.acc); refinery.acc -= n;
     const ws = G.env.windSpeed || 0, f = Q.flame;
     if (n) fx.flare(f[0], f[1], f[2], Math.cos(G.env.windDir) * ws, Math.sin(G.env.windDir) * ws, n);
+  }
+}
+// The desert maps' rocket launch site (shared/rocket.js): boil-off venting from the rocket while it stands; as a round
+// ends (launchRocket) ignition, the hold-down's release and the climb away downrange - the flame and its light, smoke
+// billowing out of the flame trench and round the pad, the trail behind it, the roar arriving as late as sound takes
+const rocket = { Q: null, t0: null, acc: 0, trail: 0, heard: false, light: null };
+function launchRocket(delay = ROCKET.ignite) {   // (t0: when it's released, ROCKET.hold after ignition)
+  if (!rocket.Q || rocket.t0 !== null) return;
+  rocket.t0 = G.time + delay + ROCKET.hold; rocket.heard = false;
+}
+function drawRocket(eye, dt) {
+  const Q = rocket.Q;
+  rocket.light = null;
+  if (!Q || window.BF?.rocket === false) return;
+  const t = window.BF?.rocketT ?? (rocket.t0 === null ? null : G.time - rocket.t0);
+  const d = Math.hypot(Q.x - eye[0], Q.z - eye[2]);
+  if (d > 1800 && t === null) return;
+  const flick = 0.5 + 0.5 * Math.sin(G.time * 31.7) * Math.sin(G.time * 17.3 + 0.7);
+  const w = writerFor(Q.x, 60, Q.z, t !== null && t > 0 ? 6000 : 140);   // (in flight: wherever it's got to)
+  const R = ROCKET, [dx, dz] = Q.down;
+  const out = w ? writeRocket(w, Q, d < 350 ? 0 : d < 800 ? 1 : 2, renderer.E.night > 0.35, (G.time % 1.6) < 0.5, t, flick) : null;
+  if (G.benchFreeze) return;
+  const ws = G.env.windSpeed || 0, wx = Math.cos(G.env.windDir) * ws, wz = Math.sin(G.env.windDir) * ws, [x0, y0, z0] = Q.deck;
+  if (t === null || t < -R.hold) {   // standing: boil-off off the upper stage's vent, drifting downwind
+    if (d < 1200) { rocket.acc += dt * 2.5; for (; rocket.acc >= 1; rocket.acc--) fx.vent(x0 + 1.9, y0 + 45 + Math.random() * 8, z0, wx, wz); }
+    return;
+  }
+  if (!rocket.heard) { rocket.heard = true; audio.rocketLaunch?.([x0, y0, z0], d); }
+  if (t > R.gone) return;
+  const L = out && t > 0 ? out : null, n = out ? out.nozzle : [x0, y0, z0];
+  // the light of the flame, on the pad and the ground round it
+  if (out) rocket.light = { x: n[0], y: n[1] - 6, z: n[2], r: 160 + Math.min(200, out.up), cr: 1, cg: 0.72, cb: 0.4, i: 6 * (0.85 + 0.15 * flick) * Math.min(1, (t + R.hold) / 0.8), keep: true };
+  // the exhaust: in the first seconds down the trench and out of its mouth, then round the pad, then a trail behind
+  rocket.trail += dt * (t < 6 ? 40 : 22);
+  for (; rocket.trail >= 1; rocket.trail--) {
+    if (t < 8) {
+      const mouth = R.trench + Math.random() * 10, s = (Math.random() - 0.5) * 2;
+      fx.launchSmoke(x0 + dx * mouth + -dz * s * 6, y0 - R.deck + 2, z0 + dz * mouth + dx * s * 6, dx * 26 + -dz * s * 6, 6, dz * 26 + dx * s * 6, 1);   // (out of the trench's mouth, downrange)
+      if (Math.random() < 0.5) { const a = Math.random() * Math.PI * 2; fx.launchSmoke(x0 + Math.cos(a) * 16, y0 - 4, z0 + Math.sin(a) * 16, Math.cos(a) * 9, 3, Math.sin(a) * 9, 0.8); }   // (rolling off the pad all round)
+    }
+    if (L && L.up > 6) fx.rocketTrail(n[0], n[1], n[2], -out.dir[0] * 30, -out.dir[1] * 30, -out.dir[2] * 30, wx, wz, Math.min(1, L.up / 300));
   }
 }
 function drawChutes(dt) {
@@ -4345,6 +4391,7 @@ function frameBody(now) {
   drawDam(eye, dt);
   drawPlant(eye, dt);
   drawRefinery(eye, dt);
+  drawRocket(eye, dt);
   const others = [];
   for (const p of G.remote.values()) {
     if (p.id === G.myId) continue;
@@ -4412,6 +4459,7 @@ function frameBody(now) {
   }
   pm('soldiers');
   const lights = [];
+  if (rocket.light) lights.push(rocket.light);   // (the rocket's flame: drawRocket)
   writeVehicles(dt, night, lights, inVeh);
   pm('vehicles');
   writeProjectiles(dt); pm('w.projectiles');
@@ -7116,6 +7164,9 @@ window.BF = { get governor() { return gov; }, rigs: charRigs, killcam: { ring: k
   // and the damage arc - and a hit marker as if we'd dealt it (visual only)
   previewHit(dmg = 25, blast = false, deg = 0) { const y = (G.camYawPrev ?? input.yaw) - deg * Math.PI / 180, tx = Math.sin(y), tz = Math.cos(y); viewKick(tx, tz, dmg, blast, !!G.predVeh); hud.damageFrom(Math.atan2(tx, tz), dmg, blast); hud.hitmarker(false, dmg >= 100, blast, dmg); G.damageFx = Math.min(1, G.damageFx + Math.max(0.45, dmg / 50)); },
   // refinery: false hides the desert maps' refinery; refineryAt(): where it stands and how far
+  // rocket: false hides the desert maps' launch site; rocketT = s draws its rocket that long after release (negative: from ignition); launchRocket(delay) launches it now; rocketAt(): where it stands
+  rocketAt() { const Q = rocket.Q; if (!Q) return 'no launch site on this map'; const e = G.camEye || [0, 0, 0]; return { x: Q.x, z: Q.z, dist: Math.round(Math.hypot(Q.x - e[0], Q.z - e[2])), t: rocket.t0 === null ? null : G.time - rocket.t0 }; },
+  launchRocket(delay = 0) { if (!rocket.Q) return 'no launch site on this map'; rocket.t0 = null; launchRocket(delay); return `ignition in ${delay} s, lift-off ${ROCKET.hold} s after`; },
   refineryAt() { const Q = refinery.Q; if (!Q) return 'no refinery on this map'; const e = G.camEye || [0, 0, 0]; return { x: Q.x, z: Q.z, dist: Math.round(Math.hypot(Q.x - e[0], Q.z - e[2])) }; },
   // plant: false hides the countryside maps' power station (plantSteam: false its plumes); plantAt(): where it stands and how far
   plantAt() { const P = plant.P; if (!P) return 'no power station on this map'; const e = G.camEye || [0, 0, 0]; return { x: P.x, z: P.z, dist: Math.round(Math.hypot(P.x - e[0], P.z - e[2])) }; },
