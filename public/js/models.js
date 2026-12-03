@@ -1631,19 +1631,20 @@ const HAZE = [0.24, 0.255, 0.27], DECKG = [0.08, 0.08, 0.09], MARKW = [0.78, 0.7
 const cM = mat4.create();
 // LANDMARK: its instances' info, so the box shader gives it half the haze (a painted part's is -(1 + its wear))
 const LANDMARK = -1;
-// o: { x, y, z, yaw, pitch, roll, lod, lights (night: deck-edge and navigation lamps) }
+// o: { x, y, z, yaw, pitch, roll, lod, lights (night: deck-edge and navigation lamps) }. The carrier and its jets
+// take the haze as everything else does (no LANDMARK): ~70 m past the combat line it's near enough to read without help
 export function writeCarrier(w, o) {
   LODK = o.lod; FAR = LODK >= 2;
   const R = vRoot;
   mat4.compose(R, o.x, o.y, o.z, o.yaw, o.pitch, o.roll, 1, 1, 1);
-  if (MESH.carrier_hull === undefined) { w.box(R, 0, 9, 0, 46, 20, 300, HAZE, MAT.PAINT, BOX, 0, 0, -1.3); return; }   // (the models not loaded yet)
-  w.box(R, 0, 0, 0, 1, 1, 1, HAZE, MAT.PAINT, lm('carrier_hull'), 0, 0, -1.3);
-  if (!FAR) w.box(R, 0, 0, 0, 1, 1, 1, DARK, MAT.PAINT, lm('carrier_boot'), 0, 0, LANDMARK);
-  w.box(R, 0, 0, 0, 1, 1, 1, DECKG, MAT.RUBBER, lm('carrier_deck'), 0, 0, LANDMARK);   // (non-skid: matte, as the patrol boat's; MAT.DECK is planks)
-  w.box(R, 0, 0, 0, 1, 1, 1, MARKW, MAT.PAINT, lm('carrier_marks'), 0, 0, -1.4);
-  w.box(R, 0, 0, 0, 1, 1, 1, HAZE, MAT.PAINT, lm('carrier_island'), 0, 0, -1.25);
-  w.box(R, 0, 0, 0, 1, 1, 1, DARK, MAT.METAL, lm('carrier_gear'), 0, 0, LANDMARK);
-  w.box(R, 0, 0, 0, 1, 1, 1, GLASSC, MAT.GLASS, lm('carrier_glass'), 0, 0, LANDMARK);
+  if (MESH.carrier_hull === undefined) { w.box(R, 0, 9, 0, 46, 20, 300, HAZE, MAT.PAINT, BOX, 0, 0, 0.3); return; }   // (the models not loaded yet)
+  w.box(R, 0, 0, 0, 1, 1, 1, HAZE, MAT.PAINT, lm('carrier_hull'), 0, 0, 0.3);
+  if (!FAR) w.box(R, 0, 0, 0, 1, 1, 1, DARK, MAT.PAINT, lm('carrier_boot'));
+  w.box(R, 0, 0, 0, 1, 1, 1, DECKG, MAT.RUBBER, lm('carrier_deck'));   // (non-skid: matte, as the patrol boat's; MAT.DECK is planks)
+  w.box(R, 0, 0, 0, 1, 1, 1, MARKW, MAT.PAINT, lm('carrier_marks'), 0, 0, 0.4);
+  w.box(R, 0, 0, 0, 1, 1, 1, HAZE, MAT.PAINT, lm('carrier_island'), 0, 0, 0.25);
+  w.box(R, 0, 0, 0, 1, 1, 1, DARK, MAT.METAL, lm('carrier_gear'));
+  w.box(R, 0, 0, 0, 1, 1, 1, GLASSC, MAT.GLASS, lm('carrier_glass'));
   const jl = Math.max(1, o.lod);   // (a 17 m jet ~300 m off: never the full one)
   for (const [px, pz, py] of CARRIER_PARKED) { joint(cM, R, px, 19.6, pz, py, 0, 0); writeJetAt(w, cM, jl, 0); }
   if (o.lights) {   // the deck's edge lamps, the mast's, red and green on the island
@@ -1654,9 +1655,9 @@ export function writeCarrier(w, o) {
 }
 function writeJetAt(w, M, lod, burner) {
   LODK = lod; FAR = lod >= 2;
-  w.box(M, 0, 0, 0, 1, 1, 1, JETG, MAT.PAINT, lm('carrier_jet'), 0, 0, -1.2);
-  w.box(M, 0, 0, 0, 1, 1, 1, DARK, MAT.METAL, lm('carrier_jet_dark'), 0, 0, LANDMARK);
-  if (!FAR) w.box(M, 0, 0, 0, 1, 1, 1, [0.32, 0.27, 0.12], MAT.GLASS, lm('carrier_jet_glass'), 0, 0, LANDMARK);
+  w.box(M, 0, 0, 0, 1, 1, 1, JETG, MAT.PAINT, lm('carrier_jet'), 0, 0, 0.2);
+  w.box(M, 0, 0, 0, 1, 1, 1, DARK, MAT.METAL, lm('carrier_jet_dark'));
+  if (!FAR) w.box(M, 0, 0, 0, 1, 1, 1, [0.32, 0.27, 0.12], MAT.GLASS, lm('carrier_jet_glass'));
   if (burner > 0) for (const sx of [-0.55, 0.55]) w.box(M, sx, 1.95, 8.6 + burner * 0.8, 0.8 * burner, 0.8 * burner, 1.6 + burner * 2.2, BURN, MAT.EMISSIVE, SPH);   // afterburners
 }
 // j: carrierJet's pose; burner 0..1
@@ -1880,4 +1881,18 @@ export function writeTelescope(w, S, lod, az, el, lamp) {
   mat4.compose(rtM, S.x, S.y + T.axis, S.z, az, el, 0, 1, 1, 1);
   w.box(rtM, 0, 0, 0, 1, 1, 1, RT_WHITE, MAT.PAINT, lm('rt_dish'), 0, 0, -1.1);
   if (lamp) w.box(rtM, 0, 0, -16.2, 0.5, 0.5, 0.5, PL_LAMP, MAT.EMISSIVE, SPH);   // (at the focus)
+}
+
+// The archipelago's freighter run aground (shared/freighter.js; build_freighter in build_models.py): heeled over and
+// down by the stern on its reef, its paint long gone to rust. Q: freighterSite's
+const FW_RUST = [0.2, 0.12, 0.09], FW_BOOT = [0.36, 0.1, 0.06], FW_WHITE = [0.78, 0.76, 0.72], FW_DARK = [0.07, 0.07, 0.07], FW_DECK = [0.36, 0.25, 0.15];
+export function writeFreighter(w, Q, lod) {
+  LODK = lod; FAR = lod >= 2;
+  if (MESH.fw_hull === undefined) return;
+  mat4.compose(dM, Q.x, Q.y, Q.z, Q.yaw, Q.trim, Q.list, 1, 1, 1);
+  w.box(dM, 0, 0, 0, 1, 1, 1, FW_RUST, MAT.PAINT, lm('fw_hull'), 0, 0, -1.55);
+  w.box(dM, 0, 0, 0, 1, 1, 1, FW_BOOT, MAT.PAINT, lm('fw_boot'), 0, 0, -1.5);
+  w.box(dM, 0, 0, 0, 1, 1, 1, FW_WHITE, MAT.PAINT, lm('fw_house'), 0, 0, -1.45);
+  if (!FAR) w.box(dM, 0, 0, 0, 1, 1, 1, FW_DARK, MAT.METAL, lm('fw_dark'), 0, 0, LANDMARK);
+  w.box(dM, 0, 0, 0, 1, 1, 1, FW_DECK, MAT.PAINT, lm('fw_deck'), 0, 0, -1.6);
 }

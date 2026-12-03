@@ -629,5 +629,25 @@
    "rt_mount_l1",
    "rt_mount_l2"
   ]
+ },
+ "build_freighter": {
+  "secs": 2,
+  "meshes": [
+   "fw_boot",
+   "fw_boot_l1",
+   "fw_boot_l2",
+   "fw_dark",
+   "fw_dark_l1",
+   "fw_dark_l2",
+   "fw_deck",
+   "fw_deck_l1",
+   "fw_deck_l2",
+   "fw_house",
+   "fw_house_l1",
+   "fw_house_l2",
+   "fw_hull",
+   "fw_hull_l1",
+   "fw_hull_l2"
+  ]
  }
 }

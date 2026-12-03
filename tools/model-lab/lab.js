@@ -233,7 +233,9 @@ const SHOW_LOOK = [[/^plane_(body|ramp|door)$/, [0.19, 0.21, 0.15], MAT.ARMOR], 
   [/^aw_(tail|aft|fwd|engine)$/, [0.86, 0.86, 0.84], MAT.PAINT, 0.45], [/^aw_.*paint$/, [0.12, 0.28, 0.52], MAT.PAINT, 0.4], [/^aw_wing$/, [0.7, 0.71, 0.73], MAT.PAINT, 0.5],
   [/^aw_.*dark$/, [0.08, 0.08, 0.09], MAT.METAL],
   [/^wt_(tower|nacelle|hub|blade)$/, [0.88, 0.89, 0.9], MAT.PAINT, 0.15], [/^wt_base$/, [0.22, 0.22, 0.23], MAT.PAINT, 0.6], [/^wt_base_yellow$/, [0.85, 0.68, 0.1], MAT.PAINT, 0.4],
-  [/^rt_base$/, [0.64, 0.62, 0.58], MAT.CONCRETE], [/^rt_dark$/, [0.09, 0.09, 0.1], MAT.METAL], [/^rt_(mount|dish)$/, [0.9, 0.9, 0.88], MAT.PAINT, 0.15]];
+  [/^rt_base$/, [0.64, 0.62, 0.58], MAT.CONCRETE], [/^rt_dark$/, [0.09, 0.09, 0.1], MAT.METAL], [/^rt_(mount|dish)$/, [0.9, 0.9, 0.88], MAT.PAINT, 0.15],
+  [/^fw_hull$/, [0.2, 0.12, 0.09], MAT.PAINT, 0.55], [/^fw_boot$/, [0.36, 0.1, 0.06], MAT.PAINT, 0.5], [/^fw_house$/, [0.78, 0.76, 0.72], MAT.PAINT, 0.45],
+  [/^fw_dark$/, [0.07, 0.07, 0.07], MAT.METAL], [/^fw_deck$/, [0.36, 0.25, 0.15], MAT.PAINT, 0.6]];
 function meshCol(name, base) {
   const look = PROP_LOOK[base];
   if (look) {

@@ -284,7 +284,7 @@ def bake_ao(verts, idx, dist, strength):
 LOD_PREFIX = ('jeep', 'tank', 'heli', 'boat', 'tyre', 'hub', 'rifle', 'launcher', 'mag', 'gun_', 'att_',
               'fort_', 'derrick', 'oil_tank', 'pumpjack', 'pipe_', 'radar', 'radome',
               'gondola', 'cable_',   # (the cable cars: a cabin ~3k triangles, a pylon's sheaves and crosshead ~1k, drawn to 600 m)
-              'apc', 'aa', 'theli', 'emp_', 'plane', 'carrier', 'dam_', 'plant_', 'ref_', 'lp_', 'lr_', 'aw_', 'wt_', 'rt_')   # (the transport plane, the carrier, the dam, the power station, the refinery; the IFV, the mobile AA gun's turret, the transport helicopter, the emplacements)
+              'apc', 'aa', 'theli', 'emp_', 'plane', 'carrier', 'dam_', 'plant_', 'ref_', 'lp_', 'lr_', 'aw_', 'wt_', 'rt_', 'fw_')   # (the transport plane, the carrier, the dam, the power station, the refinery; the IFV, the mobile AA gun's turret, the transport helicopter, the emplacements)
 LOD_RATIO = (0.3, 0.07)
 # props too ('wire' builds its own levels; the renderer picks a prop's level by its size on screen, PROP_LOD_PX): seen from an HQ or a hilltop,
 # 100-140k of a frame's ~185k prop triangles were wire coils, rubble, wrecks, rocks and crates over 120 m off
@@ -4526,6 +4526,37 @@ def build_telescope():
     part('rt_dark', *DK)
     AO['rt_base'] = (2.0, 0.3)
 
+def build_freighter():
+    """A freighter run aground (shared/freighter.js FREIGHTER): 130 m long, 20 m in the beam, its origin on its
+    waterline amidships, its bow toward -Z. fw_hull: the hull and its deck (keel 8 m under the waterline, the deck 6 m
+    over it, the sheer rising to the bow); fw_boot: the antifouling below the waterline; fw_house: the accommodation
+    block aft, the bridge and its wings, the funnel; fw_dark: its windows; fw_deck: the hatch covers, three deck cranes
+    and the foremast."""
+    def hull_rings(grow=0.0, y0=-8.0, y1=6.0):
+        rs = []
+        for z, a, keel, sheer in [(-69, 0.3, 1.5, 9.4), (-66, 2.0, -2.5, 9.0), (-62, 5.5, -6.0, 8.3), (-58, 8.4, -7.4, 7.6), (-50, 9.8, -8.0, 7.0), (-30, 10.0, -8.0, 6.3),
+                                  (0, 10.0, -8.0, 6.0), (30, 10.0, -8.0, 6.1), (50, 9.9, -7.8, 6.4), (60, 9.4, -6.0, 6.8), (65, 8.8, -3.0, 7.0)]:
+            lo, hi = max(keel, y0), min(sheer, y1)
+            rs.append(ring((0, (lo + hi) / 2, z), a + grow, (hi - lo) / 2 + grow, 5.0, 28, 'z'))
+        return rs
+    part('fw_hull', loft(hull_rings(), True, True, name='hull'))
+    part('fw_boot', loft(hull_rings(0.04, -8.04, -0.6), True, True, name='boot'))
+    H, D = [box((0, 12.5, 53.0), (18.0, 13.0, 12.0), 0.15), box((0, 20.0, 49.5), (26.0, 2.6, 5.0), 0.1)], []   # the block, the bridge across it with its wings
+    H.append(box((0, 25.0, 59.0), (5.0, 9.0, 5.5), 0.3))                                                  # the funnel
+    for y in (8.8, 11.6, 14.4, 17.2):
+        for x in range(-7, 8, 2): D.append(box((x, y, 46.95), (1.1, 0.9, 0.1), 0.0))
+    D.append(box((0, 20.3, 46.95), (24.0, 1.2, 0.1), 0.0))                                                # the bridge's windows
+    D.append(box((0, 28.6, 59.0), (5.1, 1.4, 5.6), 0.0))                                                   # the funnel's black top
+    part('fw_house', *H); part('fw_dark', *D)
+    K = []
+    for z in (-44.0, -26.0, -2.0, 20.0): K.append(box((0, 7.2, z), (14.0, 1.4, 15.0), 0.1))                # the hatch covers
+    for z in (-35.0, -14.0, 9.0):                                                                          # the cranes: post, house, jib
+        K.append(cyl((0, 6.0, z), (0, 16.0, z), 0.9, 0.8, 12)); K.append(box((0, 17.0, z), (3.0, 2.2, 3.0), 0.1))
+        K.append(cyl((1.0, 17.5, z), (9.0, 27.0, z + 10.0), 0.35, 0.2, 8))
+    K.append(cyl((0, 8.5, -58.0), (0, 22.0, -58.0), 0.3, 0.2, 8))                                         # the foremast
+    part('fw_deck', *K)
+    AO['fw_hull'] = (4.0, 0.25)
+
 LP_FOOT = 2.0   # the launch site's parts' origins: their foundation's foot, this far under the lowest ground beneath (shared/rocket.js)
 
 def build_launchpad():
@@ -4907,7 +4938,7 @@ BUILDERS = [build_head, build_scarf, build_helmet, build_torso, build_vest, buil
             build_tank, build_wheels, build_jeep, build_heli, build_jeep_b, build_tank_b, build_heli_b,
             build_props, build_oilfield, build_radar, build_cablecar, build_station, build_fort, build_boat,
             build_signature_levels,
-            build_apc, build_apc_b, build_aa, build_aa_b, build_transport, build_transport_b, build_emplacements, build_plane, build_carrier, build_dam, build_plant, build_refinery, build_launchpad, build_airliner, build_turbines, build_telescope]
+            build_apc, build_apc_b, build_aa, build_aa_b, build_transport, build_transport_b, build_emplacements, build_plane, build_carrier, build_dam, build_plant, build_refinery, build_launchpad, build_airliner, build_turbines, build_telescope, build_freighter]
 BUILDERS_ARG = argv[argv.index('--builders') + 1] if '--builders' in argv else None
 KEEP = argv[argv.index('--keep') + 1] if '--keep' in argv else None
 INDEX = argv[argv.index('--index') + 1] if '--index' in argv else None
@@ -4964,6 +4995,8 @@ elif ONLY == 'plant':    # the power station's towers, hall and chimney
     build_plant()
 elif ONLY == 'refinery': # the refinery's columns, spheres, tanks, racks, heater and flare
     build_refinery()
+elif ONLY == 'freighter': # the freighter run aground
+    build_freighter()
 elif ONLY == 'telescope': # the radio telescope: pedestal, mount, dish
     build_telescope()
 elif ONLY == 'turbine':  # the wind turbine: tower, nacelle, hub, blade, offshore base
@@ -5093,6 +5126,8 @@ if PREVIEW:
                         _r('ref_tank', (0.8, 0.78, 0.72, 1), 82, -20), _r('ref_tank_gear', (0.25, 0.25, 0.25, 1), 82, -20), _r('ref_tank', (0.8, 0.78, 0.72, 1), 82, 22, 0.75), _r('ref_tank_gear', (0.25, 0.25, 0.25, 1), 82, 22, 0.75)] + \
                        [_r(n, c, x, 0) for x in (-40, -20, 0, 20, 40) for n, c in (('ref_rack', (0.36, 0.25, 0.18, 1)), ('ref_pipes', (0.5, 0.5, 0.48, 1)))] + \
                        [_r('ref_heater', (0.55, 0.52, 0.48, 1), -24, -26), _r('ref_flare', (0.6, 0.6, 0.58, 1), -128, -36), _r('ref_flare_bands', (0.7, 0.12, 0.1, 1), -128, -36)]
+    SETS['freighter'] = [(n, c, Matrix.Rotation(0.17, 4, 'Z')) for n, c in (('fw_hull', (0.34, 0.2, 0.14, 1)), ('fw_boot', (0.45, 0.12, 0.08, 1)), ('fw_house', (0.85, 0.84, 0.8, 1)),
+                                                                               ('fw_dark', (0.08, 0.08, 0.08, 1)), ('fw_deck', (0.4, 0.28, 0.16, 1)))]
     SETS['telescope'] = [('rt_base', (0.66, 0.64, 0.6, 1), Matrix.Identity(4)), ('rt_dark', (0.1, 0.1, 0.1, 1), Matrix.Identity(4)),
                          ('rt_mount', (0.9, 0.9, 0.88, 1), Matrix.Translation((0, 12, 0)) @ Matrix.Rotation(0.6, 4, 'Y')),
                          ('rt_dish', (0.93, 0.93, 0.92, 1), Matrix.Translation((0, 34, 0)) @ Matrix.Rotation(0.6, 4, 'Y') @ Matrix.Rotation(0.6, 4, 'X'))]
