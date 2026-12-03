@@ -43,7 +43,7 @@ const GROUPS = [
   // the showpieces: the round start's transport plane (writePlane) and the archipelago's carrier (writeCarrier) with its jet
   ['show', 'plane', 'Transport plane', /^plane_/], ['show', 'jet', 'Carrier jet', /^carrier_jet(_|$)/], ['show', 'carrier', 'Aircraft carrier', /^carrier_/],
   ['show', 'dam', 'Hydro dam', /^dam_/], ['show', 'plant', 'Power station', /^plant_/], ['show', 'refinery', 'Oil refinery', /^ref_/],
-  ['show', 'launch', 'Rocket launch site', /^(lp_|lr_)/], ['show', 'wreck', 'Crashed airliner', /^aw_/], ['show', 'turbine', 'Wind turbine', /^wt_/], ['show', 'telescope', 'Radio telescope', /^rt_/], ['show', 'freighter', 'Freighter aground', /^fw_/], ['show', 'airship', 'Airship', /^as_/],
+  ['show', 'launch', 'Rocket launch site', /^(lp_|lr_)/], ['show', 'wreck', 'Crashed airliner', /^aw_/], ['show', 'turbine', 'Wind turbine', /^wt_/], ['show', 'telescope', 'Radio telescope', /^rt_/], ['show', 'freighter', 'Freighter aground', /^fw_/], ['show', 'airship', 'Airship', /^as_/], ['show', 'railway', 'Viaduct and train', /^(vd_|tr_)/],
   ['legacy', 'soldier', 'Primitive soldier parts', /^(head|scarf|helmet|torso|vest|thigh|shin|uarm|farm|boot|hand_grip|hand_fore)$/],
 ];
 const TRI_BUDGET = { veh: 60000, weapon: 12000, struct: 40000, prop: 8000, legacy: 20000, show: 50000 };   // a whole asset at full detail

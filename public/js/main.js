@@ -2,7 +2,7 @@
 import { Renderer, startShaders, shadersSettled, fxBase, timePrograms, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK, PAD_KIND, QUALITY, withRelief, titlePreset, renderSize, deviceClass, resScale } from './renderer.js';
 import { Effects, LEAF, LEAF_COLS } from './particles.js';
 import { streamMeshes } from '/fieldkit/assets/meshes.js';
-import { RELOAD_KEYS, ShapeWriter, takePennants, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR, writePlane, PLANE, writeCarrier, writeCarrierJet, writeDam, writePlant, writeRefinery, writeRocket, writeWreck, writeTurbine, writeTelescope, writeFreighter, writeAirship } from './models.js';
+import { RELOAD_KEYS, ShapeWriter, takePennants, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR, writePlane, PLANE, writeCarrier, writeCarrierJet, writeDam, writePlant, writeRefinery, writeRocket, writeWreck, writeTurbine, writeTelescope, writeFreighter, writeAirship, writeViaduct, writeTrain } from './models.js';
 import { loadCharacters, Rig, animate, armIK, footIK, writePalette, bonePos, boneMat, WHEEL_GRIP, FP_GRIP } from './characters.js';
 import { faceOf, faceCfg, lookFrame, faceEvent } from './faces.js';
 import { Audio } from './audio.js';
@@ -51,6 +51,7 @@ import { windFarm } from '/shared/turbines.js';
 import { telescopeSite, pointing, TELESCOPE } from '/shared/telescope.js';
 import { freighterSite } from '/shared/freighter.js';
 import { airshipCourse, airshipAt } from '/shared/airship.js';
+import { railwaySite, trainAt, RAILWAY } from '/shared/railway.js';
 import { decodeMap } from '/shared/mapfile.js';
 import { CpuDetail, soldierPoseDue } from './detail.js';
 import { gpuStepsFor, uselessSteps } from './quality-steps.js';
@@ -2088,6 +2089,8 @@ function initWorld(level, file = null) {
   refinery.Q = map.refinery;   // the desert maps' refinery (shared/refinery.js; liveMap found it and made it solid): the land past the edge's trees on it go
   if (refinery.Q && map.skirt) map.skirt.trees = map.skirt.trees.filter((t) => !refineryCovers(refinery.Q, t.x, t.z));
   if (map.wreck) map.bushes = map.bushes.filter((b) => !wreckCovers(map.wreck, b.x, b.z, 1.5));   // (the crashed airliner flattened the bushes it came down on)
+  rail.Q = railwaySite(map);   // the viaduct past the skirt and its train (shared/railway.js)
+  if (rail.Q && map.skirt) map.skirt.trees = map.skirt.trees.filter((t) => Math.abs(t.x - rail.Q.x) > 6);
   airship.C = airshipCourse(map);   // the airship crossing the sky (shared/airship.js)
   wreckShip.Q = freighterSite(map);   // the archipelago's freighter run aground (shared/freighter.js)
   scope.S = telescopeSite(map);   // the alpine maps' radio telescope (shared/telescope.js), up on a summit past the skirt
@@ -2969,6 +2972,29 @@ function drawRefinery(eye, dt) {
     const ws = G.env.windSpeed || 0, f = Q.flame;
     if (n) fx.flare(f[0], f[1], f[2], Math.cos(G.env.windDir) * ws, Math.sin(G.env.windDir) * ws, n);
   }
+}
+// The railway viaduct past the skirt (shared/railway.js): its spans in 100 m stretches culled to the view, and the
+// freight train crossing it on the server's clock (every client sees it in the same place), its rumble
+const rail = { Q: null, T: { cars: [] } };
+function drawRailway(eye) {
+  const Q = rail.Q;
+  if (!Q || window.BF?.railway === false) return;
+  const dx = Math.abs(Q.x - eye[0]);
+  if (dx > 1700) return;
+  const R = RAILWAY, per = 4, n = Q.spans.length;
+  for (let i = 0; i < n; i += per) {
+    const zc = (Q.spans[i].z + Q.spans[Math.min(n, i + per) - 1].z) / 2, d = Math.hypot(dx, zc - eye[2]);
+    if (d > 1600) continue;
+    const w = writerFor(Q.x, Q.y - 20, zc, 60);
+    if (w) writeViaduct(w, Q, i, Math.min(n, i + per), d < 300 ? 0 : d < 750 ? 1 : 2);
+  }
+  const t = window.BF?.trainT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE, T = trainAt(t, map.seed ?? 0, rail.T);
+  if (!T) return;
+  const mid = T.cars[Math.floor(T.cars.length / 2)].z, d = Math.hypot(dx, mid - eye[2], Q.y - eye[1]);
+  if (d > 1600) return;
+  const w = writerFor(Q.x, Q.y + 2, mid, (R.loco + R.cars * R.car) / 2 + 4);
+  if (w) writeTrain(w, Q, T, d < 300 ? 0 : d < 750 ? 1 : 2);
+  if (d < 1100) audio.train?.([Q.x, Q.y, T.z - T.dir * 30], d, G.frame);
 }
 // The airship (shared/airship.js): circling its oval on the server's clock, so every client sees it in the same place; its
 // propellers turning, its navigation lights at night, its engines' drone heard faint and far
@@ -4496,6 +4522,7 @@ function frameBody(now) {
   drawTelescope(eye);
   drawFreighter(eye, dt);
   drawAirship(eye, dt);
+  drawRailway(eye);
   const others = [];
   for (const p of G.remote.values()) {
     if (p.id === G.myId) continue;
@@ -7274,6 +7301,8 @@ window.BF = { get governor() { return gov; }, rigs: charRigs, killcam: { ring: k
   // telescope: false hides the alpine maps' radio telescope; telescopeT = s points it as at that moment; telescopeAt()
   // freighter: false hides the archipelago's freighter run aground; freighterAt()
   // airship: false hides it; airshipT = s draws it as at that moment; airshipAt(): where it is now
+  // railway: false hides the viaduct and its train; trainT = s draws the train as at that moment; railwayAt()
+  railwayAt() { const Q = rail.Q; if (!Q) return 'no railway on this map'; const T = trainAt((G.renderTick ?? 0) / TICK_RATE, map.seed ?? 0); return { x: Q.x, y: Math.round(Q.y), train: T ? { z: Math.round(T.z), dir: T.dir } : 'gone' }; },
   airshipAt() { const C = airship.C; if (!C) return 'no airship on this map'; const o = airship.o, e = G.camEye || [0, 0, 0]; return { x: Math.round(o.x), y: Math.round(o.y), z: Math.round(o.z), lap: Math.round(C.T), dist: Math.round(Math.hypot(o.x - e[0], o.z - e[2])) }; },
   freighterAt() { const Q = wreckShip.Q; if (!Q) return 'no freighter on this map'; const e = G.camEye || [0, 0, 0]; return { x: Math.round(Q.x), z: Math.round(Q.z), dist: Math.round(Math.hypot(Q.x - e[0], Q.z - e[2])) }; },
   telescopeAt() { const S = scope.S; if (!S) return 'no telescope on this map'; const e = G.camEye || [0, 0, 0]; return { x: S.x, y: Math.round(S.y), z: S.z, dist: Math.round(Math.hypot(S.x - e[0], S.z - e[2])) }; },

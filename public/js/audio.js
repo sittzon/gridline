@@ -1347,6 +1347,35 @@ export class Audio extends AudioCore {
     e.air.frequency.setTargetAtTime(Math.max(300, 6000 * Math.exp(-dist / 300)), t, 0.3);
     e.out.gain.setTargetAtTime(0.9, t, 0.5);
   }
+  // the freight train on the viaduct past the skirt (main.js drawRailway): wheels drumming on the rail joints, the diesel's
+  // low thrum, its top taken off by the distance. Called every frame the train's near, pruned with the engines
+  train(pos, dist, frame) {
+    if (!this._live() || !this.brown) return;
+    const ctx = this.ctx, t = ctx.currentTime;
+    this.planes ||= new Map();
+    let e = this.planes.get('train');
+    if (!e) {
+      const { out, pan } = this._voiceOut(60);
+      const air = ctx.createBiquadFilter(); air.type = 'lowpass'; air.frequency.value = 2500; air.connect(out);
+      const lowF = ctx.createBiquadFilter(); lowF.type = 'lowpass'; lowF.frequency.value = 180;
+      const lowG = ctx.createGain(); lowG.gain.value = 0.9; lowF.connect(lowG).connect(air);
+      const clackF = ctx.createBiquadFilter(); clackF.type = 'bandpass'; clackF.frequency.value = 700; clackF.Q.value = 0.8;
+      const clackG = ctx.createGain(); clackG.gain.value = 0.0; clackF.connect(clackG).connect(air);
+      const lfo = ctx.createOscillator(); lfo.type = 'square'; lfo.frequency.value = 1.6;   // (the wheels over the joints)
+      const lfoG = ctx.createGain(); lfoG.gain.value = 0.22; lfo.connect(lfoG).connect(clackG.gain); lfo.start();
+      const eng = ctx.createOscillator(); eng.type = 'sawtooth'; eng.frequency.value = 46;
+      const engF = ctx.createBiquadFilter(); engF.type = 'lowpass'; engF.frequency.value = 160;
+      const engG = ctx.createGain(); engG.gain.value = 0.18; eng.connect(engF).connect(engG).connect(air); eng.start();
+      e = { out, pan, air, sources: [this._loop(this.brown, lowF), this._loop(this.noise, clackF), lfo, eng] };
+      this.planes.set('train', e);
+    }
+    e.frame = frame;
+    const pan = e.pan;
+    if (pan.positionX) { pan.positionX.setTargetAtTime(pos[0], t, 0.2); pan.positionY.setTargetAtTime(pos[1], t, 0.2); pan.positionZ.setTargetAtTime(pos[2], t, 0.2); }
+    else pan.setPosition(pos[0], pos[1], pos[2]);
+    e.air.frequency.setTargetAtTime(Math.max(250, 5000 * Math.exp(-dist / 300)), t, 0.3);
+    e.out.gain.setTargetAtTime(0.8, t, 0.5);
+  }
   // a jet going off a carrier's catapult at full afterburner, far off (main.js drawCarrier: played once the sound has
   // come that far): a tearing roar that swells and rolls away, its top taken off by the distance
   jetLaunch(pos, dist) {

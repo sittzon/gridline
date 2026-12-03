@@ -284,7 +284,7 @@ def bake_ao(verts, idx, dist, strength):
 LOD_PREFIX = ('jeep', 'tank', 'heli', 'boat', 'tyre', 'hub', 'rifle', 'launcher', 'mag', 'gun_', 'att_',
               'fort_', 'derrick', 'oil_tank', 'pumpjack', 'pipe_', 'radar', 'radome',
               'gondola', 'cable_',   # (the cable cars: a cabin ~3k triangles, a pylon's sheaves and crosshead ~1k, drawn to 600 m)
-              'apc', 'aa', 'theli', 'emp_', 'plane', 'carrier', 'dam_', 'plant_', 'ref_', 'lp_', 'lr_', 'aw_', 'wt_', 'rt_', 'fw_', 'as_')   # (the transport plane, the carrier, the dam, the power station, the refinery; the IFV, the mobile AA gun's turret, the transport helicopter, the emplacements)
+              'apc', 'aa', 'theli', 'emp_', 'plane', 'carrier', 'dam_', 'plant_', 'ref_', 'lp_', 'lr_', 'aw_', 'wt_', 'rt_', 'fw_', 'as_', 'vd_', 'tr_')   # (the transport plane, the carrier, the dam, the power station, the refinery; the IFV, the mobile AA gun's turret, the transport helicopter, the emplacements)
 LOD_RATIO = (0.3, 0.07)
 # props too ('wire' builds its own levels; the renderer picks a prop's level by its size on screen, PROP_LOD_PX): seen from an HQ or a hilltop,
 # 100-140k of a frame's ~185k prop triangles were wire coils, rubble, wrecks, rocks and crates over 120 m off
@@ -4586,6 +4586,61 @@ def build_airship():
     part('as_prop', box((0, 1.6, 0), (0.25, 3.2, 0.1), 0.0), box((0, -1.6, 0), (0.25, 3.2, 0.1), 0.0), cyl((0, 0, -0.2), (0, 0, 0.3), 0.3, None, 8))
     AO['as_envelope'] = (4.0, 0.2)
 
+def build_railway():
+    """The railway viaduct and its freight train (shared/railway.js RAILWAY). vd_span: one 25 m arch of the viaduct, its
+    origin on the rails' top in the middle of the span, along Z: the deck and parapets, the spandrel walls over a
+    semicircular arch springing 12 m down from the pier heads at its ends (the piers below them are drawn as boxes down
+    to the ground); vd_rail: its two rails and sleepers. The train runs along Z, its origin on the rails' top: tr_loco a
+    21 m diesel locomotive (its front toward -Z), tr_loco_dark its bogies, windows and grilles; tr_wagon a 15.5 m box
+    wagon, tr_tanker a tank wagon, tr_under a wagon's frame and two bogies."""
+    W = 5.6
+    def extrude(outline, x0, x1, name):
+        bm = bmesh.new()
+        a = [bm.verts.new((x0, y, z)) for z, y in outline]; b = [bm.verts.new((x1, y, z)) for z, y in outline]
+        n = len(outline)
+        for i in range(n):
+            j = (i + 1) % n
+            bm.faces.new((a[i], a[j], b[j], b[i]))
+        bm.faces.new(list(reversed(a))); bm.faces.new(b)
+        bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+        if bm.calc_volume(signed=True) < 0: bmesh.ops.reverse_faces(bm, faces=bm.faces)
+        return smooth(obj_from_bm(bm, name), 30)
+    arch = [(10.6 * math.cos(math.pi * k / 16), -12.0 + 9.4 * math.sin(math.pi * k / 16)) for k in range(17)]   # (z, y) from +z round to -z
+    out = [(12.5, -0.9), (12.5, -12.0)] + arch + [(-12.5, -12.0), (-12.5, -0.9)]
+    S = [extrude(out, -W / 2, W / 2, 'spandrel')]
+    S.append(box((0, -0.45, 0), (W + 0.6, 0.9, 25.0), 0.0))                                 # the deck's cornice
+    for x in (-1, 1): S.append(box((x * (W / 2 + 0.05), 0.55, 0), (0.5, 1.1, 25.0), 0.0))   # the parapets
+    for z in (-12.5, 12.5):                                                                # the pier heads' cutwaters
+        for x in (-1, 1): S.append(box((x * (W / 2 + 0.3), -7.0, z), (0.6, 10.0, 3.0), 0.0))
+    part('vd_span', *S)
+    Rl = []
+    for x in (-0.72, 0.72): Rl.append(box((x, 0.08, 0), (0.08, 0.16, 25.0), 0.0))
+    for z in range(-12, 13, 1): Rl.append(box((0, -0.06, z + 0.0), (2.4, 0.12, 0.25), 0.0))
+    part('vd_rail', *Rl)
+    # the locomotive: frame, long hood, cab at the front, bogies
+    L, LD = [box((0, 1.5, 0), (3.0, 0.5, 21.0), 0.05)], []
+    L.append(box((0, 3.3, 1.6), (2.4, 3.2, 16.0), 0.15))                                   # the hood
+    L.append(box((0, 3.4, -7.2), (3.0, 3.6, 4.4), 0.12))                                   # the cab
+    L.append(box((0, 5.3, -7.2), (3.1, 0.3, 4.6), 0.05))
+    LD.append(box((0, 3.9, -9.42), (2.4, 1.0, 0.06), 0.0))                                  # its windscreen
+    for x in (-1, 1): LD.append(box((x * 1.52, 3.9, -7.0), (0.06, 1.0, 2.4), 0.0))
+    for z in (-6.0, 6.0):
+        LD.append(box((0, 0.65, z), (2.6, 0.7, 4.0), 0.05))                                # a bogie
+        for dz in (-1.3, 0, 1.3):
+            for x in (-0.72, 0.72): LD.append(cyl((x - 0.05 * (1 if x > 0 else -1), 0.5, z + dz), (x + 0.05 * (1 if x > 0 else -1), 0.5, z + dz), 0.5, None, 12))
+    for z in range(-4, 9, 2): LD.append(box((0, 4.95, z), (1.6, 0.1, 1.2), 0.0))            # the radiator grilles on top
+    part('tr_loco', *L); part('tr_loco_dark', *LD)
+    # the wagons: a box wagon, a tank wagon, and the frame and bogies under either
+    part('tr_wagon', box((0, 3.0, 0), (2.9, 3.6, 15.0), 0.08), box((0, 4.85, 0), (2.7, 0.2, 14.8), 0.05))
+    part('tr_tanker', cyl((0, 2.9, -6.6), (0, 2.9, 6.6), 1.45, None, 20), cyl((0, 2.9, -6.6), (0, 2.9, -7.2), 1.45, 1.0, 20), cyl((0, 2.9, 6.6), (0, 2.9, 7.2), 1.45, 1.0, 20),
+         cyl((0, 4.3, 0), (0, 4.8, 0), 0.5, None, 12))
+    U = [box((0, 1.3, 0), (2.6, 0.35, 15.2), 0.03)]
+    for z in (-5.2, 5.2):
+        U.append(box((0, 0.6, z), (2.4, 0.5, 2.8), 0.03))
+        for dz in (-0.9, 0.9):
+            for x in (-0.72, 0.72): U.append(cyl((x - 0.04 * (1 if x > 0 else -1), 0.45, z + dz), (x + 0.04 * (1 if x > 0 else -1), 0.45, z + dz), 0.45, None, 10))
+    part('tr_under', *U)
+
 LP_FOOT = 2.0   # the launch site's parts' origins: their foundation's foot, this far under the lowest ground beneath (shared/rocket.js)
 
 def build_launchpad():
@@ -4967,7 +5022,7 @@ BUILDERS = [build_head, build_scarf, build_helmet, build_torso, build_vest, buil
             build_tank, build_wheels, build_jeep, build_heli, build_jeep_b, build_tank_b, build_heli_b,
             build_props, build_oilfield, build_radar, build_cablecar, build_station, build_fort, build_boat,
             build_signature_levels,
-            build_apc, build_apc_b, build_aa, build_aa_b, build_transport, build_transport_b, build_emplacements, build_plane, build_carrier, build_dam, build_plant, build_refinery, build_launchpad, build_airliner, build_turbines, build_telescope, build_freighter, build_airship]
+            build_apc, build_apc_b, build_aa, build_aa_b, build_transport, build_transport_b, build_emplacements, build_plane, build_carrier, build_dam, build_plant, build_refinery, build_launchpad, build_airliner, build_turbines, build_telescope, build_freighter, build_airship, build_railway]
 BUILDERS_ARG = argv[argv.index('--builders') + 1] if '--builders' in argv else None
 KEEP = argv[argv.index('--keep') + 1] if '--keep' in argv else None
 INDEX = argv[argv.index('--index') + 1] if '--index' in argv else None
@@ -5024,6 +5079,8 @@ elif ONLY == 'plant':    # the power station's towers, hall and chimney
     build_plant()
 elif ONLY == 'refinery': # the refinery's columns, spheres, tanks, racks, heater and flare
     build_refinery()
+elif ONLY == 'railway':  # the viaduct and its train
+    build_railway()
 elif ONLY == 'airship':  # the airship
     build_airship()
 elif ONLY == 'freighter': # the freighter run aground
@@ -5157,6 +5214,9 @@ if PREVIEW:
                         _r('ref_tank', (0.8, 0.78, 0.72, 1), 82, -20), _r('ref_tank_gear', (0.25, 0.25, 0.25, 1), 82, -20), _r('ref_tank', (0.8, 0.78, 0.72, 1), 82, 22, 0.75), _r('ref_tank_gear', (0.25, 0.25, 0.25, 1), 82, 22, 0.75)] + \
                        [_r(n, c, x, 0) for x in (-40, -20, 0, 20, 40) for n, c in (('ref_rack', (0.36, 0.25, 0.18, 1)), ('ref_pipes', (0.5, 0.5, 0.48, 1)))] + \
                        [_r('ref_heater', (0.55, 0.52, 0.48, 1), -24, -26), _r('ref_flare', (0.6, 0.6, 0.58, 1), -128, -36), _r('ref_flare_bands', (0.7, 0.12, 0.1, 1), -128, -36)]
+    SETS['railway'] = [(n, c, Matrix.Translation((0, 0, z))) for z in (-25, 0, 25) for n, c in (('vd_span', (0.62, 0.57, 0.5, 1)), ('vd_rail', (0.2, 0.18, 0.16, 1)))] + \
+                      [('tr_loco', (0.7, 0.2, 0.12, 1), Matrix.Translation((0, 0, -20))), ('tr_loco_dark', (0.08, 0.08, 0.08, 1), Matrix.Translation((0, 0, -20)))] + \
+                      [(n, c, Matrix.Translation((0, 0, z))) for z, k in ((-2, 'tr_wagon'), (13.5, 'tr_tanker'), (29, 'tr_wagon')) for n, c in ((k, (0.4, 0.24, 0.16, 1) if k == 'tr_wagon' else (0.12, 0.12, 0.13, 1)), ('tr_under', (0.08, 0.08, 0.08, 1)))]
     SETS['airship'] = [(n, c, None) for n, c in (('as_envelope', (0.74, 0.75, 0.77, 1)), ('as_band', (0.2, 0.2, 0.22, 1)), ('as_fins', (0.74, 0.75, 0.77, 1)),
                        ('as_gondola', (0.25, 0.25, 0.26, 1)), ('as_dark', (0.06, 0.06, 0.06, 1)), ('as_pods', (0.3, 0.3, 0.31, 1)))] + \
                       [('as_prop', (0.1, 0.1, 0.1, 1), Matrix.Translation((x, -10.2, 1.6)) @ Matrix.Rotation(0.4, 4, 'Z')) for x in (-7.5, 7.5)]

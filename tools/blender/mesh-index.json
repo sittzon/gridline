@@ -673,5 +673,31 @@
    "as_pods_l2",
    "as_prop"
   ]
+ },
+ "build_railway": {
+  "secs": 2,
+  "meshes": [
+   "tr_loco",
+   "tr_loco_dark",
+   "tr_loco_dark_l1",
+   "tr_loco_dark_l2",
+   "tr_loco_l1",
+   "tr_loco_l2",
+   "tr_tanker",
+   "tr_tanker_l1",
+   "tr_tanker_l2",
+   "tr_under",
+   "tr_under_l1",
+   "tr_under_l2",
+   "tr_wagon",
+   "tr_wagon_l1",
+   "tr_wagon_l2",
+   "vd_rail",
+   "vd_rail_l1",
+   "vd_rail_l2",
+   "vd_span",
+   "vd_span_l1",
+   "vd_span_l2"
+  ]
  }
 }

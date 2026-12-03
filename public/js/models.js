@@ -5,6 +5,7 @@ import { ROCKET, launchPath } from '/shared/rocket.js';
 import { WRECK } from '/shared/wreck.js';
 import { TURBINES } from '/shared/turbines.js';
 import { TELESCOPE } from '/shared/telescope.js';
+import { RAILWAY } from '/shared/railway.js';
 import { BOX_STRIDE, MAT, SHAPE, MESH } from './renderer.js';
 import { rifleMagazineDrop, PRIMARIES, WEAPONS, primaryWith } from '/shared/constants.js';
 import { mat4 } from '/fieldkit/core/math.js';
@@ -1918,5 +1919,34 @@ export function writeAirship(w, o, lod, spin, lamps) {
     w.box(dM, -12.1, 0, -8, 0.5, 0.5, 0.5, [3.4, 0.2, 0.15], MAT.EMISSIVE, SPH);
     w.box(dM, 12.1, 0, -8, 0.5, 0.5, 0.5, [0.2, 3.0, 0.4], MAT.EMISSIVE, SPH);
     w.box(dM, 0, 0, 55.2, 0.5, 0.5, 0.5, [3, 3, 2.8], MAT.EMISSIVE, SPH);
+  }
+}
+
+// The railway viaduct past the skirt and its train (shared/railway.js; build_railway in build_models.py). writeViaduct:
+// the spans from i0 to i1 (each with its pier down to the ground at its far end, where there's room under the deck);
+// writeTrain: the train t (trainAt's) on the rails at Q.x, Q.y
+const VD_STONE = [0.6, 0.56, 0.5], VD_RAIL = [0.2, 0.18, 0.16], TR_LOCO = [0.66, 0.2, 0.12], TR_DARK = [0.08, 0.08, 0.08], TR_BOX = [0.4, 0.24, 0.16], TR_TANK = [0.12, 0.12, 0.13];
+export function writeViaduct(w, Q, i0, i1, lod) {
+  LODK = lod; FAR = lod >= 2;
+  if (MESH.vd_span === undefined) return;
+  const R = RAILWAY;
+  for (let i = i0; i < i1; i++) {
+    const sp = Q.spans[i];
+    if (sp.g > Q.y - 1.5) continue;   // (the line in a cutting or a tunnel here)
+    mat4.compose(dM, Q.x, Q.y, sp.z, 0, 0, 0, 1, 1, 1);
+    w.box(dM, 0, 0, 0, 1, 1, 1, VD_STONE, MAT.STONE, lm('vd_span'), 0, 0, LANDMARK);
+    if (!FAR) w.box(dM, 0, 0, 0, 1, 1, 1, VD_RAIL, MAT.METAL, MESH.vd_rail, 0, 0, LANDMARK);
+    if (sp.pier !== null && Q.y - 12 > sp.pier) { const h = Q.y - 12 - sp.pier + 24;   /* (sunk deep: the ring past the skirt draws the ground coarser than its formula) */ w.box(dM, 0, -12 - h / 2, R.span / 2, 6.0, h, 4.2, VD_STONE, MAT.STONE, BOX, 0, 0, LANDMARK); }
+  }
+}
+export function writeTrain(w, Q, T, lod) {
+  LODK = lod; FAR = lod >= 2;
+  if (MESH.tr_loco === undefined) return;
+  const yaw = T.dir > 0 ? Math.PI : 0;   // (the locomotive's front toward -Z: running toward +z, turned round)
+  for (const c of T.cars) {
+    mat4.compose(dM, Q.x, Q.y, c.z, yaw, 0, 0, 1, 1, 1);
+    if (c.kind === 0) { w.box(dM, 0, 0, 0, 1, 1, 1, TR_LOCO, MAT.PAINT, lm('tr_loco'), 0, 0, -1.35); w.box(dM, 0, 0, 0, 1, 1, 1, TR_DARK, MAT.METAL, lm('tr_loco_dark'), 0, 0, LANDMARK); continue; }
+    w.box(dM, 0, 0, 0, 1, 1, 1, c.kind === 2 ? TR_TANK : TR_BOX, MAT.PAINT, lm(c.kind === 2 ? 'tr_tanker' : 'tr_wagon'), 0, 0, -1.5);
+    if (!FAR) w.box(dM, 0, 0, 0, 1, 1, 1, TR_DARK, MAT.METAL, lm('tr_under'), 0, 0, LANDMARK);
   }
 }
