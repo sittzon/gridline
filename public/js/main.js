@@ -2,7 +2,7 @@
 import { Renderer, startShaders, shadersSettled, fxBase, timePrograms, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK, PAD_KIND, QUALITY, withRelief, titlePreset, renderSize, deviceClass, resScale } from './renderer.js';
 import { Effects, LEAF, LEAF_COLS } from './particles.js';
 import { streamMeshes } from '/fieldkit/assets/meshes.js';
-import { RELOAD_KEYS, ShapeWriter, takePennants, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR, writePlane, PLANE, writeCarrier, writeCarrierJet, writeDam, writePlant, writeRefinery, writeRocket, writeWreck, writeTurbine, writeTelescope, writeFreighter, writeAirship, writeViaduct, writeTrain, writePortYard, writePortCranes, writeSkijump, writeSolarTower, writeSolarField, writeCastle, writeParaglider, writeOilrig, writeExcavator, writeChairliftStill, writeChairs } from './models.js';
+import { RELOAD_KEYS, ShapeWriter, takePennants, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR, writePlane, PLANE, writeCarrier, writeCarrierJet, writeDam, writePlant, writeRefinery, writeRocket, writeWreck, writeTurbine, writeTelescope, writeFreighter, writeAirship, writeViaduct, writeTrain, writePortYard, writePortCranes, writeSkijump, writeSolarTower, writeSolarField, writeCastle, writeParaglider, writeOilrig, writeExcavator, writeChairliftStill, writeChairs, writeYacht, YT_COLS } from './models.js';
 import { loadCharacters, Rig, animate, armIK, footIK, writePalette, bonePos, boneMat, WHEEL_GRIP, FP_GRIP } from './characters.js';
 import { faceOf, faceCfg, lookFrame, faceEvent } from './faces.js';
 import { Audio } from './audio.js';
@@ -61,6 +61,7 @@ import { plumeSites } from '/shared/plumes.js';
 import { oilrigSite } from '/shared/oilrig.js';
 import { excavatorSite, excavatorPose } from '/shared/excavator.js';
 import { chairliftSite } from '/shared/chairlift.js';
+import { regattaCourse, yachtAt } from '/shared/regatta.js';
 import { decodeMap } from '/shared/mapfile.js';
 import { CpuDetail, soldierPoseDue } from './detail.js';
 import { gpuStepsFor, uselessSteps } from './quality-steps.js';
@@ -2100,6 +2101,7 @@ function initWorld(level, file = null) {
   if (refinery.Q && map.skirt) map.skirt.trees = map.skirt.trees.filter((t) => !refineryCovers(refinery.Q, t.x, t.z));
   if (map.wreck) map.bushes = map.bushes.filter((b) => !wreckCovers(map.wreck, b.x, b.z, 1.5));   // (the crashed airliner flattened the bushes it came down on)
   port.Q = portSite(map);   // the archipelago's container port (shared/port.js)
+  regatta.Q = regattaCourse(map);   // the archipelago's sailing regatta (shared/regatta.js), out between the carriers' lane and the wind farm
   oilrig.Q = oilrigSite(map); oilrig.acc = 0;   // the archipelago's offshore oil platform (shared/oilrig.js), behind the other HQ
   digger.Q = excavatorSite(map); digger.acc = 0;   // the desert maps' bucket-wheel excavator (shared/excavator.js), behind the HQ the solar tower isn't
   if (digger.Q && map.skirt) map.skirt.trees = map.skirt.trees.filter((t) => Math.hypot(t.x - digger.Q.x, t.z - digger.Q.z) > 75);
@@ -3007,6 +3009,29 @@ function drawSkijump(eye) {
   if (d > 1700) return;
   const w = writerFor(mx, Q.y - 30, mz, 140);
   if (w) writeSkijump(w, Q, d < 350 ? 0 : d < 800 ? 1 : 2, renderer.E.night > 0.35);
+}
+// The archipelago's sailing regatta (shared/regatta.js): the yachts round the course on the server's clock (every client
+// sees the same race); each heels to leeward in the wind as it blows now and trims its sails out that way, its spinnaker
+// set going downwind (visual only: the wind is the client's eased one)
+const regatta = { Q: null, o: {} };
+function drawRegatta(eye) {
+  const Q = regatta.Q;
+  if (!Q || window.BF?.regatta === false) return;
+  if (Math.hypot(Q.cx - eye[0], Q.cz - eye[2]) > 2000) return;
+  const t = window.BF?.regattaT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE, o = regatta.o;
+  const ws = Math.max(2, G.env.windSpeed || 0), wx = Math.cos(G.env.windDir), wz = Math.sin(G.env.windDir);
+  for (let i = 0; i < Q.yachts.length; i++) {
+    yachtAt(Q, i, t, o);
+    const d = Math.hypot(o.x - eye[0], o.z - eye[2]);
+    if (d > 1600) continue;
+    const w = writerFor(o.x, 8, o.z, 12);
+    if (!w) continue;
+    const fx = -Math.sin(o.yaw), fz = -Math.cos(o.yaw), rx = Math.cos(o.yaw), rz = -Math.sin(o.yaw);
+    const down = fx * wx + fz * wz, across = rx * wx + rz * wz;   // (the wind from astern: + ; blowing toward its right: +)
+    const heel = -Math.min(0.32, (0.08 + ws * 0.022) * across * (1 - Math.max(0, down) * 0.7)) - o.turn * 0.05;
+    const trim = Math.sign(across || 1) * (0.25 + 0.75 * Math.max(0, down + 0.2));
+    writeYacht(w, o, d < 200 ? 0 : d < 600 ? 1 : 2, heel, Math.min(1.3, trim), down > 0.35, YT_COLS[Q.yachts[i].col % YT_COLS.length]);
+  }
 }
 // The alpine winter maps' chairlift (shared/chairlift.js): its towers, ropes and stations cached (they stand still), the
 // chairs going round on the server's clock (every client sees the same)
@@ -4691,6 +4716,7 @@ function frameBody(now) {
   drawOilrig(eye, dt);
   drawExcavator(eye, dt);
   drawChairlift(eye);
+  drawRegatta(eye);
   const others = [];
   for (const p of G.remote.values()) {
     if (p.id === G.myId) continue;
@@ -7475,6 +7501,8 @@ window.BF = { get governor() { return gov; }, rigs: charRigs, killcam: { ring: k
   // railway: false hides the viaduct and its train; trainT = s draws the train as at that moment; railwayAt()
   // port: false hides the archipelago's container port; portT = s works its cranes as at that moment; portAt()
   // skijump: false hides the alpine winter maps' ski jump; skijumpAt()
+  // regatta: false hides the archipelago's regatta; regattaT = s sails it as at that moment; regattaAt()
+  regattaAt() { const Q = regatta.Q; if (!Q) return 'no regatta on this map'; const e = G.camEye || [0, 0, 0], t = window.BF?.regattaT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE; return Q.yachts.map((y, i) => { const o = yachtAt(Q, i, t, {}); return { x: Math.round(o.x), z: Math.round(o.z), dist: Math.round(Math.hypot(o.x - e[0], o.z - e[2])) }; }); },
   // chairlift: false hides the alpine winter maps' chairlift; chairliftT = s runs its chairs as at that moment; chairliftAt()
   chairliftAt() { const L = lift.L; if (!L) return 'no chairlift on this map'; const e = G.camEye || [0, 0, 0], a = L.pts[0], b = L.pts[L.pts.length - 1]; return { from: [a.x, a.g, a.z].map(Math.round), to: [b.x, b.g, b.z].map(Math.round), towers: L.pts.length - 2, dist: Math.round(Math.hypot(a.x - e[0], a.z - e[2])) }; },
   // excavator: false hides the desert maps' bucket-wheel excavator; excavatorT = s poses it as at that moment; excavatorAt()

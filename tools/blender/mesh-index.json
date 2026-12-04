@@ -794,5 +794,18 @@
    "bx_wheel_l1",
    "bx_wheel_l2"
   ]
+ },
+ "build_yacht": {
+  "secs": 2,
+  "meshes": [
+   "yt_gear",
+   "yt_hull",
+   "yt_hull_l1",
+   "yt_hull_l2",
+   "yt_sail",
+   "yt_spin",
+   "yt_spin_l1",
+   "yt_spin_l2"
+  ]
  }
 }

@@ -1928,6 +1928,21 @@ export function writeAirship(w, o, lod, spin, lamps) {
   }
 }
 
+// The archipelago's regatta (shared/regatta.js; build_yacht in build_models.py): a yacht at o (yachtAt's), heeled by
+// `heel` (radians, mat4.compose's roll: to leeward), its sails trimmed out `trim` (radians about the mast; + to its
+// right), its spinnaker set in `col` when `spin`
+const YT_HULL = [0.9, 0.9, 0.88], YT_GEAR = [0.38, 0.39, 0.4], YT_SAIL = [0.94, 0.94, 0.92];
+export const YT_COLS = [[0.85, 0.15, 0.1], [0.1, 0.3, 0.75], [0.95, 0.75, 0.1], [0.1, 0.55, 0.3], [0.9, 0.4, 0.05], [0.55, 0.15, 0.55]];
+export function writeYacht(w, o, lod, heel, trim, spin, col) {
+  LODK = lod; FAR = lod >= 2;
+  if (MESH.yt_hull === undefined) return;
+  mat4.compose(dM, o.x, 0.05, o.z, o.yaw, 0, heel, 1, 1, 1);
+  w.box(dM, 0, 0, 0, 1, 1, 1, YT_HULL, MAT.PAINT, lm('yt_hull'), 0, 0, 0.1);
+  w.box(dM, 0, 0, 0, 1, 1, 1, YT_GEAR, MAT.METAL, MESH.yt_gear);
+  mat4.multiply(cM, dM, mat4.compose(vRoot, 0, 0, -1, trim, 0, 0, 1, 1, 1));
+  w.box(cM, 0, 0, 0, 1, 1, 1, YT_SAIL, MAT.CLOTH, MESH.yt_sail);
+  if (spin) w.box(dM, 0, 0, 0, 1, 1, 1, col, MAT.CLOTH, lm('yt_spin'));
+}
 // The alpine winter maps' chairlift (shared/chairlift.js), from primitives. writeChairliftStill: its towers (a steel pole,
 // a crossarm with a sheave train at each end), the haul rope over them both ways and the two stations (a shed round the
 // bull wheel on a concrete base, a pitched roof); writeChairs: the chairs where chairAt has them at t (hanger, seat,

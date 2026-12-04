@@ -284,7 +284,7 @@ def bake_ao(verts, idx, dist, strength):
 LOD_PREFIX = ('jeep', 'tank', 'heli', 'boat', 'tyre', 'hub', 'rifle', 'launcher', 'mag', 'gun_', 'att_',
               'fort_', 'derrick', 'oil_tank', 'pumpjack', 'pipe_', 'radar', 'radome',
               'gondola', 'cable_',   # (the cable cars: a cabin ~3k triangles, a pylon's sheaves and crosshead ~1k, drawn to 600 m)
-              'apc', 'aa', 'theli', 'emp_', 'plane', 'carrier', 'dam_', 'plant_', 'ref_', 'lp_', 'lr_', 'aw_', 'wt_', 'rt_', 'fw_', 'as_', 'vd_', 'tr_', 'pt_', 'sj_', 'cs_', 'ca_', 'or_', 'bx_')   # (the transport plane, the carrier, the dam, the power station, the refinery; the IFV, the mobile AA gun's turret, the transport helicopter, the emplacements)
+              'apc', 'aa', 'theli', 'emp_', 'plane', 'carrier', 'dam_', 'plant_', 'ref_', 'lp_', 'lr_', 'aw_', 'wt_', 'rt_', 'fw_', 'as_', 'vd_', 'tr_', 'pt_', 'sj_', 'cs_', 'ca_', 'or_', 'bx_', 'yt_')   # (the transport plane, the carrier, the dam, the power station, the refinery; the IFV, the mobile AA gun's turret, the transport helicopter, the emplacements)
 LOD_RATIO = (0.3, 0.07)
 # props too ('wire' builds its own levels; the renderer picks a prop's level by its size on screen, PROP_LOD_PX): seen from an HQ or a hilltop,
 # 100-140k of a frame's ~185k prop triangles were wire coils, rubble, wrecks, rocks and crates over 120 m off
@@ -4695,6 +4695,37 @@ def build_skijump():
     JD = [box((3.52, 13.6, 0), (0.06, 2.2, 6.4), 0.0)]                             # the judges' glazing toward the hill
     part('sj_inrun', *I); part('sj_judges', *J); part('sj_dark', *D); part('sj_judges_dark', *JD)
 
+def build_yacht():
+    """A racing yacht (shared/regatta.js REGATTA): 12 m, its origin on the waterline amidships, its bow toward -Z.
+    yt_hull: the hull (lofted, its sheer rising to the bow) and coachroof; yt_gear (grey): the mast (to 17 m), the boom
+    and the pulpit; yt_sail: the mainsail and jib (thin: seen from both sides), their origin at the mast's foot
+    (0, 0, -1) so they swing out together to leeward; yt_spin: the spinnaker, bellied out ahead of the bow on its pole,
+    set going downwind (drawn in the yacht's own colour)."""
+    H, G, S, SP = [], [], [], []
+    prof = [(-6.0, 0.02, 0.05, 1.05), (-5.2, 0.55, 0.45, 1.0), (-3.8, 1.25, 0.72, 0.95), (-1.5, 1.8, 0.85, 0.9),
+            (1.0, 1.95, 0.85, 0.88), (3.5, 1.85, 0.78, 0.9), (5.6, 1.6, 0.6, 0.95), (6.0, 1.5, 0.55, 0.97)]   # (z, half-beam, depth, deck height)
+    rings = []
+    for z, w, d, top in prof:
+        rings.append(ring((0, (top - d) / 2, z), w, (top + d) / 2, 2.6, 24, 'z'))
+    hull = loft(rings, True, True, name='hull')
+    H.append(smooth(hull, 35))
+    H.append(box((0, 1.2, 0.6), (2.2, 0.55, 4.2), 0.15))                         # the coachroof
+    G.append(cyl((0, 0.9, -1.0), (0, 17.0, -1.0), 0.09, 0.06, 8))                 # the mast
+    G.append(cyl((0, 2.3, -1.0), (0, 2.3, 4.6), 0.07, None, 6))                   # the boom
+    G.append(cyl((0, 1.0, -5.6), (0, 1.6, -5.6), 0.03, None, 4))
+    # the sails, as triangles solidified thin, in the mast's frame (its foot at the origin)
+    def sail(pts):
+        bm = bmesh.new()
+        vs = [bm.verts.new((x, y, z + 1.0)) for x, y, z in pts]                   # (z+1: the mast's foot at the origin)
+        bm.faces.new(vs)
+        ob = obj_from_bm(bm, 'sail')
+        return solidify(ob, 0.04, 0)
+    S.append(sail([(0, 2.4, -0.95), (0, 16.6, -0.95), (0, 2.4, 4.5)]))            # the main
+    S.append(sail([(0, 15.2, -1.15), (0, 1.3, -5.7), (0, 1.3, -1.4)]))            # the jib
+    SP.append(uvsphere((0, 9.8, -6.6), (2.9, 6.4, 1.1), 20, 12))                  # the spinnaker, bellied out ahead
+    G.append(cyl((0, 6.0, -1.0), (0, 5.5, -6.6), 0.05, None, 4))                  # its pole
+    part('yt_hull', *H); part('yt_gear', *G); part('yt_sail', *S); part('yt_spin', *SP)
+
 def build_excavator():
     """A bucket-wheel excavator (shared/excavator.js EXCAVATOR), its origin on the ground in the undercarriage's middle.
     bx_base: the crawler frame and turntable (y 0-8); bx_tracks (dark): its three crawlers. bx_body: the superstructure
@@ -5297,7 +5328,7 @@ BUILDERS = [build_head, build_scarf, build_helmet, build_torso, build_vest, buil
             build_tank, build_wheels, build_jeep, build_heli, build_jeep_b, build_tank_b, build_heli_b,
             build_props, build_oilfield, build_radar, build_cablecar, build_station, build_fort, build_boat,
             build_signature_levels,
-            build_apc, build_apc_b, build_aa, build_aa_b, build_transport, build_transport_b, build_emplacements, build_plane, build_carrier, build_dam, build_plant, build_refinery, build_launchpad, build_airliner, build_turbines, build_telescope, build_freighter, build_airship, build_railway, build_port, build_skijump, build_solar, build_castle, build_oilrig, build_excavator]
+            build_apc, build_apc_b, build_aa, build_aa_b, build_transport, build_transport_b, build_emplacements, build_plane, build_carrier, build_dam, build_plant, build_refinery, build_launchpad, build_airliner, build_turbines, build_telescope, build_freighter, build_airship, build_railway, build_port, build_skijump, build_solar, build_castle, build_oilrig, build_excavator, build_yacht]
 BUILDERS_ARG = argv[argv.index('--builders') + 1] if '--builders' in argv else None
 KEEP = argv[argv.index('--keep') + 1] if '--keep' in argv else None
 INDEX = argv[argv.index('--index') + 1] if '--index' in argv else None
@@ -5356,6 +5387,8 @@ elif ONLY == 'refinery': # the refinery's columns, spheres, tanks, racks, heater
     build_refinery()
 elif ONLY == 'skijump':  # the ski jump's inrun and judges' tower
     build_skijump()
+elif ONLY == 'yacht':    # the regatta's racing yacht
+    build_yacht()
 elif ONLY == 'excavator': # the bucket-wheel excavator
     build_excavator()
 elif ONLY == 'oilrig':   # the offshore oil platform
@@ -5502,6 +5535,7 @@ if PREVIEW:
                        [_r(n, c, x, 0) for x in (-40, -20, 0, 20, 40) for n, c in (('ref_rack', (0.36, 0.25, 0.18, 1)), ('ref_pipes', (0.5, 0.5, 0.48, 1)))] + \
                        [_r('ref_heater', (0.55, 0.52, 0.48, 1), -24, -26), _r('ref_flare', (0.6, 0.6, 0.58, 1), -128, -36), _r('ref_flare_bands', (0.7, 0.12, 0.1, 1), -128, -36)]
     SETS['skijump'] = [('sj_inrun', (0.85, 0.86, 0.88, 1), Matrix.Translation((0, 70, 0))), ('sj_dark', (0.1, 0.1, 0.1, 1), Matrix.Translation((0, 70, 0))), ('sj_judges', (0.7, 0.68, 0.64, 1), Matrix.Translation((30, 0, 120))), ('sj_judges_dark', (0.1, 0.1, 0.1, 1), Matrix.Translation((30, 0, 120)))]
+    SETS['yacht'] = [('yt_hull', (0.92, 0.92, 0.9, 1), None), ('yt_gear', (0.4, 0.4, 0.42, 1), None), ('yt_sail', (0.95, 0.95, 0.93, 1), Matrix.Translation((0, 0, -1))), ('yt_spin', (0.85, 0.15, 0.1, 1), None)]
     SETS['excavator'] = [('bx_base', (0.82, 0.55, 0.12, 1), None), ('bx_tracks', (0.12, 0.12, 0.12, 1), None), ('bx_body', (0.82, 0.55, 0.12, 1), None), ('bx_body_dark', (0.1, 0.1, 0.1, 1), None), ('bx_wheel', (0.45, 0.3, 0.2, 1), Matrix.Translation((0, 14, -62)))]
     SETS['oilrig'] = [('or_jacket', (0.8, 0.62, 0.12, 1), None), ('or_steel', (0.55, 0.56, 0.56, 1), None), ('or_white', (0.88, 0.88, 0.86, 1), None), ('or_orange', (0.95, 0.4, 0.05, 1), None), ('or_heli', (0.18, 0.32, 0.2, 1), None), ('or_dark', (0.08, 0.08, 0.08, 1), None)]
     SETS['castle'] = [('ca_stone', (0.62, 0.58, 0.52, 1), None), ('ca_roof', (0.42, 0.2, 0.14, 1), None), ('ca_dark', (0.08, 0.08, 0.08, 1), None), ('ca_base', (0.5, 0.47, 0.42, 1), None)]
