@@ -163,14 +163,14 @@ $('model').onchange = () => {
 // ----- takes -----
 // ----- every camera's own video of a take (recorder.js): phones record and upload theirs, the desk its webcams' -----
 function drawVideos() {
-  if (!videos) { $('videoInfo').textContent = ''; return; }
+  if (!videos) { $('videoInfo').textContent = ''; $('refineBtn').disabled = refining || !$('refineSel').value; return; }
   const parts = Object.entries(videos.cams).map(([id, v]) => {
     const n = esc(cams.get(id)?.name || id);
     return v.state === 'recording' ? `${n} recording` : v.state === 'uploading' ? `${n} sending ${v.total ? Math.round((v.done / v.total) * 100) : 0}%` : v.state === 'saved' ? `${n} ✓` : `${n} <span class="bad">${esc(v.error || 'failed')}</span>`;
   });
   $('videoInfo').innerHTML = parts.length ? `Videos: ${parts.join(' · ')}` : '';
   const ready = lastTake && lastTake.recId === videos.rec && Object.values(videos.cams).some((v) => v.state === 'saved') && !Object.values(videos.cams).some((v) => v.state === 'recording' || v.state === 'uploading');
-  $('refineBtn').disabled = !ready || refining;
+  $('refineBtn').disabled = refining || !($('refineSel').value || ready);
 }
 function onVideoMsg(c, m) {
   if (!videos || m.rec !== videos.rec) return;
@@ -219,15 +219,18 @@ function stopVideos(t) {
 }
 
 let refining = false;
+$('refineSel').onchange = () => drawVideos();
 $('refineBtn').onclick = async () => {
-  const t = lastTake;
-  if (!t || !t.recId) return;
+  const pick = $('refineSel').value;
+  let t = lastTake, from = lastTakeName;
+  if (pick) { $('refineInfo').textContent = 'Loading the take…'; t = await api(`api/take?name=${encodeURIComponent(pick)}`).catch(() => null); from = pick; }
+  if (!t || !t.recId) { $('refineInfo').textContent = 'That take has no videos to refine.'; return; }
   refining = true; drawVideos();
   const say = (s) => { $('refineInfo').textContent = s; };
   const lines = [];
   try {
     const out = await refineTake(t, {
-      name: lastTakeName,
+      name: from,
       fetchVideo: async (id) => { const r = await fetch(`api/video?rec=${t.recId}&cam=${encodeURIComponent(id)}`, { headers: HDR }); return r.ok ? URL.createObjectURL(await r.blob()) : null; },
       onProgress: (id, sec, dur, n) => say(`${cams.get(id)?.name || t.cams[id]?.name || id}: ${sec.toFixed(1)}${dur ? ` of ${dur.toFixed(1)}` : ''} s, ${n} frames…`),
       log: (l) => { lines.push(l); say(l); },
@@ -290,6 +293,11 @@ $('height').onchange = () => { try { localStorage.setItem('gl.mocap.height', $('
 async function fillTakes() {
   try {
     const list = await api('api/takes'), sel = $('takeSel'), keep = sel.value;
+    // the takes with their cameras' videos (and not refined already), to refine
+    const rs = $('refineSel'), rk = rs.value;
+    rs.length = 1;
+    for (const t of list) if (t.videos && !t.refined) rs.add(new Option(`${t.name.replace(/^take-(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)\.json$/, '$1-$2-$3 $4:$5:$6')} (${t.videos} video${t.videos > 1 ? 's' : ''})`, t.name));
+    rs.value = rk; drawVideos();
     sel.length = 2;
     for (const t of list) sel.add(new Option(`${t.name.replace(/^take-(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)\.json$/, '$1-$2-$3 $4:$5:$6')} (${(t.size / 1e6).toFixed(1)} MB)`, t.name));
     sel.value = keep;

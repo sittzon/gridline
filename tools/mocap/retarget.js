@@ -102,10 +102,14 @@ export function characterSpace(solved) {
   return F.map((f) => f.map((p) => (p ? [c * (p[0] - o[0]) + s * (p[2] - o[2]), p[1], -s * (p[0] - o[0]) + c * (p[2] - o[2])] : null)));
 }
 
-export function retarget(def, solved, { name = 'mocap', inPlace = false } = {}) {
+export function retarget(def, solved, { name = 'mocap', inPlace = false, plant = true } = {}) {
   const bones = def.bones, nb = bones.length, I = Object.fromEntries(bones.map((b, i) => [b.name, i]));
   const W0 = restOf(def), P = (n) => posOf(W0[I[n]]), RR = W0.map((m) => rotOf(m).R);
-  const J = characterSpace(solved), nf = J.length;
+  const J = characterSpace(solved), nf = J.length, rate = solved.rate || 30;
+  const planted = plant ? plantFeet(J, rate) : null;
+  // in place: the hips' smoothed path along the ground taken away (a second's average), so they keep their sway about
+  // the spot and a planted foot slides back evenly, as an in-place gait's does (the game moves the soldier)
+  const path = inPlace ? smoothPath(J, rate) : null;
   // the rig's rest landmarks
   const rHipL = P('thigh_l'), rHipR = P('thigh_r'), rShL = P('upperarm_l'), rShR = P('upperarm_r');
   const rUp = sub(mid(rShL, rShR), mid(rHipL, rHipR)), rPelvisOff = sub(P('pelvis'), mid(rHipL, rHipR));
@@ -191,7 +195,7 @@ export function retarget(def, solved, { name = 'mocap', inPlace = false } = {}) 
         const d = sub(at, posOf(Pw)), RpT = tr3(Rp);
         loc = scale(mv3(RpT, d), 1 / sc);
       } else if (b.name === 'pelvis') {
-        const at = [0, hipC[1] * k, 0], d = sub(add(at, mv3(dH, rPelvisOff)), posOf(Pw));
+        const at = [(hipC[0] - path[fi][0]) * k, hipC[1] * k, (hipC[2] - path[fi][1]) * k], d = sub(add(at, mv3(dH, rPelvisOff)), posOf(Pw));
         loc = scale(mv3(tr3(Rp), d), 1 / sc);
       }
       // a frame of keypoints that can't give a bone a proper orientation (two lines it's built from nearly parallel): as
@@ -213,7 +217,7 @@ export function retarget(def, solved, { name = 'mocap', inPlace = false } = {}) 
       data[o + 3] = q[0]; data[o + 4] = q[1]; data[o + 5] = q[2]; data[o + 6] = q[3];
     }
   }
-  return { name, frames: nf, loop: false, speed: 0, fps: solved.rate || 30, data, legScale: k };
+  return { name, frames: nf, loop: false, speed: 0, fps: solved.rate || 30, data, legScale: k, planted };
 }
 const dot4 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
 export const MAX_TURN = (40 * Math.PI) / 180;   // radians a bone may turn in a frame at 30 fps
@@ -270,4 +274,72 @@ export function travelSpeed(solved, from, to, legScale) {
   const J = characterSpace(solved), a = J[from], b = J[to];
   const hip = (f) => mid(f[23], f[24]), d = sub(hip(b), hip(a));
   return (Math.hypot(d[0], d[2]) * legScale) / ((to - from) / (solved.rate || 30));
+}
+
+// the hips' middle along the ground, averaged over a second either way: [x, z] per frame
+export function smoothPath(J, rate) {
+  const h = J.map((f) => mid(f[23], f[24])), w = Math.max(1, Math.round(rate / 2)), out = [];
+  for (let i = 0; i < h.length; i++) {
+    let x = 0, z = 0, n = 0;
+    for (let j = Math.max(0, i - w); j <= Math.min(h.length - 1, i + w); j++) { x += h[j][0]; z += h[j][2]; n++; }
+    out.push([x / n, z / n]);
+  }
+  return out;
+}
+
+// ----- planted feet -----
+// A foot on the ground stays where it is: real keypoints wobble a few centimetres, so a standing foot slid and shook.
+// Where a foot's lowest point (heel or toe) is within PLANT.height of the floor and the foot moves slower than
+// PLANT.speed for PLANT.frames frames or more, it's planted: for that stretch its ankle, heel and toe are moved
+// to where they stood (each point its median over the stretch), eased in and out over PLANT.ease frames, and the knee is solved
+// again by two-bone IK (the performer's own thigh and shin lengths, bending the way it did) so the leg still reaches it.
+// Changes J in place; returns the share of frames each foot was planted.
+export const PLANT = { height: 0.06, speed: 0.3, frames: 4, ease: 3 };
+export function plantFeet(J, rate, { height = PLANT.height, speed = PLANT.speed, frames = PLANT.frames, ease = PLANT.ease } = {}) {
+  const out = {};
+  const len = (a, b) => median(J.filter((f) => f[a] && f[b]).map((f) => norm(sub(f[a], f[b]))));
+  for (const [s, hp, kn, an, he, to] of [['l', 23, 25, 27, 29, 31], ['r', 24, 26, 28, 30, 32]]) {
+    const L1 = len(hp, kn), L2 = len(kn, an);
+    if (!(L1 > 0 && L2 > 0)) { out[s] = 0; continue; }
+    const foot = J.map((f) => (f[an] && f[he] && f[to] ? scale(add(add(f[an], f[he]), f[to]), 1 / 3) : null));
+    const low = J.map((f) => (f[he] && f[to] ? Math.min(f[he][1], f[to][1]) : null));
+    const lows = low.filter((v) => v != null).sort((a, b) => a - b);
+    if (lows.length < 10) { out[s] = 0; continue; }
+    const floor = lows[Math.floor(lows.length * 0.05)];
+    // (its speed over six frames: over two, a centimetre and a half of keypoint wobble alone read as ~0.26 m/s)
+    const still = J.map((f, i) => {
+      const i0 = Math.max(0, i - 3), i1 = Math.min(J.length - 1, i + 3), a = foot[i0], b = foot[i1];
+      if (!foot[i] || !a || !b || i1 === i0 || low[i] - floor > height) return false;
+      return (Math.hypot(b[0] - a[0], b[2] - a[2]) * rate) / (i1 - i0) < speed;
+    });
+    // the stretches of planted frames, long enough
+    const runs = [];
+    for (let i = 0; i < J.length;) {
+      if (!still[i]) { i++; continue; }
+      let j = i; while (j + 1 < J.length && still[j + 1]) j++;
+      if (j - i + 1 >= frames) runs.push([i, j]);
+      i = j + 1;
+    }
+    let count = 0;
+    for (const [a, b] of runs) {
+      // where each of its points stood over the stretch (each its own median: moved as one, each kept its own wobble)
+      const at = {};
+      for (const j of [an, he, to]) at[j] = [0, 1, 2].map((c) => median(J.slice(a, b + 1).map((f) => f[j][c])));
+      for (let i = Math.max(0, a - ease); i <= Math.min(J.length - 1, b + ease); i++) {
+        const f = J[i];
+        if (!foot[i] || !f[hp] || !f[kn]) continue;
+        const w = i < a ? (i - (a - ease - 1)) / (ease + 1) : i > b ? ((b + ease + 1) - i) / (ease + 1) : 1;
+        for (const j of [an, he, to]) f[j] = f[j].map((v, c) => v + (at[j][c] - v) * w);
+        // the knee again, so the thigh and shin keep their lengths and reach the ankle where it's been put
+        const H = f[hp], A = f[an], d0 = sub(A, H), d = Math.min(norm(d0), (L1 + L2) * 0.999), u = unit(d0);
+        let pole = sub(f[kn], add(H, scale(u, dot(sub(f[kn], H), u))));
+        if (norm(pole) < 1e-6) pole = perp([0, 0, -1], u);
+        const along = (L1 * L1 - L2 * L2 + d * d) / (2 * d), r = Math.sqrt(Math.max(0, L1 * L1 - along * along));
+        f[kn] = add(add(H, scale(u, along)), scale(unit(pole), r));
+        if (w === 1) count++;
+      }
+    }
+    out[s] = count / J.length;
+  }
+  return out;
 }

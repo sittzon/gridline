@@ -279,6 +279,8 @@ async function deskApi(link, dir, req, res, url, log) {
     const name = `take-${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}-${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}.json`;
     await mkdir(join(dir, 'takes'), { recursive: true });
     await writeFile(join(dir, 'takes', name), JSON.stringify(take));
+    // (which recording's videos go with it, for the list: reading every take to find out would be slow)
+    if (REC_ID.test(take.recId || '')) await writeFile(join(dir, 'takes', name.replace(/\.json$/, '.meta.json')), JSON.stringify({ recId: take.recId, refined: !!take.refined }));
     log(`mocap: saved ${name}`);
     // with a calibration, the take in 3D beside it
     let solved = null;
@@ -297,7 +299,11 @@ async function deskApi(link, dir, req, res, url, log) {
   if (req.method === 'GET' && p === '/api/takes') {
     let names = [];
     try { names = (await readdir(join(dir, 'takes'))).filter((n) => TAKE_NAME.test(n)); } catch { /* none yet */ }
-    const list = await Promise.all(names.map(async (n) => ({ name: n, size: (await stat(join(dir, 'takes', n))).size })));
+    const list = await Promise.all(names.map(async (n) => {
+      let meta = null;
+      try { meta = JSON.parse(await readFile(join(dir, 'takes', n.replace(/\.json$/, '.meta.json')), 'utf8')); } catch { /* a take without videos */ }
+      return { name: n, size: (await stat(join(dir, 'takes', n))).size, ...(meta ? { rec: meta.recId, refined: meta.refined, videos: (await videosOf(dir, meta.recId)).length } : {}) };
+    }));
     return json(res, 200, list.sort((a, b) => (a.name < b.name ? 1 : -1)));
   }
   if (req.method === 'GET' && p === '/api/take') {

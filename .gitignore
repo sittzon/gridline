@@ -18,4 +18,11 @@ history/
 .env
 docker-compose.override.yml
 telemetry-reports/
-tools/mocap/out
+# motion capture (tools/mocap): recordings are never committed - takes, 3D takes, each camera's videos, the
+# calibration, and the phone link's certificate, key and pairing token all live in tools/mocap/out; and any recording
+# that ends up elsewhere under tools/mocap
+tools/mocap/out/
+tools/mocap/**/*.webm
+tools/mocap/**/*.mp4
+tools/mocap/**/*.mov
+tools/mocap/**/take-*.json

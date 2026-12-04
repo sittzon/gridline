@@ -163,7 +163,7 @@ test('mocap: the desk keeps a calibration and puts each take saved after it in 3
 
 // ----- retargeting onto the game's skeleton (phase 2) -----
 import { readFileSync } from 'node:fs';
-import { retarget, characterSpace, rotOfQuat, quatOf, MAX_TURN } from '../tools/mocap/retarget.js';
+import { retarget, characterSpace, rotOfQuat, quatOf, MAX_TURN, plantFeet, smoothPath } from '../tools/mocap/retarget.js';
 
 const CHAR = JSON.parse(readFileSync(new URL('../public/models/characters.json', import.meta.url), 'utf8'));
 // the rig posed by frame f of a clip: world matrices (column-major), as characters.js builds them
@@ -182,7 +182,7 @@ const synthSolved = (n = 240) => ({ rate: 30, frames: Array.from({ length: n }, 
 
 for (const cls of ['rifleman', 'medic', 'engineer_k']) {
   test(`mocap: retargeting puts every limb along its landmarks - ${cls}`, () => {
-    const def = CHAR.classes[cls], solved = synthSolved(), clip = retarget(def, solved), J = characterSpace(solved);
+    const def = CHAR.classes[cls], solved = synthSolved(), clip = retarget(def, solved, { plant: false }), J = characterSpace(solved);
     assert.equal(clip.frames, 240);
     assert.equal(clip.data.length, 240 * def.bones.length * 7);
     const limbs = [['upperarm_l', 'lowerarm_l', 11, 13], ['lowerarm_l', 'hand_l', 13, 15], ['upperarm_r', 'lowerarm_r', 12, 14], ['lowerarm_r', 'hand_r', 14, 16],
@@ -303,4 +303,31 @@ test('mocap: phones and the desk hand in a take\'s videos, and the desk plays th
     await m.close();
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test('mocap: a planted foot stays where it stands, and the leg still reaches it', () => {
+  // standing still, every keypoint wobbling 1.5 cm frame to frame as real ones do
+  let seed = 3; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647 - 0.5) * 0.052;   // (sd ~1.5 cm)
+  const still = bodyAt(0.27);   // (both feet down)
+  const solved = { rate: 30, frames: Array.from({ length: 90 }, () => ({ joints: still.map((p) => [p[0] + rnd(), p[1] + rnd() * 0.3, p[2] + rnd()]) })) };
+  const J = characterSpace(solved), before = J.map((f) => [...f[27]]);
+  const lens = J.map((f) => [norm(sub(f[25], f[23])), norm(sub(f[27], f[25]))]);
+  const share = plantFeet(J, 30);
+  assert.ok(share.l > 0.8 && share.r > 0.8, `planted ${JSON.stringify(share)}`);
+  const spread = (pts) => { const xs = pts.map((p) => p[0]), zs = pts.map((p) => p[2]); return Math.max(...xs) - Math.min(...xs) + Math.max(...zs) - Math.min(...zs); };
+  const mid = J.slice(10, 80).map((f) => f[27]);
+  assert.ok(spread(mid) < 0.002, `the left ankle still wanders ${spread(mid)} m (it was ${spread(before.slice(10, 80))})`);
+  // the thigh and shin keep their lengths (within the wobble's): the knee went with the ankle
+  const l1 = lens.map((l) => l[0]).sort((a, b) => a - b)[45], l2 = lens.map((l) => l[1]).sort((a, b) => a - b)[45];
+  for (const f of J.slice(10, 80)) { assert.ok(Math.abs(norm(sub(f[25], f[23])) - l1) < 1e-6); assert.ok(Math.abs(norm(sub(f[27], f[25])) - l2) < 0.002); }
+  // retargeted with the feet planted: nothing broken
+  const clip = retarget(CHAR.classes.rifleman, solved);
+  assert.ok(!clip.data.some(Number.isNaN) && clip.planted.l > 0.8);
+});
+
+test('mocap: in place, the hips keep their sway about the spot', () => {
+  const solved = synthSolved(150), J = characterSpace(solved), path = smoothPath(J, 30);
+  // the path is the hips' own, smoothed: what's left is the sway, centimetres, not the walk's metres
+  const left = J.map((f, i) => Math.hypot((f[23][0] + f[24][0]) / 2 - path[i][0], (f[23][2] + f[24][2]) / 2 - path[i][1]));
+  assert.ok(Math.max(...left) < 0.25 && Math.max(...left) > 0.0001, `sway ${Math.max(...left)}`);
 });
