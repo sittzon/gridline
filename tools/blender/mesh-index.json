@@ -834,5 +834,28 @@
    "hz_dark_l1",
    "hz_dark_l2"
   ]
+ },
+ "build_warship": {
+  "secs": 2,
+  "meshes": [
+   "ws_barrel",
+   "ws_barrel_l1",
+   "ws_barrel_l2",
+   "ws_boot",
+   "ws_boot_l1",
+   "ws_boot_l2",
+   "ws_dark",
+   "ws_dark_l1",
+   "ws_dark_l2",
+   "ws_hull",
+   "ws_hull_l1",
+   "ws_hull_l2",
+   "ws_super",
+   "ws_super_l1",
+   "ws_super_l2",
+   "ws_turret",
+   "ws_turret_l1",
+   "ws_turret_l2"
+  ]
  }
 }

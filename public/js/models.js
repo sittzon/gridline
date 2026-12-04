@@ -13,6 +13,7 @@ import { CASTLE } from '/shared/castle.js';
 import { EXCAVATOR } from '/shared/excavator.js';
 import { CHAIRLIFT, chairAt } from '/shared/chairlift.js';
 import { ARTY } from '/shared/artillery.js';
+import { WARSHIPS } from '/shared/warships.js';
 import { BOX_STRIDE, MAT, SHAPE, MESH } from './renderer.js';
 import { rifleMagazineDrop, PRIMARIES, WEAPONS, primaryWith } from '/shared/constants.js';
 import { mat4 } from '/fieldkit/core/math.js';
@@ -1975,6 +1976,37 @@ export function muzzleOf(A, k, out = [0, 0, 0, 0, 0, 0]) {
   const g = A.guns[k], c = Math.cos(ARTY.elev), sE = Math.sin(ARTY.elev), dx = -Math.sin(A.yaw), dz = -Math.cos(A.yaw);
   out[0] = g.x + dx * c * 5.6; out[1] = g.y + 1.55 + sE * 5.6; out[2] = g.z + dz * c * 5.6;
   out[3] = dx * c; out[4] = sE; out[5] = dz * c;
+  return out;
+}
+// The archipelago's destroyers (shared/warships.js; build_warship in build_models.py): o: shipAt's (plus y, its bob),
+// team: whose (each navy's grey), aims: each turret's turn off its rest (forward 0, aft about), recoil: each gun's (m)
+export const WS_PAINT = [[0.23, 0.25, 0.28], [0.28, 0.265, 0.24]];
+export const WS_TURRETS = [[0, 7.6, -36, 0], [0, 5.6, 47, Math.PI]];   // (x, y, z, rest yaw: each turret's place on the hull)
+const WS_BOOT = [0.3, 0.1, 0.08], WS_DARK = [0.06, 0.07, 0.08], wsM = mat4.create();
+export function writeWarship(w, o, team, lod, aims, recoil) {
+  LODK = lod; FAR = lod >= 2;
+  if (MESH.ws_hull === undefined) return;
+  const col = WS_PAINT[team] || WS_PAINT[0];
+  mat4.compose(dM, o.x, o.y, o.z, o.yaw, 0, o.roll, 1, 1, 1);
+  w.box(dM, 0, 0, 0, 1, 1, 1, col, MAT.PAINT, lm('ws_hull'), 0, 0, 0.3);
+  w.box(dM, 0, 0, 0, 1, 1, 1, WS_BOOT, MAT.PAINT, lm('ws_boot'), 0, 0, 0.4);
+  w.box(dM, 0, 0, 0, 1, 1, 1, col, MAT.PAINT, lm('ws_super'), 0, 0, 0.25);
+  w.box(dM, 0, 0, 0, 1, 1, 1, WS_DARK, MAT.METAL, lm('ws_dark'));
+  for (let k = 0; k < 2; k++) {
+    const [x, y, z, r] = WS_TURRETS[k];
+    mat4.multiply(cM, dM, mat4.compose(vRoot, x, y, z, r + (aims[k] || 0), 0, 0, 1, 1, 1));
+    w.box(cM, 0, 0, 0, 1, 1, 1, col, MAT.PAINT, lm('ws_turret'), 0, 0, 0.25);
+    mat4.multiply(wsM, cM, mat4.compose(vRoot, 0, 1.5, -1.6, 0, WARSHIPS.elev, 0, 1, 1, 1));
+    w.box(wsM, 0, 0, recoil[k] || 0, 1, 1, 1, col, MAT.PAINT, lm('ws_barrel'), 0, 0, 0.3);
+  }
+}
+// where turret k's muzzle is and which way it points: -> [x, y, z, dx, dy, dz]
+export function warshipMuzzle(o, k, aim, out = [0, 0, 0, 0, 0, 0]) {
+  const [x, y, z, r] = WS_TURRETS[k], c = Math.cos(o.yaw), s = Math.sin(o.yaw), ty = o.yaw + r + aim, e = WARSHIPS.elev;
+  const tx = o.x + x * c + z * s, tz = o.z - x * s + z * c;   // (the turret's middle)
+  const fx = -Math.sin(ty), fz = -Math.cos(ty), ce = Math.cos(e), se = Math.sin(e);
+  out[0] = tx + fx * (1.6 + 7.1 * ce); out[1] = (o.y || 0) + y + 1.5 + 7.1 * se; out[2] = tz + fz * (1.6 + 7.1 * ce);
+  out[3] = fx * ce; out[4] = se; out[5] = fz * ce;
   return out;
 }
 // The alpine summer maps' hot-air balloons (shared/balloons.js; build_balloon in build_models.py): o: balloonAt's (the

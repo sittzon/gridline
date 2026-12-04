@@ -2,7 +2,7 @@
 import { Renderer, startShaders, shadersSettled, fxBase, timePrograms, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK, PAD_KIND, QUALITY, withRelief, titlePreset, renderSize, deviceClass, resScale } from './renderer.js';
 import { Effects, LEAF, LEAF_COLS } from './particles.js';
 import { streamMeshes } from '/fieldkit/assets/meshes.js';
-import { RELOAD_KEYS, ShapeWriter, takePennants, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR, writePlane, PLANE, writeCarrier, writeCarrierJet, writeDam, writePlant, writeRefinery, writeRocket, writeWreck, writeTurbine, writeTelescope, writeFreighter, writeAirship, writeViaduct, writeTrain, writePortYard, writePortCranes, writeSkijump, writeSolarTower, writeSolarField, writeCastle, writeParaglider, writeOilrig, writeExcavator, writeChairliftStill, writeChairs, writeYacht, YT_COLS, writeWaterfall, writeBalloon, writeBatteryStill, writeBarrels, muzzleOf, writeFighter } from './models.js';
+import { RELOAD_KEYS, ShapeWriter, takePennants, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR, writePlane, PLANE, writeCarrier, writeCarrierJet, writeDam, writePlant, writeRefinery, writeRocket, writeWreck, writeTurbine, writeTelescope, writeFreighter, writeAirship, writeViaduct, writeTrain, writePortYard, writePortCranes, writeSkijump, writeSolarTower, writeSolarField, writeCastle, writeParaglider, writeOilrig, writeExcavator, writeChairliftStill, writeChairs, writeYacht, YT_COLS, writeWaterfall, writeBalloon, writeBatteryStill, writeBarrels, muzzleOf, writeFighter, writeWarship, warshipMuzzle } from './models.js';
 import { loadCharacters, Rig, animate, armIK, footIK, writePalette, bonePos, boneMat, WHEEL_GRIP, FP_GRIP } from './characters.js';
 import { faceOf, faceCfg, lookFrame, faceEvent } from './faces.js';
 import { Audio } from './audio.js';
@@ -68,6 +68,7 @@ import { artillerySites, salvo, ARTY } from '/shared/artillery.js';
 import { airWar, jetAt, AIRWAR } from '/shared/airwar.js';
 import { nightPosts, lightAim, NIGHT } from '/shared/searchlights.js';
 import { convoySite } from '/shared/convoy.js';
+import { warshipCourses, shipAt, navalSalvo, WARSHIPS } from '/shared/warships.js';
 import { drawnGround } from '/shared/skirt.js';
 import { decodeMap } from '/shared/mapfile.js';
 import { CpuDetail, soldierPoseDue } from './detail.js';
@@ -2157,6 +2158,7 @@ function initWorld(level, file = null) {
   };
   arty.A = artillerySites(map, clearOf);
   arty.prev = null;
+  navy.C = warshipCourses(map); navy.prev = null;   // the archipelago's naval duel (shared/warships.js): each side's destroyers offshore behind its HQ
   convoy.Q = convoySite(map, clearOf); convoy.V = null; convoy.warm = -1;   // the destroyed convoy on a road past the combat area (shared/convoy.js)
   if (convoy.Q && map.skirt) map.skirt.trees = map.skirt.trees.filter((t) => !convoy.Q.cars.some((c) => Math.hypot(t.x - c.x, t.z - c.z) < 6));
   night.P = nightPosts(map); night.next = null;   // the night war behind the lines (shared/searchlights.js): searchlights and anti-aircraft tracer
@@ -3203,6 +3205,69 @@ function drawArtillery(eye) {
     if (w) writeBarrels(w, A, arty.recoil);
   }
 }
+// The archipelago's naval duel (shared/warships.js): each side's destroyers steaming round their patrol offshore,
+// trading salvos - each gun's flash and smoke as the clock passes its shot (its turrets trained on the ship it's firing
+// at), a column of water where each shell falls round the target as it passes its landing, every boom as late as sound
+// takes; their wakes. All from the server's clock, so every client sees the same
+const navy = { C: null, prev: null, o: [{}, {}, {}, {}], aims: [[0, 0], [0, 0], [0, 0], [0, 0]], recoil: [[0, 0], [0, 0], [0, 0], [0, 0]], wake: [0, 0, 0, 0],
+  sv: { at: [], t: [], off: [] }, tq: {}, mz: [0, 0, 0, 0, 0, 0] };
+function drawWarships(eye, dt) {
+  const Cs = navy.C;
+  if (!Cs || window.BF?.warships === false) return;
+  const t = window.BF?.warshipsT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE, prev = navy.prev;
+  navy.prev = t;
+  const live = prev !== null && t > prev && t - prev < 2 && !G.benchFreeze, seed = map.seed ?? 0, W = WARSHIPS;
+  // where each ship is now (j: team * ships + i)
+  for (const C of Cs) if (C) for (let i = 0; i < W.ships; i++) {
+    const o = shipAt(C, i, t, navy.o[C.team * W.ships + i]);
+    o.y = Math.sin(t * 0.4 + i * 2 + C.team) * 0.25 - 0.3;
+  }
+  for (const C of Cs) {
+    if (!C) continue;
+    const E = Cs[1 - C.team], n = Math.floor((t - C.team * W.every / 2) / W.every);
+    for (let i = 0; i < W.ships; i++) navy.recoil[C.team * W.ships + i][0] = navy.recoil[C.team * W.ships + i][1] = 0;
+    for (const m of [n - 1, n]) {   // (this salvo and the last: a shell fired in the last may still be in the air)
+      const S = navalSalvo(C.team, m, seed, navy.sv), j = C.team * W.ships + S.ship, o = navy.o[j];
+      // its turrets trained on its target as it is now (the enemy's ship, else a point across the map)
+      const tq = E ? navy.o[E.team * W.ships + S.target] : { x: -C.x, z: C.z };
+      const want = Math.atan2(-(tq.x - o.x), -(tq.z - o.z)) - o.yaw;
+      for (let k = 0; k < 2; k++) {
+        let a = want - (k ? Math.PI : 0);
+        a = Math.atan2(Math.sin(a), Math.cos(a));
+        navy.aims[j][k] = Math.max(-2.5, Math.min(2.5, a));
+      }
+      for (let k = 0; k < S.at.length; k++) {
+        const g = k % 2, since = t - S.at[k];
+        if (since >= 0 && since < 1.2) navy.recoil[j][g] = since < 0.06 ? since / 0.06 * 1.2 : 1.2 * Math.max(0, 1 - (since - 0.06) / 1.0);
+        if (live && prev < S.at[k] && S.at[k] <= t) {   // a gun fires
+          const mz = warshipMuzzle(o, g, navy.aims[j][g], navy.mz), d = Math.hypot(mz[0] - eye[0], mz[2] - eye[2]);
+          if (d < 2200) fx.gunFlash(mz[0], mz[1], mz[2], mz[3], mz[4], mz[5]);
+          const pos = [mz[0], mz[1], mz[2]];
+          if (d < 3000) setTimeout(() => audio.distantBoom?.(pos, d, 'gun'), d / 343 * 1000);
+        }
+        if (live && prev < S.t[k] && S.t[k] <= t) {   // a shell falls into the sea round its target, where that is as it lands
+          const q = E ? shipAt(E, S.target, S.t[k], navy.tq) : { x: -C.x, z: C.z };
+          const lx = q.x + S.off[k][0], lz = q.z + S.off[k][1], d = Math.hypot(lx - eye[0], lz - eye[2]);
+          if (d < 2200) fx.shellSplash(lx, 0, lz);
+          const pos = [lx, 0, lz];
+          if (d < 3000) setTimeout(() => audio.distantBoom?.(pos, d, 'burst'), d / 343 * 1000);
+        }
+      }
+    }
+  }
+  for (const C of Cs) if (C) for (let i = 0; i < W.ships; i++) {
+    const j = C.team * W.ships + i, o = navy.o[j], d = Math.hypot(o.x - eye[0], o.z - eye[2]);
+    if (d > 1800) continue;
+    const w = writerFor(o.x, 10, o.z, 64);
+    if (w) writeWarship(w, o, C.team, d < 450 ? 0 : d < 1000 ? 1 : 2, navy.aims[j], navy.recoil[j]);
+    if (w === dyn && d < 1400 && !G.benchFreeze) {   // its wake (the bow ahead along its heading, the stern behind)
+      navy.wake[j] += dt * 2;
+      const nw = Math.floor(navy.wake[j]); navy.wake[j] -= nw;
+      const hx = o.vx / W.speed, hz = o.vz / W.speed;
+      if (nw) fx.shipWake(o.x + hx * 58, o.z + hz * 58, o.x - hx * 60, o.z - hz * 60, -hz, hx, o.vx, o.vz, nw);
+    }
+  }
+}
 // The alpine summer maps' hot-air balloons (shared/balloons.js): drifting up the valley on the server's clock (every
 // client sees the same), their burners flaring now and then
 const balloons = { F: [], o: {} };
@@ -3308,7 +3373,7 @@ function drawOilrig(eye, dt) {
 // Smoke on the horizon (shared/plumes.js): each fire's dark column welling up and leaning off downwind, its glow at the
 // foot. Fed whether it's in view or not (it stands hundreds of metres tall: seen from anywhere), not while benchmarking
 // every showpiece's BF switch (BF.showTest): each draw function returns early when its own is false
-const SHOWPIECES = ['carrier', 'dam', 'plant', 'refinery', 'rocket', 'wreck', 'turbines', 'telescope', 'freighter', 'airship', 'railway', 'port', 'skijump', 'solar', 'castle', 'gliders', 'plumes', 'oilrig', 'excavator', 'chairlift', 'regatta', 'waterfall', 'balloons', 'artillery', 'airwar', 'nightwar', 'convoy'];
+const SHOWPIECES = ['carrier', 'dam', 'plant', 'refinery', 'rocket', 'wreck', 'turbines', 'telescope', 'freighter', 'airship', 'railway', 'port', 'skijump', 'solar', 'castle', 'gliders', 'plumes', 'oilrig', 'excavator', 'chairlift', 'regatta', 'waterfall', 'balloons', 'artillery', 'airwar', 'nightwar', 'convoy', 'warships'];
 const horizon = { list: [] };
 function drawPlumes(eye, dt) {
   if (!horizon.list.length || window.BF?.plumes === false || G.benchFreeze) return;
@@ -4950,6 +5015,7 @@ function frameBody(now) {
   drawWaterfall(eye, dt);
   drawBalloons(eye);
   drawArtillery(eye);
+  drawWarships(eye, dt);
   drawAirWar(eye, dt);
   drawNightWar(eye, dt);
   drawConvoy(eye, dt);
@@ -7765,6 +7831,8 @@ window.BF = { get governor() { return gov; }, rigs: charRigs, killcam: { ring: k
   // port: false hides the archipelago's container port; portT = s works its cranes as at that moment; portAt()
   // skijump: false hides the alpine winter maps' ski jump; skijumpAt()
   // nightwar: false stops the night war behind the lines (searchlights, tracer); nightwarT = s sweeps the lights as at that moment
+  // warships: false stops the archipelago's naval duel; warshipsT = s plays it as at that moment; warshipsAt()
+  warshipsAt() { const Cs = navy.C; if (!Cs) return 'no warships on this map'; const e = G.camEye || [0, 0, 0], t = window.BF?.warshipsT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE; return Cs.map((C) => C && [0, 1].map((i) => { const o = shipAt(C, i, t, {}); return { team: C.team, x: Math.round(o.x), z: Math.round(o.z), dist: Math.round(Math.hypot(o.x - e[0], o.z - e[2])) }; })); },
   // convoy: false hides the destroyed convoy (its wrecks, fires and cook-offs); BF.convoyAt() is where it lies
   convoyAt() { const Q = convoy.Q, e = G.camEye || [0, 0, 0]; return Q && { team: Q.team, x: Math.round(Q.x), z: Math.round(Q.z), cars: Q.cars.length, dist: Math.round(Math.hypot(Q.x - e[0], Q.z - e[2])), first: { x: Math.round(Q.cars[0].x), y: Math.round(Q.cars[0].y), z: Math.round(Q.cars[0].z) } }; },
   // airwar: false stops the air war; airwarT = s flies it as at that moment; airwarAt()

@@ -441,6 +441,16 @@ export class Effects {
   tracerRound(x, y, z, vx, vy, vz, col) {
     this.spawn({ x, y, z, vx, vy, vz, type: P_TYPE.STREAK, add: 1, s0: 0.7, stretch: 7, life: rnd(3, 4), c0: col, c1: [col[0] * 0.3, col[1] * 0.3, col[2] * 0.3], grav: -9.8, drag: 0.05 });
   }
+  // the naval duel (main.js drawWarships): a shell falling into the sea - a tall white column of water thrown up and
+  // falling back, spray flung out round its foot, a low drift of mist left on the water
+  shellSplash(x, y, z) {
+    for (let i = 0; i < 14; i++) this.spawn({ x: x + rnd(-1.2, 1.2), y: y + rnd(0, 2), z: z + rnd(-1.2, 1.2), vx: rnd(-0.8, 0.8), vy: 6 + i * 2 + rnd(0, 2), vz: rnd(-0.8, 0.8), type: P_TYPE.SMOKE,
+      s0: rnd(3, 4.5), s1: rnd(7, 10), life: rnd(2.6, 3.6), c0: [0.9, 0.93, 0.95], c1: [0.8, 0.85, 0.88], a: 0.8, grav: -9.8, drag: 0.15, fadeIn: 0.02 });
+    for (let i = 0; i < 8; i++) { const a = Math.random() * Math.PI * 2, v = rnd(6, 12); this.spawn({ x, y: y + 0.5, z, vx: Math.cos(a) * v, vy: rnd(4, 9), vz: Math.sin(a) * v, type: P_TYPE.SMOKE,
+      s0: rnd(2, 3), s1: rnd(6, 9), life: rnd(1.5, 2.4), c0: [0.88, 0.92, 0.94], a: 0.6, grav: -9.8, drag: 0.5 }); }
+    for (let i = 0; i < 3; i++) this.spawn({ x: x + rnd(-6, 6), y: y + 1, z: z + rnd(-6, 6), vx: rnd(-1, 1), vy: rnd(0.2, 0.8), vz: rnd(-1, 1), type: P_TYPE.SMOKE,
+      s0: rnd(8, 12), s1: rnd(18, 26), life: rnd(6, 9), c0: [0.85, 0.89, 0.9], a: 0.35, drag: 0.4, fadeIn: 0.1 });
+  }
   // the destroyed convoy (main.js drawConvoy): a burning wreck's smoke, a dark column climbing ~150 m and leaning off
   // downwind; its ammunition cooking off - a flash, sparks and burning fragments flung up, a puff
   convoySmoke(x, y, z, k = 1) {
