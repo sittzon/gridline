@@ -441,6 +441,11 @@ export class Effects {
   tracerRound(x, y, z, vx, vy, vz, col) {
     this.spawn({ x, y, z, vx, vy, vz, type: P_TYPE.STREAK, add: 1, s0: 0.7, stretch: 7, life: rnd(3, 4), c0: col, c1: [col[0] * 0.3, col[1] * 0.3, col[2] * 0.3], grav: -9.8, drag: 0.05 });
   }
+  // a fighter shot down (main.js drawAirWar): the fire streaming off it and the black smoke it trails as it falls
+  jetTrail(x, y, z) {
+    this.spawn({ x, y, z, type: P_TYPE.SMOKE, add: 1, s0: rnd(2.5, 4), s1: 0.8, life: rnd(0.25, 0.45), c0: [5, 2.2, 0.5], c1: [1.2, 0.25, 0.04], a: 0.9, drag: 1.5, fadeIn: 0.05 });
+    this.spawn({ x, y, z, vx: rnd(-0.6, 0.6), vy: rnd(-0.3, 0.6), vz: rnd(-0.6, 0.6), type: P_TYPE.SMOKE, s0: rnd(2, 3), s1: rnd(10, 15), life: rnd(8, 12), c0: [0.05, 0.045, 0.04], c1: [0.22, 0.21, 0.2], a: 0.8, drag: 0.9, fadeIn: 0.03 });
+  }
   // the winner's flypast (main.js drawFlypast): smoke in its colours laid behind each jet, spreading and hanging
   colourSmoke(x, y, z, col) {
     this.spawn({ x, y, z, vx: rnd(-0.5, 0.5), vy: rnd(-0.6, 0.2), vz: rnd(-0.5, 0.5), type: P_TYPE.SMOKE, s0: rnd(1.6, 2.4), s1: rnd(9, 13), life: rnd(7, 10), c0: col, c1: [col[0] * 0.8 + 0.15, col[1] * 0.8 + 0.15, col[2] * 0.8 + 0.15], a: 0.85, drag: 0.8, fadeIn: 0.03 });

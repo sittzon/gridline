@@ -65,7 +65,7 @@ import { regattaCourse, yachtAt } from '/shared/regatta.js';
 import { waterfallSite } from '/shared/waterfall.js';
 import { balloonFlights, balloonAt } from '/shared/balloons.js';
 import { artillerySites, salvo, ARTY } from '/shared/artillery.js';
-import { airWar, jetAt, AIRWAR } from '/shared/airwar.js';
+import { airWar, jetAt, AIRWAR, downing, fallAt, downRate } from '/shared/airwar.js';
 import { nightPosts, lightAim, NIGHT } from '/shared/searchlights.js';
 import { convoySite } from '/shared/convoy.js';
 import { warshipCourses, shipAt, navalSalvo, WARSHIPS } from '/shared/warships.js';
@@ -2159,7 +2159,7 @@ function initWorld(level, file = null) {
   };
   arty.A = artillerySites(map, clearOf);
   arty.prev = null;
-  navy.C = warshipCourses(map); navy.prev = null; pulse.d.clear(); flypast.t0 = null;   // the archipelago's naval duel (shared/warships.js): each side's destroyers offshore behind its HQ
+  navy.C = warshipCourses(map); navy.prev = null; pulse.d.clear(); flypast.t0 = null; air.down.clear(); air.prev = null;   // the archipelago's naval duel (shared/warships.js): each side's destroyers offshore behind its HQ
   convoy.Q = convoySite(map, clearOf); convoy.V = null; convoy.warm = -1;   // the destroyed convoy on a road past the combat area (shared/convoy.js)
   if (convoy.Q && map.skirt) map.skirt.trees = map.skirt.trees.filter((t) => !convoy.Q.cars.some((c) => Math.hypot(t.x - c.x, t.z - c.z) < 6));
   night.P = nightPosts(map); night.next = null;   // the night war behind the lines (shared/searchlights.js): searchlights and anti-aircraft tracer
@@ -3131,17 +3131,57 @@ function drawNightWar(eye, dt) {
 // The air war (shared/airwar.js): each side's pair of fighters on its sorties, where the server's clock has them (every
 // client sees the same), its roar following it; while a pair is over the enemy's half the enemy's flak bursts round and
 // ahead of it (the client's own: where each burst opens isn't shared), each crump heard as late as sound takes
-const air = { W: null, flak: 0, o: [{}, {}], v: [0, 0, 0] };
+const air = { W: null, flak: 0, o: [{}, {}], v: [0, 0, 0], prev: null, down: new Map(), f: {}, trail: 0 };
+// whether team's sortie n loses its wingman to the enemy's flak (more often the further ahead the flak's side is on
+// tickets), and if so where and when (shared/airwar.js downing): decided once, kept
+function downed(team, n) {
+  const key = team + ':' + n;
+  if (air.down.has(key)) return air.down.get(key);
+  const W = air.W, D = goesOn(4, team, n, downRate(sideLead(1 - team))) ? downing(W, team, n, (x, z) => drawnGround(map, x, z, W.mean)) : null;
+  air.down.set(key, D);
+  if (air.down.size > 16) air.down.delete(air.down.keys().next().value);
+  return D;
+}
 function drawAirWar(eye, dt) {
   const W = air.W;
   if (!W || window.BF?.airwar === false) return;
-  const t = window.BF?.airwarT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE;
+  const t = window.BF?.airwarT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE, prev = air.prev;
+  air.prev = t;
+  const live = prev !== null && t > prev && t - prev < 2 && !G.benchFreeze;
   for (const team of [0, 1]) {
+    const n = Math.floor((t - team * AIRWAR.every / 2) / AIRWAR.every);
+    // a wingman shot down: falling burning from where the flak hit it (this sortie's, or the last's still coming down)
+    for (const m of [n - 1, n]) {
+      if (!goesOn(3, team, m)) continue;
+      const D = downed(team, m);
+      if (!D || t < D.tHit - 0.5 || t > D.tCrash + 0.5) continue;
+      if (live && prev < D.tHit && D.tHit <= t) {   // the hit: a burst on it, a fireball
+        const hd = Math.hypot(D.x - eye[0], D.y - eye[1], D.z - eye[2]);
+        if (hd < 2600) { fx.flakBurst(D.x + 6, D.y + 3, D.z); fx.cookOff(D.x, D.y - 1, D.z); }
+      }
+      if (t >= D.tHit && t < D.tCrash) {
+        const o = fallAt(D, t, air.f), fd = Math.hypot(o.x - eye[0], o.y - eye[1], o.z - eye[2]);
+        if (fd < 2600) {
+          const w = writerFor(o.x, o.y, o.z, 10);
+          if (w) writeFighter(w, o, fd < 300 ? 0 : fd < 900 ? 1 : 2, AIRWAR.colors[team]);
+          if (!G.benchFreeze) { air.trail += dt * 30; for (; air.trail >= 1; air.trail--) { const b = Math.random() * dt; fx.jetTrail(o.x - o.vx * b, o.y - o.vy * b, o.z - o.vz * b); } }
+        }
+      }
+      if (live && prev < D.tCrash && D.tCrash <= t) {   // down: a fireball where it hits, its wreck burning a while on the horizon
+        const [cx, cy, cz] = D.crash, cd = Math.hypot(cx - eye[0], cz - eye[2]);
+        if (cd < 2400) fx.shellBurst(cx, cy, cz);
+        const pos = [cx, cy, cz];
+        if (cd < 3000) setTimeout(() => audio.distantBoom?.(pos, cd, 'burst'), cd / 343 * 1000);
+        horizon.list.push({ x: cx, y: cy, z: cz, k: 0.45, acc: 0, fire: 0, warm: fx.clears || 0, until: G.time + 150, boost: 4, from: G.time });
+      }
+    }
     const lead = jetAt(W, team, 0, t, air.o[0]);
     if (!lead) continue;
-    if (!goesOn(3, team, Math.floor((t - team * AIRWAR.every / 2) / AIRWAR.every))) continue;   // (the side behind on tickets flies fewer sorties)
+    if (!goesOn(3, team, n)) continue;   // (the side behind on tickets flies fewer sorties)
+    const Dn = downed(team, n);
     const d = Math.hypot(lead.x - eye[0], lead.y - eye[1], lead.z - eye[2]);
     for (let k = 0; k < 2; k++) {
+      if (k && Dn && t >= Dn.tHit) continue;   // (the wingman's gone: drawn falling above)
       const o = k ? jetAt(W, team, 1, t, air.o[1]) : lead;
       if (!o) continue;
       const dk = Math.hypot(o.x - eye[0], o.y - eye[1], o.z - eye[2]);
@@ -3421,11 +3461,11 @@ function drawFlypast(eye, dt) {
 // the air still lands if the score turns), kept a while
 const pulse = { d: new Map(), force: null };
 function sideLead(team) { return pulse.force !== null ? (team ? -pulse.force : pulse.force) : ticketLead(G.tickets, G.startTickets, team); }
-function goesOn(kind, team, n) {
+function goesOn(kind, team, n, rate = null) {   // (rate: else the side's pressRate)
   const key = kind + ':' + team + ':' + n;
   let v = pulse.d.get(key);
   if (v === undefined) {
-    v = goes(map.seed ?? 0, kind, team, n, pressRate(sideLead(team)));
+    v = goes(map.seed ?? 0, kind, team, n, rate ?? pressRate(sideLead(team)));
     pulse.d.set(key, v);
     if (pulse.d.size > 64) pulse.d.delete(pulse.d.keys().next().value);
   }
@@ -3434,6 +3474,7 @@ function goesOn(kind, team, n) {
 function drawPlumes(eye, dt) {
   if (!horizon.list.length || window.BF?.plumes === false || G.benchFreeze) return;
   const ws = G.env.windSpeed || 0, wx = Math.cos(G.env.windDir) * ws * 0.7, wz = Math.sin(G.env.windDir) * ws * 0.7;
+  for (let i = horizon.list.length - 1; i >= 0; i--) if (horizon.list[i].until && G.time > horizon.list[i].until) horizon.list.splice(i, 1);   // (a downed jet's wreck burnt out)
   for (const p of horizon.list) {
     if (Math.hypot(p.x - eye[0], p.z - eye[2]) > 2200) continue;
     if (p.warm !== (fx.clears || 0)) {   // (a fire that's been burning a while: its column laid out as it would stand, not growing up from nothing each round - and again after the particles are cleared)
@@ -3446,9 +3487,10 @@ function drawPlumes(eye, dt) {
       }
     }
     const hot = map.hqs?.length > 1 ? burnRate(sideLead(Math.sign(p.x) === Math.sign(map.hqs[1].x) ? 1 : 0)) : 1;   // (behind a side losing on tickets the fires burn harder)
-    p.acc += dt * 1.4 * p.k * hot;
+    const fresh = p.boost ? 1 + (p.boost - 1) * Math.max(0, 1 - (G.time - p.from) / 60) : 1;   // (a downed jet's wreck: fiercest as it hits, settling over a minute)
+    p.acc += dt * 1.4 * p.k * hot * fresh;
     for (; p.acc >= 1; p.acc--) fx.warSmoke(p.x, p.y, p.z, p.k);
-    p.fire += dt * 5 * hot;
+    p.fire += dt * 5 * hot * fresh;
     for (; p.fire >= 1; p.fire--) fx.warFire(p.x, p.y, p.z, p.k);
   }
 }
@@ -7889,6 +7931,17 @@ window.BF = { get governor() { return gov; }, rigs: charRigs, killcam: { ring: k
   // port: false hides the archipelago's container port; portT = s works its cranes as at that moment; portAt()
   // skijump: false hides the alpine winter maps' ski jump; skijumpAt()
   // nightwar: false stops the night war behind the lines (searchlights, tracer); nightwarT = s sweeps the lights as at that moment
+  // airDown(team): team's next sortie flies and loses its wingman to the flak (where the clock allows) -> when it's hit
+  airDown(team = 0) {
+    const W = air.W; if (!W) return 'no air war on this map';
+    const t = window.BF?.airwarT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE, g = (x, z) => drawnGround(map, x, z, W.mean);
+    for (let n = Math.floor((t - team * AIRWAR.every / 2) / AIRWAR.every); n < 1e9; n++) {
+      const D = downing(W, team, n, g);
+      if (!D || D.tHit < t) continue;
+      pulse.d.set('3:' + team + ':' + n, true); air.down.set(team + ':' + n, D);
+      return { sortie: n, hitAt: +D.tHit.toFixed(1), inSecs: +(D.tHit - t).toFixed(1), hit: [D.x, D.y, D.z].map(Math.round), crash: D.crash.map(Math.round) };
+    }
+  },
   // momentum(l): the war past the edge as with team 0 that far ahead on tickets (-1..1; null: the real score)
   momentum(l = null) { pulse.force = l; pulse.d.clear(); return l === null ? 'following the score' : `team 0 ${l > 0 ? 'ahead' : 'behind'} by ${Math.abs(l)} of the start tickets`; },
   // flypast(team, skip): the winner's flypast now, as at a round's end (skip: that many seconds into it); flypastAt()
