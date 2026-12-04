@@ -2178,7 +2178,15 @@ void main(){
     float s2 = min(size, distance(c, uCamPos) * uPartCap);
     fade = smoothstep(0.15, 1.0, s2 / max(size, 1e-4)); size = s2;
   }
-  if (iParam.x > 3.5) {
+  if (iParam.x > 5.5) {
+    // a searchlight's beam: along its velocity from the lamp (aCorner.y -1) out to its end, widening as it goes (a cone),
+    // turned about its axis to face the camera
+    vec3 ax = normalize(iVel.xyz + 1e-5);
+    vec3 side = normalize(cross(ax, normalize(uCamPos - c)));
+    float wk = mix(0.06, 1.0, aCorner.y * 0.5 + 0.5);
+    wp = c + side * aCorner.x * iPos.w * wk + ax * aCorner.y * iVel.w;
+    vTumble = wk;   // (the width here: PART_FS divides the across coordinate by it - a trapezoid's two triangles each bend a plain one differently, and the beam had looked broken in two along the seam)
+  } else if (iParam.x > 3.5) {
     // tumbling flake: the quad flips through edge-on as it spins about a second axis (reads as a 3D scrap)
     float r = iParam.y; float cr = cos(r), sr = sin(r);
     vTumble = cos(r * 1.37 + iParam.z * 6.2831);
@@ -2193,7 +2201,7 @@ void main(){
     vec2 q = mat2(cr, -sr, sr, cr) * aCorner;
     wp = c + (uCamRight * q.x + uCamUp * q.y) * size;
   }
-  vUV = aCorner; vColor = iColor * fade; vParam = iParam; vWorld = wp;
+  vUV = iParam.x > 5.5 ? vec2(aCorner.x * vTumble, aCorner.y) : aCorner; vColor = iColor * fade; vParam = iParam; vWorld = wp;
   // the environment's light on a soft puff (dark at night, flashing with lightning and fire) varies little across it:
   // worked out at its corners - inside a smoke screen every pixel is a couple of hundred layers deep, and lighting each
   // layer per pixel was most of a frame. Scraps and leaves (cards) are still lit per pixel, with their shadow
@@ -2219,8 +2227,8 @@ in vec3 vLit;
 out vec4 outColor;
 void main(){
   float r = length(vUV);
-  if (r > 1.0) discard;
   int type = int(vParam.x + 0.5);
+  if (r > 1.0 && type != 6) discard;
   // one exit, so the point-light loop is compiled once (Direct3D inlines every call)
   float a, sunK = 0.45, ambK = 2.0; vec3 col;
   bool card = type == 4 || type == 5;
@@ -2245,6 +2253,9 @@ void main(){
     a = smoothstep(1.0, 0.25, r + (n - 0.5) * 0.7);
   } else if (type == 1) {
     a = pow(max(1.0 - r, 0.0), 1.6);
+  } else if (type == 6) {   // a beam: brightest down its middle, fading away along it to nothing at its end
+    float u = vUV.y * 0.5 + 0.5, x = abs(vUV.x / max(vTumble, 1e-3));
+    a = pow(1.0 - x, 1.5) * pow(1.0 - u, 0.9) * smoothstep(0.0, 0.02, u);
   } else if (type == 2) {
     float ang = atan(vUV.y, vUV.x);
     float star = 0.55 + 0.45 * pow(abs(cos(ang * 3.0 + vParam.z * 6.0)), 6.0);

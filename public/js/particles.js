@@ -4,7 +4,7 @@ import { SURFACE } from '/shared/constants.js';
 import { PART_STRIDE, BOX_STRIDE, MAT } from './renderer.js';
 import { mat4 } from '/fieldkit/core/math.js';
 
-const P_TYPE = { SMOKE: 0, GLOW: 1, STAR: 2, STREAK: 3, FLAKE: 4, LEAF: 5 };   // FLAKE: a tumbling scrap (paper, grit) carried by the wind; LEAF: the same, leaf-shaped
+const P_TYPE = { SMOKE: 0, GLOW: 1, STAR: 2, STREAK: 3, FLAKE: 4, LEAF: 5, BEAM: 6 };   // FLAKE: a tumbling scrap (paper, grit) carried by the wind; LEAF: the same, leaf-shaped; BEAM: a searchlight's shaft (a cone along its velocity, PART_VS / PART_FS)
 export const LEAF = P_TYPE.LEAF;
 // fallen-leaf colours: dead brown, ochre, rust, faded green
 export const LEAF_COLS = [[0.36, 0.22, 0.09], [0.55, 0.4, 0.12], [0.5, 0.2, 0.07], [0.24, 0.27, 0.08], [0.3, 0.2, 0.1]];
@@ -435,18 +435,8 @@ export class Effects {
   // again every frame; tracerRound: an anti-aircraft round, a glowing streak arcing up and falling away
   beam(x, y, z, dx, dy, dz, len, life, k = 1) {
     const h = len / 2, cx = x + dx * h, cy = y + dy * h, cz = z + dz * h;
-    this.spawn({ x: cx, y: cy, z: cz, vx: dx * 1e-3, vy: dy * 1e-3, vz: dz * 1e-3, type: P_TYPE.SMOKE, add: 1, s0: 7, s1: 7, stretch: h, life, c0: [0.5 * k, 0.5 * k, 0.45 * k], a: 1 });
-    this.spawn({ x: cx, y: cy, z: cz, vx: dx * 1e-3, vy: dy * 1e-3, vz: dz * 1e-3, type: P_TYPE.SMOKE, add: 1, s0: 20, s1: 20, stretch: h * 1.05, life, c0: [0.12 * k, 0.12 * k, 0.11 * k], a: 1 });
-  }
-  // an illumination flare (main.js drawFlares), laid again each frame (life: a frame's): its hard white core and the
-  // glow round it in the night air (k: how bright); flareSmoke: the trail it leaves hanging over it
-  flareGlow(x, y, z, k, life) {
-    this.spawn({ x, y, z, type: P_TYPE.GLOW, add: 1, s0: 6, s1: 6, life, c0: [26 * k, 24 * k, 19 * k] });
-    this.spawn({ x, y, z, type: P_TYPE.GLOW, add: 1, s0: 46, s1: 46, life, c0: [2.0 * k, 1.85 * k, 1.45 * k] });
-  }
-  flareSmoke(x, y, z, rising) {
-    this.spawn({ x: x + rnd(-0.5, 0.5), y, z: z + rnd(-0.5, 0.5), vx: rnd(-0.3, 0.3), vy: rising ? 0 : rnd(0.3, 0.8), vz: rnd(-0.3, 0.3), type: P_TYPE.SMOKE,
-      s0: rising ? 1.2 : 2, s1: rising ? 5 : rnd(9, 13), life: rising ? rnd(6, 9) : rnd(18, 26), c0: [0.55, 0.55, 0.56], a: rising ? 0.45 : 0.4, drag: 0.6, fadeIn: 0.05 });
+    this.spawn({ x: cx, y: cy, z: cz, vx: dx * 1e-3, vy: dy * 1e-3, vz: dz * 1e-3, type: P_TYPE.BEAM, add: 1, s0: 14, s1: 14, stretch: h, life, c0: [0.38 * k, 0.38 * k, 0.34 * k], a: 1 });
+    this.spawn({ x: cx, y: cy, z: cz, vx: dx * 1e-3, vy: dy * 1e-3, vz: dz * 1e-3, type: P_TYPE.BEAM, add: 1, s0: 60, s1: 60, stretch: h, life, c0: [0.2 * k, 0.2 * k, 0.18 * k], a: 1 });
   }
   tracerRound(x, y, z, vx, vy, vz, col) {
     this.spawn({ x, y, z, vx, vy, vz, type: P_TYPE.STREAK, add: 1, s0: 0.7, stretch: 7, life: rnd(3, 4), c0: col, c1: [col[0] * 0.3, col[1] * 0.3, col[2] * 0.3], grav: -9.8, drag: 0.05 });
@@ -761,6 +751,7 @@ export class Effects {
       let a = q.a0 * (1 - t);
       if (q.type === P_TYPE.FLAKE || q.type === P_TYPE.LEAF) a = q.a0 * Math.min(1, (1 - t) * 5, t * 12);
       else if (q.type === P_TYPE.SMOKE) a = q.a0 * Math.min(1, t / Math.max(0.02, q.fadeIn || 0.08)) * (1 - t) * (1 - t * 0.3);
+      else if (q.type === P_TYPE.BEAM) a = q.a0;   // (laid again every frame: its strength mustn't depend on how far through its one frame it is)
       D[o + 7] = a;
       D[o + 8] = q.vx; D[o + 9] = q.vy; D[o + 10] = q.vz; D[o + 11] = q.stretch;
       D[o + 12] = q.type; D[o + 13] = q.rot; D[o + 14] = q.seed; D[o + 15] = q.add;
