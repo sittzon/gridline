@@ -460,6 +460,11 @@ export class Effects {
   colourSmoke(x, y, z, col) {
     this.spawn({ x, y, z, vx: rnd(-0.5, 0.5), vy: rnd(-0.6, 0.2), vz: rnd(-0.5, 0.5), type: P_TYPE.SMOKE, s0: rnd(1.6, 2.4), s1: rnd(9, 13), life: rnd(7, 10), c0: col, c1: [col[0] * 0.8 + 0.15, col[1] * 0.8 + 0.15, col[2] * 0.8 + 0.15], a: 0.85, drag: 0.8, fadeIn: 0.03 });
   }
+  // a smoke grenade popped to mark a landing zone (main.js drawMedevac): thick green smoke welling up and drifting off
+  // with the wind (wx, wz)
+  markerSmoke(x, y, z, wx, wz) {
+    this.spawn({ x, y, z, vx: wx + rnd(-0.4, 0.4), vy: rnd(1.2, 2.2), vz: wz + rnd(-0.4, 0.4), type: P_TYPE.SMOKE, s0: rnd(0.5, 0.9), s1: rnd(5, 8), life: rnd(6, 9), c0: [0.32, 0.6, 0.24], c1: [0.55, 0.68, 0.48], a: 0.85, drag: 0.6, fadeIn: 0.04 });
+  }
   // the naval duel (main.js drawWarships): a shell falling into the sea - a tall white column of water thrown up and
   // falling back, spray flung out round its foot, a low drift of mist left on the water
   shellSplash(x, y, z) {

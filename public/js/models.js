@@ -362,6 +362,18 @@ function pennant(M, x, y, z, v) {
   pennants.push({ x: pennantAt[0], y: pennantAt[1], z: pennantAt[2], team: v.team === 0 || v.team === 1 ? v.team : v.make ?? 0, vx: v.vx || 0, vz: v.vz || 0, id: v.id ?? 0 });
 }
 export function takePennants() { const out = pennants.slice(); pennants.length = 0; return out; }
+// a medevac helicopter (main.js drawMedevac): the UH-12 transport with a red cross on a white square each side, aft of
+// the doors, and one on its roof
+const MEDIC_WHITE = [0.86, 0.86, 0.83], MEDIC_RED = [0.72, 0.06, 0.05];
+export function writeMedevac(w, v) {
+  writeVehicle(w, v);
+  if (FAR) return;
+  for (const sx of [-1, 1]) {
+    w.box(vRoot, sx * 1.235, 1.7, 2.85, 0.012, 1.25, 1.25, MEDIC_WHITE, MAT.CLOTH);
+    w.box(vRoot, sx * 1.245, 1.7, 2.85, 0.012, 0.95, 0.3, MEDIC_RED, MAT.CLOTH);
+    w.box(vRoot, sx * 1.245, 1.7, 2.85, 0.012, 0.3, 0.95, MEDIC_RED, MAT.CLOTH);
+  }
+}
 export function writeVehicle(w, v) {
   LODK = v.lod ?? (v.far ? 2 : 0); FAR = LODK >= 2;
   const dead = !v.alive;

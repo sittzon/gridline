@@ -2,7 +2,7 @@
 import { Renderer, startShaders, shadersSettled, fxBase, timePrograms, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK, PAD_KIND, QUALITY, withRelief, titlePreset, renderSize, deviceClass, resScale } from './renderer.js';
 import { Effects, LEAF, LEAF_COLS } from './particles.js';
 import { streamMeshes } from '/fieldkit/assets/meshes.js';
-import { RELOAD_KEYS, ShapeWriter, takePennants, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR, writePlane, PLANE, writeCarrier, writeCarrierJet, writeDam, writePlant, writeRefinery, writeRocket, writeWreck, writeTurbine, writeTelescope, writeFreighter, writeAirship, writeViaduct, writeTrain, writePortYard, writePortCranes, writeSkijump, writeSolarTower, writeSolarField, writeCastle, writeParaglider, writeOilrig, writeExcavator, writeChairliftStill, writeChairs, writeYacht, YT_COLS, writeWaterfall, writeBalloon, writeBatteryStill, writeBarrels, muzzleOf, writeFighter, writeWarship, warshipMuzzle } from './models.js';
+import { RELOAD_KEYS, ShapeWriter, takePennants, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR, writePlane, PLANE, writeCarrier, writeCarrierJet, writeDam, writePlant, writeRefinery, writeRocket, writeWreck, writeTurbine, writeTelescope, writeFreighter, writeAirship, writeViaduct, writeTrain, writePortYard, writePortCranes, writeSkijump, writeSolarTower, writeSolarField, writeCastle, writeParaglider, writeOilrig, writeExcavator, writeChairliftStill, writeChairs, writeYacht, YT_COLS, writeWaterfall, writeBalloon, writeBatteryStill, writeBarrels, muzzleOf, writeFighter, writeWarship, warshipMuzzle, writeMedevac } from './models.js';
 import { loadCharacters, Rig, animate, armIK, footIK, writePalette, bonePos, boneMat, WHEEL_GRIP, FP_GRIP } from './characters.js';
 import { faceOf, faceCfg, lookFrame, faceEvent } from './faces.js';
 import { Audio } from './audio.js';
@@ -68,6 +68,7 @@ import { artillerySites, salvo, ARTY } from '/shared/artillery.js';
 import { airWar, jetAt, AIRWAR, downing, fallAt, downRate } from '/shared/airwar.js';
 import { nightPosts, lightAim, NIGHT } from '/shared/searchlights.js';
 import { convoySite } from '/shared/convoy.js';
+import { medevacSites, sortieAt, sortieStart, sortieTime, medevacRate, MEDEVAC } from '/shared/medevac.js';
 import { warshipCourses, shipAt, navalSalvo, WARSHIPS } from '/shared/warships.js';
 import { lead as ticketLead, pressRate, burnRate, goes } from '/shared/momentum.js';
 import { flareField, flaresAt } from '/shared/flares.js';
@@ -2185,6 +2186,11 @@ function initWorld(level, file = null) {
   navy.C = warshipCourses(map); navy.prev = null; pulse.d.clear(); flypast.t0 = null; air.down.clear(); air.prev = null;   // the archipelago's naval duel (shared/warships.js): each side's destroyers offshore behind its HQ
   convoy.Q = convoySite(map, clearOf); convoy.V = null; convoy.warm = -1;   // the destroyed convoy on a road past the combat area (shared/convoy.js)
   if (convoy.Q && map.skirt) map.skirt.trees = map.skirt.trees.filter((t) => !convoy.Q.cars.some((c) => Math.hypot(t.x - c.x, t.z - c.z) < 6));
+  // each side's field hospital and its medevac's landing zone (shared/medevac.js), clear of the batteries and the convoy too
+  med.S = medevacSites(map, (x, z, r) => clearOf(x, z, r) && !arty.A.some((A) => A && Math.hypot(x - A.x, z - A.z) < r + ARTY.guns * ARTY.gap / 2 + 20)
+    && !(convoy.Q && convoy.Q.cars.some((c) => Math.hypot(x - c.x, z - c.z) < r + 8)));
+  med.hist.length = 0; med.prev = null;
+  if (map.skirt) for (const S of med.S) if (S) map.skirt.trees = map.skirt.trees.filter((t) => Math.hypot(t.x - S.lz.x, t.z - S.lz.z) > 22 && medLocal(S, t.x, t.z, med.lp).some((v, i) => i ? v < -18 || v > 18 : v < -20 || v > 62));
   night.P = nightPosts(map); night.next = null; flare.F = flareField(map);   // (the night's illumination flares, shared/flares.js)   // the night war behind the lines (shared/searchlights.js): searchlights and anti-aircraft tracer
   air.W = airWar(map, airship.C ? airship.C.y : (map.heightAt(0, 0) || 0) + 240); air.flak = 0;   // the air war (shared/airwar.js): over the airship
   if (map.skirt) for (const A of arty.A) if (A) map.skirt.trees = map.skirt.trees.filter((t) => !(Math.abs(t.x - A.x) < 12 && Math.abs(t.z - A.z) < ARTY.guns * ARTY.gap / 2 + 12));
@@ -3113,6 +3119,104 @@ function drawConvoy(eye, dt) {
     }
   }
 }
+// Casualty evacuation (shared/medevac.js): each side's medevac helicopter flying from its field hospital past the skirt
+// to the landing zone behind its HQ and back, its rotor wash, a smoke marker popped at the landing zone as it comes in,
+// its sound; the hospital's helipad and ward tents, the ambulances. Where it is from the server's clock, so every
+// client sees the same flights; how often it flies from the tickets its side lost of late (med.hist, medevacRate)
+const med = { S: [null, null], o: [{}, {}], v: [null, null], hist: [], prev: null, lp: [0, 0], amb: [], smoke: [0, 0], wash: [0, 0] };
+// a point in a hospital's own frame: [across (its tents' way), along (toward the landing zone)]
+function medLocal(S, x, z, out) { const dx = x - S.pad.x, dz = z - S.pad.z; out[0] = dx * -S.dz + dz * S.dx; out[1] = dx * S.dx + dz * S.dz; return out; }
+function medWorld(S, a, b) { return [S.pad.x - S.dz * a + S.dx * b, S.pad.z + S.dx * a + S.dz * b]; }
+function medLost(team) {   // the tickets a side lost over the last two minutes (as the snapshots have it)
+  const h = med.hist;
+  if (!h.length || !G.tickets) return 0;
+  return Math.max(0, h[0][1 + team] - G.tickets[team]);
+}
+const MEDIC_WHITE = [0.86, 0.86, 0.83], MEDIC_RED = [0.72, 0.06, 0.05], MEDIC_PAINT = [0.85, 0.85, 0.82];
+const MED_TENTS = [20, 28.5, 37, 45.5], MED_CANVAS = [0.3, 0.32, 0.22], MED_DESERT = [0.55, 0.48, 0.34];
+function writeHospital(w, S, lod) {
+  const B = biome(map.biome), canvas = B.terrain?.desert ? MED_DESERT : MED_CANVAS, night = renderer.E.night > 0.5, g = (x, z) => drawnGround(map, x, z, S.mean);
+  // the helipad: a concrete slab, its white H and ring of markers
+  mat4.compose(skM, S.pad.x, S.pad.y - 0.3, S.pad.z, S.yaw, 0, 0, 1, 1, 1);   // (pad.y: its slab's top)
+  w.box(skM, 0, -0.9, 0, 18, 2.4, 18, [0.42, 0.41, 0.39], MAT.CONCRETE);
+  w.box(skM, -2.4, 0.31, 0, 1.2, 0.03, 7, MEDIC_PAINT, MAT.CLOTH);
+  w.box(skM, 2.4, 0.31, 0, 1.2, 0.03, 7, MEDIC_PAINT, MAT.CLOTH);
+  w.box(skM, 0, 0.31, 0, 3.6, 0.03, 1.2, MEDIC_PAINT, MAT.CLOTH);
+  for (let k = 0; k < 8; k++) { const a = k * Math.PI / 4; w.box(skM, Math.cos(a) * 7.8, 0.34, Math.sin(a) * 7.8, 0.5, night ? 0.12 : 0.08, 0.5, night ? [0.4, 1.4, 0.5] : [0.8, 0.75, 0.2], night ? MAT.EMISSIVE : MAT.PAINT); }
+  // the windsock on its pole
+  w.box(skM, -12, 3, -6, 0.14, 6, 0.14, [0.6, 0.6, 0.58], MAT.METAL);
+  w.box(skM, -12, 5.6, -7.1, 0.5, 0.5, 2.2, [0.95, 0.45, 0.1], MAT.CLOTH);
+  // the ward tents in a row beside it, each on its own ground, a red cross on a white square on its roof
+  for (const a of MED_TENTS) {
+    const [x, z] = medWorld(S, a, 0), y = g(x, z);
+    mat4.compose(skM, x, y, z, S.yaw, 0, 0, 1, 1, 1);
+    w.box(skM, 0, 0.3, 0, 6.4, 2.6, 12, canvas, MAT.CLOTH);   // (its walls, 1.6 m over the ground)
+    for (const side of [-1, 1]) {
+      mat4.compose(skR, x, y, z, S.yaw, 0, 0, 1, 1, 1);
+      mat4.compose(skT, side * 1.6, 2.35, 0, 0, 0, -side * 0.55, 1, 1, 1);
+      mat4.multiply(skT, skR, skT);
+      w.box(skT, 0, 0, 0, 3.75, 0.08, 12.4, canvas, MAT.CLOTH);
+      if (lod < 2) { w.box(skT, 0, 0.06, 0, 2.2, 0.02, 2.2, MEDIC_WHITE, MAT.CLOTH); w.box(skT, 0, 0.08, 0, 1.6, 0.02, 0.5, MEDIC_RED, MAT.CLOTH); w.box(skT, 0, 0.08, 0, 0.5, 0.02, 1.6, MEDIC_RED, MAT.CLOTH); }
+    }
+    for (const e of [-1, 1]) for (const [y0, hw] of [[1.6, 2.9], [2.05, 2.05], [2.5, 1.3], [2.95, 0.6]]) w.box(skM, 0, y0 + 0.225, e * 6.0, hw * 2, 0.45, 0.06, canvas, MAT.CLOTH);   // (the gable ends, stepped up under the roof)
+    w.box(skM, 0, 0.85, -6.05, 1.6, 1.7, 0.04, night ? [1.1, 0.8, 0.45] : [0.08, 0.08, 0.07], night ? MAT.EMISSIVE : MAT.CLOTH);   // (its open door, lit at night)
+  }
+}
+function drawMedevac(eye, dt) {
+  if ((!med.S[0] && !med.S[1]) || window.BF?.medevac === false) return;
+  const t = window.BF?.medevacT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE, M = MEDEVAC;
+  // the tickets of late: a sample every 2 s over the last two minutes (cleared when a new round fills them again)
+  const h = med.hist, last = h[h.length - 1];
+  if (G.tickets && (!last || G.time - last[0] >= 2)) {
+    if (last && (G.tickets[0] > last[1] || G.tickets[1] > last[2])) h.length = 0;
+    h.push([G.time, G.tickets[0], G.tickets[1]]);
+    while (h.length > 1 && G.time - h[0][0] > 120) h.shift();
+  }
+  for (const S of med.S) {
+    if (!S) continue;
+    const team = S.team, n = Math.floor((t - team * M.every / 2) / M.every);
+    let tau = t - sortieStart(team, n);
+    if (tau > sortieTime(S) || G.benchFreeze || !goesOn(5, team, n, window.BF?.medevacGo ? 1 : medevacRate(medLost(team), G.startTickets))) tau = -1;
+    const o = sortieAt(S, tau, med.o[team]);
+    const v = med.v[team] ||= { id: -1, type: VT.TRANSPORT, team, make: team, alive: 1, wheel: 0, steer: 0, bob: 0, lights: false, rotor: 0, rotorSpeed: 0, susp: null, occ: 0, roll: 0 };
+    v.x = o.x; v.y = o.y; v.z = o.z; v.yaw = o.yaw; v.pitch = o.pitch; v.rotorSpeed = o.rotor * 30;
+    v.rotor = (v.rotor + dt * v.rotorSpeed) % (Math.PI * 2);
+    const d = Math.hypot(o.x - eye[0], o.y - eye[1], o.z - eye[2]);
+    v.lod = vehLod(d); v.far = v.lod >= 2; v.lights = renderer.E.night > 0.5;
+    if (d < 2200) { const w = writerFor(o.x, o.y + 2, o.z, 9); if (w) writeMedevac(w, v); }
+    // its rotor wash on the ground under it, the dust thrown out as it lifts and sets down
+    if (o.rotor > 0.4 && o.up < 20 && d < 700 && !G.benchFreeze) {
+      const gy = o.stage === 'pad' ? S.pad.y : o.stage === 'lz' ? S.lz.y : o.y - o.up, k = o.rotor * (1 - o.up / 20);
+      med.wash[team] += dt * 30 * k;
+      for (; med.wash[team] >= 1; med.wash[team]--) fx.downwash(o.x, gy, o.z, Math.min(1, k + 0.15));
+    }
+    // a smoke marker popped at the landing zone as it comes in, until it's down
+    const marking = (o.stage === 'out' && o.u > 0.3) || (o.stage === 'lz' && o.u < 0.4);
+    if (marking && d < 1500 && !G.benchFreeze) {
+      const ws = G.env.windSpeed || 0;
+      med.smoke[team] += dt * 7;
+      for (; med.smoke[team] >= 1; med.smoke[team]--) fx.markerSmoke(S.lz.x + 9, S.lz.y + 0.2, S.lz.z - 4, Math.cos(G.env.windDir) * ws * 0.5, Math.sin(G.env.windDir) * ws * 0.5);
+    }
+    if (o.rotor > 0.05 && d < 450) audio.engine('medevac' + team, VT.HELI, [o.x, o.y + 2, o.z], o.up > 1 ? 1 : 0.3, 0, G.frame, v.rotorSpeed);
+    // the hospital (still: cached) and the ambulances
+    const dh = Math.hypot(S.pad.x - eye[0], S.pad.z - eye[2]);
+    if (dh < 1800) {
+      const lod = dh < 250 ? 0 : dh < 700 ? 1 : 2, w = writerFor(S.pad.x, S.pad.y + 3, S.pad.z + 0, 60);
+      if (w === dyn) cachedDraw('hospital' + team, `${map.hash || 'med'}|${lod}|${renderer.E.night > 0.5 ? 1 : 0}`, dyn, (ww) => writeHospital(ww, S, lod), true);
+    }
+    const amb = med.amb[team] ||= [[20, 12], [37, 12], null].map((p, i) => {   // (two at the hospital, by its tents' doors; one at the landing zone)
+      const [x, z] = p ? medWorld(S, p[0], p[1]) : [S.lz.x - S.dz * 13, S.lz.z + S.dx * 13], y = p ? drawnGround(map, x, z, S.mean) : map.heightAt(x, z);
+      return { id: -1, type: VT.JEEP, team, make: team, alive: 1, x, y, z, yaw: S.yaw + (i === 2 ? 0.6 : 0), pitch: 0, roll: 0, wheel: 0, steer: 0, turret: 0, gun: 0, mgYaw: 0, mgPitch: 0, bob: 0, lights: false, rotor: 0, rotorSpeed: 0, susp: null, occ: 0 };
+    });
+    for (const a of amb) {
+      const da = Math.hypot(a.x - eye[0], a.z - eye[2]);
+      if (da > 1200) continue;
+      a.lod = vehLod(da); a.far = a.lod >= 2; a.lights = renderer.E.night > 0.5;
+      const w = writerFor(a.x, a.y + 1, a.z, 3);
+      if (w) writeVehicle(w, a);
+    }
+  }
+}
 const night = { P: null, next: null, aim: [0, 0, 0], jet: {}, col: [0, 0, 0] };
 // Illumination flares at night (shared/flares.js): going up all round out past the combat area, hanging burning under
 // their parachutes and drifting down, the same for every client; each laid again every frame (a frame's life: the
@@ -3460,7 +3564,7 @@ function drawOilrig(eye, dt) {
 // Smoke on the horizon (shared/plumes.js): each fire's dark column welling up and leaning off downwind, its glow at the
 // foot. Fed whether it's in view or not (it stands hundreds of metres tall: seen from anywhere), not while benchmarking
 // every showpiece's BF switch (BF.showTest): each draw function returns early when its own is false
-const SHOWPIECES = ['carrier', 'dam', 'plant', 'refinery', 'rocket', 'wreck', 'turbines', 'telescope', 'freighter', 'airship', 'railway', 'port', 'skijump', 'solar', 'castle', 'gliders', 'plumes', 'oilrig', 'excavator', 'chairlift', 'regatta', 'waterfall', 'balloons', 'artillery', 'airwar', 'nightwar', 'flares', 'convoy', 'warships'];
+const SHOWPIECES = ['carrier', 'dam', 'plant', 'refinery', 'rocket', 'wreck', 'turbines', 'telescope', 'freighter', 'airship', 'railway', 'port', 'skijump', 'solar', 'castle', 'gliders', 'plumes', 'oilrig', 'excavator', 'chairlift', 'regatta', 'waterfall', 'balloons', 'artillery', 'airwar', 'nightwar', 'flares', 'convoy', 'warships', 'medevac'];
 const horizon = { list: [] };
 // The winner's flypast as a round ends: four of its fighters in a diamond, low over the battlefield from beyond its own
 // edge across to the enemy's and away, trailing smoke in its colours over the fighting. The client's own, from the
@@ -5168,6 +5272,7 @@ function frameBody(now) {
   drawNightWar(eye, dt);
   drawFlares(eye, dt);
   drawConvoy(eye, dt);
+  drawMedevac(eye, dt);
   pm('showpieces');
   const others = [];
   for (const p of G.remote.values()) {
@@ -8009,6 +8114,9 @@ window.BF = { get governor() { return gov; }, rigs: charRigs, killcam: { ring: k
   // warships: false stops the archipelago's naval duel; warshipsT = s plays it as at that moment; warshipsAt()
   warshipsAt() { const Cs = navy.C; if (!Cs) return 'no warships on this map'; const e = G.camEye || [0, 0, 0], t = window.BF?.warshipsT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE; return Cs.map((C) => C && [0, 1].map((i) => { const o = shipAt(C, i, t, {}); return { team: C.team, x: Math.round(o.x), z: Math.round(o.z), dist: Math.round(Math.hypot(o.x - e[0], o.z - e[2])) }; })); },
   // flares: false stops the night's illumination flares; flaresT = s puts them up as at that moment
+  // medevac: false hides the field hospitals and their helicopters; medevacT = s flies them as at that moment; medevacGo =
+  // true flies every slot (else as often as the side's losses call for); medevacAt() is where each is and where it stands
+  medevacAt() { const e = G.camEye || [0, 0, 0]; return med.S.map((S, i) => S && { team: S.team, pad: { x: Math.round(S.pad.x), y: Math.round(S.pad.y), z: Math.round(S.pad.z) }, lz: { x: Math.round(S.lz.x), y: Math.round(S.lz.y), z: Math.round(S.lz.z) }, heli: { x: Math.round(med.o[i].x), y: Math.round(med.o[i].y), z: Math.round(med.o[i].z), stage: med.o[i].stage }, lost: medLost(S.team), rate: +medevacRate(medLost(S.team), G.startTickets).toFixed(2), sortie: Math.round(sortieTime(S)), dist: Math.round(Math.hypot(S.lz.x - e[0], S.lz.z - e[2])) }); },
   // convoy: false hides the destroyed convoy (its wrecks, fires and cook-offs); BF.convoyAt() is where it lies
   convoyAt() { const Q = convoy.Q, e = G.camEye || [0, 0, 0]; return Q && { team: Q.team, x: Math.round(Q.x), z: Math.round(Q.z), cars: Q.cars.length, dist: Math.round(Math.hypot(Q.x - e[0], Q.z - e[2])), first: { x: Math.round(Q.cars[0].x), y: Math.round(Q.cars[0].y), z: Math.round(Q.cars[0].z) } }; },
   // airwar: false stops the air war; airwarT = s flies it as at that moment; airwarAt()
