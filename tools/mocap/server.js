@@ -21,6 +21,7 @@ import { join, extname, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { makeCert } from './cert.js';
 import { solveTake } from './triangulate.js';
+import { learnLens, lensMemory } from './calib.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const OUT = join(HERE, 'out');
@@ -228,6 +229,9 @@ export class Link {
 }
 
 // the desk's routes (loopback, our own page: the X-Mocap header can't be sent cross-site without a preflight we never grant)
+async function readJsonFile(path, fallback) {
+  try { return JSON.parse(await readFile(path, 'utf8')); } catch { return fallback; }
+}
 async function readCalib(dir) {
   try { return JSON.parse(await readFile(join(dir, 'calib.json'), 'utf8')); } catch { return null; }
 }
@@ -312,6 +316,13 @@ async function deskApi(link, dir, req, res, url, log) {
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...NOSNIFF });
     return res.end(await readFile(join(dir, 'takes', n)));
   }
+  if (req.method === 'GET' && p === '/api/lenses') return json(res, 200, lensMemory(await readJsonFile(join(dir, 'lenses.json'), {})));
+  if (req.method === 'POST' && p === '/api/lenses') {   // { forget: a camera's name, or null for all }
+    const b = await readBody(req), mem = await readJsonFile(join(dir, 'lenses.json'), {});
+    if (b.forget == null) await rm(join(dir, 'lenses.json'), { force: true }); else { delete mem[b.forget]; await writeFile(join(dir, 'lenses.json'), JSON.stringify(mem)); }
+    log(`mocap: lenses forgotten (${b.forget ?? 'all'})`);
+    return json(res, 200, { ok: true });
+  }
   if (req.method === 'GET' && p === '/api/calib') {
     const c = await readCalib(dir);
     return c ? json(res, 200, c) : json(res, 204, {});
@@ -323,6 +334,8 @@ async function deskApi(link, dir, req, res, url, log) {
     if (!c || typeof c !== 'object' || !c.cams || !Object.values(c.cams).every((x) => x && Array.isArray(x.R) && x.R.length === 9 && Array.isArray(x.t) && x.f > 0 && x.w > 0 && x.h > 0)) return json(res, 400, { error: 'not a calibration' });
     await mkdir(dir, { recursive: true });
     await writeFile(join(dir, 'calib.json'), JSON.stringify(c, null, 1));
+    // what it found of each camera's lens, remembered for the next calibration (calib.js learnLens)
+    if (b.learn !== false) await writeFile(join(dir, 'lenses.json'), JSON.stringify(learnLens(await readJsonFile(join(dir, 'lenses.json'), {}), c)));
     log(`mocap: calibration saved (${Object.keys(c.cams).length} cameras)`);
     return json(res, 200, { ok: true, file: `${rel(dir)}/calib.json` });
   }

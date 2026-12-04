@@ -37,7 +37,8 @@ function smoothRuns(frames, j, hz, rate) {
 export function solveTake(take, calib, { rate = 30, smooth = 8, maxErr = 25, skeleton = true } = {}) {
   const sizes = Object.fromEntries(Object.entries(take.cams).map(([id, c]) => [id, { w: c.w, h: c.h }]));
   const { cams, skipped } = camsFor(calib, sizes);
-  const data = resample(take, { ids: cams.map((c) => c.id), rate });
+  // (each camera's measured lag taken out, each joint weighed as the calibration found it: calib.cams[id].dt, calib.jointW)
+  const data = resample(take, { ids: cams.map((c) => c.id), rate, shift: Object.fromEntries(cams.map((c) => [c.id, c.dt || 0])), jointW: calib.jointW || null });
   const cs = data.cams.map((c) => cams.find((x) => x.id === c.id));
   const frames = data.times.map((t, i) => {
     const joints = new Array(33).fill(null), err = new Array(33).fill(null);
@@ -70,11 +71,11 @@ export function solveTake(take, calib, { rate = 30, smooth = 8, maxErr = 25, ske
 }
 
 // live: one joint set from each camera's keypoints at one moment. ks: [{ cam, k (as the wire has it), w, h }]
-export function liveJoints(ks, maxErr = 30) {
+export function liveJoints(ks, maxErr = 30, jointW = null) {
   const joints = new Array(33).fill(null);
   for (let j = 0; j < 33; j++) {
     const v = [];
-    for (const { cam, k, w, h } of ks) if (k[j * 3 + 2] >= 50) v.push({ c: cam, u: (k[j * 3] / 1e4) * w, v: (k[j * 3 + 1] / 1e4) * h, w: k[j * 3 + 2] / 100 });
+    for (const { cam, k, w, h } of ks) if (k[j * 3 + 2] >= 50) v.push({ c: cam, u: (k[j * 3] / 1e4) * w, v: (k[j * 3 + 1] / 1e4) * h, w: (k[j * 3 + 2] / 100) * (jointW ? jointW[j] : 1) });
     const r = triangulate(v);
     if (r && r.err <= maxErr) joints[j] = r.X;
   }

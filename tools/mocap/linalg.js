@@ -104,6 +104,27 @@ export function cholSolve(A, b, n) {
   return x;
 }
 
+// the Cholesky factor of a symmetric positive definite A (n x n), to solve against many right-hand sides; null if it isn't
+export function cholFactor(A, n) {
+  const L = new Float64Array(n * n);
+  for (let i = 0; i < n; i++) {
+    for (let j = 0; j <= i; j++) {
+      let s = A[i * n + j];
+      for (let k = 0; k < j; k++) s -= L[i * n + k] * L[j * n + k];
+      if (i === j) { if (!(s > 0)) return null; L[i * n + i] = Math.sqrt(s); }
+      else L[i * n + j] = s / L[j * n + j];
+    }
+  }
+  return L;
+}
+export function cholSolveF(L, b, n) {
+  const y = new Float64Array(n);
+  for (let i = 0; i < n; i++) { let s = b[i]; for (let k = 0; k < i; k++) s -= L[i * n + k] * y[k]; y[i] = s / L[i * n + i]; }
+  const x = new Float64Array(n);
+  for (let i = n - 1; i >= 0; i--) { let s = y[i]; for (let k = i + 1; k < n; k++) s -= L[k * n + i] * x[k]; x[i] = s / L[i * n + i]; }
+  return x;
+}
+
 // inverse of a symmetric 3x3 (row-major), or null
 export function inv3(A) {
   const d = det3(A);

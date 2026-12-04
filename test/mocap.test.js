@@ -106,7 +106,7 @@ for (const [what, opts, how] of [
 ]) {
   test(`mocap: calibrates from the performer - ${what}`, () => {
     const take = synthTake({ seconds: 15, ...opts });
-    const calib = calibrate(take, { height: 1.75 });
+    const calib = calibrate(take, { height: 1.75, offsets: false });
     assert.match(calib.report.how, how);
     const solved = solveTake(take, calib, { smooth: 0 });
     const r = against(take, solved);
@@ -137,14 +137,16 @@ test('mocap: a calibration follows a camera filmed smaller, and leaves out one t
 });
 
 test('mocap: the desk keeps a calibration and puts each take saved after it in 3D', async () => {
+  // (calibrated first: done between two requests it held the event loop past the server's keep-alive, which closed the
+  // connection the next request then found reset - in use the desk calibrates in a worker of its own page)
+  const take = synthTake({ cams: 3, seconds: 8, seed: 3 });
+  const calib = calibrate(take, { offsets: false });
   const dir = await mkdtemp(join(tmpdir(), 'mocap-'));
   const m = await createMocap({ port: 0, linkPort: 18449, stateDir: dir, log: () => {} });
   try {
     const post = (path, body) => get(m.port, path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     assert.equal((await get(m.port, '/api/calib')).status, 204);
     assert.equal((await post('/api/calib', { calib: { cams: { a: { R: [1] } } } })).status, 400);
-    const take = synthTake({ cams: 3, seconds: 8, seed: 3 });
-    const calib = calibrate(take);
     assert.equal((await post('/api/calib', { calib })).status, 200);
     assert.equal((await (await get(m.port, '/api/calib')).json()).ref, calib.ref);
     const r = await (await post('/api/take', take)).json();
@@ -351,7 +353,7 @@ test('mocap: a lens\'s distortion out and back, and its derivatives', () => {
 
 test('mocap: calibrates lenses that bend lines - and leaves a straight one straight', () => {
   const eff = (k1, k2, r) => 1 + k1 * r * r + k2 * r ** 4;
-  const take = synthTake({ cams: 3, seconds: 15, seed: 7, distortion: [-0.18, 0.04] }), calib = calibrate(take);
+  const take = synthTake({ cams: 3, seconds: 15, seed: 7, distortion: [-0.18, 0.04] }), calib = calibrate(take, { offsets: false });
   for (const r of calib.report.cams) {
     const T = take.truth.cams[r.id];
     for (const rad of [0.3, 0.5]) assert.ok(Math.abs((eff(r.k1, r.k2, rad) - eff(T.k1, T.k2, rad)) * T.f * rad) < 3, `${r.id}: off ${((eff(r.k1, r.k2, rad) - eff(T.k1, T.k2, rad)) * T.f * rad).toFixed(1)} px at r ${rad}`);
@@ -359,7 +361,7 @@ test('mocap: calibrates lenses that bend lines - and leaves a straight one strai
   }
   const res = against(take, solveTake(take, calib, { smooth: 0 }));
   assert.ok(res.err < 0.01, `median joint error ${res.err}`);
-  const plain = calibrate(synthTake({ cams: 3, seconds: 15, seed: 1 }));
+  const plain = calibrate(synthTake({ cams: 3, seconds: 15, seed: 1 }), { offsets: false });
   for (const r of plain.report.cams) assert.ok(Math.abs(r.k1) < 0.03 && Math.abs(r.k2) < 0.06, `${r.id}: k1 ${r.k1} k2 ${r.k2} on a pinhole camera`);
 });
 
@@ -367,7 +369,7 @@ test('mocap: calibrates lenses that bend lines - and leaves a straight one strai
 import { kneeSides, kneeWrong, SKEL_BONES } from '../tools/mocap/fitskel.js';
 
 test('mocap: a skeleton fit finds the joints one camera sees, and holds the bones to their lengths', () => {
-  const take = synthTake({ cams: 3, seconds: 12, seed: 1, dropout: 0.3 }), calib = calibrate(take);
+  const take = synthTake({ cams: 3, seconds: 12, seed: 1, dropout: 0.3 }), calib = calibrate(take, { offsets: false });
   const plain = solveTake(take, calib, { smooth: 0, skeleton: false }), fit = solveTake(take, calib, { smooth: 0 });
   const found = (s) => s.frames.reduce((a, f) => a + f.joints.filter(Boolean).length, 0) / (s.frames.length * 33);
   assert.ok(found(fit) > found(plain) + 0.15, `joints found ${found(plain)} -> ${found(fit)}`);
@@ -415,4 +417,45 @@ test('mocap: the desk and phone pages get every module they import', async () =>
     await m.close();
     await rm(tmp, { recursive: true, force: true });
   }
+});
+
+// ----- a steadier calibration: bones held, each camera's lag, joints weighed, lenses remembered -----
+import { estimateOffsets, jointWeights, learnLens, lensMemory } from '../tools/mocap/calib.js';
+
+test('mocap: two cameras: with the bones held, the lens widths come out right', () => {
+  for (const seed of [6, 9]) {
+    const take = synthTake({ cams: 2, seconds: 15, seed }), c = calibrate(take, { offsets: false });
+    for (const r of c.report.cams) assert.ok(Math.abs(r.f / take.truth.cams[r.id].f - 1) < 0.025, `seed ${seed} ${r.id}: f ${r.f.toFixed(0)} against ${take.truth.cams[r.id].f.toFixed(0)}`);
+  }
+});
+
+test('mocap: a camera\'s lag behind the others is measured and taken out', () => {
+  const take = synthTake({ cams: 3, seconds: 15, seed: 4, syncErr: 0 }), id = 'synth:1';
+  for (const f of take.frames[id]) f.d += 40;   // (its frames 40 ms late, as a camera on a slower link)
+  const c = calibrate(take);
+  assert.ok(Math.abs(c.cams[id].dt + 40) < 5, `lag ${c.cams[id].dt} ms against -40`);
+  for (const other of ['synth:0', 'synth:2']) assert.ok(Math.abs(c.cams[other].dt) < 5);
+  assert.ok(against(take, solveTake(take, c, { smooth: 0 })).err < 0.01);
+});
+
+test('mocap: a noisier joint counts less', () => {
+  const take = synthTake({ cams: 3, seconds: 10, seed: 3 });
+  for (const fr of Object.values(take.frames)) for (const f of fr) { f.k[15 * 3] += Math.round((Math.random() - 0.5) * 120); f.k[15 * 3 + 1] += Math.round((Math.random() - 0.5) * 120); }   // (the left wrist: ~4 px more wobble)
+  const c = calibrate(take, { offsets: false });
+  assert.ok(c.jointW[15] < c.jointW[11] * 0.5, `wrist ${c.jointW[15]}, shoulder ${c.jointW[11]}`);
+});
+
+test('mocap: a camera\'s lens is remembered and holds the next calibration', () => {
+  const cal = (f, created) => ({ created, cams: { a: { lens: 'Cam A', w: 1280, h: 720, f, k1: -0.05, k2: 0 } }, report: { cams: [{ id: 'a', guessed: false }] } });
+  let mem = learnLens({}, cal(1000, 't1'));
+  mem = learnLens(mem, cal(1040, 't2'));
+  mem = learnLens(mem, { ...cal(500, 't3'), report: { cams: [{ id: 'a', guessed: true }] } });   // (a guess: not learnt)
+  const m = lensMemory(mem)['Cam A'];
+  assert.equal(m.n, 2); assert.ok(Math.abs(m.fw * 1280 - 1020) < 1e-6); assert.ok(m.sigma >= 0.02 && m.sigma <= 0.12);
+  // a two-camera take whose lenses the memory knows (as earlier calibrations found them): held near them
+  const take = synthTake({ cams: 2, seconds: 10, seed: 6 });
+  for (const [id, c] of Object.entries(take.cams)) c.info = { cam: { label: `lens ${id}` } };
+  const lenses = Object.fromEntries(Object.entries(take.truth.cams).map(([id, T]) => [`lens ${id}`, { fw: T.f / T.w, aspect: T.h / T.w, k1: 0, k2: 0, n: 3, sigma: 0.02 }]));
+  const c = calibrate(take, { lenses, offsets: false });
+  for (const r of c.report.cams) { assert.ok(Math.abs(r.f / take.truth.cams[r.id].f - 1) < 0.01, `${r.id}: ${r.f}`); assert.equal(r.remembered, 3); }
 });

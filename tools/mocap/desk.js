@@ -308,7 +308,7 @@ fillTakes();
 // the cameras of a calibration report as a small table
 function camTable(rows) {
   return `<table><colgroup><col class="c"><col class="n"><col class="n"><col class="n"></colgroup><tr><th>camera</th><th class="num" title="how wide it sees, across">wide</th><th class="num" title="how far from the middle of the floor">away</th><th class="num" title="median pixel error of the fit">px</th></tr>` +
-    rows.map((r, i) => `<tr title="${esc(r.name)}: ${r.fov.toFixed(0)}° wide, ${Math.hypot(r.pos[0], r.pos[2]).toFixed(2)} m out, ${r.pos[1].toFixed(2)} m up; fit ${r.px.toFixed(1)} px median, 90% under ${r.px90.toFixed(1)} px${r.k1 || r.k2 ? `; its lens bends lines (k1 ${r.k1.toFixed(3)}, k2 ${r.k2.toFixed(3)})` : ''}"><td><span class="sw" style="background:${cams.get(r.id)?.color || COLORS[i % COLORS.length]}"></span>${esc(r.name)}</td><td class="num"${r.guessed ? ' title="a guess: this take did not pin the lens down"' : ''}>${r.guessed ? '~' : ''}${r.fov.toFixed(0)}°</td><td class="num">${Math.hypot(r.pos[0], r.pos[2]).toFixed(1)} m</td>` +
+    rows.map((r, i) => `<tr title="${esc(r.name)}: ${r.fov.toFixed(0)}° wide, ${Math.hypot(r.pos[0], r.pos[2]).toFixed(2)} m out, ${r.pos[1].toFixed(2)} m up; fit ${r.px.toFixed(1)} px median, 90% under ${r.px90.toFixed(1)} px${r.remembered ? `; its lens as ${r.remembered} earlier calibration${r.remembered > 1 ? 's' : ''} found it` : ''}${r.k1 || r.k2 ? `; its lens bends lines (k1 ${r.k1.toFixed(3)}, k2 ${r.k2.toFixed(3)})` : ''}"><td><span class="sw" style="background:${cams.get(r.id)?.color || COLORS[i % COLORS.length]}"></span>${esc(r.name)}</td><td class="num"${r.guessed ? ' title="a guess: this take did not pin the lens down"' : ''}>${r.guessed ? '~' : ''}${r.fov.toFixed(0)}°</td><td class="num">${Math.hypot(r.pos[0], r.pos[2]).toFixed(1)} m</td>` +
       `<td class="num ${r.px < 4 ? 'ok' : r.px < 10 ? '' : 'bad'}">${r.px.toFixed(1)}</td></tr>`).join('') + '</table>';
 }
 
@@ -400,7 +400,8 @@ async function calibrateFrom(name) {
     t = liveTake();
   } else if (name) { busy('Loading the take…'); t = await api(`api/take?name=${encodeURIComponent(name)}`).catch((e) => { busy(e.message); return null; }); }
   if (!t) { busy('Record a take first - walk round in view of every camera for 20-30 s - or pick a saved one.'); return; }
-  runSolve({ take: t, height }, async (m) => {
+  const lenses = await api('api/lenses').catch(() => null);   // (each camera's lens as earlier calibrations found it)
+  runSolve({ take: t, height, lenses }, async (m) => {
     try { await api('api/calib', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ calib: m.calib }) }); }
     catch (e) { busy(`Not saved: ${e.message}`); }
     showCalib(m.calib);
@@ -413,6 +414,10 @@ $('synthBtn').onclick = () => runSolve({ synthetic: true, height: (+$('height').
   $('calBusy').innerHTML = `<span class="ok">Synthetic test passed</span>: 3 virtual cameras fitted to ${px} px, replaying in 3D. ${calib ? 'Your calibration is unchanged.' : ''}`;
   startReplay(m.solved, m.calib, 'the synthetic take');
 });
+$('lensForget').onclick = async () => {
+  await api('api/lenses', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ forget: null }) }).catch(() => {});
+  busy('Lenses forgotten: the next calibration finds them afresh.');
+};
 $('calClear').onclick = async () => {
   await api('api/calib', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ calib: null }) }).catch(() => {});
   showCalib(null); replay = null; busy(''); autoDone = false;   // (and live calibration may run by itself again)
@@ -444,11 +449,11 @@ function draw3d() {
     const sizes = {};
     for (const c of cams.values()) if (c.last && performance.now() - c.lastMsg < 1000) sizes[c.id] = { w: c.last.w, h: c.last.h };
     const { cams: cc } = camsFor(calib, sizes);
-    for (const cam of cc) { const got = kAt(cams.get(cam.id), T); if (got) live.push({ cam, ...got }); }
+    for (const cam of cc) { const got = kAt(cams.get(cam.id), T - (cam.dt || 0)); if (got) live.push({ cam, ...got }); }   // (its measured lag taken out)
     view.setCams(camsOf(calib).map((x, i) => ({ ...x, color: cams.get(x.id)?.color || COLORS[i % COLORS.length] })));
     mode = `calibrated · ${cc.length} of ${Object.keys(calib.cams).length} cameras sending`;
   }
-  if (live.length >= 2) { view.joints = liveJoints(live); mode = `live · ${live.length} cameras`; }
+  if (live.length >= 2) { view.joints = liveJoints(live, 30, calib.jointW); mode = `live · ${live.length} cameras`; }
   else if (replay) {
     const f = replay.solved.frames, dur = f.length / replay.solved.rate * 1000;
     const i = Math.floor((((performance.now() - replay.t0) % dur) / 1000) * replay.solved.rate);

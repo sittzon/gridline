@@ -7,7 +7,7 @@
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { calibrate } from './calib.js';
+import { calibrate, learnLens, lensMemory } from './calib.js';
 import { solveTake } from './triangulate.js';
 import { synthTake } from './synth.js';
 
@@ -23,9 +23,14 @@ let calib = null;
 if (!argv.includes('--calibrate') && !synthetic) { try { calib = JSON.parse(await readFile(calibFile, 'utf8')); } catch { /* none yet */ } }
 if (!calib) {
   const t0 = performance.now();
-  calib = calibrate(take, { height, log: (s) => { if (!/^ {2}bundle/.test(s)) console.log(s); } });
+  let mem = {};
+  try { mem = JSON.parse(await readFile(join(OUT, 'lenses.json'), 'utf8')); } catch { /* none yet */ }
+  calib = calibrate(take, { height, lenses: synthetic ? null : lensMemory(mem), log: (s) => { if (!/^ {2}bundle/.test(s)) console.log(s); } });
   console.log(`calibrated in ${((performance.now() - t0) / 1000).toFixed(1)} s`);
-  if (!synthetic) { await mkdir(dirname(calibFile), { recursive: true }); await writeFile(calibFile, JSON.stringify(calib, null, 1)); console.log(`saved ${calibFile}`); }
+  if (!synthetic) {
+    await mkdir(dirname(calibFile), { recursive: true }); await writeFile(calibFile, JSON.stringify(calib, null, 1)); console.log(`saved ${calibFile}`);
+    if (!argv.includes('--calib')) await writeFile(join(OUT, 'lenses.json'), JSON.stringify(learnLens(mem, calib)));   // (the lenses remembered, as the desk does)
+  }
 }
 const solved = solveTake(take, calib, { smooth: +opt('--smooth', 8) });
 const found = solved.frames.reduce((a, f) => a + f.joints.filter(Boolean).length, 0) / (solved.frames.length * 33);
