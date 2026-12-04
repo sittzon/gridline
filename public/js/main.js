@@ -68,6 +68,7 @@ import { artillerySites, salvo, ARTY } from '/shared/artillery.js';
 import { airWar, jetAt, AIRWAR, downing, fallAt, downRate } from '/shared/airwar.js';
 import { nightPosts, lightAim, NIGHT } from '/shared/searchlights.js';
 import { convoySite } from '/shared/convoy.js';
+import { paradropField, raid as paraRaid, planeAt as raidPlaneAt, jumperAt, PARADROP } from '/shared/paradrop.js';
 import { medevacSites, sortieAt, sortieStart, sortieTime, medevacRate, MEDEVAC } from '/shared/medevac.js';
 import { warshipCourses, shipAt, navalSalvo, WARSHIPS } from '/shared/warships.js';
 import { lead as ticketLead, pressRate, burnRate, goes } from '/shared/momentum.js';
@@ -2192,7 +2193,8 @@ function initWorld(level, file = null) {
   med.hist.length = 0; med.prev = null;
   if (map.skirt) for (const S of med.S) if (S) map.skirt.trees = map.skirt.trees.filter((t) => Math.hypot(t.x - S.lz.x, t.z - S.lz.z) > 22 && medLocal(S, t.x, t.z, med.lp).some((v, i) => i ? v < -18 || v > 18 : v < -20 || v > 62));
   night.P = nightPosts(map); night.next = null; flare.F = flareField(map);   // (the night's illumination flares, shared/flares.js)   // the night war behind the lines (shared/searchlights.js): searchlights and anti-aircraft tracer
-  air.W = airWar(map, airship.C ? airship.C.y : (map.heightAt(0, 0) || 0) + 240); air.flak = 0;   // the air war (shared/airwar.js): over the airship
+  air.W = airWar(map, airship.C ? airship.C.y : (map.heightAt(0, 0) || 0) + 240); air.flak = 0;
+  drop.F = paradropField(map, airship.C ? airship.C.y : (map.heightAt(0, 0) || 0) + 240); drop.flak = 0;   // the paradrop raids behind the enemy's lines (shared/paradrop.js)   // the air war (shared/airwar.js): over the airship
   if (map.skirt) for (const A of arty.A) if (A) map.skirt.trees = map.skirt.trees.filter((t) => !(Math.abs(t.x - A.x) < 12 && Math.abs(t.z - A.z) < ARTY.guns * ARTY.gap / 2 + 12));
   try {
     if (renderer) renderer.setMap(map);
@@ -3156,9 +3158,9 @@ function writeHospital(w, S, lod) {
       mat4.compose(skT, side * 1.6, 2.35, 0, 0, 0, -side * 0.55, 1, 1, 1);
       mat4.multiply(skT, skR, skT);
       w.box(skT, 0, 0, 0, 3.75, 0.08, 12.4, canvas, MAT.CLOTH);
+      for (const e of [-1, 1]) w.box(skT, 0, -1.04, e * 5.97, 3.75, 2, 0.06, canvas, MAT.CLOTH);   // (the gable ends: under the roof's slope, their lower part inside the walls)
       if (lod < 2) { w.box(skT, 0, 0.06, 0, 2.2, 0.02, 2.2, MEDIC_WHITE, MAT.CLOTH); w.box(skT, 0, 0.08, 0, 1.6, 0.02, 0.5, MEDIC_RED, MAT.CLOTH); w.box(skT, 0, 0.08, 0, 0.5, 0.02, 1.6, MEDIC_RED, MAT.CLOTH); }
     }
-    for (const e of [-1, 1]) for (const [y0, hw] of [[1.6, 2.9], [2.05, 2.05], [2.5, 1.3], [2.95, 0.6]]) w.box(skM, 0, y0 + 0.225, e * 6.0, hw * 2, 0.45, 0.06, canvas, MAT.CLOTH);   // (the gable ends, stepped up under the roof)
     w.box(skM, 0, 0.85, -6.05, 1.6, 1.7, 0.04, night ? [1.1, 0.8, 0.45] : [0.08, 0.08, 0.07], night ? MAT.EMISSIVE : MAT.CLOTH);   // (its open door, lit at night)
   }
 }
@@ -3214,6 +3216,74 @@ function drawMedevac(eye, dt) {
       a.lod = vehLod(da); a.far = a.lod >= 2; a.lights = renderer.E.night > 0.5;
       const w = writerFor(a.x, a.y + 1, a.z, 3);
       if (w) writeVehicle(w, a);
+    }
+  }
+}
+// The paradrop raids (shared/paradrop.js): a side's transport high over the battlefield, the enemy's flak bursting round
+// it over the enemy's half, its stick of paratroopers leaving the ramp past the enemy's edge - falling free, their
+// canopies bursting open, drifting down onto the horizon and gathered in - all from the server's clock, so every
+// client sees the same raid; whether a raid goes follows the score (goesOn, kind 6: the side ahead raids more)
+const drop = { F: null, flak: 0, p: {}, j: {}, args: {} };
+const PARA_BODY = [[0.2, 0.22, 0.16], [0.38, 0.33, 0.24]];
+function drawParadrop(eye, dt) {
+  const F = drop.F;
+  if (!F || window.BF?.paradrop === false) return;
+  const t = window.BF?.paradropT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE, P = PARADROP;
+  for (let team = 0; team < 2; team++) {
+    const n = Math.floor((t - team * P.every / 2) / P.every);
+    for (const m of [n - 1, n]) {
+      if (!window.BF?.paradropGo && !goesOn(6, team, m)) continue;
+      const R = paraRaid(F, team, m);
+      if (!R) continue;
+      const s = t - R.t0;
+      if (s < 0 || s > R.end) continue;
+      const o = raidPlaneAt(R, s, drop.p);
+      if (!o.gone) {
+        const d = Math.hypot(o.x - eye[0], o.y - eye[1], o.z - eye[2]), a = drop.args;
+        if (d < 2600) {
+          a.x = o.x; a.y = o.y; a.z = o.z; a.yaw = o.yaw; a.pitch = 0; a.roll = 0; a.team = team; a.ramp = o.ramp;
+          a.lod = d < 120 ? 0 : d < 420 ? 1 : 2; a.prop = s * Math.PI * 2 * 4.3; a.beacon = (s % 1.2) < 0.12;
+          const w = writerFor(o.x, o.y, o.z, 22);
+          if (w) writePlane(w, a);
+          const toward = d > 1 ? -((o.x - eye[0]) * o.vx) / d : 0;
+          audio.plane?.('raid' + team, [o.x, o.y, o.z], 343 / (343 - clamp(toward, -200, 200)), d, G.frame);
+        }
+        // the enemy's flak while it's over the enemy's half, out to its last jumper: bursts round and ahead of it
+        if (o.x * R.dir > -40 && Math.abs(o.x) < F.hb + 420 && !G.benchFreeze) {
+          drop.flak += dt * 4;
+          for (; drop.flak >= 1; drop.flak--) {
+            const ahead = Math.random() * 2, x = o.x + o.vx * ahead + (Math.random() - 0.5) * 110, y = o.y + (Math.random() - 0.4) * 60, z = o.z + (Math.random() - 0.5) * 110;
+            const fd = Math.hypot(x - eye[0], y - eye[1], z - eye[2]);
+            if (fd < 2400) fx.flakBurst(x, y, z);
+            if (fd < 1800 && Math.random() < 0.6) { const pos = [x, y, z]; setTimeout(() => audio.distantBoom?.(pos, fd, 'flak'), fd / 343 * 1000); }
+          }
+        }
+      }
+      // the stick
+      const yaw = R.dir > 0 ? -Math.PI / 2 : Math.PI / 2;
+      for (let k = 0; k < P.n; k++) {
+        const j = jumperAt(F, R, k, s, drop.j);
+        if (!j) continue;
+        const d = Math.hypot(j.x - eye[0], j.y - eye[1], j.z - eye[2]);
+        if (d > 2400) continue;
+        const body = PARA_BODY[team];
+        if (j.down >= 0) {   // down: the canopy collapsed on the ground beside him as he gathers it in
+          const k1 = Math.min(1, j.down / 2.5);
+          mat4.compose(chM, j.x + 3.5 * R.dir, j.y + 0.25 + (1 - k1) * 2.5, j.z, yaw, 0, 0, 1, 1, 1);
+          dyn.box(chM, 0, 0, 0, 7.5 - k1 * 3.5, 0.4 + (1 - k1) * 2, 2.6, MAST_TEAM[team] || CHUTE_COL[0], MAT.CLOTH);
+          if (j.down < P.stay - 6) { mat4.compose(chM, j.x, j.y + 0.9, j.z, yaw, Math.PI / 2, 0, 1, 1, 1); dyn.box(chM, 0, 0, 0, 0.5, 0.45, 1.75, body, MAT.CLOTH, SHAPE.CAP); }
+          continue;
+        }
+        if (j.open < 0) {   // falling free, spread out belly down
+          mat4.compose(chM, j.x, j.y, j.z, yaw, 0, 0, 1, 1, 1);
+          dyn.box(chM, 0, 0, 0, 0.5, 0.4, 1.75, body, MAT.CLOTH, SHAPE.CAP);
+          dyn.box(chM, 0, 0, -0.2, 1.5, 0.15, 0.2, body, MAT.CLOTH);
+          continue;
+        }
+        mat4.compose(chM, j.x, j.y + 0.9, j.z, yaw, Math.PI / 2, 0, 1, 1, 1);
+        dyn.box(chM, 0, 0, 0, 0.5, 0.45, 1.75, body, MAT.CLOTH, SHAPE.CAP);
+        drawCanopy(j.x, j.y, j.z, yaw + Math.sin(s * 0.3 + k) * 0.4, j.open, team);
+      }
     }
   }
 }
@@ -3564,7 +3634,7 @@ function drawOilrig(eye, dt) {
 // Smoke on the horizon (shared/plumes.js): each fire's dark column welling up and leaning off downwind, its glow at the
 // foot. Fed whether it's in view or not (it stands hundreds of metres tall: seen from anywhere), not while benchmarking
 // every showpiece's BF switch (BF.showTest): each draw function returns early when its own is false
-const SHOWPIECES = ['carrier', 'dam', 'plant', 'refinery', 'rocket', 'wreck', 'turbines', 'telescope', 'freighter', 'airship', 'railway', 'port', 'skijump', 'solar', 'castle', 'gliders', 'plumes', 'oilrig', 'excavator', 'chairlift', 'regatta', 'waterfall', 'balloons', 'artillery', 'airwar', 'nightwar', 'flares', 'convoy', 'warships', 'medevac'];
+const SHOWPIECES = ['carrier', 'dam', 'plant', 'refinery', 'rocket', 'wreck', 'turbines', 'telescope', 'freighter', 'airship', 'railway', 'port', 'skijump', 'solar', 'castle', 'gliders', 'plumes', 'oilrig', 'excavator', 'chairlift', 'regatta', 'waterfall', 'balloons', 'artillery', 'airwar', 'nightwar', 'flares', 'convoy', 'warships', 'medevac', 'paradrop'];
 const horizon = { list: [] };
 // The winner's flypast as a round ends: four of its fighters in a diamond, low over the battlefield from beyond its own
 // edge across to the enemy's and away, trailing smoke in its colours over the fighting. The client's own, from the
@@ -5273,6 +5343,7 @@ function frameBody(now) {
   drawFlares(eye, dt);
   drawConvoy(eye, dt);
   drawMedevac(eye, dt);
+  drawParadrop(eye, dt);
   pm('showpieces');
   const others = [];
   for (const p of G.remote.values()) {
@@ -8117,6 +8188,9 @@ window.BF = { get governor() { return gov; }, rigs: charRigs, killcam: { ring: k
   // medevac: false hides the field hospitals and their helicopters; medevacT = s flies them as at that moment; medevacGo =
   // true flies every slot (else as often as the side's losses call for); medevacAt() is where each is and where it stands
   medevacAt() { const e = G.camEye || [0, 0, 0]; return med.S.map((S, i) => S && { team: S.team, pad: { x: Math.round(S.pad.x), y: Math.round(S.pad.y), z: Math.round(S.pad.z) }, lz: { x: Math.round(S.lz.x), y: Math.round(S.lz.y), z: Math.round(S.lz.z) }, heli: { x: Math.round(med.o[i].x), y: Math.round(med.o[i].y), z: Math.round(med.o[i].z), stage: med.o[i].stage }, lost: medLost(S.team), rate: +medevacRate(medLost(S.team), G.startTickets).toFixed(2), sortie: Math.round(sortieTime(S)), dist: Math.round(Math.hypot(S.lz.x - e[0], S.lz.z - e[2])) }); },
+  // paradrop: false stops the paradrop raids; paradropT = s plays them as at that moment; paradropGo = true flies every
+  // slot (else as the score has it); paradropAt() is the raids under way
+  paradropAt() { const F = drop.F; if (!F) return 'no raids on this map'; const t = window.BF?.paradropT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE; return [0, 1].map((team) => { const n = Math.floor((t - team * PARADROP.every / 2) / PARADROP.every), R = paraRaid(F, team, n); return R && { team, n, s: Math.round(t - R.t0), z: Math.round(R.z), y: Math.round(R.y), land: [Math.round(R.land[0][0]), Math.round(R.land[R.land.length - 1][0])], end: Math.round(R.end), next: Math.round(R.t0 + PARADROP.every - t) }; }); },
   // convoy: false hides the destroyed convoy (its wrecks, fires and cook-offs); BF.convoyAt() is where it lies
   convoyAt() { const Q = convoy.Q, e = G.camEye || [0, 0, 0]; return Q && { team: Q.team, x: Math.round(Q.x), z: Math.round(Q.z), cars: Q.cars.length, dist: Math.round(Math.hypot(Q.x - e[0], Q.z - e[2])), first: { x: Math.round(Q.cars[0].x), y: Math.round(Q.cars[0].y), z: Math.round(Q.cars[0].z) } }; },
   // airwar: false stops the air war; airwarT = s flies it as at that moment; airwarAt()

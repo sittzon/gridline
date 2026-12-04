@@ -1416,9 +1416,13 @@ export class Audio extends AudioCore {
     const ctx = this.ctx, t = ctx.currentTime;
     const { out, pan } = this._voiceOut(150);
     if (pan.positionX) { pan.positionX.value = pos[0]; pan.positionY.value = pos[1]; pan.positionZ.value = pos[2]; } else pan.setPosition(pos[0], pos[1], pos[2]);
-    const air = ctx.createBiquadFilter(); air.type = 'lowpass'; air.frequency.value = Math.max(220, 4200 * Math.exp(-dist / 450)); air.connect(out);
-    out.gain.value = kind === 'gun' ? 1.6 : kind === 'flak' ? 0.9 : 1.9;   // (flak: the air war's bursts, smaller and higher)
+    // (the air takes the top off with distance; flak's sharp crack bursting high in the open keeps more of it - dulled as
+    // hard as the guns' booms, it was all thump under 150 Hz, which a laptop's or phone's speakers can't play)
+    const flak = kind === 'flak', air = ctx.createBiquadFilter(); air.type = 'lowpass';
+    air.frequency.value = flak ? Math.max(700, 4200 * Math.exp(-dist / 1000)) : Math.max(220, 4200 * Math.exp(-dist / 450)); air.connect(out);
+    out.gain.value = kind === 'gun' ? 1.6 : flak ? 1.3 : 1.9;   // (flak: the air war's bursts, smaller and higher)
     if (kind === 'gun') this._noise(air, t, 0.25, { type: 'bandpass', freq: 700, q: 0.7, gain: 0.9, attack: 0.002, decay: 0.25 });   // the report
+    if (flak) { this._noise(air, t, 0.2, { type: 'bandpass', freq: 650, q: 0.9, gain: 1.6, attack: 0.002, decay: 0.2 }); this._noise(air, t, 0.5, { type: 'bandpass', freq: 380, q: 0.7, gain: 0.8, attack: 0.004, decay: 0.5 }); }   // its crack, and the crump after it
     this._noise(air, t, 1.6, { type: 'lowpass', freq: kind === 'gun' ? 260 : 180, gain: 1.0, attack: 0.01, decay: 1.6, buffer: this.brown });   // the thump
     this._tone(air, t, 0.8, kind === 'gun' ? 62 : kind === 'flak' ? 85 : 46, 24, 0.9);
     this._noise(air, t + 0.15, 3.2, { type: 'lowpass', freq: 320, sweepTo: 90, gain: 0.45, attack: 0.3, decay: 3.2, buffer: this.brown });   // the rumble rolling round the hills
@@ -1431,10 +1435,10 @@ export class Audio extends AudioCore {
     const ctx = this.ctx, t = ctx.currentTime;
     const { out, pan } = this._voiceOut(120);
     if (pan.positionX) { pan.positionX.value = pos[0]; pan.positionY.value = pos[1]; pan.positionZ.value = pos[2]; } else pan.setPosition(pos[0], pos[1], pos[2]);
-    const air = ctx.createBiquadFilter(); air.type = 'lowpass'; air.frequency.value = Math.max(260, 3800 * Math.exp(-dist / 420)); air.connect(out);
-    out.gain.value = 1.1;
-    for (let i = 0; i < n; i++) {
-      this._noise(air, t + i * gap, 0.12, { type: 'bandpass', freq: 520, q: 0.8, gain: 0.8, attack: 0.002, decay: 0.12 });
+    const air = ctx.createBiquadFilter(); air.type = 'lowpass'; air.frequency.value = Math.max(750, 3800 * Math.exp(-dist / 900)); air.connect(out);
+    out.gain.value = 2.2;
+    for (let i = 0; i < n; i++) {   // (each pop's bark in the middle of the range, where any speaker plays it: at 1 km they had sat at the wind's level)
+      this._noise(air, t + i * gap, 0.1, { type: 'bandpass', freq: 680, q: 1.0, gain: 1.5, attack: 0.002, decay: 0.1 });
       this._noise(air, t + i * gap, 0.35, { type: 'lowpass', freq: 200, gain: 0.6, attack: 0.004, decay: 0.35, buffer: this.brown });
     }
     setTimeout(() => out.disconnect(), (n * gap + 1.5) * 1000);
