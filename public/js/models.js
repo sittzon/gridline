@@ -1928,6 +1928,47 @@ export function writeAirship(w, o, lod, spin, lamps) {
   }
 }
 
+// The alpine summer maps' hot-air balloons (shared/balloons.js; build_balloon in build_models.py): o: balloonAt's (the
+// basket's floor), col: its two colours (alternate gores); its envelope filling from the basket before lift-off and
+// emptying into it after landing (o.inflate), the burner's flare at the mouth (o.burn)
+const HB_BASKET = [0.45, 0.32, 0.18], HB_DARK = [0.12, 0.12, 0.12], HB_FLAME = [6, 3.2, 0.9];
+export function writeBalloon(w, o, col, lod) {
+  LODK = lod; FAR = lod >= 2;
+  if (MESH.hb_gore_a === undefined) return;
+  mat4.compose(dM, o.x, o.y, o.z, o.yaw, 0, 0, 1, 1, 1);
+  w.box(dM, 0, 0, 0, 1, 1, 1, HB_BASKET, MAT.WOOD, MESH.hb_basket);
+  if (!FAR) w.box(dM, 0, 0, 0, 1, 1, 1, HB_DARK, MAT.METAL, MESH.hb_dark);
+  const k = Math.max(0.05, o.inflate);
+  if (o.inflate > 0.04) {
+    mat4.multiply(cM, dM, mat4.compose(vRoot, 0, 1.2 * (1 - k), 0, 0, 0, 0, k, k, k));
+    w.box(cM, 0, 0, 0, 1, 1, 1, col[0], MAT.CLOTH, lm('hb_gore_a'));
+    w.box(cM, 0, 0, 0, 1, 1, 1, col[1], MAT.CLOTH, lm('hb_gore_b'));
+  }
+  if (o.burn) w.box(dM, 0, 3.9, 0, 0.7, 1.6, 0.7, HB_FLAME, MAT.EMISSIVE, SPH);
+}
+// The alpine summer maps' waterfall (shared/waterfall.js), from primitives: a ribbon of white water laid down its course
+// (each piece a box along it, a little off the face, widening as it falls) and the pool at its foot
+const WF_WATER = [0.95, 0.97, 0.98], WF_POOL = [0.2, 0.3, 0.32];
+export function writeWaterfall(w, Q) {
+  const P = Q.pts;
+  for (let i = 0; i + 1 < P.length; i++) {
+    const a = P[i], b = P[i + 1], lx = b[0] - a[0], ly = b[1] - a[1], lz = b[2] - a[2], L = Math.hypot(lx, ly, lz);
+    if (L < 0.01) continue;
+    const ax = lx / L, ay = ly / L, az = lz / L;
+    let cx = az, cz = -ax;   // (across: level, square to it; turned so the normal below points up and the frame stays right-handed)
+    const cl = Math.hypot(cx, cz) || 1; cx /= cl; cz /= cl;
+    if (az * cx - ax * cz < 0) { cx = -cx; cz = -cz; }
+    const nx = ay * cz, ny = az * cx - ax * cz, nz = -ay * cx;   // (its face's normal: along x across, out of the face)
+    const width = 7 + 9 * (i / Math.max(1, P.length - 2));
+    dM[0] = cx; dM[1] = 0; dM[2] = cz; dM[3] = 0;
+    dM[4] = nx; dM[5] = ny; dM[6] = nz; dM[7] = 0;
+    dM[8] = ax; dM[9] = ay; dM[10] = az; dM[11] = 0;
+    dM[12] = (a[0] + b[0]) / 2 + nx * 0.7; dM[13] = (a[1] + b[1]) / 2 + ny * 0.7; dM[14] = (a[2] + b[2]) / 2 + nz * 0.7; dM[15] = 1;
+    w.box(dM, 0, 0, 0, width, 0.4, L + 1.2, WF_WATER, MAT.PAINT, BOX);
+  }
+  const f = Q.foot;
+  w.box(cylMatrix(rfM, f[0], f[1] - 0.6, f[2], f[0], f[1] + 0.35, f[2], 11), 0, 0, 0, 1, 1, 1, WF_POOL, MAT.WATER, CYL);
+}
 // The archipelago's regatta (shared/regatta.js; build_yacht in build_models.py): a yacht at o (yachtAt's), heeled by
 // `heel` (radians, mat4.compose's roll: to leeward), its sails trimmed out `trim` (radians about the mast; + to its
 // right), its spinnaker set in `col` when `spin`

@@ -1325,11 +1325,11 @@ export class Audio extends AudioCore {
   }
   // the alpine dam's spillway (main.js drawDam): water pouring down its chute and crashing at its foot - a steady
   // roar, heard far up the valley, its top taken off by the distance. Called every frame it's drawn, pruned with the engines
-  spillway(pos, dist, frame) {
+  spillway(pos, dist, frame, key = 'dam') {   // (key: its voice's own - the alpine summer maps' waterfall roars beside the dam)
     if (!this._live() || !this.brown) return;
     const ctx = this.ctx, t = ctx.currentTime;
     this.planes ||= new Map();
-    let e = this.planes.get('dam');
+    let e = this.planes.get(key);
     if (!e) {
       const { out, pan } = this._voiceOut(40);
       const air = ctx.createBiquadFilter(); air.type = 'lowpass'; air.frequency.value = 3000; air.connect(out);
@@ -1338,7 +1338,7 @@ export class Audio extends AudioCore {
       const hissF = ctx.createBiquadFilter(); hissF.type = 'bandpass'; hissF.frequency.value = 1500; hissF.Q.value = 0.5;
       const hissG = ctx.createGain(); hissG.gain.value = 0.25; hissF.connect(hissG).connect(air);
       e = { out, pan, air, sources: [this._loop(this.brown, lowF), this._loop(this.noise, hissF)] };
-      this.planes.set('dam', e);
+      this.planes.set(key, e);
     }
     e.frame = frame;
     const pan = e.pan;

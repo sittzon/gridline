@@ -246,7 +246,8 @@ const SHOW_LOOK = [[/^plane_(body|ramp|door)$/, [0.19, 0.21, 0.15], MAT.ARMOR], 
   [/^ca_(stone|base)$/, [0.6, 0.56, 0.5], MAT.STONE], [/^ca_roof$/, [0.42, 0.2, 0.14], MAT.ROOF], [/^ca_dark$/, [0.07, 0.07, 0.07], MAT.METAL],
   [/^or_jacket$/, [0.78, 0.6, 0.12], MAT.PAINT], [/^or_steel$/, [0.5, 0.51, 0.51], MAT.PAINT], [/^or_white$/, [0.86, 0.86, 0.84], MAT.PAINT], [/^or_orange$/, [0.95, 0.38, 0.04], MAT.PAINT], [/^or_heli$/, [0.16, 0.3, 0.18], MAT.PAINT], [/^or_dark$/, [0.07, 0.07, 0.07], MAT.METAL],
   [/^bx_(base|body)$/, [0.8, 0.55, 0.12], MAT.PAINT], [/^bx_(tracks|body_dark)$/, [0.09, 0.09, 0.09], MAT.METAL], [/^bx_wheel$/, [0.42, 0.28, 0.18], MAT.PAINT],
-  [/^yt_hull$/, [0.9, 0.9, 0.88], MAT.PAINT], [/^yt_gear$/, [0.38, 0.39, 0.4], MAT.METAL], [/^yt_sail$/, [0.94, 0.94, 0.92], MAT.CLOTH], [/^yt_spin$/, [0.85, 0.15, 0.1], MAT.CLOTH]];
+  [/^yt_hull$/, [0.9, 0.9, 0.88], MAT.PAINT], [/^yt_gear$/, [0.38, 0.39, 0.4], MAT.METAL], [/^yt_sail$/, [0.94, 0.94, 0.92], MAT.CLOTH], [/^yt_spin$/, [0.85, 0.15, 0.1], MAT.CLOTH],
+  [/^hb_gore_a$/, [0.85, 0.12, 0.1], MAT.CLOTH], [/^hb_gore_b$/, [0.98, 0.85, 0.2], MAT.CLOTH], [/^hb_basket$/, [0.45, 0.32, 0.18], MAT.WOOD], [/^hb_dark$/, [0.12, 0.12, 0.12], MAT.METAL]];
 function meshCol(name, base) {
   const look = PROP_LOOK[base];
   if (look) {

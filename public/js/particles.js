@@ -381,6 +381,17 @@ export class Effects {
     this.spawn({ x: x + rnd(-3, 3), y: y + rnd(0, 3), z: z + rnd(-3, 3), vx: rnd(-1.5, 1.5), vy: rnd(1.5, 3.5), vz: rnd(-1.5, 1.5),
       type: P_TYPE.SMOKE, s0: rnd(5, 8), s1: rnd(22, 34), life: rnd(8, 13), c0: [0.66, 0.56, 0.42], c1: [0.8, 0.73, 0.62], a: 0.7, drag: 0.5, fadeIn: 0.08 });
   }
+  // a waterfall's spray (main.js drawWaterfall): white water torn off the fall, pouring down its course (dx, dy, dz: the
+  // way down there, a unit vector); mist: rising off the pool at its foot
+  fallSpray(x, y, z, dx, dy, dz) {
+    const v = rnd(6, 10);
+    this.spawn({ x: x + rnd(-2, 2), y: y + rnd(0, 1.5), z: z + rnd(-2, 2), vx: dx * v + rnd(-0.8, 0.8), vy: dy * v + rnd(-0.5, 0.5), vz: dz * v + rnd(-0.8, 0.8),
+      type: P_TYPE.SMOKE, s0: rnd(2.5, 4), s1: rnd(8, 12), life: rnd(1.4, 2.2), c0: [0.95, 0.97, 0.98], c1: [0.9, 0.93, 0.95], a: 0.55, drag: 0.6, grav: -3, fadeIn: 0.05 });
+  }
+  fallMist(x, y, z) {
+    this.spawn({ x: x + rnd(-6, 6), y: y + rnd(0, 2), z: z + rnd(-6, 6), vx: rnd(-0.8, 0.8), vy: rnd(1, 2.5), vz: rnd(-0.8, 0.8),
+      type: P_TYPE.SMOKE, s0: rnd(4, 6), s1: rnd(14, 20), life: rnd(4, 6), c0: [0.88, 0.91, 0.93], a: 0.3, drag: 0.4, fadeIn: 0.1 });
+  }
   catSteam(x, y, z) {
     this.spawn({ x: x + rnd(-1, 1), y: y + 0.3, z: z + rnd(-1, 1), vx: rnd(-1, 1), vy: rnd(1.5, 3.5), vz: rnd(-1, 1), type: P_TYPE.SMOKE, s0: 1.5, s1: rnd(6, 9), life: rnd(1.5, 2.5), c0: [0.92, 0.93, 0.94], a: 0.45, drag: 0.8 });
   }

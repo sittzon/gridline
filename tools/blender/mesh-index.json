@@ -807,5 +807,18 @@
    "yt_spin_l1",
    "yt_spin_l2"
   ]
+ },
+ "build_balloon": {
+  "secs": 2,
+  "meshes": [
+   "hb_basket",
+   "hb_dark",
+   "hb_gore_a",
+   "hb_gore_a_l1",
+   "hb_gore_a_l2",
+   "hb_gore_b",
+   "hb_gore_b_l1",
+   "hb_gore_b_l2"
+  ]
  }
 }
