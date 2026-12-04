@@ -18,3 +18,4 @@ history/
 .env
 docker-compose.override.yml
 telemetry-reports/
+tools/mocap/out

@@ -19,6 +19,7 @@
     "sound-lab": "node tools/sound/server.js",
     "atlas": "node tools/atlas/server.js",
     "model-lab": "node tools/model-lab/server.js",
+    "mocap": "node tools/mocap/server.js",
     "model": "node tools/blender/model.js",
     "telemetry": "node tools/telemetry.js"
   }

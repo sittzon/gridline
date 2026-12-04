@@ -202,6 +202,15 @@
       "port": 8095
     },
     {
+      "name": "mocap",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "run",
+        "mocap"
+      ],
+      "port": 8096
+    },
+    {
       "name": "gridline-wildfire",
       "runtimeExecutable": "npm",
       "runtimeArgs": [

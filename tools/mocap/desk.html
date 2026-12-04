@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="gl-music" content="off">
+  <title>Gridline · motion capture</title>
+  <style>
+    :root { color-scheme: dark; --fg: #e8eae2; --dim: #9aa094; --line: #2c322b; --panel: #161a16; --accent: #f2c14e; --ok: #9fe0a8; --bad: #ff8a6b; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #101310; color: var(--fg); font: 13px/1.45 system-ui, sans-serif; display: grid; grid-template-columns: 300px 1fr; height: 100vh; }
+    aside { border-right: 1px solid var(--line); background: var(--panel); padding: 14px; overflow-y: auto; }
+    main { display: grid; grid-template-rows: 1fr 190px; min-width: 0; min-height: 0; }
+    h1 { font-size: 12px; letter-spacing: .3em; color: var(--dim); margin: 0 0 12px; }
+    h2 { font-size: 11px; letter-spacing: .15em; color: var(--accent); text-transform: uppercase; margin: 18px 0 6px; }
+    .dim { color: var(--dim); } .small { font-size: 11.5px; } .ok { color: var(--ok); } .bad { color: var(--bad); }
+    #qr { display: block; width: 100%; image-rendering: pixelated; background: #fff; border-radius: 3px; }
+    #url { word-break: break-all; font: 11px ui-monospace, monospace; margin: 6px 0; }
+    button, select { background: #101310; color: var(--fg); border: 1px solid var(--line); border-radius: 3px; padding: 7px 10px; font: inherit; }
+    button:hover:not(:disabled), select:hover { border-color: var(--accent); }
+    button.primary { background: var(--accent); color: #111; border-color: var(--accent); font-weight: 700; }
+    button.rec { background: #c0392b; border-color: #c0392b; color: #fff; font-weight: 700; }
+    .row { display: flex; gap: 6px; align-items: center; margin: 6px 0; } .row > * { flex: 1; min-width: 0; }
+    #tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 10px; padding: 10px; overflow-y: auto; align-content: start; }
+    .tile { border: 1px solid var(--line); border-radius: 3px; background: var(--panel); overflow: hidden; }
+    .tile.lost { opacity: .45; }
+    .tile header { display: flex; gap: 8px; align-items: center; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+    .tile header b { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .tile header .sw { width: 10px; height: 10px; border-radius: 2px; flex: none; }
+    .tile header button { padding: 2px 7px; }
+    .view { position: relative; aspect-ratio: 16 / 9; background: #000; }
+    .view video, .view canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+    .stats { padding: 6px 8px; font: 11px/1.5 ui-monospace, monospace; color: var(--dim); white-space: pre-wrap; min-height: 4.5em; }
+    #chartBox { border-top: 1px solid var(--line); position: relative; }
+    #chart { width: 100%; height: 100%; display: block; }
+    #chartBar { position: absolute; top: 6px; left: 10px; right: 10px; display: flex; gap: 8px; align-items: center; white-space: nowrap; overflow: hidden; }
+    #empty { color: var(--dim); padding: 30px; max-width: 520px; }
+  </style>
+</head>
+<body>
+  <aside>
+    <h1>GRIDLINE · MOCAP</h1>
+    <h2>Phones</h2>
+    <canvas id="qr" width="10" height="10"></canvas>
+    <div id="url" class="dim">Opening the phone link…</div>
+    <div id="urls" class="small dim"></div>
+    <p class="small dim">Scan with the phone's camera, on the same Wi-Fi as this computer. The phone warns that the connection isn't private: this tool makes its own certificate, since phones only give a page the camera over https. iPhone: Show Details → visit this website. Android: Advanced → Proceed. Once per phone.</p>
+    <h2>Webcams on this computer</h2>
+    <div class="row"><select id="localSel"><option value="">Pick a camera…</option></select><button id="localAdd">Add</button></div>
+    <h2>Pose</h2>
+    <div class="row"><span class="dim">Model</span><select id="model"><option>lite</option><option selected>full</option><option>heavy</option></select></div>
+    <p class="small dim">On every camera. Lite is quickest on older phones; heavy the most precise.</p>
+    <h2>Take</h2>
+    <div class="row"><button id="rec" class="primary">Record</button></div>
+    <div id="takeInfo" class="small dim"></div>
+    <h2>Checking the sync</h2>
+    <p class="small dim">The chart under the cameras draws one joint's height in every camera's picture on this computer's clock. Chop a hand up and down sharply: the peaks should line up across cameras. A peak late in one camera by a few ms is its clock; tens of ms is something to look into.</p>
+  </aside>
+  <main>
+    <div id="tiles"><div id="empty">No cameras yet. Scan the QR code with a phone, or add a webcam on this computer. Two or more cameras, about 3 m from you, each seeing all of you.</div></div>
+    <div id="chartBox">
+      <canvas id="chart"></canvas>
+      <div id="chartBar"><span class="dim small">Joint</span><select id="joint"><option value="16">right wrist</option><option value="15">left wrist</option><option value="0">nose</option><option value="28">right ankle</option><option value="27">left ankle</option></select><span class="dim small">last 5 s, each camera's height scaled to its own range</span></div>
+    </div>
+  </main>
+  <script type="module" src="desk.js"></script>
+</body>
+</html>
