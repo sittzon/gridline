@@ -1323,6 +1323,36 @@ export class Audio extends AudioCore {
     e.air.frequency.setTargetAtTime(Math.max(350, 6000 * Math.exp(-dist / 350)), t, 0.1);   // the air dulls it far off
     e.out.gain.setTargetAtTime(level, t, 0.3);
   }
+  // the air war's fighters going over (main.js drawAirWar): a jet's roar - the low rumble, the tearing edge over it, a
+  // turbine's whine - shifted by its approach (doppler), its top taken off by the distance. Called every frame a pair is
+  // near, pruned with the engines
+  jetRoar(id, pos, doppler, dist, frame) {
+    if (!this._live() || !this.brown) return;
+    const ctx = this.ctx, t = ctx.currentTime;
+    this.planes ||= new Map();
+    let e = this.planes.get(id);
+    if (!e) {
+      const { out, pan } = this._voiceOut(90);
+      const air = ctx.createBiquadFilter(); air.type = 'lowpass'; air.frequency.value = 5000; air.Q.value = 0.5; air.connect(out);
+      const lowF = ctx.createBiquadFilter(); lowF.type = 'bandpass'; lowF.frequency.value = 280; lowF.Q.value = 0.5;
+      const lowG = ctx.createGain(); lowG.gain.value = 1.1; lowF.connect(lowG).connect(air);
+      const tearF = ctx.createBiquadFilter(); tearF.type = 'bandpass'; tearF.frequency.value = 1500; tearF.Q.value = 0.6;
+      const tearG = ctx.createGain(); tearG.gain.value = 0.35; tearF.connect(tearG).connect(air);
+      const whine = ctx.createOscillator(); whine.type = 'triangle'; whine.frequency.value = 2600;
+      const whineG = ctx.createGain(); whineG.gain.value = 0.012; whine.connect(whineG).connect(air); whine.start();
+      e = { out, pan, air, lowF, tearF, whine, sources: [this._loop(this.brown, lowF), this._loop(this.noise, tearF), whine] };
+      this.planes.set(id, e);
+    }
+    e.frame = frame;
+    const pan = e.pan;
+    if (pan.positionX) { pan.positionX.setTargetAtTime(pos[0], t, 0.05); pan.positionY.setTargetAtTime(pos[1], t, 0.05); pan.positionZ.setTargetAtTime(pos[2], t, 0.05); }
+    else pan.setPosition(pos[0], pos[1], pos[2]);
+    e.lowF.frequency.setTargetAtTime(280 * doppler, t, 0.08);
+    e.tearF.frequency.setTargetAtTime(1500 * doppler, t, 0.08);
+    e.whine.frequency.setTargetAtTime(2600 * doppler, t, 0.08);
+    e.air.frequency.setTargetAtTime(Math.max(300, 7000 * Math.exp(-dist / 500)), t, 0.1);
+    e.out.gain.setTargetAtTime(1.6, t, 0.3);
+  }
   // the alpine dam's spillway (main.js drawDam): water pouring down its chute and crashing at its foot - a steady
   // roar, heard far up the valley, its top taken off by the distance. Called every frame it's drawn, pruned with the engines
   spillway(pos, dist, frame, key = 'dam') {   // (key: its voice's own - the alpine summer maps' waterfall roars beside the dam)
@@ -1387,10 +1417,10 @@ export class Audio extends AudioCore {
     const { out, pan } = this._voiceOut(150);
     if (pan.positionX) { pan.positionX.value = pos[0]; pan.positionY.value = pos[1]; pan.positionZ.value = pos[2]; } else pan.setPosition(pos[0], pos[1], pos[2]);
     const air = ctx.createBiquadFilter(); air.type = 'lowpass'; air.frequency.value = Math.max(220, 4200 * Math.exp(-dist / 450)); air.connect(out);
-    out.gain.value = kind === 'gun' ? 1.6 : 1.9;
+    out.gain.value = kind === 'gun' ? 1.6 : kind === 'flak' ? 0.9 : 1.9;   // (flak: the air war's bursts, smaller and higher)
     if (kind === 'gun') this._noise(air, t, 0.25, { type: 'bandpass', freq: 700, q: 0.7, gain: 0.9, attack: 0.002, decay: 0.25 });   // the report
     this._noise(air, t, 1.6, { type: 'lowpass', freq: kind === 'gun' ? 260 : 180, gain: 1.0, attack: 0.01, decay: 1.6, buffer: this.brown });   // the thump
-    this._tone(air, t, 0.8, kind === 'gun' ? 62 : 46, 24, 0.9);
+    this._tone(air, t, 0.8, kind === 'gun' ? 62 : kind === 'flak' ? 85 : 46, 24, 0.9);
     this._noise(air, t + 0.15, 3.2, { type: 'lowpass', freq: 320, sweepTo: 90, gain: 0.45, attack: 0.3, decay: 3.2, buffer: this.brown });   // the rumble rolling round the hills
     setTimeout(() => out.disconnect(), 4000);
   }

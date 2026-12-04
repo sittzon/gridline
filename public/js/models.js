@@ -1674,6 +1674,17 @@ export function writeCarrierJet(w, j, lod, burner) {
   writeJetAt(w, cM, lod, burner);
 }
 
+// The air war's fighters (shared/airwar.js): the carrier jet's meshes in each side's colours (AIRWAR.colors), its
+// afterburners lit. o: jetAt's pose
+export function writeFighter(w, o, lod, col) {
+  if (MESH.carrier_jet === undefined) return;
+  LODK = lod; FAR = lod >= 2;
+  mat4.compose(cM, o.x, o.y, o.z, o.yaw, o.pitch, o.roll, 1, 1, 1);
+  w.box(cM, 0, 0, 0, 1, 1, 1, col, MAT.PAINT, lm('carrier_jet'), 0, 0, 0.25);
+  w.box(cM, 0, 0, 0, 1, 1, 1, DARK, MAT.METAL, lm('carrier_jet_dark'));
+  if (!FAR) w.box(cM, 0, 0, 0, 1, 1, 1, [0.32, 0.27, 0.12], MAT.GLASS, lm('carrier_jet_glass'));
+  for (const sx of [-0.55, 0.55]) w.box(cM, sx, 1.95, 9.2, 0.7, 0.7, 2.6, BURN, MAT.EMISSIVE, SPH);
+}
 // The hydro dam on the alpine maps (shared/dam.js; build_dam in build_models.py): its wall as 20 m sections along the
 // crest (each reaching 130 m down: the valley hides what's below ground), the spillway's over the deepest part with its
 // gate and the water down its chute, the powerhouse at the foot, the reservoir behind as a sheet of standing water.

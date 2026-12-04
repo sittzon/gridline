@@ -424,6 +424,12 @@ export class Effects {
       this.spawn({ x, y: y + 0.5, z, vx: Math.cos(a) * rnd(8, 14), vy: rnd(0.5, 2), vz: Math.sin(a) * rnd(8, 14), type: P_TYPE.SMOKE, s0: 3, s1: rnd(12, 18), life: rnd(4, 7), c0: [0.5, 0.43, 0.33], a: 0.5, drag: 1.6 });
     }
   }
+  // a flak burst in the sky (main.js drawAirWar): a flash and a black puff that hangs and drifts, slowly greying
+  flakBurst(x, y, z) {
+    this.spawn({ x, y, z, type: P_TYPE.GLOW, add: 1, s0: 5, s1: 2, life: 0.09, c0: [16, 10, 4] });
+    for (let i = 0; i < 4; i++) this.spawn({ x: x + rnd(-2, 2), y: y + rnd(-2, 2), z: z + rnd(-2, 2), vx: rnd(-2, 2), vy: rnd(-1, 1.5), vz: rnd(-2, 2), type: P_TYPE.SMOKE,
+      s0: rnd(6, 9), s1: rnd(16, 22), life: rnd(8, 12), c0: [0.05, 0.05, 0.05], c1: [0.2, 0.2, 0.2], a: 0.9, drag: 1.2, fadeIn: 0.02 });
+  }
   catSteam(x, y, z) {
     this.spawn({ x: x + rnd(-1, 1), y: y + 0.3, z: z + rnd(-1, 1), vx: rnd(-1, 1), vy: rnd(1.5, 3.5), vz: rnd(-1, 1), type: P_TYPE.SMOKE, s0: 1.5, s1: rnd(6, 9), life: rnd(1.5, 2.5), c0: [0.92, 0.93, 0.94], a: 0.45, drag: 0.8 });
   }
