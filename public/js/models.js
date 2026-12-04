@@ -11,6 +11,7 @@ import { SKIJUMP } from '/shared/skijump.js';
 import { SOLAR, heliostatNormal } from '/shared/solar.js';
 import { CASTLE } from '/shared/castle.js';
 import { EXCAVATOR } from '/shared/excavator.js';
+import { CHAIRLIFT, chairAt } from '/shared/chairlift.js';
 import { BOX_STRIDE, MAT, SHAPE, MESH } from './renderer.js';
 import { rifleMagazineDrop, PRIMARIES, WEAPONS, primaryWith } from '/shared/constants.js';
 import { mat4 } from '/fieldkit/core/math.js';
@@ -1927,6 +1928,46 @@ export function writeAirship(w, o, lod, spin, lamps) {
   }
 }
 
+// The alpine winter maps' chairlift (shared/chairlift.js), from primitives. writeChairliftStill: its towers (a steel pole,
+// a crossarm with a sheave train at each end), the haul rope over them both ways and the two stations (a shed round the
+// bull wheel on a concrete base, a pitched roof); writeChairs: the chairs where chairAt has them at t (hanger, seat,
+// back, footrest), within `near` m of the eye
+const CL_STEEL = [0.38, 0.4, 0.42], CL_ROPE = [0.12, 0.12, 0.12], CL_SHED = [0.62, 0.22, 0.14], CL_ROOF = [0.22, 0.22, 0.24], CL_CONC = [0.6, 0.59, 0.56], CL_SEAT = [[0.12, 0.25, 0.55], [0.7, 0.12, 0.1]], clO = {};
+export function writeChairliftStill(w, L) {
+  const C = CHAIRLIFT, P = L.pts, rx = L.dz, rz = -L.dx, yaw = Math.atan2(-L.dx, -L.dz);
+  for (let i = 1; i < P.length - 1; i++) {
+    const p = P[i];
+    w.box(cylMatrix(rfM, p.x, p.g - 1, p.z, p.x, p.y - 0.5, p.z, 0.42), 0, 0, 0, 1, 1, 1, CL_STEEL, MAT.PAINT, CYL, 0, 0, 0.35);
+    mat4.compose(dM, p.x, p.y - 0.3, p.z, yaw, 0, 0, 1, 1, 1);
+    w.box(dM, 0, 0, 0, 2 * C.gauge + 1.4, 0.45, 0.45, CL_STEEL, MAT.PAINT, BOX, 0, 0, 0.35);
+    for (const sd of [-1, 1]) w.box(dM, sd * C.gauge, 0.25, 0, 0.35, 0.35, 2.4, CL_ROPE, MAT.METAL, BOX);
+  }
+  for (let i = 0; i < P.length - 1; i++) for (const sd of [-1, 1]) {
+    const a = P[i], b = P[i + 1];
+    w.box(cylMatrix(rfM, a.x + rx * sd * C.gauge, a.y, a.z + rz * sd * C.gauge, b.x + rx * sd * C.gauge, b.y, b.z + rz * sd * C.gauge, 0.06), 0, 0, 0, 1, 1, 1, CL_ROPE, MAT.METAL, CYL);
+  }
+  for (const [p, out] of [[P[0], -1], [P[P.length - 1], 1]]) {   // the stations: open toward the line, the wheel inside
+    mat4.compose(dM, p.x + L.dx * out * 2, p.g, p.z + L.dz * out * 2, yaw, 0, 0, 1, 1, 1);
+    w.box(dM, 0, -1.5, 0, 10, 3.2, 10, CL_CONC, MAT.CONCRETE, BOX);
+    w.box(dM, -4.6, 4.2, 0, 0.5, 8.4, 9, CL_SHED, MAT.PAINT, BOX, 0, 0, 0.3);
+    w.box(dM, 4.6, 4.2, 0, 0.5, 8.4, 9, CL_SHED, MAT.PAINT, BOX, 0, 0, 0.3);
+    w.box(dM, 0, 4.2, out * -4.3, 9.7, 8.4, 0.5, CL_SHED, MAT.PAINT, BOX, 0, 0, 0.3);
+    w.box(dM, 0, 8.9, 0, 11, 0.6, 11, CL_ROOF, MAT.PAINT, BOX, 0, 0, 0.4);
+    w.box(cylMatrix(rfM, p.x, p.y - 0.2, p.z, p.x, p.y + 0.2, p.z, C.gauge + 0.2), 0, 0, 0, 1, 1, 1, CL_STEEL, MAT.PAINT, CYL, 0, 0, 0.35);
+  }
+}
+export function writeChairs(w, L, t, eye, near) {
+  const C = CHAIRLIFT, n = Math.floor((2 * L.len + 2 * Math.PI * C.gauge) / C.spacing);
+  for (let k = 0; k < n; k++) {
+    const o = chairAt(L, k, t, clO);
+    if (Math.hypot(o.x - eye[0], o.z - eye[2]) > near) continue;
+    mat4.compose(dM, o.x, o.y, o.z, o.yaw, 0, 0, 1, 1, 1);
+    w.box(dM, 0, C.hang / 2, 0.15, 0.08, C.hang, 0.08, CL_ROPE, MAT.METAL, BOX);
+    w.box(dM, 0, 0, 0, 1.7, 0.14, 0.6, CL_SEAT[k % 2], MAT.PAINT, BOX, 0, 0, 0.3);
+    w.box(dM, 0, 0.4, 0.3, 1.7, 0.7, 0.1, CL_SEAT[k % 2], MAT.PAINT, BOX, 0, 0, 0.3);
+    w.box(dM, 0, -0.55, -0.45, 1.5, 0.06, 0.3, CL_ROPE, MAT.METAL, BOX);
+  }
+}
 // The desert maps' bucket-wheel excavator (shared/excavator.js; build_excavator in build_models.py): its crawlers still,
 // its body slewed by pose.slew off its mid swing, the wheel turned by pose.wheel about its axle; floodlights along the
 // boom and a beacon on the mast at night. -> [x, y, z]: where the wheel bites (for its dust)
