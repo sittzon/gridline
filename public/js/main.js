@@ -2,7 +2,7 @@
 import { Renderer, startShaders, shadersSettled, fxBase, timePrograms, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK, PAD_KIND, QUALITY, withRelief, titlePreset, renderSize, deviceClass, resScale } from './renderer.js';
 import { Effects, LEAF, LEAF_COLS } from './particles.js';
 import { streamMeshes } from '/fieldkit/assets/meshes.js';
-import { RELOAD_KEYS, ShapeWriter, takePennants, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR, writePlane, PLANE, writeCarrier, writeCarrierJet, writeDam, writePlant, writeRefinery, writeRocket, writeWreck, writeTurbine, writeTelescope, writeFreighter, writeAirship, writeViaduct, writeTrain, writePortYard, writePortCranes, writeSkijump, writeSolarTower, writeSolarField, writeCastle, writeParaglider, writeOilrig, writeExcavator, writeChairliftStill, writeChairs, writeYacht, YT_COLS, writeWaterfall, writeBalloon, writeBatteryStill, writeBarrels, muzzleOf, writeFighter, writeWarship, warshipMuzzle, writeMedevac, writeLandingCraft } from './models.js';
+import { RELOAD_KEYS, ShapeWriter, takePennants, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR, writePlane, PLANE, writeCarrier, writeCarrierJet, writeDam, writePlant, writeRefinery, writeRocket, writeWreck, writeTurbine, writeTelescope, writeFreighter, writeAirship, writeViaduct, writeTrain, writePortYard, writePortCranes, writeSkijump, writeSolarTower, writeSolarField, writeCastle, writeParaglider, writeOilrig, writeExcavator, writeChairliftStill, writeChairs, writeYacht, YT_COLS, writeWaterfall, writeBalloon, writeBatteryStill, writeBarrels, muzzleOf, writeFighter, writeWarship, warshipMuzzle, writeMedevac, writeLandingCraft, writeMlrs } from './models.js';
 import { loadCharacters, Rig, animate, armIK, footIK, writePalette, bonePos, boneMat, WHEEL_GRIP, FP_GRIP } from './characters.js';
 import { faceOf, faceCfg, lookFrame, faceEvent } from './faces.js';
 import { Audio } from './audio.js';
@@ -68,6 +68,7 @@ import { artillerySites, salvo, ARTY } from '/shared/artillery.js';
 import { airWar, jetAt, AIRWAR, downing, fallAt, downRate } from '/shared/airwar.js';
 import { nightPosts, lightAim, NIGHT } from '/shared/searchlights.js';
 import { convoySite } from '/shared/convoy.js';
+import { mlrsSites, mlrsSalvo, rocketAt, MLRS } from '/shared/mlrs.js';
 import { landingSites, craftAt, troopAt, waveStart, waveTime, LANDING } from '/shared/landing.js';
 import { paradropField, raid as paraRaid, planeAt as raidPlaneAt, jumperAt, PARADROP } from '/shared/paradrop.js';
 import { medevacSites, sortieAt, sortieStart, sortieTime, medevacRate, MEDEVAC } from '/shared/medevac.js';
@@ -2192,6 +2193,10 @@ function initWorld(level, file = null) {
   med.S = medevacSites(map, (x, z, r) => clearOf(x, z, r) && !arty.A.some((A) => A && Math.hypot(x - A.x, z - A.z) < r + ARTY.guns * ARTY.gap / 2 + 20)
     && !(convoy.Q && convoy.Q.cars.some((c) => Math.hypot(x - c.x, z - c.z) < r + 8)));
   med.hist.length = 0; med.prev = null;
+  // each side's rocket artillery (shared/mlrs.js) behind its HQ, clear of the batteries, the convoy and the hospitals
+  rkt.S = mlrsSites(map, (x, z, r) => clearOf(x, z, r) && !arty.A.some((A) => A && Math.hypot(x - A.x, z - A.z) < r + ARTY.guns * ARTY.gap / 2 + 20)
+    && !(convoy.Q && convoy.Q.cars.some((c) => Math.hypot(x - c.x, z - c.z) < r + 8)) && !med.S.some((S) => S && (Math.hypot(x - S.pad.x, z - S.pad.z) < r + 60 || Math.hypot(x - S.lz.x, z - S.lz.z) < r + 20)));
+  rkt.prev = null; rkt.acc.clear();
   if (map.skirt) for (const S of med.S) if (S) map.skirt.trees = map.skirt.trees.filter((t) => Math.hypot(t.x - S.lz.x, t.z - S.lz.z) > 22 && medLocal(S, t.x, t.z, med.lp).some((v, i) => i ? v < -18 || v > 18 : v < -20 || v > 62));
   night.P = nightPosts(map); night.next = null; flare.F = flareField(map);   // (the night's illumination flares, shared/flares.js)   // the night war behind the lines (shared/searchlights.js): searchlights and anti-aircraft tracer
   air.W = airWar(map, airship.C ? airship.C.y : (map.heightAt(0, 0) || 0) + 240); air.flak = 0;
@@ -3358,6 +3363,70 @@ function drawLanding(eye, dt) {
     }
   }
 }
+// Rocket artillery (shared/mlrs.js): each side's two launchers behind its HQ ripple-firing salvos into the enemy's
+// rear - each rocket's flash and backblast off its pod as the clock passes its launch, its motor glowing and its smoke
+// trail laid along its arc high over the battlefield, a burst where it comes down; every sound as late as sound takes.
+// From the server's clock and the seed, so every client sees the same salvos; whether a salvo goes follows the score
+// (goesOn, kind 8: the side ahead fires more). A jump of over 2 s (a hidden tab back) plays no flashes or bursts
+const rkt = { S: [null, null], prev: null, sv: { at: [], unit: [], to: [] }, o: {}, q: {}, acc: new Map(), mz: [0, 0, 0] };
+function mlrsMuzzle(S, unit, k, out) {   // (where rocket k leaves unit's pod: its face, a tube's mouth by k)
+  const e = MLRS.elev, c = Math.cos(S.yaw), sn = Math.sin(S.yaw), u = S.units[unit];
+  const lx = ((k >> 1) % 3 - 1) * 0.6, ly = 1.75 + Math.sin(e) * 4.25 + Math.cos(e) * (0.6 + ((k >> 1) % 2 - 0.5) * 0.4), lz = 3.2 - Math.cos(e) * 4.25 + Math.sin(e) * 0.6;
+  out[0] = u.x + lx * c + lz * sn; out[1] = u.y + ly; out[2] = u.z - lx * sn + lz * c;
+  return out;
+}
+function drawMlrs(eye, dt) {
+  if ((!rkt.S[0] && !rkt.S[1]) || window.BF?.mlrs === false) return;
+  const t = window.BF?.mlrsT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE, prev = rkt.prev, M = MLRS, seed = map.seed ?? 0;
+  rkt.prev = t;
+  const live = prev !== null && t > prev && t - prev < 2 && !G.benchFreeze;
+  for (const S of rkt.S) {
+    if (!S) continue;
+    const E = rkt.S[1 - S.team] || { x: -S.x, z: S.z }, n = Math.floor((t - S.team * M.every / 2) / M.every);
+    for (const m of [n - 1, n]) {
+      if (!window.BF?.mlrsGo && !goesOn(8, S.team, m)) continue;
+      const V = mlrsSalvo(S, E, m, seed, rkt.sv);
+      for (let k = 0; k < V.at.length; k++) {
+        const s = t - V.at[k];
+        if (s < -0.1 || s > 30) continue;
+        const mz = mlrsMuzzle(S, V.unit[k], k, rkt.mz), [lx, lz] = V.to[k], ly = Math.max(0, drawnGround(map, lx, lz, S.mean));
+        const o = rocketAt(mz[0], mz[1], mz[2], lx, ly, lz, s, rkt.o);
+        if (live && prev < V.at[k] && V.at[k] <= t) {   // it leaves the pod
+          const d = Math.hypot(mz[0] - eye[0], mz[2] - eye[2]);
+          if (d < 2400) { const c = Math.cos(S.yaw), sn = Math.sin(S.yaw); fx.gunFlash(mz[0], mz[1], mz[2], -sn * 0.6, 0.8, -c * 0.6); }
+          const pos = [mz[0], mz[1], mz[2]];
+          if (d < 3000) setTimeout(() => audio.rocketRipple?.(pos, d), d / 343 * 1000);
+        }
+        if (o) {   // in the air: its motor and its trail
+          const d = Math.hypot(o.x - eye[0], o.y - eye[1], o.z - eye[2]);
+          if (d < 3000 && !G.benchFreeze) {
+            fx.mlrsHead(o.x, o.y, o.z, dt * 1.2, Math.min(2.5, 1 + d / 900));
+            // its trail: a puff every 6 m of its way (further apart and longer far off or at a lower effect level),
+            // laid along its own path from the last one - whatever the frame rate, never in dashes
+            const key = S.team * 1e5 + m * 16 + k, sk = (d < 1500 ? 1 : 2) / Math.max(0.35, fx.density ?? 1), step = 6 * sk / Math.hypot(o.vx, o.vy, o.vz);
+            let last = rkt.acc.get(key) ?? Math.max(0, s - 0.5);
+            if (s - last > 2) last = s - 2;
+            const q = rkt.q;
+            for (; last + step <= s; last += step) if (rocketAt(mz[0], mz[1], mz[2], lx, ly, lz, last + step, q)) fx.mlrsTrail(q.x, q.y, q.z, q.vx, q.vy, q.vz, sk);
+            rkt.acc.set(key, last);
+          }
+        } else if (rkt.o.landed && live && prev < V.at[k] + rkt.o.T && V.at[k] + rkt.o.T <= t) {   // it comes down
+          const d = Math.hypot(lx - eye[0], lz - eye[2]);
+          if (d < 2400) fx.shellBurst(lx, ly, lz);
+          const pos = [lx, ly, lz];
+          if (d < 3000) setTimeout(() => audio.distantBoom?.(pos, d, 'burst'), d / 343 * 1000);
+        }
+      }
+    }
+    if (rkt.acc.size > 120) for (const key of [...rkt.acc.keys()].slice(0, 60)) rkt.acc.delete(key);
+    for (const u of S.units) {
+      const d = Math.hypot(u.x - eye[0], u.z - eye[2]);
+      if (d > 1800) continue;
+      const w = writerFor(u.x, u.y + 2, u.z, 6);
+      if (w) writeMlrs(w, u, S.yaw, S.team, M.elev, d < 500 ? 0 : 2);
+    }
+  }
+}
 const night = { P: null, next: null, aim: [0, 0, 0], jet: {}, col: [0, 0, 0] };
 // Illumination flares at night (shared/flares.js): going up all round out past the combat area, hanging burning under
 // their parachutes and drifting down, the same for every client; each laid again every frame (a frame's life: the
@@ -3705,7 +3774,7 @@ function drawOilrig(eye, dt) {
 // Smoke on the horizon (shared/plumes.js): each fire's dark column welling up and leaning off downwind, its glow at the
 // foot. Fed whether it's in view or not (it stands hundreds of metres tall: seen from anywhere), not while benchmarking
 // every showpiece's BF switch (BF.showTest): each draw function returns early when its own is false
-const SHOWPIECES = ['carrier', 'dam', 'plant', 'refinery', 'rocket', 'wreck', 'turbines', 'telescope', 'freighter', 'airship', 'railway', 'port', 'skijump', 'solar', 'castle', 'gliders', 'plumes', 'oilrig', 'excavator', 'chairlift', 'regatta', 'waterfall', 'balloons', 'artillery', 'airwar', 'nightwar', 'flares', 'convoy', 'warships', 'medevac', 'paradrop', 'landing'];
+const SHOWPIECES = ['carrier', 'dam', 'plant', 'refinery', 'rocket', 'wreck', 'turbines', 'telescope', 'freighter', 'airship', 'railway', 'port', 'skijump', 'solar', 'castle', 'gliders', 'plumes', 'oilrig', 'excavator', 'chairlift', 'regatta', 'waterfall', 'balloons', 'artillery', 'airwar', 'nightwar', 'flares', 'convoy', 'warships', 'medevac', 'paradrop', 'landing', 'mlrs'];
 const horizon = { list: [] };
 // The winner's flypast as a round ends: four of its fighters in a diamond, low over the battlefield from beyond its own
 // edge across to the enemy's and away, trailing smoke in its colours over the fighting. The client's own, from the
@@ -5416,6 +5485,7 @@ function frameBody(now) {
   drawMedevac(eye, dt);
   drawParadrop(eye, dt);
   drawLanding(eye, dt);
+  drawMlrs(eye, dt);
   pm('showpieces');
   const others = [];
   for (const p of G.remote.values()) {
@@ -8260,6 +8330,9 @@ window.BF = { get governor() { return gov; }, rigs: charRigs, killcam: { ring: k
   // medevac: false hides the field hospitals and their helicopters; medevacT = s flies them as at that moment; medevacGo =
   // true flies every slot (else as often as the side's losses call for); medevacAt() is where each is and where it stands
   medevacAt() { const e = G.camEye || [0, 0, 0]; return med.S.map((S, i) => S && { team: S.team, pad: { x: Math.round(S.pad.x), y: Math.round(S.pad.y), z: Math.round(S.pad.z) }, lz: { x: Math.round(S.lz.x), y: Math.round(S.lz.y), z: Math.round(S.lz.z) }, heli: { x: Math.round(med.o[i].x), y: Math.round(med.o[i].y), z: Math.round(med.o[i].z), stage: med.o[i].stage }, lost: medLost(S.team), rate: +medevacRate(medLost(S.team), G.startTickets).toFixed(2), sortie: Math.round(sortieTime(S)), dist: Math.round(Math.hypot(S.lz.x - e[0], S.lz.z - e[2])) }); },
+  // mlrs: false stops the rocket artillery; mlrsT = s plays it as at that moment; mlrsGo = true fires every salvo (else
+  // as the score has it); mlrsAt() is where each side's launchers stand and its next salvo
+  mlrsAt() { const e = G.camEye || [0, 0, 0], t = window.BF?.mlrsT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE; return rkt.S.map((S) => S && { team: S.team, x: Math.round(S.x), z: Math.round(S.z), dist: Math.round(Math.hypot(S.x - e[0], S.z - e[2])), next: Math.round(MLRS.every - ((t - S.team * MLRS.every / 2) % MLRS.every + MLRS.every) % MLRS.every) }); },
   // landing: false stops the archipelago's amphibious landings; landingT = s plays them as at that moment; landingGo =
   // true sends every wave (else as the score has it); landingAt() is where each side lands and its wave under way
   landingAt() { const e = G.camEye || [0, 0, 0], t = window.BF?.landingT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE; return surf.S.map((S) => { if (!S) return null; const n = Math.floor((t - S.team * LANDING.every / 2) / LANDING.every), tau = t - waveStart(S.team, n), o = craftAt(S, 1, tau, {}); return { team: S.team, island: [Math.round(S.cx), Math.round(S.cz)], beach: [Math.round(S.boats[1].bx), Math.round(S.boats[1].z)], dist: Math.round(Math.hypot(S.boats[1].bx - e[0], S.boats[1].z - e[2])), n, tau: Math.round(tau), wave: Math.round(waveTime(S)), craft: o && { x: Math.round(o.x), stage: o.stage } }; }); },

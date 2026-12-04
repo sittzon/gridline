@@ -1995,6 +1995,23 @@ export function muzzleOf(A, k, out = [0, 0, 0, 0, 0, 0]) {
 export const WS_PAINT = [[0.23, 0.25, 0.28], [0.28, 0.265, 0.24]];
 export const WS_TURRETS = [[0, 7.6, -36, 0], [0, 5.6, 47, Math.PI]];   // (x, y, z, rest yaw: each turret's place on the hull)
 const WS_BOOT = [0.3, 0.1, 0.08], WS_DARK = [0.06, 0.07, 0.08], wsM = mat4.create();
+// a rocket-artillery launcher (main.js drawMlrs): a six-wheeled truck, its cab, and the launcher on the rear deck - a
+// pod of rockets raised to `elev` toward the enemy (its pivot at the back, its face toward local -Z). Primitives only:
+// it's never nearer than ~200 m
+const mlM = mat4.create(), mlP = mat4.create(), mlW = mat4.create(), ML_DARK = [0.08, 0.08, 0.08];
+export function writeMlrs(w, u, yaw, team, elev, lod) {
+  const col = TEAM_PAINT[team] || TEAM_PAINT[0];
+  mat4.compose(mlM, u.x, u.y, u.z, yaw, 0, 0, 1, 1, 1);
+  w.box(mlM, 0, 1.0, 0, 2.4, 0.4, 8.4, ML_DARK, MAT.METAL);   // the chassis
+  w.box(mlM, 0, 1.95, -3.05, 2.5, 1.5, 2.1, col, MAT.ARMOR);   // the cab
+  w.box(mlM, 0, 2.25, -4.11, 2.2, 0.55, 0.04, ML_DARK, MAT.GLASS);
+  w.box(mlM, 0, 1.45, 1.4, 2.3, 0.5, 4.6, col, MAT.ARMOR);   // the deck and turntable
+  if (lod < 2) for (const z of [-3.0, 1.0, 2.6]) for (const sx of [-1, 1]) { joint(mlW, mlM, sx * 1.1, 0.55, z, Math.PI / 2, 0, 0); w.box(mlW, 0, 0, 0, 1.1, 1.1, 0.45, ML_DARK, MAT.RUBBER, CYL); }
+  joint(mlP, mlM, 0, 1.75, 3.2, 0, elev, 0);   // the pod, on its pivot at the back
+  w.box(mlP, 0, 0.6, -2.1, 2.3, 1.2, 4.3, col, MAT.ARMOR);
+  w.box(mlP, 0, 0.6, -4.27, 2.1, 1.0, 0.04, ML_DARK, MAT.METAL);   // its face: the tubes' mouths
+  if (lod < 2) w.box(mlP, 0, -0.1, -1.0, 0.5, 0.5, 1.2, ML_DARK, MAT.METAL);   // the ram under it
+}
 // a landing craft (main.js drawLanding): an 11 m plywood-and-steel boat, open well, armoured ramp at the bow hinged at
 // its foot (o.ramp 0 up .. 1 down, lying out over the sand), the coxswain's station aft; its origin the waterline
 // amidships, its bow local -Z. Primitives only: it's never nearer than ~100 m

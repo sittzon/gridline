@@ -460,6 +460,14 @@ export class Effects {
   colourSmoke(x, y, z, col) {
     this.spawn({ x, y, z, vx: rnd(-0.5, 0.5), vy: rnd(-0.6, 0.2), vz: rnd(-0.5, 0.5), type: P_TYPE.SMOKE, s0: rnd(1.6, 2.4), s1: rnd(9, 13), life: rnd(7, 10), c0: col, c1: [col[0] * 0.8 + 0.15, col[1] * 0.8 + 0.15, col[2] * 0.8 + 0.15], a: 0.85, drag: 0.8, fadeIn: 0.03 });
   }
+  // rocket artillery (main.js drawMlrs): a rocket's motor burning, laid again every frame (life: a frame's), and the
+  // smoke trail it leaves - puffs drawn out along its way, spreading and hanging in the air a while
+  mlrsHead(x, y, z, life, k = 1) {
+    this.spawn({ x, y, z, type: P_TYPE.GLOW, add: 1, s0: 2.2 * k, s1: 2.2 * k, life, c0: [14, 7, 2], a: 1 });
+  }
+  mlrsTrail(x, y, z, vx, vy, vz, k = 1) {   // (k: how much longer each puff, laid that much further apart - a lower effect level thins it evenly: dropped at random, its ribbon fell into dashes)
+    this.spawn({ keep: true, x, y, z, vx: vx * 0.04 + rnd(-0.4, 0.4), vy: vy * 0.04 + rnd(-0.2, 0.5), vz: vz * 0.04 + rnd(-0.4, 0.4), type: P_TYPE.SMOKE, s0: rnd(2.6, 3.4), s1: rnd(9, 13), stretch: 4 * k, life: rnd(5, 7), c0: [0.62, 0.6, 0.57], c1: [0.78, 0.78, 0.77], a: 0.5, drag: 0.5, fadeIn: 0.02 });   // (stretch: drawn 8 m long along the rocket's way, one every ~6 m, so they run together)
+  }
   // a smoke grenade popped to mark a landing zone (main.js drawMedevac): thick green smoke welling up and drifting off
   // with the wind (wx, wz)
   markerSmoke(x, y, z, wx, wz) {

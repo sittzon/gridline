@@ -1456,6 +1456,20 @@ export class Audio extends AudioCore {
   }
   // the desert's rocket lifting off (main.js drawRocket): a long low rumble swelling as it climbs, the roar over it and the
   // crackle of the exhaust, all arriving as late as sound takes to cover the distance
+  // a rocket-artillery rocket leaving its pod (main.js drawMlrs): the motor's roar tearing off, a thump under it - a
+  // ripple of them one after another; played when the sound arrives (the caller waits), the air taking the top off but
+  // keeping it over ~250 Hz so any speaker plays it
+  rocketRipple(pos, dist) {
+    if (!this._live() || !this.brown) return;
+    const ctx = this.ctx, t = ctx.currentTime;
+    const { out, pan } = this._voiceOut(150);
+    if (pan.positionX) { pan.positionX.value = pos[0]; pan.positionY.value = pos[1]; pan.positionZ.value = pos[2]; } else pan.setPosition(pos[0], pos[1], pos[2]);
+    const air = ctx.createBiquadFilter(); air.type = 'lowpass'; air.frequency.value = Math.max(800, 6000 * Math.exp(-dist / 900)); air.connect(out);
+    out.gain.value = 1.8;
+    this._noise(air, t, 1.4, { type: 'bandpass', freq: 1100, q: 0.7, gain: 1.2, attack: 0.02, decay: 1.4, sweepTo: 420 });   // the roar tearing away
+    this._noise(air, t, 0.5, { type: 'lowpass', freq: 220, gain: 0.9, attack: 0.005, decay: 0.5, buffer: this.brown });     // the thump
+    setTimeout(() => out.disconnect(), 2500);
+  }
   rocketLaunch(pos, dist) {
     if (!this._live() || !this.brown) return;
     const ctx = this.ctx, t = ctx.currentTime + dist / 343, D = 30;
