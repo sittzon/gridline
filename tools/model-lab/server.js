@@ -29,6 +29,7 @@ import { TICK_RATE } from '../../shared/constants.js';
 import { runChecks } from './checks.js';
 import { readModels } from '../blender/model-packs.js';
 import { measureAsset } from './measure.js';
+import { clipError } from '../mocap/retarget.js';
 
 const MOCAP_FILES = new Set(['retarget.js', 'linalg.js']), MOCAP_TAKE = /^take-\d{8}-\d{6}\.3d\.json$/;
 const ROOT = fileURLToPath(new URL('../..', import.meta.url)), HERE = fileURLToPath(new URL('.', import.meta.url)), OUT = NOTES_OUT;   // (notes.js: out/, or MODEL_LAB_OUT)
@@ -138,9 +139,8 @@ export async function createLab({ port = 8094, level = 'map:opus-crossing', log 
     if (name === 'mocap-clip') {
       if (!/^application\/json/.test(req.headers['content-type'] || '')) return sendJson(res, 415, { ok: false, error: 'JSON only' }, HEADERS);
       const c = JSON.parse((await body(req, 16 << 20)).toString('utf8') || '{}');
-      if (!/^[a-z][a-z0-9_]{1,39}$/.test(c.name || '')) return sendJson(res, 400, { ok: false, error: 'a clip name is lower-case letters, digits and _' }, HEADERS);
-      if (!Array.isArray(c.bones) || !Array.isArray(c.data) || c.data.length < 2 || !c.data.every((f) => Array.isArray(f) && f.length === c.bones.length && f.every((v) => Array.isArray(v) && v.length === 7 && v.every(Number.isFinite)))) return sendJson(res, 400, { ok: false, error: 'not a clip' }, HEADERS);
-      if (c.ground != null && !['plant', 'lift', 'lie', 'dead', 'none'].includes(c.ground)) return sendJson(res, 400, { ok: false, error: 'bad ground mode' }, HEADERS);
+      const bad = clipError(c);
+      if (bad) return sendJson(res, 400, { ok: false, error: bad }, HEADERS);
       await mkdir(MOCAP_CLIPS, { recursive: true });
       const file = join(MOCAP_CLIPS, `${c.name}.json`), was = existsSync(file);
       await writeFile(file, JSON.stringify(c));

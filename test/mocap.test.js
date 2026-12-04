@@ -233,7 +233,7 @@ test('mocap: retargeting holds a bone when its landmark is missing, and rides ou
 });
 
 // ----- a take cut to a clip for the character build (phase 3) -----
-import { cutClip, clipFile, travelSpeed, BODY_BONE } from '../tools/mocap/retarget.js';
+import { cutClip, clipFile, travelSpeed, BODY_BONE, clipError, bridgeFrames, frameQuality, worldOfClip } from '../tools/mocap/retarget.js';
 
 test('mocap: a stretch of a take cut to a loop runs from its last frame into its first', () => {
   const def = CHAR.classes.rifleman, nb = def.bones.length, solved = synthSolved(200);
@@ -255,8 +255,8 @@ test('mocap: a stretch of a take cut to a loop runs from its last frame into its
 });
 
 test('mocap: the model lab writes a clip for the build and refuses what isn\'t one', async () => {
-  // (the route's checks, run as the lab's server runs them: tools/model-lab/server.js `mocap-clip`)
-  const ok = (c) => /^[a-z][a-z0-9_]{1,39}$/.test(c.name || '') && Array.isArray(c.bones) && Array.isArray(c.data) && c.data.length >= 2 && c.data.every((f) => Array.isArray(f) && f.length === c.bones.length && f.every((v) => Array.isArray(v) && v.length === 7 && v.every(Number.isFinite)));
+  // (the route's checks, as the lab's and the desk's servers run them: retarget.js clipError)
+  const ok = (c) => clipError(c) === null;
   const def = CHAR.classes.rifleman, full = retarget(def, synthSolved(60)), f = clipFile(def, cutClip(full, def.bones.length, 0, 30), { name: 'death_fwd' });
   assert.ok(ok(f));
   assert.ok(!ok({ ...f, name: '../x' }) && !ok({ ...f, name: 'Death' }) && !ok({ ...f, data: [f.data[0]] }) && !ok({ ...f, data: [[[0, 0, 0, NaN, 0, 0, 0]], ...f.data.slice(1)] }));
@@ -469,4 +469,77 @@ test('mocap: smoothing that follows each joint\'s speed beats a fixed cut-off', 
   const take = synthTake({ cams: 3, seconds: 10, seed: 2, noise: 6 }), calib = calibrate(take, { offsets: false });
   const fixed = against(take, solveTake(take, calib, { smooth: 8 })), adaptive = against(take, solveTake(take, calib));
   assert.ok(adaptive.err < fixed.err * 0.97, `median error ${fixed.err} (8 Hz) -> ${adaptive.err} (following speed)`);
+});
+
+// ----- the desk's Clip step: frames picked, left out and bridged; the soldier drawn over the performer -----
+test('mocap: frames left out of a clip are bridged from the kept frames either side', () => {
+  const def = CHAR.classes.rifleman, nb = def.bones.length, full = retarget(def, synthSolved(60)), S = nb * 7;
+  const b = bridgeFrames(full, nb, [20, 21, 22, 0, 1, 59]);
+  assert.equal(b.data.length, full.data.length);
+  assert.deepEqual([...b.data.subarray(10 * S, 20 * S)], [...full.data.subarray(10 * S, 20 * S)], 'kept frames as they were');
+  const pel = def.bones.findIndex((x) => x.name === 'pelvis'), at = (c, f, k) => c.data[f * S + pel * 7 + k];
+  for (const k of [0, 1, 2]) {   // the pelvis's place straight between frame 19 and 23
+    for (const [f, w] of [[20, 0.25], [21, 0.5], [22, 0.75]]) assert.ok(Math.abs(at(b, f, k) - (at(full, 19, k) + (at(full, 23, k) - at(full, 19, k)) * w)) < 1e-5);
+  }
+  const near = (x, y) => x.every((v, i) => Math.abs(v - y[i]) < 1e-5);
+  assert.ok(near(b.data.subarray(0, S), full.data.subarray(2 * S, 3 * S)), 'a run at the start holds the first kept frame');
+  assert.ok(near(b.data.subarray(59 * S, 60 * S), full.data.subarray(58 * S, 59 * S)), 'and at the end the last');
+  for (let i = 0; i < b.data.length; i += 7) assert.ok(Math.abs(Math.hypot(b.data[i + 3], b.data[i + 4], b.data[i + 5], b.data[i + 6]) - 1) < 1e-4, 'turns stay unit');
+  assert.equal(full.data[20 * S + 3], retarget(def, synthSolved(60)).data[20 * S + 3], 'the clip given is left alone');
+});
+
+test('mocap: a glitch frame and a frame with the body unseen are flagged', () => {
+  const def = CHAR.classes.rifleman, solved = synthSolved(90);
+  const f40 = solved.frames[40].joints;   // the arms thrown up for a frame
+  for (const [w, s] of [[15, 11], [16, 12], [13, 11], [14, 12]]) f40[w] = add(f40[s], [0, 0.6, 0]);
+  solved.frames[60].joints = solved.frames[60].joints.map((p, j) => (j > 24 ? null : p));   // the legs unseen
+  const q = frameQuality(solved, retarget(def, solved), def);
+  assert.equal(q.length, 90);
+  assert.ok(q[40].step > 30, `glitch: ${q[40].step.toFixed(1)}°`);
+  assert.ok(q[30].step < 15 && q[30].found === 1, `a plain frame: ${q[30].step.toFixed(1)}°`);
+  assert.ok(q[60].found < 0.75, `legs unseen: ${q[60].found}`);
+});
+
+test('mocap: the soldier is drawn over the performer, in place or not', () => {
+  const def = CHAR.classes.medic, solved = synthSolved(120), th = 1.1, c = Math.cos(th), s = Math.sin(th);
+  for (const f of solved.frames) f.joints = f.joints.map((p) => (p ? [c * p[0] - s * p[2] + 0.7, p[1], s * p[0] + c * p[2] - 1.3] : null));   // (off the origin, turned)
+  for (const inPlace of [false, true]) {
+    const clip = retarget(def, solved, { inPlace, plant: false }), roots = worldOfClip(solved, clip, { inPlace });
+    let worst = 0;
+    for (let f = 0; f < 120; f += 9) {
+      const W = posed(def, clip, f), R = roots[f];
+      const h = scale(add(at(W, def, 'thigh_l'), at(W, def, 'thigh_r')), 0.5), w = [R[0] * h[0] + R[8] * h[2] + R[12], h[1], R[2] * h[0] + R[10] * h[2] + R[14]];
+      const p = scale(add(solved.frames[f].joints[23], solved.frames[f].joints[24]), 0.5);
+      worst = Math.max(worst, Math.hypot(w[0] - p[0], w[2] - p[2]));
+    }
+    assert.ok(worst < 0.12, `${inPlace ? 'in place' : 'travelling'}: hips ${worst.toFixed(3)} m off the performer's along the ground`);
+  }
+});
+
+test('mocap: the desk serves the soldiers and a take in 3D, and writes a clip for the build', async () => {
+  const take = synthTake({ cams: 3, seconds: 4, seed: 5 }), calib = calibrate(take, { offsets: false });
+  const dir = await mkdtemp(join(tmpdir(), 'mocap-')), clips = join(dir, 'clips');
+  const m = await createMocap({ port: 0, linkPort: 18452, stateDir: dir, clipsDir: clips, log: () => {} });
+  try {
+    const post = (path, body) => get(m.port, path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    assert.equal((await fetch(`http://127.0.0.1:${m.port}/models/characters.json`)).status, 200);
+    assert.equal((await fetch(`http://127.0.0.1:${m.port}/models/rifleman_albedo_1k.webp`)).status, 200);
+    for (const bad of ['/models/../server.js', '/models/models.json', '/models/%2e%2e/package.json']) assert.equal((await fetch(`http://127.0.0.1:${m.port}${bad}`)).status, 404, bad);
+    await post('/api/calib', { calib });
+    const r = await (await post('/api/take', take)).json();
+    assert.ok((await (await get(m.port, '/api/takes')).json())[0].has3d);
+    const solved = await (await get(m.port, `/api/take3d?name=${r.name}`)).json();
+    assert.ok(solved.frames.length > 60);
+    assert.equal((await get(m.port, '/api/take3d?name=../calib.json')).status, 400);
+    const def = CHAR.classes.rifleman, file = clipFile(def, cutClip(retarget(def, synthSolved(40)), def.bones.length, 2, 30), { name: 'mocap_test' });
+    assert.equal((await post('/api/clip', { ...file, name: '../evil' })).status, 400);
+    const w = await (await post('/api/clip', file)).json();
+    assert.ok(w.ok && !w.replaced, JSON.stringify(w));
+    assert.ok((await (await post('/api/clip', file)).json()).replaced);
+    const { readFile: rf } = await import('node:fs/promises');
+    assert.equal(JSON.parse(await rf(join(clips, 'mocap_test.json'), 'utf8')).data.length, 29);
+  } finally {
+    await m.close();
+    await rm(dir, { recursive: true, force: true });
+  }
 });

@@ -84,6 +84,10 @@ export function restOf(def) {
 // off them; any other landmark missing from a frame stays missing, and the bones it moves hold their last pose relative
 // to their parents (filling it with where it last was in space dragged a thigh after the hips as they moved on)
 export function characterSpace(solved) {
+  const F = trunkFilled(solved), { c, s, o } = turnOf(F);
+  return F.map((f) => f.map((p) => (p ? [c * (p[0] - o[0]) + s * (p[2] - o[2]), p[1], -s * (p[0] - o[0]) + c * (p[2] - o[2])] : null)));
+}
+function trunkFilled(solved) {
   const F = solved.frames.map((f) => f.joints.map((p) => (p ? [...p] : null)));
   for (const j of [11, 12, 23, 24]) {
     let last = null;
@@ -91,15 +95,29 @@ export function characterSpace(solved) {
     last = null;
     for (let i = F.length - 1; i >= 0; i--) { if (F[i][j]) last = F[i][j]; else if (last) F[i][j] = [...last]; }
   }
+  return F;
+}
+// the turn and shift characterSpace puts the take through: x' = c dx + s dz, z' = -s dx + c dz about o (y kept)
+function turnOf(F) {
   const ok = F.filter((f) => f[23] && f[24] && f[11] && f[12]);
   if (!ok.length) throw new Error('The take never has the hips and shoulders in 3D.');
   // facing at the start (the first second): left-right from the hips, forward = left x up
   let lr = [0, 0, 0];
   for (const f of ok.slice(0, 30)) lr = add(lr, sub(f[23], f[24]));
   const fw = unit([-lr[2], 0, lr[0]]);   // (left x up, flat)
-  const th = Math.PI - Math.atan2(fw[0], fw[2]), c = Math.cos(th), s = Math.sin(th);
-  const o = mid(ok[0][23], ok[0][24]);
-  return F.map((f) => f.map((p) => (p ? [c * (p[0] - o[0]) + s * (p[2] - o[2]), p[1], -s * (p[0] - o[0]) + c * (p[2] - o[2])] : null)));
+  const th = Math.PI - Math.atan2(fw[0], fw[2]);
+  return { c: Math.cos(th), s: Math.sin(th), o: mid(ok[0][23], ok[0][24]) };
+}
+// where a retargeted clip's character space lies in the take's world, frame by frame (column-major 4x4s): the turn
+// back, and the pelvis's path put back over the performer's (the clip scales it by the rig's legs, and in place takes
+// the smoothed path away), so the soldier stands over the performer: for drawing the clip on the take
+export function worldOfClip(solved, clip, { inPlace = false } = {}) {
+  const { c, s, o } = turnOf(trunkFilled(solved));
+  const path = smoothPath(characterSpace(solved), solved.rate || 30), k = clip.legScale || 1;
+  return path.map(([px, pz]) => {
+    const sx = inPlace ? px : px * (1 - k), sz = inPlace ? pz : pz * (1 - k);
+    return Float64Array.from([c, 0, s, 0, 0, 1, 0, 0, -s, 0, c, 0, o[0] + c * sx - s * sz, 0, o[2] + s * sx + c * sz, 1]);
+  });
 }
 
 export function retarget(def, solved, { name = 'mocap', inPlace = false, plant = true } = {}) {
@@ -255,6 +273,54 @@ export function cutClip(clip, nb, from, to, { loop = false, blend = 8 } = {}) {
     }
   }
   return { ...clip, frames: n, loop, data: out, from, to, blended: W };
+}
+
+// frames left out of a clip (glitches the solve couldn't hold): each run of them bridged from the kept frame before it
+// to the one after (positions straight between, turns slerped), so the timing stays; a run at either end holds the
+// nearest kept frame. drop: frame numbers. A new clip; the one given is left as it was
+export function bridgeFrames(clip, nb, drop) {
+  const n = clip.frames, gone = new Uint8Array(n), d = clip.data.slice(), S = nb * 7;
+  for (const f of drop || []) if (f >= 0 && f < n) gone[f] = 1;
+  if (gone.every(Boolean)) return { ...clip, data: d };
+  for (let f = 0; f < n; f++) {
+    if (!gone[f]) continue;
+    let e = f; while (e + 1 < n && gone[e + 1]) e++;
+    const a = f - 1, b = e + 1 < n ? e + 1 : -1;
+    for (let g = f; g <= e; g++) {
+      const w = a < 0 ? 1 : b < 0 ? 0 : (g - a) / (b - a), A = (a < 0 ? b : a) * S, B = (b < 0 ? a : b) * S;
+      for (let i = 0; i < nb; i++) {
+        const o = g * S + i * 7, x = A + i * 7, y = B + i * 7;
+        for (let k = 0; k < 3; k++) d[o + k] = clip.data[x + k] + (clip.data[y + k] - clip.data[x + k]) * w;
+        d.set(slerp([clip.data[x + 3], clip.data[x + 4], clip.data[x + 5], clip.data[x + 6]], [clip.data[y + 3], clip.data[y + 4], clip.data[y + 5], clip.data[y + 6]], w), o + 3);
+      }
+    }
+    f = e;
+  }
+  return { ...clip, data: d };
+}
+
+// how sound each frame of a take is, to pick frames by: the share of the body's landmarks found in 3D, and the
+// largest turn any body bone of the retargeted clip makes into the frame (degrees; a glitch shows as a spike)
+const BODY_LM = [0, 7, 8, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28];
+export function frameQuality(solved, clip, def) {
+  const nb = def.bones.length, body = def.bones.map((b, i) => (BODY_BONE(b.name) ? i : -1)).filter((i) => i >= 0), d = clip.data;
+  return solved.frames.map((f, fi) => {
+    let step = 0;
+    if (fi > 0) for (const i of body) {
+      const a = (fi * nb + i) * 7 + 3, b = a - nb * 7;
+      const c = Math.abs(d[a] * d[b] + d[a + 1] * d[b + 1] + d[a + 2] * d[b + 2] + d[a + 3] * d[b + 3]);
+      step = Math.max(step, 2 * Math.acos(Math.min(1, c)));
+    }
+    return { found: BODY_LM.filter((j) => f.joints[j]).length / BODY_LM.length, step: (step * 180) / Math.PI };
+  });
+}
+
+// a clip file as the build reads it, checked (the lab's and the desk's servers write them): an error, or null
+export function clipError(c) {
+  if (!/^[a-z][a-z0-9_]{1,39}$/.test(c?.name || '')) return 'a clip name is lower-case letters, digits and _';
+  if (!Array.isArray(c.bones) || !Array.isArray(c.data) || c.data.length < 2 || !c.data.every((f) => Array.isArray(f) && f.length === c.bones.length && f.every((v) => Array.isArray(v) && v.length === 7 && v.every(Number.isFinite)))) return 'not a clip';
+  if (c.ground != null && !['plant', 'lift', 'lie', 'dead', 'none'].includes(c.ground)) return 'bad ground mode';
+  return null;
 }
 
 // the fingers and the face stay at rest in a captured clip: only the body's bones go in the file

@@ -10,6 +10,7 @@ import { camsFor, liveJoints } from './triangulate.js';
 import { camsOf } from './calib.js';
 import { TakeRecorder, upload } from './recorder.js';
 import { refineTake } from './refine.js';
+import { createClipper } from './clipper.js';
 
 const $ = (id) => document.getElementById(id);
 const HDR = { 'X-Mocap': '1' };
@@ -303,7 +304,7 @@ const esc = (x) => String(x).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
 try { $('height').value = localStorage.getItem('gl.mocap.height') || 175; } catch { /* default */ }
 $('height').onchange = () => { try { localStorage.setItem('gl.mocap.height', $('height').value); } catch { /* not kept */ } };
 
-async function fillTakes() {
+let fillTakes = async function () {
   try {
     const list = await api('api/takes'), sel = $('takeSel'), keep = sel.value;
     // the takes with their cameras' videos (and not refined already), to refine
@@ -463,7 +464,10 @@ function kAt(c, T) {
 }
 
 // the 3D view: live when calibrated cameras are sending, else the last calibration's take over and over
+let clipper = null;   // (the Clip step: made once the page's helpers are in place, below)
 function draw3d() {
+  if (clipper?.frame()) { view.draw(); clipper.drawSoldier(); return; }   // a clip open: its take, its soldier, its timeline
+  view.color = '#f2c14e';
   let mode = 'not calibrated';
   view.joints = null;
   const live = [];
@@ -526,6 +530,44 @@ function drawChart() {
     ctx.stroke();
   }
 }
+
+// ----- the panes: drag a gutter to resize (the sidebar, cameras | 3D, the sync chart, the timeline); double-click for the
+// default; kept in gl.mocap.panes. Each one sets a CSS variable on the page, in px or a share
+const PANES = {
+  gSide: { v: '--side', unit: 'px', def: 272, at: (e) => e.clientX, min: 200, max: () => innerWidth * 0.5 },
+  gSplit: { v: '--split', unit: '%', def: 50, at: (e, m) => ((e.clientX - m.left) / m.width) * 100, min: 15, max: () => 85, narrow: { v: '--splitVk', unit: '', def: 0.5, at: (e, m, ch) => (e.clientY - m.top) / Math.max(1, m.height - ch), min: 0.15, max: () => 0.85 } },
+  gChart: { v: '--chart', unit: 'px', def: 150, at: (e, m) => m.bottom - e.clientY, min: 40, max: () => innerHeight * 0.6 },
+  gTl: { v: '--tl', unit: 'px', def: 62, at: (e) => $('tl').getBoundingClientRect().bottom - e.clientY - 8, min: 30, max: () => innerHeight * 0.5 },
+};
+const narrow = matchMedia('(max-width: 1100px)');
+let paneVals = {};
+try { paneVals = JSON.parse(localStorage.getItem('gl.mocap.panes') || '{}'); } catch { /* defaults */ }
+const setPane = (p, x) => { if (x == null) document.documentElement.style.removeProperty(p.v); else document.documentElement.style.setProperty(p.v, x + p.unit); };
+for (const g of Object.values(PANES)) for (const p of [g, g.narrow].filter(Boolean)) setPane(p, paneVals[p.v]);
+for (const [id, g] of Object.entries(PANES)) {
+  const el = $(id);
+  const pane = () => (narrow.matches && g.narrow) || g;
+  el.addEventListener('pointerdown', (e) => {
+    e.preventDefault(); el.setPointerCapture(e.pointerId); el.classList.add('drag'); document.body.classList.add('dragging');
+    const move = (ev) => {
+      const p = pane(), m = document.querySelector('main').getBoundingClientRect(), ch = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--chart')) || (narrow.matches ? 130 : 150);
+      const x = Math.max(p.min, Math.min(p.max(), p.at(ev, m, ch)));
+      paneVals[p.v] = Math.round(x * 1000) / 1000; setPane(p, paneVals[p.v]);
+    };
+    const up = () => {
+      el.removeEventListener('pointermove', move); el.removeEventListener('pointerup', up); el.removeEventListener('pointercancel', up);
+      el.classList.remove('drag'); document.body.classList.remove('dragging');
+      try { localStorage.setItem('gl.mocap.panes', JSON.stringify(paneVals)); } catch { /* not kept */ }
+    };
+    el.addEventListener('pointermove', move); el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
+  });
+  el.addEventListener('dblclick', () => { const p = pane(); delete paneVals[p.v]; setPane(p, null); try { localStorage.setItem('gl.mocap.panes', JSON.stringify(paneVals)); } catch { /* */ } });
+}
+
+clipper = createClipper({ $, api, view, glCanvas: $('v3gl'), esc,
+  calibCams: () => (calib ? camsOf(calib).map((x, i) => ({ ...x, color: cams.get(x.id)?.color || COLORS[i % COLORS.length] })) : null) });
+const fillAllTakes = fillTakes;
+fillTakes = async () => { await fillAllTakes(); clipper?.fillTakes(); };   // (a take just saved or put in 3D shows in the Clip step's list too)
 
 (function frame() { drawTiles(); drawChart(); draw3d(); requestAnimationFrame(frame); })();
 

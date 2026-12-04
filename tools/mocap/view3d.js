@@ -40,6 +40,7 @@ export class View3D {
     ctx.clearRect(0, 0, W, H);
     const eye = add(this.target, scale([Math.cos(this.pitch) * Math.sin(this.yaw), Math.sin(this.pitch), Math.cos(this.pitch) * Math.cos(this.yaw)], this.dist));
     const fw = unit(sub(this.target, eye)), rt = unit(cross(fw, [0, 1, 0])), up = cross(rt, fw), F = H / (2 * Math.tan(0.45));
+    this.cam = { eye, rt, up, fw, F, W, H };   // (the soldier's GL layer draws from the same camera)
     const P = (p) => { const d = sub(p, eye), z = dot(d, fw); return z > 0.05 ? [W / 2 + (F * dot(d, rt)) / z, H / 2 - (F * dot(d, up)) / z] : null; };
     const line = (a, c) => { const A = P(a), B = P(c); if (A && B) { ctx.beginPath(); ctx.moveTo(A[0], A[1]); ctx.lineTo(B[0], B[1]); ctx.stroke(); } };
     // the floor: 6 x 6 m in half metres, the axes from the origin

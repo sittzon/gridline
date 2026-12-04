@@ -17,18 +17,23 @@ import { networkInterfaces } from 'node:os';
 import { readFile, writeFile, mkdir, readdir, stat, rm, rename } from 'node:fs/promises';
 import { createWriteStream, createReadStream } from 'node:fs';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { join, extname, dirname } from 'node:path';
+import { join, extname, dirname, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { makeCert } from './cert.js';
 import { solveTake } from './triangulate.js';
 import { learnLens, lensMemory } from './calib.js';
+import { clipError } from './retarget.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const OUT = join(HERE, 'out');
+const OUT = join(HERE, 'out'), ROOT = join(HERE, '../..');
+// the game's soldiers, drawn on the 3D view (soldier.js): read from public/models, nothing else of it served
+const MODELS = join(ROOT, 'public/models'), MODEL_FILE = /^(characters\.(json|bin)|[a-z_]+_albedo(_1k)?\.webp)$/;
+// a take cut to a clip for the character build (retarget.js clipFile), as the model lab writes them
+const CLIPS = process.env.MOCAP_CLIPS || join(ROOT, 'tools/blender/mocap');
 const PORT = Number(process.env.PORT || 8096), LINK_PORT = Number(process.env.LINK_PORT || 8448);
 const LONG_POLL_MS = 15000, OFFER_LIFE = 30000, MAX_BODY = 64 * 1024, MAX_TAKE = 256 * 1024 * 1024;
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json' };
-const DESK_FILES = new Set(['desk.html', 'desk.js', 'pose.js', 'clock.js', 'qr.js', 'skeleton.js', 'linalg.js', 'calib.js', 'triangulate.js', 'synth.js', 'view3d.js', 'solve-worker.js', 'recorder.js', 'refine.js', 'fitskel.js']);
+const DESK_FILES = new Set(['desk.html', 'desk.js', 'pose.js', 'clock.js', 'qr.js', 'skeleton.js', 'linalg.js', 'calib.js', 'triangulate.js', 'synth.js', 'view3d.js', 'solve-worker.js', 'recorder.js', 'refine.js', 'fitskel.js', 'retarget.js', 'soldier.js', 'clipper.js']);
 const TAKE_NAME = /^take-\d{8}-\d{6}\.json$/;
 // each camera's own video of a take (recorded on the device while the desk records, uploaded when it stops), to run
 // the heavy pose model over afterwards: out/videos/<rec>--<camera>.<mp4|webm>
@@ -237,7 +242,7 @@ async function readCalib(dir) {
 }
 const rel = (dir) => (dir === OUT ? 'tools/mocap/out' : dir);
 
-async function deskApi(link, dir, req, res, url, log) {
+async function deskApi(link, dir, req, res, url, log, clipsDir = CLIPS) {
   if (req.headers['x-mocap'] !== '1') return json(res, 403, { error: 'forbidden' });
   const p = url.pathname;
   if (p === '/api/video' || p === '/api/videos') {
@@ -317,9 +322,30 @@ async function deskApi(link, dir, req, res, url, log) {
     const list = await Promise.all(names.map(async (n) => {
       let meta = null;
       try { meta = JSON.parse(await readFile(join(dir, 'takes', n.replace(/\.json$/, '.meta.json')), 'utf8')); } catch { /* a take without videos */ }
-      return { name: n, size: (await stat(join(dir, 'takes', n))).size, ...(meta ? { rec: meta.recId, refined: meta.refined, videos: (await videosOf(dir, meta.recId)).length } : {}) };
+      let has3d = true;
+      try { await stat(join(dir, 'takes', n.replace(/\.json$/, '.3d.json'))); } catch { has3d = false; }
+      return { name: n, size: (await stat(join(dir, 'takes', n))).size, has3d, ...(meta ? { rec: meta.recId, refined: meta.refined, videos: (await videosOf(dir, meta.recId)).length } : {}) };
     }));
     return json(res, 200, list.sort((a, b) => (a.name < b.name ? 1 : -1)));
+  }
+  if (req.method === 'GET' && p === '/api/take3d') {   // a take in 3D (written beside it when it was saved or put in 3D again)
+    const n = url.searchParams.get('name') || '';
+    if (!TAKE_NAME.test(n)) return json(res, 400, { error: 'bad name' });
+    let body;
+    try { body = await readFile(join(dir, 'takes', n.replace(/\.json$/, '.3d.json'))); } catch { return json(res, 404, { error: 'not in 3D: calibrate, then put it in 3D' }); }
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...NOSNIFF });
+    return res.end(body);
+  }
+  if (req.method === 'POST' && p === '/api/clip') {   // a stretch of a take as a clip for the build: tools/blender/mocap/<name>.json
+    const c = await readBody(req, 16 << 20), bad = clipError(c);
+    if (bad) return json(res, 400, { ok: false, error: bad });
+    await mkdir(clipsDir, { recursive: true });
+    const file = join(clipsDir, `${c.name}.json`);
+    let was = true;
+    try { await stat(file); } catch { was = false; }
+    await writeFile(file, JSON.stringify(c));
+    log(`mocap: clip ${c.name}, ${c.data.length} frames -> ${file}`);
+    return json(res, 200, { ok: true, file: relative(ROOT, file), replaced: was });
   }
   if (req.method === 'GET' && p === '/api/take') {
     const n = url.searchParams.get('name') || '';
@@ -354,7 +380,7 @@ async function deskApi(link, dir, req, res, url, log) {
 }
 
 // the desk's server on port (0: any free one); resolves { port, url, link, close } once it listens
-export function createMocap({ port = PORT, linkPort = LINK_PORT, stateDir = OUT, log = console.log } = {}) {
+export function createMocap({ port = PORT, linkPort = LINK_PORT, stateDir = OUT, clipsDir = CLIPS, log = console.log } = {}) {
   const link = new Link({ stateDir, port: linkPort, log });
   const server = http.createServer(async (req, res) => {
     try {
@@ -364,7 +390,15 @@ export function createMocap({ port = PORT, linkPort = LINK_PORT, stateDir = OUT,
       const origin = req.headers.origin;
       if (origin && origin !== `http://${host}`) { res.writeHead(403); return res.end(); }
       const url = new URL(req.url, `http://${host}`);
-      if (url.pathname.startsWith('/api/')) return await deskApi(link, stateDir, req, res, url, log);
+      if (url.pathname.startsWith('/api/')) return await deskApi(link, stateDir, req, res, url, log, clipsDir);
+      if (url.pathname.startsWith('/models/')) {
+        const f = url.pathname.slice(8);
+        if (req.method !== 'GET' || !MODEL_FILE.test(f)) { res.writeHead(404); return res.end(); }
+        const body = await readFile(join(MODELS, f)).catch(() => null);
+        if (!body) { res.writeHead(404); return res.end(); }
+        res.writeHead(200, { 'Content-Type': f.endsWith('.json') ? 'application/json' : f.endsWith('.webp') ? 'image/webp' : 'application/octet-stream', 'Cache-Control': 'no-cache', ...NOSNIFF });
+        return res.end(body);
+      }
       const name = url.pathname === '/' ? 'desk.html' : url.pathname.slice(1);
       if (req.method !== 'GET' || !DESK_FILES.has(name)) { res.writeHead(404); return res.end(); }
       await sendFile(res, name);
