@@ -17,6 +17,7 @@ const cams = new Map();   // id -> camera
 let colorN = 0, model = 'full', take = null;
 let calib = null, lastTake = null, replay = null;   // replay: { solved, cams, t0, what }
 const view = new View3D($('v3'));
+const emptyEl = $('empty');
 
 async function api(path, opts = {}) {
   const r = await fetch(path, { cache: 'no-store', ...opts, headers: { ...HDR, ...(opts.headers || {}) } });
@@ -39,9 +40,9 @@ function addCam(id, kind, name) {
   const el = document.createElement('div');
   el.className = 'tile';
   el.innerHTML = `<header><span class="sw" style="background:${c.color}"></span><b></b><span class="dim small">${kind}</span><button title="Remove">×</button></header>
-    <div class="view"><video muted playsinline autoplay></video><canvas></canvas></div><div class="stats"></div>`;
+    <div class="view"><video muted playsinline autoplay></video><canvas></canvas></div><div class="note"></div><div class="stats"></div>`;
   $('tiles').append(el);
-  c.el = el; c.video = el.querySelector('video'); c.canvas = el.querySelector('canvas'); c.statsEl = el.querySelector('.stats');
+  c.el = el; c.video = el.querySelector('video'); c.canvas = el.querySelector('canvas'); c.statsEl = el.querySelector('.stats'); c.noteEl = el.querySelector('.note');
   el.querySelector('b').textContent = name;
   el.querySelector('button').onclick = () => removeCam(c);
   cams.set(id, c);
@@ -53,6 +54,7 @@ function removeCam(c) {
   if (c.runner) c.runner.stop();
   if (c.stream) c.stream.getTracks().forEach((t) => t.stop());
   c.el.remove(); cams.delete(c.id);
+  if (!cams.size) $('tiles').append(emptyEl);
   fillLocal();
 }
 
@@ -158,13 +160,13 @@ $('rec').onclick = async () => {
     take = { version: 1, tool: 'gridline-mocap', started: new Date().toISOString(), deskStart: performance.now(), landmarks: NAMES,
       units: { d: 'ms, this page\'s clock', t: 'ms, the camera\'s own clock', k: 'x, y in 1e-4 of the image, visibility %', wk: 'mm about the hips (MediaPipe world landmarks)' },
       cams: {}, frames: {}, clocks: {} };
-    $('rec').textContent = 'Stop'; $('rec').className = 'rec';
+    $('recLabel').textContent = 'Stop'; $('rec').classList.add('recording');
     return;
   }
   const t = take; take = null;
   t.deskEnd = performance.now();
   for (const c of cams.values()) if (t.cams[c.id]) Object.assign(t.cams[c.id], { info: c.info, clock: c.clock?.best || null });
-  $('rec').textContent = 'Record'; $('rec').className = 'primary'; $('rec').disabled = true;
+  $('recLabel').textContent = 'Record'; $('rec').classList.remove('recording'); $('recState').textContent = ''; $('rec').disabled = true;
   $('takeInfo').textContent = 'Saving…';
   try {
     const r = await api('api/take', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(t) });
@@ -177,6 +179,18 @@ $('rec').onclick = async () => {
   } catch (e) { $('takeInfo').textContent = `Not saved: ${e.message}`; }
   $('rec').disabled = false;
 };
+
+// how far down the body a camera has seen over the last 2 s: the lowest part visible in most frames with someone in
+function coverage(c) {
+  const fr = c.frames.filter((f) => f.k && f.d > performance.now() - 2000);
+  if (fr.length < 10) return null;
+  const parts = [['feet', [27, 28, 29, 30, 31, 32]], ['knees', [25, 26]], ['hips', [23, 24]], ['shoulders', [11, 12]]];
+  for (const [name, js] of parts) {
+    const ok = fr.filter((f) => js.filter((j) => f.k[j * 3 + 2] >= 50).length >= js.length / 2).length;
+    if (ok >= fr.length * 0.6) return { to: name, all: name === 'feet' };
+  }
+  return { to: 'shoulders', all: false };
+}
 
 // ----- calibration -----
 const esc = (x) => String(x).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
@@ -193,30 +207,45 @@ async function fillTakes() {
 }
 fillTakes();
 
-function showCalib(c, how) {
-  calib = c;
-  $('calClear').classList.toggle('hidden', !c || how === 'synthetic');
-  if (!c) { $('calInfo').textContent = 'Not calibrated.'; return; }
-  const rows = c.report?.cams || [];
-  $('calInfo').innerHTML = `<b class="ok">${how === 'synthetic' ? 'Synthetic test' : 'Calibrated'}</b> ${esc(new Date(c.created).toLocaleString())} · ${(c.height * 100).toFixed(0)} cm<br>` +
-    rows.map((r) => `${esc(r.name)}: ${r.fov.toFixed(0)}° wide, ${Math.hypot(r.pos[0], r.pos[2]).toFixed(2)} m out, ${r.pos[1].toFixed(2)} m up · ${r.px.toFixed(1)} px (90%: ${r.px90.toFixed(1)})`).join('<br>');
+// the cameras of a calibration report as a small table
+function camTable(rows) {
+  return `<table><colgroup><col class="c"><col class="n"><col class="n"><col class="n"></colgroup><tr><th>camera</th><th class="num" title="how wide it sees, across">wide</th><th class="num" title="how far from the middle of the floor">away</th><th class="num" title="median pixel error of the fit">px</th></tr>` +
+    rows.map((r, i) => `<tr title="${esc(r.name)}: ${r.fov.toFixed(0)}° wide, ${Math.hypot(r.pos[0], r.pos[2]).toFixed(2)} m out, ${r.pos[1].toFixed(2)} m up; fit ${r.px.toFixed(1)} px median, 90% under ${r.px90.toFixed(1)} px"><td><span class="sw" style="background:${cams.get(r.id)?.color || COLORS[i % COLORS.length]}"></span>${esc(r.name)}</td><td class="num"${r.guessed ? ' title="a guess: this take did not pin the lens down"' : ''}>${r.guessed ? '~' : ''}${r.fov.toFixed(0)}°</td><td class="num">${Math.hypot(r.pos[0], r.pos[2]).toFixed(1)} m</td>` +
+      `<td class="num ${r.px < 4 ? 'ok' : r.px < 10 ? '' : 'bad'}">${r.px.toFixed(1)}</td></tr>`).join('') + '</table>';
 }
+
+function showCalib(c) {
+  calib = c;
+  $('calClear').classList.toggle('hidden', !c);
+  $('stepCal').classList.toggle('done', !!c);
+  $('calState').textContent = c ? `${Object.keys(c.cams).length} cameras · ${new Date(c.created).toLocaleDateString()}` : 'not yet';
+  $('calInfo').innerHTML = c ? camTable(c.report?.cams || []) : '';
+}
+
+function busy(text) { $('calBusy').textContent = text || ''; $('calBusy').classList.toggle('hidden', !text); }
 
 function runSolve(msg, done) {
   const w = new Worker('solve-worker.js', { type: 'module' });
   $('calBtn').disabled = $('synthBtn').disabled = true;
   $('calLog').textContent = '';
+  busy('Working…');
   const lines = [];
+  const show = (all) => { $('calLog').textContent = lines.filter((l) => !/^  bundle/.test(l)).concat(all ? [] : lines.filter((l) => /^  bundle/.test(l)).slice(-1)).join('\n'); };
+  const end = (err) => { w.terminate(); $('calBtn').disabled = $('synthBtn').disabled = false; if (err) { busy(''); $('calBusy').classList.remove('hidden'); $('calBusy').innerHTML = `<span class="bad">${esc(err)}</span>`; $('logBox').open = true; } };
   w.onmessage = (e) => {
     const m = e.data;
-    if (m.log) { lines.push(...m.log.split('\n')); $('calLog').textContent = lines.filter((l) => !/^  bundle/.test(l)).concat(lines.filter((l) => /^  bundle/.test(l)).slice(-1)).join('\n'); return; }
-    w.terminate();
-    $('calBtn').disabled = $('synthBtn').disabled = false;
-    if (m.error) { $('calLog').textContent += `\n${m.error}`; return; }
-    $('calLog').textContent = lines.filter((l) => !/^  bundle/.test(l)).join('\n');
+    if (m.log) {
+      lines.push(...m.log.split('\n')); show(false);
+      const last = lines[lines.length - 1];
+      busy(/^  bundle/.test(last) ? 'Fitting the cameras…' : /triangulating/.test(last) ? 'Putting the take in 3D…' : 'Working…');
+      return;
+    }
+    show(true);
+    if (m.error) return end(m.error);
+    end(); busy('');
     done(m);
   };
-  w.onerror = (e) => { $('calLog').textContent += `\n${e.message}`; w.terminate(); $('calBtn').disabled = $('synthBtn').disabled = false; };
+  w.onerror = (e) => end(e.message);
   w.postMessage(msg);
 }
 
@@ -227,27 +256,26 @@ function startReplay(solved, c, what) {
 $('calBtn').onclick = async () => {
   const height = (+$('height').value || 175) / 100, name = $('takeSel').value;
   let t = lastTake;
-  if (name) { $('calLog').textContent = 'Loading the take…'; t = await api(`api/take?name=${encodeURIComponent(name)}`).catch((e) => { $('calLog').textContent = e.message; return null; }); }
-  if (!t) { $('calLog').textContent = 'Record a take first (walk round in view of every camera for 20-30 s), or pick a saved one.'; return; }
+  if (name) { busy('Loading the take…'); t = await api(`api/take?name=${encodeURIComponent(name)}`).catch((e) => { busy(e.message); return null; }); }
+  if (!t) { busy('Record a take first - walk round in view of every camera for 20-30 s - or pick a saved one.'); return; }
   runSolve({ take: t, height }, async (m) => {
     try { await api('api/calib', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ calib: m.calib }) }); }
-    catch (e) { $('calLog').textContent += `\nNot saved: ${e.message}`; }
-    showCalib(m.calib, 'real');
+    catch (e) { busy(`Not saved: ${e.message}`); }
+    showCalib(m.calib);
     startReplay(m.solved, m.calib, 'the calibration take');
   });
 };
 $('synthBtn').onclick = () => runSolve({ synthetic: true, height: (+$('height').value || 175) / 100 }, (m) => {
-  $('calInfo').innerHTML = '';
-  showCalib(calib, calib ? 'real' : null);
-  const r = m.calib.report.cams.map((x) => `${x.name}: f ${x.f.toFixed(0)} px, ${x.px.toFixed(1)} px median`).join('\n');
-  $('calLog').textContent += `\nSynthetic test done (not kept as the calibration):\n${r}`;
+  const px = m.calib.report.cams.map((x) => x.px.toFixed(1)).join(' / ');
+  $('calBusy').classList.remove('hidden');
+  $('calBusy').innerHTML = `<span class="ok">Synthetic test passed</span>: 3 virtual cameras fitted to ${px} px, replaying in 3D. ${calib ? 'Your calibration is unchanged.' : ''}`;
   startReplay(m.solved, m.calib, 'the synthetic take');
 });
 $('calClear').onclick = async () => {
   await api('api/calib', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ calib: null }) }).catch(() => {});
-  showCalib(null); replay = null;
+  showCalib(null); replay = null; busy('');
 };
-api('api/calib').then((c) => { if (c) showCalib(c, 'real'); else showCalib(null); }).catch(() => showCalib(null));
+api('api/calib').then((c) => showCalib(c || null)).catch(() => showCalib(null));
 
 // a camera's keypoints at desk time T, between the frames either side of it
 function kAt(c, T) {
@@ -342,19 +370,37 @@ setInterval(() => {
     ];
     if (performance.now() - c.lastMsg > 3000) lines.unshift(c.kind === 'phone' ? 'LOST: is the phone page still open?' : 'no frames');
     c.statsEl.textContent = lines.join('\n');
+    // what it sees of the body, and its lens (and whether that's the lens it was calibrated with)
+    const seen = coverage(c), lens = c.info?.cam?.label || '', was = calib?.cams[c.id]?.lens;
+    const notes = [];
+    if (seen) notes.push(seen.all ? `<span class="ok">sees all of you</span>` : `<span class="bad">sees head to ${seen.to} only</span> - step back, or move it further off`);
+    if (lens) notes.push(`lens: ${esc(lens)}${/dual|triple|ultra|dubbel|trippel|ultravid/i.test(lens) ? ' <span class="bad" title="A multi-lens or ultra-wide camera bends straight lines and may switch lens on its own: pick the plain back camera on the phone">(pick the plain back camera)</span>' : ''}`);
+    if (was && lens && was !== lens) notes.push(`<span class="bad">lens changed since calibrating (was ${esc(was)}): calibrate again</span>`);
+    c.noteEl.innerHTML = notes.join(' · ');
     Object.assign(st, { frames: 0, found: 0, ms: 0, age: 0, aged: 0, t0: performance.now() });
   }
+  const sending = [...cams.values()].filter((c) => performance.now() - c.lastMsg < 3000).length;
+  $('camState').textContent = cams.size ? `${sending} sending${sending < cams.size ? ` · ${cams.size - sending} lost` : ''}` : 'none yet';
+  $('stepCams').classList.toggle('done', sending >= 2);
+  if (take) $('recState').textContent = `● ${((performance.now() - take.deskStart) / 1000).toFixed(0)} s`;
   if (take) $('takeInfo').textContent = `Recording ${((performance.now() - take.deskStart) / 1000).toFixed(0)} s · ${Object.values(take.cams).map((c) => `${c.name}: ${c.frames}`).join(', ') || 'no frames yet'}`;
 }, 1000);
 
 // ----- the phone link -----
+$('qr').onclick = () => $('qrBig').classList.remove('hidden');
+$('qrBig').onclick = () => $('qrBig').classList.add('hidden');
+addEventListener('keydown', (e) => { if (e.key === 'Escape') $('qrBig').classList.add('hidden'); });
 (async () => {
   try {
     const info = await api('api/link');
     if (!info.ok) { $('url').textContent = info.error; return; }
-    drawQr($('qr'), info.url, 6);
+    drawQr($('qr'), info.url, 4);
+    drawQr($('qrLarge'), info.url, 12);
     $('url').textContent = info.url.replace(/#.*/, '#…');
-    if (info.urls.length > 1) $('urls').textContent = `If the phone can't reach that address, try one of this computer's others: ${info.urls.slice(1).join('  ')}`;
+    if (info.urls.length > 1) {
+      $('urls').innerHTML = 'If the phone can\'t reach it, this computer\'s other addresses (type one into the phone, token and all):<br>';
+      for (const u of info.urls.slice(1)) { const e = document.createElement('div'); e.className = 'mono'; e.textContent = u; $('urls').append(e); }
+    }
     pollOffers();
   } catch (e) { $('url').textContent = `The phone link didn't open: ${e.message}`; }
 })();

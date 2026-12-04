@@ -16,6 +16,10 @@
 // x_cam = R x_world + t, u = f x/z + w/2, v = f y/z + h/2 (y down).
 import { eigSym, horn, expRot, mul3, tr3, mv3, cross, dot, sub, add, scale, norm, unit, cholSolve, inv3, median, quantile, skew, I3 } from './linalg.js';
 
+// an ordinary camera: about 64° across the long side (phones' main cameras and laptop webcams are 60-80°); how loose
+// the pull toward it is (sigma, as a fraction of f), and its weight (per unit of keypoint weight, in px²)
+export const PRIOR = { k: 0.8, sigma: 0.35, perObs: 0.5 };
+
 export const BODY = [0, 2, 5, 7, 8, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32];
 const SIGNS = [[1, 1, 1], [1, 1, -1], [1, -1, 1], [1, -1, -1], [-1, 1, 1], [-1, 1, -1], [-1, -1, 1], [-1, -1, -1]];
 
@@ -300,9 +304,13 @@ function poseFromE(E, P) {
 // ----- 3. bundle adjustment -----
 function huber(r, k) { return r <= k ? r * r : 2 * k * r - k * k; }
 
-export function bundleAdjust(cams, pts, { iters = 40, fixed = 0, kPx = 12, fixFocal = false, log = () => {} } = {}) {
+// prior: { f: [each camera's usual focal length], w: [its weight] } - a gentle pull toward an ordinary lens, for when
+// the take can't tell a wide lens near from a narrow one further off (two cameras, little of the body in common)
+export function bundleAdjust(cams, pts, { iters = 40, fixed = 0, kPx = 12, fixFocal = false, prior = null, log = () => {} } = {}) {
   const C = cams.length, n = 7 * C;
-  const cost = (cs, ps) => {
+  const pull = (cs) => (prior && !fixFocal ? cs.reduce((s, c, k) => s + prior.w[k] * (c.f - prior.f[k]) ** 2, 0) : 0);
+  const cost = (cs, ps) => dataCost(cs, ps) + pull(cs);
+  const dataCost = (cs, ps) => {
     let s = 0;
     for (const p of ps) for (const o of p.obs) {
       const q = project(cs[o.c], p.X);
@@ -338,6 +346,7 @@ export function bundleAdjust(cams, pts, { iters = 40, fixed = 0, kPx = 12, fixFo
       }
       blocks.push({ V, gp, Ws });
     }
+    if (prior && !fixFocal) for (let k = 0; k < C; k++) { const i = k * 7 + 6; U[i * n + i] += prior.w[k]; g[i] -= prior.w[k] * (cams[k].f - prior.f[k]); }
     let accepted = false;
     for (let tries = 0; tries < 10 && !accepted; tries++) {
       const S = Float64Array.from(U), rhs = Float64Array.from(g);
@@ -376,12 +385,12 @@ export function bundleAdjust(cams, pts, { iters = 40, fixed = 0, kPx = 12, fixFo
         const gain = (cur - nw) / cur;
         cams = nc; pts = np; cur = nw; lambda = Math.max(lambda / 3, 1e-9); accepted = true;
         log(`  bundle ${it}: cost ${cur.toFixed(0)} (λ ${lambda.toExponential(1)})`);
-        if (gain < 1e-6) return { cams, pts, cost: cur };
+        if (gain < 1e-6) return { cams, pts, cost: cur, data: dataCost(cams, pts) };
       } else lambda *= 6;
     }
     if (!accepted) break;
   }
-  return { cams, pts, cost: cur };
+  return { cams, pts, cost: cur, data: dataCost(cams, pts) };
 }
 const mul13r = (r, M) => [0, 1, 2].map((j) => r[0] * M[j] + r[1] * M[3 + j] + r[2] * M[6 + j]);
 
@@ -393,19 +402,33 @@ export function worldFrame(data, cams, { height = 1.75, ref = 0 } = {}) {
     for (const j of [2, 5, 11, 12, 23, 24, 27, 28, 29, 30, 31, 32]) { const r = triangulate(viewsOf(data, cams, i, j, 0.5)); if (r && r.err < 25) J[j] = r.X; }
     pts.push(J);
   }
-  let up = [0, 0, 0];
-  for (const J of pts) if (J[11] && J[12] && J[27] && J[28]) up = add(up, unit(sub(add(J[11], J[12]), add(J[27], J[28]))));
-  up = unit(up);
-  if (!norm(up)) throw new Error('No frames with shoulders and ankles seen by two cameras: the take needs the whole body in view.');
-  const feet = [], eyes = [], hips = [];
+  // up: ankles to shoulders, or with the feet out of view hips to shoulders
+  const upFrom = (lo) => { let u = [0, 0, 0], n = 0; for (const J of pts) if (J[11] && J[12] && J[lo[0]] && J[lo[1]]) { u = add(u, unit(sub(add(J[11], J[12]), add(J[lo[0]], J[lo[1]])))); n++; } return { u: unit(u), n }; };
+  let U = upFrom([27, 28]);
+  const feetSeen = U.n >= 20;
+  if (!feetSeen) U = upFrom([23, 24]);
+  if (!U.n) throw new Error('No frames with the shoulders and hips seen by two cameras at once.');
+  const up = U.u;
+  const feet = [], eyes = [], hips = [], hipH = [], torso = [];
   for (const J of pts) {
     for (const j of [29, 30, 31, 32]) if (J[j]) feet.push(dot(J[j], up));
     if (J[2] && J[5]) eyes.push(dot(add(J[2], J[5]), up) / 2);
-    if (J[23] && J[24]) hips.push(scale(add(J[23], J[24]), 0.5));
+    if (J[23] && J[24]) { const h = scale(add(J[23], J[24]), 0.5); hips.push(h); hipH.push(dot(h, up)); if (J[2] && J[5]) torso.push(dot(add(J[2], J[5]), up) / 2 - dot(h, up)); }
   }
-  const floor = quantile(feet, 0.02), eyeH = quantile(eyes, 0.9) - floor;
-  if (!(eyeH > 0)) throw new Error('Could not tell where the floor and the eyes are.');
-  const s = height * 0.936 / eyeH;
+  // the scale and the floor: from the feet and the eyes (eye height 93.6% of stature), or without feet from the eyes over
+  // the hips (40.6%) and the hips' height (53%) - Drillis and Contini's proportions; standing frames by the 90th percentile
+  let s, floor;
+  if (feetSeen && feet.length >= 30) {
+    floor = quantile(feet, 0.02);
+    const eyeH = quantile(eyes, 0.9) - floor;
+    if (!(eyeH > 0)) throw new Error('Could not tell where the floor and the eyes are.');
+    s = (height * 0.936) / eyeH;
+  } else {
+    const t = quantile(torso, 0.9);
+    if (!(t > 0)) throw new Error('Could not see the eyes and hips together to judge the scale.');
+    s = (height * 0.406) / t;
+    floor = quantile(hipH, 0.9) - (height * 0.53) / s;
+  }
   let o = hips.reduce((a, b) => add(a, b), [0, 0, 0]);
   o = scale(o, 1 / (hips.length || 1));
   o = sub(o, scale(up, dot(o, up) - floor));   // on the floor
@@ -415,38 +438,27 @@ export function worldFrame(data, cams, { height = 1.75, ref = 0 } = {}) {
   z = unit(sub(z, scale(up, dot(z, up))));
   const x = cross(up, z), Q = [...x, ...up, ...z];   // rows: the new axes in the old frame
   const out = cams.map((c) => ({ ...c, R: mul3(c.R, tr3(Q)), t: scale(add(mv3(c.R, o), c.t), s) }));
-  return { cams: out, scale: s, eyeHeight: eyeH * s };
+  return { cams: out, scale: s, feet: feetSeen };
 }
 
 export const centre = (c) => scale(mv3(tr3(c.R), c.t), -1);
 
 // ----- all of it -----
-export function calibrate(take, { height = 1.75, maxFrames = 240, seed = 7, log = () => {}, ids } = {}) {
+export function calibrate(take, { height = 1.75, maxFrames = 240, seed = 7, log = () => {}, ids, f0: fStart } = {}) {
   const data = resample(take, { ids });
   if (data.cams.length < 2) throw new Error('A calibration needs two or more cameras that saw someone.');
   if (data.times.length < 60) throw new Error('The take is too short: the cameras overlap for under two seconds.');
   const C = data.cams.length;
   const seen = data.obs.map((o) => o.filter(Boolean).length);
   const ref = seen.indexOf(Math.max(...seen));
-  const f0 = 0.8 * Math.max(...data.cams.map((c) => Math.max(c.w, c.h)));
   log(`${C} cameras, ${data.times.length} frames on the timeline (${(data.times.length / 30).toFixed(1)} s); reference ${data.cams[ref].name}`);
-
-  // the first guess: the world landmarks every way round, else the essential matrix
-  let best = null;
-  for (const sg of SIGNS) {
-    const cams = initWorld(data, ref, f0, sg);
-    if (!cams) continue;
-    const sc = scoreCams(data, cams);
-    if (!best || sc < best.score) best = { cams, score: sc, how: `world landmarks (axes ${sg.map((x) => (x > 0 ? '+' : '-')).join('')})` };
-  }
-  if (!best || !(best.score < 40)) {
-    const r = (() => { let s = seed; return () => ((s = (s * 16807) % 2147483647) / 2147483647); })();
-    const cams = initEssential(data, ref, f0, r);
-    const sc = cams ? scoreCams(data, cams) : Infinity;
-    if (cams && (!best || sc < best.score)) best = { cams, score: sc, how: 'essential matrix' };
-  }
-  if (!best || !isFinite(best.score)) throw new Error('Could not make a first guess at where the cameras are. Do they all see the whole body for most of the take?');
-  log(`first guess from the ${best.how}: ${best.score.toFixed(1)} px median`);
+  // how much of the body each camera saw: a calibration from cameras that saw little of it in common is loose
+  const coverage = data.cams.map((c, k) => {
+    const fr = data.obs[k].filter(Boolean);
+    const part = (js) => fr.filter((o) => js.filter((j) => o[j * 3 + 2] >= 0.5).length >= js.length / 2).length / (fr.length || 1);
+    return { id: c.id, feet: part([27, 28, 29, 30, 31, 32]), knees: part([25, 26]) };
+  });
+  for (const [k, c] of coverage.entries()) if (c.feet < 0.5) log(`${data.cams[k].name} saw the feet in only ${Math.round(c.feet * 100)}% of the take${c.knees < 0.5 ? ` (the knees in ${Math.round(c.knees * 100)}%)` : ''}: stand it further back so it sees all of you`);
 
   // points for the bundle: frames spread over the take, joints seen by two or more cameras
   const step = Math.max(1, Math.floor(data.times.length / maxFrames));
@@ -461,16 +473,57 @@ export function calibrate(take, { height = 1.75, maxFrames = 240, seed = 7, log 
     }
     return pts;
   };
-  let cams = best.cams;
-  // twice: focal lengths held first (a poor guess of the cameras makes a free focal wander), then free
-  for (const fixFocal of [true, false]) {
-    const pts = mkPts(cams);
-    if (pts.length < 100) throw new Error('Too few joints seen by two cameras at once.');
-    const r = bundleAdjust(cams, pts, { fixed: ref, fixFocal, log, iters: fixFocal ? 15 : 60 });
-    cams = r.cams;
+  const prior = { f: data.cams.map((c) => PRIOR.k * Math.max(c.w, c.h)), w: [] };
+
+  // from one starting lens: a first guess, then the bundle
+  const solveFrom = (f0, say) => {
+    // the first guess: the world landmarks every way round, else the essential matrix
+    let best = null;
+    for (const sg of SIGNS) {
+      const cams = initWorld(data, ref, f0, sg);
+      if (!cams) continue;
+      const sc = scoreCams(data, cams);
+      if (!best || sc < best.score) best = { cams, score: sc, how: `world landmarks (axes ${sg.map((x) => (x > 0 ? '+' : '-')).join('')})` };
+    }
+    if (!best || !(best.score < 40)) {
+      const r = (() => { let s = seed; return () => ((s = (s * 16807) % 2147483647) / 2147483647); })();
+      const cams = initEssential(data, ref, f0, r);
+      const sc = cams ? scoreCams(data, cams) : Infinity;
+      if (cams && (!best || sc < best.score)) best = { cams, score: sc, how: 'essential matrix' };
+    }
+    if (!best || !isFinite(best.score)) return null;
+    say(`from a ${(2 * Math.atan(Math.max(data.cams[0].w, data.cams[0].h) / 2 / f0) * 180 / Math.PI).toFixed(0)}° start: first guess from the ${best.how}, ${best.score.toFixed(1)} px median`);
+    // focal lengths held first (a poor guess of the cameras makes a free focal wander), then free with a gentle pull
+    // toward an ordinary lens (PRIOR), then free without it: a lens the pull moved a lot for next to no better fit is
+    // one the take doesn't pin down, and is reported as a guess
+    let pts = mkPts(best.cams);
+    if (pts.length < 100) return null;
+    let cams = bundleAdjust(best.cams, pts, { fixed: ref, fixFocal: true, log, iters: 15 }).cams;
+    pts = mkPts(cams);
+    if (pts.length < 100) return null;
+    const wsum = pts.reduce((x, p) => x + p.obs.reduce((y, o) => y + o.w, 0), 0);
+    const pr = { f: prior.f, w: prior.f.map((f) => (PRIOR.perObs * wsum) / (PRIOR.sigma * f) ** 2) };
+    const held = bundleAdjust(cams, pts, { fixed: ref, prior: pr, log, iters: 60 });
+    const free = bundleAdjust(held.cams, held.pts, { fixed: ref, log: () => {}, iters: 40 });
+    cams = held.cams;
+    const weak = cams.map((c, k) => Math.abs(free.cams[k].f / c.f - 1) > 0.08 && held.data <= free.data * 1.03);
+    return { best, held, free, cams, weak, score: held.cost / wsum };
+  };
+  // a two-camera take can have more than one fit nearly as good: start from a wide, an ordinary and a narrow lens and
+  // keep the best
+  const maxDim = Math.max(...data.cams.map((c) => Math.max(c.w, c.h)));
+  let sol = null;
+  for (const k of fStart ? [fStart / maxDim] : C > 2 ? [0.8] : [0.55, 0.8, 1.1]) {
+    const r = solveFrom(k * maxDim, log);
+    if (r && (!sol || r.score < sol.score)) sol = r;
   }
+  if (!sol) throw new Error('Could not make a first guess at where the cameras are, or too few joints were seen by two cameras at once. Do the cameras each see most of the body for most of the take?');
+  const { best, held, free, weak } = sol;
+  let cams = sol.cams;
+  if (weak.some(Boolean)) log(`lens width not pinned down by this take for ${cams.filter((_, k) => weak[k]).map((c) => c.name).join(', ')}: kept near an ordinary lens (free, it would drift to ${cams.map((c, k) => (weak[k] ? `${free.cams[k].f.toFixed(0)} px` : null)).filter(Boolean).join(', ')} for ${(100 * (1 - free.data / held.data)).toFixed(1)}% better fit)`);
   const W = worldFrame(data, cams, { height, ref });
   cams = W.cams;
+  if (!W.feet) log('the feet were out of view: the floor and the scale are judged from the hips and eyes instead (less sure)');
 
   // how well it fits: every joint of every frame
   const per = cams.map(() => []);
@@ -483,13 +536,13 @@ export function calibrate(take, { height = 1.75, maxFrames = 240, seed = 7, log 
     for (const o of v) { const p = project(o.c, r.X); per[cams.indexOf(o.c)].push(Math.hypot(p[0] - o.u, p[1] - o.v)); }
   }
   const report = {
-    how: best.how, frames: data.times.length, triangulated: tri,
-    cams: cams.map((c, k) => ({ id: c.id, name: c.name, f: c.f, fov: (2 * Math.atan(c.w / 2 / c.f) * 180) / Math.PI, pos: centre(c), px: median(per[k]), px90: quantile(per[k], 0.9) })),
+    how: best.how, frames: data.times.length, triangulated: tri, feet: W.feet, objective: held.cost, coverage,
+    cams: cams.map((c, k) => ({ id: c.id, name: c.name, f: c.f, guessed: weak[k], fov: (2 * Math.atan(c.w / 2 / c.f) * 180) / Math.PI, pos: centre(c), px: median(per[k]), px90: quantile(per[k], 0.9) })),
   };
   log(report.cams.map((c) => `${c.name}: f ${c.f.toFixed(0)} px (${c.fov.toFixed(0)}° across), at ${c.pos.map((x) => x.toFixed(2)).join(', ')} m, ${c.px.toFixed(1)} px median error`).join('\n'));
   return {
     version: 1, created: new Date().toISOString(), height, ref: data.cams[ref].id,
-    cams: Object.fromEntries(cams.map((c) => [c.id, { name: c.name, w: c.w, h: c.h, f: c.f, cx: c.cx, cy: c.cy, R: c.R, t: c.t }])),
+    cams: Object.fromEntries(cams.map((c) => [c.id, { name: c.name, lens: take.cams[c.id]?.info?.cam?.label || null, w: c.w, h: c.h, f: c.f, cx: c.cx, cy: c.cy, R: c.R, t: c.t }])),
     report,
   };
 }
