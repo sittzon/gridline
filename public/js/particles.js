@@ -441,6 +441,23 @@ export class Effects {
   tracerRound(x, y, z, vx, vy, vz, col) {
     this.spawn({ x, y, z, vx, vy, vz, type: P_TYPE.STREAK, add: 1, s0: 0.7, stretch: 7, life: rnd(3, 4), c0: col, c1: [col[0] * 0.3, col[1] * 0.3, col[2] * 0.3], grav: -9.8, drag: 0.05 });
   }
+  // the destroyed convoy (main.js drawConvoy): a burning wreck's smoke, a dark column climbing ~150 m and leaning off
+  // downwind; its ammunition cooking off - a flash, sparks and burning fragments flung up, a puff
+  convoySmoke(x, y, z, k = 1) {
+    return this.spawn({ x: x + rnd(-1, 1), y: y + rnd(0.5, 1.5), z: z + rnd(-1, 1), vx: rnd(-0.4, 0.4), vy: rnd(3, 5), vz: rnd(-0.4, 0.4),
+      type: P_TYPE.SMOKE, s0: rnd(3, 4.5) * k, s1: rnd(24, 34) * k, life: rnd(32, 44), c0: [0.05, 0.045, 0.04], c1: [0.2, 0.19, 0.18], a: 0.85, drag: 0.1, grav: 0.25, fadeIn: 0.05 });
+  }
+  wreckFire(x, y, z) {   // (flames licking up off the hull: low, tight, deep orange)
+    this.spawn({ x: x + rnd(-1.2, 1.2), y: y + rnd(-0.2, 0.6), z: z + rnd(-1.2, 1.2), vx: rnd(-0.3, 0.3), vy: rnd(1.5, 3), vz: rnd(-0.3, 0.3), type: P_TYPE.SMOKE, add: 1,
+      s0: rnd(1.2, 2.1), s1: rnd(0.3, 0.6), life: rnd(0.6, 1.1), c0: [3.0, 1.05, 0.16], c1: [0.9, 0.14, 0.02], a: 0.9, drag: 0.5, fadeIn: 0.12 });
+  }
+  cookOff(x, y, z) {
+    this.light(x, y + 1, z, 30, 1, 0.6, 0.25, 22, 0.15);
+    this.spawn({ x, y: y + 0.5, z, type: P_TYPE.GLOW, add: 1, s0: 6, s1: 2.5, life: 0.12, c0: [16, 9, 3] });
+    for (let i = 0; i < 14; i++) this.spawn({ x, y: y + 0.5, z, vx: rnd(-7, 7), vy: rnd(6, 18), vz: rnd(-7, 7), type: P_TYPE.STREAK, add: 1, s0: 0.25, stretch: 1.2, life: rnd(0.8, 1.8), c0: [5, 2.4, 0.6], c1: [1.2, 0.3, 0.05], grav: -9.8, drag: 0.3 });
+    for (let i = 0; i < 4; i++) this.spawn({ x: x + rnd(-1, 1), y: y + rnd(1, 3), z: z + rnd(-1, 1), vx: rnd(-1.5, 1.5), vy: rnd(2, 4), vz: rnd(-1.5, 1.5), type: P_TYPE.SMOKE,
+      s0: rnd(2.5, 4), s1: rnd(9, 14), life: rnd(5, 8), c0: [0.08, 0.075, 0.07], c1: [0.24, 0.23, 0.22], a: 0.8, drag: 0.9, fadeIn: 0.02 });
+  }
   catSteam(x, y, z) {
     this.spawn({ x: x + rnd(-1, 1), y: y + 0.3, z: z + rnd(-1, 1), vx: rnd(-1, 1), vy: rnd(1.5, 3.5), vz: rnd(-1, 1), type: P_TYPE.SMOKE, s0: 1.5, s1: rnd(6, 9), life: rnd(1.5, 2.5), c0: [0.92, 0.93, 0.94], a: 0.45, drag: 0.8 });
   }
