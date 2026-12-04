@@ -12,13 +12,15 @@
 //     complement, Huber-weighted against detector blunders, by each keypoint's visibility).
 //  4. the world: up from the body (ankles to shoulders), the floor under the feet, the scale from the performer's
 //     height (eye height ~93.6% of stature), the origin under the hips' mean, the first camera ahead along +z.
-// Camera model: pinhole, square pixels, principal point mid-picture, no lens distortion (phones correct their own);
+// Camera model: pinhole, square pixels, principal point mid-picture, and the lens's radial distortion (two terms, k1 and
+// k2: projectCam; webcams and wide lenses bend lines toward the edges, phones correct theirs mostly);
 // x_cam = R x_world + t, u = f x/z + w/2, v = f y/z + h/2 (y down).
 import { eigSym, horn, expRot, mul3, tr3, mv3, cross, dot, sub, add, scale, norm, unit, cholSolve, inv3, median, quantile, skew, I3 } from './linalg.js';
 
 // an ordinary camera: about 64° across the long side (phones' main cameras and laptop webcams are 60-80°); how loose
 // the pull toward it is (sigma, as a fraction of f), and its weight (per unit of keypoint weight, in px²)
-export const PRIOR = { k: 0.8, sigma: 0.35, perObs: 0.5 };
+export const LENS_GAIN = 0.05;
+export const PRIOR = { k: 0.8, sigma: 0.35, perObs: 0.5, lens: 1.0 };   // (lens: how loose the pull of k1, k2 toward no distortion: at 0.3 it held a synthetic barrel lens, k1 -0.18, at two thirds of its distortion)
 
 export const BODY = [0, 2, 5, 7, 8, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32];
 const SIGNS = [[1, 1, 1], [1, 1, -1], [1, -1, 1], [1, -1, -1], [-1, 1, 1], [-1, 1, -1], [-1, -1, 1], [-1, -1, -1]];
@@ -59,11 +61,29 @@ export function resample(take, { rate = 30, gap = 80, ids } = {}) {
 }
 
 // ----- projection and triangulation -----
+// a camera-space point to the picture, through the lens's radial distortion (k1, k2: the point's distance from the
+// middle scaled by 1 + k1 r^2 + k2 r^4, r in focal lengths; none when absent - a calibration from before has none);
+// with jac, d(u, v)/d(the camera-space point) and the parts the bundle needs
+export function projectCam(c, xc, jac = false) {
+  const iz = 1 / xc[2], x = xc[0] * iz, y = xc[1] * iz, r2 = x * x + y * y, k1 = c.k1 || 0, k2 = c.k2 || 0;
+  const d = 1 + k1 * r2 + k2 * r2 * r2, u = c.f * x * d + c.cx, v = c.f * y * d + c.cy;
+  if (!jac) return [u, v];
+  const gd = 2 * k1 + 4 * k2 * r2;   // (d d / d x = gd x)
+  const ux = c.f * (d + x * x * gd), uy = c.f * x * y * gd, vx = uy, vy = c.f * (d + y * y * gd);
+  return { u, v, x, y, r2, d, J: [[ux * iz, uy * iz, -(ux * x + uy * y) * iz], [vx * iz, vy * iz, -(vx * x + vy * y) * iz]] };
+}
 export function project(cam, X) {
-  const x = cam.R[0] * X[0] + cam.R[1] * X[1] + cam.R[2] * X[2] + cam.t[0];
-  const y = cam.R[3] * X[0] + cam.R[4] * X[1] + cam.R[5] * X[2] + cam.t[1];
-  const z = cam.R[6] * X[0] + cam.R[7] * X[1] + cam.R[8] * X[2] + cam.t[2];
-  return [cam.f * x / z + cam.cx, cam.f * y / z + cam.cy, z];
+  const xc = [cam.R[0] * X[0] + cam.R[1] * X[1] + cam.R[2] * X[2] + cam.t[0], cam.R[3] * X[0] + cam.R[4] * X[1] + cam.R[5] * X[2] + cam.t[1], cam.R[6] * X[0] + cam.R[7] * X[1] + cam.R[8] * X[2] + cam.t[2]];
+  const [u, v] = projectCam(cam, xc);
+  return [u, v, xc[2]];
+}
+// a picture point back to the undistorted normalised one (x/z, y/z): the distortion undone by fixed-point steps
+export function undistort(c, u, v) {
+  const xd = (u - c.cx) / c.f, yd = (v - c.cy) / c.f, k1 = c.k1 || 0, k2 = c.k2 || 0;
+  if (!k1 && !k2) return [xd, yd];
+  let x = xd, y = yd;
+  for (let i = 0; i < 12; i++) { const r2 = x * x + y * y, d = 1 + k1 * r2 + k2 * r2 * r2; x = xd / d; y = yd / d; }
+  return [x, y];
 }
 
 // a point from its views [{ c: camera, u, v, w: weight }]: linear (DLT) then Gauss-Newton on the pixel error;
@@ -72,7 +92,7 @@ export function triangulate(views, { refine = 4, reject = true } = {}) {
   if (views.length < 2) return null;
   const M = new Float64Array(16);
   for (const { c, u, v, w } of views) {
-    const a = (u - c.cx) / c.f, b = (v - c.cy) / c.f, R = c.R, t = c.t;
+    const [a, b] = undistort(c, u, v), R = c.R, t = c.t;
     const P0 = [R[0], R[1], R[2], t[0]], P1 = [R[3], R[4], R[5], t[1]], P2 = [R[6], R[7], R[8], t[2]];
     for (const row of [P2.map((x, i) => (a * x - P0[i]) * w), P2.map((x, i) => (b * x - P1[i]) * w)]) {
       for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) M[i * 4 + j] += row[i] * row[j];
@@ -106,10 +126,7 @@ export function triangulate(views, { refine = 4, reject = true } = {}) {
 }
 const mul13 = (r, R) => [r[0] * R[0] + r[1] * R[3] + r[2] * R[6], r[0] * R[1] + r[1] * R[4] + r[2] * R[7], r[0] * R[2] + r[1] * R[5] + r[2] * R[8]];
 // d(u, v) / d(camera-space point), at world point X
-function jproj(c, X) {
-  const x = mv3(c.R, X).map((v, i) => v + c.t[i]), iz = 1 / x[2];
-  return [[c.f * iz, 0, -c.f * x[0] * iz * iz], [0, c.f * iz, -c.f * x[1] * iz * iz]];
-}
+function jproj(c, X) { return projectCam(c, add(mv3(c.R, X), c.t), true).J; }
 
 // the views of joint j at timeline index i (visibility over minVis)
 export function viewsOf(data, cams, i, j, minVis = 0.5) {
@@ -309,9 +326,10 @@ function huber(r, k) { return r <= k ? r * r : 2 * k * r - k * k; }
 
 // prior: { f: [each camera's usual focal length], w: [its weight] } - a gentle pull toward an ordinary lens, for when
 // the take can't tell a wide lens near from a narrow one further off (two cameras, little of the body in common)
-export function bundleAdjust(cams, pts, { iters = 40, fixed = 0, kPx = 12, fixFocal = false, prior = null, log = () => {} } = {}) {
-  const C = cams.length, n = 7 * C;
-  const pull = (cs) => (prior && !fixFocal ? cs.reduce((s, c, k) => s + prior.w[k] * (c.f - prior.f[k]) ** 2, 0) : 0);
+export function bundleAdjust(cams, pts, { iters = 40, fixed = 0, kPx = 12, fixFocal = false, fixLens = false, prior = null, log = () => {} } = {}) {
+  // per camera NP parameters: a turn (3), a move (3), the focal length, the lens's two distortion terms
+  const C = cams.length, NP = 9, n = NP * C, lensFree = !fixFocal && !fixLens;
+  const pull = (cs) => (prior && !fixFocal ? cs.reduce((s, c, k) => s + prior.w[k] * (c.f - prior.f[k]) ** 2 + (lensFree ? (prior.wk || 0) * ((c.k1 || 0) ** 2 + (c.k2 || 0) ** 2) : 0), 0) : 0);
   const cost = (cs, ps) => dataCost(cs, ps) + pull(cs);
   const dataCost = (cs, ps) => {
     let s = 0;
@@ -327,29 +345,36 @@ export function bundleAdjust(cams, pts, { iters = 40, fixed = 0, kPx = 12, fixFo
     for (const p of pts) {
       const V = new Array(9).fill(0), gp = [0, 0, 0], Ws = [];
       for (const o of p.obs) {
-        const c = cams[o.c], RX = mv3(c.R, p.X), xc = add(RX, c.t), iz = 1 / xc[2];
+        const c = cams[o.c], RX = mv3(c.R, p.X), xc = add(RX, c.t);
         if (!(xc[2] > 0)) continue;
-        const r = [c.f * xc[0] * iz + c.cx - o.u, c.f * xc[1] * iz + c.cy - o.v], rn = Math.hypot(r[0], r[1]);
+        const q = projectCam(c, xc, true), r = [q.u - o.u, q.v - o.v], rn = Math.hypot(r[0], r[1]);
         const w = o.w * (rn <= kPx ? 1 : kPx / rn);
-        const Jp = [[c.f * iz, 0, -c.f * xc[0] * iz * iz], [0, c.f * iz, -c.f * xc[1] * iz * iz]];
+        const Jp = q.J;
         const Sk = skew(RX).map((x) => -x);   // d(exp(w) R X)/dw = -[RX]x
-        const Jc = [0, 1].map((a) => [...mul13r(Jp[a], Sk), ...Jp[a], fixFocal ? 0 : (a ? xc[1] : xc[0]) * iz]);
+        // d(u, v) / d(f, k1, k2): the distorted normalised point, and f times it by r^2 and r^4
+        const Jc = [0, 1].map((a) => {
+          const xn = a ? q.y : q.x;
+          return [...mul13r(Jp[a], Sk), ...Jp[a], fixFocal ? 0 : xn * q.d, lensFree ? c.f * xn * q.r2 : 0, lensFree ? c.f * xn * q.r2 * q.r2 : 0];
+        });
         const Jx = [0, 1].map((a) => mul13(Jp[a], c.R));
-        const base = o.c * 7;
+        const base = o.c * NP;
         for (let a = 0; a < 2; a++) {
-          for (let i = 0; i < 7; i++) {
+          for (let i = 0; i < NP; i++) {
             g[base + i] -= w * Jc[a][i] * r[a];
-            for (let j = 0; j < 7; j++) U[(base + i) * n + base + j] += w * Jc[a][i] * Jc[a][j];
+            for (let j = 0; j < NP; j++) U[(base + i) * n + base + j] += w * Jc[a][i] * Jc[a][j];
           }
           for (let i = 0; i < 3; i++) { gp[i] -= w * Jx[a][i] * r[a]; for (let j = 0; j < 3; j++) V[i * 3 + j] += w * Jx[a][i] * Jx[a][j]; }
         }
-        const W = new Array(21).fill(0);
-        for (let a = 0; a < 2; a++) for (let i = 0; i < 7; i++) for (let j = 0; j < 3; j++) W[i * 3 + j] += w * Jc[a][i] * Jx[a][j];
+        const W = new Array(NP * 3).fill(0);
+        for (let a = 0; a < 2; a++) for (let i = 0; i < NP; i++) for (let j = 0; j < 3; j++) W[i * 3 + j] += w * Jc[a][i] * Jx[a][j];
         Ws.push({ c: o.c, W });
       }
       blocks.push({ V, gp, Ws });
     }
-    if (prior && !fixFocal) for (let k = 0; k < C; k++) { const i = k * 7 + 6; U[i * n + i] += prior.w[k]; g[i] -= prior.w[k] * (cams[k].f - prior.f[k]); }
+    if (prior && !fixFocal) for (let k = 0; k < C; k++) {
+      const i = k * NP + 6; U[i * n + i] += prior.w[k]; g[i] -= prior.w[k] * (cams[k].f - prior.f[k]);
+      if (lensFree && prior.wk) for (const [d, kv] of [[7, cams[k].k1 || 0], [8, cams[k].k2 || 0]]) { const j = k * NP + d; U[j * n + j] += prior.wk; g[j] -= prior.wk * kv; }
+    }
     let accepted = false;
     for (let tries = 0; tries < 10 && !accepted; tries++) {
       const S = Float64Array.from(U), rhs = Float64Array.from(g);
@@ -361,30 +386,31 @@ export function bundleAdjust(cams, pts, { iters = 40, fixed = 0, kPx = 12, fixFo
         const Vi = inv3(V);
         Vis.push(Vi);
         if (!Vi) continue;
-        const WV = b.Ws.map(({ W }) => { const out = new Array(21).fill(0); for (let i = 0; i < 7; i++) for (let j = 0; j < 3; j++) for (let k = 0; k < 3; k++) out[i * 3 + j] += W[i * 3 + k] * Vi[k * 3 + j]; return out; });
+        const WV = b.Ws.map(({ W }) => { const out = new Array(NP * 3).fill(0); for (let i = 0; i < NP; i++) for (let j = 0; j < 3; j++) for (let k = 0; k < 3; k++) out[i * 3 + j] += W[i * 3 + k] * Vi[k * 3 + j]; return out; });
         b.Ws.forEach(({ c: c1 }, x) => {
           const A = WV[x];
-          for (let i = 0; i < 7; i++) rhs[c1 * 7 + i] -= A[i * 3] * b.gp[0] + A[i * 3 + 1] * b.gp[1] + A[i * 3 + 2] * b.gp[2];
+          for (let i = 0; i < NP; i++) rhs[c1 * NP + i] -= A[i * 3] * b.gp[0] + A[i * 3 + 1] * b.gp[1] + A[i * 3 + 2] * b.gp[2];
           b.Ws.forEach(({ c: c2, W }) => {
-            for (let i = 0; i < 7; i++) for (let j = 0; j < 7; j++) S[(c1 * 7 + i) * n + c2 * 7 + j] -= A[i * 3] * W[j * 3] + A[i * 3 + 1] * W[j * 3 + 1] + A[i * 3 + 2] * W[j * 3 + 2];
+            for (let i = 0; i < NP; i++) for (let j = 0; j < NP; j++) S[(c1 * NP + i) * n + c2 * NP + j] -= A[i * 3] * W[j * 3] + A[i * 3 + 1] * W[j * 3 + 1] + A[i * 3 + 2] * W[j * 3 + 2];
           });
         });
       }
       const pin = (k) => { for (let i = 0; i < n; i++) { S[k * n + i] = 0; S[i * n + k] = 0; } S[k * n + k] = 1; rhs[k] = 0; };
-      for (let i = 0; i < 6; i++) pin(fixed * 7 + i);
-      if (fixFocal) for (let c = 0; c < C; c++) pin(c * 7 + 6);
+      for (let i = 0; i < 6; i++) pin(fixed * NP + i);
+      for (let c = 0; c < C; c++) { if (fixFocal) pin(c * NP + 6); if (!lensFree) { pin(c * NP + 7); pin(c * NP + 8); } }
       const dc = cholSolve(S, rhs, n);
       if (!dc) { lambda *= 10; continue; }
-      const nc = cams.map((c, k) => ({ ...c, R: mul3(expRot([dc[k * 7], dc[k * 7 + 1], dc[k * 7 + 2]]), c.R), t: add(c.t, [dc[k * 7 + 3], dc[k * 7 + 4], dc[k * 7 + 5]]), f: c.f + dc[k * 7 + 6] }));
+      const nc = cams.map((c, k) => ({ ...c, R: mul3(expRot([dc[k * NP], dc[k * NP + 1], dc[k * NP + 2]]), c.R), t: add(c.t, [dc[k * NP + 3], dc[k * NP + 4], dc[k * NP + 5]]), f: c.f + dc[k * NP + 6],
+        k1: (c.k1 || 0) + dc[k * NP + 7], k2: (c.k2 || 0) + dc[k * NP + 8] }));
       const np = pts.map((p, x) => {
         const b = blocks[x], Vi = Vis[x];
         if (!Vi) return p;
         const r = b.gp.slice();
-        for (const { c, W } of b.Ws) for (let j = 0; j < 3; j++) for (let i = 0; i < 7; i++) r[j] -= W[i * 3 + j] * dc[c * 7 + i];
+        for (const { c, W } of b.Ws) for (let j = 0; j < 3; j++) for (let i = 0; i < NP; i++) r[j] -= W[i * 3 + j] * dc[c * NP + i];
         return { ...p, X: add(p.X, mv3(Vi, r)) };
       });
       const nw = cost(nc, np);
-      if (nw < cur && nc.every((c) => c.f > 50)) {
+      if (nw < cur && nc.every((c) => c.f > 50 && Math.abs(c.k1) < 1.5 && Math.abs(c.k2) < 1.5)) {
         const gain = (cur - nw) / cur;
         cams = nc; pts = np; cur = nw; lambda = Math.max(lambda / 3, 1e-9); accepted = true;
         log(`  bundle ${it}: cost ${cur.toFixed(0)} (λ ${lambda.toExponential(1)})`);
@@ -508,12 +534,19 @@ export function calibrate(take, { height = 1.75, maxFrames = 240, seed = 7, log 
     pts = mkPts(cams);
     if (pts.length < 100) return null;
     const wsum = pts.reduce((x, p) => x + p.obs.reduce((y, o) => y + o.w, 0), 0);
-    const pr = { f: prior.f, w: prior.f.map((f) => (PRIOR.perObs * wsum) / (PRIOR.sigma * f) ** 2) };
-    const held = bundleAdjust(cams, pts, { fixed: ref, prior: pr, log, iters: 60 });
-    const free = bundleAdjust(held.cams, held.pts, { fixed: ref, log: () => {}, iters: 40 });
+    const pr = { f: prior.f, w: prior.f.map((f) => (PRIOR.perObs * wsum) / (PRIOR.sigma * f) ** 2), wk: (PRIOR.perObs * wsum) / PRIOR.lens ** 2 };
+    // the lens's bend kept only where it earns its place: fitted both ways, and the bend kept only for a fit 5% better
+    // (a lens that bends: 30-50% better; a real two-camera take: 2-3%, and there the freedom went into the ambiguity -
+    // the lens 20 degrees wider and bent hard one way and back the other)
+    const bent = bundleAdjust(cams, pts, { fixed: ref, prior: pr, log, iters: 60 });
+    // (straight from where the bent fit ended, its bend taken out: from the first guess it could stick somewhere worse)
+    const straight = bundleAdjust(bent.cams.map((c) => ({ ...c, k1: 0, k2: 0 })), bent.pts, { fixed: ref, prior: pr, fixLens: true, log: () => {}, iters: 60 });
+    const lensKept = bent.data < straight.data * (1 - LENS_GAIN);
+    const held = lensKept ? bent : straight;
+    const free = bundleAdjust(held.cams, held.pts, { fixed: ref, fixLens: !lensKept, log: () => {}, iters: 40 });
     cams = held.cams;
     const weak = cams.map((c, k) => Math.abs(free.cams[k].f / c.f - 1) > 0.08 && held.data <= free.data * 1.03);
-    return { best, held, free, cams, weak, score: held.cost / wsum };
+    return { best, held, free, cams, weak, score: held.cost / wsum, lens: { kept: lensKept, gain: 1 - bent.data / straight.data } };
   };
   // a two-camera take can have more than one fit nearly as good: start from a wide, an ordinary and a narrow lens and
   // keep the best
@@ -525,6 +558,7 @@ export function calibrate(take, { height = 1.75, maxFrames = 240, seed = 7, log 
   }
   if (!sol) throw new Error('Could not make a first guess at where the cameras are, or too few joints were seen by two cameras at once. Do the cameras each see most of the body for most of the take?');
   const { best, held, free, weak } = sol;
+  log(sol.lens.kept ? `the lenses' bend fitted (${(sol.lens.gain * 100).toFixed(0)}% better than straight)` : `the lenses taken as straight (their bend fitted only ${(sol.lens.gain * 100).toFixed(1)}% better)`);
   let cams = sol.cams;
   if (weak.some(Boolean)) log(`lens width not pinned down by this take for ${cams.filter((_, k) => weak[k]).map((c) => c.name).join(', ')}: kept near an ordinary lens (free, it would drift to ${cams.map((c, k) => (weak[k] ? `${free.cams[k].f.toFixed(0)} px` : null)).filter(Boolean).join(', ')} for ${(100 * (1 - free.data / held.data)).toFixed(1)}% better fit)`);
   const W = worldFrame(data, cams, { height, ref });
@@ -542,13 +576,13 @@ export function calibrate(take, { height = 1.75, maxFrames = 240, seed = 7, log 
     for (const o of v) { const p = project(o.c, r.X); per[cams.indexOf(o.c)].push(Math.hypot(p[0] - o.u, p[1] - o.v)); }
   }
   const report = {
-    how: best.how, frames: data.times.length, triangulated: tri, feet: W.feet, objective: held.cost, coverage,
-    cams: cams.map((c, k) => ({ id: c.id, name: c.name, f: c.f, guessed: weak[k], fov: (2 * Math.atan(c.w / 2 / c.f) * 180) / Math.PI, pos: centre(c), px: median(per[k]), px90: quantile(per[k], 0.9) })),
+    how: best.how, lens: sol.lens, frames: data.times.length, triangulated: tri, feet: W.feet, objective: held.cost, coverage,
+    cams: cams.map((c, k) => ({ id: c.id, name: c.name, f: c.f, k1: c.k1 || 0, k2: c.k2 || 0, guessed: weak[k], fov: (2 * Math.atan(c.w / 2 / c.f) * 180) / Math.PI, pos: centre(c), px: median(per[k]), px90: quantile(per[k], 0.9) })),
   };
-  log(report.cams.map((c) => `${c.name}: f ${c.f.toFixed(0)} px (${c.fov.toFixed(0)}° across), at ${c.pos.map((x) => x.toFixed(2)).join(', ')} m, ${c.px.toFixed(1)} px median error`).join('\n'));
+  log(report.cams.map((c) => `${c.name}: f ${c.f.toFixed(0)} px (${c.fov.toFixed(0)}° across), lens k1 ${c.k1.toFixed(3)} k2 ${c.k2.toFixed(3)}, at ${c.pos.map((x) => x.toFixed(2)).join(', ')} m, ${c.px.toFixed(1)} px median error`).join('\n'));
   return {
     version: 1, created: new Date().toISOString(), height, ref: data.cams[ref].id,
-    cams: Object.fromEntries(cams.map((c) => [c.id, { name: c.name, lens: take.cams[c.id]?.info?.cam?.label || null, w: c.w, h: c.h, f: c.f, cx: c.cx, cy: c.cy, R: c.R, t: c.t }])),
+    cams: Object.fromEntries(cams.map((c) => [c.id, { name: c.name, lens: take.cams[c.id]?.info?.cam?.label || null, w: c.w, h: c.h, f: c.f, k1: c.k1 || 0, k2: c.k2 || 0, cx: c.cx, cy: c.cy, R: c.R, t: c.t }])),
     report,
   };
 }

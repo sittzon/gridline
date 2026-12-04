@@ -58,7 +58,8 @@ export function lookAt(pos, target) {
 }
 
 // a take as the desk records it, with `truth` (the cameras) beside it
-export function synthTake({ cams = 3, seconds = 20, seed = 1, noise = 1.5, outliers = 0.02, world = [1, 1, 1], worldNoise = 0.015, syncErr = 2, height = 1.75, w = 1280, h = 720 } = {}) {
+// distortion: null (pinhole cameras), [k1, k2] for every camera, or 'random' (barrel to a little pincushion, per camera)
+export function synthTake({ cams = 3, seconds = 20, seed = 1, noise = 1.5, outliers = 0.02, world = [1, 1, 1], worldNoise = 0.015, syncErr = 2, height = 1.75, w = 1280, h = 720, distortion = null } = {}) {
   const r = rng(seed);
   const take = { version: 1, tool: 'gridline-mocap', synthetic: true, started: new Date(0).toISOString(), deskStart: 1000, deskEnd: 1000 + seconds * 1000, cams: {}, frames: {}, clocks: {}, truth: { height, cams: {} } };
   for (let i = 0; i < cams; i++) {
@@ -66,7 +67,8 @@ export function synthTake({ cams = 3, seconds = 20, seed = 1, noise = 1.5, outli
     const pos = [Math.sin(ang) * rad, 0.9 + r() * 0.7, Math.cos(ang) * rad];
     const cam = lookAt(pos, [(r() - 0.5) * 0.4, 0.9 + (r() - 0.5) * 0.3, (r() - 0.5) * 0.4]);
     const f = 850 + r() * 300, id = `synth:${i}`, offset = (r() - 0.5) * 1e6, fps = i % 2 ? 29.97 : 30;
-    take.truth.cams[id] = { ...cam, f, cx: w / 2, cy: h / 2, w, h };
+    const [k1, k2] = distortion === 'random' ? [-0.25 + r() * 0.3, -0.05 + r() * 0.15] : distortion || [0, 0];
+    take.truth.cams[id] = { ...cam, f, k1, k2, cx: w / 2, cy: h / 2, w, h };
     const frames = take.frames[id] = [];
     const err = r.gauss() * syncErr;   // what the clock sync gets wrong for this camera
     let d = 1000 + r() * 33, n = 0;   // the true time of each frame, on the desk's clock
@@ -76,7 +78,8 @@ export function synthTake({ cams = 3, seconds = 20, seed = 1, noise = 1.5, outli
       const k = [], wk = [];
       for (const X of P) {
         const c = add(mv3(cam.R, X), cam.t);
-        let u = f * c[0] / c[2] + w / 2 + r.gauss() * noise, v = f * c[1] / c[2] + h / 2 + r.gauss() * noise;
+        const xn = c[0] / c[2], yn = c[1] / c[2], r2 = xn * xn + yn * yn, dd = 1 + k1 * r2 + k2 * r2 * r2;
+        let u = f * xn * dd + w / 2 + r.gauss() * noise, v = f * yn * dd + h / 2 + r.gauss() * noise;
         if (r() < outliers) { u += r.gauss() * 30; v += r.gauss() * 30; }
         const inside = u > 0 && u < w && v > 0 && v < h && c[2] > 0;
         k.push(Math.round((u / w) * 1e4), Math.round((v / h) * 1e4), inside ? 90 + Math.floor(r() * 10) : 20);

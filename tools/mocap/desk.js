@@ -308,7 +308,7 @@ fillTakes();
 // the cameras of a calibration report as a small table
 function camTable(rows) {
   return `<table><colgroup><col class="c"><col class="n"><col class="n"><col class="n"></colgroup><tr><th>camera</th><th class="num" title="how wide it sees, across">wide</th><th class="num" title="how far from the middle of the floor">away</th><th class="num" title="median pixel error of the fit">px</th></tr>` +
-    rows.map((r, i) => `<tr title="${esc(r.name)}: ${r.fov.toFixed(0)}° wide, ${Math.hypot(r.pos[0], r.pos[2]).toFixed(2)} m out, ${r.pos[1].toFixed(2)} m up; fit ${r.px.toFixed(1)} px median, 90% under ${r.px90.toFixed(1)} px"><td><span class="sw" style="background:${cams.get(r.id)?.color || COLORS[i % COLORS.length]}"></span>${esc(r.name)}</td><td class="num"${r.guessed ? ' title="a guess: this take did not pin the lens down"' : ''}>${r.guessed ? '~' : ''}${r.fov.toFixed(0)}°</td><td class="num">${Math.hypot(r.pos[0], r.pos[2]).toFixed(1)} m</td>` +
+    rows.map((r, i) => `<tr title="${esc(r.name)}: ${r.fov.toFixed(0)}° wide, ${Math.hypot(r.pos[0], r.pos[2]).toFixed(2)} m out, ${r.pos[1].toFixed(2)} m up; fit ${r.px.toFixed(1)} px median, 90% under ${r.px90.toFixed(1)} px${r.k1 || r.k2 ? `; its lens bends lines (k1 ${r.k1.toFixed(3)}, k2 ${r.k2.toFixed(3)})` : ''}"><td><span class="sw" style="background:${cams.get(r.id)?.color || COLORS[i % COLORS.length]}"></span>${esc(r.name)}</td><td class="num"${r.guessed ? ' title="a guess: this take did not pin the lens down"' : ''}>${r.guessed ? '~' : ''}${r.fov.toFixed(0)}°</td><td class="num">${Math.hypot(r.pos[0], r.pos[2]).toFixed(1)} m</td>` +
       `<td class="num ${r.px < 4 ? 'ok' : r.px < 10 ? '' : 'bad'}">${r.px.toFixed(1)}</td></tr>`).join('') + '</table>';
 }
 

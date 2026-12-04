@@ -331,3 +331,34 @@ test('mocap: in place, the hips keep their sway about the spot', () => {
   const left = J.map((f, i) => Math.hypot((f[23][0] + f[24][0]) / 2 - path[i][0], (f[23][2] + f[24][2]) / 2 - path[i][1]));
   assert.ok(Math.max(...left) < 0.25 && Math.max(...left) > 0.0001, `sway ${Math.max(...left)}`);
 });
+
+// ----- the lens's radial distortion -----
+import { projectCam, undistort } from '../tools/mocap/calib.js';
+
+test('mocap: a lens\'s distortion out and back, and its derivatives', () => {
+  const c = { f: 950, cx: 640, cy: 360, k1: -0.21, k2: 0.06 };
+  for (const xc of [[0.1, -0.2, 2], [-0.9, 0.4, 2.5], [0.01, 0.02, 3.1]]) {
+    const [u, v] = projectCam(c, xc), [x, y] = undistort(c, u, v);
+    assert.ok(Math.abs(x - xc[0] / xc[2]) < 1e-9 && Math.abs(y - xc[1] / xc[2]) < 1e-9, 'undistort undoes it');
+    const J = projectCam(c, xc, true).J, h = 1e-6;
+    for (let i = 0; i < 3; i++) {
+      const p = [...xc]; p[i] += h;
+      const [u2, v2] = projectCam(c, p);
+      assert.ok(Math.abs((u2 - u) / h - J[0][i]) < 1e-2 && Math.abs((v2 - v) / h - J[1][i]) < 1e-2, `d/d${'xyz'[i]}`);
+    }
+  }
+});
+
+test('mocap: calibrates lenses that bend lines - and leaves a straight one straight', () => {
+  const eff = (k1, k2, r) => 1 + k1 * r * r + k2 * r ** 4;
+  const take = synthTake({ cams: 3, seconds: 15, seed: 7, distortion: [-0.18, 0.04] }), calib = calibrate(take);
+  for (const r of calib.report.cams) {
+    const T = take.truth.cams[r.id];
+    for (const rad of [0.3, 0.5]) assert.ok(Math.abs((eff(r.k1, r.k2, rad) - eff(T.k1, T.k2, rad)) * T.f * rad) < 3, `${r.id}: off ${((eff(r.k1, r.k2, rad) - eff(T.k1, T.k2, rad)) * T.f * rad).toFixed(1)} px at r ${rad}`);
+    assert.ok(r.px < 1.5, `${r.id} fits to ${r.px} px`);
+  }
+  const res = against(take, solveTake(take, calib, { smooth: 0 }));
+  assert.ok(res.err < 0.01, `median joint error ${res.err}`);
+  const plain = calibrate(synthTake({ cams: 3, seconds: 15, seed: 1 }));
+  for (const r of plain.report.cams) assert.ok(Math.abs(r.k1) < 0.03 && Math.abs(r.k2) < 0.06, `${r.id}: k1 ${r.k1} k2 ${r.k2} on a pinhole camera`);
+});
