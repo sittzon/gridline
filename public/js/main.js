@@ -70,6 +70,7 @@ import { nightPosts, lightAim, NIGHT } from '/shared/searchlights.js';
 import { convoySite } from '/shared/convoy.js';
 import { warshipCourses, shipAt, navalSalvo, WARSHIPS } from '/shared/warships.js';
 import { lead as ticketLead, pressRate, burnRate, goes } from '/shared/momentum.js';
+import { flareField, flaresAt } from '/shared/flares.js';
 import { drawnGround } from '/shared/skirt.js';
 import { decodeMap } from '/shared/mapfile.js';
 import { CpuDetail, soldierPoseDue } from './detail.js';
@@ -2162,7 +2163,7 @@ function initWorld(level, file = null) {
   navy.C = warshipCourses(map); navy.prev = null; pulse.d.clear(); flypast.t0 = null; air.down.clear(); air.prev = null;   // the archipelago's naval duel (shared/warships.js): each side's destroyers offshore behind its HQ
   convoy.Q = convoySite(map, clearOf); convoy.V = null; convoy.warm = -1;   // the destroyed convoy on a road past the combat area (shared/convoy.js)
   if (convoy.Q && map.skirt) map.skirt.trees = map.skirt.trees.filter((t) => !convoy.Q.cars.some((c) => Math.hypot(t.x - c.x, t.z - c.z) < 6));
-  night.P = nightPosts(map); night.next = null;   // the night war behind the lines (shared/searchlights.js): searchlights and anti-aircraft tracer
+  night.P = nightPosts(map); night.next = null; flare.F = flareField(map);   // (the night's illumination flares, shared/flares.js)   // the night war behind the lines (shared/searchlights.js): searchlights and anti-aircraft tracer
   air.W = airWar(map, airship.C ? airship.C.y : (map.heightAt(0, 0) || 0) + 240); air.flak = 0;   // the air war (shared/airwar.js): over the airship
   if (map.skirt) for (const A of arty.A) if (A) map.skirt.trees = map.skirt.trees.filter((t) => !(Math.abs(t.x - A.x) < 12 && Math.abs(t.z - A.z) < ARTY.guns * ARTY.gap / 2 + 12));
   try {
@@ -3091,6 +3092,26 @@ function drawConvoy(eye, dt) {
   }
 }
 const night = { P: null, next: null, aim: [0, 0, 0], jet: {}, col: [0, 0, 0] };
+// Illumination flares at night (shared/flares.js): going up all round out past the combat area, hanging burning under
+// their parachutes and drifting down, the same for every client; each laid again every frame (a frame's life: the
+// particles update after this), its smoke left hanging over it
+const flare = { F: null, list: [], acc: new Map() };
+function drawFlares(eye, dt) {
+  const F = flare.F, kN = Math.max(0, Math.min(1, (renderer.E.night - 0.45) / 0.3));
+  if (!F || kN <= 0 || window.BF?.flares === false || G.benchFreeze) return;
+  const t = window.BF?.flaresT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE;
+  for (const f of flaresAt(F, t, flare.list)) {
+    const d = Math.hypot(f.x - eye[0], f.y - eye[1], f.z - eye[2]);
+    if (d > 2400) continue;
+    if (f.rising) fx.flareGlow(f.x, f.y, f.z, 0.12 * kN, dt * 1.2);   // (the streak climbing: a spark)
+    else if (f.light > 0) fx.flareGlow(f.x, f.y, f.z, f.light * kN * (0.85 + 0.15 * Math.sin(t * 23 + f.k * 3.1) * Math.sin(t * 7.3 + f.k)), dt * 1.2);
+    const a = (flare.acc.get(f.k) || 0) + dt * (f.rising ? 14 : 2.5);   // (its smoke: a streak below it climbing, a hanging trail above it burning)
+    let n = Math.floor(a);
+    flare.acc.set(f.k, a - n);
+    for (; n > 0; n--) fx.flareSmoke(f.x, f.y + (f.rising ? 0 : 1.5), f.z, f.rising);
+  }
+  if (flare.acc.size > 40) flare.acc.delete(flare.acc.keys().next().value);
+}
 function drawNightWar(eye, dt) {
   const P = night.P, k = Math.max(0, Math.min(1, (renderer.E.night - 0.45) / 0.3));
   if (!P || k <= 0 || window.BF?.nightwar === false || G.benchFreeze) return;
@@ -3417,7 +3438,7 @@ function drawOilrig(eye, dt) {
 // Smoke on the horizon (shared/plumes.js): each fire's dark column welling up and leaning off downwind, its glow at the
 // foot. Fed whether it's in view or not (it stands hundreds of metres tall: seen from anywhere), not while benchmarking
 // every showpiece's BF switch (BF.showTest): each draw function returns early when its own is false
-const SHOWPIECES = ['carrier', 'dam', 'plant', 'refinery', 'rocket', 'wreck', 'turbines', 'telescope', 'freighter', 'airship', 'railway', 'port', 'skijump', 'solar', 'castle', 'gliders', 'plumes', 'oilrig', 'excavator', 'chairlift', 'regatta', 'waterfall', 'balloons', 'artillery', 'airwar', 'nightwar', 'convoy', 'warships'];
+const SHOWPIECES = ['carrier', 'dam', 'plant', 'refinery', 'rocket', 'wreck', 'turbines', 'telescope', 'freighter', 'airship', 'railway', 'port', 'skijump', 'solar', 'castle', 'gliders', 'plumes', 'oilrig', 'excavator', 'chairlift', 'regatta', 'waterfall', 'balloons', 'artillery', 'airwar', 'nightwar', 'flares', 'convoy', 'warships'];
 const horizon = { list: [] };
 // The winner's flypast as a round ends: four of its fighters in a diamond, low over the battlefield from beyond its own
 // edge across to the enemy's and away, trailing smoke in its colours over the fighting. The client's own, from the
@@ -5118,6 +5139,7 @@ function frameBody(now) {
   drawAirWar(eye, dt);
   drawFlypast(eye, dt);
   drawNightWar(eye, dt);
+  drawFlares(eye, dt);
   drawConvoy(eye, dt);
   pm('showpieces');
   const others = [];
@@ -7949,6 +7971,7 @@ window.BF = { get governor() { return gov; }, rigs: charRigs, killcam: { ring: k
   flypastAt() { const F = flypast; return F.t0 === null ? 'none' : { x: Math.round(F.side * (F.L - (G.time - F.t0) * FLY.speed)), y: Math.round(F.y), z: Math.round(F.z) }; },
   // warships: false stops the archipelago's naval duel; warshipsT = s plays it as at that moment; warshipsAt()
   warshipsAt() { const Cs = navy.C; if (!Cs) return 'no warships on this map'; const e = G.camEye || [0, 0, 0], t = window.BF?.warshipsT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE; return Cs.map((C) => C && [0, 1].map((i) => { const o = shipAt(C, i, t, {}); return { team: C.team, x: Math.round(o.x), z: Math.round(o.z), dist: Math.round(Math.hypot(o.x - e[0], o.z - e[2])) }; })); },
+  // flares: false stops the night's illumination flares; flaresT = s puts them up as at that moment
   // convoy: false hides the destroyed convoy (its wrecks, fires and cook-offs); BF.convoyAt() is where it lies
   convoyAt() { const Q = convoy.Q, e = G.camEye || [0, 0, 0]; return Q && { team: Q.team, x: Math.round(Q.x), z: Math.round(Q.z), cars: Q.cars.length, dist: Math.round(Math.hypot(Q.x - e[0], Q.z - e[2])), first: { x: Math.round(Q.cars[0].x), y: Math.round(Q.cars[0].y), z: Math.round(Q.cars[0].z) } }; },
   // airwar: false stops the air war; airwarT = s flies it as at that moment; airwarAt()
