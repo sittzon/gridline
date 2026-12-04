@@ -230,6 +230,52 @@ part of these at most: ~0.1-0.45 ms. Not worth an atlas baker, a shader and a th
 measuring again on a phone (`BF.bench({ passes: ['farTrees'], repeat: 4 })`), where vertex work weighs more. The far
 showpieces (carrier, castle) are already a few thousand triangles each and drawn once: nothing to win there either.
 
+### 7. The terrain shader - kept
+
+Measured first by taking parts out of `TERRAIN_FS` one at a time (a program swapped in from the page, `BF.bench`,
+1080p, `repeat: 4`, Opus Crossing at noon; frame ms, the full shader's terrain cost beside it):
+
+| view | full shader (terrain) | lite | no value noise | no shadow lookup | no fog | lighting: sun only |
+|---|---|---|---|---|---|---|
+| town | 9.43 (3.11) | 8.17 | 7.81 | 9.39 | 9.33 | 8.27 |
+| field | 11.09 (3.23) | 9.69 | 9.24 | 11.10 | 11.02 | 9.52 |
+| high | 11.19 (4.91) | 9.33 | 8.45 | 11.22 | 10.82 | 9.70 |
+| edge | 11.98 (5.90) | 10.11 | 9.10 | 12.10 | 11.62 | 7.20 |
+
+The shadow lookup and fog cost nothing measurable; the noise is about half the shader; and the lighting's own share
+was almost all the **point lights** - with no lights at all (none at noon in any of the views: `numLights` 0, the loop
+never entered), leaving `pointLights` out made the terrain 1.0-4.6 ms cheaper, 4.6 of its 5.9 ms looking out over the
+land beyond the map. However it was written it cost the same: the light grid lookup alone was free, the 12-light loop,
+a 4-light loop, 12 unrolled `if`s and a single light with no loop all cost the full amount, adding the lamps after
+everything else (fewer values live) changed nothing, and leaving out the spot lights' building blockers changed nothing.
+Any lamp code present in this shader makes Apple's compiler produce a slower program for the whole of it. The box
+shader showed nothing of the kind (`BOX_FS` without lamps: within 0.1 ms).
+
+So the terrain has variants without the lamps (`terrainNL`, `terrainLiteNL`: `T_NOLAMPS`, `sunLit` in place of
+`shadeSh`), and each frame `renderer.terrainLamps` works out which chunks a light's reach touches (their squares in x
+and z against the lights' spheres: exact, since a lamp adds nothing past its reach), whether it touches the smooth
+patch, and whether any reaches past the square's edge (the ring); what a lamp reaches is drawn with the lamps, the
+rest without. All day that's everything; at night in town 9-13 of the 100 chunks. Two more programs to compile and
+prewarm. `BF.bench` pass `terrainLamps` draws all the ground with the lamps, as before.
+
+And two branches: the rock's colour (four noise lookups) only where there is rock, the wildflowers' drift noise only
+within their 45 m. Both exact.
+
+| view | frame before | after | terrain before | after |
+|---|---|---|---|---|
+| town | 9.20 | 8.04 | 3.11 | 1.75 |
+| field | 10.85 | 9.16 | 3.23 | 1.45 |
+| high | 10.81 | 9.39 | 4.91 | 3.20 |
+| edge | 11.70 | 7.09 | 5.90 | 1.07 |
+
+The lite variant (the governor's relief 5 on; phones) gains as much: frames 0.55 / 0.8 / 0.56 / 3.1 ms faster in the
+same views. Night: the lamp pools on the ground compared in screenshots, old against new (the flag's waving and the
+leaves aside, the same; film grain off).
+
+What's left: the noise, 0.4-1.3 ms spread over ~6 lookups a pixel (`noNoise` on the new shader: town 0.7, field 0.7,
+high 1.3, edge 0.4), the fine bump and the rock relief ~0.1 each, the fields nothing. A noise texture (each cell's four
+corner hashes in one `texelFetch`) might win back part of the noise, at the price of a tiling pattern: not built.
+
 ## Summary
 
 | # | technique | result (M1 Pro, 1080p) |
@@ -240,6 +286,7 @@ showpieces (carrier, castle) are already a few thousand triangles each and drawn
 | 4 | occlusion culling | not built: hidden geometry costs ~0 here |
 | 5 | compressed textures | soldier maps 256 -> 64 MB in GPU memory |
 | 6 | impostors | not built: at most ~0.1-0.45 ms to win |
+| 7 | the terrain shader | terrain 3.1-5.9 -> 1.1-3.2 ms (no lamp code where no lamp reaches; rock and flowers branched) |
 
-Next, from what the measurements showed: the terrain shader (3-6 ms, all pixel shading), then TAA upscaling as a
-governor step once timed on an iPhone and an Intel laptop.
+Next: TAA upscaling as a governor step once timed on an iPhone and an Intel laptop; the lamp-free terrain variants'
+gain measured on those too (an iPhone's GPU is Apple's: likely the same; Direct3D's compiler is another matter).

@@ -72,6 +72,7 @@ const SHADOW_FADE = 0.3;       // shortest fade of a re-cast shadow map in over 
 const SHADOW_FADE_MAX = 1.6;   // longest: each fade lasts as long as the sun takes to move on a step, so they run into each other
 const GRASS_TILE = 16;
 const GRASS_NEAR_FULL = 2.5;   // m: near-field tiles starting closer than this get the full 14-strand clumps
+const LAMP_PASSES = [[false], [false, true], [true]];   // (renderer.terrainLamps: the terrain's variants to draw with)
 const TERRAIN_CHUNK = 16;   // terrain cells per culling chunk side (40 m)
 // the smooth patch of ground round the camera (SMOOTH_GROUND in shaders.js; visual only): its half size in grid
 // cells, vertices per cell side, and the width (m) at its edge over which it eases back into the coarse mesh
@@ -480,6 +481,11 @@ export const PROGRAMS = {
   // dry (M1, 1920x1080, within 0.15 ms of a ~2.2 ms terrain pass)
   terrain: [SH.TERRAIN_VS, SH.TERRAIN_FS],
   terrainLite: [SH.TERRAIN_VS, SH.TERRAIN_FS, '#define T_LITE\n'],            // relief: simpler ground, flat puddles near the camera
+  // and both without the lamps (T_NOLAMPS), for the ground no lamp reaches: all day, and most of it at night. The lamp
+  // loop alone, never run (no lights at noon), made the terrain's shading 1-4.5 ms dearer at 1080p on an M1 Pro - 4.5 of
+  // 5.9 looking out over the land beyond the map - however it was written (a loop of 4 or 12, unrolled, a single light)
+  terrainNL: [SH.TERRAIN_VS, SH.TERRAIN_FS, '#define T_NOLAMPS\n'],
+  terrainLiteNL: [SH.TERRAIN_VS, SH.TERRAIN_FS, '#define T_LITE\n#define T_NOLAMPS\n'],
   terrainD: [SH.TERRAIN_VS, SH.DEPTH_FS],
   box: [SH.BOX_VS, SH.BOX_FS],
   boxD: [SH.BOX_VS, SH.DEPTH_FS],
@@ -1545,13 +1551,48 @@ export class Renderer {
     return t;
   }
 
-  // the visible chunks; pads true / false: only those with / without depot pads on them (null: all)
-  drawTerrainChunks(pads = null) {
-    const gl = this.gl, T = this.terrain;
+  // Which ground a lamp reaches this frame (the lights in render's lists): each chunk's c.lamp, the smooth patch's and the
+  // ring's (a light past the square's edge, out where a soldier may stray), and the variants to draw with: [false]
+  // with none anywhere (no second pass), else [false, true]. The chunks' bounds are their squares in x and z
+  // (TERRAIN_CHUNK cells), the lights' reach a sphere (a spot's whole reach: the grid's narrower bound isn't needed here)
+  terrainLamps() {
+    const T = this.terrain, n = this.numLights, L = this.lightPos, half = MAP_SIZE / 2;
+    const hw = (TERRAIN_CHUNK * MAP_SIZE) / MAP_RES / 2, V = this.smoothV;
+    if (this.skip?.terrainLamps) {   // (BF.bench 'terrainLamps': every piece of ground in the variant with the lamps, as before)
+      for (const c of T.chunks) c.lamp = true;
+      this.lampRing = this.lampSmooth = this.lampAny = true;
+      return LAMP_PASSES[2];
+    }
+    let any = false; this.lampRing = false; this.lampSmooth = false;
+    for (const c of T.chunks) {
+      c.lamp = false;
+      for (let i = 0; i < n && !c.lamp; i++) { const r = L[i * 4 + 3]; c.lamp = Math.abs(L[i * 4] - c.x) < hw + r && Math.abs(L[i * 4 + 2] - c.z) < hw + r; }
+      any ||= c.lamp;
+    }
+    for (let i = 0; i < n; i++) {
+      const x = L[i * 4], z = L[i * 4 + 2], r = L[i * 4 + 3];
+      if (Math.abs(x) + r > half || Math.abs(z) + r > half) this.lampRing = true;
+      if (V[2] && Math.abs(x - V[0]) < V[2] + r && Math.abs(z - V[1]) < V[2] + r) this.lampSmooth = true;
+    }
+    this.lampAny = any || this.lampRing || this.lampSmooth;
+    return this.lampAny ? LAMP_PASSES[1] : LAMP_PASSES[0];
+  }
+  // whether a pass over the chunks (pads: those with depot pads, or without) draws anything in this lamp variant
+  lampChunksIn(pads, lamps) {
+    if (!this.lampAny) return !lamps;
+    if (lamps === this.lampSmooth && pads === this.smoothOnPads()) return true;
+    for (const c of this.terrain.chunks) if (!!c.pads === pads && c.lamp === lamps) return true;
+    return false;
+  }
+
+  // the visible chunks; pads true / false: only those with / without depot pads on them (null: all); lamps true / false:
+  // only those a lamp reaches / doesn't (undefined: all)
+  drawTerrainChunks(pads = null, lamps) {
+    const gl = this.gl, T = this.terrain, pick = lamps !== undefined && this.lampAny;
     let run = -1, end = 0;
     const flush = () => { if (run >= 0) { gl.drawElements(gl.TRIANGLES, end - run, gl.UNSIGNED_INT, run * 4); this.stats.draws++; this.stats.tris += (end - run) / 3; run = -1; } };
     for (const c of T.chunks) {
-      if ((pads !== null && !!c.pads !== pads) || !this.sphereVisible(c.x, c.y, c.z, c.r)) { flush(); continue; }
+      if ((pads !== null && !!c.pads !== pads) || (pick && c.lamp !== lamps) || !this.sphereVisible(c.x, c.y, c.z, c.r)) { flush(); continue; }
       if (run >= 0 && c.off === end) end = c.off + c.count;
       else { flush(); run = c.off; end = c.off + c.count; }
     }
@@ -3257,9 +3298,11 @@ export class Renderer {
     if (sk.terrainShade) { P.terrainD.use().m4('uViewProj', this.viewProj); this.bindHeightF(P.terrainD); gl.bindVertexArray(this.terrain.vao); if (!sk.terrain) { this.drawTerrainChunks(null); this.drawSmoothPatch(P.terrainD); } }   // BF.bench: same triangles, trivial shading
     // (a third pass: the land beyond the combat area, the ring, with the terrain's own variant - the lite one alone
     // drew a lighter band from the map's edge on: ~0.5 ms less from the overview on an M1 Pro, but a seam)
-    else for (const pass of this.ring && !sk.skirt ? [0, 1, 2] : [0, 1]) {
+    else for (const lamps of this.terrainLamps()) for (const pass of this.ring && !sk.skirt ? [0, 1, 2] : [0, 1]) {
       const pads = pass === 1, ringPass = pass === 2, li = lite;
-      const PT = li ? P.terrainLite : P.terrain;
+      // (lamps: the chunks, patch and ring a lamp reaches, in the variant with them; the rest without, T_NOLAMPS)
+      if (ringPass ? this.lampRing !== lamps : !this.lampChunksIn(pads, lamps)) continue;
+      const PT = lamps ? (li ? P.terrainLite : P.terrain) : (li ? P.terrainLiteNL : P.terrainNL);
       PT.use(); this.setCommon(PT, this.viewProj); this.bindHeightF(PT);
       PT.i('uPuddles', wet ? 1 : 0);
       gl.uniform4fv(PT.u('uFlags[0]'), f.flags);
@@ -3277,7 +3320,7 @@ export class Renderer {
       gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, this.roadTex); PT.i('uRoad', 5);
       gl.uniform4f(PT.u('uExt'), 1 / MAP_SIZE, 1 / MAP_SIZE, 0.5, 0.5); PT.f('uLine', this.showCombatLine ? this.map.playBound : 0);   // (the level editor's: the combat area's line on the ground)
       if (ringPass) { if (!sk.terrain) { this.pmark('skirt'); this.drawSkirtRing(PT); this.pmark('terrain'); } continue; }   // (BF.bench 'skirt': without the land beyond)
-      gl.bindVertexArray(this.terrain.vao); if (!sk.terrain) { this.drawTerrainChunks(pads); if (pads === this.smoothOnPads()) this.drawSmoothPatch(PT); }
+      gl.bindVertexArray(this.terrain.vao); if (!sk.terrain) { this.drawTerrainChunks(pads, lamps); if (pads === this.smoothOnPads() && lamps === this.lampSmooth) this.drawSmoothPatch(PT); }
     }
 
     this.pmark('static');

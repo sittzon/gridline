@@ -456,9 +456,6 @@ void main(){
   grass = mix(grass, mix(leaves, needles, conifer / max(conifer + broad, 1e-3)), canopy * 0.85);
   grass = mix(grass, vec3(0.07, 0.1, 0.04), smoothstep(0.2, 0.8, veg.b) * 0.35);
   vec3 dirt = uPal[3] * (0.78 + 0.4 * n3);
-  vec3 rock = uPal[4] * (0.55 + 0.6 * vnoise(p * 0.35 + wp.y * 0.4));
-  rock *= 0.84 + 0.16 * sin(wp.y * 5.5 + n2 * 4.0);                                            // bedding layers in the exposed rock
-  rock = mix(rock, rock * vec3(1.05, 0.88, 0.7), smoothstep(0.55, 0.85, n2) * 0.6);            // iron-stained bands
   vec3 sand = uPal[5] * (0.9 + 0.15 * n3);
   float slope = 1.0 - vNormal.y;
   vec3 col = grass;
@@ -466,14 +463,19 @@ void main(){
   dirtAmt = max(dirtAmt, smoothstep(0.56, 0.74, fld.a) * 0.75);                    // worn earth between positions
   col = mix(col, dirt, dirtAmt);
   float rockAmt = smoothstep(0.13, 0.26, slope + (n2 - 0.5) * 0.08 + (n3 - 0.5) * 0.05);   // rock from ~30 deg, all rock by ~42
+  if (rockAmt > 0.0) {   // (its colour only where there is rock: four noise lookups most of the ground never shows)
+    vec3 rock = uPal[4] * (0.55 + 0.6 * vnoise(p * 0.35 + wp.y * 0.4));
+    rock *= 0.84 + 0.16 * sin(wp.y * 5.5 + n2 * 4.0);                                            // bedding layers in the exposed rock
+    rock = mix(rock, rock * vec3(1.05, 0.88, 0.7), smoothstep(0.55, 0.85, n2) * 0.6);            // iron-stained bands
 #ifdef T_LITE
-  rock *= 0.85;
+    rock *= 0.85;
 #else
-  rock *= 0.62 + 0.5 * smoothstep(0.25, 0.75, vnoise(p * 1.7 + wp.y));                        // weathered faces and dark cracks
-  rock *= 1.0 - 0.45 * smoothstep(0.08, 0.0, abs(vnoise(p * 0.9 - wp.y * 0.6) - 0.5));          // fissures
-  rock = mix(rock, vec3(0.1, 0.12, 0.06), smoothstep(0.55, 0.8, vnoise(p * 0.25 + 13.0)) * 0.55 * (1.0 - uSand));   // moss and lichen in the hollows
+    rock *= 0.62 + 0.5 * smoothstep(0.25, 0.75, vnoise(p * 1.7 + wp.y));                        // weathered faces and dark cracks
+    rock *= 1.0 - 0.45 * smoothstep(0.08, 0.0, abs(vnoise(p * 0.9 - wp.y * 0.6) - 0.5));          // fissures
+    rock = mix(rock, vec3(0.1, 0.12, 0.06), smoothstep(0.55, 0.8, vnoise(p * 0.25 + 13.0)) * 0.55 * (1.0 - uSand));   // moss and lichen in the hollows
 #endif
-  col = mix(col, rock, rockAmt);
+    col = mix(col, rock, rockAmt);
+  }
   col = mix(sand, col, smoothstep(0.35, 1.3, wp.y + n2 * 0.6));
   col *= mix(0.55, 1.0, smoothstep(-0.6, 0.25, wp.y));
   // detail: bare soil and grit, dead-grass litter on meadows, stones and pebbles where the ground is worn
@@ -485,7 +487,8 @@ void main(){
   float stoneAmt = stoneM * (0.25 + 0.75 * bare) * (1.0 - rockAmt * 0.6);
 #ifndef T_LITE
   // wildflowers in open meadow: sparse dots in drifts, only near enough to see (they'd shimmer further out)
-  float fz = smoothstep(0.55, 0.78, vnoise(p * 0.045 + 7.0)) * (1.0 - uSand) * (1.0 - canopy) * (1.0 - bare) * (1.0 - smoothstep(0.5, 0.78, fld.g)) * (1.0 - smoothstep(18.0, 45.0, camD));
+  float fz = (1.0 - uSand) * (1.0 - canopy) * (1.0 - bare) * (1.0 - smoothstep(0.5, 0.78, fld.g)) * (1.0 - smoothstep(18.0, 45.0, camD));
+  if (fz > 0.0) fz *= smoothstep(0.55, 0.78, vnoise(p * 0.045 + 7.0));   // (the drifts' noise only within reach)
   if (fz > 0.0) {
     vec2 fc = p * 3.0, fid = floor(fc); float fh = hash12(fid + 3.1);
     if (fh > 0.9) {
@@ -747,7 +750,11 @@ void main(){
 #endif
     pudRefl = refl; pudK = puddle * fr * 0.85;
   }
+#ifdef T_NOLAMPS   // (where no lamp reaches - all day, and the ground far from any at night: renderer.drawTerrain)
+  vec3 lit = sunLit(col, n, wp, spec, gloss, 1.0, sun);
+#else
   vec3 lit = shadeSh(col, n, wp, spec, gloss, 1.0, sun);
+#endif
   if (puddle > 0.0) {
     lit = mix(lit, pudRefl, pudK);
     lit += (uAmbSky * 0.5 + uSunColor * 0.1) * pudCrest;   // ring crests catch the light even under a flat grey sky
