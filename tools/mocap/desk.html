@@ -10,7 +10,14 @@
     * { box-sizing: border-box; }
     body { margin: 0; background: #101310; color: var(--fg); font: 13px/1.45 system-ui, sans-serif; display: grid; grid-template-columns: 300px 1fr; height: 100vh; }
     aside { border-right: 1px solid var(--line); background: var(--panel); padding: 14px; overflow-y: auto; }
-    main { display: grid; grid-template-rows: 1fr 190px; min-width: 0; min-height: 0; }
+    main { display: grid; grid-template-rows: 1fr 280px; min-width: 0; min-height: 0; }
+    #bottom { display: grid; grid-template-columns: 1fr 1fr; border-top: 1px solid var(--line); min-height: 0; }
+    #v3Box { position: relative; border-left: 1px solid var(--line); }
+    #v3 { width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; }
+    #v3Bar { position: absolute; top: 6px; left: 10px; right: 10px; display: flex; gap: 8px; align-items: center; white-space: nowrap; overflow: hidden; pointer-events: none; }
+    #v3Bar button, #v3Bar select { pointer-events: auto; padding: 3px 8px; }
+    #calLog { font: 11px/1.45 ui-monospace, monospace; color: var(--dim); white-space: pre-wrap; max-height: 220px; overflow-y: auto; margin-top: 6px; }
+    input[type=number] { background: #101310; color: var(--fg); border: 1px solid var(--line); border-radius: 3px; padding: 7px 8px; font: inherit; width: 100%; }
     h1 { font-size: 12px; letter-spacing: .3em; color: var(--dim); margin: 0 0 12px; }
     h2 { font-size: 11px; letter-spacing: .15em; color: var(--accent); text-transform: uppercase; margin: 18px 0 6px; }
     .dim { color: var(--dim); } .small { font-size: 11.5px; } .ok { color: var(--ok); } .bad { color: var(--bad); }
@@ -31,10 +38,11 @@
     .view { position: relative; aspect-ratio: 16 / 9; background: #000; }
     .view video, .view canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
     .stats { padding: 6px 8px; font: 11px/1.5 ui-monospace, monospace; color: var(--dim); white-space: pre-wrap; min-height: 4.5em; }
-    #chartBox { border-top: 1px solid var(--line); position: relative; }
+    #chartBox { position: relative; min-width: 0; }
     #chart { width: 100%; height: 100%; display: block; }
     #chartBar { position: absolute; top: 6px; left: 10px; right: 10px; display: flex; gap: 8px; align-items: center; white-space: nowrap; overflow: hidden; }
     #empty { color: var(--dim); padding: 30px; max-width: 520px; }
+      .hidden { display: none !important; }
   </style>
 </head>
 <body>
@@ -53,14 +61,28 @@
     <h2>Take</h2>
     <div class="row"><button id="rec" class="primary">Record</button></div>
     <div id="takeInfo" class="small dim"></div>
+    <h2>Calibration</h2>
+    <p class="small dim">Stand the cameras where they'll stay, then walk round the space for 20-30 s - arms out now and then, a crouch, turning - in view of all of them, and record it. Calibrating from that take works out where every camera is and how wide it sees, from your body: no board needed. Move a camera and calibrate again.</p>
+    <div class="row"><span class="dim">Your height</span><input id="height" type="number" min="100" max="230" step="1" value="175"><span class="dim">cm</span></div>
+    <div class="row"><select id="takeSel"><option value="">the take just recorded</option></select></div>
+    <div class="row"><button id="calBtn">Calibrate</button><button id="synthBtn" title="A made-up take: a figure walking round, filmed by three virtual cameras">Synthetic test</button></div>
+    <div id="calInfo" class="small"></div>
+    <div id="calLog"></div>
+    <div class="row"><button id="calClear" class="hidden">Forget the calibration</button></div>
     <h2>Checking the sync</h2>
     <p class="small dim">The chart under the cameras draws one joint's height in every camera's picture on this computer's clock. Chop a hand up and down sharply: the peaks should line up across cameras. A peak late in one camera by a few ms is its clock; tens of ms is something to look into.</p>
   </aside>
   <main>
     <div id="tiles"><div id="empty">No cameras yet. Scan the QR code with a phone, or add a webcam on this computer. Two or more cameras, about 3 m from you, each seeing all of you.</div></div>
-    <div id="chartBox">
-      <canvas id="chart"></canvas>
-      <div id="chartBar"><span class="dim small">Joint</span><select id="joint"><option value="16">right wrist</option><option value="15">left wrist</option><option value="0">nose</option><option value="28">right ankle</option><option value="27">left ankle</option></select><span class="dim small">last 5 s, each camera's height scaled to its own range</span></div>
+    <div id="bottom">
+      <div id="chartBox">
+        <canvas id="chart"></canvas>
+        <div id="chartBar"><span class="dim small">Joint</span><select id="joint"><option value="16">right wrist</option><option value="15">left wrist</option><option value="0">nose</option><option value="28">right ankle</option><option value="27">left ankle</option></select><span class="dim small">last 5 s, each camera's height scaled to its own range</span></div>
+      </div>
+      <div id="v3Box">
+        <canvas id="v3"></canvas>
+        <div id="v3Bar"><span id="v3Mode" class="dim small">3D: not calibrated</span></div>
+      </div>
     </div>
   </main>
   <script type="module" src="desk.js"></script>

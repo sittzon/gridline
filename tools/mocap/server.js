@@ -14,18 +14,20 @@
 import http from 'node:http';
 import https from 'node:https';
 import { networkInterfaces } from 'node:os';
-import { readFile, writeFile, mkdir } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, readdir, stat, rm } from 'node:fs/promises';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { join, extname, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { makeCert } from './cert.js';
+import { solveTake } from './triangulate.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const OUT = join(HERE, 'out');
 const PORT = Number(process.env.PORT || 8096), LINK_PORT = Number(process.env.LINK_PORT || 8448);
 const LONG_POLL_MS = 15000, OFFER_LIFE = 30000, MAX_BODY = 64 * 1024, MAX_TAKE = 256 * 1024 * 1024;
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json' };
-const DESK_FILES = new Set(['desk.html', 'desk.js', 'pose.js', 'clock.js', 'qr.js', 'skeleton.js']);
+const DESK_FILES = new Set(['desk.html', 'desk.js', 'pose.js', 'clock.js', 'qr.js', 'skeleton.js', 'linalg.js', 'calib.js', 'triangulate.js', 'synth.js', 'view3d.js', 'solve-worker.js']);
+const TAKE_NAME = /^take-\d{8}-\d{6}\.json$/;
 const CAM_FILES = new Set(['cam.html', 'cam.js', 'pose.js', 'skeleton.js']);   // all the phone page needs
 const NOSNIFF = { 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' };
 
@@ -193,7 +195,12 @@ export class Link {
 }
 
 // the desk's routes (loopback, our own page: the X-Mocap header can't be sent cross-site without a preflight we never grant)
-async function deskApi(link, req, res, url, log) {
+async function readCalib(dir) {
+  try { return JSON.parse(await readFile(join(dir, 'calib.json'), 'utf8')); } catch { return null; }
+}
+const rel = (dir) => (dir === OUT ? 'tools/mocap/out' : dir);
+
+async function deskApi(link, dir, req, res, url, log) {
   if (req.headers['x-mocap'] !== '1') return json(res, 403, { error: 'forbidden' });
   const p = url.pathname;
   if (req.method === 'GET' && p === '/api/link') {
@@ -216,10 +223,48 @@ async function deskApi(link, req, res, url, log) {
     if (!take || typeof take !== 'object' || !take.cams || !take.frames) return json(res, 400, { error: 'not a take' });
     const d = new Date(), z = (n) => String(n).padStart(2, '0');
     const name = `take-${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}-${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}.json`;
-    await mkdir(join(OUT, 'takes'), { recursive: true });
-    await writeFile(join(OUT, 'takes', name), JSON.stringify(take));
+    await mkdir(join(dir, 'takes'), { recursive: true });
+    await writeFile(join(dir, 'takes', name), JSON.stringify(take));
     log(`mocap: saved ${name}`);
-    return json(res, 200, { ok: true, file: `tools/mocap/out/takes/${name}` });
+    // with a calibration, the take in 3D beside it
+    let solved = null;
+    const calib = await readCalib(dir);
+    if (calib) {
+      try {
+        const s3 = solveTake(take, calib);
+        const n3 = name.replace(/\.json$/, '.3d.json');
+        await writeFile(join(dir, 'takes', n3), JSON.stringify(s3));
+        const got = s3.frames.reduce((a, f) => a + f.joints.filter(Boolean).length, 0);
+        solved = { file: `${rel(dir)}/takes/${n3}`, frames: s3.frames.length, joints: got / Math.max(1, s3.frames.length * 33), skipped: s3.skipped };
+      } catch (e) { solved = { error: e.message }; }
+    }
+    return json(res, 200, { ok: true, name, file: `${rel(dir)}/takes/${name}`, solved });
+  }
+  if (req.method === 'GET' && p === '/api/takes') {
+    let names = [];
+    try { names = (await readdir(join(dir, 'takes'))).filter((n) => TAKE_NAME.test(n)); } catch { /* none yet */ }
+    const list = await Promise.all(names.map(async (n) => ({ name: n, size: (await stat(join(dir, 'takes', n))).size })));
+    return json(res, 200, list.sort((a, b) => (a.name < b.name ? 1 : -1)));
+  }
+  if (req.method === 'GET' && p === '/api/take') {
+    const n = url.searchParams.get('name') || '';
+    if (!TAKE_NAME.test(n)) return json(res, 400, { error: 'bad name' });
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...NOSNIFF });
+    return res.end(await readFile(join(dir, 'takes', n)));
+  }
+  if (req.method === 'GET' && p === '/api/calib') {
+    const c = await readCalib(dir);
+    return c ? json(res, 200, c) : json(res, 204, {});
+  }
+  if (req.method === 'POST' && p === '/api/calib') {
+    const b = await readBody(req, 4 * 1024 * 1024);
+    if (b.calib === null) { await rm(join(dir, 'calib.json'), { force: true }); log('mocap: calibration cleared'); return json(res, 200, { ok: true }); }
+    const c = b.calib;
+    if (!c || typeof c !== 'object' || !c.cams || !Object.values(c.cams).every((x) => x && Array.isArray(x.R) && x.R.length === 9 && Array.isArray(x.t) && x.f > 0 && x.w > 0 && x.h > 0)) return json(res, 400, { error: 'not a calibration' });
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, 'calib.json'), JSON.stringify(c, null, 1));
+    log(`mocap: calibration saved (${Object.keys(c.cams).length} cameras)`);
+    return json(res, 200, { ok: true, file: `${rel(dir)}/calib.json` });
   }
   return json(res, 404, { error: 'no such route' });
 }
@@ -235,7 +280,7 @@ export function createMocap({ port = PORT, linkPort = LINK_PORT, stateDir = OUT,
       const origin = req.headers.origin;
       if (origin && origin !== `http://${host}`) { res.writeHead(403); return res.end(); }
       const url = new URL(req.url, `http://${host}`);
-      if (url.pathname.startsWith('/api/')) return await deskApi(link, req, res, url, log);
+      if (url.pathname.startsWith('/api/')) return await deskApi(link, stateDir, req, res, url, log);
       const name = url.pathname === '/' ? 'desk.html' : url.pathname.slice(1);
       if (req.method !== 'GET' || !DESK_FILES.has(name)) { res.writeHead(404); return res.end(); }
       await sendFile(res, name);

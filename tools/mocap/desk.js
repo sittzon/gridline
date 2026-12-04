@@ -5,6 +5,9 @@ import { drawQr } from './qr.js';
 import { ClockSync } from './clock.js';
 import { PoseRunner } from './pose.js';
 import { drawSkeleton, NAMES } from './skeleton.js';
+import { View3D } from './view3d.js';
+import { camsFor, liveJoints } from './triangulate.js';
+import { camsOf } from './calib.js';
 
 const $ = (id) => document.getElementById(id);
 const HDR = { 'X-Mocap': '1' };
@@ -12,6 +15,8 @@ const COLORS = ['#f2c14e', '#6bc7ff', '#ff8a6b', '#9fe0a8', '#d69cff', '#ffd6e0'
 const KEEP = 6000;   // ms of frames kept per camera for the view and the chart
 const cams = new Map();   // id -> camera
 let colorN = 0, model = 'full', take = null;
+let calib = null, lastTake = null, replay = null;   // replay: { solved, cams, t0, what }
+const view = new View3D($('v3'));
 
 async function api(path, opts = {}) {
   const r = await fetch(path, { cache: 'no-store', ...opts, headers: { ...HDR, ...(opts.headers || {}) } });
@@ -164,11 +169,126 @@ $('rec').onclick = async () => {
   try {
     const r = await api('api/take', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(t) });
     const n = Object.values(t.cams).map((c) => `${c.name}: ${c.frames}`).join(', ');
-    $('takeInfo').innerHTML = `Saved <code></code><br>${((t.deskEnd - t.deskStart) / 1000).toFixed(1)} s · frames ${n || 'none'}`;
+    lastTake = t;
+    const s3 = !r.solved ? '' : r.solved.error ? `<br>Not in 3D: ${esc(r.solved.error)}` : `<br>In 3D: ${Math.round(r.solved.joints * 100)}% of the joints found${r.solved.skipped.length ? ` · left out: ${esc(r.solved.skipped.join('; '))}` : ''}`;
+    $('takeInfo').innerHTML = `Saved <code></code><br>${((t.deskEnd - t.deskStart) / 1000).toFixed(1)} s · frames ${esc(n) || 'none'}${s3}`;
     $('takeInfo').querySelector('code').textContent = r.file;
+    fillTakes();
   } catch (e) { $('takeInfo').textContent = `Not saved: ${e.message}`; }
   $('rec').disabled = false;
 };
+
+// ----- calibration -----
+const esc = (x) => String(x).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+try { $('height').value = localStorage.getItem('gl.mocap.height') || 175; } catch { /* default */ }
+$('height').onchange = () => { try { localStorage.setItem('gl.mocap.height', $('height').value); } catch { /* not kept */ } };
+
+async function fillTakes() {
+  try {
+    const list = await api('api/takes'), sel = $('takeSel'), keep = sel.value;
+    sel.length = 1;
+    for (const t of list) sel.add(new Option(`${t.name.replace(/^take-(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)\.json$/, '$1-$2-$3 $4:$5:$6')} (${(t.size / 1e6).toFixed(1)} MB)`, t.name));
+    sel.value = keep;
+  } catch { /* the list stays as it was */ }
+}
+fillTakes();
+
+function showCalib(c, how) {
+  calib = c;
+  $('calClear').classList.toggle('hidden', !c || how === 'synthetic');
+  if (!c) { $('calInfo').textContent = 'Not calibrated.'; return; }
+  const rows = c.report?.cams || [];
+  $('calInfo').innerHTML = `<b class="ok">${how === 'synthetic' ? 'Synthetic test' : 'Calibrated'}</b> ${esc(new Date(c.created).toLocaleString())} · ${(c.height * 100).toFixed(0)} cm<br>` +
+    rows.map((r) => `${esc(r.name)}: ${r.fov.toFixed(0)}° wide, ${Math.hypot(r.pos[0], r.pos[2]).toFixed(2)} m out, ${r.pos[1].toFixed(2)} m up · ${r.px.toFixed(1)} px (90%: ${r.px90.toFixed(1)})`).join('<br>');
+}
+
+function runSolve(msg, done) {
+  const w = new Worker('solve-worker.js', { type: 'module' });
+  $('calBtn').disabled = $('synthBtn').disabled = true;
+  $('calLog').textContent = '';
+  const lines = [];
+  w.onmessage = (e) => {
+    const m = e.data;
+    if (m.log) { lines.push(...m.log.split('\n')); $('calLog').textContent = lines.filter((l) => !/^  bundle/.test(l)).concat(lines.filter((l) => /^  bundle/.test(l)).slice(-1)).join('\n'); return; }
+    w.terminate();
+    $('calBtn').disabled = $('synthBtn').disabled = false;
+    if (m.error) { $('calLog').textContent += `\n${m.error}`; return; }
+    $('calLog').textContent = lines.filter((l) => !/^  bundle/.test(l)).join('\n');
+    done(m);
+  };
+  w.onerror = (e) => { $('calLog').textContent += `\n${e.message}`; w.terminate(); $('calBtn').disabled = $('synthBtn').disabled = false; };
+  w.postMessage(msg);
+}
+
+function startReplay(solved, c, what) {
+  replay = { solved, cams: camsOf(c).map((x, i) => ({ ...x, color: cams.get(x.id)?.color || COLORS[i % COLORS.length] })), t0: performance.now(), what };
+}
+
+$('calBtn').onclick = async () => {
+  const height = (+$('height').value || 175) / 100, name = $('takeSel').value;
+  let t = lastTake;
+  if (name) { $('calLog').textContent = 'Loading the take…'; t = await api(`api/take?name=${encodeURIComponent(name)}`).catch((e) => { $('calLog').textContent = e.message; return null; }); }
+  if (!t) { $('calLog').textContent = 'Record a take first (walk round in view of every camera for 20-30 s), or pick a saved one.'; return; }
+  runSolve({ take: t, height }, async (m) => {
+    try { await api('api/calib', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ calib: m.calib }) }); }
+    catch (e) { $('calLog').textContent += `\nNot saved: ${e.message}`; }
+    showCalib(m.calib, 'real');
+    startReplay(m.solved, m.calib, 'the calibration take');
+  });
+};
+$('synthBtn').onclick = () => runSolve({ synthetic: true, height: (+$('height').value || 175) / 100 }, (m) => {
+  $('calInfo').innerHTML = '';
+  showCalib(calib, calib ? 'real' : null);
+  const r = m.calib.report.cams.map((x) => `${x.name}: f ${x.f.toFixed(0)} px, ${x.px.toFixed(1)} px median`).join('\n');
+  $('calLog').textContent += `\nSynthetic test done (not kept as the calibration):\n${r}`;
+  startReplay(m.solved, m.calib, 'the synthetic take');
+});
+$('calClear').onclick = async () => {
+  await api('api/calib', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ calib: null }) }).catch(() => {});
+  showCalib(null); replay = null;
+};
+api('api/calib').then((c) => { if (c) showCalib(c, 'real'); else showCalib(null); }).catch(() => showCalib(null));
+
+// a camera's keypoints at desk time T, between the frames either side of it
+function kAt(c, T) {
+  const fr = c.frames;
+  let i = fr.length - 1;
+  while (i >= 0 && fr[i].d > T) i--;
+  const a = fr[i], b = fr[i + 1];
+  if (a && b && a.k && b.k && b.d - a.d < 80) {
+    const s = (T - a.d) / (b.d - a.d), k = new Array(99);
+    for (let x = 0; x < 99; x++) k[x] = x % 3 === 2 ? Math.min(a.k[x], b.k[x]) : a.k[x] + (b.k[x] - a.k[x]) * s;
+    return { k, w: a.w, h: a.h };
+  }
+  const near = [a, b].filter((f) => f && f.k && Math.abs(f.d - T) < 50).sort((x, y) => Math.abs(x.d - T) - Math.abs(y.d - T))[0];
+  return near ? { k: near.k, w: near.w, h: near.h } : null;
+}
+
+// the 3D view: live when calibrated cameras are sending, else the last calibration's take over and over
+function draw3d() {
+  let mode = 'not calibrated';
+  view.joints = null;
+  const live = [];
+  if (calib) {
+    const T = performance.now() - 120;
+    const sizes = {};
+    for (const c of cams.values()) if (c.last && performance.now() - c.lastMsg < 1000) sizes[c.id] = { w: c.last.w, h: c.last.h };
+    const { cams: cc } = camsFor(calib, sizes);
+    for (const cam of cc) { const got = kAt(cams.get(cam.id), T); if (got) live.push({ cam, ...got }); }
+    view.setCams(camsOf(calib).map((x, i) => ({ ...x, color: cams.get(x.id)?.color || COLORS[i % COLORS.length] })));
+    mode = `calibrated · ${cc.length} of ${Object.keys(calib.cams).length} cameras sending`;
+  }
+  if (live.length >= 2) { view.joints = liveJoints(live); mode = `live · ${live.length} cameras`; }
+  else if (replay) {
+    const f = replay.solved.frames, dur = f.length / replay.solved.rate * 1000;
+    const i = Math.floor((((performance.now() - replay.t0) % dur) / 1000) * replay.solved.rate);
+    view.setCams(replay.cams);
+    view.joints = f[Math.min(i, f.length - 1)].joints;
+    mode = `replay of ${replay.what} (${(i / replay.solved.rate).toFixed(1)} / ${(f.length / replay.solved.rate).toFixed(0)} s)`;
+  }
+  $('v3Mode').textContent = `3D: ${mode}`;
+  view.draw();
+}
 
 // ----- drawing -----
 function fit(canvas) {
@@ -209,7 +329,7 @@ function drawChart() {
   }
 }
 
-(function frame() { drawTiles(); drawChart(); requestAnimationFrame(frame); })();
+(function frame() { drawTiles(); drawChart(); draw3d(); requestAnimationFrame(frame); })();
 
 // the numbers under each camera, once a second
 setInterval(() => {
