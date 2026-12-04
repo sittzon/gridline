@@ -22,7 +22,7 @@ import { EventTimeline } from '/fieldkit/client/timeline.js';
 import { registerWorker, reloadForUpdate, installPrompt } from '/fieldkit/client/pwa.js';
 import { PadMenu, VirtualCursor } from '/fieldkit/input/menu.js';
 import { FrameProfiler, BootLog } from '/fieldkit/devtools/profiler.js';
-import { Program } from '/fieldkit/gfx/program.js';
+import { Program, earlyReady } from '/fieldkit/gfx/program.js';
 import { QualityGovernor, deviceProfile, gpuName } from '/fieldkit/quality/index.js';
 import { Hud, TEAM_CSS, gridRef, setKeyLabel, kbd } from './hud.js';
 import { CABLE, PIPE, pipeProfile, createMap, liveMap, resetMap, deformCrater, doorAt, doorMid as mapDoorMid, setDoor, DOOR_W, DOOR_H, WATER_LEVEL, KIND,  impactSurface, ROAD_HALF, BRIDGE_HALF, TOWER, TOWER_FEET, TOWER_BREAKS, towerHalf, towerDirVec, towerLay, toppleTower, landTower, TOWER_TICKETS, lampHead } from '/shared/map.js';
@@ -773,6 +773,28 @@ const visEnv = () => {
 const roadJobs = new Map();   // map hash -> a promise of { S, v }
 const TITLE_WARM_MAX = 1500;   // ms the title holds at most after that, warming the programs before its first frame
 const TITLE_HOLD_MAX = 6000;   // ms the title holds its frames for the shaders and roads at most (frame(): cold loads took up to ~6 s)
+const GFX_HOLD_MAX = 90000;     // past TITLE_HOLD_MAX the title holds on while the programs still come in: at most this long in all
+const GFX_STALL_MAX = 40000;    // and while the last one reported done within this (ANGLE on Direct3D 11: `box` alone ~20-30 s cold)
+const gfx = { pending: -1, at: 0 };   // the programs still compiling, and when that last changed
+// whether the title should go on holding for the programs: some still compiling, the last done not long ago, and not
+// held too long in all (a driver that never reports, should one, still gets drawn: frozen for what's left, as before)
+function gfxStillComing(now) {
+  const n = renderer.pendingPrograms().length;
+  if (n !== gfx.pending) { gfx.pending = n; gfx.at = now; }
+  return n > 0 && now - G.titleHold < GFX_HOLD_MAX && now - gfx.at < GFX_STALL_MAX;
+}
+// the graphics ready to play on: the renderer's programs reported compiled (or, before it is made, the early table)
+const gfxReady = () => (renderer ? renderer.programsReady() || G.titleHoldGaveUp : earlyReady());
+// the loading line while the title holds for the programs: how many are done, and after a while that a first start
+// on this device (no shader cache yet) takes its time
+function gfxLoadingLine(now) {
+  const el = document.querySelector('#loading span');
+  if (!el || G.posterGone) return;
+  const all = Object.keys(renderer.programs).length, left = gfx.pending;
+  const text = left ? `Preparing the graphics · ${all - left}/${all}` : 'Painting the roads';
+  if (el.textContent !== text) el.textContent = text;
+  document.documentElement.classList.toggle('slowGfx', left > 0 && now - G.titleHold > 8000);
+}
 let roadWorker;
 function startRoadJob(hash, bytes) {
   if (!hash || !bytes || roadJobs.has(hash) || typeof Worker === 'undefined') return;
@@ -4237,10 +4259,15 @@ function frameBody(now) {
   // (ANGLE on Direct3D 11, Safari - telemetry had title screens black for good, while Deploy, which doesn't wait,
   // drew at once), so past TITLE_HOLD_MAX it draws anyway, freezing for whatever is left to compile rather than show
   // nothing for ever; each held frame flushes, for a driver that only gets on with queued work then
+  // That "never" was mostly a long compile: telemetry from every Windows load (Intel and NVIDIA alike) had ANGLE report
+  // all but `box` (and at times `terrain`) at 6 s and finish it 20-30 s later, the give-up then freezing the page for
+  // all of that in the first draw's link check. So the hold goes on while the programs still come in (the last one
+  // reported within GFX_STALL_MAX), up to GFX_HOLD_MAX in all, the menu live and the loading line saying how far along
   if (!G.inGame && (!renderer.programsReady() || renderer.roadPending)) {
     const now = performance.now();
     G.titleHold ||= now;
-    if (now - G.titleHold < TITLE_HOLD_MAX) { renderer.gl.flush(); input.endFrame(); return; }
+    const coming = gfxStillComing(now);
+    if (!G.titleHoldGaveUp && (now - G.titleHold < TITLE_HOLD_MAX || coming)) { gfxLoadingLine(now); renderer.gl.flush(); input.endFrame(); return; }
     if (!G.titleHoldGaveUp) {
       G.titleHoldGaveUp = true;
       const waiting = renderer.pendingPrograms();
@@ -4248,7 +4275,7 @@ function frameBody(now) {
       console.warn(`[startup] drawing the title without waiting any longer: ${waiting.join(', ') || 'no programs'} not reported compiled${renderer.roadPending ? ', roads still painting' : ''}`);
       telemetry?.event('titleHold', { ms: Math.round(now - G.titleHold), waiting, roads: !!renderer.roadPending });
     }
-  } else G.titleHold = 0;
+  } else if (G.titleHold) { G.titleHold = 0; document.documentElement.classList.remove('slowGfx'); }
   if (!G.shadersReady) { G.shadersReady = true; boot('shaders ready'); }
   // then, before the title's first frame, the programs are drawn with once (renderer.prewarm), two a held frame while
   // the menu shows: Safari finished every program the first frame used inside its present (telemetry: a 270-330 ms
@@ -4265,7 +4292,7 @@ function frameBody(now) {
     if (slow) {
       const w = G.slowWarm ||= { ms: {}, name: null, at: now };
       if (w.name) w.ms[w.name] = Math.round(now - w.at);
-      w.name = renderer.prewarm(); w.at = performance.now();
+      w.name = renderer.prewarm(true) || renderer.prewarm(); w.at = performance.now();   // (the ones reported done first: a still-compiling one blocks its frame)
       if (w.name) { renderer.gl.flush(); input.endFrame(); return; }
       telemetry?.event('titleWarm', { ms: Math.round(now - G.titleWarm), programs: w.ms });
     } else {
@@ -4878,7 +4905,7 @@ function frameBody(now) {
   renderer.benchHold = false;
   if (G.captureNext) { const f = G.captureNext; G.captureNext = null; f(); }   // (the frame just drawn, read before it's composited: the lobby's swap)
   // shaders not yet drawn with, drawn once off live play (renderer.prewarm), so play never meets one for the first time
-  if (!(G.inGame && G.alive && !G.menuOpen) && !G.benchHook && !G.benching) renderer.prewarm();   // (cheap once all are warm: programs made later, the soldiers', join the list)
+  if (!(G.inGame && G.alive && !G.menuOpen) && !G.benchHook && !G.benching) renderer.prewarm(true);   // (only those reported compiled: never a frame blocked on one still compiling; cheap once all are warm: programs made later, the soldiers', join the list)
   pm('render');
   if (!G.firstFrame) {
     G.firstFrame = true; boot('first frame rendered');
@@ -6995,6 +7022,16 @@ async function start() {
   startSound();
   applySettings();
   $('#play').disabled = true;
+  // not into play before the graphics are: the first frame of the deploy screen would block the page on a program
+  // still compiling (ANGLE on Direct3D 11 on a cold load: 20-30 s, the page frozen and the screen with it)
+  if (!gfxReady()) {
+    if (G.gfxWait) return;   // (a second Join while waiting)
+    G.gfxWait = true;
+    const t0 = performance.now(), say = (t) => { $('#menuMsg').textContent = t; lobby.message(t); };
+    say('Preparing the graphics…');
+    while (!gfxReady() && performance.now() - t0 < GFX_HOLD_MAX) await new Promise((r) => setTimeout(r, 100));
+    say(''); G.gfxWait = false;
+  }
   $('#menuMsg').textContent = 'Connecting…';
   if (fsWant && !document.fullscreenElement) enterFullscreen();   // best effort, never in the way of connecting
   if (G.spectating && G.snapA) G.holdView = performance.now();   // the title was live: keep its last frame up while Deploy connects
