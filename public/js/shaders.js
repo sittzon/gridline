@@ -2165,6 +2165,7 @@ layout(location=4) in vec4 iParam;
 uniform mat4 uViewProj;
 uniform vec3 uCamRight;
 uniform vec3 uCamUp;
+uniform float uPxK;   // a pixel's height in metres at 1 m (a beam is kept at least ~2.5 px wide: thinner, it crawled and flickered as it swept)
 uniform float uPartCap;   // relief: a particle's half-size at most this times its distance (0 = off); shrunk ones fade
 uniform int uPartSplit;   // 0: every particle; 1: the soft smoke and dust puffs alone (the half-resolution pass); 2: all but those
 out vec2 vUV; out vec4 vColor; out vec4 vParam; out vec3 vWorld; out float vTumble;
@@ -2183,9 +2184,12 @@ void main(){
     // turned about its axis to face the camera
     vec3 ax = normalize(iVel.xyz + 1e-5);
     vec3 side = normalize(cross(ax, normalize(uCamPos - c)));
-    float wk = mix(0.06, 1.0, aCorner.y * 0.5 + 0.5);
-    wp = c + side * aCorner.x * iPos.w * wk + ax * aCorner.y * iVel.w;
-    vTumble = wk;   // (the width here: PART_FS divides the across coordinate by it - a trapezoid's two triangles each bend a plain one differently, and the beam had looked broken in two along the seam)
+    vec3 at = c + ax * aCorner.y * iVel.w;
+    float hw = iPos.w * mix(0.03, 1.0, aCorner.y * 0.5 + 0.5), hmin = distance(at, uCamPos) * uPxK * 1.25;
+    fade = min(1.0, hw / max(hmin, 1e-4));   // (widened to a couple of pixels, dimmed to match: the same light, spread)
+    hw = max(hw, hmin);
+    wp = at + side * aCorner.x * hw;
+    vTumble = hw;   // (the width here: PART_FS divides the across coordinate by it - a trapezoid's two triangles each bend a plain one differently, and the beam had looked broken in two along the seam)
   } else if (iParam.x > 3.5) {
     // tumbling flake: the quad flips through edge-on as it spins about a second axis (reads as a 3D scrap)
     float r = iParam.y; float cr = cos(r), sr = sin(r);
@@ -2254,8 +2258,8 @@ void main(){
   } else if (type == 1) {
     a = pow(max(1.0 - r, 0.0), 1.6);
   } else if (type == 6) {   // a beam: brightest down its middle, fading away along it to nothing at its end
-    float u = vUV.y * 0.5 + 0.5, x = abs(vUV.x / max(vTumble, 1e-3));
-    a = pow(1.0 - x, 1.5) * pow(1.0 - u, 0.9) * smoothstep(0.0, 0.02, u);
+    float u = clamp(vUV.y * 0.5 + 0.5, 0.0, 1.0), x = min(abs(vUV.x / max(vTumble, 1e-3)), 1.0);   // (clamped: pow of a hair below 0 at its end is NaN, drawn as a black dashed line over a beam behind it)
+    a = smoothstep(1.0, 0.55, x) * (0.55 + 0.45 * (1.0 - x)) * pow(1.0 - u, 0.6) * smoothstep(0.0, 0.02, u);   // (a fairly flat shaft with a clear edge: a soft one read as a band, its spread lost)
   } else if (type == 2) {
     float ang = atan(vUV.y, vUV.x);
     float star = 0.55 + 0.45 * pow(abs(cos(ang * 3.0 + vParam.z * 6.0)), 6.0);

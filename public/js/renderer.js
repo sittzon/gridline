@@ -2611,7 +2611,7 @@ export class Renderer {
     gl.bindBuffer(gl.ARRAY_BUFFER, this.parts.ib);
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, parts.data, 0, pc * PART_STRIDE);
     const box = this.halfParticles !== false && !sk.partFull && this.halfPart ? this.softCover(parts.data, pc, cam) : null;
-    P.part.use(); this.setCommon(P.part, this.viewProj); P.part.f('uPartCap', this.q.partCap || 0);
+    P.part.use(); this.setCommon(P.part, this.viewProj); P.part.f('uPartCap', this.q.partCap || 0).f('uPxK', 2 * Math.tan(cam.fov / 2) / Math.max(1, this.h));
     P.part.v3('uCamRight', this.camRight).v3('uCamUp', this.camUp);
     gl.bindVertexArray(this.parts.vao);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
