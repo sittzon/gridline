@@ -69,6 +69,7 @@ import { airWar, jetAt, AIRWAR } from '/shared/airwar.js';
 import { nightPosts, lightAim, NIGHT } from '/shared/searchlights.js';
 import { convoySite } from '/shared/convoy.js';
 import { warshipCourses, shipAt, navalSalvo, WARSHIPS } from '/shared/warships.js';
+import { lead as ticketLead, pressRate, burnRate, goes } from '/shared/momentum.js';
 import { drawnGround } from '/shared/skirt.js';
 import { decodeMap } from '/shared/mapfile.js';
 import { CpuDetail, soldierPoseDue } from './detail.js';
@@ -2158,7 +2159,7 @@ function initWorld(level, file = null) {
   };
   arty.A = artillerySites(map, clearOf);
   arty.prev = null;
-  navy.C = warshipCourses(map); navy.prev = null;   // the archipelago's naval duel (shared/warships.js): each side's destroyers offshore behind its HQ
+  navy.C = warshipCourses(map); navy.prev = null; pulse.d.clear(); flypast.t0 = null;   // the archipelago's naval duel (shared/warships.js): each side's destroyers offshore behind its HQ
   convoy.Q = convoySite(map, clearOf); convoy.V = null; convoy.warm = -1;   // the destroyed convoy on a road past the combat area (shared/convoy.js)
   if (convoy.Q && map.skirt) map.skirt.trees = map.skirt.trees.filter((t) => !convoy.Q.cars.some((c) => Math.hypot(t.x - c.x, t.z - c.z) < 6));
   night.P = nightPosts(map); night.next = null;   // the night war behind the lines (shared/searchlights.js): searchlights and anti-aircraft tracer
@@ -2588,7 +2589,7 @@ function onSnapshot(r) {
   const phaseWas = G.phase;
   G.phase = r.u8(); G.winner = r.i8(); G.phaseTimer = r.u16() / 10;
   if (G.phase === 0 && phaseWas !== 0) G.roundSeq = (G.roundSeq || 0) + 1;
-  if (G.phase === 1 && phaseWas === 0) launchRocket();   // (the desert's rocket goes as the round ends)
+  if (G.phase === 1 && phaseWas === 0) { launchRocket(); startFlypast(G.winner); }   // (the desert's rocket goes as the round ends; the winner's fighters fly over)
   else if (G.phase === 0 && phaseWas === 1) rocket.t0 = null;   // (and stands on the mount again for the next)   // (a round under way: the music's sting is once per round)
   if (G.phase === 2) G.lobbyWait = net.match?.id ?? -1;   // a match lobby: waiting for its commander's START
   else if (G.lobbyWait !== null) { const was = G.lobbyWait; G.lobbyWait = null; if (G.inGame && was === (net.match?.id ?? -1)) matchBegins(); }
@@ -3138,6 +3139,7 @@ function drawAirWar(eye, dt) {
   for (const team of [0, 1]) {
     const lead = jetAt(W, team, 0, t, air.o[0]);
     if (!lead) continue;
+    if (!goesOn(3, team, Math.floor((t - team * AIRWAR.every / 2) / AIRWAR.every))) continue;   // (the side behind on tickets flies fewer sorties)
     const d = Math.hypot(lead.x - eye[0], lead.y - eye[1], lead.z - eye[2]);
     for (let k = 0; k < 2; k++) {
       const o = k ? jetAt(W, team, 1, t, air.o[1]) : lead;
@@ -3180,6 +3182,7 @@ function drawArtillery(eye) {
     const keep = (map.hardBound ?? map.half) + 40, n = Math.floor((t - A.team * ARTY.every / 2) / ARTY.every);
     for (let k = 0; k < A.guns.length; k++) arty.recoil[k] = 0;
     for (const m of [n - 1, n]) {   // (this salvo and the last: a shell fired in the last may still be in the air)
+      if (!goesOn(1, A.team, m)) continue;   // (the side behind on tickets holds some back)
       const S = salvo(A.team, m, { x: target.x, z: target.z, keep }, seed, arty.sv);
       for (let k = 0; k < S.at.length; k++) {
         const since = t - S.at[k];
@@ -3227,6 +3230,7 @@ function drawWarships(eye, dt) {
     const E = Cs[1 - C.team], n = Math.floor((t - C.team * W.every / 2) / W.every);
     for (let i = 0; i < W.ships; i++) navy.recoil[C.team * W.ships + i][0] = navy.recoil[C.team * W.ships + i][1] = 0;
     for (const m of [n - 1, n]) {   // (this salvo and the last: a shell fired in the last may still be in the air)
+      if (!goesOn(2, C.team, m)) continue;   // (the side behind on tickets holds some back)
       const S = navalSalvo(C.team, m, seed, navy.sv), j = C.team * W.ships + S.ship, o = navy.o[j];
       // its turrets trained on its target as it is now (the enemy's ship, else a point across the map)
       const tq = E ? navy.o[E.team * W.ships + S.target] : { x: -C.x, z: C.z };
@@ -3375,6 +3379,58 @@ function drawOilrig(eye, dt) {
 // every showpiece's BF switch (BF.showTest): each draw function returns early when its own is false
 const SHOWPIECES = ['carrier', 'dam', 'plant', 'refinery', 'rocket', 'wreck', 'turbines', 'telescope', 'freighter', 'airship', 'railway', 'port', 'skijump', 'solar', 'castle', 'gliders', 'plumes', 'oilrig', 'excavator', 'chairlift', 'regatta', 'waterfall', 'balloons', 'artillery', 'airwar', 'nightwar', 'convoy', 'warships'];
 const horizon = { list: [] };
+// The winner's flypast as a round ends: four of its fighters in a diamond, low over the battlefield from beyond its own
+// edge across to the enemy's and away, trailing smoke in its colours over the fighting. The client's own, from the
+// round's end (as the rocket's launch is)
+const FLY = { delay: 2.5, speed: 150, over: 95, out: 900, smoke: [[0.08, 0.22, 0.95], [1.0, 0.4, 0.04]],
+  wing: [[0, 0, 0], [32, -30, -4], [32, 30, -4], [64, 0, -8]] };   // (each jet's place: back, across, down)
+const flypast = { t0: null, team: -1, side: 1, z: 0, y: 0, L: 0, o: {}, acc: 0, v: [0, 0, 0] };
+function startFlypast(team) {
+  if (!(team === 0 || team === 1) || !map?.hqs || map.hqs.length < 2) return;
+  const E = map.half + (map.skirt?.width ?? 0), z = (map.hqs[0].z + map.hqs[1].z) / 2;
+  let hi = 0;
+  for (let x = -E; x <= E; x += 20) for (const dz of [-40, 0, 40]) hi = Math.max(hi, map.heightAt(x, z + dz));
+  Object.assign(flypast, { t0: G.time + FLY.delay, team, side: Math.sign(map.hqs[team].x) || 1, z, y: hi + FLY.over, L: E + FLY.out, acc: 0 });
+}
+function drawFlypast(eye, dt) {
+  const F = flypast;
+  if (F.t0 === null || G.time < F.t0) return;
+  const run = (G.time - F.t0) * FLY.speed;
+  if (run > 2 * F.L + 120) { F.t0 = null; return; }
+  const o = F.o, E = map.half + (map.skirt?.width ?? 0), col = AIRWAR.colors[F.team];
+  o.yaw = F.side * Math.PI / 2; o.pitch = 0; o.roll = 0; o.vx = -F.side * FLY.speed; o.vz = 0;
+  F.acc += dt * 18;
+  const n = Math.floor(F.acc); F.acc -= n;
+  for (const [back, across, down] of FLY.wing) {
+    o.x = F.side * (F.L - run + back); o.z = F.z + across; o.y = F.y + down;
+    const d = Math.hypot(o.x - eye[0], o.y - eye[1], o.z - eye[2]);
+    if (d > 2500) continue;
+    const w = writerFor(o.x, o.y, o.z, 10);
+    if (w) writeFighter(w, o, d < 300 ? 0 : d < 900 ? 1 : 2, col);
+    if (Math.abs(o.x) < E && !G.benchFreeze) for (let i = 0; i < n; i++) fx.colourSmoke(o.x + F.side * (6 + Math.random() * FLY.speed * dt), o.y - 0.5, o.z, FLY.smoke[F.team]);
+  }
+  const x = F.side * (F.L - run), d = Math.hypot(x - eye[0], F.y - eye[1], F.z - eye[2]);
+  if (d < 2600) {   // its roar, shifted by how fast it closes on the listener
+    const closing = o.vx * (eye[0] - x) / d;
+    F.v[0] = x; F.v[1] = F.y; F.v[2] = F.z;
+    audio.jetRoar?.('flypast', F.v, 343 / Math.max(120, 343 - closing), d * 0.7, G.frame);
+  }
+}
+// The war past the edge follows the score (shared/momentum.js): each side's lead on tickets (BF.momentum(l) forces team
+// 0's, -l team 1's), and whether a side goes on a salvo or sortie - decided once, the first time it's asked (a shell in
+// the air still lands if the score turns), kept a while
+const pulse = { d: new Map(), force: null };
+function sideLead(team) { return pulse.force !== null ? (team ? -pulse.force : pulse.force) : ticketLead(G.tickets, G.startTickets, team); }
+function goesOn(kind, team, n) {
+  const key = kind + ':' + team + ':' + n;
+  let v = pulse.d.get(key);
+  if (v === undefined) {
+    v = goes(map.seed ?? 0, kind, team, n, pressRate(sideLead(team)));
+    pulse.d.set(key, v);
+    if (pulse.d.size > 64) pulse.d.delete(pulse.d.keys().next().value);
+  }
+  return v;
+}
 function drawPlumes(eye, dt) {
   if (!horizon.list.length || window.BF?.plumes === false || G.benchFreeze) return;
   const ws = G.env.windSpeed || 0, wx = Math.cos(G.env.windDir) * ws * 0.7, wz = Math.sin(G.env.windDir) * ws * 0.7;
@@ -3389,9 +3445,10 @@ function drawPlumes(eye, dt) {
         q.life = age; q.vx = wx; q.vz = wz; q.vy = 5; q.x += wx * age; q.z += wz * age; q.y += 5 * age;
       }
     }
-    p.acc += dt * 1.4 * p.k;
+    const hot = map.hqs?.length > 1 ? burnRate(sideLead(Math.sign(p.x) === Math.sign(map.hqs[1].x) ? 1 : 0)) : 1;   // (behind a side losing on tickets the fires burn harder)
+    p.acc += dt * 1.4 * p.k * hot;
     for (; p.acc >= 1; p.acc--) fx.warSmoke(p.x, p.y, p.z, p.k);
-    p.fire += dt * 5;
+    p.fire += dt * 5 * hot;
     for (; p.fire >= 1; p.fire--) fx.warFire(p.x, p.y, p.z, p.k);
   }
 }
@@ -5017,6 +5074,7 @@ function frameBody(now) {
   drawArtillery(eye);
   drawWarships(eye, dt);
   drawAirWar(eye, dt);
+  drawFlypast(eye, dt);
   drawNightWar(eye, dt);
   drawConvoy(eye, dt);
   pm('showpieces');
@@ -7831,6 +7889,11 @@ window.BF = { get governor() { return gov; }, rigs: charRigs, killcam: { ring: k
   // port: false hides the archipelago's container port; portT = s works its cranes as at that moment; portAt()
   // skijump: false hides the alpine winter maps' ski jump; skijumpAt()
   // nightwar: false stops the night war behind the lines (searchlights, tracer); nightwarT = s sweeps the lights as at that moment
+  // momentum(l): the war past the edge as with team 0 that far ahead on tickets (-1..1; null: the real score)
+  momentum(l = null) { pulse.force = l; pulse.d.clear(); return l === null ? 'following the score' : `team 0 ${l > 0 ? 'ahead' : 'behind'} by ${Math.abs(l)} of the start tickets`; },
+  // flypast(team, skip): the winner's flypast now, as at a round's end (skip: that many seconds into it); flypastAt()
+  flypast(team = 0, skip = 0) { startFlypast(team); if (flypast.t0 === null) return 'no HQs on this map'; flypast.t0 = G.time - skip; return { y: Math.round(flypast.y), z: Math.round(flypast.z), from: Math.round(flypast.side * flypast.L), secs: Math.round(2 * flypast.L / FLY.speed) }; },
+  flypastAt() { const F = flypast; return F.t0 === null ? 'none' : { x: Math.round(F.side * (F.L - (G.time - F.t0) * FLY.speed)), y: Math.round(F.y), z: Math.round(F.z) }; },
   // warships: false stops the archipelago's naval duel; warshipsT = s plays it as at that moment; warshipsAt()
   warshipsAt() { const Cs = navy.C; if (!Cs) return 'no warships on this map'; const e = G.camEye || [0, 0, 0], t = window.BF?.warshipsT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE; return Cs.map((C) => C && [0, 1].map((i) => { const o = shipAt(C, i, t, {}); return { team: C.team, x: Math.round(o.x), z: Math.round(o.z), dist: Math.round(Math.hypot(o.x - e[0], o.z - e[2])) }; })); },
   // convoy: false hides the destroyed convoy (its wrecks, fires and cook-offs); BF.convoyAt() is where it lies

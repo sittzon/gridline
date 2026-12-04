@@ -441,6 +441,10 @@ export class Effects {
   tracerRound(x, y, z, vx, vy, vz, col) {
     this.spawn({ x, y, z, vx, vy, vz, type: P_TYPE.STREAK, add: 1, s0: 0.7, stretch: 7, life: rnd(3, 4), c0: col, c1: [col[0] * 0.3, col[1] * 0.3, col[2] * 0.3], grav: -9.8, drag: 0.05 });
   }
+  // the winner's flypast (main.js drawFlypast): smoke in its colours laid behind each jet, spreading and hanging
+  colourSmoke(x, y, z, col) {
+    this.spawn({ x, y, z, vx: rnd(-0.5, 0.5), vy: rnd(-0.6, 0.2), vz: rnd(-0.5, 0.5), type: P_TYPE.SMOKE, s0: rnd(1.6, 2.4), s1: rnd(9, 13), life: rnd(7, 10), c0: col, c1: [col[0] * 0.8 + 0.15, col[1] * 0.8 + 0.15, col[2] * 0.8 + 0.15], a: 0.85, drag: 0.8, fadeIn: 0.03 });
+  }
   // the naval duel (main.js drawWarships): a shell falling into the sea - a tall white column of water thrown up and
   // falling back, spray flung out round its foot, a low drift of mist left on the water
   shellSplash(x, y, z) {
