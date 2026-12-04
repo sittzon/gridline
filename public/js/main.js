@@ -2,7 +2,7 @@
 import { Renderer, startShaders, shadersSettled, fxBase, timePrograms, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK, PAD_KIND, QUALITY, withRelief, titlePreset, renderSize, deviceClass, resScale } from './renderer.js';
 import { Effects, LEAF, LEAF_COLS } from './particles.js';
 import { streamMeshes } from '/fieldkit/assets/meshes.js';
-import { RELOAD_KEYS, ShapeWriter, takePennants, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR, writePlane, PLANE, writeCarrier, writeCarrierJet, writeDam, writePlant, writeRefinery, writeRocket, writeWreck, writeTurbine, writeTelescope, writeFreighter, writeAirship, writeViaduct, writeTrain, writePortYard, writePortCranes, writeSkijump, writeSolarTower, writeSolarField, writeCastle, writeParaglider, writeOilrig, writeExcavator, writeChairliftStill, writeChairs, writeYacht, YT_COLS, writeWaterfall, writeBalloon, writeBatteryStill, writeBarrels, muzzleOf, writeFighter, writeWarship, warshipMuzzle, writeMedevac } from './models.js';
+import { RELOAD_KEYS, ShapeWriter, takePennants, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR, writePlane, PLANE, writeCarrier, writeCarrierJet, writeDam, writePlant, writeRefinery, writeRocket, writeWreck, writeTurbine, writeTelescope, writeFreighter, writeAirship, writeViaduct, writeTrain, writePortYard, writePortCranes, writeSkijump, writeSolarTower, writeSolarField, writeCastle, writeParaglider, writeOilrig, writeExcavator, writeChairliftStill, writeChairs, writeYacht, YT_COLS, writeWaterfall, writeBalloon, writeBatteryStill, writeBarrels, muzzleOf, writeFighter, writeWarship, warshipMuzzle, writeMedevac, writeLandingCraft } from './models.js';
 import { loadCharacters, Rig, animate, armIK, footIK, writePalette, bonePos, boneMat, WHEEL_GRIP, FP_GRIP } from './characters.js';
 import { faceOf, faceCfg, lookFrame, faceEvent } from './faces.js';
 import { Audio } from './audio.js';
@@ -58,16 +58,17 @@ import { solarSite, SOLAR } from '/shared/solar.js';
 import { castleSite, CASTLE } from '/shared/castle.js';
 import { gliderFlights, gliderAt } from '/shared/paragliders.js';
 import { plumeSites } from '/shared/plumes.js';
-import { oilrigSite } from '/shared/oilrig.js';
+import { oilrigSite, OILRIG } from '/shared/oilrig.js';
 import { excavatorSite, excavatorPose } from '/shared/excavator.js';
 import { chairliftSite } from '/shared/chairlift.js';
-import { regattaCourse, yachtAt } from '/shared/regatta.js';
+import { regattaCourse, yachtAt, REGATTA } from '/shared/regatta.js';
 import { waterfallSite } from '/shared/waterfall.js';
 import { balloonFlights, balloonAt } from '/shared/balloons.js';
 import { artillerySites, salvo, ARTY } from '/shared/artillery.js';
 import { airWar, jetAt, AIRWAR, downing, fallAt, downRate } from '/shared/airwar.js';
 import { nightPosts, lightAim, NIGHT } from '/shared/searchlights.js';
 import { convoySite } from '/shared/convoy.js';
+import { landingSites, craftAt, troopAt, waveStart, waveTime, LANDING } from '/shared/landing.js';
 import { paradropField, raid as paraRaid, planeAt as raidPlaneAt, jumperAt, PARADROP } from '/shared/paradrop.js';
 import { medevacSites, sortieAt, sortieStart, sortieTime, medevacRate, MEDEVAC } from '/shared/medevac.js';
 import { warshipCourses, shipAt, navalSalvo, WARSHIPS } from '/shared/warships.js';
@@ -2194,6 +2195,17 @@ function initWorld(level, file = null) {
   if (map.skirt) for (const S of med.S) if (S) map.skirt.trees = map.skirt.trees.filter((t) => Math.hypot(t.x - S.lz.x, t.z - S.lz.z) > 22 && medLocal(S, t.x, t.z, med.lp).some((v, i) => i ? v < -18 || v > 18 : v < -20 || v > 62));
   night.P = nightPosts(map); night.next = null; flare.F = flareField(map);   // (the night's illumination flares, shared/flares.js)   // the night war behind the lines (shared/searchlights.js): searchlights and anti-aircraft tracer
   air.W = airWar(map, airship.C ? airship.C.y : (map.heightAt(0, 0) || 0) + 240); air.flak = 0;
+  // the archipelago's amphibious landings (shared/landing.js): an outlying island's beaches, each side's run in clear of
+  // the carriers' lanes, the destroyers' patrols, the regatta, the freighter, the port and the oil rig
+  surf.S = landingSites(map, carrierCourses(map).map((C) => C.side * C.D), (x, z) => {
+    for (const C of navy.C || []) if (C && Math.abs(x - C.x) < WARSHIPS.a + WARSHIPS.b + 40 && Math.abs(z - C.z) < WARSHIPS.b + 40) return false;
+    if (regatta.Q && Math.abs(x - regatta.Q.cx) < REGATTA.a + REGATTA.b + 40 && Math.abs(z - regatta.Q.cz) < REGATTA.b + 40) return false;
+    if (wreckShip.Q && Math.hypot(x - wreckShip.Q.x, z - wreckShip.Q.z) < 110) return false;
+    if (oilrig.Q && Math.hypot(x - oilrig.Q.x, z - oilrig.Q.z) < OILRIG.r + 40) return false;
+    if (port.Q && Math.sign(x) === port.Q.side && Math.abs(x) > Math.abs(port.Q.shipX) - 60 && Math.abs(z) < 300) return false;
+    return true;
+  });
+  surf.fire = 0;
   drop.F = paradropField(map, airship.C ? airship.C.y : (map.heightAt(0, 0) || 0) + 240); drop.flak = 0;   // the paradrop raids behind the enemy's lines (shared/paradrop.js)   // the air war (shared/airwar.js): over the airship
   if (map.skirt) for (const A of arty.A) if (A) map.skirt.trees = map.skirt.trees.filter((t) => !(Math.abs(t.x - A.x) < 12 && Math.abs(t.z - A.z) < ARTY.guns * ARTY.gap / 2 + 12));
   try {
@@ -3287,6 +3299,65 @@ function drawParadrop(eye, dt) {
     }
   }
 }
+// The archipelago's amphibious landings (shared/landing.js): each side's landing craft running in abreast to the
+// outlying island's beach, grounding, their ramps down and the troops ashore, backing off and heading out again; the
+// enemy's shells throwing up columns of water round them on the way in (on the beach, bursts in the sand) - the
+// craft and the troops from the server's clock (every client sees the same), the shellfire the client's own; whether
+// a wave goes follows the score (goesOn, kind 7: the side ahead lands more)
+const surf = { S: [null, null], c: {}, tr: {}, fire: 0, wake: [0, 0, 0, 0, 0, 0], args: {} };
+function drawLanding(eye, dt) {
+  if ((!surf.S[0] && !surf.S[1]) || window.BF?.landing === false) return;
+  const t = window.BF?.landingT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE, L = LANDING;
+  for (const S of surf.S) {
+    if (!S) continue;
+    const team = S.team, n = Math.floor((t - team * L.every / 2) / L.every);
+    for (const m of [n - 1, n]) {
+      const tau = t - waveStart(team, m);
+      if (tau < 0 || tau > waveTime(S) || (!window.BF?.landingGo && !goesOn(7, team, m))) continue;
+      let under = null;   // (a craft coming in under the enemy's guns, for the shellfire)
+      for (let k = 0; k < S.boats.length; k++) {
+        const o = craftAt(S, k, tau, surf.c);
+        if (!o) continue;
+        const d = Math.hypot(o.x - eye[0], o.z - eye[2]);
+        if (o.stage === 'in' && o.out < 450 || o.stage === 'beach') under = under || { x: o.x, z: o.z, beach: o.stage === 'beach' };
+        if (d > 2400) continue;
+        const a = surf.args, sp = Math.abs(o.v);
+        a.x = o.x; a.z = o.z; a.yaw = o.yaw; a.ramp = o.ramp;
+        a.y = o.stage === 'beach' ? 0.1 : Math.sin(t * 1.3 + k * 2 + team) * 0.12 - 0.05;
+        a.pitch = o.stage === 'beach' ? 0.05 : Math.min(0.09, sp / L.vFar * 0.09) + Math.sin(t * 0.9 + k) * 0.015;
+        a.roll = o.stage === 'beach' ? 0 : Math.sin(t * 1.1 + k * 3) * 0.03;
+        const w = writerFor(o.x, 1, o.z, 7);
+        if (w) writeLandingCraft(w, a, team, d < 300 ? 0 : d < 900 ? 1 : 2);
+        if (sp > 1.5 && d < 900 && !G.benchFreeze) {   // its wake: spray off the bow, churn astern
+          const fx2 = -Math.sin(o.yaw), fz2 = -Math.cos(o.yaw), rx = Math.cos(o.yaw), rz = -Math.sin(o.yaw), kk = clamp(sp / 18, 0, 1), vx = fx2 * o.v, vz = fz2 * o.v;
+          const i = team * 3 + k;
+          surf.wake[i] += dt * (6 + 22 * kk);
+          for (; surf.wake[i] >= 1; surf.wake[i]--) fx.boatWake(o.x + fx2 * 5, o.z + fz2 * 5, o.x - fx2 * 5.5, o.z - fz2 * 5.5, rx * 1.6, rz * 1.6, vx, vz, kk);
+        }
+        if (k === 1 && d < 320) audio.engine('landing' + team, VT.BOAT, [o.x, 1, o.z], o.stage === 'beach' ? 0.15 : 0.4 + sp / L.vFar * 0.6, sp, G.frame);
+        // its section ashore
+        for (let j = 0; j < L.troops; j++) {
+          const q = troopAt(S, k, j, tau, surf.tr);
+          if (!q || Math.hypot(q.x - eye[0], q.z - eye[2]) > 1500) continue;
+          if (q.prone) { mat4.compose(chM, q.x, q.y + 0.25, q.z, q.yaw, 0, 0, 1, 1, 1); dyn.box(chM, 0, 0, 0, 0.5, 0.4, 1.75, PARA_BODY[team], MAT.CLOTH, SHAPE.CAP); }
+          else { mat4.compose(chM, q.x, q.y + 0.9, q.z, q.yaw, Math.PI / 2 - 0.25, 0, 1, 1, 1); dyn.box(chM, 0, 0, 0, 0.5, 0.45, 1.75, PARA_BODY[team], MAT.CLOTH, SHAPE.CAP); }
+        }
+      }
+      // the enemy's shellfire on them: columns of water round the craft coming in, bursts in the sand round the beach
+      if (under && !G.benchFreeze) {
+        surf.fire += dt * 0.6;
+        for (; surf.fire >= 1; surf.fire--) {
+          const a = Math.random() * Math.PI * 2, r = 14 + Math.random() * 40, x = under.x + Math.cos(a) * r, z = under.z + Math.sin(a) * r * 1.6;
+          const y = drawnGround(map, x, z, S.mean), fd = Math.hypot(x - eye[0], z - eye[2]);
+          if (fd > 2400) continue;
+          if (y > 0.2) fx.shellBurst(x, y, z); else fx.shellSplash(x, 0, z);
+          const pos = [x, Math.max(0, y), z];
+          if (fd < 2000) setTimeout(() => audio.distantBoom?.(pos, fd, 'burst'), fd / 343 * 1000);
+        }
+      }
+    }
+  }
+}
 const night = { P: null, next: null, aim: [0, 0, 0], jet: {}, col: [0, 0, 0] };
 // Illumination flares at night (shared/flares.js): going up all round out past the combat area, hanging burning under
 // their parachutes and drifting down, the same for every client; each laid again every frame (a frame's life: the
@@ -3634,7 +3705,7 @@ function drawOilrig(eye, dt) {
 // Smoke on the horizon (shared/plumes.js): each fire's dark column welling up and leaning off downwind, its glow at the
 // foot. Fed whether it's in view or not (it stands hundreds of metres tall: seen from anywhere), not while benchmarking
 // every showpiece's BF switch (BF.showTest): each draw function returns early when its own is false
-const SHOWPIECES = ['carrier', 'dam', 'plant', 'refinery', 'rocket', 'wreck', 'turbines', 'telescope', 'freighter', 'airship', 'railway', 'port', 'skijump', 'solar', 'castle', 'gliders', 'plumes', 'oilrig', 'excavator', 'chairlift', 'regatta', 'waterfall', 'balloons', 'artillery', 'airwar', 'nightwar', 'flares', 'convoy', 'warships', 'medevac', 'paradrop'];
+const SHOWPIECES = ['carrier', 'dam', 'plant', 'refinery', 'rocket', 'wreck', 'turbines', 'telescope', 'freighter', 'airship', 'railway', 'port', 'skijump', 'solar', 'castle', 'gliders', 'plumes', 'oilrig', 'excavator', 'chairlift', 'regatta', 'waterfall', 'balloons', 'artillery', 'airwar', 'nightwar', 'flares', 'convoy', 'warships', 'medevac', 'paradrop', 'landing'];
 const horizon = { list: [] };
 // The winner's flypast as a round ends: four of its fighters in a diamond, low over the battlefield from beyond its own
 // edge across to the enemy's and away, trailing smoke in its colours over the fighting. The client's own, from the
@@ -5344,6 +5415,7 @@ function frameBody(now) {
   drawConvoy(eye, dt);
   drawMedevac(eye, dt);
   drawParadrop(eye, dt);
+  drawLanding(eye, dt);
   pm('showpieces');
   const others = [];
   for (const p of G.remote.values()) {
@@ -8188,6 +8260,9 @@ window.BF = { get governor() { return gov; }, rigs: charRigs, killcam: { ring: k
   // medevac: false hides the field hospitals and their helicopters; medevacT = s flies them as at that moment; medevacGo =
   // true flies every slot (else as often as the side's losses call for); medevacAt() is where each is and where it stands
   medevacAt() { const e = G.camEye || [0, 0, 0]; return med.S.map((S, i) => S && { team: S.team, pad: { x: Math.round(S.pad.x), y: Math.round(S.pad.y), z: Math.round(S.pad.z) }, lz: { x: Math.round(S.lz.x), y: Math.round(S.lz.y), z: Math.round(S.lz.z) }, heli: { x: Math.round(med.o[i].x), y: Math.round(med.o[i].y), z: Math.round(med.o[i].z), stage: med.o[i].stage }, lost: medLost(S.team), rate: +medevacRate(medLost(S.team), G.startTickets).toFixed(2), sortie: Math.round(sortieTime(S)), dist: Math.round(Math.hypot(S.lz.x - e[0], S.lz.z - e[2])) }); },
+  // landing: false stops the archipelago's amphibious landings; landingT = s plays them as at that moment; landingGo =
+  // true sends every wave (else as the score has it); landingAt() is where each side lands and its wave under way
+  landingAt() { const e = G.camEye || [0, 0, 0], t = window.BF?.landingT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE; return surf.S.map((S) => { if (!S) return null; const n = Math.floor((t - S.team * LANDING.every / 2) / LANDING.every), tau = t - waveStart(S.team, n), o = craftAt(S, 1, tau, {}); return { team: S.team, island: [Math.round(S.cx), Math.round(S.cz)], beach: [Math.round(S.boats[1].bx), Math.round(S.boats[1].z)], dist: Math.round(Math.hypot(S.boats[1].bx - e[0], S.boats[1].z - e[2])), n, tau: Math.round(tau), wave: Math.round(waveTime(S)), craft: o && { x: Math.round(o.x), stage: o.stage } }; }); },
   // paradrop: false stops the paradrop raids; paradropT = s plays them as at that moment; paradropGo = true flies every
   // slot (else as the score has it); paradropAt() is the raids under way
   paradropAt() { const F = drop.F; if (!F) return 'no raids on this map'; const t = window.BF?.paradropT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE; return [0, 1].map((team) => { const n = Math.floor((t - team * PARADROP.every / 2) / PARADROP.every), R = paraRaid(F, team, n); return R && { team, n, s: Math.round(t - R.t0), z: Math.round(R.z), y: Math.round(R.y), land: [Math.round(R.land[0][0]), Math.round(R.land[R.land.length - 1][0])], end: Math.round(R.end), next: Math.round(R.t0 + PARADROP.every - t) }; }); },

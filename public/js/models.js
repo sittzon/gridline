@@ -1995,6 +1995,26 @@ export function muzzleOf(A, k, out = [0, 0, 0, 0, 0, 0]) {
 export const WS_PAINT = [[0.23, 0.25, 0.28], [0.28, 0.265, 0.24]];
 export const WS_TURRETS = [[0, 7.6, -36, 0], [0, 5.6, 47, Math.PI]];   // (x, y, z, rest yaw: each turret's place on the hull)
 const WS_BOOT = [0.3, 0.1, 0.08], WS_DARK = [0.06, 0.07, 0.08], wsM = mat4.create();
+// a landing craft (main.js drawLanding): an 11 m plywood-and-steel boat, open well, armoured ramp at the bow hinged at
+// its foot (o.ramp 0 up .. 1 down, lying out over the sand), the coxswain's station aft; its origin the waterline
+// amidships, its bow local -Z. Primitives only: it's never nearer than ~100 m
+const lcM = mat4.create(), lcR = mat4.create(), LC_DARK = [0.1, 0.11, 0.1], LC_WELL = [0.13, 0.12, 0.1], LC_PAINT = [[0.11, 0.13, 0.12], [0.15, 0.14, 0.11]];   // (olive drab: the warships' grey had read as white concrete on the beach)
+export function writeLandingCraft(w, o, team, lod) {
+  const col = LC_PAINT[team] || LC_PAINT[0];
+  mat4.compose(lcM, o.x, o.y, o.z, o.yaw, o.pitch || 0, o.roll || 0, 1, 1, 1);
+  w.box(lcM, 0, -0.35, 0.55, 3.2, 1.0, 9.9, col, MAT.PAINT, undefined, 0, 0, 0.5);   // (the hull under the well's floor)
+  for (const sx of [-1, 1]) w.box(lcM, sx * 1.55, 0.55, 0.35, 0.12, 1.4, 10.3, col, MAT.PAINT, undefined, 0, 0, 0.5);   // its sides
+  w.box(lcM, 0, 0.55, 5.45, 3.2, 1.4, 0.12, col, MAT.PAINT, undefined, 0, 0, 0.5);   // the transom
+  w.box(lcM, 0, 0.16, 0.2, 2.98, 0.05, 9.2, LC_WELL, MAT.WOOD);   // the well's floor
+  if (lod < 2) {
+    w.box(lcM, 0, 1.35, 4.35, 1.5, 0.55, 1.4, col, MAT.PAINT, undefined, 0, 0, 0.5);   // the coxswain's station, armoured
+    w.box(lcM, 0, 1.68, 4.35, 0.9, 0.12, 0.6, LC_DARK, MAT.METAL);
+    for (const sx of [-1, 1]) w.box(lcM, sx * 1.1, 1.45, 3.4, 0.12, 0.3, 0.3, LC_DARK, MAT.METAL);   // the gun tubs' mounts
+  }
+  // the ramp: on its hinge at the bow's foot, standing up closed, lying out forward and a little down open
+  joint(lcR, lcM, 0, -0.35, -4.85, 0, -(Math.PI / 2 + 0.22) * (o.ramp || 0), 0);
+  w.box(lcR, 0, 1.05, 0, 3.1, 2.1, 0.14, col, MAT.PAINT, undefined, 0, 0, 0.6);
+}
 export function writeWarship(w, o, team, lod, aims, recoil) {
   LODK = lod; FAR = lod >= 2;
   if (MESH.ws_hull === undefined) return;
