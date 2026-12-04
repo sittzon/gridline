@@ -375,7 +375,7 @@ import { kneeSides, kneeWrong, SKEL_BONES } from '../tools/mocap/fitskel.js';
 
 test('mocap: a skeleton fit finds the joints one camera sees, and holds the bones to their lengths', () => {
   const take = synthTake({ cams: 3, seconds: 12, seed: 1, dropout: 0.3 }), calib = calibrate(take, { offsets: false });
-  const plain = solveTake(take, calib, { smooth: 0, skeleton: false }), fit = solveTake(take, calib, { smooth: 0 });
+  const plain = solveTake(take, calib, { smooth: 0, skeleton: false, gap: 0 }), fit = solveTake(take, calib, { smooth: 0, gap: 0 });
   const found = (s) => s.frames.reduce((a, f) => a + f.joints.filter(Boolean).length, 0) / (s.frames.length * 33);
   assert.ok(found(fit) > found(plain) + 0.15, `joints found ${found(plain)} -> ${found(fit)}`);
   assert.ok(fit.singles > 500 && fit.bones && Object.keys(fit.bones).length >= 20);
@@ -542,4 +542,17 @@ test('mocap: the desk serves the soldiers and a take in 3D, and writes a clip fo
     await m.close();
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test('mocap: a short gap in a joint is filled close to where it was, and the hands are steadier', () => {
+  const take = synthTake({ cams: 3, seconds: 12, seed: 4, dropout: 0.3 }), calib = calibrate(take, { offsets: false });
+  const open = solveTake(take, calib, { gap: 0, tips: null }), fit = solveTake(take, calib);
+  assert.ok(fit.filled > 100, `filled ${fit.filled}`);
+  const r = against(take, fit), errs = [];
+  for (const f of fit.frames) { const P = bodyAt((f.d - 1000) / 1000); for (const j of f.filled || []) errs.push(norm(sub(r.tf(f.joints[j]), P[j]))); }
+  assert.ok(median(errs) < 0.04, `filled joints ${median(errs)} m off (median)`);
+  assert.ok(r.err < 0.012, `median joint error ${r.err}`);
+  // the hand's knuckles about the wrist turn less from frame to frame
+  const turn = (s) => { const a = []; for (let i = 1; i < s.frames.length; i++) { const p = s.frames[i - 1].joints, q = s.frames[i].joints; if (p[15] && p[19] && q[15] && q[19]) { const u = sub(p[19], p[15]), v = sub(q[19], q[15]); a.push(Math.acos(Math.min(1, dot(u, v) / (norm(u) * norm(v))))); } } return median(a); };
+  assert.ok(turn(fit) < turn(open) * 0.85, `hand turn a frame ${turn(open)} -> ${turn(fit)}`);
 });

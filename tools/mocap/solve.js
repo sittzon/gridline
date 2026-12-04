@@ -3,6 +3,7 @@
 //
 // Puts a take in 3D (<take>.3d.json beside it) with the saved calibration (tools/mocap/out/calib.json, or --calib).
 // --calibrate works the calibration out from this take first and saves it (also when there is none yet).
+// It won't write a take in 3D with under 20% of the joints found (a calibration from after the cameras moved) unless --force.
 // --synthetic makes a synthetic take (synth.js) to try it on, and says how far off the result is from the truth.
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
@@ -38,6 +39,8 @@ console.log(`${solved.frames.length} frames (${(solved.frames.length / solved.ra
 if (synthetic) {
   for (const [id, c] of Object.entries(calib.cams)) console.log(`  ${id}: f ${c.f.toFixed(1)} px (truth ${take.truth.cams[id].f.toFixed(1)})`);
 } else {
+  // a calibration that finds almost nothing of the take was made with the cameras elsewhere: the take's own 3D kept
+  if (found < 0.2 && !argv.includes('--force')) { console.error('Not written: the calibration hardly fits this take (cameras moved since it was filmed?). --calibrate to work one out from it, --calib <file> for another, --force to write anyway.'); process.exit(2); }
   const out = file.replace(/\.json$/, '') + '.3d.json';
   await writeFile(out, JSON.stringify(solved));
   console.log(`wrote ${out}`);
