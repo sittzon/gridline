@@ -870,10 +870,12 @@ export class Renderer {
   // frame): Safari on an iPhone finished a program on its first draw, inside that frame - the full terrain shader
   // (the title draws the lite one) froze play for 226 ms, the soldiers' 824 ms on the title. main.js calls this off
   // live play (the title's view, the deploy screen, menus), one program a frame, so play meets none for the first
-  // time. Returns the name of the one it drew with, or null when there was none.
-  prewarm() {
+  // time. Returns the name of the one it drew with, or null when there was none. onlyReady: only a program the driver
+  // has reported compiled (Program.ready) - drawing with one still compiling blocks the page until it's done (ANGLE on
+  // Direct3D 11: 20-30 s for `box` on a cold load), so off live play it waits for a later frame instead.
+  prewarm(onlyReady = false) {
     if (!this.sceneFbo || !this.fsTri) return null;
-    const name = Object.keys(this.programs).find((k) => this.programs[k] && !this.programs[k].used);
+    const name = Object.keys(this.programs).find((k) => this.programs[k] && !this.programs[k].used && (!onlyReady || this.programs[k].ready()));
     if (!name) return null;
     const p = this.programs[name];
     const gl = this.gl;
