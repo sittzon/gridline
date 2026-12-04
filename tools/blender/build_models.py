@@ -284,7 +284,7 @@ def bake_ao(verts, idx, dist, strength):
 LOD_PREFIX = ('jeep', 'tank', 'heli', 'boat', 'tyre', 'hub', 'rifle', 'launcher', 'mag', 'gun_', 'att_',
               'fort_', 'derrick', 'oil_tank', 'pumpjack', 'pipe_', 'radar', 'radome',
               'gondola', 'cable_',   # (the cable cars: a cabin ~3k triangles, a pylon's sheaves and crosshead ~1k, drawn to 600 m)
-              'apc', 'aa', 'theli', 'emp_', 'plane', 'carrier', 'dam_', 'plant_', 'ref_', 'lp_', 'lr_', 'aw_', 'wt_', 'rt_', 'fw_', 'as_', 'vd_', 'tr_', 'pt_', 'sj_', 'cs_', 'ca_', 'or_', 'bx_', 'yt_', 'hb_')   # (the transport plane, the carrier, the dam, the power station, the refinery; the IFV, the mobile AA gun's turret, the transport helicopter, the emplacements)
+              'apc', 'aa', 'theli', 'emp_', 'plane', 'carrier', 'dam_', 'plant_', 'ref_', 'lp_', 'lr_', 'aw_', 'wt_', 'rt_', 'fw_', 'as_', 'vd_', 'tr_', 'pt_', 'sj_', 'cs_', 'ca_', 'or_', 'bx_', 'yt_', 'hb_', 'hz_')   # (the transport plane, the carrier, the dam, the power station, the refinery; the IFV, the mobile AA gun's turret, the transport helicopter, the emplacements)
 LOD_RATIO = (0.3, 0.07)
 # props too ('wire' builds its own levels; the renderer picks a prop's level by its size on screen, PROP_LOD_PX): seen from an HQ or a hilltop,
 # 100-140k of a frame's ~185k prop triangles were wire coils, rubble, wrecks, rocks and crates over 120 m off
@@ -4695,6 +4695,27 @@ def build_skijump():
     JD = [box((3.52, 13.6, 0), (0.06, 2.2, 6.4), 0.0)]                             # the judges' glazing toward the hill
     part('sj_inrun', *I); part('sj_judges', *J); part('sj_dark', *D); part('sj_judges_dark', *JD)
 
+def build_howitzer():
+    """A towed howitzer (shared/artillery.js ARTY), its origin on the ground under its axle, its muzzle toward -Z.
+    hz_carriage: the axle and wheel hubs, the cradle's saddle, the gun shield and the split trails spread on the ground
+    behind it, their spades; hz_barrel: the barrel (6 m, muzzle brake) on its cradle and recuperator, its origin at the
+    trunnion (0, 1.55, 0) so it elevates and recoils there, the bore along -Z; hz_dark: the tyres and the breech block."""
+    C, B, D = [], [], []
+    C.append(cyl((-1.1, 0.62, 0), (1.1, 0.62, 0), 0.12, None, 10))                 # the axle
+    C.append(box((0, 1.05, 0.1), (1.0, 0.8, 1.2), 0.08))                         # the saddle under the cradle
+    C.append(at(box((0, 0, 0), (2.4, 1.3, 0.06), 0.02), Matrix.Translation((0, 1.45, -0.7)) @ Matrix.Rotation(-0.12, 4, 'X')))   # the shield
+    for sx in (-1, 1):
+        C.append(cyl((sx * 0.35, 0.75, 0.4), (sx * 1.6, 0.25, 4.6), 0.14, 0.11, 8))   # a trail, spread
+        C.append(box((sx * 1.62, 0.2, 4.7), (0.5, 0.45, 0.12), 0.0))                  # its spade
+        D.append(cyl((sx * 1.05, 0.62, 0), (sx * 1.35, 0.62, 0), 0.62, None, 18))     # a tyre
+        C.append(cyl((sx * 1.0, 0.62, 0), (sx * 1.4, 0.62, 0), 0.3, None, 10))        # its hub
+    B.append(cyl((0, 0, 0.9), (0, 0, -5.2), 0.11, 0.09, 12))                       # the barrel
+    B.append(cyl((0, 0, -5.1), (0, 0, -5.6), 0.16, None, 10))                      # the muzzle brake
+    B.append(box((0, -0.05, 0.1), (0.42, 0.42, 2.2), 0.05))                        # the cradle
+    B.append(cyl((0, 0.24, 0.6), (0, 0.24, -1.6), 0.09, None, 8))                  # the recuperator over it
+    D.append(box((0, 0, 1.15), (0.36, 0.36, 0.5), 0.03))                           # the breech
+    part('hz_carriage', *C); part('hz_barrel', *B); part('hz_dark', *D)
+
 def build_balloon():
     """A hot-air balloon (shared/balloons.js BALLOONS), its origin on the basket's floor. hb_gore_a / hb_gore_b: the
     envelope's sixteen gores, alternate ones (each drawn in one of the balloon's two colours), its mouth 4.5 m up, its
@@ -5365,7 +5386,7 @@ BUILDERS = [build_head, build_scarf, build_helmet, build_torso, build_vest, buil
             build_tank, build_wheels, build_jeep, build_heli, build_jeep_b, build_tank_b, build_heli_b,
             build_props, build_oilfield, build_radar, build_cablecar, build_station, build_fort, build_boat,
             build_signature_levels,
-            build_apc, build_apc_b, build_aa, build_aa_b, build_transport, build_transport_b, build_emplacements, build_plane, build_carrier, build_dam, build_plant, build_refinery, build_launchpad, build_airliner, build_turbines, build_telescope, build_freighter, build_airship, build_railway, build_port, build_skijump, build_solar, build_castle, build_oilrig, build_excavator, build_yacht, build_balloon]
+            build_apc, build_apc_b, build_aa, build_aa_b, build_transport, build_transport_b, build_emplacements, build_plane, build_carrier, build_dam, build_plant, build_refinery, build_launchpad, build_airliner, build_turbines, build_telescope, build_freighter, build_airship, build_railway, build_port, build_skijump, build_solar, build_castle, build_oilrig, build_excavator, build_yacht, build_balloon, build_howitzer]
 BUILDERS_ARG = argv[argv.index('--builders') + 1] if '--builders' in argv else None
 KEEP = argv[argv.index('--keep') + 1] if '--keep' in argv else None
 INDEX = argv[argv.index('--index') + 1] if '--index' in argv else None
@@ -5424,6 +5445,8 @@ elif ONLY == 'refinery': # the refinery's columns, spheres, tanks, racks, heater
     build_refinery()
 elif ONLY == 'skijump':  # the ski jump's inrun and judges' tower
     build_skijump()
+elif ONLY == 'howitzer': # the artillery duel's howitzer
+    build_howitzer()
 elif ONLY == 'balloon':  # the hot-air balloon
     build_balloon()
 elif ONLY == 'yacht':    # the regatta's racing yacht
@@ -5574,6 +5597,7 @@ if PREVIEW:
                        [_r(n, c, x, 0) for x in (-40, -20, 0, 20, 40) for n, c in (('ref_rack', (0.36, 0.25, 0.18, 1)), ('ref_pipes', (0.5, 0.5, 0.48, 1)))] + \
                        [_r('ref_heater', (0.55, 0.52, 0.48, 1), -24, -26), _r('ref_flare', (0.6, 0.6, 0.58, 1), -128, -36), _r('ref_flare_bands', (0.7, 0.12, 0.1, 1), -128, -36)]
     SETS['skijump'] = [('sj_inrun', (0.85, 0.86, 0.88, 1), Matrix.Translation((0, 70, 0))), ('sj_dark', (0.1, 0.1, 0.1, 1), Matrix.Translation((0, 70, 0))), ('sj_judges', (0.7, 0.68, 0.64, 1), Matrix.Translation((30, 0, 120))), ('sj_judges_dark', (0.1, 0.1, 0.1, 1), Matrix.Translation((30, 0, 120)))]
+    SETS['howitzer'] = [('hz_carriage', (0.33, 0.36, 0.28, 1), None), ('hz_barrel', (0.33, 0.36, 0.28, 1), Matrix.Translation((0, 1.55, 0)) @ Matrix.Rotation(0.55, 4, 'X')), ('hz_dark', (0.1, 0.1, 0.1, 1), None)]
     SETS['balloon'] = [('hb_gore_a', (0.85, 0.12, 0.1, 1), None), ('hb_gore_b', (0.98, 0.85, 0.2, 1), None), ('hb_basket', (0.45, 0.32, 0.18, 1), None), ('hb_dark', (0.12, 0.12, 0.12, 1), None)]
     SETS['yacht'] = [('yt_hull', (0.92, 0.92, 0.9, 1), None), ('yt_gear', (0.4, 0.4, 0.42, 1), None), ('yt_sail', (0.95, 0.95, 0.93, 1), Matrix.Translation((0, 0, -1))), ('yt_spin', (0.85, 0.15, 0.1, 1), None)]
     SETS['excavator'] = [('bx_base', (0.82, 0.55, 0.12, 1), None), ('bx_tracks', (0.12, 0.12, 0.12, 1), None), ('bx_body', (0.82, 0.55, 0.12, 1), None), ('bx_body_dark', (0.1, 0.1, 0.1, 1), None), ('bx_wheel', (0.45, 0.3, 0.2, 1), Matrix.Translation((0, 14, -62)))]

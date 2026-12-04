@@ -12,6 +12,7 @@ import { SOLAR, heliostatNormal } from '/shared/solar.js';
 import { CASTLE } from '/shared/castle.js';
 import { EXCAVATOR } from '/shared/excavator.js';
 import { CHAIRLIFT, chairAt } from '/shared/chairlift.js';
+import { ARTY } from '/shared/artillery.js';
 import { BOX_STRIDE, MAT, SHAPE, MESH } from './renderer.js';
 import { rifleMagazineDrop, PRIMARIES, WEAPONS, primaryWith } from '/shared/constants.js';
 import { mat4 } from '/fieldkit/core/math.js';
@@ -1928,6 +1929,43 @@ export function writeAirship(w, o, lod, spin, lamps) {
   }
 }
 
+// The artillery duel (shared/artillery.js; build_howitzer in build_models.py). writeBatteryStill: a battery's guns'
+// carriages, each in its horseshoe of sandbags open at the back, ammunition boxes behind it (cached: they stand still);
+// writeBarrels: their barrels at ARTY.elev, each pulled back by recoil[k] (m) along its bore. Each side's guns in its
+// own paint
+export const HZ_PAINT = [[0.3, 0.34, 0.29], [0.44, 0.38, 0.26]];
+const HZ_DARK = [0.1, 0.1, 0.1], HZ_BAG = [0.5, 0.45, 0.33], HZ_BOX = [0.3, 0.27, 0.18], hzM = mat4.create();
+export function writeBatteryStill(w, A, lod) {
+  LODK = lod; FAR = lod >= 2;
+  if (MESH.hz_carriage === undefined) return;
+  const col = HZ_PAINT[A.team];
+  for (const g of A.guns) {
+    mat4.compose(dM, g.x, g.y, g.z, A.yaw, 0, 0, 1, 1, 1);
+    w.box(dM, 0, 0, 0, 1, 1, 1, col, MAT.PAINT, lm('hz_carriage'), 0, 0, 0.45);
+    w.box(dM, 0, 0, 0, 1, 1, 1, HZ_DARK, MAT.RUBBER, lm('hz_dark'));
+    // the sandbags: a horseshoe round it, open behind (+Z), and boxes of shells behind the trails
+    for (const [x, z, sx, sz] of [[0, -3.6, 5.6, 1.2], [-3.2, -2.2, 1.2, 3.4], [3.2, -2.2, 1.2, 3.4], [-3.4, 1.4, 1.2, 3.8], [3.4, 1.4, 1.2, 3.8]])
+      w.box(dM, x, 0.45, z, sx, 0.9, sz, HZ_BAG, MAT.SANDBAG, BOX);
+    if (!FAR) for (const x of [-1.2, 0, 1.2]) w.box(dM, x, 0.25, 6.2, 0.9, 0.5, 0.45, HZ_BOX, MAT.WOOD, BOX);
+  }
+}
+export function writeBarrels(w, A, recoil) {
+  if (MESH.hz_barrel === undefined) return;
+  const col = HZ_PAINT[A.team];
+  for (let k = 0; k < A.guns.length; k++) {
+    const g = A.guns[k];
+    mat4.compose(dM, g.x, g.y, g.z, A.yaw, 0, 0, 1, 1, 1);
+    mat4.multiply(hzM, dM, mat4.compose(vRoot, 0, 1.55, 0, 0, ARTY.elev, 0, 1, 1, 1));
+    w.box(hzM, 0, 0, recoil[k] || 0, 1, 1, 1, col, MAT.PAINT, MESH.hz_barrel, 0, 0, 0.45);
+  }
+}
+// where gun k's muzzle is and which way it points: -> [x, y, z, dx, dy, dz]
+export function muzzleOf(A, k, out = [0, 0, 0, 0, 0, 0]) {
+  const g = A.guns[k], c = Math.cos(ARTY.elev), sE = Math.sin(ARTY.elev), dx = -Math.sin(A.yaw), dz = -Math.cos(A.yaw);
+  out[0] = g.x + dx * c * 5.6; out[1] = g.y + 1.55 + sE * 5.6; out[2] = g.z + dz * c * 5.6;
+  out[3] = dx * c; out[4] = sE; out[5] = dz * c;
+  return out;
+}
 // The alpine summer maps' hot-air balloons (shared/balloons.js; build_balloon in build_models.py): o: balloonAt's (the
 // basket's floor), col: its two colours (alternate gores); its envelope filling from the basket before lift-off and
 // emptying into it after landing (o.inflate), the burner's flare at the mouth (o.burn)

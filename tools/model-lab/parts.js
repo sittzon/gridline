@@ -65,6 +65,8 @@ Object.assign(PLANE_AT, { cs_heliostat: [0, 0, 30, 0, 0, 0] });
 Object.assign(PLANE_AT, { ca_stone: [0, 30, 0, 0, 0, 0], ca_roof: [0, 30, 0, 0, 0, 0], ca_dark: [0, 30, 0, 0, 0, 0], ca_base: [0, 30, 0, 0, 0, 0] });
 // the bucket-wheel excavator (models.js writeExcavator): its wheel at the boom's head (EXCAVATOR.wheel)
 Object.assign(PLANE_AT, { bx_wheel: [0, 14, -62, 0, 0, 0] });
+// the howitzer (models.js writeBarrels): its barrel on the trunnion at its firing elevation (ARTY.elev)
+Object.assign(PLANE_AT, { hz_barrel: [0, 1.55, 0, 0, 0.55, 0] });
 // the racing yacht (models.js writeYacht): its sails on the mast's foot
 Object.assign(PLANE_AT, { yt_sail: [0, 0, -1, 0, 0, 0] });
 const CS_EXTRA = { cs_heliostat: [[-12, 0, 30, 0, 0, 0], [12, 0, 30, 0, 0, 0], [-6, 0, 44, 0, 0, 0], [6, 0, 44, 0, 0, 0]] };

@@ -392,6 +392,38 @@ export class Effects {
     this.spawn({ x: x + rnd(-6, 6), y: y + rnd(0, 2), z: z + rnd(-6, 6), vx: rnd(-0.8, 0.8), vy: rnd(1, 2.5), vz: rnd(-0.8, 0.8),
       type: P_TYPE.SMOKE, s0: rnd(4, 6), s1: rnd(14, 20), life: rnd(4, 6), c0: [0.88, 0.91, 0.93], a: 0.3, drag: 0.4, fadeIn: 0.1 });
   }
+  // the artillery duel past the skirt (main.js drawArtillery), sized to be seen from ~1 km. gunFlash: a howitzer's shot
+  // at (x, y, z), its muzzle along (dx, dy, dz) - the flash, smoke rolling out ahead, dust kicked up round the gun
+  gunFlash(x, y, z, dx, dy, dz) {
+    this.light(x, y, z, 60, 1, 0.7, 0.35, 30, 0.12);
+    this.spawn({ x, y, z, type: P_TYPE.GLOW, add: 1, s0: 7, s1: 3, life: 0.12, c0: [16, 11, 5] });
+    for (let i = 0; i < 6; i++) {
+      const v = rnd(6, 14);
+      this.spawn({ x: x + dx * 2, y: y + dy * 2, z: z + dz * 2, vx: dx * v + rnd(-1.5, 1.5), vy: dy * v + rnd(0, 1.5), vz: dz * v + rnd(-1.5, 1.5), type: P_TYPE.SMOKE,
+        s0: rnd(2.5, 4), s1: rnd(12, 18), life: rnd(6, 9), c0: [0.55, 0.53, 0.5], c1: [0.7, 0.69, 0.67], a: 0.6, drag: 0.9, fadeIn: 0.03 });
+    }
+    for (let i = 0; i < 4; i++) {
+      const a = Math.random() * Math.PI * 2;
+      this.spawn({ x: x + Math.cos(a) * 2, y: y - 1.2, z: z + Math.sin(a) * 2, vx: Math.cos(a) * rnd(3, 6), vy: rnd(0.5, 1.5), vz: Math.sin(a) * rnd(3, 6), type: P_TYPE.SMOKE,
+        s0: 2, s1: rnd(8, 12), life: rnd(3, 5), c0: [0.55, 0.47, 0.36], a: 0.45, drag: 1.4 });
+    }
+  }
+  // a shell bursting on the far ground: the flash, a fireball, a dark column of earth thrown up and falling back, dust
+  shellBurst(x, y, z) {
+    this.light(x, y + 3, z, 80, 1, 0.6, 0.25, 40, 0.25);
+    this.spawn({ x, y: y + 2, z, type: P_TYPE.GLOW, add: 1, s0: 14, s1: 6, life: 0.18, c0: [18, 11, 4] });
+    for (let i = 0; i < 6; i++) this.spawn({ x: x + rnd(-2, 2), y: y + rnd(1, 4), z: z + rnd(-2, 2), vx: rnd(-3, 3), vy: rnd(2, 6), vz: rnd(-3, 3), type: P_TYPE.SMOKE, add: 1,
+      s0: rnd(4, 6), s1: rnd(9, 13), life: rnd(0.4, 0.7), c0: [8, 3.6, 0.9], c1: [1.2, 0.3, 0.05], a: 0.9, drag: 2 });
+    for (let i = 0; i < 16; i++) {   // the earth thrown up: rising fast, slowing, sagging back - dark and big enough to read from a kilometre
+      const a = Math.random() * Math.PI * 2, r = rnd(0, 0.5);
+      this.spawn({ x: x + rnd(-3, 3), y: y + rnd(0, 3), z: z + rnd(-3, 3), vx: Math.cos(a) * r * 9, vy: rnd(12, 30), vz: Math.sin(a) * r * 9, type: P_TYPE.SMOKE,
+        s0: rnd(10, 14), s1: rnd(30, 44), life: rnd(7, 11), c0: [0.08, 0.07, 0.06], c1: [0.22, 0.2, 0.17], a: 0.95, drag: 0.85, grav: -2.5, fadeIn: 0.02 });   // (soon over 15 m: half the haze, PART_VS - small, the haze washed the dark earth out)
+    }
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      this.spawn({ x, y: y + 0.5, z, vx: Math.cos(a) * rnd(8, 14), vy: rnd(0.5, 2), vz: Math.sin(a) * rnd(8, 14), type: P_TYPE.SMOKE, s0: 3, s1: rnd(12, 18), life: rnd(4, 7), c0: [0.5, 0.43, 0.33], a: 0.5, drag: 1.6 });
+    }
+  }
   catSteam(x, y, z) {
     this.spawn({ x: x + rnd(-1, 1), y: y + 0.3, z: z + rnd(-1, 1), vx: rnd(-1, 1), vy: rnd(1.5, 3.5), vz: rnd(-1, 1), type: P_TYPE.SMOKE, s0: 1.5, s1: rnd(6, 9), life: rnd(1.5, 2.5), c0: [0.92, 0.93, 0.94], a: 0.45, drag: 0.8 });
   }

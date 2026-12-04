@@ -2,7 +2,7 @@
 import { Renderer, startShaders, shadersSettled, fxBase, timePrograms, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK, PAD_KIND, QUALITY, withRelief, titlePreset, renderSize, deviceClass, resScale } from './renderer.js';
 import { Effects, LEAF, LEAF_COLS } from './particles.js';
 import { streamMeshes } from '/fieldkit/assets/meshes.js';
-import { RELOAD_KEYS, ShapeWriter, takePennants, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR, writePlane, PLANE, writeCarrier, writeCarrierJet, writeDam, writePlant, writeRefinery, writeRocket, writeWreck, writeTurbine, writeTelescope, writeFreighter, writeAirship, writeViaduct, writeTrain, writePortYard, writePortCranes, writeSkijump, writeSolarTower, writeSolarField, writeCastle, writeParaglider, writeOilrig, writeExcavator, writeChairliftStill, writeChairs, writeYacht, YT_COLS, writeWaterfall, writeBalloon } from './models.js';
+import { RELOAD_KEYS, ShapeWriter, takePennants, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR, writePlane, PLANE, writeCarrier, writeCarrierJet, writeDam, writePlant, writeRefinery, writeRocket, writeWreck, writeTurbine, writeTelescope, writeFreighter, writeAirship, writeViaduct, writeTrain, writePortYard, writePortCranes, writeSkijump, writeSolarTower, writeSolarField, writeCastle, writeParaglider, writeOilrig, writeExcavator, writeChairliftStill, writeChairs, writeYacht, YT_COLS, writeWaterfall, writeBalloon, writeBatteryStill, writeBarrels, muzzleOf } from './models.js';
 import { loadCharacters, Rig, animate, armIK, footIK, writePalette, bonePos, boneMat, WHEEL_GRIP, FP_GRIP } from './characters.js';
 import { faceOf, faceCfg, lookFrame, faceEvent } from './faces.js';
 import { Audio } from './audio.js';
@@ -64,6 +64,8 @@ import { chairliftSite } from '/shared/chairlift.js';
 import { regattaCourse, yachtAt } from '/shared/regatta.js';
 import { waterfallSite } from '/shared/waterfall.js';
 import { balloonFlights, balloonAt } from '/shared/balloons.js';
+import { artillerySites, salvo, ARTY } from '/shared/artillery.js';
+import { drawnGround } from '/shared/skirt.js';
 import { decodeMap } from '/shared/mapfile.js';
 import { CpuDetail, soldierPoseDue } from './detail.js';
 import { gpuStepsFor, uselessSteps } from './quality-steps.js';
@@ -2131,6 +2133,26 @@ function initWorld(level, file = null) {
   // the desert maps' solar power tower (shared/solar.js), behind an HQ, its field clear of the refinery and launch site
   solar.Q = solarSite(map, (x, z, p) => (refinery.Q && refineryCovers(refinery.Q, x, z, p)) || (rocket.Q && rocketCovers(rocket.Q, x, z, p)));
   if (solar.Q && map.skirt) map.skirt.trees = map.skirt.trees.filter((t) => Math.hypot(t.x - solar.Q.x, t.z - solar.Q.z) > SOLAR.r1 + 8);
+  // the artillery duel (shared/artillery.js): each side's battery behind its own HQ, clear of every showpiece above
+  arty.A = artillerySites(map, (x, z, r) => {
+    const near = (px, pz, pr) => Math.hypot(x - px, z - pz) < r + pr;
+    if (dam.D && damCovers(dam.D, x, z, r)) return false;
+    if (plant.P && plantCovers(plant.P, x, z, r)) return false;
+    if (refinery.Q && refineryCovers(refinery.Q, x, z, r)) return false;
+    if (rocket.Q && rocketCovers(rocket.Q, x, z, r)) return false;
+    if (solar.Q && near(solar.Q.x, solar.Q.z, SOLAR.r1 + 10)) return false;
+    if (digger.Q && near(digger.Q.x, digger.Q.z, 80)) return false;
+    if (castle.Q && near(castle.Q.x, castle.Q.z, 50)) return false;
+    if (rail.Q && Math.abs(x - rail.Q.x) < r + 15) return false;
+    if (scope.S && near(scope.S.x, scope.S.z, 35)) return false;
+    if (farm.list.some((t) => near(t.x, t.z, 30))) return false;
+    if (jump.Q) for (let u = -20; u <= 260; u += 40) if (near(jump.Q.x + jump.Q.dx * u, jump.Q.z + jump.Q.dz * u, 40)) return false;
+    if (lift.L && lift.L.pts.some((p) => near(p.x, p.z, 20))) return false;
+    if (falls.Q && falls.Q.pts.some((p) => near(p[0], p[2], 20))) return false;
+    return true;
+  });
+  arty.prev = null;
+  if (map.skirt) for (const A of arty.A) if (A) map.skirt.trees = map.skirt.trees.filter((t) => !(Math.abs(t.x - A.x) < 12 && Math.abs(t.z - A.z) < ARTY.guns * ARTY.gap / 2 + 12));
   try {
     if (renderer) renderer.setMap(map);
     else { renderer = new Renderer(canvas, map, settings.quality, !G.inGame && settings.gfx === 'auto'); renderer.titleLight = settings.gfx === 'auto'; renderer.setPostFx(settings.post); renderer.stageMark = pm; boot('renderer created (shaders compiled)'); requestAnimationFrame(streamDetail); }   // (stageMark: the parts of a static rebuild in BF.prof and telemetry)
@@ -3015,6 +3037,48 @@ function drawSkijump(eye) {
   const w = writerFor(mx, Q.y - 30, mz, 140);
   if (w) writeSkijump(w, Q, d < 350 ? 0 : d < 800 ? 1 : 2, renderer.E.night > 0.35);
 }
+// The artillery duel (shared/artillery.js): each side's battery cached (it stands still) but for its barrels, which
+// recoil as they fire; every gun's shot and every shell's burst played as the server's clock passes its moment (the
+// same for every client), each boom heard as late as sound takes to come. A jump of over two seconds (a hidden tab
+// back) plays nothing: the guns just carry on
+const arty = { A: [null, null], prev: null, recoil: [0, 0, 0, 0], sv: { at: [], land: [], t: [] }, mz: [0, 0, 0, 0, 0, 0] };
+function drawArtillery(eye) {
+  const [A0, A1] = arty.A;
+  if ((!A0 && !A1) || window.BF?.artillery === false) return;
+  const t = window.BF?.artilleryT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE, prev = arty.prev;
+  arty.prev = t;
+  const live = prev !== null && t > prev && t - prev < 2 && !G.benchFreeze, seed = map.seed ?? 0;
+  for (const A of arty.A) {
+    if (!A) continue;
+    const E = arty.A[1 - A.team], target = E || { x: -A.x * 1.0, z: A.z };
+    const keep = (map.hardBound ?? map.half) + 40, n = Math.floor((t - A.team * ARTY.every / 2) / ARTY.every);
+    for (let k = 0; k < A.guns.length; k++) arty.recoil[k] = 0;
+    for (const m of [n - 1, n]) {   // (this salvo and the last: a shell fired in the last may still be in the air)
+      const S = salvo(A.team, m, { x: target.x, z: target.z, keep }, seed, arty.sv);
+      for (let k = 0; k < S.at.length; k++) {
+        const since = t - S.at[k];
+        if (since >= 0 && since < 1.6) arty.recoil[k] = since < 0.08 ? since / 0.08 * 0.9 : 0.9 * Math.max(0, 1 - (since - 0.08) / 1.4);
+        if (live && prev < S.at[k] && S.at[k] <= t) {   // a gun fires
+          const mz = muzzleOf(A, k, arty.mz), d = Math.hypot(mz[0] - eye[0], mz[2] - eye[2]);
+          if (d < 2200) fx.gunFlash(mz[0], mz[1], mz[2], mz[3], mz[4], mz[5]);
+          const pos = [mz[0], mz[1], mz[2]];
+          if (d < 3000) setTimeout(() => audio.distantBoom?.(pos, d, 'gun'), d / 343 * 1000);
+        }
+        if (live && prev < S.t[k] && S.t[k] <= t) {   // a shell lands
+          const [lx, lz] = S.land[k], ly = Math.max(0, drawnGround(map, lx, lz, A.mean)), d = Math.hypot(lx - eye[0], lz - eye[2]);
+          if (d < 2200) fx.shellBurst(lx, ly, lz);
+          const pos = [lx, ly, lz];
+          if (d < 3000) setTimeout(() => audio.distantBoom?.(pos, d, 'burst'), d / 343 * 1000);
+        }
+      }
+    }
+    const d = Math.hypot(A.x - eye[0], A.z - eye[2]);
+    if (d > 1800) continue;
+    const half = ARTY.guns * ARTY.gap / 2 + 8, w = writerFor(A.x, A.y + 2, A.z, half);
+    if (w === dyn) cachedDraw('battery' + A.team, `${map.hash || 'arty'}|${d < 350 ? 0 : d < 800 ? 1 : 2}`, dyn, (ww) => writeBatteryStill(ww, A, d < 350 ? 0 : d < 800 ? 1 : 2), true);
+    if (w) writeBarrels(w, A, arty.recoil);
+  }
+}
 // The alpine summer maps' hot-air balloons (shared/balloons.js): drifting up the valley on the server's clock (every
 // client sees the same), their burners flaring now and then
 const balloons = { F: [], o: {} };
@@ -3120,7 +3184,7 @@ function drawOilrig(eye, dt) {
 // Smoke on the horizon (shared/plumes.js): each fire's dark column welling up and leaning off downwind, its glow at the
 // foot. Fed whether it's in view or not (it stands hundreds of metres tall: seen from anywhere), not while benchmarking
 // every showpiece's BF switch (BF.showTest): each draw function returns early when its own is false
-const SHOWPIECES = ['carrier', 'dam', 'plant', 'refinery', 'rocket', 'wreck', 'turbines', 'telescope', 'freighter', 'airship', 'railway', 'port', 'skijump', 'solar', 'castle', 'gliders', 'plumes', 'oilrig', 'excavator', 'chairlift', 'regatta', 'waterfall', 'balloons'];
+const SHOWPIECES = ['carrier', 'dam', 'plant', 'refinery', 'rocket', 'wreck', 'turbines', 'telescope', 'freighter', 'airship', 'railway', 'port', 'skijump', 'solar', 'castle', 'gliders', 'plumes', 'oilrig', 'excavator', 'chairlift', 'regatta', 'waterfall', 'balloons', 'artillery'];
 const horizon = { list: [] };
 function drawPlumes(eye, dt) {
   if (!horizon.list.length || window.BF?.plumes === false || G.benchFreeze) return;
@@ -4761,6 +4825,7 @@ function frameBody(now) {
   drawRegatta(eye);
   drawWaterfall(eye, dt);
   drawBalloons(eye);
+  drawArtillery(eye);
   pm('showpieces');
   const others = [];
   for (const p of G.remote.values()) {
@@ -7572,6 +7637,8 @@ window.BF = { get governor() { return gov; }, rigs: charRigs, killcam: { ring: k
   // railway: false hides the viaduct and its train; trainT = s draws the train as at that moment; railwayAt()
   // port: false hides the archipelago's container port; portT = s works its cranes as at that moment; portAt()
   // skijump: false hides the alpine winter maps' ski jump; skijumpAt()
+  // artillery: false stops the artillery duel; artilleryT = s plays it as at that moment; artilleryAt()
+  artilleryAt() { const e = G.camEye || [0, 0, 0]; return arty.A.map((A) => A ? { team: A.team, x: Math.round(A.x), y: Math.round(A.y), z: Math.round(A.z), dist: Math.round(Math.hypot(A.x - e[0], A.z - e[2])) } : null); },
   // balloons: false hides the alpine summer maps' hot-air balloons; balloonsT = s flies them as at that moment; balloonsAt()
   balloonsAt() { const e = G.camEye || [0, 0, 0], t = window.BF?.balloonsT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE; return balloons.F.map((F) => { const o = balloonAt(F, t, {}); return o ? { x: Math.round(o.x), y: Math.round(o.y), z: Math.round(o.z), dist: Math.round(Math.hypot(o.x - e[0], o.y - e[1], o.z - e[2])) } : 'landed'; }); },
   // waterfall: false hides the alpine summer maps' waterfall; waterfallAt()

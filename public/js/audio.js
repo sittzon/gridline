@@ -1378,6 +1378,22 @@ export class Audio extends AudioCore {
   }
   // a jet going off a carrier's catapult at full afterburner, far off (main.js drawCarrier: played once the sound has
   // come that far): a tearing roar that swells and rolls away, its top taken off by the distance
+  // the artillery duel's guns and bursts past the skirt (main.js drawArtillery): a boom from far off - played when its
+  // sound arrives (the caller waits the distance's time) - its top taken off by the air between. kind: 'gun' (a sharp
+  // report over the thump) or 'burst' (a deeper thud, the earth falling back)
+  distantBoom(pos, dist, kind = 'gun') {
+    if (!this._live() || !this.brown) return;
+    const ctx = this.ctx, t = ctx.currentTime;
+    const { out, pan } = this._voiceOut(150);
+    if (pan.positionX) { pan.positionX.value = pos[0]; pan.positionY.value = pos[1]; pan.positionZ.value = pos[2]; } else pan.setPosition(pos[0], pos[1], pos[2]);
+    const air = ctx.createBiquadFilter(); air.type = 'lowpass'; air.frequency.value = Math.max(220, 4200 * Math.exp(-dist / 450)); air.connect(out);
+    out.gain.value = kind === 'gun' ? 1.6 : 1.9;
+    if (kind === 'gun') this._noise(air, t, 0.25, { type: 'bandpass', freq: 700, q: 0.7, gain: 0.9, attack: 0.002, decay: 0.25 });   // the report
+    this._noise(air, t, 1.6, { type: 'lowpass', freq: kind === 'gun' ? 260 : 180, gain: 1.0, attack: 0.01, decay: 1.6, buffer: this.brown });   // the thump
+    this._tone(air, t, 0.8, kind === 'gun' ? 62 : 46, 24, 0.9);
+    this._noise(air, t + 0.15, 3.2, { type: 'lowpass', freq: 320, sweepTo: 90, gain: 0.45, attack: 0.3, decay: 3.2, buffer: this.brown });   // the rumble rolling round the hills
+    setTimeout(() => out.disconnect(), 4000);
+  }
   jetLaunch(pos, dist) {
     if (!this._live() || !this.brown) return;
     const ctx = this.ctx, t = ctx.currentTime;

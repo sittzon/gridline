@@ -820,5 +820,19 @@
    "hb_gore_b_l1",
    "hb_gore_b_l2"
   ]
+ },
+ "build_howitzer": {
+  "secs": 2,
+  "meshes": [
+   "hz_barrel",
+   "hz_barrel_l1",
+   "hz_barrel_l2",
+   "hz_carriage",
+   "hz_carriage_l1",
+   "hz_carriage_l2",
+   "hz_dark",
+   "hz_dark_l1",
+   "hz_dark_l2"
+  ]
  }
 }
