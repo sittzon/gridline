@@ -27,7 +27,7 @@ const OUT = join(HERE, 'out');
 const PORT = Number(process.env.PORT || 8096), LINK_PORT = Number(process.env.LINK_PORT || 8448);
 const LONG_POLL_MS = 15000, OFFER_LIFE = 30000, MAX_BODY = 64 * 1024, MAX_TAKE = 256 * 1024 * 1024;
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json' };
-const DESK_FILES = new Set(['desk.html', 'desk.js', 'pose.js', 'clock.js', 'qr.js', 'skeleton.js', 'linalg.js', 'calib.js', 'triangulate.js', 'synth.js', 'view3d.js', 'solve-worker.js', 'recorder.js', 'refine.js']);
+const DESK_FILES = new Set(['desk.html', 'desk.js', 'pose.js', 'clock.js', 'qr.js', 'skeleton.js', 'linalg.js', 'calib.js', 'triangulate.js', 'synth.js', 'view3d.js', 'solve-worker.js', 'recorder.js', 'refine.js', 'fitskel.js']);
 const TAKE_NAME = /^take-\d{8}-\d{6}\.json$/;
 // each camera's own video of a take (recorded on the device while the desk records, uploaded when it stops), to run
 // the heavy pose model over afterwards: out/videos/<rec>--<camera>.<mp4|webm>

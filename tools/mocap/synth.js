@@ -59,7 +59,8 @@ export function lookAt(pos, target) {
 
 // a take as the desk records it, with `truth` (the cameras) beside it
 // distortion: null (pinhole cameras), [k1, k2] for every camera, or 'random' (barrel to a little pincushion, per camera)
-export function synthTake({ cams = 3, seconds = 20, seed = 1, noise = 1.5, outliers = 0.02, world = [1, 1, 1], worldNoise = 0.015, syncErr = 2, height = 1.75, w = 1280, h = 720, distortion = null } = {}) {
+// dropout: the share of keypoints a camera misses at random (seen at 10% visibility), so some joints only one camera sees
+export function synthTake({ cams = 3, seconds = 20, seed = 1, noise = 1.5, outliers = 0.02, world = [1, 1, 1], worldNoise = 0.015, syncErr = 2, height = 1.75, w = 1280, h = 720, distortion = null, dropout = 0 } = {}) {
   const r = rng(seed);
   const take = { version: 1, tool: 'gridline-mocap', synthetic: true, started: new Date(0).toISOString(), deskStart: 1000, deskEnd: 1000 + seconds * 1000, cams: {}, frames: {}, clocks: {}, truth: { height, cams: {} } };
   for (let i = 0; i < cams; i++) {
@@ -82,7 +83,8 @@ export function synthTake({ cams = 3, seconds = 20, seed = 1, noise = 1.5, outli
         let u = f * xn * dd + w / 2 + r.gauss() * noise, v = f * yn * dd + h / 2 + r.gauss() * noise;
         if (r() < outliers) { u += r.gauss() * 30; v += r.gauss() * 30; }
         const inside = u > 0 && u < w && v > 0 && v < h && c[2] > 0;
-        k.push(Math.round((u / w) * 1e4), Math.round((v / h) * 1e4), inside ? 90 + Math.floor(r() * 10) : 20);
+        const lost = dropout && r() < dropout;
+        k.push(Math.round((u / w) * 1e4), Math.round((v / h) * 1e4), lost ? 10 : inside ? 90 + Math.floor(r() * 10) : 20);
         const b = mv3(cam.R, sub(X, hip));   // MediaPipe's world landmarks: metres about the hips, in the camera's axes
         if (world) wk.push(...b.map((x, j) => Math.round((x * world[j] + r.gauss() * worldNoise) * 1000)));
       }

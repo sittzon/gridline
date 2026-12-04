@@ -432,7 +432,8 @@ export function worldFrame(data, cams, { height = 1.75, ref = 0 } = {}) {
     pts.push(J);
   }
   // up: ankles to shoulders, or with the feet out of view hips to shoulders
-  const upFrom = (lo) => { let u = [0, 0, 0], n = 0; for (const J of pts) if (J[11] && J[12] && J[lo[0]] && J[lo[1]]) { u = add(u, unit(sub(add(J[11], J[12]), add(J[lo[0]], J[lo[1]])))); n++; } return { u: unit(u), n }; };
+  // (each side on its own: a frame with one shoulder and the joint below it on that side counts)
+  const upFrom = (lo) => { let u = [0, 0, 0], n = 0; for (const J of pts) for (const [s, l] of [[11, lo[0]], [12, lo[1]]]) if (J[s] && J[l]) { u = add(u, unit(sub(J[s], J[l]))); n += 0.5; } return { u: unit(u), n: Math.floor(n) }; };
   let U = upFrom([27, 28]);
   const feetSeen = U.n >= 20;
   if (!feetSeen) U = upFrom([23, 24]);

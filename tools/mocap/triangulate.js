@@ -1,6 +1,7 @@
 // A take in 3D: every joint of every frame on a 30 Hz timeline, triangulated from the cameras of a calibration,
 // lightly smoothed. And the same for live frames on the desk page.
 import { resample, triangulate, viewsOf, camsOf } from './calib.js';
+import { boneLengths, fitFrame, settleSides, kneeSides } from './fitskel.js';
 
 // the calibration's cameras fitted to the pictures this take has: a camera filmed at another size of the same shape
 // is scaled; one turned the other way (or missing) is left out
@@ -31,7 +32,9 @@ function smoothRuns(frames, j, hz, rate) {
   }
 }
 
-export function solveTake(take, calib, { rate = 30, smooth = 8, maxErr = 25 } = {}) {
+// skeleton: each frame fitted as a skeleton with the take's bone lengths (fitskel.js) after the first, joint by joint
+// pass, so a joint one camera sees has a place too
+export function solveTake(take, calib, { rate = 30, smooth = 8, maxErr = 25, skeleton = true } = {}) {
   const sizes = Object.fromEntries(Object.entries(take.cams).map(([id, c]) => [id, { w: c.w, h: c.h }]));
   const { cams, skipped } = camsFor(calib, sizes);
   const data = resample(take, { ids: cams.map((c) => c.id), rate });
@@ -44,9 +47,26 @@ export function solveTake(take, calib, { rate = 30, smooth = 8, maxErr = 25 } = 
     }
     return { d: Math.round(t * 100) / 100, joints, err };
   });
+  let bones = null, singles = 0;
+  if (skeleton) {
+    bones = boneLengths(frames);
+    const sides = kneeSides(frames);
+    let prev = null;
+    const alts = [];
+    for (const [i, f] of frames.entries()) {
+      const views = Array.from({ length: 33 }, (_, j) => viewsOf(data, cs, i, j, 0.5));
+      const r = fitFrame(views, f.joints, bones, { prev, sides });
+      f.joints = r.joints.map((p, j) => (p && r.err[j] <= maxErr ? p : null));
+      f.err = r.err.map((e, j) => (f.joints[j] ? Math.round(e * 10) / 10 : null));
+      if (r.single.length) { f.single = r.single.filter((j) => f.joints[j]); singles += f.single.length; }
+      alts[i] = r.alts;
+      prev = f.joints;
+    }
+    settleSides(frames, alts, sides);
+  }
   for (let j = 0; j < 33; j++) smoothRuns(frames, j, smooth, rate);
   for (const f of frames) f.joints = f.joints.map((p) => p && p.map((x) => Math.round(x * 1e4) / 1e4));
-  return { version: 1, kind: 'gridline-mocap-3d', rate, smooth, units: 'metres, y up, the floor at 0', cams: cs.map((c) => c.id), skipped, landmarks: take.landmarks, frames };
+  return { version: 1, kind: 'gridline-mocap-3d', rate, smooth, units: 'metres, y up, the floor at 0', cams: cs.map((c) => c.id), skipped, landmarks: take.landmarks, bones, singles, frames };
 }
 
 // live: one joint set from each camera's keypoints at one moment. ks: [{ cam, k (as the wire has it), w, h }]

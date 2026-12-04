@@ -362,3 +362,57 @@ test('mocap: calibrates lenses that bend lines - and leaves a straight one strai
   const plain = calibrate(synthTake({ cams: 3, seconds: 15, seed: 1 }));
   for (const r of plain.report.cams) assert.ok(Math.abs(r.k1) < 0.03 && Math.abs(r.k2) < 0.06, `${r.id}: k1 ${r.k1} k2 ${r.k2} on a pinhole camera`);
 });
+
+// ----- each frame fitted as a skeleton (fitskel.js) -----
+import { kneeSides, kneeWrong, SKEL_BONES } from '../tools/mocap/fitskel.js';
+
+test('mocap: a skeleton fit finds the joints one camera sees, and holds the bones to their lengths', () => {
+  const take = synthTake({ cams: 3, seconds: 12, seed: 1, dropout: 0.3 }), calib = calibrate(take);
+  const plain = solveTake(take, calib, { smooth: 0, skeleton: false }), fit = solveTake(take, calib, { smooth: 0 });
+  const found = (s) => s.frames.reduce((a, f) => a + f.joints.filter(Boolean).length, 0) / (s.frames.length * 33);
+  assert.ok(found(fit) > found(plain) + 0.15, `joints found ${found(plain)} -> ${found(fit)}`);
+  assert.ok(fit.singles > 500 && fit.bones && Object.keys(fit.bones).length >= 20);
+  // the bones: their lengths hold through the take
+  const spread = (s) => median(SKEL_BONES.slice(4, 12).map(([a, b]) => { const l = s.frames.filter((f) => f.joints[a] && f.joints[b]).map((f) => norm(sub(f.joints[a], f.joints[b]))).sort((x, y) => x - y); return (l[Math.floor(l.length * 0.75)] - l[Math.floor(l.length * 0.25)]) / l[l.length >> 1]; }));
+  assert.ok(spread(fit) < spread(plain) * 0.7, `bone spread ${spread(plain)} -> ${spread(fit)}`);
+  // the joints: as good as before where two cameras saw them, and close where one did
+  const r = against(take, fit);
+  assert.ok(r.err < 0.012, `median joint error ${r.err}`);
+  const ones = [];
+  for (const f of fit.frames) { const P = bodyAt((f.d - 1000) / 1000); for (const j of f.single || []) if (f.joints[j]) ones.push(norm(sub(r.tf(f.joints[j]), P[j]))); }
+  assert.ok(median(ones) < 0.02, `one-camera joints ${median(ones)} m off (median)`);
+});
+
+test('mocap: a knee bends one way', () => {
+  // standing, the shin bent back (as knees do) and forward (as they don't), in the calibration's right-handed y-up world
+  const J = []; J[23] = [0.1, 0.9, 0]; J[24] = [-0.1, 0.9, 0]; J[25] = [0.1, 0.48, 0.05];
+  const back = [0.1, 0.1, -0.25], forward = [0.1, 0.1, 0.4];
+  const sides = kneeSides([]);
+  assert.deepEqual(sides, { 25: 1, 26: 1 });
+  assert.equal(kneeWrong(J, 27, back, sides), 0);
+  assert.ok(kneeWrong(J, 27, forward, sides) > 0);
+});
+
+test('mocap: the desk and phone pages get every module they import', async () => {
+  // (the desk page failed whole - no QR code, no cameras - when a module it imports wasn't on the server's list)
+  const { readFile: rf } = await import('node:fs/promises');
+  const dir = new URL('../tools/mocap/', import.meta.url);
+  const importsOf = async (file, seen = new Set()) => {
+    if (seen.has(file)) return seen;
+    seen.add(file);
+    const src = await rf(new URL(file, dir), 'utf8');
+    for (const m of src.matchAll(/(?:import|from)\s*\(?\s*['"]\.\/([\w-]+\.js)['"]/g)) await importsOf(m[1], seen);
+    for (const m of src.matchAll(/new Worker\('([\w-]+\.js)'/g)) await importsOf(m[1], seen);
+    return seen;
+  };
+  const tmp = await mkdtemp(join(tmpdir(), 'mocap-'));
+  const m = await createMocap({ port: 0, linkPort: 18451, stateDir: tmp, log: () => {} });
+  try {
+    for (const f of await importsOf('desk.js')) assert.equal((await fetch(`http://127.0.0.1:${m.port}/${f}`)).status, 200, `the desk can't load ${f}`);
+    await (await get(m.port, '/api/link')).json();
+    for (const f of await importsOf('cam.js')) assert.equal((await phone(m.link.port, `/${f}`)).status, 200, `the phone can't load ${f}`);
+  } finally {
+    await m.close();
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
