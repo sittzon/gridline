@@ -1424,6 +1424,21 @@ export class Audio extends AudioCore {
     this._noise(air, t + 0.15, 3.2, { type: 'lowpass', freq: 320, sweepTo: 90, gain: 0.45, attack: 0.3, decay: 3.2, buffer: this.brown });   // the rumble rolling round the hills
     setTimeout(() => out.disconnect(), 4000);
   }
+  // a burst of anti-aircraft fire behind the lines at night (main.js drawNightWar): rapid muffled pops, played when the
+  // sound arrives, the air taking their top off
+  chatter(pos, dist, n = 8, gap = 0.09) {
+    if (!this._live() || !this.brown) return;
+    const ctx = this.ctx, t = ctx.currentTime;
+    const { out, pan } = this._voiceOut(120);
+    if (pan.positionX) { pan.positionX.value = pos[0]; pan.positionY.value = pos[1]; pan.positionZ.value = pos[2]; } else pan.setPosition(pos[0], pos[1], pos[2]);
+    const air = ctx.createBiquadFilter(); air.type = 'lowpass'; air.frequency.value = Math.max(260, 3800 * Math.exp(-dist / 420)); air.connect(out);
+    out.gain.value = 1.1;
+    for (let i = 0; i < n; i++) {
+      this._noise(air, t + i * gap, 0.12, { type: 'bandpass', freq: 520, q: 0.8, gain: 0.8, attack: 0.002, decay: 0.12 });
+      this._noise(air, t + i * gap, 0.35, { type: 'lowpass', freq: 200, gain: 0.6, attack: 0.004, decay: 0.35, buffer: this.brown });
+    }
+    setTimeout(() => out.disconnect(), (n * gap + 1.5) * 1000);
+  }
   jetLaunch(pos, dist) {
     if (!this._live() || !this.brown) return;
     const ctx = this.ctx, t = ctx.currentTime;

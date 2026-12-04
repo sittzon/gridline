@@ -430,6 +430,17 @@ export class Effects {
     for (let i = 0; i < 4; i++) this.spawn({ x: x + rnd(-2, 2), y: y + rnd(-2, 2), z: z + rnd(-2, 2), vx: rnd(-2, 2), vy: rnd(-1, 1.5), vz: rnd(-2, 2), type: P_TYPE.SMOKE,
       s0: rnd(6, 9), s1: rnd(16, 22), life: rnd(8, 12), c0: [0.05, 0.05, 0.05], c1: [0.2, 0.2, 0.2], a: 0.9, drag: 1.2, fadeIn: 0.02 });
   }
+  // the night war (main.js drawNightWar). beam: a searchlight's beam from (x, y, z) along (dx, dy, dz) for len m - two
+  // stretched glowing layers (a narrow bright core, a wide faint spill) that hold still and last a frame (life), laid
+  // again every frame; tracerRound: an anti-aircraft round, a glowing streak arcing up and falling away
+  beam(x, y, z, dx, dy, dz, len, life, k = 1) {
+    const h = len / 2, cx = x + dx * h, cy = y + dy * h, cz = z + dz * h;
+    this.spawn({ x: cx, y: cy, z: cz, vx: dx * 1e-3, vy: dy * 1e-3, vz: dz * 1e-3, type: P_TYPE.SMOKE, add: 1, s0: 7, s1: 7, stretch: h, life, c0: [0.5 * k, 0.5 * k, 0.45 * k], a: 1 });
+    this.spawn({ x: cx, y: cy, z: cz, vx: dx * 1e-3, vy: dy * 1e-3, vz: dz * 1e-3, type: P_TYPE.SMOKE, add: 1, s0: 20, s1: 20, stretch: h * 1.05, life, c0: [0.12 * k, 0.12 * k, 0.11 * k], a: 1 });
+  }
+  tracerRound(x, y, z, vx, vy, vz, col) {
+    this.spawn({ x, y, z, vx, vy, vz, type: P_TYPE.STREAK, add: 1, s0: 0.7, stretch: 7, life: rnd(3, 4), c0: col, c1: [col[0] * 0.3, col[1] * 0.3, col[2] * 0.3], grav: -9.8, drag: 0.05 });
+  }
   catSteam(x, y, z) {
     this.spawn({ x: x + rnd(-1, 1), y: y + 0.3, z: z + rnd(-1, 1), vx: rnd(-1, 1), vy: rnd(1.5, 3.5), vz: rnd(-1, 1), type: P_TYPE.SMOKE, s0: 1.5, s1: rnd(6, 9), life: rnd(1.5, 2.5), c0: [0.92, 0.93, 0.94], a: 0.45, drag: 0.8 });
   }

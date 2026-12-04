@@ -66,6 +66,7 @@ import { waterfallSite } from '/shared/waterfall.js';
 import { balloonFlights, balloonAt } from '/shared/balloons.js';
 import { artillerySites, salvo, ARTY } from '/shared/artillery.js';
 import { airWar, jetAt, AIRWAR } from '/shared/airwar.js';
+import { nightPosts, lightAim, NIGHT } from '/shared/searchlights.js';
 import { drawnGround } from '/shared/skirt.js';
 import { decodeMap } from '/shared/mapfile.js';
 import { CpuDetail, soldierPoseDue } from './detail.js';
@@ -2153,6 +2154,7 @@ function initWorld(level, file = null) {
     return true;
   });
   arty.prev = null;
+  night.P = nightPosts(map); night.next = null;   // the night war behind the lines (shared/searchlights.js): searchlights and anti-aircraft tracer
   air.W = airWar(map, airship.C ? airship.C.y : (map.heightAt(0, 0) || 0) + 240); air.flak = 0;   // the air war (shared/airwar.js): over the airship
   if (map.skirt) for (const A of arty.A) if (A) map.skirt.trees = map.skirt.trees.filter((t) => !(Math.abs(t.x - A.x) < 12 && Math.abs(t.z - A.z) < ARTY.guns * ARTY.gap / 2 + 12));
   try {
@@ -3039,6 +3041,48 @@ function drawSkijump(eye) {
   const w = writerFor(mx, Q.y - 30, mz, 140);
   if (w) writeSkijump(w, Q, d < 350 ? 0 : d < 800 ? 1 : 2, renderer.E.night > 0.35);
 }
+// The night war behind the lines (shared/searchlights.js): at night each side's searchlights sweep the sky on the
+// server's clock (every client sees the same sweeps) - onto the enemy's fighters while they're over its half - and its
+// guns send up bursts of tracer, at the enemy's jets when they're over, else into the dark; each burst's chatter heard
+// as late as sound takes. Nothing in daylight (it fades in and out with the dusk)
+const night = { P: null, next: null, aim: [0, 0, 0], jet: {}, col: [0, 0, 0] };
+function drawNightWar(eye, dt) {
+  const P = night.P, k = Math.max(0, Math.min(1, (renderer.E.night - 0.45) / 0.3));
+  if (!P || k <= 0 || window.BF?.nightwar === false || G.benchFreeze) return;
+  const t = window.BF?.nightwarT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE;
+  if (!night.next) night.next = P.map((p) => p.guns.map((g, i) => t + 1 + ((p.team * 7 + i * 3) % 5)));
+  for (const p of P) {
+    // the enemy's fighters, if they're over this side's half now
+    const jet = air.W ? jetAt(air.W, 1 - p.team, 0, t, night.jet) : null, target = jet && jet.over ? jet : null;
+    for (let i = 0; i < p.lights.length; i++) {
+      const L = p.lights[i];
+      if (Math.hypot(L.x - eye[0], L.z - eye[2]) > 2200) continue;
+      let d = lightAim(p.side, i, t, night.aim);
+      if (target && i !== 1) {   // (two of the three swing onto the fighters; one keeps sweeping)
+        const ex = target.x - L.x, ey = target.y - L.y, ez = target.z - L.z, el = Math.hypot(ex, ey, ez);
+        d = night.aim; d[0] = ex / el; d[1] = ey / el; d[2] = ez / el;
+      }
+      fx.beam(L.x, L.y + 1.5, L.z, d[0], d[1], d[2], NIGHT.len, dt * 1.2, k);
+    }
+    for (let i = 0; i < p.guns.length; i++) {
+      if (t < night.next[p.team][i]) continue;
+      const g = p.guns[i], dist = Math.hypot(g.x - eye[0], g.z - eye[2]);
+      night.next[p.team][i] = t + NIGHT.every[0] + Math.random() * (NIGHT.every[1] - NIGHT.every[0]);
+      if (dist > 2400) continue;
+      // where to: the enemy's jets if they're over (aimed a little ahead), else up into the dark over the enemy's side
+      let ax, ay, az;
+      if (target) { ax = target.x + target.vx * 1.5 - g.x; ay = target.y - g.y; az = target.z + target.vz * 1.5 - g.z; }
+      else { const a = (Math.random() - 0.5) * 1.6, e = 0.6 + Math.random() * 0.6; ax = -p.side * Math.cos(a) * Math.cos(e); ay = Math.sin(e); az = Math.sin(a) * Math.cos(e); }
+      const al = Math.hypot(ax, ay, az), col = NIGHT.colors[p.team], S = NIGHT.speed;
+      for (let r = 0; r < NIGHT.burst; r++) {
+        const delay = r * NIGHT.rate * 1000, sp = (Math.random() - 0.5) * 0.04;
+        setTimeout(() => fx.tracerRound(g.x, g.y + 2, g.z, (ax / al + sp) * S, (ay / al) * S, (az / al - sp) * S, col), delay);
+      }
+      const pos = [g.x, g.y + 2, g.z];
+      setTimeout(() => audio.chatter?.(pos, dist, NIGHT.burst, NIGHT.rate), dist / 343 * 1000);
+    }
+  }
+}
 // The air war (shared/airwar.js): each side's pair of fighters on its sorties, where the server's clock has them (every
 // client sees the same), its roar following it; while a pair is over the enemy's half the enemy's flak bursts round and
 // ahead of it (the client's own: where each burst opens isn't shared), each crump heard as late as sound takes
@@ -3222,7 +3266,7 @@ function drawOilrig(eye, dt) {
 // Smoke on the horizon (shared/plumes.js): each fire's dark column welling up and leaning off downwind, its glow at the
 // foot. Fed whether it's in view or not (it stands hundreds of metres tall: seen from anywhere), not while benchmarking
 // every showpiece's BF switch (BF.showTest): each draw function returns early when its own is false
-const SHOWPIECES = ['carrier', 'dam', 'plant', 'refinery', 'rocket', 'wreck', 'turbines', 'telescope', 'freighter', 'airship', 'railway', 'port', 'skijump', 'solar', 'castle', 'gliders', 'plumes', 'oilrig', 'excavator', 'chairlift', 'regatta', 'waterfall', 'balloons', 'artillery', 'airwar'];
+const SHOWPIECES = ['carrier', 'dam', 'plant', 'refinery', 'rocket', 'wreck', 'turbines', 'telescope', 'freighter', 'airship', 'railway', 'port', 'skijump', 'solar', 'castle', 'gliders', 'plumes', 'oilrig', 'excavator', 'chairlift', 'regatta', 'waterfall', 'balloons', 'artillery', 'airwar', 'nightwar'];
 const horizon = { list: [] };
 function drawPlumes(eye, dt) {
   if (!horizon.list.length || window.BF?.plumes === false || G.benchFreeze) return;
@@ -4865,6 +4909,7 @@ function frameBody(now) {
   drawBalloons(eye);
   drawArtillery(eye);
   drawAirWar(eye, dt);
+  drawNightWar(eye, dt);
   pm('showpieces');
   const others = [];
   for (const p of G.remote.values()) {
@@ -7676,6 +7721,7 @@ window.BF = { get governor() { return gov; }, rigs: charRigs, killcam: { ring: k
   // railway: false hides the viaduct and its train; trainT = s draws the train as at that moment; railwayAt()
   // port: false hides the archipelago's container port; portT = s works its cranes as at that moment; portAt()
   // skijump: false hides the alpine winter maps' ski jump; skijumpAt()
+  // nightwar: false stops the night war behind the lines (searchlights, tracer); nightwarT = s sweeps the lights as at that moment
   // airwar: false stops the air war; airwarT = s flies it as at that moment; airwarAt()
   airwarAt() { const W = air.W; if (!W) return 'no air war'; const t = window.BF?.airwarT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE; return [0, 1].map((team) => { const o = jetAt(W, team, 0, t, {}); return o ? { team, x: Math.round(o.x), y: Math.round(o.y), z: Math.round(o.z), over: o.over } : null; }); },
   // artillery: false stops the artillery duel; artilleryT = s plays it as at that moment; artilleryAt()
