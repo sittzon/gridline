@@ -117,13 +117,15 @@
       <section class="step" id="stepCal">
         <h2><span class="n">2</span>Calibrate<span class="st" id="calState">not yet</span></h2>
         <div class="row"><span class="lbl">Your height</span><input id="height" type="number" min="100" max="230" step="1" value="175"><span class="lbl">cm</span></div>
-        <div class="row"><select id="takeSel" title="The take to calibrate from"><option value="">from the take just recorded</option></select></div>
+        <div class="row"><select id="takeSel" title="What to calibrate from"><option value="live" selected>from the last 30 s, live</option><option value="">from the take just recorded</option></select></div>
+        <div id="liveReady" class="small dim"></div>
+        <div class="row small"><label><input type="checkbox" id="autoCal" checked> calibrate by itself once there's enough (when not calibrated)</label></div>
         <div class="row"><button id="calBtn" class="primary">Calibrate</button><button id="synthBtn" title="A made-up take: a figure walking round, filmed by three virtual cameras. Doesn't replace your calibration.">Synthetic test</button></div>
         <div id="calBusy" class="hidden"></div>
         <div id="calInfo"></div>
         <details>
           <summary>How to calibrate</summary>
-          <p>Stand the cameras where they'll stay. Record 20-30 s of walking round the space in view of all of them - arms out now and then, a crouch, turning - then Calibrate. It works out where every camera is and how wide it sees from your body; no board needed. Move a camera and calibrate again.</p>
+          <p>Stand the cameras where they'll stay, then walk round the space in view of all of them for 20-30 s - arms out now and then, a crouch, turning. Nothing needs recording: the desk keeps the last 45 s from every camera, and the line above says when there's enough (it calibrates by itself then, if it isn't calibrated yet). Or press Calibrate. It works out where every camera is and how wide it sees from your body; no board needed. Move a camera and calibrate again.</p>
         </details>
         <details id="logBox"><summary>Log</summary><div id="calLog"></div></details>
         <div class="row"><button id="calClear" class="link hidden">Forget the calibration</button></div>

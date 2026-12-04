@@ -232,3 +232,42 @@ function steadyPole(measured, bendAngle, last, dir) {
   const q = perp(p, dir);
   return norm(q) > 1e-9 ? unit(q) : unit(perp(last, dir));
 }
+
+// ----- a stretch of a take as a clip for the character build (tools/blender/mocap/<name>.json) -----
+// frames from..to (inclusive) of a retargeted clip; a loop has its last `blend` frames eased into the frames just
+// before `from`, so its last frame runs on into its first without a jump (the stretch must start at least that far in)
+export function cutClip(clip, nb, from, to, { loop = false, blend = 8 } = {}) {
+  from = Math.max(0, Math.min(clip.frames - 1, Math.round(from))); to = Math.max(from + 1, Math.min(clip.frames - 1, Math.round(to)));
+  const n = to - from + 1, d = clip.data, out = new Float32Array(n * nb * 7);
+  out.set(d.subarray(from * nb * 7, (to + 1) * nb * 7));
+  const W = loop ? Math.min(blend, from, n - 2) : 0;
+  for (let k = 0; k < W; k++) {
+    const w = (k + 1) / W, dst = n - W + k, src = from - W + k;
+    for (let b = 0; b < nb; b++) {
+      const o = (dst * nb + b) * 7, s = (src * nb + b) * 7;
+      for (let x = 0; x < 3; x++) out[o + x] += (d[s + x] - out[o + x]) * w;
+      const q = slerp([out[o + 3], out[o + 4], out[o + 5], out[o + 6]], [d[s + 3], d[s + 4], d[s + 5], d[s + 6]], w);
+      out.set(q, o + 3);
+    }
+  }
+  return { ...clip, frames: n, loop, data: out, from, to, blended: W };
+}
+
+// the fingers and the face stay at rest in a captured clip: only the body's bones go in the file
+export const BODY_BONE = (name) => !/^(index|middle|ring|pinky|thumb)_|^(jaw|lip_up|mouth_|cheek_|eye_|lid_|brow_)/.test(name);
+
+// the file the build reads: { name, loop, speed, ground, fps, source, bones, data: per frame per bone [x y z w qx qy qz] }
+export function clipFile(def, clip, { name, speed = 0, ground = null, source = null } = {}) {
+  const nb = def.bones.length, keep = def.bones.map((b, i) => [b.name, i]).filter(([n]) => BODY_BONE(n));
+  const r = (v) => Math.round(v * 1e5) / 1e5, data = [];
+  for (let f = 0; f < clip.frames; f++) data.push(keep.map(([, i]) => Array.from(clip.data.subarray((f * nb + i) * 7, (f * nb + i) * 7 + 7), r)));
+  return { name, loop: !!clip.loop, speed: Math.round(speed * 100) / 100, ground, fps: clip.fps, source, bones: keep.map(([n]) => n), data };
+}
+
+// how fast the performer travels over frames from..to (metres a second along the ground, scaled to the rig's legs):
+// a looped gait's natural speed (the game plays it in place at that speed)
+export function travelSpeed(solved, from, to, legScale) {
+  const J = characterSpace(solved), a = J[from], b = J[to];
+  const hip = (f) => mid(f[23], f[24]), d = sub(hip(b), hip(a));
+  return (Math.hypot(d[0], d[2]) * legScale) / ((to - from) / (solved.rate || 30));
+}

@@ -224,3 +224,33 @@ test('mocap: retargeting holds a bone when its landmark is missing, and rides ou
   assert.deepEqual([...clip.data.slice(3 * nb * 7 + ti + 3, 3 * nb * 7 + ti + 7)], [...clip.data.slice(2 * nb * 7 + ti + 3, 2 * nb * 7 + ti + 7)]);
   void nb;
 });
+
+// ----- a take cut to a clip for the character build (phase 3) -----
+import { cutClip, clipFile, travelSpeed, BODY_BONE } from '../tools/mocap/retarget.js';
+
+test('mocap: a stretch of a take cut to a loop runs from its last frame into its first', () => {
+  const def = CHAR.classes.rifleman, nb = def.bones.length, solved = synthSolved(200);
+  const full = retarget(def, solved, { inPlace: true }), cut = cutClip(full, nb, 40, 73, { loop: true });
+  assert.equal(cut.frames, 34); assert.equal(cut.blended, 8); assert.ok(cut.loop);
+  // its last frame is the frame just before the stretch began, so the loop's seam is one frame's step
+  const last = cut.data.subarray(33 * nb * 7, 34 * nb * 7), before = full.data.subarray(39 * nb * 7, 40 * nb * 7);
+  for (let i = 0; i < last.length; i++) assert.ok(Math.abs(last[i] - before[i]) < 1e-4 || Math.abs(Math.abs(last[i]) - Math.abs(before[i])) < 1e-4);
+  // the frames before the blend are the take's own
+  assert.deepEqual([...cut.data.subarray(0, 20 * nb * 7)], [...full.data.subarray(40 * nb * 7, 60 * nb * 7)]);
+  // the file: the body's bones (no fingers or face), 7 numbers each a frame, and the gait's speed
+  const f = clipFile(def, cut, { name: 'mocap_walk', speed: travelSpeed(solved, 40, 73, full.legScale), ground: 'lift' });
+  assert.equal(f.bones.length, def.bones.filter((b) => BODY_BONE(b.name)).length);
+  assert.ok(!f.bones.some((b) => /^(index|thumb)_|^jaw$|^eye_/.test(b)) && f.bones.includes('pelvis') && f.bones.includes('foot_l'));
+  assert.equal(f.data.length, 34); assert.ok(f.data.every((fr) => fr.length === f.bones.length && fr.every((v) => v.length === 7)));
+  assert.ok(f.speed > 0.4 && f.speed < 1.0, `speed ${f.speed}`);   // (the synthetic figure walks 0.7 m/s)
+  // a stretch too near the start has no frames before it to ease into
+  assert.equal(cutClip(full, nb, 3, 40, { loop: true }).blended, 3);
+});
+
+test('mocap: the model lab writes a clip for the build and refuses what isn\'t one', async () => {
+  // (the route's checks, run as the lab's server runs them: tools/model-lab/server.js `mocap-clip`)
+  const ok = (c) => /^[a-z][a-z0-9_]{1,39}$/.test(c.name || '') && Array.isArray(c.bones) && Array.isArray(c.data) && c.data.length >= 2 && c.data.every((f) => Array.isArray(f) && f.length === c.bones.length && f.every((v) => Array.isArray(v) && v.length === 7 && v.every(Number.isFinite)));
+  const def = CHAR.classes.rifleman, full = retarget(def, synthSolved(60)), f = clipFile(def, cutClip(full, def.bones.length, 0, 30), { name: 'death_fwd' });
+  assert.ok(ok(f));
+  assert.ok(!ok({ ...f, name: '../x' }) && !ok({ ...f, name: 'Death' }) && !ok({ ...f, data: [f.data[0]] }) && !ok({ ...f, data: [[[0, 0, 0, NaN, 0, 0, 0]], ...f.data.slice(1)] }));
+});

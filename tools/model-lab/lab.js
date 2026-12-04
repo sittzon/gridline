@@ -167,7 +167,8 @@ async function installMocap(a, inPlace = S.mocapInPlace) {
     const p = (f * nb + b) * 7 + 3, q = p + nb * 7, dt = Math.abs(d[p] * d[q] + d[p + 1] * d[q + 1] + d[p + 2] * d[q + 2] + d[p + 3] * d[q + 3]);
     peak = max(peak, 2 * Math.acos(min(1, dt)));
   }
-  Object.assign(a, { installed: inPlace, peakStepDeg: round((peak * 1800) / PI) / 10, legScale: shared.legScale });
+  Object.assign(a, { installed: inPlace, peakStepDeg: round((peak * 1800) / PI) / 10, legScale: shared.legScale, solved });
+  if (a.playName) await previewCut(a);
 }
 S.mocapInPlace = false;
 addEventListener('focus', async () => { const n = mocapAssets.length; await loadMocap(); if (mocapAssets.length !== n) { S.assets = withMocap(S.assets); drawTabs(); drawList(); } });   // (a take recorded meanwhile)
@@ -505,7 +506,7 @@ function propLevel(p, x, y, z) {
 }
 // the row of levels' spacing: the asset's longest side across the ground (it turns on the turntable), and a margin
 function rowStep(E) { const w = max(E.hi[0] - E.lo[0], E.hi[2] - E.lo[2]); return w + max(0.4, w * 0.3); }
-const clipOf = (a) => (a.kind === 'clip' ? a.name : a.kind === 'char' ? S.clip : null);
+const clipOf = (a) => (a.kind === 'clip' ? a.playName || a.name : a.kind === 'char' ? S.clip : null);   // (playName: a mocap take's cut, previewed)
 function fit() {
   const a = asset(); if (!a || S.view === 'fp') return;
   const E = extent(a), n = S.lod === 'row' ? 3 : 1, w = n === 3 ? rowStep(E) * 3 : E.hi[0] - E.lo[0], h = E.hi[1] - E.lo[1], d = E.hi[2] - E.lo[2];
@@ -562,7 +563,7 @@ const panel = el('div', { id: 'ml-panel' }, document.body);
 const view = el('div', { id: 'ml-view' }, document.body);
 const card = el('div', { id: 'ml-card' }, document.body);
 card.addEventListener('change', (e) => {   // (a mocap take's `in place`: put on the rig again)
-  if (e.target.id !== 'mcInPlace') return;
+  if (e.target.id !== 'mlcut_inplace') return;
   S.mocapInPlace = e.target.checked;
   const a = asset();
   if (a?.mocap) installMocap(a).then(drawCard);
@@ -609,6 +610,73 @@ function pick(id) {
   syncHash();
 }
 
+// ---------------- a mocap take cut to a clip for the character build
+// (the frames from..to, a loop eased into its start, a name - a built clip's replaces it - and how the build puts it on
+// the ground); retarget.js cutClip / clipFile, written by the lab's server to tools/blender/mocap/<name>.json
+const cutOf = (a) => (a.cut ||= { from: 0, to: a.frames - 1, loop: false, ground: '', name: a.name.replace(/-/g, '_') });
+function cutPanel(a) {
+  const c = cutOf(a), built = BF.chars?.CHARS?.clips[c.name] && !S.assets.some((x) => x.mocap && x.name === c.name);
+  const opt = (v, l) => `<option value="${v}"${c.ground === v ? ' selected' : ''}>${l}</option>`;
+  return `<div class="mc-cut"><b>Cut to a clip for the build</b>
+    <div>frames <input id="mlcut_from" type="number" min="0" max="${a.frames - 1}" value="${c.from}"> to <input id="mlcut_to" type="number" min="1" max="${a.frames - 1}" value="${c.to}">
+      <button id="mlcut_in" title="the frame on screen">in here</button><button id="mlcut_out" title="the frame on screen">out here</button></div>
+    <div>name <input id="mlcut_name" value="${esc(c.name)}" spellcheck="false"> <span class="dim">${built ? `replaces the built <b>${esc(c.name)}</b>` : 'a new clip'}</span></div>
+    <div><label><input type="checkbox" id="mlcut_loop"${c.loop ? ' checked' : ''}> loop</label> <span class="dim">(its last 8 frames eased into its first; played in place)</span></div>
+    <div>ground <select id="mlcut_ground">${opt('', built ? `as ${esc(c.name)} has it` : 'lift')}${opt('plant', 'plant (feet pinned)')}${opt('lift', 'lift (feet kept out of the ground)')}${opt('lie', 'lie (prone)')}${opt('dead', 'dead (a death)')}${opt('none', 'none')}</select></div>
+    <div><label><input type="checkbox" id="mlcut_preview"${a.playName ? ' checked' : ''}> play just this</label> <button id="mlcut_export" class="primary">Export to the build</button></div>
+    <div id="mlcut_status" class="dim">${esc(a.cutStatus || '')}</div></div>`;
+}
+// the cut put on every class as a clip of its own (<name>~cut), to play in place of the whole take
+async function previewCut(a) {
+  const { cutClip } = await import('/lab/mocap/retarget.js'), CH = BF.chars.CHARS, c = cutOf(a), nm = `${a.name}~cut`;
+  for (const def of Object.values(CH.classes)) {
+    const src = (def.clips && def.clips !== CH.clips ? def.clips : CH.clips)[a.name];
+    if (src && def.clips && def.clips !== CH.clips) def.clips[nm] = cutClip(src, CH.nb, c.from, c.to, { loop: c.loop });
+  }
+  CH.clips[nm] = cutClip(CH.clips[a.name], CH.nb, c.from, c.to, { loop: c.loop });
+  a.playName = nm; S.u = 0;
+}
+// the frame of the whole take on screen (with the cut playing: where in the take it is)
+function takeFrame(a) {
+  const C = BF.chars.CHARS.clips[a.name], c = cutOf(a);
+  if (!C) return 0;
+  return a.playName ? round(c.from + S.u * (c.to - c.from)) : round(S.u * (C.frames - 1));
+}
+async function exportCut(a) {
+  const { cutClip, clipFile, travelSpeed, retarget } = await import('/lab/mocap/retarget.js');
+  const CH = BF.chars.CHARS, c = cutOf(a), def = Object.values(CH.classes)[0];   // (the build's clips are solved on its first class)
+  if (!/^[a-z][a-z0-9_]{1,39}$/.test(c.name)) { a.cutStatus = 'A clip name is lower-case letters, digits and _.'; return drawCard(); }
+  const full = retarget(def, a.solved, { name: c.name, inPlace: c.loop || S.mocapInPlace });
+  const cut = cutClip(full, CH.nb, c.from, c.to, { loop: c.loop });
+  if (c.loop && cut.blended < 4) { a.cutStatus = 'A loop needs to start 8 frames or more into the take (they are what its end eases into).'; return drawCard(); }
+  const speed = c.loop ? travelSpeed(a.solved, cut.from, cut.to, full.legScale) : 0;
+  const file = clipFile(def, cut, { name: c.name, speed, ground: c.ground || null, source: { take: a.mocap, from: cut.from, to: cut.to } });
+  a.cutStatus = 'Writing…'; drawCard();
+  try {
+    const r = await (await fetch('/lab/api/mocap-clip', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(file) })).json();
+    a.cutStatus = r.ok ? `Wrote ${r.file}${r.replaced ? ' (over the one before)' : ''}: ${cut.frames} frames${c.loop ? `, a loop at ${speed.toFixed(2)} m/s` : ''}. Into the game (every other clip kept as it is) with: blender -b --python tools/blender/build_characters.py -- public/models --stage mocap` : `Not written: ${r.error}`;
+  } catch (e) { a.cutStatus = `Not written: ${e.message}`; }
+  drawCard();
+}
+card.addEventListener('click', (e) => {
+  const a = asset(); if (!a?.mocap) return;
+  const c = cutOf(a), id = e.target.id;
+  if (id === 'mlcut_in' || id === 'mlcut_out') { const f = takeFrame(a); if (id === 'mlcut_in') c.from = min(f, c.to - 1); else c.to = max(f, c.from + 1); if (a.playName) previewCut(a).then(drawCard); else drawCard(); }
+  if (id === 'mlcut_export') exportCut(a);
+});
+card.addEventListener('change', (e) => {
+  const a = asset(); if (!a?.mocap) return;
+  const c = cutOf(a), t = e.target;
+  if (t.id === 'mlcut_from') c.from = max(0, min(+t.value | 0, c.to - 1));
+  else if (t.id === 'mlcut_to') c.to = max(c.from + 1, min(+t.value | 0, a.frames - 1));
+  else if (t.id === 'mlcut_name') c.name = t.value.trim();
+  else if (t.id === 'mlcut_loop') c.loop = t.checked;
+  else if (t.id === 'mlcut_ground') c.ground = t.value;
+  else if (t.id === 'mlcut_preview') { if (t.checked) previewCut(a).then(drawCard); else { a.playName = null; S.u = 0; drawCard(); } return; }
+  else return;
+  if (a.playName && t.id !== 'mlcut_name' && t.id !== 'mlcut_ground') previewCut(a).then(drawCard); else drawCard();
+});
+
 // ---------------- the card: numbers, findings, feedback
 function drawCard() {
   const a = asset(); if (!a) { card.hidden = true; return; } card.hidden = false;
@@ -620,7 +688,7 @@ function drawCard() {
   let nums = '';
   if (a.kind === 'char') nums = table([['', 'lod0', 'lod1', 'lod2'], ['triangles', ...a.tris.map(fmt)], ['vertices', ...a.lods.map((l) => fmt(l.verts))], ['vs lod0', '', ...a.tris.slice(1).map((t) => pct(t / a.tris[0]))]]) + `<p class="dim">${a.bones} bones · ${a.height} m</p>`;
   else if (a.kind === 'clip') nums = `<p>${a.frames} frames at ${a.fps} fps · ${a.secs} s${a.loop ? ' · loops' : ''}${a.speed ? ` · ${a.speed} m/s` : ''} · largest step ${a.peakStepDeg}°</p>` +
-    (a.mocap ? `<p class="dim">Motion capture: ${esc(a.mocap)}, ${a.cams} cameras${a.legScale ? ` · legs scaled ×${a.legScale.toFixed(2)} to the rig's` : ' · putting it on the rig…'}</p><p><label><input type="checkbox" id="mcInPlace"${S.mocapInPlace ? ' checked' : ''}> in place (the hips kept over the spot)</label></p>` : '');
+    (a.mocap ? `<p class="dim">Motion capture: ${esc(a.mocap)}, ${a.cams} cameras${a.legScale ? ` · legs scaled ×${a.legScale.toFixed(2)} to the rig's` : ' · putting it on the rig…'}</p><p><label><input type="checkbox" id="mlcut_inplace"${S.mocapInPlace ? ' checked' : ''}> in place (the hips kept over the spot)</label></p>` + cutPanel(a) : '');
   else {
     nums = table([['', 'full', '_l1', '_l2'], ['triangles', ...a.tris.map(fmt)], ['vs full', '', ...a.tris.slice(1).map((t) => pct(t / a.tris[0]))]]);
     if (a.parts.length > 1) nums += `<details><summary>${a.parts.length} meshes</summary>${table([['mesh', 'full', '_l1', '_l2'], ...a.parts.map((p) => [p.name, ...p.tris.map((t) => (t == null ? '–' : fmt(t)))])])}</details>`;

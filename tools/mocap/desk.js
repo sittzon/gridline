@@ -13,6 +13,7 @@ const $ = (id) => document.getElementById(id);
 const HDR = { 'X-Mocap': '1' };
 const COLORS = ['#f2c14e', '#6bc7ff', '#ff8a6b', '#9fe0a8', '#d69cff', '#ffd6e0', '#7df0e0', '#c9c27a'];
 const KEEP = 6000;   // ms of frames kept per camera for the view and the chart
+const LIVE_KEEP = 45000, LIVE_SECS = 30;   // ms of every camera's frames kept to calibrate from live, and the seconds a live calibration uses
 const cams = new Map();   // id -> camera
 let colorN = 0, model = 'full', take = null;
 let calib = null, lastTake = null, replay = null;   // replay: { solved, cams, t0, what }
@@ -68,6 +69,8 @@ function onFrame(c, f) {
   if (d != null) {
     c.frames.push(fr);
     while (c.frames.length && c.frames[0].d < performance.now() - KEEP) c.frames.shift();
+    (c.hist ||= []).push({ d: Math.round(d * 100) / 100, t: f.t, n: f.n, src: f.src, ms: f.ms, k: f.k, wk: f.wk });
+    while (c.hist[0].d < performance.now() - LIVE_KEEP) c.hist.shift();
     c.st.age += performance.now() - d; c.st.aged++;
   }
   c.st.frames++; if (f.k) c.st.found++; c.st.ms += f.ms;
@@ -200,7 +203,7 @@ $('height').onchange = () => { try { localStorage.setItem('gl.mocap.height', $('
 async function fillTakes() {
   try {
     const list = await api('api/takes'), sel = $('takeSel'), keep = sel.value;
-    sel.length = 1;
+    sel.length = 2;
     for (const t of list) sel.add(new Option(`${t.name.replace(/^take-(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)\.json$/, '$1-$2-$3 $4:$5:$6')} (${(t.size / 1e6).toFixed(1)} MB)`, t.name));
     sel.value = keep;
   } catch { /* the list stays as it was */ }
@@ -226,12 +229,13 @@ function busy(text) { $('calBusy').textContent = text || ''; $('calBusy').classL
 
 function runSolve(msg, done) {
   const w = new Worker('solve-worker.js', { type: 'module' });
+  solving = true;
   $('calBtn').disabled = $('synthBtn').disabled = true;
   $('calLog').textContent = '';
   busy('Working…');
   const lines = [];
   const show = (all) => { $('calLog').textContent = lines.filter((l) => !/^  bundle/.test(l)).concat(all ? [] : lines.filter((l) => /^  bundle/.test(l)).slice(-1)).join('\n'); };
-  const end = (err) => { w.terminate(); $('calBtn').disabled = $('synthBtn').disabled = false; if (err) { busy(''); $('calBusy').classList.remove('hidden'); $('calBusy').innerHTML = `<span class="bad">${esc(err)}</span>`; $('logBox').open = true; } };
+  const end = (err) => { solving = false; w.terminate(); $('calBtn').disabled = $('synthBtn').disabled = false; if (err) { busy(''); $('calBusy').classList.remove('hidden'); $('calBusy').innerHTML = `<span class="bad">${esc(err)}</span>`; $('logBox').open = true; } };
   w.onmessage = (e) => {
     const m = e.data;
     if (m.log) {
@@ -253,18 +257,61 @@ function startReplay(solved, c, what) {
   replay = { solved, cams: camsOf(c).map((x, i) => ({ ...x, color: cams.get(x.id)?.color || COLORS[i % COLORS.length] })), t0: performance.now(), what };
 }
 
-$('calBtn').onclick = async () => {
-  const height = (+$('height').value || 175) / 100, name = $('takeSel').value;
+// ----- calibrating live: from the last LIVE_SECS of every camera's frames, no recording -----
+// the cameras sending now and their frames over the last `secs`, as a take
+function liveTake(secs = LIVE_SECS) {
+  const since = performance.now() - secs * 1000, out = { version: 1, tool: 'gridline-mocap', live: true, started: new Date().toISOString(), cams: {}, frames: {} };
+  for (const c of cams.values()) {
+    const fr = (c.hist || []).filter((f) => f.d >= since);
+    if (fr.length < 30 || !c.last) continue;
+    out.cams[c.id] = { name: c.name, kind: c.kind, w: c.last.w, h: c.last.h, frames: fr.length, info: c.info };
+    out.frames[c.id] = fr;
+  }
+  return out;
+}
+// how much of the last LIVE_SECS is any use: the seconds with you seen whole enough (a dozen body joints) by two or more
+// cameras at once, and by two cameras down to the feet
+const BODY_J = [0, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28];
+function readiness() {
+  const now = performance.now(), bins = new Map(), feet = new Map();
+  for (const c of cams.values()) {
+    for (const f of c.hist || []) {
+      if (f.d < now - LIVE_SECS * 1000 || !f.k) continue;
+      const b = Math.floor(f.d / 100), seen = BODY_J.filter((j) => f.k[j * 3 + 2] >= 50).length;
+      if (seen >= 10) (bins.get(b) || bins.set(b, new Set()).get(b)).add(c.id);
+      if (f.k[27 * 3 + 2] >= 50 && f.k[28 * 3 + 2] >= 50) (feet.get(b) || feet.set(b, new Set()).get(b)).add(c.id);
+    }
+  }
+  const two = (m) => [...m.values()].filter((s) => s.size >= 2).length / 10;
+  return { secs: two(bins), feet: two(feet) };
+}
+let solving = false, autoDone = false;
+setInterval(() => {
+  const r = readiness(), n = [...cams.values()].filter((c) => performance.now() - c.lastMsg < 3000).length;
+  const enough = r.secs >= 20, some = r.secs >= 8;
+  $('liveReady').innerHTML = n < 2 ? 'Live: needs two or more cameras sending.'
+    : `Live: <span class="${enough ? 'ok' : some ? '' : 'bad'}">${r.secs.toFixed(0)} s</span> of the last ${LIVE_SECS} with two or more cameras seeing you${r.feet >= 5 ? ', feet too' : ' <span class="bad">(feet barely seen)</span>'}${enough ? ' - enough' : ' - keep moving round'}`;
+  // the first time there's plenty (and nothing calibrated yet): calibrate by itself
+  if ($('autoCal').checked && !calib && !solving && !autoDone && enough && n >= 2 && $('takeSel').value === 'live') { autoDone = true; calibrateFrom('live'); }
+}, 1000);
+
+$('calBtn').onclick = () => calibrateFrom($('takeSel').value);
+async function calibrateFrom(name) {
+  const height = (+$('height').value || 175) / 100;
   let t = lastTake;
-  if (name) { busy('Loading the take…'); t = await api(`api/take?name=${encodeURIComponent(name)}`).catch((e) => { busy(e.message); return null; }); }
+  if (name === 'live') {
+    const r = readiness();
+    if (r.secs < 8) { busy(`Not enough yet: ${r.secs.toFixed(0)} s of the last ${LIVE_SECS} with two or more cameras seeing you. Move round in view of them all.`); return; }
+    t = liveTake();
+  } else if (name) { busy('Loading the take…'); t = await api(`api/take?name=${encodeURIComponent(name)}`).catch((e) => { busy(e.message); return null; }); }
   if (!t) { busy('Record a take first - walk round in view of every camera for 20-30 s - or pick a saved one.'); return; }
   runSolve({ take: t, height }, async (m) => {
     try { await api('api/calib', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ calib: m.calib }) }); }
     catch (e) { busy(`Not saved: ${e.message}`); }
     showCalib(m.calib);
-    startReplay(m.solved, m.calib, 'the calibration take');
+    startReplay(m.solved, m.calib, name === 'live' ? 'the last 30 s' : 'the calibration take');
   });
-};
+}
 $('synthBtn').onclick = () => runSolve({ synthetic: true, height: (+$('height').value || 175) / 100 }, (m) => {
   const px = m.calib.report.cams.map((x) => x.px.toFixed(1)).join(' / ');
   $('calBusy').classList.remove('hidden');
@@ -273,7 +320,7 @@ $('synthBtn').onclick = () => runSolve({ synthetic: true, height: (+$('height').
 });
 $('calClear').onclick = async () => {
   await api('api/calib', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ calib: null }) }).catch(() => {});
-  showCalib(null); replay = null; busy('');
+  showCalib(null); replay = null; busy(''); autoDone = false;   // (and live calibration may run by itself again)
 };
 api('api/calib').then((c) => showCalib(c || null)).catch(() => showCalib(null));
 

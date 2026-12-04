@@ -2985,6 +2985,33 @@ def build_clips():
            for band, pre in (('walk', ''), ('run', 'run_'), ('crouch', 'crouch_')) for fb in ('f', 'b') for lr in ('l', 'r')},
     }
 
+# ---------------------------------------------------------------- 5a. motion-captured clips
+# Clips captured with tools/mocap and exported from the model lab (a take cut to its frames, put on the first class's
+# skeleton by tools/mocap/retarget.js) live in tools/blender/mocap/<name>.json: { name, loop, speed, ground, bones,
+# data: per frame, per bone [x, y, z, w, qx, qy, qz] } - the bones' offsets from rest as the game plays them, which are
+# Blender's pose basis. Each replaces the built clip of its name or adds one, and is put on the ground per class as the
+# others are (its file's `ground`: plant, lift, lie or dead; 'none' leaves it off the ground solver; missing, a clip it
+# replaces keeps its mode and a new one lifts).
+MOCAP_DIR = argv[argv.index('--mocap-dir') + 1] if '--mocap-dir' in argv else os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mocap')   # (--mocap-dir: another folder of them, to try)
+def mocap_clips():
+    out = {}
+    if '--no-mocap' in argv or not os.path.isdir(MOCAP_DIR): return out
+    for fn in sorted(os.listdir(MOCAP_DIR)):
+        if not fn.endswith('.json'): continue
+        c = json.load(open(os.path.join(MOCAP_DIR, fn)))
+        name, loop, data = c['name'], bool(c.get('loop')), c['data']
+        bases = [{b: [Vector(v[0:3]), Quaternion(v[3:7])] for b, v in zip(c['bones'], fr)} for fr in data]
+        out[name] = (len(data) if loop else len(data) - 1, loop, float(c.get('speed') or 0), None, bases)
+        g = c.get('ground')
+        if g == 'none': GROUND.pop(name, None)
+        elif g: GROUND[name] = g
+        elif name not in GROUND: GROUND[name] = 'lift'
+        print(f'MOCAP {name:13s} {len(data)} frames{" loop" if loop else ""}, ground {GROUND.get(name, "none")} ({fn})', flush=True)
+    return out
+def all_clips():
+    """the clips the build authors and exports: build_clips' with the motion-captured ones over them"""
+    return {**build_clips(), **mocap_clips()}
+
 def pose_to_basis(rig, pose):
     """armature-axis degrees -> per-bone (location, quaternion) basis in bone-local space"""
     out = {}
@@ -3251,14 +3278,16 @@ def author_actions(rig, clips, ground=None):
     Ground): each frame put in contact with the ground first (GROUND)"""
     rig.animation_data_create()
     sampled = {}
-    for name, (frames, loop, speed, fn) in clips.items():
+    for name, spec in clips.items():
+        frames, loop, speed, fn = spec[:4]
+        given = spec[4] if len(spec) > 4 else None   # (a motion-captured clip: its bases as they are, mocap_clips)
         act = bpy.data.actions.new(name)
         rig.animation_data.action = act
         for pb in rig.pose.bones: pb.rotation_mode = 'QUATERNION'
         keys = []
         nf = frames + (0 if loop else 1)
         mode = GROUND.get(name) if ground else None
-        if mode == 'dead':   # limbs that end up under the body: turned clear, eased in over the fall (Ground.settle_limbs)
+        if mode == 'dead' and fn:   # limbs that end up under the body: turned clear, eased in over the fall (Ground.settle_limbs)
             off = ground.settle_limbs(rig, fn)
             if off:
                 print(f'SETTLE {name:13s}', {k: v for k, v in off.items()}, flush=True)
@@ -3268,7 +3297,7 @@ def author_actions(rig, clips, ground=None):
                     for n, d in off.items():
                         v = P.get(n, (0, 0, 0)); P[n] = (v[0] + d[0] * w, v[1] + d[1] * w, v[2] + d[2] * w)
                     return P
-        bases = [pose_to_basis(rig, fn(f / frames)) for f in range(nf)]
+        bases = [{k: [v[0].copy(), v[1].copy()] for k, v in b.items()} for b in given[:nf]] if given else [pose_to_basis(rig, fn(f / frames)) for f in range(nf)]
         if mode:
             before = ground.report(bases); before_b = [{k: list(v) for k, v in b.items()} for b in bases]
             plant = ground.plant_targets(bases) if mode == 'plant' else None
@@ -3420,21 +3449,45 @@ def far_from_bin(old, entry, rig):
             if w: (groups.get(j) or groups.setdefault(j, ob.vertex_groups.new(name=bones[j]))).add([i], w / 255, 'REPLACE')
     return ob
 
+def copy_clip(old, c, n, blob):
+    """a clip's bytes from the old bin onto the end of the new one: its entry with the new offset"""
+    while len(blob) % 4: blob.append(0)
+    seg = old[c['off']:c['off'] + c['frames'] * n * 28]
+    c = dict(c); c['off'] = len(blob); blob += seg
+    return c
+
 def write_clips_only():
     """--stage clips: the clips authored and put on the ground again, the meshes in OUT kept to the byte (~20 s a class
     against ~7 min for a full build). Each class is built for its skeleton, and its clips are solved on its far level
-    read back from the bin (far_from_bin: the same contact points a full build uses); the bin is laid out again: the
-    shared clips, then every class's levels copied as they are, then each class's own tracks. With --only, the classes
-    left out keep the tracks they had"""
+    read back from the bin (far_from_bin); the bin is laid out again: the shared clips, then every class's levels copied
+    as they are, then each class's own tracks. With --only, the classes left out keep the tracks they had.
+    Solved this way a clip isn't always what the full build made of it: the far level read back is a hair off the one
+    the full build solved on, and the plant solver's call on whether a foot stands flat can flip on it (rebuilt so, the
+    medic's left foot tipped ~10 degrees heel-down in idle, crouch and aim). So --stage mocap authors only the clips in
+    tools/blender/mocap/ (mocap_clips), and --clip a,b only those named; every other clip, shared or a class's own
+    tracks, is copied from the bin as it was, to the byte"""
     path = os.path.join(OUT, 'characters'); man = json.load(open(path + '.json')); old = open(path + '.bin', 'rb').read()
     blob, own, first = bytearray(), {}, list(CLASSES)[0]
     if ONLY and first not in ONLY: raise SystemExit(f'--stage clips: the shared clips are solved on {first}; include it in --only')
+    every = all_clips()
+    pick = set(mocap_clips()) if STAGES == ['mocap'] else set(argv[argv.index('--clip') + 1].split(',')) if '--clip' in argv else None
+    if pick is not None:
+        if not pick: raise SystemExit(f'--stage mocap: no clips in {MOCAP_DIR}')
+        if pick - set(every): raise SystemExit(f'no such clip: {", ".join(sorted(pick - set(every)))}')
+        print('AUTHORING only', ', '.join(sorted(pick)), '- every other clip copied as it is', flush=True)
+    clips = every if pick is None else {n: c for n, c in every.items() if n in pick}
     for cls in CLASSES:
         if ONLY and cls not in ONLY: continue
         _, rig, _, _ = build_class(cls)
-        sampled = author_actions(rig, build_clips(), Ground(rig, far_from_bin(old, man['classes'][cls], rig)))
+        sampled = author_actions(rig, clips, Ground(rig, far_from_bin(old, man['classes'][cls], rig)))
         bones = [b.name for b in rig.data.bones]
-        if cls == first: export_clips(sampled, blob, man, bones)
+        if pick is not None and man['boneNames'] != bones: raise SystemExit('the skeleton has changed since the bin was built: author every clip (--stage clips, no --clip)')
+        if cls == first:
+            if pick is None: export_clips(sampled, blob, man, bones)
+            else:   # the others copied first, then the ones authored
+                kept = {n: copy_clip(old, c, len(bones), blob) for n, c in man['clips'].items() if n not in pick}
+                export_clips(sampled, blob, man, bones)
+                man['clips'] = {**kept, **man['clips']}
         else: own[cls] = (sampled, bones)
     for cls, entry in man['classes'].items():   # the meshes, copied
         for lod in entry['lods']:
@@ -3443,7 +3496,11 @@ def write_clips_only():
             lod['vo'] = len(blob); blob += vb
             while len(blob) % 4: blob.append(0)
             lod['io'] = len(blob); blob += ib
-        if cls in own: export_class_clips(cls, own[cls][0], blob, man, own[cls][1])
+        if cls in own and pick is not None:   # (only some authored: this class's other tracks copied, then those)
+            kept = {n: copy_clip(old, c, len(c['bones']), blob) for n, c in entry.get('clips', {}).items() if n not in pick}
+            export_class_clips(cls, own[cls][0], blob, man, own[cls][1])
+            entry['clips'] = {**kept, **entry['clips']}
+        elif cls in own: export_class_clips(cls, own[cls][0], blob, man, own[cls][1])
         elif 'clips' in entry:   # (a class left out: its old tracks, copied)
             for name, c in entry['clips'].items():
                 n = c['frames'] * len(c['bones']) * 28
@@ -3460,7 +3517,7 @@ def main():
             if not ONLY or cls in ONLY: entry.update(write_small(cls, OUT))
         with open(path, 'w') as f: json.dump(man, f, separators=(',', ':'))
         print('WROTE small maps', list(man['classes'])); return
-    if STAGES == ['clips']: return write_clips_only()
+    if STAGES == ['clips'] or STAGES == ['mocap']: return write_clips_only()
     blob, manifest = bytearray(), {'version': 2, 'format': 'normal map: rg = tangent normal xy, b = roughness; pos f32x3 | normal i8x4 (w=mat) | tangent i8x4 (w=sign) | uv u16x2 | joints u8x4 | weights u8x4; clips f32 loc3 quat4 (wxyz) per bone per frame', 'classes': {}}
     clips_done = False
     for cls in CLASSES:
@@ -3468,7 +3525,7 @@ def main():
         body, rig, cards, kit = build_class(cls)
         if '--ground-test' in argv:   # (dev: the clips put on the ground on this class's joined mesh, the numbers printed; nothing written)
             j0 = join_character(cls, [body] + [o for o in cards.values() if o] + kit, rig)
-            sm = author_actions(rig, build_clips(), Ground(rig, j0))
+            sm = author_actions(rig, all_clips(), Ground(rig, j0))
             if '--dump' in argv:   # --dump dir --clips death:0.5,...: the posed mesh as OBJ (game axes) per frame asked
                 d_ = argv[argv.index('--dump') + 1]; os.makedirs(d_, exist_ok=True)
                 for spec_ in argv[argv.index('--clips') + 1].split(','):
@@ -3509,7 +3566,7 @@ def main():
             bpy.ops.wm.save_as_mainfile(filepath=os.path.abspath(os.path.join(d_, cls + '.blend')), copy=True)
         LT = LOD_TRIS_DETAIL if CLASSES[cls].get('detail') else LOD_TRIS
         lods = [make_lod(lod0, 0, LT[0]), bake_body(make_lod(lod0, 1, LT[1])), bake_body(make_proxy(lod0, 2, LT[2]))]   # (the far one remeshed: make_proxy; the mid and far on the body bones: bake_body)
-        sampled = author_actions(rig, build_clips(), Ground(rig, lods[2]))   # (on this class's own skeleton: CLASS_TRACKS)
+        sampled = author_actions(rig, all_clips(), Ground(rig, lods[2]))   # (on this class's own skeleton: CLASS_TRACKS)
         if not clips_done:
             export_clips(sampled, blob, manifest, [b.name for b in rig.data.bones])
             clips_done = True; sampled = None

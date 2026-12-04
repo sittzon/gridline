@@ -89,3 +89,10 @@ body.ml-bare #ml-bar { left: 10px; right: 10px; }
 .onscreen tbody tr { cursor: pointer; }
 .onscreen tbody tr:hover td { background: rgba(255, 255, 255, 0.05); }
 .onscreen tbody tr.hl td { color: #ff5ad9; background: rgba(255, 51, 217, 0.12); }
+
+/* a mocap take's cut to a clip for the build */
+.mc-cut { margin-top: 8px; padding: 8px; border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 3px; display: grid; gap: 6px; }
+.mc-cut input[type=number] { width: 4.5em; }
+.mc-cut input#mlcut_name { width: 12em; font-family: ui-monospace, monospace; }
+.mc-cut button { margin-left: 4px; }
+.mc-cut #mlcut_status { word-break: break-word; }
