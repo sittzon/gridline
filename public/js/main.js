@@ -3119,6 +3119,8 @@ function drawOilrig(eye, dt) {
 }
 // Smoke on the horizon (shared/plumes.js): each fire's dark column welling up and leaning off downwind, its glow at the
 // foot. Fed whether it's in view or not (it stands hundreds of metres tall: seen from anywhere), not while benchmarking
+// every showpiece's BF switch (BF.showTest): each draw function returns early when its own is false
+const SHOWPIECES = ['carrier', 'dam', 'plant', 'refinery', 'rocket', 'wreck', 'turbines', 'telescope', 'freighter', 'airship', 'railway', 'port', 'skijump', 'solar', 'castle', 'gliders', 'plumes', 'oilrig', 'excavator', 'chairlift', 'regatta', 'waterfall', 'balloons'];
 const horizon = { list: [] };
 function drawPlumes(eye, dt) {
   if (!horizon.list.length || window.BF?.plumes === false || G.benchFreeze) return;
@@ -4733,6 +4735,8 @@ function frameBody(now) {
   const kcPlaying = !G.alive && G.kc && !G.kc.over && G.kc.cam;
   if (kcPlaying) drawKillcamSoldiers(G.kc, eye);
   drawChutes(dt);
+  pm('dyn.setup');
+  // the showpieces (their CPU: BF.prof's 'showpieces'; their frame cost one by one: BF.showTest)
   drawPlanes(eye, dt);
   drawCarrier(eye, dt);
   drawDam(eye, dt);
@@ -4757,6 +4761,7 @@ function frameBody(now) {
   drawRegatta(eye);
   drawWaterfall(eye, dt);
   drawBalloons(eye);
+  pm('showpieces');
   const others = [];
   for (const p of G.remote.values()) {
     if (p.id === G.myId) continue;
@@ -7507,6 +7512,32 @@ window.BF = { get governor() { return gov; }, rigs: charRigs, killcam: { ring: k
     renderer.benchSync = true; renderer.skip = {};
     try { return (await measureHere({ G, renderer, setEnv: () => {} }, { here: null }, passes, frames, 10)).here; }
     finally { G.benchHook = null; renderer.skip = {}; renderer.benchSync = false; window.BF.camOverride = saved; }
+  },
+  // BF.showTest(['plant', ...], frames): what the showpieces cost at this view as it is now (dev: with each one's BF switch
+  // off in turn - and with them all off, 'all' - against them all on, each setting held for `warm` frames to settle
+  // (switching one cached as still re-casts the cached shadow map) and then `frames` timed to a readback as passTest
+  // does, the settings gone through `rounds` times; each cost the median frame on less the median frame with it off).
+  // Particles already in the air still draw with a piece off, so a flare's or plume's particles count under
+  // 'particles' in passTest, not here
+  async showTest(names = SHOWPIECES, frames = 20, warm = 10, rounds = 2) {
+    const c = renderer.cam, saved = window.BF.camOverride, B = window.BF, keep = Object.fromEntries(names.map((k) => [k, B[k]]));
+    B.camOverride = B.camOverride || (c && { pos: [...c.pos], yaw: c.yaw, pitch: c.pitch });
+    renderer.benchSync = true; renderer.skip = {};
+    const configs = [null, 'all', ...names], samples = configs.map(() => []);
+    const set = (k) => { for (const n of names) B[n] = keep[n]; if (k === 'all') for (const n of names) B[n] = false; else if (k) B[k] = false; };
+    try {
+      for (let r = 0; r < rounds; r++) for (let j = 0; j < configs.length; j++) {
+        set(configs[j]);
+        await new Promise((resolve) => {
+          let i = -warm;
+          G.benchHook = (ms) => { if (i >= 0) samples[j].push(ms); if (++i >= frames) { G.benchHook = null; resolve(); } };
+        });
+      }
+    } finally { G.benchHook = null; renderer.benchSync = false; set(null); B.camOverride = saved; }
+    const mid = (a) => { const b = a.slice().sort((x, y) => x - y); return b.length ? b[b.length >> 1] : 0; }, r2 = (v) => Math.round(v * 100) / 100;
+    const base = mid(samples[0]), out = { frame: r2(base), size: `${renderer.w}x${renderer.h}`, cost: {} };
+    configs.forEach((k, j) => { if (k) out.cost[k] = r2(base - mid(samples[j])); });
+    return out;
   },
   // BF.report(): a performance report from this machine (bench.js), copied to the clipboard to send
   report(opts) {
