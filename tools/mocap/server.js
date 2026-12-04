@@ -14,7 +14,8 @@
 import http from 'node:http';
 import https from 'node:https';
 import { networkInterfaces } from 'node:os';
-import { readFile, writeFile, mkdir, readdir, stat, rm } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, readdir, stat, rm, rename } from 'node:fs/promises';
+import { createWriteStream, createReadStream } from 'node:fs';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { join, extname, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -26,9 +27,33 @@ const OUT = join(HERE, 'out');
 const PORT = Number(process.env.PORT || 8096), LINK_PORT = Number(process.env.LINK_PORT || 8448);
 const LONG_POLL_MS = 15000, OFFER_LIFE = 30000, MAX_BODY = 64 * 1024, MAX_TAKE = 256 * 1024 * 1024;
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json' };
-const DESK_FILES = new Set(['desk.html', 'desk.js', 'pose.js', 'clock.js', 'qr.js', 'skeleton.js', 'linalg.js', 'calib.js', 'triangulate.js', 'synth.js', 'view3d.js', 'solve-worker.js']);
+const DESK_FILES = new Set(['desk.html', 'desk.js', 'pose.js', 'clock.js', 'qr.js', 'skeleton.js', 'linalg.js', 'calib.js', 'triangulate.js', 'synth.js', 'view3d.js', 'solve-worker.js', 'recorder.js', 'refine.js']);
 const TAKE_NAME = /^take-\d{8}-\d{6}\.json$/;
-const CAM_FILES = new Set(['cam.html', 'cam.js', 'pose.js', 'skeleton.js']);   // all the phone page needs
+// each camera's own video of a take (recorded on the device while the desk records, uploaded when it stops), to run
+// the heavy pose model over afterwards: out/videos/<rec>--<camera>.<mp4|webm>
+const REC_ID = /^rec-\d{10,16}$/, CAM_ID = /^(phone|local):[\w-]{1,80}$/, VIDEO_MAX = 1024 * 1024 * 1024;
+const camFile = (cam) => cam.replace(/[^\w-]/g, '_');
+async function saveVideo(dir, rec, cam, req) {
+  const type = String(req.headers['content-type'] || '');
+  if (!/^video\/(mp4|webm|quicktime)/.test(type)) throw Object.assign(new Error('not a video'), { code: 415 });
+  await mkdir(join(dir, 'videos'), { recursive: true });
+  const name = `${rec}--${camFile(cam)}.${/webm/.test(type) ? 'webm' : 'mp4'}`, part = join(dir, 'videos', name + '.part');
+  await new Promise((resolve, reject) => {
+    let size = 0;
+    const out = createWriteStream(part);
+    req.on('data', (c) => { size += c.length; if (size > VIDEO_MAX) { req.destroy(); out.destroy(); reject(Object.assign(new Error('too large'), { code: 413 })); } });
+    req.pipe(out);
+    out.on('finish', resolve); out.on('error', reject); req.on('error', reject);
+  });
+  await rename(part, join(dir, 'videos', name));
+  return name;
+}
+async function videosOf(dir, rec) {
+  let names = [];
+  try { names = (await readdir(join(dir, 'videos'))).filter((n) => n.startsWith(rec + '--') && !n.endsWith('.part')); } catch { /* none yet */ }
+  return Promise.all(names.map(async (n) => ({ file: n, cam: n.slice(rec.length + 2).replace(/\.(mp4|webm)$/, ''), size: (await stat(join(dir, 'videos', n))).size })));
+}
+const CAM_FILES = new Set(['cam.html', 'cam.js', 'pose.js', 'skeleton.js', 'recorder.js']);   // all the phone page needs
 const NOSNIFF = { 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' };
 
 // this machine's addresses a phone on the same network could reach, likeliest first
@@ -174,6 +199,14 @@ export class Link {
     try {
       if (req.method === 'GET' && (p === '/' || p === '/cam')) return await sendFile(res, 'cam.html');
       if (req.method === 'GET' && CAM_FILES.has(p.slice(1))) return await sendFile(res, p.slice(1));
+      if (req.method === 'POST' && p === '/link/video') {   // the phone's own video of a take
+        if (!this.checkToken(url.searchParams.get('token'))) return json(res, 403, { error: 'bad token' });
+        const rec = url.searchParams.get('rec') || '', dev = url.searchParams.get('dev') || '';
+        if (!REC_ID.test(rec) || !/^[\w-]{1,64}$/.test(dev)) return json(res, 400, { error: 'bad take or camera' });
+        const file = await saveVideo(this.stateDir, rec, `phone:${dev}`, req);
+        this.log(`mocap: video ${file}`);
+        return json(res, 200, { ok: true, file });
+      }
       if (req.method === 'POST' && p === '/link/offer') {
         const b = await readBody(req);
         if (!this.checkToken(b.token)) return json(res, 403, { error: 'This link is out of date. Scan the QR code on the desk page again.' });
@@ -189,7 +222,7 @@ export class Link {
       res.writeHead(404, NOSNIFF).end();
     } catch (e) {
       if (e.code === 'ENOENT') { res.writeHead(404).end(); return; }
-      json(res, e.code === 413 ? 413 : 400, { error: e.message });
+      json(res, typeof e.code === 'number' ? e.code : 400, { error: e.message });
     }
   }
 }
@@ -203,6 +236,27 @@ const rel = (dir) => (dir === OUT ? 'tools/mocap/out' : dir);
 async function deskApi(link, dir, req, res, url, log) {
   if (req.headers['x-mocap'] !== '1') return json(res, 403, { error: 'forbidden' });
   const p = url.pathname;
+  if (p === '/api/video' || p === '/api/videos') {
+    const rec = url.searchParams.get('rec') || '', cam = url.searchParams.get('cam') || '';
+    if (!REC_ID.test(rec)) return json(res, 400, { error: 'bad take' });
+    if (req.method === 'GET' && p === '/api/videos') return json(res, 200, await videosOf(dir, rec));
+    if (!CAM_ID.test(cam)) return json(res, 400, { error: 'bad camera' });
+    if (req.method === 'POST') { const file = await saveVideo(dir, rec, cam, req); log(`mocap: video ${file}`); return json(res, 200, { ok: true, file }); }
+    if (req.method === 'GET') {   // (byte ranges: a video element asks for them)
+      const v = (await videosOf(dir, rec)).find((x) => x.cam === camFile(cam));
+      if (!v) return json(res, 404, { error: 'no video' });
+      const path = join(dir, 'videos', v.file), type = v.file.endsWith('webm') ? 'video/webm' : 'video/mp4';
+      const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
+      if (m && (m[1] || m[2])) {
+        const a = m[1] ? +m[1] : Math.max(0, v.size - +m[2]), b = m[1] && m[2] ? Math.min(+m[2], v.size - 1) : v.size - 1;
+        if (a > b || a >= v.size) { res.writeHead(416, { 'Content-Range': `bytes */${v.size}` }); return res.end(); }
+        res.writeHead(206, { 'Content-Type': type, 'Content-Range': `bytes ${a}-${b}/${v.size}`, 'Content-Length': b - a + 1, 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-store', ...NOSNIFF });
+        return createReadStream(path, { start: a, end: b }).pipe(res);
+      }
+      res.writeHead(200, { 'Content-Type': type, 'Content-Length': v.size, 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-store', ...NOSNIFF });
+      return createReadStream(path).pipe(res);
+    }
+  }
   if (req.method === 'GET' && p === '/api/link') {
     await link.ensureStarted();
     const urls = link.urls();
@@ -285,7 +339,7 @@ export function createMocap({ port = PORT, linkPort = LINK_PORT, stateDir = OUT,
       if (req.method !== 'GET' || !DESK_FILES.has(name)) { res.writeHead(404); return res.end(); }
       await sendFile(res, name);
     } catch (e) {
-      console.error(e); json(res, e.code === 413 ? 413 : 500, { error: String(e.message || e) });
+      console.error(e); json(res, typeof e.code === 'number' ? e.code : 500, { error: String(e.message || e) });
     }
   });
   return new Promise((resolve, reject) => {

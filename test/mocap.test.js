@@ -254,3 +254,53 @@ test('mocap: the model lab writes a clip for the build and refuses what isn\'t o
   assert.ok(ok(f));
   assert.ok(!ok({ ...f, name: '../x' }) && !ok({ ...f, name: 'Death' }) && !ok({ ...f, data: [f.data[0]] }) && !ok({ ...f, data: [[[0, 0, 0, NaN, 0, 0, 0]], ...f.data.slice(1)] }));
 });
+
+// ----- every camera's own video, refined with the heavy model (refine.js) -----
+import { alignVideo } from '../tools/mocap/refine.js';
+
+test('mocap: a camera\'s video is lined up with its live keypoints to the millisecond', () => {
+  const take = synthTake({ cams: 1, seconds: 12, seed: 8, noise: 1.5 }), id = Object.keys(take.frames)[0], live = take.frames[id];
+  const T = take.truth.cams[id], OFF = 3456.7;   // the desk's clock at the video's media time 0
+  // the video: the same camera at its own frame times (not the live ones), its keypoints from the heavy model (a little
+  // less noise), from 0.3 s in
+  const vid = [];
+  for (let m = 300; m < 11500; m += 1000 / 30 + ((m * 7919) % 13) / 13 - 0.5) {
+    const P = bodyAt((OFF + m - 1000) / 1000), k = [];
+    for (const X of P) { const c = add(mv3(T.R, X), T.t); k.push(Math.round(((T.f * c[0] / c[2] + T.cx) / T.w) * 1e4), Math.round(((T.f * c[1] / c[2] + T.cy) / T.h) * 1e4), 95); }
+    vid.push({ m, k });
+  }
+  const a = alignVideo(live, vid, OFF + 180);   // (when recording began: a guess a few frames off)
+  assert.ok(a && Math.abs(a.offset - OFF) < 3, `offset ${a?.offset} against ${OFF}`);
+  assert.ok(a.n > 200);
+  assert.equal(alignVideo(live, vid.map((f) => ({ ...f, k: null })), OFF), null, 'no keypoints in the video: nothing to line up');
+});
+
+test('mocap: phones and the desk hand in a take\'s videos, and the desk plays them back', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'mocap-'));
+  const m = await createMocap({ port: 0, linkPort: 18450, stateDir: dir, log: () => {} });
+  try {
+    await (await get(m.port, '/api/link')).json();
+    const token = m.link.token, lp = m.link.port, rec = 'rec-1700000000000', bytes = Buffer.alloc(200000, 7);
+    const up = (path, body, type) => new Promise((resolve, reject) => {
+      const r = https.request({ host: '127.0.0.1', port: lp, path, method: 'POST', rejectUnauthorized: false, agent: false, headers: { 'Content-Type': type } }, (res) => { let s = ''; res.on('data', (d) => { s += d; }); res.on('end', () => resolve({ status: res.statusCode, body: s })); });
+      r.on('error', reject); r.end(body);
+    });
+    assert.equal((await up(`/link/video?token=nope&rec=${rec}&dev=ph1`, bytes, 'video/mp4')).status, 403);
+    assert.equal((await up(`/link/video?token=${token}&rec=../x&dev=ph1`, bytes, 'video/mp4')).status, 400);
+    assert.equal((await up(`/link/video?token=${token}&rec=${rec}&dev=ph1`, bytes, 'text/plain')).status, 415);
+    assert.equal((await up(`/link/video?token=${token}&rec=${rec}&dev=ph1`, bytes, 'video/mp4')).status, 200);
+    assert.equal((await get(m.port, `/api/video?rec=${rec}&cam=local:cam1`, { method: 'POST', headers: { 'Content-Type': 'video/webm' }, body: bytes.subarray(0, 1000) })).status, 200);
+    const list = await (await get(m.port, `/api/videos?rec=${rec}`)).json();
+    assert.deepEqual(list.map((v) => [v.cam, v.size]).sort(), [['local_cam1', 1000], ['phone_ph1', 200000]]);
+    const whole = await get(m.port, `/api/video?rec=${rec}&cam=phone:ph1`);
+    assert.equal(whole.headers.get('content-type'), 'video/mp4');
+    assert.equal((await whole.arrayBuffer()).byteLength, 200000);
+    const part = await get(m.port, `/api/video?rec=${rec}&cam=phone:ph1`, { headers: { Range: 'bytes=100-199' } });
+    assert.equal(part.status, 206);
+    assert.equal((await part.arrayBuffer()).byteLength, 100);
+    assert.equal((await fetch(`http://127.0.0.1:${m.port}/api/video?rec=${rec}&cam=phone:ph1`)).status, 403, 'not without the desk\'s header');
+  } finally {
+    await m.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});

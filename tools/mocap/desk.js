@@ -8,6 +8,8 @@ import { drawSkeleton, NAMES } from './skeleton.js';
 import { View3D } from './view3d.js';
 import { camsFor, liveJoints } from './triangulate.js';
 import { camsOf } from './calib.js';
+import { TakeRecorder, upload } from './recorder.js';
+import { refineTake } from './refine.js';
 
 const $ = (id) => document.getElementById(id);
 const HDR = { 'X-Mocap': '1' };
@@ -16,7 +18,8 @@ const KEEP = 6000;   // ms of frames kept per camera for the view and the chart
 const LIVE_KEEP = 45000, LIVE_SECS = 30;   // ms of every camera's frames kept to calibrate from live, and the seconds a live calibration uses
 const cams = new Map();   // id -> camera
 let colorN = 0, model = 'full', take = null;
-let calib = null, lastTake = null, replay = null;   // replay: { solved, cams, t0, what }
+let calib = null, lastTake = null, lastTakeName = null, replay = null;
+let videos = null;   // the last take's videos: { rec, cams: { id: { state, done, total, error } } }   // replay: { solved, cams, t0, what }
 const view = new View3D($('v3'));
 const emptyEl = $('empty');
 
@@ -110,7 +113,7 @@ async function accept(o) {
     else if (ch.label === 'ctl') {
       c.ctlCh = ch;
       ch.onopen = () => ch.send(JSON.stringify({ type: 'config', model }));
-      ch.onmessage = (m) => { const msg = JSON.parse(m.data); if (msg.type === 'info') { c.info = msg; c.name = msg.name; c.el.querySelector('b').textContent = msg.name; } };
+      ch.onmessage = (m) => { const msg = JSON.parse(m.data); if (msg.type === 'info') { c.info = msg; c.name = msg.name; c.el.querySelector('b').textContent = msg.name; } else if (msg.type === 'recording' || msg.type === 'upload') onVideoMsg(c, msg); };
     }
   };
   await pc.setRemoteDescription({ type: 'offer', sdp: o.sdp });
@@ -158,15 +161,99 @@ $('model').onchange = () => {
 };
 
 // ----- takes -----
+// ----- every camera's own video of a take (recorder.js): phones record and upload theirs, the desk its webcams' -----
+function drawVideos() {
+  if (!videos) { $('videoInfo').textContent = ''; return; }
+  const parts = Object.entries(videos.cams).map(([id, v]) => {
+    const n = esc(cams.get(id)?.name || id);
+    return v.state === 'recording' ? `${n} recording` : v.state === 'uploading' ? `${n} sending ${v.total ? Math.round((v.done / v.total) * 100) : 0}%` : v.state === 'saved' ? `${n} ✓` : `${n} <span class="bad">${esc(v.error || 'failed')}</span>`;
+  });
+  $('videoInfo').innerHTML = parts.length ? `Videos: ${parts.join(' · ')}` : '';
+  const ready = lastTake && lastTake.recId === videos.rec && Object.values(videos.cams).some((v) => v.state === 'saved') && !Object.values(videos.cams).some((v) => v.state === 'recording' || v.state === 'uploading');
+  $('refineBtn').disabled = !ready || refining;
+}
+function onVideoMsg(c, m) {
+  if (!videos || m.rec !== videos.rec) return;
+  const v = videos.cams[c.id] ||= {};
+  if (m.type === 'recording') {
+    if (m.error) Object.assign(v, { state: 'failed', error: m.error });
+    else {
+      Object.assign(v, { state: 'recording' });
+      const t0 = c.clock?.ready ? c.clock.toDesk(m.t0) : null;   // (when recording began, on the desk's clock: refine.js lines it up exactly)
+      const tk = take || lastTake;
+      if (tk && t0 != null) (tk.videos ||= {})[c.id] = { t0, type: m.mime };
+    }
+  } else if (m.ok) Object.assign(v, { state: 'saved', done: m.total, total: m.total });
+  else if (m.error) Object.assign(v, { state: 'failed', error: m.error });
+  else Object.assign(v, { state: 'uploading', done: m.done, total: m.total });
+  drawVideos();
+}
+async function startVideos(t) {
+  videos = { rec: t.recId, cams: {} };
+  t.videos = {};
+  for (const c of cams.values()) {
+    if (c.kind === 'phone' && c.ctlCh?.readyState === 'open') { videos.cams[c.id] = { state: 'recording' }; c.ctlCh.send(JSON.stringify({ type: 'record', on: true, rec: t.recId })); }
+    else if (c.stream) {
+      try {
+        c.recorder = new TakeRecorder(c.stream);
+        videos.cams[c.id] = { state: 'recording' };
+        const t0 = await c.recorder.start();
+        t.videos[c.id] = { t0, type: c.recorder.type };
+      } catch (e) { videos.cams[c.id] = { state: 'failed', error: e.message }; c.recorder = null; }
+    }
+  }
+  drawVideos();
+}
+function stopVideos(t) {
+  for (const c of cams.values()) {
+    if (c.kind === 'phone' && c.ctlCh?.readyState === 'open') c.ctlCh.send(JSON.stringify({ type: 'record', on: false, rec: t.recId }));
+    else if (c.recorder) {
+      const r = c.recorder; c.recorder = null;
+      const v = videos.cams[c.id];
+      r.stop().then((blob) => {
+        Object.assign(v, { state: 'uploading', done: 0, total: blob.size }); drawVideos();
+        return upload(`api/video?rec=${t.recId}&cam=${encodeURIComponent(c.id)}`, blob, HDR, (done, total) => { Object.assign(v, { done, total }); drawVideos(); });
+      }).then(() => { v.state = 'saved'; drawVideos(); }).catch((e) => { Object.assign(v, { state: 'failed', error: e.message }); drawVideos(); });
+    }
+  }
+}
+
+let refining = false;
+$('refineBtn').onclick = async () => {
+  const t = lastTake;
+  if (!t || !t.recId) return;
+  refining = true; drawVideos();
+  const say = (s) => { $('refineInfo').textContent = s; };
+  const lines = [];
+  try {
+    const out = await refineTake(t, {
+      name: lastTakeName,
+      fetchVideo: async (id) => { const r = await fetch(`api/video?rec=${t.recId}&cam=${encodeURIComponent(id)}`, { headers: HDR }); return r.ok ? URL.createObjectURL(await r.blob()) : null; },
+      onProgress: (id, sec, dur, n) => say(`${cams.get(id)?.name || t.cams[id]?.name || id}: ${sec.toFixed(1)}${dur ? ` of ${dur.toFixed(1)}` : ''} s, ${n} frames…`),
+      log: (l) => { lines.push(l); say(l); },
+    });
+    if (!Object.keys(out.refined.cams).length) { say(`Nothing refined. ${lines.join(' ')}`); return; }
+    say('Saving…');
+    const r = await api('api/take', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(out) });
+    $('refineInfo').innerHTML = `Refined take saved <code></code>${r.solved && !r.solved.error ? `, in 3D: ${Math.round(r.solved.joints * 100)}% of the joints found` : ''}<br>${lines.map(esc).join('<br>')}`;
+    $('refineInfo').querySelector('code').textContent = r.file;
+    fillTakes();
+  } catch (e) { say(`Refining failed: ${e.message}`); }
+  finally { refining = false; drawVideos(); }
+};
+
 $('rec').onclick = async () => {
   if (!take) {
     take = { version: 1, tool: 'gridline-mocap', started: new Date().toISOString(), deskStart: performance.now(), landmarks: NAMES,
       units: { d: 'ms, this page\'s clock', t: 'ms, the camera\'s own clock', k: 'x, y in 1e-4 of the image, visibility %', wk: 'mm about the hips (MediaPipe world landmarks)' },
-      cams: {}, frames: {}, clocks: {} };
+      cams: {}, frames: {}, clocks: {}, recId: `rec-${Date.now()}` };
     $('recLabel').textContent = 'Stop'; $('rec').classList.add('recording');
+    $('refineInfo').textContent = '';
+    startVideos(take);
     return;
   }
   const t = take; take = null;
+  stopVideos(t);
   t.deskEnd = performance.now();
   for (const c of cams.values()) if (t.cams[c.id]) Object.assign(t.cams[c.id], { info: c.info, clock: c.clock?.best || null });
   $('recLabel').textContent = 'Record'; $('rec').classList.remove('recording'); $('recState').textContent = ''; $('rec').disabled = true;
@@ -174,7 +261,7 @@ $('rec').onclick = async () => {
   try {
     const r = await api('api/take', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(t) });
     const n = Object.values(t.cams).map((c) => `${c.name}: ${c.frames}`).join(', ');
-    lastTake = t;
+    lastTake = t; lastTakeName = r.name; drawVideos();
     const s3 = !r.solved ? '' : r.solved.error ? `<br>Not in 3D: ${esc(r.solved.error)}` : `<br>In 3D: ${Math.round(r.solved.joints * 100)}% of the joints found${r.solved.skipped.length ? ` · left out: ${esc(r.solved.skipped.join('; '))}` : ''}`;
     $('takeInfo').innerHTML = `Saved <code></code><br>${((t.deskEnd - t.deskStart) / 1000).toFixed(1)} s · frames ${esc(n) || 'none'}${s3}`;
     $('takeInfo').querySelector('code').textContent = r.file;

@@ -4,6 +4,7 @@
 // pings answered at once, 'ctl' settings from the desk and what this camera is.
 import { PoseRunner } from './pose.js';
 import { drawSkeleton } from './skeleton.js';
+import { TakeRecorder, upload } from './recorder.js';
 
 const $ = (id) => document.getElementById(id);
 const token = decodeURIComponent(location.hash.slice(1));
@@ -94,6 +95,32 @@ function onControl(m) {
     status(`Loading the ${m.model} pose model…`);
     runner.setModel(m.model).then(() => { sendInfo(); showConnected(); }).catch((e) => status(`Pose model failed: ${e.message}`, 'bad'));
   }
+  if (m.type === 'record') (m.on ? startRec(m.rec) : stopRec()).catch((e) => { tell({ type: 'recording', rec: m.rec, error: e.message }); status(`Recording failed: ${e.message}`, 'bad'); });
+}
+
+// the desk records a take: this phone records its own video of it at the camera's full size, and sends it to the desk
+// when the take stops (the heavy pose model runs over it there afterwards: refine.js)
+let recorder = null;
+const tell = (m) => { if (ctlCh && ctlCh.readyState === 'open') ctlCh.send(JSON.stringify(m)); };
+async function startRec(rec) {
+  if (recorder || !stream) return;
+  const r = recorder = new TakeRecorder(stream);
+  r.id = rec;
+  const t0 = await r.start();
+  tell({ type: 'recording', rec, t0, mime: r.type, size: track.getSettings() });
+  status('Recording this camera\'s video too…', 'ok');
+}
+async function stopRec() {
+  const r = recorder; recorder = null;
+  if (!r) return;
+  const blob = await r.stop();
+  status(`Sending the video to the desk (${(blob.size / 1e6).toFixed(1)} MB)…`);
+  let last = 0;
+  await upload(`link/video?token=${encodeURIComponent(token)}&rec=${encodeURIComponent(r.id)}&dev=${encodeURIComponent(dev)}`, blob, {}, (done, total) => {
+    if (performance.now() - last > 300) { last = performance.now(); tell({ type: 'upload', rec: r.id, done, total }); }
+  });
+  tell({ type: 'upload', rec: r.id, done: blob.size, total: blob.size, ok: true });
+  showConnected();
 }
 
 function showConnected() {

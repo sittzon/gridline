@@ -15,6 +15,7 @@ function vision() {
   return lib;
 }
 
+export const createLandmarker = (model) => landmarker(model);
 async function landmarker(model) {
   const { m, files } = await vision();
   const opts = (delegate) => ({
