@@ -1926,6 +1926,25 @@ export function writeAirship(w, o, lod, spin, lamps) {
   }
 }
 
+// The archipelago's offshore oil platform (shared/oilrig.js; build_oilrig in build_models.py): its windows lit at night,
+// a red lamp blinking on the derrick and on the boom, floodlights at the decks' corners, the flare's white-hot core at
+// the boom's tip (the flame and smoke are particles: main.js drawOilrig)
+const OR_YELLOW = [0.78, 0.6, 0.12], OR_STEEL = [0.5, 0.51, 0.51], OR_WHITE = [0.86, 0.86, 0.84], OR_ORANGE = [0.95, 0.38, 0.04], OR_HELI = [0.16, 0.3, 0.18], OR_DARK = [0.07, 0.07, 0.07], OR_LIT = [2.2, 1.7, 1.0], OR_FLOOD = [3.0, 2.8, 2.3];
+export function writeOilrig(w, Q, lod, night, blink, flick) {
+  LODK = lod; FAR = lod >= 2;
+  if (MESH.or_jacket === undefined) return;
+  mat4.compose(dM, Q.x, 0, Q.z, Q.yaw, 0, 0, 1, 1, 1);
+  w.box(dM, 0, 0, 0, 1, 1, 1, OR_YELLOW, MAT.PAINT, lm('or_jacket'), 0, 0, 0.35);
+  w.box(dM, 0, 0, 0, 1, 1, 1, OR_STEEL, MAT.PAINT, lm('or_steel'), 0, 0, 0.45);
+  w.box(dM, 0, 0, 0, 1, 1, 1, OR_WHITE, MAT.PAINT, lm('or_white'), 0, 0, 0.25);
+  w.box(dM, 0, 0, 0, 1, 1, 1, OR_ORANGE, MAT.PAINT, lm('or_orange'), 0, 0, 0.1);
+  w.box(dM, 0, 0, 0, 1, 1, 1, OR_HELI, MAT.PAINT, MESH.or_heli, 0, 0, 0.3);
+  if (!FAR || night) w.box(dM, 0, 0, 0, 1, 1, 1, night ? OR_LIT : OR_DARK, night ? MAT.EMISSIVE : MAT.METAL, MESH.or_dark);
+  const k = 0.8 + 0.4 * flick;
+  w.box(dM, -66.6, 53.4, 0, 2.2 * k, 3.2 * k, 2.2 * k, [9 * k, 6.5 * k, 2.6 * k], MAT.EMISSIVE, SPH);   // (the flame's core at the tip)
+  if (night) for (const [x, z] of [[-22, -22], [-22, 22], [22, -22], [22, 22]]) w.box(dM, x, 34.4, z, 0.9, 0.6, 0.9, OR_FLOOD, MAT.EMISSIVE, BOX);
+  if (blink) { w.box(dM, -8, 81, -10, 0.7, 0.7, 0.7, PL_LAMP, MAT.EMISSIVE, SPH); w.box(dM, 26, 50.2, 13, 0.5, 0.5, 0.5, PL_LAMP, MAT.EMISSIVE, SPH); }
+}
 // The countryside maps' castle (shared/castle.js; build_castle in build_models.py): the mound under it
 // (drawn as rock) scaled down past the lowest ground under its walls, its windows lit at night
 const CA_STONE = [0.6, 0.56, 0.5], CA_ROCK = [0.17, 0.19, 0.11], CA_ROOF = [0.42, 0.2, 0.14], CA_DARK = [0.07, 0.07, 0.07], CA_LIT = [2.2, 1.5, 0.7];

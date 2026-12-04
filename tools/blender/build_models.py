@@ -284,7 +284,7 @@ def bake_ao(verts, idx, dist, strength):
 LOD_PREFIX = ('jeep', 'tank', 'heli', 'boat', 'tyre', 'hub', 'rifle', 'launcher', 'mag', 'gun_', 'att_',
               'fort_', 'derrick', 'oil_tank', 'pumpjack', 'pipe_', 'radar', 'radome',
               'gondola', 'cable_',   # (the cable cars: a cabin ~3k triangles, a pylon's sheaves and crosshead ~1k, drawn to 600 m)
-              'apc', 'aa', 'theli', 'emp_', 'plane', 'carrier', 'dam_', 'plant_', 'ref_', 'lp_', 'lr_', 'aw_', 'wt_', 'rt_', 'fw_', 'as_', 'vd_', 'tr_', 'pt_', 'sj_', 'cs_', 'ca_')   # (the transport plane, the carrier, the dam, the power station, the refinery; the IFV, the mobile AA gun's turret, the transport helicopter, the emplacements)
+              'apc', 'aa', 'theli', 'emp_', 'plane', 'carrier', 'dam_', 'plant_', 'ref_', 'lp_', 'lr_', 'aw_', 'wt_', 'rt_', 'fw_', 'as_', 'vd_', 'tr_', 'pt_', 'sj_', 'cs_', 'ca_', 'or_')   # (the transport plane, the carrier, the dam, the power station, the refinery; the IFV, the mobile AA gun's turret, the transport helicopter, the emplacements)
 LOD_RATIO = (0.3, 0.07)
 # props too ('wire' builds its own levels; the renderer picks a prop's level by its size on screen, PROP_LOD_PX): seen from an HQ or a hilltop,
 # 100-140k of a frame's ~185k prop triangles were wire coils, rubble, wrecks, rocks and crates over 120 m off
@@ -4695,6 +4695,74 @@ def build_skijump():
     JD = [box((3.52, 13.6, 0), (0.06, 2.2, 6.4), 0.0)]                             # the judges' glazing toward the hill
     part('sj_inrun', *I); part('sj_judges', *J); part('sj_dark', *D); part('sj_judges_dark', *JD)
 
+def build_oilrig():
+    """An offshore oil platform (shared/oilrig.js OILRIG): its origin at sea level in the jacket's middle, local -X out to
+    sea (the flare boom), +X toward the map (the accommodation block and helideck). or_jacket (yellow): four battered
+    legs from 14 m under the sea up to the decks at 22 m, their braces, the cranes and the helideck's markings;
+    or_steel (grey): the two decks, their columns, the process modules and tanks, the flare boom out to its tip
+    (-66, 52, 0); or_white: the accommodation block and the drilling derrick; or_orange: the lifeboats; or_heli: the
+    helideck's surface; or_dark: windows."""
+    J, ST, W, OR, HE, DK = [], [], [], [], [], []
+    for sx in (-1, 1):
+        for sz in (-1, 1):
+            J.append(cyl((sx * 21.0, -14.0, sz * 21.0), (sx * 18.0, 22.0, sz * 18.0), 1.8, 1.6, 16))
+    lv = [(-14.0, 21.0), (2.0, 19.67), (12.0, 18.83), (22.0, 18.0)]                # (height, half-width of the jacket there)
+    for (y0, h0), (y1, h1) in zip(lv, lv[1:]):
+        for a in (-1, 1):                                                         # X bracing on each face
+            J.append(cyl((a * h0, y0, -h0), (a * h1, y1, h1), 0.5, None, 8)); J.append(cyl((a * h0, y0, h0), (a * h1, y1, -h1), 0.5, None, 8))
+            J.append(cyl((-h0, y0, a * h0), (h1, y1, a * h1), 0.5, None, 8)); J.append(cyl((h0, y0, a * h0), (-h1, y1, a * h1), 0.5, None, 8))
+    for y, h in lv[1:]:                                                            # the horizontal ring of braces
+        for a in (-1, 1):
+            J.append(cyl((-h, y, a * h), (h, y, a * h), 0.6, None, 8)); J.append(cyl((a * h, y, -h), (a * h, y, h), 0.6, None, 8))
+    ST.append(box((0, 23.0, 0), (46.0, 2.0, 46.0), 0.0)); ST.append(box((0, 32.0, 0), (46.0, 2.0, 46.0), 0.0))   # the decks
+    for x in (-22.0, 0.0, 22.0):
+        for z in (-22.0, 22.0): ST.append(box((x, 27.5, z), (1.2, 7.0, 1.2), 0.0))
+    for c, sz in (((-10, 27.5, -8), (16, 7, 14)), ((8, 27.5, -10), (12, 7, 12)), ((-6, 27.5, 12), (20, 7, 10)), ((-8, 37.0, 8), (18, 8, 14)), ((6, 36.0, -12), (10, 6, 12))):
+        ST.append(box(c, sz, 0.1))                                                 # process modules
+    for z in (-4.0, 1.0):                                                          # separator tanks on the upper deck
+        ST.append(cyl((-20.0, 35.5, z), (-6.0, 35.5, z), 1.8, None, 16))
+    # the flare boom: two chords from the upper deck's edge out to the tip, braced, and the tip itself
+    for dz in (-1.3, 1.3):
+        ST.append(cyl((-23.0, 33.0, dz), (-65.0, 51.0, dz * 0.4), 0.35, None, 8)); ST.append(cyl((-23.0, 37.0, dz), (-65.0, 52.0, dz * 0.4), 0.3, None, 8))
+    for k in range(7):
+        t0, t1 = k / 7, (k + 1) / 7
+        P = lambda t, top, dz: (-23.0 - 42.0 * t, (37.0 + 15.0 * t) if top else (33.0 + 18.0 * t), dz * (1 - 0.6 * t))
+        for dz in (-1.3, 1.3): ST.append(cyl(P(t0, False, dz), P(t1, True, dz), 0.18, None, 6))
+    ST.append(cyl((-65.0, 51.0, 0), (-66.5, 53.0, 0), 0.7, 0.5, 10))              # the flare tip
+    # the accommodation block on +X, over the deck's edge, four storeys, the helideck on its roof
+    W.append(box((24.0, 40.0, 0), (14.0, 14.0, 28.0), 0.1))
+    for y in (35.5, 39.0, 42.5, 46.0):
+        for z in range(-12, 13, 3): DK.append(box((31.02, y, z), (0.1, 1.2, 1.6), 0.0))
+        for x in (19.0, 22.0, 25.0, 28.0):
+            for sz in (-1, 1): DK.append(box((x, y, sz * 14.02), (1.6, 1.2, 0.1), 0.0))
+    J.append(cyl((26.0, 47.0, 0), (26.0, 48.8, 0), 4.0, 10.0, 16))                 # the helideck's support cone
+    W.append(cyl((26.0, 48.6, 0), (26.0, 49.4, 0), 13.5, None, 8))                 # its octagon
+    HE.append(cyl((26.0, 49.4, 0), (26.0, 49.45, 0), 12.6, None, 8))
+    for c, sz in (((26.0, 49.5, -2.4), (5.5, 0.04, 0.9)), ((26.0, 49.5, 2.4), (5.5, 0.04, 0.9)), ((26.0, 49.5, 0), (0.9, 0.04, 4.0))):
+        J.append(box(c, sz, 0.0))                                                  # the H
+    # the drilling derrick on the upper deck: four legs tapering, girts and X bracing, the crown block
+    bx, bz, H, b0, b1 = -8.0, -10.0, 45.0, 5.0, 1.6
+    leg = lambda u, sx, sz: (bx + sx * (b0 + (b1 - b0) * u), 33.0 + H * u, bz + sz * (b0 + (b1 - b0) * u))
+    for sx in (-1, 1):
+        for sz in (-1, 1): W.append(cyl(leg(0, sx, sz), leg(1, sx, sz), 0.35, 0.25, 8))
+    for k in range(7):
+        u0, u1 = k / 7, (k + 1) / 7
+        for a in (-1, 1):
+            W.append(cyl(leg(u0, a, -1), leg(u1, a, 1), 0.12, None, 4)); W.append(cyl(leg(u0, -1, a), leg(u1, 1, a), 0.12, None, 4))
+        for a in (-1, 1):
+            W.append(cyl(leg(u1, a, -1), leg(u1, a, 1), 0.15, None, 4)); W.append(cyl(leg(u1, -1, a), leg(u1, 1, a), 0.15, None, 4))
+    W.append(box((bx, 33.0 + H + 1.2, bz), (4.0, 2.4, 4.0), 0.1))
+    # two pedestal cranes, their booms up over the decks
+    for (cx, cz, ang) in ((-19.0, 18.0, 0.6), (14.0, -19.0, 2.6)):
+        J.append(cyl((cx, 33.0, cz), (cx, 43.0, cz), 1.4, 1.2, 12))
+        J.append(box((cx, 44.5, cz), (4.0, 3.0, 4.0), 0.1))
+        dx, dz = math.cos(ang), math.sin(ang)
+        J.append(cyl((cx + dx * 1.5, 44.0, cz + dz * 1.5), (cx + dx * 26.0, 58.0, cz + dz * 26.0), 0.6, 0.35, 6))
+    for z in (-10.0, -4.0, 4.0, 10.0):                                             # lifeboats on the block's sea side
+        OR.append(box((16.2, 35.5, z), (2.6, 2.4, 5.2), 0.6))
+    part('or_jacket', *J); part('or_steel', *ST); part('or_white', *W); part('or_orange', *OR); part('or_heli', *HE); part('or_dark', *DK)
+    AO['or_steel'] = (3.0, 0.3)
+
 def build_castle():
     """A castle on a hill (shared/castle.js CASTLE): its origin the courtyard's level in the middle, the gate toward -Z.
     ca_stone: the curtain wall round a 56 x 40 m court (9 m high, 2.4 m thick, merlons on its walk), round towers at
@@ -5169,7 +5237,7 @@ BUILDERS = [build_head, build_scarf, build_helmet, build_torso, build_vest, buil
             build_tank, build_wheels, build_jeep, build_heli, build_jeep_b, build_tank_b, build_heli_b,
             build_props, build_oilfield, build_radar, build_cablecar, build_station, build_fort, build_boat,
             build_signature_levels,
-            build_apc, build_apc_b, build_aa, build_aa_b, build_transport, build_transport_b, build_emplacements, build_plane, build_carrier, build_dam, build_plant, build_refinery, build_launchpad, build_airliner, build_turbines, build_telescope, build_freighter, build_airship, build_railway, build_port, build_skijump, build_solar, build_castle]
+            build_apc, build_apc_b, build_aa, build_aa_b, build_transport, build_transport_b, build_emplacements, build_plane, build_carrier, build_dam, build_plant, build_refinery, build_launchpad, build_airliner, build_turbines, build_telescope, build_freighter, build_airship, build_railway, build_port, build_skijump, build_solar, build_castle, build_oilrig]
 BUILDERS_ARG = argv[argv.index('--builders') + 1] if '--builders' in argv else None
 KEEP = argv[argv.index('--keep') + 1] if '--keep' in argv else None
 INDEX = argv[argv.index('--index') + 1] if '--index' in argv else None
@@ -5228,6 +5296,8 @@ elif ONLY == 'refinery': # the refinery's columns, spheres, tanks, racks, heater
     build_refinery()
 elif ONLY == 'skijump':  # the ski jump's inrun and judges' tower
     build_skijump()
+elif ONLY == 'oilrig':   # the offshore oil platform
+    build_oilrig()
 elif ONLY == 'castle':   # the castle on its crag
     build_castle()
 elif ONLY == 'solar':    # the solar power tower and a heliostat
@@ -5370,6 +5440,7 @@ if PREVIEW:
                        [_r(n, c, x, 0) for x in (-40, -20, 0, 20, 40) for n, c in (('ref_rack', (0.36, 0.25, 0.18, 1)), ('ref_pipes', (0.5, 0.5, 0.48, 1)))] + \
                        [_r('ref_heater', (0.55, 0.52, 0.48, 1), -24, -26), _r('ref_flare', (0.6, 0.6, 0.58, 1), -128, -36), _r('ref_flare_bands', (0.7, 0.12, 0.1, 1), -128, -36)]
     SETS['skijump'] = [('sj_inrun', (0.85, 0.86, 0.88, 1), Matrix.Translation((0, 70, 0))), ('sj_dark', (0.1, 0.1, 0.1, 1), Matrix.Translation((0, 70, 0))), ('sj_judges', (0.7, 0.68, 0.64, 1), Matrix.Translation((30, 0, 120))), ('sj_judges_dark', (0.1, 0.1, 0.1, 1), Matrix.Translation((30, 0, 120)))]
+    SETS['oilrig'] = [('or_jacket', (0.8, 0.62, 0.12, 1), None), ('or_steel', (0.55, 0.56, 0.56, 1), None), ('or_white', (0.88, 0.88, 0.86, 1), None), ('or_orange', (0.95, 0.4, 0.05, 1), None), ('or_heli', (0.18, 0.32, 0.2, 1), None), ('or_dark', (0.08, 0.08, 0.08, 1), None)]
     SETS['castle'] = [('ca_stone', (0.62, 0.58, 0.52, 1), None), ('ca_roof', (0.42, 0.2, 0.14, 1), None), ('ca_dark', (0.08, 0.08, 0.08, 1), None), ('ca_base', (0.5, 0.47, 0.42, 1), None)]
     SETS['solar'] = [('cs_tower', (0.78, 0.76, 0.72, 1), None), ('cs_receiver', (0.9, 0.85, 0.7, 1), None), ('cs_dark', (0.1, 0.1, 0.1, 1), None)] + \
                     [('cs_heliostat', (0.5, 0.5, 0.5, 1), Matrix.Translation((x, 0, 30.0))) for x in (-12.0, 0.0, 12.0)]

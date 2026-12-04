@@ -2,7 +2,7 @@
 import { Renderer, startShaders, shadersSettled, fxBase, timePrograms, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK, PAD_KIND, QUALITY, withRelief, titlePreset, renderSize, deviceClass, resScale } from './renderer.js';
 import { Effects, LEAF, LEAF_COLS } from './particles.js';
 import { streamMeshes } from '/fieldkit/assets/meshes.js';
-import { RELOAD_KEYS, ShapeWriter, takePennants, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR, writePlane, PLANE, writeCarrier, writeCarrierJet, writeDam, writePlant, writeRefinery, writeRocket, writeWreck, writeTurbine, writeTelescope, writeFreighter, writeAirship, writeViaduct, writeTrain, writePortYard, writePortCranes, writeSkijump, writeSolarTower, writeSolarField, writeCastle, writeParaglider } from './models.js';
+import { RELOAD_KEYS, ShapeWriter, takePennants, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR, writePlane, PLANE, writeCarrier, writeCarrierJet, writeDam, writePlant, writeRefinery, writeRocket, writeWreck, writeTurbine, writeTelescope, writeFreighter, writeAirship, writeViaduct, writeTrain, writePortYard, writePortCranes, writeSkijump, writeSolarTower, writeSolarField, writeCastle, writeParaglider, writeOilrig } from './models.js';
 import { loadCharacters, Rig, animate, armIK, footIK, writePalette, bonePos, boneMat, WHEEL_GRIP, FP_GRIP } from './characters.js';
 import { faceOf, faceCfg, lookFrame, faceEvent } from './faces.js';
 import { Audio } from './audio.js';
@@ -58,6 +58,7 @@ import { solarSite, SOLAR } from '/shared/solar.js';
 import { castleSite, CASTLE } from '/shared/castle.js';
 import { gliderFlights, gliderAt } from '/shared/paragliders.js';
 import { plumeSites } from '/shared/plumes.js';
+import { oilrigSite } from '/shared/oilrig.js';
 import { decodeMap } from '/shared/mapfile.js';
 import { CpuDetail, soldierPoseDue } from './detail.js';
 import { gpuStepsFor, uselessSteps } from './quality-steps.js';
@@ -2097,6 +2098,7 @@ function initWorld(level, file = null) {
   if (refinery.Q && map.skirt) map.skirt.trees = map.skirt.trees.filter((t) => !refineryCovers(refinery.Q, t.x, t.z));
   if (map.wreck) map.bushes = map.bushes.filter((b) => !wreckCovers(map.wreck, b.x, b.z, 1.5));   // (the crashed airliner flattened the bushes it came down on)
   port.Q = portSite(map);   // the archipelago's container port (shared/port.js)
+  oilrig.Q = oilrigSite(map); oilrig.acc = 0;   // the archipelago's offshore oil platform (shared/oilrig.js), behind the other HQ
   rail.Q = railwaySite(map);   // the viaduct past the skirt and its train (shared/railway.js)
   if (rail.Q && map.skirt) map.skirt.trees = map.skirt.trees.filter((t) => Math.abs(t.x - rail.Q.x) > 6);
   horizon.list = plumeSites(map).map((p) => ({ ...p, acc: 0, fire: 0, warm: -1 }));   // the fires burning out past the skirt (shared/plumes.js), their smoke on the horizon
@@ -2999,6 +3001,24 @@ function drawSkijump(eye) {
   if (d > 1700) return;
   const w = writerFor(mx, Q.y - 30, mz, 140);
   if (w) writeSkijump(w, Q, d < 350 ? 0 : d < 800 ? 1 : 2, renderer.E.night > 0.35);
+}
+// The archipelago's offshore oil platform (shared/oilrig.js): its flare burning at the boom's tip, leaning off downwind
+// (fx.flare, as the refinery's), lamps and lit windows at night
+const oilrig = { Q: null, acc: 0 };
+function drawOilrig(eye, dt) {
+  const Q = oilrig.Q;
+  if (!Q || window.BF?.oilrig === false) return;
+  const d = Math.hypot(Q.x - eye[0], Q.z - eye[2]);
+  if (d > 1800) return;
+  const flick = 0.5 + 0.5 * Math.sin(G.time * 11.7) * Math.sin(G.time * 6.9 + 0.4);
+  const w = writerFor(Q.x, 35, Q.z, 80);
+  if (w) writeOilrig(w, Q, d < 350 ? 0 : d < 800 ? 1 : 2, renderer.E.night > 0.35, (G.time % 1.6) < 0.5, flick);
+  if (d < 1500 && !G.benchFreeze) {   // (the flame stands high over the sea: seen from far)
+    oilrig.acc += dt * 26;
+    const n = Math.floor(oilrig.acc); oilrig.acc -= n;
+    const ws = G.env.windSpeed || 0, f = Q.flare;
+    if (n) fx.flare(f[0], f[1], f[2], Math.cos(G.env.windDir) * ws, Math.sin(G.env.windDir) * ws, n);
+  }
 }
 // Smoke on the horizon (shared/plumes.js): each fire's dark column welling up and leaning off downwind, its glow at the
 // foot. Fed whether it's in view or not (it stands hundreds of metres tall: seen from anywhere), not while benchmarking
@@ -4634,6 +4654,7 @@ function frameBody(now) {
   drawCastle(eye);
   drawGliders(eye);
   drawPlumes(eye, dt);
+  drawOilrig(eye, dt);
   const others = [];
   for (const p of G.remote.values()) {
     if (p.id === G.myId) continue;
@@ -7418,6 +7439,8 @@ window.BF = { get governor() { return gov; }, rigs: charRigs, killcam: { ring: k
   // railway: false hides the viaduct and its train; trainT = s draws the train as at that moment; railwayAt()
   // port: false hides the archipelago's container port; portT = s works its cranes as at that moment; portAt()
   // skijump: false hides the alpine winter maps' ski jump; skijumpAt()
+  // oilrig: false hides the archipelago's offshore oil platform; oilrigAt()
+  oilrigAt() { const Q = oilrig.Q; if (!Q) return 'no oil platform on this map'; const e = G.camEye || [0, 0, 0]; return { x: Q.x, z: Q.z, flare: Q.flare.map(Math.round), dist: Math.round(Math.hypot(Q.x - e[0], Q.z - e[2])) }; },
   // plumes: false stops the fires' smoke on the horizon; plumesAt()
   plumesAt() { const e = G.camEye || [0, 0, 0]; return horizon.list.length ? horizon.list.map((p) => ({ x: Math.round(p.x), y: Math.round(p.y), z: Math.round(p.z), k: +p.k.toFixed(2), dist: Math.round(Math.hypot(p.x - e[0], p.z - e[2])) })) : 'no plumes on this map'; },
   // gliders: false hides the alpine summer maps' paragliders; glidersT = s flies them as at that moment; glidersAt()

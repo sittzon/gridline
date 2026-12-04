@@ -755,5 +755,26 @@
    "ca_stone_l1",
    "ca_stone_l2"
   ]
+ },
+ "build_oilrig": {
+  "secs": 3,
+  "meshes": [
+   "or_dark",
+   "or_dark_l1",
+   "or_dark_l2",
+   "or_heli",
+   "or_jacket",
+   "or_jacket_l1",
+   "or_jacket_l2",
+   "or_orange",
+   "or_orange_l1",
+   "or_orange_l2",
+   "or_steel",
+   "or_steel_l1",
+   "or_steel_l2",
+   "or_white",
+   "or_white_l1",
+   "or_white_l2"
+  ]
  }
 }
