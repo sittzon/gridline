@@ -1,7 +1,10 @@
 node_modules
 .git
 test
-*.md
+**/test
+**/*.md
+.claude
+.env.*
 screenshots
 .admin-token
 maps/*.glproject
