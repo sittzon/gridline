@@ -132,7 +132,46 @@ async function pickMap(level) {
     else console.warn('model lab: map', r.error);
   } finally { mapBusy = false; drawBar(); }
 }
-S.assets = assets; S.notes = notes; S.resolved = resolved || {};   // (resolved: notes marked fixed, notes.js)
+// motion capture (tools/mocap): every take in 3D is an animation here, put on the rig in the page when picked
+// (retarget.js, once per class: their skeletons differ) and played as any clip; `in place` keeps the hips over the spot
+let mocapAssets = [];
+async function loadMocap() {
+  try {
+    const r = await (await fetch('/lab/api/mocap', { cache: 'no-store' })).json();
+    mocapAssets = r.takes.map((t) => {
+      const stamp = t.take.replace(/^take-|\.3d\.json$/g, ''), when = stamp.replace(/^(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)$/, '$1-$2-$3 $4:$5:$6');
+      const old = mocapAssets.find((m) => m.mocap === t.take);
+      return old || { id: `clip:mocap-${stamp}`, kind: 'clip', name: `mocap-${stamp}`, label: `Mocap ${when}`, frames: t.frames, fps: t.fps, secs: Math.round((t.frames / t.fps) * 100) / 100,
+        loop: false, speed: null, peakStepDeg: '–', findings: [], worst: '', mocap: t.take, cams: t.cams };
+    });
+  } catch (e) { console.warn('model lab: mocap takes', e?.message || e); }
+}
+await loadMocap();
+const withMocap = (list) => [...list.filter((a) => !a.mocap), ...mocapAssets];
+async function installMocap(a, inPlace = S.mocapInPlace) {
+  if (a.installed === inPlace && BF.chars?.CHARS?.clips[a.name]) return;
+  while (!BF.chars?.CHARS) await new Promise((r) => setTimeout(r, 200));
+  const [{ retarget }, solved] = await Promise.all([import('/lab/mocap/retarget.js'), fetch(`/lab/api/mocap?take=${encodeURIComponent(a.mocap)}`, { cache: 'no-store' }).then((r) => r.json())]);
+  const CH = BF.chars.CHARS;
+  let shared = null;
+  for (const def of Object.values(CH.classes)) {
+    const c = retarget(def, solved, { name: a.name, inPlace });
+    shared ||= c;
+    if (def.clips && def.clips !== CH.clips) def.clips[a.name] = c;   // (a class with tracks of its own has its own table)
+  }
+  CH.clips[a.name] = shared;
+  // the largest turn of any bone between two frames (as checks.js counts it for the built clips)
+  let peak = 0;
+  const d = shared.data, nb = CH.nb;
+  for (let f = 0; f + 1 < shared.frames; f++) for (let b = 0; b < nb; b++) {
+    const p = (f * nb + b) * 7 + 3, q = p + nb * 7, dt = Math.abs(d[p] * d[q] + d[p + 1] * d[q + 1] + d[p + 2] * d[q + 2] + d[p + 3] * d[q + 3]);
+    peak = max(peak, 2 * Math.acos(min(1, dt)));
+  }
+  Object.assign(a, { installed: inPlace, peakStepDeg: round((peak * 1800) / PI) / 10, legScale: shared.legScale });
+}
+S.mocapInPlace = false;
+addEventListener('focus', async () => { const n = mocapAssets.length; await loadMocap(); if (mocapAssets.length !== n) { S.assets = withMocap(S.assets); drawTabs(); drawList(); } });   // (a take recorded meanwhile)
+S.assets = withMocap(assets); S.notes = notes; S.resolved = resolved || {};   // (resolved: notes marked fixed, notes.js)
 loading.remove();
 
 // the stage: a level spot of open ground near the first HQ, with nothing built within ~22 m (the camera orbits it)
@@ -522,6 +561,12 @@ R.skip = R.skip || {};
 const panel = el('div', { id: 'ml-panel' }, document.body);
 const view = el('div', { id: 'ml-view' }, document.body);
 const card = el('div', { id: 'ml-card' }, document.body);
+card.addEventListener('change', (e) => {   // (a mocap take's `in place`: put on the rig again)
+  if (e.target.id !== 'mcInPlace') return;
+  S.mocapInPlace = e.target.checked;
+  const a = asset();
+  if (a?.mocap) installMocap(a).then(drawCard);
+});
 const bar = el('div', { id: 'ml-bar' }, document.body);
 const labels = el('div', { id: 'ml-labels' }, document.body);
 
@@ -567,10 +612,15 @@ function pick(id) {
 // ---------------- the card: numbers, findings, feedback
 function drawCard() {
   const a = asset(); if (!a) { card.hidden = true; return; } card.hidden = false;
+  if (a.mocap && a.installed !== S.mocapInPlace && !a.installing) {   // a mocap take: put on the rig first (then drawn again)
+    a.installing = true;
+    installMocap(a).then(() => { if (S.id === a.id) drawCard(); }).catch((e) => console.warn('model lab: mocap', e)).finally(() => { a.installing = false; });
+  }
   const n = S.notes[a.id] || { rating: null, tags: [], text: '', shots: [] };
   let nums = '';
   if (a.kind === 'char') nums = table([['', 'lod0', 'lod1', 'lod2'], ['triangles', ...a.tris.map(fmt)], ['vertices', ...a.lods.map((l) => fmt(l.verts))], ['vs lod0', '', ...a.tris.slice(1).map((t) => pct(t / a.tris[0]))]]) + `<p class="dim">${a.bones} bones · ${a.height} m</p>`;
-  else if (a.kind === 'clip') nums = `<p>${a.frames} frames at ${a.fps} fps · ${a.secs} s${a.loop ? ' · loops' : ''}${a.speed ? ` · ${a.speed} m/s` : ''} · largest step ${a.peakStepDeg}°</p>`;
+  else if (a.kind === 'clip') nums = `<p>${a.frames} frames at ${a.fps} fps · ${a.secs} s${a.loop ? ' · loops' : ''}${a.speed ? ` · ${a.speed} m/s` : ''} · largest step ${a.peakStepDeg}°</p>` +
+    (a.mocap ? `<p class="dim">Motion capture: ${esc(a.mocap)}, ${a.cams} cameras${a.legScale ? ` · legs scaled ×${a.legScale.toFixed(2)} to the rig's` : ' · putting it on the rig…'}</p><p><label><input type="checkbox" id="mcInPlace"${S.mocapInPlace ? ' checked' : ''}> in place (the hips kept over the spot)</label></p>` : '');
   else {
     nums = table([['', 'full', '_l1', '_l2'], ['triangles', ...a.tris.map(fmt)], ['vs full', '', ...a.tris.slice(1).map((t) => pct(t / a.tris[0]))]]);
     if (a.parts.length > 1) nums += `<details><summary>${a.parts.length} meshes</summary>${table([['mesh', 'full', '_l1', '_l2'], ...a.parts.map((p) => [p.name, ...p.tris.map((t) => (t == null ? '–' : fmt(t)))])])}</details>`;
@@ -887,7 +937,7 @@ async function swapMeshes(names) {
   for (const n of want) { const m = man.meshes[n], bin = bins[m.p ?? 0]; meshes[n] = { verts: new Float32Array(bin, m.vo, m.vc * 7), idx: new Uint16Array(bin, m.io, m.ic), min: m.min, max: m.max }; }
   await BF.installMeshes(meshes);
   const c = await (await fetch('/lab/api/catalogue', { cache: 'no-store' })).json();
-  S.assets = c.assets; drawTabs(); drawList(); drawCard();
+  S.assets = withMocap(c.assets); drawTabs(); drawList(); drawCard();
   const bases = [...new Set(want.map((n) => n.replace(/_l[12]$/, '')))];
   toast.textContent = `rebuilt: ${bases.slice(0, 6).join(', ')}${bases.length > 6 ? ` and ${bases.length - 6} more` : ''}`; toast.hidden = false;
   clearTimeout(toastT); toastT = setTimeout(() => { toast.hidden = true; }, 4000);

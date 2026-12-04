@@ -121,9 +121,11 @@ export function viewsOf(data, cams, i, j, minVis = 0.5) {
   return v;
 }
 
-// median pixel error of triangulating a sample of the take with these cameras (how good a guess they are)
+// how good a guess these cameras are: a sample of the take triangulated with them, each camera's median pixel error
+// against its keypoints, and the worst camera's (over all cameras at once one camera badly placed among three hid in
+// the median)
 function scoreCams(data, cams, step = 7) {
-  const e = [];
+  const per = cams.map(() => []);
   let behind = 0, tried = 0;
   for (let i = 0; i < data.times.length; i += step) {
     for (const j of BODY) {
@@ -132,10 +134,11 @@ function scoreCams(data, cams, step = 7) {
       tried++;
       const r = triangulate(v, { refine: 2, reject: false });
       if (!r) { behind++; continue; }
-      e.push(r.err);
+      for (const o of v) { const p = project(o.c, r.X); per[cams.indexOf(o.c)].push(Math.hypot(p[0] - o.u, p[1] - o.v)); }
     }
   }
-  return tried && behind < tried * 0.2 ? median(e) : Infinity;
+  if (!tried || behind >= tried * 0.2 || per.some((e) => e.length < 10)) return Infinity;
+  return Math.max(...per.map(median));
 }
 
 const camOf = (c, R, t, f) => ({ id: c.id, name: c.name, w: c.w, h: c.h, cx: c.w / 2, cy: c.h / 2, f, R, t });
@@ -486,10 +489,13 @@ export function calibrate(take, { height = 1.75, maxFrames = 240, seed = 7, log 
       if (!best || sc < best.score) best = { cams, score: sc, how: `world landmarks (axes ${sg.map((x) => (x > 0 ? '+' : '-')).join('')})` };
     }
     if (!best || !(best.score < 40)) {
-      const r = (() => { let s = seed; return () => ((s = (s * 16807) % 2147483647) / 2147483647); })();
-      const cams = initEssential(data, ref, f0, r);
-      const sc = cams ? scoreCams(data, cams) : Infinity;
-      if (cams && (!best || sc < best.score)) best = { cams, score: sc, how: 'essential matrix' };
+      // several random samplings (RANSAC), the best kept
+      for (let k = 0; k < 4 && !(best && best.score < 8); k++) {
+        const r = (() => { let s = seed + k * 7919; return () => ((s = (s * 16807) % 2147483647) / 2147483647); })();
+        const cams = initEssential(data, ref, f0, r);
+        const sc = cams ? scoreCams(data, cams) : Infinity;
+        if (cams && (!best || sc < best.score)) best = { cams, score: sc, how: 'essential matrix' };
+      }
     }
     if (!best || !isFinite(best.score)) return null;
     say(`from a ${(2 * Math.atan(Math.max(data.cams[0].w, data.cams[0].h) / 2 / f0) * 180 / Math.PI).toFixed(0)}° start: first guess from the ${best.how}, ${best.score.toFixed(1)} px median`);

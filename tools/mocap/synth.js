@@ -13,7 +13,8 @@ export function bodyAt(s, { height = 1.75, radius = 1.0, speed = 0.7 } = {}) {
   const psi = (TAU * s) / 1.1;
   const crouch = Math.max(0, Math.sin((TAU * s) / 9)) ** 4 * 0.25;   // a crouch every 9 s
   const bob = 0.02 * Math.cos(2 * psi) - crouch;
-  const at = (x, y, z) => add(add(add(c, scale(right, x * k)), [0, (y + bob / k) * k, 0]), scale(fwd, z * k));
+  // local x is the figure's own left (MediaPipe's _l landmarks are the person's left): the world's -right
+  const at = (x, y, z) => add(add(add(c, scale(right, -x * k)), [0, (y + bob / k) * k, 0]), scale(fwd, z * k));
   const P = new Array(33);
   // legs by two-bone IK to feet on the ground (the swing foot lifted), knees ahead: the hips' bob and crouch fold them
   const leg = (side, ph) => {

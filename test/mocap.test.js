@@ -160,3 +160,67 @@ test('mocap: the desk keeps a calibration and puts each take saved after it in 3
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+// ----- retargeting onto the game's skeleton (phase 2) -----
+import { readFileSync } from 'node:fs';
+import { retarget, characterSpace, rotOfQuat, quatOf, MAX_TURN } from '../tools/mocap/retarget.js';
+
+const CHAR = JSON.parse(readFileSync(new URL('../public/models/characters.json', import.meta.url), 'utf8'));
+// the rig posed by frame f of a clip: world matrices (column-major), as characters.js builds them
+function posed(def, clip, f) {
+  const nb = def.bones.length, W = [], d = clip.data;
+  const mul4 = (a, b) => { const o = new Float64Array(16); for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) o[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3]; return o; };
+  for (let i = 0; i < nb; i++) {
+    const o = (f * nb + i) * 7, R = rotOfQuat([d[o + 3], d[o + 4], d[o + 5], d[o + 6]]);
+    const B = Float64Array.from([R[0], R[3], R[6], 0, R[1], R[4], R[7], 0, R[2], R[5], R[8], 0, d[o], d[o + 1], d[o + 2], 1]), L = Float64Array.from(def.bones[i].local);
+    W[i] = mul4(def.bones[i].parent < 0 ? L : mul4(W[def.bones[i].parent], L), B);
+  }
+  return W;
+}
+const at = (W, def, n) => { const m = W[def.bones.findIndex((b) => b.name === n)]; return [m[12], m[13], m[14]]; };
+const synthSolved = (n = 240) => ({ rate: 30, frames: Array.from({ length: n }, (_, i) => ({ d: i * 33.3, joints: bodyAt(i / 30) })) });
+
+for (const cls of ['rifleman', 'medic', 'engineer_k']) {
+  test(`mocap: retargeting puts every limb along its landmarks - ${cls}`, () => {
+    const def = CHAR.classes[cls], solved = synthSolved(), clip = retarget(def, solved), J = characterSpace(solved);
+    assert.equal(clip.frames, 240);
+    assert.equal(clip.data.length, 240 * def.bones.length * 7);
+    const limbs = [['upperarm_l', 'lowerarm_l', 11, 13], ['lowerarm_l', 'hand_l', 13, 15], ['upperarm_r', 'lowerarm_r', 12, 14], ['lowerarm_r', 'hand_r', 14, 16],
+      ['thigh_l', 'calf_l', 23, 25], ['calf_l', 'foot_l', 25, 27], ['thigh_r', 'calf_r', 24, 26], ['calf_r', 'foot_r', 26, 28], ['thigh_r', 'thigh_l', 24, 23]];
+    let worst = 0;
+    for (let f = 0; f < clip.frames; f += 7) {
+      const W = posed(def, clip, f);
+      for (const [a, b, ja, jb] of limbs) {
+        const u = sub(at(W, def, b), at(W, def, a)), v = sub(J[f][jb], J[f][ja]);
+        worst = Math.max(worst, Math.acos(Math.min(1, dot(u, v) / (norm(u) * norm(v)))));
+      }
+      // the hips' middle on the performer's, scaled to the rig's legs
+      const hm = scale(add(J[f][23], J[f][24]), 0.5 * clip.legScale), rh = scale(add(at(W, def, 'thigh_l'), at(W, def, 'thigh_r')), 0.5);
+      assert.ok(norm(sub(hm, rh)) < 0.005, `frame ${f}: hips ${norm(sub(hm, rh))} m off`);
+    }
+    assert.ok(worst < 0.005, `a limb ${(worst * 180 / Math.PI).toFixed(2)}° off its landmarks`);
+    // facing the rig's forward (-z) at the start: left x up from the hips
+    const W0 = posed(def, clip, 0), lr = sub(at(W0, def, 'thigh_l'), at(W0, def, 'thigh_r'));
+    assert.ok(lr[0] < 0 && Math.abs(lr[0]) > Math.abs(lr[2]) * 0.3, 'the left hip on the rig\'s left (-x), the rig facing -z');
+  });
+}
+
+test('mocap: retargeting holds a bone when its landmark is missing, and rides out a glitch frame', () => {
+  const def = CHAR.classes.rifleman, solved = synthSolved(120);
+  for (const [i, f] of solved.frames.entries()) {
+    for (const j of [27, 28, 29, 30, 31, 32]) f.joints[j] = null;   // the feet never seen
+    if (i % 3 === 0) f.joints[25] = null;   // a knee now and then
+    if (i === 60) [f.joints[7], f.joints[8]] = [f.joints[8], f.joints[7]];   // the ears swapped for a frame
+  }
+  const clip = retarget(def, solved);
+  assert.ok(!clip.data.some(Number.isNaN));
+  const nb = def.bones.length, hi = def.bones.findIndex((b) => b.name === 'head');
+  // no bone turns past the limit in the world between frames (here the head through the swapped ears)
+  const q = (W) => { const m = W[hi], s = Math.hypot(m[0], m[1], m[2]); return quatOf([m[0] / s, m[4] / s, m[8] / s, m[1] / s, m[5] / s, m[9] / s, m[2] / s, m[6] / s, m[10] / s]); };
+  const a = q(posed(def, clip, 59)), b = q(posed(def, clip, 60));
+  assert.ok(2 * Math.acos(Math.min(1, Math.abs(a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3]))) <= MAX_TURN + 1e-6);
+  // a frame without the knee: the thigh as it was relative to the pelvis the frame before
+  const ti = def.bones.findIndex((b) => b.name === 'thigh_l') * 7;
+  assert.deepEqual([...clip.data.slice(3 * nb * 7 + ti + 3, 3 * nb * 7 + ti + 7)], [...clip.data.slice(2 * nb * 7 + ti + 3, 2 * nb * 7 + ti + 7)]);
+  void nb;
+});

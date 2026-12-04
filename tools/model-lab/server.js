@@ -12,7 +12,7 @@
 import http from 'node:http';
 import { readFileSync, existsSync, statSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { readFile, writeFile, mkdir } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createStaticHost } from '../../fieldkit/server/static.js';
@@ -30,7 +30,9 @@ import { runChecks } from './checks.js';
 import { readModels } from '../blender/model-packs.js';
 import { measureAsset } from './measure.js';
 
+const MOCAP_FILES = new Set(['retarget.js', 'linalg.js']), MOCAP_TAKE = /^take-\d{8}-\d{6}\.3d\.json$/;
 const ROOT = fileURLToPath(new URL('../..', import.meta.url)), HERE = fileURLToPath(new URL('.', import.meta.url)), OUT = NOTES_OUT;   // (notes.js: out/, or MODEL_LAB_OUT)
+const MOCAP_TAKES = process.env.MOCAP_TAKES || join(ROOT, 'tools/mocap/out/takes');   // (the motion capture's takes, played on the rig)
 const PAGE = new Map([['lab.js', 'text/javascript; charset=utf-8'], ['parts.js', 'text/javascript; charset=utf-8'], ['lab.css', 'text/css; charset=utf-8']]);
 const HEADERS = { 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY' };
 const ID = /^[a-z]+:[\w-]{1,80}$/, SHOT_MAX = 12 << 20, NOTE_MAX = 64 << 10;
@@ -100,6 +102,22 @@ export async function createLab({ port = 8094, level = 'map:opus-crossing', log 
     if (req.method === 'POST' && req.headers.origin !== origins[0] && req.headers.origin !== origins[1]) { res.writeHead(403, HEADERS); return res.end(); }
     if (name === 'catalogue' && req.method === 'GET') return sendJson(res, 200, { ok: true, assets: catalogue(), notes: await readJson(join(OUT, 'notes.json'), {}), resolved: readResolved() }, HEADERS);
     if (name === 'maps' && req.method === 'GET') return sendJson(res, 200, mapList(), HEADERS);
+    // the motion capture's takes in 3D (tools/mocap/out/takes/*.3d.json), to play on the rig: the list, and one
+    if (name === 'mocap' && req.method === 'GET') {
+      const take = url.searchParams.get('take');
+      if (take) {
+        if (!MOCAP_TAKE.test(take)) return sendJson(res, 400, { ok: false, error: 'bad take' }, HEADERS);
+        res.writeHead(200, { ...HEADERS, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+        return res.end(await readFile(join(MOCAP_TAKES, take)));
+      }
+      let names = [];
+      try { names = (await readdir(MOCAP_TAKES)).filter((n) => MOCAP_TAKE.test(n)).sort().reverse(); } catch { /* no takes yet */ }
+      const takes = [];
+      for (const n of names) {
+        try { const t = JSON.parse(await readFile(join(MOCAP_TAKES, n), 'utf8')); takes.push({ take: n, frames: t.frames.length, fps: t.rate, cams: t.cams.length }); } catch { /* not readable: left out */ }
+      }
+      return sendJson(res, 200, { ok: true, takes }, HEADERS);
+    }
     if (name === 'measure' && req.method === 'GET') {   // ?asset=<id>: measure.js's pieces and findings, kept while its meshes are the same
       const a = catalogue().find((x) => x.id === url.searchParams.get('asset'));
       if (!a?.meshes) return sendJson(res, 404, { ok: false, error: 'no such model asset' }, HEADERS);
@@ -178,6 +196,12 @@ export async function createLab({ port = 8094, level = 'map:opus-crossing', log 
         if (!/^[\w.-]+\.png$/.test(f) || !existsSync(join(OUT, 'shots', f))) { res.writeHead(404, HEADERS); return res.end(); }
         res.writeHead(200, { ...HEADERS, 'Content-Type': 'image/png', 'Cache-Control': 'no-store' });
         return res.end(readFileSync(join(OUT, 'shots', f)));
+      }
+      if (path.startsWith('/lab/mocap/')) {   // the motion capture's retargeting, run in the page (tools/mocap)
+        const f = path.slice(11);
+        if (!MOCAP_FILES.has(f)) { res.writeHead(404, HEADERS); return res.end(); }
+        res.writeHead(200, { ...HEADERS, 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' });
+        return res.end(readFileSync(join(ROOT, 'tools/mocap', f)));
       }
       if (path.startsWith('/lab/')) {
         const name = path.slice(5);
