@@ -10,6 +10,7 @@ import { PORT, spreaderAt } from '/shared/port.js';
 import { SKIJUMP } from '/shared/skijump.js';
 import { SOLAR, heliostatNormal } from '/shared/solar.js';
 import { CASTLE } from '/shared/castle.js';
+import { EXCAVATOR } from '/shared/excavator.js';
 import { BOX_STRIDE, MAT, SHAPE, MESH } from './renderer.js';
 import { rifleMagazineDrop, PRIMARIES, WEAPONS, primaryWith } from '/shared/constants.js';
 import { mat4 } from '/fieldkit/core/math.js';
@@ -1926,6 +1927,29 @@ export function writeAirship(w, o, lod, spin, lamps) {
   }
 }
 
+// The desert maps' bucket-wheel excavator (shared/excavator.js; build_excavator in build_models.py): its crawlers still,
+// its body slewed by pose.slew off its mid swing, the wheel turned by pose.wheel about its axle; floodlights along the
+// boom and a beacon on the mast at night. -> [x, y, z]: where the wheel bites (for its dust)
+const BX_YELLOW = [0.8, 0.55, 0.12], BX_DARK = [0.09, 0.09, 0.09], BX_WHEEL = [0.42, 0.28, 0.18], BX_FLOOD = [3.0, 2.8, 2.2], bxBite = [0, 0, 0];
+export function writeExcavator(w, Q, lod, pose, night, blink) {
+  LODK = lod; FAR = lod >= 2;
+  if (MESH.bx_body === undefined) return null;
+  mat4.compose(dM, Q.x, Q.y, Q.z, Q.yaw, 0, 0, 1, 1, 1);
+  w.box(dM, 0, 0, 0, 1, 1, 1, BX_YELLOW, MAT.PAINT, lm('bx_base'), 0, 0, 0.55);
+  w.box(dM, 0, 0, 0, 1, 1, 1, BX_DARK, MAT.METAL, lm('bx_tracks'));
+  mat4.compose(rfM, Q.x, Q.y, Q.z, Q.yaw + pose.slew, 0, 0, 1, 1, 1);
+  w.box(rfM, 0, 0, 0, 1, 1, 1, BX_YELLOW, MAT.PAINT, lm('bx_body'), 0, 0, 0.5);
+  if (!FAR) w.box(rfM, 0, 0, 0, 1, 1, 1, BX_DARK, MAT.METAL, MESH.bx_body_dark);
+  const [hx, hy, hz] = EXCAVATOR.wheel;
+  mat4.multiply(cM, rfM, mat4.compose(vRoot, hx, hy, hz, 0, pose.wheel, 0, 1, 1, 1));
+  w.box(cM, 0, 0, 0, 1, 1, 1, BX_WHEEL, MAT.PAINT, lm('bx_wheel'), 0, 0, 0.75);
+  if (night) for (const z of [-20, -40, -54]) w.box(rfM, 0, 16.8, z, 1.0, 0.6, 1.0, BX_FLOOD, MAT.EMISSIVE, BOX);
+  if (blink) w.box(rfM, 0, 49.6, 2, 0.7, 0.7, 0.7, PL_LAMP, MAT.EMISSIVE, SPH);
+  // where the wheel bites: its lowest point, a little ahead of the hub
+  const lx = hx, ly = hy - 9.5, lz = hz - 3;
+  bxBite[0] = rfM[0] * lx + rfM[4] * ly + rfM[8] * lz + rfM[12]; bxBite[1] = rfM[1] * lx + rfM[5] * ly + rfM[9] * lz + rfM[13]; bxBite[2] = rfM[2] * lx + rfM[6] * ly + rfM[10] * lz + rfM[14];
+  return bxBite;
+}
 // The archipelago's offshore oil platform (shared/oilrig.js; build_oilrig in build_models.py): its windows lit at night,
 // a red lamp blinking on the derrick and on the boom, floodlights at the decks' corners, the flare's white-hot core at
 // the boom's tip (the flame and smoke are particles: main.js drawOilrig)

@@ -776,5 +776,23 @@
    "or_white_l1",
    "or_white_l2"
   ]
+ },
+ "build_excavator": {
+  "secs": 3,
+  "meshes": [
+   "bx_base",
+   "bx_base_l1",
+   "bx_base_l2",
+   "bx_body",
+   "bx_body_dark",
+   "bx_body_l1",
+   "bx_body_l2",
+   "bx_tracks",
+   "bx_tracks_l1",
+   "bx_tracks_l2",
+   "bx_wheel",
+   "bx_wheel_l1",
+   "bx_wheel_l2"
+  ]
  }
 }

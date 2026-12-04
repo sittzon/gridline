@@ -284,7 +284,7 @@ def bake_ao(verts, idx, dist, strength):
 LOD_PREFIX = ('jeep', 'tank', 'heli', 'boat', 'tyre', 'hub', 'rifle', 'launcher', 'mag', 'gun_', 'att_',
               'fort_', 'derrick', 'oil_tank', 'pumpjack', 'pipe_', 'radar', 'radome',
               'gondola', 'cable_',   # (the cable cars: a cabin ~3k triangles, a pylon's sheaves and crosshead ~1k, drawn to 600 m)
-              'apc', 'aa', 'theli', 'emp_', 'plane', 'carrier', 'dam_', 'plant_', 'ref_', 'lp_', 'lr_', 'aw_', 'wt_', 'rt_', 'fw_', 'as_', 'vd_', 'tr_', 'pt_', 'sj_', 'cs_', 'ca_', 'or_')   # (the transport plane, the carrier, the dam, the power station, the refinery; the IFV, the mobile AA gun's turret, the transport helicopter, the emplacements)
+              'apc', 'aa', 'theli', 'emp_', 'plane', 'carrier', 'dam_', 'plant_', 'ref_', 'lp_', 'lr_', 'aw_', 'wt_', 'rt_', 'fw_', 'as_', 'vd_', 'tr_', 'pt_', 'sj_', 'cs_', 'ca_', 'or_', 'bx_')   # (the transport plane, the carrier, the dam, the power station, the refinery; the IFV, the mobile AA gun's turret, the transport helicopter, the emplacements)
 LOD_RATIO = (0.3, 0.07)
 # props too ('wire' builds its own levels; the renderer picks a prop's level by its size on screen, PROP_LOD_PX): seen from an HQ or a hilltop,
 # 100-140k of a frame's ~185k prop triangles were wire coils, rubble, wrecks, rocks and crates over 120 m off
@@ -4695,6 +4695,66 @@ def build_skijump():
     JD = [box((3.52, 13.6, 0), (0.06, 2.2, 6.4), 0.0)]                             # the judges' glazing toward the hill
     part('sj_inrun', *I); part('sj_judges', *J); part('sj_dark', *D); part('sj_judges_dark', *JD)
 
+def build_excavator():
+    """A bucket-wheel excavator (shared/excavator.js EXCAVATOR), its origin on the ground in the undercarriage's middle.
+    bx_base: the crawler frame and turntable (y 0-8); bx_tracks (dark): its three crawlers. bx_body: the superstructure
+    on the turntable (slewing about y): the machinery house, the A-frame mast, the wheel boom (a lattice girder out to
+    -Z, its tip over the wheel's hub at EXCAVATOR.wheel = (0, 14, -62)), the counterweight boom back to +Z and the
+    discharge conveyor's boom; bx_body_dark: the cab's and house's windows, the stays from the mast's top to the booms'
+    ends, the conveyor's belt. bx_wheel: the bucket wheel about its hub (origin), its axle along X: rim, spokes and
+    fourteen buckets round it."""
+    B, T, BD, BK, WH = [], [], [], [], []
+    B.append(cyl((0, 2.5, 0), (0, 6.0, 0), 9.0, 8.0, 24))                         # the crawler frame
+    B.append(cyl((0, 6.0, 0), (0, 8.0, 0), 7.0, None, 24))                        # the turntable
+    for a in (0.0, 2.094, 4.189):                                                 # three crawler units round it
+        c, sn = math.cos(a), math.sin(a)
+        T.append(at(box((0, 0, 0), (7.0, 4.5, 15.0), 0.6), Matrix.Translation((c * 9.0, 2.25, sn * 9.0)) @ Matrix.Rotation(-a, 4, 'Y')))
+    def girder(p0, p1, w, h, n, r=0.6, rd=0.28):                                 # a lattice girder from p0 to p1, w wide, h deep
+        out = []
+        for sx in (-1, 1):
+            for sy in (0, 1):
+                out.append(cyl((p0[0] + sx * w, p0[1] + sy * h, p0[2]), (p1[0] + sx * w, p1[1] + sy * h, p1[2]), r, None, 6))
+        for k in range(n):
+            t0, t1 = k / n, (k + 1) / n
+            L = lambda t, sx, sy: (p0[0] + (p1[0] - p0[0]) * t + sx * w, p0[1] + (p1[1] - p0[1]) * t + sy * h, p0[2] + (p1[2] - p0[2]) * t)
+            for sx in (-1, 1): out.append(cyl(L(t0, sx, 0), L(t1, sx, 1), rd, None, 4))
+            out.append(cyl(L(t1, -1, 0), L(t1, 1, 0), rd, None, 4)); out.append(cyl(L(t1, -1, 1), L(t1, 1, 1), rd, None, 4))
+            out.append(cyl(L(t0, -1, 1), L(t1, 1, 1), rd, None, 4))
+        return out
+    BD.append(box((0, 13.0, 4.0), (16.0, 10.0, 16.0), 0.2))                       # the machinery house
+    BD.append(box((0, 18.6, 4.0), (16.6, 0.6, 16.6), 0.0))
+    BD.append(box((0, 15.0, -6.0), (4.0, 3.0, 4.0), 0.1))                         # the operator's cab at the boom's root
+    BD += girder((0, 12.0, -4.0), (0, 13.5, -55.0), 2.2, 3.0, 10)                  # the wheel boom
+    BD.append(box((0, 14.0, -57.0), (5.0, 4.0, 5.0), 0.2))                        # its head, carrying the wheel's axle
+    BD.append(cyl((-3.2, 14.0, -62.0), (3.2, 14.0, -62.0), 0.9, None, 12))        # the axle and gearbox
+    BD += girder((0, 18.0, 10.0), (0, 22.0, 38.0), 2.0, 2.6, 6)                    # the counterweight boom
+    BD.append(box((0, 22.0, 41.0), (10.0, 8.0, 8.0), 0.3))                        # the counterweight
+    BD += girder((5.0, 9.0, 8.0), (18.0, 18.0, 50.0), 1.4, 1.8, 8, 0.45, 0.2)     # the discharge conveyor's boom
+    BD.append(box((18.5, 19.0, 52.0), (4.0, 3.0, 5.0), 0.2))                      # its discharge head
+    for sx in (-1, 1): BD.append(cyl((sx * 6.0, 18.0, 8.0), (0, 48.0, 2.0), 0.7, 0.5, 8))   # the A-frame mast
+    BD.append(cyl((0, 18.0, 12.0), (0, 48.0, 2.0), 0.6, 0.45, 8))
+    BD.append(box((0, 48.5, 2.0), (3.0, 1.6, 2.0), 0.1))
+    for sx in (-0.8, 0.8):                                                        # the stays from the mast's top to the booms' ends
+        BK.append(cyl((sx, 48.0, 2.0), (sx, 16.5, -54.0), 0.12, None, 4)); BK.append(cyl((sx, 48.0, 2.0), (sx, 24.0, 38.0), 0.12, None, 4))
+    BK.append(cyl((5.0, 10.0, 8.0), (18.0, 19.0, 50.0), 0.5, None, 6))            # the conveyor's belt (a dark band)
+    for x in (-5.0, -2.0, 1.0, 4.0): BK.append(box((x, 14.5, -4.02), (1.8, 1.4, 0.1), 0.0))
+    BK.append(box((0, 15.4, -8.02), (3.4, 1.4, 0.1), 0.0))
+    # the wheel: a rim in the YZ plane, spokes to the hub, buckets round it, its axle along X
+    R, N = 10.0, 28
+    for k in range(N):
+        a0, a1 = k / N * math.tau, (k + 1) / N * math.tau
+        for x in (-1.3, 1.3):
+            WH.append(cyl((x, math.cos(a0) * R, math.sin(a0) * R), (x, math.cos(a1) * R, math.sin(a1) * R), 0.6, None, 6))
+    for k in range(8):
+        a = k / 8 * math.tau
+        for x in (-1.3, 1.3): WH.append(cyl((x * 0.5, 0, 0), (x, math.cos(a) * R, math.sin(a) * R), 0.45, None, 6))
+    WH.append(cyl((-1.8, 0, 0), (1.8, 0, 0), 1.6, None, 14))
+    for k in range(14):
+        a = k / 14 * math.tau
+        WH.append(at(box((0, 0, 0), (3.0, 2.2, 1.8), 0.25), Matrix.Translation((0, math.cos(a) * (R + 0.9), math.sin(a) * (R + 0.9))) @ Matrix.Rotation(-a, 4, 'X')))
+    part('bx_base', *B); part('bx_tracks', *T); part('bx_body', *BD); part('bx_body_dark', *BK); part('bx_wheel', *WH)
+    AO['bx_body'] = (2.5, 0.3)
+
 def build_oilrig():
     """An offshore oil platform (shared/oilrig.js OILRIG): its origin at sea level in the jacket's middle, local -X out to
     sea (the flare boom), +X toward the map (the accommodation block and helideck). or_jacket (yellow): four battered
@@ -5237,7 +5297,7 @@ BUILDERS = [build_head, build_scarf, build_helmet, build_torso, build_vest, buil
             build_tank, build_wheels, build_jeep, build_heli, build_jeep_b, build_tank_b, build_heli_b,
             build_props, build_oilfield, build_radar, build_cablecar, build_station, build_fort, build_boat,
             build_signature_levels,
-            build_apc, build_apc_b, build_aa, build_aa_b, build_transport, build_transport_b, build_emplacements, build_plane, build_carrier, build_dam, build_plant, build_refinery, build_launchpad, build_airliner, build_turbines, build_telescope, build_freighter, build_airship, build_railway, build_port, build_skijump, build_solar, build_castle, build_oilrig]
+            build_apc, build_apc_b, build_aa, build_aa_b, build_transport, build_transport_b, build_emplacements, build_plane, build_carrier, build_dam, build_plant, build_refinery, build_launchpad, build_airliner, build_turbines, build_telescope, build_freighter, build_airship, build_railway, build_port, build_skijump, build_solar, build_castle, build_oilrig, build_excavator]
 BUILDERS_ARG = argv[argv.index('--builders') + 1] if '--builders' in argv else None
 KEEP = argv[argv.index('--keep') + 1] if '--keep' in argv else None
 INDEX = argv[argv.index('--index') + 1] if '--index' in argv else None
@@ -5296,6 +5356,8 @@ elif ONLY == 'refinery': # the refinery's columns, spheres, tanks, racks, heater
     build_refinery()
 elif ONLY == 'skijump':  # the ski jump's inrun and judges' tower
     build_skijump()
+elif ONLY == 'excavator': # the bucket-wheel excavator
+    build_excavator()
 elif ONLY == 'oilrig':   # the offshore oil platform
     build_oilrig()
 elif ONLY == 'castle':   # the castle on its crag
@@ -5440,6 +5502,7 @@ if PREVIEW:
                        [_r(n, c, x, 0) for x in (-40, -20, 0, 20, 40) for n, c in (('ref_rack', (0.36, 0.25, 0.18, 1)), ('ref_pipes', (0.5, 0.5, 0.48, 1)))] + \
                        [_r('ref_heater', (0.55, 0.52, 0.48, 1), -24, -26), _r('ref_flare', (0.6, 0.6, 0.58, 1), -128, -36), _r('ref_flare_bands', (0.7, 0.12, 0.1, 1), -128, -36)]
     SETS['skijump'] = [('sj_inrun', (0.85, 0.86, 0.88, 1), Matrix.Translation((0, 70, 0))), ('sj_dark', (0.1, 0.1, 0.1, 1), Matrix.Translation((0, 70, 0))), ('sj_judges', (0.7, 0.68, 0.64, 1), Matrix.Translation((30, 0, 120))), ('sj_judges_dark', (0.1, 0.1, 0.1, 1), Matrix.Translation((30, 0, 120)))]
+    SETS['excavator'] = [('bx_base', (0.82, 0.55, 0.12, 1), None), ('bx_tracks', (0.12, 0.12, 0.12, 1), None), ('bx_body', (0.82, 0.55, 0.12, 1), None), ('bx_body_dark', (0.1, 0.1, 0.1, 1), None), ('bx_wheel', (0.45, 0.3, 0.2, 1), Matrix.Translation((0, 14, -62)))]
     SETS['oilrig'] = [('or_jacket', (0.8, 0.62, 0.12, 1), None), ('or_steel', (0.55, 0.56, 0.56, 1), None), ('or_white', (0.88, 0.88, 0.86, 1), None), ('or_orange', (0.95, 0.4, 0.05, 1), None), ('or_heli', (0.18, 0.32, 0.2, 1), None), ('or_dark', (0.08, 0.08, 0.08, 1), None)]
     SETS['castle'] = [('ca_stone', (0.62, 0.58, 0.52, 1), None), ('ca_roof', (0.42, 0.2, 0.14, 1), None), ('ca_dark', (0.08, 0.08, 0.08, 1), None), ('ca_base', (0.5, 0.47, 0.42, 1), None)]
     SETS['solar'] = [('cs_tower', (0.78, 0.76, 0.72, 1), None), ('cs_receiver', (0.9, 0.85, 0.7, 1), None), ('cs_dark', (0.1, 0.1, 0.1, 1), None)] + \

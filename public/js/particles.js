@@ -376,6 +376,11 @@ export class Effects {
     const r = 20 * k;
     this.spawn({ x: x + rnd(-r, r), y: y + rnd(0, 4), z: z + rnd(-r, r), vy: rnd(3, 6), type: P_TYPE.SMOKE, add: 1, s0: rnd(8, 14) * k, s1: rnd(3, 6) * k, life: rnd(1.2, 2.2), c0: [3.2, 1.3, 0.25], c1: [1.1, 0.25, 0.04], a: 0.8, drag: 0.4, fadeIn: 0.15 });
   }
+  // sand and dust thrown up where a bucket-wheel excavator's wheel cuts (main.js drawExcavator), drifting off downwind
+  digDust(x, y, z) {
+    this.spawn({ x: x + rnd(-3, 3), y: y + rnd(0, 3), z: z + rnd(-3, 3), vx: rnd(-1.5, 1.5), vy: rnd(1.5, 3.5), vz: rnd(-1.5, 1.5),
+      type: P_TYPE.SMOKE, s0: rnd(5, 8), s1: rnd(22, 34), life: rnd(8, 13), c0: [0.66, 0.56, 0.42], c1: [0.8, 0.73, 0.62], a: 0.7, drag: 0.5, fadeIn: 0.08 });
+  }
   catSteam(x, y, z) {
     this.spawn({ x: x + rnd(-1, 1), y: y + 0.3, z: z + rnd(-1, 1), vx: rnd(-1, 1), vy: rnd(1.5, 3.5), vz: rnd(-1, 1), type: P_TYPE.SMOKE, s0: 1.5, s1: rnd(6, 9), life: rnd(1.5, 2.5), c0: [0.92, 0.93, 0.94], a: 0.45, drag: 0.8 });
   }

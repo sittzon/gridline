@@ -63,6 +63,8 @@ Object.assign(PLANE_AT, { sj_inrun: [0, 70, 0, 0, 0, 0], sj_dark: [0, 70, 0, 0, 
 Object.assign(PLANE_AT, { cs_heliostat: [0, 0, 30, 0, 0, 0] });
 // the castle (models.js writeCastle): on its whole base (30 m: the game scales it to the crag)
 Object.assign(PLANE_AT, { ca_stone: [0, 30, 0, 0, 0, 0], ca_roof: [0, 30, 0, 0, 0, 0], ca_dark: [0, 30, 0, 0, 0, 0], ca_base: [0, 30, 0, 0, 0, 0] });
+// the bucket-wheel excavator (models.js writeExcavator): its wheel at the boom's head (EXCAVATOR.wheel)
+Object.assign(PLANE_AT, { bx_wheel: [0, 14, -62, 0, 0, 0] });
 const CS_EXTRA = { cs_heliostat: [[-12, 0, 30, 0, 0, 0], [12, 0, 30, 0, 0, 0], [-6, 0, 44, 0, 0, 0], [6, 0, 44, 0, 0, 0]] };
 // more copies of a part, where the game draws it more than once: [[x, y, z, yaw, pitch, roll], ...]
 export const PART_EXTRA = { ...RF_EXTRA, ...LP_EXTRA, ...WT_EXTRA, ...AS_EXTRA, ...VD_EXTRA, ...CS_EXTRA, plant_tower: [TOWER_B], plant_tower_dark: [TOWER_B], dam_block: DAM_WALL.slice(1), dam_crest: DAM_WALL.slice(1), dam_road: [...DAM_WALL.slice(1), [0, 0, 0, 0, 0, 0]], plane_prop: [[-5, 1.32, -6.7, 0, 0, 0.7], [5, 1.32, -6.7, 0, 0, 1.4], [10, 1.32, -6.7, 0, 0, 2.1]] };

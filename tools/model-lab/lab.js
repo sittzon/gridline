@@ -244,7 +244,8 @@ const SHOW_LOOK = [[/^plane_(body|ramp|door)$/, [0.19, 0.21, 0.15], MAT.ARMOR], 
   [/^sj_inrun$/, [0.82, 0.83, 0.85], MAT.CONCRETE], [/^sj_judges$/, [0.66, 0.64, 0.6], MAT.CONCRETE], [/^sj_(dark|judges_dark)$/, [0.08, 0.08, 0.09], MAT.METAL],
   [/^cs_tower$/, [0.74, 0.72, 0.68], MAT.CONCRETE], [/^cs_receiver$/, [0.34, 0.3, 0.24], MAT.METAL], [/^cs_dark$/, [0.08, 0.08, 0.09], MAT.METAL], [/^cs_heliostat$/, [0.5, 0.5, 0.48], MAT.METAL],
   [/^ca_(stone|base)$/, [0.6, 0.56, 0.5], MAT.STONE], [/^ca_roof$/, [0.42, 0.2, 0.14], MAT.ROOF], [/^ca_dark$/, [0.07, 0.07, 0.07], MAT.METAL],
-  [/^or_jacket$/, [0.78, 0.6, 0.12], MAT.PAINT], [/^or_steel$/, [0.5, 0.51, 0.51], MAT.PAINT], [/^or_white$/, [0.86, 0.86, 0.84], MAT.PAINT], [/^or_orange$/, [0.95, 0.38, 0.04], MAT.PAINT], [/^or_heli$/, [0.16, 0.3, 0.18], MAT.PAINT], [/^or_dark$/, [0.07, 0.07, 0.07], MAT.METAL]];
+  [/^or_jacket$/, [0.78, 0.6, 0.12], MAT.PAINT], [/^or_steel$/, [0.5, 0.51, 0.51], MAT.PAINT], [/^or_white$/, [0.86, 0.86, 0.84], MAT.PAINT], [/^or_orange$/, [0.95, 0.38, 0.04], MAT.PAINT], [/^or_heli$/, [0.16, 0.3, 0.18], MAT.PAINT], [/^or_dark$/, [0.07, 0.07, 0.07], MAT.METAL],
+  [/^bx_(base|body)$/, [0.8, 0.55, 0.12], MAT.PAINT], [/^bx_(tracks|body_dark)$/, [0.09, 0.09, 0.09], MAT.METAL], [/^bx_wheel$/, [0.42, 0.28, 0.18], MAT.PAINT]];
 function meshCol(name, base) {
   const look = PROP_LOOK[base];
   if (look) {
