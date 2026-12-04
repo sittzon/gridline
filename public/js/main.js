@@ -2,7 +2,7 @@
 import { Renderer, startShaders, shadersSettled, fxBase, timePrograms, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK, PAD_KIND, QUALITY, withRelief, titlePreset, renderSize, deviceClass, resScale } from './renderer.js';
 import { Effects, LEAF, LEAF_COLS } from './particles.js';
 import { streamMeshes } from '/fieldkit/assets/meshes.js';
-import { RELOAD_KEYS, ShapeWriter, takePennants, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR, writePlane, PLANE, writeCarrier, writeCarrierJet, writeDam, writePlant, writeRefinery, writeRocket, writeWreck, writeTurbine, writeTelescope, writeFreighter, writeAirship, writeViaduct, writeTrain, writePortYard, writePortCranes, writeSkijump, writeSolarTower, writeSolarField, writeCastle, writeParaglider, writeOilrig, writeExcavator, writeChairliftStill, writeChairs, writeYacht, YT_COLS, writeWaterfall, writeBalloon, writeBatteryStill, writeBarrels, muzzleOf, writeFighter, writeWarship, warshipMuzzle, writeMedevac, writeLandingCraft, writeMlrs } from './models.js';
+import { RELOAD_KEYS, ShapeWriter, takePennants, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR, writePlane, PLANE, writeCarrier, writeCarrierJet, writeDam, writePlant, writeRefinery, writeRocket, writeWreck, writeTurbine, writeTelescope, writeFreighter, writeAirship, writeViaduct, writeTrain, writePortYard, writePortCranes, writeSkijump, writeSolarTower, writeSolarField, writeCastle, writeParaglider, writeOilrig, writeExcavator, writeChairliftStill, writeChairs, writeYacht, YT_COLS, writeWaterfall, writeBalloon, writeBatteryStill, writeBarrels, muzzleOf, writeFighter, writeWarship, warshipMuzzle, writeMedevac, writeLandingCraft, writeMlrs, writeTruck } from './models.js';
 import { loadCharacters, Rig, animate, armIK, footIK, writePalette, bonePos, boneMat, WHEEL_GRIP, FP_GRIP } from './characters.js';
 import { faceOf, faceCfg, lookFrame, faceEvent } from './faces.js';
 import { Audio } from './audio.js';
@@ -68,6 +68,7 @@ import { artillerySites, salvo, ARTY } from '/shared/artillery.js';
 import { airWar, jetAt, AIRWAR, downing, fallAt, downRate } from '/shared/airwar.js';
 import { nightPosts, lightAim, NIGHT } from '/shared/searchlights.js';
 import { convoySite } from '/shared/convoy.js';
+import { supplySites, truckAt, columnStart, columnTime, SUPPLY } from '/shared/supply.js';
 import { mlrsSites, mlrsSalvo, rocketAt, MLRS } from '/shared/mlrs.js';
 import { landingSites, craftAt, troopAt, waveStart, waveTime, LANDING } from '/shared/landing.js';
 import { paradropField, raid as paraRaid, planeAt as raidPlaneAt, jumperAt, PARADROP } from '/shared/paradrop.js';
@@ -2197,6 +2198,12 @@ function initWorld(level, file = null) {
   rkt.S = mlrsSites(map, (x, z, r) => clearOf(x, z, r) && !arty.A.some((A) => A && Math.hypot(x - A.x, z - A.z) < r + ARTY.guns * ARTY.gap / 2 + 20)
     && !(convoy.Q && convoy.Q.cars.some((c) => Math.hypot(x - c.x, z - c.z) < r + 8)) && !med.S.some((S) => S && (Math.hypot(x - S.pad.x, z - S.pad.z) < r + 60 || Math.hypot(x - S.lz.x, z - S.lz.z) < r + 20)));
   rkt.prev = null; rkt.acc.clear();
+  // each side's supply column (shared/supply.js): its dump behind the HQ and its way in, clear of the launchers too
+  sup.S = supplySites(map, (x, z, r) => clearOf(x, z, r) && !arty.A.some((A) => A && Math.hypot(x - A.x, z - A.z) < r + ARTY.guns * ARTY.gap / 2 + 20)
+    && !(convoy.Q && convoy.Q.cars.some((c) => Math.hypot(x - c.x, z - c.z) < r + 8)) && !med.S.some((S) => S && (Math.hypot(x - S.pad.x, z - S.pad.z) < r + 60 || Math.hypot(x - S.lz.x, z - S.lz.z) < r + 20))
+    && !rkt.S.some((S) => S && Math.hypot(x - S.x, z - S.z) < r + 25));
+  sup.fire = 0;
+  if (map.skirt) for (const S of sup.S) if (S) map.skirt.trees = map.skirt.trees.filter((t) => Math.abs(t.z - S.dump.z) > 14 || Math.sign(t.x) !== S.side || Math.abs(t.x) < Math.abs(S.dump.x) - 30);
   if (map.skirt) for (const S of med.S) if (S) map.skirt.trees = map.skirt.trees.filter((t) => Math.hypot(t.x - S.lz.x, t.z - S.lz.z) > 22 && medLocal(S, t.x, t.z, med.lp).some((v, i) => i ? v < -18 || v > 18 : v < -20 || v > 62));
   night.P = nightPosts(map); night.next = null; flare.F = flareField(map);   // (the night's illumination flares, shared/flares.js)   // the night war behind the lines (shared/searchlights.js): searchlights and anti-aircraft tracer
   air.W = airWar(map, airship.C ? airship.C.y : (map.heightAt(0, 0) || 0) + 240); air.flak = 0;
@@ -3427,6 +3434,80 @@ function drawMlrs(eye, dt) {
     }
   }
 }
+// The supply columns (shared/supply.js): each side's trucks coming in across country from far behind its HQ to the
+// dump just past the combat area, stopping to unload, swinging round and heading back out - their dust, headlamps at
+// night and engines; the dump (crates, fuel drums, a camouflage net: cached, still). Where each truck is from the
+// server's clock, so every client sees the same column; whether a column comes up is a draw from the seed (goesOn,
+// kind 9, at SUPPLY.go); the enemy's shells that fall round it now and then are the client's own, more of them the
+// further ahead the enemy is (pressRate)
+const sup = { S: [null, null], o: {}, args: {}, fire: 0, dust: new Float32Array(16) }, IDM = mat4.create();
+const SUP_CRATE = [0.36, 0.31, 0.2], SUP_DRUM = [[0.2, 0.26, 0.17], [0.42, 0.3, 0.14]], SUP_NET = [[0.24, 0.27, 0.17], [0.45, 0.39, 0.27]];
+function writeDump(w, S) {
+  const g = (x, z) => drawnGround(map, x, z, S.mean), side = S.side, x0 = S.dump.x, z0 = S.dump.z, dz = 9;
+  // stacks of crates and drums beside the way, a little out from the loop, under a camouflage net on poles
+  for (let i = 0; i < 6; i++) {
+    const x = x0 + side * (6 + i * 3.2), z = z0 - dz - (i % 2) * 2.4, y = g(x, z), h = 1 + (i % 3);
+    for (let j = 0; j < h; j++) w.box(IDM, x, y + 0.45 + j * 0.9, z, 2.2, 0.9, 1.6, SUP_CRATE, MAT.WOOD);
+  }
+  for (let i = 0; i < 8; i++) {
+    const x = x0 + side * (8 + (i % 4) * 1.0), z = z0 - dz - 6 - Math.floor(i / 4) * 1.0, y = g(x, z);
+    mat4.compose(chM, x, y + 0.45, z, 0, Math.PI / 2, 0, 1, 1, 1);
+    w.box(chM, 0, 0, 0, 0.6, 0.6, 0.9, SUP_DRUM[S.team] || SUP_DRUM[0], MAT.PAINT, SHAPE.CYL, 0, 0, 0.6);
+  }
+  const nx = x0 + side * 13, nz = z0 - dz - 2, ny = g(nx, nz);
+  w.box(IDM, nx, ny + 3.0, nz, 18, 0.06, 12, SUP_NET[S.team] || SUP_NET[0], MAT.CLOTH);   // the net
+  for (const a of [-1, 1]) for (const b of [-1, 1]) w.box(IDM, nx + a * 8.5, ny + 1.5, nz + b * 5.5, 0.12, 3, 0.12, [0.25, 0.2, 0.14], MAT.WOOD);
+}
+function drawSupply(eye, dt) {
+  if ((!sup.S[0] && !sup.S[1]) || window.BF?.supply === false) return;
+  const t = window.BF?.supplyT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE, U = SUPPLY, night = renderer.E.night > 0.5;
+  const dusty = map.biome !== 'alpineWinter' && (G.env.wet ?? 0) < 0.4;
+  for (const S of sup.S) {
+    if (!S) continue;
+    const dd = Math.hypot(S.dump.x - eye[0], S.dump.z - eye[2]);
+    if (dd < 1600) { const w = writerFor(S.dump.x, S.dump.y + 2, S.dump.z, 30); if (w === dyn) cachedDraw('dump' + S.team, map.hash || 'dump', dyn, (ww) => writeDump(ww, S), true); }
+    const team = S.team, n = Math.floor((t - team * U.every / 2) / U.every), tau = t - columnStart(team, n);
+    if (tau < 0 || tau > columnTime(S) || (!window.BF?.supplyGo && !goesOn(9, team, n, U.go))) continue;
+    let near = null, nearD = Infinity, under = 0;
+    for (let k = 0; k < U.trucks; k++) {
+      const o = truckAt(S, k, tau, sup.o);
+      if (!o) continue;
+      const d = Math.hypot(o.x - eye[0], o.z - eye[2]);
+      if (Math.abs(o.s - S.S1) < 400) under++;
+      if (d > 2200) continue;
+      // on the ground as drawn, tilted to it
+      const fx2 = -Math.sin(o.yaw), fz2 = -Math.cos(o.yaw), rx = Math.cos(o.yaw), rz = -Math.sin(o.yaw), g = (x, z) => drawnGround(map, x, z, S.mean);
+      const hf = g(o.x + fx2 * 3, o.z + fz2 * 3), hb = g(o.x - fx2 * 3, o.z - fz2 * 3), hr = g(o.x + rx * 1.2, o.z + rz * 1.2), hl = g(o.x - rx * 1.2, o.z - rz * 1.2);
+      const a = sup.args;
+      a.x = o.x; a.z = o.z; a.y = (hf + hb + hr + hl) / 4; a.yaw = o.yaw; a.pitch = Math.atan2(hf - hb, 6); a.roll = Math.atan2(hr - hl, 2.4);
+      if (o.v > 0.5) a.y += Math.sin(t * 9 + k * 2) * 0.03;
+      const w = writerFor(o.x, a.y + 1.5, o.z, 5);
+      if (w) writeTruck(w, a, team, d < 400 ? 0 : 2, night);
+      // its dust, thrown up behind it while it moves (none on snow or wet ground)
+      if (dusty && o.v > 1.5 && d < 1200 && !G.benchFreeze) {
+        const i = team * 8 + k;
+        sup.dust[i] += dt * (4 + o.v * 0.5);
+        for (; sup.dust[i] >= 1; sup.dust[i]--) fx.skidDust(o.x - fx2 * 3.6, a.y, o.z - fz2 * 3.6, fx2 * o.v, fz2 * o.v, Math.min(1.5, 0.5 + o.v / 10));
+      }
+      if (d < nearD) { nearD = d; near = { x: o.x, y: a.y, z: o.z, v: o.v }; }
+    }
+    if (near && nearD < 260) audio.engine('supply' + team, VT.JEEP, [near.x, near.y + 1.5, near.z], near.v > 0.5 ? 0.6 : 0.1, near.v, G.frame);
+    // the enemy's shells now and then round the column near the dump: more of them the further ahead the enemy is
+    if (under && !G.benchFreeze) {
+      sup.fire += dt * 0.12 * pressRate(sideLead(1 - team));
+      for (; sup.fire >= 1; sup.fire--) {
+        const o = truckAt(S, Math.floor(Math.random() * U.trucks), tau, {});
+        if (!o) continue;
+        const a = Math.random() * Math.PI * 2, r = 18 + Math.random() * 45, x = o.x + Math.cos(a) * r, z = o.z + Math.sin(a) * r;
+        if (Math.max(Math.abs(x), Math.abs(z)) < map.half + 60) continue;   // (never near where anyone can go: nothing there may look like a hit in play)
+        const y = Math.max(0, drawnGround(map, x, z, S.mean)), fd = Math.hypot(x - eye[0], z - eye[2]);
+        if (fd < 2400) fx.shellBurst(x, y, z);
+        const pos = [x, y, z];
+        if (fd < 3000) setTimeout(() => audio.distantBoom?.(pos, fd, 'burst'), fd / 343 * 1000);
+      }
+    }
+  }
+}
 const night = { P: null, next: null, aim: [0, 0, 0], jet: {}, col: [0, 0, 0] };
 // Illumination flares at night (shared/flares.js): going up all round out past the combat area, hanging burning under
 // their parachutes and drifting down, the same for every client; each laid again every frame (a frame's life: the
@@ -3774,7 +3855,7 @@ function drawOilrig(eye, dt) {
 // Smoke on the horizon (shared/plumes.js): each fire's dark column welling up and leaning off downwind, its glow at the
 // foot. Fed whether it's in view or not (it stands hundreds of metres tall: seen from anywhere), not while benchmarking
 // every showpiece's BF switch (BF.showTest): each draw function returns early when its own is false
-const SHOWPIECES = ['carrier', 'dam', 'plant', 'refinery', 'rocket', 'wreck', 'turbines', 'telescope', 'freighter', 'airship', 'railway', 'port', 'skijump', 'solar', 'castle', 'gliders', 'plumes', 'oilrig', 'excavator', 'chairlift', 'regatta', 'waterfall', 'balloons', 'artillery', 'airwar', 'nightwar', 'flares', 'convoy', 'warships', 'medevac', 'paradrop', 'landing', 'mlrs'];
+const SHOWPIECES = ['carrier', 'dam', 'plant', 'refinery', 'rocket', 'wreck', 'turbines', 'telescope', 'freighter', 'airship', 'railway', 'port', 'skijump', 'solar', 'castle', 'gliders', 'plumes', 'oilrig', 'excavator', 'chairlift', 'regatta', 'waterfall', 'balloons', 'artillery', 'airwar', 'nightwar', 'flares', 'convoy', 'warships', 'medevac', 'paradrop', 'landing', 'mlrs', 'supply'];
 const horizon = { list: [] };
 // The winner's flypast as a round ends: four of its fighters in a diamond, low over the battlefield from beyond its own
 // edge across to the enemy's and away, trailing smoke in its colours over the fighting. The client's own, from the
@@ -5486,6 +5567,7 @@ function frameBody(now) {
   drawParadrop(eye, dt);
   drawLanding(eye, dt);
   drawMlrs(eye, dt);
+  drawSupply(eye, dt);
   pm('showpieces');
   const others = [];
   for (const p of G.remote.values()) {
@@ -8330,6 +8412,9 @@ window.BF = { get governor() { return gov; }, rigs: charRigs, killcam: { ring: k
   // medevac: false hides the field hospitals and their helicopters; medevacT = s flies them as at that moment; medevacGo =
   // true flies every slot (else as often as the side's losses call for); medevacAt() is where each is and where it stands
   medevacAt() { const e = G.camEye || [0, 0, 0]; return med.S.map((S, i) => S && { team: S.team, pad: { x: Math.round(S.pad.x), y: Math.round(S.pad.y), z: Math.round(S.pad.z) }, lz: { x: Math.round(S.lz.x), y: Math.round(S.lz.y), z: Math.round(S.lz.z) }, heli: { x: Math.round(med.o[i].x), y: Math.round(med.o[i].y), z: Math.round(med.o[i].z), stage: med.o[i].stage }, lost: medLost(S.team), rate: +medevacRate(medLost(S.team), G.startTickets).toFixed(2), sortie: Math.round(sortieTime(S)), dist: Math.round(Math.hypot(S.lz.x - e[0], S.lz.z - e[2])) }); },
+  // supply: false stops the supply columns; supplyT = s plays them as at that moment; supplyGo = true brings up every
+  // column; supplyAt() is where each side's dump is and its column now
+  supplyAt() { const e = G.camEye || [0, 0, 0], t = window.BF?.supplyT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE; return sup.S.map((S) => { if (!S) return null; const n = Math.floor((t - S.team * SUPPLY.every / 2) / SUPPLY.every), tau = t - columnStart(S.team, n), o = truckAt(S, 0, tau, {}); return { team: S.team, dump: [Math.round(S.dump.x), Math.round(S.dump.z)], dist: Math.round(Math.hypot(S.dump.x - e[0], S.dump.z - e[2])), n, tau: Math.round(tau), column: Math.round(columnTime(S)), lead: o && { x: Math.round(o.x), z: Math.round(o.z), stage: o.stage } }; }); },
   // mlrs: false stops the rocket artillery; mlrsT = s plays it as at that moment; mlrsGo = true fires every salvo (else
   // as the score has it); mlrsAt() is where each side's launchers stand and its next salvo
   mlrsAt() { const e = G.camEye || [0, 0, 0], t = window.BF?.mlrsT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE; return rkt.S.map((S) => S && { team: S.team, x: Math.round(S.x), z: Math.round(S.z), dist: Math.round(Math.hypot(S.x - e[0], S.z - e[2])), next: Math.round(MLRS.every - ((t - S.team * MLRS.every / 2) % MLRS.every + MLRS.every) % MLRS.every) }); },

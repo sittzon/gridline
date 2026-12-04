@@ -2012,6 +2012,20 @@ export function writeMlrs(w, u, yaw, team, elev, lod) {
   w.box(mlP, 0, 0.6, -4.27, 2.1, 1.0, 0.04, ML_DARK, MAT.METAL);   // its face: the tubes' mouths
   if (lod < 2) w.box(mlP, 0, -0.1, -1.0, 0.5, 0.5, 1.2, ML_DARK, MAT.METAL);   // the ram under it
 }
+// a supply truck (main.js drawSupply): a six-wheeled lorry - cab, a cargo bed under a canvas tilt - on mlM's
+// chassis colours; its headlamps lit at night. Primitives only: it's never nearer than ~90 m
+const TR_CANVAS = [[0.27, 0.29, 0.2], [0.42, 0.37, 0.26]], TR_LAMP = [3.2, 2.9, 2.2];
+export function writeTruck(w, o, team, lod, lights) {
+  const col = TEAM_PAINT[team] || TEAM_PAINT[0];
+  mat4.compose(mlM, o.x, o.y, o.z, o.yaw, o.pitch || 0, o.roll || 0, 1, 1, 1);
+  w.box(mlM, 0, 0.95, 0.3, 2.3, 0.35, 7.4, ML_DARK, MAT.METAL);   // the chassis
+  w.box(mlM, 0, 1.8, -2.75, 2.4, 1.5, 1.9, col, MAT.ARMOR);   // the cab
+  w.box(mlM, 0, 2.15, -3.71, 2.1, 0.55, 0.04, ML_DARK, MAT.GLASS);
+  w.box(mlM, 0, 1.55, 1.15, 2.45, 0.6, 5.0, col, MAT.ARMOR);   // the bed's sides
+  w.box(mlM, 0, 2.6, 1.15, 2.4, 1.5, 4.9, TR_CANVAS[team] || TR_CANVAS[0], MAT.CLOTH);   // its canvas tilt
+  if (lod < 2) for (const z of [-2.7, 1.0, 2.5]) for (const sx of [-1, 1]) { joint(mlW, mlM, sx * 1.05, 0.5, z, Math.PI / 2, 0, 0); w.box(mlW, 0, 0, 0, 1.0, 1.0, 0.4, ML_DARK, MAT.RUBBER, CYL); }
+  for (const sx of [-1, 1]) w.box(mlM, sx * 0.85, 1.35, -3.72, 0.3, 0.22, 0.05, lights ? TR_LAMP : [0.5, 0.5, 0.45], lights ? MAT.EMISSIVE : MAT.GLASS);
+}
 // a landing craft (main.js drawLanding): an 11 m plywood-and-steel boat, open well, armoured ramp at the bow hinged at
 // its foot (o.ramp 0 up .. 1 down, lying out over the sand), the coxswain's station aft; its origin the waterline
 // amidships, its bow local -Z. Primitives only: it's never nearer than ~100 m
