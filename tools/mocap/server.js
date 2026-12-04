@@ -300,6 +300,17 @@ async function deskApi(link, dir, req, res, url, log) {
     }
     return json(res, 200, { ok: true, name, file: `${rel(dir)}/takes/${name}`, solved });
   }
+  if (req.method === 'POST' && p === '/api/resolve') {   // { name }: a saved take put in 3D again with the calibration as it is now
+    const b = await readBody(req), name = String(b.name || '');
+    if (!TAKE_NAME.test(name)) return json(res, 400, { error: 'bad name' });
+    const calib = await readCalib(dir);
+    if (!calib) return json(res, 409, { error: 'not calibrated' });
+    const take = JSON.parse(await readFile(join(dir, 'takes', name), 'utf8')), s3 = solveTake(take, calib);
+    const n3 = name.replace(/\.json$/, '.3d.json');
+    await writeFile(join(dir, 'takes', n3), JSON.stringify(s3));
+    log(`mocap: ${n3} again with the calibration as it is`);
+    return json(res, 200, { ok: true, file: `${rel(dir)}/takes/${n3}`, frames: s3.frames.length, joints: s3.frames.reduce((a, f) => a + f.joints.filter(Boolean).length, 0) / Math.max(1, s3.frames.length * 33) });
+  }
   if (req.method === 'GET' && p === '/api/takes') {
     let names = [];
     try { names = (await readdir(join(dir, 'takes'))).filter((n) => TAKE_NAME.test(n)); } catch { /* none yet */ }

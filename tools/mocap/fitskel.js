@@ -83,7 +83,9 @@ export function kneeWrong(J, j, P, sides) {
   return 0;
 }
 
-const HUBER = 12, BONE_W = (2 / 0.01) ** 2;   // (px; a centimetre of bone stretch weighs as 2 px of keypoint error)
+// (px; a bone's stretch weighs relative to its length, as the calibration's does: 2% as 2 px - a centimetre for each bone
+// alike had let the 21 cm across the hips wander +-21% while the thighs held to 4%)
+const HUBER = 12, BONE_REL = (2 / 0.02) ** 2, bw = (l) => BONE_REL / (l * l);
 
 // one frame: views[j] = [{ c, u, v, w }] (any number, single ones included), init[j] = triangulated X or null, prev[j]
 // the frame before's.
@@ -112,7 +114,7 @@ export function fitFrame(views, init, L, { iters = 8, prev = null, sides = null 
   const cost = (P) => {
     let s = 0;
     for (const j of idx) for (const o of views[j]) { const q = project(o.c, P[j]); const r = q[2] > 0 ? Math.hypot(q[0] - o.u, q[1] - o.v) : 1e3; s += o.w * (r <= HUBER ? r * r : 2 * HUBER * r - HUBER * HUBER); }
-    for (const [a, b] of bones) s += BONE_W * (norm(sub(P[a], P[b])) - L[key(a, b)]) ** 2;
+    for (const [a, b] of bones) s += bw(L[key(a, b)]) * (norm(sub(P[a], P[b])) - L[key(a, b)]) ** 2;
     return s;
   };
   let cur = cost(X), lam = 1e-3;
@@ -129,11 +131,11 @@ export function fitFrame(views, init, L, { iters = 8, prev = null, sides = null 
       }
     }
     for (const [a, b] of bones) {
-      const d = sub(X[a], X[b]), len = norm(d) || 1e-9, u = scale(d, 1 / len), r = len - L[key(a, b)];
+      const d = sub(X[a], X[b]), len = norm(d) || 1e-9, u = scale(d, 1 / len), r = len - L[key(a, b)], W = bw(L[key(a, b)]);
       for (const [jj, sg] of [[a, 1], [b, -1]]) {
         const bi = at[jj] * 3;
-        for (let i = 0; i < 3; i++) g[bi + i] -= BONE_W * sg * u[i] * r;
-        for (const [kk, sk] of [[a, 1], [b, -1]]) { const bk = at[kk] * 3; for (let i = 0; i < 3; i++) for (let k = 0; k < 3; k++) H[(bi + i) * n + bk + k] += BONE_W * sg * sk * u[i] * u[k]; }
+        for (let i = 0; i < 3; i++) g[bi + i] -= W * sg * u[i] * r;
+        for (const [kk, sk] of [[a, 1], [b, -1]]) { const bk = at[kk] * 3; for (let i = 0; i < 3; i++) for (let k = 0; k < 3; k++) H[(bi + i) * n + bk + k] += W * sg * sk * u[i] * u[k]; }
       }
     }
     let ok = false;

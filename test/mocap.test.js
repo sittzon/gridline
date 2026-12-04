@@ -155,8 +155,13 @@ test('mocap: the desk keeps a calibration and puts each take saved after it in 3
     assert.deepEqual(list.map((t) => t.name), [r.name]);
     assert.equal((await get(m.port, '/api/take?name=../link.json')).status, 400);
     assert.equal((await (await get(m.port, `/api/take?name=${r.name}`)).json()).synthetic, true);
+    // a saved take put in 3D again with the calibration as it is now
+    assert.equal((await post('/api/resolve', { name: '../link.json' })).status, 400);
+    const again = await (await post('/api/resolve', { name: r.name })).json();
+    assert.ok(again.ok && again.joints > 0.9, JSON.stringify(again));
     assert.equal((await post('/api/calib', { calib: null })).status, 200);
     assert.equal((await get(m.port, '/api/calib')).status, 204);
+    assert.equal((await post('/api/resolve', { name: r.name })).status, 409, 'not calibrated: nothing to put it in 3D with');
   } finally {
     await m.close();
     await rm(dir, { recursive: true, force: true });
@@ -458,4 +463,10 @@ test('mocap: a camera\'s lens is remembered and holds the next calibration', () 
   const lenses = Object.fromEntries(Object.entries(take.truth.cams).map(([id, T]) => [`lens ${id}`, { fw: T.f / T.w, aspect: T.h / T.w, k1: 0, k2: 0, n: 3, sigma: 0.02 }]));
   const c = calibrate(take, { lenses, offsets: false });
   for (const r of c.report.cams) { assert.ok(Math.abs(r.f / take.truth.cams[r.id].f - 1) < 0.01, `${r.id}: ${r.f}`); assert.equal(r.remembered, 3); }
+});
+
+test('mocap: smoothing that follows each joint\'s speed beats a fixed cut-off', () => {
+  const take = synthTake({ cams: 3, seconds: 10, seed: 2, noise: 6 }), calib = calibrate(take, { offsets: false });
+  const fixed = against(take, solveTake(take, calib, { smooth: 8 })), adaptive = against(take, solveTake(take, calib));
+  assert.ok(adaptive.err < fixed.err * 0.97, `median error ${fixed.err} (8 Hz) -> ${adaptive.err} (following speed)`);
 });

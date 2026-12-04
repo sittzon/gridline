@@ -138,6 +138,7 @@
         <div id="videoInfo" class="small dim"></div>
         <div class="row"><select id="refineSel" title="The take to refine: one recorded with its cameras' videos"><option value="">the take just recorded</option></select></div>
         <div class="row"><button id="refineBtn" disabled title="Each camera also films the take; this runs the heavy pose model over those videos frame by frame (more precise than the live model) and saves the result as a take of its own">Refine with the heavy model</button></div>
+        <div class="row small"><label title="The heavy model's keypoints pin the cameras down better too: calibrate from them (the lenses as remembered) and put the refined take in 3D again with that"><input type="checkbox" id="refineCal" checked> then calibrate from the refined keypoints</label></div>
         <div id="refineInfo" class="small dim"></div>
       </section>
     </div>

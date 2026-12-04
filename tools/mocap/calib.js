@@ -439,24 +439,33 @@ export function bundleAdjust(cams, pts, { iters = 40, fixed = 0, kPx = 12, fixFo
 // counted relative to its length (2% weighs as 2 px), so it doesn't matter what scale the first guess is in.
 // pts: [{ X, obs, fi (frame), j (joint) }]; bones: [[a, b]] joint pairs. Returns as bundleAdjust, and lengths.
 export const BONE_W = (2 / 0.02) ** 2;
+export const SKEL = { shareSides: true };
 export function bundleSkeleton(cams, pts, { bones = [], boneW = BONE_W, iters = 40, fixed = 0, kPx = 12, fixFocal = false, fixLens = false, prior = null, log = () => {} } = {}) {
   const C = cams.length, NP = 9, lensFree = !fixFocal && !fixLens;
   // the frames: their points and the bones between them
   const byFrame = new Map();
   pts.forEach((p, i) => { if (!byFrame.has(p.fi)) byFrame.set(p.fi, []); byFrame.get(p.fi).push(i); });
+  // a bone and its mirror on the other side share one length (one unknown, both sides' evidence), if SKEL.shareSides
+  const MIR = { 2: 5, 5: 2, 7: 8, 8: 7, 11: 12, 12: 11, 13: 14, 14: 13, 15: 16, 16: 15, 23: 24, 24: 23, 25: 26, 26: 25, 27: 28, 28: 27, 29: 30, 30: 29, 31: 32, 32: 31 };
+  const bkey = ([a, b]) => [Math.min(a, b), Math.max(a, b)].join('-'), slot = new Map(), bp = bones.map((bn) => {
+    const k = bkey(bn), m = bkey([MIR[bn[0]] ?? bn[0], MIR[bn[1]] ?? bn[1]]);
+    if (!slot.has(k)) slot.set(k, SKEL.shareSides && slot.has(m) ? slot.get(m) : slot.size);
+    return slot.get(k);
+  });
   const frames = [...byFrame.values()].map((ix) => {
     const at = new Map(ix.map((pi, k) => [pts[pi].j, k]));
     const bs = [];
-    bones.forEach(([a, b], bi) => { if (at.has(a) && at.has(b)) bs.push([at.get(a), at.get(b), bi]); });
+    bones.forEach(([a, b], bi) => { if (at.has(a) && at.has(b)) bs.push([at.get(a), at.get(b), bp[bi]]); });
     return { ix, bs };
   });
-  // each bone's length to start: its median over the frames
-  let L = bones.map((_, bi) => {
+  const NB = Math.max(-1, ...bp) + 1;
+  // each length to start: its median over the frames (both sides)
+  let L = Array.from({ length: NB }, (_, bi) => {
     const ls = [];
     for (const fr of frames) for (const [a, b, k] of fr.bs) if (k === bi) ls.push(norm(sub(pts[fr.ix[a]].X, pts[fr.ix[b]].X)));
     return ls.length ? median(ls) : 0;
   });
-  const NB = bones.length, NG = NP * C + NB;
+  const NG = NP * C + NB;
   const huber = (r, k) => (r <= k ? r * r : 2 * k * r - k * k);
   const BK = 0.1;   // (relative bone stretch past which it counts less: a joint the detector lost)
   const pull = (cs) => (prior && !fixFocal ? cs.reduce((s, c, k) => s + prior.w[k] * (c.f - prior.f[k]) ** 2 + (lensFree ? wkOf(prior, k) * (((c.k1 || 0) - kt(prior, k, 1)) ** 2 + ((c.k2 || 0) - kt(prior, k, 2)) ** 2) : 0), 0) : 0);

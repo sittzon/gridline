@@ -1,6 +1,7 @@
 // A take in 3D: every joint of every frame on a 30 Hz timeline, triangulated from the cameras of a calibration,
 // lightly smoothed. And the same for live frames on the desk page.
 import { resample, triangulate, viewsOf, camsOf } from './calib.js';
+import { sub, norm } from './linalg.js';
 import { boneLengths, fitFrame, settleSides, kneeSides } from './fitskel.js';
 
 // the calibration's cameras fitted to the pictures this take has: a camera filmed at another size of the same shape
@@ -15,6 +16,32 @@ export function camsFor(calib, sizes) {
     out.push({ ...c, w: s.w, h: s.h, f: c.f * k, cx: c.cx * k, cy: c.cy * k });
   }
   return { cams: out, skipped };
+}
+
+// forward then backward through a one-pole low-pass whose cut-off follows the joint's speed (One-Euro's rule: `min` Hz
+// still, `beta` Hz more for each m/s), over each unbroken run, so a joint at rest is held steady and a fast one isn't
+// blurred (no lag either way). Against a synthetic take's truth, on 1.5-6 px of keypoint noise: joints 5-12% nearer than
+// a fixed 8 Hz cut-off (the hips' 21%); 2.5 Hz and 3 the best of those tried
+export function smoothAdaptive(frames, j, rate, { min = 2.5, beta = 3 } = {}) {
+  for (let i = 0; i < frames.length;) {
+    if (!frames[i].joints[j]) { i++; continue; }
+    let e = i; while (e + 1 < frames.length && frames[e + 1].joints[j]) e++;
+    if (e - i >= 2) {
+      const P = []; for (let k = i; k <= e; k++) P.push([...frames[k].joints[j]]);
+      // the speed, from the unsmoothed run, itself smoothed a little
+      const v = P.map((_, k) => { const a = P[Math.max(0, k - 2)], b = P[Math.min(P.length - 1, k + 2)]; return (norm(sub(b, a)) * rate) / Math.max(1, Math.min(P.length - 1, k + 2) - Math.max(0, k - 2)); });
+      const al = v.map((x) => 1 - Math.exp((-2 * Math.PI * (min + beta * x)) / rate));
+      for (const dir of [1, -1]) {
+        let prev = null;
+        for (let k = dir > 0 ? 0 : P.length - 1; k >= 0 && k < P.length; k += dir) {
+          if (prev) for (let c = 0; c < 3; c++) P[k][c] = prev[c] + al[k] * (P[k][c] - prev[c]);
+          prev = P[k];
+        }
+      }
+      for (let k = i; k <= e; k++) frames[k].joints[j] = P[k - i];
+    }
+    i = e + 1;
+  }
 }
 
 // forward then backward through a one-pole low-pass, over each unbroken run (no lag either way)
@@ -34,7 +61,7 @@ function smoothRuns(frames, j, hz, rate) {
 
 // skeleton: each frame fitted as a skeleton with the take's bone lengths (fitskel.js) after the first, joint by joint
 // pass, so a joint one camera sees has a place too
-export function solveTake(take, calib, { rate = 30, smooth = 8, maxErr = 25, skeleton = true } = {}) {
+export function solveTake(take, calib, { rate = 30, smooth = 'adaptive', maxErr = 25, skeleton = true } = {}) {
   const sizes = Object.fromEntries(Object.entries(take.cams).map(([id, c]) => [id, { w: c.w, h: c.h }]));
   const { cams, skipped } = camsFor(calib, sizes);
   // (each camera's measured lag taken out, each joint weighed as the calibration found it: calib.cams[id].dt, calib.jointW)
@@ -65,7 +92,8 @@ export function solveTake(take, calib, { rate = 30, smooth = 8, maxErr = 25, ske
     }
     settleSides(frames, alts, sides);
   }
-  for (let j = 0; j < 33; j++) smoothRuns(frames, j, smooth, rate);
+  // smooth: 'adaptive' (by each joint's speed), a fixed cut-off in Hz, or 0 for none
+  for (let j = 0; j < 33; j++) { if (smooth === 'adaptive') smoothAdaptive(frames, j, rate); else smoothRuns(frames, j, smooth, rate); }
   for (const f of frames) f.joints = f.joints.map((p) => p && p.map((x) => Math.round(x * 1e4) / 1e4));
   return { version: 1, kind: 'gridline-mocap-3d', rate, smooth, units: 'metres, y up, the floor at 0', cams: cs.map((c) => c.id), skipped, landmarks: take.landmarks, bones, singles, frames };
 }

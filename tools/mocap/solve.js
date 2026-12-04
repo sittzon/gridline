@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// node tools/mocap/solve.js <take.json> [--calibrate] [--height 175] [--calib file] [--smooth 8] [--synthetic]
+// node tools/mocap/solve.js <take.json> [--calibrate] [--height 175] [--calib file] [--smooth adaptive|<Hz>] [--synthetic]
 //
 // Puts a take in 3D (<take>.3d.json beside it) with the saved calibration (tools/mocap/out/calib.json, or --calib).
 // --calibrate works the calibration out from this take first and saves it (also when there is none yet).
@@ -32,7 +32,7 @@ if (!calib) {
     if (!argv.includes('--calib')) await writeFile(join(OUT, 'lenses.json'), JSON.stringify(learnLens(mem, calib)));   // (the lenses remembered, as the desk does)
   }
 }
-const solved = solveTake(take, calib, { smooth: +opt('--smooth', 8) });
+const sm = opt('--smooth', 'adaptive'), solved = solveTake(take, calib, { smooth: sm === 'adaptive' ? sm : +sm });   // (--smooth <Hz> a fixed cut-off, 0 none)
 const found = solved.frames.reduce((a, f) => a + f.joints.filter(Boolean).length, 0) / (solved.frames.length * 33);
 console.log(`${solved.frames.length} frames (${(solved.frames.length / solved.rate).toFixed(1)} s), ${Math.round(found * 100)}% of the joints found${solved.skipped.length ? `; left out: ${solved.skipped.join('; ')}` : ''}`);
 if (synthetic) {
