@@ -110,7 +110,12 @@ export function trainPlace(v, map, dt = 0) {
   if (dt > 0) trainStep(v, map, rw, dt);
   railAt(rw, v.rs + (v.car - 1) * TRAIN.gap, tp);
   if (dt > 0) { v.vx = (tp[0] - v.x) / dt; v.vy = (tp[1] - v.y) / dt; v.vz = (tp[2] - v.z) / dt; } else { v.vx = v.vy = v.vz = 0; }
+  const yaw0 = v.yaw;
   v.x = tp[0]; v.y = tp[1]; v.z = tp[2]; v.yaw = tp[3]; v.pitch = tp[4]; v.roll = 0; v.onGround = 1;
+  if (v.car === 0) { v.yaw = tp[3] > 0 ? tp[3] - Math.PI : tp[3] + Math.PI; v.pitch = -tp[4]; }   // (the leading wagon turned round: both wagons' guns at the train's ends, their machine guns by the locomotive)
+  // a wagon's gun turns with it round the curves (laid by its gunner relative to the world, it stays in its arc)
+  if (typeof yaw0 === 'number' && typeof v.turret === 'number') { let d = v.yaw - yaw0; d -= Math.round(d / (2 * Math.PI)) * 2 * Math.PI; v.turret += d; v.turret -= Math.round(v.turret / (2 * Math.PI)) * 2 * Math.PI; }
+  else if (typeof v.turret !== 'number' || yaw0 === undefined) v.turret = v.yaw;
   v.throttle = v.rv > 0.2 ? 1 : 0;
 }
 // a train newly made on line rw at the server's tick: its middle where the line crosses the middle of the map, setting

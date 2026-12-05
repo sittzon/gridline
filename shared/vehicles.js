@@ -163,7 +163,7 @@ export const VDEF = [
     // stand exposed. Origin: on the rails under its middle.
     name: 'ARMOURED WAGON', hp: 5000, ground: false, rail: true, invulnerable: true, radius: 1.6,
     half: [1.5, 1.2, 6.0], cy: 1.2, enterR: 5.5, respawn: 5,
-    turret: { seat: 0, pivot: [0, 2.75, 3.2], barrel: 2.6, rate: 1.3, pitchRate: 1.0, minPitch: -0.14, maxPitch: 0.55 },
+    turret: { seat: 0, pivot: [0, 2.75, 3.2], barrel: 2.6, rate: 1.3, pitchRate: 1.0, minPitch: -0.14, maxPitch: 0.55, arc: 2.4 },   // (arc: not back over its own train)
     seats: [
       { w: 3, pos: [0, 2.35, 2.0], exposed: true, cam: 'turret', onTurret: true, stand: true, sit: 1.2 },
       { w: 1, pos: [0, 2.15, -4.6], exposed: true, cam: 'gun', stand: true, sit: 1.0 },
@@ -286,6 +286,9 @@ export function seatWorld(v, seat, out = [0, 0, 0]) {
 export const TANK_MG_MIN_PITCH = -0.1;
 // A door gun's reach: either side of straight out of its door, and up and down (the client keeps the view to it too)
 export const DOOR_GUN = { arc: 1.3, minPitch: -1.1, maxPitch: 0.4 };
+// an armoured wagon's machine gun (seat 1): its pivot on the post in front of its gunner (local, toWorld's z), the barrel
+// ahead of it, and the arc it keeps off the locomotive (rad either side of straight back) and its pitch
+export const WAGON_MG = { pivot: [0, 2.35, -4.05], barrel: 1.0, clear: 0.9, minPitch: -0.45, maxPitch: 0.6 };
 export function doorFacing(v, S) { return wrapAngle(v.yaw - S.door * Math.PI / 2); }
 // Aim direction for a seat's weapon
 export function seatAim(v, seat, yaw, pitch, out = [0, 0, 0]) {
@@ -293,6 +296,10 @@ export function seatAim(v, seat, yaw, pitch, out = [0, 0, 0]) {
   if (T && seat === T.seat) return dirFromAngles(v.turret, v.gun, out);   // (a turret's gun points where the turret has got to)
   if (v.type === VT.TANK && seat === 1) return dirFromAngles(yaw, Math.max(pitch, TANK_MG_MIN_PITCH), out);
   if (v.type === VT.HELI && seat === 0) return dirFromAngles(v.yaw, -v.pitch * 0.7 - 0.11, out);
+  if (VDEF[v.type].rail && seat === 1) {   // an armoured wagon's machine gun: anywhere but back over the locomotive beside it
+    const back = wrapAngle(v.yaw + Math.PI), rel = wrapAngle(yaw - back);
+    return dirFromAngles(Math.abs(rel) < WAGON_MG.clear ? wrapAngle(back + Math.sign(rel || 1) * WAGON_MG.clear) : yaw, clamp(pitch, WAGON_MG.minPitch, WAGON_MG.maxPitch), out);
+  }
   const S = VDEF[v.type].seats[seat];
   if (S?.door) {   // a door gun: out of its own side, a half-turn's arc
     const out0 = doorFacing(v, S);
@@ -313,6 +320,12 @@ export function seatMuzzle(v, seat, yaw, pitch, out = [0, 0, 0]) {
   if (v.type === VT.HELI && seat === 0) {
     const side = v.w[0].alt ? 1.35 : -1.35;
     return toWorld(v.x, v.y, v.z, v.yaw, side, 0.9 - v.pitch * 0.5, 0.6, out);   // from the bottom of the pods
+  }
+  if (VDEF[v.type].rail && seat === 1) {   // from the wagon's machine gun on its post
+    const P = WAGON_MG.pivot;
+    toWorld(v.x, v.y, v.z, v.yaw, P[0], P[1], P[2], out);
+    out[0] += d[0] * WAGON_MG.barrel; out[1] += d[1] * WAGON_MG.barrel; out[2] += d[2] * WAGON_MG.barrel;
+    return out;
   }
   if (v.type === VT.HELI && seat === 1) {
     toWorld(v.x, v.y, v.z, v.yaw, 0, 0.75 - v.pitch * 3.4, 3.5, out);

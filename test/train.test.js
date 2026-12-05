@@ -154,3 +154,34 @@ test('a rocket cuts the line; an engineer standing at the cut mends it', () => {
   assert.equal(sent.length, 1, 'E.RESTORE sent');
   assert.equal(game.map.boxes[id].hp, game.map.boxes[id].maxHp);
 });
+
+import { BTN } from '../shared/constants.js';
+import { seatAim, WAGON_MG } from '../shared/vehicles.js';
+import { wrapAngle } from '../fieldkit/core/math.js';
+test('the wagons face out, their guns at the train\'s ends; its holders fire the 30 mm and the machine gun, never into their own train', () => {
+  const game = new Game({ seed: 44, bots: 1, log: () => {}, weather: 'clear' });
+  seconds(game, 1);
+  const C = cars(game), [W0, , W2] = C;
+  assert.ok(Math.abs(wrapAngle(W0.yaw - W2.yaw)) > 3, 'the leading wagon turned round');
+  const [p] = [...game.players.values()];
+  p.bot = null; p.team = 0; if (!p.alive) game.spawn(p, 255);
+  game.holds[0].owner = 0; for (const v of C) v.team = 0;
+  let seq = 1;
+  const fire = (yaw, pitch, n = 30) => {
+    const shots = [];
+    const ev = game.evAll.bind(game);
+    game.evAll = () => { const w = ev(); const u8 = w.u8.bind(w); w.u8 = (v) => { if (v === E.VFIRE) shots.push(v); return u8(v); }; return w; };
+    for (let i = 0; i < n; i++) { game.processInput(p, { seq: seq++, buttons: BTN.FIRE, mx: 0, mz: 0, yaw, pitch, renderTick: game.tick }); game.update(); }
+    game.evAll = ev;
+    return shots.length;
+  };
+  // the 30 mm (seat 0): laid toward where it's aimed, within its arc; it fires
+  Object.assign(p.s, { veh: W2.id, seat: 0 }); W2.occ[0] = p.id;
+  assert.ok(fire(W2.yaw + 0.5, 0.1) > 0, 'the 30 mm fires');
+  assert.ok(Math.abs(wrapAngle(W2.turret - W2.yaw)) <= VDEF[VT.TRAIN_CAR].turret.arc + 1e-6, 'within its arc');
+  // the machine gun (seat 1): aimed straight back over the locomotive, it's held off it
+  W2.occ[0] = -1; W2.occ[1] = p.id; Object.assign(p.s, { veh: W2.id, seat: 1 });
+  const d = seatAim(W2, 1, W2.yaw + Math.PI, 0, [0, 0, 0]), back = wrapAngle(Math.atan2(-d[0], -d[2]) - (W2.yaw + Math.PI));
+  assert.ok(Math.abs(back) >= WAGON_MG.clear - 1e-6, 'not back over the locomotive');
+  assert.ok(fire(W2.yaw + Math.PI / 2, 0) > 0, 'the machine gun fires');
+});

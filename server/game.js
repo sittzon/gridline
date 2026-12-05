@@ -234,7 +234,7 @@ export class Game {
     if (VDEF[sp.type].rail) {   // a car of the armoured train: the train's state as it stands (its middle at the line's middle on a new map or round)
       const T = this.trainOf(sp.line);
       Object.assign(v, { rs: T.rs, rv: T.rv, rd: T.rd, rw: T.rw, car: sp.car, line: sp.line });
-      trainPlace(v, this.map);
+      trainPlace(v, this.map); v.turret = v.yaw;   // (a wagon's gun laid ahead)
     }
     return v;
   }

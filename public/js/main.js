@@ -36,7 +36,7 @@ import { readSelf, readEnv, readRosterEntry, quantizeInput, E, HIT, JOIN } from 
 import { PROTOCOL_VERSION, botSkillName, DT, TICK_RATE, WEAPONS, PRIMARIES, LOADOUTS, primaryFor, primaryWith, attachFor, attByte, attParts, OPTICS, GRIPS, MUZZLES, weaponIn, isGunKW, START_TICKETS, FLAG, PROJ, SNAPSHOT_EVERY, PLAYER, BOOM, KW, KW_NAMES, BTN, AMMO_CRATE, CLASS, CLASS_NAMES, ABILITY, KIT, SMOKE, GADGETS, AID, GRENADE, CALLOUT, CALLOUT_LABELS, SPOT, BEACON_SPAWN, PASS, AIRDROP_SPAWN, RIFLE_HANDLING, SURFACE, TEAM_NAMES, FACTIONS, MOVE, LEAN, SWITCH_TIME } from '/shared/constants.js';
 import {
   VT, VW, VDEF, isHeli, copyVehicle, readVehFull, stepVehicle, stepSeat, newVehEvent, seatWorld, seatMuzzle, seatAim, shotSpread, TANK_MG_MIN_PITCH,
-  groundTilt, rayVehicle, distToVehicle, toWorld, heliPush, boatSolid, parkedPush, HELI_FUEL, DOOR_GUN, doorFacing,
+  groundTilt, rayVehicle, distToVehicle, toWorld, heliPush, boatSolid, parkedPush, HELI_FUEL, DOOR_GUN, doorFacing, WAGON_MG,
 } from '/shared/vehicles.js';
 import { lerp, lerpAngle, clamp, mat4, wrapAngle, dirFromAngles, smoothstep } from '/fieldkit/core/math.js';
 import { levelLabel } from '/shared/levels.js';
@@ -1773,6 +1773,7 @@ function cableTop(rv) {
 // lamps at both ends at night, its engine's voice. Paint: armour grey-olive, worn
 const TR_ARMOUR = [0.29, 0.3, 0.25], TR_DARK = [0.11, 0.11, 0.1], TR_STEEL = [0.2, 0.2, 0.19];
 const trM = mat4.create(), trG = mat4.create(), trP = [0, 0, 0];
+const trAim = [0, 0, 0];
 function drawTrainCar(rv, eye, night, lights, keep, w) {
   const d = Math.hypot(rv.x - eye[0], rv.y - eye[1], rv.z - eye[2]);
   if (d > 1400 || !w) return;
@@ -1795,9 +1796,15 @@ function drawTrainCar(rv, eye, night, lights, keep, w) {
     w.box(trG, 0, 0.2, -0.55, 1.5, 1.0, 0.12, TR_ARMOUR, MAT.PAINT, undefined, 0, 0, 0.45);
     for (const sd of [-0.62, 0.62]) w.box(trG, sd, 0.2, -0.1, 0.1, 0.9, 1.0, TR_ARMOUR, MAT.PAINT, undefined, 0, 0, 0.45);
     w.box(trG, 0, 0.05, -1.75, 0.13, 0.13, 2.6, TR_STEEL, MAT.METAL);
-    // the machine gun on its post at the back
-    w.box(trM, 0, 1.6, 4.6, 0.14, 1.1, 0.14, TR_DARK, MAT.METAL);
-    w.box(trM, 0, 2.2, 4.3, 0.1, 0.14, 1.0, TR_STEEL, MAT.METAL);
+    // the machine gun on its post at the back, laid where its gunner aims (rv.mgYaw / mgPitch: the vehicle loop)
+    const P = WAGON_MG.pivot;
+    w.box(trM, P[0], (1.15 + P[1] - 0.08) / 2, -P[2], 0.14, P[1] - 0.08 - 1.15, 0.14, TR_DARK, MAT.METAL);
+    toWorld(rv.x, rv.y, rv.z, rv.yaw, P[0], P[1], P[2], trP);
+    mat4.compose(trG, trP[0], trP[1], trP[2], rv.mgYaw ?? rv.yaw, rv.mgPitch || 0, 0, 1, 1, 1);
+    w.box(trG, 0, 0, -0.1, 0.12, 0.16, 0.7, TR_DARK, MAT.METAL);   // (its receiver)
+    w.box(trG, 0, 0.01, -0.75, 0.05, 0.05, 0.8, TR_STEEL, MAT.METAL);   // (its barrel)
+    w.box(trG, 0, -0.02, 0.33, 0.24, 0.12, 0.08, TR_DARK, MAT.METAL);   // (its spade grips)
+    w.box(trG, 0, 0.06, -0.2, 0.32, 0.36, 0.04, TR_ARMOUR, MAT.PAINT, undefined, 0, 0, 0.45);   // (its shield)
   } else {
     w.box(trM, 0, 2.05, -1.4, 2.4, 1.9, 8.6, TR_ARMOUR, MAT.PAINT, undefined, 0, 0, 0.45);   // the armoured hood
     w.box(trM, 0, 3.05, -1.4, 2.0, 0.12, 8.0, TR_DARK, MAT.METAL);   // (its louvred top)
@@ -5928,6 +5935,7 @@ function arcView() {
   let mid, arc, lo, hi;
   if (T?.arc && G.pred.seat === T.seat) { mid = v.yaw; arc = T.arc; lo = T.minPitch; hi = T.maxPitch; }
   else if (S?.door) { mid = doorFacing(v, S); arc = DOOR_GUN.arc; lo = DOOR_GUN.minPitch; hi = DOOR_GUN.maxPitch; }   // the transport's door guns: out of their own side (turning with the helicopter)
+  else if (VDEF[v.type].rail && G.pred.seat === 1) { mid = v.yaw; arc = Math.PI - WAGON_MG.clear; lo = WAGON_MG.minPitch; hi = WAGON_MG.maxPitch; }   // an armoured wagon's machine gun: not back over the locomotive
   else return;
   const d = wrapAngle(input.yaw - mid);
   input.yaw += clamp(d, -arc, arc) - d;
@@ -5953,7 +5961,7 @@ function vehicleCamera(rv, yaw, pitch) {
       const m = seatMuzzle(rv, G.pred.seat, yaw, pitch, [0, 0, 0]);
       { const sp = VDEF[rv.type].seats[G.pred.seat].pos, lv = seatWorld(rv, G.pred.seat, camSeatA), tl = seatPointDrawn(rv, G.pred.seat, sp[0], sp[1], sp[2], camSeatB);
         m[0] += tl[0] - lv[0]; m[1] += tl[1] - lv[1]; m[2] += tl[2] - lv[2]; }   // the seat as drawn, on the tilted hull (the sim's muzzle is level)
-      const lift = rv.type === VT.TANK ? 0.85 : VDEF[rv.type].fixed ? 1.1 : 0;   // tank MG: sit higher so the turret roof doesn't fill the view; an emplacement's: over the gunner's helmet
+      const lift = rv.type === VT.TANK ? 0.85 : VDEF[rv.type].fixed || VDEF[rv.type].rail ? 1.1 : 0;   // tank MG: sit higher so the turret roof doesn't fill the view; an emplacement's: over the gunner's helmet
       eye = [m[0] - d[0] * 3.4, m[1] - d[1] * 3.4 + lift, m[2] - d[2] * 3.4];
     }
   } else if (S.cam === 'chin') {
@@ -7305,7 +7313,8 @@ function writeRider(p, yaw, pitch) {
   const S = VDEF[rv.type].seats[p.seat];
   if (!S || !S.exposed) return;
   const standing = S.cam === 'gun' || !!S.stand, gunning = S.cam === 'gun';   // (stand: a standing seat that isn't a gun - the boat's helm)
-  if (VDEF[rv.type].fixed && VDEF[rv.type].turret?.seat === p.seat) { yaw = rv.turret; pitch = rv.gun || 0; }   // at an emplacement: behind the gun, turned and leaning with it
+  if ((VDEF[rv.type].fixed || VDEF[rv.type].rail) && VDEF[rv.type].turret?.seat === p.seat) { yaw = rv.turret; pitch = rv.gun || 0; }
+  if (VDEF[rv.type].rail && p.seat === 1 && rv.mgYaw !== undefined) { yaw = rv.mgYaw; pitch = rv.mgPitch || 0; }   // (a wagon's machine gun: as it's laid, kept off the locomotive)   // at an emplacement: behind the gun, turned and leaning with it
   const B = vehicleBody(rv, riderBody);
   // the rider's root: the seat on the hull as drawn (turned with the turret for a turret seat), facing the aim or ahead
   const base = S.onTurret ? rv.turret : rv.yaw;
@@ -7323,6 +7332,11 @@ function writeRider(p, yaw, pitch) {
     mat4.compose(wheelM1, JEEP_MG[0], JEEP_MG[1], JEEP_MG[2], yaw - rv.yaw, pitch, 0, 1, 1, 1);
     mat4.multiply(wheelM, B, wheelM1);
     wheel = { m: wheelM, r: mat4.transformPoint(wheelM, 0.075, 0.02, 0.5, wheelR), l: mat4.transformPoint(wheelM, -0.075, 0.02, 0.5, wheelL) };
+  } else if (rv.type === VT.TRAIN_CAR && p.seat === 1) {   // a wagon's machine gunner on its spade grips
+    const P = WAGON_MG.pivot;
+    mat4.compose(wheelM1, P[0], P[1], -P[2], yaw - rv.yaw, pitch, 0, 1, 1, 1);
+    mat4.multiply(wheelM, B, wheelM1);
+    wheel = { m: wheelM, r: mat4.transformPoint(wheelM, 0.1, -0.02, 0.33, wheelR), l: mat4.transformPoint(wheelM, -0.1, -0.02, 0.33, wheelL) };
   } else if (rv.type === VT.BOAT && p.seat <= 1) {   // the boat's helmsman on the wheel, its bow gunner on the gun's grips
     if (p.seat === 0) mat4.compose(wheelM1, BOAT_WHEEL[0], BOAT_WHEEL[1], BOAT_WHEEL[2], 0, BOAT_WHEEL[3], -(rv.steer || 0) * 1.4, 1, 1, 1);
     else mat4.compose(wheelM1, BOAT_MG[0], BOAT_MG[1], BOAT_MG[2], yaw - rv.yaw, pitch, 0, 1, 1, 1);
@@ -7380,7 +7394,18 @@ function writeVehicles(dt, night, lights, occupiedVehicle) {
     const D = VDEF[rv.type];
     const keep = rv === occupiedVehicle;
     if (D.cable) { drawCabin(rv, eye, night, lights, keep, draw ? dyn : null); continue; }
-    if (D.rail) { drawTrainCar(rv, eye, night, lights, keep, draw ? writerFor(rv.x, rv.y + 2, rv.z, 8) : null); continue; }
+    if (D.rail) {   // (a wagon's machine gun laid where its gunner aims: seatAim keeps it off the locomotive)
+      if (rv.type === VT.TRAIN_CAR) {
+        let g = null;
+        if (G.pred.veh === rv.id && G.pred.seat === 1) g = { yaw: input.yaw, pitch: input.pitch };
+        else for (const p of G.remote.values()) if (p.veh === rv.id && p.seat === 1) { g = p; break; }
+        g ||= window.BF?.debugRiders?.find((d) => d.veh === rv.id && d.seat === 1) || null;
+        const a = seatAim(rv, 1, g ? g.yaw : rv.yaw + Math.PI / 2, g ? g.pitch : 0, trAim);
+        rv.mgYaw = Math.atan2(-a[0], -a[2]); rv.mgPitch = Math.asin(clamp(a[1], -1, 1));
+      }
+      drawTrainCar(rv, eye, night, lights, keep, draw ? writerFor(rv.x, rv.y + 2, rv.z, 8) : null);
+      continue;
+    }
     // gunner aim for the mounted MG
     const gunSeat = rv.type === VT.HELI ? 1 : 1;
     let gunner = null;
