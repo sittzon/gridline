@@ -68,6 +68,7 @@ import { artillerySites, salvo, ARTY } from '/shared/artillery.js';
 import { airWar, jetAt, AIRWAR, downing, fallAt, downRate } from '/shared/airwar.js';
 import { nightPosts, lightAim, NIGHT } from '/shared/searchlights.js';
 import { convoySite } from '/shared/convoy.js';
+import { villageSite, villageSalvo, houseFire, VILLAGE } from '/shared/village.js';
 import { supplySites, truckAt, columnStart, columnTime, SUPPLY } from '/shared/supply.js';
 import { mlrsSites, mlrsSalvo, rocketAt, MLRS } from '/shared/mlrs.js';
 import { landingSites, craftAt, troopAt, waveStart, waveTime, LANDING } from '/shared/landing.js';
@@ -2221,6 +2222,14 @@ function initWorld(level, file = null) {
     && !(convoy.Q && convoy.Q.cars.some((c) => Math.hypot(x - c.x, z - c.z) < r + 8)) && !med.S.some((S) => S && (Math.hypot(x - S.pad.x, z - S.pad.z) < r + 60 || Math.hypot(x - S.lz.x, z - S.lz.z) < r + 20))
     && !rkt.S.some((S) => S && Math.hypot(x - S.x, z - S.z) < r + 25) && !sup.S.some((S) => S && Math.hypot(x - S.dump.x, z - S.dump.z) < r + 40));
   kite.prev = null; kite.lorry = [null, null];
+  // the burning village on the front (shared/village.js), past the north or south edge on the front's line, clear of the rest
+  vil.Q = villageSite(map, (x, z, r) => clearOf(x, z, r) && !arty.A.some((A) => A && Math.hypot(x - A.x, z - A.z) < r + ARTY.guns * ARTY.gap / 2 + 20)
+    && !(convoy.Q && convoy.Q.cars.some((c) => Math.hypot(x - c.x, z - c.z) < r + 8)) && !med.S.some((S) => S && (Math.hypot(x - S.pad.x, z - S.pad.z) < r + 60 || Math.hypot(x - S.lz.x, z - S.lz.z) < r + 20))
+    && !rkt.S.some((S) => S && Math.hypot(x - S.x, z - S.z) < r + 25) && !sup.S.some((S) => S && Math.hypot(x - S.dump.x, z - S.dump.z) < r + 40)
+    && !kite.S.some((S) => S && Math.hypot(x - S.winch.x, z - S.winch.z) < r + 60) && !horizon.list.some((p) => Math.hypot(x - p.x, z - p.z) < r + 60)
+    && !(map.skirt?.farms || []).some((f) => Math.hypot(x - f.x, z - f.z) < r + 20));
+  vil.prev = null; vil.fire.length = 0; vil.acc.length = 0; vil.fl.length = 0; vil.next = 0;
+  if (vil.Q && map.skirt) map.skirt.trees = map.skirt.trees.filter((t) => !vil.Q.houses.some((H) => Math.hypot(t.x - H.x, t.z - H.z) < Math.max(H.L, H.D) / 2 + (H.church ? 9 : 5)));
   if (map.skirt) for (const S of sup.S) if (S) map.skirt.trees = map.skirt.trees.filter((t) => Math.abs(t.z - S.dump.z) > 14 || Math.sign(t.x) !== S.side || Math.abs(t.x) < Math.abs(S.dump.x) - 30);
   if (map.skirt) for (const S of med.S) if (S && !S.sea) map.skirt.trees = map.skirt.trees.filter((t) => Math.hypot(t.x - S.lz.x, t.z - S.lz.z) > 22 && medLocal(S, t.x, t.z, med.lp).some((v, i) => i ? v < -18 || v > 18 : v < -20 || v > 62));
   night.P = nightPosts(map); night.next = null; flare.F = flareField(map);   // (the night's illumination flares, shared/flares.js)   // the night war behind the lines (shared/searchlights.js): searchlights and anti-aircraft tracer
@@ -4105,7 +4114,7 @@ function drawOilrig(eye, dt) {
 // Smoke on the horizon (shared/plumes.js): each fire's dark column welling up and leaning off downwind, its glow at the
 // foot. Fed whether it's in view or not (it stands hundreds of metres tall: seen from anywhere), not while benchmarking
 // every showpiece's BF switch (BF.showTest): each draw function returns early when its own is false
-const SHOWPIECES = ['carrier', 'dam', 'plant', 'refinery', 'rocket', 'wreck', 'turbines', 'telescope', 'freighter', 'airship', 'railway', 'port', 'skijump', 'solar', 'castle', 'gliders', 'plumes', 'oilrig', 'excavator', 'chairlift', 'regatta', 'waterfall', 'balloons', 'artillery', 'airwar', 'nightwar', 'flares', 'convoy', 'warships', 'medevac', 'paradrop', 'landing', 'mlrs', 'supply', 'bombers', 'kites', 'avalanche'];
+const SHOWPIECES = ['carrier', 'dam', 'plant', 'refinery', 'rocket', 'wreck', 'turbines', 'telescope', 'freighter', 'airship', 'railway', 'port', 'skijump', 'solar', 'castle', 'gliders', 'plumes', 'oilrig', 'excavator', 'chairlift', 'regatta', 'waterfall', 'balloons', 'artillery', 'airwar', 'nightwar', 'flares', 'convoy', 'warships', 'medevac', 'paradrop', 'landing', 'mlrs', 'supply', 'bombers', 'kites', 'avalanche', 'village'];
 const horizon = { list: [] };
 // The winner's flypast as a round ends: four of its fighters in a diamond, low over the battlefield from beyond its own
 // edge across to the enemy's and away, trailing smoke in its colours over the fighting. The client's own, from the
@@ -4196,6 +4205,148 @@ function drawGliders(eye) {
   }
 }
 // The countryside maps' castle on a hill past the skirt (shared/castle.js): its windows lit at night
+// The burning village on the front (shared/village.js): the front line runs on past the north or south edge and through
+// a village fought over until little is left - houses gutted to their walls, some broken down to a corner or a heap,
+// the church's tower shot through. Both sides still shell it, a salvo every half minute or so (more from the side ahead:
+// goesOn kind 12), each burst and its boom as late as sound takes; a house a shell strikes catches and burns a few
+// minutes, its flames in the empty windows and its smoke climbing over the front. All from the map and the server's
+// clock, so every client sees the same
+const vil = { Q: null, prev: null, fire: [], acc: [], fl: [], next: 0, warm: -1, sv: [], buf: [] };
+const VIL_TIMBER = [0.07, 0.055, 0.045], VIL_GLOW = [2.4, 0.62, 0.1];
+const vM = mat4.create(), vR = mat4.create(), vT = mat4.create();
+function vilRnd(seed) { let a = Math.floor(seed * 4294967295) >>> 0; return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+// a piece in house H's frame turned by (yaw, pitch, roll) about its own middle at (lx, ly, lz)
+function vilPiece(w, H, lx, ly, lz, yaw, pitch, roll, sx, sy, sz, col, mat, info = 0) {
+  mat4.compose(vR, H.x, H.y, H.z, H.yaw, 0, 0, 1, 1, 1);
+  mat4.compose(vT, lx, ly, lz, yaw, pitch, roll, 1, 1, 1);
+  mat4.multiply(vT, vR, vT);
+  w.box(vT, 0, 0, 0, sx, sy, sz, col, mat, undefined, 0, 0, info);
+}
+// one wall of a ruin, in cells (piers and window openings) along it: (cx, cz) its middle, alongX its way, W long, th
+// thick; top(u) its broken top at u (-0.5..0.5 along it); win: [sill, head] of the openings over each storey's floor
+// (null: none, solid); sh: a storey's height
+function vilWall(w, H, cx, cz, alongX, W, th, top, sh, floors, win, col, mat, info, solid) {
+  const n = solid ? Math.max(1, Math.round(W / 3)) : Math.max(3, Math.round(W / 1.6) | 1), cw = W / n;
+  for (let j = 0; j < n; j++) {
+    const u = (j + 0.5) / n - 0.5, t = top(u), pier = solid || !win || j % 2 === 0 || j === n - 1;
+    const runs = [];
+    if (pier) runs.push([0, t]);
+    else for (let f = 0; f < floors; f++) { const b = f * sh; runs.push([b, b + win[0]], [b + win[1], b + sh]); }
+    if (!pier && floors * sh < t) runs.push([floors * sh, t]);
+    for (const [a, b0] of runs) {
+      const b = Math.min(b0, t);
+      if (b - a < 0.15) continue;
+      const x = alongX ? cx + u * W : cx, z = alongX ? cz : cz + u * W;
+      mat4.compose(vM, H.x, H.y, H.z, H.yaw, 0, 0, 1, 1, 1);
+      w.box(vM, x, (a + b) / 2, z, alongX ? cw + 0.02 : th, b - a, alongX ? th : cw + 0.02, col, mat, undefined, 0, 0, info);
+    }
+  }
+}
+function writeVillage(w, Q, lod) {
+  const B = biome(map.biome), dry = !!B.terrain?.desert, far = lod > 0;
+  const wallCol = dry ? [0.68, 0.55, 0.4] : [0.74, 0.7, 0.62], wm = dry ? MAT.ADOBE : MAT.PLASTER;
+  const stone = dry ? [0.66, 0.56, 0.42] : [0.58, 0.56, 0.52], roofCol = dry ? [0.5, 0.4, 0.3] : [0.42, 0.22, 0.16];
+  for (const H of Q.houses) {
+    const r = vilRnd(H.seed), info = dry ? 0 : (H.seed < 0.5 ? 2000 : 3000) + H.y, th = 0.45, L = H.L, D = H.D;
+    mat4.compose(vM, H.x, H.y, H.z, H.yaw, 0, 0, 1, 1, 1);
+    w.box(vM, 0, -H.rise / 2 - 0.15, 0, L + 0.5, H.rise + 0.9, D + 0.5, stone, MAT.STONE);   // (its footing, down to the lowest ground under it)
+    if (H.church) {   // the nave's walls with their tall windows, roofless; the tower at its end, its top shot away
+      const top = (u) => 7.5 - (r() < 0.25 ? r() * 3 : r() * 0.6);
+      vilWall(w, H, 0, -D / 2, true, L, 0.8, top, 7.5, 1, [1.6, 5.8], stone, MAT.STONE, 0, far);
+      vilWall(w, H, 0, D / 2, true, L, 0.8, top, 7.5, 1, [1.6, 5.8], stone, MAT.STONE, 0, far);
+      vilWall(w, H, L / 2, 0, false, D, 0.8, (u) => 7.5 + (0.5 - Math.abs(u)) * 7 * (1 - r() * 0.3), 7.5, 1, [2.5, 6.5], stone, MAT.STONE, 0, far);   // (the east gable, its window)
+      const tx = -L / 2 - 2.6, tw = 5.6, broken = (u) => u < -0.3 ? 22 : u > 0.3 ? 19.5 - r() * 2 : 17 + r() * 2;
+      for (const [cx, cz, ax] of [[tx, -tw / 2, true], [tx, tw / 2, true], [tx - tw / 2, 0, false], [tx + tw / 2, 0, false]])
+        vilWall(w, H, cx, cz, ax, tw + 0.9, 0.9, broken, 5.5, 3, [3.6, 5.2], stone, MAT.STONE, 0, far);
+      for (let k = 0; k < 7; k++) vilPiece(w, H, (r() - 0.5) * (L - 3), 7.2 - r() * 4, (r() - 0.5) * (D - 2), (r() - 0.5) * 0.6, (r() - 0.5) * 1.2, (r() - 0.5) * 0.5, 0.3, 0.3, D + 0.6, VIL_TIMBER, MAT.TIMBER);   // (its roof's charred trusses, some fallen in)
+      for (let k = 0; k < 6; k++) { const s = 1 + r() * 2; vilPiece(w, H, (r() - 0.5) * L, s * 0.3, (r() - 0.5) * D, r() * 6, (r() - 0.5) * 0.8, (r() - 0.5) * 0.8, s * 1.4, s * 0.8, s, stone, MAT.STONE); }
+      continue;
+    }
+    const sh = 3.2, full = H.floors * sh + 0.4;
+    // how broken: gutted to its ragged walls; broken down toward one corner; or a heap with a stub of wall and its chimney
+    const cu = r() < 0.5 ? -0.5 : 0.5, cv = r() < 0.5 ? -0.5 : 0.5;
+    const top = (wall, u) => {
+      if (H.ruin === 2) return 0.6 + r() * 1.4;
+      let t = full - r() * 0.9 - (r() < 0.12 ? 1.5 + r() * 2.5 : 0);
+      if (H.ruin === 1) { const [x, z] = wall < 2 ? [u, wall ? 0.5 : -0.5] : [wall === 2 ? -0.5 : 0.5, u], dd = Math.hypot(x - cu, z - cv); t = Math.min(t, full * Math.min(1, 0.1 + dd * 0.9) + r() * 0.8); }
+      return t;
+    };
+    vilWall(w, H, 0, -D / 2, true, L, th, (u) => top(0, u), sh, H.floors, [1.0, 2.4], wallCol, wm, info, far);
+    vilWall(w, H, 0, D / 2, true, L, th, (u) => top(1, u), sh, H.floors, [1.0, 2.4], wallCol, wm, info, far);
+    vilWall(w, H, -L / 2, 0, false, D, th, (u) => top(2, u) + (H.ruin === 0 && !dry ? (0.5 - Math.abs(u)) * 2.6 : 0), sh, H.floors, [1.0, 2.4], wallCol, wm, info, far);
+    vilWall(w, H, L / 2, 0, false, D, th, (u) => top(3, u) + (H.ruin === 0 && !dry ? (0.5 - Math.abs(u)) * 2.6 : 0), sh, H.floors, [1.0, 2.4], wallCol, wm, info, far);
+    if (H.ruin === 2 || H.ruin === 1) {   // the rubble: a mound and broken blocks over and round it, its chimney stub
+      vilPiece(w, H, (cu || 0) * L * 0.3, 0.5, (cv || 0) * D * 0.3, r(), 0.12, 0.08, L * 0.7, 1.6 + (H.ruin === 2 ? 1 : 0), D * 0.7, wallCol, wm, info);
+      for (let k = 0; k < (far ? 4 : 10); k++) { const s = 0.5 + r() * 1.3; vilPiece(w, H, (r() - 0.5) * (L + 3), 0.4 + r() * 1.2, (r() - 0.5) * (D + 3), r() * 6, (r() - 0.5) * 1.2, (r() - 0.5) * 1.2, s * 1.5, s * 0.6, s, r() < 0.5 ? wallCol : stone, r() < 0.5 ? wm : MAT.STONE, info); }
+      if (H.ruin === 2) vilPiece(w, H, L * 0.3, 2.6, D * 0.2, 0, 0, 0, 0.9, 5, 0.9, stone, MAT.STONE);
+    }
+    if (H.ruin === 0) {   // gutted: its charred joists and rafters across the walls and fallen in, a scrap of roof left at one end
+      for (let k = 0; k < (far ? 3 : 7); k++) {
+        const fell = r() < 0.45, x = (r() - 0.5) * (L - 1.5);
+        vilPiece(w, H, x, fell ? 1.6 : full - 0.6 - r() * 0.8, (r() - 0.5) * (fell ? D * 0.6 : 0.6), (r() - 0.5) * 0.3, fell ? (r() - 0.5) * 0.9 : 0, fell ? (r() - 0.5) * 0.7 : 0, 0.22, 0.22, D + (fell ? -0.5 : 0.4), VIL_TIMBER, MAT.TIMBER);
+      }
+      if (!dry && r() < 0.5) {   // (a slope of roof hanging on at one end, holed)
+        const e = r() < 0.5 ? -1 : 1, len = L * (0.25 + r() * 0.2);
+        for (const side of [-1, 1]) if (r() < 0.75) vilPiece(w, H, e * (L / 2 - len / 2), full + 1.0, side * D / 4, 0, side * 0.6, 0, len, 0.2, D / 2 / Math.cos(0.6) + 0.3, roofCol, MAT.ROOF, 2);
+      }
+      if (H.floors > 1 && !far) vilPiece(w, H, (r() - 0.5) * L * 0.4, sh - 0.6, 0, 0, (r() - 0.5) * 0.2, (r() < 0.5 ? -1 : 1) * (0.25 + r() * 0.3), L * 0.45, 0.25, D - 1.2, VIL_TIMBER, MAT.TIMBER);   // (a floor fallen in at one end)
+    }
+  }
+}
+function drawVillage(eye, dt) {
+  const Q = vil.Q;
+  if (!Q || window.BF?.village === false) return;
+  const t = window.BF?.villageT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE, prev = vil.prev, V = VILLAGE;
+  vil.prev = t;
+  const live = prev !== null && t > prev && t - prev < 2 && !G.benchFreeze;
+  const go = (team, n) => !!(window.BF?.villageGo || goesOn(12, team, n));
+  // the shells: each side's salvo in its turn, each burst as the clock passes it, its boom as late as sound takes
+  if (live) for (let team = 0; team < 2; team++) {
+    const n = Math.floor((t - team * V.every) / (2 * V.every));
+    for (const m of [n - 1, n]) {
+      if (m < 0 || !go(team, m)) continue;
+      for (const s of villageSalvo(Q, team, m, vil.sv)) {
+        if (!(prev < s.t && s.t <= t)) continue;
+        const H = s.house >= 0 ? Q.houses[s.house] : null, y = H ? H.y + 0.5 + Math.random() * 3 : Math.max(0, drawnGround(map, s.x, s.z, Q.mean)), d = Math.hypot(s.x - eye[0], s.z - eye[2]);
+        if (d < 2400) fx.shellBurst(s.x, y, s.z);
+        const pos = [s.x, y, s.z];
+        if (d < 3000) setTimeout(() => audio.distantBoom?.(pos, d, 'burst'), d / 343 * 1000);
+      }
+    }
+  }
+  // what burns: worked out again twice a second
+  if ((vil.next -= dt) <= 0 || vil.fire.length !== Q.houses.length) {
+    vil.next = 0.5;
+    Q.houses.forEach((H, i) => { vil.fire[i] = houseFire(Q, i, t, go, vil.buf); vil.acc[i] ??= Math.random(); vil.fl[i] ??= 0; });
+  }
+  const d0 = Math.hypot(Q.x - eye[0], Q.z - eye[2]);
+  if (d0 > 2400) return;
+  const lod = d0 < 600 ? 0 : 1, w = writerFor(Q.x, Q.y + 8, Q.z, V.street / 2 + 20);
+  if (w === dyn) cachedDraw('village', `${map.hash || 'village'}|${lod}`, dyn, (ww) => writeVillage(ww, Q, lod), true);
+  const ws = G.env.windSpeed || 0, wx = Math.cos(G.env.windDir) * ws * 0.6, wz = Math.sin(G.env.windDir) * ws * 0.6;
+  const warm = vil.warm !== (fx.clears || 0) && !G.benchFreeze;
+  if (warm) vil.warm = fx.clears || 0;
+  Q.houses.forEach((H, i) => {
+    const f = vil.fire[i];
+    if (!f) return;
+    const top = H.church ? 6 : H.ruin === 2 ? 1.5 : H.floors * 3.2 - 0.8, k = 0.8 + f * 0.9;
+    if (w && f > 0.3) {   // the fire inside, through its empty windows
+      const fl = 0.85 + 0.15 * Math.sin(G.time * 13 + i * 3) * Math.sin(G.time * 7.3 + i), g = Math.min(1, f) * fl;
+      mat4.compose(vM, H.x, H.y, H.z, H.yaw, 0, 0, 1, 1, 1);
+      w.box(vM, 0, Math.min(top, 3) * 0.45, 0, H.L - 1.3, Math.min(top, 3) * 0.9, H.D - 1.3, [VIL_GLOW[0] * g, VIL_GLOW[1] * g, VIL_GLOW[2] * g], MAT.EMISSIVE);
+    }
+    if (G.benchFreeze) return;
+    if (warm) for (let j = 0; j < 30 * f; j++) {   // (burning a while already)
+      const q = fx.convoySmoke(H.x, H.y + top, H.z, k);
+      if (!q) continue;
+      const age = Math.random() * q.max * 0.95;
+      q.life = age; q.vx = wx; q.vz = wz; q.vy = 3.5; q.x += wx * age; q.z += wz * age; q.y += 3.5 * age;
+    }
+    vil.acc[i] += dt * 1.2 * f;
+    for (; vil.acc[i] >= 1; vil.acc[i]--) fx.convoySmoke(H.x + (Math.random() - 0.5) * H.L * 0.5, H.y + top, H.z, k);
+    if (d0 < 1400 && f > 0.15) { vil.fl[i] += dt * 30 * f; for (; vil.fl[i] >= 1; vil.fl[i]--) fx.houseFire(H.x, H.y + top - 1 + Math.random() * 1.5, H.z, Math.min(H.L, H.D) * 0.35); }
+  });
+}
 const castle = { Q: null };
 function drawCastle(eye) {
   const Q = castle.Q;
@@ -5818,6 +5969,7 @@ function frameBody(now) {
   drawBombers(eye, dt);
   drawKites(eye, dt);
   drawAvalanche(eye, dt);
+  drawVillage(eye, dt);
   drawLanding(eye, dt);
   drawMlrs(eye, dt);
   drawSupply(eye, dt);
@@ -8679,6 +8831,9 @@ window.BF = { get governor() { return gov; }, rigs: charRigs, killcam: { ring: k
   // avalanche: false stops the alpine winter maps' avalanches; avalancheT = s plays them as at that moment; avalancheAt()
   // is the slopes they run down and the one under way
   avalancheAt() { if (!aval.S.length) return 'no avalanches on this map'; const t = window.BF?.avalancheT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE, n = Math.floor(t / AVALANCHE.every), S = siteOf(aval.S, n, map.seed ?? 0), o = avalancheAt(S, t - avalancheStart(n), {}); return { slopes: aval.S.map((q) => ({ top: q.pts[0].map(Math.round), foot: q.pts[q.pts.length - 1].map(Math.round), L: Math.round(q.L), drop: Math.round(q.drop) })), now: aval.S.indexOf(S), tau: Math.round(t - avalancheStart(n)), stage: o.stage, next: Math.round(avalancheStart(n + 1) - t) }; },
+  // village: false hides the burning village on the front; villageT = s plays it as at that moment; villageGo = true sends
+  // every salvo; villageAt() is where it stands, what burns and when the next salvo lands
+  villageAt() { const Q = vil.Q; if (!Q) return 'no village on this map'; const t = window.BF?.villageT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE, k = Math.floor((t - 2) / VILLAGE.every) + 1; return { x: Math.round(Q.x), y: Math.round(Q.y), z: Math.round(Q.z), houses: Q.houses.length, burning: Q.houses.map((H, i) => [i, +(vil.fire[i] || 0).toFixed(2)]).filter((q) => q[1] > 0), dist: Math.round(Math.hypot(Q.x - (G.camEye || [0, 0, 0])[0], Q.z - (G.camEye || [0, 0, 0])[2])), next: Math.round(k * VILLAGE.every + 2 - t), from: k % 2 }; },
   // kites: false hides the observation balloons; kitesT = s plays them as at that moment; kitesGo = true has the enemy
   // strike every slot; kitesAt() is where each flies and what's happening to it
   kitesAt() { const t = window.BF?.kitesT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE; return kite.S.map((S) => { if (!S) return null; const n = Math.floor((t - S.team * KITE.every / 2) / KITE.every), tau = t - kiteStart(S.team, n), o = kiteAt(S, tau, !!(window.BF?.kitesGo || goesOn(11, 1 - S.team, n)), {}); return { team: S.team, winch: { x: Math.round(S.winch.x), y: Math.round(S.winch.y), z: Math.round(S.winch.z) }, balloon: { x: Math.round(o.x), y: Math.round(o.y), z: Math.round(o.z) }, tau: Math.round(tau), burning: o.burn >= 0, hitAt: Math.round(kiteStart(S.team, n) + KITE.at) }; }); },

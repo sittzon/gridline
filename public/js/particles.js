@@ -509,6 +509,12 @@ export class Effects {
     this.spawn({ x: x + rnd(-1.2, 1.2), y: y + rnd(-0.2, 0.6), z: z + rnd(-1.2, 1.2), vx: rnd(-0.3, 0.3), vy: rnd(1.5, 3), vz: rnd(-0.3, 0.3), type: P_TYPE.SMOKE, add: 1,
       s0: rnd(1.2, 2.1), s1: rnd(0.3, 0.6), life: rnd(0.6, 1.1), c0: [3.0, 1.05, 0.16], c1: [0.9, 0.14, 0.02], a: 0.9, drag: 0.5, fadeIn: 0.12 });
   }
+  // a burning house in the village on the front (main.js drawVillage): tongues of flame licking up out of its shell, r
+  // m round its middle - tall and narrow, deep orange, so a street on fire doesn't read as a row of explosions
+  houseFire(x, y, z, r) {
+    this.spawn({ x: x + rnd(-r, r), y: y + rnd(-0.5, 1), z: z + rnd(-r, r), vx: rnd(-0.3, 0.3), vy: rnd(2.5, 4.5), vz: rnd(-0.3, 0.3), type: P_TYPE.SMOKE, add: 1,
+      s0: rnd(1.6, 2.6), s1: rnd(0.4, 0.8), life: rnd(0.7, 1.3), c0: [2.4, 0.75, 0.1], c1: [0.8, 0.12, 0.02], a: 0.85, drag: 0.4, fadeIn: 0.15 });
+  }
   cookOff(x, y, z) {
     this.light(x, y + 1, z, 30, 1, 0.6, 0.25, 22, 0.15);
     this.spawn({ x, y: y + 0.5, z, type: P_TYPE.GLOW, add: 1, s0: 6, s1: 2.5, life: 0.12, c0: [16, 9, 3] });
