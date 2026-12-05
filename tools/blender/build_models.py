@@ -284,7 +284,7 @@ def bake_ao(verts, idx, dist, strength):
 LOD_PREFIX = ('jeep', 'tank', 'heli', 'boat', 'tyre', 'hub', 'rifle', 'launcher', 'mag', 'gun_', 'att_',
               'fort_', 'derrick', 'oil_tank', 'pumpjack', 'pipe_', 'radar', 'radome',
               'gondola', 'cable_',   # (the cable cars: a cabin ~3k triangles, a pylon's sheaves and crosshead ~1k, drawn to 600 m)
-              'apc', 'aa', 'theli', 'emp_', 'plane', 'carrier', 'dam_', 'plant_', 'ref_', 'lp_', 'lr_', 'aw_', 'wt_', 'rt_', 'fw_', 'as_', 'vd_', 'tr_', 'pt_', 'sj_', 'cs_', 'ca_', 'or_', 'bx_', 'yt_', 'hb_', 'hz_', 'ws_', 'hs_', 'lc_', 'bb_')   # (the transport plane, the carrier, the dam, the power station, the refinery; the IFV, the mobile AA gun's turret, the transport helicopter, the emplacements)
+              'apc', 'aa', 'theli', 'emp_', 'plane', 'carrier', 'dam_', 'plant_', 'ref_', 'lp_', 'lr_', 'aw_', 'wt_', 'rt_', 'fw_', 'as_', 'vd_', 'tr_', 'pt_', 'sj_', 'cs_', 'ca_', 'or_', 'bx_', 'yt_', 'hb_', 'hz_', 'ws_', 'hs_', 'lc_', 'bb_', 'kb_')   # (the transport plane, the carrier, the dam, the power station, the refinery; the IFV, the mobile AA gun's turret, the transport helicopter, the emplacements)
 LOD_RATIO = (0.3, 0.07)
 # props too ('wire' builds its own levels; the renderer picks a prop's level by its size on screen, PROP_LOD_PX): seen from an HQ or a hilltop,
 # 100-140k of a frame's ~185k prop triangles were wire coils, rubble, wrecks, rocks and crates over 120 m off
@@ -4993,6 +4993,33 @@ def build_bomber():
     AO['bb_body'] = (2.0, 0.3)
 
 
+def build_kiteballoon():
+    """An observation (kite) balloon (shared/kiteballoon.js KITE; writeKiteBalloon in models.js): a 28 m envelope, 9.6
+    m across at its fullest, its origin in its middle, its nose toward -Z; three inflated lobes for its tail fins (one up,
+    two down and out at 120 degrees); the observers' basket hanging 11 m under its fore part on its rigging, the winch
+    cable's flying point at KB_CABLE (0, -9.2, -2.2). kb_envelope: the envelope; kb_fins: the lobes; kb_band: a band
+    round its nose (each side's colour); kb_rig: the rigging lines and the cable's bridle; kb_basket: the basket."""
+    prof = [(0.0, 0.0), (2.2, 0.5), (3.6, 1.6), (4.5, 3.6), (4.8, 6.5), (4.7, 10.0), (4.2, 14.5), (3.3, 19.0), (2.2, 23.0), (1.1, 26.2), (0.0, 28.0)]
+    rot = Matrix.Rotation(math.pi / 2, 4, 'X') @ Matrix.Translation((0, -14.0, 0))   # (the lathe's foot, the blunt nose, onto -Z)
+    part('kb_envelope', at(lathe(prof, 24, name='env'), rot))
+    part('kb_band', at(lathe([(4.64, 4.3), (4.8, 5.7)], 24, name='band', cap0=False, cap1=False), rot))
+    F = []
+    for a in (0.0, 2 * math.pi / 3, -2 * math.pi / 3):
+        lobe = uvsphere((0, 0, 0), (1.5, 3.4, 4.2), 14, 8)
+        at(lobe, Matrix.Rotation(a, 4, 'Z') @ Matrix.Translation((0, 4.6, 9.8)) @ Matrix.Rotation(0.25, 4, 'X'))
+        F.append(lobe)
+    part('kb_fins', *F)
+    R = []
+    bx, by, bz = 0.0, -11.0, -2.0
+    for x, z in ((-2.6, -7.0), (2.6, -7.0), (-2.8, 2.0), (2.8, 2.0)):
+        R.append(cyl((x, -4.0 if abs(z) > 5 else -4.3, z), (bx + (0.55 if x > 0 else -0.55), by + 1.1, bz + (0.5 if z > 0 else -0.5)), 0.025, 0.025, 4))
+    for x, z in ((-3.0, -4.0), (3.0, -4.0), (0.0, 0.5)):
+        R.append(cyl((x, -3.9, z), (0, -9.2, -2.2), 0.03, 0.03, 4))
+    part('kb_rig', *R)
+    part('kb_basket', box((bx, by + 0.55, bz), (1.2, 1.1, 1.2), 0.06), box((bx, by + 1.15, bz), (1.3, 0.1, 1.3), 0.02))
+    AO['kb_envelope'] = (3.0, 0.2)
+
+
 def build_balloon():
     """A hot-air balloon (shared/balloons.js BALLOONS), its origin on the basket's floor. hb_gore_a / hb_gore_b: the
     envelope's sixteen gores, alternate ones (each drawn in one of the balloon's two colours), its mouth 4.5 m up, its
@@ -5663,7 +5690,7 @@ BUILDERS = [build_head, build_scarf, build_helmet, build_torso, build_vest, buil
             build_tank, build_wheels, build_jeep, build_heli, build_jeep_b, build_tank_b, build_heli_b,
             build_props, build_oilfield, build_radar, build_cablecar, build_station, build_fort, build_boat,
             build_signature_levels,
-            build_apc, build_apc_b, build_aa, build_aa_b, build_transport, build_transport_b, build_emplacements, build_plane, build_carrier, build_dam, build_plant, build_refinery, build_launchpad, build_airliner, build_turbines, build_telescope, build_freighter, build_airship, build_railway, build_port, build_skijump, build_solar, build_castle, build_oilrig, build_excavator, build_yacht, build_balloon, build_howitzer, build_warship, build_hospital_ship, build_landing_craft, build_bomber]
+            build_apc, build_apc_b, build_aa, build_aa_b, build_transport, build_transport_b, build_emplacements, build_plane, build_carrier, build_dam, build_plant, build_refinery, build_launchpad, build_airliner, build_turbines, build_telescope, build_freighter, build_airship, build_railway, build_port, build_skijump, build_solar, build_castle, build_oilrig, build_excavator, build_yacht, build_balloon, build_howitzer, build_warship, build_hospital_ship, build_landing_craft, build_bomber, build_kiteballoon]
 BUILDERS_ARG = argv[argv.index('--builders') + 1] if '--builders' in argv else None
 KEEP = argv[argv.index('--keep') + 1] if '--keep' in argv else None
 INDEX = argv[argv.index('--index') + 1] if '--index' in argv else None
@@ -5732,6 +5759,8 @@ elif ONLY == 'lcraft':   # the landing craft
     build_landing_craft()
 elif ONLY == 'bomber':   # the heavy bomber
     build_bomber()
+elif ONLY == 'kite':     # the observation balloon
+    build_kiteballoon()
 elif ONLY == 'balloon':  # the hot-air balloon
     build_balloon()
 elif ONLY == 'yacht':    # the regatta's racing yacht
@@ -5889,6 +5918,7 @@ if PREVIEW:
                                                   ('hs_boats', (0.95, 0.5, 0.08, 1)), ('hs_heli', (0.3, 0.32, 0.31, 1)), ('hs_mark', (0.95, 0.95, 0.93, 1)))]
     SETS['bomber'] = [('bb_body', (0.36, 0.42, 0.5, 1), None), ('bb_mark', (0.85, 0.85, 0.3, 1), None), ('bb_glass', (0.12, 0.16, 0.2, 1), None), ('bb_dark', (0.07, 0.07, 0.07, 1), None)] + \
         [('bb_prop', (0.07, 0.07, 0.07, 1), Matrix.Translation(p)) for p in ((-4.6, -0.18, -4.85), (4.6, -0.18, -4.85), (-9.4, 0.19, -4.85), (9.4, 0.19, -4.85))]
+    SETS['kite'] = [('kb_envelope', (0.7, 0.68, 0.58, 1), None), ('kb_fins', (0.7, 0.68, 0.58, 1), None), ('kb_band', (0.3, 0.4, 0.6, 1), None), ('kb_rig', (0.1, 0.1, 0.1, 1), None), ('kb_basket', (0.45, 0.32, 0.18, 1), None)]
     SETS['lcraft'] = [('lc_hull', (0.25, 0.3, 0.22, 1), None), ('lc_well', (0.4, 0.3, 0.2, 1), None), ('lc_dark', (0.08, 0.08, 0.08, 1), None), ('lc_ramp', (0.25, 0.3, 0.22, 1), Matrix.Translation((0, -0.35, -4.85)) @ Matrix.Rotation(-(math.pi / 2 + 0.22) * 0.6, 4, 'X'))]
     SETS['balloon'] = [('hb_gore_a', (0.85, 0.12, 0.1, 1), None), ('hb_gore_b', (0.98, 0.85, 0.2, 1), None), ('hb_basket', (0.45, 0.32, 0.18, 1), None), ('hb_dark', (0.12, 0.12, 0.12, 1), None)]
     SETS['yacht'] = [('yt_hull', (0.92, 0.92, 0.9, 1), None), ('yt_gear', (0.4, 0.4, 0.42, 1), None), ('yt_sail', (0.95, 0.95, 0.93, 1), Matrix.Translation((0, 0, -1))), ('yt_spin', (0.85, 0.15, 0.1, 1), None)]

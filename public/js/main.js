@@ -2,7 +2,7 @@
 import { Renderer, startShaders, shadersSettled, fxBase, timePrograms, MAT, BOX_STRIDE, SHAPE, DECAL_MAX, MESH, PROP_LOOK, PAD_KIND, QUALITY, withRelief, titlePreset, renderSize, deviceClass, resScale } from './renderer.js';
 import { Effects, LEAF, LEAF_COLS } from './particles.js';
 import { streamMeshes } from '/fieldkit/assets/meshes.js';
-import { RELOAD_KEYS, ShapeWriter, takePennants, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR, writePlane, PLANE, writeCarrier, writeCarrierJet, writeDam, writePlant, writeRefinery, writeRocket, writeWreck, writeTurbine, writeTelescope, writeFreighter, writeAirship, writeViaduct, writeTrain, writePortYard, writePortCranes, writeSkijump, writeSolarTower, writeSolarField, writeCastle, writeParaglider, writeOilrig, writeExcavator, writeChairliftStill, writeChairs, writeYacht, YT_COLS, writeWaterfall, writeBalloon, writeBatteryStill, writeBarrels, muzzleOf, writeFighter, writeWarship, warshipMuzzle, writeMedevac, writeHospitalShip, writeLandingCraft, writeMlrs, writeTruck, writeBomber } from './models.js';
+import { RELOAD_KEYS, ShapeWriter, takePennants, writeSoldier, writeViewModel, vmMuzzle, soldierMuzzle, writeVehicle, writeHeldWeapon, JEEP_MG, JEEP_WHEEL, BOAT_MG, BOAT_WHEEL, tankMg, TANK_TURRET, rocketMesh, grenadeMesh, kitMesh, smokeCanMesh, mineMesh, beaconMesh, THELI_DOOR, writePlane, PLANE, writeCarrier, writeCarrierJet, writeDam, writePlant, writeRefinery, writeRocket, writeWreck, writeTurbine, writeTelescope, writeFreighter, writeAirship, writeViaduct, writeTrain, writePortYard, writePortCranes, writeSkijump, writeSolarTower, writeSolarField, writeCastle, writeParaglider, writeOilrig, writeExcavator, writeChairliftStill, writeChairs, writeYacht, YT_COLS, writeWaterfall, writeBalloon, writeBatteryStill, writeBarrels, muzzleOf, writeFighter, writeWarship, warshipMuzzle, writeMedevac, writeHospitalShip, writeLandingCraft, writeMlrs, writeTruck, writeBomber, writeKiteBalloon, KB_CABLE } from './models.js';
 import { loadCharacters, Rig, animate, armIK, footIK, writePalette, bonePos, boneMat, WHEEL_GRIP, FP_GRIP } from './characters.js';
 import { faceOf, faceCfg, lookFrame, faceEvent } from './faces.js';
 import { Audio } from './audio.js';
@@ -73,6 +73,7 @@ import { mlrsSites, mlrsSalvo, rocketAt, MLRS } from '/shared/mlrs.js';
 import { landingSites, craftAt, troopAt, waveStart, waveTime, LANDING } from '/shared/landing.js';
 import { paradropField, raid as paraRaid, planeAt as raidPlaneAt, jumperAt, PARADROP } from '/shared/paradrop.js';
 import { bomberField, bomberRaid, bomberAt, bombAt, BOMBERS } from '/shared/bombers.js';
+import { kiteSites, kiteStart, kiteAt, fighterAt as kiteFighterAt, observerAt, KITE } from '/shared/kiteballoon.js';
 import { medevacSites, sortieAt, sortieStart, sortieTime, medevacRate, MEDEVAC } from '/shared/medevac.js';
 import { warshipCourses, shipAt, navalSalvo, WARSHIPS } from '/shared/warships.js';
 import { lead as ticketLead, pressRate, burnRate, goes } from '/shared/momentum.js';
@@ -2213,6 +2214,11 @@ function initWorld(level, file = null) {
     && !(convoy.Q && convoy.Q.cars.some((c) => Math.hypot(x - c.x, z - c.z) < r + 8)) && !med.S.some((S) => S && (Math.hypot(x - S.pad.x, z - S.pad.z) < r + 60 || Math.hypot(x - S.lz.x, z - S.lz.z) < r + 20))
     && !rkt.S.some((S) => S && Math.hypot(x - S.x, z - S.z) < r + 25));
   sup.fire = 0;
+  // each side's observation balloon (shared/kiteballoon.js) on its winch behind the HQ, clear of the rear's others
+  kite.S = kiteSites(map, (x, z, r) => clearOf(x, z, r) && !arty.A.some((A) => A && Math.hypot(x - A.x, z - A.z) < r + ARTY.guns * ARTY.gap / 2 + 20)
+    && !(convoy.Q && convoy.Q.cars.some((c) => Math.hypot(x - c.x, z - c.z) < r + 8)) && !med.S.some((S) => S && (Math.hypot(x - S.pad.x, z - S.pad.z) < r + 60 || Math.hypot(x - S.lz.x, z - S.lz.z) < r + 20))
+    && !rkt.S.some((S) => S && Math.hypot(x - S.x, z - S.z) < r + 25) && !sup.S.some((S) => S && Math.hypot(x - S.dump.x, z - S.dump.z) < r + 40));
+  kite.prev = null; kite.lorry = [null, null];
   if (map.skirt) for (const S of sup.S) if (S) map.skirt.trees = map.skirt.trees.filter((t) => Math.abs(t.z - S.dump.z) > 14 || Math.sign(t.x) !== S.side || Math.abs(t.x) < Math.abs(S.dump.x) - 30);
   if (map.skirt) for (const S of med.S) if (S && !S.sea) map.skirt.trees = map.skirt.trees.filter((t) => Math.hypot(t.x - S.lz.x, t.z - S.lz.z) > 22 && medLocal(S, t.x, t.z, med.lp).some((v, i) => i ? v < -18 || v > 18 : v < -20 || v > 62));
   night.P = nightPosts(map); night.next = null; flare.F = flareField(map);   // (the night's illumination flares, shared/flares.js)   // the night war behind the lines (shared/searchlights.js): searchlights and anti-aircraft tracer
@@ -3417,6 +3423,102 @@ function drawBombers(eye, dt) {
     }
   }
 }
+// The observation balloons (shared/kiteballoon.js): each side's kite balloon on its cable over its rear, the winch lorry
+// under it; now and then an enemy fighter's run on it - tracer hammering into it, the envelope bursting into flame,
+// coming down burning with its observers jumping and drifting down under their canopies - and a new one winched up
+// later. From the server's clock, so every client sees the same; whether the enemy strikes follows the score (goesOn,
+// kind 11: the side ahead strikes more)
+const kite = { S: [null, null], o: {}, f: {}, j: {}, prev: null, lorry: [null, null], fire: [0, 0], shot: [0, 0], aim: [0, 0, 0] };
+const KITE_TRACER = [[12, 5, 1.4], [3, 11, 3.5]];
+function drawKites(eye, dt) {
+  if ((!kite.S[0] && !kite.S[1]) || window.BF?.kites === false) return;
+  const t = window.BF?.kitesT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE, K = KITE, prev = kite.prev;
+  kite.prev = t;
+  const jump = prev === null || t < prev || t - prev > 2, night = renderer.E.night > 0.5;
+  for (const S of kite.S) {
+    if (!S) continue;
+    const team = S.team, n = Math.floor((t - team * K.every / 2) / K.every), tau = t - kiteStart(team, n), W = S.winch;
+    const attacked = !G.benchFreeze && (window.BF?.kitesGo || goesOn(11, 1 - team, n));
+    const o = kiteAt(S, tau, attacked, kite.o);
+    // the winch lorry under it, its drum; the cable up to the balloon's bridle
+    const dl = Math.hypot(W.x - eye[0], W.z - eye[2]);
+    if (dl < 1500) {
+      const a = kite.lorry[team] ||= { x: W.x - S.wx * 4, y: W.y, z: W.z - S.wz * 4, yaw: S.yaw };
+      const w = writerFor(a.x, a.y + 1.5, a.z, 6);
+      if (w) {
+        writeTruck(w, a, team, dl < 120 ? 0 : dl < 400 ? 1 : 2, night);
+        mat4.compose(chM, W.x, W.y, W.z, S.yaw, 0, 0, 1, 1, 1);
+        w.box(chM, 0, 2.2, 0, 1.6, 1.3, 1.3, [0.12, 0.12, 0.11], MAT.METAL, SHAPE.CYL);
+      }
+    }
+    if (o.cable && !o.gone) {
+      mat4.compose(chM, o.x, o.y, o.z, o.yaw, o.pitch, 0, 1, 1, 1);
+      mat4.transformPoint(chM, KB_CABLE[0], KB_CABLE[1], KB_CABLE[2], kite.aim);
+      const x0 = W.x, y0 = W.y + 2.6, z0 = W.z, x1 = kite.aim[0], y1 = kite.aim[1], z1 = kite.aim[2], L = Math.hypot(x1 - x0, y1 - y0, z1 - z0);
+      const w = writerFor((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2, L / 2 + 2);
+      if (w && Math.hypot((x0 + x1) / 2 - eye[0], (z0 + z1) / 2 - eye[2]) < 1600) {
+        mat4.compose(chM, (x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2, Math.atan2(-(x1 - x0), -(z1 - z0)), Math.asin((y1 - y0) / L), 0, 1, 1, 1);
+        w.box(chM, 0, 0, 0, 0.06, 0.06, L, [0.08, 0.08, 0.08], MAT.METAL);
+      }
+    }
+    // the balloon, burning as it comes down; its wreck smoking on the ground
+    const d = Math.hypot(o.x - eye[0], o.y - eye[1], o.z - eye[2]);
+    if (!o.gone && d < 2600) {
+      const w = writerFor(o.x, o.y, o.z, 18);
+      if (w) writeKiteBalloon(w, o, team, d < 200 ? 0 : d < 700 ? 1 : 2, o.burn >= 0 ? o.burn / 3.5 : 0);
+    }
+    if (o.burn >= 0 && !jump && !G.benchFreeze && d < 2600) {
+      const big = o.down < 0 ? Math.max(0.35, 1 - o.burn / 6) : 0, flames = o.down < 0 ? 18 + 60 * big : Math.max(0, 6 * (1 - o.down / K.burn)), smoke = o.down < 0 ? 8 + 10 * big : 2.5 * (1 - o.down / K.burn);   // (the hydrogen going up in the first seconds)
+      kite.fire[team] += dt * flames;
+      for (; kite.fire[team] >= 1; kite.fire[team]--) { const u = (Math.random() - 0.5) * (o.down < 0 ? 8 + 18 * big : 10); fx.flare(o.x - Math.sin(o.yaw) * u, o.y + (o.down < 0 ? 2 : 0), o.z - Math.cos(o.yaw) * u, 0, 0, 1); }
+      kite.shot[team] += dt * smoke;
+      for (; kite.shot[team] >= 1; kite.shot[team]--) fx.jetTrail(o.x + (Math.random() - 0.5) * 8, o.y + 2, o.z + (Math.random() - 0.5) * 8);
+    }
+    if (!attacked) continue;
+    // the moment it's hit: the hydrogen going up, heard as late as sound takes
+    const hit = kiteStart(team, n) + K.at;
+    if (!jump && prev < hit && t >= hit && d < 2600) {
+      mat4.compose(chM, o.x, o.y, o.z, o.yaw, o.pitch, 0, 1, 1, 1);
+      fx.cookOff(o.x, o.y - 2, o.z); fx.shellBurst(o.x, o.y, o.z);
+      const pos = [o.x, o.y, o.z]; setTimeout(() => audio.distantBoom?.(pos, d, 'burst'), d / 343 * 1000);
+    }
+    // the fighter's run, its guns
+    const f = kiteFighterAt(S, tau, kite.f);
+    if (f) {
+      const df = Math.hypot(f.x - eye[0], f.y - eye[1], f.z - eye[2]);
+      if (df < 3000) {
+        const w = writerFor(f.x, f.y, f.z, 10);
+        if (w) writeFighter(w, f, df < 200 ? 0 : df < 700 ? 1 : 2, AIRWAR.colors[1 - team]);
+        const toward = df > 1 ? -((f.x - eye[0]) * f.vx + (f.y - eye[1]) * f.vy) / df : 0;
+        audio.jetRoar?.('kite' + team, [f.x, f.y, f.z], 343 / (343 - clamp(toward, -250, 250)), df, G.frame);
+      }
+      if (f.firing && !jump && !G.benchFreeze && df < 2600) {
+        const bx = W.x + S.wx * K.lean, by = W.y + K.alt, bz = W.z + S.wz * K.lean;
+        const ax = bx - f.x, ay = by - f.y, az = bz - f.z, al = Math.hypot(ax, ay, az) || 1;
+        for (let i = 0; i < 2; i++) if (Math.random() < dt * 14) fx.tracerRound(f.x, f.y - 0.5, f.z, ax / al * 700 + f.vx * 0.2 + (Math.random() - 0.5) * 12, ay / al * 700 + (Math.random() - 0.5) * 12, az / al * 700 + (Math.random() - 0.5) * 12, KITE_TRACER[1 - team]);
+        const start = kiteStart(team, n) + K.at - K.fire;
+        if (prev < start && t >= start) { const pos = [f.x, f.y, f.z]; setTimeout(() => audio.chatter?.(pos, df, 24, 0.07), df / 343 * 1000); }
+      }
+    }
+    // the observers bailing out
+    const yaw = S.yaw;
+    for (let j = 0; j < 2; j++) {
+      const q = observerAt(S, j, tau, kite.j);
+      if (!q || Math.hypot(q.x - eye[0], q.y - eye[1], q.z - eye[2]) > 2000) continue;
+      const body = PARA_BODY[team];
+      if (q.down >= 0) {
+        const k1 = Math.min(1, q.down / 2.5);
+        mat4.compose(chM, q.x + S.wx * 3.5, q.y + 0.25 + (1 - k1) * 2.5, q.z + S.wz * 3.5, yaw, 0, 0, 1, 1, 1);
+        dyn.box(chM, 0, 0, 0, 2.6, 0.4 + (1 - k1) * 2, 7.5 - k1 * 3.5, MAST_TEAM[team] || CHUTE_COL[0], MAT.CLOTH);
+        mat4.compose(chM, q.x, q.y + 0.9, q.z, yaw, Math.PI / 2, 0, 1, 1, 1); dyn.box(chM, 0, 0, 0, 0.5, 0.45, 1.75, body, MAT.CLOTH, SHAPE.CAP);
+        continue;
+      }
+      mat4.compose(chM, q.x, q.y + 0.9, q.z, yaw, q.open < 0 ? 0 : Math.PI / 2, 0, 1, 1, 1);
+      dyn.box(chM, 0, 0, 0, 0.5, 0.45, 1.75, body, MAT.CLOTH, SHAPE.CAP);
+      if (q.open >= 0) drawCanopy(q.x, q.y, q.z, yaw + Math.sin(tau * 0.3 + j) * 0.4, q.open, team);
+    }
+  }
+}
 // The archipelago's amphibious landings (shared/landing.js): each side's landing craft running in abreast to the
 // outlying island's beach, grounding, their ramps down and the troops ashore, backing off and heading out again; the
 // enemy's shells throwing up columns of water round them on the way in (on the beach, bursts in the sand) - the
@@ -3961,7 +4063,7 @@ function drawOilrig(eye, dt) {
 // Smoke on the horizon (shared/plumes.js): each fire's dark column welling up and leaning off downwind, its glow at the
 // foot. Fed whether it's in view or not (it stands hundreds of metres tall: seen from anywhere), not while benchmarking
 // every showpiece's BF switch (BF.showTest): each draw function returns early when its own is false
-const SHOWPIECES = ['carrier', 'dam', 'plant', 'refinery', 'rocket', 'wreck', 'turbines', 'telescope', 'freighter', 'airship', 'railway', 'port', 'skijump', 'solar', 'castle', 'gliders', 'plumes', 'oilrig', 'excavator', 'chairlift', 'regatta', 'waterfall', 'balloons', 'artillery', 'airwar', 'nightwar', 'flares', 'convoy', 'warships', 'medevac', 'paradrop', 'landing', 'mlrs', 'supply', 'bombers'];
+const SHOWPIECES = ['carrier', 'dam', 'plant', 'refinery', 'rocket', 'wreck', 'turbines', 'telescope', 'freighter', 'airship', 'railway', 'port', 'skijump', 'solar', 'castle', 'gliders', 'plumes', 'oilrig', 'excavator', 'chairlift', 'regatta', 'waterfall', 'balloons', 'artillery', 'airwar', 'nightwar', 'flares', 'convoy', 'warships', 'medevac', 'paradrop', 'landing', 'mlrs', 'supply', 'bombers', 'kites'];
 const horizon = { list: [] };
 // The winner's flypast as a round ends: four of its fighters in a diamond, low over the battlefield from beyond its own
 // edge across to the enemy's and away, trailing smoke in its colours over the fighting. The client's own, from the
@@ -5672,6 +5774,7 @@ function frameBody(now) {
   drawMedevac(eye, dt);
   drawParadrop(eye, dt);
   drawBombers(eye, dt);
+  drawKites(eye, dt);
   drawLanding(eye, dt);
   drawMlrs(eye, dt);
   drawSupply(eye, dt);
@@ -8530,6 +8633,9 @@ window.BF = { get governor() { return gov; }, rigs: charRigs, killcam: { ring: k
   landingAt() { const e = G.camEye || [0, 0, 0], t = window.BF?.landingT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE; return surf.S.map((S) => { if (!S) return null; const n = Math.floor((t - S.team * LANDING.every / 2) / LANDING.every), tau = t - waveStart(S.team, n), o = craftAt(S, 1, tau, {}); return { team: S.team, island: [Math.round(S.cx), Math.round(S.cz)], beach: [Math.round(S.boats[1].bx), Math.round(S.boats[1].z)], dist: Math.round(Math.hypot(S.boats[1].bx - e[0], S.boats[1].z - e[2])), n, tau: Math.round(tau), wave: Math.round(waveTime(S)), craft: o && { x: Math.round(o.x), stage: o.stage } }; }); },
   // paradrop: false stops the paradrop raids; paradropT = s plays them as at that moment; paradropGo = true flies every
   // slot (else as the score has it); paradropAt() is the raids under way
+  // kites: false hides the observation balloons; kitesT = s plays them as at that moment; kitesGo = true has the enemy
+  // strike every slot; kitesAt() is where each flies and what's happening to it
+  kitesAt() { const t = window.BF?.kitesT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE; return kite.S.map((S) => { if (!S) return null; const n = Math.floor((t - S.team * KITE.every / 2) / KITE.every), tau = t - kiteStart(S.team, n), o = kiteAt(S, tau, !!(window.BF?.kitesGo || goesOn(11, 1 - S.team, n)), {}); return { team: S.team, winch: { x: Math.round(S.winch.x), y: Math.round(S.winch.y), z: Math.round(S.winch.z) }, balloon: { x: Math.round(o.x), y: Math.round(o.y), z: Math.round(o.z) }, tau: Math.round(tau), burning: o.burn >= 0, hitAt: Math.round(kiteStart(S.team, n) + KITE.at) }; }); },
   // bombers: false stops the bomber raids; bombersT = s plays them as at that moment; bombersGo = true sends every slot;
   // bombersAt() is each side's raid under way: its line, height, where its bombs land and when
   bombersAt() { const F = bmb.F; if (!F) return 'no raids on this map'; const t = window.BF?.bombersT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE; return [0, 1].map((team) => { const n = Math.floor((t - team * BOMBERS.every / 2) / BOMBERS.every), R = bomberRaid(F, team, n); return R && { team, n, s: Math.round(t - R.t0), z: Math.round(R.z), y: Math.round(R.y), hits: [Math.round(R.hits[0][0]), Math.round(R.hits[R.hits.length - 1][0])], firstHit: +R.hits[0][3].toFixed(1), next: Math.round(R.t0 + BOMBERS.every - t) }; }); },

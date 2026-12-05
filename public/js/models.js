@@ -1721,6 +1721,24 @@ export function writeBomber(w, o, team, lod, col, spin, lamps) {
     w.box(cM, 0, 6.1, 10.9, 0.4, 0.4, 0.4, [3, 3, 2.8], MAT.EMISSIVE, SPH);
   }
 }
+// An observation balloon (shared/kiteballoon.js; build_kiteballoon in build_models.py): o: { x, y, z, yaw, pitch },
+// team: its band's colour, burn: 0..1 how far the fire has taken it (its envelope blackening and collapsing)
+export const KB_CABLE = [0, -9.2, -2.2];
+const KB_SKIN = [[0.66, 0.67, 0.62], [0.64, 0.58, 0.44]], KB_BAND = [[0.3, 0.42, 0.62], [0.78, 0.42, 0.12]], KB_CHAR = [0.06, 0.05, 0.045];
+const kbCol = [0, 0, 0], kbM = mat4.create();
+export function writeKiteBalloon(w, o, team, lod, burn = 0) {
+  if (MESH.kb_envelope === undefined) return;
+  LODK = lod; FAR = lod >= 2;
+  const skin = KB_SKIN[team] || KB_SKIN[0], k = Math.min(1, burn);
+  for (let i = 0; i < 3; i++) kbCol[i] = skin[i] + (KB_CHAR[i] - skin[i]) * k;
+  mat4.compose(kbM, o.x, o.y, o.z, o.yaw, o.pitch || 0, 0, 1, 1, 1);
+  mat4.multiply(cM, kbM, mat4.compose(vRoot, 0, 0, 0, 0, 0, 0, 1 - 0.78 * k, 1 - 0.85 * k, 1 - 0.7 * k));   // (burning up into a tangle)
+  w.box(cM, 0, 0, 0, 1, 1, 1, kbCol, MAT.CLOTH, lm('kb_envelope'));
+  w.box(cM, 0, 0, 0, 1, 1, 1, kbCol, MAT.CLOTH, lm('kb_fins'));
+  if (k < 0.5) w.box(cM, 0, 0, 0, 1, 1, 1, KB_BAND[team] || KB_BAND[0], MAT.CLOTH, MESH.kb_band);
+  if (!FAR && k < 0.3) w.box(kbM, 0, 0, 0, 1, 1, 1, DARK, MAT.METAL, MESH.kb_rig);
+  if (k < 0.3) w.box(kbM, 0, 0, 0, 1, 1, 1, [0.45, 0.32, 0.18], MAT.WOOD, lm('kb_basket'));
+}
 // The hydro dam on the alpine maps (shared/dam.js; build_dam in build_models.py): its wall as 20 m sections along the
 // crest (each reaching 130 m down: the valley hides what's below ground), the spillway's over the deepest part with its
 // gate and the water down its chute, the powerhouse at the foot, the reservoir behind as a sheet of standing water.
