@@ -11,6 +11,8 @@ export function snapshotVehicles(r) {
   readEnv(r, {});
   const flags = r.u8();
   for (let i = 0; i < flags * 2; i++) r.u8();
+  const holds = r.u8();   // (the armoured train's hold on each railway)
+  for (let i = 0; i < holds * 2; i++) r.u8();
   const players = r.u8();
   for (let i = 0; i < players * 19; i++) r.u8();   // (a soldier: 19 bytes, the lean and the attachments last)
   const out = [];

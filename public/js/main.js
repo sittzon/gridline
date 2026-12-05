@@ -25,7 +25,7 @@ import { FrameProfiler, BootLog } from '/fieldkit/devtools/profiler.js';
 import { Program, earlyReady } from '/fieldkit/gfx/program.js';
 import { QualityGovernor, deviceProfile, gpuName } from '/fieldkit/quality/index.js';
 import { Hud, TEAM_CSS, gridRef, setKeyLabel, kbd } from './hud.js';
-import { trainSolid } from '/shared/train.js';
+import { trainSolid, TRAIN } from '/shared/train.js';
 import { CABLE, PIPE, RAIL, pipeProfile, createMap, liveMap, resetMap, deformCrater, doorAt, doorMid as mapDoorMid, setDoor, DOOR_W, DOOR_H, WATER_LEVEL, KIND,  impactSurface, ROAD_HALF, BRIDGE_HALF, TOWER, TOWER_FEET, TOWER_BREAKS, towerHalf, towerDirVec, towerLay, toppleTower, landTower, TOWER_TICKETS, lampHead } from '/shared/map.js';
 import { toWorldX, toWorldZ, toLocalX, toLocalZ, turnInstance } from '/shared/frames.js';
 if (self.GL_EARLY) self.GL_EARLY.ran = true;   // the module graph linked: early.js no longer takes a SyntaxError for a stale cache
@@ -184,7 +184,7 @@ const G = {
   health: 100, respawn: 0, alive: false, deployRequested: false,
   pending: new InputQueue(180), outbox: [], seq: 0, acc: 0,   // pending: inputs the server hasn't confirmed (replayed on each snapshot)
   visOff: [0, 0, 0],
-  flags: [], tickets: [START_TICKETS, START_TICKETS], startTickets: START_TICKETS, phase: 0, roundSeq: 1, stingRound: 0, lobbyWait: null, winner: -1, phaseTimer: 0, roundsToWin: 0, series: [0, 0], matchWon: 0,
+  flags: [], holds: [], tickets: [START_TICKETS, START_TICKETS], startTickets: START_TICKETS, phase: 0, roundSeq: 1, stingRound: 0, lobbyWait: null, winner: -1, phaseTimer: 0, roundsToWin: 0, series: [0, 0], matchWon: 0,
   env: { time: 15.5, windDir: 0.6, windSpeed: 4, rain: 0, cloud: 0.3, wet: 0 },
   roster: new Map(), remote: new Map(), vehicles: new Map(), events: new EventTimeline({ lead: SNAPSHOT_EVERY, max: 400 }), projs: [],   // events: world events waiting for the interpolated timeline
   visAlive: null, staticDirty: true, movedBoxes: new Set(), lampsOn: false, lampsBroken: new Set(),   // (lamps shot out: indices into map.lamps; movedBoxes: shoved containers, for the next static patch)
@@ -2245,6 +2245,7 @@ function initWorld(level, file = null) {
   $('#sheetName').textContent = `SHEET ${levelLabel(level)}`;
   G.visAlive = map.alive.slice();
   G.flags = map.flags.map(() => ({ owner: -1, cap: 0 }));
+  G.holds = (map.railways || []).map(() => ({ owner: -1, cap: 0, contested: false }));   // (the armoured train's, on each railway)
   dam.D = map.dam;   // the alpine maps' dam (shared/dam.js; liveMap found it and made it solid): its reservoir's water, and the land past the edge's trees under them go
   if (dam.D) dam.D.strips = lakeStrips(map, dam.D);
   if (dam.D && map.skirt) map.skirt.trees = map.skirt.trees.filter((t) => !damCovers(dam.D, t.x, t.z) || map.heightAt(t.x, t.z) > dam.D.lake.y + 1);
@@ -2822,6 +2823,8 @@ function onSnapshot(r) {
   readEnv(r, G.env);
   const nf = r.u8();
   for (let i = 0; i < nf; i++) { const o = r.i8(), c = r.i8() / 127; if (G.flags[i]) { G.flags[i].owner = o >= 3 ? o - 4 : o; G.flags[i].contested = o >= 3; G.flags[i].cap = c; } }
+  const nh = r.u8();   // the armoured train's hold on each railway (shared/train.js), as a flag's
+  for (let i = 0; i < nh; i++) { const o = r.i8(), c = r.i8() / 127, h = G.holds[i] ||= { owner: -1, cap: 0 }; h.owner = o >= 3 ? o - 4 : o; h.contested = o >= 3; h.cap = c; }
   const players = new Map();
   const np = r.u8();
   for (let i = 0; i < np; i++) {
@@ -5146,6 +5149,14 @@ function onEvents(r) {
           else if (owner >= 0) { hud.notice(`FLAG ${f.name} LOST`, TEAM_CSS[owner], 2.5, 3); audio.flagTone(false); say('flag_lost', fi * 3 + 1); }
           else hud.notice(`FLAG ${f.name} NEUTRALIZED`, '#ddd', 1.6, 3);
         }
+        break;
+      }
+      case E.HOLD: {   // the armoured train changed hands (shared/train.js)
+        const line = r.u8(), owner = r.i8();
+        if (G.holds[line]) G.holds[line].owner = owner;
+        if (owner === G.team) { hud.notice('TRAIN CAPTURED', TEAM_CSS[G.team], 2.5, 3); audio.flagTone(true); say('flag_taken', 90 + line); }
+        else if (owner >= 0) { hud.notice('TRAIN LOST', TEAM_CSS[owner], 2.5, 3); audio.flagTone(false); say('flag_lost', 91 + line); }
+        else hud.notice('TRAIN NEUTRALIZED', '#ddd', 1.6, 3);
         break;
       }
       case E.ROUND: { const ph = r.u8(), win = r.i8(); if (ph === 1) { G.winner = win; if (win !== 2 && !(win === G.team ? cues.won : cues.lost).play((music.off ? 0 : settings.music) * CUE_AT.end)) audio.flagTone(win === G.team); } break; }   // (the cue, or the old two notes while it isn't loaded)
@@ -7607,7 +7618,24 @@ function currentCapture(s) {
       return { id: f.name, name: f.title ? f.name + ' · ' + f.title : f.name, owner: G.flags[i].owner, cap: G.flags[i].cap, contested: enemies > 0 };
     }
   }
+  for (let li = 0; li < G.holds.length; li++) if (aboardTrain(s, li)) {   // aboard the armoured train: taking it (game.js aboard)
+    let enemies = 0;
+    for (const p of G.remote.values()) if (p.alive && p.team !== G.team && aboardTrain(p, li)) enemies++;
+    return { id: 'T', name: 'Armoured train', owner: G.holds[li].owner, cap: G.holds[li].cap, contested: enemies > 0 };
+  }
   return null;
+}
+// whether soldier s (the predicted self, or a remote: x, y, z, veh) is aboard the armoured train on railway `line`, as
+// the server judges it (game.js aboard): in one of its cars, or standing on one
+function aboardTrain(s, line) {
+  if (s.veh >= 0) { const v = G.vehicles.get(s.veh); return !!v && !!VDEF[v.type].rail && v.line === line; }
+  for (const v of G.vehicles.values()) {
+    const R = TRAIN.car[v.type];
+    if (!R || !v.alive || (v.line ?? 0) !== line) continue;
+    const dx = s.x - v.x, dz = s.z - v.z, lx = dx * Math.cos(v.yaw) - dz * Math.sin(v.yaw), lz = -dx * Math.sin(v.yaw) - dz * Math.cos(v.yaw);
+    if (Math.abs(lx) < R.w / 2 + 0.2 && Math.abs(lz) < R.l / 2 + 0.2 && s.y > v.y + 0.7 && s.y < v.y + R.top + 1.5) return true;
+  }
+  return false;
 }
 
 function vehicleHudInfo(rv) {

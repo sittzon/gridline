@@ -73,6 +73,8 @@ export function readMessage(st, r, { takeMap }) {
     readEnv(r, st.env);
     const nf = r.u8(); st.flags = [];
     for (let i = 0; i < nf; i++) { const o = r.i8(); st.flags.push({ owner: o >= 3 ? o - 4 : o, contested: o >= 3, cap: r.i8() / 127 }); }
+    const nh = r.u8(); st.holds = [];   // (the armoured train's hold on each railway: shared/train.js)
+    for (let i = 0; i < nh; i++) { const o = r.i8(); st.holds.push({ owner: o >= 3 ? o - 4 : o, contested: o >= 3, cap: r.i8() / 127 }); }
     const np = r.u8(), players = new Map();
     for (let i = 0; i < np; i++) {
       const id = r.u8(), b = r.u8();

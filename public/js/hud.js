@@ -7,7 +7,7 @@ import { toWorldX, toWorldZ } from '/shared/frames.js';
 let MAP_SIZE = 400, MAP_RES = 160, PLAY_BOUND = 188;
 const GADGET_ICON = { SMOKE: '☁', KIT: '✚', MINE: '◉' };
 import { ribbonBar, medalSvg } from './medals.js';
-import { FLAG, WEAPONS, weaponIn, TEAM_NAMES, KW_NAMES, SQUAD_SPAWN, SQUAD_SIZE, SQUAD_NAMES, CALLOUT, CALLOUT_LABELS, BEACON_SPAWN, AIRDROP_SPAWN, MEDALS } from '/shared/constants.js';
+import { FLAG, WEAPONS, weaponIn, TEAM_NAMES, KW_NAMES, SQUAD_SPAWN, SQUAD_SIZE, SQUAD_NAMES, CALLOUT, CALLOUT_LABELS, BEACON_SPAWN, AIRDROP_SPAWN, TRAIN_SPAWN, MEDALS } from '/shared/constants.js';
 import { VDEF } from '/shared/vehicles.js';
 
 const $ = (s) => document.querySelector(s);
@@ -27,6 +27,23 @@ function cableLine(ctx, a, b, col, w, cabins = []) {
   ctx.fillStyle = '#fff'; ctx.strokeStyle = 'rgba(0,0,0,.7)'; ctx.lineWidth = w * 0.6;
   for (const c of cabins) { ctx.beginPath(); ctx.arc(c[0], c[1], w * 1.5, 0, 7); ctx.fill(); ctx.stroke(); }
   ctx.restore();
+}
+// the railway along the front and the armoured train on it (shared/map.js RAIL, shared/train.js) on a map: the line
+// dark with ties, the train's cars in the colour of whoever holds it, seen by everyone. P: world (x, z) -> canvas [x, y];
+// lw: the line's width in canvas units
+function trainOnMap(ctx, g, P, lw) {
+  (g.map.railways || []).forEach((rw, li) => {
+    ctx.strokeStyle = 'rgba(30,28,26,.85)'; ctx.lineWidth = lw; ctx.beginPath();
+    rw.pts.forEach((q, i) => { const [x, y] = P(q[0], q[2]); if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y); });
+    ctx.stroke();
+    const col = ownerCss(g.holds?.[li]?.owner ?? -1);
+    for (const v of g.vehiclesList || []) {
+      if (!v.alive || v.type < 10 || (v.line ?? 0) !== li) continue;
+      const [x, y] = P(v.x, v.z), [x2, y2] = P(v.x - Math.sin(v.yaw) * 5.5, v.z - Math.cos(v.yaw) * 5.5);
+      ctx.strokeStyle = 'rgba(0,0,0,.75)'; ctx.lineWidth = lw * 3.2; ctx.beginPath(); ctx.moveTo(2 * x - x2, 2 * y - y2); ctx.lineTo(x2, y2); ctx.stroke();
+      ctx.strokeStyle = col; ctx.lineWidth = lw * 2.2; ctx.beginPath(); ctx.moveTo(2 * x - x2, 2 * y - y2); ctx.lineTo(x2, y2); ctx.stroke();
+    }
+  });
 }
 const cabinsOf = (g, li) => (g.vehiclesList || []).filter((v) => v.type === 3 && g.map.vehicleSpawns[v.id]?.line === li);
 
@@ -177,6 +194,10 @@ export class Hud {
       const d = document.createElement('div'); d.className = 'flag'; d.textContent = f.name; d.title = f.title || f.name;
       this.el.flagrow.appendChild(d); return d;
     });
+    for (let i = 0; i < (map.railways || []).length; i++) {   // the armoured train (shared/train.js): held as a flag is
+      const d = document.createElement('div'); d.className = 'flag train'; d.textContent = 'T'; d.title = 'Armoured train';
+      this.el.flagrow.appendChild(d); this.flagEls.push(d);
+    }
   }
 
   updateSquads(g) {
@@ -206,8 +227,9 @@ export class Hud {
     }
     this.set('b0', e.b0, `${(g.tickets[0] / g.startTickets) * 100}%`, 'width');
     this.set('b1', e.b1, `${(g.tickets[1] / g.startTickets) * 100}%`, 'width');
-    for (let i = 0; i < g.flags.length; i++) {
-      const f = g.flags[i], el = this.flagEls[i];
+    const held = g.holds?.length ? [...g.flags, ...g.holds] : g.flags;   // (the train's hold after the flags)
+    for (let i = 0; i < held.length; i++) {
+      const f = held[i], el = this.flagEls[i];
       if (!el) continue;
       const v = (f.owner + 2) * 100 + Math.round(f.cap * 20) + 50;   // (owner and capture in twentieths, as one number)
       if (el._v !== v) {
@@ -596,6 +618,7 @@ export class Hud {
     ctx.strokeStyle = 'rgba(214,196,150,.55)'; ctx.lineWidth = 2.2 * u; ctx.lineCap = ctx.lineJoin = 'round';
     for (const r of g.map.roads || []) { if (r.path) continue; ctx.beginPath(); r.pts.forEach((q, i) => { const [x, y] = P(q[0], q[1]); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }); ctx.stroke(); }
     (g.map.cableLines || []).forEach((L, li) => cableLine(ctx, P(L.lo.x, L.lo.z), P(L.hi.x, L.hi.z), TEAM_CSS[L.team], 2.4 * u, cabinsOf(g, li).map((v) => P(v.x, v.z))));
+    trainOnMap(ctx, g, P, 1.8 * u);
     // grid and references
     ctx.strokeStyle = 'rgba(233,236,228,.12)'; ctx.lineWidth = 1;
     ctx.font = `600 ${9 * u}px ui-monospace, Menlo, monospace`; ctx.fillStyle = 'rgba(233,236,228,.55)'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
@@ -628,7 +651,7 @@ export class Hud {
     for (const t of g.map.towers || []) { const [x, y] = P(t.x, t.z); mastIcon(ctx, x, y, 13 * u, t.dir >= 0 ? '#888' : TEAM_CSS[t.team]); }
     // vehicles and soldiers we know about
     for (const v of g.vehiclesList || []) {
-      if (!v.alive || v.type === 3 || (v.team !== g.team && !(v.spotted > 0))) continue;
+      if (!v.alive || v.type === 3 || v.type >= 10 || (v.team !== g.team && !(v.spotted > 0))) continue;
       const [x, y] = P(v.x, v.z), sz = (v.type === 0 ? 6 : 5) * u;
       ctx.save(); ctx.translate(x, y); ctx.rotate(-v.yaw);
       ctx.fillStyle = v.team === g.team ? TEAM_CSS[g.team] : '#ff3b30'; ctx.strokeStyle = 'rgba(0,0,0,.7)'; ctx.lineWidth = 1.2 * u;
@@ -689,8 +712,9 @@ export class Hud {
       ctx.beginPath(); ctx.arc(f.x, f.z, FLAG.radius, 0, 7); ctx.fill(); ctx.stroke();
     });
     (g.map.cableLines || []).forEach((L, li) => cableLine(ctx, [L.lo.x, L.lo.z], [L.hi.x, L.hi.z], TEAM_CSS[L.team], 2.2 / scale, cabinsOf(g, li).map((v) => [v.x, v.z])));
+    trainOnMap(ctx, g, (x, z) => [x, z], 1.6 / scale);
     for (const v of g.vehiclesList || []) {
-      if (!v.alive || v.type === 3 || (v.team !== g.team && !(v.spotted > 0))) continue;
+      if (!v.alive || v.type === 3 || v.type >= 10 || (v.team !== g.team && !(v.spotted > 0))) continue;
       ctx.save(); ctx.translate(v.x, v.z); ctx.rotate(-v.yaw);
       ctx.fillStyle = v.team === g.team ? TEAM_CSS[g.team] : '#ff3b30';
       const sz = (v.type === 0 ? 5 : 4) / scale * 2;
@@ -913,6 +937,11 @@ export class Hud {
     if (beacon) pts.push({ id: BEACON_SPAWN, x: beacon.x, y: beacon.y, z: beacon.z, mate: 'beacon' });
     const drop = g.airdrop;   // (our side's transport plane, on its way to its drop zone or over it: main.js airdropState)
     if (drop) pts.push({ id: AIRDROP_SPAWN, x: drop.x, y: g.map.heightAt(drop.x, drop.z), z: drop.z, mate: 'Airdrop', wait: drop.wait });
+    (g.holds || []).forEach((h, li) => {   // the armoured train our side holds: aboard it (game.js spawn)
+      if (h.owner !== g.team) return;
+      const v = (g.vehiclesList || []).find((q) => q.alive && q.type === 10 && (q.line ?? 0) === li);
+      if (v) pts.push({ id: TRAIN_SPAWN, x: v.x, y: v.y + 1.2, z: v.z, mate: 'Armoured train', contested: !!h.contested });
+    });
     for (const o of g.others || g.remote.values()) {
       if (!o.spawnSafe || !o.alive || o.team !== g.team || o.squad !== g.squad || o.veh >= 0 || o.id === g.myId) continue;
       pts.push({ id: SQUAD_SPAWN + o.id, x: o.x, y: o.y, z: o.z, mate: o.name || 'squadmate' });

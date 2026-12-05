@@ -2,7 +2,7 @@
 // compensation, projectiles, destruction, terrain deformation, environment, snapshots & events.
 import {
   TICK_RATE, DT, SNAPSHOT_EVERY, MAX_PLAYERS, DEFAULT_PLAYERS, LAG_COMP_MAX_TICKS, HISTORY_TICKS, START_TICKETS,
-  RESPAWN_TIME, ROUND_END_TIME, PLAYER, WEAPONS, PRIMARIES, LOADOUTS, primaryFor, weaponIn, attByte, GRENADE, PROJ, FLAG, PROTOCOL_VERSION, BTN, BOOM, KW, CLASS, ABILITY, KIT, SMOKE, MINE, GADGETS, CHUTE, AID, SQUAD_SPAWN, SQUAD_SIZE, SQUAD_NAMES, CALLOUT, SPOT, ORDER, BEACON, BEACON_SPAWN, PASS, AIRDROP_SPAWN, SURFACE, MEDALS, MEDAL_MVP, newStats, TEAM_NAMES,
+  RESPAWN_TIME, ROUND_END_TIME, PLAYER, WEAPONS, PRIMARIES, LOADOUTS, primaryFor, weaponIn, attByte, GRENADE, PROJ, FLAG, PROTOCOL_VERSION, BTN, BOOM, KW, CLASS, ABILITY, KIT, SMOKE, MINE, GADGETS, CHUTE, AID, SQUAD_SPAWN, SQUAD_SIZE, SQUAD_NAMES, CALLOUT, SPOT, ORDER, BEACON, BEACON_SPAWN, PASS, AIRDROP_SPAWN, TRAIN_SPAWN, SURFACE, MEDALS, MEDAL_MVP, newStats, TEAM_NAMES,
 } from '../shared/constants.js';
 import { WATER_LEVEL, supportCosts, damageBoxesInRadius, damageBox, destroyBox, settleStructures, resetMap, deformCrater, KIND, impactSurface, TOWER, towerFallDir, toppleTower, landTower, doorAt, doorAway, doorMid, doorUsable, setDoor, TOWER_TICKETS, rayLamp, lampHead } from '../shared/map.js';
 import { passPath, rampAt } from '../shared/flyover.js';
@@ -16,7 +16,7 @@ import {
   rayVehicle, distToVehicle, groundTilt, toWorld, writeVehFull, heliPush, boatSolid, parkedPush, isParked, wirePose,
 } from '../shared/vehicles.js';
 import { extraVehicleSpawns } from './vehicle-spots.js';
-import { trainStart, trainStep, trainPlace, trainSolid, TRAIN_CARS } from '../shared/train.js';
+import { trainStart, trainStep, trainPlace, trainSolid, TRAIN_CARS, TRAIN } from '../shared/train.js';
 import { C, S, E, HIT, HELLO_FLAG, Writer, Reader, readInput, readHello, writeSelf, writeEnv, readLongStr } from '../shared/protocol.js';
 import { clamp, dirFromAngles, wrapAngle, mulberry32, rayAABB } from '../fieldkit/core/math.js';
 import { EventQueue, SnapshotSession, createNetStats } from '../fieldkit/server/session.js';
@@ -145,7 +145,7 @@ export class Game {
     this.projectiles = [];
     this.smokes = [];   // smoke grenades' clouds: { x, y, z, t0 } (smokeRadius, smokeBlocks)
     this.projId = 1;
-    this.flags = this.map.flags.map(() => ({ owner: -1, cap: 0 }));
+    this.flags = this.map.flags.map(() => ({ owner: -1, cap: 0 })); this.holds = (this.map.railways || []).map(() => ({ owner: -1, cap: 0 }));   // (holds: the armoured train on each railway, held as a flag is)
     this.tickets = [this.startTickets, this.startTickets];
     this.bleedAcc = 0;
     // phase: 0 playing, 1 the round-end card, 2 the match lobby - a player-made match waits there until its commander
@@ -939,6 +939,7 @@ export class Game {
   // A seat a player can take: an empty one, or - for a real player - one a bot on their own team is sitting in
   // (the bot gives it up: see yieldSeat).
   takeable(p, v, seat) {
+    if (VDEF[v.type].rail && seat < 2 && this.holds?.[v.line]?.owner !== p.team) return false;   // (the train's guns: its holders' alone)
     const o = v.occ[seat];
     if (o < 0) return true;
     const q = !p.bot && this.players.get(o);
@@ -1962,6 +1963,24 @@ export class Game {
     this.map.flags.forEach((f, i) => { if (this.flags[i].owner === team) pts.push({ id: i, x: f.x, z: f.z }); });
     return pts;
   }
+  // whether p is aboard the armoured train on railway `line`: in one of its cars' seats, or on foot standing in a
+  // wagon or on a car (over its footprint, up off the rails)
+  aboard(p, line) {
+    if (!p.alive) return false;
+    const s = p.s;
+    if (s.veh >= 0) { const v = this.vehicles[s.veh]; return !!v && !!VDEF[v.type].rail && v.line === line; }
+    for (const v of this.vehicles) {
+      if (!VDEF[v.type].rail || v.line !== line || !v.alive) continue;
+      const R = TRAIN.car[v.type], dx = s.x - v.x, dz = s.z - v.z, lx = dx * Math.cos(v.yaw) - dz * Math.sin(v.yaw), lz = -dx * Math.sin(v.yaw) - dz * Math.cos(v.yaw);
+      if (Math.abs(lx) < R.w / 2 + 0.2 && Math.abs(lz) < R.l / 2 + 0.2 && s.y > v.y + 0.7 && s.y < v.y + R.top + 1.5) return true;
+    }
+    return false;
+  }
+  holdContested(line) {
+    const h = this.holds[line];
+    for (const p of this.players.values()) if (p.team !== h.owner && this.aboard(p, line)) return true;
+    return false;
+  }
   contested(i) {
     const f = this.map.flags[i];
     for (const p of this.players.values()) {
@@ -2060,6 +2079,16 @@ export class Game {
       const s = p.s;
       s.onGround = 0; s.chute = 1; s.vx = o.hx * PASS.push; s.vz = o.hz * PASS.push; s.vy = 0;   // out of the door, falling free: the parachute opens on its own (CHUTE)
       return;
+    }
+    if (choice === TRAIN_SPAWN && this.holds.some((h) => h.owner === p.team)) {   // aboard the armoured train its side holds: on a wagon's deck, inside its walls
+      const line = this.holds.findIndex((h) => h.owner === p.team), wagons = this.vehicles.filter((v) => v.type === VT.TRAIN_CAR && v.line === line && v.alive);
+      const v = wagons[Math.floor(Math.random() * wagons.length)];
+      if (v) {
+        const R = TRAIN.car[v.type], lx = (Math.random() - 0.5) * 1.4, lz = (Math.random() - 0.5) * 3 + 0.5, c = Math.cos(v.yaw), sn = Math.sin(v.yaw);
+        const x = v.x + c * lx - sn * lz, z = v.z - sn * lx - c * lz;
+        this.deployAt(p, x, v.y + R.deck + lz * Math.tan(v.pitch || 0), z, v.yaw);
+        return;
+      }
     }
     const beacon = choice === BEACON_SPAWN ? this.squadBeacon(p.team, p.squad) : null;
     if (beacon) {   // on the squad's beacon: a pace off it, clear ground
@@ -2171,14 +2200,34 @@ export class Game {
         }
       }
     });
+    // the armoured train (shared/train.js): taken as a flag is, by the soldiers aboard it
+    this.holds.forEach((h, line) => {
+      const n = [0, 0];
+      for (const p of this.players.values()) if (this.aboard(p, line)) n[p.team]++;
+      const d = n[1] - n[0];
+      if (d === 0) return;
+      const prev = h.owner;
+      h.cap = clamp(h.cap + Math.sign(d) * Math.min(Math.abs(d), FLAG.maxMul) * FLAG.rate * DT, -1, 1);
+      if (h.cap <= -1) h.owner = 0;
+      else if (h.cap >= 1) h.owner = 1;
+      else if ((h.owner === 1 && h.cap <= 0) || (h.owner === 0 && h.cap >= 0)) h.owner = -1;
+      if (h.owner === prev) return;
+      this.evAll().u8(E.HOLD).u8(line).i8(h.owner);
+      for (const v of this.vehicles) {   // its cars change hands: whoever of the other side is at its guns gets down
+        if (!VDEF[v.type].rail || v.line !== line) continue;
+        if (h.owner >= 0) v.team = h.owner;
+        for (let i = 0; i < 2; i++) { const q = v.occ[i] >= 0 && this.players.get(v.occ[i]); if (q && q.team !== h.owner) this.leaveVehicle(q, true); }
+      }
+      if (h.owner >= 0) for (const p of this.players.values()) if (p.team === h.owner && this.aboard(p, line)) { p.score += 150; this.stat(p, 'captures'); }
+    });
     const owned = [0, 0];
-    for (const fs of this.flags) if (fs.owner >= 0) owned[fs.owner]++;
+    for (const fs of [...this.flags, ...this.holds]) if (fs.owner >= 0) owned[fs.owner]++;
     this.bleedAcc += DT;
     if (this.bleedAcc >= 2.5) {
       this.bleedAcc = 0;
-      const half = this.flags.length / 2;
-      if (owned[1] > half) this.tickets[0] = Math.max(0, this.tickets[0] - (owned[1] === this.flags.length ? 2 : 1));
-      if (owned[0] > half) this.tickets[1] = Math.max(0, this.tickets[1] - (owned[0] === this.flags.length ? 2 : 1));
+      const all = this.flags.length + this.holds.length, half = all / 2;   // (the train counts as a flag)
+      if (owned[1] > half) this.tickets[0] = Math.max(0, this.tickets[0] - (owned[1] === all ? 2 : 1));
+      if (owned[0] > half) this.tickets[1] = Math.max(0, this.tickets[1] - (owned[0] === all ? 2 : 1));
       this.checkRoundEnd();
     }
   }
@@ -2265,7 +2314,7 @@ export class Game {
     this.cratersSent = 0;
     this.projectiles.length = 0;
     this.smokes.length = 0;
-    this.flags = this.map.flags.map(() => ({ owner: -1, cap: 0 }));
+    this.flags = this.map.flags.map(() => ({ owner: -1, cap: 0 })); this.holds = (this.map.railways || []).map(() => ({ owner: -1, cap: 0 }));   // (holds: the armoured train on each railway, held as a flag is)
     this.tickets = [this.startTickets, this.startTickets];
     this.phase = this.started ? 0 : 2; this.phaseTimer = 0; this.winner = -1;   // (a match lobby's map changed: still waiting, the countdown off)
     for (const p of this.players.values()) {
@@ -2296,7 +2345,7 @@ export class Game {
   beginMatch() {
     this.started = true; this.phase = 0; this.phaseTimer = 0;
     this.tickets = [this.startTickets, this.startTickets]; this.bleedAcc = 0;
-    this.flags = this.map.flags.map(() => ({ owner: -1, cap: 0 }));
+    this.flags = this.map.flags.map(() => ({ owner: -1, cap: 0 })); this.holds = (this.map.railways || []).map(() => ({ owner: -1, cap: 0 }));   // (holds: the armoured train on each railway, held as a flag is)
     for (const p of this.players.values()) { p.spawnChoice = -1; p.respawnTick = this.tick; p.kills = p.deaths = p.score = 0; p.st = newStats(); p.medals = 0; }
     this.botTarget = this.levelBots(); this.balanceBots();
     this.evAll().u8(E.ROUND).u8(0).i8(-1);
@@ -2325,6 +2374,7 @@ export class Game {
     writeEnv(c, { ...this.env.state, wet: this.envPhys.wet });
     c.u8(this.flags.length);
     this.flags.forEach((f, i) => c.i8(f.owner + (f.owner >= 0 && this.contested(i) ? 4 : 0)).i8(f.cap * 127));   // owner + 4: an enemy is on it (no spawning there)
+    c.u8(this.holds.length); this.holds.forEach((h, line) => c.i8(h.owner + (h.owner >= 0 && this.holdContested(line) ? 4 : 0)).i8(h.cap * 127));   // the armoured train's hold on each railway, as a flag's (none: 0)
     c.u8(this.players.size);
     for (const p of this.players.values()) {
       const s = p.s;

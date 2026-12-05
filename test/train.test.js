@@ -87,3 +87,43 @@ test('a gunner predicts the train as the server moves it; soldiers ride a wagon\
   for (let i = 0; i < 30; i++) { game.update(); trainSolid(s, W, 0.35, 1.8, 1 / TICK_RATE); }
   assert.ok(Math.abs(s.y - (W.y + TRAIN.car[VT.TRAIN_CAR].deck + Math.tan(W.pitch) * 0)) < 0.2 && Math.hypot(s.x - W.x, s.z - W.z) < 1.5, 'standing on its deck, carried along');
 });
+
+import { E } from '../shared/protocol.js';
+import { TRAIN_SPAWN } from '../shared/constants.js';
+
+test('the train is taken by the soldiers aboard it, its guns are its holders\', it counts as a flag, its holders deploy aboard', () => {
+  const game = new Game({ seed: 44, bots: 2, log: () => {}, weather: 'clear' });
+  seconds(game, 1);
+  const [a, b] = [...game.players.values()];
+  for (const p of [a, b]) { p.bot = null; if (!p.alive) game.spawn(p, 255); }
+  a.team = 0; b.team = 1;
+  const C = cars(game), W = C[0];
+  assert.equal(game.takeable(a, W, 0), false, 'a neutral train\'s guns: nobody\'s');
+  // a soldier of team 0 rides a wagon (a rider's seat): the train becomes team 0's
+  const put = (p) => { p.s.x = W.x; p.s.z = W.z; p.s.y = W.y + 1.2; };
+  put(a);
+  assert.ok(game.tryEnter(a), 'boards it');
+  assert.ok(game.aboard(a, 0));
+  for (let i = 0; i < 25 * TICK_RATE && game.holds[0].owner !== 0; i++) game.update();
+  assert.equal(game.holds[0].owner, 0, 'taken by the side aboard');
+  assert.ok(C.every((v) => v.team === 0), 'its cars change hands');
+  assert.equal(game.takeable(a, W, 0), true, 'its guns are its holders\'');
+  assert.equal(game.takeable(b, W, 0), false, 'not the other side\'s');
+  // an enemy aboard contests it
+  put(b); b.s.veh = -1;
+  game.tryEnter(b);
+  game.update();
+  assert.ok(game.holdContested(0), 'an enemy aboard: contested');
+  // it counts as a flag in the bleed (held, with nothing else: the majority)
+  game.leaveVehicle(b, true); b.s.x += 40;
+  for (const f of game.flags) { f.owner = -1; f.cap = 0; }
+  game.flags[0].owner = 0; game.flags[1].owner = 0;
+  const t = game.tickets[1];
+  seconds(game, 6);
+  assert.equal(game.flags.length, 4);
+  assert.ok(game.tickets[1] < t, 'two flags and the train of five: the majority, bleeding the other side');
+  // its holders deploy aboard a wagon
+  game.kill(a, null, 0, false);
+  game.spawn(a, TRAIN_SPAWN);
+  assert.ok(game.aboard(a, 0), 'deployed aboard');
+});

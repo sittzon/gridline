@@ -1,7 +1,7 @@
 // Server-side AI soldiers. Bots produce the exact same input structures as human clients,
 // so they go through the same authoritative simulation path (infantry and vehicles).
 import { concealment } from '../shared/grass.js';
-import { BTN, TICK_RATE, FLAG, WEAPONS, weaponIn, CALLOUT, CLASS, ABILITY, KIT, GADGETS, ORDER, BEACON_SPAWN, PASS, AIRDROP_SPAWN } from '../shared/constants.js';
+import { BTN, TICK_RATE, FLAG, WEAPONS, weaponIn, CALLOUT, CLASS, ABILITY, KIT, GADGETS, ORDER, BEACON_SPAWN, PASS, AIRDROP_SPAWN, TRAIN_SPAWN } from '../shared/constants.js';
 import { KIND } from '../shared/map.js';
 import { eyeHeight } from '../shared/sim.js';
 import { VT, VDEF, seatWorld, distToVehicle, isHeli } from '../shared/vehicles.js';
@@ -204,6 +204,17 @@ export class BotBrain {
       if (score > bestScore) { bestScore = score; best = i; }
     });
     this.goalFlag = best;
+    // the armoured train (shared/train.js), weighed as a flag: not ours, go and board it (riding it is taking it); ours
+    // with an enemy aboard, go and hold it; ours, now and then man its guns
+    (g.holds || []).forEach((h, line) => {
+      const car = g.vehicles.find((v) => VDEF[v.type].rail && v.line === line && v.alive && VDEF[v.type].seats.some((_, i) => g.takeable(p, v, i)));
+      if (!car) return;
+      const d = Math.hypot(car.x - p.s.x, car.z - p.s.z);
+      let score = -d * 0.02 + Math.random() * 1.5 + (h.owner !== p.team ? 3.5 : 0) + (h.owner === p.team && g.holdContested(line) ? 12 : 0) + (h.owner === p.team && car.type === VT.TRAIN_CAR ? 1 : 0);
+      if (d > 140) score -= 4;
+      if (score > bestScore) { bestScore = score; this.goalFlag = -1; this.wantVeh = car; }
+    });
+    if (this.goalFlag < 0 && this.wantVeh) { this.goal = [this.wantVeh.x, this.wantVeh.z]; this.nextGoalTick = g.tick + TICK_RATE * 20; return; }
     const nf = flags.length;   // (an order or callout from another round may name a flag this map hasn't got)
     const order = [...g.players.values()].find((mate) => mate.team === p.team && mate.squad === p.squad &&
       mate.callout?.kind === CALLOUT.OBJECTIVE && mate.callout.expires > g.tick);
@@ -284,6 +295,7 @@ export class BotBrain {
     const pick = flagPts.length && Math.random() < 0.65 ? flagPts[Math.floor(Math.random() * flagPts.length)] : pts[0];
     this.p.spawnChoice = pick.id;
     if (this.g.squadBeacon(this.p.team, this.p.squad) && Math.random() < 0.45) this.p.spawnChoice = BEACON_SPAWN;   // (the squad's beacon)
+    if ((this.g.holds || []).some((h) => h.owner === this.p.team) && Math.random() < 0.2) this.p.spawnChoice = TRAIN_SPAWN;   // (aboard the armoured train its side holds)
   }
 
   eye() {
@@ -498,6 +510,7 @@ export class BotBrain {
       const v = this.wantVeh;
       const heli = VDEF[v.type].heli;
       const ride = heli ? this.heliBoardable(v, 35)
+        : VDEF[v.type].rail ? VDEF[v.type].seats.some((_, i) => g.takeable(p, v, i))   // (the armoured train: any seat it may take)
         : v.type === VT.APC && v.team === p.team && v.occ.some((o, i) => o < 0 && i > 0 && i < VDEF[v.type].seats.length);   // (a passenger's seat)
       if (!v.alive || (v.occ[0] >= 0 && !ride) || (!ride && g.tick > v.claimUntil + TICK_RATE * 10) || this.target || this.targetVeh) this.wantVeh = null;
       else {
@@ -800,7 +813,14 @@ export class BotBrain {
     const D = VDEF[v.type];
     let buttons = 0, mx = 0, mz = 0;
     if (D.heli && s.seat !== 0) return this.thinkHeliRider(v, D);
-    if (v.hp < D.hp * 0.12 || (!D.ground && !D.boat && !D.fixed)) return this.push(this.use(true), 0, 0); // bail out
+    if (v.hp < D.hp * 0.12 || (!D.ground && !D.boat && !D.fixed && !D.rail)) return this.push(this.use(true), 0, 0); // bail out
+    // aboard the armoured train without a gun (shared/train.js): riding it is taking it; off once it's held a while
+    if (D.rail && D.seats[s.seat].w < 0) {
+      const h = g.holds[v.line];
+      this.heldT = h.owner === p.team && !g.holdContested(v.line) ? (this.heldT || 0) + 1 / TICK_RATE : 0;
+      if (this.heldT > 8) { this.heldT = 0; this.nextGoalTick = 0; return this.push(this.use(true), 0, 0); }
+      return this.push(this.use(false), 0, 0);
+    }
     // a passenger (no gun of its own): out once it's near the objective, or the ride has stopped a while
     if (D.seats[s.seat].w < 0 && s.seat !== 0) {
       const f = g.map.flags[this.goalFlag], near = f && Math.hypot(f.x - v.x, f.z - v.z) < 40;
@@ -835,7 +855,7 @@ export class BotBrain {
       this.pitch += clamp(0.02 - this.pitch, -turnRate, turnRate);
     }
     if (s.seat !== 0) return this.push(buttons, 0, 0);
-    if (D.fixed) {   // an emplacement: fight from it; leave it after a quiet while
+    if (D.fixed || D.rail) {   // an emplacement (or the train's guns): fight from it; leave it after a quiet while
       this.quietT = t ? 0 : (this.quietT || 0) + 1 / TICK_RATE;
       if (this.quietT > 25) { this.quietT = 0; return this.push(this.use(true), 0, 0); }
       return this.push(buttons, 0, 0);
