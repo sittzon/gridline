@@ -294,6 +294,14 @@ export function buildSkirt(D, farAt = null) {
     }
     sk.roads.push({ pts, track: e.track });
   }
+  // the railway along the front (shared/map.js RAIL) carried straight on out past the skirt's edge from each end
+  // (no draws: the rest stays as it was)
+  for (const rw of D.railways || []) for (const first of [true, false]) {
+    const P = rw.pts, a = first ? P[0] : P[P.length - 1], b = first ? P[8] : P[P.length - 9], l = Math.hypot(a[0] - b[0], a[2] - b[2]) || 1;
+    const ux = (a[0] - b[0]) / l, uz = (a[2] - b[2]) / l, pts = [[a[0], a[2]]];
+    for (let k = 1; k < 60 && dOut(a[0] + ux * 8 * (k - 1), a[2] + uz * 8 * (k - 1)) < W + 10; k++) pts.push([Math.round((a[0] + ux * 8 * k) * 100) / 100, Math.round((a[2] + uz * 8 * k) * 100) / 100]);
+    (sk.rails ||= []).push({ pts });
+  }
   // and country roads of the skirt's own passing by: in from beyond its edge, along a side of the map some way out,
   // and away again (Chaikin-smoothed through a few points, kept off the water where it can)
   const chaikin = (pts) => { const o = [pts[0]]; for (let i = 0; i + 1 < pts.length; i++) { const [a, b] = [pts[i], pts[i + 1]]; o.push([a[0] * 0.75 + b[0] * 0.25, a[1] * 0.75 + b[1] * 0.25], [a[0] * 0.25 + b[0] * 0.75, a[1] * 0.25 + b[1] * 0.75]); } o.push(pts[pts.length - 1]); return o; };
@@ -309,7 +317,7 @@ export function buildSkirt(D, farAt = null) {
     if (wet > out.length * 0.15 || out.some((q) => dOut(q[0], q[1]) < 25)) continue;
     sk.roads.push({ pts: out.map((q) => [Math.round(q[0] * 100) / 100, Math.round(q[1] * 100) / 100]), track: false });
   }
-  const nearRoad = (x, z, m) => sk.roads.some((r) => polyDist(x, z, r.pts) < m);
+  const nearRoad = (x, z, m) => sk.roads.some((r) => polyDist(x, z, r.pts) < m) || (sk.rails || []).some((r) => polyDist(x, z, r.pts) < m);
   const nearRiver = (x, z, m) => rivers.some((r) => polyDist(x, z, r.pts) < r.half + m);
 
   // a few fields and a farmstead or two (beside the roads out here where there are some)

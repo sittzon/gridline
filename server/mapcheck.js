@@ -184,6 +184,7 @@ function schemaFor(D) {
     }), LIMITS.landmarks)),
   }, {
     frames: list(obj({ ox: num(-2 * D.size, 2 * D.size), oz: num(-2 * D.size, 2 * D.size), c: UNIT, s: UNIT, yaw: num(-7, 7) }), 0, 600),
+    railways: list(obj({ pts: list(P3, 2, 2000), deck: list(int(0, 1), 2, 2000), pieces: Bs(1, 1000) }), 1, 2),   // the railway along the front (shared/map.js RAIL): a seeded map's, if it drew one
     skirt: skirtSchema(D),   // the land beyond the square (shared/skirt.js): files from before have none (worked out at load)
   });
 }
@@ -200,6 +201,8 @@ function skirtSchema(D) {
     roads: list(obj({ pts: list(SP, 2, 400), track: bool }), 0, 64),
     plots: list(obj({ x: SC, z: SC, ux: UNIT, uz: UNIT, hx: num(1, 120), hz: num(1, 120), crop: int(0, 3), seed: FRAC }), 0, 6),
     farms: list(obj({ x: SC, z: SC, y: Y, yaw: num(-7, 7), barn: int(0, 1), seed: FRAC }), 0, 8),
+  }, {
+    rails: list(obj({ pts: list(SP, 2, 400) }), 1, 4),   // the railway carried on past the edge (a map with one)
   });
 }
 

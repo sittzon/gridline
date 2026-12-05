@@ -25,7 +25,7 @@ import { FrameProfiler, BootLog } from '/fieldkit/devtools/profiler.js';
 import { Program, earlyReady } from '/fieldkit/gfx/program.js';
 import { QualityGovernor, deviceProfile, gpuName } from '/fieldkit/quality/index.js';
 import { Hud, TEAM_CSS, gridRef, setKeyLabel, kbd } from './hud.js';
-import { CABLE, PIPE, pipeProfile, createMap, liveMap, resetMap, deformCrater, doorAt, doorMid as mapDoorMid, setDoor, DOOR_W, DOOR_H, WATER_LEVEL, KIND,  impactSurface, ROAD_HALF, BRIDGE_HALF, TOWER, TOWER_FEET, TOWER_BREAKS, towerHalf, towerDirVec, towerLay, toppleTower, landTower, TOWER_TICKETS, lampHead } from '/shared/map.js';
+import { CABLE, PIPE, RAIL, pipeProfile, createMap, liveMap, resetMap, deformCrater, doorAt, doorMid as mapDoorMid, setDoor, DOOR_W, DOOR_H, WATER_LEVEL, KIND,  impactSurface, ROAD_HALF, BRIDGE_HALF, TOWER, TOWER_FEET, TOWER_BREAKS, towerHalf, towerDirVec, towerLay, toppleTower, landTower, TOWER_TICKETS, lampHead } from '/shared/map.js';
 import { toWorldX, toWorldZ, toLocalX, toLocalZ, turnInstance } from '/shared/frames.js';
 if (self.GL_EARLY) self.GL_EARLY.ran = true;   // the module graph linked: early.js no longer takes a SyntaxError for a stale cache
 // the current level's size and play bounds (levels can differ in size; set by initWorld)
@@ -1626,6 +1626,67 @@ function drawRadarStill(R, eye, k) {
   }
 }
 
+// ---- the railway along the front (shared/map.js RAIL; map.railways): ballast, sleepers and two rails along its line,
+// on its decks over the gaps; where a piece of it is cut (a rocket, a shell, a mine: its box gone) a gap with the rails
+// torn up at the ends. Carried on past the edge (map.skirt.rails) on the land as drawn. In stretches of RAIL.piece * 6 m,
+// each cached (still) by its cuts and how near the eye is (sleepers within 260 m)
+const RAIL_BALLAST = [0.4, 0.38, 0.35], RAIL_SLEEPER = [0.22, 0.17, 0.12], RAIL_STEEL = [0.34, 0.31, 0.28], RAIL_GAUGE = 0.72;
+const rlM = mat4.create();
+function railSeg(w, a, b, sleepers, torn) {   // one stretch of track from point a to b ([x, y, z])
+  const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2], L = Math.hypot(dx, dz) || 1, yaw = Math.atan2(-dx, -dz), pitch = Math.atan2(dy, L);
+  mat4.compose(rlM, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2, yaw, pitch, 0, 1, 1, 1);
+  w.box(rlM, 0, -0.22, 0, 3.2, 0.44, L + 0.05, torn ? [0.24, 0.22, 0.2] : RAIL_BALLAST, MAT.ROCK);
+  if (torn) return;
+  if (sleepers) for (let s = -L / 2 + 0.32; s < L / 2; s += 0.65) w.box(rlM, 0, 0.05, s, 2.4, 0.13, 0.22, RAIL_SLEEPER, MAT.WOOD);
+  for (const sd of [-1, 1]) w.box(rlM, sd * RAIL_GAUGE, 0.18, 0, 0.08, 0.14, L + 0.02, RAIL_STEEL, MAT.METAL);
+}
+function railTorn(w, a, b, sd) {   // a rail torn up at a cut's edge: bent up and out of line
+  const dx = b[0] - a[0], dz = b[2] - a[2], yaw = Math.atan2(-dx, -dz);
+  mat4.compose(rlM, a[0], a[1], a[2], yaw + sd * 0.25, 0.35, 0, 1, 1, 1);
+  for (const s of [-1, 1]) w.box(rlM, s * RAIL_GAUGE, 0.45, -0.9, 0.08, 0.14, 1.9, RAIL_STEEL, MAT.METAL);
+}
+function drawTrack(eye) {
+  const RW = map.railways;
+  if (!RW?.length || window.BF?.track === false) return;
+  const alive = G.visAlive || map.alive, P = Math.round(RAIL.piece / RAIL.step), CH = P * 6;
+  RW.forEach((rw, ri) => {
+    const pts = rw.pts, n = pts.length;
+    for (let c0 = 0; c0 < n - 1; c0 += CH) {
+      const c1 = Math.min(n - 1, c0 + CH), m = pts[(c0 + c1) >> 1], d = Math.hypot(m[0] - eye[0], m[2] - eye[2]);
+      if (d > 1500) continue;
+      let cuts = '';
+      for (let k = Math.floor(c0 / P); k * P < c1; k++) cuts += alive[rw.pieces[k]] ? '1' : '0';
+      const near = d < 260;
+      cachedDraw(`rail${ri}:${c0}`, `${map.hash || 'rail'}|${cuts}|${near ? 1 : 0}`, dyn, (ww) => {
+        for (let i = c0; i < c1; i++) {
+          const k = Math.floor(i / P), cut = !alive[rw.pieces[k]];
+          railSeg(ww, pts[i], pts[i + 1], near, cut);
+          if (!cut) continue;
+          if (i % P === 0 && k > 0 && alive[rw.pieces[k - 1]]) railTorn(ww, pts[i], pts[i + 1], 1);   // (torn up where the cut begins and ends)
+          if (i % P === P - 1 && alive[rw.pieces[k + 1]]) railTorn(ww, pts[i + 1], pts[i], -1);
+        }
+      }, true);
+    }
+    // its buffer stops, where the train runs to (inside the combat line), and the line on out past the edge
+    const stop = (map.playBound ?? map.half - 12) - RAIL.end;
+    for (const q of [pts.find((p) => p[2] > -stop), [...pts].reverse().find((p) => p[2] < stop)]) {
+      if (!q || Math.hypot(q[0] - eye[0], q[2] - eye[2]) > 900) continue;
+      mat4.compose(rlM, q[0], q[1], q[2], 0, 0, 0, 1, 1, 1);
+      dyn.box(rlM, 0, 0.75, 0, 2.6, 0.7, 0.5, [0.45, 0.1, 0.08], MAT.PAINT, undefined, 0, 0, 0.4);
+      dyn.box(rlM, 0, 0.35, 0, 2.2, 0.7, 1.0, [0.2, 0.19, 0.18], MAT.METAL);
+    }
+  });
+  (map.skirt?.rails || []).forEach((r, ri) => {
+    const m = r.pts[r.pts.length >> 1];
+    if (Math.hypot(m[0] - eye[0], m[1] - eye[2]) > 1600) return;
+    cachedDraw(`railOut${ri}`, map.hash || 'railout', dyn, (ww) => {
+      for (let i = 0; i + 1 < r.pts.length; i++) {
+        const [ax, az] = r.pts[i], [bx, bz] = r.pts[i + 1];
+        railSeg(ww, [ax, map.heightAt(ax, az) + 0.1, az], [bx, map.heightAt(bx, bz) + 0.1, bz], false, false);
+      }
+    }, true);
+  });
+}
 // ---- the farmsteads out in the land beyond the combat area (map.skirt.farms, shared/skirt.js): scenery only, no
 // colliders - a house and often a barn, plain boxes under a pitched roof (flat, the desert's), seen from afar
 const skM = mat4.create(), skR = mat4.create(), skT = mat4.create();
@@ -6307,7 +6368,7 @@ function frameBody(now) {
   pm('w.birds');
   knockSigns(dt); drawFallenLamps(dt);
   updateToppling(dt); updateShoved(dt); pm('w.signs+toppling');
-  drawWires(dt, eye); pm('w.wires'); drawPrints(eye); pm('w.prints'); drawOil(eye); pm('w.oil'); drawRadar(eye); drawCableCars(eye); drawFort(eye); drawSkirtFarms(eye); pm('w.structures');
+  drawWires(dt, eye); pm('w.wires'); drawPrints(eye); pm('w.prints'); drawOil(eye); pm('w.oil'); drawRadar(eye); drawCableCars(eye); drawFort(eye); drawSkirtFarms(eye); drawTrack(eye); pm('w.structures');
   nudgeFurniture(dt, eye); pm('w.furniture');
   updateBanner(dt);
   if (cpu.c.dressing) driftLeaves(dt, eye);

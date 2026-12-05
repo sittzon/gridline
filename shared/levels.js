@@ -81,8 +81,11 @@ function seededShape(seed, biomeKey, s) {
   if (hq === 'opposite') z0 = z1 = (r() - 0.5) * 40;
   else if (hq === 'staggered') { const d = 45 + r() * 35; z0 = sgn * d; z1 = -sgn * d; }
   else { const z = sgn * (50 + r() * 30); z0 = z + (r() - 0.5) * 20; z1 = z + (r() - 0.5) * 20; }
+  // a railway along the front (shared/map.js RAIL): its own draw, so it moves nothing else; countryside and desert
+  // (the archipelago's sea and the alps' valley, running from HQ to HQ between mountains, leave no line along the front)
+  const rail = !islands && !alpine && mulberry32((seed ^ 0x3c6ef372) >>> 0)() < 0.6;
   return {
-    hq, hqs: [{ x: -150 * s, z: Math.round(z0 * s) }, { x: 150 * s, z: Math.round(z1 * s) }],
+    rail, hq, hqs: [{ x: -150 * s, z: Math.round(z0 * s) }, { x: 150 * s, z: Math.round(z1 * s) }],
     river: islands ? null : alpine ? pick(r, [['crossing', 3], ['diagonal', 3], ['offcenter', 3], ['none', 1.5]])
       : B.terrain?.desert ? pick(r, [['crossing', 2], ['diagonal', 3], ['flank', 2.5], ['meander', 2]])
       : pick(r, [['crossing', 2], ['diagonal', 3], ['flank', 2.5], ['meander', 2], ['offcenter', 1.5], ['none', 1]]),
@@ -130,7 +133,7 @@ export function seededLevel(key, seed, biomeKey, size = BIOMES[biomeKey]?.size ?
   const shape = seededShape(seed, biomeKey, s);
   if (shape.river === 'flank' && shape.hq === 'staggered') for (const q of shape.hqs) q.z = Math.sign(q.z) * Math.max(Math.abs(q.z), 88 * s);   // (room for the river between them)
   const river = shapeRiver(seededRiver(seed, s, shape.hqs.map((h) => ({ x: h.x / s, z: h.z / s }))), shape, s);
-  return { ...seededLayout, key, seed, name: mapName(seed), river, biome: biomeKey, size, hqs: shape.hqs, shape: { hq: shape.hq, river: shape.river, isles: shape.isles, ridge: shape.ridge, desert: shape.desert, towns: shape.towns } };
+  return { ...seededLayout, key, seed, name: mapName(seed), river, biome: biomeKey, size, hqs: shape.hqs, shape: { hq: shape.hq, river: shape.river, isles: shape.isles, ridge: shape.ridge, desert: shape.desert, towns: shape.towns, ...(shape.rail ? { rail: true } : {}) } };
 }
 
 // Base maps (key, name, layout: flags, roads, buildings, landmarks, a respawn rule) went in this list; Kiln

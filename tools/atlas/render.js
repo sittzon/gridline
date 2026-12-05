@@ -76,6 +76,11 @@ export function renderLevel(key, stamp = '', { dir } = {}) {
   const fill = (b, c) => { for (let x = b.min[0]; x <= b.max[0]; x += k * 0.5) for (let z = b.min[2]; z <= b.max[2]; z += k * 0.5) set(I(x), I(z), c); };
   for (const b of map.boxes) if (b.building >= 0 && map.alive[b.id] !== 0 && b.max[1] - b.min[1] > 1.5) fill(b, [70, 58, 52]);
   for (const br of map.bridges || []) for (const id of br.deck) fill(map.boxes[id], [120, 90, 62]);
+  // the railway along the front (shared/map.js RAIL) and its line on out: a dark line with ties every few metres
+  for (const r of [...(map.railways || []).map((rw) => ({ pts: rw.pts.map((q) => [q[0], q[2]]) })), ...(sk?.rails || [])]) for (let q = 1; q < r.pts.length; q++) {
+    line(...r.pts[q - 1], ...r.pts[q], [40, 36, 34]);
+    if (q % 3 === 0) { const [ax, az] = r.pts[q - 1], [bx, bz] = r.pts[q], l = Math.hypot(bx - ax, bz - az) || 1, nx = -(bz - az) / l * 2.2, nz = (bx - ax) / l * 2.2; line(bx - nx, bz - nz, bx + nx, bz + nz, [40, 36, 34]); }
+  }
   for (const L of map.cableLines || []) for (let s = 0; s <= 200; s++) { const f = s / 200, a = L.lo, b = L.hi; if (s % 4 < 2) set(I(a.x + (b.x - a.x) * f), I(a.z + (b.z - a.z) * f), [30, 30, 30]); }
   const dot = (x, z, r, c) => { for (let dj = -r; dj <= r; dj++) for (let di = -r; di <= r; di++) if (di * di + dj * dj <= r * r) set(I(x) + di, I(z) + dj, c); };
   const ring = (x, z, r, c) => { for (let a = 0; a < 64; a++) set(Math.round(I(x) + Math.cos(a / 10.2) * r), Math.round(I(z) + Math.sin(a / 10.2) * r), c); };
@@ -92,7 +97,7 @@ export function renderLevel(key, stamp = '', { dir } = {}) {
   const stats = {
     key, id: fileId(key), stamp, seed: saved ? map.seed ?? null : Number.isFinite(+key) ? +key : null, kind: saved ? 'saved' : Number.isFinite(+key) ? 'seed' : 'base', shape: layout?.shape ?? {},
     label: saved ? savedMapName(key).toUpperCase() : levelLabel(key).replace(/^\d+ · /, ''), biome: B.key, size: S, flags: map.flags.length, foot: map.flags.filter((f) => f.foot).length,
-    buildings: map.buildings.length, farms: (map.farms || []).length, bridges: (map.bridges || []).length, cable: (map.cableLines || []).length,
+    buildings: map.buildings.length, farms: (map.farms || []).length, bridges: (map.bridges || []).length, cable: (map.cableLines || []).length, rail: (map.railways || []).length,
     jetties: (map.jetties || []).length, oil: landmarks(map.oil).length, fort: landmarks(map.fort).length, radar: landmarks(map.radar).length, trees: map.trees.length,
     roadKm: +(roadLen / 1000).toFixed(1), relief: Math.round(hmax - Math.max(hmin, WATER_LEVEL)), water: Math.round(wet / Math.max(1, sq) * 100), hqDist: Math.round(hqd),
     settlements: map.flags.filter((f) => f.town).map((f) => ({ title: f.title, inner: f.inner, houses: map.buildings.filter((b) => Math.hypot((b.x0 + b.x1) / 2 - f.x, (b.z0 + b.z1) / 2 - f.z) < f.inner + 2).length })),

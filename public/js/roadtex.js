@@ -8,7 +8,7 @@ const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);   // (no imports: Node's
 // the roads as they were, paint nothing)
 export function roadKey(map, S) {
   const town = map.town;
-  return JSON.stringify([S, map.size, town && [town.x, town.z, town.r, town.streets], (map.roads || []).map((r) => [r.pts, r.spans, !!r.infantry, !!r.path]), (map.skirt?.roads || []).map((r) => r.pts)]);
+  return JSON.stringify([S, map.size, town && [town.x, town.z, town.r, town.streets], (map.roads || []).map((r) => [r.pts, r.spans, !!r.infantry, !!r.path]), (map.skirt?.roads || []).map((r) => r.pts), (map.railways || []).map((r) => r.pts), (map.skirt?.rails || []).map((r) => r.pts)]);
 }
 
 // texels a side for a map this size: renderer.js's mapTex(fxBase()), here for the worker (a mismatch only means the
@@ -45,7 +45,13 @@ export function paintRoads(map, S) {
   const tr2 = town && town.r > 9 ? (town.r - 9) ** 2 : -1;
   // the roads running on off the map (shared/skirt.js): their first stretch, from a road's end to the map's edge, is
   // painted here; renderer.js paints the rest on the land beyond (paintRoads over the skirt, skirtRoads)
-  for (const r of [...(map.roads || []), ...(map.skirt?.roads || [])]) {
+  // the railway's bed too (shared/map.js RAIL; not under its decks), and its line carried on past the edge
+  const rails = [...(map.railways || []).map((rw) => {
+    const spans = [];
+    for (let i = 0; i < rw.deck.length; i++) if (rw.deck[i]) { let j = i; while (j + 1 < rw.deck.length && rw.deck[j + 1]) j++; spans.push([i, j]); i = j; }
+    return { pts: rw.pts.map((q) => [q[0], q[2]]), spans };
+  }), ...(map.skirt?.rails || [])];
+  for (const r of [...(map.roads || []), ...(map.skirt?.roads || []), ...rails]) {
     if (r.path) continue;   // a bot path: routed along, never drawn
     for (let i = 0; i + 1 < r.pts.length; i++) {
       if ((r.spans || []).some(([a0, a1]) => i >= a0 && i < a1)) continue;   // carried by a bridge: nothing painted on the ground below

@@ -19,6 +19,7 @@ export function fingerprint(source) {
   add('W', m.powerSpans || [], (s) => [s.a, s.b]);
   add('M', m.lamps, (l) => [l.kind, l.x, l.y, l.z]);
   add('X', m.buildings, (b) => [b.x0, b.z0, b.x1, b.z1, b.storeys, b.cond, b.rooms?.length]);
+  if (m.railways) add('V', m.railways, (rw) => [rw.pts.length, rw.pts[0], rw.pts[rw.pts.length - 1], rw.pieces.length, rw.deck.reduce((a, b) => a + b, 0)]);   // (only a map with a railway: the rest keep their prints)
   if (m.skirt) {   // the land beyond the square (shared/skirt.js)
     let s = 0; for (let i = 0; i < m.skirt.heights.length; i += 5) s = (s * 31 + Math.round(m.skirt.heights[i] * 1000)) | 0; h = fnv(h, 'S' + s);
     add('K', m.skirt.trees, (t) => [t.x, t.y, t.z, t.h, t.type]);

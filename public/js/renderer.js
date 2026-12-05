@@ -1482,7 +1482,7 @@ export class Renderer {
         }
     }
     for (let i = 0; i < VS * VS; i++) { for (let c = 0; c < 3; c++) veg[i * 4 + c] = Math.min(255, acc[i * 3 + c] * 255); veg[i * 4 + 3] = 255; }
-    const roads = paintRoads({ size: 2 * E, roads: sk.roads, town: null }, RS);
+    const roads = paintRoads({ size: 2 * E, roads: [...sk.roads, ...(sk.rails || [])], town: null }, RS);   // (the railway carried on out, shared/skirt.js, as a road bed)
     this.ring = {
       vao: gl.createVertexArray(), verts, count: ib.length, sectors, loops, E,
       veg: mkTex([gl.RGBA8, gl.RGBA], VS, VS, gl.UNSIGNED_BYTE, veg), road: mkTex([gl.RG8, gl.RG], RS, RS, gl.UNSIGNED_BYTE, roads),
