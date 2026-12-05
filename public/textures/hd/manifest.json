@@ -1,0 +1,567 @@
+{
+ "version": "plfpr",
+ "layers": [
+  {
+   "name": "grass",
+   "asset": "sparse_grass",
+   "metres": 2,
+   "mean": [
+    0.0775,
+    0.0476,
+    0.0085
+   ],
+   "a": {
+    "2k": {
+     "file": "grass_a_2k.webp",
+     "bytes": 1321198
+    },
+    "1k": {
+     "file": "grass_a_1k.webp",
+     "bytes": 352062
+    }
+   },
+   "n": {
+    "2k": {
+     "file": "grass_n_2k.webp",
+     "bytes": 2782512
+    },
+    "1k": {
+     "file": "grass_n_1k.webp",
+     "bytes": 701244
+    }
+   },
+   "credit": "Sparse Grass by Amal Kumar"
+  },
+  {
+   "name": "leaves",
+   "asset": "forest_leaves_04",
+   "metres": 1.5,
+   "mean": [
+    0.1993,
+    0.1092,
+    0.0492
+   ],
+   "a": {
+    "2k": {
+     "file": "leaves_a_2k.webp",
+     "bytes": 1618720
+    },
+    "1k": {
+     "file": "leaves_a_1k.webp",
+     "bytes": 510238
+    }
+   },
+   "n": {
+    "2k": {
+     "file": "leaves_n_2k.webp",
+     "bytes": 2670188
+    },
+    "1k": {
+     "file": "leaves_n_1k.webp",
+     "bytes": 712786
+    }
+   },
+   "credit": "Forest Leaves 04 by Rob Tuytel"
+  },
+  {
+   "name": "needles",
+   "asset": "forest_ground_04",
+   "metres": 3.15,
+   "mean": [
+    0.1465,
+    0.1061,
+    0.0631
+   ],
+   "a": {
+    "2k": {
+     "file": "needles_a_2k.webp",
+     "bytes": 1869452
+    },
+    "1k": {
+     "file": "needles_a_1k.webp",
+     "bytes": 450494
+    }
+   },
+   "n": {
+    "2k": {
+     "file": "needles_n_2k.webp",
+     "bytes": 2307218
+    },
+    "1k": {
+     "file": "needles_n_1k.webp",
+     "bytes": 623060
+    }
+   },
+   "credit": "Forest Ground 04 by Rob Tuytel, Rico Cilliers"
+  },
+  {
+   "name": "dirt",
+   "asset": "brown_mud",
+   "metres": 1.3,
+   "mean": [
+    0.1036,
+    0.0869,
+    0.0666
+   ],
+   "a": {
+    "2k": {
+     "file": "dirt_a_2k.webp",
+     "bytes": 1083090
+    },
+    "1k": {
+     "file": "dirt_a_1k.webp",
+     "bytes": 309540
+    }
+   },
+   "n": {
+    "2k": {
+     "file": "dirt_n_2k.webp",
+     "bytes": 1416838
+    },
+    "1k": {
+     "file": "dirt_n_1k.webp",
+     "bytes": 513988
+    }
+   },
+   "credit": "Brown Mud by Rob Tuytel"
+  },
+  {
+   "name": "rock",
+   "asset": "rock_face_03",
+   "metres": 3.5,
+   "mean": [
+    0.2235,
+    0.1416,
+    0.0811
+   ],
+   "a": {
+    "2k": {
+     "file": "rock_a_2k.webp",
+     "bytes": 1448386
+    },
+    "1k": {
+     "file": "rock_a_1k.webp",
+     "bytes": 348836
+    }
+   },
+   "n": {
+    "2k": {
+     "file": "rock_n_2k.webp",
+     "bytes": 1877284
+    },
+    "1k": {
+     "file": "rock_n_1k.webp",
+     "bytes": 507678
+    }
+   },
+   "credit": "Rock Face 03 by Dario Barresi, Rico Cilliers"
+  },
+  {
+   "name": "sandstone",
+   "asset": "sandstone_cracks",
+   "metres": 2.5,
+   "mean": [
+    0.5529,
+    0.3119,
+    0.1555
+   ],
+   "a": {
+    "2k": {
+     "file": "sandstone_a_2k.webp",
+     "bytes": 1646004
+    },
+    "1k": {
+     "file": "sandstone_a_1k.webp",
+     "bytes": 397086
+    }
+   },
+   "n": {
+    "2k": {
+     "file": "sandstone_n_2k.webp",
+     "bytes": 2142250
+    },
+    "1k": {
+     "file": "sandstone_n_1k.webp",
+     "bytes": 572886
+    }
+   },
+   "credit": "Sandstone Cracks by Rob Tuytel"
+  },
+  {
+   "name": "sand",
+   "asset": "sand_02",
+   "metres": 2.14,
+   "mean": [
+    0.1207,
+    0.0966,
+    0.0669
+   ],
+   "a": {
+    "2k": {
+     "file": "sand_a_2k.webp",
+     "bytes": 1844314
+    },
+    "1k": {
+     "file": "sand_a_1k.webp",
+     "bytes": 390960
+    }
+   },
+   "n": {
+    "2k": {
+     "file": "sand_n_2k.webp",
+     "bytes": 2378774
+    },
+    "1k": {
+     "file": "sand_n_1k.webp",
+     "bytes": 497334
+    }
+   },
+   "credit": "Sand 02 by Charlotte Baglioni"
+  },
+  {
+   "name": "hardpan",
+   "asset": "dry_ground_rocks",
+   "metres": 4,
+   "mean": [
+    0.2361,
+    0.1395,
+    0.0656
+   ],
+   "a": {
+    "2k": {
+     "file": "hardpan_a_2k.webp",
+     "bytes": 1914568
+    },
+    "1k": {
+     "file": "hardpan_a_1k.webp",
+     "bytes": 516978
+    }
+   },
+   "n": {
+    "2k": {
+     "file": "hardpan_n_2k.webp",
+     "bytes": 2462784
+    },
+    "1k": {
+     "file": "hardpan_n_1k.webp",
+     "bytes": 627372
+    }
+   },
+   "credit": "Dry Ground Rocks by Rob Tuytel"
+  },
+  {
+   "name": "snow",
+   "asset": "snow_01",
+   "metres": 2,
+   "mean": [
+    0.4671,
+    0.4555,
+    0.447
+   ],
+   "a": {
+    "2k": {
+     "file": "snow_a_2k.webp",
+     "bytes": 535566
+    },
+    "1k": {
+     "file": "snow_a_1k.webp",
+     "bytes": 140032
+    }
+   },
+   "n": {
+    "2k": {
+     "file": "snow_n_2k.webp",
+     "bytes": 2488908
+    },
+    "1k": {
+     "file": "snow_n_1k.webp",
+     "bytes": 601496
+    }
+   },
+   "credit": "Snow 01 by Rob Tuytel"
+  },
+  {
+   "name": "road",
+   "asset": "stony_dirt_path",
+   "metres": 2.17,
+   "mean": [
+    0.0804,
+    0.0497,
+    0.0273
+   ],
+   "a": {
+    "2k": {
+     "file": "road_a_2k.webp",
+     "bytes": 1941792
+    },
+    "1k": {
+     "file": "road_a_1k.webp",
+     "bytes": 523424
+    }
+   },
+   "n": {
+    "2k": {
+     "file": "road_n_2k.webp",
+     "bytes": 2738656
+    },
+    "1k": {
+     "file": "road_n_1k.webp",
+     "bytes": 685882
+    }
+   },
+   "credit": "Stony Dirt Path by eye-candy.xyz"
+  },
+  {
+   "name": "setts",
+   "asset": "cobblestone_05",
+   "metres": 2.4,
+   "mean": [
+    0.1971,
+    0.1664,
+    0.1114
+   ],
+   "a": {
+    "2k": {
+     "file": "setts_a_2k.webp",
+     "bytes": 899206
+    },
+    "1k": {
+     "file": "setts_a_1k.webp",
+     "bytes": 261114
+    }
+   },
+   "n": {
+    "2k": {
+     "file": "setts_n_2k.webp",
+     "bytes": 554818
+    },
+    "1k": {
+     "file": "setts_n_1k.webp",
+     "bytes": 226748
+    }
+   },
+   "credit": "Cobblestone 05 by Rob Tuytel"
+  },
+  {
+   "name": "mud",
+   "asset": "mud_forest",
+   "metres": 2.35,
+   "mean": [
+    0.041,
+    0.0216,
+    0.0078
+   ],
+   "a": {
+    "2k": {
+     "file": "mud_a_2k.webp",
+     "bytes": 1300718
+    },
+    "1k": {
+     "file": "mud_a_1k.webp",
+     "bytes": 334970
+    }
+   },
+   "n": {
+    "2k": {
+     "file": "mud_n_2k.webp",
+     "bytes": 2758132
+    },
+    "1k": {
+     "file": "mud_n_1k.webp",
+     "bytes": 708824
+    }
+   },
+   "credit": "Mud Forest by eye-candy.xyz"
+  },
+  {
+   "name": "soil",
+   "asset": "farm_soil",
+   "metres": 2,
+   "mean": [
+    0.0893,
+    0.0475,
+    0.0199
+   ],
+   "a": {
+    "2k": {
+     "file": "soil_a_2k.webp",
+     "bytes": 843658
+    },
+    "1k": {
+     "file": "soil_a_1k.webp",
+     "bytes": 230618
+    }
+   },
+   "n": {
+    "2k": {
+     "file": "soil_n_2k.webp",
+     "bytes": 2746970
+    },
+    "1k": {
+     "file": "soil_n_1k.webp",
+     "bytes": 742834
+    }
+   },
+   "credit": "Farm Soil by Amal Kumar"
+  },
+  {
+   "name": "plaster",
+   "asset": "grey_plaster",
+   "metres": 1,
+   "mean": [
+    0.2671,
+    0.2461,
+    0.1841
+   ],
+   "a": {
+    "2k": {
+     "file": "plaster_a_2k.webp",
+     "bytes": 1972872
+    },
+    "1k": {
+     "file": "plaster_a_1k.webp",
+     "bytes": 437072
+    }
+   },
+   "n": {
+    "2k": {
+     "file": "plaster_n_2k.webp",
+     "bytes": 527122
+    },
+    "1k": {
+     "file": "plaster_n_1k.webp",
+     "bytes": 156846
+    }
+   },
+   "credit": "Grey Plaster by Rob Tuytel"
+  },
+  {
+   "name": "concrete",
+   "asset": "dirty_concrete",
+   "metres": 3,
+   "mean": [
+    0.2375,
+    0.2177,
+    0.1806
+   ],
+   "a": {
+    "2k": {
+     "file": "concrete_a_2k.webp",
+     "bytes": 1684444
+    },
+    "1k": {
+     "file": "concrete_a_1k.webp",
+     "bytes": 364724
+    }
+   },
+   "n": {
+    "2k": {
+     "file": "concrete_n_2k.webp",
+     "bytes": 1980906
+    },
+    "1k": {
+     "file": "concrete_n_1k.webp",
+     "bytes": 519664
+    }
+   },
+   "credit": "Dirty Concrete by Rob Tuytel"
+  },
+  {
+   "name": "wood",
+   "asset": "rough_wood",
+   "metres": 0.5,
+   "mean": [
+    0.1389,
+    0.1171,
+    0.0917
+   ],
+   "a": {
+    "2k": {
+     "file": "wood_a_2k.webp",
+     "bytes": 1099406
+    },
+    "1k": {
+     "file": "wood_a_1k.webp",
+     "bytes": 282092
+    }
+   },
+   "n": {
+    "2k": {
+     "file": "wood_n_2k.webp",
+     "bytes": 1126970
+    },
+    "1k": {
+     "file": "wood_n_1k.webp",
+     "bytes": 334594
+    }
+   },
+   "credit": "Rough Wood by Rob Tuytel"
+  },
+  {
+   "name": "rust",
+   "asset": "rusty_metal_04",
+   "metres": 1.5,
+   "mean": [
+    0.1042,
+    0.0717,
+    0.0532
+   ],
+   "a": {
+    "2k": {
+     "file": "rust_a_2k.webp",
+     "bytes": 1163558
+    },
+    "1k": {
+     "file": "rust_a_1k.webp",
+     "bytes": 326566
+    }
+   },
+   "n": {
+    "2k": {
+     "file": "rust_n_2k.webp",
+     "bytes": 1319460
+    },
+    "1k": {
+     "file": "rust_n_1k.webp",
+     "bytes": 361520
+    }
+   },
+   "credit": "Rusty Metal 04 by Amal Kumar"
+  },
+  {
+   "name": "adobe",
+   "asset": "clay_plaster",
+   "metres": 2,
+   "mean": [
+    0.1676,
+    0.1016,
+    0.0458
+   ],
+   "a": {
+    "2k": {
+     "file": "adobe_a_2k.webp",
+     "bytes": 92936
+    },
+    "1k": {
+     "file": "adobe_a_1k.webp",
+     "bytes": 13922
+    }
+   },
+   "n": {
+    "2k": {
+     "file": "adobe_n_2k.webp",
+     "bytes": 1068986
+    },
+    "1k": {
+     "file": "adobe_n_1k.webp",
+     "bytes": 276920
+    }
+   },
+   "credit": "Clay Plaster by Amal Kumar"
+  }
+ ],
+ "bytes": {
+  "2k": 59628664,
+  "1k": 15562404
+ }
+}
