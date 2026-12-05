@@ -68,6 +68,7 @@ import { artillerySites, salvo, ARTY } from '/shared/artillery.js';
 import { airWar, jetAt, AIRWAR, downing, fallAt, downRate } from '/shared/airwar.js';
 import { nightPosts, lightAim, NIGHT } from '/shared/searchlights.js';
 import { convoySite } from '/shared/convoy.js';
+import { seaLane, passStart, passPlan, shipOf, chargeOf, boatOf, SEACONVOY } from '/shared/seaconvoy.js';
 import { dogfightField, fightPlan, fightKill, jetIn, fightStart, DOGFIGHT } from '/shared/dogfight.js';
 import { armourSite, armourBout, tankAt, ARMOUR } from '/shared/armour.js';
 import { villageSite, villageSalvo, houseFire, VILLAGE } from '/shared/village.js';
@@ -2236,6 +2237,9 @@ function initWorld(level, file = null) {
     && !rkt.S.some((S) => S && Math.hypot(x - S.x, z - S.z) < r + 25) && !sup.S.some((S) => S && Math.hypot(x - S.dump.x, z - S.dump.z) < r + 40)
     && !kite.S.some((S) => S && Math.hypot(x - S.winch.x, z - S.winch.z) < r + 60) && !(vil.Q && vil.Q.houses.some((H) => Math.hypot(x - H.x, z - H.z) < r + 20))
     && !(map.skirt?.farms || []).some((f) => Math.hypot(x - f.x, z - f.z) < r + 15), vil.Q ? vil.Q.side : 0);
+  // the convoy at sea (shared/seaconvoy.js): its lane far out beyond the second carrier's, clear of the freighter
+  // aground, the regatta, the hospital ships and the landings' runs in
+  sea.L = seaLane(map, (z) => !(wreckShip.Q && Math.abs(z - wreckShip.Q.z) < 120) && !(regatta.Q && Math.abs(z - regatta.Q.cz) < REGATTA.b + 120)); sea.n = -1; sea.prev = null;
   dog.F = dogfightField(map); dog.n = -1; dog.prev = null;   // the dogfight over the north or south edge (shared/dogfight.js)
   clash.plans.clear(); clash.prev = null; clash.v.length = 0; clash.acc.length = 0; clash.fl.length = 0;
   if (clash.Q && map.skirt) map.skirt.trees = map.skirt.trees.filter((t) => !clash.Q.lanes.some((ls) => ls.some((L) => Math.abs(t.z - L.z - ARMOUR.spread / 4) < ARMOUR.spread / 4 + 6 && (t.x - L.fx) * -L.dir > -ARMOUR.back - 8 && (t.x - L.fx) * -L.dir < ARMOUR.rear + 8)));
@@ -4125,7 +4129,7 @@ function drawOilrig(eye, dt) {
 // Smoke on the horizon (shared/plumes.js): each fire's dark column welling up and leaning off downwind, its glow at the
 // foot. Fed whether it's in view or not (it stands hundreds of metres tall: seen from anywhere), not while benchmarking
 // every showpiece's BF switch (BF.showTest): each draw function returns early when its own is false
-const SHOWPIECES = ['carrier', 'dam', 'plant', 'refinery', 'rocket', 'wreck', 'turbines', 'telescope', 'freighter', 'airship', 'railway', 'port', 'skijump', 'solar', 'castle', 'gliders', 'plumes', 'oilrig', 'excavator', 'chairlift', 'regatta', 'waterfall', 'balloons', 'artillery', 'airwar', 'nightwar', 'flares', 'convoy', 'warships', 'medevac', 'paradrop', 'landing', 'mlrs', 'supply', 'bombers', 'kites', 'avalanche', 'village', 'clash', 'dogfight'];
+const SHOWPIECES = ['carrier', 'dam', 'plant', 'refinery', 'rocket', 'wreck', 'turbines', 'telescope', 'freighter', 'airship', 'railway', 'port', 'skijump', 'solar', 'castle', 'gliders', 'plumes', 'oilrig', 'excavator', 'chairlift', 'regatta', 'waterfall', 'balloons', 'artillery', 'airwar', 'nightwar', 'flares', 'convoy', 'warships', 'medevac', 'paradrop', 'landing', 'mlrs', 'supply', 'bombers', 'kites', 'avalanche', 'village', 'clash', 'dogfight', 'seaconvoy'];
 const horizon = { list: [] };
 // The winner's flypast as a round ends: four of its fighters in a diamond, low over the battlefield from beyond its own
 // edge across to the enemy's and away, trailing smoke in its colours over the fighting. The client's own, from the
@@ -4517,6 +4521,82 @@ function drawDogfight(eye, dt) {
     const closing = (near.vx * (eye[0] - near.x) + near.vy * (eye[1] - near.y) + near.vz * (eye[2] - near.z)) / nd;
     dog.v[0] = near.x; dog.v[1] = near.y; dog.v[2] = near.z;
     audio.jetRoar?.('dogfight', dog.v, 343 / Math.max(120, 343 - closing), nd * 0.7, G.frame);
+  }
+}
+// The convoy at sea (shared/seaconvoy.js; the archipelago): one side's freighters under escort steaming past far out,
+// their wakes; now and then one torpedoed as it passes the map - a column of water and a fireball at its side, its boom
+// as late as sound takes, burning as it loses its way, lists and settles, its boats pulling away, then its bow rising as
+// it slides under - and the escorts' depth charges. Whether it's attacked follows the score (goesOn kind 15). From the
+// map, the seed and the server's clock, so every client sees the same
+const sea = { L: null, n: -1, P: null, prev: null, o: {}, b: {}, wake: [0, 0, 0, 0, 0], fire: 0, smoke: 0, warm: -1 };
+const SC_HULLS = [[0.2, 0.12, 0.09], [0.12, 0.16, 0.2], [0.22, 0.2, 0.17]];
+function drawSeaConvoy(eye, dt) {
+  const L = sea.L;
+  if (!L || window.BF?.seaconvoy === false) return;
+  const S = SEACONVOY, t = window.BF?.seaconvoyT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE, prev = sea.prev;
+  sea.prev = t;
+  const live = prev !== null && t > prev && t - prev < 2 && !G.benchFreeze;
+  const n = Math.floor(t / S.every), tau = t - passStart(n), ptau = prev - passStart(n);
+  if (n !== sea.n) { sea.n = n; sea.P = passPlan(L, n, (enemy) => !!(window.BF?.seaconvoyGo || goesOn(15, enemy, n))); }
+  const P = sea.P, H = P.hit, o = sea.o;
+  if (Math.abs(L.z - eye[2]) > 2600) return;
+  if (H && live) {
+    if (ptau < H.tau && H.tau <= tau) {   // the torpedo strikes: a column of water at its side, fire
+      const q = shipOf(L, P, H.ship, H.tau + 0.01, o), x = q.x, z = q.z - L.side * 10, d = Math.hypot(x - eye[0], z - eye[2]);
+      if (d < 2600) { fx.shellSplash(x, 0, z); fx.shellSplash(x + 8, 0, z); fx.shellBurst(x, 4, q.z); fx.cookOff(x, 8, q.z); }
+      const pos = [x, 0, z];
+      if (d < 3200) setTimeout(() => audio.distantBoom?.(pos, d, 'burst'), d / 343 * 1000);
+    }
+    for (let i = 0; i < S.charges; i++) {   // the escorts' depth charges: a hump of white water and a dull boom
+      const c = chargeOf(L, P, i);
+      if (!(ptau < c.tau && c.tau <= tau)) continue;
+      const d = Math.hypot(c.x - eye[0], c.z - eye[2]);
+      if (d < 2600) fx.shellSplash(c.x, -1.5, c.z);
+      const pos = [c.x, 0, c.z];
+      if (d < 3000 && i % 2 === 0) setTimeout(() => audio.distantBoom?.(pos, d * 1.3, 'burst'), d / 343 * 1000);
+    }
+  }
+  const warm = sea.warm !== (fx.clears || 0) && !G.benchFreeze;
+  if (warm) sea.warm = fx.clears || 0;
+  const ws = G.env.windSpeed || 0, wx = Math.cos(G.env.windDir) * ws * 0.6, wz = Math.sin(G.env.windDir) * ws * 0.6;
+  for (let k = 0; k < 5; k++) {
+    const q = shipOf(L, P, k, tau, o);
+    if (!q) continue;
+    const d = Math.hypot(q.x - eye[0], q.z - eye[2]);
+    if (d > 2400) continue;
+    const lod = d < 400 ? 0 : d < 1000 ? 1 : 2, w = writerFor(q.x, 8, q.z, 72);
+    if (w) {
+      if (k < 3) writeFreighter(w, { x: q.x, y: q.y, z: q.z, yaw: q.yaw, trim: q.pitch, list: q.roll }, lod, SC_HULLS[k]);
+      else writeWarship(w, { x: q.x, y: q.y - 0.3, z: q.z, yaw: q.yaw, roll: q.roll }, P.team, lod, [0, 0], [0, 0]);
+    }
+    if (G.benchFreeze || w !== dyn) continue;
+    const hx = q.vx / S.speed, hz = q.vz / S.speed, half = k < 3 ? 64 : 58;
+    if (q.hit < 0 || q.hit < S.coast) {   // its wake while it has way on
+      sea.wake[k] += dt * 1.5 * Math.hypot(hx, hz);
+      const nw = Math.floor(sea.wake[k]); sea.wake[k] -= nw;
+      if (nw) fx.shipWake(q.x + hx * half, q.z + hz * half, q.x - hx * half, q.z - hz * half, -hz, hx, q.vx, q.vz, nw);
+    }
+    if (q.hit >= 0) {   // burning: flames along its deck, a column of black smoke, fiercest early on
+      const k2 = Math.max(0.4, 1.4 - q.hit / 150) * (1 - Math.max(0, (q.lost - 0.85) / 0.15));
+      if (warm && q.hit > 20) for (let j = 0; j < 40 * k2; j++) {
+        const p = fx.convoySmoke(q.x, 12, q.z, 1.5 * k2);
+        if (!p) continue;
+        const a = Math.random() * p.max * 0.95;
+        p.life = a; p.vx = wx; p.vz = wz; p.vy = 3.5; p.x += wx * a; p.z += wz * a; p.y += 3.5 * a;
+      }
+      sea.smoke += dt * 2.2 * k2;
+      for (; sea.smoke >= 1; sea.smoke--) fx.convoySmoke(q.x + (Math.random() - 0.5) * 60 * Math.cos(q.yaw), 10 + q.y, q.z, 1.5 * k2);
+      if (d < 1800) { sea.fire += dt * 40 * k2; for (; sea.fire >= 1; sea.fire--) fx.houseFire(q.x + (Math.random() - 0.5) * 70 * Math.sin(-q.yaw) * -1, 8 + q.y, q.z, 5); }
+    }
+  }
+  if (H && tau > H.tau) for (let j = 0; j < 2; j++) {   // its boats pulling away
+    const b = boatOf(L, P, j, tau - H.tau, sea.b);
+    if (!b) continue;
+    const d = Math.hypot(b.x - eye[0], b.z - eye[2]), w = d < 1800 ? writerFor(b.x, 1, b.z, 6) : null;
+    if (!w) continue;
+    mat4.compose(skM, b.x, 0, b.z, b.yaw, 0, Math.sin(G.time * 1.3 + j) * 0.05, 1, 1, 1);
+    w.box(skM, 0, 0.3, 0, 2.6, 1.2, 7.5, [0.95, 0.45, 0.1], MAT.PAINT, undefined, 0, 0, 0.3);
+    w.box(skM, 0, 1.05, 0, 2.2, 0.5, 5.5, [0.88, 0.86, 0.8], MAT.CLOTH);
   }
 }
 const castle = { Q: null };
@@ -6144,6 +6224,7 @@ function frameBody(now) {
   drawVillage(eye, dt);
   drawClash(eye, dt);
   drawDogfight(eye, dt);
+  drawSeaConvoy(eye, dt);
   drawLanding(eye, dt);
   drawMlrs(eye, dt);
   drawSupply(eye, dt);
@@ -9005,6 +9086,9 @@ window.BF = { get governor() { return gov; }, rigs: charRigs, killcam: { ring: k
   // avalanche: false stops the alpine winter maps' avalanches; avalancheT = s plays them as at that moment; avalancheAt()
   // is the slopes they run down and the one under way
   avalancheAt() { if (!aval.S.length) return 'no avalanches on this map'; const t = window.BF?.avalancheT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE, n = Math.floor(t / AVALANCHE.every), S = siteOf(aval.S, n, map.seed ?? 0), o = avalancheAt(S, t - avalancheStart(n), {}); return { slopes: aval.S.map((q) => ({ top: q.pts[0].map(Math.round), foot: q.pts[q.pts.length - 1].map(Math.round), L: Math.round(q.L), drop: Math.round(q.drop) })), now: aval.S.indexOf(S), tau: Math.round(t - avalancheStart(n)), stage: o.stage, next: Math.round(avalancheStart(n + 1) - t) }; },
+  // seaconvoy: false hides the convoy at sea; seaconvoyT = s plays it as at that moment; seaconvoyGo = true lets the
+  // enemy attack every pass (from the next: a pass's outcome is decided once); seaconvoyAt() is where it is and how it goes
+  seaconvoyAt() { const L = sea.L; if (!L) return 'no convoy at sea on this map'; const t = window.BF?.seaconvoyT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE, n = Math.floor(t / SEACONVOY.every), tau = t - passStart(n), P = n === sea.n ? sea.P : passPlan(L, n, () => false), o = shipOf(L, P, 1, tau, {}); return { lane: Math.round(L.z), pass: n, side: P.team, tau: Math.round(tau), middle: o && Math.round(o.x), hit: P.hit && { ship: P.hit.ship, at: Math.round(P.hit.tau), x: Math.round(P.hit.x) } }; },
   // dogfight: false hides the dogfight over the edge; dogfightT = s plays it as at that moment; dogfightGo = true lets
   // either side have its kill; dogfightAt() is where it is and how it ends
   dogfightAt() { const F = dog.F; if (!F) return 'no dogfight on this map'; const t = window.BF?.dogfightT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE, n = Math.floor(t / DOGFIGHT.every), P = fightPlan(F, n), K = n === dog.n ? dog.K : null, e = G.camEye || [0, 0, 0]; return { slot: n, tau: Math.round(t - fightStart(n)), site: { x: Math.round(P.S.cx), y: Math.round(P.S.cy), z: Math.round(P.S.cz) }, firstBehind: P.a, kill: K && { victim: K.victim, hitAt: Math.round(DOGFIGHT.entry + K.uHit), crashAt: Math.round(DOGFIGHT.entry + K.uCrash), crash: K.crash.map(Math.round) }, dist: Math.round(Math.hypot(P.S.cx - e[0], P.S.cz - e[2])) }; },

@@ -1959,11 +1959,11 @@ export function writeTelescope(w, S, lod, az, el, lamp) {
 // The archipelago's freighter run aground (shared/freighter.js; build_freighter in build_models.py): heeled over and
 // down by the stern on its reef, its paint long gone to rust. Q: freighterSite's
 const FW_RUST = [0.2, 0.12, 0.09], FW_BOOT = [0.36, 0.1, 0.06], FW_WHITE = [0.78, 0.76, 0.72], FW_DARK = [0.07, 0.07, 0.07], FW_DECK = [0.36, 0.25, 0.15];
-export function writeFreighter(w, Q, lod) {
+export function writeFreighter(w, Q, lod, hull = FW_RUST) {   // (hull: its paint; the convoy at sea's own)
   LODK = lod; FAR = lod >= 2;
   if (MESH.fw_hull === undefined) return;
   mat4.compose(dM, Q.x, Q.y, Q.z, Q.yaw, Q.trim, Q.list, 1, 1, 1);
-  w.box(dM, 0, 0, 0, 1, 1, 1, FW_RUST, MAT.PAINT, lm('fw_hull'), 0, 0, 0.55);
+  w.box(dM, 0, 0, 0, 1, 1, 1, hull, MAT.PAINT, lm('fw_hull'), 0, 0, 0.55);
   w.box(dM, 0, 0, 0, 1, 1, 1, FW_BOOT, MAT.PAINT, lm('fw_boot'), 0, 0, 0.5);
   w.box(dM, 0, 0, 0, 1, 1, 1, FW_WHITE, MAT.PAINT, lm('fw_house'), 0, 0, 0.45);
   if (!FAR) w.box(dM, 0, 0, 0, 1, 1, 1, FW_DARK, MAT.METAL, lm('fw_dark'));
