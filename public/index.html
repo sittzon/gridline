@@ -55,6 +55,7 @@
   <link rel="modulepreload" href="/js/command.js">
   <link rel="modulepreload" href="/js/detail.js">
   <link rel="modulepreload" href="/js/faces.js">
+  <link rel="modulepreload" href="/js/hdtex.js">
   <link rel="modulepreload" href="/js/houses.js">
   <link rel="modulepreload" href="/js/hud.js">
   <link rel="modulepreload" href="/js/input.js">
@@ -292,6 +293,11 @@
         <div id="autoInfo" class="note"></div>
         <div class="benchRow"><select id="benchKind" aria-label="Benchmark"><option value="quick">Benchmark · quick (~30 s)</option><option value="full">Benchmark · full (~7 min)</option></select><button id="benchRun" class="ghost">Run</button></div>
         <div id="benchNote" class="note"></div>
+        <label>HD textures
+          <select id="hdTex"><option value="">Off</option><option value="2k">On · 2K</option><option value="1k">On · 1K (lighter)</option></select>
+        </label>
+        <div id="hdNote" class="note"></div>
+        <button id="hdRemove" class="ghost" hidden>Remove downloaded textures</button>
         <label>Field of view <input id="fov" type="range" min="60" max="100" step="1"></label>
         <label class="row" id="fsRow"><input id="fullscreen" type="checkbox"> Fullscreen (again on every Deploy)</label>
         <div class="sect">Post effects</div>

@@ -292,6 +292,44 @@ void main(){
   vWorld = p; vNormal = n; gl_Position = uViewProj * vec4(p, 1.0);
 }`;
 
+// The HD texture pack's layers (tools/textures/layers.js, in its order: each one's slice in the client's arrays)
+export const HD_LAYERS = ['grass', 'leaves', 'needles', 'dirt', 'rock', 'sandstone', 'sand', 'hardpan', 'snow', 'road', 'setts', 'mud', 'soil', 'plaster', 'concrete', 'wood', 'rust', 'adobe'];
+// what the terrain and box shaders share of it (renderer.bindHd binds it: the arrays on units 11 and 12)
+const HD_GLSL = /* glsl */ `
+uniform mediump sampler2DArray uHdA;   // albedo, sRGB
+uniform mediump sampler2DArray uHdN;   // normal x, y (DirectX: +x along u, +y along v), height
+uniform float uHd;                     // 0 off .. 1 on (eased in as the pack arrives)
+uniform vec4 uHdL[${HD_LAYERS.length}];   // per layer: mean colour (linear), 1 / metres a repeat
+${HD_LAYERS.map((n, i) => `const int HD_${n.toUpperCase()} = ${i};`).join(' ')}
+vec2 gHdOa, gHdOb; float gHdF;   // anti-tiling: two offsets into the picture and the blend between them, from a slow noise
+vec3 gHq;                        // the last ground tap's relief: its normal's tilt, in the world
+vec3 gHp = vec3(0.0); float gHh = 0.5;   // the surface's relief and height so far, mixed as its colours are
+// the offsets change every few tens of metres: one picture's repeats, shifted against each other, never line up
+void hdTile(vec2 q) {
+  float k = vnoise(q * 0.04) * 8.0, i = floor(k);
+  gHdF = fract(k); gHdOa = sin(vec2(3.0, 7.0) * i); gHdOb = sin(vec2(3.0, 7.0) * (i + 1.0));
+}
+// a layer at uv (in repeats; gx, gy its derivatives - taps sit in branches, so the gradients are given): rgb its colour
+// over its mean, a its height; nb its normal's x, y and height
+vec4 hdTap(int L, vec2 uv, vec2 gx, vec2 gy, out vec3 nb) {
+  float l = float(L);
+#ifdef T_LITE
+  vec3 a = textureGrad(uHdA, vec3(uv, l), gx, gy).rgb, b = textureGrad(uHdN, vec3(uv, l), gx, gy).rgb;
+#else
+  vec3 a1 = textureGrad(uHdA, vec3(uv + gHdOa, l), gx, gy).rgb, a2 = textureGrad(uHdA, vec3(uv + gHdOb, l), gx, gy).rgb;
+  vec3 b1 = textureGrad(uHdN, vec3(uv + gHdOa, l), gx, gy).rgb, b2 = textureGrad(uHdN, vec3(uv + gHdOb, l), gx, gy).rgb;
+  float t = smoothstep(0.2, 0.8, gHdF - 0.1 * dot(a1 - a2, vec3(1.0)));
+  vec3 a = mix(a1, a2, t), b = mix(b1, b2, t);
+#endif
+  nb = vec3(b.xy * 2.0 - 1.0, b.z);
+  return vec4(a / max(uHdL[L].rgb, vec3(0.004)), b.z);
+}
+// a layer's colour factor: its colour over its mean, as much as the pack is in
+vec3 hdK(vec4 t) { return mix(vec3(1.0), min(t.rgb, vec3(2.5)), uHd); }
+void hdMix(float w, vec4 qh) { gHp = mix(gHp, qh.xyz, w); gHh = mix(gHh, qh.w, w); }
+// a blend's weight w sharpened by height: dh > 0 (what comes over stands higher than what's there) brings it in sooner
+float hdBlend(float w, float dh) { return clamp(w + dh * 6.0 * w * (1.0 - w), 0.0, 1.0); }
+`;
 export const TERRAIN_FS = /* glsl */ `
 ${COMMON}
 in vec3 vWorld; in vec3 vNormal;
@@ -371,6 +409,36 @@ vec4 depotPad(vec2 p, float n3, float tone){
   return best;
 }
 uniform float uMapSize;
+// ---- the HD texture pack (Settings > Graphics > HD textures, public/js/hdtex.js): photographed surfaces ----
+// Each layer is a slice of two arrays: its albedo (sRGB) and its normal's x, y (DirectX's: +x along u, +y along v)
+// with its height in blue. uHdL: per layer its mean colour (linear) and 1 / the metres one repeat covers. The ground's
+// own colours stay the biome's: a layer multiplies them by its colour over its mean (1 on average, so far off, where
+// its mips have averaged it out, nothing changes), and lends the ground its relief.
+${HD_GLSL}
+vec2 gHdDx, gHdDy; vec3 gWdx, gWdy;   // the ground's derivatives: d(p), d(wp) across a pixel
+vec4 hdGround(int L, vec2 p) {   // a flat layer on the ground (u along x, v along z)
+  float s = uHdL[L].w; vec3 nb;
+  vec4 t = hdTap(L, p * s, gHdDx * s, gHdDy * s, nb);
+  gHq = vec3(nb.x, 0.0, nb.y);
+  return t;
+}
+// on steep ground, laid on from the three axes (only those the face turns to: one tap on most of the ground)
+vec4 hdTri(int L, vec3 wp, vec3 ng) {
+  float s = uHdL[L].w;
+  vec3 w = pow(abs(ng), vec3(4.0)); w /= w.x + w.y + w.z;
+  vec4 c = vec4(0.0); vec3 q = vec3(0.0), nb; float sum = 0.0;
+  if (w.x > 0.02) { c += hdTap(L, vec2(wp.z, -wp.y) * s, vec2(gWdx.z, -gWdx.y) * s, vec2(gWdy.z, -gWdy.y) * s, nb) * w.x; q += vec3(0.0, -nb.y, nb.x) * w.x; sum += w.x; }
+  if (w.y > 0.02) { c += hdTap(L, wp.xz * s, gWdx.xz * s, gWdy.xz * s, nb) * w.y; q += vec3(nb.x, 0.0, nb.y) * w.y; sum += w.y; }
+  if (w.z > 0.02) { c += hdTap(L, vec2(wp.x, -wp.y) * s, vec2(gWdx.x, -gWdx.y) * s, vec2(gWdy.x, -gWdy.y) * s, nb) * w.z; q += vec3(nb.x, -nb.y, 0.0) * w.z; sum += w.z; }
+  gHq = q / sum;
+  return c / sum;
+}
+bool hdSetup(vec2 p, vec3 wp) {
+  gHdDx = dFdx(p); gHdDy = dFdy(p); gWdx = dFdx(wp); gWdy = dFdy(wp);
+  if (uHd <= 0.0) return false;
+  hdTile(p);
+  return true;
+}
 uniform vec4 uExt;   // the road and vegetation textures' place: uv = p * xy + zw (the map's square; the skirt's for the land beyond it)
 uniform float uLine; // the level editor's combat line (map.playBound; 0 in the game): a dashed red line on the ground
 out vec4 outColor;
@@ -410,15 +478,17 @@ void main(){
   // ground detail at two scales (non-integer ratio hides tiling), fading out with distance
   float camD = distance(uCamPos, wp);
   float dk = 1.0 - smoothstep(35.0, 140.0, camD);
+  bool hd = hdSetup(p, wp);
+  float pk = 1.0 - uHd * 0.8;   // the procedural fine detail, given way to the photographs
   vec4 d1 = texture(uDetail, p * 0.29);
 #ifdef T_LITE   // the lite variant (auto quality relief): one detail scale, no per-pixel noise extras
   vec4 d2 = d1;
 #else
   vec4 d2 = texture(uDetail, p * 0.83 + vec2(0.37, 0.71));
 #endif
-  vec2 dn = ((d1.rg - 0.5) * 0.6 + (d2.rg - 0.5) * 0.55) * 2.0;
-  float tone = mix(0.5, d1.b * 0.55 + d2.b * 0.45, dk);
-  float stoneM = max(d1.a, d2.a * 0.8) * dk;
+  vec2 dn = ((d1.rg - 0.5) * 0.6 + (d2.rg - 0.5) * 0.55) * 2.0 * pk;
+  float tone = mix(0.5, d1.b * 0.55 + d2.b * 0.45, dk * pk);
+  float stoneM = max(d1.a, d2.a * 0.8) * dk * pk;
   vec2 guv = (p + uMapSize * 0.5) / uMapSize;
   vec4 gfx = texture(uGroundFx, guv);
   vec4 fld = texture(uFields, guv);
@@ -453,30 +523,45 @@ void main(){
   float conifer = smoothstep(0.15, 0.7, veg.r), broad = smoothstep(0.15, 0.7, veg.g), canopy = max(conifer, broad);
   vec3 needles = vec3(0.2, 0.13, 0.075) * (0.75 + 0.5 * n3);
   vec3 leaves = mix(vec3(0.17, 0.12, 0.06), vec3(0.29, 0.21, 0.09), n3) * (0.8 + 0.3 * n2);
+  if (hd) {   // the meadow's ground (the desert's: its gravel), and under the trees their litter
+    vec4 t = hdGround(uSand > 0.5 ? HD_HARDPAN : HD_GRASS, p); grass *= hdK(t); gHh = t.a; gHp = gHq;
+    if (canopy > 0.01) {
+      vec4 tl = hdGround(HD_LEAVES, p); vec3 ql = gHq; vec4 tn = hdGround(HD_NEEDLES, p);
+      leaves *= hdK(tl); needles *= hdK(tn);
+      float c = conifer / max(conifer + broad, 1e-3);
+      hdMix(canopy * 0.85, mix(vec4(ql, tl.a), vec4(gHq, tn.a), c));
+    }
+  }
   grass = mix(grass, mix(leaves, needles, conifer / max(conifer + broad, 1e-3)), canopy * 0.85);
   grass = mix(grass, vec3(0.07, 0.1, 0.04), smoothstep(0.2, 0.8, veg.b) * 0.35);
   vec3 dirt = uPal[3] * (0.78 + 0.4 * n3);
   vec3 sand = uPal[5] * (0.9 + 0.15 * n3);
+  vec4 hDirt = vec4(1.0, 1.0, 1.0, 0.5); vec3 qDirt = vec3(0.0);
+  if (hd) { hDirt = hdGround(uSand > 0.5 ? HD_HARDPAN : HD_DIRT, p); qDirt = gHq; dirt *= hdK(hDirt); }
   float slope = 1.0 - vNormal.y;
   vec3 col = grass;
   float dirtAmt = smoothstep(0.07, 0.15, slope + (n2 - 0.5) * 0.1);   // scree and bare earth from ~23 deg
   dirtAmt = max(dirtAmt, smoothstep(0.56, 0.74, fld.a) * 0.75);                    // worn earth between positions
+  if (hd) { dirtAmt = hdBlend(dirtAmt, hDirt.a - gHh); hdMix(dirtAmt, vec4(qDirt, hDirt.a)); }   // (the earth showing between the grass's tufts first)
   col = mix(col, dirt, dirtAmt);
   float rockAmt = smoothstep(0.13, 0.26, slope + (n2 - 0.5) * 0.08 + (n3 - 0.5) * 0.05);   // rock from ~30 deg, all rock by ~42
   if (rockAmt > 0.0) {   // (its colour only where there is rock: four noise lookups most of the ground never shows)
     vec3 rock = uPal[4] * (0.55 + 0.6 * vnoise(p * 0.35 + wp.y * 0.4));
     rock *= 0.84 + 0.16 * sin(wp.y * 5.5 + n2 * 4.0);                                            // bedding layers in the exposed rock
     rock = mix(rock, rock * vec3(1.05, 0.88, 0.7), smoothstep(0.55, 0.85, n2) * 0.6);            // iron-stained bands
+    if (hd) { vec4 t = hdTri(uSand > 0.5 ? HD_SANDSTONE : HD_ROCK, wp, vNormal); rock *= hdK(t); hdMix(rockAmt, vec4(gHq, t.a)); }
 #ifdef T_LITE
-    rock *= 0.85;
+    rock *= 0.85 + 0.15 * (1.0 - uHd);
 #else
-    rock *= 0.62 + 0.5 * smoothstep(0.25, 0.75, vnoise(p * 1.7 + wp.y));                        // weathered faces and dark cracks
-    rock *= 1.0 - 0.45 * smoothstep(0.08, 0.0, abs(vnoise(p * 0.9 - wp.y * 0.6) - 0.5));          // fissures
+    rock *= mix(1.0, 0.62 + 0.5 * smoothstep(0.25, 0.75, vnoise(p * 1.7 + wp.y)), pk);                        // weathered faces and dark cracks
+    rock *= 1.0 - 0.45 * pk * smoothstep(0.08, 0.0, abs(vnoise(p * 0.9 - wp.y * 0.6) - 0.5));          // fissures
     rock = mix(rock, vec3(0.1, 0.12, 0.06), smoothstep(0.55, 0.8, vnoise(p * 0.25 + 13.0)) * 0.55 * (1.0 - uSand));   // moss and lichen in the hollows
 #endif
     col = mix(col, rock, rockAmt);
   }
-  col = mix(sand, col, smoothstep(0.35, 1.3, wp.y + n2 * 0.6));
+  float beach = 1.0 - smoothstep(0.35, 1.3, wp.y + n2 * 0.6);
+  if (hd && beach > 0.0) { vec4 t = hdGround(HD_SAND, p); sand *= hdK(t); beach = hdBlend(beach, t.a * 0.6 + 0.2 - gHh); hdMix(beach, vec4(gHq, t.a)); }
+  col = mix(col, sand, beach);
   col *= mix(0.55, 1.0, smoothstep(-0.6, 0.25, wp.y));
   // detail: bare soil and grit, dead-grass litter on meadows, stones and pebbles where the ground is worn
   float bare = max(dirtAmt, 1.0 - smoothstep(0.35, 1.3, wp.y + n2 * 0.6));
@@ -537,6 +622,7 @@ void main(){
     town = max(town, t);
     col = mix(col, dirt * 0.9, t);
   }
+  if (hd) hdMix(town, vec4(qDirt, hDirt.a));
   col = mix(col, stoneCol, stoneAmt);
   // snow: lying on everything flat enough to hold it (none on the rock faces), in drifts, thinner under the trees;
   // trampled grey where the ground is churned. Roads and tracks are drawn over it below (ploughed: packed snow).
@@ -556,10 +642,13 @@ void main(){
     float gully = smoothstep(0.66, 0.85, vnoise(vec2(dot(p, vec2(0.7, -0.7)) * 0.35, wp.y * 0.08) + 4.0));
     cov += steepK * (ledge * 0.55 + gully * 0.4) * (1.0 - smoothstep(0.3, 0.45, slope));
     snowAmt = snowK * smoothstep(0.42, 0.56, cov);
+    vec4 hSnow = vec4(1.0, 1.0, 1.0, 0.5);
+    if (hd && snowAmt > 0.0) { hSnow = hdGround(HD_SNOW, p); snowAmt = hdBlend(snowAmt, 0.15 + hSnow.a * 0.3 - gHh); hdMix(snowAmt, vec4(gHq, hSnow.a)); }   // (filling the hollows first: the stones and tussocks poke through)
     // colour: bright and clean, whiter on the drifts, a little dull and blue-grey in the hollows and old snow; the shade's
     // blue comes from the lighting (snowLit)
     vec3 snowCol = mix(vec3(0.5, 0.53, 0.58), vec3(0.62, 0.635, 0.66), smoothstep(0.25, 0.8, drift * 0.6 + vnoise(p * 0.21) * 0.4)) * (0.97 + 0.04 * n3);
     snowCol = mix(snowCol, vec3(0.5, 0.49, 0.47), max(gfx.r, gfx.b) * 0.7);   // churned: grey slush
+    snowCol *= hdK(hSnow);
     col = mix(col, snowCol, snowAmt);
     // the surface: smooth over the ground's bumps, soft rolling drifts and, in patches, wind-cut ripples (sastrugi)
     n = normalize(mix(n, vNormal, snowAmt * 0.85));
@@ -577,11 +666,13 @@ void main(){
     float hold = 1.0 - smoothstep(0.17, 0.32, slope + (n2 - 0.5) * 0.1);
     float pan = smoothstep(0.55, 0.78, vnoise(p * 0.017 + 21.0) + n2 * 0.12);
     float sandAmt = uSand * clamp(hold * (1.0 - pan * 0.7) - canopy * 0.3, 0.0, 1.0);
+    vec4 hSand = vec4(1.0, 1.0, 1.0, 0.5);
+    if (hd && sandAmt > 0.0) { hSand = hdGround(HD_SAND, p); sandAmt = hdBlend(sandAmt, 0.2 + hSand.a * 0.4 - gHh); hdMix(sandAmt, vec4(gHq, hSand.a)); }   // (drifted into the hollows between the stones first)
     vec3 sandC = mix(uPal[5] * 0.9, uPal[5] * vec3(1.12, 1.08, 1.0), smoothstep(0.3, 0.8, vnoise(p * 0.045 + 7.0))) * (0.94 + 0.1 * n3);
     // the ground's own grain in it (the detail texture's tone, sampled above, which the sand had painted over): mottled
     // at the metre scale, fine grit; pebbles showing through, more on the pan (its dark lines and bumps left out: on
     // sand they read as cracked mud)
-    sandC *= (0.93 + 0.14 * n2) * mix(1.0, 0.92 + 0.16 * tone, dk);
+    sandC *= (0.93 + 0.14 * n2) * mix(1.0, 0.92 + 0.16 * tone, dk) * hdK(hSand);
     float rip = sin(dot(p, vec2(0.83, 0.55)) * 3.4 + vnoise(p * 0.25) * 6.0), rip2 = 0.0, rk = 0.0, dkn = 0.0;
 #ifndef T_LITE
     // wind ripples at two scales in patches, sharp-crested (the lee side steeper), coarse grains settling darker in the
@@ -601,6 +692,7 @@ void main(){
   // churned earth & tyre/tread ruts become mud
   float churn = max(gfx.r, gfx.b);
   vec3 mud = mix(vec3(0.20, 0.15, 0.10), vec3(0.11, 0.08, 0.055), uWet) * (0.85 + 0.3 * n3);
+  if (hd && churn > 0.01) { vec4 t = hdGround(HD_MUD, p); mud *= hdK(t); hdMix(churn * 0.9 * (1.0 - uSand * 0.85), vec4(gHq, t.a)); }
   col = mix(col, mud, churn * 0.9 * (1.0 - uSand * 0.85));   // (the desert's churned ground stays sand)
   // dirt roads: packed earth & gravel, two wheel ruts, a grassy crown, ragged verges
   vec2 roadS = texture(uRoad, euv).rg;
@@ -613,6 +705,7 @@ void main(){
   float rut = (1.0 - smoothstep(0.12, 0.36, abs(rd - 0.88))) * road;
   if (road > 0.0) {
     vec3 earth = vec3(0.37, 0.32, 0.25) * (0.82 + 0.3 * n3 + 0.12 * tone);
+    if (hd) { vec4 t = hdGround(HD_ROAD, p); earth *= hdK(t); hdMix(road * (1.0 - uSnow * 0.7), vec4(gHq * 0.8, t.a)); }
     earth = mix(earth, vec3(0.45, 0.43, 0.39), smoothstep(0.6, 0.9, vnoise(p * 7.0)) * 0.5 * dk);    // gravel
     earth = mix(earth, earth * vec3(0.62, 0.55, 0.48), rut * 0.8);                                     // compacted, darker ruts
     earth = mix(earth, grass * 1.05, (1.0 - smoothstep(0.18, 0.42, rd)) * 0.55);                      // crown between the ruts
@@ -632,7 +725,8 @@ void main(){
     field = smoothstep(-0.25, 0.5, pl.w + edgeN);   // the soil runs right to the edge (no grassy margin)
     float head = smoothstep(3.5, 6.0, pl.w + edgeN * 1.5);
     vec3 soil = mix(vec3(0.25, 0.19, 0.13), vec3(0.3, 0.22, 0.15), ps) * (0.8 + 0.3 * n3);
-    soil *= 0.9 + 0.2 * vnoise(p * 4.0) * dk;   // clods
+    soil *= 0.9 + 0.2 * vnoise(p * 4.0) * dk * pk;   // clods
+    if (hd) { vec4 t = hdGround(HD_SOIL, p); soil *= hdK(t); hdMix(field * (crop < 1.5 ? 1.0 : 0.4), vec4(gHq, t.a)); }
     float tl = abs(abs(fract(pl.y / 12.0 + ps) - 0.5) * 12.0 - 0.9);
     float tram = (1.0 - smoothstep(0.12, 0.32, tl)) * (1.0 - pfw) * head;
     vec3 fc;
@@ -684,6 +778,12 @@ void main(){
     sett *= 0.82 + 0.18 * smoothstep(0.0, 0.4, edge) * (1.0 - aa);   // domed tops catch the light, edges fall away
     sett = mix(sett, sett * vec3(0.85, 0.8, 0.7), smoothstep(0.55, 0.85, vnoise(p * 0.35 + 7.0)) * 0.6);   // worn, dirtier patches
     sett = mix(sett, sett * vec3(0.5, 0.48, 0.42), joint * 0.8);
+    if (hd) {   // the photographed setts in place of the drawn ones, in the same stone
+      vec4 t = hdGround(HD_SETTS, p);
+      vec3 ph = vec3(0.22, 0.205, 0.185) * hdK(t) * (0.85 + 0.3 * vnoise(p * 0.6));
+      ph = mix(ph, ph * vec3(0.85, 0.8, 0.7), smoothstep(0.55, 0.85, vnoise(p * 0.35 + 7.0)) * 0.6);
+      sett = mix(sett, ph, uHd); hdMix(paved, vec4(gHq, t.a));
+    }
     float kerb = smoothstep(1.45, 1.6, pd) * (1.0 - smoothstep(1.86, 1.95, pd));
     vec3 kc = vec3(0.4, 0.38, 0.35) * (0.85 + 0.2 * n3) * (1.0 - (1.0 - smoothstep(0.0, 0.05, abs(fract(p.x * 0.8 + p.y * 0.8) - 0.5) - 0.45)) * 0.35 * (1.0 - aa));
     sett = mix(sett, kc, kerb);
@@ -696,6 +796,7 @@ void main(){
   if (uPadCount > 0) pad = depotPad(p, n3, tone);
   col = mix(col, pad.rgb, pad.a);
   n = normalize(mix(n, normalize(vNormal + vec3(dn.x, 0.0, dn.y) * 0.08), pad.a));
+  if (hd) n = normalize(n + gHp * (1.0 - pad.a) * uHd);   // the photographs' relief, mixed as their colours were
   // scorch
   col = mix(col, vec3(0.045, 0.04, 0.035) * (0.7 + 0.6 * n3), gfx.g * 0.9);
   // weather: wetness + puddles in flat, muddy, low spots
@@ -868,6 +969,7 @@ vec3 bump(vec3 n, vec3 an, float h0, float hu, float hv, float e, float k){
   vec3 T, B; faceFrame(an, T, B);
   return normalize(n - (T * (hu - h0) + B * (hv - h0)) / e * k);
 }
+${HD_GLSL}
 void main(){
   vec3 n = dot(vNormal, vNormal) > 1e-12 ? normalize(vNormal) : vec3(0.0, 1.0, 0.0);
   vec3 wp = vWorld;
@@ -890,6 +992,7 @@ void main(){
   vec2 lsz = an.x > 0.5 ? vScale.zy : an.y > 0.5 ? vScale.xz : vScale.xy;
   vec2 ed = min(luv, lsz - luv);
   float edge = uRound > 0.5 ? 0.0 : 1.0 - smoothstep(0.0, 0.06, min(ed.x, ed.y));
+  vec2 fdx = dFdx(fuv), fdy = dFdy(fuv);   // (the HD pack's taps, below: taken here, where every pixel runs)
   if (mat == 0) { // plaster over brick: chips, base band, run-off, soot, bullet pocks, relief
     bool clad = vInfo > 50000.0;                                                 // a barn: weatherboarding over a stone plinth
     vec3 tint0 = alb;                                                            // the boards' own colour
@@ -1443,6 +1546,27 @@ void main(){
     alb = vec3(0.05, 0.045, 0.04) * (0.6 + 0.8 * vnoise(fuv * 3.0));
     float ember = smoothstep(0.82, 0.9, vnoise(fuv * 2.0 + uTime * 0.2));
     spec = 0.02; gloss = 8.0; ao = 1.0; emit = vec3(2.5, 0.6, 0.1) * ember * 0.6;   // (lit below, as it is: no wet, no occlusion)
+  }
+  // the HD pack: the photographed surface under the drawn one, on what stands still (walls, timber, concrete, stone,
+  // rock, the fort's adobe; rust on containers and wrecks), laid on along the face as its patterns are
+  if (uHd > 0.0 && outA < 0.0) {
+    int L = -1; float k = 1.0;
+    if (mat == 0) L = vInfo > 50000.0 && an.y < 0.5 ? HD_WOOD : HD_PLASTER;   // (a barn's boards)
+    else if (mat == 2 || mat == 18 || mat == 25) L = HD_WOOD;
+    else if (mat == 8) L = HD_CONCRETE;
+    else if (mat == 17 || mat == 21) { L = HD_ROCK; k = 0.8; }
+    else if (mat == 27) L = HD_ADOBE;
+    else if (mat == 24 || mat == 11 || mat == 19) { L = HD_RUST; k = 0.6; }
+    if (L >= 0) {
+      vec3 T, B; faceFrame(an, T, B);
+      vec2 uv = fuv, gx = fdx, gy = fdy;
+      if (L == HD_WOOD && lsz.x > lsz.y) { uv = uv.yx; gx = gx.yx; gy = gy.yx; vec3 t = T; T = B; B = t; }   // the grain along the piece
+      hdTile(pw.xz + pw.yy);
+      float sc = uHdL[L].w; vec3 nb;
+      vec4 t = hdTap(L, uv * sc, gx * sc, gy * sc, nb);
+      alb *= mix(vec3(1.0), min(t.rgb, vec3(2.5)), uHd * k);
+      n = normalize(n + (T * nb.x + B * nb.y) * uHd * k * 0.8);
+    }
   }
   if (outA < 0.0) {
   // snow on the tops of things out in the open (roofs, wall tops, sandbags, crates, timber, stone, rock); not on

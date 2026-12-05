@@ -4,7 +4,8 @@
 //   version  hash of every asset
 //   assets   every URL the host serves ('/' first)
 //   lazy     URL prefixes left out of the install-time download (big files): cached the first time they're fetched
-//   bypass   URL prefixes the worker never answers (sockets, APIs, health checks): straight to the network
+//   bypass   URL prefixes the worker never answers (sockets, APIs, health checks, files the page caches itself):
+//            straight to the network, and never downloaded at install
 //   shell    what a navigation is answered with, online or off
 //   tags     a content tag per lazy file: lazy files are kept in their own cache (`${name}-lazy`) under path + tag,
 //            which outlives the version, so a deploy re-downloads only the big files that changed
@@ -14,7 +15,7 @@ const lazyKey = (path) => `${path}?v=${TAGS[path]}`;
 const under = (path, prefixes) => prefixes.some((p) => path.startsWith(p));
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS.filter((path) => !under(path, LAZY)))).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS.filter((path) => !under(path, LAZY) && !under(path, BYPASS)))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (e) => {

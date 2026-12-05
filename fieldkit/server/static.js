@@ -106,7 +106,8 @@ export function createStaticHost({ mounts, dev = false, sw = null, headers = {},
       const hits = cacheHits, entry = loadFile(abs);
       // a file kept compressed both ways is kept only so: a client that takes neither (rare: tools, old proxies) is
       // sent it from disk (the uncompressed copies were ~31 MB of a game's resident memory)
-      if (entry.br && entry.gz && entry.body.length > 64 * 1024) { entry.path = abs; entry.size = entry.body.length; entry.body = null; }
+      // (likewise a large file that doesn't compress: pictures, opt-in downloads)
+      if (entry.body.length > 64 * 1024 && ((entry.br && entry.gz) || !COMPRESSIBLE.has(extname(abs)))) { entry.path = abs; entry.size = entry.body.length; entry.body = null; }
       cache.set(url, entry);
       done += size;
       if (slow && !tty && cacheHits === hits) log(`[http] compressed ${url} (${mb(size)} → br ${mb(entry.br.length)}) in ${((performance.now() - t) / 1000).toFixed(1)} s`);

@@ -627,6 +627,65 @@ export class Renderer {
     this.gpu.mark(name);
   }
 
+  // ---- the HD texture pack (public/js/hdtex.js) ----
+  // Two texture arrays, a slice a layer (HD_LAYERS): the albedo (sRGB) and the normal with its height. Compressed as
+  // the soldiers' maps are where the GPU has a format for it (BC7, else ETC2 + EAC), else RGBA8.
+  hdFormat() {
+    const gl = this.gl;
+    if (!gl.texStorage3D) return null;
+    const want = typeof location === 'undefined' ? '' : new URLSearchParams(location.search).get('texc') || '';
+    if (want !== '0' && want !== 'etc2' && gl.getExtension('EXT_texture_compression_bptc')) return 'bc7';
+    if (want !== '0' && gl.getExtension('WEBGL_compressed_texture_etc')) return 'etc2';
+    return 'rgba8';
+  }
+  hdBlank() {
+    if (this._hdBlank) return this._hdBlank;
+    const gl = this.gl;
+    return (this._hdBlank = [0, 1].map(() => {
+      const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D_ARRAY, t);
+      gl.texImage3D(gl.TEXTURE_2D_ARRAY, 0, gl.RGBA8, 1, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([128, 128, 255, 128]));
+      return t;
+    }));
+  }
+  // allocates the arrays (the old ones go); returns their bytes on the GPU
+  hdBegin(size, layers, fmt) {
+    const gl = this.gl;
+    this.hdOff(true);
+    const bptc = gl.getExtension('EXT_texture_compression_bptc'), etc = gl.getExtension('WEBGL_compressed_texture_etc');
+    const F = { bc7: [bptc?.COMPRESSED_SRGB_ALPHA_BPTC_UNORM_EXT, bptc?.COMPRESSED_RGBA_BPTC_UNORM_EXT], etc2: [etc?.COMPRESSED_SRGB8_ALPHA8_ETC2_EAC, etc?.COMPRESSED_RGBA8_ETC2_EAC], rgba8: [gl.SRGB8_ALPHA8, gl.RGBA8] }[fmt];
+    const levels = Math.floor(Math.log2(size)) + 1, aniso = gl.getExtension('EXT_texture_filter_anisotropic');
+    const tex = F.map((f) => {
+      const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D_ARRAY, t);
+      gl.texStorage3D(gl.TEXTURE_2D_ARRAY, levels, f, size, size, layers);
+      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.REPEAT); gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.REPEAT);
+      if (aniso && this.anisoLevel) gl.texParameterf(gl.TEXTURE_2D_ARRAY, aniso.TEXTURE_MAX_ANISOTROPY_EXT, this.anisoLevel);
+      return t;
+    });
+    this.hd = { tex: null, pending: tex, fmt, F, on: false, info: null };
+    const per = fmt === 'rgba8' ? 4 : 1;
+    return 2 * layers * size * size * per * 4 / 3;
+  }
+  // one map's mip levels (hdtex-worker.js) into its slice: which 0 the albedo, 1 the normal
+  hdLayer(layer, which, levels) {
+    const gl = this.gl, H = this.hd;
+    if (!H?.pending) return;
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, H.pending[which]);
+    levels.forEach((l, i) => {
+      if (H.fmt === 'rgba8') gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, i, 0, 0, layer, l.w, l.h, 1, gl.RGBA, gl.UNSIGNED_BYTE, l.data);
+      else gl.compressedTexSubImage3D(gl.TEXTURE_2D_ARRAY, i, 0, 0, layer, l.w, l.h, 1, H.F[which], l.data);
+    });
+  }
+  hdOn(info) { const H = this.hd; if (!H?.pending) return; H.tex = H.pending; H.info = info; H.on = true; }
+  hdOff(now = false) {
+    const H = this.hd;
+    if (!H) return;
+    H.on = false;
+    const drop = () => { if (this.hd === H) this.hd = null; for (const t of H.pending || []) this.gl.deleteTexture(t); };
+    if (now || !H.tex) drop(); else setTimeout(drop, 600);   // (after the ease out)
+  }
+
   // ---- skinned soldiers ----
   // The soldiers' maps compressed (texcompress.js, in a worker) and swapped in for the RGBA8 ones as each is done: a
   // quarter of the memory (12 maps at 2048: ~270 MB with mips down to ~67 MB; at 1024 on phones ~67 down to ~17) and
@@ -2743,6 +2802,15 @@ export class Renderer {
       p.f('uLampExp', this.hdr ? E.exposure : Math.min(1.6, E.exposure * 1.2));   // (as the composite's uExposure)
     }
     p.i('uShadow', 0).i('uShadowPrev', 9).f('uShadowFade', this.shadowFade ?? 1).m4('uShadowMatPrev', this.shadowMatPrev);
+    if (p.u('uHdA')) {   // (the terrain and the boxes: the HD pack's arrays, or a blank one while it's off)
+      p.i('uHdA', 11).i('uHdN', 12).f('uHd', this.hd?.tex ? this.hdK || 0 : 0);
+      if (this.hd?.info) gl.uniform4fv(p.u('uHdL[0]'), this.hd.info);
+    }
+    }
+    if (p.u('uHdA')) {
+      const a = this.hd?.tex || this.hdBlank();
+      gl.activeTexture(gl.TEXTURE11); gl.bindTexture(gl.TEXTURE_2D_ARRAY, a[0]);
+      gl.activeTexture(gl.TEXTURE12); gl.bindTexture(gl.TEXTURE_2D_ARRAY, a[1]);
     }
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, this.shadowTex);
     gl.activeTexture(gl.TEXTURE9); gl.bindTexture(gl.TEXTURE_2D, this.shadowPrevTex); gl.activeTexture(gl.TEXTURE0);   // (always a shadow-compare texture there, faded in or not)
@@ -3081,6 +3149,10 @@ export class Renderer {
     }
     // shadow camera (presets with shadowEvery 2, and night, re-render the shadow map every other frame and reuse it between)
     this.frameNo = (this.frameNo || 0) + 1;
+    { // the HD pack eased in (and out) over ~1.5 s
+      const now = performance.now(), dt = Math.min(0.1, ((now - (this._hdT || now)) / 1000)); this._hdT = now;
+      const want = this.hd?.on ? 1 : 0; this.hdK = want > (this.hdK || 0) ? Math.min(want, (this.hdK || 0) + dt / 1.5) : Math.max(want, (this.hdK || 0) - dt / 0.5);
+    }
     const sk = this.skip || {};   // BF.bench(): passes switched off to measure what they cost
     const every = Math.max(this.nightShadow ? 2 : 1, this.q.shadowEvery || 1);
     const doShadow = (every < 2 || this.frameNo % every === 0 || !this.shadowC) && !(sk.shadow && this.shadowC);
