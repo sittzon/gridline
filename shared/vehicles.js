@@ -286,9 +286,18 @@ export function seatWorld(v, seat, out = [0, 0, 0]) {
 export const TANK_MG_MIN_PITCH = -0.1;
 // A door gun's reach: either side of straight out of its door, and up and down (the client keeps the view to it too)
 export const DOOR_GUN = { arc: 1.3, minPitch: -1.1, maxPitch: 0.4 };
-// an armoured wagon's machine gun (seat 1): its pivot on the post in front of its gunner (local, toWorld's z), the barrel
-// ahead of it, and the arc it keeps off the locomotive (rad either side of straight back) and its pitch
-export const WAGON_MG = { pivot: [0, 2.35, -4.05], barrel: 1.0, clear: 0.9, minPitch: -0.45, maxPitch: 0.6 };
+// an armoured wagon's machine gun (seat 1) on a ring mount round its gunner: `at` the ring's middle (local x, z, toWorld's
+// z: the gunner's place), its pintle `ring` m out from it the way the gun's laid and `y` up (the gun's pivot), the barrel
+// ahead of that, so the gun is in front of its gunner whichever way it points; the arc it keeps off the locomotive (rad
+// either side of straight back) and its pitch
+export const WAGON_MG = { at: [0, -4.6], ring: 0.6, y: 2.35, barrel: 1.0, clear: 0.9, minPitch: -0.45, maxPitch: 0.6 };
+// where the wagon's machine gun pivots laid along aim d (world) -> out
+export function wagonMgPivot(v, d, out = [0, 0, 0]) {
+  const M = WAGON_MG, h = Math.sqrt(d[0] * d[0] + d[2] * d[2]) || 1;
+  toWorld(v.x, v.y, v.z, v.yaw, M.at[0], M.y, M.at[1], out);
+  out[0] += (d[0] / h) * M.ring; out[2] += (d[2] / h) * M.ring;
+  return out;
+}
 export function doorFacing(v, S) { return wrapAngle(v.yaw - S.door * Math.PI / 2); }
 // Aim direction for a seat's weapon
 export function seatAim(v, seat, yaw, pitch, out = [0, 0, 0]) {
@@ -321,9 +330,8 @@ export function seatMuzzle(v, seat, yaw, pitch, out = [0, 0, 0]) {
     const side = v.w[0].alt ? 1.35 : -1.35;
     return toWorld(v.x, v.y, v.z, v.yaw, side, 0.9 - v.pitch * 0.5, 0.6, out);   // from the bottom of the pods
   }
-  if (VDEF[v.type].rail && seat === 1) {   // from the wagon's machine gun on its post
-    const P = WAGON_MG.pivot;
-    toWorld(v.x, v.y, v.z, v.yaw, P[0], P[1], P[2], out);
+  if (VDEF[v.type].rail && seat === 1) {   // from the wagon's machine gun on its ring
+    wagonMgPivot(v, d, out);
     out[0] += d[0] * WAGON_MG.barrel; out[1] += d[1] * WAGON_MG.barrel; out[2] += d[2] * WAGON_MG.barrel;
     return out;
   }

@@ -153,8 +153,9 @@ export const turnXZ = (a, b, yaw) => { const c = Math.cos(yaw), s = Math.sin(yaw
 // it climbs; radius: its tightest curve; wander: how far it may swing off its middle line, off: how far that may lie
 // off the HQs' middle x; hq: how near an HQ it may pass; tries: lines tried; clear: m it keeps off flag squares;
 // bridge: m the ground may fall under it before it's carried on a deck; span / cut: the most of it that may be on a
-// deck, the deepest cutting (else no line on that map); end: m inside the combat line its buffers stand
-export const RAIL = { step: 2, piece: 6, half: 1.6, hp: 150, grade: 0.045, radius: 230, wander: 45, off: 80, hq: 55, tries: 80, clear: 6, bridge: 5, span: 0.3, cut: 9, end: 14 };
+// deck, the deepest cutting (else no line on that map); end: m inside the combat line its buffers stand; swing: the
+// least it swings sideways across the combat area (a gentle curve, never dead straight)
+export const RAIL = { swing: 25, step: 2, piece: 6, half: 1.6, hp: 150, grade: 0.045, radius: 230, wander: 45, off: 80, hq: 55, tries: 160, clear: 6, bridge: 5, span: 0.3, cut: 9, end: 14 };
 export const PIPE = { r: 0.17, bend: 0.4, lift: 0.55, riser: 0.9, piece: 3, hp: 150 };
 // A pipe's heights along its line, smoothed in place: ys[i] starts at what point i needs (PIPE.lift over the highest
 // ground near it), fixed[i] holds a point where it is (a dive under a road, a branch's end on the header). Smoothed
@@ -2984,6 +2985,7 @@ export function generateMap(source = 1337) {
     for (let t = 0; t < RL.tries; t++) {
       const k = rr() < 0.6 ? 1 : 2, w = Math.PI * k / (2 * Z), amax = Math.min(RL.wander * MS, 1 / (RL.radius * w * w));
       const cx = mid + (rr() * 2 - 1) * RL.off * MS, a = (rr() * 2 - 1) * amax, ph = rr() * Math.PI * 2, pts = line(cx, a, k, ph);
+      { let x0 = Infinity, x1 = -Infinity; for (const [x, z] of pts) if (Math.abs(z) < PLAY_BOUND) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); } if (x1 - x0 < RL.swing * MS) continue; }   // (a gentle curve, never dead straight)
       if (pts.some(([x, z]) => Math.abs(z) < PLAY_BOUND && (hqs.some((h) => Math.hypot(x - h.x, z - h.z) < RL.hq * MS) || sites.some((st) => Math.hypot(x - st.x, z - st.z) < st.inner + RL.clear)
         || overlaps(x - RL.half, z - RL.half, x + RL.half, z + RL.half, 1.5) || inPlot(x, z, 2) || bridges.some((br) => segDist(x, z, br.a, br.b) < BRIDGE_HALF + RL.half + 1)))) continue;
       const { g, prof } = profile(pts);
@@ -3002,19 +3004,45 @@ export function generateMap(source = 1337) {
       // the bed: cut and filled toward the profile (not under the deck: piers stand there), the banks blended back;
       // the flag squares, water and what's built keep their ground (gradeFree; the roads it crosses: level crossings)
       const guard = (x, z) => (overlaps(x, z, x, z, 2) ? 0 : 1);   // (what's built keeps its ground; a road it crosses ramps to it)
-      const free = gradeFree(0, bridges.length, guard), weight = new Float32Array(N * N), target = new Float32Array(N * N);
+      // (the roads' rule keeps 22-32 m off a river or lake whichever way it would move the ground - so as never to dam
+      // one - which had left the bed uncut wherever the line ran near water, the track sunk up to 6 m in the land: a
+      // cutting can't dam anything, so the bed is cut anywhere, never below the waterline, and filled by the roads' rule)
+      const roads = gradeFree(0, bridges.length, guard), siteW = (x, z) => sites.reduce((w, st) => Math.min(w, smoothstep(st.inner - 4, st.inner, Math.hypot(x - st.x, z - st.z))), 1);
+      const free = (x, z, h, to) => (to < h ? siteW(x, z) * guard(x, z) * smoothstep(0.85, 1.1, to) : roads(x, z, h));   // (a cut kept over the waterline, wet(): 0.8)
+      const weight = new Float32Array(N * N), target = new Float32Array(N * N), near = new Float32Array(N * N).fill(1e9);
       for (let i = 0; i < n; i++) {
-        if (deck[i]) continue;
-        const [px, pz] = pts[i], hh = edgeHill(px, pz), h = prof[i] + hh, shift = Math.abs(g[i] - prof[i]);   // (graded with the edge hills on: they come off with the rest)
+        if (deck[i] === true) continue;   // (where the deck reaches onto a bank, the bank is cut to it too)
+        const [px, pz] = pts[i], shift = Math.abs(g[i] - prof[i]);
         if (shift < 0.05) continue;
         const core = RL.half + 1.2, reach = core + 2 + shift * 2.4;
         const i0 = Math.max(0, Math.floor((px - reach + HALF) / CELL)), i1 = Math.min(MAP_RES, Math.ceil((px + reach + HALF) / CELL));
         const j0 = Math.max(0, Math.floor((pz - reach + HALF) / CELL)), j1 = Math.min(MAP_RES, Math.ceil((pz + reach + HALF) / CELL));
-        for (let j = j0; j <= j1; j++) for (let q = i0; q <= i1; q++) { const d = Math.hypot(-HALF + q * CELL - px, -HALF + j * CELL - pz), wv = smoothstep(reach, core, d), o = j * N + q; if (wv > weight[o]) { weight[o] = wv; target[o] = h; } }
+        // (each cell to its nearest point's profile, the edge hills as they stand at the cell itself - graded with them on,
+        // they come off with the rest: a neighbouring point's hill, 1.7 m higher a step out on the steep edge, had left the
+        // bed up to 4 m over the track by the combat line)
+        for (let j = j0; j <= j1; j++) for (let q = i0; q <= i1; q++) {
+          const cx = -HALF + q * CELL, cz = -HALF + j * CELL, d = Math.hypot(cx - px, cz - pz), wv = smoothstep(reach, core, d), o = j * N + q;
+          if (wv > weight[o]) weight[o] = wv;
+          if (wv > 0 && d < near[o]) { near[o] = d; target[o] = prof[i] + edgeHill(cx, cz); }
+        }
       }
-      for (let j = 0; j < N; j++) for (let q = 0; q < N; q++) { const o = j * N + q; if (weight[o] > 0) heights[o] = lerp(heights[o], target[o], weight[o] * free(-HALF + q * CELL, -HALF + j * CELL, heights[o])); }
+      for (let j = 0; j < N; j++) for (let q = 0; q < N; q++) { const o = j * N + q; if (weight[o] > 0) heights[o] = lerp(heights[o], target[o], weight[o] * free(-HALF + q * CELL, -HALF + j * CELL, heights[o], target[o])); }
       // the track's height: its bed as graded, or its deck; then the deck and its piers, and the breakable pieces
       const ys = prof.slice();   // (on its profile: where the bed couldn't be graded right up to it - by a flag square, a road, a bank - the ballast takes up the difference)
+      // and where the ground was kept over it (beside a road, a prop, the waterline), the track lifted clear of it, eased
+      // in and out over a few steps: never buried in the land
+      { const up = pts.map(([x, z], i) => {
+          if (deck[i] === true || Math.abs(z) > HALF - RL.half) return 0;   // (past the square's edge: the skirt's ground, not this)
+          let o = 0;
+          for (const k of [-RL.half, -RL.half / 2, 0, RL.half / 2, RL.half]) o = Math.max(o, heightAt(x + k, z) - edgeHill(x + k, z) - prof[i] + 0.04);
+          return o;
+        });
+        // (eased out at 1% either side - a lift's few tenths of a metre over 20-30 m - so the grade the train rides stays
+        // within a point of RAIL.grade: lifted over a step or two, it had kinked the line by 5%)
+        const lift = up.slice(), st = RL.step * 0.01;
+        for (let i = 1; i < n; i++) lift[i] = Math.max(lift[i], lift[i - 1] - st);
+        for (let i = n - 2; i >= 0; i--) lift[i] = Math.max(lift[i], lift[i + 1] - st);
+        for (let i = 0; i < n; i++) ys[i] += lift[i]; }
       const pieces = [], P = Math.round(RL.piece / RL.step);
       for (let i = 0; i < n - 1; i++) if (deck[i] === true && deck[i + 1]) {   // the deck: a slab a step long, piers every 6 steps
         const [ax, az] = pts[i], [bx, bz] = pts[i + 1], y = Math.min(ys[i], ys[i + 1]) + edgeHill(ax, az);   // (built where the edge hills still stand: easeEdge brings it down with them)

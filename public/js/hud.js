@@ -322,7 +322,7 @@ export class Hud {
       this.set('vw', e.vehW, V.weapon);
       this.set('va', e.vehAmmo, V.ammo);
       this.sty(e.vehBar, 'width', `${Math.round(V.bar * 100)}%`); this.sty(e.vehBar, 'background', V.barCol);
-      this.set('vs', e.vehSeats, V.seats.map((q, i) => `<span class="${q === 2 ? 'me' : q ? 'taken' : ''}">${V.cable ? 'SEAT ' + (i + 1) : i === 0 ? 'DRIVE' : i === 1 ? 'GUN' : 'SEAT ' + (i + 1)}</span>`).join(''), 'innerHTML');
+      this.set('vs', e.vehSeats, V.seats.map((q, i) => `<span class="${q === 2 ? 'me' : q ? 'taken' : ''}">${V.labels ? V.labels[i] : V.cable ? 'SEAT ' + (i + 1) : i === 0 ? 'DRIVE' : i === 1 ? 'GUN' : 'SEAT ' + (i + 1)}</span>`).join(''), 'innerHTML');
     }
     // the prompt line: [{ key, text, known }] actions available right now, or { info } for a status note
     const pr = g.prompt || [];

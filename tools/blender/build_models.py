@@ -4648,8 +4648,9 @@ def build_armoured_train():
     over the bogies; at_loco_dark its frame, bogies and wheels, louvres, slits, exhaust, buffers and lamps. at_wagon: an
     armoured wagon's walls round its open deck (inside 1.15 m up to their tops at 2.0, 0.25 thick: trainSolid's), the
     gun's raised ring at z -3.2, skirts; at_wagon_dark its frame, bogies, wheels, buffers, firing slits and the machine
-    gun's post (at z +4.05); at_wagon_deck its planking. at_gun / at_gun_dark: the 30 mm in its shield, origin on its
-    pivot (2.75 m up over z -3.2), the barrel along -Z; at_mg / at_mg_shield: the machine gun, origin on its pivot."""
+    gun's ring mount (0.6 m round its gunner at z +4.6, WAGON_MG); at_wagon_deck its planking. at_gun / at_gun_dark: the 30 mm in its shield, origin on its
+    pivot (2.75 m up over z -3.2), the barrel along -Z; at_mg / at_mg_shield: the machine gun, origin on its pivot (its
+    pintle on the ring)."""
     def taper(k):   # the top of a box drawn in: armour sloping inward
         return lambda x, y, z: (x * (1 - k * (y + 0.5)), y, z)
     def bogies(D, z0=4.2):
@@ -4694,8 +4695,11 @@ def build_armoured_train():
     for x in (-1, 1):
         for z in (-1.5, 1.0, 3.5): WD.append(box((x * 1.505, 1.8, z), (0.02, 0.12, 0.6), 0.0))      # firing slits
         for z in range(-5, 6, 2): WD.append(box((x * 1.505, 1.3, z), (0.02, 0.05, 0.05), 0.0))     # (rivet heads)
-    WD.append(cyl((0, 1.15, 4.05), (0, 2.27, 4.05), 0.07, None, 8))                                 # the machine gun's post
-    WD.append(cyl((0, 1.15, 4.05), (0, 1.3, 4.05), 0.22, 0.12, 8))
+    for k in range(14):                                                                             # the machine gun's ring mount round its gunner
+        a0, a1 = 2 * math.pi * k / 14, 2 * math.pi * (k + 1) / 14
+        WD.append(cyl((0.6 * math.sin(a0), 2.12, 4.6 + 0.6 * math.cos(a0)), (0.6 * math.sin(a1), 2.12, 4.6 + 0.6 * math.cos(a1)), 0.035, None, 6))
+    for a in (0.5, 0.5 + 2 * math.pi / 3, 0.5 + 4 * math.pi / 3):                                   # (its three struts down to the deck)
+        WD.append(cyl((0.6 * math.sin(a), 2.12, 4.6 + 0.6 * math.cos(a)), (0.75 * math.sin(a), 1.15, 4.6 + 0.75 * math.cos(a)), 0.03, None, 6))
     WK = [box((0, 1.08, 0), (2.5, 0.12, 11.5), 0.0)]
     for z in range(-11, 12): WK.append(box((0, 1.145, z * 0.5), (2.48, 0.012, 0.02), 0.0))           # (the planks' seams)
     part('at_wagon', *W); part('at_wagon_dark', *WD); part('at_wagon_deck', *WK)

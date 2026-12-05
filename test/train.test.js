@@ -13,8 +13,16 @@ test('the railway: a graded line along the front, its track in breakable pieces'
     assert.ok(P[0][2] < -map.half && P[P.length - 1][2] > map.half, `${seed}: edge to edge`);
     for (let i = 1; i < P.length; i++) {
       const run = Math.hypot(P[i][0] - P[i - 1][0], P[i][2] - P[i - 1][2]);
-      if (Math.abs(P[i][2]) < map.playBound) assert.ok(Math.abs(P[i][1] - P[i - 1][1]) <= run * (RAIL.grade + 0.002), `${seed}: within its grade at ${i}`);
+      if (Math.abs(P[i][2]) < map.playBound) assert.ok(Math.abs(P[i][1] - P[i - 1][1]) <= run * (RAIL.grade + 0.012), `${seed}: within a point of its grade at ${i}`);   // (a lift clear of the ground eased in at 1%)
     }
+    // never in the land: no ground over its bed across the track's width, anywhere in the combat area
+    for (const [x, y, z] of P) {
+      if (Math.abs(z) > map.playBound) continue;
+      for (const o of [-RAIL.half, 0, RAIL.half]) assert.ok(map.heightAt(x + o, z) <= y + 0.05, `${seed}: the ground under its bed at z ${z.toFixed(0)}`);
+    }
+    // a gentle curve, never dead straight
+    const xs = P.filter((p) => Math.abs(p[2]) < map.playBound).map((p) => p[0]);
+    assert.ok(Math.max(...xs) - Math.min(...xs) >= RAIL.swing - 1e-6, `${seed}: curved`);
     for (const [x, , z] of P) {
       if (Math.abs(z) > map.playBound) continue;
       assert.ok(Math.abs(x - mid) < RAIL.off + RAIL.wander + 5, `${seed}: near the front's line`);

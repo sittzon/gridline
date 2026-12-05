@@ -37,7 +37,7 @@ import { readSelf, readEnv, readRosterEntry, quantizeInput, E, HIT, JOIN } from 
 import { PROTOCOL_VERSION, botSkillName, DT, TICK_RATE, WEAPONS, PRIMARIES, LOADOUTS, primaryFor, primaryWith, attachFor, attByte, attParts, OPTICS, GRIPS, MUZZLES, weaponIn, isGunKW, START_TICKETS, FLAG, PROJ, SNAPSHOT_EVERY, PLAYER, BOOM, KW, KW_NAMES, BTN, AMMO_CRATE, CLASS, CLASS_NAMES, ABILITY, KIT, SMOKE, GADGETS, AID, GRENADE, CALLOUT, CALLOUT_LABELS, SPOT, BEACON_SPAWN, PASS, AIRDROP_SPAWN, RIFLE_HANDLING, SURFACE, TEAM_NAMES, FACTIONS, MOVE, LEAN, SWITCH_TIME } from '/shared/constants.js';
 import {
   VT, VW, VDEF, isHeli, copyVehicle, readVehFull, stepVehicle, stepSeat, newVehEvent, seatWorld, seatMuzzle, seatAim, shotSpread, TANK_MG_MIN_PITCH,
-  groundTilt, rayVehicle, distToVehicle, toWorld, heliPush, boatSolid, parkedPush, HELI_FUEL, DOOR_GUN, doorFacing, WAGON_MG,
+  groundTilt, rayVehicle, distToVehicle, toWorld, heliPush, boatSolid, parkedPush, HELI_FUEL, DOOR_GUN, doorFacing, WAGON_MG, wagonMgPivot,
 } from '/shared/vehicles.js';
 import { lerp, lerpAngle, clamp, mat4, wrapAngle, dirFromAngles, smoothstep } from '/fieldkit/core/math.js';
 import { levelLabel } from '/shared/levels.js';
@@ -1790,6 +1790,13 @@ function cableTop(rv) {
 const TR_ARMOUR = [0.29, 0.3, 0.25], TR_DARK = [0.11, 0.11, 0.1], TR_STEEL = [0.2, 0.2, 0.19];
 const trM = mat4.create(), trG = mat4.create(), trP = [0, 0, 0];
 const trAim = [0, 0, 0];
+// trG: a wagon's machine gun on its ring, laid as its gunner aims (rv.mgYaw / mgPitch: the vehicle loop; wagonMgPivot)
+function wagonMg(rv) {
+  const yaw = rv.mgYaw ?? rv.yaw, cp = Math.cos(rv.mgPitch || 0);
+  trAim[0] = -Math.sin(yaw) * cp; trAim[1] = Math.sin(rv.mgPitch || 0); trAim[2] = -Math.cos(yaw) * cp;
+  wagonMgPivot(rv, trAim, trP);
+  mat4.compose(trG, trP[0], trP[1], trP[2], yaw, rv.mgPitch || 0, 0, 1, 1, 1);
+}
 function drawTrainCar(rv, eye, night, lights, keep, w) {
   const d = Math.hypot(rv.x - eye[0], rv.y - eye[1], rv.z - eye[2]);
   if (d > 1400 || !w) return;
@@ -1806,9 +1813,7 @@ function drawTrainCar(rv, eye, night, lights, keep, w) {
       w.box(trG, 0, 0, 0, 1, 1, 1, TR_ARMOUR, MAT.PAINT, sm('at_gun', lod), 0, 0, 0.45);
       w.box(trG, 0, 0, 0, 1, 1, 1, TR_DARK, MAT.METAL, sm('at_gun_dark', lod));
       if (lod < 2) {
-        const P = WAGON_MG.pivot;
-        toWorld(rv.x, rv.y, rv.z, rv.yaw, P[0], P[1], P[2], trP);
-        mat4.compose(trG, trP[0], trP[1], trP[2], rv.mgYaw ?? rv.yaw, rv.mgPitch || 0, 0, 1, 1, 1);
+        wagonMg(rv);
         w.box(trG, 0, 0, 0, 1, 1, 1, TR_DARK, MAT.METAL, sm('at_mg', lod));
         w.box(trG, 0, 0, 0, 1, 1, 1, TR_ARMOUR, MAT.PAINT, sm('at_mg_shield', lod), 0, 0, 0.45);
       }
@@ -1832,10 +1837,9 @@ function drawTrainCar(rv, eye, night, lights, keep, w) {
       for (const sd of [-0.62, 0.62]) w.box(trG, sd, 0.2, -0.1, 0.1, 0.9, 1.0, TR_ARMOUR, MAT.PAINT, undefined, 0, 0, 0.45);
       w.box(trG, 0, 0.05, -1.75, 0.13, 0.13, 2.6, TR_STEEL, MAT.METAL);
       // the machine gun on its post at the back, laid where its gunner aims (rv.mgYaw / mgPitch: the vehicle loop)
-      const P = WAGON_MG.pivot;
-      w.box(trM, P[0], (1.15 + P[1] - 0.08) / 2, -P[2], 0.14, P[1] - 0.08 - 1.15, 0.14, TR_DARK, MAT.METAL);
-      toWorld(rv.x, rv.y, rv.z, rv.yaw, P[0], P[1], P[2], trP);
-      mat4.compose(trG, trP[0], trP[1], trP[2], rv.mgYaw ?? rv.yaw, rv.mgPitch || 0, 0, 1, 1, 1);
+      const M = WAGON_MG;
+      for (let k = 0; k < 10; k++) { const a = k * Math.PI / 5; w.box(trM, M.at[0] + Math.sin(a) * M.ring, 2.1, -M.at[1] + Math.cos(a) * M.ring, 0.06, 0.06, 0.4, TR_DARK, MAT.METAL); }   // (its ring, roughly)
+      wagonMg(rv);
       w.box(trG, 0, 0, -0.1, 0.12, 0.16, 0.7, TR_DARK, MAT.METAL);   // (its receiver)
       w.box(trG, 0, 0.01, -0.75, 0.05, 0.05, 0.8, TR_STEEL, MAT.METAL);   // (its barrel)
       w.box(trG, 0, -0.02, 0.33, 0.24, 0.12, 0.08, TR_DARK, MAT.METAL);   // (its spade grips)
@@ -7373,8 +7377,8 @@ function writeRider(p, yaw, pitch) {
     mat4.multiply(wheelM, B, wheelM1);
     wheel = { m: wheelM, r: mat4.transformPoint(wheelM, 0.075, 0.02, 0.5, wheelR), l: mat4.transformPoint(wheelM, -0.075, 0.02, 0.5, wheelL) };
   } else if (rv.type === VT.TRAIN_CAR && p.seat === 1) {   // a wagon's machine gunner on its spade grips
-    const P = WAGON_MG.pivot;
-    mat4.compose(wheelM1, P[0], P[1], -P[2], yaw - rv.yaw, pitch, 0, 1, 1, 1);
+    const M = WAGON_MG, rel = yaw - rv.yaw;   // (the gun's pivot on its ring, in the wagon's frame: ahead of the gunner the way it's laid)
+    mat4.compose(wheelM1, M.at[0] - Math.sin(rel) * M.ring, M.y, -M.at[1] - Math.cos(rel) * M.ring, rel, pitch, 0, 1, 1, 1);
     mat4.multiply(wheelM, B, wheelM1);
     wheel = { m: wheelM, r: mat4.transformPoint(wheelM, 0.1, -0.02, 0.33, wheelR), l: mat4.transformPoint(wheelM, -0.1, -0.02, 0.33, wheelL) };
   } else if (rv.type === VT.BOAT && p.seat <= 1) {   // the boat's helmsman on the wheel, its bow gunner on the gun's grips
@@ -7932,7 +7936,8 @@ function vehicleHudInfo(rv) {
   }
   const seats = D.seats.map((_, i) => (i === seat ? 2 : (rv.occ >> i) & 1 ? 1 : 0));
   const fuel = isHeli(rv.type) && G.predVeh ? G.predVeh.fuel ?? 1 : null;
-  return { name: D.name, hp: rv.hp, weapon: D.cable ? ((rv.vy || 0) > 0.2 ? 'UP TO THE MAST' : (rv.vy || 0) < -0.2 ? 'DOWN TO THE VALLEY' : cableTop(rv) ? 'AT THE TOP STATION' : 'AT THE VALLEY STATION') : weapon, ammo, bar, barCol, seats, fuel, cable: !!D.cable };
+  return { name: D.name, hp: rv.hp, weapon: D.cable ? ((rv.vy || 0) > 0.2 ? 'UP TO THE MAST' : (rv.vy || 0) < -0.2 ? 'DOWN TO THE VALLEY' : cableTop(rv) ? 'AT THE TOP STATION' : 'AT THE VALLEY STATION') : weapon, ammo, bar, barCol, seats, fuel, cable: !!D.cable,
+    labels: D.rail ? D.seats.map((q) => (q.w < 0 ? 'RIDE' : q.w === 1 ? 'MG' : '30MM')) : null };   // (the armoured train's: nobody drives it)
 }
 
 function aimMarker(rv) {
@@ -7987,8 +7992,9 @@ function promptText(s, inVeh) {
     // the first seat that is free or held by a bot on our side (the bot gives it up to a player)
     const botIn = (i) => [...G.remote.values()].some((q) => q.veh === rv.id && q.seat === i && q.team === G.team && G.roster.get(q.id)?.bot);
     let seat = -1;
-    for (let i = 0; i < D.seats.length; i++) if (!((rv.occ >> i) & 1) || botIn(i)) { seat = i; break; }
-    if (seat >= 0) return [act('E', D.cable ? `Ride the ${D.name.toLowerCase()} · ${cableTop(rv) ? 'down to the valley' : 'up to the mast'}` : `Enter ${D.name.toLowerCase()} · ${seat === 0 ? 'driver' : seat === 1 ? 'gunner' : 'passenger'}`, 'enter')];
+    const ours = !D.rail || G.holds[rv.line ?? 0]?.owner === G.team;   // (the train's guns, seats 0 and 1: its holders' alone - game.js takeable)
+    for (let i = 0; i < D.seats.length; i++) if ((ours || i >= 2) && (!((rv.occ >> i) & 1) || botIn(i))) { seat = i; break; }
+    if (seat >= 0) return [act('E', D.rail ? `Board the ${D.name.toLowerCase()} · ${D.seats[seat].w < 0 ? 'ride' : seat === 0 ? 'the 30 mm' : 'the machine gun'}` : D.cable ? `Ride the ${D.name.toLowerCase()} · ${cableTop(rv) ? 'down to the valley' : 'up to the mast'}` : `Enter ${D.name.toLowerCase()} · ${seat === 0 ? 'driver' : seat === 1 ? 'gunner' : 'passenger'}`, 'enter')];
   }
   const door = doorAt(map, s);
   if (door) return [act('E', door.open ? 'Close door' : 'Open door', 'door')];
