@@ -633,8 +633,12 @@ export class Renderer {
   // of what the skin shader reads. BC7 where the GPU has it (desktops), else ETC2 + EAC (phones); none: as they are.
   // Each map is read back from a plain RGBA8 copy (an sRGB texture's readback might be converted), so what's encoded
   // is the file's own values. ?texc=0 keeps RGBA8; ?texc=bc7 / etc2 picks the format.
+  // Not on a phone or tablet unless asked for (?texc=etc2): encoding in JS there kept a fast core at ~90% for a minute
+  // or more at every page load (an iPhone 12 mini's Web Inspector recording: the worker at 83-95% throughout), which
+  // the game's own thread and the phone's heat paid for; they keep the half-size RGBA8 maps (smallMaps).
   async compressCharacters(classes) {
-    const gl = this.gl, want = typeof location === 'undefined' ? '' : new URLSearchParams(location.search).get('texc') || '';
+    const gl = this.gl, asked = typeof location === 'undefined' ? '' : new URLSearchParams(location.search).get('texc') || '';
+    const want = asked || (deviceClass() === 'desktop' ? '' : '0');
     const bptc = gl.getExtension('EXT_texture_compression_bptc'), etc = gl.getExtension('WEBGL_compressed_texture_etc');
     const fmt = want === '0' ? null : want === 'etc2' ? (etc && 'etc2') : want === 'bc7' ? (bptc && 'bc7') : bptc ? 'bc7' : etc ? 'etc2' : null;
     this.charImgs ||= new Map();

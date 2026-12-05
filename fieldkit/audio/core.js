@@ -46,7 +46,8 @@ export class AudioCore {
     for (let i = 0; i < len; i++) { last = (last + 0.02 * (Math.random() * 2 - 1)) / 1.02; b[i] = last * 3.5; }
     // open-country reverb: a few distinct early returns (tree lines, buildings, the far slope), then a tail that
     // darkens as it dies, different in each ear
-    const ir = ctx.createBuffer(2, Math.round(ctx.sampleRate * 2.8), ctx.sampleRate);
+    // (reverbSecs: a shorter tail is a cheaper convolution - set it before init for a slow device; 2.8 s by default)
+    const ir = ctx.createBuffer(2, Math.round(ctx.sampleRate * (this.reverbSecs || 2.8)), ctx.sampleRate);
     for (let c = 0; c < 2; c++) {
       const ch = ir.getChannelData(c), n = ch.length;
       let lp = 0;

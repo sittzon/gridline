@@ -74,6 +74,7 @@ export function startTelemetry(ctx, { every = 20, sendEvery = 60, seconds = 3 } 
       const t = performance.now();
       for (let i = 0; i < 400000; i++) x = (Math.imul(x, 1664525) + 1013904223) | 0;
       best = Math.min(best, performance.now() - t);
+      if (best > 5) break;   // (a slow device: once is enough - three runs cost a phone ~40 ms in one frame)
     }
     return x === 0.5 ? -1 : Math.round(best * 100) / 100;   // (x read, so the loop isn't dropped)
   };

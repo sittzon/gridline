@@ -16,12 +16,12 @@ export const CPU_LEVELS = [
   // C3: the touch rates - every frame within 14 m, 15 Hz to 24 m, 7.5 Hz beyond and out of view - the minimap at 15,
   // soldiers out of view cast shadows to 60 m
   { anim: { near: 14, mid: 24, midHz: 15, farHz: 7.5, outHz: 7.5 }, fullRigs: Infinity, shadowCast: 60, miniHz: 15, ambient: 0.7, budget: 1, lodK: 1, dressK: 1, dressing: true },
-  // C4: only the nearest six soldiers at the full rate, smoke and dust halved, mesh detail a band nearer, wires and
-  // other dressing drawn to three quarters of the distance
-  { anim: { near: 14, mid: 24, midHz: 15, farHz: 7.5, outHz: 7.5 }, fullRigs: 6, shadowCast: 60, miniHz: 15, ambient: 0.5, budget: 0.5, lodK: 0.75, dressK: 0.75, dressing: true },
-  // C5: survival - 10 Hz to 24 m, 5 Hz beyond, shadows to 40 m, the minimap at 10, no ambient particles, birds or
-  // drifting leaves, a third of the smoke and dust
-  { anim: { near: 10, mid: 24, midHz: 10, farHz: 5, outHz: 5 }, fullRigs: 4, shadowCast: 40, miniHz: 10, ambient: 0, budget: 0.35, lodK: 0.6, dressK: 0.6, dressing: false },
+  // C4: only the nearest six soldiers at the full rate, soldiers beyond 24 m and out of view at 5 Hz, smoke and dust
+  // halved, mesh detail a band nearer, wires and other dressing drawn to three quarters of the distance
+  { anim: { near: 14, mid: 24, midHz: 15, farHz: 5, outHz: 5 }, fullRigs: 6, shadowCast: 60, miniHz: 15, ambient: 0.5, budget: 0.5, lodK: 0.75, dressK: 0.75, dressing: true },
+  // C5: survival - 10 Hz to 24 m, 3 Hz beyond, out of view (shadows only) 2.5 Hz, shadows to 40 m, the minimap at 10,
+  // no ambient particles, birds or drifting leaves, a third of the smoke and dust
+  { anim: { near: 10, mid: 24, midHz: 10, farHz: 3, outHz: 2.5 }, fullRigs: 4, shadowCast: 40, miniHz: 10, ambient: 0, budget: 0.35, lodK: 0.6, dressK: 0.6, dressing: false },
 ];
 
 // Keep each rig on its own phase when a pose is forced early or a frame is late.

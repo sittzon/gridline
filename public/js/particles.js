@@ -42,6 +42,10 @@ export class Effects {
     if (this.density < 1 && !o.add && !o.type && !o.keep && Math.random() > this.density) return null;   // (keep: a smoke screen, gameplay - never thinned)
     // Weather has its own budget so it cannot displace smoke or spend the CPU level's smoke allowance.
     if (!weather && !o.add && !o.type && !o.keep && this.p.length - this.weatherCount >= this.budget) return null;
+    // keepMax (a phone's): the kept ones - smoke screens, rocket trails, plumes - have a ceiling of their own there (an
+    // iPhone's fights had 4,000+ alive); counted by update(), and here as they're added
+    if (o.keep && this.keepMax && this.keepN >= this.keepMax) return null;
+    if (o.keep) this.keepN = (this.keepN || 0) + 1;
     let q = this.free.pop();
     if (!q) {
       const ambient = this.weatherCount ? this.p.findIndex((p) => p.weather) : -1;
@@ -52,7 +56,7 @@ export class Effects {
     if (weather) this.weatherCount++;
     q.x = o.x; q.y = o.y; q.z = o.z;
     q.vx = o.vx || 0; q.vy = o.vy || 0; q.vz = o.vz || 0;
-    q.life = 0; q.max = o.life || 1; q.gone = false;
+    q.life = 0; q.max = o.life || 1; q.gone = false; q.keep = !!o.keep;
     q.s0 = o.s0 ?? 1; q.s1 = o.s1 ?? q.s0;
     // (colours copied into the particle's own arrays: it keeps nothing of the caller's, so callers may pass constants)
     const c0 = o.c0 || WHITE, c1 = o.c1 || c0, a = q.c0, b = q.c1 !== a ? q.c1 : (q.c1 = [1, 1, 1]);
@@ -701,10 +705,11 @@ export class Effects {
     const wx = wind ? wind[0] * wind[2] : 0, wz = wind ? wind[1] * wind[2] : 0;
     const wk = 1 - Math.exp(-dt * 0.6), fk = 1 - Math.exp(-dt * 2.2);
     const T = (this.t = (this.t || 0) + dt), ws = wind ? wind[2] : 0;
-    let gone = 0, excessWeather = Math.max(0, this.weatherCount - this.weatherBudget);
+    let gone = 0, excessWeather = Math.max(0, this.weatherCount - this.weatherBudget), keepN = 0;
     for (let i = this.p.length - 1; i >= 0; i--) {
       const q = this.p[i];
       q.life += dt;
+      if (q.keep && q.life < q.max) keepN++;
       if (q.life >= q.max || (q.weather && excessWeather > 0)) {
         if (q.weather) {
           this.weatherCount--;
@@ -737,6 +742,7 @@ export class Effects {
       q.rot += q.rv * dt;
       if (q.grav < -1 && q.type === P_TYPE.STREAK) { const g = map.heightAt(q.x, q.z); if (q.y < g) { q.y = g; q.vy *= -0.3; q.vx *= 0.5; q.vz *= 0.5; } }
     }
+    this.keepN = keepN;
     if (gone) {   // the spent ones out in one pass, in order (a splice each was O(n) per particle; smoke draws in spawn order)
       let j = 0;
       for (const q of this.p) if (!q.gone) this.p[j++] = q;

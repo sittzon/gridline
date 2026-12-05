@@ -9,7 +9,7 @@ import { Audio } from './audio.js';
 import { Voices } from './voices.js';
 import { houseDetail } from './houses.js';
 import { selectLights } from './lights.js';
-import { runBench, runStepBench, runReport, runLightTest, measureHere, runWatch, LIGHT_PASSES, LIGHT_ENVS, BENCH_PASSES, SUB_TESTS, SOLDIER_TESTS } from './bench.js';
+import { runBench, runStepBench, runReport, runLightTest, measureHere, FLOOR_CONFIGS, runWatch, LIGHT_PASSES, LIGHT_ENVS, BENCH_PASSES, SUB_TESTS, SOLDIER_TESTS } from './bench.js';
 import { startTelemetry, telemetryWanted, deviceFacts } from './telemetry.js';
 import { cssSize } from './layout.js';
 import { Input, CONTROLS } from './input.js';
@@ -96,6 +96,9 @@ const $ = (s) => document.querySelector(s);
 const canvas = $('#gl');
 const hud = new Hud();
 const audio = new Audio();
+// a phone's reverb tail shorter: the 2.8 s stereo convolution ran all the time, and Safari's audio thread used ~40% of
+// an iPhone 12 mini's core in play (its Web Inspector recording)
+if (deviceClass() !== 'desktop') audio.reverbSecs = 1.2;
 const voices = new Voices(audio, { off: new URLSearchParams(location.search).get('voices') === '0' });   // squad radio callouts (voices.js)
 // sound files layered over the synthesised sounds (public/sounds/sounds.json): requested once the world is up
 // (streamDetail), decoded when the audio context starts; until then, or with ?samples=0, the synth plays alone
@@ -742,7 +745,7 @@ function applySettings(changed = null) {
   audio.setVolume(settings.volume);
   if (renderer) renderer.titleLight = settings.gfx === 'auto';   // (the title's light view is Auto's; a preset picked by hand shows there as chosen)
   if (renderer && renderer.qualityName !== settings.quality) { renderer.setQuality(settings.quality, !G.inGame); G.staticDirty = true; G.staticFull = 'quality'; }   // static rebuild: sandbags are bags or boxes per preset
-  if (gov && ['quality', 'fpsCap', 'resMode', 'prefer'].includes(changed)) { const P = gpuPolicy(); renderer.maxScale = Math.max(...P.steps.map((st) => st[0])); gov.setPolicy(P); }   // (and its step over whatever setQuality reset)
+  if (gov && ['quality', 'fpsCap', 'resMode', 'prefer'].includes(changed)) { const P = gpuPolicy(); renderer.maxScale = targetScale(P); gov.setPolicy(P); }   // (and its step over whatever setQuality reset)
   else if (gov && changed) gov.apply(gov.state);
 }
 for (const id of Object.keys(SAVE)) $('#' + id).addEventListener('change', () => applySettings(id));
@@ -3273,7 +3276,7 @@ function drawSkijump(eye) {
 const convoy = { Q: null, V: null, warm: -1 };
 function drawConvoy(eye, dt) {
   const Q = convoy.Q;
-  if (!Q || window.BF?.convoy === false) return;
+  if (!Q || showOff('convoy')) return;
   if (Math.hypot(Q.x - eye[0], Q.z - eye[2]) > 1600) return;
   convoy.V ||= Q.cars.map((c) => ({ id: -1, type: c.type, x: c.x, y: c.y, z: c.z, yaw: c.yaw, pitch: c.pitch, roll: c.roll, team: Q.team, make: Q.team, alive: 0,
     turret: c.turret, gun: 0, wheel: 0, steer: 0, mgYaw: c.yaw, mgPitch: 0, bob: 0, lights: false, rotor: 0, rotorSpeed: 0, susp: null, occ: 0,
@@ -3348,7 +3351,7 @@ function writeHospital(w, S, lod) {
   }
 }
 function drawMedevac(eye, dt) {
-  if ((!med.S[0] && !med.S[1]) || window.BF?.medevac === false) return;
+  if ((!med.S[0] && !med.S[1]) || showOff('medevac')) return;
   const t = window.BF?.medevacT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE, M = MEDEVAC;
   // the tickets of late: a sample every 2 s over the last two minutes (cleared when a new round fills them again)
   const h = med.hist, last = h[h.length - 1];
@@ -3437,7 +3440,7 @@ const drop = { F: null, flak: 0, p: {}, j: {}, args: {} };
 const PARA_BODY = [[0.2, 0.22, 0.16], [0.38, 0.33, 0.24]];
 function drawParadrop(eye, dt) {
   const F = drop.F;
-  if (!F || window.BF?.paradrop === false) return;
+  if (!F || showOff('paradrop')) return;
   const t = window.BF?.paradropT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE, P = PARADROP;
   for (let team = 0; team < 2; team++) {
     const n = Math.floor((t - team * P.every / 2) / P.every);
@@ -3505,7 +3508,7 @@ const bmb = { F: null, o: {}, b: {}, prev: null, flak: 0 };
 const BOMB_COL = [0.16, 0.17, 0.14];
 function drawBombers(eye, dt) {
   const F = bmb.F;
-  if (!F || window.BF?.bombers === false) return;
+  if (!F || showOff('bombers')) return;
   const t = window.BF?.bombersT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE, B = BOMBERS, prev = bmb.prev;
   bmb.prev = t;
   const jump = prev === null || t < prev || t - prev > 2, night = renderer.E.night > 0.5;   // (a jump of the clock plays no bursts)
@@ -3570,7 +3573,7 @@ function drawBombers(eye, dt) {
 const kite = { S: [null, null], o: {}, f: {}, j: {}, prev: null, lorry: [null, null], fire: [0, 0], shot: [0, 0], aim: [0, 0, 0] };
 const KITE_TRACER = [[12, 5, 1.4], [3, 11, 3.5]];
 function drawKites(eye, dt) {
-  if ((!kite.S[0] && !kite.S[1]) || window.BF?.kites === false) return;
+  if ((!kite.S[0] && !kite.S[1]) || showOff('kites')) return;
   const t = window.BF?.kitesT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE, K = KITE, prev = kite.prev;
   kite.prev = t;
   const jump = prev === null || t < prev || t - prev > 2, night = renderer.E.night > 0.5;
@@ -3663,7 +3666,7 @@ function drawKites(eye, dt) {
 // the rumble rolling across the valley - from the server's clock, so every client sees the same
 const aval = { S: [], prev: null, n: -1, ls: 0, dust: 0, o: {}, at: [0, 0, 0, 0, 0], q: [0, 0, 0, 0, 0], sh: [0, 0, 0] };
 function drawAvalanche(eye, dt) {
-  if (!aval.S.length || window.BF?.avalanche === false) return;
+  if (!aval.S.length || showOff('avalanche')) return;
   const t = window.BF?.avalancheT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE, A = AVALANCHE, prev = aval.prev;
   aval.prev = t;
   const jump = prev === null || t < prev || t - prev > 2, n = Math.floor(t / A.every), t0 = avalancheStart(n), S = siteOf(aval.S, n, map.seed ?? 0);
@@ -3705,7 +3708,7 @@ function drawAvalanche(eye, dt) {
 // a wave goes follows the score (goesOn, kind 7: the side ahead lands more)
 const surf = { S: [null, null], c: {}, tr: {}, fire: 0, wake: [0, 0, 0, 0, 0, 0], args: {} };
 function drawLanding(eye, dt) {
-  if ((!surf.S[0] && !surf.S[1]) || window.BF?.landing === false) return;
+  if ((!surf.S[0] && !surf.S[1]) || showOff('landing')) return;
   const t = window.BF?.landingT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE, L = LANDING;
   for (const S of surf.S) {
     if (!S) continue;
@@ -3770,7 +3773,7 @@ function mlrsMuzzle(S, unit, k, out) {   // (where rocket k leaves unit's pod: i
   return out;
 }
 function drawMlrs(eye, dt) {
-  if ((!rkt.S[0] && !rkt.S[1]) || window.BF?.mlrs === false) return;
+  if ((!rkt.S[0] && !rkt.S[1]) || showOff('mlrs')) return;
   const t = window.BF?.mlrsT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE, prev = rkt.prev, M = MLRS, seed = map.seed ?? 0;
   rkt.prev = t;
   const live = prev !== null && t > prev && t - prev < 2 && !G.benchFreeze;
@@ -3846,7 +3849,7 @@ function writeDump(w, S) {
   for (const a of [-1, 1]) for (const b of [-1, 1]) w.box(IDM, nx + a * 8.5, ny + 1.5, nz + b * 5.5, 0.12, 3, 0.12, [0.25, 0.2, 0.14], MAT.WOOD);
 }
 function drawSupply(eye, dt) {
-  if ((!sup.S[0] && !sup.S[1]) || window.BF?.supply === false) return;
+  if ((!sup.S[0] && !sup.S[1]) || showOff('supply')) return;
   const t = window.BF?.supplyT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE, U = SUPPLY, night = renderer.E.night > 0.5;
   const dusty = map.biome !== 'alpineWinter' && (G.env.wet ?? 0) < 0.4;
   for (const S of sup.S) {
@@ -3902,7 +3905,7 @@ const night = { P: null, next: null, aim: [0, 0, 0], jet: {}, col: [0, 0, 0] };
 const flare = { F: null, list: [], acc: new Map() };
 function drawFlares(eye, dt) {
   const F = flare.F, kN = Math.max(0, Math.min(1, (renderer.E.night - 0.45) / 0.3));
-  if (!F || kN <= 0 || window.BF?.flares === false || G.benchFreeze) return;
+  if (!F || kN <= 0 || showOff('flares') || G.benchFreeze) return;
   const t = window.BF?.flaresT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE;
   for (const f of flaresAt(F, t, flare.list)) {
     const d = Math.hypot(f.x - eye[0], f.y - eye[1], f.z - eye[2]);
@@ -3918,7 +3921,7 @@ function drawFlares(eye, dt) {
 }
 function drawNightWar(eye, dt) {
   const P = night.P, k = Math.max(0, Math.min(1, (renderer.E.night - 0.45) / 0.3));
-  if (!P || k <= 0 || window.BF?.nightwar === false || G.benchFreeze) return;
+  if (!P || k <= 0 || showOff('nightwar') || G.benchFreeze) return;
   const t = window.BF?.nightwarT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE;
   if (!night.next) night.next = P.map((p) => p.guns.map((g, i) => t + 1 + ((p.team * 7 + i * 3) % 5)));
   for (const p of P) {
@@ -3969,7 +3972,7 @@ function downed(team, n) {
 }
 function drawAirWar(eye, dt) {
   const W = air.W;
-  if (!W || window.BF?.airwar === false) return;
+  if (!W || showOff('airwar')) return;
   const t = window.BF?.airwarT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE, prev = air.prev;
   air.prev = t;
   const live = prev !== null && t > prev && t - prev < 2 && !G.benchFreeze;
@@ -4037,7 +4040,7 @@ function drawAirWar(eye, dt) {
 const arty = { A: [null, null], prev: null, recoil: [0, 0, 0, 0], sv: { at: [], land: [], t: [] }, mz: [0, 0, 0, 0, 0, 0] };
 function drawArtillery(eye) {
   const [A0, A1] = arty.A;
-  if ((!A0 && !A1) || window.BF?.artillery === false) return;
+  if ((!A0 && !A1) || showOff('artillery')) return;
   const t = window.BF?.artilleryT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE, prev = arty.prev;
   arty.prev = t;
   const live = prev !== null && t > prev && t - prev < 2 && !G.benchFreeze, seed = map.seed ?? 0;
@@ -4081,7 +4084,7 @@ const navy = { C: null, prev: null, o: [{}, {}, {}, {}], aims: [[0, 0], [0, 0], 
   sv: { at: [], t: [], off: [] }, tq: {}, mz: [0, 0, 0, 0, 0, 0] };
 function drawWarships(eye, dt) {
   const Cs = navy.C;
-  if (!Cs || window.BF?.warships === false) return;
+  if (!Cs || showOff('warships')) return;
   const t = window.BF?.warshipsT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE, prev = navy.prev;
   navy.prev = t;
   const live = prev !== null && t > prev && t - prev < 2 && !G.benchFreeze, seed = map.seed ?? 0, W = WARSHIPS;
@@ -4141,7 +4144,7 @@ function drawWarships(eye, dt) {
 // client sees the same), their burners flaring now and then
 const balloons = { F: [], o: {} };
 function drawBalloons(eye) {
-  if (!balloons.F.length || window.BF?.balloons === false) return;
+  if (!balloons.F.length || showOff('balloons')) return;
   const t = window.BF?.balloonsT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE, o = balloons.o;
   for (const F of balloons.F) {
     if (!balloonAt(F, t, o)) continue;
@@ -4156,7 +4159,7 @@ function drawBalloons(eye) {
 const falls = { Q: null, acc: 0, mid: [0, 0, 0] };
 function drawWaterfall(eye, dt) {
   const Q = falls.Q;
-  if (!Q || window.BF?.waterfall === false) return;
+  if (!Q || showOff('waterfall')) return;
   const P = Q.pts, m = P[P.length >> 1], d = Math.hypot(m[0] - eye[0], m[2] - eye[2]);
   if (d > 1700) return;
   if (writerFor(m[0], m[1], m[2], 60) === dyn) cachedDraw('waterfall', map.hash || 'falls', dyn, (ww) => writeWaterfall(ww, Q), true);
@@ -4176,7 +4179,7 @@ function drawWaterfall(eye, dt) {
 const regatta = { Q: null, o: {} };
 function drawRegatta(eye) {
   const Q = regatta.Q;
-  if (!Q || window.BF?.regatta === false) return;
+  if (!Q || showOff('regatta')) return;
   if (Math.hypot(Q.cx - eye[0], Q.cz - eye[2]) > 2000) return;
   const t = window.BF?.regattaT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE, o = regatta.o;
   const ws = Math.max(2, G.env.windSpeed || 0), wx = Math.cos(G.env.windDir), wz = Math.sin(G.env.windDir);
@@ -4198,7 +4201,7 @@ function drawRegatta(eye) {
 const lift = { L: null };
 function drawChairlift(eye) {
   const L = lift.L;
-  if (!L || window.BF?.chairlift === false) return;
+  if (!L || showOff('chairlift')) return;
   const m = L.pts[L.pts.length >> 1], d = Math.hypot(m.x - eye[0], m.z - eye[2]);
   if (d > 1700) return;
   if (writerFor(m.x, m.y, m.z, L.len / 2 + 20) === dyn) cachedDraw('chairlift', map.hash || 'lift', dyn, (ww) => writeChairliftStill(ww, L), true);
@@ -4210,7 +4213,7 @@ function drawChairlift(eye) {
 const digger = { Q: null, acc: 0, pose: {} };
 function drawExcavator(eye, dt) {
   const Q = digger.Q;
-  if (!Q || window.BF?.excavator === false) return;
+  if (!Q || showOff('excavator')) return;
   const d = Math.hypot(Q.x - eye[0], Q.z - eye[2]);
   if (d > 1800) return;
   const t = window.BF?.excavatorT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE, pose = excavatorPose(t, digger.pose);
@@ -4242,6 +4245,16 @@ function drawOilrig(eye, dt) {
 // Smoke on the horizon (shared/plumes.js): each fire's dark column welling up and leaning off downwind, its glow at the
 // foot. Fed whether it's in view or not (it stands hundreds of metres tall: seen from anywhere), not while benchmarking
 // every showpiece's BF switch (BF.showTest): each draw function returns early when its own is false
+// On a phone or tablet at the low preset, the war past the edge and the moving scenery are left out: they spawn smoke,
+// fire, dust and sounds every frame for specks in the haze on a small screen, and a phone's CPU had no room to spare
+// in a fight (an iPhone 12 mini at 3-22 fps, the showpieces 3-11 ms of each frame). The landmarks stay - and the
+// solid ones always do (dam, power station, refinery, launch site, the wreck, the carriers). BF.<name> = true draws
+// one anyway, false hides it everywhere.
+const PHONE_LOW_OFF = new Set(['gliders', 'plumes', 'regatta', 'balloons', 'artillery', 'airwar', 'nightwar', 'flares', 'convoy', 'warships', 'medevac', 'paradrop', 'landing', 'mlrs', 'supply', 'bombers', 'kites', 'avalanche', 'village', 'clash', 'dogfight', 'seaconvoy', 'excavator', 'chairlift', 'waterfall']);
+function showOff(name) {
+  const v = window.BF?.[name];
+  return v === false || (v !== true && PHONE_LOW_OFF.has(name) && deviceClass() !== 'desktop' && renderer?.qualityName === 'low');
+}
 const SHOWPIECES = ['carrier', 'dam', 'plant', 'refinery', 'rocket', 'wreck', 'turbines', 'telescope', 'freighter', 'airship', 'railway', 'port', 'skijump', 'solar', 'castle', 'gliders', 'plumes', 'oilrig', 'excavator', 'chairlift', 'regatta', 'waterfall', 'balloons', 'artillery', 'airwar', 'nightwar', 'flares', 'convoy', 'warships', 'medevac', 'paradrop', 'landing', 'mlrs', 'supply', 'bombers', 'kites', 'avalanche', 'village', 'clash', 'dogfight', 'seaconvoy'];
 const horizon = { list: [] };
 // The winner's flypast as a round ends: four of its fighters in a diamond, low over the battlefield from beyond its own
@@ -4297,7 +4310,7 @@ function goesOn(kind, team, n, rate = null) {   // (rate: else the side's pressR
   return v;
 }
 function drawPlumes(eye, dt) {
-  if (!horizon.list.length || window.BF?.plumes === false || G.benchFreeze) return;
+  if (!horizon.list.length || showOff('plumes') || G.benchFreeze) return;
   const ws = G.env.windSpeed || 0, wx = Math.cos(G.env.windDir) * ws * 0.7, wz = Math.sin(G.env.windDir) * ws * 0.7;
   for (let i = horizon.list.length - 1; i >= 0; i--) if (horizon.list[i].until && G.time > horizon.list[i].until) horizon.list.splice(i, 1);   // (a downed jet's wreck burnt out)
   for (const p of horizon.list) {
@@ -4322,7 +4335,7 @@ function drawPlumes(eye, dt) {
 // The alpine summer maps' paragliders (shared/paragliders.js): soaring from thermal to thermal on the server's clock
 const gliders = { F: [], o: {} };
 function drawGliders(eye) {
-  if (!gliders.F.length || window.BF?.gliders === false) return;
+  if (!gliders.F.length || showOff('gliders')) return;
   const t = window.BF?.glidersT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE, o = gliders.o;
   for (const F of gliders.F) {
     gliderAt(F, t, o);
@@ -4423,7 +4436,7 @@ function writeVillage(w, Q, lod) {
 }
 function drawVillage(eye, dt) {
   const Q = vil.Q;
-  if (!Q || window.BF?.village === false) return;
+  if (!Q || showOff('village')) return;
   const t = window.BF?.villageT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE, prev = vil.prev, V = VILLAGE;
   vil.prev = t;
   const live = prev !== null && t > prev && t - prev < 2 && !G.benchFreeze;
@@ -4496,7 +4509,7 @@ function clashTank(i, team) {
 }
 function drawClash(eye, dt) {
   const Q = clash.Q;
-  if (!Q || window.BF?.clash === false) return;
+  if (!Q || showOff('clash')) return;
   const A = ARMOUR, t = window.BF?.clashT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE, prev = clash.prev;
   clash.prev = t;
   const live = prev !== null && t > prev && t - prev < 2 && !G.benchFreeze;
@@ -4577,7 +4590,7 @@ const dog = { F: null, n: -1, P: null, K: null, prev: null, o: [{}, {}], fire: [
 const DOG_TRACER = [[12, 5, 1.4], [3, 11, 3.5]];
 function drawDogfight(eye, dt) {
   const F = dog.F;
-  if (!F || window.BF?.dogfight === false) return;
+  if (!F || showOff('dogfight')) return;
   const D = DOGFIGHT, t = window.BF?.dogfightT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE, prev = dog.prev;
   dog.prev = t;
   const live = prev !== null && t > prev && t - prev < 2 && !G.benchFreeze;
@@ -4645,7 +4658,7 @@ const sea = { L: null, n: -1, P: null, prev: null, o: {}, b: {}, wake: [0, 0, 0,
 const SC_HULLS = [[0.2, 0.12, 0.09], [0.12, 0.16, 0.2], [0.22, 0.2, 0.17]];
 function drawSeaConvoy(eye, dt) {
   const L = sea.L;
-  if (!L || window.BF?.seaconvoy === false) return;
+  if (!L || showOff('seaconvoy')) return;
   const S = SEACONVOY, t = window.BF?.seaconvoyT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE, prev = sea.prev;
   sea.prev = t;
   const live = prev !== null && t > prev && t - prev < 2 && !G.benchFreeze;
@@ -5555,6 +5568,186 @@ function boxUnder(x, y, z, nx, ny, nz) {
   const r = map.raycast(x + nx * 0.06, y + ny * 0.06, z + nz * 0.06, -nx, -ny, -nz, 0.25);
   return r.kind === 'box' && r.box && !DECAL_SKIP.has(r.box.kind) ? r.box : null;
 }
+// ---------------- the shot test (BF.shotTest(), or ?shottest in the address: runs once, 6 s after deploying) --------
+// What a burst of someone else's shots costs this device, part by part. In live play on an iPhone and in Safari the
+// frames with shots in them took 100-1000 ms while the page's own work stayed at a few ms: the time went to the
+// browser or the GPU. So the frames here run free (no wait for the GPU, as a benchmark's would: that would hide a
+// stall on a buffer still in use) and the gaps between them are what's timed. Each part alone - the flash's light,
+// the flash's particles, the tracer, the impact's particles, the bullet hole (its decal upload), the sounds - then
+// all of them, then none, twice over; bursts of four shots 7 m in front, every third frame. Sent as telemetry.
+const SHOT_PARTS = ['none', 'all', 'light', 'muzzle', 'tracer', 'impact', 'decal', 'audio'];
+let shotTest = null;
+function shotTestFire(part, n) {
+  const eye = camEye(), yaw = input.yaw, fx_ = -Math.sin(yaw), fz = -Math.cos(yaw), rx = Math.cos(yaw), rz = -Math.sin(yaw);
+  const all = part === 'all', light = fx.light;
+  for (let i = 0; i < n; i++) {
+    const side = (i % 2 ? 1 : -1) * (1.5 + i * 0.4), d = 12 + ((i * 3.7) % 8);
+    const m = [eye[0] + fx_ * 7 + rx * side, eye[1] - 0.1, eye[2] + fz * 7 + rz * side];
+    const tx = eye[0] + fx_ * d + rx * side * 0.5, tz = eye[2] + fz * d + rz * side * 0.5, ty = map.heightAt(tx, tz) + 0.02;
+    let dx = tx - m[0], dy = ty - m[1], dz = tz - m[2]; const L = Math.hypot(dx, dy, dz) || 1; dx /= L; dy /= L; dz /= L;
+    if (all || part === 'muzzle') { if (!all) fx.light = () => {}; try { fx.muzzle(m[0], m[1], m[2], dx, dy, dz, false); } finally { fx.light = light; } }
+    if (part === 'light') fx.light(m[0] + dx * 0.3, m[1] + dy * 0.3, m[2] + dz * 0.3, 7, 1, 0.68, 0.32, 5, 0.06);
+    if (all || part === 'tracer') fx.tracer(m[0], m[1], m[2], tx, ty, tz, 1.1);
+    if (all || part === 'impact') fx.impact(tx, ty, tz, 0, 1, 0, HIT.TERRAIN, null, SURFACE.SOFT);
+    if (all || part === 'decal') addDecal(tx, ty, tz, 0, 1, 0, 0.08, 0, -1);
+    if (all || part === 'audio') { audio.shot(m, 0, false, primaryWith(0, 0).sound); audio.impact([tx, ty, tz], HIT.TERRAIN, SURFACE.SOFT, true); }
+  }
+}
+async function runShotTest({ secs = 2.5, warm = 0.5, every = 3, burst = 4, rounds = 2, rest = 1, progress = null, partial = null } = {}) {
+  if (!G.inGame || !G.alive) throw new Error('deploy first: the shot test fires in front of the soldier');
+  if (G.benchHook || shotTest) throw new Error('a benchmark is already running');
+  // each part runs for a time, not a count of frames (an iPhone draws ~20 a second: by frames it took minutes)
+  const got = Object.fromEntries(SHOT_PARTS.map((p) => [p, []])), total = rounds * SHOT_PARTS.length;
+  shotTest = { part: null };
+  const wait = (s) => new Promise((r) => setTimeout(r, s * 1000));
+  const r1 = (v) => Math.round(v * 10) / 10, sum = (a) => a.reduce((x, y) => x + y, 0);
+  const stat = (a) => { const s = [...a].sort((x, y) => x - y); return { mean: r1(sum(s) / (s.length || 1)), p95: r1(s[Math.floor(s.length * 0.95)] || 0), max: r1(s[s.length - 1] || 0), over50: s.filter((v) => v > 50).length, n: s.length }; };
+  const summary = (done) => {
+    const parts = Object.fromEntries(SHOT_PARTS.map((p) => [p, stat(got[p])])), base = parts.none.mean;
+    for (const p of SHOT_PARTS) parts[p].extra = r1(parts[p].mean - base);
+    return { size: `${renderer.w}x${renderer.h}`, preset: renderer.qualityName, relief: renderer.relief || 0, burst, every, secs, done, parts };
+  };
+  let step = 0;
+  try {
+    for (let round = 0; round < rounds; round++) {
+      const order = round % 2 ? [...SHOT_PARTS].reverse() : SHOT_PARTS;
+      for (const part of order) {
+        shotTest.part = part; progress?.(++step, total, part);
+        let last = 0, k = 0;
+        const t0 = performance.now();
+        await new Promise((res) => {
+          G.benchHook = () => {
+            const t = performance.now(), el = (t - t0) / 1000;
+            if (el > warm && last) got[part].push(t - last);
+            last = t;
+            if (part !== 'none' && k++ % every === 0) shotTestFire(part, burst);
+            if (el >= warm + secs) { G.benchHook = null; res(); }
+          };
+        });
+        await wait(rest);   // (the particles and the flash die down before the next part)
+      }
+      if (round < rounds - 1) partial?.(summary(`${round + 1}/${rounds}`));
+    }
+  } finally { G.benchHook = null; shotTest = null; }
+  return summary('all');
+}
+// the shot test's own box on screen (the game's notices come and go with the fight's)
+function shotTestBox(text) {
+  let el = document.getElementById('shotTestBox');
+  if (!el) {
+    el = document.createElement('div'); el.id = 'shotTestBox';
+    el.style.cssText = 'position:fixed;left:50%;top:18%;transform:translateX(-50%);z-index:9999;padding:10px 16px;background:rgba(8,10,9,.82);color:#f2c14e;font:600 13px/1.4 system-ui,sans-serif;letter-spacing:.08em;text-align:center;border:1px solid rgba(242,193,78,.5);pointer-events:none;max-width:86vw';
+    document.body.appendChild(el);
+  }
+  el.textContent = text; el.hidden = !text;
+}
+if (new URLSearchParams(location.search).has('shottest')) {
+  const t = setInterval(() => {
+    if (!G.inGame || !G.alive || G.benchHook || G.time - (G.spawnedAt ?? G.time) < 6) return;
+    clearInterval(t);
+    shotTestBox('SHOT TEST: STAND STILL ABOUT A MINUTE');
+    const send = (r) => telemetry?.bench({ source: 'shottest', kind: 'shots', result: r });
+    runShotTest({ progress: (i, n, part) => shotTestBox(`SHOT TEST ${i}/${n} · ${part} · STAND STILL`), partial: send }).then((r) => {
+      send(r);
+      const worst = Object.entries(r.parts).filter(([p]) => p !== 'none').sort((a, b) => b[1].extra - a[1].extra).slice(0, 3).map(([p, v]) => `${p} +${v.extra} ms`).join(' · ');
+      shotTestBox(`SHOT TEST DONE · ${worst}`);
+      setTimeout(() => shotTestBox(''), 15000);
+      console.log('shot test', r);
+    }).catch((e) => { shotTestBox(`SHOT TEST FAILED: ${e.message}`); console.warn('shot test', e); });
+  }, 1000);
+}
+// ---------------- the pass test (BF.passTestHere(), or ?passtest in the address: once, 6 s after deploying) ----------
+// What each render pass costs at the view in front of the soldier, at the render size and quality the governor has
+// chosen here - what the full Benchmark's 1920x1080 views take an iPhone ten minutes or more to say. The battle held
+// still (G.benchFreeze), each frame drawn four times back to back and waited for once (a phone's GPU clocks down
+// between frames waited for one by one), the passes switched off in turn (measureHere's round-robin). Sent as
+// telemetry (kind 'passes'); the box on screen shows the dearest.
+const PASS_TEST = [...BENCH_PASSES.filter((p) => p !== 'composite2'), 'viewmodel', 'grassNear', 'lights', 'terrainShade', 'staticShade'];
+async function runPassTest({ frames = 8, warm = 6, repeat = 4 } = {}) {
+  if (!G.inGame || !G.alive) throw new Error('deploy first: the pass test times the view in front of the soldier');
+  if (G.benchHook || shotTest) throw new Error('a benchmark is already running');
+  const c = renderer.cam, saved = window.BF.camOverride, frozeWas = G.benchFreeze;
+  window.BF.camOverride = c && { pos: [...c.pos], yaw: c.yaw, pitch: c.pitch };
+  renderer.benchSync = true; renderer.benchRepeat = repeat; renderer.skip = {}; G.benchFreeze = true;
+  try {
+    const row = (await measureHere({ G, renderer, setEnv: () => {} }, { here: null }, PASS_TEST, frames, warm)).here;
+    return { ...row, preset: renderer.qualityName, relief: renderer.relief || 0, step: renderer.stepPreset ?? null, repeat, view: { x: Math.round(c.pos[0]), y: Math.round(c.pos[1]), z: Math.round(c.pos[2]) } };
+  } finally {
+    G.benchHook = null; renderer.skip = {}; renderer.benchSync = false; renderer.benchRepeat = 1; G.benchFreeze = frozeWas; window.BF.camOverride = saved;
+  }
+}
+if (new URLSearchParams(location.search).has('passtest')) {
+  const t = setInterval(() => {
+    if (!G.inGame || !G.alive || G.benchHook || shotTest || G.time - (G.spawnedAt ?? G.time) < 6) return;
+    clearInterval(t);
+    shotTestBox('PASS TEST: STAND STILL ABOUT 40 S');
+    runPassTest().then((r) => {
+      telemetry?.bench({ source: 'passtest', kind: 'passes', result: r });
+      const top = Object.entries(r.cost).filter(([p]) => !p.endsWith('Shade')).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([p, v]) => `${p} ${v}`).join(' · ');
+      shotTestBox(`PASS TEST DONE · frame ${r.frame} ms · ${top}`);
+      setTimeout(() => shotTestBox(''), 20000);
+      console.log('pass test', r);
+    }).catch((e) => { shotTestBox(`PASS TEST FAILED: ${e.message}`); console.warn('pass test', e); });
+  }, 1000);
+}
+// ---------------- the frame test (BF.frameTest(), or ?frametest in the address: once, 6 s after deploying) ---------
+// Where a phone's frame goes outside the game's code and the 3D drawing: the pass test had an iPhone's GPU drawing a
+// whole frame in ~12 ms and the page's own work ~4 ms, yet in play its frames came 33-66 ms apart. Free-running frames
+// (none waited for) are timed with the full-screen marker canvas (#overlay) not drawn and hidden, the minimap hidden,
+// the whole HUD hidden, the 3D drawing all but switched off (the benchmark's floor), and the floor without the HUD -
+// each 3 s, twice over. Sent as telemetry (kind 'frames').
+const FRAME_TEST = ['normal', 'noOverlay', 'noMinimap', 'noHud', 'floor', 'floorNoHud'];
+async function runFrameTest({ secs = 3, warm = 0.6, rounds = 2, rest = 0.4, progress = null } = {}) {
+  if (!G.inGame || !G.alive) throw new Error('deploy first');
+  if (G.benchHook || shotTest) throw new Error('a benchmark is already running');
+  const got = Object.fromEntries(FRAME_TEST.map((p) => [p, []])), total = rounds * FRAME_TEST.length;
+  const ov = hud.el.overlay, mini = hud.el.mini, hudEl = document.getElementById('hud'), drawOverlay = hud.drawOverlay;
+  const set = (c) => {
+    const noOv = c === 'noOverlay' || c === 'noHud' || c === 'floorNoHud', noHud = c === 'noHud' || c === 'floorNoHud';
+    hud.drawOverlay = noOv ? () => {} : drawOverlay;
+    if (noOv) { const x = hud.overlayCtx; x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, ov.width, ov.height); }
+    ov.style.visibility = noOv ? 'hidden' : '';
+    mini.style.visibility = c === 'noMinimap' || noHud ? 'hidden' : '';
+    hudEl.style.visibility = noHud ? 'hidden' : '';
+    renderer.skip = c === 'floor' || c === 'floorNoHud' ? { ...FLOOR_CONFIGS.all } : {};
+  };
+  shotTest = { part: null, free: true };
+  const wait = (s) => new Promise((r) => setTimeout(r, s * 1000));
+  let step = 0;
+  try {
+    for (let round = 0; round < rounds; round++) {
+      for (const c of round % 2 ? [...FRAME_TEST].reverse() : FRAME_TEST) {
+        progress?.(++step, total, c); set(c);
+        let last = 0; const t0 = performance.now();
+        await new Promise((res) => {
+          G.benchHook = () => {
+            const t = performance.now(), el = (t - t0) / 1000;
+            if (el > warm && last) got[c].push(t - last);
+            last = t;
+            if (el >= warm + secs) { G.benchHook = null; res(); }
+          };
+        });
+        await wait(rest);
+      }
+    }
+  } finally { G.benchHook = null; shotTest = null; set('normal'); }
+  const r1 = (v) => Math.round(v * 10) / 10;
+  const stat = (a) => { const s = [...a].sort((x, y) => x - y); return { mean: r1(s.reduce((x, y) => x + y, 0) / (s.length || 1)), p50: r1(s[s.length >> 1] || 0), p95: r1(s[Math.floor(s.length * 0.95)] || 0), over50: s.filter((v) => v > 50).length, n: s.length }; };
+  return { size: `${renderer.w}x${renderer.h}`, canvas: `${renderer.gl.canvas.width}x${renderer.gl.canvas.height}`, css: [innerWidth, innerHeight], dpr: devicePixelRatio, preset: renderer.qualityName, relief: renderer.relief || 0, pace: gov?.state?.fps ?? null, parts: Object.fromEntries(FRAME_TEST.map((c) => [c, stat(got[c])])) };
+}
+if (new URLSearchParams(location.search).has('frametest')) {
+  const t = setInterval(() => {
+    if (!G.inGame || !G.alive || G.benchHook || shotTest || G.time - (G.spawnedAt ?? G.time) < 6) return;
+    clearInterval(t);
+    shotTestBox('FRAME TEST: STAND STILL ABOUT 45 S');
+    runFrameTest({ progress: (i, n, c) => shotTestBox(`FRAME TEST ${i}/${n} · ${c} · STAND STILL`) }).then((r) => {
+      telemetry?.bench({ source: 'frametest', kind: 'frames', result: r });
+      shotTestBox(`FRAME TEST DONE · ${Object.entries(r.parts).map(([c, v]) => `${c} ${v.mean}`).join(' · ')}`);
+      setTimeout(() => shotTestBox(''), 20000);
+      console.log('frame test', r);
+    }).catch((e) => { shotTestBox(`FRAME TEST FAILED: ${e.message}`); console.warn('frame test', e); });
+  }, 1000);
+}
 function addHitDecal(x, y, z, nx, ny, nz) {
   const b = boxUnder(x, y, z, nx, ny, nz);
   if (b) addDecal(x, y, z, nx, ny, nz, 0.07 + Math.random() * 0.03, 0, b.id);
@@ -5861,7 +6054,7 @@ function frameBody(now) {
   if (renderer && !gov) startGovernor();
   gov?.tick(now);
   // frame pacing: the governor skips refreshes to hold its frame rate (an even divisor of the refresh)
-  if (gov && !gov.shouldDraw(now)) return;
+  if (gov && !shotTest?.free && !gov.shouldDraw(now)) return;   // (the frame test lets frames run as fast as they come)
   // a benchmark freezes the battle (G.benchFreeze, bench.js): snapshots and world events are held, the timeline stays
   // where it was and the world steps a hair's breadth, so every frame of every configuration draws the same scene
   // (soldiers, smoke and shots don't walk in and out of view between configurations); let go, held shots are dropped
@@ -6491,6 +6684,7 @@ function frameBody(now) {
 
   pm('v.rest');
   fx.density = renderer.q.smokeK ?? 1; fx.budget = Math.round(fx.max * cpu.c.budget);
+  fx.keepMax = deviceClass() === 'desktop' ? 0 : Math.max(330, Math.round(450 * cpu.c.budget));   // (a phone's kept particles: room for ~6 smoke screens at once - smoke hides soldiers from a phone's player as from anyone's)
   fx.update(dt, renderer.E.wind);
   pm('v.particles');
   // falling building blocks that hit the ground
@@ -7150,6 +7344,14 @@ function writeRider(p, yaw, pitch) {
 }
 
 const tmpM = mat4.create();
+// everything writeVehicle reads that changes from frame to frame, to the millimetre / milliradian (cachedDraw's key)
+const r3 = (x) => Math.round((x || 0) * 1000);
+function vehicleKey(v) {
+  const S = v.susp, d = v.doorAims;
+  return `${v.type},${v.make ?? v.team},${v.team},${v.lod},${v.far ? 1 : 0},${r3(v.x)},${r3(v.y)},${r3(v.z)},${r3(v.yaw)},${r3(v.pitch)},${r3(v.roll)},${r3(v.bob)},${S ? `${r3(S.h)},${r3(S.p)},${r3(S.r)}` : '-'},`
+    + `${r3(v.turret)},${r3(v.gun)},${r3(v.wheel)},${r3(v.wheelRear)},${r3(v.steer)},${r3(v.rotor)},${v.lights ? 1 : 0},${r3(v.mgYaw)},${r3(v.mgPitch)},${r3(v.recoil)},${r3(v.stab)},${r3(v.radar)},${v.hasRocket ? 1 : 0},`
+    + `${d ? d.map((a) => (a ? `${r3(a.yaw)}:${r3(a.pitch)}` : '-')).join('/') : '-'}`;
+}
 function writeVehicles(dt, night, lights, occupiedVehicle) {
   const skidBest = { k: 0, pos: null, level: 0 };
   const draw = !renderer.skip?.vehicles;   // BF.bench: measure vehicle geometry and its shadows separately from its lights and effects
@@ -7190,7 +7392,10 @@ function writeVehicles(dt, night, lights, occupiedVehicle) {
     rv.lights = night > 0.4 && (rv.occ & 1);
     { const d = Math.hypot(rv.x - eye[0], rv.y - eye[1], rv.z - eye[2]); rv.lod = vehLod(d); rv.far = rv.lod >= 2; }
     const vw = draw && writerFor(rv.x, rv.y + 1.5, rv.z, isHeli(rv.type) ? (rv.type === VT.TRANSPORT ? 9.5 : 8) : 4.5);
-    if (vw) writeVehicle(vw, rv);
+    // an empty vehicle standing still, past full detail (the aerials' pennants are only gathered there), is the same
+    // instances frame after frame: kept and copied while nothing that draws it changes (vehicleKey). On an iPhone the
+    // vehicles were ~9% of the page's JavaScript, nearly all the dozens parked at the depots.
+    if (vw) { if (!keep && rv.alive && !rv.occ && rv.lod > 0 && window.BF?.vehCache !== false) cachedDraw(`veh${rv.id}${vw === dyn ? '' : 's'}`, vehicleKey(rv), vw, (w) => writeVehicle(w, rv)); else writeVehicle(vw, rv); }
     pm('vehicles.draw');
     const dist = Math.hypot(rv.x - eye[0], rv.z - eye[2]);
     if (!rv.alive && rv.plumeOnLanding) {   // a downed helicopter: fire and smoke trail while it falls, then a plume where it lands
@@ -7819,14 +8024,23 @@ function gpuPolicy() {
   // Bloom levels already have targets. Upgrades that change MSAA or shadow size still need a safe moment.
   P.alloc = P.steps.map((st, i) => {
     const a = look(st), b = P.steps[i + 1] && look(P.steps[i + 1]);
-    return !!b && (Math.min(a.msaa, renderer.maxSamples) !== Math.min(b.msaa, renderer.maxSamples) || a.shadow !== b.shadow);
+    return !!b && (Math.min(a.msaa, renderer.maxSamples) !== Math.min(b.msaa, renderer.maxSamples) || a.shadow !== b.shadow || (fitTargets() && st[0] > P.steps[i + 1][0]));   // (a phone's targets grow with the size: targetScale)
   });
   return P;
 }
+// The render targets' and the canvas's size. On a desktop, the top step's: a resolution step only moves the viewport
+// and allocates nothing. On a phone or tablet, the step in use's: their GPUs are tiled, and loading and storing whole
+// targets each pass, and Safari presenting the whole canvas each frame, cost them as much as the pixels drawn - an
+// iPhone settled at 678x313 had targets and a canvas of 1624x750, and its frames took 24 ms with nothing drawn and
+// 43-47 ms in play while the scene itself took 12. A step down keeps the bigger targets until a safe moment (dead,
+// a menu, the map: fitTargets below), and a step up to a bigger size counts as one that allocates (gpuPolicy's
+// alloc), so the governor climbs into it only at a safe moment.
+const fitTargets = () => deviceClass() !== 'desktop' && new URLSearchParams(location.search).get('fit') !== '0';
+function targetScale(P) { return fitTargets() ? (renderer.absScale ?? P.steps[P.start ?? 0][0]) : Math.max(...P.steps.map((st) => st[0])); }
 function startGovernor() {
   qualityGpuName = gpuName(renderer.gl);
   const policy = gpuPolicy(), device = deviceClass();
-  renderer.maxScale = Math.max(...policy.steps.map((st) => st[0]));   // (the targets' size: the top step's)
+  renderer.maxScale = targetScale(policy);   // (the targets' size: the top step's, a phone's the step in use's)
   gov = new QualityGovernor({
     device, policy, cpuLevels: 5, maxFps: 60, fractionalCap: device === 'desktop',
     safe: () => !G.alive || !hud.el.deploy.hidden || G.mapOpen || G.menuOpen,
@@ -7842,6 +8056,7 @@ function startGovernor() {
     apply: ({ gpu: [scale, preset, relief, terrainLite], cpu: level }) => {
       if (renderer.benchSync) return;   // (a benchmark owns the renderer; its done() hands back)
       renderer.absScale = scale;
+      if (fitTargets() && !(renderer.maxScale >= scale)) renderer.maxScale = scale;   // (growing: a step up, at a safe moment; shrinking waits for one)
       renderer.setStep(preset, relief, terrainLite);
       cpu.set(level);
     },
@@ -7851,7 +8066,9 @@ function startGovernor() {
 // governor adapts it too, so a slow title steps down rather than sitting at its first step)
 function adaptResolution(dt, workMs) {
   frameTimes.push(dt); if (frameTimes.length > 45) frameTimes.shift();
-  gov?.frame(dt * 1000, workMs, { hold: !hud.el.deploy.hidden || G.mapOpen || G.menuOpen || document.hidden || !!renderer.benchSync });
+  gov?.frame(dt * 1000, workMs, { hold: !hud.el.deploy.hidden || G.mapOpen || G.menuOpen || document.hidden || !!renderer.benchSync || !!shotTest });
+  // a phone's targets fitted to a step down, once it's safe to allocate (targetScale)
+  if (gov && fitTargets() && !renderer.benchSync && !shotTest && renderer.absScale != null && renderer.maxScale > renderer.absScale * 1.001 && (!G.alive || !hud.el.deploy.hidden || G.mapOpen || G.menuOpen)) { renderer.maxScale = renderer.absScale; renderer.resize(); }
 }
 // what Auto chose, for the settings panel: "60 fps · 1412×653 · limited by the GPU"
 function autoSummary() {
@@ -8940,7 +9157,7 @@ function benchStepsHere(opts = {}) {
   return runStepBench({ G, map, renderer, steps, ...opts,
     // fit: the targets allocated at this step's own size (maxScale its scale), not the top step's
     apply: ([scale, preset, relief, terrainLite], fit = false) => { renderer.maxScale = fit ? scale : Math.max(...steps.map((x) => x[0])); renderer.absScale = scale; renderer.setStep(preset, relief, terrainLite); renderer.resize(); },
-    done: () => { if (gov) renderer.maxScale = Math.max(...gpuPolicy().steps.map((st) => st[0])); gov?.apply(gov.state); renderer.resize(); },   // (the targets' size as the governor has it)
+    done: () => { if (gov) renderer.maxScale = targetScale(gpuPolicy()); gov?.apply(gov.state); renderer.resize(); },   // (the targets' size as the governor has it)
   }, opts);
 }
 const benchContext = () => ({ where: G.inGame ? 'game' : 'title', level: map?.level ?? null, quality: autoSummary(), size: renderer ? `${renderer.w}x${renderer.h}` : null, preset: renderer?.qualityName, cpuLevel: cpu.level });
@@ -9012,7 +9229,7 @@ async function runBenchSuite(kind = 'quick') {
     $('#benchClose').textContent = 'Close';
   } finally {
     G.benching = false; G.benchFreeze = false; benchAbort = null;
-    if (result.useless && gov) { const P = gpuPolicy(); renderer.maxScale = Math.max(...P.steps.map((st) => st[0])); gov.setPolicy(P); }   // (Auto's list without them, from now on)
+    if (result.useless && gov) { const P = gpuPolicy(); renderer.maxScale = targetScale(P); gov.setPolicy(P); }   // (Auto's list without them, from now on)
     $('#benchClose').onclick = () => { box.hidden = true; $('#menu').hidden = hidden.menu || G.inGame; $('#pause').hidden = hidden.pause; };
   }
 }
@@ -9122,6 +9339,14 @@ window.BF = { get governor() { return gov; }, rigs: charRigs, killcam: { ring: k
   lightTest(opts) { return runLightTest({ G, renderer }, opts).then((r) => { telemetry?.bench({ source: 'console', kind: 'lights', result: r }); return r; }); },
   // BF.passTest(['particles', ...]): what those passes cost at this view as it is now (dev: the frame with each one off,
   // renderer.skip, timed to a readback as the benchmark does)
+  // BF.passTestHere(opts): every render pass's cost at the view in front of the soldier, as the governor has it (runPassTest; sent as telemetry)
+  passTestHere(opts) { return runPassTest(opts).then((r) => { telemetry?.bench({ source: 'console', kind: 'passes', result: r }); return r; }); },
+  // BF.vehicleKeys(): each vehicle's cache key now (vehicleKey: what draws it; dev, to see what changes frame to frame)
+  vehicleKeys() { return [...G.vehicles.values()].map((v) => ({ id: v.id, occ: v.occ, lod: v.lod, key: vehicleKey(v) })); },
+  // BF.frameTest(opts): free-running frames with the HUD's layers and the 3D drawing taken away in turn (runFrameTest; sent as telemetry)
+  frameTest(opts) { return runFrameTest(opts).then((r) => { telemetry?.bench({ source: 'console', kind: 'frames', result: r }); return r; }); },
+  // BF.shotTest(opts): what a burst of others' shots costs here, part by part (runShotTest; sent as telemetry)
+  shotTest(opts) { return runShotTest(opts).then((r) => { telemetry?.bench({ source: 'console', kind: 'shots', result: r }); return r; }); },
   async passTest(passes = ['particles'], frames = 20) {
     const c = renderer.cam, saved = window.BF.camOverride;
     window.BF.camOverride = window.BF.camOverride || (c && { pos: [...c.pos], yaw: c.yaw, pitch: c.pitch });
