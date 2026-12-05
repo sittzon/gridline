@@ -2,7 +2,7 @@
 // (tools/web-commander/, served by server/admin-web.js): the viewer's state and how the server's messages fill it,
 // the map's colours per biome, and the admin commands typed at it (parsed, completed, explained). Runs in Node and in
 // the browser alike: it imports only shared/.
-import { liveMap, WATER_LEVEL, ROAD_HALF } from '../shared/map.js';
+import { liveMap, WATER_LEVEL, ROAD_HALF, RAIL } from '../shared/map.js';
 import { decodeMap } from '../shared/mapfile.js';
 import { toWorldX, toWorldZ } from '../shared/frames.js';
 import { C, S, JOIN, HELLO_FLAG, Writer, writeJoin, readMatch, readSelf, readEnv, readWelcome, readRosterEntry, readMapOffer } from '../shared/protocol.js';
@@ -111,8 +111,8 @@ export function phaseText(st) {
   if (st.phase === 2) return st.phaseTimer > 0 ? `match lobby · starting in ${Math.ceil(st.phaseTimer)} s` : 'match lobby · waiting for its commander to start';
   return `round over · ${st.winner === 0 || st.winner === 1 ? TEAM_NAMES[st.winner] : 'draw'} · next${st.nextLevel != null ? ` ${levelLabel(st.nextLevel)}` : ''} in ${Math.ceil(st.phaseTimer)} s`;
 }
-export const VEHICLE_LETTERS = 'TJHCBAFUGM';   // (tank, jeep, helicopter, cable car, boat, APC, flak AA, UH transport, gun nest, missile)
-export const VEHICLE_NAMES = ['tank', 'jeep', 'helicopter', 'cable car', 'boat', 'IFV', 'AA gun', 'transport', 'HMG nest', 'TOW'];
+export const VEHICLE_LETTERS = 'TJHCBAFUGMLW';   // (tank, jeep, helicopter, cable car, boat, APC, flak AA, UH transport, gun nest, missile, the armoured train's locomotive and wagons)
+export const VEHICLE_NAMES = ['tank', 'jeep', 'helicopter', 'cable car', 'boat', 'IFV', 'AA gun', 'transport', 'HMG nest', 'TOW', 'armoured locomotive', 'armoured wagon'];
 
 // ---------------- the map's colours ----------------
 export const mix = (a, b, t) => [a[0] + (b[0] - a[0]) * t | 0, a[1] + (b[1] - a[1]) * t | 0, a[2] + (b[2] - a[2]) * t | 0];
@@ -168,6 +168,14 @@ export function buildBackground(map, N, trees = true) {
   for (const L of map.cableLines || []) for (let s = 1; s < L.pts.length; s++) {   // the alpine cable cars' lines, dotted
     const [ax, , az] = L.pts[s - 1], [bx, , bz] = L.pts[s], n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / k));
     for (let q = 0; q <= n; q += 2) put(ax + (bx - ax) * q / n, az + (bz - az) * q / n, [214, 150, 40]);
+  }
+  for (const rw of map.railways || []) {   // the railway along the front (shared/map.js RAIL): its cut pieces left out
+    const P = Math.round(RAIL.piece / RAIL.step);
+    for (let s = 1; s < rw.pts.length; s++) {
+      if (!map.alive[rw.pieces[Math.floor((s - 1) / P)]]) continue;
+      const [ax, , az] = rw.pts[s - 1], [bx, , bz] = rw.pts[s], n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / (k * 0.5)));
+      for (let q = 0; q <= n; q++) put(ax + (bx - ax) * q / n, az + (bz - az) * q / n, [58, 50, 44]);
+    }
   }
   for (const b of map.buildings) {   // (a turned house: its footprint stepped through in its own frame, shared/frames.js)
     const f = b.fr === undefined ? null : map.frames[b.fr];

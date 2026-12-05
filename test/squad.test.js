@@ -103,3 +103,18 @@ test('a bot medic answers a squadmate calling for a medic', () => {
   assert.equal(m.bot.job?.kind, 'reach');
   assert.equal(m.bot.job.q, q);
 });
+
+test('a shell that wrecks two spawn beacons as it bursts leaves the projectiles in order (each handled once)', () => {
+  const { game } = trio();
+  const at = { x: 0, z: 0 }, y = game.map.heightAt(at.x, at.z);
+  const beacon = (team, squad, dx) => ({ id: 900 + dx, type: PROJ.BEACON, owner: 250, team, squad, veh: -1, born: game.tick, x: at.x + dx, y, z: at.z, vx: 0, vy: 0, vz: 0, life: 99, g: 0, rest: true, hp: 1 });
+  let bursts = 0;
+  const explode = game.explode.bind(game);
+  game.explode = (...a) => { bursts++; return explode(...a); };
+  const W = { boom: BOOM.ROCKET, radius: 6, dmg: 0, blockDmg: 0, blockRadius: 0, kw: KW.LAUNCHER, crater: null, vehDmg: 0 };
+  game.projectiles.push(beacon(1, 6, 1), beacon(1, 7, -1),
+    { id: 950, type: PROJ.ROCKET, owner: 250, team: 0, veh: -1, born: game.tick, x: at.x, y: y + 0.4, z: at.z, vx: 0, vy: -40, vz: 0, life: 0.001, g: 0, def: W });
+  assert.doesNotThrow(() => game.updateProjectiles());
+  assert.equal(bursts, 1, 'the shell bursts once');
+  assert.ok(!game.projectiles.some((p) => p.id === 950 || p.type === PROJ.BEACON && p.team === 1), 'the shell and both beacons gone');
+});

@@ -1406,12 +1406,14 @@ export class Audio extends AudioCore {
     e.out.gain.setTargetAtTime(2.2 * k, t, 0.8);
   }
   // the freight train on the viaduct past the skirt (main.js drawRailway): wheels drumming on the rail joints, the diesel's
-  // low thrum, its top taken off by the distance. Called every frame the train's near, pruned with the engines
-  train(pos, dist, frame) {
+  // low thrum, its top taken off by the distance. Called every frame the train's near, pruned with the engines.
+  // key: a voice of its own (the armoured train's locomotive: 'atrain' + its id); run: { speed m/s, brake 0..1 } - the
+  // joints' beat and the diesel following the speed, a squeal of brakes as it comes to a stop
+  train(pos, dist, frame, key = 'train', run = null) {
     if (!this._live() || !this.brown) return;
     const ctx = this.ctx, t = ctx.currentTime;
     this.planes ||= new Map();
-    let e = this.planes.get('train');
+    let e = this.planes.get(key);
     if (!e) {
       const { out, pan } = this._voiceOut(60);
       const air = ctx.createBiquadFilter(); air.type = 'lowpass'; air.frequency.value = 2500; air.connect(out);
@@ -1424,8 +1426,18 @@ export class Audio extends AudioCore {
       const eng = ctx.createOscillator(); eng.type = 'sawtooth'; eng.frequency.value = 46;
       const engF = ctx.createBiquadFilter(); engF.type = 'lowpass'; engF.frequency.value = 160;
       const engG = ctx.createGain(); engG.gain.value = 0.18; eng.connect(engF).connect(engG).connect(air); eng.start();
-      e = { out, pan, air, sources: [this._loop(this.brown, lowF), this._loop(this.noise, clackF), lfo, eng] };
-      this.planes.set('train', e);
+      const sqF = ctx.createBiquadFilter(); sqF.type = 'bandpass'; sqF.frequency.value = 3100; sqF.Q.value = 14;   // (brakes on the wheels)
+      const sqG = ctx.createGain(); sqG.gain.value = 0; sqF.connect(sqG).connect(air);
+      e = { out, pan, air, lfo, lfoG, eng, engG, clackG, sqG, sources: [this._loop(this.brown, lowF), this._loop(this.noise, clackF), this._loop(this.noise, sqF), lfo, eng] };
+      this.planes.set(key, e);
+    }
+    if (run) {   // (the armoured train's: under way or standing)
+      const k = Math.min(1, run.speed / 7);
+      e.lfo.frequency.setTargetAtTime(Math.max(0.3, run.speed / 4.5), t, 0.3);
+      e.lfoG.gain.setTargetAtTime(0.25 * k, t, 0.3);
+      e.eng.frequency.setTargetAtTime(38 + 16 * k, t, 0.6);
+      e.engG.gain.setTargetAtTime(0.14 + 0.12 * k, t, 0.5);
+      e.sqG.gain.setTargetAtTime(2 * (run.brake || 0), t, 0.15);   // (a narrow band of noise: it needs the gain to be heard)
     }
     e.frame = frame;
     const pan = e.pan;

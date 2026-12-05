@@ -209,7 +209,7 @@ function sidebar(w, maxRows) {
   if (st.roundsToWin) add(fg(TEXT) + 'series ' + fg(NORTH) + st.series[0] + fg(DIM) + ' – ' + fg(SOUTH) + st.series[1] + fg(DIM) + ` · first to ${st.roundsToWin}`);
   add(fg(st.stats?.match?.paused ? YELLOW : TEXT) + phaseText(st));
   if (ss?.nextLevel != null && ss.nextLevel !== st.map.level) add(fg(DIM) + `next map ${levelLabel(ss.nextLevel)}`);
-  add(st.map.flags.map((f, i) => { const s = st.flags[i] || { owner: -1, cap: 0 }; return fg(s.owner < 0 ? NEUTRAL : TEAM[s.owner]) + '\x1b[1m' + (f.name || 'ABCDE'[i]) + '\x1b[22m' + (Math.abs(s.cap) > 0.02 && Math.abs(s.cap) < 0.98 ? fg(DIM) + `${Math.round(Math.abs(s.cap) * 100)}%` : ''); }).join(fg(DIM) + ' · '));
+  add([...st.map.flags.map((f, i) => [f.name || 'ABCDE'[i], st.flags[i]]), ...(st.holds || []).map((h) => ['TRAIN', h])].map(([name, s = { owner: -1, cap: 0 }]) => fg(s.owner < 0 ? NEUTRAL : TEAM[s.owner]) + '\x1b[1m' + name + '\x1b[22m' + (Math.abs(s.cap) > 0.02 && Math.abs(s.cap) < 0.98 ? fg(DIM) + `${Math.round(Math.abs(s.cap) * 100)}%` : '')).join(fg(DIM) + ' · '));   // (the armoured train's hold after the flags)
   const sky = skyWord(e.rain, e.cloud, st.map.biome).toLowerCase();   // (named for the biome: snow, sand)
   add(fg(TEXT) + `${String(Math.floor(e.time)).padStart(2, '0')}:${String(Math.floor((e.time % 1) * 60)).padStart(2, '0')} · ${sky} · wind ${Math.round(e.windSpeed)} m/s`);
   const A = ss?.env;

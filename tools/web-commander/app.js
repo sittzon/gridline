@@ -216,6 +216,7 @@ function renderSide() {
       const fs = st.flags[i] || { owner: -1, cap: 0 };
       F.append(h('span', 'flag ' + (fs.owner < 0 ? '' : TEAMCLS[fs.owner]), [f.name || 'ABCDEF'[i], Math.abs(fs.cap) > 0.02 && Math.abs(fs.cap) < 0.98 ? h('small', null, ` ${Math.round(Math.abs(fs.cap) * 100)}%`) : '', f.title ? h('small', null, ` ${f.title}`) : '']));
     });
+    (st.holds || []).forEach((fs) => F.append(h('span', 'flag ' + (fs.owner < 0 ? '' : TEAMCLS[fs.owner]), ['TRAIN', Math.abs(fs.cap) > 0.02 && Math.abs(fs.cap) < 0.98 ? h('small', null, ` ${Math.round(Math.abs(fs.cap) * 100)}%`) : '', h('small', null, ' armoured train')])));   // (its hold, as a flag's)
     B.append(F);
     B.append(line(`${hhmm(e.time)} · ${skyWord(e.rain, e.cloud, map.biome).toLowerCase()} · wind ${Math.round(e.windSpeed)} m/s`));
   }

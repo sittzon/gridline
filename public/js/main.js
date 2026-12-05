@@ -1795,44 +1795,68 @@ function drawTrainCar(rv, eye, night, lights, keep, w) {
   if (d > 1400 || !w) return;
   const wagon = rv.type === VT.TRAIN_CAR, far = d > 300;
   mat4.compose(trM, rv.x, rv.y, rv.z, rv.yaw, rv.pitch || 0, 0, 1, 1, 1);
-  for (const bz of [-4.2, 4.2]) {   // the bogies and their wheels
-    w.box(trM, 0, 0.5, bz, 2.3, 0.6, 2.9, TR_DARK, MAT.METAL);
-    if (!far) for (const ax of [-0.85, 0.85]) for (const sd of [-0.75, 0.75]) w.box(trM, sd, 0.42, bz + ax, 0.14, 0.84, 0.84, TR_STEEL, MAT.METAL);
+  if (MESH.at_wagon !== undefined) {   // the models (build_armoured_train): the car, then a wagon's guns laid where they're aimed
+    const lod = structLod(rv.x, rv.z, eye, structK()), k = wagon ? 'at_wagon' : 'at_loco';
+    w.box(trM, 0, 0, 0, 1, 1, 1, TR_ARMOUR, MAT.PAINT, sm(k, lod), 0, 0, 0.45);
+    w.box(trM, 0, 0, 0, 1, 1, 1, TR_DARK, MAT.METAL, sm(k + '_dark', lod));
+    if (wagon) {
+      w.box(trM, 0, 0, 0, 1, 1, 1, [0.25, 0.22, 0.18], MAT.WOOD, sm('at_wagon_deck', lod));
+      toWorld(rv.x, rv.y, rv.z, rv.yaw, 0, 2.75, 3.2, trP);
+      mat4.compose(trG, trP[0], trP[1], trP[2], rv.turret ?? rv.yaw, rv.gun || 0, 0, 1, 1, 1);
+      w.box(trG, 0, 0, 0, 1, 1, 1, TR_ARMOUR, MAT.PAINT, sm('at_gun', lod), 0, 0, 0.45);
+      w.box(trG, 0, 0, 0, 1, 1, 1, TR_DARK, MAT.METAL, sm('at_gun_dark', lod));
+      if (lod < 2) {
+        const P = WAGON_MG.pivot;
+        toWorld(rv.x, rv.y, rv.z, rv.yaw, P[0], P[1], P[2], trP);
+        mat4.compose(trG, trP[0], trP[1], trP[2], rv.mgYaw ?? rv.yaw, rv.mgPitch || 0, 0, 1, 1, 1);
+        w.box(trG, 0, 0, 0, 1, 1, 1, TR_DARK, MAT.METAL, sm('at_mg', lod));
+        w.box(trG, 0, 0, 0, 1, 1, 1, TR_ARMOUR, MAT.PAINT, sm('at_mg_shield', lod), 0, 0, 0.45);
+      }
+    }
+  } else {   // (until the models have loaded: boxes)
+    for (const bz of [-4.2, 4.2]) {   // the bogies and their wheels
+      w.box(trM, 0, 0.5, bz, 2.3, 0.6, 2.9, TR_DARK, MAT.METAL);
+      if (!far) for (const ax of [-0.85, 0.85]) for (const sd of [-0.75, 0.75]) w.box(trM, sd, 0.42, bz + ax, 0.14, 0.84, 0.84, TR_STEEL, MAT.METAL);
+    }
+    w.box(trM, 0, 0.95, 0, 2.9, 0.3, 12, TR_DARK, MAT.METAL);   // the frame
+    if (wagon) {
+      w.box(trM, 0, 1.08, 0, 2.9, 0.14, 11.6, [0.25, 0.22, 0.18], MAT.WOOD);   // its deck (1.15)
+      for (const sd of [-1, 1]) w.box(trM, sd * 1.375, 1.575, 0, 0.25, 0.85, 12, TR_ARMOUR, MAT.PAINT, undefined, 0, 0, 0.45);
+      for (const ez of [-5.875, 5.875]) w.box(trM, 0, 1.575, ez, 2.5, 0.85, 0.25, TR_ARMOUR, MAT.PAINT, undefined, 0, 0, 0.45);
+      w.box(trM, 0, 1.75, -3.2, 1.9, 1.2, 1.9, TR_ARMOUR, MAT.PAINT, undefined, 0, 0, 0.4);   // the gun's raised ring
+      // the gun in its shield, laid where it's aimed
+      toWorld(rv.x, rv.y, rv.z, rv.yaw, 0, 2.75, 3.2, trP);
+      mat4.compose(trG, trP[0], trP[1], trP[2], rv.turret ?? rv.yaw, rv.gun || 0, 0, 1, 1, 1);
+      w.box(trG, 0, -0.25, 0, 1.3, 0.25, 1.3, TR_DARK, MAT.METAL);
+      w.box(trG, 0, 0.2, -0.55, 1.5, 1.0, 0.12, TR_ARMOUR, MAT.PAINT, undefined, 0, 0, 0.45);
+      for (const sd of [-0.62, 0.62]) w.box(trG, sd, 0.2, -0.1, 0.1, 0.9, 1.0, TR_ARMOUR, MAT.PAINT, undefined, 0, 0, 0.45);
+      w.box(trG, 0, 0.05, -1.75, 0.13, 0.13, 2.6, TR_STEEL, MAT.METAL);
+      // the machine gun on its post at the back, laid where its gunner aims (rv.mgYaw / mgPitch: the vehicle loop)
+      const P = WAGON_MG.pivot;
+      w.box(trM, P[0], (1.15 + P[1] - 0.08) / 2, -P[2], 0.14, P[1] - 0.08 - 1.15, 0.14, TR_DARK, MAT.METAL);
+      toWorld(rv.x, rv.y, rv.z, rv.yaw, P[0], P[1], P[2], trP);
+      mat4.compose(trG, trP[0], trP[1], trP[2], rv.mgYaw ?? rv.yaw, rv.mgPitch || 0, 0, 1, 1, 1);
+      w.box(trG, 0, 0, -0.1, 0.12, 0.16, 0.7, TR_DARK, MAT.METAL);   // (its receiver)
+      w.box(trG, 0, 0.01, -0.75, 0.05, 0.05, 0.8, TR_STEEL, MAT.METAL);   // (its barrel)
+      w.box(trG, 0, -0.02, 0.33, 0.24, 0.12, 0.08, TR_DARK, MAT.METAL);   // (its spade grips)
+      w.box(trG, 0, 0.06, -0.2, 0.32, 0.36, 0.04, TR_ARMOUR, MAT.PAINT, undefined, 0, 0, 0.45);   // (its shield)
+    } else {
+      w.box(trM, 0, 2.05, -1.4, 2.4, 1.9, 8.6, TR_ARMOUR, MAT.PAINT, undefined, 0, 0, 0.45);   // the armoured hood
+      w.box(trM, 0, 3.05, -1.4, 2.0, 0.12, 8.0, TR_DARK, MAT.METAL);   // (its louvred top)
+      w.box(trM, 0, 2.35, 4.1, 3.0, 2.5, 3.4, TR_ARMOUR, MAT.PAINT, undefined, 0, 0, 0.45);   // the cab
+      w.box(trM, 0, 3.0, 2.38, 2.2, 0.3, 0.06, TR_DARK, MAT.GLASS);   // (its slit)
+      w.box(trM, 0.6, 3.35, -4.6, 0.35, 0.7, 0.35, TR_DARK, MAT.METAL);   // the exhaust stack
+    }
   }
-  w.box(trM, 0, 0.95, 0, 2.9, 0.3, 12, TR_DARK, MAT.METAL);   // the frame
-  if (wagon) {
-    w.box(trM, 0, 1.08, 0, 2.9, 0.14, 11.6, [0.25, 0.22, 0.18], MAT.WOOD);   // its deck (1.15)
-    for (const sd of [-1, 1]) w.box(trM, sd * 1.375, 1.575, 0, 0.25, 0.85, 12, TR_ARMOUR, MAT.PAINT, undefined, 0, 0, 0.45);
-    for (const ez of [-5.875, 5.875]) w.box(trM, 0, 1.575, ez, 2.5, 0.85, 0.25, TR_ARMOUR, MAT.PAINT, undefined, 0, 0, 0.45);
-    w.box(trM, 0, 1.75, -3.2, 1.9, 1.2, 1.9, TR_ARMOUR, MAT.PAINT, undefined, 0, 0, 0.4);   // the gun's raised ring
-    // the gun in its shield, laid where it's aimed
-    toWorld(rv.x, rv.y, rv.z, rv.yaw, 0, 2.75, 3.2, trP);
-    mat4.compose(trG, trP[0], trP[1], trP[2], rv.turret ?? rv.yaw, rv.gun || 0, 0, 1, 1, 1);
-    w.box(trG, 0, -0.25, 0, 1.3, 0.25, 1.3, TR_DARK, MAT.METAL);
-    w.box(trG, 0, 0.2, -0.55, 1.5, 1.0, 0.12, TR_ARMOUR, MAT.PAINT, undefined, 0, 0, 0.45);
-    for (const sd of [-0.62, 0.62]) w.box(trG, sd, 0.2, -0.1, 0.1, 0.9, 1.0, TR_ARMOUR, MAT.PAINT, undefined, 0, 0, 0.45);
-    w.box(trG, 0, 0.05, -1.75, 0.13, 0.13, 2.6, TR_STEEL, MAT.METAL);
-    // the machine gun on its post at the back, laid where its gunner aims (rv.mgYaw / mgPitch: the vehicle loop)
-    const P = WAGON_MG.pivot;
-    w.box(trM, P[0], (1.15 + P[1] - 0.08) / 2, -P[2], 0.14, P[1] - 0.08 - 1.15, 0.14, TR_DARK, MAT.METAL);
-    toWorld(rv.x, rv.y, rv.z, rv.yaw, P[0], P[1], P[2], trP);
-    mat4.compose(trG, trP[0], trP[1], trP[2], rv.mgYaw ?? rv.yaw, rv.mgPitch || 0, 0, 1, 1, 1);
-    w.box(trG, 0, 0, -0.1, 0.12, 0.16, 0.7, TR_DARK, MAT.METAL);   // (its receiver)
-    w.box(trG, 0, 0.01, -0.75, 0.05, 0.05, 0.8, TR_STEEL, MAT.METAL);   // (its barrel)
-    w.box(trG, 0, -0.02, 0.33, 0.24, 0.12, 0.08, TR_DARK, MAT.METAL);   // (its spade grips)
-    w.box(trG, 0, 0.06, -0.2, 0.32, 0.36, 0.04, TR_ARMOUR, MAT.PAINT, undefined, 0, 0, 0.45);   // (its shield)
-  } else {
-    w.box(trM, 0, 2.05, -1.4, 2.4, 1.9, 8.6, TR_ARMOUR, MAT.PAINT, undefined, 0, 0, 0.45);   // the armoured hood
-    w.box(trM, 0, 3.05, -1.4, 2.0, 0.12, 8.0, TR_DARK, MAT.METAL);   // (its louvred top)
-    w.box(trM, 0, 2.35, 4.1, 3.0, 2.5, 3.4, TR_ARMOUR, MAT.PAINT, undefined, 0, 0, 0.45);   // the cab
-    w.box(trM, 0, 3.0, 2.38, 2.2, 0.3, 0.06, TR_DARK, MAT.GLASS);   // (its slit)
-    w.box(trM, 0.6, 3.35, -4.6, 0.35, 0.7, 0.35, TR_DARK, MAT.METAL);   // the exhaust stack
+  if (!wagon) {
     const on = night > 0.4 ? 1 : 0;
     for (const ez of [-5.9, 5.9]) for (const sd of [-0.9, 0.9]) w.box(trM, sd, 1.55, ez, 0.25, 0.25, 0.06, on ? [3, 2.6, 1.8] : [0.6, 0.6, 0.55], on ? MAT.EMISSIVE : MAT.GLASS);
     if (on && d < 220) { const p = toWorld(rv.x, rv.y, rv.z, rv.yaw, 0, 1.6, (rv.vx * Math.sin(-rv.yaw) + rv.vz * -Math.cos(rv.yaw)) >= 0 ? 7 : -7, [0, 0, 0]); lights.push({ x: p[0], y: p[1], z: p[2], r: 18, cr: 1, cg: 0.92, cb: 0.75, i: 1.4, keep }); }
-    // its engine: the tank's voice for now, louder under way; its exhaust
-    const sp = Math.hypot(rv.vx || 0, rv.vz || 0);
-    if (d < 220) audio.engine(rv.id, VT.TANK, [rv.x, rv.y + 2, rv.z], 0.35 + Math.min(1, sp / 7) * 0.5, sp, G.frame);
+    // its diesel and its wheels over the joints (audio.train: the freight train's voice, following its speed), the brakes
+    // squealing as it slows to a stop; its exhaust
+    const sp = Math.hypot(rv.vx || 0, rv.vz || 0), slowing = sp < (rv.lastSp ?? sp) - 0.002 && sp < 2.5 && sp > 0.15;
+    rv.lastSp = sp;
+    if (d < 320) audio.train([rv.x, rv.y + 2, rv.z], d, G.frame, 'atrain' + rv.id, { speed: sp, brake: slowing ? 1 - sp / 2.5 : 0 });
     if (!G.benchFreeze && d < 600 && Math.random() < 0.25 + sp * 0.08) { const p = toWorld(rv.x, rv.y, rv.z, rv.yaw, 0.6, 3.8, 4.6, [0, 0, 0]); fx.convoySmoke(p[0], p[1], p[2], 0.25); }
   }
 }

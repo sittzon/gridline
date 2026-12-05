@@ -757,7 +757,8 @@ export class Game {
     return true;
   }
   // a beacon hit (a bullet of the other team's, a blast): wrecked once its hp is gone
-  hurtBeacon(pr, dmg) { pr.hp -= dmg; if (pr.hp <= 0) { const i = this.projectiles.indexOf(pr); if (i >= 0) this.projectiles.splice(i, 1); const o = this.players.get(pr.owner); if (o) o.beaconMark = null; } }
+  dropProj(pr) { pr.gone = true; const i = this.projectiles.indexOf(pr); if (i >= 0) this.projectiles.splice(i, 1); }
+  hurtBeacon(pr, dmg) { pr.hp -= dmg; if (pr.hp <= 0) { this.dropProj(pr); const o = this.players.get(pr.owner); if (o) o.beaconMark = null; } }
   // enemy beacons along a shot (o along unit dir, up to t): the first one within a hand's breadth of the line
   shootBeacons(p, o, dir, t, dmg) {
     for (const pr of this.projectiles) {
@@ -1540,15 +1541,19 @@ export class Game {
   updateProjectiles() {
     const map = this.map;
     if (this.smokes.length && (this.tick - this.smokes[0].t0) * DT > SMOKE.dur) this.smokes.shift();   // (in the order they popped)
-    for (let i = this.projectiles.length - 1; i >= 0; i--) {
-      const pr = this.projectiles[i];
+    // (over a copy: a blast may take others out of the list as it goes - spawn beacons, hurtBeacon - which, spliced out
+    // under a running index, had run it past the end, or handled a rocket twice; each is taken out by itself, dropProj)
+    const list = this.projectiles.slice();
+    for (let i = list.length - 1; i >= 0; i--) {
+      const pr = list[i];
+      if (pr.gone) continue;
       pr.life -= DT;
       if (pr.type !== PROJ.GRENADE && pr.type !== PROJ.KIT && pr.type !== PROJ.SMOKE && pr.type !== PROJ.MINE && pr.type !== PROJ.BEACON) {
         const W = pr.def;
         if (pr.guide) this.steerGuided(pr, W);
         if (W.fuse && this.flakNear(pr, W)) {   // a flak round passing a helicopter: it bursts there
           this.explode(pr.x, pr.y, pr.z, W.boom, W.radius, W.dmg, W.blockDmg, W.blockRadius, pr.owner, W.kw, W.crater, W.vehDmg, -1);
-          this.projectiles.splice(i, 1);
+          this.dropProj(pr);
           continue;
         }
         pr.vy += pr.g * DT;
@@ -1572,7 +1577,7 @@ export class Game {
           const owner = this.players.get(pr.owner) || null;
           if (hv) this.damageVehicle(hv, W.vehDmg * (rear ? 1.5 : 1), owner, W.kw);
           this.explode(pr.x + dx * tt, pr.y + dy * tt, pr.z + dz * tt, W.boom, W.radius, W.dmg, W.blockDmg, W.blockRadius, pr.owner, W.kw, W.crater, W.vehDmg * 0.45, hv ? hv.id : -1);
-          this.projectiles.splice(i, 1);
+          this.dropProj(pr);
           continue;
         }
         pr.x += pr.vx * DT; pr.y += pr.vy * DT; pr.z += pr.vz * DT;
@@ -1598,7 +1603,7 @@ export class Game {
         }
         if (pr.type === PROJ.BEACON) {   // stands till wrecked, its life is out, or its leader leaves the squad
           const o = this.players.get(pr.owner);
-          if (pr.life <= 0 || !o || o.team !== pr.team || o.squad !== pr.squad) { this.projectiles.splice(i, 1); if (o) o.beaconMark = null; }
+          if (pr.life <= 0 || !o || o.team !== pr.team || o.squad !== pr.squad) { this.dropProj(pr); if (o) o.beaconMark = null; }
           continue;
         }
         if (pr.type === PROJ.SMOKE) {   // pops after its fuse: the cloud (this.smokes, E.SMOKE); the canister smokes on till its life ends
@@ -1608,7 +1613,7 @@ export class Game {
             this.smokes.push(c);
             this.evAll().u8(E.SMOKE).pos(pr.x).pos(pr.y).pos(pr.z);
           }
-          if (pr.life <= 0 || pr.y < -3) { this.projectiles.splice(i, 1); const o = this.players.get(pr.owner); if (o) this.sendKits(o); }
+          if (pr.life <= 0 || pr.y < -3) { this.dropProj(pr); const o = this.players.get(pr.owner); if (o) this.sendKits(o); }
           continue;
         }
         if (pr.type === PROJ.MINE) {   // armed once it lies still: an enemy ground vehicle over it sets it off
@@ -1625,12 +1630,12 @@ export class Game {
               break;
             }
           }
-          if (gone) { this.projectiles.splice(i, 1); if (owner) this.sendKits(owner); }
+          if (gone) { this.dropProj(pr); if (owner) this.sendKits(owner); }
           continue;
         }
         if (pr.type === PROJ.KIT) {   // (no fuse: taken, or gone at the end of its life)
           if (this.kitPickup(pr) || pr.life <= 0 || pr.y < -3) {
-            this.projectiles.splice(i, 1);
+            this.dropProj(pr);
             const medic = this.players.get(pr.owner);
             if (medic) this.sendKits(medic);
           }
@@ -1638,7 +1643,7 @@ export class Game {
         }
         if (pr.life <= 0) {
           this.explode(pr.x, pr.y + 0.1, pr.z, BOOM.GRENADE, GRENADE.radius, GRENADE.dmg, GRENADE.blockDmg, GRENADE.blockRadius, pr.owner, KW.GRENADE, GRENADE.crater, GRENADE.vehDmg);
-          this.projectiles.splice(i, 1);
+          this.dropProj(pr);
         }
       }
     }

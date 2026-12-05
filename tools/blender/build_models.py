@@ -284,7 +284,7 @@ def bake_ao(verts, idx, dist, strength):
 LOD_PREFIX = ('jeep', 'tank', 'heli', 'boat', 'tyre', 'hub', 'rifle', 'launcher', 'mag', 'gun_', 'att_',
               'fort_', 'derrick', 'oil_tank', 'pumpjack', 'pipe_', 'radar', 'radome',
               'gondola', 'cable_',   # (the cable cars: a cabin ~3k triangles, a pylon's sheaves and crosshead ~1k, drawn to 600 m)
-              'apc', 'aa', 'theli', 'emp_', 'plane', 'carrier', 'dam_', 'plant_', 'ref_', 'lp_', 'lr_', 'aw_', 'wt_', 'rt_', 'fw_', 'as_', 'vd_', 'tr_', 'pt_', 'sj_', 'cs_', 'ca_', 'or_', 'bx_', 'yt_', 'hb_', 'hz_', 'ws_', 'hs_', 'lc_', 'bb_', 'kb_')   # (the transport plane, the carrier, the dam, the power station, the refinery; the IFV, the mobile AA gun's turret, the transport helicopter, the emplacements)
+              'apc', 'aa', 'theli', 'emp_', 'plane', 'carrier', 'dam_', 'plant_', 'ref_', 'lp_', 'lr_', 'aw_', 'wt_', 'rt_', 'fw_', 'as_', 'vd_', 'tr_', 'pt_', 'sj_', 'cs_', 'ca_', 'or_', 'bx_', 'yt_', 'hb_', 'hz_', 'ws_', 'hs_', 'lc_', 'bb_', 'kb_', 'at_')   # (the transport plane, the carrier, the dam, the power station, the refinery; the IFV, the mobile AA gun's turret, the transport helicopter, the emplacements)
 LOD_RATIO = (0.3, 0.07)
 # props too ('wire' builds its own levels; the renderer picks a prop's level by its size on screen, PROP_LOD_PX): seen from an HQ or a hilltop,
 # 100-140k of a frame's ~185k prop triangles were wire coils, rubble, wrecks, rocks and crates over 120 m off
@@ -4641,6 +4641,81 @@ def build_railway():
             for x in (-0.72, 0.72): U.append(cyl((x - 0.04 * (1 if x > 0 else -1), 0.45, z + dz), (x + 0.04 * (1 if x > 0 else -1), 0.45, z + dz), 0.45, None, 10))
     part('tr_under', *U)
 
+def build_armoured_train():
+    """The armoured train on the battlefield's railway (shared/train.js; drawn by drawTrainCar in main.js). Each car's
+    origin is on the rails under its middle, its front toward -Z, 12 m long and 3 m wide. at_loco: the locomotive's
+    armour - a casemate over the engine sloping in to its roof, a taller armoured cab at the back with vision slits, skirts
+    over the bogies; at_loco_dark its frame, bogies and wheels, louvres, slits, exhaust, buffers and lamps. at_wagon: an
+    armoured wagon's walls round its open deck (inside 1.15 m up to their tops at 2.0, 0.25 thick: trainSolid's), the
+    gun's raised ring at z -3.2, skirts; at_wagon_dark its frame, bogies, wheels, buffers, firing slits and the machine
+    gun's post (at z +4.05); at_wagon_deck its planking. at_gun / at_gun_dark: the 30 mm in its shield, origin on its
+    pivot (2.75 m up over z -3.2), the barrel along -Z; at_mg / at_mg_shield: the machine gun, origin on its pivot."""
+    def taper(k):   # the top of a box drawn in: armour sloping inward
+        return lambda x, y, z: (x * (1 - k * (y + 0.5)), y, z)
+    def bogies(D, z0=4.2):
+        for bz in (-z0, z0):
+            D.append(box((0, 0.55, bz), (2.2, 0.42, 2.8), 0.04))                                   # the bogie frame
+            for x in (-1.12, 1.12): D.append(box((x, 0.5, bz), (0.1, 0.55, 2.4), 0.02))             # its side frames
+            for dz in (-0.85, 0.85):
+                for x in (-0.75, 0.75): D.append(cyl((x - 0.07 * (1 if x > 0 else -1), 0.42, bz + dz), (x + 0.07 * (1 if x > 0 else -1), 0.42, bz + dz), 0.42, None, 14))
+            D.append(cyl((-0.82, 0.42, bz), (0.82, 0.42, bz), 0.09, None, 8))                       # (an axle box beam)
+        for z in (-6.05, 6.05):                                                                    # buffers and the coupling
+            for x in (-0.85, 0.85): D.append(cyl((x, 1.0, z), (x, 1.0, z + (0.35 if z > 0 else -0.35)), 0.17, None, 10))
+            D.append(box((0, 0.95, z + (0.2 if z > 0 else -0.2)), (0.25, 0.2, 0.4), 0.0))
+    # the locomotive
+    L = [box((0, 1.0, 0), (2.9, 0.28, 12.0), 0.03)]
+    L.append(box((0, 2.05, -1.4), (2.6, 1.9, 8.4), 0.05, fn=taper(0.22)))                           # the engine's casemate
+    L.append(box((0, 1.65, -5.85), (2.6, 1.1, 0.5), 0.04, rot=Matrix.Rotation(-0.5, 3, 'X')))       # its sloped nose plate
+    L.append(box((0, 2.35, 4.1), (3.0, 2.5, 3.4), 0.05, fn=taper(0.12)))                            # the cab
+    L.append(box((0, 3.68, 4.1), (2.7, 0.16, 3.2), 0.03))                                           # (its roof)
+    L.append(box((0, 4.0, 4.6), (0.9, 0.5, 0.9), 0.04, fn=taper(0.3)))                              # (its cupola)
+    for x in (-1, 1): L.append(box((x * 1.46, 0.75, 0), (0.08, 0.6, 11.0), 0.0))                    # the skirts over the wheels
+    LD = [box((0, 0.78, 0), (2.2, 0.2, 11.6), 0.0)]
+    bogies(LD)
+    for z in range(-5, 3): LD.append(box((0, 3.02, z + 0.1), (1.7, 0.06, 0.5), 0.0))                # the louvres on top
+    for x in (-1, 1):
+        for z in (-4.0, -1.2, 1.6): LD.append(box((x * 1.16, 2.0, z), (0.06, 0.6, 1.6), 0.0))        # side grilles
+        LD.append(box((x * 1.45, 2.95, 4.1), (0.06, 0.14, 1.4), 0.0))                               # cab slits
+    LD.append(box((0, 2.98, 2.38), (2.2, 0.16, 0.06), 0.0))                                         # its front slit
+    LD.append(cyl((0.6, 2.9, -4.6), (0.6, 3.75, -4.6), 0.18, 0.2, 10))                              # the exhaust stack
+    for z in (-5.9, 5.9):
+        for x in (-0.9, 0.9): LD.append(cyl((x, 1.55, z), (x, 1.55, z + (0.1 if z > 0 else -0.1)), 0.15, None, 10))   # lamp housings
+    part('at_loco', *L); part('at_loco_dark', *LD)
+    # an armoured wagon
+    W = [box((0, 1.0, 0), (2.9, 0.28, 12.0), 0.03)]
+    for x in (-1, 1): W.append(box((x * 1.375, 1.575, 0), (0.25, 0.85, 12.0), 0.03))                # the side walls
+    for z in (-1, 1): W.append(box((0, 1.575, z * 5.875), (2.5, 0.85, 0.25), 0.03))                 # the end walls
+    for x in (-1, 1): W.append(box((x * 1.375, 2.02, 0), (0.33, 0.06, 12.04), 0.02))                # (the walls' capping)
+    W.append(cyl((0, 1.15, -3.2), (0, 2.35, -3.2), 1.0, 0.92, 8, sharp=30))                         # the gun's raised ring
+    W.append(cyl((0, 2.35, -3.2), (0, 2.45, -3.2), 0.92, 0.85, 8, sharp=30))
+    for x in (-1, 1): W.append(box((x * 1.46, 0.75, 0), (0.08, 0.6, 11.0), 0.0))
+    WD = [box((0, 0.78, 0), (2.2, 0.2, 11.6), 0.0)]
+    bogies(WD)
+    for x in (-1, 1):
+        for z in (-1.5, 1.0, 3.5): WD.append(box((x * 1.505, 1.8, z), (0.02, 0.12, 0.6), 0.0))      # firing slits
+        for z in range(-5, 6, 2): WD.append(box((x * 1.505, 1.3, z), (0.02, 0.05, 0.05), 0.0))     # (rivet heads)
+    WD.append(cyl((0, 1.15, 4.05), (0, 2.27, 4.05), 0.07, None, 8))                                 # the machine gun's post
+    WD.append(cyl((0, 1.15, 4.05), (0, 1.3, 4.05), 0.22, 0.12, 8))
+    WK = [box((0, 1.08, 0), (2.5, 0.12, 11.5), 0.0)]
+    for z in range(-11, 12): WK.append(box((0, 1.145, z * 0.5), (2.48, 0.012, 0.02), 0.0))           # (the planks' seams)
+    part('at_wagon', *W); part('at_wagon_dark', *WD); part('at_wagon_deck', *WK)
+    # the 30 mm in its shield, about its pivot
+    G = [cyl((0, -0.38, 0), (0, -0.12, 0), 0.68, 0.62, 12)]                                         # the mount
+    G.append(box((0, 0.2, -0.55), (1.5, 1.0, 0.12), 0.02, fn=lambda x, y, z: (x * (1 - 0.15 * (y + 0.5)), y, z + 0.6 * (y + 0.5) * 0.12)))   # the shield
+    for x in (-1, 1): G.append(box((x * 0.7, 0.2, -0.1), (0.1, 0.9, 1.0), 0.02, fn=taper(0.0)))     # its cheeks
+    G.append(box((0, 0.72, -0.25), (1.3, 0.08, 0.7), 0.02))                                         # (its top)
+    GD = [cyl((0, 0.05, -0.3), (0, 0.05, -3.0), 0.065, None, 10)]                                   # the barrel
+    GD.append(cyl((0, 0.05, -2.75), (0, 0.05, -3.05), 0.1, 0.09, 10))                                # its muzzle brake
+    GD.append(box((0, 0.05, 0.2), (0.32, 0.34, 0.9), 0.03))                                         # the breech and cradle
+    GD.append(box((0.24, -0.08, 0.35), (0.22, 0.3, 0.4), 0.02))                                     # (the feed box)
+    GD.append(box((0, 0.13, -0.62), (0.18, 0.18, 0.02), 0.0))                                       # (the sight slot)
+    part('at_gun', *G); part('at_gun_dark', *GD)
+    # the machine gun on its pintle, about its pivot
+    M = [box((0, 0, -0.1), (0.12, 0.16, 0.7), 0.01), cyl((0, 0.01, -0.45), (0, 0.01, -1.15), 0.025, None, 8),
+         cyl((0, 0.01, -0.45), (0, 0.01, -0.85), 0.045, None, 8), box((0, -0.02, 0.33), (0.24, 0.1, 0.05), 0.0),
+         box((0, -0.12, -0.05), (0.06, 0.18, 0.08), 0.0), box((0.11, -0.04, -0.05), (0.12, 0.14, 0.2), 0.01)]
+    part('at_mg', *M); part('at_mg_shield', box((0, 0.06, -0.2), (0.34, 0.36, 0.03), 0.0))
+
 def build_port():
     """A ship-to-shore container crane (shared/port.js PORT): its origin on the quay's deck at its face, its boom reaching
     out over the water toward -X; pt_crane: the portal (two legs each side, on bogies, the waterside pair at x -2 and
@@ -5690,7 +5765,7 @@ BUILDERS = [build_head, build_scarf, build_helmet, build_torso, build_vest, buil
             build_tank, build_wheels, build_jeep, build_heli, build_jeep_b, build_tank_b, build_heli_b,
             build_props, build_oilfield, build_radar, build_cablecar, build_station, build_fort, build_boat,
             build_signature_levels,
-            build_apc, build_apc_b, build_aa, build_aa_b, build_transport, build_transport_b, build_emplacements, build_plane, build_carrier, build_dam, build_plant, build_refinery, build_launchpad, build_airliner, build_turbines, build_telescope, build_freighter, build_airship, build_railway, build_port, build_skijump, build_solar, build_castle, build_oilrig, build_excavator, build_yacht, build_balloon, build_howitzer, build_warship, build_hospital_ship, build_landing_craft, build_bomber, build_kiteballoon]
+            build_apc, build_apc_b, build_aa, build_aa_b, build_transport, build_transport_b, build_emplacements, build_plane, build_carrier, build_dam, build_plant, build_refinery, build_launchpad, build_airliner, build_turbines, build_telescope, build_freighter, build_airship, build_railway, build_armoured_train, build_port, build_skijump, build_solar, build_castle, build_oilrig, build_excavator, build_yacht, build_balloon, build_howitzer, build_warship, build_hospital_ship, build_landing_craft, build_bomber, build_kiteballoon]
 BUILDERS_ARG = argv[argv.index('--builders') + 1] if '--builders' in argv else None
 KEEP = argv[argv.index('--keep') + 1] if '--keep' in argv else None
 INDEX = argv[argv.index('--index') + 1] if '--index' in argv else None
@@ -5777,6 +5852,8 @@ elif ONLY == 'port':     # the container crane
     build_port()
 elif ONLY == 'railway':  # the viaduct and its train
     build_railway()
+elif ONLY == 'atrain':   # the armoured train on the battlefield's railway
+    build_armoured_train()
 elif ONLY == 'airship':  # the airship
     build_airship()
 elif ONLY == 'freighter': # the freighter run aground
@@ -5931,6 +6008,10 @@ if PREVIEW:
     SETS['railway'] = [(n, c, Matrix.Translation((0, 0, z))) for z in (-25, 0, 25) for n, c in (('vd_span', (0.62, 0.57, 0.5, 1)), ('vd_rail', (0.2, 0.18, 0.16, 1)))] + \
                       [('tr_loco', (0.7, 0.2, 0.12, 1), Matrix.Translation((0, 0, -20))), ('tr_loco_dark', (0.08, 0.08, 0.08, 1), Matrix.Translation((0, 0, -20)))] + \
                       [(n, c, Matrix.Translation((0, 0, z))) for z, k in ((-2, 'tr_wagon'), (13.5, 'tr_tanker'), (29, 'tr_wagon')) for n, c in ((k, (0.4, 0.24, 0.16, 1) if k == 'tr_wagon' else (0.12, 0.12, 0.13, 1)), ('tr_under', (0.08, 0.08, 0.08, 1)))]
+    SETS['atrain'] = [(n + k, c, Matrix.Translation((0, 0, z)) @ (Matrix.Rotation(math.pi, 4, 'Y') if z > 0 else Matrix.Identity(4))) for z, n in ((-13.5, 'at_wagon'), (0, 'at_loco'), (13.5, 'at_wagon'))
+                      for k, c in (('', (0.36, 0.38, 0.3, 1)), ('_dark', (0.1, 0.1, 0.1, 1))) + ((('_deck', (0.3, 0.24, 0.17, 1)),) if n == 'at_wagon' else ())] + \
+                     [(n, c, Matrix.Translation((0, 2.75, z)) @ Matrix.Rotation(r, 4, 'Y')) for z, r in ((-13.5 + 3.2, math.pi + 0.5), (13.5 - 3.2, -0.4)) for n, c in (('at_gun', (0.36, 0.38, 0.3, 1)), ('at_gun_dark', (0.1, 0.1, 0.1, 1)))] + \
+                     [(n, c, Matrix.Translation((0, 2.35, z)) @ Matrix.Rotation(r, 4, 'Y')) for z, r in ((-13.5 + 4.05, 1.6), (13.5 - 4.05, -1.8)) for n, c in (('at_mg', (0.1, 0.1, 0.1, 1)), ('at_mg_shield', (0.36, 0.38, 0.3, 1)))]
     SETS['airship'] = [(n, c, None) for n, c in (('as_envelope', (0.74, 0.75, 0.77, 1)), ('as_band', (0.2, 0.2, 0.22, 1)), ('as_fins', (0.74, 0.75, 0.77, 1)),
                        ('as_gondola', (0.25, 0.25, 0.26, 1)), ('as_dark', (0.06, 0.06, 0.06, 1)), ('as_pods', (0.3, 0.3, 0.31, 1)))] + \
                       [('as_prop', (0.1, 0.1, 0.1, 1), Matrix.Translation((x, -10.2, 1.6)) @ Matrix.Rotation(0.4, 4, 'Z')) for x in (-7.5, 7.5)]
