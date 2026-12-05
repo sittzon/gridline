@@ -68,6 +68,7 @@ import { artillerySites, salvo, ARTY } from '/shared/artillery.js';
 import { airWar, jetAt, AIRWAR, downing, fallAt, downRate } from '/shared/airwar.js';
 import { nightPosts, lightAim, NIGHT } from '/shared/searchlights.js';
 import { convoySite } from '/shared/convoy.js';
+import { armourSite, armourBout, tankAt, ARMOUR } from '/shared/armour.js';
 import { villageSite, villageSalvo, houseFire, VILLAGE } from '/shared/village.js';
 import { supplySites, truckAt, columnStart, columnTime, SUPPLY } from '/shared/supply.js';
 import { mlrsSites, mlrsSalvo, rocketAt, MLRS } from '/shared/mlrs.js';
@@ -2228,6 +2229,14 @@ function initWorld(level, file = null) {
     && !rkt.S.some((S) => S && Math.hypot(x - S.x, z - S.z) < r + 25) && !sup.S.some((S) => S && Math.hypot(x - S.dump.x, z - S.dump.z) < r + 40)
     && !kite.S.some((S) => S && Math.hypot(x - S.winch.x, z - S.winch.z) < r + 60) && !horizon.list.some((p) => Math.hypot(x - p.x, z - p.z) < r + 60)
     && !(map.skirt?.farms || []).some((f) => Math.hypot(x - f.x, z - f.z) < r + 20));
+  // the tank clash on the front (shared/armour.js), past the other edge from the village where it can, clear of the rest
+  clash.Q = armourSite(map, (x, z, r) => clearOf(x, z, r) && !arty.A.some((A) => A && Math.hypot(x - A.x, z - A.z) < r + ARTY.guns * ARTY.gap / 2 + 20)
+    && !(convoy.Q && convoy.Q.cars.some((c) => Math.hypot(x - c.x, z - c.z) < r + 8)) && !med.S.some((S) => S && (Math.hypot(x - S.pad.x, z - S.pad.z) < r + 60 || Math.hypot(x - S.lz.x, z - S.lz.z) < r + 20))
+    && !rkt.S.some((S) => S && Math.hypot(x - S.x, z - S.z) < r + 25) && !sup.S.some((S) => S && Math.hypot(x - S.dump.x, z - S.dump.z) < r + 40)
+    && !kite.S.some((S) => S && Math.hypot(x - S.winch.x, z - S.winch.z) < r + 60) && !(vil.Q && vil.Q.houses.some((H) => Math.hypot(x - H.x, z - H.z) < r + 20))
+    && !(map.skirt?.farms || []).some((f) => Math.hypot(x - f.x, z - f.z) < r + 15), vil.Q ? vil.Q.side : 0);
+  clash.plans.clear(); clash.prev = null; clash.v.length = 0; clash.acc.length = 0; clash.fl.length = 0;
+  if (clash.Q && map.skirt) map.skirt.trees = map.skirt.trees.filter((t) => !clash.Q.lanes.some((ls) => ls.some((L) => Math.abs(t.z - L.z - ARMOUR.spread / 4) < ARMOUR.spread / 4 + 6 && (t.x - L.fx) * -L.dir > -ARMOUR.back - 8 && (t.x - L.fx) * -L.dir < ARMOUR.rear + 8)));
   vil.prev = null; vil.fire.length = 0; vil.acc.length = 0; vil.fl.length = 0; vil.next = 0;
   if (vil.Q && map.skirt) map.skirt.trees = map.skirt.trees.filter((t) => !vil.Q.houses.some((H) => Math.hypot(t.x - H.x, t.z - H.z) < Math.max(H.L, H.D) / 2 + (H.church ? 9 : 5)));
   if (map.skirt) for (const S of sup.S) if (S) map.skirt.trees = map.skirt.trees.filter((t) => Math.abs(t.z - S.dump.z) > 14 || Math.sign(t.x) !== S.side || Math.abs(t.x) < Math.abs(S.dump.x) - 30);
@@ -4114,7 +4123,7 @@ function drawOilrig(eye, dt) {
 // Smoke on the horizon (shared/plumes.js): each fire's dark column welling up and leaning off downwind, its glow at the
 // foot. Fed whether it's in view or not (it stands hundreds of metres tall: seen from anywhere), not while benchmarking
 // every showpiece's BF switch (BF.showTest): each draw function returns early when its own is false
-const SHOWPIECES = ['carrier', 'dam', 'plant', 'refinery', 'rocket', 'wreck', 'turbines', 'telescope', 'freighter', 'airship', 'railway', 'port', 'skijump', 'solar', 'castle', 'gliders', 'plumes', 'oilrig', 'excavator', 'chairlift', 'regatta', 'waterfall', 'balloons', 'artillery', 'airwar', 'nightwar', 'flares', 'convoy', 'warships', 'medevac', 'paradrop', 'landing', 'mlrs', 'supply', 'bombers', 'kites', 'avalanche', 'village'];
+const SHOWPIECES = ['carrier', 'dam', 'plant', 'refinery', 'rocket', 'wreck', 'turbines', 'telescope', 'freighter', 'airship', 'railway', 'port', 'skijump', 'solar', 'castle', 'gliders', 'plumes', 'oilrig', 'excavator', 'chairlift', 'regatta', 'waterfall', 'balloons', 'artillery', 'airwar', 'nightwar', 'flares', 'convoy', 'warships', 'medevac', 'paradrop', 'landing', 'mlrs', 'supply', 'bombers', 'kites', 'avalanche', 'village', 'clash'];
 const horizon = { list: [] };
 // The winner's flypast as a round ends: four of its fighters in a diamond, low over the battlefield from beyond its own
 // edge across to the enemy's and away, trailing smoke in its colours over the fighting. The client's own, from the
@@ -4347,6 +4356,99 @@ function drawVillage(eye, dt) {
     if (d0 < 1400 && f > 0.15) { vil.fl[i] += dt * 30 * f; for (; vil.fl[i] >= 1; vil.fl[i]--) fx.houseFire(H.x, H.y + top - 1 + Math.random() * 1.5, H.z, Math.min(H.L, H.D) * 0.35); }
   });
 }
+// The tank clash on the front (shared/armour.js): each side's tanks rolling up out of the haze past the edge, shooting
+// and scooting either side of the front's line - each shot's flash and boom as late as sound takes, a miss throwing up
+// earth by its target, a glancing hit's sparks, a kill brewing the tank up - the knocked-out ones burning on, the
+// survivors pulling back as the bout runs down. Which side hits more follows the score (goesOn kind 13). From the map,
+// the seed and the server's clock, so every client sees the same
+const clash = { Q: null, plans: new Map(), prev: null, o: {}, e: {}, v: [], acc: [], fl: [], warm: -1 };
+function clashPlan(b) {
+  let P = clash.plans.get(b);
+  if (!P) {
+    P = armourBout(clash.Q, b, [0, 1].map((team) => !!(window.BF?.clashGo || goesOn(13, team, b))));
+    clash.plans.set(b, P);
+    if (clash.plans.size > 4) clash.plans.delete(clash.plans.keys().next().value);
+  }
+  return P;
+}
+function clashTank(i, team) {
+  return clash.v[i] ||= { id: -1, type: VT.TANK, team, make: team, alive: 1, x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, turret: 0, gun: 0, wheel: 0, steer: 0,
+    mgYaw: 0, mgPitch: 0, bob: 0, lights: false, rotor: 0, rotorSpeed: 0, susp: null, occ: 0 };
+}
+function drawClash(eye, dt) {
+  const Q = clash.Q;
+  if (!Q || window.BF?.clash === false) return;
+  const A = ARMOUR, t = window.BF?.clashT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE, prev = clash.prev;
+  clash.prev = t;
+  const live = prev !== null && t > prev && t - prev < 2 && !G.benchFreeze;
+  const b = Math.floor(t / A.every), tau = t - b * A.every, P = clashPlan(b), o = clash.o, e = clash.e;
+  if (Math.hypot(Q.x - eye[0], Q.z - eye[2]) > 2600) return;
+  // each shot: its flash and boom; where it lands, a flight later
+  if (live) {
+    const p0 = prev - b * A.every;
+    for (const s of P.shots) {
+      if (p0 < s.t && s.t <= tau) {
+        tankAt(Q, s.team, s.k, s.t, P, o);
+        const L = Q.lanes[s.team][s.k], dx = L.dir, mz = [o.x + dx * 6.1, o.y + 2.2, o.z], d = Math.hypot(mz[0] - eye[0], mz[2] - eye[2]);
+        if (d < 2400) fx.gunFlash(mz[0], mz[1], mz[2], dx, 0.02, 0);
+        if (d < 3000) setTimeout(() => audio.distantBoom?.(mz, d, 'gun'), d / 343 * 1000);
+      }
+      const ta = s.t + A.flight;
+      if (p0 < ta && ta <= tau) {
+        tankAt(Q, 1 - s.team, s.tk, ta, P, e);
+        const off = s.hit ? 0 : 6 + hash01(b, s.t) * 14, side = hash01(s.t, b) < 0.5 ? -1 : 1;
+        const x = e.x + Q.lanes[s.team][s.k].dir * (s.hit ? -1.5 : off * 0.4), z = e.z + (s.hit ? 0 : side * off), y = s.hit ? e.y + 1.6 : drawnGround(map, x, z, Q.mean), d = Math.hypot(x - eye[0], z - eye[2]);
+        if (d < 2400) {
+          if (s.kill) { fx.cookOff(x, y, z); fx.shellBurst(x, y, z); }
+          else if (s.hit) fx.cookOff(x, y, z);
+          else fx.tankMiss(x, y, z);
+        }
+        const pos = [x, y, z];
+        if (d < 3000 && (s.hit || d < 1200)) setTimeout(() => audio.distantBoom?.(pos, d, s.kill ? 'burst' : 'flak'), d / 343 * 1000);
+      }
+    }
+  }
+  // the tanks: this bout's, and the last one's wrecks still burning
+  const warm = clash.warm !== (fx.clears || 0) && !G.benchFreeze;
+  if (warm) clash.warm = fx.clears || 0;
+  const ws = G.env.windSpeed || 0, wx = Math.cos(G.env.windDir) * ws * 0.6, wz = Math.sin(G.env.windDir) * ws * 0.6;
+  let i = 0;
+  for (const [pb, Pl, at] of [[b - 1, b > 0 ? clashPlan(b - 1) : null, A.every], [b, P, tau]]) {
+    if (!Pl) { i += 2 * A.tanks; continue; }
+    for (const team of [0, 1]) for (let k = 0; k < A.tanks; k++, i++) {
+      tankAt(Q, team, k, at, Pl, o);
+      if (o.gone || (pb < b && o.dead < 0)) continue;
+      const v = clashTank(i, team), d = Math.hypot(o.x - eye[0], o.y - eye[1], o.z - eye[2]);
+      // its gun on the tank it last shot at (else straight ahead)
+      let aim = null;
+      for (const s of Pl.shots) { if (s.t > Math.min(at, o.dead >= 0 ? at - o.dead : at)) break; if (s.team === team && s.k === k) aim = s.tk; }
+      let turret = o.yaw;
+      if (aim !== null) { tankAt(Q, 1 - team, aim, at, Pl, e); turret = Math.atan2(-(e.x - o.x), -(e.z - o.z)); }
+      v.wheel += o.speed * dt * (pb === b ? 1 : 0);
+      v.x = o.x; v.y = o.y; v.z = o.z; v.yaw = o.yaw; v.turret = turret; v.alive = o.dead < 0 ? 1 : 0;
+      const g = (dx, dz) => drawnGround(map, o.x + dx, o.z + dz, Q.mean);
+      v.pitch = Math.atan2(g(-Math.sin(o.yaw) * 3, 0) - g(Math.sin(o.yaw) * 3, 0), 6); v.roll = Math.atan2(g(0, 3) - g(0, -3), 6) * Math.sign(-Math.sin(o.yaw));
+      v.lod = vehLod(d); v.far = v.lod >= 2;
+      const w = d < 2400 ? writerFor(v.x, v.y + 1.5, v.z, 4.5) : null;
+      if (w) writeVehicle(w, v);
+      if (G.benchFreeze) continue;
+      if (Math.abs(o.speed) > 0.5 && d < 1500 && Math.random() < dt * 14) fx.skidDust(o.x + Math.sin(o.yaw) * 3 * Math.sign(o.speed), o.y, o.z, -Math.sin(o.yaw) * o.speed, 0, 1.4);
+      if (o.dead >= 0) {   // brewed up: burning hard, then on and on lower
+        const age = pb < b ? A.every - (Pl.dead[team][k]) + tau : o.dead, k2 = Math.max(0.35, 1.2 - age / 200);
+        if (warm && age > 30) for (let j = 0; j < 30 * k2; j++) {
+          const q = fx.convoySmoke(v.x, v.y + 1.8, v.z, k2);
+          if (!q) continue;
+          const a = Math.random() * q.max * 0.95;
+          q.life = a; q.vx = wx; q.vz = wz; q.vy = 3.5; q.x += wx * a; q.z += wz * a; q.y += 3.5 * a;
+        }
+        clash.acc[i] = (clash.acc[i] ?? Math.random()) + dt * 1.1 * k2;
+        for (; clash.acc[i] >= 1; clash.acc[i]--) fx.convoySmoke(v.x, v.y + 1.8, v.z, k2);
+        if (d < 1400) { clash.fl[i] = (clash.fl[i] ?? 0) + dt * 26 * k2; for (; clash.fl[i] >= 1; clash.fl[i]--) fx.wreckFire(v.x, v.y + 1.8, v.z); }
+      }
+    }
+  }
+}
+function hash01(a, b) { const v = Math.sin(a * 12.9898 + b * 78.233) * 43758.5453; return v - Math.floor(v); }
 const castle = { Q: null };
 function drawCastle(eye) {
   const Q = castle.Q;
@@ -5970,6 +6072,7 @@ function frameBody(now) {
   drawKites(eye, dt);
   drawAvalanche(eye, dt);
   drawVillage(eye, dt);
+  drawClash(eye, dt);
   drawLanding(eye, dt);
   drawMlrs(eye, dt);
   drawSupply(eye, dt);
@@ -8831,6 +8934,9 @@ window.BF = { get governor() { return gov; }, rigs: charRigs, killcam: { ring: k
   // avalanche: false stops the alpine winter maps' avalanches; avalancheT = s plays them as at that moment; avalancheAt()
   // is the slopes they run down and the one under way
   avalancheAt() { if (!aval.S.length) return 'no avalanches on this map'; const t = window.BF?.avalancheT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE, n = Math.floor(t / AVALANCHE.every), S = siteOf(aval.S, n, map.seed ?? 0), o = avalancheAt(S, t - avalancheStart(n), {}); return { slopes: aval.S.map((q) => ({ top: q.pts[0].map(Math.round), foot: q.pts[q.pts.length - 1].map(Math.round), L: Math.round(q.L), drop: Math.round(q.drop) })), now: aval.S.indexOf(S), tau: Math.round(t - avalancheStart(n)), stage: o.stage, next: Math.round(avalancheStart(n + 1) - t) }; },
+  // clash: false hides the tank clash on the front; clashT = s plays it as at that moment; clashGo = true has both sides
+  // press every bout; clashAt() is where it is and how the bout stands
+  clashAt() { const Q = clash.Q; if (!Q) return 'no tank clash on this map'; const t = window.BF?.clashT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE, b = Math.floor(t / ARMOUR.every), tau = t - b * ARMOUR.every, P = clashPlan(b); return { x: Math.round(Q.x), z: Math.round(Q.z), bout: b, tau: Math.round(tau), shots: P.shots.filter((s) => s.t <= tau).length, of: P.shots.length, out: P.dead.map((d) => d.filter((x) => x <= tau).length), dist: Math.round(Math.hypot(Q.x - (G.camEye || [0, 0, 0])[0], Q.z - (G.camEye || [0, 0, 0])[2])) }; },
   // village: false hides the burning village on the front; villageT = s plays it as at that moment; villageGo = true sends
   // every salvo; villageAt() is where it stands, what burns and when the next salvo lands
   villageAt() { const Q = vil.Q; if (!Q) return 'no village on this map'; const t = window.BF?.villageT ?? (G.renderTick ?? net.serverTick?.() ?? 0) / TICK_RATE, k = Math.floor((t - 2) / VILLAGE.every) + 1; return { x: Math.round(Q.x), y: Math.round(Q.y), z: Math.round(Q.z), houses: Q.houses.length, burning: Q.houses.map((H, i) => [i, +(vil.fire[i] || 0).toFixed(2)]).filter((q) => q[1] > 0), dist: Math.round(Math.hypot(Q.x - (G.camEye || [0, 0, 0])[0], Q.z - (G.camEye || [0, 0, 0])[2])), next: Math.round(k * VILLAGE.every + 2 - t), from: k % 2 }; },

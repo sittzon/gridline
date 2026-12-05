@@ -515,6 +515,12 @@ export class Effects {
     this.spawn({ x: x + rnd(-r, r), y: y + rnd(-0.5, 1), z: z + rnd(-r, r), vx: rnd(-0.3, 0.3), vy: rnd(2.5, 4.5), vz: rnd(-0.3, 0.3), type: P_TYPE.SMOKE, add: 1,
       s0: rnd(1.6, 2.6), s1: rnd(0.4, 0.8), life: rnd(0.7, 1.3), c0: [2.4, 0.75, 0.1], c1: [0.8, 0.12, 0.02], a: 0.85, drag: 0.4, fadeIn: 0.15 });
   }
+  // a tank round missing (main.js drawClash): earth and dust thrown up off the ground by its target, smaller than a shell's
+  tankMiss(x, y, z) {
+    this.spawn({ x, y: y + 1, z, type: P_TYPE.GLOW, add: 1, s0: 4, s1: 2, life: 0.1, c0: [10, 6, 2] });
+    for (let i = 0; i < 8; i++) this.spawn({ x: x + rnd(-1.5, 1.5), y: y + rnd(0, 1.5), z: z + rnd(-1.5, 1.5), vx: rnd(-2.5, 2.5), vy: rnd(6, 16), vz: rnd(-2.5, 2.5), type: P_TYPE.SMOKE,
+      s0: rnd(4, 6), s1: rnd(14, 20), life: rnd(4, 7), c0: [0.2, 0.17, 0.13], c1: [0.42, 0.37, 0.3], a: 0.85, drag: 0.9, grav: -2.5, fadeIn: 0.02 });
+  }
   cookOff(x, y, z) {
     this.light(x, y + 1, z, 30, 1, 0.6, 0.25, 22, 0.15);
     this.spawn({ x, y: y + 0.5, z, type: P_TYPE.GLOW, add: 1, s0: 6, s1: 2.5, life: 0.12, c0: [16, 9, 3] });
